@@ -1,0 +1,13 @@
+EARTH ZOOMIES FOR MAC
+
+Unzip the download and double-click Earth Zoomies.app. It starts the bundled
+game on your Mac and opens your default browser. The launcher works on Apple
+Silicon and Intel Macs with macOS 13 or later. Tile imagery and online place
+search require an internet connection.
+
+This pilot build has no Apple Developer ID signature or notarization. If macOS
+blocks it on first launch, review the alert, then use Open Anyway in System
+Settings > Privacy & Security if you trust this download.
+
+To finish playing, close the game tab. The background loopback server stops
+after five minutes without game activity. Double-click the app to play again.

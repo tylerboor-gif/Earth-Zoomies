@@ -12,6 +12,10 @@ const notices = [
   ['three/LICENSE', 'Three.txt'],
   ['@fontsource/barlow-condensed/LICENSE', 'Barlow Condensed.txt'],
   ['@fontsource-variable/dm-sans/LICENSE', 'DM Sans.txt'],
+  ['@mapbox/vector-tile/LICENSE.txt', 'Vector Tile.txt'],
+  ['@mapbox/point-geometry/LICENSE', 'Point Geometry.txt'],
+  ['pbf/LICENSE', 'Pbf.txt'],
+  ['earcut/LICENSE', 'Earcut.txt'],
 ].map(([path, name]) => ({ src: `node_modules/${path}`, dest: 'licenses', rename: { name, stripBase: true } }))
 
 export default defineConfig({

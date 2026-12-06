@@ -23,6 +23,7 @@ import {
   Viewer,
   WebMercatorTilingScheme,
 } from 'cesium'
+import { CityBuildings } from './buildings.js'
 
 const TERRARIUM_URL = 'https://elevation-tiles-prod.s3.amazonaws.com/terrarium'
 const IMAGERY_URL = 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless/default/WGS84/{z}/{y}/{x}.jpg'
@@ -169,6 +170,23 @@ class TerrariumTiles {
     return this.height(x, y, MAX_SOURCE_LEVEL, key => byKey.get(key))
   }
 
+  async samplerForTile(tileX, tileY, zoom) {
+    const scale = 2 ** (MAX_SOURCE_LEVEL - zoom) * TILE_EDGE
+    const left = tileX * scale - 0.5
+    const top = tileY * scale - 0.5
+    const addresses = new Map()
+    for (const x of [left, left + scale]) {
+      for (const y of [top, top + scale]) {
+        for (const address of this.addresses(x, y, MAX_SOURCE_LEVEL)) addresses.set(address.key, address)
+      }
+    }
+    const tiles = await Promise.all([...addresses.values()].map(async address => [address.key, await this.load(address, true)]))
+    const byKey = new Map(tiles)
+    const sample = (u, v) => this.height(left + u * scale, top + v * scale, MAX_SOURCE_LEVEL, key => byKey.get(key))
+    const fallback = sample(0.5, 0.5) ?? 0
+    return (u, v) => sample(u, v) ?? fallback
+  }
+
   mesh(x, y, level) {
     // An immediate, coarse ellipsoid keeps the planet visible while real elevations stream in.
     if (level < 6) return COARSE_MESH
@@ -267,10 +285,11 @@ export class EarthWorld {
     this.scene.sun.show = false
     this.scene.moon.show = false
     this.viewer.useBrowserRecommendedResolution = true
-    this.setQuality('balanced')
-
     this.terrainTiles = new TerrariumTiles()
     this.terrain = this.terrainTiles.provider(() => this.scene.requestRender())
+    this.buildings = new CityBuildings(this.scene, (x, y, level) => this.terrainTiles.samplerForTile(x, y, level))
+    this.neutralFov = this.scene.camera.frustum.fov
+    this.setQuality('balanced')
     this.hasTerrain = false
     this.lastGroundSample = null
     this.groundQuery = new Cartographic()
@@ -330,6 +349,7 @@ export class EarthWorld {
     this.scene.globe.tileCacheSize = quality.cache
     this.scene.globe.showGroundAtmosphere = value !== 'low'
     this.scene.msaaSamples = 1
+    this.buildings.setQuality(value)
     this.scene.requestRender()
   }
 
@@ -372,19 +392,36 @@ export class EarthWorld {
     return this.getGround(lat, lon) ?? 0
   }
 
-  follow(flight, { firstPerson = false, bank = 0 } = {}) {
+  getBuildingRoof(lat, lon) {
+    return this.buildings.getRoof(lat, lon)
+  }
+
+  traceBuildings(from, to) {
+    return this.buildings.trace(from, to)
+  }
+
+  follow(flight, { firstPerson = false, bank = 0, dt = 1 / 60, speedEffects = true } = {}) {
     if (!this.hasTerrain) {
       this.viewer.terrainProvider = this.terrain
       this.satelliteLayer.show = true
       this.hasTerrain = true
     }
     const { lat, lon, heading, pitch, mode, altitude, ground } = flight
+    this.buildings.update(lat, lon, Math.max(0, altitude - ground))
     const aerialOpacity = CesiumMath.clamp(1 - (altitude - ground - 2500) / 6500, 0, 1)
     this.aerialLayer.show = aerialOpacity > 0 && lon > -125 && lon < -65 && lat > 24 && lat < 50
     this.aerialLayer.alpha = aerialOpacity
     const falling = mode === 'drop'
     const airborne = mode === 'flight' || falling
-    const lookPitch = CesiumMath.clamp(pitch, -1.52, 1.52)
+    const accel = Math.max(0, flight.acceleration || 0)
+    const widening = speedEffects && mode === 'flight'
+      ? CesiumMath.toRadians(13) * CesiumMath.clamp(accel / 44 + (flight.boosting ? 0.32 : 0), 0, 1)
+      : 0
+    const frustum = this.scene.camera.frustum
+    frustum.fov = CesiumMath.lerp(frustum.fov, this.neutralFov + widening, 1 - Math.exp(-dt * 4.5))
+    const shake = speedEffects ? (flight.impact || 0) * 0.021 : 0
+    const shakePhase = performance.now() / 27
+    const lookPitch = CesiumMath.clamp(pitch + Math.sin(shakePhase) * shake, -1.52, 1.52)
     const sinHeading = Math.sin(heading)
     const cosHeading = Math.cos(heading)
     const sinPitch = Math.sin(lookPitch)
@@ -409,6 +446,14 @@ export class EarthWorld {
       Cartesian3.add(this.origin, this.offset, this.eye)
       if (altitude - ground < 45) {
         const spot = Cartographic.fromCartesian(this.eye, Ellipsoid.WGS84, this.cameraGroundQuery)
+        const wall = this.traceBuildings(
+          { lat, lon, altitude: Math.max(minimum, altitude + eyeHeight) },
+          { lat: CesiumMath.toDegrees(spot.latitude), lon: CesiumMath.toDegrees(spot.longitude), altitude: spot.height },
+        )
+        if (wall) {
+          Cartesian3.lerp(this.origin, this.eye, Math.max(0, wall.fraction - 0.08), this.eye)
+          Cartographic.fromCartesian(this.eye, Ellipsoid.WGS84, spot)
+        }
         const cameraGround = this.scene.globe.getHeight(spot)
         if (Number.isFinite(cameraGround) && spot.height < cameraGround + 0.8) {
           spot.height = cameraGround + 0.8
@@ -417,7 +462,7 @@ export class EarthWorld {
       }
     }
 
-    const roll = airborne ? bank * (firstPerson ? 0.85 : 0.5) : 0
+    const roll = (airborne ? bank * (firstPerson ? 0.85 : 0.5) : 0) + Math.cos(shakePhase) * shake
     Cartesian3.multiplyByScalar(this.up, Math.cos(roll), this.rolledUp)
     Cartesian3.multiplyByScalar(this.right, Math.sin(roll), this.offset)
     Cartesian3.add(this.rolledUp, this.offset, this.rolledUp)
@@ -457,6 +502,7 @@ export class EarthWorld {
   }
 
   dispose() {
+    this.buildings.dispose()
     this.viewer.destroy()
   }
 }

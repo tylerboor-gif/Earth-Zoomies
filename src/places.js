@@ -55,7 +55,7 @@ function normalize(value) {
     .replace(/[’']/gu, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
-const index = PLACES.map((place) => {
+const landmarkIndex = PLACES.map((place) => {
   const names = [place.name, ...place.aliases].map(normalize);
   return {
     place, names,
@@ -63,21 +63,97 @@ const index = PLACES.map((place) => {
   };
 });
 
-function rankLocalPlaces(query) {
-  const text = normalize(query);
-  if (!text) return [];
+const cityAsset = `${import.meta.env?.BASE_URL ?? "./"}places/cities15000.json`;
+let cityIndex = [];
+let cityLoad;
 
-  const terms = text.split(" ");
-  return index.map(({ place, names, words }) => {
-    if (names.includes(text)) return { place, score: 3 };
-    if (names.some((name) => name.startsWith(text))) return { place, score: 2 };
+// Load only when the location screen is opened. A failed load can be retried.
+export function loadLocalPlaces() {
+  cityLoad ??= fetch(cityAsset, { signal: AbortSignal.timeout(7000) }).then(async (response) => {
+    if (!response.ok) throw new Error(`The bundled city list returned HTTP ${response.status}.`);
+    const { cities, regions } = await response.json();
+    const areas = regions.map(([label, aliases]) => ({ label, words: normalize(`${label} ${aliases}`).split(" ") }));
+
+    // The bundled records are already ordered by population for ties.
+    cityIndex = cities.map(([id, name, latitude, longitude, area, asciiName]) => {
+      const primary = normalize(name);
+      const names = [primary];
+      if (asciiName && normalize(asciiName) !== primary) names.push(normalize(asciiName));
+      if (primary.startsWith("st ")) names.push(`saint ${primary.slice(3)}`);
+      if (primary.startsWith("saint ")) names.push(`st ${primary.slice(6)}`);
+      return { id, name, latitude, longitude, area: areas[area], names, asciiName };
+    });
+    return cityIndex.length;
+  }).catch((error) => {
+    cityLoad = undefined;
+    throw error;
+  });
+  return cityLoad;
+}
+
+function rankLandmarks(text, terms) {
+  return landmarkIndex.map(({ place, names, words }) => {
+    if (names.includes(text)) return { place, score: 8 };
+    if (names.some((name) => name.startsWith(text))) return { place, score: 6 };
     if (terms.every((term) => words.some((word) => word.startsWith(term)))) return { place, score: 1 };
     return { place, score: 0 };
-  }).filter(({ score }) => score > 0).sort((a, b) => b.score - a.score);
+  }).filter(({ score }) => score > 0);
+}
+
+function cityScore(city, text, firstTerm, refinements) {
+  if (!city.names.some((name) => name.startsWith(firstTerm))) return 0;
+  if (city.names.includes(text)) return 5;
+  if (city.names.some((name) => name.startsWith(text))) return 3;
+
+  for (const [cityText, areaTerms] of refinements) {
+    if (!areaTerms.every((term) => city.area.words.some((word) => word.startsWith(term)))) continue;
+    if (city.names.includes(cityText)) return 4;
+    if (city.names.some((name) => name.startsWith(cityText))) return 2;
+  }
+  return 0;
+}
+
+function rankCities(text, terms, limit) {
+  if (text.length < 2) return [];
+  const refinements = terms.slice(1).map((_, index) => [terms.slice(0, index + 1).join(" "), terms.slice(index + 1)]).reverse();
+  const byScore = Array.from({ length: 6 }, () => []);
+
+  for (const city of cityIndex) {
+    const score = cityScore(city, text, terms[0], refinements);
+    if (!score || byScore[score].length >= limit) continue;
+    const { id, name, latitude, longitude, area, asciiName } = city;
+    byScore[score].push({ score, place: {
+      id: `geonames-${id}`, name, region: area.label, latitude, longitude,
+      spawnLatitude: latitude, spawnLongitude: longitude,
+      aliases: asciiName ? [asciiName] : [], source: "geonames",
+    } });
+  }
+  return byScore.flat();
+}
+
+function uniquePlaces(places, limit) {
+  const matches = [];
+  if (limit < 1) return matches;
+  for (const candidate of places) {
+    const duplicate = matches.some((place) => Math.abs(place.latitude - candidate.latitude) < 0.01
+      && Math.abs(place.longitude - candidate.longitude) < 0.01 && normalize(place.name) === normalize(candidate.name));
+    if (duplicate) continue;
+    matches.push(candidate);
+    if (matches.length === limit) break;
+  }
+  return matches;
+}
+
+function rankLocalPlaces(query, limit) {
+  const text = normalize(query);
+  if (!text) return [];
+  const terms = text.split(" ");
+  return [...rankLandmarks(text, terms), ...rankCities(text, terms, limit)]
+    .sort((a, b) => b.score - a.score);
 }
 
 export function searchLocalPlaces(query, limit = 6) {
-  return rankLocalPlaces(query).slice(0, limit).map(({ place }) => place);
+  return uniquePlaces(rankLocalPlaces(query, limit).map(({ place }) => place), limit);
 }
 
 // The project permits reasonable demo traffic. The default server suits
@@ -86,7 +162,8 @@ export function searchLocalPlaces(query, limit = 6) {
 // https://github.com/komoot/photon#demo-server
 const photonEndpoint = import.meta.env?.VITE_PHOTON_ENDPOINT || "https://photon.komoot.io/api/";
 const requestIntervalMs = 1000;
-const requestTimeoutMs = 5500;
+const requestTimeoutMs = 3800;
+const retryStatuses = new Set([500, 502, 503, 504]);
 const cacheLifetimeMs = 10 * 60 * 1000;
 const cacheLimit = 24;
 const recentSearches = new Map();
@@ -143,12 +220,7 @@ function photonPlaces(data) {
   return places;
 }
 
-async function fetchPhoton(query, signal) {
-  const url = new URL(photonEndpoint, globalThis.location?.href);
-  url.searchParams.set("q", query);
-  url.searchParams.set("limit", "12");
-  url.searchParams.set("lang", "en");
-
+async function requestPhoton(url, signal) {
   const controller = new AbortController();
   const cancel = () => controller.abort(signal.reason);
   signal?.addEventListener("abort", cancel, { once: true });
@@ -160,12 +232,27 @@ async function fetchPhoton(query, signal) {
     const response = await fetch(url, {
       signal: controller.signal, credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer",
     });
-    if (!response.ok) throw new Error(`Address search returned HTTP ${response.status}.`);
-    return photonPlaces(await response.json());
+    if (response.ok) return { places: photonPlaces(await response.json()) };
+
+    const retry = retryStatuses.has(response.status) && !response.headers.has("Retry-After");
+    await response.body?.cancel();
+    return { retry, status: response.status };
   } finally {
     clearTimeout(timeout);
     signal?.removeEventListener("abort", cancel);
   }
+}
+
+async function fetchPhoton(query, signal) {
+  const url = new URL(photonEndpoint, globalThis.location?.href);
+  url.searchParams.set("q", query);
+  url.searchParams.set("limit", "12");
+  url.searchParams.set("lang", "en");
+
+  let result = await requestPhoton(url, signal);
+  if (result.retry) result = await requestPhoton(url, signal);
+  if (!result.places) throw new Error(`Address search returned HTTP ${result.status}.`);
+  return result.places;
 }
 
 function cacheSearch(query, places) {
@@ -179,25 +266,27 @@ function cacheSearch(query, places) {
 export async function searchPlaces(query, { signal, limit = 6 } = {}) {
   signal?.throwIfAborted();
   const text = query.trim().replace(/\s+/gu, " ").slice(0, 220);
-  const ranked = rankLocalPlaces(text);
+  if (text.length < 2) return searchLocalPlaces(text, limit);
+  const addressQuery = /^\d+\p{L}?(?:[-/]\d+)?\s+\p{L}/iu.test(text);
+  if (!addressQuery && !cityIndex.length) await loadLocalPlaces().catch(() => {});
+  signal?.throwIfAborted();
+  const ranked = rankLocalPlaces(text, limit);
   const local = ranked.map(({ place }) => place);
-  if (text.length < 2 || ranked.some(({ score }) => score === 3)) return local.slice(0, limit);
+  if (ranked.some(({ score }) => score === 8)) return uniquePlaces(local, limit);
 
   try {
     const key = text.toLocaleLowerCase("en");
     const cached = recentSearches.get(key);
     const live = cached?.expiresAt > Date.now() ? cached.places : await fetchPhoton(text, signal);
     cacheSearch(key, live);
-    if (!live.length) return local.slice(0, limit);
+    if (!live.length) return uniquePlaces(local, limit);
 
-    const exactLocal = ranked.filter(({ score }) => score >= 2).map(({ place }) => place);
-    const liveWithoutDuplicates = live.filter((candidate) => !exactLocal.some((place) => normalize(place.name) === normalize(candidate.name)
-      && Math.abs(place.latitude - candidate.latitude) < 0.01 && Math.abs(place.longitude - candidate.longitude) < 0.01));
-    const arranged = [...exactLocal, ...liveWithoutDuplicates, ...local.filter((place) => !exactLocal.includes(place))];
-    return arranged.slice(0, limit);
+    const strongLocal = ranked.filter(({ score }) => score >= 4).map(({ place }) => place);
+    const arranged = [...strongLocal, ...live, ...local.filter((place) => !strongLocal.includes(place))];
+    return uniquePlaces(arranged, limit);
   } catch (error) {
     if (signal?.aborted) throw signal.reason;
-    if (local.length) return local.slice(0, limit);
-    throw new Error("Live place search is unavailable. Try again or choose a featured location.", { cause: error });
+    if (local.length) return uniquePlaces(local, limit);
+    throw new Error("Online search is unavailable. Try again or search for a city or landmark.", { cause: error });
   }
 }

@@ -5,7 +5,7 @@ import './style.css'
 import { EarthWorld } from './world.js'
 import { AvatarEffects } from './avatar.js'
 import { Flight, bearingBetween, distanceBetween, MAX_ALTITUDE } from './flight.js'
-import { PLACES, searchLocalPlaces, searchPlaces } from './places.js'
+import { PLACES, loadLocalPlaces, searchLocalPlaces, searchPlaces } from './places.js'
 
 globalThis.CESIUM_BASE_URL = new URL('./cesium/', document.baseURI).href
 
@@ -65,6 +65,7 @@ let lastImpact = 0
 let lastMode
 let dropSequence = 0
 let effectScreen
+let cityCount = 0
 
 function loadSettings() {
   try {
@@ -249,12 +250,17 @@ async function dropAt(place, opening = false) {
 
 function showMenuScreen(name) {
   searchRequest?.abort()
+  searchRequest = null
   const names = { pause: 'Paused', location: 'Set location', controls: 'Controls', settings: 'Settings' }
   byId('menu-title').textContent = names[name]
   for (const screen of Object.keys(names)) byId(`screen-${screen}`).hidden = screen !== name
   if (name === 'location') {
     renderLocalResults()
     query.focus()
+    void loadLocalPlaces().then(count => {
+      cityCount = count
+      if (!byId('screen-location').hidden && menu.open && !searchRequest) renderLocalResults()
+    }).catch(() => {})
   } else if (name === 'pause' && menu.open) {
     byId('resume').focus()
   }
@@ -294,10 +300,14 @@ function renderLocalResults() {
   showResults(matches)
   searchStatus.textContent = text && !matches.length
     ? 'Press Search to look up a place or street address.'
-    : text ? '' : 'Featured destinations'
+    : text ? '' : cityCount ? `Search ${number.format(cityCount)} places or choose a landmark.` : 'Featured destinations'
 }
 
-query.addEventListener('input', () => { searchRequest?.abort(); renderLocalResults() })
+query.addEventListener('input', () => {
+  searchRequest?.abort()
+  searchRequest = null
+  renderLocalResults()
+})
 byId('search-form').addEventListener('submit', async event => {
   event.preventDefault()
   const text = query.value.trim()
@@ -315,7 +325,7 @@ byId('search-form').addEventListener('submit', async event => {
     showResults(places)
     searchStatus.textContent = places.length ? '' : 'No matches. Try adding the city or postal code.'
   } catch {
-    if (!request.signal.aborted) searchStatus.textContent = 'Live place search is unavailable. Try again or choose a featured location.'
+    if (!request.signal.aborted) searchStatus.textContent = 'Address lookup is unavailable. You can still search for cities and landmarks.'
   }
 })
 
