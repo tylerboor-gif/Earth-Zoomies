@@ -12,3 +12,8 @@ Live elevation
 Mapzen Terrain Tiles, from AWS Open Data. Source datasets include SRTM, ASTER GDEM, GMTED2010, ETOPO1, USGS 3DEP and regional models.
 https://registry.opendata.aws/terrain-tiles/
 https://github.com/tilezen/joerd/blob/master/docs/attribution.md
+
+Live low-altitude aerial imagery in the contiguous United States
+USDA / USGS The National Map: Orthoimagery. Uses cached Imagery Only tiles, chiefly National Agriculture Imagery Program aerial photographs in the contiguous United States.
+https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer
+https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map

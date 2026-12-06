@@ -1,38 +1,47 @@
 import {
+  Cartesian2,
   Cartesian3,
   Cartographic,
   Color,
   Credit,
+  CreditDisplay,
   CustomHeightmapTerrainProvider,
   DistanceDisplayCondition,
   Ellipsoid,
   GeographicTilingScheme,
   HeightReference,
+  ImageryLayer,
   LabelStyle,
   Math as CesiumMath,
   Matrix4,
+  Rectangle,
   RequestScheduler,
   SingleTileImageryProvider,
   Transforms,
   UrlTemplateImageryProvider,
   VerticalOrigin,
   Viewer,
+  WebMercatorTilingScheme,
 } from 'cesium'
 
 const TERRARIUM_URL = 'https://elevation-tiles-prod.s3.amazonaws.com/terrarium'
 const IMAGERY_URL = 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless/default/WGS84/{z}/{y}/{x}.jpg'
+const USGS_URL = 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}'
 const TERRAIN_CREDIT = '<a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">Mapzen Terrain Tiles</a>'
 const IMAGERY_CREDIT = '<a href="https://cloudless.eox.at" target="_blank" rel="noopener">EOxCloudless · EOX IT Services GmbH · Copernicus Sentinel 2016</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>'
 const NASA_CREDIT = '<a href="https://earthdata.nasa.gov/data/tools/gibs" target="_blank" rel="noopener">NASA Blue Marble / GIBS</a>'
+const USGS_CREDIT = '<a href="https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer" target="_blank" rel="noopener">USDA / USGS The National Map: Orthoimagery</a>'
 const TILE_EDGE = 256
 const MESH_EDGE = 33
+const COARSE_MESH = new Float32Array(MESH_EDGE * MESH_EDGE)
+const MAX_TERRAIN_DOWNLOADS = 4
 const MAX_SOURCE_LEVEL = 13
 const MAX_MESH_LEVEL = 15
 const MAX_MERCATOR_LAT = Math.atan(Math.sinh(Math.PI))
 const QUALITY = {
-  low: { resolution: 0.75, error: 4, cache: 100 },
-  balanced: { resolution: 1, error: 2.6, cache: 150 },
-  high: { resolution: 1, error: 1.6, cache: 200 },
+  low: { resolution: 0.6, error: 5.4, cache: 90 },
+  balanced: { resolution: 0.83, error: 3.4, cache: 130 },
+  high: { resolution: 1, error: 1.9, cache: 180 },
 }
 
 function mercatorPixel(longitude, latitude, level) {
@@ -53,17 +62,29 @@ function tileAddress(x, y, level) {
   return { tileX, tileY, key: `${level}/${tileX}/${tileY}`, index: (py % TILE_EDGE) * TILE_EDGE + px % TILE_EDGE }
 }
 
+function omitCoarseImagery(provider, detailLevel) {
+  const requestImage = provider.requestImage.bind(provider)
+  const transparentTile = document.createElement('canvas')
+  transparentTile.width = transparentTile.height = 1
+  provider.requestImage = (x, y, level, request) => level < detailLevel
+    ? Promise.resolve(transparentTile)
+    : requestImage(x, y, level, request)
+  provider.errorEvent.addEventListener(error => { error.retry = false })
+}
+
 class TerrariumTiles {
   constructor() {
     this.cache = new Map()
     this.globeTiling = new GeographicTilingScheme()
     this.activeMeshes = 0
+    this.activeDownloads = 0
+    this.downloadQueue = []
     this.canvas = document.createElement('canvas')
     this.canvas.width = this.canvas.height = TILE_EDGE
     this.context = this.canvas.getContext('2d', { willReadFrequently: true })
   }
 
-  load({ key }) {
+  load({ key }, urgent = false) {
     const cached = this.cache.get(key)
     if (cached) {
       this.cache.delete(key)
@@ -72,7 +93,7 @@ class TerrariumTiles {
     }
 
     const entry = { pixels: undefined, promise: undefined }
-    entry.promise = this.decode(key).then(pixels => {
+    entry.promise = this.decode(key, urgent).then(pixels => {
       entry.pixels = pixels
       // Keep an active request in the cache until it settles so adjacent meshes can share it.
       for (const [oldKey, oldEntry] of this.cache) {
@@ -85,11 +106,19 @@ class TerrariumTiles {
     return entry.promise
   }
 
-  async decode(key) {
+  async decode(key, urgent) {
+    if (this.activeDownloads >= MAX_TERRAIN_DOWNLOADS) {
+      await new Promise(resolve => {
+        if (urgent) this.downloadQueue.unshift(resolve)
+        else this.downloadQueue.push(resolve)
+      })
+    } else {
+      this.activeDownloads++
+    }
     try {
       const response = await fetch(`${TERRARIUM_URL}/${key}.png`, { signal: AbortSignal.timeout(8000) })
       if (!response.ok) return null
-      const image = await createImageBitmap(await response.blob())
+      const image = await createImageBitmap(await response.blob(), { colorSpaceConversion: 'none' })
       this.context.clearRect(0, 0, TILE_EDGE, TILE_EDGE)
       this.context.drawImage(image, 0, 0)
       image.close()
@@ -104,6 +133,10 @@ class TerrariumTiles {
       return heights
     } catch {
       return null
+    } finally {
+      const next = this.downloadQueue.shift()
+      if (next) next()
+      else this.activeDownloads--
     }
   }
 
@@ -131,13 +164,15 @@ class TerrariumTiles {
     if (Math.abs(latitude) >= MAX_MERCATOR_LAT) return 0
     const [x, y] = mercatorPixel(longitude, latitude, MAX_SOURCE_LEVEL)
     const addresses = this.addresses(x, y, MAX_SOURCE_LEVEL)
-    const tiles = await Promise.all(addresses.map(address => this.load(address)))
+    const tiles = await Promise.all(addresses.map(address => this.load(address, true)))
     const byKey = new Map(addresses.map((address, index) => [address.key, tiles[index]]))
     return this.height(x, y, MAX_SOURCE_LEVEL, key => byKey.get(key))
   }
 
   mesh(x, y, level) {
-    if (this.activeMeshes >= 8) return undefined
+    // An immediate, coarse ellipsoid keeps the planet visible while real elevations stream in.
+    if (level < 6) return COARSE_MESH
+    if (this.activeMeshes >= 6) return undefined
     return this.loadMesh(x, y, level)
   }
 
@@ -176,12 +211,16 @@ class TerrariumTiles {
     }
   }
 
-  provider() {
+  provider(onTileReady) {
     const provider = new CustomHeightmapTerrainProvider({
       tilingScheme: this.globeTiling,
       width: MESH_EDGE,
       height: MESH_EDGE,
-      callback: (x, y, level) => this.mesh(x, y, level),
+      callback: (x, y, level) => {
+        const tile = this.mesh(x, y, level)
+        if (tile instanceof Promise) void tile.then(onTileReady, onTileReady)
+        return tile
+      },
       credit: new Credit(TERRAIN_CREDIT, true),
     })
     provider.getTileDataAvailable = (x, y, level) => level <= MAX_MESH_LEVEL ? undefined : false
@@ -191,6 +230,7 @@ class TerrariumTiles {
 
 export class EarthWorld {
   constructor(container, { creditContainer } = {}) {
+    CreditDisplay.cesiumCredit = new Credit('<a href="https://cesium.com/platform/cesiumjs/" target="_blank" rel="noopener">CesiumJS</a>', true)
     this.viewer = new Viewer(container, {
       animation: false,
       baseLayer: false,
@@ -207,15 +247,19 @@ export class EarthWorld {
       selectionIndicator: false,
       timeline: false,
       useDefaultRenderLoop: false,
+      requestRenderMode: true,
+      maximumRenderTimeChange: Infinity,
       contextOptions: { webgl: { alpha: false, antialias: false, powerPreference: 'high-performance' } },
     })
     this.scene = this.viewer.scene
     this.scene.screenSpaceCameraController.enableInputs = false
     this.scene.globe.enableLighting = false
+    this.scene.highDynamicRange = false
     this.scene.globe.depthTestAgainstTerrain = true
     this.scene.globe.showGroundAtmosphere = true
     this.scene.globe.preloadAncestors = true
     this.scene.globe.preloadSiblings = false
+    this.scene.globe.showWaterEffect = false
     this.scene.globe.loadingDescendantLimit = 10
     this.scene.globe.baseColor = Color.fromCssColorString('#112a40')
     this.scene.fog.enabled = true
@@ -226,10 +270,11 @@ export class EarthWorld {
     this.setQuality('balanced')
 
     this.terrainTiles = new TerrariumTiles()
-    this.terrain = this.terrainTiles.provider()
+    this.terrain = this.terrainTiles.provider(() => this.scene.requestRender())
     this.hasTerrain = false
     this.lastGroundSample = null
     this.groundQuery = new Cartographic()
+    this.cameraGroundQuery = new Cartographic()
     this.eye = new Cartesian3()
     this.origin = new Cartesian3()
     this.direction = new Cartesian3()
@@ -241,7 +286,8 @@ export class EarthWorld {
     this.rolledUp = new Cartesian3()
     this.frame = new Matrix4()
 
-    RequestScheduler.requestsByServer['tiles.maps.eox.at:443'] = 8
+    RequestScheduler.requestsByServer['tiles.maps.eox.at:443'] = 6
+    RequestScheduler.requestsByServer['basemap.nationalmap.gov:443'] = 4
     this.viewer.imageryLayers.addImageryProvider(new SingleTileImageryProvider({
       url: `${import.meta.env.BASE_URL}world/blue-marble.jpg`,
       tileWidth: 4096,
@@ -251,12 +297,25 @@ export class EarthWorld {
     const satellite = new UrlTemplateImageryProvider({
       url: IMAGERY_URL,
       tilingScheme: new GeographicTilingScheme(),
-      maximumLevel: 13,
+      maximumLevel: 14,
       credit: new Credit(IMAGERY_CREDIT, true),
     })
-    // Keep the bundled Blue Marble visible whenever a remote imagery request fails.
-    satellite.errorEvent.addEventListener(error => { error.retry = false })
-    this.viewer.imageryLayers.addImageryProvider(satellite)
+    // Keep the sharper bundled Blue Marble until the first useful live imagery arrives.
+    omitCoarseImagery(satellite, 3)
+    this.satelliteLayer = new ImageryLayer(satellite, { show: false })
+    this.viewer.imageryLayers.add(this.satelliteLayer)
+
+    const aerial = new UrlTemplateImageryProvider({
+      url: USGS_URL,
+      tilingScheme: new WebMercatorTilingScheme(),
+      rectangle: Rectangle.fromDegrees(-125, 24, -65, 50),
+      maximumLevel: 16,
+      credit: new Credit(USGS_CREDIT, true),
+    })
+    // Ignore the service's coarser global imagery so it cannot replace the sharper Sentinel basemap.
+    omitCoarseImagery(aerial, 14)
+    this.aerialLayer = new ImageryLayer(aerial, { show: false })
+    this.viewer.imageryLayers.add(this.aerialLayer)
   }
 
   render() {
@@ -269,7 +328,9 @@ export class EarthWorld {
     this.viewer.resolutionScale = quality.resolution
     this.scene.globe.maximumScreenSpaceError = quality.error
     this.scene.globe.tileCacheSize = quality.cache
+    this.scene.globe.showGroundAtmosphere = value !== 'low'
     this.scene.msaaSamples = 1
+    this.scene.requestRender()
   }
 
   orbit(elapsed) {
@@ -314,9 +375,13 @@ export class EarthWorld {
   follow(flight, { firstPerson = false, bank = 0 } = {}) {
     if (!this.hasTerrain) {
       this.viewer.terrainProvider = this.terrain
+      this.satelliteLayer.show = true
       this.hasTerrain = true
     }
     const { lat, lon, heading, pitch, mode, altitude, ground } = flight
+    const aerialOpacity = CesiumMath.clamp(1 - (altitude - ground - 2500) / 6500, 0, 1)
+    this.aerialLayer.show = aerialOpacity > 0 && lon > -125 && lon < -65 && lat > 24 && lat < 50
+    this.aerialLayer.alpha = aerialOpacity
     const falling = mode === 'drop'
     const airborne = mode === 'flight' || falling
     const lookPitch = CesiumMath.clamp(pitch, -1.52, 1.52)
@@ -325,7 +390,7 @@ export class EarthWorld {
     const sinPitch = Math.sin(lookPitch)
     const cosPitch = Math.cos(lookPitch)
     const eyeHeight = firstPerson ? 1.68 : airborne ? 2.8 : 2.45
-    const minimum = (ground ?? 0) + 0.8
+    const minimum = Math.max(ground ?? 0, this.getGround(lat, lon) ?? 0) + 0.8
     Cartesian3.fromDegrees(lon, lat, Math.max(minimum, altitude + eyeHeight), Ellipsoid.WGS84, this.origin)
     Transforms.eastNorthUpToFixedFrame(this.origin, Ellipsoid.WGS84, this.frame)
     Cartesian3.fromElements(sinHeading * cosPitch, cosHeading * cosPitch, sinPitch, this.localDirection)
@@ -342,6 +407,14 @@ export class EarthWorld {
       Cartesian3.fromElements(-distance * sinHeading, -distance * cosHeading, Math.max(-heightAllowance, backZ), this.offset)
       Matrix4.multiplyByPointAsVector(this.frame, this.offset, this.offset)
       Cartesian3.add(this.origin, this.offset, this.eye)
+      if (altitude - ground < 45) {
+        const spot = Cartographic.fromCartesian(this.eye, Ellipsoid.WGS84, this.cameraGroundQuery)
+        const cameraGround = this.scene.globe.getHeight(spot)
+        if (Number.isFinite(cameraGround) && spot.height < cameraGround + 0.8) {
+          spot.height = cameraGround + 0.8
+          Cartesian3.fromRadians(spot.longitude, spot.latitude, spot.height, Ellipsoid.WGS84, this.eye)
+        }
+      }
     }
 
     const roll = airborne ? bank * (firstPerson ? 0.85 : 0.5) : 0
@@ -355,6 +428,7 @@ export class EarthWorld {
   setTarget(place) {
     if (this.targetPin) this.viewer.entities.remove(this.targetPin)
     this.targetPin = null
+    this.scene.requestRender()
     if (!place) return
     const visibleWithin = new DistanceDisplayCondition(0, 100000)
     this.targetPin = this.viewer.entities.add({
@@ -375,7 +449,7 @@ export class EarthWorld {
         style: LabelStyle.FILL_AND_OUTLINE,
         font: '600 14px sans-serif',
         verticalOrigin: VerticalOrigin.BOTTOM,
-        pixelOffset: { x: 0, y: -10 },
+        pixelOffset: new Cartesian2(0, -10),
         heightReference: HeightReference.RELATIVE_TO_GROUND,
         distanceDisplayCondition: visibleWithin,
       },

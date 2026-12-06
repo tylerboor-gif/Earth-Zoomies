@@ -63,6 +63,10 @@ test('flight accelerates through Mach one and uses the pilot clock for travel an
   assert.ok(Math.abs(distanceBetween(start, player) - expectedDistance) < 0.001);
   assert.equal(player.etaTo(chicago), distanceBetween(player, chicago) / (player.groundSpeed * FLIGHT_TIME_SCALE));
 
+  const cruiseSpeed = player.forwardSpeed;
+  advance(player, 2, { cruiseSpeed });
+  assert.equal(player.forwardSpeed, cruiseSpeed);
+
   advance(player, 8, { brake: true });
   assert.equal(player.mode, 'flight');
   assert.ok(player.speed < 0.1);

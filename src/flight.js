@@ -220,7 +220,7 @@ export class Flight {
     this.jumpHeld = Boolean(input.jump);
 
     // Limit catch-up after leaving the tab and use short substeps near landing.
-    const frame = Math.min(dt, 0.15);
+    const frame = Math.min(dt, 0.4);
     const substeps = Math.ceil(frame * 60);
     for (let index = 0; index < substeps; index += 1) {
       this.#advance(frame / substeps, input, groundHeight, jumpPressed);

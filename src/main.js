@@ -7,6 +7,8 @@ import { AvatarEffects } from './avatar.js'
 import { Flight, bearingBetween, distanceBetween, MAX_ALTITUDE } from './flight.js'
 import { PLACES, randomPlace, searchLocalPlaces, searchPlaces } from './places.js'
 
+globalThis.CESIUM_BASE_URL = new URL('./cesium/', document.baseURI).href
+
 const byId = id => document.getElementById(id)
 const earth = byId('earth')
 const play = byId('play')
@@ -195,7 +197,9 @@ async function dropAt(place, opening = false) {
   const visibleHeight = world.getGround(lat, lon)
   const ground = Number.isFinite(visibleHeight) ? visibleHeight : 0
   flight.drop({ lat, lon, ground, altitude: ground + 550, heading: Math.random() * Math.PI * 2 })
+  flight.pitch = -.72
   announce(`Drop point · ${place.name}`, 4.5)
+  updateHUD()
   let timer
   try {
     const sampled = await Promise.race([
@@ -339,6 +343,7 @@ window.addEventListener('keydown', event => {
     return
   }
   if (event.code === 'Escape' || event.code === 'KeyP') {
+    event.preventDefault()
     if (!event.repeat) pause()
     return
   }
@@ -406,13 +411,13 @@ function updateHUD() {
     const range = displayedDistance < .1 ? (imperial ? `${number.format(distance * 3.28084)} ft` : `${number.format(distance)} m`)
       : `${displayedDistance < 10 ? displayedDistance.toFixed(1) : number.format(displayedDistance)} ${units}`
     byId('target-data').textContent = distance < 25 ? 'Destination reached'
-      : `${range} · ${headingToTarget.number}° ${headingToTarget.name} · ETA ${timeLabel(flight.etaTo(target))}`
+      : `${range} · ${headingToTarget.number}° ${headingToTarget.name} · Direct ETA ${timeLabel(flight.etaTo(target))}`
   }
 }
 
 function animate(now) {
   if (!world) return
-  const dt = Math.min(.1, Math.max(0, (now - (lastTick || now)) / 1000))
+  const dt = Math.min(.4, Math.max(0, (now - (lastTick || now)) / 1000))
   lastTick = now
   requestAnimationFrame(animate)
   if (state.screen === 'welcome') {
@@ -442,7 +447,10 @@ function animate(now) {
         state.openingDrop = false
         state.camera = 'chase'
       }
-      if (lastMode === 'drop') announce('Hold W + Shift to run, then press Space to take off', 6)
+      if (lastMode === 'drop') {
+        flight.pitch = -.09
+        announce('Hold W + Shift to run, then press Space to take off', 6)
+      }
     }
     if (flight.mode === 'flight' && lastMode !== 'flight') announce('Airborne · X to hover · C to descend', 4)
     if (lastBoom !== flight.boomCount) announce('Sound barrier crossed', 2)

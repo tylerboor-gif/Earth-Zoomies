@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#070b12">
   <meta name="description" content="A free-flight game on a real satellite globe.">
+  <link rel="icon" href="data:,">
   <title>Earth Zoomies</title>
 </head>
 <body data-state="welcome">
@@ -22,7 +23,7 @@
       <div class="hero">
         <h1 id="title">EARTH<br><em>ZOOMIES</em></h1>
         <p>Fly anywhere on a real satellite globe.</p>
-        <button id="play" class="primary" type="button" disabled>Play <span aria-hidden="true">↗</span></button>
+        <button id="play" class="primary" type="button" disabled>Play <span class="arrow-icon" aria-hidden="true"></span></button>
         <p id="load-status" class="status" role="status">Preparing globe…</p>
       </div>
     </section>
@@ -54,9 +55,6 @@
     </section>
 
     <footer id="credits" class="credits" aria-label="Map data attribution">
-      <a href="https://cloudless.eox.at/" target="_blank" rel="noopener noreferrer">EOxCloudless by EOX · modified Copernicus Sentinel data 2016</a>
-      <span>·</span><a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener noreferrer">Mapzen terrain</a>
-      <span>·</span><a href="https://visibleearth.nasa.gov/collection/1484/blue-marble" target="_blank" rel="noopener noreferrer">NASA Blue Marble</a>
       <span id="cesium-credits"></span>
     </footer>
 
@@ -68,10 +66,10 @@
         </div>
         <h2 id="menu-title">Paused</h2>
         <section id="screen-pause" class="menu-screen">
-          <button class="primary" id="resume" type="button">Resume <span aria-hidden="true">↗</span></button>
-          <button data-screen="location" type="button">Set location <span aria-hidden="true">↗</span></button>
-          <button data-screen="controls" type="button">Controls <span aria-hidden="true">↗</span></button>
-          <button data-screen="settings" type="button">Settings <span aria-hidden="true">↗</span></button>
+          <button class="primary" id="resume" type="button">Resume <span class="arrow-icon" aria-hidden="true"></span></button>
+          <button data-screen="location" type="button">Set location <span class="arrow-icon" aria-hidden="true"></span></button>
+          <button data-screen="controls" type="button">Controls <span class="arrow-icon" aria-hidden="true"></span></button>
+          <button data-screen="settings" type="button">Settings <span class="arrow-icon" aria-hidden="true"></span></button>
         </section>
 
         <section id="screen-location" class="menu-screen" hidden>
@@ -83,7 +81,7 @@
           <p id="search-status" class="status" role="status"></p>
           <div id="results" class="results" aria-label="Search results"></div>
           <button id="clear-target" type="button" hidden>Clear destination</button>
-          <button class="back" data-screen="pause" type="button">← Back</button>
+          <button class="back" data-screen="pause" type="button">Back</button>
         </section>
 
         <section id="screen-controls" class="menu-screen" hidden>
@@ -98,7 +96,7 @@
             <dt>Switch camera</dt><dd>V</dd>
             <dt>Pause</dt><dd>Esc or P</dd>
           </dl>
-          <button class="back" data-screen="pause" type="button">← Back</button>
+          <button class="back" data-screen="pause" type="button">Back</button>
         </section>
 
         <section id="screen-settings" class="menu-screen" hidden>
@@ -107,7 +105,7 @@
           <label class="setting">Mouse sensitivity <input id="sensitivity" type="range" min="0.4" max="2" step="0.1"></label>
           <label class="setting">Sound <input id="volume" type="range" min="0" max="1" step="0.05"></label>
           <label class="setting">Speed effects <input id="speed-effects" type="checkbox"></label>
-          <button class="back" data-screen="pause" type="button">← Back</button>
+          <button class="back" data-screen="pause" type="button">Back</button>
         </section>
       </div>
     </dialog>

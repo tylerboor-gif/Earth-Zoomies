@@ -37,7 +37,8 @@ body[data-state="welcome"] #vignette { background: linear-gradient(90deg, #05091
 .primary { display: flex; align-items: center; justify-content: space-between; gap: 18px; color: #131a0b; background: var(--lime); font-weight: 800; border: 1px solid var(--lime); border-radius: 2px; padding: 13px 17px; transition: background .15s, color .15s; }
 .primary:hover:enabled { background: #efffb0; }
 .hero .primary { pointer-events: auto; min-width: 164px; font-size: 17px; }
-.hero .primary span { font-size: 21px; line-height: .85; }
+.arrow-icon { position: relative; display: inline-block; width: 13px; height: 13px; border-top: 2px solid currentColor; border-right: 2px solid currentColor; }
+.arrow-icon::after { position: absolute; top: -1px; right: -1px; width: 16px; height: 2px; content: ""; background: currentColor; transform: rotate(-45deg); transform-origin: right center; }
 .hero .status { margin: 12px 0 0; max-width: 300px; font-size: 13px; }
 .credits { position: absolute; z-index: 3; inset: auto 16px 12px; display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 4px 8px; font-size: 9px; color: #d7e0e3; text-shadow: 0 1px 3px #000, 0 0 7px #000; }
 .credits a { text-decoration: none; }
