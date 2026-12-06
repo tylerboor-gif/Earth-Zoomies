@@ -91,3 +91,48 @@ test('the ceiling holds and WGS84 distances handle international boundaries', ()
   assert.ok(Math.abs(distanceBetween(raleigh, chicago) - 1032363.235) < 0.01);
   assert.ok(distanceBetween({ lat: 0, lon: 0 }, { lat: 0, lon: 180 }) > 20_000_000);
 });
+
+test('both launch shortcuts work without a run-up and a soft opening preserves the suit', () => {
+  const player = new Flight({ ...raleigh, ground: 100, altitude: 620, soft: true });
+  advance(player, 12);
+  assert.equal(player.mode, 'ground');
+  assert.equal(player.wear, 0);
+
+  player.step(frame, { run: true, forward: 1, jump: true });
+  assert.equal(player.mode, 'flight');
+  assert.ok(player.altitude > 100);
+
+  player.drop({ ...raleigh, ground: 100, altitude: 100 });
+  player.step(frame, { jump: true });
+  assert.equal(player.mode, 'jump');
+  advance(player, 0.15);
+  player.step(frame, { jump: true });
+  assert.equal(player.mode, 'flight');
+});
+
+test('swept wall impacts stop flight and wear the suit without resetting the player', () => {
+  const player = new Flight({ lat: 0, lon: 0, ground: 0, altitude: 0, heading: Math.PI / 2 });
+  player.step(frame, { run: true, forward: 1, jump: true });
+  player.look(0, -player.pitch);
+  const wallLongitude = 0.002;
+  const trace = (from, to) => {
+    if (from.lon < wallLongitude && to.lon >= wallLongitude) {
+      return { fraction: (wallLongitude - from.lon) / (to.lon - from.lon) };
+    }
+    return undefined;
+  };
+
+  for (let step = 0; step < 180 && player.impactCount === 0; step += 1) {
+    player.step(frame, { run: true, forward: 1 }, 0, trace);
+  }
+  assert.equal(player.mode, 'flight');
+  assert.equal(player.impactCount, 1);
+  assert.equal(player.impactKind, 'wall');
+  assert.ok(player.impactSpeed > 60);
+  assert.equal(player.speed, 0);
+  assert.ok(player.lon < wallLongitude && player.lon > wallLongitude - 0.00001);
+  assert.ok(player.wear > 0.2);
+
+  player.drop({ ...raleigh, altitude: 0 });
+  assert.ok(player.wear > 0.2);
+});

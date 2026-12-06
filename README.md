@@ -26,11 +26,14 @@ Open [localhost:3000](http://localhost:3000/). Use `npm test` for simulation che
 | **W A S D** or arrow keys | Walk on the ground, accelerate, reverse or strafe in the air |
 | Mouse | Look around and aim your flight. If the browser denies mouse capture, drag on the globe. |
 | **Shift** | Run on foot or boost when flying |
-| **Space** | Jump. To launch, hold **W + Shift** until running, then press **Space**. |
+| **Space** | Jump |
+| **W + Shift + Space** or **Space twice** | Launch into flight |
 | **Space / C** | Climb / descend while flying |
 | **X** | Brake to a hover. Hold **C** to descend for landing. |
 | **F** | Hold or release your current forward speed. Braking or reversing releases it. |
 | **V** | Switch between chase and first-person cameras |
+| **Shift + M** | Release or recapture the mouse during play |
+| **H** | Hide or show the flight display for screenshots |
 | **Esc** or **P** | Pause, view controls, change graphics and sound, or set a location |
 
 **Set location** accepts a city, landmark or street address. **Guide to** sets a waypoint with a bearing and direct ETA. **Drop in** starts a descent at the result. Some landmark drops use a nearby open location. The 36 curated landmarks work without a search service. Submitted online searches go to Photon, whose address coverage and precision vary by location.

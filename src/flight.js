@@ -175,10 +175,11 @@ export class Flight {
   constructor(options = {}) {
     this.wear = 0;
     this.boomCount = 0;
+    this.impactCount = 0;
     this.drop(options);
   }
 
-  drop({ lat = this.lat ?? 0, lon = this.lon ?? 0, ground = 0, altitude = ground + 1200, heading = 0 } = {}) {
+  drop({ lat = this.lat ?? 0, lon = this.lon ?? 0, ground = 0, altitude = ground + 1200, heading = 0, soft = false } = {}) {
     this.lat = clamp(lat, -90, 90);
     this.lon = longitudeDegrees(lon);
     this.ground = ground;
@@ -192,10 +193,16 @@ export class Flight {
     this.verticalSpeed = this.mode === 'drop' ? -38 : 0;
     this.groundSpeed = 0;
     this.speed = Math.abs(this.verticalSpeed);
+    this.acceleration = 0;
+    this.boosting = false;
     this.boom = 0;
     this.jumpHeld = false;
     this.impact = 0;
+    this.impactKind = null;
+    this.impactSpeed = 0;
+    this.impactPause = 0;
     this.launchGrace = 0;
+    this.softDrop = soft;
     const air = airAtAltitude(this.altitude);
     this.airDensity = air.density;
     this.mach = this.speed / air.speedOfSound;
@@ -214,7 +221,7 @@ export class Flight {
     return distance / (this.groundSpeed * scale);
   }
 
-  step(dt, input = {}, groundHeight = this.ground) {
+  step(dt, input = {}, groundHeight = this.ground, traceBuildings) {
     if (!Number.isFinite(dt) || dt <= 0) return;
     let jumpPressed = input.jumpPressed ?? (input.jump && !this.jumpHeld);
     this.jumpHeld = Boolean(input.jump);
@@ -223,28 +230,38 @@ export class Flight {
     const frame = Math.min(dt, 0.4);
     const substeps = Math.ceil(frame * 60);
     for (let index = 0; index < substeps; index += 1) {
-      this.#advance(frame / substeps, input, groundHeight, jumpPressed);
+      this.#advance(frame / substeps, input, groundHeight, traceBuildings, jumpPressed);
       jumpPressed = false;
     }
   }
 
-  #advance(dt, input, groundHeight, jumpPressed) {
+  #advance(dt, input, groundHeight, traceBuildings, jumpPressed) {
     const oldAltitude = this.altitude;
     const oldGround = this.ground;
     const oldMach = this.mach;
-    const forward = clamp(input.forward ?? 0, -1, 1);
-    const strafe = clamp(input.strafe ?? 0, -1, 1);
+    const oldSpeed = this.speed;
+    const canMove = this.impactPause <= 0;
+    const forward = canMove ? clamp(input.forward ?? 0, -1, 1) : 0;
+    const strafe = canMove ? clamp(input.strafe ?? 0, -1, 1) : 0;
     const wasGrounded = this.mode === 'ground';
+    this.impactPause = Math.max(0, this.impactPause - dt);
     this.boom = Math.max(0, this.boom - dt * 1.35);
     this.impact = Math.max(0, this.impact - dt * 2.1);
 
-    if (wasGrounded) this.#controlGround(dt, input.run, forward, strafe, jumpPressed);
+    if (wasGrounded) this.#controlGround(dt, input.run, forward, strafe, jumpPressed && canMove);
+    else if (this.mode === 'jump' && jumpPressed && canMove) this.#launch();
     if (this.mode === 'drop') {
       const terminal = 90 + 45 * (1 - Math.exp(-Math.max(0, this.altitude) / 8500));
       this.verticalSpeed = Math.max(-terminal, this.verticalSpeed - GRAVITY * dt * 1.55);
+      if (this.softDrop) {
+        // The opening descent flares at the surface so the suit starts intact.
+        const clearance = Math.max(0, this.altitude - this.ground);
+        this.verticalSpeed = Math.max(this.verticalSpeed, -Math.sqrt(28 + 36 * clearance));
+      }
     }
     if (this.mode === 'jump') this.verticalSpeed -= GRAVITY * dt;
     if (this.mode === 'flight') this.#controlFlight(dt, input, forward, strafe);
+    this.boosting = this.mode === 'flight' && forward > 0 && Boolean(input.run) && !input.brake;
 
     // The time multiplier is only used for travel, leaving input response and
     // real-time effects independent of the pilot's compressed flight clock.
@@ -253,10 +270,23 @@ export class Flight {
     const horizontalSpeed = Math.hypot(horizontalForward, this.sideSpeed);
     const arcRatio = EARTH_RADIUS / (EARTH_RADIUS + Math.max(0, this.altitude));
     this.groundSpeed = horizontalSpeed * arcRatio;
+    const travel = this.groundSpeed * dt * flightScale;
+    let altitude = Math.min(MAX_ALTITUDE, oldAltitude + this.verticalSpeed * dt * flightScale);
 
-    if (horizontalSpeed > 0) {
+    if (travel > 0) {
       const direction = this.heading + Math.atan2(this.sideSpeed, horizontalForward);
-      const destination = project(this.lat, this.lon, direction, this.groundSpeed * dt * flightScale);
+      let destination = project(this.lat, this.lon, direction, travel);
+      const wall = traceBuildings?.(
+        { lat: this.lat, lon: this.lon, altitude: oldAltitude },
+        { lat: destination.lat, lon: destination.lon, altitude },
+      );
+      if (wall && Number.isFinite(wall.fraction) && wall.fraction >= 0 && wall.fraction <= 1) {
+        const fraction = Math.max(0, wall.fraction - 0.45 / travel);
+        destination = project(this.lat, this.lon, direction, travel * fraction);
+        altitude = oldAltitude + (altitude - oldAltitude) * fraction;
+        this.#stop();
+        this.#recordImpact(horizontalSpeed, 'wall');
+      }
       this.lat = destination.lat;
       this.lon = destination.lon;
       this.heading = headingAngle(this.heading + destination.bearing - direction);
@@ -266,24 +296,31 @@ export class Flight {
     if (Number.isFinite(height)) this.ground = height;
 
     if (this.mode === 'ground') {
-      this.altitude = this.ground;
+      if (this.ground < oldGround - 1.3 && travel > 0.005) {
+        this.mode = 'jump';
+        this.verticalSpeed = 0;
+      } else {
+        this.altitude = this.ground;
+      }
     } else {
-      if (wasGrounded) this.altitude = this.ground;
-      this.altitude = Math.min(MAX_ALTITUDE, this.altitude + this.verticalSpeed * dt * flightScale);
+      if (wasGrounded && altitude > oldAltitude) altitude += clamp(this.ground - oldGround, -0.4, 0.6);
+      this.altitude = Math.min(MAX_ALTITUDE, altitude);
 
       if (this.altitude >= MAX_ALTITUDE) this.verticalSpeed = Math.min(0, this.verticalSpeed);
 
       if (this.altitude <= this.ground + GROUND_EPSILON && (this.verticalSpeed <= 0 || this.altitude < this.ground)) {
-        // A newly rendered elevation tile can put the player under its surface.
-        // Correct that position without treating a stationary player as a crash.
-        const terrainCorrection = this.ground - oldGround > 20 && oldAltitude < this.ground;
-        this.#land(terrainCorrection ? Math.abs(this.verticalSpeed) : Math.hypot(this.verticalSpeed, horizontalSpeed));
+        const rise = Math.max(0, this.ground - oldGround);
+        const slope = travel > 0.01 ? rise / Math.hypot(rise, travel) : 0;
+        // The normal velocity drives the impact. A shallow flying touchdown can also scrape at speed.
+        const traction = this.mode === 'flight' ? Math.max(slope, 0.07) : slope;
+        this.#land(Math.hypot(Math.max(0, -this.verticalSpeed), horizontalSpeed * traction));
       }
     }
 
     const air = airAtAltitude(this.altitude);
     this.airDensity = air.density;
     this.speed = Math.hypot(this.groundSpeed / arcRatio, this.verticalSpeed);
+    this.acceleration += (clamp((this.speed - oldSpeed) / dt, -190, 190) - this.acceleration) * (1 - Math.exp(-dt * 7));
     this.mach = this.speed / air.speedOfSound;
     if (this.mode === 'flight' && oldMach < 1 && this.mach >= 1 && air.density >= 0.015) {
       this.boom = 1;
@@ -298,16 +335,20 @@ export class Flight {
     this.sideSpeed = approach(this.sideSpeed, strafe * maxSpeed / normalization, 24 * dt);
     if (!jumpPressed) return;
 
-    if (run && forward > 0.25 && this.forwardSpeed >= 3.25) {
-      this.mode = 'flight';
-      this.forwardSpeed = Math.max(12, this.forwardSpeed);
-      this.verticalSpeed = 12;
-      this.pitch = Math.max(this.pitch, 9 * RAD);
-      this.launchGrace = 0.43;
+    if (run && (forward > 0.25 || Math.abs(strafe) > 0.25 || this.forwardSpeed > 4)) {
+      this.#launch();
     } else {
       this.mode = 'jump';
       this.verticalSpeed = 5.5;
     }
+  }
+
+  #launch() {
+    this.mode = 'flight';
+    this.forwardSpeed = Math.max(15, this.forwardSpeed);
+    this.verticalSpeed = Math.max(14, this.verticalSpeed);
+    this.pitch = Math.max(this.pitch, 8 * RAD);
+    this.launchGrace = 0.48;
   }
 
   #controlFlight(dt, input, forward, strafe) {
@@ -346,17 +387,33 @@ export class Flight {
     this.verticalSpeed += (verticalTarget - this.verticalSpeed) * response;
   }
 
-  #land(impactSpeed) {
-    this.altitude = this.ground;
-    this.mode = 'ground';
-    this.hasLanded = true;
+  #stop() {
     this.forwardSpeed = 0;
     this.sideSpeed = 0;
     this.verticalSpeed = 0;
     this.groundSpeed = 0;
-    this.impact = clamp((impactSpeed - 7) / 34, 0, 1);
-    const highSpeedImpact = clamp((impactSpeed - 10) / 640, 0, 1);
-    this.wear = clamp(this.wear + this.impact * 0.28 + highSpeedImpact * 0.14, 0, 1);
+    this.boosting = false;
     this.launchGrace = 0;
+  }
+
+  #recordImpact(speed, kind) {
+    const threshold = kind === 'wall' ? 3.5 : 7;
+    if (speed <= threshold) return;
+    const force = clamp((speed - threshold) / 32, 0, 1);
+    const severe = clamp((speed - threshold) / 380, 0, 1);
+    this.impact = Math.max(this.impact, force);
+    this.impactPause = Math.max(this.impactPause, 0.1 + 0.24 * force);
+    this.impactKind = kind;
+    this.impactSpeed = speed;
+    this.impactCount += 1;
+    this.wear = clamp(this.wear + force * 0.23 + severe * 0.2, 0, 1);
+  }
+
+  #land(impactSpeed) {
+    this.altitude = this.ground;
+    this.mode = 'ground';
+    this.hasLanded = true;
+    this.#stop();
+    this.#recordImpact(impactSpeed, 'landing');
   }
 }

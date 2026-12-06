@@ -45,10 +45,10 @@
           <div><span id="speed">0</span><span id="speed-unit" class="measure"> MPH</span><small id="mach" class="label">Mach 0.00</small></div>
           <div><span id="altitude">0</span><span id="altitude-unit" class="measure"> M</span><small class="label">Above ground</small></div>
         </div>
-        <div id="position" class="position"></div>
+        <div class="telemetry-footer"><span id="position" class="position"></span><span id="suit-wear" class="position">Suit wear 0%</span></div>
       </div>
       <div class="quick-controls">
-        <span id="input-hint"><kbd>W A S D</kbd> Move <kbd>Space</kbd> Jump <kbd>V</kbd> View</span>
+        <span id="input-hint"><kbd>W A S D</kbd> Move <kbd>V</kbd> View <kbd>Shift + M</kbd> Cursor</span>
         <button id="pause" class="lite-button" type="button"><kbd>Esc</kbd> Pause</button>
       </div>
       <button id="capture" class="capture lite-button" type="button" hidden>Click to look</button>
@@ -89,11 +89,14 @@
             <dt>Move / steer</dt><dd>W A S D or arrows</dd>
             <dt>Look and aim flight</dt><dd>Mouse</dd>
             <dt>Run / boost flight</dt><dd>Shift</dd>
-            <dt>Jump / launch while running</dt><dd>Space</dd>
+            <dt>Jump</dt><dd>Space</dd>
+            <dt>Launch</dt><dd>W + Shift + Space or Space twice</dd>
             <dt>Rise / descend in flight</dt><dd>Space / C</dd>
             <dt>Brake to a hover</dt><dd>X</dd>
             <dt>Hold current cruise speed</dt><dd>F</dd>
             <dt>Switch camera</dt><dd>V</dd>
+            <dt>Release / capture mouse</dt><dd>Shift + M</dd>
+            <dt>Hide / show flight display</dt><dd>H</dd>
             <dt>Pause</dt><dd>Esc or P</dd>
           </dl>
           <button class="back" data-screen="pause" type="button">Back</button>

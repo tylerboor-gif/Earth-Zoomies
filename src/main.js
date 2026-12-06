@@ -5,7 +5,7 @@ import './style.css'
 import { EarthWorld } from './world.js'
 import { AvatarEffects } from './avatar.js'
 import { Flight, bearingBetween, distanceBetween, MAX_ALTITUDE } from './flight.js'
-import { PLACES, randomPlace, searchLocalPlaces, searchPlaces } from './places.js'
+import { PLACES, searchLocalPlaces, searchPlaces } from './places.js'
 
 globalThis.CESIUM_BASE_URL = new URL('./cesium/', document.baseURI).href
 
@@ -35,12 +35,17 @@ const state = {
   target: null,
   calloutTime: 0,
   bank: 0,
+  cursorFree: false,
+  showHUD: true,
 }
 const keys = new Set()
 const movement = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight',
   'ShiftLeft', 'ShiftRight', 'Space', 'KeyC', 'KeyX'])
 const cardinal = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
 const featured = ['grand-canyon', 'eiffel-tower', 'mt-fuji', 'giza', 'sydney-opera']
+  .map(id => PLACES.find(place => place.id === id))
+const openingCities = ['chicago', 'empire-state', 'eiffel-tower', 'big-ben', 'sagrada-familia',
+  'burj-khalifa', 'marina-bay', 'sydney-opera']
   .map(id => PLACES.find(place => place.id === id))
 const settings = loadSettings()
 const flight = new Flight()
@@ -56,6 +61,7 @@ let lastTick = 0
 let orbitTime = 0
 let hudClock = 0
 let lastBoom = 0
+let lastImpact = 0
 let lastMode
 let dropSequence = 0
 let effectScreen
@@ -114,13 +120,16 @@ function pointerLocked() {
 }
 
 function updateCapture() {
-  capture.hidden = state.screen !== 'playing' || pointerLocked()
-  capture.textContent = dragFallback ? 'Drag to look' : 'Click to look'
-  capture.style.pointerEvents = dragFallback ? 'none' : ''
-  capture.tabIndex = dragFallback ? -1 : 0
+  capture.hidden = state.screen !== 'playing' || pointerLocked() || !state.showHUD
+  const dragToLook = dragFallback && !state.cursorFree
+  capture.textContent = dragToLook ? 'Drag to look' : 'Click to look'
+  capture.style.pointerEvents = dragToLook ? 'none' : ''
+  capture.tabIndex = dragToLook ? -1 : 0
 }
 
 function lockLook() {
+  state.cursorFree = false
+  updateCapture()
   if (pointerLocked() || lockPending || dragFallback) return
   const request = earth.requestPointerLock ?? earth.webkitRequestPointerLock
   const failed = () => {
@@ -141,6 +150,17 @@ function unlockLook() {
   if (pointerLocked()) exit?.call(document)
 }
 
+function toggleLook() {
+  if (state.cursorFree) {
+    lockLook()
+  } else {
+    state.cursorFree = true
+    dragging = false
+    unlockLook()
+    updateCapture()
+  }
+}
+
 function clearMovement() {
   keys.clear()
   dragging = false
@@ -151,7 +171,12 @@ function setScreen(screen) {
   state.screen = screen
   document.body.dataset.state = screen
   byId('welcome').hidden = screen !== 'welcome'
-  byId('hud').hidden = screen === 'welcome'
+  updateHUDVisibility()
+}
+
+function updateHUDVisibility() {
+  byId('hud').hidden = state.screen === 'welcome' || !state.showHUD
+  document.body.dataset.hud = state.showHUD ? 'visible' : 'hidden'
   updateCapture()
 }
 
@@ -172,7 +197,7 @@ function resume() {
   menu.close()
   setScreen('playing')
   effects?.unlockAudio()
-  lockLook()
+  if (!state.cursorFree) lockLook()
 }
 
 function setDestination(place, notify = false) {
@@ -194,9 +219,13 @@ async function dropAt(place, opening = false) {
   state.bank = 0
   lastMode = null
   if (opening) state.camera = 'first'
-  const visibleHeight = world.getGround(lat, lon)
+  const visibleHeight = sampleLandingSurface(lat, lon)
   const ground = Number.isFinite(visibleHeight) ? visibleHeight : 0
-  flight.drop({ lat, lon, ground, altitude: ground + 550, heading: Math.random() * Math.PI * 2 })
+  const destination = simPosition(place)
+  const heading = distanceBetween({ lat, lon }, destination) > 40
+    ? bearingBetween({ lat, lon }, destination)
+    : Math.random() * Math.PI * 2
+  flight.drop({ lat, lon, ground, altitude: ground + 520, heading, soft: true })
   flight.pitch = -.72
   announce(`Drop point · ${place.name}`, 4.5)
   updateHUD()
@@ -207,8 +236,8 @@ async function dropAt(place, opening = false) {
       new Promise(resolve => { timer = setTimeout(() => resolve(undefined), 1700) }),
     ])
     if (sequence === dropSequence && Number.isFinite(sampled)) {
-      flight.ground = sampled
-      flight.altitude = sampled + 550
+      flight.ground = Math.max(sampled, sampleLandingSurface(lat, lon) ?? -Infinity)
+      flight.altitude = flight.ground + 520
     }
   } catch {
     // The camera can continue; rendered terrain will refine the surface height.
@@ -295,13 +324,13 @@ play.addEventListener('click', () => {
   setScreen('playing')
   effects?.unlockAudio()
   lockLook()
-  void dropAt(randomPlace(), true)
+  void dropAt(openingCities[Math.floor(Math.random() * openingCities.length)], true)
 })
 byId('pause').addEventListener('click', pause)
 byId('resume').addEventListener('click', resume)
 byId('menu-close').addEventListener('click', resume)
 byId('clear-target').addEventListener('click', () => setDestination(null))
-capture.addEventListener('click', () => { if (!dragFallback) lockLook() })
+capture.addEventListener('click', lockLook)
 document.querySelectorAll('[data-screen]').forEach(button => {
   button.addEventListener('click', () => showMenuScreen(button.dataset.screen))
 })
@@ -310,7 +339,8 @@ menu.addEventListener('cancel', event => { event.preventDefault(); resume() })
 for (const type of ['pointerlockchange', 'webkitpointerlockchange']) {
   document.addEventListener(type, () => {
     lockPending = false
-    if (!pointerLocked() && state.screen === 'playing') pause()
+    if (pointerLocked() && (state.cursorFree || state.screen !== 'playing')) unlockLook()
+    if (!pointerLocked() && state.screen === 'playing' && !state.cursorFree) pause()
     updateCapture()
   })
 }
@@ -322,13 +352,13 @@ for (const type of ['pointerlockerror', 'webkitpointerlockerror']) {
   })
 }
 earth.addEventListener('pointerdown', event => {
-  if (state.screen !== 'playing' || event.button !== 0) return
+  if (state.screen !== 'playing' || state.cursorFree || event.button !== 0) return
   if (dragFallback) dragging = true
   else lockLook()
 })
 window.addEventListener('pointerup', () => { dragging = false })
 document.addEventListener('mousemove', event => {
-  if (state.screen !== 'playing' || (!pointerLocked() && !dragging)) return
+  if (state.screen !== 'playing' || state.cursorFree || (!pointerLocked() && !dragging)) return
   const scale = settings.sensitivity * .0023
   flight.look(event.movementX * scale, -event.movementY * scale)
   state.bank = Math.max(-.32, Math.min(.32, state.bank + event.movementX * .003))
@@ -345,6 +375,16 @@ window.addEventListener('keydown', event => {
   if (event.code === 'Escape' || event.code === 'KeyP') {
     event.preventDefault()
     if (!event.repeat) pause()
+    return
+  }
+  if (event.code === 'KeyM' && event.shiftKey && !event.repeat) {
+    event.preventDefault()
+    toggleLook()
+    return
+  }
+  if (event.code === 'KeyH' && !event.repeat) {
+    state.showHUD = !state.showHUD
+    updateHUDVisibility()
     return
   }
   if (event.code === 'KeyV' && !event.repeat) {
@@ -401,6 +441,7 @@ function updateHUD() {
   const view = state.camera === 'first' ? 'First person' : 'Chase camera'
   byId('camera-mode').textContent = state.cruiseSpeed === null ? view : `${view} · Cruise hold`
   byId('position').textContent = `${coordinate(flight.lat, 'N', 'S')}  ·  ${coordinate(flight.lon, 'E', 'W')}`
+  byId('suit-wear').textContent = `Suit wear ${number.format(flight.wear * 100)}%`
   byId('mast-status').textContent = flight.altitude >= MAX_ALTITUDE - 2 ? 'Flight ceiling' : mode
   if (state.target) {
     const target = simPosition(state.target)
@@ -429,6 +470,7 @@ function animate(now) {
   const playing = state.screen === 'playing'
   const firstPerson = state.camera === 'first'
   const running = pressed('ShiftLeft', 'ShiftRight')
+  let impact = 0
   if (playing && !state.pendingDrop) {
     const forward = Number(pressed('KeyW', 'ArrowUp')) - Number(pressed('KeyS', 'ArrowDown'))
     const strafe = Number(pressed('KeyD', 'ArrowRight')) - Number(pressed('KeyA', 'ArrowLeft'))
@@ -438,7 +480,7 @@ function animate(now) {
       forward: state.cruiseSpeed === null ? forward : 0, strafe, run: running,
       brake, jump: pressed('Space'), jumpPressed, ascend: pressed('Space'), descend: pressed('KeyC'),
       cruiseSpeed: state.cruiseSpeed,
-    }, sampleVisibleGround)
+    }, sampleLandingSurface, traceBuildings)
     jumpPressed = false
     state.bank *= Math.exp(-dt * 4)
     if (flight.mode === 'ground' && lastMode !== 'ground') {
@@ -449,11 +491,19 @@ function animate(now) {
       }
       if (lastMode === 'drop') {
         flight.pitch = -.09
-        announce('Hold W + Shift to run, then press Space to take off', 6)
+        announce('W + Shift + Space to launch · Space twice also works', 6)
       }
     }
-    if (flight.mode === 'flight' && lastMode !== 'flight') announce('Airborne · X to hover · C to descend', 4)
+    if (flight.mode === 'flight' && lastMode !== 'flight') announce('Shift + W to boost · X to hover · C to descend', 4)
     if (lastBoom !== flight.boomCount) announce('Sound barrier crossed', 2)
+    if (lastImpact !== flight.impactCount) {
+      impact = flight.impact
+      const imperial = settings.units === 'imperial'
+      const speed = number.format(flight.impactSpeed * (imperial ? 2.236936 : 3.6))
+      const kind = flight.impactKind === 'wall' ? 'Building impact' : 'Hard landing'
+      announce(`${kind} · ${speed} ${imperial ? 'mph' : 'km/h'} · Suit wear ${number.format(flight.wear * 100)}%`, 3.2)
+    }
+    lastImpact = flight.impactCount
     lastBoom = flight.boomCount
     lastMode = flight.mode
     if (state.calloutTime > 0) {
@@ -463,7 +513,7 @@ function animate(now) {
   }
 
   if (playing) {
-    world.follow(flight, { firstPerson: state.camera === 'first', dt, bank: state.bank })
+    world.follow(flight, { firstPerson: state.camera === 'first', dt, bank: state.bank, speedEffects: settings['speed-effects'] })
   } else {
     world.render()
   }
@@ -472,6 +522,7 @@ function animate(now) {
     effects?.update(dt, {
       mode: flight.mode, firstPerson: state.camera === 'first',
       speed: flight.speed, mach: flight.mach, wear: flight.wear,
+      impact, acceleration: flight.acceleration, boosting: flight.boosting,
       pitch: flight.pitch, bank: state.bank, altitude: flight.altitude,
       running, boom: flight.boom, paused: !playing, speedEffects: settings['speed-effects'],
     })
@@ -484,8 +535,14 @@ function animate(now) {
   }
 }
 
-function sampleVisibleGround(lat, lon) {
-  return world.getGround(lat, lon)
+function sampleLandingSurface(lat, lon) {
+  const terrain = world.getGround(lat, lon)
+  const roof = world.getBuildingRoof?.(lat, lon)
+  return Number.isFinite(roof) ? Math.max(roof, terrain ?? -Infinity) : terrain
+}
+
+function traceBuildings(from, to) {
+  return world.traceBuildings?.(from, to)
 }
 
 try {

@@ -24,6 +24,7 @@ a { color: inherit; }
 #vignette { background: linear-gradient(180deg, #070b127a, transparent 19%, transparent 74%, #070b1290); }
 body[data-state="welcome"] #vignette { background: linear-gradient(90deg, #050910f5 0%, #050910c9 18%, #05091047 43%, transparent 68%), linear-gradient(0deg, #050910ba, transparent 20%); }
 .masthead { position: absolute; inset: 24px 32px auto; display: flex; align-items: center; justify-content: space-between; pointer-events: none; }
+body[data-hud="hidden"][data-state="playing"] .masthead { display: none; }
 .brand { display: flex; align-items: center; gap: 11px; text-transform: uppercase; letter-spacing: .19em; font-weight: 800; font-size: 11px; text-shadow: 0 1px 6px #070b12; }
 .orbit-mark { position: relative; display: inline-block; width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--lime); transform: rotate(-34deg); flex-shrink: 0; }
 .orbit-mark::after { position: absolute; top: 6px; left: -5px; right: -5px; height: 7px; border: 1.5px solid var(--lime); border-radius: 50%; content: ""; }
@@ -67,6 +68,7 @@ body[data-state="welcome"] #vignette { background: linear-gradient(90deg, #05091
 .measure { font: 800 11px/1 "DM Sans Variable", sans-serif; color: #b4c2c6; }
 .instruments .label { font-family: "DM Sans Variable", sans-serif; line-height: 1.4; margin-top: 5px; }
 .position { color: #afbec4; font: 10px/1.3 ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+.telemetry-footer { display: flex; justify-content: space-between; gap: 8px; }
 .quick-controls { position: absolute; right: 32px; bottom: 44px; display: flex; align-items: center; gap: 10px; font-size: 11px; color: #e6ebed; }
 #input-hint, .lite-button { background: #08101bd9; padding: 8px 9px; border: 1px solid var(--line); border-radius: 2px; }
 .lite-button { color: inherit; pointer-events: auto; }
