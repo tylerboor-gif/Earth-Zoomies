@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#070b12">
+  <meta name="description" content="A free-flight game on a real satellite globe.">
+  <title>Earth Zoomies</title>
+</head>
+<body data-state="welcome">
+  <main id="game">
+    <div id="earth" aria-label="Satellite globe"></div>
+    <div id="effects" aria-hidden="true"></div>
+    <div id="vignette" aria-hidden="true"></div>
+
+    <header class="masthead" aria-hidden="true">
+      <div class="brand"><span class="orbit-mark"></span> Earth Zoomies</div>
+      <span class="live-label"><i></i> <span id="mast-status">Globe online</span></span>
+    </header>
+
+    <section id="welcome" class="welcome" aria-labelledby="title">
+      <div class="hero">
+        <h1 id="title">EARTH<br><em>ZOOMIES</em></h1>
+        <p>Fly anywhere on a real satellite globe.</p>
+        <button id="play" class="primary" type="button" disabled>Play <span aria-hidden="true">↗</span></button>
+        <p id="load-status" class="status" role="status">Preparing globe…</p>
+      </div>
+    </section>
+
+    <section id="hud" class="hud" aria-label="Flight instruments" hidden>
+      <div class="compass">
+        <span id="bearing-left"></span><strong id="heading">000° N</strong><span id="bearing-right"></span>
+      </div>
+      <div id="reticle" aria-hidden="true"></div>
+      <div id="callout" class="callout" role="status" hidden></div>
+      <aside id="target" class="target panel" hidden>
+        <small class="label">Destination</small>
+        <strong id="target-name"></strong>
+        <span id="target-data"></span>
+      </aside>
+      <div class="telemetry panel">
+        <div class="mode"><i></i><span id="flight-mode">Free fall</span><span id="camera-mode">First person</span></div>
+        <div class="instruments">
+          <div><span id="speed">0</span><span id="speed-unit" class="measure"> MPH</span><small id="mach" class="label">Mach 0.00</small></div>
+          <div><span id="altitude">0</span><span id="altitude-unit" class="measure"> M</span><small class="label">Above ground</small></div>
+        </div>
+        <div id="position" class="position"></div>
+      </div>
+      <div class="quick-controls">
+        <span id="input-hint"><kbd>W A S D</kbd> Move <kbd>Space</kbd> Jump <kbd>V</kbd> View</span>
+        <button id="pause" class="lite-button" type="button"><kbd>Esc</kbd> Pause</button>
+      </div>
+      <button id="capture" class="capture lite-button" type="button" hidden>Click to look</button>
+    </section>
+
+    <footer id="credits" class="credits" aria-label="Map data attribution">
+      <a href="https://cloudless.eox.at/" target="_blank" rel="noopener noreferrer">EOxCloudless by EOX · modified Copernicus Sentinel data 2016</a>
+      <span>·</span><a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener noreferrer">Mapzen terrain</a>
+      <span>·</span><a href="https://visibleearth.nasa.gov/collection/1484/blue-marble" target="_blank" rel="noopener noreferrer">NASA Blue Marble</a>
+      <span id="cesium-credits"></span>
+    </footer>
+
+    <dialog id="menu" aria-labelledby="menu-title">
+      <div class="menu-card">
+        <div class="menu-header">
+          <span class="orbit-mark" aria-hidden="true"></span>
+          <button id="menu-close" class="icon-button" type="button" aria-label="Resume game">×</button>
+        </div>
+        <h2 id="menu-title">Paused</h2>
+        <section id="screen-pause" class="menu-screen">
+          <button class="primary" id="resume" type="button">Resume <span aria-hidden="true">↗</span></button>
+          <button data-screen="location" type="button">Set location <span aria-hidden="true">↗</span></button>
+          <button data-screen="controls" type="button">Controls <span aria-hidden="true">↗</span></button>
+          <button data-screen="settings" type="button">Settings <span aria-hidden="true">↗</span></button>
+        </section>
+
+        <section id="screen-location" class="menu-screen" hidden>
+          <form id="search-form" class="search-form" role="search">
+            <label for="query">City, landmark or street address</label>
+            <div><input id="query" type="search" maxlength="180" autocomplete="off" placeholder="Try Chicago or the Eiffel Tower"><button type="submit" class="primary">Search</button></div>
+          </form>
+          <p class="fine-print">Online searches send your query to Photon. <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a></p>
+          <p id="search-status" class="status" role="status"></p>
+          <div id="results" class="results" aria-label="Search results"></div>
+          <button id="clear-target" type="button" hidden>Clear destination</button>
+          <button class="back" data-screen="pause" type="button">← Back</button>
+        </section>
+
+        <section id="screen-controls" class="menu-screen" hidden>
+          <dl class="controls-list">
+            <dt>Move / steer</dt><dd>W A S D or arrows</dd>
+            <dt>Look and aim flight</dt><dd>Mouse</dd>
+            <dt>Run / boost flight</dt><dd>Shift</dd>
+            <dt>Jump / launch while running</dt><dd>Space</dd>
+            <dt>Rise / descend in flight</dt><dd>Space / C</dd>
+            <dt>Brake to a hover</dt><dd>X</dd>
+            <dt>Hold current cruise speed</dt><dd>F</dd>
+            <dt>Switch camera</dt><dd>V</dd>
+            <dt>Pause</dt><dd>Esc or P</dd>
+          </dl>
+          <button class="back" data-screen="pause" type="button">← Back</button>
+        </section>
+
+        <section id="screen-settings" class="menu-screen" hidden>
+          <label class="setting">Graphics <select id="quality"><option value="low">Low</option><option value="balanced">Balanced</option><option value="high">High</option></select></label>
+          <label class="setting">Units <select id="units"><option value="imperial">Imperial</option><option value="metric">Metric</option></select></label>
+          <label class="setting">Mouse sensitivity <input id="sensitivity" type="range" min="0.4" max="2" step="0.1"></label>
+          <label class="setting">Sound <input id="volume" type="range" min="0" max="1" step="0.05"></label>
+          <label class="setting">Speed effects <input id="speed-effects" type="checkbox"></label>
+          <button class="back" data-screen="pause" type="button">← Back</button>
+        </section>
+      </div>
+    </dialog>
+  </main>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

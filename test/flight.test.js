@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  Flight,
+  FLIGHT_TIME_SCALE,
+  MAX_ALTITUDE,
+  bearingBetween,
+  distanceBetween,
+} from '../src/flight.js';
+
+const raleigh = { lat: 35.7796, lon: -78.6382 };
+const chicago = { lat: 41.8781, lon: -87.6298 };
+const frame = 1 / 60;
+
+function advance(player, seconds, input = {}, groundHeight = player.ground) {
+  for (let index = 0; index < Math.round(seconds / frame); index += 1) {
+    player.step(frame, input, groundHeight);
+  }
+}
+
+function takeOff(player) {
+  advance(player, 0.5, { run: true, forward: 1 });
+  player.step(frame, { run: true, forward: 1, jump: true });
+  assert.equal(player.mode, 'flight');
+}
+
+test('initial drop, terrain correction, walk, jump, and running takeoff', () => {
+  const player = new Flight({ ...raleigh, ground: 100, altitude: 650 });
+  assert.equal(player.mode, 'drop');
+  advance(player, 8);
+  assert.equal(player.mode, 'ground');
+  assert.equal(player.hasLanded, true);
+  assert.equal(player.altitude, 100);
+  assert.ok(player.wear > 0);
+
+  const wearAfterDrop = player.wear;
+  player.step(frame, {}, 148);
+  advance(player, 1, { forward: 1 });
+  assert.equal(player.altitude, 148);
+  assert.ok(distanceBetween(raleigh, player) > 2);
+  player.step(frame, { jump: true });
+  assert.equal(player.mode, 'jump');
+  assert.ok(player.altitude > 148);
+  advance(player, 2, { jump: true });
+  assert.equal(player.mode, 'ground');
+  assert.equal(player.wear, wearAfterDrop);
+
+  takeOff(player);
+  assert.ok(player.altitude > 148);
+});
+
+test('flight accelerates through Mach one and uses the pilot clock for travel and ETA', () => {
+  const player = new Flight({ ...raleigh, ground: 100, altitude: 100, heading: bearingBetween(raleigh, chicago) });
+  takeOff(player);
+  player.look(0, -player.pitch);
+  advance(player, 20, { run: true, forward: 1 });
+
+  assert.ok(player.mach > 2.5);
+  assert.equal(player.boomCount, 1);
+  const start = { lat: player.lat, lon: player.lon };
+  player.step(frame, { run: true, forward: 1 });
+  const expectedDistance = player.groundSpeed * frame * FLIGHT_TIME_SCALE;
+  assert.ok(Math.abs(distanceBetween(start, player) - expectedDistance) < 0.001);
+  assert.equal(player.etaTo(chicago), distanceBetween(player, chicago) / (player.groundSpeed * FLIGHT_TIME_SCALE));
+
+  advance(player, 8, { brake: true });
+  assert.equal(player.mode, 'flight');
+  assert.ok(player.speed < 0.1);
+  assert.equal(player.etaTo(chicago), Infinity);
+  advance(player, 10, { brake: true, descend: true });
+  assert.equal(player.mode, 'ground');
+});
+
+test('the ceiling holds and WGS84 distances handle international boundaries', () => {
+  const ground = MAX_ALTITUDE - 200;
+  const player = new Flight({ lat: 89.99, lon: 42, altitude: ground, ground });
+  takeOff(player);
+  player.look(0, 0.6);
+  advance(player, 10, { run: true, forward: 1 });
+  assert.equal(player.altitude, MAX_ALTITUDE);
+  assert.equal(player.verticalSpeed, 0);
+  assert.ok(Math.abs(player.lon - -138) < 0.001);
+  assert.ok(Math.abs(player.heading - Math.PI) < 0.001);
+
+  const dateLine = distanceBetween({ lat: 0, lon: 179.9 }, { lat: 0, lon: -179.9 });
+  assert.ok(Math.abs(dateLine - 22263.898) < 0.01);
+  assert.ok(Math.abs(distanceBetween(raleigh, chicago) - 1032363.235) < 0.01);
+  assert.ok(distanceBetween({ lat: 0, lon: 0 }, { lat: 0, lon: 180 }) > 20_000_000);
+});

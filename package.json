@@ -1,0 +1,25 @@
+{
+  "name": "earth-zoomies",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^22.12.0 || >=24.0.0"
+  },
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 3000 --strictPort",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 3000 --strictPort",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@fontsource-variable/dm-sans": "5.3.1",
+    "@fontsource/barlow-condensed": "5.3.1",
+    "cesium": "1.148.1",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "vite": "8.4.1",
+    "vite-plugin-static-copy": "4.1.1"
+  }
+}
