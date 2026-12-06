@@ -24,6 +24,8 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/game"
 cp "$launcher_dir/Info.plist" "$app/Contents/Info.plist"
 cp -R "$repo_dir/dist/." "$app/Contents/Resources/game/"
 rm -f -- "$app/Contents/Resources/game/Earth-Zoomies-macOS.zip"
+mkdir -p "$app/Contents/Resources/game/licenses"
+cp "$("$go_bin" env GOROOT)/LICENSE" "$app/Contents/Resources/game/licenses/Go.txt"
 
 cd "$launcher_dir"
 CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 "$go_bin" build -buildvcs=false -trimpath -ldflags='-s -w' -o "$staging/arm64" .
