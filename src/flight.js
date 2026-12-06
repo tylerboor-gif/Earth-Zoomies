@@ -244,13 +244,18 @@ export class Flight {
     const forward = canMove ? clamp(input.forward ?? 0, -1, 1) : 0;
     const strafe = canMove ? clamp(input.strafe ?? 0, -1, 1) : 0;
     const wasGrounded = this.mode === 'ground';
+    const dropping = this.mode === 'drop';
+    const readSurface = typeof groundHeight === 'function';
+    let height = !readSurface ? groundHeight : dropping ? groundHeight(this.lat, this.lon) : undefined;
     this.impactPause = Math.max(0, this.impactPause - dt);
     this.boom = Math.max(0, this.boom - dt * 1.35);
     this.impact = Math.max(0, this.impact - dt * 2.1);
 
     if (wasGrounded) this.#controlGround(dt, input.run, forward, strafe, jumpPressed && canMove);
     else if (this.mode === 'jump' && jumpPressed && canMove) this.#launch();
-    if (this.mode === 'drop') {
+    if (dropping) {
+      // A roof can stream in mid-drop. Use its current height before computing the flare.
+      if (Number.isFinite(height)) this.ground = height;
       const terminal = 90 + 45 * (1 - Math.exp(-Math.max(0, this.altitude) / 8500));
       this.verticalSpeed = Math.max(-terminal, this.verticalSpeed - GRAVITY * dt * 1.55);
       if (this.softDrop) {
@@ -292,7 +297,7 @@ export class Flight {
       this.heading = headingAngle(this.heading + destination.bearing - direction);
     }
 
-    const height = typeof groundHeight === 'function' ? groundHeight(this.lat, this.lon) : groundHeight;
+    if (readSurface && !dropping) height = groundHeight(this.lat, this.lon);
     if (Number.isFinite(height)) this.ground = height;
 
     if (this.mode === 'ground') {

@@ -108,6 +108,13 @@ test('both launch shortcuts work without a run-up and a soft opening preserves t
   advance(player, 0.15);
   player.step(frame, { jump: true });
   assert.equal(player.mode, 'flight');
+
+  player.drop({ ...raleigh, altitude: 520, soft: true });
+  advance(player, 3);
+  const lateRoof = player.altitude + 0.1;
+  player.step(frame, {}, () => lateRoof);
+  assert.equal(player.mode, 'ground');
+  assert.equal(player.wear, 0);
 });
 
 test('swept wall impacts stop flight and wear the suit without resetting the player', () => {
