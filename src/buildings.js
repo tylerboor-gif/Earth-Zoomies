@@ -4,9 +4,10 @@ import earcut from 'earcut'
 import { cityFragmentShader } from './city-material.js'
 import {
   Appearance, BoundingSphere, Cartesian2, Cartesian3, Color, ComponentDatatype, Credit,
-  Geometry, GeometryAttribute, GeometryInstance, Material, Primitive, PrimitiveCollection, PrimitiveType,
+  Geometry, GeometryAttribute, GeometryInstance, GroundPrimitive, Material, Primitive, PrimitiveCollection, PrimitiveType,
 } from 'cesium'
-import { buildVegetation } from './vegetation.js'
+import { buildVegetation, makeRoadClearance } from './vegetation.js'
+import { buildGroundCover } from './ground-detail.js'
 
 const TILEJSON_URL = 'https://tiles.openfreemap.org/planet'
 const ZOOM = 14
@@ -462,7 +463,7 @@ function addStreets(layer, mesh, groundAt, streetDensity, northAmericanPaint) {
   }
 }
 
-function buildTile(data, tile, groundAt, maxFeatures, material) {
+function buildTile(data, tile, groundAt, maxFeatures, material, showCover) {
   const vector = new VectorTile(new PbfReader(data))
   const buildingLayer = vector.layers.building
   tile.extent = buildingLayer?.extent ?? vector.layers.transportation?.extent ?? 4096
@@ -481,10 +482,12 @@ function buildTile(data, tile, groundAt, maxFeatures, material) {
   const center = fromTilePosition(tile, tile.extent * 0.5, tile.extent * 0.5)
   const northAmericanPaint = center.lon > -135 && center.lon < -54 && center.lat > 14 && center.lat < 70
   addStreets(vector.layers.transportation, mesh, groundAt, buildingLayer?.length ?? 0, northAmericanPaint)
-  const occupied = (x, y) => tile.cells[gridIndex(y, tile.extent) * GRID_SIZE + gridIndex(x, tile.extent)]
+  const nearRoad = makeRoadClearance(vector.layers.transportation, tile, ZOOM)
+  const occupied = (x, y) => nearRoad(x, y) || tile.cells[gridIndex(y, tile.extent) * GRID_SIZE + gridIndex(x, tile.extent)]
     .some(building => contains(building, x, y))
   const vegetation = buildVegetation(vector.layers.landcover, tile, groundAt, ZOOM,
     Math.min(320, Math.floor(maxFeatures / 10)), occupied)
+  const cover = showCover ? buildGroundCover(vector.layers.landcover, tile, ZOOM, maxFeatures > 2800 ? 85 : 44) : undefined
   const geometry = mesh.finish()
   const buildings = geometry && new Primitive({
     geometryInstances: new GeometryInstance({ geometry }),
@@ -500,7 +503,7 @@ function buildTile(data, tile, groundAt, maxFeatures, material) {
     compressVertices: false,
     vertexCacheOptimize: false,
   })
-  return { buildings, vegetation }
+  return { buildings, vegetation, cover }
 }
 
 function intersectWall(building, ax, ay, bx, by, z0, z1, best) {
@@ -538,6 +541,7 @@ export class CityBuildings {
     this.scene = scene
     this.loadGroundSampler = loadGroundSampler
     this.layers = scene.primitives.add(new PrimitiveCollection({ show: false }))
+    this.coverLayers = scene.groundPrimitives.add(new PrimitiveCollection({ show: false }))
     this.credit = new Credit(BUILDING_CREDIT, true)
     this.photoMask = new Material({
       fabric: {
@@ -705,14 +709,18 @@ export class CityBuildings {
 
   placeTile(tile, data, sample) {
     const geometry = { x: tile.x, y: tile.y }
-    const { buildings, vegetation } = buildTile(data, geometry, sample, this.config.features, this.photoMask)
+    const { buildings, vegetation, cover } = buildTile(data, geometry, sample, this.config.features, this.photoMask,
+      this.config !== QUALITY.low && GroundPrimitive.supportsMaterials(this.scene))
     const visible = this.wanted.has(tile.key)
     if (tile.primitive) this.layers.remove(tile.primitive)
     if (tile.vegetation) this.layers.remove(tile.vegetation)
+    if (tile.cover) this.coverLayers.remove(tile.cover)
     if (buildings) buildings.show = visible
     if (vegetation) vegetation.show = visible
+    if (cover) cover.show = visible
     tile.primitive = buildings ? this.layers.add(buildings) : undefined
     tile.vegetation = vegetation ? this.layers.add(vegetation) : undefined
+    tile.cover = cover ? this.coverLayers.add(cover) : undefined
     Object.assign(tile, geometry, { ready: true })
     this.scene.requestRender()
   }
@@ -720,6 +728,7 @@ export class CityBuildings {
   setRendering(render) {
     this.renderEnabled = render
     const visible = Boolean(render && this.inRange)
+    this.coverLayers.show = visible && this.coverInRange
     if (this.layers.show !== visible) {
       this.layers.show = visible
       const credits = this.scene.frameState.creditDisplay
@@ -731,6 +740,7 @@ export class CityBuildings {
 
   update(lat, lon, height) {
     this.inRange = height <= this.config.height && Math.abs(lat) < MAX_LATITUDE
+    this.coverInRange = height <= 155
     this.setRendering(this.renderEnabled !== false)
     if (!this.inRange) return
     const now = performance.now()
@@ -755,6 +765,7 @@ export class CityBuildings {
       const wanted = this.wanted.has(tile.key)
       if (tile.primitive) tile.primitive.show = wanted
       if (tile.vegetation) tile.vegetation.show = wanted
+      if (tile.cover) tile.cover.show = wanted
       if (!wanted && !tile.ready) this.remove(tile)
     }
     for (const tile of candidates) {
@@ -783,6 +794,7 @@ export class CityBuildings {
     tile.controller.abort()
     if (tile.primitive) this.layers.remove(tile.primitive)
     if (tile.vegetation) this.layers.remove(tile.vegetation)
+    if (tile.cover) this.coverLayers.remove(tile.cover)
     this.tiles.delete(tile.key)
   }
 
@@ -873,6 +885,7 @@ export class CityBuildings {
     for (const tile of this.tiles.values()) this.remove(tile)
     if (this.layers.show) this.scene.frameState.creditDisplay.removeStaticCredit(this.credit)
     this.scene.primitives.remove(this.layers)
+    this.scene.groundPrimitives.remove(this.coverLayers)
     this.photoMask.destroy()
   }
 }

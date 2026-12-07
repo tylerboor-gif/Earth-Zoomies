@@ -29,6 +29,7 @@ import { AddressAerial, createChicagoAerial } from './address-aerial.js'
 import { CLOUD_GATE, createChicagoLandmark } from './chicago-landmark.js'
 import { GoogleScenery } from './google-scenery.js'
 import { PhotoDistricts } from './photo-world.js'
+import { createGroundDetail } from './ground-detail.js'
 
 const TERRARIUM_URL = 'https://elevation-tiles-prod.s3.amazonaws.com/terrarium'
 const BUNDLED_TERRAIN = `${import.meta.env.BASE_URL}world/terrain/`
@@ -318,6 +319,7 @@ export class EarthWorld {
     this.terrain = this.terrainTiles.provider(() => this.scene.requestRender())
     this.buildings = new CityBuildings(this.scene, (x, y, level) => this.terrainTiles.samplerForTile(x, y, level))
     this.photographs = new PhotoDistricts(this.scene, regions => this.buildings.setPhotoCoverage(regions))
+    this.terrainDetail = createGroundDetail()
     this.neutralFov = this.scene.camera.frustum.fov
     this.setQuality('balanced')
     this.hasTerrain = false
@@ -392,17 +394,44 @@ export class EarthWorld {
   }
 
   setQuality(value) {
+    if (this.quality === value) return
+    this.quality = value
     const quality = QUALITY[value] ?? QUALITY.balanced
+    this.balanceResolution = value === 'balanced'
+    this.frameSeconds = 0
+    this.frames = 0
+    this.fastWindows = 0
     this.viewer.resolutionScale = quality.resolution
     this.scene.globe.maximumScreenSpaceError = quality.error
     this.scene.globe.tileCacheSize = quality.cache
     this.scene.globe.showGroundAtmosphere = value !== 'low'
+    const detail = value === 'low' ? undefined : this.terrainDetail
+    if (this.scene.globe.material !== detail) this.scene.globe.material = detail
+    this.terrainDetail.uniforms.grainStrength = value === 'high' ? .85 : .66
     this.scene.msaaSamples = 1
     this.buildings.setQuality(value)
     this.photographs.setQuality(value)
     this.google.setQuality(value)
     this.addressAerial?.setQuality(value)
     this.scene.requestRender()
+  }
+
+  tuneResolution(dt) {
+    if (!this.balanceResolution || dt <= 0) return
+    this.frameSeconds += Math.min(dt, .09)
+    this.frames++
+    if (this.frameSeconds < 2.3) return
+    const interval = this.frameSeconds / this.frames
+    this.frameSeconds = 0
+    this.frames = 0
+    this.fastWindows = interval <= .019 ? this.fastWindows + 1 : 0
+    const oldScale = this.viewer.resolutionScale
+    const nextScale = interval > .029 ? Math.max(.64, oldScale - .055)
+      : this.fastWindows >= 2 ? Math.min(QUALITY.balanced.resolution, oldScale + .035) : oldScale
+    if (nextScale !== oldScale) {
+      this.viewer.resolutionScale = nextScale
+      this.fastWindows = 0
+    }
   }
 
   orbit(elapsed) {
@@ -675,6 +704,7 @@ export class EarthWorld {
     this.addressAerial.destroy()
     this.photographs.dispose()
     this.buildings.dispose()
+    this.terrainDetail.destroy()
     this.viewer.destroy()
   }
 }

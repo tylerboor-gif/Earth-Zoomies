@@ -557,6 +557,7 @@ function animate(now) {
   }
 
   const playing = state.screen === 'playing'
+  if (playing && !state.pendingDrop) world.tuneResolution(dt)
   const firstPerson = state.camera === 'first'
   const running = pressed('ShiftLeft', 'ShiftRight')
   const forwardInput = Number(pressed('KeyW', 'ArrowUp')) - Number(pressed('KeyS', 'ArrowDown'))
