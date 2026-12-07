@@ -1,10 +1,12 @@
 import { VectorTile, classifyRings } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
 import earcut from 'earcut'
+import { cityFragmentShader } from './city-material.js'
 import {
   Appearance, BoundingSphere, Cartesian2, Cartesian3, Color, ComponentDatatype, Credit,
   Geometry, GeometryAttribute, GeometryInstance, Material, Primitive, PrimitiveCollection, PrimitiveType,
 } from 'cesium'
+import { buildVegetation } from './vegetation.js'
 
 const TILEJSON_URL = 'https://tiles.openfreemap.org/planet'
 const ZOOM = 14
@@ -28,6 +30,8 @@ const BUILDING_COLORS = [
 ]
 const ROOF_COLORS = [[71, 74, 80], [86, 79, 73], [105, 99, 90], [72, 83, 89], [95, 73, 68]]
 const ROAD_WIDTHS = { motorway: 17, trunk: 14, primary: 11, secondary: 9, tertiary: 8, minor: 6, service: 4, track: 3 }
+const FOOTPATH_WIDTHS = { pedestrian: 4.2, footway: 1.55, cycleway: 2.45, path: 1.20, steps: 1.30 }
+const ROOF_COORDINATE = -8192
 const BUILDING_CREDIT = 'Buildings and streets © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> · <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a>'
 
 const photoMaskSource = `
@@ -67,92 +71,15 @@ out vec4 v_color;
 out vec2 v_st;
 flat out vec3 v_facade;
 out vec2 v_geographic;
-out float v_distance;
+out vec3 v_eyePosition;
 void main() {
     vec4 position = czm_computePosition();
     v_color = color;
     v_st = st;
     v_facade = facade;
     v_geographic = geographic;
-    v_distance = length((czm_modelViewRelativeToEye * position).xyz);
+    v_eyePosition = (czm_modelViewRelativeToEye * position).xyz;
     gl_Position = czm_modelViewProjectionRelativeToEye * position;
-}`
-
-const fragmentShaderSource = `
-in vec4 v_color;
-in vec2 v_st;
-flat in vec3 v_facade;
-in vec2 v_geographic;
-in float v_distance;
-float surfaceNoise(vec2 cell) {
-    return fract(52.9829189 * fract(dot(cell, vec2(0.06711056, 0.00583715))));
-}
-void main() {
-    if (v_facade.z > 0.0 && coveredByPhoto(v_facade.xy)) discard;
-    vec3 surface = v_color.rgb;
-    if (v_st.y >= 0.0) {
-        float style = v_facade.z;
-        float stagger = fract((v_facade.x + v_facade.y) * 933.0);
-        vec2 scale = style < 1.5 ? vec2(2.7, 3.0) : style < 2.5 ? vec2(3.15, 3.25) : vec2(1.95, 3.9);
-        vec2 floorGrid = v_st / scale;
-        floorGrid.x += stagger * 0.47;
-        vec2 windowCell = abs(fract(floorGrid) - vec2(0.5));
-        vec2 edges = max(fwidth(floorGrid), vec2(0.005));
-        vec2 opening = style < 1.5 ? vec2(0.25, 0.29) : style < 2.5 ? vec2(0.35, 0.28) : vec2(0.46, 0.42);
-        vec2 windowMask = 1.0 - smoothstep(opening - edges, opening + edges, windowCell);
-        float detail = 1.0 - smoothstep(0.09, 0.34, max(edges.x, edges.y));
-        float glass = windowMask.x * windowMask.y * detail;
-        float shade = surfaceNoise(floor(floorGrid) + stagger * 64.0);
-        float reflectedSky = clamp((floorGrid.y + 1.0) * 0.05, 0.05, 0.36);
-        float reflectionBand = smoothstep(0.18, 0.98, fract((v_st.x * 0.041 + v_st.y * 0.019) + stagger));
-        vec3 reflection = surface * (0.28 + shade * 0.21) + vec3(0.042, 0.068, 0.097)
-            + vec3(0.20, 0.27, 0.32) * (reflectedSky + reflectionBand * 0.15);
-        if (style < 1.5) {
-            float clapboard = step(0.49, stagger);
-            vec2 courses = v_st / mix(vec2(0.31, 0.115), vec2(4.5, 0.205), clapboard);
-            courses.x += (1.0 - clapboard) * 0.5 * mod(floor(courses.y), 2.0);
-            float grout = mix(smoothstep(0.04, 0.09, fract(courses.x)), 1.0, clapboard)
-                * smoothstep(0.045, 0.18, fract(courses.y));
-            float masonry = 1.0 - smoothstep(0.12, 0.35, max(fwidth(courses.x), fwidth(courses.y)));
-            surface *= 1.0 - (1.0 - grout) * 0.22 * masonry;
-            surface *= 0.95 + surfaceNoise(floor(courses)) * 0.10 * masonry;
-            float baseSkirting = 1.0 - smoothstep(0.58, 0.86, v_st.y);
-            surface = mix(surface, surface * 0.52 + vec3(0.085), baseSkirting);
-            float trim = (1.0 - smoothstep(0.06, 0.12, max(windowCell.x - opening.x, windowCell.y - opening.y))) * detail;
-            surface = mix(surface, min(vec3(1.0), surface * 0.65 + vec3(0.24)), max(0.0, trim - glass) * 0.68);
-        } else if (style < 2.5) {
-            vec2 panels = v_st / vec2(1.0, 0.42);
-            float mortar = smoothstep(0.01, 0.065, fract(panels.x)) * smoothstep(0.02, 0.1, fract(panels.y));
-            float stone = 1.0 - smoothstep(0.12, 0.38, max(fwidth(panels.x), fwidth(panels.y)));
-            surface *= 0.93 + (surfaceNoise(floor(panels)) * 0.08 + mortar * 0.09) * stone;
-        } else {
-            float alloy = smoothstep(0.42, 0.51, max(windowCell.x, windowCell.y)) * detail;
-            surface = mix(surface, vec3(0.47, 0.53, 0.55), alloy * 0.39);
-        }
-        float sill = smoothstep(0.46, 0.49, abs(fract(floorGrid.y) - 0.5));
-        surface *= 1.0 - sill * 0.08 * detail;
-        surface = mix(surface, reflection, glass);
-    } else if (v_facade.z > 0.0) {
-        vec4 imagery = buildingRoofPhoto(v_facade.xy, v_geographic);
-        vec2 tileMeters = v_geographic * 5200000.0;
-        vec2 roofing = tileMeters / vec2(0.40, 0.22);
-        roofing.x += mod(floor(roofing.y), 2.0) * 0.5;
-        float definition = 1.0 - smoothstep(0.22, 0.7, max(fwidth(roofing.x), fwidth(roofing.y)));
-        float roofingJoints = smoothstep(0.035, 0.13, fract(roofing.y)) * smoothstep(0.02, 0.075, fract(roofing.x));
-        float materialVariation = surfaceNoise(floor(roofing));
-        float roofDetail = 0.91 + (roofingJoints * 0.09 + materialVariation * 0.06) * definition;
-        surface *= roofDetail;
-        surface = mix(surface, imagery.rgb, imagery.a);
-    } else if (v_st.y <= -2.0) {
-        float edge = smoothstep(0.42, 0.49, abs(v_st.x - 0.5));
-        surface = mix(surface, vec3(0.43, 0.43, 0.39), edge * 0.7);
-        float center = 1.0 - smoothstep(0.012, max(0.018, fwidth(v_st.x) + 0.012), abs(v_st.x - 0.5));
-        float dash = step(0.58, fract(-v_st.y / 8.0));
-        float marking = center * dash * (1.0 - smoothstep(0.02, 0.12, fwidth(v_st.x)));
-        surface = mix(surface, vec3(0.78, 0.73, 0.57), marking * 0.75);
-    }
-    float haze = smoothstep(650.0, 5500.0, v_distance) * 0.44;
-    out_FragColor = vec4(mix(surface, vec3(0.59, 0.70, 0.80), haze), 1.0);
 }`
 
 const wrapped = x => ((x % TILES) + TILES) % TILES
@@ -284,7 +211,8 @@ function decodedBuildings(layer, maximum) {
       // Adjacent vector tiles contain a small overlap. Assign each footprint to its center tile.
       if (x < 0 || x >= layer.extent || y < 0 || y >= layer.extent) continue
       const area = (bounds[2] - bounds[0]) * (bounds[3] - bounds[1])
-      decoded.push({ rings, bounds, x, y, color, bottom, height, prominence: height * Math.sqrt(area) })
+      const seed = (Math.abs(feature.id ?? i) % 113) / 113
+      decoded.push({ rings, bounds, x, y, color, bottom, height, seed, prominence: height * Math.sqrt(area) })
     }
   }
   if (decoded.length > maximum) {
@@ -340,6 +268,16 @@ function buildingAltitude(building, tile, groundAt) {
   }
 }
 
+function roadJoin(normal, adjacent) {
+  if (!adjacent) return normal
+  const x = normal.x + adjacent.x
+  const y = normal.y + adjacent.y
+  const scale = Math.hypot(x, y)
+  if (scale < 0.5) return normal
+  const miter = Math.max(scale * 0.65, x * normal.x + y * normal.y)
+  return { x: x / miter, y: y / miter }
+}
+
 function geometryBuilder(tile) {
   const positions = []
   const coords = []
@@ -355,7 +293,7 @@ function geometryBuilder(tile) {
   let anchorLat = 0
   let facadeType = 0
 
-  function vertex(x, y, altitude, shade, color, u = 0, v = -1) {
+  function vertex(x, y, altitude, shade, color, u = 0, v = ROOF_COORDINATE) {
     const lon = 2 * Math.PI * ((tile.x * tile.extent + x) * tileScale - 0.5)
     const lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (tile.y * tile.extent + y) * tileScale)))
     Cartesian3.fromRadians(lon, lat, altitude, undefined, scratch)
@@ -364,14 +302,20 @@ function geometryBuilder(tile) {
     coords.push(u, v)
     colors.push(Math.round(color[0] * shade), Math.round(color[1] * shade), Math.round(color[2] * shade), 255)
     facade.push(anchorLon, anchorLat, facadeType)
-    geographic.push(lon - Math.fround(anchorLon), lat - Math.fround(anchorLat))
+    geographic.push(facadeType > 0 ? lon - Math.fround(anchorLon) : 0,
+      facadeType > 0 ? lat - Math.fround(anchorLat) : 0)
     return index
   }
 
   function footprint(item) {
     anchorLon = 2 * Math.PI * ((tile.x * tile.extent + item.x) * tileScale - 0.5)
     anchorLat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (tile.y * tile.extent + item.y) * tileScale)))
-    facadeType = item.height <= 15 ? 1 : item.height < 48 ? 2 : 3
+    const width = (item.bounds[2] - item.bounds[0]) * metersPerUnit
+    const depth = (item.bounds[3] - item.bounds[1]) * metersPerUnit
+    facadeType = item.height <= 13 && Math.max(width, depth) < 26 ? 1
+      : item.height < 18 && Math.min(width, depth) > 22 ? 5
+        : item.height < 42 ? 2
+          : item.seed < 0.30 ? 4 : 3
     if (item.gable) {
       const roofColor = ROOF_COLORS[Math.floor(Math.abs(item.x * 0.7 + item.y * 1.8)) % ROOF_COLORS.length]
       for (const [index, triangle] of item.gable.triangles.entries()) {
@@ -402,9 +346,10 @@ function geometryBuilder(tile) {
         const width = distance * metersPerUnit
         const topA = a.z ?? item.roof
         const topB = b.z ?? item.roof
-        const shade = 0.78 + (dx * 0.12 - dy * 0.15) / distance
-        const index = vertex(a.x, a.y, item.wallBase, shade, item.color, u, 0)
-        vertex(b.x, b.y, item.wallBase, shade, item.color, u + width, 0)
+        const shade = 0.76 + (dx * 0.15 - dy * 0.18) / distance
+        const base = item.wallBase - item.floor
+        const index = vertex(a.x, a.y, item.wallBase, shade, item.color, u, base)
+        vertex(b.x, b.y, item.wallBase, shade, item.color, u + width, base)
         vertex(b.x, b.y, topB, shade, item.color, u + width, topB - item.floor)
         vertex(a.x, a.y, topA, shade, item.color, u, topA - item.floor)
         indices.push(index, index + 1, index + 2, index, index + 2, index + 3)
@@ -414,8 +359,16 @@ function geometryBuilder(tile) {
     facadeType = 0
   }
 
-  function road(line, width, raise, color, groundAt) {
-    const halfWidth = width / (2 * metersPerUnit)
+  function road(line, { width, shoulder, raise, color, role }, groundAt) {
+    const halfWidth = width * 0.5 + shoulder
+    const offset = halfWidth / metersPerUnit
+    const normals = line.slice(1).map((b, index) => {
+      const a = line[index]
+      const length = Math.hypot(b.x - a.x, b.y - a.y)
+      return length ? { x: (a.y - b.y) / length, y: (b.x - a.x) / length } : undefined
+    })
+    anchorLon = width * 0.5
+    anchorLat = shoulder
     let travel = 0
     for (let i = 1; i < line.length; i++) {
       const a = line[i - 1]
@@ -426,8 +379,7 @@ function geometryBuilder(tile) {
       if (!length) continue
       const distance = length * metersPerUnit
       const pieces = Math.ceil(distance / 44)
-      const ox = -dy / length * halfWidth
-      const oy = dx / length * halfWidth
+      const normal = normals[i - 1]
       for (let part = 0; part < pieces; part++) {
         const sx = a.x + dx * part / pieces
         const sy = a.y + dy * part / pieces
@@ -436,23 +388,31 @@ function geometryBuilder(tile) {
         const cx = (sx + tx) / 2
         const cy = (sy + ty) / 2
         if (cx < 0 || cy < 0 || cx >= tile.extent || cy >= tile.extent) continue
+        const from = part === 0 ? roadJoin(normal, normals[i - 2]) : normal
+        const to = part === pieces - 1 ? roadJoin(normal, normals[i]) : normal
+        const ox = from.x * offset
+        const oy = from.y * offset
+        const px = to.x * offset
+        const py = to.y * offset
         const z0 = groundAt(sx / tile.extent, sy / tile.extent) + raise
         const z1 = groundAt(tx / tile.extent, ty / tile.extent) + raise
-        const dash0 = width >= 8 ? -2 - travel - distance * part / pieces : -1
-        const dash1 = width >= 8 ? -2 - travel - distance * (part + 1) / pieces : -1
-        const index = vertex(sx + ox, sy + oy, z0, 1, color, 0, dash0)
-        vertex(sx - ox, sy - oy, z0, 1, color, 1, dash0)
-        vertex(tx - ox, ty - oy, z1, 1, color, 1, dash1)
-        vertex(tx + ox, ty + oy, z1, 1, color, 0, dash1)
+        const dash0 = -3 - travel - distance * part / pieces
+        const dash1 = -3 - travel - distance * (part + 1) / pieces
+        facadeType = -role
+        const index = vertex(sx + ox, sy + oy, z0, 1, color, -halfWidth, dash0)
+        vertex(sx - ox, sy - oy, z0, 1, color, halfWidth, dash0)
+        vertex(tx - px, ty - py, z1, 1, color, halfWidth, dash1)
+        vertex(tx + px, ty + py, z1, 1, color, -halfWidth, dash1)
         indices.push(index, index + 1, index + 2, index, index + 2, index + 3)
         if (raise > 2.5) {
+          facadeType = 0
           const deck = vertex(sx + ox, sy + oy, z0 - 0.85, 0.63, color)
-          vertex(tx + ox, ty + oy, z1 - 0.85, 0.63, color)
-          vertex(tx + ox, ty + oy, z1, 0.79, color)
+          vertex(tx + px, ty + py, z1 - 0.85, 0.63, color)
+          vertex(tx + px, ty + py, z1, 0.79, color)
           vertex(sx + ox, sy + oy, z0, 0.79, color)
           vertex(sx - ox, sy - oy, z0 - 0.85, 0.63, color)
-          vertex(tx - ox, ty - oy, z1 - 0.85, 0.63, color)
-          vertex(tx - ox, ty - oy, z1, 0.79, color)
+          vertex(tx - px, ty - py, z1 - 0.85, 0.63, color)
+          vertex(tx - px, ty - py, z1, 0.79, color)
           vertex(sx - ox, sy - oy, z0, 0.79, color)
           indices.push(deck, deck + 1, deck + 2, deck, deck + 2, deck + 3,
             deck + 4, deck + 5, deck + 6, deck + 4, deck + 6, deck + 7)
@@ -460,6 +420,7 @@ function geometryBuilder(tile) {
       }
       travel += distance
     }
+    facadeType = 0
   }
 
   function finish() {
@@ -482,17 +443,22 @@ function geometryBuilder(tile) {
   return { footprint, road, finish }
 }
 
-function addStreets(layer, mesh, groundAt) {
+function addStreets(layer, mesh, groundAt, streetDensity, northAmericanPaint) {
   if (!layer) return
   for (let i = 0; i < layer.length; i++) {
     const feature = layer.feature(i)
     const tags = feature.properties
-    const width = ROAD_WIDTHS[tags.class]
+    const walking = tags.class === 'path'
+    const width = walking ? FOOTPATH_WIDTHS[tags.subclass] : ROAD_WIDTHS[tags.class]
     if (feature.type !== 2 || !Number.isFinite(width) || tags.brunnel === 'tunnel' || tags.indoor || tags.layer < 0) continue
-    const raise = tags.brunnel === 'bridge' ? clamp(Number(tags.layer) * 4.2 || 4.2, 3.6, 14) : 0.45
-    const color = tags.class === 'track' || ['dirt', 'gravel', 'ground', 'unpaved'].includes(tags.surface)
-      ? [123, 106, 85] : [89, 93, 96]
-    for (const line of feature.loadGeometry()) mesh.road(line, width, raise, color, groundAt)
+    const raised = tags.brunnel === 'bridge'
+    const raise = raised ? clamp(Number(tags.layer) * 4.2 || 4.2, 3.6, 14) : 0.31 + width * 0.008
+    const dirt = tags.class === 'track' || ['dirt', 'gravel', 'ground', 'unpaved', 'grass'].includes(tags.surface)
+    const role = dirt ? 3 : walking ? 4 : width < 8 ? 2 : northAmericanPaint && !tags.oneway ? 1 : 5
+    const shoulder = streetDensity > 190 && !raised && !dirt && width >= 6
+      && !['motorway', 'trunk'].includes(tags.class) ? Math.min(2.2, 0.65 + width * 0.105) : 0
+    const color = dirt ? [122, 106, 85] : walking ? [128, 124, 113] : [89, 93, 96]
+    for (const line of feature.loadGeometry()) mesh.road(line, { width, shoulder, raise, color, role }, groundAt)
   }
 }
 
@@ -512,15 +478,20 @@ function buildTile(data, tile, groundAt, maxFeatures, material) {
     tile.maxRoof = Math.max(tile.maxRoof, building.roof)
     mesh.footprint(building)
   }
-  addStreets(vector.layers.transportation, mesh, groundAt)
+  const center = fromTilePosition(tile, tile.extent * 0.5, tile.extent * 0.5)
+  const northAmericanPaint = center.lon > -135 && center.lon < -54 && center.lat > 14 && center.lat < 70
+  addStreets(vector.layers.transportation, mesh, groundAt, buildingLayer?.length ?? 0, northAmericanPaint)
+  const occupied = (x, y) => tile.cells[gridIndex(y, tile.extent) * GRID_SIZE + gridIndex(x, tile.extent)]
+    .some(building => contains(building, x, y))
+  const vegetation = buildVegetation(vector.layers.landcover, tile, groundAt, ZOOM,
+    Math.min(320, Math.floor(maxFeatures / 10)), occupied)
   const geometry = mesh.finish()
-  if (!geometry) return undefined
-  return new Primitive({
+  const buildings = geometry && new Primitive({
     geometryInstances: new GeometryInstance({ geometry }),
     appearance: new Appearance({
       material,
       vertexShaderSource,
-      fragmentShaderSource,
+      fragmentShaderSource: cityFragmentShader,
       translucent: false,
       renderState: { depthTest: { enabled: true }, depthMask: true },
     }),
@@ -529,6 +500,7 @@ function buildTile(data, tile, groundAt, maxFeatures, material) {
     compressVertices: false,
     vertexCacheOptimize: false,
   })
+  return { buildings, vegetation }
 }
 
 function intersectWall(building, ax, ay, bx, by, z0, z1, best) {
@@ -711,8 +683,9 @@ export class CityBuildings {
         this.remove(tile)
         return
       }
-      const primitive = buildTile(data, tile, sample, this.config.features, this.photoMask)
-      if (primitive) tile.primitive = this.layers.add(primitive)
+      const { buildings, vegetation } = buildTile(data, tile, sample, this.config.features, this.photoMask)
+      if (buildings) tile.primitive = this.layers.add(buildings)
+      if (vegetation) tile.vegetation = this.layers.add(vegetation)
       tile.ready = true
       this.scene.requestRender()
     } catch {
@@ -760,6 +733,7 @@ export class CityBuildings {
     for (const tile of this.tiles.values()) {
       const wanted = this.wanted.has(tile.key)
       if (tile.primitive) tile.primitive.show = wanted
+      if (tile.vegetation) tile.vegetation.show = wanted
       if (!wanted && !tile.ready) this.remove(tile)
     }
     for (const tile of candidates) {
@@ -787,6 +761,7 @@ export class CityBuildings {
     if (this.tiles.get(tile.key) !== tile) return
     tile.controller.abort()
     if (tile.primitive) this.layers.remove(tile.primitive)
+    if (tile.vegetation) this.layers.remove(tile.vegetation)
     this.tiles.delete(tile.key)
   }
 

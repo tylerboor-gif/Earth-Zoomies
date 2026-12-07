@@ -37,6 +37,7 @@ const state = {
   target: null,
   calloutTime: 0,
   bank: 0,
+  lookImpulse: 0,
   cursorFree: false,
   showHUD: true,
 }
@@ -67,6 +68,7 @@ let hudClock = 0
 let lastBoom = 0
 let lastImpact = 0
 let lastMode
+let lastCrashPhase
 let dropSequence = 0
 let effectScreen
 let cityCount = 0
@@ -222,6 +224,7 @@ async function dropAt(place, opening = false) {
   state.pendingDrop = true
   state.cruiseSpeed = null
   state.bank = 0
+  state.lookImpulse = 0
   lastMode = null
   state.camera = 'first'
   const destination = simPosition(place)
@@ -235,6 +238,7 @@ async function dropAt(place, opening = false) {
     state.drop = { lat: origin.lat, lon: origin.lon, ground, elapsed: 0, name: place.name, revealed: false }
     flight.drop({ ...origin, ground, altitude: ground + DROP_HEIGHT, heading, cinematic: true, maxDropDrift: 38 })
     flight.pitch = -.79
+    world.resetFollowCamera()
   }
 
   startDrop(world.getGround(lat, lon) ?? 0)
@@ -266,7 +270,9 @@ function recoverFlight() {
   state.openingDrop = false
   state.cruiseSpeed = null
   state.bank = 0
+  state.lookImpulse = 0
   flight.recover(world.recoveryPosition(flight.lat, flight.lon, flight.altitude, flight.ground))
+  world.resetFollowCamera()
   announce('Recovered to a hover', 3)
 }
 
@@ -435,7 +441,7 @@ document.addEventListener('mousemove', event => {
   if (state.screen !== 'playing' || state.cursorFree || (!pointerLocked() && !dragging)) return
   const scale = settings.sensitivity * .0023
   flight.look(event.movementX * scale, -event.movementY * scale)
-  state.bank = Math.max(-.32, Math.min(.32, state.bank + event.movementX * .003))
+  state.lookImpulse = Math.max(-.24, Math.min(.24, state.lookImpulse + event.movementX * .003))
 })
 window.addEventListener('blur', clearMovement)
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause() })
@@ -468,6 +474,7 @@ window.addEventListener('keydown', event => {
   if (event.code === 'KeyV' && !event.repeat) {
     state.camera = state.camera === 'chase' ? 'first' : 'chase'
     state.openingDrop = false
+    world.resetFollowCamera()
   }
   if (event.code === 'KeyF' && !event.repeat && flight.mode === 'flight') {
     state.cruiseSpeed = state.cruiseSpeed === null && flight.forwardSpeed > 0 ? flight.forwardSpeed : null
@@ -513,7 +520,8 @@ function updateHUD() {
   byId('altitude').textContent = number.format(shownAltitude)
   byId('altitude-unit').textContent = imperial ? ' FT' : ' M'
   byId('mach').textContent = `Mach ${flight.mach.toFixed(2)}`
-  const labels = { drop: 'Free fall', crash: 'Recovering', ground: 'On foot', jump: 'Jumping', flight: 'In flight' }
+  const labels = { drop: 'Free fall', crash: flight.crashPhase === 'stunned' ? 'Stunned'
+    : flight.crashPhase === 'rebound' ? 'Crash' : 'Recovering', ground: 'On foot', jump: 'Jumping', flight: 'In flight' }
   const mode = flight.mode === 'flight' && flight.mach >= 1 ? 'Supersonic' : labels[flight.mode]
   byId('flight-mode').textContent = mode
   const view = state.camera === 'first' ? 'First person' : 'Chase camera'
@@ -550,22 +558,28 @@ function animate(now) {
   const playing = state.screen === 'playing'
   const firstPerson = state.camera === 'first'
   const running = pressed('ShiftLeft', 'ShiftRight')
+  const forwardInput = Number(pressed('KeyW', 'ArrowUp')) - Number(pressed('KeyS', 'ArrowDown'))
+  const strafeInput = Number(pressed('KeyD', 'ArrowRight')) - Number(pressed('KeyA', 'ArrowLeft'))
   const drop = state.drop
   const motion = settings['speed-effects']
   let impact = 0
   if (playing && !state.pendingDrop) {
     if (flight.mode === 'drop' && drop) drop.elapsed += dt
-    const forward = Number(pressed('KeyW', 'ArrowUp')) - Number(pressed('KeyS', 'ArrowDown'))
-    const strafe = Number(pressed('KeyD', 'ArrowRight')) - Number(pressed('KeyA', 'ArrowLeft'))
     const brake = pressed('KeyX')
-    if (brake || forward < 0) state.cruiseSpeed = null
+    if (brake || forwardInput < 0) state.cruiseSpeed = null
     flight.step(dt, {
-      forward: state.cruiseSpeed === null ? forward : 0, strafe, run: running,
+      forward: state.cruiseSpeed === null ? forwardInput : 0, strafe: strafeInput, run: running,
       brake, jump: pressed('Space'), jumpPressed, ascend: pressed('Space'), descend: pressed('KeyC'),
       cruiseSpeed: state.cruiseSpeed,
     }, sampleLandingSurface, traceBuildings, resolveBuildingInterior)
     jumpPressed = false
-    state.bank *= Math.exp(-dt * 4)
+    state.lookImpulse *= Math.exp(-dt * 5)
+    const headingError = flight.heading - (flight.travelHeading ?? flight.heading)
+    const turn = Math.atan2(Math.sin(headingError), Math.cos(headingError))
+    const bank = flight.mode === 'flight' ? turn * .56 + flight.sideSpeed / (20 + flight.speed) * .55
+      : strafeInput * .10
+    const bankTarget = Math.max(-.68, Math.min(.68, bank + state.lookImpulse))
+    state.bank += (bankTarget - state.bank) * (1 - Math.exp(-dt * 6))
     if (flight.mode === 'ground' && lastMode !== 'ground') {
       state.cruiseSpeed = null
       if (state.openingDrop) {
@@ -586,7 +600,7 @@ function animate(now) {
       drop.revealed = true
       announce(drop.name, 2.5)
     }
-    if (flight.mode === 'flight' && lastMode !== 'flight') announce('Shift + W to boost · X to hover · C to descend', 4)
+    if (flight.mode === 'flight' && lastMode !== 'flight' && lastMode !== 'crash') announce('Shift + W to boost · X to hover · C to descend', 4)
     if (lastBoom !== flight.boomCount) announce('Sound barrier crossed', 2)
     if (lastImpact !== flight.impactCount) {
       impact = flight.impact
@@ -595,9 +609,11 @@ function animate(now) {
       const kind = flight.impactKind === 'wall' ? 'Building impact' : flight.mode === 'crash' ? 'Crash landing' : 'Hard landing'
       announce(`${kind} · ${speed} ${imperial ? 'mph' : 'km/h'} · Suit wear ${number.format(flight.wear * 100)}%`, 3.2)
     }
+    if (flight.crashPhase !== lastCrashPhase && flight.crashPhase === 'stunned') announce('Stunned · Controls return after recovery', 1.7)
     lastImpact = flight.impactCount
     lastBoom = flight.boomCount
     lastMode = flight.mode
+    lastCrashPhase = flight.crashPhase
     if (state.calloutTime > 0) {
       state.calloutTime -= dt
       if (state.calloutTime <= 0) callout.hidden = true
@@ -620,8 +636,13 @@ function animate(now) {
       speed: flight.speed, mach: flight.mach, wear: flight.wear,
       impact, acceleration: flight.acceleration, boosting: flight.boosting,
       crashProgress: flight.crashProgress, crashStrength: flight.crashStrength,
+      crashPhase: flight.crashPhase, impactKind: flight.impactKind,
       dropTurbulence: view?.turbulence ?? 0,
       pitch: flight.pitch, bank: state.bank, altitude: flight.altitude,
+      travelPitch: flight.travelPitch, verticalSpeed: flight.verticalSpeed, launchProgress: flight.launchProgress,
+      turnRate: flight.turnRate, forwardSpeed: flight.forwardSpeed, sideSpeed: flight.sideSpeed,
+      groundSpeed: flight.groundSpeed, heightAboveSurface: Math.max(0, flight.altitude - flight.ground),
+      pilotView: world.pilotView,
       running, boom: flight.boom, paused: !playing, speedEffects: settings['speed-effects'],
     })
     effectScreen = state.screen

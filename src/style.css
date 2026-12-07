@@ -80,7 +80,7 @@ body[data-scenery="google"] dialog::backdrop { background: linear-gradient(#0509
 .lite-button:hover { border-color: var(--lime); }
 kbd { border: 1px solid #87959986; border-radius: 3px; background: #d7eff11a; color: #f9fff9; padding: 1px 3px; font: 700 10px/1.3 ui-monospace, monospace; }
 #input-hint kbd:not(:first-child) { margin-left: 8px; }
-.capture { position: absolute; left: 50%; top: 55%; transform: translateX(-50%); color: #f5f7f1; font-size: 13px; }
+.capture { position: absolute; left: 50%; bottom: 44px; transform: translateX(-50%); color: #f5f7f1; font-size: 13px; }
 dialog {
   margin: auto;
   padding: 0;
@@ -130,6 +130,7 @@ dialog::backdrop { background: rgba(5, 9, 16, .59); backdrop-filter: blur(6px); 
   .telemetry { left: 18px; bottom: 61px; min-width: min(270px, calc(100% - 36px)); }
   .instruments { font-size: 34px; }
   .quick-controls { right: 18px; bottom: 61px; }
+  .capture { bottom: 130px; }
   #input-hint { display: none; }
   .credits { justify-content: center; }
 }

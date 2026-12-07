@@ -12,6 +12,7 @@ const RAD = Math.PI / 180;
 const GROUND_EPSILON = 0.02;
 const GRAVITY = 9.80665;
 const CRASH_DURATION = 1.8;
+const LAUNCH_DURATION = 0.72;
 const WALL_SKIN = 0.48;
 const WALL_REARM_DISTANCE = 1.8;
 const MOTION_EPSILON = 1e-7;
@@ -32,6 +33,7 @@ const atmosphere = [
 
 const clamp = (value, minimum, maximum) => Math.max(minimum, Math.min(maximum, value));
 const headingAngle = (angle) => ((angle % TAU) + TAU) % TAU;
+const headingDifference = (target, from) => headingAngle(target - from + Math.PI) - Math.PI;
 const longitudeDegrees = (angle) => ((angle + 180) % 360 + 360) % 360 - 180;
 
 function approach(value, target, delta) {
@@ -213,6 +215,11 @@ export class Flight {
     this.altitude = clamp(altitude, ground, MAX_ALTITUDE);
     this.heading = headingAngle(heading);
     this.pitch = -0.32;
+    this.steeringHeading = this.heading;
+    this.steeringPitch = 0;
+    this.travelHeading = this.heading;
+    this.travelPitch = 0;
+    this.turnRate = 0;
     this.mode = this.altitude > ground + GROUND_EPSILON ? 'drop' : 'ground';
     this.hasLanded = this.mode === 'ground';
     this.forwardSpeed = 0;
@@ -230,12 +237,16 @@ export class Flight {
     this.impactPause = 0;
     this.wallContacts = [];
     this.launchGrace = 0;
+    this.launchProgress = 0;
     this.softDrop = soft;
     this.cinematicDrop = cinematic && !soft && this.mode === 'drop';
     this.dropDrift = 0;
     this.crashHeading = this.heading;
     this.crashProgress = 0;
     this.crashStrength = 0;
+    this.crashPhase = null;
+    this.crashDuration = CRASH_DURATION;
+    this.waitForThrottleRelease = false;
 
     if (this.cinematicDrop) {
       // Begin upwind, then tie horizontal drift to distance fallen so the drop
@@ -270,6 +281,7 @@ export class Flight {
     this.hasLanded = true;
     this.pitch = 0;
     this.#stop();
+    this.launchProgress = 1;
     this.speed = 0;
     this.mach = 0;
   }
@@ -303,7 +315,9 @@ export class Flight {
     const oldMach = this.mach;
     const oldSpeed = this.speed;
     const canMove = this.impactPause <= 0;
-    const forward = canMove ? clamp(input.forward ?? 0, -1, 1) : 0;
+    const requestedForward = clamp(input.forward ?? 0, -1, 1);
+    if (this.mode !== 'crash' && requestedForward <= 0 && !Number.isFinite(input.cruiseSpeed)) this.waitForThrottleRelease = false;
+    const forward = canMove && (!this.waitForThrottleRelease || requestedForward < 0) ? requestedForward : 0;
     const strafe = canMove ? clamp(input.strafe ?? 0, -1, 1) : 0;
     const wasGrounded = this.mode === 'ground';
     const dropping = this.mode === 'drop';
@@ -317,6 +331,7 @@ export class Flight {
     this.impactPause = Math.max(0, this.impactPause - dt);
     this.boom = Math.max(0, this.boom - dt * 1.35);
     this.impact = Math.max(0, this.impact - dt * 2.1);
+    if (this.mode !== 'flight') this.turnRate = 0;
     if (this.wallContacts.length) this.wallContacts = this.wallContacts.filter(wall => nearWall(this, wall));
 
     if (wasGrounded) this.#controlGround(dt, input.run, forward, strafe, jumpPressed && canMove);
@@ -329,12 +344,13 @@ export class Flight {
     if (crashing) this.#controlCrash(dt);
     if (this.mode === 'jump') this.verticalSpeed -= GRAVITY * dt;
     if (this.mode === 'flight') this.#controlFlight(dt, input, forward, strafe);
-    this.boosting = this.mode === 'flight' && forward > 0 && Boolean(input.run) && !input.brake;
+    this.boosting = this.mode === 'flight' && this.launchProgress > 0.6 && forward > 0 && Boolean(input.run) && !input.brake;
 
     // The time multiplier is only used for travel, leaving input response and
     // real-time effects independent of the pilot's compressed flight clock.
     const flightScale = this.mode === 'flight' ? FLIGHT_TIME_SCALE : 1;
-    const horizontalForward = this.mode === 'flight' ? this.forwardSpeed * Math.cos(this.pitch) : this.forwardSpeed;
+    const steeringHeading = this.mode === 'flight' ? this.steeringHeading : this.heading;
+    const horizontalForward = this.mode === 'flight' ? this.forwardSpeed * Math.cos(this.steeringPitch) : this.forwardSpeed;
     const horizontalSpeed = Math.hypot(horizontalForward, this.sideSpeed);
     const arcRatio = EARTH_RADIUS / (EARTH_RADIUS + Math.max(0, this.altitude));
     this.groundSpeed = horizontalSpeed * arcRatio;
@@ -342,8 +358,8 @@ export class Flight {
     let altitude = Math.min(MAX_ALTITUDE, oldAltitude + this.verticalSpeed * dt * flightScale);
 
     if (travel > MOTION_EPSILON) {
-      const direction = guidedMotion ? this.crashHeading : this.heading + Math.atan2(this.sideSpeed, horizontalForward);
-      this.#sweepWalls(direction, horizontalSpeed, dt * flightScale * arcRatio, altitude, traceBuildings, guidedMotion);
+      const direction = guidedMotion ? this.crashHeading : steeringHeading + Math.atan2(this.sideSpeed, horizontalForward);
+      altitude = this.#sweepWalls(direction, horizontalSpeed, dt * flightScale * arcRatio, altitude, traceBuildings, guidedMotion) ?? altitude;
     }
 
     if (readSurface && sampleAfterTravel) height = groundHeight(this.lat, this.lon);
@@ -363,7 +379,7 @@ export class Flight {
       if (this.altitude >= MAX_ALTITUDE) this.verticalSpeed = Math.min(0, this.verticalSpeed);
 
       if (this.altitude <= this.ground + GROUND_EPSILON && (this.verticalSpeed <= 0 || this.altitude < this.ground)) {
-        if (crashing) {
+        if (this.mode === 'crash') {
           this.altitude = this.ground;
           this.verticalSpeed = this.verticalSpeed < -1.9 ? -this.verticalSpeed * 0.24 : 0;
         } else {
@@ -377,10 +393,16 @@ export class Flight {
     }
 
     if (crashing && this.crashProgress >= 1) {
+      this.crashPhase = null;
       if (this.altitude <= this.ground + GROUND_EPSILON) {
         this.mode = 'ground';
         this.altitude = this.ground;
         this.#stop();
+      } else if (this.impactKind === 'wall') {
+        this.mode = 'flight';
+        this.#stop();
+        this.steeringHeading = this.heading;
+        this.steeringPitch = 0;
       } else {
         this.mode = 'jump';
       }
@@ -389,6 +411,14 @@ export class Flight {
     const air = airAtAltitude(this.altitude);
     this.airDensity = air.density;
     this.speed = Math.hypot(this.groundSpeed / arcRatio, this.verticalSpeed);
+    this.travelPitch = Math.atan2(this.verticalSpeed, this.groundSpeed / arcRatio);
+    if (this.mode === 'crash' || cinematicFall) {
+      this.travelHeading = this.crashHeading;
+    } else {
+      const facing = this.mode === 'flight' ? this.steeringHeading : this.heading;
+      const longitudinal = this.mode === 'flight' ? this.forwardSpeed * Math.cos(this.steeringPitch) : this.forwardSpeed;
+      this.travelHeading = headingAngle(facing + Math.atan2(this.sideSpeed, longitudinal));
+    }
     this.acceleration += (clamp((this.speed - oldSpeed) / dt, -190, 190) - this.acceleration) * (1 - Math.exp(-dt * 7));
     this.mach = this.speed / air.speedOfSound;
     if (this.mode === 'flight' && oldMach < 1 && this.mach >= 1 && air.density >= 0.015) {
@@ -404,6 +434,10 @@ export class Flight {
     let headingShift = 0;
     let blocked = false;
     let impactSpeed = 0;
+    let impactEast = 0;
+    let impactNorth = 0;
+    let wallCrash = false;
+    const startingSpeed = speed;
 
     // Verify a prior contact with a short probe so held input cannot build up
     // speed across the skin and hit the same wall again. If the wall ends, or
@@ -453,7 +487,11 @@ export class Flight {
       position = { lat: outside.lat, lon: outside.lon, altitude: contactHeight };
       headingShift += contact.bearing - direction;
       const newContact = this.#touchWall({ lat: contact.lat, lon: contact.lon, altitude: contactHeight }, normalEast, normalNorth);
-      if (newContact) impactSpeed = Math.hypot(impactSpeed, inwardSpeed);
+      if (newContact) {
+        impactSpeed = Math.hypot(impactSpeed, inwardSpeed);
+        impactEast += inwardSpeed * normalEast;
+        impactNorth += inwardSpeed * normalNorth;
+      }
 
       east += inwardSpeed * normalEast;
       north += inwardSpeed * normalNorth;
@@ -461,14 +499,24 @@ export class Flight {
       direction = Math.atan2(east, north);
       reach *= 1 - wall.fraction;
       blocked = true;
+      wallCrash = this.mode === 'flight' && (impactSpeed >= 150 || (impactSpeed >= 64 && impactSpeed >= startingSpeed * 0.57));
+      if (wallCrash) break;
     }
 
     this.lat = position.lat;
     this.lon = position.lon;
     this.heading = headingAngle(this.heading + headingShift);
+    this.steeringHeading = headingAngle(this.steeringHeading + headingShift);
     if (guidedMotion) this.crashHeading = headingAngle(this.crashHeading + headingShift);
     if (blocked) this.#setWallVelocity(east, north, guidedMotion);
-    if (impactSpeed > 0 && this.mode !== 'crash') this.#recordImpact(impactSpeed, 'wall');
+    if (impactSpeed > 0 && this.mode !== 'crash') {
+      this.#recordImpact(impactSpeed, 'wall');
+      if (wallCrash) {
+        this.#startCrash(impactSpeed, Math.atan2(impactEast, impactNorth), clamp(this.verticalSpeed * 0.55, -16, 4),
+          clamp(impactSpeed * 0.09, 4.5, 16));
+        return position.altitude;
+      }
+    }
   }
 
   #touchWall(position, normalEast, normalNorth) {
@@ -492,9 +540,11 @@ export class Flight {
       if (speed >= MOTION_EPSILON) this.crashHeading = headingAngle(Math.atan2(east, north));
       if (this.mode === 'drop') this.dropDrift = this.forwardSpeed / Math.max(1, -this.verticalSpeed);
     } else {
-      const pitchFactor = this.mode === 'flight' ? Math.max(0.01, Math.cos(this.pitch)) : 1;
-      this.forwardSpeed = (east * Math.sin(this.heading) + north * Math.cos(this.heading)) / pitchFactor;
-      this.sideSpeed = east * Math.cos(this.heading) - north * Math.sin(this.heading);
+      const flight = this.mode === 'flight';
+      const heading = flight ? this.steeringHeading : this.heading;
+      const pitchFactor = flight ? Math.max(0.08, Math.cos(this.steeringPitch)) : 1;
+      this.forwardSpeed = (east * Math.sin(heading) + north * Math.cos(heading)) / pitchFactor;
+      this.sideSpeed = east * Math.cos(heading) - north * Math.sin(heading);
     }
     if (this.groundSpeed === 0) this.boosting = false;
   }
@@ -518,8 +568,9 @@ export class Flight {
     const normalEast = hasNormal ? resolved.normalEast / magnitude : Math.sin(bearing);
     const normalNorth = hasNormal ? resolved.normalNorth / magnitude : Math.cos(bearing);
     const guidedMotion = this.mode === 'crash' || (this.mode === 'drop' && this.cinematicDrop);
-    const heading = guidedMotion ? this.crashHeading : this.heading;
-    const forward = this.mode === 'flight' ? this.forwardSpeed * Math.cos(this.pitch) : this.forwardSpeed;
+    const flight = this.mode === 'flight';
+    const heading = guidedMotion ? this.crashHeading : flight ? this.steeringHeading : this.heading;
+    const forward = flight ? this.forwardSpeed * Math.cos(this.steeringPitch) : this.forwardSpeed;
     const east = forward * Math.sin(heading) + this.sideSpeed * Math.cos(heading);
     const north = forward * Math.cos(heading) - this.sideSpeed * Math.sin(heading);
     const inwardSpeed = Math.max(0, -(east * normalEast + north * normalNorth));
@@ -544,9 +595,11 @@ export class Flight {
   }
 
   #controlCrash(dt) {
-    this.crashProgress = Math.min(1, this.crashProgress + dt / CRASH_DURATION);
+    this.crashProgress = Math.min(1, this.crashProgress + dt / this.crashDuration);
+    this.crashPhase = this.crashProgress < 0.44 ? 'rebound' : this.crashProgress < 0.72 ? 'stunned' : 'recovering';
     const airborne = this.altitude > this.ground + GROUND_EPSILON || this.verticalSpeed > 0;
-    this.forwardSpeed = approach(this.forwardSpeed, 0, (airborne ? 5.5 : 19) * dt);
+    const friction = this.crashPhase === 'rebound' && airborne ? 5.5 : 19;
+    this.forwardSpeed = approach(this.forwardSpeed, 0, friction * dt);
     if (airborne) this.verticalSpeed -= GRAVITY * dt;
   }
 
@@ -567,10 +620,12 @@ export class Flight {
 
   #launch() {
     this.mode = 'flight';
-    this.forwardSpeed = Math.max(15, this.forwardSpeed);
-    this.verticalSpeed = Math.max(14, this.verticalSpeed);
-    this.pitch = Math.max(this.pitch, 8 * RAD);
-    this.launchGrace = 0.48;
+    this.forwardSpeed = Math.max(6, this.forwardSpeed);
+    this.verticalSpeed = Math.max(5.5, this.verticalSpeed);
+    this.steeringHeading = this.heading;
+    this.steeringPitch = Math.max(this.pitch, 3 * RAD);
+    this.launchGrace = LAUNCH_DURATION;
+    this.launchProgress = 0;
   }
 
   #controlFlight(dt, input, forward, strafe) {
@@ -578,35 +633,52 @@ export class Flight {
     const thinnerAir = 1 - Math.exp(-Math.max(0, this.altitude) / 12500);
     const cruise = 465 + 215 * thinnerAir;
     const boost = 1060 + 1140 * thinnerAir;
+    this.launchProgress = 1 - Math.max(0, this.launchGrace) / LAUNCH_DURATION;
+    const launchBlend = 0.55 + 0.45 * this.launchProgress;
+    const speed = Math.hypot(this.forwardSpeed, this.sideSpeed);
+    const steeringResponse = 1 - Math.exp(-dt * (2.6 + 4.3 / (1 + speed / 70)));
+    const turnLimit = 0.34 + 2.8 / (1 + speed / 110);
+    const turn = clamp(headingDifference(this.heading, this.steeringHeading) * steeringResponse, -turnLimit * dt, turnLimit * dt);
+    this.steeringHeading = headingAngle(this.steeringHeading + turn);
+    this.turnRate = turn / dt;
+    const pitchStep = (this.pitch - this.steeringPitch) * steeringResponse;
+    this.steeringPitch += clamp(pitchStep, -turnLimit * 0.9 * dt, turnLimit * 0.9 * dt);
 
     if (input.brake) {
-      this.forwardSpeed = approach(this.forwardSpeed, 0, (36 + Math.abs(this.forwardSpeed) * 2.1) * dt);
-      this.sideSpeed = approach(this.sideSpeed, 0, (24 + Math.abs(this.sideSpeed) * 2.1) * dt);
+      this.forwardSpeed = approach(this.forwardSpeed, 0, (24 + Math.abs(this.forwardSpeed) * 1.9) * dt);
+      this.sideSpeed = approach(this.sideSpeed, 0, (17 + Math.abs(this.sideSpeed) * 2.1) * dt);
     } else {
       if (forward > 0) {
         const target = forward * (input.run ? boost : cruise);
-        const acceleration = input.run ? 124 : 55;
+        const ready = 1 - Math.exp(-speed / 44);
+        const acceleration = (input.run ? 20 + 104 * ready : 9 + 42 * ready) * launchBlend;
         this.forwardSpeed = approach(this.forwardSpeed, target, acceleration * dt);
       } else if (forward < 0) {
-        this.forwardSpeed = approach(this.forwardSpeed, forward * 21, (32 + Math.abs(this.forwardSpeed) * 1.5) * dt);
-      } else if (Number.isFinite(input.cruiseSpeed)) {
+        this.forwardSpeed = approach(this.forwardSpeed, forward * 12, (16 + Math.abs(this.forwardSpeed) * 0.85) * dt);
+      } else if (!this.waitForThrottleRelease && Number.isFinite(input.cruiseSpeed)) {
         this.forwardSpeed = approach(this.forwardSpeed, clamp(input.cruiseSpeed, 0, boost), 55 * dt);
       } else {
-        this.forwardSpeed = approach(this.forwardSpeed, 0, (0.65 + Math.abs(this.forwardSpeed) * 0.055) * dt);
+        this.forwardSpeed = approach(this.forwardSpeed, 0, (0.9 + Math.abs(this.forwardSpeed) * 0.035) * dt);
       }
 
-      this.sideSpeed = approach(this.sideSpeed, strafe * (17 + Math.abs(this.forwardSpeed) * 0.1), 95 * dt);
+      const lateralTarget = strafe * (9 + Math.abs(this.forwardSpeed) * 0.16);
+      const lateralResponse = 1 - Math.exp(-dt * (strafe ? 3.4 : 2.1));
+      this.sideSpeed += (lateralTarget - this.sideSpeed) * lateralResponse;
+      if (Math.abs(this.sideSpeed) < 0.004) this.sideSpeed = 0;
     }
 
     const lift = Number(Boolean(input.ascend)) - Number(Boolean(input.descend));
-    const hoverSpeed = lift < 0 ? clamp(nearSurface * 0.15, 3.8, 180) : 78;
-    let verticalTarget = this.forwardSpeed * Math.sin(this.pitch) + lift * hoverSpeed;
+    const hoverSpeed = lift < 0 ? clamp(nearSurface * 0.19, 3.2, 150) : 22 + 42 * clamp(speed / 100, 0, 1);
+    const attitudeAuthority = clamp(speed / 38, 0, 1);
+    const inclinedLift = input.brake ? 0 : this.forwardSpeed * Math.sin(this.steeringPitch) * attitudeAuthority;
+    let verticalTarget = inclinedLift + lift * hoverSpeed * launchBlend;
     if (this.launchGrace > 0) {
-      verticalTarget = Math.max(12, verticalTarget);
+      verticalTarget = Math.max(4 + 8 * Math.min(1, this.launchGrace / 0.38), verticalTarget);
       this.launchGrace -= dt;
     }
-    const response = 1 - Math.exp(-dt * (input.brake ? 8 : 5));
+    const response = 1 - Math.exp(-dt * (input.brake ? 6.5 : 3.35));
     this.verticalSpeed += (verticalTarget - this.verticalSpeed) * response;
+    if (Math.abs(this.verticalSpeed) < 0.003 && verticalTarget === 0) this.verticalSpeed = 0;
   }
 
   #stop() {
@@ -619,30 +691,45 @@ export class Flight {
   }
 
   #recordImpact(speed, kind) {
-    const threshold = kind === 'wall' ? 3.5 : 7;
+    const threshold = kind === 'wall' ? 4.5 : 7;
     if (speed <= threshold) return;
     const force = clamp((speed - threshold) / 32, 0, 1);
-    const severe = clamp((speed - threshold) / 380, 0, 1);
+    const severe = clamp((speed - threshold) / 650, 0, 1);
     this.impact = Math.max(this.impact, force);
     if (kind !== 'wall') this.impactPause = Math.max(this.impactPause, 0.1 + 0.24 * force);
     this.impactKind = kind;
     this.impactSpeed = speed;
     this.impactCount += 1;
-    this.wear = clamp(this.wear + force * 0.23 + severe * 0.2, 0, 1);
+    this.wear = clamp(this.wear + force ** 2 * 0.031 + severe * 0.045, 0, 1);
   }
 
   #land(impactSpeed, cinematicFall) {
-    const rebound = clamp(-this.verticalSpeed * 0.029, 0, 5.2);
-    const slide = clamp(this.forwardSpeed * 0.46, 0, 9);
+    const hardFlightLanding = (this.mode === 'flight' || this.mode === 'jump') && impactSpeed >= 30;
+    const rebound = clamp(-this.verticalSpeed * (cinematicFall ? 0.029 : 0.047), 0, 5.2);
+    const slide = cinematicFall ? clamp(this.forwardSpeed * 0.46, 0, 9) : clamp(this.groundSpeed * 0.23, 0, 14);
+    const crashHeading = cinematicFall ? this.crashHeading : this.travelHeading;
     this.altitude = this.ground;
     this.hasLanded = true;
-    this.#stop();
     this.#recordImpact(impactSpeed, 'landing');
-    this.mode = cinematicFall ? 'crash' : 'ground';
-    if (cinematicFall) {
-      this.crashStrength = clamp((impactSpeed - 7) / 105, 0, 1);
-      this.verticalSpeed = rebound;
-      this.forwardSpeed = slide;
+    if (cinematicFall || hardFlightLanding) {
+      this.#startCrash(impactSpeed, crashHeading, rebound, slide, cinematicFall);
+    } else {
+      this.mode = 'ground';
+      this.#stop();
     }
+  }
+
+  #startCrash(impactSpeed, heading, verticalSpeed, slide, cinematic = false) {
+    this.#stop();
+    this.mode = 'crash';
+    this.turnRate = 0;
+    this.crashHeading = headingAngle(heading);
+    this.crashStrength = clamp((impactSpeed - 7) / 105, 0, 1);
+    this.crashDuration = cinematic ? CRASH_DURATION : 1.9 + this.crashStrength * 0.55;
+    this.crashProgress = 0;
+    this.crashPhase = 'rebound';
+    this.verticalSpeed = verticalSpeed;
+    this.forwardSpeed = slide;
+    this.waitForThrottleRelease = !cinematic;
   }
 }

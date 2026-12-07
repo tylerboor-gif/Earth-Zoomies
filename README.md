@@ -1,6 +1,6 @@
 # Earth Zoomies
 
-A keyboard-and-mouse free-flight game on a real Earth globe. Play starts with a first-person fall through clouds near a landmark in a randomly selected city. The chase camera shows the pilot hit, tumble, and get back up. Switch views with **V**. Use **Camera and speed effects** in Settings to turn off the camera tumble and other motion effects.
+A keyboard-and-mouse free-flight game on a real Earth globe. Play starts with a first-person fall through clouds near a landmark in a randomly selected city. The chase camera shows the pilot hit, tumble, and get back up. After a hard impact, wait for the pilot to recover to regain control. Switch views with **V**. Use **Camera and speed effects** in Settings to turn off the view shake and other motion effects.
 
 ## Run on macOS
 
@@ -45,7 +45,7 @@ To package the macOS launcher from source, use Go 1.23 or later, `zip`, and the 
 
 **Set location** accepts a city, landmark or street address. **Guide to** sets a waypoint with a bearing and direct ETA. **Drop in** starts a cloud descent near the result. If the destination is inside a loaded building, the approach moves clear of its footprint and the waypoint stays at the selected destination. The curated landmarks and 34,267 GeoNames places work without a search service. Try **Cloud Gate** for Chicago’s modeled sculpture and 2025 aerial imagery, **Rockefeller Center** for Midtown’s 2024 aerial imagery, or **Tokyo Station** and **Shinjuku Government District** for live photo-textured buildings. Add a region to distinguish similarly named cities. Submitted online searches go to Photon, whose address coverage and precision vary by location.
 
-The flight model uses WGS84 geography, an altitude-based standard atmosphere, and a four-times travel clock while flying. The HUD shows simulated speed and local Mach number. At 700 mph and level in still air, the direct Raleigh–Chicago trip is about 55 minutes at real time and 14 minutes in this pilot. The pilot can fly past Mach 2 and climb to 145 km. Building walls stop movement and roofs support landings where the collision geometry has loaded. A crash landing rebounds and slides along the surface, with a thud, a synthesized grunt, and a brief recovery before controls return. Harder impacts add more wear to the pilot’s jacket and trousers. The pilot stays alive.
+The flight model uses WGS84 geography, an altitude-based standard atmosphere, and a four-times travel clock while flying. The HUD shows simulated speed and local Mach number. At 700 mph and level in still air, the direct Raleigh–Chicago trip is about 55 minutes at real time and 14 minutes in this pilot. The pilot can fly past Mach 2 and climb to 145 km. Hold the throttle to build speed, steer ahead of turns at high speed, and brake to settle into a hover. Roofs support landings where collision geometry has loaded. Glancing wall contacts keep some sideways motion. Harder collisions rebound, stun the pilot briefly, and add wear to the jacket and trousers.
 
 ## Map data and licensing
 
@@ -59,7 +59,7 @@ The flight model uses WGS84 geography, an altitude-based standard atmosphere, an
 - [GeoNames](https://www.geonames.org/) supplies the [bundled city index](public/places/SOURCES.md) under CC BY 4.0.
 - [Photon](https://github.com/komoot/photon#demo-server) geocodes submitted searches against [OpenStreetMap data](https://www.openstreetmap.org/copyright). Its public demo permits reasonable use. To build for a dedicated Photon server, set `VITE_PHOTON_ENDPOINT` to its `/api/` URL before building.
 
-The pilot streams real imagery over terrain and builds 3D structures from available footprints and heights. Local aerial photos can add detail to streets, yards and roofs. Outside photo-textured districts, facades and untagged building dimensions are modeled estimates. The [human pilot](assets/PILOT-LICENSE.md) uses a textured character model, with clothing wear driven by recorded impacts. Live detail outside the bundled areas and street addresses require internet access. The Graphics setting trades rendering resolution and detail for frame rate.
+The pilot streams real imagery over terrain and builds 3D structures from available footprints and heights. Local aerial photos can add detail to streets, yards and roofs. Outside photo-textured districts, facade materials and untagged building dimensions are modeled estimates. Trees are generated in mapped woods and gardens. The [human pilot](assets/PILOT-LICENSE.md) uses a textured character model with planted strides, poses that respond to speed and turn rate, and clothing wear driven by recorded impacts. Live detail outside the bundled areas and street addresses require internet access. The Graphics setting trades rendering resolution and detail for frame rate.
 
 ## Optional Google 3D scenery
 

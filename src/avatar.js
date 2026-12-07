@@ -9,6 +9,9 @@ const asNumber = (value, fallback = 0) => Number.isFinite(value) ? value : fallb
 const ease = (start, end, value) => THREE.MathUtils.smoothstep(value, start, end);
 
 const pilotAsset = new URL('../assets/pilot.glb', import.meta.url).href;
+const FOOT_LEVEL = -1.20;
+const UP = new THREE.Vector3(0, 1, 0);
+const lerp = THREE.MathUtils.lerp;
 
 function batchSuit(root) {
   const buckets = new Map();
@@ -189,16 +192,17 @@ function makeSuit() {
   function leg(parent, side) {
     const thigh = joint(parent, side * .12, -.081);
     const calf = joint(thigh, 0, -.404);
+    const foot = joint(calf, 0, -.397);
     part(thigh, [0, 0, 0], [1, 1, 1], 'pants', upperPants);
     part(calf, [0, 0, 0], [1, 1, 1], 'pants', lowerPants);
     part(thigh, [side * .081, -.177, .002], [.031, .087, .055], 'pants');
     part(thigh, [side * .095, -.14, .033], [.022, .031, .048], 'seam');
-    part(calf, [0, -.356, .007], [.07, .077, .07], 'dark');
-    part(calf, [0, -.387, -.053], [.084, .058, .118], 'dark');
-    part(calf, [0, -.417, -.053], [.084, .03, .118], 'sole');
-    part(calf, [0, -.414, -.067], [.086, .021, .111], 'lace');
+    part(foot, [0, .041, .007], [.07, .077, .07], 'dark');
+    part(foot, [0, .01, -.053], [.084, .058, .118], 'dark');
+    part(foot, [0, -.020, -.053], [.084, .03, .118], 'sole');
+    part(foot, [0, -.017, -.067], [.086, .021, .111], 'lace');
     for (let eyelet = 0; eyelet < 3; eyelet++) {
-      part(calf, [0, -.355 + eyelet * .008, -.112 + eyelet * .031], [.034, .006, .009], 'lace', round, (eyelet % 2 ? 1 : -1) * .1);
+      part(foot, [0, .042 + eyelet * .008, -.112 + eyelet * .031], [.034, .006, .009], 'lace', round, (eyelet % 2 ? 1 : -1) * .1);
     }
     patch(thigh, slash, [side * -.018, -.22, .102], [.065, .032, 1], 'lining', side > 0 ? .23 : .52, side * .8);
     patch(calf, rip, [side * -.001, -.071, .085], [.057, .045, 1], 'lining', side > 0 ? .59 : .39, side * -.47);
@@ -206,7 +210,7 @@ function makeSuit() {
       const knee = patch(calf, rip, [0, -.045, -.087], [.047, .044, 1], 'skin', .65);
       knee.rotation.y = Math.PI;
     }
-    return { thigh, calf };
+    return { thigh, calf, foot };
   }
 
   const body = new THREE.Group();
@@ -274,7 +278,7 @@ function makeSuit() {
   let lastWear = -1;
 
   return {
-    body, head, chaseArms, legs, fpRig, fpArms, chaseDraw, firstPersonDraw,
+    body, torso, head, chaseArms, legs, fpRig, fpArms, chaseDraw, firstPersonDraw,
     updateWear(wear) {
       if (Math.abs(lastWear - wear) < .001) return;
       lastWear = wear;
@@ -442,11 +446,13 @@ function loadPilot(scene, suit, renderer) {
 
   new GLTFLoader().load(pilotAsset, ({ scene: skin }) => {
     const links = [
+      ['spine_01', suit.torso],
       ['head', suit.head],
       ['upperarm_l', suit.chaseArms[0].upper], ['lowerarm_l', suit.chaseArms[0].fore],
       ['upperarm_r', suit.chaseArms[1].upper], ['lowerarm_r', suit.chaseArms[1].fore],
       ['thigh_l', suit.legs[0].thigh], ['calf_l', suit.legs[0].calf],
       ['thigh_r', suit.legs[1].thigh], ['calf_r', suit.legs[1].calf],
+      ['foot_l', suit.legs[0].foot], ['foot_r', suit.legs[1].foot],
     ].map(([name, driver]) => ({ bone: skin.getObjectByName(name), driver }));
     const pelvis = skin.getObjectByName('pelvis');
     if (disposed || !pelvis || links.some(({ bone }) => !bone?.isBone)) {
@@ -465,7 +471,10 @@ function loadPilot(scene, suit, renderer) {
       const { material } = node;
       if (material.map) material.map.anisotropy = textureQuality;
       if (material.name === 'Human.male_casualsuit05') applyClothWear(material, wear);
-      if (material.name === 'Human.body') material.roughness = .72;
+      if (material.name === 'Human.body') {
+        material.roughness = .78;
+        material.color.setRGB(1, .92, .84);
+      }
     });
     joints = links.map(({ bone, driver }) => link(bone, driver));
     viewArms = ['l', 'r'].map((side, i) => makeViewArm(skin, side, suit.fpArms[i]));
@@ -501,6 +510,23 @@ function loadPilot(scene, suit, renderer) {
       if (model) release(model, viewRig);
     },
   };
+}
+
+function makeContactShadow() {
+  const geometry = new THREE.PlaneGeometry(1, 1);
+  const material = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { opacity: { value: 0 } },
+    vertexShader: `varying vec2 point;
+      void main() { point = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `varying vec2 point; uniform float opacity;
+      void main() { float d = dot(point, point); float mask = exp(-d * 4.3) * (1.0 - smoothstep(0.38, 1.0, d));
+        gl_FragColor = vec4(0.024, 0.021, 0.016, opacity * mask); }`,
+  });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.visible = false;
+  return mesh;
 }
 
 function makeAir() {
@@ -746,6 +772,8 @@ export class AvatarEffects {
     this.container.appendChild(this.canvas);
     this.scene.add(this.suit.chaseDraw.group, this.suit.firstPersonDraw.group);
     this.pilot = loadPilot(this.scene, this.suit, this.renderer);
+    this.shadow = makeContactShadow();
+    this.scene.add(this.shadow);
     this.scene.add(new THREE.HemisphereLight(0xcce6fb, 0x666756, 2.0));
     const sun = new THREE.DirectionalLight(0xfff3dd, 2.5);
     sun.position.set(-3, 5, 4);
@@ -757,6 +785,10 @@ export class AvatarEffects {
     this.quality = 1.5;
     this.time = 0;
     this.gait = 0;
+    this.walkWeight = 0;
+    this.flightAge = 0;
+    this.ankleTarget = new THREE.Vector3();
+    this.inverseBody = new THREE.Quaternion();
     this.shock = 0;
     this.impact = 0;
     this.impactAge = 1;
@@ -812,6 +844,10 @@ export class AvatarEffects {
     const wear = clamp(asNumber(state.wear), 0, 1);
     const bank = clamp(asNumber(state.bank), -1, 1);
     const pitch = clamp(asNumber(state.pitch), -1.6, 1.6);
+    const travelPitch = clamp(asNumber(state.travelPitch, pitch), -1.6, 1.6);
+    const verticalSpeed = asNumber(state.verticalSpeed);
+    const turnRate = clamp(asNumber(state.turnRate), -3, 3);
+    const groundSpeed = Math.max(0, asNumber(state.groundSpeed, speed));
     const flight = mode === 'flight' || mode === 'flying';
     const drop = mode === 'drop' || mode === 'fall' || mode === 'falling';
     const crashing = mode === 'crash';
@@ -820,7 +856,9 @@ export class AvatarEffects {
     const turbulence = drop ? clamp(asNumber(state.dropTurbulence, .7), 0, 1) : 0;
     const jump = mode === 'jump' || mode === 'airborne';
     const running = mode === 'run' || Boolean(state.running);
-    const moving = !flight && !drop && !jump && !crashing && (state.moving ?? (speed > .45 || mode === 'walk' || mode === 'run'));
+    const moving = !flight && !drop && !jump && !crashing && (state.moving ?? (groundSpeed > .18 || mode === 'walk' || mode === 'run'));
+    const runBlend = moving && running ? ease(2.3, 7.5, groundSpeed) : 0;
+    const strideLength = lerp(1.18, 2.3, runBlend);
     const altitude = asNumber(state.altitude);
     const atmosphere = clamp(Math.exp(-Math.max(0, altitude - 8000) / 24500), 0, 1);
     const audibleAtmosphere = altitude < 36000 ? atmosphere : atmosphere * clamp((45000 - altitude) / 9000, 0, 1);
@@ -835,6 +873,9 @@ export class AvatarEffects {
 
     if (!paused) {
       this.time += dt;
+      this.walkWeight = damp(this.walkWeight, moving ? ease(.01, 1.5, groundSpeed) : 0, dt, 13);
+      if (moving) this.gait = (this.gait + dt * groundSpeed / strideLength * TAU) % TAU;
+      this.flightAge = flight ? this.flightAge + dt : 0;
       this.shock = Math.max(0, this.shock - dt * 0.86);
       this.impact = Math.max(0, this.impact - dt * 3.1);
       this.impactAge += dt;
@@ -860,6 +901,7 @@ export class AvatarEffects {
         this.impact = crashing ? Math.max(crashStrength, impact) : impact;
         this.impactAge = 0;
         if (crashing) this.crashSide = bank < -.05 || (Math.abs(bank) <= .05 && Math.sin(this.time * 2.1) < 0) ? -1 : 1;
+        this.wallContact = state.impactKind === 'wall';
         this.sound.hit(this.impact, crashing);
       }
       this.wasCrashing = crashing;
@@ -871,35 +913,49 @@ export class AvatarEffects {
     this.suit.updateWear(wear);
     this.suit.flutter(this.time, flow * atmosphere);
     const { chaseDraw, firstPersonDraw } = this.suit;
-    chaseDraw.group.visible = !firstPerson && !this.pilot.ready;
-    this.pilot.group.visible = !firstPerson && this.pilot.ready;
+    const view = firstPerson ? null : state.pilotView;
+    const chaseVisible = !firstPerson && !view?.obscured;
+    chaseDraw.group.visible = chaseVisible && !this.pilot.ready;
+    this.pilot.group.visible = chaseVisible && this.pilot.ready;
     firstPersonDraw.group.visible = firstPerson && !this.pilot.ready;
     this.pilot.viewRig.visible = firstPerson && this.pilot.ready;
     const chaseRate = paused ? 0 : dt;
     const jolt = speedEffects ? this.impact * Math.cos(this.impactAge * 40) * .22 : 0;
     const gustJolt = speedEffects ? turbulence * (Math.sin(this.time * 7.8) + Math.sin(this.time * 18.3) * .25) * .08 : 0;
     const desiredFov = speedEffects ? 38 + flow * 7 + this.surge * 5 : 38;
-    const fov = damp(this.camera.fov, desiredFov, chaseRate, 7);
+    const fov = view ? clamp(asNumber(view.fov, 38), 10, 120) : damp(this.camera.fov, desiredFov, chaseRate, 7);
     if (Math.abs(fov - this.camera.fov) > .025) {
       this.camera.fov = fov;
       this.camera.updateProjectionMatrix();
     }
+    this.camera.up.copy(UP);
     if (firstPerson) {
       this.camera.position.set(jolt * .35 + gustJolt * .23, -jolt * .48 + gustJolt * .14, 0.2);
       this.target.set(0, 0, -1);
-      this.poseFirstPerson(chaseRate, { flight, drop, jump, moving, running, bank, turbulence, crashing, crashProgress });
+      this.poseFirstPerson(chaseRate, { flight, drop, jump, moving, running, bank, turbulence, crashing, crashProgress, speed, verticalSpeed, turnRate });
       if (this.pilot.ready) this.pilot.update(wear, true);
       else firstPersonDraw.update();
     } else {
-      this.camera.position.set((flight ? .77 : .48) + jolt + gustJolt, (flight ? 1.32 : 1.16) + jolt, flight ? 4.8 : 5.85);
-      this.target.set(0, flight ? .31 : .52 - (crashing ? .27 * (1 - ease(.57, .98, crashProgress)) : 0), 0);
-      if (crashing) this.poseCrash(crashProgress, crashStrength);
-      else this.poseChase(chaseRate, { flight, drop, jump, moving, running, bank, pitch, speed, turbulence });
+      if (view) {
+        this.camera.position.fromArray(view.position);
+        this.camera.position.y += FOOT_LEVEL;
+        this.camera.up.fromArray(view.up);
+        this.target.fromArray(view.direction).add(this.camera.position);
+      } else {
+        this.camera.position.set((flight ? .77 : .48) + jolt + gustJolt, (flight ? 1.32 : 1.16) + jolt, flight ? 4.8 : 5.85);
+        this.target.set(0, flight ? .31 : .52 - (crashing ? .27 * (1 - ease(.57, .98, crashProgress)) : 0), 0);
+      }
+      if (crashing) this.poseCrash(crashProgress, crashStrength, state.crashPhase);
+      else this.poseChase(chaseRate, {
+        flight, drop, jump, moving, bank, pitch, speed, turbulence, travelPitch, verticalSpeed, turnRate,
+        strideLength, runBlend, groundSpeed, forward: asNumber(state.forwardSpeed, groundSpeed), strafe: asNumber(state.sideSpeed),
+      });
       if (this.pilot.ready) this.pilot.update(wear);
       else chaseDraw.update();
     }
     this.camera.lookAt(this.target);
     if (firstPerson) this.camera.rotation.z += jolt * .31 + gustJolt * .47;
+    this.updateShadow(chaseVisible, state.heightAboveSurface, crashing, crashProgress);
 
     const uniforms = this.air.uniforms;
     uniforms.time.value += paused ? 0 : dt * (0.55 + flow * 3.9 + this.surge * 2.0);
@@ -919,126 +975,203 @@ export class AvatarEffects {
     }
   }
 
-  poseChase(dt, { flight, drop, jump, moving, running, bank, pitch, speed, turbulence }) {
-    const { body, head, chaseArms, legs } = this.suit;
-    const cruise = clamp(speed / 350 + this.surge * .34, 0, 1);
-    const brace = this.impact * (flight || drop ? 0 : 1);
-    const resting = !flight && !drop && !jump && !moving;
-    const gaitRate = running ? 2.7 : 1.65;
-    const yawing = (Math.sin(this.time * 6.1) + Math.sin(this.time * 9.1 + 1.3) * .37) * turbulence;
-    const pitching = (Math.sin(this.time * 7.3) + Math.sin(this.time * 12.2 + 2.1) * .29) * turbulence;
-    this.gait += moving ? dt * TAU * gaitRate : 0;
-    const bob = moving ? Math.abs(Math.sin(this.gait)) * (running ? 0.097 : 0.05) : Math.sin(this.time * 2.4) * 0.013;
-    const forward = flight ? -0.68 - cruise * 0.83 : drop ? -0.77 : jump ? -0.19 : running && moving ? -0.16 : 0;
-    body.position.x = damp(body.position.x, yawing * .18, dt);
-    body.position.y = damp(body.position.y, -0.28 + bob - (flight ? .07 + this.surge * .08 : 0) - brace * .19, dt);
-    body.rotation.x = damp(body.rotation.x, forward + pitching * .4 - brace * .32 + (flight || drop ? pitch * 0.25 : 0), dt);
-    body.rotation.y = damp(body.rotation.y, flight ? -0.09 : pitching * .32, dt);
-    body.rotation.z = damp(body.rotation.z, -bank * (flight ? .65 : .29) + yawing * .55 + (resting ? .025 + Math.sin(this.time * 1.45) * .01 : 0), dt);
-    head.rotation.x = damp(head.rotation.x, flight ? 0.46 : drop ? 0.20 - pitching * .25 : jump ? 0.09 : -pitch * 0.13, dt);
-    head.rotation.y = damp(head.rotation.y, flight ? -bank * .24 : resting ? Math.sin(this.time * .7) * .17 : 0, dt);
-    head.rotation.z = damp(head.rotation.z, yawing * -.18, dt);
+  updateShadow(chaseVisible, surfaceDistance, crashing, progress) {
+    const height = Math.max(0, asNumber(surfaceDistance, Infinity));
+    const visible = chaseVisible && height < 5 && this.camera.position.lengthSq() < 170;
+    this.shadow.visible = visible;
+    if (!visible) return;
+    const prone = crashing ? ease(.03, .18, progress) * (1 - ease(.73, .98, progress)) : 0;
+    this.shadow.position.set(this.suit.body.position.x * .55, FOOT_LEVEL - height + .008, -.10);
+    this.shadow.scale.set(1.10 + height * .22, .94 + prone * .85 + height * .20, 1);
+    this.shadow.material.uniforms.opacity.value = .43 * (1 - ease(.12, 4.9, height));
+  }
+
+  poseChase(dt, { flight, drop, jump, bank, pitch, speed, turbulence, travelPitch, verticalSpeed, turnRate, strideLength, runBlend, groundSpeed, forward, strafe }) {
+    if (!flight && !drop && !jump) {
+      this.poseGround(dt, { bank, pitch, strideLength, runBlend, groundSpeed, forward, strafe });
+      return;
+    }
+    const { body, torso, head, chaseArms, legs } = this.suit;
+    const hover = flight ? 1 - ease(10, 105, speed) : 0;
+    const streak = flight ? ease(135, 430, speed) : 0;
+    const descend = clamp(-verticalSpeed / 42, -1, 1);
+    const launch = flight ? 1 - ease(.04, .55, this.flightAge) : 0;
+    const wobble = hover * (Math.sin(this.time * 2.65) * .64 + Math.sin(this.time * 5.9 + 1.2) * .27);
+    const correction = hover * clamp(-bank * .75 - turnRate * .37 + wobble, -1, 1);
+    const fallingRoll = turbulence * (Math.sin(this.time * 6.1) + Math.sin(this.time * 9.1 + 1.3) * .37);
+    const fallingPitch = turbulence * (Math.sin(this.time * 7.3) + Math.sin(this.time * 12.2 + 2.1) * .29);
+    const travelTilt = clamp(travelPitch, -1.13, 1.13);
+    const cruiseTilt = lerp(-1.27, -1.53, streak) + travelTilt * (.78 + streak * .22);
+    const flightTilt = lerp(cruiseTilt, -.22 - descend * .19 + wobble * .13, hover);
+    const bodyTilt = flight ? flightTilt + launch * .35 + this.surge * -.14 : drop ? -.74 + fallingPitch * .40 + travelTilt * .11 : -.25;
+    const delay = flight ? 8 + streak * 6 : 12;
+    body.position.x = damp(body.position.x, fallingRoll * .18 + correction * .11, dt, delay);
+    body.position.y = damp(body.position.y, -.27 - (flight ? lerp(.085, .02, hover) + this.surge * .055 : 0) + hover * Math.sin(this.time * 3.1) * .039 - launch * .13, dt, delay);
+    body.position.z = damp(body.position.z, launch * .10 - this.surge * .12 * Number(flight), dt, delay);
+    body.rotation.x = damp(body.rotation.x, bodyTilt, dt, delay);
+    body.rotation.y = damp(body.rotation.y, flight ? -turnRate * .13 + wobble * .25 : fallingPitch * .32, dt, delay);
+    body.rotation.z = damp(body.rotation.z, -bank * (.56 + streak * .27) + fallingRoll * .55 + correction * .24, dt, delay);
+    torso.rotation.set(damp(torso.rotation.x, -launch * .17, dt), damp(torso.rotation.y, bank * .10, dt), damp(torso.rotation.z, -correction * .15, dt));
+    head.rotation.x = damp(head.rotation.x, flight ? lerp(.37 - travelTilt * .22, -.12 - pitch * .22, hover) : drop ? .17 - fallingPitch * .24 : -.08, dt, 9);
+    head.rotation.y = damp(head.rotation.y, -bank * .26 - turnRate * .10 - correction * .19, dt, 9);
+    head.rotation.z = damp(head.rotation.z, fallingRoll * -.16 - correction * .15, dt, 9);
+
     for (let index = 0; index < 2; index++) {
       const side = index === 0 ? -1 : 1;
-      const stride = Math.sin(this.gait + index * Math.PI);
       const arm = chaseArms[index];
       const leg = legs[index];
-      let swing = moving ? -stride * (running ? 0.77 : 0.42) : 0.02;
-      let elbow = running && moving ? 1.08 : 0.16;
-      let spread = 0.085;
-      let step = moving ? stride * (running ? 0.88 : 0.56) : 0;
-      let knee = moving ? Math.max(0, -stride) * (running ? 0.94 : 0.66) : 0;
-      if (flight) {
-        swing = index === 0 ? -2.22 - cruise * .72 : -1.97 + cruise * 1.67;
-        elbow = index === 0 ? -0.13 : -0.43;
-        spread = 0.10 + (1 - cruise) * 0.41;
-        step = side * 0.10;
-        knee = 0.12 + index * 0.16 * (1 - cruise);
-      } else if (drop) {
-        const armFlail = Math.sin(this.time * (9.2 + index * 2.9) + index * 2.4) * turbulence;
-        const legFlail = Math.sin(this.time * (7.4 + index * 1.8) + index * 3.4) * turbulence;
-        swing = -.18 + armFlail * 1.1;
-        elbow = .72 - armFlail * .56;
-        spread = .96 + armFlail * .48;
-        step = side * .10 + legFlail * .45;
-        knee = .58 + index * .19 - legFlail * .45;
-      } else if (jump) {
-        swing = side * 0.61 - 0.56;
-        elbow = 0.84;
-        spread = 0.19;
-        step = -0.37 + side * 0.45;
-        knee = 0.66 + side * 0.24;
-      }
-      arm.upper.rotation.x = damp(arm.upper.rotation.x, swing + brace * .41, dt);
-      arm.upper.rotation.z = damp(arm.upper.rotation.z, side * spread, dt);
-      arm.fore.rotation.x = damp(arm.fore.rotation.x, elbow, dt);
-      leg.thigh.rotation.x = damp(leg.thigh.rotation.x, step + brace * .32, dt);
-      leg.thigh.rotation.z = damp(leg.thigh.rotation.z, side * (drop ? 0.22 : 0.035), dt);
-      leg.calf.rotation.x = damp(leg.calf.rotation.x, knee + brace * .73, dt);
+      const armFlail = Math.sin(this.time * (9.2 + index * 2.9) + index * 2.4) * turbulence;
+      const legFlail = Math.sin(this.time * (7.4 + index * 1.8) + index * 3.4) * turbulence;
+      const balance = (Math.sin(this.time * (3.1 + index * .55) + index * 2.3) * .53 + correction * side * .67) * hover;
+      const reach = index === 0 ? lerp(-2.14, -3.08, streak) : lerp(-2.06, -.21, streak);
+      const swing = flight ? lerp(reach, .26 + side * .25 + balance * .73, hover) + launch * .48
+        : drop ? -.18 + armFlail * 1.1 : side * .68 - .35;
+      const spread = flight ? lerp(lerp(.34, .11, streak), .69 + side * .13 + balance * .35, hover)
+        : drop ? .96 + armFlail * .48 : .28;
+      const elbow = flight ? lerp(index === 0 ? lerp(-.42, -.09, streak) : -.44, 1.02 + balance * .55, hover)
+        : drop ? .72 - armFlail * .56 : .86;
+      const thigh = flight ? lerp(side * .07, .23 + side * .17 + balance * .34 + descend * .12, hover) + launch * (.42 - side * .20)
+        : drop ? side * .10 + legFlail * .45 : .41 + side * .38;
+      const knee = flight ? -lerp(.12, .51 + side * .20 + balance * .21, hover) - launch * .62
+        : drop ? -.58 - index * .19 + legFlail * .45 : -.73 - side * .29;
+      arm.upper.rotation.x = damp(arm.upper.rotation.x, swing, dt, delay);
+      arm.upper.rotation.y = damp(arm.upper.rotation.y, -balance * side * .33, dt, delay);
+      arm.upper.rotation.z = damp(arm.upper.rotation.z, side * spread, dt, delay);
+      arm.fore.rotation.x = damp(arm.fore.rotation.x, elbow, dt, delay);
+      leg.thigh.rotation.x = damp(leg.thigh.rotation.x, thigh, dt, delay);
+      leg.thigh.rotation.z = damp(leg.thigh.rotation.z, side * (drop ? .22 : lerp(.06, .18 + balance * .12, hover)), dt, delay);
+      leg.calf.rotation.x = damp(leg.calf.rotation.x, knee, dt, delay);
+      leg.foot.rotation.x = damp(leg.foot.rotation.x, -.10 + hover * .34 - streak * .15, dt, delay);
+      leg.foot.rotation.z = damp(leg.foot.rotation.z, 0, dt, delay);
     }
   }
 
-  poseCrash(progress, strength) {
-    const { body, head, chaseArms, legs } = this.suit;
-    const side = this.crashSide;
-    const contact = ease(0, .07, progress);
-    const roll = ease(.07, .55, progress);
-    const prone = contact * (1 - ease(.44, .78, progress));
-    const recovery = ease(.44, .68, progress) * (1 - ease(.68, 1, progress));
-    const loose = contact * (1 - ease(.46, .64, progress));
-    const bounce = (Math.sin(roll * TAU * 1.5) ** 2) * loose * (.10 + .14 * strength);
+  poseGround(dt, { bank, pitch, strideLength, runBlend, groundSpeed, forward, strafe }) {
+    const { body, torso, head, chaseArms, legs } = this.suit;
+    const gait = this.gait;
+    const weight = this.walkWeight;
+    const stance = lerp(.67, .48, runBlend);
+    const lateral = Math.sin(gait) * weight;
+    const step = Math.cos(gait);
+    const front = clamp(forward / Math.max(.1, groundSpeed), -1, 1);
+    const sideMotion = clamp(strafe / Math.max(.1, groundSpeed), -1, 1);
+    const bracing = this.impact * (this.wallContact ? 1.18 : .75);
+    const h = runBlend * .13 * (Math.abs(step) ** 5);
+    body.position.x = damp(body.position.x, .027 * (1 - weight) + lateral * .07, dt);
+    body.position.y = damp(body.position.y, -.29 - weight * (.077 + runBlend * .069) + h - bracing * .17, dt);
+    body.position.z = damp(body.position.z, -this.surge * .025, dt);
+    body.rotation.x = damp(body.rotation.x, weight * front * lerp(-.035, -.20, runBlend) + bracing * (this.wallContact ? .41 : -.35), dt);
+    body.rotation.y = damp(body.rotation.y, -sideMotion * weight * .27 + lateral * .13, dt);
+    body.rotation.z = damp(body.rotation.z, -lateral * .078 - bank * .16 - sideMotion * weight * .09, dt);
+    torso.rotation.set(damp(torso.rotation.x, bracing * -.14, dt), damp(torso.rotation.y, -lateral * .27, dt), damp(torso.rotation.z, lateral * .11, dt));
+    head.rotation.x = damp(head.rotation.x, -pitch * .14 + bracing * .30, dt);
+    head.rotation.y = damp(head.rotation.y, bank * -.28 + (1 - weight) * Math.sin(this.time * .7) * .13, dt);
+    head.rotation.z = damp(head.rotation.z, -lateral * .045, dt);
+    this.inverseBody.copy(body.quaternion).invert();
 
-    body.position.x = side * .51 * Math.sin(roll * Math.PI) * strength;
-    body.position.y = -.28 - prone * .68 - recovery * .35 + bounce;
-    body.rotation.x = -.77 * (1 - contact) - prone * 1.18 - recovery * .71 + bounce * .72;
-    body.rotation.y = roll < 1 ? side * TAU * roll : 0;
-    body.rotation.z = side * (loose * Math.sin(roll * TAU * 1.3) * .73 - recovery * .35);
-    head.rotation.x = loose * (.35 + Math.sin(progress * 38) * .31) + recovery * .2;
-    head.rotation.y = side * recovery * .30;
-    head.rotation.z = side * loose * Math.sin(progress * 32 + .6) * .38;
+    for (let index = 0; index < 2; index++) {
+      const side = index === 0 ? -1 : 1;
+      const arm = chaseArms[index];
+      const leg = legs[index];
+      const phase = (gait / TAU + index * .5) % 1;
+      const swing = clamp((phase - stance) / (1 - stance), 0, 1);
+      // The support foot moves backwards in body-space at the actual ground speed.
+      const travel = (phase < stance ? strideLength * (stance / 2 - phase) : strideLength * stance * (ease(0, 1, swing) - .5)) * weight;
+      const stepHeight = (Math.sin(swing * Math.PI) ** 1.55) * lerp(.13, .36, runBlend) * weight;
+      const ankle = this.ankleTarget.set(side * .129 + sideMotion * travel, FOOT_LEVEL + .062 + stepHeight, -front * travel + side * .024 * (1 - weight));
+      ankle.sub(body.position).applyQuaternion(this.inverseBody);
+      ankle.x -= side * .102;
+      ankle.y += .004;
+      ankle.z -= .010;
+      const a = .445;
+      const b = .408;
+      const length = clamp(ankle.length(), .22, a + b - .002);
+      const knee = Math.acos(clamp((length ** 2 - a ** 2 - b ** 2) / (2 * a * b), -1, 1));
+      const hip = Math.atan2(-ankle.z, Math.hypot(ankle.x, ankle.y)) + Math.acos(clamp((a ** 2 + length ** 2 - b ** 2) / (2 * a * length), -1, 1));
+      leg.thigh.rotation.set(hip, 0, Math.atan2(ankle.x, -ankle.y));
+      leg.calf.rotation.x = -knee;
+      const heel = phase < stance ? (1 - ease(0, .11, phase)) * -.19 + ease(stance - .16, stance, phase) * .27 : Math.sin(swing * TAU) * .21;
+      leg.foot.rotation.x = heel * weight * front - body.rotation.x - hip + knee;
+      leg.foot.rotation.z = -body.rotation.z - leg.thigh.rotation.z;
+      arm.upper.rotation.x = damp(arm.upper.rotation.x, -Math.cos(phase * TAU) * weight * front * lerp(.44, .83, runBlend) + bracing * 1.03 + .065, dt);
+      arm.upper.rotation.y = damp(arm.upper.rotation.y, side * bracing * -.26, dt);
+      arm.upper.rotation.z = damp(arm.upper.rotation.z, side * (.11 + weight * .05 + bracing * .34), dt);
+      arm.fore.rotation.x = damp(arm.fore.rotation.x, .19 + weight * lerp(.19, .92, runBlend) + bracing * .29, dt);
+    }
+  }
+
+  poseCrash(progress, strength, phase) {
+    const { body, torso, head, chaseArms, legs } = this.suit;
+    const side = this.crashSide;
+    const contact = ease(0, .051, progress);
+    const rotation = ease(.048, .44, progress);
+    const settle = ease(.32, .44, progress);
+    const stunned = phase === 'stunned' || (progress >= .44 && progress < .72);
+    const recovery = ease(.72, .82, progress);
+    const plant = recovery * (1 - ease(.85, .98, progress));
+    const rise = ease(.83, 1, progress);
+    const limp = contact * (1 - settle);
+    const breath = stunned ? Math.sin(this.time * 5.2) * .006 : 0;
+    const rebound = Math.sin(rotation * TAU) ** 2 * limp * (.06 + .20 * strength);
+    const wall = this.wallContact ? 1 : 0;
+
+    body.position.set(side * (.31 * Math.sin(rotation * Math.PI) * strength + settle * .15 * (1 - rise)),
+      lerp(-.43 - contact * .59 + rebound + plant * .38 + breath, -.29, rise), settle * (1 - rise) * .04);
+    body.rotation.set(lerp(lerp(wall ? .41 : -.78, -1.45, contact) + rebound * .70 + plant * .53, 0, rise),
+      rotation < 1 ? side * TAU * rotation : 0,
+      side * (limp * Math.sin(rotation * TAU * 1.23) * .82 + settle * .16 * (1 - rise) - plant * .29));
+    torso.rotation.set(-plant * .28, side * plant * .25, -side * plant * .14);
+    head.rotation.set(limp * Math.sin(rotation * TAU * 1.3) * .42 - settle * (1 - rise) * .24 + plant * .61,
+      side * (settle * .25 * (1 - rise) - plant * .40), side * (limp * Math.sin(rotation * TAU * 1.2) * .35 + settle * .19 * (1 - rise)));
 
     for (let index = 0; index < 2; index++) {
       const limbSide = index === 0 ? -1 : 1;
       const arm = chaseArms[index];
       const leg = legs[index];
-      const armFlop = Math.sin(roll * TAU * 1.38 + index * 2.7);
-      const legFlop = Math.sin(roll * TAU * 1.18 + index * 2.8 + .8);
-      const push = recovery * (limbSide === side ? .86 : 1.35);
-      arm.upper.rotation.x = loose * (1.15 + armFlop * 1.01) + push * .92;
-      arm.upper.rotation.z = limbSide * (.085 + loose * (.68 + armFlop * .29) + push * .26);
-      arm.fore.rotation.x = .16 + loose * (.45 - armFlop * .35) + push * .69;
-      leg.thigh.rotation.x = loose * (.38 + legFlop * .67) + recovery * (limbSide === side ? .92 : .54);
-      leg.thigh.rotation.z = limbSide * (.035 + loose * (.24 + legFlop * .11) + recovery * .12);
-      leg.calf.rotation.x = loose * (.58 - legFlop * .40) + recovery * (limbSide === side ? .99 : 1.43);
+      const loose = Math.sin(rotation * TAU * 1.38 + index * 2.7);
+      const kick = Math.sin(rotation * TAU * 1.18 + index * 2.8 + .8);
+      const hand = limbSide === side ? 1 : .66;
+      const still = settle * (1 - rise);
+      arm.upper.rotation.set(limp * (1.42 + loose * .90) + still * (.38 + index * .28) + plant * hand * .92,
+        limbSide * (limp * .14 - plant * .22), limbSide * (.11 + limp * (.70 + loose * .25) + still * .20 + plant * .20));
+      arm.fore.rotation.x = .18 + limp * (.66 - loose * .38) + still * .28 + plant * hand * .45;
+      leg.thigh.rotation.set(limp * (.45 + kick * .69) + still * (.11 + index * .19) + plant * (limbSide === side ? 1.13 : .65),
+        0, limbSide * (.04 + limp * (.24 + kick * .11) + still * .09 + plant * .15));
+      leg.calf.rotation.x = -limp * (.61 - kick * .43) - still * (.21 + index * .29) - plant * (limbSide === side ? 1.11 : 1.58);
+      leg.foot.rotation.set(limp * -.18 + plant * .41, 0, 0);
     }
   }
 
-  poseFirstPerson(dt, { flight, drop, jump, moving, running, bank, turbulence, crashing, crashProgress }) {
+  poseFirstPerson(dt, { flight, drop, jump, moving, running, bank, turbulence, crashing, crashProgress, speed, verticalSpeed, turnRate }) {
     const { fpRig, fpArms } = this.suit;
     const traversal = flight || drop;
-    const bracing = crashing ? 1 - ease(.43, .94, crashProgress) : 0;
-    const tumble = bracing * Math.sin(crashProgress * 29) * (1 - ease(.33, .55, crashProgress));
-    this.gait += moving ? dt * TAU * (running ? 2.7 : 1.65) : 0;
-    fpRig.rotation.z = damp(fpRig.rotation.z, -bank * (traversal ? .30 : .10) + tumble * .66 + turbulence * Math.sin(this.time * 8.1) * .18, dt, crashing ? 21 : 12);
+    const hover = flight ? 1 - ease(10, 105, speed) : 0;
+    const streak = flight ? ease(135, 430, speed) : 0;
+    const bracing = crashing ? 1 - ease(.24, .44, crashProgress) + ease(.73, .84, crashProgress) * (1 - ease(.84, 1, crashProgress)) * .67 : 0;
+    const tumble = bracing * Math.sin(crashProgress * 31) * (1 - ease(.27, .43, crashProgress));
+    const seesaw = hover * clamp(Math.sin(this.time * 2.7) * .45 - turnRate * .46 - bank * .25, -1, 1);
+    fpRig.rotation.z = damp(fpRig.rotation.z, -bank * (traversal ? .30 : .10) + tumble * .66 + turbulence * Math.sin(this.time * 8.1) * .18 + seesaw * .19, dt, crashing ? 21 : 12);
     for (let index = 0; index < 2; index++) {
       const side = index === 0 ? -1 : 1;
       const arm = fpArms[index];
       const stride = Math.sin(this.gait + index * Math.PI);
       const flail = turbulence * (Math.sin(this.time * (9.8 + index * 2.7) + index * 2.8) + .34 * Math.sin(this.time * 18.6 + index * 4.2));
+      const balance = hover * Math.sin(this.time * (3.05 + index * .55) + index * 2.3) * .62 + seesaw * side * .46;
       const catchGround = bracing * (1 + .22 * Math.sin(crashProgress * 37 + index * 2.5));
-      const lift = moving ? stride * (running ? 0.11 : 0.052) : Math.sin(this.time * 2.4 + index) * 0.009;
-      const reach = flight ? this.surge * (index === 0 ? 1 : .42) : 0;
-      const z = flight ? -.93 - reach * .16 : -1.02 - flail * .15 + catchGround * .13;
+      const lift = moving ? stride * this.walkWeight * (running ? .11 : .052) : Math.sin(this.time * 2.4 + index) * .009;
+      const reach = flight ? (this.surge + streak * .65) * (index === 0 ? 1 : .32) : 0;
+      const z = flight ? -.93 - reach * .16 + hover * .12 + balance * .10 : -1.02 - flail * .15 + catchGround * .13;
       const frameBottom = (0.2 - z) * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
-      const x = side * (drop ? .53 + flail * .12 : flight ? .44 - reach * .10 : .46 + catchGround * .10);
-      const y = -frameBottom - (traversal ? .09 : .14) + lift + this.impact * .08 + flail * .08 + catchGround * .11;
+      const x = side * (drop ? .53 + flail * .12 : flight ? .44 - reach * .10 + hover * .12 + balance * .09 : .46 + catchGround * .10);
+      const y = -frameBottom - (traversal ? .09 : .14) + lift + this.impact * .08 + flail * .08 + catchGround * .11
+        + balance * .114 + hover * clamp(-verticalSpeed / 160, -.12, .09) - index * streak * .15;
       const response = crashing || drop ? 19 : 12;
       arm.upper.position.x = damp(arm.upper.position.x, x, dt, response);
       arm.upper.position.y = damp(arm.upper.position.y, y, dt, response);
       arm.upper.position.z = damp(arm.upper.position.z, z, dt, response);
-      arm.upper.rotation.x = damp(arm.upper.rotation.x, traversal ? 1.91 + reach * .23 + flail * .49 : 1.10 - lift * 4 + catchGround * .88, dt, response);
-      arm.upper.rotation.z = damp(arm.upper.rotation.z, side * (traversal ? -.43 + flail * .35 : -.54 + catchGround * .14), dt, response);
-      arm.fore.rotation.x = damp(arm.fore.rotation.x, traversal ? .14 - flail * .34 : .95 + lift * 2 - catchGround * .36, dt, response);
+      arm.upper.rotation.x = damp(arm.upper.rotation.x, traversal ? 1.91 + reach * .23 + flail * .49 + balance * .50 - hover * .28 : 1.10 - lift * 4 + catchGround * .88, dt, response);
+      arm.upper.rotation.z = damp(arm.upper.rotation.z, side * (traversal ? -.43 + flail * .35 + hover * .36 + balance * .28 : -.54 + catchGround * .14), dt, response);
+      arm.fore.rotation.x = damp(arm.fore.rotation.x, traversal ? .14 - flail * .34 + hover * .53 - balance * .42 : .95 + lift * 2 - catchGround * .36, dt, response);
       arm.fore.rotation.y = damp(arm.fore.rotation.y, side * (flight ? -0.24 : -0.13), dt);
     }
   }
@@ -1048,6 +1181,8 @@ export class AvatarEffects {
     this.sound.dispose();
     this.air.dispose();
     this.pilot.dispose();
+    this.shadow.geometry.dispose();
+    this.shadow.material.dispose();
     this.suit.dispose();
     this.renderer.dispose();
     this.canvas.remove();

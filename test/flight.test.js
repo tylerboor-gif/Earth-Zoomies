@@ -98,6 +98,40 @@ test('the ceiling holds and WGS84 distances handle international boundaries', ()
   assert.ok(distanceBetween({ lat: 0, lon: 0 }, { lat: 0, lon: 180 }) > 20_000_000);
 });
 
+test('held throttle builds gradually, heading follows the look with inertia, and brake settles to hover', () => {
+  const player = new Flight({ ...raleigh, ground: 100, altitude: 100, heading: 0.3 });
+  takeOff(player);
+  player.look(0, -player.pitch);
+  advance(player, 0.25, { forward: 1 });
+  const launchSpeed = player.forwardSpeed;
+  assert.ok(launchSpeed > 8 && launchSpeed < 18);
+  assert.ok(player.launchProgress > 0 && player.launchProgress < 0.6);
+  advance(player, 2.75, { forward: 1 });
+  assert.ok(player.forwardSpeed > launchSpeed * 3);
+
+  const initialHeading = player.travelHeading;
+  player.look(Math.PI / 2, 0);
+  player.step(frame, { forward: 1 });
+  assert.ok(player.travelHeading > initialHeading);
+  assert.ok(player.travelHeading - initialHeading < 0.06);
+  assert.ok(player.turnRate > 0);
+  advance(player, 1.6, { forward: 1, strafe: 1 });
+  assert.ok(player.travelHeading > initialHeading + 1.1);
+  assert.ok(player.sideSpeed > 7);
+
+  const cruiseSpeed = player.forwardSpeed;
+  advance(player, 0.5);
+  assert.ok(player.forwardSpeed < cruiseSpeed && player.forwardSpeed > cruiseSpeed * 0.93);
+  advance(player, 4, { brake: true });
+  assert.equal(player.mode, 'flight');
+  assert.equal(player.groundSpeed, 0);
+  const hoverAltitude = player.altitude;
+  player.look(Math.PI / 3, -0.4);
+  advance(player, 2);
+  assert.equal(player.altitude, hoverAltitude);
+  assert.equal(player.speed, 0);
+});
+
 test('both launch shortcuts work without a run-up and a soft opening preserves the suit', () => {
   const player = new Flight({ ...raleigh, ground: 100, altitude: 620, soft: true });
   advance(player, 12);
@@ -123,7 +157,7 @@ test('both launch shortcuts work without a run-up and a soft opening preserves t
   assert.equal(player.wear, 0);
 });
 
-test('a head-on wall stops forward flight, preserves lift, and wears the suit once', () => {
+test('a head-on wall causes one crash, recoils outside the wall, and restores hover after recovery', () => {
   const player = new Flight({ lat: 0, lon: 0, ground: 0, altitude: 0, heading: Math.PI / 2 });
   player.step(frame, { run: true, forward: 1, jump: true });
   player.look(0, -player.pitch);
@@ -138,25 +172,33 @@ test('a head-on wall stops forward flight, preserves lift, and wears the suit on
   for (let step = 0; step < 180 && player.impactCount === 0; step += 1) {
     player.step(frame, { run: true, forward: 1 }, 0, trace);
   }
-  assert.equal(player.mode, 'flight');
+  assert.equal(player.mode, 'crash');
+  assert.equal(player.crashPhase, 'rebound');
   assert.equal(player.impactCount, 1);
   assert.equal(player.impactKind, 'wall');
   assert.ok(player.impactSpeed > 60);
   assert.equal(player.groundSpeed, 0);
   assert.ok(player.verticalSpeed > 0);
   assert.ok(player.lon < wallLongitude && player.lon > wallLongitude - 0.00001);
-  assert.ok(player.wear > 0.2);
+  assert.ok(player.wear > 0.025 && player.wear < 0.06);
 
   const wearAfterContact = player.wear;
   const contactLongitude = player.lon;
-  for (let step = 0; step < 180; step += 1) player.step(frame, { run: true, forward: 1 }, 0, trace);
+  for (let step = 0; step < 69; step += 1) player.step(frame, { run: true, forward: 1 }, 0, trace);
+  assert.equal(player.crashPhase, 'stunned');
+  assert.ok(player.lon < contactLongitude);
+  for (let step = 0; step < 42; step += 1) player.step(frame, { run: true, forward: 1 }, 0, trace);
+  assert.equal(player.crashPhase, 'recovering');
+  for (let step = 0; step < 92; step += 1) player.step(frame, { run: true, forward: 1 }, 0, trace);
+  assert.equal(player.mode, 'flight');
+  assert.equal(player.crashPhase, null);
   assert.equal(player.impactCount, 1);
   assert.equal(player.wear, wearAfterContact);
-  assert.equal(player.lon, contactLongitude);
   assert.equal(player.groundSpeed, 0);
 
+  const reboundLongitude = player.lon;
   for (let step = 0; step < 30; step += 1) player.step(frame, { forward: -1 }, 0, trace);
-  assert.ok(player.lon < contactLongitude - 0.0001);
+  assert.ok(player.lon < reboundLongitude - 0.00008);
   for (let step = 0; step < 180 && player.impactCount === 1; step += 1) {
     player.step(frame, { run: true, forward: 1 }, 0, trace);
   }
@@ -164,6 +206,35 @@ test('a head-on wall stops forward flight, preserves lift, and wears the suit on
 
   player.drop({ ...raleigh, altitude: 0 });
   assert.ok(player.wear > wearAfterContact);
+});
+
+test('a hard dive crashes once and holds movement through the ground recovery', () => {
+  const player = new Flight({ ...raleigh, altitude: 0 });
+  player.recover({ altitude: 470 });
+  player.look(0, -0.8);
+  for (let step = 0; step < 240 && player.mode === 'flight'; step += 1) {
+    player.step(frame, { run: true, forward: 1 });
+  }
+  assert.equal(player.mode, 'crash');
+  assert.equal(player.crashPhase, 'rebound');
+  assert.equal(player.impactKind, 'landing');
+  assert.equal(player.altitude, 0);
+  assert.ok(player.impactSpeed > 90);
+  const wear = player.wear;
+  assert.ok(wear > 0.03 && wear < 0.06);
+
+  advance(player, 1.15, { run: true, forward: 1 });
+  assert.equal(player.crashPhase, 'stunned');
+  advance(player, 1.6, { run: true, forward: 1 });
+  assert.equal(player.mode, 'ground');
+  assert.equal(player.crashPhase, null);
+  assert.equal(player.groundSpeed, 0);
+  assert.equal(player.impactCount, 1);
+  assert.equal(player.wear, wear);
+
+  player.step(frame);
+  advance(player, 0.5, { forward: 1 });
+  assert.ok(player.groundSpeed > 2);
 });
 
 test('fast oblique flight keeps tangential momentum and records only the inward impact', () => {
@@ -235,7 +306,7 @@ test('the cinematic fall drifts onto its target before a hard rebound, slide, an
   assert.equal(player.impactKind, 'landing');
   assert.ok(player.impactSpeed > 120);
   assert.ok(player.crashStrength > 0.9);
-  assert.ok(player.wear > 0.25);
+  assert.ok(player.wear > 0.03 && player.wear < 0.06);
   assert.ok(distanceBetween(raleigh, player) < 0.5);
 
   let apex = player.altitude;

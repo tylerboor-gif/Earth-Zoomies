@@ -318,6 +318,13 @@ export class EarthWorld {
     this.localUp = new Cartesian3()
     this.offset = new Cartesian3()
     this.rolledUp = new Cartesian3()
+    this.cameraPivot = new Cartesian3()
+    this.cameraRange = null
+    this.cameraHeading = null
+    this.cameraPitch = null
+    this.cameraViewPosition = new Cartesian3()
+    this.inverseFrame = new Matrix4()
+    this.pilotView = { position: [0, 0, 0], direction: [0, 0, -1], up: [0, 1, 0], fov: 45, obscured: false }
     this.frame = new Matrix4()
 
     RequestScheduler.requestsByServer['tiles.maps.eox.at:443'] = 6
@@ -401,6 +408,12 @@ export class EarthWorld {
     Cartesian3.normalize(Cartesian3.add(this.direction, this.offset, this.direction), this.direction)
     this.scene.camera.setView({ destination: this.eye, orientation: { direction: this.direction, up: this.up } })
     this.render()
+  }
+
+  resetFollowCamera() {
+    this.cameraRange = null
+    this.cameraHeading = null
+    this.cameraPitch = null
   }
 
   getGround(lat, lon) {
@@ -511,18 +524,24 @@ export class EarthWorld {
     frustum.fov = CesiumMath.lerp(frustum.fov, targetFov, 1 - Math.exp(-dt * (falling ? 9 : 4.5)))
     const shake = speedEffects ? (flight.impact || 0) * 0.021 : 0
     const shakePhase = performance.now() / 27
-    const crashAngle = crash === null ? 0 : Math.sin(Math.PI * crash) * 0.74
-    const pan = crash === null ? heading + (descent?.yaw ?? 0) : (flight.crashHeading ?? heading) + crashAngle
-    const cameraPitch = crash === null ? pitch + (descent?.pitch ?? 0) : CesiumMath.lerp(-0.25, -0.10, crash)
-    const lookPitch = CesiumMath.clamp(cameraPitch + Math.sin(shakePhase) * shake, -1.52, 1.52)
-    const sinHeading = Math.sin(pan)
-    const cosHeading = Math.cos(pan)
+    const crashAngle = crash === null ? 0 : .17 + Math.sin(Math.PI * crash) * .48
+    const bodyHeading = crash === null ? (airborne ? flight.travelHeading ?? heading : heading) : flight.crashHeading ?? heading
+    const targetHeading = crash === null ? heading + (descent?.yaw ?? 0) : bodyHeading + crashAngle
+    const targetPitch = crash !== null ? CesiumMath.lerp(-.27, -.09, crash)
+      : airborne || firstPerson ? pitch + (descent?.pitch ?? 0) : CesiumMath.clamp(pitch, -.84, .36)
+    const easing = 1 - Math.exp(-dt * (crash !== null ? 6 : 13))
+    if (firstPerson) this.resetFollowCamera()
+    this.cameraHeading = this.cameraHeading === null ? targetHeading
+      : this.cameraHeading + CesiumMath.negativePiToPi(targetHeading - this.cameraHeading) * easing
+    this.cameraPitch = this.cameraPitch === null ? targetPitch : CesiumMath.lerp(this.cameraPitch, targetPitch, easing)
+    const lookPitch = CesiumMath.clamp(this.cameraPitch + Math.sin(shakePhase) * shake, -1.52, 1.52)
+    const sinHeading = Math.sin(this.cameraHeading)
+    const cosHeading = Math.cos(this.cameraHeading)
     const sinPitch = Math.sin(lookPitch)
     const cosPitch = Math.cos(lookPitch)
-    const eyeHeight = firstPerson ? 1.68 : airborne ? 2.8 : 2.45 + crashAngle * 0.6
-    const minimum = Math.max(ground ?? 0, this.getGround(lat, lon) ?? 0) + 0.8
+    const minimum = (ground ?? altitude) + .65
     const geoid = this.google.elevationOffset(lat, lon)
-    Cartesian3.fromDegrees(lon, lat, Math.max(minimum, altitude + eyeHeight) + geoid, Ellipsoid.WGS84, this.origin)
+    Cartesian3.fromDegrees(lon, lat, altitude + geoid, Ellipsoid.WGS84, this.origin)
     Transforms.eastNorthUpToFixedFrame(this.origin, Ellipsoid.WGS84, this.frame)
     Cartesian3.fromElements(sinHeading * cosPitch, cosHeading * cosPitch, sinPitch, this.localDirection)
     Cartesian3.fromElements(-sinHeading * sinPitch, -cosHeading * sinPitch, cosPitch, this.localUp)
@@ -530,24 +549,32 @@ export class EarthWorld {
     Matrix4.multiplyByPointAsVector(this.frame, this.localUp, this.up)
     Cartesian3.cross(this.direction, this.up, this.right)
 
-    Cartesian3.clone(this.origin, this.eye)
-    if (!firstPerson) {
-      const distance = airborne ? 11 + Math.min(6, flight.speed / 175) : 7.6
-      const backZ = airborne ? Math.min(0, -distance * sinPitch * 0.3) : 0
-      const heightAllowance = Math.max(0, altitude + eyeHeight - minimum)
-      Cartesian3.fromElements(-distance * sinHeading, -distance * cosHeading, Math.max(-heightAllowance, backZ), this.offset)
-      Matrix4.multiplyByPointAsVector(this.frame, this.offset, this.offset)
-      Cartesian3.add(this.origin, this.offset, this.eye)
+    if (firstPerson) {
+      Matrix4.multiplyByPoint(this.frame, Cartesian3.fromElements(0, 0, 1.66, this.offset), this.eye)
+    } else {
+      const pivot = crash !== null ? .56 + .43 * crash : 1.04
+      const distance = airborne ? 5.0 + Math.min(4.2, Math.sqrt(flight.speed) * .17) : 4.35
+      const shoulder = crash !== null ? .08 : airborne ? .40 : .62
+      const horizontal = distance * cosPitch
+      Matrix4.multiplyByPoint(this.frame, Cartesian3.fromElements(0, 0, pivot, this.offset), this.cameraPivot)
+      Cartesian3.fromElements(-horizontal * sinHeading + shoulder * cosHeading,
+        -horizontal * cosHeading - shoulder * sinHeading,
+        Math.max(minimum - altitude, pivot + .46 - distance * sinPitch), this.offset)
+      Matrix4.multiplyByPoint(this.frame, this.offset, this.eye)
       const spot = Cartographic.fromCartesian(this.eye, Ellipsoid.WGS84, this.cameraGroundQuery)
       const wall = this.traceBuildings(
-        { lat, lon, altitude: Math.max(minimum, altitude + eyeHeight) },
+        { lat, lon, altitude: altitude + pivot },
         { lat: CesiumMath.toDegrees(spot.latitude), lon: CesiumMath.toDegrees(spot.longitude), altitude: spot.height - geoid },
       )
-      if (wall) {
-        Cartesian3.lerp(this.origin, this.eye, Math.max(0, wall.fraction - 0.08), this.eye)
+      const clearance = Cartesian3.distance(this.cameraPivot, this.eye)
+      const available = wall ? Math.max(.06, wall.fraction * clearance - .30) : clearance
+      this.cameraRange = this.cameraRange === null ? available : Math.min(available,
+        CesiumMath.lerp(this.cameraRange, available, 1 - Math.exp(-dt * 6)))
+      if (this.cameraRange < clearance) {
+        Cartesian3.lerp(this.cameraPivot, this.eye, this.cameraRange / clearance, this.eye)
         Cartographic.fromCartesian(this.eye, Ellipsoid.WGS84, spot)
       }
-      if (height < 45) {
+      if (height < 80) {
         const cameraGround = this.getGround(CesiumMath.toDegrees(spot.latitude), CesiumMath.toDegrees(spot.longitude))
         if (Number.isFinite(cameraGround) && spot.height < cameraGround + geoid + 0.8) {
           spot.height = cameraGround + geoid + 0.8
@@ -562,6 +589,24 @@ export class EarthWorld {
     Cartesian3.multiplyByScalar(this.right, Math.sin(roll), this.offset)
     Cartesian3.add(this.rolledUp, this.offset, this.rolledUp)
     this.scene.camera.setView({ destination: this.eye, orientation: { direction: this.direction, up: this.rolledUp } })
+    if (!firstPerson) {
+      Matrix4.inverseTransformation(this.frame, this.inverseFrame)
+      const sinBody = Math.sin(bodyHeading)
+      const cosBody = Math.cos(bodyHeading)
+      const toPilot = (vector, output) => {
+        output[0] = vector.x * cosBody - vector.y * sinBody
+        output[1] = vector.z
+        output[2] = -vector.x * sinBody - vector.y * cosBody
+      }
+      Matrix4.multiplyByPoint(this.inverseFrame, this.eye, this.cameraViewPosition)
+      toPilot(this.cameraViewPosition, this.pilotView.position)
+      Matrix4.multiplyByPointAsVector(this.inverseFrame, this.direction, this.cameraViewPosition)
+      toPilot(this.cameraViewPosition, this.pilotView.direction)
+      Matrix4.multiplyByPointAsVector(this.inverseFrame, this.rolledUp, this.cameraViewPosition)
+      toPilot(this.cameraViewPosition, this.pilotView.up)
+      this.pilotView.fov = CesiumMath.toDegrees(frustum.fovy)
+      this.pilotView.obscured = this.cameraRange < 1.35
+    }
     this.render()
   }
 
