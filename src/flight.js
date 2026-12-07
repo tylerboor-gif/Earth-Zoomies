@@ -12,6 +12,9 @@ const RAD = Math.PI / 180;
 const GROUND_EPSILON = 0.02;
 const GRAVITY = 9.80665;
 const CRASH_DURATION = 1.8;
+const WALL_SKIN = 0.48;
+const WALL_REARM_DISTANCE = 1.8;
+const MOTION_EPSILON = 1e-7;
 
 const atmosphere = [
   [0, 288.15, 1.225],
@@ -33,6 +36,20 @@ const longitudeDegrees = (angle) => ((angle + 180) % 360 + 360) % 360 - 180;
 
 function approach(value, target, delta) {
   return value + clamp(target - value, -delta, delta);
+}
+
+function nearWall(position, wall) {
+  const north = (position.lat - wall.lat) * RAD * EARTH_RADIUS;
+  const east = longitudeDegrees(position.lon - wall.lon) * RAD * EARTH_RADIUS
+    * Math.cos((position.lat + wall.lat) * RAD / 2);
+  // During a fast slide, the next substep may start a full frame's travel
+  // along (or up) the same plane despite remaining within its contact skin.
+  return Math.abs(position.altitude - wall.altitude) < 165 && Math.hypot(east, north) < 165
+    && Math.abs(east * wall.normalEast + north * wall.normalNorth) < WALL_REARM_DISTANCE;
+}
+
+function validWall(wall) {
+  return Boolean(wall && Number.isFinite(wall.fraction) && wall.fraction >= 0 && wall.fraction <= 1);
 }
 
 function airAtAltitude(altitude) {
@@ -211,6 +228,7 @@ export class Flight {
     this.impactKind = null;
     this.impactSpeed = 0;
     this.impactPause = 0;
+    this.wallContacts = [];
     this.launchGrace = 0;
     this.softDrop = soft;
     this.cinematicDrop = cinematic && !soft && this.mode === 'drop';
@@ -246,6 +264,16 @@ export class Flight {
     this.pitch = clamp(this.pitch + pitchDelta, -89 * RAD, 89 * RAD);
   }
 
+  recover({ lat = this.lat, lon = this.lon, ground = this.ground, altitude = this.altitude } = {}) {
+    this.drop({ lat, lon, ground, altitude: Math.max(altitude, ground + 2), heading: this.heading });
+    this.mode = 'flight';
+    this.hasLanded = true;
+    this.pitch = 0;
+    this.#stop();
+    this.speed = 0;
+    this.mach = 0;
+  }
+
   etaTo(target) {
     const distance = distanceBetween(this, target);
     if (distance < 1) return 0;
@@ -254,8 +282,9 @@ export class Flight {
     return distance / (this.groundSpeed * scale);
   }
 
-  step(dt, input = {}, groundHeight = this.ground, traceBuildings) {
+  step(dt, input = {}, groundHeight = this.ground, traceBuildings, resolveInterior) {
     if (!Number.isFinite(dt) || dt <= 0) return;
+    this.#recoverInterior(resolveInterior);
     let jumpPressed = input.jumpPressed ?? (input.jump && !this.jumpHeld);
     this.jumpHeld = Boolean(input.jump);
 
@@ -280,6 +309,7 @@ export class Flight {
     const dropping = this.mode === 'drop';
     const crashing = this.mode === 'crash';
     const cinematicFall = dropping && this.cinematicDrop;
+    const guidedMotion = cinematicFall || crashing;
     const readSurface = typeof groundHeight === 'function';
     const sampleAfterTravel = !dropping || cinematicFall;
     let height = readSurface ? undefined : groundHeight;
@@ -287,6 +317,7 @@ export class Flight {
     this.impactPause = Math.max(0, this.impactPause - dt);
     this.boom = Math.max(0, this.boom - dt * 1.35);
     this.impact = Math.max(0, this.impact - dt * 2.1);
+    if (this.wallContacts.length) this.wallContacts = this.wallContacts.filter(wall => nearWall(this, wall));
 
     if (wasGrounded) this.#controlGround(dt, input.run, forward, strafe, jumpPressed && canMove);
     else if (this.mode === 'jump' && jumpPressed && canMove) this.#launch();
@@ -310,30 +341,9 @@ export class Flight {
     const travel = this.groundSpeed * dt * flightScale;
     let altitude = Math.min(MAX_ALTITUDE, oldAltitude + this.verticalSpeed * dt * flightScale);
 
-    if (travel > 0) {
-      const direction = cinematicFall || crashing ? this.crashHeading : this.heading + Math.atan2(this.sideSpeed, horizontalForward);
-      let destination = project(this.lat, this.lon, direction, travel);
-      const wall = traceBuildings?.(
-        { lat: this.lat, lon: this.lon, altitude: oldAltitude },
-        { lat: destination.lat, lon: destination.lon, altitude },
-      );
-      if (wall && Number.isFinite(wall.fraction) && wall.fraction >= 0 && wall.fraction <= 1) {
-        const fraction = Math.max(0, wall.fraction - 0.45 / travel);
-        destination = project(this.lat, this.lon, direction, travel * fraction);
-        if (cinematicFall || crashing) {
-          this.forwardSpeed = 0;
-          this.groundSpeed = 0;
-          this.dropDrift = 0;
-        } else {
-          altitude = oldAltitude + (altitude - oldAltitude) * fraction;
-          this.#stop();
-        }
-        if (!crashing) this.#recordImpact(horizontalSpeed, 'wall');
-      }
-      this.lat = destination.lat;
-      this.lon = destination.lon;
-      this.heading = headingAngle(this.heading + destination.bearing - direction);
-      if (cinematicFall || crashing) this.crashHeading = headingAngle(destination.bearing);
+    if (travel > MOTION_EPSILON) {
+      const direction = guidedMotion ? this.crashHeading : this.heading + Math.atan2(this.sideSpeed, horizontalForward);
+      this.#sweepWalls(direction, horizontalSpeed, dt * flightScale * arcRatio, altitude, traceBuildings, guidedMotion);
     }
 
     if (readSurface && sampleAfterTravel) height = groundHeight(this.lat, this.lon);
@@ -361,7 +371,7 @@ export class Flight {
           const slope = travel > 0.01 ? rise / Math.hypot(rise, travel) : 0;
           // The normal velocity drives the impact. A shallow flying touchdown can also scrape at speed.
           const traction = this.mode === 'flight' ? Math.max(slope, 0.07) : slope;
-          this.#land(Math.hypot(Math.max(0, -this.verticalSpeed), horizontalSpeed * traction), cinematicFall);
+          this.#land(Math.hypot(Math.max(0, -this.verticalSpeed), this.groundSpeed / arcRatio * traction), cinematicFall);
         }
       }
     }
@@ -385,6 +395,136 @@ export class Flight {
       this.boom = 1;
       this.boomCount += 1;
     }
+  }
+
+  #sweepWalls(direction, speed, reach, altitude, traceBuildings, guidedMotion) {
+    let position = { lat: this.lat, lon: this.lon, altitude: this.altitude };
+    let east = speed * Math.sin(direction);
+    let north = speed * Math.cos(direction);
+    let headingShift = 0;
+    let blocked = false;
+    let impactSpeed = 0;
+
+    // Verify a prior contact with a short probe so held input cannot build up
+    // speed across the skin and hit the same wall again. If the wall ends, or
+    // the player exits its vertical extent, the probe clears immediately.
+    for (const contact of this.wallContacts) {
+      const inwardSpeed = -(east * contact.normalEast + north * contact.normalNorth);
+      if (inwardSpeed <= MOTION_EPSILON) continue;
+      const probeDirection = Math.atan2(-contact.normalEast, -contact.normalNorth);
+      const probeReach = WALL_SKIN + 0.08;
+      const target = project(position.lat, position.lon, probeDirection, probeReach);
+      const wall = traceBuildings?.(position, { lat: target.lat, lon: target.lon, altitude: position.altitude });
+      if (!validWall(wall)) continue;
+
+      east += inwardSpeed * contact.normalEast;
+      north += inwardSpeed * contact.normalNorth;
+      const surface = project(position.lat, position.lon, probeDirection, probeReach * wall.fraction);
+      Object.assign(contact, { lat: surface.lat, lon: surface.lon, altitude: position.altitude });
+      blocked = true;
+    }
+    if (blocked) {
+      speed = Math.hypot(east, north);
+      direction = Math.atan2(east, north);
+    }
+
+    // After contact, spend the rest of this step moving along the wall. A
+    // second or third sweep also covers adjacent walls at a building corner.
+    for (let sweep = 0; sweep < 3 && speed * reach > MOTION_EPSILON; sweep += 1) {
+      const travel = speed * reach;
+      const destination = project(position.lat, position.lon, direction, travel);
+      const wall = traceBuildings?.(position, { lat: destination.lat, lon: destination.lon, altitude });
+      const hit = validWall(wall);
+      const magnitude = hit ? Math.hypot(wall.normalEast, wall.normalNorth) : 0;
+      const normalEast = magnitude > 0 && Number.isFinite(magnitude) ? wall.normalEast / magnitude : -Math.sin(direction);
+      const normalNorth = magnitude > 0 && Number.isFinite(magnitude) ? wall.normalNorth / magnitude : -Math.cos(direction);
+      const inwardSpeed = -(east * normalEast + north * normalNorth);
+      if (!hit || inwardSpeed <= MOTION_EPSILON) {
+        position = destination;
+        headingShift += destination.bearing - direction;
+        east = speed * Math.sin(destination.bearing);
+        north = speed * Math.cos(destination.bearing);
+        break;
+      }
+
+      const contact = project(position.lat, position.lon, direction, travel * wall.fraction);
+      const outside = project(contact.lat, contact.lon, Math.atan2(normalEast, normalNorth), WALL_SKIN);
+      const contactHeight = position.altitude + (altitude - position.altitude) * wall.fraction;
+      position = { lat: outside.lat, lon: outside.lon, altitude: contactHeight };
+      headingShift += contact.bearing - direction;
+      const newContact = this.#touchWall({ lat: contact.lat, lon: contact.lon, altitude: contactHeight }, normalEast, normalNorth);
+      if (newContact) impactSpeed = Math.hypot(impactSpeed, inwardSpeed);
+
+      east += inwardSpeed * normalEast;
+      north += inwardSpeed * normalNorth;
+      speed = Math.hypot(east, north);
+      direction = Math.atan2(east, north);
+      reach *= 1 - wall.fraction;
+      blocked = true;
+    }
+
+    this.lat = position.lat;
+    this.lon = position.lon;
+    this.heading = headingAngle(this.heading + headingShift);
+    if (guidedMotion) this.crashHeading = headingAngle(this.crashHeading + headingShift);
+    if (blocked) this.#setWallVelocity(east, north, guidedMotion);
+    if (impactSpeed > 0 && this.mode !== 'crash') this.#recordImpact(impactSpeed, 'wall');
+  }
+
+  #touchWall(position, normalEast, normalNorth) {
+    const prior = this.wallContacts.findIndex(wall => nearWall(position, wall)
+      && normalEast * wall.normalEast + normalNorth * wall.normalNorth > 0.94);
+    const contact = { ...position, normalEast, normalNorth };
+    if (prior >= 0) {
+      this.wallContacts[prior] = contact;
+      return false;
+    }
+    this.wallContacts.push(contact);
+    return true;
+  }
+
+  #setWallVelocity(east, north, guidedMotion) {
+    const speed = Math.hypot(east, north);
+    this.groundSpeed = speed < MOTION_EPSILON ? 0 : speed * EARTH_RADIUS / (EARTH_RADIUS + Math.max(0, this.altitude));
+    if (guidedMotion) {
+      this.forwardSpeed = this.groundSpeed === 0 ? 0 : speed;
+      this.sideSpeed = 0;
+      if (speed >= MOTION_EPSILON) this.crashHeading = headingAngle(Math.atan2(east, north));
+      if (this.mode === 'drop') this.dropDrift = this.forwardSpeed / Math.max(1, -this.verticalSpeed);
+    } else {
+      const pitchFactor = this.mode === 'flight' ? Math.max(0.01, Math.cos(this.pitch)) : 1;
+      this.forwardSpeed = (east * Math.sin(this.heading) + north * Math.cos(this.heading)) / pitchFactor;
+      this.sideSpeed = east * Math.cos(this.heading) - north * Math.sin(this.heading);
+    }
+    if (this.groundSpeed === 0) this.boosting = false;
+  }
+
+  #recoverInterior(resolveInterior) {
+    if (!resolveInterior) return;
+    const resolved = resolveInterior({ lat: this.lat, lon: this.lon, altitude: this.altitude });
+    if (!resolved || !Number.isFinite(resolved.lat) || !Number.isFinite(resolved.lon)) return;
+
+    const { bearing, distance } = inverseGeodesic(this, resolved);
+    this.lat = clamp(resolved.lat, -90, 90);
+    this.lon = longitudeDegrees(resolved.lon);
+    if (Number.isFinite(resolved.altitude)) {
+      if (resolved.altitude > this.altitude) this.verticalSpeed = Math.max(0, this.verticalSpeed);
+      this.altitude = Math.min(MAX_ALTITUDE, resolved.altitude);
+    }
+    if (distance <= MOTION_EPSILON) return;
+
+    const magnitude = Math.hypot(resolved.normalEast, resolved.normalNorth);
+    const hasNormal = Number.isFinite(magnitude) && magnitude > 0;
+    const normalEast = hasNormal ? resolved.normalEast / magnitude : Math.sin(bearing);
+    const normalNorth = hasNormal ? resolved.normalNorth / magnitude : Math.cos(bearing);
+    const guidedMotion = this.mode === 'crash' || (this.mode === 'drop' && this.cinematicDrop);
+    const heading = guidedMotion ? this.crashHeading : this.heading;
+    const forward = this.mode === 'flight' ? this.forwardSpeed * Math.cos(this.pitch) : this.forwardSpeed;
+    const east = forward * Math.sin(heading) + this.sideSpeed * Math.cos(heading);
+    const north = forward * Math.cos(heading) - this.sideSpeed * Math.sin(heading);
+    const inwardSpeed = Math.max(0, -(east * normalEast + north * normalNorth));
+    this.#setWallVelocity(east + inwardSpeed * normalEast, north + inwardSpeed * normalNorth, guidedMotion);
+    this.#touchWall({ lat: this.lat, lon: this.lon, altitude: this.altitude }, normalEast, normalNorth);
   }
 
   #controlDrop(dt, cinematicFall) {
@@ -484,7 +624,7 @@ export class Flight {
     const force = clamp((speed - threshold) / 32, 0, 1);
     const severe = clamp((speed - threshold) / 380, 0, 1);
     this.impact = Math.max(this.impact, force);
-    this.impactPause = Math.max(this.impactPause, 0.1 + 0.24 * force);
+    if (kind !== 'wall') this.impactPause = Math.max(this.impactPause, 0.1 + 0.24 * force);
     this.impactKind = kind;
     this.impactSpeed = speed;
     this.impactCount += 1;

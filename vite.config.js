@@ -21,7 +21,7 @@ const notices = [
 export default defineConfig({
   base: './',
   plugins: [
-    viteStaticCopy({ targets: [...cesiumAssets, ...notices] }),
+    viteStaticCopy({ targets: [...cesiumAssets, ...notices, { src: 'assets/PILOT-LICENSE.md', dest: 'licenses' }] }),
   ],
   build: {
     // Cesium bundles its WebGL engine and GLSL shaders into one cached file.

@@ -44,9 +44,9 @@ const keys = new Set()
 const movement = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight',
   'ShiftLeft', 'ShiftRight', 'Space', 'KeyC', 'KeyX'])
 const cardinal = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
-const featured = ['rockefeller-center', 'tokyo-station', 'shinjuku', 'grand-canyon', 'eiffel-tower']
+const featured = ['rockefeller-center', 'tokyo-station', 'shinjuku', 'cloud-gate', 'grand-canyon', 'eiffel-tower']
   .map(id => PLACES.find(place => place.id === id))
-const openingCities = ['rockefeller-center', 'tokyo-station', 'chicago', 'eiffel-tower', 'big-ben',
+const openingCities = ['rockefeller-center', 'tokyo-station', 'cloud-gate', 'eiffel-tower', 'big-ben',
   'sagrada-familia', 'burj-khalifa', 'marina-bay', 'sydney-opera']
   .map(id => PLACES.find(place => place.id === id))
 const settings = loadSettings()
@@ -224,15 +224,20 @@ async function dropAt(place, opening = false) {
   state.bank = 0
   lastMode = null
   state.camera = 'first'
-  const visibleHeight = sampleLandingSurface(lat, lon)
-  const ground = Number.isFinite(visibleHeight) ? visibleHeight : 0
   const destination = simPosition(place)
   const heading = distanceBetween({ lat, lon }, destination) > 40
     ? bearingBetween({ lat, lon }, destination)
     : Math.random() * Math.PI * 2
-  state.drop = { lat, lon, ground, elapsed: 0, name: place.name, revealed: false }
-  flight.drop({ lat, lon, ground, altitude: ground + DROP_HEIGHT, heading, cinematic: true, maxDropDrift: 38 })
-  flight.pitch = -.79
+
+  const startDrop = (ground, clearBuilding = false) => {
+    const clear = clearBuilding ? resolveBuildingInterior({ lat, lon, altitude: ground + 1 }) : undefined
+    const origin = clear ?? { lat, lon }
+    state.drop = { lat: origin.lat, lon: origin.lon, ground, elapsed: 0, name: place.name, revealed: false }
+    flight.drop({ ...origin, ground, altitude: ground + DROP_HEIGHT, heading, cinematic: true, maxDropDrift: 38 })
+    flight.pitch = -.79
+  }
+
+  startDrop(world.getGround(lat, lon) ?? 0)
   announce(`Drop point · ${place.name}`, 4.5)
   updateHUD()
   let timer
@@ -241,10 +246,9 @@ async function dropAt(place, opening = false) {
       world.prepareDrop ? world.prepareDrop(lat, lon) : world.sampleGround(lat, lon),
       new Promise(resolve => { timer = setTimeout(() => resolve(undefined), 1700) }),
     ])
-    if (sequence === dropSequence && Number.isFinite(sampled)) {
-      flight.ground = Math.max(sampled, sampleLandingSurface(lat, lon) ?? -Infinity)
-      flight.altitude = flight.ground + DROP_HEIGHT
-      state.drop.ground = flight.ground
+    if (sequence === dropSequence) {
+      const ground = Number.isFinite(sampled) ? sampled : world.getGround(lat, lon) ?? flight.ground
+      startDrop(ground, true)
     }
   } catch {
     // The camera can continue; rendered terrain will refine the surface height.
@@ -252,6 +256,18 @@ async function dropAt(place, opening = false) {
     clearTimeout(timer)
     if (sequence === dropSequence) state.pendingDrop = false
   }
+}
+
+function recoverFlight() {
+  clearMovement()
+  dropSequence++
+  state.pendingDrop = false
+  state.drop = null
+  state.openingDrop = false
+  state.cruiseSpeed = null
+  state.bank = 0
+  flight.recover(world.recoveryPosition(flight.lat, flight.lon, flight.altitude, flight.ground))
+  announce('Recovered to a hover', 3)
 }
 
 function showMenuScreen(name) {
@@ -445,6 +461,10 @@ window.addEventListener('keydown', event => {
     updateHUDVisibility()
     return
   }
+  if (event.code === 'KeyR' && !event.repeat) {
+    recoverFlight()
+    return
+  }
   if (event.code === 'KeyV' && !event.repeat) {
     state.camera = state.camera === 'chase' ? 'first' : 'chase'
     state.openingDrop = false
@@ -543,7 +563,7 @@ function animate(now) {
       forward: state.cruiseSpeed === null ? forward : 0, strafe, run: running,
       brake, jump: pressed('Space'), jumpPressed, ascend: pressed('Space'), descend: pressed('KeyC'),
       cruiseSpeed: state.cruiseSpeed,
-    }, sampleLandingSurface, traceBuildings)
+    }, sampleLandingSurface, traceBuildings, resolveBuildingInterior)
     jumpPressed = false
     state.bank *= Math.exp(-dt * 4)
     if (flight.mode === 'ground' && lastMode !== 'ground') {
@@ -621,6 +641,10 @@ function sampleLandingSurface(lat, lon) {
 
 function traceBuildings(from, to) {
   return world.traceBuildings?.(from, to)
+}
+
+function resolveBuildingInterior(position) {
+  return world.resolveBuildingInterior(position)
 }
 
 try {

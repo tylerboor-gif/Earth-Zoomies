@@ -2,7 +2,7 @@ import { VectorTile, classifyRings } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
 import earcut from 'earcut'
 import {
-  Appearance, BoundingSphere, Cartesian3, Color, ComponentDatatype, Credit,
+  Appearance, BoundingSphere, Cartesian2, Cartesian3, Color, ComponentDatatype, Credit,
   Geometry, GeometryAttribute, GeometryInstance, Material, Primitive, PrimitiveCollection, PrimitiveType,
 } from 'cesium'
 
@@ -14,6 +14,9 @@ const MERCATOR_CIRCUMFERENCE = 40075016.6856
 const GRID_SIZE = 16
 const STREAM_INTERVAL = 160
 const MAX_REQUESTS = 3
+const BODY_HEIGHT = 1.5
+const WALL_CLEARANCE = 0.46
+const ROOF_TOLERANCE = 0.1
 const QUALITY = {
   low: { radius: 1, tiles: 5, cache: 9, features: 1000, height: 1500 },
   balanced: { radius: 1, tiles: 9, cache: 13, features: 2800, height: 2600 },
@@ -23,6 +26,7 @@ const BUILDING_COLORS = [
   [162, 162, 151], [179, 170, 155], [158, 170, 174], [143, 154, 155],
   [168, 154, 145], [184, 172, 151], [143, 142, 138], [173, 179, 172],
 ]
+const ROOF_COLORS = [[71, 74, 80], [86, 79, 73], [105, 99, 90], [72, 83, 89], [95, 73, 68]]
 const ROAD_WIDTHS = { motorway: 17, trunk: 14, primary: 11, secondary: 9, tertiary: 8, minor: 6, service: 4, track: 3 }
 const BUILDING_CREDIT = 'Buildings and streets © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> · <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a>'
 
@@ -37,6 +41,16 @@ bool coveredByPhoto(vec2 anchor) {
     }
     return false;
 }
+vec4 buildingRoofPhoto(vec2 anchor, vec2 offset) {
+    if (roofAtlasStrength <= 0.0) return vec4(0.0);
+    vec2 uv = ((anchor - roofAtlasOrigin) + offset - roofAtlasResidual) / roofAtlasSpan;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return vec4(0.0);
+    vec3 color = texture(roofAtlasImage, uv).rgb;
+    // Cesium supplies a temporary white texture until image upload completes.
+    float ready = (1.0 - step(0.998, min(color.r, min(color.g, color.b))))
+        * step(0.007, max(color.r, max(color.g, color.b)));
+    return vec4(color, ready * roofAtlasStrength);
+}
 czm_material czm_getMaterial(czm_materialInput materialInput) {
     return czm_getDefaultMaterial(materialInput);
 }`
@@ -48,15 +62,18 @@ in float batchId;
 in vec4 color;
 in vec2 st;
 in vec3 facade;
+in vec2 geographic;
 out vec4 v_color;
 out vec2 v_st;
-out vec3 v_facade;
+flat out vec3 v_facade;
+out vec2 v_geographic;
 out float v_distance;
 void main() {
     vec4 position = czm_computePosition();
     v_color = color;
     v_st = st;
     v_facade = facade;
+    v_geographic = geographic;
     v_distance = length((czm_modelViewRelativeToEye * position).xyz);
     gl_Position = czm_modelViewProjectionRelativeToEye * position;
 }`
@@ -64,35 +81,68 @@ void main() {
 const fragmentShaderSource = `
 in vec4 v_color;
 in vec2 v_st;
-in vec3 v_facade;
+flat in vec3 v_facade;
+in vec2 v_geographic;
 in float v_distance;
+float surfaceNoise(vec2 cell) {
+    return fract(52.9829189 * fract(dot(cell, vec2(0.06711056, 0.00583715))));
+}
 void main() {
     if (v_facade.z > 0.0 && coveredByPhoto(v_facade.xy)) discard;
     vec3 surface = v_color.rgb;
     if (v_st.y >= 0.0) {
         float style = v_facade.z;
-        vec2 scale = style < 1.5 ? vec2(3.1, 3.0) : style < 2.5 ? vec2(3.1, 3.25) : vec2(2.05, 3.9);
+        float stagger = fract((v_facade.x + v_facade.y) * 933.0);
+        vec2 scale = style < 1.5 ? vec2(2.7, 3.0) : style < 2.5 ? vec2(3.15, 3.25) : vec2(1.95, 3.9);
         vec2 floorGrid = v_st / scale;
+        floorGrid.x += stagger * 0.47;
         vec2 windowCell = abs(fract(floorGrid) - vec2(0.5));
         vec2 edges = max(fwidth(floorGrid), vec2(0.005));
         vec2 opening = style < 1.5 ? vec2(0.25, 0.29) : style < 2.5 ? vec2(0.35, 0.28) : vec2(0.46, 0.42);
         vec2 windowMask = 1.0 - smoothstep(opening - edges, opening + edges, windowCell);
         float detail = 1.0 - smoothstep(0.09, 0.34, max(edges.x, edges.y));
         float glass = windowMask.x * windowMask.y * detail;
-        float shade = mod(floor(floorGrid.x) * 5.0 + floor(floorGrid.y) * 3.0, 7.0) / 7.0;
+        float shade = surfaceNoise(floor(floorGrid) + stagger * 64.0);
         float reflectedSky = clamp((floorGrid.y + 1.0) * 0.05, 0.05, 0.36);
-        vec3 reflection = surface * (0.37 + shade * 0.15) + vec3(0.04, 0.07, 0.11)
-            + vec3(0.17, 0.25, 0.32) * reflectedSky;
+        float reflectionBand = smoothstep(0.18, 0.98, fract((v_st.x * 0.041 + v_st.y * 0.019) + stagger));
+        vec3 reflection = surface * (0.28 + shade * 0.21) + vec3(0.042, 0.068, 0.097)
+            + vec3(0.20, 0.27, 0.32) * (reflectedSky + reflectionBand * 0.15);
         if (style < 1.5) {
-            vec2 courses = v_st / vec2(0.31, 0.12);
-            courses.x += 0.5 * mod(floor(courses.y), 2.0);
-            float grout = smoothstep(0.04, 0.075, fract(courses.x)) * smoothstep(0.045, 0.09, fract(courses.y));
+            float clapboard = step(0.49, stagger);
+            vec2 courses = v_st / mix(vec2(0.31, 0.115), vec2(4.5, 0.205), clapboard);
+            courses.x += (1.0 - clapboard) * 0.5 * mod(floor(courses.y), 2.0);
+            float grout = mix(smoothstep(0.04, 0.09, fract(courses.x)), 1.0, clapboard)
+                * smoothstep(0.045, 0.18, fract(courses.y));
             float masonry = 1.0 - smoothstep(0.12, 0.35, max(fwidth(courses.x), fwidth(courses.y)));
-            surface *= 1.0 - (1.0 - grout) * 0.12 * masonry;
+            surface *= 1.0 - (1.0 - grout) * 0.22 * masonry;
+            surface *= 0.95 + surfaceNoise(floor(courses)) * 0.10 * masonry;
+            float baseSkirting = 1.0 - smoothstep(0.58, 0.86, v_st.y);
+            surface = mix(surface, surface * 0.52 + vec3(0.085), baseSkirting);
+            float trim = (1.0 - smoothstep(0.06, 0.12, max(windowCell.x - opening.x, windowCell.y - opening.y))) * detail;
+            surface = mix(surface, min(vec3(1.0), surface * 0.65 + vec3(0.24)), max(0.0, trim - glass) * 0.68);
+        } else if (style < 2.5) {
+            vec2 panels = v_st / vec2(1.0, 0.42);
+            float mortar = smoothstep(0.01, 0.065, fract(panels.x)) * smoothstep(0.02, 0.1, fract(panels.y));
+            float stone = 1.0 - smoothstep(0.12, 0.38, max(fwidth(panels.x), fwidth(panels.y)));
+            surface *= 0.93 + (surfaceNoise(floor(panels)) * 0.08 + mortar * 0.09) * stone;
+        } else {
+            float alloy = smoothstep(0.42, 0.51, max(windowCell.x, windowCell.y)) * detail;
+            surface = mix(surface, vec3(0.47, 0.53, 0.55), alloy * 0.39);
         }
         float sill = smoothstep(0.46, 0.49, abs(fract(floorGrid.y) - 0.5));
         surface *= 1.0 - sill * 0.08 * detail;
         surface = mix(surface, reflection, glass);
+    } else if (v_facade.z > 0.0) {
+        vec4 imagery = buildingRoofPhoto(v_facade.xy, v_geographic);
+        vec2 tileMeters = v_geographic * 5200000.0;
+        vec2 roofing = tileMeters / vec2(0.40, 0.22);
+        roofing.x += mod(floor(roofing.y), 2.0) * 0.5;
+        float definition = 1.0 - smoothstep(0.22, 0.7, max(fwidth(roofing.x), fwidth(roofing.y)));
+        float roofingJoints = smoothstep(0.035, 0.13, fract(roofing.y)) * smoothstep(0.02, 0.075, fract(roofing.x));
+        float materialVariation = surfaceNoise(floor(roofing));
+        float roofDetail = 0.91 + (roofingJoints * 0.09 + materialVariation * 0.06) * definition;
+        surface *= roofDetail;
+        surface = mix(surface, imagery.rgb, imagery.a);
     } else if (v_st.y <= -2.0) {
         float edge = smoothstep(0.42, 0.49, abs(v_st.x - 0.5));
         surface = mix(surface, vec3(0.43, 0.43, 0.39), edge * 0.7);
@@ -140,6 +190,65 @@ function contains(building, x, y) {
     && !building.rings.slice(1).some(ring => withinRing(ring, x, y))
 }
 
+function roofHeightAt(building, x, y) {
+  if (!building.gable) return building.roof
+  for (const [a, b, c] of building.gable.triangles) {
+    const divisor = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y)
+    const u = ((b.y - c.y) * (x - c.x) + (c.x - b.x) * (y - c.y)) / divisor
+    const v = ((c.y - a.y) * (x - c.x) + (a.x - c.x) * (y - c.y)) / divisor
+    const w = 1 - u - v
+    if (u >= -1e-6 && v >= -1e-6 && w >= -1e-6) return u * a.z + v * b.z + w * c.z
+  }
+  return building.gable.eave
+}
+
+function intersectsBody(building, altitude, x, y) {
+  return altitude + BODY_HEIGHT > building.floor && altitude < roofHeightAt(building, x, y) - ROOF_TOLERANCE
+}
+
+function fromTilePosition(tile, x, y) {
+  const tileX = wrapped(tile.x + x / tile.extent)
+  const tileY = tile.y + y / tile.extent
+  return {
+    lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * tileY / TILES))) * 180 / Math.PI,
+    lon: tileX / TILES * 360 - 180,
+  }
+}
+
+function escapeCandidates(hit, point) {
+  const { tile, building, x, y } = hit
+  const meter = MERCATOR_CIRCUMFERENCE * Math.cos(point.lat * Math.PI / 180) / (TILES * tile.extent)
+  const clearance = WALL_CLEARANCE / meter
+  const options = []
+  for (const ring of building.rings) {
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i]
+      const b = ring[(i + 1) % ring.length]
+      const dx = b.x - a.x
+      const dy = b.y - a.y
+      const edgeLength = Math.hypot(dx, dy)
+      if (!edgeLength) continue
+      const projection = clamp(((x - a.x) * dx + (y - a.y) * dy) / edgeLength ** 2, 0, 1)
+      const onEdgeX = a.x + dx * projection
+      const onEdgeY = a.y + dy * projection
+      let nx = -dy / edgeLength
+      let ny = dx / edgeLength
+      if ((x - onEdgeX) * nx + (y - onEdgeY) * ny > 0) {
+        nx = -nx
+        ny = -ny
+      }
+      const exitX = onEdgeX + clearance * nx
+      const exitY = onEdgeY + clearance * ny
+      if (contains(building, exitX, exitY)) continue
+      options.push({
+        ...fromTilePosition(tile, exitX, exitY), altitude: point.altitude, normalEast: nx, normalNorth: -ny,
+        distance: Math.hypot(exitX - x, exitY - y) * meter,
+      })
+    }
+  }
+  return options.sort((a, b) => a.distance - b.distance).slice(0, 5)
+}
+
 function footprintBounds(ring) {
   const bounds = [Infinity, Infinity, -Infinity, -Infinity]
   for (const { x, y } of ring) {
@@ -185,11 +294,47 @@ function decodedBuildings(layer, maximum) {
   return decoded
 }
 
+function gableRoof(building, tile, roof) {
+  const ring = building.rings[0]
+  if (building.rings.length !== 1 || ring.length !== 4 || building.bottom !== 0
+    || building.height < 4 || building.height > 8.25) return undefined
+  const latitude = Math.atan(Math.sinh(Math.PI * (1 - 2 * (tile.y + 0.5) / TILES)))
+  const meter = MERCATOR_CIRCUMFERENCE * Math.cos(latitude) / (TILES * tile.extent)
+  const edges = ring.map((p, i) => {
+    const next = ring[(i + 1) % 4]
+    return [next.x - p.x, next.y - p.y]
+  })
+  const lengths = edges.map(edge => Math.hypot(...edge))
+  const width = Math.min((lengths[0] + lengths[2]) / 2, (lengths[1] + lengths[3]) / 2) * meter
+  const length = lengths.reduce((total, value) => total + value * meter / 2, 0) - width
+  if (width < 4 || width * length > 480) return undefined
+  for (let i = 0; i < 4; i++) {
+    const j = (i + 1) % 4
+    const dot = edges[i][0] * edges[j][0] + edges[i][1] * edges[j][1]
+    if (Math.abs(dot) > lengths[i] * lengths[j] * 0.21) return undefined
+  }
+  const axis = lengths[0] + lengths[2] > lengths[1] + lengths[3] ? 0 : 1
+  const eave = roof - Math.min(building.height * 0.36, clamp(width * 0.18, 0.9, 2.4))
+  const [a, b, c, d] = ring.map((_, index) => {
+    const point = ring[(index + axis) % 4]
+    return { x: point.x, y: point.y, z: eave }
+  })
+  const ridgeA = { x: (a.x + d.x) / 2, y: (a.y + d.y) / 2, z: roof }
+  const ridgeB = { x: (b.x + c.x) / 2, y: (b.y + c.y) / 2, z: roof }
+  return {
+    eave,
+    walls: [a, b, ridgeB, c, d, ridgeA],
+    triangles: [[a, b, ridgeB], [a, ridgeB, ridgeA], [ridgeA, ridgeB, c], [ridgeA, c, d]],
+  }
+}
+
 function buildingAltitude(building, tile, groundAt) {
   const ground = groundAt(building.x / tile.extent, building.y / tile.extent)
+  const roof = ground + building.height
   return {
     floor: ground + building.bottom,
-    roof: ground + building.height,
+    roof,
+    gable: gableRoof(building, tile, roof),
     // Embed the main building slightly in the terrain so sloped lots have a foundation.
     wallBase: ground + (building.bottom === 0 ? -2 : building.bottom),
   }
@@ -200,6 +345,7 @@ function geometryBuilder(tile) {
   const coords = []
   const colors = []
   const facade = []
+  const geographic = []
   const indices = []
   const scratch = new Cartesian3()
   const tileScale = 1 / (TILES * tile.extent)
@@ -218,6 +364,7 @@ function geometryBuilder(tile) {
     coords.push(u, v)
     colors.push(Math.round(color[0] * shade), Math.round(color[1] * shade), Math.round(color[2] * shade), 255)
     facade.push(anchorLon, anchorLat, facadeType)
+    geographic.push(lon - Math.fround(anchorLon), lat - Math.fround(anchorLat))
     return index
   }
 
@@ -225,18 +372,25 @@ function geometryBuilder(tile) {
     anchorLon = 2 * Math.PI * ((tile.x * tile.extent + item.x) * tileScale - 0.5)
     anchorLat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (tile.y * tile.extent + item.y) * tileScale)))
     facadeType = item.height <= 15 ? 1 : item.height < 48 ? 2 : 3
-    const start = positions.length / 3
-    const roofPoints = []
-    const holes = []
-    for (const [ringIndex, ring] of item.rings.entries()) {
-      if (ringIndex) holes.push(roofPoints.length / 2)
-      for (const point of ring) {
-        roofPoints.push(point.x, point.y)
-        vertex(point.x, point.y, item.roof, 1.05, item.color)
+    if (item.gable) {
+      const roofColor = ROOF_COLORS[Math.floor(Math.abs(item.x * 0.7 + item.y * 1.8)) % ROOF_COLORS.length]
+      for (const [index, triangle] of item.gable.triangles.entries()) {
+        for (const point of triangle) indices.push(vertex(point.x, point.y, point.z, index < 2 ? 1.1 : 0.80, roofColor))
       }
+    } else {
+      const start = positions.length / 3
+      const roofPoints = []
+      const holes = []
+      for (const [ringIndex, ring] of item.rings.entries()) {
+        if (ringIndex) holes.push(roofPoints.length / 2)
+        for (const point of ring) {
+          roofPoints.push(point.x, point.y)
+          vertex(point.x, point.y, item.roof, 1.05, item.color)
+        }
+      }
+      for (const index of earcut(roofPoints, holes)) indices.push(start + index)
     }
-    for (const index of earcut(roofPoints, holes)) indices.push(start + index)
-    for (const ring of item.rings) {
+    for (const ring of item.gable ? [item.gable.walls] : item.rings) {
       let u = 0
       for (let i = 0; i < ring.length; i++) {
         const a = ring[i]
@@ -246,12 +400,13 @@ function geometryBuilder(tile) {
         const distance = Math.hypot(dx, dy)
         if (!distance) continue
         const width = distance * metersPerUnit
-        const height = item.roof - item.floor
+        const topA = a.z ?? item.roof
+        const topB = b.z ?? item.roof
         const shade = 0.78 + (dx * 0.12 - dy * 0.15) / distance
         const index = vertex(a.x, a.y, item.wallBase, shade, item.color, u, 0)
         vertex(b.x, b.y, item.wallBase, shade, item.color, u + width, 0)
-        vertex(b.x, b.y, item.roof, shade, item.color, u + width, height)
-        vertex(a.x, a.y, item.roof, shade, item.color, u, height)
+        vertex(b.x, b.y, topB, shade, item.color, u + width, topB - item.floor)
+        vertex(a.x, a.y, topA, shade, item.color, u, topA - item.floor)
         indices.push(index, index + 1, index + 2, index, index + 2, index + 3)
         u += width
       }
@@ -316,6 +471,7 @@ function geometryBuilder(tile) {
         st: new GeometryAttribute({ componentDatatype: ComponentDatatype.FLOAT, componentsPerAttribute: 2, values: new Float32Array(coords) }),
         color: new GeometryAttribute({ componentDatatype: ComponentDatatype.UNSIGNED_BYTE, componentsPerAttribute: 4, normalize: true, values: new Uint8Array(colors) }),
         facade: new GeometryAttribute({ componentDatatype: ComponentDatatype.FLOAT, componentsPerAttribute: 3, values: new Float32Array(facade) }),
+        geographic: new GeometryAttribute({ componentDatatype: ComponentDatatype.FLOAT, componentsPerAttribute: 2, values: new Float32Array(geographic) }),
       },
       indices: values.length / 3 > 65535 ? new Uint32Array(indices) : new Uint16Array(indices),
       primitiveType: PrimitiveType.TRIANGLES,
@@ -391,11 +547,15 @@ function intersectWall(building, ax, ay, bx, by, z0, z1, best) {
       const dy = a.y - ay
       const along = (dx * wy - dy * wx) / denominator
       const edge = (dx * vy - dy * vx) / denominator
-      if (along < 0 || along >= best || edge < 0 || edge > 1) continue
+      if (along < 0 || along > 1 || along >= (best?.fraction ?? Infinity) || edge < 0 || edge > 1) continue
       const altitude = z0 + (z1 - z0) * along
-      if (altitude + 1.5 < building.floor || altitude >= building.roof - 0.1) continue
+      if (!intersectsBody(building, altitude, ax + vx * along, ay + vy * along)) continue
       const after = along + 0.00001
-      if (contains(building, ax + vx * after, ay + vy * after)) best = along
+      if (!contains(building, ax + vx * after, ay + vy * after)) continue
+      const length = Math.hypot(wx, wy)
+      // Orient the contact normal toward the exterior side the player approached from.
+      const sign = -wy * vx + wx * vy > 0 ? -1 : 1
+      best = { fraction: along, normalEast: -wy / length * sign, normalNorth: -wx / length * sign }
     }
   }
   return best
@@ -414,6 +574,11 @@ export class CityBuildings {
           photoRegionsA: Array(16).fill(0),
           photoRegionsB: Array(16).fill(0),
           photoRegionsC: Array(16).fill(0),
+          roofAtlasOrigin: new Cartesian2(),
+          roofAtlasResidual: new Cartesian2(),
+          roofAtlasSpan: new Cartesian2(1, 1),
+          roofAtlasImage: Material.DefaultImageId,
+          roofAtlasStrength: 0,
         },
         source: photoMaskSource,
       },
@@ -426,6 +591,35 @@ export class CityBuildings {
     this.wanted = new Set()
     this.pending = 0
     this.nextUpdate = 0
+  }
+
+  setRoofAtlas(provider) {
+    const url = provider?.url
+    if (url === this.roofAtlasUrl) return
+    this.roofAtlasUrl = url
+    const uniforms = this.photoMask.uniforms
+    uniforms.roofAtlasStrength = 0
+    uniforms.roofAtlasImage = Material.DefaultImageId
+    if (!url || !provider.rectangle) {
+      this.scene.requestRender()
+      return
+    }
+    const { west, south, east, north } = provider.rectangle
+    const x = Math.fround(west)
+    const y = Math.fround(south)
+    // Keep the sub-meter component separate from the float32 geographic anchor.
+    uniforms.roofAtlasOrigin = new Cartesian2(x, y)
+    uniforms.roofAtlasResidual = new Cartesian2(west - x, south - y)
+    uniforms.roofAtlasSpan = new Cartesian2(east - west, north - south)
+    const image = new Image()
+    image.crossOrigin = 'anonymous'
+    image.onload = () => {
+      if (this.roofAtlasUrl !== url || this.photoMask.isDestroyed()) return
+      uniforms.roofAtlasImage = image
+      uniforms.roofAtlasStrength = 0.97
+      this.scene.requestRender()
+    }
+    image.src = url
   }
 
   setQuality(value) {
@@ -596,10 +790,9 @@ export class CityBuildings {
     this.tiles.delete(tile.key)
   }
 
-  getRoof(lat, lon) {
-    if (!this.inRange) return undefined
+  *footprintsAt(lat, lon) {
+    if (!this.inRange) return
     const point = toTile(lat, lon)
-    let roof
     for (const tile of this.tiles.values()) {
       if (!tile.ready || !this.wanted.has(tile.key)) continue
       const x = localX(point.x, tile)
@@ -608,17 +801,51 @@ export class CityBuildings {
       if (x < -buffer || y < -buffer || x > tile.extent + buffer || y > tile.extent + buffer) continue
       const cell = tile.cells[gridIndex(y, tile.extent) * GRID_SIZE + gridIndex(x, tile.extent)]
       for (const building of cell) {
-        if (contains(building, x, y)) roof = Math.max(roof ?? -Infinity, building.roof)
+        if (contains(building, x, y)) yield { tile, building, x, y }
       }
     }
+  }
+
+  getRoof(lat, lon) {
+    let roof
+    for (const { building, x, y } of this.footprintsAt(lat, lon)) roof = Math.max(roof ?? -Infinity, roofHeightAt(building, x, y))
     return roof
+  }
+
+  resolveInterior(position) {
+    const interiorsAt = point => [...this.footprintsAt(point.lat, point.lon)]
+      .filter(({ building, x, y }) => intersectsBody(building, position.altitude, x, y))
+    const initial = interiorsAt(position)
+    if (!initial.length) return undefined
+    // A doorway can be shared by multiple overlapping footprints. Try nearby
+    // exits in distance order and keep going if an exit enters a second solid.
+    const queue = initial.flatMap(hit => escapeCandidates(hit, position))
+    const visited = new Set()
+    for (let attempt = 0; queue.length && attempt < 36; attempt++) {
+      queue.sort((a, b) => a.distance - b.distance)
+      const candidate = queue.shift()
+      const key = `${candidate.lat.toFixed(8)}/${candidate.lon.toFixed(8)}`
+      if (visited.has(key)) continue
+      visited.add(key)
+      const inside = interiorsAt(candidate)
+      if (!inside.length) {
+        const { distance, ...resolved } = candidate
+        return resolved
+      }
+      for (const hit of inside) {
+        for (const exit of escapeCandidates(hit, candidate)) {
+          queue.push({ ...exit, distance: candidate.distance + exit.distance })
+        }
+      }
+    }
+    return undefined
   }
 
   trace(from, to) {
     if (!this.inRange || (from.lat === to.lat && from.lon === to.lon)) return undefined
     const start = toTile(from.lat, from.lon)
     const end = toTile(to.lat, to.lon)
-    let best = 1 + 1e-8
+    let best
     for (const tile of this.tiles.values()) {
       if (!tile.ready || !this.wanted.has(tile.key) || Math.min(from.altitude, to.altitude) >= tile.maxRoof) continue
       const ax = localX(start.x, tile)
@@ -643,7 +870,7 @@ export class CityBuildings {
         }
       }
     }
-    return best <= 1 ? { fraction: best } : undefined
+    return best
   }
 
   dispose() {

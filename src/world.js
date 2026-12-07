@@ -25,6 +25,8 @@ import {
 } from 'cesium'
 import { CityBuildings } from './buildings.js'
 import { YorkAerial } from './nyc-aerial.js'
+import { AddressAerial, createChicagoAerial } from './address-aerial.js'
+import { CLOUD_GATE, createChicagoLandmark } from './chicago-landmark.js'
 import { GoogleScenery } from './google-scenery.js'
 import { PhotoDistricts } from './photo-world.js'
 
@@ -349,6 +351,9 @@ export class EarthWorld {
     this.aerialLayer = new ImageryLayer(aerial, { show: false })
     this.viewer.imageryLayers.add(this.aerialLayer)
     this.yorkAerial = new YorkAerial(this.viewer.imageryLayers)
+    this.chicagoAerial = createChicagoAerial(this.viewer.imageryLayers)
+    this.addressAerial = new AddressAerial(this.viewer.imageryLayers)
+    this.chicagoLandmark = createChicagoLandmark(this.scene)
   }
 
   render() {
@@ -375,6 +380,7 @@ export class EarthWorld {
     this.buildings.setQuality(value)
     this.photographs.setQuality(value)
     this.google.setQuality(value)
+    this.addressAerial?.setQuality(value)
     this.scene.requestRender()
   }
 
@@ -421,12 +427,16 @@ export class EarthWorld {
 
   prepareDrop(lat, lon) {
     this.buildings.update(lat, lon, 0)
-    if (!this.google.active) this.photographs.prepare(lat, lon)
+    if (!this.google.active) {
+      this.photographs.prepare(lat, lon)
+      this.addressAerial.prepare(lat, lon)
+    }
     return this.sampleGround(lat, lon)
   }
 
   get photoDistrict() {
-    return this.google.active ? 'Google Maps · Photorealistic 3D' : this.photographs.label
+    if (this.google.active) return 'Google Maps · Photorealistic 3D'
+    return this.photographs.label || this.addressAerial.label || this.aerialLabel || 'Open scenery · modeled buildings'
   }
 
   getBuildingRoof(lat, lon) {
@@ -435,6 +445,21 @@ export class EarthWorld {
 
   traceBuildings(from, to) {
     return this.buildings.trace(from, to)
+  }
+
+  resolveBuildingInterior(position) {
+    return this.buildings.resolveInterior(position)
+  }
+
+  recoveryPosition(lat, lon, altitude, ground) {
+    const terrain = this.getGround(lat, lon) ?? ground
+    const latStep = 27 / 111195
+    const lonStep = latStep / Math.max(0.05, Math.cos(CesiumMath.toRadians(lat)))
+    let roof = this.getBuildingRoof(lat, lon) ?? terrain
+    for (const [x, y] of [[0, 1], [0, -1], [1, 0], [-1, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      roof = Math.max(roof, this.getBuildingRoof(lat + y * latStep, lon + x * lonStep) ?? terrain)
+    }
+    return { lat, lon, ground: terrain, altitude: Math.max(altitude + 12, roof + 22, terrain + 24) }
   }
 
   follow(flight, { firstPerson = false, bank = 0, dt = 1 / 60, speedEffects = true, dropView } = {}) {
@@ -458,7 +483,21 @@ export class EarthWorld {
       this.aerialLayer.show = aerialOpacity > 0 && lon > -125 && lon < -65 && lat > 24 && lat < 50
       this.aerialLayer.alpha = aerialOpacity
       this.yorkAerial.update(lat, lon, height)
+      const chicago = this.chicagoAerial.update(lat, lon, height)
+      const nearby = this.addressAerial.update(lat, lon, height, flight.speed)
+      const newYork = this.yorkAerial.atlas.show
+      const roofAtlas = nearby ?? (chicago ? this.chicagoAerial.provider : newYork ? this.yorkAerial.atlas.imageryProvider : null)
+      this.buildings.setRoofAtlas(roofAtlas)
+      this.aerialLabel = chicago ? 'Chicago aerial photography · 2025' : newYork ? 'New York aerial photography · 2024' : ''
     }
+    const nearChicago = Math.abs(lat - CLOUD_GATE.latitude) < .025 && Math.abs(lon - CLOUD_GATE.longitude) < .035
+    this.chicagoLandmark.update({
+      latitude: lat,
+      longitude: lon,
+      altitudeAboveGround: height,
+      groundHeight: nearChicago ? this.getGround(CLOUD_GATE.latitude, CLOUD_GATE.longitude) : undefined,
+      enabled: !this.google.active,
+    })
     const falling = mode === 'drop'
     const crash = mode === 'crash' && !firstPerson ? CesiumMath.clamp(flight.crashProgress || 0, 0, 1) : null
     const airborne = mode === 'flight' || falling
@@ -499,16 +538,16 @@ export class EarthWorld {
       Cartesian3.fromElements(-distance * sinHeading, -distance * cosHeading, Math.max(-heightAllowance, backZ), this.offset)
       Matrix4.multiplyByPointAsVector(this.frame, this.offset, this.offset)
       Cartesian3.add(this.origin, this.offset, this.eye)
+      const spot = Cartographic.fromCartesian(this.eye, Ellipsoid.WGS84, this.cameraGroundQuery)
+      const wall = this.traceBuildings(
+        { lat, lon, altitude: Math.max(minimum, altitude + eyeHeight) },
+        { lat: CesiumMath.toDegrees(spot.latitude), lon: CesiumMath.toDegrees(spot.longitude), altitude: spot.height - geoid },
+      )
+      if (wall) {
+        Cartesian3.lerp(this.origin, this.eye, Math.max(0, wall.fraction - 0.08), this.eye)
+        Cartographic.fromCartesian(this.eye, Ellipsoid.WGS84, spot)
+      }
       if (height < 45) {
-        const spot = Cartographic.fromCartesian(this.eye, Ellipsoid.WGS84, this.cameraGroundQuery)
-        const wall = this.traceBuildings(
-          { lat, lon, altitude: Math.max(minimum, altitude + eyeHeight) },
-          { lat: CesiumMath.toDegrees(spot.latitude), lon: CesiumMath.toDegrees(spot.longitude), altitude: spot.height - geoid },
-        )
-        if (wall) {
-          Cartesian3.lerp(this.origin, this.eye, Math.max(0, wall.fraction - 0.08), this.eye)
-          Cartographic.fromCartesian(this.eye, Ellipsoid.WGS84, spot)
-        }
         const cameraGround = this.getGround(CesiumMath.toDegrees(spot.latitude), CesiumMath.toDegrees(spot.longitude))
         if (Number.isFinite(cameraGround) && spot.height < cameraGround + geoid + 0.8) {
           spot.height = cameraGround + geoid + 0.8
@@ -559,6 +598,8 @@ export class EarthWorld {
   }
 
   dispose() {
+    this.chicagoLandmark.destroy()
+    this.addressAerial.destroy()
     this.photographs.dispose()
     this.buildings.dispose()
     this.viewer.destroy()

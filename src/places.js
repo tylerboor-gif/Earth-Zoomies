@@ -3,6 +3,7 @@
 const landmarks = [
   ["raleigh", "Raleigh", "North Carolina, United States", 35.77959, -78.63818, 35.77272, -78.66302, "Raleigh NC", "Raleigh North Carolina"],
   ["chicago", "Chicago", "Illinois, United States", 41.87811, -87.62980, 41.88324, -87.62275, "Chicago IL", "Chicago Illinois"],
+  ["cloud-gate", "Cloud Gate", "Millennium Park, Chicago, United States", 41.88265, -87.62330, 41.88260, -87.62274, "The Bean", "Chicago Bean", "Millennium Park", "Grainger Plaza", "AT&T Plaza"],
   ["statue-of-liberty", "Statue of Liberty", "New York, United States", 40.68925, -74.04450, 40.69007, -74.04455, "Liberty Island"],
   ["empire-state", "Empire State Building", "New York, United States", 40.74844, -73.98566, 40.75361, -73.98325],
   ["rockefeller-center", "Rockefeller Center", "Midtown Manhattan, New York, United States", 40.75872, -73.97864, 40.75881, -73.97827, "Top of the Rock", "30 Rockefeller Plaza", "Midtown Manhattan"],

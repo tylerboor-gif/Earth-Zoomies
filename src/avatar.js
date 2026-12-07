@@ -1,10 +1,14 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { clone as cloneSkin } from 'three/addons/utils/SkeletonUtils.js';
 
 const TAU = Math.PI * 2;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const damp = (value, target, dt, rate = 12) => THREE.MathUtils.damp(value, target, rate, dt);
 const asNumber = (value, fallback = 0) => Number.isFinite(value) ? value : fallback;
 const ease = (start, end, value) => THREE.MathUtils.smoothstep(value, start, end);
+
+const pilotAsset = new URL('../assets/pilot.glb', import.meta.url).href;
 
 function batchSuit(root) {
   const buckets = new Map();
@@ -304,6 +308,201 @@ function makeSuit() {
   };
 }
 
+function applyClothWear(material, wear) {
+  material.roughness = .94;
+  material.onBeforeCompile = shader => {
+    shader.uniforms.pilotWear = wear;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 pilotGarment;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\npilotGarment = position;');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `
+      #include <common>
+      varying vec3 pilotGarment;
+      uniform float pilotWear;
+
+      float snag(vec2 p, vec2 center, float slope, float span, float width, float seed) {
+        vec2 v = p - center;
+        float line = v.y - v.x * slope + 0.003 * sin(v.x * 412.0 + seed) + 0.0016 * sin(v.x * 850.0 - seed);
+        float tip = max(0.0, 1.0 - abs(v.x) / span);
+        float body = width * tip * (0.54 + 0.46 * abs(sin(v.x * 79.0 + seed)));
+        return (1.0 - smoothstep(body, body + 0.0016, abs(line))) * smoothstep(0.01, 0.27, tip);
+      }
+    `).replace('#include <map_fragment>', `
+      #include <map_fragment>
+      if (pilotWear > 0.001) {
+        vec3 p = pilotGarment;
+        float back = 1.0 - smoothstep(-0.034, 0.045, p.z);
+        float face = smoothstep(0.014, 0.107, p.z);
+        float abrasion = clamp(0.58 + 0.31 * sin(p.x * 48.1 + p.z * 23.7)
+           + 0.23 * sin(p.y * 31.5 - p.x * 12.7), 0.0, 1.0);
+        float ripped = back * (snag(p.xy, vec2(-0.046, 1.352), 0.30, 0.107, 0.022, 2.1) * smoothstep(0.10, 0.38, pilotWear)
+           + snag(p.xy, vec2(0.079, 1.182), -0.40, 0.065, 0.019, 5.2) * smoothstep(0.30, 0.65, pilotWear));
+        ripped += snag(p.xy, vec2(-0.197, 1.066), -0.24, 0.056, 0.020, 7.4) * smoothstep(0.45, 0.78, pilotWear);
+        ripped += (0.65 + 0.35 * face) * snag(p.xy, vec2(0.107, 0.558), 0.31, 0.057, 0.02, 0.2) * smoothstep(0.20, 0.52, pilotWear);
+        ripped += snag(p.xy, vec2(-0.116, 0.442), -0.44, 0.047, 0.022, 9.2) * smoothstep(0.55, 0.9, pilotWear);
+        float dirty = pilotWear * (0.14 + 0.35 * abrasion);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.135, 0.084, 0.045), dirty);
+        float threads = 0.53 + 0.40 * sin(p.y * 1900.0 + p.z * 230.0) * sin(p.x * 1730.0);
+        vec3 torn = mix(vec3(0.082, 0.063, 0.045), vec3(0.57, 0.48, 0.36), threads);
+        diffuseColor.rgb = mix(diffuseColor.rgb, torn, clamp(ripped * 0.87, 0.0, 0.9));
+      }
+    `);
+  };
+}
+
+function armGeometry(mesh, side) {
+  const source = mesh.geometry;
+  const keys = ['clavicle', 'upperarm', 'lowerarm', 'hand'].map(part => `${part}_${side}`);
+  const bones = mesh.skeleton.bones.map(bone => keys.includes(bone.name));
+  const joints = source.getAttribute('skinIndex');
+  const weights = source.getAttribute('skinWeight');
+  const accepted = new Uint8Array(joints.count);
+  for (let i = 0; i < joints.count; i++) {
+    let influence = 0;
+    for (let slot = 0; slot < 4; slot++) {
+      if (bones[joints.getComponent(i, slot)]) influence += weights.getComponent(i, slot);
+    }
+    accepted[i] = influence > .62;
+  }
+  const triangles = [];
+  const { array } = source.index;
+  for (let i = 0; i < array.length; i += 3) {
+    const a = array[i];
+    const b = array[i + 1];
+    const c = array[i + 2];
+    if (accepted[a] && accepted[b] && accepted[c]) triangles.push(a, b, c);
+  }
+  if (!triangles.length) return null;
+  const geometry = new THREE.BufferGeometry();
+  for (const [name, attribute] of Object.entries(source.attributes)) geometry.setAttribute(name, attribute);
+  geometry.setIndex(triangles);
+  return geometry;
+}
+
+function loadPilot(scene, suit, renderer) {
+  const group = new THREE.Group();
+  const viewRig = new THREE.Group();
+  group.visible = false;
+  viewRig.visible = false;
+  scene.add(group, viewRig);
+  const wear = { value: 0 };
+  const flip = new THREE.Quaternion(0, 1, 0, 0);
+  const inverseFlip = flip.clone().invert();
+  let model;
+  let joints;
+  let viewArms;
+  let disposed = false;
+
+  function release(...roots) {
+    const resources = new Set();
+    for (const root of roots) {
+      root.traverse(node => {
+        if (!node.isMesh) return;
+        resources.add(node.geometry);
+        if (node.skeleton) resources.add(node.skeleton);
+        const materials = Array.isArray(node.material) ? node.material : [node.material];
+        for (const material of materials) {
+          resources.add(material);
+          for (const value of Object.values(material)) if (value?.isTexture) resources.add(value);
+        }
+      });
+    }
+    for (const resource of resources) resource.dispose();
+  }
+
+  const link = (bone, driver) => ({ bone, driver, rest: bone.quaternion.clone() });
+
+  function drive(links) {
+    for (const { bone, driver, rest } of links) {
+      bone.quaternion.copy(flip).multiply(driver.quaternion).multiply(inverseFlip).multiply(rest);
+    }
+  }
+
+  function makeViewArm(skin, side, driver) {
+    const pivot = new THREE.Group();
+    const arm = cloneSkin(skin);
+    const shed = [];
+    arm.traverse(node => {
+      if (!node.isSkinnedMesh) return;
+      const material = node.material.name;
+      const geometry = material === 'Human.body' || material === 'Human.male_casualsuit05'
+        ? armGeometry(node, side) : null;
+      if (geometry) node.geometry = geometry;
+      else shed.push(node);
+    });
+    for (const mesh of shed) mesh.removeFromParent();
+    const upper = arm.getObjectByName(`upperarm_${side}`);
+    const forearm = arm.getObjectByName(`lowerarm_${side}`);
+    arm.scale.multiplyScalar(1.12);
+    arm.position.sub(upper.getWorldPosition(new THREE.Vector3()));
+    pivot.add(arm);
+    viewRig.add(pivot);
+    return { pivot, driver, links: [link(upper, driver.upper), link(forearm, driver.fore)] };
+  }
+
+  new GLTFLoader().load(pilotAsset, ({ scene: skin }) => {
+    const links = [
+      ['head', suit.head],
+      ['upperarm_l', suit.chaseArms[0].upper], ['lowerarm_l', suit.chaseArms[0].fore],
+      ['upperarm_r', suit.chaseArms[1].upper], ['lowerarm_r', suit.chaseArms[1].fore],
+      ['thigh_l', suit.legs[0].thigh], ['calf_l', suit.legs[0].calf],
+      ['thigh_r', suit.legs[1].thigh], ['calf_r', suit.legs[1].calf],
+    ].map(([name, driver]) => ({ bone: skin.getObjectByName(name), driver }));
+    const pelvis = skin.getObjectByName('pelvis');
+    if (disposed || !pelvis || links.some(({ bone }) => !bone?.isBone)) {
+      release(skin);
+      return;
+    }
+    const hipHeight = pelvis.getWorldPosition(new THREE.Vector3()).y;
+    skin.scale.setScalar(.92 / hipHeight);
+    skin.position.y = -.92;
+    // The source rig faces +Z and the chase pose is authored toward -Z.
+    skin.quaternion.copy(flip);
+    const textureQuality = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+    skin.traverse(node => {
+      if (!node.isMesh) return;
+      node.frustumCulled = false;
+      const { material } = node;
+      if (material.map) material.map.anisotropy = textureQuality;
+      if (material.name === 'Human.male_casualsuit05') applyClothWear(material, wear);
+      if (material.name === 'Human.body') material.roughness = .72;
+    });
+    joints = links.map(({ bone, driver }) => link(bone, driver));
+    viewArms = ['l', 'r'].map((side, i) => makeViewArm(skin, side, suit.fpArms[i]));
+    group.add(skin);
+    model = skin;
+  }, undefined, () => {});
+
+  return {
+    group,
+    viewRig,
+    get ready() { return Boolean(model); },
+    update(wearAmount, firstPerson = false) {
+      if (!model) return;
+      wear.value = wearAmount;
+      if (firstPerson) {
+        viewRig.quaternion.copy(suit.fpRig.quaternion);
+        for (const { pivot, driver, links } of viewArms) {
+          pivot.position.copy(driver.upper.position);
+          // Keep the shoulder seam below the camera while preserving the reaching pose.
+          pivot.position.y -= .10;
+          drive(links);
+        }
+      } else {
+        group.position.copy(suit.body.position);
+        group.quaternion.copy(suit.body.quaternion);
+        drive(joints);
+      }
+    },
+    dispose() {
+      disposed = true;
+      group.removeFromParent();
+      viewRig.removeFromParent();
+      if (model) release(model, viewRig);
+    },
+  };
+}
+
 function makeAir() {
   const uniforms = {
     time: { value: 0 },
@@ -546,6 +745,7 @@ export class AvatarEffects {
     });
     this.container.appendChild(this.canvas);
     this.scene.add(this.suit.chaseDraw.group, this.suit.firstPersonDraw.group);
+    this.pilot = loadPilot(this.scene, this.suit, this.renderer);
     this.scene.add(new THREE.HemisphereLight(0xcce6fb, 0x666756, 2.0));
     const sun = new THREE.DirectionalLight(0xfff3dd, 2.5);
     sun.position.set(-3, 5, 4);
@@ -671,8 +871,10 @@ export class AvatarEffects {
     this.suit.updateWear(wear);
     this.suit.flutter(this.time, flow * atmosphere);
     const { chaseDraw, firstPersonDraw } = this.suit;
-    chaseDraw.group.visible = !firstPerson;
-    firstPersonDraw.group.visible = firstPerson;
+    chaseDraw.group.visible = !firstPerson && !this.pilot.ready;
+    this.pilot.group.visible = !firstPerson && this.pilot.ready;
+    firstPersonDraw.group.visible = firstPerson && !this.pilot.ready;
+    this.pilot.viewRig.visible = firstPerson && this.pilot.ready;
     const chaseRate = paused ? 0 : dt;
     const jolt = speedEffects ? this.impact * Math.cos(this.impactAge * 40) * .22 : 0;
     const gustJolt = speedEffects ? turbulence * (Math.sin(this.time * 7.8) + Math.sin(this.time * 18.3) * .25) * .08 : 0;
@@ -686,13 +888,15 @@ export class AvatarEffects {
       this.camera.position.set(jolt * .35 + gustJolt * .23, -jolt * .48 + gustJolt * .14, 0.2);
       this.target.set(0, 0, -1);
       this.poseFirstPerson(chaseRate, { flight, drop, jump, moving, running, bank, turbulence, crashing, crashProgress });
-      firstPersonDraw.update();
+      if (this.pilot.ready) this.pilot.update(wear, true);
+      else firstPersonDraw.update();
     } else {
       this.camera.position.set((flight ? .77 : .48) + jolt + gustJolt, (flight ? 1.32 : 1.16) + jolt, flight ? 4.8 : 5.85);
       this.target.set(0, flight ? .31 : .52 - (crashing ? .27 * (1 - ease(.57, .98, crashProgress)) : 0), 0);
       if (crashing) this.poseCrash(crashProgress, crashStrength);
       else this.poseChase(chaseRate, { flight, drop, jump, moving, running, bank, pitch, speed, turbulence });
-      chaseDraw.update();
+      if (this.pilot.ready) this.pilot.update(wear);
+      else chaseDraw.update();
     }
     this.camera.lookAt(this.target);
     if (firstPerson) this.camera.rotation.z += jolt * .31 + gustJolt * .47;
@@ -843,6 +1047,7 @@ export class AvatarEffects {
     this.observer.disconnect();
     this.sound.dispose();
     this.air.dispose();
+    this.pilot.dispose();
     this.suit.dispose();
     this.renderer.dispose();
     this.canvas.remove();

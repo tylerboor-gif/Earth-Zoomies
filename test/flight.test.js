@@ -12,6 +12,12 @@ const raleigh = { lat: 35.7796, lon: -78.6382 };
 const chicago = { lat: 41.8781, lon: -87.6298 };
 const frame = 1 / 60;
 
+function westFaceAt(lon) {
+  return (from, to) => from.lon < lon && to.lon >= lon
+    ? { fraction: (lon - from.lon) / (to.lon - from.lon), normalEast: -1, normalNorth: 0 }
+    : undefined;
+}
+
 function advance(player, seconds, input = {}, groundHeight = player.ground) {
   for (let index = 0; index < Math.round(seconds / frame); index += 1) {
     player.step(frame, input, groundHeight);
@@ -117,7 +123,7 @@ test('both launch shortcuts work without a run-up and a soft opening preserves t
   assert.equal(player.wear, 0);
 });
 
-test('swept wall impacts stop flight and wear the suit without resetting the player', () => {
+test('a head-on wall stops forward flight, preserves lift, and wears the suit once', () => {
   const player = new Flight({ lat: 0, lon: 0, ground: 0, altitude: 0, heading: Math.PI / 2 });
   player.step(frame, { run: true, forward: 1, jump: true });
   player.look(0, -player.pitch);
@@ -136,12 +142,78 @@ test('swept wall impacts stop flight and wear the suit without resetting the pla
   assert.equal(player.impactCount, 1);
   assert.equal(player.impactKind, 'wall');
   assert.ok(player.impactSpeed > 60);
-  assert.equal(player.speed, 0);
+  assert.equal(player.groundSpeed, 0);
+  assert.ok(player.verticalSpeed > 0);
   assert.ok(player.lon < wallLongitude && player.lon > wallLongitude - 0.00001);
   assert.ok(player.wear > 0.2);
 
+  const wearAfterContact = player.wear;
+  const contactLongitude = player.lon;
+  for (let step = 0; step < 180; step += 1) player.step(frame, { run: true, forward: 1 }, 0, trace);
+  assert.equal(player.impactCount, 1);
+  assert.equal(player.wear, wearAfterContact);
+  assert.equal(player.lon, contactLongitude);
+  assert.equal(player.groundSpeed, 0);
+
+  for (let step = 0; step < 30; step += 1) player.step(frame, { forward: -1 }, 0, trace);
+  assert.ok(player.lon < contactLongitude - 0.0001);
+  for (let step = 0; step < 180 && player.impactCount === 1; step += 1) {
+    player.step(frame, { run: true, forward: 1 }, 0, trace);
+  }
+  assert.equal(player.impactCount, 2);
+
   player.drop({ ...raleigh, altitude: 0 });
-  assert.ok(player.wear > 0.2);
+  assert.ok(player.wear > wearAfterContact);
+});
+
+test('fast oblique flight keeps tangential momentum and records only the inward impact', () => {
+  const player = new Flight({ lat: 0, lon: 0, altitude: 0, heading: 0.16 });
+  player.step(frame, { run: true, forward: 1, jump: true });
+  player.look(0, -player.pitch);
+  const wallLongitude = 0.0019;
+  const trace = westFaceAt(wallLongitude);
+
+  for (let step = 0; step < 240 && player.impactCount === 0; step += 1) {
+    player.step(frame, { run: true, forward: 1 }, 0, trace);
+  }
+  assert.equal(player.impactCount, 1);
+  assert.ok(player.impactSpeed > 30 && player.impactSpeed < 60);
+  assert.ok(player.groundSpeed > 250);
+
+  const contactLatitude = player.lat;
+  const wearAfterContact = player.wear;
+  for (let step = 0; step < 180; step += 1) player.step(frame, { run: true, forward: 1 }, 0, trace);
+  assert.ok(player.lat > contactLatitude + 0.02);
+  assert.ok(player.lon < wallLongitude);
+  assert.equal(player.impactCount, 1);
+  assert.equal(player.wear, wearAfterContact);
+});
+
+test('a newly loaded Chicago building ejects a stationary player without wear or rooftop snapping', () => {
+  const ground = 54;
+  const player = new Flight({ lat: 41.8827, lon: -87.6374, altitude: ground, ground, heading: Math.PI / 2 });
+  const wallLongitude = -87.63745;
+  const trace = westFaceAt(wallLongitude);
+  const groundHeight = (lat, lon) => lon >= wallLongitude ? ground + 40 : ground;
+  const resolveInterior = point => point.lon >= wallLongitude && point.altitude < ground + 40
+    ? { lat: point.lat, lon: wallLongitude - 0.000008 }
+    : undefined;
+
+  player.step(frame, {}, groundHeight, trace, resolveInterior);
+  assert.ok(player.lon < wallLongitude);
+  assert.equal(player.altitude, ground);
+  assert.equal(player.impactCount, 0);
+  assert.equal(player.wear, 0);
+
+  for (let step = 0; step < 180; step += 1) player.step(frame, { run: true, forward: 1 }, groundHeight, trace, resolveInterior);
+  assert.ok(player.lon < wallLongitude);
+  assert.ok(player.groundSpeed < 0.0001);
+  assert.equal(player.impactCount, 0);
+  const stoppedLongitude = player.lon;
+
+  for (let step = 0; step < 60; step += 1) player.step(frame, { forward: -1 }, groundHeight, trace, resolveInterior);
+  assert.ok(player.lon < stoppedLongitude - 0.00002);
+  assert.equal(player.mode, 'ground');
 });
 
 test('the cinematic fall drifts onto its target before a hard rebound, slide, and settle', () => {
@@ -222,4 +294,26 @@ test('the crash slide stops short of a wall while the vertical rebound continues
   assert.equal(player.mode, 'ground');
   assert.equal(player.altitude, 0);
   assert.ok(player.lon < wallLongitude);
+});
+
+test('manual recovery clears crash motion and keeps heading and suit wear', () => {
+  const player = new Flight({ ...raleigh, altitude: 1400, heading: 0.25, cinematic: true });
+  advance(player, 11.2);
+  assert.equal(player.mode, 'crash');
+  const savedHeading = player.heading;
+  const savedWear = player.wear;
+  const position = { lat: raleigh.lat, lon: raleigh.lon + 0.002, ground: 100, altitude: 150 };
+
+  player.recover(position);
+  advance(player, 2);
+  assert.equal(player.mode, 'flight');
+  assert.equal(player.hasLanded, true);
+  assert.equal(player.heading, savedHeading);
+  assert.equal(player.pitch, 0);
+  assert.equal(player.speed, 0);
+  assert.equal(player.altitude, position.altitude);
+  assert.ok(distanceBetween(position, player) < 0.001);
+  assert.equal(player.wear, savedWear);
+  assert.equal(player.impactCount, 1);
+  assert.equal(player.crashProgress, 0);
 });
