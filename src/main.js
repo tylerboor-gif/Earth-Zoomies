@@ -283,6 +283,7 @@ function announceWonderCrossing(crossing) {
   state.drop = null
   state.openingDrop = false
   state.cruiseSpeed = null
+  lastMode = flight.mode
   if (state.target?.id === BABYLON.id) setDestination(null)
   const message = crossing === 'entered' ? 'Hanging Gardens of Babylon · X to hover' : 'Back above Babylon'
   announce(message, 4)
