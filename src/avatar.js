@@ -4,6 +4,7 @@ const TAU = Math.PI * 2;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const damp = (value, target, dt, rate = 12) => THREE.MathUtils.damp(value, target, rate, dt);
 const asNumber = (value, fallback = 0) => Number.isFinite(value) ? value : fallback;
+const ease = (start, end, value) => THREE.MathUtils.smoothstep(value, start, end);
 
 function batchSuit(root) {
   const buckets = new Map();
@@ -312,6 +313,8 @@ function makeAir() {
     shock: { value: 0 },
     surge: { value: 0 },
     impact: { value: 0 },
+    dust: { value: 0 },
+    turbulence: { value: 0 },
     heightFade: { value: 1 },
     tilt: { value: 0 },
   };
@@ -327,7 +330,7 @@ function makeAir() {
         gl_Position = vec4(position.xy, 0.0, 1.0);
       }`,
     fragmentShader: `
-      uniform float time, aspect, flow, transonic, shock, surge, impact, heightFade, tilt;
+      uniform float time, aspect, flow, transonic, shock, surge, impact, dust, turbulence, heightFade, tilt;
       varying vec2 screenPos;
 
       float hash(float n) { return fract(sin(n * 162.71) * 48376.281); }
@@ -337,7 +340,7 @@ function makeAir() {
         p.x *= aspect;
         float radius = length(p);
         float angle = atan(p.y, p.x);
-        float direction = angle * 29.0;
+        float direction = angle * 29.0 + turbulence * sin(angle * 5.0 + radius * 6.0 + time * 3.0) * 1.2;
         float rayId = floor(direction);
         float noise = hash(rayId);
         float streak = 1.0 - smoothstep(0.01, 0.058 + surge * 0.025, abs(fract(direction) - 0.5));
@@ -356,10 +359,16 @@ function makeAir() {
         float curve = sin(angle * 5.0 + time * 6.0) * 0.018;
         float cone = bell((shockFront + curve) * 19.0);
         cone *= (0.3 + 0.7 * pow(abs(sin(angle)), 2.7)) * transonic * 0.1;
-        float grit = (0.35 + 0.65 * hash(floor(angle * 21.0))) * impact * smoothstep(0.45, 1.28, radius) * 0.33;
-        float alpha = (wind + wave + cone) * heightFade + grit;
+        float edge = smoothstep(0.43, 1.43, radius);
+        float grit = (0.76 + 0.24 * sin(angle * 15.0 + radius * 6.0)) * impact * edge * 0.31;
+        vec2 particles = (p + vec2(sin(time * 2.0) * 0.06, -time * 0.022)) * 31.0;
+        float seed = dot(floor(particles), vec2(1.3, 61.7));
+        vec2 offset = vec2(hash(seed + 0.8), hash(seed + 3.4)) * 0.6 + 0.2;
+        float speck = (1.0 - smoothstep(0.018, 0.13, length(fract(particles) - offset))) * hash(seed);
+        float cloud = (0.20 + 0.59 * speck) * (1.0 - smoothstep(-0.93, -0.17, p.y)) * dust;
+        float alpha = (wind + wave + cone) * heightFade + grit + cloud;
         vec3 hue = mix(vec3(0.51, 0.70, 0.83), vec3(0.93, 0.98, 1.0), clamp(wave * 3.0, 0.0, 1.0));
-        hue = mix(hue, vec3(0.48, 0.38, 0.27), impact * 0.85);
+        hue = mix(hue, vec3(0.51, 0.43, 0.32), clamp(impact * 0.85 + dust * 0.66, 0.0, 1.0));
         gl_FragColor = vec4(hue, alpha);
       }`,
   });
@@ -369,6 +378,57 @@ function makeAir() {
   const scene = new THREE.Scene();
   scene.add(screen);
   return { scene, uniforms, dispose: () => { material.dispose(); geometry.dispose(); } };
+}
+
+function soundBuffer(audio, seconds, sample) {
+  const buffer = audio.createBuffer(1, Math.round(audio.sampleRate * seconds), audio.sampleRate);
+  const samples = buffer.getChannelData(0);
+  for (let index = 0; index < samples.length; index++) samples[index] = sample(index / audio.sampleRate);
+  return buffer;
+}
+
+function strikeEnvelope(time, rise, decay) {
+  return (1 - Math.exp(-Math.max(0, time) * rise)) * Math.exp(-Math.max(0, time) * decay);
+}
+
+function groundThud(audio) {
+  let rumble = 0;
+  let previousNoise = 0;
+  return soundBuffer(audio, .43, t => {
+    const noise = Math.random() * 2 - 1;
+    rumble = rumble * .89 + noise * .11;
+    const grit = noise - previousNoise;
+    previousNoise = noise;
+    const weight = Math.sin(t * TAU * (45 + 35 * Math.exp(-t * 25))) * strikeEnvelope(t, 550, 19) * .78;
+    const smack = (rumble * .85 + grit * .11) * strikeEnvelope(t, 1550, 44);
+    const scrape = (rumble * .7 + noise * .08) * strikeEnvelope(t - .045, 92, 26);
+    return Math.tanh((weight + smack + scrape) * 1.7) * (1 - ease(.35, .43, t));
+  });
+}
+
+function oof(audio) {
+  let phase = 0;
+  let previousNoise = 0;
+  const resonance = (frequency, center, width) => 1 / (1 + ((frequency - center) / width) ** 2);
+  return soundBuffer(audio, .34, t => {
+    // A pitch drop and moving vowel resonances make a short voiced exhale.
+    const frequency = 97 + 45 * Math.exp(-t * 9) + 11 * Math.sin(t * 41) * Math.exp(-t * 18);
+    phase += frequency * TAU / audio.sampleRate;
+    const vowelEnd = ease(.12, .24, t);
+    let voice = 0;
+    for (let number = 1; number <= 19; number++) {
+      const harmonic = number * frequency;
+      const mouth = resonance(harmonic, 367 + vowelEnd * 102, 95)
+        + .58 * resonance(harmonic, 860 + vowelEnd * 175, 134)
+        + .20 * resonance(harmonic, 2240, 230);
+      voice += Math.sin(phase * number + number * .24) * mouth / number ** .84;
+    }
+    const noise = Math.random() * 2 - 1;
+    const breath = (noise - previousNoise * .72) * strikeEnvelope(t - .137, 90, 19);
+    previousNoise = noise;
+    const vowel = voice * strikeEnvelope(t, 93, 6.4) * (1 - vowelEnd);
+    return Math.tanh(vowel * 2.6 + breath * .32) * (1 - ease(.28, .34, t));
+  });
 }
 
 class FlightSound {
@@ -382,6 +442,9 @@ class FlightSound {
       if (!this.context) {
         this.context = new Audio();
         const audio = this.context;
+        this.master = audio.createGain();
+        this.master.gain.value = this.volume;
+        this.master.connect(audio.destination);
         const wind = audio.createBuffer(1, audio.sampleRate * 2, audio.sampleRate);
         const samples = wind.getChannelData(0);
         let brown = 0;
@@ -397,7 +460,7 @@ class FlightSound {
         this.windFilter.frequency.value = 320;
         this.windGain = audio.createGain();
         this.windGain.gain.value = 0;
-        this.source.connect(this.windFilter).connect(this.windGain).connect(audio.destination);
+        this.source.connect(this.windFilter).connect(this.windGain).connect(this.master);
         this.source.start();
       }
       if (this.context.state === 'suspended') await this.context.resume();
@@ -409,31 +472,48 @@ class FlightSound {
   update(flow, surge, altitudeFactor, muted) {
     if (!this.windGain) return;
     const now = this.context.currentTime;
+    this.master.gain.setTargetAtTime(muted ? 0 : this.volume, now, .035);
     this.windFilter.frequency.setTargetAtTime(190 + flow * 2650 + surge * 1350, now, 0.12);
-    this.windGain.gain.setTargetAtTime(muted ? 0 : (flow * 0.34 + surge * 0.18) * altitudeFactor * this.volume, now, 0.10);
+    this.windGain.gain.setTargetAtTime((flow * 0.34 + surge * 0.18) * altitudeFactor, now, 0.10);
   }
 
-  burst(strength, ground = false) {
-    if (this.context?.state !== 'running' || this.volume <= 0) return;
+  play(buffer, amplitude, offset = 0, rate = 1) {
     const audio = this.context;
-    const burst = audio.createBuffer(1, Math.round(audio.sampleRate * (ground ? .36 : .72)), audio.sampleRate);
-    const samples = burst.getChannelData(0);
-    let rumble = 0;
-    for (let index = 0; index < samples.length; index++) {
-      const t = index / audio.sampleRate;
-      const second = Math.max(0, t - 0.098);
-      const envelope = (1 - Math.exp(-t * 190)) * Math.exp(-t * (ground ? 32 : 15));
-      const tail = ground ? 0 : (1 - Math.exp(-second * 185)) * Math.exp(-second * 22) * 0.58;
-      rumble = rumble * 0.89 + (Math.random() * 2 - 1) * 0.11;
-      samples[index] = clamp((rumble * 1.6 + Math.sin(t * TAU * (ground ? 72 : 54) * Math.exp(-t * 1.6)) * 0.58) * (envelope + tail), -1, 1);
-    }
     const source = audio.createBufferSource();
-    source.buffer = burst;
+    source.buffer = buffer;
+    source.playbackRate.value = rate;
     const gain = audio.createGain();
-    gain.gain.value = this.volume * strength * (ground ? .53 : .72);
-    source.connect(gain).connect(audio.destination);
+    gain.gain.value = amplitude;
+    source.connect(gain).connect(this.master);
     source.onended = () => { source.disconnect(); gain.disconnect(); };
-    source.start();
+    source.start(audio.currentTime + offset);
+  }
+
+  boom(strength) {
+    if (this.context?.state !== 'running' || this.volume <= 0) return;
+    if (!this.boomBuffer) {
+      let rumble = 0;
+      this.boomBuffer = soundBuffer(this.context, .72, t => {
+        const envelope = strikeEnvelope(t, 190, 15) + strikeEnvelope(t - .098, 185, 22) * .58;
+        rumble = rumble * .89 + (Math.random() * 2 - 1) * .11;
+        return clamp((rumble * 1.6 + Math.sin(t * TAU * 54 * Math.exp(-t * 1.6)) * .58) * envelope, -1, 1);
+      });
+    }
+    this.play(this.boomBuffer, strength * .72);
+  }
+
+  hit(strength, tumble) {
+    if (this.context?.state !== 'running' || this.volume <= 0) return;
+    this.thudBuffer ??= groundThud(this.context);
+    this.play(this.thudBuffer, .26 + strength * .64, 0, 1.12 - strength * .22);
+    if (tumble) {
+      this.play(this.thudBuffer, strength * .34, .18, 1.12);
+      this.play(this.thudBuffer, strength * .2, .36, 1.35);
+    }
+    if (tumble || strength >= .56) {
+      this.oofBuffer ??= oof(this.context);
+      this.play(this.oofBuffer, .76 + strength * .22, .045, .99 - strength * .045);
+    }
   }
 
   dispose() {
@@ -479,12 +559,15 @@ export class AvatarEffects {
     this.gait = 0;
     this.shock = 0;
     this.impact = 0;
+    this.impactAge = 1;
     this.surge = 0;
     this.previousSpeed = null;
     this.previousImpact = 0;
     this.previousWear = null;
     this.supersonic = false;
     this.lastBoom = false;
+    this.wasCrashing = false;
+    this.crashSide = 1;
     this.resize();
   }
 
@@ -531,9 +614,13 @@ export class AvatarEffects {
     const pitch = clamp(asNumber(state.pitch), -1.6, 1.6);
     const flight = mode === 'flight' || mode === 'flying';
     const drop = mode === 'drop' || mode === 'fall' || mode === 'falling';
+    const crashing = mode === 'crash';
+    const crashProgress = clamp(asNumber(state.crashProgress), 0, 1);
+    const crashStrength = clamp(asNumber(state.crashStrength, .85), 0, 1);
+    const turbulence = drop ? clamp(asNumber(state.dropTurbulence, .7), 0, 1) : 0;
     const jump = mode === 'jump' || mode === 'airborne';
     const running = mode === 'run' || Boolean(state.running);
-    const moving = !flight && !drop && !jump && (state.moving ?? (speed > .45 || mode === 'walk' || mode === 'run'));
+    const moving = !flight && !drop && !jump && !crashing && (state.moving ?? (speed > .45 || mode === 'walk' || mode === 'run'));
     const altitude = asNumber(state.altitude);
     const atmosphere = clamp(Math.exp(-Math.max(0, altitude - 8000) / 24500), 0, 1);
     const audibleAtmosphere = altitude < 36000 ? atmosphere : atmosphere * clamp((45000 - altitude) / 9000, 0, 1);
@@ -542,6 +629,7 @@ export class AvatarEffects {
     if (!visible || !this.width) {
       this.sound.update(0, 0, 0, true);
       this.previousSpeed = null;
+      this.wasCrashing = false;
       return;
     }
 
@@ -549,11 +637,12 @@ export class AvatarEffects {
       this.time += dt;
       this.shock = Math.max(0, this.shock - dt * 0.86);
       this.impact = Math.max(0, this.impact - dt * 3.1);
+      this.impactAge += dt;
       const boom = Boolean(state.boom);
       const crossedMach = !this.supersonic && mach >= 1;
       if (atmosphere > .17 && (state.boom === undefined ? crossedMach : boom && !this.lastBoom)) {
         this.shock = 1;
-        this.sound.burst(audibleAtmosphere);
+        this.sound.boom(audibleAtmosphere);
       }
       this.lastBoom = boom;
       if (mach >= 1 || mach < 0.97) this.supersonic = mach >= 1;
@@ -565,21 +654,28 @@ export class AvatarEffects {
       this.surge = damp(this.surge, thrust, dt, thrust > this.surge ? 6.5 : 2.9);
       const wearDelta = this.previousWear === null ? 0 : Math.max(0, wear - this.previousWear);
       const impact = state.impact === true ? 1 : clamp(asNumber(state.impact, wearDelta * 3), 0, 1);
-      if (impact > this.previousImpact + .08) {
-        this.impact = impact;
-        this.sound.burst(impact, true);
+      const crashStarted = crashing && !this.wasCrashing;
+      const hardContact = !crashing && impact > this.previousImpact + .08;
+      if (crashStarted || hardContact) {
+        this.impact = crashing ? Math.max(crashStrength, impact) : impact;
+        this.impactAge = 0;
+        if (crashing) this.crashSide = bank < -.05 || (Math.abs(bank) <= .05 && Math.sin(this.time * 2.1) < 0) ? -1 : 1;
+        this.sound.hit(this.impact, crashing);
       }
+      this.wasCrashing = crashing;
       this.previousImpact = impact;
       this.previousWear = wear;
     }
-    this.sound.update(flow, this.surge, audibleAtmosphere, paused);
+    const windSurge = this.surge + turbulence * (.18 + .1 * Math.sin(this.time * 14));
+    this.sound.update(crashing ? 0 : flow, windSurge, audibleAtmosphere, paused);
     this.suit.updateWear(wear);
     this.suit.flutter(this.time, flow * atmosphere);
     const { chaseDraw, firstPersonDraw } = this.suit;
     chaseDraw.group.visible = !firstPerson;
     firstPersonDraw.group.visible = firstPerson;
     const chaseRate = paused ? 0 : dt;
-    const jolt = speedEffects ? this.impact * Math.sin(this.time * 31) * .12 : 0;
+    const jolt = speedEffects ? this.impact * Math.cos(this.impactAge * 40) * .22 : 0;
+    const gustJolt = speedEffects ? turbulence * (Math.sin(this.time * 7.8) + Math.sin(this.time * 18.3) * .25) * .08 : 0;
     const desiredFov = speedEffects ? 38 + flow * 7 + this.surge * 5 : 38;
     const fov = damp(this.camera.fov, desiredFov, chaseRate, 7);
     if (Math.abs(fov - this.camera.fov) > .025) {
@@ -587,47 +683,57 @@ export class AvatarEffects {
       this.camera.updateProjectionMatrix();
     }
     if (firstPerson) {
-      this.camera.position.set(jolt * .35, -jolt * .48, 0.2);
+      this.camera.position.set(jolt * .35 + gustJolt * .23, -jolt * .48 + gustJolt * .14, 0.2);
       this.target.set(0, 0, -1);
-      this.poseFirstPerson(chaseRate, { flight, drop, jump, moving, running, bank });
+      this.poseFirstPerson(chaseRate, { flight, drop, jump, moving, running, bank, turbulence, crashing, crashProgress });
       firstPersonDraw.update();
     } else {
-      this.camera.position.set((flight ? .77 : .48) + jolt, (flight ? 1.32 : 1.16) + jolt, flight ? 4.8 : 5.85);
-      this.target.set(0, flight ? .31 : .52, 0);
-      this.poseChase(chaseRate, { flight, drop, jump, moving, running, bank, pitch, speed });
+      this.camera.position.set((flight ? .77 : .48) + jolt + gustJolt, (flight ? 1.32 : 1.16) + jolt, flight ? 4.8 : 5.85);
+      this.target.set(0, flight ? .31 : .52 - (crashing ? .27 * (1 - ease(.57, .98, crashProgress)) : 0), 0);
+      if (crashing) this.poseCrash(crashProgress, crashStrength);
+      else this.poseChase(chaseRate, { flight, drop, jump, moving, running, bank, pitch, speed, turbulence });
       chaseDraw.update();
     }
     this.camera.lookAt(this.target);
+    if (firstPerson) this.camera.rotation.z += jolt * .31 + gustJolt * .47;
 
     const uniforms = this.air.uniforms;
     uniforms.time.value += paused ? 0 : dt * (0.55 + flow * 3.9 + this.surge * 2.0);
-    uniforms.flow.value = moving ? 0 : flow;
+    uniforms.flow.value = moving || crashing ? 0 : flow;
     uniforms.transonic.value = clamp(1 - Math.abs(mach - 1.12) * 1.9, 0, 1);
     uniforms.shock.value = this.shock;
     uniforms.surge.value = this.surge;
     uniforms.impact.value = this.impact;
+    uniforms.dust.value = crashing ? crashStrength * (1 - ease(.06, .46, crashProgress)) : this.impact * .42;
+    uniforms.turbulence.value = turbulence;
     uniforms.heightFade.value = atmosphere;
     uniforms.tilt.value = bank;
     this.renderer.clear();
     this.renderer.render(this.scene, this.camera);
-    if (speedEffects && (flow > 0.005 || this.shock > 0 || this.impact > 0)) this.renderer.render(this.air.scene, this.effectCamera);
+    if (speedEffects && (uniforms.flow.value > .005 || this.shock > 0 || this.impact > 0 || uniforms.dust.value > 0)) {
+      this.renderer.render(this.air.scene, this.effectCamera);
+    }
   }
 
-  poseChase(dt, { flight, drop, jump, moving, running, bank, pitch, speed }) {
+  poseChase(dt, { flight, drop, jump, moving, running, bank, pitch, speed, turbulence }) {
     const { body, head, chaseArms, legs } = this.suit;
     const cruise = clamp(speed / 350 + this.surge * .34, 0, 1);
     const brace = this.impact * (flight || drop ? 0 : 1);
     const resting = !flight && !drop && !jump && !moving;
     const gaitRate = running ? 2.7 : 1.65;
+    const yawing = (Math.sin(this.time * 6.1) + Math.sin(this.time * 9.1 + 1.3) * .37) * turbulence;
+    const pitching = (Math.sin(this.time * 7.3) + Math.sin(this.time * 12.2 + 2.1) * .29) * turbulence;
     this.gait += moving ? dt * TAU * gaitRate : 0;
     const bob = moving ? Math.abs(Math.sin(this.gait)) * (running ? 0.097 : 0.05) : Math.sin(this.time * 2.4) * 0.013;
     const forward = flight ? -0.68 - cruise * 0.83 : drop ? -0.77 : jump ? -0.19 : running && moving ? -0.16 : 0;
+    body.position.x = damp(body.position.x, yawing * .18, dt);
     body.position.y = damp(body.position.y, -0.28 + bob - (flight ? .07 + this.surge * .08 : 0) - brace * .19, dt);
-    body.rotation.x = damp(body.rotation.x, forward - brace * .32 + (flight || drop ? pitch * 0.25 : 0), dt);
-    body.rotation.y = damp(body.rotation.y, flight ? -0.09 : 0, dt);
-    body.rotation.z = damp(body.rotation.z, -bank * (flight ? .65 : .29) + (resting ? .025 + Math.sin(this.time * 1.45) * .01 : 0), dt);
-    head.rotation.x = damp(head.rotation.x, flight ? 0.46 : drop ? 0.20 : jump ? 0.09 : -pitch * 0.13, dt);
+    body.rotation.x = damp(body.rotation.x, forward + pitching * .4 - brace * .32 + (flight || drop ? pitch * 0.25 : 0), dt);
+    body.rotation.y = damp(body.rotation.y, flight ? -0.09 : pitching * .32, dt);
+    body.rotation.z = damp(body.rotation.z, -bank * (flight ? .65 : .29) + yawing * .55 + (resting ? .025 + Math.sin(this.time * 1.45) * .01 : 0), dt);
+    head.rotation.x = damp(head.rotation.x, flight ? 0.46 : drop ? 0.20 - pitching * .25 : jump ? 0.09 : -pitch * 0.13, dt);
     head.rotation.y = damp(head.rotation.y, flight ? -bank * .24 : resting ? Math.sin(this.time * .7) * .17 : 0, dt);
+    head.rotation.z = damp(head.rotation.z, yawing * -.18, dt);
     for (let index = 0; index < 2; index++) {
       const side = index === 0 ? -1 : 1;
       const stride = Math.sin(this.gait + index * Math.PI);
@@ -645,11 +751,13 @@ export class AvatarEffects {
         step = side * 0.10;
         knee = 0.12 + index * 0.16 * (1 - cruise);
       } else if (drop) {
-        swing = -0.42;
-        elbow = 0.68;
-        spread = 1.11;
-        step = side * 0.09;
-        knee = 0.58 + index * 0.19;
+        const armFlail = Math.sin(this.time * (9.2 + index * 2.9) + index * 2.4) * turbulence;
+        const legFlail = Math.sin(this.time * (7.4 + index * 1.8) + index * 3.4) * turbulence;
+        swing = -.18 + armFlail * 1.1;
+        elbow = .72 - armFlail * .56;
+        spread = .96 + armFlail * .48;
+        step = side * .10 + legFlail * .45;
+        knee = .58 + index * .19 - legFlail * .45;
       } else if (jump) {
         swing = side * 0.61 - 0.56;
         elbow = 0.84;
@@ -666,27 +774,67 @@ export class AvatarEffects {
     }
   }
 
-  poseFirstPerson(dt, { flight, drop, jump, moving, running, bank }) {
+  poseCrash(progress, strength) {
+    const { body, head, chaseArms, legs } = this.suit;
+    const side = this.crashSide;
+    const contact = ease(0, .07, progress);
+    const roll = ease(.07, .55, progress);
+    const prone = contact * (1 - ease(.44, .78, progress));
+    const recovery = ease(.44, .68, progress) * (1 - ease(.68, 1, progress));
+    const loose = contact * (1 - ease(.46, .64, progress));
+    const bounce = (Math.sin(roll * TAU * 1.5) ** 2) * loose * (.10 + .14 * strength);
+
+    body.position.x = side * .51 * Math.sin(roll * Math.PI) * strength;
+    body.position.y = -.28 - prone * .68 - recovery * .35 + bounce;
+    body.rotation.x = -.77 * (1 - contact) - prone * 1.18 - recovery * .71 + bounce * .72;
+    body.rotation.y = roll < 1 ? side * TAU * roll : 0;
+    body.rotation.z = side * (loose * Math.sin(roll * TAU * 1.3) * .73 - recovery * .35);
+    head.rotation.x = loose * (.35 + Math.sin(progress * 38) * .31) + recovery * .2;
+    head.rotation.y = side * recovery * .30;
+    head.rotation.z = side * loose * Math.sin(progress * 32 + .6) * .38;
+
+    for (let index = 0; index < 2; index++) {
+      const limbSide = index === 0 ? -1 : 1;
+      const arm = chaseArms[index];
+      const leg = legs[index];
+      const armFlop = Math.sin(roll * TAU * 1.38 + index * 2.7);
+      const legFlop = Math.sin(roll * TAU * 1.18 + index * 2.8 + .8);
+      const push = recovery * (limbSide === side ? .86 : 1.35);
+      arm.upper.rotation.x = loose * (1.15 + armFlop * 1.01) + push * .92;
+      arm.upper.rotation.z = limbSide * (.085 + loose * (.68 + armFlop * .29) + push * .26);
+      arm.fore.rotation.x = .16 + loose * (.45 - armFlop * .35) + push * .69;
+      leg.thigh.rotation.x = loose * (.38 + legFlop * .67) + recovery * (limbSide === side ? .92 : .54);
+      leg.thigh.rotation.z = limbSide * (.035 + loose * (.24 + legFlop * .11) + recovery * .12);
+      leg.calf.rotation.x = loose * (.58 - legFlop * .40) + recovery * (limbSide === side ? .99 : 1.43);
+    }
+  }
+
+  poseFirstPerson(dt, { flight, drop, jump, moving, running, bank, turbulence, crashing, crashProgress }) {
     const { fpRig, fpArms } = this.suit;
     const traversal = flight || drop;
+    const bracing = crashing ? 1 - ease(.43, .94, crashProgress) : 0;
+    const tumble = bracing * Math.sin(crashProgress * 29) * (1 - ease(.33, .55, crashProgress));
     this.gait += moving ? dt * TAU * (running ? 2.7 : 1.65) : 0;
-    fpRig.rotation.z = damp(fpRig.rotation.z, -bank * (traversal ? 0.30 : 0.10), dt);
+    fpRig.rotation.z = damp(fpRig.rotation.z, -bank * (traversal ? .30 : .10) + tumble * .66 + turbulence * Math.sin(this.time * 8.1) * .18, dt, crashing ? 21 : 12);
     for (let index = 0; index < 2; index++) {
       const side = index === 0 ? -1 : 1;
       const arm = fpArms[index];
       const stride = Math.sin(this.gait + index * Math.PI);
+      const flail = turbulence * (Math.sin(this.time * (9.8 + index * 2.7) + index * 2.8) + .34 * Math.sin(this.time * 18.6 + index * 4.2));
+      const catchGround = bracing * (1 + .22 * Math.sin(crashProgress * 37 + index * 2.5));
       const lift = moving ? stride * (running ? 0.11 : 0.052) : Math.sin(this.time * 2.4 + index) * 0.009;
       const reach = flight ? this.surge * (index === 0 ? 1 : .42) : 0;
-      const z = flight ? -.93 - reach * .16 : -1.02;
+      const z = flight ? -.93 - reach * .16 : -1.02 - flail * .15 + catchGround * .13;
       const frameBottom = (0.2 - z) * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
-      const x = side * (drop ? .66 : flight ? .44 - reach * .10 : .46);
-      const y = -frameBottom - (traversal ? .09 : .14) + lift + this.impact * .08;
-      arm.upper.position.x = damp(arm.upper.position.x, x, dt);
-      arm.upper.position.y = damp(arm.upper.position.y, y, dt);
-      arm.upper.position.z = damp(arm.upper.position.z, z, dt);
-      arm.upper.rotation.x = damp(arm.upper.rotation.x, traversal ? 1.91 + reach * .23 : 1.10 - lift * 4, dt);
-      arm.upper.rotation.z = damp(arm.upper.rotation.z, side * (traversal ? -0.43 : -0.54), dt);
-      arm.fore.rotation.x = damp(arm.fore.rotation.x, traversal ? 0.14 : 0.95 + lift * 2, dt);
+      const x = side * (drop ? .53 + flail * .12 : flight ? .44 - reach * .10 : .46 + catchGround * .10);
+      const y = -frameBottom - (traversal ? .09 : .14) + lift + this.impact * .08 + flail * .08 + catchGround * .11;
+      const response = crashing || drop ? 19 : 12;
+      arm.upper.position.x = damp(arm.upper.position.x, x, dt, response);
+      arm.upper.position.y = damp(arm.upper.position.y, y, dt, response);
+      arm.upper.position.z = damp(arm.upper.position.z, z, dt, response);
+      arm.upper.rotation.x = damp(arm.upper.rotation.x, traversal ? 1.91 + reach * .23 + flail * .49 : 1.10 - lift * 4 + catchGround * .88, dt, response);
+      arm.upper.rotation.z = damp(arm.upper.rotation.z, side * (traversal ? -.43 + flail * .35 : -.54 + catchGround * .14), dt, response);
+      arm.fore.rotation.x = damp(arm.fore.rotation.x, traversal ? .14 - flail * .34 : .95 + lift * 2 - catchGround * .36, dt, response);
       arm.fore.rotation.y = damp(arm.fore.rotation.y, side * (flight ? -0.24 : -0.13), dt);
     }
   }

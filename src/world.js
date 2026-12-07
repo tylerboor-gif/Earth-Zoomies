@@ -24,6 +24,8 @@ import {
   WebMercatorTilingScheme,
 } from 'cesium'
 import { CityBuildings } from './buildings.js'
+import { YorkAerial } from './nyc-aerial.js'
+import { PhotoDistricts } from './photo-world.js'
 
 const TERRARIUM_URL = 'https://elevation-tiles-prod.s3.amazonaws.com/terrarium'
 const IMAGERY_URL = 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless/default/WGS84/{z}/{y}/{x}.jpg'
@@ -288,6 +290,7 @@ export class EarthWorld {
     this.terrainTiles = new TerrariumTiles()
     this.terrain = this.terrainTiles.provider(() => this.scene.requestRender())
     this.buildings = new CityBuildings(this.scene, (x, y, level) => this.terrainTiles.samplerForTile(x, y, level))
+    this.photographs = new PhotoDistricts(this.scene, regions => this.buildings.setPhotoCoverage(regions))
     this.neutralFov = this.scene.camera.frustum.fov
     this.setQuality('balanced')
     this.hasTerrain = false
@@ -335,6 +338,7 @@ export class EarthWorld {
     omitCoarseImagery(aerial, 14)
     this.aerialLayer = new ImageryLayer(aerial, { show: false })
     this.viewer.imageryLayers.add(this.aerialLayer)
+    this.yorkAerial = new YorkAerial(this.viewer.imageryLayers)
   }
 
   render() {
@@ -350,6 +354,7 @@ export class EarthWorld {
     this.scene.globe.showGroundAtmosphere = value !== 'low'
     this.scene.msaaSamples = 1
     this.buildings.setQuality(value)
+    this.photographs.setQuality(value)
     this.scene.requestRender()
   }
 
@@ -392,6 +397,16 @@ export class EarthWorld {
     return this.getGround(lat, lon) ?? 0
   }
 
+  prepareDrop(lat, lon) {
+    this.buildings.update(lat, lon, 0)
+    this.photographs.prepare(lat, lon)
+    return this.sampleGround(lat, lon)
+  }
+
+  get photoDistrict() {
+    return this.photographs.label
+  }
+
   getBuildingRoof(lat, lon) {
     return this.buildings.getRoof(lat, lon)
   }
@@ -400,33 +415,42 @@ export class EarthWorld {
     return this.buildings.trace(from, to)
   }
 
-  follow(flight, { firstPerson = false, bank = 0, dt = 1 / 60, speedEffects = true } = {}) {
+  follow(flight, { firstPerson = false, bank = 0, dt = 1 / 60, speedEffects = true, dropView } = {}) {
     if (!this.hasTerrain) {
       this.viewer.terrainProvider = this.terrain
       this.satelliteLayer.show = true
       this.hasTerrain = true
     }
     const { lat, lon, heading, pitch, mode, altitude, ground } = flight
-    this.buildings.update(lat, lon, Math.max(0, altitude - ground))
-    const aerialOpacity = CesiumMath.clamp(1 - (altitude - ground - 2500) / 6500, 0, 1)
+    const height = Math.max(0, altitude - ground)
+    this.buildings.update(lat, lon, height)
+    this.photographs.update(lat, lon, height)
+    const aerialOpacity = CesiumMath.clamp(1 - (height - 2500) / 6500, 0, 1)
     this.aerialLayer.show = aerialOpacity > 0 && lon > -125 && lon < -65 && lat > 24 && lat < 50
     this.aerialLayer.alpha = aerialOpacity
+    this.yorkAerial.update(lat, lon, height)
     const falling = mode === 'drop'
+    const crash = mode === 'crash' && !firstPerson ? CesiumMath.clamp(flight.crashProgress || 0, 0, 1) : null
     const airborne = mode === 'flight' || falling
+    const descent = falling ? dropView : undefined
     const accel = Math.max(0, flight.acceleration || 0)
     const widening = speedEffects && mode === 'flight'
       ? CesiumMath.toRadians(13) * CesiumMath.clamp(accel / 44 + (flight.boosting ? 0.32 : 0), 0, 1)
       : 0
     const frustum = this.scene.camera.frustum
-    frustum.fov = CesiumMath.lerp(frustum.fov, this.neutralFov + widening, 1 - Math.exp(-dt * 4.5))
+    const targetFov = CesiumMath.clamp(this.neutralFov + widening + (descent?.fov ?? 0), 0.7, 1.42)
+    frustum.fov = CesiumMath.lerp(frustum.fov, targetFov, 1 - Math.exp(-dt * (falling ? 9 : 4.5)))
     const shake = speedEffects ? (flight.impact || 0) * 0.021 : 0
     const shakePhase = performance.now() / 27
-    const lookPitch = CesiumMath.clamp(pitch + Math.sin(shakePhase) * shake, -1.52, 1.52)
-    const sinHeading = Math.sin(heading)
-    const cosHeading = Math.cos(heading)
+    const crashAngle = crash === null ? 0 : Math.sin(Math.PI * crash) * 0.74
+    const pan = crash === null ? heading + (descent?.yaw ?? 0) : (flight.crashHeading ?? heading) + crashAngle
+    const cameraPitch = crash === null ? pitch + (descent?.pitch ?? 0) : CesiumMath.lerp(-0.25, -0.10, crash)
+    const lookPitch = CesiumMath.clamp(cameraPitch + Math.sin(shakePhase) * shake, -1.52, 1.52)
+    const sinHeading = Math.sin(pan)
+    const cosHeading = Math.cos(pan)
     const sinPitch = Math.sin(lookPitch)
     const cosPitch = Math.cos(lookPitch)
-    const eyeHeight = firstPerson ? 1.68 : airborne ? 2.8 : 2.45
+    const eyeHeight = firstPerson ? 1.68 : airborne ? 2.8 : 2.45 + crashAngle * 0.6
     const minimum = Math.max(ground ?? 0, this.getGround(lat, lon) ?? 0) + 0.8
     Cartesian3.fromDegrees(lon, lat, Math.max(minimum, altitude + eyeHeight), Ellipsoid.WGS84, this.origin)
     Transforms.eastNorthUpToFixedFrame(this.origin, Ellipsoid.WGS84, this.frame)
@@ -444,7 +468,7 @@ export class EarthWorld {
       Cartesian3.fromElements(-distance * sinHeading, -distance * cosHeading, Math.max(-heightAllowance, backZ), this.offset)
       Matrix4.multiplyByPointAsVector(this.frame, this.offset, this.offset)
       Cartesian3.add(this.origin, this.offset, this.eye)
-      if (altitude - ground < 45) {
+      if (height < 45) {
         const spot = Cartographic.fromCartesian(this.eye, Ellipsoid.WGS84, this.cameraGroundQuery)
         const wall = this.traceBuildings(
           { lat, lon, altitude: Math.max(minimum, altitude + eyeHeight) },
@@ -462,7 +486,8 @@ export class EarthWorld {
       }
     }
 
-    const roll = (airborne ? bank * (firstPerson ? 0.85 : 0.5) : 0) + Math.cos(shakePhase) * shake
+    const roll = (airborne ? bank * (firstPerson ? 0.85 : 0.5) : 0)
+      + (descent?.roll ?? 0) + Math.cos(shakePhase) * shake + crashAngle * 0.075
     Cartesian3.multiplyByScalar(this.up, Math.cos(roll), this.rolledUp)
     Cartesian3.multiplyByScalar(this.right, Math.sin(roll), this.offset)
     Cartesian3.add(this.rolledUp, this.offset, this.rolledUp)
@@ -502,6 +527,7 @@ export class EarthWorld {
   }
 
   dispose() {
+    this.photographs.dispose()
     this.buildings.dispose()
     this.viewer.destroy()
   }

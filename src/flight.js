@@ -11,6 +11,7 @@ const TAU = Math.PI * 2;
 const RAD = Math.PI / 180;
 const GROUND_EPSILON = 0.02;
 const GRAVITY = 9.80665;
+const CRASH_DURATION = 1.8;
 
 const atmosphere = [
   [0, 288.15, 1.225],
@@ -179,7 +180,16 @@ export class Flight {
     this.drop(options);
   }
 
-  drop({ lat = this.lat ?? 0, lon = this.lon ?? 0, ground = 0, altitude = ground + 1200, heading = 0, soft = false } = {}) {
+  drop({
+    lat = this.lat ?? 0,
+    lon = this.lon ?? 0,
+    ground = 0,
+    altitude = ground + 1200,
+    heading = 0,
+    soft = false,
+    cinematic = false,
+    maxDropDrift = Infinity,
+  } = {}) {
     this.lat = clamp(lat, -90, 90);
     this.lon = longitudeDegrees(lon);
     this.ground = ground;
@@ -203,6 +213,29 @@ export class Flight {
     this.impactPause = 0;
     this.launchGrace = 0;
     this.softDrop = soft;
+    this.cinematicDrop = cinematic && !soft && this.mode === 'drop';
+    this.dropDrift = 0;
+    this.crashHeading = this.heading;
+    this.crashProgress = 0;
+    this.crashStrength = 0;
+
+    if (this.cinematicDrop) {
+      // Begin upwind, then tie horizontal drift to distance fallen so the drop
+      // still reaches the selected location when the terrain is level.
+      const fallHeight = this.altitude - this.ground;
+      const windAngle = 0.115 + 0.035 * (0.5 + 0.5 * Math.sin(this.heading * 7));
+      const startOffset = Math.min(fallHeight * windAngle, Math.max(0, maxDropDrift));
+      this.dropDrift = startOffset / fallHeight;
+      const start = project(this.lat, this.lon, this.heading + Math.PI, startOffset);
+      this.lat = start.lat;
+      this.lon = start.lon;
+      this.crashHeading = headingAngle(start.bearing + Math.PI);
+      this.verticalSpeed = -115;
+      this.forwardSpeed = -this.verticalSpeed * this.dropDrift;
+      this.groundSpeed = this.forwardSpeed * EARTH_RADIUS / (EARTH_RADIUS + Math.max(0, this.altitude));
+      this.speed = Math.hypot(this.forwardSpeed, this.verticalSpeed);
+    }
+
     const air = airAtAltitude(this.altitude);
     this.airDensity = air.density;
     this.mach = this.speed / air.speedOfSound;
@@ -245,8 +278,12 @@ export class Flight {
     const strafe = canMove ? clamp(input.strafe ?? 0, -1, 1) : 0;
     const wasGrounded = this.mode === 'ground';
     const dropping = this.mode === 'drop';
+    const crashing = this.mode === 'crash';
+    const cinematicFall = dropping && this.cinematicDrop;
     const readSurface = typeof groundHeight === 'function';
-    let height = !readSurface ? groundHeight : dropping ? groundHeight(this.lat, this.lon) : undefined;
+    const sampleAfterTravel = !dropping || cinematicFall;
+    let height = readSurface ? undefined : groundHeight;
+    if (readSurface && !sampleAfterTravel) height = groundHeight(this.lat, this.lon);
     this.impactPause = Math.max(0, this.impactPause - dt);
     this.boom = Math.max(0, this.boom - dt * 1.35);
     this.impact = Math.max(0, this.impact - dt * 2.1);
@@ -256,14 +293,9 @@ export class Flight {
     if (dropping) {
       // A roof can stream in mid-drop. Use its current height before computing the flare.
       if (Number.isFinite(height)) this.ground = height;
-      const terminal = 90 + 45 * (1 - Math.exp(-Math.max(0, this.altitude) / 8500));
-      this.verticalSpeed = Math.max(-terminal, this.verticalSpeed - GRAVITY * dt * 1.55);
-      if (this.softDrop) {
-        // The opening descent flares at the surface so the suit starts intact.
-        const clearance = Math.max(0, this.altitude - this.ground);
-        this.verticalSpeed = Math.max(this.verticalSpeed, -Math.sqrt(28 + 36 * clearance));
-      }
+      this.#controlDrop(dt, cinematicFall);
     }
+    if (crashing) this.#controlCrash(dt);
     if (this.mode === 'jump') this.verticalSpeed -= GRAVITY * dt;
     if (this.mode === 'flight') this.#controlFlight(dt, input, forward, strafe);
     this.boosting = this.mode === 'flight' && forward > 0 && Boolean(input.run) && !input.brake;
@@ -279,7 +311,7 @@ export class Flight {
     let altitude = Math.min(MAX_ALTITUDE, oldAltitude + this.verticalSpeed * dt * flightScale);
 
     if (travel > 0) {
-      const direction = this.heading + Math.atan2(this.sideSpeed, horizontalForward);
+      const direction = cinematicFall || crashing ? this.crashHeading : this.heading + Math.atan2(this.sideSpeed, horizontalForward);
       let destination = project(this.lat, this.lon, direction, travel);
       const wall = traceBuildings?.(
         { lat: this.lat, lon: this.lon, altitude: oldAltitude },
@@ -288,16 +320,23 @@ export class Flight {
       if (wall && Number.isFinite(wall.fraction) && wall.fraction >= 0 && wall.fraction <= 1) {
         const fraction = Math.max(0, wall.fraction - 0.45 / travel);
         destination = project(this.lat, this.lon, direction, travel * fraction);
-        altitude = oldAltitude + (altitude - oldAltitude) * fraction;
-        this.#stop();
-        this.#recordImpact(horizontalSpeed, 'wall');
+        if (cinematicFall || crashing) {
+          this.forwardSpeed = 0;
+          this.groundSpeed = 0;
+          this.dropDrift = 0;
+        } else {
+          altitude = oldAltitude + (altitude - oldAltitude) * fraction;
+          this.#stop();
+        }
+        if (!crashing) this.#recordImpact(horizontalSpeed, 'wall');
       }
       this.lat = destination.lat;
       this.lon = destination.lon;
       this.heading = headingAngle(this.heading + destination.bearing - direction);
+      if (cinematicFall || crashing) this.crashHeading = headingAngle(destination.bearing);
     }
 
-    if (readSurface && !dropping) height = groundHeight(this.lat, this.lon);
+    if (readSurface && sampleAfterTravel) height = groundHeight(this.lat, this.lon);
     if (Number.isFinite(height)) this.ground = height;
 
     if (this.mode === 'ground') {
@@ -314,11 +353,26 @@ export class Flight {
       if (this.altitude >= MAX_ALTITUDE) this.verticalSpeed = Math.min(0, this.verticalSpeed);
 
       if (this.altitude <= this.ground + GROUND_EPSILON && (this.verticalSpeed <= 0 || this.altitude < this.ground)) {
-        const rise = Math.max(0, this.ground - oldGround);
-        const slope = travel > 0.01 ? rise / Math.hypot(rise, travel) : 0;
-        // The normal velocity drives the impact. A shallow flying touchdown can also scrape at speed.
-        const traction = this.mode === 'flight' ? Math.max(slope, 0.07) : slope;
-        this.#land(Math.hypot(Math.max(0, -this.verticalSpeed), horizontalSpeed * traction));
+        if (crashing) {
+          this.altitude = this.ground;
+          this.verticalSpeed = this.verticalSpeed < -1.9 ? -this.verticalSpeed * 0.24 : 0;
+        } else {
+          const rise = Math.max(0, this.ground - oldGround);
+          const slope = travel > 0.01 ? rise / Math.hypot(rise, travel) : 0;
+          // The normal velocity drives the impact. A shallow flying touchdown can also scrape at speed.
+          const traction = this.mode === 'flight' ? Math.max(slope, 0.07) : slope;
+          this.#land(Math.hypot(Math.max(0, -this.verticalSpeed), horizontalSpeed * traction), cinematicFall);
+        }
+      }
+    }
+
+    if (crashing && this.crashProgress >= 1) {
+      if (this.altitude <= this.ground + GROUND_EPSILON) {
+        this.mode = 'ground';
+        this.altitude = this.ground;
+        this.#stop();
+      } else {
+        this.mode = 'jump';
       }
     }
 
@@ -331,6 +385,29 @@ export class Flight {
       this.boom = 1;
       this.boomCount += 1;
     }
+  }
+
+  #controlDrop(dt, cinematicFall) {
+    const thinAir = 1 - Math.exp(-Math.max(0, this.altitude) / 8500);
+    if (cinematicFall) {
+      const terminal = 134 + 37 * thinAir;
+      this.verticalSpeed -= GRAVITY * (1 - (this.verticalSpeed / terminal) ** 2) * dt;
+      this.forwardSpeed = -this.verticalSpeed * this.dropDrift;
+    } else {
+      const terminal = 90 + 45 * thinAir;
+      this.verticalSpeed = Math.max(-terminal, this.verticalSpeed - GRAVITY * dt * 1.55);
+      if (this.softDrop) {
+        const clearance = Math.max(0, this.altitude - this.ground);
+        this.verticalSpeed = Math.max(this.verticalSpeed, -Math.sqrt(28 + 36 * clearance));
+      }
+    }
+  }
+
+  #controlCrash(dt) {
+    this.crashProgress = Math.min(1, this.crashProgress + dt / CRASH_DURATION);
+    const airborne = this.altitude > this.ground + GROUND_EPSILON || this.verticalSpeed > 0;
+    this.forwardSpeed = approach(this.forwardSpeed, 0, (airborne ? 5.5 : 19) * dt);
+    if (airborne) this.verticalSpeed -= GRAVITY * dt;
   }
 
   #controlGround(dt, run, forward, strafe, jumpPressed) {
@@ -414,11 +491,18 @@ export class Flight {
     this.wear = clamp(this.wear + force * 0.23 + severe * 0.2, 0, 1);
   }
 
-  #land(impactSpeed) {
+  #land(impactSpeed, cinematicFall) {
+    const rebound = clamp(-this.verticalSpeed * 0.029, 0, 5.2);
+    const slide = clamp(this.forwardSpeed * 0.46, 0, 9);
     this.altitude = this.ground;
-    this.mode = 'ground';
     this.hasLanded = true;
     this.#stop();
     this.#recordImpact(impactSpeed, 'landing');
+    this.mode = cinematicFall ? 'crash' : 'ground';
+    if (cinematicFall) {
+      this.crashStrength = clamp((impactSpeed - 7) / 105, 0, 1);
+      this.verticalSpeed = rebound;
+      this.forwardSpeed = slide;
+    }
   }
 }

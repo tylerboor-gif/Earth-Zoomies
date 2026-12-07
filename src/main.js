@@ -6,6 +6,7 @@ import { EarthWorld } from './world.js'
 import { AvatarEffects } from './avatar.js'
 import { Flight, bearingBetween, distanceBetween, MAX_ALTITUDE } from './flight.js'
 import { PLACES, loadLocalPlaces, searchLocalPlaces, searchPlaces } from './places.js'
+import { DROP_HEIGHT, DropClouds, dropView } from './drop-visuals.js'
 
 globalThis.CESIUM_BASE_URL = new URL('./cesium/', document.baseURI).href
 
@@ -30,6 +31,7 @@ const state = {
   screen: 'welcome',
   camera: 'chase',
   openingDrop: false,
+  drop: null,
   pendingDrop: false,
   cruiseSpeed: null,
   target: null,
@@ -42,13 +44,14 @@ const keys = new Set()
 const movement = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight',
   'ShiftLeft', 'ShiftRight', 'Space', 'KeyC', 'KeyX'])
 const cardinal = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
-const featured = ['grand-canyon', 'eiffel-tower', 'mt-fuji', 'giza', 'sydney-opera']
+const featured = ['rockefeller-center', 'tokyo-station', 'shinjuku', 'grand-canyon', 'eiffel-tower']
   .map(id => PLACES.find(place => place.id === id))
-const openingCities = ['chicago', 'empire-state', 'eiffel-tower', 'big-ben', 'sagrada-familia',
-  'burj-khalifa', 'marina-bay', 'sydney-opera']
+const openingCities = ['rockefeller-center', 'tokyo-station', 'chicago', 'eiffel-tower', 'big-ben',
+  'sagrada-familia', 'burj-khalifa', 'marina-bay', 'sydney-opera']
   .map(id => PLACES.find(place => place.id === id))
 const settings = loadSettings()
 const flight = new Flight()
+const clouds = new DropClouds(byId('drop-clouds'))
 
 let world
 let effects
@@ -219,26 +222,28 @@ async function dropAt(place, opening = false) {
   state.cruiseSpeed = null
   state.bank = 0
   lastMode = null
-  if (opening) state.camera = 'first'
+  state.camera = 'first'
   const visibleHeight = sampleLandingSurface(lat, lon)
   const ground = Number.isFinite(visibleHeight) ? visibleHeight : 0
   const destination = simPosition(place)
   const heading = distanceBetween({ lat, lon }, destination) > 40
     ? bearingBetween({ lat, lon }, destination)
     : Math.random() * Math.PI * 2
-  flight.drop({ lat, lon, ground, altitude: ground + 520, heading, soft: true })
-  flight.pitch = -.72
+  state.drop = { lat, lon, ground, elapsed: 0, name: place.name, revealed: false }
+  flight.drop({ lat, lon, ground, altitude: ground + DROP_HEIGHT, heading, cinematic: true, maxDropDrift: 38 })
+  flight.pitch = -.79
   announce(`Drop point · ${place.name}`, 4.5)
   updateHUD()
   let timer
   try {
     const sampled = await Promise.race([
-      world.sampleGround(lat, lon),
+      world.prepareDrop ? world.prepareDrop(lat, lon) : world.sampleGround(lat, lon),
       new Promise(resolve => { timer = setTimeout(() => resolve(undefined), 1700) }),
     ])
     if (sequence === dropSequence && Number.isFinite(sampled)) {
       flight.ground = Math.max(sampled, sampleLandingSurface(lat, lon) ?? -Infinity)
-      flight.altitude = flight.ground + 520
+      flight.altitude = flight.ground + DROP_HEIGHT
+      state.drop.ground = flight.ground
     }
   } catch {
     // The camera can continue; rendered terrain will refine the surface height.
@@ -445,7 +450,7 @@ function updateHUD() {
   byId('altitude').textContent = number.format(shownAltitude)
   byId('altitude-unit').textContent = imperial ? ' FT' : ' M'
   byId('mach').textContent = `Mach ${flight.mach.toFixed(2)}`
-  const labels = { drop: 'Free fall', ground: 'On foot', jump: 'Jumping', flight: 'In flight' }
+  const labels = { drop: 'Free fall', crash: 'Recovering', ground: 'On foot', jump: 'Jumping', flight: 'In flight' }
   const mode = flight.mode === 'flight' && flight.mach >= 1 ? 'Supersonic' : labels[flight.mode]
   byId('flight-mode').textContent = mode
   const view = state.camera === 'first' ? 'First person' : 'Chase camera'
@@ -453,6 +458,8 @@ function updateHUD() {
   byId('position').textContent = `${coordinate(flight.lat, 'N', 'S')}  ·  ${coordinate(flight.lon, 'E', 'W')}`
   byId('suit-wear').textContent = `Suit wear ${number.format(flight.wear * 100)}%`
   byId('mast-status').textContent = flight.altitude >= MAX_ALTITUDE - 2 ? 'Flight ceiling' : mode
+  byId('photo-district').hidden = !world?.photoDistrict
+  byId('photo-district').textContent = world?.photoDistrict ?? ''
   if (state.target) {
     const target = simPosition(state.target)
     const distance = distanceBetween(flight, target)
@@ -480,8 +487,11 @@ function animate(now) {
   const playing = state.screen === 'playing'
   const firstPerson = state.camera === 'first'
   const running = pressed('ShiftLeft', 'ShiftRight')
+  const drop = state.drop
+  const motion = settings['speed-effects']
   let impact = 0
   if (playing && !state.pendingDrop) {
+    if (flight.mode === 'drop' && drop) drop.elapsed += dt
     const forward = Number(pressed('KeyW', 'ArrowUp')) - Number(pressed('KeyS', 'ArrowDown'))
     const strafe = Number(pressed('KeyD', 'ArrowRight')) - Number(pressed('KeyA', 'ArrowLeft'))
     const brake = pressed('KeyX')
@@ -499,10 +509,19 @@ function animate(now) {
         state.openingDrop = false
         state.camera = 'chase'
       }
-      if (lastMode === 'drop') {
+      if (lastMode === 'drop' || lastMode === 'crash') {
         flight.pitch = -.09
         announce('W + Shift + Space to launch · Space twice also works', 6)
       }
+    }
+    if (flight.mode === 'crash' && lastMode !== 'crash') {
+      state.camera = 'chase'
+      state.openingDrop = false
+      state.cruiseSpeed = null
+    }
+    if (flight.mode === 'drop' && drop && !drop.revealed && flight.altitude - drop.ground < 695) {
+      drop.revealed = true
+      announce(drop.name, 2.5)
     }
     if (flight.mode === 'flight' && lastMode !== 'flight') announce('Shift + W to boost · X to hover · C to descend', 4)
     if (lastBoom !== flight.boomCount) announce('Sound barrier crossed', 2)
@@ -510,7 +529,7 @@ function animate(now) {
       impact = flight.impact
       const imperial = settings.units === 'imperial'
       const speed = number.format(flight.impactSpeed * (imperial ? 2.236936 : 3.6))
-      const kind = flight.impactKind === 'wall' ? 'Building impact' : 'Hard landing'
+      const kind = flight.impactKind === 'wall' ? 'Building impact' : flight.mode === 'crash' ? 'Crash landing' : 'Hard landing'
       announce(`${kind} · ${speed} ${imperial ? 'mph' : 'km/h'} · Suit wear ${number.format(flight.wear * 100)}%`, 3.2)
     }
     lastImpact = flight.impactCount
@@ -522,8 +541,12 @@ function animate(now) {
     }
   }
 
+  const falling = flight.mode === 'drop' && drop
+  const view = falling ? dropView(drop.elapsed, flight.altitude - drop.ground, motion) : undefined
   if (playing) {
-    world.follow(flight, { firstPerson: state.camera === 'first', dt, bank: state.bank, speedEffects: settings['speed-effects'] })
+    world.follow(flight, { firstPerson: state.camera === 'first', dt, bank: state.bank, speedEffects: motion, dropView: view })
+    if (falling) clouds.draw(world.scene.camera, drop, settings.quality)
+    else clouds.hide()
   } else {
     world.render()
   }
@@ -533,6 +556,8 @@ function animate(now) {
       mode: flight.mode, firstPerson: state.camera === 'first',
       speed: flight.speed, mach: flight.mach, wear: flight.wear,
       impact, acceleration: flight.acceleration, boosting: flight.boosting,
+      crashProgress: flight.crashProgress, crashStrength: flight.crashStrength,
+      dropTurbulence: view?.turbulence ?? 0,
       pitch: flight.pitch, bank: state.bank, altitude: flight.altitude,
       running, boom: flight.boom, paused: !playing, speedEffects: settings['speed-effects'],
     })

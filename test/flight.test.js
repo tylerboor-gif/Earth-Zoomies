@@ -143,3 +143,83 @@ test('swept wall impacts stop flight and wear the suit without resetting the pla
   player.drop({ ...raleigh, altitude: 0 });
   assert.ok(player.wear > 0.2);
 });
+
+test('the cinematic fall drifts onto its target before a hard rebound, slide, and settle', () => {
+  const ground = 100;
+  const player = new Flight({ ...raleigh, ground, altitude: ground + 1400, heading: 1.19, cinematic: true });
+  assert.ok(distanceBetween(raleigh, player) >= 160);
+  assert.ok(player.groundSpeed >= 10 && player.groundSpeed <= 30);
+
+  let frames = 0;
+  while (player.mode === 'drop' && frames * frame < 13) {
+    player.step(frame, { forward: -1, brake: true });
+    frames += 1;
+  }
+  assert.ok(frames * frame < 12);
+  assert.equal(player.mode, 'crash');
+  assert.equal(player.hasLanded, true);
+  assert.equal(player.altitude, ground);
+  assert.equal(player.impactCount, 1);
+  assert.equal(player.impactKind, 'landing');
+  assert.ok(player.impactSpeed > 120);
+  assert.ok(player.crashStrength > 0.9);
+  assert.ok(player.wear > 0.25);
+  assert.ok(distanceBetween(raleigh, player) < 0.5);
+
+  let apex = player.altitude;
+  const wear = player.wear;
+  for (let index = 0; index < 90; index += 1) {
+    player.step(frame, { forward: 1, run: true, jump: true });
+    assert.equal(player.mode, 'crash');
+    assert.ok(player.altitude >= ground);
+    apex = Math.max(apex, player.altitude);
+  }
+  assert.ok(apex > ground + 0.4 && apex < ground + 1.5);
+  advance(player, 0.35);
+  assert.equal(player.mode, 'ground');
+  assert.equal(player.altitude, ground);
+  assert.equal(player.crashProgress, 1);
+  assert.equal(player.impactCount, 1);
+  assert.equal(player.wear, wear);
+  assert.ok(distanceBetween(raleigh, player) > 1 && distanceBetween(raleigh, player) < 10);
+  takeOff(player);
+});
+
+test('a roof arriving during the cinematic drop arrests the fall at the loaded surface', () => {
+  const player = new Flight({ ...raleigh, altitude: 1400, cinematic: true });
+  advance(player, 9);
+  assert.equal(player.mode, 'drop');
+  const roof = player.altitude + 2;
+  player.step(frame, {}, () => roof);
+  assert.equal(player.altitude, roof);
+  assert.equal(player.mode, 'crash');
+  assert.ok(player.impactSpeed > 115);
+  advance(player, 1.9, {}, () => roof);
+  assert.equal(player.mode, 'ground');
+  assert.equal(player.altitude, roof);
+
+  player.drop({ ...raleigh, altitude: 520, soft: true, cinematic: true });
+  assert.equal(distanceBetween(raleigh, player), 0);
+  advance(player, 12);
+  assert.equal(player.mode, 'ground');
+  assert.equal(player.impactCount, 1);
+});
+
+test('the crash slide stops short of a wall while the vertical rebound continues', () => {
+  const player = new Flight({ lat: 0, lon: 0, altitude: 1400, heading: Math.PI / 2, cinematic: true });
+  advance(player, 11.2);
+  assert.equal(player.mode, 'crash');
+  const wallLongitude = player.lon + 0.000012;
+  const wall = (from, to) => from.lon < wallLongitude && to.lon >= wallLongitude
+    ? { fraction: (wallLongitude - from.lon) / (to.lon - from.lon) }
+    : undefined;
+
+  for (let index = 0; index < 24; index += 1) player.step(frame, {}, 0, wall);
+  assert.ok(player.lon < wallLongitude);
+  assert.ok(player.altitude > 0.4);
+  assert.equal(player.impactCount, 1);
+  for (let index = 0; index < 96; index += 1) player.step(frame, {}, 0, wall);
+  assert.equal(player.mode, 'ground');
+  assert.equal(player.altitude, 0);
+  assert.ok(player.lon < wallLongitude);
+});

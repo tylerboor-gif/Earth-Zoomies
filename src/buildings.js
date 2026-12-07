@@ -3,7 +3,7 @@ import { PbfReader } from 'pbf'
 import earcut from 'earcut'
 import {
   Appearance, BoundingSphere, Cartesian3, Color, ComponentDatatype, Credit,
-  Geometry, GeometryAttribute, GeometryInstance, Primitive, PrimitiveCollection, PrimitiveType,
+  Geometry, GeometryAttribute, GeometryInstance, Material, Primitive, PrimitiveCollection, PrimitiveType,
 } from 'cesium'
 
 const TILEJSON_URL = 'https://tiles.openfreemap.org/planet'
@@ -26,19 +26,37 @@ const BUILDING_COLORS = [
 const ROAD_WIDTHS = { motorway: 17, trunk: 14, primary: 11, secondary: 9, tertiary: 8, minor: 6, service: 4, track: 3 }
 const BUILDING_CREDIT = 'Buildings and streets © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> · <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a>'
 
+const photoMaskSource = `
+bool insidePhotoRegion(vec2 anchor, vec4 region) {
+    return region.z > region.x && all(greaterThanEqual(anchor, region.xy)) && all(lessThanEqual(anchor, region.zw));
+}
+bool coveredByPhoto(vec2 anchor) {
+    for (int i = 0; i < 4; ++i) {
+        if (insidePhotoRegion(anchor, photoRegionsA[i]) || insidePhotoRegion(anchor, photoRegionsB[i])
+            || insidePhotoRegion(anchor, photoRegionsC[i])) return true;
+    }
+    return false;
+}
+czm_material czm_getMaterial(czm_materialInput materialInput) {
+    return czm_getDefaultMaterial(materialInput);
+}`
+
 const vertexShaderSource = `
 in vec3 position3DHigh;
 in vec3 position3DLow;
 in float batchId;
 in vec4 color;
 in vec2 st;
+in vec3 facade;
 out vec4 v_color;
 out vec2 v_st;
+out vec3 v_facade;
 out float v_distance;
 void main() {
     vec4 position = czm_computePosition();
     v_color = color;
     v_st = st;
+    v_facade = facade;
     v_distance = length((czm_modelViewRelativeToEye * position).xyz);
     gl_Position = czm_modelViewProjectionRelativeToEye * position;
 }`
@@ -46,18 +64,35 @@ void main() {
 const fragmentShaderSource = `
 in vec4 v_color;
 in vec2 v_st;
+in vec3 v_facade;
 in float v_distance;
 void main() {
+    if (v_facade.z > 0.0 && coveredByPhoto(v_facade.xy)) discard;
     vec3 surface = v_color.rgb;
     if (v_st.y >= 0.0) {
-        vec2 floorGrid = v_st / vec2(3.25, 3.15);
+        float style = v_facade.z;
+        vec2 scale = style < 1.5 ? vec2(3.1, 3.0) : style < 2.5 ? vec2(3.1, 3.25) : vec2(2.05, 3.9);
+        vec2 floorGrid = v_st / scale;
         vec2 windowCell = abs(fract(floorGrid) - vec2(0.5));
         vec2 edges = max(fwidth(floorGrid), vec2(0.005));
-        vec2 windowMask = 1.0 - smoothstep(vec2(0.31, 0.27) - edges, vec2(0.31, 0.27) + edges, windowCell);
+        vec2 opening = style < 1.5 ? vec2(0.25, 0.29) : style < 2.5 ? vec2(0.35, 0.28) : vec2(0.46, 0.42);
+        vec2 windowMask = 1.0 - smoothstep(opening - edges, opening + edges, windowCell);
         float detail = 1.0 - smoothstep(0.09, 0.34, max(edges.x, edges.y));
         float glass = windowMask.x * windowMask.y * detail;
         float shade = mod(floor(floorGrid.x) * 5.0 + floor(floorGrid.y) * 3.0, 7.0) / 7.0;
-        surface = mix(surface, surface * (0.4 + shade * 0.19) + vec3(0.035, 0.064, 0.091), glass);
+        float reflectedSky = clamp((floorGrid.y + 1.0) * 0.05, 0.05, 0.36);
+        vec3 reflection = surface * (0.37 + shade * 0.15) + vec3(0.04, 0.07, 0.11)
+            + vec3(0.17, 0.25, 0.32) * reflectedSky;
+        if (style < 1.5) {
+            vec2 courses = v_st / vec2(0.31, 0.12);
+            courses.x += 0.5 * mod(floor(courses.y), 2.0);
+            float grout = smoothstep(0.04, 0.075, fract(courses.x)) * smoothstep(0.045, 0.09, fract(courses.y));
+            float masonry = 1.0 - smoothstep(0.12, 0.35, max(fwidth(courses.x), fwidth(courses.y)));
+            surface *= 1.0 - (1.0 - grout) * 0.12 * masonry;
+        }
+        float sill = smoothstep(0.46, 0.49, abs(fract(floorGrid.y) - 0.5));
+        surface *= 1.0 - sill * 0.08 * detail;
+        surface = mix(surface, reflection, glass);
     } else if (v_st.y <= -2.0) {
         float edge = smoothstep(0.42, 0.49, abs(v_st.x - 0.5));
         surface = mix(surface, vec3(0.43, 0.43, 0.39), edge * 0.7);
@@ -164,11 +199,15 @@ function geometryBuilder(tile) {
   const positions = []
   const coords = []
   const colors = []
+  const facade = []
   const indices = []
   const scratch = new Cartesian3()
   const tileScale = 1 / (TILES * tile.extent)
   const middleLatitude = Math.atan(Math.sinh(Math.PI * (1 - 2 * (tile.y + 0.5) / TILES)))
   const metersPerUnit = MERCATOR_CIRCUMFERENCE * tileScale * Math.cos(middleLatitude)
+  let anchorLon = 0
+  let anchorLat = 0
+  let facadeType = 0
 
   function vertex(x, y, altitude, shade, color, u = 0, v = -1) {
     const lon = 2 * Math.PI * ((tile.x * tile.extent + x) * tileScale - 0.5)
@@ -178,10 +217,14 @@ function geometryBuilder(tile) {
     positions.push(scratch.x, scratch.y, scratch.z)
     coords.push(u, v)
     colors.push(Math.round(color[0] * shade), Math.round(color[1] * shade), Math.round(color[2] * shade), 255)
+    facade.push(anchorLon, anchorLat, facadeType)
     return index
   }
 
   function footprint(item) {
+    anchorLon = 2 * Math.PI * ((tile.x * tile.extent + item.x) * tileScale - 0.5)
+    anchorLat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (tile.y * tile.extent + item.y) * tileScale)))
+    facadeType = item.height <= 15 ? 1 : item.height < 48 ? 2 : 3
     const start = positions.length / 3
     const roofPoints = []
     const holes = []
@@ -213,6 +256,7 @@ function geometryBuilder(tile) {
         u += width
       }
     }
+    facadeType = 0
   }
 
   function road(line, width, raise, color, groundAt) {
@@ -271,6 +315,7 @@ function geometryBuilder(tile) {
         position: new GeometryAttribute({ componentDatatype: ComponentDatatype.DOUBLE, componentsPerAttribute: 3, values }),
         st: new GeometryAttribute({ componentDatatype: ComponentDatatype.FLOAT, componentsPerAttribute: 2, values: new Float32Array(coords) }),
         color: new GeometryAttribute({ componentDatatype: ComponentDatatype.UNSIGNED_BYTE, componentsPerAttribute: 4, normalize: true, values: new Uint8Array(colors) }),
+        facade: new GeometryAttribute({ componentDatatype: ComponentDatatype.FLOAT, componentsPerAttribute: 3, values: new Float32Array(facade) }),
       },
       indices: values.length / 3 > 65535 ? new Uint32Array(indices) : new Uint16Array(indices),
       primitiveType: PrimitiveType.TRIANGLES,
@@ -295,7 +340,7 @@ function addStreets(layer, mesh, groundAt) {
   }
 }
 
-function buildTile(data, tile, groundAt, maxFeatures) {
+function buildTile(data, tile, groundAt, maxFeatures, material) {
   const vector = new VectorTile(new PbfReader(data))
   const buildingLayer = vector.layers.building
   tile.extent = buildingLayer?.extent ?? vector.layers.transportation?.extent ?? 4096
@@ -317,6 +362,7 @@ function buildTile(data, tile, groundAt, maxFeatures) {
   return new Primitive({
     geometryInstances: new GeometryInstance({ geometry }),
     appearance: new Appearance({
+      material,
       vertexShaderSource,
       fragmentShaderSource,
       translucent: false,
@@ -361,6 +407,20 @@ export class CityBuildings {
     this.loadGroundSampler = loadGroundSampler
     this.layers = scene.primitives.add(new PrimitiveCollection({ show: false }))
     this.credit = new Credit(BUILDING_CREDIT, true)
+    this.photoMask = new Material({
+      fabric: {
+        type: 'EarthZoomiesPhotoMask',
+        uniforms: {
+          photoRegionsA: Array(16).fill(0),
+          photoRegionsB: Array(16).fill(0),
+          photoRegionsC: Array(16).fill(0),
+        },
+        source: photoMaskSource,
+      },
+      translucent: false,
+    })
+    this.coverageKey = ''
+    this.coverageValues = new Float64Array(48)
     this.config = QUALITY.balanced
     this.tiles = new Map()
     this.wanted = new Set()
@@ -375,6 +435,22 @@ export class CityBuildings {
     // Rebuild tiles only when the user changes the graphics profile.
     for (const tile of this.tiles.values()) this.remove(tile)
     this.nextUpdate = 0
+  }
+
+  setPhotoCoverage(regions) {
+    const key = regions.join('|')
+    if (key === this.coverageKey) return
+    this.coverageKey = key
+    const values = this.coverageValues
+    values.fill(0)
+    for (const [index, region] of regions.entries()) values.set(region, index * 4)
+    const uniforms = this.photoMask.uniforms
+    for (let i = 0; i < 16; i++) {
+      uniforms.photoRegionsA[i] = values[i]
+      uniforms.photoRegionsB[i] = values[i + 16]
+      uniforms.photoRegionsC[i] = values[i + 32]
+    }
+    this.scene.requestRender()
   }
 
   async source() {
@@ -441,7 +517,7 @@ export class CityBuildings {
         this.remove(tile)
         return
       }
-      const primitive = buildTile(data, tile, sample, this.config.features)
+      const primitive = buildTile(data, tile, sample, this.config.features, this.photoMask)
       if (primitive) tile.primitive = this.layers.add(primitive)
       tile.ready = true
       this.scene.requestRender()
@@ -568,5 +644,6 @@ export class CityBuildings {
     for (const tile of this.tiles.values()) this.remove(tile)
     if (this.layers.show) this.scene.frameState.creditDisplay.removeStaticCredit(this.credit)
     this.scene.primitives.remove(this.layers)
+    this.photoMask.destroy()
   }
 }
