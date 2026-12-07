@@ -29,6 +29,7 @@ const landmarks = [
   ["victoria-falls", "Victoria Falls", "Zambia and Zimbabwe", -17.92430, 25.85667, -17.92913, 25.84255, "Mosi-oa-Tunya"],
   ["burj-khalifa", "Burj Khalifa", "Dubai, United Arab Emirates", 25.19720, 55.27438, 25.19465, 55.27306],
   ["petra", "Petra Treasury", "Ma’an, Jordan", 30.32213, 35.45176, 30.32522, 35.45455, "Petra", "Al-Khazneh"],
+  ["hanging-gardens", "Hanging Gardens of Babylon", "Ancient Wonder · Babylon, Iraq", 32.5421, 44.4210, 32.5410, 44.4210, "Babylon", "Seven Wonders", "Hanging Gardens", "Ancient Babylon"],
   ["taj-mahal", "Taj Mahal", "Agra, India", 27.17514, 78.04214, 27.17258, 78.04210],
   ["everest", "Mount Everest", "Nepal and China", 27.98812, 86.92498, 28.00248, 86.85282, "Everest", "Sagarmatha", "Chomolungma", "Everest Base Camp"],
   ["great-wall", "Great Wall of China", "Badaling, Beijing, China", 40.35965, 116.02009, 40.35994, 116.01361, "Great Wall", "Badaling"],

@@ -31,6 +31,9 @@ import { GoogleScenery } from './google-scenery.js'
 import { PhotoDistricts } from './photo-world.js'
 import { createGroundDetail } from './ground-detail.js'
 import { createContactShadows } from './contact-shadows.js'
+import { createBabylonPortal } from './wonders/babylon-portal.js'
+import { BabylonRealm } from './wonders/babylon-realm.js'
+import { BABYLON, RETURN_GATE, babylonApproach, babylonLocal, babylonPosition, crossGate, gardenFloor, resolveGarden, traceGarden } from './wonders/babylon-layout.js'
 
 const TERRARIUM_URL = 'https://elevation-tiles-prod.s3.amazonaws.com/terrarium'
 const BUNDLED_TERRAIN = `${import.meta.env.BASE_URL}world/terrain/`
@@ -286,6 +289,7 @@ class TerrariumTiles {
 
 export class EarthWorld {
   constructor(container, { creditContainer, onGoogleScenery = () => {} } = {}) {
+    this.container = container
     CreditDisplay.cesiumCredit = new Credit('<a href="https://cesium.com/platform/cesiumjs/" target="_blank" rel="noopener">CesiumJS</a>', true)
     this.viewer = new Viewer(container, {
       animation: false,
@@ -395,9 +399,16 @@ export class EarthWorld {
     this.chicagoAerial = createChicagoAerial(this.viewer.imageryLayers)
     this.addressAerial = new AddressAerial(this.viewer.imageryLayers)
     this.chicagoLandmark = createChicagoLandmark(this.scene)
+    this.babylonPortal = createBabylonPortal(this.scene)
+    this.babylonGround = BABYLON.base
+    this.wonderTime = 0
   }
 
   render() {
+    if (this.realm) {
+      this.realm.render()
+      return
+    }
     const google = this.google.active
     if (google !== this.googleDisplayed) {
       this.googleDisplayed = google
@@ -414,6 +425,7 @@ export class EarthWorld {
   setQuality(value) {
     if (this.quality === value) return
     this.quality = value
+    this.realm?.setQuality(value)
     const quality = QUALITY[value] ?? QUALITY.balanced
     this.balanceResolution = value === 'balanced'
     this.frameSeconds = 0
@@ -478,6 +490,7 @@ export class EarthWorld {
   }
 
   getGround(lat, lon) {
+    if (this.realm) return BABYLON.base
     const photo = this.photographs.realityMeshVisible && this.photoGroundSample
     if (photo && Math.abs(lat - photo.lat) < .00003 && Math.abs(lon - photo.lon) < .00006) return photo.height
     Cartographic.fromDegrees(lon, lat, 0, this.groundQuery)
@@ -505,21 +518,106 @@ export class EarthWorld {
   }
 
   get photoDistrict() {
+    if (this.realm) return 'Ancient Wonder · Hanging Gardens'
     if (this.terrainClearance > 2) return 'Resolving local terrain'
     if (this.google.active) return 'Google Maps · Photorealistic 3D'
     return this.photographs.label || this.addressAerial.label || this.aerialLabel || 'Open scenery · modeled buildings'
   }
 
   getBuildingRoof(lat, lon) {
+    if (this.realm) {
+      const { x, z } = babylonLocal({ lat, lon, altitude: BABYLON.base })
+      return BABYLON.base + gardenFloor(x, z)
+    }
     return this.buildings.getRoof(lat, lon)
   }
 
   traceBuildings(from, to) {
+    if (this.realm) return traceGarden(from, to)
     return this.buildings.trace(from, to)
   }
 
   resolveBuildingInterior(position) {
+    if (this.realm) return resolveGarden(position)
     return this.buildings.resolveInterior(position)
+  }
+
+  get babylonGateAltitude() { return this.babylonGround + BABYLON.gateHeight }
+
+  nearBabylon({ lat, lon }) {
+    return Math.abs(lat - BABYLON.lat) < .045 && Math.abs(lon - BABYLON.lon) < .054
+  }
+
+  async prepareBabylon() {
+    const height = await this.sampleGround(BABYLON.lat, BABYLON.lon)
+    if (height > 0 && height < 120) this.babylonGround = height
+  }
+
+  babylonDrop() {
+    return { ...babylonApproach(this.babylonGateAltitude), ground: this.babylonGround, heading: 0 }
+  }
+
+  advanceWonder(previous, flight) {
+    if (!previous) return undefined
+    const from = babylonLocal(previous)
+    const to = babylonLocal(flight)
+    if (this.realm) {
+      const far = Math.hypot(to.x, to.z) > 380 || to.y > 430
+      if (!far && !crossGate(from, to, RETURN_GATE, 1)) return undefined
+      this.leaveBabylon(flight, { side: far && Math.cos(flight.travelHeading) > 0 ? -1 : 1 })
+      return 'left'
+    }
+    if (this.nextWonderEntry > performance.now()) return undefined
+    const gate = { x: 0, y: this.babylonGateAltitude - BABYLON.base, z: 0,
+      radiusX: BABYLON.radiusX, radiusY: BABYLON.radiusY, tilt: BABYLON.tilt }
+    const hit = crossGate(from, to, gate)
+    if (!hit) return undefined
+    try {
+      this.realm = new BabylonRealm(this.container, this.quality)
+    } catch (error) {
+      console.warn('The Hanging Gardens renderer could not start.', error)
+      return 'unavailable'
+    }
+    this.wonderTime = 0
+    this.babylonPortal.destroy()
+    document.body.dataset.wonder = 'babylon'
+    const destination = { x: hit.x * .72, z: 111, y: 62 + hit.rise * .45 }
+    this.moveAcrossBabylon(flight, destination, BABYLON.base, hit.fromSouth ? 0 : Math.PI)
+    return 'entered'
+  }
+
+  leaveBabylon(flight, { side = 1, hover = false } = {}) {
+    if (!this.realm) return
+    this.realm.dispose()
+    this.realm = undefined
+    delete document.body.dataset.wonder
+    this.resetFollowCamera()
+    if (!flight) return
+    const destination = { x: 0, z: 100 * side, y: this.babylonGateAltitude - BABYLON.base + 35 }
+    this.nextWonderEntry = performance.now() + 950
+    this.moveAcrossBabylon(flight, destination, this.babylonGround, 0, hover)
+  }
+
+  moveAcrossBabylon(flight, destination, ground, turn = 0, hover = false) {
+    const position = babylonPosition(destination)
+    if (flight.mode !== 'flight' || hover) {
+      flight.recover({ ...position, ground })
+    } else {
+      Object.assign(flight, position, { ground, wallContacts: [] })
+    }
+    if (turn) {
+      for (const axis of ['heading', 'steeringHeading', 'travelHeading']) flight[axis] = (flight[axis] + turn) % (2 * Math.PI)
+    }
+    this.resetFollowCamera()
+    this.terrainClearance = 0
+    this.cameraGroundSample = null
+  }
+
+  gardenWaterLevel(flight) {
+    if (!this.realm) return 0
+    const { x, y, z } = babylonLocal(flight)
+    const distance = Math.hypot(Math.abs(x) - 34, Math.max(0, y - 21), z - 23)
+    return Math.exp(-distance / 36) * .44
   }
 
   clearDropPosition(lat, lon, ground) {
@@ -597,14 +695,13 @@ export class EarthWorld {
     this.photoGroundSample = { lat, lon, height: Math.max(exact, surface) }
   }
 
-  follow(flight, { firstPerson = false, bank = 0, dt = 1 / 60, speedEffects = true, dropView } = {}) {
+  updateOutdoorScenery(flight, height) {
     if (!this.hasTerrain) {
       this.viewer.terrainProvider = this.terrain
       this.satelliteLayer.show = true
       this.hasTerrain = true
     }
-    const { lat, lon, heading, pitch, mode, altitude, ground } = flight
-    const height = Math.max(0, altitude - ground)
+    const { lat, lon, altitude } = flight
     this.terrainTiles.prioritize(lat, lon, height)
     const shadowHeadroom = this.quality === 'high' || (this.balanceResolution && this.fastWindows >= 2)
     this.contactShadows.enabled = !this.google.active && height < 240 && shadowHeadroom
@@ -637,6 +734,18 @@ export class EarthWorld {
       groundHeight: nearChicago ? this.getGround(CLOUD_GATE.latitude, CLOUD_GATE.longitude) : undefined,
       enabled: !this.google.active,
     })
+    if (this.nearBabylon(flight)) {
+      const height = this.terrainTiles.cachedPoint(CesiumMath.toRadians(BABYLON.lon), CesiumMath.toRadians(BABYLON.lat))
+      if (height > 0 && height < 120) this.babylonGround = height
+    }
+    this.babylonPortal.update({ lat, lon, altitude, ground: this.babylonGround, portalAltitude: this.babylonGateAltitude,
+      sceneAltitudeOffset: this.google.elevationOffset(BABYLON.lat, BABYLON.lon), time: performance.now() / 1000 })
+  }
+
+  follow(flight, { firstPerson = false, bank = 0, dt = 1 / 60, speedEffects = true, dropView } = {}) {
+    const { lat, lon, heading, pitch, mode, altitude, ground } = flight
+    const height = Math.max(0, altitude - ground)
+    if (!this.realm) this.updateOutdoorScenery(flight, height)
     const falling = mode === 'drop'
     const crash = mode === 'crash' && !firstPerson ? CesiumMath.clamp(flight.crashProgress || 0, 0, 1) : null
     const airborne = mode === 'flight' || falling
@@ -666,8 +775,8 @@ export class EarthWorld {
     const sinPitch = Math.sin(lookPitch)
     const cosPitch = Math.cos(lookPitch)
     const minimum = (ground ?? altitude) + .65
-    const terrainView = this.clearTerrainView(lat, lon, height, altitude, dt)
-    const geoid = this.google.elevationOffset(lat, lon) + terrainView
+    const terrainView = this.realm ? 0 : this.clearTerrainView(lat, lon, height, altitude, dt)
+    const geoid = this.realm ? 0 : this.google.elevationOffset(lat, lon) + terrainView
     Cartesian3.fromDegrees(lon, lat, altitude + geoid, Ellipsoid.WGS84, this.origin)
     Transforms.eastNorthUpToFixedFrame(this.origin, Ellipsoid.WGS84, this.frame)
     Cartesian3.fromElements(sinHeading * cosPitch, cosHeading * cosPitch, sinPitch, this.localDirection)
@@ -715,7 +824,8 @@ export class EarthWorld {
     Cartesian3.multiplyByScalar(this.up, Math.cos(roll), this.rolledUp)
     Cartesian3.multiplyByScalar(this.right, Math.sin(roll), this.offset)
     Cartesian3.add(this.rolledUp, this.offset, this.rolledUp)
-    this.scene.camera.setView({ destination: this.eye, orientation: { direction: this.direction, up: this.rolledUp } })
+    if (this.realm) frustum.aspectRatio = this.container.clientWidth / Math.max(1, this.container.clientHeight)
+    else this.scene.camera.setView({ destination: this.eye, orientation: { direction: this.direction, up: this.rolledUp } })
     if (!firstPerson) {
       Matrix4.inverseTransformation(this.frame, this.inverseFrame)
       const sinBody = Math.sin(bodyHeading)
@@ -734,7 +844,9 @@ export class EarthWorld {
       this.pilotView.fov = CesiumMath.toDegrees(frustum.fovy)
       this.pilotView.obscured = this.cameraRange < 1.35 || terrainView > 2
     }
-    this.render()
+    if (this.realm) this.realm.follow(this.eye, this.direction, this.rolledUp, CesiumMath.toDegrees(frustum.fovy),
+      this.wonderTime += dt, this.viewer.resolutionScale)
+    else this.render()
   }
 
   setTarget(place) {
@@ -770,6 +882,8 @@ export class EarthWorld {
   }
 
   dispose() {
+    this.leaveBabylon()
+    this.babylonPortal.destroy()
     this.chicagoLandmark.destroy()
     this.addressAerial.destroy()
     this.photographs.dispose()

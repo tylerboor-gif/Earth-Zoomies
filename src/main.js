@@ -7,6 +7,7 @@ import { AvatarEffects } from './avatar.js'
 import { Flight, bearingBetween, distanceBetween, MAX_ALTITUDE } from './flight.js'
 import { PLACES, loadLocalPlaces, searchLocalPlaces, searchPlaces } from './places.js'
 import { DROP_HEIGHT, DropClouds, dropView } from './drop-visuals.js'
+import { BABYLON } from './wonders/babylon-layout.js'
 
 globalThis.CESIUM_BASE_URL = new URL('./cesium/', document.baseURI).href
 
@@ -45,7 +46,7 @@ const keys = new Set()
 const movement = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight',
   'ShiftLeft', 'ShiftRight', 'Space', 'KeyC', 'KeyX'])
 const cardinal = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
-const featured = ['helsinki-cathedral', 'tokyo-station', 'rockefeller-center', 'cloud-gate', 'grand-canyon', 'eiffel-tower']
+const featured = [BABYLON.id, 'helsinki-cathedral', 'tokyo-station', 'rockefeller-center', 'cloud-gate', 'grand-canyon']
   .map(id => PLACES.find(place => place.id === id))
 const openingCities = ['rockefeller-center', 'tokyo-station', 'helsinki-cathedral', 'cloud-gate', 'eiffel-tower', 'big-ben',
   'sagrada-familia', 'burj-khalifa', 'marina-bay', 'sydney-opera']
@@ -72,6 +73,7 @@ let lastCrashPhase
 let dropSequence = 0
 let effectScreen
 let cityCount = 0
+let portalFade
 
 function loadSettings() {
   try {
@@ -193,6 +195,7 @@ function pause() {
   clearMovement()
   unlockLook()
   showMenuScreen('pause')
+  byId('return-globe').hidden = !world.realm
   menu.showModal()
   byId('resume').focus()
 }
@@ -218,6 +221,8 @@ function setDestination(place, notify = false) {
 
 async function dropAt(place, opening = false) {
   const sequence = ++dropSequence
+  const wonder = place.id === BABYLON.id
+  world.leaveBabylon()
   const lat = place.spawnLatitude
   const lon = place.spawnLongitude
   state.openingDrop = opening || state.openingDrop
@@ -226,13 +231,22 @@ async function dropAt(place, opening = false) {
   state.bank = 0
   state.lookImpulse = 0
   lastMode = null
-  state.camera = 'first'
+  state.camera = wonder ? 'chase' : 'first'
   const destination = simPosition(place)
   const heading = distanceBetween({ lat, lon }, destination) > 40
     ? bearingBetween({ lat, lon }, destination)
     : Math.random() * Math.PI * 2
 
   const startDrop = (ground, clearBuilding = false) => {
+    if (wonder) {
+      const approach = world.babylonDrop()
+      state.drop = null
+      flight.heading = approach.heading
+      flight.recover(approach)
+      flight.pitch = flight.steeringPitch = approach.pitch
+      world.resetFollowCamera()
+      return
+    }
     const origin = clearBuilding ? world.clearDropPosition(lat, lon, ground) : { lat, lon }
     state.drop = { lat: origin.lat, lon: origin.lon, ground, elapsed: 0, name: place.name, revealed: false }
     flight.drop({ ...origin, ground, altitude: ground + DROP_HEIGHT, heading, cinematic: true, maxDropDrift: 38 })
@@ -241,12 +255,12 @@ async function dropAt(place, opening = false) {
   }
 
   startDrop(world.getGround(lat, lon) ?? 0)
-  announce(`Drop point · ${place.name}`, 4.5)
+  announce(wonder ? 'Hold W to fly through the mirage' : `Drop point · ${place.name}`, wonder ? 8 : 4.5)
   updateHUD()
   let timer
   try {
     const sampled = await Promise.race([
-      world.prepareDrop ? world.prepareDrop(lat, lon) : world.sampleGround(lat, lon),
+      wonder ? world.prepareBabylon() : world.prepareDrop(lat, lon),
       new Promise(resolve => { timer = setTimeout(() => resolve(undefined), 1700) }),
     ])
     if (sequence === dropSequence) {
@@ -258,6 +272,23 @@ async function dropAt(place, opening = false) {
   } finally {
     clearTimeout(timer)
     if (sequence === dropSequence) state.pendingDrop = false
+  }
+}
+
+function announceWonderCrossing(crossing) {
+  if (crossing === 'unavailable') {
+    announce('The Hanging Gardens could not load', 4)
+    return
+  }
+  state.drop = null
+  state.openingDrop = false
+  state.cruiseSpeed = null
+  if (state.target?.id === BABYLON.id) setDestination(null)
+  const message = crossing === 'entered' ? 'Hanging Gardens of Babylon · X to hover' : 'Back above Babylon'
+  announce(message, 4)
+  if (!preferredMotion.matches) {
+    portalFade?.cancel()
+    portalFade = byId('wonder-transition').animate([{ opacity: .62 }, { opacity: 0 }], { duration: 580, easing: 'ease-out' })
   }
 }
 
@@ -407,6 +438,12 @@ play.addEventListener('click', () => {
 })
 byId('pause').addEventListener('click', pause)
 byId('resume').addEventListener('click', resume)
+byId('return-globe').addEventListener('click', () => {
+  if (!world.realm) return
+  world.leaveBabylon(flight, { hover: true })
+  announceWonderCrossing('left')
+  resume()
+})
 byId('menu-close').addEventListener('click', resume)
 byId('clear-target').addEventListener('click', () => setDestination(null))
 capture.addEventListener('click', lockLook)
@@ -569,11 +606,13 @@ function animate(now) {
     if (flight.mode === 'drop' && drop) drop.elapsed += dt
     const brake = pressed('KeyX')
     if (brake || forwardInput < 0) state.cruiseSpeed = null
+    const previous = world.realm || world.nearBabylon(flight) ? { lat: flight.lat, lon: flight.lon, altitude: flight.altitude } : undefined
     flight.step(dt, {
       forward: state.cruiseSpeed === null ? forwardInput : 0, strafe: strafeInput, run: running,
       brake, jump: pressed('Space'), jumpPressed, ascend: pressed('Space'), descend: pressed('KeyC'),
       cruiseSpeed: state.cruiseSpeed,
     }, sampleLandingSurface, traceBuildings, resolveBuildingInterior)
+    const crossing = world.advanceWonder(previous, flight)
     jumpPressed = false
     state.lookImpulse *= Math.exp(-dt * 5)
     const headingError = flight.heading - (flight.travelHeading ?? flight.heading)
@@ -602,7 +641,9 @@ function animate(now) {
       drop.revealed = true
       announce(drop.name, 2.5)
     }
-    if (flight.mode === 'flight' && lastMode !== 'flight' && lastMode !== 'crash') announce('Shift + W to boost · X to hover · C to descend', 4)
+    if (flight.mode === 'flight' && lastMode !== 'flight' && lastMode !== 'crash' && state.target?.id !== BABYLON.id) {
+      announce('Shift + W to boost · X to hover · C to descend', 4)
+    }
     if (lastBoom !== flight.boomCount) announce('Sound barrier crossed', 2)
     if (lastImpact !== flight.impactCount) {
       impact = flight.impact
@@ -612,6 +653,7 @@ function animate(now) {
       announce(`${kind} · ${speed} ${imperial ? 'mph' : 'km/h'} · Suit wear ${number.format(flight.wear * 100)}%`, 3.2)
     }
     if (flight.crashPhase !== lastCrashPhase && flight.crashPhase === 'stunned') announce('Stunned · Controls return after recovery', 1.7)
+    if (crossing) announceWonderCrossing(crossing)
     lastImpact = flight.impactCount
     lastBoom = flight.boomCount
     lastMode = flight.mode
@@ -626,7 +668,7 @@ function animate(now) {
   const view = falling ? dropView(drop.elapsed, flight.altitude - drop.ground, motion) : undefined
   if (playing || world.google.active !== world.googleDisplayed) {
     world.follow(flight, { firstPerson: state.camera === 'first', dt, bank: state.bank, speedEffects: motion, dropView: view })
-    if (falling) clouds.draw(world.scene.camera, drop, settings.quality, world.google.elevationOffset(flight.lat, flight.lon))
+    if (falling && !world.realm) clouds.draw(world.scene.camera, drop, settings.quality, world.google.elevationOffset(flight.lat, flight.lon))
     else clouds.hide()
   } else {
     world.render()
@@ -645,7 +687,8 @@ function animate(now) {
       turnRate: flight.turnRate, forwardSpeed: flight.forwardSpeed, sideSpeed: flight.sideSpeed,
       groundSpeed: flight.groundSpeed, heightAboveSurface: Math.max(0, flight.altitude - flight.ground),
       pilotView: world.pilotView,
-      running, boom: flight.boom, paused: !playing, speedEffects: settings['speed-effects'],
+      gardenWater: world.gardenWaterLevel(flight), running, boom: flight.boom,
+      paused: !playing, speedEffects: settings['speed-effects'],
     })
     effectScreen = state.screen
   }

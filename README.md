@@ -47,6 +47,12 @@ To package the macOS launcher from source, use Go 1.23 or later, `zip`, and the 
 
 The flight model uses WGS84 geography and an altitude-based standard atmosphere. Slow flight and close maneuvers run at real time. The travel clock ramps to four times real time with speed and clearance above the ground. The HUD shows physical speed, local Mach, and any travel multiplier. At 700 mph and level in still air, the direct Raleigh–Chicago trip is about 55 minutes at real time and 14 minutes at full travel acceleration. The pilot can fly past Mach 2 and climb to 145 km. Hold the throttle to build speed, steer ahead of turns at high speed, and brake to settle into a hover. Roofs support landings where collision geometry has loaded. Glancing wall contacts keep some sideways motion. Harder collisions rebound, stun the pilot briefly, and add wear to the jacket and trousers.
 
+## Hanging Gardens of Babylon
+
+In **Esc → Set location**, choose **Hanging Gardens of Babylon → Drop in**. You start in a hover facing the sky mirage. Hold **W** and fly through its center. The garden is a separate scene with locally built architecture, vegetation, water, materials, and terrain. The same pilot, flight physics, cameras, and keyboard controls carry over. **X** brakes after entry. **C** lowers you toward the courtyards and terraces. Fly through the return mirage south of the gardens or choose **Esc → Return to globe**.
+
+This is an original interpretation of the first Ancient Wonder built for Earth Zoomies. The terrace design and its location are imaginative. [Historical context from Britannica](https://www.britannica.com/place/Hanging-Gardens-of-Babylon).
+
 ## Map data and licensing
 
 - [EOxCloudless](https://cloudless.eox.at/documentation/faq) supplies global Sentinel satellite imagery at increasing detail as the player approaches the ground. The 2016 layer uses [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), with attribution to EOX IT Services GmbH and modified Copernicus Sentinel data.

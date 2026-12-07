@@ -686,6 +686,13 @@ class FlightSound {
         this.windGain = audio.createGain();
         this.windGain.gain.value = 0;
         this.source.connect(this.windFilter).connect(this.windGain).connect(this.master);
+        this.waterFilter = audio.createBiquadFilter();
+        this.waterFilter.type = 'bandpass';
+        this.waterFilter.frequency.value = 1370;
+        this.waterFilter.Q.value = .60;
+        this.waterGain = audio.createGain();
+        this.waterGain.gain.value = 0;
+        this.source.connect(this.waterFilter).connect(this.waterGain).connect(this.master);
         this.source.start();
       }
       if (this.context.state === 'suspended') await this.context.resume();
@@ -694,12 +701,13 @@ class FlightSound {
     }
   }
 
-  update(flow, surge, altitudeFactor, muted) {
+  update(flow, surge, altitudeFactor, muted, gardenWater = 0) {
     if (!this.windGain) return;
     const now = this.context.currentTime;
     this.master.gain.setTargetAtTime(muted ? 0 : this.volume, now, .035);
     this.windFilter.frequency.setTargetAtTime(190 + flow * 2650 + surge * 1350, now, 0.12);
     this.windGain.gain.setTargetAtTime((flow * 0.34 + surge * 0.18) * altitudeFactor, now, 0.10);
+    this.waterGain.gain.setTargetAtTime(gardenWater * (1 - flow * .6), now, .32);
   }
 
   play(buffer, amplitude, offset = 0, rate = 1) {
@@ -909,7 +917,7 @@ export class AvatarEffects {
       this.previousWear = wear;
     }
     const windSurge = this.surge + turbulence * (.18 + .1 * Math.sin(this.time * 14));
-    this.sound.update(crashing ? 0 : flow, windSurge, audibleAtmosphere, paused);
+    this.sound.update(crashing ? 0 : flow, windSurge, audibleAtmosphere, paused, asNumber(state.gardenWater));
     this.suit.updateWear(wear);
     this.suit.flutter(this.time, flow * atmosphere);
     const { chaseDraw, firstPersonDraw } = this.suit;

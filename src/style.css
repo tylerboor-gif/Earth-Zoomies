@@ -22,6 +22,10 @@ a { color: inherit; }
 #drop-clouds { width: 100%; height: 100%; }
 #earth canvas { display: block; }
 #earth canvas { width: 100%; height: 100%; }
+#earth .wonder-scene, #wonder-transition { position: absolute; inset: 0; }
+#wonder-transition { pointer-events: none; opacity: 0; background: #ffebbf; }
+body[data-wonder="babylon"] #earth .cesium-widget { visibility: hidden; }
+body[data-wonder="babylon"] #credits { visibility: hidden; }
 #vignette { background: linear-gradient(180deg, #070b127a, transparent 19%, transparent 74%, #070b1290); }
 body[data-state="welcome"] #vignette { background: linear-gradient(90deg, #050910f5 0%, #050910c9 18%, #05091047 43%, transparent 68%), linear-gradient(0deg, #050910ba, transparent 20%); }
 .masthead { position: absolute; inset: 24px 32px auto; display: flex; align-items: center; justify-content: space-between; pointer-events: none; }
