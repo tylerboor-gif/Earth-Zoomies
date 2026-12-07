@@ -87,6 +87,14 @@ vec3 shadeFacade(vec3 base, vec2 uv, float style, float distance) {
     }
     float bayShade = surfaceNoise(vec2(floor(grid.x), floorLevel) + seed * 14.0);
     vec3 material = glazing ? mix(base, vec3(0.22, 0.25, 0.27), 0.34) : masonry(base, uv, style, seed, nearDetail);
+    if (!glazing) {
+        bool siding = house && seed > 0.44;
+        bool brick = !siding && (house || (style < 2.5 && seed < 0.68));
+        float textureTile = siding ? 0.0 : brick ? 1.0 : 2.0;
+        float repeatMeters = siding ? 1.0 : brick ? 4.0 : 1.805;
+        vec2 textureUv = uv / repeatMeters + vec2(seed, seed * 0.71);
+        material = shadePhotoSurface(material, textureUv, textureTile, distance, 0.92);
+    }
     float plinth = 1.0 - smoothstep(0.43, 0.54, uv.y);
     material = mix(material, base * 0.57 + vec3(0.055), plinth * 0.81);
     float stringCourse = covered(abs(fract(grid.y) - 0.07) * storey - 0.055, aa);
@@ -144,6 +152,9 @@ vec3 shadeRoad(vec3 base, vec2 uv, float roadHalfWidth, float shoulder, float ro
     float aggregate = tileGrain(uv * 24.0);
     float wear = tileGrain(uv / vec2(0.70, 6.0));
     vec3 asphalt = base * (0.96 + (aggregate * 0.20 + wear * 0.14 - 0.13) * detail);
+    if (role < 2.5 || role > 4.5) {
+        asphalt = shadePhotoSurface(asphalt, uv / 3.0, 4.0, distance, 0.89);
+    }
     asphalt *= 1.0 - 0.11 * exp(-12.0 * abs(roadHalfWidth - lateral));
     if (role > 2.5 && role < 3.5) {
         float ruts = exp(-2.2 * abs(lateral - roadHalfWidth * 0.63));
@@ -151,6 +162,7 @@ vec3 shadeRoad(vec3 base, vec2 uv, float roadHalfWidth, float shoulder, float ro
     }
     if (shoulder > 0.0 || role > 3.5 && role < 4.5) {
         vec3 concrete = vec3(0.59, 0.58, 0.53) * (0.91 + aggregate * 0.13 * detail);
+        concrete = shadePhotoSurface(concrete, uv / 1.8, 5.0, distance, 0.93);
         float joints = covered(abs(fract(uv.y / 1.45) - 0.5) * 1.45 - 0.018, min(pixel.y, 0.08)) * detail;
         concrete *= 1.0 - 0.32 * joints;
         if (role > 3.5 && role < 4.5) return mix(base, concrete, 0.7);
@@ -183,6 +195,11 @@ void main() {
         float definition = 1.0 - smoothstep(0.22, 0.7, max(fwidth(roofing.x), fwidth(roofing.y)));
         float joints = smoothstep(0.035, 0.13, fract(roofing.y)) * smoothstep(0.02, 0.075, fract(roofing.x));
         surface *= 0.91 + (joints * 0.09 + surfaceNoise(floor(roofing)) * 0.06) * definition;
+        if (imagery.a < 0.95) {
+            bool houseRoof = v_facade.z < 1.5;
+            vec2 roofUv = v_geographic * (5200000.0 / (houseRoof ? 3.0 : 1.805));
+            surface = shadePhotoSurface(surface, roofUv, houseRoof ? 3.0 : 2.0, distance, 0.88);
+        }
         surface = mix(surface, imagery.rgb, imagery.a);
     } else if (v_facade.z < 0.0 && v_st.y <= -2.0) {
         surface = shadeRoad(surface, vec2(v_st.x, -v_st.y - 3.0), v_facade.x, v_facade.y, -v_facade.z, distance);

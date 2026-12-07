@@ -45,9 +45,9 @@ const keys = new Set()
 const movement = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight',
   'ShiftLeft', 'ShiftRight', 'Space', 'KeyC', 'KeyX'])
 const cardinal = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
-const featured = ['rockefeller-center', 'tokyo-station', 'shinjuku', 'cloud-gate', 'grand-canyon', 'eiffel-tower']
+const featured = ['helsinki-cathedral', 'tokyo-station', 'rockefeller-center', 'cloud-gate', 'grand-canyon', 'eiffel-tower']
   .map(id => PLACES.find(place => place.id === id))
-const openingCities = ['rockefeller-center', 'tokyo-station', 'cloud-gate', 'eiffel-tower', 'big-ben',
+const openingCities = ['rockefeller-center', 'tokyo-station', 'helsinki-cathedral', 'cloud-gate', 'eiffel-tower', 'big-ben',
   'sagrada-familia', 'burj-khalifa', 'marina-bay', 'sydney-opera']
   .map(id => PLACES.find(place => place.id === id))
 const settings = loadSettings()

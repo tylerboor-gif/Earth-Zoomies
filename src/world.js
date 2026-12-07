@@ -30,6 +30,7 @@ import { CLOUD_GATE, createChicagoLandmark } from './chicago-landmark.js'
 import { GoogleScenery } from './google-scenery.js'
 import { PhotoDistricts } from './photo-world.js'
 import { createGroundDetail } from './ground-detail.js'
+import { createContactShadows } from './contact-shadows.js'
 
 const TERRARIUM_URL = 'https://elevation-tiles-prod.s3.amazonaws.com/terrarium'
 const BUNDLED_TERRAIN = `${import.meta.env.BASE_URL}world/terrain/`
@@ -87,6 +88,8 @@ class TerrariumTiles {
     this.activeMeshes = 0
     this.activeDownloads = 0
     this.downloadQueue = []
+    this.focus = new Cartographic()
+    this.hasFocus = false
     this.canvas = document.createElement('canvas')
     this.canvas.width = this.canvas.height = TILE_EDGE
     this.context = this.canvas.getContext('2d', { willReadFrequently: true })
@@ -97,7 +100,7 @@ class TerrariumTiles {
 
   load({ key }, urgent = false) {
     const cached = this.cache.get(key)
-    if (cached) {
+    if (cached && !(cached.retryAfter <= performance.now())) {
       this.cache.delete(key)
       this.cache.set(key, cached)
       return cached.promise
@@ -106,6 +109,7 @@ class TerrariumTiles {
     const entry = { pixels: undefined, promise: undefined }
     entry.promise = this.decode(key, urgent).then(pixels => {
       entry.pixels = pixels
+      if (!pixels) entry.retryAfter = performance.now() + 20000
       // Keep an active request in the cache until it settles so adjacent meshes can share it.
       for (const [oldKey, oldEntry] of this.cache) {
         if (this.cache.size <= 160) break
@@ -217,12 +221,19 @@ class TerrariumTiles {
   mesh(x, y, level) {
     // An immediate, coarse ellipsoid keeps the planet visible while real elevations stream in.
     if (level < 6) return COARSE_MESH
-    if (this.activeMeshes >= 6) return undefined
-    return this.loadMesh(x, y, level)
+    const rectangle = this.globeTiling.tileXYToRectangle(x, y, level)
+    const focused = this.hasFocus && Rectangle.contains(rectangle, this.focus)
+    // Reserve slots for the tile under the player when a dense horizon is streaming.
+    if (this.activeMeshes >= (focused ? 9 : 6)) return undefined
+    return this.loadMesh(rectangle, level, focused)
   }
 
-  async loadMesh(x, y, level) {
-    const rectangle = this.globeTiling.tileXYToRectangle(x, y, level)
+  prioritize(lat, lon, height) {
+    this.hasFocus = height < 2600
+    if (this.hasFocus) Cartographic.fromDegrees(lon, lat, 0, this.focus)
+  }
+
+  async loadMesh(rectangle, level, focused) {
     const result = new Float32Array(MESH_EDGE * MESH_EDGE)
     if (rectangle.south >= MAX_MERCATOR_LAT || rectangle.north <= -MAX_MERCATOR_LAT) return result
 
@@ -244,7 +255,7 @@ class TerrariumTiles {
           for (const address of this.addresses(px, py, sourceLevel)) addresses.set(address.key, address)
         }
       }
-      const tiles = await Promise.all([...addresses.values()].map(async address => [address.key, await this.load(address)]))
+      const tiles = await Promise.all([...addresses.values()].map(async address => [address.key, await this.load(address, focused)]))
       const byKey = new Map(tiles)
       for (let i = 0; i < points.length; i++) {
         const [px, py, covered] = points[i]
@@ -297,6 +308,8 @@ export class EarthWorld {
       contextOptions: { webgl: { alpha: false, antialias: false, powerPreference: 'high-performance' } },
     })
     this.scene = this.viewer.scene
+    this.contactShadows = this.scene.postProcessStages.add(createContactShadows())
+    this.contactShadows.enabled = false
     this.scene.screenSpaceCameraController.enableInputs = false
     this.scene.globe.enableLighting = false
     this.scene.highDynamicRange = false
@@ -325,6 +338,9 @@ export class EarthWorld {
     this.hasTerrain = false
     this.groundQuery = new Cartographic()
     this.cameraGroundQuery = new Cartographic()
+    this.photoGroundQuery = new Cartographic()
+    this.photoGroundSample = null
+    this.nextPhotoGroundSample = 0
     this.eye = new Cartesian3()
     this.origin = new Cartesian3()
     this.direction = new Cartesian3()
@@ -336,6 +352,8 @@ export class EarthWorld {
     this.rolledUp = new Cartesian3()
     this.cameraPivot = new Cartesian3()
     this.cameraRange = null
+    this.terrainClearance = 0
+    this.cameraGroundSample = null
     this.cameraHeading = null
     this.cameraPitch = null
     this.cameraViewPosition = new Cartesian3()
@@ -460,6 +478,8 @@ export class EarthWorld {
   }
 
   getGround(lat, lon) {
+    const photo = this.photographs.realityMeshVisible && this.photoGroundSample
+    if (photo && Math.abs(lat - photo.lat) < .00003 && Math.abs(lon - photo.lon) < .00006) return photo.height
     Cartographic.fromDegrees(lon, lat, 0, this.groundQuery)
     const exact = this.terrainTiles.cachedPoint(this.groundQuery.longitude, this.groundQuery.latitude)
     if (Number.isFinite(exact)) return exact
@@ -475,6 +495,7 @@ export class EarthWorld {
   }
 
   prepareDrop(lat, lon) {
+    this.terrainTiles.prioritize(lat, lon, 0)
     this.buildings.update(lat, lon, 0)
     if (!this.google.active) {
       this.photographs.prepare(lat, lon)
@@ -484,6 +505,7 @@ export class EarthWorld {
   }
 
   get photoDistrict() {
+    if (this.terrainClearance > 2) return 'Resolving local terrain'
     if (this.google.active) return 'Google Maps · Photorealistic 3D'
     return this.photographs.label || this.addressAerial.label || this.aerialLabel || 'Open scenery · modeled buildings'
   }
@@ -532,6 +554,49 @@ export class EarthWorld {
     return { lat, lon, ground: terrain, altitude: Math.max(altitude + 12, roof + 22, terrain + 24) }
   }
 
+  clearTerrainView(lat, lon, height, altitude, dt) {
+    if (this.google.active || height > 520) {
+      this.terrainClearance = 0
+      this.cameraGroundSample = null
+      return 0
+    }
+    const now = performance.now()
+    const sample = this.cameraGroundSample
+    if (!sample || now - sample.time >= 115 || Math.abs(sample.lat - lat) > .00010 || Math.abs(sample.lon - lon) > .00012) {
+      Cartographic.fromDegrees(lon, lat, 0, this.cameraGroundQuery)
+      this.cameraGroundSample = { lat, lon, time: now, elevation: this.scene.globe.getHeight(this.cameraGroundQuery) }
+    }
+    const rendered = this.cameraGroundSample.elevation
+    const needed = Number.isFinite(rendered) ? Math.max(0, rendered - altitude + .4) : 0
+    // Keep the renderer above a temporary coarse hill while the physics stays on
+    // the exact height field. Ease back to the player as the visible mesh refines.
+    this.terrainClearance = Math.max(needed, this.terrainClearance * Math.exp(-dt * 4.4))
+    if (this.terrainClearance < .06) this.terrainClearance = 0
+    return this.terrainClearance
+  }
+
+  updatePhotoGround(lat, lon, height) {
+    if (!this.photographs.realityMeshVisible || height > 64 || !this.scene.sampleHeightSupported) {
+      this.photoGroundSample = null
+      return
+    }
+    const now = performance.now()
+    if (now < this.nextPhotoGroundSample) return
+    this.nextPhotoGroundSample = now + 420
+    const location = Cartographic.fromDegrees(lon, lat, 0, this.photoGroundQuery)
+    const exact = this.terrainTiles.cachedPoint(location.longitude, location.latitude)
+    const roof = this.getBuildingRoof(lat, lon)
+    if (!Number.isFinite(exact) || (Number.isFinite(roof) && roof > exact + 3)) return
+    // Use the photographed street/deck at the player, but reject raised
+    // structures so ordinary building collisions keep their independent shape.
+    const surface = this.scene.sampleHeight(location, undefined, .22)
+    if (!Number.isFinite(surface) || Math.abs(surface - exact) > 4.8) {
+      this.photoGroundSample = null
+      return
+    }
+    this.photoGroundSample = { lat, lon, height: Math.max(exact, surface) }
+  }
+
   follow(flight, { firstPerson = false, bank = 0, dt = 1 / 60, speedEffects = true, dropView } = {}) {
     if (!this.hasTerrain) {
       this.viewer.terrainProvider = this.terrain
@@ -540,6 +605,9 @@ export class EarthWorld {
     }
     const { lat, lon, heading, pitch, mode, altitude, ground } = flight
     const height = Math.max(0, altitude - ground)
+    this.terrainTiles.prioritize(lat, lon, height)
+    const shadowHeadroom = this.quality === 'high' || (this.balanceResolution && this.fastWindows >= 2)
+    this.contactShadows.enabled = !this.google.active && height < 240 && shadowHeadroom
     this.buildings.update(lat, lon, height)
     if (this.google.active) {
       const now = performance.now()
@@ -549,6 +617,7 @@ export class EarthWorld {
       }
     } else {
       this.photographs.update(lat, lon, height)
+      this.updatePhotoGround(lat, lon, height)
       const aerialOpacity = CesiumMath.clamp(1 - (height - 2500) / 6500, 0, 1)
       this.aerialLayer.show = aerialOpacity > 0 && lon > -125 && lon < -65 && lat > 24 && lat < 50
       this.aerialLayer.alpha = aerialOpacity
@@ -597,7 +666,8 @@ export class EarthWorld {
     const sinPitch = Math.sin(lookPitch)
     const cosPitch = Math.cos(lookPitch)
     const minimum = (ground ?? altitude) + .65
-    const geoid = this.google.elevationOffset(lat, lon)
+    const terrainView = this.clearTerrainView(lat, lon, height, altitude, dt)
+    const geoid = this.google.elevationOffset(lat, lon) + terrainView
     Cartesian3.fromDegrees(lon, lat, altitude + geoid, Ellipsoid.WGS84, this.origin)
     Transforms.eastNorthUpToFixedFrame(this.origin, Ellipsoid.WGS84, this.frame)
     Cartesian3.fromElements(sinHeading * cosPitch, cosHeading * cosPitch, sinPitch, this.localDirection)
@@ -662,7 +732,7 @@ export class EarthWorld {
       Matrix4.multiplyByPointAsVector(this.inverseFrame, this.rolledUp, this.cameraViewPosition)
       toPilot(this.cameraViewPosition, this.pilotView.up)
       this.pilotView.fov = CesiumMath.toDegrees(frustum.fovy)
-      this.pilotView.obscured = this.cameraRange < 1.35
+      this.pilotView.obscured = this.cameraRange < 1.35 || terrainView > 2
     }
     this.render()
   }

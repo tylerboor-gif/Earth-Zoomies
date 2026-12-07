@@ -7,7 +7,7 @@ import {
   Geometry, GeometryAttribute, GeometryInstance, GroundPrimitive, Material, Primitive, PrimitiveCollection, PrimitiveType,
 } from 'cesium'
 import { buildVegetation, makeRoadClearance } from './vegetation.js'
-import { buildGroundCover } from './ground-detail.js'
+import { buildGroundCover, createGroundCoverMaterials } from './ground-detail.js'
 
 const TILEJSON_URL = 'https://tiles.openfreemap.org/planet'
 const ZOOM = 14
@@ -55,6 +55,27 @@ vec4 buildingRoofPhoto(vec2 anchor, vec2 offset) {
     float ready = (1.0 - step(0.998, min(color.r, min(color.g, color.b))))
         * step(0.007, max(color.r, max(color.g, color.b)));
     return vec4(color, ready * roofAtlasStrength);
+}
+vec2 cityAtlasUv(float tile, vec2 uv, float normalRow) {
+    vec2 cell = vec2(mod(tile, 3.0), 3.0 - floor(tile / 3.0) - normalRow);
+    // The eight-pixel wrap gutter keeps bilinear samples inside their material.
+    return (cell + (vec2(8.0) + fract(uv) * 384.0) / 400.0) / vec2(3.0, 4.0);
+}
+vec3 shadePhotoSurface(vec3 base, vec2 uv, float tile, float distance, float blend) {
+    if (cityMaterialReady <= 0.0 || distance > 230.0) return base;
+    vec2 projected = fwidth(uv);
+    float detail = (1.0 - smoothstep(0.08, 0.21, max(projected.x, projected.y)))
+        * (1.0 - smoothstep(76.0, 230.0, distance));
+    if (detail < 0.002) return base;
+    vec3 photo = texture(cityMaterialAtlas, cityAtlasUv(tile, uv, 0.0)).rgb;
+    if (min(photo.r, min(photo.g, photo.b)) > 0.998) return base;
+    vec3 normal = texture(cityMaterialAtlas, cityAtlasUv(tile, uv, 2.0)).rgb * 2.0 - 1.0;
+    vec3 light = normalize(vec3(-0.40, 0.48, 0.80));
+    float relief = 0.78 + 0.29 * max(0.0, dot(normalize(normal), light));
+    float brightness = dot(base, vec3(0.2126, 0.7152, 0.0722));
+    vec3 tint = mix(vec3(1.0), base / max(brightness, 0.06), 0.58);
+    vec3 litPhoto = photo * tint * relief * (0.57 + 0.69 * brightness);
+    return mix(base, litPhoto, detail * blend);
 }
 czm_material czm_getMaterial(czm_materialInput materialInput) {
     return czm_getDefaultMaterial(materialInput);
@@ -463,7 +484,7 @@ function addStreets(layer, mesh, groundAt, streetDensity, northAmericanPaint) {
   }
 }
 
-function buildTile(data, tile, groundAt, maxFeatures, material, showCover) {
+function buildTile(data, tile, groundAt, maxFeatures, material, coverMaterials) {
   const vector = new VectorTile(new PbfReader(data))
   const buildingLayer = vector.layers.building
   tile.extent = buildingLayer?.extent ?? vector.layers.transportation?.extent ?? 4096
@@ -487,7 +508,8 @@ function buildTile(data, tile, groundAt, maxFeatures, material, showCover) {
     .some(building => contains(building, x, y))
   const vegetation = buildVegetation(vector.layers.landcover, tile, groundAt, ZOOM,
     Math.min(320, Math.floor(maxFeatures / 10)), occupied)
-  const cover = showCover ? buildGroundCover(vector.layers.landcover, tile, ZOOM, maxFeatures > 2800 ? 85 : 44) : undefined
+  const cover = coverMaterials ? buildGroundCover(vector.layers.landcover, tile, ZOOM,
+    maxFeatures > 2800 ? 85 : 44, coverMaterials) : undefined
   const geometry = mesh.finish()
   const buildings = geometry && new Primitive({
     geometryInstances: new GeometryInstance({ geometry }),
@@ -542,6 +564,7 @@ export class CityBuildings {
     this.loadGroundSampler = loadGroundSampler
     this.layers = scene.primitives.add(new PrimitiveCollection({ show: false }))
     this.coverLayers = scene.groundPrimitives.add(new PrimitiveCollection({ show: false }))
+    this.coverMaterials = createGroundCoverMaterials()
     this.credit = new Credit(BUILDING_CREDIT, true)
     this.photoMask = new Material({
       fabric: {
@@ -555,6 +578,8 @@ export class CityBuildings {
           roofAtlasSpan: new Cartesian2(1, 1),
           roofAtlasImage: Material.DefaultImageId,
           roofAtlasStrength: 0,
+          cityMaterialAtlas: Material.DefaultImageId,
+          cityMaterialReady: 0,
         },
         source: photoMaskSource,
       },
@@ -709,8 +734,8 @@ export class CityBuildings {
 
   placeTile(tile, data, sample) {
     const geometry = { x: tile.x, y: tile.y }
-    const { buildings, vegetation, cover } = buildTile(data, geometry, sample, this.config.features, this.photoMask,
-      this.config !== QUALITY.low && GroundPrimitive.supportsMaterials(this.scene))
+    const coverMaterials = this.config !== QUALITY.low && GroundPrimitive.supportsMaterials(this.scene) ? this.coverMaterials : null
+    const { buildings, vegetation, cover } = buildTile(data, geometry, sample, this.config.features, this.photoMask, coverMaterials)
     const visible = this.wanted.has(tile.key)
     if (tile.primitive) this.layers.remove(tile.primitive)
     if (tile.vegetation) this.layers.remove(tile.vegetation)
@@ -728,6 +753,16 @@ export class CityBuildings {
   setRendering(render) {
     this.renderEnabled = render
     const visible = Boolean(render && this.inRange)
+    if (visible && !this.surfaceTextures) {
+      this.surfaceTextures = new Image()
+      this.surfaceTextures.onload = () => {
+        if (this.photoMask.isDestroyed()) return
+        this.photoMask.uniforms.cityMaterialAtlas = this.surfaceTextures
+        this.photoMask.uniforms.cityMaterialReady = 1
+        this.scene.requestRender()
+      }
+      this.surfaceTextures.src = `${import.meta.env.BASE_URL}world/materials/city-surfaces.webp`
+    }
     this.coverLayers.show = visible && this.coverInRange
     if (this.layers.show !== visible) {
       this.layers.show = visible
@@ -886,6 +921,7 @@ export class CityBuildings {
     if (this.layers.show) this.scene.frameState.creditDisplay.removeStaticCredit(this.credit)
     this.scene.primitives.remove(this.layers)
     this.scene.groundPrimitives.remove(this.coverLayers)
+    for (const { material } of Object.values(this.coverMaterials)) material.destroy()
     this.photoMask.destroy()
   }
 }

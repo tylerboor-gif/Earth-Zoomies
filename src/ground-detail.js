@@ -55,8 +55,8 @@ czm_material czm_getMaterial(czm_materialInput surfaceInput) {
 }
 
 const SURFACES = {
-  grass: { base: [0.20, 0.31, 0.12], variation: [0.19, 0.24, 0.13], opacity: .78 },
-  sand: { base: [0.59, 0.51, 0.37], variation: [0.30, 0.25, 0.19], opacity: .68 },
+  grass: { asset: 'grass_ground', color: [.27, .36, .17], scale: .40625 },
+  sand: { asset: 'damp_beach_sand_02', color: [.62, .53, .41], scale: .53125 },
 }
 
 function mappedSurface(tags) {
@@ -66,7 +66,8 @@ function mappedSurface(tags) {
 }
 
 function coverAppearance(kind) {
-  const { base, variation, opacity } = SURFACES[kind]
+  const { asset, color, scale } = SURFACES[kind]
+  const directory = `${import.meta.env.BASE_URL}world/ground-photos/`
   return new MaterialAppearance({
     flat: true,
     translucent: true,
@@ -74,21 +75,34 @@ function coverAppearance(kind) {
       fabric: {
         type: `EarthZoomiesCover${kind}`,
         uniforms: {
-          baseColor: Cartesian3.fromArray(base),
-          variationColor: Cartesian3.fromArray(variation),
-          coverOpacity: opacity,
+          averageColor: Cartesian3.fromArray(color),
+          surfaceScale: scale,
+          albedoMap: `${directory}${asset}-Diffuse.webp`,
+          normalMap: `${directory}${asset}-nor_gl.webp`,
         },
         source: `${groundNoise}
+vec3 surfacePhoto(sampler2D image, vec3 p, vec3 weights) {
+  return texture(image, fract(p.yz)).rgb * weights.x
+    + texture(image, fract(p.xz)).rgb * weights.y
+    + texture(image, fract(p.xy)).rgb * weights.z;
+}
 czm_material czm_getMaterial(czm_materialInput surfaceInput) {
   czm_material m = czm_getDefaultMaterial(surfaceInput);
   vec3 toEye = surfaceInput.positionToEyeEC;
   float range = length(toEye);
   m.alpha = 0.0;
-  if (range > 155.0) return m;
+  if (range > 155.0 || albedoMapDimensions.x < 2) return m;
   vec3 point = groundGrid(toEye);
-  float mottling = fineGround(point, .25) * .42 + fineGround(point, 1.5) * .37 + fineGround(point, 11.0) * .21;
-  m.diffuse = baseColor + variationColor * mottling;
-  m.alpha = coverOpacity * (1.0 - smoothstep(38.0, 155.0, range));
+  vec3 axisWeights = pow(abs(normalize(czm_viewerPositionWC)), vec3(6.0));
+  axisWeights /= dot(axisWeights, vec3(1.0));
+  vec3 uv = surfaceScale * point;
+  float sharpness = 1.0 - smoothstep(.18, .65, length(fwidth(uv)));
+  vec3 photo = surfacePhoto(albedoMap, uv, axisWeights);
+  vec3 bump = normalMapDimensions.x > 1 ? surfacePhoto(normalMap, uv, axisWeights) * 2.0 - 1.0 : vec3(0.0, 0.0, 1.0);
+  float relief = .92 + max(0.0, dot(bump, normalize(vec3(-.55, .32, .77)))) * .16;
+  float shade = mix(.85, 1.19, fineGround(point, .25));
+  m.diffuse = mix(averageColor, photo * relief, sharpness) * shade;
+  m.alpha = .88 * (1.0 - smoothstep(27.0, 155.0, range));
   return m;
 }`,
       },
@@ -96,7 +110,11 @@ czm_material czm_getMaterial(czm_materialInput surfaceInput) {
   })
 }
 
-export function buildGroundCover(layer, tile, zoom, budget) {
+export function createGroundCoverMaterials() {
+  return Object.fromEntries(Object.keys(SURFACES).map(kind => [kind, coverAppearance(kind)]))
+}
+
+export function buildGroundCover(layer, tile, zoom, budget, materials) {
   if (!layer) return undefined
   const width = 2 ** zoom
   const point = (ring, extent) => ring.map(({ x, y }) => {
@@ -126,7 +144,7 @@ export function buildGroundCover(layer, tile, zoom, budget) {
   if (!count) return undefined
   const cover = new PrimitiveCollection()
   for (const [kind, geometryInstances] of batches) {
-    cover.add(new GroundPrimitive({ geometryInstances, appearance: coverAppearance(kind),
+    cover.add(new GroundPrimitive({ geometryInstances, appearance: materials[kind],
       classificationType: ClassificationType.TERRAIN, allowPicking: false }))
   }
   return cover

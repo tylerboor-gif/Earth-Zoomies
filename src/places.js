@@ -18,6 +18,7 @@ const landmarks = [
   ["fitz-roy", "Mount Fitz Roy", "Santa Cruz, Argentina", -49.27119, -73.04323, -49.32778, -72.88613, "El Chaltén", "Patagonia"],
   ["eiffel-tower", "Eiffel Tower", "Paris, France", 48.85837, 2.29448, 48.85565, 2.29825, "Tour Eiffel"],
   ["big-ben", "Big Ben", "London, United Kingdom", 51.50073, -0.12463, 51.50110, -0.12840, "Elizabeth Tower", "Westminster"],
+  ["helsinki-cathedral", "Helsinki Cathedral", "Senate Square, Helsinki, Finland", 60.17036, 24.95274, 60.16976, 24.95255, "Helsinki", "Senate Square", "Senaatintori", "Helsingin tuomiokirkko"],
   ["colosseum", "Colosseum", "Rome, Italy", 41.89021, 12.49223, 41.89033, 12.49580, "Colosseum of Rome", "Colosseo"],
   ["acropolis", "Acropolis of Athens", "Athens, Greece", 37.97153, 23.72575, 37.97047, 23.72270, "Parthenon", "Acropolis"],
   ["sagrada-familia", "Sagrada Família", "Barcelona, Spain", 41.40363, 2.17435, 41.40298, 2.17555, "Basílica de la Sagrada Família"],
