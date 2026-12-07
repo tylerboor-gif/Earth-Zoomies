@@ -452,7 +452,7 @@ function addStreets(layer, mesh, groundAt, streetDensity, northAmericanPaint) {
     const width = walking ? FOOTPATH_WIDTHS[tags.subclass] : ROAD_WIDTHS[tags.class]
     if (feature.type !== 2 || !Number.isFinite(width) || tags.brunnel === 'tunnel' || tags.indoor || tags.layer < 0) continue
     const raised = tags.brunnel === 'bridge'
-    const raise = raised ? clamp(Number(tags.layer) * 4.2 || 4.2, 3.6, 14) : 0.31 + width * 0.008
+    const raise = raised ? clamp(Number(tags.layer) * 4.2 || 4.2, 3.6, 14) : 0.095 + width * 0.004
     const dirt = tags.class === 'track' || ['dirt', 'gravel', 'ground', 'unpaved', 'grass'].includes(tags.surface)
     const role = dirt ? 3 : walking ? 4 : width < 8 ? 2 : northAmericanPaint && !tags.oneway ? 1 : 5
     const shoulder = streetDensity > 190 && !raised && !dirt && width >= 6
@@ -674,26 +674,47 @@ export class CityBuildings {
       const { data, bundled, elevation } = await this.loadVector(tile)
       const pendingSample = this.loadGroundSampler(tile.x, tile.y, ZOOM)
       // A bundled city stays playable while the live terrain provider is offline.
+      const assumedElevation = Number.isFinite(elevation) ? elevation : 0
       const sample = bundled
         ? await Promise.race([pendingSample, new Promise(resolve => {
-          terrainTimer = setTimeout(() => resolve(() => Number.isFinite(elevation) ? elevation : 0), 1100)
+          terrainTimer = setTimeout(resolve, 1100)
         })])
         : await pendingSample
       if (tile.controller.signal.aborted || !this.wanted.has(tile.key)) {
         this.remove(tile)
         return
       }
-      const { buildings, vegetation } = buildTile(data, tile, sample, this.config.features, this.photoMask)
-      if (buildings) tile.primitive = this.layers.add(buildings)
-      if (vegetation) tile.vegetation = this.layers.add(vegetation)
-      tile.ready = true
-      this.scene.requestRender()
+      this.placeTile(tile, data, sample ?? (() => assumedElevation))
+      if (!sample) {
+        // A delayed DEM must move the original fallback mesh and its collision
+        // index together. Rebuild only if the incoming surface is different.
+        void pendingSample.then(loaded => {
+          if (this.tiles.get(tile.key) !== tile || tile.controller.signal.aborted) return
+          const changed = [[0.5, 0.5], [0.12, 0.12], [0.88, 0.12], [0.12, 0.88], [0.88, 0.88]]
+            .some(([x, y]) => Math.abs(loaded(x, y) - assumedElevation) > 0.5)
+          if (changed) this.placeTile(tile, data, loaded)
+        }).catch(() => {})
+      }
     } catch {
       if (this.tiles.get(tile.key) === tile) tile.retryAfter = performance.now() + 25000
     } finally {
       clearTimeout(terrainTimer)
       this.pending--
     }
+  }
+
+  placeTile(tile, data, sample) {
+    const geometry = { x: tile.x, y: tile.y }
+    const { buildings, vegetation } = buildTile(data, geometry, sample, this.config.features, this.photoMask)
+    const visible = this.wanted.has(tile.key)
+    if (tile.primitive) this.layers.remove(tile.primitive)
+    if (tile.vegetation) this.layers.remove(tile.vegetation)
+    if (buildings) buildings.show = visible
+    if (vegetation) vegetation.show = visible
+    tile.primitive = buildings ? this.layers.add(buildings) : undefined
+    tile.vegetation = vegetation ? this.layers.add(vegetation) : undefined
+    Object.assign(tile, geometry, { ready: true })
+    this.scene.requestRender()
   }
 
   setRendering(render) {

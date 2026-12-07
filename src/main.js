@@ -233,8 +233,7 @@ async function dropAt(place, opening = false) {
     : Math.random() * Math.PI * 2
 
   const startDrop = (ground, clearBuilding = false) => {
-    const clear = clearBuilding ? resolveBuildingInterior({ lat, lon, altitude: ground + 1 }) : undefined
-    const origin = clear ?? { lat, lon }
+    const origin = clearBuilding ? world.clearDropPosition(lat, lon, ground) : { lat, lon }
     state.drop = { lat: origin.lat, lon: origin.lon, ground, elapsed: 0, name: place.name, revealed: false }
     flight.drop({ ...origin, ground, altitude: ground + DROP_HEIGHT, heading, cinematic: true, maxDropDrift: 38 })
     flight.pitch = -.79

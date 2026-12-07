@@ -31,6 +31,7 @@ import { GoogleScenery } from './google-scenery.js'
 import { PhotoDistricts } from './photo-world.js'
 
 const TERRARIUM_URL = 'https://elevation-tiles-prod.s3.amazonaws.com/terrarium'
+const BUNDLED_TERRAIN = `${import.meta.env.BASE_URL}world/terrain/`
 const IMAGERY_URL = 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless/default/WGS84/{z}/{y}/{x}.jpg'
 const USGS_URL = 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}'
 const TERRAIN_CREDIT = '<a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">Mapzen Terrain Tiles</a>'
@@ -88,6 +89,9 @@ class TerrariumTiles {
     this.canvas = document.createElement('canvas')
     this.canvas.width = this.canvas.height = TILE_EDGE
     this.context = this.canvas.getContext('2d', { willReadFrequently: true })
+    this.bundledKeys = fetch(`${BUNDLED_TERRAIN}tiles.json`)
+      .then(response => response.ok ? response.json() : [])
+      .then(keys => new Set(keys)).catch(() => new Set())
   }
 
   load({ key }, urgent = false) {
@@ -112,7 +116,11 @@ class TerrariumTiles {
     return entry.promise
   }
 
-  async decode(key, urgent) {
+  async requestTile(key, urgent) {
+    if ((await this.bundledKeys).has(key)) {
+      const bundled = await fetch(`${BUNDLED_TERRAIN}${key}.png`, { signal: AbortSignal.timeout(3000) }).catch(() => undefined)
+      if (bundled?.ok) return bundled.blob()
+    }
     if (this.activeDownloads >= MAX_TERRAIN_DOWNLOADS) {
       await new Promise(resolve => {
         if (urgent) this.downloadQueue.unshift(resolve)
@@ -123,8 +131,19 @@ class TerrariumTiles {
     }
     try {
       const response = await fetch(`${TERRARIUM_URL}/${key}.png`, { signal: AbortSignal.timeout(8000) })
-      if (!response.ok) return null
-      const image = await createImageBitmap(await response.blob(), { colorSpaceConversion: 'none' })
+      return response.ok ? await response.blob() : null
+    } finally {
+      const next = this.downloadQueue.shift()
+      if (next) next()
+      else this.activeDownloads--
+    }
+  }
+
+  async decode(key, urgent) {
+    try {
+      const blob = await this.requestTile(key, urgent)
+      if (!blob) return null
+      const image = await createImageBitmap(blob, { colorSpaceConversion: 'none' })
       this.context.clearRect(0, 0, TILE_EDGE, TILE_EDGE)
       this.context.drawImage(image, 0, 0)
       image.close()
@@ -139,10 +158,6 @@ class TerrariumTiles {
       return heights
     } catch {
       return null
-    } finally {
-      const next = this.downloadQueue.shift()
-      if (next) next()
-      else this.activeDownloads--
     }
   }
 
@@ -306,7 +321,6 @@ export class EarthWorld {
     this.neutralFov = this.scene.camera.frustum.fov
     this.setQuality('balanced')
     this.hasTerrain = false
-    this.lastGroundSample = null
     this.groundQuery = new Cartographic()
     this.cameraGroundQuery = new Cartographic()
     this.eye = new Cartesian3()
@@ -418,24 +432,17 @@ export class EarthWorld {
 
   getGround(lat, lon) {
     Cartographic.fromDegrees(lon, lat, 0, this.groundQuery)
-    const rendered = this.google.active
-      ? this.terrainTiles.cachedPoint(this.groundQuery.longitude, this.groundQuery.latitude)
-      : this.scene.globe.getHeight(this.groundQuery)
-    const sample = this.lastGroundSample
-    if (sample && Math.abs(lat - sample.lat) < 0.00024 && Math.abs(lon - sample.lon) < 0.00024) {
-      // The explicit spawn sample is useful while the camera's first terrain tiles are still loading.
-      return Math.max(rendered ?? 0, sample.height)
-    }
-    return rendered
+    const exact = this.terrainTiles.cachedPoint(this.groundQuery.longitude, this.groundQuery.latitude)
+    if (Number.isFinite(exact)) return exact
+    if (this.google.active) return undefined
+    const rendered = this.scene.globe.getHeight(this.groundQuery)
+    // Coarse terrain triangles sit inside the ellipsoid before higher levels load.
+    return Number.isFinite(rendered) ? Math.max(0, rendered) : undefined
   }
 
   async sampleGround(lat, lon) {
     const height = await this.terrainTiles.point(CesiumMath.toRadians(lon), CesiumMath.toRadians(lat))
-    if (Number.isFinite(height)) {
-      this.lastGroundSample = { lat, lon, height }
-      return height
-    }
-    return this.getGround(lat, lon) ?? 0
+    return Number.isFinite(height) ? height : this.getGround(lat, lon) ?? 0
   }
 
   prepareDrop(lat, lon) {
@@ -462,6 +469,27 @@ export class EarthWorld {
 
   resolveBuildingInterior(position) {
     return this.buildings.resolveInterior(position)
+  }
+
+  clearDropPosition(lat, lon, ground) {
+    const lonMeters = 111195 * Math.max(.05, Math.cos(CesiumMath.toRadians(lat)))
+    const at = (east, north) => ({ lat: lat + north / 111195, lon: lon + east / lonMeters })
+    const isOpen = point => !this.resolveBuildingInterior({ ...point, altitude: ground + .9 })
+    const exit = this.resolveBuildingInterior({ lat, lon, altitude: ground + .9 })
+    const edges = [[3, 0], [-3, 0], [0, 3], [0, -3]]
+    if (!exit && edges.every(([east, north]) => isOpen(at(east, north)))) return { lat, lon }
+    const origin = exit ?? { lat, lon }
+    for (const radius of [4, 9, 16, 27]) {
+      const angle = exit ? Math.atan2(exit.normalNorth, exit.normalEast) : 0
+      for (let index = 0; index < 8; index++) {
+        const bearing = angle + index * Math.PI / 4
+        const east = (origin.lon - lon) * lonMeters + Math.cos(bearing) * radius
+        const north = (origin.lat - lat) * 111195 + Math.sin(bearing) * radius
+        const point = at(east, north)
+        if (isOpen(point) && edges.every(([x, y]) => isOpen(at(east + x, north + y)))) return point
+      }
+    }
+    return origin
   }
 
   recoveryPosition(lat, lon, altitude, ground) {
@@ -553,13 +581,13 @@ export class EarthWorld {
       Matrix4.multiplyByPoint(this.frame, Cartesian3.fromElements(0, 0, 1.66, this.offset), this.eye)
     } else {
       const pivot = crash !== null ? .56 + .43 * crash : 1.04
-      const distance = airborne ? 5.0 + Math.min(4.2, Math.sqrt(flight.speed) * .17) : 4.35
-      const shoulder = crash !== null ? .08 : airborne ? .40 : .62
+      const distance = airborne ? 5.5 + Math.min(4.2, Math.sqrt(flight.speed) * .17) : 5.0
+      const shoulder = crash !== null ? .08 : airborne ? .36 : .46
       const horizontal = distance * cosPitch
       Matrix4.multiplyByPoint(this.frame, Cartesian3.fromElements(0, 0, pivot, this.offset), this.cameraPivot)
       Cartesian3.fromElements(-horizontal * sinHeading + shoulder * cosHeading,
         -horizontal * cosHeading - shoulder * sinHeading,
-        Math.max(minimum - altitude, pivot + .46 - distance * sinPitch), this.offset)
+        Math.max(minimum - altitude, pivot + .24 - distance * sinPitch), this.offset)
       Matrix4.multiplyByPoint(this.frame, this.offset, this.eye)
       const spot = Cartographic.fromCartesian(this.eye, Ellipsoid.WGS84, this.cameraGroundQuery)
       const wall = this.traceBuildings(
