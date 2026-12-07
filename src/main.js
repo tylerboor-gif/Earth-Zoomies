@@ -52,6 +52,7 @@ const openingCities = ['rockefeller-center', 'tokyo-station', 'chicago', 'eiffel
 const settings = loadSettings()
 const flight = new Flight()
 const clouds = new DropClouds(byId('drop-clouds'))
+const hostedGoogleKey = import.meta.env.VITE_GOOGLE_MAPS_KEY?.trim()
 
 let world
 let effects
@@ -256,16 +257,18 @@ async function dropAt(place, opening = false) {
 function showMenuScreen(name) {
   searchRequest?.abort()
   searchRequest = null
-  const names = { pause: 'Paused', location: 'Set location', controls: 'Controls', settings: 'Settings' }
+  const names = { pause: 'Paused', location: 'Set location', scenery: 'Scenery', controls: 'Controls', settings: 'Settings' }
   byId('menu-title').textContent = names[name]
   for (const screen of Object.keys(names)) byId(`screen-${screen}`).hidden = screen !== name
   if (name === 'location') {
     renderLocalResults()
     query.focus()
-    void loadLocalPlaces().then(count => {
-      cityCount = count
-      if (!byId('screen-location').hidden && menu.open && !searchRequest) renderLocalResults()
-    }).catch(() => {})
+    if (!world?.google.active) {
+      void loadLocalPlaces().then(count => {
+        cityCount = count
+        if (!byId('screen-location').hidden && menu.open && !searchRequest) renderLocalResults()
+      }).catch(() => {})
+    }
   } else if (name === 'pause' && menu.open) {
     byId('resume').focus()
   }
@@ -301,6 +304,11 @@ function showResults(places) {
 
 function renderLocalResults() {
   const text = query.value.trim()
+  if (world?.google.active) {
+    showResults(text ? [] : featured)
+    searchStatus.textContent = text ? 'Press Search to ask Google Maps.' : 'Choose a destination or search Google Maps.'
+    return
+  }
   const matches = text ? searchLocalPlaces(text) : featured
   showResults(matches)
   searchStatus.textContent = text && !matches.length
@@ -324,15 +332,50 @@ byId('search-form').addEventListener('submit', async event => {
   const request = new AbortController()
   searchRequest = request
   searchStatus.textContent = 'Searching…'
+  const google = world.google.active
   try {
-    const places = await searchPlaces(text, { signal: request.signal })
+    const places = google
+      ? await world.google.search(text, request.signal)
+      : await searchPlaces(text, { signal: request.signal })
     if (request.signal.aborted) return
     showResults(places)
     searchStatus.textContent = places.length ? '' : 'No matches. Try adding the city or postal code.'
   } catch {
-    if (!request.signal.aborted) searchStatus.textContent = 'Address lookup is unavailable. You can still search for cities and landmarks.'
+    if (!request.signal.aborted) searchStatus.textContent = google
+      ? 'Google address lookup is unavailable. Check Maps JavaScript API, Geocoding API, and key restrictions, or switch to open scenery.'
+      : 'Address lookup is unavailable. You can still search for cities and landmarks.'
   }
 })
+
+function updateScenery(status, message) {
+  const active = status === 'active'
+  document.body.dataset.scenery = active ? 'google' : 'open'
+  byId('scenery-status').textContent = message
+  byId('google-connect').disabled = status === 'loading' || active
+  byId('google-disconnect').hidden = status !== 'loading' && !active
+  byId('open-search-credit').hidden = active
+  byId('google-search-credit').hidden = !active
+  byId('collision-credits').hidden = !active
+  searchRequest?.abort()
+  searchRequest = null
+  if (state.target && (active ? state.target.source !== 'catalog' : state.target.source === 'google')) setDestination(null)
+  if (menu.open && !byId('screen-location').hidden) renderLocalResults()
+  if (state.screen !== 'welcome') updateHUD()
+}
+
+if (hostedGoogleKey) {
+  byId('google-key-label').hidden = true
+  byId('google-key').hidden = true
+}
+byId('google-origin').textContent = `This game's browser origin is ${location.origin}.`
+byId('google-form').addEventListener('submit', event => {
+  event.preventDefault()
+  const keyField = byId('google-key')
+  const key = hostedGoogleKey || keyField.value.trim()
+  keyField.value = ''
+  void world.google.connect(key)
+})
+byId('google-disconnect').addEventListener('click', () => world.google.disconnect())
 
 play.addEventListener('click', () => {
   if (!world || state.screen !== 'welcome') return
@@ -543,9 +586,9 @@ function animate(now) {
 
   const falling = flight.mode === 'drop' && drop
   const view = falling ? dropView(drop.elapsed, flight.altitude - drop.ground, motion) : undefined
-  if (playing) {
+  if (playing || world.google.active !== world.googleDisplayed) {
     world.follow(flight, { firstPerson: state.camera === 'first', dt, bank: state.bank, speedEffects: motion, dropView: view })
-    if (falling) clouds.draw(world.scene.camera, drop, settings.quality)
+    if (falling) clouds.draw(world.scene.camera, drop, settings.quality, world.google.elevationOffset(flight.lat, flight.lon))
     else clouds.hide()
   } else {
     world.render()
@@ -581,7 +624,7 @@ function traceBuildings(from, to) {
 }
 
 try {
-  world = new EarthWorld(earth, { creditContainer: byId('cesium-credits') })
+  world = new EarthWorld(earth, { creditContainer: byId('cesium-credits'), onGoogleScenery: updateScenery })
   world.setQuality(settings.quality)
   world.orbit(0)
   try {

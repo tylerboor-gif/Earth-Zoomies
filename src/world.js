@@ -25,6 +25,7 @@ import {
 } from 'cesium'
 import { CityBuildings } from './buildings.js'
 import { YorkAerial } from './nyc-aerial.js'
+import { GoogleScenery } from './google-scenery.js'
 import { PhotoDistricts } from './photo-world.js'
 
 const TERRARIUM_URL = 'https://elevation-tiles-prod.s3.amazonaws.com/terrarium'
@@ -172,6 +173,12 @@ class TerrariumTiles {
     return this.height(x, y, MAX_SOURCE_LEVEL, key => byKey.get(key))
   }
 
+  cachedPoint(longitude, latitude) {
+    if (Math.abs(latitude) >= MAX_MERCATOR_LAT) return 0
+    const [x, y] = mercatorPixel(longitude, latitude, MAX_SOURCE_LEVEL)
+    return this.height(x, y, MAX_SOURCE_LEVEL, key => this.cache.get(key)?.pixels)
+  }
+
   async samplerForTile(tileX, tileY, zoom) {
     const scale = 2 ** (MAX_SOURCE_LEVEL - zoom) * TILE_EDGE
     const left = tileX * scale - 0.5
@@ -249,7 +256,7 @@ class TerrariumTiles {
 }
 
 export class EarthWorld {
-  constructor(container, { creditContainer } = {}) {
+  constructor(container, { creditContainer, onGoogleScenery = () => {} } = {}) {
     CreditDisplay.cesiumCredit = new Credit('<a href="https://cesium.com/platform/cesiumjs/" target="_blank" rel="noopener">CesiumJS</a>', true)
     this.viewer = new Viewer(container, {
       animation: false,
@@ -288,6 +295,9 @@ export class EarthWorld {
     this.scene.moon.show = false
     this.viewer.useBrowserRecommendedResolution = true
     this.terrainTiles = new TerrariumTiles()
+    this.google = new GoogleScenery(this.scene, onGoogleScenery)
+    this.googleDisplayed = false
+    this.nextCollisionHeight = 0
     this.terrain = this.terrainTiles.provider(() => this.scene.requestRender())
     this.buildings = new CityBuildings(this.scene, (x, y, level) => this.terrainTiles.samplerForTile(x, y, level))
     this.photographs = new PhotoDistricts(this.scene, regions => this.buildings.setPhotoCoverage(regions))
@@ -342,6 +352,15 @@ export class EarthWorld {
   }
 
   render() {
+    const google = this.google.active
+    if (google !== this.googleDisplayed) {
+      this.googleDisplayed = google
+      this.scene.globe.show = !google
+      this.buildings.setRendering(!google)
+      if (this.targetPin) this.targetPin.show = !google
+      if (google) this.photographs.clear()
+      this.scene.requestRender()
+    }
     this.viewer.resize()
     this.viewer.render()
   }
@@ -355,6 +374,7 @@ export class EarthWorld {
     this.scene.msaaSamples = 1
     this.buildings.setQuality(value)
     this.photographs.setQuality(value)
+    this.google.setQuality(value)
     this.scene.requestRender()
   }
 
@@ -379,7 +399,9 @@ export class EarthWorld {
 
   getGround(lat, lon) {
     Cartographic.fromDegrees(lon, lat, 0, this.groundQuery)
-    const rendered = this.scene.globe.getHeight(this.groundQuery)
+    const rendered = this.google.active
+      ? this.terrainTiles.cachedPoint(this.groundQuery.longitude, this.groundQuery.latitude)
+      : this.scene.globe.getHeight(this.groundQuery)
     const sample = this.lastGroundSample
     if (sample && Math.abs(lat - sample.lat) < 0.00024 && Math.abs(lon - sample.lon) < 0.00024) {
       // The explicit spawn sample is useful while the camera's first terrain tiles are still loading.
@@ -399,12 +421,12 @@ export class EarthWorld {
 
   prepareDrop(lat, lon) {
     this.buildings.update(lat, lon, 0)
-    this.photographs.prepare(lat, lon)
+    if (!this.google.active) this.photographs.prepare(lat, lon)
     return this.sampleGround(lat, lon)
   }
 
   get photoDistrict() {
-    return this.photographs.label
+    return this.google.active ? 'Google Maps · Photorealistic 3D' : this.photographs.label
   }
 
   getBuildingRoof(lat, lon) {
@@ -424,11 +446,19 @@ export class EarthWorld {
     const { lat, lon, heading, pitch, mode, altitude, ground } = flight
     const height = Math.max(0, altitude - ground)
     this.buildings.update(lat, lon, height)
-    this.photographs.update(lat, lon, height)
-    const aerialOpacity = CesiumMath.clamp(1 - (height - 2500) / 6500, 0, 1)
-    this.aerialLayer.show = aerialOpacity > 0 && lon > -125 && lon < -65 && lat > 24 && lat < 50
-    this.aerialLayer.alpha = aerialOpacity
-    this.yorkAerial.update(lat, lon, height)
+    if (this.google.active) {
+      const now = performance.now()
+      if (height < 4200 && now >= this.nextCollisionHeight) {
+        this.nextCollisionHeight = now + 650
+        if (!Number.isFinite(this.getGround(lat, lon))) void this.sampleGround(lat, lon).catch(() => {})
+      }
+    } else {
+      this.photographs.update(lat, lon, height)
+      const aerialOpacity = CesiumMath.clamp(1 - (height - 2500) / 6500, 0, 1)
+      this.aerialLayer.show = aerialOpacity > 0 && lon > -125 && lon < -65 && lat > 24 && lat < 50
+      this.aerialLayer.alpha = aerialOpacity
+      this.yorkAerial.update(lat, lon, height)
+    }
     const falling = mode === 'drop'
     const crash = mode === 'crash' && !firstPerson ? CesiumMath.clamp(flight.crashProgress || 0, 0, 1) : null
     const airborne = mode === 'flight' || falling
@@ -452,7 +482,8 @@ export class EarthWorld {
     const cosPitch = Math.cos(lookPitch)
     const eyeHeight = firstPerson ? 1.68 : airborne ? 2.8 : 2.45 + crashAngle * 0.6
     const minimum = Math.max(ground ?? 0, this.getGround(lat, lon) ?? 0) + 0.8
-    Cartesian3.fromDegrees(lon, lat, Math.max(minimum, altitude + eyeHeight), Ellipsoid.WGS84, this.origin)
+    const geoid = this.google.elevationOffset(lat, lon)
+    Cartesian3.fromDegrees(lon, lat, Math.max(minimum, altitude + eyeHeight) + geoid, Ellipsoid.WGS84, this.origin)
     Transforms.eastNorthUpToFixedFrame(this.origin, Ellipsoid.WGS84, this.frame)
     Cartesian3.fromElements(sinHeading * cosPitch, cosHeading * cosPitch, sinPitch, this.localDirection)
     Cartesian3.fromElements(-sinHeading * sinPitch, -cosHeading * sinPitch, cosPitch, this.localUp)
@@ -472,15 +503,15 @@ export class EarthWorld {
         const spot = Cartographic.fromCartesian(this.eye, Ellipsoid.WGS84, this.cameraGroundQuery)
         const wall = this.traceBuildings(
           { lat, lon, altitude: Math.max(minimum, altitude + eyeHeight) },
-          { lat: CesiumMath.toDegrees(spot.latitude), lon: CesiumMath.toDegrees(spot.longitude), altitude: spot.height },
+          { lat: CesiumMath.toDegrees(spot.latitude), lon: CesiumMath.toDegrees(spot.longitude), altitude: spot.height - geoid },
         )
         if (wall) {
           Cartesian3.lerp(this.origin, this.eye, Math.max(0, wall.fraction - 0.08), this.eye)
           Cartographic.fromCartesian(this.eye, Ellipsoid.WGS84, spot)
         }
-        const cameraGround = this.scene.globe.getHeight(spot)
-        if (Number.isFinite(cameraGround) && spot.height < cameraGround + 0.8) {
-          spot.height = cameraGround + 0.8
+        const cameraGround = this.getGround(CesiumMath.toDegrees(spot.latitude), CesiumMath.toDegrees(spot.longitude))
+        if (Number.isFinite(cameraGround) && spot.height < cameraGround + geoid + 0.8) {
+          spot.height = cameraGround + geoid + 0.8
           Cartesian3.fromRadians(spot.longitude, spot.latitude, spot.height, Ellipsoid.WGS84, this.eye)
         }
       }
@@ -502,6 +533,7 @@ export class EarthWorld {
     if (!place) return
     const visibleWithin = new DistanceDisplayCondition(0, 100000)
     this.targetPin = this.viewer.entities.add({
+      show: !this.google.active,
       position: Cartesian3.fromDegrees(place.longitude, place.latitude, 5),
       point: {
         color: Color.fromCssColorString('#dfff79'),

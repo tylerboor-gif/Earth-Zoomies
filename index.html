@@ -58,6 +58,7 @@
 
     <footer id="credits" class="credits" aria-label="Map data attribution">
       <span id="cesium-credits"></span>
+      <span id="collision-credits" hidden>Collision data from <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a> and <a href="https://registry.opendata.aws/terrain-tiles/">Mapzen</a></span>
     </footer>
 
     <dialog id="menu" aria-labelledby="menu-title">
@@ -70,6 +71,7 @@
         <section id="screen-pause" class="menu-screen">
           <button class="primary" id="resume" type="button">Resume <span class="arrow-icon" aria-hidden="true"></span></button>
           <button data-screen="location" type="button">Set location <span class="arrow-icon" aria-hidden="true"></span></button>
+          <button data-screen="scenery" type="button">Scenery <span class="arrow-icon" aria-hidden="true"></span></button>
           <button data-screen="controls" type="button">Controls <span class="arrow-icon" aria-hidden="true"></span></button>
           <button data-screen="settings" type="button">Settings <span class="arrow-icon" aria-hidden="true"></span></button>
         </section>
@@ -79,10 +81,26 @@
             <label for="query">City, landmark or street address</label>
             <div><input id="query" type="search" maxlength="180" autocomplete="off" placeholder="Try Chicago or the Eiffel Tower"><button type="submit" class="primary">Search</button></div>
           </form>
-          <p class="fine-print">City data from <a href="https://www.geonames.org/" target="_blank" rel="noopener noreferrer">GeoNames</a>. Online queries go to Photon, which uses <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>.</p>
+          <p class="fine-print" id="open-search-credit">City data from <a href="https://www.geonames.org/" target="_blank" rel="noopener noreferrer">GeoNames</a>. Online queries go to Photon, which uses <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>.</p>
+          <p class="fine-print" id="google-search-credit" hidden>Submitted addresses are sent to Google Maps.</p>
           <p id="search-status" class="status" role="status"></p>
           <div id="results" class="results" aria-label="Search results"></div>
           <button id="clear-target" type="button" hidden>Clear destination</button>
+          <button class="back" data-screen="pause" type="button">Back</button>
+        </section>
+
+        <section id="screen-scenery" class="menu-screen" hidden>
+          <p class="status" id="scenery-status" role="status">Open scenery is active.</p>
+          <form id="google-form" class="search-form" autocomplete="off">
+            <label id="google-key-label" for="google-key">Google Maps Platform browser key</label>
+            <div>
+              <input id="google-key" type="password" maxlength="120" autocomplete="off" spellcheck="false">
+              <button id="google-connect" class="primary" type="submit">Connect Google 3D</button>
+            </div>
+          </form>
+          <p class="fine-print">Google 3D streams imagery using the Map Tiles API. Your Google project may be billed. Use a key restricted to this browser origin. <a href="https://developers.google.com/maps/documentation/tile/get-api-key" target="_blank" rel="noopener noreferrer">Google setup</a></p>
+          <p class="fine-print" id="google-origin"></p>
+          <button id="google-disconnect" type="button" hidden>Use open scenery</button>
           <button class="back" data-screen="pause" type="button">Back</button>
         </section>
 

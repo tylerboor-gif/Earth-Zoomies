@@ -146,7 +146,7 @@ export class DropClouds {
     this.canvas.hidden = true
   }
 
-  draw(camera, drop, quality) {
+  draw(camera, drop, quality, elevationOffset = 0) {
     if (this.failed) return
     if (!this.gl) {
       try {
@@ -178,7 +178,7 @@ export class DropClouds {
     const lonOffset = ((cameraPosition.longitude / DEG - drop.lon + 540) % 360) - 180
     const vertical = Math.tan((camera.frustum.fovy ?? camera.frustum.fov ?? Math.PI / 3) * .5)
     gl.uniform3f(locations.position, lonOffset * METERS_PER_DEGREE * cosLat,
-      (cameraPosition.latitude / DEG - drop.lat) * METERS_PER_DEGREE, cameraPosition.height - drop.ground)
+      (cameraPosition.latitude / DEG - drop.lat) * METERS_PER_DEGREE, cameraPosition.height - drop.ground - elevationOffset)
     gl.uniform3fv(locations.forward, localDirection(camera.directionWC, sinLat, cosLat, sinLon, cosLon))
     gl.uniform3fv(locations.right, localDirection(camera.rightWC, sinLat, cosLat, sinLon, cosLon))
     gl.uniform3fv(locations.up, localDirection(camera.upWC, sinLat, cosLat, sinLon, cosLon))

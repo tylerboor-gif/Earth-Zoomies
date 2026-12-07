@@ -529,8 +529,9 @@ export class CityBuildings {
     }
   }
 
-  update(lat, lon, height) {
-    const visible = height <= this.config.height && Math.abs(lat) < MAX_LATITUDE
+  setRendering(render) {
+    this.renderEnabled = render
+    const visible = Boolean(render && this.inRange)
     if (this.layers.show !== visible) {
       this.layers.show = visible
       const credits = this.scene.frameState.creditDisplay
@@ -538,7 +539,12 @@ export class CityBuildings {
       else credits.removeStaticCredit(this.credit)
       this.scene.requestRender()
     }
-    if (!visible) return
+  }
+
+  update(lat, lon, height) {
+    this.inRange = height <= this.config.height && Math.abs(lat) < MAX_LATITUDE
+    this.setRendering(this.renderEnabled !== false)
+    if (!this.inRange) return
     const now = performance.now()
     if (now < this.nextUpdate) return
     this.nextUpdate = now + STREAM_INTERVAL
@@ -591,7 +597,7 @@ export class CityBuildings {
   }
 
   getRoof(lat, lon) {
-    if (!this.layers.show) return undefined
+    if (!this.inRange) return undefined
     const point = toTile(lat, lon)
     let roof
     for (const tile of this.tiles.values()) {
@@ -609,7 +615,7 @@ export class CityBuildings {
   }
 
   trace(from, to) {
-    if (!this.layers.show || (from.lat === to.lat && from.lon === to.lon)) return undefined
+    if (!this.inRange || (from.lat === to.lat && from.lon === to.lon)) return undefined
     const start = toTile(from.lat, from.lon)
     const end = toTile(to.lat, to.lon)
     let best = 1 + 1e-8
