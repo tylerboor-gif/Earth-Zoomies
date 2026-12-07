@@ -57,14 +57,14 @@ test('initial drop, terrain correction, walk, jump, and running takeoff', () => 
 
 test('flight accelerates through Mach one and uses the pilot clock for travel and ETA', () => {
   const player = new Flight({ ...raleigh, ground: 100, altitude: 100, heading: bearingBetween(raleigh, chicago) });
-  takeOff(player);
-  player.look(0, -player.pitch);
+  player.recover({ altitude: 600 });
   advance(player, 20, { run: true, forward: 1 });
 
   assert.ok(player.mach > 2.5);
   assert.equal(player.boomCount, 1);
   const start = { lat: player.lat, lon: player.lon };
   player.step(frame, { run: true, forward: 1 });
+  assert.equal(player.travelTimeScale, FLIGHT_TIME_SCALE);
   const expectedDistance = player.groundSpeed * frame * FLIGHT_TIME_SCALE;
   assert.ok(Math.abs(distanceBetween(start, player) - expectedDistance) < 0.001);
   assert.equal(player.etaTo(chicago), distanceBetween(player, chicago) / (player.groundSpeed * FLIGHT_TIME_SCALE));
@@ -77,8 +77,41 @@ test('flight accelerates through Mach one and uses the pilot clock for travel an
   assert.equal(player.mode, 'flight');
   assert.ok(player.speed < 0.1);
   assert.equal(player.etaTo(chicago), Infinity);
-  advance(player, 10, { brake: true, descend: true });
+  advance(player, 40, { brake: true, descend: true });
   assert.equal(player.mode, 'ground');
+});
+
+test('close flight and descent use real-time travel with smoothly blended cruise and ETA', () => {
+  const levelFlight = (clearance, cruiseSpeed) => {
+    const ground = 145;
+    const player = new Flight({ ...raleigh, ground, altitude: ground, heading: 0.3 });
+    player.recover({ altitude: ground + clearance });
+    advance(player, 6, { cruiseSpeed });
+    const start = { lat: player.lat, lon: player.lon };
+    player.step(frame, { cruiseSpeed });
+    const moved = distanceBetween(start, player);
+    assert.ok(Math.abs(moved - player.groundSpeed * frame * player.travelTimeScale) < 0.001);
+    assert.equal(player.etaTo(chicago), distanceBetween(player, chicago) / (player.groundSpeed * player.travelTimeScale));
+    return player;
+  };
+
+  const sidewalk = levelFlight(10, 9);
+  assert.equal(sidewalk.travelTimeScale, 1);
+  assert.equal(levelFlight(600, 9).travelTimeScale, 1);
+  const lower = levelFlight(60, 95).travelTimeScale;
+  const upper = levelFlight(115, 95).travelTimeScale;
+  assert.ok(lower > 1 && lower < 1.2);
+  assert.ok(upper > lower && upper < 1.6);
+  const nearAbove = levelFlight(116, 95).travelTimeScale;
+  assert.ok(nearAbove > upper && nearAbove - upper < 0.01);
+  assert.equal(levelFlight(600, 700 * 0.44704).travelTimeScale, FLIGHT_TIME_SCALE);
+
+  sidewalk.recover({ altitude: sidewalk.ground + 8 });
+  const startAltitude = sidewalk.altitude;
+  advance(sidewalk, 1, { brake: true, descend: true });
+  assert.equal(sidewalk.travelTimeScale, 1);
+  assert.ok(sidewalk.altitude < startAltitude - 2 && sidewalk.altitude > startAltitude - 3.2);
+  assert.equal(sidewalk.mode, 'flight');
 });
 
 test('the ceiling holds and WGS84 distances handle international boundaries', () => {
@@ -159,8 +192,7 @@ test('both launch shortcuts work without a run-up and a soft opening preserves t
 
 test('a head-on wall causes one crash, recoils outside the wall, and restores hover after recovery', () => {
   const player = new Flight({ lat: 0, lon: 0, ground: 0, altitude: 0, heading: Math.PI / 2 });
-  player.step(frame, { run: true, forward: 1, jump: true });
-  player.look(0, -player.pitch);
+  player.recover({ altitude: 60 });
   const wallLongitude = 0.002;
   const trace = (from, to) => {
     if (from.lon < wallLongitude && to.lon >= wallLongitude) {
@@ -178,7 +210,7 @@ test('a head-on wall causes one crash, recoils outside the wall, and restores ho
   assert.equal(player.impactKind, 'wall');
   assert.ok(player.impactSpeed > 60);
   assert.equal(player.groundSpeed, 0);
-  assert.ok(player.verticalSpeed > 0);
+  assert.equal(player.altitude, 60);
   assert.ok(player.lon < wallLongitude && player.lon > wallLongitude - 0.00001);
   assert.ok(player.wear > 0.025 && player.wear < 0.06);
 
@@ -198,7 +230,7 @@ test('a head-on wall causes one crash, recoils outside the wall, and restores ho
 
   const reboundLongitude = player.lon;
   for (let step = 0; step < 30; step += 1) player.step(frame, { forward: -1 }, 0, trace);
-  assert.ok(player.lon < reboundLongitude - 0.00008);
+  assert.ok(player.lon < reboundLongitude - 0.000015);
   for (let step = 0; step < 180 && player.impactCount === 1; step += 1) {
     player.step(frame, { run: true, forward: 1 }, 0, trace);
   }
@@ -239,8 +271,7 @@ test('a hard dive crashes once and holds movement through the ground recovery', 
 
 test('fast oblique flight keeps tangential momentum and records only the inward impact', () => {
   const player = new Flight({ lat: 0, lon: 0, altitude: 0, heading: 0.16 });
-  player.step(frame, { run: true, forward: 1, jump: true });
-  player.look(0, -player.pitch);
+  player.recover({ altitude: 300 });
   const wallLongitude = 0.0019;
   const trace = westFaceAt(wallLongitude);
 

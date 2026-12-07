@@ -518,7 +518,9 @@ function updateHUD() {
   byId('speed-unit').textContent = imperial ? ' MPH' : ' KM/H'
   byId('altitude').textContent = number.format(shownAltitude)
   byId('altitude-unit').textContent = imperial ? ' FT' : ' M'
-  byId('mach').textContent = `Mach ${flight.mach.toFixed(2)}`
+  const scale = flight.travelTimeScale
+  const travel = scale > 1.05 ? ` · ${Number(scale.toFixed(1))}× travel` : ''
+  byId('mach').textContent = `Mach ${flight.mach.toFixed(2)}${travel}`
   const labels = { drop: 'Free fall', crash: flight.crashPhase === 'stunned' ? 'Stunned'
     : flight.crashPhase === 'rebound' ? 'Crash' : 'Recovering', ground: 'On foot', jump: 'Jumping', flight: 'In flight' }
   const mode = flight.mode === 'flight' && flight.mach >= 1 ? 'Supersonic' : labels[flight.mode]

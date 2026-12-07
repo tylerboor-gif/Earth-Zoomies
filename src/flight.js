@@ -40,6 +40,11 @@ function approach(value, target, delta) {
   return value + clamp(target - value, -delta, delta);
 }
 
+function smoothRamp(value, minimum, maximum) {
+  const progress = clamp((value - minimum) / (maximum - minimum), 0, 1);
+  return progress * progress * (3 - 2 * progress);
+}
+
 function nearWall(position, wall) {
   const north = (position.lat - wall.lat) * RAD * EARTH_RADIUS;
   const east = longitudeDegrees(position.lon - wall.lon) * RAD * EARTH_RADIUS
@@ -226,6 +231,7 @@ export class Flight {
     this.sideSpeed = 0;
     this.verticalSpeed = this.mode === 'drop' ? -38 : 0;
     this.groundSpeed = 0;
+    this.travelTimeScale = 1;
     this.speed = Math.abs(this.verticalSpeed);
     this.acceleration = 0;
     this.boosting = false;
@@ -290,8 +296,7 @@ export class Flight {
     const distance = distanceBetween(this, target);
     if (distance < 1) return 0;
     if (this.groundSpeed < 0.1) return Infinity;
-    const scale = this.mode === 'flight' ? FLIGHT_TIME_SCALE : 1;
-    return distance / (this.groundSpeed * scale);
+    return distance / (this.groundSpeed * this.travelTimeScale);
   }
 
   step(dt, input = {}, groundHeight = this.ground, traceBuildings, resolveInterior) {
@@ -346,12 +351,15 @@ export class Flight {
     if (this.mode === 'flight') this.#controlFlight(dt, input, forward, strafe);
     this.boosting = this.mode === 'flight' && this.launchProgress > 0.6 && forward > 0 && Boolean(input.run) && !input.brake;
 
-    // The time multiplier is only used for travel, leaving input response and
-    // real-time effects independent of the pilot's compressed flight clock.
-    const flightScale = this.mode === 'flight' ? FLIGHT_TIME_SCALE : 1;
     const steeringHeading = this.mode === 'flight' ? this.steeringHeading : this.heading;
     const horizontalForward = this.mode === 'flight' ? this.forwardSpeed * Math.cos(this.steeringPitch) : this.forwardSpeed;
     const horizontalSpeed = Math.hypot(horizontalForward, this.sideSpeed);
+    // Time compression applies to both directions of travel only when there
+    // is room to maneuver and the pilot is moving beyond precision speed.
+    const clearance = oldAltitude - (Number.isFinite(height) ? height : oldGround);
+    const clearanceBlend = smoothRamp(clearance, 14, 230);
+    const speedBlend = smoothRamp(Math.hypot(horizontalSpeed, this.verticalSpeed), 18, 230);
+    const flightScale = this.mode === 'flight' ? 1 + (FLIGHT_TIME_SCALE - 1) * clearanceBlend * speedBlend : 1;
     const arcRatio = EARTH_RADIUS / (EARTH_RADIUS + Math.max(0, this.altitude));
     this.groundSpeed = horizontalSpeed * arcRatio;
     const travel = this.groundSpeed * dt * flightScale;
@@ -410,6 +418,7 @@ export class Flight {
 
     const air = airAtAltitude(this.altitude);
     this.airDensity = air.density;
+    this.travelTimeScale = this.mode === 'flight' ? flightScale : 1;
     this.speed = Math.hypot(this.groundSpeed / arcRatio, this.verticalSpeed);
     this.travelPitch = Math.atan2(this.verticalSpeed, this.groundSpeed / arcRatio);
     if (this.mode === 'crash' || cinematicFall) {
