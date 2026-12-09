@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 
-const SUN = new THREE.Vector3(-.79, .30, -.54).normalize();
-const HAZE = new THREE.Color('#cfaa87');
+const SUN = new THREE.Vector3(-0.72, 0.36, -0.59).normalize();
+const HAZE = new THREE.Color('#e6bd8d');
+const FOG_DENSITY = 0.00125;
 const TAU = Math.PI * 2;
 
 function seededRandom(seed) {
@@ -12,15 +13,19 @@ function seededRandom(seed) {
 }
 
 function riverCenter(z) {
-  return -226 + 17 * Math.sin(z * .012 + .21) + 38 * Math.sin(z * .0034 - .33);
+  return -226 + 17 * Math.sin(z * 0.012 + 0.21) + 38 * Math.sin(z * 0.0034 - 0.33);
+}
+
+function riverCenterSlope(z) {
+  return 17 * 0.012 * Math.cos(z * 0.012 + 0.21) + 38 * 0.0034 * Math.cos(z * 0.0034 - 0.33);
 }
 
 function riverWidth(z) {
-  return 51 + 12 * Math.sin(z * .0067 + .60) + 7 * Math.cos(z * .018);
+  return 54 + 12 * Math.sin(z * 0.0067 + 0.60) + 7 * Math.cos(z * 0.018);
 }
 
 function skyDome() {
-  const geometry = new THREE.SphereGeometry(12, 36, 22);
+  const geometry = new THREE.SphereGeometry(14, 48, 28);
   const material = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -43,26 +48,62 @@ function skyDome() {
       float grain(vec2 p) {
         vec2 i = floor(p), f = fract(p);
         vec2 s = f * f * (3.0 - 2.0 * f);
-        return mix(mix(hash(i), hash(i + vec2(1,0)), s.x), mix(hash(i + vec2(0,1)), hash(i + 1.0), s.x), s.y);
+        return mix(
+          mix(hash(i), hash(i + vec2(1.0, 0.0)), s.x),
+          mix(hash(i + vec2(0.0, 1.0)), hash(i + 1.0), s.x),
+          s.y
+        );
       }
+      float fbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.54;
+        for (int i = 0; i < 4; i++) {
+          v += a * grain(p);
+          p = p * 2.07 + vec2(13.7, 7.3);
+          a *= 0.48;
+        }
+        return v;
+      }
+
       void main() {
         vec3 r = normalize(ray);
         float y = max(r.y, 0.0);
         float towardSun = clamp(dot(r, sun), 0.0, 1.0);
-        vec3 sky = mix(haze, vec3(0.265, 0.427, 0.567), smoothstep(0.02, 0.54, y));
-        sky = mix(sky, vec3(0.113, 0.228, 0.355), smoothstep(0.34, 1.0, y));
-        sky += vec3(0.44, 0.16, 0.047) * pow(towardSun, 8.0) * (1.0 - 0.70 * y);
-        sky += vec3(0.55, 0.26, 0.081) * pow(towardSun, 44.0);
-        sky += vec3(1.05, 0.54, 0.16) * pow(towardSun, 280.0);
-        float disk = smoothstep(0.99986, 0.99993, towardSun);
-        sky += vec3(4.3, 3.15, 1.67) * disk;
-        vec2 cloud = r.xz / max(r.y + 0.16, 0.02);
-        cloud = vec2(cloud.x + cloud.y * 0.50, cloud.y) * vec2(0.63, 4.75);
-        cloud.x += clock * 0.0012;
-        float wisps = grain(cloud) * 0.68 + grain(cloud * 2.16 + 7.0) * 0.22 + grain(cloud * 4.1) * 0.10;
-        float highCloud = smoothstep(0.54, 0.73, wisps) * smoothstep(0.035, 0.18, y) * (1.0 - smoothstep(0.42, 0.85, y));
-        vec3 litCloud = mix(vec3(0.60, 0.49, 0.44), vec3(1.0, 0.54, 0.31), pow(towardSun, 2.0));
-        sky = mix(sky, litCloud, highCloud * 0.50);
+
+        // Golden-hour desert sky: glowing apricot horizon -> warm turquoise -> deep azure zenith
+        vec3 midSky = vec3(0.24, 0.50, 0.70);
+        vec3 zenith = vec3(0.075, 0.21, 0.44);
+        vec3 sky = mix(haze, midSky, smoothstep(0.015, 0.42, y));
+        sky = mix(sky, zenith, smoothstep(0.30, 0.96, y));
+
+        // Warm low-horizon golden band & Mie solar aureole
+        sky += vec3(0.45, 0.21, 0.06) * pow(1.0 - y, 6.0) * (0.35 + 0.65 * pow(towardSun, 2.0));
+        sky += vec3(0.54, 0.27, 0.08) * pow(towardSun, 7.0) * (1.0 - 0.62 * y);
+        sky += vec3(0.75, 0.41, 0.14) * pow(towardSun, 36.0);
+        sky += vec3(1.35, 0.82, 0.36) * pow(towardSun, 220.0);
+        float disk = smoothstep(0.99978, 0.99992, towardSun);
+        sky += vec3(5.2, 3.9, 2.2) * disk;
+
+        // Layer 1: High wispy golden cirrus streaks
+        vec2 uvHigh = r.xz / max(r.y + 0.14, 0.03);
+        vec2 cirrusUv = vec2(uvHigh.x + uvHigh.y * 0.45, uvHigh.y) * vec2(0.52, 3.4);
+        cirrusUv.x += clock * 0.0016;
+        float cirrus = fbm(cirrusUv);
+        float cirrusMask = smoothstep(0.55, 0.78, cirrus) * smoothstep(0.04, 0.20, y) * (1.0 - smoothstep(0.45, 0.86, y));
+        vec3 cirrusCol = mix(vec3(0.88, 0.76, 0.66), vec3(1.0, 0.74, 0.46), pow(towardSun, 1.8));
+        sky = mix(sky, cirrusCol, cirrusMask * 0.44);
+
+        // Layer 2: Sun-rimmed distant cumulus banks along the horizon
+        vec2 cumUv = r.xz / max(r.y + 0.22, 0.05) * 0.95;
+        cumUv.x += clock * 0.0024;
+        float cum = fbm(cumUv + vec2(4.2, -9.1));
+        float cumMask = smoothstep(0.56, 0.74, cum) * smoothstep(0.02, 0.12, y) * (1.0 - smoothstep(0.24, 0.48, y));
+        vec3 cumShadow = vec3(0.58, 0.46, 0.45);
+        vec3 cumLit = mix(vec3(0.98, 0.86, 0.72), vec3(1.0, 0.72, 0.40), pow(towardSun, 1.5));
+        float rim = smoothstep(0.54, 0.68, cum) * pow(towardSun, 1.3);
+        vec3 cumCol = mix(cumShadow, cumLit, clamp(0.45 + rim * 0.75 + y * 1.1, 0.0, 1.0));
+        sky = mix(sky, cumCol, cumMask * 0.56);
+
         gl_FragColor = vec4(sky, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -75,14 +116,92 @@ function skyDome() {
   return mesh;
 }
 
+// Subtle translucent volumetric sunbeams slanting across the gardens from the golden-hour sun.
+function sunBeams() {
+  const group = new THREE.Group();
+  group.name = 'Golden sunbeams';
+  const beamGeo = new THREE.PlaneGeometry(34, 155);
+  const material = new THREE.ShaderMaterial({
+    uniforms: { clock: { value: 0 } },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNorm;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vWorldNorm = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform float clock;
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNorm;
+      void main() {
+        vec3 viewDir = normalize(cameraPosition - vWorldPos);
+        float facing = pow(abs(dot(viewDir, vWorldNorm)), 1.35);
+        float across = sin(vUv.x * 3.14159);
+        across = pow(max(across, 0.0), 1.8);
+        float vertical = smoothstep(0.0, 0.34, vUv.y) * (1.0 - smoothstep(0.62, 1.0, vUv.y));
+        float streak = 0.78 + 0.22 * sin(vUv.x * 15.0 + clock * 0.35 + vWorldPos.x * 0.05);
+        float dist = length(cameraPosition - vWorldPos);
+        float distFade = smoothstep(22.0, 75.0, dist) * (1.0 - smoothstep(260.0, 480.0, dist));
+        float alpha = across * vertical * facing * streak * distFade * 0.072;
+        gl_FragColor = vec4(1.0, 0.78, 0.44, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+
+  // Orient each shaft along the sun vector with varied azimuth yaw so rays read cleanly from multiple views.
+  const sunQuat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), SUN);
+  const configs = [
+    { x: -34, y: 54, z: -26, yaw: 0.35, sx: 1.15 },
+    { x: 18, y: 58, z: -12, yaw: -0.45, sx: 1.0 },
+    { x: -12, y: 46, z: 24, yaw: 0.82, sx: 0.92 },
+    { x: 42, y: 52, z: 10, yaw: 0.15, sx: 1.1 },
+    { x: -48, y: 48, z: 52, yaw: -0.78, sx: 0.88 },
+    { x: 6, y: 64, z: -48, yaw: 1.25, sx: 1.25 },
+  ];
+  for (const cfg of configs) {
+    const mesh = new THREE.Mesh(beamGeo, material);
+    mesh.position.set(cfg.x, cfg.y, cfg.z);
+    mesh.scale.set(cfg.sx, 1, 1);
+    const spin = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), cfg.yaw);
+    mesh.quaternion.copy(sunQuat).multiply(spin);
+    mesh.renderOrder = 3;
+    group.add(mesh);
+  }
+  return { group, geometry: beamGeo, material };
+}
+
 function groundHeight(x, z) {
   const fromRiver = Math.abs(x - riverCenter(z));
-  const riverEdge = riverWidth(z) * .52;
-  const bed = (1 - THREE.MathUtils.smoothstep(fromRiver, riverEdge - 8, riverEdge + 7)) * -.92;
-  const distant = THREE.MathUtils.smoothstep(Math.max(Math.abs(x) - 240, Math.abs(z) - 220), 60, 460);
-  const hills = distant * (2.8 + 4.0 * Math.sin(x * .009 + z * .006) ** 2 + 14.4 * Math.sin(z * .004 - x * .005) ** 4);
-  const floodplain = THREE.MathUtils.smoothstep(fromRiver, riverEdge + 45, riverEdge + 130);
-  return bed + hills * floodplain;
+  const riverEdge = riverWidth(z) * 0.52;
+  const bed = (1 - THREE.MathUtils.smoothstep(fromRiver, riverEdge - 8, riverEdge + 7)) * -1.15;
+
+  // Keep the Hanging Gardens precinct and Processional Way crisp and level,
+  // then sculpt rolling desert dunes and distant tiered Mesopotamian sandstone mesas around the horizon.
+  const radial = Math.hypot(x * 0.92, (z + 60) * 0.85);
+  const distant = THREE.MathUtils.smoothstep(radial, 310, 820);
+  const farRim = THREE.MathUtils.smoothstep(radial, 680, 1380);
+  const rolling = distant * (4.2 + 7.5 * Math.sin(x * 0.0075 + z * 0.0055) ** 2 + 16.0 * Math.sin(z * 0.0038 - x * 0.0046) ** 4);
+
+  // Terraced flat-top mesas ringing the far desert horizon
+  const mesaWave = Math.sin(x * 0.0032 - z * 0.0029 + 0.8) * Math.cos(x * 0.0021 + z * 0.0037);
+  const mesaPlateau = THREE.MathUtils.smoothstep(mesaWave, 0.08, 0.42) * 58 + THREE.MathUtils.smoothstep(mesaWave, 0.44, 0.72) * 34;
+  const horizonRidge = farRim * (22 + mesaPlateau + 16 * Math.sin(x * 0.006 + z * 0.004) ** 2);
+
+  const floodplain = THREE.MathUtils.smoothstep(fromRiver, riverEdge + 48, riverEdge + 145);
+  return bed + (rolling + horizonRidge) * floodplain;
 }
 
 function terrainGeometry() {
@@ -93,8 +212,8 @@ function terrainGeometry() {
     for (let a = inner; a <= outer; a += coarse) points.push(a);
     return points;
   };
-  const xSamples = axis(345, 1515, 4.4, 30);
-  const zSamples = axis(410, 1550, 6.2, 30);
+  const xSamples = axis(350, 1720, 4.6, 32);
+  const zSamples = axis(420, 1750, 6.4, 32);
   const positions = [];
   const indices = [];
   for (const [row, z] of zSamples.entries()) {
@@ -114,7 +233,7 @@ function terrainGeometry() {
 }
 
 function groundMaterial() {
-  const material = new THREE.MeshStandardMaterial({ roughness: 1 });
+  const material = new THREE.MeshStandardMaterial({ roughness: 0.96, metalness: 0.0 });
   material.onBeforeCompile = shader => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 earth;')
@@ -127,37 +246,68 @@ function groundMaterial() {
       float sandNoise(vec2 p) {
         vec2 i = floor(p), f = fract(p);
         vec2 s = f * f * (3.0 - 2.0 * f);
-        return mix(mix(sandHash(i), sandHash(i + vec2(1,0)), s.x), mix(sandHash(i + vec2(0,1)), sandHash(i + 1.0), s.x), s.y);
+        return mix(
+          mix(sandHash(i), sandHash(i + vec2(1.0, 0.0)), s.x),
+          mix(sandHash(i + vec2(0.0, 1.0)), sandHash(i + 1.0), s.x),
+          s.y
+        );
       }
       float sandMeander(float z) { return -226.0 + 17.0 * sin(z * 0.012 + 0.21) + 38.0 * sin(z * 0.0034 - 0.33); }
     `).replace('#include <color_fragment>', `
       #include <color_fragment>
       vec2 p = earth.xz;
       float range = distance(cameraPosition, earth);
-      float nearDetail = 1.0 - smoothstep(48.0, 185.0, range);
-      float fine = sandNoise(p * 0.77 + 8.9);
-      float cloud = sandNoise(p * 0.015) * .74 + sandNoise(p * 0.059) * .26;
-      vec3 sand = mix(vec3(0.243, 0.138, 0.065), vec3(0.389, 0.267, 0.144), cloud);
-      sand *= 0.96 + fine * 0.13;
-      sand *= 1.0 + (sandHash(floor(p * 23.0)) - 0.42) * nearDetail * 0.085;
+      float nearDetail = 1.0 - smoothstep(50.0, 200.0, range);
+      float fine = sandNoise(p * 0.72 + 8.9);
+      float cloud = sandNoise(p * 0.014) * 0.70 + sandNoise(p * 0.052) * 0.30;
+
+      // Warm golden-ochre Mesopotamian alluvial earth & sunlit desert dunes
+      vec3 sand = mix(vec3(0.39, 0.25, 0.13), vec3(0.60, 0.42, 0.23), cloud);
+      sand *= 0.95 + fine * 0.14;
+      sand *= 1.0 + (sandHash(floor(p * 20.0)) - 0.44) * nearDetail * 0.08;
+
+      // Stratified red-gold sandstone banding on distant mesas & hills
+      float strata = 0.5 + 0.5 * sin(earth.y * 1.15 + cloud * 3.0);
+      vec3 mesaRock = mix(vec3(0.46, 0.26, 0.14), vec3(0.64, 0.41, 0.22), strata);
+      sand = mix(sand, mesaRock, smoothstep(6.0, 26.0, earth.y) * 0.78);
+
+      // Lush irrigated emerald oasis pastures & date-palm groves along the Euphrates valley
       float river = abs(p.x - sandMeander(p.y));
-      float shore = smoothstep(24.0, 42.0, river) * (1.0 - smoothstep(63.0, 100.0, river));
-      sand = mix(sand, vec3(0.145, 0.152, 0.073), shore * smoothstep(0.26, 0.78, cloud) * 0.62);
-      float main = (1.0 - smoothstep(12.1, 12.7, abs(p.x) + fine * 0.25)) * smoothstep(51.0, 55.0, p.y) * (1.0 - smoothstep(186.0, 207.0, p.y));
-      float crosswalk = (1.0 - smoothstep(3.50, 5.8, abs(p.y - 106.0 + sin(p.x * .024) * 1.8)))
-         * smoothstep(18.0, 25.0, abs(p.x)) * (1.0 - smoothstep(150.0, 184.0, abs(p.x)));
-      float faintTracks = (1.0 - smoothstep(2.4, 3.1, abs(p.x - 89.0 - 7.0 * sin(p.y * .035)))) * .46;
-      sand = mix(sand, mix(vec3(0.277,0.174,0.082), vec3(0.398,0.258,0.130), fine), max(crosswalk, faintTracks) * .72);
-      float border = smoothstep(9.0, 9.3, abs(p.x));
-      vec2 block = p / vec2(2.62, 2.16);
+      float lushBank = smoothstep(23.0, 38.0, river) * (1.0 - smoothstep(64.0, 145.0, river));
+      float fieldStrips = 0.72 + 0.28 * sin(p.y * 0.065 + floor(p.x * 0.03) * 1.7);
+      vec3 oasisGrass = mix(vec3(0.14, 0.26, 0.11), vec3(0.24, 0.38, 0.15), cloud * fieldStrips);
+      sand = mix(sand, oasisGrass, lushBank * (0.48 + 0.44 * smoothstep(0.22, 0.76, cloud)));
+
+      // Soft garden verge greenery circling the foot of the Hanging Gardens
+      float gardenHalo = (1.0 - smoothstep(46.0, 96.0, length(p - vec2(0.0, 4.0)))) * smoothstep(32.0, 46.0, length(p - vec2(0.0, 4.0)));
+      sand = mix(sand, vec3(0.17, 0.31, 0.13), gardenHalo * 0.52);
+
+      // Sunlit Royal Processional Way flagstones with turquoise borders & golden centerline
+      float main = (1.0 - smoothstep(12.2, 12.9, abs(p.x) + fine * 0.22))
+        * smoothstep(49.0, 54.0, p.y) * (1.0 - smoothstep(188.0, 212.0, p.y));
+      float crosswalk = (1.0 - smoothstep(3.5, 5.8, abs(p.y - 106.0 + sin(p.x * 0.024) * 1.8)))
+        * smoothstep(16.0, 24.0, abs(p.x)) * (1.0 - smoothstep(155.0, 188.0, abs(p.x)));
+      sand = mix(sand, mix(vec3(0.45, 0.31, 0.17), vec3(0.58, 0.42, 0.24), fine), crosswalk * 0.72);
+
+      float border = smoothstep(9.2, 9.6, abs(p.x));
+      float turquoiseTrim = smoothstep(8.4, 8.75, abs(p.x)) * (1.0 - smoothstep(9.35, 9.65, abs(p.x)));
+      float centerRunner = 1.0 - smoothstep(1.35, 1.65, abs(p.x));
+      float goldPiping = smoothstep(1.55, 1.72, abs(p.x)) * (1.0 - smoothstep(1.92, 2.08, abs(p.x)));
+
+      vec2 block = p / vec2(2.55, 2.10);
       block.x += mod(floor(block.y), 2.0) * 0.50;
       vec2 seam = min(fract(block), 1.0 - fract(block));
-      float mortar = 1.0 - smoothstep(0.016, 0.046 + max(fwidth(block.x), fwidth(block.y)) * 0.36, min(seam.x,seam.y));
+      float mortar = 1.0 - smoothstep(0.016, 0.048 + max(fwidth(block.x), fwidth(block.y)) * 0.36, min(seam.x, seam.y));
       float tint = sandHash(floor(block));
-      vec3 slab = mix(vec3(0.334,0.193,0.095), vec3(0.473,0.313,0.172), tint * 0.82 + fine * 0.18);
-      slab = mix(slab, vec3(0.256,0.154,0.082) * (0.90 + tint * 0.18), border * 0.70);
-      slab *= 1.0 - mortar * (0.13 + nearDetail * 0.21);
-      diffuseColor.rgb *= mix(sand, slab, main * .98);
+
+      vec3 slab = mix(vec3(0.52, 0.36, 0.21), vec3(0.68, 0.51, 0.32), tint * 0.80 + fine * 0.20);
+      slab = mix(slab, vec3(0.39, 0.26, 0.15) * (0.90 + tint * 0.18), border * 0.65);
+      slab = mix(slab, vec3(0.09, 0.34, 0.44), turquoiseTrim * 0.85);
+      slab = mix(slab, vec3(0.10, 0.26, 0.44), centerRunner * 0.82);
+      slab = mix(slab, vec3(0.76, 0.56, 0.22), goldPiping * 0.90);
+      slab *= 1.0 - mortar * (0.14 + nearDetail * 0.22);
+
+      diffuseColor.rgb *= mix(sand, slab, main * 0.98);
     `);
   };
   return material;
@@ -167,12 +317,12 @@ function riverMesh() {
   const positions = [];
   const uv = [];
   const faces = [];
-  const spans = 382;
+  const spans = 400;
   for (let i = 0; i <= spans; i++) {
-    const z = -1390 + i * 7.4;
+    const z = -1520 + i * 7.6;
     const center = riverCenter(z);
-    const half = riverWidth(z) * .64;
-    positions.push(center - half, -.17, z, center + half, -.17, z);
+    const half = riverWidth(z) * 0.65;
+    positions.push(center - half, -0.17, z, center + half, -0.17, z);
     uv.push(0, z, 1, z);
     if (i) {
       const a = (i - 1) * 2;
@@ -185,8 +335,15 @@ function riverMesh() {
   geometry.setIndex(faces);
   const material = new THREE.ShaderMaterial({
     uniforms: { clock: { value: 0 }, sun: { value: SUN }, haze: { value: HAZE } },
-    vertexShader: `varying vec3 water; varying float across;
-      void main() { water = position; across = uv.x; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    vertexShader: `
+      varying vec3 water;
+      varying float across;
+      void main() {
+        water = position;
+        across = uv.x;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
     fragmentShader: `
       uniform float clock;
       uniform vec3 sun, haze;
@@ -194,20 +351,30 @@ function riverMesh() {
       varying float across;
       void main() {
         vec2 p = water.xz;
-        float ripple = sin(p.x * 1.48 + p.y * .54 + clock * 1.47) * .023 + sin(p.x * .31 - p.y * .44 - clock * .71) * .036;
-        float parallel = sin(p.x * .78 + p.y * 1.84 - clock * 1.89) * .021 + sin(p.y * .81 + p.x * .14 + clock * .24) * .049;
-        vec3 normal = normalize(vec3(ripple, 1.0, parallel));
+        float r1 = sin(p.x * 1.42 + p.y * 0.58 + clock * 1.65) * 0.028 + sin(p.x * 0.34 - p.y * 0.48 - clock * 0.84) * 0.040;
+        float r2 = sin(p.x * 0.82 + p.y * 1.76 - clock * 2.05) * 0.025 + sin(p.y * 0.76 + p.x * 0.16 + clock * 0.32) * 0.052;
+        vec3 normal = normalize(vec3(r1, 1.0, r2));
         vec3 view = normalize(cameraPosition - water);
         vec3 reflection = reflect(-view, normal);
-        float fresnel = .063 + .87 * pow(1.0 - max(0.0, dot(view, normal)), 3.15);
-        float glint = pow(max(dot(reflection, sun), 0.0), 81.0);
-        vec3 sky = mix(haze, vec3(.25,.38,.50), clamp(reflection.y, 0.0, 1.0));
-        vec3 base = mix(vec3(.077, .133, .137), vec3(.120, .194, .186), .5 + parallel * 5.0);
-        vec3 color = mix(base, sky, fresnel) + glint * vec3(.63, .32, .108);
-        float coast = abs(across - .5) * 2.0;
-        color = mix(color, vec3(.171,.150,.094), smoothstep(.65, .9, coast) * .59);
-        float distanceFromSky = length(cameraPosition - water) * .00195;
-        color = mix(color, haze, 1.0 - exp(-distanceFromSky * distanceFromSky));
+        float fresnel = 0.08 + 0.86 * pow(1.0 - max(0.0, dot(view, normal)), 3.0);
+        float glint = pow(max(dot(reflection, sun), 0.0), 68.0);
+        float sparkle = pow(max(dot(reflection, sun), 0.0), 260.0);
+
+        vec3 skyRefl = mix(haze, vec3(0.24, 0.50, 0.68), clamp(reflection.y * 1.15, 0.0, 1.0));
+        vec3 deepWater = vec3(0.045, 0.21, 0.25);
+        vec3 shallowWater = vec3(0.10, 0.36, 0.36);
+        vec3 base = mix(deepWater, shallowWater, clamp(0.45 + r2 * 4.5, 0.0, 1.0));
+        vec3 color = mix(base, skyRefl, fresnel);
+        color += glint * vec3(0.95, 0.58, 0.24) + sparkle * vec3(1.4, 1.1, 0.72);
+
+        // Warm sandy shallows & soft foam edge along the reed banks
+        float coast = abs(across - 0.5) * 2.0;
+        color = mix(color, vec3(0.26, 0.29, 0.18), smoothstep(0.68, 0.92, coast) * 0.52);
+        float shoreFoam = smoothstep(0.86, 0.96, coast) * (0.5 + 0.5 * sin(p.y * 1.9 + clock * 2.2));
+        color = mix(color, vec3(0.86, 0.88, 0.82), shoreFoam * 0.32);
+
+        float d = length(cameraPosition - water) * ${FOG_DENSITY};
+        color = mix(color, haze, 1.0 - exp(-d * d));
         gl_FragColor = vec4(color, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -217,10 +384,204 @@ function riverMesh() {
   return new THREE.Mesh(geometry, material);
 }
 
+// Sculpted wooden Mesopotamian reed boats & billowing white-sailed feluccas gliding along the Euphrates.
+function createRiverBoats(group, low) {
+  const hullGeo = new THREE.CylinderGeometry(0.95, 0.55, 7.6, 8, 1);
+  hullGeo.rotateX(Math.PI / 2);
+  hullGeo.scale(1.15, 0.52, 1.0);
+
+  const prowGeo = new THREE.ConeGeometry(0.62, 2.2, 6);
+  prowGeo.rotateX(Math.PI / 2);
+
+  // Curved triangular lateen felucca sail
+  const sailShape = new THREE.Shape();
+  sailShape.moveTo(0, 0);
+  sailShape.lineTo(0, 6.2);
+  sailShape.quadraticCurveTo(2.4, 3.6, 4.4, 0.4);
+  sailShape.closePath();
+  const sailGeo = new THREE.ShapeGeometry(sailShape, 8);
+  const sPos = sailGeo.getAttribute('position');
+  for (let i = 0; i < sPos.count; i++) {
+    const x = sPos.getX(i);
+    const y = sPos.getY(i);
+    const billow = Math.sin((x / 4.4) * Math.PI) * Math.sin((y / 6.2) * Math.PI) * 0.65;
+    sPos.setZ(i, billow);
+  }
+  sailGeo.computeVertexNormals();
+
+  const mastGeo = new THREE.CylinderGeometry(0.08, 0.12, 6.8, 6);
+  const hullMat = new THREE.MeshStandardMaterial({ color: '#6b4628', roughness: 0.90 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: '#c48d44', roughness: 0.72 });
+  const sailMat = new THREE.MeshStandardMaterial({
+    color: '#f8eed8',
+    roughness: 0.82,
+    side: THREE.DoubleSide,
+    emissive: '#3b2b14',
+    emissiveIntensity: 0.12,
+  });
+  const saffronSailMat = new THREE.MeshStandardMaterial({
+    color: '#e8aa4a',
+    roughness: 0.80,
+    side: THREE.DoubleSide,
+    emissive: '#382006',
+    emissiveIntensity: 0.14,
+  });
+
+  const boats = [];
+  const count = low ? 4 : 8;
+  const rand = seededRandom(5192);
+  for (let i = 0; i < count; i++) {
+    const boat = new THREE.Group();
+    const hull = new THREE.Mesh(hullGeo, hullMat);
+    hull.position.y = 0.25;
+    const bow = new THREE.Mesh(prowGeo, trimMat);
+    bow.position.set(0, 0.62, 4.4);
+    bow.rotation.x = -0.32;
+    const stern = new THREE.Mesh(prowGeo, trimMat);
+    stern.position.set(0, 0.65, -4.4);
+    stern.rotation.x = Math.PI + 0.32;
+    const mast = new THREE.Mesh(mastGeo, hullMat);
+    mast.position.set(0, 3.6, 0.4);
+    const sail = new THREE.Mesh(sailGeo, i % 3 === 0 ? saffronSailMat : sailMat);
+    sail.position.set(0, 1.0, 0.4);
+    sail.rotation.y = Math.PI / 2 + (i % 2 ? 0.18 : -0.18);
+    boat.add(hull, bow, stern, mast, sail);
+    const scale = 0.85 + rand() * 0.45;
+    boat.scale.setScalar(scale);
+    group.add(boat);
+    boats.push({
+      mesh: boat,
+      baseZ: -540 + (i / count) * 920 + (rand() - 0.5) * 40,
+      lane: (rand() - 0.5) * 20,
+      speed: (i % 2 === 0 ? 1 : -1) * (2.6 + rand() * 2.0),
+      phase: rand() * TAU,
+    });
+  }
+
+  return {
+    update(clock) {
+      const span = 960;
+      const minZ = -580;
+      for (const b of boats) {
+        const raw = b.baseZ + clock * b.speed;
+        const z = ((((raw - minZ) % span) + span) % span) + minZ;
+        const x = riverCenter(z) + b.lane;
+        const slope = riverCenterSlope(z);
+        const dir = b.speed >= 0 ? 1 : -1;
+        b.mesh.position.set(x, -0.14 + Math.sin(clock * 1.9 + b.phase) * 0.08, z);
+        b.mesh.rotation.set(
+          Math.sin(clock * 1.4 + b.phase) * 0.035,
+          Math.atan2(slope * dir, dir),
+          Math.cos(clock * 1.7 + b.phase) * 0.045,
+        );
+      }
+    },
+  };
+}
+
+// Soaring flock of birds gliding on warm Euphrates thermals (1 draw call via GPU wing-flap shader).
+function createSoaringBirds(low) {
+  const count = low ? 14 : 28;
+  const rand = seededRandom(8831);
+
+  // Swept-wing gull/falcon silhouette (wingspan ~1.9m, body ~0.9m)
+  const wingVerts = [
+    // Left inner wing
+    0, 0, 0.35, -0.45, 0.04, 0.05, 0, 0, -0.35,
+    // Left outer wingtip
+    -0.45, 0.04, 0.05, -0.95, 0.02, -0.18, 0, 0, -0.35,
+    // Right inner wing
+    0, 0, 0.35, 0, 0, -0.35, 0.45, 0.04, 0.05,
+    // Right outer wingtip
+    0.45, 0.04, 0.05, 0, 0, -0.35, 0.95, 0.02, -0.18,
+  ];
+  const instGeo = new THREE.InstancedBufferGeometry();
+  instGeo.setAttribute('position', new THREE.Float32BufferAttribute(wingVerts, 3));
+  const centers = new Float32Array(count * 3);
+  const orbits = new Float32Array(count * 4); // radius, angularSpeed, phase, flapSpeed
+
+  for (let i = 0; i < count; i++) {
+    const overRiver = i % 3 === 0;
+    centers[i * 3] = overRiver ? -160 + (rand() - 0.5) * 140 : (rand() - 0.5) * 180;
+    centers[i * 3 + 1] = 34 + rand() * 54;
+    centers[i * 3 + 2] = overRiver ? -60 + (rand() - 0.5) * 260 : -15 + (rand() - 0.5) * 170;
+
+    orbits[i * 4] = 24 + rand() * 52;
+    orbits[i * 4 + 1] = (rand() > 0.5 ? 1 : -1) * (0.09 + rand() * 0.11);
+    orbits[i * 4 + 2] = rand() * TAU;
+    orbits[i * 4 + 3] = 5.2 + rand() * 3.2;
+  }
+  instGeo.setAttribute('aCenter', new THREE.InstancedBufferAttribute(centers, 3));
+  instGeo.setAttribute('aOrbit', new THREE.InstancedBufferAttribute(orbits, 4));
+  instGeo.instanceCount = count;
+
+  const material = new THREE.ShaderMaterial({
+    uniforms: { clock: { value: 0 }, haze: { value: HAZE } },
+    side: THREE.DoubleSide,
+    vertexShader: `
+      attribute vec3 aCenter;
+      attribute vec4 aOrbit;
+      uniform float clock;
+      varying float vFog;
+      varying float vSunLit;
+      void main() {
+        float rad = aOrbit.x;
+        float spd = aOrbit.y;
+        float ph = aOrbit.z;
+        float flapSpd = aOrbit.w;
+        float angle = ph + clock * spd;
+
+        // Wing flap concentrated toward outer wingtips with occasional serene gliding pauses
+        float glide = smoothstep(-0.2, 0.5, sin(clock * 0.55 + ph * 3.0));
+        float tip = abs(position.x);
+        float flap = sin(clock * flapSpd + ph * 7.0) * 0.38 * tip * (0.25 + 0.75 * glide);
+
+        vec3 local = position * 1.15;
+        local.y += flap;
+
+        // Bank into the thermal circle and face the tangent heading
+        float dir = spd >= 0.0 ? 1.0 : -1.0;
+        float bank = -dir * 0.24;
+        float cb = cos(bank), sb = sin(bank);
+        local.xy = vec2(local.x * cb - local.y * sb, local.x * sb + local.y * cb);
+
+        float heading = angle + dir * 1.5707963;
+        float ch = cos(heading), sh = sin(heading);
+        vec3 rotated = vec3(local.x * ch + local.z * sh, local.y, -local.x * sh + local.z * ch);
+
+        vec3 worldPos = aCenter + vec3(cos(angle) * rad, sin(angle * 2.0 + ph) * 3.2, sin(angle) * rad) + rotated;
+        vec4 mv = modelViewMatrix * vec4(worldPos, 1.0);
+        gl_Position = projectionMatrix * mv;
+        float d = length(mv.xyz) * ${FOG_DENSITY};
+        vFog = 1.0 - exp(-d * d);
+        vSunLit = clamp(0.45 + 0.55 * abs(position.x), 0.0, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 haze;
+      varying float vFog;
+      varying float vSunLit;
+      void main() {
+        vec3 wingCol = mix(vec3(0.16, 0.13, 0.11), vec3(0.92, 0.84, 0.70), vSunLit * 0.72);
+        vec3 col = mix(wingCol, haze, vFog);
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+
+  const mesh = new THREE.Mesh(instGeo, material);
+  mesh.frustumCulled = false;
+  mesh.name = 'Soaring birds';
+  return mesh;
+}
+
 function adobeMaterial() {
-  const material = new THREE.MeshStandardMaterial({ roughness: .99 });
+  const material = new THREE.MeshStandardMaterial({ roughness: 0.94, metalness: 0.02 });
   material.onBeforeCompile = shader => {
-    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 masonry;')
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 masonry;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         #ifdef USE_INSTANCING
           masonry = (instanceMatrix * vec4(position, 1.0)).xyz;
@@ -228,19 +589,29 @@ function adobeMaterial() {
           masonry = position;
         #endif
       `);
-    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 masonry;')
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 masonry;')
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec3 n = abs(normalize(cross(dFdx(masonry), dFdy(masonry))));
-        vec2 stone = vec2(n.x > n.z ? masonry.z : masonry.x, masonry.y) / vec2(.63, .27);
-        stone.x += mod(floor(stone.y), 2.0) * .5;
+        vec2 stone = vec2(n.x > n.z ? masonry.z : masonry.x, masonry.y) / vec2(0.66, 0.28);
+        stone.x += mod(floor(stone.y), 2.0) * 0.5;
         vec2 edge = min(fract(stone), 1.0 - fract(stone));
-        float mortar = smoothstep(0.026, .077, min(edge.x,edge.y));
+        float mortar = smoothstep(0.026, 0.078, min(edge.x, edge.y));
         float wear = fract(sin(dot(floor(stone), vec2(41.8, 27.2))) * 16611.32);
-        float fade = 1.0 - smoothstep(.04, .44, max(fwidth(stone.x), fwidth(stone.y)));
-        diffuseColor.rgb *= mix(1.0, (0.92 + wear * .13) * (0.84 + mortar * 0.16), fade * (1.0 - n.y));
+        float fade = 1.0 - smoothstep(0.04, 0.44, max(fwidth(stone.x), fwidth(stone.y)));
+        diffuseColor.rgb *= mix(1.0, (0.92 + wear * 0.14) * (0.85 + mortar * 0.15), fade * (1.0 - n.y));
       `);
   };
   return material;
+}
+
+function glazedMaterial() {
+  return new THREE.MeshPhysicalMaterial({
+    roughness: 0.28,
+    metalness: 0.08,
+    clearcoat: 0.85,
+    clearcoatRoughness: 0.16,
+  });
 }
 
 function instances(name, geometry, material, rows, castsShadow = false) {
@@ -259,114 +630,195 @@ function instances(name, geometry, material, rows, castsShadow = false) {
   mesh.name = name;
   mesh.castShadow = castsShadow;
   mesh.receiveShadow = true;
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   mesh.computeBoundingSphere();
   return mesh;
 }
 
 function distantCity(group, low) {
   const random = seededRandom(30476);
-  const mud = ['#9c6541', '#af774c', '#bd865b', '#926246', '#a87558', '#c18d61'];
+  const mud = ['#b57b4e', '#c68d5c', '#d19b6c', '#a8724c', '#be875e', '#d6a270'];
+  const plaster = ['#cf9f6e', '#dbaf80', '#cca076', '#c08c5e'];
   const bricks = [];
   const glazed = [];
-  const plaster = ['#bb905e', '#c69b71', '#b98764', '#ac7953'];
+  const golds = [];
   const pick = rows => rows[Math.floor(random() * rows.length)];
-  const block = (x, y, z, w, h, d, color = pick(mud), yaw = 0) => bricks.push([x, y + h / 2, z, w, h, d, color, yaw]);
+  const block = (x, y, z, w, h, d, color = pick(mud), yaw = 0, roll = 0) =>
+    bricks.push([x, y + h / 2, z, w, h, d, color, yaw, roll]);
 
-  // Raked buttresses and recessed courses behind the terrace skyline.
+  // 1. Royal Processional Way Guardian Obelisks lining the grand southern avenue
+  for (const side of [-1, 1]) {
+    for (const z of [86, 112, 138, 164, 190]) {
+      const x = side * 14.5;
+      block(x, 0, z, 2.5, 0.85, 2.5, '#d8b482');
+      glazed.push([x, 1.45, z, 1.95, 1.25, 1.95, '#195082']);
+      block(x, 2.08, z, 1.42, 4.9, 1.42, '#e2bd89');
+      glazed.push([x, 5.95, z, 1.50, 0.45, 1.50, '#227e96']);
+      golds.push([x, 7.22, z, 1.15, 0.52, 1.15, '#f2be54']);
+      golds.push([x, 7.66, z, 0.68, 0.42, 0.68, '#f7cc6c']);
+      golds.push([x, 8.0, z, 0.28, 0.34, 0.28, '#ffe08a']);
+    }
+  }
+
+  // 2. Northern City Ramparts & Glazed Ishtar City Gate
   const wallZ = -244;
-  for (const [from, to] of [[-183, 115], [147, 350]]) {
-    block((from + to) / 2, 0, wallZ, to - from, 8.1, 5.8, '#a77756');
-    block((from + to) / 2, 7.18, wallZ + .45, to - from, .62, 6.2, '#c18c60');
+  for (const [from, to] of [[-188, 115], [147, 360]]) {
+    block((from + to) / 2, 0, wallZ, to - from, 8.6, 6.0, '#bd895f');
+    block((from + to) / 2, 7.8, wallZ + 0.45, to - from, 0.72, 6.4, '#d8a674');
     for (let x = from + 4; x < to; x += 11.2) {
-      block(x, 0, wallZ + 2.0, 3.15, 8.5, 4.7, pick(mud));
-      block(x, 8.55, wallZ + .8, 3.05, 1.0, 4.1, '#b08257');
-      block(x + 5, 8.01, wallZ + .9, 2.1, 1.22, 3.1, '#a47552');
+      block(x, 0, wallZ + 2.1, 3.25, 9.2, 4.8, pick(mud));
+      block(x, 9.2, wallZ + 0.8, 3.1, 1.15, 4.1, '#c99869');
+      glazed.push([x, 8.65, wallZ + 4.55, 3.2, 0.55, 0.32, '#1f5e8f']);
+      block(x + 5, 8.6, wallZ + 0.9, 2.1, 1.25, 3.1, '#b8855b');
     }
   }
 
   const gateX = 131;
   const gateZ = wallZ + 1.0;
-  const blue = ['#3b636a', '#3e797c', '#324f63', '#507b79'];
+  const blue = ['#1b5686', '#21728e', '#174572', '#268499'];
   for (const side of [-1, 1]) {
-    const x = gateX + side * 10.55;
-    block(x, 0, gateZ, 10.8, 4.1, 10.3, '#a67349');
-    glazed.push([x, 8.42, gateZ, 10.4, 12.15, 10.0, '#355964']);
-    for (const y of [5.7, 10.9, 14.25]) {
-      glazed.push([x, y, gateZ + 5.13, 10.52, .42, .54, '#d29a57']);
+    const x = gateX + side * 10.6;
+    block(x, 0, gateZ, 11.0, 4.2, 10.5, '#ba8456');
+    glazed.push([x, 10.6, gateZ, 10.5, 13.0, 10.1, '#1a5282']);
+    for (const y of [6.0, 11.2, 14.8]) {
+      golds.push([x, y, gateZ + 5.18, 10.65, 0.46, 0.48, '#ebb752']);
     }
     for (const inset of [-3.44, 0, 3.44]) {
-      glazed.push([x + inset, 8.63, gateZ + 4.82, .53, 10.65, 1.1, pick(blue)]);
-      glazed.push([x + inset, 15.45, gateZ + .8, 1.76, 1.82, 8.24, '#426d71']);
-      glazed.push([x + inset, 16.51, gateZ + .8, 1.32, .59, 7.72, '#6b8981']);
+      glazed.push([x + inset, 10.6, gateZ + 4.86, 0.58, 11.6, 1.1, pick(blue)]);
+      glazed.push([x + inset, 17.8, gateZ + 0.8, 1.85, 1.9, 8.4, '#1e6688']);
+      golds.push([x + inset, 18.95, gateZ + 0.8, 1.18, 0.55, 7.8, '#e8b34e']);
     }
   }
-  const archBase = 6.0;
-  const archRadius = 5.14;
+  const archBase = 6.2;
+  const archRadius = 5.2;
   for (let index = 0; index <= 15; index++) {
-    const a = index / 15 * Math.PI;
-    glazed.push([gateX + Math.cos(a) * archRadius, archBase + Math.sin(a) * archRadius, gateZ, 1.38, 1.23, 8.6, pick(blue), 0, a]);
-    glazed.push([gateX + Math.cos(a) * (archRadius + .94), archBase + Math.sin(a) * (archRadius + .94), gateZ + 4.4, .67, 1.48, .36, '#a38460', 0, a]);
+    const a = (index / 15) * Math.PI;
+    glazed.push([gateX + Math.cos(a) * archRadius, archBase + Math.sin(a) * archRadius, gateZ, 1.42, 1.26, 8.7, pick(blue), 0, a]);
+    golds.push([gateX + Math.cos(a) * (archRadius + 0.96), archBase + Math.sin(a) * (archRadius + 0.96), gateZ + 4.45, 0.65, 1.48, 0.36, '#ebb854', 0, a]);
   }
-  // The open arch can be read against the shaded passage behind it.
-  glazed.push([gateX, 12.7, gateZ, 12.25, 2.1, 9.1, '#3e626c']);
-  for (const x of [-5.46, 5.46]) glazed.push([gateX + x, 2.95, gateZ, 1.37, 5.9, 8.6, '#3e6571']);
+  glazed.push([gateX, 13.0, gateZ, 12.4, 2.2, 9.2, '#1b5582']);
+  for (const x of [-5.46, 5.46]) glazed.push([gateX + x, 3.1, gateZ, 1.42, 6.2, 8.7, '#1d5b86']);
 
-  const count = low ? 70 : 135;
+  // 3. Ancient Mesopotamian Courtyard Quarter behind the northern wall
+  const count = low ? 80 : 155;
   for (let index = 0; index < count; index++) {
-    const x = -154 + random() * 590;
-    const z = -281 - random() * 242;
-    if (Math.abs(x - gateX) < 13 && z > -314) continue;
-    if (Math.abs(x - riverCenter(z)) < 49) continue;
-    const w = 4.6 + random() * 14.4;
-    const d = 6.4 + random() * 16.8;
-    const h = 3.9 + random() * 13.9;
+    const x = -158 + random() * 610;
+    const z = -278 - random() * 265;
+    if (Math.abs(x - gateX) < 15 && z > -320) continue;
+    if (Math.abs(x - riverCenter(z)) < 52) continue;
+    if (Math.hypot(x + 112, z + 405) < 58) continue;
+    const w = 5.0 + random() * 14.5;
+    const d = 6.6 + random() * 16.5;
+    const h = 4.2 + random() * 13.8;
     const y = groundHeight(x, z);
-    const yaw = (random() - .5) * .21;
+    const yaw = (random() - 0.5) * 0.22;
     block(x, y, z, w, h, d, pick(plaster), yaw);
     if (index % 3) {
-      block(x - w * .09, y + h - .12, z, w * .72, .82 + random(), d * .78, pick(mud), yaw);
-      if (index % 5 === 0) block(x + w * .27, y + h - .4, z + d * .29, 1.47, 4.1, 1.49, pick(mud), yaw);
+      block(x - w * 0.08, y + h - 0.1, z, w * 0.72, 0.9 + random(), d * 0.78, pick(mud), yaw);
+      if (index % 5 === 0) block(x + w * 0.28, y + h - 0.4, z + d * 0.28, 1.65, 4.4, 1.65, pick(mud), yaw);
+      if (index % 9 === 0) glazed.push([x, y + h + 0.28, z, w * 0.76, 0.35, d * 0.80, '#22728d', yaw]);
     }
   }
 
-  for (let tier = 0; tier <= 5; tier++) {
-    const x = -105;
-    const z = -429;
-    block(x - tier * .52, 1.2 + tier * 5.35, z - tier * 1.3, 58 - tier * 9.1, 5.7, 54 - tier * 8.4, pick(plaster));
+  // 4. Etemenanki — The Great 7-Tier Ziggurat of Babylon with Grand Stairway & Cobalt-Gold Summit Temple!
+  const zigX = -112;
+  const zigZ = -405;
+  const zigBaseY = groundHeight(zigX, zigZ);
+  let zigY = zigBaseY;
+  const tierWidths = [74, 62, 51, 41, 32, 24, 16];
+  const tierHeights = [8.2, 7.2, 6.4, 5.8, 5.2, 4.8, 5.6];
+  for (let tier = 0; tier < tierWidths.length; tier++) {
+    const w = tierWidths[tier];
+    const h = tierHeights[tier];
+    const isCrown = tier === tierWidths.length - 1;
+    if (isCrown) {
+      glazed.push([zigX, zigY + h / 2, zigZ, w, h, w * 0.92, '#174f82']);
+      golds.push([zigX, zigY + h + 0.55, zigZ, w + 0.8, 1.1, w * 0.92 + 0.8, '#f2be54']);
+      golds.push([zigX, zigY + h + 1.5, zigZ, w * 0.6, 0.9, w * 0.55, '#ffd470']);
+    } else {
+      block(zigX, zigY, zigZ, w, h, w * 0.94, tier % 2 === 0 ? '#d8a875' : '#c69362');
+      // Subtle turquoise glaze trim crowning each stepped terrace of Etemenanki
+      glazed.push([zigX, zigY + h - 0.35, zigZ, w + 0.5, 0.65, w * 0.94 + 0.5, '#1f6488']);
+      // Rhythmic exterior buttresses on the south-facing side visible from the Hanging Gardens
+      const buttresses = Math.max(4, Math.floor(w / 9));
+      for (let b = 0; b < buttresses; b++) {
+        const bx = zigX - w * 0.42 + (b / Math.max(1, buttresses - 1)) * (w * 0.84);
+        block(bx, zigY, zigZ + w * 0.47, 2.2, h, 2.0, '#b98356');
+      }
+    }
+    zigY += h;
   }
+  // Monumental central ceremonial staircase ascending the southern face of the Great Ziggurat
+  for (let s = 0; s < 14; s++) {
+    const t = s / 14;
+    const sy = zigBaseY + t * 28;
+    const sz = zigZ + 52 - t * 32;
+    block(zigX, sy, sz, 9.5, 2.6, 3.2, '#e3ba88');
+  }
+
+  // 5. Monumental Multi-Arched Euphrates Stone Bridge with Cutwater Piers & Gate Towers
   const bridgeZ = -286;
   const bridgeX = riverCenter(bridgeZ);
-  const bridgeWidth = riverWidth(bridgeZ) + 23;
-  block(bridgeX, 2.05, bridgeZ, bridgeWidth, 1.15, 6.7, '#b68a64');
+  const bridgeSpan = riverWidth(bridgeZ) + 28;
+  block(bridgeX, 3.6, bridgeZ, bridgeSpan, 1.25, 7.6, '#cfa172');
   for (const side of [-1, 1]) {
-    block(bridgeX, 3.05, bridgeZ + side * 3.1, bridgeWidth, .64, .58, '#a57a56');
-    block(bridgeX + side * bridgeWidth * .51, .35, bridgeZ, 7.3, 2.93, 7.15, '#9c7658');
+    block(bridgeX, 4.75, bridgeZ + side * 3.45, bridgeSpan, 0.82, 0.62, '#bd8f64');
+    glazed.push([bridgeX, 5.25, bridgeZ + side * 3.45, bridgeSpan, 0.26, 0.68, '#1d5d82']);
+    // Twin bridgehead towers framing both riverbanks
+    for (const tz of [-3.4, 3.4]) {
+      block(bridgeX + side * (bridgeSpan * 0.50), 0, bridgeZ + tz, 4.4, 9.5, 3.6, '#c18f62');
+      glazed.push([bridgeX + side * (bridgeSpan * 0.50), 9.9, bridgeZ + tz, 4.55, 0.9, 3.75, '#1b5784']);
+      golds.push([bridgeX + side * (bridgeSpan * 0.50), 10.55, bridgeZ + tz, 3.8, 0.35, 3.1, '#f0bb52']);
+    }
   }
-  for (let x = bridgeX - bridgeWidth * .40; x < bridgeX + bridgeWidth * .48; x += 8.2) block(x, -.88, bridgeZ, 2.1, 3.22, 5.68, '#986e4e');
+  const archCount = 7;
+  const pierSpacing = bridgeSpan / archCount;
+  for (let i = 0; i <= archCount; i++) {
+    const px = bridgeX - bridgeSpan * 0.5 + i * pierSpacing;
+    block(px, -1.2, bridgeZ, 2.4, 5.2, 8.8, '#aa7a54');
+    if (i < archCount) {
+      const cx = px + pierSpacing * 0.5;
+      // Arched spandrel ribs between piers
+      for (let a = 0; a < 5; a++) {
+        const ang = (a / 4) * Math.PI;
+        const rx = cx + Math.cos(ang) * (pierSpacing * 0.38);
+        const ry = 1.6 + Math.sin(ang) * 2.1;
+        block(rx, ry, bridgeZ, 2.2, 0.95, 7.2, '#b98960', 0, ang - Math.PI / 2);
+      }
+    }
+  }
 
   const cubes = new THREE.BoxGeometry(1, 1, 1);
-  const material = adobeMaterial();
-  group.add(instances('Distant mud-brick city', cubes, material, bricks), instances('Glazed northern gate', cubes, material, glazed));
+  const adobeMat = adobeMaterial();
+  const glazeMat = glazedMaterial();
+  const goldMat = new THREE.MeshStandardMaterial({ color: '#f2bf54', metalness: 0.86, roughness: 0.25 });
+
+  group.add(
+    instances('Distant mud-brick city', cubes, adobeMat, bricks, !low),
+    instances('Glazed city monuments', cubes, glazeMat, glazed, !low),
+    instances('Gilded city accents', cubes, goldMat, golds, false),
+  );
 }
 
 function trunkGeometry(height, bend) {
   const positions = [], colors = [], indices = [];
   const sides = 9;
   const layers = 34;
-  const bright = new THREE.Color('#a17a52');
-  const dark = new THREE.Color('#654a35');
+  const bright = new THREE.Color('#b68959');
+  const dark = new THREE.Color('#6f4f34');
   for (let layer = 0; layer <= layers; layer++) {
     const t = layer / layers;
     const phase = (layer % 3) / 3;
-    const radius = (.42 - t * .22 + (phase === 0 ? .042 : 0)) * (1 + .19 * Math.exp(-t * 24));
+    const radius = (0.42 - t * 0.22 + (phase === 0 ? 0.042 : 0)) * (1 + 0.19 * Math.exp(-t * 24));
     for (let side = 0; side < sides; side++) {
-      const a = side / sides * TAU + phase * .07;
-      positions.push(Math.cos(a) * radius + t * t * bend, t * height, Math.sin(a) * radius - t * t * .19);
-      const shade = dark.clone().lerp(bright, .52 + Math.sin(a * 2.7 + layer) * .16 + phase * .35);
+      const a = (side / sides) * TAU + phase * 0.07;
+      positions.push(Math.cos(a) * radius + t * t * bend, t * height, Math.sin(a) * radius - t * t * 0.19);
+      const shade = dark.clone().lerp(bright, 0.52 + Math.sin(a * 2.7 + layer) * 0.16 + phase * 0.35);
       colors.push(shade.r, shade.g, shade.b);
       if (layer > 0) {
         const b = layer * sides + side;
-        const d = layer * sides + (side + 1) % sides;
+        const d = layer * sides + ((side + 1) % sides);
         indices.push(b - sides, b, d - sides, d - sides, b, d);
       }
     }
@@ -382,43 +834,47 @@ function trunkGeometry(height, bend) {
 function palmCrown(height, bend, seed, low) {
   const random = seededRandom(seed);
   const positions = [], colors = [];
-  const shades = ['#56643a', '#6f7941', '#576939', '#7e8148', '#44572f', '#526b3c'].map(color => new THREE.Color(color));
-  const straw = new THREE.Color('#9e8753');
+  const shades = ['#356934', '#4d7f3b', '#3c7138', '#608c41', '#28562e', '#43783b'].map(color => new THREE.Color(color));
+  const straw = new THREE.Color('#b2965a');
   const vertex = (point, color, scale = 1) => {
     positions.push(...point);
     colors.push(color.r * scale, color.g * scale, color.b * scale);
   };
-  const fronds = low ? 10 : 13;
+  const fronds = low ? 10 : 14;
   for (let index = 0; index < fronds; index++) {
-    const angle = index * 2.39996 + random() * .26;
+    const angle = index * 2.39996 + random() * 0.26;
     const dx = Math.cos(angle), dz = Math.sin(angle);
     const leafShade = shades[index % shades.length];
     const upright = index / fronds;
-    const length = 3.45 + random() * 1.42 + upright * .08;
-    const droop = 1.70 - upright * 2.42 + random() * .27;
-    const rise = .42 + upright * .91;
-    const point = t => [bend + dx * length * t, height + Math.sin(Math.PI * t * .93) * rise - t ** 1.7 * droop, -.19 + dz * length * t];
+    const length = 3.55 + random() * 1.45 + upright * 0.08;
+    const droop = 1.72 - upright * 2.42 + random() * 0.27;
+    const rise = 0.45 + upright * 0.92;
+    const point = t => [bend + dx * length * t, height + Math.sin(Math.PI * t * 0.93) * rise - t ** 1.7 * droop, -0.19 + dz * length * t];
     const blades = low ? 8 : 13;
     for (let blade = 0; blade < blades; blade++) {
-      const t = .14 + blade / blades * .85;
+      const t = 0.14 + (blade / blades) * 0.85;
       const current = point(t);
-      const next = point(t + .085);
-      const midrib = .067 * (1 - t) + .018;
+      const next = point(t + 0.085);
+      const midrib = 0.067 * (1 - t) + 0.018;
       vertex([current[0] - dz * midrib, current[1], current[2] + dx * midrib], straw);
-      vertex([current[0] + dz * midrib, current[1], current[2] - dx * midrib], straw, .81);
-      vertex(next, straw, .77);
+      vertex([current[0] + dz * midrib, current[1], current[2] - dx * midrib], straw, 0.81);
+      vertex(next, straw, 0.77);
       for (const side of [-1, 1]) {
-        const reach = (.35 + Math.sin(t * Math.PI) * 1.18) * (1 - t * .53) * (.83 + random() * .32);
-        const forward = .34 + .36 * t;
-        const width = (.10 + .04 * random()) * (1 - t * .60);
-        const tip = [current[0] + dx * forward - dz * side * reach, current[1] - reach * (.28 + .27 * upright), current[2] + dz * forward + dx * side * reach];
-        const mid = [(current[0] + tip[0]) * .5, (current[1] + tip[1]) * .5 + reach * .087, (current[2] + tip[2]) * .5];
-        const a = [mid[0] - dx * width, mid[1] - .01, mid[2] - dz * width];
-        const b = [mid[0] + dx * width, mid[1] + .023, mid[2] + dz * width];
-        vertex(current, leafShade, .65); vertex(a, leafShade, .87); vertex(mid, leafShade, 1.16);
-        vertex(a, leafShade, .84); vertex(tip, leafShade, .90); vertex(mid, leafShade, 1.06);
-        vertex(mid, leafShade, 1.11); vertex(tip, leafShade, .89); vertex(b, leafShade, .83);
-        vertex(current, leafShade, .74); vertex(mid, leafShade, 1.17); vertex(b, leafShade, .84);
+        const reach = (0.35 + Math.sin(t * Math.PI) * 1.18) * (1 - t * 0.53) * (0.83 + random() * 0.32);
+        const forward = 0.34 + 0.36 * t;
+        const width = (0.10 + 0.04 * random()) * (1 - t * 0.60);
+        const tip = [
+          current[0] + dx * forward - dz * side * reach,
+          current[1] - reach * (0.28 + 0.27 * upright),
+          current[2] + dz * forward + dx * side * reach,
+        ];
+        const mid = [(current[0] + tip[0]) * 0.5, (current[1] + tip[1]) * 0.5 + reach * 0.087, (current[2] + tip[2]) * 0.5];
+        const a = [mid[0] - dx * width, mid[1] - 0.01, mid[2] - dz * width];
+        const b = [mid[0] + dx * width, mid[1] + 0.023, mid[2] + dz * width];
+        vertex(current, leafShade, 0.65); vertex(a, leafShade, 0.87); vertex(mid, leafShade, 1.16);
+        vertex(a, leafShade, 0.84); vertex(tip, leafShade, 0.90); vertex(mid, leafShade, 1.06);
+        vertex(mid, leafShade, 1.11); vertex(tip, leafShade, 0.89); vertex(b, leafShade, 0.83);
+        vertex(current, leafShade, 0.74); vertex(mid, leafShade, 1.17); vertex(b, leafShade, 0.84);
       }
     }
   }
@@ -431,75 +887,86 @@ function palmCrown(height, bend, seed, low) {
 
 function vegetation(group, low, wind) {
   const random = seededRandom(76230);
-  const trunks = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .98 });
-  const fronds = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .88, side: THREE.DoubleSide, emissive: '#242b16', emissiveIntensity: .11 });
+  const trunks = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96 });
+  const fronds = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.82,
+    side: THREE.DoubleSide,
+    emissive: '#1d3013',
+    emissiveIntensity: 0.14,
+  });
   fronds.onBeforeCompile = shader => {
     shader.uniforms.babylonWind = wind;
-    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nuniform float babylonWind;')
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float babylonWind;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         #ifdef USE_INSTANCING
-          float phase = dot(instanceMatrix[3].xz, vec2(.059,.131));
-          float sway = sin(babylonWind * 1.47 + phase + position.x * .38) + .36 * sin(babylonWind * 2.37 + phase * .41);
-          float tip = smoothstep(.34, 4.8, length(position.xz));
-          transformed.x += sway * tip * .106;
-          transformed.y += cos(babylonWind * 1.25 + phase + position.z * .28) * tip * .069;
+          float phase = dot(instanceMatrix[3].xz, vec2(0.059, 0.131));
+          float sway = sin(babylonWind * 1.47 + phase + position.x * 0.38) + 0.36 * sin(babylonWind * 2.37 + phase * 0.41);
+          float tip = smoothstep(0.34, 4.8, length(position.xz));
+          transformed.x += sway * tip * 0.135;
+          transformed.y += cos(babylonWind * 1.25 + phase + position.z * 0.28) * tip * 0.082;
         #endif
       `);
   };
   const groups = [[], [], []];
   const plant = (x, z, scale) => {
     const y = groundHeight(x, z);
-    groups[Math.floor(random() * groups.length)].push([x, Math.max(y, -.18), z, scale * (.90 + random() * .16), scale, scale, null, random() * TAU]);
+    groups[Math.floor(random() * groups.length)].push([
+      x, Math.max(y, -0.18), z, scale * (0.90 + random() * 0.16), scale, scale, null, random() * TAU,
+    ]);
   };
 
   for (const side of [-1, 1]) {
-    for (const [index, z] of [73, 91, 113, 140, 165, 189].entries()) {
-      plant(side * (18.4 + random() * 4.4), z + (random() - .5) * 4.6, .95 + random() * .39);
-      if (index % 2 === 0) plant(side * (31 + random() * 10.5), z - 2.5 + random() * 8, .81 + random() * .28);
+    for (const [index, z] of [74, 96, 122, 148, 174, 198].entries()) {
+      plant(side * (20.8 + random() * 4.5), z + (random() - 0.5) * 4.4, 0.96 + random() * 0.40);
+      if (index % 2 === 0) plant(side * (33 + random() * 11), z - 2.5 + random() * 8, 0.82 + random() * 0.30);
     }
   }
-  for (let i = 0; i < (low ? 31 : 57); i++) {
-    const z = -376 + random() * 678;
-    const s = i % 7 === 0 ? -1 : 1;
-    const edge = riverWidth(z) * .62 + 7 + random() * 31;
-    plant(riverCenter(z) + s * edge, z, .67 + random() * .64);
+  for (let i = 0; i < (low ? 36 : 68); i++) {
+    const z = -390 + random() * 710;
+    const s = i % 6 === 0 ? -1 : 1;
+    const edge = riverWidth(z) * 0.62 + 6 + random() * 34;
+    plant(riverCenter(z) + s * edge, z, 0.72 + random() * 0.66);
   }
-  for (const [x, z, count] of [[99, 41, 10], [-102, 1, 13], [144, 112, 14], [109, -97, 10], [-86, -118, 9], [-11, -177, 7], [191, -303, 15]]) {
-    for (let i = 0; i < count * (low ? .62 : 1); i++) {
-      plant(x + (random() - .5) * 52, z + (random() - .5) * 48, .61 + random() * .72);
+  for (const [x, z, count] of [
+    [98, 42, 12], [-104, 4, 15], [144, 112, 15], [109, -97, 12], [-86, -118, 11], [-11, -177, 9], [191, -303, 16],
+  ]) {
+    for (let i = 0; i < count * (low ? 0.62 : 1); i++) {
+      plant(x + (random() - 0.5) * 52, z + (random() - 0.5) * 48, 0.64 + random() * 0.72);
     }
   }
   for (const [index, rows] of groups.entries()) {
-    const height = 8.3 + index * 1.2;
-    const bend = -.84 + index * 1.10;
-    group.add(instances('Date palm trunks', trunkGeometry(height, bend), trunks, rows, true));
-    group.add(instances('Date palm fronds', palmCrown(height, bend, 56 + index * 21, low), fronds, rows, true));
+    const height = 8.4 + index * 1.25;
+    const bend = -0.84 + index * 1.10;
+    group.add(instances('Date palm trunks', trunkGeometry(height, bend), trunks, rows, !low));
+    group.add(instances('Date palm fronds', palmCrown(height, bend, 56 + index * 21, low), fronds, rows, !low));
   }
 
   const blades = [];
   for (let i = 0; i < 12; i++) {
     const angle = i * 2.39996;
-    const h = .29 + random() * .63;
-    const lean = .14 + random() * .34;
+    const h = 0.32 + random() * 0.68;
+    const lean = 0.14 + random() * 0.36;
     const x = Math.cos(angle), z = Math.sin(angle);
-    blades.push(x * .14, 0, z * .14, x * .1 - z * .062, 0, z * .1 + x * .062, x * lean, h, z * lean);
-    blades.push(x * .14, 0, z * .14, x * lean, h, z * lean, x * .18 + z * .054, .29, z * .18 - x * .054);
+    blades.push(x * 0.14, 0, z * 0.14, x * 0.1 - z * 0.062, 0, z * 0.1 + x * 0.062, x * lean, h, z * lean);
+    blades.push(x * 0.14, 0, z * 0.14, x * lean, h, z * lean, x * 0.18 + z * 0.054, 0.30, z * 0.18 - x * 0.054);
   }
   const reedGeometry = new THREE.BufferGeometry();
   reedGeometry.setAttribute('position', new THREE.Float32BufferAttribute(blades, 3));
   reedGeometry.computeVertexNormals();
-  const reedMaterial = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: .98 });
+  const reedMaterial = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.94 });
   const rows = [];
-  for (let i = 0; i < (low ? 370 : 710); i++) {
-    const coastal = i < (low ? 230 : 470);
-    const z = coastal ? -520 + random() * 922 : -193 + random() * 388;
+  for (let i = 0; i < (low ? 380 : 760); i++) {
+    const coastal = i < (low ? 240 : 510);
+    const z = coastal ? -540 + random() * 960 : -196 + random() * 395;
     const x = coastal
-      ? riverCenter(z) + (i % 5 === 0 ? -1 : 1) * (riverWidth(z) * .49 + 2.8 + random() * 12)
-      : -191 + random() * 388;
-    if (Math.abs(x) < 67 && z > -55 && z < 57 || Math.abs(x) < 14 && z > 47) continue;
-    const scale = coastal ? .74 + random() * 1.09 : .32 + random() * .57;
-    const palette = coastal ? ['#626844', '#7e7e49', '#565f3b'] : ['#7a7350', '#a69359', '#68694a'];
-    rows.push([x, Math.max(-.17, groundHeight(x, z)), z, scale, scale, scale, palette[i % palette.length], random() * TAU]);
+      ? riverCenter(z) + (i % 5 === 0 ? -1 : 1) * (riverWidth(z) * 0.49 + 2.4 + random() * 14)
+      : -195 + random() * 392;
+    if ((Math.abs(x) < 67 && z > -55 && z < 57) || (Math.abs(x) < 17 && z > 47)) continue;
+    const scale = coastal ? 0.78 + random() * 1.15 : 0.34 + random() * 0.58;
+    const palette = coastal ? ['#3f6c38', '#5b7d3c', '#335d32'] : ['#7e7c48', '#b09a56', '#5e6d3d'];
+    rows.push([x, Math.max(-0.17, groundHeight(x, z)), z, scale, scale, scale, palette[i % palette.length], random() * TAU]);
   }
   group.add(instances('Reeds and steppe grasses', reedGeometry, reedMaterial, rows));
 }
@@ -508,8 +975,8 @@ function airborneDust() {
   const random = seededRandom(42776);
   const positions = [];
   const drift = [];
-  for (let i = 0; i < 196; i++) {
-    positions.push(-147 + random() * 294, .5 + random() ** 1.43 * 17, -76 + random() * 274);
+  for (let i = 0; i < 240; i++) {
+    positions.push(-150 + random() * 300, 0.8 + random() ** 1.35 * 34, -85 + random() * 290);
     drift.push(random());
   }
   const geometry = new THREE.BufferGeometry();
@@ -518,6 +985,7 @@ function airborneDust() {
   const material = new THREE.ShaderMaterial({
     depthWrite: false,
     transparent: true,
+    blending: THREE.AdditiveBlending,
     uniforms: { clock: { value: 0 } },
     vertexShader: `
       attribute float drift;
@@ -525,19 +993,20 @@ function airborneDust() {
       varying float light;
       void main() {
         vec3 p = position;
-        p.x += sin(clock * (0.16 + drift * .28) + drift * 79.0) * (1.1 + drift * 2.4);
-        p.y += sin(clock * (0.22 + drift * .29) + drift * 166.0) * .51;
-        p.z += cos(clock * .21 + drift * 91.0) * 2.3;
+        p.x += sin(clock * (0.16 + drift * 0.28) + drift * 79.0) * (1.2 + drift * 2.5);
+        p.y += sin(clock * (0.22 + drift * 0.29) + drift * 166.0) * 0.65;
+        p.z += cos(clock * 0.21 + drift * 91.0) * 2.4;
         vec4 view = modelViewMatrix * vec4(p, 1.0);
         gl_Position = projectionMatrix * view;
-        gl_PointSize = clamp((40.0 + drift * 36.0) / max(1.0, -view.z), 1.0, 3.0);
-        light = (0.11 + drift * .22) * smoothstep(1.8, 9.0, -view.z) * (1.0 - smoothstep(65.0, 151.0, -view.z));
+        gl_PointSize = clamp((46.0 + drift * 42.0) / max(1.0, -view.z), 1.2, 4.0);
+        light = (0.18 + drift * 0.28) * smoothstep(1.8, 9.0, -view.z) * (1.0 - smoothstep(75.0, 175.0, -view.z));
       }
     `,
-    fragmentShader: `varying float light;
+    fragmentShader: `
+      varying float light;
       void main() {
-        float mask = 1.0 - smoothstep(0.03, 0.49, distance(gl_PointCoord, vec2(.5)));
-        gl_FragColor = vec4(.80, .68, .46, light * mask);
+        float mask = 1.0 - smoothstep(0.04, 0.49, distance(gl_PointCoord, vec2(0.5)));
+        gl_FragColor = vec4(1.0, 0.84, 0.52, light * mask);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
@@ -555,7 +1024,7 @@ export function createBabylonLandscape(scene, { quality = 'balanced' } = {}) {
   const previousBackground = scene.background;
   const previousFog = scene.fog;
   const background = HAZE.clone();
-  const fog = new THREE.FogExp2(HAZE, .00195);
+  const fog = new THREE.FogExp2(HAZE, FOG_DENSITY);
   scene.background = background;
   scene.fog = fog;
 
@@ -566,28 +1035,36 @@ export function createBabylonLandscape(scene, { quality = 'balanced' } = {}) {
   const water = riverMesh();
   water.name = 'Euphrates';
   const dust = low ? null : airborneDust();
-  group.add(sky, ground, water);
+  const beams = low ? null : sunBeams();
+  const birds = createSoaringBirds(low);
+
+  group.add(sky, ground, water, birds);
   if (dust) group.add(dust);
+  if (beams) group.add(beams.group);
+
+  const boats = createRiverBoats(group, low);
   distantCity(group, low);
   const wind = { value: 0 };
   vegetation(group, low, wind);
 
-  const sun = new THREE.DirectionalLight('#ffd1a0', 2.55);
-  sun.position.copy(SUN).multiplyScalar(237);
-  sun.target.position.set(0, 0, -12);
+  // Golden-hour three-point atmospheric lighting rig
+  const sun = new THREE.DirectionalLight('#ffd7a3', 2.85);
+  sun.position.copy(SUN).multiplyScalar(235);
+  sun.target.position.set(0, 12, -10);
   sun.position.add(sun.target.position);
   sun.castShadow = true;
   sun.shadow.mapSize.set(low ? 1024 : 2048, low ? 1024 : 2048);
-  sun.shadow.camera.left = sun.shadow.camera.bottom = -158;
-  sun.shadow.camera.right = sun.shadow.camera.top = 158;
+  sun.shadow.camera.left = sun.shadow.camera.bottom = -150;
+  sun.shadow.camera.right = sun.shadow.camera.top = 150;
   sun.shadow.camera.near = 15;
   sun.shadow.camera.far = 420;
-  sun.shadow.normalBias = .065;
-  sun.shadow.bias = -.00014;
-  sun.shadow.radius = 2.6;
-  const reflected = new THREE.DirectionalLight('#ffd7b4', .33);
-  reflected.position.set(76, 31, 140);
-  const fill = new THREE.HemisphereLight('#d5e2e6', '#ba926b', 1.62);
+  sun.shadow.normalBias = 0.04;
+  sun.shadow.bias = -0.0004;
+  sun.shadow.radius = 2.8;
+
+  const reflected = new THREE.DirectionalLight('#ffe0b8', 0.58);
+  reflected.position.set(82, 42, 148);
+  const fill = new THREE.HemisphereLight('#b9dcff', '#c99362', 1.55);
   group.add(sun, sun.target, reflected, fill);
 
   return {
@@ -596,7 +1073,10 @@ export function createBabylonLandscape(scene, { quality = 'balanced' } = {}) {
       const clock = Number.isFinite(time) ? time : 0;
       sky.material.uniforms.clock.value = clock;
       water.material.uniforms.clock.value = clock;
+      birds.material.uniforms.clock.value = clock;
       if (dust) dust.material.uniforms.clock.value = clock;
+      if (beams) beams.material.uniforms.clock.value = clock;
+      boats.update(clock);
       wind.value = clock;
     },
     dispose() {

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkin } from 'three/addons/utils/SkeletonUtils.js';
+import { SuburbFill } from './suburb-fill.js';
 
 const TAU = Math.PI * 2;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -749,10 +750,217 @@ class FlightSound {
     }
   }
 
+  bounceHit(strength) {
+    if (this.context?.state !== 'running' || this.volume <= 0) return;
+    this.thudBuffer ??= groundThud(this.context);
+    const pitch = .95 + Math.random() * .38;
+    this.play(this.thudBuffer, .24 + strength * .46, 0, pitch);
+    if (strength > .25) {
+      this.oofBuffer ??= oof(this.context);
+      this.play(this.oofBuffer, .45 + strength * .35, .02, .92 + Math.random() * .26);
+    }
+  }
+
+  heroSlam(strength) {
+    if (this.context?.state !== 'running' || this.volume <= 0) return;
+    this.thudBuffer ??= groundThud(this.context);
+    this.play(this.thudBuffer, .55 + strength * .45, 0, .68);
+    this.boom(.55 + strength * .45);
+  }
+
   dispose() {
     this.source?.stop();
     this.context?.close().catch(() => {});
   }
+}
+
+function createRagdoll() {
+  const joints = {
+    bodyX: { a: 0, v: 0, min: -24, max: 24, k: 0, d: 1.9 },
+    bodyY: { a: 0, v: 0, min: -24, max: 24, k: 0, d: 1.6 },
+    bodyZ: { a: 0, v: 0, min: -24, max: 24, k: 0, d: 1.8 },
+    torsoX: { a: 0, v: 0, min: -.95, max: 1.05, k: 14, d: 3.1 },
+    torsoY: { a: 0, v: 0, min: -.85, max: .85, k: 12, d: 3.0 },
+    torsoZ: { a: 0, v: 0, min: -.85, max: .85, k: 12, d: 3.0 },
+    headX: { a: 0, v: 0, min: -.95, max: 1.05, k: 18, d: 2.6 },
+    headY: { a: 0, v: 0, min: -1.1, max: 1.1, k: 14, d: 2.8 },
+    headZ: { a: 0, v: 0, min: -.85, max: .85, k: 16, d: 2.6 },
+    lArmX: { a: 0, v: 0, min: -2.9, max: 2.5, k: 7, d: 2.1 },
+    lArmZ: { a: 0, v: 0, min: -2.6, max: .55, k: 8, d: 2.2 },
+    lForeX: { a: 0, v: 0, min: -.15, max: 2.45, k: 9, d: 2.4 },
+    rArmX: { a: 0, v: 0, min: -2.9, max: 2.5, k: 7, d: 2.1 },
+    rArmZ: { a: 0, v: 0, min: -.55, max: 2.6, k: 8, d: 2.2 },
+    rForeX: { a: 0, v: 0, min: -.15, max: 2.45, k: 9, d: 2.4 },
+    lThighX: { a: 0, v: 0, min: -1.65, max: 2.25, k: 8, d: 2.3 },
+    lThighZ: { a: 0, v: 0, min: -1.15, max: .35, k: 10, d: 2.5 },
+    lCalfX: { a: 0, v: 0, min: -2.35, max: .12, k: 9, d: 2.4 },
+    rThighX: { a: 0, v: 0, min: -1.65, max: 2.25, k: 8, d: 2.3 },
+    rThighZ: { a: 0, v: 0, min: -.35, max: 1.15, k: 10, d: 2.5 },
+    rCalfX: { a: 0, v: 0, min: -2.35, max: .12, k: 9, d: 2.4 },
+  };
+  let offsetX = 0;
+  let offsetVX = 0;
+  let settleTilt = -1.52;
+  let settleRoll = .22;
+
+  const rand = (min, max) => min + Math.random() * (max - min);
+
+  function blast(strength, side, wall = false, bounce = false) {
+    const power = (.65 + strength * 1.35) * (bounce ? .72 : 1);
+    if (!bounce) {
+      for (const joint of Object.values(joints)) {
+        joint.a = 0;
+        joint.v = 0;
+      }
+      joints.bodyX.a = wall ? .35 : -1.1;
+      joints.bodyZ.a = side * .45;
+      offsetX = 0;
+      settleTilt = Math.random() < .52 ? -1.52 : 1.48;
+      settleRoll = side * rand(.18, .65);
+    }
+    offsetVX = side * rand(1.1, 2.5) * power * (bounce ? (Math.random() < .5 ? -1 : 1) : 1);
+    joints.bodyX.v += (wall ? rand(7, 13) : rand(-14, -7.5)) * power;
+    joints.bodyY.v += side * rand(5.5, 13.5) * power;
+    joints.bodyZ.v += side * rand(6.5, 14.5) * power * (Math.random() < .35 ? -1 : 1);
+    joints.torsoX.v += rand(-11, 11) * power;
+    joints.torsoY.v += rand(-10, 10) * power;
+    joints.torsoZ.v += rand(-10, 10) * power;
+    joints.headX.v += rand(-18, 18) * power;
+    joints.headY.v += rand(-15, 15) * power;
+    joints.headZ.v += rand(-16, 16) * power;
+    for (const key of ['lArmX', 'rArmX', 'lForeX', 'rForeX', 'lThighX', 'rThighX', 'lCalfX', 'rCalfX']) {
+      joints[key].v += rand(-19, 19) * power;
+    }
+    joints.lArmZ.v += rand(-17, 6) * power;
+    joints.rArmZ.v += rand(-6, 17) * power;
+    joints.lThighZ.v += rand(-11, 5) * power;
+    joints.rThighZ.v += rand(-5, 11) * power;
+  }
+
+  function step(dt, airborne, settling) {
+    const sub = clamp(dt, 0, .05);
+    const dampBoost = settling ? 3.2 : airborne ? .62 : 1.55;
+    offsetVX *= Math.exp(-sub * (airborne ? 1.4 : 4.6));
+    offsetX = clamp(offsetX + offsetVX * sub, -.85, .85);
+
+    for (const [name, j] of Object.entries(joints)) {
+      const isBody = name.startsWith('body');
+      const spring = isBody ? 0 : j.k * (settling ? .25 : .55);
+      const accel = -j.a * spring - j.v * j.d * dampBoost;
+      j.v += accel * sub;
+      j.a += j.v * sub;
+      if (!isBody) {
+        if (j.a < j.min) {
+          j.a = j.min;
+          j.v = Math.abs(j.v) * .48;
+        } else if (j.a > j.max) {
+          j.a = j.max;
+          j.v = -Math.abs(j.v) * .48;
+        }
+      }
+    }
+    if (settling) {
+      joints.bodyX.a = damp(joints.bodyX.a, settleTilt, sub, 5.5);
+      joints.bodyZ.a = damp(joints.bodyZ.a, settleRoll, sub, 5.5);
+      joints.bodyY.v *= Math.exp(-sub * 7);
+    }
+  }
+
+  return { joints, blast, step, get offsetX() { return offsetX; } };
+}
+
+function createFlightSprings() {
+  const channels = {
+    pitchKick: { x: 0, v: 0, k: 24, d: 5.2 },
+    rollSlip: { x: 0, v: 0, k: 18, d: 3.8 },
+    yawDrift: { x: 0, v: 0, k: 14, d: 3.6 },
+    bob: { x: 0, v: 0, k: 16, d: 3.4 },
+    armFlap: { x: 0, v: 0, k: 22, d: 4.4 },
+    brakeLean: { x: 0, v: 0, k: 26, d: 5.8 },
+  };
+  let nextSlipIn = 1.6;
+  let pedalPhase = 0;
+  let wasFlight = false;
+  let wasBraking = false;
+  let wasBoosting = false;
+
+  function impulse(name, amount) {
+    if (channels[name]) channels[name].v += amount;
+  }
+
+  function step(dt, { flight, braking, boosting, speed, acceleration, turnRate, liftInput }) {
+    const sub = clamp(dt, 0, .05);
+    if (flight && !wasFlight) {
+      // Awkward takeoff wobble impulse ("wait, I'm actually floating?!")
+      const side = Math.random() < .5 ? -1 : 1;
+      impulse('pitchKick', -2.6);
+      impulse('rollSlip', side * 3.4);
+      impulse('yawDrift', -side * 2.2);
+      impulse('bob', 2.4);
+      impulse('armFlap', 4.2);
+      nextSlipIn = 1.4 + Math.random() * 1.8;
+    }
+    if (flight && braking && !wasBraking && speed > 18) {
+      // Sudden air-brake heel-dig kick!
+      const brakePower = clamp(speed / 140, .35, 1.35);
+      impulse('pitchKick', 4.6 * brakePower);
+      impulse('armFlap', 5.2 * brakePower);
+      impulse('rollSlip', (Math.random() < .5 ? -1 : 1) * 2.4 * brakePower);
+    }
+    if (flight && boosting && !wasBoosting) {
+      // Unexpected burst of thrust whips legs back & makes arms scramble
+      impulse('pitchKick', -3.2);
+      impulse('armFlap', 2.6);
+    }
+    wasFlight = flight;
+    wasBraking = braking;
+    wasBoosting = boosting;
+
+    const hover = flight ? 1 - ease(12, 95, speed) : 0;
+    const midCruise = flight ? ease(15, 70, speed) * (1 - ease(190, 380, speed)) : 0;
+
+    if (flight) {
+      nextSlipIn -= sub;
+      if (nextSlipIn <= 0) {
+        // Periodic novice balance slip & nervous catch
+        const slipSide = Math.random() < .5 ? -1 : 1;
+        const mag = hover * 1.9 + midCruise * 1.15;
+        if (mag > .15) {
+          impulse('rollSlip', slipSide * mag * (.7 + Math.random() * .7));
+          impulse('yawDrift', -slipSide * mag * .55);
+          impulse('armFlap', mag * 1.65);
+          impulse('bob', (Math.random() - .5) * mag * .9);
+        }
+        nextSlipIn = 1.9 + Math.random() * 2.6;
+      }
+
+      // Pedal / air-tread phase speeds up when climbing, launching, or nervously hovering
+      const pedalRate = (hover * (3.1 + Math.abs(liftInput) * 3.4) + (braking ? 5.2 : 0) + midCruise * 1.6);
+      pedalPhase = (pedalPhase + sub * pedalRate) % TAU;
+    }
+
+    const brakeTarget = flight && braking ? clamp(speed / 45, .25, 1) : 0;
+    const accelKick = flight ? clamp(-acceleration / 140, -.45, .45) : 0;
+    const turnKick = flight ? clamp(-turnRate * .14, -.42, .42) : 0;
+    const liftKick = flight ? clamp(liftInput * .16, -.22, .22) : 0;
+
+    const targets = {
+      pitchKick: accelKick + liftKick * .6,
+      rollSlip: turnKick,
+      yawDrift: turnKick * .6,
+      bob: liftKick,
+      armFlap: Math.abs(turnRate) * .25 + (braking ? .65 : 0),
+      brakeLean: brakeTarget,
+    };
+
+    for (const [name, ch] of Object.entries(channels)) {
+      const a = (targets[name] - ch.x) * ch.k - ch.v * ch.d;
+      ch.v += a * sub;
+      ch.x = clamp(ch.x + ch.v * sub, -1.6, 1.6);
+    }
+  }
+
+  return { channels, step, get pedalPhase() { return pedalPhase; } };
 }
 
 export class AvatarEffects {
@@ -762,9 +970,10 @@ export class AvatarEffects {
     this.suit = makeSuit();
     this.air = makeAir();
     this.sound = new FlightSound();
-    this.camera = new THREE.PerspectiveCamera(38, 1, 0.045, 40);
+    this.camera = new THREE.PerspectiveCamera(38, 1, 0.06, 1600);
     this.effectCamera = new THREE.Camera();
     this.target = new THREE.Vector3();
+    this.suburbFill = new SuburbFill();
     this.renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
     this.renderer.autoClear = false;
     this.renderer.setClearColor(0x000000, 0);
@@ -808,6 +1017,10 @@ export class AvatarEffects {
     this.lastBoom = false;
     this.wasCrashing = false;
     this.crashSide = 1;
+    this.lastRagdollBounces = 0;
+    this.ragdoll = createRagdoll();
+    this.flightSprings = createFlightSprings();
+    this.jumpAge = 0;
     this.resize();
   }
 
@@ -827,9 +1040,18 @@ export class AvatarEffects {
     }
   }
 
-  setQuality(value) {
+  setQuality(value, preset = 'balanced') {
     this.quality = clamp(asNumber(value, 1.5), 0.65, 2);
+    this.suburbFill.setQuality(preset);
     this.resize();
+  }
+
+  setSuburbFillMode(mode) {
+    this.suburbFill.setMode(mode);
+  }
+
+  get suburbFillActive() {
+    return this.suburbFill.active;
   }
 
   setVolume(value) {
@@ -884,6 +1106,7 @@ export class AvatarEffects {
       this.walkWeight = damp(this.walkWeight, moving ? ease(.01, 1.5, groundSpeed) : 0, dt, 13);
       if (moving) this.gait = (this.gait + dt * groundSpeed / strideLength * TAU) % TAU;
       this.flightAge = flight ? this.flightAge + dt : 0;
+      this.jumpAge = jump ? this.jumpAge + dt : 0;
       this.shock = Math.max(0, this.shock - dt * 0.86);
       this.impact = Math.max(0, this.impact - dt * 3.1);
       this.impactAge += dt;
@@ -899,19 +1122,46 @@ export class AvatarEffects {
       const inferredAcceleration = this.previousSpeed !== null && dt > 0 ? (speed - this.previousSpeed) / dt : 0;
       const acceleration = asNumber(state.acceleration, inferredAcceleration);
       this.previousSpeed = speed;
+      const braking = Boolean(state.braking);
+      const liftInput = clamp(asNumber(state.liftInput), -1, 1);
+      this.flightSprings.step(dt, {
+        flight, braking, boosting: Boolean(state.boosting),
+        speed, acceleration, turnRate, liftInput,
+      });
       const thrust = flight ? clamp(acceleration / 115, state.boosting ? .24 : 0, 1) : 0;
       this.surge = damp(this.surge, thrust, dt, thrust > this.surge ? 6.5 : 2.9);
       const wearDelta = this.previousWear === null ? 0 : Math.max(0, wear - this.previousWear);
       const impact = state.impact === true ? 1 : clamp(asNumber(state.impact, wearDelta * 3), 0, 1);
+      const crashStyle = state.crashStyle ?? 'ragdoll';
+      const ragdollBounces = Math.max(0, asNumber(state.ragdollBounces));
       const crashStarted = crashing && !this.wasCrashing;
       const hardContact = !crashing && impact > this.previousImpact + .08;
       if (crashStarted || hardContact) {
         this.impact = crashing ? Math.max(crashStrength, impact) : impact;
         this.impactAge = 0;
-        if (crashing) this.crashSide = bank < -.05 || (Math.abs(bank) <= .05 && Math.sin(this.time * 2.1) < 0) ? -1 : 1;
+        if (crashing) {
+          this.crashSide = bank < -.05 || (Math.abs(bank) <= .05 && Math.sin(this.time * 2.1) < 0) ? -1 : 1;
+          this.lastRagdollBounces = ragdollBounces;
+        }
         this.wallContact = state.impactKind === 'wall';
-        this.sound.hit(this.impact, crashing);
+        if (crashStarted && crashStyle === 'superhero' && !this.wallContact) {
+          this.shock = Math.max(this.shock, .55 + crashStrength * .45);
+          this.sound.heroSlam(this.impact);
+        } else {
+          if (crashStarted && crashStyle === 'ragdoll') {
+            this.ragdoll.blast(crashStrength, this.crashSide, this.wallContact, false);
+          }
+          this.sound.hit(this.impact, crashing);
+        }
+      } else if (crashing && crashStyle === 'ragdoll' && ragdollBounces > this.lastRagdollBounces) {
+        const bounceStrength = clamp(crashStrength * (1 - crashProgress * .75), .22, 1);
+        this.impact = Math.max(this.impact, bounceStrength * .78);
+        this.impactAge = 0;
+        this.ragdoll.blast(bounceStrength, this.crashSide, false, true);
+        this.sound.bounceHit(bounceStrength);
+        this.lastRagdollBounces = ragdollBounces;
       }
+      if (!crashing) this.lastRagdollBounces = 0;
       this.wasCrashing = crashing;
       this.previousImpact = impact;
       this.previousWear = wear;
@@ -937,10 +1187,12 @@ export class AvatarEffects {
       this.camera.updateProjectionMatrix();
     }
     this.camera.up.copy(UP);
+    const braking = Boolean(state.braking);
+    const liftInput = clamp(asNumber(state.liftInput), -1, 1);
     if (firstPerson) {
       this.camera.position.set(jolt * .35 + gustJolt * .23, -jolt * .48 + gustJolt * .14, 0.2);
       this.target.set(0, 0, -1);
-      this.poseFirstPerson(chaseRate, { flight, drop, jump, moving, running, bank, turbulence, crashing, crashProgress, speed, verticalSpeed, turnRate });
+      this.poseFirstPerson(chaseRate, { flight, drop, jump, moving, running, bank, turbulence, crashing, crashProgress, speed, verticalSpeed, turnRate, braking, liftInput });
       if (this.pilot.ready) this.pilot.update(wear, true);
       else firstPersonDraw.update();
     } else {
@@ -953,11 +1205,22 @@ export class AvatarEffects {
         this.camera.position.set((flight ? .77 : .48) + jolt + gustJolt, (flight ? 1.32 : 1.16) + jolt, flight ? 4.8 : 5.85);
         this.target.set(0, flight ? .31 : .52 - (crashing ? .27 * (1 - ease(.57, .98, crashProgress)) : 0), 0);
       }
-      if (crashing) this.poseCrash(crashProgress, crashStrength, state.crashPhase);
-      else this.poseChase(chaseRate, {
-        flight, drop, jump, moving, bank, pitch, speed, turbulence, travelPitch, verticalSpeed, turnRate,
-        strideLength, runBlend, groundSpeed, forward: asNumber(state.forwardSpeed, groundSpeed), strafe: asNumber(state.sideSpeed),
-      });
+      if (crashing) {
+        const crashStyle = state.crashStyle ?? 'ragdoll';
+        if (crashStyle === 'superhero' && !this.wallContact) {
+          this.poseSuperheroLanding(crashProgress, crashStrength);
+        } else if (crashStyle === 'ragdoll') {
+          this.poseRagdollCrash(chaseRate, crashProgress, crashStrength, state.crashPhase, asNumber(state.heightAboveSurface));
+        } else {
+          this.poseCrash(crashProgress, crashStrength, state.crashPhase);
+        }
+      } else {
+        this.poseChase(chaseRate, {
+          flight, drop, jump, moving, bank, pitch, speed, turbulence, travelPitch, verticalSpeed, turnRate,
+          braking, boosting: Boolean(state.boosting), liftInput,
+          strideLength, runBlend, groundSpeed, forward: asNumber(state.forwardSpeed, groundSpeed), strafe: asNumber(state.sideSpeed),
+        });
+      }
       if (this.pilot.ready) this.pilot.update(wear);
       else chaseDraw.update();
     }
@@ -976,8 +1239,26 @@ export class AvatarEffects {
     uniforms.turbulence.value = turbulence;
     uniforms.heightFade.value = atmosphere;
     uniforms.tilt.value = bank;
+    const suburbVisible = this.suburbFill.update(dt, {
+      googleActive: Boolean(state.googleActive),
+      inRealm: Boolean(state.inRealm),
+      heightAboveSurface: asNumber(state.heightAboveSurface),
+      worldView: state.worldView,
+      tiles: state.suburbTiles,
+      paused,
+    });
+
     this.renderer.clear();
-    this.renderer.render(this.scene, this.camera);
+    if (suburbVisible && firstPerson) {
+      this.suburbFill.renderFirstPerson(this.renderer, this.camera.aspect, state.worldView);
+      this.renderer.clearDepth();
+      this.renderer.render(this.scene, this.camera);
+    } else {
+      if (suburbVisible) {
+        this.suburbFill.mountInChaseScene(this.scene, FOOT_LEVEL, state.worldView?.bodyHeading ?? 0);
+      }
+      this.renderer.render(this.scene, this.camera);
+    }
     if (speedEffects && (uniforms.flow.value > .005 || this.shock > 0 || this.impact > 0 || uniforms.dust.value > 0)) {
       this.renderer.render(this.air.scene, this.effectCamera);
     }
@@ -994,63 +1275,227 @@ export class AvatarEffects {
     this.shadow.material.uniforms.opacity.value = .43 * (1 - ease(.12, 4.9, height));
   }
 
-  poseChase(dt, { flight, drop, jump, bank, pitch, speed, turbulence, travelPitch, verticalSpeed, turnRate, strideLength, runBlend, groundSpeed, forward, strafe }) {
+  poseChase(dt, { flight, drop, jump, bank, pitch, speed, turbulence, travelPitch, verticalSpeed, turnRate, braking, boosting, liftInput, strideLength, runBlend, groundSpeed, forward, strafe }) {
     if (!flight && !drop && !jump) {
       this.poseGround(dt, { bank, pitch, strideLength, runBlend, groundSpeed, forward, strafe });
       return;
     }
     const { body, torso, head, chaseArms, legs } = this.suit;
-    const hover = flight ? 1 - ease(10, 105, speed) : 0;
-    const streak = flight ? ease(135, 430, speed) : 0;
-    const descend = clamp(-verticalSpeed / 42, -1, 1);
-    const launch = flight ? 1 - ease(.04, .55, this.flightAge) : 0;
-    const wobble = hover * (Math.sin(this.time * 2.65) * .64 + Math.sin(this.time * 5.9 + 1.2) * .27);
-    const correction = hover * clamp(-bank * .75 - turnRate * .37 + wobble, -1, 1);
-    const fallingRoll = turbulence * (Math.sin(this.time * 6.1) + Math.sin(this.time * 9.1 + 1.3) * .37);
-    const fallingPitch = turbulence * (Math.sin(this.time * 7.3) + Math.sin(this.time * 12.2 + 2.1) * .29);
-    const travelTilt = clamp(travelPitch, -1.13, 1.13);
-    const cruiseTilt = lerp(-1.27, -1.53, streak) + travelTilt * (.78 + streak * .22);
-    const flightTilt = lerp(cruiseTilt, -.22 - descend * .19 + wobble * .13, hover);
-    const bodyTilt = flight ? flightTilt + launch * .35 + this.surge * -.14 : drop ? -.74 + fallingPitch * .40 + travelTilt * .11 : -.25;
-    const delay = flight ? 8 + streak * 6 : 12;
-    body.position.x = damp(body.position.x, fallingRoll * .18 + correction * .11, dt, delay);
-    body.position.y = damp(body.position.y, -.27 - (flight ? lerp(.085, .02, hover) + this.surge * .055 : 0) + hover * Math.sin(this.time * 3.1) * .039 - launch * .13, dt, delay);
-    body.position.z = damp(body.position.z, launch * .10 - this.surge * .12 * Number(flight), dt, delay);
-    body.rotation.x = damp(body.rotation.x, bodyTilt, dt, delay);
-    body.rotation.y = damp(body.rotation.y, flight ? -turnRate * .13 + wobble * .25 : fallingPitch * .32, dt, delay);
-    body.rotation.z = damp(body.rotation.z, -bank * (.56 + streak * .27) + fallingRoll * .55 + correction * .24, dt, delay);
-    torso.rotation.set(damp(torso.rotation.x, -launch * .17, dt), damp(torso.rotation.y, bank * .10, dt), damp(torso.rotation.z, -correction * .15, dt));
-    head.rotation.x = damp(head.rotation.x, flight ? lerp(.37 - travelTilt * .22, -.12 - pitch * .22, hover) : drop ? .17 - fallingPitch * .24 : -.08, dt, 9);
-    head.rotation.y = damp(head.rotation.y, -bank * .26 - turnRate * .10 - correction * .19, dt, 9);
-    head.rotation.z = damp(head.rotation.z, fallingRoll * -.16 - correction * .15, dt, 9);
+    const t = this.time;
+
+    // 1. Dynamic velocity-driven jump (takeoff drive -> apex hang -> landing scramble)
+    if (jump) {
+      const rise = clamp(verticalSpeed / 5.5, -1.2, 1.1);
+      const falling = clamp(-verticalSpeed / 7.5, 0, 1);
+      const apex = 1 - Math.min(1, Math.abs(verticalSpeed) / 3.2);
+      const cycle = Math.sin(this.jumpAge * 9.5) * falling;
+      const lateral = clamp(strafe / 8, -1, 1);
+      const rate = 13;
+
+      body.position.x = damp(body.position.x, lateral * .09, dt, rate);
+      body.position.y = damp(body.position.y, -.24 + rise * .06 - falling * .05, dt, rate);
+      body.position.z = damp(body.position.z, -.04 * rise, dt, rate);
+      body.rotation.x = damp(body.rotation.x, -.12 + rise * .14 - falling * .22, dt, rate);
+      body.rotation.y = damp(body.rotation.y, -lateral * .16, dt, rate);
+      body.rotation.z = damp(body.rotation.z, -bank * .24 - lateral * .14, dt, rate);
+
+      torso.rotation.set(
+        damp(torso.rotation.x, -.10 - falling * .14 + apex * .06, dt, rate),
+        damp(torso.rotation.y, .16 * (1 - falling * .5), dt, rate),
+        damp(torso.rotation.z, -lateral * .12, dt, rate),
+      );
+      head.rotation.set(
+        damp(head.rotation.x, rise * .14 - falling * .26, dt, 10),
+        damp(head.rotation.y, -bank * .24, dt, 10),
+        damp(head.rotation.z, lateral * .08, dt, 10),
+      );
+
+      for (let index = 0; index < 2; index++) {
+        const side = index === 0 ? -1 : 1;
+        const arm = chaseArms[index];
+        const leg = legs[index];
+        const lead = index === 0 ? 1 : -1;
+        const armUp = .42 * rise + (falling * (.95 + cycle * side * .55)) + apex * .35;
+        const armSpread = .36 + apex * .28 + falling * .48 + Math.abs(cycle) * .16;
+        const elbowBend = .92 - falling * .24 + lead * .18 * rise;
+        const thighAngle = lead > 0
+          ? lerp(.84, .42 + cycle * .48, falling)
+          : lerp(-.18, .38 - cycle * .48, falling);
+        const kneeBend = lead > 0
+          ? -lerp(1.22, .62 + Math.max(0, -cycle) * .45, falling)
+          : -lerp(.46, .58 + Math.max(0, cycle) * .45, falling);
+
+        arm.upper.rotation.x = damp(arm.upper.rotation.x, armUp + lead * .35 * Math.max(0, rise), dt, rate);
+        arm.upper.rotation.y = damp(arm.upper.rotation.y, -side * (.12 + falling * .18), dt, rate);
+        arm.upper.rotation.z = damp(arm.upper.rotation.z, side * armSpread, dt, rate);
+        arm.fore.rotation.x = damp(arm.fore.rotation.x, clamp(elbowBend, .12, 1.85), dt, rate);
+        leg.thigh.rotation.x = damp(leg.thigh.rotation.x, thighAngle, dt, rate);
+        leg.thigh.rotation.z = damp(leg.thigh.rotation.z, side * (.09 + falling * .14), dt, rate);
+        leg.calf.rotation.x = damp(leg.calf.rotation.x, clamp(kneeBend, -1.9, -.08), dt, rate);
+        leg.foot.rotation.x = damp(leg.foot.rotation.x, -.24 * rise + .14 * falling, dt, rate);
+        leg.foot.rotation.z = damp(leg.foot.rotation.z, 0, dt, rate);
+      }
+      return;
+    }
+
+    // 2. Panicked freefall / ragdoll dive (flailing arms, bicycling legs, tumbling torso)
+    if (drop) {
+      const panic = clamp(turbulence + .42, .42, 1.15);
+      const fallRoll = panic * (Math.sin(t * 5.8) * .55 + Math.sin(t * 10.3 + 1.4) * .24);
+      const fallPitch = panic * (Math.sin(t * 6.9 + .4) * .42 + Math.sin(t * 12.7 + 2.2) * .18);
+      const rate = 13;
+
+      body.position.x = damp(body.position.x, fallRoll * .22, dt, rate);
+      body.position.y = damp(body.position.y, -.28 + Math.sin(t * 8.2) * .05 * panic, dt, rate);
+      body.position.z = damp(body.position.z, 0, dt, rate);
+      body.rotation.x = damp(body.rotation.x, -.68 + fallPitch * .48 + clamp(travelPitch, -1, .6) * .14, dt, rate);
+      body.rotation.y = damp(body.rotation.y, fallPitch * .38 + Math.sin(t * 4.4) * .22 * panic, dt, rate);
+      body.rotation.z = damp(body.rotation.z, -bank * .42 + fallRoll * .72, dt, rate);
+
+      torso.rotation.set(
+        damp(torso.rotation.x, .16 + fallPitch * .24, dt, rate),
+        damp(torso.rotation.y, Math.sin(t * 7.6) * .32 * panic, dt, rate),
+        damp(torso.rotation.z, fallRoll * -.28, dt, rate),
+      );
+      head.rotation.set(
+        damp(head.rotation.x, .24 - fallPitch * .34, dt, 10),
+        damp(head.rotation.y, Math.sin(t * 6.2 + .9) * .46 * panic, dt, 10),
+        damp(head.rotation.z, -fallRoll * .28, dt, 10),
+      );
+
+      for (let index = 0; index < 2; index++) {
+        const side = index === 0 ? -1 : 1;
+        const arm = chaseArms[index];
+        const leg = legs[index];
+        const windmill = Math.sin(t * (10.4 + index * 2.3) + index * 2.9) * panic;
+        const kick = Math.sin(t * (8.6 + index * 1.9) + index * 3.1) * panic;
+        arm.upper.rotation.x = damp(arm.upper.rotation.x, -.42 + windmill * 1.35, dt, rate);
+        arm.upper.rotation.y = damp(arm.upper.rotation.y, side * (.22 + windmill * .35), dt, rate);
+        arm.upper.rotation.z = damp(arm.upper.rotation.z, side * (1.08 + Math.cos(t * (9.2 + index * 2.1)) * .44 * panic), dt, rate);
+        arm.fore.rotation.x = damp(arm.fore.rotation.x, clamp(.78 - windmill * .48, .12, 1.85), dt, rate);
+        leg.thigh.rotation.x = damp(leg.thigh.rotation.x, .22 + kick * .72, dt, rate);
+        leg.thigh.rotation.z = damp(leg.thigh.rotation.z, side * (.24 + Math.abs(kick) * .16), dt, rate);
+        leg.calf.rotation.x = damp(leg.calf.rotation.x, clamp(-.72 + kick * .55, -1.9, -.1), dt, rate);
+        leg.foot.rotation.x = damp(leg.foot.rotation.x, -.18 + kick * .28, dt, rate);
+        leg.foot.rotation.z = damp(leg.foot.rotation.z, 0, dt, rate);
+      }
+      return;
+    }
+
+    // 3. Novice Superhero Flight: awkward air-treading takeoff -> tightrope hover -> wobbly wing-flap cruise -> white-knuckle boost + air-brake skid
+    const sp = this.flightSprings.channels;
+    const pedal = this.flightSprings.pedalPhase;
+    const hover = 1 - ease(14, 96, speed);
+    const streak = ease(185, 450, speed) * (boosting ? 1 : .82);
+    const cruise = (1 - hover) * (1 - streak);
+    const launch = 1 - ease(.08, 1.35, this.flightAge);
+    const brake = clamp(sp.brakeLean.x, 0, 1);
+    const descend = clamp(-verticalSpeed / 40, -1, 1);
+    const buffet = (streak * .55 + (boosting ? .45 : 0)) * (Math.sin(t * 27) * .55 + Math.sin(t * 41 + 1.3) * .45);
+
+    // Layered organic novice wobble (never a single robotic sine wave)
+    const noviceSway = (hover * .85 + cruise * .36) * (
+      Math.sin(t * 2.35) * .52 + Math.sin(t * 5.15 + 1.7) * .28 + Math.sin(t * 1.15 + .4) * .22
+    );
+    const catchBalance = clamp(sp.rollSlip.x * .95 + noviceSway * .55 - bank * .45 - turnRate * .28, -1.35, 1.35);
+    const flap = clamp(sp.armFlap.x, -.6, 1.4);
+
+    // Body attitude: upright & slightly off-balance in hover -> tentative 65-75° forward lean in cruise -> horizontal in boost -> heels-out pitch back when braking!
+    const travelTilt = clamp(travelPitch, -1.05, 1.05);
+    const fastTilt = lerp(-1.18, -1.48, streak) + travelTilt * (.68 + streak * .24);
+    const hoverTilt = -.16 - descend * .18 + noviceSway * .12 - liftInput * .14;
+    const baseTilt = lerp(fastTilt, hoverTilt, hover);
+    const bodyTilt = baseTilt + launch * (.42 + Math.sin(pedal) * .10) + brake * .98 + sp.pitchKick.x * .26 - this.surge * .14;
+
+    const rate = 9.5 + streak * 4.5 + brake * 3;
+    const floatBob = hover * (Math.sin(t * 2.9) * .048 + Math.sin(t * 4.7 + 1.1) * .022) + sp.bob.x * .08;
+    body.position.x = damp(body.position.x, catchBalance * .14 + sp.rollSlip.x * .09, dt, rate);
+    body.position.y = damp(body.position.y, -.26 - lerp(.075, .01, hover) + floatBob - launch * .10 + brake * .06 - this.surge * .05, dt, rate);
+    body.position.z = damp(body.position.z, launch * .12 + brake * .18 - this.surge * .12, dt, rate);
+    body.rotation.x = damp(body.rotation.x, bodyTilt, dt, rate);
+    body.rotation.y = damp(body.rotation.y, -turnRate * .18 + sp.yawDrift.x * .34 + noviceSway * .22 + brake * .16, dt, rate);
+    body.rotation.z = damp(body.rotation.z, -bank * (.64 + cruise * .24 + streak * .18) + catchBalance * .32 + buffet * .045, dt, rate);
+
+    // Expressive spine counter-twist & nervous hunch
+    torso.rotation.set(
+      damp(torso.rotation.x, -launch * .22 + brake * .28 - cruise * .12 + sp.pitchKick.x * .16, dt, rate),
+      damp(torso.rotation.y, bank * .22 + sp.yawDrift.x * -.26 + Math.sin(pedal) * (hover * .12 + launch * .22), dt, rate),
+      damp(torso.rotation.z, -catchBalance * .24 + bank * .14, dt, rate),
+    );
+
+    // Nervous head glances: glances down briefly on takeoff, checks around in hover, cranes forward in fast flight
+    const hoverLookAround = hover * Math.sin(t * 1.45 + Math.cos(t * .6)) * .28;
+    const headPitch = lerp(.44 - travelTilt * .18, -.16 - pitch * .22 - launch * .28, hover) + brake * -.34;
+    head.rotation.x = damp(head.rotation.x, headPitch + buffet * .035, dt, 10);
+    head.rotation.y = damp(head.rotation.y, -bank * .34 - turnRate * .16 - catchBalance * .22 + hoverLookAround, dt, 10);
+    head.rotation.z = damp(head.rotation.z, -catchBalance * .20 + bank * .12, dt, 10);
 
     for (let index = 0; index < 2; index++) {
       const side = index === 0 ? -1 : 1;
       const arm = chaseArms[index];
       const leg = legs[index];
-      const armFlail = Math.sin(this.time * (9.2 + index * 2.9) + index * 2.4) * turbulence;
-      const legFlail = Math.sin(this.time * (7.4 + index * 1.8) + index * 3.4) * turbulence;
-      const balance = (Math.sin(this.time * (3.1 + index * .55) + index * 2.3) * .53 + correction * side * .67) * hover;
-      const reach = index === 0 ? lerp(-2.14, -3.08, streak) : lerp(-2.06, -.21, streak);
-      const swing = flight ? lerp(reach, .26 + side * .25 + balance * .73, hover) + launch * .48
-        : drop ? -.18 + armFlail * 1.1 : side * .68 - .35;
-      const spread = flight ? lerp(lerp(.34, .11, streak), .69 + side * .13 + balance * .35, hover)
-        : drop ? .96 + armFlail * .48 : .28;
-      const elbow = flight ? lerp(index === 0 ? lerp(-.42, -.09, streak) : -.44, 1.02 + balance * .55, hover)
-        : drop ? .72 - armFlail * .56 : .86;
-      const thigh = flight ? lerp(side * .07, .23 + side * .17 + balance * .34 + descend * .12, hover) + launch * (.42 - side * .20)
-        : drop ? side * .10 + legFlail * .45 : .41 + side * .38;
-      const knee = flight ? -lerp(.12, .51 + side * .20 + balance * .21, hover) - launch * .62
-        : drop ? -.58 - index * .19 + legFlail * .45 : -.73 - side * .29;
-      arm.upper.rotation.x = damp(arm.upper.rotation.x, swing, dt, delay);
-      arm.upper.rotation.y = damp(arm.upper.rotation.y, -balance * side * .33, dt, delay);
-      arm.upper.rotation.z = damp(arm.upper.rotation.z, side * spread, dt, delay);
-      arm.fore.rotation.x = damp(arm.fore.rotation.x, elbow, dt, delay);
-      leg.thigh.rotation.x = damp(leg.thigh.rotation.x, thigh, dt, delay);
-      leg.thigh.rotation.z = damp(leg.thigh.rotation.z, side * (drop ? .22 : lerp(.06, .18 + balance * .12, hover)), dt, delay);
-      leg.calf.rotation.x = damp(leg.calf.rotation.x, knee, dt, delay);
-      leg.foot.rotation.x = damp(leg.foot.rotation.x, -.10 + hover * .34 - streak * .15, dt, delay);
-      leg.foot.rotation.z = damp(leg.foot.rotation.z, 0, dt, delay);
+
+      // Out-of-sync novice arm paddling / wing-flapping / balance recovery
+      const paddle = Math.sin(t * (3.6 + index * .75) + index * 2.5) * (hover * .58 + launch * .55);
+      const wingSteer = (cruise * .55 + hover * .35) * (-bank * side * .62 - turnRate * side * .24);
+      const slipReact = catchBalance * side * .68 + flap * (.36 + index * .12);
+      const tread = Math.sin(pedal + index * Math.PI);
+
+      // Arm pitch: hover (arms forward/out paddling) -> cruise (arms wide gliding/steering) -> boost (one fist out, one rudder arm!)
+      const hoverArmX = .36 + side * .16 + paddle * .62 + slipReact * .48 + Math.max(0, liftInput) * .25;
+      const cruiseArmX = -1.38 + side * .22 + wingSteer * .55 + sp.pitchKick.x * .45;
+      const boostArmX = index === 0 ? -2.92 + buffet * .08 : -.48 - this.surge * .25 + buffet * .12;
+      const flyArmX = lerp(lerp(cruiseArmX, boostArmX, streak), hoverArmX, hover);
+      const armX = flyArmX + launch * (.55 + tread * .38) + brake * (1.28 + Math.sin(t * 14 + index * 2.8) * .42);
+
+      // Arm spread: wide tightrope arms in hover & cruise, tighter in boost, huge flare when braking or slipping!
+      const hoverSpread = .84 + Math.abs(paddle) * .24 + Math.max(0, slipReact) * .36 + Math.sin(t * (4.1 + index * .9)) * .12;
+      const cruiseSpread = .72 + wingSteer * .26 + Math.abs(sp.rollSlip.x) * .28;
+      const boostSpread = index === 0 ? .12 : .34 + Math.abs(bank) * .25;
+      const armSpread = clamp(
+        lerp(lerp(cruiseSpread, boostSpread, streak), hoverSpread, hover)
+        + launch * .34 + brake * .48 + flap * .22,
+        .08, 1.48,
+      );
+
+      // Elbow flexion: always anatomically natural (>= 0.08), relaxed & bent while hovering/cruising
+      const hoverElbow = 1.08 + paddle * .38 - slipReact * .22;
+      const cruiseElbow = .64 + index * .14 + Math.abs(bank) * .22;
+      const boostElbow = index === 0 ? .14 : .52 + Math.abs(bank) * .20;
+      const elbow = clamp(
+        lerp(lerp(cruiseElbow, boostElbow, streak), hoverElbow, hover) + launch * .25 - brake * .28,
+        .08, 1.85,
+      );
+
+      // Legs: dangling & gently treading air in hover, uneven knee tuck in mid-cruise, heels kicked forward when braking!
+      const hoverThigh = .32 + (index === 0 ? .16 : -.04) + tread * (.28 + Math.abs(liftInput) * .24 + launch * .35) + descend * .16;
+      const cruiseThigh = (index === 0 ? .24 : -.06) + Math.sin(t * 3.2 + index * 2.2) * .12 - this.surge * .18;
+      const boostThigh = side * .06 - .08 + buffet * .06;
+      const thighX = lerp(lerp(cruiseThigh, boostThigh, streak), hoverThigh, hover) + brake * (.88 + side * .12);
+
+      const hoverKnee = -.58 - (index === 0 ? .26 : .06) - Math.max(0, tread) * (.38 + launch * .45);
+      const cruiseKnee = -(index === 0 ? .52 : .28) + Math.sin(t * 3.8 + index * 2.5) * .10;
+      const boostKnee = -.14 - (index === 0 ? .08 : .02) + buffet * .04;
+      const kneeX = clamp(
+        lerp(lerp(cruiseKnee, boostKnee, streak), hoverKnee, hover) - brake * .24,
+        -1.92, -.06,
+      );
+
+      const legSpread = side * clamp(
+        lerp(lerp(.12, .05, streak), .18 + Math.abs(catchBalance) * .12, hover) + brake * .16,
+        .03, .42,
+      );
+
+      arm.upper.rotation.x = damp(arm.upper.rotation.x, armX, dt, rate);
+      arm.upper.rotation.y = damp(arm.upper.rotation.y, -side * (hover * .24 + cruise * .16) - paddle * side * .28, dt, rate);
+      arm.upper.rotation.z = damp(arm.upper.rotation.z, side * armSpread, dt, rate);
+      arm.fore.rotation.x = damp(arm.fore.rotation.x, elbow, dt, rate);
+
+      leg.thigh.rotation.x = damp(leg.thigh.rotation.x, thighX, dt, rate);
+      leg.thigh.rotation.z = damp(leg.thigh.rotation.z, legSpread - bank * .14 * cruise, dt, rate);
+      leg.calf.rotation.x = damp(leg.calf.rotation.x, kneeX, dt, rate);
+      leg.foot.rotation.x = damp(leg.foot.rotation.x, lerp(-.28, -.16, hover) + brake * .48 + tread * .12 * hover, dt, rate);
+      leg.foot.rotation.z = damp(leg.foot.rotation.z, 0, dt, rate);
     }
   }
 
@@ -1058,6 +1503,10 @@ export class AvatarEffects {
     const { body, torso, head, chaseArms, legs } = this.suit;
     const gait = this.gait;
     const weight = this.walkWeight;
+    const idle = 1 - weight;
+    const breath = Math.sin(this.time * 1.85) * idle;
+    const sway = Math.sin(this.time * .72) * idle;
+    const lookAround = (Math.sin(this.time * .58) * .19 + Math.sin(this.time * .27 + 1.4) * .12) * idle;
     const stance = lerp(.67, .48, runBlend);
     const lateral = Math.sin(gait) * weight;
     const step = Math.cos(gait);
@@ -1065,16 +1514,21 @@ export class AvatarEffects {
     const sideMotion = clamp(strafe / Math.max(.1, groundSpeed), -1, 1);
     const bracing = this.impact * (this.wallContact ? 1.18 : .75);
     const h = runBlend * .13 * (Math.abs(step) ** 5);
-    body.position.x = damp(body.position.x, .027 * (1 - weight) + lateral * .07, dt);
-    body.position.y = damp(body.position.y, -.29 - weight * (.077 + runBlend * .069) + h - bracing * .17, dt);
+
+    body.position.x = damp(body.position.x, (.024 + sway * .022) * idle + lateral * .07, dt);
+    body.position.y = damp(body.position.y, -.29 + breath * .007 - weight * (.077 + runBlend * .069) + h - bracing * .17, dt);
     body.position.z = damp(body.position.z, -this.surge * .025, dt);
     body.rotation.x = damp(body.rotation.x, weight * front * lerp(-.035, -.20, runBlend) + bracing * (this.wallContact ? .41 : -.35), dt);
-    body.rotation.y = damp(body.rotation.y, -sideMotion * weight * .27 + lateral * .13, dt);
-    body.rotation.z = damp(body.rotation.z, -lateral * .078 - bank * .16 - sideMotion * weight * .09, dt);
-    torso.rotation.set(damp(torso.rotation.x, bracing * -.14, dt), damp(torso.rotation.y, -lateral * .27, dt), damp(torso.rotation.z, lateral * .11, dt));
-    head.rotation.x = damp(head.rotation.x, -pitch * .14 + bracing * .30, dt);
-    head.rotation.y = damp(head.rotation.y, bank * -.28 + (1 - weight) * Math.sin(this.time * .7) * .13, dt);
-    head.rotation.z = damp(head.rotation.z, -lateral * .045, dt);
+    body.rotation.y = damp(body.rotation.y, -sideMotion * weight * .27 + lateral * .13 + sway * .06, dt);
+    body.rotation.z = damp(body.rotation.z, -lateral * .078 - bank * .16 - sideMotion * weight * .09 + sway * .028, dt);
+    torso.rotation.set(
+      damp(torso.rotation.x, bracing * -.14 + breath * .026, dt),
+      damp(torso.rotation.y, -lateral * .27 - sway * .05, dt),
+      damp(torso.rotation.z, lateral * .11 - sway * .032, dt),
+    );
+    head.rotation.x = damp(head.rotation.x, -pitch * .14 + bracing * .30 + breath * .025, dt);
+    head.rotation.y = damp(head.rotation.y, bank * -.28 + lookAround, dt);
+    head.rotation.z = damp(head.rotation.z, -lateral * .045 + sway * .03, dt);
     this.inverseBody.copy(body.quaternion).invert();
 
     for (let index = 0; index < 2; index++) {
@@ -1086,7 +1540,8 @@ export class AvatarEffects {
       // The support foot moves backwards in body-space at the actual ground speed.
       const travel = (phase < stance ? strideLength * (stance / 2 - phase) : strideLength * stance * (ease(0, 1, swing) - .5)) * weight;
       const stepHeight = (Math.sin(swing * Math.PI) ** 1.55) * lerp(.13, .36, runBlend) * weight;
-      const ankle = this.ankleTarget.set(side * .129 + sideMotion * travel, FOOT_LEVEL + .062 + stepHeight, -front * travel + side * .024 * (1 - weight));
+      const idleFootZ = (index === 0 ? -.045 : .035) * idle;
+      const ankle = this.ankleTarget.set(side * (.129 + .014 * idle) + sideMotion * travel, FOOT_LEVEL + .062 + stepHeight, -front * travel + idleFootZ);
       ankle.sub(body.position).applyQuaternion(this.inverseBody);
       ankle.x -= side * .102;
       ankle.y += .004;
@@ -1101,11 +1556,97 @@ export class AvatarEffects {
       const heel = phase < stance ? (1 - ease(0, .11, phase)) * -.19 + ease(stance - .16, stance, phase) * .27 : Math.sin(swing * TAU) * .21;
       leg.foot.rotation.x = heel * weight * front - body.rotation.x - hip + knee;
       leg.foot.rotation.z = -body.rotation.z - leg.thigh.rotation.z;
-      arm.upper.rotation.x = damp(arm.upper.rotation.x, -Math.cos(phase * TAU) * weight * front * lerp(.44, .83, runBlend) + bracing * 1.03 + .065, dt);
-      arm.upper.rotation.y = damp(arm.upper.rotation.y, side * bracing * -.26, dt);
-      arm.upper.rotation.z = damp(arm.upper.rotation.z, side * (.11 + weight * .05 + bracing * .34), dt);
-      arm.fore.rotation.x = damp(arm.fore.rotation.x, .19 + weight * lerp(.19, .92, runBlend) + bracing * .29, dt);
+      const idleArmDrift = (Math.sin(this.time * 1.35 + index * 1.9) * .035 + breath * .02) * idle;
+      arm.upper.rotation.x = damp(arm.upper.rotation.x, -Math.cos(phase * TAU) * weight * front * lerp(.44, .83, runBlend) + bracing * 1.03 + .075 + idleArmDrift, dt);
+      arm.upper.rotation.y = damp(arm.upper.rotation.y, side * (bracing * -.26 + .06 * idle), dt);
+      arm.upper.rotation.z = damp(arm.upper.rotation.z, side * (.13 + breath * .018 + weight * .05 + bracing * .34), dt);
+      arm.fore.rotation.x = damp(arm.fore.rotation.x, .26 + (index === 0 ? .06 : 0) * idle + weight * lerp(.19, .92, runBlend) + bracing * .29, dt);
     }
+  }
+
+  poseRagdollCrash(dt, progress, strength, phase, heightAboveSurface) {
+    const { body, torso, head, chaseArms, legs } = this.suit;
+    const settling = phase === 'stunned' || progress >= .58;
+    const rise = ease(.78, 1, progress);
+    const plant = ease(.76, .87, progress) * (1 - ease(.88, 1, progress));
+    const ragdollWeight = 1 - rise;
+    const airborne = heightAboveSurface > .22 && !settling;
+
+    if (dt > 0 && rise < .98) {
+      this.ragdoll.step(dt, airborne, settling);
+    }
+    const j = this.ragdoll.joints;
+    const twitch = settling && rise < .15 ? Math.sin(this.time * 9.5) * .04 * (1 - ease(.58, .78, progress)) : 0;
+    const groundY = airborne ? -.38 : -.98;
+    const y = lerp(groundY + plant * .42, -.29, rise);
+    const wrapAngle = angle => Math.atan2(Math.sin(angle), Math.cos(angle));
+
+    body.position.set(this.ragdoll.offsetX * ragdollWeight, y, 0);
+    body.rotation.set(
+      lerp(rise > .05 ? wrapAngle(j.bodyX.a) : j.bodyX.a, 0, rise) + plant * .46,
+      lerp(rise > .05 ? wrapAngle(j.bodyY.a) : j.bodyY.a, 0, rise),
+      lerp(rise > .05 ? wrapAngle(j.bodyZ.a) : j.bodyZ.a, 0, rise) - this.crashSide * plant * .24,
+    );
+    torso.rotation.set(
+      j.torsoX.a * ragdollWeight - plant * .26,
+      j.torsoY.a * ragdollWeight,
+      j.torsoZ.a * ragdollWeight,
+    );
+    head.rotation.set(
+      (j.headX.a + twitch) * ragdollWeight + plant * .55,
+      j.headY.a * ragdollWeight,
+      j.headZ.a * ragdollWeight,
+    );
+
+    const leftArm = chaseArms[0];
+    const rightArm = chaseArms[1];
+    leftArm.upper.rotation.set(lerp(j.lArmX.a + twitch, .065, rise) + plant * .85, 0, lerp(j.lArmZ.a, -.11, rise));
+    leftArm.fore.rotation.x = lerp(j.lForeX.a, .19, rise) + plant * .35;
+    rightArm.upper.rotation.set(lerp(j.rArmX.a - twitch, .065, rise) + plant * .85, 0, lerp(j.rArmZ.a, .11, rise));
+    rightArm.fore.rotation.x = lerp(j.rForeX.a, .19, rise) + plant * .35;
+
+    const leftLeg = legs[0];
+    const rightLeg = legs[1];
+    leftLeg.thigh.rotation.set(lerp(j.lThighX.a, 0, rise) + plant * .95, 0, lerp(j.lThighZ.a, 0, rise));
+    leftLeg.calf.rotation.x = lerp(j.lCalfX.a, 0, rise) - plant * 1.15;
+    leftLeg.foot.rotation.set(lerp(-.22, 0, rise), 0, 0);
+    rightLeg.thigh.rotation.set(lerp(j.rThighX.a + twitch * 1.5, 0, rise) + plant * .65, 0, lerp(j.rThighZ.a, 0, rise));
+    rightLeg.calf.rotation.x = lerp(j.rCalfX.a, 0, rise) - plant * 1.35;
+    rightLeg.foot.rotation.set(lerp(-.18, 0, rise), 0, 0);
+  }
+
+  poseSuperheroLanding(progress, strength) {
+    const { body, torso, head, chaseArms, legs } = this.suit;
+    const slam = ease(0, .09, progress);
+    const hold = 1 - ease(.66, 1, progress);
+    const crouch = slam * hold;
+    const lookUp = ease(.24, .62, progress) * hold;
+    const tremor = (1 - ease(0, .22, progress)) * Math.sin(this.time * 48) * .025 * strength;
+
+    body.position.set(0, lerp(-.29, -.76, crouch) + tremor, lerp(0, -.06, crouch));
+    body.rotation.set(lerp(0, -.38, crouch), lerp(0, .26, crouch), lerp(0, -.06, crouch));
+    torso.rotation.set(lerp(0, -.44, crouch), lerp(0, -.28, crouch), lerp(0, .08, crouch));
+    head.rotation.set(lerp(0, .48, crouch) - lookUp * .68, lerp(0, -.18, crouch) + lookUp * .18, 0);
+
+    // Left leg braced forward, right knee dropped down for the iconic three-point crouch.
+    const leftLeg = legs[0];
+    const rightLeg = legs[1];
+    leftLeg.thigh.rotation.set(lerp(0, 1.52, crouch), 0, lerp(0, -.26, crouch));
+    leftLeg.calf.rotation.x = lerp(0, -1.78, crouch);
+    leftLeg.foot.rotation.set(lerp(0, .45, crouch), 0, 0);
+
+    rightLeg.thigh.rotation.set(lerp(0, -.12, crouch), 0, lerp(0, .18, crouch));
+    rightLeg.calf.rotation.x = lerp(0, -1.92, crouch);
+    rightLeg.foot.rotation.set(lerp(0, .82, crouch), 0, 0);
+
+    // Right fist slammed onto the ground, left arm swept dramatically back & out.
+    const leftArm = chaseArms[0];
+    const rightArm = chaseArms[1];
+    rightArm.upper.rotation.set(lerp(.065, 1.18, crouch), lerp(0, -.24, crouch), lerp(.11, .28, crouch));
+    rightArm.fore.rotation.x = lerp(.19, .24, crouch);
+
+    leftArm.upper.rotation.set(lerp(.065, -1.08, crouch), lerp(0, -.28, crouch), lerp(-.11, -.96, crouch));
+    leftArm.fore.rotation.x = lerp(.19, .62, crouch);
   }
 
   poseCrash(progress, strength, phase) {
@@ -1150,36 +1691,39 @@ export class AvatarEffects {
     }
   }
 
-  poseFirstPerson(dt, { flight, drop, jump, moving, running, bank, turbulence, crashing, crashProgress, speed, verticalSpeed, turnRate }) {
+  poseFirstPerson(dt, { flight, drop, jump, moving, running, bank, turbulence, crashing, crashProgress, speed, verticalSpeed, turnRate, braking, liftInput }) {
     const { fpRig, fpArms } = this.suit;
+    const sp = this.flightSprings.channels;
     const traversal = flight || drop;
-    const hover = flight ? 1 - ease(10, 105, speed) : 0;
-    const streak = flight ? ease(135, 430, speed) : 0;
+    const hover = flight ? 1 - ease(14, 96, speed) : 0;
+    const streak = flight ? ease(185, 450, speed) : 0;
+    const launch = flight ? 1 - ease(.08, 1.35, this.flightAge) : 0;
+    const brake = flight ? clamp(sp.brakeLean.x, 0, 1) : 0;
     const bracing = crashing ? 1 - ease(.24, .44, crashProgress) + ease(.73, .84, crashProgress) * (1 - ease(.84, 1, crashProgress)) * .67 : 0;
     const tumble = bracing * Math.sin(crashProgress * 31) * (1 - ease(.27, .43, crashProgress));
-    const seesaw = hover * clamp(Math.sin(this.time * 2.7) * .45 - turnRate * .46 - bank * .25, -1, 1);
-    fpRig.rotation.z = damp(fpRig.rotation.z, -bank * (traversal ? .30 : .10) + tumble * .66 + turbulence * Math.sin(this.time * 8.1) * .18 + seesaw * .19, dt, crashing ? 21 : 12);
+    const seesaw = hover * clamp(Math.sin(this.time * 2.55) * .48 + sp.rollSlip.x * .65 - turnRate * .42 - bank * .25, -1.2, 1.2);
+    fpRig.rotation.z = damp(fpRig.rotation.z, -bank * (traversal ? .30 : .10) + tumble * .66 + turbulence * Math.sin(this.time * 8.1) * .18 + seesaw * .24, dt, crashing ? 21 : 12);
     for (let index = 0; index < 2; index++) {
       const side = index === 0 ? -1 : 1;
       const arm = fpArms[index];
       const stride = Math.sin(this.gait + index * Math.PI);
       const flail = turbulence * (Math.sin(this.time * (9.8 + index * 2.7) + index * 2.8) + .34 * Math.sin(this.time * 18.6 + index * 4.2));
-      const balance = hover * Math.sin(this.time * (3.05 + index * .55) + index * 2.3) * .62 + seesaw * side * .46;
-      const catchGround = bracing * (1 + .22 * Math.sin(crashProgress * 37 + index * 2.5));
-      const lift = moving ? stride * this.walkWeight * (running ? .11 : .052) : Math.sin(this.time * 2.4 + index) * .009;
-      const reach = flight ? (this.surge + streak * .65) * (index === 0 ? 1 : .32) : 0;
-      const z = flight ? -.93 - reach * .16 + hover * .12 + balance * .10 : -1.02 - flail * .15 + catchGround * .13;
+      const balance = (hover + launch * .7) * Math.sin(this.time * (3.4 + index * .65) + index * 2.3) * .68 + seesaw * side * .52;
+      const catchGround = bracing * (1 + .22 * Math.sin(crashProgress * 37 + index * 2.5)) + brake * .65;
+      const lift = moving ? stride * this.walkWeight * (running ? .11 : .052) : Math.sin(this.time * 2.1 + index) * .011;
+      const reach = flight ? (this.surge + streak * .65) * (index === 0 ? 1 : .28) * (1 - brake) : 0;
+      const z = flight ? -.93 - reach * .16 + hover * .12 + balance * .10 + brake * .14 : -1.02 - flail * .15 + catchGround * .13;
       const frameBottom = (0.2 - z) * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
-      const x = side * (drop ? .53 + flail * .12 : flight ? .44 - reach * .10 + hover * .12 + balance * .09 : .46 + catchGround * .10);
-      const y = -frameBottom - (traversal ? .09 : .14) + lift + this.impact * .08 + flail * .08 + catchGround * .11
-        + balance * .114 + hover * clamp(-verticalSpeed / 160, -.12, .09) - index * streak * .15;
+      const x = side * (drop ? .53 + flail * .12 : flight ? .46 - reach * .11 + hover * .14 + balance * .10 + brake * .12 : .46 + catchGround * .10);
+      const y = -frameBottom - (traversal ? .08 : .14) + lift + this.impact * .08 + flail * .08 + catchGround * .12
+        + balance * .125 + hover * clamp(-verticalSpeed / 150 + liftInput * .05, -.12, .11) - index * streak * .16 + launch * .06;
       const response = crashing || drop ? 19 : 12;
       arm.upper.position.x = damp(arm.upper.position.x, x, dt, response);
       arm.upper.position.y = damp(arm.upper.position.y, y, dt, response);
       arm.upper.position.z = damp(arm.upper.position.z, z, dt, response);
-      arm.upper.rotation.x = damp(arm.upper.rotation.x, traversal ? 1.91 + reach * .23 + flail * .49 + balance * .50 - hover * .28 : 1.10 - lift * 4 + catchGround * .88, dt, response);
-      arm.upper.rotation.z = damp(arm.upper.rotation.z, side * (traversal ? -.43 + flail * .35 + hover * .36 + balance * .28 : -.54 + catchGround * .14), dt, response);
-      arm.fore.rotation.x = damp(arm.fore.rotation.x, traversal ? .14 - flail * .34 + hover * .53 - balance * .42 : .95 + lift * 2 - catchGround * .36, dt, response);
+      arm.upper.rotation.x = damp(arm.upper.rotation.x, traversal ? 1.88 + reach * .24 + flail * .49 + balance * .52 - hover * .28 + brake * .32 : 1.10 - lift * 4 + catchGround * .88, dt, response);
+      arm.upper.rotation.z = damp(arm.upper.rotation.z, side * (traversal ? -.43 + flail * .35 + hover * .40 + balance * .32 + brake * .28 : -.54 + catchGround * .14), dt, response);
+      arm.fore.rotation.x = damp(arm.fore.rotation.x, clamp(traversal ? .18 - flail * .34 + hover * .58 - balance * .42 + brake * .35 : .95 + lift * 2 - catchGround * .36, .08, 1.8), dt, response);
       arm.fore.rotation.y = damp(arm.fore.rotation.y, side * (flight ? -0.24 : -0.13), dt);
     }
   }
@@ -1188,6 +1732,7 @@ export class AvatarEffects {
     this.observer.disconnect();
     this.sound.dispose();
     this.air.dispose();
+    this.suburbFill.dispose();
     this.pilot.dispose();
     this.shadow.geometry.dispose();
     this.shadow.material.dispose();

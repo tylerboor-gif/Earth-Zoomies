@@ -1,64 +1,149 @@
 import * as THREE from 'three'
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { Cartesian3, Matrix4, Transforms } from 'cesium'
 import { BABYLON, RETURN_GATE } from './babylon-layout.js'
 import { createBabylonGarden } from './babylon-garden.js'
 import { createBabylonLandscape } from './babylon-landscape.js'
 
-function returnMirage() {
-  const material = new THREE.ShaderMaterial({
-    uniforms: { time: { value: 0 } }, transparent: true, side: THREE.DoubleSide, depthWrite: false,
-    vertexShader: `varying vec2 uv0;
-void main() { uv0 = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: `uniform float time; varying vec2 uv0;
-void main() {
-  vec2 p = uv0 * 2.0 - 1.0;
-  float r = length(p);
-  float shimmer = sin(atan(p.y, p.x) * 22.0 - time * 1.6) * .5 + .5;
-  float rim = exp(-pow((r - .92) * (33.0 + shimmer * 4.0), 2.0));
-  float fade = 1.0 - smoothstep(.91, 1.0, r);
-  float cloud = sin(p.x * 12.0 + p.y * 15.0 + sin(p.x * 9.0 - time * .32) * .95);
-  float horizon = exp(-pow((p.y + .2 + .026 * cloud) * 5.8, 2.0));
-  vec3 sky = mix(vec3(.025, .20, .33), vec3(.24, .76, .88), horizon);
-  vec3 light = vec3(.79, .93, .84) * rim * (1.5 + .35 * shimmer);
-  gl_FragColor = vec4(sky + light, fade * (.76 + .19 * horizon) + rim * .23);
-  #include <tonemapping_fragment>
-  #include <colorspace_fragment>
-}`,
+function detectSoftwareGl() {
+  try {
+    const probe = document.createElement('canvas')
+    const gl = probe.getContext('webgl2') || probe.getContext('webgl')
+    if (!gl) return false
+    const ext = gl.getExtension('WEBGL_debug_renderer_info')
+    const renderer = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '') : ''
+    gl.getExtension('WEBGL_lose_context')?.loseContext()
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(renderer)
+  } catch {
+    return false
+  }
+}
+
+// Shimmering desert-mirage return gate framed by counter-rotating celestial gold rings.
+function createReturnMirage() {
+  const group = new THREE.Group()
+  group.name = 'Return Mirage Portal'
+  group.position.set(RETURN_GATE.x, RETURN_GATE.y, RETURN_GATE.z)
+
+  const portalMaterial = new THREE.ShaderMaterial({
+    uniforms: { time: { value: 0 } },
+    transparent: true,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    vertexShader: `
+      varying vec2 uv0;
+      void main() {
+        uv0 = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float time;
+      varying vec2 uv0;
+      void main() {
+        vec2 p = uv0 * 2.0 - 1.0;
+        float r = length(p);
+        float angle = atan(p.y, p.x);
+        float shimmer = sin(angle * 18.0 - time * 2.2) * 0.5 + 0.5;
+        float rim = exp(-pow((r - 0.90) * (28.0 + shimmer * 5.0), 2.0));
+        float innerGlow = exp(-pow((r - 0.78) * 14.0, 2.0)) * 0.45;
+        float fade = 1.0 - smoothstep(0.90, 1.0, r);
+        float ripple = sin(p.x * 11.0 + p.y * 14.0 + sin(p.x * 8.0 - time * 0.45) * 1.1);
+        float horizon = exp(-pow((p.y + 0.16 + 0.03 * ripple) * 5.2, 2.0));
+        vec3 deepSky = mix(vec3(0.03, 0.22, 0.42), vec3(0.24, 0.78, 0.90), horizon);
+        vec3 goldRim = mix(vec3(0.55, 0.94, 0.90), vec3(1.0, 0.84, 0.46), shimmer) * (rim * 1.7 + innerGlow);
+        gl_FragColor = vec4(deepSky + goldRim, fade * (0.72 + 0.22 * horizon) + rim * 0.28);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
   })
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2 * RETURN_GATE.radiusX, 2 * RETURN_GATE.radiusY), material)
-  mesh.position.set(RETURN_GATE.x, RETURN_GATE.y, RETURN_GATE.z)
-  return mesh
+
+  const discGeo = new THREE.PlaneGeometry(2 * RETURN_GATE.radiusX, 2 * RETURN_GATE.radiusY)
+  const disc = new THREE.Mesh(discGeo, portalMaterial)
+  disc.renderOrder = 3
+
+  const ringMat = new THREE.MeshStandardMaterial({
+    color: '#f2c15a',
+    metalness: 0.9,
+    roughness: 0.22,
+    emissive: '#59370b',
+    emissiveIntensity: 0.35,
+  })
+  const outerRingGeo = new THREE.TorusGeometry(RETURN_GATE.radiusX * 0.98, 0.42, 12, 56)
+  const innerRingGeo = new THREE.TorusGeometry(RETURN_GATE.radiusX * 0.90, 0.20, 10, 48)
+  const outerRing = new THREE.Mesh(outerRingGeo, ringMat)
+  const innerRing = new THREE.Mesh(innerRingGeo, ringMat)
+  outerRing.scale.set(1, RETURN_GATE.radiusY / RETURN_GATE.radiusX, 1)
+  innerRing.scale.set(1, RETURN_GATE.radiusY / RETURN_GATE.radiusX, 1)
+
+  group.add(disc, outerRing, innerRing)
+
+  return {
+    group,
+    update(time) {
+      portalMaterial.uniforms.time.value = time
+      outerRing.rotation.z = time * 0.14
+      innerRing.rotation.z = -time * 0.24
+    },
+    dispose() {
+      discGeo.dispose()
+      portalMaterial.dispose()
+      outerRingGeo.dispose()
+      innerRingGeo.dispose()
+      ringMat.dispose()
+      group.removeFromParent()
+    },
+  }
 }
 
 export class BabylonRealm {
   constructor(container, quality) {
+    this.isSoftwareGl = detectSoftwareGl()
     this.scene = new THREE.Scene()
-    this.camera = new THREE.PerspectiveCamera(44, 1, .12, 2700)
+    this.camera = new THREE.PerspectiveCamera(44, 1, 0.14, 3400)
     this.look = new THREE.Vector3()
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+    })
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.08
-    this.renderer.shadowMap.type = THREE.PCFShadowMap
+    this.renderer.toneMappingExposure = 1.12
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
     this.renderer.shadowMap.autoUpdate = false
     this.canvas = this.renderer.domElement
     this.canvas.className = 'wonder-scene'
     this.canvas.setAttribute('aria-label', BABYLON.name)
     this.container = container
-    this.inverse = Matrix4.inverseTransformation(Transforms.eastNorthUpToFixedFrame(
-      Cartesian3.fromDegrees(BABYLON.lon, BABYLON.lat, BABYLON.base)), new Matrix4())
+
+    // Warm procedural IBL reflection map so beaten gold, patina bronze & glazed lapis bricks gleam naturally.
+    const pmrem = new THREE.PMREMGenerator(this.renderer)
+    const roomEnv = new RoomEnvironment()
+    this.envTarget = pmrem.fromScene(roomEnv, 0.04)
+    this.scene.environment = this.envTarget.texture
+    this.scene.environmentIntensity = 0.62
+    roomEnv.dispose()
+    pmrem.dispose()
+
+    this.inverse = Matrix4.inverseTransformation(
+      Transforms.eastNorthUpToFixedFrame(Cartesian3.fromDegrees(BABYLON.lon, BABYLON.lat, BABYLON.base)),
+      new Matrix4(),
+    )
     this.vector = new Cartesian3()
-    this.garden = createBabylonGarden(this.scene, { quality })
+
+    const maxAnisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 4)
+    this.garden = createBabylonGarden(this.scene, { quality, maxAnisotropy })
     this.landscape = createBabylonLandscape(this.scene, { quality })
-    this.exit = returnMirage()
-    this.scene.add(this.exit)
+    this.exit = createReturnMirage()
+    this.scene.add(this.exit.group)
     this.setQuality(quality)
     container.append(this.canvas)
   }
 
   setQuality(quality) {
     this.quality = quality
-    this.renderer.shadowMap.enabled = quality !== 'low'
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && quality !== 'low'
     this.renderer.shadowMap.needsUpdate = this.renderer.shadowMap.enabled
   }
 
@@ -73,7 +158,8 @@ export class BabylonRealm {
     this.camera.up.set(output.x, output.z, -output.y)
     this.camera.lookAt(this.look)
     this.camera.fov = fov
-    const ratio = Math.min(1.5, globalThis.devicePixelRatio || 1) * pixelScale
+    const maxDpr = this.isSoftwareGl ? 1 : 1.75
+    const ratio = Math.min(maxDpr, globalThis.devicePixelRatio || 1) * pixelScale
     const { clientWidth: width, clientHeight: height } = this.container
     if (width > 0 && height > 0 && (width !== this.width || height !== this.height || ratio !== this.ratio)) {
       this.width = width
@@ -84,7 +170,7 @@ export class BabylonRealm {
       this.renderer.setSize(width, height, false)
     }
     this.camera.updateProjectionMatrix()
-    this.exit.material.uniforms.time.value = time
+    this.exit.update(time)
     this.garden.update(time, this.camera)
     this.landscape.update(time, this.camera)
     this.render()
@@ -97,8 +183,9 @@ export class BabylonRealm {
   dispose() {
     this.garden.dispose()
     this.landscape.dispose()
-    this.exit.geometry.dispose()
-    this.exit.material.dispose()
+    this.exit.dispose()
+    if (this.scene.environment === this.envTarget?.texture) this.scene.environment = null
+    this.envTarget?.dispose()
     this.renderer.dispose()
     this.renderer.forceContextLoss()
     this.canvas.remove()

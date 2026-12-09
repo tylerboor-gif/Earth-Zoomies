@@ -4,13 +4,24 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#070b12">
-  <meta name="description" content="A free-flight game on a real satellite globe.">
+  <meta name="description" content="A free-flight Superman sandbox with ragdoll crash physics on a Photorealistic 3D globe.">
+  <meta property="og:title" content="Earth Zoomies">
+  <meta property="og:description" content="A free-flight Superman sandbox with ragdoll crash physics on a Photorealistic 3D globe.">
   <link rel="icon" href="data:,">
   <title>Earth Zoomies</title>
 </head>
 <body data-state="welcome">
+  <div id="gmp-quota-banner" class="quota-banner" role="alert" hidden>
+    <span>
+      Google Maps Platform quota reached. If you are the app owner, visit
+      <a href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors" target="_blank" rel="noopener noreferrer">maps developer site</a>
+      for instructions to update your account.
+    </span>
+    <button id="quota-dismiss" type="button" aria-label="Dismiss notice">×</button>
+  </div>
+
   <main id="game">
-    <div id="earth" aria-label="Satellite globe"></div>
+    <div id="earth" aria-label="Photorealistic 3D globe"></div>
     <canvas id="drop-clouds" aria-hidden="true" hidden></canvas>
     <div id="effects" aria-hidden="true"></div>
     <div id="wonder-transition" aria-hidden="true"></div>
@@ -24,9 +35,9 @@
     <section id="welcome" class="welcome" aria-labelledby="title">
       <div class="hero">
         <h1 id="title">EARTH<br><em>ZOOMIES</em></h1>
-        <p>Fly anywhere on a real satellite globe.</p>
+        <p>Fly anywhere on a photorealistic 3D globe—and crash-test every rooftop.</p>
         <button id="play" class="primary" type="button" disabled>Play <span class="arrow-icon" aria-hidden="true"></span></button>
-        <p id="load-status" class="status" role="status">Preparing globe…</p>
+        <p id="load-status" class="status" role="status">Connecting to Google Photorealistic 3D…</p>
       </div>
     </section>
 
@@ -51,7 +62,7 @@
         <div class="telemetry-footer"><span id="position" class="position"></span><span id="suit-wear" class="position">Suit wear 0%</span></div>
       </div>
       <div class="quick-controls">
-        <span id="input-hint"><kbd>W A S D</kbd> Move <kbd>V</kbd> View <kbd>Shift + M</kbd> Cursor</span>
+        <span id="input-hint"><kbd>W A S D</kbd> Move <kbd>G</kbd> Ragdoll <kbd>B</kbd> Suburb 3D <kbd>V</kbd> View <kbd>Shift + M</kbd> Cursor</span>
         <button id="pause" class="lite-button" type="button"><kbd>Esc</kbd> Pause</button>
       </div>
       <button id="capture" class="capture lite-button" type="button" hidden>Click to look</button>
@@ -59,7 +70,7 @@
 
     <footer id="credits" class="credits" aria-label="Map data attribution">
       <span id="cesium-credits"></span>
-      <span id="collision-credits" hidden>Collision data from <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a> and <a href="https://registry.opendata.aws/terrain-tiles/">Mapzen</a></span>
+      <span id="collision-credits" hidden>Collision data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a> and <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener noreferrer">Mapzen</a></span>
     </footer>
 
     <dialog id="menu" aria-labelledby="menu-title">
@@ -81,10 +92,10 @@
         <section id="screen-location" class="menu-screen" hidden>
           <form id="search-form" class="search-form" role="search">
             <label for="query">City, landmark or street address</label>
-            <div><input id="query" type="search" maxlength="180" autocomplete="off" placeholder="Try Chicago or the Eiffel Tower"><button type="submit" class="primary">Search</button></div>
+            <div><input id="query" type="search" maxlength="180" autocomplete="off" placeholder="Try New York, Tokyo, or the Eiffel Tower"><button type="submit" class="primary">Search</button></div>
           </form>
           <p class="fine-print" id="open-search-credit">City data from <a href="https://www.geonames.org/" target="_blank" rel="noopener noreferrer">GeoNames</a>. Online queries go to Photon, which uses <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>.</p>
-          <p class="fine-print" id="google-search-credit" hidden>Submitted addresses are sent to Google Maps.</p>
+          <p class="fine-print" id="google-search-credit" hidden>Search powered by Google Maps Platform Places API.</p>
           <p id="search-status" class="status" role="status"></p>
           <div id="results" class="results" aria-label="Search results"></div>
           <button id="clear-target" type="button" hidden>Clear destination</button>
@@ -92,18 +103,13 @@
         </section>
 
         <section id="screen-scenery" class="menu-screen" hidden>
-          <p class="status" id="scenery-status" role="status">Open scenery is active.</p>
-          <p class="fine-print">Helsinki Cathedral and Tokyo Station have photo-textured 3D scenery in open mode.</p>
-          <form id="google-form" class="search-form" autocomplete="off">
-            <label id="google-key-label" for="google-key">Google Maps Platform browser key</label>
-            <div>
-              <input id="google-key" type="password" maxlength="120" autocomplete="off" spellcheck="false">
-              <button id="google-connect" class="primary" type="submit">Connect Google 3D</button>
-            </div>
-          </form>
-          <p class="fine-print">Google 3D streams imagery using the Map Tiles API. Your Google project may be billed. Use a key restricted to this browser origin. <a href="https://developers.google.com/maps/documentation/tile/get-api-key" target="_blank" rel="noopener noreferrer">Google setup</a></p>
-          <p class="fine-print" id="google-origin"></p>
-          <button id="google-disconnect" type="button" hidden>Use open scenery</button>
+          <p class="status" id="scenery-status" role="status">Connecting to Google Photorealistic 3D…</p>
+          <p class="fine-print">Google Photorealistic 3D streams real-world 3D cities, buildings, and terrain worldwide via Google Maps Platform. Open scenery provides an offline/fallback globe.</p>
+          <div class="scenery-actions">
+            <button id="google-connect" class="primary" type="button">Use Google Photorealistic 3D</button>
+            <button id="google-disconnect" type="button" hidden>Switch to Open Scenery</button>
+          </div>
+          <p class="fine-print">Subject to the <a href="https://cloud.google.com/maps-platform/terms?utm_campaign=gmp_mcp_codeassist_v1_aistudio" target="_blank" rel="noopener noreferrer">Google Maps Platform Terms of Service</a>.</p>
           <button class="back" data-screen="pause" type="button">Back</button>
         </section>
 
@@ -115,10 +121,12 @@
             <dt>Jump</dt><dd>Space</dd>
             <dt>Launch</dt><dd>W + Shift + Space or Space twice</dd>
             <dt>Rise / descend in flight</dt><dd>Space / C</dd>
+            <dt>Go limp / ragdoll dive</dt><dd>G</dd>
             <dt>Brake to a hover</dt><dd>X</dd>
             <dt>Clear an obstruction and hover</dt><dd>R</dd>
             <dt>Hold current cruise speed</dt><dd>F</dd>
             <dt>Switch camera</dt><dd>V</dd>
+            <dt>Cycle Suburb 3D fill</dt><dd>B</dd>
             <dt>Release / capture mouse</dt><dd>Shift + M</dd>
             <dt>Hide / show flight display</dt><dd>H</dd>
             <dt>Pause</dt><dd>Esc or P</dd>
@@ -131,6 +139,8 @@
           <label class="setting">Units <select id="units"><option value="imperial">Imperial</option><option value="metric">Metric</option></select></label>
           <label class="setting">Mouse sensitivity <input id="sensitivity" type="range" min="0.4" max="2" step="0.1"></label>
           <label class="setting">Sound <input id="volume" type="range" min="0" max="1" step="0.05"></label>
+          <label class="setting">Suburb 3D fill <select id="suburb-fill"><option value="auto">Auto (suburbs &amp; towns)</option><option value="on">Always on (low altitude)</option><option value="off">Off</option></select></label>
+          <label class="setting">Superhero landing mode <input id="superhero-landing" type="checkbox"></label>
           <label class="setting">Camera and speed effects <input id="speed-effects" type="checkbox"></label>
           <button class="back" data-screen="pause" type="button">Back</button>
         </section>

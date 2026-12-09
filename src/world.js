@@ -330,7 +330,7 @@ export class EarthWorld {
     this.scene.moon.show = false
     this.viewer.useBrowserRecommendedResolution = true
     this.terrainTiles = new TerrariumTiles()
-    this.google = new GoogleScenery(this.scene, onGoogleScenery)
+    this.google = new GoogleScenery(this.scene, container, onGoogleScenery)
     this.googleDisplayed = false
     this.nextCollisionHeight = 0
     this.terrain = this.terrainTiles.provider(() => this.scene.requestRender())
@@ -342,6 +342,7 @@ export class EarthWorld {
     this.hasTerrain = false
     this.groundQuery = new Cartographic()
     this.cameraGroundQuery = new Cartographic()
+    this.cameraEyeCarto = new Cartographic()
     this.photoGroundQuery = new Cartographic()
     this.photoGroundSample = null
     this.nextPhotoGroundSample = 0
@@ -363,6 +364,7 @@ export class EarthWorld {
     this.cameraViewPosition = new Cartesian3()
     this.inverseFrame = new Matrix4()
     this.pilotView = { position: [0, 0, 0], direction: [0, 0, -1], up: [0, 1, 0], fov: 45, obscured: false }
+    this.worldView = { lat: 0, lon: 0, altitude: 0, bodyHeading: 0, position: [0, 0, 0], direction: [0, 0, -1], up: [0, 1, 0], fov: 45 }
     this.frame = new Matrix4()
 
     RequestScheduler.requestsByServer['tiles.maps.eox.at:443'] = 6
@@ -406,18 +408,21 @@ export class EarthWorld {
 
   render() {
     if (this.realm) {
+      this.google.setHidden(true)
       this.realm.render()
       return
     }
+    this.google.setHidden(false)
     const google = this.google.active
     if (google !== this.googleDisplayed) {
       this.googleDisplayed = google
       this.scene.globe.show = !google
       this.buildings.setRendering(!google)
-      if (this.targetPin) this.targetPin.show = !google
       if (google) this.photographs.clear()
+      if (this.targetPlace) this.setTarget(this.targetPlace)
       this.scene.requestRender()
     }
+    if (this.google.isMaps3D) return
     this.viewer.resize()
     this.viewer.render()
   }
@@ -465,12 +470,18 @@ export class EarthWorld {
   }
 
   orbit(elapsed) {
-    const { clientWidth, clientHeight } = this.scene.canvas
+    const clientWidth = this.container.clientWidth || this.scene.canvas.clientWidth
+    const clientHeight = this.container.clientHeight || this.scene.canvas.clientHeight
     const aspect = clientWidth / Math.max(1, clientHeight)
     const wide = aspect >= 1.18
     const longitude = -102 + Math.sin(elapsed * 0.065) * 13 + elapsed * 0.08
     const latitude = 24 + Math.sin(elapsed * 0.09) * 2
     const altitude = wide ? 12_800_000 : 18_200_000 / Math.max(1, aspect)
+    if (this.google.isMaps3D) {
+      this.google.syncOrbit({ lat: latitude, lng: longitude - (wide ? 14 : 0), range: altitude, fov: 45 })
+      this.render()
+      return
+    }
     Cartesian3.fromDegrees(longitude, latitude, altitude, Ellipsoid.WGS84, this.eye)
     Cartesian3.normalize(Cartesian3.negate(this.eye, this.direction), this.direction)
     Cartesian3.normalize(Cartesian3.cross(this.direction, Cartesian3.UNIT_Z, this.right), this.right)
@@ -542,6 +553,10 @@ export class EarthWorld {
     return this.buildings.resolveInterior(position)
   }
 
+  getSuburbTiles() {
+    return this.realm ? [] : this.buildings.getReadyTiles()
+  }
+
   get babylonGateAltitude() { return this.babylonGround + BABYLON.gateHeight }
 
   nearBabylon({ lat, lon }) {
@@ -555,6 +570,29 @@ export class EarthWorld {
 
   babylonDrop() {
     return { ...babylonApproach(this.babylonGateAltitude), ground: this.babylonGround, heading: 0 }
+  }
+
+  enterBabylonDirect(flight) {
+    if (this.realm) this.leaveBabylon()
+    try {
+      this.realm = new BabylonRealm(this.container, this.quality)
+    } catch (error) {
+      console.warn('The Hanging Gardens renderer could not start.', error)
+      return 'unavailable'
+    }
+    this.wonderTime = 0
+    this.babylonPortal.destroy()
+    this.google.setHidden(true)
+    document.body.dataset.wonder = 'babylon'
+    const destination = { x: 0, y: 40, z: 124 }
+    const position = babylonPosition(destination)
+    flight.heading = 0
+    flight.recover({ ...position, ground: BABYLON.base })
+    flight.pitch = flight.steeringPitch = -0.22
+    this.resetFollowCamera()
+    this.terrainClearance = 0
+    this.cameraGroundSample = null
+    return 'entered'
   }
 
   advanceWonder(previous, flight) {
@@ -580,6 +618,7 @@ export class EarthWorld {
     }
     this.wonderTime = 0
     this.babylonPortal.destroy()
+    this.google.setHidden(true)
     document.body.dataset.wonder = 'babylon'
     const destination = { x: hit.x * .72, z: 111, y: 62 + hit.rise * .45 }
     this.moveAcrossBabylon(flight, destination, BABYLON.base, hit.fromSouth ? 0 : Math.PI)
@@ -590,6 +629,7 @@ export class EarthWorld {
     if (!this.realm) return
     this.realm.dispose()
     this.realm = undefined
+    this.google.setHidden(false)
     delete document.body.dataset.wonder
     this.resetFollowCamera()
     if (!flight) return
@@ -769,7 +809,8 @@ export class EarthWorld {
     this.cameraHeading = this.cameraHeading === null ? targetHeading
       : this.cameraHeading + CesiumMath.negativePiToPi(targetHeading - this.cameraHeading) * easing
     this.cameraPitch = this.cameraPitch === null ? targetPitch : CesiumMath.lerp(this.cameraPitch, targetPitch, easing)
-    const lookPitch = CesiumMath.clamp(this.cameraPitch + Math.sin(shakePhase) * shake, -1.52, 1.52)
+    const maxPitch = !this.realm && this.google.isMaps3D ? -0.01 : 1.52
+    const lookPitch = CesiumMath.clamp(this.cameraPitch + Math.sin(shakePhase) * shake, -1.52, maxPitch)
     const sinHeading = Math.sin(this.cameraHeading)
     const cosHeading = Math.cos(this.cameraHeading)
     const sinPitch = Math.sin(lookPitch)
@@ -788,14 +829,14 @@ export class EarthWorld {
     if (firstPerson) {
       Matrix4.multiplyByPoint(this.frame, Cartesian3.fromElements(0, 0, 1.66, this.offset), this.eye)
     } else {
-      const pivot = crash !== null ? .56 + .43 * crash : 1.04
-      const distance = airborne ? 5.5 + Math.min(4.2, Math.sqrt(flight.speed) * .17) : 5.0
-      const shoulder = crash !== null ? .08 : airborne ? .36 : .46
+      const pivot = crash !== null ? .56 + .43 * crash : airborne ? 1.06 : 1.24
+      const distance = airborne ? 5.3 + Math.min(4.0, Math.sqrt(flight.speed) * .16) + (flight.braking ? .65 : 0) : 4.7
+      const shoulder = crash !== null ? .08 : airborne ? .34 : .42
       const horizontal = distance * cosPitch
       Matrix4.multiplyByPoint(this.frame, Cartesian3.fromElements(0, 0, pivot, this.offset), this.cameraPivot)
       Cartesian3.fromElements(-horizontal * sinHeading + shoulder * cosHeading,
         -horizontal * cosHeading - shoulder * sinHeading,
-        Math.max(minimum - altitude, pivot + .24 - distance * sinPitch), this.offset)
+        Math.max(minimum - altitude, pivot + (airborne ? .24 : .34) - distance * sinPitch), this.offset)
       Matrix4.multiplyByPoint(this.frame, this.offset, this.eye)
       const spot = Cartographic.fromCartesian(this.eye, Ellipsoid.WGS84, this.cameraGroundQuery)
       const wall = this.traceBuildings(
@@ -812,8 +853,9 @@ export class EarthWorld {
       }
       if (height < 80) {
         const cameraGround = this.getGround(CesiumMath.toDegrees(spot.latitude), CesiumMath.toDegrees(spot.longitude))
-        if (Number.isFinite(cameraGround) && spot.height < cameraGround + geoid + 0.8) {
-          spot.height = cameraGround + geoid + 0.8
+        const minEyeClearance = this.google.isMaps3D ? 1.65 : 0.8
+        if (Number.isFinite(cameraGround) && spot.height < cameraGround + geoid + minEyeClearance) {
+          spot.height = cameraGround + geoid + minEyeClearance
           Cartesian3.fromRadians(spot.longitude, spot.latitude, spot.height, Ellipsoid.WGS84, this.eye)
         }
       }
@@ -824,10 +866,46 @@ export class EarthWorld {
     Cartesian3.multiplyByScalar(this.up, Math.cos(roll), this.rolledUp)
     Cartesian3.multiplyByScalar(this.right, Math.sin(roll), this.offset)
     Cartesian3.add(this.rolledUp, this.offset, this.rolledUp)
-    if (this.realm) frustum.aspectRatio = this.container.clientWidth / Math.max(1, this.container.clientHeight)
-    else this.scene.camera.setView({ destination: this.eye, orientation: { direction: this.direction, up: this.rolledUp } })
+    if (this.realm || this.google.isMaps3D) {
+      frustum.aspectRatio = this.container.clientWidth / Math.max(1, this.container.clientHeight)
+    }
+    if (!this.realm) {
+      this.scene.camera.setView({ destination: this.eye, orientation: { direction: this.direction, up: this.rolledUp } })
+    }
+    const verticalFovDeg = !this.realm && this.google.isMaps3D
+      ? CesiumMath.clamp(CesiumMath.toDegrees(frustum.fovy), 18, 76)
+      : CesiumMath.toDegrees(frustum.fovy)
+    if (!this.realm && this.google.isMaps3D) {
+      const eyeCarto = Cartographic.fromCartesian(this.eye, Ellipsoid.WGS84, this.cameraEyeCarto)
+      this.google.syncCamera({
+        lat: CesiumMath.toDegrees(eyeCarto.latitude),
+        lng: CesiumMath.toDegrees(eyeCarto.longitude),
+        altitude: eyeCarto.height,
+        headingDeg: CesiumMath.toDegrees(this.cameraHeading),
+        tiltDeg: 90 + CesiumMath.toDegrees(lookPitch),
+        rollDeg: CesiumMath.toDegrees(roll),
+        fovDeg: verticalFovDeg,
+      })
+    }
+    Matrix4.inverseTransformation(this.frame, this.inverseFrame)
+    const toWorldEnu = (vector, output) => {
+      output[0] = vector.x
+      output[1] = vector.z
+      output[2] = -vector.y
+    }
+    Matrix4.multiplyByPoint(this.inverseFrame, this.eye, this.cameraViewPosition)
+    toWorldEnu(this.cameraViewPosition, this.worldView.position)
+    Matrix4.multiplyByPointAsVector(this.inverseFrame, this.direction, this.cameraViewPosition)
+    toWorldEnu(this.cameraViewPosition, this.worldView.direction)
+    Matrix4.multiplyByPointAsVector(this.inverseFrame, this.rolledUp, this.cameraViewPosition)
+    toWorldEnu(this.cameraViewPosition, this.worldView.up)
+    this.worldView.lat = lat
+    this.worldView.lon = lon
+    this.worldView.altitude = altitude
+    this.worldView.bodyHeading = bodyHeading
+    this.worldView.fov = verticalFovDeg
+
     if (!firstPerson) {
-      Matrix4.inverseTransformation(this.frame, this.inverseFrame)
       const sinBody = Math.sin(bodyHeading)
       const cosBody = Math.cos(bodyHeading)
       const toPilot = (vector, output) => {
@@ -841,29 +919,35 @@ export class EarthWorld {
       toPilot(this.cameraViewPosition, this.pilotView.direction)
       Matrix4.multiplyByPointAsVector(this.inverseFrame, this.rolledUp, this.cameraViewPosition)
       toPilot(this.cameraViewPosition, this.pilotView.up)
-      this.pilotView.fov = CesiumMath.toDegrees(frustum.fovy)
+      this.pilotView.fov = verticalFovDeg
       this.pilotView.obscured = this.cameraRange < 1.35 || terrainView > 2
     }
-    if (this.realm) this.realm.follow(this.eye, this.direction, this.rolledUp, CesiumMath.toDegrees(frustum.fovy),
+    if (this.realm) this.realm.follow(this.eye, this.direction, this.rolledUp, verticalFovDeg,
       this.wonderTime += dt, this.viewer.resolutionScale)
     else this.render()
   }
 
   setTarget(place) {
+    this.targetPlace = place ?? null
+    this.google.setTarget(place)
     if (this.targetPin) this.viewer.entities.remove(this.targetPin)
     this.targetPin = null
     this.scene.requestRender()
-    if (!place) return
+    if (!place || this.google.isMaps3D) return
     const visibleWithin = new DistanceDisplayCondition(0, 100000)
+    const google = this.google.active
+    const ground = this.getGround(place.latitude, place.longitude) ?? 0
+    const elevation = google ? ground + this.google.elevationOffset(place.latitude, place.longitude) + 55 : 5
+    const heightReference = google ? HeightReference.NONE : HeightReference.RELATIVE_TO_GROUND
     this.targetPin = this.viewer.entities.add({
-      show: !this.google.active,
-      position: Cartesian3.fromDegrees(place.longitude, place.latitude, 5),
+      show: true,
+      position: Cartesian3.fromDegrees(place.longitude, place.latitude, elevation),
       point: {
         color: Color.fromCssColorString('#dfff79'),
         outlineColor: Color.fromCssColorString('#18210b'),
         outlineWidth: 2,
-        pixelSize: 8,
-        heightReference: HeightReference.RELATIVE_TO_GROUND,
+        pixelSize: 9,
+        heightReference,
         distanceDisplayCondition: visibleWithin,
       },
       label: {
@@ -875,13 +959,14 @@ export class EarthWorld {
         font: '600 14px sans-serif',
         verticalOrigin: VerticalOrigin.BOTTOM,
         pixelOffset: new Cartesian2(0, -10),
-        heightReference: HeightReference.RELATIVE_TO_GROUND,
+        heightReference,
         distanceDisplayCondition: visibleWithin,
       },
     })
   }
 
   dispose() {
+    this.google.dispose()
     this.leaveBabylon()
     this.babylonPortal.destroy()
     this.chicagoLandmark.destroy()

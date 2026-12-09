@@ -11,7 +11,27 @@ import { BABYLON } from './wonders/babylon-layout.js'
 
 globalThis.CESIUM_BASE_URL = new URL('./cesium/', document.baseURI).href
 
+// Tier 1 Google Maps Platform quota defense (Demo Key)
+globalThis.gm_authFailure = () => {
+  window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'))
+}
+const origConsoleError = console.error
+console.error = (...args) => {
+  origConsoleError.apply(console, args)
+  const msg = args.map(item => String(item)).join(' ')
+  if (msg.includes('OverQuotaMapError') || msg.includes('QuotaExceededError')) {
+    window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'))
+  }
+}
+
 const byId = id => document.getElementById(id)
+const quotaBanner = byId('gmp-quota-banner')
+window.addEventListener('gmp-quota-exceeded', () => {
+  if (quotaBanner) quotaBanner.hidden = false
+})
+byId('quota-dismiss')?.addEventListener('click', () => {
+  if (quotaBanner) quotaBanner.hidden = true
+})
 const earth = byId('earth')
 const play = byId('play')
 const capture = byId('capture')
@@ -25,6 +45,8 @@ const number = new Intl.NumberFormat('en', { maximumFractionDigits: 0 })
 
 const defaults = {
   quality: 'balanced', units: 'imperial', sensitivity: 1, volume: 0.45,
+  'suburb-fill': 'auto',
+  'superhero-landing': false,
   'speed-effects': !preferredMotion.matches,
 }
 const storageKey = 'earth-zoomies-settings-v1'
@@ -46,15 +68,18 @@ const keys = new Set()
 const movement = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight',
   'ShiftLeft', 'ShiftRight', 'Space', 'KeyC', 'KeyX'])
 const cardinal = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
-const featured = [BABYLON.id, 'helsinki-cathedral', 'tokyo-station', 'rockefeller-center', 'cloud-gate', 'grand-canyon']
-  .map(id => PLACES.find(place => place.id === id))
-const openingCities = ['rockefeller-center', 'tokyo-station', 'helsinki-cathedral', 'cloud-gate', 'eiffel-tower', 'big-ben',
-  'sagrada-familia', 'burj-khalifa', 'marina-bay', 'sydney-opera']
-  .map(id => PLACES.find(place => place.id === id))
+const featured = [
+  'rockefeller-center', 'golden-gate', 'eiffel-tower', 'tokyo-station',
+  'big-ben', 'cloud-gate', 'colosseum', 'grand-canyon', BABYLON.id,
+].map(id => PLACES.find(place => place.id === id)).filter(Boolean)
+const openingCities = [
+  'rockefeller-center', 'golden-gate', 'tokyo-station', 'cloud-gate',
+  'eiffel-tower', 'big-ben', 'colosseum', 'sagrada-familia', 'sydney-opera',
+].map(id => PLACES.find(place => place.id === id)).filter(Boolean)
 const settings = loadSettings()
 const flight = new Flight()
 const clouds = new DropClouds(byId('drop-clouds'))
-const hostedGoogleKey = import.meta.env.VITE_GOOGLE_MAPS_KEY?.trim()
+const hostedGoogleKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY || import.meta.env.VITE_GOOGLE_MAPS_KEY)?.trim()
 
 let world
 let effects
@@ -83,6 +108,8 @@ function loadSettings() {
       units: ['metric', 'imperial'].includes(saved.units) ? saved.units : defaults.units,
       sensitivity: Number.isFinite(saved.sensitivity) ? Math.min(2, Math.max(.4, saved.sensitivity)) : defaults.sensitivity,
       volume: Number.isFinite(saved.volume) ? Math.min(1, Math.max(0, saved.volume)) : defaults.volume,
+      'suburb-fill': ['auto', 'on', 'off'].includes(saved['suburb-fill']) ? saved['suburb-fill'] : defaults['suburb-fill'],
+      'superhero-landing': typeof saved['superhero-landing'] === 'boolean' ? saved['superhero-landing'] : defaults['superhero-landing'],
       'speed-effects': typeof saved['speed-effects'] === 'boolean' ? saved['speed-effects'] : defaults['speed-effects'],
     }
   } catch {
@@ -93,7 +120,8 @@ function loadSettings() {
 function updateSettings() {
   world?.setQuality(settings.quality)
   effects?.setVolume(settings.volume)
-  effects?.setQuality({ low: .8, balanced: 1.2, high: 1.65 }[settings.quality])
+  effects?.setQuality({ low: .8, balanced: 1.2, high: 1.65 }[settings.quality], settings.quality)
+  effects?.setSuburbFillMode(settings['suburb-fill'])
   try {
     localStorage.setItem(storageKey, JSON.stringify(settings))
   } catch {
@@ -237,16 +265,16 @@ async function dropAt(place, opening = false) {
     ? bearingBetween({ lat, lon }, destination)
     : Math.random() * Math.PI * 2
 
+  if (wonder) {
+    state.drop = null
+    const crossing = world.enterBabylonDirect(flight)
+    state.pendingDrop = false
+    announceWonderCrossing(crossing)
+    updateHUD()
+    return
+  }
+
   const startDrop = (ground, clearBuilding = false) => {
-    if (wonder) {
-      const approach = world.babylonDrop()
-      state.drop = null
-      flight.heading = approach.heading
-      flight.recover(approach)
-      flight.pitch = flight.steeringPitch = approach.pitch
-      world.resetFollowCamera()
-      return
-    }
     const origin = clearBuilding ? world.clearDropPosition(lat, lon, ground) : { lat, lon }
     state.drop = { lat: origin.lat, lon: origin.lon, ground, elapsed: 0, name: place.name, revealed: false }
     flight.drop({ ...origin, ground, altitude: ground + DROP_HEIGHT, heading, cinematic: true, maxDropDrift: 38 })
@@ -255,12 +283,12 @@ async function dropAt(place, opening = false) {
   }
 
   startDrop(world.getGround(lat, lon) ?? 0)
-  announce(wonder ? 'Hold W to fly through the mirage' : `Drop point · ${place.name}`, wonder ? 8 : 4.5)
+  announce(`Drop point · ${place.name}`, 4.5)
   updateHUD()
   let timer
   try {
     const sampled = await Promise.race([
-      wonder ? world.prepareBabylon() : world.prepareDrop(lat, lon),
+      world.prepareDrop(lat, lon),
       new Promise(resolve => { timer = setTimeout(() => resolve(undefined), 1700) }),
     ])
     if (sequence === dropSequence) {
@@ -285,8 +313,8 @@ function announceWonderCrossing(crossing) {
   state.cruiseSpeed = null
   lastMode = flight.mode
   if (state.target?.id === BABYLON.id) setDestination(null)
-  const message = crossing === 'entered' ? 'Hanging Gardens of Babylon · X to hover' : 'Back above Babylon'
-  announce(message, 4)
+  const message = crossing === 'entered' ? 'Hanging Gardens of Babylon · W to fly · X to hover' : 'Back above Babylon'
+  announce(message, 4.5)
   if (!preferredMotion.matches) {
     portalFade?.cancel()
     portalFade = byId('wonder-transition').animate([{ opacity: .62 }, { opacity: 0 }], { duration: 580, easing: 'ease-out' })
@@ -395,20 +423,33 @@ byId('search-form').addEventListener('submit', async event => {
     searchStatus.textContent = places.length ? '' : 'No matches. Try adding the city or postal code.'
   } catch {
     if (!request.signal.aborted) searchStatus.textContent = google
-      ? 'Google address lookup is unavailable. Check Maps JavaScript API, Geocoding API, and key restrictions, or switch to open scenery.'
+      ? 'Google Places search is unavailable right now. Try a featured landmark or switch to open scenery.'
       : 'Address lookup is unavailable. You can still search for cities and landmarks.'
   }
 })
 
 function updateScenery(status, message) {
   const active = status === 'active'
+  const loading = status === 'loading'
   document.body.dataset.scenery = active ? 'google' : 'open'
+  document.body.dataset.googleEngine = active ? (world?.google?.engine ?? '') : ''
   byId('scenery-status').textContent = message
-  byId('google-connect').disabled = status === 'loading' || active
-  byId('google-disconnect').hidden = status !== 'loading' && !active
+  const connectButton = byId('google-connect')
+  if (connectButton) {
+    connectButton.hidden = active || !hostedGoogleKey
+    connectButton.disabled = loading
+  }
+  byId('google-disconnect').hidden = !loading && !active
   byId('open-search-credit').hidden = active
   byId('google-search-credit').hidden = !active
   byId('collision-credits').hidden = !active
+  const loadStatus = byId('load-status')
+  if (loadStatus && state.screen === 'welcome') {
+    loadStatus.hidden = false
+    loadStatus.textContent = active
+      ? 'Google Photorealistic 3D ready · Ragdoll chaos active'
+      : loading ? 'Streaming Google Photorealistic 3D…' : message
+  }
   searchRequest?.abort()
   searchRequest = null
   if (state.target && (active ? state.target.source !== 'catalog' : state.target.source === 'google')) setDestination(null)
@@ -416,19 +457,10 @@ function updateScenery(status, message) {
   if (state.screen !== 'welcome') updateHUD()
 }
 
-if (hostedGoogleKey) {
-  byId('google-key-label').hidden = true
-  byId('google-key').hidden = true
-}
-byId('google-origin').textContent = `This game's browser origin is ${location.origin}.`
-byId('google-form').addEventListener('submit', event => {
-  event.preventDefault()
-  const keyField = byId('google-key')
-  const key = hostedGoogleKey || keyField.value.trim()
-  keyField.value = ''
-  void world.google.connect(key)
+byId('google-connect')?.addEventListener('click', () => {
+  if (hostedGoogleKey) void world.google.connect(hostedGoogleKey)
 })
-byId('google-disconnect').addEventListener('click', () => world.google.disconnect())
+byId('google-disconnect')?.addEventListener('click', () => world.google.disconnect())
 
 play.addEventListener('click', () => {
   if (!world || state.screen !== 'welcome') return
@@ -513,6 +545,30 @@ window.addEventListener('keydown', event => {
     state.openingDrop = false
     world.resetFollowCamera()
   }
+  if (event.code === 'KeyG' && !event.repeat) {
+    if (flight.goLimp()) {
+      state.cruiseSpeed = null
+      state.camera = 'chase'
+      announce('Ragdoll dive · Brace for impact', 2.4)
+    }
+    return
+  }
+  if (event.code === 'KeyB' && !event.repeat) {
+    const order = ['auto', 'on', 'off']
+    const next = order[(order.indexOf(settings['suburb-fill']) + 1) % order.length]
+    settings['suburb-fill'] = next
+    const field = byId('suburb-fill')
+    if (field) field.value = next
+    updateSettings()
+    const labels = {
+      auto: 'Suburb 3D fill · Auto (suburbs & towns)',
+      on: 'Suburb 3D fill · Always on (low altitude)',
+      off: 'Suburb 3D fill · Off',
+    }
+    announce(labels[next], 2.6)
+    updateHUD()
+    return
+  }
   if (event.code === 'KeyF' && !event.repeat && flight.mode === 'flight') {
     state.cruiseSpeed = state.cruiseSpeed === null && flight.forwardSpeed > 0 ? flight.forwardSpeed : null
     announce(state.cruiseSpeed === null ? 'Cruise hold off' : 'Cruise speed held', 2)
@@ -559,8 +615,10 @@ function updateHUD() {
   const scale = flight.travelTimeScale
   const travel = scale > 1.05 ? ` · ${Number(scale.toFixed(1))}× travel` : ''
   byId('mach').textContent = `Mach ${flight.mach.toFixed(2)}${travel}`
-  const labels = { drop: 'Free fall', crash: flight.crashPhase === 'stunned' ? 'Stunned'
-    : flight.crashPhase === 'rebound' ? 'Crash' : 'Recovering', ground: 'On foot', jump: 'Jumping', flight: 'In flight' }
+  const crashLabel = flight.crashStyle === 'superhero'
+    ? (flight.crashPhase === 'recovering' ? 'Rising' : 'Superhero landing')
+    : (flight.crashPhase === 'stunned' ? 'Crumpled' : flight.crashPhase === 'rebound' ? 'Ragdoll' : 'Recovering')
+  const labels = { drop: 'Free fall', crash: crashLabel, ground: 'On foot', jump: 'Jumping', flight: 'In flight' }
   const mode = flight.mode === 'flight' && flight.mach >= 1 ? 'Supersonic' : labels[flight.mode]
   byId('flight-mode').textContent = mode
   const view = state.camera === 'first' ? 'First person' : 'Chase camera'
@@ -568,8 +626,11 @@ function updateHUD() {
   byId('position').textContent = `${coordinate(flight.lat, 'N', 'S')}  ·  ${coordinate(flight.lon, 'E', 'W')}`
   byId('suit-wear').textContent = `Suit wear ${number.format(flight.wear * 100)}%`
   byId('mast-status').textContent = flight.altitude >= MAX_ALTITUDE - 2 ? 'Flight ceiling' : mode
-  byId('photo-district').hidden = !world?.photoDistrict
-  byId('photo-district').textContent = world?.photoDistrict ?? ''
+  const districtText = effects?.suburbFillActive && world?.google?.active && !world?.realm
+    ? 'Google Maps · Photorealistic 3D + Suburb Fill'
+    : world?.photoDistrict ?? ''
+  byId('photo-district').hidden = !districtText
+  byId('photo-district').textContent = districtText
   if (state.target) {
     const target = simPosition(state.target)
     const distance = distanceBetween(flight, target)
@@ -612,6 +673,7 @@ function animate(now) {
       forward: state.cruiseSpeed === null ? forwardInput : 0, strafe: strafeInput, run: running,
       brake, jump: pressed('Space'), jumpPressed, ascend: pressed('Space'), descend: pressed('KeyC'),
       cruiseSpeed: state.cruiseSpeed,
+      landingStyle: settings['superhero-landing'] ? 'superhero' : 'ragdoll',
     }, sampleLandingSurface, traceBuildings, resolveBuildingInterior)
     const crossing = world.advanceWonder(previous, flight)
     jumpPressed = false
@@ -630,7 +692,7 @@ function animate(now) {
       }
       if (lastMode === 'drop' || lastMode === 'crash') {
         flight.pitch = -.09
-        announce('W + Shift + Space to launch · Space twice also works', 6)
+        announce('W + Shift + Space to launch · G mid-air to ragdoll', 6)
       }
     }
     if (flight.mode === 'crash' && lastMode !== 'crash') {
@@ -643,17 +705,25 @@ function animate(now) {
       announce(drop.name, 2.5)
     }
     if (flight.mode === 'flight' && lastMode !== 'flight' && lastMode !== 'crash' && state.target?.id !== BABYLON.id) {
-      announce('Shift + W to boost · X to hover · C to descend', 4)
+      announce('Shift + W to boost · G to ragdoll · X to hover', 4)
     }
     if (lastBoom !== flight.boomCount) announce('Sound barrier crossed', 2)
     if (lastImpact !== flight.impactCount) {
       impact = flight.impact
       const imperial = settings.units === 'imperial'
       const speed = number.format(flight.impactSpeed * (imperial ? 2.236936 : 3.6))
-      const kind = flight.impactKind === 'wall' ? 'Building impact' : flight.mode === 'crash' ? 'Crash landing' : 'Hard landing'
-      announce(`${kind} · ${speed} ${imperial ? 'mph' : 'km/h'} · Suit wear ${number.format(flight.wear * 100)}%`, 3.2)
+      const unit = imperial ? 'mph' : 'km/h'
+      if (flight.mode === 'crash' && flight.crashStyle === 'superhero' && flight.impactKind !== 'wall') {
+        announce(`Superhero landing · ${speed} ${unit}`, 2.6)
+      } else {
+        const kind = flight.impactKind === 'wall' ? 'Wall splat' : flight.mode === 'crash' ? 'Ragdoll wipeout' : 'Hard landing'
+        announce(`${kind} · ${speed} ${unit} · Suit wear ${number.format(flight.wear * 100)}%`, 3.2)
+      }
     }
-    if (flight.crashPhase !== lastCrashPhase && flight.crashPhase === 'stunned') announce('Stunned · Controls return after recovery', 1.7)
+    if (flight.crashPhase !== lastCrashPhase && flight.crashPhase === 'stunned' && flight.crashStyle !== 'superhero') {
+      const bounces = flight.ragdollBounces
+      announce(bounces > 0 ? `Crumpled after ${bounces} ${bounces === 1 ? 'bounce' : 'bounces'} · Shaking it off…` : 'Crumpled · Shaking it off…', 1.7)
+    }
     if (crossing) announceWonderCrossing(crossing)
     lastImpact = flight.impactCount
     lastBoom = flight.boomCount
@@ -679,15 +749,21 @@ function animate(now) {
     effects?.update(dt, {
       mode: flight.mode, firstPerson: state.camera === 'first',
       speed: flight.speed, mach: flight.mach, wear: flight.wear,
-      impact, acceleration: flight.acceleration, boosting: flight.boosting,
+      impact, acceleration: flight.acceleration, boosting: flight.boosting, braking: flight.braking,
+      liftInput: Number(pressed('Space')) - Number(pressed('KeyC')),
       crashProgress: flight.crashProgress, crashStrength: flight.crashStrength,
-      crashPhase: flight.crashPhase, impactKind: flight.impactKind,
+      crashPhase: flight.crashPhase, crashStyle: flight.crashStyle,
+      ragdollBounces: flight.ragdollBounces, impactKind: flight.impactKind,
       dropTurbulence: view?.turbulence ?? 0,
       pitch: flight.pitch, bank: state.bank, altitude: flight.altitude,
       travelPitch: flight.travelPitch, verticalSpeed: flight.verticalSpeed, launchProgress: flight.launchProgress,
       turnRate: flight.turnRate, forwardSpeed: flight.forwardSpeed, sideSpeed: flight.sideSpeed,
       groundSpeed: flight.groundSpeed, heightAboveSurface: Math.max(0, flight.altitude - flight.ground),
       pilotView: world.pilotView,
+      worldView: world.worldView,
+      suburbTiles: world.getSuburbTiles(),
+      googleActive: world.google.active,
+      inRealm: Boolean(world.realm),
       gardenWater: world.gardenWaterLevel(flight), running, boom: flight.boom,
       paused: !playing, speedEffects: settings['speed-effects'],
     })
@@ -721,12 +797,18 @@ try {
   try {
     effects = new AvatarEffects(byId('effects'))
     effects.setVolume(settings.volume)
-    effects.setQuality({ low: .8, balanced: 1.2, high: 1.65 }[settings.quality])
+    effects.setQuality({ low: .8, balanced: 1.2, high: 1.65 }[settings.quality], settings.quality)
+    effects.setSuburbFillMode(settings['suburb-fill'])
   } catch (error) {
     console.warn('Character effects could not start.', error)
     byId('load-status').textContent = 'Flight is available. Character effects are unavailable on this device.'
   }
-  if (effects) byId('load-status').hidden = true
+  if (effects && !hostedGoogleKey) byId('load-status').hidden = true
+  if (hostedGoogleKey) {
+    void world.google.connect(hostedGoogleKey)
+  } else {
+    updateScenery('open', 'Open scenery is active.')
+  }
   play.disabled = false
   requestAnimationFrame(animate)
 } catch (error) {

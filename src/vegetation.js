@@ -75,7 +75,7 @@ function inside(ring, x, y) {
   return result
 }
 
-function treeSites(layer, tile, metersPerUnit, budget, occupied) {
+export function treeSites(layer, tile, metersPerUnit, budget, occupied) {
   const sites = new Map()
   for (let i = 0; i < layer.length; i++) {
     const feature = layer.feature(i)

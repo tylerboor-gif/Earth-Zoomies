@@ -6,7 +6,7 @@ import {
   Appearance, BoundingSphere, Cartesian2, Cartesian3, Color, ComponentDatatype, Credit,
   Geometry, GeometryAttribute, GeometryInstance, GroundPrimitive, Material, Primitive, PrimitiveCollection, PrimitiveType,
 } from 'cesium'
-import { buildVegetation, makeRoadClearance } from './vegetation.js'
+import { buildVegetation, makeRoadClearance, treeSites } from './vegetation.js'
 import { buildGroundCover, createGroundCoverMaterials } from './ground-detail.js'
 
 const TILEJSON_URL = 'https://tiles.openfreemap.org/planet'
@@ -484,12 +484,57 @@ function addStreets(layer, mesh, groundAt, streetDensity, northAmericanPaint) {
   }
 }
 
+function suburbanYardTrees(buildings, tile, metersPerUnit, groundAt, occupied, existingTrees, budget) {
+  if (budget <= 0 || !buildings.length) return []
+  const extras = []
+  const seen = new Set()
+  for (const t of existingTrees) {
+    seen.add(`${Math.floor(t.x * metersPerUnit / 10)}/${Math.floor(t.y * metersPerUnit / 10)}`)
+  }
+  const extent = tile.extent
+  for (let i = 0; i < buildings.length && extras.length < budget; i++) {
+    const b = buildings[i]
+    if (b.height > 12) continue
+    const halfW = (b.bounds[2] - b.bounds[0]) * 0.5
+    const halfH = (b.bounds[3] - b.bounds[1]) * 0.5
+    const spanMeters = Math.max(halfW, halfH) * 2 * metersPerUnit
+    if (spanMeters < 5 || spanMeters > 34) continue
+    // Deterministically scatter 1-2 yard trees around each suburban home footprint.
+    const count = b.seed > 0.38 ? 2 : 1
+    for (let k = 0; k < count && extras.length < budget; k++) {
+      const angle = (b.seed * 19.7 + k * 2.65 + (i % 7) * 0.89) % (Math.PI * 2)
+      const distMeters = Math.max(halfW, halfH) * metersPerUnit + 4.8 + ((b.seed * 31 + k * 13) % 1) * 7.5
+      const distUnits = distMeters / metersPerUnit
+      const tx = b.x + Math.cos(angle) * distUnits
+      const ty = b.y + Math.sin(angle) * distUnits
+      if (tx < 4 || ty < 4 || tx > extent - 4 || ty > extent - 4) continue
+      const cellKey = `${Math.floor(tx * metersPerUnit / 10)}/${Math.floor(ty * metersPerUnit / 10)}`
+      if (seen.has(cellKey) || occupied(tx, ty)) continue
+      seen.add(cellKey)
+      const seed = ((b.seed * 73.1 + k * 0.37 + i * 0.013) % 1 + 1) % 1
+      extras.push({
+        x: tx,
+        y: ty,
+        ground: groundAt(tx / extent, ty / extent),
+        seed,
+        woodland: false,
+        yard: true,
+      })
+    }
+  }
+  return extras
+}
+
 function buildTile(data, tile, groundAt, maxFeatures, material, coverMaterials) {
   const vector = new VectorTile(new PbfReader(data))
   const buildingLayer = vector.layers.building
   tile.extent = buildingLayer?.extent ?? vector.layers.transportation?.extent ?? 4096
   tile.cells = Array.from({ length: GRID_SIZE * GRID_SIZE }, () => [])
   tile.maxRoof = -Infinity
+  const suburbBuildings = []
+  let tallCount = 0
+  let maxHeight = 0
+  let residentialCount = 0
   const mesh = geometryBuilder(tile)
   for (const shape of decodedBuildings(buildingLayer, maxFeatures)) {
     const building = Object.assign(shape, buildingAltitude(shape, tile, groundAt))
@@ -498,7 +543,18 @@ function buildTile(data, tile, groundAt, maxFeatures, material, coverMaterials) 
       for (let x = left; x <= right; x++) tile.cells[y * GRID_SIZE + x].push(building)
     }
     tile.maxRoof = Math.max(tile.maxRoof, building.roof)
+    suburbBuildings.push(building)
+    if (building.height > maxHeight) maxHeight = building.height
+    if (building.height >= 24) tallCount++
+    if (building.height <= 12) residentialCount++
     mesh.footprint(building)
+  }
+  tile.suburbBuildings = suburbBuildings
+  tile.urbanProfile = {
+    buildingCount: suburbBuildings.length,
+    tallCount,
+    maxHeight,
+    residentialCount,
   }
   const center = fromTilePosition(tile, tile.extent * 0.5, tile.extent * 0.5)
   const northAmericanPaint = center.lon > -135 && center.lon < -54 && center.lat > 14 && center.lat < 70
@@ -506,6 +562,24 @@ function buildTile(data, tile, groundAt, maxFeatures, material, coverMaterials) 
   const nearRoad = makeRoadClearance(vector.layers.transportation, tile, ZOOM)
   const occupied = (x, y) => nearRoad(x, y) || tile.cells[gridIndex(y, tile.extent) * GRID_SIZE + gridIndex(x, tile.extent)]
     .some(building => contains(building, x, y))
+  const treeBudget = Math.min(340, Math.floor(maxFeatures / 9))
+  const landcoverTrees = vector.layers.landcover
+    ? (() => {
+      const scale = 1 / (TILES * tile.extent)
+      const middleLat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (tile.y + 0.5) / TILES)))
+      const metersPerUnit = MERCATOR_CIRCUMFERENCE * scale * Math.cos(middleLat)
+      return treeSites(vector.layers.landcover, tile, metersPerUnit, treeBudget, occupied).map(site => ({
+        ...site,
+        ground: groundAt(site.x / tile.extent, site.y / tile.extent),
+        yard: false,
+      }))
+    })()
+    : []
+  const middleLat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (tile.y + 0.5) / TILES)))
+  const metersPerUnit = MERCATOR_CIRCUMFERENCE * (1 / (TILES * tile.extent)) * Math.cos(middleLat)
+  const yardBudget = Math.min(180, Math.max(0, 380 - landcoverTrees.length))
+  const yardTrees = suburbanYardTrees(suburbBuildings, tile, metersPerUnit, groundAt, occupied, landcoverTrees, yardBudget)
+  tile.suburbTrees = landcoverTrees.concat(yardTrees)
   const vegetation = buildVegetation(vector.layers.landcover, tile, groundAt, ZOOM,
     Math.min(320, Math.floor(maxFeatures / 10)), occupied)
   const cover = coverMaterials ? buildGroundCover(vector.layers.landcover, tile, ZOOM,
@@ -746,7 +820,7 @@ export class CityBuildings {
     tile.primitive = buildings ? this.layers.add(buildings) : undefined
     tile.vegetation = vegetation ? this.layers.add(vegetation) : undefined
     tile.cover = cover ? this.coverLayers.add(cover) : undefined
-    Object.assign(tile, geometry, { ready: true })
+    Object.assign(tile, geometry, { ready: true, version: (tile.version ?? 0) + 1 })
     this.scene.requestRender()
   }
 
@@ -914,6 +988,14 @@ export class CityBuildings {
       }
     }
     return best
+  }
+
+  getReadyTiles() {
+    const ready = []
+    for (const tile of this.tiles.values()) {
+      if (tile.ready && this.wanted.has(tile.key)) ready.push(tile)
+    }
+    return ready
   }
 
   dispose() {

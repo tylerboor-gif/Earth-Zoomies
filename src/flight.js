@@ -235,6 +235,7 @@ export class Flight {
     this.speed = Math.abs(this.verticalSpeed);
     this.acceleration = 0;
     this.boosting = false;
+    this.braking = false;
     this.boom = 0;
     this.jumpHeld = false;
     this.impact = 0;
@@ -251,6 +252,8 @@ export class Flight {
     this.crashProgress = 0;
     this.crashStrength = 0;
     this.crashPhase = null;
+    this.crashStyle = 'ragdoll';
+    this.ragdollBounces = 0;
     this.crashDuration = CRASH_DURATION;
     this.waitForThrottleRelease = false;
 
@@ -290,6 +293,18 @@ export class Flight {
     this.launchProgress = 1;
     this.speed = 0;
     this.mach = 0;
+  }
+
+  goLimp() {
+    if (this.mode !== 'flight' && this.mode !== 'jump') return false;
+    this.mode = 'drop';
+    this.cinematicDrop = false;
+    this.softDrop = false;
+    this.boosting = false;
+    this.launchGrace = 0;
+    this.crashHeading = this.travelHeading ?? this.heading;
+    this.verticalSpeed = Math.min(this.verticalSpeed, -8);
+    return true;
   }
 
   etaTo(target) {
@@ -350,6 +365,7 @@ export class Flight {
     if (this.mode === 'jump') this.verticalSpeed -= GRAVITY * dt;
     if (this.mode === 'flight') this.#controlFlight(dt, input, forward, strafe);
     this.boosting = this.mode === 'flight' && this.launchProgress > 0.6 && forward > 0 && Boolean(input.run) && !input.brake;
+    this.braking = this.mode === 'flight' && Boolean(input.brake);
 
     const steeringHeading = this.mode === 'flight' ? this.steeringHeading : this.heading;
     const horizontalForward = this.mode === 'flight' ? this.forwardSpeed * Math.cos(this.steeringPitch) : this.forwardSpeed;
@@ -367,7 +383,7 @@ export class Flight {
 
     if (travel > MOTION_EPSILON) {
       const direction = guidedMotion ? this.crashHeading : steeringHeading + Math.atan2(this.sideSpeed, horizontalForward);
-      altitude = this.#sweepWalls(direction, horizontalSpeed, dt * flightScale * arcRatio, altitude, traceBuildings, guidedMotion) ?? altitude;
+      altitude = this.#sweepWalls(direction, horizontalSpeed, dt * flightScale * arcRatio, altitude, traceBuildings, guidedMotion, input.landingStyle) ?? altitude;
     }
 
     if (readSurface && sampleAfterTravel) height = groundHeight(this.lat, this.lon);
@@ -389,13 +405,22 @@ export class Flight {
       if (this.altitude <= this.ground + GROUND_EPSILON && (this.verticalSpeed <= 0 || this.altitude < this.ground)) {
         if (this.mode === 'crash') {
           this.altitude = this.ground;
-          this.verticalSpeed = this.verticalSpeed < -1.9 ? -this.verticalSpeed * 0.24 : 0;
+          const restitution = this.crashStyle === 'ragdoll' ? 0.56 : this.crashStyle === 'superhero' ? 0 : 0.24;
+          if (this.verticalSpeed < -1.9 && restitution > 0) {
+            this.verticalSpeed = -this.verticalSpeed * restitution;
+            this.ragdollBounces += 1;
+            if (this.crashStyle === 'ragdoll') {
+              this.forwardSpeed = Math.max(this.forwardSpeed * 0.84, 0);
+            }
+          } else {
+            this.verticalSpeed = 0;
+          }
         } else {
           const rise = Math.max(0, this.ground - oldGround);
           const slope = travel > 0.01 ? rise / Math.hypot(rise, travel) : 0;
           // The normal velocity drives the impact. A shallow flying touchdown can also scrape at speed.
           const traction = this.mode === 'flight' ? Math.max(slope, 0.07) : slope;
-          this.#land(Math.hypot(Math.max(0, -this.verticalSpeed), this.groundSpeed / arcRatio * traction), cinematicFall);
+          this.#land(Math.hypot(Math.max(0, -this.verticalSpeed), this.groundSpeed / arcRatio * traction), cinematicFall, input.landingStyle);
         }
       }
     }
@@ -436,7 +461,7 @@ export class Flight {
     }
   }
 
-  #sweepWalls(direction, speed, reach, altitude, traceBuildings, guidedMotion) {
+  #sweepWalls(direction, speed, reach, altitude, traceBuildings, guidedMotion, landingStyle) {
     let position = { lat: this.lat, lon: this.lon, altitude: this.altitude };
     let east = speed * Math.sin(direction);
     let north = speed * Math.cos(direction);
@@ -521,8 +546,10 @@ export class Flight {
     if (impactSpeed > 0 && this.mode !== 'crash') {
       this.#recordImpact(impactSpeed, 'wall');
       if (wallCrash) {
-        this.#startCrash(impactSpeed, Math.atan2(impactEast, impactNorth), clamp(this.verticalSpeed * 0.55, -16, 4),
-          clamp(impactSpeed * 0.09, 4.5, 16));
+        const ragdoll = landingStyle === 'ragdoll';
+        const verticalBounce = ragdoll ? clamp(this.verticalSpeed * 0.55 + 4.2, -12, 9) : clamp(this.verticalSpeed * 0.55, -16, 4);
+        const horizontalBounce = ragdoll ? clamp(impactSpeed * 0.14, 7.5, 24) : clamp(impactSpeed * 0.09, 4.5, 16);
+        this.#startCrash(impactSpeed, Math.atan2(impactEast, impactNorth), verticalBounce, horizontalBounce, false, landingStyle);
         return position.altitude;
       }
     }
@@ -605,9 +632,19 @@ export class Flight {
 
   #controlCrash(dt) {
     this.crashProgress = Math.min(1, this.crashProgress + dt / this.crashDuration);
-    this.crashPhase = this.crashProgress < 0.44 ? 'rebound' : this.crashProgress < 0.72 ? 'stunned' : 'recovering';
+    if (this.crashStyle === 'superhero') {
+      this.crashPhase = this.crashProgress < 0.2 ? 'rebound' : this.crashProgress < 0.68 ? 'stunned' : 'recovering';
+      this.forwardSpeed = approach(this.forwardSpeed, 0, 48 * dt);
+      if (this.altitude > this.ground + GROUND_EPSILON || this.verticalSpeed > 0) this.verticalSpeed -= GRAVITY * dt;
+      return;
+    }
+    const tumbleEnd = this.crashStyle === 'ragdoll' ? 0.58 : 0.44;
+    const recoverStart = this.crashStyle === 'ragdoll' ? 0.78 : 0.72;
+    this.crashPhase = this.crashProgress < tumbleEnd ? 'rebound' : this.crashProgress < recoverStart ? 'stunned' : 'recovering';
     const airborne = this.altitude > this.ground + GROUND_EPSILON || this.verticalSpeed > 0;
-    const friction = this.crashPhase === 'rebound' && airborne ? 5.5 : 19;
+    const friction = this.crashStyle === 'ragdoll'
+      ? (airborne ? 2.2 : this.crashPhase === 'rebound' ? 7.5 : 16)
+      : (this.crashPhase === 'rebound' && airborne ? 5.5 : 19);
     this.forwardSpeed = approach(this.forwardSpeed, 0, friction * dt);
     if (airborne) this.verticalSpeed -= GRAVITY * dt;
   }
@@ -696,6 +733,7 @@ export class Flight {
     this.verticalSpeed = 0;
     this.groundSpeed = 0;
     this.boosting = false;
+    this.braking = false;
     this.launchGrace = 0;
   }
 
@@ -712,29 +750,49 @@ export class Flight {
     this.wear = clamp(this.wear + force ** 2 * 0.031 + severe * 0.045, 0, 1);
   }
 
-  #land(impactSpeed, cinematicFall) {
-    const hardFlightLanding = (this.mode === 'flight' || this.mode === 'jump') && impactSpeed >= 30;
-    const rebound = clamp(-this.verticalSpeed * (cinematicFall ? 0.029 : 0.047), 0, 5.2);
-    const slide = cinematicFall ? clamp(this.forwardSpeed * 0.46, 0, 9) : clamp(this.groundSpeed * 0.23, 0, 14);
+  #land(impactSpeed, cinematicFall, landingStyle) {
+    const ragdoll = landingStyle === 'ragdoll';
+    const superhero = landingStyle === 'superhero';
+    const threshold = ragdoll ? 20 : 30;
+    const hardDrop = this.mode === 'drop' && !this.softDrop && impactSpeed >= 24 && (ragdoll || superhero);
+    const hardFlightLanding = (this.mode === 'flight' || this.mode === 'jump') && impactSpeed >= threshold;
+    const rebound = superhero ? 0
+      : ragdoll ? clamp(-this.verticalSpeed * (cinematicFall ? 0.085 : 0.115) + this.groundSpeed * 0.055, 2.8, 14.5)
+      : clamp(-this.verticalSpeed * (cinematicFall ? 0.029 : 0.047), 0, 5.2);
+    const slide = superhero ? 0
+      : ragdoll ? (cinematicFall ? clamp(this.forwardSpeed * 0.65, 3, 18) : clamp(this.groundSpeed * 0.52, 2.5, 28))
+      : (cinematicFall ? clamp(this.forwardSpeed * 0.46, 0, 9) : clamp(this.groundSpeed * 0.23, 0, 14));
     const crashHeading = cinematicFall ? this.crashHeading : this.travelHeading;
     this.altitude = this.ground;
     this.hasLanded = true;
-    this.#recordImpact(impactSpeed, 'landing');
-    if (cinematicFall || hardFlightLanding) {
-      this.#startCrash(impactSpeed, crashHeading, rebound, slide, cinematicFall);
+    if (superhero) {
+      this.#recordImpact(Math.min(impactSpeed, 14), 'landing');
+      this.impactSpeed = impactSpeed;
+      this.impact = clamp((impactSpeed - 7) / 36, 0.35, 1);
+    } else {
+      this.#recordImpact(impactSpeed, 'landing');
+    }
+    if (cinematicFall || hardFlightLanding || hardDrop) {
+      this.#startCrash(impactSpeed, crashHeading, rebound, slide, cinematicFall, landingStyle);
     } else {
       this.mode = 'ground';
       this.#stop();
     }
   }
 
-  #startCrash(impactSpeed, heading, verticalSpeed, slide, cinematic = false) {
+  #startCrash(impactSpeed, heading, verticalSpeed, slide, cinematic = false, landingStyle = 'default') {
     this.#stop();
     this.mode = 'crash';
     this.turnRate = 0;
     this.crashHeading = headingAngle(heading);
     this.crashStrength = clamp((impactSpeed - 7) / 105, 0, 1);
-    this.crashDuration = cinematic ? CRASH_DURATION : 1.9 + this.crashStrength * 0.55;
+    this.crashStyle = landingStyle ?? 'default';
+    this.ragdollBounces = 0;
+    this.crashDuration = this.crashStyle === 'superhero'
+      ? 1.28
+      : this.crashStyle === 'ragdoll'
+        ? (cinematic ? 2.45 : 2.35 + this.crashStrength * 0.85)
+        : (cinematic ? CRASH_DURATION : 1.9 + this.crashStrength * 0.55);
     this.crashProgress = 0;
     this.crashPhase = 'rebound';
     this.verticalSpeed = verticalSpeed;
