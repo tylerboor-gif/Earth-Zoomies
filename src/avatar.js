@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkin } from 'three/addons/utils/SkeletonUtils.js';
 import { SuburbFill } from './suburb-fill.js';
+import { WonderSkyPortals } from './wonders/wonder-sky-portal.js';
 
 const TAU = Math.PI * 2;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -535,8 +536,11 @@ function makeAir() {
     time: { value: 0 },
     aspect: { value: 1 },
     flow: { value: 0 },
+    machNorm: { value: 0 },
+    hypersonic: { value: 0 },
     transonic: { value: 0 },
     shock: { value: 0 },
+    boomTier: { value: 1 },
     surge: { value: 0 },
     impact: { value: 0 },
     dust: { value: 0 },
@@ -556,35 +560,65 @@ function makeAir() {
         gl_Position = vec4(position.xy, 0.0, 1.0);
       }`,
     fragmentShader: `
-      uniform float time, aspect, flow, transonic, shock, surge, impact, dust, turbulence, heightFade, tilt;
+      uniform float time, aspect, flow, machNorm, hypersonic, transonic, shock, boomTier, surge, impact, dust, turbulence, heightFade, tilt;
       varying vec2 screenPos;
 
       float hash(float n) { return fract(sin(n * 162.71) * 48376.281); }
       float bell(float d) { return exp(-d * d); }
       void main() {
-        vec2 p = screenPos - vec2(tilt * 0.15, -0.09);
+        vec2 p = screenPos - vec2(tilt * 0.15, -0.06);
         p.x *= aspect;
         float radius = length(p);
         float angle = atan(p.y, p.x);
-        float direction = angle * 29.0 + turbulence * sin(angle * 5.0 + radius * 6.0 + time * 3.0) * 1.2;
+
+        // Layer 1: Primary supersonic radial slipstream streaks
+        float direction = angle * 32.0 + (turbulence + hypersonic * 0.45) * sin(angle * 5.0 + radius * 6.0 + time * 4.2) * 1.1;
         float rayId = floor(direction);
         float noise = hash(rayId);
-        float streak = 1.0 - smoothstep(0.01, 0.058 + surge * 0.025, abs(fract(direction) - 0.5));
-        float travel = fract(radius * (0.8 + 0.65 * noise) - time * (0.47 + noise * 0.63) + noise);
-        float trail = smoothstep(0.46 - surge * 0.18, 0.87, travel) * (1.0 - smoothstep(0.87, 0.99, travel));
-        float wind = streak * trail * smoothstep(0.21, 1.08, radius) * flow * (0.18 + 0.43 * noise + surge * 0.31);
+        float streak = 1.0 - smoothstep(0.008, 0.052 + surge * 0.028 + hypersonic * 0.026, abs(fract(direction) - 0.5));
+        float travel = fract(radius * (0.85 + 0.65 * noise) - time * (0.58 + noise * 0.78 + machNorm * 0.95) + noise);
+        float trail = smoothstep(0.42 - surge * 0.18 - hypersonic * 0.16, 0.86, travel) * (1.0 - smoothstep(0.86, 0.99, travel));
+        float wind = streak * trail * smoothstep(0.18, 1.04, radius) * flow * (0.20 + 0.44 * noise + surge * 0.34 + machNorm * 0.42);
+
+        // Layer 2: High-velocity hypersonic needle streaks framing the outer FOV ("faster than a speeding bullet")
+        float dirFine = angle * 68.0 + sin(angle * 11.0 - time * 8.5) * (0.35 + hypersonic * 0.7);
+        float rayFine = hash(floor(dirFine) + 71.3);
+        float needle = 1.0 - smoothstep(0.004, 0.032 + hypersonic * 0.022, abs(fract(dirFine) - 0.5));
+        float travelFine = fract(radius * (1.25 + 0.8 * rayFine) - time * (1.35 + rayFine * 1.4) + rayFine);
+        float trailFine = smoothstep(0.26, 0.84, travelFine) * (1.0 - smoothstep(0.84, 0.99, travelFine));
+        float bulletStreaks = needle * trailFine * smoothstep(0.42, 1.18, radius) * (machNorm * 0.38 + hypersonic * 0.58) * (0.35 + 0.65 * rayFine);
+
+        // Atmospheric air-resistance pressure tunnel framing the edges of the viewport
+        float edgeMask = smoothstep(0.54, 1.38, radius);
+        float buffetWave = 0.55 + 0.45 * sin(angle * 14.0 + radius * 16.0 - time * 18.0);
+        float buffetRib = 0.50 + 0.50 * cos(angle * 23.0 - radius * 24.0 + time * 24.0);
+        float airPressure = edgeMask * (0.38 + 0.62 * buffetWave * buffetRib) * (machNorm * 0.16 + hypersonic * 0.28 + transonic * 0.12);
+
+        // Sonic boom shockwave ring (single ring on Mach 1, massive twin-ring compression blast on Mach 3.2!)
         float wave = 0.0;
+        float waveHot = 0.0;
         if (shock > 0.001) {
-          float ringRadius = 0.18 + pow(1.0 - shock, 0.8) * (0.8 + aspect);
-          float displaced = radius + sin(12.0 * angle + time * 2.4) * 0.018;
-          float rim = bell((displaced - ringRadius) * 38.0);
-          float halo = bell((displaced - ringRadius + 0.046) * 14.0);
-          wave = (rim * 0.55 + halo * 0.20) * shock;
+          float ringRadius = 0.16 + pow(1.0 - shock, 0.78) * (0.85 + aspect);
+          float displaced = radius + sin(14.0 * angle + time * 4.2) * (0.018 + (boomTier - 1.0) * 0.014);
+          float rim = bell((displaced - ringRadius) * 34.0);
+          float halo = bell((displaced - ringRadius + 0.055) * 12.0);
+          wave = (rim * 0.62 + halo * 0.24) * shock;
+          if (boomTier > 1.5) {
+            float ring2 = max(0.0, ringRadius - 0.24);
+            float rim2 = bell((displaced - ring2) * 26.0);
+            float halo2 = bell((displaced - ring2 + 0.07) * 9.0);
+            float blast2 = (rim2 * 0.72 + halo2 * 0.32) * shock;
+            wave += blast2;
+            waveHot = blast2;
+          }
         }
-        float shockFront = length(vec2(p.x * 0.78, p.y * 1.33)) - 0.67;
-        float curve = sin(angle * 5.0 + time * 6.0) * 0.018;
-        float cone = bell((shockFront + curve) * 19.0);
-        cone *= (0.3 + 0.7 * pow(abs(sin(angle)), 2.7)) * transonic * 0.1;
+
+        // Translucent Mach vapor cone framing the camera at transonic & hypersonic barriers
+        float shockFront = length(vec2(p.x * 0.76, p.y * 1.28)) - (0.68 - hypersonic * 0.08);
+        float curve = sin(angle * 6.0 + time * 8.5) * 0.020 + cos(angle * 11.0 - time * 12.0) * 0.010;
+        float cone = bell((shockFront + curve) * 16.0);
+        cone *= (0.32 + 0.68 * pow(abs(sin(angle)), 2.2)) * (transonic * 0.16 + hypersonic * 0.14);
+
         float edge = smoothstep(0.43, 1.43, radius);
         float grit = (0.76 + 0.24 * sin(angle * 15.0 + radius * 6.0)) * impact * edge * 0.31;
         vec2 particles = (p + vec2(sin(time * 2.0) * 0.06, -time * 0.022)) * 31.0;
@@ -592,8 +626,14 @@ function makeAir() {
         vec2 offset = vec2(hash(seed + 0.8), hash(seed + 3.4)) * 0.6 + 0.2;
         float speck = (1.0 - smoothstep(0.018, 0.13, length(fract(particles) - offset))) * hash(seed);
         float cloud = (0.20 + 0.59 * speck) * (1.0 - smoothstep(-0.93, -0.17, p.y)) * dust;
-        float alpha = (wind + wave + cone) * heightFade + grit + cloud;
-        vec3 hue = mix(vec3(0.51, 0.70, 0.83), vec3(0.93, 0.98, 1.0), clamp(wave * 3.0, 0.0, 1.0));
+
+        float airAlpha = clamp((wind + bulletStreaks + airPressure + wave + cone) * heightFade, 0.0, 0.88);
+        float alpha = clamp(airAlpha + grit + cloud, 0.0, 0.94);
+
+        vec3 slipCol = mix(vec3(0.55, 0.74, 0.90), vec3(0.86, 0.95, 1.0), clamp(machNorm * 0.7 + bulletStreaks * 1.4, 0.0, 1.0));
+        // Subtle aerodynamic heat-compression shimmer on outer rim above Mach 3.2
+        vec3 hyperTint = mix(vec3(0.84, 0.94, 1.0), vec3(1.0, 0.86, 0.68), clamp(hypersonic * edgeMask * 0.72 + waveHot * 1.2, 0.0, 1.0));
+        vec3 hue = mix(slipCol, hyperTint, clamp(hypersonic * 0.65 + wave * 2.4, 0.0, 1.0));
         hue = mix(hue, vec3(0.51, 0.43, 0.32), clamp(impact * 0.85 + dust * 0.66, 0.0, 1.0));
         gl_FragColor = vec4(hue, alpha);
       }`,
@@ -702,12 +742,12 @@ class FlightSound {
     }
   }
 
-  update(flow, surge, altitudeFactor, muted, gardenWater = 0) {
+  update(flow, surge, altitudeFactor, muted, gardenWater = 0, machNorm = 0) {
     if (!this.windGain) return;
     const now = this.context.currentTime;
     this.master.gain.setTargetAtTime(muted ? 0 : this.volume, now, .035);
-    this.windFilter.frequency.setTargetAtTime(190 + flow * 2650 + surge * 1350, now, 0.12);
-    this.windGain.gain.setTargetAtTime((flow * 0.34 + surge * 0.18) * altitudeFactor, now, 0.10);
+    this.windFilter.frequency.setTargetAtTime(190 + flow * 2650 + surge * 1350 + machNorm * 2200, now, 0.10);
+    this.windGain.gain.setTargetAtTime((flow * 0.34 + surge * 0.18 + machNorm * 0.16) * altitudeFactor, now, 0.09);
     this.waterGain.gain.setTargetAtTime(gardenWater * (1 - flow * .6), now, .32);
   }
 
@@ -723,7 +763,7 @@ class FlightSound {
     source.start(audio.currentTime + offset);
   }
 
-  boom(strength) {
+  boom(strength, tier = 1) {
     if (this.context?.state !== 'running' || this.volume <= 0) return;
     if (!this.boomBuffer) {
       let rumble = 0;
@@ -733,7 +773,25 @@ class FlightSound {
         return clamp((rumble * 1.6 + Math.sin(t * TAU * 54 * Math.exp(-t * 1.6)) * .58) * envelope, -1, 1);
       });
     }
-    this.play(this.boomBuffer, strength * .72);
+    if (tier >= 2) {
+      if (!this.boom2Buffer) {
+        let sub = 0;
+        let crack = 0;
+        this.boom2Buffer = soundBuffer(this.context, 1.05, t => {
+          const n = Math.random() * 2 - 1;
+          sub = sub * .92 + n * .08;
+          crack = crack * .72 + n * .28;
+          const hit1 = strikeEnvelope(t, 360, 14);
+          const hit2 = strikeEnvelope(t - .085, 320, 9.5) * .95;
+          const tail = strikeEnvelope(t - .16, 48, 4.4) * .55;
+          const bass = Math.sin(t * TAU * (42 * Math.exp(-t * 1.1) + 22)) * (hit1 * .72 + hit2 * .85);
+          return Math.tanh((bass + sub * 2.1 * (hit1 + hit2 + tail) + crack * .95 * (hit1 + hit2 * .7)) * 1.35) * (1 - ease(.90, 1.05, t));
+        });
+      }
+      this.play(this.boom2Buffer, Math.min(1, strength * .95), 0, 1);
+      return;
+    }
+    this.play(this.boomBuffer, strength * .74);
   }
 
   hit(strength, tumble) {
@@ -970,10 +1028,11 @@ export class AvatarEffects {
     this.suit = makeSuit();
     this.air = makeAir();
     this.sound = new FlightSound();
-    this.camera = new THREE.PerspectiveCamera(38, 1, 0.06, 1600);
+    this.camera = new THREE.PerspectiveCamera(38, 1, 0.06, 3400);
     this.effectCamera = new THREE.Camera();
     this.target = new THREE.Vector3();
     this.suburbFill = new SuburbFill();
+    this.skyPortal = new WonderSkyPortals();
     this.renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
     this.renderer.autoClear = false;
     this.renderer.setClearColor(0x000000, 0);
@@ -1015,6 +1074,8 @@ export class AvatarEffects {
     this.previousWear = null;
     this.supersonic = false;
     this.lastBoom = false;
+    this.lastBoomCount = 0;
+    this.boomTier = 1;
     this.wasCrashing = false;
     this.crashSide = 1;
     this.lastRagdollBounces = 0;
@@ -1107,15 +1168,22 @@ export class AvatarEffects {
       if (moving) this.gait = (this.gait + dt * groundSpeed / strideLength * TAU) % TAU;
       this.flightAge = flight ? this.flightAge + dt : 0;
       this.jumpAge = jump ? this.jumpAge + dt : 0;
-      this.shock = Math.max(0, this.shock - dt * 0.86);
+      this.shock = Math.max(0, this.shock - dt * (this.boomTier >= 2 ? 0.72 : 0.86));
       this.impact = Math.max(0, this.impact - dt * 3.1);
       this.impactAge += dt;
       const boom = Boolean(state.boom);
+      const boomCount = Number.isFinite(state.boomCount) ? state.boomCount : null;
+      const boomTier = state.boomTier >= 2 ? 2 : 1;
       const crossedMach = !this.supersonic && mach >= 1;
-      if (atmosphere > .17 && (state.boom === undefined ? crossedMach : boom && !this.lastBoom)) {
+      const triggered = boomCount !== null
+        ? boomCount > this.lastBoomCount
+        : (state.boom === undefined ? crossedMach : boom && !this.lastBoom);
+      if (atmosphere > .17 && triggered) {
+        this.boomTier = boomTier;
         this.shock = 1;
-        this.sound.boom(audibleAtmosphere);
+        this.sound.boom(audibleAtmosphere, boomTier);
       }
+      if (boomCount !== null) this.lastBoomCount = boomCount;
       this.lastBoom = boom;
       if (mach >= 1 || mach < 0.97) this.supersonic = mach >= 1;
 
@@ -1166,8 +1234,10 @@ export class AvatarEffects {
       this.previousImpact = impact;
       this.previousWear = wear;
     }
+    const machNorm = flight ? clamp((mach - 0.55) / 5.4, 0, 1) : 0;
+    const hypersonic = flight ? ease(2.2, 4.4, mach) : 0;
     const windSurge = this.surge + turbulence * (.18 + .1 * Math.sin(this.time * 14));
-    this.sound.update(crashing ? 0 : flow, windSurge, audibleAtmosphere, paused, asNumber(state.gardenWater));
+    this.sound.update(crashing ? 0 : flow, windSurge, audibleAtmosphere, paused, asNumber(state.gardenWater), crashing ? 0 : machNorm);
     this.suit.updateWear(wear);
     this.suit.flutter(this.time, flow * atmosphere);
     const { chaseDraw, firstPersonDraw } = this.suit;
@@ -1229,10 +1299,15 @@ export class AvatarEffects {
     this.updateShadow(chaseVisible, state.heightAboveSurface, crashing, crashProgress);
 
     const uniforms = this.air.uniforms;
-    uniforms.time.value += paused ? 0 : dt * (0.55 + flow * 3.9 + this.surge * 2.0);
+    uniforms.time.value += paused ? 0 : dt * (0.55 + flow * 3.9 + this.surge * 2.2 + machNorm * 5.2);
     uniforms.flow.value = moving || crashing ? 0 : flow;
-    uniforms.transonic.value = clamp(1 - Math.abs(mach - 1.12) * 1.9, 0, 1);
+    uniforms.machNorm.value = moving || crashing ? 0 : machNorm;
+    uniforms.hypersonic.value = moving || crashing ? 0 : hypersonic;
+    const transonic1 = clamp(1 - Math.abs(mach - 1.08) * 1.9, 0, 1);
+    const transonic2 = clamp(1 - Math.abs(mach - 3.25) * 1.25, 0, 1);
+    uniforms.transonic.value = Math.max(transonic1, transonic2 * 1.15);
     uniforms.shock.value = this.shock;
+    uniforms.boomTier.value = this.boomTier;
     uniforms.surge.value = this.surge;
     uniforms.impact.value = this.impact;
     uniforms.dust.value = crashing ? crashStrength * (1 - ease(.06, .46, crashProgress)) : this.impact * .42;
@@ -1247,15 +1322,25 @@ export class AvatarEffects {
       tiles: state.suburbTiles,
       paused,
     });
+    const portalVisible = this.skyPortal.update(dt, {
+      inRealm: Boolean(state.inRealm),
+      worldView: state.worldView,
+      portalAltitudes: state.wonderPortalAltitudes,
+      paused,
+    });
 
     this.renderer.clear();
-    if (suburbVisible && firstPerson) {
-      this.suburbFill.renderFirstPerson(this.renderer, this.camera.aspect, state.worldView);
+    if ((suburbVisible || portalVisible) && firstPerson) {
+      if (suburbVisible) this.suburbFill.renderFirstPerson(this.renderer, this.camera.aspect, state.worldView);
+      if (portalVisible) this.skyPortal.renderFirstPerson(this.renderer, this.camera.aspect, state.worldView);
       this.renderer.clearDepth();
       this.renderer.render(this.scene, this.camera);
     } else {
       if (suburbVisible) {
         this.suburbFill.mountInChaseScene(this.scene, FOOT_LEVEL, state.worldView?.bodyHeading ?? 0);
+      }
+      if (portalVisible) {
+        this.skyPortal.mountInChaseScene(this.scene, FOOT_LEVEL, state.worldView?.bodyHeading ?? 0);
       }
       this.renderer.render(this.scene, this.camera);
     }
@@ -1382,119 +1467,134 @@ export class AvatarEffects {
       return;
     }
 
-    // 3. Novice Superhero Flight: awkward air-treading takeoff -> tightrope hover -> wobbly wing-flap cruise -> white-knuckle boost + air-brake skid
+    // 3. Novice-to-Hero Flight: relaxed buoyant hover -> gliding bank cruise -> streamlined supersonic boost + heels-out air-brake
     const sp = this.flightSprings.channels;
     const pedal = this.flightSprings.pedalPhase;
     const hover = 1 - ease(14, 96, speed);
-    const streak = ease(185, 450, speed) * (boosting ? 1 : .82);
+    const streak = ease(175, 430, speed) * (boosting ? 1 : .84);
     const cruise = (1 - hover) * (1 - streak);
-    const launch = 1 - ease(.08, 1.35, this.flightAge);
+    const launch = 1 - ease(.08, 1.25, this.flightAge);
     const brake = clamp(sp.brakeLean.x, 0, 1);
     const descend = clamp(-verticalSpeed / 40, -1, 1);
-    const buffet = (streak * .55 + (boosting ? .45 : 0)) * (Math.sin(t * 27) * .55 + Math.sin(t * 41 + 1.3) * .45);
+    const buffet = (streak * .45 + (boosting ? .35 : 0)) * (Math.sin(t * 24) * .55 + Math.sin(t * 37 + 1.3) * .45);
 
-    // Layered organic novice wobble (never a single robotic sine wave)
-    const noviceSway = (hover * .85 + cruise * .36) * (
-      Math.sin(t * 2.35) * .52 + Math.sin(t * 5.15 + 1.7) * .28 + Math.sin(t * 1.15 + .4) * .22
+    // Subtle organic hover float & balance sway (never a stiff scarecrow or jerky loop)
+    const noviceSway = (hover * .55 + cruise * .22) * (
+      Math.sin(t * 1.85) * .54 + Math.sin(t * 3.7 + 1.4) * .26 + Math.sin(t * .95 + .4) * .20
     );
-    const catchBalance = clamp(sp.rollSlip.x * .95 + noviceSway * .55 - bank * .45 - turnRate * .28, -1.35, 1.35);
-    const flap = clamp(sp.armFlap.x, -.6, 1.4);
+    const catchBalance = clamp(sp.rollSlip.x * .62 + noviceSway * .38 - bank * .34 - turnRate * .22, -.95, .95);
+    const flap = clamp(sp.armFlap.x, -.45, .85);
 
-    // Body attitude: upright & slightly off-balance in hover -> tentative 65-75° forward lean in cruise -> horizontal in boost -> heels-out pitch back when braking!
+    // Body attitude: buoyant upright hover -> smooth forward glide in cruise -> streamlined horizontal in boost -> heels-out flare when braking
     const travelTilt = clamp(travelPitch, -1.05, 1.05);
-    const fastTilt = lerp(-1.18, -1.48, streak) + travelTilt * (.68 + streak * .24);
-    const hoverTilt = -.16 - descend * .18 + noviceSway * .12 - liftInput * .14;
+    const fastTilt = lerp(-1.14, -1.46, streak) + travelTilt * (.68 + streak * .24);
+    const hoverTilt = -.10 - descend * .14 + noviceSway * .07 - liftInput * .10;
     const baseTilt = lerp(fastTilt, hoverTilt, hover);
-    const bodyTilt = baseTilt + launch * (.42 + Math.sin(pedal) * .10) + brake * .98 + sp.pitchKick.x * .26 - this.surge * .14;
+    const bodyTilt = baseTilt + launch * (.28 + Math.sin(pedal) * .06) + brake * .88 + sp.pitchKick.x * .18 - this.surge * .12;
 
     const rate = 9.5 + streak * 4.5 + brake * 3;
-    const floatBob = hover * (Math.sin(t * 2.9) * .048 + Math.sin(t * 4.7 + 1.1) * .022) + sp.bob.x * .08;
-    body.position.x = damp(body.position.x, catchBalance * .14 + sp.rollSlip.x * .09, dt, rate);
-    body.position.y = damp(body.position.y, -.26 - lerp(.075, .01, hover) + floatBob - launch * .10 + brake * .06 - this.surge * .05, dt, rate);
-    body.position.z = damp(body.position.z, launch * .12 + brake * .18 - this.surge * .12, dt, rate);
+    const floatBob = hover * (Math.sin(t * 2.2) * .045 + Math.sin(t * 3.8 + 1.1) * .018) + sp.bob.x * .06;
+    body.position.x = damp(body.position.x, catchBalance * .09 + sp.rollSlip.x * .06, dt, rate);
+    body.position.y = damp(body.position.y, -.26 - lerp(.07, .01, hover) + floatBob - launch * .08 + brake * .05 - this.surge * .04, dt, rate);
+    body.position.z = damp(body.position.z, launch * .08 + brake * .15 - this.surge * .10, dt, rate);
     body.rotation.x = damp(body.rotation.x, bodyTilt, dt, rate);
-    body.rotation.y = damp(body.rotation.y, -turnRate * .18 + sp.yawDrift.x * .34 + noviceSway * .22 + brake * .16, dt, rate);
-    body.rotation.z = damp(body.rotation.z, -bank * (.64 + cruise * .24 + streak * .18) + catchBalance * .32 + buffet * .045, dt, rate);
+    body.rotation.y = damp(body.rotation.y, -turnRate * .14 + sp.yawDrift.x * .22 + noviceSway * .14 + brake * .12, dt, rate);
+    body.rotation.z = damp(body.rotation.z, -bank * (.62 + cruise * .24 + streak * .18) + catchBalance * .20 + buffet * .035, dt, rate);
 
-    // Expressive spine counter-twist & nervous hunch
+    // Subtle organic spine counter-twist
     torso.rotation.set(
-      damp(torso.rotation.x, -launch * .22 + brake * .28 - cruise * .12 + sp.pitchKick.x * .16, dt, rate),
-      damp(torso.rotation.y, bank * .22 + sp.yawDrift.x * -.26 + Math.sin(pedal) * (hover * .12 + launch * .22), dt, rate),
-      damp(torso.rotation.z, -catchBalance * .24 + bank * .14, dt, rate),
+      damp(torso.rotation.x, -launch * .14 + brake * .22 - cruise * .08 + sp.pitchKick.x * .12, dt, rate),
+      damp(torso.rotation.y, bank * .18 + sp.yawDrift.x * -.18 + Math.sin(pedal) * (hover * .06 + launch * .14), dt, rate),
+      damp(torso.rotation.z, -catchBalance * .16 + bank * .10, dt, rate),
     );
 
-    // Nervous head glances: glances down briefly on takeoff, checks around in hover, cranes forward in fast flight
-    const hoverLookAround = hover * Math.sin(t * 1.45 + Math.cos(t * .6)) * .28;
-    const headPitch = lerp(.44 - travelTilt * .18, -.16 - pitch * .22 - launch * .28, hover) + brake * -.34;
-    head.rotation.x = damp(head.rotation.x, headPitch + buffet * .035, dt, 10);
-    head.rotation.y = damp(head.rotation.y, -bank * .34 - turnRate * .16 - catchBalance * .22 + hoverLookAround, dt, 10);
-    head.rotation.z = damp(head.rotation.z, -catchBalance * .20 + bank * .12, dt, 10);
+    // Natural head gaze: looks smoothly ahead in flight, relaxed glance in hover
+    const hoverLookAround = hover * Math.sin(t * 1.1 + Math.cos(t * .48)) * .18;
+    const headPitch = lerp(.48 - travelTilt * .16, -.10 - pitch * .20 - launch * .16, hover) + brake * -.28;
+    head.rotation.x = damp(head.rotation.x, headPitch + buffet * .025, dt, 10);
+    head.rotation.y = damp(head.rotation.y, -bank * .28 - turnRate * .14 - catchBalance * .14 + hoverLookAround, dt, 10);
+    head.rotation.z = damp(head.rotation.z, -catchBalance * .12 + bank * .10, dt, 10);
 
     for (let index = 0; index < 2; index++) {
       const side = index === 0 ? -1 : 1;
       const arm = chaseArms[index];
       const leg = legs[index];
 
-      // Out-of-sync novice arm paddling / wing-flapping / balance recovery
-      const paddle = Math.sin(t * (3.6 + index * .75) + index * 2.5) * (hover * .58 + launch * .55);
-      const wingSteer = (cruise * .55 + hover * .35) * (-bank * side * .62 - turnRate * side * .24);
-      const slipReact = catchBalance * side * .68 + flap * (.36 + index * .12);
+      // Note on rig axes: arm.upper.rotation.x > 0 raises arm FORWARD (+1.57 horizontal forward, +2.85 overhead Superman fist);
+      // arm.upper.rotation.x < 0 trails arm gently BACK toward hips (anatomical limit ~ -0.55).
+      const floatDrift = Math.sin(t * (2.3 + index * .55) + index * 2.4) * (hover * .22 + launch * .28);
+      const wingSteer = (cruise * .45 + hover * .22) * (-bank * side * .42 - turnRate * side * .18);
+      const slipReact = catchBalance * side * .32 + flap * (.18 + index * .06);
       const tread = Math.sin(pedal + index * Math.PI);
 
-      // Arm pitch: hover (arms forward/out paddling) -> cruise (arms wide gliding/steering) -> boost (one fist out, one rudder arm!)
-      const hoverArmX = .36 + side * .16 + paddle * .62 + slipReact * .48 + Math.max(0, liftInput) * .25;
-      const cruiseArmX = -1.38 + side * .22 + wingSteer * .55 + sp.pitchKick.x * .45;
-      const boostArmX = index === 0 ? -2.92 + buffet * .08 : -.48 - this.surge * .25 + buffet * .12;
+      // Arm pitch:
+      // - Hover: relaxed low arms slightly forward & easy (NOT a T-pose!)
+      // - Cruise: swept smoothly back-and-down like a gliding flyer, subtle steering into turns
+      // - Supersonic Boost: classic left fist reaching cleanly FORWARD overhead (+2.82), right arm swept sleekly back along hip (-0.24)
+      const hoverArmX = .18 + (index === 0 ? .10 : -.04) + floatDrift + slipReact * .28 + Math.max(0, liftInput) * .20;
+      const cruiseArmX = (index === 0 ? .24 : -.26) + wingSteer * .42 - this.surge * .14;
+      const boostArmX = index === 0 ? 2.82 + buffet * .04 : -.26 - this.surge * .14 + buffet * .05;
       const flyArmX = lerp(lerp(cruiseArmX, boostArmX, streak), hoverArmX, hover);
-      const armX = flyArmX + launch * (.55 + tread * .38) + brake * (1.28 + Math.sin(t * 14 + index * 2.8) * .42);
+      const armX = clamp(
+        flyArmX + launch * (.26 + tread * .18) + brake * (.78 + Math.sin(t * 10 + index * 2.5) * .16),
+        -.58, 2.95,
+      );
 
-      // Arm spread: wide tightrope arms in hover & cruise, tighter in boost, huge flare when braking or slipping!
-      const hoverSpread = .84 + Math.abs(paddle) * .24 + Math.max(0, slipReact) * .36 + Math.sin(t * (4.1 + index * .9)) * .12;
-      const cruiseSpread = .72 + wingSteer * .26 + Math.abs(sp.rollSlip.x) * .28;
-      const boostSpread = index === 0 ? .12 : .34 + Math.abs(bank) * .25;
+      // Arm abduction (spread): relaxed & close in hover (0.28..0.40), natural aerodynamic angle in cruise, tucked tight in boost
+      const hoverSpread = .30 + Math.abs(floatDrift) * .14 + Math.max(0, slipReact) * .18 + Math.sin(t * (2.8 + index * .7)) * .05;
+      const cruiseSpread = .34 + Math.max(0, wingSteer) * .20 + Math.abs(bank) * .14;
+      const boostSpread = index === 0 ? .09 : .18 + Math.abs(bank) * .14;
       const armSpread = clamp(
         lerp(lerp(cruiseSpread, boostSpread, streak), hoverSpread, hover)
-        + launch * .34 + brake * .48 + flap * .22,
-        .08, 1.48,
+        + launch * .16 + brake * .34 + Math.max(0, flap) * .14,
+        .07, .82,
       );
 
-      // Elbow flexion: always anatomically natural (>= 0.08), relaxed & bent while hovering/cruising
-      const hoverElbow = 1.08 + paddle * .38 - slipReact * .22;
-      const cruiseElbow = .64 + index * .14 + Math.abs(bank) * .22;
-      const boostElbow = index === 0 ? .14 : .52 + Math.abs(bank) * .20;
+      // Arm inward/outward twist: zero twist on outstretched supersonic arm so elbow & hand stay anatomically true
+      const hoverArmY = -side * (.16 + floatDrift * .20);
+      const cruiseArmY = -side * .12;
+      const boostArmY = index === 0 ? side * .06 : -side * .10;
+      const armY = lerp(lerp(cruiseArmY, boostArmY, streak), hoverArmY, hover);
+
+      // Elbow flexion: relaxed soft bend in hover, sleek aerodynamic slight bend in cruise, near-straight on Superman lead arm
+      const hoverElbow = .58 + (index === 0 ? .14 : -.04) + floatDrift * .25;
+      const cruiseElbow = .42 + (index === 1 ? .14 : 0) + Math.abs(bank) * .16;
+      const boostElbow = index === 0 ? .12 : .34 + Math.abs(bank) * .14;
       const elbow = clamp(
-        lerp(lerp(cruiseElbow, boostElbow, streak), hoverElbow, hover) + launch * .25 - brake * .28,
-        .08, 1.85,
+        lerp(lerp(cruiseElbow, boostElbow, streak), hoverElbow, hover) + launch * .16 + brake * .18,
+        .08, 1.45,
       );
 
-      // Legs: dangling & gently treading air in hover, uneven knee tuck in mid-cruise, heels kicked forward when braking!
-      const hoverThigh = .32 + (index === 0 ? .16 : -.04) + tread * (.28 + Math.abs(liftInput) * .24 + launch * .35) + descend * .16;
-      const cruiseThigh = (index === 0 ? .24 : -.06) + Math.sin(t * 3.2 + index * 2.2) * .12 - this.surge * .18;
-      const boostThigh = side * .06 - .08 + buffet * .06;
-      const thighX = lerp(lerp(cruiseThigh, boostThigh, streak), hoverThigh, hover) + brake * (.88 + side * .12);
+      // Legs: natural asymmetric floating stagger in hover (one knee tucked slightly higher, narrow stance — no wide A-frame!)
+      const hoverThigh = (index === 0 ? .28 : .06) + tread * (.14 + Math.abs(liftInput) * .14 + launch * .20) + descend * .12;
+      const cruiseThigh = (index === 0 ? .16 : -.04) + Math.sin(t * 2.4 + index * 2.2) * .06 - this.surge * .12;
+      const boostThigh = (index === 0 ? .02 : -.05) + buffet * .03;
+      const thighX = lerp(lerp(cruiseThigh, boostThigh, streak), hoverThigh, hover) + brake * (.72 + side * .10);
 
-      const hoverKnee = -.58 - (index === 0 ? .26 : .06) - Math.max(0, tread) * (.38 + launch * .45);
-      const cruiseKnee = -(index === 0 ? .52 : .28) + Math.sin(t * 3.8 + index * 2.5) * .10;
-      const boostKnee = -.14 - (index === 0 ? .08 : .02) + buffet * .04;
+      const hoverKnee = (index === 0 ? -.64 : -.28) - Math.max(0, tread) * (.22 + launch * .28);
+      const cruiseKnee = (index === 0 ? -.42 : -.20) + Math.sin(t * 2.8 + index * 2.5) * .06;
+      const boostKnee = (index === 0 ? -.16 : -.08) + buffet * .02;
       const kneeX = clamp(
-        lerp(lerp(cruiseKnee, boostKnee, streak), hoverKnee, hover) - brake * .24,
-        -1.92, -.06,
+        lerp(lerp(cruiseKnee, boostKnee, streak), hoverKnee, hover) - brake * .22,
+        -1.65, -.06,
       );
 
+      // Keep legs naturally close together instead of wide rigid straddle
       const legSpread = side * clamp(
-        lerp(lerp(.12, .05, streak), .18 + Math.abs(catchBalance) * .12, hover) + brake * .16,
-        .03, .42,
+        lerp(lerp(.06, .035, streak), .068 + Math.abs(catchBalance) * .045, hover) + brake * .09,
+        .025, .20,
       );
 
       arm.upper.rotation.x = damp(arm.upper.rotation.x, armX, dt, rate);
-      arm.upper.rotation.y = damp(arm.upper.rotation.y, -side * (hover * .24 + cruise * .16) - paddle * side * .28, dt, rate);
+      arm.upper.rotation.y = damp(arm.upper.rotation.y, armY, dt, rate);
       arm.upper.rotation.z = damp(arm.upper.rotation.z, side * armSpread, dt, rate);
       arm.fore.rotation.x = damp(arm.fore.rotation.x, elbow, dt, rate);
 
       leg.thigh.rotation.x = damp(leg.thigh.rotation.x, thighX, dt, rate);
-      leg.thigh.rotation.z = damp(leg.thigh.rotation.z, legSpread - bank * .14 * cruise, dt, rate);
+      leg.thigh.rotation.y = damp(leg.thigh.rotation.y, side * (.04 * hover), dt, rate);
+      leg.thigh.rotation.z = damp(leg.thigh.rotation.z, legSpread - bank * .08 * cruise, dt, rate);
       leg.calf.rotation.x = damp(leg.calf.rotation.x, kneeX, dt, rate);
-      leg.foot.rotation.x = damp(leg.foot.rotation.x, lerp(-.28, -.16, hover) + brake * .48 + tread * .12 * hover, dt, rate);
+      leg.foot.rotation.x = damp(leg.foot.rotation.x, lerp(-.36, -.22, hover) + brake * .42 + tread * .08 * hover, dt, rate);
       leg.foot.rotation.z = damp(leg.foot.rotation.z, 0, dt, rate);
     }
   }
@@ -1506,61 +1606,126 @@ export class AvatarEffects {
     const idle = 1 - weight;
     const breath = Math.sin(this.time * 1.85) * idle;
     const sway = Math.sin(this.time * .72) * idle;
-    const lookAround = (Math.sin(this.time * .58) * .19 + Math.sin(this.time * .27 + 1.4) * .12) * idle;
-    const stance = lerp(.67, .48, runBlend);
-    const lateral = Math.sin(gait) * weight;
-    const step = Math.cos(gait);
+    const lookAround = (Math.sin(this.time * .58) * .18 + Math.sin(this.time * .27 + 1.4) * .11) * idle;
+
+    // Realistic stance duty cycle (~62% walk, ~44% run)
+    const stance = lerp(.62, .44, runBlend);
     const front = clamp(forward / Math.max(.1, groundSpeed), -1, 1);
     const sideMotion = clamp(strafe / Math.max(.1, groundSpeed), -1, 1);
     const bracing = this.impact * (this.wallContact ? 1.18 : .75);
-    const h = runBlend * .13 * (Math.abs(step) ** 5);
 
-    body.position.x = damp(body.position.x, (.024 + sway * .022) * idle + lateral * .07, dt);
-    body.position.y = damp(body.position.y, -.29 + breath * .007 - weight * (.077 + runBlend * .069) + h - bracing * .17, dt);
-    body.position.z = damp(body.position.z, -this.surge * .025, dt);
-    body.rotation.x = damp(body.rotation.x, weight * front * lerp(-.035, -.20, runBlend) + bracing * (this.wallContact ? .41 : -.35), dt);
-    body.rotation.y = damp(body.rotation.y, -sideMotion * weight * .27 + lateral * .13 + sway * .06, dt);
-    body.rotation.z = damp(body.rotation.z, -lateral * .078 - bank * .16 - sideMotion * weight * .09 + sway * .028, dt);
+    // Double-frequency vertical center-of-mass bob: smooth rise at mid-stance, gentle cushion at heel-strike
+    const doubleStep = -Math.cos(gait * 2);
+    const walkBob = doubleStep * lerp(.036, .078, runBlend) * weight;
+    const lateralShift = Math.sin(gait) * lerp(.044, .032, runBlend) * weight;
+    const pelvicTwist = Math.cos(gait) * lerp(.11, .16, runBlend) * weight * front;
+    const pelvicList = Math.sin(gait) * lerp(.058, .082, runBlend) * weight;
+
+    const bodyRate = 14;
+    body.position.x = damp(body.position.x, (.020 + sway * .018) * idle + lateralShift, dt, bodyRate);
+    body.position.y = damp(body.position.y, -.29 + breath * .007 - weight * lerp(.042, .088, runBlend) + walkBob - bracing * .17, dt, 16);
+    body.position.z = damp(body.position.z, -this.surge * .025 + Math.sin(gait * 2) * .012 * weight * front, dt, bodyRate);
+    body.rotation.x = damp(body.rotation.x, weight * front * lerp(-.055, -.22, runBlend) + bracing * (this.wallContact ? .41 : -.35), dt, bodyRate);
+    body.rotation.y = damp(body.rotation.y, -sideMotion * weight * .24 + pelvicTwist + sway * .05, dt, bodyRate);
+    body.rotation.z = damp(body.rotation.z, -pelvicList - bank * .14 - sideMotion * weight * .08 + sway * .024, dt, bodyRate);
+
+    // Counter-rotating upper spine absorbs pelvic twist & adds organic shoulder roll
     torso.rotation.set(
-      damp(torso.rotation.x, bracing * -.14 + breath * .026, dt),
-      damp(torso.rotation.y, -lateral * .27 - sway * .05, dt),
-      damp(torso.rotation.z, lateral * .11 - sway * .032, dt),
+      damp(torso.rotation.x, bracing * -.14 + breath * .024 + weight * lerp(.02, .08, runBlend) * front, dt, bodyRate),
+      damp(torso.rotation.y, -pelvicTwist * 1.85 - sway * .045, dt, bodyRate),
+      damp(torso.rotation.z, pelvicList * 1.15 - sway * .028, dt, bodyRate),
     );
-    head.rotation.x = damp(head.rotation.x, -pitch * .14 + bracing * .30 + breath * .025, dt);
-    head.rotation.y = damp(head.rotation.y, bank * -.28 + lookAround, dt);
-    head.rotation.z = damp(head.rotation.z, -lateral * .045 + sway * .03, dt);
+    // Stabilized head counters subtle bob/sway so gaze tracks smoothly ahead
+    head.rotation.x = damp(head.rotation.x, -pitch * .15 + bracing * .30 + breath * .022 - walkBob * .55, dt, 11);
+    head.rotation.y = damp(head.rotation.y, bank * -.26 + pelvicTwist * .55 + lookAround, dt, 11);
+    head.rotation.z = damp(head.rotation.z, -pelvicList * .45 + sway * .025, dt, 11);
     this.inverseBody.copy(body.quaternion).invert();
 
+    const legRate = weight > .08 ? 24 : 13;
     for (let index = 0; index < 2; index++) {
       const side = index === 0 ? -1 : 1;
       const arm = chaseArms[index];
       const leg = legs[index];
       const phase = (gait / TAU + index * .5) % 1;
-      const swing = clamp((phase - stance) / (1 - stance), 0, 1);
-      // The support foot moves backwards in body-space at the actual ground speed.
-      const travel = (phase < stance ? strideLength * (stance / 2 - phase) : strideLength * stance * (ease(0, 1, swing) - .5)) * weight;
-      const stepHeight = (Math.sin(swing * Math.PI) ** 1.55) * lerp(.13, .36, runBlend) * weight;
+      const inStance = phase < stance;
+      const stanceFrac = inStance ? phase / stance : 0;
+      const swing = inStance ? 0 : clamp((phase - stance) / (1 - stance), 0, 1);
+
+      // Smoothly eased forward/backward foot trajectory matching actual ground speed during stance
+      const swingEase = swing * swing * (3 - 2 * swing);
+      const halfSpan = strideLength * stance * .5;
+      const travel = (inStance
+        ? lerp(halfSpan, -halfSpan, stanceFrac)
+        : lerp(-halfSpan, halfSpan, swingEase)) * weight;
+
+      // Natural asymmetric swing arc: quick toe clearance off push-off, gentle descent into heel-strike
+      const arc = Math.sin(swing * Math.PI);
+      const liftShape = (arc ** 1.35) * (1 + .22 * Math.sin(swing * TAU));
+      const stepHeight = inStance
+        ? -Math.sin(stanceFrac * Math.PI) * .012 * weight
+        : Math.max(0, liftShape) * lerp(.145, .36, runBlend) * weight;
+
       const idleFootZ = (index === 0 ? -.045 : .035) * idle;
-      const ankle = this.ankleTarget.set(side * (.129 + .014 * idle) + sideMotion * travel, FOOT_LEVEL + .062 + stepHeight, -front * travel + idleFootZ);
+      const footWidth = lerp(.126, .106, weight * (1 - Math.abs(sideMotion))) + .012 * idle;
+      const ankle = this.ankleTarget.set(
+        side * footWidth + sideMotion * travel,
+        FOOT_LEVEL + .062 + stepHeight,
+        -front * travel + idleFootZ,
+      );
       ankle.sub(body.position).applyQuaternion(this.inverseBody);
       ankle.x -= side * .102;
       ankle.y += .004;
       ankle.z -= .010;
+
+      // Soft-knee-cushion 2-bone IK prevents rigid mechanical knee-lock popping at full extension
       const a = .445;
       const b = .408;
-      const length = clamp(ankle.length(), .22, a + b - .002);
+      const maxReach = a + b - .014;
+      const rawLen = ankle.length();
+      const softLen = rawLen > maxReach - .055
+        ? (maxReach - .055) + Math.tanh((rawLen - (maxReach - .055)) / .055) * .055
+        : rawLen;
+      const length = clamp(softLen, .22, maxReach);
       const knee = Math.acos(clamp((length ** 2 - a ** 2 - b ** 2) / (2 * a * b), -1, 1));
       const hip = Math.atan2(-ankle.z, Math.hypot(ankle.x, ankle.y)) + Math.acos(clamp((a ** 2 + length ** 2 - b ** 2) / (2 * a * length), -1, 1));
-      leg.thigh.rotation.set(hip, 0, Math.atan2(ankle.x, -ankle.y));
-      leg.calf.rotation.x = -knee;
-      const heel = phase < stance ? (1 - ease(0, .11, phase)) * -.19 + ease(stance - .16, stance, phase) * .27 : Math.sin(swing * TAU) * .21;
-      leg.foot.rotation.x = heel * weight * front - body.rotation.x - hip + knee;
-      leg.foot.rotation.z = -body.rotation.z - leg.thigh.rotation.z;
-      const idleArmDrift = (Math.sin(this.time * 1.35 + index * 1.9) * .035 + breath * .02) * idle;
-      arm.upper.rotation.x = damp(arm.upper.rotation.x, -Math.cos(phase * TAU) * weight * front * lerp(.44, .83, runBlend) + bracing * 1.03 + .075 + idleArmDrift, dt);
-      arm.upper.rotation.y = damp(arm.upper.rotation.y, side * (bracing * -.26 + .06 * idle), dt);
-      arm.upper.rotation.z = damp(arm.upper.rotation.z, side * (.13 + breath * .018 + weight * .05 + bracing * .34), dt);
-      arm.fore.rotation.x = damp(arm.fore.rotation.x, .26 + (index === 0 ? .06 : 0) * idle + weight * lerp(.19, .92, runBlend) + bracing * .29, dt);
+      const hipRoll = Math.atan2(ankle.x, -ankle.y);
+
+      leg.thigh.rotation.x = damp(leg.thigh.rotation.x, hip, dt, legRate);
+      leg.thigh.rotation.y = damp(leg.thigh.rotation.y, side * (.04 * idle - .025 * weight), dt, legRate);
+      leg.thigh.rotation.z = damp(leg.thigh.rotation.z, hipRoll, dt, legRate);
+      leg.calf.rotation.x = damp(leg.calf.rotation.x, -knee, dt, legRate);
+
+      // Authentic heel-strike -> flat-foot -> push-off toe roll -> swing dorsiflexion
+      let footPitch;
+      if (inStance) {
+        const heelContact = (1 - ease(0, .18, stanceFrac)) * -.24;
+        const toeOff = ease(.68, 1, stanceFrac) * .36;
+        footPitch = heelContact + toeOff;
+      } else {
+        // Plantarflexed push-off release smoothly curling into dorsiflexed heel prep
+        footPitch = lerp(.34, -.22, swingEase) + Math.sin(swing * Math.PI) * .10;
+      }
+      const targetFootX = footPitch * weight * front - body.rotation.x - hip + knee;
+      const targetFootZ = -body.rotation.z - hipRoll;
+      leg.foot.rotation.x = damp(leg.foot.rotation.x, targetFootX, dt, legRate);
+      leg.foot.rotation.z = damp(leg.foot.rotation.z, targetFootZ, dt, legRate);
+
+      // Natural phase-lagged arm counter-swing with dynamic elbow flexion (bends forward, relaxes back)
+      const armPhase = phase * TAU - .24;
+      const armSwing = -Math.cos(armPhase) * weight * front;
+      const forwardBoost = Math.max(0, armSwing);
+      const idleArmDrift = (Math.sin(this.time * 1.35 + index * 1.9) * .032 + breath * .02) * idle;
+      const targetArmX = armSwing * lerp(.42, .88, runBlend) + bracing * 1.03 + .055 + idleArmDrift;
+      const targetArmY = side * (bracing * -.26 + .05 * idle - forwardBoost * lerp(.14, .26, runBlend));
+      const targetArmZ = side * (.115 + breath * .016 + weight * lerp(.035, .09, runBlend) + bracing * .34);
+      const targetElbow = .24 + (index === 0 ? .05 : 0) * idle
+        + weight * (lerp(.12, .88, runBlend) + forwardBoost * lerp(.36, .46, runBlend))
+        + bracing * .29;
+
+      arm.upper.rotation.x = damp(arm.upper.rotation.x, targetArmX, dt, 15);
+      arm.upper.rotation.y = damp(arm.upper.rotation.y, targetArmY, dt, 15);
+      arm.upper.rotation.z = damp(arm.upper.rotation.z, targetArmZ, dt, 15);
+      arm.fore.rotation.x = damp(arm.fore.rotation.x, clamp(targetElbow, .08, 1.82), dt, 15);
     }
   }
 
@@ -1733,6 +1898,7 @@ export class AvatarEffects {
     this.sound.dispose();
     this.air.dispose();
     this.suburbFill.dispose();
+    this.skyPortal.dispose();
     this.pilot.dispose();
     this.shadow.geometry.dispose();
     this.shadow.material.dispose();

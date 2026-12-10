@@ -636,6 +636,219 @@ function instances(name, geometry, material, rows, castsShadow = false) {
   return mesh;
 }
 
+function mesopotamianDomeGeometry() {
+  const pts = [
+    new THREE.Vector2(0.001, 0.0),
+    new THREE.Vector2(1.04, 0.0),
+    new THREE.Vector2(1.04, 0.16),
+    new THREE.Vector2(0.98, 0.22),
+    new THREE.Vector2(0.96, 0.42),
+    new THREE.Vector2(0.86, 0.68),
+    new THREE.Vector2(0.68, 0.90),
+    new THREE.Vector2(0.42, 1.06),
+    new THREE.Vector2(0.16, 1.15),
+    new THREE.Vector2(0.055, 1.24),
+    new THREE.Vector2(0.09, 1.32),
+    new THREE.Vector2(0.03, 1.44),
+    new THREE.Vector2(0.001, 1.54),
+  ];
+  const geo = new THREE.LatheGeometry(pts, 18);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function rockOutcropGeometry() {
+  const geo = new THREE.IcosahedronGeometry(1, 2);
+  const pos = geo.getAttribute('position');
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+    const angle = Math.atan2(z, x);
+    // Horizontal sedimentary strata ledges + natural angular desert rock facets
+    const strata = 1 + 0.14 * Math.sin(y * 9.5 + Math.cos(angle * 2.0) * 0.6);
+    const ridge = 1 + 0.22 * Math.sin(angle * 3.0 + 0.7) * Math.cos(y * 2.2) + 0.12 * Math.cos(angle * 5.0 - y * 3.0);
+    x *= strata * ridge * 1.18;
+    z *= strata * ridge * 0.96;
+    // Broad grounded base tapering gently toward weathered mesa-style crag top
+    const taper = y > 0 ? 1 - y * 0.28 : 1 + Math.abs(y) * 0.18;
+    x *= taper;
+    z *= taper;
+    y = y < 0 ? y * 0.35 : y * 0.95;
+    pos.setXYZ(i, x, y + 0.32, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function aqueductBayGeometry(span, height, thickness) {
+  const half = span * 0.5;
+  const archR = span * 0.355;
+  const springY = height - archR - 2.35;
+  const shape = new THREE.Shape();
+  shape.moveTo(-half, 0);
+  shape.lineTo(-archR, 0);
+  shape.lineTo(-archR, springY);
+  shape.absarc(0, springY, archR, Math.PI, 0, true);
+  shape.lineTo(archR, 0);
+  shape.lineTo(half, 0);
+  shape.lineTo(half, height);
+  shape.lineTo(-half, height);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: thickness,
+    bevelEnabled: true,
+    bevelThickness: 0.14,
+    bevelSize: 0.12,
+    bevelSegments: 2,
+    curveSegments: 14,
+  });
+  geo.translate(0, 0, -thickness * 0.5);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createAqueduct(group, goldMat, low) {
+  // Monumental curved-arch stone viaduct sweeping water from the Euphrates straight into the Hanging Gardens!
+  const start = new THREE.Vector3(riverCenter(-84) + 18, 0, -84);
+  const mid = new THREE.Vector3(-124, 0, -68);
+  const end = new THREE.Vector3(-48, 0, -44);
+  const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
+
+  const bays = low ? 11 : 15;
+  const totalLen = curve.getLength();
+  const baySpan = totalLen / bays;
+  const wallHeight = 11.4;
+  const thickness = 3.2;
+
+  const stoneMat = adobeMaterial();
+  stoneMat.color.set('#cb9866');
+  const trimGlazeMat = glazedMaterial();
+  trimGlazeMat.color.set('#1c5c88');
+
+  const bayGeo = aqueductBayGeometry(baySpan * 1.03, wallHeight, thickness);
+  const pierCapGeo = new THREE.BoxGeometry(2.15, 0.55, thickness + 0.72);
+  const channelWallGeo = new THREE.BoxGeometry(baySpan * 1.04, 1.15, 0.52);
+  const glazeBandGeo = new THREE.BoxGeometry(baySpan * 1.04, 0.42, thickness + 0.32);
+
+  const aqueductGroup = new THREE.Group();
+  aqueductGroup.name = 'Euphrates royal aqueduct';
+
+  for (let i = 0; i < bays; i++) {
+    const t0 = i / bays;
+    const t1 = (i + 1) / bays;
+    const tm = (t0 + t1) * 0.5;
+    const p = curve.getPoint(tm);
+    const tangent = curve.getTangent(tm);
+    const yaw = -Math.atan2(tangent.z, tangent.x);
+    const groundY = Math.min(groundHeight(p.x, p.z), 0);
+
+    const bay = new THREE.Mesh(bayGeo, stoneMat);
+    bay.position.set(p.x, groundY - 0.5, p.z);
+    bay.rotation.y = yaw;
+    bay.castShadow = !low;
+    bay.receiveShadow = true;
+    aqueductGroup.add(bay);
+
+    const glaze = new THREE.Mesh(glazeBandGeo, trimGlazeMat);
+    glaze.position.set(p.x, wallHeight - 0.65, p.z);
+    glaze.rotation.y = yaw;
+    aqueductGroup.add(glaze);
+
+    for (const side of [-1, 1]) {
+      const parapet = new THREE.Mesh(channelWallGeo, stoneMat);
+      const nx = -Math.sin(yaw) * side * (thickness * 0.44);
+      const nz = Math.cos(yaw) * side * (thickness * 0.44);
+      parapet.position.set(p.x + nx, wallHeight + 0.48, p.z + nz);
+      parapet.rotation.y = yaw;
+      aqueductGroup.add(parapet);
+    }
+
+    // Pier plinth cornice at each arch junction
+    const pJoint = curve.getPoint(t0);
+    const tJoint = curve.getTangent(t0);
+    const jYaw = -Math.atan2(tJoint.z, tJoint.x);
+    const cap = new THREE.Mesh(pierCapGeo, goldMat);
+    cap.position.set(pJoint.x, wallHeight - 3.6, pJoint.z);
+    cap.rotation.y = jYaw;
+    aqueductGroup.add(cap);
+  }
+
+  // Sculpted river waterwheel intake bastion tower at the Euphrates start of the aqueduct
+  const intakeBase = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 6.2, 13.8, 12), stoneMat);
+  intakeBase.position.set(start.x, 6.0, start.z);
+  const intakeGlaze = new THREE.Mesh(new THREE.CylinderGeometry(5.45, 5.45, 1.35, 12), trimGlazeMat);
+  intakeGlaze.position.set(start.x, 12.2, start.z);
+  const intakeDome = new THREE.Mesh(mesopotamianDomeGeometry(), goldMat);
+  intakeDome.position.set(start.x, 12.85, start.z);
+  intakeDome.scale.set(4.8, 4.4, 4.8);
+  aqueductGroup.add(intakeBase, intakeGlaze, intakeDome);
+
+  // Flowing turquoise water ribbon gliding along the top trough of the aqueduct
+  const waterSegs = 36;
+  const wPos = [];
+  const wUv = [];
+  const wIdx = [];
+  const halfW = 1.05;
+  for (let i = 0; i <= waterSegs; i++) {
+    const t = i / waterSegs;
+    const p = curve.getPoint(t);
+    const tan = curve.getTangent(t).normalize();
+    const nx = -tan.z * halfW;
+    const nz = tan.x * halfW;
+    const y = wallHeight + 0.58 - t * 0.18;
+    wPos.push(p.x - nx, y, p.z - nz, p.x + nx, y, p.z + nz);
+    wUv.push(0, t * 24, 1, t * 24);
+    if (i > 0) {
+      const a = (i - 1) * 2;
+      wIdx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+    }
+  }
+  const waterGeo = new THREE.BufferGeometry();
+  waterGeo.setAttribute('position', new THREE.Float32BufferAttribute(wPos, 3));
+  waterGeo.setAttribute('uv', new THREE.Float32BufferAttribute(wUv, 2));
+  waterGeo.setIndex(wIdx);
+  waterGeo.computeVertexNormals();
+
+  const waterMat = new THREE.ShaderMaterial({
+    uniforms: { clock: { value: 0 }, haze: { value: HAZE } },
+    vertexShader: `
+      varying vec2 vUv;
+      varying float vFog;
+      void main() {
+        vUv = uv;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mv;
+        float d = length(mv.xyz) * ${FOG_DENSITY};
+        vFog = 1.0 - exp(-d * d);
+      }
+    `,
+    fragmentShader: `
+      uniform float clock;
+      uniform vec3 haze;
+      varying vec2 vUv;
+      varying float vFog;
+      void main() {
+        float flow = vUv.y - clock * 2.8;
+        float ripple = 0.5 + 0.5 * sin(flow * 5.2 + sin(vUv.x * 9.0) * 1.1);
+        float glint = pow(max(0.0, sin(flow * 9.5 + vUv.x * 6.0)), 6.0);
+        vec3 col = mix(vec3(0.07, 0.42, 0.48), vec3(0.24, 0.72, 0.74), ripple * 0.65);
+        col += vec3(0.85, 0.94, 0.88) * glint * 0.42;
+        col = mix(col, haze, vFog);
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+  const waterRibbon = new THREE.Mesh(waterGeo, waterMat);
+  waterRibbon.name = 'Aqueduct canal water';
+  aqueductGroup.add(waterRibbon);
+  group.add(aqueductGroup);
+  return waterMat;
+}
+
 function distantCity(group, low) {
   const random = seededRandom(30476);
   const mud = ['#b57b4e', '#c68d5c', '#d19b6c', '#a8724c', '#be875e', '#d6a270'];
@@ -643,25 +856,30 @@ function distantCity(group, low) {
   const bricks = [];
   const glazed = [];
   const golds = [];
+  const mudDomes = [];
+  const glazedDomes = [];
+  const goldDomes = [];
+  const obeliskBases = [];
+  const obeliskCollars = [];
+  const obeliskShafts = [];
+  const obeliskCaps = [];
   const pick = rows => rows[Math.floor(random() * rows.length)];
   const block = (x, y, z, w, h, d, color = pick(mud), yaw = 0, roll = 0) =>
     bricks.push([x, y + h / 2, z, w, h, d, color, yaw, roll]);
 
-  // 1. Royal Processional Way Guardian Obelisks lining the grand southern avenue
+  // 1. Sculpted Tapered Processional Guardian Obelisks lining the grand southern avenue
   for (const side of [-1, 1]) {
     for (const z of [86, 112, 138, 164, 190]) {
       const x = side * 14.5;
-      block(x, 0, z, 2.5, 0.85, 2.5, '#d8b482');
-      glazed.push([x, 1.45, z, 1.95, 1.25, 1.95, '#195082']);
-      block(x, 2.08, z, 1.42, 4.9, 1.42, '#e2bd89');
-      glazed.push([x, 5.95, z, 1.50, 0.45, 1.50, '#227e96']);
-      golds.push([x, 7.22, z, 1.15, 0.52, 1.15, '#f2be54']);
-      golds.push([x, 7.66, z, 0.68, 0.42, 0.68, '#f7cc6c']);
-      golds.push([x, 8.0, z, 0.28, 0.34, 0.28, '#ffe08a']);
+      obeliskBases.push([x, 0.62, z, 1.38, 1.24, 1.38, '#d8b482', Math.PI / 8]);
+      obeliskCollars.push([x, 1.48, z, 1.04, 0.56, 1.04, '#195082', Math.PI / 8]);
+      obeliskShafts.push([x, 4.45, z, 0.94, 5.4, 0.94, '#e2bd89', Math.PI / 4]);
+      obeliskCollars.push([x, 6.85, z, 0.64, 0.34, 0.64, '#227e96', Math.PI / 8]);
+      obeliskCaps.push([x, 7.92, z, 0.58, 1.65, 0.58, '#f5c75c', Math.PI / 4]);
     }
   }
 
-  // 2. Northern City Ramparts & Glazed Ishtar City Gate
+  // 2. Northern City Ramparts & Glazed Ishtar City Gate with domed flanking turrets
   const wallZ = -244;
   for (const [from, to] of [[-188, 115], [147, 360]]) {
     block((from + to) / 2, 0, wallZ, to - from, 8.6, 6.0, '#bd895f');
@@ -686,9 +904,10 @@ function distantCity(group, low) {
     }
     for (const inset of [-3.44, 0, 3.44]) {
       glazed.push([x + inset, 10.6, gateZ + 4.86, 0.58, 11.6, 1.1, pick(blue)]);
-      glazed.push([x + inset, 17.8, gateZ + 0.8, 1.85, 1.9, 8.4, '#1e6688']);
-      golds.push([x + inset, 18.95, gateZ + 0.8, 1.18, 0.55, 7.8, '#e8b34e']);
     }
+    // Crown each Ishtar Gate pylon with a gleaming turquoise-cobalt dome & gilded finial
+    glazedDomes.push([x, 17.1, gateZ, 4.6, 4.2, 4.6, '#1c6d92']);
+    goldDomes.push([x, 17.1, gateZ, 1.4, 5.4, 1.4, '#f2be54']);
   }
   const archBase = 6.2;
   const archRadius = 5.2;
@@ -700,7 +919,7 @@ function distantCity(group, low) {
   glazed.push([gateX, 13.0, gateZ, 12.4, 2.2, 9.2, '#1b5582']);
   for (const x of [-5.46, 5.46]) glazed.push([gateX + x, 3.1, gateZ, 1.42, 6.2, 8.7, '#1d5b86']);
 
-  // 3. Ancient Mesopotamian Courtyard Quarter behind the northern wall
+  // 3. Ancient Mesopotamian Courtyard Quarter with sculpted mudbrick & turquoise roof domes
   const count = low ? 80 : 155;
   for (let index = 0; index < count; index++) {
     const x = -158 + random() * 610;
@@ -714,14 +933,26 @@ function distantCity(group, low) {
     const y = groundHeight(x, z);
     const yaw = (random() - 0.5) * 0.22;
     block(x, y, z, w, h, d, pick(plaster), yaw);
-    if (index % 3) {
+    if (index % 3 !== 0) {
       block(x - w * 0.08, y + h - 0.1, z, w * 0.72, 0.9 + random(), d * 0.78, pick(mud), yaw);
-      if (index % 5 === 0) block(x + w * 0.28, y + h - 0.4, z + d * 0.28, 1.65, 4.4, 1.65, pick(mud), yaw);
+      if (index % 5 === 0) {
+        // Sculpted domed wind-tower / shrine cupola
+        const rad = Math.min(w, d) * 0.36;
+        if (index % 15 === 0) {
+          glazedDomes.push([x, y + h + 0.4, z, rad, rad * 0.95, rad, '#217590', yaw]);
+        } else {
+          mudDomes.push([x, y + h + 0.4, z, rad, rad * 0.85, rad, pick(plaster), yaw]);
+        }
+      } else if (index % 2 === 0) {
+        // Curved Mesopotamian vault dome breaking up boxy skylines
+        const rad = Math.min(w, d) * 0.30;
+        mudDomes.push([x + w * 0.12, y + h + 0.2, z - d * 0.1, rad, rad * 0.78, rad, pick(mud), yaw]);
+      }
       if (index % 9 === 0) glazed.push([x, y + h + 0.28, z, w * 0.76, 0.35, d * 0.80, '#22728d', yaw]);
     }
   }
 
-  // 4. Etemenanki — The Great 7-Tier Ziggurat of Babylon with Grand Stairway & Cobalt-Gold Summit Temple!
+  // 4. Etemenanki — The Great 7-Tier Ziggurat of Babylon crowned with a gleaming golden summit cupola!
   const zigX = -112;
   const zigZ = -405;
   const zigBaseY = groundHeight(zigX, zigZ);
@@ -734,13 +965,17 @@ function distantCity(group, low) {
     const isCrown = tier === tierWidths.length - 1;
     if (isCrown) {
       glazed.push([zigX, zigY + h / 2, zigZ, w, h, w * 0.92, '#174f82']);
-      golds.push([zigX, zigY + h + 0.55, zigZ, w + 0.8, 1.1, w * 0.92 + 0.8, '#f2be54']);
-      golds.push([zigX, zigY + h + 1.5, zigZ, w * 0.6, 0.9, w * 0.55, '#ffd470']);
+      golds.push([zigX, zigY + h + 0.45, zigZ, w + 0.8, 0.9, w * 0.92 + 0.8, '#f2be54']);
+      // Monumental sculpted golden cupola dome crowning Etemenanki's summit temple
+      goldDomes.push([zigX, zigY + h + 0.8, zigZ, 6.8, 7.4, 6.8, '#f5c758']);
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          glazedDomes.push([zigX + sx * 6.4, zigY + h + 0.8, zigZ + sz * 5.8, 1.85, 2.3, 1.85, '#1f6e94']);
+        }
+      }
     } else {
       block(zigX, zigY, zigZ, w, h, w * 0.94, tier % 2 === 0 ? '#d8a875' : '#c69362');
-      // Subtle turquoise glaze trim crowning each stepped terrace of Etemenanki
       glazed.push([zigX, zigY + h - 0.35, zigZ, w + 0.5, 0.65, w * 0.94 + 0.5, '#1f6488']);
-      // Rhythmic exterior buttresses on the south-facing side visible from the Hanging Gardens
       const buttresses = Math.max(4, Math.floor(w / 9));
       for (let b = 0; b < buttresses; b++) {
         const bx = zigX - w * 0.42 + (b / Math.max(1, buttresses - 1)) * (w * 0.84);
@@ -749,7 +984,6 @@ function distantCity(group, low) {
     }
     zigY += h;
   }
-  // Monumental central ceremonial staircase ascending the southern face of the Great Ziggurat
   for (let s = 0; s < 14; s++) {
     const t = s / 14;
     const sy = zigBaseY + t * 28;
@@ -757,7 +991,7 @@ function distantCity(group, low) {
     block(zigX, sy, sz, 9.5, 2.6, 3.2, '#e3ba88');
   }
 
-  // 5. Monumental Multi-Arched Euphrates Stone Bridge with Cutwater Piers & Gate Towers
+  // 5. Monumental Multi-Arched Euphrates Stone Bridge with Domed Gate Towers
   const bridgeZ = -286;
   const bridgeX = riverCenter(bridgeZ);
   const bridgeSpan = riverWidth(bridgeZ) + 28;
@@ -765,11 +999,11 @@ function distantCity(group, low) {
   for (const side of [-1, 1]) {
     block(bridgeX, 4.75, bridgeZ + side * 3.45, bridgeSpan, 0.82, 0.62, '#bd8f64');
     glazed.push([bridgeX, 5.25, bridgeZ + side * 3.45, bridgeSpan, 0.26, 0.68, '#1d5d82']);
-    // Twin bridgehead towers framing both riverbanks
     for (const tz of [-3.4, 3.4]) {
-      block(bridgeX + side * (bridgeSpan * 0.50), 0, bridgeZ + tz, 4.4, 9.5, 3.6, '#c18f62');
-      glazed.push([bridgeX + side * (bridgeSpan * 0.50), 9.9, bridgeZ + tz, 4.55, 0.9, 3.75, '#1b5784']);
-      golds.push([bridgeX + side * (bridgeSpan * 0.50), 10.55, bridgeZ + tz, 3.8, 0.35, 3.1, '#f0bb52']);
+      const tx = bridgeX + side * (bridgeSpan * 0.50);
+      block(tx, 0, bridgeZ + tz, 4.4, 9.5, 3.6, '#c18f62');
+      glazed.push([tx, 9.9, bridgeZ + tz, 4.55, 0.9, 3.75, '#1b5784']);
+      goldDomes.push([tx, 10.3, bridgeZ + tz, 2.1, 2.35, 2.1, '#f0bb52']);
     }
   }
   const archCount = 7;
@@ -779,7 +1013,6 @@ function distantCity(group, low) {
     block(px, -1.2, bridgeZ, 2.4, 5.2, 8.8, '#aa7a54');
     if (i < archCount) {
       const cx = px + pierSpacing * 0.5;
-      // Arched spandrel ribs between piers
       for (let a = 0; a < 5; a++) {
         const ang = (a / 4) * Math.PI;
         const rx = cx + Math.cos(ang) * (pierSpacing * 0.38);
@@ -789,16 +1022,65 @@ function distantCity(group, low) {
     }
   }
 
+  // 6. Sculpted Desert Sandstone Rock Outcrops framing the Euphrates bluffs & surrounding hills
+  const rocks = [];
+  const rockShades = ['#b47a4c', '#c68d5a', '#9e6840', '#d09b68', '#8d5b39'];
+  const rockCount = low ? 48 : 96;
+  for (let i = 0; i < rockCount; i++) {
+    const alongRiver = i < rockCount * 0.45;
+    let rx, rz;
+    if (alongRiver) {
+      rz = -480 + random() * 880;
+      const side = i % 3 === 0 ? -1 : 1;
+      rx = riverCenter(rz) + side * (riverWidth(rz) * 0.62 + 8 + random() * 38);
+    } else {
+      const ang = random() * TAU;
+      const dist = 165 + random() * 440;
+      rx = Math.cos(ang) * dist;
+      rz = Math.sin(ang) * dist - 40;
+    }
+    if ((Math.abs(rx) < 88 && rz > -76 && rz < 82) || (Math.abs(rx) < 28 && rz > 42 && rz < 215)) continue;
+    if (Math.abs(rx - gateX) < 24 && Math.abs(rz - wallZ) < 24) continue;
+    if (Math.hypot(rx - zigX, rz - zigZ) < 62) continue;
+    const ry = groundHeight(rx, rz);
+    const sx = 2.8 + random() * 8.4;
+    const sy = 1.8 + random() * 6.2;
+    const sz = 2.6 + random() * 7.8;
+    rocks.push([rx, ry - 0.35, rz, sx, sy, sz, pick(rockShades), random() * TAU]);
+  }
+
   const cubes = new THREE.BoxGeometry(1, 1, 1);
+  const domeGeo = mesopotamianDomeGeometry();
+  const rockGeo = rockOutcropGeometry();
+  const pedestalGeo = new THREE.CylinderGeometry(0.84, 1.0, 1, 8);
+  const shaftGeo = new THREE.CylinderGeometry(0.44, 0.96, 1, 4);
+  const pyramidionGeo = new THREE.ConeGeometry(0.76, 1, 4);
+
   const adobeMat = adobeMaterial();
   const glazeMat = glazedMaterial();
-  const goldMat = new THREE.MeshStandardMaterial({ color: '#f2bf54', metalness: 0.86, roughness: 0.25 });
+  const goldMat = new THREE.MeshPhysicalMaterial({
+    color: '#f2bf54',
+    metalness: 0.86,
+    roughness: 0.24,
+    clearcoat: 0.55,
+  });
+  const rockMat = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0.02 });
 
   group.add(
     instances('Distant mud-brick city', cubes, adobeMat, bricks, !low),
     instances('Glazed city monuments', cubes, glazeMat, glazed, !low),
     instances('Gilded city accents', cubes, goldMat, golds, false),
+    instances('Mudbrick city domes', domeGeo, adobeMat, mudDomes, !low),
+    instances('Glazed temple domes', domeGeo, glazeMat, glazedDomes, !low),
+    instances('Gilded sanctuary cupolas', domeGeo, goldMat, goldDomes, false),
+    instances('Obelisk pedestals', pedestalGeo, adobeMat, obeliskBases, !low),
+    instances('Obelisk glazed collars', pedestalGeo, glazeMat, obeliskCollars, false),
+    instances('Obelisk tapered shafts', shaftGeo, adobeMat, obeliskShafts, !low),
+    instances('Obelisk gilded pyramidions', pyramidionGeo, goldMat, obeliskCaps, false),
+    instances('Desert sandstone outcrops', rockGeo, rockMat, rocks, !low),
   );
+
+  return createAqueduct(group, goldMat, low);
 }
 
 function trunkGeometry(height, bend) {
@@ -1043,7 +1325,7 @@ export function createBabylonLandscape(scene, { quality = 'balanced' } = {}) {
   if (beams) group.add(beams.group);
 
   const boats = createRiverBoats(group, low);
-  distantCity(group, low);
+  const aqueductWater = distantCity(group, low);
   const wind = { value: 0 };
   vegetation(group, low, wind);
 
@@ -1073,6 +1355,7 @@ export function createBabylonLandscape(scene, { quality = 'balanced' } = {}) {
       const clock = Number.isFinite(time) ? time : 0;
       sky.material.uniforms.clock.value = clock;
       water.material.uniforms.clock.value = clock;
+      aqueductWater.uniforms.clock.value = clock;
       birds.material.uniforms.clock.value = clock;
       if (dust) dust.material.uniforms.clock.value = clock;
       if (beams) beams.material.uniforms.clock.value = clock;

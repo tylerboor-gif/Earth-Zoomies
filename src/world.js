@@ -31,9 +31,12 @@ import { GoogleScenery } from './google-scenery.js'
 import { PhotoDistricts } from './photo-world.js'
 import { createGroundDetail } from './ground-detail.js'
 import { createContactShadows } from './contact-shadows.js'
-import { createBabylonPortal } from './wonders/babylon-portal.js'
 import { BabylonRealm } from './wonders/babylon-realm.js'
 import { BABYLON, RETURN_GATE, babylonApproach, babylonLocal, babylonPosition, crossGate, gardenFloor, resolveGarden, traceGarden } from './wonders/babylon-layout.js'
+import { RhodesRealm } from './wonders/rhodes-realm.js'
+import { RHODES, RHODES_RETURN_GATE, harborFloor, resolveHarbor, rhodesLocal, rhodesPosition, traceHarbor } from './wonders/rhodes-layout.js'
+import { GizaRealm } from './wonders/giza-realm.js'
+import { GIZA, crossGizaReturnGate, gizaFloor, gizaLocal, gizaPosition, resolveGiza, traceGiza } from './wonders/giza-layout.js'
 
 const TERRARIUM_URL = 'https://elevation-tiles-prod.s3.amazonaws.com/terrarium'
 const BUNDLED_TERRAIN = `${import.meta.env.BASE_URL}world/terrain/`
@@ -51,9 +54,9 @@ const MAX_SOURCE_LEVEL = 13
 const MAX_MESH_LEVEL = 15
 const MAX_MERCATOR_LAT = Math.atan(Math.sinh(Math.PI))
 const QUALITY = {
-  low: { resolution: 0.6, error: 5.4, cache: 90 },
-  balanced: { resolution: 0.83, error: 3.4, cache: 130 },
-  high: { resolution: 1, error: 1.9, cache: 180 },
+  low: { resolution: 0.72, error: 4.5, cache: 110 },
+  balanced: { resolution: 0.96, error: 2.6, cache: 160 },
+  high: { resolution: 1, error: 1.5, cache: 220 },
 }
 
 function mercatorPixel(longitude, latitude, level) {
@@ -401,8 +404,10 @@ export class EarthWorld {
     this.chicagoAerial = createChicagoAerial(this.viewer.imageryLayers)
     this.addressAerial = new AddressAerial(this.viewer.imageryLayers)
     this.chicagoLandmark = createChicagoLandmark(this.scene)
-    this.babylonPortal = createBabylonPortal(this.scene)
+    this.realmId = null
     this.babylonGround = BABYLON.base
+    this.rhodesGround = RHODES.base
+    this.gizaGround = GIZA.base
     this.wonderTime = 0
   }
 
@@ -501,7 +506,11 @@ export class EarthWorld {
   }
 
   getGround(lat, lon) {
-    if (this.realm) return BABYLON.base
+    if (this.realm) {
+      if (this.realmId === 'rhodes') return RHODES.base
+      if (this.realmId === 'giza') return GIZA.base
+      return BABYLON.base
+    }
     const photo = this.photographs.realityMeshVisible && this.photoGroundSample
     if (photo && Math.abs(lat - photo.lat) < .00003 && Math.abs(lon - photo.lon) < .00006) return photo.height
     Cartographic.fromDegrees(lon, lat, 0, this.groundQuery)
@@ -529,7 +538,11 @@ export class EarthWorld {
   }
 
   get photoDistrict() {
-    if (this.realm) return 'Ancient Wonder · Hanging Gardens'
+    if (this.realm) {
+      if (this.realmId === 'rhodes') return 'Ancient Wonder · Colossus of Rhodes'
+      if (this.realmId === 'giza') return 'Ancient Wonder · Great Pyramid of Giza'
+      return 'Ancient Wonder · Hanging Gardens'
+    }
     if (this.terrainClearance > 2) return 'Resolving local terrain'
     if (this.google.active) return 'Google Maps · Photorealistic 3D'
     return this.photographs.label || this.addressAerial.label || this.aerialLabel || 'Open scenery · modeled buildings'
@@ -537,6 +550,14 @@ export class EarthWorld {
 
   getBuildingRoof(lat, lon) {
     if (this.realm) {
+      if (this.realmId === 'rhodes') {
+        const { x, z } = rhodesLocal({ lat, lon, altitude: RHODES.base })
+        return RHODES.base + harborFloor(x, z)
+      }
+      if (this.realmId === 'giza') {
+        const { x, z } = gizaLocal({ lat, lon, altitude: GIZA.base })
+        return GIZA.base + gizaFloor(x, z)
+      }
       const { x, z } = babylonLocal({ lat, lon, altitude: BABYLON.base })
       return BABYLON.base + gardenFloor(x, z)
     }
@@ -544,12 +565,20 @@ export class EarthWorld {
   }
 
   traceBuildings(from, to) {
-    if (this.realm) return traceGarden(from, to)
+    if (this.realm) {
+      if (this.realmId === 'rhodes') return traceHarbor(from, to)
+      if (this.realmId === 'giza') return traceGiza(from, to)
+      return traceGarden(from, to)
+    }
     return this.buildings.trace(from, to)
   }
 
   resolveBuildingInterior(position) {
-    if (this.realm) return resolveGarden(position)
+    if (this.realm) {
+      if (this.realmId === 'rhodes') return resolveHarbor(position)
+      if (this.realmId === 'giza') return resolveGiza(position)
+      return resolveGarden(position)
+    }
     return this.buildings.resolveInterior(position)
   }
 
@@ -558,9 +587,34 @@ export class EarthWorld {
   }
 
   get babylonGateAltitude() { return this.babylonGround + BABYLON.gateHeight }
+  get rhodesGateAltitude() { return this.rhodesGround + RHODES.gateHeight }
+  get gizaGateAltitude() { return this.gizaGround + GIZA.gateHeight }
 
   nearBabylon({ lat, lon }) {
     return Math.abs(lat - BABYLON.lat) < .045 && Math.abs(lon - BABYLON.lon) < .054
+  }
+
+  nearRhodes({ lat, lon }) {
+    return Math.abs(lat - RHODES.lat) < .045 && Math.abs(lon - RHODES.lon) < .054
+  }
+
+  nearGiza({ lat, lon }) {
+    return Math.abs(lat - GIZA.lat) < .045 && Math.abs(lon - GIZA.lon) < .054
+  }
+
+  nearWonder(flight) {
+    if (this.nearBabylon(flight)) return 'babylon'
+    if (this.nearRhodes(flight)) return 'rhodes'
+    if (this.nearGiza(flight)) return 'giza'
+    return null
+  }
+
+  getWonderPortalAltitudes(flight) {
+    return {
+      babylon: this.nearBabylon(flight) ? this.babylonGateAltitude : null,
+      rhodes: this.nearRhodes(flight) ? this.rhodesGateAltitude : null,
+      giza: this.nearGiza(flight) ? this.gizaGateAltitude : null,
+    }
   }
 
   async prepareBabylon() {
@@ -572,74 +626,220 @@ export class EarthWorld {
     return { ...babylonApproach(this.babylonGateAltitude), ground: this.babylonGround, heading: 0 }
   }
 
-  enterBabylonDirect(flight) {
-    if (this.realm) this.leaveBabylon()
+  enterWonderDirect(id, flight) {
+    const key = id === RHODES.id || id === 'rhodes'
+      ? 'rhodes'
+      : id === GIZA.id || id === 'giza'
+        ? 'giza'
+        : 'babylon'
+    if (this.realm) this.leaveWonder()
     try {
-      this.realm = new BabylonRealm(this.container, this.quality)
+      this.realm = key === 'rhodes'
+        ? new RhodesRealm(this.container, this.quality)
+        : key === 'giza'
+          ? new GizaRealm(this.container, this.quality)
+          : new BabylonRealm(this.container, this.quality)
     } catch (error) {
-      console.warn('The Hanging Gardens renderer could not start.', error)
-      return 'unavailable'
+      console.warn(`The ${key} wonder renderer could not start.`, error)
+      return { action: 'unavailable', wonder: key }
     }
+    this.realmId = key
     this.wonderTime = 0
-    this.babylonPortal.destroy()
     this.google.setHidden(true)
-    document.body.dataset.wonder = 'babylon'
-    const destination = { x: 0, y: 40, z: 124 }
-    const position = babylonPosition(destination)
-    flight.heading = 0
-    flight.recover({ ...position, ground: BABYLON.base })
-    flight.pitch = flight.steeringPitch = -0.22
+    document.body.dataset.wonder = key
+    if (key === 'rhodes') {
+      const position = rhodesPosition({ x: 0, y: 38, z: -128 })
+      flight.heading = Math.PI
+      flight.recover({ ...position, ground: RHODES.base })
+      flight.pitch = flight.steeringPitch = -0.14
+    } else if (key === 'giza') {
+      const position = gizaPosition({ x: 355, y: 52, z: 24 })
+      flight.heading = -Math.PI / 2
+      flight.recover({ ...position, ground: GIZA.base })
+      flight.pitch = flight.steeringPitch = -0.10
+    } else {
+      const position = babylonPosition({ x: 0, y: 40, z: 124 })
+      flight.heading = 0
+      flight.recover({ ...position, ground: BABYLON.base })
+      flight.pitch = flight.steeringPitch = -0.22
+    }
     this.resetFollowCamera()
     this.terrainClearance = 0
     this.cameraGroundSample = null
-    return 'entered'
+    return { action: 'entered', wonder: key }
+  }
+
+  enterBabylonDirect(flight) {
+    return this.enterWonderDirect('babylon', flight)
   }
 
   advanceWonder(previous, flight) {
     if (!previous) return undefined
-    const from = babylonLocal(previous)
-    const to = babylonLocal(flight)
     if (this.realm) {
-      const far = Math.hypot(to.x, to.z) > 380 || to.y > 430
+      if (this.realmId === 'rhodes') {
+        const from = rhodesLocal(previous)
+        const to = rhodesLocal(flight)
+        const far = Math.hypot(to.x, to.z) > 1050 || to.y > 750
+        if (!far && !crossGate(from, to, RHODES_RETURN_GATE, -1)) return undefined
+        this.leaveWonder(flight, { side: far && Math.cos(flight.travelHeading) < 0 ? -1 : 1 })
+        return { action: 'left', wonder: 'rhodes' }
+      }
+      if (this.realmId === 'giza') {
+        const from = gizaLocal(previous)
+        const to = gizaLocal(flight)
+        const far = Math.hypot(to.x, to.z) > 1250 || to.y > 820
+        if (!far && !crossGizaReturnGate(from, to)) return undefined
+        this.leaveWonder(flight, { side: far && Math.sin(flight.travelHeading) < 0 ? -1 : 1 })
+        return { action: 'left', wonder: 'giza' }
+      }
+      const from = babylonLocal(previous)
+      const to = babylonLocal(flight)
+      const far = Math.hypot(to.x, to.z) > 950 || to.y > 720
       if (!far && !crossGate(from, to, RETURN_GATE, 1)) return undefined
-      this.leaveBabylon(flight, { side: far && Math.cos(flight.travelHeading) > 0 ? -1 : 1 })
-      return 'left'
+      this.leaveWonder(flight, { side: far && Math.cos(flight.travelHeading) > 0 ? -1 : 1 })
+      return { action: 'left', wonder: 'babylon' }
     }
     if (this.nextWonderEntry > performance.now()) return undefined
-    const gate = { x: 0, y: this.babylonGateAltitude - BABYLON.base, z: 0,
-      radiusX: BABYLON.radiusX, radiusY: BABYLON.radiusY, tilt: BABYLON.tilt }
-    const hit = crossGate(from, to, gate)
-    if (!hit) return undefined
-    try {
-      this.realm = new BabylonRealm(this.container, this.quality)
-    } catch (error) {
-      console.warn('The Hanging Gardens renderer could not start.', error)
-      return 'unavailable'
+
+    if (this.nearBabylon(flight)) {
+      const from = babylonLocal(previous)
+      const to = babylonLocal(flight)
+      const skyGate = {
+        x: 0, y: this.babylonGateAltitude - BABYLON.base, z: 0,
+        radiusX: BABYLON.radiusX, radiusY: BABYLON.radiusY, tilt: BABYLON.tilt,
+      }
+      const lowGate = {
+        x: 0, y: this.babylonGround + 26 - BABYLON.base, z: 0,
+        radiusX: 28, radiusY: 24, tilt: 0,
+      }
+      const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
+      if (hit) {
+        try {
+          this.realm = new BabylonRealm(this.container, this.quality)
+        } catch (error) {
+          console.warn('The Hanging Gardens renderer could not start.', error)
+          return { action: 'unavailable', wonder: 'babylon' }
+        }
+        this.realmId = 'babylon'
+        this.wonderTime = 0
+        this.google.setHidden(true)
+        document.body.dataset.wonder = 'babylon'
+        const destination = { x: hit.x * .72, z: 111, y: Math.max(24, Math.min(82, 54 + hit.rise * .45)) }
+        this.moveAcrossWonder('babylon', flight, destination, BABYLON.base, hit.fromSouth ? 0 : Math.PI)
+        return { action: 'entered', wonder: 'babylon' }
+      }
     }
-    this.wonderTime = 0
-    this.babylonPortal.destroy()
-    this.google.setHidden(true)
-    document.body.dataset.wonder = 'babylon'
-    const destination = { x: hit.x * .72, z: 111, y: 62 + hit.rise * .45 }
-    this.moveAcrossBabylon(flight, destination, BABYLON.base, hit.fromSouth ? 0 : Math.PI)
-    return 'entered'
+
+    if (this.nearRhodes(flight)) {
+      const from = rhodesLocal(previous)
+      const to = rhodesLocal(flight)
+      const skyGate = {
+        x: 0, y: this.rhodesGateAltitude - RHODES.base, z: 0,
+        radiusX: RHODES.radiusX, radiusY: RHODES.radiusY, tilt: RHODES.tilt,
+      }
+      const lowGate = {
+        x: 0, y: this.rhodesGround + RHODES.lowGateHeight - RHODES.base, z: 0,
+        radiusX: RHODES.lowRadiusX, radiusY: RHODES.lowRadiusY, tilt: 0,
+      }
+      const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
+      if (hit) {
+        try {
+          this.realm = new RhodesRealm(this.container, this.quality)
+        } catch (error) {
+          console.warn('The Colossus of Rhodes renderer could not start.', error)
+          return { action: 'unavailable', wonder: 'rhodes' }
+        }
+        this.realmId = 'rhodes'
+        this.wonderTime = 0
+        this.google.setHidden(true)
+        document.body.dataset.wonder = 'rhodes'
+        const destination = { x: hit.x * .68, z: -124, y: Math.max(26, Math.min(82, 46 + hit.rise * .45)) }
+        this.moveAcrossWonder('rhodes', flight, destination, RHODES.base, hit.fromSouth ? Math.PI : 0)
+        return { action: 'entered', wonder: 'rhodes' }
+      }
+    }
+
+    if (this.nearGiza(flight)) {
+      const from = gizaLocal(previous)
+      const to = gizaLocal(flight)
+      const skyGate = {
+        x: 0, y: this.gizaGateAltitude - GIZA.base, z: 0,
+        radiusX: GIZA.radiusX, radiusY: GIZA.radiusY, tilt: GIZA.tilt,
+      }
+      const lowGate = {
+        x: 0, y: this.gizaGround + GIZA.lowGateHeight - GIZA.base, z: 0,
+        radiusX: GIZA.lowRadiusX, radiusY: GIZA.lowRadiusY, tilt: 0,
+      }
+      const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
+      if (hit) {
+        try {
+          this.realm = new GizaRealm(this.container, this.quality)
+        } catch (error) {
+          console.warn('The Great Pyramid of Giza renderer could not start.', error)
+          return { action: 'unavailable', wonder: 'giza' }
+        }
+        this.realmId = 'giza'
+        this.wonderTime = 0
+        this.google.setHidden(true)
+        document.body.dataset.wonder = 'giza'
+        const destination = { x: 350, z: Math.max(-60, Math.min(60, hit.x * .6)), y: Math.max(32, Math.min(96, 56 + hit.rise * .45)) }
+        flight.heading = -Math.PI / 2
+        flight.steeringHeading = -Math.PI / 2
+        flight.travelHeading = -Math.PI / 2
+        this.moveAcrossWonder('giza', flight, destination, GIZA.base, 0)
+        return { action: 'entered', wonder: 'giza' }
+      }
+    }
+
+    return undefined
   }
 
-  leaveBabylon(flight, { side = 1, hover = false } = {}) {
-    if (!this.realm) return
+  leaveWonder(flight, { side = 1, hover = false } = {}) {
+    if (!this.realm) return null
+    const exited = this.realmId ?? 'babylon'
     this.realm.dispose()
     this.realm = undefined
+    this.realmId = null
     this.google.setHidden(false)
     delete document.body.dataset.wonder
     this.resetFollowCamera()
-    if (!flight) return
-    const destination = { x: 0, z: 100 * side, y: this.babylonGateAltitude - BABYLON.base + 35 }
-    this.nextWonderEntry = performance.now() + 950
-    this.moveAcrossBabylon(flight, destination, this.babylonGround, 0, hover)
+    if (!flight) return exited
+    this.nextWonderEntry = performance.now() + 1400
+    if (exited === 'rhodes') {
+      const destination = hover
+        ? { x: 0, z: -125, y: this.rhodesGround + 50 - RHODES.base }
+        : { x: 0, z: -135 * side, y: this.rhodesGround + 56 - RHODES.base }
+      if (hover) flight.heading = Math.PI
+      this.moveAcrossWonder('rhodes', flight, destination, this.rhodesGround, 0, hover)
+      if (hover) flight.pitch = flight.steeringPitch = -0.04
+    } else if (exited === 'giza') {
+      const destination = hover
+        ? { x: 145, z: 0, y: this.gizaGround + 74 - GIZA.base }
+        : { x: 165 * side, z: 0, y: this.gizaGround + 80 - GIZA.base }
+      if (hover) flight.heading = -Math.PI / 2
+      this.moveAcrossWonder('giza', flight, destination, this.gizaGround, 0, hover)
+      if (hover) flight.pitch = flight.steeringPitch = -0.05
+    } else {
+      const destination = hover
+        ? { x: 0, z: 120, y: this.babylonGround + 54 - BABYLON.base }
+        : { x: 0, z: 130 * side, y: this.babylonGround + 58 - BABYLON.base }
+      if (hover) flight.heading = 0
+      this.moveAcrossWonder('babylon', flight, destination, this.babylonGround, 0, hover)
+      if (hover) flight.pitch = flight.steeringPitch = -0.04
+    }
+    return exited
   }
 
-  moveAcrossBabylon(flight, destination, ground, turn = 0, hover = false) {
-    const position = babylonPosition(destination)
+  leaveBabylon(flight, options) {
+    return this.leaveWonder(flight, options)
+  }
+
+  moveAcrossWonder(wonder, flight, destination, ground, turn = 0, hover = false) {
+    const position = wonder === 'rhodes'
+      ? rhodesPosition(destination)
+      : wonder === 'giza'
+        ? gizaPosition(destination)
+        : babylonPosition(destination)
     if (flight.mode !== 'flight' || hover) {
       flight.recover({ ...position, ground })
     } else {
@@ -655,6 +855,15 @@ export class EarthWorld {
 
   gardenWaterLevel(flight) {
     if (!this.realm) return 0
+    if (this.realmId === 'rhodes') {
+      const { y } = rhodesLocal(flight)
+      return Math.exp(-Math.max(0, y - 6) / 38) * .26
+    }
+    if (this.realmId === 'giza') {
+      const { x, y } = gizaLocal(flight)
+      if (x < 320) return 0
+      return Math.exp(-Math.max(0, y - 4) / 34) * .22
+    }
     const { x, y, z } = babylonLocal(flight)
     const distance = Math.hypot(Math.abs(x) - 34, Math.max(0, y - 21), z - 23)
     return Math.exp(-distance / 36) * .44
@@ -775,11 +984,17 @@ export class EarthWorld {
       enabled: !this.google.active,
     })
     if (this.nearBabylon(flight)) {
-      const height = this.terrainTiles.cachedPoint(CesiumMath.toRadians(BABYLON.lon), CesiumMath.toRadians(BABYLON.lat))
-      if (height > 0 && height < 120) this.babylonGround = height
+      const groundHeight = this.terrainTiles.cachedPoint(CesiumMath.toRadians(BABYLON.lon), CesiumMath.toRadians(BABYLON.lat))
+      if (groundHeight > 0 && groundHeight < 120) this.babylonGround = groundHeight
     }
-    this.babylonPortal.update({ lat, lon, altitude, ground: this.babylonGround, portalAltitude: this.babylonGateAltitude,
-      sceneAltitudeOffset: this.google.elevationOffset(BABYLON.lat, BABYLON.lon), time: performance.now() / 1000 })
+    if (this.nearRhodes(flight)) {
+      const groundHeight = this.terrainTiles.cachedPoint(CesiumMath.toRadians(RHODES.lon), CesiumMath.toRadians(RHODES.lat))
+      if (Number.isFinite(groundHeight) && groundHeight >= 0 && groundHeight < 60) this.rhodesGround = groundHeight
+    }
+    if (this.nearGiza(flight)) {
+      const groundHeight = this.terrainTiles.cachedPoint(CesiumMath.toRadians(GIZA.lon), CesiumMath.toRadians(GIZA.lat))
+      if (Number.isFinite(groundHeight) && groundHeight >= 15 && groundHeight < 140) this.gizaGround = groundHeight
+    }
   }
 
   follow(flight, { firstPerson = false, bank = 0, dt = 1 / 60, speedEffects = true, dropView } = {}) {
@@ -791,14 +1006,44 @@ export class EarthWorld {
     const airborne = mode === 'flight' || falling
     const descent = falling ? dropView : undefined
     const accel = Math.max(0, flight.acceleration || 0)
+    const mach = flight.mach || 0
+    const speedNorm = CesiumMath.clamp((mach - 0.35) / 5.4, 0, 1)
+    const boomKick = (flight.boom || 0) * ((flight.boomTier || 1) >= 2 ? 1.55 : 0.95)
     const widening = speedEffects && mode === 'flight'
-      ? CesiumMath.toRadians(13) * CesiumMath.clamp(accel / 44 + (flight.boosting ? 0.32 : 0), 0, 1)
+      ? CesiumMath.toRadians(11) * CesiumMath.clamp(accel / 44 + (flight.boosting ? 0.32 : 0), 0, 1)
+        + CesiumMath.toRadians(13) * Math.pow(speedNorm, 0.85)
+        + CesiumMath.toRadians(4.5) * Math.min(1.4, boomKick)
       : 0
     const frustum = this.scene.camera.frustum
-    const targetFov = CesiumMath.clamp(this.neutralFov + widening + (descent?.fov ?? 0), 0.7, 1.42)
-    frustum.fov = CesiumMath.lerp(frustum.fov, targetFov, 1 - Math.exp(-dt * (falling ? 9 : 4.5)))
+    const targetFov = CesiumMath.clamp(this.neutralFov + widening + (descent?.fov ?? 0), 0.7, 1.54)
+    frustum.fov = CesiumMath.lerp(frustum.fov, targetFov, 1 - Math.exp(-dt * (falling ? 9 : 5.2)))
+
+    const nowMs = performance.now()
+    const shakePhase = nowMs / 27
+    // Multi-frequency aerodynamic buffet & sonic-boom camera shudder:
+    // surges right across Mach 1.0 & Mach 3.2 sound barriers and sustains high-frequency bullet-speed vibration!
+    const transonicBuffet = Math.exp(-Math.pow((mach - 1.0) / 0.28, 2)) * 0.0085
+    const hypersonicBuffet = Math.exp(-Math.pow((mach - 3.2) / 0.45, 2)) * 0.0145
+    const sustainedRumble = CesiumMath.clamp((mach - 0.75) / 4.8, 0, 1) * (flight.boosting ? 0.0115 : 0.0065)
+    const airShudder = speedEffects && mode === 'flight'
+      ? (transonicBuffet + hypersonicBuffet + sustainedRumble + boomKick * 0.022)
+      : 0
+    const shudderPitch = airShudder * (
+      Math.sin(nowMs * 0.068) * 0.56
+      + Math.sin(nowMs * 0.143 + 1.1) * 0.30
+      + Math.cos(nowMs * 0.227) * 0.14
+    )
+    const shudderYaw = airShudder * (
+      Math.cos(nowMs * 0.081 + 0.7) * 0.52
+      + Math.sin(nowMs * 0.169) * 0.34
+      + Math.cos(nowMs * 0.251 + 2.2) * 0.14
+    )
+    const shudderRoll = airShudder * 1.45 * (
+      Math.sin(nowMs * 0.095 + 0.4) * 0.65
+      + Math.cos(nowMs * 0.193) * 0.35
+    )
+
     const shake = speedEffects ? (flight.impact || 0) * 0.021 : 0
-    const shakePhase = performance.now() / 27
     const crashAngle = crash === null ? 0 : .17 + Math.sin(Math.PI * crash) * .48
     const bodyHeading = crash === null ? (airborne ? flight.travelHeading ?? heading : heading) : flight.crashHeading ?? heading
     const targetHeading = crash === null ? heading + (descent?.yaw ?? 0) : bodyHeading + crashAngle
@@ -810,14 +1055,20 @@ export class EarthWorld {
       : this.cameraHeading + CesiumMath.negativePiToPi(targetHeading - this.cameraHeading) * easing
     this.cameraPitch = this.cameraPitch === null ? targetPitch : CesiumMath.lerp(this.cameraPitch, targetPitch, easing)
     const maxPitch = !this.realm && this.google.isMaps3D ? -0.01 : 1.52
-    const lookPitch = CesiumMath.clamp(this.cameraPitch + Math.sin(shakePhase) * shake, -1.52, maxPitch)
-    const sinHeading = Math.sin(this.cameraHeading)
-    const cosHeading = Math.cos(this.cameraHeading)
+    const lookPitch = CesiumMath.clamp(this.cameraPitch + Math.sin(shakePhase) * shake + shudderPitch, -1.52, maxPitch)
+    const lookHeading = this.cameraHeading + shudderYaw
+    const sinHeading = Math.sin(lookHeading)
+    const cosHeading = Math.cos(lookHeading)
     const sinPitch = Math.sin(lookPitch)
     const cosPitch = Math.cos(lookPitch)
     const minimum = (ground ?? altitude) + .65
     const terrainView = this.realm ? 0 : this.clearTerrainView(lat, lon, height, altitude, dt)
-    const geoid = this.realm ? 0 : this.google.elevationOffset(lat, lon) + terrainView
+    // Lift street-level Google Photorealistic 3D visuals cleanly above baked photogrammetry cars/sidewalk lumps,
+    // fading seamlessly back to zero as the player rises above 28 m.
+    const googleStreetLift = !this.realm && this.google.active
+      ? 3.2 * (1 - CesiumMath.clamp(height / 28, 0, 1))
+      : 0
+    const geoid = this.realm ? 0 : this.google.elevationOffset(lat, lon) + terrainView + googleStreetLift
     Cartesian3.fromDegrees(lon, lat, altitude + geoid, Ellipsoid.WGS84, this.origin)
     Transforms.eastNorthUpToFixedFrame(this.origin, Ellipsoid.WGS84, this.frame)
     Cartesian3.fromElements(sinHeading * cosPitch, cosHeading * cosPitch, sinPitch, this.localDirection)
@@ -830,7 +1081,7 @@ export class EarthWorld {
       Matrix4.multiplyByPoint(this.frame, Cartesian3.fromElements(0, 0, 1.66, this.offset), this.eye)
     } else {
       const pivot = crash !== null ? .56 + .43 * crash : airborne ? 1.06 : 1.24
-      const distance = airborne ? 5.3 + Math.min(4.0, Math.sqrt(flight.speed) * .16) + (flight.braking ? .65 : 0) : 4.7
+      const distance = airborne ? 5.3 + Math.min(4.6, Math.sqrt(flight.speed) * .15) + (flight.braking ? .65 : 0) : 4.7
       const shoulder = crash !== null ? .08 : airborne ? .34 : .42
       const horizontal = distance * cosPitch
       Matrix4.multiplyByPoint(this.frame, Cartesian3.fromElements(0, 0, pivot, this.offset), this.cameraPivot)
@@ -853,7 +1104,7 @@ export class EarthWorld {
       }
       if (height < 80) {
         const cameraGround = this.getGround(CesiumMath.toDegrees(spot.latitude), CesiumMath.toDegrees(spot.longitude))
-        const minEyeClearance = this.google.isMaps3D ? 1.65 : 0.8
+        const minEyeClearance = this.google.isMaps3D ? 3.6 : 0.8
         if (Number.isFinite(cameraGround) && spot.height < cameraGround + geoid + minEyeClearance) {
           spot.height = cameraGround + geoid + minEyeClearance
           Cartesian3.fromRadians(spot.longitude, spot.latitude, spot.height, Ellipsoid.WGS84, this.eye)
@@ -862,7 +1113,7 @@ export class EarthWorld {
     }
 
     const roll = (airborne ? bank * (firstPerson ? 0.85 : 0.5) : 0)
-      + (descent?.roll ?? 0) + Math.cos(shakePhase) * shake + crashAngle * 0.075
+      + (descent?.roll ?? 0) + Math.cos(shakePhase) * shake + shudderRoll + crashAngle * 0.075
     Cartesian3.multiplyByScalar(this.up, Math.cos(roll), this.rolledUp)
     Cartesian3.multiplyByScalar(this.right, Math.sin(roll), this.offset)
     Cartesian3.add(this.rolledUp, this.offset, this.rolledUp)
@@ -873,7 +1124,7 @@ export class EarthWorld {
       this.scene.camera.setView({ destination: this.eye, orientation: { direction: this.direction, up: this.rolledUp } })
     }
     const verticalFovDeg = !this.realm && this.google.isMaps3D
-      ? CesiumMath.clamp(CesiumMath.toDegrees(frustum.fovy), 18, 76)
+      ? CesiumMath.clamp(CesiumMath.toDegrees(frustum.fovy), 18, 78)
       : CesiumMath.toDegrees(frustum.fovy)
     if (!this.realm && this.google.isMaps3D) {
       const eyeCarto = Cartographic.fromCartesian(this.eye, Ellipsoid.WGS84, this.cameraEyeCarto)
@@ -881,7 +1132,7 @@ export class EarthWorld {
         lat: CesiumMath.toDegrees(eyeCarto.latitude),
         lng: CesiumMath.toDegrees(eyeCarto.longitude),
         altitude: eyeCarto.height,
-        headingDeg: CesiumMath.toDegrees(this.cameraHeading),
+        headingDeg: CesiumMath.toDegrees(lookHeading),
         tiltDeg: 90 + CesiumMath.toDegrees(lookPitch),
         rollDeg: CesiumMath.toDegrees(roll),
         fovDeg: verticalFovDeg,
@@ -922,9 +1173,25 @@ export class EarthWorld {
       this.pilotView.fov = verticalFovDeg
       this.pilotView.obscured = this.cameraRange < 1.35 || terrainView > 2
     }
-    if (this.realm) this.realm.follow(this.eye, this.direction, this.rolledUp, verticalFovDeg,
-      this.wonderTime += dt, this.viewer.resolutionScale)
-    else this.render()
+    if (this.realm) {
+      let pilot = null
+      if (this.realmId === 'rhodes' || this.realmId === 'giza') {
+        const local = this.realmId === 'rhodes' ? rhodesLocal(flight) : gizaLocal(flight)
+        const moveHeading = flight.travelHeading ?? flight.heading
+        pilot = {
+          x: local.x,
+          y: local.y,
+          z: local.z,
+          vx: (flight.groundSpeed || 0) * Math.sin(moveHeading),
+          vz: -(flight.groundSpeed || 0) * Math.cos(moveHeading),
+          speed: flight.speed || 0,
+        }
+      }
+      this.realm.follow(this.eye, this.direction, this.rolledUp, verticalFovDeg,
+        this.wonderTime += dt, this.viewer.resolutionScale, pilot)
+    } else {
+      this.render()
+    }
   }
 
   setTarget(place) {
@@ -967,8 +1234,7 @@ export class EarthWorld {
 
   dispose() {
     this.google.dispose()
-    this.leaveBabylon()
-    this.babylonPortal.destroy()
+    this.leaveWonder()
     this.chicagoLandmark.destroy()
     this.addressAerial.destroy()
     this.photographs.dispose()

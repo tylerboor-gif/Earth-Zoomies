@@ -200,6 +200,8 @@ export class Flight {
   constructor(options = {}) {
     this.wear = 0;
     this.boomCount = 0;
+    this.secondBoomCount = 0;
+    this.boomTier = 0;
     this.impactCount = 0;
     this.drop(options);
   }
@@ -237,6 +239,7 @@ export class Flight {
     this.boosting = false;
     this.braking = false;
     this.boom = 0;
+    this.boomTier = 0;
     this.jumpHeld = false;
     this.impact = 0;
     this.impactKind = null;
@@ -455,9 +458,17 @@ export class Flight {
     }
     this.acceleration += (clamp((this.speed - oldSpeed) / dt, -190, 190) - this.acceleration) * (1 - Math.exp(-dt * 7));
     this.mach = this.speed / air.speedOfSound;
-    if (this.mode === 'flight' && oldMach < 1 && this.mach >= 1 && air.density >= 0.015) {
-      this.boom = 1;
-      this.boomCount += 1;
+    if (this.mode === 'flight' && air.density >= 0.015) {
+      if (oldMach < 3.2 && this.mach >= 3.2) {
+        this.boom = 1;
+        this.boomTier = 2;
+        this.boomCount += 1;
+        this.secondBoomCount += 1;
+      } else if (oldMach < 1 && this.mach >= 1) {
+        this.boom = 1;
+        this.boomTier = 1;
+        this.boomCount += 1;
+      }
     }
   }
 
@@ -677,8 +688,8 @@ export class Flight {
   #controlFlight(dt, input, forward, strafe) {
     const nearSurface = Math.max(0, this.altitude - this.ground);
     const thinnerAir = 1 - Math.exp(-Math.max(0, this.altitude) / 12500);
-    const cruise = 465 + 215 * thinnerAir;
-    const boost = 1060 + 1140 * thinnerAir;
+    const cruise = 540 + 280 * thinnerAir;
+    const boost = 2120 + 2280 * thinnerAir;
     this.launchProgress = 1 - Math.max(0, this.launchGrace) / LAUNCH_DURATION;
     const launchBlend = 0.55 + 0.45 * this.launchProgress;
     const speed = Math.hypot(this.forwardSpeed, this.sideSpeed);
@@ -697,7 +708,8 @@ export class Flight {
       if (forward > 0) {
         const target = forward * (input.run ? boost : cruise);
         const ready = 1 - Math.exp(-speed / 44);
-        const acceleration = (input.run ? 20 + 104 * ready : 9 + 42 * ready) * launchBlend;
+        const afterburner = smoothRamp(speed, 330, 920);
+        const acceleration = (input.run ? 20 + 104 * ready + 175 * afterburner : 9 + 46 * ready) * launchBlend;
         this.forwardSpeed = approach(this.forwardSpeed, target, acceleration * dt);
       } else if (forward < 0) {
         this.forwardSpeed = approach(this.forwardSpeed, forward * 12, (16 + Math.abs(this.forwardSpeed) * 0.85) * dt);

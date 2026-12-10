@@ -1,0 +1,392 @@
+import * as THREE from 'three'
+import { BABYLON } from './babylon-layout.js'
+import { RHODES } from './rhodes-layout.js'
+import { GIZA } from './giza-layout.js'
+
+const METERS_PER_DEG_LAT = 111_195
+const EARTH_DIAMETER = 12_742_000
+const VISIBLE_RANGE = 3600
+
+function wrappedLonDelta(lonA, lonB) {
+  let diff = lonA - lonB
+  if (diff > 180) diff -= 360
+  if (diff < -180) diff += 360
+  return diff
+}
+
+function createPortalDiscMaterial(style, sharedTime) {
+  const isRhodes = style === 'rhodes'
+  const isGiza = style === 'giza'
+  const uniforms = {
+    uTime: sharedTime,
+    uOpacity: { value: 1 },
+  }
+  const silhouetteGLSL = isRhodes
+    ? `
+      // Sunlit Aegean Sea & sculpted bronze Colossus silhouette straddling the harbor mouth
+      vec3 zenith = vec3(0.06, 0.30, 0.62);
+      vec3 sunset = vec3(1.0, 0.72, 0.36);
+      vec3 seaCol = vec3(0.04, 0.36, 0.56);
+      float grad = clamp(p.y * 0.5 + 0.5, 0.0, 1.0);
+      vec3 mirage = mix(sunset, zenith, smoothstep(0.36, 0.96, grad));
+      float wave = 0.015 * sin(p.x * 16.0 + uTime * 2.1);
+      float sea = step(p.y + wave, -0.32);
+      mirage = mix(mirage, seaCol + vec3(0.18, 0.35, 0.32) * (0.5 + 0.5 * sin(p.x * 26.0 + uTime * 3.0)), sea);
+      // Blazing Aegean sun right behind Helios's crown
+      float sunD = length(p - vec2(0.0, 0.16));
+      mirage += vec3(1.0, 0.88, 0.50) * exp(-sunD * sunD * 8.5) * 0.95;
+      // Twin marble harbor piers + bronze legs straddling the bay + torso & raised torch
+      float piers = step(p.y, -0.22) * step(0.24, abs(p.x)) * step(abs(p.x), 0.78);
+      float legs = step(-0.26, p.y) * step(p.y, 0.04) * step(abs(abs(p.x) - mix(0.28, 0.10, (p.y + 0.26) / 0.30)), 0.075);
+      float torso = step(0.02, p.y) * step(p.y, 0.30) * step(abs(p.x), 0.14);
+      float head = step(length(p - vec2(0.0, 0.38)), 0.085);
+      float torchArm = step(0.24, p.y) * step(p.y, 0.58) * step(abs(p.x - 0.18), 0.048);
+      float flame = exp(-pow(length((p - vec2(0.18, 0.64)) * vec2(1.4, 1.0)) * 7.5, 2.0));
+      float statue = max(max(legs, torso), max(head, torchArm));
+      mirage = mix(mirage, vec3(0.92, 0.88, 0.80), piers * 0.90);
+      mirage = mix(mirage, vec3(0.68, 0.44, 0.18), statue * 0.92);
+      mirage += vec3(1.0, 0.76, 0.22) * flame * 1.4;
+      vec3 energy = mix(vec3(0.22, 0.78, 1.0), vec3(1.0, 0.82, 0.34), irid);
+    `
+    : isGiza
+      ? `
+      // Golden-hour Saharan sky, gleaming white limestone Great Pyramid & electrum capstone
+      float grad = clamp(p.y * 0.5 + 0.5, 0.0, 1.0);
+      vec3 zenith = vec3(0.12, 0.32, 0.58);
+      vec3 horizon = vec3(1.0, 0.74, 0.38);
+      vec3 mirage = mix(horizon, zenith, smoothstep(0.28, 0.95, grad));
+      float sunD = length(p - vec2(0.26, 0.24));
+      mirage += vec3(1.0, 0.90, 0.54) * exp(-sunD * sunD * 9.0) * 1.05;
+      // Desert dunes & turquoise Nile ribbon at base
+      float dune = step(p.y, -0.28 + 0.03 * sin(p.x * 5.0));
+      mirage = mix(mirage, vec3(0.86, 0.64, 0.36), dune);
+      float nile = step(p.y, -0.44 + 0.014 * sin(p.x * 16.0 + uTime * 2.0));
+      mirage = mix(mirage, vec3(0.08, 0.44, 0.56), nile);
+      // Great Pyramid & companion pyramid silhouettes with sunlit/shaded faces
+      float pyrH = max(0.0, 0.44 - abs(p.x + 0.02) * 0.92);
+      float inPyr = step(-0.28, p.y) * step(p.y, -0.28 + pyrH);
+      vec3 pyrCol = p.x > -0.02 ? vec3(0.98, 0.94, 0.84) : vec3(0.72, 0.64, 0.52);
+      float capMask = inPyr * step(0.06, p.y);
+      pyrCol = mix(pyrCol, vec3(1.0, 0.84, 0.36), capMask);
+      float pyr2H = max(0.0, 0.28 - abs(p.x - 0.38) * 0.95);
+      float inPyr2 = step(-0.28, p.y) * step(p.y, -0.28 + pyr2H);
+      mirage = mix(mirage, vec3(0.82, 0.76, 0.66), inPyr2 * 0.90);
+      mirage = mix(mirage, pyrCol, inPyr * 0.96);
+      float apexGlow = exp(-pow(length(p - vec2(-0.02, 0.16)) * 10.0, 2.0));
+      mirage += vec3(1.0, 0.90, 0.46) * apexGlow * 1.1;
+      vec3 energy = mix(vec3(1.0, 0.80, 0.28), vec3(0.24, 0.84, 0.92), irid);
+    `
+      : `
+      // Shimmering desert-gold & lapis sky panorama with terraced Hanging Gardens silhouette
+      float grad = clamp(p.y * 0.5 + 0.5, 0.0, 1.0);
+      vec3 azure = vec3(0.08, 0.34, 0.56);
+      vec3 sunset = vec3(0.95, 0.68, 0.34);
+      vec3 oasis = vec3(0.16, 0.46, 0.28);
+      vec3 mirage = mix(sunset, azure, smoothstep(0.32, 0.95, grad));
+      float wave = 0.018 * sin(p.x * 14.0 + uTime * 1.9);
+      float terrace1 = step(p.y + wave, -0.22) * step(abs(p.x), 0.72);
+      float terrace2 = step(p.y + wave, -0.02) * step(abs(p.x), 0.50);
+      float terrace3 = step(p.y + wave, 0.16) * step(abs(p.x), 0.30);
+      float gardenMask = max(terrace1, max(terrace2, terrace3));
+      vec3 stoneGold = mix(vec3(0.88, 0.63, 0.32), oasis, 0.42 + 0.35 * sin(p.x * 22.0 + p.y * 12.0));
+      mirage = mix(mirage, stoneGold, gardenMask * 0.88);
+      float sunD = length(p - vec2(-0.22, 0.28));
+      mirage += vec3(1.0, 0.85, 0.46) * exp(-sunD * sunD * 9.0) * 0.85;
+      vec3 energy = mix(vec3(0.28, 0.92, 0.86), vec3(1.0, 0.78, 0.32), irid);
+    `
+
+  return new THREE.ShaderMaterial({
+    uniforms,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uOpacity;
+      varying vec2 vUv;
+
+      float band(float r, float c, float w) {
+        float d = (r - c) / w;
+        return exp(-d * d);
+      }
+
+      void main() {
+        vec2 p = (vUv * 2.0 - 1.0) * 1.18;
+        float r = length(p);
+        float angle = atan(p.y, p.x);
+        float ripple = 0.015 * sin(angle * 7.0 + uTime * 2.0) + 0.009 * sin(angle * 13.0 - uTime * 2.6);
+        float w = r + ripple;
+        float inside = 1.0 - smoothstep(0.86, 0.96, w);
+        float irid = 0.5 + 0.5 * sin(angle * 4.0 + uTime * 1.1);
+
+        ${silhouetteGLSL}
+
+        float mainRim = band(w, 0.94, 0.025);
+        float outerGlow = band(w, 0.99, 0.098);
+        float sparks = pow(max(0.0, cos(angle * 20.0 - uTime * 1.5)), 16.0) * band(r, 1.03, 0.030);
+
+        vec3 col = mix(energy, mirage, inside) + energy * (mainRim * 1.5 + outerGlow * 0.6) + vec3(1.0, 0.96, 0.80) * sparks * 1.25;
+        float alpha = clamp(inside * 0.84 + mainRim * 0.96 + outerGlow * 0.48 + sparks * 0.72, 0.0, 1.0) * uOpacity;
+        if (alpha < 0.01) discard;
+        gl_FragColor = vec4(col, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  })
+}
+
+function createBeamMaterial(style, sharedTime) {
+  const primaryHex = style === 'rhodes' ? '#38c8ff' : style === 'giza' ? '#ffcf54' : '#3ee6d2'
+  const accentHex = style === 'rhodes' ? '#ffd166' : style === 'giza' ? '#24b4cc' : '#ffbf47'
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: sharedTime,
+      uOpacity: { value: 1 },
+      uPrimary: { value: new THREE.Color(primaryHex) },
+      uAccent: { value: new THREE.Color(accentHex) },
+    },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vNormal;
+      varying vec3 vViewPos;
+      void main() {
+        vUv = uv;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vViewPos = -mv.xyz;
+        vNormal = normalize(normalMatrix * normal);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uOpacity;
+      uniform vec3 uPrimary;
+      uniform vec3 uAccent;
+      varying vec2 vUv;
+      varying vec3 vNormal;
+      varying vec3 vViewPos;
+      void main() {
+        float facing = pow(abs(dot(normalize(vNormal), normalize(vViewPos))), 0.65);
+        float ribbons = 0.55 + 0.45 * sin(vUv.x * 25.1327 + vUv.y * 10.0 - uTime * 2.4);
+        float rise = 0.65 + 0.35 * sin(vUv.y * 18.0 - uTime * 3.1);
+        float vertical = smoothstep(0.0, 0.08, vUv.y) * (1.0 - smoothstep(0.84, 1.0, vUv.y));
+        vec3 col = mix(uPrimary, uAccent, 0.45 + 0.45 * sin(vUv.y * 6.28 - uTime * 1.4));
+        float alpha = facing * ribbons * rise * vertical * 0.24 * uOpacity;
+        if (alpha < 0.005) discard;
+        gl_FragColor = vec4(col, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  })
+}
+
+function buildPortalAssembly(config, style, sharedTime) {
+  const holder = new THREE.Group()
+  holder.name = `${style}-portal-assembly`
+  holder.visible = false
+
+  // 1. Upper Sky Mirage Portal (matches high-altitude sky gate)
+  const skyHolder = new THREE.Group()
+  skyHolder.rotation.x = config.tilt
+  holder.add(skyHolder)
+
+  const discMat = createPortalDiscMaterial(style, sharedTime)
+  const skyDiscGeo = new THREE.PlaneGeometry(config.radiusX * 2.35, config.radiusY * 2.35)
+  const skyDisc = new THREE.Mesh(skyDiscGeo, discMat)
+  skyDisc.frustumCulled = false
+  skyDisc.renderOrder = 4
+  skyHolder.add(skyDisc)
+
+  const ringMat = new THREE.MeshStandardMaterial({
+    color: style === 'rhodes' ? '#f7c95c' : '#f4c65c',
+    metalness: 0.90,
+    roughness: 0.22,
+    emissive: style === 'rhodes' ? '#6a4408' : '#6e430c',
+    emissiveIntensity: 0.65,
+    transparent: true,
+    opacity: 1,
+  })
+  const outerGeo = new THREE.TorusGeometry(config.radiusX * 0.98, 1.35, 12, 64)
+  const innerGeo = new THREE.TorusGeometry(config.radiusX * 0.90, 0.62, 10, 56)
+  const outerRing = new THREE.Mesh(outerGeo, ringMat)
+  const innerRing = new THREE.Mesh(innerGeo, ringMat)
+  const aspectY = config.radiusY / config.radiusX
+  outerRing.scale.set(1, aspectY, 1)
+  innerRing.scale.set(1, aspectY, 1)
+  outerRing.frustumCulled = false
+  innerRing.frustumCulled = false
+  skyHolder.add(outerRing, innerRing)
+
+  // 2. Lower Ground / Harbor Accessible Mirage Archway (always visible even on foot or low flight!)
+  const lowRadiusX = config.lowRadiusX ?? 28
+  const lowRadiusY = config.lowRadiusY ?? 24
+  const lowHeightOffset = (config.lowGateHeight ?? 26) - config.gateHeight
+  const lowHolder = new THREE.Group()
+  lowHolder.position.y = lowHeightOffset
+  holder.add(lowHolder)
+
+  const lowDiscGeo = new THREE.PlaneGeometry(lowRadiusX * 2.3, lowRadiusY * 2.3)
+  const lowDisc = new THREE.Mesh(lowDiscGeo, discMat)
+  lowDisc.frustumCulled = false
+  lowDisc.renderOrder = 4
+  lowHolder.add(lowDisc)
+
+  const lowRingGeo = new THREE.TorusGeometry(lowRadiusX * 0.97, 0.95, 10, 52)
+  const lowRing = new THREE.Mesh(lowRingGeo, ringMat)
+  lowRing.scale.set(1, lowRadiusY / lowRadiusX, 1)
+  lowRing.frustumCulled = false
+  lowHolder.add(lowRing)
+
+  // 3. Shimmering Ground-to-Sky Mirage Vortex Pillar connecting ground -> lower gate -> sky portal
+  const beamHeight = config.gateHeight + 45
+  const beamGeo = new THREE.CylinderGeometry(16, 26, beamHeight, 24, 1, true)
+  const beamMat = createBeamMaterial(style, sharedTime)
+  const beam = new THREE.Mesh(beamGeo, beamMat)
+  beam.position.y = -config.gateHeight + beamHeight * 0.5 - 6
+  beam.frustumCulled = false
+  beam.renderOrder = 3
+  holder.add(beam)
+
+  // Ground halo ring right over the ruins / harbor entrance
+  const haloGeo = new THREE.TorusGeometry(30, 0.85, 8, 48)
+  haloGeo.rotateX(Math.PI / 2)
+  const halo = new THREE.Mesh(haloGeo, ringMat)
+  halo.position.y = -config.gateHeight + 2.5
+  halo.frustumCulled = false
+  holder.add(halo)
+
+  return {
+    style,
+    config,
+    holder,
+    outerRing,
+    innerRing,
+    lowRing,
+    halo,
+    discMat,
+    ringMat,
+    beamMat,
+    geometries: [skyDiscGeo, outerGeo, innerGeo, lowDiscGeo, lowRingGeo, beamGeo, haloGeo],
+    materials: [discMat, ringMat, beamMat],
+  }
+}
+
+// Always-visible Three.js Real-World Sky + Ground Mirage Portals for every Ancient Wonder.
+// Works seamlessly over both Google Maps Photorealistic 3D AND Open Scenery!
+export class WonderSkyPortals {
+  constructor() {
+    this.root = new THREE.Group()
+    this.root.name = 'wonder-sky-portals'
+    this.root.visible = false
+
+    this.sharedTime = { value: 0 }
+    this.portals = {
+      babylon: buildPortalAssembly(BABYLON, 'babylon', this.sharedTime),
+      rhodes: buildPortalAssembly(RHODES, 'rhodes', this.sharedTime),
+      giza: buildPortalAssembly(GIZA, 'giza', this.sharedTime),
+    }
+    for (const portal of Object.values(this.portals)) {
+      this.root.add(portal.holder)
+    }
+
+    this.fpScene = new THREE.Scene()
+    this.fpScene.add(new THREE.HemisphereLight(0xfff1d4, 0x7c5d3a, 2.2))
+    const fpSun = new THREE.DirectionalLight(0xffe0a6, 2.4)
+    fpSun.position.set(-40, 70, 50)
+    this.fpScene.add(fpSun)
+    this.fpCamera = new THREE.PerspectiveCamera(45, 1, 0.3, 4500)
+    this.fpTarget = new THREE.Vector3()
+    this.active = false
+  }
+
+  update(dt, { inRealm = false, worldView = null, portalAltitudes = null, paused = false } = {}) {
+    if (!paused) this.sharedTime.value += dt
+    if (inRealm || !worldView || !portalAltitudes) {
+      this.active = false
+      this.root.visible = false
+      return false
+    }
+
+    const t = this.sharedTime.value
+    const lonMeters = METERS_PER_DEG_LAT * Math.max(0.05, Math.cos(worldView.lat * Math.PI / 180))
+    let anyVisible = false
+
+    for (const [key, portal] of Object.entries(this.portals)) {
+      const portalAltitude = portalAltitudes[key]
+      if (!Number.isFinite(portalAltitude)) {
+        portal.holder.visible = false
+        continue
+      }
+      const { config } = portal
+      const dEast = wrappedLonDelta(config.lon, worldView.lon) * lonMeters
+      const dNorth = (config.lat - worldView.lat) * METERS_PER_DEG_LAT
+      const dAlt = portalAltitude - worldView.altitude
+      const distance = Math.hypot(dEast, dNorth, dAlt)
+
+      if (!Number.isFinite(distance) || distance > VISIBLE_RANGE) {
+        portal.holder.visible = false
+        continue
+      }
+
+      const fade = 1 - THREE.MathUtils.smoothstep(distance, VISIBLE_RANGE * 0.72, VISIBLE_RANGE)
+      portal.discMat.uniforms.uOpacity.value = fade
+      portal.beamMat.uniforms.uOpacity.value = fade
+      portal.ringMat.opacity = fade
+      portal.outerRing.rotation.z = t * 0.16
+      portal.innerRing.rotation.z = -t * 0.28
+      portal.lowRing.rotation.z = -t * 0.22
+      portal.halo.rotation.z = t * 0.14
+
+      const curvatureDrop = (dEast * dEast + dNorth * dNorth) / EARTH_DIAMETER
+      portal.holder.position.set(dEast, dAlt - curvatureDrop, -dNorth)
+      portal.holder.visible = fade > 0.01
+      if (portal.holder.visible) anyVisible = true
+    }
+
+    this.active = anyVisible
+    this.root.visible = anyVisible
+    return anyVisible
+  }
+
+  mountInChaseScene(chaseScene, footLevel, bodyHeading) {
+    if (this.root.parent !== chaseScene) chaseScene.add(this.root)
+    this.root.position.set(0, footLevel, 0)
+    this.root.rotation.set(0, bodyHeading, 0)
+  }
+
+  renderFirstPerson(renderer, aspect, worldView) {
+    if (!this.active || !worldView) return
+    if (this.root.parent !== this.fpScene) this.fpScene.add(this.root)
+    this.root.position.set(0, 0, 0)
+    this.root.rotation.set(0, 0, 0)
+    this.fpCamera.aspect = aspect
+    this.fpCamera.fov = Math.max(10, Math.min(120, worldView.fov || 45))
+    this.fpCamera.updateProjectionMatrix()
+    this.fpCamera.position.fromArray(worldView.position)
+    this.fpCamera.up.fromArray(worldView.up)
+    this.fpTarget.fromArray(worldView.direction).add(this.fpCamera.position)
+    this.fpCamera.lookAt(this.fpTarget)
+    renderer.render(this.fpScene, this.fpCamera)
+  }
+
+  dispose() {
+    this.root.removeFromParent()
+    for (const portal of Object.values(this.portals)) {
+      for (const g of portal.geometries) g.dispose()
+      for (const m of portal.materials) m.dispose()
+    }
+  }
+}

@@ -60,8 +60,10 @@ test('flight accelerates through Mach one and uses the pilot clock for travel an
   player.recover({ altitude: 600 });
   advance(player, 20, { run: true, forward: 1 });
 
-  assert.ok(player.mach > 2.5);
-  assert.equal(player.boomCount, 1);
+  assert.ok(player.mach > 5.0);
+  assert.equal(player.boomCount, 2);
+  assert.equal(player.secondBoomCount, 1);
+  assert.equal(player.boomTier, 2);
   const start = { lat: player.lat, lon: player.lon };
   player.step(frame, { run: true, forward: 1 });
   assert.equal(player.travelTimeScale, FLIGHT_TIME_SCALE);

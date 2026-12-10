@@ -5,9 +5,9 @@ const TILE_URL = 'https://tile.googleapis.com/v1/3dtiles/root.json'
 const ATTRIBUTION_ID = 'gmp_mcp_codeassist_v1_aistudio'
 const ROOT_TIMEOUT = 25000
 const QUALITY = {
-  low: { maximumScreenSpaceError: 20, cacheBytes: 128 * 1024 * 1024, maxMemoryMegabytes: 256 },
-  balanced: { maximumScreenSpaceError: 12, cacheBytes: 256 * 1024 * 1024, maxMemoryMegabytes: 512 },
-  high: { maximumScreenSpaceError: 6, cacheBytes: 384 * 1024 * 1024, maxMemoryMegabytes: 1024 },
+  low: { maximumScreenSpaceError: 14, cacheBytes: 192 * 1024 * 1024, maxMemoryMegabytes: 512, dynamicSse: true },
+  balanced: { maximumScreenSpaceError: 5.5, cacheBytes: 384 * 1024 * 1024, maxMemoryMegabytes: 1024, dynamicSse: false },
+  high: { maximumScreenSpaceError: 2.5, cacheBytes: 512 * 1024 * 1024, maxMemoryMegabytes: 1536, dynamicSse: false },
 }
 const dataUrl = path => `${import.meta.env.BASE_URL}world/${path}`
 const logo = () => new Credit(`<img class="google-maps-credit" src="${dataUrl('google/attribution.png')}" alt="Google Maps" height="17">`, true)
@@ -85,7 +85,8 @@ export class GoogleScenery {
     this.map3d = null
     this.maps3dLib = null
     this.targetMarker = null
-    RequestScheduler.requestsByServer['tile.googleapis.com:443'] = 18
+    this.lastCamera = null
+    RequestScheduler.requestsByServer['tile.googleapis.com:443'] = 24
 
     if (typeof window !== 'undefined') {
       this.onGlobalQuota = () => {
@@ -163,11 +164,14 @@ export class GoogleScenery {
       }), {
         maximumScreenSpaceError: this.quality.maximumScreenSpaceError,
         cacheBytes: this.quality.cacheBytes,
-        maximumCacheOverflowBytes: 128 * 1024 * 1024,
+        maximumCacheOverflowBytes: 256 * 1024 * 1024,
         showCreditsOnScreen: true,
         enableCollision: false,
-        dynamicScreenSpaceError: true,
-        foveatedScreenSpaceError: true,
+        dynamicScreenSpaceError: this.quality.dynamicSse,
+        dynamicScreenSpaceErrorDensity: 0.0012,
+        dynamicScreenSpaceErrorFactor: 2.0,
+        foveatedScreenSpaceError: false,
+        loadSiblings: true,
         preloadFlightDestinations: true,
         cullRequestsWhileMoving: false,
       }),
@@ -288,6 +292,23 @@ export class GoogleScenery {
     const safeRoll = Math.max(-85, Math.min(85, rollDeg))
     const safeFov = Math.max(15, Math.min(78, fovDeg))
 
+    // Deadzone tiny sub-pixel camera jitter so Map3DElement enters steady-state
+    // and streams its sharpest high-LOD photogrammetry meshes immediately when hovering!
+    const prev = this.lastCamera
+    if (prev) {
+      const dLat = Math.abs(lat - prev.lat)
+      const dLng = Math.abs(lng - prev.lng)
+      const dAlt = Math.abs(safeAlt - prev.altitude)
+      const dHead = Math.min(Math.abs(safeHeading - prev.heading), 360 - Math.abs(safeHeading - prev.heading))
+      const dTilt = Math.abs(safeTilt - prev.tilt)
+      const dRoll = Math.abs(safeRoll - prev.roll)
+      const dFov = Math.abs(safeFov - prev.fov)
+      if (dLat < 1e-6 && dLng < 1e-6 && dAlt < 0.06 && dHead < 0.08 && dTilt < 0.08 && dRoll < 0.12 && dFov < 0.08) {
+        return
+      }
+    }
+    this.lastCamera = { lat, lng, altitude: safeAlt, heading: safeHeading, tilt: safeTilt, roll: safeRoll, fov: safeFov }
+
     if ('cameraPosition' in map) {
       map.cameraPosition = { lat, lng, altitude: safeAlt }
       map.heading = safeHeading
@@ -380,8 +401,10 @@ export class GoogleScenery {
   setQuality(name = 'balanced') {
     this.qualityName = name
     this.quality = QUALITY[name] ?? QUALITY.balanced
+    this.lastCamera = null
     if (this.tileset) {
       this.tileset.maximumScreenSpaceError = this.quality.maximumScreenSpaceError
+      this.tileset.dynamicScreenSpaceError = this.quality.dynamicSse
       this.tileset.cacheBytes = this.quality.cacheBytes
     }
     if (this.map3d && 'maxMemoryMegabytes' in this.map3d && this.quality.maxMemoryMegabytes) {

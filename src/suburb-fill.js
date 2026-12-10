@@ -26,6 +26,8 @@ const SHOWCASE_3D_CORES = [
   { lat: 41.4036, lon: 2.1744, radius: 4200 }, // Barcelona / Sagrada Familia
   { lat: -33.8568, lon: 151.2153, radius: 4200 }, // Sydney Opera House
   { lat: 36.0544, lon: -112.1401, radius: 8000 }, // Grand Canyon
+  { lat: 32.5421, lon: 44.4210, radius: 4500 }, // Ancient Babylon ruins & modern Hillah edge
+  { lat: 36.4510, lon: 28.2278, radius: 2200 }, // Mandraki Harbor, Rhodes (Colossus of Rhodes)
 ]
 
 const HOUSE_PALETTES = [
@@ -37,6 +39,13 @@ const HOUSE_PALETTES = [
   [0.77, 0.64, 0.58], // muted colonial brick
   [0.86, 0.86, 0.85], // crisp light grey
   [0.89, 0.85, 0.78], // warm parchment
+]
+
+const COMMERCIAL_PALETTES = [
+  [0.78, 0.76, 0.72], // warm architectural concrete
+  [0.72, 0.73, 0.75], // light precast slate
+  [0.80, 0.74, 0.66], // desert stucco / sandstone
+  [0.69, 0.66, 0.63], // weathered limestone
 ]
 
 const ROOF_PALETTES = [
@@ -538,6 +547,13 @@ export class SuburbFill {
       side: THREE.DoubleSide,
     }), this.sharedUniforms)
 
+    this.commercialWallMaterial = applySuburbFadeShader(new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.90,
+      metalness: 0.04,
+      side: THREE.FrontSide,
+    }), this.sharedUniforms)
+
     this.trunkMaterial = applySuburbFadeShader(new THREE.MeshStandardMaterial({
       color: '#5c4a38',
       roughness: 0.96,
@@ -598,6 +614,7 @@ export class SuburbFill {
     }
 
     const wallBuf = createMeshBuffers()
+    const commercialBuf = createMeshBuffers()
     const pitchedBuf = createMeshBuffers()
     const flatBuf = createMeshBuffers()
 
@@ -666,10 +683,19 @@ export class SuburbFill {
           uCursor += segLen
         }
       } else {
-        // Non-rectangular residential home or larger commercial building
+        // Non-rectangular residential home or larger commercial/monument building
         const localRings = b.rings.map(ring => ring.map(p => toLocal(p.x, p.y)))
         const outer = localRings[0]
-        const residentialRoof = b.height <= 10.5
+        const footprintArea = Math.abs(signedArea2D(outer))
+        // Skip colossal ruin compounds, stadiums, or mega-warehouses so Suburb Fill never boxes over landmarks.
+        if (footprintArea > 5500) continue
+        const isHouseSized = footprintArea <= 680 && b.height <= 11.5
+        const targetWallBuf = isHouseSized ? wallBuf : commercialBuf
+        const activeWallCol = isHouseSized
+          ? wallCol
+          : COMMERCIAL_PALETTES[Math.floor(b.seed * COMMERCIAL_PALETTES.length * 13) % COMMERCIAL_PALETTES.length]
+        const activeAoCol = [activeWallCol[0] * 0.74, activeWallCol[1] * 0.74, activeWallCol[2] * 0.72]
+        const residentialRoof = isHouseSized && b.height <= 10.5
         const roofCol = residentialRoof
           ? ROOF_PALETTES[Math.floor(b.seed * 31) % ROOF_PALETTES.length]
           : FLAT_ROOF_PALETTES[Math.floor(b.seed * 17) % FLAT_ROOF_PALETTES.length]
@@ -724,8 +750,8 @@ export class SuburbFill {
             const a1 = [p1.x, wallBase, p1.z]
             const b1 = [p1.x, b.roof, p1.z]
             const b0 = [p0.x, b.roof, p0.z]
-            pushTriangle(wallBuf, a0, a1, b1, [u0, vBase], [u1, vBase], [u1, vTop], wallAoCol, wallAoCol, wallCol)
-            pushTriangle(wallBuf, a0, b1, b0, [u0, vBase], [u1, vTop], [u0, vTop], wallAoCol, wallCol, wallCol)
+            pushTriangle(targetWallBuf, a0, a1, b1, [u0, vBase], [u1, vBase], [u1, vTop], activeAoCol, activeAoCol, activeWallCol)
+            pushTriangle(targetWallBuf, a0, b1, b0, [u0, vBase], [u1, vTop], [u0, vTop], activeAoCol, activeWallCol, activeWallCol)
             uCursor += segLen
           }
         }
@@ -743,6 +769,7 @@ export class SuburbFill {
       group.add(mesh)
     }
     addMerged(wallBuf, this.wallMaterial)
+    addMerged(commercialBuf, this.commercialWallMaterial)
     addMerged(pitchedBuf, this.pitchedRoofMaterial)
     addMerged(flatBuf, this.flatRoofMaterial)
 
@@ -949,6 +976,7 @@ export class SuburbFill {
     this.facadeTexture.dispose()
     this.roofTexture.dispose()
     this.wallMaterial.dispose()
+    this.commercialWallMaterial.dispose()
     this.pitchedRoofMaterial.dispose()
     this.flatRoofMaterial.dispose()
     this.trunkMaterial.dispose()

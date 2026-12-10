@@ -8,6 +8,8 @@ import { Flight, bearingBetween, distanceBetween, MAX_ALTITUDE } from './flight.
 import { PLACES, loadLocalPlaces, searchLocalPlaces, searchPlaces } from './places.js'
 import { DROP_HEIGHT, DropClouds, dropView } from './drop-visuals.js'
 import { BABYLON } from './wonders/babylon-layout.js'
+import { RHODES } from './wonders/rhodes-layout.js'
+import { GIZA } from './wonders/giza-layout.js'
 
 globalThis.CESIUM_BASE_URL = new URL('./cesium/', document.baseURI).href
 
@@ -70,7 +72,7 @@ const movement = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft'
 const cardinal = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
 const featured = [
   'rockefeller-center', 'golden-gate', 'eiffel-tower', 'tokyo-station',
-  'big-ben', 'cloud-gate', 'colosseum', 'grand-canyon', BABYLON.id,
+  'big-ben', 'cloud-gate', 'colosseum', 'grand-canyon', BABYLON.id, RHODES.id, GIZA.id,
 ].map(id => PLACES.find(place => place.id === id)).filter(Boolean)
 const openingCities = [
   'rockefeller-center', 'golden-gate', 'tokyo-station', 'cloud-gate',
@@ -224,6 +226,16 @@ function pause() {
   unlockLook()
   showMenuScreen('pause')
   byId('return-globe').hidden = !world.realm
+  const near = world.nearWonder(flight)
+  const enterBtn = byId('enter-babylon')
+  enterBtn.hidden = Boolean(world.realm) || !near
+  if (near) {
+    enterBtn.innerHTML = near === 'rhodes'
+      ? 'Enter Colossus of Rhodes <span class="arrow-icon" aria-hidden="true"></span>'
+      : near === 'giza'
+        ? 'Enter Great Pyramid of Giza <span class="arrow-icon" aria-hidden="true"></span>'
+        : 'Enter Hanging Gardens <span class="arrow-icon" aria-hidden="true"></span>'
+  }
   menu.showModal()
   byId('resume').focus()
 }
@@ -249,8 +261,8 @@ function setDestination(place, notify = false) {
 
 async function dropAt(place, opening = false) {
   const sequence = ++dropSequence
-  const wonder = place.id === BABYLON.id
-  world.leaveBabylon()
+  const wonder = place.id === BABYLON.id || place.id === RHODES.id || place.id === GIZA.id
+  world.leaveWonder()
   const lat = place.spawnLatitude
   const lon = place.spawnLongitude
   state.openingDrop = opening || state.openingDrop
@@ -267,7 +279,7 @@ async function dropAt(place, opening = false) {
 
   if (wonder) {
     state.drop = null
-    const crossing = world.enterBabylonDirect(flight)
+    const crossing = world.enterWonderDirect(place.id, flight)
     state.pendingDrop = false
     announceWonderCrossing(crossing)
     updateHUD()
@@ -304,17 +316,36 @@ async function dropAt(place, opening = false) {
 }
 
 function announceWonderCrossing(crossing) {
-  if (crossing === 'unavailable') {
-    announce('The Hanging Gardens could not load', 4)
+  const action = typeof crossing === 'string' ? crossing : crossing?.action
+  const wonder = typeof crossing === 'object' && crossing?.wonder ? crossing.wonder : 'babylon'
+  if (action === 'unavailable') {
+    announce(
+      wonder === 'rhodes'
+        ? 'The Colossus of Rhodes could not load'
+        : wonder === 'giza'
+          ? 'The Great Pyramid of Giza could not load'
+          : 'The Hanging Gardens could not load',
+      4,
+    )
     return
   }
   state.drop = null
   state.openingDrop = false
   state.cruiseSpeed = null
   lastMode = flight.mode
-  if (state.target?.id === BABYLON.id) setDestination(null)
-  const message = crossing === 'entered' ? 'Hanging Gardens of Babylon · W to fly · X to hover' : 'Back above Babylon'
-  announce(message, 4.5)
+  if (state.target?.id === BABYLON.id || state.target?.id === RHODES.id || state.target?.id === GIZA.id) setDestination(null)
+  const message = action === 'entered'
+    ? (wonder === 'rhodes'
+      ? 'Colossus of Rhodes · Mandraki Harbor · W to fly · X to hover'
+      : wonder === 'giza'
+        ? 'Great Pyramid of Giza · Ancient Necropolis · W to fly · X to hover'
+        : 'Hanging Gardens of Babylon · W to fly · X to hover')
+    : (wonder === 'rhodes'
+      ? 'Back over Rhodes · Fly through the glowing harbor portal to re-enter'
+      : wonder === 'giza'
+        ? 'Back over Giza · Fly through the glowing desert portal to re-enter'
+        : 'Back above Babylon · Fly through the glowing golden portal to re-enter')
+  announce(message, 5.5)
   if (!preferredMotion.matches) {
     portalFade?.cancel()
     portalFade = byId('wonder-transition').animate([{ opacity: .62 }, { opacity: 0 }], { duration: 580, easing: 'ease-out' })
@@ -473,8 +504,16 @@ byId('pause').addEventListener('click', pause)
 byId('resume').addEventListener('click', resume)
 byId('return-globe').addEventListener('click', () => {
   if (!world.realm) return
-  world.leaveBabylon(flight, { hover: true })
-  announceWonderCrossing('left')
+  const exited = world.leaveWonder(flight, { hover: true })
+  announceWonderCrossing({ action: 'left', wonder: exited })
+  resume()
+})
+byId('enter-babylon').addEventListener('click', () => {
+  if (world.realm) return
+  const near = world.nearWonder(flight)
+  if (!near) return
+  const crossing = world.enterWonderDirect(near, flight)
+  announceWonderCrossing(crossing)
   resume()
 })
 byId('menu-close').addEventListener('click', resume)
@@ -619,7 +658,11 @@ function updateHUD() {
     ? (flight.crashPhase === 'recovering' ? 'Rising' : 'Superhero landing')
     : (flight.crashPhase === 'stunned' ? 'Crumpled' : flight.crashPhase === 'rebound' ? 'Ragdoll' : 'Recovering')
   const labels = { drop: 'Free fall', crash: crashLabel, ground: 'On foot', jump: 'Jumping', flight: 'In flight' }
-  const mode = flight.mode === 'flight' && flight.mach >= 1 ? 'Supersonic' : labels[flight.mode]
+  const mode = flight.mode === 'flight' && flight.mach >= 3.2
+    ? 'Hypersonic'
+    : flight.mode === 'flight' && flight.mach >= 1
+      ? 'Supersonic'
+      : labels[flight.mode]
   byId('flight-mode').textContent = mode
   const view = state.camera === 'first' ? 'First person' : 'Chase camera'
   byId('camera-mode').textContent = state.cruiseSpeed === null ? view : `${view} · Cruise hold`
@@ -668,7 +711,7 @@ function animate(now) {
     if (flight.mode === 'drop' && drop) drop.elapsed += dt
     const brake = pressed('KeyX')
     if (brake || forwardInput < 0) state.cruiseSpeed = null
-    const previous = world.realm || world.nearBabylon(flight) ? { lat: flight.lat, lon: flight.lon, altitude: flight.altitude } : undefined
+    const previous = world.realm || world.nearWonder(flight) ? { lat: flight.lat, lon: flight.lon, altitude: flight.altitude } : undefined
     flight.step(dt, {
       forward: state.cruiseSpeed === null ? forwardInput : 0, strafe: strafeInput, run: running,
       brake, jump: pressed('Space'), jumpPressed, ascend: pressed('Space'), descend: pressed('KeyC'),
@@ -704,10 +747,13 @@ function animate(now) {
       drop.revealed = true
       announce(drop.name, 2.5)
     }
-    if (flight.mode === 'flight' && lastMode !== 'flight' && lastMode !== 'crash' && state.target?.id !== BABYLON.id) {
+    if (flight.mode === 'flight' && lastMode !== 'flight' && lastMode !== 'crash'
+      && state.target?.id !== BABYLON.id && state.target?.id !== RHODES.id && state.target?.id !== GIZA.id) {
       announce('Shift + W to boost · G to ragdoll · X to hover', 4)
     }
-    if (lastBoom !== flight.boomCount) announce('Sound barrier crossed', 2)
+    if (lastBoom !== flight.boomCount) {
+      announce(flight.boomTier >= 2 ? 'Mach 3.2 · Second sonic boom · Hypersonic' : 'Mach 1 · Sound barrier crossed', 2.4)
+    }
     if (lastImpact !== flight.impactCount) {
       impact = flight.impact
       const imperial = settings.units === 'imperial'
@@ -764,7 +810,9 @@ function animate(now) {
       suburbTiles: world.getSuburbTiles(),
       googleActive: world.google.active,
       inRealm: Boolean(world.realm),
-      gardenWater: world.gardenWaterLevel(flight), running, boom: flight.boom,
+      wonderPortalAltitudes: world.getWonderPortalAltitudes(flight),
+      gardenWater: world.gardenWaterLevel(flight), running,
+      boom: flight.boom, boomCount: flight.boomCount, boomTier: flight.boomTier,
       paused: !playing, speedEffects: settings['speed-effects'],
     })
     effectScreen = state.screen
