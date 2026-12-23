@@ -794,11 +794,11 @@ export class Flight {
       this.launchGrace -= dt;
     }
     // Water pushes back: he skims and hovers on a cushion unless he really dives at it.
-    if (this.overWater && nearSurface < 4 && verticalTarget > -Math.max(SPLASH_SPEED, speed * 0.17)) {
+    const idle = !lift && speed < 8;
+    if (this.overWater && nearSurface < (idle ? 7 : 4) && verticalTarget > -Math.max(SPLASH_SPEED, speed * 0.17)) {
       this.hoverTime += dt;
-      const idle = !lift && speed < 8;
       const rest = HOVER_HEIGHT + (idle ? 0.13 * Math.sin(this.hoverTime * 1.9) : 0);
-      const cushion = (rest - nearSurface) * 3.4;
+      const cushion = Math.max(-2.6, (rest - nearSurface) * 3.4);
       verticalTarget = idle ? cushion : Math.max(verticalTarget, cushion);
       // It stiffens as the gap closes, so a shallow skim never clips a swell.
       this.verticalSpeed = Math.max(this.verticalSpeed, (0.6 - nearSurface) * 6);
