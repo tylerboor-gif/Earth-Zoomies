@@ -147,8 +147,11 @@ vec3 liveGround(vec3 satellite, vec3 n, vec3 weight, float range, float grassy, 
   vec3 land = satellite * (.80 + middle.b * .40) * (.90 + broad.b * .20);
   land = mix(land, mix(satellite, vec3(.128, .165, .048) * (.7 + min(tone, .24) * 3.0), .55) * (.78 + middle.b * .44), grassy * (1.0 - snow) * (1.0 - town * .5));
   float leafy = max(green, grassy);
-  // Watered lawns are greener than the parched tone they share a satellite pixel with.
-  land *= mix(vec3(1.0), vec3(.78, 1.04, .84), leafy * (.45 + .55 * smoothstep(.05, .4, town)));
+  // A satellite pixel mixes a lawn with roofs and dry verges, which turns it pale yellow.
+  // Pull growing things back to the green and the darkness of real grass.
+  float light = dot(land, vec3(.3, .59, .11));
+  vec3 grass = vec3(.80, 1.17, .46) * min(light, .085 + light * .32);
+  land = mix(land, grass, leafy * (.60 + .25 * smoothstep(.05, .4, town)) * (1.0 - snow));
   float near = 1.0 - smoothstep(25.0, 150.0, range);
   if (near > 0.0) {
     vec3 turf = closeRatio(u_grassMap, v_place.xy, vec3(.075, .105, .032)), grit = closeRatio(u_sandMap, v_place.xy, vec3(.34, .25, .15));
