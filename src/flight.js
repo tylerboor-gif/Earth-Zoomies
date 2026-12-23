@@ -248,6 +248,8 @@ export class Flight {
     this.wallContacts = [];
     this.launchGrace = 0;
     this.launchProgress = 0;
+    this.boostKick = 0;
+    this.boostHeld = false;
     this.softDrop = soft;
     this.cinematicDrop = cinematic && !soft && this.mode === 'drop';
     this.dropDrift = 0;
@@ -654,7 +656,7 @@ export class Flight {
     this.crashPhase = this.crashProgress < tumbleEnd ? 'rebound' : this.crashProgress < recoverStart ? 'stunned' : 'recovering';
     const airborne = this.altitude > this.ground + GROUND_EPSILON || this.verticalSpeed > 0;
     const friction = this.crashStyle === 'ragdoll'
-      ? (airborne ? 2.2 : this.crashPhase === 'rebound' ? 7.5 : 16)
+      ? (airborne ? 2.2 : this.crashPhase === 'rebound' ? 9 : 34)
       : (this.crashPhase === 'rebound' && airborne ? 5.5 : 19);
     this.forwardSpeed = approach(this.forwardSpeed, 0, friction * dt);
     if (airborne) this.verticalSpeed -= GRAVITY * dt;
@@ -693,13 +695,27 @@ export class Flight {
     this.launchProgress = 1 - Math.max(0, this.launchGrace) / LAUNCH_DURATION;
     const launchBlend = 0.55 + 0.45 * this.launchProgress;
     const speed = Math.hypot(this.forwardSpeed, this.sideSpeed);
-    const steeringResponse = 1 - Math.exp(-dt * (2.6 + 4.3 / (1 + speed / 70)));
-    const turnLimit = 0.34 + 2.8 / (1 + speed / 110);
+    // At speed, A and D carve a turn instead of sliding sideways.
+    const carve = strafe * smoothRamp(this.forwardSpeed, 45, 170) * (0.24 + 0.62 / (1 + speed / 320));
+    if (!input.brake) this.heading = headingAngle(this.heading + carve * dt);
+    const steeringResponse = 1 - Math.exp(-dt * (2.9 + 4.6 / (1 + speed / 90)));
+    const turnLimit = 0.46 + 2.9 / (1 + speed / 130);
     const turn = clamp(headingDifference(this.heading, this.steeringHeading) * steeringResponse, -turnLimit * dt, turnLimit * dt);
     this.steeringHeading = headingAngle(this.steeringHeading + turn);
     this.turnRate = turn / dt;
     const pitchStep = (this.pitch - this.steeringPitch) * steeringResponse;
     this.steeringPitch += clamp(pitchStep, -turnLimit * 0.9 * dt, turnLimit * 0.9 * dt);
+
+    const boosting = Boolean(input.run) && forward > 0 && !input.brake && this.launchProgress > 0.6;
+    if (boosting && !this.boostHeld && speed > 60) this.boostKick = 1;
+    this.boostHeld = boosting && speed > 60;
+    this.boostKick *= Math.exp(-dt * 2.4);
+    if (this.boostKick < 0.01) this.boostKick = 0;
+
+    // Dives gather speed and climbs spend it, but only while he is moving.
+    if (!input.brake && this.forwardSpeed > 20) {
+      this.forwardSpeed -= Math.sin(this.steeringPitch) * 15 * smoothRamp(this.forwardSpeed, 20, 90) * dt;
+    }
 
     if (input.brake) {
       this.forwardSpeed = approach(this.forwardSpeed, 0, (24 + Math.abs(this.forwardSpeed) * 1.9) * dt);
@@ -709,7 +725,9 @@ export class Flight {
         const target = forward * (input.run ? boost : cruise);
         const ready = 1 - Math.exp(-speed / 44);
         const afterburner = smoothRamp(speed, 330, 920);
-        const acceleration = (input.run ? 20 + 104 * ready + 175 * afterburner : 9 + 46 * ready) * launchBlend;
+        // Boost lands as a shove, then settles into a steady climb in speed.
+        const shove = this.boostKick * 95 * (1 - 0.6 * smoothRamp(speed, 500, 1500));
+        const acceleration = (input.run ? 20 + 104 * ready + 175 * afterburner + shove : 9 + 46 * ready) * launchBlend;
         this.forwardSpeed = approach(this.forwardSpeed, target, acceleration * dt);
       } else if (forward < 0) {
         this.forwardSpeed = approach(this.forwardSpeed, forward * 12, (16 + Math.abs(this.forwardSpeed) * 0.85) * dt);

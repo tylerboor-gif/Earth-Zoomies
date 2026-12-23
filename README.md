@@ -29,7 +29,7 @@ To package the macOS launcher from source, use Go 1.23 or later, `zip`, and the 
 
 | Input | Action |
 | --- | --- |
-| **W A S D** or arrow keys | Walk on the ground, accelerate, reverse or strafe in the air |
+| **W A S D** or arrow keys | Walk on the ground, accelerate, reverse, sidestep in a hover, or carve turns at speed |
 | Mouse | Look around and aim your flight. If the browser denies mouse capture, drag on the globe. |
 | **Shift** | Run on foot or boost when flying |
 | **Space** | Jump |
@@ -45,7 +45,7 @@ To package the macOS launcher from source, use Go 1.23 or later, `zip`, and the 
 
 **Set location** accepts a city, landmark or street address. **Guide to** sets a waypoint with a bearing and direct ETA. **Drop in** starts a cloud descent near the result. If the destination is inside a loaded building, the approach moves clear of its footprint and the waypoint stays at the selected destination. The curated landmarks and 34,267 GeoNames places work without a search service. Try **Helsinki Cathedral** for a live aerial photo mesh, **Tokyo Station** and **Shinjuku Government District** for live photo-textured buildings, **Cloud Gate** for Chicago’s modeled sculpture and 2025 aerial imagery, or **Rockefeller Center** for Midtown’s 2024 aerial imagery. Add a region to distinguish similarly named cities. Submitted online searches go to Photon, whose address coverage and precision vary by location.
 
-The flight model uses WGS84 geography and an altitude-based standard atmosphere. Slow flight and close maneuvers run at real time. The travel clock ramps to four times real time with speed and clearance above the ground. The HUD shows physical speed, local Mach, and any travel multiplier. At 700 mph and level in still air, the direct Raleigh–Chicago trip is about 55 minutes at real time and 14 minutes at full travel acceleration. The pilot can fly past Mach 2 and climb to 145 km. Hold the throttle to build speed, steer ahead of turns at high speed, and brake to settle into a hover. Roofs support landings where collision geometry has loaded. Glancing wall contacts keep some sideways motion. Harder collisions rebound, stun the pilot briefly, and add wear to the jacket and trousers.
+The flight model uses WGS84 geography and an altitude-based standard atmosphere. Slow flight and close maneuvers run at real time. The travel clock ramps to four times real time with speed and clearance above the ground. The HUD shows physical speed, local Mach, and any travel multiplier. At 700 mph and level in still air, the direct Raleigh–Chicago trip is about 55 minutes at real time and 14 minutes at full travel acceleration. The pilot can fly past Mach 2 and climb to 145 km. Hold the throttle to build speed, steer ahead of turns at high speed, and brake to settle into a hover. Roofs support landings where collision geometry has loaded. Glancing wall contacts keep some sideways motion. Harder collisions rebound, stun the pilot briefly, and add wear to the suit and cape.
 
 ## Hanging Gardens of Babylon
 

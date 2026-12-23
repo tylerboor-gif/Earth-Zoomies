@@ -1,3 +1,4 @@
+import { ChaseCamera } from './flyer/chase-camera.js'
 import {
   Cartesian2,
   Cartesian3,
@@ -340,6 +341,7 @@ export class EarthWorld {
     this.buildings = new CityBuildings(this.scene, (x, y, level) => this.terrainTiles.samplerForTile(x, y, level))
     this.photographs = new PhotoDistricts(this.scene, regions => this.buildings.setPhotoCoverage(regions))
     this.terrainDetail = createGroundDetail()
+    this.chaseCamera = new ChaseCamera()
     this.neutralFov = this.scene.camera.frustum.fov
     this.setQuality('balanced')
     this.hasTerrain = false
@@ -500,6 +502,7 @@ export class EarthWorld {
   }
 
   resetFollowCamera() {
+    this.chaseCamera.reset()
     this.cameraRange = null
     this.cameraHeading = null
     this.cameraPitch = null
@@ -1054,6 +1057,9 @@ export class EarthWorld {
       : airborne || firstPerson ? pitch + (descent?.pitch ?? 0) : CesiumMath.clamp(pitch, -.84, .36)
     const easing = 1 - Math.exp(-dt * (crash !== null ? 6 : 13))
     if (firstPerson) this.resetFollowCamera()
+    const chase = mode === 'flight' && !firstPerson
+      ? this.chaseCamera.frame(flight, dt, CesiumMath.toDegrees(frustum.fovy), speedEffects)
+      : null
     this.cameraHeading = this.cameraHeading === null ? targetHeading
       : this.cameraHeading + CesiumMath.negativePiToPi(targetHeading - this.cameraHeading) * easing
     this.cameraPitch = this.cameraPitch === null ? targetPitch : CesiumMath.lerp(this.cameraPitch, targetPitch, easing)
@@ -1083,14 +1089,14 @@ export class EarthWorld {
     if (firstPerson) {
       Matrix4.multiplyByPoint(this.frame, Cartesian3.fromElements(0, 0, 1.66, this.offset), this.eye)
     } else {
-      const pivot = crash !== null ? .56 + .43 * crash : airborne ? 1.06 : 1.24
-      const distance = airborne ? 5.3 + Math.min(4.6, Math.sqrt(flight.speed) * .15) + (flight.braking ? .65 : 0) : 4.7
-      const shoulder = crash !== null ? .08 : airborne ? .34 : .42
+      const pivot = chase?.pivot ?? (crash !== null ? .56 + .43 * crash : airborne ? 1.06 : 1.24)
+      const distance = chase?.distance ?? (airborne ? 5.3 + Math.min(4.6, Math.sqrt(flight.speed) * .15) : 4.7)
+      const shoulder = chase?.shoulder ?? (crash !== null ? .08 : airborne ? .34 : .42)
       const horizontal = distance * cosPitch
       Matrix4.multiplyByPoint(this.frame, Cartesian3.fromElements(0, 0, pivot, this.offset), this.cameraPivot)
       Cartesian3.fromElements(-horizontal * sinHeading + shoulder * cosHeading,
         -horizontal * cosHeading - shoulder * sinHeading,
-        Math.max(minimum - altitude, pivot + (airborne ? .24 : .34) - distance * sinPitch), this.offset)
+        Math.max(minimum - altitude, pivot + (chase?.height ?? (airborne ? .24 : .34)) - distance * sinPitch), this.offset)
       Matrix4.multiplyByPoint(this.frame, this.offset, this.eye)
       const spot = Cartographic.fromCartesian(this.eye, Ellipsoid.WGS84, this.cameraGroundQuery)
       const wall = this.traceBuildings(
@@ -1115,7 +1121,7 @@ export class EarthWorld {
       }
     }
 
-    const roll = (airborne ? bank * (firstPerson ? 0.85 : 0.5) : 0)
+    const roll = (airborne ? bank * (firstPerson ? 0.85 : chase?.roll ?? 0.5) : 0)
       + (descent?.roll ?? 0) + Math.cos(shakePhase) * shake + shudderRoll + crashAngle * 0.075
     Cartesian3.multiplyByScalar(this.up, Math.cos(roll), this.rolledUp)
     Cartesian3.multiplyByScalar(this.right, Math.sin(roll), this.offset)
