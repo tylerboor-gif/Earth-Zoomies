@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 
-const SUN = new THREE.Vector3(-0.72, 0.36, -0.59).normalize();
+export const BABYLON_SUN = new THREE.Vector3(-0.72, 0.36, -0.59).normalize();
+const SUN = BABYLON_SUN;
 const HAZE = new THREE.Color('#e6bd8d');
 const FOG_DENSITY = 0.00125;
 const TAU = Math.PI * 2;
@@ -25,7 +26,7 @@ function riverWidth(z) {
 }
 
 function skyDome() {
-  const geometry = new THREE.SphereGeometry(14, 48, 28);
+  const geometry = new THREE.SphereGeometry(3200, 48, 28);
   const material = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -113,6 +114,7 @@ function skyDome() {
   const mesh = new THREE.Mesh(geometry, material);
   mesh.frustumCulled = false;
   mesh.renderOrder = -100;
+  mesh.userData.skipGtao = true;
   return mesh;
 }
 
@@ -178,6 +180,7 @@ function sunBeams() {
     const spin = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), cfg.yaw);
     mesh.quaternion.copy(sunQuat).multiply(spin);
     mesh.renderOrder = 3;
+    mesh.userData.skipGtao = true;
     group.add(mesh);
   }
   return { group, geometry: beamGeo, material };
@@ -215,10 +218,12 @@ function terrainGeometry() {
   const xSamples = axis(350, 1720, 4.6, 32);
   const zSamples = axis(420, 1750, 6.4, 32);
   const positions = [];
+  const uvs = [];
   const indices = [];
   for (const [row, z] of zSamples.entries()) {
     for (const [col, x] of xSamples.entries()) {
       positions.push(x, groundHeight(x, z), z);
+      uvs.push(x * 0.045, z * 0.045);
       if (!row || !col) continue;
       const d = row * xSamples.length + col;
       const a = d - xSamples.length - 1;
@@ -227,13 +232,23 @@ function terrainGeometry() {
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   return geometry;
 }
 
-function groundMaterial() {
-  const material = new THREE.MeshStandardMaterial({ roughness: 0.96, metalness: 0.0 });
+function groundMaterial(mats) {
+  const sandPbr = mats?.desertSandPbr;
+  const material = new THREE.MeshStandardMaterial({
+    normalMap: sandPbr ? sandPbr.normalMap : null,
+    normalScale: new THREE.Vector2(1.15, 1.15),
+    roughnessMap: sandPbr ? sandPbr.roughnessMap : null,
+    roughness: sandPbr ? 1.0 : 0.96,
+    metalness: 0.0,
+    envMapIntensity: 0.48,
+  });
+  material.customProgramCacheKey = () => 'babylon-ground-pbr-v2';
   material.onBeforeCompile = shader => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 earth;')
@@ -384,69 +399,265 @@ function riverMesh() {
   return new THREE.Mesh(geometry, material);
 }
 
-// Sculpted wooden Mesopotamian reed boats & billowing white-sailed feluccas gliding along the Euphrates.
-function createRiverBoats(group, low) {
-  const hullGeo = new THREE.CylinderGeometry(0.95, 0.55, 7.6, 8, 1);
-  hullGeo.rotateX(Math.PI / 2);
-  hullGeo.scale(1.15, 0.52, 1.0);
+// Sculpted wooden Mesopotamian crescent river feluccas with planked decks, woven reed canopies, steering oars & V-wake foam.
+function createRiverBoats(group, low, mats) {
+  const segZ = 20, segU = 12;
+  const hullPos = [], hullUv = [], hullIdx = [];
+  const beamAt = t => Math.sin(Math.pow(t, 0.90) * Math.PI) * 1.48;
+  const sheerAt = t => Math.pow(Math.abs(t - 0.5) * 2, 2.3) * 1.65;
+  for (let iz = 0; iz <= segZ; iz++) {
+    const t = iz / segZ;
+    const z = THREE.MathUtils.lerp(-5.8, 5.8, t);
+    const beam = beamAt(t);
+    const sheer = sheerAt(t);
+    for (let iu = 0; iu <= segU; iu++) {
+      const u = (iu / segU) * 2 - 1;
+      const ang = u * Math.PI * 0.5;
+      const strake = 1 + Math.sin(Math.abs(u) * Math.PI * 5) * 0.02;
+      const x = Math.sin(ang) * beam * strake;
+      const y = -0.22 + (1 - Math.cos(ang)) * 0.96 + sheer;
+      hullPos.push(x, y, z);
+      hullUv.push(t * 3.5, (iu / segU) * 2.0);
+      if (iz > 0 && iu > 0) {
+        const d = iz * (segU + 1) + iu;
+        const a = d - (segU + 1) - 1;
+        hullIdx.push(a, d - (segU + 1), d - 1, d - 1, d - (segU + 1), d);
+      }
+    }
+  }
+  const hullGeo = new THREE.BufferGeometry();
+  hullGeo.setAttribute('position', new THREE.Float32BufferAttribute(hullPos, 3));
+  hullGeo.setAttribute('uv', new THREE.Float32BufferAttribute(hullUv, 2));
+  hullGeo.setIndex(hullIdx);
+  hullGeo.computeVertexNormals();
 
-  const prowGeo = new THREE.ConeGeometry(0.62, 2.2, 6);
-  prowGeo.rotateX(Math.PI / 2);
+  // Recessed interior planked cedar deck
+  const deckPos = [], deckUv = [], deckIdx = [];
+  for (let iz = 0; iz <= segZ; iz++) {
+    const t = iz / segZ;
+    const z = THREE.MathUtils.lerp(-5.3, 5.3, t);
+    const beam = beamAt(t) * 0.90;
+    const y = 0.58 + sheerAt(t) * 0.88;
+    for (let ix = 0; ix <= 4; ix++) {
+      const u = (ix / 4) * 2 - 1;
+      deckPos.push(u * beam, y + (1 - u * u) * 0.05, z);
+      deckUv.push(u * 2.0, t * 6.0);
+      if (iz > 0 && ix > 0) {
+        const d = iz * 5 + ix;
+        const a = d - 6;
+        deckIdx.push(a, d - 5, d - 1, d - 1, d - 5, d);
+      }
+    }
+  }
+  const deckGeo = new THREE.BufferGeometry();
+  deckGeo.setAttribute('position', new THREE.Float32BufferAttribute(deckPos, 3));
+  deckGeo.setAttribute('uv', new THREE.Float32BufferAttribute(deckUv, 2));
+  deckGeo.setIndex(deckIdx);
+  deckGeo.computeVertexNormals();
 
-  // Curved triangular lateen felucca sail
+  // Raised gunwale rails & curved Mesopotamian prow/stern stemposts
+  const makeGunwale = side => {
+    const pts = [];
+    for (let i = 0; i <= 14; i++) {
+      const t = i / 14;
+      pts.push(new THREE.Vector3(side * beamAt(t) * 0.98, 0.76 + sheerAt(t), THREE.MathUtils.lerp(-5.7, 5.7, t)));
+    }
+    return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 18, 0.075, 6, false);
+  };
+  const gunwaleLGeo = makeGunwale(-1);
+  const gunwaleRGeo = makeGunwale(1);
+
+  const makeStem = dir => new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 2.15, dir * 5.65),
+    new THREE.Vector3(0, 2.85, dir * 6.25),
+    new THREE.Vector3(0, 3.32, dir * 5.95),
+    new THREE.Vector3(0, 3.15, dir * 5.55),
+  ]), 12, 0.10, 7, false);
+  const prowStemGeo = makeStem(1);
+  const sternStemGeo = makeStem(-1);
+
+  // Woven arched reed shade canopy over the aft cargo bay
+  const canopyArch = new THREE.Shape();
+  canopyArch.moveTo(-1.05, 0);
+  canopyArch.quadraticCurveTo(-1.12, 1.38, 0, 1.52);
+  canopyArch.quadraticCurveTo(1.12, 1.38, 1.05, 0);
+  canopyArch.lineTo(0.93, 0);
+  canopyArch.quadraticCurveTo(0.98, 1.24, 0, 1.38);
+  canopyArch.quadraticCurveTo(-0.98, 1.24, -0.93, 0);
+  canopyArch.closePath();
+  const canopyGeo = new THREE.ExtrudeGeometry(canopyArch, { depth: 2.35, bevelEnabled: false, curveSegments: 10 });
+  canopyGeo.translate(0, 0, -1.175);
+
+  const thwartGeo = new THREE.BoxGeometry(1, 0.10, 0.28);
+  const oarGeo = new THREE.CylinderGeometry(0.045, 0.055, 4.1, 6);
+  const bladeGeo = new THREE.BoxGeometry(0.32, 1.15, 0.04);
+  const jarGeo = new THREE.LatheGeometry([
+    new THREE.Vector2(0.01, 0), new THREE.Vector2(0.11, 0.10), new THREE.Vector2(0.22, 0.42),
+    new THREE.Vector2(0.19, 0.66), new THREE.Vector2(0.08, 0.82), new THREE.Vector2(0.10, 0.90),
+  ], 8);
+
+  // Curved triangular billowing lateen felucca sail + diagonal spar & mast
   const sailShape = new THREE.Shape();
   sailShape.moveTo(0, 0);
-  sailShape.lineTo(0, 6.2);
-  sailShape.quadraticCurveTo(2.4, 3.6, 4.4, 0.4);
+  sailShape.lineTo(0, 6.4);
+  sailShape.quadraticCurveTo(2.7, 3.8, 4.8, 0.45);
   sailShape.closePath();
-  const sailGeo = new THREE.ShapeGeometry(sailShape, 8);
+  const sailGeo = new THREE.ShapeGeometry(sailShape, 10);
   const sPos = sailGeo.getAttribute('position');
   for (let i = 0; i < sPos.count; i++) {
-    const x = sPos.getX(i);
-    const y = sPos.getY(i);
-    const billow = Math.sin((x / 4.4) * Math.PI) * Math.sin((y / 6.2) * Math.PI) * 0.65;
-    sPos.setZ(i, billow);
+    const x = sPos.getX(i), y = sPos.getY(i);
+    sPos.setZ(i, Math.sin((x / 4.8) * Math.PI) * Math.sin((y / 6.4) * Math.PI) * 0.78);
   }
   sailGeo.computeVertexNormals();
 
-  const mastGeo = new THREE.CylinderGeometry(0.08, 0.12, 6.8, 6);
-  const hullMat = new THREE.MeshStandardMaterial({ color: '#6b4628', roughness: 0.90 });
-  const trimMat = new THREE.MeshStandardMaterial({ color: '#c48d44', roughness: 0.72 });
+  const mastGeo = new THREE.CylinderGeometry(0.065, 0.11, 7.2, 7);
+  const yardGeo = new THREE.CylinderGeometry(0.045, 0.055, 7.6, 6);
+  const stayGeo = new THREE.CylinderGeometry(0.018, 0.018, 1, 5);
+
+  const hullMat = new THREE.MeshStandardMaterial({
+    color: '#6e492a',
+    normalMap: mats?.barkPbr ? mats.barkPbr.normalMap : null,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    roughness: 0.88,
+  });
+  const deckMat = new THREE.MeshStandardMaterial({ color: '#9c7548', roughness: 0.90 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: '#d4a14c', metalness: 0.45, roughness: 0.42 });
+  const reedMat = new THREE.MeshStandardMaterial({ color: '#c4a468', roughness: 0.94, side: THREE.DoubleSide });
+  const ropeMat = new THREE.MeshStandardMaterial({ color: '#baa075', roughness: 0.95 });
+  const jarMat = new THREE.MeshStandardMaterial({ color: '#b5613b', roughness: 0.82 });
   const sailMat = new THREE.MeshStandardMaterial({
-    color: '#f8eed8',
-    roughness: 0.82,
+    color: '#f5ead4',
+    roughness: 0.84,
     side: THREE.DoubleSide,
-    emissive: '#3b2b14',
-    emissiveIntensity: 0.12,
   });
   const saffronSailMat = new THREE.MeshStandardMaterial({
-    color: '#e8aa4a',
-    roughness: 0.80,
+    color: '#e5a446',
+    roughness: 0.82,
     side: THREE.DoubleSide,
-    emissive: '#382006',
-    emissiveIntensity: 0.14,
+  });
+  const lapisSailMat = new THREE.MeshStandardMaterial({
+    color: '#2d688a',
+    roughness: 0.82,
+    side: THREE.DoubleSide,
+  });
+
+  const makeStay = (a, b) => {
+    const dir = b.clone().sub(a);
+    const mesh = new THREE.Mesh(stayGeo, ropeMat);
+    mesh.scale.set(1, dir.length(), 1);
+    mesh.position.copy(a).add(b).multiplyScalar(0.5);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+    return mesh;
+  };
+
+  // Translucent foaming V-wake plane behind each river felucca
+  const wakeGeo = new THREE.PlaneGeometry(5.6, 12.5, 1, 1);
+  wakeGeo.rotateX(-Math.PI / 2);
+  const wakeClock = { value: 0 };
+  const wakeMat = new THREE.ShaderMaterial({
+    uniforms: { uClock: wakeClock },
+    transparent: true,
+    depthWrite: false,
+    vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `
+      uniform float uClock;
+      varying vec2 vUv;
+      void main() {
+        float along = 1.0 - vUv.y;
+        float spread = mix(0.12, 0.46, along);
+        float dx = abs(vUv.x - 0.5);
+        float edge = exp(-pow((dx - spread) * 15.0, 2.0));
+        float ripple = 0.55 + 0.45 * sin(along * 24.0 - uClock * 4.8 + dx * 10.0);
+        float fade = smoothstep(0.0, 0.14, along) * (1.0 - smoothstep(0.30, 1.0, along));
+        float alpha = clamp(edge * 0.54 * ripple * fade, 0.0, 0.46);
+        if (alpha < 0.015) discard;
+        gl_FragColor = vec4(0.92, 0.96, 0.94, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
   });
 
   const boats = [];
   const count = low ? 4 : 8;
   const rand = seededRandom(5192);
+  const sailPalette = [sailMat, saffronSailMat, lapisSailMat];
   for (let i = 0; i < count; i++) {
     const boat = new THREE.Group();
     const hull = new THREE.Mesh(hullGeo, hullMat);
-    hull.position.y = 0.25;
-    const bow = new THREE.Mesh(prowGeo, trimMat);
-    bow.position.set(0, 0.62, 4.4);
-    bow.rotation.x = -0.32;
-    const stern = new THREE.Mesh(prowGeo, trimMat);
-    stern.position.set(0, 0.65, -4.4);
-    stern.rotation.x = Math.PI + 0.32;
+    hull.castShadow = !low;
+    hull.receiveShadow = true;
+    const deck = new THREE.Mesh(deckGeo, deckMat);
+    deck.receiveShadow = true;
+    const gunL = new THREE.Mesh(gunwaleLGeo, trimMat);
+    const gunR = new THREE.Mesh(gunwaleRGeo, trimMat);
+    const prow = new THREE.Mesh(prowStemGeo, hullMat);
+    const stern = new THREE.Mesh(sternStemGeo, hullMat);
+    boat.add(hull, deck, gunL, gunR, prow, stern);
+
+    for (const tz of [-3.0, 0.2, 2.4]) {
+      const tn = (tz + 5.8) / 11.6;
+      const th = new THREE.Mesh(thwartGeo, hullMat);
+      th.scale.set(Math.max(0.7, beamAt(tn) * 1.75), 1, 1);
+      th.position.set(0, 0.68 + sheerAt(tn) * 0.88, tz);
+      boat.add(th);
+    }
+
+    // Woven arched reed canopy over stern quarter
+    const canopy = new THREE.Mesh(canopyGeo, reedMat);
+    canopy.position.set(0, 0.72, -1.75);
+    canopy.castShadow = !low;
+    boat.add(canopy);
+
+    // Terracotta Euphrates trade amphorae near bow waist
+    for (const [jx, jz] of [[-0.45, 2.1], [0.38, 2.35]]) {
+      const jar = new THREE.Mesh(jarGeo, jarMat);
+      jar.position.set(jx, 0.74, jz);
+      boat.add(jar);
+    }
+
+    // Steering oar angled off starboard stern quarter
+    const oar = new THREE.Group();
+    oar.position.set(0.82, 1.38, -4.1);
+    oar.rotation.set(0.78, -0.12, 0.18);
+    const shaft = new THREE.Mesh(oarGeo, hullMat);
+    shaft.position.y = -1.2;
+    const blade = new THREE.Mesh(bladeGeo, trimMat);
+    blade.position.y = -2.85;
+    oar.add(shaft, blade);
+    boat.add(oar);
+
+    // Tapered mast, lateen yardarm, billowing sail & taut hemp stays
     const mast = new THREE.Mesh(mastGeo, hullMat);
-    mast.position.set(0, 3.6, 0.4);
-    const sail = new THREE.Mesh(sailGeo, i % 3 === 0 ? saffronSailMat : sailMat);
-    sail.position.set(0, 1.0, 0.4);
-    sail.rotation.y = Math.PI / 2 + (i % 2 ? 0.18 : -0.18);
-    boat.add(hull, bow, stern, mast, sail);
-    const scale = 0.85 + rand() * 0.45;
+    mast.position.set(0, 4.05, 0.55);
+    mast.castShadow = !low;
+    const yawSign = i % 2 ? 1 : -1;
+    const sailPivot = new THREE.Group();
+    sailPivot.position.set(0, 1.15, 0.55);
+    sailPivot.rotation.y = Math.PI / 2 + yawSign * 0.18;
+    const sail = new THREE.Mesh(sailGeo, sailPalette[i % sailPalette.length]);
+    sail.castShadow = !low;
+    const yard = new THREE.Mesh(yardGeo, hullMat);
+    yard.position.set(2.25, 3.45, 0.08);
+    yard.rotation.z = 0.66;
+    sailPivot.add(sail, yard);
+    boat.add(mast, sailPivot);
+
+    const mastTop = new THREE.Vector3(0, 7.45, 0.55);
+    boat.add(
+      makeStay(mastTop, new THREE.Vector3(0, 2.35, 5.75)),
+      makeStay(mastTop, new THREE.Vector3(0, 2.25, -5.55)),
+      makeStay(mastTop, new THREE.Vector3(-1.42, 0.92, 0.35)),
+      makeStay(mastTop, new THREE.Vector3(1.42, 0.92, 0.35)),
+    );
+
+    const wake = new THREE.Mesh(wakeGeo, wakeMat);
+    wake.position.set(0, 0.05, -11.5);
+    wake.userData.skipGtao = true;
+    wake.renderOrder = 2;
+    boat.add(wake);
+
+    const scale = 0.92 + rand() * 0.38;
     boat.scale.setScalar(scale);
     group.add(boat);
     boats.push({
@@ -460,6 +671,7 @@ function createRiverBoats(group, low) {
 
   return {
     update(clock) {
+      wakeClock.value = clock;
       const span = 960;
       const minZ = -580;
       for (const b of boats) {
@@ -468,11 +680,11 @@ function createRiverBoats(group, low) {
         const x = riverCenter(z) + b.lane;
         const slope = riverCenterSlope(z);
         const dir = b.speed >= 0 ? 1 : -1;
-        b.mesh.position.set(x, -0.14 + Math.sin(clock * 1.9 + b.phase) * 0.08, z);
+        b.mesh.position.set(x, -0.15 + Math.sin(clock * 1.9 + b.phase) * 0.08, z);
         b.mesh.rotation.set(
-          Math.sin(clock * 1.4 + b.phase) * 0.035,
+          Math.sin(clock * 1.4 + b.phase) * 0.026,
           Math.atan2(slope * dir, dir),
-          Math.cos(clock * 1.7 + b.phase) * 0.045,
+          Math.cos(clock * 1.7 + b.phase) * 0.036,
         );
       }
     },
@@ -574,11 +786,20 @@ function createSoaringBirds(low) {
   const mesh = new THREE.Mesh(instGeo, material);
   mesh.frustumCulled = false;
   mesh.name = 'Soaring birds';
+  mesh.userData.skipGtao = true;
   return mesh;
 }
 
-function adobeMaterial() {
-  const material = new THREE.MeshStandardMaterial({ roughness: 0.94, metalness: 0.02 });
+function adobeMaterial(mats) {
+  const pbr = mats?.mudbrickPbr;
+  const material = new THREE.MeshStandardMaterial({
+    normalMap: pbr ? pbr.normalMap : null,
+    normalScale: new THREE.Vector2(1.05, 1.05),
+    roughnessMap: pbr ? pbr.roughnessMap : null,
+    roughness: pbr ? 1.0 : 0.94,
+    metalness: 0.02,
+  });
+  material.customProgramCacheKey = () => 'babylon-city-adobe-pbr-v2';
   material.onBeforeCompile = shader => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 masonry;')
@@ -605,12 +826,16 @@ function adobeMaterial() {
   return material;
 }
 
-function glazedMaterial() {
+function glazedMaterial(mats) {
+  const pbr = mats?.glazedPbr;
   return new THREE.MeshPhysicalMaterial({
-    roughness: 0.28,
+    normalMap: pbr ? pbr.normalMap : null,
+    normalScale: new THREE.Vector2(0.75, 0.75),
+    roughnessMap: pbr ? pbr.roughnessMap : null,
+    roughness: pbr ? 0.65 : 0.28,
     metalness: 0.08,
-    clearcoat: 0.85,
-    clearcoatRoughness: 0.16,
+    clearcoat: 0.88,
+    clearcoatRoughness: 0.14,
   });
 }
 
@@ -709,7 +934,7 @@ function aqueductBayGeometry(span, height, thickness) {
   return geo;
 }
 
-function createAqueduct(group, goldMat, low) {
+function createAqueduct(group, goldMat, low, mats) {
   // Monumental curved-arch stone viaduct sweeping water from the Euphrates straight into the Hanging Gardens!
   const start = new THREE.Vector3(riverCenter(-84) + 18, 0, -84);
   const mid = new THREE.Vector3(-124, 0, -68);
@@ -722,9 +947,9 @@ function createAqueduct(group, goldMat, low) {
   const wallHeight = 11.4;
   const thickness = 3.2;
 
-  const stoneMat = adobeMaterial();
+  const stoneMat = adobeMaterial(mats);
   stoneMat.color.set('#cb9866');
-  const trimGlazeMat = glazedMaterial();
+  const trimGlazeMat = glazedMaterial(mats);
   trimGlazeMat.color.set('#1c5c88');
 
   const bayGeo = aqueductBayGeometry(baySpan * 1.03, wallHeight, thickness);
@@ -849,7 +1074,7 @@ function createAqueduct(group, goldMat, low) {
   return waterMat;
 }
 
-function distantCity(group, low) {
+function distantCity(group, low, mats) {
   const random = seededRandom(30476);
   const mud = ['#b57b4e', '#c68d5c', '#d19b6c', '#a8724c', '#be875e', '#d6a270'];
   const plaster = ['#cf9f6e', '#dbaf80', '#cca076', '#c08c5e'];
@@ -1056,15 +1281,20 @@ function distantCity(group, low) {
   const shaftGeo = new THREE.CylinderGeometry(0.44, 0.96, 1, 4);
   const pyramidionGeo = new THREE.ConeGeometry(0.76, 1, 4);
 
-  const adobeMat = adobeMaterial();
-  const glazeMat = glazedMaterial();
+  const adobeMat = adobeMaterial(mats);
+  const glazeMat = glazedMaterial(mats);
   const goldMat = new THREE.MeshPhysicalMaterial({
     color: '#f2bf54',
     metalness: 0.86,
     roughness: 0.24,
     clearcoat: 0.55,
   });
-  const rockMat = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0.02 });
+  const rockMat = new THREE.MeshStandardMaterial({
+    normalMap: mats?.cliffPbr ? mats.cliffPbr.normalMap : null,
+    normalScale: new THREE.Vector2(1.15, 1.15),
+    roughness: 0.95,
+    metalness: 0.02,
+  });
 
   group.add(
     instances('Distant mud-brick city', cubes, adobeMat, bricks, !low),
@@ -1080,7 +1310,7 @@ function distantCity(group, low) {
     instances('Desert sandstone outcrops', rockGeo, rockMat, rocks, !low),
   );
 
-  return createAqueduct(group, goldMat, low);
+  return createAqueduct(group, goldMat, low, mats);
 }
 
 function trunkGeometry(height, bend) {
@@ -1294,10 +1524,12 @@ function airborneDust() {
       }
     `,
   });
-  return new THREE.Points(geometry, material);
+  const pts = new THREE.Points(geometry, material);
+  pts.userData.skipGtao = true;
+  return pts;
 }
 
-export function createBabylonLandscape(scene, { quality = 'balanced' } = {}) {
+export function createBabylonLandscape(scene, { quality = 'balanced', mats = null } = {}) {
   const low = quality === 'low' || quality === 0;
   const group = new THREE.Group();
   group.name = 'Babylon landscape';
@@ -1311,7 +1543,7 @@ export function createBabylonLandscape(scene, { quality = 'balanced' } = {}) {
   scene.fog = fog;
 
   const sky = skyDome();
-  const ground = new THREE.Mesh(terrainGeometry(), groundMaterial());
+  const ground = new THREE.Mesh(terrainGeometry(), groundMaterial(mats));
   ground.name = 'Alluvial ground and ceremonial approach';
   ground.receiveShadow = true;
   const water = riverMesh();
@@ -1324,13 +1556,13 @@ export function createBabylonLandscape(scene, { quality = 'balanced' } = {}) {
   if (dust) group.add(dust);
   if (beams) group.add(beams.group);
 
-  const boats = createRiverBoats(group, low);
-  const aqueductWater = distantCity(group, low);
+  const boats = createRiverBoats(group, low, mats);
+  const aqueductWater = distantCity(group, low, mats);
   const wind = { value: 0 };
   vegetation(group, low, wind);
 
-  // Golden-hour three-point atmospheric lighting rig
-  const sun = new THREE.DirectionalLight('#ffd7a3', 2.85);
+  // Golden-hour three-point atmospheric lighting rig paired with GTAO & Mesopotamian PMREM IBL
+  const sun = new THREE.DirectionalLight('#ffd7a3', 3.05);
   sun.position.copy(SUN).multiplyScalar(235);
   sun.target.position.set(0, 12, -10);
   sun.position.add(sun.target.position);
@@ -1344,9 +1576,9 @@ export function createBabylonLandscape(scene, { quality = 'balanced' } = {}) {
   sun.shadow.bias = -0.0004;
   sun.shadow.radius = 2.8;
 
-  const reflected = new THREE.DirectionalLight('#ffe0b8', 0.58);
+  const reflected = new THREE.DirectionalLight('#ffe0b8', 0.48);
   reflected.position.set(82, 42, 148);
-  const fill = new THREE.HemisphereLight('#b9dcff', '#c99362', 1.55);
+  const fill = new THREE.HemisphereLight('#a8d4ff', '#b88254', 1.15);
   group.add(sun, sun.target, reflected, fill);
 
   return {

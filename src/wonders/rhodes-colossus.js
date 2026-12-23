@@ -538,10 +538,12 @@ function buildHarborPiersAndPedestals(group, mats, low) {
       const smallFlameA = new THREE.Mesh(flameShellGeometry(0.76, 2.35), mats.torchFlame)
       smallFlameA.position.set(side * 18 + bx, 6.85, 22.8)
       smallFlameA.renderOrder = 4
+      smallFlameA.userData.skipGtao = true
       const smallFlameB = new THREE.Mesh(flameShellGeometry(0.46, 1.75), mats.torchFlame)
       smallFlameB.position.set(side * 18 + bx, 6.95, 22.8)
       smallFlameB.rotation.y = 1.6
       smallFlameB.renderOrder = 4
+      smallFlameB.userData.skipGtao = true
       pierGroup.add(brazierBase, smallCoal, smallFlameA, smallFlameB)
     }
 
@@ -799,14 +801,17 @@ function buildHeliosStatue(group, mats, low) {
   const outerFlame = new THREE.Mesh(flameShellGeometry(3.7, 12.4), mats.torchFlame)
   outerFlame.position.copy(torchOrigin)
   outerFlame.renderOrder = 5
+  outerFlame.userData.skipGtao = true
   const midFlame = new THREE.Mesh(flameShellGeometry(2.5, 9.6), mats.torchFlame)
   midFlame.position.set(torchOrigin.x, torchOrigin.y + 0.3, torchOrigin.z)
   midFlame.rotation.y = 1.9
   midFlame.renderOrder = 5
+  midFlame.userData.skipGtao = true
   const innerFlame = new THREE.Mesh(flameShellGeometry(1.5, 6.8), mats.torchFlame)
   innerFlame.position.set(torchOrigin.x, torchOrigin.y + 0.5, torchOrigin.z)
   innerFlame.rotation.y = 3.7
   innerFlame.renderOrder = 5
+  innerFlame.userData.skipGtao = true
   titan.add(outerFlame, midFlame, innerFlame)
 
   const beaconLight = new THREE.PointLight('#ffa036', 230, 155, 1.35)
@@ -814,6 +819,7 @@ function buildHeliosStatue(group, mats, low) {
   titan.add(beaconLight)
 
   const embers = createTorchEmbers(torchOrigin, low)
+  embers.points.userData.skipGtao = true
   titan.add(embers.points)
 
   return {
@@ -832,7 +838,7 @@ export function createColossusMonument(scene, { quality = 'balanced', maxAnisotr
   group.name = 'Colossus of Rhodes Monument'
   scene.add(group)
 
-  const mats = createRhodesMaterials({ maxAnisotropy })
+  const mats = createRhodesMaterials({ maxAnisotropy, quality })
   buildHarborPiersAndPedestals(group, mats, low)
   const titan = buildHeliosStatue(group, mats, low)
 

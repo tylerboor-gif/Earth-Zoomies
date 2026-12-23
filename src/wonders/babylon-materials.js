@@ -1,338 +1,213 @@
 import * as THREE from 'three'
+import { loadPhotorealPbrSet } from './pbr-synth.js'
 
-function hash2d(x, y) {
-  let h = Math.imul(x | 0, 1597334677) ^ Math.imul(y | 0, 3812015801)
-  h = Math.imul(h ^ (h >>> 16), 0x7feb352d)
-  return ((h ^ (h >>> 15)) >>> 0) / 4294967296
-}
+const BABYLON_GLAZED_URL = new URL('../assets/images/babylon_glazed_brick_1796949065716.jpg', import.meta.url).href
+const BABYLON_MUDBRICK_URL = new URL('../assets/images/babylon_mudbrick_stone_1796949065677.jpg', import.meta.url).href
+const BABYLON_SANDSTONE_URL = new URL('../assets/images/giza_carved_sandstone_1796934689988.jpg', import.meta.url).href
+const BABYLON_LIMESTONE_URL = new URL('../assets/images/giza_tura_limestone_1796934690494.jpg', import.meta.url).href
+const BABYLON_CLIFF_URL = new URL('../assets/images/giza_sphinx_bedrock_1796934690785.jpg', import.meta.url).href
+const BABYLON_DESERT_SAND_URL = new URL('../assets/images/giza_desert_sand_1796934691610.jpg', import.meta.url).href
+const BABYLON_PALM_BARK_URL = new URL('../assets/images/giza_palm_bark_1796934691513.jpg', import.meta.url).href
 
-// Converts a grayscale height canvas into a crisp tangent-space normal map DataTexture.
-function heightCanvasToNormalTexture(heightCanvas, strength = 2.4) {
-  const w = heightCanvas.width
-  const h = heightCanvas.height
-  const src = heightCanvas.getContext('2d').getImageData(0, 0, w, h).data
-  const out = new Uint8Array(w * h * 4)
-  const sample = (x, y) => {
-    const wx = ((x % w) + w) % w
-    const wy = ((y % h) + h) % h
-    return src[(wy * w + wx) * 4] / 255
-  }
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const dx = (sample(x + 1, y) - sample(x - 1, y)) * strength
-      const dy = (sample(x, y + 1) - sample(x, y - 1)) * strength
-      let nx = -dx
-      let ny = -dy
-      let nz = 1.0
-      const len = Math.hypot(nx, ny, nz) || 1
-      nx /= len; ny /= len; nz /= len
-      const idx = (y * w + x) * 4
-      out[idx] = Math.round((nx * 0.5 + 0.5) * 255)
-      out[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255)
-      out[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255)
-      out[idx + 3] = 255
-    }
-  }
-  const tex = new THREE.DataTexture(out, w, h, THREE.RGBAFormat)
-  tex.wrapS = THREE.RepeatWrapping
-  tex.wrapT = THREE.RepeatWrapping
-  tex.needsUpdate = true
-  return tex
-}
-
-function createSandstoneTextures(anisotropy) {
-  const size = 512
-  const albedo = document.createElement('canvas')
-  albedo.width = albedo.height = size
-  const ctx = albedo.getContext('2d')
-
-  const height = document.createElement('canvas')
-  height.width = height.height = size
-  const hctx = height.getContext('2d')
-
-  ctx.fillStyle = '#8b643c'
-  ctx.fillRect(0, 0, size, size)
-  hctx.fillStyle = '#383838'
-  hctx.fillRect(0, 0, size, size)
-
-  const rows = 8
-  const cols = 4
-  const rowH = size / rows
-  const colW = size / cols
-
-  for (let r = 0; r < rows; r++) {
-    const offset = (r % 2) * (colW * 0.5)
-    for (let c = -1; c <= cols; c++) {
-      const x = c * colW + offset
-      const y = r * rowH
-      const n = hash2d(c + 17 + r * 31, r * 47 + 9)
-      const n2 = hash2d(c * 29 + 5, r * 19 + 3)
-      const rCol = Math.round(216 + (n - 0.5) * 36)
-      const gCol = Math.round(172 + (n - 0.5) * 28 + (n2 - 0.5) * 12)
-      const bCol = Math.round(118 + (n - 0.5) * 22)
-
-      ctx.fillStyle = `rgb(${rCol}, ${gCol}, ${bCol})`
-      ctx.fillRect(x + 3, y + 3, colW - 6, rowH - 6)
-
-      // Hand-chiseled top highlight and bottom weathered bevel
-      ctx.fillStyle = 'rgba(255, 242, 210, 0.30)'
-      ctx.fillRect(x + 3, y + 3, colW - 6, 4)
-      ctx.fillStyle = 'rgba(84, 52, 26, 0.28)'
-      ctx.fillRect(x + 3, y + rowH - 7, colW - 6, 4)
-
-      for (let s = 0; s < 6; s++) {
-        const sy = y + 7 + ((s * 10 + Math.floor(n * 19)) % Math.max(8, rowH - 15))
-        ctx.fillStyle = s % 2 === 0 ? 'rgba(255, 232, 188, 0.12)' : 'rgba(104, 68, 34, 0.12)'
-        ctx.fillRect(x + 5, sy, colW - 10, 2)
-      }
-
-      const hv = Math.round(190 + (n - 0.5) * 44)
-      hctx.fillStyle = `rgb(${hv}, ${hv}, ${hv})`
-      hctx.fillRect(x + 4, y + 4, colW - 8, rowH - 8)
-    }
-  }
-
-  for (let i = 0; i < 4800; i++) {
-    const gx = Math.floor(hash2d(i, 13) * size)
-    const gy = Math.floor(hash2d(i, 71) * size)
-    const bright = hash2d(i, 107) > 0.5
-    ctx.fillStyle = bright ? 'rgba(255,244,218,0.12)' : 'rgba(78,50,24,0.13)'
-    ctx.fillRect(gx, gy, 2, 2)
-  }
-
-  const map = new THREE.CanvasTexture(albedo)
-  map.wrapS = map.wrapT = THREE.RepeatWrapping
-  map.colorSpace = THREE.SRGBColorSpace
-  map.anisotropy = anisotropy
-  map.needsUpdate = true
-
-  const normalMap = heightCanvasToNormalTexture(height, 2.8)
-  normalMap.anisotropy = anisotropy
-  return { map, normalMap }
-}
-
-function createGlazedTileTextures(anisotropy, variant = 'cobalt') {
-  const size = 512
-  const albedo = document.createElement('canvas')
-  albedo.width = albedo.height = size
-  const ctx = albedo.getContext('2d')
-
-  const height = document.createElement('canvas')
-  height.width = height.height = size
-  const hctx = height.getContext('2d')
-
-  ctx.fillStyle = '#0c2740'
-  ctx.fillRect(0, 0, size, size)
-  hctx.fillStyle = '#303030'
-  hctx.fillRect(0, 0, size, size)
-
-  const rows = 12
-  const cols = 6
-  const rowH = size / rows
-  const colW = size / cols
-
-  for (let r = 0; r < rows; r++) {
-    const offset = (r % 2) * (colW * 0.5)
-    const isGoldBand = r === 1 || r === rows - 2
-    for (let c = -1; c <= cols; c++) {
-      const x = c * colW + offset
-      const y = r * rowH
-      const n = hash2d(c * 23 + r * 41, r * 17 + 7)
-      let R, G, B
-      if (isGoldBand) {
-        R = Math.round(226 + (n - 0.5) * 22)
-        G = Math.round(176 + (n - 0.5) * 20)
-        B = Math.round(74 + (n - 0.5) * 16)
-      } else if (variant === 'turquoise') {
-        R = Math.round(26 + (n - 0.5) * 20)
-        G = Math.round(142 + (n - 0.5) * 32)
-        B = Math.round(162 + (n - 0.5) * 30)
-      } else {
-        R = Math.round(18 + (n - 0.5) * 18)
-        G = Math.round(80 + (n - 0.5) * 28)
-        B = Math.round(148 + (n - 0.5) * 34)
-      }
-
-      const grad = ctx.createLinearGradient(x, y, x, y + rowH)
-      grad.addColorStop(0, `rgb(${Math.min(255, R + 26)}, ${Math.min(255, G + 28)}, ${Math.min(255, B + 30)})`)
-      grad.addColorStop(0.55, `rgb(${R}, ${G}, ${B})`)
-      grad.addColorStop(1, `rgb(${Math.max(0, R - 18)}, ${Math.max(0, G - 20)}, ${Math.max(0, B - 22)})`)
-      ctx.fillStyle = grad
-      ctx.fillRect(x + 2, y + 2, colW - 4, rowH - 4)
-
-      if (isGoldBand) {
-        const cx = x + colW * 0.5
-        const cy = y + rowH * 0.5
-        ctx.fillStyle = '#fff3d1'
-        for (let p = 0; p < 8; p++) {
-          const ang = (p * Math.PI) / 4
-          ctx.beginPath()
-          ctx.arc(cx + Math.cos(ang) * 9, cy + Math.sin(ang) * 9, 3.2, 0, Math.PI * 2)
-          ctx.fill()
-        }
-        ctx.fillStyle = '#c47a22'
-        ctx.beginPath()
-        ctx.arc(cx, cy, 4.5, 0, Math.PI * 2)
-        ctx.fill()
-      }
-
-      const hv = Math.round(205 + (n - 0.5) * 25)
-      hctx.fillStyle = `rgb(${hv}, ${hv}, ${hv})`
-      hctx.fillRect(x + 3, y + 3, colW - 6, rowH - 6)
-    }
-  }
-
-  const map = new THREE.CanvasTexture(albedo)
-  map.wrapS = map.wrapT = THREE.RepeatWrapping
-  map.colorSpace = THREE.SRGBColorSpace
-  map.anisotropy = anisotropy
-  map.needsUpdate = true
-
-  const normalMap = heightCanvasToNormalTexture(height, 2.2)
-  normalMap.anisotropy = anisotropy
-  return { map, normalMap }
-}
-
-function createFlagstoneTextures(anisotropy) {
-  const size = 512
-  const albedo = document.createElement('canvas')
-  albedo.width = albedo.height = size
-  const ctx = albedo.getContext('2d')
-
-  const height = document.createElement('canvas')
-  height.width = height.height = size
-  const hctx = height.getContext('2d')
-
-  ctx.fillStyle = '#856440'
-  ctx.fillRect(0, 0, size, size)
-  hctx.fillStyle = '#424242'
-  hctx.fillRect(0, 0, size, size)
-
-  const grid = 4
-  const step = size / grid
-  for (let r = 0; r < grid; r++) {
-    for (let c = 0; c < grid; c++) {
-      const x = c * step
-      const y = r * step
-      const n = hash2d(c * 19 + 3, r * 37 + 11)
-      const R = Math.round(228 + (n - 0.5) * 26)
-      const G = Math.round(193 + (n - 0.5) * 22)
-      const B = Math.round(142 + (n - 0.5) * 20)
-      ctx.fillStyle = `rgb(${R}, ${G}, ${B})`
-      ctx.fillRect(x + 4, y + 4, step - 8, step - 8)
-
-      ctx.fillStyle = 'rgba(26, 118, 142, 0.36)'
-      ctx.beginPath()
-      ctx.moveTo(x + 12, y + 6)
-      ctx.lineTo(x + 18, y + 12)
-      ctx.lineTo(x + 12, y + 18)
-      ctx.lineTo(x + 6, y + 12)
-      ctx.closePath()
-      ctx.fill()
-
-      const hv = Math.round(205 + (n - 0.5) * 22)
-      hctx.fillStyle = `rgb(${hv}, ${hv}, ${hv})`
-      hctx.fillRect(x + 5, y + 5, step - 10, step - 10)
-    }
-  }
-
-  const map = new THREE.CanvasTexture(albedo)
-  map.wrapS = map.wrapT = THREE.RepeatWrapping
-  map.colorSpace = THREE.SRGBColorSpace
-  map.anisotropy = anisotropy
-  map.needsUpdate = true
-
-  const normalMap = heightCanvasToNormalTexture(height, 2.0)
-  normalMap.anisotropy = anisotropy
-  return { map, normalMap }
-}
-
-// World-space triplanar UV projection + architectural height weathering & crevice grounding AO.
-function applyWorldTriplanarUV(material, scale = 0.22, { weather = true } = {}) {
-  material.customProgramCacheKey = () => `babylon-triplanar-${scale}-${weather ? 'w' : 'c'}`
+/**
+ * Full 3-axis fragment-space triplanar photoreal PBR shader (Albedo + Tangent Normal + Roughness)
+ * with Mesopotamian masonry weathering, damp terrace-ledge moss & crevice grounding AO.
+ */
+function applyWorldTriplanarPBR(material, {
+  scale = 0.20,
+  weather = true,
+  mossStrength = 0.24,
+  macroStrength = 0.14,
+  roughMin = 0.22,
+  roughMax = 0.96,
+} = {}) {
+  const key = `babylon-pbr-tri-${scale.toFixed(3)}-${weather ? 1 : 0}-${mossStrength.toFixed(2)}-${roughMin.toFixed(2)}`
+  material.customProgramCacheKey = () => key
   material.onBeforeCompile = shader => {
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vBabylonWorldPos;\nvarying vec3 vBabylonWorldNorm;')
-      .replace('#include <begin_vertex>', `#include <begin_vertex>
+      .replace('#include <common>', '#include <common>\nvarying vec3 vBabWPos;\nvarying vec3 vBabWNorm;')
+      .replace('#include <worldpos_vertex>', `
+        #include <worldpos_vertex>
         vec4 babPos = vec4(transformed, 1.0);
         vec3 babNorm = objectNormal;
         #ifdef USE_INSTANCING
           babPos = instanceMatrix * babPos;
           babNorm = mat3(instanceMatrix) * babNorm;
         #endif
-        vBabylonWorldPos = (modelMatrix * babPos).xyz;
-        vBabylonWorldNorm = normalize(mat3(modelMatrix) * babNorm);
+        vBabWPos = (modelMatrix * babPos).xyz;
+        vBabWNorm = normalize(mat3(modelMatrix) * babNorm);
       `)
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vBabylonWorldPos;\nvarying vec3 vBabylonWorldNorm;')
+
+    const s = scale.toFixed(4)
+    let frag = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec3 vBabWPos;
+        varying vec3 vBabWNorm;
+        float babHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
+        float babNoise(vec2 p) {
+          vec2 i = floor(p), f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(babHash(i), babHash(i + vec2(1.0, 0.0)), u.x),
+            mix(babHash(i + vec2(0.0, 1.0)), babHash(i + 1.0), u.x),
+            u.y
+          );
+        }
+        float babFbm(vec2 p) {
+          float v = 0.0, a = 0.5;
+          mat2 r = mat2(0.8, 0.6, -0.6, 0.8);
+          for (int i = 0; i < 4; i++) {
+            v += a * babNoise(p);
+            p = r * p * 2.03 + vec2(11.4, 7.2);
+            a *= 0.5;
+          }
+          return v;
+        }
+      `)
       .replace('#include <map_fragment>', `
+        vec3 triW = pow(abs(normalize(vBabWNorm)), vec3(4.0));
+        triW /= max(0.0001, triW.x + triW.y + triW.z);
+        vec2 triUvX = vBabWPos.zy * ${s};
+        vec2 triUvY = vBabWPos.xz * ${s};
+        vec2 triUvZ = vBabWPos.xy * ${s};
         #ifdef USE_MAP
-          vec3 triW = abs(vBabylonWorldNorm);
-          vec2 triUv = triW.y > 0.62 ? vBabylonWorldPos.xz : (triW.x > triW.z ? vBabylonWorldPos.zy : vBabylonWorldPos.xy);
-          triUv *= ${scale.toFixed(4)};
-          vec4 sampledDiffuseColor = texture2D(map, triUv);
+          vec4 sampledDiffuseColor =
+            texture2D(map, triUvX) * triW.x +
+            texture2D(map, triUvY) * triW.y +
+            texture2D(map, triUvZ) * triW.z;
           diffuseColor *= sampledDiffuseColor;
-          ${weather ? `
-            // Organic macro weathering, damp base darkening & sunlit upper patina
-            float macro = 0.90 + 0.14 * sin(vBabylonWorldPos.x * 0.19 + vBabylonWorldPos.z * 0.17) * cos(vBabylonWorldPos.y * 0.23 - vBabylonWorldPos.x * 0.11);
-            float baseAo = mix(0.76, 1.04, smoothstep(0.0, 2.6, mod(vBabylonWorldPos.y, 7.5)));
-            float sunWarm = 1.0 + 0.08 * smoothstep(8.0, 28.0, vBabylonWorldPos.y);
-            diffuseColor.rgb *= macro * baseAo * sunWarm;
-            // Subtle warm olive moss clinging to crevices near damp horizontal ledges
-            float mossNoise = sin(vBabylonWorldPos.x * 0.9 + vBabylonWorldPos.z * 1.1) * cos(vBabylonWorldPos.z * 0.7 - vBabylonWorldPos.x * 0.6);
-            float ledgeMoss = smoothstep(0.70, 0.94, vBabylonWorldNorm.y) * smoothstep(0.35, 0.85, mossNoise) * 0.22;
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.24, 0.36, 0.16), ledgeMoss);
-          ` : `
-            float patina = 0.95 + 0.07 * sin(vBabylonWorldPos.x * 0.25 + vBabylonWorldPos.z * 0.21);
-            diffuseColor.rgb *= patina;
-          `}
         #endif
       `)
+      .replace('#include <roughnessmap_fragment>', `
+        float roughnessFactor = roughness;
+        #ifdef USE_ROUGHNESSMAP
+          float triRough =
+            texture2D(roughnessMap, triUvX).g * triW.x +
+            texture2D(roughnessMap, triUvY).g * triW.y +
+            texture2D(roughnessMap, triUvZ).g * triW.z;
+          roughnessFactor *= triRough;
+        #endif
+        float rVar = (babFbm(vBabWPos.xz * 0.22 + vBabWPos.y * 0.16) - 0.5) * 0.12;
+        roughnessFactor = clamp(roughnessFactor + rVar, ${roughMin.toFixed(2)}, ${roughMax.toFixed(2)});
+      `)
+      .replace('#include <normal_fragment_maps>', `
+        #ifdef USE_NORMALMAP_TANGENTSPACE
+          vec3 wnTri = normalize(vBabWNorm);
+          vec3 tnX = texture2D(normalMap, triUvX).xyz * 2.0 - 1.0;
+          vec3 tnY = texture2D(normalMap, triUvY).xyz * 2.0 - 1.0;
+          vec3 tnZ = texture2D(normalMap, triUvZ).xyz * 2.0 - 1.0;
+          tnX.xy *= normalScale;
+          tnY.xy *= normalScale;
+          tnZ.xy *= normalScale;
+          vec3 nX = vec3(wnTri.x, tnX.y + wnTri.y, tnX.x * (wnTri.x < 0.0 ? -1.0 : 1.0) + wnTri.z);
+          vec3 nY = vec3(tnY.x + wnTri.x, wnTri.y, tnY.y * (wnTri.y < 0.0 ? -1.0 : 1.0) + wnTri.z);
+          vec3 nZ = vec3(tnZ.x * (wnTri.z < 0.0 ? -1.0 : 1.0) + wnTri.x, tnZ.y + wnTri.y, wnTri.z);
+          vec3 worldNFinal = normalize(nX * triW.x + nY * triW.y + nZ * triW.z);
+          normal = normalize((viewMatrix * vec4(worldNFinal, 0.0)).xyz);
+        #endif
+      `)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec3 bwp = vBabWPos;
+        vec3 bwn = normalize(vBabWNorm);
+        float macroA = babFbm(bwp.xz * 0.042 + vec2(bwp.y * 0.025, -bwp.y * 0.017));
+        float macroB = babFbm(bwp.xy * 0.095 + bwp.zy * 0.082);
+        ${weather ? `
+          float varTone = 1.0 + (macroA - 0.5) * ${(macroStrength * 2.0).toFixed(3)} + (macroB - 0.5) * ${(macroStrength * 1.1).toFixed(3)};
+          float baseAo = mix(0.76, 1.03, smoothstep(0.0, 2.2, mod(bwp.y, 7.5)));
+          float groundAo = mix(0.78, 1.0, smoothstep(-0.3, 1.8, bwp.y));
+          float sunWarm = 1.0 + 0.07 * smoothstep(8.0, 28.0, bwp.y);
+          diffuseColor.rgb *= varTone * baseAo * groundAo * sunWarm;
+          // Damp emerald moss clinging to horizontal terrace ledges & garden masonry crevices
+          float ledgeMoss = smoothstep(0.64, 0.94, bwn.y) * smoothstep(0.32, 0.78, macroB) * ${mossStrength.toFixed(3)};
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.20, 0.34, 0.14) * (0.85 + 0.3 * macroA), ledgeMoss);
+        ` : `
+          float patina = 0.93 + 0.14 * macroA;
+          float groundAo = mix(0.84, 1.0, smoothstep(-0.2, 1.4, bwp.y));
+          diffuseColor.rgb *= patina * groundAo;
+        `}
+      `)
+
+    shader.fragmentShader = frag
   }
   return material
 }
 
-// Stratified organic Mesopotamian sandstone cliff rock with automatic emerald moss on upward-facing ledges.
-function createCliffRockMaterial(sandstone) {
+// Photoreal stratified Mesopotamian sandstone cliff rock with lush emerald moss on upward-facing shelves
+function createCliffRockMaterial(cliffPbr) {
   const material = new THREE.MeshStandardMaterial({
-    color: '#d8a675',
-    map: sandstone.map,
-    normalMap: sandstone.normalMap,
-    normalScale: new THREE.Vector2(1.25, 1.25),
-    roughness: 0.94,
-    metalness: 0.02,
+    color: '#d8ab7c',
+    map: cliffPbr.map,
+    normalMap: cliffPbr.normalMap,
+    normalScale: new THREE.Vector2(1.55, 1.55),
+    roughnessMap: cliffPbr.roughnessMap,
+    roughness: 1.0,
+    metalness: 0.01,
+    envMapIntensity: 0.55,
   })
-  material.customProgramCacheKey = () => 'babylon-cliff-moss-rock'
+  material.customProgramCacheKey = () => 'babylon-cliff-pbr-moss-v2'
   material.onBeforeCompile = shader => {
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vRockWorldPos;\nvarying vec3 vRockWorldNorm;')
-      .replace('#include <begin_vertex>', `#include <begin_vertex>
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRockWPos;\nvarying vec3 vRockWNorm;')
+      .replace('#include <worldpos_vertex>', `
+        #include <worldpos_vertex>
         vec4 rPos = vec4(transformed, 1.0);
         vec3 rNorm = objectNormal;
         #ifdef USE_INSTANCING
           rPos = instanceMatrix * rPos;
           rNorm = mat3(instanceMatrix) * rNorm;
         #endif
-        vRockWorldPos = (modelMatrix * rPos).xyz;
-        vRockWorldNorm = normalize(mat3(modelMatrix) * rNorm);
+        vRockWPos = (modelMatrix * rPos).xyz;
+        vRockWNorm = normalize(mat3(modelMatrix) * rNorm);
       `)
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vRockWorldPos;\nvarying vec3 vRockWorldNorm;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRockWPos;\nvarying vec3 vRockWNorm;')
       .replace('#include <map_fragment>', `
-        vec3 wp = vRockWorldPos;
-        float strata = 0.5 + 0.5 * sin(wp.y * 2.2 + sin(wp.x * 0.35 + wp.z * 0.31) * 1.4);
-        float grain = 0.5 + 0.5 * sin(wp.x * 2.9 + wp.y * 1.7) * cos(wp.z * 2.4 - wp.y * 1.9);
-        vec3 rockDark = vec3(0.46, 0.29, 0.16);
-        vec3 rockMid = vec3(0.69, 0.48, 0.28);
-        vec3 rockLight = vec3(0.84, 0.65, 0.42);
-        vec3 rock = mix(rockDark, rockMid, strata);
-        rock = mix(rock, rockLight, grain * 0.42);
-        // Darken lower wet rock near water & ground level
-        rock *= mix(0.68, 1.04, smoothstep(0.0, 2.4, wp.y));
-        // Lush moss & grass blanket on upward-facing cliff tops & rock shelves
-        float mossPatch = smoothstep(0.54, 0.82, vRockWorldNorm.y) * (0.65 + 0.35 * grain);
-        vec3 mossCol = mix(vec3(0.16, 0.35, 0.13), vec3(0.28, 0.48, 0.18), grain);
-        diffuseColor.rgb = mix(rock, mossCol, clamp(mossPatch * 0.88, 0.0, 0.90));
+        vec3 triW = pow(abs(normalize(vRockWNorm)), vec3(4.0));
+        triW /= max(0.0001, triW.x + triW.y + triW.z);
+        vec2 triUvX = vRockWPos.zy * 0.15;
+        vec2 triUvY = vRockWPos.xz * 0.15;
+        vec2 triUvZ = vRockWPos.xy * 0.15;
+        #ifdef USE_MAP
+          vec4 rockTex =
+            texture2D(map, triUvX) * triW.x +
+            texture2D(map, triUvY) * triW.y +
+            texture2D(map, triUvZ) * triW.z;
+          diffuseColor *= rockTex;
+        #endif
+      `)
+      .replace('#include <roughnessmap_fragment>', `
+        float roughnessFactor = roughness;
+        #ifdef USE_ROUGHNESSMAP
+          roughnessFactor *= (
+            texture2D(roughnessMap, triUvX).g * triW.x +
+            texture2D(roughnessMap, triUvY).g * triW.y +
+            texture2D(roughnessMap, triUvZ).g * triW.z
+          );
+        #endif
+        roughnessFactor = clamp(roughnessFactor, 0.55, 0.98);
+      `)
+      .replace('#include <normal_fragment_maps>', `
+        #ifdef USE_NORMALMAP_TANGENTSPACE
+          vec3 wnTri = normalize(vRockWNorm);
+          vec3 tnX = texture2D(normalMap, triUvX).xyz * 2.0 - 1.0;
+          vec3 tnY = texture2D(normalMap, triUvY).xyz * 2.0 - 1.0;
+          vec3 tnZ = texture2D(normalMap, triUvZ).xyz * 2.0 - 1.0;
+          tnX.xy *= normalScale; tnY.xy *= normalScale; tnZ.xy *= normalScale;
+          vec3 nX = vec3(wnTri.x, tnX.y + wnTri.y, tnX.x * (wnTri.x < 0.0 ? -1.0 : 1.0) + wnTri.z);
+          vec3 nY = vec3(tnY.x + wnTri.x, wnTri.y, tnY.y * (wnTri.y < 0.0 ? -1.0 : 1.0) + wnTri.z);
+          vec3 nZ = vec3(tnZ.x * (wnTri.z < 0.0 ? -1.0 : 1.0) + wnTri.x, tnZ.y + wnTri.y, wnTri.z);
+          normal = normalize((viewMatrix * vec4(normalize(nX * triW.x + nY * triW.y + nZ * triW.z), 0.0)).xyz);
+        #endif
+      `)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec3 wp = vRockWPos;
+        float grain = 0.5 + 0.5 * sin(wp.x * 1.9 + wp.y * 1.4) * cos(wp.z * 1.7 - wp.y * 1.2);
+        // Wet darkened rock near water & terrace footings
+        diffuseColor.rgb *= mix(0.68, 1.05, smoothstep(0.0, 2.2, wp.y));
+        // Lush emerald-olive moss & clinging grass on upward-facing cliff shelves
+        float mossPatch = smoothstep(0.50, 0.84, normalize(vRockWNorm).y) * (0.62 + 0.38 * grain);
+        vec3 mossCol = mix(vec3(0.15, 0.34, 0.12), vec3(0.27, 0.46, 0.17), grain);
+        diffuseColor.rgb = mix(diffuseColor.rgb, mossCol, clamp(mossPatch * 0.84, 0.0, 0.88));
       `)
   }
   return material
@@ -359,111 +234,174 @@ export function applyBabylonWind(material, timeUniform, { strength = 0.14, speed
   return material
 }
 
-export function createBabylonMaterials(maxAnisotropy = 4, timeUniform = { value: 0 }) {
+export function createBabylonMaterials(maxAnisotropy = 8, timeUniform = { value: 0 }, { quality = 'balanced' } = {}) {
+  const texSize = quality === 'low' || quality === 0 ? 256 : 512
   const resources = new Set()
   const track = r => { resources.add(r); return r }
 
-  const sandstone = createSandstoneTextures(maxAnisotropy)
-  const cobalt = createGlazedTileTextures(maxAnisotropy, 'cobalt')
-  const turquoise = createGlazedTileTextures(maxAnisotropy, 'turquoise')
-  const flagstone = createFlagstoneTextures(maxAnisotropy)
-  track(sandstone.map); track(sandstone.normalMap)
-  track(cobalt.map); track(cobalt.normalMap)
-  track(turquoise.map); track(turquoise.normalMap)
-  track(flagstone.map); track(flagstone.normalMap)
+  // Photorealistic PBR Material Sets (Albedo + Scharr Tangent Normal + Roughness + Cavity AO)
+  const mudbrickPbr = loadPhotorealPbrSet(BABYLON_MUDBRICK_URL, {
+    repeat: [1, 1], maxAnisotropy, size: texSize,
+    normalStrength: 3.3, roughnessMin: 0.52, roughnessMax: 0.95, cavityStrength: 0.36,
+    fallbackHex: '#cfa172',
+  })
+  const glazedPbr = loadPhotorealPbrSet(BABYLON_GLAZED_URL, {
+    repeat: [1, 1], maxAnisotropy, size: texSize,
+    normalStrength: 2.5, roughnessMin: 0.16, roughnessMax: 0.56, cavityStrength: 0.28,
+    fallbackHex: '#18598a',
+  })
+  const carvedPbr = loadPhotorealPbrSet(BABYLON_SANDSTONE_URL, {
+    repeat: [1, 1], maxAnisotropy, size: texSize,
+    normalStrength: 3.1, roughnessMin: 0.48, roughnessMax: 0.92, cavityStrength: 0.34,
+    fallbackHex: '#dfc092',
+  })
+  const flagstonePbr = loadPhotorealPbrSet(BABYLON_LIMESTONE_URL, {
+    repeat: [1, 1], maxAnisotropy, size: texSize,
+    normalStrength: 2.4, roughnessMin: 0.42, roughnessMax: 0.86, cavityStrength: 0.28,
+    fallbackHex: '#ebd6b0',
+  })
+  const cliffPbr = loadPhotorealPbrSet(BABYLON_CLIFF_URL, {
+    repeat: [1, 1], maxAnisotropy, size: texSize,
+    normalStrength: 3.6, roughnessMin: 0.62, roughnessMax: 0.96, cavityStrength: 0.38,
+    fallbackHex: '#c89b6e',
+  })
+  const desertSandPbr = loadPhotorealPbrSet(BABYLON_DESERT_SAND_URL, {
+    repeat: [1, 1], maxAnisotropy, size: texSize,
+    normalStrength: 2.4, roughnessMin: 0.68, roughnessMax: 0.96, cavityStrength: 0.22,
+    fallbackHex: '#cfa874',
+  })
+  const barkPbr = loadPhotorealPbrSet(BABYLON_PALM_BARK_URL, {
+    repeat: [2, 6], maxAnisotropy, size: texSize,
+    normalStrength: 3.8, roughnessMin: 0.72, roughnessMax: 0.98, cavityStrength: 0.40,
+    fallbackHex: '#664a30',
+  })
 
-  const wall = track(applyWorldTriplanarUV(new THREE.MeshStandardMaterial({
-    color: '#f2d0a2',
-    map: sandstone.map,
-    normalMap: sandstone.normalMap,
+  const pbrSets = [mudbrickPbr, glazedPbr, carvedPbr, flagstonePbr, cliffPbr, desertSandPbr, barkPbr]
+
+  const wall = track(applyWorldTriplanarPBR(new THREE.MeshStandardMaterial({
+    color: '#f5dab4',
+    map: mudbrickPbr.map,
+    normalMap: mudbrickPbr.normalMap,
+    normalScale: new THREE.Vector2(1.30, 1.30),
+    roughnessMap: mudbrickPbr.roughnessMap,
+    roughness: 1.0,
+    metalness: 0.02,
+    envMapIntensity: 0.62,
+  }), { scale: 0.22, weather: true, mossStrength: 0.24, roughMin: 0.48, roughMax: 0.96 }))
+
+  const trim = track(applyWorldTriplanarPBR(new THREE.MeshStandardMaterial({
+    color: '#f8e6c6',
+    map: flagstonePbr.map,
+    normalMap: flagstonePbr.normalMap,
+    normalScale: new THREE.Vector2(1.05, 1.05),
+    roughnessMap: flagstonePbr.roughnessMap,
+    roughness: 1.0,
+    metalness: 0.03,
+    envMapIntensity: 0.70,
+  }), { scale: 0.24, weather: false, mossStrength: 0.12, roughMin: 0.36, roughMax: 0.88 }))
+
+  const inset = track(applyWorldTriplanarPBR(new THREE.MeshStandardMaterial({
+    color: '#a87d56',
+    map: mudbrickPbr.map,
+    normalMap: mudbrickPbr.normalMap,
+    normalScale: new THREE.Vector2(1.35, 1.35),
+    roughnessMap: mudbrickPbr.roughnessMap,
+    roughness: 1.0,
+    metalness: 0.02,
+    envMapIntensity: 0.52,
+  }), { scale: 0.24, weather: true, mossStrength: 0.28, roughMin: 0.56, roughMax: 0.96 }))
+
+  const cliffRock = track(createCliffRockMaterial(cliffPbr))
+
+  const cobaltTile = track(applyWorldTriplanarPBR(new THREE.MeshPhysicalMaterial({
+    color: '#d8e8ff',
+    map: glazedPbr.map,
+    normalMap: glazedPbr.normalMap,
     normalScale: new THREE.Vector2(0.95, 0.95),
-    roughness: 0.86,
-    metalness: 0.02,
-  }), 0.24, { weather: true }))
-
-  const trim = track(applyWorldTriplanarUV(new THREE.MeshStandardMaterial({
-    color: '#fbe3ba',
-    map: flagstone.map,
-    normalMap: flagstone.normalMap,
-    normalScale: new THREE.Vector2(0.70, 0.70),
-    roughness: 0.70,
-    metalness: 0.04,
-  }), 0.28, { weather: false }))
-
-  const inset = track(applyWorldTriplanarUV(new THREE.MeshStandardMaterial({
-    color: '#9c724d',
-    map: sandstone.map,
-    normalMap: sandstone.normalMap,
-    normalScale: new THREE.Vector2(1.0, 1.0),
-    roughness: 0.92,
-    metalness: 0.02,
-  }), 0.26, { weather: true }))
-
-  const cliffRock = track(createCliffRockMaterial(sandstone))
-
-  const cobaltTile = track(applyWorldTriplanarUV(new THREE.MeshPhysicalMaterial({
-    color: '#ffffff',
-    map: cobalt.map,
-    normalMap: cobalt.normalMap,
-    normalScale: new THREE.Vector2(0.58, 0.58),
-    roughness: 0.24,
-    metalness: 0.10,
-    clearcoat: 0.88,
+    roughnessMap: glazedPbr.roughnessMap,
+    roughness: 0.82,
+    metalness: 0.08,
+    clearcoat: 0.90,
     clearcoatRoughness: 0.14,
-  }), 0.34, { weather: false }))
+    envMapIntensity: 1.15,
+  }), { scale: 0.32, weather: false, roughMin: 0.16, roughMax: 0.58 }))
 
-  const lapisTile = track(applyWorldTriplanarUV(new THREE.MeshPhysicalMaterial({
-    color: '#ffffff',
-    map: turquoise.map,
-    normalMap: turquoise.normalMap,
-    normalScale: new THREE.Vector2(0.58, 0.58),
-    roughness: 0.22,
-    metalness: 0.12,
+  const lapisTile = track(applyWorldTriplanarPBR(new THREE.MeshPhysicalMaterial({
+    color: '#a8f0f8',
+    map: glazedPbr.map,
+    normalMap: glazedPbr.normalMap,
+    normalScale: new THREE.Vector2(0.95, 0.95),
+    roughnessMap: glazedPbr.roughnessMap,
+    roughness: 0.78,
+    metalness: 0.10,
     clearcoat: 0.92,
     clearcoatRoughness: 0.12,
-  }), 0.36, { weather: false }))
+    envMapIntensity: 1.20,
+  }), { scale: 0.35, weather: false, roughMin: 0.14, roughMax: 0.54 }))
 
   const gold = track(new THREE.MeshStandardMaterial({
-    color: '#f4c158',
+    color: '#f4c35a',
+    normalMap: carvedPbr.normalMap,
+    normalScale: new THREE.Vector2(0.32, 0.32),
     metalness: 0.90,
     roughness: 0.22,
+    envMapIntensity: 1.35,
   }))
 
   const domeGold = track(new THREE.MeshPhysicalMaterial({
-    color: '#f2bd52',
+    color: '#f4c052',
+    normalMap: carvedPbr.normalMap,
+    normalScale: new THREE.Vector2(0.26, 0.26),
     metalness: 0.88,
-    roughness: 0.24,
-    clearcoat: 0.45,
-    clearcoatRoughness: 0.22,
+    roughness: 0.22,
+    clearcoat: 0.48,
+    clearcoatRoughness: 0.20,
+    envMapIntensity: 1.40,
   }))
 
   const bronze = track(new THREE.MeshStandardMaterial({
-    color: '#6e5236',
-    metalness: 0.76,
+    color: '#7a5c3a',
+    normalMap: carvedPbr.normalMap,
+    normalScale: new THREE.Vector2(0.42, 0.42),
+    metalness: 0.78,
     roughness: 0.36,
+    envMapIntensity: 1.10,
   }))
 
   const terracotta = track(new THREE.MeshStandardMaterial({
     color: '#c46c43',
-    roughness: 0.72,
-    metalness: 0.04,
+    normalMap: cliffPbr.normalMap,
+    normalScale: new THREE.Vector2(0.50, 0.50),
+    roughness: 0.78,
+    metalness: 0.03,
   }))
 
-  const carvedStone = track(new THREE.MeshStandardMaterial({
-    color: '#ebd0a4',
-    roughness: 0.72,
-    metalness: 0.04,
-  }))
+  const carvedStone = track(applyWorldTriplanarPBR(new THREE.MeshStandardMaterial({
+    color: '#eed6ac',
+    map: carvedPbr.map,
+    normalMap: carvedPbr.normalMap,
+    normalScale: new THREE.Vector2(1.25, 1.25),
+    roughnessMap: carvedPbr.roughnessMap,
+    roughness: 1.0,
+    metalness: 0.03,
+    envMapIntensity: 0.65,
+  }), { scale: 0.26, weather: false, roughMin: 0.44, roughMax: 0.92 }))
 
   const earth = track(new THREE.MeshStandardMaterial({
-    color: '#463520',
-    roughness: 0.98,
+    color: '#4a3622',
+    normalMap: desertSandPbr.normalMap,
+    normalScale: new THREE.Vector2(0.95, 0.95),
+    roughness: 0.96,
     metalness: 0.0,
   }))
 
   const bark = track(new THREE.MeshStandardMaterial({
-    color: '#664a30',
-    roughness: 0.95,
+    color: '#7a5a3a',
+    map: barkPbr.map,
+    normalMap: barkPbr.normalMap,
+    normalScale: new THREE.Vector2(1.35, 1.35),
+    roughnessMap: barkPbr.roughnessMap,
+    roughness: 1.0,
     metalness: 0.0,
   }))
 
@@ -707,7 +645,13 @@ export function createBabylonMaterials(maxAnisotropy = 4, timeUniform = { value:
     poolWater,
     waterfall,
     fire,
+    mudbrickPbr,
+    glazedPbr,
+    desertSandPbr,
+    cliffPbr,
+    barkPbr,
     dispose() {
+      for (const p of pbrSets) p.dispose()
       for (const r of resources) r.dispose()
       resources.clear()
     },

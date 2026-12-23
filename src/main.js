@@ -600,9 +600,9 @@ window.addEventListener('keydown', event => {
     if (field) field.value = next
     updateSettings()
     const labels = {
-      auto: 'Suburb 3D fill · Auto (suburbs & towns)',
-      on: 'Suburb 3D fill · Always on (low altitude)',
-      off: 'Suburb 3D fill · Off',
+      auto: '3D Ground Terrain · Auto (low altitude)',
+      on: '3D Ground Terrain · Extended altitude',
+      off: '3D Ground Terrain · Off',
     }
     announce(labels[next], 2.6)
     updateHUD()
@@ -670,7 +670,7 @@ function updateHUD() {
   byId('suit-wear').textContent = `Suit wear ${number.format(flight.wear * 100)}%`
   byId('mast-status').textContent = flight.altitude >= MAX_ALTITUDE - 2 ? 'Flight ceiling' : mode
   const districtText = effects?.suburbFillActive && world?.google?.active && !world?.realm
-    ? 'Google Maps · Photorealistic 3D + Suburb Fill'
+    ? 'Google Maps · Photorealistic 3D + Ground World'
     : world?.photoDistrict ?? ''
   byId('photo-district').hidden = !districtText
   byId('photo-district').textContent = districtText

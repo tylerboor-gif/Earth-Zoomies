@@ -525,6 +525,128 @@ function suburbanYardTrees(buildings, tile, metersPerUnit, groundAt, occupied, e
   return extras
 }
 
+const GROUND_GRID_SIZE = 33
+
+function buildGroundGrid(groundAt) {
+  const n = GROUND_GRID_SIZE
+  const grid = new Float32Array(n * n)
+  for (let gy = 0; gy < n; gy++) {
+    const v = gy / (n - 1)
+    for (let gx = 0; gx < n; gx++) {
+      const u = gx / (n - 1)
+      grid[gy * n + gx] = groundAt(u, v)
+    }
+  }
+  const sampleGround = (u, v) => {
+    const fx = clamp(u, 0, 1) * (n - 1)
+    const fy = clamp(v, 0, 1) * (n - 1)
+    const x0 = Math.min(n - 2, Math.floor(fx))
+    const y0 = Math.min(n - 2, Math.floor(fy))
+    const tx = fx - x0
+    const ty = fy - y0
+    const i00 = y0 * n + x0
+    const a = grid[i00] + (grid[i00 + 1] - grid[i00]) * tx
+    const b = grid[i00 + n] + (grid[i00 + n + 1] - grid[i00 + n]) * tx
+    return a + (b - a) * ty
+  }
+  return { grid, size: n, sampleGround }
+}
+
+function decodeGroundStreets(layer, streetDensity, northAmericanPaint) {
+  if (!layer) return []
+  const streets = []
+  for (let i = 0; i < layer.length; i++) {
+    const feature = layer.feature(i)
+    const tags = feature.properties
+    const walking = tags.class === 'path'
+    const width = walking ? FOOTPATH_WIDTHS[tags.subclass] : ROAD_WIDTHS[tags.class]
+    if (feature.type !== 2 || !Number.isFinite(width) || tags.brunnel === 'tunnel' || tags.indoor || tags.layer < 0) continue
+    const isBridge = tags.brunnel === 'bridge'
+    const raise = isBridge ? clamp(Number(tags.layer) * 4.2 || 4.2, 3.6, 14) : 0
+    const isDirt = tags.class === 'track' || ['dirt', 'gravel', 'ground', 'unpaved', 'grass'].includes(tags.surface)
+    const shoulder = !isBridge && !isDirt && !walking && width >= 6 && !['motorway', 'trunk'].includes(tags.class)
+      ? (streetDensity > 80 ? Math.min(2.6, 1.15 + width * 0.11) : 0.85)
+      : 0
+    const lines = feature.loadGeometry()
+    if (!lines.length) continue
+    streets.push({
+      cls: tags.class,
+      subclass: tags.subclass || '',
+      width,
+      shoulder,
+      raise,
+      isBridge,
+      isDirt,
+      isPath: walking,
+      oneway: Boolean(tags.oneway),
+      northAmericanPaint,
+      lines,
+    })
+  }
+  return streets
+}
+
+function classifyLandcoverKind(layerName, tags) {
+  const cls = tags.class || ''
+  const sub = tags.subclass || ''
+  if (layerName === 'park') return 'grass'
+  if (layerName === 'landcover') {
+    if (cls === 'wood' || sub === 'forest' || sub === 'wood') return 'wood'
+    if (cls === 'grass' || ['grass', 'grassland', 'meadow', 'park', 'garden', 'village_green'].includes(sub)) return 'grass'
+    if (cls === 'sand' || ['sand', 'beach'].includes(sub)) return 'sand'
+    if (cls === 'rock' || cls === 'ice' || ['bare_rock', 'scree', 'cliff'].includes(sub)) return 'rock'
+    if (cls === 'farmland' || cls === 'wetland') return 'grass'
+    return null
+  }
+  if (layerName === 'landuse') {
+    if (['park', 'cemetery', 'grass', 'meadow', 'recreation_ground', 'pitch', 'golf_course', 'garden', 'village_green'].includes(cls)) return 'grass'
+    if (['commercial', 'retail', 'industrial', 'railway', 'hospital', 'university', 'school', 'stadium', 'plaza', 'pedestrian'].includes(cls)) return 'plaza'
+    if (['residential', 'suburb', 'neighbourhood'].includes(cls)) return 'yard'
+    return null
+  }
+  return null
+}
+
+function decodeGroundPolygons(vector) {
+  const landcover = []
+  const water = []
+  const maxPolys = 420
+  for (const name of ['landuse', 'park', 'landcover']) {
+    const layer = vector.layers[name]
+    if (!layer) continue
+    const ext = layer.extent || 4096
+    for (let i = 0; i < layer.length && landcover.length < maxPolys; i++) {
+      const feature = layer.feature(i)
+      if (feature.type !== 3) continue
+      const kind = classifyLandcoverKind(name, feature.properties)
+      if (!kind) continue
+      const polys = classifyRings(feature.loadGeometry())
+      for (const poly of polys) {
+        const rings = poly.map(r => r.length > 3 ? r : null).filter(Boolean)
+        if (!rings.length) continue
+        landcover.push({ kind, extent: ext, rings })
+        if (landcover.length >= maxPolys) break
+      }
+    }
+  }
+  const waterLayer = vector.layers.water
+  if (waterLayer) {
+    const ext = waterLayer.extent || 4096
+    for (let i = 0; i < waterLayer.length && water.length < 180; i++) {
+      const feature = waterLayer.feature(i)
+      if (feature.type !== 3) continue
+      const polys = classifyRings(feature.loadGeometry())
+      for (const poly of polys) {
+        const rings = poly.map(r => r.length > 3 ? r : null).filter(Boolean)
+        if (!rings.length) continue
+        water.push({ extent: ext, rings })
+        if (water.length >= 180) break
+      }
+    }
+  }
+  return { landcover, water }
+}
+
 function buildTile(data, tile, groundAt, maxFeatures, material, coverMaterials) {
   const vector = new VectorTile(new PbfReader(data))
   const buildingLayer = vector.layers.building
@@ -549,6 +671,10 @@ function buildTile(data, tile, groundAt, maxFeatures, material, coverMaterials) 
     if (building.height <= 12) residentialCount++
     mesh.footprint(building)
   }
+  const groundData = buildGroundGrid(groundAt)
+  tile.groundGrid = groundData.grid
+  tile.groundGridSize = groundData.size
+  tile.sampleGround = groundData.sampleGround
   tile.suburbBuildings = suburbBuildings
   tile.urbanProfile = {
     buildingCount: suburbBuildings.length,
@@ -558,6 +684,11 @@ function buildTile(data, tile, groundAt, maxFeatures, material, coverMaterials) 
   }
   const center = fromTilePosition(tile, tile.extent * 0.5, tile.extent * 0.5)
   const northAmericanPaint = center.lon > -135 && center.lon < -54 && center.lat > 14 && center.lat < 70
+  tile.northAmericanPaint = northAmericanPaint
+  tile.groundStreets = decodeGroundStreets(vector.layers.transportation, buildingLayer?.length ?? 0, northAmericanPaint)
+  const { landcover, water } = decodeGroundPolygons(vector)
+  tile.groundLandcover = landcover
+  tile.groundWater = water
   addStreets(vector.layers.transportation, mesh, groundAt, buildingLayer?.length ?? 0, northAmericanPaint)
   const nearRoad = makeRoadClearance(vector.layers.transportation, tile, ZOOM)
   const occupied = (x, y) => nearRoad(x, y) || tile.cells[gridIndex(y, tile.extent) * GRID_SIZE + gridIndex(x, tile.extent)]

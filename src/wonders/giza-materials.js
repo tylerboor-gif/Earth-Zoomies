@@ -35,10 +35,10 @@ function finalizeTexture(canvas, { repeat = [1, 1], srgb = true, maxAnisotropy =
 }
 
 /**
- * World-space photoreal desert patina & anti-tiling shader enhancement.
- * Preserves the full photoreal PBR albedo + tangent normal + roughness maps while eliminating
- * macro tile repetition across massive 230m faces, adding wind-blown Saharan sand drift near ground
- * level and horizontal ledges, and grounding every stone contact edge with natural ambient darkening.
+ * World-space photoreal desert patina & seamless fragment-space triplanar PBR shader.
+ * Safely injects after `#include <worldpos_vertex>` (with full `#ifdef USE_INSTANCING` support)
+ * so every pyramid, sculpted Sphinx, temple pylon, column, boulder, and sandbank compiles with
+ * zero WebGL errors and zero UV stretching or curved-mesh seams!
  */
 function applyDesertPatinaShader(material, {
   macroScale = 0.016,
@@ -51,32 +51,24 @@ function applyDesertPatinaShader(material, {
   triplanarWorldUv = false,
   worldUvScale = 0.14,
 } = {}) {
+  const cacheKey = `giza-pat-${triplanarWorldUv ? 1 : 0}-${worldUvScale}-${macroScale}-${sandDriftHeight}-${sandDriftStrength}-${ledgeDust}`
+  material.customProgramCacheKey = () => cacheKey
   material.onBeforeCompile = shader => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWorldP;\nvarying vec3 vWorldN;')
       .replace('#include <worldpos_vertex>', `
         #include <worldpos_vertex>
-        vWorldP = (modelMatrix * vec4(transformed, 1.0)).xyz;
-        vWorldN = normalize(mat3(modelMatrix) * objectNormal);
+        vec4 patWorldPos = vec4(transformed, 1.0);
+        vec3 patWorldNorm = objectNormal;
+        #ifdef USE_INSTANCING
+          patWorldPos = instanceMatrix * patWorldPos;
+          patWorldNorm = mat3(instanceMatrix) * patWorldNorm;
+        #endif
+        vWorldP = (modelMatrix * patWorldPos).xyz;
+        vWorldN = normalize(mat3(modelMatrix) * patWorldNorm);
       `)
-    if (triplanarWorldUv) {
-      shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', `
-        #include <uv_vertex>
-        vec3 wpUv = (modelMatrix * vec4(transformed, 1.0)).xyz;
-        vec3 wnUv = abs(normalize(mat3(modelMatrix) * objectNormal));
-        vec2 autoUv = wnUv.y > 0.62 ? wpUv.xz : (wnUv.x > wnUv.z ? wpUv.zy : wpUv.xy);
-        #ifdef USE_MAP
-          vMapUv = autoUv * ${worldUvScale.toFixed(4)};
-        #endif
-        #ifdef USE_NORMALMAP
-          vNormalMapUv = autoUv * ${worldUvScale.toFixed(4)};
-        #endif
-        #ifdef USE_ROUGHNESSMAP
-          vRoughnessMapUv = autoUv * ${worldUvScale.toFixed(4)};
-        #endif
-      `)
-    }
-    shader.fragmentShader = shader.fragmentShader
+
+    let frag = shader.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 vWorldP;
         varying vec3 vWorldN;
@@ -101,82 +93,126 @@ function applyDesertPatinaShader(material, {
           return v;
         }
       `)
-      .replace('#include <color_fragment>', `#include <color_fragment>
-        vec3 wp = vWorldP;
-        vec3 wn = normalize(vWorldN);
 
-        // Dual-scale anti-tiling geological weathering variation
-        float macroA = patFbm(wp.xz * ${macroScale.toFixed(4)} + vec2(wp.y * 0.019, -wp.y * 0.011));
-        float macroB = patFbm(wp.xy * ${(macroScale * 2.4).toFixed(4)} + wp.zy * ${(macroScale * 1.9).toFixed(4)});
-        float strata = sin(wp.y * 1.35 + macroA * 3.8) * 0.5 + 0.5;
-        float varTone = 1.0 + (macroA - 0.5) * ${(macroStrength * 2.0).toFixed(3)} + (macroB - 0.5) * ${(macroStrength * 1.1).toFixed(3)};
-
-        vec3 col = diffuseColor.rgb * varTone;
-        // Subtle warm/cool mineral stratification shifts
-        col *= mix(vec3(0.95, 0.93, 0.90), vec3(1.04, 1.01, 0.96), strata);
-
-        // Wind-blown Saharan golden sand accumulation near ground & settling on flat ledges
-        float lowSand = (1.0 - smoothstep(-0.5, ${sandDriftHeight.toFixed(2)}, wp.y)) * (0.45 + 0.55 * macroA);
-        float topDust = smoothstep(0.58, 0.94, wn.y) * (0.35 + 0.65 * macroB) * ${ledgeDust.toFixed(3)};
-        float dustMask = clamp(lowSand * ${sandDriftStrength.toFixed(3)} + topDust, 0.0, 0.65);
-        vec3 saharaSand = vec3(0.84, 0.67, 0.43) * (0.90 + 0.20 * macroB);
-        col = mix(col, saharaSand, dustMask);
-
-        // Ground contact AO band so stone plinths and masonry sit heavily in the earth
-        float groundAo = mix(0.76, 1.0, smoothstep(-0.4, ${contactAoHeight.toFixed(2)}, wp.y));
-        col *= groundAo;
-
-        // Subtle warm upward sky/sun bounce
-        col += vec3(0.16, 0.11, 0.04) * (${warmRim.toFixed(3)} * smoothstep(0.25, 0.88, wn.y));
-        diffuseColor.rgb = col;
-      `)
-      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+    if (triplanarWorldUv) {
+      const s = worldUvScale.toFixed(4)
+      frag = frag
+        .replace('#include <map_fragment>', `
+          vec3 triW = pow(abs(normalize(vWorldN)), vec3(4.0));
+          triW /= max(0.0001, triW.x + triW.y + triW.z);
+          vec2 triUvX = vWorldP.zy * ${s};
+          vec2 triUvY = vWorldP.xz * ${s};
+          vec2 triUvZ = vWorldP.xy * ${s};
+          #ifdef USE_MAP
+            vec4 sampledDiffuseColor =
+              texture2D(map, triUvX) * triW.x +
+              texture2D(map, triUvY) * triW.y +
+              texture2D(map, triUvZ) * triW.z;
+            diffuseColor *= sampledDiffuseColor;
+          #endif
+        `)
+        .replace('#include <roughnessmap_fragment>', `
+          float roughnessFactor = roughness;
+          #ifdef USE_ROUGHNESSMAP
+            float triRough =
+              texture2D(roughnessMap, triUvX).g * triW.x +
+              texture2D(roughnessMap, triUvY).g * triW.y +
+              texture2D(roughnessMap, triUvZ).g * triW.z;
+            roughnessFactor *= triRough;
+          #endif
+          float sandR = (1.0 - smoothstep(0.0, ${sandDriftHeight.toFixed(2)}, vWorldP.y)) * 0.12;
+          float microVar = (patFbm(vWorldP.xz * 0.24 + vWorldP.y * 0.18) - 0.5) * 0.12;
+          roughnessFactor = clamp(roughnessFactor + sandR + microVar, 0.26, 0.98);
+        `)
+        .replace('#include <normal_fragment_maps>', `
+          #ifdef USE_NORMALMAP_TANGENTSPACE
+            vec3 wnTri = normalize(vWorldN);
+            vec3 tnX = texture2D(normalMap, triUvX).xyz * 2.0 - 1.0;
+            vec3 tnY = texture2D(normalMap, triUvY).xyz * 2.0 - 1.0;
+            vec3 tnZ = texture2D(normalMap, triUvZ).xyz * 2.0 - 1.0;
+            tnX.xy *= normalScale;
+            tnY.xy *= normalScale;
+            tnZ.xy *= normalScale;
+            vec3 nX = vec3(wnTri.x, tnX.y + wnTri.y, tnX.x * (wnTri.x < 0.0 ? -1.0 : 1.0) + wnTri.z);
+            vec3 nY = vec3(tnY.x + wnTri.x, wnTri.y, tnY.y * (wnTri.y < 0.0 ? -1.0 : 1.0) + wnTri.z);
+            vec3 nZ = vec3(tnZ.x * (wnTri.z < 0.0 ? -1.0 : 1.0) + wnTri.x, tnZ.y + wnTri.y, wnTri.z);
+            vec3 worldNFinal = normalize(nX * triW.x + nY * triW.y + nZ * triW.z);
+            normal = normalize((viewMatrix * vec4(worldNFinal, 0.0)).xyz);
+          #endif
+        `)
+    } else {
+      frag = frag.replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         float sandR = (1.0 - smoothstep(0.0, ${sandDriftHeight.toFixed(2)}, vWorldP.y)) * 0.12;
         float microVar = (patFbm(vWorldP.xz * 0.24 + vWorldP.y * 0.18) - 0.5) * 0.12;
         roughnessFactor = clamp(roughnessFactor + sandR + microVar, 0.26, 0.98);
       `)
+    }
+
+    frag = frag.replace('#include <color_fragment>', `#include <color_fragment>
+      vec3 wp = vWorldP;
+      vec3 wn = normalize(vWorldN);
+
+      // Dual-scale anti-tiling geological weathering variation
+      float macroA = patFbm(wp.xz * ${macroScale.toFixed(4)} + vec2(wp.y * 0.019, -wp.y * 0.011));
+      float macroB = patFbm(wp.xy * ${(macroScale * 2.4).toFixed(4)} + wp.zy * ${(macroScale * 1.9).toFixed(4)});
+      float strata = sin(wp.y * 1.35 + macroA * 3.8) * 0.5 + 0.5;
+      float varTone = 1.0 + (macroA - 0.5) * ${(macroStrength * 2.0).toFixed(3)} + (macroB - 0.5) * ${(macroStrength * 1.1).toFixed(3)};
+
+      vec3 col = diffuseColor.rgb * varTone;
+      col *= mix(vec3(0.95, 0.93, 0.90), vec3(1.04, 1.01, 0.96), strata);
+
+      // Wind-blown Saharan golden sand accumulation near ground & settling on flat ledges
+      float lowSand = (1.0 - smoothstep(-0.5, ${sandDriftHeight.toFixed(2)}, wp.y)) * (0.45 + 0.55 * macroA);
+      float topDust = smoothstep(0.58, 0.94, wn.y) * (0.35 + 0.65 * macroB) * ${ledgeDust.toFixed(3)};
+      float dustMask = clamp(lowSand * ${sandDriftStrength.toFixed(3)} + topDust, 0.0, 0.65);
+      vec3 saharaSand = vec3(0.84, 0.67, 0.43) * (0.90 + 0.20 * macroB);
+      col = mix(col, saharaSand, dustMask);
+
+      // Ground contact AO band so stone plinths and masonry sit heavily in the earth
+      float groundAo = mix(0.76, 1.0, smoothstep(-0.4, ${contactAoHeight.toFixed(2)}, wp.y));
+      col *= groundAo;
+
+      // Subtle warm upward sky/sun bounce
+      col += vec3(0.16, 0.11, 0.04) * (${warmRim.toFixed(3)} * smoothstep(0.25, 0.88, wn.y));
+      diffuseColor.rgb = col;
+    `)
+
+    shader.fragmentShader = frag
   }
 }
 
-// Weathered Stone-Carved Nemes Headdress Texture: eroded Giza limestone pleats with subtle sun-faded ancient mineral traces (zero bright cartoon stripes!)
+// Weathered Stone-Carved Nemes Headdress Texture: authentic monolithic Giza limestone with delicate carved stone pleats (no dark barrel stripes!)
 function createWeatheredNemesTexture(maxAnisotropy) {
   const c = makeCanvas(512, 512)
   const ctx = c.getContext('2d')
   if (ctx) {
-    // Base weathered desert ochre limestone
-    ctx.fillStyle = '#c8a676'
+    // Matches the warm weathered ochre limestone of the Sphinx body & face
+    ctx.fillStyle = '#d6b482'
     ctx.fillRect(0, 0, 512, 512)
 
-    // Carved stone pleats with recessed shadow grooves & faint aged mineral pigment patina
-    const bands = 18
+    // Delicate shallow carved stone pleats with faint sun-bleached ochre & dusty antique pigment traces
+    const bands = 22
     const bh = 512 / bands
     for (let i = 0; i < bands; i++) {
       const y = i * bh
-      const isMineral = i % 2 === 0
-      // Recessed stone groove shadow
-      ctx.fillStyle = 'rgba(58,42,26,0.44)'
-      ctx.fillRect(0, y, 512, 3)
-      // Upper beveled catch-light edge
-      ctx.fillStyle = 'rgba(248,228,194,0.28)'
-      ctx.fillRect(0, y + 3, 512, 2.5)
-      // Subtle sun-bleached mineral wash (dusty faded lapis-slate vs warm ochre-gold limestone)
-      if (isMineral) {
-        ctx.fillStyle = 'rgba(64,76,88,0.26)'
-        ctx.fillRect(0, y + 4, 512, bh - 5)
-      } else {
-        ctx.fillStyle = 'rgba(204,162,92,0.22)'
-        ctx.fillRect(0, y + 4, 512, bh - 5)
+      ctx.fillStyle = 'rgba(116,86,52,0.20)'
+      ctx.fillRect(0, y, 512, 2.2)
+      ctx.fillStyle = 'rgba(248,232,202,0.22)'
+      ctx.fillRect(0, y + 2.2, 512, 1.8)
+      if (i % 2 === 0) {
+        ctx.fillStyle = 'rgba(104,96,86,0.10)'
+        ctx.fillRect(0, y + 3.5, 512, bh - 4.5)
       }
     }
-    // Heavy desert wind erosion, pitting & horizontal sedimentary mineral streaks
+    // Natural limestone pitting & Saharan wind weathering
     for (let i = 0; i < 6500; i++) {
       const x = hash2(i, 1, 31) * 512
       const y = hash2(i, 2, 31) * 512
       const v = hash2(i, 3, 31)
       ctx.fillStyle = v > 0.55
-        ? 'rgba(222,194,148,0.22)'
-        : v > 0.25 ? 'rgba(136,102,62,0.18)' : 'rgba(72,52,32,0.24)'
-      ctx.fillRect(x, y, 3 + hash2(i, 4, 31) * 9, 1.5 + hash2(i, 5, 31) * 2.5)
+        ? 'rgba(232,208,168,0.22)'
+        : v > 0.25 ? 'rgba(158,122,78,0.16)' : 'rgba(98,72,44,0.16)'
+      ctx.fillRect(x, y, 3 + hash2(i, 4, 31) * 8, 1.5 + hash2(i, 5, 31) * 2.2)
     }
   }
   return finalizeTexture(c, { repeat: [1, 1], srgb: true, maxAnisotropy })
@@ -411,6 +447,8 @@ function createEgyptianSailTexture(stripeColor, maxAnisotropy) {
 
 // Subtle wind sway vertex shader for botanical fronds & papyrus reeds
 function applyWindSwayShader(material, clockUniform, { amplitude = 0.22, speed = 1.65, yBase = 0.0, ySpan = 5.0 } = {}) {
+  const windKey = `giza-wind-${amplitude}-${speed}-${yBase}-${ySpan}`
+  material.customProgramCacheKey = () => windKey
   material.onBeforeCompile = shader => {
     shader.uniforms.uWindClock = clockUniform
     shader.vertexShader = shader.vertexShader
@@ -436,7 +474,7 @@ function createDesertFlameMaterial() {
     uniforms: { clock },
     transparent: true,
     depthWrite: false,
-    blending: THREE.AdditiveBlending,
+    blending: THREE.NormalBlending,
     side: THREE.DoubleSide,
     vertexShader: `
       uniform float clock;
@@ -466,14 +504,14 @@ function createDesertFlameMaterial() {
       }
       void main() {
         float h = vUv.y;
-        float n = fNoise(vec2(vUv.x * 6.0, h * 5.0 - clock * 4.8)) * 0.65
-                + fNoise(vec2(vUv.x * 13.0, h * 9.0 - clock * 7.5)) * 0.35;
-        float core = exp(-pow((vUv.x - 0.5) * 4.6, 2.0));
-        float shape = smoothstep(0.0, 0.14, h) * (1.0 - smoothstep(0.28, 0.98, h + (n - 0.45) * 0.36));
-        vec3 col = mix(vec3(1.65, 0.88, 0.24), vec3(1.25, 0.24, 0.02), smoothstep(0.08, 0.78, h));
-        col = mix(col, vec3(2.1, 1.45, 0.65), core * (1.0 - h) * 0.55);
-        float alpha = clamp(shape * (0.42 + core * 0.72) * (0.65 + n * 0.55), 0.0, 0.92);
-        if (alpha < 0.02) discard;
+        float n = fNoise(vec2(vUv.x * 7.0, h * 5.5 - clock * 5.4)) * 0.65
+                + fNoise(vec2(vUv.x * 15.0, h * 10.0 - clock * 8.2)) * 0.35;
+        float tongues = smoothstep(0.18, 0.85, n + (1.0 - h) * 0.45);
+        float shape = smoothstep(0.0, 0.12, h) * (1.0 - smoothstep(0.24, 0.96, h + (0.5 - n) * 0.42)) * tongues;
+        vec3 col = mix(vec3(1.55, 0.82, 0.14), vec3(0.92, 0.18, 0.01), smoothstep(0.10, 0.72, h));
+        col = mix(col, vec3(0.42, 0.04, 0.01), smoothstep(0.68, 0.95, h));
+        float alpha = clamp(shape * 0.92, 0.0, 0.92);
+        if (alpha < 0.05) discard;
         gl_FragColor = vec4(col, alpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>

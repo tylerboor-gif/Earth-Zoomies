@@ -35,18 +35,18 @@ export function createGroundDetail() {
   return new Material({
     fabric: {
       type: 'EarthZoomiesTerrainGrain',
-      uniforms: { grainStrength: .75 },
+      uniforms: { grainStrength: .82 },
       source: `${groundNoise}
 czm_material czm_getMaterial(czm_materialInput surfaceInput) {
   czm_material m = czm_getDefaultMaterial(surfaceInput);
   vec3 toEye = surfaceInput.positionToEyeEC;
   float range = length(toEye);
   m.alpha = 0.0;
-  if (range > 100.0 || surfaceInput.height < .035) return m;
+  if (range > 145.0 || surfaceInput.height < .035) return m;
   vec3 point = groundGrid(toEye);
-  float grain = fineGround(point, 9.0) * .7 + fineGround(point, 2.0) * .3 - .5;
-  m.diffuse = mix(vec3(.07, .07, .065), vec3(.87, .88, .86), step(0.0, grain));
-  m.alpha = abs(grain) * grainStrength * (1.0 - smoothstep(18.0, 100.0, range));
+  float grain = fineGround(point, 22.0) * .25 + fineGround(point, 8.5) * .50 + fineGround(point, 2.2) * .25 - .5;
+  m.diffuse = mix(vec3(.07, .07, .062), vec3(.89, .89, .86), step(0.0, grain));
+  m.alpha = abs(grain) * grainStrength * (1.0 - smoothstep(22.0, 145.0, range));
   return m;
 }`,
     },

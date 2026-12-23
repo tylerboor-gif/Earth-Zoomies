@@ -54,9 +54,9 @@ const MAX_SOURCE_LEVEL = 13
 const MAX_MESH_LEVEL = 15
 const MAX_MERCATOR_LAT = Math.atan(Math.sinh(Math.PI))
 const QUALITY = {
-  low: { resolution: 0.72, error: 4.5, cache: 110 },
-  balanced: { resolution: 0.96, error: 2.6, cache: 160 },
-  high: { resolution: 1, error: 1.5, cache: 220 },
+  low: { resolution: 0.78, error: 3.6, cache: 130 },
+  balanced: { resolution: 0.98, error: 1.9, cache: 200 },
+  high: { resolution: 1, error: 1.2, cache: 280 },
 }
 
 function mercatorPixel(longitude, latitude, level) {
@@ -367,7 +367,7 @@ export class EarthWorld {
     this.cameraViewPosition = new Cartesian3()
     this.inverseFrame = new Matrix4()
     this.pilotView = { position: [0, 0, 0], direction: [0, 0, -1], up: [0, 1, 0], fov: 45, obscured: false }
-    this.worldView = { lat: 0, lon: 0, altitude: 0, bodyHeading: 0, position: [0, 0, 0], direction: [0, 0, -1], up: [0, 1, 0], fov: 45 }
+    this.worldView = { lat: 0, lon: 0, altitude: 0, surfaceOffset: 0, bodyHeading: 0, position: [0, 0, 0], direction: [0, 0, -1], up: [0, 1, 0], fov: 45 }
     this.frame = new Matrix4()
 
     RequestScheduler.requestsByServer['tiles.maps.eox.at:443'] = 6
@@ -1020,13 +1020,16 @@ export class EarthWorld {
 
     const nowMs = performance.now()
     const shakePhase = nowMs / 27
-    // Multi-frequency aerodynamic buffet & sonic-boom camera shudder:
-    // surges right across Mach 1.0 & Mach 3.2 sound barriers and sustains high-frequency bullet-speed vibration!
-    const transonicBuffet = Math.exp(-Math.pow((mach - 1.0) / 0.28, 2)) * 0.0085
-    const hypersonicBuffet = Math.exp(-Math.pow((mach - 3.2) / 0.45, 2)) * 0.0145
-    const sustainedRumble = CesiumMath.clamp((mach - 0.75) / 4.8, 0, 1) * (flight.boosting ? 0.0115 : 0.0065)
+    // Brief aerodynamic camera buffet ONLY during initial build-up into the Mach 1.0 & Mach 3.2 sonic booms!
+    // Once cruising past the second sonic boom (> Mach 3.4), camera stays rock-steady so only fringe FOV speed effects convey bullet speed.
+    const accelerating = accel > 0.8 || (flight.boosting && mach < 3.45)
+    const transonicBuild = accelerating ? Math.exp(-Math.pow((mach - 0.96) / 0.20, 2)) * 0.0048 : 0
+    const hypersonicBuild = accelerating && mach < 3.48
+      ? Math.exp(-Math.pow((mach - 3.05) / 0.34, 2)) * 0.0078
+      : 0
+    const boomPulse = boomKick * 0.0125
     const airShudder = speedEffects && mode === 'flight'
-      ? (transonicBuffet + hypersonicBuffet + sustainedRumble + boomKick * 0.022)
+      ? (transonicBuild + hypersonicBuild + boomPulse)
       : 0
     const shudderPitch = airShudder * (
       Math.sin(nowMs * 0.068) * 0.56
@@ -1038,7 +1041,7 @@ export class EarthWorld {
       + Math.sin(nowMs * 0.169) * 0.34
       + Math.cos(nowMs * 0.251 + 2.2) * 0.14
     )
-    const shudderRoll = airShudder * 1.45 * (
+    const shudderRoll = airShudder * 0.55 * (
       Math.sin(nowMs * 0.095 + 0.4) * 0.65
       + Math.cos(nowMs * 0.193) * 0.35
     )
@@ -1066,7 +1069,7 @@ export class EarthWorld {
     // Lift street-level Google Photorealistic 3D visuals cleanly above baked photogrammetry cars/sidewalk lumps,
     // fading seamlessly back to zero as the player rises above 28 m.
     const googleStreetLift = !this.realm && this.google.active
-      ? 3.2 * (1 - CesiumMath.clamp(height / 28, 0, 1))
+      ? 2.0 * (1 - CesiumMath.clamp(height / 26, 0, 1))
       : 0
     const geoid = this.realm ? 0 : this.google.elevationOffset(lat, lon) + terrainView + googleStreetLift
     Cartesian3.fromDegrees(lon, lat, altitude + geoid, Ellipsoid.WGS84, this.origin)
@@ -1153,6 +1156,7 @@ export class EarthWorld {
     this.worldView.lat = lat
     this.worldView.lon = lon
     this.worldView.altitude = altitude
+    this.worldView.surfaceOffset = this.realm ? 0 : terrainView + googleStreetLift
     this.worldView.bodyHeading = bodyHeading
     this.worldView.fov = verticalFovDeg
 
