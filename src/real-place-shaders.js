@@ -76,6 +76,9 @@ void main() {
   vec2 p = u_node.xy + corner.xy * u_node.z;
   p = clamp(p, -u_place * .5, u_place * .5);
   v_place = vec3(p, heightAt(p));
+  // Sit just above the coarser globe where both are drawn.
+  vec2 inside = u_place * .5 - abs(p);
+  v_place.z += 5.0 * (1.0 - smoothstep(450.0, 800.0, min(inside.x, inside.y)));
   gl_Position = project(v_place - vec3(0.0, 0.0, corner.z * (6.0 + u_node.z * .09)));
 }`, `${shared}
 uniform sampler2D u_reliefMap;
@@ -105,6 +108,11 @@ vec3 dent(vec3 p, vec3 weight, float scale, vec3 mask) {
 }
 
 void main() {
+  // Dissolve into the globe over the last few hundred metres.
+  vec2 inside = u_place * .5 - abs(v_place.xy);
+  float border = min(inside.x, inside.y) + (texture(u_grainMap, v_place.xy / 620.0).b - .5) * 420.0;
+  float grit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
+  if (smoothstep(110.0, 470.0, border) <= grit) discard;
   vec2 uv = placeUv(v_place.xy);
   vec3 toEye = u_camera - v_place;
   float range = length(toEye);
