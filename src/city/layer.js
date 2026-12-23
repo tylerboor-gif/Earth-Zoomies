@@ -4,6 +4,7 @@ import {
   Transforms, VertexArray,
 } from 'cesium'
 import { STRIDE } from './tile.js'
+import { degreeMetres } from '../live-ground/recipe.js'
 import { cityShaders } from './shaders.js'
 
 const EARTH_RADIUS = 6371000
@@ -18,7 +19,8 @@ function picture(context, source) {
 
 /** Draws the street tiles in the same local metres, light and air as the living ground. */
 export class StreetLayer {
-  constructor(sun) {
+  constructor(sun, photos) {
+    this.photos = photos
     this.show = false
     this.sun = sun
     this.tiles = new Set()
@@ -45,18 +47,13 @@ export class StreetLayer {
     draw.command.vertexArray.destroy()
   }
 
-  setRoofPhoto(image, rectangle) {
-    this.roofPhoto = image && { image, rectangle }
-    this.roofDirty = true
-  }
-
   prepare(tile, context) {
     const { mesh, lat, lon, top } = tile
     const origin = Cartesian3.fromDegrees(lon, lat)
     const frame = Transforms.eastNorthUpToFixedFrame(origin)
     const draw = tile.draw = { frame, inverse: Matrix4.inverseTransformation(frame, new Matrix4()), camera: new Cartesian3(),
       curve: new Cartesian3(Math.tan(CesiumMath.toRadians(lat)) / EARTH_RADIUS, .5 / EARTH_RADIUS, 0),
-      place: new Cartesian2(tile.wide, tile.wide), atlas: new Cartesian4(-9, -9, 0, 0),
+      place: new Cartesian2(tile.wide, tile.wide),
       ground: new Cartesian4() }
     const vertexBuffer = Buffer.createVertexBuffer({ context, typedArray: mesh.vertices, usage: BufferUsage.STATIC_DRAW })
     const indexBuffer = Buffer.createIndexBuffer({ context, typedArray: mesh.indices, usage: BufferUsage.STATIC_DRAW, indexDatatype: IndexDatatype.UNSIGNED_INT })
@@ -64,7 +61,7 @@ export class StreetLayer {
       ({ index, vertexBuffer, componentsPerAttribute, componentDatatype, offsetInBytes, strideInBytes: STRIDE, normalize })
     const { UNSIGNED_BYTE, UNSIGNED_SHORT } = ComponentDatatype
     const vertexArray = new VertexArray({ context, indexBuffer, attributes: [attribute(0, 3, 0), attribute(1, 2, 12), attribute(2, 2, 20),
-      attribute(3, 4, 28, UNSIGNED_BYTE, true), attribute(4, 4, 32, UNSIGNED_BYTE, true), attribute(5, 2, 36, UNSIGNED_BYTE), attribute(6, 2, 40, UNSIGNED_SHORT, true)] })
+      attribute(3, 4, 28, UNSIGNED_BYTE, true), attribute(4, 4, 32, UNSIGNED_BYTE, true), attribute(5, 3, 36, UNSIGNED_BYTE), attribute(6, 2, 40, UNSIGNED_SHORT, true)] })
     this.program ??= ShaderProgram.fromCache({ context, vertexShaderSource: cityShaders[0], fragmentShaderSource: cityShaders[1], attributeLocations: LOCATIONS })
     this.state ??= RenderState.fromCache({ depthTest: { enabled: true }, depthMask: true })
     const span = 2 * Math.PI / 16384
@@ -72,6 +69,7 @@ export class StreetLayer {
     // The spot runs east and then south across the tile, in radians.
     Cartesian4.fromElements(tile.x * span - Math.PI, latOf(0), span, latOf(1) - latOf(0), draw.ground)
     const nothing = new Cartesian4(1, 1, 0, 0)
+    const degree = degreeMetres(lat)
     draw.command = new DrawCommand({
       owner: this, vertexArray, count: mesh.indices.length, primitiveType: PrimitiveType.TRIANGLES, modelMatrix: frame, shaderProgram: this.program,
       renderState: this.state, pass: Pass.OPAQUE, cull: true, occlude: false, castShadows: true, receiveShadows: true,
@@ -79,26 +77,13 @@ export class StreetLayer {
       uniformMap: {
         u_place: () => draw.place, u_curve: () => draw.curve, u_sun: () => this.sun, u_camera: () => draw.camera,
         u_time: () => (performance.now() - this.clock) / 1000, u_live: () => 1, u_hole: () => nothing,
-        u_ground: () => draw.ground, u_atlasMap: () => draw.atlas, u_atlas: () => this.roofTexture ?? context.defaultTexture,
-        u_atlasReady: () => this.roofTexture ? 1 : 0, u_shadows: () => this.shadowReach,
+        u_ground: () => draw.ground, u_shadows: () => this.shadowReach,
         u_surfaces: () => this.surfaces ?? context.defaultTexture,
         u_paved: () => this.paved, u_photoA: () => this.photoRegions[0], u_photoB: () => this.photoRegions[1], u_photoC: () => this.photoRegions[2],
+        ...this.photos.uniforms(context, lat, lon, degree.east, degree.north),
       },
     })
     tile.mesh = undefined
-    this.fitPhoto(tile)
-  }
-
-  /** Where the aerial photograph lies across this tile, in its local metres. */
-  fitPhoto(tile) {
-    const { draw } = tile
-    if (!draw || !this.roofPhoto) return
-    const { west, south, east, north } = this.roofPhoto.rectangle
-    const metres = tile.wide / (360 / 16384)
-    const lon = CesiumMath.toRadians(tile.lon), lat = CesiumMath.toRadians(tile.lat)
-    const s = Math.sin(lat), perLat = 6335439.327 / (1 - .00669437999 * s * s) ** 1.5
-    draw.atlas = new Cartesian4((lon - west) / (east - west), (lat - south) / (north - south),
-      1 / (metres * 180 / Math.PI * (east - west)), 1 / (perLat * (north - south)))
   }
 
   update(frameState) {
@@ -107,12 +92,6 @@ export class StreetLayer {
     if (this.surfaceImage) {
       this.surfaces = picture(context, this.surfaceImage)
       this.surfaceImage = undefined
-    }
-    if (this.roofDirty) {
-      this.roofDirty = false
-      this.roofTexture?.destroy()
-      this.roofTexture = this.roofPhoto && picture(context, this.roofPhoto.image)
-      for (const tile of this.tiles) this.fitPhoto(tile)
     }
     let uploads = 0
     for (const tile of this.tiles) {
@@ -140,7 +119,6 @@ export class StreetLayer {
   destroy() {
     for (const tile of this.tiles) this.release(tile)
     this.tiles.clear()
-    this.roofTexture?.destroy()
     this.surfaces?.destroy()
     this.program?.destroy()
   }

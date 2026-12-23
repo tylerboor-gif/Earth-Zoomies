@@ -246,6 +246,8 @@ class Mesh {
     this.indices = []
     this.anchor = [0, 0]
     this.seed = 0
+    // How deep to go to be out of sight under the photograph, in metres. Towers never go.
+    this.sink = 0
     this.top = -Infinity
   }
 
@@ -267,6 +269,7 @@ class Mesh {
     for (let i = 0; i < 3; i++) bytes[b + 4 + i] = Math.round(normal[i] * 127) + 128
     bytes[b + 8] = kind
     bytes[b + 9] = flag
+    bytes[b + 10] = this.sink
     bytes[b + 12] = this.anchor[0] & 255
     bytes[b + 13] = this.anchor[0] >> 8
     bytes[b + 14] = this.anchor[1] & 255
@@ -526,6 +529,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
     lowest = Math.min(lowest, z)
     highest = Math.max(highest, z)
   }
+  mesh.sink = building.parent || building.height > 45 ? 0 : Math.min(255, Math.ceil(building.height + highest - lowest + 7))
   // Doors stay above the ground on a slope, and the foundation reaches down to meet it.
   const base = building.base ?? Math.min(highest, lowest + 2.4)
   building.base = base
@@ -753,6 +757,7 @@ function driveway(mesh, start, normal, nearRoad, groundAt, width, building) {
 function addStreets(layer, mesh, groundAt, toMetres, crowded, american) {
   mesh.anchor = [0, 0]
   mesh.seed = .5
+  mesh.sink = 0
   for (let i = 0; i < (layer?.length ?? 0); i++) {
     const feature = layer.feature(i)
     const tags = feature.properties
@@ -850,6 +855,7 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
       if (building.height < 200) continue
       const { centre } = building
       mesh.anchor = [0, 0]
+      mesh.sink = 0
       building.base = building.floor = groundAt(...centre)
       building.bottom = 115
       building.floor += 115

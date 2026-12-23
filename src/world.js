@@ -313,6 +313,11 @@ class TerrariumTiles {
   }
 }
 
+const fadeBetween = (low, high, value) => {
+  const t = CesiumMath.clamp((value - low) / (high - low), 0, 1)
+  return t * t * (3 - 2 * t)
+}
+
 export class EarthWorld {
   constructor(container, { creditContainer, onGoogleScenery = () => {} } = {}) {
     this.container = container
@@ -360,13 +365,14 @@ export class EarthWorld {
     this.scene.sun.show = false
     this.scene.moon.show = false
     this.viewer.useBrowserRecommendedResolution = true
-    this.places = new RealPlaces(this.scene)
+    this.addressAerial = new AddressAerial(this.viewer.imageryLayers)
+    this.places = new RealPlaces(this.scene, this.addressAerial)
     this.terrainTiles = new TerrariumTiles(this.places)
     this.google = new GoogleScenery(this.scene, container, onGoogleScenery)
     this.googleDisplayed = false
     this.nextCollisionHeight = 0
     this.terrain = this.terrainTiles.provider(() => this.scene.requestRender())
-    this.buildings = new CityBuildings(this.scene, (x, y, level) => this.terrainTiles.samplerForTile(x, y, level))
+    this.buildings = new CityBuildings(this.scene, (x, y, level) => this.terrainTiles.samplerForTile(x, y, level), this.addressAerial)
     this.photographs = new PhotoDistricts(this.scene, regions => this.buildings.setPhotoCoverage(regions))
     this.terrainDetail = createGroundDetail()
     this.chaseCamera = new ChaseCamera()
@@ -432,7 +438,6 @@ export class EarthWorld {
     this.viewer.imageryLayers.add(this.aerialLayer)
     this.yorkAerial = new YorkAerial(this.viewer.imageryLayers)
     this.chicagoAerial = createChicagoAerial(this.viewer.imageryLayers)
-    this.addressAerial = new AddressAerial(this.viewer.imageryLayers)
     this.chicagoLandmark = createChicagoLandmark(this.scene)
     this.realmId = null
     this.babylonGround = BABYLON.base
@@ -1067,12 +1072,11 @@ export class EarthWorld {
   matchPlaceLight(on) {
     if (on === this.placeLight) return
     this.placeLight = on
-    for (const layer of [this.satelliteLayer, this.aerialLayer]) {
-      layer.brightness = on ? 1.25 : 1
-      layer.contrast = on ? .72 : 1
-      layer.saturation = on ? .62 : 1
-      layer.gamma = on ? 1.3 : 1
-    }
+    const layer = this.satelliteLayer
+    layer.brightness = on ? 1.25 : 1
+    layer.contrast = on ? .72 : 1
+    layer.saturation = on ? .62 : 1
+    layer.gamma = on ? 1.3 : 1
     this.terrainDetail.uniforms.haze = on ? 1 : 0
   }
 
@@ -1116,10 +1120,10 @@ export class EarthWorld {
       this.aerialLayer.alpha = aerialOpacity
       this.yorkAerial.update(lat, lon, height)
       const chicago = this.chicagoAerial.update(lat, lon, height)
-      const nearby = this.addressAerial.update(lat, lon, height, flight.speed)
+      this.addressAerial.update(lat, lon, height, flight.speed)
+      // Falling towards a home, the photograph shows it first. Then the model takes over on the same spot.
+      this.addressAerial.look = this.aerialLayer.show && this.places.photographed(this.addressAerial.arrived) ? fadeBetween(320, 780, height) : 0
       const newYork = this.yorkAerial.atlas.show
-      const roofAtlas = nearby ?? (chicago ? this.chicagoAerial.provider : newYork ? this.yorkAerial.atlas.imageryProvider : null)
-      this.buildings.setRoofAtlas(roofAtlas)
       this.aerialLabel = chicago ? 'Chicago aerial photography · 2025' : newYork ? 'New York aerial photography · 2024' : ''
     }
     const nearChicago = Math.abs(lat - CLOUD_GATE.latitude) < .025 && Math.abs(lon - CLOUD_GATE.longitude) < .035
