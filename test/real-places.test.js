@@ -1,0 +1,49 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { PlaceHeights, RealPlaces } from '../src/real-places.js'
+
+const folder = new URL('../public/world/places/yosemite/', import.meta.url)
+const place = JSON.parse(readFileSync(new URL('place.json', folder)))
+
+test('surveyed heights interpolate between samples and stop at the border', () => {
+  const small = { west: 0, east: 1, south: 0, north: 1, width: 8, height: 8, minHeight: 100, heightStep: .5 }
+  const heights = new PlaceHeights(small, new Uint16Array([0, 20, 40, 60]), 2, 2)
+  assert.equal(heights.at(-2, 2), 100)
+  assert.ok(Math.abs(heights.at(0, 0) - 115) < .05)
+  assert.ok(Math.abs(heights.geographic(.5, .5) - 115) < .05)
+  assert.equal(heights.geographic(1.1, .5), undefined)
+  assert.equal(heights.geographic(.5, -.1), undefined)
+})
+
+test('Yosemite is found only near Yosemite', () => {
+  const places = new RealPlaces({})
+  assert.equal(places.covers(place.lat, place.lon), true)
+  assert.equal(places.covers(48.85837, 2.29448), false)
+  assert.equal(places.placeNear(place.lat, place.east + .1, 22000)?.id, 'yosemite')
+  assert.equal(places.placeNear(place.lat, place.east + 1, 22000), undefined)
+  assert.equal(places.ground(place.lat, place.lon), undefined)
+})
+
+test('the packed trees are complete and sorted by cell', () => {
+  const bytes = readFileSync(new URL('trees.bin', folder))
+  const trees = new Uint16Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length))
+  assert.equal(trees.length, place.trees * 4)
+  const columns = place.width / place.treeCell, rows = place.height / place.treeCell
+  let last = -1
+  for (let i = 0; i < trees.length; i += 4) {
+    const cell = Math.min(rows - 1, Math.floor(trees[i + 1] / 65535 * place.height / place.treeCell)) * columns
+      + Math.min(columns - 1, Math.floor(trees[i] / 65535 * place.width / place.treeCell))
+    if (cell < last) assert.fail(`tree ${i / 4} is out of order`)
+    last = cell
+    if (trees[i + 2] < 100 || trees[i + 2] > 9000) assert.fail(`tree ${i / 4} is ${trees[i + 2] / 100} m tall`)
+  }
+})
+
+test('waterfalls run downhill inside the place', () => {
+  assert.ok(place.falls.length >= 6)
+  for (const { name, path } of place.falls) {
+    for (let i = 1; i < path.length; i++) assert.ok(path[i][2] <= path[i - 1][2], name)
+    assert.ok(path.every(([x, y]) => Math.abs(x) < place.width / 2 && Math.abs(y) < place.height / 2), name)
+  }
+})
