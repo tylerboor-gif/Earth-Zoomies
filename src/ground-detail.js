@@ -35,13 +35,19 @@ export function createGroundDetail() {
   return new Material({
     fabric: {
       type: 'EarthZoomiesTerrainGrain',
-      uniforms: { grainStrength: .82 },
+      uniforms: { grainStrength: .82, haze: 0 },
       source: `${groundNoise}
 czm_material czm_getMaterial(czm_materialInput surfaceInput) {
   czm_material m = czm_getDefaultMaterial(surfaceInput);
   vec3 toEye = surfaceInput.positionToEyeEC;
   float range = length(toEye);
   m.alpha = 0.0;
+  if (range > 145.0 && haze > 0.0) {
+    // Match the air in a prepared place, so mountains behind it stay behind it.
+    m.diffuse = vec3(.63, .72, .82);
+    m.alpha = haze * .88 * (1.0 - exp(-(range - 145.0) * .000085));
+    return m;
+  }
   if (range > 145.0 || surfaceInput.height < .035) return m;
   vec3 point = groundGrid(toEye);
   float grain = fineGround(point, 22.0) * .25 + fineGround(point, 8.5) * .50 + fineGround(point, 2.2) * .25 - .5;

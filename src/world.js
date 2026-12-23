@@ -966,6 +966,19 @@ export class EarthWorld {
     this.photoGroundSample = { lat, lon, height: Math.max(exact, surface) }
   }
 
+  /** Bring the satellite map's harsh contrast closer to the light in a prepared place. */
+  matchPlaceLight(on) {
+    if (on === this.placeLight) return
+    this.placeLight = on
+    for (const layer of [this.satelliteLayer, this.aerialLayer]) {
+      layer.brightness = on ? 1.25 : 1
+      layer.contrast = on ? .72 : 1
+      layer.saturation = on ? .62 : 1
+      layer.gamma = on ? 1.3 : 1
+    }
+    this.terrainDetail.uniforms.haze = on ? 1 : 0
+  }
+
   updateOutdoorScenery(flight, height) {
     if (!this.hasTerrain) {
       this.viewer.terrainProvider = this.terrain
@@ -977,6 +990,7 @@ export class EarthWorld {
     const shadowHeadroom = this.quality === 'high' || (this.balanceResolution && this.fastWindows >= 2)
     this.contactShadows.enabled = !this.google.active && height < 240 && shadowHeadroom
     this.places.update(lat, lon, height, !this.google.active)
+    this.matchPlaceLight(this.places.visible)
     // The hidden globe under a prepared place is coarser, so it must not push the camera up.
     this.scene.screenSpaceCameraController.enableCollisionDetection = this.places.ground(lat, lon) === undefined
     this.buildings.update(lat, lon, height)

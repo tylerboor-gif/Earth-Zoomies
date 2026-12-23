@@ -4,7 +4,6 @@ import { STONE_NOISE, stoneMaterial, stoneSet } from './stone.js'
 
 const BRICK_URL = new URL('../assets/images/babylon_mudbrick_stone_1796949065677.jpg', import.meta.url).href
 const GLAZED_URL = new URL('../assets/images/babylon_glazed_brick_1796949065716.jpg', import.meta.url).href
-const EARTH_URL = new URL('../assets/images/earth_natural_terrain_1796954515279.jpg', import.meta.url).href
 const SAND_URL = new URL('../assets/images/giza_desert_sand_1796934691610.jpg', import.meta.url).href
 const BARK_URL = new URL('../assets/images/giza_palm_bark_1796934691513.jpg', import.meta.url).href
 
@@ -77,12 +76,13 @@ export function createBabylonMaterials(maxAnisotropy = 8, clock = { value: 0 }, 
   const sets = {
     brick: load(BRICK_URL, '#b98a58', { normalStrength: 5 }),
     glazed: load(GLAZED_URL, '#1f4f86', { normalStrength: 3, roughnessMin: .16, roughnessMax: .6 }),
-    earth: load(EARTH_URL, '#8d8058', { normalStrength: 4 }),
+    earth: stoneSet('earth', maxAnisotropy),
+    plaster: stoneSet('plaster', maxAnisotropy),
     sand: load(SAND_URL, '#cbb083', { normalStrength: 3 }),
     bark: load(BARK_URL, '#5d4a35', { normalStrength: 5 }),
     limestone: stoneSet('limestone', maxAnisotropy),
   }
-  const { brick, glazed, earth, sand, bark, limestone } = sets
+  const { brick, glazed, earth, sand, bark, limestone, plaster } = sets
   const frieze = friezeTexture(maxAnisotropy)
   const mats = {
     brick: stoneMaterial(brick, { plain: true, tile: 3.4, tint: '#e2cfae', saturation: .52, normal: 1.25, dust: .35, dustColor: '#a58d68', macro: .34, moss: .3 }),
@@ -92,7 +92,7 @@ export function createBabylonMaterials(maxAnisotropy = 8, clock = { value: 0 }, 
     paving: stoneMaterial(limestone, { blocks: true, tile: 3.2, tint: '#d9c6a6', saturation: .55, normal: .8, chip: .05, dust: .35, dustColor: '#b09467', macro: .34 }),
     steps: stoneMaterial(limestone, { blocks: true, tile: 3.4, tint: '#e6d5b6', saturation: .6, normal: .8, chip: .06, dust: .2, macro: .28 }),
     soil: stoneMaterial(earth, { tile: 3, tint: '#6f5a40', saturation: .8, normal: 1.2, dust: 0 }),
-    plaster: stoneMaterial(limestone, { tile: 4, tint: '#e6d2b2', saturation: .5, normal: .8, dust: .2, dustColor: '#b79c74', macro: .32 }),
+    plaster: stoneMaterial(plaster, { tile: 4, tint: '#e6d2b2', saturation: .5, normal: .8, dust: .2, dustColor: '#b79c74', macro: .32 }),
     ground: stoneMaterial(sand, { tile: 9, tint: '#c4b08c', saturation: .45, normal: .8, dust: 0, macro: .22, greenColor: '#4b5828', blend: { set: earth, tile: 12, tint: '#a5946a' } }),
     frieze: new THREE.MeshStandardMaterial({ map: frieze, roughness: .32 }),
     dark: new THREE.MeshStandardMaterial({ color: '#1a120b', roughness: 1 }),

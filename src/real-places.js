@@ -20,6 +20,7 @@ const ROOT_NODE = 1024
 const SMALLEST_NODE = 128
 const HEIGHT_CELL = 4
 const FAR_CELL = 1024
+const CLIP_INSET = 700
 const GRASS_PATCH = 72
 const SKY_REACH = 70000
 const SKY_CEILING = 9500
@@ -682,9 +683,10 @@ export class RealPlaces {
     height.close()
     record.view = this.scene.primitives.add(new PlaceScene({ place, heights, trees: new Uint16Array(trees),
       images: { relief, light, cover, colour, grain, plants, grass } }, this.quality, this.credit))
-    const inset = .0004
     const { west, south, east, north } = place
-    const corners = [west + inset, south + inset, east - inset, south + inset, east - inset, north - inset, west + inset, north - inset]
+    // The globe keeps drawing under the dissolving border and stops inside it.
+    const x = CLIP_INSET / place.width * (east - west), y = CLIP_INSET / place.height * (north - south)
+    const corners = [west + x, south + y, east - x, south + y, east - x, north - y, west + x, north - y]
     record.clip = new ClippingPolygonCollection({ polygons: [new ClippingPolygon({ positions: Cartesian3.fromDegreesArray(corners) })] })
     this.scene.globe.clippingPolygons = record.clip
     this.scene.requestRender()
@@ -700,6 +702,11 @@ export class RealPlaces {
     }
     view.show = enabled && height < DRAW_BELOW
     clip.enabled = view.show
+  }
+
+  /** True while a prepared place is on screen, so the globe can match its light. */
+  get visible() {
+    return Boolean(this.current?.view?.show)
   }
 
   clear() {

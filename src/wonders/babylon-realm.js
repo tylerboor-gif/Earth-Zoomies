@@ -130,13 +130,22 @@ export class BabylonRealm {
     this.canvas.addEventListener('webglcontextrestored', this.onContextRestored, false)
 
     this.sky = createSky({
-      sun: BABYLON_SUN, cover: .42,
+      sun: BABYLON_SUN, photo: { name: 'babylon', sunU: 0.5996, sunAltitude: 37.9 }, gain: 2.1, cover: .42,
       zenith: [.08, .21, .50], horizon: [.70, .72, .74], glow: [1.3, 1, .66], ground: [.36, .30, .22],
     })
     this.scene.add(this.sky.mesh)
     this.envTarget = this.sky.environment(this.renderer)
     this.scene.environment = this.envTarget.texture
-    this.scene.environmentIntensity = .62
+    this.disposed = false
+    const skyReady = this.sky.ready.then(loaded => {
+      // Relight everything from the photographed sky once it has arrived.
+      if (!loaded || this.disposed || this.contextLost) return
+      const drawn = this.envTarget
+      this.envTarget = this.sky.environment(this.renderer)
+      this.scene.environment = this.envTarget.texture
+      drawn.dispose()
+    })
+    this.scene.environmentIntensity = .8
     // Only seen where the full camera pipeline is off (low quality or no graphics card).
     this.scene.fog = new THREE.FogExp2(new THREE.Color().setRGB(.70, .67, .63), .00045)
 
@@ -152,6 +161,7 @@ export class BabylonRealm {
     this.exit = createReturnMirage()
     this.scene.add(this.exit.group)
 
+    this.ready = skyReady
     this.pipeline = this.isSoftwareGl ? null : new WonderPipeline(this.renderer, this.scene, this.camera, {
       sun: BABYLON_SUN, air: [.46, .53, .60], sunAir: [1.3, 1, .68], density: .0007, falloff: .012,
       mist: .0018, mistTop: 18, shafts: .3, ao: 3.5, bloom: .14, grade: { uContrast: 1, uSaturation: 1.2 },
@@ -215,6 +225,7 @@ export class BabylonRealm {
   }
 
   dispose() {
+    this.disposed = true
     this.canvas.removeEventListener('webglcontextlost', this.onContextLost, false)
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored, false)
     this.landscape.dispose()

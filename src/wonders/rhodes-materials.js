@@ -2,9 +2,6 @@ import * as THREE from 'three'
 import { loadPhotorealPbrSet } from './pbr-synth.js'
 import { STONE_NOISE, stoneMaterial, stoneSet } from './stone.js'
 
-const ASHLAR_URL = new URL('../assets/images/giza_tura_limestone_1796934690494.jpg', import.meta.url).href
-const KARST_URL = new URL('../assets/images/rhodes_karst_limestone_1796949068261.jpg', import.meta.url).href
-const EARTH_URL = new URL('../assets/images/earth_natural_terrain_1796954515279.jpg', import.meta.url).href
 const BARK_URL = new URL('../assets/images/giza_palm_bark_1796934691513.jpg', import.meta.url).href
 
 function makeCanvas(width, height) {
@@ -83,12 +80,13 @@ export function createRhodesMaterials({ maxAnisotropy = 8, quality = 'balanced' 
   const load = (url, fallbackHex, options = {}) => loadPhotorealPbrSet(url, { maxAnisotropy, size, fallbackHex, ...options })
   const sets = {
     limestone: stoneSet('limestone', maxAnisotropy),
-    ashlar: load(ASHLAR_URL, '#cbbfa8', { normalStrength: 5 }),
-    karst: load(KARST_URL, '#b9b3a4', { normalStrength: 6 }),
-    earth: load(EARTH_URL, '#8d8058', { normalStrength: 4 }),
+    ashlar: stoneSet('ashlar', maxAnisotropy),
+    karst: stoneSet('crag', maxAnisotropy),
+    earth: stoneSet('earth', maxAnisotropy),
+    plaster: stoneSet('plaster', maxAnisotropy),
     bark: load(BARK_URL, '#5d4a35', { normalStrength: 5 }),
   }
-  const { limestone, ashlar, karst, earth, bark } = sets
+  const { limestone, ashlar, karst, earth, bark, plaster } = sets
   const flameClock = { value: 0 }
   const torchFlame = new THREE.ShaderMaterial({
     uniforms: { clock: flameClock },
@@ -152,7 +150,7 @@ export function createRhodesMaterials({ maxAnisotropy = 8, quality = 'balanced' 
     paving: stoneMaterial(limestone, { blocks: true, tile: 3.8, tint: '#c9bfab', saturation: .5, normal: .8, chip: .06, dust: .3, dustColor: '#a4977d', macro: .34 }),
     marble: stoneMaterial(limestone, { tile: 4, tint: '#f1ebdd', saturation: .3, normal: .5, dust: .12, macro: .22 }),
     masonry: stoneMaterial(ashlar, { plain: true, tile: 5.2, tint: '#cdbb9b', saturation: .7, normal: 1.3, dust: .2, macro: .34, moss: .3 }),
-    plaster: stoneMaterial(limestone, { tile: 6, tint: '#fff6e6', saturation: .28, normal: .5, dust: 0, macro: .3 }),
+    plaster: stoneMaterial(plaster, { tile: 6, tint: '#fff6e6', saturation: .28, normal: .5, dust: 0, macro: .3 }),
     trim: stoneMaterial(limestone, { tile: 3, tint: '#cbbd9f', saturation: .5, normal: .7, dust: .1, macro: .26 }),
     crag: stoneMaterial(karst, { tile: 9, tint: '#a19c8f', saturation: .45, normal: 1.4, dust: .3, dustColor: '#7d7a4e', macro: .34, moss: .45 }),
     ground: stoneMaterial(earth, { tile: 12, tint: '#8f8358', saturation: .75, normal: .9, dust: 0, macro: .24, greenColor: '#3d4a22', blend: { set: karst, tile: 17, tint: '#a9a498' } }),
