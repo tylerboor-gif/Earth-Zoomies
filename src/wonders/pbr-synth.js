@@ -10,12 +10,12 @@ function makeCanvas(width, height) {
   return { width, height, getContext: () => null }
 }
 
-function makeFallbackCanvas(colorCss) {
-  const c = makeCanvas(4, 4)
+function makeFilledCanvas(size, colorCss) {
+  const c = makeCanvas(size, size)
   const ctx = c.getContext('2d')
   if (ctx) {
     ctx.fillStyle = colorCss
-    ctx.fillRect(0, 0, 4, 4)
+    ctx.fillRect(0, 0, size, size)
   }
   return c
 }
@@ -36,7 +36,10 @@ function configureTexture(tex, { repeat = [1, 1], srgb = false, maxAnisotropy = 
 /**
  * Synthesizes a complete seamless PBR texture set (Albedo + micro-cavity AO, Tangent-Space Normal Map,
  * and Roughness Map) from a photorealistic albedo image using a wrapped 3x3 Scharr gradient filter
- * and multi-scale local cavity estimation. Safe in both browser and headless Node environments.
+ * and multi-scale local cavity estimation.
+ *
+ * Pre-allocates all 3 canvases at the final `size x size` resolution so Three.js WebGL2 immutable
+ * `texStorage2D` allocations match `texSubImage2D` updates identically on image load.
  */
 export function loadPhotorealPbrSet(url, {
   repeat = [1, 1],
@@ -51,13 +54,17 @@ export function loadPhotorealPbrSet(url, {
   clampEdge = false,
 } = {}) {
   const midRough = Math.round(((roughnessMin + roughnessMax) * 0.5) * 255)
-  const map = configureTexture(new THREE.CanvasTexture(makeFallbackCanvas(fallbackHex)), {
+  const albCanvas = makeFilledCanvas(size, fallbackHex)
+  const normCanvas = makeFilledCanvas(size, 'rgb(128,128,255)')
+  const roughCanvas = makeFilledCanvas(size, `rgb(${midRough},${midRough},${midRough})`)
+
+  const map = configureTexture(new THREE.CanvasTexture(albCanvas), {
     repeat, srgb: true, maxAnisotropy, clampEdge,
   })
-  const normalMap = configureTexture(new THREE.CanvasTexture(makeFallbackCanvas('rgb(128,128,255)')), {
+  const normalMap = configureTexture(new THREE.CanvasTexture(normCanvas), {
     repeat, srgb: false, maxAnisotropy, clampEdge,
   })
-  const roughnessMap = configureTexture(new THREE.CanvasTexture(makeFallbackCanvas(`rgb(${midRough},${midRough},${midRough})`)), {
+  const roughnessMap = configureTexture(new THREE.CanvasTexture(roughCanvas), {
     repeat, srgb: false, maxAnisotropy, clampEdge,
   })
 
@@ -74,7 +81,11 @@ export function loadPhotorealPbrSet(url, {
         const h = size
         const srcCanvas = makeCanvas(w, h)
         const srcCtx = srcCanvas.getContext('2d', { willReadFrequently: true })
-        if (!srcCtx) return
+        const albCtx = albCanvas.getContext('2d')
+        const normCtx = normCanvas.getContext('2d')
+        const roughCtx = roughCanvas.getContext('2d')
+        if (!srcCtx || !albCtx || !normCtx || !roughCtx) return
+
         srcCtx.drawImage(img, 0, 0, w, h)
         const srcData = srcCtx.getImageData(0, 0, w, h)
         const pixels = srcData.data
@@ -122,18 +133,10 @@ export function loadPhotorealPbrSet(url, {
           height[i] = lum[i] * 0.65 + blur[i] * 0.35
         }
 
-        const normCanvas = makeCanvas(w, h)
-        const normCtx = normCanvas.getContext('2d')
         const normImg = normCtx.createImageData(w, h)
         const nOut = normImg.data
-
-        const roughCanvas = makeCanvas(w, h)
-        const roughCtx = roughCanvas.getContext('2d')
         const roughImg = roughCtx.createImageData(w, h)
         const rOut = roughImg.data
-
-        const albCanvas = makeCanvas(w, h)
-        const albCtx = albCanvas.getContext('2d')
         const albImg = albCtx.createImageData(w, h)
         const aOut = albImg.data
 
@@ -198,15 +201,13 @@ export function loadPhotorealPbrSet(url, {
           }
         }
 
+        // Write synthesized data into the exact same pre-allocated canvases so WebGL2 texSubImage2D succeeds
+        albCtx.putImageData(albImg, 0, 0)
         normCtx.putImageData(normImg, 0, 0)
         roughCtx.putImageData(roughImg, 0, 0)
-        albCtx.putImageData(albImg, 0, 0)
 
-        map.image = albCanvas
         map.needsUpdate = true
-        normalMap.image = normCanvas
         normalMap.needsUpdate = true
-        roughnessMap.image = roughCanvas
         roughnessMap.needsUpdate = true
       } catch {
         // Keep clean fallback textures if canvas readback fails

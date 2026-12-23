@@ -1,8 +1,11 @@
 import * as THREE from 'three'
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
+import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js'
 import { Cartesian3, Matrix4, Transforms } from 'cesium'
 import { RHODES, RHODES_RETURN_GATE } from './rhodes-layout.js'
 import { createColossusMonument } from './rhodes-colossus.js'
@@ -23,7 +26,7 @@ function detectSoftwareGl() {
 }
 
 // Custom procedural Aegean Golden-Hour Sky + Sun + Sea IBL Environment Map!
-// Makes Helios's bronze statue & golden crown reflect real sunlit Aegean sky & ocean instead of dim grey studio walls!
+// Makes Helios's bronze statue & golden crown reflect real sunlit Aegean sky & ocean!
 function createAegeanEnvTexture(renderer) {
   const pmrem = new THREE.PMREMGenerator(renderer)
   const envScene = new THREE.Scene()
@@ -43,7 +46,6 @@ function createAegeanEnvTexture(renderer) {
         vec3 col = y >= 0.0
           ? mix(horizon, zenith, smoothstep(0.0, 0.72, y))
           : mix(horizon * 0.75, seaBounce, smoothstep(0.0, -0.45, y));
-        // Intense warm Mediterranean sun disk & golden corona for rich bronze speculars
         col += vec3(1.8, 1.15, 0.52) * pow(towardSun, 12.0);
         col += vec3(6.5, 4.4, 2.0) * pow(towardSun, 96.0);
         gl_FragColor = vec4(col, 1.0);
@@ -57,6 +59,44 @@ function createAegeanEnvTexture(renderer) {
   skyMat.dispose()
   pmrem.dispose()
   return target
+}
+
+// Subtle Filmic Aegean Golden-Hour Split-Tone Grade (runs cleanly after ACES OutputPass)
+const AegeanGradeShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: `
+    uniform sampler2D tDiffuse;
+    varying vec2 vUv;
+    void main() {
+      vec4 tex = texture2D(tDiffuse, vUv);
+      vec3 col = tex.rgb;
+      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+
+      // Crisp cool-Aegean shadows & sunlit warm Pentelic marble / golden-bronze highlights
+      vec3 shadowTint = vec3(0.95, 0.99, 1.05);
+      vec3 highTint = vec3(1.03, 1.00, 0.95);
+      col *= mix(shadowTint, highTint, smoothstep(0.14, 0.78, luma));
+      col = mix(col, col * col * (3.0 - 2.0 * col), 0.12);
+
+      float g = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(vec3(g), col, 1.06);
+
+      vec2 p = vUv * 2.0 - 1.0;
+      float vig = 1.0 - smoothstep(0.76, 1.56, length(p)) * 0.16;
+      col *= vig;
+
+      gl_FragColor = vec4(clamp(col, 0.0, 1.0), tex.a);
+    }
+  `,
 }
 
 function createReturnMirage() {
@@ -101,6 +141,7 @@ function createReturnMirage() {
   const discGeo = new THREE.PlaneGeometry(2 * RHODES_RETURN_GATE.radiusX, 2 * RHODES_RETURN_GATE.radiusY)
   const disc = new THREE.Mesh(discGeo, portalMat)
   disc.renderOrder = 3
+  disc.userData.skipGtao = true
 
   const ringMat = new THREE.MeshStandardMaterial({
     color: '#f7c858',
@@ -138,8 +179,9 @@ function createReturnMirage() {
 export class RhodesRealm {
   constructor(container, quality) {
     this.isSoftwareGl = detectSoftwareGl()
+    this.contextLost = false
     this.scene = new THREE.Scene()
-    this.camera = new THREE.PerspectiveCamera(44, 1, 0.14, 3800)
+    this.camera = new THREE.PerspectiveCamera(44, 1, 0.16, 4000)
     this.look = new THREE.Vector3()
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
@@ -147,7 +189,7 @@ export class RhodesRealm {
     })
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.04
+    this.renderer.toneMappingExposure = 1.02
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
     this.renderer.shadowMap.autoUpdate = true
     this.canvas = this.renderer.domElement
@@ -155,10 +197,20 @@ export class RhodesRealm {
     this.canvas.setAttribute('aria-label', RHODES.name)
     this.container = container
 
+    this.onContextLost = event => {
+      event.preventDefault()
+      this.contextLost = true
+    }
+    this.onContextRestored = () => {
+      this.contextLost = false
+    }
+    this.canvas.addEventListener('webglcontextlost', this.onContextLost, false)
+    this.canvas.addEventListener('webglcontextrestored', this.onContextRestored, false)
+
     // Custom Mediterranean golden-hour sky & sea IBL environment map
     this.envTarget = createAegeanEnvTexture(this.renderer)
     this.scene.environment = this.envTarget.texture
-    this.scene.environmentIntensity = 0.68
+    this.scene.environmentIntensity = 0.56
 
     this.inverse = Matrix4.inverseTransformation(
       Transforms.eastNorthUpToFixedFrame(Cartesian3.fromDegrees(RHODES.lon, RHODES.lat, RHODES.base)),
@@ -172,15 +224,60 @@ export class RhodesRealm {
     this.exit = createReturnMirage()
     this.scene.add(this.exit.group)
 
-    // Subtle cinematic bloom on GPU (skipped cleanly on software WebGL for smooth performance)
     this.composer = null
+    this.gtaoPass = null
     this.bloomPass = null
+    this.gradePass = null
+    this.smaaPass = null
     if (!this.isSoftwareGl) {
       this.composer = new EffectComposer(this.renderer)
       this.composer.addPass(new RenderPass(this.scene, this.camera))
-      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(1280, 720), 0.19, 0.52, 0.99)
+
+      // Ground-Truth Ambient Occlusion for deep marble colonnade, harbor mole, pedestal & bronze sculpture crevice shadows!
+      const gtaoPass = new GTAOPass(this.scene, this.camera, 1280, 720)
+      gtaoPass.output = GTAOPass.OUTPUT.Default
+      gtaoPass.blendIntensity = 0.74
+      gtaoPass.updateGtaoMaterial({
+        radius: 1.70,
+        distanceExponent: 1.7,
+        thickness: 2.3,
+        distanceFallOff: 0.9,
+        scale: 1.0,
+        samples: quality === 'high' ? 16 : 12,
+      })
+      gtaoPass.updatePdMaterial({
+        lumaPhi: 10,
+        depthPhi: 2.2,
+        normalPhi: 3.2,
+        radius: 6,
+        radiusExponent: 2,
+        rings: 2,
+        samples: 12,
+      })
+      const origOverrideVis = gtaoPass._overrideVisibility.bind(gtaoPass)
+      gtaoPass._overrideVisibility = () => {
+        origOverrideVis()
+        this.scene.traverse(obj => {
+          if (obj.visible && obj.userData?.skipGtao) {
+            obj.visible = false
+            gtaoPass._visibilityCache.push(obj)
+          }
+        })
+      }
+      this.gtaoPass = gtaoPass
+      this.composer.addPass(gtaoPass)
+
+      // Tight HDR Bloom strictly for Helios's roaring beacon torch, radiant crown & sparkling Aegean sun glints
+      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(1280, 720), 0.17, 0.48, 1.02)
       this.composer.addPass(this.bloomPass)
+
+      this.smaaPass = new SMAAPass()
+      this.composer.addPass(this.smaaPass)
+
       this.composer.addPass(new OutputPass())
+
+      this.gradePass = new ShaderPass(AegeanGradeShader)
+      this.composer.addPass(this.gradePass)
     }
 
     this.pilotState = { x: 0, y: 80, z: -120, vx: 0, vz: 0, speed: 0 }
@@ -195,10 +292,14 @@ export class RhodesRealm {
     const low = quality === 'low' || quality === 0
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && !low
     this.renderer.shadowMap.needsUpdate = this.renderer.shadowMap.enabled
+    if (this.gtaoPass) this.gtaoPass.enabled = !low
     if (this.bloomPass) this.bloomPass.enabled = !low
+    if (this.gradePass) this.gradePass.enabled = !low
+    if (this.smaaPass) this.smaaPass.enabled = !low
   }
 
   follow(eye, direction, up, fov, time, pixelScale, pilot = null) {
+    if (this.contextLost) return
     const matrix = this.inverse
     const output = this.vector
     Matrix4.multiplyByPoint(matrix, eye, output)
@@ -243,7 +344,13 @@ export class RhodesRealm {
   }
 
   render() {
+    if (this.contextLost) return
     if (this.composer && this.bloomPass?.enabled) {
+      if (this.gtaoPass?.enabled) {
+        this.gtaoPass.gtaoMaterial.uniforms.cameraProjectionMatrix.value.copy(this.camera.projectionMatrix)
+        this.gtaoPass.gtaoMaterial.uniforms.cameraProjectionMatrixInverse.value.copy(this.camera.projectionMatrixInverse)
+        this.gtaoPass.pdMaterial.uniforms.cameraProjectionMatrixInverse.value.copy(this.camera.projectionMatrixInverse)
+      }
       this.composer.render()
     } else {
       this.renderer.render(this.scene, this.camera)
@@ -251,9 +358,13 @@ export class RhodesRealm {
   }
 
   dispose() {
+    this.canvas.removeEventListener('webglcontextlost', this.onContextLost, false)
+    this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored, false)
     this.harbor.dispose()
     this.monument.dispose()
     this.exit.dispose()
+    this.gtaoPass?.dispose()
+    this.bloomPass?.dispose()
     this.composer?.dispose()
     if (this.scene.environment === this.envTarget?.texture) this.scene.environment = null
     this.envTarget?.dispose()

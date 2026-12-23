@@ -5,9 +5,9 @@ const TILE_URL = 'https://tile.googleapis.com/v1/3dtiles/root.json'
 const ATTRIBUTION_ID = 'gmp_mcp_codeassist_v1_aistudio'
 const ROOT_TIMEOUT = 25000
 const QUALITY = {
-  low: { maximumScreenSpaceError: 14, cacheBytes: 192 * 1024 * 1024, maxMemoryMegabytes: 512, dynamicSse: true },
-  balanced: { maximumScreenSpaceError: 5.5, cacheBytes: 384 * 1024 * 1024, maxMemoryMegabytes: 1024, dynamicSse: false },
-  high: { maximumScreenSpaceError: 2.5, cacheBytes: 512 * 1024 * 1024, maxMemoryMegabytes: 1536, dynamicSse: false },
+  low: { maximumScreenSpaceError: 12, cacheBytes: 224 * 1024 * 1024, maxMemoryMegabytes: 512, dynamicSse: true },
+  balanced: { maximumScreenSpaceError: 4.0, cacheBytes: 448 * 1024 * 1024, maxMemoryMegabytes: 1152, dynamicSse: false },
+  high: { maximumScreenSpaceError: 2.0, cacheBytes: 576 * 1024 * 1024, maxMemoryMegabytes: 1536, dynamicSse: false },
 }
 const dataUrl = path => `${import.meta.env.BASE_URL}world/${path}`
 const logo = () => new Credit(`<img class="google-maps-credit" src="${dataUrl('google/attribution.png')}" alt="Google Maps" height="17">`, true)

@@ -276,13 +276,14 @@ export class GizaRealm {
       this.bloomPass = new UnrealBloomPass(new THREE.Vector2(1280, 720), 0.16, 0.48, 1.04)
       this.composer.addPass(this.bloomPass)
 
+      // SMAA operates in linear space before OutputPass per Three.js r187 spec
+      this.smaaPass = new SMAAPass()
+      this.composer.addPass(this.smaaPass)
+
       this.composer.addPass(new OutputPass())
 
       this.gradePass = new ShaderPass(SaharanGradeShader)
       this.composer.addPass(this.gradePass)
-
-      this.smaaPass = new SMAAPass()
-      this.composer.addPass(this.smaaPass)
     }
 
     this.pilotState = { x: 340, y: 60, z: 0, vx: 0, vz: 0, speed: 0 }

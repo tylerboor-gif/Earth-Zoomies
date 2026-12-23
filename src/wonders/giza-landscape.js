@@ -518,72 +518,389 @@ function createNileSpray(low) {
   }
 }
 
-// Sailing Ancient Egyptian Royal Solar Barques & Papyrus Feluccas gliding along the Nile harbor!
+// Sailing Ancient Egyptian Royal Solar Barques & Nile Feluccas gliding along the Nile harbor!
 function createNileBarques(group, mats, low) {
-  const segZ = 16, segU = 10
-  const pos = [], idx = []
+  // 1. Sleek Khufu-inspired curved cedar hull (with UVs for wood grain & subtle strake ridges)
+  const segZ = 24, segU = 14
+  const hullPos = [], hullUv = [], hullIdx = []
+  const hullBeamAt = t => Math.sin(Math.pow(t, 0.90) * Math.PI) * 2.25
+  const hullSheerAt = t => Math.pow(Math.abs(t - 0.5) * 2, 2.35) * 2.35
   for (let iz = 0; iz <= segZ; iz++) {
     const t = iz / segZ
-    const z = THREE.MathUtils.lerp(-9.5, 9.5, t)
-    const beam = Math.sin(Math.pow(t, 0.88) * Math.PI) * 2.1
-    const crescent = Math.pow(Math.abs(t - 0.5) * 2, 2.3) * 2.6
+    const z = THREE.MathUtils.lerp(-10.2, 10.2, t)
+    const beam = hullBeamAt(t)
+    const sheer = hullSheerAt(t)
     for (let iu = 0; iu <= segU; iu++) {
       const u = (iu / segU) * 2 - 1
-      const x = Math.sin(u * Math.PI * 0.5) * beam
-      const y = -0.3 + (1 - Math.cos(u * Math.PI * 0.5)) * 1.4 + crescent
-      pos.push(x, y, z)
+      const ang = u * Math.PI * 0.5
+      // Subtle lapstrake hull plank rib modulation
+      const strake = 1 + Math.sin(Math.abs(u) * Math.PI * 6) * 0.018
+      const x = Math.sin(ang) * beam * strake
+      const y = -0.35 + (1 - Math.cos(ang)) * 1.48 + sheer
+      hullPos.push(x, y, z)
+      hullUv.push(t * 4.0, (iu / segU) * 2.0)
       if (iz > 0 && iu > 0) {
         const d = iz * (segU + 1) + iu
         const a = d - (segU + 1) - 1
-        idx.push(a, d - (segU + 1), d - 1, d - 1, d - (segU + 1), d)
+        hullIdx.push(a, d - (segU + 1), d - 1, d - 1, d - (segU + 1), d)
       }
     }
   }
   const hullGeo = new THREE.BufferGeometry()
-  hullGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
-  hullGeo.setIndex(idx)
+  hullGeo.setAttribute('position', new THREE.Float32BufferAttribute(hullPos, 3))
+  hullGeo.setAttribute('uv', new THREE.Float32BufferAttribute(hullUv, 2))
+  hullGeo.setIndex(hullIdx)
   hullGeo.computeVertexNormals()
 
-  const sailGeo = new THREE.PlaneGeometry(7.2, 6.8, 8, 6)
+  // 2. Recessed interior planked cedar deck fitted snugly inside the hull waist
+  const deckPos = [], deckUv = [], deckIdx = []
+  for (let iz = 0; iz <= segZ; iz++) {
+    const t = iz / segZ
+    const z = THREE.MathUtils.lerp(-9.6, 9.6, t)
+    const beam = hullBeamAt(t) * 0.91
+    const y = 0.88 + hullSheerAt(t) * 0.92
+    for (let ix = 0; ix <= 4; ix++) {
+      const u = (ix / 4) * 2 - 1
+      const camber = (1 - u * u) * 0.09
+      deckPos.push(u * beam, y + camber, z)
+      deckUv.push(u * 2.5, t * 7.5)
+      if (iz > 0 && ix > 0) {
+        const d = iz * 5 + ix
+        const a = d - 6
+        deckIdx.push(a, d - 5, d - 1, d - 1, d - 5, d)
+      }
+    }
+  }
+  const deckGeo = new THREE.BufferGeometry()
+  deckGeo.setAttribute('position', new THREE.Float32BufferAttribute(deckPos, 3))
+  deckGeo.setAttribute('uv', new THREE.Float32BufferAttribute(deckUv, 2))
+  deckGeo.setIndex(deckIdx)
+  deckGeo.computeVertexNormals()
+
+  // 3. Raised Port & Starboard Gunwale Coaming Rails
+  const makeGunwale = side => {
+    const pts = []
+    for (let i = 0; i <= 16; i++) {
+      const t = i / 16
+      const z = THREE.MathUtils.lerp(-10.1, 10.1, t)
+      const x = side * hullBeamAt(t) * 0.98
+      const y = 1.15 + hullSheerAt(t)
+      pts.push(new THREE.Vector3(x, y, z))
+    }
+    return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 22, 0.11, 6, false)
+  }
+  const gunwaleLGeo = makeGunwale(-1)
+  const gunwaleRGeo = makeGunwale(1)
+
+  // 4. Sculpted Inward-Curling Papyrus Stemposts & Carved Lotus-Blossom Finials (authentic Old Kingdom solar barque!)
+  const makeStemPost = dir => {
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 3.20, dir * 9.85),
+      new THREE.Vector3(0, 4.15, dir * 10.95),
+      new THREE.Vector3(0, 5.15, dir * 11.15),
+      new THREE.Vector3(0, 5.75, dir * 10.45),
+      new THREE.Vector3(0, 5.50, dir * 9.82),
+    ])
+    return new THREE.TubeGeometry(curve, 16, 0.16, 8, false)
+  }
+  const prowPostGeo = makeStemPost(1)
+  const sternPostGeo = makeStemPost(-1)
+
+  // Carved Lotus Calyx Blossom Bell capping the curling papyrus stempost
+  const lotusPts = [
+    new THREE.Vector2(0.01, 0.00),
+    new THREE.Vector2(0.16, 0.08),
+    new THREE.Vector2(0.14, 0.24),
+    new THREE.Vector2(0.32, 0.44),
+    new THREE.Vector2(0.46, 0.72),
+    new THREE.Vector2(0.38, 0.88),
+    new THREE.Vector2(0.18, 0.96),
+    new THREE.Vector2(0.01, 0.92),
+  ]
+  const lotusGeo = new THREE.LatheGeometry(lotusPts, 10)
+  const lotusCollarGeo = new THREE.TorusGeometry(0.19, 0.055, 6, 12)
+  lotusCollarGeo.rotateX(Math.PI / 2)
+
+  // 5. Open Colonnaded Royal Sun-Pavilion (replaces the primitive red box!)
+  const daisGeo = new THREE.BoxGeometry(2.45, 0.24, 3.85)
+  const pavColGeo = new THREE.CylinderGeometry(0.075, 0.095, 2.25, 8)
+  const pavCapGeo = new THREE.CylinderGeometry(0.19, 0.09, 0.28, 8)
+  // Gracefully curved Egyptian cavetto arched canopy roof
+  const archShape = new THREE.Shape()
+  archShape.moveTo(-1.38, 0)
+  archShape.quadraticCurveTo(0, 0.56, 1.38, 0)
+  archShape.lineTo(1.26, -0.14)
+  archShape.quadraticCurveTo(0, 0.36, -1.26, -0.14)
+  archShape.closePath()
+  const pavRoofGeo = new THREE.ExtrudeGeometry(archShape, { depth: 4.15, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.05, bevelSegments: 2 })
+  pavRoofGeo.translate(0, 0, -2.075)
+  const pavCorniceGeo = new THREE.BoxGeometry(2.82, 0.14, 4.24)
+  const curtainSideGeo = new THREE.PlaneGeometry(2.1, 2.05, 6, 4)
+  {
+    const cp = curtainSideGeo.getAttribute('position')
+    for (let i = 0; i < cp.count; i++) {
+      const x = cp.getX(i), y = cp.getY(i)
+      cp.setZ(i, Math.sin(x * 5.2) * 0.06 + (1 - (y + 1.02) / 2.05) * 0.05)
+    }
+    curtainSideGeo.computeVertexNormals()
+  }
+  const curtainBackGeo = new THREE.PlaneGeometry(2.15, 2.05, 6, 4)
+  const shrineSeatGeo = new THREE.BoxGeometry(1.15, 0.92, 1.35)
+
+  // 6. Twin Stern Steering Oars on Stanchions + Sculpted Leaf Blades
+  const stanchionGeo = new THREE.CylinderGeometry(0.08, 0.10, 2.55, 7)
+  const oarShaftGeo = new THREE.CylinderGeometry(0.065, 0.075, 6.2, 7)
+  const bladeShape = new THREE.Shape()
+  bladeShape.moveTo(0, 0)
+  bladeShape.quadraticCurveTo(0.42, 0.55, 0.34, 1.45)
+  bladeShape.quadraticCurveTo(0.18, 2.05, 0, 2.25)
+  bladeShape.quadraticCurveTo(-0.18, 2.05, -0.34, 1.45)
+  bladeShape.quadraticCurveTo(-0.42, 0.55, 0, 0)
+  const oarBladeGeo = new THREE.ExtrudeGeometry(bladeShape, { depth: 0.05, bevelEnabled: false })
+  oarBladeGeo.translate(0, -2.25, -0.025)
+
+  // 7. Deck Cross-Thwarts, Terracotta Cargo Amphorae & Linen Bales
+  const thwartGeo = new THREE.BoxGeometry(1, 0.14, 0.36)
+  const amphoraPts = [
+    new THREE.Vector2(0.02, 0.0),
+    new THREE.Vector2(0.12, 0.12),
+    new THREE.Vector2(0.28, 0.52),
+    new THREE.Vector2(0.26, 0.84),
+    new THREE.Vector2(0.10, 1.05),
+    new THREE.Vector2(0.13, 1.18),
+    new THREE.Vector2(0.09, 1.18),
+  ]
+  const amphoraGeo = new THREE.LatheGeometry(amphoraPts, 10)
+  const baleGeo = new THREE.BoxGeometry(0.92, 0.54, 0.68)
+
+  // 8. Tapered Cedar Mast, Curved Upper Yardarm, Lower Boom, Billowing Sail & Taut Rope Stays
+  const mastGeo = new THREE.CylinderGeometry(0.10, 0.17, 10.6, 8)
+  const mastCollarGeo = new THREE.CylinderGeometry(0.32, 0.38, 0.45, 8)
+  const yardCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-4.1, -0.18, 0),
+    new THREE.Vector3(-1.9, 0.08, 0),
+    new THREE.Vector3(0, 0.15, 0),
+    new THREE.Vector3(1.9, 0.08, 0),
+    new THREE.Vector3(4.1, -0.18, 0),
+  ])
+  const yardGeo = new THREE.TubeGeometry(yardCurve, 14, 0.075, 6, false)
+  const boomGeo = new THREE.CylinderGeometry(0.058, 0.058, 7.3, 6)
+  boomGeo.rotateZ(Math.PI / 2)
+
+  const sailGeo = new THREE.PlaneGeometry(7.2, 6.2, 12, 10)
   const sPos = sailGeo.getAttribute('position')
   for (let i = 0; i < sPos.count; i++) {
     const x = sPos.getX(i), y = sPos.getY(i)
-    sPos.setZ(i, Math.cos((x / 3.6) * Math.PI * 0.5) * Math.cos((y / 3.4) * Math.PI * 0.5) * 1.45)
+    const u = x / 3.6, v = y / 3.1
+    const billow = Math.cos(u * Math.PI * 0.5) * Math.cos(v * Math.PI * 0.48) * 1.52
+    // Subtle stitched horizontal sail panel seams
+    const panel = Math.sin(v * Math.PI * 3.0) * 0.03
+    sPos.setZ(i, billow + panel)
   }
   sailGeo.computeVertexNormals()
 
+  const ropeMat = new THREE.MeshStandardMaterial({ color: '#bda277', roughness: 0.94, metalness: 0.0 })
+  const deckMat = new THREE.MeshStandardMaterial({ color: '#9c7348', normalMap: mats.cedarWood.normalMap, normalScale: new THREE.Vector2(0.42, 0.42), roughness: 0.88 })
+  const canopyTrimMat = new THREE.MeshStandardMaterial({ color: '#8f261b', roughness: 0.84, side: THREE.DoubleSide })
+  const canopyRoofMat = new THREE.MeshStandardMaterial({ color: '#d8b780', roughness: 0.78 })
+  const lapisTrimMat = mats.lapisAccent || new THREE.MeshStandardMaterial({ color: '#264f72', roughness: 0.62 })
   const hullMat = mats.cedarWood
-  const canopyMat = new THREE.MeshStandardMaterial({ color: '#8e2a1b', roughness: 0.88 })
-  const mastGeo = new THREE.CylinderGeometry(0.11, 0.16, 10.0, 6)
-  const yardGeo = new THREE.CylinderGeometry(0.08, 0.08, 8.0, 6)
-  yardGeo.rotateZ(Math.PI / 2)
+
+  const makeRope = (a, b, r = 0.028) => {
+    const dir = b.clone().sub(a)
+    const len = dir.length()
+    const geo = new THREE.CylinderGeometry(r, r, len, 5)
+    const mesh = new THREE.Mesh(geo, ropeMat)
+    mesh.position.copy(a).add(b).multiplyScalar(0.5)
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize())
+    return mesh
+  }
+
+  // Animated translucent V-wake foam trailing behind each sailing barque
+  const wakeGeo = new THREE.PlaneGeometry(9.5, 19.0, 1, 1)
+  wakeGeo.rotateX(-Math.PI / 2)
+  const wakeClock = { value: 0 }
+  const wakeMat = new THREE.ShaderMaterial({
+    uniforms: { uClock: wakeClock },
+    transparent: true,
+    depthWrite: false,
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uClock;
+      varying vec2 vUv;
+      void main() {
+        // vUv.y = 1 at stern, 0 far behind
+        float along = 1.0 - vUv.y;
+        float spread = mix(0.11, 0.48, along);
+        float dx = abs(vUv.x - 0.5);
+        float edge = exp(-pow((dx - spread) * 16.0, 2.0));
+        float centerFoam = exp(-pow(dx * 9.5, 2.0)) * (1.0 - along) * 0.45;
+        float ripple = 0.55 + 0.45 * sin(along * 26.0 - uClock * 5.2 + dx * 12.0);
+        float fade = smoothstep(0.0, 0.14, along) * (1.0 - smoothstep(0.28, 1.0, along));
+        float alpha = clamp((edge * 0.62 + centerFoam) * ripple * fade, 0.0, 0.52);
+        if (alpha < 0.015) discard;
+        gl_FragColor = vec4(0.92, 0.96, 0.98, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  })
 
   const lanes = [
     { x: 405, baseZ: -160, speed: 4.5, scale: 1.15, sail: 0 },
-    { x: 448, baseZ: 90, speed: -3.8, scale: 1.0, sail: 1 },
-    { x: 515, baseZ: -40, speed: 5.2, scale: 1.25, sail: 2 },
-    { x: 590, baseZ: 180, speed: -4.2, scale: 0.95, sail: 0 },
-    { x: 655, baseZ: -210, speed: 3.6, scale: 1.08, sail: 1 },
+    { x: 448, baseZ: 90, speed: -3.8, scale: 1.02, sail: 1 },
+    { x: 515, baseZ: -40, speed: 5.2, scale: 1.24, sail: 2 },
+    { x: 590, baseZ: 180, speed: -4.2, scale: 0.98, sail: 0 },
+    { x: 655, baseZ: -210, speed: 3.6, scale: 1.10, sail: 1 },
   ]
   const boats = []
   for (const [i, l] of (low ? lanes.slice(0, 3) : lanes).entries()) {
     const boat = new THREE.Group()
+
     const hull = new THREE.Mesh(hullGeo, hullMat)
     hull.castShadow = !low
-    const finialA = new THREE.Mesh(new THREE.SphereGeometry(0.55, 8, 8), mats.electrumGold)
-    finialA.position.set(0, 3.1, 9.6)
-    const finialB = finialA.clone()
-    finialB.position.set(0, 3.1, -9.6)
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.8, 3.6), canopyMat)
-    cabin.position.set(0, 1.6, -2.5)
+    hull.receiveShadow = true
+    const deck = new THREE.Mesh(deckGeo, deckMat)
+    deck.receiveShadow = true
+    const gunwaleL = new THREE.Mesh(gunwaleLGeo, mats.electrumGold)
+    const gunwaleR = new THREE.Mesh(gunwaleRGeo, mats.electrumGold)
+    boat.add(hull, deck, gunwaleL, gunwaleR)
+
+    // Cross-thwart deck benches along waist
+    for (const tz of [-5.8, -0.4, 3.2, 5.4]) {
+      const tNorm = (tz + 10.2) / 20.4
+      const tw = Math.max(0.9, hullBeamAt(tNorm) * 1.76)
+      const ty = 1.04 + hullSheerAt(tNorm) * 0.92
+      const thwart = new THREE.Mesh(thwartGeo, hullMat)
+      thwart.scale.set(tw, 1, 1)
+      thwart.position.set(0, ty, tz)
+      boat.add(thwart)
+    }
+
+    // Carved Inward-Curling Papyrus Stemposts & Gilded Lotus Finials
+    const prowPost = new THREE.Mesh(prowPostGeo, hullMat)
+    const sternPost = new THREE.Mesh(sternPostGeo, hullMat)
+    prowPost.castShadow = !low
+    sternPost.castShadow = !low
+    boat.add(prowPost, sternPost)
+
+    for (const dir of [1, -1]) {
+      const lotus = new THREE.Mesh(lotusGeo, mats.electrumGold)
+      lotus.position.set(0, 5.52, dir * 9.84)
+      lotus.rotation.x = dir * -2.25
+      const collar = new THREE.Mesh(lotusCollarGeo, lapisTrimMat)
+      collar.position.set(0, 5.62, dir * 10.05)
+      collar.rotation.x = dir * -1.45
+      boat.add(lotus, collar)
+    }
+
+    // Open Colonnaded Royal Sun-Pavilion Canopy
+    const pavGroup = new THREE.Group()
+    pavGroup.position.set(0, 1.06, -2.85)
+    const dais = new THREE.Mesh(daisGeo, deckMat)
+    dais.position.y = 0.12
+    pavGroup.add(dais)
+    for (const cx of [-1.06, 1.06]) {
+      for (const cz of [-1.62, 1.62]) {
+        const col = new THREE.Mesh(pavColGeo, hullMat)
+        col.position.set(cx, 1.32, cz)
+        col.castShadow = !low
+        const cap = new THREE.Mesh(pavCapGeo, mats.electrumGold)
+        cap.position.set(cx, 2.42, cz)
+        pavGroup.add(col, cap)
+      }
+    }
+    const roof = new THREE.Mesh(pavRoofGeo, canopyRoofMat)
+    roof.position.y = 2.66
+    roof.castShadow = !low
+    const cornice = new THREE.Mesh(pavCorniceGeo, mats.electrumGold)
+    cornice.position.y = 2.58
+    const shrine = new THREE.Mesh(shrineSeatGeo, mats.electrumGold)
+    shrine.position.set(0, 0.70, -0.45)
+    pavGroup.add(roof, cornice, shrine)
+
+    // Crimson & gold draped side & rear curtains leaving the front portal open
+    const cLeft = new THREE.Mesh(curtainSideGeo, canopyTrimMat)
+    cLeft.position.set(-1.12, 1.42, -0.68)
+    cLeft.rotation.y = Math.PI / 2
+    const cRight = new THREE.Mesh(curtainSideGeo, canopyTrimMat)
+    cRight.position.set(1.12, 1.42, -0.68)
+    cRight.rotation.y = -Math.PI / 2
+    const cBack = new THREE.Mesh(curtainBackGeo, canopyTrimMat)
+    cBack.position.set(0, 1.42, -1.72)
+    pavGroup.add(cLeft, cRight, cBack)
+    boat.add(pavGroup)
+
+    // Twin Stern Steering Oars on Cedar Stanchions
+    for (const side of [-1, 1]) {
+      const stanchion = new THREE.Mesh(stanchionGeo, hullMat)
+      stanchion.position.set(side * 1.18, 2.45, -6.75)
+      boat.add(stanchion)
+
+      const oarGroup = new THREE.Group()
+      oarGroup.position.set(side * 1.24, 3.35, -6.78)
+      oarGroup.rotation.set(0.76, side * -0.10, side * 0.16)
+      const shaft = new THREE.Mesh(oarShaftGeo, hullMat)
+      shaft.position.y = -1.75
+      const blade = new THREE.Mesh(oarBladeGeo, lapisTrimMat)
+      blade.position.y = -3.85
+      const bladeBand = new THREE.Mesh(lotusCollarGeo, mats.electrumGold)
+      bladeBand.scale.setScalar(0.65)
+      bladeBand.position.y = -3.85
+      oarGroup.add(shaft, blade, bladeBand)
+      boat.add(oarGroup)
+    }
+
+    // Forward Deck Cargo: Terracotta Amphorae & Tied Linen Bales
+    for (const [ax, az] of [[-0.72, 4.15], [-0.42, 4.55], [0.68, 4.35]]) {
+      const jar = new THREE.Mesh(amphoraGeo, mats.terracottaMat)
+      jar.position.set(ax, 1.12, az)
+      boat.add(jar)
+    }
+    const bale = new THREE.Mesh(baleGeo, mats.awningMat)
+    bale.position.set(0.42, 1.38, 3.65)
+    bale.rotation.y = 0.25
+    boat.add(bale)
+
+    // Tapered Mast, Curved Upper Yardarm, Lower Boom, Billowing Linen Sail & Rigging Stays
     const mast = new THREE.Mesh(mastGeo, hullMat)
-    mast.position.set(0, 5.2, 1.0)
+    mast.position.set(0, 6.0, 1.35)
+    mast.castShadow = !low
+    const collar = new THREE.Mesh(mastCollarGeo, mats.electrumGold)
+    collar.position.set(0, 1.18, 1.35)
     const yard = new THREE.Mesh(yardGeo, hullMat)
-    yard.position.set(0, 8.8, 1.0)
+    yard.position.set(0, 9.35, 1.48)
+    const boom = new THREE.Mesh(boomGeo, hullMat)
+    boom.position.set(0, 2.85, 1.48)
     const sail = new THREE.Mesh(sailGeo, mats.sailMats[l.sail % 3])
-    sail.position.set(0, 5.5, 1.25)
+    sail.position.set(0, 6.12, 1.56)
     sail.castShadow = !low
-    boat.add(hull, finialA, finialB, cabin, mast, yard, sail)
+    boat.add(mast, collar, yard, boom, sail)
+
+    // Taut Hemp Rigging Lines (forestay, backstay, shrouds & yardarm lifts)
+    const mastHead = new THREE.Vector3(0, 10.95, 1.35)
+    boat.add(
+      makeRope(mastHead, new THREE.Vector3(0, 3.65, 10.1), 0.032),
+      makeRope(mastHead, new THREE.Vector3(0, 3.45, -9.6), 0.030),
+      makeRope(mastHead, new THREE.Vector3(-2.12, 1.32, 0.9), 0.026),
+      makeRope(mastHead, new THREE.Vector3(2.12, 1.32, 0.9), 0.026),
+      makeRope(mastHead, new THREE.Vector3(-3.35, 9.30, 1.48), 0.022),
+      makeRope(mastHead, new THREE.Vector3(3.35, 9.30, 1.48), 0.022),
+    )
+
+    // Trailing Translucent Water V-Wake Foam
+    const wake = new THREE.Mesh(wakeGeo, wakeMat)
+    wake.position.set(0, 0.06, -18.5)
+    wake.userData.skipGtao = true
+    wake.renderOrder = 2
+    boat.add(wake)
+
     boat.scale.setScalar(l.scale)
     group.add(boat)
     boats.push({ ...l, boat, phase: i * 1.4 })
@@ -591,6 +908,7 @@ function createNileBarques(group, mats, low) {
 
   return {
     update(clock) {
+      wakeClock.value = clock
       for (const b of boats) {
         const span = 620
         const minZ = -310
@@ -598,9 +916,9 @@ function createNileBarques(group, mats, low) {
         const x = b.x + Math.sin(z * 0.018 + b.phase) * 5.0
         b.boat.position.set(x, NILE_WATER_Y + Math.sin(clock * 1.7 + b.phase) * 0.12, z)
         b.boat.rotation.set(
-          Math.sin(clock * 1.2 + b.phase) * 0.02,
+          Math.sin(clock * 1.2 + b.phase) * 0.018,
           b.speed >= 0 ? 0 : Math.PI,
-          Math.cos(clock * 1.5 + b.phase) * 0.035,
+          Math.cos(clock * 1.5 + b.phase) * 0.032,
         )
       }
     },
@@ -986,27 +1304,33 @@ function buildOasisClutterAndVillage(group, mats, low) {
   }
 
   // 6. Sloped Wind-Swept Drifted Sandbanks nestled organically against temple walls, causeway & pyramid edges!
-  const driftGeo = new THREE.ConeGeometry(1, 1, 10)
+  const driftPts = []
+  for (let i = 0; i <= 10; i++) {
+    const t = i / 10
+    driftPts.push(new THREE.Vector2(Math.max(0.005, t), 0.5 * (1 + Math.cos(t * Math.PI)) * (1 - t * 0.12)))
+  }
+  const driftGeo = new THREE.LatheGeometry(driftPts, 24)
+  driftGeo.computeVertexNormals()
   const driftRows = [
     // Flanking the Grand Causeway embankments (erasing 90-degree seams!)
-    [195, -0.2, -14.2, 16, 2.2, 5.5, null, 0.08],
-    [225, -0.5, -14.5, 19, 2.0, 5.8, null, -0.06],
-    [262, -0.8, -14.2, 18, 1.8, 5.4, null, 0.04],
-    [205, -0.2, 14.5, 18, 2.1, 5.6, null, -0.05],
-    [245, -0.6, 14.5, 20, 1.9, 6.0, null, 0.07],
-    [288, -1.1, 14.2, 17, 1.6, 5.2, null, -0.04],
+    [195, -1.1, -14.2, 16, 2.2, 5.5, null, 0.08],
+    [225, -1.3, -14.5, 19, 2.0, 5.8, null, -0.06],
+    [262, -1.5, -14.2, 18, 1.8, 5.4, null, 0.04],
+    [205, -1.1, 14.5, 18, 2.1, 5.6, null, -0.05],
+    [245, -1.4, 14.5, 20, 1.9, 6.0, null, 0.07],
+    [288, -1.8, 14.2, 17, 1.6, 5.2, null, -0.04],
     // Against Mortuary Temple North & South deck walls
-    [138, 0.1, -38.5, 22, 2.6, 7.5, null, 0.04],
-    [156, 0.1, 38.5, 20, 2.5, 7.2, null, -0.05],
+    [138, -0.9, -38.5, 22, 2.6, 7.5, null, 0.04],
+    [156, -0.9, 38.5, 20, 2.5, 7.2, null, -0.05],
     // Against Khufu base toes & Queens' Pyramids
-    [118, 0.2, -62, 22, 3.2, 9.0, null, 0.12],
-    [118, 0.2, 58, 24, 3.4, 9.5, null, -0.10],
-    [156, 0.1, -43, 14, 2.2, 6.0, null, 0.2],
-    [156, 0.1, 89, 14, 2.1, 6.2, null, -0.2],
+    [118, -1.0, -62, 22, 3.2, 9.0, null, 0.12],
+    [118, -1.0, 58, 24, 3.4, 9.5, null, -0.10],
+    [156, -0.8, -43, 14, 2.2, 6.0, null, 0.2],
+    [156, -0.8, 89, 14, 2.1, 6.2, null, -0.2],
     // Around the Sphinx sanctuary outer walls
-    [200, 0.1, 128, 9, 2.4, 24, null, 0.0],
-    [238, 0.1, 100, 24, 2.3, 8, null, 0.05],
-    [238, 0.1, 156, 24, 2.4, 8.5, null, -0.04],
+    [200, -0.9, 128, 9, 2.4, 24, null, 0.0],
+    [238, -0.9, 100, 24, 2.3, 8, null, 0.05],
+    [238, -0.9, 156, 24, 2.4, 8.5, null, -0.04],
   ]
 
   // 7. Valley Temple Nile Harbor Quay Storytelling Props (stone mooring bollards, amphora jars, cedar crates & woven awnings!)

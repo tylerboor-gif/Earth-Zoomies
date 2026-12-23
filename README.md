@@ -37,7 +37,7 @@ To package the macOS launcher from source, use Go 1.23 or later, `zip`, and the 
 | **Space / C** | Climb / descend while flying |
 | **X** | Brake to a hover. Hold **C** to descend for landing. |
 | **G** | Go limp in the air and ragdoll into the ground |
-| **B** | Cycle the suburb 3D fill between auto, on and off |
+| **B** | Cycle 3D Ground Terrain between auto, extended altitude and off |
 | **R** | Clear an obstruction and return to a hover |
 | **F** | Hold or release your current forward speed. Braking or reversing releases it. |
 | **V** | Switch between chase and first-person cameras |

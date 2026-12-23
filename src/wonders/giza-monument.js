@@ -280,43 +280,116 @@ function buildSphinxForelegGeometry() {
   return geo
 }
 
-// Sculpted Monumental Pharaoh Head (anatomical planes: brow ridge, recessed eye sockets, chiseled cheekbones, weathered nose & serene mouth!)
+// Smooth organic wind-swept desert sand drift mound (cosine bell profile with zero faceted cone peak!)
+function buildSmoothSandDriftGeometry(radius = 1, height = 1, radialSegs = 28) {
+  const pts = []
+  const steps = 10
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps // 0 = top crest, 1 = outer skirt edge
+    const r = Math.max(0.005, t * radius)
+    // Gentle S-curve wind-swept dune profile: rounded dome crest tapering smoothly to zero at perimeter
+    const y = height * 0.5 * (1 + Math.cos(t * Math.PI)) * (1 - t * 0.14)
+    pts.push(new THREE.Vector2(r, y))
+  }
+  const geo = new THREE.LatheGeometry(pts, radialSegs)
+  geo.computeVertexNormals()
+  return geo
+}
+
+// Rounded, muscular royal lion chest & shoulder transition (eliminates flat boxy pylon chest!)
+function buildSculptedSphinxChestGeometry() {
+  const sections = [
+    { y: 0.0,  cx: 12.6, rx: 5.4, rz: 7.1 },
+    { y: 2.2,  cx: 12.7, rx: 5.3, rz: 6.9 },
+    { y: 4.8,  cx: 12.6, rx: 5.0, rz: 6.5 },
+    { y: 7.4,  cx: 12.4, rx: 4.6, rz: 5.9 },
+    { y: 9.6,  cx: 12.4, rx: 4.1, rz: 5.0 },
+    { y: 10.9, cx: 12.6, rx: 3.3, rz: 3.9 },
+  ]
+  const ringSegs = 28
+  const positions = []
+  const uvs = []
+  const indices = []
+
+  for (let s = 0; s < sections.length; s++) {
+    const sec = sections[s]
+    const v = s / (sections.length - 1)
+    for (let r = 0; r <= ringSegs; r++) {
+      const u = r / ringSegs
+      const ang = u * TAU
+      const ca = Math.cos(ang)
+      const sa = Math.sin(ang)
+      // Superellipse cross-section: gently squared architectural shoulders with soft rounded chest swell
+      const sx = Math.sign(ca) * Math.pow(Math.abs(ca), 0.78)
+      const sz = Math.sign(sa) * Math.pow(Math.abs(sa), 0.82)
+      const breastSwell = ca > 0 ? Math.pow(ca, 2.0) * Math.sin(v * Math.PI) * 0.75 : 0
+      const px = sec.cx + sx * sec.rx + breastSwell
+      const pz = sz * sec.rz
+      positions.push(px, sec.y, pz)
+      uvs.push(u * 2.5, v * 1.8)
+    }
+  }
+  const stride = ringSegs + 1
+  for (let s = 0; s < sections.length - 1; s++) {
+    for (let r = 0; r < ringSegs; r++) {
+      const a = s * stride + r
+      const b = s * stride + r + 1
+      const c = (s + 1) * stride + r + 1
+      const d = (s + 1) * stride + r
+      indices.push(a, b, c, a, c, d)
+    }
+  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+  geo.setIndex(indices)
+  geo.computeVertexNormals()
+  return geo
+}
+
+// Sculpted Monumental Intact Pharaoh Head (clean royal Old Kingdom cranial planes, orbital hollows, high cheekbones & strong chin!)
 function buildSculptedPharaohHeadGeometry() {
-  const geo = new THREE.SphereGeometry(3.25, 32, 24)
+  const geo = new THREE.SphereGeometry(3.22, 42, 32)
   const pos = geo.getAttribute('position')
   for (let i = 0; i < pos.count; i++) {
     let x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i)
-    // Lengthen vertically and flatten back slightly to fit smoothly inside the Nemes hood
     y *= 1.18
-    z *= 0.94
-    x *= 1.04
+    z *= 0.93
+    x *= 1.02
 
-    // Face faces +X! Sculpt anatomical facial planes on front hemisphere (x > 0)
-    if (x > 0.2) {
-      const ny = y / 3.85
-      const nz = z / 3.05
+    // Face looks due East (+X)
+    if (x > 0.0) {
+      const ny = y / 3.80
+      const nz = z / 3.00
       const absZ = Math.abs(nz)
 
-      // Broad regal brow ridge
-      const brow = Math.exp(-Math.pow((ny - 0.26) * 7.0, 2)) * Math.exp(-Math.pow(absZ * 1.5, 2)) * 0.42
-      // Recessed orbital eye sockets beneath the brow
-      const eyeSocket = Math.exp(-Math.pow((ny - 0.11) * 9.0, 2)) * Math.exp(-Math.pow((absZ - 0.34) * 5.2, 2)) * 0.44
-      // High royal Egyptian cheekbones
-      const cheek = Math.exp(-Math.pow((ny + 0.06) * 5.5, 2)) * Math.exp(-Math.pow((absZ - 0.46) * 3.8, 2)) * 0.38
-      // Broad weathered nose bridge (slightly eroded tip like the iconic Sphinx!)
-      const noseBridge = Math.exp(-Math.pow((ny - 0.01) * 5.5, 2)) * Math.exp(-Math.pow(absZ * 7.5, 2)) * 0.52
-      const noseErosion = Math.exp(-Math.pow((ny + 0.12) * 10.0, 2)) * Math.exp(-Math.pow(absZ * 8.0, 2)) * 0.22
-      // Serene chiseled full Egyptian lips
-      const lips = Math.exp(-Math.pow((ny + 0.33) * 11.0, 2)) * Math.exp(-Math.pow(absZ * 3.4, 2)) * 0.32
-      // Strong squared pharaonic chin & jawline
-      const chin = Math.exp(-Math.pow((ny + 0.62) * 6.0, 2)) * Math.exp(-Math.pow(absZ * 3.8, 2)) * 0.34
-      // Subtle horizontal sedimentary stone weathering across the face
-      const strata = Math.sin(y * 3.8) * 0.04
+      // Flat-sculpted noble forehead plane
+      const forehead = Math.exp(-Math.pow((ny - 0.45) * 4.5, 2)) * Math.exp(-Math.pow(absZ * 1.4, 2)) * 0.24
+      // Strong overhanging supraorbital brow ridge
+      const brow = Math.exp(-Math.pow((ny - 0.27) * 9.5, 2)) * Math.exp(-Math.pow(absZ * 1.45, 2)) * 0.42
+      // Deep clean recessed eye sockets under the brow
+      const eyeSocket = Math.exp(-Math.pow((ny - 0.12) * 11.5, 2)) * Math.exp(-Math.pow((absZ - 0.34) * 5.8, 2)) * 0.52
+      // Sculpted royal Egyptian high cheekbones sweeping back toward the temples
+      const cheek = Math.exp(-Math.pow((ny + 0.05) * 6.5, 2)) * Math.exp(-Math.pow((absZ - 0.47) * 4.2, 2)) * 0.44
+      // Subtle hollowed lower cheeks beneath cheekbones for chiseled regal definition
+      const cheekHollow = Math.exp(-Math.pow((ny + 0.28) * 6.5, 2)) * Math.exp(-Math.pow((absZ - 0.56) * 4.5, 2)) * 0.24
+      // Subtle muzzle/mouth barrel fullness supporting the carved lips
+      const mouthMound = Math.exp(-Math.pow((ny + 0.32) * 7.5, 2)) * Math.exp(-Math.pow(absZ * 2.9, 2)) * 0.28
+      // Labiomental crease beneath lower lip
+      const chinCrease = Math.exp(-Math.pow((ny + 0.48) * 15.0, 2)) * Math.exp(-Math.pow(absZ * 3.8, 2)) * 0.18
+      // Proud squared royal Pharaonic chin
+      const chin = Math.exp(-Math.pow((ny + 0.62) * 7.5, 2)) * Math.exp(-Math.pow(absZ * 3.5, 2)) * 0.44
 
-      x += brow - eyeSocket + cheek + noseBridge - noseErosion + lips + chin + strata
-      // Taper lower jaw neatly
-      if (ny < -0.25) {
-        z *= 1 - Math.min(0.22, (-ny - 0.25) * 0.38)
+      x += forehead + brow - eyeSocket + cheek - cheekHollow + mouthMound - chinCrease + chin
+
+      // Taper lower jaw into a clean architectural pharaonic oval
+      if (ny < -0.18) {
+        const jawT = Math.min(1, (-ny - 0.18) / 0.72)
+        z *= 1 - jawT * 0.24
+      }
+      // Slight temple flattening so Nemes hood hugs cleanly
+      if (ny > 0.15 && absZ > 0.68) {
+        z *= 0.94
       }
     }
     pos.setXYZ(i, x, y, z)
@@ -325,47 +398,99 @@ function buildSculptedPharaohHeadGeometry() {
   return geo
 }
 
-// Continuous Sculpted Flared Carved-Stone Nemes Headdress (graceful sweeping hood + flared side wings + braided rear cue — zero blocky slabs!)
+// Intact Classical Egyptian Sculpted Nose (crisp straight bridge, subtle alar wings & flared nostrils — living antiquity!)
+function buildSculptedPharaohNoseGeometry() {
+  const sections = [
+    // Bridge root between the brows (y = +0.72) down to nose tip (y = -0.58) and underside base (y = -0.82)
+    { y: 0.80,  xBack: -0.45, xFront: 0.34, halfW: 0.34 },
+    { y: 0.40,  xBack: -0.45, xFront: 0.52, halfW: 0.30 },
+    { y: -0.05, xBack: -0.45, xFront: 0.72, halfW: 0.34 },
+    { y: -0.48, xBack: -0.45, xFront: 0.92, halfW: 0.44 },
+    { y: -0.66, xBack: -0.45, xFront: 0.84, halfW: 0.56 },
+    { y: -0.80, xBack: -0.45, xFront: 0.32, halfW: 0.48 },
+  ]
+  const ringSegs = 14
+  const positions = []
+  const uvs = []
+  const indices = []
+
+  for (let s = 0; s < sections.length; s++) {
+    const sec = sections[s]
+    const v = s / (sections.length - 1)
+    for (let r = 0; r <= ringSegs; r++) {
+      const u = r / ringSegs
+      const ang = (u - 0.5) * Math.PI // -PI/2 (-Z cheek) around front (0, +X) to +PI/2 (+Z cheek)
+      const ca = Math.cos(ang)
+      const sa = Math.sin(ang)
+      // Squared-off classical limestone nose ridge (not a pinched needle!)
+      const bridgeProfile = Math.pow(Math.max(0, ca), 0.72)
+      const px = THREE.MathUtils.lerp(sec.xBack, sec.xFront, bridgeProfile)
+      const pz = sa * sec.halfW
+      positions.push(px, sec.y, pz)
+      uvs.push(u, v)
+    }
+  }
+  const stride = ringSegs + 1
+  for (let s = 0; s < sections.length - 1; s++) {
+    for (let r = 0; r < ringSegs; r++) {
+      const a = s * stride + r
+      const b = (s + 1) * stride + r
+      const c = (s + 1) * stride + r + 1
+      const d = s * stride + r + 1
+      indices.push(a, b, c, a, c, d)
+    }
+  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+  geo.setIndex(indices)
+  geo.computeVertexNormals()
+  return geo
+}
+
+// Authentic Monumental Egyptian Sphinx Nemes Headdress:
+// Tight curved crown hugging the skull, wide flared trapezoidal side wings framing the cheeks, and clean sloping rear hood!
 function buildSculptedNemesGeometry() {
-  // Parametric lofted hood curving from forehead brow band over crown down behind shoulders & flaring gracefully on sides
-  const uSegs = 28 // vertical sweep from crown-front (0) down to shoulder base (1)
-  const vSegs = 32 // wrap around from right front temple (-1) over back (0) to left front temple (+1)
+  const uSegs = 26 // top crown (0) down to jawline/shoulder base (1)
+  const vSegs = 34 // right cheek edge (-1) around back (0) to left cheek edge (+1)
   const positions = []
   const uvs = []
   const indices = []
 
   for (let iu = 0; iu <= uSegs; iu++) {
-    const u = iu / uSegs // 0 = crown top / forehead band, 1 = broad shoulder hemline
-    // Graceful Egyptian Nemes flare silhouette: tight at crown, sweeping wide at mid-head (u=0.45), tapering softly to broad shoulders
-    const flareProfile = Math.sin(Math.pow(u, 0.76) * Math.PI * 0.92)
-    const halfWidth = 3.15 + flareProfile * 3.55
-    const y = 18.6 - u * 9.0 - Math.pow(u, 2.2) * 0.65
-    const frontX = 16.4 - Math.pow(u, 1.35) * 1.45
-    const backX = 9.5 - Math.sin(u * Math.PI * 0.7) * 1.35 + u * 0.75
+    const u = iu / uSegs
+    let wingHalfW
+    if (u < 0.62) {
+      const t = u / 0.62
+      wingHalfW = 3.05 + Math.pow(t, 0.85) * 2.75
+    } else {
+      const t = (u - 0.62) / 0.38
+      wingHalfW = 5.80 - Math.pow(t, 1.15) * 2.75
+    }
+
+    const y = 18.45 - u * 8.15
+    const frontX = 15.85 - u * 1.55
+    const backX = 11.45 - Math.sin(u * Math.PI * 0.72) * 0.85 - u * 0.85
 
     for (let iv = 0; iv <= vSegs; iv++) {
-      const v = (iv / vSegs) * 2 - 1 // -1 .. +1 (left/right symmetry)
+      const v = (iv / vSegs) * 2 - 1 // -1 .. +1
       const absV = Math.abs(v)
-      const ang = v * Math.PI * 0.88 // wraps around back (-PI*0.88 .. +PI*0.88)
-
-      // Smooth curved Nemes wing cross-section: rounded crown at top, sweeping concave-to-convex side wing flutes lower down!
-      const sideSin = Math.sin(ang)
-      const backCos = Math.cos(ang)
-
-      let pz = sideSin * halfWidth
-      // Pull front temple edges slightly inward around the cheekbones while flaring the outer silhouette wing!
-      if (absV > 0.72) {
-        const edgeT = (absV - 0.72) / 0.28
-        pz *= 1 - edgeT * (0.28 + u * 0.14)
+      let pz, px
+      if (absV <= 0.68) {
+        const t = absV / 0.68
+        const s = Math.sin(t * Math.PI * 0.5)
+        pz = Math.sign(v) * s * wingHalfW
+        px = THREE.MathUtils.lerp(backX, (backX + frontX) * 0.52, Math.pow(t, 1.35))
+      } else {
+        const t = (absV - 0.68) / 0.32
+        pz = Math.sign(v) * THREE.MathUtils.lerp(wingHalfW, Math.max(2.65, 3.15 - u * 0.45), Math.pow(t, 1.15))
+        px = THREE.MathUtils.lerp((backX + frontX) * 0.52, frontX, t)
       }
-      const px = THREE.MathUtils.lerp(backX, frontX, Math.pow(absV, 1.45)) - (1 - absV) * 0.55 * backCos
 
-      // Physical carved stone pleat flutes running along the Nemes!
-      const pleatWave = Math.sin(u * Math.PI * 16) * 0.085 * (0.35 + 0.65 * absV)
-      const py = y + Math.cos(absV * Math.PI * 0.5) * (1 - u) * 0.95 + pleatWave * 0.35
-
-      positions.push(px + pleatWave * 0.55, py, pz + Math.sign(v) * pleatWave * 0.45)
-      uvs.push(absV * 1.25, u * 1.1)
+      const pleat = Math.sin(u * Math.PI * 18) * 0.045 * (0.25 + 0.75 * absV)
+      const crownDoming = Math.cos(absV * Math.PI * 0.5) * Math.pow(1 - u, 1.4) * 0.85
+      positions.push(px + pleat * 0.4, y + crownDoming, pz + Math.sign(v) * pleat * 0.35)
+      uvs.push(absV * 1.15, u * 1.05)
     }
   }
 
@@ -376,7 +501,6 @@ function buildSculptedNemesGeometry() {
       const b = (iu + 1) * stride + iv
       const c = (iu + 1) * stride + iv + 1
       const d = iu * stride + iv + 1
-      // Outward facing normal
       indices.push(a, b, c, a, c, d)
     }
   }
@@ -440,7 +564,6 @@ function buildPyramidAssembly(group, mats, {
   // Iconic Gabled Chevron Entrance Portico on Khufu's North & East sacred approaches!
   if (addEntrancePortico) {
     const portico = new THREE.Group()
-    // Situated cleanly on the North face (-Z) at authentic lower-third elevation (y ~ 15m)
     const entY = 14.5
     const entZ = -(halfBase * (1 - entY / height)) - 0.4
     portico.position.set(0, entY, entZ)
@@ -450,7 +573,6 @@ function buildPyramidAssembly(group, mats, {
     recess.position.set(0, 2.7, 1.0)
     portico.add(recess)
 
-    // Twin massive angled Tura limestone chevron gable beams!
     for (const side of [-1, 1]) {
       const gable = new THREE.Mesh(new THREE.BoxGeometry(6.8, 1.85, 5.2), mats.carvedSandstone)
       gable.position.set(side * 2.25, 6.4, 0.2)
@@ -490,13 +612,9 @@ function buildGreatSphinx(group, mats, low) {
 
   // Stepped low limestone quarry rim walls framing North, South, and West sides of the Sphinx sanctuary!
   const wallSpecs = [
-    // West back retaining quarry cliff
     { x: -33.2, y: 1.5, z: 0, w: 3.4, h: 3.6, d: 52.4 },
-    // North terraced quarry rim
     { x: 5.0, y: 1.3, z: -25.4, w: 77.5, h: 3.1, d: 3.2 },
-    // South terraced quarry rim
     { x: 5.0, y: 1.3, z: 25.4, w: 77.5, h: 3.1, d: 3.2 },
-    // Eastern flanking shrine gateway piers (leaving wide open central approach!)
     { x: 44.5, y: 1.6, z: -18.5, w: 3.8, h: 3.8, d: 15.0 },
     { x: 44.5, y: 1.6, z: 18.5, w: 3.8, h: 3.8, d: 15.0 },
   ]
@@ -516,11 +634,17 @@ function buildGreatSphinx(group, mats, low) {
     sphinx.add(step)
   }
 
-  // Wind-blown corner sand drifts cascading smoothly down the quarry rim corners!
-  for (const [dx, dz, ry] of [[-29, -21, 0.7], [-29, 21, -0.7], [10, -22, 0.15], [14, 22, -0.2]]) {
-    const drift = new THREE.Mesh(new THREE.ConeGeometry(8.5, 2.8, 9), mats.sandDriftMat)
-    drift.scale.set(1.6, 1.0, 1.0)
-    drift.position.set(dx, 0.75, dz)
+  // Smooth organically sculpted wind-blown corner sand drifts cascading down the quarry rim corners!
+  const pitDriftGeo = buildSmoothSandDriftGeometry(9.2, 2.35, 28)
+  for (const [dx, dz, ry, sx, sz] of [
+    [-29, -21, 0.7, 1.55, 1.05],
+    [-29, 21, -0.7, 1.55, 1.05],
+    [10, -22, 0.15, 1.65, 0.92],
+    [14, 22, -0.2, 1.65, 0.92],
+  ]) {
+    const drift = new THREE.Mesh(pitDriftGeo, mats.sandDriftMat)
+    drift.scale.set(sx, 1.0, sz)
+    drift.position.set(dx, -0.15, dz)
     drift.rotation.y = ry
     drift.receiveShadow = true
     sphinx.add(drift)
@@ -539,7 +663,7 @@ function buildGreatSphinx(group, mats, low) {
   flankCasing.receiveShadow = true
   sphinx.add(flankCasing)
 
-  // Broad Muscular Haunches & Curled Stone Lion Tail wrapping around the South flank
+  // Broad Muscular Haunches & Outstretched Lion Forelegs + Paws
   for (const side of [-1, 1]) {
     const haunch = new THREE.Mesh(new THREE.SphereGeometry(5.6, 20, 14), mats.sphinxMasonry)
     haunch.scale.set(1.52, 0.86, 0.80)
@@ -548,7 +672,6 @@ function buildGreatSphinx(group, mats, low) {
     haunch.receiveShadow = true
     sphinx.add(haunch)
 
-    // Outstretched Sculpted Architectural Lion Forelegs & Paws!
     const foreleg = new THREE.Mesh(buildSphinxForelegGeometry(), mats.sphinxMasonry)
     foreleg.position.set(0, 0, side * 5.6)
     foreleg.castShadow = !low
@@ -579,12 +702,24 @@ function buildGreatSphinx(group, mats, low) {
   tail.receiveShadow = true
   sphinx.add(tail)
 
-  // 3. Broad Sculpted Chest Buttress & Framed Red Aswan Granite Dream Stele Shrine!
-  const chest = new THREE.Mesh(buildPylonTowerGeometry(10.5, 13.8, 8.4, 10.6, 10.6), mats.sphinxStone)
-  chest.position.set(12.2, 0, 0)
+  // 3. Sculpted Rounded Royal Lion Chest, Broad Usekh Pectoral Collar & Framed Dream Stele Shrine!
+  const chest = new THREE.Mesh(buildSculptedSphinxChestGeometry(), mats.sphinxStone)
   chest.castShadow = !low
   chest.receiveShadow = true
   sphinx.add(chest)
+
+  // Carved Egyptian Usekh broad collar necklace arching flush across the upper chest
+  for (let tier = 0; tier < 2; tier++) {
+    const collar = new THREE.Mesh(
+      new THREE.TorusGeometry(4.15 + tier * 0.68, 0.28, 10, 24, Math.PI * 0.88),
+      tier === 0 ? mats.carvedSandstone : mats.nemesMat,
+    )
+    collar.rotation.set(Math.PI * 0.42, 0, -Math.PI * 0.44)
+    collar.position.set(12.65 + tier * 0.22, 9.72 - tier * 0.66, 0)
+    collar.castShadow = !low
+    collar.receiveShadow = true
+    sphinx.add(collar)
+  }
 
   // Stepped Dream Stele Sanctuary Altar between the massive outstretched paws
   const altar = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.95, 5.4), mats.desertLimestone)
@@ -594,45 +729,181 @@ function buildGreatSphinx(group, mats, low) {
   dreamStele.position.set(19.6, 2.7, 0)
   dreamStele.castShadow = !low
   dreamStele.receiveShadow = true
-  const steleArch = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.35, 1.05, 18), mats.redGranite)
+  const steleArch = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.35, 1.05, 22), mats.redGranite)
   steleArch.rotation.z = Math.PI / 2
   steleArch.position.set(19.6, 4.9, 0)
   steleArch.castShadow = !low
-  // Carved sandstone shrine jambs framing the granite Dream Stele
+  // Carved winged-sun relief register & gilded inscription bands on the Dream Stele face
+  const steleSun = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.14, 14), mats.electrumGold)
+  steleSun.rotation.z = Math.PI / 2
+  steleSun.position.set(20.14, 5.25, 0)
+  const steleWingBar = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.22, 1.95), mats.electrumGold)
+  steleWingBar.position.set(20.12, 5.25, 0)
+  for (let row = 0; row < 4; row++) {
+    const regBand = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.12, 2.15), mats.carvedSandstone)
+    regBand.position.set(20.13, 1.55 + row * 0.82, 0)
+    sphinx.add(regBand)
+  }
   for (const side of [-1, 1]) {
     const shrinePier = new THREE.Mesh(new THREE.BoxGeometry(1.4, 3.8, 0.85), mats.carvedSandstone)
     shrinePier.position.set(19.8, 2.4, side * 1.95)
     shrinePier.castShadow = !low
     sphinx.add(shrinePier)
   }
-  sphinx.add(altar, dreamStele, steleArch)
+  sphinx.add(altar, dreamStele, steleArch, steleSun, steleWingBar)
 
-  // 4. Sculpted Royal Pharaoh Neck, Chiseled Bedrock Face & Weathered Pleated Stone Nemes Headdress!
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(2.65, 3.6, 4.6, 16), mats.sphinxStone)
+  // 4. Sculpted Royal Pharaoh Neck, Intact Monumental Face & Pleated Carved-Stone Nemes Headdress!
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(2.65, 3.55, 4.8, 20), mats.sphinxStone)
   neck.position.set(13.0, 11.4, 0)
   neck.castShadow = !low
   neck.receiveShadow = true
   sphinx.add(neck)
 
+  // Dedicated head assembly centered at (14.3, 14.9, 0) facing +X so every sculpted facial feature aligns crisply!
+  const headGroup = new THREE.Group()
+  headGroup.position.set(14.3, 14.9, 0)
+  sphinx.add(headGroup)
+
   const face = new THREE.Mesh(buildSculptedPharaohHeadGeometry(), mats.sphinxStone)
-  face.position.set(14.3, 14.9, 0)
   face.castShadow = !low
   face.receiveShadow = true
-  sphinx.add(face)
+  headGroup.add(face)
 
-  // Carved stone ears tucked neatly beneath the flared Nemes cheeks
+  // Subtle dark carved-granite kohl eyeliner & recessed pupil shadow material for authentic Egyptian statuary contrast
+  const eyeShadowMat = new THREE.MeshStandardMaterial({
+    color: '#4a3521',
+    roughness: 0.90,
+    metalness: 0.04,
+  })
+  const carvedLimestoneMat = mats.carvedSandstone
+
+  // Proud, Intact Classical Egyptian Nose (bridge + tip + sculpted nostrils)
+  const nose = new THREE.Mesh(buildSculptedPharaohNoseGeometry(), mats.sphinxStone)
+  nose.position.set(2.96, -0.05, 0)
+  nose.castShadow = !low
+  nose.receiveShadow = true
+  headGroup.add(nose)
   for (const side of [-1, 1]) {
-    const ear = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.65, 0.55), mats.sphinxStone)
-    ear.position.set(14.5, 14.9, side * 3.15)
-    sphinx.add(ear)
+    const alar = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 10), mats.sphinxStone)
+    alar.scale.set(0.85, 0.72, 1.05)
+    alar.position.set(3.26, -0.64, side * 0.36)
+    headGroup.add(alar)
+    const nostril = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 8), eyeShadowMat)
+    nostril.scale.set(0.9, 0.55, 1.1)
+    nostril.position.set(3.40, -0.78, side * 0.27)
+    headGroup.add(nostril)
   }
 
-  // Sculpted weathered ceremonial Pharaoh beard stone support
-  const beard = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.68, 3.3, 10), mats.sphinxStone)
-  beard.position.set(16.55, 10.7, 0)
-  beard.rotation.z = -0.15
-  beard.castShadow = !low
-  sphinx.add(beard)
+  // Sculpted Royal Eyes, Arched Brow Ridges & Extended Egyptian Kohl Cosmetic Ridges (both left and right)
+  for (const side of [-1, 1]) {
+    // Graceful arched carved brow ridge sweeping from nose bridge toward the temple
+    const browCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(3.22, 0.86, side * 0.24),
+      new THREE.Vector3(3.24, 1.04, side * 0.88),
+      new THREE.Vector3(2.92, 0.98, side * 1.56),
+      new THREE.Vector3(2.44, 0.76, side * 2.02),
+    ])
+    const browRidge = new THREE.Mesh(new THREE.TubeGeometry(browCurve, 14, 0.165, 8, false), mats.sphinxStone)
+    browRidge.castShadow = !low
+    headGroup.add(browRidge)
+
+    // Almond eye globe set firmly inside the sculpted orbital socket
+    const eyeBall = new THREE.Mesh(new THREE.SphereGeometry(0.46, 16, 12), carvedLimestoneMat)
+    eyeBall.scale.set(0.55, 0.62, 1.25)
+    eyeBall.position.set(2.86, 0.42, side * 0.98)
+    eyeBall.rotation.y = side * -0.26
+    headGroup.add(eyeBall)
+
+    // Subtle carved iris/pupil ring for a commanding, serene gaze (natural carved stone depth, not painted cartoons!)
+    const iris = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.08, 14), eyeShadowMat)
+    iris.rotation.z = Math.PI / 2
+    iris.rotation.y = side * -0.24
+    iris.position.set(3.10, 0.42, side * 0.97)
+    headGroup.add(iris)
+
+    // Sculpted upper & lower almond eyelids + iconic Egyptian outer kohl cosmetic wing!
+    const upperLidCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(2.98, 0.36, side * 0.46),
+      new THREE.Vector3(3.14, 0.64, side * 0.98),
+      new THREE.Vector3(2.76, 0.46, side * 1.54),
+      new THREE.Vector3(2.36, 0.42, side * 1.96),
+    ])
+    const upperLid = new THREE.Mesh(new THREE.TubeGeometry(upperLidCurve, 14, 0.125, 8, false), mats.sphinxStone)
+    upperLid.castShadow = !low
+    headGroup.add(upperLid)
+
+    // Crisp recessed upper-lid lash line for strong readability in sunlight
+    const lashCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(3.02, 0.36, side * 0.49),
+      new THREE.Vector3(3.16, 0.56, side * 0.98),
+      new THREE.Vector3(2.80, 0.42, side * 1.50),
+      new THREE.Vector3(2.40, 0.39, side * 1.92),
+    ])
+    const lashLine = new THREE.Mesh(new THREE.TubeGeometry(lashCurve, 12, 0.055, 6, false), eyeShadowMat)
+    headGroup.add(lashLine)
+
+    const lowerLidCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(2.96, 0.34, side * 0.48),
+      new THREE.Vector3(3.06, 0.19, side * 0.98),
+      new THREE.Vector3(2.72, 0.33, side * 1.52),
+    ])
+    const lowerLid = new THREE.Mesh(new THREE.TubeGeometry(lowerLidCurve, 12, 0.105, 8, false), mats.sphinxStone)
+    headGroup.add(lowerLid)
+
+    // Sculpted anatomical ears tucked beneath the flared Nemes cheeks
+    const ear = new THREE.Mesh(new THREE.CapsuleGeometry(0.32, 0.95, 6, 10), mats.sphinxStone)
+    ear.scale.set(0.85, 1.0, 0.55)
+    ear.position.set(0.18, 0.05, side * 3.04)
+    ear.rotation.z = -0.12
+    headGroup.add(ear)
+  }
+
+  // Serene Chiseled Pharaonic Lips (full upper cupid's-bow lip, shadowed smile crease & sculpted lower lip!)
+  const upperLipCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(2.92, -1.24, -1.04),
+    new THREE.Vector3(3.40, -1.16, -0.42),
+    new THREE.Vector3(3.48, -1.22, 0.0),
+    new THREE.Vector3(3.40, -1.16, 0.42),
+    new THREE.Vector3(2.92, -1.24, 1.04),
+  ])
+  const upperLip = new THREE.Mesh(new THREE.TubeGeometry(upperLipCurve, 18, 0.19, 10, false), mats.sphinxStone)
+  upperLip.castShadow = !low
+  headGroup.add(upperLip)
+
+  const mouthCreaseCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(2.90, -1.28, -1.06),
+    new THREE.Vector3(3.38, -1.36, -0.42),
+    new THREE.Vector3(3.46, -1.38, 0.0),
+    new THREE.Vector3(3.38, -1.36, 0.42),
+    new THREE.Vector3(2.90, -1.28, 1.06),
+  ])
+  const mouthCrease = new THREE.Mesh(new THREE.TubeGeometry(mouthCreaseCurve, 16, 0.068, 6, false), eyeShadowMat)
+  headGroup.add(mouthCrease)
+
+  const lowerLipCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(2.88, -1.34, -0.92),
+    new THREE.Vector3(3.34, -1.53, -0.36),
+    new THREE.Vector3(3.42, -1.57, 0.0),
+    new THREE.Vector3(3.34, -1.53, 0.36),
+    new THREE.Vector3(2.88, -1.34, 0.92),
+  ])
+  const lowerLip = new THREE.Mesh(new THREE.TubeGeometry(lowerLipCurve, 16, 0.21, 10, false), mats.sphinxStone)
+  lowerLip.castShadow = !low
+  headGroup.add(lowerLip)
+
+  // Ceremonial Braided Pharaonic Beard anchored flush beneath the sculpted chin
+  const beardShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.48, 2.85, 12), mats.sphinxStone)
+  beardShaft.position.set(16.58, 10.75, 0)
+  beardShaft.rotation.z = -0.18
+  beardShaft.castShadow = !low
+  beardShaft.receiveShadow = true
+  sphinx.add(beardShaft)
+  for (let b = 0; b < 4; b++) {
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.52 - b * 0.015, 0.075, 6, 14), mats.carvedSandstone)
+    band.rotation.x = Math.PI / 2
+    band.position.set(16.40 + b * 0.11, 11.72 - b * 0.62, 0)
+    sphinx.add(band)
+  }
 
   // Continuous Sculpted Flared Carved-Stone Nemes Headdress (double-sided for clean interior under-shadow!)
   const nemesMatDouble = mats.nemesMat
@@ -643,37 +914,79 @@ function buildGreatSphinx(group, mats, low) {
   sphinx.add(nemesHood)
 
   // Sculpted Forehead Nemes Brow Diadem Band
-  const browBand = new THREE.Mesh(new THREE.CylinderGeometry(3.42, 3.45, 0.72, 22, 1, true, -Math.PI * 0.42, Math.PI * 0.84), nemesMatDouble)
+  const browBand = new THREE.Mesh(
+    new THREE.CylinderGeometry(3.40, 3.44, 0.72, 24, 1, true, -Math.PI * 0.42, Math.PI * 0.84),
+    nemesMatDouble,
+  )
   browBand.rotation.y = Math.PI / 2
   browBand.position.set(14.3, 16.95, 0)
   sphinx.add(browBand)
 
-  // Tapered Pleated Stone Chest Lappets draping smoothly onto the broad chest
+  // Curved Tapered Pleated Stone Chest Lappets draping flush down the rounded chest
   for (const side of [-1, 1]) {
-    const lappet = new THREE.Mesh(buildPylonTowerGeometry(1.75, 1.95, 1.35, 1.55, 4.9), nemesMatDouble)
-    lappet.position.set(15.45, 6.8, side * 2.55)
-    lappet.rotation.z = -0.26
-    lappet.rotation.x = side * 0.08
+    const lappetCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(15.45, 10.65, side * 2.85),
+      new THREE.Vector3(16.62, 9.15, side * 2.68),
+      new THREE.Vector3(17.55, 7.35, side * 2.52),
+      new THREE.Vector3(18.02, 5.55, side * 2.40),
+    ])
+    const lappetGeo = new THREE.TubeGeometry(lappetCurve, 16, 0.86, 12, false)
+    // Flatten cross-section along X so the pleated stone lappet drapes as a broad sculpted ribbon!
+    const lp = lappetGeo.getAttribute('position')
+    for (let i = 0; i < lp.count; i++) {
+      const y = lp.getY(i)
+      const t = THREE.MathUtils.clamp((10.65 - y) / 5.1, 0, 1)
+      const center = lappetCurve.getPoint(t)
+      const dx = lp.getX(i) - center.x
+      const dz = lp.getZ(i) - center.z
+      const taper = 1.0 - t * 0.16
+      lp.setX(i, center.x + dx * 0.42)
+      lp.setZ(i, center.z + dz * 1.18 * taper)
+    }
+    lappetGeo.computeVertexNormals()
+    const lappet = new THREE.Mesh(lappetGeo, nemesMatDouble)
     lappet.castShadow = !low
     lappet.receiveShadow = true
     sphinx.add(lappet)
   }
 
   // Braided Stone Nemes Rear Cue resting down the back of the neck
-  const cue = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 1.05, 5.4, 10), nemesMatDouble)
+  const cue = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 1.05, 5.4, 12), nemesMatDouble)
   cue.position.set(10.1, 11.2, 0)
   cue.rotation.z = 0.28
   cue.castShadow = !low
   sphinx.add(cue)
 
-  // Royal Carved Uraeus Cobra Crest on the forehead (weathered gilded stone + subtle burnished antique gold hood!)
-  const uraeus = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 1.25, 6, 10), mats.sphinxStone)
-  uraeus.position.set(17.45, 17.35, 0)
-  uraeus.rotation.z = -0.20
-  const hood = new THREE.Mesh(new THREE.SphereGeometry(0.52, 10, 8), mats.electrumGold)
-  hood.scale.set(0.42, 1.15, 1.22)
-  hood.position.set(17.72, 17.55, 0)
-  sphinx.add(uraeus, hood)
+  // Royal Sculpted S-Curved Cobra Uraeus Crest on the brow diadem (replaces round gold ball!)
+  const uraeusBodyCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(16.85, 18.25, 0),
+    new THREE.Vector3(17.48, 17.85, 0),
+    new THREE.Vector3(17.66, 17.08, 0),
+    new THREE.Vector3(18.02, 17.32, 0),
+    new THREE.Vector3(17.98, 17.92, 0),
+    new THREE.Vector3(18.26, 18.02, 0),
+  ])
+  const uraeusBody = new THREE.Mesh(new THREE.TubeGeometry(uraeusBodyCurve, 18, 0.22, 8, false), mats.electrumGold)
+  uraeusBody.castShadow = !low
+  // Flared cobra hood shield behind the rearing cobra neck
+  const hoodShape = new THREE.Shape()
+  hoodShape.moveTo(0, -0.58)
+  hoodShape.bezierCurveTo(0.46, -0.42, 0.62, 0.14, 0.42, 0.56)
+  hoodShape.bezierCurveTo(0.24, 0.84, -0.24, 0.84, -0.42, 0.56)
+  hoodShape.bezierCurveTo(-0.62, 0.14, -0.46, -0.42, 0, -0.58)
+  const cobraHoodGeo = new THREE.ExtrudeGeometry(hoodShape, {
+    depth: 0.16, bevelEnabled: true, bevelThickness: 0.06, bevelSize: 0.05, bevelSegments: 3,
+  })
+  cobraHoodGeo.center()
+  const cobraHood = new THREE.Mesh(cobraHoodGeo, mats.electrumGold)
+  cobraHood.rotation.y = Math.PI / 2
+  cobraHood.rotation.z = -0.12
+  cobraHood.position.set(17.96, 17.56, 0)
+  cobraHood.castShadow = !low
+  const cobraHead = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), mats.electrumGold)
+  cobraHead.scale.set(1.45, 0.82, 0.95)
+  cobraHead.position.set(18.26, 18.00, 0)
+  sphinx.add(uraeusBody, cobraHood, cobraHead)
 }
 
 // Towering Carved Red Aswan Granite Obelisk with stepped plinth & blazing Electrum Gold Pyramidion Tip!

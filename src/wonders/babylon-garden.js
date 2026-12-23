@@ -725,7 +725,7 @@ export function createBabylonGarden(scene, { quality = 'balanced', maxAnisotropy
   const low = quality === 'low'
   const daylight = { value: 0 }
 
-  const mats = createBabylonMaterials(maxAnisotropy, daylight)
+  const mats = createBabylonMaterials(maxAnisotropy, daylight, { quality })
   const batches = new Map()
   const mistOrigins = []
 
@@ -907,6 +907,7 @@ export function createBabylonGarden(scene, { quality = 'balanced', maxAnisotropy
     const veil = new THREE.Mesh(fallGeo, mats.waterfall)
     veil.position.set(x, lower + 0.24, front + 0.66)
     veil.renderOrder = 2
+    veil.userData.skipGtao = true
     world.add(veil)
 
     mistOrigins.push({ x, y: lower + 0.34, z: front + 0.66 + run, width })
@@ -1221,6 +1222,7 @@ export function createBabylonGarden(scene, { quality = 'balanced', maxAnisotropy
     const isFire = material === mats.fire
     mesh.receiveShadow = !isFire
     mesh.castShadow = !low && !isFire
+    if (isFire) mesh.userData.skipGtao = true
     for (const [i, item] of elements.entries()) {
       dummy.position.set(item.x, item.y, item.z)
       dummy.rotation.set(item.rx, item.ry, item.rz)
@@ -1236,9 +1238,11 @@ export function createBabylonGarden(scene, { quality = 'balanced', maxAnisotropy
   }
 
   const mist = createWaterfallMist(mistOrigins, daylight, low)
+  mist.points.userData.skipGtao = true
   world.add(mist.points)
 
   return {
+    mats,
     update(time) {
       daylight.value = Number.isFinite(time) ? time : 0
     },

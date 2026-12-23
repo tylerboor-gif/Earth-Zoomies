@@ -45,7 +45,7 @@ function islandHeight(x, z) {
 }
 
 function aegeanSkyDome() {
-  const geo = new THREE.SphereGeometry(16, 48, 28)
+  const geo = new THREE.SphereGeometry(3400, 48, 28)
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -118,6 +118,7 @@ function aegeanSkyDome() {
   const mesh = new THREE.Mesh(geo, mat)
   mesh.frustumCulled = false
   mesh.renderOrder = -100
+  mesh.userData.skipGtao = true
   return mesh
 }
 
@@ -440,6 +441,7 @@ function createPilotWaterSpray(low) {
   const points = new THREE.Points(geo, mat)
   points.frustumCulled = false
   points.renderOrder = 4
+  points.userData.skipGtao = true
   points.name = 'Pilot Aegean sea spray'
 
   let cursor = 0
@@ -509,7 +511,7 @@ function createPilotWaterSpray(low) {
 }
 
 // Lush Stratified Mediterranean Karst Limestone, Olive Maquis Scrub, Dry Golden Grass & Ancient Cobblestone Harbor Town Ground!
-function createIslandTerrain() {
+function createIslandTerrain(mats) {
   const axis = (inner, outer, fine, coarse) => {
     const pts = []
     for (let a = -outer; a < -inner; a += coarse) pts.push(a)
@@ -520,12 +522,14 @@ function createIslandTerrain() {
   const xs = axis(280, 1180, 6.5, 30)
   const zs = axis(300, 1180, 6.5, 30)
   const positions = []
+  const uvs = []
   const indices = []
   for (let row = 0; row < zs.length; row++) {
     for (let col = 0; col < xs.length; col++) {
       const x = xs[col]
       const z = zs[row]
       positions.push(x, islandHeight(x, z), z)
+      uvs.push(x * 0.042, z * 0.042)
       if (!row || !col) continue
       const d = row * xs.length + col
       const a = d - xs.length - 1
@@ -534,10 +538,20 @@ function createIslandTerrain() {
   }
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
   geo.setIndex(indices)
   geo.computeVertexNormals()
 
-  const mat = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0.01 })
+  const karst = mats?.karstPbr
+  const mat = new THREE.MeshStandardMaterial({
+    normalMap: karst ? karst.normalMap : null,
+    normalScale: new THREE.Vector2(1.25, 1.25),
+    roughnessMap: karst ? karst.roughnessMap : null,
+    roughness: karst ? 1.0 : 0.95,
+    metalness: 0.01,
+    envMapIntensity: 0.48,
+  })
+  mat.customProgramCacheKey = () => 'rhodes-island-pbr-v2'
   mat.onBeforeCompile = shader => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vLandPos;\nvarying vec3 vLandNorm;')
@@ -638,38 +652,117 @@ function createTriremeHullGeometry() {
   return geo
 }
 
-// Classical Greek Triremes with sculpted cedar hulls, curved swan-neck sterns, striped woven sails & open-water patrol lanes!
+// Classical Greek Triremes (triple-bladed bronze ram, carved aphlaston stern plume, contoured planked deck,
+// quarterdeck canopy, twin steering oars, taut rigging & convex hoplite shields) + double-ended Aegean kaiki skiffs!
 function createTriremes(group, mats, low) {
   const hullGeo = createTriremeHullGeometry()
+
+  // Contoured planked fighting deck fitted cleanly inside the trireme sheer curve
+  const dSegZ = 18
+  const deckPos = [], deckIdx = []
+  for (let iz = 0; iz <= dSegZ; iz++) {
+    const t = iz / dSegZ
+    const z = THREE.MathUtils.lerp(-7.8, 7.9, t)
+    const beam = Math.sin(Math.pow(t, 0.86) * Math.PI) * 1.72
+    const sheer = Math.pow(Math.abs(t - 0.52) * 2.0, 2.4) * 0.72 + (1 - t) * 0.25
+    const y = 1.18 + sheer
+    for (let ix = 0; ix <= 4; ix++) {
+      const u = (ix / 4) * 2 - 1
+      deckPos.push(u * beam, y + (1 - u * u) * 0.08, z)
+      if (iz > 0 && ix > 0) {
+        const d = iz * 5 + ix
+        deckIdx.push(d - 6, d - 5, d - 1, d - 1, d - 5, d)
+      }
+    }
+  }
+  const deckGeo = new THREE.BufferGeometry()
+  deckGeo.setAttribute('position', new THREE.Float32BufferAttribute(deckPos, 3))
+  deckGeo.setIndex(deckIdx)
+  deckGeo.computeVertexNormals()
+
+  // Raised gunwale / outrigger rowing rails (parexeiresia) along port & starboard
+  const makeRail = side => {
+    const pts = []
+    for (let i = 0; i <= 14; i++) {
+      const t = i / 14
+      const z = THREE.MathUtils.lerp(-7.9, 8.0, t)
+      const beam = Math.sin(Math.pow(t, 0.86) * Math.PI) * 1.94
+      const sheer = Math.pow(Math.abs(t - 0.52) * 2.0, 2.4) * 0.90 + (1 - t) * 0.34
+      pts.push(new THREE.Vector3(side * beam, 1.32 + sheer, z))
+    }
+    return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 18, 0.095, 6, false)
+  }
+  const railLGeo = makeRail(-1)
+  const railRGeo = makeRail(1)
+
+  // Graceful Greek Aphlaston (fanned curving swan-neck stern crest)
   const sternCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(0, 1.35, -7.8),
-    new THREE.Vector3(0, 2.55, -8.8),
-    new THREE.Vector3(0, 3.65, -8.5),
-    new THREE.Vector3(0, 4.15, -7.6),
+    new THREE.Vector3(0, 2.55, -8.85),
+    new THREE.Vector3(0, 3.85, -8.55),
+    new THREE.Vector3(0, 4.45, -7.45),
   ])
-  const sternPostGeo = new THREE.TubeGeometry(sternCurve, 14, 0.24, 7, false)
+  const sternPostGeo = new THREE.TubeGeometry(sternCurve, 14, 0.20, 7, false)
+  const aphlastonRibGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 3.45, -8.65),
+    new THREE.Vector3(0, 4.35, -8.35),
+    new THREE.Vector3(0, 4.90, -7.20),
+  ]), 10, 0.075, 6, false)
 
-  const prowGeo = new THREE.ConeGeometry(0.55, 3.4, 6)
-  prowGeo.rotateX(Math.PI / 2)
+  // Triple-bladed cast-bronze Trireme Battering Ram (embolon) + bow forecastle stempost
+  const ramBodyGeo = new THREE.BoxGeometry(0.62, 0.72, 2.85)
+  const ramBladeGeo = new THREE.BoxGeometry(0.95, 0.14, 2.95)
+  const bowPostGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 1.05, 8.2),
+    new THREE.Vector3(0, 2.15, 8.85),
+    new THREE.Vector3(0, 3.05, 8.65),
+  ]), 10, 0.16, 7, false)
+  const eyeBossGeo = new THREE.CylinderGeometry(0.32, 0.34, 0.08, 12)
+  eyeBossGeo.rotateZ(Math.PI / 2)
 
-  const sailGeo = new THREE.PlaneGeometry(7.6, 6.6, 10, 8)
+  // Quarterdeck Captain's Sun-Canopy Pavilion
+  const canopyPostGeo = new THREE.CylinderGeometry(0.055, 0.065, 1.95, 6)
+  const qArch = new THREE.Shape()
+  qArch.moveTo(-1.12, 0)
+  qArch.quadraticCurveTo(0, 0.44, 1.12, 0)
+  qArch.lineTo(1.02, -0.10)
+  qArch.quadraticCurveTo(0, 0.30, -1.02, -0.10)
+  qArch.closePath()
+  const canopyRoofGeo = new THREE.ExtrudeGeometry(qArch, { depth: 2.65, bevelEnabled: false, curveSegments: 8 })
+  canopyRoofGeo.translate(0, 0, -1.325)
+
+  // Twin Stern Steering Oars (Pedalia)
+  const rudderShaftGeo = new THREE.CylinderGeometry(0.06, 0.07, 4.6, 6)
+  const rudderBladeGeo = new THREE.BoxGeometry(0.06, 1.45, 0.48)
+
+  // Billowing striped square sail + curved yardarm + lower boom + mast + stays
+  const sailGeo = new THREE.PlaneGeometry(7.6, 6.4, 12, 10)
   const sPos = sailGeo.getAttribute('position')
   for (let i = 0; i < sPos.count; i++) {
     const x = sPos.getX(i), y = sPos.getY(i)
-    const billow = Math.cos((x / 3.8) * (Math.PI * 0.5)) * Math.cos((y / 3.3) * (Math.PI * 0.5)) * 1.55
-    sPos.setZ(i, billow)
+    const billow = Math.cos((x / 3.8) * (Math.PI * 0.5)) * Math.cos((y / 3.2) * (Math.PI * 0.48)) * 1.60
+    sPos.setZ(i, billow + Math.sin(y * 1.4) * 0.03)
   }
   sailGeo.computeVertexNormals()
 
-  const mastGeo = new THREE.CylinderGeometry(0.11, 0.16, 9.4, 6)
-  const yardGeo = new THREE.CylinderGeometry(0.08, 0.08, 8.2, 6)
-  yardGeo.rotateZ(Math.PI / 2)
-  const oarGeo = new THREE.CylinderGeometry(0.04, 0.06, 4.6, 4)
-  oarGeo.rotateZ(Math.PI / 2)
-  const shieldGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.08, 10)
-  shieldGeo.rotateZ(Math.PI / 2)
+  const mastGeo = new THREE.CylinderGeometry(0.11, 0.17, 9.8, 8)
+  const yardCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-4.2, -0.16, 0),
+    new THREE.Vector3(0, 0.14, 0),
+    new THREE.Vector3(4.2, -0.16, 0),
+  ])
+  const yardGeo = new THREE.TubeGeometry(yardCurve, 12, 0.075, 6, false)
+  const boomGeo = new THREE.CylinderGeometry(0.055, 0.055, 7.6, 6)
+  boomGeo.rotateZ(Math.PI / 2)
+  const stayGeo = new THREE.CylinderGeometry(0.024, 0.024, 1, 5)
 
-  const wakeGeo = new THREE.PlaneGeometry(6.2, 20.5)
+  const oarGeo = new THREE.CylinderGeometry(0.038, 0.058, 4.9, 5)
+  oarGeo.rotateZ(Math.PI / 2)
+  // Convex classical bronze Hoplite Aspis shield dome
+  const shieldGeo = new THREE.SphereGeometry(0.46, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.45)
+  shieldGeo.rotateZ(-Math.PI / 2)
+
+  const wakeGeo = new THREE.PlaneGeometry(6.6, 21.0)
   wakeGeo.rotateX(-Math.PI / 2)
   const wakeMat = new THREE.ShaderMaterial({
     transparent: true,
@@ -690,9 +783,27 @@ function createTriremes(group, mats, low) {
     `,
   })
 
-  const hullMat = new THREE.MeshStandardMaterial({ color: '#54351e', roughness: 0.86, side: THREE.DoubleSide })
-  const deckMat = new THREE.MeshStandardMaterial({ color: '#825c3a', roughness: 0.84 })
-  const bronzeRamMat = new THREE.MeshStandardMaterial({ color: '#c99346', metalness: 0.78, roughness: 0.38 })
+  const hullMat = new THREE.MeshStandardMaterial({
+    color: '#5a3a22',
+    normalMap: mats?.barkPbr ? mats.barkPbr.normalMap : null,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    roughness: 0.86,
+    side: THREE.DoubleSide,
+  })
+  const deckMat = new THREE.MeshStandardMaterial({ color: '#8f6742', roughness: 0.86 })
+  const bronzeRamMat = new THREE.MeshStandardMaterial({ color: '#d49e4e', metalness: 0.82, roughness: 0.34 })
+  const ropeMat = new THREE.MeshStandardMaterial({ color: '#bda37a', roughness: 0.94 })
+  const eyeWhiteMat = new THREE.MeshStandardMaterial({ color: '#f0e6d2', roughness: 0.72 })
+  const crimsonMat = new THREE.MeshStandardMaterial({ color: '#942820', roughness: 0.82, side: THREE.DoubleSide })
+
+  const makeStay = (a, b) => {
+    const dir = b.clone().sub(a)
+    const mesh = new THREE.Mesh(stayGeo, ropeMat)
+    mesh.scale.set(1, dir.length(), 1)
+    mesh.position.copy(a).add(b).multiplyScalar(0.5)
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize())
+    return mesh
+  }
 
   const ships = []
   // Keep every sea patrol strictly in open deep Aegean water (north of z = -110), well clear of all headlands & coastal rocks!
@@ -709,34 +820,106 @@ function createTriremes(group, mats, low) {
     const ship = new THREE.Group()
     const hull = new THREE.Mesh(hullGeo, hullMat)
     hull.castShadow = !low
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.22, 13.0), deckMat)
-    deck.position.y = 1.28
-    const ram = new THREE.Mesh(prowGeo, bronzeRamMat)
-    ram.position.set(0, 0.56, 9.5)
+    hull.receiveShadow = true
+    const deck = new THREE.Mesh(deckGeo, deckMat)
+    deck.receiveShadow = true
+    const railL = new THREE.Mesh(railLGeo, bronzeRamMat)
+    const railR = new THREE.Mesh(railRGeo, bronzeRamMat)
+
+    // Triple-bladed bronze ram (embolon) + bow forecastle stempost + painted apotropaic eyes
+    const ramGroup = new THREE.Group()
+    ramGroup.position.set(0, 0.42, 8.95)
+    const ramCore = new THREE.Mesh(ramBodyGeo, bronzeRamMat)
+    ramGroup.add(ramCore)
+    for (const by of [-0.24, 0, 0.24]) {
+      const blade = new THREE.Mesh(ramBladeGeo, bronzeRamMat)
+      blade.position.set(0, by, 0.35)
+      ramGroup.add(blade)
+    }
+    const bowPost = new THREE.Mesh(bowPostGeo, hullMat)
+    for (const side of [-1, 1]) {
+      const eye = new THREE.Mesh(eyeBossGeo, eyeWhiteMat)
+      eye.position.set(side * 0.92, 1.38, 6.25)
+      eye.rotation.y = side * -0.35
+      ship.add(eye)
+    }
+
+    // Fanned Aphlaston sternpost ornament
     const stern = new THREE.Mesh(sternPostGeo, hullMat)
+    for (const side of [-0.32, 0, 0.32]) {
+      const rib = new THREE.Mesh(aphlastonRibGeo, bronzeRamMat)
+      rib.position.x = side
+      rib.rotation.z = side * -0.45
+      ship.add(rib)
+    }
+
+    // Quarterdeck Captain's Canopy & Twin Stern Steering Oars
+    const qGroup = new THREE.Group()
+    qGroup.position.set(0, 1.48, -5.0)
+    for (const px of [-0.95, 0.95]) {
+      for (const pz of [-1.1, 1.1]) {
+        const post = new THREE.Mesh(canopyPostGeo, hullMat)
+        post.position.set(px, 0.95, pz)
+        qGroup.add(post)
+      }
+    }
+    const qRoof = new THREE.Mesh(canopyRoofGeo, crimsonMat)
+    qRoof.position.y = 1.98
+    qGroup.add(qRoof)
+    ship.add(qGroup)
+
+    for (const side of [-1, 1]) {
+      const rudder = new THREE.Group()
+      rudder.position.set(side * 1.12, 1.75, -6.55)
+      rudder.rotation.set(0.68, side * -0.10, side * 0.14)
+      const rShaft = new THREE.Mesh(rudderShaftGeo, hullMat)
+      rShaft.position.y = -1.45
+      const rBlade = new THREE.Mesh(rudderBladeGeo, bronzeRamMat)
+      rBlade.position.y = -3.35
+      rudder.add(rShaft, rBlade)
+      ship.add(rudder)
+    }
+
+    // Tapered Mast, Curved Yardarm, Lower Boom, Billowing Striped Sail & Rigging Stays
     const mast = new THREE.Mesh(mastGeo, hullMat)
-    mast.position.set(0, 5.1, 0.4)
+    mast.position.set(0, 5.4, 0.55)
+    mast.castShadow = !low
     const yard = new THREE.Mesh(yardGeo, hullMat)
-    yard.position.set(0, 8.6, 0.4)
+    yard.position.set(0, 8.85, 0.68)
+    const boom = new THREE.Mesh(boomGeo, hullMat)
+    boom.position.set(0, 2.55, 0.68)
     const sail = new THREE.Mesh(sailGeo, mats.sailMats[r.sail % 3])
-    sail.position.set(0, 5.4, 0.65)
+    sail.position.set(0, 5.72, 0.78)
     sail.castShadow = !low
+
+    const mastTop = new THREE.Vector3(0, 9.95, 0.55)
+    ship.add(
+      makeStay(mastTop, new THREE.Vector3(0, 2.85, 8.65)),
+      makeStay(mastTop, new THREE.Vector3(0, 3.85, -7.85)),
+      makeStay(mastTop, new THREE.Vector3(-1.88, 1.38, 0.2)),
+      makeStay(mastTop, new THREE.Vector3(1.88, 1.38, 0.2)),
+      makeStay(mastTop, new THREE.Vector3(-3.55, 8.80, 0.68)),
+      makeStay(mastTop, new THREE.Vector3(3.55, 8.80, 0.68)),
+    )
+
     const wake = new THREE.Mesh(wakeGeo, wakeMat)
     wake.position.set(0, 0.14, -15.5)
-    ship.add(hull, deck, ram, stern, mast, yard, sail, wake)
+    wake.userData.skipGtao = true
+    ship.add(hull, deck, railL, railR, ramGroup, bowPost, stern, mast, yard, boom, sail, wake)
 
     const oars = []
     for (const side of [-1, 1]) {
       for (let o = -3; o <= 3; o++) {
         const oar = new THREE.Mesh(oarGeo, hullMat)
-        oar.position.set(side * 2.55, 0.45, o * 1.48)
+        oar.position.set(side * 2.62, 0.52, o * 1.48)
         oar.rotation.z = side * -0.22
         ship.add(oar)
         oars.push({ oar, side, offset: o * 0.22 })
 
         if (o % 2 === 0) {
           const shield = new THREE.Mesh(shieldGeo, bronzeRamMat)
-          shield.position.set(side * 1.42, 1.48, o * 1.55)
+          shield.position.set(side * 1.72, 1.65, o * 1.55)
+          if (side < 0) shield.rotation.y = Math.PI
           ship.add(shield)
         }
       }
@@ -746,24 +929,65 @@ function createTriremes(group, mats, low) {
     ships.push({ ...r, ship, oars, phase: r.phase ?? idx * 1.7 })
   }
 
-  // Moored wooden Aegean fishing skiffs gently bobbing along the southern Mandraki waterfront quay!
-  const skiffHullGeo = new THREE.CylinderGeometry(0.75, 0.42, 6.2, 10, 1)
-  skiffHullGeo.rotateX(Math.PI / 2)
-  skiffHullGeo.scale(1.15, 0.58, 1.0)
-  const skiffTrimMat = new THREE.MeshStandardMaterial({ color: '#1f5e8a', roughness: 0.80 })
+  // Sculpted double-ended wooden Aegean fishing skiffs (kaiki) gently bobbing along the Mandraki waterfront quay!
+  const kSegZ = 14, kSegU = 10
+  const kPos = [], kIdx = []
+  const kBeam = t => Math.sin(Math.pow(t, 0.90) * Math.PI) * 1.05
+  const kSheer = t => Math.pow(Math.abs(t - 0.5) * 2, 2.2) * 0.68
+  for (let iz = 0; iz <= kSegZ; iz++) {
+    const t = iz / kSegZ
+    const z = THREE.MathUtils.lerp(-3.4, 3.4, t)
+    const beam = kBeam(t), sheer = kSheer(t)
+    for (let iu = 0; iu <= kSegU; iu++) {
+      const u = (iu / kSegU) * 2 - 1
+      const ang = u * Math.PI * 0.5
+      kPos.push(Math.sin(ang) * beam, -0.14 + (1 - Math.cos(ang)) * 0.72 + sheer, z)
+      if (iz > 0 && iu > 0) {
+        const d = iz * (kSegU + 1) + iu
+        kIdx.push(d - (kSegU + 1) - 1, d - (kSegU + 1), d - 1, d - 1, d - (kSegU + 1), d)
+      }
+    }
+  }
+  const skiffHullGeo = new THREE.BufferGeometry()
+  skiffHullGeo.setAttribute('position', new THREE.Float32BufferAttribute(kPos, 3))
+  skiffHullGeo.setIndex(kIdx)
+  skiffHullGeo.computeVertexNormals()
+
+  const skiffDeckGeo = new THREE.BoxGeometry(1.32, 0.08, 4.4)
+  const skiffBenchGeo = new THREE.BoxGeometry(1.52, 0.08, 0.30)
+  const skiffStemGeo = new THREE.CylinderGeometry(0.055, 0.075, 1.35, 6)
+  const skiffMastGeo = new THREE.CylinderGeometry(0.045, 0.065, 4.2, 6)
+  const skiffSparGeo = new THREE.CylinderGeometry(0.038, 0.045, 5.2, 5)
+  const skiffBlueMat = new THREE.MeshStandardMaterial({ color: '#1f5e8a', roughness: 0.78, side: THREE.DoubleSide })
+  const skiffWhiteMat = new THREE.MeshStandardMaterial({ color: '#e6dcc8', roughness: 0.82, side: THREE.DoubleSide })
   const mooredSkiffs = []
   for (let i = 0; i < (low ? 5 : 10); i++) {
     const sx = -68 + i * 15.2
     if (Math.abs(sx) < 16) continue
     const skiff = new THREE.Group()
-    const body = new THREE.Mesh(skiffHullGeo, i % 2 === 0 ? deckMat : hullMat)
-    body.position.y = 0.25
+    const body = new THREE.Mesh(skiffHullGeo, i % 3 === 0 ? skiffWhiteMat : (i % 3 === 1 ? skiffBlueMat : hullMat))
     body.castShadow = !low
-    const trim = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.16, 4.8), skiffTrimMat)
-    trim.position.y = 0.56
-    const mastPole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 4.2, 5), hullMat)
-    mastPole.position.set(0, 2.2, 0.4)
-    skiff.add(body, trim, mastPole)
+    body.receiveShadow = true
+    const floorBoard = new THREE.Mesh(skiffDeckGeo, deckMat)
+    floorBoard.position.y = 0.24
+    const stemBow = new THREE.Mesh(skiffStemGeo, deckMat)
+    stemBow.position.set(0, 1.05, 3.25)
+    stemBow.rotation.x = 0.22
+    const stemStern = new THREE.Mesh(skiffStemGeo, deckMat)
+    stemStern.position.set(0, 0.98, -3.25)
+    stemStern.rotation.x = -0.20
+    const mastPole = new THREE.Mesh(skiffMastGeo, hullMat)
+    mastPole.position.set(0, 2.25, 0.45)
+    const furledSpar = new THREE.Mesh(skiffSparGeo, mats.sailMats[i % 2])
+    furledSpar.position.set(0.18, 0.88, -0.35)
+    furledSpar.rotation.set(Math.PI / 2 - 0.14, 0, 0.08)
+    skiff.add(body, floorBoard, stemBow, stemStern, mastPole, furledSpar)
+    for (const bz of [-1.45, 0.0, 1.45]) {
+      const bench = new THREE.Mesh(skiffBenchGeo, deckMat)
+      bench.position.set(0, 0.56, bz)
+      bench.scale.x = bz === 0 ? 1.08 : 0.82
+      skiff.add(bench)
+    }
     skiff.position.set(sx, 0.05, 73.2 + (i % 2) * 1.4)
     skiff.rotation.y = (i % 3 - 1) * 0.16
     group.add(skiff)
@@ -1373,6 +1597,7 @@ function createSeagulls(low) {
   })
   const mesh = new THREE.Mesh(geo, mat)
   mesh.frustumCulled = false
+  mesh.userData.skipGtao = true
   mesh.name = 'Aegean seagulls'
   return mesh
 }
@@ -1393,7 +1618,7 @@ export function createRhodesHarbor(scene, mats, { quality = 'balanced' } = {}) {
   const sky = aegeanSkyDome()
   const sea = aegeanSeaMesh()
   const spray = createPilotWaterSpray(low)
-  const land = createIslandTerrain()
+  const land = createIslandTerrain(mats)
   const gulls = createSeagulls(low)
   group.add(sky, sea, spray.points, land, gulls)
 

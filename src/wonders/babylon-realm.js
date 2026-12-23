@@ -1,9 +1,15 @@
 import * as THREE from 'three'
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js'
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
+import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js'
 import { Cartesian3, Matrix4, Transforms } from 'cesium'
 import { BABYLON, RETURN_GATE } from './babylon-layout.js'
 import { createBabylonGarden } from './babylon-garden.js'
-import { createBabylonLandscape } from './babylon-landscape.js'
+import { createBabylonLandscape, BABYLON_SUN } from './babylon-landscape.js'
 
 function detectSoftwareGl() {
   try {
@@ -17,6 +23,82 @@ function detectSoftwareGl() {
   } catch {
     return false
   }
+}
+
+// Custom Mesopotamian Golden-Hour Sky & Warm Alluvial Bounce PMREM IBL Environment synced to BABYLON_SUN!
+function createMesopotamianEnvTexture(renderer) {
+  const pmrem = new THREE.PMREMGenerator(renderer)
+  const envScene = new THREE.Scene()
+  const skyGeo = new THREE.SphereGeometry(20, 32, 16)
+  const skyMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    uniforms: { uSun: { value: BABYLON_SUN } },
+    vertexShader: `varying vec3 vDir; void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `
+      uniform vec3 uSun;
+      varying vec3 vDir;
+      void main() {
+        vec3 sunDir = normalize(uSun);
+        float y = vDir.y;
+        float towardSun = max(dot(vDir, sunDir), 0.0);
+        vec3 zenith = vec3(0.09, 0.27, 0.54);
+        vec3 horizon = vec3(0.92, 0.72, 0.48);
+        vec3 oasisBounce = vec3(0.42, 0.34, 0.20);
+        vec3 col = y >= 0.0
+          ? mix(horizon, zenith, smoothstep(0.0, 0.72, y))
+          : mix(horizon * 0.72, oasisBounce, smoothstep(0.0, -0.45, y));
+        col += vec3(1.80, 1.12, 0.48) * pow(towardSun, 12.0);
+        col += vec3(6.2, 4.2, 2.0) * pow(towardSun, 90.0);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  })
+  const envMesh = new THREE.Mesh(skyGeo, skyMat)
+  envScene.add(envMesh)
+  const target = pmrem.fromScene(envScene, 0.03)
+  skyGeo.dispose()
+  skyMat.dispose()
+  pmrem.dispose()
+  return target
+}
+
+// Subtle Filmic Mesopotamian Split-Tone Color Grade (runs cleanly after ACES OutputPass)
+const MesopotamianGradeShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: `
+    uniform sampler2D tDiffuse;
+    varying vec2 vUv;
+    void main() {
+      vec4 tex = texture2D(tDiffuse, vUv);
+      vec3 col = tex.rgb;
+      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+
+      // Warm amber sunlit limestone & deep cool turquoise-lapis shadow split-tone
+      vec3 shadowTint = vec3(0.94, 0.99, 1.05);
+      vec3 highTint = vec3(1.03, 1.00, 0.94);
+      col *= mix(shadowTint, highTint, smoothstep(0.14, 0.78, luma));
+      col = mix(col, col * col * (3.0 - 2.0 * col), 0.13);
+
+      // Gentle saturation lift so glazed lapis bricks, golden cupolas & lush hanging gardens sing
+      float g = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(vec3(g), col, 1.07);
+
+      vec2 p = vUv * 2.0 - 1.0;
+      float vig = 1.0 - smoothstep(0.76, 1.56, length(p)) * 0.17;
+      col *= vig;
+
+      gl_FragColor = vec4(clamp(col, 0.0, 1.0), tex.a);
+    }
+  `,
 }
 
 // Shimmering desert-mirage return gate framed by counter-rotating celestial gold rings.
@@ -62,6 +144,7 @@ function createReturnMirage() {
   const discGeo = new THREE.PlaneGeometry(2 * RETURN_GATE.radiusX, 2 * RETURN_GATE.radiusY)
   const disc = new THREE.Mesh(discGeo, portalMaterial)
   disc.renderOrder = 3
+  disc.userData.skipGtao = true
 
   const ringMat = new THREE.MeshStandardMaterial({
     color: '#f2c15a',
@@ -100,8 +183,9 @@ function createReturnMirage() {
 export class BabylonRealm {
   constructor(container, quality) {
     this.isSoftwareGl = detectSoftwareGl()
+    this.contextLost = false
     this.scene = new THREE.Scene()
-    this.camera = new THREE.PerspectiveCamera(44, 1, 0.14, 3400)
+    this.camera = new THREE.PerspectiveCamera(44, 1, 0.16, 3800)
     this.look = new THREE.Vector3()
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
@@ -109,22 +193,27 @@ export class BabylonRealm {
     })
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.12
+    this.renderer.toneMappingExposure = 1.02
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
-    this.renderer.shadowMap.autoUpdate = false
+    this.renderer.shadowMap.autoUpdate = true
     this.canvas = this.renderer.domElement
     this.canvas.className = 'wonder-scene'
     this.canvas.setAttribute('aria-label', BABYLON.name)
     this.container = container
 
-    // Warm procedural IBL reflection map so beaten gold, patina bronze & glazed lapis bricks gleam naturally.
-    const pmrem = new THREE.PMREMGenerator(this.renderer)
-    const roomEnv = new RoomEnvironment()
-    this.envTarget = pmrem.fromScene(roomEnv, 0.04)
+    this.onContextLost = event => {
+      event.preventDefault()
+      this.contextLost = true
+    }
+    this.onContextRestored = () => {
+      this.contextLost = false
+    }
+    this.canvas.addEventListener('webglcontextlost', this.onContextLost, false)
+    this.canvas.addEventListener('webglcontextrestored', this.onContextRestored, false)
+
+    this.envTarget = createMesopotamianEnvTexture(this.renderer)
     this.scene.environment = this.envTarget.texture
-    this.scene.environmentIntensity = 0.62
-    roomEnv.dispose()
-    pmrem.dispose()
+    this.scene.environmentIntensity = 0.50
 
     this.inverse = Matrix4.inverseTransformation(
       Transforms.eastNorthUpToFixedFrame(Cartesian3.fromDegrees(BABYLON.lon, BABYLON.lat, BABYLON.base)),
@@ -134,20 +223,83 @@ export class BabylonRealm {
 
     const maxAnisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 4)
     this.garden = createBabylonGarden(this.scene, { quality, maxAnisotropy })
-    this.landscape = createBabylonLandscape(this.scene, { quality })
+    this.landscape = createBabylonLandscape(this.scene, { quality, mats: this.garden.mats })
     this.exit = createReturnMirage()
     this.scene.add(this.exit.group)
+
+    this.composer = null
+    this.gtaoPass = null
+    this.bloomPass = null
+    this.gradePass = null
+    this.smaaPass = null
+    if (!this.isSoftwareGl) {
+      this.composer = new EffectComposer(this.renderer)
+      this.composer.addPass(new RenderPass(this.scene, this.camera))
+
+      // Ground-Truth Ambient Occlusion for deep colonnade, archway, step & foliage crevice contact shadows!
+      const gtaoPass = new GTAOPass(this.scene, this.camera, 1280, 720)
+      gtaoPass.output = GTAOPass.OUTPUT.Default
+      gtaoPass.blendIntensity = 0.76
+      gtaoPass.updateGtaoMaterial({
+        radius: 1.65,
+        distanceExponent: 1.7,
+        thickness: 2.2,
+        distanceFallOff: 0.9,
+        scale: 1.0,
+        samples: quality === 'high' ? 16 : 12,
+      })
+      gtaoPass.updatePdMaterial({
+        lumaPhi: 10,
+        depthPhi: 2.2,
+        normalPhi: 3.2,
+        radius: 6,
+        radiusExponent: 2,
+        rings: 2,
+        samples: 12,
+      })
+      const origOverrideVis = gtaoPass._overrideVisibility.bind(gtaoPass)
+      gtaoPass._overrideVisibility = () => {
+        origOverrideVis()
+        this.scene.traverse(obj => {
+          if (obj.visible && obj.userData?.skipGtao) {
+            obj.visible = false
+            gtaoPass._visibilityCache.push(obj)
+          }
+        })
+      }
+      this.gtaoPass = gtaoPass
+      this.composer.addPass(gtaoPass)
+
+      // Tight HDR Bloom strictly for gilded cupolas, flickering brazier flames & Euphrates sun glints
+      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(1280, 720), 0.16, 0.46, 1.04)
+      this.composer.addPass(this.bloomPass)
+
+      this.smaaPass = new SMAAPass()
+      this.composer.addPass(this.smaaPass)
+
+      this.composer.addPass(new OutputPass())
+
+      this.gradePass = new ShaderPass(MesopotamianGradeShader)
+      this.composer.addPass(this.gradePass)
+    }
+
     this.setQuality(quality)
     container.append(this.canvas)
   }
 
   setQuality(quality) {
     this.quality = quality
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl && quality !== 'low'
+    const low = quality === 'low' || quality === 0
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && !low
     this.renderer.shadowMap.needsUpdate = this.renderer.shadowMap.enabled
+    if (this.gtaoPass) this.gtaoPass.enabled = !low
+    if (this.bloomPass) this.bloomPass.enabled = !low
+    if (this.gradePass) this.gradePass.enabled = !low
+    if (this.smaaPass) this.smaaPass.enabled = !low
   }
 
   follow(eye, direction, up, fov, time, pixelScale) {
+    if (this.contextLost) return
     const matrix = this.inverse
     const output = this.vector
     Matrix4.multiplyByPoint(matrix, eye, output)
@@ -168,6 +320,11 @@ export class BabylonRealm {
       this.camera.aspect = width / height
       this.renderer.setPixelRatio(ratio)
       this.renderer.setSize(width, height, false)
+      if (this.composer) {
+        this.composer.setPixelRatio(ratio)
+        this.composer.setSize(width, height)
+        if (this.bloomPass) this.bloomPass.resolution.set(width, height)
+      }
     }
     this.camera.updateProjectionMatrix()
     this.exit.update(time)
@@ -177,13 +334,28 @@ export class BabylonRealm {
   }
 
   render() {
-    this.renderer.render(this.scene, this.camera)
+    if (this.contextLost) return
+    if (this.composer && this.bloomPass?.enabled) {
+      if (this.gtaoPass?.enabled) {
+        this.gtaoPass.gtaoMaterial.uniforms.cameraProjectionMatrix.value.copy(this.camera.projectionMatrix)
+        this.gtaoPass.gtaoMaterial.uniforms.cameraProjectionMatrixInverse.value.copy(this.camera.projectionMatrixInverse)
+        this.gtaoPass.pdMaterial.uniforms.cameraProjectionMatrixInverse.value.copy(this.camera.projectionMatrixInverse)
+      }
+      this.composer.render()
+    } else {
+      this.renderer.render(this.scene, this.camera)
+    }
   }
 
   dispose() {
-    this.garden.dispose()
+    this.canvas.removeEventListener('webglcontextlost', this.onContextLost, false)
+    this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored, false)
     this.landscape.dispose()
+    this.garden.dispose()
     this.exit.dispose()
+    this.gtaoPass?.dispose()
+    this.bloomPass?.dispose()
+    this.composer?.dispose()
     if (this.scene.environment === this.envTarget?.texture) this.scene.environment = null
     this.envTarget?.dispose()
     this.renderer.dispose()

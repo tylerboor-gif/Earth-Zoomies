@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkin } from 'three/addons/utils/SkeletonUtils.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SuburbFill } from './suburb-fill.js';
 import { WonderSkyPortals } from './wonders/wonder-sky-portal.js';
 
@@ -13,6 +14,8 @@ const ease = (start, end, value) => THREE.MathUtils.smoothstep(value, start, end
 const pilotAsset = new URL('../assets/pilot.glb', import.meta.url).href;
 const FOOT_LEVEL = -1.20;
 const UP = new THREE.Vector3(0, 1, 0);
+const SUN_WORLD_POS = new THREE.Vector3(-48, 86, 54);
+const SUN_DEFAULT_POS = new THREE.Vector3(-3, 5, 4);
 const lerp = THREE.MathUtils.lerp;
 
 function batchSuit(root) {
@@ -28,6 +31,8 @@ function batchSuit(root) {
     const { geometry, material } = parts[0];
     const mesh = new THREE.InstancedMesh(geometry, material, parts.length);
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
     mesh.frustumCulled = false;
     group.add(mesh);
     return { mesh, parts };
@@ -446,6 +451,8 @@ function loadPilot(scene, suit, renderer) {
     return { pivot, driver, links: [link(upper, driver.upper), link(forearm, driver.fore)] };
   }
 
+  let restMap = null;
+
   new GLTFLoader().load(pilotAsset, ({ scene: skin }) => {
     const links = [
       ['spine_01', suit.torso],
@@ -455,7 +462,7 @@ function loadPilot(scene, suit, renderer) {
       ['thigh_l', suit.legs[0].thigh], ['calf_l', suit.legs[0].calf],
       ['thigh_r', suit.legs[1].thigh], ['calf_r', suit.legs[1].calf],
       ['foot_l', suit.legs[0].foot], ['foot_r', suit.legs[1].foot],
-    ].map(([name, driver]) => ({ bone: skin.getObjectByName(name), driver }));
+    ].map(([name, driver]) => ({ name, bone: skin.getObjectByName(name), driver }));
     const pelvis = skin.getObjectByName('pelvis');
     if (disposed || !pelvis || links.some(({ bone }) => !bone?.isBone)) {
       release(skin);
@@ -470,6 +477,8 @@ function loadPilot(scene, suit, renderer) {
     skin.traverse(node => {
       if (!node.isMesh) return;
       node.frustumCulled = false;
+      node.castShadow = true;
+      node.receiveShadow = true;
       const { material } = node;
       if (material.map) material.map.anisotropy = textureQuality;
       if (material.name === 'Human.male_casualsuit05') applyClothWear(material, wear);
@@ -478,6 +487,7 @@ function loadPilot(scene, suit, renderer) {
         material.color.setRGB(1, .92, .84);
       }
     });
+    restMap = new Map(links.map(({ name, bone }) => [name, bone.quaternion.clone()]));
     joints = links.map(({ bone, driver }) => link(bone, driver));
     viewArms = ['l', 'r'].map((side, i) => makeViewArm(skin, side, suit.fpArms[i]));
     group.add(skin);
@@ -488,6 +498,25 @@ function loadPilot(scene, suit, renderer) {
     group,
     viewRig,
     get ready() { return Boolean(model); },
+    cloneRagdoll() {
+      if (!model || !restMap) return null;
+      const copy = cloneSkin(model);
+      copy.traverse(node => {
+        if (!node.isMesh) return;
+        node.frustumCulled = false;
+        node.castShadow = true;
+        node.receiveShadow = true;
+      });
+      const bones = {};
+      for (const [name, rest] of restMap.entries()) {
+        const bone = copy.getObjectByName(name);
+        if (bone?.isBone) {
+          bone.quaternion.copy(rest);
+          bones[name] = { bone, rest };
+        }
+      }
+      return { skin: copy, bones, flip, inverseFlip };
+    },
     update(wearAmount, firstPerson = false) {
       if (!model) return;
       wear.value = wearAmount;
@@ -697,6 +726,70 @@ function oof(audio) {
   });
 }
 
+function wilhelmScream(audio) {
+  let phase = 0;
+  let prevNoise = 0;
+  const resonance = (frequency, center, width) => 1 / (1 + ((frequency - center) / width) ** 2);
+  return soundBuffer(audio, 1.12, t => {
+    // Classic 3-stage Wilhelm scream pitch contour:
+    // sharp leap ("AAH!") -> strained high falsetto with frantic hitch -> dramatic plunging ("—AAUGH!")
+    let pitch;
+    if (t < 0.13) {
+      const u = t / 0.13;
+      pitch = 315 + 285 * (1 - (1 - u) * (1 - u));
+    } else if (t < 0.44) {
+      const u = (t - 0.13) / 0.31;
+      const hitch = -54 * Math.exp(-Math.pow((t - 0.25) / 0.032, 2));
+      pitch = 600 - 38 * u + hitch + Math.sin(t * TAU * 27) * 16;
+    } else {
+      const u = clamp((t - 0.44) / 0.62, 0, 1);
+      pitch = 562 * Math.exp(-u * 1.18) + 32 * Math.sin(t * TAU * 19) * (1 - u);
+    }
+    const tremor = 1 + Math.sin(t * TAU * 34) * 0.022;
+    const freq = Math.max(135, pitch * tremor);
+    phase += freq * TAU / audio.sampleRate;
+
+    // Vowel shifts from wide open panic "AA" -> strained "AE" -> falling "AW/UH"
+    const fallBlend = ease(0.42, 0.96, t);
+    const f1 = lerp(790, 510, fallBlend);
+    const f2 = lerp(1380, 910, fallBlend);
+    const f3 = lerp(2780, 2320, fallBlend);
+
+    let voice = 0;
+    for (let h = 1; h <= 16; h++) {
+      const harm = h * freq;
+      const formant = resonance(harm, f1, 130)
+        + 0.78 * resonance(harm, f2, 185)
+        + 0.42 * resonance(harm, f3, 290);
+      // Slight odd-harmonic grit for classic vintage film-mic scream clipping
+      const weight = (h % 2 === 1 ? 1.12 : 0.88) / Math.pow(h, 0.74);
+      voice += Math.sin(phase * h + h * 0.31) * formant * weight;
+    }
+
+    const n = Math.random() * 2 - 1;
+    const rasp = (n - prevNoise * 0.55) * (0.28 + 0.26 * ease(0.10, 0.65, t));
+    prevNoise = n;
+
+    const attack = 1 - Math.exp(-t * 68);
+    const tail = 1 - ease(0.84, 1.10, t);
+    const swell = 0.86 + 0.22 * Math.exp(-Math.pow((t - 0.34) / 0.16, 2));
+    const env = attack * tail * swell;
+    return Math.tanh((voice * 2.15 + rasp * 0.48) * env) * 0.78;
+  });
+}
+
+function splatPop(audio) {
+  let squelch = 0;
+  return soundBuffer(audio, 0.30, t => {
+    const n = Math.random() * 2 - 1;
+    squelch = squelch * 0.78 + n * 0.22;
+    const popFreq = 165 + 480 * Math.exp(-t * 36) + 210 * Math.exp(-Math.max(0, t - 0.045) * 42);
+    const bubble = Math.sin(t * TAU * popFreq) * strikeEnvelope(t, 420, 24);
+    const wet = squelch * (strikeEnvelope(t, 650, 32) + strikeEnvelope(t - 0.055, 520, 28) * 0.75);
+    return Math.tanh((bubble * 0.85 + wet * 1.45) * 1.55) * (1 - ease(0.24, 0.30, t));
+  });
+}
+
 class FlightSound {
   volume = 0.52;
   context = null;
@@ -826,6 +919,32 @@ class FlightSound {
     this.boom(.55 + strength * .45);
   }
 
+  wilhelm(strength = 1) {
+    if (this.context?.state !== 'running' || this.volume <= 0) return false;
+    this.wilhelmBuffer ??= wilhelmScream(this.context);
+    const pitch = 0.96 + Math.random() * 0.08;
+    this.play(this.wilhelmBuffer, clamp(0.62 * strength, 0.25, 0.88), 0, pitch);
+    return true;
+  }
+
+  splatMultiply(strength = 1) {
+    if (this.context?.state !== 'running' || this.volume <= 0) return;
+    this.splatBuffer ??= splatPop(this.context);
+    this.oofBuffer ??= oof(this.context);
+    this.play(this.splatBuffer, 0.56 + strength * 0.30, 0, 0.94 + Math.random() * 0.14);
+    this.play(this.splatBuffer, 0.38 + strength * 0.20, 0.06, 1.18 + Math.random() * 0.18);
+    // Comedic staggered chorus of mini-oofs as the 7 clones explode outward
+    for (let i = 0; i < 4; i++) {
+      this.play(this.oofBuffer, 0.26 + strength * 0.16, 0.04 + i * 0.065 + Math.random() * 0.03, 0.84 + Math.random() * 0.42);
+    }
+  }
+
+  cloneThud(strength = 0.4) {
+    if (this.context?.state !== 'running' || this.volume <= 0) return;
+    this.thudBuffer ??= groundThud(this.context);
+    this.play(this.thudBuffer, clamp(0.14 + strength * 0.24, 0.08, 0.42), 0, 1.05 + Math.random() * 0.45);
+  }
+
   dispose() {
     this.source?.stop();
     this.context?.close().catch(() => {});
@@ -925,6 +1044,330 @@ function createRagdoll() {
   }
 
   return { joints, blast, step, get offsetX() { return offsetX; } };
+}
+
+function createSplatClones(pilot, sound) {
+  const MAX_CLONES = 28;
+  const CLONE_LIFETIME = 54;
+  const GRAVITY = -19.5;
+  const METERS_PER_DEG_LAT = 111_195;
+
+  const root = new THREE.Group();
+  root.name = 'splat-clones-root';
+
+  // Dedicated lightweight scene for viewing exploded clones in First-Person mode too
+  const fpScene = new THREE.Scene();
+  fpScene.add(new THREE.HemisphereLight(0xcbe4ff, 0x4b5244, 0.94));
+  const fpSun = new THREE.DirectionalLight(0xfff1d6, 2.25);
+  fpSun.position.set(-48, 86, 54);
+  fpScene.add(fpSun);
+  const fpCamera = new THREE.PerspectiveCamera(45, 1, 0.15, 650);
+  const fpTarget = new THREE.Vector3();
+
+  // Shared soft contact shadow geometry & material for grounded clones
+  const shadowGeo = new THREE.PlaneGeometry(1.45, 1.45);
+  const shadowMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: {},
+    vertexShader: 'varying vec2 vUv; void main() { vUv = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: 'varying vec2 vUv; void main() { float r = length(vUv); float a = smoothstep(1.0, 0.15, r) * 0.42; if (a < 0.01) discard; gl_FragColor = vec4(0.05, 0.06, 0.07, a); }',
+  });
+
+  // Fallback simple humanoid geometries if GLB pilot hasn't loaded yet
+  const fbTorsoGeo = new THREE.CapsuleGeometry(0.18, 0.44, 4, 8);
+  const fbHeadGeo = new THREE.SphereGeometry(0.13, 8, 8);
+  const fbLimbGeo = new THREE.CapsuleGeometry(0.065, 0.36, 4, 6);
+  const fbJacketMat = new THREE.MeshStandardMaterial({ color: '#394b54', roughness: 0.85 });
+  const fbSkinMat = new THREE.MeshStandardMaterial({ color: '#e2b89a', roughness: 0.78 });
+  const fbPantsMat = new THREE.MeshStandardMaterial({ color: '#3a424c', roughness: 0.88 });
+
+  const clones = [];
+  const tempEuler = new THREE.Euler(0, 0, 0, 'XYZ');
+  const tempQuat = new THREE.Quaternion();
+
+  function buildFallbackBody() {
+    const g = new THREE.Group();
+    const torso = new THREE.Mesh(fbTorsoGeo, fbJacketMat);
+    torso.position.y = 0.08;
+    const head = new THREE.Mesh(fbHeadGeo, fbSkinMat);
+    head.position.y = 0.50;
+    const lArm = new THREE.Mesh(fbLimbGeo, fbJacketMat);
+    lArm.position.set(-0.26, 0.14, 0);
+    lArm.rotation.z = 0.4;
+    const rArm = new THREE.Mesh(fbLimbGeo, fbJacketMat);
+    rArm.position.set(0.26, 0.14, 0);
+    rArm.rotation.z = -0.4;
+    const lLeg = new THREE.Mesh(fbLimbGeo, fbPantsMat);
+    lLeg.position.set(-0.11, -0.36, 0);
+    const rLeg = new THREE.Mesh(fbLimbGeo, fbPantsMat);
+    rLeg.position.set(0.11, -0.36, 0);
+    for (const m of [torso, head, lArm, rArm, lLeg, rLeg]) {
+      m.castShadow = true;
+      m.receiveShadow = true;
+      m.frustumCulled = false;
+      g.add(m);
+    }
+    return g;
+  }
+
+  function disposeClone(entry) {
+    entry.holder.removeFromParent();
+    entry.shadowMesh.removeFromParent();
+    if (entry.rig?.skin) {
+      entry.rig.skin.traverse(node => {
+        if (node.isSkinnedMesh && node.skeleton) node.skeleton.dispose();
+      });
+    }
+  }
+
+  function applyBonePose(rig, name, rx, ry, rz) {
+    const slot = rig.bones[name];
+    if (!slot) return;
+    tempEuler.set(rx, ry, rz, 'XYZ');
+    tempQuat.setFromEuler(tempEuler);
+    slot.bone.quaternion.copy(rig.flip).multiply(tempQuat).multiply(rig.inverseFlip).multiply(slot.rest);
+  }
+
+  function burst(count, { strength = 0.85, worldView = null, heightAboveSurface = 0 } = {}) {
+    const lat = worldView?.lat ?? 0;
+    const lon = worldView?.lon ?? 0;
+    const alt = worldView?.altitude ?? 0;
+    const groundAlt = alt - Math.max(0, heightAboveSurface);
+    const baseAngle = Math.random() * TAU;
+    const power = clamp(0.68 + strength * 0.72, 0.65, 1.55);
+
+    for (let i = 0; i < count; i++) {
+      const angle = baseAngle + (i / count) * TAU + (Math.random() - 0.5) * 0.42;
+      const horizSpeed = (4.0 + Math.random() * 5.8) * power;
+      const upSpeed = (7.2 + Math.random() * 6.0) * power;
+
+      const holder = new THREE.Group();
+      const bodyPivot = new THREE.Group();
+      holder.add(bodyPivot);
+
+      const rig = pilot.cloneRagdoll();
+      if (rig) {
+        bodyPivot.add(rig.skin);
+      } else {
+        bodyPivot.add(buildFallbackBody());
+      }
+
+      const shadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
+      shadowMesh.rotation.x = -Math.PI / 2;
+      shadowMesh.frustumCulled = false;
+
+      root.add(holder, shadowMesh);
+
+      const rag = createRagdoll();
+      const side = Math.random() < 0.5 ? -1 : 1;
+      rag.blast(clamp(strength * (0.75 + Math.random() * 0.45), 0.45, 1.2), side, false, false);
+
+      clones.push({
+        holder,
+        bodyPivot,
+        shadowMesh,
+        rig,
+        rag,
+        anchorLat: lat,
+        anchorLon: lon,
+        groundAlt,
+        east: Math.sin(angle) * 0.35,
+        up: 0.42 + Math.random() * 0.25,
+        north: Math.cos(angle) * 0.35,
+        vEast: Math.sin(angle) * horizSpeed,
+        vUp: upSpeed,
+        vNorth: Math.cos(angle) * horizSpeed,
+        yaw: angle + Math.PI + (Math.random() - 0.5) * 1.2,
+        baseScale: 0.93 + Math.random() * 0.14,
+        age: 0,
+        dying: false,
+        deathAge: 0,
+        bounces: 0,
+        settled: false,
+        side,
+        sprawlSpin: (Math.random() - 0.5) * 2.2,
+      });
+    }
+
+    // Keep live clone count bounded so even repeated crash marathons stay silky 60fps
+    let activeCount = 0;
+    for (const c of clones) if (!c.dying) activeCount++;
+    for (let i = 0; i < clones.length && activeCount > MAX_CLONES; i++) {
+      if (!clones[i].dying) {
+        clones[i].dying = true;
+        activeCount--;
+      }
+    }
+  }
+
+  function step(dt, worldView, paused) {
+    if (!clones.length) return false;
+    const stepDt = paused ? 0 : clamp(dt, 0, 0.05);
+    const hasWorld = Boolean(worldView && Number.isFinite(worldView.lat));
+    const lonMeters = hasWorld
+      ? METERS_PER_DEG_LAT * Math.max(0.05, Math.cos(worldView.lat * Math.PI / 180))
+      : METERS_PER_DEG_LAT;
+
+    for (let i = clones.length - 1; i >= 0; i--) {
+      const c = clones[i];
+      if (!paused) {
+        c.age += stepDt;
+        if (c.age > CLONE_LIFETIME) c.dying = true;
+        if (c.dying) c.deathAge += stepDt;
+
+        if (!c.settled) {
+          c.vUp += GRAVITY * stepDt;
+          c.east += c.vEast * stepDt;
+          c.north += c.vNorth * stepDt;
+          c.up += c.vUp * stepDt;
+          // Mild air drag
+          const drag = Math.exp(-stepDt * 0.35);
+          c.vEast *= drag;
+          c.vNorth *= drag;
+
+          // Ground bounce & splat!
+          const floorUp = 0.22;
+          if (c.up <= floorUp && c.vUp < 0) {
+            c.up = floorUp;
+            const impactSpd = -c.vUp;
+            c.bounces += 1;
+            if (impactSpd > 2.3 && c.bounces <= 3) {
+              c.vUp = impactSpd * (0.42 + Math.random() * 0.12);
+              c.vEast *= 0.66;
+              c.vNorth *= 0.66;
+              c.rag.blast(clamp(impactSpd / 14, 0.28, 0.95), c.side, false, true);
+              if (c.bounces === 1 && Math.random() < 0.55) {
+                sound.cloneThud(clamp(impactSpd / 16, 0.2, 0.85));
+              }
+            } else {
+              c.vUp = 0;
+              c.settled = true;
+            }
+          }
+        } else {
+          // Ground slide deceleration into final splayed-out splat pose
+          const slide = Math.exp(-stepDt * 5.8);
+          c.vEast *= slide;
+          c.vNorth *= slide;
+          c.east += c.vEast * stepDt;
+          c.north += c.vNorth * stepDt;
+        }
+
+        const airborne = !c.settled && c.up > 0.32;
+        const settling = c.settled && Math.hypot(c.vEast, c.vNorth) < 1.8;
+        c.rag.step(stepDt, airborne, settling);
+      }
+
+      // Compute ENU offset from current player position so clones stay world-locked on the ground
+      let relEast = c.east;
+      let relNorth = c.north;
+      let relGroundY = 0;
+      if (hasWorld) {
+        let dLon = c.anchorLon - worldView.lon;
+        if (dLon > 180) dLon -= 360;
+        if (dLon < -180) dLon += 360;
+        relEast += dLon * lonMeters;
+        relNorth += (c.anchorLat - worldView.lat) * METERS_PER_DEG_LAT;
+        relGroundY = c.groundAlt - worldView.altitude;
+      }
+
+      // Cull clones far away or finished shrinking out
+      const distSq = relEast * relEast + relNorth * relNorth;
+      if (c.deathAge > 0.65 || distSq > 360 * 360) {
+        disposeClone(c);
+        clones.splice(i, 1);
+        continue;
+      }
+
+      // Snappy elastic pop-in scale (splat-and-multiply spring!) and clean pop-out shrink
+      const popIn = c.age < 0.18
+        ? lerp(0.18, 1.0, Math.min(1, c.age / 0.12)) + Math.sin(clamp(c.age / 0.18, 0, 1) * Math.PI) * 0.22
+        : 1.0;
+      const popOut = c.dying ? Math.max(0.001, 1 - ease(0, 0.62, c.deathAge)) : 1.0;
+      const s = c.baseScale * popIn * popOut;
+
+      c.holder.position.set(relEast, relGroundY + c.up, -relNorth);
+      c.holder.rotation.set(0, c.yaw, 0);
+      c.holder.scale.setScalar(s);
+
+      // Apply full ragdoll body + limb articulation
+      const j = c.rag.joints;
+      c.bodyPivot.rotation.set(j.bodyX.a, j.bodyY.a + c.sprawlSpin, j.bodyZ.a);
+      if (c.rig) {
+        applyBonePose(c.rig, 'spine_01', j.torsoX.a, j.torsoY.a, j.torsoZ.a);
+        applyBonePose(c.rig, 'head', j.headX.a, j.headY.a, j.headZ.a);
+        applyBonePose(c.rig, 'upperarm_l', j.lArmX.a, 0, j.lArmZ.a);
+        applyBonePose(c.rig, 'lowerarm_l', j.lForeX.a, 0, 0);
+        applyBonePose(c.rig, 'upperarm_r', j.rArmX.a, 0, j.rArmZ.a);
+        applyBonePose(c.rig, 'lowerarm_r', j.rForeX.a, 0, 0);
+        applyBonePose(c.rig, 'thigh_l', j.lThighX.a, 0, j.lThighZ.a);
+        applyBonePose(c.rig, 'calf_l', j.lCalfX.a, 0, 0);
+        applyBonePose(c.rig, 'thigh_r', j.rThighX.a, 0, j.rThighZ.a);
+        applyBonePose(c.rig, 'calf_r', j.rCalfX.a, 0, 0);
+      }
+
+      // Ground contact shadow directly beneath each airborne/settled clone
+      const hFrac = clamp(1 - c.up / 9, 0.18, 1);
+      c.shadowMesh.position.set(relEast, relGroundY + 0.05, -relNorth);
+      c.shadowMesh.scale.setScalar(s * (0.95 + (1 - hFrac) * 0.45) * popOut);
+      c.shadowMesh.visible = c.up < 12;
+    }
+
+    root.visible = clones.length > 0;
+    return clones.length > 0;
+  }
+
+  function mountInChaseScene(chaseScene, footLevel, bodyHeading) {
+    if (root.parent !== chaseScene) chaseScene.add(root);
+    root.position.set(0, footLevel, 0);
+    root.rotation.set(0, bodyHeading, 0);
+  }
+
+  function unmountFromScene(scene) {
+    if (root.parent === scene) scene.remove(root);
+  }
+
+  function renderFirstPerson(renderer, aspect, worldView) {
+    if (!clones.length || !worldView) return;
+    if (root.parent !== fpScene) fpScene.add(root);
+    root.position.set(0, 0, 0);
+    root.rotation.set(0, 0, 0);
+    fpCamera.aspect = aspect;
+    fpCamera.fov = clamp(worldView.fov || 45, 10, 120);
+    fpCamera.updateProjectionMatrix();
+    fpCamera.position.fromArray(worldView.position);
+    fpCamera.up.fromArray(worldView.up);
+    fpTarget.fromArray(worldView.direction).add(fpCamera.position);
+    fpCamera.lookAt(fpTarget);
+    renderer.render(fpScene, fpCamera);
+  }
+
+  function dispose() {
+    for (const c of clones) disposeClone(c);
+    clones.length = 0;
+    root.removeFromParent();
+    shadowGeo.dispose();
+    shadowMat.dispose();
+    fbTorsoGeo.dispose();
+    fbHeadGeo.dispose();
+    fbLimbGeo.dispose();
+    fbJacketMat.dispose();
+    fbSkinMat.dispose();
+    fbPantsMat.dispose();
+  }
+
+  return {
+    root,
+    fpScene,
+    get count() { return clones.length; },
+    burst,
+    step,
+    mountInChaseScene,
+    unmountFromScene,
+    renderFirstPerson,
+    dispose,
+  };
 }
 
 function createFlightSprings() {
@@ -1038,7 +1481,24 @@ export class AvatarEffects {
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.32;
+    this.renderer.toneMappingExposure = 1.05;
+    this.isSoftwareGl = false;
+    try {
+      const gl = this.renderer.getContext();
+      const dbg = gl?.getExtension('WEBGL_debug_renderer_info');
+      const gpu = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
+      this.isSoftwareGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    } catch {
+      this.isSoftwareGl = false;
+    }
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.envTarget = this.pmrem.fromScene(new RoomEnvironment(), 0.04);
+    this.scene.environment = this.envTarget.texture;
+    this.scene.environmentIntensity = 0.38;
+    this.suburbFill.offscreenScene.environment = this.envTarget.texture;
+    this.suburbFill.offscreenScene.environmentIntensity = 0.38;
     this.canvas = this.renderer.domElement;
     this.canvas.setAttribute('aria-hidden', 'true');
     Object.assign(this.canvas.style, {
@@ -1050,12 +1510,23 @@ export class AvatarEffects {
     this.pilot = loadPilot(this.scene, this.suit, this.renderer);
     this.shadow = makeContactShadow();
     this.scene.add(this.shadow);
-    this.scene.add(new THREE.HemisphereLight(0xcce6fb, 0x666756, 2.0));
-    const sun = new THREE.DirectionalLight(0xfff3dd, 2.5);
-    sun.position.set(-3, 5, 4);
-    const rim = new THREE.DirectionalLight(0xa3e3ff, 1.5);
+    this.scene.add(new THREE.HemisphereLight(0xcbe4ff, 0x4b5244, 0.94));
+    const sun = new THREE.DirectionalLight(0xfff1d6, 2.25);
+    sun.position.copy(SUN_DEFAULT_POS);
+    sun.castShadow = false;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.camera.left = -112;
+    sun.shadow.camera.right = 112;
+    sun.shadow.camera.top = 112;
+    sun.shadow.camera.bottom = -112;
+    sun.shadow.camera.near = 10;
+    sun.shadow.camera.far = 310;
+    sun.shadow.bias = -0.0005;
+    sun.shadow.normalBias = 0.045;
+    this.sunLight = sun;
+    const rim = new THREE.DirectionalLight(0x98d4ff, 0.62);
     rim.position.set(3, 1, -3);
-    this.scene.add(sun, rim);
+    this.scene.add(sun, sun.target, rim);
     this.observer = new ResizeObserver(() => this.resize());
     this.observer.observe(container);
     this.quality = 1.5;
@@ -1077,9 +1548,15 @@ export class AvatarEffects {
     this.lastBoomCount = 0;
     this.boomTier = 1;
     this.wasCrashing = false;
+    this.wasDropping = false;
+    this.pendingWilhelm = false;
+    this.lastWilhelmTime = -10;
     this.crashSide = 1;
     this.lastRagdollBounces = 0;
     this.ragdoll = createRagdoll();
+    this.splatClones = createSplatClones(this.pilot, this.sound);
+    this.splatClones.fpScene.environment = this.envTarget.texture;
+    this.splatClones.fpScene.environmentIntensity = 0.38;
     this.flightSprings = createFlightSprings();
     this.jumpAge = 0;
     this.resize();
@@ -1104,6 +1581,14 @@ export class AvatarEffects {
   setQuality(value, preset = 'balanced') {
     this.quality = clamp(asNumber(value, 1.5), 0.65, 2);
     this.suburbFill.setQuality(preset);
+    if (this.sunLight && !this.isSoftwareGl) {
+      const sz = preset === 'low' ? 1024 : 2048;
+      if (this.sunLight.shadow.mapSize.x !== sz) {
+        this.sunLight.shadow.mapSize.set(sz, sz);
+        this.sunLight.shadow.map?.dispose();
+        this.sunLight.shadow.map = null;
+      }
+    }
     this.resize();
   }
 
@@ -1202,6 +1687,21 @@ export class AvatarEffects {
       const impact = state.impact === true ? 1 : clamp(asNumber(state.impact, wearDelta * 3), 0, 1);
       const crashStyle = state.crashStyle ?? 'ragdoll';
       const ragdollBounces = Math.max(0, asNumber(state.ragdollBounces));
+      const dropStarted = drop && !this.wasDropping;
+      const surfaceHeight = asNumber(state.heightAboveSurface);
+      if (dropStarted && surfaceHeight > 6) {
+        this.pendingWilhelm = true;
+      }
+      if (!drop) {
+        this.pendingWilhelm = false;
+      } else if (this.pendingWilhelm && this.time - this.lastWilhelmTime > 3.2) {
+        if (this.sound.wilhelm(clamp(0.75 + turbulence * 0.25, 0.7, 1))) {
+          this.pendingWilhelm = false;
+          this.lastWilhelmTime = this.time;
+        }
+      }
+      this.wasDropping = drop;
+
       const crashStarted = crashing && !this.wasCrashing;
       const hardContact = !crashing && impact > this.previousImpact + .08;
       if (crashStarted || hardContact) {
@@ -1212,6 +1712,15 @@ export class AvatarEffects {
           this.lastRagdollBounces = ragdollBounces;
         }
         this.wallContact = state.impactKind === 'wall';
+        // Every ground crash triggers a 7-clone splat-and-multiply ragdoll burst!
+        if (crashStarted && !this.wallContact) {
+          this.splatClones.burst(7, {
+            strength: Math.max(0.6, crashStrength),
+            worldView: state.worldView,
+            heightAboveSurface: surfaceHeight,
+          });
+          this.sound.splatMultiply(Math.max(0.55, crashStrength));
+        }
         if (crashStarted && crashStyle === 'superhero' && !this.wallContact) {
           this.shock = Math.max(this.shock, .55 + crashStrength * .45);
           this.sound.heroSlam(this.impact);
@@ -1329,18 +1838,58 @@ export class AvatarEffects {
       paused,
     });
 
+    const clonesVisible = this.splatClones.step(dt, state.worldView, paused);
+    const bodyHeading = state.worldView?.bodyHeading ?? 0;
+    const directGroundWorld = suburbVisible && !firstPerson && this.suburbFill.fade >= 0.985;
+    if (directGroundWorld) {
+      // Keep sunlight & cast shadows world-locked to true geographic orientation as the player turns
+      this.sunLight.position.copy(SUN_WORLD_POS).applyAxisAngle(UP, bodyHeading);
+      this.sunLight.castShadow = !this.isSoftwareGl;
+    } else {
+      this.sunLight.position.copy(SUN_DEFAULT_POS);
+      this.sunLight.castShadow = false;
+    }
+
     this.renderer.clear();
-    if ((suburbVisible || portalVisible) && firstPerson) {
-      if (suburbVisible) this.suburbFill.renderFirstPerson(this.renderer, this.camera.aspect, state.worldView);
+    if (!suburbVisible) {
+      this.suburbFill.unmountFromScene(this.scene);
+    }
+    if (!clonesVisible) {
+      this.splatClones.unmountFromScene(this.scene);
+    }
+    if ((suburbVisible || portalVisible || clonesVisible) && firstPerson) {
+      if (suburbVisible) {
+        this.suburbFill.unmountFromScene(this.scene);
+        this.suburbFill.renderFirstPerson(this.renderer, this.camera.aspect, state.worldView);
+      }
       if (portalVisible) this.skyPortal.renderFirstPerson(this.renderer, this.camera.aspect, state.worldView);
+      if (clonesVisible) {
+        this.splatClones.unmountFromScene(this.scene);
+        this.splatClones.renderFirstPerson(this.renderer, this.camera.aspect, state.worldView);
+      }
       this.renderer.clearDepth();
+      this.renderer.render(this.scene, this.camera);
+    } else if (suburbVisible && !directGroundWorld) {
+      // Smooth full-scene alpha crossfade during altitude transitions (zero checkerboard dithering!)
+      this.suburbFill.unmountFromScene(this.scene);
+      this.suburbFill.renderCrossfade(this.renderer, this.camera.aspect, state.worldView);
+      this.renderer.clearDepth();
+      if (clonesVisible) {
+        this.splatClones.mountInChaseScene(this.scene, FOOT_LEVEL, bodyHeading);
+      }
+      if (portalVisible) {
+        this.skyPortal.mountInChaseScene(this.scene, FOOT_LEVEL, bodyHeading);
+      }
       this.renderer.render(this.scene, this.camera);
     } else {
       if (suburbVisible) {
-        this.suburbFill.mountInChaseScene(this.scene, FOOT_LEVEL, state.worldView?.bodyHeading ?? 0);
+        this.suburbFill.mountInChaseScene(this.scene, FOOT_LEVEL, bodyHeading);
+      }
+      if (clonesVisible) {
+        this.splatClones.mountInChaseScene(this.scene, FOOT_LEVEL, bodyHeading);
       }
       if (portalVisible) {
-        this.skyPortal.mountInChaseScene(this.scene, FOOT_LEVEL, state.worldView?.bodyHeading ?? 0);
+        this.skyPortal.mountInChaseScene(this.scene, FOOT_LEVEL, bodyHeading);
       }
       this.renderer.render(this.scene, this.camera);
     }
@@ -1898,11 +2447,14 @@ export class AvatarEffects {
     this.sound.dispose();
     this.air.dispose();
     this.suburbFill.dispose();
+    this.splatClones.dispose();
     this.skyPortal.dispose();
     this.pilot.dispose();
     this.shadow.geometry.dispose();
     this.shadow.material.dispose();
     this.suit.dispose();
+    this.envTarget?.dispose();
+    this.pmrem?.dispose();
     this.renderer.dispose();
     this.canvas.remove();
   }
