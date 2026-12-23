@@ -79,6 +79,8 @@ const openingCities = [
   'rockefeller-center', 'golden-gate', 'tokyo-station', 'cloud-gate',
   'eiffel-tower', 'big-ben', 'colosseum', 'sagrada-familia', 'sydney-opera',
 ].map(id => PLACES.find(place => place.id === id)).filter(Boolean)
+// Chosen up front, so it can load behind the title screen.
+const openingCity = openingCities[Math.floor(Math.random() * openingCities.length)]
 const settings = loadSettings()
 const flight = new Flight()
 const clouds = new DropClouds(byId('drop-clouds'))
@@ -87,6 +89,7 @@ const hostedGoogleKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY || import.meta
 let world
 let effects
 let jumpPressed = false
+let pilotWarmed = false
 let dragging = false
 let lockPending = false
 let dragFallback = !(earth.requestPointerLock || earth.webkitRequestPointerLock)
@@ -304,7 +307,7 @@ async function dropAt(place, opening = false) {
   try {
     const sampled = await Promise.race([
       world.prepareDrop(lat, lon),
-      new Promise(resolve => { timer = setTimeout(() => resolve(undefined), 1700) }),
+      new Promise(resolve => { timer = setTimeout(() => resolve(undefined), 3000) }),
     ])
     if (sequence === dropSequence) {
       const ground = Number.isFinite(sampled) ? sampled : world.getGround(lat, lon) ?? flight.ground
@@ -507,7 +510,7 @@ play.addEventListener('click', () => {
   setScreen('playing')
   effects?.unlockAudio()
   lockLook()
-  void dropAt(openingCities[Math.floor(Math.random() * openingCities.length)], true)
+  void dropAt(openingCity, true)
 })
 byId('pause').addEventListener('click', pause)
 byId('resume').addEventListener('click', resume)
@@ -707,6 +710,11 @@ function animate(now) {
   requestAnimationFrame(animate)
   if (state.screen === 'welcome') {
     if (!preferredMotion.matches) orbitTime += dt
+    world.rehearse(openingCity)
+    if (world.rehearsal.done && !pilotWarmed) {
+      pilotWarmed = true
+      void effects?.warmUp()
+    }
     world.orbit(orbitTime)
     return
   }

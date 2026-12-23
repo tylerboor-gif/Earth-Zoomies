@@ -263,7 +263,7 @@ export function treeLine(lat) {
 }
 
 /** How likely a tree is, and of what kind, from the satellite's colour and the mapped land cover. */
-export function growth({ red, green, blue, wood, grass, urban, farm, height, steep, lat }) {
+export function growth({ red, green, blue, wood, grass, urban, farm, height, steep, lat, crown }) {
   const tone = (red * .3 + green * .5 + blue * .2) / 255
   const green2 = clamp((green - red * .62 - blue * .38) / 255 * 13)
   const dark = 1 - smooth(.25, .40, tone)
@@ -272,6 +272,8 @@ export function growth({ red, green, blue, wood, grass, urban, farm, height, ste
   chance = Math.max(chance, grass * .10)
   chance *= 1 - farm * .93
   chance = Math.max(chance * (1 - urban * .45), urban * green2 * .30)
+  // An aerial photograph shows the trees themselves, which beats any guess.
+  if (crown !== undefined) chance = crown * .96
   chance *= 1 - smooth(.9, 1.5, steep)
   chance *= 1 - smooth(-160, 120, height - treeLine(lat))
   // Dry country: scattered low shrubs, until it is too bright and bare to hold any.
@@ -311,7 +313,7 @@ export function plantTrees(place, sample, budget) {
       if (!tree && roll > chance + shrub) continue
       const age = noise(row, column + 53)
       const broad = !tree || noise(column + 13, row + 3) > cold * 1.35 - .12
-      const size = !tree ? 1.2 + age * age * 2.6 : (broad ? 7 + age * 10 : 9 + age * 17) * (spot.urban > .4 ? .72 : 1)
+      const size = !tree ? 1.2 + age * age * 2.6 : (broad ? 7 + age * 10 : 9 + age * 17) * (spot.crown !== undefined ? 1.12 : spot.urban > .4 ? .72 : 1)
       const x = Math.round(u * 65535), y = Math.round(v * 65535)
       const bucket = Math.min(columns - 1, Math.floor(y / 65535 * columns)) * columns + Math.min(columns - 1, Math.floor(x / 65535 * columns))
       buckets[bucket].push(x, y, Math.round(size * 100), Math.floor(spot.sun * 255) + ((broad ? 1 : 0) + Math.floor(seed * 127) * 2) * 256, roll)

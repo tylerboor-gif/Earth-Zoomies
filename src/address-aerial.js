@@ -1,11 +1,12 @@
-import { Credit, ImageryLayer, Rectangle, SingleTileImageryProvider } from 'cesium'
+import {
+  Cartesian2, Cartesian4, Credit, ImageryLayer, Rectangle, Sampler, SingleTileImageryProvider, Texture, TextureMagnificationFilter,
+  TextureMinificationFilter,
+} from 'cesium'
+import { inPhotoArea } from './aerial-tiles.js'
 
 const DATA = 'https://planetarycomputer.microsoft.com/api/data/v1/item/bbox'
 const SEARCH = 'https://planetarycomputer.microsoft.com/api/stac/v1/search'
 const METERS_PER_DEGREE = 111195
-const HALF_WIDTH = 365
-const REFRESH_DISTANCE = 250
-const REFRESH_INTERVAL = 4500
 const DETAIL_CEILING = 2800
 const CHICAGO_BOUNDS = [-87.642, 41.876, -87.608, 41.895]
 const CREDIT = new Credit(
@@ -15,15 +16,14 @@ const CREDIT = new Credit(
 
 const covers = (bounds, lat, lon) =>
   lon >= bounds[0] && lon <= bounds[2] && lat >= bounds[1] && lat <= bounds[3]
-const inServiceArea = (lat, lon) => lat > 24 && lat < 50 && lon > -125 && lon < -66
 
 function distance(point, lat, lon) {
   return METERS_PER_DEGREE * Math.hypot(lat - point.lat,
     (lon - point.lon) * Math.cos(lat * Math.PI / 180))
 }
 
-function neighborhoodBounds(lat, lon) {
-  const dy = HALF_WIDTH / METERS_PER_DEGREE
+function neighborhoodBounds(lat, lon, half) {
+  const dy = half / METERS_PER_DEGREE
   const dx = dy / Math.cos(lat * Math.PI / 180)
   return [lon - dx, lat - dy, lon + dx, lat + dy]
 }
@@ -72,94 +72,236 @@ export function createChicagoAerial(layers) {
   }
 }
 
+/** Photographs that come with the game, sharper or newer than the live ones. */
+const BUNDLED = [
+  { url: 'world/midtown/nyc-2024.jpg', bounds: [-73.9846802, 40.7493391, -73.9682024, 40.7659815] },
+  { url: 'world/chicago/aerial-2025.webp', bounds: CHICAGO_BOUNDS },
+]
+// Two pictures around the player. The wide one shows the neighbourhood, the close one shows each car.
+const LEVELS = {
+  mid: { half: 2300, refresh: 850, below: 7000, slower: 420, interval: 2500, width: { low: 1024, balanced: 2048, high: 2048 } },
+  fine: { half: 420, refresh: 170, below: 2600, slower: 90, interval: 4500, width: { low: 1024, balanced: 1792, high: 2560 } },
+}
+
+const picture = blob => createImageBitmap(blob, { colorSpaceConversion: 'none' })
+
+/** Joins photo tiles in a worker. */
+class Mosaics {
+  constructor() {
+    this.waiting = new Map()
+    this.next = 1
+    this.worker = new Worker(new URL('./aerial-worker.js', import.meta.url), { type: 'module' })
+    this.worker.onmessage = ({ data }) => {
+      const done = this.waiting.get(data.id)
+      this.waiting.delete(data.id)
+      if (done) done(data.image)
+      else data.image?.close()
+    }
+    this.worker.onerror = () => {
+      for (const done of this.waiting.values()) done()
+      this.waiting.clear()
+    }
+  }
+
+  load(bounds, zoom, width, height, signal) {
+    const id = this.next++
+    return new Promise(resolve => {
+      this.waiting.set(id, resolve)
+      signal.addEventListener('abort', () => {
+        if (!this.waiting.delete(id)) return
+        this.worker.postMessage({ id, stop: true })
+        resolve()
+      }, { once: true })
+      this.worker.postMessage({ id, bounds, zoom, width, height })
+    })
+  }
+
+  destroy() {
+    this.worker.terminate()
+    for (const done of this.waiting.values()) done()
+    this.waiting.clear()
+  }
+}
+
 export class AddressAerial {
   constructor(layers) {
     this.layers = layers
-    this.size = 1280
-    this.nextRequestAt = 0
+    this.mosaics = new Mosaics()
+    this.quality = 'balanced'
+    this.slots = Object.fromEntries(Object.keys(LEVELS).map(name => [name, { name, ...LEVELS[name], nextRequestAt: 0 }]))
+    // How strongly the photograph replaces the modelled ground, houses and trees, from 0 to 1.
+    this.look = 0
   }
 
   setQuality(quality) {
-    this.size = { low: 960, balanced: 1280, high: 1536 }[quality] ?? 1280
+    this.quality = quality
   }
 
-  prepare(lat, lon) {
-    if (!inServiceArea(lat, lon)) return
-    if (this.current && distance(this.current, lat, lon) < REFRESH_DISTANCE) return
-    if (this.pending && distance(this.pending, lat, lon) < REFRESH_DISTANCE) return
-    if (this.missed && distance(this.missed, lat, lon) < REFRESH_DISTANCE && performance.now() < this.missed.until) return
-    this.pending?.controller.abort()
-    const controller = new AbortController()
-    const request = { controller, lat, lon, bounds: neighborhoodBounds(lat, lon) }
-    this.pending = request
-    this.nextRequestAt = performance.now() + REFRESH_INTERVAL
-    void this.load(request)
+  /** Fetch both photographs, and resolve once the neighbourhood can be recognised from the sky. */
+  async prepare(lat, lon) {
+    if (!inPhotoArea(lat, lon)) return
+    for (const slot of Object.values(this.slots)) this.request(slot, lat, lon)
+    await this.slots.mid.pending?.settled
   }
 
-  async load(request) {
-    const { controller, lat, lon, bounds } = request
-    const signal = controller.signal
-    const timer = setTimeout(() => controller.abort(), 22000)
-    let objectUrl
-    try {
-      const item = await chooseImage(lat, lon, bounds, signal)
-      if (!item) throw new Error('No aerial photo for this location')
-      const rounded = bounds.map(value => value.toFixed(7))
-      const url = new URL(`${DATA}/${rounded.join(',')}/${this.size}x${this.size}.png`)
-      url.search = new URLSearchParams({
-        collection: 'naip',
-        item: item.id,
-        assets: 'image',
-        asset_bidx: 'image|1,2,3',
-        dst_crs: 'EPSG:4326',
-        reproject: 'bilinear',
-      })
-      const response = await fetch(url, { signal, credentials: 'omit', referrerPolicy: 'no-referrer' })
-      if (!response.ok) throw new Error('Aerial photo unavailable')
-      objectUrl = URL.createObjectURL(await response.blob())
-      const provider = await SingleTileImageryProvider.fromUrl(objectUrl, {
-        rectangle: Rectangle.fromDegrees(...rounded.map(Number)),
-        credit: CREDIT,
-      })
-      if (this.pending !== request) return
-      signal.throwIfAborted()
-      const layer = new ImageryLayer(provider, { show: false })
-      this.layers.add(layer)
-      if (this.current) {
-        this.layers.remove(this.current.layer)
-        URL.revokeObjectURL(this.current.url)
+  request(slot, lat, lon) {
+    const near = point => point && distance(point, lat, lon) < slot.refresh
+    if (near(slot.current) || near(slot.pending) || near(slot.missed) && performance.now() < slot.missed.until) return
+    slot.pending?.controller.abort()
+    const request = { controller: new AbortController(), lat, lon }
+    slot.pending = request
+    slot.nextRequestAt = performance.now() + slot.interval
+    const timer = setTimeout(() => request.controller.abort(), 60000)
+    const load = slot.name === 'mid' ? this.loadMid(slot, request) : this.loadFine(slot, request)
+    request.settled = load.then(found => {
+      if (slot.pending !== request) {
+        found.image.close()
+        return
       }
-      this.current = { lat, lon, bounds, layer, provider, url: objectUrl,
-        year: item.properties?.datetime?.slice(0, 4) }
-      objectUrl = undefined
-    } catch {
-      if (this.pending === request) this.missed = { lat, lon, until: performance.now() + 40000 }
-    } finally {
+      const again = slot.current && covers(slot.current.bounds, lat, lon)
+      this.release(slot.current)
+      // The ground and the roofs share this one texture. The first to draw uploads it.
+      slot.current = { lat, lon, born: again ? -Infinity : performance.now(), ...found }
+    }).catch(() => {
+      if (slot.pending === request) slot.missed = { lat, lon, until: performance.now() + 15000 }
+    }).finally(() => {
       clearTimeout(timer)
-      if (objectUrl) URL.revokeObjectURL(objectUrl)
-      if (this.pending === request) this.pending = undefined
+      if (slot.pending === request) slot.pending = undefined
+    })
+  }
+
+  size(slot, [west, south, east, north]) {
+    const width = slot.width[this.quality] ?? slot.width.balanced
+    return [width, Math.round(width * (north - south) / (east - west))]
+  }
+
+  async loadMid(slot, { lat, lon, controller }) {
+    const bounds = neighborhoodBounds(lat, lon, slot.half)
+    const [west, south, east, north] = bounds
+    const image = await this.mosaics.load({ west, south, east, north }, 16, ...this.size(slot, bounds), controller.signal)
+    if (controller.signal.aborted) image?.close()
+    controller.signal.throwIfAborted()
+    if (!image) throw new Error('No aerial photo here')
+    return { bounds, image }
+  }
+
+  async loadFine(slot, { lat, lon, controller }) {
+    const { signal } = controller
+    const bundled = BUNDLED.find(({ bounds }) => covers(bounds, lat, lon))
+    if (bundled) {
+      const response = await fetch(import.meta.env.BASE_URL + bundled.url, { signal })
+      if (!response.ok) throw new Error('Aerial photo unavailable')
+      return { bounds: bundled.bounds, image: await picture(await response.blob()) }
+    }
+    const bounds = neighborhoodBounds(lat, lon, slot.half).map(value => Number(value.toFixed(7)))
+    const item = await chooseImage(lat, lon, bounds, signal)
+    if (!item) throw new Error('No aerial photo for this location')
+    const [width, height] = this.size(slot, bounds)
+    const url = new URL(`${DATA}/${bounds.join(',')}/${width}x${height}.jpg`)
+    url.search = new URLSearchParams({
+      collection: 'naip', item: item.id, assets: 'image', asset_bidx: 'image|1,2,3', dst_crs: 'EPSG:4326', reproject: 'bilinear',
+    })
+    const response = await fetch(url, { signal, credentials: 'omit', referrerPolicy: 'no-referrer' })
+    if (!response.ok) throw new Error('Aerial photo unavailable')
+    const blob = await response.blob()
+    const image = await picture(blob)
+    // Until the living ground is ready the globe itself wears the picture.
+    const objectUrl = URL.createObjectURL(blob)
+    const provider = await SingleTileImageryProvider.fromUrl(objectUrl, { rectangle: Rectangle.fromDegrees(...bounds), credit: CREDIT })
+    const layer = new ImageryLayer(provider, { show: false })
+    this.layers.add(layer)
+    const found = { bounds, image, layer, objectUrl, year: item.properties?.datetime?.slice(0, 4) }
+    if (signal.aborted) {
+      this.release(found)
+      signal.throwIfAborted()
+    }
+    return found
+  }
+
+  /** True once a photograph of the neighbourhood is here. */
+  get arrived() {
+    return Boolean(this.slots.mid.current)
+  }
+
+  /** The picture in a slot as a texture, or nothing while there is none. */
+  texture(name, context) {
+    const { current } = this.slots[name]
+    if (current?.image) {
+      const { image } = current
+      current.image = undefined
+      current.texture = new Texture({ context, source: image, flipY: false, sampler: new Sampler({
+        minificationFilter: TextureMinificationFilter.LINEAR_MIPMAP_LINEAR, magnificationFilter: TextureMagnificationFilter.LINEAR, maximumAnisotropy: 8 }) })
+      current.texture.generateMipmap()
+      image.close()
+    }
+    return current?.texture
+  }
+
+  strength(name, context) {
+    const { current } = this.slots[name]
+    return this.texture(name, context) ? Math.min(1, (performance.now() - current.born) / 700) : 0
+  }
+
+  /** Turns metres east and north of a point into the picture, as offset and scale. */
+  fit(name, lat, lon, eastDegree, northDegree, result) {
+    const { current } = this.slots[name]
+    if (!current) return result
+    const [west, south, east, north] = current.bounds
+    result.x = (lon - west) / (east - west)
+    result.y = (north - lat) / (north - south)
+    result.z = 1 / (eastDegree * (east - west))
+    result.w = -1 / (northDegree * (north - south))
+    return result
+  }
+
+  /** What every shader that shows the photograph needs, for a scene centred on this point. */
+  uniforms(context, lat, lon, eastDegree, northDegree) {
+    const fits = { mid: new Cartesian4(), fine: new Cartesian4() }
+    const ready = new Cartesian2()
+    return {
+      u_airMid: () => this.texture('mid', context) ?? context.defaultTexture,
+      u_airFine: () => this.texture('fine', context) ?? context.defaultTexture,
+      u_airMidFit: () => this.fit('mid', lat, lon, eastDegree, northDegree, fits.mid),
+      u_airFineFit: () => this.fit('fine', lat, lon, eastDegree, northDegree, fits.fine),
+      u_look: () => this.look,
+      u_airReady: () => Cartesian2.fromElements(this.strength('mid', context), this.strength('fine', context), ready),
     }
   }
 
   update(lat, lon, height, speed) {
-    if (this.current) this.current.layer.show = height < DETAIL_CEILING && covers(this.current.bounds, lat, lon)
-    if (height < 2400 && speed < 75 && performance.now() >= this.nextRequestAt) this.prepare(lat, lon)
-    return this.current?.layer.show ? this.current.provider : null
+    const { mid, fine } = this.slots
+    for (const slot of [mid, fine]) {
+      if (inPhotoArea(lat, lon) && height < slot.below && speed < slot.slower && performance.now() >= slot.nextRequestAt) this.request(slot, lat, lon)
+      // Let go of pictures of somewhere else.
+      if (slot.current && distance(slot.current, lat, lon) > 40000) {
+        this.release(slot.current)
+        slot.current = undefined
+      }
+    }
+    if (fine.current?.layer) fine.current.layer.show = height < DETAIL_CEILING && covers(fine.current.bounds, lat, lon)
   }
 
   get label() {
-    if (this.current?.layer.show) return this.current.year ? `USDA aerial photography · ${this.current.year}` : 'USDA aerial photography'
-    return this.pending ? 'Loading local aerial detail' : ''
+    const { current, pending } = this.slots.fine
+    if (current?.layer?.show) return current.year ? `USDA aerial photography · ${current.year}` : 'USDA aerial photography'
+    return pending ? 'Loading local aerial detail' : ''
+  }
+
+  release(found) {
+    if (!found) return
+    found.image?.close()
+    found.texture?.destroy()
+    if (found.layer) this.layers.remove(found.layer)
+    if (found.objectUrl) URL.revokeObjectURL(found.objectUrl)
   }
 
   destroy() {
-    const pending = this.pending
-    this.pending = undefined
-    pending?.controller.abort()
-    if (this.current) {
-      this.layers.remove(this.current.layer)
-      URL.revokeObjectURL(this.current.url)
-      this.current = undefined
+    this.mosaics.destroy()
+    for (const slot of Object.values(this.slots)) {
+      slot.pending?.controller.abort()
+      slot.pending = undefined
+      this.release(slot.current)
+      slot.current = undefined
     }
   }
 }

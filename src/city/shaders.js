@@ -1,4 +1,4 @@
-import { shared, vertexShared } from '../real-place-shaders.js'
+import { airShared, shared, vertexShared } from '../real-place-shaders.js'
 
 // Walls, windows, roofs and roads of the streets around the player, lit by the
 // same sun and seen through the same air as the ground they stand on.
@@ -8,10 +8,9 @@ in vec2 st;
 in vec2 size;
 in vec4 tint;
 in vec4 facing;
-in vec2 kind;
+in vec3 kind;
 in vec2 anchor;
 uniform vec4 u_ground;
-uniform vec4 u_atlasMap;
 uniform vec4 u_paved;
 uniform vec4 u_photoA[4];
 uniform vec4 u_photoB[4];
@@ -22,7 +21,7 @@ flat out vec4 v_tint;
 flat out vec3 v_facing;
 flat out ivec2 v_kind;
 flat out vec2 v_size;
-out vec2 v_atlas;
+out float v_view;
 out vec3 v_normalEC;
 
 bool within(vec2 p, vec4 region) { return region.z > region.x && all(greaterThanEqual(p, region.xy)) && all(lessThanEqual(p, region.zw)); }
@@ -33,18 +32,22 @@ void main() {
   v_tint = tint;
   v_facing = (facing.xyz * 255.0 - 128.0) / 127.0;
   v_normalEC = czm_normal * v_facing;
-  v_kind = ivec2(kind);
+  v_kind = ivec2(kind.xy);
   v_size = size;
-  v_atlas = corner.xy * u_atlasMap.zw + u_atlasMap.xy;
   // Photographed districts bring their own buildings.
   vec2 spot = u_ground.xy + anchor * u_ground.zw;
   bool hidden = v_kind.x >= 30 && within(spot, u_paved);
   if (v_kind.x < 30) for (int i = 0; i < 4; i++) hidden = hidden || within(spot, u_photoA[i]) || within(spot, u_photoB[i]) || within(spot, u_photoC[i]);
-  gl_Position = hidden ? vec4(2.0, 2.0, 2.0, 1.0) : project(corner);
-}`, `${shared}
+  // Homes rise out of the photograph as the player comes down, each in its own moment.
+  // Their roofs wear the same picture, so from above only the shape changes.
+  if (v_kind.x < 30) {
+    float view = photoView(vec3(vec2(anchor.x - .5, .5 - anchor.y) * u_place, corner.z));
+    v_place.z -= kind.z * smoothstep(tint.w * .45, tint.w * .45 + .55, view);
+    v_view = 0.0;
+  } else v_view = smoothstep(.15, .75, photoView(corner));
+  gl_Position = hidden ? vec4(2.0, 2.0, 2.0, 1.0) : project(v_place);
+}`, `${shared}${airShared}
 uniform sampler2D u_surfaces;
-uniform sampler2D u_atlas;
-uniform float u_atlasReady;
 uniform float u_shadows;
 in vec3 v_place;
 in vec2 v_st;
@@ -52,7 +55,7 @@ flat in vec4 v_tint;
 flat in vec3 v_facing;
 flat in ivec2 v_kind;
 flat in vec2 v_size;
-in vec2 v_atlas;
+in float v_view;
 // Cesium's shadows look for this one by name.
 in vec3 v_normalEC;
 
@@ -421,17 +424,14 @@ void main() {
   } else if (kind >= 20) {
     // Roofs. Real aerial photographs give the colour, and the material gives the texture.
     vec2 uv = v_st;
-    vec3 photo = vec3(0.0);
-    float known = 0.0;
-    if (u_atlasReady > 0.0 && all(greaterThan(v_atlas, vec2(0.0))) && all(lessThan(v_atlas, vec2(1.0)))) {
-      photo = texture(u_atlas, v_atlas).rgb;
-      known = u_atlasReady * (1.0 - step(.998, min(photo.r, min(photo.g, photo.b)))) * step(.007, max(photo.r, max(photo.g, photo.b)));
-    }
+    vec4 air = airPhoto(v_place.xy, vec4(0.0), 3.6 * (1.0 - smoothstep(25.0, 200.0, range)));
+    vec3 photo = pow(air.rgb, vec3(1.0 / 2.2));
+    float known = air.a;
     // Shade looks blue from orbit, but a roof in shade is not blue.
     float grey = dot(photo, vec3(.3, .59, .11));
     photo = mix(photo, vec3(grey) * vec3(1.03, 1.0, .96), clamp((photo.b - max(photo.r, photo.g)) / max(grey, .02) * 6.0, 0.0, .9));
     photo = max(photo, base * .35);
-    vec3 roof = mix(base, photo, known * mix(.55, .95, smoothstep(40.0, 260.0, range)));
+    vec3 roof = mix(base, photo, known * mix(.72, .97, smoothstep(40.0, 260.0, range)));
     if (kind == 20) roof = surface(roof, uv / 3.4, 3.0, range, 1.0);
     else if (kind == 21) {
       vec2 tile = fract(vec2(uv.x / .24, uv.y / .34));
@@ -499,5 +499,12 @@ void main() {
     sky += SUN_COLOUR * pow(max(dot(bounce, u_sun), 0.0), 600.0) * 6.0;
     lit = mix(lit, sky, clamp(mirror + (kind == 9 ? .28 : .08), 0.0, 1.0) * look.gloss);
   }
-  out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.0);
+  // From high up a road is the road in the photograph.
+  float view = 0.0;
+  if (v_view > .01) {
+    vec4 air = airPhoto(v_place.xy, vec4(0.0), 0.0);
+    view = v_view * air.a;
+    lit = mix(lit, air.rgb * 1.12, view);
+  }
+  out_FragColor = vec4(toDisplay(throughAir(lit, toEye * (1.0 - .65 * view), v_place.z)), 1.0);
 }`]

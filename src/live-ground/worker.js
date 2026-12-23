@@ -1,5 +1,6 @@
 import { VectorTile, classifyRings } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
+import { aerialMosaic, inPhotoArea } from '../aerial-tiles.js'
 import earcut from 'earcut'
 import {
   CELL, CELLS, COVER, REGION, blur, clamp, flatten, gridHeights, lightMap, mercatorTiles, mercatorX, mercatorY,
@@ -14,6 +15,10 @@ const FAR_HEIGHT_ZOOM = 11
 const FAR_MAP_ZOOM = 9
 const FAR_PHOTO_ZOOM = 10
 const DETAIL_ZOOM = 14
+const AERIAL_ZOOM = 14
+const FAR_AERIAL_ZOOM = 11
+const TREE_ZOOM = 16
+const TREE_REACH = 1400
 const ROADS = { motorway: 22, trunk: 16, primary: 12, secondary: 10, tertiary: 9, minor: 7.5, service: 6, track: 5 }
 const URBAN = ['commercial', 'retail', 'industrial', 'railway', 'hospital', 'stadium', 'residential', 'university']
 
@@ -95,6 +100,37 @@ async function loadPhoto(place, template) {
   }, 10)
   if (missing > tiles.length * .1) throw new Error(`${missing} of ${tiles.length} satellite tiles are missing.`)
   return context.getImageData(0, 0, CELLS, CELLS).data
+}
+
+const loadAerial = async (place, zoom) => inPhotoArea(place.lat, place.lon)
+  ? aerialMosaic(place, zoom, CELLS, CELLS).catch(() => undefined) : undefined
+
+/** Finds the crowns in the photograph: dark, green, and darker than any lawn. */
+async function loadCrowns(place, spot) {
+  if (!inPhotoArea(spot.lat, spot.lon)) return undefined
+  const north = TREE_REACH / 111195, east = north / Math.cos(spot.lat * Math.PI / 180)
+  const box = { west: spot.lon - east, east: spot.lon + east, south: spot.lat - north, north: spot.lat + north }
+  const size = 1400
+  const context = await aerialMosaic(box, TREE_ZOOM, size, size).catch(() => undefined)
+  if (!context) return undefined
+  const { data } = context.getImageData(0, 0, size, size)
+  const u0 = (box.west - place.west) / (place.east - place.west), v0 = (place.north - box.north) / (place.north - place.south)
+  const across = size * (place.east - place.west) / (box.east - box.west), down = size * (place.north - place.south) / (box.north - box.south)
+  return (u, v) => {
+    const x = Math.floor((u - u0) * across), y = Math.floor((v - v0) * down)
+    if (x < 1 || y < 1 || x >= size - 1 || y >= size - 1) return undefined
+    let red = 0, green = 0, blue = 0
+    for (let j = -1; j <= 1; j++) {
+      for (let i = -1; i <= 1; i++) {
+        const at = ((y + j) * size + x + i) * 4
+        if (!data[at + 3]) return undefined
+        red += data[at] / 9
+        green += data[at + 1] / 9
+        blue += data[at + 2] / 9
+      }
+    }
+    return smooth(2, 12, green - Math.max(red * .97, blue * .92)) * (1 - smooth(104, 138, green))
+  }
 }
 
 const loadMaps = (place, template, zoom, tiles = mercatorTiles(place, zoom)) => pooled(tiles, async tile => {
@@ -305,7 +341,7 @@ function ringArea(ring) {
 
 /** The wider country around the square: relief, colour, shadow and water, without trees. */
 async function buildFar({ place, urls }) {
-  const [heights, photo, maps] = await Promise.all([loadHeights(place, urls.heights), loadPhoto(place, urls.photo), loadMaps(place, urls.maps, FAR_MAP_ZOOM)])
+  const [aerial, heights, photo, maps] = await Promise.all([loadAerial(place, FAR_AERIAL_ZOOM), loadHeights(place, urls.heights), loadPhoto(place, urls.photo), loadMaps(place, urls.maps, FAR_MAP_ZOOM)])
   const { cover } = drawMaps(place, maps, [])
   const calm = new Float32Array(CELLS * CELLS)
   for (let j = 0; j < CELLS; j++) {
@@ -314,10 +350,10 @@ async function buildFar({ place, urls }) {
   flatten(place, photo, heights)
   for (let i = 0; i < cover.length; i += 4) cover[i + 3] = 255
   return finish(place, heights, { trees: new Uint16Array(0), farTrees: new Uint16Array(0) },
-    reliefMap(place, heights, calm), lightMap(place, heights, new Float32Array(CELLS * CELLS)), cover, photo)
+    reliefMap(place, heights, calm), lightMap(place, heights, new Float32Array(CELLS * CELLS)), cover, photo, aerial)
 }
 
-function finish(place, heights, plants, relief, light, cover, colour) {
+function finish(place, heights, plants, relief, light, cover, colour, aerial) {
   let low = Infinity, high = -Infinity
   for (const height of heights) {
     if (height < low) low = height
@@ -328,16 +364,18 @@ function finish(place, heights, plants, relief, light, cover, colour) {
   for (let i = 0; i < levels.length; i++) levels[i] = Math.round((heights[i] - low) / heightStep)
   return {
     place: { ...place, minHeight: low, heightStep }, levels, ...plants,
-    sheets: { relief: { size: CELLS, data: relief }, light: { size: CELLS, data: light }, cover: { size: COVER, data: cover }, colour: { size: CELLS, data: colour } },
+    sheets: { relief: { size: CELLS, data: relief }, light: { size: CELLS, data: light }, cover: { size: COVER, data: cover }, colour: { size: CELLS, data: colour },
+      ...(aerial && { airWide: { image: aerial.canvas.transferToImageBitmap() } }) },
   }
 }
 
-async function build({ place, urls, budget }) {
+async function build({ place, spot, urls, budget }) {
   const middle = { zoom: DETAIL_ZOOM, tiles: [] }
   const n = 2 ** DETAIL_ZOOM
   const cx = Math.floor(mercatorX(place.lon) * n), cy = Math.floor(mercatorY(place.lat) * n)
   for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) middle.tiles.push({ x, y, column: ((x % n) + n) % n, zoom: DETAIL_ZOOM })
-  const [heights, photo, maps, detail] = await Promise.all([
+  const [aerial, crownAt, heights, photo, maps, detail] = await Promise.all([
+    loadAerial(place, AERIAL_ZOOM), loadCrowns(place, spot),
     loadHeights(place, urls.heights), loadPhoto(place, urls.photo),
     loadMaps(place, urls.maps, MAP_ZOOM), loadMaps(place, urls.maps, DETAIL_ZOOM, middle.tiles),
   ])
@@ -363,6 +401,7 @@ async function build({ place, urls, budget }) {
     const right = Math.min(CELLS - 1, x + 1), below = Math.min(CELLS - 1, y + 1)
     const height = heights[cell]
     return {
+      crown: crownAt?.(u, v),
       red: photo[cell * 4], green: photo[cell * 4 + 1], blue: photo[cell * 4 + 2],
       wood: kinds[at] / 255, urban: kinds[at + 1] / 255, farm: kinds[at + 2] / 255, grass: cover[at + 2] / 255,
       height, steep: Math.hypot(heights[y * CELLS + right] - height, heights[below * CELLS + x] - height) / CELL,
@@ -384,7 +423,7 @@ async function build({ place, urls, budget }) {
 
   // Alpha says how built-up the ground is, so town ground can look paved.
   for (let i = 0; i < cover.length; i += 4) cover[i + 3] = 255 - kinds[i + 1]
-  return finish(place, heights, { trees, farTrees, blocks }, relief, light, cover, photo)
+  return finish(place, heights, { trees, farTrees, blocks }, relief, light, cover, photo, aerial)
 }
 
 self.onmessage = async ({ data }) => {
@@ -392,8 +431,9 @@ self.onmessage = async ({ data }) => {
     const started = performance.now()
     const result = await (data.place.far ? buildFar : build)(data)
     result.seconds = (performance.now() - started) / 1000
-    const transfer = [result.levels, result.trees, result.farTrees, ...Object.values(result.sheets).map(({ data: bytes }) => bytes),
+    const transfer = [result.levels, result.trees, result.farTrees, ...Object.values(result.sheets).filter(({ data: bytes }) => bytes).map(({ data: bytes }) => bytes),
       ...(result.blocks ? [result.blocks.vertices, result.blocks.indices] : [])].map(array => array.buffer)
+    if (result.sheets.airWide) transfer.push(result.sheets.airWide.image)
     self.postMessage({ id: data.id, result }, transfer)
   } catch (error) {
     self.postMessage({ id: data.id, error: error.message })

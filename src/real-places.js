@@ -339,6 +339,11 @@ export class PlaceScene {
     this.treeCells = this.sortTrees()
   }
 
+  /** True once this ground wears an aerial photograph. */
+  get photographed() {
+    return Boolean(this.textures?.airWideMap)
+  }
+
   /** Earth curves 6 m across this place, so flat map metres need a small correction. */
   world(east, north, height) {
     const x = east * (1 - north * this.curve.x)
@@ -449,6 +454,11 @@ export class PlaceScene {
       u_layered: () => this.place.layered ? 1 : 0,
       u_hole: () => this.hole,
       u_near: () => this.near,
+      ...this.photos.uniforms(context, this.place.lat, this.place.lon, this.place.width / (this.place.east - this.place.west),
+        this.place.height / (this.place.north - this.place.south)),
+      u_look: () => this.photographed ? this.photos.look : 0,
+      u_airWide: () => this.textures.airWideMap ?? context.defaultTexture,
+      u_airWideReady: () => this.photographed ? 1 : 0,
       ...Object.fromEntries(Object.entries({ ...this.textures, ...this.shared.textures }).map(([name, value]) => [`u_${name}`, () => value])),
     }
     this.placeSize = new Cartesian2(this.place.width, this.place.height)
@@ -736,8 +746,9 @@ export class PlaceScene {
 }
 
 export class RealPlaces {
-  constructor(scene) {
+  constructor(scene, photos) {
     this.scene = scene
+    this.photos = photos
     this.credit = new Credit(CREDIT, true)
     this.quality = QUALITY.balanced
     this.qualityName = 'balanced'
@@ -808,7 +819,7 @@ export class RealPlaces {
     if (Math.abs(place.width / height.width - HEIGHT_CELL) > .01) throw new Error('Unexpected elevation grid.')
     height.close()
     record.view = this.scene.primitives.add(new PlaceScene({ place, heights, trees: new Uint16Array(trees),
-      shared: this.shared, sheets: { relief, light, cover, colour } }, this.quality, this.credit))
+      shared: this.shared, photos: this.photos, sheets: { relief, light, cover, colour } }, this.quality, this.credit))
     this.clipGlobe()
     this.scene.requestRender()
   }
@@ -910,7 +921,7 @@ export class RealPlaces {
       const dx = (lon - here.lon) * METERS_PER_DEGREE * Math.cos(CesiumMath.toRadians(lat))
       if (Math.max(Math.abs(dx), Math.abs(lat - here.lat) * METERS_PER_DEGREE) < (region.far ? FAR_REACH : LIVE_REACH)) return
     }
-    const next = { id: region.id, region }
+    const next = { id: region.id, region, spot: { lat, lon } }
     this.next[kind] = next
     next.loading = this.buildLive(kind, region, next).catch(error => {
       if (this.next[kind] !== next) return
@@ -929,13 +940,13 @@ export class RealPlaces {
     const [maps] = await Promise.all([this.mapTiles, this.shared.load()])
     if (this.next[kind] !== next) return
     const { place, levels, sheets, seconds, ...parts } = await this.askWorker(kind,
-      { place: region, urls: { ...LIVE_URLS, maps }, budget: LIVE_TREES[this.qualityName] })
+      { place: region, spot: next.spot, urls: { ...LIVE_URLS, maps }, budget: LIVE_TREES[this.qualityName] })
     if (this.next[kind] !== next) return
     next.seconds = seconds
     const size = Math.sqrt(levels.length)
     next.view = this.scene.primitives.add(new PlaceScene({
-      place, ...parts, shared: this.shared, heights: new PlaceHeights(place, levels, size, size),
-      sheets: Object.fromEntries(Object.entries(sheets).map(([name, sheet]) => [name, { width: sheet.size, height: sheet.size, arrayBufferView: sheet.data }])),
+      place, ...parts, shared: this.shared, photos: this.photos, heights: new PlaceHeights(place, levels, size, size),
+      sheets: Object.fromEntries(Object.entries(sheets).map(([name, sheet]) => [name, sheet.image ?? { width: sheet.size, height: sheet.size, arrayBufferView: sheet.data }])),
     }, this.quality, this.credit))
     next.view.show = false
     this.scene.requestRender()
@@ -962,6 +973,11 @@ export class RealPlaces {
     this.workers[kind]?.stop()
   }
 
+  /** True once both squares of living ground are on the graphics card. */
+  get settled() {
+    return Boolean(this.live.near?.view.ready && this.live.far?.view.ready)
+  }
+
   /** True while a prepared or live place is on screen, so the globe can match its light. */
   get visible() {
     return Boolean(this.current?.view?.show || this.live.near?.view.show || this.live.far?.view.show)
@@ -972,6 +988,12 @@ export class RealPlaces {
     if (!this.current?.view?.show) return
     const { west, south, east, north } = this.current.view.place
     return [west, south, east, north]
+  }
+
+  /** True when the ground around the player, or else the bare globe, wears its aerial photograph. */
+  photographed(onGlobe) {
+    const near = this.live.near?.view
+    return near?.show ? near.photographed : onGlobe
   }
 
   /** True where the globe under the player is hidden. */

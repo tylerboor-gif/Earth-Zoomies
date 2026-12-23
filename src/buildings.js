@@ -120,10 +120,10 @@ function intersectWall(building, ax, ay, bx, by, z0, z1, best) {
 }
 
 export class CityBuildings {
-  constructor(scene, loadGroundSampler) {
+  constructor(scene, loadGroundSampler, photos) {
     this.scene = scene
     this.loadGroundSampler = loadGroundSampler
-    this.layer = scene.primitives.add(new StreetLayer(SUN))
+    this.layer = scene.primitives.add(new StreetLayer(SUN, photos))
     this.credit = new Credit(BUILDING_CREDIT, true)
     this.coverageKey = ''
     this.config = QUALITY.balanced
@@ -133,24 +133,6 @@ export class CityBuildings {
     this.nextUpdate = 0
     this.jobs = new Map()
     this.nextJob = 0
-  }
-
-  /** Lay the newest aerial photograph over the roofs, for their true colours. */
-  setRoofAtlas(provider) {
-    const url = provider?.url
-    if (url === this.roofAtlasUrl) return
-    this.roofAtlasUrl = url
-    this.layer.setRoofPhoto(undefined)
-    this.scene.requestRender()
-    if (!url || !provider.rectangle) return
-    const image = new Image()
-    image.crossOrigin = 'anonymous'
-    image.onload = () => {
-      if (this.roofAtlasUrl !== url) return
-      this.layer.setRoofPhoto(image, provider.rectangle)
-      this.scene.requestRender()
-    }
-    image.src = url
   }
 
   setQuality(value) {
@@ -280,6 +262,11 @@ export class CityBuildings {
     tile.sampleGround = (u, v) => sampleGrid(tile.groundGrid, tile.groundGridSize, u, v)
     this.layer.add(tile)
     this.scene.requestRender()
+  }
+
+  /** True once every wanted tile around the player is built. */
+  get settled() {
+    return Boolean(this.wanted?.size) && [...this.wanted].every(key => this.tiles.get(key)?.ready || this.tiles.get(key)?.retryAfter)
   }
 
   compose(job) {

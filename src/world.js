@@ -322,6 +322,17 @@ class TerrariumTiles {
   }
 }
 
+// Heights in metres above the first city, and frames at each, that show the graphics card everything a drop needs.
+const REHEARSAL = [[1300, 4], [620, 3], [260, 3], [40, 3], [2, 3]]
+const REHEARSAL_PAUSE = 140
+const REHEARSAL_LIMIT = 45000
+const OUT_OF_SIGHT = 1e7
+
+const fadeBetween = (low, high, value) => {
+  const t = CesiumMath.clamp((value - low) / (high - low), 0, 1)
+  return t * t * (3 - 2 * t)
+}
+
 export class EarthWorld {
   constructor(container, { creditContainer, onGoogleScenery = () => {} } = {}) {
     this.container = container
@@ -369,13 +380,14 @@ export class EarthWorld {
     this.scene.sun.show = false
     this.scene.moon.show = false
     this.viewer.useBrowserRecommendedResolution = true
-    this.places = new RealPlaces(this.scene)
+    this.addressAerial = new AddressAerial(this.viewer.imageryLayers)
+    this.places = new RealPlaces(this.scene, this.addressAerial)
     this.terrainTiles = new TerrariumTiles(this.places)
     this.google = new GoogleScenery(this.scene, container, onGoogleScenery)
     this.googleDisplayed = false
     this.nextCollisionHeight = 0
     this.terrain = this.terrainTiles.provider(() => this.scene.requestRender())
-    this.buildings = new CityBuildings(this.scene, (x, y, level) => this.terrainTiles.samplerForTile(x, y, level))
+    this.buildings = new CityBuildings(this.scene, (x, y, level) => this.terrainTiles.samplerForTile(x, y, level), this.addressAerial)
     this.photographs = new PhotoDistricts(this.scene, regions => this.buildings.setPhotoCoverage(regions))
     this.terrainDetail = createGroundDetail()
     this.chaseCamera = new ChaseCamera()
@@ -441,7 +453,6 @@ export class EarthWorld {
     this.viewer.imageryLayers.add(this.aerialLayer)
     this.yorkAerial = new YorkAerial(this.viewer.imageryLayers)
     this.chicagoAerial = createChicagoAerial(this.viewer.imageryLayers)
-    this.addressAerial = new AddressAerial(this.viewer.imageryLayers)
     this.chicagoLandmark = createChicagoLandmark(this.scene)
     this.realmId = null
     this.babylonGround = BABYLON.base
@@ -571,15 +582,15 @@ export class EarthWorld {
     return Number.isFinite(height) ? height : this.getGround(lat, lon) ?? 0
   }
 
-  prepareDrop(lat, lon) {
+  async prepareDrop(lat, lon) {
     this.terrainTiles.prioritize(lat, lon, 0)
     this.buildings.update(lat, lon, 0)
     if (!this.google.active) {
       void this.places.prepare(lat, lon)
       this.photographs.prepare(lat, lon)
-      this.addressAerial.prepare(lat, lon)
     }
-    return this.sampleGround(lat, lon)
+    const [ground] = await Promise.all([this.sampleGround(lat, lon), this.google.active ? undefined : this.addressAerial.prepare(lat, lon)])
+    return ground
   }
 
   get photoDistrict() {
@@ -1104,12 +1115,11 @@ export class EarthWorld {
   matchPlaceLight(on) {
     if (on === this.placeLight) return
     this.placeLight = on
-    for (const layer of [this.satelliteLayer, this.aerialLayer]) {
-      layer.brightness = on ? 1.25 : 1
-      layer.contrast = on ? .72 : 1
-      layer.saturation = on ? .62 : 1
-      layer.gamma = on ? 1.3 : 1
-    }
+    const layer = this.satelliteLayer
+    layer.brightness = on ? 1.25 : 1
+    layer.contrast = on ? .72 : 1
+    layer.saturation = on ? .62 : 1
+    layer.gamma = on ? 1.3 : 1
     this.terrainDetail.uniforms.haze = on ? 1 : 0
   }
 
@@ -1122,7 +1132,7 @@ export class EarthWorld {
   }
 
   updateOutdoorScenery(flight, height) {
-    if (!this.hasTerrain) {
+    if (!this.hasTerrain && !this.rehearsing) {
       this.viewer.terrainProvider = this.terrain
       this.satelliteLayer.show = true
       this.hasTerrain = true
@@ -1153,10 +1163,10 @@ export class EarthWorld {
       this.aerialLayer.alpha = aerialOpacity
       this.yorkAerial.update(lat, lon, height)
       const chicago = this.chicagoAerial.update(lat, lon, height)
-      const nearby = this.addressAerial.update(lat, lon, height, flight.speed)
+      this.addressAerial.update(lat, lon, height, flight.speed)
+      // Falling towards a home, the photograph shows it first. Then the model takes over on the same spot.
+      this.addressAerial.look = this.aerialLayer.show && this.places.photographed(this.addressAerial.arrived) ? fadeBetween(320, 780, height) : 0
       const newYork = this.yorkAerial.atlas.show
-      const roofAtlas = nearby ?? (chicago ? this.chicagoAerial.provider : newYork ? this.yorkAerial.atlas.imageryProvider : null)
-      this.buildings.setRoofAtlas(roofAtlas)
       this.aerialLabel = chicago ? 'Chicago aerial photography · 2025' : newYork ? 'New York aerial photography · 2024' : ''
     }
     const nearChicago = Math.abs(lat - CLOUD_GATE.latitude) < .025 && Math.abs(lon - CLOUD_GATE.longitude) < .035
@@ -1183,6 +1193,43 @@ export class EarthWorld {
       const groundHeight = this.terrainTiles.cachedPoint(CesiumMath.toRadians(PHAROS.lon), CesiumMath.toRadians(PHAROS.lat))
       if (Number.isFinite(groundHeight) && groundHeight >= 0 && groundHeight < 60) this.pharosGround = groundHeight
     }
+  }
+
+  /**
+   * Behind the title screen, load the first city and draw it from each height of the fall. The title
+   * globe is drawn over it in the same moment, so nobody sees this. Shaders, textures and
+   * meshes are then ready, and the first drop does not have to wait for them.
+   */
+  rehearse(place) {
+    const now = performance.now()
+    const run = this.rehearsal ??= { began: now, next: now + 1200, step: 0, frames: 0, done: false }
+    if (run.done || now < run.next) return
+    if (this.google.active || now - run.began > REHEARSAL_LIMIT) {
+      run.done = true
+      return
+    }
+    run.next = now + REHEARSAL_PAUSE
+    const { spawnLatitude: lat, spawnLongitude: lon } = place
+    run.ready ??= this.prepareDrop(lat, lon).catch(() => {}).then(() => { run.placed = true })
+    if (!run.placed) return
+    const [height, frames] = REHEARSAL[run.step]
+    const ground = this.getGround(lat, lon) ?? 0
+    const flight = { lat, lon, ground, altitude: ground + height, heading: 0, travelHeading: 0, pitch: height > 300 ? -1.1 : -.3,
+      mode: 'flight', speed: 0, acceleration: 0, mach: 0 }
+    this.rehearsing = true
+    try {
+      this.follow(flight, { firstPerson: true, speedEffects: false, dt: 1 })
+      // Far above the city every close-up layer switches itself off, and the title globe is itself again.
+      this.updateOutdoorScenery(flight, OUT_OF_SIGHT)
+    } finally {
+      this.rehearsing = false
+      this.resetFollowCamera()
+    }
+    // Wait for the ground and the first streets before going lower.
+    if (run.step === 0 && !(this.places.settled && this.buildings.settled)) return
+    if (++run.frames < frames) return
+    run.frames = 0
+    run.done = ++run.step === REHEARSAL.length
   }
 
   follow(flight, { firstPerson = false, bank = 0, dt = 1 / 60, speedEffects = true, dropView } = {}) {
