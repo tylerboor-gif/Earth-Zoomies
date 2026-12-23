@@ -37,6 +37,16 @@ CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 "$go_bin" build -buildvcs=false -trimpath
   -icon "$app/Contents/Resources/Earth Zoomies.icns"
 chmod 755 "$app/Contents/MacOS/Earth Zoomies"
 
+# Seal the whole bundle with an ad-hoc signature. Go signs only the Apple Silicon
+# binary, and macOS can report a downloaded app without a sealed bundle as damaged.
+if command -v codesign >/dev/null 2>&1; then
+  codesign --force --sign - "$app"
+elif command -v rcodesign >/dev/null 2>&1; then
+  rcodesign sign "$app"
+else
+  printf 'Warning: the app bundle is not signed. Install rcodesign, or build on a Mac.\n' >&2
+fi
+
 cp "$launcher_dir/Read Me.txt" "$staging/Read Me.txt"
 (
   cd "$staging"

@@ -23,7 +23,7 @@ npm run dev
 
 Open [localhost:3000](http://localhost:3000/). `package-lock.json` is the lockfile for `npm ci`. If you change dependencies, update it with `npm install` and commit it. Use `npm test` for simulation checks and `npm run build` to produce the static `dist/` folder. You can serve that folder from a static host, including under a subdirectory.
 
-To package the macOS launcher from source, use Go 1.23 or later, `zip`, and the production game build. Run `launcher/build-macos.sh /path/to/output`. Use `EARTH_ZOOMIES_GO` to select a different Go executable.
+To package the macOS launcher from source, use Go 1.23 or later, `zip`, and the production game build. Run `launcher/build-macos.sh /path/to/output`. Use `EARTH_ZOOMIES_GO` to select a different Go executable. The script signs the app with `codesign` on a Mac. On other systems, install [`rcodesign`](https://crates.io/crates/apple-codesign) first.
 
 ## Fly
 
