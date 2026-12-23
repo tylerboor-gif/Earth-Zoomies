@@ -358,7 +358,7 @@ void main() {
   if (!solid && leaf.a < cutoff) discard;
   vec3 colour = pow(leaf.rgb, vec3(2.2));
   if (solid) colour = vec3(.052, .036, .026) * (.75 + .5 * noise);
-  else if (u_kindTone > .5) colour *= mix(vec3(.72, .86, .62), vec3(1.16, 1.02, .66), fract(v_tone.x * 7.0)) * .72;
+  else if (u_kindTone > .5) colour *= mix(vec3(.80, .86, .78), vec3(1.14, .94, .72), fract(v_tone.x * 7.0)) * .50;
   else colour *= mix(vec3(.62, .82, .74), vec3(1.08, 1.0, .78), v_tone.x) * .40;
   // A few trees died in the drought and beetle years.
   if (!solid && u_live < .5 && fract(v_tone.x * 41.0) > .955) colour = vec3(.075, .048, .030) * (.5 + leaf.g);

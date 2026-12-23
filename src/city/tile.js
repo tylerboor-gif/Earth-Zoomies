@@ -4,7 +4,8 @@ import earcut from 'earcut'
 import { degreeMetres } from '../live-ground/recipe.js'
 import { makeRoadClearance, treeSites } from '../vegetation-sites.js'
 import { dress, identify, styleAt, usualHeight } from './identify.js'
-import { pitchedRoof } from './roofs.js'
+import { CURVES, eiffelTower } from './landmarks.js'
+import { mainAngle, pitchedRoof } from './roofs.js'
 
 // One street tile: what every building is, its walls and roof, the roads and
 // the driveways. Pure data in and out, so that it runs in a worker.
@@ -354,7 +355,7 @@ function readBuildings(street, survey, maximum, toMetres) {
       id, type: tags.class, subtype: tags.subtype, floors: Number(tags.num_floors) || undefined,
       height: Number(survey?.building ? tags.height : tags.render_height) || undefined,
       bottom: Number(survey?.building ? tags.min_height : tags.render_min_height) || 0,
-      paint: colourOf(survey?.building ? tags.facade_color : tags.colour), cap: colourOf(tags.roof_color), roofShape: tags.roof_shape,
+      paint: colourOf(survey?.building ? tags.facade_color : tags.colour), cap: colourOf(tags.roof_color), roofShape: tags.roof_shape, roofHeight: Number(tags.roof_height) || undefined, name: tags['@name'], material: tags.facade_material,
       hasParts: !part && tags.has_parts === true, parent: tags.building_id,
     }
     if (shape.height > 1100) return
@@ -537,13 +538,20 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
   const limit = kind === 'church' ? 9 : kind === 'barn' ? 5.5 : building.area > 450 ? 4 : 5
   const pitched = ['gable', 'hip'].includes(shape) ? pitchedRoof(ring, { shape, pitch: look.pitch, eave: look.eave, limit: Math.min(limit, building.height * .55) }) : undefined
   let wallTop = building.height - building.bottom
+  const curve = CURVES[building.roofShape === 'round' ? 'dome' : building.roofShape]
+  if (curve && building.parent && metres.length === 1) {
+    const rise = Math.min(wallTop, building.roofHeight ?? Math.sqrt(building.area / Math.PI) * (building.roofShape === 'onion' ? 1.6 : 1))
+    crownOver(mesh, ring, floor + wallTop - rise, rise, curve, roofColour)
+    wallTop -= rise
+    building.crowned = rise
+  }
   if (pitched) {
     wallTop = Math.max(kind === 'shed' ? 1.9 : 2.3, wallTop - pitched.rise)
     if (small && kind !== 'shed') wallTop = Math.max(1, Math.round(wallTop / look.floor)) * look.floor - (kind === 'garage' ? .3 : 0)
   }
   const eave = floor + wallTop
   building.floor = floor
-  building.roof = eave + (pitched?.rise ?? 0)
+  building.roof = eave + (pitched?.rise ?? building.crowned ?? 0)
   building.gable = undefined
   const mansard = shape === 'mansard' && wallTop > 9
   const roofKind = pitched ? look.roof : 23
@@ -605,7 +613,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
     }
   })
   const foot = building.bottom > 0 ? floor : lowest - 1.2
-  const parapet = pitched || small ? 0 : Math.min(1, .3 + building.height * .03)
+  const parapet = pitched || small || building.parent ? 0 : Math.min(1, .3 + building.height * .03)
   metres.forEach((loop, index) => loop.forEach((a, i) => {
     const b = loop[(i + 1) % loop.length]
     const width = Math.hypot(b[0] - a[0], b[1] - a[1])
@@ -683,6 +691,25 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
       }
     }
   }
+}
+
+function crownOver(mesh, ring, base, rise, curve, colour) {
+  const middle = [ring.reduce((sum, p) => sum + p[0], 0) / ring.length, ring.reduce((sum, p) => sum + p[1], 0) / ring.length]
+  curve.forEach(([wide, up], level) => {
+    if (!level) return
+    const [below, down] = curve[level - 1]
+    ring.forEach((a, i) => {
+      const b = ring[(i + 1) % ring.length]
+      const at = (p, k, z) => [middle[0] + (p[0] - middle[0]) * k, middle[1] + (p[1] - middle[1]) * k, base + rise * z]
+      const lean = (below - wide) * Math.hypot(a[0] - middle[0], a[1] - middle[1]), steep = rise * (up - down)
+      const start = mesh.count
+      for (const [p, k, z] of [[a, below, down], [b, below, down], [b, wide, up], [a, wide, up]]) {
+        const out = [p[0] - middle[0], p[1] - middle[1]], reach = Math.hypot(...out) || 1, size = Math.hypot(steep, lean) || 1
+        mesh.vertex(at(p, k, z), i * 2, z * rise, 0, 0, colour, [out[0] / reach * steep / size, out[1] / reach * steep / size, lean / size], PLAIN, BLANK)
+      }
+      mesh.indices.push(start, start + 1, start + 2, start, start + 2, start + 3)
+    })
+  })
 }
 
 const mix2 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
@@ -815,12 +842,28 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
   const mesh = new Mesh()
   const solid = []
   for (const building of whole) {
+    if (/eiffel/i.test(building.name ?? '') && Math.abs(lat - 48.858) < .03 && Math.abs(lon - 2.294) < .03) {
+      // The pillars and pavilions share its name.
+      if (building.height < 200) continue
+      const { centre } = building
+      mesh.anchor = [0, 0]
+      building.base = building.floor = groundAt(...centre)
+      building.bottom = 115
+      building.floor += 115
+      building.roof = building.base + eiffelTower(mesh, centre, mainAngle(building.metres[0]), building.base)
+      // Only the slender top is solid. The player can fly between the legs.
+      building.rings = [[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => toUnits(centre[0] + i * 9, centre[1] + j * 9))]
+      building.bounds = footprintBounds(building.rings[0])
+      solid.push(building)
+      continue
+    }
     const pieces = building.hasParts && parts.get(building.id)
     if (pieces?.length) {
       let lowest = Infinity
       for (const point of building.metres[0]) lowest = Math.min(lowest, groundAt(...point))
       for (const piece of pieces) {
-        Object.assign(piece, { kind: building.kind, style: building.style, centre: building.centre, base: lowest, paint: piece.paint ?? building.paint,
+        Object.assign(piece, { kind: building.kind, style: building.style, centre: building.centre, base: lowest, paint: piece.paint ?? building.paint, name: building.name,
+          material: piece.material ?? building.material,
           // One seed for the whole building keeps its parts in one material.
           seed: building.seed, height: piece.height ?? building.height, area: piece.area })
         if (piece.height <= piece.bottom) continue

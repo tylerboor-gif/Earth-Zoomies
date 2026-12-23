@@ -43,6 +43,9 @@ export function identify(building, setting) {
   if (tagged === 'house' && (tall > 22 || area > 2200)) return 'apartments'
   if (tagged === 'office' && tall > 60) return 'tower'
   if (tagged) return tagged
+  if (/colosse|coliseum|amphithea|arena d|anfiteat/i.test(building.name ?? '')) return 'arcade'
+  if (/rockefeller|empire state|chrysler building/i.test(building.name ?? '')) return 'deco'
+  if (building.hasParts && building.subtype === 'entertainment') return building.material === 'glass' ? 'tower' : 'monument'
   if (tall >= 70 || floors >= 20) return 'tower'
 
   const residential = building.subtype === 'residential' || building.type === 'residential' || setting.land === 'residential'
@@ -120,6 +123,9 @@ export function dress(kind, style, seed, building = {}) {
     shape: seed * 57 % 1 < (local.flat ?? 0) ? 'flat' : seed * 57 % 1 < (local.flat ?? 0) + local.hip ? 'hip' : 'gable', eave: local.eave,
     garage: seed * 83 % 1 < local.garage, porch: seed * 97 % 1 < local.porch, chimney: seed * 43 % 1 < .5, floor: local.floor }
   const plain = { roof: 23, roofColour: pick(palette('8a8880 9a978e 75746f a6a298 6b6a68'), seed), shape: 'flat', pitch: 0, eave: 0, floor: 3.2 }
+  // Tall buildings wear stone, glass and pale brick. Bright red belongs on low streets.
+  const old = style === 'america' && seed * 19 % 1 < .42
+  const lofty = pick(palette('b9ab94 a7978a c4b8a2 9c8478 8f7a6e b0a698'), seed)
   const made = {
     house: home,
     rowhouse: { ...home, garage: false, porch: false, eave: .2 },
@@ -133,6 +139,10 @@ export function dress(kind, style, seed, building = {}) {
     shop: { ...plain, wall: 7, colour: pick(palette('c9bda6 b39a80 d6d0c2 9c6048 a8a49a bfae92'), seed), floor: 4.2 },
     office: { ...plain, wall: 8, colour: pick(palette('b8b2a6 a59f94 c4bcae 8e8a84 9aa2a6 b7a68e'), seed), floor: 3.7 },
     tower: { ...plain, wall: seed * 19 % 1 < .5 ? 9 : 8, colour: pick(palette('8a9aa6 a8a294 b9b0a0 6f8290 c2b8a4 7a8a8e 9a8a78'), seed), floor: 3.7 },
+    // Stone piers that run from the street to the sky, as New York built between the wars.
+    deco: { ...plain, wall: 18, colour: pick(palette('cac3a9 c9bda2 d2c8b2 b8aa90'), seed), floor: 3.7 },
+    monument: { ...plain, wall: 17, colour: hex('d6cdb8'), roofColour: hex('c9c1ae'), floor: 8 },
+    arcade: { ...plain, wall: 16, colour: hex('cdb48c'), roofColour: hex('b7a583'), floor: 10.5 },
     civic: { ...plain, wall: 11, colour: pick(BRICK.concat(palette('c9b896 bfb5a2 b4a58c')), seed), floor: 3.8, ...(building.area < 900 ? { shape: 'hip', pitch: .4, eave: .5, roof: 20, roofColour: pick(SHINGLE, seed) } : {}) },
     church: { wall: 12, colour: pick(style === 'america' || style === 'south' ? palette('e8e6df 9c6048 8e5442 dcd8cc') : palette('b4aa94 a89c86 c4b89c 9a9080'), seed), roof: 20, roofColour: pick(SHINGLE, seed), shape: 'gable', pitch: .95, eave: .3, floor: 6 },
     parking: { ...plain, wall: 13, colour: hex('b0aca2'), floor: 3 },
@@ -140,6 +150,8 @@ export function dress(kind, style, seed, building = {}) {
     canopy: { ...plain, wall: 15, colour: hex('c8c6c0') },
     silo: { wall: 10, colour: hex('bfc3c4'), roof: 22, roofColour: hex('a4a8aa'), shape: 'cone', pitch: .5, eave: .1, floor: 9 },
   }
+  if (old && (kind === 'tower' || kind === 'office' && building.height > 45)) return made.deco
+  if (kind === 'apartments' && building.height > 32) return { ...made.apartments, colour: lofty, shape: 'flat', roof: 23, roofColour: plain.roofColour }
   return made[kind] ?? home
 }
 

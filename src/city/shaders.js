@@ -113,7 +113,9 @@ vec3 shadeFacade(vec3 base, vec2 uv, float style, float distance) {
     vec2 grid = uv / vec2(bay, storey) + vec2(seed * 0.62, -0.02);
     vec2 uvPixel = max(fwidth(uv), vec2(0.009));
     float aa = clamp(max(uvPixel.x, uvPixel.y), 0.012, 0.26);
-    float detail = 1.0 - smoothstep(0.23, 1.10, max(uvPixel.x, uvPixel.y));
+    float detail = 1.0 - smoothstep(0.35, 1.35, max(uvPixel.x, uvPixel.y));
+    // Past the point where single windows blur, keep the darker tone that they add up to.
+    vec3 blurred = mix(base, vec3(0.20, 0.25, 0.29), glazing ? 0.62 : house ? 0.14 : 0.30);
     float floorLevel = floor(grid.y);
     vec2 panel = (fract(grid) - vec2(0.5)) * vec2(bay, storey);
     vec2 opening = house ? vec2(0.58, 0.72) : glazing ? vec2(0.76, 1.53) :
@@ -176,7 +178,7 @@ vec3 shadeFacade(vec3 base, vec2 uv, float style, float distance) {
         material = mix(material, base * 0.69 + vec3(0.16), doorFrame - doorCell);
         material = mix(material, doorColor * (0.94 - panels * 0.17), doorCell);
     }
-    return material;
+    return mix(blurred, material, detail);
 }
 
 vec3 shadeRoad(vec3 base, vec2 uv, float roadHalfWidth, float shoulder, float role, float distance) {
@@ -353,6 +355,53 @@ Look decks(vec3 base, vec2 uv, float aa) {
   return Look(mix(base, vec3(.10), open * (1.0 - post)), 0.0, 1.0);
 }
 
+// Rows of arches between half columns, with a plain wall and small windows on top.
+Look arcade(vec3 base, vec2 uv, float range, float aa) {
+  Look look = Look(surface(base, uv / 2.6, 2.0, range, .9), 0.0, 1.0);
+  look.colour *= .82 + .30 * tileGrain(uv * .45) * tileGrain(uv * 1.3 + 9.0) + .10 * tileGrain(uv * .12);
+  float tier = floor(uv.y / 10.6);
+  vec2 cell = vec2((fract(uv.x / 6.8) - .5) * 6.8, uv.y - tier * 10.6);
+  if (tier < 3.0) {
+    float body = distanceToBox(cell - vec2(0.0, 2.7), vec2(2.05, 2.7));
+    float crown = length(cell - vec2(0.0, 5.4)) - 2.05;
+    float opening = min(body, crown);
+    look.colour = mix(look.colour, base * 1.12, covered(abs(opening - .35) - .22, aa) * .6);
+    vec3 depth = mix(base * .30, vec3(.06, .05, .045), smoothstep(-.1, -1.3, opening));
+    look.colour = mix(look.colour, depth, covered(opening, aa));
+    float column = abs(abs(cell.x) - 3.4) - .42;
+    look.colour *= mix(1.0, 1.10 - .35 * abs(abs(cell.x) - 3.4) / .42, covered(column, aa) * step(cell.y, 8.6));
+  } else {
+    float window = distanceToBox(cell - vec2(0.0, 4.6), vec2(.6, .8)) + step(.5, fract(floor(uv.x / 6.8) * .5)) * 9.0;
+    look.colour = mix(look.colour, vec3(.09, .08, .07), covered(window, aa));
+  }
+  float ledge = covered(abs(cell.y - 9.4) - .55, aa);
+  look.colour = mix(look.colour, base * 1.14, ledge * .7);
+  look.colour *= 1.0 - .4 * covered(abs(cell.y - 8.6) - .25, aa);
+  return look;
+}
+
+Look deco(vec3 base, vec2 uv, float seed, float range, float aa) {
+  Look look = Look(surface(base, uv / 1.8, 2.0, range, .5), 0.0, 1.0);
+  float bay = 2.9;
+  float x = (fract(uv.x / bay + .5) - .5) * bay;
+  float y = fract(uv.y / 3.7) * 3.7;
+  float strip = covered(abs(x) - .78, aa);
+  float pane = covered(abs(y - 2.1) - 1.05, aa);
+  bool foot = uv.y < 7.0;
+  if (foot) pane = covered(abs(uv.y - 3.3) - 2.6, aa);
+  float id = surfaceNoise(vec2(floor(uv.x / bay + .5), floor(uv.y / 3.7)) + seed * 63.0);
+  vec3 spandrel = mix(base * .46, vec3(.24, .24, .23), .5);
+  look.colour = mix(look.colour, spandrel, strip);
+  look.colour = mix(look.colour, glassAt(vec2(x, y - 2.1), vec2(.78, 1.05), id), strip * pane);
+  look.colour = mix(look.colour, spandrel, strip * pane * covered(abs(y - 2.15) - .04, aa) * (foot ? 0.0 : 1.0));
+  look.gloss = strip * pane;
+  // Every third pier stands a little prouder, and the parapet is plain stone.
+  float pier = covered(abs((fract(uv.x / (bay * 3.0)) - .5) * bay * 3.0) - .62, aa);
+  look.colour *= 1.0 + .10 * pier;
+  if (uv.y > v_size.y - 2.2) look = Look(base * 1.05, 0.0, 1.0);
+  return look;
+}
+
 vec3 linear(vec3 c) { return pow(max(c, 0.0), vec3(2.2)); }
 
 void main() {
@@ -377,6 +426,10 @@ void main() {
       photo = texture(u_atlas, v_atlas).rgb;
       known = u_atlasReady * (1.0 - step(.998, min(photo.r, min(photo.g, photo.b)))) * step(.007, max(photo.r, max(photo.g, photo.b)));
     }
+    // Shade looks blue from orbit, but a roof in shade is not blue.
+    float grey = dot(photo, vec3(.3, .59, .11));
+    photo = mix(photo, vec3(grey) * vec3(1.03, 1.0, .96), clamp((photo.b - max(photo.r, photo.g)) / max(grey, .02) * 6.0, 0.0, .9));
+    photo = max(photo, base * .35);
     vec3 roof = mix(base, photo, known * mix(.55, .95, smoothstep(40.0, 260.0, range)));
     if (kind == 20) roof = surface(roof, uv / 3.4, 3.0, range, 1.0);
     else if (kind == 21) {
@@ -403,6 +456,13 @@ void main() {
     else if (kind == 4) look = barn(base, v_st, flag, seed, range, aa);
     else if (kind == 5) look = house(base, v_st, 1, flag == 2 ? 2 : 3, seed, range, aa);
     else if (kind == 10) look = metal(base, v_st, seed, range, aa);
+    else if (kind == 15) look = Look(base, 0.0, 1.0);
+    else if (kind == 16) look = arcade(base, v_st, range, aa);
+    else if (kind == 17) {
+      look.colour = surface(base, v_st / 2.2, 2.0, range, .8) * (.90 + .16 * tileGrain(v_st * .5));
+      look.colour *= 1.0 - .22 * covered(abs(fract(v_st.y / 7.5) - .5) * 7.5 - .16, aa);
+    }
+    else if (kind == 18) look = deco(base, v_st, seed, range, aa);
     else if (kind == 13) look = decks(base, v_st, aa);
     else if (kind == 14) look = Look(vec3(.60, .72, .70), .7, 1.0);
     else {
