@@ -29,7 +29,7 @@ export class ChaseCamera {
     this.wasBoosting = flight.boosting;
     this.lastBoom = flight.boomCount;
     this.surge *= Math.exp(-dt * 1.7);
-    const pull = motion ? clamp((flight.acceleration || 0) / 110, -.45, .8) + this.surge : 0;
+    const pull = motion ? clamp((flight.acceleration || 0) / 160, -.4, .38) + this.surge : 0;
     this.lag += (pull - this.lag) * (1 - Math.exp(-dt * 4.5));
 
     const fast = ease(55, 260, speed);
@@ -37,7 +37,7 @@ export class ChaseCamera {
     const lens = clamp(Math.tan(22.5 * Math.PI / 180) / Math.tan(verticalFov * Math.PI / 360), .62, 1.3);
     return {
       distance: (lerp(4.6, 3.8, fast) + this.lag * 1.35) * lerp(1, lens, .85) + (flight.braking ? .45 : 0),
-      height: lerp(.30, 1.28, fast),
+      height: lerp(.30, 1.00, fast),
       shoulder: lerp(.34, .12, fast),
       pivot: lerp(1.08, 1.02, fast),
       roll: lerp(.42, .72, fast),

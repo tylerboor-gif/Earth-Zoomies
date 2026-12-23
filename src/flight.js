@@ -679,6 +679,8 @@ export class Flight {
 
   #launch() {
     this.mode = 'flight';
+    // Aim a little above the horizon so a launch never noses back into the ground.
+    this.pitch = Math.max(this.pitch, 5 * RAD);
     this.forwardSpeed = Math.max(6, this.forwardSpeed);
     this.verticalSpeed = Math.max(5.5, this.verticalSpeed);
     this.steeringHeading = this.heading;
