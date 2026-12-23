@@ -1642,9 +1642,12 @@ export class AvatarEffects {
     this.sound.volume = clamp(asNumber(value, 0.52), 0, 1);
   }
 
-  /** Prepare the pilot's shaders ahead of the first drop. */
+  /** Prepare the pilot's shaders, and his water's, ahead of the first drop. */
   warmUp() {
-    return this.renderer.compileAsync(this.scene, this.camera).catch(() => {});
+    this.scene.add(this.flyerWater.root);
+    const ready = this.renderer.compileAsync(this.scene, this.camera).catch(() => {});
+    this.flyerWater.unmountFromScene(this.scene);
+    return ready;
   }
 
   unlockAudio() {
