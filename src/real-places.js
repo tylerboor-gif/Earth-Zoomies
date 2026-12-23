@@ -19,6 +19,7 @@ const GRID = 64
 const ROOT_NODE = 1024
 const SMALLEST_NODE = 128
 const HEIGHT_CELL = 4
+const FAR_CELL = 1024
 const GRASS_PATCH = 72
 const SKY_REACH = 70000
 const SKY_CEILING = 9500
@@ -136,8 +137,9 @@ function treeMesh(detail, oak) {
       }
     }
   } else if (detail === 'near') {
-    for (let i = 0; i < 4; i++) upright(i * Math.PI / 4 + .2, side + i % 2)
-    for (let i = 0; i < 4; i++) flat(.5 + i * .11, .34 - Math.abs(i - 1) * .06, 1, i * .7)
+    for (let i = 0; i < 6; i++) upright(i * Math.PI / 6 + .2, side + i % 2)
+    flat(.72, .34, 1, .3)
+    flat(.86, .25, 1, 1.2)
   } else {
     const cards = detail === 'middle' ? 3 : 2
     for (let i = 0; i < cards; i++) upright(i * Math.PI / cards + .3, side + i % 2)
@@ -155,6 +157,35 @@ function treeMesh(detail, oak) {
     }
   }
   return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices) }
+}
+
+function cellOf(trees, tree, width, height, size) {
+  const columns = width / size, rows = height / size
+  return Math.min(rows - 1, Math.floor(trees[tree * 4 + 1] / 65535 * rows)) * columns
+    + Math.min(columns - 1, Math.floor(trees[tree * 4] / 65535 * columns))
+}
+
+/** Group trees by key in random order, so that any first part of a group is evenly spread. */
+function shuffleInto(trees, keyOf) {
+  const groups = new Map()
+  for (let tree = 0; tree < trees.length / 4; tree++) {
+    const key = keyOf(tree)
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(tree)
+  }
+  const result = new Uint16Array(trees.length)
+  let at = 0
+  let seed = 1864
+  for (const group of groups.values()) {
+    for (let i = group.length - 1; i >= 0; i--) {
+      seed = (seed * 16807) % 2147483647
+      const pick = seed % (i + 1)
+      const tree = group[pick]
+      group[pick] = group[i]
+      for (let k = 0; k < 4; k++) result[at++] = trees[tree * 4 + k]
+    }
+  }
+  return result
 }
 
 function grassMesh() {
@@ -257,21 +288,32 @@ class PlaceScene {
   /** Trees arrive sorted by cell, so each cell is one run of the shared buffer. */
   sortTrees() {
     const { width, height, treeCell } = this.place
+    const near = this.runs(this.trees, treeCell)
+    // Distant forest draws in blocks of a kilometre, to keep the number of draw calls low.
+    this.farTrees = shuffleInto(this.trees, tree => cellOf(this.trees, tree, width, height, FAR_CELL))
+    const blocks = this.runs(this.farTrees, FAR_CELL)
+    for (const block of blocks) {
+      block.far = true
+      block.cells = near.filter(({ west, south }) => west >= block.west && west < block.west + FAR_CELL
+        && south >= block.south && south < block.south + FAR_CELL)
+    }
+    return blocks
+  }
+
+  runs(trees, size) {
+    const { width, height } = this.place
     const cells = []
-    const columns = width / treeCell, rows = height / treeCell
-    const count = this.trees.length / 4
+    const columns = width / size
+    const count = trees.length / 4
     let index = 0
-    const cellOf = i => Math.min(rows - 1, Math.floor(this.trees[i * 4 + 1] / 65535 * height / treeCell)) * columns
-      + Math.min(columns - 1, Math.floor(this.trees[i * 4] / 65535 * width / treeCell))
     while (index < count) {
       const start = index
-      const cell = cellOf(start)
+      const cell = cellOf(trees, start, width, height, size)
       let oaks = 0
-      while (index < count && cellOf(index) === cell) oaks += this.trees[index++ * 4 + 3] >> 8 & 1
-      const west = cell % columns * treeCell - width / 2
-      const south = height / 2 - (Math.floor(cell / columns) + 1) * treeCell
-      cells.push({ start, count: index - start, oaks, west, south, arrays: {},
-        ...this.bounds(west, south, treeCell, treeCell, 45) })
+      while (index < count && cellOf(trees, index, width, height, size) === cell) oaks += trees[index++ * 4 + 3] >> 8 & 1
+      const west = cell % columns * size - width / 2
+      const south = height / 2 - (Math.floor(cell / columns) + 1) * size
+      cells.push({ start, count: index - start, oaks, west, south, size, arrays: {}, ...this.bounds(west, south, size, size, 45) })
     }
     return cells
   }
@@ -344,7 +386,8 @@ class PlaceScene {
     }
 
     this.treeBuffer = vertexBuffer(this.trees)
-    this.trees = undefined
+    this.farBuffer = vertexBuffer(this.farTrees)
+    this.trees = this.farTrees = undefined
     this.treeMeshes = {}
     for (const detail of ['near', 'middle', 'far']) {
       for (const oak of [false, true]) this.treeMeshes[detail + oak] = keep(treeMesh(detail, oak))
@@ -354,7 +397,7 @@ class PlaceScene {
       attributes: [
         attribute(0, this.treeMeshes[key].vertices, 3, 0, 24),
         attribute(1, this.treeMeshes[key].vertices, 3, 12, 24),
-        attribute(2, this.treeBuffer, 4, cell.start * 8, 8,
+        attribute(2, cell.far ? this.farBuffer : this.treeBuffer, 4, cell.start * 8, 8,
           { componentDatatype: ComponentDatatype.UNSIGNED_SHORT, instanceDivisor: 1 }),
       ],
       indexBuffer: this.treeMeshes[key].indices,
@@ -458,7 +501,7 @@ class PlaceScene {
     return command
   }
 
-  distance({ west, south, low, high, size = this.place.treeCell }) {
+  distance({ west, south, low, high, size }) {
     const { x, y, z } = this.camera
     return Math.hypot(Math.max(west - x, 0, x - west - size), Math.max(south - y, 0, y - south - size),
       Math.max(low - z, 0, z - high))
@@ -484,6 +527,10 @@ class PlaceScene {
     const { nearTrees, fullTrees, treeReach } = this.quality
     const distance = this.distance(cell)
     if (distance > treeReach || !visible(cell.sphere)) return
+    if (cell.far && distance < fullTrees * .5) {
+      for (const part of cell.cells) this.drawTrees(part, list, visible)
+      return
+    }
     // Far away, fewer but slightly wider trees cover the ground just as well.
     const share = distance <= fullTrees ? 1 : Math.max(.22, fullTrees / distance)
     const instanceCount = Math.max(1, Math.round(cell.count * share))
@@ -495,7 +542,7 @@ class PlaceScene {
     for (const detail of details) {
       for (const oak of cell.oaks ? [false, true] : [false]) {
         const key = detail + oak
-        const id = `${cell.start}/${key}`
+        const id = `${cell.far ? 'far' : 'near'}/${cell.start}/${key}`
         const command = this.commands.get(id) ?? this.command(id, {
           vertexArray: this.treeArray(cell, key), count: this.treeMeshes[key].count, instanceCount,
           shaderProgram: this.treeProgram, renderState: this.plantState, boundingVolume: cell.sphere,
@@ -555,9 +602,9 @@ class PlaceScene {
     if (!this.ready) return
     for (const texture of Object.values(this.textures)) texture.destroy()
     // Tree cells share their buffers, so only the attribute bindings belong to each one.
-    const buffers = new Set([this.treeBuffer])
+    const buffers = new Set([this.treeBuffer, this.farBuffer])
     const arrays = [this.ground.array, this.grass.array, this.falls?.vertexArray, this.sky.vertexArray,
-      ...this.treeCells.flatMap(cell => Object.values(cell.arrays))].filter(Boolean)
+      ...this.treeCells.flatMap(block => [block, ...block.cells]).flatMap(cell => Object.values(cell.arrays))].filter(Boolean)
     for (const mesh of Object.values(this.treeMeshes)) buffers.add(mesh.vertices).add(mesh.indices)
     for (const array of arrays) {
       for (const { vertexBuffer } of array._attributes) buffers.add(vertexBuffer)

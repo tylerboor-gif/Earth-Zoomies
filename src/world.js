@@ -974,6 +974,8 @@ export class EarthWorld {
     const shadowHeadroom = this.quality === 'high' || (this.balanceResolution && this.fastWindows >= 2)
     this.contactShadows.enabled = !this.google.active && height < 240 && shadowHeadroom
     this.places.update(lat, lon, height, !this.google.active)
+    // The hidden globe under a prepared place is coarser, so it must not push the camera up.
+    this.scene.screenSpaceCameraController.enableCollisionDetection = this.places.ground(lat, lon) === undefined
     this.buildings.update(lat, lon, height)
     if (this.google.active) {
       const now = performance.now()

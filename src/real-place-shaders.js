@@ -325,7 +325,7 @@ in vec4 v_tone;
 void main() {
   vec4 leaf = texture(u_plantMap, v_uv);
   if (leaf.a < .32) discard;
-  vec3 colour = pow(leaf.rgb, vec3(2.2)) * mix(vec3(.80, .95, .75), vec3(1.75, 1.32, .95), v_tone.w) * .88;
+  vec3 colour = pow(leaf.rgb, vec3(2.2)) * mix(vec3(.80, .95, .75), vec3(1.75, 1.32, .95), v_tone.w) * 1.15;
   vec3 toEye = u_camera - v_place;
   float inner = mix(.38, 1.0, v_tone.z);
   float glow = pow(max(dot(-normalize(toEye), u_sun), 0.0), 3.0);
