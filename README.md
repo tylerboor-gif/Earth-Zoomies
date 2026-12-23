@@ -1,6 +1,6 @@
 # Earth Zoomies
 
-A keyboard-and-mouse free-flight game on a real Earth globe. Play starts with a first-person fall through clouds near a landmark in a randomly selected city. The chase camera shows the pilot hit, tumble, and get back up. After a hard impact, wait for the pilot to recover to regain control. Switch views with **V**. Use **Camera and speed effects** in Settings to turn off the view shake and other motion effects.
+A keyboard-and-mouse free-flight game on a real Earth globe. Play starts with a first-person fall through clouds near a landmark in a randomly selected city. The chase camera shows the pilot hit, tumble, and get back up. Press **G** in the air to go limp and crash on purpose. After a hard impact, wait for the pilot to recover to regain control. Switch views with **V**. Use **Camera and speed effects** in Settings to turn off the view shake and other motion effects.
 
 ## Run on macOS
 
@@ -21,9 +21,9 @@ npm ci
 npm run dev
 ```
 
-Open [localhost:3000](http://localhost:3000/). Use `npm test` for simulation checks and `npm run build` to produce the static `dist/` folder. You can serve that folder from a static host, including under a subdirectory.
+Open [localhost:3000](http://localhost:3000/). `package-lock.json` is the lockfile for `npm ci`. If you change dependencies, update it with `npm install` and commit it. Use `npm test` for simulation checks and `npm run build` to produce the static `dist/` folder. You can serve that folder from a static host, including under a subdirectory.
 
-To package the macOS launcher from source, use Go 1.23 or later, `zip`, and the production game build. Run `launcher/build-macos.sh /path/to/output`. Use `EARTH_ZOOMIES_GO` to select a different Go executable.
+To package the macOS launcher from source, use Go 1.23 or later, `zip`, and the production game build. Run `launcher/build-macos.sh /path/to/output`. Use `EARTH_ZOOMIES_GO` to select a different Go executable. The script signs the app with `codesign` on a Mac. On other systems, install [`rcodesign`](https://crates.io/crates/apple-codesign) first.
 
 ## Fly
 
@@ -36,6 +36,8 @@ To package the macOS launcher from source, use Go 1.23 or later, `zip`, and the 
 | **W + Shift + Space** or **Space twice** | Launch into flight |
 | **Space / C** | Climb / descend while flying |
 | **X** | Brake to a hover. Hold **C** to descend for landing. |
+| **G** | Go limp in the air and ragdoll into the ground |
+| **B** | Cycle 3D Ground Terrain between auto, extended altitude and off |
 | **R** | Clear an obstruction and return to a hover |
 | **F** | Hold or release your current forward speed. Braking or reversing releases it. |
 | **V** | Switch between chase and first-person cameras |
@@ -45,13 +47,19 @@ To package the macOS launcher from source, use Go 1.23 or later, `zip`, and the 
 
 **Set location** accepts a city, landmark or street address. **Guide to** sets a waypoint with a bearing and direct ETA. **Drop in** starts a cloud descent near the result. If the destination is inside a loaded building, the approach moves clear of its footprint and the waypoint stays at the selected destination. The curated landmarks and 34,267 GeoNames places work without a search service. Try **Helsinki Cathedral** for a live aerial photo mesh, **Tokyo Station** and **Shinjuku Government District** for live photo-textured buildings, **Cloud Gate** for Chicago’s modeled sculpture and 2025 aerial imagery, or **Rockefeller Center** for Midtown’s 2024 aerial imagery. Add a region to distinguish similarly named cities. Submitted online searches go to Photon, whose address coverage and precision vary by location.
 
-The flight model uses WGS84 geography and an altitude-based standard atmosphere. Slow flight and close maneuvers run at real time. The travel clock ramps to four times real time with speed and clearance above the ground. The HUD shows physical speed, local Mach, and any travel multiplier. At 700 mph and level in still air, the direct Raleigh–Chicago trip is about 55 minutes at real time and 14 minutes at full travel acceleration. The pilot can fly past Mach 2 and climb to 145 km. Hold the throttle to build speed, steer ahead of turns at high speed, and brake to settle into a hover. Roofs support landings where collision geometry has loaded. Glancing wall contacts keep some sideways motion. Harder collisions rebound, stun the pilot briefly, and add wear to the jacket and trousers.
+The flight model uses WGS84 geography and an altitude-based standard atmosphere. Slow flight and close maneuvers run at real time. The travel clock ramps to four times real time with speed and clearance above the ground. The HUD shows physical speed, local Mach, and any travel multiplier. At 700 mph and level in still air, the direct Raleigh–Chicago trip is about 55 minutes at real time and 14 minutes at full travel acceleration. The pilot can fly past Mach 2 and climb to 145 km. Hold the throttle to build speed, steer ahead of turns at high speed, and brake to settle into a hover. Roofs support landings where collision geometry has loaded. Glancing wall contacts keep some sideways motion. Harder collisions rebound, stun the pilot briefly, and add wear to the jacket and trousers. **Superhero landing mode** in Settings swaps the ragdoll landing for a superhero one.
 
-## Hanging Gardens of Babylon
+## Ancient Wonders
 
-In **Esc → Set location**, choose **Hanging Gardens of Babylon → Drop in**. You start in a hover facing the sky mirage. Hold **W** and fly through its center. The garden is a separate scene with locally built architecture, vegetation, water, materials, and terrain. The same pilot, flight physics, cameras, and keyboard controls carry over. **X** brakes after entry. **C** lowers you toward the courtyards and terraces. Fly through the return mirage south of the gardens or choose **Esc → Return to globe**.
+Three of the Ancient Wonders have their own scenes, separate from the globe, with the same pilot, flight physics, cameras and controls.
 
-This is an original interpretation of the first Ancient Wonder built for Earth Zoomies. The terrace design and its location are imaginative. [Historical context from Britannica](https://www.britannica.com/place/Hanging-Gardens-of-Babylon).
+- **Great Pyramid of Giza**, with the other pyramids of the plateau
+- **Colossus of Rhodes**, standing over Mandraki Harbor
+- **Hanging Gardens of Babylon**
+
+Choose one in **Esc → Set location** and select **Drop in** to start inside its scene. You can also fly to its location on the globe, then go through the glowing portal in the sky or choose **Enter** from the pause menu. To leave, fly through the return portal or choose **Esc → Return to globe**.
+
+The scenes are interpretations built for Earth Zoomies, not historical reconstructions.
 
 ## Map data and licensing
 
@@ -71,11 +79,19 @@ The pilot streams real imagery over terrain and builds 3D structures from availa
 
 ## Optional Google 3D scenery
 
-Open scenery is the default and works without a key. In play, use **Esc → Scenery → Connect Google 3D** to switch to streamed [Google Photorealistic 3D Tiles](https://developers.google.com/maps/documentation/tile/3d-tiles). This scenery supplies textured 3D geometry where available. Google's [Street View panoramas](https://developers.google.com/maps/documentation/javascript/streetview) are captured from fixed street positions and are a separate product.
+Open scenery is the default and works without a key. With a Google Maps key, the game can stream [Google Photorealistic 3D Tiles](https://developers.google.com/maps/documentation/tile/3d-tiles), which supply textured 3D geometry where available. Google's [Street View panoramas](https://developers.google.com/maps/documentation/javascript/streetview) are captured from fixed street positions and are a separate product.
 
-Create a billing-enabled Google Cloud project and enable the **Map Tiles API**. Use a browser key restricted to this game's origin, shown in the Scenery menu. The launcher normally uses `http://127.0.0.1:41837/`. For Google address search from Set location, also enable **Maps JavaScript API** and **Geocoding API**. The game uses Google's browser geocoding library only after an explicit Search. Returned addresses stay in the current browser session.
+The key is read when the game is started or built. It cannot be typed into the game. Create a billing-enabled Google Cloud project, enable the **Map Tiles API**, and create a browser key restricted to the address the game runs on. For Google address search in Set location, also enable **Maps JavaScript API** and **Places API (New)**.
 
-For a hosted build, set `VITE_GOOGLE_MAPS_KEY` at build time using a browser key restricted to that deployment's origin. Players can then connect without entering a key. The build sends authorized tile requests directly to Google from the browser. This variable is part of the public browser build and must contain a site-restricted browser key.
+To use the key while developing, put it in a file named `.env.local` in the project folder, then run `npm run dev`.
+
+```sh
+VITE_GOOGLE_MAPS_KEY=your-key
+```
+
+For a build, set the same variable before `npm run build`. The key becomes part of the public browser files, so it must be restricted to the site you deploy to. For the macOS launcher, that address is normally `http://127.0.0.1:41837/`.
+
+With a key set, the game connects to Google 3D when it loads. Switch between Google and open scenery in **Esc → Scenery**.
 
 Connecting may create a billable root request. At standard [pricing](https://developers.google.com/maps/billing-and-pricing/pricing), 1,000 root requests per month are free, and subsequent requests can incur charges. Check [coverage and regional availability](https://developers.google.com/maps/documentation/tile/3d-tiles) for your project. The game uses the Google imagery only for rendering and displays Google Maps and provider credits. Flight collisions still use independent elevation and OpenStreetMap building footprints. The [bundled EGM96 grid](public/world/datum/SOURCES.md) approximately aligns the camera with the rendered ellipsoid.
 
