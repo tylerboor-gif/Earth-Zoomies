@@ -112,10 +112,10 @@ function setColor(geometry, shade, bend) {
 }
 
 /** Date palm: { trunk, crown, skirt }, about 13 m tall, standing on y = 0. */
-export function datePalm(seed = 1, fronds = 38) {
+export function datePalm(seed = 1, fronds = 38, [around, rows] = [12, 46]) {
   const r = randomFrom(seed), height = 9.2 + r() * 2.4, bow = (r() - .5) * 1.6, bow2 = (r() - .5) * 1.2
   const line = t => new THREE.Vector3(bow * t * t, height * t, bow2 * t * t)
-  const trunk = new THREE.CylinderGeometry(1, 1, 1, 12, 46, true)
+  const trunk = new THREE.CylinderGeometry(1, 1, 1, around, rows, true)
   const tp = trunk.attributes.position, uv = trunk.attributes.uv
   for (let i = 0; i < tp.count; i++) {
     const t = tp.getY(i) + .5, a = Math.atan2(tp.getZ(i), tp.getX(i)), c = line(t)

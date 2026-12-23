@@ -35,6 +35,10 @@ import { createGroundDetail } from './ground-detail.js'
 import { createContactShadows } from './contact-shadows.js'
 import { BabylonRealm } from './wonders/babylon-realm.js'
 import { BABYLON, RETURN_GATE, babylonApproach, babylonLocal, babylonPosition, crossGate, gardenFloor, resolveGarden, traceGarden } from './wonders/babylon-layout.js'
+import { PharosRealm } from './wonders/pharos-realm.js'
+import {
+  PHAROS, PHAROS_ENTRY, crossPharosReturnGate, pharosFloor, pharosLocal, pharosPosition, resolvePharos, tracePharos,
+} from './wonders/pharos-layout.js'
 import { RhodesRealm } from './wonders/rhodes-realm.js'
 import { RHODES, RHODES_RETURN_GATE, harborFloor, resolveHarbor, rhodesLocal, rhodesPosition, traceHarbor } from './wonders/rhodes-layout.js'
 import { GizaRealm } from './wonders/giza-realm.js'
@@ -427,6 +431,7 @@ export class EarthWorld {
     this.babylonGround = BABYLON.base
     this.rhodesGround = RHODES.base
     this.gizaGround = GIZA.base
+    this.pharosGround = PHAROS.base
     this.wonderTime = 0
   }
 
@@ -530,6 +535,7 @@ export class EarthWorld {
     if (this.realm) {
       if (this.realmId === 'rhodes') return RHODES.base
       if (this.realmId === 'giza') return GIZA.base
+      if (this.realmId === 'pharos') return PHAROS.base
       return BABYLON.base
     }
     const photo = this.photographs.realityMeshVisible && this.photoGroundSample
@@ -563,6 +569,7 @@ export class EarthWorld {
     if (this.realm) {
       if (this.realmId === 'rhodes') return 'Ancient Wonder · Colossus of Rhodes'
       if (this.realmId === 'giza') return 'Ancient Wonder · Great Pyramid of Giza'
+      if (this.realmId === 'pharos') return 'Ancient Wonder · Lighthouse of Alexandria'
       return 'Ancient Wonder · Hanging Gardens'
     }
     if (this.terrainClearance > 2) return 'Resolving local terrain'
@@ -570,8 +577,13 @@ export class EarthWorld {
     return this.places.label || this.photographs.label || this.addressAerial.label || this.aerialLabel || 'Open scenery · modeled buildings'
   }
 
-  getBuildingRoof(lat, lon) {
+  // from: height of whoever is asking. Inside the hollow lighthouse it picks the floor below them, not the roof above.
+  getBuildingRoof(lat, lon, from) {
     if (this.realm) {
+      if (this.realmId === 'pharos') {
+        const { x, z } = pharosLocal({ lat, lon, altitude: PHAROS.base })
+        return PHAROS.base + pharosFloor(x, z, from === undefined ? undefined : from - PHAROS.base)
+      }
       if (this.realmId === 'rhodes') {
         const { x, z } = rhodesLocal({ lat, lon, altitude: RHODES.base })
         return RHODES.base + harborFloor(x, z)
@@ -590,6 +602,7 @@ export class EarthWorld {
     if (this.realm) {
       if (this.realmId === 'rhodes') return traceHarbor(from, to)
       if (this.realmId === 'giza') return traceGiza(from, to)
+      if (this.realmId === 'pharos') return tracePharos(from, to)
       return traceGarden(from, to)
     }
     return this.buildings.trace(from, to)
@@ -599,6 +612,7 @@ export class EarthWorld {
     if (this.realm) {
       if (this.realmId === 'rhodes') return resolveHarbor(position)
       if (this.realmId === 'giza') return resolveGiza(position)
+      if (this.realmId === 'pharos') return resolvePharos(position)
       return resolveGarden(position)
     }
     return this.buildings.resolveInterior(position)
@@ -611,6 +625,7 @@ export class EarthWorld {
   get babylonGateAltitude() { return this.babylonGround + BABYLON.gateHeight }
   get rhodesGateAltitude() { return this.rhodesGround + RHODES.gateHeight }
   get gizaGateAltitude() { return this.gizaGround + GIZA.gateHeight }
+  get pharosGateAltitude() { return this.pharosGround + PHAROS.gateHeight }
 
   nearBabylon({ lat, lon }) {
     return Math.abs(lat - BABYLON.lat) < .045 && Math.abs(lon - BABYLON.lon) < .054
@@ -624,10 +639,15 @@ export class EarthWorld {
     return Math.abs(lat - GIZA.lat) < .045 && Math.abs(lon - GIZA.lon) < .054
   }
 
+  nearPharos({ lat, lon }) {
+    return Math.abs(lat - PHAROS.lat) < .045 && Math.abs(lon - PHAROS.lon) < .054
+  }
+
   nearWonder(flight) {
     if (this.nearBabylon(flight)) return 'babylon'
     if (this.nearRhodes(flight)) return 'rhodes'
     if (this.nearGiza(flight)) return 'giza'
+    if (this.nearPharos(flight)) return 'pharos'
     return null
   }
 
@@ -636,6 +656,7 @@ export class EarthWorld {
       babylon: this.nearBabylon(flight) ? this.babylonGateAltitude : null,
       rhodes: this.nearRhodes(flight) ? this.rhodesGateAltitude : null,
       giza: this.nearGiza(flight) ? this.gizaGateAltitude : null,
+      pharos: this.nearPharos(flight) ? this.pharosGateAltitude : null,
     }
   }
 
@@ -653,14 +674,18 @@ export class EarthWorld {
       ? 'rhodes'
       : id === GIZA.id || id === 'giza'
         ? 'giza'
-        : 'babylon'
+        : id === PHAROS.id || id === 'pharos'
+          ? 'pharos'
+          : 'babylon'
     if (this.realm) this.leaveWonder()
     try {
       this.realm = key === 'rhodes'
         ? new RhodesRealm(this.container, this.quality)
         : key === 'giza'
           ? new GizaRealm(this.container, this.quality)
-          : new BabylonRealm(this.container, this.quality)
+          : key === 'pharos'
+            ? new PharosRealm(this.container, this.quality)
+            : new BabylonRealm(this.container, this.quality)
     } catch (error) {
       console.warn(`The ${key} wonder renderer could not start.`, error)
       return { action: 'unavailable', wonder: key }
@@ -679,6 +704,10 @@ export class EarthWorld {
       flight.heading = -Math.PI / 2
       flight.recover({ ...position, ground: GIZA.base })
       flight.pitch = flight.steeringPitch = -0.10
+    } else if (key === 'pharos') {
+      flight.heading = PHAROS_ENTRY.heading
+      flight.recover({ ...pharosPosition(PHAROS_ENTRY), ground: PHAROS.base })
+      flight.pitch = flight.steeringPitch = 0.02
     } else {
       const position = babylonPosition({ x: 0, y: 40, z: 124 })
       flight.heading = 0
@@ -713,6 +742,14 @@ export class EarthWorld {
         if (!far && !crossGizaReturnGate(from, to)) return undefined
         this.leaveWonder(flight, { side: far && Math.sin(flight.travelHeading) < 0 ? -1 : 1 })
         return { action: 'left', wonder: 'giza' }
+      }
+      if (this.realmId === 'pharos') {
+        const from = pharosLocal(previous)
+        const to = pharosLocal(flight)
+        const far = Math.hypot(to.x, to.z - 250) > 1350 || to.y > 820
+        if (!far && !crossPharosReturnGate(from, to)) return undefined
+        this.leaveWonder(flight, { side: far && Math.cos(flight.travelHeading) < 0 ? -1 : 1 })
+        return { action: 'left', wonder: 'pharos' }
       }
       const from = babylonLocal(previous)
       const to = babylonLocal(flight)
@@ -813,6 +850,41 @@ export class EarthWorld {
       }
     }
 
+    if (this.nearPharos(flight)) {
+      const from = pharosLocal(previous)
+      const to = pharosLocal(flight)
+      const skyGate = {
+        x: 0, y: this.pharosGateAltitude - PHAROS.base, z: 0,
+        radiusX: PHAROS.radiusX, radiusY: PHAROS.radiusY, tilt: PHAROS.tilt,
+      }
+      const lowGate = {
+        x: 0, y: this.pharosGround + PHAROS.lowGateHeight - PHAROS.base, z: 0,
+        radiusX: PHAROS.lowRadiusX, radiusY: PHAROS.lowRadiusY, tilt: 0,
+      }
+      const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
+      if (hit) {
+        try {
+          this.realm = new PharosRealm(this.container, this.quality)
+        } catch (error) {
+          console.warn('The Lighthouse of Alexandria renderer could not start.', error)
+          return { action: 'unavailable', wonder: 'pharos' }
+        }
+        this.realmId = 'pharos'
+        this.wonderTime = 0
+        this.google.setHidden(true)
+        document.body.dataset.wonder = 'pharos'
+        const across = Math.max(-26, Math.min(26, hit.x * .6))
+        const destination = {
+          x: PHAROS_ENTRY.x - Math.cos(PHAROS_ENTRY.heading) * across,
+          z: PHAROS_ENTRY.z - Math.sin(PHAROS_ENTRY.heading) * across,
+          y: Math.max(30, Math.min(88, PHAROS_ENTRY.y + hit.rise * .45)),
+        }
+        flight.heading = flight.steeringHeading = flight.travelHeading = PHAROS_ENTRY.heading
+        this.moveAcrossWonder('pharos', flight, destination, PHAROS.base)
+        return { action: 'entered', wonder: 'pharos' }
+      }
+    }
+
     return undefined
   }
 
@@ -841,6 +913,14 @@ export class EarthWorld {
       if (hover) flight.heading = -Math.PI / 2
       this.moveAcrossWonder('giza', flight, destination, this.gizaGround, 0, hover)
       if (hover) flight.pitch = flight.steeringPitch = -0.05
+    } else if (exited === 'pharos') {
+      const destination = hover
+        ? { x: 0, z: -125, y: this.pharosGround + 56 - PHAROS.base }
+        : { x: 0, z: -140 * side, y: this.pharosGround + 62 - PHAROS.base }
+      flight.heading = hover ? Math.PI : side > 0 ? 0 : Math.PI
+      if (!hover) flight.steeringHeading = flight.travelHeading = flight.heading
+      this.moveAcrossWonder('pharos', flight, destination, this.pharosGround, 0, hover)
+      if (hover) flight.pitch = flight.steeringPitch = -0.04
     } else {
       const destination = hover
         ? { x: 0, z: 120, y: this.babylonGround + 54 - BABYLON.base }
@@ -861,7 +941,9 @@ export class EarthWorld {
       ? rhodesPosition(destination)
       : wonder === 'giza'
         ? gizaPosition(destination)
-        : babylonPosition(destination)
+        : wonder === 'pharos'
+          ? pharosPosition(destination)
+          : babylonPosition(destination)
     if (flight.mode !== 'flight' || hover) {
       flight.recover({ ...position, ground })
     } else {
@@ -885,6 +967,10 @@ export class EarthWorld {
       const { x, y } = gizaLocal(flight)
       if (x < 320) return 0
       return Math.exp(-Math.max(0, y - 4) / 34) * .22
+    }
+    if (this.realmId === 'pharos') {
+      const { y } = pharosLocal(flight)
+      return Math.exp(-Math.max(0, y - 6) / 44) * .42
     }
     const { x, y, z } = babylonLocal(flight)
     const distance = Math.hypot(Math.abs(x) - 34, Math.max(0, y - 21), z - 23)
@@ -1033,6 +1119,10 @@ export class EarthWorld {
     if (this.nearGiza(flight)) {
       const groundHeight = this.terrainTiles.cachedPoint(CesiumMath.toRadians(GIZA.lon), CesiumMath.toRadians(GIZA.lat))
       if (Number.isFinite(groundHeight) && groundHeight >= 15 && groundHeight < 140) this.gizaGround = groundHeight
+    }
+    if (this.nearPharos(flight)) {
+      const groundHeight = this.terrainTiles.cachedPoint(CesiumMath.toRadians(PHAROS.lon), CesiumMath.toRadians(PHAROS.lat))
+      if (Number.isFinite(groundHeight) && groundHeight >= 0 && groundHeight < 60) this.pharosGround = groundHeight
     }
   }
 
@@ -1222,8 +1312,8 @@ export class EarthWorld {
     }
     if (this.realm) {
       let pilot = null
-      if (this.realmId === 'rhodes' || this.realmId === 'giza') {
-        const local = this.realmId === 'rhodes' ? rhodesLocal(flight) : gizaLocal(flight)
+      if (this.realmId !== 'babylon') {
+        const local = this.realmId === 'rhodes' ? rhodesLocal(flight) : this.realmId === 'pharos' ? pharosLocal(flight) : gizaLocal(flight)
         const moveHeading = flight.travelHeading ?? flight.heading
         pilot = {
           x: local.x,

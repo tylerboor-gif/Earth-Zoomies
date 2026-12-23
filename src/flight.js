@@ -608,6 +608,7 @@ export class Flight {
     this.lon = longitudeDegrees(resolved.lon);
     if (Number.isFinite(resolved.altitude)) {
       if (resolved.altitude > this.altitude) this.verticalSpeed = Math.max(0, this.verticalSpeed);
+      else if (resolved.altitude < this.altitude) this.verticalSpeed = Math.min(0, this.verticalSpeed);
       this.altitude = Math.min(MAX_ALTITUDE, resolved.altitude);
     }
     if (distance <= MOTION_EPSILON) return;

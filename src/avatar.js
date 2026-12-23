@@ -21,6 +21,8 @@ const FOOT_LEVEL = -1.20;
 const UP = new THREE.Vector3(0, 1, 0);
 const SUN_WORLD_POS = new THREE.Vector3(-48, 86, 54);
 const SUN_DEFAULT_POS = new THREE.Vector3(-3, 5, 4);
+// Low sun over the sea to the west, as in the lighthouse scene.
+const SUN_DUSK_POS = new THREE.Vector3(-6.6, 1.9, -1.5);
 const lerp = THREE.MathUtils.lerp;
 
 function batchSuit(root) {
@@ -1509,7 +1511,8 @@ export class AvatarEffects {
     this.emitters = [0, 1, 2, 3].map(() => new THREE.Vector3());
     this.airCenter = new THREE.Vector3();
     this.screenSpot = new THREE.Vector3();
-    this.scene.add(new THREE.HemisphereLight(0xcbe4ff, 0x4b5244, 0.94));
+    this.skyFill = new THREE.HemisphereLight(0xcbe4ff, 0x4b5244, 0.94);
+    this.scene.add(this.skyFill);
     const sun = new THREE.DirectionalLight(0xfff1d6, 2.25);
     sun.position.copy(SUN_DEFAULT_POS);
     sun.castShadow = false;
@@ -1525,6 +1528,7 @@ export class AvatarEffects {
     this.sunLight = sun;
     const rim = new THREE.DirectionalLight(0x98d4ff, 0.62);
     rim.position.set(3, 1, -3);
+    this.rimLight = rim;
     this.scene.add(sun, sun.target, rim);
     this.observer = new ResizeObserver(() => this.resize());
     this.observer.observe(container);
@@ -1851,6 +1855,7 @@ export class AvatarEffects {
 
     const clonesVisible = this.splatClones.step(dt, state.worldView, paused);
     const bodyHeading = state.worldView?.bodyHeading ?? 0;
+    this.setDusk(Boolean(state.dusk));
     const directGroundWorld = suburbVisible && !firstPerson && this.suburbFill.fade >= 0.985;
     if (directGroundWorld) {
       // Keep sunlight & cast shadows world-locked to true geographic orientation as the player turns
@@ -1860,7 +1865,8 @@ export class AvatarEffects {
     } else {
       // With no scenery to light, the whole shadow map goes to the flyer.
       this.sunLight.target.position.copy(this.suit.body.position);
-      this.sunLight.position.copy(SUN_DEFAULT_POS).add(this.sunLight.target.position);
+      if (this.dusk) this.sunLight.position.copy(SUN_DUSK_POS).applyAxisAngle(UP, bodyHeading).add(this.sunLight.target.position);
+      else this.sunLight.position.copy(SUN_DEFAULT_POS).add(this.sunLight.target.position);
       this.frameSunShadow(1.7, 1, 14, -.0004, .006);
     }
     this.sunLight.castShadow = !this.isSoftwareGl;
@@ -1911,6 +1917,19 @@ export class AvatarEffects {
     if (speedEffects && (this.shock > 0 || this.mist > 0 || this.impact > 0 || uniforms.dust.value > 0)) {
       this.renderer.render(this.air.scene, this.effectCamera);
     }
+  }
+
+  /** Warm, dim light for scenes that take place at sunset. */
+  setDusk(dusk) {
+    if (dusk === Boolean(this.dusk)) return;
+    this.dusk = dusk;
+    this.sunLight.color.set(dusk ? 0xff9458 : 0xfff1d6);
+    this.sunLight.intensity = dusk ? 2.6 : 2.25;
+    this.skyFill.color.set(dusk ? 0x9a8fb8 : 0xcbe4ff);
+    this.skyFill.groundColor.set(dusk ? 0x2b2a36 : 0x4b5244);
+    this.skyFill.intensity = dusk ? .7 : .94;
+    this.rimLight.color.set(dusk ? 0xffa060 : 0x98d4ff);
+    this.scene.environmentIntensity = dusk ? .2 : .38;
   }
 
   frameSunShadow(reach, near, far, bias, normalBias) {

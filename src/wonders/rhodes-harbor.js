@@ -287,7 +287,7 @@ function aegeanSeaMesh() {
 }
 
 // Dynamic 3D Sea-Spray & Rooster-Tail Mist Plume kicked up off the Aegean Sea right beneath a low-flying player!
-function createPilotWaterSpray(low) {
+export function createPilotWaterSpray(low, heightAt = islandHeight, tint = [1, 1, 1]) {
   const count = low ? 55 : 130
   const positions = new Float32Array(count * 3)
   const velocities = new Float32Array(count * 3)
@@ -306,7 +306,7 @@ function createPilotWaterSpray(low) {
   const mat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    uniforms: { sun: { value: SUN } },
+    uniforms: { sun: { value: SUN }, uTint: { value: new THREE.Color(...tint) } },
     vertexShader: `
       attribute float aLife;
       attribute float aSize;
@@ -319,13 +319,14 @@ function createPilotWaterSpray(low) {
       }
     `,
     fragmentShader: `
+      uniform vec3 uTint;
       varying float vLife;
       void main() {
         if (vLife >= 0.99) discard;
         float d = length(gl_PointCoord - vec2(0.5));
         float soft = exp(-d * d * 9.5) * (1.0 - smoothstep(0.28, 0.50, d));
         float fade = smoothstep(0.0, 0.14, vLife) * (1.0 - smoothstep(0.45, 1.0, vLife));
-        vec3 col = mix(vec3(0.95, 0.98, 1.0), vec3(0.84, 0.93, 0.96), vLife);
+        vec3 col = mix(vec3(0.95, 0.98, 1.0), vec3(0.84, 0.93, 0.96), vLife) * uTint;
         float alpha = soft * fade * 0.56;
         if (alpha < 0.01) discard;
         gl_FragColor = vec4(col, alpha);
@@ -366,7 +367,7 @@ function createPilotWaterSpray(low) {
 
       // Spawn fresh spray bursts whenever the player flies low over open water!
       if (pilot && pilot.y > -2 && pilot.y < 38) {
-        const groundY = islandHeight(pilot.x, pilot.z)
+        const groundY = heightAt(pilot.x, pilot.z)
         if (groundY < 0.6) {
           const prox = 1 - THREE.MathUtils.smoothstep(pilot.y, 2, 38)
           const spd = Math.min(260, pilot.speed || 0)
@@ -438,7 +439,7 @@ function createTriremeHullGeometry() {
 
 // Classical Greek Triremes (triple-bladed bronze ram, carved aphlaston stern plume, contoured planked deck,
 // quarterdeck canopy, twin steering oars, taut rigging & convex hoplite shields) + double-ended Aegean kaiki skiffs!
-function createTriremes(group, mats, low) {
+export function createTriremes(group, mats, low, { sailing = null, moored = null, ride = null, light = 1 } = {}) {
   const hullGeo = createTriremeHullGeometry()
 
   // Contoured planked fighting deck fitted cleanly inside the trireme sheer curve
@@ -562,7 +563,7 @@ function createTriremes(group, mats, low) {
         float fade = smoothstep(0.0, 0.16, vUv.y) * (1.0 - smoothstep(0.35, 1.0, vUv.y));
         float a = clamp((vArms + center) * fade * 0.55, 0.0, 0.65);
         if (a < 0.01) discard;
-        gl_FragColor = vec4(0.92, 0.96, 0.98, a);
+        gl_FragColor = vec4(vec3(0.92, 0.96, 0.98) * ${light.toFixed(2)}, a);
       }
     `,
   })
@@ -591,7 +592,7 @@ function createTriremes(group, mats, low) {
 
   const ships = []
   // Keep every sea patrol strictly in open deep Aegean water (north of z = -110), well clear of all headlands & coastal rocks!
-  const routes = [
+  const routes = sailing ?? [
     { mode: 'channel', baseZ: -120, laneX: -2.2, speed: 4.8, scale: 1.05, sail: 0 },
     { mode: 'channel', baseZ: 36, laneX: 3.1, speed: -3.6, scale: 0.94, sail: 1 },
     { mode: 'sea', cx: -185, cz: -178, rx: 88, rz: 44, speed: 0.052, phase: 0.4, scale: 1.15, sail: 2 },
@@ -745,9 +746,8 @@ function createTriremes(group, mats, low) {
   const skiffBlueMat = new THREE.MeshStandardMaterial({ color: '#1f5e8a', roughness: 0.78, side: THREE.DoubleSide })
   const skiffWhiteMat = new THREE.MeshStandardMaterial({ color: '#e6dcc8', roughness: 0.82, side: THREE.DoubleSide })
   const mooredSkiffs = []
-  for (let i = 0; i < (low ? 5 : 10); i++) {
-    const sx = -68 + i * 15.2
-    if (Math.abs(sx) < 16) continue
+  const berths = moored ?? Array.from({ length: 10 }, (_, i) => [-68 + i * 15.2, 73.2 + (i % 2) * 1.4]).filter(([x]) => Math.abs(x) >= 16)
+  for (const [i, [sx, sz]] of (low ? berths.slice(0, 5) : berths).entries()) {
     const skiff = new THREE.Group()
     const body = new THREE.Mesh(skiffHullGeo, i % 3 === 0 ? skiffWhiteMat : (i % 3 === 1 ? skiffBlueMat : hullMat))
     body.castShadow = !low
@@ -772,13 +772,14 @@ function createTriremes(group, mats, low) {
       bench.scale.x = bz === 0 ? 1.08 : 0.82
       skiff.add(bench)
     }
-    skiff.position.set(sx, 0.05, 73.2 + (i % 2) * 1.4)
+    skiff.position.set(sx, 0.05, sz)
     skiff.rotation.y = (i % 3 - 1) * 0.16
     group.add(skiff)
     mooredSkiffs.push({ skiff, phase: i * 1.15 })
   }
 
   return {
+    ships: ships.map(s => s.ship),
     update(clock) {
       for (const s of ships) {
         let x, z, heading
@@ -797,7 +798,7 @@ function createTriremes(group, mats, low) {
           const dz = Math.cos(ang) * s.rz * s.speed
           heading = Math.atan2(dx, dz)
         }
-        s.ship.position.set(x, Math.sin(clock * 1.8 + s.phase) * 0.16, z)
+        s.ship.position.set(x, ride ? ride(x, z, clock) : Math.sin(clock * 1.8 + s.phase) * 0.16, z)
         s.ship.rotation.set(
           Math.sin(clock * 1.3 + s.phase) * 0.028,
           heading,

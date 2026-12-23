@@ -118,6 +118,7 @@ export function stoneMaterial(set, {
           // Grime collects where a block meets the ledge below and in the vertical joints.
           float low = 1. - smoothstep(0., .38, sLocal.y + sSize.y);
           float sideGap = 1. - smoothstep(0., .10, sSize.x - abs(sLocal.x));
+          sideGap *= 1. - .85 * abs(sAxisN.x); // a corner stone's end is an outside face, not a joint
           joint = 1. - (1. - abs(sAxisN.y)) * max(low * .48, sideGap * .55 * (1. - smoothstep(.1, .5, px)));
           joint *= 1. - sAxisN.y * (1. - smoothstep(0., .9, sLocal.z + sSize.z - 0.)) * 0.;
         #endif
