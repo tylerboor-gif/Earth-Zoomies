@@ -94,6 +94,14 @@ export function createPharosSea({ low, sky, sun, fire, beam }) {
       uniform float uClock, uTurn, uGain, uHaze; uniform sampler2D uShore, uPhoto; uniform bool uHasPhoto; uniform vec2 uLift; uniform vec4 uMap, uPilot;
       uniform vec3 uSun, uZenith, uHorizon, uGlow, uFire, uBeam; varying vec3 vAt; varying vec2 vRest; varying float vChurn;
       ${STONE_NOISE} ${SWELL}
+      /** Distance to the nearest of a set of drifting bubbles, 0 at a middle. */
+      float bubble(vec2 p) {
+        vec2 i = floor(p), f = fract(p); float near = 2.;
+        for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+          vec2 g = vec2(x, y), o = vec2(sHash(i + g), sHash(i + g + 17.3)), d = g + .5 + .42 * sin(uClock * .7 + o * 6.283) - f; near = min(near, dot(d, d));
+        }
+        return sqrt(near);
+      }
       vec3 heaven(vec3 r, float blur) {
         float y = max(r.y, .015), s = max(dot(r, uSun), 0.);
         vec3 c = mix(uHorizon, uZenith, pow(smoothstep(-.02, .75, y), .55));
@@ -112,12 +120,12 @@ export function createPharosSea({ low, sky, sun, fire, beam }) {
         swell(vRest, uClock, mix(.18, 1., deep) * open * away, move, slope, crest);
         // wind chop on top of the swell, fading with distance before it can sparkle
         vec2 p = vRest; float t = uClock, chop = 0.; vec2 fine = vec2(0.);
-        float amp = .19 * (.45 + .55 * open), scale = .16;
+        float sharp = 1. + .9 * exp(-dist * .035), amp = .19 * (.45 + .55 * open), scale = .16;
         for (int i = 0; i < 6; i++) {
           float keep = 1. - smoothstep(.25, .9, scale * dist * .0026);
           vec2 q = p * scale + vec2(t * (.35 + float(i) * .16), t * (.5 - float(i) * .23)); float e = .35;
           float a = sNoise(q), b = sNoise(q + vec2(e, 0.)), c = sNoise(q + vec2(0., e));
-          fine += vec2(b - a, c - a) / e * amp * keep; chop += a * .17;
+          fine += vec2(b - a, c - a) / e * amp * keep * (i > 2 ? sharp : 1.); chop += a * .17;
           p = mat2(.8, .6, -.6, .8) * p; scale *= 2.35; amp *= .82;
         }
         float still = 1. - .72 * exp(-dist * .004) ;
@@ -130,6 +138,7 @@ export function createPharosSea({ low, sky, sun, fire, beam }) {
         vec3 body = mix(deepC, shoal, smoothstep(-8., -.5, bed));
         float through = pow(max(dot(normalize(view * vec3(1., .2, 1.)), uSun), 0.), 3.) * smoothstep(.2, 1.4, move.y + crest * .3) * open;
         body += vec3(.07, .105, .075) * through + vec3(.02, .05, .048) * vChurn;
+        body *= mix(.42 + 1.15 * clamp(chop + .1, 0., .5), 1., smoothstep(30., 160., dist));
         col += body * (1. - fresnel);
         // glitter path of the beacon
         vec3 fire = uFire - vAt; float fd = length(fire); fire /= fd;
@@ -157,7 +166,16 @@ export function createPharosSea({ low, sky, sun, fire, beam }) {
         float foam = max(caps * .8, max(surf, edge * (.35 + .65 * open)) * smoothstep(.30, .62, fineLace * .6 + lace * .5));
         foam = max(foam, vChurn * smoothstep(.3, .7, fineLace * .6 + lace * .55));
         vec3 skyLight = heaven(vec3(-.1, .8, -.2), 7.) * .55 + uGlow * .22 * max(dot(n, uSun) + .25, 0.);
-        vec3 white = skyLight * .75 + vec3(1., .72, .42) * lit * .5 + vec3(1., .42, .13) * 2. / (1. + fd * fd * .0006);
+        // Close to, foam is a net of bubbles that tears open as it thins.
+        float froth = 1.;
+        if (foam > .01 && dist < 75.) {
+          float close_ = 1. - smoothstep(28., 75., dist); vec2 warp = vRest + vec2(lace, fineLace) * .9 + vec2(t * .12, -t * .08);
+          float big = bubble(warp * 1.35), small = bubble(warp * 4.6 + 3.7), tiny = dist < 24. ? bubble(warp * 15. + 9.1) : .5;
+          float net = max(smoothstep(.26, .60, big), smoothstep(.28, .60, small) * .9), thick = smoothstep(.28, .8, foam);
+          foam *= mix(1., mix(net, .72 + .28 * smoothstep(.15, .6, small), thick), close_);
+          froth = mix(1., .62 + .30 * smoothstep(.2, .7, small) + .34 * smoothstep(.2, .65, tiny), close_);
+        }
+        vec3 white = skyLight * .75 * froth + vec3(1., .72, .42) * lit * .5 + vec3(1., .42, .13) * 2. / (1. + fd * fd * .0006);
         col = mix(col, white, clamp(foam, 0., .94));
         col = mix(col, uHorizon, uHaze * smoothstep(300., 4200., dist));
         gl_FragColor = vec4(col, 1.);

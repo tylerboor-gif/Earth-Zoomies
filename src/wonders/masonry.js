@@ -52,12 +52,15 @@ export class Masonry {
    * batter: metres the face leans back per metre of height. taper: how much each end closes in per metre.
    * hole(y): half-width of an opening in the middle of the wall at that height, or 0.
    */
-  wall({ x, y = 0, z, nx, nz, length, height, batter = 0, taper = 0, course = 1, width = 1.8, depth = 1, rough = .06, missing = 0, ruin = null, hole = null }) {
+  wall({ x, y = 0, z, nx, nz, length, height, batter = 0, taper = 0, course = 1, width = 1.8, depth = 1, rough = .06, missing = 0, ruin = null, hole = null, sill = null }) {
     const r = this.rand
     for (let y0 = 0; y0 < height - .05;) {
-      const h = Math.min(course * (.82 + r() * .4), height - y0)
+      let h = Math.min(course * (.82 + r() * .4), height - y0)
+      // One course ends exactly at the foot of the opening, so no light shows under it.
+      if (sill > y + y0 + .05 && sill < y + y0 + h + .3) h = sill - y - y0
       const half = length / 2 - taper * y0
-      const gap = hole?.(y + y0 + h * .5) ?? 0
+      // Under an arch the foot of a course is where the opening is widest.
+      const gap = hole ? Math.max(hole(y + y0 + .02), hole(y + y0 + h * .5)) : 0
       let u = -half - r() * width * .5
       while (u < half) {
         const w = width * (.6 + r() * .85)
@@ -71,6 +74,23 @@ export class Masonry {
         this.block(x + nz * mid + nx * out, y + y0 + h / 2, z - nx * mid + nz * out, nx, nz, b - a - .015, h - .012, depth, 0, (r() - .5) * rough * .25)
       }
       y0 += h
+    }
+    return this
+  }
+
+  /** Wedge stones of a barrel vault along x, seen from below. */
+  vault({ x0, x1, half, spring, courses = 13, width = 1.7, depth = .8 }) {
+    const step = Math.PI / courses, tall = 2 * half * Math.tan(step / 2) + .02, reach = half + depth / 2
+    for (let i = 0; i < courses; i++) {
+      const a = (i + .5) * step, c = Math.cos(a), s = Math.sin(a)
+      for (let u = x0 - this.rand() * width * .5; u < x1;) {
+        const w = width * (.7 + this.rand() * .6), from = Math.max(u, x0), to = Math.min(u + w, x1)
+        u += w
+        if (to - from < .1) continue
+        const out = reach + this.rand() * .035
+        X.set(to - from - .012, 0, 0); Y.set(0, -c * tall, s * tall); Z.set(0, -s * depth, -c * depth)
+        this.rows.push(M.makeBasis(X, Y, Z).setPosition((from + to) / 2, spring + s * out, c * out).toArray())
+      }
     }
     return this
   }

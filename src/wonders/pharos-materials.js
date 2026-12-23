@@ -15,11 +15,12 @@ export function createPharosMaterials({ quality = 'balanced', maxAnisotropy = 8 
     innerStone: stoneMaterial(ashlar, { plain: true, tile: 4.6, tint: '#cdbb9d', saturation: .6, normal: 1.2, dust: .1, macro: .34 }),
     core: new THREE.MeshStandardMaterial({ color: '#241c15', roughness: 1, side: THREE.DoubleSide }),
     gold: new THREE.MeshStandardMaterial({ color: '#c9943e', metalness: .95, roughness: .34 }),
-    granite: stoneMaterial(crag, { tile: 2.6, tint: '#d9b3a0', saturation: .4, normal: .5, roughness: .62, dust: 0, macro: .22, vertexAo: true }),
+    granite: stoneMaterial(crag, { tile: 2.6, tint: '#d8cbc4', normal: .3, roughness: .5, dust: 0, macro: .3, vertexAo: true, granite: true, plain: true }),
     crag: stoneMaterial(crag, { tile: 7, tint: '#8f8370', saturation: .5, normal: 1.6, dust: .12, dustColor: '#6d654a', macro: .5, moss: .2 }),
     reef: stoneMaterial(earth, { tile: 9, tint: '#a4926c', saturation: .7, normal: 1, dust: 0, macro: .3, greenColor: '#4d5a2a', blend: { set: crag, tile: 11, tint: '#978a74' } }),
   }
   mats.granite.color.multiplyScalar(1.5)
+  for (const m of [mats.reef, mats.crag]) m.color.multiplyScalar(1.6)
   for (const m of [mats.towerBlocks, mats.towerTrim]) m.color.multiplyScalar(1.55)
   // Lamplit lattice windows: attribute cell runs -1..1 across the pane, z is its number, w half its height.
   for (const m of [mats.lit, mats.homes]) {
@@ -59,6 +60,20 @@ export function createPharosMaterials({ quality = 'balanced', maxAnisotropy = 8 
           reflectedLight.directDiffuse += diffuseColor.rgb * lamps * joint;
         }`)
       if (!shader.fragmentShader.includes('float joint')) shader.fragmentShader = shader.fragmentShader.replace('* lamps * joint', '* lamps')
+    }
+  }
+  // The oil lamps under the two colonnades light the walls and paving around them.
+  for (const m of [base.wallBlocks, base.paving, base.marble, mats.towerTrim]) {
+    const compile = m.onBeforeCompile, key = m.customProgramCacheKey()
+    m.customProgramCacheKey = () => `${key}arcade`
+    m.onBeforeCompile = shader => {
+      compile(shader)
+      shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        vec3 lampTo = vec3(0.); float side = abs(sPos.z);
+        if (sPos.z > 498. && sPos.z < 511. && sPos.y < 12.) lampTo = vec3(-(mod(sPos.x + 244., 4.4) - 2.2), 8.5 - sPos.y, 505. - sPos.z);
+        else if (side > 39. && side < 49.6 && abs(sPos.x) < 43. && sPos.y > 8.9 && sPos.y < 15.) lampTo = vec3(-(mod(sPos.x + 40., 10.) - 5.), 13.1 - sPos.y, (44.4 - side) * sign(sPos.z));
+        float lampD = dot(lampTo, lampTo);
+        if (lampD > 0.) reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.5, .70, .24) * max(0., dot(gNormal, lampTo) / sqrt(lampD) * .85 + .15) * 2.6 / (1.2 + lampD * .55);`)
     }
   }
   return {

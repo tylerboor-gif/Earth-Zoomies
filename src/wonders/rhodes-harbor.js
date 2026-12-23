@@ -576,9 +576,32 @@ export function createTriremes(group, mats, low, { sailing = null, moored = null
     side: THREE.DoubleSide,
   })
   const deckMat = new THREE.MeshStandardMaterial({ color: '#8f6742', roughness: 0.86 })
-  const bronzeRamMat = new THREE.MeshStandardMaterial({ color: '#d49e4e', metalness: 0.82, roughness: 0.34 })
+  // Planks with caulked seams, end joints and grain, in the ship's own metres.
+  for (const [mat, across, along, wide] of [[hullMat, 'y', 'z', .21], [deckMat, 'x', 'z', .24]]) {
+    mat.customProgramCacheKey = () => `planks${across}`
+    mat.onBeforeCompile = shader => {
+      shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWood;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvWood = position;')
+      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
+        varying vec3 vWood;
+        float woodHash(vec2 p) { return fract(sin(dot(p, vec2(12.98, 78.23))) * 4375.85); }
+        float woodNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(woodHash(i), woodHash(i + vec2(1, 0)), f.x), mix(woodHash(i + vec2(0, 1)), woodHash(i + 1.), f.x), f.y); }`)
+        .replace('#include <map_fragment>', `#include <map_fragment>
+        float row = floor(vWood.${across} / ${wide}), inRow = fract(vWood.${across} / ${wide}), run = vWood.${along} / 2.6 + woodHash(vec2(row, 3.)), board = woodHash(vec2(row, floor(run)));
+        float soft = fwidth(vWood.${across} / ${wide}), shown = 1. - smoothstep(.15, .6, soft);
+        float seam = 1. - smoothstep(.03, .09 + soft, min(inRow, 1. - inRow)), butt = 1. - smoothstep(.004, .012 + fwidth(run), min(fract(run), 1. - fract(run)));
+        float woodGrain = woodNoise(vec2(vWood.${along} * 1.6 + board * 40., vWood.${across} * 46.)) * .6 + woodNoise(vec2(vWood.${along} * 7., vWood.${across} * 120. + board * 9.)) * .4;
+        diffuseColor.rgb *= mix(1., (.72 + board * .5) * (.72 + woodGrain * .56) * (1. - .72 * max(seam, butt)), shown);`)
+    }
+  }
+  // Dim light means dusk, when polished bronze would flare like a lamp.
+  const bronzeRamMat = new THREE.MeshStandardMaterial(light < 1 ? { color: '#8a6132', metalness: 0.7, roughness: 0.58 } : { color: '#d49e4e', metalness: 0.82, roughness: 0.34 })
   const ropeMat = new THREE.MeshStandardMaterial({ color: '#bda37a', roughness: 0.94 })
-  const eyeWhiteMat = new THREE.MeshStandardMaterial({ color: '#f0e6d2', roughness: 0.72 })
+  const eyePaint = document.createElement('canvas'); eyePaint.width = eyePaint.height = 128
+  const brush = eyePaint.getContext('2d')
+  for (const [r, colour] of [[64, '#3a1d12'], [57, '#efe4cc'], [31, '#23506b'], [17, '#0d0b0a']]) { brush.fillStyle = colour; brush.beginPath(); brush.arc(64, 64, r, 0, 7); brush.fill() }
+  const eyeMap = new THREE.CanvasTexture(eyePaint); eyeMap.colorSpace = THREE.SRGBColorSpace; eyeMap.anisotropy = 4
+  const eyeWhiteMat = new THREE.MeshStandardMaterial({ map: eyeMap, roughness: 0.72 })
+  eyeWhiteMat.addEventListener('dispose', () => eyeMap.dispose())
   const crimsonMat = new THREE.MeshStandardMaterial({ color: '#942820', roughness: 0.82, side: THREE.DoubleSide })
 
   const makeStay = (a, b) => {

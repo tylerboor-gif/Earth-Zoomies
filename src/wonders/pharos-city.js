@@ -55,7 +55,9 @@ export function createAlexandria(group, mats, { low = false } = {}) {
     if (!gaps(x + 4.4)) {
       trim.push(new THREE.BoxGeometry(4.4, 1.1, 1.3).translate(x + 2.2, QUAY.top + 7.05, 503))
       roofs.push(new THREE.BoxGeometry(4.5, .3, 9).rotateX(.18).translate(x + 2.2, QUAY.top + 8.6, 507))
-      dark.push(new THREE.BoxGeometry(4.4, 7.4, .3).translate(x + 2.2, QUAY.top + 3.7, 510.6))
+      const shop = r() < .4
+      walls.wall({ x: x + 2.2, y: QUAY.top, z: 510.4, nx: 0, nz: -1, length: 4.4, height: 7.4, course: .92, width: 1.7, depth: .9, rough: .02, hole: y => shop && y < QUAY.top + 3.4 ? .95 : 0, sill: QUAY.top + 3.4 })
+      if (shop) { glass.push([x + 2.2, QUAY.top, 510.7, 3.65]); trim.push(new THREE.BoxGeometry(2.6, .4, .5).translate(x + 2.2, QUAY.top + 3.6, 510.3)) }
       if (r() < .75) lamps.push([x + 2.2, QUAY.top + 4.9, 504.6, 2.6, r()])
     }
   }
