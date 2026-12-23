@@ -752,7 +752,7 @@ function animate(now) {
       announce('Shift + W to boost · G to ragdoll · X to hover', 4)
     }
     if (lastBoom !== flight.boomCount) {
-      announce(flight.boomTier >= 2 ? 'Mach 3.2 · Second sonic boom · Hypersonic' : 'Mach 1 · Sound barrier crossed', 2.4)
+      announce(flight.boomTier >= 2 ? 'Mach 3.2 · Hypersonic' : 'Mach 1 · Sound barrier crossed', 2.4)
     }
     if (lastImpact !== flight.impactCount) {
       impact = flight.impact

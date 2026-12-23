@@ -9,7 +9,7 @@ const landmarks = [
   ["rockefeller-center", "Rockefeller Center", "Midtown Manhattan, New York, United States", 40.75872, -73.97864, 40.75881, -73.97827, "Top of the Rock", "30 Rockefeller Plaza", "Midtown Manhattan"],
   ["golden-gate", "Golden Gate Bridge", "San Francisco, United States", 37.81993, -122.47826, 37.82937, -122.48350, "Golden Gate", "San Francisco Bay"],
   ["grand-canyon", "Grand Canyon", "Arizona, United States", 36.10697, -112.11295, 36.05972, -112.10817, "Mather Point"],
-  ["yosemite", "Yosemite Valley", "California, United States", 37.74594, -119.59360, 37.74343, -119.58862, "Yosemite National Park", "Half Dome", "El Capitan"],
+  ["yosemite", "Yosemite Valley", "California, United States", 37.74594, -119.59360, 37.72305, -119.63373, "Yosemite National Park", "Half Dome", "El Capitan"],
   ["niagara", "Niagara Falls", "Ontario, Canada", 43.07729, -79.07564, 43.08374, -79.07890],
   ["chichen-itza", "Chichén Itzá", "Yucatán, Mexico", 20.68292, -88.56865, 20.68334, -88.56739, "El Castillo"],
   ["machu-picchu", "Machu Picchu", "Cusco, Peru", -13.16314, -72.54496, -13.16495, -72.54593],

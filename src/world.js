@@ -1,3 +1,4 @@
+import { ChaseCamera } from './flyer/chase-camera.js'
 import {
   Cartesian2,
   Cartesian3,
@@ -29,6 +30,7 @@ import { AddressAerial, createChicagoAerial } from './address-aerial.js'
 import { CLOUD_GATE, createChicagoLandmark } from './chicago-landmark.js'
 import { GoogleScenery } from './google-scenery.js'
 import { PhotoDistricts } from './photo-world.js'
+import { RealPlaces } from './real-places.js'
 import { createGroundDetail } from './ground-detail.js'
 import { createContactShadows } from './contact-shadows.js'
 import { BabylonRealm } from './wonders/babylon-realm.js'
@@ -88,7 +90,8 @@ function omitCoarseImagery(provider, detailLevel) {
 }
 
 class TerrariumTiles {
-  constructor() {
+  constructor(places) {
+    this.places = places
     this.cache = new Map()
     this.globeTiling = new GeographicTilingScheme()
     this.activeMeshes = 0
@@ -194,6 +197,12 @@ class TerrariumTiles {
 
   async point(longitude, latitude) {
     if (Math.abs(latitude) >= MAX_MERCATOR_LAT) return 0
+    const lat = CesiumMath.toDegrees(latitude), lon = CesiumMath.toDegrees(longitude)
+    if (this.places.covers(lat, lon)) {
+      await this.places.prepare(lat, lon)
+      const surveyed = this.places.ground(lat, lon)
+      if (surveyed !== undefined) return surveyed
+    }
     const [x, y] = mercatorPixel(longitude, latitude, MAX_SOURCE_LEVEL)
     const addresses = this.addresses(x, y, MAX_SOURCE_LEVEL)
     const tiles = await Promise.all(addresses.map(address => this.load(address, true)))
@@ -203,6 +212,8 @@ class TerrariumTiles {
 
   cachedPoint(longitude, latitude) {
     if (Math.abs(latitude) >= MAX_MERCATOR_LAT) return 0
+    const surveyed = this.places.ground(CesiumMath.toDegrees(latitude), CesiumMath.toDegrees(longitude))
+    if (surveyed !== undefined) return surveyed
     const [x, y] = mercatorPixel(longitude, latitude, MAX_SOURCE_LEVEL)
     return this.height(x, y, MAX_SOURCE_LEVEL, key => this.cache.get(key)?.pixels)
   }
@@ -219,7 +230,12 @@ class TerrariumTiles {
     }
     const tiles = await Promise.all([...addresses.values()].map(async address => [address.key, await this.load(address, true)]))
     const byKey = new Map(tiles)
-    const sample = (u, v) => this.height(left + u * scale, top + v * scale, MAX_SOURCE_LEVEL, key => byKey.get(key))
+    const surveyed = (u, v) => {
+      const world = (1 << zoom)
+      const lat = CesiumMath.toDegrees(Math.atan(Math.sinh(Math.PI * (1 - 2 * (tileY + v) / world))))
+      return this.places.ground(lat, (tileX + u) / world * 360 - 180)
+    }
+    const sample = (u, v) => surveyed(u, v) ?? this.height(left + u * scale, top + v * scale, MAX_SOURCE_LEVEL, key => byKey.get(key))
     const fallback = sample(0.5, 0.5) ?? 0
     return (u, v) => sample(u, v) ?? fallback
   }
@@ -332,14 +348,17 @@ export class EarthWorld {
     this.scene.sun.show = false
     this.scene.moon.show = false
     this.viewer.useBrowserRecommendedResolution = true
-    this.terrainTiles = new TerrariumTiles()
+    this.places = new RealPlaces(this.scene)
+    this.terrainTiles = new TerrariumTiles(this.places)
     this.google = new GoogleScenery(this.scene, container, onGoogleScenery)
     this.googleDisplayed = false
     this.nextCollisionHeight = 0
     this.terrain = this.terrainTiles.provider(() => this.scene.requestRender())
-    this.buildings = new CityBuildings(this.scene, (x, y, level) => this.terrainTiles.samplerForTile(x, y, level))
+    this.buildings = new CityBuildings(this.scene, (x, y, level) => this.terrainTiles.samplerForTile(x, y, level),
+      (lat, lon) => this.places.covers(lat, lon))
     this.photographs = new PhotoDistricts(this.scene, regions => this.buildings.setPhotoCoverage(regions))
     this.terrainDetail = createGroundDetail()
+    this.chaseCamera = new ChaseCamera()
     this.neutralFov = this.scene.camera.frustum.fov
     this.setQuality('balanced')
     this.hasTerrain = false
@@ -451,6 +470,7 @@ export class EarthWorld {
     this.scene.msaaSamples = 1
     this.buildings.setQuality(value)
     this.photographs.setQuality(value)
+    this.places.setQuality(value)
     this.google.setQuality(value)
     this.addressAerial?.setQuality(value)
     this.scene.requestRender()
@@ -500,6 +520,7 @@ export class EarthWorld {
   }
 
   resetFollowCamera() {
+    this.chaseCamera.reset()
     this.cameraRange = null
     this.cameraHeading = null
     this.cameraPitch = null
@@ -531,6 +552,7 @@ export class EarthWorld {
     this.terrainTiles.prioritize(lat, lon, 0)
     this.buildings.update(lat, lon, 0)
     if (!this.google.active) {
+      void this.places.prepare(lat, lon)
       this.photographs.prepare(lat, lon)
       this.addressAerial.prepare(lat, lon)
     }
@@ -545,7 +567,7 @@ export class EarthWorld {
     }
     if (this.terrainClearance > 2) return 'Resolving local terrain'
     if (this.google.active) return 'Google Maps · Photorealistic 3D'
-    return this.photographs.label || this.addressAerial.label || this.aerialLabel || 'Open scenery · modeled buildings'
+    return this.places.label || this.photographs.label || this.addressAerial.label || this.aerialLabel || 'Open scenery · modeled buildings'
   }
 
   getBuildingRoof(lat, lon) {
@@ -902,7 +924,7 @@ export class EarthWorld {
   }
 
   clearTerrainView(lat, lon, height, altitude, dt) {
-    if (this.google.active || height > 520) {
+    if (this.google.active || height > 520 || this.places.ground(lat, lon) !== undefined) {
       this.terrainClearance = 0
       this.cameraGroundSample = null
       return 0
@@ -954,6 +976,9 @@ export class EarthWorld {
     this.terrainTiles.prioritize(lat, lon, height)
     const shadowHeadroom = this.quality === 'high' || (this.balanceResolution && this.fastWindows >= 2)
     this.contactShadows.enabled = !this.google.active && height < 240 && shadowHeadroom
+    this.places.update(lat, lon, height, !this.google.active)
+    // The hidden globe under a prepared place is coarser, so it must not push the camera up.
+    this.scene.screenSpaceCameraController.enableCollisionDetection = this.places.ground(lat, lon) === undefined
     this.buildings.update(lat, lon, height)
     if (this.google.active) {
       const now = performance.now()
@@ -1054,6 +1079,9 @@ export class EarthWorld {
       : airborne || firstPerson ? pitch + (descent?.pitch ?? 0) : CesiumMath.clamp(pitch, -.84, .36)
     const easing = 1 - Math.exp(-dt * (crash !== null ? 6 : 13))
     if (firstPerson) this.resetFollowCamera()
+    const chase = mode === 'flight' && !firstPerson
+      ? this.chaseCamera.frame(flight, dt, CesiumMath.toDegrees(frustum.fovy), speedEffects)
+      : null
     this.cameraHeading = this.cameraHeading === null ? targetHeading
       : this.cameraHeading + CesiumMath.negativePiToPi(targetHeading - this.cameraHeading) * easing
     this.cameraPitch = this.cameraPitch === null ? targetPitch : CesiumMath.lerp(this.cameraPitch, targetPitch, easing)
@@ -1083,14 +1111,14 @@ export class EarthWorld {
     if (firstPerson) {
       Matrix4.multiplyByPoint(this.frame, Cartesian3.fromElements(0, 0, 1.66, this.offset), this.eye)
     } else {
-      const pivot = crash !== null ? .56 + .43 * crash : airborne ? 1.06 : 1.24
-      const distance = airborne ? 5.3 + Math.min(4.6, Math.sqrt(flight.speed) * .15) + (flight.braking ? .65 : 0) : 4.7
-      const shoulder = crash !== null ? .08 : airborne ? .34 : .42
+      const pivot = chase?.pivot ?? (crash !== null ? .56 + .43 * crash : airborne ? 1.06 : 1.24)
+      const distance = chase?.distance ?? (airborne ? 5.3 + Math.min(4.6, Math.sqrt(flight.speed) * .15) : 4.7)
+      const shoulder = chase?.shoulder ?? (crash !== null ? .08 : airborne ? .34 : .42)
       const horizontal = distance * cosPitch
       Matrix4.multiplyByPoint(this.frame, Cartesian3.fromElements(0, 0, pivot, this.offset), this.cameraPivot)
       Cartesian3.fromElements(-horizontal * sinHeading + shoulder * cosHeading,
         -horizontal * cosHeading - shoulder * sinHeading,
-        Math.max(minimum - altitude, pivot + (airborne ? .24 : .34) - distance * sinPitch), this.offset)
+        Math.max(minimum - altitude, pivot + (chase?.height ?? (airborne ? .24 : .34)) - distance * sinPitch), this.offset)
       Matrix4.multiplyByPoint(this.frame, this.offset, this.eye)
       const spot = Cartographic.fromCartesian(this.eye, Ellipsoid.WGS84, this.cameraGroundQuery)
       const wall = this.traceBuildings(
@@ -1115,7 +1143,7 @@ export class EarthWorld {
       }
     }
 
-    const roll = (airborne ? bank * (firstPerson ? 0.85 : 0.5) : 0)
+    const roll = (airborne ? bank * (firstPerson ? 0.85 : chase?.roll ?? 0.5) : 0)
       + (descent?.roll ?? 0) + Math.cos(shakePhase) * shake + shudderRoll + crashAngle * 0.075
     Cartesian3.multiplyByScalar(this.up, Math.cos(roll), this.rolledUp)
     Cartesian3.multiplyByScalar(this.right, Math.sin(roll), this.offset)
@@ -1242,6 +1270,7 @@ export class EarthWorld {
     this.chicagoLandmark.destroy()
     this.addressAerial.destroy()
     this.photographs.dispose()
+    this.places.clear()
     this.buildings.dispose()
     this.terrainDetail.destroy()
     this.viewer.destroy()
