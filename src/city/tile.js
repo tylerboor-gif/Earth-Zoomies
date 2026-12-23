@@ -248,6 +248,7 @@ class Mesh {
     this.seed = 0
     // How deep to go to be out of sight under the photograph, in metres. Towers never go.
     this.sink = 0
+    this.downtown = false
     this.top = -Infinity
   }
 
@@ -529,7 +530,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
     lowest = Math.min(lowest, z)
     highest = Math.max(highest, z)
   }
-  mesh.sink = building.parent || building.height > 45 ? 0 : Math.min(255, Math.ceil(building.height + highest - lowest + 7))
+  mesh.sink = mesh.downtown || building.parent || building.height > 45 ? 0 : Math.min(255, Math.ceil(building.height + highest - lowest + 7))
   // Doors stay above the ground on a slope, and the foundation reaches down to meet it.
   const base = building.base ?? Math.min(highest, lowest + 2.4)
   building.base = base
@@ -848,6 +849,8 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
   classify(whole, street, spots, lat, lon)
   const roadNear = readRoads(street.transportation, toMetres)
   const mesh = new Mesh()
+  // Between towers a flat photograph never looks right, so a downtown stands at any height.
+  mesh.downtown = whole.filter(({ height }) => height > 45).length >= 6
   const solid = []
   for (const building of whole) {
     if (/eiffel/i.test(building.name ?? '') && Math.abs(lat - 48.858) < .03 && Math.abs(lon - 2.294) < .03) {

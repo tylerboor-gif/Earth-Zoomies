@@ -79,6 +79,14 @@ vec4 airPhoto(vec2 p, vec4 under, float soften) {
   vec4 mid = airLayer(u_airMid, u_airMidFit, u_airReady.x, p, max(0.0, soften - 2.0));
   vec4 fine = airLayer(u_airFine, u_airFineFit, u_airReady.y, p, soften);
   vec4 found = vec4(mix(under.rgb, mid.rgb, mid.a), max(under.a, mid.a));
+  if (fine.a > 0.0 && mid.a > 0.0) {
+    // The two were taken in different years and seasons. Pull the close one towards the wide one, most at its edge.
+    vec2 uv = p * u_airFineFit.zw + u_airFineFit.xy;
+    vec2 inside = min(uv, 1.0 - uv);
+    vec3 here = pow(textureLod(u_airFine, uv, 6.0).rgb, vec3(2.2));
+    vec3 around = pow(textureLod(u_airMid, p * u_airMidFit.zw + u_airMidFit.xy, 4.0).rgb, vec3(2.2));
+    fine.rgb *= mix(vec3(1.0), clamp(around / max(here, .004), .55, 1.8), mix(.9, .35, smoothstep(.05, .35, min(inside.x, inside.y))));
+  }
   return vec4(mix(found.rgb, fine.rgb, fine.a), max(found.a, fine.a));
 }
 `
