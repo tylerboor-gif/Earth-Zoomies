@@ -151,7 +151,7 @@ export function createRhodesMaterials({ maxAnisotropy = 8, quality = 'balanced' 
     marbleBlocks: stoneMaterial(limestone, { blocks: true, tile: 4.4, tint: '#f1ebdd', saturation: .32, normal: .55, chip: .05, dust: .15, dustColor: '#b8ab90', macro: .22 }),
     paving: stoneMaterial(limestone, { blocks: true, tile: 3.8, tint: '#c9bfab', saturation: .5, normal: .8, chip: .06, dust: .3, dustColor: '#a4977d', macro: .34 }),
     marble: stoneMaterial(limestone, { tile: 4, tint: '#f1ebdd', saturation: .3, normal: .5, dust: .12, macro: .22 }),
-    masonry: stoneMaterial(ashlar, { tile: 5.2, tint: '#cdbb9b', saturation: .7, normal: 1.3, dust: .2, macro: .34, moss: .3 }),
+    masonry: stoneMaterial(ashlar, { plain: true, tile: 5.2, tint: '#cdbb9b', saturation: .7, normal: 1.3, dust: .2, macro: .34, moss: .3 }),
     plaster: stoneMaterial(limestone, { tile: 6, tint: '#fff6e6', saturation: .28, normal: .5, dust: 0, macro: .3 }),
     trim: stoneMaterial(limestone, { tile: 3, tint: '#cbbd9f', saturation: .5, normal: .7, dust: .1, macro: .26 }),
     crag: stoneMaterial(karst, { tile: 9, tint: '#a19c8f', saturation: .45, normal: 1.4, dust: .3, dustColor: '#7d7a4e', macro: .34, moss: .45 }),

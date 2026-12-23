@@ -25,3 +25,11 @@ https://www.mlit.go.jp/plateau/site-policy/
 https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/
 https://api.plateauview.mlit.go.jp/datacatalog/3dtiles/13101-bldg-lod2-latest/tileset.json
 https://api.plateauview.mlit.go.jp/datacatalog/3dtiles/13104-bldg-lod2-latest/tileset.json
+
+Wonders
+The Sphinx and the Colossus were sculpted for this game with the scripts in tools/wonders. The Colossus and the Sphinx's face start from the MakeHuman base mesh and targets, which are CC0.
+http://www.makehumancommunity.org/
+https://github.com/makehumancommunity/makehuman/blob/master/LICENSE.md
+Limestone texture generated for this game by tools/wonders/build_limestone.py.
+Contact shading in the wonders uses n8ao by N8Python, CC0.
+https://github.com/N8python/n8ao

@@ -34,7 +34,7 @@ export function stoneSet(name, anisotropy = 8) {
 export function stoneMaterial(set, {
   tile = 4, tint = '#ffffff', normal = 1, roughness = 1, blocks = false, chip = .07, vertexAo = false,
   dust = .3, dustColor = '#cdb287', macro = .22, lowDust = 0, metalness = 0, moss = 0, detail = null, detailTile = .9, saturation = 1,
-  blend = null, patina = false, greenColor = '#5d6a2f',
+  blend = null, patina = false, plain = false, greenColor = '#5d6a2f',
 } = {}) {
   const material = new THREE.MeshStandardMaterial({ color: tint, roughness: 1, metalness })
   const uniforms = {
@@ -45,7 +45,7 @@ export function stoneMaterial(set, {
     sDetail: { value: detail?.normalMap ?? null }, sDetailTile: { value: 1 / detailTile },
   }
   material.userData.uniforms = uniforms
-  const flags = [blocks && '#define STONE_BLOCKS', vertexAo && '#define STONE_VERTEX_AO', detail && '#define STONE_DETAIL', blend && '#define STONE_BLEND', patina && '#define STONE_PATINA'].filter(Boolean).join('\n') + '\n'
+  const flags = [blocks && '#define STONE_BLOCKS', vertexAo && '#define STONE_VERTEX_AO', detail && '#define STONE_DETAIL', blend && '#define STONE_BLEND', patina && '#define STONE_PATINA', plain && '#define STONE_PLAIN'].filter(Boolean).join('\n') + '\n'
   if (blend) {
     // Vertex colour green mixes in a second ground (rock under sand), blue lays planted earth on top.
     Object.assign(uniforms, {
@@ -125,7 +125,7 @@ export function stoneMaterial(set, {
         gUvw = sPos * sTile + sSeed * 7.;
         vec3 alb = sTri(sMap, gUvw).rgb;
         float rgh = sTri(sRough, gUvw).g;
-        #ifndef STONE_BLOCKS
+        #if !defined(STONE_BLOCKS) && !defined(STONE_PLAIN)
           vec3 uvB = gUvw.zyx * .37 + vec3(3.1, 7.7, 1.3);
           float swap = smoothstep(.36, .64, sFbm(sPos.xz * sTile * .55 + sPos.y * sTile * .4));
           alb = mix(alb, sTri(sMap, uvB).rgb, swap * .6);

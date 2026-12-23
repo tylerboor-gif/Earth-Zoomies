@@ -71,9 +71,9 @@ export function bladeTexture({ hue = 76, light = 26, saturation = 30, count = 90
 const wind = { value: 0 }
 export const setWind = time => { wind.value = time }
 
-export function foliageMaterial(map, { sway = .16, color = '#ffffff', through = .55, alphaTest = .42 } = {}) {
+export function foliageMaterial(map, { sway = .16, color = '#ffffff', through = .55, alphaTest = .42, boost = .26 } = {}) {
   const material = new THREE.MeshStandardMaterial({ map, color, alphaTest, side: THREE.DoubleSide, roughness: .78, envMapIntensity: .8, vertexColors: true })
-  material.customProgramCacheKey = () => `foliage${sway}${through}`
+  material.customProgramCacheKey = () => `foliage${sway}${through}${boost}`
   material.onBeforeCompile = shader => {
     shader.uniforms.fClock = wind
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nuniform float fClock;')
@@ -92,7 +92,7 @@ export function foliageMaterial(map, { sway = .16, color = '#ffffff', through = 
         // Small mips average leaves with gaps; lift them so distant crowns keep their fullness.
         vec2 fTexel = vMapUv * vec2(textureSize(map, 0));
         float fLod = max(0., .5 * log2(max(dot(dFdx(fTexel), dFdx(fTexel)), dot(dFdy(fTexel), dFdy(fTexel)))));
-        diffuseColor.a = texture2D(map, vMapUv).a * (1. + fLod * .28);
+        diffuseColor.a = texture2D(map, vMapUv).a * (1. + fLod * ${boost.toFixed(2)});
         diffuseColor.a = (diffuseColor.a - alphaTest) / max(fwidth(diffuseColor.a), .0001) + .5;
         if (diffuseColor.a < .5) discard; diffuseColor.a = 1.;`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
@@ -255,4 +255,17 @@ export function creeper(seed = 1, cards = 34) {
     parts.push(g)
   }
   return setColor(mergeGeometries(parts), () => .6 + r() * .4, () => .15)
+}
+
+/** Dense low shrub, about 1.6 m across, sitting on y = 0. */
+export function bush(seed = 1, cards = 34) {
+  const r = randomFrom(seed), parts = []
+  for (let i = 0; i < cards; i++) {
+    const a = r() * 6.283, u = r(), k = Math.sqrt(1 - u * u) * .62, g = new THREE.PlaneGeometry(.95, .95)
+    g.rotateZ(r() * 6.3); g.rotateX((r() - .5) * 1.6); g.rotateY(a); g.translate(Math.cos(a) * k, .2 + u * .72, Math.sin(a) * k)
+    const n = g.attributes.normal, p = g.attributes.position
+    for (let j = 0; j < 4; j++) { const v = new THREE.Vector3(p.getX(j), p.getY(j) + .35, p.getZ(j)).normalize(); n.setXYZ(j, v.x, v.y, v.z) }
+    parts.push(g)
+  }
+  return setColor(mergeGeometries(parts), (p, i) => .36 + .64 * Math.min(1, Math.max(0, p.getY(i) / 1.1)), () => .3)
 }

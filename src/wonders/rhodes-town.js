@@ -201,7 +201,7 @@ export function createRhodesTown(group, mats, { low = false } = {}) {
   // ---- trees, creepers, scrub and rock
   const textures = [
     leafTexture({ hue: 82, saturation: 26, light: 25, seed: 11, size: 13 }), leafTexture({ hue: 80, saturation: 26, light: 18, seed: 12, size: 17, narrow: .16, count: 420 }),
-    leafTexture({ hue: 84, saturation: 22, light: 14, seed: 13, size: 12, narrow: .3, count: 380 }), leafTexture({ hue: 80, saturation: 32, light: 20, seed: 14, size: 19, narrow: .7 }),
+    leafTexture({ hue: 70, saturation: 15, light: 14, seed: 13, size: 12, narrow: .3, count: 380 }), leafTexture({ hue: 80, saturation: 32, light: 20, seed: 14, size: 19, narrow: .7 }),
     bladeTexture({ hue: 64, saturation: 24, light: 32, count: 70, seed: 8 }),
   ]
   const leaves = textures.map((t, i) => foliageMaterial(t, { sway: [.14, .1, .06, .05, .1][i] }))

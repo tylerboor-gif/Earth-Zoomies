@@ -161,3 +161,31 @@ export function stonePlatform(walls, floor, { left, right, back, front, bottom, 
   core.translate(cx, (top + bottom) / 2 - .16, cz)
   return { geometry: core }
 }
+
+/** Flat-roofed mudbrick house: parapets, stairs to the roof, deep-set doors, roof beams. */
+export function mudHouse(seed) {
+  const r = randomFrom(seed), walls = [], dark = [], wood = []
+  const box = (list, w, h, d, x, y, z, lean = 0) => {
+    const g = new THREE.BoxGeometry(w, h, d, 1, 3, 1), p = g.attributes.position
+    if (lean) for (let i = 0; i < p.count; i++) { const k = 1 - lean * (p.getY(i) / h + .5); p.setX(i, p.getX(i) * k); p.setZ(i, p.getZ(i) * k) }
+    g.translate(x, y + h / 2, z); g.computeVertexNormals(); list.push(g)
+  }
+  const room = (x, z, w, d, h, base = 0) => {
+    box(walls, w, h, d, x, base, z, .05)
+    const iw = w * .95, id = d * .95
+    for (const s of [-1, 1]) { box(walls, iw, .75, .38, x, base + h - .02, z + s * (id / 2 - .19)); box(walls, .38, .75, id, x + s * (iw / 2 - .19), base + h - .02, z) }
+    for (let i = 0; i < w / 1.1 - 1; i++) box(wood, .17, .17, d + .9, x - w / 2 + .9 + i * 1.1, base + h - .55, z)
+    const doorX = x + (r() - .5) * w * .4
+    box(dark, 1.05, 2.1, .12, doorX, base, z + d / 2 - .02); box(wood, 1.5, .2, .4, doorX, base + 2.1, z + d / 2)
+    for (let i = 0; i < 3; i++) { const s = i % 2 ? 1 : -1; box(dark, .1, .55, .5, x + s * (w / 2 - .06), base + h * .62, z + (r() - .5) * d * .6) }
+    box(dark, .5, .55, .1, doorX + (doorX > x ? -2 : 2), base + h * .62, z + d / 2 - .08)
+  }
+  const w = 6.5 + r() * 3, d = 5.5 + r() * 2.5, h = 3.3 + r() * .8
+  room(0, 0, w, d, h)
+  room(w * .5 + 2, -d * .1, 4.4, d * .75, h * .82)
+  if (r() > .3) room(-w * .18, -d * .16, w * .58, d * .6, 2.8, h)
+  for (let i = 0; i < 8; i++) box(walls, 1.1, h * (i + 1) / 9, .55, -w / 2 - .5, 0, d / 2 - .4 - i * .55)
+  // yard wall
+  box(walls, w + 5, 1.7, .4, 1.5, 0, d / 2 + 4.5); box(walls, .4, 1.7, 4.4, -w / 2 - .8, 0, d / 2 + 2.3); box(walls, .4, 1.6, 3.4, w / 2 + 3.9, 0, d / 2 + 2.9)
+  return { walls: mergeGeometries(walls), dark: mergeGeometries(dark), wood: mergeGeometries(wood) }
+}

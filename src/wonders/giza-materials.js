@@ -134,7 +134,7 @@ export function createGizaMaterials(maxAnisotropy = 8, { quality = 'balanced' } 
     temple: stoneMaterial(limestone, { tile: 4, tint: '#ffeccb', saturation: .95, normal: .8, dust: .3, detail, detailTile: 1.2 }),
     rubble: stoneMaterial(limestone, { tile: 3, tint: '#f0dcb8', normal: 1, dust: .8 }),
     boulder: stoneMaterial(limestone, { tile: 4, tint: '#f2e0bf', normal: 1.1, dust: .55 }),
-    mudbrick: stoneMaterial(limestone, { tile: 2.6, tint: '#c79a6c', saturation: .8, normal: .6, dust: .35, macro: .3, dustColor: '#c4a47a' }),
+    mudbrick: stoneMaterial(limestone, { tile: 2.6, tint: '#dcc09a', saturation: .6, normal: .6, dust: .35, macro: .3, dustColor: '#c4a47a' }),
     ground: stoneMaterial(sand, { tile: 9, tint: '#f0dcb8', saturation: .62, normal: .8, dust: 0, macro: .16, greenColor: '#4d5a26', blend: { set: limestone, tile: 13, tint: '#fbeccd' } }),
     granite: stoneMaterial(granite, { tile: 3, tint: '#c4b0a6', saturation: .5, normal: .5, roughness: .75, dust: .2 }),
     carved: mapped(carved, { color: '#ecdcc2', normalScale: new THREE.Vector2(1.5, 1.5) }),
