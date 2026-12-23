@@ -71,29 +71,37 @@ def conifer(full):
     return sheet.done()
 
 
-def leaves(sheet, x, y, radius, count, base):
+def leaves(sheet, x, y, radius, count, base, flat=.86):
+    """One rounded clump of leaves, bright on its upper side."""
+    spots = []
     for _ in range(count):
         a, r = rng.uniform(0, 2 * math.pi), radius * math.sqrt(rng.random())
-        px, py = x + math.cos(a) * r, y + math.sin(a) * r * .8
-        light = (base + .34 * (y - py) / radius) * rng.uniform(.72, 1.25)
-        t = rng.uniform(0, math.pi)
-        d = rng.uniform(.004, .009)
-        sheet.line((px, py), (px + math.cos(t) * d, py + math.sin(t) * d), (light * .46, light * .56, light * .20), .0052)
+        spots.append((math.cos(a) * r, math.sin(a) * r * flat))
+    # Paint from the bottom up, so lit leaves overlap shaded ones.
+    for dx, dy in sorted(spots, key=lambda s: -s[1] + rng.uniform(-.3, .3) * radius):
+        light = (base + .30 * -dy / radius) * rng.uniform(.74, 1.24)
+        t, d = rng.uniform(0, math.pi), rng.uniform(.004, .010)
+        px, py = x + dx, y + dy
+        warm = rng.uniform(.9, 1.12)
+        sheet.line((px, py), (px + math.cos(t) * d, py + math.sin(t) * d), (light * .50 * warm, light * .60, light * .23), .0056)
 
 
-def oak():
+def broadleaf(tall):
+    """A full round crown on a short trunk, as open-grown maples, oaks and limes have."""
     sheet = Sheet()
-
-    def branch(x, y, angle, length, width, depth):
-        x2, y2 = x + math.cos(angle) * length, y - math.sin(angle) * length
-        sheet.line((x, y), (x2, y2), (.27, .22, .18), width)
-        if depth < 2:
-            leaves(sheet, x2, y2, rng.uniform(.085, .125), 420, rng.uniform(.5, .95))
-        if depth == 0:
-            return
-        for turn in (-.74, -.08, .66):
-            branch(x2, y2, angle + turn + rng.uniform(-.2, .2), length * rng.uniform(.62, .82), width * .6, depth - 1)
-    branch(.5, 1.0, math.pi / 2 + rng.uniform(-.08, .08), .21, .028, 3)
+    wide, high, middle = (.33, .40, .41) if tall else (.42, .36, .43)
+    sheet.line((.5, 1.0), (.5, .62), (.29, .24, .19), .030)
+    for turn in np.linspace(-1.0, 1.0, 7):
+        sheet.line((.5, .74), (.5 + math.sin(turn) * wide * .8, .60 - math.cos(turn) * .22), (.25, .21, .17), .012)
+    clumps = []
+    for _ in range(120):
+        a, r = rng.uniform(0, 2 * math.pi), math.sqrt(rng.random())
+        x, y = math.cos(a) * r, math.sin(a) * r
+        clumps.append((x, y, rng.random()))
+    for x, y, near in sorted(clumps, key=lambda c: c[2]):
+        # Outer and lower leaves sit in their own shade. The near ones catch the light.
+        light = .50 + .30 * near - .26 * max(y, 0) + .14 * max(-y, 0)
+        leaves(sheet, .5 + x * wide, middle + y * high * (.80 if y > 0 else 1), rng.uniform(.05, .085), 210, light)
     return sheet.done()
 
 
@@ -109,9 +117,9 @@ def crown(pine):
                 sheet.line((.5, .5), tip, (.24, .19, .13), .005)
                 needles(sheet, (.5, .5), tip, .085 * (1 - ring * .12), 120, .56 + ring * .12, thick=.0035)
     else:
-        for i in range(34):
-            a, r = rng.uniform(0, 2 * math.pi), .36 * math.sqrt(i / 34)
-            leaves(sheet, .5 + math.cos(a) * r, .5 + math.sin(a) * r, .12, 620, rng.uniform(.6, 1.0))
+        for i in range(46):
+            a, r = rng.uniform(0, 2 * math.pi), .40 * math.sqrt(rng.random())
+            leaves(sheet, .5 + math.cos(a) * r, .5 + math.sin(a) * r, rng.uniform(.06, .10), 330, .55 + .35 * i / 46, 1)
     return sheet.done()
 
 
@@ -195,7 +203,7 @@ def grain():
 
 
 atlas = Image.new('RGBA', (SIZE * 4, SIZE * 2))
-for i, sprite in enumerate([conifer(True), conifer(False), oak(), oak(), crown(True), crown(False), bough(), tuft()]):
+for i, sprite in enumerate([conifer(True), conifer(False), broadleaf(True), broadleaf(False), crown(True), crown(False), bough(), tuft()]):
     atlas.paste(bleed(sprite), (i % 4 * SIZE, i // 4 * SIZE))
 OUT.mkdir(parents=True, exist_ok=True)
 atlas.save(OUT / 'plants.webp', quality=86, method=4, exact=True)

@@ -7,6 +7,7 @@ import {
   Credit,
   CreditDisplay,
   CustomHeightmapTerrainProvider,
+  DirectionalLight,
   DistanceDisplayCondition,
   Ellipsoid,
   GeographicTilingScheme,
@@ -55,6 +56,8 @@ const MAX_TERRAIN_DOWNLOADS = 4
 const MAX_SOURCE_LEVEL = 13
 const MAX_MESH_LEVEL = 15
 const MAX_MERCATOR_LAT = Math.atan(Math.sinh(Math.PI))
+const SHADOW_REACH = 1500
+const SUNLIGHT = new Cartesian3(Math.sin(4.3284) * Math.cos(.5934) * -1, Math.cos(4.3284) * Math.cos(.5934) * -1, -Math.sin(.5934))
 const QUALITY = {
   low: { resolution: 0.78, error: 3.6, cache: 130 },
   balanced: { resolution: 0.98, error: 1.9, cache: 200 },
@@ -335,6 +338,11 @@ export class EarthWorld {
     this.contactShadows.enabled = false
     this.scene.screenSpaceCameraController.enableInputs = false
     this.scene.globe.enableLighting = false
+    // One low sun for everything, always in the same corner of the player's own sky.
+    this.scene.light = new DirectionalLight({ direction: new Cartesian3(0, 0, -1) })
+    Object.assign(this.scene.shadowMap, { maximumDistance: SHADOW_REACH, darkness: .58, fadingEnabled: false, softShadows: true, size: 2048 })
+    // The shaders already know which walls face the sun, and only need the cast shadows.
+    Object.assign(this.scene.shadowMap._primitiveBias, { normalShading: false, normalOffsetScale: 1.2, depthBias: .00025 })
     this.scene.highDynamicRange = false
     this.scene.globe.depthTestAgainstTerrain = true
     this.scene.globe.showGroundAtmosphere = true
@@ -354,8 +362,7 @@ export class EarthWorld {
     this.googleDisplayed = false
     this.nextCollisionHeight = 0
     this.terrain = this.terrainTiles.provider(() => this.scene.requestRender())
-    this.buildings = new CityBuildings(this.scene, (x, y, level) => this.terrainTiles.samplerForTile(x, y, level),
-      (lat, lon) => this.places.covers(lat, lon))
+    this.buildings = new CityBuildings(this.scene, (x, y, level) => this.terrainTiles.samplerForTile(x, y, level))
     this.photographs = new PhotoDistricts(this.scene, regions => this.buildings.setPhotoCoverage(regions))
     this.terrainDetail = createGroundDetail()
     this.chaseCamera = new ChaseCamera()
@@ -979,6 +986,14 @@ export class EarthWorld {
     this.terrainDetail.uniforms.haze = on ? 1 : 0
   }
 
+  shineSun(lat, lon, height) {
+    const on = this.quality !== 'low' && !this.google.active && height < 2200
+    if (this.scene.shadowMap.enabled !== on) this.scene.shadowMap.enabled = on
+    this.buildings.layer.shadowReach = on ? SHADOW_REACH : 0
+    Transforms.eastNorthUpToFixedFrame(Cartesian3.fromDegrees(lon, lat, 0, Ellipsoid.WGS84, this.sunSpot ??= new Cartesian3()), Ellipsoid.WGS84, this.sunFrame ??= new Matrix4())
+    Matrix4.multiplyByPointAsVector(this.sunFrame, SUNLIGHT, this.scene.light.direction)
+  }
+
   updateOutdoorScenery(flight, height) {
     if (!this.hasTerrain) {
       this.viewer.terrainProvider = this.terrain
@@ -989,11 +1004,13 @@ export class EarthWorld {
     this.terrainTiles.prioritize(lat, lon, height)
     const shadowHeadroom = this.quality === 'high' || (this.balanceResolution && this.fastWindows >= 2)
     this.contactShadows.enabled = !this.google.active && height < 240 && shadowHeadroom
-    this.places.update(lat, lon, height, !this.google.active)
+    this.places.update(lat, lon, height, !this.google.active, flight.speed)
     this.matchPlaceLight(this.places.visible)
     // The hidden globe under a prepared place is coarser, so it must not push the camera up.
-    this.scene.screenSpaceCameraController.enableCollisionDetection = this.places.ground(lat, lon) === undefined
+    this.scene.screenSpaceCameraController.enableCollisionDetection = !this.places.standsOn(lat, lon)
     this.buildings.update(lat, lon, height)
+    this.places.setStreets(this.buildings.drawnArea)
+    this.shineSun(lat, lon, height)
     if (this.google.active) {
       const now = performance.now()
       if (height < 4200 && now >= this.nextCollisionHeight) {

@@ -1,0 +1,866 @@
+import { VectorTile, classifyRings } from '@mapbox/vector-tile'
+import { PbfReader } from 'pbf'
+import earcut from 'earcut'
+import { degreeMetres } from '../live-ground/recipe.js'
+import { makeRoadClearance, treeSites } from '../vegetation-sites.js'
+import { dress, identify, styleAt, usualHeight } from './identify.js'
+import { pitchedRoof } from './roofs.js'
+
+// One street tile: what every building is, its walls and roof, the roads and
+// the driveways. Pure data in and out, so that it runs in a worker.
+export const ZOOM = 14
+export const GRID_SIZE = 16
+export const STRIDE = 44
+const TILES = 2 ** ZOOM
+const EXTENT = 4096
+const MERCATOR_CIRCUMFERENCE = 40075016.6856
+const GROUND_GRID_SIZE = 33
+const ROAD_WIDTHS = { motorway: 17, trunk: 14, primary: 11, secondary: 9, tertiary: 8, minor: 6, service: 4, track: 3 }
+const FOOTPATH_WIDTHS = { pedestrian: 4.2, footway: 1.55, cycleway: 2.45, path: 1.20, steps: 1.30 }
+const WINDOWS = 0, DOOR = 1, GARAGE = 2, BLANK = 3
+const PLAIN = 0
+const BUILDING_COLORS = [
+  [162, 162, 151], [179, 170, 155], [158, 170, 174], [143, 154, 155],
+  [168, 154, 145], [184, 172, 151], [143, 142, 138], [173, 179, 172],
+]
+const NAMED = { white: 'e6e4de', black: '333333', gray: '8e8e8c', grey: '8e8e8c', red: '8e4438', brown: '7a5a44', beige: 'd8c9a8', yellow: 'd8bc74', green: '6f8462', blue: '6c86a0', orange: 'c08050', silver: 'b8bcbe', tan: 'c4a67c' }
+
+const clamp = (value, min, max) => Math.max(min, Math.min(value, max))
+const wrapped = x => ((x % TILES) + TILES) % TILES
+
+function colourOf(text) {
+  if (typeof text !== 'string') return undefined
+  const code = NAMED[text.toLowerCase()] ?? /^#([0-9a-f]{6})$/i.exec(text)?.[1]
+  if (!code) return undefined
+  // Painted walls are never as pure as a tag says.
+  return [0, 2, 4].map(i => Math.round(34 + parseInt(code.slice(i, i + 2), 16) * .76))
+}
+
+export function gridIndex(point, extent) {
+  return clamp(Math.floor(point / extent * GRID_SIZE), 0, GRID_SIZE - 1)
+}
+
+export function withinRing(ring, x, y) {
+  let inside = false
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i]
+    const b = ring[j]
+    if ((a.y > y) !== (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) inside = !inside
+  }
+  return inside
+}
+
+export function contains(building, x, y) {
+  return x >= building.bounds[0] && y >= building.bounds[1] && x <= building.bounds[2] && y <= building.bounds[3]
+    && withinRing(building.rings[0], x, y)
+    && !building.rings.slice(1).some(ring => withinRing(ring, x, y))
+}
+
+export function fromTilePosition(tile, x, y) {
+  const tileX = wrapped(tile.x + x / tile.extent)
+  const tileY = tile.y + y / tile.extent
+  return {
+    lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * tileY / TILES))) * 180 / Math.PI,
+    lon: tileX / TILES * 360 - 180,
+  }
+}
+
+function footprintBounds(ring) {
+  const bounds = [Infinity, Infinity, -Infinity, -Infinity]
+  for (const { x, y } of ring) {
+    bounds[0] = Math.min(bounds[0], x)
+    bounds[1] = Math.min(bounds[1], y)
+    bounds[2] = Math.max(bounds[2], x)
+    bounds[3] = Math.max(bounds[3], y)
+  }
+  return bounds
+}
+
+function roadJoin(normal, adjacent) {
+  if (!adjacent) return normal
+  const x = normal.x + adjacent.x
+  const y = normal.y + adjacent.y
+  const scale = Math.hypot(x, y)
+  if (scale < 0.5) return normal
+  const miter = Math.max(scale * 0.65, x * normal.x + y * normal.y)
+  return { x: x / miter, y: y / miter }
+}
+
+function suburbanYardTrees(buildings, tile, metersPerUnit, groundAt, occupied, existingTrees, budget) {
+  if (budget <= 0 || !buildings.length) return []
+  const extras = []
+  const seen = new Set()
+  for (const t of existingTrees) {
+    seen.add(`${Math.floor(t.x * metersPerUnit / 10)}/${Math.floor(t.y * metersPerUnit / 10)}`)
+  }
+  const extent = tile.extent
+  for (let i = 0; i < buildings.length && extras.length < budget; i++) {
+    const b = buildings[i]
+    if (b.height > 12) continue
+    const halfW = (b.bounds[2] - b.bounds[0]) * 0.5
+    const halfH = (b.bounds[3] - b.bounds[1]) * 0.5
+    const spanMeters = Math.max(halfW, halfH) * 2 * metersPerUnit
+    if (spanMeters < 5 || spanMeters > 34) continue
+    // Deterministically scatter 1-2 yard trees around each suburban home footprint.
+    const count = b.seed > 0.38 ? 2 : 1
+    for (let k = 0; k < count && extras.length < budget; k++) {
+      const angle = (b.seed * 19.7 + k * 2.65 + (i % 7) * 0.89) % (Math.PI * 2)
+      const distMeters = Math.max(halfW, halfH) * metersPerUnit + 4.8 + ((b.seed * 31 + k * 13) % 1) * 7.5
+      const distUnits = distMeters / metersPerUnit
+      const tx = b.x + Math.cos(angle) * distUnits
+      const ty = b.y + Math.sin(angle) * distUnits
+      if (tx < 4 || ty < 4 || tx > extent - 4 || ty > extent - 4) continue
+      const cellKey = `${Math.floor(tx * metersPerUnit / 10)}/${Math.floor(ty * metersPerUnit / 10)}`
+      if (seen.has(cellKey) || occupied(tx, ty)) continue
+      seen.add(cellKey)
+      const seed = ((b.seed * 73.1 + k * 0.37 + i * 0.013) % 1 + 1) % 1
+      extras.push({
+        x: tx,
+        y: ty,
+        ground: groundAt(tx / extent, ty / extent),
+        seed,
+        woodland: false,
+        yard: true,
+      })
+    }
+  }
+  return extras
+}
+
+function buildGroundGrid(groundAt) {
+  const n = GROUND_GRID_SIZE
+  const grid = new Float32Array(n * n)
+  for (let gy = 0; gy < n; gy++) {
+    const v = gy / (n - 1)
+    for (let gx = 0; gx < n; gx++) {
+      const u = gx / (n - 1)
+      grid[gy * n + gx] = groundAt(u, v)
+    }
+  }
+  return { grid }
+}
+
+function decodeGroundStreets(layer, streetDensity, northAmericanPaint) {
+  if (!layer) return []
+  const streets = []
+  for (let i = 0; i < layer.length; i++) {
+    const feature = layer.feature(i)
+    const tags = feature.properties
+    const walking = tags.class === 'path'
+    const width = walking ? FOOTPATH_WIDTHS[tags.subclass] : ROAD_WIDTHS[tags.class]
+    if (feature.type !== 2 || !Number.isFinite(width) || tags.brunnel === 'tunnel' || tags.indoor || tags.layer < 0) continue
+    const isBridge = tags.brunnel === 'bridge'
+    const raise = isBridge ? clamp(Number(tags.layer) * 4.2 || 4.2, 3.6, 14) : 0
+    const isDirt = tags.class === 'track' || ['dirt', 'gravel', 'ground', 'unpaved', 'grass'].includes(tags.surface)
+    const shoulder = !isBridge && !isDirt && !walking && width >= 6 && !['motorway', 'trunk'].includes(tags.class)
+      ? (streetDensity > 80 ? Math.min(2.6, 1.15 + width * 0.11) : 0.85)
+      : 0
+    const lines = feature.loadGeometry()
+    if (!lines.length) continue
+    streets.push({
+      cls: tags.class,
+      subclass: tags.subclass || '',
+      width,
+      shoulder,
+      raise,
+      isBridge,
+      isDirt,
+      isPath: walking,
+      oneway: Boolean(tags.oneway),
+      northAmericanPaint,
+      lines,
+    })
+  }
+  return streets
+}
+
+function classifyLandcoverKind(layerName, tags) {
+  const cls = tags.class || ''
+  const sub = tags.subclass || ''
+  if (layerName === 'park') return 'grass'
+  if (layerName === 'landcover') {
+    if (cls === 'wood' || sub === 'forest' || sub === 'wood') return 'wood'
+    if (cls === 'grass' || ['grass', 'grassland', 'meadow', 'park', 'garden', 'village_green'].includes(sub)) return 'grass'
+    if (cls === 'sand' || ['sand', 'beach'].includes(sub)) return 'sand'
+    if (cls === 'rock' || cls === 'ice' || ['bare_rock', 'scree', 'cliff'].includes(sub)) return 'rock'
+    if (cls === 'farmland' || cls === 'wetland') return 'grass'
+    return null
+  }
+  if (layerName === 'landuse') {
+    if (['park', 'cemetery', 'grass', 'meadow', 'recreation_ground', 'pitch', 'golf_course', 'garden', 'village_green'].includes(cls)) return 'grass'
+    if (['commercial', 'retail', 'industrial', 'railway', 'hospital', 'university', 'school', 'stadium', 'plaza', 'pedestrian'].includes(cls)) return 'plaza'
+    if (['residential', 'suburb', 'neighbourhood'].includes(cls)) return 'yard'
+    return null
+  }
+  return null
+}
+
+function decodeGroundPolygons(vector) {
+  const landcover = []
+  const water = []
+  const maxPolys = 420
+  for (const name of ['landuse', 'park', 'landcover']) {
+    const layer = vector.layers[name]
+    if (!layer) continue
+    const ext = layer.extent || 4096
+    for (let i = 0; i < layer.length && landcover.length < maxPolys; i++) {
+      const feature = layer.feature(i)
+      if (feature.type !== 3) continue
+      const kind = classifyLandcoverKind(name, feature.properties)
+      if (!kind) continue
+      const polys = classifyRings(feature.loadGeometry())
+      for (const poly of polys) {
+        const rings = poly.map(r => r.length > 3 ? r : null).filter(Boolean)
+        if (!rings.length) continue
+        landcover.push({ kind, extent: ext, rings })
+        if (landcover.length >= maxPolys) break
+      }
+    }
+  }
+  const waterLayer = vector.layers.water
+  if (waterLayer) {
+    const ext = waterLayer.extent || 4096
+    for (let i = 0; i < waterLayer.length && water.length < 180; i++) {
+      const feature = waterLayer.feature(i)
+      if (feature.type !== 3) continue
+      const polys = classifyRings(feature.loadGeometry())
+      for (const poly of polys) {
+        const rings = poly.map(r => r.length > 3 ? r : null).filter(Boolean)
+        if (!rings.length) continue
+        water.push({ extent: ext, rings })
+        if (water.length >= 180) break
+      }
+    }
+  }
+  return { landcover, water }
+}
+
+/** Growing vertex storage: position, wall coordinates, colour, normal, kind and the building's own spot. */
+class Mesh {
+  constructor() {
+    this.room = 4096
+    this.count = 0
+    this.floats = new Float32Array(this.room * STRIDE / 4)
+    this.bytes = new Uint8Array(this.floats.buffer)
+    this.indices = []
+    this.anchor = [0, 0]
+    this.seed = 0
+    this.top = -Infinity
+  }
+
+  vertex([x, y, z], u, v, width, top, colour, normal, kind, flag = 0) {
+    if (this.count === this.room) {
+      this.room *= 2
+      const floats = new Float32Array(this.room * STRIDE / 4)
+      floats.set(this.floats)
+      this.floats = floats
+      this.bytes = new Uint8Array(floats.buffer)
+    }
+    const at = this.count * STRIDE / 4
+    this.floats.set([x, y, z, u, v, width, top], at)
+    const { bytes } = this, b = at * 4 + 28
+    bytes[b] = colour[0]
+    bytes[b + 1] = colour[1]
+    bytes[b + 2] = colour[2]
+    bytes[b + 3] = Math.floor(this.seed * 255)
+    for (let i = 0; i < 3; i++) bytes[b + 4 + i] = Math.round(normal[i] * 127) + 128
+    bytes[b + 8] = kind
+    bytes[b + 9] = flag
+    bytes[b + 12] = this.anchor[0] & 255
+    bytes[b + 13] = this.anchor[0] >> 8
+    bytes[b + 14] = this.anchor[1] & 255
+    bytes[b + 15] = this.anchor[1] >> 8
+    if (z > this.top) this.top = z
+    return this.count++
+  }
+
+  polygon(points, colour, kind, { up = false, away, coordinates } = {}) {
+    const [a, b, c] = points
+    let n = [(b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]), (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]),
+      (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])]
+    const length = Math.hypot(...n) || 1
+    const wrong = up ? n[2] < 0 : away && n[0] * (a[0] - away[0]) + n[1] * (a[1] - away[1]) < 0
+    n = n.map(value => value / length * (wrong ? -1 : 1))
+    const start = this.count
+    // Roof coordinates run along the eave and up the slope, so shingles lie the right way.
+    const along = Math.hypot(n[0], n[1]) > .05 ? [-n[1], n[0]] : [1, 0]
+    const size = Math.hypot(...along)
+    points.forEach((p, i) => {
+      const [u, v] = coordinates?.[i] ?? [(p[0] * along[0] + p[1] * along[1]) / size, (p[1] * along[0] - p[0] * along[1]) / size / Math.max(.2, n[2])]
+      this.vertex(p, u, v, 0, 0, colour, n, kind)
+    })
+    for (let i = 2; i < points.length; i++) this.indices.push(start, start + i - 1, start + i)
+  }
+
+  wall(a, b, low, high, floor, top, normal, colour, kind, flag, v0 = low - floor) {
+    const width = Math.hypot(b[0] - a[0], b[1] - a[1])
+    const n = [normal[0], normal[1], 0]
+    const start = this.vertex([a[0], a[1], low], 0, v0, width, top, colour, n, kind, flag)
+    this.vertex([b[0], b[1], low], width, v0, width, top, colour, n, kind, flag)
+    this.vertex([b[0], b[1], high], width, high - floor, width, top, colour, n, kind, flag)
+    this.vertex([a[0], a[1], high], 0, high - floor, width, top, colour, n, kind, flag)
+    this.indices.push(start, start + 1, start + 2, start, start + 2, start + 3)
+  }
+
+  /** An upright box: centre, half sizes, turned to face along [dx, dy]. */
+  box([x, y], along, across, [dx, dy], low, high, colour, kind = PLAIN) {
+    const at = (i, j) => [x + dx * along * i - dy * across * j, y + dy * along * i + dx * across * j]
+    const corners = [at(-1, -1), at(1, -1), at(1, 1), at(-1, 1)]
+    corners.forEach((p, i) => {
+      const q = corners[(i + 1) % 4]
+      const mx = (p[0] + q[0]) / 2 - x, my = (p[1] + q[1]) / 2 - y, length = Math.hypot(mx, my) || 1
+      this.wall(p, q, low, high, low, high - low, [mx / length, my / length], colour, kind, BLANK)
+    })
+    this.polygon(corners.map(p => [...p, high]), colour, kind, { up: true })
+  }
+
+  finish() {
+    if (!this.indices.length) return undefined
+    return { vertices: this.floats.slice(0, this.count * STRIDE / 4), indices: new Uint32Array(this.indices) }
+  }
+}
+
+class Cells {
+  constructor(size) {
+    this.size = size
+    this.cells = new Map()
+  }
+
+  put(x, y, item) {
+    const key = `${Math.floor(x / this.size)}/${Math.floor(y / this.size)}`
+    if (!this.cells.has(key)) this.cells.set(key, [])
+    this.cells.get(key).push(item)
+  }
+
+  * around(x, y, reach) {
+    const { size } = this
+    for (let j = Math.floor((y - reach) / size); j <= Math.floor((y + reach) / size); j++) {
+      for (let i = Math.floor((x - reach) / size); i <= Math.floor((x + reach) / size); i++) yield* this.cells.get(`${i}/${j}`) ?? []
+    }
+  }
+}
+
+/** Buildings from Overture where it answers, else from the street tile, in one common form. */
+function readBuildings(street, survey, maximum, toMetres) {
+  const layer = survey?.building ?? street.building
+  const parts = new Map()
+  const found = []
+  const read = (source, i, part) => {
+    const feature = source.feature(i)
+    const tags = feature.properties
+    if (feature.type !== 3 || tags.hide_3d === true || tags.is_underground === true) return
+    const id = tags.id ?? String(feature.id ?? i)
+    const shape = {
+      id, type: tags.class, subtype: tags.subtype, floors: Number(tags.num_floors) || undefined,
+      height: Number(survey?.building ? tags.height : tags.render_height) || undefined,
+      bottom: Number(survey?.building ? tags.min_height : tags.render_min_height) || 0,
+      paint: colourOf(survey?.building ? tags.facade_color : tags.colour), cap: colourOf(tags.roof_color), roofShape: tags.roof_shape,
+      hasParts: !part && tags.has_parts === true, parent: tags.building_id,
+    }
+    if (shape.height > 1100) return
+    // OpenMapTiles writes 5 m when nobody measured the building.
+    if (!survey?.building && shape.height === 5) shape.height = undefined
+    for (const polygon of classifyRings(feature.loadGeometry())) {
+      const rings = polygon.map(ring => ring.slice(0, -1).map(({ x, y }) => ({ x: x * EXTENT / source.extent, y: y * EXTENT / source.extent }))).filter(ring => ring.length > 2)
+      if (!rings.length) continue
+      const bounds = footprintBounds(rings[0])
+      const x = (bounds[0] + bounds[2]) / 2, y = (bounds[1] + bounds[3]) / 2
+      // Adjacent tiles overlap a little. Each footprint belongs to the tile that holds its middle.
+      if (x < 0 || x >= EXTENT || y < 0 || y >= EXTENT) continue
+      let hash = 7
+      for (let k = 0; k < id.length; k++) hash = Math.imul(hash, 31) + id.charCodeAt(k) | 0
+      const metres = rings.map(ring => ring.map(point => toMetres(point.x, point.y)))
+      let size = 0
+      const outer = metres[0]
+      for (let k = 0, j = outer.length - 1; k < outer.length; j = k++) size += outer[j][0] * outer[k][1] - outer[k][0] * outer[j][1]
+      size = Math.abs(size / 2)
+      if (size < 4) continue
+      found.push({ ...shape, rings, bounds, x, y, metres, area: size, seed: (hash >>> 0) % 9973 / 9973 })
+    }
+  }
+  for (let i = 0; i < (layer?.length ?? 0); i++) read(layer, i, false)
+  const whole = found.splice(0)
+  for (let i = 0; i < (survey?.building_part?.length ?? 0); i++) read(survey.building_part, i, true)
+  for (const part of found) {
+    if (!parts.has(part.parent)) parts.set(part.parent, [])
+    parts.get(part.parent).push(part)
+  }
+  if (whole.length > maximum) {
+    whole.sort((a, b) => b.area * (b.height ?? 6) - a.area * (a.height ?? 6))
+    whole.length = maximum
+  }
+  return { whole, parts }
+}
+
+const BUSY_LAND = ['industrial', 'retail', 'commercial', 'school', 'university', 'hospital', 'residential']
+
+function readLand(street) {
+  const areas = []
+  const layer = street.landuse
+  for (let i = 0; i < (layer?.length ?? 0); i++) {
+    const feature = layer.feature(i)
+    if (feature.type !== 3 || !BUSY_LAND.includes(feature.properties.class)) continue
+    for (const [ring] of classifyRings(feature.loadGeometry())) {
+      areas.push({ kind: feature.properties.class, rank: BUSY_LAND.indexOf(feature.properties.class), ring, bounds: footprintBounds(ring), scale: layer.extent / EXTENT })
+    }
+  }
+  areas.sort((a, b) => a.rank - b.rank)
+  return (x, y) => areas.find(({ ring, bounds, scale }) => x * scale >= bounds[0] && y * scale >= bounds[1] && x * scale <= bounds[2] && y * scale <= bounds[3]
+    && withinRing(ring, x * scale, y * scale))?.kind
+}
+
+function readPlaces(street, places) {
+  const cells = new Cells(64)
+  for (const [layer, name] of [[street.poi, tags => `${tags.class}/${tags.subclass}`], [places?.place, tags => tags.basic_category ?? '']]) {
+    for (let i = 0; i < (layer?.length ?? 0); i++) {
+      const feature = layer.feature(i)
+      if (feature.type !== 1) continue
+      const [{ x, y }] = feature.loadGeometry()[0]
+      cells.put(x * EXTENT / layer.extent, y * EXTENT / layer.extent, { x: x * EXTENT / layer.extent, y: y * EXTENT / layer.extent, name: name(feature.properties).toLowerCase() })
+    }
+  }
+  return building => {
+    const [left, top, right, bottom] = building.bounds
+    for (const place of cells.around(building.x, building.y, Math.max(right - left, bottom - top) / 2)) {
+      if (contains(building, place.x, place.y)) return place.name
+    }
+    return undefined
+  }
+}
+
+function readRoads(layer, toMetres) {
+  const cells = new Cells(60)
+  for (let i = 0; i < (layer?.length ?? 0); i++) {
+    const feature = layer.feature(i)
+    const tags = feature.properties
+    if (feature.type !== 2 || !ROAD_WIDTHS[tags.class] || ['motorway', 'trunk'].includes(tags.class) || tags.brunnel) continue
+    for (const line of feature.loadGeometry()) {
+      for (let k = 1; k < line.length; k++) {
+        const a = toMetres(line[k - 1].x * EXTENT / layer.extent, line[k - 1].y * EXTENT / layer.extent)
+        const b = toMetres(line[k].x * EXTENT / layer.extent, line[k].y * EXTENT / layer.extent)
+        const pieces = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 50) || 1
+        for (let n = 0; n < pieces; n++) {
+          const p = [a[0] + (b[0] - a[0]) * n / pieces, a[1] + (b[1] - a[1]) * n / pieces]
+          const q = [a[0] + (b[0] - a[0]) * (n + 1) / pieces, a[1] + (b[1] - a[1]) * (n + 1) / pieces]
+          cells.put((p[0] + q[0]) / 2, (p[1] + q[1]) / 2, { p, q, half: ROAD_WIDTHS[tags.class] / 2, dirt: tags.class === 'track' || tags.surface === 'unpaved' })
+        }
+      }
+    }
+  }
+  return (x, y, reach) => {
+    let best
+    for (const { p, q, half, dirt } of cells.around(x, y, reach + 30)) {
+      const dx = q[0] - p[0], dy = q[1] - p[1]
+      const t = clamp(((x - p[0]) * dx + (y - p[1]) * dy) / (dx * dx + dy * dy || 1), 0, 1)
+      const at = [p[0] + dx * t, p[1] + dy * t]
+      const distance = Math.hypot(at[0] - x, at[1] - y)
+      if (distance < reach && !(distance >= best?.distance)) best = { at, distance, half, dirt }
+    }
+    return best
+  }
+}
+
+/** Sort every footprint into a kind, using its neighbours as well as its own size. */
+function classify(whole, street, places, lat, lon) {
+  const landAt = readLand(street), placeIn = readPlaces(street, places)
+  const near = new Cells(120), corners = new Map()
+  whole.forEach((building, index) => {
+    const [middle] = building.metres
+    building.centre = [middle.reduce((sum, p) => sum + p[0], 0) / middle.length, middle.reduce((sum, p) => sum + p[1], 0) / middle.length]
+    near.put(...building.centre, building)
+    for (const [x, y] of middle) {
+      const key = `${Math.round(x / 1.2)}/${Math.round(y / 1.2)}`
+      const other = corners.get(key)
+      if (other !== undefined && other !== index) building.touching = whole[other].touching = true
+      corners.set(key, index)
+    }
+  })
+  const style = styleAt(lat, lon)
+  for (const building of whole) {
+    const [x, y] = building.centre
+    const areas = []
+    let bigger = Infinity
+    for (const other of near.around(x, y, 120)) {
+      if (other === building) continue
+      const distance = Math.hypot(other.centre[0] - x, other.centre[1] - y)
+      if (distance > 130) continue
+      if (other.area > 62) areas.push(other.area)
+      if (other.area > Math.max(70, building.area * 1.5)) bigger = Math.min(bigger, distance)
+    }
+    areas.sort((a, b) => a - b)
+    let long = 0, wide = Infinity
+    const [ring] = building.metres
+    for (let turn = 0; turn < 6; turn++) {
+      const c = Math.cos(turn * Math.PI / 12), s = Math.sin(turn * Math.PI / 12)
+      let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity
+      for (const [px, py] of ring) {
+        const a = px * c + py * s, b = py * c - px * s
+        a0 = Math.min(a0, a); a1 = Math.max(a1, a); b0 = Math.min(b0, b); b1 = Math.max(b1, b)
+      }
+      if (Math.min(a1 - a0, b1 - b0) < wide) {
+        wide = Math.min(a1 - a0, b1 - b0)
+        long = Math.max(a1 - a0, b1 - b0)
+      }
+    }
+    building.kind = identify({ ...building, long, wide, place: placeIn(building) },
+      { land: landAt(building.x, building.y), neighbours: areas.length, typical: areas[areas.length >> 1] ?? 0, touching: building.touching, bigger })
+    building.style = style
+    building.height ??= building.floors ? building.floors * 3.1 + 1 : usualHeight(building.kind, building.area, building.seed)
+    building.height = Math.max(building.height, building.bottom + .5, 2.2)
+  }
+}
+
+function raise(mesh, building, groundAt, roadNear, toUnits) {
+  const { metres, kind, seed, centre } = building
+  const [ring] = metres
+  const look = dress(kind, building.style, seed, building)
+  const colour = building.paint ?? look.colour
+  const roofColour = building.cap ?? look.roofColour
+  mesh.anchor = [Math.round(clamp(building.x / EXTENT, 0, 1) * 65535), Math.round(clamp(building.y / EXTENT, 0, 1) * 65535)]
+  mesh.seed = seed
+  let lowest = Infinity, highest = -Infinity
+  for (const point of ring) {
+    const z = groundAt(...point)
+    lowest = Math.min(lowest, z)
+    highest = Math.max(highest, z)
+  }
+  // Doors stay above the ground on a slope, and the foundation reaches down to meet it.
+  const base = building.base ?? Math.min(highest, lowest + 2.4)
+  building.base = base
+  const floor = base + building.bottom
+  let shape = look.shape
+  if (building.roofShape === 'flat') shape = 'flat'
+  else if (['gabled', 'gambrel'].includes(building.roofShape) && shape !== 'cone') shape = 'gable'
+  else if (['hipped', 'pyramidal', 'half_hipped'].includes(building.roofShape)) shape = 'hip'
+  if (building.parent || metres.length > 1) shape = shape === 'mansard' ? shape : 'flat'
+  const small = ['house', 'rowhouse', 'garage', 'shed'].includes(kind)
+  const limit = kind === 'church' ? 9 : kind === 'barn' ? 5.5 : building.area > 450 ? 4 : 5
+  const pitched = ['gable', 'hip'].includes(shape) ? pitchedRoof(ring, { shape, pitch: look.pitch, eave: look.eave, limit: Math.min(limit, building.height * .55) }) : undefined
+  let wallTop = building.height - building.bottom
+  if (pitched) {
+    wallTop = Math.max(kind === 'shed' ? 1.9 : 2.3, wallTop - pitched.rise)
+    if (small && kind !== 'shed') wallTop = Math.max(1, Math.round(wallTop / look.floor)) * look.floor - (kind === 'garage' ? .3 : 0)
+  }
+  const eave = floor + wallTop
+  building.floor = floor
+  building.roof = eave + (pitched?.rise ?? 0)
+  building.gable = undefined
+  const mansard = shape === 'mansard' && wallTop > 9
+  const roofKind = pitched ? look.roof : 23
+  const triangles = []
+  if (pitched) {
+    const lift = ([x, y, z]) => [x, y, eave + z]
+    for (const plane of pitched.planes) {
+      const points = plane.map(lift)
+      mesh.polygon(points, roofColour, roofKind, { up: true })
+      for (let i = 2; i < points.length; i++) {
+        triangles.push([points[0], points[i - 1], points[i]].map(([x, y, z]) => ({ ...toUnits(x, y), z })))
+      }
+    }
+    for (const gable of pitched.gables) {
+      const points = gable.map(lift)
+      const [a, b] = points, width = Math.hypot(b[0] - a[0], b[1] - a[1])
+      const middle = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
+      const normal = [(b[1] - a[1]) / width, (a[0] - b[0]) / width]
+      const outward = (middle[0] - centre[0]) * normal[0] + (middle[1] - centre[1]) * normal[1] > 0 ? 1 : -1
+      const start = mesh.count
+      points.forEach((p, i) => mesh.vertex(p, [0, width, width / 2][i], p[2] - floor, width, wallTop, colour, [normal[0] * outward, normal[1] * outward, 0], look.wall, BLANK))
+      mesh.indices.push(start, start + 1, start + 2)
+    }
+    building.gable = { eave, triangles }
+  }
+  // Small notches can miss the pitched roof, so close them at the eaves.
+  if (!pitched?.whole) {
+    const flat = [], holes = []
+    const start = mesh.count
+    metres.forEach((loop, index) => {
+      if (index) holes.push(flat.length / 2)
+      for (const [x, y] of loop) {
+        flat.push(x, y)
+        mesh.vertex([x, y, eave], x, y, 0, 0, mansard ? [128, 128, 126] : roofColour, [0, 0, 1], pitched ? 23 : roofKind)
+      }
+    })
+    for (const index of earcut(flat, holes)) mesh.indices.push(start + index)
+  }
+
+  // Which side is the front: the one that faces the street.
+  const home = kind === 'house' || kind === 'rowhouse' || kind === 'garage'
+  const road = home || kind === 'shop' || kind === 'barn' ? roadNear(centre[0], centre[1], home ? 170 : 90) : undefined
+  let clockwise = 0
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) clockwise += ring[j][0] * ring[i][1] - ring[i][0] * ring[j][1]
+  let front = -1, best = -Infinity
+  const toRoad = road && [road.at[0] - centre[0], road.at[1] - centre[1]].map(value => value / (road.distance || 1))
+  const outward = (a, b, hole) => {
+    const width = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
+    const sign = (clockwise > 0) !== hole ? 1 : -1
+    return [(b[1] - a[1]) / width * sign, (a[0] - b[0]) / width * sign]
+  }
+  ring.forEach((a, i) => {
+    const b = ring[(i + 1) % ring.length]
+    const width = Math.hypot(b[0] - a[0], b[1] - a[1]), n = outward(a, b, false)
+    const score = (toRoad ? n[0] * toRoad[0] + n[1] * toRoad[1] : 0) * 9 + Math.min(width, 12)
+    if (width > 2.4 && score > best) {
+      best = score
+      front = i
+    }
+  })
+  const foot = building.bottom > 0 ? floor : lowest - 1.2
+  const parapet = pitched || small ? 0 : Math.min(1, .3 + building.height * .03)
+  metres.forEach((loop, index) => loop.forEach((a, i) => {
+    const b = loop[(i + 1) % loop.length]
+    const width = Math.hypot(b[0] - a[0], b[1] - a[1])
+    if (width < .05) return
+    const n = outward(a, b, index > 0)
+    const add = (from, to, flag) => mesh.wall(mix2(a, b, from / width), mix2(a, b, to / width), foot, eave + parapet, floor, wallTop, n, colour, look.wall, flag + (mansard ? 16 : 0))
+    if (index || i !== front || !(home || kind === 'barn') || building.bottom > 0) {
+      add(0, width, width < 1.7 ? BLANK : WINDOWS)
+      return
+    }
+    if (kind === 'garage') {
+      add(0, width, GARAGE)
+      if (road) driveway(mesh, mix2(a, b, .5), n, road, groundAt, Math.min(width * .7, 5), building)
+      return
+    }
+    if (kind === 'barn') {
+      add(0, width, DOOR)
+      return
+    }
+    // The front of a home: a garage at one end, then a door, then windows.
+    const turned = seed * 61 % 1 < .5
+    const bays = []
+    const doorWidth = Math.min(width, 2.6)
+    let rest = width
+    if (look.garage && width > 10.5) {
+      const size = width > 13.5 ? 6 : 3.7
+      bays.push([size, GARAGE])
+      rest -= size
+    }
+    const before = Math.max(0, (rest - doorWidth) * (.25 + seed * 71 % 1 * .5))
+    if (before > .3) bays.push([before, before < 1.7 ? BLANK : WINDOWS])
+    bays.push([doorWidth, DOOR])
+    if (rest - before - doorWidth > .05) bays.push([rest - before - doorWidth, rest - before - doorWidth < 1.7 ? BLANK : WINDOWS])
+    if (turned) bays.reverse()
+    let at = 0
+    for (const [size, flag] of bays) {
+      const middle = mix2(a, b, (at + size / 2) / width)
+      add(at, Math.min(width, at + size), flag)
+      if (flag === GARAGE && road) driveway(mesh, middle, n, road, groundAt, size > 4 ? 5.2 : 3.1, building)
+      if (flag === DOOR) {
+        const drop = floor - groundAt(middle[0] + n[0] * 1.5, middle[1] + n[1] * 1.5)
+        const dir = [-n[1], n[0]]
+        const trim = [216, 212, 204]
+        const half = look.porch ? Math.min(3.4, Math.max(1.3, rest / 2 - .4)) : 1
+        const out = look.porch ? 1.15 : .55
+        const spot = [middle[0] + n[0] * out, middle[1] + n[1] * out]
+        mesh.box(spot, half, out, dir, floor - Math.max(.3, drop + .4), floor - .02, [150, 146, 138])
+        if (look.porch) {
+          for (const side of [-1, 1]) mesh.box([spot[0] + dir[0] * (half - .12) * side + n[0] * (out - .15), spot[1] + dir[1] * (half - .12) * side + n[1] * (out - .15)], .08, .08, dir, floor, floor + 2.45, trim)
+          const corner = (i, j, z) => [middle[0] + dir[0] * (half + .25) * i + n[0] * j, middle[1] + dir[1] * (half + .25) * i + n[1] * j, z]
+          const points = [corner(-1, 0, floor + 3.05), corner(1, 0, floor + 3.05), corner(1, out * 2 + .25, floor + 2.5), corner(-1, out * 2 + .25, floor + 2.5)]
+          mesh.polygon(points, roofColour, look.roof, { up: true })
+          mesh.wall(points[2], points[3], floor + 2.3, floor + 2.5, floor, 3, n, trim, PLAIN, BLANK)
+        }
+        if (!look.garage && road && kind === 'house' && road.distance < 60) driveway(mesh, middle, n, road, groundAt, 1.3, building)
+      }
+      at += size
+    }
+  }))
+  if (kind === 'house' && look.chimney && pitched) {
+    const angle = pitched.angle
+    const spot = [centre[0] + Math.cos(angle) * (seed - .5) * 5, centre[1] + Math.sin(angle) * (seed - .5) * 5]
+    if (inRing(ring, spot)) mesh.box(spot, .5, .38, [Math.cos(angle), Math.sin(angle)], eave, eave + pitched.rise + .8, [132, 84, 68])
+  }
+  if (!pitched && building.area > 260 && !building.parent) {
+    // Air handlers and stair heads, so that flat roofs are not bare.
+    const count = Math.min(7, 1 + Math.floor(building.area / 420))
+    const reach = Math.sqrt(building.area) * .42
+    for (let i = 0; i < count; i++) {
+      const angle = seed * 40 + i * 2.4, distance = reach * Math.sqrt((i + .4) / count)
+      const spot = [centre[0] + Math.cos(angle) * distance, centre[1] + Math.sin(angle) * distance]
+      const size = 1.1 + (seed * 17 + i * .37) % 1 * 2.2
+      if (inRing(ring, spot) && inRing(ring, [spot[0] + size, spot[1] + size]) && inRing(ring, [spot[0] - size, spot[1] - size])) {
+        mesh.box(spot, size, size * .7, [Math.cos(seed * 6), Math.sin(seed * 6)], eave, eave + 1.3 + (i ? .4 : 1.6), [152, 152, 148])
+      }
+    }
+  }
+}
+
+const mix2 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+
+function inRing(ring, [x, y]) {
+  let inside = false
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [ax, ay] = ring[i], [bx, by] = ring[j]
+    if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) inside = !inside
+  }
+  return inside
+}
+
+/** A drive or path from the house to the edge of its road. */
+function driveway(mesh, start, normal, nearRoad, groundAt, width, building) {
+  const { at, half, dirt } = nearRoad
+  const length = Math.hypot(at[0] - start[0], at[1] - start[1]) - half
+  if (length < 2 || length > 150) return
+  const end = mix2(start, at, length / (length + half))
+  // Leave square to the wall, then bend towards the road.
+  const bend = [start[0] + normal[0] * length * .45, start[1] + normal[1] * length * .45]
+  const steps = Math.max(3, Math.ceil(length / 5))
+  const point = t => mix2(mix2(start, bend, t), mix2(bend, end, t), t)
+  const colour = dirt || length > 70 ? [134, 118, 96] : building.seed * 29 % 1 < .5 ? [168, 164, 154] : [92, 92, 92]
+  const kind = dirt || length > 70 ? 33 : colour[0] > 150 ? 36 : 35
+  let last, travel = 0
+  for (let i = 0; i <= steps; i++) {
+    const p = point(i / steps), q = point(Math.min(1, i / steps + .02)), r = point(Math.max(0, i / steps - .02))
+    const dx = q[0] - r[0], dy = q[1] - r[1], size = Math.hypot(dx, dy) || 1
+    const row = [-1, 1].map(side => {
+      const x = p[0] - dy / size * width / 2 * side, y = p[1] + dx / size * width / 2 * side
+      return mesh.vertex([x, y, groundAt(x, y) + .07], side * width / 2, travel, width / 2, 0, colour, [0, 0, 1], kind)
+    })
+    if (last) mesh.indices.push(last[0], last[1], row[1], last[0], row[1], row[0])
+    last = row
+    travel += length / steps
+  }
+}
+
+function addStreets(layer, mesh, groundAt, toMetres, crowded, american) {
+  mesh.anchor = [0, 0]
+  mesh.seed = .5
+  for (let i = 0; i < (layer?.length ?? 0); i++) {
+    const feature = layer.feature(i)
+    const tags = feature.properties
+    const walking = tags.class === 'path'
+    const width = walking ? FOOTPATH_WIDTHS[tags.subclass] : ROAD_WIDTHS[tags.class]
+    if (feature.type !== 2 || !Number.isFinite(width) || tags.brunnel === 'tunnel' || tags.indoor || tags.layer < 0) continue
+    const raised = tags.brunnel === 'bridge'
+    const lift = raised ? clamp(Number(tags.layer) * 4.2 || 4.2, 3.6, 14) : .095 + width * .004
+    const dirt = tags.class === 'track' || ['dirt', 'gravel', 'ground', 'unpaved', 'grass'].includes(tags.surface)
+    const role = dirt ? 3 : walking ? 4 : width < 8 ? 2 : american && !tags.oneway ? 1 : 5
+    const shoulder = crowded && !raised && !dirt && width >= 6 && !['motorway', 'trunk'].includes(tags.class) ? Math.min(2.2, .65 + width * .105) : 0
+    const colour = dirt ? [122, 106, 85] : walking ? [150, 146, 136] : [84, 86, 88]
+    for (const line of feature.loadGeometry()) {
+      street(mesh, line.map(({ x, y }) => ({ x: x * EXTENT / layer.extent, y: y * EXTENT / layer.extent })), { width, shoulder, lift, raised, colour, role }, groundAt, toMetres)
+    }
+  }
+}
+
+function street(mesh, line, { width, shoulder, lift, raised, colour, role }, groundAt, toMetres) {
+  const half = width / 2 + shoulder
+  const points = line.map(({ x, y }) => toMetres(x, y))
+  const normals = points.slice(1).map((b, i) => {
+    const a = points[i], length = Math.hypot(b[0] - a[0], b[1] - a[1])
+    return length ? { x: (a[1] - b[1]) / length, y: (b[0] - a[0]) / length } : undefined
+  })
+  // A bridge deck runs straight between its ends instead of following the river bed.
+  const total = normals.reduce((sum, _, i) => sum + Math.hypot(points[i + 1][0] - points[i][0], points[i + 1][1] - points[i][1]), 0) || 1
+  const from = groundAt(...points[0]), to = groundAt(...points.at(-1))
+  let travel = 0
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1], b = points[i], normal = normals[i - 1]
+    const distance = Math.hypot(b[0] - a[0], b[1] - a[1])
+    if (!distance) continue
+    const pieces = Math.ceil(distance / 16)
+    for (let part = 0; part < pieces; part++) {
+      const middleX = line[i - 1].x + (line[i].x - line[i - 1].x) * (part + .5) / pieces
+      const middleY = line[i - 1].y + (line[i].y - line[i - 1].y) * (part + .5) / pieces
+      if (middleX < 0 || middleY < 0 || middleX >= EXTENT || middleY >= EXTENT) continue
+      const p = mix2(a, b, part / pieces), q = mix2(a, b, (part + 1) / pieces)
+      const n0 = part === 0 ? roadJoin(normal, normals[i - 2]) : normal
+      const n1 = part === pieces - 1 ? roadJoin(normal, normals[i]) : normal
+      const s0 = travel + distance * part / pieces, s1 = travel + distance * (part + 1) / pieces
+      const level = (x, y, s) => raised ? Math.max(groundAt(x, y) + .3, from + (to - from) * s / total + lift * Math.min(1, 4 * Math.min(s, total - s) / total + .25)) : groundAt(x, y) + lift
+      const edge = (point, n, side, s) => {
+        const x = point[0] + n.x * half * side, y = point[1] + n.y * half * side
+        return [x, y, level(x, y, s)]
+      }
+      const corners = [edge(p, n0, 1, s0), edge(p, n0, -1, s0), edge(q, n1, -1, s1), edge(q, n1, 1, s1)]
+      const start = mesh.count
+      corners.forEach((corner, k) => mesh.vertex(corner, k === 0 || k === 3 ? -half : half, k < 2 ? s0 : s1, width / 2, shoulder, colour, [0, 0, 1], 30 + role))
+      mesh.indices.push(start, start + 1, start + 2, start, start + 2, start + 3)
+      if (!raised) continue
+      for (const [c, d, sign] of [[corners[0], corners[3], 1], [corners[1], corners[2], -1]]) {
+        const side = [normal.x * sign, normal.y * sign, 0], low = mesh.count
+        for (const [point, z] of [[c, -.9], [d, -.9], [d, .75], [c, .75]]) mesh.vertex([point[0], point[1], point[2] + z], 0, 0, 0, 0, [158, 156, 150], side, PLAIN, BLANK)
+        mesh.indices.push(low, low + 1, low + 2, low, low + 2, low + 3)
+      }
+    }
+    travel += distance
+  }
+}
+
+/** Everything the game needs to draw a street tile and to walk around in it. */
+export function composeTile({ x, y, streets, buildings, places, grid, gridSize, maximum }) {
+  const open = data => data?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(data))).layers : undefined
+  const street = open(streets) ?? {}, survey = open(buildings), spots = open(places)
+  const latOf = v => Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + v) / TILES))) * 180 / Math.PI
+  const lat = latOf(.5), lon = (x + .5) / TILES * 360 - 180
+  const metres = degreeMetres(lat)
+  const wide = 360 / TILES * metres.east
+  const toMetres = (px, py) => [(px / EXTENT - .5) * wide, (latOf(py / EXTENT) - lat) * metres.north]
+  const deep = (latOf(0) - latOf(1)) * metres.north
+  const north = (latOf(0) - lat) * metres.north
+  const toUnits = (east, up) => ({ x: (east / wide + .5) * EXTENT, y: (north - up) / deep * EXTENT })
+  const groundUv = (u, v) => {
+    const fx = clamp(u, 0, 1) * (gridSize - 1), fy = clamp(v, 0, 1) * (gridSize - 1)
+    const x0 = Math.min(gridSize - 2, Math.floor(fx)), y0 = Math.min(gridSize - 2, Math.floor(fy))
+    const tx = fx - x0, ty = fy - y0, i = y0 * gridSize + x0
+    const top = grid[i] + (grid[i + 1] - grid[i]) * tx, bottom = grid[i + gridSize] + (grid[i + gridSize + 1] - grid[i + gridSize]) * tx
+    return top + (bottom - top) * ty
+  }
+  const groundAt = (east, up) => groundUv(east / wide + .5, (north - up) / deep)
+
+  const tile = { x, y, extent: EXTENT }
+  const { whole, parts } = readBuildings(street, survey, maximum, toMetres)
+  classify(whole, street, spots, lat, lon)
+  const roadNear = readRoads(street.transportation, toMetres)
+  const mesh = new Mesh()
+  const solid = []
+  for (const building of whole) {
+    const pieces = building.hasParts && parts.get(building.id)
+    if (pieces?.length) {
+      let lowest = Infinity
+      for (const point of building.metres[0]) lowest = Math.min(lowest, groundAt(...point))
+      for (const piece of pieces) {
+        Object.assign(piece, { kind: building.kind, style: building.style, centre: building.centre, base: lowest, paint: piece.paint ?? building.paint,
+          // One seed for the whole building keeps its parts in one material.
+          seed: building.seed, height: piece.height ?? building.height, area: piece.area })
+        if (piece.height <= piece.bottom) continue
+        raise(mesh, piece, groundAt, roadNear, toUnits)
+        solid.push(piece)
+      }
+    } else {
+      if (building.kind === 'canopy') building.bottom = Math.max(building.bottom, building.height - .6)
+      raise(mesh, building, groundAt, roadNear, toUnits)
+      solid.push(building)
+    }
+  }
+  const american = lon > -135 && lon < -54 && lat > 14 && lat < 70
+  addStreets(street.transportation, mesh, groundAt, toMetres, whole.length > 190, american)
+
+  const suburbBuildings = solid.map(({ rings, bounds, x: bx, y: by, seed, height, bottom, floor, roof, gable, kind, area }, i) =>
+    ({ rings, bounds, x: bx, y: by, seed, height, bottom, floor, roof, gable, kind, area, color: BUILDING_COLORS[i % BUILDING_COLORS.length] }))
+  const cells = Array.from({ length: GRID_SIZE * GRID_SIZE }, () => [])
+  for (const building of suburbBuildings) {
+    const [left, top, right, bottom] = building.bounds.map(value => gridIndex(value, EXTENT))
+    for (let j = top; j <= bottom; j++) for (let i = left; i <= right; i++) cells[j * GRID_SIZE + i].push(building)
+  }
+  const nearRoad = makeRoadClearance(street.transportation, tile, ZOOM)
+  const occupied = (px, py) => nearRoad(px, py) || cells[gridIndex(py, EXTENT) * GRID_SIZE + gridIndex(px, EXTENT)].some(building => contains(building, px, py))
+  const metersPerUnit = MERCATOR_CIRCUMFERENCE / (TILES * EXTENT) * Math.cos(lat * Math.PI / 180)
+  const woods = street.landcover ? treeSites(street.landcover, tile, metersPerUnit, Math.min(340, Math.floor(maximum / 9)), occupied)
+    .map(site => ({ ...site, ground: groundUv(site.x / EXTENT, site.y / EXTENT), yard: false })) : []
+  const yards = suburbanYardTrees(suburbBuildings, tile, metersPerUnit, groundUv, occupied, woods, Math.min(180, Math.max(0, 380 - woods.length)))
+  const { landcover, water } = decodeGroundPolygons({ layers: street })
+  let tallest = 0
+  for (const { height } of suburbBuildings) tallest = Math.max(tallest, height)
+  const kinds = {}
+  for (const { kind } of whole) kinds[kind] = (kinds[kind] ?? 0) + 1
+  return {
+    ...tile, cells, suburbBuildings, kinds, lat, lon, wide, mesh: mesh.finish(), top: mesh.top,
+    maxRoof: suburbBuildings.reduce((top, { roof }) => Math.max(top, roof), -Infinity),
+    groundGrid: buildGroundGrid(groundUv).grid, groundGridSize: GROUND_GRID_SIZE,
+    urbanProfile: { buildingCount: suburbBuildings.length, tallCount: suburbBuildings.filter(({ height }) => height >= 24).length, maxHeight: tallest,
+      residentialCount: suburbBuildings.filter(({ height }) => height <= 12).length },
+    northAmericanPaint: american, groundStreets: decodeGroundStreets(street.transportation, suburbBuildings.length, american),
+    groundLandcover: landcover, groundWater: water, suburbTrees: woods.concat(yards),
+  }
+}

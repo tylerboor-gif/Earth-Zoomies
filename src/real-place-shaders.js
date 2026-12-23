@@ -1,15 +1,19 @@
 // GLSL for real-places.js. Positions are metres east and north of the middle of
 // the place, with the true height above sea level.
-const shared = `
+export const shared = `
 uniform vec2 u_place;
 uniform vec3 u_curve;
 uniform vec3 u_sun;
 uniform vec3 u_camera;
 uniform float u_time;
+uniform float u_live;
+uniform float u_edge;
+uniform vec4 u_hole;
 uniform sampler2D u_lightMap;
 uniform sampler2D u_coverMap;
 uniform sampler2D u_plantMap;
 
+bool inHole(vec2 p) { return all(greaterThan(p, u_hole.xy)) && all(lessThan(p, u_hole.zw)); }
 vec2 placeUv(vec2 p) { return vec2(p.x / u_place.x + .5, .5 - p.y / u_place.y); }
 
 float hash(vec2 p) {
@@ -45,7 +49,7 @@ vec3 toDisplay(vec3 x) {
 }
 `
 
-const vertexShared = `
+export const vertexShared = `
 uniform sampler2D u_heightMap;
 
 float heightAt(vec2 p) {
@@ -78,13 +82,17 @@ void main() {
   v_place = vec3(p, heightAt(p));
   // Sit just above the coarser globe where both are drawn.
   vec2 inside = u_place * .5 - abs(p);
-  v_place.z += 5.0 * (1.0 - smoothstep(450.0, 800.0, min(inside.x, inside.y)));
+  v_place.z += 5.0 * (1.0 - smoothstep(450.0, 800.0, min(inside.x, inside.y) / u_edge));
+  // Sink below a finer place where the two overlap.
+  vec2 outside = max(u_hole.xy - p, p - u_hole.zw);
+  if (u_hole.z > u_hole.x) v_place.z -= 70.0 * (1.0 - smoothstep(0.0, 380.0, max(outside.x, outside.y)));
   gl_Position = project(v_place - vec3(0.0, 0.0, corner.z * (6.0 + u_node.z * .09)));
 }`, `${shared}
 uniform sampler2D u_reliefMap;
 uniform sampler2D u_colourMap;
 uniform sampler2D u_grainMap;
 uniform sampler2D u_grassMap;
+uniform sampler2D u_sandMap;
 in vec3 v_place;
 
 vec3 grainOn(vec3 p, vec3 weight, float scale) {
@@ -107,10 +115,58 @@ vec3 dent(vec3 p, vec3 weight, float scale, vec3 mask) {
   return east ? vec3(0.0, slope) : north ? vec3(slope.x, 0.0, slope.y) : vec3(slope, 0.0);
 }
 
+// Two sizes of one photo, turned against each other to hide the repeat, over its own average.
+vec3 closeRatio(sampler2D photo, vec2 p, vec3 average) {
+  vec3 a = texture(photo, p / 2.3).rgb, b = texture(photo, vec2(p.y, -p.x) / 6.1 + .37).rgb;
+  return pow(mix(a, b, .45), vec3(2.2)) / average;
+}
+
+// Any ground on Earth: the satellite gives the hue, and everything finer is drawn here.
+vec3 liveGround(vec3 satellite, vec3 n, vec3 weight, float range, float grassy, float town, float closeUp, float touch, out float rock) {
+  float steep = 1.0 - n.z;
+  float tone = dot(satellite, vec3(.3, .5, .2));
+  float green = clamp((satellite.g - (satellite.r * .62 + satellite.b * .38)) * 24.0, 0.0, 1.0);
+  float snow = smoothstep(.50, .66, tone) * (1.0 - smoothstep(.03, .10, satellite.r - satellite.b));
+  float warm = clamp((satellite.r - satellite.b) * 5.0, 0.0, 1.0);
+  rock = smoothstep(.13, .34, steep + (tone - .2) * .12) * (1.0 - snow * .8) * (1.0 - town);
+  vec3 broad = grainOn(v_place, weight, 210.0), middle = grainOn(v_place + 37.0, weight, 31.0);
+  vec3 fine = closeUp > 0.0 ? grainOn(v_place, weight, 5.3) : vec3(.5);
+  vec3 tiny = touch > 0.0 ? grainOn(v_place, weight, 1.1) : vec3(.5);
+
+  // Cliffs keep the local rock's colour. Warm, dry rock is mostly laid down in beds.
+  vec3 stone = mix(satellite, vec3(tone) * vec3(1.06, 1.0, .92), .25 * (1.0 - warm)) * 1.05;
+  float level = v_place.z + broad.g * 26.0 + middle.b * 5.0;
+  float beds = texture(u_grainMap, vec2(.31, level / 190.0)).r * .55 + texture(u_grainMap, vec2(.67, level / 47.0)).g * .45;
+  stone *= mix(1.0, .52 + beds * 1.0, (.25 + .65 * warm) * smoothstep(.16, .45, steep));
+  stone *= .70 + broad.g * .30 + middle.g * .32;
+  stone *= 1.0 + (fine.r - .5) * .55 * closeUp + (tiny.r - .5) * .7 * touch;
+  stone *= mix(.55, 1.0, smoothstep(.16, .30, middle.g) * mix(1.0, smoothstep(.14, .30, fine.g), closeUp));
+
+  // Soil, sand and turf. Fields and lawns come from the same picture in the local hue.
+  vec3 land = satellite * (.80 + middle.b * .40) * (.90 + broad.b * .20);
+  land = mix(land, mix(satellite, vec3(.128, .165, .048) * (.7 + min(tone, .24) * 3.0), .55) * (.78 + middle.b * .44), grassy * (1.0 - snow) * (1.0 - town * .5));
+  float leafy = max(green, grassy);
+  float near = 1.0 - smoothstep(25.0, 150.0, range);
+  if (near > 0.0) {
+    vec3 turf = closeRatio(u_grassMap, v_place.xy, vec3(.075, .105, .032)), grit = closeRatio(u_sandMap, v_place.xy, vec3(.34, .25, .15));
+    vec3 ratio = mix(mix(grit, vec3(dot(grit, vec3(.33))), .5), mix(turf, vec3(dot(turf, vec3(.33))), .35), leafy);
+    land *= mix(vec3(1.0), clamp(ratio, .25, 2.2), near * (1.0 - snow * .85));
+  }
+  land *= 1.0 + (fine.b - .5) * .45 * closeUp + (tiny.b - .5) * .5 * touch;
+
+  // Town ground: paving and worn asphalt between the buildings, lawn where it is green.
+  vec3 paving = mix(vec3(tone), vec3(.25, .24, .22), .62) * (.80 + middle.b * .22 + fine.r * .18);
+  vec2 slab = abs(fract(v_place.xy / 1.6) - .5);
+  paving *= 1.0 - .22 * smoothstep(.485, .497, max(slab.x, slab.y)) * touch;
+  land = mix(land, paving, town * (1.0 - leafy * .92));
+  return mix(land, stone, rock);
+}
+
 void main() {
+  if (inHole(v_place.xy)) discard;
   // Dissolve into the globe over the last few hundred metres.
   vec2 inside = u_place * .5 - abs(v_place.xy);
-  float border = min(inside.x, inside.y) + (texture(u_grainMap, v_place.xy / 620.0).b - .5) * 420.0;
+  float border = min(inside.x, inside.y) / u_edge + (texture(u_grainMap, v_place.xy / 620.0 / u_edge).b - .5) * 420.0;
   float grit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
   if (smoothstep(110.0, 470.0, border) <= grit) discard;
   vec2 uv = placeUv(v_place.xy);
@@ -120,11 +176,13 @@ void main() {
   // A height grid turns sheer walls into steps, so read those from a softer level.
   vec3 soft = texture(u_reliefMap, uv, 2.6).rgb;
   float sheer = smoothstep(.55, .92, length(soft.rg * 2.0 - 1.0));
-  relief = mix(relief, soft, sheer * .8);
+  relief = mix(relief, soft, sheer * .8 * (1.0 - u_live));
   vec2 lean = relief.rg * 2.0 - 1.0;
   vec3 n = normalize(vec3(lean, sqrt(max(.0025, 1.0 - dot(lean, lean)))));
   vec3 light = texture(u_lightMap, uv).rgb;
-  vec3 cover = texture(u_coverMap, uv).rgb;
+  vec4 land = texture(u_coverMap, uv);
+  vec3 cover = land.rgb;
+  float town = (1.0 - land.a) * u_live;
   vec3 satellite = pow(texture(u_colourMap, uv).rgb, vec3(2.2));
 
   float steep = 1.0 - n.z;
@@ -168,11 +226,19 @@ void main() {
     turf = mix(turf, turf * photo / vec3(.075, .105, .032) * .85, touch * .7);
   }
   vec3 colour = mix(mix(soil, turf, smoothstep(.10, .55, meadow)), granite, rock);
+  if (u_live > .5) {
+    // The photo is darker and bluer than bare ground, since it looks through the air.
+    satellite = max(satellite - vec3(.003, .006, .011), 0.0) * vec3(1.26, 1.18, 1.14);
+    // Leaves and grass come out blue-green and nearly black in the photo. In low sun they are warm.
+    float leaf = clamp((satellite.g - (satellite.r * .62 + satellite.b * .38)) * 24.0, 0.0, 1.0);
+    satellite = mix(satellite, vec3(min(satellite.g * .80 + satellite.r * .30, satellite.g * 1.04), satellite.g * 1.24, satellite.b * .62) + vec3(.010, .012, .002), leaf);
+    colour = liveGround(satellite, n, weight, range, cover.b * (1.0 - smoothstep(.10, .25, steep)), town, closeUp, touch, rock);
+  }
 
   // Roads and trails.
   float road = smoothstep(.55, .80, cover.g);
   float trail = smoothstep(.12, .36, cover.g) * (1.0 - road);
-  colour = mix(colour, vec3(.24, .20, .145) * (.7 + fine.b * .6), trail * .8 * (1.0 - rock * .5));
+  colour = mix(colour, vec3(.24, .20, .145) * (.7 + fine.b * .6), trail * .8 * (1.0 - rock * .5) * (1.0 - town));
   colour = mix(colour, vec3(.105, .103, .100) * (.86 + fine.r * .28), road);
 
   vec3 mask = mix(vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0), rock);
@@ -194,14 +260,24 @@ void main() {
     vec2 drift = vec2(u_time * .035, u_time * .021);
     float calm = 1.0 - smoothstep(150.0, 1500.0, range);
     vec2 waves = (texture(u_grainMap, v_place.xy / 9.0 + drift).rb + texture(u_grainMap, v_place.yx / 3.7 - drift * 1.6).br - 1.0) * calm;
+    if (u_live > .5) {
+      float swell = 1.0 - smoothstep(900.0, 7000.0, range);
+      waves += (texture(u_grainMap, v_place.xy / 71.0 + drift * .22).rb + texture(u_grainMap, v_place.yx / 173.0 - drift * .13).br - 1.0) * swell;
+    }
     vec3 surface = normalize(vec3(waves * .16, 1.0));
     float mirror = .03 + .97 * pow(1.0 - max(dot(surface, v), 0.0), 5.0);
     vec3 bounce = reflect(-v, surface);
     vec3 sky = mix(vec3(.05, .07, .05), vec3(.34, .46, .64), smoothstep(.10, .38, bounce.z));
     vec3 bed = mix(vec3(.16, .15, .085), vec3(.020, .055, .050), smoothstep(.55, .95, cover.r)) * (.7 + fine.r * .6);
+    if (u_live > .5) {
+      bed = mix(vec3(.012, .050, .062), satellite * 1.1, .45);
+      sky = mix(vec3(.40, .54, .74), vec3(.13, .28, .58), smoothstep(.0, .7, bounce.z));
+      // Rough water far away tilts towards the viewer, so it mirrors less than glass.
+      mirror = mix(mirror, min(mirror, .42), 1.0 - calm);
+    }
     vec3 pool = bed * (SUN_COLOUR * .55 * light.r + SKY_COLOUR * light.g);
     pool = mix(pool, sky * (.35 + .65 * light.g), mirror);
-    pool += SUN_COLOUR * pow(max(dot(bounce, u_sun), 0.0), 340.0) * 5.0 * light.r;
+    pool += SUN_COLOUR * pow(max(dot(bounce, u_sun), 0.0), mix(60.0, 340.0, max(calm, 1.0 - u_live))) * mix(.7, 5.0, max(calm, 1.0 - u_live)) * light.r;
     lit = mix(lit, pool, water);
   }
   out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.0);
@@ -224,6 +300,10 @@ void main() {
   float bits = floor(tree.w / 256.0);
   float sun = mod(tree.w, 256.0) / 255.0;
   bool oak = mod(bits, 2.0) > .5;
+  if (inHole(p)) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
   float seed = floor(bits * .5) / 128.0;
   if (oak != (u_kind.x > .5)) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -248,10 +328,10 @@ void main() {
   offset.xy += vec2(sin(u_time * 1.1 + p.x * .07), cos(u_time * .9 + p.y * .06)) * sway;
   v_place = vec3(p, ground - .25) + offset;
   // Shade the whole crown as one rounded shape, so flat cards never show.
-  vec3 round = oak ? vec3(q.xy * 1.6, (q.z - .55) * 1.6) : vec3(q.xy * 5.0, .30);
+  vec3 round = oak ? vec3(q.xy * 1.9, (q.z - .56) * 1.7) : vec3(q.xy * 5.0, .30);
   v_normal = normalize(round + vec3(0.0, 0.0, .12));
   v_uv = card.xy;
-  float inner = oak ? smoothstep(.2, .95, q.z) : mix(.35, 1.0, clamp(length(q.xy) * 5.0 + q.z * .35, 0.0, 1.0)) * mix(.42, 1.0, smoothstep(.05, .75, q.z));
+  float inner = oak ? mix(.45, 1.0, clamp(length(vec3(q.xy, q.z - .6)) * 2.3, 0.0, 1.0)) * mix(.55, 1.0, smoothstep(.25, .75, q.z)) : mix(.35, 1.0, clamp(length(q.xy) * 5.0 + q.z * .35, 0.0, 1.0)) * mix(.42, 1.0, smoothstep(.05, .75, q.z));
   v_tone = vec4(seed, sun, inner, card.z);
   vec3 ray = normalize(u_camera - v_place);
   // Cards seen on edge fade: uprights from above, flat ones from the side.
@@ -264,6 +344,7 @@ in vec3 v_normal;
 in vec2 v_uv;
 in vec4 v_tone;
 in vec2 v_fade;
+uniform float u_kindTone;
 
 void main() {
   float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
@@ -277,9 +358,10 @@ void main() {
   if (!solid && leaf.a < cutoff) discard;
   vec3 colour = pow(leaf.rgb, vec3(2.2));
   if (solid) colour = vec3(.052, .036, .026) * (.75 + .5 * noise);
+  else if (u_kindTone > .5) colour *= mix(vec3(.72, .86, .62), vec3(1.16, 1.02, .66), fract(v_tone.x * 7.0)) * .72;
   else colour *= mix(vec3(.62, .82, .74), vec3(1.08, 1.0, .78), v_tone.x) * .40;
   // A few trees died in the drought and beetle years.
-  if (!solid && fract(v_tone.x * 41.0) > .955) colour = vec3(.075, .048, .030) * (.5 + leaf.g);
+  if (!solid && u_live < .5 && fract(v_tone.x * 41.0) > .955) colour = vec3(.075, .048, .030) * (.5 + leaf.g);
 
   vec3 toEye = u_camera - v_place;
   if (length(toEye) < 1.2 + noise * 2.6) discard;
@@ -297,6 +379,7 @@ in vec3 corner;
 in vec2 uv;
 in vec4 seed;
 uniform float u_patch;
+uniform sampler2D u_colourMap;
 out vec3 v_place;
 out vec2 v_uv;
 out vec4 v_tone;
@@ -312,7 +395,13 @@ void main() {
   float edge = 1.0 - smoothstep(u_patch * .14, u_patch * .48, distance(p, u_camera.xy));
   float grows = max(smoothstep(.12, .5, cover.b), .24) * (1.0 - smoothstep(.10, .25, cover.r)) * (1.0 - smoothstep(.04, .12, cover.g))
     * (1.0 - smoothstep(.9, 1.6, drop));
-  if (seed.z > grows || edge <= 0.0) {
+  if (u_live > .5) {
+    vec3 satellite = pow(textureLod(u_colourMap, place, 0.0).rgb, vec3(2.2));
+    float green = clamp((satellite.g - (satellite.r * .62 + satellite.b * .38)) * 24.0, 0.0, 1.0);
+    grows = max(cover.b, green * .75) * step(cover.r, .2) * step(cover.g, .2) * (1.0 - smoothstep(.9, 1.6, drop))
+      * mix(1.0, green * .6, 1.0 - textureLod(u_coverMap, place, 0.0).a);
+  }
+  if (seed.z > grows || edge <= 0.0 || inHole(p)) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
@@ -407,4 +496,50 @@ void main() {
   vec3 horizon = mix(vec3(.43, .58, .80), vec3(1.05, .86, .62), pow(sun, 6.0) * .75) * .86;
   sky = mix(horizon, sky, smoothstep(-.01, .13, ray.z));
   out_FragColor = vec4(toDisplay(sky), u_fade);
+}`]
+
+// Buildings too far away for the detailed streets: sunlit walls, rows of windows, plain roofs.
+export const blockShaders = [`${shared}${vertexShared}
+in vec3 corner;
+in vec2 wall;
+in vec3 block;
+uniform vec4 u_near;
+out vec3 v_place;
+out vec2 v_wall;
+flat out float v_seed;
+
+void main() {
+  vec2 anchor = vec2(block.x - .5, .5 - block.y) * u_place;
+  v_place = corner;
+  v_wall = wall;
+  v_seed = block.z;
+  bool detailed = all(greaterThan(anchor, u_near.xy)) && all(lessThan(anchor, u_near.zw));
+  gl_Position = detailed || inHole(anchor) ? vec4(2.0, 2.0, 2.0, 1.0) : project(corner);
+}`, `${shared}
+in vec3 v_place;
+in vec2 v_wall;
+flat in float v_seed;
+
+void main() {
+  vec3 toEye = u_camera - v_place;
+  vec3 n = normalize(cross(dFdx(v_place), dFdy(v_place)));
+  if (dot(n, toEye) < 0.0) n = -n;
+  vec3 light = texture(u_lightMap, placeUv(v_place.xy)).rgb;
+  bool roof = n.z > .5;
+  vec3 base = mix(vec3(.42, .37, .30), vec3(.36, .22, .16), step(.78, v_seed));
+  base = mix(base, vec3(.30, .31, .32), step(.55, fract(v_seed * 7.3)));
+  base *= .8 + .4 * fract(v_seed * 31.0);
+  float open = 1.0;
+  if (roof) base = mix(vec3(.17, .165, .16), vec3(.26, .15, .10), step(.62, fract(v_seed * 13.0))) * (.8 + .4 * fract(v_seed * 57.0));
+  else {
+    vec2 grid = v_wall / vec2(3.1, 3.3);
+    vec2 pane = abs(fract(grid) - .5);
+    float blur = max(fwidth(grid.x), fwidth(grid.y));
+    float window = (1.0 - smoothstep(.24, .30, pane.x)) * (1.0 - smoothstep(.30, .36, pane.y));
+    window = mix(window, .30, smoothstep(.3, 1.0, blur));
+    base = mix(base, vec3(.035, .045, .055), window * .85);
+    open = .55 + .45 * smoothstep(0.0, 14.0, v_wall.y);
+  }
+  vec3 lit = base * (SUN_COLOUR * max(dot(n, u_sun), 0.0) * light.b + skyLight(n, open));
+  out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.0);
 }`]

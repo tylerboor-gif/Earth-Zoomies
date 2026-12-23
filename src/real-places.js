@@ -1,10 +1,11 @@
 import {
-  BoundingSphere, Buffer, BufferUsage, Cartesian2, Cartesian3, ClippingPolygon, ClippingPolygonCollection,
+  BoundingSphere, Buffer, BufferUsage, Cartesian2, Cartesian3, Cartesian4, ClippingPolygon, ClippingPolygonCollection,
   ComponentDatatype, Credit, DrawCommand, IndexDatatype, Math as CesiumMath, Matrix4, Pass, PixelDatatype,
-  PixelFormat, PrimitiveType, RenderState, Sampler, ShaderProgram, Texture, TextureMagnificationFilter,
+  PixelFormat, PrimitiveType, RenderState, Sampler, ShaderProgram, ShaderSource, Texture, TextureMagnificationFilter,
   TextureMinificationFilter, TextureWrap, Transforms, VertexArray, BlendingState,
 } from 'cesium'
-import { fallShaders, grassShaders, groundShaders, skyShaders, treeShaders } from './real-place-shaders.js'
+import { regionAt } from './live-ground/recipe.js'
+import { blockShaders, fallShaders, grassShaders, groundShaders, skyShaders, treeShaders } from './real-place-shaders.js'
 
 // Hand-prepared real places, drawn from public survey data instead of a photo
 // draped over a coarse mesh. tools/places/bake_yosemite.py makes the files.
@@ -23,12 +24,24 @@ const FAR_CELL = 1024
 const CLIP_INSET = 700
 const GRASS_PATCH = 72
 const SKY_REACH = 70000
-const SKY_CEILING = 9500
+const SKY_CEILING = 14000
 const QUALITY = {
   low: { split: 1.5, nearTrees: 0, fullTrees: 550, treeReach: 3600, grass: 0, texture: 3072 },
-  balanced: { split: 2.1, nearTrees: 130, fullTrees: 1100, treeReach: 7000, grass: 26000, texture: 6144 },
+  balanced: { split: 2.1, nearTrees: 110, fullTrees: 1100, treeReach: 7000, grass: 26000, texture: 6144 },
   high: { split: 2.8, nearTrees: 200, fullTrees: 1900, treeReach: 11000, grass: 60000, texture: 6144 },
 }
+// Any other ground on Earth is built while you fly, one square at a time.
+const LIVE_URLS = {
+  heights: 'https://elevation-tiles-prod.s3.amazonaws.com/terrarium/{z}/{x}/{y}.png',
+  photo: 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless/default/WGS84/{z}/{y}/{x}.jpg',
+}
+const MAP_INDEX = 'https://tiles.openfreemap.org/planet'
+const LIVE_BELOW = 14000
+const LIVE_REACH = 2300
+const FAR_BELOW = 30000
+const FAR_REACH = 14000
+const LIVE_TREES = { low: 260000, balanced: 700000, high: 1100000 }
+const NO_HOLE = new Cartesian4(1, 1, 0, 0)
 const CREDIT = '<a href="https://www.usgs.gov/3d-elevation-program" target="_blank" rel="noopener">USGS 3DEP lidar</a> · '
   + 'contains modified Copernicus Sentinel data 2026 · '
   + '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, <a href="https://overturemaps.org" target="_blank" rel="noopener">Overture Maps</a>'
@@ -55,6 +68,41 @@ function readLevels(image) {
   const levels = new Uint16Array(image.width * image.height)
   for (let i = 0; i < levels.length; i++) levels[i] = data[i * 4] << 8 | data[i * 4 + 1]
   return levels
+}
+
+function makeTexture(context, source, { repeat = false } = {}) {
+  const wrap = repeat ? TextureWrap.REPEAT : TextureWrap.CLAMP_TO_EDGE
+  const result = new Texture({
+    context, source, flipY: false,
+    sampler: new Sampler({ wrapS: wrap, wrapT: wrap,
+      minificationFilter: TextureMinificationFilter.LINEAR_MIPMAP_LINEAR,
+      magnificationFilter: TextureMagnificationFilter.LINEAR, maximumAnisotropy: 8 }),
+  })
+  result.generateMipmap()
+  source.close?.()
+  return result
+}
+
+/** Rock, leaf and turf pictures that every place uses. They load once and stay. */
+class SharedPictures {
+  load() {
+    return this.loading ??= Promise.all([bitmap(`${BASE}grain.webp`), bitmap(`${BASE}plants.webp`),
+      bitmap(`${BASE}../ground-photos/grass_ground-Diffuse.webp`), bitmap(`${BASE}../ground-photos/damp_beach_sand_02-Diffuse.webp`)])
+      .then(pictures => { this.pictures = pictures }, error => {
+        this.loading = undefined
+        throw error
+      })
+  }
+
+  upload(context) {
+    if (this.textures) return
+    const [grain, plants, grass, sand] = this.pictures
+    this.textures = {
+      grainMap: makeTexture(context, grain, { repeat: true }), plantMap: makeTexture(context, plants),
+      grassMap: makeTexture(context, grass, { repeat: true }), sandMap: makeTexture(context, sand, { repeat: true }),
+    }
+    this.pictures = undefined
+  }
 }
 
 /** The square grid that every terrain node shares, with a skirt that hides cracks between levels. */
@@ -138,15 +186,51 @@ function treeMesh(detail, oak) {
       }
     }
   } else if (detail === 'near') {
-    for (let i = 0; i < 6; i++) upright(i * Math.PI / 6 + .2, side + i % 2)
-    flat(.72, .34, 1, .3)
-    flat(.86, .25, 1, 1.2)
+    // A trunk with limbs, and leaf sprays over the outside of a round crown.
+    const limb = (from, to, thick, thin) => {
+      const start = vertices.length / 6
+      for (let i = 0; i < 6; i++) {
+        const c = Math.cos(i * Math.PI / 3), s = Math.sin(i * Math.PI / 3)
+        vertices.push(from[0] + c * thick, from[1] + s * thick, from[2], .13, .47, 2, to[0] + c * thin, to[1] + s * thin, to[2], .13, .47, 2)
+      }
+      for (let i = 0; i < 6; i++) {
+        const a = start + i * 2, b = start + (i + 1) % 6 * 2
+        indices.push(a, b, a + 1, a + 1, b, b + 1)
+      }
+    }
+    limb([0, 0, -.03], [0, 0, .34], .026, .018)
+    let seed = 5
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+    for (let i = 0; i < 6; i++) {
+      const angle = i * 2.4, reach = .16 + random() * .12
+      limb([0, 0, .26 + i * .015], [Math.cos(angle) * reach, Math.sin(angle) * reach, .52 + random() * .22], .012, .004)
+    }
+    const sprays = 64
+    for (let i = 0; i < sprays; i++) {
+      // Even spread over a sphere, squashed into a crown and roughened a little.
+      const up = 1 - (i + .5) / sprays * 1.72, round = Math.sqrt(1 - up * up), angle = i * 2.39996
+      const swell = .80 + random() * .26
+      const at = [Math.cos(angle) * round * .37 * swell, Math.sin(angle) * round * .37 * swell, .62 + up * .36 * swell]
+      // Each spray leans with the surface of the crown but never lies quite flat on it.
+      const tilt = Math.atan2(round, up) * .8 + (random() - .5) * .9, spin = random() * 6.28
+      const size = .115 + random() * .05
+      const ca = Math.cos(angle), sa = Math.sin(angle), ct = Math.cos(tilt), st = Math.sin(tilt)
+      const along = [ca * ct, sa * ct, -st], across = [-sa, ca, 0]
+      const corner = (i_, j_) => {
+        const u = (Math.cos(spin) * i_ - Math.sin(spin) * j_) * size, v = (Math.sin(spin) * i_ + Math.cos(spin) * j_) * size
+        return [0, 1, 2].map(k => at[k] + along[k] * u + across[k] * v)
+      }
+      quad([corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)], 1, 1, 3)
+    }
   } else {
     const cards = detail === 'middle' ? 3 : 2
     for (let i = 0; i < cards; i++) upright(i * Math.PI / cards + .3, side + i % 2)
     if (oak) {
-      flat(.62, .37, 1, .4)
-      if (detail === 'middle') flat(.8, .28, 1, 1.1)
+      flat(.66, .36, 1, .4)
+      if (detail === 'middle') {
+        flat(.84, .27, 1, 1.1)
+        flat(.46, .36, 1, 2.0)
+      }
     } else if (detail === 'middle') {
       flat(.26, .185, 0, 0)
       flat(.46, .140, 0, .5)
@@ -229,7 +313,7 @@ export class PlaceHeights {
   }
 }
 
-class PlaceScene {
+export class PlaceScene {
   constructor(files, quality, credit) {
     Object.assign(this, files)
     this.show = true
@@ -242,6 +326,8 @@ class PlaceScene {
     this.eye = new Cartesian3()
     this.commands = new Map()
     this.clock = performance.now()
+    this.hole = NO_HOLE
+    this.near = NO_HOLE
     const { sunAzimuth, sunElevation } = this.place
     this.sun = new Cartesian3(Math.sin(sunAzimuth) * Math.cos(sunElevation),
       Math.cos(sunAzimuth) * Math.cos(sunElevation), Math.sin(sunElevation))
@@ -280,8 +366,9 @@ class PlaceScene {
   rootNodes() {
     const { width, height } = this.place
     const nodes = []
-    for (let south = -height / 2; south < height / 2; south += ROOT_NODE) {
-      for (let west = -width / 2; west < width / 2; west += ROOT_NODE) nodes.push(this.makeNode(west, south, ROOT_NODE))
+    const size = this.place.rootNode ?? ROOT_NODE
+    for (let south = -height / 2; south < height / 2; south += size) {
+      for (let west = -width / 2; west < width / 2; west += size) nodes.push(this.makeNode(west, south, size))
     }
     return nodes
   }
@@ -291,7 +378,7 @@ class PlaceScene {
     const { width, height, treeCell } = this.place
     const near = this.runs(this.trees, treeCell)
     // Distant forest draws in blocks of a kilometre, to keep the number of draw calls low.
-    this.farTrees = shuffleInto(this.trees, tree => cellOf(this.trees, tree, width, height, FAR_CELL))
+    this.farTrees ??= shuffleInto(this.trees, tree => cellOf(this.trees, tree, width, height, FAR_CELL))
     const blocks = this.runs(this.farTrees, FAR_CELL)
     for (const block of blocks) {
       block.far = true
@@ -319,41 +406,32 @@ class PlaceScene {
     return cells
   }
 
-  build(context) {
-    const texture = (source, { mipmap = true, repeat = false } = {}) => {
-      const result = new Texture({
-        context, source, flipY: false,
-        sampler: new Sampler({
-          wrapS: repeat ? TextureWrap.REPEAT : TextureWrap.CLAMP_TO_EDGE,
-          wrapT: repeat ? TextureWrap.REPEAT : TextureWrap.CLAMP_TO_EDGE,
-          minificationFilter: mipmap ? TextureMinificationFilter.LINEAR_MIPMAP_LINEAR : TextureMinificationFilter.LINEAR,
-          magnificationFilter: TextureMagnificationFilter.LINEAR,
-          maximumAnisotropy: mipmap ? 8 : 1,
-        }),
-      })
-      if (mipmap) result.generateMipmap()
-      source.close?.()
-      return result
-    }
-    const { images, heights } = this
-    const metres = new Float32Array(heights.levels.length)
-    for (let i = 0; i < metres.length; i++) metres[i] = this.place.minHeight + heights.levels[i] * this.place.heightStep
-    this.textures = {
-      heightMap: new Texture({
+  /** Upload the sheets, one each frame when the player is already flying. */
+  uploadSheets(context) {
+    const { sheets, heights } = this
+    this.textures ??= {}
+    if (!this.textures.heightMap) {
+      const metres = new Float32Array(heights.levels.length)
+      for (let i = 0; i < metres.length; i++) metres[i] = this.place.minHeight + heights.levels[i] * this.place.heightStep
+      this.textures.heightMap = new Texture({
         context, width: heights.columns, height: heights.rows, flipY: false,
         pixelFormat: PixelFormat.RED, pixelDatatype: PixelDatatype.FLOAT,
         source: { width: heights.columns, height: heights.rows, arrayBufferView: metres },
         sampler: Sampler.NEAREST,
-      }),
-      reliefMap: texture(images.relief),
-      lightMap: texture(images.light),
-      coverMap: texture(images.cover),
-      colourMap: texture(images.colour),
-      grainMap: texture(images.grain, { repeat: true }),
-      plantMap: texture(images.plants),
-      grassMap: texture(images.grass, { repeat: true }),
+      })
+      if (this.place.live) return false
     }
-    this.images = undefined
+    for (const name of Object.keys(sheets)) {
+      this.textures[`${name}Map`] = makeTexture(context, sheets[name])
+      delete sheets[name]
+      if (this.place.live) return false
+    }
+    return true
+  }
+
+  build(context) {
+    if (!this.uploadSheets(context)) return
+    this.shared.upload(context)
 
     const seconds = () => (performance.now() - this.clock) / 1000
     this.uniforms = {
@@ -363,7 +441,11 @@ class PlaceScene {
       u_camera: () => this.camera,
       u_eye: () => this.eye,
       u_time: seconds,
-      ...Object.fromEntries(Object.entries(this.textures).map(([name, value]) => [`u_${name}`, () => value])),
+      u_edge: () => this.place.far ? 6 : 1,
+      u_live: () => this.place.live ? 1 : 0,
+      u_hole: () => this.hole,
+      u_near: () => this.near,
+      ...Object.fromEntries(Object.entries({ ...this.textures, ...this.shared.textures }).map(([name, value]) => [`u_${name}`, () => value])),
     }
     this.placeSize = new Cartesian2(this.place.width, this.place.height)
 
@@ -386,8 +468,10 @@ class PlaceScene {
       state: RenderState.fromCache({ depthTest: { enabled: true }, depthMask: true }),
     }
 
-    this.treeBuffer = vertexBuffer(this.trees)
-    this.farBuffer = vertexBuffer(this.farTrees)
+    // Open sea and desert can have no trees at all, but a buffer cannot be empty.
+    const treeData = trees => vertexBuffer(trees.length ? trees : new Uint16Array(4))
+    this.treeBuffer = treeData(this.trees)
+    this.farBuffer = treeData(this.farTrees)
     this.trees = this.farTrees = undefined
     this.treeMeshes = {}
     for (const detail of ['near', 'middle', 'far']) {
@@ -403,7 +487,9 @@ class PlaceScene {
       ],
       indexBuffer: this.treeMeshes[key].indices,
     })
-    this.treeProgram = program(treeShaders, { corner: 0, card: 1, tree: 2 })
+    // Cesium only honours holes in a shadow for shaders with this define, and leaves need them.
+    const leaves = new ShaderSource({ defines: ['HAS_CLIPPING_PLANES'], sources: [treeShaders[1]] })
+    this.treeProgram = program([treeShaders[0], leaves], { corner: 0, card: 1, tree: 2 })
     this.plantState = RenderState.fromCache({ depthTest: { enabled: true }, depthMask: true, cull: { enabled: false } })
 
     const grass = keep(grassMesh())
@@ -419,9 +505,29 @@ class PlaceScene {
         indexBuffer: grass.indices,
       }),
     }
+    this.blockDraw = this.buildBlocks(context, attribute, program)
     this.falls = this.buildFalls(context, keep, attribute, program)
     this.sky = this.buildSky(context, keep, attribute, program)
     this.ready = true
+  }
+
+  /** The city beyond the detailed streets, as one mesh of plain sunlit blocks. */
+  buildBlocks(context, attribute, program) {
+    if (!this.blocks) return undefined
+    const { vertices, indices } = this.blocks
+    this.blocks = undefined
+    const buffer = Buffer.createVertexBuffer({ context, typedArray: vertices, usage: BufferUsage.STATIC_DRAW })
+    return this.command('blocks', {
+      vertexArray: new VertexArray({ context,
+        attributes: [attribute(0, buffer, 3, 0, 32), attribute(1, buffer, 2, 12, 32), attribute(2, buffer, 3, 20, 32)],
+        indexBuffer: Buffer.createIndexBuffer({ context, typedArray: indices, usage: BufferUsage.STATIC_DRAW, indexDatatype: IndexDatatype.UNSIGNED_INT }),
+      }),
+      count: indices.length,
+      shaderProgram: program(blockShaders, { corner: 0, wall: 1, block: 2 }),
+      renderState: this.plantState,
+      boundingVolume: new BoundingSphere(this.origin, this.place.width),
+      uniformMap: this.uniforms,
+    })
   }
 
   /** One soft white ribbon for each real waterfall, along its surveyed drop. */
@@ -510,7 +616,7 @@ class PlaceScene {
 
   drawGround(node, list, visible) {
     if (visible(node.sphere) === false) return
-    if (node.size > SMALLEST_NODE && this.distance(node) < node.size * this.quality.split) {
+    if (node.size > (this.place.smallestNode ?? SMALLEST_NODE) && this.distance(node) < node.size * this.quality.split) {
       const half = node.size / 2
       node.children ??= [0, 1, 2, 3].map(i => this.makeNode(node.west + (i & 1) * half, node.south + (i >> 1) * half, half))
       for (const child of node.children) this.drawGround(child, list, visible)
@@ -518,7 +624,7 @@ class PlaceScene {
     }
     node.command ??= this.command(node, {
       vertexArray: this.ground.array, count: this.ground.count, shaderProgram: this.ground.program,
-      renderState: this.ground.state, boundingVolume: node.sphere,
+      renderState: this.ground.state, boundingVolume: node.sphere, receiveShadows: !this.place.far,
       uniformMap: { ...this.uniforms, u_node: () => node.uniform },
     })
     list.push(node.command)
@@ -549,18 +655,21 @@ class PlaceScene {
           shaderProgram: this.treeProgram, renderState: this.plantState, boundingVolume: cell.sphere,
           uniformMap: { ...this.uniforms,
             u_share: () => cell.share,
+            u_kindTone: () => oak ? 1 : 0,
             u_kind: () => Cartesian3.fromElements(oak ? 1 : 0, detail === 'near' ? 1 : 0, this.quality.nearTrees, this.kind ??= new Cartesian3()),
           },
         })
         command.instanceCount = instanceCount
+        command.castShadows = !cell.far && detail !== 'far' && distance < 420
         list.push(command)
       }
     }
   }
 
   update(frameState) {
-    if (!this.show || !frameState.passes.render) return
+    if (!frameState.passes.render || !this.show && this.ready) return
     if (!this.ready) this.build(frameState.context)
+    if (!this.ready || !this.show) return
     Matrix4.multiplyByPoint(this.inverse, frameState.camera.positionWC, this.eye)
     const { x, y, z } = this.eye
     const east = x * (1 + y * this.curve.x)
@@ -573,7 +682,7 @@ class PlaceScene {
     for (const node of this.nodes) this.drawGround(node, list, visible)
     for (const cell of this.treeCells) this.drawTrees(cell, list, visible)
     const above = this.camera.z - this.heights.at(this.camera.x, this.camera.y)
-    if (this.quality.grass && above < 60) {
+    if (this.quality.grass && above < 60 && !this.place.far) {
       const grass = this.command('grass', {
         vertexArray: this.grass.array, count: this.grass.count, shaderProgram: this.grass.program,
         renderState: this.plantState, cull: false, instanceCount: this.quality.grass,
@@ -584,9 +693,10 @@ class PlaceScene {
       list.push(grass)
     }
     if (this.falls) list.push(this.falls)
+    if (this.blockDraw) list.push(this.blockDraw)
     this.skyFade = CesiumMath.clamp((SKY_CEILING - z) / 2500, 0, 1)
-      * CesiumMath.clamp((LOAD_WITHIN - Math.hypot(x, y)) / 6000, 0, 1)
-    if (this.skyFade > 0) {
+      * (this.place.live ? 1 : CesiumMath.clamp((LOAD_WITHIN - Math.hypot(x, y)) / 6000, 0, 1))
+    if (this.skyFade > 0 && !this.skyOff) {
       const position = frameState.camera.positionWC
       Matrix4.setTranslation(this.frame, position, this.skyFrame)
       this.sky.boundingVolume = new BoundingSphere(Cartesian3.clone(position), SKY_REACH)
@@ -600,11 +710,12 @@ class PlaceScene {
   }
 
   destroy() {
+    this.show = false
+    for (const texture of Object.values(this.textures ?? {})) texture.destroy()
     if (!this.ready) return
-    for (const texture of Object.values(this.textures)) texture.destroy()
     // Tree cells share their buffers, so only the attribute bindings belong to each one.
     const buffers = new Set([this.treeBuffer, this.farBuffer])
-    const arrays = [this.ground.array, this.grass.array, this.falls?.vertexArray, this.sky.vertexArray,
+    const arrays = [this.ground.array, this.grass.array, this.falls?.vertexArray, this.blockDraw?.vertexArray, this.sky.vertexArray,
       ...this.treeCells.flatMap(block => [block, ...block.cells]).flatMap(cell => Object.values(cell.arrays))].filter(Boolean)
     for (const mesh of Object.values(this.treeMeshes)) buffers.add(mesh.vertices).add(mesh.indices)
     for (const array of arrays) {
@@ -613,9 +724,8 @@ class PlaceScene {
       array._vao?.destroy?.()
     }
     for (const buffer of buffers) if (!buffer.isDestroyed()) buffer.destroy()
-    for (const program of [this.ground.program, this.treeProgram, this.grass.program, this.falls?.shaderProgram, this.sky.shaderProgram]) program?.destroy()
+    for (const program of [this.ground.program, this.treeProgram, this.grass.program, this.falls?.shaderProgram, this.blockDraw?.shaderProgram, this.sky.shaderProgram]) program?.destroy()
     this.ready = false
-    this.show = false
   }
 }
 
@@ -624,12 +734,20 @@ export class RealPlaces {
     this.scene = scene
     this.credit = new Credit(CREDIT, true)
     this.quality = QUALITY.balanced
+    this.qualityName = 'balanced'
+    this.shared = new SharedPictures()
     this.current = undefined
+    this.live = {}
+    this.next = {}
+    this.workers = {}
+    this.clipKey = ''
+    this.liveRetry = 0
   }
 
   setQuality(name) {
     this.quality = QUALITY[name] ?? QUALITY.balanced
-    if (this.current?.view) this.current.view.quality = this.quality
+    this.qualityName = name in QUALITY ? name : 'balanced'
+    for (const holder of [this.current, ...Object.values(this.live), ...Object.values(this.next)]) if (holder?.view) holder.view.quality = this.quality
   }
 
   placeNear(lat, lon, reach) {
@@ -644,7 +762,7 @@ export class RealPlaces {
   }
 
   get label() {
-    return this.current?.view?.show ? 'Yosemite Valley · laser-surveyed terrain' : ''
+    return this.current?.view?.show ? `${this.current.view.place.name} · laser-surveyed terrain` : ''
   }
 
   /** The surveyed ground in metres, or undefined outside a loaded place. */
@@ -669,50 +787,167 @@ export class RealPlaces {
   async load(record) {
     const folder = `${BASE}${record.id}/`
     const limit = Math.min(this.quality.texture, this.scene.maximumTextureSize ?? 4096)
-    const [place, height, trees, relief, light, cover, colour, grain, plants, grass] = await Promise.all([
+    const [place, height, trees, relief, light, cover, colour] = await Promise.all([
       fetch(`${folder}place.json`).then(response => response.json()),
       bitmap(`${folder}height.png`),
       fetch(`${folder}trees.bin`).then(response => response.arrayBuffer()),
       bitmap(`${folder}relief.webp`, limit), bitmap(`${folder}light.webp`), bitmap(`${folder}cover.webp`),
-      bitmap(`${folder}colour.webp`), bitmap(`${BASE}grain.webp`), bitmap(`${BASE}plants.webp`),
-      bitmap(`${BASE}../ground-photos/grass_ground-Diffuse.webp`),
+      bitmap(`${folder}colour.webp`), this.shared.load(),
     ])
     if (this.current !== record) return
     const heights = new PlaceHeights(place, readLevels(height), height.width, height.height)
     if (Math.abs(place.width / height.width - HEIGHT_CELL) > .01) throw new Error('Unexpected elevation grid.')
     height.close()
     record.view = this.scene.primitives.add(new PlaceScene({ place, heights, trees: new Uint16Array(trees),
-      images: { relief, light, cover, colour, grain, plants, grass } }, this.quality, this.credit))
-    const { west, south, east, north } = place
-    // The globe keeps drawing under the dissolving border and stops inside it.
-    const x = CLIP_INSET / place.width * (east - west), y = CLIP_INSET / place.height * (north - south)
-    const corners = [west + x, south + y, east - x, south + y, east - x, north - y, west + x, north - y]
-    record.clip = new ClippingPolygonCollection({ polygons: [new ClippingPolygon({ positions: Cartesian3.fromDegreesArray(corners) })] })
-    this.scene.globe.clippingPolygons = record.clip
+      shared: this.shared, sheets: { relief, light, cover, colour } }, this.quality, this.credit))
+    this.clipGlobe()
     this.scene.requestRender()
   }
 
-  update(lat, lon, height, enabled) {
-    if (enabled && height < DRAW_BELOW / 3) void this.prepare(lat, lon)
-    const { view, clip } = this.current ?? {}
-    if (!view) return
-    if (!this.placeNear(lat, lon, DROP_BEYOND)) {
-      this.clear()
-      return
-    }
-    view.show = enabled && height < DRAW_BELOW
-    clip.enabled = view.show
+  /** The globe keeps drawing under each dissolving border and stops inside it. */
+  clipGlobe() {
+    const views = [this.current?.view, this.live.near?.view, this.live.far?.view].filter(view => view?.show)
+    const key = views.map(({ place }) => place.id ?? place.name).join()
+    if (key === this.clipKey) return
+    this.clipKey = key
+    const polygons = views.map(({ place }) => {
+      const { west, south, east, north, width, height } = place
+      const inset = CLIP_INSET * (place.far ? 6 : 1)
+      const x = inset / width * (east - west), y = inset / height * (north - south)
+      const corners = [west + x, south + y, east - x, south + y, east - x, north - y, west + x, north - y]
+      return new ClippingPolygon({ positions: Cartesian3.fromDegreesArray(corners) })
+    })
+    this.scene.globe.clippingPolygons = polygons.length ? new ClippingPolygonCollection({ polygons }) : undefined
   }
 
-  /** True while a prepared place is on screen, so the globe can match its light. */
+  update(lat, lon, height, enabled, speed = 0) {
+    if (enabled && height < DRAW_BELOW / 3) void this.prepare(lat, lon)
+    if (this.current?.view && !this.placeNear(lat, lon, DROP_BEYOND)) this.clear()
+    const view = this.current?.view
+    if (view) view.show = enabled && height < DRAW_BELOW
+    const baked = view?.show ? view.place : undefined
+    // Much faster than this, a square would be behind the player before it is ready.
+    const near = this.updateLive('near', lat, lon, enabled && height < LIVE_BELOW, speed < 1400, baked)
+    this.updateLive('far', lat, lon, enabled && height < FAR_BELOW, speed < 5000, near ?? baked)
+    let sky = view?.show && view.skyFade > 0
+    for (const { view: live } of [this.live.near, this.live.far].filter(Boolean)) {
+      live.skyOff = Boolean(sky)
+      sky ||= live.show
+    }
+    this.clipGlobe()
+  }
+
+  /** Keep one square of living ground around the player, and build the next before it runs out. */
+  updateLive(kind, lat, lon, enabled, slow, inner) {
+    const next = this.next[kind]
+    if (next?.view?.ready) {
+      if (this.live[kind]) this.scene.primitives.remove(this.live[kind].view)
+      this.live[kind] = next
+      this.next[kind] = undefined
+    }
+    const view = this.live[kind]?.view
+    const inside = view && this.withinLive(view.place, lat, lon)
+    if (view) {
+      view.show = Boolean(enabled && inside)
+      view.hole = inner ? this.holeIn(view.place, inner) : NO_HOLE
+    }
+    if (enabled && slow) this.requestLive(kind, lat, lon, inside ? view.place : undefined)
+    return view?.show ? view.place : undefined
+  }
+
+  withinLive({ west, east, south, north }, lat, lon) {
+    return lon > west && lon < east && lat > south && lat < north
+  }
+
+  holeIn(place, { west, east, south, north, width, height }) {
+    const x = lon => ((lon - place.west) / (place.east - place.west) - .5) * place.width
+    const y = lat => ((lat - place.south) / (place.north - place.south) - .5) * place.height
+    const dx = CLIP_INSET / width * (east - west), dy = CLIP_INSET / height * (north - south)
+    return new Cartesian4(x(west + dx), y(south + dy), x(east - dx), y(north - dy))
+  }
+
+  requestLive(kind, lat, lon, here) {
+    if (this.next[kind] || this.liveRetry > performance.now() || !globalThis.Worker) return
+    const region = regionAt(lat, lon, kind === 'far')
+    if (!region) return
+    if (here) {
+      if (here.id === region.id) return
+      const dx = (lon - here.lon) * METERS_PER_DEGREE * Math.cos(CesiumMath.toRadians(lat))
+      if (Math.max(Math.abs(dx), Math.abs(lat - here.lat) * METERS_PER_DEGREE) < (region.far ? FAR_REACH : LIVE_REACH)) return
+    }
+    const next = { id: region.id }
+    this.next[kind] = next
+    next.loading = this.buildLive(kind, region, next).catch(error => {
+      console.warn('The live ground could not be built, so the ordinary globe stays.', error)
+      if (this.next[kind] === next) this.next[kind] = undefined
+      this.liveRetry = performance.now() + 15000
+    })
+  }
+
+  async buildLive(kind, region, next) {
+    this.mapTiles ??= fetch(import.meta.env?.VITE_OPENFREEMAP_TILEJSON || MAP_INDEX).then(response => response.json())
+      .then(({ tiles }) => tiles[0]).catch(error => {
+        this.mapTiles = undefined
+        throw error
+      })
+    const [maps] = await Promise.all([this.mapTiles, this.shared.load()])
+    const { place, levels, sheets, seconds, ...parts } = await this.askWorker(kind,
+      { place: region, urls: { ...LIVE_URLS, maps }, budget: LIVE_TREES[this.qualityName] })
+    if (this.next[kind] !== next) return
+    next.seconds = seconds
+    const size = Math.sqrt(levels.length)
+    next.view = this.scene.primitives.add(new PlaceScene({
+      place, ...parts, shared: this.shared, heights: new PlaceHeights(place, levels, size, size),
+      sheets: Object.fromEntries(Object.entries(sheets).map(([name, sheet]) => [name, { width: sheet.size, height: sheet.size, arrayBufferView: sheet.data }])),
+    }, this.quality, this.credit))
+    next.view.show = false
+    this.scene.requestRender()
+  }
+
+  askWorker(kind, job) {
+    this.workers[kind] ??= new Worker(new URL('./live-ground/worker.js', import.meta.url), { type: 'module' })
+    const worker = this.workers[kind]
+    return new Promise((resolve, reject) => {
+      worker.onmessage = ({ data }) => data.error ? reject(new Error(data.error)) : resolve(data.result)
+      worker.onerror = event => {
+        this.workers[kind] = undefined
+        reject(new Error(event.message || 'The ground builder stopped.'))
+      }
+      worker.postMessage(job)
+    })
+  }
+
+  /** True while a prepared or live place is on screen, so the globe can match its light. */
   get visible() {
-    return Boolean(this.current?.view?.show)
+    return Boolean(this.current?.view?.show || this.live.near?.view.show || this.live.far?.view.show)
+  }
+
+  /** True where the globe under the player is hidden. */
+  standsOn(lat, lon) {
+    return this.ground(lat, lon) !== undefined || Boolean(this.live.near?.view.show || this.live.far?.view.show)
+  }
+
+  /** Tell the plain far city where the detailed streets have taken over. */
+  setStreets(rectangle) {
+    const view = this.live.near?.view
+    if (!view) return
+    if (!rectangle) {
+      view.near = NO_HOLE
+      return
+    }
+    const { place } = view
+    const x = lon => ((lon - place.west) / (place.east - place.west) - .5) * place.width
+    const y = lat => ((lat - place.south) / (place.north - place.south) - .5) * place.height
+    view.near = new Cartesian4(x(rectangle.west), y(rectangle.south), x(rectangle.east), y(rectangle.north))
   }
 
   clear() {
-    const { view, clip } = this.current ?? {}
+    const { view } = this.current ?? {}
     this.current = undefined
-    if (clip) this.scene.globe.clippingPolygons = undefined
-    if (view) this.scene.primitives.remove(view)
+    if (view) {
+      view.show = false
+      this.clipGlobe()
+      this.scene.primitives.remove(view)
+    }
   }
 }

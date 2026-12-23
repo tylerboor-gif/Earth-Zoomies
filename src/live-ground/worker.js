@@ -1,0 +1,414 @@
+import { VectorTile, classifyRings } from '@mapbox/vector-tile'
+import { PbfReader } from 'pbf'
+import earcut from 'earcut'
+import {
+  CELL, CELLS, COVER, REGION, blur, clamp, flatten, gridHeights, lightMap, mercatorTiles, mercatorX, mercatorY,
+  noise, plantTrees, reliefMap, smooth,
+} from './recipe.js'
+
+// Builds one square of the living Earth away from the main thread.
+const HEIGHT_ZOOM = 13
+const MAP_ZOOM = 13
+const PHOTO_ZOOM = 13
+const FAR_HEIGHT_ZOOM = 11
+const FAR_MAP_ZOOM = 9
+const FAR_PHOTO_ZOOM = 10
+const DETAIL_ZOOM = 14
+const ROADS = { motorway: 22, trunk: 16, primary: 12, secondary: 10, tertiary: 9, minor: 7.5, service: 6, track: 5 }
+const URBAN = ['commercial', 'retail', 'industrial', 'railway', 'hospital', 'stadium', 'residential', 'university']
+
+async function pooled(items, work, width = 8) {
+  const results = new Array(items.length)
+  let next = 0
+  await Promise.all(Array.from({ length: width }, async () => {
+    while (next < items.length) {
+      const index = next++
+      results[index] = await work(items[index]).catch(() => undefined)
+    }
+  }))
+  return results
+}
+
+async function download(url, type) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(15000) })
+      if (response.status === 404 || response.status === 204) return undefined
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      return await response[type]()
+    } catch (error) {
+      if (attempt === 2) throw error
+      await new Promise(resolve => setTimeout(resolve, 400 * 2 ** attempt))
+    }
+  }
+}
+
+const steps = {}
+let mark = 0
+const step = name => { const now = performance.now(); if (name) steps[name] = Math.round(now - mark); mark = now } // TIMING
+const sheet = size => {
+  const canvas = new OffscreenCanvas(size, size)
+  return canvas.getContext('2d', { willReadFrequently: true })
+}
+
+async function loadHeights(place, template) {
+  const zoom = place.far ? FAR_HEIGHT_ZOOM : HEIGHT_ZOOM
+  const tiles = mercatorTiles(place, zoom, .02)
+  const context = sheet(256)
+  let missing = 0
+  await pooled(tiles, async tile => {
+    const blob = await download(template.replace('{z}', tile.zoom).replace('{x}', tile.column).replace('{y}', tile.y), 'blob').catch(() => undefined)
+    if (!blob) {
+      missing++
+      return
+    }
+    const image = await createImageBitmap(blob, { colorSpaceConversion: 'none' })
+    context.drawImage(image, 0, 0)
+    image.close()
+    const { data } = context.getImageData(0, 0, 256, 256)
+    tile.heights = new Float32Array(65536)
+    for (let i = 0; i < 65536; i++) tile.heights[i] = data[i * 4] * 256 + data[i * 4 + 1] + data[i * 4 + 2] / 256 - 32768
+  }, 10)
+  if (missing > tiles.length * .1) throw new Error(`${missing} of ${tiles.length} elevation tiles are missing.`)
+  return gridHeights(place, tiles, zoom)
+}
+
+async function loadPhoto(place, template) {
+  const zoom = place.far ? FAR_PHOTO_ZOOM : PHOTO_ZOOM
+  const span = 180 / 2 ** zoom
+  const tiles = []
+  for (let y = Math.floor((90 - place.north) / span); y <= Math.floor((90 - place.south) / span); y++) {
+    for (let x = Math.floor((place.west + 180) / span); x <= Math.floor((place.east + 180) / span); x++) tiles.push({ x, y })
+  }
+  const context = sheet(CELLS)
+  context.imageSmoothingQuality = 'high'
+  const across = CELLS / (place.east - place.west), down = CELLS / (place.north - place.south)
+  const columns = 2 ** (zoom + 1)
+  let missing = 0
+  await pooled(tiles, async ({ x, y }) => {
+    const blob = await download(template.replace('{z}', zoom).replace('{x}', ((x % columns) + columns) % columns).replace('{y}', y), 'blob').catch(() => undefined)
+    if (!blob) {
+      missing++
+      return
+    }
+    const image = await createImageBitmap(blob)
+    // Overlap each tile by a sliver, so that smoothing never leaves a pale seam.
+    context.drawImage(image, (x * span - 180 - place.west) * across - .4, (place.north - 90 + y * span) * down - .4, span * across + .8, span * down + .8)
+    image.close()
+  }, 10)
+  if (missing > tiles.length * .1) throw new Error(`${missing} of ${tiles.length} satellite tiles are missing.`)
+  return context.getImageData(0, 0, CELLS, CELLS).data
+}
+
+const loadMaps = (place, template, zoom, tiles = mercatorTiles(place, zoom)) => pooled(tiles, async tile => {
+  const data = await download(template.replace('{z}', zoom).replace('{x}', tile.column).replace('{y}', tile.y), 'arrayBuffer')
+  return data?.byteLength ? { ...tile, layers: new VectorTile(new PbfReader(data)).layers } : undefined
+})
+
+/** Turn tile units into fractions of the region, east and south from its north-west corner. */
+function projector(place, tile, extent) {
+  const n = 2 ** tile.zoom
+  const west = mercatorX(place.west), wide = mercatorX(place.east) - west
+  const latOf = y => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI
+  return {
+    x: x => ((tile.x + x / extent) / n - west) / wide,
+    y: y => (place.north - latOf(tile.y + y / extent)) / (place.north - place.south),
+  }
+}
+
+function trace(context, place, tile, layer, feature, closed) {
+  context.beginPath()
+  follow(context, projector(place, tile, layer.extent), feature, closed)
+}
+
+function follow(context, at, feature, closed) {
+  for (const line of feature.loadGeometry()) {
+    line.forEach((point, i) => {
+      const x = at.x(point.x) * COVER, y = at.y(point.y) * COVER
+      if (i) context.lineTo(x, y)
+      else context.moveTo(x, y)
+    })
+    if (closed) context.closePath()
+  }
+}
+
+/** Water, roads and open grass in one sheet; woods, town and fields in another. */
+function drawMaps(place, maps, detail) {
+  const cover = sheet(COVER), kinds = sheet(COVER)
+  for (const context of [cover, kinds]) {
+    context.fillStyle = '#000'
+    context.fillRect(0, 0, COVER, COVER)
+    context.globalCompositeOperation = 'lighten'
+    context.lineCap = context.lineJoin = 'round'
+  }
+  const fill = (context, colour, ...rest) => {
+    context.fillStyle = colour
+    trace(context, ...rest, true)
+    context.fill('evenodd')
+  }
+  const perPixel = place.width / COVER
+  for (const tile of maps) {
+    if (!tile) continue
+    const each = (name, draw) => {
+      const layer = tile.layers[name]
+      for (let i = 0; i < (layer?.length ?? 0); i++) {
+        const feature = layer.feature(i)
+        draw(feature, feature.properties, layer)
+      }
+    }
+    each('landuse', (feature, tags, layer) => {
+      if (feature.type !== 3) return
+      if (tags.class === 'residential') fill(kinds, '#006000', place, tile, layer, feature)
+      else if (URBAN.includes(tags.class)) fill(kinds, '#0f0', place, tile, layer, feature)
+      if (['cemetery', 'pitch', 'school'].includes(tags.class)) fill(cover, '#0000a0', place, tile, layer, feature)
+    })
+    each('landcover', (feature, tags, layer) => {
+      if (feature.type !== 3) return
+      if (tags.class === 'wood') fill(kinds, '#f00', place, tile, layer, feature)
+      if (tags.class === 'farmland') fill(kinds, '#00f', place, tile, layer, feature)
+      if (tags.class === 'grass' && tags.subclass !== 'scrub' && tags.subclass !== 'heath') fill(cover, '#0000e0', place, tile, layer, feature)
+    })
+    each('water', (feature, tags, layer) => {
+      if (feature.type === 3 && !tags.intermittent && tags.brunnel !== 'tunnel') fill(cover, '#f00', place, tile, layer, feature)
+    })
+    each('waterway', (feature, tags, layer) => {
+      if (feature.type !== 2 || tags.intermittent || tags.brunnel === 'tunnel') return
+      if (place.far && tags.class !== 'river') return
+      cover.strokeStyle = place.far ? '#a00000' : '#f00'
+      cover.lineWidth = place.far ? 1 : tags.class === 'river' ? 3 : 1.2
+      trace(cover, place, tile, layer, feature)
+      cover.stroke()
+    })
+    const streets = new Map()
+    each('transportation', (feature, tags, layer) => {
+      const width = ROADS[tags.class]
+      if (place.far || feature.type !== 2 || !width || ['tunnel', 'bridge'].includes(tags.brunnel)) return
+      const dirt = tags.class === 'track' || tags.surface === 'unpaved'
+      // Thousands of short streets stroke far faster as a few long paths.
+      const style = `${dirt ? '#005000' : '#0f0'} ${Math.max(1.5, width / perPixel)}`
+      const path = streets.get(style) ?? new Path2D()
+      streets.set(style, path)
+      follow(path, projector(place, tile, layer.extent), feature)
+    })
+    for (const [style, path] of streets) {
+      ;[cover.strokeStyle, cover.lineWidth] = style.split(' ')
+      cover.stroke(path)
+    }
+    each('building', (feature, _, layer) => {
+      if (feature.type === 3) fill(kinds, '#0f0', place, tile, layer, feature)
+    })
+  }
+  // Roofs block trees. Only the middle has separate buildings, and further out whole blocks do.
+  const roofs = sheet(COVER)
+  roofs.fillStyle = '#f00'
+  for (const tile of [...maps, ...detail]) {
+    const layer = tile?.layers.building
+    if (!layer) continue
+    const at = projector(place, tile, layer.extent)
+    roofs.beginPath()
+    for (let i = 0; i < layer.length; i++) {
+      const feature = layer.feature(i)
+      if (feature.type === 3) follow(roofs, at, feature, true)
+    }
+    roofs.fill()
+  }
+  const read = context => context.getImageData(0, 0, COVER, COVER).data
+  return { cover: read(cover), kinds: read(kinds), roofs: read(roofs) }
+}
+
+/** Plain blocks for the city beyond the detailed streets, so the skyline does not stop. */
+function buildBlocks(place, maps, detail, heights) {
+  // Learn how tall this town is from its detailed middle.
+  let area = 0, tall = 0
+  for (const tile of detail) {
+    const layer = tile?.layers.building
+    for (let i = 0; i < (layer?.length ?? 0); i += 3) {
+      const feature = layer.feature(i)
+      const height = Number(feature.properties.render_height) || 6
+      if (feature.type !== 3 || height > 60) continue
+      const rings = feature.loadGeometry()
+      let count = 0
+      for (const ring of rings) count += Math.abs(ringArea(ring))
+      area += count
+      tall += count * height
+    }
+  }
+  const typical = clamp(area ? tall / area : 9, 5, 26)
+  const vertices = []
+  const indices = []
+  for (const tile of maps) {
+    const layer = tile?.layers.building
+    if (!layer) continue
+    const at = projector(place, tile, layer.extent)
+    for (let i = 0; i < layer.length; i++) {
+      const feature = layer.feature(i)
+      if (feature.type !== 3) continue
+      for (const polygon of classifyRings(feature.loadGeometry())) {
+        if (vertices.length > 9e6) return pack()
+        const rings = polygon.map(ring => ring.slice(0, -1).map(({ x, y }) => [at.x(x), at.y(y)])).filter(ring => ring.length > 2)
+        if (!rings.length) continue
+        const [first] = rings
+        let u = 0, v = 0
+        for (const [x, y] of first) {
+          u += x / first.length
+          v += y / first.length
+        }
+        if (u <= .02 || v <= .02 || u >= .98 || v >= .98) continue
+        const size = Math.sqrt(Math.abs(ringArea(first.map(([x, y]) => ({ x, y }))))) * REGION
+        const seed = noise(Math.round((place.lon + u) * 1e5), Math.round((place.lat + v) * 1e5))
+        const outside = 1 - .55 * smooth(.16, .5, Math.hypot(u - .5, v - .5))
+        const height = Number(feature.properties.render_height) || typical * outside * (.72 + seed * .56) * (size < 14 ? .75 : 1)
+        const ground = heights[Math.floor(v * CELLS) * CELLS + Math.floor(u * CELLS)]
+        block(rings, ground, height, u, v, seed)
+      }
+    }
+  }
+  return pack()
+
+  function block(rings, ground, height, u, v, seed) {
+    const push = (x, y, z, along, kind) => {
+      vertices.push((x - .5) * REGION, (.5 - y) * REGION, z, along, kind, u, v, seed)
+      return vertices.length / 8 - 1
+    }
+    const flat = [], holes = []
+    const start = vertices.length / 8
+    rings.forEach((ring, index) => {
+      if (index) holes.push(flat.length / 2)
+      for (const [x, y] of ring) {
+        flat.push(x, y)
+        push(x, y, ground + height, 0, -1)
+      }
+    })
+    for (const index of earcut(flat, holes)) indices.push(start + index)
+    for (const ring of rings) {
+      let along = 0
+      ring.forEach(([x, y], i) => {
+        const [nx, ny] = ring[(i + 1) % ring.length]
+        const length = Math.hypot(nx - x, ny - y) * REGION
+        const a = push(x, y, ground - 3, along, -3)
+        push(nx, ny, ground - 3, along + length, -3)
+        push(nx, ny, ground + height, along + length, height)
+        push(x, y, ground + height, along, height)
+        indices.push(a, a + 1, a + 2, a, a + 2, a + 3)
+        along += length
+      })
+    }
+  }
+
+  function pack() {
+    return indices.length ? { vertices: new Float32Array(vertices), indices: new Uint32Array(indices) } : undefined
+  }
+}
+
+function ringArea(ring) {
+  let sum = 0
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) sum += (ring[j].x - ring[i].x) * (ring[i].y + ring[j].y)
+  return sum / 2
+}
+
+/** The wider country around the square: relief, colour, shadow and water, without trees. */
+async function buildFar({ place, urls }) {
+  const [heights, photo, maps] = await Promise.all([loadHeights(place, urls.heights), loadPhoto(place, urls.photo), loadMaps(place, urls.maps, FAR_MAP_ZOOM)])
+  const { cover } = drawMaps(place, maps, [])
+  const calm = new Float32Array(CELLS * CELLS)
+  for (let j = 0; j < CELLS; j++) {
+    for (let i = 0; i < CELLS; i++) calm[j * CELLS + i] = cover[(Math.floor(j * COVER / CELLS) * COVER + Math.floor(i * COVER / CELLS)) * 4] / 255
+  }
+  flatten(place, photo, heights)
+  for (let i = 0; i < cover.length; i += 4) cover[i + 3] = 255
+  return finish(place, heights, { trees: new Uint16Array(0), farTrees: new Uint16Array(0) },
+    reliefMap(place, heights, calm), lightMap(place, heights, new Float32Array(CELLS * CELLS)), cover, photo)
+}
+
+function finish(place, heights, plants, relief, light, cover, colour) {
+  let low = Infinity, high = -Infinity
+  for (const height of heights) {
+    if (height < low) low = height
+    if (height > high) high = height
+  }
+  const heightStep = Math.max(.02, (high - low) / 65000)
+  const levels = new Uint16Array(heights.length)
+  for (let i = 0; i < levels.length; i++) levels[i] = Math.round((heights[i] - low) / heightStep)
+  return {
+    place: { ...place, minHeight: low, heightStep }, levels, ...plants,
+    sheets: { relief: { size: CELLS, data: relief }, light: { size: CELLS, data: light }, cover: { size: COVER, data: cover }, colour: { size: CELLS, data: colour } },
+  }
+}
+
+async function build({ place, urls, budget }) {
+  step() // TIMING
+  const middle = { zoom: DETAIL_ZOOM, tiles: [] }
+  const n = 2 ** DETAIL_ZOOM
+  const cx = Math.floor(mercatorX(place.lon) * n), cy = Math.floor(mercatorY(place.lat) * n)
+  for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) middle.tiles.push({ x, y, column: ((x % n) + n) % n, zoom: DETAIL_ZOOM })
+  const [heights, photo, maps, detail] = await Promise.all([
+    loadHeights(place, urls.heights), loadPhoto(place, urls.photo),
+    loadMaps(place, urls.maps, MAP_ZOOM), loadMaps(place, urls.maps, DETAIL_ZOOM, middle.tiles),
+  ])
+  step('load') // TIMING
+  const { cover, kinds, roofs } = drawMaps(place, maps, detail)
+  step('draw') // TIMING
+  const coverAt = (u, v) => (Math.min(COVER - 1, Math.floor(v * COVER)) * COVER + Math.min(COVER - 1, Math.floor(u * COVER))) * 4
+
+  const calm = new Float32Array(CELLS * CELLS)
+  for (let j = 0; j < CELLS; j++) {
+    for (let i = 0; i < CELLS; i++) {
+      const at = coverAt((i + .5) / CELLS, (j + .5) / CELLS)
+      calm[j * CELLS + i] = Math.max(cover[at] / 255, kinds[at + 1] / 255)
+    }
+  }
+  flatten(place, photo, heights)
+  step('flat') // TIMING
+  const relief = reliefMap(place, heights, calm)
+  step('relief') // TIMING
+  const bare = lightMap(place, heights, new Float32Array(CELLS * CELLS))
+
+  step('light') // TIMING
+  const sample = (u, v) => {
+    const at = coverAt(u, v)
+    if (cover[at] > 60 || cover[at + 1] > 100 || roofs[at] + roofs[at + 4] + roofs[Math.max(0, at - 4)] > 40) return undefined
+    const x = Math.min(CELLS - 1, Math.floor(u * CELLS)), y = Math.min(CELLS - 1, Math.floor(v * CELLS))
+    const cell = y * CELLS + x
+    const right = Math.min(CELLS - 1, x + 1), below = Math.min(CELLS - 1, y + 1)
+    const height = heights[cell]
+    return {
+      red: photo[cell * 4], green: photo[cell * 4 + 1], blue: photo[cell * 4 + 2],
+      wood: kinds[at] / 255, urban: kinds[at + 1] / 255, farm: kinds[at + 2] / 255, grass: cover[at + 2] / 255,
+      height, steep: Math.hypot(heights[y * CELLS + right] - height, heights[below * CELLS + x] - height) / CELL,
+      sun: bare[cell * 4] / 255,
+    }
+  }
+  const { trees, farTrees } = plantTrees(place, sample, budget)
+
+  step('trees') // TIMING
+  // The shade under the trees, from where they really stand.
+  const canopy = new Float32Array(CELLS * CELLS)
+  for (let i = 0; i < trees.length; i += 4) {
+    const size = trees[i + 2] / 100
+    const x = clamp(Math.floor((trees[i] / 65535) * CELLS + size * .05), 0, CELLS - 1), y = clamp(Math.floor((trees[i + 1] / 65535) * CELLS - size * .02), 0, CELLS - 1)
+    canopy[y * CELLS + x] += size * size * .0042
+  }
+  for (let i = 0; i < canopy.length; i++) canopy[i] = Math.min(1, canopy[i])
+  const light = lightMap(place, heights, blur(canopy, CELLS, 1))
+  step('light2') // TIMING
+  const blocks = buildBlocks(place, maps, detail, heights)
+
+  step('blocks') // TIMING
+  // Alpha says how built-up the ground is, so town ground can look paved.
+  for (let i = 0; i < cover.length; i += 4) cover[i + 3] = 255 - kinds[i + 1]
+  return finish(place, heights, { trees, farTrees, blocks }, relief, light, cover, photo)
+}
+
+self.onmessage = async ({ data }) => {
+  try {
+    const started = performance.now()
+    const result = await (data.place.far ? buildFar : build)(data)
+    result.seconds = (performance.now() - started) / 1000
+    const transfer = [result.levels, result.trees, result.farTrees, ...Object.values(result.sheets).map(({ data: bytes }) => bytes),
+      ...(result.blocks ? [result.blocks.vertices, result.blocks.indices] : [])].map(array => array.buffer)
+    result.steps = steps // TIMING
+    self.postMessage({ id: data.id, result }, transfer)
+  } catch (error) {
+    self.postMessage({ id: data.id, error: error.message })
+  }
+}
