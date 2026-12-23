@@ -6,7 +6,7 @@ import { createRhodesHarbor, RHODES_SUN } from './rhodes-harbor.js'
 import { createSky } from './wonder-sky.js'
 import { WonderPipeline } from './wonder-pipeline.js'
 
-function detectSoftwareGl() {
+export function detectSoftwareGl() {
   try {
     const probe = document.createElement('canvas')
     const gl = probe.getContext('webgl2') || probe.getContext('webgl')
@@ -20,10 +20,11 @@ function detectSoftwareGl() {
   }
 }
 
-function createReturnMirage() {
+export function createReturnMirage(gate = RHODES_RETURN_GATE) {
   const group = new THREE.Group()
-  group.name = 'Rhodes Return Mirage Portal'
-  group.position.set(RHODES_RETURN_GATE.x, RHODES_RETURN_GATE.y, RHODES_RETURN_GATE.z)
+  group.name = 'Return Mirage Portal'
+  group.position.set(gate.x, gate.y, gate.z)
+  group.rotation.y = gate.yaw ?? 0
 
   const portalMat = new THREE.ShaderMaterial({
     uniforms: { time: { value: 0 } },
@@ -59,7 +60,7 @@ function createReturnMirage() {
     `,
   })
 
-  const discGeo = new THREE.PlaneGeometry(2 * RHODES_RETURN_GATE.radiusX, 2 * RHODES_RETURN_GATE.radiusY)
+  const discGeo = new THREE.PlaneGeometry(2 * gate.radiusX, 2 * gate.radiusY)
   const disc = new THREE.Mesh(discGeo, portalMat)
   disc.renderOrder = 3
   disc.userData.skipGtao = true
@@ -71,12 +72,12 @@ function createReturnMirage() {
     emissive: '#5c3808',
     emissiveIntensity: 0.45,
   })
-  const outerGeo = new THREE.TorusGeometry(RHODES_RETURN_GATE.radiusX * 0.98, 0.48, 12, 56)
-  const innerGeo = new THREE.TorusGeometry(RHODES_RETURN_GATE.radiusX * 0.90, 0.22, 10, 48)
+  const outerGeo = new THREE.TorusGeometry(gate.radiusX * 0.98, 0.48, 12, 56)
+  const innerGeo = new THREE.TorusGeometry(gate.radiusX * 0.90, 0.22, 10, 48)
   const outerRing = new THREE.Mesh(outerGeo, ringMat)
   const innerRing = new THREE.Mesh(innerGeo, ringMat)
-  outerRing.scale.set(1, RHODES_RETURN_GATE.radiusY / RHODES_RETURN_GATE.radiusX, 1)
-  innerRing.scale.set(1, RHODES_RETURN_GATE.radiusY / RHODES_RETURN_GATE.radiusX, 1)
+  outerRing.scale.set(1, gate.radiusY / gate.radiusX, 1)
+  innerRing.scale.set(1, gate.radiusY / gate.radiusX, 1)
   group.add(disc, outerRing, innerRing)
 
   return {

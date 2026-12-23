@@ -12,15 +12,27 @@ const AirShader = {
     tDiffuse: { value: null }, tDepth: { value: null }, uInverse: { value: new THREE.Matrix4() }, uEye: { value: new THREE.Vector3() },
     uSun: { value: new THREE.Vector3(0, 1, 0) }, uSunUv: { value: new THREE.Vector3() }, uAir: { value: new THREE.Color() }, uSunAir: { value: new THREE.Color() },
     uDensity: { value: .0005 }, uFalloff: { value: .012 }, uMist: { value: 0 }, uMistTop: { value: 20 }, uShafts: { value: .3 }, uClock: { value: 0 }, uAspect: { value: 1 },
+    uBeamAt: { value: new THREE.Vector3() }, uBeam: { value: new THREE.Vector3(1, 0, 0) }, uBeamLight: { value: new THREE.Color(0, 0, 0) },
   },
   vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
   fragmentShader: `
-    uniform sampler2D tDiffuse, tDepth; uniform mat4 uInverse; uniform vec3 uEye, uSun, uSunUv, uAir, uSunAir;
+    uniform sampler2D tDiffuse, tDepth; uniform mat4 uInverse; uniform vec3 uEye, uSun, uSunUv, uAir, uSunAir, uBeamAt, uBeam, uBeamLight;
     uniform float uDensity, uFalloff, uMist, uMistTop, uShafts, uClock, uAspect; varying vec2 vUv;
     float h3(vec3 p) { p = fract(p * .1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
     float n3(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
       return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y),
                  mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + 1.), f.x), f.y), f.z); }
+    // Light scattered by a searchlight: solved at the point where the view passes closest to its axis.
+    float shaft(vec3 eye, vec3 ray, float far, vec3 axis, float grain) {
+      vec3 w = eye - uBeamAt; float b = dot(ray, axis), d = dot(ray, w), e = dot(axis, w), k = max(1. - b * b, .0004);
+      float t = clamp((b * e - d) / k, 0., far), s = e + t * b;
+      if (s < 0.) { t = clamp(-e / (abs(b) < .001 ? .001 : b), 0., far); s = max(0., e + t * b); }
+      float wide = 1.7 + s * .028, gap = length(w + ray * t - axis * s) / wide;
+      float path = min(wide / sqrt(k), 26. + wide * 3.) * (1. - exp(-(far - t) / wide));
+      vec3 p = eye + ray * (t + (grain - .5) * wide);
+      float dust = .55 + .9 * n3(p * .045 - vec3(uClock * .35, uClock * .05, 0.)) * n3(p * .16 + vec3(uClock * .5, 0., 0.));
+      return exp(-gap * gap * 1.8) * path / (wide * wide) * (3. + s * .03) * exp(-s * .0019) * smoothstep(1.5, 9., s) * dust;
+    }
     void main() {
       vec4 tex = texture2D(tDiffuse, vUv);
       vec3 col = tex.rgb;
@@ -31,7 +43,7 @@ const AirShader = {
       float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
       float toward = max(dot(ray, uSun), 0.);
       vec3 air = mix(uAir, uSunAir, pow(toward, 5.) * .85);
-      if (depth < .99999) {
+      if (depth < .999997) {
         float dy = to.y * uFalloff;
         float optical = uDensity * exp(-max(uEye.y, 0.) * uFalloff) * dist * (abs(dy) > 1e-3 ? (1. - exp(-dy)) / dy : 1.);
         col = mix(col, air, 1. - exp(-optical));
@@ -50,9 +62,13 @@ const AirShader = {
       if (uSunUv.z > 0.) {
         vec2 step2 = (uSunUv.xy - vUv) / 22.; float glow = 0.;
         vec2 at = vUv + step2 * grain;
-        for (int i = 0; i < 22; i++) { glow += step(.99999, texture2D(tDepth, clamp(at, 0., 1.)).x) * (1. - float(i) / 30.); at += step2; }
+        for (int i = 0; i < 22; i++) { glow += step(.999997, texture2D(tDepth, clamp(at, 0., 1.)).x) * (1. - float(i) / 30.); at += step2; }
         vec2 off = (uSunUv.xy - vUv) * vec2(uAspect, 1.);
         col += uSunAir * (glow / 22.) * uShafts * uSunUv.z * exp(-dot(off, off) * 2.2);
+      }
+      if (uBeamLight.r > 0.) {
+        float far = depth < .999997 ? dist : 2600.;
+        col += uBeamLight * (shaft(uEye, ray, far, uBeam, grain) + .22 * shaft(uEye, ray, far, normalize(vec3(-uBeam.x, uBeam.y, -uBeam.z)), grain));
       }
       gl_FragColor = vec4(col, tex.a);
     }`,

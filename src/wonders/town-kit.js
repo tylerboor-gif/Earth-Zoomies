@@ -26,9 +26,10 @@ function roof(list, w, d, h, x, y, z, hip) {
 }
 
 export function house(seed) {
-  const r = randomFrom(seed), wall = [], tile = [], dark = [], wood = [], trim = []
+  const r = randomFrom(seed), wall = [], tile = [], dark = [], wood = [], trim = [], wings = []
   const wing = (x, z, w, d, floors, flat) => {
     const fh = 3.1, h = floors * fh + .5
+    wings.push({ x, z, w, d, h })
     box(wall, w, h + 3, d, x, -3, z)
     box(trim, w + .3, .28, d + .3, x, h - .3, z); box(trim, w + .16, .7, d + .16, x, -.1, z)
     if (flat) { for (const s of [-1, 1]) { box(wall, w + .1, .8, .3, x, h, z + s * (d / 2 - .1)); box(wall, .3, .8, d + .1, x + s * (w / 2 - .1), h, z) } }
@@ -50,7 +51,13 @@ export function house(seed) {
   wing(0, 0, w, d, floors, r() < .22)
   if (r() > .3) wing(w / 2 + 1.7, d * .08, 4.4 + r() * 2, d * .72, Math.max(1, floors - 1), r() < .5)
   const merge = list => list.length ? mergeGeometries(list.map(g => { const n = g.index ? g.toNonIndexed() : g; n.deleteAttribute('uv'); return n })) : null
-  return { wall: merge(wall), tile: merge(tile) ?? merge([new THREE.BoxGeometry(.01, .01, .01)]), dark: merge(dark), wood: merge(wood) ?? merge([new THREE.BoxGeometry(.01, .01, .01)]), trim: merge(trim) }
+  // each window remembers its own number, so a town can light some of them after dark
+  dark.forEach((g, i) => {
+    const uv = g.attributes.uv, cell = new Float32Array(uv.count * 4), id = (i * .618034 + seed * .37) % 1
+    for (let k = 0; k < uv.count; k++) cell.set([uv.getX(k) * 2 - 1, uv.getY(k) * 2 - 1, id, .7], k * 4)
+    g.setAttribute('cell', new THREE.BufferAttribute(cell, 4))
+  })
+  return { wings, wall: merge(wall), tile: merge(tile) ?? merge([new THREE.BoxGeometry(.01, .01, .01)]), dark: merge(dark), wood: merge(wood) ?? merge([new THREE.BoxGeometry(.01, .01, .01)]), trim: merge(trim) }
 }
 
 /** Fluted column on y = 0. style 'doric' or 'corinthian'. */

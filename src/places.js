@@ -31,6 +31,7 @@ const landmarks = [
   ["petra", "Petra Treasury", "Ma’an, Jordan", 30.32213, 35.45176, 30.32522, 35.45455, "Petra", "Al-Khazneh"],
   ["hanging-gardens", "Hanging Gardens of Babylon", "Ancient Wonder · Babylon, Iraq", 32.5421, 44.4210, 32.5410, 44.4210, "Babylon", "Seven Wonders", "Hanging Gardens", "Ancient Babylon"],
   ["colossus-of-rhodes", "Colossus of Rhodes", "Ancient Wonder · Rhodes, Greece", 36.4510, 28.2278, 36.4522, 28.2278, "Rhodes", "Mandraki Harbor", "Helios", "Seven Wonders", "Ancient Rhodes"],
+  ["lighthouse-of-alexandria", "Lighthouse of Alexandria", "Ancient Wonder · Alexandria, Egypt", 31.2140, 29.8856, 31.2154, 29.8856, "Pharos", "Alexandria", "Pharos of Alexandria", "Citadel of Qaitbay", "Seven Wonders", "Ancient Egypt"],
   ["taj-mahal", "Taj Mahal", "Agra, India", 27.17514, 78.04214, 27.17258, 78.04210],
   ["everest", "Mount Everest", "Nepal and China", 27.98812, 86.92498, 28.00248, 86.85282, "Everest", "Sagarmatha", "Chomolungma", "Everest Base Camp"],
   ["great-wall", "Great Wall of China", "Badaling, Beijing, China", 40.35965, 116.02009, 40.35994, 116.01361, "Great Wall", "Badaling"],

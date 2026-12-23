@@ -50,17 +50,20 @@ export class Masonry {
   /**
    * A straight wall face. (x, z) is the middle of its foot, n its outward direction.
    * batter: metres the face leans back per metre of height. taper: how much each end closes in per metre.
+   * hole(y): half-width of an opening in the middle of the wall at that height, or 0.
    */
-  wall({ x, y = 0, z, nx, nz, length, height, batter = 0, taper = 0, course = 1, width = 1.8, depth = 1, rough = .06, missing = 0, ruin = null }) {
+  wall({ x, y = 0, z, nx, nz, length, height, batter = 0, taper = 0, course = 1, width = 1.8, depth = 1, rough = .06, missing = 0, ruin = null, hole = null }) {
     const r = this.rand
     for (let y0 = 0; y0 < height - .05;) {
       const h = Math.min(course * (.82 + r() * .4), height - y0)
       const half = length / 2 - taper * y0
+      const gap = hole?.(y + y0 + h * .5) ?? 0
       let u = -half - r() * width * .5
       while (u < half) {
         const w = width * (.6 + r() * .85)
-        const a = Math.max(u, -half), b = Math.min(u + w, half)
+        let a = Math.max(u, -half), b = Math.min(u + w, half)
         u += w
+        if (gap) { if (a > -gap && a < gap) a = gap; if (b > -gap && b < gap) b = -gap }
         if (b - a < .12) continue
         const mid = (a + b) / 2
         if (ruin && y0 > ruin(mid)) continue

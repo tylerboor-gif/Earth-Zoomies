@@ -10,6 +10,7 @@ import { DROP_HEIGHT, DropClouds, dropView } from './drop-visuals.js'
 import { BABYLON } from './wonders/babylon-layout.js'
 import { RHODES } from './wonders/rhodes-layout.js'
 import { GIZA } from './wonders/giza-layout.js'
+import { PHAROS } from './wonders/pharos-layout.js'
 
 globalThis.CESIUM_BASE_URL = new URL('./cesium/', document.baseURI).href
 
@@ -72,7 +73,7 @@ const movement = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft'
 const cardinal = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
 const featured = [
   'rockefeller-center', 'golden-gate', 'eiffel-tower', 'tokyo-station',
-  'big-ben', 'cloud-gate', 'colosseum', 'grand-canyon', BABYLON.id, RHODES.id, GIZA.id,
+  'big-ben', 'cloud-gate', 'colosseum', 'grand-canyon', BABYLON.id, RHODES.id, GIZA.id, PHAROS.id,
 ].map(id => PLACES.find(place => place.id === id)).filter(Boolean)
 const openingCities = [
   'rockefeller-center', 'golden-gate', 'tokyo-station', 'cloud-gate',
@@ -234,7 +235,9 @@ function pause() {
       ? 'Enter Colossus of Rhodes <span class="arrow-icon" aria-hidden="true"></span>'
       : near === 'giza'
         ? 'Enter Great Pyramid of Giza <span class="arrow-icon" aria-hidden="true"></span>'
-        : 'Enter Hanging Gardens <span class="arrow-icon" aria-hidden="true"></span>'
+        : near === 'pharos'
+          ? 'Enter Lighthouse of Alexandria <span class="arrow-icon" aria-hidden="true"></span>'
+          : 'Enter Hanging Gardens <span class="arrow-icon" aria-hidden="true"></span>'
   }
   menu.showModal()
   byId('resume').focus()
@@ -261,7 +264,7 @@ function setDestination(place, notify = false) {
 
 async function dropAt(place, opening = false) {
   const sequence = ++dropSequence
-  const wonder = place.id === BABYLON.id || place.id === RHODES.id || place.id === GIZA.id
+  const wonder = place.id === BABYLON.id || place.id === RHODES.id || place.id === GIZA.id || place.id === PHAROS.id
   world.leaveWonder()
   const lat = place.spawnLatitude
   const lon = place.spawnLongitude
@@ -324,7 +327,9 @@ function announceWonderCrossing(crossing) {
         ? 'The Colossus of Rhodes could not load'
         : wonder === 'giza'
           ? 'The Great Pyramid of Giza could not load'
-          : 'The Hanging Gardens could not load',
+          : wonder === 'pharos'
+            ? 'The Lighthouse of Alexandria could not load'
+            : 'The Hanging Gardens could not load',
       4,
     )
     return
@@ -333,18 +338,22 @@ function announceWonderCrossing(crossing) {
   state.openingDrop = false
   state.cruiseSpeed = null
   lastMode = flight.mode
-  if (state.target?.id === BABYLON.id || state.target?.id === RHODES.id || state.target?.id === GIZA.id) setDestination(null)
+  if (state.target?.id === BABYLON.id || state.target?.id === RHODES.id || state.target?.id === GIZA.id || state.target?.id === PHAROS.id) setDestination(null)
   const message = action === 'entered'
     ? (wonder === 'rhodes'
       ? 'Colossus of Rhodes · Mandraki Harbor · W to fly · X to hover'
       : wonder === 'giza'
         ? 'Great Pyramid of Giza · Ancient Necropolis · W to fly · X to hover'
-        : 'Hanging Gardens of Babylon · W to fly · X to hover')
+        : wonder === 'pharos'
+          ? 'Lighthouse of Alexandria · Fly in the great door and up through the fire'
+          : 'Hanging Gardens of Babylon · W to fly · X to hover')
     : (wonder === 'rhodes'
       ? 'Back over Rhodes · Fly through the glowing harbor portal to re-enter'
       : wonder === 'giza'
         ? 'Back over Giza · Fly through the glowing desert portal to re-enter'
-        : 'Back above Babylon · Fly through the glowing golden portal to re-enter')
+        : wonder === 'pharos'
+          ? 'Back over Alexandria · Fly through the glowing harbor portal to re-enter'
+          : 'Back above Babylon · Fly through the glowing golden portal to re-enter')
   announce(message, 5.5)
   if (!preferredMotion.matches) {
     portalFade?.cancel()
@@ -748,7 +757,7 @@ function animate(now) {
       announce(drop.name, 2.5)
     }
     if (flight.mode === 'flight' && lastMode !== 'flight' && lastMode !== 'crash'
-      && state.target?.id !== BABYLON.id && state.target?.id !== RHODES.id && state.target?.id !== GIZA.id) {
+      && state.target?.id !== BABYLON.id && state.target?.id !== RHODES.id && state.target?.id !== GIZA.id && state.target?.id !== PHAROS.id) {
       announce('Shift + W to boost · G to ragdoll · X to hover', 4)
     }
     if (lastBoom !== flight.boomCount) {
@@ -810,6 +819,7 @@ function animate(now) {
       suburbTiles: world.getSuburbTiles(),
       googleActive: world.google.active,
       inRealm: Boolean(world.realm),
+      dusk: world.realmId === 'pharos',
       wonderPortalAltitudes: world.getWonderPortalAltitudes(flight),
       gardenWater: world.gardenWaterLevel(flight), running,
       boom: flight.boom, boomCount: flight.boomCount, boomTier: flight.boomTier,
@@ -826,7 +836,7 @@ function animate(now) {
 
 function sampleLandingSurface(lat, lon) {
   const terrain = world.getGround(lat, lon)
-  const roof = world.getBuildingRoof?.(lat, lon)
+  const roof = world.getBuildingRoof?.(lat, lon, flight.altitude)
   return Number.isFinite(roof) ? Math.max(roof, terrain ?? -Infinity) : terrain
 }
 
