@@ -647,7 +647,7 @@ function decodeGroundPolygons(vector) {
   return { landcover, water }
 }
 
-function buildTile(data, tile, groundAt, maxFeatures, material, coverMaterials) {
+function buildTile(data, tile, groundAt, maxFeatures, material, coverMaterials, planted) {
   const vector = new VectorTile(new PbfReader(data))
   const buildingLayer = vector.layers.building
   tile.extent = buildingLayer?.extent ?? vector.layers.transportation?.extent ?? 4096
@@ -711,9 +711,10 @@ function buildTile(data, tile, groundAt, maxFeatures, material, coverMaterials) 
   const yardBudget = Math.min(180, Math.max(0, 380 - landcoverTrees.length))
   const yardTrees = suburbanYardTrees(suburbBuildings, tile, metersPerUnit, groundAt, occupied, landcoverTrees, yardBudget)
   tile.suburbTrees = landcoverTrees.concat(yardTrees)
-  const vegetation = buildVegetation(vector.layers.landcover, tile, groundAt, ZOOM,
+  // A prepared place brings its own forest and meadows.
+  const vegetation = planted ? undefined : buildVegetation(vector.layers.landcover, tile, groundAt, ZOOM,
     Math.min(320, Math.floor(maxFeatures / 10)), occupied)
-  const cover = coverMaterials ? buildGroundCover(vector.layers.landcover, tile, ZOOM,
+  const cover = coverMaterials && !planted ? buildGroundCover(vector.layers.landcover, tile, ZOOM,
     maxFeatures > 2800 ? 85 : 44, coverMaterials) : undefined
   const geometry = mesh.finish()
   const buildings = geometry && new Primitive({
@@ -764,7 +765,8 @@ function intersectWall(building, ax, ay, bx, by, z0, z1, best) {
 }
 
 export class CityBuildings {
-  constructor(scene, loadGroundSampler) {
+  constructor(scene, loadGroundSampler, isPlanted = () => false) {
+    this.isPlanted = isPlanted
     this.scene = scene
     this.loadGroundSampler = loadGroundSampler
     this.layers = scene.primitives.add(new PrimitiveCollection({ show: false }))
@@ -940,7 +942,9 @@ export class CityBuildings {
   placeTile(tile, data, sample) {
     const geometry = { x: tile.x, y: tile.y }
     const coverMaterials = this.config !== QUALITY.low && GroundPrimitive.supportsMaterials(this.scene) ? this.coverMaterials : null
-    const { buildings, vegetation, cover } = buildTile(data, geometry, sample, this.config.features, this.photoMask, coverMaterials)
+    const middle = fromTilePosition({ ...geometry, extent: 1 }, .5, .5)
+    const { buildings, vegetation, cover } = buildTile(data, geometry, sample, this.config.features, this.photoMask, coverMaterials,
+      this.isPlanted(middle.lat, middle.lon))
     const visible = this.wanted.has(tile.key)
     if (tile.primitive) this.layers.remove(tile.primitive)
     if (tile.vegetation) this.layers.remove(tile.vegetation)

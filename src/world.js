@@ -29,6 +29,7 @@ import { AddressAerial, createChicagoAerial } from './address-aerial.js'
 import { CLOUD_GATE, createChicagoLandmark } from './chicago-landmark.js'
 import { GoogleScenery } from './google-scenery.js'
 import { PhotoDistricts } from './photo-world.js'
+import { RealPlaces } from './real-places.js'
 import { createGroundDetail } from './ground-detail.js'
 import { createContactShadows } from './contact-shadows.js'
 import { BabylonRealm } from './wonders/babylon-realm.js'
@@ -88,7 +89,8 @@ function omitCoarseImagery(provider, detailLevel) {
 }
 
 class TerrariumTiles {
-  constructor() {
+  constructor(places) {
+    this.places = places
     this.cache = new Map()
     this.globeTiling = new GeographicTilingScheme()
     this.activeMeshes = 0
@@ -194,6 +196,12 @@ class TerrariumTiles {
 
   async point(longitude, latitude) {
     if (Math.abs(latitude) >= MAX_MERCATOR_LAT) return 0
+    const lat = CesiumMath.toDegrees(latitude), lon = CesiumMath.toDegrees(longitude)
+    if (this.places.covers(lat, lon)) {
+      await this.places.prepare(lat, lon)
+      const surveyed = this.places.ground(lat, lon)
+      if (surveyed !== undefined) return surveyed
+    }
     const [x, y] = mercatorPixel(longitude, latitude, MAX_SOURCE_LEVEL)
     const addresses = this.addresses(x, y, MAX_SOURCE_LEVEL)
     const tiles = await Promise.all(addresses.map(address => this.load(address, true)))
@@ -203,6 +211,8 @@ class TerrariumTiles {
 
   cachedPoint(longitude, latitude) {
     if (Math.abs(latitude) >= MAX_MERCATOR_LAT) return 0
+    const surveyed = this.places.ground(CesiumMath.toDegrees(latitude), CesiumMath.toDegrees(longitude))
+    if (surveyed !== undefined) return surveyed
     const [x, y] = mercatorPixel(longitude, latitude, MAX_SOURCE_LEVEL)
     return this.height(x, y, MAX_SOURCE_LEVEL, key => this.cache.get(key)?.pixels)
   }
@@ -219,7 +229,12 @@ class TerrariumTiles {
     }
     const tiles = await Promise.all([...addresses.values()].map(async address => [address.key, await this.load(address, true)]))
     const byKey = new Map(tiles)
-    const sample = (u, v) => this.height(left + u * scale, top + v * scale, MAX_SOURCE_LEVEL, key => byKey.get(key))
+    const surveyed = (u, v) => {
+      const world = (1 << zoom)
+      const lat = CesiumMath.toDegrees(Math.atan(Math.sinh(Math.PI * (1 - 2 * (tileY + v) / world))))
+      return this.places.ground(lat, (tileX + u) / world * 360 - 180)
+    }
+    const sample = (u, v) => surveyed(u, v) ?? this.height(left + u * scale, top + v * scale, MAX_SOURCE_LEVEL, key => byKey.get(key))
     const fallback = sample(0.5, 0.5) ?? 0
     return (u, v) => sample(u, v) ?? fallback
   }
@@ -332,12 +347,14 @@ export class EarthWorld {
     this.scene.sun.show = false
     this.scene.moon.show = false
     this.viewer.useBrowserRecommendedResolution = true
-    this.terrainTiles = new TerrariumTiles()
+    this.places = new RealPlaces(this.scene)
+    this.terrainTiles = new TerrariumTiles(this.places)
     this.google = new GoogleScenery(this.scene, container, onGoogleScenery)
     this.googleDisplayed = false
     this.nextCollisionHeight = 0
     this.terrain = this.terrainTiles.provider(() => this.scene.requestRender())
-    this.buildings = new CityBuildings(this.scene, (x, y, level) => this.terrainTiles.samplerForTile(x, y, level))
+    this.buildings = new CityBuildings(this.scene, (x, y, level) => this.terrainTiles.samplerForTile(x, y, level),
+      (lat, lon) => this.places.covers(lat, lon))
     this.photographs = new PhotoDistricts(this.scene, regions => this.buildings.setPhotoCoverage(regions))
     this.terrainDetail = createGroundDetail()
     this.neutralFov = this.scene.camera.frustum.fov
@@ -451,6 +468,7 @@ export class EarthWorld {
     this.scene.msaaSamples = 1
     this.buildings.setQuality(value)
     this.photographs.setQuality(value)
+    this.places.setQuality(value)
     this.google.setQuality(value)
     this.addressAerial?.setQuality(value)
     this.scene.requestRender()
@@ -531,6 +549,7 @@ export class EarthWorld {
     this.terrainTiles.prioritize(lat, lon, 0)
     this.buildings.update(lat, lon, 0)
     if (!this.google.active) {
+      void this.places.prepare(lat, lon)
       this.photographs.prepare(lat, lon)
       this.addressAerial.prepare(lat, lon)
     }
@@ -545,7 +564,7 @@ export class EarthWorld {
     }
     if (this.terrainClearance > 2) return 'Resolving local terrain'
     if (this.google.active) return 'Google Maps · Photorealistic 3D'
-    return this.photographs.label || this.addressAerial.label || this.aerialLabel || 'Open scenery · modeled buildings'
+    return this.places.label || this.photographs.label || this.addressAerial.label || this.aerialLabel || 'Open scenery · modeled buildings'
   }
 
   getBuildingRoof(lat, lon) {
@@ -902,7 +921,7 @@ export class EarthWorld {
   }
 
   clearTerrainView(lat, lon, height, altitude, dt) {
-    if (this.google.active || height > 520) {
+    if (this.google.active || height > 520 || this.places.ground(lat, lon) !== undefined) {
       this.terrainClearance = 0
       this.cameraGroundSample = null
       return 0
@@ -954,6 +973,7 @@ export class EarthWorld {
     this.terrainTiles.prioritize(lat, lon, height)
     const shadowHeadroom = this.quality === 'high' || (this.balanceResolution && this.fastWindows >= 2)
     this.contactShadows.enabled = !this.google.active && height < 240 && shadowHeadroom
+    this.places.update(lat, lon, height, !this.google.active)
     this.buildings.update(lat, lon, height)
     if (this.google.active) {
       const now = performance.now()
@@ -1242,6 +1262,7 @@ export class EarthWorld {
     this.chicagoLandmark.destroy()
     this.addressAerial.destroy()
     this.photographs.dispose()
+    this.places.clear()
     this.buildings.dispose()
     this.terrainDetail.destroy()
     this.viewer.destroy()
