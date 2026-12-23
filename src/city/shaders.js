@@ -12,6 +12,7 @@ in vec2 kind;
 in vec2 anchor;
 uniform vec4 u_ground;
 uniform vec4 u_atlasMap;
+uniform vec4 u_paved;
 uniform vec4 u_photoA[4];
 uniform vec4 u_photoB[4];
 uniform vec4 u_photoC[4];
@@ -37,7 +38,7 @@ void main() {
   v_atlas = corner.xy * u_atlasMap.zw + u_atlasMap.xy;
   // Photographed districts bring their own buildings.
   vec2 spot = u_ground.xy + anchor * u_ground.zw;
-  bool hidden = false;
+  bool hidden = v_kind.x >= 30 && within(spot, u_paved);
   if (v_kind.x < 30) for (int i = 0; i < 4; i++) hidden = hidden || within(spot, u_photoA[i]) || within(spot, u_photoB[i]) || within(spot, u_photoC[i]);
   gl_Position = hidden ? vec4(2.0, 2.0, 2.0, 1.0) : project(corner);
 }`, `${shared}

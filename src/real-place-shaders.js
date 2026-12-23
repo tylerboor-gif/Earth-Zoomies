@@ -7,6 +7,7 @@ uniform vec3 u_sun;
 uniform vec3 u_camera;
 uniform float u_time;
 uniform float u_live;
+uniform float u_layered;
 uniform float u_edge;
 uniform vec4 u_hole;
 uniform sampler2D u_lightMap;
@@ -146,6 +147,8 @@ vec3 liveGround(vec3 satellite, vec3 n, vec3 weight, float range, float grassy, 
   vec3 land = satellite * (.80 + middle.b * .40) * (.90 + broad.b * .20);
   land = mix(land, mix(satellite, vec3(.128, .165, .048) * (.7 + min(tone, .24) * 3.0), .55) * (.78 + middle.b * .44), grassy * (1.0 - snow) * (1.0 - town * .5));
   float leafy = max(green, grassy);
+  // Watered lawns are greener than the parched tone they share a satellite pixel with.
+  land *= mix(vec3(1.0), vec3(.78, 1.04, .84), leafy * (.45 + .55 * smoothstep(.05, .4, town)));
   float near = 1.0 - smoothstep(25.0, 150.0, range);
   if (near > 0.0) {
     vec3 turf = closeRatio(u_grassMap, v_place.xy, vec3(.075, .105, .032)), grit = closeRatio(u_sandMap, v_place.xy, vec3(.34, .25, .15));
@@ -179,11 +182,15 @@ void main() {
   relief = mix(relief, soft, sheer * .8 * (1.0 - u_live));
   vec2 lean = relief.rg * 2.0 - 1.0;
   vec3 n = normalize(vec3(lean, sqrt(max(.0025, 1.0 - dot(lean, lean)))));
-  vec3 light = texture(u_lightMap, uv).rgb;
+  // Seen from above, a cliff is only a few pixels wide. Draw its colour and light from a softer
+  // copy, or those pixels run down the whole face as streaks.
+  float face = smoothstep(.45, .85, length(soft.rg * 2.0 - 1.0));
+  vec3 light = texture(u_lightMap, uv, face * 2.6).rgb;
   vec4 land = texture(u_coverMap, uv);
   vec3 cover = land.rgb;
   float town = (1.0 - land.a) * u_live;
-  vec3 satellite = pow(texture(u_colourMap, uv).rgb, vec3(2.2));
+  vec2 wander = (texture(u_grainMap, vec2(dot(v_place.xy, vec2(.7, .7)) / 90.0, v_place.z / 70.0)).rb - .5) * 34.0 * face / u_place;
+  vec3 satellite = pow(texture(u_colourMap, uv + wander, face * 2.2).rgb, vec3(2.2));
 
   float steep = 1.0 - n.z;
   float greenness = clamp((satellite.g - (satellite.r * .62 + satellite.b * .38)) * 26.0, 0.0, 1.0);
@@ -207,9 +214,14 @@ void main() {
   float along = dot(v_place.xy, across);
   float streak = texture(u_grainMap, vec2(along / 95.0, v_place.z / 1500.0)).b * .6 + texture(u_grainMap, vec2(along / 23.0, v_place.z / 620.0)).b * .4;
   float wall = smoothstep(.32, .70, steep);
-  granite *= mix(vec3(1.0), vec3(.50, .49, .50), smoothstep(.50, .74, streak) * wall * .85);
+  granite *= mix(vec3(1.0), vec3(.46, .45, .46), smoothstep(.46, .66, streak) * wall * .9);
+  // Whole faces differ: pale fresh rock, grey weathered rock, and long curved flakes and ledges.
+  float patchy = texture(u_grainMap, vec2(along / 760.0 + .2, v_place.z / 910.0)).g * .6 + texture(u_grainMap, vec2(along, v_place.z).yx / 337.0).b * .4;
+  granite *= mix(1.0, .56 + patchy * .86, wall);
+  float flake = texture(u_grainMap, vec2(along / 410.0 + v_place.z / 900.0, v_place.z / 1300.0 - along / 700.0)).r;
+  granite *= 1.0 - .42 * wall * (1.0 - smoothstep(.004, .022, abs(flake - .52)));
   granite *= mix(vec3(1.0), vec3(1.10, .98, .82), smoothstep(.55, .75, broad.r) * wall * .8);
-  granite *= .66 + broad.g * .34 + middle.g * .34;
+  granite *= .66 + broad.g * .34 + mix(middle.g, grainOn(v_place.yxz * vec3(1.0, -1.0, 1.0) + 11.0, weight.yxz, 83.0).g, .55) * .34;
   granite *= 1.0 + (fine.r - .5) * .55 * closeUp + (tiny.r - .5) * .7 * touch;
 
   float joint = smoothstep(.16, .30, middle.g) * mix(1.0, smoothstep(.14, .30, fine.g), closeUp);
@@ -225,6 +237,28 @@ void main() {
     vec3 photo = pow(mix(texture(u_grassMap, v_place.xy / 2.3).rgb, texture(u_grassMap, v_place.yx / 5.1 + .37).rgb, .4), vec3(2.2));
     turf = mix(turf, turf * photo / vec3(.075, .105, .032) * .85, touch * .7);
   }
+  if (u_layered > .5) {
+    // The canyon's beds lie nearly flat, so height picks the bed all the way along both walls.
+    float level = v_place.z + (broad.g - .5) * 16.0 + (middle.b - .5) * 5.0;
+    float thick = texture(u_grainMap, vec2(.31, level / 150.0)).r, thin = texture(u_grainMap, vec2(.67, level / 27.0)).g;
+    float sheet = texture(u_grainMap, vec2(.13, level / 6.5)).r;
+    float tone = dot(satellite, vec3(.3, .5, .2));
+    vec3 stone = max(mix(vec3(tone), satellite, 1.75), 0.0) * vec3(1.26, 1.08, .92);
+    stone *= mix(1.0, .50 + thick * .60 + thin * .45, smoothstep(.10, .40, steep));
+    stone *= mix(1.0, .74 + sheet * .52, smoothstep(.22, .5, steep) * (1.0 - smoothstep(500.0, 2600.0, range)));
+    // Desert varnish: dark stains below the ledges.
+    stone *= mix(vec3(1.0), vec3(.62, .55, .53), smoothstep(.52, .74, streak) * wall * .7);
+    stone *= .72 + broad.g * .28 + middle.g * .30;
+    stone *= 1.0 + (fine.r - .5) * .55 * closeUp + (tiny.r - .5) * .7 * touch;
+    granite = stone * mix(.60, 1.0, joint);
+    soil = max(mix(vec3(tone), satellite, 1.5), 0.0) * vec3(1.20, 1.08, .92) * (.78 + middle.b * .44) * (1.0 + (fine.b - .5) * .55 * closeUp + (tiny.b - .5) * .7 * touch);
+    float near = 1.0 - smoothstep(25.0, 150.0, range);
+    if (near > 0.0) {
+      vec3 grit = closeRatio(u_sandMap, v_place.xy, vec3(.34, .25, .15));
+      soil *= mix(vec3(1.0), clamp(mix(grit, vec3(dot(grit, vec3(.33))), .5), .3, 2.0), near);
+    }
+    rock = smoothstep(.10, .30, steep);
+  }
   vec3 colour = mix(mix(soil, turf, smoothstep(.10, .55, meadow)), granite, rock);
   if (u_live > .5) {
     // The photo is darker and bluer than bare ground, since it looks through the air.
@@ -235,7 +269,8 @@ void main() {
     colour = liveGround(satellite, n, weight, range, cover.b * (1.0 - smoothstep(.10, .25, steep)), town, closeUp, touch, rock);
   }
 
-  // Roads and trails.
+  // Roads and trails. Maps also trace climbing routes, which leave no mark on a cliff.
+  cover.g *= 1.0 - smoothstep(.24, .42, steep);
   float road = smoothstep(.55, .80, cover.g);
   float trail = smoothstep(.12, .36, cover.g) * (1.0 - road);
   colour = mix(colour, vec3(.24, .20, .145) * (.7 + fine.b * .6), trail * .8 * (1.0 - rock * .5) * (1.0 - town));
@@ -251,7 +286,8 @@ void main() {
 
   float direct = max(dot(n, u_sun), 0.0) * light.r;
   float open = light.g * mix(.72, 1.18, relief.b);
-  vec3 lit = colour * (SUN_COLOUR * direct + skyLight(n, open));
+  // In the canyon, sunlit red walls light the shade across from them.
+  vec3 lit = colour * (SUN_COLOUR * direct + skyLight(n, open) * (1.0 + .25 * u_layered) + u_layered * vec3(.34, .20, .11) * light.g);
 
   // The river: a dark, clear bed under a moving mirror of sky and walls.
   float water = smoothstep(.30, .62, cover.r) * (1.0 - smoothstep(.12, .30, steep));
@@ -361,7 +397,7 @@ void main() {
   else if (u_kindTone > .5) colour *= mix(vec3(.80, .86, .78), vec3(1.14, .94, .72), fract(v_tone.x * 7.0)) * .50;
   else colour *= mix(vec3(.62, .82, .74), vec3(1.08, 1.0, .78), v_tone.x) * .40;
   // A few trees died in the drought and beetle years.
-  if (!solid && u_live < .5 && fract(v_tone.x * 41.0) > .955) colour = vec3(.075, .048, .030) * (.5 + leaf.g);
+  if (!solid && u_live < .5 && u_layered < .5 && fract(v_tone.x * 41.0) > .955) colour = vec3(.075, .048, .030) * (.5 + leaf.g);
 
   vec3 toEye = u_camera - v_place;
   if (length(toEye) < 1.2 + noise * 2.6) discard;

@@ -1,11 +1,11 @@
 """Bake public survey data into the files that src/real-places.js draws.
 
     pip install rasterio pyarrow scipy shapely pillow
-    python tools/places/bake_yosemite.py [work folder]
+    python tools/places/bake_place.py yosemite|canyon [work folder]
 
 Everything is read from open, keyless buckets on Amazon S3:
   - USGS 3DEP 1 m lidar elevation (public domain)
-  - Copernicus Sentinel-2 L2A colour, July 2026 (free and open licence)
+  - Copernicus Sentinel-2 L2A colour, summer 2026 (free and open licence)
   - Overture Maps water, roads and buildings (ODbL, from OpenStreetMap)
   - Mapzen terrain tiles, only to meet the globe smoothly at the border
 Downloads are cached in the work folder, so a second run takes about a minute.
@@ -25,15 +25,39 @@ from rasterio.transform import from_bounds
 from rasterio.warp import Resampling, reproject
 from scipy import ndimage as ndi
 
-WORK = Path(sys.argv[1] if len(sys.argv) > 1 else '/tmp/bake')
-OUT = Path(__file__).resolve().parents[2] / 'public/world/places/yosemite'
-LON, LAT = -119.592, 37.735
-WIDTH, HEIGHT = 6144, 3584  # fine cells
+PLACES = {
+    'yosemite': {
+        'name': 'Yosemite Valley', 'lon': -119.592, 'lat': 37.735, 'cells': (6144, 3584), 'lowest': 1100.0,
+        'lidar': [('CA_YosemiteNP_2019_D19', 11, x, y) for x in (26, 27) for y in (418, 419)],
+        'scenes': ('11/S', '2026/7', ['S2B_11SKB_20260704_0', 'S2B_11SKB_20260724_0', 'S2C_11SKB_20260712_0',
+                                      'S2C_11SKB_20260722_0', 'S2A_11SKB_20260701_0']),
+        'satellite_sun': (122, 66), 'rock': (.300, .283, .258), 'rivers': {'Merced': 17},
+        'falls': {'Upper Yosemite Fall': 11, 'Lower Yosemite Fall': 10, 'Bridalveil Fall': 11, 'Vernal Fall': 22,
+                  'Nevada Fall': 17, 'Illilouette Fall': 9, 'Sentinel Fall': 4},
+    },
+    'canyon': {
+        'name': 'Grand Canyon', 'lon': -112.118, 'lat': 36.088, 'cells': (6144, 4608), 'lowest': 650.0,
+        'lidar': [('AZ_GrandCanyonNP_2019_B19', 12, x, y) for x in (39, 40) for y in (399, 400, 401)]
+        + [('AZ_NWGrandCanyonNP_D25', 12, *tile) for tile in ((39, 400), (39, 401), (40, 400))]
+        + [('AZ_NorthCentral_B23', 12, x, 399) for x in (39, 40)],
+        'scenes': ('12/S', '2026/6', ['S2B_12SUF_20260605_0', 'S2B_12SUE_20260605_0', 'S2C_12SUF_20260610_0',
+                                      'S2C_12SUE_20260610_0']),
+        'satellite_sun': (118, 72), 'rock': (.330, .215, .150), 'rivers': {'Colorado': 80},
+        'falls': {}, 'dry': True,
+    },
+}
+ID = sys.argv[1]
+PLACE = PLACES[ID]
+WORK = Path(sys.argv[2] if len(sys.argv) > 2 else '/tmp/bake') / ID
+OUT = Path(__file__).resolve().parents[2] / 'public/world/places' / ID
+DRY = PLACE.get('dry', False)
+LON, LAT = PLACE['lon'], PLACE['lat']
+WIDTH, HEIGHT = PLACE['cells']
 CELL = 2.0
 # The low sun of a summer afternoon lights El Capitan and the valley walls.
 SUN_AZIMUTH, SUN_ELEVATION = math.radians(248), math.radians(34)
-SENTINEL_AZIMUTH, SENTINEL_ELEVATION = math.radians(122), math.radians(66)
-MIN_HEIGHT, HEIGHT_STEP = 1100.0, 0.05
+SENTINEL_AZIMUTH, SENTINEL_ELEVATION = (math.radians(a) for a in PLACE['satellite_sun'])
+MIN_HEIGHT, HEIGHT_STEP = PLACE['lowest'], 0.05
 TREE_STEP = 7.5
 
 _e2 = 0.00669437999014
@@ -55,19 +79,19 @@ def cached(name, make):
 
 def lidar():
     base = ('/vsicurl/https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1m/Projects/'
-            'CA_YosemiteNP_2019_D19/TIFF/USGS_1M_11_x%dy%d_CA_YosemiteNP_2019_D19.tif')
+            '{0}/TIFF/USGS_1M_{1}_x{2}y{3}_{0}.tif')
     target = from_bounds(WEST, SOUTH, EAST, NORTH, WIDTH, HEIGHT)
 
     def read(tile):
         part = np.full((HEIGHT, WIDTH), np.nan, 'f4')
-        with rasterio.open(base % tile) as source:
+        with rasterio.open(base.format(*tile)) as source:
             reproject(rasterio.band(source, 1), part, dst_transform=target, dst_crs='EPSG:4326',
                       dst_nodata=np.nan, resampling=Resampling.average)
         return part
     with ThreadPoolExecutor(4) as pool:
-        parts = list(pool.map(read, [(26, 418), (26, 419), (27, 418), (27, 419)]))
+        parts = list(pool.map(read, PLACE['lidar']))
     height = np.nanmean(np.stack(parts), 0)
-    assert not np.isnan(height).any(), 'The lidar tiles do not cover the whole area.'
+    print('lidar covers', 1 - np.isnan(height).mean())
     return height
 
 
@@ -92,15 +116,14 @@ def border():
 
 
 def sentinel():
-    base = '/vsicurl/https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/11/S/KB/2026/7/'
-    days = ['S2B_11SKB_20260704_0_L2A', 'S2B_11SKB_20260724_0_L2A', 'S2C_11SKB_20260712_0_L2A',
-            'S2C_11SKB_20260722_0_L2A', 'S2A_11SKB_20260701_0_L2A']
+    zone, month, days = PLACE['scenes']
     shape = (HEIGHT // 4, WIDTH // 4)
     target = from_bounds(WEST, SOUTH, EAST, NORTH, shape[1], shape[0])
 
     def read(job):
         band = np.zeros(shape, 'f4')
-        with rasterio.open(f'{base}{job[0]}/{job[1]}.tif') as source:
+        with rasterio.open('/vsicurl/https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/'
+                           f'{zone}/{job[0][7:9]}/{month}/{job[0]}_L2A/{job[1]}.tif') as source:
             reproject(rasterio.band(source, 1), band, dst_transform=target, dst_crs='EPSG:4326',
                       resampling=Resampling.cubic)
         return band
@@ -108,9 +131,14 @@ def sentinel():
     with ThreadPoolExecutor(10) as pool:
         bands = list(pool.map(read, jobs))
     scenes = [np.stack(bands[i:i + 4]) for i in range(0, len(bands), 4)]
-    scenes = [scene for scene in scenes if (scene[0] > 0).mean() > .97]
+    if not DRY:
+        scenes = [scene for scene in scenes if (scene[0] > 0).mean() > .97]
     print(len(scenes), 'clear Sentinel-2 scenes')
-    return np.median(np.stack(scenes), 0) / 10000
+    stack = np.stack(scenes)
+    stack[np.broadcast_to(stack[:, :1] <= 0, stack.shape)] = np.nan
+    colour = np.nanmedian(stack, 0) / 10000
+    assert not np.isnan(colour).any(), 'The satellite scenes do not cover the whole area.'
+    return colour
 
 
 def overture(theme, kind):
@@ -202,17 +230,13 @@ def grow(image, factor, order=1):
     return np.asarray(pil)
 
 
-FALLS = {'Upper Yosemite Fall': 11, 'Lower Yosemite Fall': 10, 'Bridalveil Fall': 11,
-         'Vernal Fall': 22, 'Nevada Fall': 17, 'Illilouette Fall': 9, 'Sentinel Fall': 4}
-
-
 def waterfalls(rows, names, height):
     """Follow each mapped stream over its mapped fall and keep the steep stretch."""
     from shapely.geometry import LineString, Point
     streams = [LineString(pixels(r['geometry'].coords)) for r in rows if r['geometry'].geom_type == 'LineString']
     falls = []
     for row in rows:
-        wide = FALLS.get(names(row))
+        wide = PLACE['falls'].get(names(row))
         if not wide or row['geometry'].geom_type != 'Point':
             continue
         point = Point(pixels(row['geometry'].coords)[0])
@@ -253,6 +277,12 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     height = cached('lidar.npy', lidar)
     edge = grow(cached('border.npy', border), 8)
+    missing = np.isnan(height)
+    assert missing.mean() < .05, 'The lidar tiles do not cover the area.'
+    if missing.any():
+        # Fill the gaps from the coarser terrain, shifted to meet the lidar around them.
+        nearest = ndi.distance_transform_edt(missing, return_distances=False, return_indices=True)
+        height = np.where(missing, edge + ndi.gaussian_filter((height - edge)[tuple(nearest)], 12), height)
     y, x = np.mgrid[0:HEIGHT, 0:WIDTH].astype('f4')
     inset = np.minimum(np.minimum(x, WIDTH - 1 - x), np.minimum(y, HEIGHT - 1 - y)) * CELL
     blend = np.clip((inset - 30) / 330, 0, 1)
@@ -261,7 +291,8 @@ def main():
 
     water_rows = [r for r in overture('base', 'water')]
     names = lambda r: ((r.get('names') or {}).get('primary') or '')
-    river_width = lambda r: 17 if 'Merced' in names(r) else {'river': 14, 'stream': 3}.get(r['class'], 0)
+    wide_river = lambda r: next((width for name, width in PLACE['rivers'].items() if name in names(r)), 0)
+    river_width = lambda r: wide_river(r) or {'river': 14, 'stream': 0 if DRY else 3}.get(r['class'], 0)
     river = draw([r for r in water_rows if r['class'] not in ('waterfall',)], river_width)
     print('named water:', sorted({names(r) for r in water_rows if names(r)}))
     roads = overture('transportation', 'segment')
@@ -288,13 +319,17 @@ def main():
     visible = colour[:3].mean(0)
     trust = np.clip((ndi.gaussian_filter(light, 1.2) - .22) / .35, 0, 1)
     flat = colour[:3] / np.maximum(light, .3) * .78
-    rock = np.array([.300, .283, .258])[:, None, None]
+    rock = np.array(PLACE['rock'])[:, None, None]
     flat = flat * trust + rock * (1 - trust)
 
     green_cover = np.clip((ndvi - .30) / .30, 0, 1)
     dark = np.clip((.074 - visible / np.maximum(light, .4)) / .026, 0, 1)
     forest = green_cover * dark * np.clip((1.75 - steep) / .7, 0, 1)
     meadow = np.clip((ndvi - .24) / .18, 0, 1) * (1 - dark) * np.clip((.22 - steep) / .12, 0, 1)
+    if DRY:
+        # Desert scrub is thin and pale: junipers on the rims, brush on the benches, cottonwoods by the creeks.
+        forest = np.clip((ndvi - .13) / .30, 0, 1) * np.clip((1.3 - steep) / .6, 0, 1) * .8
+        meadow = np.zeros_like(meadow)
     print('forest share', forest.mean().round(3), 'meadow share', meadow.mean().round(3))
 
     # Place trees where the satellite sees forest, thinned beside roads, houses and water.
@@ -318,6 +353,12 @@ def main():
     near_meadow = ndi.gaussian_filter(meadow, 6)[iy // 4, ix // 4]
     oak = rng.random(tx.size) < floor * np.clip(near_meadow * 2.4, .05, .55)
     tall[oak] = np.clip(tall[oak] * .5, 8, 19)
+    if DRY:
+        rim = np.clip((ground - 1750) / 250, 0, 1)
+        lush = np.clip((ndvi[iy // 4, ix // 4] - .30) / .2, 0, 1)
+        oak = rng.random(tx.size) < 1 - .55 * rim
+        tall = np.where(oak, 1.3 + 3.0 * rim + 7 * lush * (1 - rim), 4 + 11 * lush) * np.clip(rng.lognormal(-.05, .3, tx.size), .5, 1.8)
+        tall = np.maximum(tall, 1.05)
     print(tx.size, 'trees,', oak.sum(), 'oaks')
 
     # Raise a surface with crowns for the shadows that trees throw.
@@ -372,7 +413,7 @@ def main():
     order = np.lexsort((rng.random(tx.size), row * cols + column))
     record[order].astype('<u2').tofile(OUT / 'trees.bin')
     (OUT / 'place.json').write_text(json.dumps({
-        'name': 'Yosemite Valley', 'lat': LAT, 'lon': LON, 'west': WEST, 'south': SOUTH, 'east': EAST, 'north': NORTH,
+        'name': PLACE['name'], 'layered': DRY, 'lat': LAT, 'lon': LON, 'west': WEST, 'south': SOUTH, 'east': EAST, 'north': NORTH,
         'width': WIDTH * CELL, 'height': HEIGHT * CELL, 'minHeight': MIN_HEIGHT, 'heightStep': HEIGHT_STEP,
         'sunAzimuth': SUN_AZIMUTH, 'sunElevation': SUN_ELEVATION, 'trees': int(tx.size), 'treeCell': cell,
         'falls': waterfalls(water_rows, names, height),

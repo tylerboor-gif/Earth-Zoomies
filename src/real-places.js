@@ -8,9 +8,12 @@ import { regionAt } from './live-ground/recipe.js'
 import { blockShaders, fallShaders, grassShaders, groundShaders, skyShaders, treeShaders } from './real-place-shaders.js'
 
 // Hand-prepared real places, drawn from public survey data instead of a photo
-// draped over a coarse mesh. tools/places/bake_yosemite.py makes the files.
+// draped over a coarse mesh. tools/places/bake_place.py makes the files.
 const BASE = `${import.meta.env?.BASE_URL ?? './'}world/places/`
-const PLACES = [{ id: 'yosemite', west: -119.6617, south: 37.7027, east: -119.5223, north: 37.7673 }]
+const PLACES = [
+  { id: 'yosemite', west: -119.6617, south: 37.7027, east: -119.5223, north: 37.7673 },
+  { id: 'canyon', west: -112.1862, south: 36.0465, east: -112.0498, north: 36.1295 },
+]
 const LOAD_WITHIN = 22000
 const DROP_BEYOND = 45000
 const DRAW_BELOW = 60000
@@ -443,6 +446,7 @@ export class PlaceScene {
       u_time: seconds,
       u_edge: () => this.place.far ? 6 : 1,
       u_live: () => this.place.live ? 1 : 0,
+      u_layered: () => this.place.layered ? 1 : 0,
       u_hole: () => this.hole,
       u_near: () => this.near,
       ...Object.fromEntries(Object.entries({ ...this.textures, ...this.shared.textures }).map(([name, value]) => [`u_${name}`, () => value])),
@@ -920,6 +924,13 @@ export class RealPlaces {
   /** True while a prepared or live place is on screen, so the globe can match its light. */
   get visible() {
     return Boolean(this.current?.view?.show || this.live.near?.view.show || this.live.far?.view.show)
+  }
+
+  /** West, south, east and north in degrees of the prepared place on show. */
+  get surveyedArea() {
+    if (!this.current?.view?.show) return
+    const { west, south, east, north } = this.current.view.place
+    return [west, south, east, north]
   }
 
   /** True where the globe under the player is hidden. */

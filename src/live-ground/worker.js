@@ -43,9 +43,6 @@ async function download(url, type) {
   }
 }
 
-const steps = {}
-let mark = 0
-const step = name => { const now = performance.now(); if (name) steps[name] = Math.round(now - mark); mark = now } // TIMING
 const sheet = size => {
   const canvas = new OffscreenCanvas(size, size)
   return canvas.getContext('2d', { willReadFrequently: true })
@@ -336,7 +333,6 @@ function finish(place, heights, plants, relief, light, cover, colour) {
 }
 
 async function build({ place, urls, budget }) {
-  step() // TIMING
   const middle = { zoom: DETAIL_ZOOM, tiles: [] }
   const n = 2 ** DETAIL_ZOOM
   const cx = Math.floor(mercatorX(place.lon) * n), cy = Math.floor(mercatorY(place.lat) * n)
@@ -345,9 +341,7 @@ async function build({ place, urls, budget }) {
     loadHeights(place, urls.heights), loadPhoto(place, urls.photo),
     loadMaps(place, urls.maps, MAP_ZOOM), loadMaps(place, urls.maps, DETAIL_ZOOM, middle.tiles),
   ])
-  step('load') // TIMING
   const { cover, kinds, roofs } = drawMaps(place, maps, detail)
-  step('draw') // TIMING
   const coverAt = (u, v) => (Math.min(COVER - 1, Math.floor(v * COVER)) * COVER + Math.min(COVER - 1, Math.floor(u * COVER))) * 4
 
   const calm = new Float32Array(CELLS * CELLS)
@@ -358,12 +352,9 @@ async function build({ place, urls, budget }) {
     }
   }
   flatten(place, photo, heights)
-  step('flat') // TIMING
   const relief = reliefMap(place, heights, calm)
-  step('relief') // TIMING
   const bare = lightMap(place, heights, new Float32Array(CELLS * CELLS))
 
-  step('light') // TIMING
   const sample = (u, v) => {
     const at = coverAt(u, v)
     if (cover[at] > 60 || cover[at + 1] > 100 || roofs[at] + roofs[at + 4] + roofs[Math.max(0, at - 4)] > 40) return undefined
@@ -380,7 +371,6 @@ async function build({ place, urls, budget }) {
   }
   const { trees, farTrees } = plantTrees(place, sample, budget)
 
-  step('trees') // TIMING
   // The shade under the trees, from where they really stand.
   const canopy = new Float32Array(CELLS * CELLS)
   for (let i = 0; i < trees.length; i += 4) {
@@ -390,10 +380,8 @@ async function build({ place, urls, budget }) {
   }
   for (let i = 0; i < canopy.length; i++) canopy[i] = Math.min(1, canopy[i])
   const light = lightMap(place, heights, blur(canopy, CELLS, 1))
-  step('light2') // TIMING
   const blocks = buildBlocks(place, maps, detail, heights)
 
-  step('blocks') // TIMING
   // Alpha says how built-up the ground is, so town ground can look paved.
   for (let i = 0; i < cover.length; i += 4) cover[i + 3] = 255 - kinds[i + 1]
   return finish(place, heights, { trees, farTrees, blocks }, relief, light, cover, photo)
@@ -406,7 +394,6 @@ self.onmessage = async ({ data }) => {
     result.seconds = (performance.now() - started) / 1000
     const transfer = [result.levels, result.trees, result.farTrees, ...Object.values(result.sheets).map(({ data: bytes }) => bytes),
       ...(result.blocks ? [result.blocks.vertices, result.blocks.indices] : [])].map(array => array.buffer)
-    result.steps = steps // TIMING
     self.postMessage({ id: data.id, result }, transfer)
   } catch (error) {
     self.postMessage({ id: data.id, error: error.message })

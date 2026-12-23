@@ -161,6 +161,16 @@ export class CityBuildings {
     this.nextUpdate = 0
   }
 
+  /** Leave roads and trails out where a prepared place draws its own. */
+  setPaved(area) {
+    const [west, south, east, north] = (area ?? [0, 0, 0, 0]).map(value => value * Math.PI / 180)
+    const { paved } = this.layer
+    paved.x = west
+    paved.y = south
+    paved.z = east
+    paved.w = north
+  }
+
   setPhotoCoverage(regions) {
     const key = regions.join('|')
     if (key === this.coverageKey) return

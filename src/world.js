@@ -1096,6 +1096,7 @@ export class EarthWorld {
     this.scene.screenSpaceCameraController.enableCollisionDetection = !this.places.standsOn(lat, lon)
     this.buildings.update(lat, lon, height)
     this.places.setStreets(this.buildings.drawnArea)
+    this.buildings.setPaved(this.places.surveyedArea)
     this.shineSun(lat, lon, height)
     if (this.google.active) {
       const now = performance.now()

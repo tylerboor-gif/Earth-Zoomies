@@ -3,8 +3,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { PlaceHeights, RealPlaces } from '../src/real-places.js'
 
-const folder = new URL('../public/world/places/yosemite/', import.meta.url)
-const place = JSON.parse(readFileSync(new URL('place.json', folder)))
+const folderOf = id => new URL(`../public/world/places/${id}/`, import.meta.url)
+const placeOf = id => JSON.parse(readFileSync(new URL('place.json', folderOf(id))))
+const place = placeOf('yosemite')
 
 test('surveyed heights interpolate between samples and stop at the border', () => {
   const small = { west: 0, east: 1, south: 0, north: 1, width: 8, height: 8, minHeight: 100, heightStep: .5 }
@@ -25,8 +26,17 @@ test('Yosemite is found only near Yosemite', () => {
   assert.equal(places.ground(place.lat, place.lon), undefined)
 })
 
-test('the packed trees are complete and sorted by cell', () => {
-  const bytes = readFileSync(new URL('trees.bin', folder))
+test('each prepared place is found inside its own borders', () => {
+  const places = new RealPlaces({})
+  for (const id of ['yosemite', 'canyon']) {
+    const { west, east, south, north } = placeOf(id)
+    for (const lat of [south + .001, north - .001]) for (const lon of [west + .001, east - .001]) assert.equal(places.placeNear(lat, lon, 1)?.id, id)
+  }
+})
+
+for (const id of ['yosemite', 'canyon']) test(`the packed trees of ${id} are complete and sorted by cell`, () => {
+  const place = placeOf(id)
+  const bytes = readFileSync(new URL('trees.bin', folderOf(id)))
   const trees = new Uint16Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length))
   assert.equal(trees.length, place.trees * 4)
   const columns = place.width / place.treeCell, rows = place.height / place.treeCell

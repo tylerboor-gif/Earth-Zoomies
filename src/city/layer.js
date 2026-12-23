@@ -23,6 +23,8 @@ export class StreetLayer {
     this.sun = sun
     this.tiles = new Set()
     this.photoRegions = Array.from({ length: 3 }, () => Array.from({ length: 4 }, () => new Cartesian4()))
+    // A prepared place paints its own roads on its surveyed ground.
+    this.paved = new Cartesian4()
     this.shadowReach = 0
     this.clock = performance.now()
   }
@@ -80,7 +82,7 @@ export class StreetLayer {
         u_ground: () => draw.ground, u_atlasMap: () => draw.atlas, u_atlas: () => this.roofTexture ?? context.defaultTexture,
         u_atlasReady: () => this.roofTexture ? 1 : 0, u_shadows: () => this.shadowReach,
         u_surfaces: () => this.surfaces ?? context.defaultTexture,
-        u_photoA: () => this.photoRegions[0], u_photoB: () => this.photoRegions[1], u_photoC: () => this.photoRegions[2],
+        u_paved: () => this.paved, u_photoA: () => this.photoRegions[0], u_photoB: () => this.photoRegions[1], u_photoC: () => this.photoRegions[2],
       },
     })
     tile.mesh = undefined

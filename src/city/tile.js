@@ -799,6 +799,8 @@ function street(mesh, line, { width, shoulder, lift, raised, colour, role }, gro
         const x = point[0] + n.x * half * side, y = point[1] + n.y * half * side
         return [x, y, level(x, y, s)]
       }
+      // Maps also trace climbing routes and stairs up cliffs.
+      if (role === 4 && Math.abs(groundAt(...p) - groundAt(...q)) > distance / pieces * .6) continue
       const corners = [edge(p, n0, 1, s0), edge(p, n0, -1, s0), edge(q, n1, -1, s1), edge(q, n1, 1, s1)]
       const start = mesh.count
       corners.forEach((corner, k) => mesh.vertex(corner, k === 0 || k === 3 ? -half : half, k < 2 ? s0 : s1, width / 2, shoulder, colour, [0, 0, 1], 30 + role))
