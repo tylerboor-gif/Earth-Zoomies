@@ -1203,7 +1203,8 @@ export class EarthWorld {
       Matrix4.multiplyByPointAsVector(this.inverseFrame, this.rolledUp, this.cameraViewPosition)
       toPilot(this.cameraViewPosition, this.pilotView.up)
       this.pilotView.fov = verticalFovDeg
-      this.pilotView.obscured = this.cameraRange < 1.35 || terrainView > 2
+      // The camera frame already rides on any coarse terrain, so the flyer stays in view while it refines.
+      this.pilotView.obscured = this.cameraRange < 1.35
     }
     if (this.realm) {
       let pilot = null
