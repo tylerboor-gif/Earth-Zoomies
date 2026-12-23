@@ -663,7 +663,8 @@ function updateHUD() {
   const scale = flight.travelTimeScale
   const travel = scale > 1.05 ? ` · ${Number(scale.toFixed(1))}× travel` : ''
   byId('mach').textContent = `Mach ${flight.mach.toFixed(2)}${travel}`
-  const crashLabel = flight.crashStyle === 'superhero'
+  const crashLabel = flight.impactKind === 'water' ? (flight.submerged > 0 ? 'Underwater' : 'Skipping')
+    : flight.crashStyle === 'superhero'
     ? (flight.crashPhase === 'recovering' ? 'Rising' : 'Superhero landing')
     : (flight.crashPhase === 'stunned' ? 'Crumpled' : flight.crashPhase === 'rebound' ? 'Ragdoll' : 'Recovering')
   const labels = { drop: 'Free fall', crash: crashLabel, ground: 'On foot', jump: 'Jumping', flight: 'In flight' }
@@ -671,7 +672,9 @@ function updateHUD() {
     ? 'Hypersonic'
     : flight.mode === 'flight' && flight.mach >= 1
       ? 'Supersonic'
-      : labels[flight.mode]
+      : flight.mode === 'flight' && flight.overWater && flight.speed < 12 && flight.altitude - flight.ground < 4
+        ? 'Hovering'
+        : labels[flight.mode]
   byId('flight-mode').textContent = mode
   const view = state.camera === 'first' ? 'First person' : 'Chase camera'
   byId('camera-mode').textContent = state.cruiseSpeed === null ? view : `${view} · Cruise hold`
@@ -698,7 +701,8 @@ function updateHUD() {
 
 function animate(now) {
   if (!world) return
-  const dt = Math.min(.4, Math.max(0, (now - (lastTick || now)) / 1000))
+  // A long stall slows time for a moment instead of throwing him across the map.
+  const dt = Math.min(.1, Math.max(0, (now - (lastTick || now)) / 1000))
   lastTick = now
   requestAnimationFrame(animate)
   if (state.screen === 'welcome') {
@@ -726,13 +730,15 @@ function animate(now) {
       brake, jump: pressed('Space'), jumpPressed, ascend: pressed('Space'), descend: pressed('KeyC'),
       cruiseSpeed: state.cruiseSpeed,
       landingStyle: settings['superhero-landing'] ? 'superhero' : 'ragdoll',
+      isWater: overWater,
     }, sampleLandingSurface, traceBuildings, resolveBuildingInterior)
     const crossing = world.advanceWonder(previous, flight)
     jumpPressed = false
     state.lookImpulse *= Math.exp(-dt * 5)
     const headingError = flight.heading - (flight.travelHeading ?? flight.heading)
     const turn = Math.atan2(Math.sin(headingError), Math.cos(headingError))
-    const bank = flight.mode === 'flight' ? turn * .56 + flight.sideSpeed / (20 + flight.speed) * .55
+    // Lean with the turn itself, so the horizon tips as soon as he starts to carve.
+    const bank = flight.mode === 'flight' ? turn * .34 + flight.turnRate * (.12 + .26 * Math.min(1, flight.speed / 160)) + strafeInput * .10
       : strafeInput * .10
     const bankTarget = Math.max(-.68, Math.min(.68, bank + state.lookImpulse))
     state.bank += (bankTarget - state.bank) * (1 - Math.exp(-dt * 6))
@@ -771,13 +777,14 @@ function animate(now) {
       if (flight.mode === 'crash' && flight.crashStyle === 'superhero' && flight.impactKind !== 'wall') {
         announce(`Superhero landing · ${speed} ${unit}`, 2.6)
       } else {
-        const kind = flight.impactKind === 'wall' ? 'Wall splat' : flight.mode === 'crash' ? 'Ragdoll wipeout' : 'Hard landing'
+        const kind = flight.impactKind === 'water' ? (flight.submerged > 0 ? 'Cannonball' : 'Skipping stone') : flight.impactKind === 'wall' ? 'Wall splat' : flight.mode === 'crash' ? 'Ragdoll wipeout' : 'Hard landing'
         announce(`${kind} · ${speed} ${unit} · Suit wear ${number.format(flight.wear * 100)}%`, 3.2)
       }
     }
-    if (flight.crashPhase !== lastCrashPhase && flight.crashPhase === 'stunned' && flight.crashStyle !== 'superhero') {
+    if (flight.crashPhase !== lastCrashPhase && flight.crashPhase === 'stunned' && flight.crashStyle !== 'superhero' && (flight.impactKind !== 'water' || flight.ragdollBounces)) {
       const bounces = flight.ragdollBounces
-      announce(bounces > 0 ? `Crumpled after ${bounces} ${bounces === 1 ? 'bounce' : 'bounces'} · Shaking it off…` : 'Crumpled · Shaking it off…', 1.7)
+      if (flight.impactKind === 'water') announce(`${bounces} ${bounces === 1 ? 'skip' : 'skips'}, then under`, 2)
+      else announce(bounces > 0 ? `Crumpled after ${bounces} ${bounces === 1 ? 'bounce' : 'bounces'} · Shaking it off…` : 'Crumpled · Shaking it off…', 1.7)
     }
     if (crossing) announceWonderCrossing(crossing)
     lastImpact = flight.impactCount
@@ -814,6 +821,8 @@ function animate(now) {
       travelPitch: flight.travelPitch, verticalSpeed: flight.verticalSpeed, launchProgress: flight.launchProgress,
       turnRate: flight.turnRate, forwardSpeed: flight.forwardSpeed, sideSpeed: flight.sideSpeed,
       groundSpeed: flight.groundSpeed, heightAboveSurface: Math.max(0, flight.altitude - flight.ground),
+      overWater: flight.overWater, submerged: flight.submerged > 0, splash: flight.splash, splashCount: flight.splashCount,
+      travelHeading: flight.travelHeading, travelScale: flight.travelTimeScale,
       pilotView: world.pilotView,
       worldView: world.worldView,
       suburbTiles: world.getSuburbTiles(),
@@ -834,7 +843,22 @@ function animate(now) {
   }
 }
 
+// The flight model asks about the same spot several times a frame.
+const waterProbe = { lat: NaN, lon: NaN, clock: -1, level: undefined }
+function waterLevel(lat, lon) {
+  if (Math.abs(lat - waterProbe.lat) > 4e-6 || Math.abs(lon - waterProbe.lon) > 4e-6 || waterProbe.clock !== lastTick) {
+    Object.assign(waterProbe, { lat, lon, clock: lastTick, level: flight.altitude - flight.ground < 400 ? world.waterLevel(lat, lon, flight.altitude) : undefined })
+  }
+  return waterProbe.level
+}
+
+function overWater(lat, lon) {
+  return waterLevel(lat, lon) !== undefined
+}
+
 function sampleLandingSurface(lat, lon) {
+  const water = waterLevel(lat, lon)
+  if (water !== undefined) return water
   const terrain = world.getGround(lat, lon)
   const roof = world.getBuildingRoof?.(lat, lon, flight.altitude)
   return Number.isFinite(roof) ? Math.max(roof, terrain ?? -Infinity) : terrain

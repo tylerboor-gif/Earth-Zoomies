@@ -16,6 +16,8 @@ const LAUNCH_DURATION = 0.72;
 const WALL_SKIN = 0.48;
 const WALL_REARM_DISTANCE = 1.8;
 const MOTION_EPSILON = 1e-7;
+const HOVER_HEIGHT = 1.15; // how far his boots stay off the water
+const SPLASH_SPEED = 14; // falling faster than this breaks the surface
 
 const atmosphere = [
   [0, 288.15, 1.225],
@@ -203,6 +205,7 @@ export class Flight {
     this.secondBoomCount = 0;
     this.boomTier = 0;
     this.impactCount = 0;
+    this.splashCount = 0;
     this.drop(options);
   }
 
@@ -250,6 +253,10 @@ export class Flight {
     this.launchProgress = 0;
     this.boostKick = 0;
     this.boostHeld = false;
+    this.overWater = false;
+    this.submerged = 0;
+    this.splash = 0;
+    this.hoverTime = 0;
     this.softDrop = soft;
     this.cinematicDrop = cinematic && !soft && this.mode === 'drop';
     this.dropDrift = 0;
@@ -324,6 +331,7 @@ export class Flight {
     this.#recoverInterior(resolveInterior);
     let jumpPressed = input.jumpPressed ?? (input.jump && !this.jumpHeld);
     this.jumpHeld = Boolean(input.jump);
+    this.overWater = Boolean(input.isWater?.(this.lat, this.lon));
 
     // Limit catch-up after leaving the tab and use short substeps near landing.
     const frame = Math.min(dt, 0.4);
@@ -359,7 +367,12 @@ export class Flight {
     if (this.mode !== 'flight') this.turnRate = 0;
     if (this.wallContacts.length) this.wallContacts = this.wallContacts.filter(wall => nearWall(this, wall));
 
-    if (wasGrounded) this.#controlGround(dt, input.run, forward, strafe, jumpPressed && canMove);
+    if (this.submerged > 0) {
+      this.#holdUnder(dt);
+      return;
+    }
+    if (wasGrounded && this.overWater) this.#hover(3);
+    else if (wasGrounded) this.#controlGround(dt, input.run, forward, strafe, jumpPressed && canMove);
     else if (this.mode === 'jump' && jumpPressed && canMove) this.#launch();
     if (dropping) {
       // A roof can stream in mid-drop. Use its current height before computing the flare.
@@ -378,8 +391,9 @@ export class Flight {
     // Time compression applies to both directions of travel only when there
     // is room to maneuver and the pilot is moving beyond precision speed.
     const clearance = oldAltitude - (Number.isFinite(height) ? height : oldGround);
-    const clearanceBlend = smoothRamp(clearance, 14, 230);
-    const speedBlend = smoothRamp(Math.hypot(horizontalSpeed, this.verticalSpeed), 18, 230);
+    // It belongs to long hauls up high. Lower down it would drain the speed out of every swoop.
+    const clearanceBlend = smoothRamp(clearance, 1200, 6500);
+    const speedBlend = smoothRamp(Math.hypot(horizontalSpeed, this.verticalSpeed), 180, 600);
     const flightScale = this.mode === 'flight' ? 1 + (FLIGHT_TIME_SCALE - 1) * clearanceBlend * speedBlend : 1;
     const arcRatio = EARTH_RADIUS / (EARTH_RADIUS + Math.max(0, this.altitude));
     this.groundSpeed = horizontalSpeed * arcRatio;
@@ -408,7 +422,10 @@ export class Flight {
       if (this.altitude >= MAX_ALTITUDE) this.verticalSpeed = Math.min(0, this.verticalSpeed);
 
       if (this.altitude <= this.ground + GROUND_EPSILON && (this.verticalSpeed <= 0 || this.altitude < this.ground)) {
-        if (this.mode === 'crash') {
+        if (this.mode === 'crash' && input.isWater?.(this.lat, this.lon)) {
+          this.altitude = this.ground;
+          this.#skip();
+        } else if (this.mode === 'crash') {
           this.altitude = this.ground;
           const restitution = this.crashStyle === 'ragdoll' ? 0.56 : this.crashStyle === 'superhero' ? 0 : 0.24;
           if (this.verticalSpeed < -1.9 && restitution > 0) {
@@ -425,12 +442,14 @@ export class Flight {
           const slope = travel > 0.01 ? rise / Math.hypot(rise, travel) : 0;
           // The normal velocity drives the impact. A shallow flying touchdown can also scrape at speed.
           const traction = this.mode === 'flight' ? Math.max(slope, 0.07) : slope;
-          this.#land(Math.hypot(Math.max(0, -this.verticalSpeed), this.groundSpeed / arcRatio * traction), cinematicFall, input.landingStyle);
+          const impactSpeed = Math.hypot(Math.max(0, -this.verticalSpeed), this.groundSpeed / arcRatio * traction);
+          if (input.isWater?.(this.lat, this.lon)) this.#meetWater(impactSpeed);
+          else this.#land(impactSpeed, cinematicFall, input.landingStyle);
         }
       }
     }
 
-    if (crashing && this.crashProgress >= 1) {
+    if (crashing && this.mode === 'crash' && this.crashProgress >= 1) {
       this.crashPhase = null;
       if (this.altitude <= this.ground + GROUND_EPSILON) {
         this.mode = 'ground';
@@ -646,6 +665,8 @@ export class Flight {
 
   #controlCrash(dt) {
     this.crashProgress = Math.min(1, this.crashProgress + dt / this.crashDuration);
+    // Skipping across water lasts as long as the speed does.
+    if (this.impactKind === 'water') this.crashProgress = Math.min(this.crashProgress, 0.4);
     if (this.crashStyle === 'superhero') {
       this.crashPhase = this.crashProgress < 0.2 ? 'rebound' : this.crashProgress < 0.68 ? 'stunned' : 'recovering';
       this.forwardSpeed = approach(this.forwardSpeed, 0, 48 * dt);
@@ -693,25 +714,32 @@ export class Flight {
   #controlFlight(dt, input, forward, strafe) {
     const nearSurface = Math.max(0, this.altitude - this.ground);
     const thinnerAir = 1 - Math.exp(-Math.max(0, this.altitude) / 12500);
-    const cruise = 540 + 280 * thinnerAir;
+    // Low down, plain forward settles at a speed he can steer between buildings.
+    const cruise = 150 + 390 * smoothRamp(nearSurface, 90, 2600) + 280 * thinnerAir;
     const boost = 2120 + 2280 * thinnerAir;
     this.launchProgress = 1 - Math.max(0, this.launchGrace) / LAUNCH_DURATION;
     const launchBlend = 0.55 + 0.45 * this.launchProgress;
     const speed = Math.hypot(this.forwardSpeed, this.sideSpeed);
     // At speed, A and D carve a turn instead of sliding sideways.
-    const carve = strafe * smoothRamp(this.forwardSpeed, 45, 170) * (0.24 + 0.62 / (1 + speed / 320));
+    const carve = strafe * smoothRamp(this.forwardSpeed, 14, 80) * (0.26 + 0.84 / (1 + speed / 260));
     if (!input.brake) this.heading = headingAngle(this.heading + carve * dt);
     const steeringResponse = 1 - Math.exp(-dt * (2.9 + 4.6 / (1 + speed / 90)));
     const turnLimit = 0.46 + 2.9 / (1 + speed / 130);
-    const turn = clamp(headingDifference(this.heading, this.steeringHeading) * steeringResponse, -turnLimit * dt, turnLimit * dt);
+    // He has to roll into a turn before it bites.
+    const wantedTurn = clamp(headingDifference(this.heading, this.steeringHeading) * steeringResponse / dt, -turnLimit, turnLimit);
+    this.turnRate += (wantedTurn - this.turnRate) * (1 - Math.exp(-dt * 13));
+    const turn = this.turnRate * dt;
     this.steeringHeading = headingAngle(this.steeringHeading + turn);
-    this.turnRate = turn / dt;
+    // Turning points him somewhere new, but he is still travelling the old way until the air catches him.
+    const oldForward = this.forwardSpeed;
+    this.forwardSpeed = oldForward * Math.cos(turn) + this.sideSpeed * Math.sin(turn);
+    this.sideSpeed = this.sideSpeed * Math.cos(turn) - oldForward * Math.sin(turn);
     const pitchStep = (this.pitch - this.steeringPitch) * steeringResponse;
     this.steeringPitch += clamp(pitchStep, -turnLimit * 0.9 * dt, turnLimit * 0.9 * dt);
 
     const boosting = Boolean(input.run) && forward > 0 && !input.brake && this.launchProgress > 0.6;
-    if (boosting && !this.boostHeld && speed > 60) this.boostKick = 1;
-    this.boostHeld = boosting && speed > 60;
+    if (boosting && !this.boostHeld && speed > 25) this.boostKick = 1;
+    this.boostHeld = boosting && speed > 25;
     this.boostKick *= Math.exp(-dt * 2.4);
     if (this.boostKick < 0.01) this.boostKick = 0;
 
@@ -730,19 +758,29 @@ export class Flight {
         const afterburner = smoothRamp(speed, 330, 920);
         // Boost lands as a shove, then settles into a steady climb in speed.
         const shove = this.boostKick * 95 * (1 - 0.6 * smoothRamp(speed, 500, 1500));
-        const acceleration = (input.run ? 20 + 104 * ready + 175 * afterburner + shove : 9 + 46 * ready) * launchBlend;
-        this.forwardSpeed = approach(this.forwardSpeed, target, acceleration * dt);
+        const acceleration = (input.run ? 44 + 90 * ready + 175 * afterburner + shove : 30 + 26 * ready) * launchBlend;
+        // Speed from a dive or a boost bleeds away slowly, so a swoop carries through.
+        const bleed = 5 + 0.13 * Math.max(0, this.forwardSpeed - target);
+        this.forwardSpeed = approach(this.forwardSpeed, target, (this.forwardSpeed > target ? bleed : acceleration) * dt);
       } else if (forward < 0) {
         this.forwardSpeed = approach(this.forwardSpeed, forward * 12, (16 + Math.abs(this.forwardSpeed) * 0.85) * dt);
       } else if (!this.waitForThrottleRelease && Number.isFinite(input.cruiseSpeed)) {
         this.forwardSpeed = approach(this.forwardSpeed, clamp(input.cruiseSpeed, 0, boost), 55 * dt);
       } else {
-        this.forwardSpeed = approach(this.forwardSpeed, 0, (0.9 + Math.abs(this.forwardSpeed) * 0.035) * dt);
+        this.forwardSpeed = approach(this.forwardSpeed, 0, (1.4 + Math.abs(this.forwardSpeed) * 0.06) * dt);
       }
 
       const lateralTarget = strafe * (9 + Math.abs(this.forwardSpeed) * 0.16);
-      const lateralResponse = 1 - Math.exp(-dt * (strafe ? 3.4 : 2.1));
-      this.sideSpeed += (lateralTarget - this.sideSpeed) * lateralResponse;
+      // Loose and drifting while slow, planted once he is moving.
+      const grip = 2.6 + 3.2 * smoothRamp(speed, 40, 260);
+      const oldSide = this.sideSpeed;
+      this.sideSpeed += (lateralTarget - oldSide) * (1 - Math.exp(-dt * (strafe ? Math.max(3.4, grip) : grip)));
+      // A drift he recovers from turns back into forward speed, less a little for the scrub.
+      const recovered = oldSide ** 2 - this.sideSpeed ** 2;
+      if (recovered > 0 && this.forwardSpeed > 15) {
+        const regained = Math.sqrt(this.forwardSpeed ** 2 + recovered) - this.forwardSpeed;
+        this.forwardSpeed += regained * 0.9 * smoothRamp(this.forwardSpeed, 15, 45);
+      }
       if (Math.abs(this.sideSpeed) < 0.004) this.sideSpeed = 0;
     }
 
@@ -755,9 +793,101 @@ export class Flight {
       verticalTarget = Math.max(4 + 8 * Math.min(1, this.launchGrace / 0.38), verticalTarget);
       this.launchGrace -= dt;
     }
+    // Water pushes back: he skims and hovers on a cushion unless he really dives at it.
+    if (this.overWater && nearSurface < 4 && verticalTarget > -Math.max(SPLASH_SPEED, speed * 0.17)) {
+      this.hoverTime += dt;
+      const idle = !lift && speed < 8;
+      const rest = HOVER_HEIGHT + (idle ? 0.13 * Math.sin(this.hoverTime * 1.9) : 0);
+      const cushion = (rest - nearSurface) * 3.4;
+      verticalTarget = idle ? cushion : Math.max(verticalTarget, cushion);
+      // It stiffens as the gap closes, so a shallow skim never clips a swell.
+      this.verticalSpeed = Math.max(this.verticalSpeed, (0.6 - nearSurface) * 6);
+    }
     const response = 1 - Math.exp(-dt * (input.brake ? 6.5 : 3.35));
     this.verticalSpeed += (verticalTarget - this.verticalSpeed) * response;
     if (Math.abs(this.verticalSpeed) < 0.003 && verticalTarget === 0) this.verticalSpeed = 0;
+  }
+
+  /** Take to the air in place, without the kick of a launch. */
+  #hover(rise) {
+    this.mode = 'flight';
+    this.crashPhase = null;
+    this.launchGrace = 0;
+    this.launchProgress = 1;
+    this.turnRate = 0;
+    this.steeringHeading = this.heading;
+    this.steeringPitch = 0;
+    this.pitch = Math.max(this.pitch, -0.12);
+    this.verticalSpeed = rise;
+  }
+
+  #meetWater(impactSpeed) {
+    const falling = Math.max(0, -this.verticalSpeed);
+    this.hasLanded = true;
+    this.overWater = true;
+    if (falling < SPLASH_SPEED || (this.mode === 'drop' && this.softDrop)) {
+      this.altitude = this.ground + 0.05;
+      if (falling > 5) this.#makeSplash(falling / 60);
+      if (this.mode === 'flight') this.verticalSpeed = Math.max(2.4, falling * 0.25);
+      else this.#hover(2.4);
+      return;
+    }
+    const across = this.groundSpeed;
+    const heading = this.mode === 'drop' && this.cinematicDrop ? this.crashHeading : this.travelHeading;
+    this.altitude = this.ground;
+    // Water is kinder to the suit than rock.
+    this.#recordImpact(Math.max(8, impactSpeed * 0.5), 'water');
+    this.impactSpeed = Math.hypot(falling, across);
+    this.#startCrash(impactSpeed, heading, 0, across, false, 'ragdoll');
+    this.#makeSplash(0.3 + falling / 130);
+    // Come in fast and flat and he skips like a stone.
+    if (across > 45 && across > falling * 1.7) {
+      this.verticalSpeed = clamp(falling * 0.15 + across * 0.014, 4, 7.5);
+      this.forwardSpeed = Math.min(across * 0.62, 150);
+    } else {
+      this.#sink();
+    }
+  }
+
+  /** Each touch in a tumble across the water: skip again, or go under. */
+  #skip() {
+    const falling = Math.max(0, -this.verticalSpeed);
+    this.crashProgress = Math.min(this.crashProgress, 0.4);
+    if (this.forwardSpeed > 17 && this.ragdollBounces < 8) {
+      this.ragdollBounces += 1;
+      this.verticalSpeed = clamp(falling * 0.74, 2.2, 7);
+      this.forwardSpeed *= 0.64;
+      this.#makeSplash(0.14 + this.forwardSpeed / 260);
+    } else {
+      this.#makeSplash(0.3 + falling / 90);
+      this.#sink();
+    }
+  }
+
+  #sink() {
+    this.#stop();
+    this.impactKind = 'water';
+    this.submerged = 0.85 + 0.5 * this.crashStrength;
+    this.crashPhase = 'stunned';
+    this.crashProgress = 0.6;
+  }
+
+  #holdUnder(dt) {
+    this.submerged = Math.max(0, this.submerged - dt);
+    this.altitude = this.ground;
+    this.speed = this.groundSpeed = this.mach = 0;
+    this.acceleration = 0;
+    if (this.submerged > 0) return;
+    // Up he pops, like a cork.
+    this.#hover(11.5);
+    this.altitude = this.ground + 0.1;
+    this.waitForThrottleRelease = true;
+    this.#makeSplash(0.42);
+  }
+
+  #makeSplash(strength) {
+    this.splash = clamp(strength, 0.05, 1);
+    this.splashCount += 1;
   }
 
   #stop() {

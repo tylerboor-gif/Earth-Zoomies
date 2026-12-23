@@ -38,10 +38,12 @@ import { BabylonRealm } from './wonders/babylon-realm.js'
 import { BABYLON, RETURN_GATE, babylonApproach, babylonLocal, babylonPosition, crossGate, gardenFloor, resolveGarden, traceGarden } from './wonders/babylon-layout.js'
 import { PharosRealm } from './wonders/pharos-realm.js'
 import {
-  PHAROS, PHAROS_ENTRY, crossPharosReturnGate, pharosFloor, pharosLocal, pharosPosition, resolvePharos, tracePharos,
+  PHAROS, PHAROS_ENTRY, crossPharosReturnGate, pharosFloor, pharosLocal, pharosPosition, pharosTerrain, resolvePharos, tracePharos,
 } from './wonders/pharos-layout.js'
+import { swellHeight } from './wonders/pharos-sea.js'
+import { riverCenter, riverWidth } from './wonders/babylon-life.js'
 import { RhodesRealm } from './wonders/rhodes-realm.js'
-import { RHODES, RHODES_RETURN_GATE, harborFloor, resolveHarbor, rhodesLocal, rhodesPosition, traceHarbor } from './wonders/rhodes-layout.js'
+import { RHODES, RHODES_RETURN_GATE, harborFloor, islandHeight, resolveHarbor, rhodesLocal, rhodesPosition, traceHarbor } from './wonders/rhodes-layout.js'
 import { GizaRealm } from './wonders/giza-realm.js'
 import { GIZA, crossGizaReturnGate, gizaFloor, gizaLocal, gizaPosition, resolveGiza, traceGiza } from './wonders/giza-layout.js'
 
@@ -59,6 +61,8 @@ const COARSE_MESH = new Float32Array(MESH_EDGE * MESH_EDGE)
 const MAX_TERRAIN_DOWNLOADS = 4
 const MAX_SOURCE_LEVEL = 13
 const MAX_MESH_LEVEL = 15
+const NILE_LEVEL = -3.4
+const EUPHRATES_LEVEL = -.75
 const MAX_MERCATOR_LAT = Math.atan(Math.sinh(Math.PI))
 const SHADOW_REACH = 1500
 const SUNLIGHT = new Cartesian3(Math.sin(4.3284) * Math.cos(.5934) * -1, Math.cos(4.3284) * Math.cos(.5934) * -1, -Math.sin(.5934))
@@ -223,6 +227,11 @@ class TerrariumTiles {
     if (surveyed !== undefined) return surveyed
     const [x, y] = mercatorPixel(longitude, latitude, MAX_SOURCE_LEVEL)
     return this.height(x, y, MAX_SOURCE_LEVEL, key => this.cache.get(key)?.pixels)
+  }
+
+  isSea(lat, lon) {
+    const [x, y] = mercatorPixel(CesiumMath.toRadians(lon), CesiumMath.toRadians(lat), MAX_SOURCE_LEVEL)
+    return this.height(x, y, MAX_SOURCE_LEVEL, key => this.cache.get(key)?.pixels) === 0
   }
 
   async samplerForTile(tileX, tileY, zoom) {
@@ -440,6 +449,7 @@ export class EarthWorld {
     this.gizaGround = GIZA.base
     this.pharosGround = PHAROS.base
     this.wonderTime = 0
+    this.groundRush = 0
   }
 
   render() {
@@ -603,6 +613,33 @@ export class EarthWorld {
       return BABYLON.base + gardenFloor(x, z)
     }
     return this.buildings.getRoof(lat, lon)
+  }
+
+  /** Height of the water's surface at a point, or undefined over land, decks and quays. */
+  waterLevel(lat, lon, from = Infinity) {
+    if (this.realmId === 'pharos') {
+      const { x, z } = pharosLocal({ lat, lon, altitude: PHAROS.base })
+      if (pharosTerrain(x, z) > -.35 || pharosFloor(x, z, from - PHAROS.base) > .05) return undefined
+      return PHAROS.base + swellHeight(x, z, this.wonderTime)
+    }
+    if (this.realmId === 'rhodes') {
+      const { x, z } = rhodesLocal({ lat, lon, altitude: RHODES.base })
+      return islandHeight(x, z) < -.35 && harborFloor(x, z) <= .05 ? RHODES.base : undefined
+    }
+    if (this.realmId === 'giza') {
+      const { x, z } = gizaLocal({ lat, lon, altitude: GIZA.base })
+      return x > 350 && x < 800 && gizaFloor(x, z) < NILE_LEVEL ? GIZA.base + NILE_LEVEL : undefined
+    }
+    if (this.realm) {
+      const { x, z } = babylonLocal({ lat, lon, altitude: BABYLON.base })
+      return Math.abs(x - riverCenter(z)) < riverWidth(z) * .5 && gardenFloor(x, z) === 0 ? BABYLON.base + EUPHRATES_LEVEL : undefined
+    }
+    const ground = this.getGround(lat, lon)
+    if (!Number.isFinite(ground)) return undefined
+    const mapped = this.buildings.isWater(lat, lon)
+    // Away from the street map, only the open sea is certain: its floor is stored at zero.
+    if (!(mapped ?? this.terrainTiles.isSea(lat, lon))) return undefined
+    return this.getBuildingRoof(lat, lon, from) > ground + .5 ? undefined : ground
   }
 
   traceBuildings(from, to) {
@@ -1164,6 +1201,7 @@ export class EarthWorld {
       ? CesiumMath.toRadians(11) * CesiumMath.clamp(accel / 44 + (flight.boosting ? 0.32 : 0), 0, 1)
         + CesiumMath.toRadians(13) * Math.pow(speedNorm, 0.85)
         + CesiumMath.toRadians(4.5) * Math.min(1.4, boomKick)
+        + CesiumMath.toRadians(12) * this.groundRush
       : 0
     const frustum = this.scene.camera.frustum
     const targetFov = CesiumMath.clamp(this.neutralFov + widening + (descent?.fov ?? 0), 0.7, 1.54)
@@ -1180,7 +1218,7 @@ export class EarthWorld {
       : 0
     const boomPulse = boomKick * 0.0125
     const airShudder = speedEffects && mode === 'flight'
-      ? (transonicBuild + hypersonicBuild + boomPulse)
+      ? (transonicBuild + hypersonicBuild + boomPulse + this.groundRush * .0011)
       : 0
     const shudderPitch = airShudder * (
       Math.sin(nowMs * 0.068) * 0.56
@@ -1208,11 +1246,12 @@ export class EarthWorld {
     const chase = mode === 'flight' && !firstPerson
       ? this.chaseCamera.frame(flight, dt, CesiumMath.toDegrees(frustum.fovy), speedEffects)
       : null
+    this.groundRush = chase?.rush ?? 0
     this.cameraHeading = this.cameraHeading === null ? targetHeading
       : this.cameraHeading + CesiumMath.negativePiToPi(targetHeading - this.cameraHeading) * easing
     this.cameraPitch = this.cameraPitch === null ? targetPitch : CesiumMath.lerp(this.cameraPitch, targetPitch, easing)
     const maxPitch = !this.realm && this.google.isMaps3D ? -0.01 : 1.52
-    const lookPitch = CesiumMath.clamp(this.cameraPitch + Math.sin(shakePhase) * shake + shudderPitch, -1.52, maxPitch)
+    const lookPitch = CesiumMath.clamp(this.cameraPitch + Math.sin(shakePhase) * shake + shudderPitch - (chase?.tilt ?? 0), -1.52, maxPitch)
     const lookHeading = this.cameraHeading + shudderYaw
     const sinHeading = Math.sin(lookHeading)
     const cosHeading = Math.cos(lookHeading)
@@ -1333,21 +1372,9 @@ export class EarthWorld {
       this.pilotView.obscured = this.cameraRange < 1.35
     }
     if (this.realm) {
-      let pilot = null
-      if (this.realmId !== 'babylon') {
-        const local = this.realmId === 'rhodes' ? rhodesLocal(flight) : this.realmId === 'pharos' ? pharosLocal(flight) : gizaLocal(flight)
-        const moveHeading = flight.travelHeading ?? flight.heading
-        pilot = {
-          x: local.x,
-          y: local.y,
-          z: local.z,
-          vx: (flight.groundSpeed || 0) * Math.sin(moveHeading),
-          vz: -(flight.groundSpeed || 0) * Math.cos(moveHeading),
-          speed: flight.speed || 0,
-        }
-      }
+      // FlyerWater draws his effect on every sea and river, so the realms' own wash gets no pilot.
       this.realm.follow(this.eye, this.direction, this.rolledUp, verticalFovDeg,
-        this.wonderTime += dt, this.viewer.resolutionScale, pilot)
+        this.wonderTime += dt, this.viewer.resolutionScale)
     } else {
       this.render()
     }

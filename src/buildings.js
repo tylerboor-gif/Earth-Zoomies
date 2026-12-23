@@ -420,6 +420,27 @@ export class CityBuildings {
     return roof
   }
 
+  /** Whether the street map shows a river, lake or sea here. Undefined where no tile is loaded. */
+  isWater(lat, lon) {
+    if (!this.inRange) return undefined
+    const point = toTile(lat, lon)
+    const tile = this.tiles.get(`${Math.floor(point.x)}/${Math.floor(point.y)}`)
+    if (!tile?.ready || !tile.groundWater) return undefined
+    for (const { extent, rings } of tile.groundWater) {
+      const x = (point.x - tile.x) * extent
+      const y = (point.y - tile.y) * extent
+      let inside = false
+      for (const ring of rings) {
+        for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+          const a = ring[i], b = ring[j]
+          if ((a.y > y) !== (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) inside = !inside
+        }
+      }
+      if (inside) return true
+    }
+    return false
+  }
+
   resolveInterior(position) {
     const interiorsAt = point => [...this.footprintsAt(point.lat, point.lon)]
       .filter(({ building, x, y }) => intersectsBody(building, position.altitude, x, y))

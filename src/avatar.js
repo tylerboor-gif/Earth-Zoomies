@@ -4,6 +4,7 @@ import { clone as cloneSkin } from 'three/addons/utils/SkeletonUtils.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SuburbFill } from './suburb-fill.js';
 import { WonderSkyPortals } from './wonders/wonder-sky-portal.js';
+import { FlyerWater } from './flyer/water.js';
 import { FlyerAir } from './flyer/air.js';
 import { hypersonicSurge, sonicBoom } from './flyer/boom-sound.js';
 import { createCape } from './flyer/cape.js';
@@ -776,6 +777,21 @@ function wilhelmScream(audio) {
   });
 }
 
+// A slap, then the hiss of falling water over a low gulp.
+function waterSplash(audio) {
+  let low = 0, body = 0;
+  return soundBuffer(audio, 1.9, t => {
+    const n = Math.random() * 2 - 1;
+    low += (n - low) * (0.10 + 0.55 * Math.exp(-t * 5));
+    body += (n - body) * 0.045;
+    const slap = n * Math.exp(-t * 46) * 0.8;
+    const rush = low * ease(0, 0.05, t) * Math.exp(-t * 2.7) * 1.25;
+    const patter = n * (Math.random() < 0.035 ? 1 : 0) * ease(0.22, 0.5, t) * Math.exp(-t * 2.1) * 0.55;
+    const gulp = Math.sin(TAU * (74 * t + 34 * Math.exp(-t * 9))) * Math.exp(-t * 8) * 0.75;
+    return Math.tanh((slap + rush + patter + gulp + body * 2.4 * Math.exp(-t * 5)) * 1.3) * (1 - ease(1.5, 1.9, t));
+  });
+}
+
 function splatPop(audio) {
   let squelch = 0;
   return soundBuffer(audio, 0.30, t => {
@@ -932,6 +948,12 @@ class FlightSound {
     for (let i = 0; i < 4; i++) {
       this.play(this.oofBuffer, 0.26 + strength * 0.16, 0.04 + i * 0.065 + Math.random() * 0.03, 0.84 + Math.random() * 0.42);
     }
+  }
+
+  splash(strength) {
+    if (this.context?.state !== 'running' || this.volume <= 0) return;
+    this.splashBuffer ??= waterSplash(this.context);
+    this.play(this.splashBuffer, .16 + strength * .84, 0, (1.42 - strength * .62) * (.95 + Math.random() * .1));
   }
 
   cloneThud(strength = 0.4) {
@@ -1125,7 +1147,7 @@ function createSplatClones(pilot, sound) {
     slot.bone.quaternion.copy(rig.flip).multiply(tempQuat).multiply(rig.inverseFlip).multiply(slot.rest);
   }
 
-  function burst(count, { strength = 0.85, worldView = null, heightAboveSurface = 0 } = {}) {
+  function burst(count, { strength = 0.85, worldView = null, heightAboveSurface = 0, onWater = null } = {}) {
     const lat = worldView?.lat ?? 0;
     const lon = worldView?.lon ?? 0;
     const alt = worldView?.altitude ?? 0;
@@ -1183,6 +1205,7 @@ function createSplatClones(pilot, sound) {
         settled: false,
         side,
         sprawlSpin: (Math.random() - 0.5) * 2.2,
+        onWater, // called with a strength and a place each time this one hits the water
       });
     }
 
@@ -1223,17 +1246,18 @@ function createSplatClones(pilot, sound) {
           c.vNorth *= drag;
 
           // Ground bounce & splat!
-          const floorUp = 0.22;
+          const floorUp = c.onWater ? 0.02 : 0.22;
           if (c.up <= floorUp && c.vUp < 0) {
             c.up = floorUp;
             const impactSpd = -c.vUp;
             c.bounces += 1;
+            if (c.onWater && impactSpd > 1.5) c.touched = clamp(impactSpd / 60, 0.03, 0.2);
             if (impactSpd > 2.3 && c.bounces <= 3) {
               c.vUp = impactSpd * (0.42 + Math.random() * 0.12);
               c.vEast *= 0.66;
               c.vNorth *= 0.66;
               c.rag.blast(clamp(impactSpd / 14, 0.28, 0.95), c.side, false, true);
-              if (c.bounces === 1 && Math.random() < 0.55) {
+              if (c.bounces === 1 && !c.onWater && Math.random() < 0.55) {
                 sound.cloneThud(clamp(impactSpd / 16, 0.2, 0.85));
               }
             } else {
@@ -1283,7 +1307,12 @@ function createSplatClones(pilot, sound) {
       const popOut = c.dying ? Math.max(0.001, 1 - ease(0, 0.62, c.deathAge)) : 1.0;
       const s = c.baseScale * popIn * popOut;
 
-      c.holder.position.set(relEast, relGroundY + c.up, -relNorth);
+      if (c.touched) {
+        c.onWater(c.touched, relEast, -relNorth);
+        c.touched = 0;
+      }
+      const bob = c.onWater && c.settled ? Math.sin(c.age * 2.1 + c.yaw * 5) * 0.07 - 0.02 : 0;
+      c.holder.position.set(relEast, relGroundY + c.up + bob, -relNorth);
       c.holder.rotation.set(0, c.yaw, 0);
       c.holder.scale.setScalar(s);
 
@@ -1307,7 +1336,7 @@ function createSplatClones(pilot, sound) {
       const hFrac = clamp(1 - c.up / 9, 0.18, 1);
       c.shadowMesh.position.set(relEast, relGroundY + 0.05, -relNorth);
       c.shadowMesh.scale.setScalar(s * (0.95 + (1 - hFrac) * 0.45) * popOut);
-      c.shadowMesh.visible = c.up < 12;
+      c.shadowMesh.visible = c.up < 12 && !c.onWater;
     }
 
     root.visible = clones.length > 0;
@@ -1508,6 +1537,7 @@ export class AvatarEffects {
     this.shadow = makeContactShadow();
     this.scene.add(this.shadow);
     this.flyerAir = new FlyerAir(this.scene);
+    this.flyerWater = new FlyerWater();
     this.emitters = [0, 1, 2, 3].map(() => new THREE.Vector3());
     this.airCenter = new THREE.Vector3();
     this.screenSpot = new THREE.Vector3();
@@ -1554,6 +1584,7 @@ export class AvatarEffects {
     this.boomTier = 1;
     this.wasCrashing = false;
     this.wasDropping = false;
+    this.lastSplash = 0;
     this.pendingWilhelm = false;
     this.lastWilhelmTime = -10;
     this.crashSide = 1;
@@ -1722,12 +1753,14 @@ export class AvatarEffects {
           this.lastRagdollBounces = ragdollBounces;
         }
         this.wallContact = state.impactKind === 'wall';
+        const wet = state.impactKind === 'water';
         // Every ground crash triggers a 7-clone splat-and-multiply ragdoll burst!
         if (crashStarted && !this.wallContact) {
           this.splatClones.burst(7, {
             strength: Math.max(0.6, crashStrength),
             worldView: state.worldView,
             heightAboveSurface: surfaceHeight,
+            onWater: wet ? (strength, x, z) => this.flyerWater.splash(strength, x, z) : null,
           });
           this.sound.splatMultiply(Math.max(0.55, crashStrength));
         }
@@ -1738,17 +1771,19 @@ export class AvatarEffects {
           if (crashStarted && crashStyle === 'ragdoll') {
             this.ragdoll.blast(crashStrength, this.crashSide, this.wallContact, false);
           }
-          this.sound.hit(this.impact, crashing);
+          if (!wet) this.sound.hit(this.impact, crashing);
         }
       } else if (crashing && crashStyle === 'ragdoll' && ragdollBounces > this.lastRagdollBounces) {
         const bounceStrength = clamp(crashStrength * (1 - crashProgress * .75), .22, 1);
         this.impact = Math.max(this.impact, bounceStrength * .78);
         this.impactAge = 0;
         this.ragdoll.blast(bounceStrength, this.crashSide, false, true);
-        this.sound.bounceHit(bounceStrength);
+        if (state.impactKind !== 'water') this.sound.bounceHit(bounceStrength);
         this.lastRagdollBounces = ragdollBounces;
       }
       if (!crashing) this.lastRagdollBounces = 0;
+      if (asNumber(state.splashCount) > this.lastSplash) this.sound.splash(clamp(asNumber(state.splash), 0, 1));
+      this.lastSplash = asNumber(state.splashCount);
       this.wasCrashing = crashing;
       this.previousImpact = impact;
       this.previousWear = wear;
@@ -1756,16 +1791,17 @@ export class AvatarEffects {
     const machNorm = flight ? clamp((mach - 0.55) / 5.4, 0, 1) : 0;
     const hypersonic = flight ? ease(2.2, 4.4, mach) : 0;
     const windSurge = this.surge + turbulence * (.18 + .1 * Math.sin(this.time * 14));
-    this.sound.update(crashing ? 0 : flow, windSurge, audibleAtmosphere, paused, asNumber(state.gardenWater), crashing ? 0 : machNorm, flight ? ease(.99, 1.12, mach) : 0);
+    this.sound.update(crashing ? 0 : flow, windSurge, audibleAtmosphere, paused, Math.max(asNumber(state.gardenWater), this.flyerWater.loudness), crashing ? 0 : machNorm, flight ? ease(.99, 1.12, mach) : 0);
     this.suit.updateWear(wear);
     this.suit.flutter(this.time, flow * atmosphere);
     const { chaseDraw, firstPersonDraw } = this.suit;
     const view = firstPerson ? null : state.pilotView;
-    const chaseVisible = !firstPerson && !view?.obscured;
+    const submerged = Boolean(state.submerged);
+    const chaseVisible = !firstPerson && !view?.obscured && !submerged;
     chaseDraw.group.visible = chaseVisible && !this.pilot.ready;
     this.pilot.group.visible = chaseVisible && this.pilot.ready;
     firstPersonDraw.group.visible = firstPerson && !this.pilot.ready;
-    this.pilot.viewRig.visible = firstPerson && this.pilot.ready;
+    this.pilot.viewRig.visible = firstPerson && this.pilot.ready && !submerged;
     const chaseRate = paused ? 0 : dt;
     const jolt = speedEffects ? this.impact * Math.cos(this.impactAge * 40) * .22 : 0;
     const gustJolt = speedEffects ? turbulence * (Math.sin(this.time * 7.8) + Math.sin(this.time * 18.3) * .25) * .08 : 0;
@@ -1822,7 +1858,7 @@ export class AvatarEffects {
     this.updateWind(chaseRate, state, { flight, drop, chaseVisible, turnRate, verticalSpeed, groundSpeed, atmosphere });
     this.camera.lookAt(this.target);
     if (firstPerson) this.camera.rotation.z += jolt * .31 + gustJolt * .47;
-    this.updateShadow(chaseVisible, state.heightAboveSurface, crashing, crashProgress);
+    this.updateShadow(chaseVisible && !state.overWater, state.heightAboveSurface, crashing, crashProgress);
 
     this.updateAir(chaseRate, state, { flight, firstPerson, chaseVisible, speedEffects, speed, mach, verticalSpeed, groundSpeed, turnRate, atmosphere });
 
@@ -1832,7 +1868,7 @@ export class AvatarEffects {
     uniforms.frontAge.value = (this.shock > 0 ? 1 - this.shock : 0) / 1.9;
     uniforms.mist.value = this.mist;
     uniforms.impact.value = this.impact;
-    uniforms.dust.value = crashing ? crashStrength * (1 - ease(.06, .46, crashProgress)) : this.impact * .42;
+    uniforms.dust.value = state.impactKind === 'water' ? 0 : crashing ? crashStrength * (1 - ease(.06, .46, crashProgress)) : this.impact * .42;
     if (firstPerson) uniforms.center.value.set(0, -.06);
     else {
       const spot = this.screenSpot.copy(this.suit.body.position).project(this.camera);
@@ -1855,6 +1891,15 @@ export class AvatarEffects {
 
     const clonesVisible = this.splatClones.step(dt, state.worldView, paused);
     const bodyHeading = state.worldView?.bodyHeading ?? 0;
+    const water = this.flyerWater;
+    const waterVisible = state.worldView ? water.update(chaseRate, {
+      overWater: Boolean(state.overWater), height: asNumber(state.heightAboveSurface), altitude: asNumber(state.altitude),
+      lat: state.worldView.lat, lon: state.worldView.lon, speed: groundSpeed * asNumber(state.travelScale, 1),
+      direction: asNumber(state.travelHeading, bodyHeading), submerged, dusk: Boolean(state.dusk),
+      splashCount: asNumber(state.splashCount), splash: asNumber(state.splash), detail: this.quality < 1 ? .5 : 1,
+    }) : false;
+    // The modeled city ground draws its water a little above the terrain.
+    if (suburbVisible) water.drop -= .18;
     this.setDusk(Boolean(state.dusk));
     const directGroundWorld = suburbVisible && !firstPerson && this.suburbFill.fade >= 0.985;
     if (directGroundWorld) {
@@ -1878,7 +1923,9 @@ export class AvatarEffects {
     if (!clonesVisible) {
       this.splatClones.unmountFromScene(this.scene);
     }
-    if ((suburbVisible || portalVisible || clonesVisible) && firstPerson) {
+    if (!waterVisible || firstPerson) water.unmountFromScene(this.scene);
+    else water.mountInChaseScene(this.scene, FOOT_LEVEL, bodyHeading);
+    if ((suburbVisible || portalVisible || clonesVisible || waterVisible) && firstPerson) {
       if (suburbVisible) {
         this.suburbFill.unmountFromScene(this.scene);
         this.suburbFill.renderFirstPerson(this.renderer, this.camera.aspect, state.worldView);
@@ -1888,6 +1935,7 @@ export class AvatarEffects {
         this.splatClones.unmountFromScene(this.scene);
         this.splatClones.renderFirstPerson(this.renderer, this.camera.aspect, state.worldView);
       }
+      if (waterVisible) water.renderFirstPerson(this.renderer, this.camera.aspect, state.worldView);
       this.renderer.clearDepth();
       this.renderer.render(this.scene, this.camera);
     } else if (suburbVisible && !directGroundWorld) {
@@ -2402,6 +2450,7 @@ export class AvatarEffects {
     this.sound.dispose();
     this.air.dispose();
     this.flyerAir.dispose();
+    this.flyerWater.dispose();
     this.suburbFill.dispose();
     this.splatClones.dispose();
     this.skyPortal.dispose();
