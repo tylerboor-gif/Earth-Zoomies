@@ -11,10 +11,10 @@ const lerp = THREE.MathUtils.lerp;
 
 // Body shapes the cloth slides over: [from bone, to bone, from radius, to radius].
 const SHAPES = [
-  ['pelvis', 'spine_03', .118, .128], ['spine_03', 'neck_01', .118, .066], ['head', 'head', .118, .118],
+  ['pelvis', 'spine_03', .142, .134], ['spine_03', 'neck_01', .122, .066], ['head', 'head', .118, .118],
   ['clavicle_l', 'upperarm_l', .07, .078], ['clavicle_r', 'upperarm_r', .07, .078],
   ['upperarm_l', 'lowerarm_l', .066, .052], ['upperarm_r', 'lowerarm_r', .066, .052],
-  ['thigh_l', 'calf_l', .098, .066], ['thigh_r', 'calf_r', .098, .066],
+  ['thigh_l', 'calf_l', .112, .072], ['thigh_r', 'calf_r', .112, .072],
   ['calf_l', 'foot_l', .068, .058], ['calf_r', 'foot_r', .068, .058],
 ];
 
@@ -215,7 +215,7 @@ export function createCape(skin, wear) {
         const px = position[i] - a.x, py = position[i + 1] - a.y, pz = position[i + 2] - a.z;
         const t = clamp((px * ex + py * ey + pz * ez) / (ex * ex + ey * ey + ez * ez + 1e-9), 0, 1);
         const qx = px - ex * t, qy = py - ey * t, qz = pz - ez * t;
-        const radius = r0 + (r1 - r0) * t + .012;
+        const radius = r0 + (r1 - r0) * t + .018;
         const distance = Math.hypot(qx, qy, qz);
         if (distance >= radius || distance < 1e-6) continue;
         const out = (radius - distance) / distance;
