@@ -30,6 +30,7 @@ Wonders
 The Sphinx and the Colossus were sculpted for this game with the scripts in tools/wonders. The Colossus and the Sphinx's face start from the MakeHuman base mesh and targets, which are CC0.
 http://www.makehumancommunity.org/
 https://github.com/makehumancommunity/makehuman/blob/master/LICENSE.md
-Limestone texture generated for this game by tools/wonders/build_limestone.py.
 Contact shading in the wonders uses n8ao by N8Python, CC0.
 https://github.com/N8python/n8ao
+Scanned stone, plaster, soil and photographed skies in the wonders are from Poly Haven, CC0, baked by tools/wonders/bake_scans.py: Rock Boulder Dry, Marble Cliff 03, Sandstone Blocks 05, Rough Plaster Broken, Dry Ground Rocks, Kloofendal 48d Partly Cloudy, Kloofendal 38d Partly Cloudy, Rustig Koppie.
+https://polyhaven.com/license

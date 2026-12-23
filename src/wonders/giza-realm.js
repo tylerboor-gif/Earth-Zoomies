@@ -130,13 +130,22 @@ export class GizaRealm {
     this.canvas.addEventListener('webglcontextrestored', this.onContextRestored, false)
 
     this.sky = createSky({
-      sun: GIZA_SUN, cover: .42,
-      zenith: [.10, .22, .47], horizon: [.66, .70, .74], glow: [1.25, .92, .56], ground: [.46, .36, .25],
+      sun: GIZA_SUN, photo: { name: 'giza', sunU: 0.5972, sunAltitude: 28.3 }, gain: 1.9, cover: .42,
+      zenith: [.10, .22, .47], horizon: [.58, .64, .71], glow: [1.25, .92, .56], ground: [.46, .36, .25],
     })
     this.scene.add(this.sky.mesh)
     this.envTarget = this.sky.environment(this.renderer)
     this.scene.environment = this.envTarget.texture
-    this.scene.environmentIntensity = .62
+    this.disposed = false
+    const skyReady = this.sky.ready.then(loaded => {
+      // Relight everything from the photographed sky once it has arrived.
+      if (!loaded || this.disposed || this.contextLost) return
+      const drawn = this.envTarget
+      this.envTarget = this.sky.environment(this.renderer)
+      this.scene.environment = this.envTarget.texture
+      drawn.dispose()
+    })
+    this.scene.environmentIntensity = .75
     // Only seen where the full camera pipeline is off (low quality or no graphics card).
     this.scene.fog = new THREE.FogExp2(new THREE.Color().setRGB(.72, .64, .54), .00045)
 
@@ -152,7 +161,7 @@ export class GizaRealm {
     this.exit = createReturnMirage()
     this.scene.add(this.exit.group)
 
-    this.ready = this.monument.ready
+    this.ready = Promise.all([this.monument.ready, skyReady])
     this.pipeline = this.isSoftwareGl ? null : new WonderPipeline(this.renderer, this.scene, this.camera, {
       sun: GIZA_SUN, air: [.50, .56, .64], sunAir: [1.2, .88, .56], density: .00042, falloff: .009,
       mist: .0011, mistTop: 16, shafts: .22, ao: 4, bloom: .14, grade: { uContrast: .85, uSaturation: 1.2 },
@@ -225,6 +234,7 @@ export class GizaRealm {
   }
 
   dispose() {
+    this.disposed = true
     this.canvas.removeEventListener('webglcontextlost', this.onContextLost, false)
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored, false)
     this.landscape.dispose()
