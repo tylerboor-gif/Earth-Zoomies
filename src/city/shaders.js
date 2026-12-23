@@ -424,7 +424,7 @@ void main() {
   } else if (kind >= 20) {
     // Roofs. Real aerial photographs give the colour, and the material gives the texture.
     vec2 uv = v_st;
-    vec4 air = airPhoto(v_place.xy, vec4(0.0), 1.2 * (1.0 - smoothstep(30.0, 200.0, range)));
+    vec4 air = airPhoto(v_place.xy, vec4(0.0), 3.6 * (1.0 - smoothstep(25.0, 200.0, range)));
     vec3 photo = pow(air.rgb, vec3(1.0 / 2.2));
     float known = air.a;
     // Shade looks blue from orbit, but a roof in shade is not blue.

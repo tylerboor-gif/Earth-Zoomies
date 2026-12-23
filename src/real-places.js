@@ -973,6 +973,11 @@ export class RealPlaces {
     this.workers[kind]?.stop()
   }
 
+  /** True once both squares of living ground are on the graphics card. */
+  get settled() {
+    return Boolean(this.live.near?.view.ready && this.live.far?.view.ready)
+  }
+
   /** True while a prepared or live place is on screen, so the globe can match its light. */
   get visible() {
     return Boolean(this.current?.view?.show || this.live.near?.view.show || this.live.far?.view.show)

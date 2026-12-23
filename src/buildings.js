@@ -264,6 +264,11 @@ export class CityBuildings {
     this.scene.requestRender()
   }
 
+  /** True once every wanted tile around the player is built. */
+  get settled() {
+    return Boolean(this.wanted?.size) && [...this.wanted].every(key => this.tiles.get(key)?.ready || this.tiles.get(key)?.retryAfter)
+  }
+
   compose(job) {
     this.worker ??= this.startWorker()
     const id = this.nextJob++

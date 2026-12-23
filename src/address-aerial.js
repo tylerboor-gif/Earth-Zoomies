@@ -137,9 +137,11 @@ export class AddressAerial {
     this.quality = quality
   }
 
-  prepare(lat, lon) {
+  /** Fetch both photographs, and resolve once the neighbourhood can be recognised from the sky. */
+  async prepare(lat, lon) {
     if (!inPhotoArea(lat, lon)) return
     for (const slot of Object.values(this.slots)) this.request(slot, lat, lon)
+    await this.slots.mid.pending?.settled
   }
 
   request(slot, lat, lon) {
@@ -151,7 +153,7 @@ export class AddressAerial {
     slot.nextRequestAt = performance.now() + slot.interval
     const timer = setTimeout(() => request.controller.abort(), 60000)
     const load = slot.name === 'mid' ? this.loadMid(slot, request) : this.loadFine(slot, request)
-    void load.then(found => {
+    request.settled = load.then(found => {
       if (slot.pending !== request) {
         found.image.close()
         return

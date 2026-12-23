@@ -1474,6 +1474,8 @@ export class AvatarEffects {
     this.suburbFill = new SuburbFill();
     this.skyPortal = new WonderSkyPortals();
     this.renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+    // Asking for shader errors makes the page wait for every shader.
+    this.renderer.debug.checkShaderErrors = Boolean(import.meta.env?.DEV);
     this.renderer.autoClear = false;
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -1607,6 +1609,11 @@ export class AvatarEffects {
 
   setVolume(value) {
     this.sound.volume = clamp(asNumber(value, 0.52), 0, 1);
+  }
+
+  /** Prepare the pilot's shaders ahead of the first drop. */
+  warmUp() {
+    return this.renderer.compileAsync(this.scene, this.camera).catch(() => {});
   }
 
   unlockAudio() {
