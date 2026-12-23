@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { linear, noiseChunk, patchMaterial, rimChunk } from './look.js';
+import { linear, noiseChunk, patchMaterial, standardLight } from './look.js';
 
-const COLUMNS = 13;
-const ROWS = 16;
-const LENGTH = .92;
+const COLUMNS = 21;
+const ROWS = 24;
+const FINE = 3; // drawn quads per simulated one, along each side
+const LENGTH = .96;
 const STEP = 1 / 120;
 const REACH = .055; // farthest a cloth point may move in one step
 const clamp = THREE.MathUtils.clamp;
@@ -16,44 +17,74 @@ const SHAPES = [
   ['upperarm_l', 'lowerarm_l', .066, .052], ['upperarm_r', 'lowerarm_r', .066, .052],
   ['thigh_l', 'calf_l', .112, .072], ['thigh_r', 'calf_r', .112, .072],
   ['calf_l', 'foot_l', .068, .058], ['calf_r', 'foot_r', .068, .058],
+  ['foot_l', 'ball_l', .062, .056], ['foot_r', 'ball_r', .062, .056],
 ];
 
-function capeMaterial(wear) {
-  const material = new THREE.MeshStandardMaterial({ roughness: .82, side: THREE.DoubleSide });
+function capeMaterial(wear, daylight) {
+  const material = new THREE.MeshPhysicalMaterial({
+    roughness: .86, side: THREE.DoubleSide, envMap: daylight, envMapIntensity: .5, specularIntensity: .5,
+    sheen: .5, sheenRoughness: .5, sheenColor: new THREE.Color('#6b5248'),
+  });
   material.name = 'Flyer.cape';
   return patchMaterial(material, 'flyer-cape', {
-    flyerWear: wear, cOuter: { value: linear('orange') }, cInner: { value: linear('navy').multiplyScalar(1.15) },
+    flyerWear: wear, cOuter: { value: linear('orange') }, cInner: { value: linear('navy').multiplyScalar(1.1) },
     cCream: { value: linear('cream') },
   }, {
     vertexHead: 'varying vec2 vCloth;',
     vertexBody: 'vCloth = uv;',
     fragmentHead: `varying vec2 vCloth;\nuniform float flyerWear;\nuniform vec3 cOuter, cInner, cCream;\n${noiseChunk}`,
     color: `
-      vec2 cloth = vCloth * vec2(0.95, 0.92);
+      vec2 cloth = vCloth * vec2(0.95, 0.96);
       float ragged = flyNoise(vec3(cloth.x * 34.0, cloth.y * 9.0, 1.7)) + 0.5 * flyNoise(vec3(cloth * 90.0, 4.0));
       float hem = 1.0 - vCloth.y;
       if (hem < flyerWear * 0.20 * ragged * ragged) discard;
       float hole = flyNoise(vec3(cloth * vec2(17.0, 11.0), 9.0)) + 0.14 * flyNoise(vec3(cloth * 120.0, 2.0));
-      if (hole > 1.10 - flyerWear * 0.30) discard;
-      vec3 dye = gl_FrontFacing ? cOuter : cInner;
-      float border = min(min(vCloth.x, 1.0 - vCloth.x) * 0.95, hem * 0.92);
-      float edgeWidth = max(fwidth(border), 0.0006);
-      float band = smoothstep(0.016 - edgeWidth, 0.016 + edgeWidth, border) * (1.0 - smoothstep(0.027 - edgeWidth, 0.027 + edgeWidth, border));
-      dye = mix(dye, cCream, band);
-      float thread = sin(cloth.x * 2600.0) * sin(cloth.y * 2600.0);
-      dye *= 1.0 + 0.07 * thread * (1.0 - smoothstep(0.4, 1.5, fwidth(cloth.y) * 2600.0));
+      if (flyerWear > 0.02 && hole > 1.10 - flyerWear * 0.30) discard;
+      // The lining starts below a facing of the outer cloth.
+      vec3 dyed = gl_FrontFacing ? cOuter : mix(cInner, cOuter * 0.8, smoothstep(0.13, 0.11, vCloth.y));
+      float mottle = flyNoise(vec3(cloth * 7.0, 2.0)) * 0.55 + flyNoise(vec3(cloth * vec2(60.0, 22.0), 5.0)) * 0.3 + flyNoise(vec3(cloth * 160.0, 8.0)) * 0.15;
+      dyed *= 0.76 + 0.48 * mottle;
+      // A turned, double-stitched hem.
+      float border = min(min(vCloth.x, 1.0 - vCloth.x) * 0.95, hem * 0.96);
+      float turned = 1.0 - smoothstep(0.0215, 0.0230, border);
+      float stitching = (1.0 - smoothstep(0.0005, 0.0012, abs(border - 0.0195))) * step(0.36, fract((cloth.x + cloth.y) * 210.0)) * flyVisible(0.0070);
+      dyed = mix(dyed * mix(1.0, 0.80, turned), cCream * 0.8, stitching);
+      float weaveFade = flyVisible(0.0026);
+      float weave = sin(cloth.x * 2400.0) * sin(cloth.y * 2400.0);
+      dyed *= 1.0 + 0.12 * weave * weaveFade;
+      float clothHeight = 0.0002 * weave * weaveFade + 0.0012 * turned + 0.0010 * flyNoise(vec3(cloth * vec2(52.0, 18.0), 11.0));
       float soot = flyNoise(vec3(cloth * 9.0, 3.0)) * 0.6 + flyNoise(vec3(cloth * 30.0, 6.0)) * 0.4;
-      dye = mix(dye, vec3(0.09, 0.07, 0.05), clamp(flyerWear * 1.1, 0.0, 0.65) * smoothstep(0.5, 0.95, soot + vCloth.y * 0.25));
-      diffuseColor.rgb = dye;`,
-    glow: rimChunk('0.14'),
+      dyed = mix(dyed, vec3(0.09, 0.07, 0.05), clamp(flyerWear * 1.1, 0.0, 0.65) * smoothstep(0.5, 0.95, soot + vCloth.y * 0.25));
+      diffuseColor.rgb = dyed;`,
+    normal: 'normal = flyRelief(normal, clothHeight);',
+    // Sun behind the cloth glows through it.
+    direct: `
+      ${standardLight}
+      reflectedLight.directDiffuse += saturate(-dot(geometryNormal, directLight.direction)) * directLight.color * cOuter * vec3(0.20, 0.15, 0.10) * RECIPROCAL_PI;`,
+    ambient: 'reflectedLight.indirectDiffuse *= gl_FrontFacing ? 0.85 : 0.6;',
   });
+}
+
+function sheetNormals(points, out, columns, rows) {
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      const l = (row * columns + Math.max(0, column - 1)) * 3, r = (row * columns + Math.min(columns - 1, column + 1)) * 3;
+      const t = (Math.max(0, row - 1) * columns + column) * 3, b = (Math.min(rows - 1, row + 1) * columns + column) * 3;
+      const ax = points[r] - points[l], ay = points[r + 1] - points[l + 1], az = points[r + 2] - points[l + 2];
+      const bx = points[b] - points[t], by = points[b + 1] - points[t + 1], bz = points[b + 2] - points[t + 2];
+      const x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx;
+      const length = Math.hypot(x, y, z) || 1;
+      const i = (row * columns + column) * 3;
+      out[i] = x / length; out[i + 1] = y / length; out[i + 2] = z / length;
+    }
+  }
 }
 
 /**
  * A cloth cape simulated in the chase scene. The scene travels with the flyer,
  * so airspeed reaches the cloth as wind.
  */
-export function createCape(skin, wear) {
+export function createCape(skin, wear, daylight) {
   const bones = {};
   const inverseBind = {};
   skin.traverse(node => {
@@ -68,16 +99,15 @@ export function createCape(skin, wear) {
   const position = new Float32Array(count * 3);
   const previous = new Float32Array(count * 3);
   const normals = new Float32Array(count * 3);
-  const uv = new Float32Array(count * 2);
   const anchors = [];
   const links = [];
   const at = (row, column) => row * COLUMNS + column;
 
-  // The collar edge wraps from one collarbone, behind the neck, to the other.
+  // The sewn edge wraps from one collarbone, behind the neck, to the other.
+  const seam = skin.getObjectByName('Flyer').userData.capeSeam;
   for (let column = 0; column < COLUMNS; column++) {
     const u = column / (COLUMNS - 1) * 2 - 1;
-    const angle = u * 1.92;
-    const point = new THREE.Vector3(Math.sin(angle) * .128, 1.528 - .034 * Math.abs(Math.sin(angle)), -.022 - Math.cos(angle) * (angle > -1.57 && angle < 1.57 ? .070 : .118));
+    const point = new THREE.Vector3().fromArray(seam, column * 3);
     const side = u > 0 ? 'l' : 'r';
     const parts = [['spine_03', 1 - Math.abs(u) * .6], [`clavicle_${side}`, Math.abs(u) * .6]]
       .map(([name, weight]) => ({ bone: bones[name], weight, local: point.clone().applyMatrix4(inverseBind[name]) }));
@@ -93,31 +123,87 @@ export function createCape(skin, wear) {
     const [bx, by] = rest(Math.floor(b / COLUMNS), b % COLUMNS);
     links.push(a, b, Math.hypot(ax - bx, ay - by), stiffness);
   };
-  const triangles = [];
   for (let row = 0; row < ROWS; row++) {
     for (let column = 0; column < COLUMNS; column++) {
       const index = at(row, column);
-      uv[index * 2] = column / (COLUMNS - 1);
-      uv[index * 2 + 1] = row / (ROWS - 1);
       if (column + 1 < COLUMNS && row > 0) connect(index, at(row, column + 1), 1);
       if (row + 1 < ROWS) connect(index, at(row + 1, column), 1);
       if (row + 1 < ROWS && column + 1 < COLUMNS) {
         connect(index, at(row + 1, column + 1), .35);
         connect(at(row, column + 1), at(row + 1, column), .35);
-        const a = index, b = at(row, column + 1), c = at(row + 1, column), d = at(row + 1, column + 1);
-        triangles.push(a, b, c, b, d, c);
       }
       if (row + 2 < ROWS) connect(index, at(row + 2, column), .16);
       if (column + 2 < COLUMNS && row > 0) connect(index, at(row, column + 2), .10);
     }
   }
 
+  // The drawn cloth is a smooth, finer sheet through the simulated points,
+  // gathered into pleats where it is sewn on.
+  const wide = (COLUMNS - 1) * FINE + 1;
+  const tall = (ROWS - 1) * FINE + 1;
+  const drawn = new Float32Array(wide * tall * 3);
+  const drawnNormals = new Float32Array(wide * tall * 3);
+  const uv = new Float32Array(wide * tall * 2);
+  const pleats = new Float32Array(wide * tall);
+  const strips = new Float32Array(ROWS * wide * 3);
+  const stripNormals = new Float32Array(ROWS * wide * 3);
+  const triangles = [];
+  for (let row = 0; row < tall; row++) {
+    for (let column = 0; column < wide; column++) {
+      const index = row * wide + column;
+      const u = column / (wide - 1), v = row / (tall - 1);
+      uv[index * 2] = u;
+      uv[index * 2 + 1] = v;
+      const gather = Math.sin(u * 61 + Math.sin(u * 17) * 1.4) * .65 + Math.sin(u * 103 + 1.7) * .35;
+      const edge = Math.min(1, Math.min(u, 1 - u) * 14);
+      pleats[index] = gather * edge * (.0065 * Math.exp(-v * 5) + .0030 * Math.exp(-v * 1.3)) * Math.min(1, v * 26);
+      if (row + 1 < tall && column + 1 < wide) triangles.push(index, index + 1, index + wide, index + 1, index + wide + 1, index + wide);
+    }
+  }
+  const weights = Array.from({ length: FINE }, (_, k) => {
+    const t = k / FINE, t2 = t * t, t3 = t2 * t;
+    return [(-t3 + 2 * t2 - t) / 2, (3 * t3 - 5 * t2 + 2) / 2, (-3 * t3 + 4 * t2 + t) / 2, (t3 - t2) / 2];
+  });
+
+  // Catmull-Rom along one direction: `lines` runs of `size` points.
+  function refine(from, to, size, lines, step, lineStep, toStep, toLineStep) {
+    const last = (size - 1) * FINE;
+    for (let line = 0; line < lines; line++) {
+      for (let i = 0; i <= last; i++) {
+        const cell = Math.min(size - 2, Math.floor(i / FINE));
+        const base = line * lineStep;
+        const out = (line * toLineStep + i * toStep) * 3;
+        if (i === last) {
+          for (let axis = 0; axis < 3; axis++) to[out + axis] = from[(base + (size - 1) * step) * 3 + axis];
+          continue;
+        }
+        const w = weights[i - cell * FINE];
+        const a = (base + Math.max(0, cell - 1) * step) * 3, b = (base + cell * step) * 3;
+        const c = (base + (cell + 1) * step) * 3, d = (base + Math.min(size - 1, cell + 2) * step) * 3;
+        for (let axis = 0; axis < 3; axis++) {
+          to[out + axis] = from[a + axis] * w[0] + from[b + axis] * w[1] + from[c + axis] * w[2] + from[d + axis] * w[3];
+        }
+      }
+    }
+  }
+
+  function draw() {
+    refine(position, strips, COLUMNS, ROWS, 1, COLUMNS, 1, wide);
+    refine(strips, drawn, ROWS, wide, wide, 1, wide, 1);
+    refine(normals, stripNormals, COLUMNS, ROWS, 1, COLUMNS, 1, wide);
+    refine(stripNormals, drawnNormals, ROWS, wide, wide, 1, wide, 1);
+    for (let i = 0; i < pleats.length; i++) {
+      for (let axis = 0; axis < 3; axis++) drawn[i * 3 + axis] += drawnNormals[i * 3 + axis] * pleats[i];
+    }
+    sheetNormals(drawn, drawnNormals, wide, tall);
+  }
+
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(position, 3).setUsage(THREE.DynamicDrawUsage));
-  geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3).setUsage(THREE.DynamicDrawUsage));
+  geometry.setAttribute('position', new THREE.BufferAttribute(drawn, 3).setUsage(THREE.DynamicDrawUsage));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(drawnNormals, 3).setUsage(THREE.DynamicDrawUsage));
   geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   geometry.setIndex(triangles);
-  const material = capeMaterial(wear);
+  const material = capeMaterial(wear, daylight);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'flyer-cape';
   mesh.frustumCulled = false;
@@ -172,7 +258,7 @@ export function createCape(skin, wear) {
   function integrate(wind, gust, floor) {
     const speed = Math.hypot(wind.x, wind.y, wind.z);
     const flutter = gust * clamp(speed / 14, 0, 1);
-    computeNormals();
+    sheetNormals(position, normals, COLUMNS, ROWS);
     for (let index = COLUMNS; index < count; index++) {
       const i = index * 3;
       const v = Math.floor(index / COLUMNS) / (ROWS - 1);
@@ -195,7 +281,7 @@ export function createCape(skin, wear) {
       position[i + 2] += clamp((pz - previous[i + 2]) * .988 + az * STEP * STEP, -REACH, REACH);
       previous[i] = px; previous[i + 1] = py; previous[i + 2] = pz;
     }
-    for (let pass = 0; pass < 7; pass++) {
+    for (let pass = 0; pass < 10; pass++) {
       for (let k = 0; k < links.length; k += 4) {
         const a = links[k] * 3, b = links[k + 1] * 3;
         const dx = position[b] - position[a], dy = position[b + 1] - position[a + 1], dz = position[b + 2] - position[a + 2];
@@ -231,21 +317,6 @@ export function createCape(skin, wear) {
     }
   }
 
-  function computeNormals() {
-    for (let row = 0; row < ROWS; row++) {
-      for (let column = 0; column < COLUMNS; column++) {
-        const l = at(row, Math.max(0, column - 1)) * 3, r = at(row, Math.min(COLUMNS - 1, column + 1)) * 3;
-        const t = at(Math.max(0, row - 1), column) * 3, b = at(Math.min(ROWS - 1, row + 1), column) * 3;
-        const ax = position[r] - position[l], ay = position[r + 1] - position[l + 1], az = position[r + 2] - position[l + 2];
-        const bx = position[b] - position[t], by = position[b + 1] - position[t + 1], bz = position[b + 2] - position[t + 2];
-        const x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx;
-        const length = Math.hypot(x, y, z) || 1;
-        const i = at(row, column) * 3;
-        normals[i] = x / length; normals[i + 1] = y / length; normals[i + 2] = z / length;
-      }
-    }
-  }
-
   /** @param wind apparent wind in scene space, meters per second */
   function update(dt, wind, gust = 1, floor = -Infinity) {
     skin.updateWorldMatrix(true, true);
@@ -271,7 +342,8 @@ export function createCape(skin, wear) {
       if (!Number.isFinite(position[count * 3 - 1])) reset();
     }
     position.set(pins);
-    computeNormals();
+    sheetNormals(position, normals, COLUMNS, ROWS);
+    draw();
     geometry.attributes.position.needsUpdate = true;
     geometry.attributes.normal.needsUpdate = true;
   }

@@ -247,6 +247,8 @@ export class FlightPose {
       this.joint(extra.toes[index], 'x', (blend[2] + blend[3]) * -.25, dt, 2.6, .9, -.4, .3);
     }
     const grip = clamp(mix(blend, [.18, .10, .78, 1]) + launch * .9 - wobble * .5, 0, 1) * (1 - brake);
+    extra.alarm += (clamp(wobble * .8 * nerve + panic * .9 + launch * nerve * .7, 0, 1) - extra.alarm) * (1 - Math.exp(-dt * 7));
+    extra.strain += (clamp(blend[3] * .85 + brake * .6 + Math.abs(carve) * .35, 0, 1) - extra.strain) * (1 - Math.exp(-dt * 5));
     extra.fist += (grip - extra.fist) * (1 - Math.exp(-dt * 9));
   }
 }

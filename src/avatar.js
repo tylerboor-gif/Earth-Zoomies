@@ -8,7 +8,7 @@ import { FlyerAir } from './flyer/air.js';
 import { hypersonicSurge, sonicBoom } from './flyer/boom-sound.js';
 import { createCape } from './flyer/cape.js';
 import { FlightPose } from './flyer/flight-pose.js';
-import { dressFlyer } from './flyer/look.js';
+import { dressFlyer, setShape } from './flyer/look.js';
 
 const TAU = Math.PI * 2;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -68,11 +68,14 @@ function makeExtraJoints() {
   const extra = {
     chest: new THREE.Object3D(), neck: new THREE.Object3D(),
     clavicles: pair(), hands: pair(), toes: pair(), fist: 0,
+    alarm: 0, strain: 0, // how frightened and how hard at work his face looks
     relax(dt, rate = 10) {
       for (const node of [extra.chest, extra.neck, ...extra.clavicles, ...extra.hands, ...extra.toes]) {
         node.rotation.set(damp(node.rotation.x, 0, dt, rate), damp(node.rotation.y, 0, dt, rate), damp(node.rotation.z, 0, dt, rate));
       }
       extra.fist = damp(extra.fist, .22, dt, rate);
+      extra.alarm = damp(extra.alarm, 0, dt, rate);
+      extra.strain = damp(extra.strain, 0, dt, rate);
     },
   };
   return extra;
@@ -366,6 +369,8 @@ function armGeometry(mesh, side) {
   if (!triangles.length) return null;
   const geometry = new THREE.BufferGeometry();
   for (const [name, attribute] of Object.entries(source.attributes)) geometry.setAttribute(name, attribute);
+  for (const [name, list] of Object.entries(source.morphAttributes)) geometry.morphAttributes[name] = list;
+  geometry.morphTargetsRelative = source.morphTargetsRelative;
   geometry.setIndex(triangles);
   return geometry;
 }
@@ -385,6 +390,7 @@ function loadPilot(scene, suit, renderer) {
   let dress;
   let viewDress;
   let cape;
+  let nextBlink = 2;
   let disposed = false;
 
   function release(...roots) {
@@ -414,8 +420,8 @@ function loadPilot(scene, suit, renderer) {
 
   function handShape(root) {
     const hands = [];
-    root.traverse(node => { if (node.morphTargetInfluences) hands.push(node); });
-    return amount => { for (const hand of hands) hand.morphTargetInfluences[0] = amount; };
+    root.traverse(node => { if (node.morphTargetDictionary) hands.push(node); });
+    return amount => setShape(hands, 'fist', amount);
   }
 
   function makeViewArm(skin, side, driver) {
@@ -425,7 +431,7 @@ function loadPilot(scene, suit, renderer) {
     arm.traverse(node => {
       if (!node.isSkinnedMesh) return;
       const material = node.material.name;
-      const geometry = material === 'Flyer.suit' || material === 'Flyer.glove'
+      const geometry = material === 'Flyer.suit' || material === 'Flyer.leather' || material === 'Flyer.skin'
         ? armGeometry(node, side) : null;
       if (geometry) node.geometry = geometry;
       else shed.push(node);
@@ -441,8 +447,9 @@ function loadPilot(scene, suit, renderer) {
   }
 
   let restMap = null;
+  const lightShapes = new Map();
 
-  new GLTFLoader().load(pilotAsset, ({ scene: skin }) => {
+  new GLTFLoader().load(pilotAsset, ({ scene: skin, parser }) => {
     const links = [
       ['spine_01', suit.torso],
       ['head', suit.head],
@@ -466,20 +473,29 @@ function loadPilot(scene, suit, renderer) {
     skin.position.y = -.92;
     // The source rig faces +Z and the chase pose is authored toward -Z.
     skin.quaternion.copy(flip);
-    const textureQuality = Math.min(4, renderer.capabilities.getMaxAnisotropy());
     skin.traverse(node => {
       if (!node.isMesh) return;
       node.frustumCulled = false;
       node.castShadow = true;
-      node.receiveShadow = true;
+      // Shadows between thousands of hair cards read as noise; the strands carry their own shading.
+      node.receiveShadow = node.name !== 'Flyer.hair';
+      // The replicas draw fewer triangles over the same vertices.
+      parser.getDependency('accessor', node.geometry.userData.light).then(index => {
+        const light = new THREE.BufferGeometry();
+        Object.assign(light.attributes, node.geometry.attributes);
+        Object.assign(light.morphAttributes, node.geometry.morphAttributes);
+        light.morphTargetsRelative = node.geometry.morphTargetsRelative;
+        light.setIndex(index);
+        lightShapes.set(node.geometry, light);
+      });
     });
-    dress = dressFlyer(skin, wear, textureQuality);
+    dress = dressFlyer(skin, wear, renderer);
     restMap = new Map(links.map(({ name, bone }) => [name, bone.quaternion.clone()]));
     joints = links.map(({ bone, driver }) => link(bone, driver));
     viewArms = ['l', 'r'].map((side, i) => makeViewArm(skin, side, suit.fpArms[i]));
     viewDress = handShape(viewRig);
     group.add(skin);
-    cape = createCape(skin, wear);
+    cape = createCape(skin, wear, dress.daylight);
     scene.add(cape.mesh);
     model = skin;
   }, undefined, () => {});
@@ -494,8 +510,8 @@ function loadPilot(scene, suit, renderer) {
       copy.traverse(node => {
         if (!node.isMesh) return;
         node.frustumCulled = false;
+        node.geometry = lightShapes.get(node.geometry) ?? node.geometry;
         node.castShadow = true;
-        node.receiveShadow = true;
       });
       const bones = {};
       for (const [name, rest] of restMap.entries()) {
@@ -531,7 +547,9 @@ function loadPilot(scene, suit, renderer) {
         group.position.copy(suit.body.position);
         group.quaternion.copy(suit.body.quaternion);
         drive(joints);
-        dress.fist(suit.extra.fist);
+        dress.shape('fist', suit.extra.fist);
+        dress.shape('alarm', suit.extra.alarm);
+        dress.shape('strain', suit.extra.strain * (1 - suit.extra.alarm));
       }
     },
     /** Move the cape and hair with the air. Wind is in scene space. */
@@ -543,6 +561,9 @@ function loadPilot(scene, suit, renderer) {
         return;
       }
       cape.update(dt, wind, gust, floor);
+      nextBlink -= dt;
+      if (nextBlink < -.16) nextBlink = 1.6 + Math.random() * 3.4;
+      dress.shape('blink', nextBlink < 0 ? Math.sin(-nextBlink / .16 * Math.PI) : 0);
       dress.breeze(time, clamp(Math.hypot(wind.x, wind.y, wind.z) / 22, 0, 1.4) * gust);
     },
     dispose() {
@@ -551,6 +572,7 @@ function loadPilot(scene, suit, renderer) {
       viewRig.removeFromParent();
       cape?.mesh.removeFromParent();
       cape?.dispose();
+      dress?.dispose();
       if (model) release(model, viewRig);
     },
   };
@@ -1752,6 +1774,8 @@ export class AvatarEffects {
     this.camera.up.copy(UP);
     if (!flight || firstPerson) {
       this.suit.extra.relax(chaseRate);
+      if (drop) this.suit.extra.alarm = damp(this.suit.extra.alarm, 1, chaseRate, 20);
+      else if (crashing) this.suit.extra.strain = damp(this.suit.extra.strain, 1, chaseRate, 20);
       this.flightPose.end();
     }
     const braking = Boolean(state.braking);
@@ -1831,11 +1855,15 @@ export class AvatarEffects {
     if (directGroundWorld) {
       // Keep sunlight & cast shadows world-locked to true geographic orientation as the player turns
       this.sunLight.position.copy(SUN_WORLD_POS).applyAxisAngle(UP, bodyHeading);
-      this.sunLight.castShadow = !this.isSoftwareGl;
+      this.frameSunShadow(112, 10, 310, -.0005, .045);
+      this.sunLight.target.position.set(0, 0, 0);
     } else {
-      this.sunLight.position.copy(SUN_DEFAULT_POS);
-      this.sunLight.castShadow = false;
+      // With no scenery to light, the whole shadow map goes to the flyer.
+      this.sunLight.target.position.copy(this.suit.body.position);
+      this.sunLight.position.copy(SUN_DEFAULT_POS).add(this.sunLight.target.position);
+      this.frameSunShadow(1.7, 1, 14, -.0004, .006);
     }
+    this.sunLight.castShadow = !this.isSoftwareGl;
 
     this.renderer.clear();
     if (!suburbVisible) {
@@ -1883,6 +1911,15 @@ export class AvatarEffects {
     if (speedEffects && (this.shock > 0 || this.mist > 0 || this.impact > 0 || uniforms.dust.value > 0)) {
       this.renderer.render(this.air.scene, this.effectCamera);
     }
+  }
+
+  frameSunShadow(reach, near, far, bias, normalBias) {
+    const { shadow } = this.sunLight;
+    if (shadow.camera.right === reach) return;
+    Object.assign(shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near, far });
+    shadow.camera.updateProjectionMatrix();
+    shadow.bias = bias;
+    shadow.normalBias = normalBias;
   }
 
   updateAir(dt, state, { flight, firstPerson, chaseVisible, speedEffects, speed, mach, verticalSpeed, groundSpeed, turnRate, atmosphere }) {
