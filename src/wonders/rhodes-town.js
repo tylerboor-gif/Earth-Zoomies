@@ -129,7 +129,7 @@ export function createRhodesTown(group, mats, { low = false } = {}) {
     pale.wall({ x: x - nx * 5.6, y: base, z: z - nz * 5.6, nx, nz, length: length - 11.2, height: 11.5, course: 1.1, width: 2.3, depth: 1 })
   }
   const gable = new THREE.Shape([[-21, 0], [21, 0], [0, 5.6]].map(p => new THREE.Vector2(...p)))
-  const pediment = new THREE.ExtrudeGeometry(gable, { depth: 24.4, bevelEnabled: false }).toNonIndexed(); pediment.translate(0, base + 14.4, 160.8); pediment.deleteAttribute('uv')
+  const pediment = new THREE.ExtrudeGeometry(gable, { depth: 24.4, bevelEnabled: false }); pediment.translate(0, base + 14.4, 160.8); pediment.deleteAttribute('uv')
   cores.push({ geometry: pediment, material: mats.marble })
   for (const s of [-1, 1]) {
     const slab = new THREE.BoxGeometry(22.6, .4, 27.4), k = Math.atan2(5.6, 21)

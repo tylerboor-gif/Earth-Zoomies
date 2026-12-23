@@ -129,13 +129,22 @@ export class RhodesRealm {
     this.canvas.addEventListener('webglcontextrestored', this.onContextRestored, false)
 
     this.sky = createSky({
-      sun: RHODES_SUN, cover: .46,
+      sun: RHODES_SUN, photo: { name: 'rhodes', sunU: 0.595, sunAltitude: 47.9 }, gain: 1.45, cover: .46,
       zenith: [.09, .21, .48], horizon: [.60, .68, .76], glow: [1.25, 1.08, .84], ground: [.16, .20, .22],
     })
     this.scene.add(this.sky.mesh)
     this.envTarget = this.sky.environment(this.renderer)
     this.scene.environment = this.envTarget.texture
-    this.scene.environmentIntensity = .5
+    this.disposed = false
+    const skyReady = this.sky.ready.then(loaded => {
+      // Relight everything from the photographed sky once it has arrived.
+      if (!loaded || this.disposed || this.contextLost) return
+      const drawn = this.envTarget
+      this.envTarget = this.sky.environment(this.renderer)
+      this.scene.environment = this.envTarget.texture
+      drawn.dispose()
+    })
+    this.scene.environmentIntensity = .65
     // Only seen where the full camera pipeline is off (low quality or no graphics card).
     this.scene.fog = new THREE.FogExp2(new THREE.Color().setRGB(.60, .68, .76), .0008)
 
@@ -151,7 +160,7 @@ export class RhodesRealm {
     this.exit = createReturnMirage()
     this.scene.add(this.exit.group)
 
-    this.ready = this.monument.ready
+    this.ready = Promise.all([this.monument.ready, skyReady])
     this.pipeline = this.isSoftwareGl ? null : new WonderPipeline(this.renderer, this.scene, this.camera, {
       sun: RHODES_SUN, air: [.40, .49, .60], sunAir: [1.3, 1.08, .8], density: .0010, falloff: .014,
       mist: .0026, mistTop: 24, shafts: .30, ao: 4, bloom: .14, grade: { uContrast: 1, uSaturation: 1.25 },
@@ -224,6 +233,7 @@ export class RhodesRealm {
   }
 
   dispose() {
+    this.disposed = true
     this.canvas.removeEventListener('webglcontextlost', this.onContextLost, false)
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored, false)
     this.harbor.dispose()
