@@ -34,7 +34,7 @@ export function stoneSet(name, anisotropy = 8) {
 export function stoneMaterial(set, {
   tile = 4, tint = '#ffffff', normal = 1, roughness = 1, blocks = false, chip = .07, vertexAo = false,
   dust = .3, dustColor = '#cdb287', macro = .22, lowDust = 0, metalness = 0, moss = 0, detail = null, detailTile = .9, saturation = 1,
-  blend = null, patina = false, plain = false, greenColor = '#5d6a2f',
+  blend = null, patina = false, plain = false, granite = false, greenColor = '#5d6a2f',
 } = {}) {
   const material = new THREE.MeshStandardMaterial({ color: tint, roughness: 1, metalness })
   const uniforms = {
@@ -45,7 +45,7 @@ export function stoneMaterial(set, {
     sDetail: { value: detail?.normalMap ?? null }, sDetailTile: { value: 1 / detailTile },
   }
   material.userData.uniforms = uniforms
-  const flags = [blocks && '#define STONE_BLOCKS', vertexAo && '#define STONE_VERTEX_AO', detail && '#define STONE_DETAIL', blend && '#define STONE_BLEND', patina && '#define STONE_PATINA', plain && '#define STONE_PLAIN'].filter(Boolean).join('\n') + '\n'
+  const flags = [blocks && '#define STONE_BLOCKS', vertexAo && '#define STONE_VERTEX_AO', detail && '#define STONE_DETAIL', blend && '#define STONE_BLEND', patina && '#define STONE_PATINA', plain && '#define STONE_PLAIN', granite && '#define STONE_GRANITE'].filter(Boolean).join('\n') + '\n'
   if (blend) {
     // Vertex colour green mixes in a second ground (rock under sand), blue lays planted earth on top.
     Object.assign(uniforms, {
@@ -95,10 +95,20 @@ export function stoneMaterial(set, {
           uniform sampler2D sMap2, sNormal2; uniform float sTile2; uniform vec3 sTint2, sGreen; float gRock, gField;
         #endif
         ${NOISE}
-        vec3 gW, gN, gUvw, gNormal; float gRough, gVerd, gEdge, gDust, gFar;
-        vec4 sTri(sampler2D t, vec3 p) { return texture2D(t, p.zy) * gW.x + texture2D(t, p.xz) * gW.y + texture2D(t, p.xy) * gW.z; }
+        vec3 gW, gN, gUvw, gNormal; float gRough, gVerd, gEdge, gDust, gFar, gNear;
+        // Most faces look along one axis, so the pictures for the other two are never read.
+        vec4 sTri(sampler2D t, vec3 p) {
+          vec4 c = vec4(0.);
+          if (gW.x > 0.) c += texture2D(t, p.zy) * gW.x;
+          if (gW.y > 0.) c += texture2D(t, p.xz) * gW.y;
+          if (gW.z > 0.) c += texture2D(t, p.xy) * gW.z;
+          return c;
+        }
         vec3 sTriN(sampler2D t, vec3 p, vec3 n, float k) {
-          vec3 a = texture2D(t, p.zy).xyz * 2. - 1., b = texture2D(t, p.xz).xyz * 2. - 1., c = texture2D(t, p.xy).xyz * 2. - 1.;
+          vec3 a = vec3(0.), b = vec3(0.), c = vec3(0.);
+          if (gW.x > 0.) a = texture2D(t, p.zy).xyz * 2. - 1.;
+          if (gW.y > 0.) b = texture2D(t, p.xz).xyz * 2. - 1.;
+          if (gW.z > 0.) c = texture2D(t, p.xy).xyz * 2. - 1.;
           a.xy *= k; b.xy *= k; c.xy *= k;
           return normalize(vec3(0., a.y, a.x) * gW.x + vec3(b.x, 0., b.y) * gW.y + vec3(c.x, c.y, 0.) * gW.z + n);
         }`)
@@ -122,7 +132,7 @@ export function stoneMaterial(set, {
           joint = 1. - (1. - abs(sAxisN.y)) * max(low * .48, sideGap * .55 * (1. - smoothstep(.1, .5, px)));
           joint *= 1. - sAxisN.y * (1. - smoothstep(0., .9, sLocal.z + sSize.z - 0.)) * 0.;
         #endif
-        gW = pow(abs(gN), vec3(5.)); gW /= gW.x + gW.y + gW.z;
+        gW = pow(abs(gN), vec3(5.)); gW = max(gW / (gW.x + gW.y + gW.z) - .015, 0.); gW /= gW.x + gW.y + gW.z;
         gUvw = sPos * sTile + sSeed * 7.;
         vec3 alb = sTri(sMap, gUvw).rgb;
         float rgh = sTri(sRough, gUvw).g;
@@ -131,6 +141,12 @@ export function stoneMaterial(set, {
           float swap = smoothstep(.36, .64, sFbm(sPos.xz * sTile * .55 + sPos.y * sTile * .4));
           alb = mix(alb, sTri(sMap, uvB).rgb, swap * .6);
         #endif
+        // From a few metres away the scan runs out of pixels, so a finer copy of it takes over.
+        gNear = 1. - smoothstep(7., 24., gFar);
+        if (gNear > 0.) {
+          float grit = sTri(sMap, gUvw * 5.3 + .37).g / max(textureLod(sMap, vec2(.5), 20.).g, .05);
+          alb *= mix(1., clamp(grit, .45, 1.6), gNear * .62);
+        }
         alb = mix(vec3(dot(alb, vec3(.2126, .7152, .0722))), alb, sSat);
         float big = sFbm(sPos.xz * .045 + sPos.y * .061), mid = sFbm(sPos.xy * .31 + sPos.z * .27);
         alb *= 1. + (big - .5) * sDust.z * 2.2 + (mid - .5) * sDust.z * 1.3;
@@ -150,6 +166,14 @@ export function stoneMaterial(set, {
           gField = smoothstep(.3, .7, vColor.b + (sFbm(sPos.xz * .12) - .5) * .7);
           vec3 field = sGreen * (.45 + 1.1 * sFbm(sPos.xz * vec2(.9, .23))) * mix(vec3(1.25, 1.02, .7), vec3(.8, 1.05, .75), step(.5, sHash(floor(sPos.xz / vec2(46., 31.)))));
           alb = mix(alb, field, gField * .9);
+        #endif
+        #ifdef STONE_GRANITE
+          // Aswan granite: pink feldspar, grey quartz and black mica, settling to one tone far away.
+          vec2 sp = gW.x > .5 ? sPos.zy : gW.y > .5 ? sPos.xz : sPos.xy;
+          vec3 grain = mix(vec3(.45, .29, .24), vec3(.62, .48, .42), smoothstep(.25, .75, sNoise(sp * 58. + 5.)));
+          grain = mix(grain, vec3(.50, .47, .45), .8 * smoothstep(.5, .75, sNoise(sp * 83. + 31.)));
+          grain = mix(grain, vec3(.09, .08, .08), .85 * smoothstep(.62, .8, sNoise(sp * 97. + 9.)));
+          alb = mix(grain, vec3(.42, .35, .325), smoothstep(.005, .020, px)) * (1. + (big - .5) * sDust.z * 2. + (mid - .5) * .35) * (.86 + .28 * sNoise(sp * 9.));
         #endif
         gDust = clamp(smoothstep(.55, .95, gN.y) * sDust.x * (.45 + mid) + sDust.y * (1. - smoothstep(0., 7., sPos.y + big * 4.)), 0., .92);
         alb = mix(alb, sDustColor * (.82 + .36 * mid), gDust);
@@ -171,7 +195,12 @@ export function stoneMaterial(set, {
         #endif
         #ifdef STONE_VERTEX_AO
           float vAo = vColor.r;
-          diffuseColor.rgb *= mix(vec3(.50, .42, .36), vec3(1.), smoothstep(.0, .85, vAo));
+          #ifdef STONE_GRANITE
+            vAo = mix(.4, 1., vAo); // polished stone picks up light from the pavement even in its hollows
+            diffuseColor.rgb *= mix(vec3(.62), vec3(1.), smoothstep(.4, .9, vAo));
+          #else
+            diffuseColor.rgb *= mix(vec3(.50, .42, .36), vec3(1.), smoothstep(.0, .85, vAo));
+          #endif
         #endif`)
       .replace('#include <roughnessmap_fragment>', `
         float roughnessFactor = clamp(mix(rgh * sRoughAmount, .96, max(max(gDust, green), gVerd * .9)), .05, 1.);`)
@@ -179,6 +208,7 @@ export function stoneMaterial(set, {
       .replace('#include <normal_fragment_maps>', `
         float nk = sNormalAmount * (1. - gDust * .7);
         gNormal = sTriN(sNormal, gUvw, gN, nk);
+        if (gNear > 0.) gNormal = sTriN(sNormal, gUvw * 5.3 + .37, gNormal, nk * .75 * gNear);
         #ifdef STONE_BLEND
           gNormal = normalize(mix(gNormal, sTriN(sNormal2, sPos * sTile2, gN, sNormalAmount), gRock));
         #endif

@@ -130,7 +130,7 @@ export function createPharosTower(scene, mats, { quality = 'balanced', maxAnisot
     for (let x = -40; x <= 40; x += 5) shortColumns.push([x, courtTop, s * 42.6, 1, 1, 1])
     trim.push(box(86, 1, 1.5, 0, courtTop + 5.5, s * 42.6))
     const roof = box(88, .35, 9.4, 0, 0, 0).rotateX(s * .16).translate(0, courtTop + 7, s * 45.4); roofs.push(roof)
-    dark.push(box(86, 5.4, .2, 0, courtTop + 2.7, s * (C - 2.95)))
+    for (let x = -35; x <= 35; x += 10) lamps.push([x, courtTop + 4.1, s * 44.4, 2.4, .4])
   }
 
   // ---- podium and its stairs
@@ -146,10 +146,10 @@ export function createPharosTower(scene, mats, { quality = 'balanced', maxAnisot
   const storey = (tier, sides, { course, width, hollow = arch, belts, openings = {} }) => {
     const height = tier.to - tier.from, spread = Math.tan(Math.PI / sides)
     for (let i = 0; i < sides; i++) {
-      const a = i / sides * TAU, nx = Math.round(Math.cos(a) * 1e6) / 1e6, nz = Math.round(Math.sin(a) * 1e6) / 1e6, hole = openings[i] ? hollow(openings[i]) : null
-      pale.wall({ x: nx * tier.half, y: tier.from, z: nz * tier.half, nx, nz, length: tier.half * 2 * spread, height, batter: tier.batter, taper: tier.batter * spread, course, width, depth: 1.2, rough: .045, hole })
+      const a = i / sides * TAU, nx = Math.round(Math.cos(a) * 1e6) / 1e6, nz = Math.round(Math.sin(a) * 1e6) / 1e6, hole = openings[i] ? hollow(openings[i]) : null, sill = openings[i]?.foot
+      pale.wall({ x: nx * tier.half, y: tier.from, z: nz * tier.half, nx, nz, length: tier.half * 2 * spread, height, batter: tier.batter, taper: tier.batter * spread, course, width, depth: 1.2, rough: .045, hole, sill })
       // the inside is a mirror of the wall, facing the shaft
-      inner.wall({ x: nx * tier.inner, y: tier.from, z: nz * tier.inner, nx: -nx, nz: -nz, length: tier.inner * 2 * spread + .5, height, course: course * 1.05, width: width * .95, depth: .8, rough: .06, hole })
+      inner.wall({ x: nx * tier.inner, y: tier.from, z: nz * tier.inner, nx: -nx, nz: -nz, length: tier.inner * 2 * spread + .5, height, course: course * 1.05, width: width * .95, depth: .8, rough: .06, hole, sill })
       for (const [y, out, tall] of belts) {
         const r = tier.half - (y - tier.from) * tier.batter
         for (const [k, dy, th] of [[out, 0, tall * .55], [out + .35, tall * .55, tall * .45]]) pale.wall({ x: nx * (r + k), y: y + dy, z: nz * (r + k), nx, nz, length: (r + k) * 2 * spread, height: th, course: th * 1.3, width: 3.2, depth: k + 1.1, rough: .012 })
@@ -175,11 +175,27 @@ export function createPharosTower(scene, mats, { quality = 'balanced', maxAnisot
   // ---- great door and the sunset window
   const halfAt = y => square.half - (y - square.from) * square.batter
   voussoirs(trim, door, halfAt(20) + .5, 1.5, 1.6)
-  lining.push(passage(door, square.inner - .1, halfAt(20) + .2))
+  // each passage is lined with real blocks; the smooth shell behind them only closes the gaps
+  const tunnel = (hole, x0, x1, mirror) => {
+    const g = passage({ ...hole, half: hole.half + .12, foot: hole.foot - .06 }, x0, x1); cores.push({ geometry: mirror ? g.rotateY(Math.PI) : g })
+    const [a, b] = mirror ? [-x1, -x0] : [x0, x1]
+    inner.vault({ x0: a, x1: b, half: hole.half, spring: hole.spring })
+    for (const s of [-1, 1]) inner.wall({ x: (a + b) / 2, y: hole.foot, z: s * hole.half, nx: 0, nz: -s, length: b - a, height: hole.spring - hole.foot, course: 1.2, width: 2, depth: .8, rough: .035 })
+    pavement(a, b, -hole.half, hole.half, hole.foot + .06)
+  }
+  const pavement = (x0, x1, z0, z1, y) => {
+    for (let x = x0, row = 0; x < x1 - .1; row++) {
+      const d = Math.min(1.25 + inner.rand() * .5, x1 - x)
+      for (let z = z0 - inner.rand() * 1.2; z < z1;) { const w = 1.5 + inner.rand() * 1.3, a = Math.max(z, z0), b = Math.min(z + w, z1); z += w; if (b - a > .1) inner.block(x + d / 2, y - .2, (a + b) / 2, 1, 0, b - a - .02, .4 + inner.rand() * .02, d - .02) }
+      x += d
+    }
+  }
+  tunnel(door, square.inner - .1, halfAt(20) + .2)
+  pavement(-square.inner, square.inner, -square.inner, square.inner, square.from + .06)
   const innerTrim = [], west2 = []; voussoirs(innerTrim, door, 0, 1.1, .9); voussoirs(west2, west, 0, 1.1, .9)
   lining.push(...innerTrim.map(g => g.rotateY(Math.PI).translate(square.inner - .35, 0, 0)), ...west2.map(g => g.translate(.35 - square.inner, 0, 0)))
   const westTrim = []; voussoirs(westTrim, west, halfAt(29) + .35, 1.2, 1.3); trim.push(...westTrim.map(g => g.rotateY(Math.PI)))
-  lining.push(passage(west, square.inner - .1, halfAt(29) + .2).rotateY(Math.PI))
+  tunnel(west, square.inner - .1, halfAt(29) + .2, true)
   // porch slab and inscription above the door
   trim.push(box(1.6, .7, 21, halfAt(29) + .4, 28.7, 0), box(1.2, .5, 20, halfAt(34) + .3, 34.5, 0))
   const letters = inscription(maxAnisotropy)
