@@ -7,6 +7,7 @@ const TILES = 2 ** ZOOM
 const MAX_LATITUDE = 85.05112878
 const MERCATOR_CIRCUMFERENCE = 40075016.6856
 const STREAM_INTERVAL = 160
+const WORKER_REST = 12000
 const MAX_REQUESTS = 4
 const BODY_HEIGHT = 1.5
 const WALL_CLEARANCE = 0.46
@@ -296,6 +297,13 @@ export class CityBuildings {
       const job = this.jobs.get(id)
       this.jobs.delete(id)
       if (job) action(job)
+      // An idle worker keeps the scrap of its last tiles until it stops.
+      clearTimeout(this.workerRest)
+      if (!this.jobs.size) this.workerRest = setTimeout(() => {
+        if (this.jobs.size || this.worker !== worker) return
+        worker.terminate()
+        this.worker = undefined
+      }, WORKER_REST)
     }
     worker.onmessage = ({ data: { id, tile, error } }) => settle(id, job => error ? job.reject(new Error(error)) : job.resolve(tile))
     worker.onerror = event => {
@@ -371,6 +379,16 @@ export class CityBuildings {
       if (this.tiles.size <= this.config.cache) break
       this.remove(tile)
     }
+  }
+
+  /** Free every tile that is not around this spot. */
+  keepOnly(lat, lon) {
+    const center = toTile(lat, lon)
+    for (const tile of this.tiles.values()) {
+      const across = Math.abs(tile.x + .5 - center.x)
+      if (Math.max(Math.min(across, TILES - across), Math.abs(tile.y + .5 - center.y)) > this.config.radius + 1) this.remove(tile)
+    }
+    this.nextUpdate = 0
   }
 
   remove(tile) {
@@ -492,6 +510,7 @@ export class CityBuildings {
     for (const tile of this.tiles.values()) this.remove(tile)
     if (this.layer.show) this.scene.frameState.creditDisplay.removeStaticCredit(this.credit)
     this.scene.primitives.remove(this.layer)
+    clearTimeout(this.workerRest)
     this.worker?.terminate()
   }
 }

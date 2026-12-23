@@ -716,6 +716,8 @@ export class PlaceScene {
   destroy() {
     this.show = false
     for (const texture of Object.values(this.textures ?? {})) texture.destroy()
+    for (const sheet of Object.values(this.sheets)) sheet.close?.()
+    this.sheets = {}
     if (!this.ready) return
     // Tree cells share their buffers, so only the attribute bindings belong to each one.
     const buffers = new Set([this.treeBuffer, this.farBuffer])
@@ -798,7 +800,10 @@ export class RealPlaces {
       bitmap(`${folder}relief.webp`, limit), bitmap(`${folder}light.webp`), bitmap(`${folder}cover.webp`),
       bitmap(`${folder}colour.webp`), this.shared.load(),
     ])
-    if (this.current !== record) return
+    if (this.current !== record) {
+      for (const image of [height, relief, light, cover, colour]) image.close()
+      return
+    }
     const heights = new PlaceHeights(place, readLevels(height), height.width, height.height)
     if (Math.abs(place.width / height.width - HEIGHT_CELL) > .01) throw new Error('Unexpected elevation grid.')
     height.close()
@@ -849,6 +854,7 @@ export class RealPlaces {
       this.live[kind] = next
       this.next[kind] = undefined
     }
+    this.dropFarLive(kind, lat, lon)
     const view = this.live[kind]?.view
     const inside = view && this.withinLive(view.place, lat, lon)
     if (view) {
@@ -857,6 +863,31 @@ export class RealPlaces {
     }
     if (enabled && slow) this.requestLive(kind, lat, lon, inside ? view.place : undefined)
     return view?.show ? view.place : undefined
+  }
+
+  /** Let go of a square once the player is well away from it, finished or not. */
+  dropFarLive(kind, lat, lon) {
+    const away = ({ west, east, south, north }) => {
+      const dLat = (north - south) / 2, dLon = (east - west) / 2
+      return !this.withinLive({ west: west - dLon, east: east + dLon, south: south - dLat, north: north + dLat }, lat, lon)
+    }
+    const next = this.next[kind], live = this.live[kind]
+    if (next && away(next.region)) {
+      this.next[kind] = undefined
+      this.stopWorker(kind)
+      if (next.view) this.scene.primitives.remove(next.view)
+    }
+    if (live && away(live.region)) {
+      this.live[kind] = undefined
+      this.scene.primitives.remove(live.view)
+    }
+  }
+
+  /** Free every place that is not around this spot, for when the globe is out of sight. */
+  keepOnly(lat, lon) {
+    if (this.current && !this.placeNear(lat, lon, DROP_BEYOND)) this.clear()
+    for (const kind of ['near', 'far']) this.dropFarLive(kind, lat, lon)
+    this.clipGlobe()
   }
 
   withinLive({ west, east, south, north }, lat, lon) {
@@ -879,11 +910,12 @@ export class RealPlaces {
       const dx = (lon - here.lon) * METERS_PER_DEGREE * Math.cos(CesiumMath.toRadians(lat))
       if (Math.max(Math.abs(dx), Math.abs(lat - here.lat) * METERS_PER_DEGREE) < (region.far ? FAR_REACH : LIVE_REACH)) return
     }
-    const next = { id: region.id }
+    const next = { id: region.id, region }
     this.next[kind] = next
     next.loading = this.buildLive(kind, region, next).catch(error => {
+      if (this.next[kind] !== next) return
       console.warn('The live ground could not be built, so the ordinary globe stays.', error)
-      if (this.next[kind] === next) this.next[kind] = undefined
+      this.next[kind] = undefined
       this.liveRetry = performance.now() + 15000
     })
   }
@@ -895,6 +927,7 @@ export class RealPlaces {
         throw error
       })
     const [maps] = await Promise.all([this.mapTiles, this.shared.load()])
+    if (this.next[kind] !== next) return
     const { place, levels, sheets, seconds, ...parts } = await this.askWorker(kind,
       { place: region, urls: { ...LIVE_URLS, maps }, budget: LIVE_TREES[this.qualityName] })
     if (this.next[kind] !== next) return
@@ -908,17 +941,25 @@ export class RealPlaces {
     this.scene.requestRender()
   }
 
+  /** Each square gets a fresh worker. An idle one would sit on gigabytes of scrap from its last build. */
   askWorker(kind, job) {
-    this.workers[kind] ??= new Worker(new URL('./live-ground/worker.js', import.meta.url), { type: 'module' })
-    const worker = this.workers[kind]
+    this.stopWorker(kind)
     return new Promise((resolve, reject) => {
-      worker.onmessage = ({ data }) => data.error ? reject(new Error(data.error)) : resolve(data.result)
-      worker.onerror = event => {
-        this.workers[kind] = undefined
-        reject(new Error(event.message || 'The ground builder stopped.'))
+      const worker = new Worker(new URL('./live-ground/worker.js', import.meta.url), { type: 'module' })
+      const finish = settle => {
+        worker.terminate()
+        if (this.workers[kind]?.worker === worker) this.workers[kind] = undefined
+        settle()
       }
+      this.workers[kind] = { worker, stop: () => finish(() => reject(new Error('The ground builder was stopped.'))) }
+      worker.onmessage = ({ data }) => finish(() => data.error ? reject(new Error(data.error)) : resolve(data.result))
+      worker.onerror = event => finish(() => reject(new Error(event.message || 'The ground builder stopped.')))
       worker.postMessage(job)
     })
+  }
+
+  stopWorker(kind) {
+    this.workers[kind]?.stop()
   }
 
   /** True while a prepared or live place is on screen, so the globe can match its light. */

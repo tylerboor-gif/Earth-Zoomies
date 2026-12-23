@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { dress, identify } from '../src/city/identify.js'
+import { pyramidRoof } from '../src/city/landmarks.js'
 import { pitchedRoof, wings } from '../src/city/roofs.js'
 import { composeTile } from '../src/city/tile.js'
 
@@ -54,4 +55,13 @@ test('a bundled city tile becomes complete, finite geometry', () => {
   const vertices = tile.mesh.vertices.byteLength / 44
   assert.ok(tile.mesh.indices.every(index => index < vertices))
   assert.ok(tile.suburbBuildings.every(({ roof, floor }) => Number.isFinite(roof) && roof > floor - 1))
+})
+
+test('the pyramids at Giza are pyramids, not office blocks', () => {
+  const khufu = { area: 52900, long: 230, wide: 230, height: 138.8, floors: 40, subtype: 'entertainment', roofShape: 'pyramidal', roofHeight: 138 }
+  assert.equal(identify(khufu, { land: undefined, neighbours: 3, bigger: 900, typical: 100 }), 'monument')
+  assert.notEqual(identify({ ...khufu, roofHeight: 12 }, { land: 'commercial', neighbours: 30, bigger: 900, typical: 900 }), 'monument')
+  const roof = pyramidRoof([[0, 0], [230, 0], [230, 230], [0, 230]], 136)
+  assert.equal(roof.planes.length, 4)
+  for (const plane of roof.planes) assert.deepEqual(plane[2], [115, 115, 136])
 })

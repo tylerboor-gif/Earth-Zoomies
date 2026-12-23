@@ -89,6 +89,16 @@ export function eiffelTower(mesh, [x, y], angle, ground) {
   return mix([0, 0, 0], [0, 0, 330], 1)[2]
 }
 
+/** A building that is all roof, like the pyramids at Giza. */
+export const isPyramid = ({ roofShape, roofHeight, height, area, parent }) =>
+  !parent && roofShape === 'pyramidal' && area > 900 && roofHeight >= height * .85
+
+/** Sloping sides from every edge of the footprint to one point, shaped like the other pitched roofs. */
+export function pyramidRoof(ring, rise) {
+  const peak = [...[0, 1].map(axis => (Math.min(...ring.map(point => point[axis])) + Math.max(...ring.map(point => point[axis]))) / 2), rise]
+  return { rise, whole: true, gables: [], planes: ring.map(([x, y], i) => [[x, y, 0], [...ring[(i + 1) % ring.length], 0], peak]) }
+}
+
 /** Curved and pointed tops, as rings of the footprint that shrink towards its middle. */
 export const CURVES = {
   dome: Array.from({ length: 9 }, (_, i) => [Math.cos(i / 8 * Math.PI / 2), Math.sin(i / 8 * Math.PI / 2)]),

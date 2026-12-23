@@ -1,3 +1,5 @@
+import { isPyramid } from './landmarks.js'
+
 // Works out what a building is from everything open maps say about it: its tags,
 // the shops and schools inside it, the land around it, its size and its
 // neighbours. Most homes have no tags at all, so size and setting must do.
@@ -38,6 +40,7 @@ export function identify(building, setting) {
   const { area, long, wide, floors } = building
   const height = building.height ?? (floors ? floors * 3.1 : undefined)
   const tall = height ?? 0
+  if (isPyramid(building)) return 'monument'
   const tagged = TYPES[building.type] ?? SUBTYPES[building.subtype]
   // A tag can be sloppy, but size can only overrule it when the tag is impossible.
   if (tagged === 'house' && (tall > 22 || area > 2200)) return 'apartments'

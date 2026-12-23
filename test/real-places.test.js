@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { PlaceHeights, RealPlaces } from '../src/real-places.js'
+import { regionAt } from '../src/live-ground/recipe.js'
 
 const folderOf = id => new URL(`../public/world/places/${id}/`, import.meta.url)
 const placeOf = id => JSON.parse(readFileSync(new URL('place.json', folderOf(id))))
@@ -56,4 +57,29 @@ test('waterfalls run downhill inside the place', () => {
     for (let i = 1; i < path.length; i++) assert.ok(path[i][2] <= path[i - 1][2], name)
     assert.ok(path.every(([x, y]) => Math.abs(x) < place.width / 2 && Math.abs(y) < place.height / 2), name)
   }
+})
+
+test('old places are let go when the player goes somewhere else', () => {
+  const removed = []
+  const places = new RealPlaces({ primitives: { add: view => view, remove: view => removed.push(view) }, globe: {}, requestRender() {} })
+  const square = far => {
+    const region = regionAt(36.06, -112.11, far)
+    return { id: region.id, region, view: { place: region, show: true } }
+  }
+  const canyon = { show: true, place: { id: 'canyon', west: -112.1862, south: 36.0465, east: -112.0498, north: 36.1295, width: 12288, height: 9216 } }
+  const near = square(false), far = square(true)
+  let stopped = 0
+  places.current = { id: 'canyon', view: canyon }
+  Object.assign(places.live, { near, far })
+  places.next.near = square(false)
+  places.workers.near = { stop: () => stopped++ }
+
+  places.keepOnly(36.07, -112.10)
+  assert.deepEqual(removed, [], 'everything around the player stays')
+  places.keepOnly(31.214, 29.8856)
+  assert.equal(places.current, undefined)
+  assert.deepEqual([places.live.near, places.live.far, places.next.near], [undefined, undefined, undefined])
+  assert.equal(removed.length, 4)
+  assert.equal(stopped, 1, 'a half-built square stops too')
+  assert.equal(places.scene.globe.clippingPolygons, undefined)
 })

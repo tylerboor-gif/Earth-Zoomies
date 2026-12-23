@@ -4,7 +4,7 @@ import earcut from 'earcut'
 import { degreeMetres } from '../live-ground/recipe.js'
 import { makeRoadClearance, treeSites } from '../vegetation-sites.js'
 import { dress, identify, styleAt, usualHeight } from './identify.js'
-import { CURVES, eiffelTower } from './landmarks.js'
+import { CURVES, eiffelTower, isPyramid, pyramidRoof } from './landmarks.js'
 import { mainAngle, pitchedRoof } from './roofs.js'
 
 // One street tile: what every building is, its walls and roof, the roads and
@@ -516,7 +516,8 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
   const [ring] = metres
   const look = dress(kind, building.style, seed, building)
   const colour = building.paint ?? look.colour
-  const roofColour = building.cap ?? look.roofColour
+  const pyramid = metres.length === 1 && isPyramid(building)
+  const roofColour = pyramid ? [191, 166, 124] : building.cap ?? look.roofColour
   mesh.anchor = [Math.round(clamp(building.x / EXTENT, 0, 1) * 65535), Math.round(clamp(building.y / EXTENT, 0, 1) * 65535)]
   mesh.seed = seed
   let lowest = Infinity, highest = -Infinity
@@ -536,7 +537,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
   if (building.parent || metres.length > 1) shape = shape === 'mansard' ? shape : 'flat'
   const small = ['house', 'rowhouse', 'garage', 'shed'].includes(kind)
   const limit = kind === 'church' ? 9 : kind === 'barn' ? 5.5 : building.area > 450 ? 4 : 5
-  const pitched = ['gable', 'hip'].includes(shape) ? pitchedRoof(ring, { shape, pitch: look.pitch, eave: look.eave, limit: Math.min(limit, building.height * .55) }) : undefined
+  const pitched = pyramid ? pyramidRoof(ring, building.height - 2.3) : ['gable', 'hip'].includes(shape) ? pitchedRoof(ring, { shape, pitch: look.pitch, eave: look.eave, limit: Math.min(limit, building.height * .55) }) : undefined
   let wallTop = building.height - building.bottom
   const curve = CURVES[building.roofShape === 'round' ? 'dome' : building.roofShape]
   if (curve && building.parent && metres.length === 1) {

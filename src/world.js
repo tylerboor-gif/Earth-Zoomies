@@ -699,8 +699,7 @@ export class EarthWorld {
     }
     this.realmId = key
     this.wonderTime = 0
-    this.google.setHidden(true)
-    document.body.dataset.wonder = key
+    this.hideGlobe(key)
     if (key === 'rhodes') {
       const position = rhodesPosition({ x: 0, y: 38, z: -128 })
       flight.heading = Math.PI
@@ -725,6 +724,15 @@ export class EarthWorld {
     this.terrainClearance = 0
     this.cameraGroundSample = null
     return { action: 'entered', wonder: key }
+  }
+
+  /** Only the ground the player comes back to stays in memory behind a wonder. */
+  hideGlobe(key) {
+    const { lat, lon } = { rhodes: RHODES, giza: GIZA, pharos: PHAROS, babylon: BABYLON }[key]
+    this.google.setHidden(true)
+    this.places.keepOnly(lat, lon)
+    this.buildings.keepOnly(lat, lon)
+    document.body.dataset.wonder = key
   }
 
   enterBabylonDirect(flight) {
@@ -788,8 +796,7 @@ export class EarthWorld {
         }
         this.realmId = 'babylon'
         this.wonderTime = 0
-        this.google.setHidden(true)
-        document.body.dataset.wonder = 'babylon'
+        this.hideGlobe('babylon')
         const destination = { x: hit.x * .72, z: 111, y: Math.max(24, Math.min(82, 54 + hit.rise * .45)) }
         this.moveAcrossWonder('babylon', flight, destination, BABYLON.base, hit.fromSouth ? 0 : Math.PI)
         return { action: 'entered', wonder: 'babylon' }
@@ -817,8 +824,7 @@ export class EarthWorld {
         }
         this.realmId = 'rhodes'
         this.wonderTime = 0
-        this.google.setHidden(true)
-        document.body.dataset.wonder = 'rhodes'
+        this.hideGlobe('rhodes')
         const destination = { x: hit.x * .68, z: -124, y: Math.max(26, Math.min(82, 46 + hit.rise * .45)) }
         this.moveAcrossWonder('rhodes', flight, destination, RHODES.base, hit.fromSouth ? Math.PI : 0)
         return { action: 'entered', wonder: 'rhodes' }
@@ -846,8 +852,7 @@ export class EarthWorld {
         }
         this.realmId = 'giza'
         this.wonderTime = 0
-        this.google.setHidden(true)
-        document.body.dataset.wonder = 'giza'
+        this.hideGlobe('giza')
         const destination = { x: 350, z: Math.max(-60, Math.min(60, hit.x * .6)), y: Math.max(32, Math.min(96, 56 + hit.rise * .45)) }
         flight.heading = -Math.PI / 2
         flight.steeringHeading = -Math.PI / 2
@@ -878,8 +883,7 @@ export class EarthWorld {
         }
         this.realmId = 'pharos'
         this.wonderTime = 0
-        this.google.setHidden(true)
-        document.body.dataset.wonder = 'pharos'
+        this.hideGlobe('pharos')
         const across = Math.max(-26, Math.min(26, hit.x * .6))
         const destination = {
           x: PHAROS_ENTRY.x - Math.cos(PHAROS_ENTRY.heading) * across,
