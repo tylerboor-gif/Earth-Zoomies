@@ -1,12 +1,14 @@
 import * as THREE from 'three'
-import { gizaDesertBase } from './giza-layout.js'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { gizaNoise, gizaOpenGround, gizaTerrain } from './giza-layout.js'
+import { datePalm, foliageMaterial, bladeTexture, palmFrondTexture, rock, scatter, setWind, tuft } from './flora.js'
+import { randomFrom } from './masonry.js'
 
-// Dramatic raking golden-hour Southeast-South cross-light (~20° elevation):
-// Sculpts the Sphinx's face, Nemes pleats, Mortuary Temple hieroglyphs, lotus columns & Great Pyramid East/South facets!
-export const GIZA_SUN = new THREE.Vector3(0.58, 0.34, 0.74).normalize()
+// Late-afternoon sun from the south-east: rakes across every course of the east faces.
+export const GIZA_SUN = new THREE.Vector3(.40, .40, .82).normalize()
 const SUN = GIZA_SUN
-const HAZE = new THREE.Color('#deb98a')
-const FOG_DENSITY = 0.00025
+const HAZE = new THREE.Color().setRGB(.80, .70, .57)
+const FOG_DENSITY = .00025
 const TAU = Math.PI * 2
 const NILE_WATER_Y = -3.4
 const WAKE_NODES = 8
@@ -18,240 +20,6 @@ function seededRandom(seed) {
   }
 }
 
-// Sculpted Giza Limestone Plateau -> Nile River Floodplain -> Sweeping Golden Saharan Wind-Rippled Sand Dunes!
-function desertTerrainHeight(x, z) {
-  const base = gizaDesertBase(x, z)
-  const nearKhufu = Math.hypot(x, z) < 165
-  const nearCauseway = x > 110 && x < 365 && Math.abs(z) < 95
-  const nearSphinx = Math.hypot(x - 235, z - 128) < 75
-  const nearKhafre = Math.hypot(x + 295, z - 255) < 128
-  const nearMenkaure = Math.hypot(x + 520, z - 470) < 78
-  if (nearKhufu || nearCauseway || nearSphinx || nearKhafre || nearMenkaure) return base
-
-  if (x > 360) {
-    const eastBank = THREE.MathUtils.smoothstep(x, 760, 960)
-    const eastDunes = eastBank * (
-      6 + 14 * Math.sin(x * 0.0045 + z * 0.0038) ** 2 + 7 * Math.cos(z * 0.0072 - x * 0.0031) ** 2
-    )
-    return THREE.MathUtils.lerp(-5.6, eastDunes, eastBank)
-  }
-
-  const clearDist = Math.min(
-    Math.hypot(x, z) - 165,
-    Math.hypot(x + 295, z - 255) - 128,
-    Math.hypot(x + 520, z - 470) - 78,
-    Math.hypot(x - 235, z - 128) - 75,
-  )
-  const duneMask = THREE.MathUtils.smoothstep(clearDist, 10, 145) * (1 - THREE.MathUtils.smoothstep(x, 265, 345))
-  const duneA = Math.sin(x * 0.0052 + z * 0.0042 + 0.6) ** 2 * 26
-  const duneB = Math.cos(z * 0.0068 - x * 0.0034) ** 2 * 18
-  const ridge = Math.abs(Math.sin(x * 0.011 - z * 0.008 + Math.sin(z * 0.004) * 1.6)) * 9.5
-  return base + (duneA + duneB + ridge) * duneMask
-}
-
-// Golden-Hour Saharan Sky Dome (radius 3400m so GTAO depth buffer never clips it!)
-function saharanSkyDome() {
-  const geo = new THREE.SphereGeometry(3400, 48, 28)
-  const mat = new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    fog: false,
-    uniforms: { sun: { value: SUN }, haze: { value: HAZE }, clock: { value: 0 } },
-    vertexShader: `
-      varying vec3 vRay;
-      void main() {
-        vRay = position;
-        vec4 clip = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        gl_Position = vec4(clip.xy, clip.w * 0.999999, clip.w);
-      }
-    `,
-    fragmentShader: `
-      uniform vec3 sun, haze;
-      uniform float clock;
-      varying vec3 vRay;
-
-      float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-      float noise(vec2 p) {
-        vec2 i = floor(p), f = fract(p);
-        vec2 s = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(hash(i), hash(i + vec2(1.0, 0.0)), s.x),
-          mix(hash(i + vec2(0.0, 1.0)), hash(i + 1.0), s.x),
-          s.y
-        );
-      }
-      float fbm(vec2 p) {
-        float v = 0.0, a = 0.52;
-        for (int i = 0; i < 4; i++) {
-          v += a * noise(p);
-          p = p * 2.04 + vec2(11.3, 6.9);
-          a *= 0.48;
-        }
-        return v;
-      }
-
-      void main() {
-        vec3 r = normalize(vRay);
-        float y = max(r.y, 0.0);
-        float towardSun = clamp(dot(r, sun), 0.0, 1.0);
-
-        vec3 horizonCol = mix(haze, vec3(1.0, 0.68, 0.34), pow(towardSun, 1.65) * 0.85);
-        vec3 midSky = vec3(0.16, 0.43, 0.72);
-        vec3 zenith = vec3(0.035, 0.145, 0.40);
-        vec3 sky = mix(horizonCol, midSky, smoothstep(0.01, 0.28, y));
-        sky = mix(sky, zenith, smoothstep(0.24, 0.88, y));
-
-        // Warm golden-hour atmospheric Mie scatter & radiant solar disk
-        sky += vec3(0.68, 0.31, 0.08) * pow(1.0 - y, 5.2) * (0.35 + 0.65 * pow(towardSun, 2.0));
-        sky += vec3(0.78, 0.42, 0.12) * pow(towardSun, 8.5) * (1.0 - 0.45 * y);
-        sky += vec3(1.25, 0.74, 0.28) * pow(towardSun, 48.0);
-        sky += vec3(2.2, 1.38, 0.64) * pow(towardSun, 240.0);
-        sky += vec3(6.8, 5.2, 3.1) * smoothstep(0.99974, 0.99990, towardSun);
-
-        // Delicate high-altitude Saharan sunlit cirrus wisps
-        vec2 uv = r.xz / max(r.y + 0.16, 0.04);
-        vec2 cUv = uv * 0.72 + vec2(clock * 0.0018, clock * 0.0006);
-        float c = fbm(cUv * vec2(1.4, 0.65) + vec2(4.2, -6.1));
-        float mask = smoothstep(0.58, 0.80, c) * smoothstep(0.04, 0.18, y) * (1.0 - smoothstep(0.38, 0.80, y));
-        vec3 cloudLit = mix(vec3(0.98, 0.88, 0.74), vec3(1.0, 0.72, 0.38), pow(towardSun, 1.2));
-        sky = mix(sky, cloudLit, mask * 0.46);
-
-        gl_FragColor = vec4(sky, 1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }
-    `,
-  })
-  const mesh = new THREE.Mesh(geo, mat)
-  mesh.frustumCulled = false
-  mesh.renderOrder = -100
-  mesh.userData.skipGtao = true
-  return mesh
-}
-
-// Photorealistic Wind-Rippled Saharan Desert Terrain (uses photoreal Sand PBR albedo + normal + roughness + anti-tiling + quartz glint!)
-function createDesertTerrain(mats) {
-  const axis = (inner, outer, fine, coarse) => {
-    const pts = []
-    for (let a = -outer; a < -inner; a += coarse) pts.push(a)
-    for (let a = -inner; a < inner; a += fine) pts.push(a)
-    for (let a = inner; a <= outer; a += coarse) pts.push(a)
-    return pts
-  }
-  const xs = axis(440, 1650, 8.5, 36)
-  const zs = axis(440, 1650, 8.5, 36)
-  const positions = []
-  const uvs = []
-  const indices = []
-  for (let row = 0; row < zs.length; row++) {
-    for (let col = 0; col < xs.length; col++) {
-      const x = xs[col]
-      const z = zs[row]
-      positions.push(x, desertTerrainHeight(x, z), z)
-      // World-space UV tile scale ~ 14m per photoreal wind-rippled sand tile
-      uvs.push(x * 0.072, z * 0.072)
-      if (!row || !col) continue
-      const d = row * xs.length + col
-      const a = d - xs.length - 1
-      indices.push(a, d - 1, d - xs.length, d - 1, d, d - xs.length)
-    }
-  }
-  const geo = new THREE.BufferGeometry()
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
-  geo.setIndex(indices)
-  geo.computeVertexNormals()
-
-  const sandPbr = mats.desertSandPbr
-  const mat = new THREE.MeshStandardMaterial({
-    color: '#efd3a2',
-    map: sandPbr?.map || null,
-    normalMap: sandPbr?.normalMap || null,
-    normalScale: new THREE.Vector2(1.35, 1.35),
-    roughnessMap: sandPbr?.roughnessMap || null,
-    roughness: 1.0,
-    metalness: 0.01,
-    envMapIntensity: 0.45,
-  })
-  mat.onBeforeCompile = shader => {
-    shader.uniforms.uSunDir = { value: SUN }
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vDesPos;\nvarying vec3 vDesNorm;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDesPos = position;\nvDesNorm = normal;')
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>
-        uniform vec3 uSunDir;
-        varying vec3 vDesPos;
-        varying vec3 vDesNorm;
-        float desHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-        float desNoise(vec2 p) {
-          vec2 i = floor(p), f = fract(p);
-          vec2 u = f * f * (3.0 - 2.0 * f);
-          return mix(
-            mix(desHash(i), desHash(i + vec2(1.0, 0.0)), u.x),
-            mix(desHash(i + vec2(0.0, 1.0)), desHash(i + 1.0), u.x),
-            u.y
-          );
-        }
-        float desFbm(vec2 p) {
-          float v = 0.0, a = 0.5;
-          mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
-          for (int i = 0; i < 4; i++) {
-            v += a * desNoise(p);
-            p = rot * p * 2.04 + vec2(7.3, 12.1);
-            a *= 0.5;
-          }
-          return v;
-        }
-      `)
-      .replace('#include <color_fragment>', `#include <color_fragment>
-        vec2 p = vDesPos.xz;
-        float fbmL = desFbm(p * 0.0085);
-        float fbmM = desFbm(p * 0.042 + vec2(13.4, -7.1));
-        float fbmF = desFbm(p * 0.26);
-
-        // Dual-scale anti-tiling macro sand warmth & dune crest highlights
-        float macroTint = 0.86 + fbmL * 0.24 + (fbmM - 0.5) * 0.14;
-        vec3 col = diffuseColor.rgb * macroTint;
-
-        // Subtle wind-swept limestone plateau gravel/bedrock exposures near Khufu & Sphinx
-        vec3 limestonePlate = mix(vec3(0.72, 0.63, 0.48), vec3(0.84, 0.76, 0.60), fbmM);
-        float plateauZone = 1.0 - smoothstep(130.0, 310.0, length(p - vec2(45.0, 45.0)));
-        float rockMask = plateauZone * smoothstep(0.42, 0.72, fbmL * 0.65 + fbmM * 0.35);
-        col = mix(col, limestonePlate * (0.86 + fbmF * 0.26), rockMask * 0.62);
-
-        // Fertile emerald-olive Nile floodplain & palm oasis banks flanking the river
-        vec3 nileFertile = mix(vec3(0.20, 0.31, 0.12), vec3(0.35, 0.42, 0.16), fbmM);
-        float westOasis = smoothstep(262.0, 336.0, p.x) * (1.0 - smoothstep(355.0, 376.0, p.x));
-        float eastOasis = smoothstep(750.0, 822.0, p.x) * (1.0 - smoothstep(890.0, 995.0, p.x));
-        float oasisMask = clamp(max(westOasis, eastOasis) * smoothstep(-3.0, -0.4, vDesPos.y), 0.0, 1.0);
-        col = mix(col, nileFertile, oasisMask * (0.42 + 0.54 * fbmM));
-
-        // Wet darkened riverbank mud & silt right along the Nile waterline
-        float bankWet = 1.0 - smoothstep(-3.4, -1.4, vDesPos.y);
-        col = mix(col, vec3(0.34, 0.27, 0.18), bankWet * 0.68);
-
-        // Delicate Saharan quartz sand-grain sparkle catching the low golden sun!
-        vec3 vDir = normalize(cameraPosition - vDesPos);
-        vec3 hVec = normalize(uSunDir + vDir);
-        float glintCell = desHash(floor(p * 3.8 + vDir.xz * 2.5));
-        float sparkle = step(0.986, glintCell) * pow(max(dot(normalize(vDesNorm), hVec), 0.0), 14.0) * (1.0 - oasisMask);
-        col += vec3(0.42, 0.32, 0.16) * sparkle * (1.0 - smoothstep(15.0, 95.0, length(cameraPosition - vDesPos)));
-
-        diffuseColor.rgb = col;
-      `)
-      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        float bankWetR = 1.0 - smoothstep(-3.4, -1.6, vDesPos.y);
-        roughnessFactor = mix(clamp(roughnessFactor, 0.64, 0.96), 0.28, bankWetR * 0.72);
-      `)
-  }
-  const mesh = new THREE.Mesh(geo, mat)
-  mesh.name = 'Giza Saharan Desert Plateau'
-  mesh.receiveShadow = true
-  return mesh
-}
-
-// Photorealistic Reactive Nile River Water Shader (responds to low-flying player with V-wake, hover downwash & golden Saharan reflections!)
 function createReactiveNileMesh() {
   const geo = new THREE.PlaneGeometry(580, 2600, 96, 140)
   geo.rotateX(-Math.PI / 2)
@@ -387,20 +155,18 @@ function createReactiveNileMesh() {
 
         float quayDist = max(0.0, p.x - 362.0);
         float shallow = 1.0 - smoothstep(0.0, 22.0, quayDist);
-        vec3 deepNile = vec3(0.018, 0.125, 0.20);
-        vec3 shallowNile = vec3(0.062, 0.275, 0.265);
+        vec3 deepNile = vec3(0.020, 0.052, 0.060);
+        vec3 shallowNile = vec3(0.075, 0.110, 0.075);
         vec3 waterCol = mix(deepNile, shallowNile, shallow * 0.75 + h0 * 0.14);
 
         float quayFoam = (1.0 - smoothstep(0.0, 2.8, quayDist)) * smoothstep(0.38, 0.74, fineSpray * 0.65 + coarseSpray * 0.45);
         waterCol *= 1.0 - (1.0 - smoothstep(0.0, 2.2, quayDist)) * 0.34;
 
-        vec3 skyRefl = mix(vec3(0.84, 0.64, 0.44), vec3(0.13, 0.36, 0.66), clamp(refl.y * 1.4, 0.0, 1.0));
+        vec3 skyRefl = mix(vec3(0.62, 0.64, 0.66), vec3(0.12, 0.23, 0.44), clamp(refl.y * 1.6, 0.0, 1.0));
         vec3 col = mix(waterCol, skyRefl, fresnel);
         col += glint * vec3(1.0, 0.72, 0.34) * 1.4 + sparkle * vec3(2.4, 1.9, 1.2);
         col = mix(col, vec3(0.95, 0.94, 0.90), clamp(max(quayFoam * 0.72, pilotFoam * 0.90), 0.0, 0.90));
 
-        float d = length(cameraPosition - vWorldPos) * ${FOG_DENSITY};
-        col = mix(col, haze, 1.0 - exp(-d * d));
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -412,7 +178,6 @@ function createReactiveNileMesh() {
   return mesh
 }
 
-// Dynamic 3D Nile Water-Spray Plume beneath a low-flying player over the river!
 function createNileSpray(low) {
   const count = low ? 45 : 110
   const positions = new Float32Array(count * 3)
@@ -518,7 +283,6 @@ function createNileSpray(low) {
   }
 }
 
-// Sailing Ancient Egyptian Royal Solar Barques & Nile Feluccas gliding along the Nile harbor!
 function createNileBarques(group, mats, low) {
   // 1. Sleek Khufu-inspired curved cedar hull (with UVs for wood grain & subtle strake ridges)
   const segZ = 24, segU = 14
@@ -925,176 +689,6 @@ function createNileBarques(group, mats, low) {
   }
 }
 
-// Merge helper for curved botanical Date Palm fronds & foliage cards
-function mergeTexturedParts(parts) {
-  const positions = [], normals = [], uvs = [], colors = [], indices = []
-  let offset = 0
-  for (const { geo, shade = [1, 1, 1] } of parts) {
-    const pos = geo.getAttribute('position')
-    const norm = geo.getAttribute('normal')
-    const uv = geo.getAttribute('uv')
-    const idx = geo.getIndex()
-    for (let i = 0; i < pos.count; i++) {
-      positions.push(pos.getX(i), pos.getY(i), pos.getZ(i))
-      normals.push(norm.getX(i), norm.getY(i), norm.getZ(i))
-      uvs.push(uv ? uv.getX(i) : 0, uv ? uv.getY(i) : 0)
-      colors.push(shade[0], shade[1], shade[2])
-    }
-    if (idx) {
-      for (let i = 0; i < idx.count; i++) indices.push(offset + idx.getX(i))
-    } else {
-      for (let i = 0; i < pos.count; i++) indices.push(offset + i)
-    }
-    offset += pos.count
-    geo.dispose()
-  }
-  const merged = new THREE.BufferGeometry()
-  merged.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
-  merged.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3))
-  merged.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
-  merged.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
-  merged.setIndex(indices)
-  return merged
-}
-
-// Rebuilt Botanical Phoenix Dactylifera Date Palm:
-// Curved tapered diamond-bark trunk + drooping golden-brown dead-frond collar skirt + 18 gracefully cascading fountain fronds!
-function createDatePalmGeometries() {
-  const crownX = 0.72, crownY = 10.2, crownZ = -0.12
-  const curve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0, 0),
-    new THREE.Vector3(0.24, 3.2, 0.08),
-    new THREE.Vector3(0.60, 6.8, -0.14),
-    new THREE.Vector3(crownX, crownY, crownZ),
-  ])
-  const trunkGeo = new THREE.TubeGeometry(curve, 16, 0.36, 9, false)
-  const tPos = trunkGeo.getAttribute('position')
-  for (let i = 0; i < tPos.count; i++) {
-    const y = tPos.getY(i)
-    const t = Math.max(0, Math.min(1, y / crownY))
-    // Flared root collar at base, slender graceful trunk, slightly swollen fibrous crownshaft at top!
-    const rootFlare = Math.exp(-t * 9.0) * 0.42
-    const crownSwell = Math.exp(-Math.pow((t - 0.96) * 14.0, 2)) * 0.24
-    const taper = 1.05 - t * 0.36 + rootFlare + crownSwell
-    const center = curve.getPoint(t)
-    tPos.setX(i, center.x + (tPos.getX(i) - center.x) * taper)
-    tPos.setZ(i, center.z + (tPos.getZ(i) - center.z) * taper)
-  }
-  trunkGeo.computeVertexNormals()
-
-  // Build an individual gracefully arching downward-cascading date palm frond blade!
-  const buildArchingFrond = ({ ang, reach, rise, drop, width, yStart, twist = 0 }) => {
-    const segW = 2, segL = 9
-    const blade = new THREE.PlaneGeometry(width, 1.0, segW, segL)
-    const bp = blade.getAttribute('position')
-    const uv = blade.getAttribute('uv')
-    for (let i = 0; i < bp.count; i++) {
-      // PlaneGeometry Y goes from -0.5 (base at crown) to +0.5 (drooping tip)
-      const u = bp.getY(i) + 0.5 // 0 = base, 1 = tip
-      const sideX = bp.getX(i) // -width/2 .. +width/2
-      // Graceful botanical fountain arc: springs outward & slightly upward, then sweeps naturally DOWNWARD!
-      const horiz = reach * Math.pow(u, 0.88)
-      const archY = Math.sin(u * Math.PI * 0.62) * rise - Math.pow(u, 2.05) * drop
-      // Natural V-fold cross section so raking sunlight catches one side of the pinnate leaflets!
-      const vFold = -Math.abs(sideX) * (0.28 + u * 0.16)
-      // Subtle organic lateral twist toward tip
-      const tw = twist * u
-      const lx = sideX * Math.cos(tw)
-      const ly = archY + vFold + sideX * Math.sin(tw)
-      const lz = horiz
-      bp.setXYZ(i, lx, ly, lz)
-      // Keep UVs mapped 0..1 from petiole base (v=0) to frond tip (v=1)
-      uv.setY(i, u)
-    }
-    blade.rotateY(ang)
-    blade.translate(crownX, yStart, crownZ)
-    blade.computeVertexNormals()
-    return blade
-  }
-
-  // 18 Live Green Arching Fronds in 3 natural cascading tiers (ZERO upright brooms!)
-  const liveParts = []
-  const liveTiers = [
-    // Inner young crown shoots (rise modestly then arch gracefully outward)
-    { count: 5, reach: 3.4, rise: 2.35, drop: 1.55, width: 1.55, yStart: crownY + 0.15, phase: 0.2, shade: [1.04, 1.04, 0.96] },
-    // Main sweeping fountain canopy (broad horizontal reach + lush downward arc!)
-    { count: 7, reach: 4.85, rise: 1.45, drop: 2.75, width: 1.95, yStart: crownY - 0.05, phase: 0.55, shade: [0.95, 0.97, 0.90] },
-    // Mature lower cascading fronds (sweeping wide & drooping naturally down!)
-    { count: 6, reach: 4.95, rise: 0.55, drop: 3.55, width: 2.05, yStart: crownY - 0.35, phase: 0.92, shade: [0.82, 0.86, 0.78] },
-  ]
-  for (const tier of liveTiers) {
-    for (let f = 0; f < tier.count; f++) {
-      const ang = (f / tier.count) * TAU + tier.phase + ((f % 2) * 0.09)
-      const blade = buildArchingFrond({
-        ang,
-        reach: tier.reach * (0.92 + ((f * 37) % 10) * 0.018),
-        rise: tier.rise,
-        drop: tier.drop * (0.94 + ((f * 19) % 10) * 0.015),
-        width: tier.width,
-        yStart: tier.yStart,
-        twist: (f % 2 === 0 ? 1 : -1) * 0.14,
-      })
-      liveParts.push({ geo: blade, shade: tier.shade })
-    }
-  }
-
-  // 9 Drooping Golden-Brown Dead-Frond Skirt Blades tucked directly beneath the green canopy!
-  const deadParts = []
-  for (let f = 0; f < 9; f++) {
-    const ang = (f / 9) * TAU + 0.35
-    const blade = buildArchingFrond({
-      ang,
-      reach: 2.25 + (f % 3) * 0.28,
-      rise: -0.15,
-      drop: 3.45 + (f % 2) * 0.45,
-      width: 1.35,
-      yStart: crownY - 0.65,
-      twist: (f % 2 === 0 ? 1 : -1) * 0.18,
-    })
-    deadParts.push({ geo: blade, shade: [0.94, 0.88, 0.76] })
-  }
-
-  return {
-    trunkGeo,
-    frondGeo: mergeTexturedParts(liveParts),
-    deadFrondGeo: mergeTexturedParts(deadParts),
-  }
-}
-
-// Sculpted Weathered Stratified Limestone Boulder Geometry (angular natural rock facets + flat grounded bottom!)
-function createDesertBoulderGeometry() {
-  const geo = new THREE.IcosahedronGeometry(1.0, 2)
-  const pos = geo.getAttribute('position')
-  for (let i = 0; i < pos.count; i++) {
-    let x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i)
-    // Stratified horizontal sedimentary rock ledges & wind-eroded fractures
-    const strata = Math.sin(y * 7.5 + x * 1.4) * 0.10 + Math.cos(x * 3.1 - z * 2.7) * 0.14
-    const angular = Math.sin(x * 4.5 + z * 3.8) * 0.08
-    const scale = 1.0 + strata + angular
-    x *= scale * 1.25
-    z *= scale * 1.05
-    y *= scale * 0.72
-    if (y < -0.25) y = -0.25 + (y + 0.25) * 0.25
-    pos.setXYZ(i, x, y, z)
-  }
-  geo.computeVertexNormals()
-  return geo
-}
-
-// 3-Blade Starburst Foliage Clump Geometry (for Nile Papyrus Reeds & Saharan Desert Scrub!)
-function createStarburstClumpGeometry(width, height) {
-  const parts = []
-  for (let i = 0; i < 3; i++) {
-    const plane = new THREE.PlaneGeometry(width, height, 1, 3)
-    plane.translate(0, height * 0.5, 0)
-    plane.rotateY((i / 3) * Math.PI)
-    plane.computeVertexNormals()
-    parts.push({ geo: plane, shade: [1, 1, 1] })
-  }
-  return mergeTexturedParts(parts)
-}
-
-// Ancient Egyptian Terracotta Amphora Storage Jar Geometry
 function createAmphoraGeometry() {
   const pts = [
     [0.08, 0.0], [0.22, 0.18], [0.36, 0.52], [0.34, 0.82],
@@ -1105,297 +699,6 @@ function createAmphoraGeometry() {
   return geo
 }
 
-// Drifting Golden Saharan Atmospheric Dust Motes catching the warm raking afternoon sun!
-function createSaharanDustMotes(low) {
-  const count = low ? 90 : 240
-  const rand = seededRandom(77319)
-  const positions = new Float32Array(count * 3)
-  const seeds = new Float32Array(count * 3)
-  for (let i = 0; i < count; i++) {
-    // Concentrate around the Great Pyramid east front, Mortuary Temple, Causeway & Sphinx Sanctuary!
-    positions[i * 3] = 85 + rand() * 290
-    positions[i * 3 + 1] = 1.5 + rand() * 34
-    positions[i * 3 + 2] = -95 + rand() * 280
-    seeds[i * 3] = rand() * TAU
-    seeds[i * 3 + 1] = 0.5 + rand() * 1.1
-    seeds[i * 3 + 2] = 0.6 + rand() * 1.4
-  }
-  const geo = new THREE.BufferGeometry()
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
-  geo.setAttribute('aSeed', new THREE.Float32BufferAttribute(seeds, 3))
-  const clock = { value: 0 }
-  const mat = new THREE.ShaderMaterial({
-    uniforms: { clock },
-    transparent: true,
-    depthWrite: false,
-    vertexShader: `
-      attribute vec3 aSeed;
-      uniform float clock;
-      varying float vFade;
-      void main() {
-        vec3 p = position;
-        float t = clock * 0.25 * aSeed.y;
-        p.x += sin(t + aSeed.x) * 6.5 + mod(clock * 1.4 * aSeed.y, 45.0) - 22.5;
-        p.y += cos(t * 1.3 + aSeed.x) * 2.2;
-        p.z += sin(t * 0.8 + aSeed.x * 1.7) * 5.0;
-        vec4 mv = modelViewMatrix * vec4(p, 1.0);
-        float dist = length(mv.xyz);
-        vFade = smoothstep(4.0, 22.0, dist) * (1.0 - smoothstep(130.0, 280.0, dist));
-        gl_Position = projectionMatrix * mv;
-        gl_PointSize = clamp((aSeed.z * 95.0) / max(1.0, -mv.z), 1.0, 5.5);
-      }
-    `,
-    fragmentShader: `
-      varying float vFade;
-      void main() {
-        float d = length(gl_PointCoord - vec2(0.5));
-        float soft = exp(-d * d * 12.0) * (1.0 - smoothstep(0.28, 0.5, d));
-        float a = soft * vFade * 0.26;
-        if (a < 0.008) discard;
-        gl_FragColor = vec4(1.0, 0.86, 0.58, a);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }
-    `,
-  })
-  const points = new THREE.Points(geo, mat)
-  points.frustumCulled = false
-  points.userData.skipGtao = true
-  points.name = 'Saharan sunlit dust motes'
-  return { points, update: t => { clock.value = t } }
-}
-
-// Build Oasis Date Palms, Mudbrick Village, Boulders, Drifted Sandbanks, Nile Papyrus Reeds, Scrub & Valley Quay Props!
-function buildOasisClutterAndVillage(group, mats, low) {
-  const rand = seededRandom(51923)
-  const { trunkGeo, frondGeo, deadFrondGeo } = createDatePalmGeometries()
-  const boulderGeo = createDesertBoulderGeometry()
-  const papyrusGeo = createStarburstClumpGeometry(2.6, 3.8)
-  const scrubGeo = createStarburstClumpGeometry(1.75, 1.25)
-  const amphoraGeo = createAmphoraGeometry()
-
-  const makeInst = (name, geo, mat, rows, shadow = false) => {
-    const mesh = new THREE.InstancedMesh(geo, mat, rows.length)
-    const obj = new THREE.Object3D()
-    const col = new THREE.Color()
-    for (const [idx, r] of rows.entries()) {
-      const [x, y, z, sx, sy, sz, shade, yaw = 0, pitch = 0, roll = 0] = r
-      obj.position.set(x, y, z)
-      obj.scale.set(sx, sy, sz)
-      obj.rotation.set(pitch, yaw, roll)
-      obj.updateMatrix()
-      mesh.setMatrixAt(idx, obj.matrix)
-      if (shade) mesh.setColorAt(idx, col.set(shade))
-    }
-    mesh.name = name
-    mesh.castShadow = shadow
-    mesh.receiveShadow = true
-    mesh.instanceMatrix.needsUpdate = true
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
-    mesh.computeBoundingSphere()
-    return mesh
-  }
-
-  // 1. Lush Cascading Saharan Date Palm Groves (with textured bark + dried skirt + arching fronds!)
-  const palmRows = []
-  const palmCount = low ? 115 : 230
-  for (let i = 0; i < palmCount; i++) {
-    const eastBank = i % 5 === 0
-    const x = eastBank ? 790 + rand() * 95 : 282 + rand() * 76
-    const z = -290 + rand() * 640
-    if (!eastBank && Math.abs(z) < 24 && x < 362) continue
-    if (!eastBank && x > 322 && z > -78 && z < 176) continue
-    if (!eastBank && Math.hypot(x - 235, z - 128) < 58) continue
-    const gy = desertTerrainHeight(x, z)
-    if (gy < NILE_WATER_Y + 0.5) continue
-    const sc = 0.85 + rand() * 0.62
-    const tilt = (rand() - 0.5) * 0.14
-    palmRows.push([x, gy - 0.45, z, sc, sc * (0.92 + rand() * 0.34), sc, ['#ffffff', '#eef4df', '#e5ecd2'][i % 3], rand() * TAU, tilt, (rand() - 0.5) * 0.10])
-  }
-
-  // 2. Ancient Egyptian Mudbrick Nile Worker Village tucked south of Sphinx & north of Causeway
-  const villageRows = []
-  for (let i = 0; i < (low ? 42 : 88); i++) {
-    const northCluster = i % 2 === 0
-    const x = 225 + rand() * 96
-    const z = northCluster ? -240 + rand() * 165 : 185 + rand() * 175
-    const gy = desertTerrainHeight(x, z)
-    if (gy < -2.6) continue
-    const w = 6.5 + rand() * 7.5
-    const d = 6.0 + rand() * 7.0
-    const h = 4.2 + rand() * 4.8
-    const shade = ['#efe0c6', '#e4cfa8', '#d9be94', '#ead6b4'][i % 4]
-    villageRows.push([x, gy + h * 0.5 - 0.6, z, w, h, d, shade, (rand() - 0.5) * 0.22])
-  }
-
-  // 3. Weathered Stratified Limestone Boulders & Bedrock Outcrops anchoring the Sphinx pit, pyramid toes & desert plateau!
-  const boulderRows = []
-  const boulderTarget = low ? 95 : 210
-  for (let i = 0; i < boulderTarget; i++) {
-    let x, z
-    const zone = i % 5
-    if (zone === 0) {
-      // Around the Sphinx sanctuary outer perimeter
-      const ang = rand() * TAU
-      const rad = 48 + rand() * 34
-      x = 235 + Math.cos(ang) * rad
-      z = 128 + Math.sin(ang) * rad
-    } else if (zone === 1) {
-      // Along the Great Pyramid foundation perimeter
-      const ang = rand() * TAU
-      const rad = 124 + rand() * 32
-      x = Math.cos(ang) * rad
-      z = Math.sin(ang) * rad
-    } else if (zone === 2) {
-      // Flanking the Grand Causeway embankments
-      x = 176 + rand() * 150
-      z = (rand() < 0.5 ? -1 : 1) * (16 + rand() * 34)
-    } else {
-      // Scattered natural plateau & dune outcrops
-      x = -240 + rand() * 580
-      z = -240 + rand() * 540
-    }
-    // Keep causeway, Sphinx floor, and Mortuary courtyard clean for smooth walking
-    if (x > 110 && x < 345 && Math.abs(z) < 15.5) continue
-    if (x > 198 && x < 285 && z > 98 && z < 158) continue
-    if (x > 112 && x < 178 && Math.abs(z) < 39) continue
-    if (Math.abs(x) < 119 && Math.abs(z) < 119) continue
-    if (x > 346) continue
-    const gy = desertTerrainHeight(x, z)
-    const sx = 0.75 + rand() * 2.85
-    const sy = 0.55 + rand() * 1.65
-    const sz = 0.75 + rand() * 2.65
-    boulderRows.push([
-      x, gy + sy * 0.14 - 0.15, z, sx, sy, sz,
-      ['#e5cfa8', '#d9be92', '#cbb082', '#ebd8b4'][i % 4],
-      rand() * TAU, (rand() - 0.5) * 0.25, (rand() - 0.5) * 0.25,
-    ])
-  }
-
-  // 4. Swaying Nile Shoreline Papyrus Reed Clusters lining the river banks & harbor edges!
-  const papyrusRows = []
-  const papyrusTarget = low ? 150 : 340
-  for (let i = 0; i < papyrusTarget; i++) {
-    const eastBank = i % 4 === 0
-    const x = eastBank ? 768 + rand() * 26 : 356 + rand() * 14
-    const z = -290 + rand() * 640
-    // Keep Valley Temple quay front clear for royal barges
-    if (!eastBank && z > -76 && z < 174) continue
-    const gy = desertTerrainHeight(x, z)
-    if (gy < NILE_WATER_Y - 0.9 || gy > NILE_WATER_Y + 2.8) continue
-    const sc = 0.78 + rand() * 0.72
-    papyrusRows.push([x, Math.max(NILE_WATER_Y - 0.35, gy - 0.15), z, sc, sc * (0.85 + rand() * 0.45), sc, ['#ffffff', '#ebf4d4', '#dfe8c2'][i % 3], rand() * TAU])
-  }
-
-  // 5. Dry Saharan Desert Scrub Tufts tucked beside boulders, oasis margins & ruins!
-  const scrubRows = []
-  const scrubTarget = low ? 80 : 185
-  for (let i = 0; i < scrubTarget; i++) {
-    const x = 155 + rand() * 195
-    const z = -210 + rand() * 460
-    if (Math.abs(z) < 16 && x < 345) continue
-    if (x > 200 && x < 284 && z > 100 && z < 156) continue
-    if (x > 112 && x < 178 && Math.abs(z) < 38) continue
-    if (x > 322 && z > -78 && z < 176) continue
-    const gy = desertTerrainHeight(x, z)
-    if (gy < NILE_WATER_Y + 0.4) continue
-    const sc = 0.65 + rand() * 0.85
-    scrubRows.push([x, gy - 0.08, z, sc, sc * (0.75 + rand() * 0.45), sc, ['#ffffff', '#eee6cc', '#e0d6b8'][i % 3], rand() * TAU])
-  }
-
-  // 6. Sloped Wind-Swept Drifted Sandbanks nestled organically against temple walls, causeway & pyramid edges!
-  const driftPts = []
-  for (let i = 0; i <= 10; i++) {
-    const t = i / 10
-    driftPts.push(new THREE.Vector2(Math.max(0.005, t), 0.5 * (1 + Math.cos(t * Math.PI)) * (1 - t * 0.12)))
-  }
-  const driftGeo = new THREE.LatheGeometry(driftPts, 24)
-  driftGeo.computeVertexNormals()
-  const driftRows = [
-    // Flanking the Grand Causeway embankments (erasing 90-degree seams!)
-    [195, -1.1, -14.2, 16, 2.2, 5.5, null, 0.08],
-    [225, -1.3, -14.5, 19, 2.0, 5.8, null, -0.06],
-    [262, -1.5, -14.2, 18, 1.8, 5.4, null, 0.04],
-    [205, -1.1, 14.5, 18, 2.1, 5.6, null, -0.05],
-    [245, -1.4, 14.5, 20, 1.9, 6.0, null, 0.07],
-    [288, -1.8, 14.2, 17, 1.6, 5.2, null, -0.04],
-    // Against Mortuary Temple North & South deck walls
-    [138, -0.9, -38.5, 22, 2.6, 7.5, null, 0.04],
-    [156, -0.9, 38.5, 20, 2.5, 7.2, null, -0.05],
-    // Against Khufu base toes & Queens' Pyramids
-    [118, -1.0, -62, 22, 3.2, 9.0, null, 0.12],
-    [118, -1.0, 58, 24, 3.4, 9.5, null, -0.10],
-    [156, -0.8, -43, 14, 2.2, 6.0, null, 0.2],
-    [156, -0.8, 89, 14, 2.1, 6.2, null, -0.2],
-    // Around the Sphinx sanctuary outer walls
-    [200, -0.9, 128, 9, 2.4, 24, null, 0.0],
-    [238, -0.9, 100, 24, 2.3, 8, null, 0.05],
-    [238, -0.9, 156, 24, 2.4, 8.5, null, -0.04],
-  ]
-
-  // 7. Valley Temple Nile Harbor Quay Storytelling Props (stone mooring bollards, amphora jars, cedar crates & woven awnings!)
-  const amphoraRows = []
-  const crateRows = []
-  const bollardRows = []
-  for (let bz = -62; bz <= 160; bz += 26) {
-    if (Math.abs(bz) < 16) continue
-    bollardRows.push([360.8, -1.2, bz, 0.72, 1.15, 0.72, null, 0])
-  }
-  const propClusters = [[352, -36], [348, 42], [354, 78], [346, -54], [352, 112]]
-  for (const [cx, cz] of propClusters) {
-    for (let a = 0; a < 6; a++) {
-      const ang = (a / 6) * TAU + rand() * 0.5
-      const r = 0.8 + rand() * 2.2
-      amphoraRows.push([cx + Math.cos(ang) * r, -1.8, cz + Math.sin(ang) * r, 0.85 + rand() * 0.35, 0.85 + rand() * 0.35, 0.85 + rand() * 0.35, null, rand() * TAU])
-    }
-    crateRows.push([cx - 2.4, -1.2, cz + 1.2, 1.8, 1.2, 1.4, null, 0.15])
-    crateRows.push([cx - 2.2, -0.1, cz + 1.1, 1.2, 1.0, 1.1, null, -0.22])
-  }
-  // 3 Sunlit Woven-Linen Market / Dock Canopy Awnings along the Valley Temple Quay!
-  for (const [ax, az] of [[348, -42], [348, 52], [348, 102]]) {
-    const canopy = new THREE.Group()
-    canopy.position.set(ax, -1.8, az)
-    for (const sx of [-2.8, 2.8]) {
-      for (const sz of [-3.6, 3.6]) {
-        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 3.8, 6), mats.cedarWood)
-        post.position.set(sx, 1.9, sz)
-        post.castShadow = !low
-        canopy.add(post)
-      }
-    }
-    const tarp = new THREE.Mesh(new THREE.PlaneGeometry(6.2, 7.8, 4, 4), mats.awningMat)
-    tarp.rotation.x = -Math.PI / 2
-    tarp.position.set(0, 3.75, 0)
-    const tp = tarp.geometry.getAttribute('position')
-    for (let i = 0; i < tp.count; i++) {
-      const x = tp.getX(i), y = tp.getY(i)
-      tp.setZ(i, -0.28 * Math.cos((x / 3.1) * Math.PI * 0.5) * Math.cos((y / 3.9) * Math.PI * 0.5))
-    }
-    tarp.geometry.computeVertexNormals()
-    tarp.castShadow = !low
-    tarp.receiveShadow = true
-    canopy.add(tarp)
-    group.add(canopy)
-  }
-
-  const boxGeo = new THREE.BoxGeometry(1, 1, 1)
-  const bollardGeo = new THREE.CylinderGeometry(0.45, 0.55, 1.0, 10)
-  group.add(
-    makeInst('Nile oasis date palm trunks', trunkGeo, mats.palmBark, palmRows, !low),
-    makeInst('Nile oasis date palm dead skirts', deadFrondGeo, mats.deadFrondMat, palmRows, false),
-    makeInst('Nile oasis date palm fronds', frondGeo, mats.palmFrondMat, palmRows, !low),
-    makeInst('Giza ancient mudbrick village', boxGeo, mats.mudbrickWall, villageRows, !low),
-    makeInst('Giza stratified desert boulders', boulderGeo, mats.sphinxStone, boulderRows, !low),
-    makeInst('Giza drifted sandbanks', driftGeo, mats.sandDriftMat, driftRows, false),
-    makeInst('Nile shoreline papyrus reeds', papyrusGeo, mats.papyrusMat, papyrusRows, false),
-    makeInst('Saharan desert scrub tufts', scrubGeo, mats.scrubMat, scrubRows, false),
-    makeInst('Nile quay terracotta amphorae', amphoraGeo, mats.terracottaMat, amphoraRows, !low),
-    makeInst('Nile quay cedar crates', boxGeo, mats.cedarWood, crateRows, !low),
-    makeInst('Nile quay stone bollards', bollardGeo, mats.desertLimestone, bollardRows, !low),
-  )
-}
-
-// Soaring Saharan Desert Falcons wheeling high around the Great Pyramid's blazing electrum capstone!
 function createDesertFalcons(low) {
   const count = low ? 14 : 26
   const rand = seededRandom(83412)
@@ -1464,103 +767,211 @@ function createDesertFalcons(low) {
   return mesh
 }
 
+function createTerrain(material) {
+  const axis = () => {
+    const at = []
+    for (let a = -2600; a < -640; a += 56) at.push(a)
+    for (let a = -640; a < 640; a += 5) at.push(a)
+    for (let a = 640; a <= 2600; a += 56) at.push(a)
+    return at
+  }
+  const xs = axis(), zs = axis(), w = xs.length
+  const position = new Float32Array(w * zs.length * 3), color = new Float32Array(w * zs.length * 3), index = []
+  zs.forEach((z, row) => xs.forEach((x, col) => {
+    const i = row * w + col
+    const y = gizaTerrain(x, z)
+    position.set([x, y - (y > -1.4 && y < .4 && x < 356 ? .06 : 0), z], i * 3)
+    const open = gizaOpenGround(x, z)
+    const plateau = (1 - open) * (.25 + .75 * gizaNoise(x / 55, z / 55)) + Math.max(0, gizaNoise(x / 90 + 4, z / 90) - .62) * 1.4
+    const river = x > 268 && x < 360 ? THREE.MathUtils.smoothstep(x, 268, 312) * (z > -80 && z < 180 ? .55 : 1) : x > 770 ? 1 - THREE.MathUtils.smoothstep(x, 1500, 2000) : 0
+    color.set([1, Math.min(1, plateau) * (1 - river), river], i * 3)
+    if (row && col) index.push(i - w - 1, i - 1, i - w, i - 1, i, i - w)
+  }))
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.BufferAttribute(position, 3))
+  g.setAttribute('color', new THREE.BufferAttribute(color, 3))
+  g.setIndex(index)
+  g.computeVertexNormals()
+  const mesh = new THREE.Mesh(g, material)
+  mesh.receiveShadow = true
+  mesh.name = 'Giza plateau, dunes and floodplain'
+  return mesh
+}
+
+// Flat-roofed mudbrick houses: parapets, stairs to the roof, deep-set doors, roof beams.
+function houseKit(seed) {
+  const r = randomFrom(seed), walls = [], dark = [], wood = []
+  const box = (list, w, h, d, x, y, z, lean = 0) => {
+    const g = new THREE.BoxGeometry(w, h, d, 1, 3, 1), p = g.attributes.position
+    if (lean) for (let i = 0; i < p.count; i++) { const k = 1 - lean * (p.getY(i) / h + .5); p.setX(i, p.getX(i) * k); p.setZ(i, p.getZ(i) * k) }
+    g.translate(x, y + h / 2, z); g.computeVertexNormals(); list.push(g)
+  }
+  const room = (x, z, w, d, h, base = 0) => {
+    box(walls, w, h, d, x, base, z, .05)
+    const iw = w * .95, id = d * .95
+    for (const s of [-1, 1]) { box(walls, iw, .75, .38, x, base + h - .02, z + s * (id / 2 - .19)); box(walls, .38, .75, id, x + s * (iw / 2 - .19), base + h - .02, z) }
+    for (let i = 0; i < w / 1.1 - 1; i++) box(wood, .17, .17, d + .9, x - w / 2 + .9 + i * 1.1, base + h - .55, z)
+    const doorX = x + (r() - .5) * w * .4
+    box(dark, 1.05, 2.1, .12, doorX, base, z + d / 2 - .02); box(wood, 1.5, .2, .4, doorX, base + 2.1, z + d / 2)
+    for (let i = 0; i < 3; i++) { const s = i % 2 ? 1 : -1; box(dark, .1, .55, .5, x + s * (w / 2 - .06), base + h * .62, z + (r() - .5) * d * .6) }
+    box(dark, .5, .55, .1, doorX + (doorX > x ? -2 : 2), base + h * .62, z + d / 2 - .08)
+  }
+  const w = 6.5 + r() * 3, d = 5.5 + r() * 2.5, h = 3.3 + r() * .8
+  room(0, 0, w, d, h)
+  room(w * .5 + 2, -d * .1, 4.4, d * .75, h * .82)
+  if (r() > .3) room(-w * .18, -d * .16, w * .58, d * .6, 2.8, h)
+  for (let i = 0; i < 8; i++) box(walls, 1.1, h * (i + 1) / 9, .55, -w / 2 - .5, 0, d / 2 - .4 - i * .55)
+  // yard wall
+  box(walls, w + 5, 1.7, .4, 1.5, 0, d / 2 + 4.5); box(walls, .4, 1.7, 4.4, -w / 2 - .8, 0, d / 2 + 2.3); box(walls, .4, 1.6, 3.4, w / 2 + 3.9, 0, d / 2 + 2.9)
+  return { walls: mergeGeometries(walls), dark: mergeGeometries(dark), wood: mergeGeometries(wood) }
+}
+
+function buildLife(group, mats, low) {
+  const r = randomFrom(51923), put = (...args) => group.add(scatter(...args))
+  const ground = (x, z) => gizaTerrain(x, z)
+  const textures = [palmFrondTexture(), palmFrondTexture(true), bladeTexture({ tips: true }), bladeTexture({ hue: 50, saturation: 18, light: 34, count: 60, seed: 6 })]
+  const leaf = foliageMaterial(textures[0]), dry = foliageMaterial(textures[1], { through: .25 }), reed = foliageMaterial(textures[2]), scrub = foliageMaterial(textures[3], { sway: .06, through: .3 })
+  const blocked = (x, z) => (Math.abs(z) < 25 && x < 368) || (x > 316 && x < 370 && z > -84 && z < 182) || (x > 192 && x < 292 && z > 92 && z < 164)
+
+  // date groves crowd the river bank and thin out towards the plateau
+  const kinds = [1, 2, 3, 4].map(seed => ({ ...datePalm(seed * 7), rows: [] }))
+  const total = low ? 220 : 560
+  for (let i = 0, tries = 0; i < total && tries < 9000; tries++) {
+    const east = r() < .42
+    const x = east ? 795 + r() * r() * 420 : 356 - Math.pow(r(), 1.7) * 110, z = (r() - .5) * (east ? 1500 : 1150) + 20
+    if (blocked(x, z) || gizaNoise(x / 38, z / 38 + 3) < .3 + r() * .16) continue
+    const s = .82 + r() * .55
+    kinds[i % 4].rows.push([x, ground(x, z) - .2, z, s, s * (.9 + r() * .3), s, r() * TAU, (r() - .5) * .1, (r() - .5) * .1])
+    i++
+  }
+  for (const kind of kinds) {
+    put(kind.trunk, mats.palmBark, kind.rows, { name: 'Palm trunks' })
+    put(kind.skirt, dry, kind.rows, { name: 'Dry fronds', shadow: false })
+    put(kind.crown, leaf, kind.rows, { name: 'Palm crowns', tints: ['#ffffff', '#e9efd2', '#dfe6c0'] })
+  }
+
+  // the workers' town
+  const kits = [3, 7, 11, 19].map(seed => ({ ...houseKit(seed), rows: [] }))
+  for (let i = 0; i < (low ? 46 : 96); i++) {
+    const north = i % 2, col = Math.floor(i / 2) % 6, line = Math.floor(i / 12)
+    const x = 212 + col * 17 + (r() - .5) * 5, z = (north ? -168 - line * 19 : 206 + line * 19) + (r() - .5) * 6
+    const s = .9 + r() * .3
+    kits[Math.floor(r() * 4)].rows.push([x, ground(x, z) - .5, z, s, s * (.9 + r() * .25), s, Math.round(r() * 4) * Math.PI / 2 + (r() - .5) * .22])
+  }
+  for (const kit of kits) {
+    put(kit.walls, mats.mudbrick, kit.rows, { name: 'Town walls', tints: ['#ffffff', '#efe2cf', '#e2cfb4', '#f6efe4'] })
+    put(kit.dark, mats.dark, kit.rows, { name: 'Doorways', shadow: false })
+    put(kit.wood, mats.cedarWood, kit.rows, { name: 'Roof beams', shadow: false })
+  }
+
+  // fallen stone: heavy near the pyramids, scattered beyond
+  const stones = [2, 5, 9].map(seed => ({ g: rock(seed), rows: [] })), blocks = []
+  const pyramid = [[0, 0, 118], [-295, 255, 103], [-520, 470, 57]]
+  for (let i = 0; i < (low ? 500 : 1500); i++) {
+    const [cx, cz, half] = pyramid[r() < .62 ? 0 : r() < .75 ? 1 : 2]
+    const side = Math.floor(r() * 4), along = (r() - .5) * 2 * half, off = half + r() * r() * 17
+    const x = cx + (side === 0 ? off : side === 1 ? -off : along), z = cz + (side === 2 ? off : side === 3 ? -off : along)
+    if (blocked(x, z) || (x > 112 && x < 180 && Math.abs(z) < 90)) continue
+    const s = .25 + Math.pow(r(), 3) * 1.5
+    if (r() < .45) blocks.push([x, ground(x, z) + s * .25, z, s * 1.5, s, s * 1.2, r() * TAU, (r() - .5) * .9, (r() - .5) * .9])
+    else stones[i % 3].rows.push([x, ground(x, z) + s * .12, z, s, s * .8, s, r() * TAU, (r() - .5) * .6, (r() - .5) * .6])
+  }
+  for (let i = 0; i < (low ? 220 : 700); i++) {
+    const x = -760 + r() * 1040, z = (r() - .5) * 1400 + 100
+    if (blocked(x, z) || (Math.abs(x) < 118 && Math.abs(z) < 118) || gizaNoise(x / 60, z / 60 + 11) < .45) continue
+    const s = .3 + Math.pow(r(), 5) * 5
+    stones[i % 3].rows.push([x, ground(x, z) - s * .1, z, s * (1 + r() * .6), s * .7, s, r() * TAU, (r() - .5) * .3, (r() - .5) * .3])
+  }
+  for (const { g, rows } of stones) put(g, mats.boulder, rows, { name: 'Fallen rock' })
+  put(new THREE.BoxGeometry(1, 1, 1), mats.rubble, blocks, { name: 'Fallen blocks' })
+
+  const reeds = [], bushes = []
+  for (let i = 0; i < (low ? 400 : 1300); i++) {
+    const east = r() < .4, x = east ? 768 + r() * 18 : 357 + r() * 7, z = (r() - .5) * 1100 + 20
+    if (!east && z > -84 && z < 182) continue
+    if (gizaNoise(z / 14, 2) < .35) continue
+    const s = .7 + r() * .7
+    reeds.push([x, NILE_WATER_Y - .35, z, s, s * (.8 + r() * .6), s, r() * TAU])
+  }
+  for (let i = 0; i < (low ? 220 : 800); i++) {
+    const x = 60 + Math.pow(r(), .6) * 296, z = (r() - .5) * 900 + 40
+    if (blocked(x, z) || (x < 180 && Math.abs(z) < 140)) continue
+    const s = .5 + r() * .9
+    bushes.push([x, ground(x, z) - .1, z, s, s * (.7 + r() * .5), s, r() * TAU])
+  }
+  put(tuft(2.4, 3.4, 6), reed, reeds, { name: 'Papyrus and reeds', shadow: false })
+  put(tuft(1.7, 1.15, 5, 5), scrub, bushes, { name: 'Desert scrub', shadow: false })
+
+  // quay clutter
+  const jars = [], crates = []
+  for (const [x, z] of [[352, -36], [348, 42], [354, 78], [346, -54], [352, 112], [340, 150]]) {
+    for (let i = 0; i < 9; i++) { const a = r() * TAU, d = .6 + r() * 2.6, s = .8 + r() * .5; jars.push([x + Math.cos(a) * d, -1.8, z + Math.sin(a) * d, s, s, s, r() * TAU]) }
+    crates.push([x - 3, -1.2, z + 1.2, 1.8, 1.2, 1.4, .15], [x - 2.9, -.1, z + 1.1, 1.2, 1, 1.1, -.22], [x - 1.2, -1.3, z + 3, 1.3, 1, 1.6, .7])
+  }
+  put(createAmphoraGeometry(), mats.terracottaMat, jars, { name: 'Jars' })
+  put(new THREE.BoxGeometry(1, 1, 1), mats.cedarWood, crates, { name: 'Crates' })
+  for (const z of [-42, 52, 102, 134]) {
+    const cloth = new THREE.PlaneGeometry(6.4, 8, 12, 12), p = cloth.attributes.position
+    for (let i = 0; i < p.count; i++) p.setZ(i, -.55 * Math.cos(p.getX(i) / 3.2 * 1.57) * Math.cos(p.getY(i) / 4 * 1.57) + Math.sin(p.getX(i) * 3 + p.getY(i)) * .03)
+    cloth.rotateX(-Math.PI / 2); cloth.computeVertexNormals()
+    put(cloth, mats.awningMat, [[347, 2, z, 1, 1, 1]], { name: 'Awning' })
+    put(new THREE.CylinderGeometry(.09, .12, 3.9, 8), mats.cedarWood, [-3.1, 3.1].flatMap(x => [-3.9, 3.9].map(q => [347 + x, .1, z + q, 1, 1, 1])), { name: 'Awning posts' })
+  }
+  return { dispose() { for (const t of textures) t.dispose() } }
+}
+
 export function createGizaLandscape(scene, mats, { quality = 'balanced' } = {}) {
   const low = quality === 'low' || quality === 0
   const group = new THREE.Group()
-  group.name = 'Giza Ancient Desert & Nile Landscape'
+  group.name = 'Giza desert and Nile'
   scene.add(group)
 
-  const previousBackground = scene.background
-  const previousFog = scene.fog
-  const background = HAZE.clone()
-  const fog = new THREE.FogExp2(HAZE, FOG_DENSITY)
-  scene.background = background
-  scene.fog = fog
-
-  const sky = saharanSkyDome()
-  const desert = createDesertTerrain(mats)
   const nile = createReactiveNileMesh()
   const spray = createNileSpray(low)
-  const dust = createSaharanDustMotes(low)
   const falcons = createDesertFalcons(low)
-  group.add(sky, desert, nile, spray.points, dust.points, falcons)
-
+  group.add(createTerrain(mats.ground), nile, spray.points, falcons)
   const barques = createNileBarques(group, mats, low)
-  buildOasisClutterAndVillage(group, mats, low)
+  const life = buildLife(group, mats, low)
 
-  // Dramatic Golden-Hour Raking Cross-Light Rig with Dynamic Altitude-Adaptive Texel-Snapped Shadows!
-  const shadowRes = low ? 1024 : 2048
-  const sun = new THREE.DirectionalLight('#ffd18c', 4.75)
-  sun.position.copy(SUN).multiplyScalar(380)
-  sun.target.position.set(140, 12, 45)
-  sun.position.add(sun.target.position)
+  const shadowRes = low ? 1024 : quality === 'high' ? 4096 : 2048
+  const sun = new THREE.DirectionalLight(new THREE.Color().setRGB(1, .84, .62), 5.2)
   sun.castShadow = true
   sun.shadow.mapSize.set(shadowRes, shadowRes)
-  sun.shadow.camera.left = -165
-  sun.shadow.camera.right = 165
-  sun.shadow.camera.bottom = -165
-  sun.shadow.camera.top = 165
-  sun.shadow.camera.near = 40
-  sun.shadow.camera.far = 820
-  sun.shadow.normalBias = 0.04
-  sun.shadow.bias = -0.00028
-  sun.shadow.radius = 2.0
+  Object.assign(sun.shadow.camera, { left: -165, right: 165, bottom: -165, top: 165, near: 20, far: 1000 })
+  sun.shadow.normalBias = .12
+  sun.shadow.bias = -.0002
+  sun.shadow.radius = 1.6
+  group.add(sun, sun.target)
 
-  // Restrained Cool Desert Sky Zenith Fill & Warm Sand Bounce (preserves deep shadow contrast!)
-  const skyFill = new THREE.DirectionalLight('#5d9ed8', 0.28)
-  skyFill.position.set(-180, 75, -150)
-  const hemi = new THREE.HemisphereLight('#7bb2e4', '#72512c', 0.34)
-  group.add(sun, sun.target, skyFill, hemi)
-
-  // Light-space basis for zero-swim texel-snapped shadow camera tracking
   const sunRight = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), SUN).normalize()
   const sunUp = new THREE.Vector3().crossVectors(SUN, sunRight).normalize()
-  const focusVec = new THREE.Vector3(140, 12, 45)
-  let currentHalfSpan = 165
-
-  let wakeCursor = 0
-  let lastWakeX = 0
-  let lastWakeZ = -9999
+  const focus = new THREE.Vector3(140, 12, 45), ahead = new THREE.Vector3()
+  let span = 165, wakeCursor = 0, lastWakeX = 0, lastWakeZ = -9999
 
   return {
+    sun,
     update(time, camera, pilot = null, dt = 1 / 60) {
-      if (camera) sky.position.copy(camera.position)
       const clock = Number.isFinite(time) ? time : 0
-      const stepDt = Math.min(0.1, Math.max(0.001, dt))
-      sky.material.uniforms.clock.value = clock
+      const stepDt = Math.min(.1, Math.max(.001, dt))
       nile.material.uniforms.clock.value = clock
       falcons.material.uniforms.clock.value = clock
-      dust.update(clock)
+      setWind(clock)
 
-      // Smoothly adapt & texel-snap the shadow frustum around the player/camera for razor-sharp close-up shadows!
-      if (!low && (pilot || camera)) {
-        const refX = pilot ? pilot.x : camera.position.x
-        const refY = pilot ? pilot.y : camera.position.y
-        const refZ = pilot ? pilot.z : camera.position.z
-        // Close to the ground -> crisp ±128m frustum (~12cm/texel); high altitude -> wide ±285m frustum for full pyramid shadows!
-        const altFactor = THREE.MathUtils.smoothstep(refY, 35, 165)
-        const targetSpan = THREE.MathUtils.lerp(132, 285, altFactor)
-        if (Math.abs(targetSpan - currentHalfSpan) > 4) {
-          currentHalfSpan = THREE.MathUtils.lerp(currentHalfSpan, targetSpan, Math.min(1, stepDt * 3.0))
-          sun.shadow.camera.left = -currentHalfSpan
-          sun.shadow.camera.right = currentHalfSpan
-          sun.shadow.camera.bottom = -currentHalfSpan
-          sun.shadow.camera.top = currentHalfSpan
+      if (camera) {
+        // Fit the shadow map to what is in front of the viewer, snapped to whole texels so it never crawls.
+        const want = THREE.MathUtils.lerp(120, 270, THREE.MathUtils.smoothstep(camera.position.y, 25, 150))
+        if (Math.abs(want - span) > 4) {
+          span = THREE.MathUtils.lerp(span, want, Math.min(1, dt * 3))
+          Object.assign(sun.shadow.camera, { left: -span, right: span, bottom: -span, top: span })
           sun.shadow.camera.updateProjectionMatrix()
         }
-        // Bias focus subtly toward monument center so colossal pyramids & Sphinx stay inside frustum
-        const tx = THREE.MathUtils.clamp(refX * 0.78 + 115 * 0.22, -260, 420)
-        const ty = THREE.MathUtils.clamp(refY * 0.25 + 10, 0, 75)
-        const tz = THREE.MathUtils.clamp(refZ * 0.78 + 30 * 0.22, -220, 320)
-        const texel = (currentHalfSpan * 2) / shadowRes
-        focusVec.set(tx, ty, tz)
-        const su = Math.round(focusVec.dot(sunRight) / texel) * texel
-        const sv = Math.round(focusVec.dot(sunUp) / texel) * texel
-        const sw = focusVec.dot(SUN)
-        sun.target.position.copy(sunRight).multiplyScalar(su)
-          .addScaledVector(sunUp, sv)
-          .addScaledVector(SUN, sw)
-        sun.position.copy(sun.target.position).addScaledVector(SUN, 380)
+        camera.getWorldDirection(ahead).setY(0)
+        if (ahead.lengthSq() > 1e-4) ahead.normalize()
+        focus.copy(camera.position).addScaledVector(ahead, span * .72).setY(Math.min(camera.position.y * .3, 45))
+        const texel = span * 2 / shadowRes
+        const a = Math.round(focus.dot(sunRight) / texel) * texel, b = Math.round(focus.dot(sunUp) / texel) * texel, c = focus.dot(SUN)
+        sun.target.position.copy(sunRight).multiplyScalar(a).addScaledVector(sunUp, b).addScaledVector(SUN, c)
+        sun.position.copy(sun.target.position).addScaledVector(SUN, 480)
         sun.target.updateMatrixWorld()
       }
 
@@ -1599,15 +1010,12 @@ export function createGizaLandscape(scene, mats, { quality = 'balanced' } = {}) 
       const resources = new Set()
       group.traverse(node => {
         if (node.geometry) resources.add(node.geometry)
-        if (node.material && node.material.isMaterial && node.material !== mats.cedarWood && node.material !== mats.electrumGold && node.material !== mats.awningMat && !mats.sailMats.includes(node.material) && node.material !== mats.palmBark && node.material !== mats.palmFrondMat && node.material !== mats.deadFrondMat && node.material !== mats.mudbrickWall && node.material !== mats.sphinxStone && node.material !== mats.sandDriftMat && node.material !== mats.papyrusMat && node.material !== mats.scrubMat && node.material !== mats.terracottaMat && node.material !== mats.desertLimestone) {
-          resources.add(node.material)
-        }
+        if (node.material?.isMaterial) resources.add(node.material)
         if (node.isInstancedMesh) resources.add(node)
       })
-      for (const r of resources) r.dispose()
+      for (const item of resources) item.dispose()
+      life.dispose()
       sun.shadow.dispose()
-      if (scene.background === background) scene.background = previousBackground
-      if (scene.fog === fog) scene.fog = previousFog
       group.removeFromParent()
     },
   }

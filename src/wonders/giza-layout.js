@@ -93,8 +93,48 @@ export function gizaDesertBase(x, z) {
 const within = (solid, x, z, padding = 0) =>
   x >= solid.left - padding && x <= solid.right + padding && z >= solid.back - padding && z <= solid.front + padding
 
+const smooth = (v, a, b) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t) }
+function hash(i, j) { const n = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return n - Math.floor(n) }
+export function gizaNoise(x, z) {
+  const i = Math.floor(x), j = Math.floor(z), u = smooth(x - i, 0, 1), v = smooth(z - j, 0, 1)
+  const a = hash(i, j), b = hash(i + 1, j), c = hash(i, j + 1), d = hash(i + 1, j + 1)
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v
+}
+
+// How open the ground is: 0 on the built-up plateau, 1 out in the dunes.
+export function gizaOpenGround(x, z) {
+  const clear = Math.min(
+    Math.max(Math.abs(x), Math.abs(z)) - 150,
+    Math.max(Math.abs(x + 295), Math.abs(z - 255)) - 122,
+    Math.max(Math.abs(x + 520), Math.abs(z - 470)) - 70,
+    Math.max(Math.abs(x - 238) - 70, Math.abs(z - 128) - 48),
+    Math.max(Math.abs(x - 250) - 130, Math.abs(z) - 70),
+    Math.max(Math.abs(x + 265) - 95, Math.abs(z + 20) - 135),
+  )
+  return smooth(clear, 0, 170)
+}
+
+export function gizaTerrain(x, z) {
+  const base = gizaDesertBase(x, z)
+  if (x > 300) {
+    if (x < 356) return base - .25 * smooth(x, 330, 350)
+    return x < 760 ? base - 1.2 : base + smooth(x, 760, 800) * (5.4 + 1.2 * gizaNoise(x / 90, z / 90))
+  }
+  const open = gizaOpenGround(x, z) * (1 - smooth(x, 200, 300))
+  const wind = x * .8 + z * .6, across = z * .8 - x * .6
+  // Wind-built dunes: long gentle windward backs, short steep lee faces.
+  const crest = (scale, warp) => {
+    const t = wind / scale + warp * gizaNoise(across / (scale * 1.7), wind / (scale * 4)) + 40
+    const f = t - Math.floor(t)
+    return f < .74 ? smooth(f, 0, .74) : 1 - smooth(f, .74, 1)
+  }
+  const dunes = crest(210, 2.3) * (9 + 17 * gizaNoise(x / 340 + 9, z / 340)) + crest(74, 1.8) * 4 * gizaNoise(x / 130, z / 130 + 5)
+  const rough = (gizaNoise(x / 23, z / 23) - .5) * 1.1 + (gizaNoise(x / 7, z / 7) - .5) * .35
+  return base + open * dunes + Math.min(1, open * 6) * rough
+}
+
 export function gizaFloor(x, z) {
-  let y = Math.max(-4.2, gizaDesertBase(x, z))
+  let y = Math.max(-4.2, gizaTerrain(x, z))
   for (const solid of GIZA_STRUCTURES) {
     if (within(solid, x, z)) y = Math.max(y, solid.top(x, z))
   }

@@ -1,15 +1,10 @@
 import * as THREE from 'three'
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
-import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js'
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
-import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js'
 import { Cartesian3, Matrix4, Transforms } from 'cesium'
 import { GIZA, GIZA_RETURN_GATE } from './giza-layout.js'
 import { createGizaMonument } from './giza-monument.js'
 import { createGizaLandscape, GIZA_SUN } from './giza-landscape.js'
+import { createSky } from './wonder-sky.js'
+import { WonderPipeline } from './wonder-pipeline.js'
 
 function detectSoftwareGl() {
   try {
@@ -23,83 +18,6 @@ function detectSoftwareGl() {
   } catch {
     return false
   }
-}
-
-// Custom Saharan Golden-Hour Sky & Desert Sand PMREM IBL Environment Map synced to GIZA_SUN!
-function createSaharanEnvTexture(renderer) {
-  const pmrem = new THREE.PMREMGenerator(renderer)
-  const envScene = new THREE.Scene()
-  const skyGeo = new THREE.SphereGeometry(20, 32, 16)
-  const skyMat = new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    uniforms: { uSun: { value: GIZA_SUN } },
-    vertexShader: `varying vec3 vDir; void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: `
-      uniform vec3 uSun;
-      varying vec3 vDir;
-      void main() {
-        vec3 sunDir = normalize(uSun);
-        float y = vDir.y;
-        float towardSun = max(dot(vDir, sunDir), 0.0);
-        vec3 zenith = vec3(0.11, 0.30, 0.64);
-        vec3 horizon = vec3(0.92, 0.72, 0.48);
-        vec3 sandBounce = vec3(0.56, 0.39, 0.21);
-        vec3 col = y >= 0.0
-          ? mix(horizon, zenith, smoothstep(0.0, 0.72, y))
-          : mix(horizon * 0.74, sandBounce, smoothstep(0.0, -0.45, y));
-        col += vec3(1.85, 1.15, 0.48) * pow(towardSun, 12.0);
-        col += vec3(6.6, 4.4, 2.1) * pow(towardSun, 92.0);
-        gl_FragColor = vec4(col, 1.0);
-      }
-    `,
-  })
-  const envMesh = new THREE.Mesh(skyGeo, skyMat)
-  envScene.add(envMesh)
-  const target = pmrem.fromScene(envScene, 0.03)
-  skyGeo.dispose()
-  skyMat.dispose()
-  pmrem.dispose()
-  return target
-}
-
-// Subtle Filmic Saharan Split-Tone Color Grade & Delicate Optical Vignette (runs cleanly after ACES OutputPass)
-const SaharanGradeShader = {
-  uniforms: {
-    tDiffuse: { value: null },
-  },
-  vertexShader: `
-    varying vec2 vUv;
-    void main() {
-      vUv = uv;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    }
-  `,
-  fragmentShader: `
-    uniform sampler2D tDiffuse;
-    varying vec2 vUv;
-    void main() {
-      vec4 tex = texture2D(tDiffuse, vUv);
-      vec3 col = tex.rgb;
-      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-
-      // Gentle cinematic contrast lift & warm-highlight / cool-shadow split-tone
-      vec3 shadowTint = vec3(0.95, 0.98, 1.05);
-      vec3 highTint = vec3(1.03, 1.00, 0.95);
-      col *= mix(shadowTint, highTint, smoothstep(0.12, 0.78, luma));
-      col = mix(col, col * col * (3.0 - 2.0 * col), 0.14);
-
-      // Subtle natural saturation lift so sunlit limestone, desert gold & cobalt Nile sing
-      float g = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col = mix(vec3(g), col, 1.07);
-
-      // Delicate optical lens edge framing (never muddy!)
-      vec2 p = vUv * 2.0 - 1.0;
-      float vig = 1.0 - smoothstep(0.75, 1.55, length(p)) * 0.18;
-      col *= vig;
-
-      gl_FragColor = vec4(clamp(col, 0.0, 1.0), tex.a);
-    }
-  `,
 }
 
 function createReturnMirage() {
@@ -192,9 +110,9 @@ export class GizaRealm {
       powerPreference: 'high-performance',
     })
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.00
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    this.renderer.toneMapping = THREE.AgXToneMapping
+    this.renderer.toneMappingExposure = 1.45
+    this.renderer.shadowMap.type = THREE.PCFShadowMap
     this.renderer.shadowMap.autoUpdate = true
     this.canvas = this.renderer.domElement
     this.canvas.className = 'wonder-scene'
@@ -211,10 +129,16 @@ export class GizaRealm {
     this.canvas.addEventListener('webglcontextlost', this.onContextLost, false)
     this.canvas.addEventListener('webglcontextrestored', this.onContextRestored, false)
 
-    this.envTarget = createSaharanEnvTexture(this.renderer)
+    this.sky = createSky({
+      sun: GIZA_SUN, cover: .42,
+      zenith: [.10, .22, .47], horizon: [.66, .70, .74], glow: [1.25, .92, .56], ground: [.46, .36, .25],
+    })
+    this.scene.add(this.sky.mesh)
+    this.envTarget = this.sky.environment(this.renderer)
     this.scene.environment = this.envTarget.texture
-    // Restrained IBL intensity so deep raking shadows & GTAO crevices stay rich and dimensional!
-    this.scene.environmentIntensity = 0.46
+    this.scene.environmentIntensity = .62
+    // Only seen where the full camera pipeline is off (low quality or no graphics card).
+    this.scene.fog = new THREE.FogExp2(new THREE.Color().setRGB(.72, .64, .54), .00045)
 
     this.inverse = Matrix4.inverseTransformation(
       Transforms.eastNorthUpToFixedFrame(Cartesian3.fromDegrees(GIZA.lon, GIZA.lat, GIZA.base)),
@@ -228,63 +152,11 @@ export class GizaRealm {
     this.exit = createReturnMirage()
     this.scene.add(this.exit.group)
 
-    this.composer = null
-    this.gtaoPass = null
-    this.bloomPass = null
-    this.gradePass = null
-    this.smaaPass = null
-    if (!this.isSoftwareGl) {
-      this.composer = new EffectComposer(this.renderer)
-      this.composer.addPass(new RenderPass(this.scene, this.camera))
-
-      // Ground-Truth Ambient Occlusion for rich crevice & contact shadows around Sphinx, columns, boulders & stairs!
-      const gtaoPass = new GTAOPass(this.scene, this.camera, 1280, 720)
-      gtaoPass.output = GTAOPass.OUTPUT.Default
-      gtaoPass.blendIntensity = 0.78
-      gtaoPass.updateGtaoMaterial({
-        radius: 1.75,
-        distanceExponent: 1.7,
-        thickness: 2.4,
-        distanceFallOff: 0.9,
-        scale: 1.0,
-        samples: quality === 'high' ? 16 : 12,
-      })
-      gtaoPass.updatePdMaterial({
-        lumaPhi: 10,
-        depthPhi: 2.2,
-        normalPhi: 3.2,
-        radius: 6,
-        radiusExponent: 2,
-        rings: 2,
-        samples: 12,
-      })
-      // Hide sky dome, flames, dust motes & portal disc during GTAO depth/normal capture so they never cause AO halos!
-      const origOverrideVis = gtaoPass._overrideVisibility.bind(gtaoPass)
-      gtaoPass._overrideVisibility = () => {
-        origOverrideVis()
-        this.scene.traverse(obj => {
-          if (obj.visible && obj.userData?.skipGtao) {
-            obj.visible = false
-            gtaoPass._visibilityCache.push(obj)
-          }
-        })
-      }
-      this.gtaoPass = gtaoPass
-      this.composer.addPass(gtaoPass)
-
-      // Tight HDR Bloom strictly for electrum gold capstones, roaring embers & blinding Nile solar sparkle
-      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(1280, 720), 0.16, 0.48, 1.04)
-      this.composer.addPass(this.bloomPass)
-
-      // SMAA operates in linear space before OutputPass per Three.js r187 spec
-      this.smaaPass = new SMAAPass()
-      this.composer.addPass(this.smaaPass)
-
-      this.composer.addPass(new OutputPass())
-
-      this.gradePass = new ShaderPass(SaharanGradeShader)
-      this.composer.addPass(this.gradePass)
-    }
+    this.ready = this.monument.ready
+    this.pipeline = this.isSoftwareGl ? null : new WonderPipeline(this.renderer, this.scene, this.camera, {
+      sun: GIZA_SUN, air: [.50, .56, .64], sunAir: [1.2, .88, .56], density: .00042, falloff: .009,
+      mist: .0011, mistTop: 16, shafts: .22, ao: 4, bloom: .14, grade: { uContrast: .85, uSaturation: 1.2 },
+    })
 
     this.pilotState = { x: 340, y: 60, z: 0, vx: 0, vz: 0, speed: 0 }
     this.lastTime = 0
@@ -298,10 +170,9 @@ export class GizaRealm {
     const low = quality === 'low' || quality === 0
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && !low
     this.renderer.shadowMap.needsUpdate = this.renderer.shadowMap.enabled
-    if (this.gtaoPass) this.gtaoPass.enabled = !low
-    if (this.bloomPass) this.bloomPass.enabled = !low
-    if (this.gradePass) this.gradePass.enabled = !low
-    if (this.smaaPass) this.smaaPass.enabled = !low
+    this.pipelineOn = Boolean(this.pipeline) && !low
+    this.pipeline?.setQuality(quality)
+    if (this.scene.fog) this.scene.fog.density = this.pipelineOn ? 0 : .00045
   }
 
   follow(eye, direction, up, fov, time, pixelScale, pilot = null) {
@@ -326,11 +197,8 @@ export class GizaRealm {
       this.camera.aspect = width / height
       this.renderer.setPixelRatio(ratio)
       this.renderer.setSize(width, height, false)
-      if (this.composer) {
-        this.composer.setPixelRatio(ratio)
-        this.composer.setSize(width, height)
-        if (this.bloomPass) this.bloomPass.resolution.set(width, height)
-      }
+      this.pipeline?.setPixelRatio(ratio)
+      this.pipeline?.setSize(width, height)
     }
     this.camera.updateProjectionMatrix()
     const dt = Math.min(0.1, Math.max(0.001, time - this.lastTime))
@@ -344,24 +212,16 @@ export class GizaRealm {
       this.pilotState.speed = pilot.speed
     }
     this.exit.update(time)
-    this.monument.update(time)
+    this.sky.update(time, this.camera)
+    this.monument.update(time, this.camera)
     this.landscape.update(time, this.camera, pilot ? this.pilotState : null, dt)
     this.render()
   }
 
   render() {
     if (this.contextLost) return
-    if (this.composer && this.bloomPass?.enabled) {
-      if (this.gtaoPass?.enabled) {
-        // Keep GTAO projection matrices synced whenever flight speed dynamically widens FOV!
-        this.gtaoPass.gtaoMaterial.uniforms.cameraProjectionMatrix.value.copy(this.camera.projectionMatrix)
-        this.gtaoPass.gtaoMaterial.uniforms.cameraProjectionMatrixInverse.value.copy(this.camera.projectionMatrixInverse)
-        this.gtaoPass.pdMaterial.uniforms.cameraProjectionMatrixInverse.value.copy(this.camera.projectionMatrixInverse)
-      }
-      this.composer.render()
-    } else {
-      this.renderer.render(this.scene, this.camera)
-    }
+    if (this.pipelineOn) this.pipeline.render(this.lastTime)
+    else this.renderer.render(this.scene, this.camera)
   }
 
   dispose() {
@@ -370,9 +230,8 @@ export class GizaRealm {
     this.landscape.dispose()
     this.monument.dispose()
     this.exit.dispose()
-    this.gtaoPass?.dispose()
-    this.bloomPass?.dispose()
-    this.composer?.dispose()
+    this.pipeline?.dispose()
+    this.sky.dispose()
     if (this.scene.environment === this.envTarget?.texture) this.scene.environment = null
     this.envTarget?.dispose()
     this.renderer.dispose()
