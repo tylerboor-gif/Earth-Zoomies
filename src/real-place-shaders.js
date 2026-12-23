@@ -393,7 +393,7 @@ void main() {
   bool solid = v_tone.w > 1.5 && v_tone.w < 2.5;
   if (!solid && leaf.a < cutoff) discard;
   vec3 colour = pow(leaf.rgb, vec3(2.2));
-  if (solid) colour = vec3(.052, .036, .026) * (.75 + .5 * noise);
+  if (solid) colour = vec3(.112, .084, .062) * (.75 + .5 * noise);
   else if (u_kindTone > .5) colour *= mix(vec3(.80, .86, .78), vec3(1.14, .94, .72), fract(v_tone.x * 7.0)) * .50;
   else colour *= mix(vec3(.62, .82, .74), vec3(1.08, 1.0, .78), v_tone.x) * .40;
   // A few trees died in the drought and beetle years.
@@ -458,7 +458,7 @@ in vec4 v_tone;
 void main() {
   vec4 leaf = texture(u_plantMap, v_uv);
   if (leaf.a < .32) discard;
-  vec3 colour = pow(leaf.rgb, vec3(2.2)) * mix(vec3(.80, .95, .75), vec3(1.75, 1.32, .95), v_tone.w) * 1.15;
+  vec3 colour = pow(leaf.rgb, vec3(2.2)) * mix(vec3(.80, .95, .75), mix(vec3(1.75, 1.32, .95), vec3(1.05, 1.12, .80), u_live), v_tone.w) * mix(1.15, .85, u_live);
   vec3 toEye = u_camera - v_place;
   float inner = mix(.38, 1.0, v_tone.z);
   float glow = pow(max(dot(-normalize(toEye), u_sun), 0.0), 3.0);
