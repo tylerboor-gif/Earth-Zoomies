@@ -34,7 +34,7 @@ export function stoneSet(name, anisotropy = 8) {
 export function stoneMaterial(set, {
   tile = 4, tint = '#ffffff', normal = 1, roughness = 1, blocks = false, chip = .07, vertexAo = false,
   dust = .3, dustColor = '#cdb287', macro = .22, lowDust = 0, metalness = 0, moss = 0, detail = null, detailTile = .9, saturation = 1,
-  blend = null, greenColor = '#5d6a2f',
+  blend = null, patina = false, greenColor = '#5d6a2f',
 } = {}) {
   const material = new THREE.MeshStandardMaterial({ color: tint, roughness: 1, metalness })
   const uniforms = {
@@ -45,7 +45,7 @@ export function stoneMaterial(set, {
     sDetail: { value: detail?.normalMap ?? null }, sDetailTile: { value: 1 / detailTile },
   }
   material.userData.uniforms = uniforms
-  const flags = [blocks && '#define STONE_BLOCKS', vertexAo && '#define STONE_VERTEX_AO', detail && '#define STONE_DETAIL', blend && '#define STONE_BLEND'].filter(Boolean).join('\n') + '\n'
+  const flags = [blocks && '#define STONE_BLOCKS', vertexAo && '#define STONE_VERTEX_AO', detail && '#define STONE_DETAIL', blend && '#define STONE_BLEND', patina && '#define STONE_PATINA'].filter(Boolean).join('\n') + '\n'
   if (blend) {
     // Vertex colour green mixes in a second ground (rock under sand), blue lays planted earth on top.
     Object.assign(uniforms, {
@@ -95,7 +95,7 @@ export function stoneMaterial(set, {
           uniform sampler2D sMap2, sNormal2; uniform float sTile2; uniform vec3 sTint2, sGreen; float gRock, gField;
         #endif
         ${NOISE}
-        vec3 gW, gN, gUvw, gNormal; float gRough, gEdge, gDust, gFar;
+        vec3 gW, gN, gUvw, gNormal; float gRough, gVerd, gEdge, gDust, gFar;
         vec4 sTri(sampler2D t, vec3 p) { return texture2D(t, p.zy) * gW.x + texture2D(t, p.xz) * gW.y + texture2D(t, p.xy) * gW.z; }
         vec3 sTriN(sampler2D t, vec3 p, vec3 n, float k) {
           vec3 a = texture2D(t, p.zy).xyz * 2. - 1., b = texture2D(t, p.xz).xyz * 2. - 1., c = texture2D(t, p.xy).xyz * 2. - 1.;
@@ -154,14 +154,27 @@ export function stoneMaterial(set, {
         alb = mix(alb, sDustColor * (.82 + .36 * mid), gDust);
         float green = sMoss * smoothstep(.45, .7, mid * .6 + big * .4 + gN.y * .16) ;
         alb = mix(alb, vec3(.075, .095, .032) * (.6 + mid), green);
+        gVerd = 0.;
+        #ifdef STONE_PATINA
+          // Weathered bronze: rain draws verdigris down from every ledge and into every hollow.
+          float run = sFbm(vec2(sPos.x + sPos.z * .6, sPos.y * .10) * 1.6), spots = sFbm(sPos.xy * 1.9 + sPos.z * 1.5);
+          float speck = sFbm(sPos.xy * 7. + sPos.z * 6.);
+          gVerd = smoothstep(.40, .74, (1. - vColor.r) * .75 + run * .42 + spots * .34 + (speck - .5) * .34 + gN.y * .10 - .10);
+          vec3 verd = mix(vec3(.07, .14, .115), vec3(.24, .36, .29), spots * .6 + speck * .4) * (.75 + .6 * dot(alb, vec3(.33)));
+          alb = mix(alb * mix(.55, 1.25, run), verd / max(diffuse, vec3(.05)), gVerd * .88);
+        #endif
         diffuseColor.rgb *= alb;`)
       .replace('#include <color_fragment>', `
+        #if defined(USE_COLOR) && !defined(STONE_VERTEX_AO) && !defined(STONE_BLEND)
+          diffuseColor.rgb *= vColor.rgb;
+        #endif
         #ifdef STONE_VERTEX_AO
           float vAo = vColor.r;
           diffuseColor.rgb *= mix(vec3(.50, .42, .36), vec3(1.), smoothstep(.0, .85, vAo));
         #endif`)
       .replace('#include <roughnessmap_fragment>', `
-        float roughnessFactor = clamp(mix(rgh * sRoughAmount, .96, max(gDust, green)), .05, 1.);`)
+        float roughnessFactor = clamp(mix(rgh * sRoughAmount, .96, max(max(gDust, green), gVerd * .9)), .05, 1.);`)
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = metalness * (1. - gVerd * .95) * (1. - gDust);')
       .replace('#include <normal_fragment_maps>', `
         float nk = sNormalAmount * (1. - gDust * .7);
         gNormal = sTriN(sNormal, gUvw, gN, nk);

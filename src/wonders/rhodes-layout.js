@@ -1,4 +1,5 @@
 import { crossGate } from './babylon-layout.js'
+import { gizaNoise } from './giza-layout.js'
 
 export const RHODES = Object.freeze({
   id: 'colossus-of-rhodes',
@@ -72,8 +73,26 @@ export function rhodesApproach(gateAltitude) {
 const within = (solid, x, z, padding = 0) =>
   x >= solid.left - padding && x <= solid.right + padding && z >= solid.back - padding && z <= solid.front + padding
 
+const smooth = (v, a, b) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t) }
+
+/** Ground height of the bay, the terraced town slopes and the crags behind them. */
+export function islandHeight(x, z) {
+  if (Math.abs(x) < 30 && z < 75) return -7.5
+  const basin = Math.hypot(x * .78, (z - 32) * 1.15)
+  const land = Math.max(smooth(z, 76, 138), smooth(basin, 108, 170) * smooth(z, -24, 65))
+  if (land <= .001) return -7.5
+  const n = gizaNoise
+  const flat = Math.exp(-((x / 84) ** 2 + ((z - 185) / 68) ** 2))
+  const hills = smooth(z, 150, 520) * (34 + 62 * n(x / 210 + 3, z / 210)) + smooth(Math.abs(x), 130, 380) * smooth(z, -20, 130) * (22 + 58 * n(x / 150 + 8, z / 150 + 2))
+  const ridge = 1 - Math.abs(n(x / 58 + 20, z / 58) * 2 - 1)
+  const crags = smooth(hills, 30, 85) * (ridge * ridge * 34 + n(x / 19, z / 19) * 7)
+  const rough = (n(x / 9, z / 9 + 5) - .5) * 1.6 * smooth(hills, 4, 30)
+  const up = Math.max(2.2, 3.6 + flat * 13.5 + hills * (1 - flat * .8) + crags * (1 - flat) + rough)
+  return -7.5 + (up + 7.5) * land
+}
+
 export function harborFloor(x, z) {
-  let y = 0
+  let y = Math.max(0, islandHeight(x, z))
   for (const solid of HARBOR_STRUCTURES) {
     if (within(solid, x, z)) y = Math.max(y, solid.top(z))
   }

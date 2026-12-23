@@ -89,13 +89,16 @@ export function foliageMaterial(map, { sway = .16, color = '#ffffff', through = 
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;')
       .replace('#include <alphatest_fragment>', `
-        diffuseColor.a = texture2D(map, vMapUv).a;
+        // Small mips average leaves with gaps; lift them so distant crowns keep their fullness.
+        vec2 fTexel = vMapUv * vec2(textureSize(map, 0));
+        float fLod = max(0., .5 * log2(max(dot(dFdx(fTexel), dFdx(fTexel)), dot(dFdy(fTexel), dFdy(fTexel)))));
+        diffuseColor.a = texture2D(map, vMapUv).a * (1. + fLod * .28);
         diffuseColor.a = (diffuseColor.a - alphaTest) / max(fwidth(diffuseColor.a), .0001) + .5;
         if (diffuseColor.a < .5) discard; diffuseColor.a = 1.;`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
         #if NUM_DIR_LIGHTS > 0
           float fBack = pow(max(dot(normalize(vViewPosition), -directionalLights[0].direction), 0.), 3.) + .22;
-          reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.15, 1.2, .5) * directionalLights[0].color * fBack * ${through.toFixed(2)} * .32;
+          reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.2, 1.12, .5) * directionalLights[0].color * fBack * ${through.toFixed(2)} * .32;
         #endif`)
   }
   return material
@@ -196,4 +199,60 @@ export function scatter(geometry, material, rows, { shadow = true, name = '', ti
   mesh.name = name; mesh.castShadow = shadow; mesh.receiveShadow = true
   mesh.computeBoundingSphere()
   return mesh
+}
+
+/** Leaf-card tree: { wood, leaves }. shape 'broad' (olive, fig), 'pine' (umbrella) or 'cypress' (flame). About 8 m tall. */
+export function leafTree(seed = 1, shape = 'broad', cards = 130) {
+  const r = randomFrom(seed), wood = [], leaves = [], blobs = []
+  const limb = (a, b, r0, r1, sides = 7) => {
+    const d = b.clone().sub(a), g = new THREE.CylinderGeometry(r1, r0, d.length(), sides, 1, true)
+    g.translate(0, d.length() / 2, 0)
+    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize())); g.translate(a.x, a.y, a.z)
+    wood.push(g)
+  }
+  const V = (x, y, z) => new THREE.Vector3(x, y, z)
+  if (shape === 'cypress') {
+    limb(V(0, -.4, 0), V(0, 8, 0), .22, .04)
+    for (let i = 0; i < 40; i++) { const t = i / 39; blobs.push([V((r() - .5) * .16, .7 + t * 9, (r() - .5) * .16), .1 + .95 * (1 - t) ** .7 * Math.min(1, .45 + t * 3.4), 1.5]) }
+  } else {
+    const fork = shape === 'pine' ? 5.2 : 1.7 + r() * .6, knee = V((r() - .5) * .8, fork, (r() - .5) * .8)
+    limb(V(0, -.5, 0), knee, shape === 'pine' ? .34 : .42, .26, 9)
+    const n = shape === 'pine' ? 8 : 7
+    for (let i = 0; i < n; i++) {
+      const a = i / n * 6.283 + r() * .6, reach = (shape === 'pine' ? 2.6 : 1.7) * (.55 + r() * .6)
+      const tip = V(knee.x + Math.cos(a) * reach, knee.y + (shape === 'pine' ? 1.5 + r() * .5 : 1.3 + r() * 2.3), knee.z + Math.sin(a) * reach)
+      const bend = knee.clone().lerp(tip, .5).add(V((r() - .5) * .5, .25, (r() - .5) * .5))
+      limb(knee, bend, .17, .11, 6); limb(bend, tip, .11, .04, 5)
+      blobs.push([tip, shape === 'pine' ? 1.35 : 1.15 + r() * .5, shape === 'pine' ? .48 : .85])
+    }
+    blobs.push([V(knee.x, knee.y + (shape === 'pine' ? 2 : 3), knee.z), 1.6, shape === 'pine' ? .45 : .8])
+  }
+  const q = new THREE.Quaternion(), e = new THREE.Euler()
+  if (shape === 'cypress') cards = Math.round(cards * 1.8)
+  for (let i = 0; i < cards; i++) {
+    const [c, size, flat] = blobs[i % blobs.length]
+    const a = r() * 6.283, u = r() * 2 - 1, k = Math.sqrt(1 - u * u), out = V(Math.cos(a) * k, u, Math.sin(a) * k)
+    const at = out.clone().multiplyScalar(size * (.45 + r() * .5)); at.y *= flat; at.add(c)
+    const g = new THREE.PlaneGeometry(1, 1), s = (shape === 'cypress' ? .78 : 1.55) * (.8 + r() * .5)
+    g.scale(s, s, s); g.applyQuaternion(q.setFromEuler(e.set(r() * 3, r() * 6.3, r() * 3))); g.translate(at.x, at.y, at.z)
+    const n = g.attributes.normal, p = g.attributes.position
+    for (let j = 0; j < 4; j++) { const v = V(p.getX(j) - c.x, (p.getY(j) - c.y) / flat + .5, p.getZ(j) - c.z).normalize(); n.setXYZ(j, v.x, v.y, v.z) }
+    leaves.push(g)
+  }
+  const crown = mergeGeometries(leaves); crown.computeBoundingBox()
+  const { min, max } = crown.boundingBox
+  return { wood: mergeGeometries(wood), leaves: setColor(crown, (p, i) => .34 + .66 * Math.min(1, Math.max(0, (p.getY(i) - min.y) / (max.y - min.y) * .75 + Math.hypot(p.getX(i), p.getZ(i)) / max.x * .35)), () => .5) }
+}
+
+/** A curtain of creeper to hang on a wall: flat to local +z, about 3 m wide. */
+export function creeper(seed = 1, cards = 34) {
+  const r = randomFrom(seed), parts = []
+  for (let i = 0; i < cards; i++) {
+    const g = new THREE.PlaneGeometry(1.2, 1.2), t = r()
+    g.rotateZ(r() * 6.3); g.rotateX((r() - .5) * .9); g.rotateY((r() - .5) * .9)
+    g.translate((r() - .5) * 2.6 * (1 - t * .55), -t * 4.4, .12 + r() * .3)
+    const n = g.attributes.normal; for (let j = 0; j < 4; j++) n.setXYZ(j, (r() - .5) * .5, .45, .85)
+    parts.push(g)
+  }
+  return setColor(mergeGeometries(parts), () => .6 + r() * .4, () => .15)
 }
