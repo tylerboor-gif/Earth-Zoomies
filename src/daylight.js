@@ -153,7 +153,7 @@ export class Daylight {
 // The colour of the sky along a ray, without clouds. Air, water, glass and the sky itself agree on it.
 export const skyShared = `
 const vec3 SUN_COLOUR = vec3(1.0, .855, .655) * 2.95;
-const vec3 SKY_COLOUR = vec3(.56, .645, .82) * .86;
+const vec3 SKY_COLOUR = vec3(.61, .655, .755) * .86;
 const vec3 BOUNCE_COLOUR = vec3(.50, .44, .34) * .44;
 
 vec3 horizonLight(float sun) {
