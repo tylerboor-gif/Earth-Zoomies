@@ -68,7 +68,7 @@ export function createOlympiaMaterials({ quality = 'balanced', maxAnisotropy = 8
         #include <lights_fragment_end>`)
   })
 
-  const wrought = (material, { hammer = .10, tarnish = .3, key = '', pattern = '' } = {}) => chain(material, `wrought${hammer}${key}`, shader => {
+  const wrought = (material, { hammer = .10, tarnish = .3, key = '', pattern = '', whole = false } = {}) => chain(material, `wrought${hammer}${key}`, shader => {
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 wPos, wNor;').replace('#include <fog_vertex>', `#include <fog_vertex>
       vec4 wP = vec4(transformed, 1.); vec3 wN = objectNormal;
       #ifdef USE_INSTANCING
@@ -79,6 +79,7 @@ export function createOlympiaMaterials({ quality = 'balanced', maxAnisotropy = 8
       varying vec3 wPos, wNor; ${STONE_NOISE} float wRough; vec3 wBump;`)
       .replace('#include <map_fragment>', `
         vec3 wa = abs(normalize(wNor)); vec2 wp = wa.x > max(wa.y, wa.z) ? wPos.zy : wa.y > wa.z ? wPos.xz : wPos.xy;
+        ${whole ? 'wp = vec2(wPos.x + .83 * wPos.z, wPos.y - .37 * wPos.z + .29 * wPos.x);   // one slanting view of it all, so that no line shows where two would meet' : ''}
         float wpx = max(length(dFdx(wPos)), length(dFdy(wPos))), wNear = 1. - smoothstep(.02, .11, wpx);
         float wa1 = sNoise(wp * 5.), beat = wNear * ${hammer.toFixed(3)};
         wBump = vec3(sNoise(wp * 5. + 3.) - .5, wa1 - .5, sNoise(wp * 5. + 11.) - .5) * beat + vec3(sNoise(wp * 21.) - .5, sNoise(wp * 21. + 7.) - .5, sNoise(wp * 21. + 13.) - .5) * beat * .6;
@@ -102,21 +103,18 @@ export function createOlympiaMaterials({ quality = 'balanced', maxAnisotropy = 8
     wRough += inlay * .10 - .05; wBump += (sNoise(wp * 3.) - .5) * .04;`
   const eye = (x, y, z) => v3(ZEUS.x + z * ZEUS.scale, ZEUS.y + y * ZEUS.scale, -x * ZEUS.scale)
   const face = `
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 2; i++) { // plain carved eyes: the bare ivory of the ball, a little smoother than the skin around it
       vec3 e = wPos - (i == 0 ? ${eye(.73, 25.01, -4.82)} : ${eye(-.47, 25.01, -4.82)}); float far = length(e.zy);
-      if (length(e) < .34 && e.x > .08 && far < .30) {
-        float iris = 1. - smoothstep(.100, .112, far), pupil = 1. - smoothstep(.040, .050, far);
-        vec3 glass = mix(vec3(.93, .90, .84), vec3(.05, .13, .20) * (1. + 2. * sNoise(vec2(atan(e.y, e.z) * 9., 1.))), iris); glass = mix(glass, vec3(.01), pupil);
-        float ball = smoothstep(.115, .16, e.x) * (1. - smoothstep(.17, .2, abs(e.z))); diffuseColor.rgb = mix(diffuseColor.rgb, glass, iris * .999); wRough = mix(wRough, -.25, iris);
-      }
+      float ball = (1. - smoothstep(.12, .20, far)) * smoothstep(.08, .14, e.x) * step(length(e), .34); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.93, .88, .79), ball * .5); wRough -= .12 * ball;
+      diffuseColor.rgb *= 1. - .38 * ball * smoothstep(-.02, .10, e.y);              // shaded by the lid, which gives him his gaze
     }
     { // lips and cheeks were tinted
       vec3 lip = wPos - ${eye(.13, 23.72, -4.2)}; float on = 1. - smoothstep(.62, 1.05, length(lip.zy / vec2(.34, .115))); diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(.86, .50, .42), on * step(-1.2, lip.x) * step(length(lip), 1.3) * .8);
       for (int i = 0; i < 2; i++) { vec3 c = wPos - (i == 0 ? ${eye(.95, 24.2, -4.8)} : ${eye(-.69, 24.2, -4.8)}); diffuseColor.rgb *= mix(vec3(1.), vec3(1.03, .84, .76), exp(-dot(c, c) * 7.)); }
     }
     // the ivory was laid in plates over a wooden core
-    float seam = 1. - smoothstep(.004, .012 + wpx, abs(fract(wPos.y * .52 + .02 * sNoise(wp * 2.)) - .5) / .52); diffuseColor.rgb *= 1. - .16 * seam * wNear;
-    float grain = sNoise(vec2(wp.x * 7., wp.y * .8)); diffuseColor.rgb *= mix(vec3(.97, .92, .83), vec3(1.02), grain);
+    float seam = 1. - smoothstep(.004, .012 + wpx, abs(fract(wPos.y * .52 + .015 * sin(wPos.x * 2.3 + wPos.z * 1.7)) - .5) / .52); diffuseColor.rgb *= 1. - .12 * seam * wNear;
+    float grain = sNoise(vec2(wPos.x * 4.6 + wPos.z * 5.3, wPos.y * .8)); diffuseColor.rgb *= mix(vec3(.97, .92, .83), vec3(1.02), grain);
     diffuseColor.rgb *= mix(vec3(1.05, .72, .50), vec3(1.), smoothstep(.12, .75, vColor.r));`
 
   const metal = (color, roughness, more = {}) => new THREE.MeshStandardMaterial({ metalness: 1, roughness, ...more, color })
@@ -167,7 +165,7 @@ export function createOlympiaMaterials({ quality = 'balanced', maxAnisotropy = 8
     robe: wrought(metal(goldTone, .30, { vertexColors: true }), { hammer: .05, tarnish: .22, key: 'lilies', pattern: lilies }),
     hair: wrought(metal(new THREE.Color().setRGB(.86, .47, .13), .33, { vertexColors: true }), { hammer: .05 }),
     wreath: wrought(metal(new THREE.Color().setRGB(.42, .50, .15), .34, { vertexColors: true }), { hammer: .03, key: 'wreath' }),
-    ivory: wrought(new THREE.MeshStandardMaterial({ color: '#f0d9b8', roughness: .36, vertexColors: false }), { hammer: .012, tarnish: .10, key: 'ivory', pattern: face }),
+    ivory: wrought(new THREE.MeshStandardMaterial({ color: '#f0d9b8', roughness: .36, vertexColors: false }), { hammer: .012, tarnish: .10, key: 'ivory', pattern: face, whole: true }),
     oil: wrought(new THREE.MeshStandardMaterial({ color: '#0d0905', roughness: .10, metalness: .2 }), { hammer: .03, key: 'oil' }),
     bowl: wrought(metal('#7a4d26', .38), { key: 'bowl' }),
   }
