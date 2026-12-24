@@ -26,7 +26,7 @@ function createScenery(scene, sky, { quality, maxAnisotropy }) {
   const tower = createPharosTower(scene, mats, { quality, maxAnisotropy })
   const group = new THREE.Group(); group.name = 'Alexandria'; scene.add(group)
   const beam = new THREE.Vector3(1, 0, 0)
-  const city = createAlexandria(group, mats, { low })
+  const city = createAlexandria(group, mats, { quality })
   const sea = createPharosSea({ low, sky, sun: SUN, fire: FIRE, beam })
   const breakers = createBreakers(low), spray = createPilotWaterSpray(low, pharosTerrain, [.42, .35, .42])
   const fleet = createTriremes(group, mats, low, {
@@ -58,7 +58,7 @@ function createScenery(scene, sky, { quality, maxAnisotropy }) {
       beam.set(Math.cos(turn), -.055, Math.sin(turn)).normalize()
       lamp.target.position.copy(FIRE).addScaledVector(beam, 100); lamp.target.updateMatrixWorld()
       cone.lookAt(cone.position.x + beam.x, cone.position.y + beam.y, cone.position.z + beam.z)
-      tower.update(time, beam); city.update(time); sea.update(time, camera, pilot, dt); breakers.update(time); fleet.update(time); lanterns.update(time)
+      tower.update(time, beam, camera); city.update(time, camera); sea.update(time, camera, pilot, dt); breakers.update(time); fleet.update(time); lanterns.update(time)
       spray.update(Math.min(.1, dt), pilot)
       if (gulls.material?.uniforms?.clock) gulls.material.uniforms.clock.value = time
       if (camera) sun.update(camera, dt)
