@@ -6,6 +6,7 @@ import { makeRoadClearance, treeSites } from '../vegetation-sites.js'
 import { dress, identify, styleAt, usualHeight } from './identify.js'
 import { CURVES, eiffelTower, isPyramid, pyramidRoof } from './landmarks.js'
 import { mainAngle, pitchedRoof } from './roofs.js'
+import { furnish, layStreets, streetStyle } from './street-life.js'
 
 // One street tile: what every building is, its walls and roof, the roads and
 // the driveways. Pure data in and out, so that it runs in a worker.
@@ -268,8 +269,15 @@ class Mesh {
       this.bytes = new Uint8Array(floats.buffer)
     }
     const at = this.count * STRIDE / 4
-    this.floats.set([x, y, z, u, v, width, top], at)
-    const { bytes } = this, b = at * 4 + 28
+    const { floats, bytes } = this
+    floats[at] = x
+    floats[at + 1] = y
+    floats[at + 2] = z
+    floats[at + 3] = u
+    floats[at + 4] = v
+    floats[at + 5] = width
+    floats[at + 6] = top
+    const b = at * 4 + 28
     bytes[b] = colour[0]
     bytes[b + 1] = colour[1]
     bytes[b + 2] = colour[2]
@@ -868,7 +876,8 @@ function driveway(mesh, start, normal, nearRoad, groundAt, width, building, sill
   }
 }
 
-function addStreets(layer, mesh, groundAt, toMetres, crowded, american) {
+/** Paths, tracks and steps. The streets themselves are laid by street-life.js. */
+function addStreets(layer, mesh, groundAt, toMetres, crowded, american, laid) {
   mesh.anchor = [0, 0]
   mesh.seed = .5
   mesh.sink = 0
@@ -878,6 +887,7 @@ function addStreets(layer, mesh, groundAt, toMetres, crowded, american) {
     const walking = tags.class === 'path'
     const width = walking ? FOOTPATH_WIDTHS[tags.subclass] : ROAD_WIDTHS[tags.class]
     if (feature.type !== 2 || !Number.isFinite(width) || tags.brunnel === 'tunnel' || tags.indoor || tags.layer < 0) continue
+    if (!walking && tags.class !== 'track' && !['dirt', 'gravel', 'ground', 'unpaved', 'grass'].includes(tags.surface)) continue
     const raised = tags.brunnel === 'bridge'
     const lift = raised ? clamp(Number(tags.layer) * 4.2 || 4.2, 3.6, 14) : .12 + width * .004
     const dirt = tags.class === 'track' || ['dirt', 'gravel', 'ground', 'unpaved', 'grass'].includes(tags.surface)
@@ -885,12 +895,25 @@ function addStreets(layer, mesh, groundAt, toMetres, crowded, american) {
     const shoulder = crowded && !raised && !dirt && width >= 6 && !['motorway', 'trunk'].includes(tags.class) ? Math.min(2.2, .65 + width * .105) : 0
     const colour = dirt ? [122, 106, 85] : walking ? [150, 146, 136] : [84, 86, 88]
     for (const line of feature.loadGeometry()) {
-      street(mesh, line.map(({ x, y }) => ({ x: x * EXTENT / layer.extent, y: y * EXTENT / layer.extent })), { width, shoulder, lift, raised, colour, role }, groundAt, toMetres)
+      street(mesh, line.map(({ x, y }) => ({ x: x * EXTENT / layer.extent, y: y * EXTENT / layer.extent })), { width, shoulder, lift, raised, colour, role }, groundAt, toMetres, walking && !raised ? laid : undefined)
     }
   }
 }
 
-function street(mesh, line, { width, shoulder, lift, raised, colour, role }, groundAt, toMetres) {
+/** The stretches of a path that are not on a street, each at most 16 m long, as shares of its length. */
+function clearRuns(a, b, distance, onRoad) {
+  const steps = Math.ceil(distance / 1.6), runs = []
+  let from = 0
+  for (let k = 0; k <= steps; k++) {
+    const taken = k === steps || onRoad(...mix2(a, b, (k + .5) / steps))
+    if (!taken && (k + 1 - from) * distance / steps <= 16) continue
+    if (k > from) runs.push([from / steps, k / steps])
+    from = taken ? k + 1 : k
+  }
+  return runs
+}
+
+function street(mesh, line, { width, shoulder, lift, raised, colour, role }, groundAt, toMetres, laid) {
   const half = width / 2 + shoulder
   const points = line.map(({ x, y }) => toMetres(x, y))
   const normals = points.slice(1).map((b, i) => {
@@ -905,22 +928,23 @@ function street(mesh, line, { width, shoulder, lift, raised, colour, role }, gro
     const a = points[i - 1], b = points[i], normal = normals[i - 1]
     const distance = Math.hypot(b[0] - a[0], b[1] - a[1])
     if (!distance) continue
-    const pieces = Math.ceil(distance / 16)
-    for (let part = 0; part < pieces; part++) {
-      const middleX = line[i - 1].x + (line[i].x - line[i - 1].x) * (part + .5) / pieces
-      const middleY = line[i - 1].y + (line[i].y - line[i - 1].y) * (part + .5) / pieces
+    // Cut a footpath where it meets a street: it stops right at the kerb.
+    const parts = laid ? clearRuns(a, b, distance, laid.onRoad) : Array.from({ length: Math.ceil(distance / 16) }, (_, k) => [k, k + 1].map(value => value / Math.ceil(distance / 16)))
+    for (const [t0, t1] of parts) {
+      const middleX = line[i - 1].x + (line[i].x - line[i - 1].x) * (t0 + t1) / 2
+      const middleY = line[i - 1].y + (line[i].y - line[i - 1].y) * (t0 + t1) / 2
       if (middleX < 0 || middleY < 0 || middleX >= EXTENT || middleY >= EXTENT) continue
-      const p = mix2(a, b, part / pieces), q = mix2(a, b, (part + 1) / pieces)
-      const n0 = part === 0 ? roadJoin(normal, normals[i - 2]) : normal
-      const n1 = part === pieces - 1 ? roadJoin(normal, normals[i]) : normal
-      const s0 = travel + distance * part / pieces, s1 = travel + distance * (part + 1) / pieces
+      const p = mix2(a, b, t0), q = mix2(a, b, t1)
+      const n0 = t0 === 0 ? roadJoin(normal, normals[i - 2]) : normal
+      const n1 = t1 === 1 ? roadJoin(normal, normals[i]) : normal
+      const s0 = travel + distance * t0, s1 = travel + distance * t1
       const level = (x, y, s) => raised ? Math.max(groundAt(x, y) + .3, from + (to - from) * s / total + lift * Math.min(1, 4 * Math.min(s, total - s) / total + .25)) : groundAt(x, y) + lift
       const edge = (point, n, side, s) => {
         const x = point[0] + n.x * half * side, y = point[1] + n.y * half * side
         return [x, y, level(x, y, s)]
       }
       // Maps also trace climbing routes and stairs up cliffs.
-      if (role === 4 && Math.abs(groundAt(...p) - groundAt(...q)) > distance / pieces * .6) continue
+      if (role === 4 && Math.abs(groundAt(...p) - groundAt(...q)) > distance * (t1 - t0) * .6) continue
       const corners = [edge(p, n0, 1, s0), edge(p, n0, -1, s0), edge(q, n1, -1, s1), edge(q, n1, 1, s1)]
       const start = mesh.count
       corners.forEach((corner, k) => mesh.vertex(corner, k === 0 || k === 3 ? -half : half, k < 2 ? s0 : s1, width / 2, shoulder, colour, [0, 0, 1], 30 + role))
@@ -1003,7 +1027,10 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
     }
   }
   const american = lon > -135 && lon < -54 && lat > 14 && lat < 70
-  addStreets(street.transportation, mesh, groundAt, toMetres, whole.length > 190, american)
+  const crowded = whole.length > 190, paving = streetStyle(lat, lon, styleAt(lat, lon))
+  const laid = layStreets(mesh, street.transportation, { groundAt, toMetres, extent: EXTENT, wide, buildings: solid, crowded, style: paving })
+  addStreets(street.transportation, mesh, groundAt, toMetres, crowded, american, laid)
+  if (crowded) furnish(mesh, laid, street.poi, { groundAt, toMetres, extent: EXTENT, style: paving })
 
   const suburbBuildings = solid.map(({ rings, bounds, x: bx, y: by, seed, height, bottom, floor, roof, gable, kind, area }, i) =>
     ({ rings, bounds, x: bx, y: by, seed, height, bottom, floor, roof, gable, kind, area, color: BUILDING_COLORS[i % BUILDING_COLORS.length] }))

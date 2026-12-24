@@ -1,4 +1,5 @@
 import { airShared, shared, vertexShared } from '../real-place-shaders.js'
+import { streetShared } from './street-shaders.js'
 
 // Walls, windows, roofs and roads of the streets around the player, lit by the
 // same sun and seen through the same air as the ground they stand on.
@@ -20,6 +21,7 @@ out vec2 v_st;
 flat out vec4 v_tint;
 flat out vec3 v_facing;
 flat out ivec2 v_kind;
+flat out ivec2 v_extra;
 flat out vec2 v_size;
 out float v_view;
 out vec3 v_normalEC;
@@ -53,6 +55,8 @@ void main() {
   v_facing = (facing.xyz * 255.0 - 128.0) / 127.0;
   v_normalEC = czm_normal * v_facing;
   v_kind = ivec2(kind.xy);
+  // Lane count or depth, and the family or street style.
+  v_extra = ivec2(kind.zw);
   v_size = size;
   // Photographed districts bring their own buildings.
   vec2 spot = u_ground.xy + anchor * u_ground.zw;
@@ -87,6 +91,7 @@ in vec2 v_st;
 flat in vec4 v_tint;
 flat in vec3 v_facing;
 flat in ivec2 v_kind;
+flat in ivec2 v_extra;
 flat in vec2 v_size;
 in float v_view;
 // Cesium's shadows look for this one by name.
@@ -445,6 +450,7 @@ Look deco(vec3 base, vec2 uv, float seed, float range, float aa) {
   return look;
 }
 
+${streetShared}
 vec3 linear(vec3 c) { return pow(max(c, 0.0), vec3(2.2)); }
 
 void main() {
@@ -458,7 +464,11 @@ void main() {
   float aa = clamp(length(fwidth(v_st)) * .6, .006, .5);
   float open = 1.0;
   Look look = Look(base, 0.0, 1.0);
-  if (kind >= 30) {
+  if (kind == 37) look.colour = carriageway(base, v_st, v_size.x, v_size.y, v_kind.y, v_extra.x, v_extra.y, range);
+  else if (kind == 38) look.colour = pavementAt(base, v_st, v_size.x, seed, v_extra.y, range);
+  else if (kind == 39) look.colour = asphaltAt(base, v_place.xy, range, length(fwidth(v_place.xy)));
+  else if (kind == 6) look = streetObject(base, v_st, v_size, v_kind.y, v_extra.y, range);
+  else if (kind >= 30) {
     look.colour = shadeRoad(base, v_st, v_size.x, v_size.y, float(kind - 30), range);
   } else if (kind >= 20) {
     // Roofs. Real aerial photographs give the colour, and the material gives the texture.
