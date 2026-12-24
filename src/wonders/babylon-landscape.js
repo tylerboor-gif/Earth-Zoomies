@@ -4,7 +4,7 @@ import { brickTower, friezeBand, merlonRow, Parts, steppedMerlon } from './babyl
 import { createRiverBoats, createSoaringBirds, riverCenter, riverWidth } from './babylon-life.js'
 import { Masonry, randomFrom } from './masonry.js'
 import { arcade, mudHouse, pave } from './town-kit.js'
-import { bladeTexture, datePalm, foliageMaterial, leafTexture, leafTree, palmFrondTexture, scatter, tuft } from './flora.js'
+import { bladeTexture, datePalm, foliageMaterial, leafTexture, leafTree, palmFrondTexture, palmShade, scatter, shade, tuft } from './flora.js'
 import { createSunLight } from './sun-light.js'
 
 // The city around the gardens: the processional way and its blue gate, crowded mudbrick quarters,
@@ -143,7 +143,7 @@ export function createBabylonLandscape(scene, { quality = 'balanced', mats } = {
   // ---- palms, orchards, reeds
   const textures = [palmFrondTexture(), palmFrondTexture(true), leafTexture({ hue: 82, saturation: 28, light: 23, seed: 31, size: 15 }), bladeTexture({ tips: true }), bladeTexture({ hue: 62, saturation: 26, light: 32, count: 70, seed: 8 })]
   const leaves = textures.map((t, i) => foliageMaterial(t, { through: i === 1 ? .25 : .55, boost: i < 2 ? .1 : .26 }))
-  const palms = [1, 2, 3, 4].map(seed => ({ ...datePalm(seed * 7 + 2), rows: [] })), orchard = [], reeds = [], grass = []
+  const palms = [1, 2, 3, 4].map(seed => ({ ...datePalm(seed * 7 + 2), stem: palmShade(seed * 7 + 2), rows: [] })), orchard = [], reeds = [], grass = []
   const palm = (x, z, s = .8 + r() * .5) => palms[Math.floor(r() * 4)].rows.push([x, groundHeight(x, z) - .2, z, s, s * (.9 + r() * .3), s, r() * TAU, (r() - .5) * .1, (r() - .5) * .1])
   for (const s of [-1, 1]) for (let z = 63; z < 222; z += 10) { palm(s * 22, z, .95 + r() * .12); palm(s * 29.5, z + 4, .9 + r() * .3) }
   const clear = (x, z) => reserved(x, z) && Math.abs(x - riverCenter(z)) > riverWidth(z) * .52 + 17 || taken.some(([a, b]) => Math.abs(a - x) < 7.5 && Math.abs(b - z) < 7.5)
@@ -155,7 +155,7 @@ export function createBabylonLandscape(scene, { quality = 'balanced', mats } = {
   }
   for (let i = 0; i < 90; i++) { const a = r() * TAU, k = 1.05 + r() * .22, x = Math.cos(a) * 80 * k, z = -8 + Math.sin(a) * 62 * k; if (Math.abs(x) > 30 || z < 0) r() < .6 ? palm(x, z) : orchard.push([x, 0, z, .9 + r() * .4, .9 + r() * .4, .9 + r() * .4, r() * TAU]) }
   for (const kind of palms) {
-    put(kind.trunk, mats.bark, kind.rows, { name: 'Palm trunks' }); put(kind.skirt, leaves[1], kind.rows, { name: 'Dry fronds', shadow: false })
+    put(kind.trunk, mats.bark, kind.rows, { name: 'Palm trunks', shadow: false }); shade(group, kind.stem, kind.rows); put(kind.skirt, leaves[1], kind.rows, { name: 'Dry fronds', shadow: false })
     put(kind.crown, leaves[0], kind.rows, { name: 'Palm crowns', tints: ['#ffffff', '#e9efd2', '#dfe6c0'] })
   }
   const tree = leafTree(71, 'broad', low ? 80 : 140)

@@ -4,7 +4,7 @@ import { TERRACES } from './babylon-layout.js'
 import { createBabylonMaterials } from './babylon-materials.js'
 import { Masonry, randomFrom } from './masonry.js'
 import { arcade, pave } from './town-kit.js'
-import { bush, creeper, datePalm, foliageMaterial, leafTexture, leafTree, palmFrondTexture, scatter, setWind } from './flora.js'
+import { bush, creeper, datePalm, foliageMaterial, leafTexture, leafTree, palmFrondTexture, palmShade, scatter, setWind, shade } from './flora.js'
 
 // The terraced garden: vaulted brick arcades, glazed friezes, water stepping down beside the great
 // stair, and planting deep enough to spill over every parapet. Footprints match TERRACES.
@@ -310,8 +310,8 @@ export function createBabylonGarden(scene, { quality = 'balanced', maxAnisotropy
   group.add(scatter(steppedMerlon(), mats.brick, merlons, { name: 'Stepped battlements' }))
 
   const textures = [
-    leafTexture({ hue: 84, saturation: 32, light: 23, seed: 21, size: 17, narrow: .5 }), leafTexture({ hue: 70, saturation: 15, light: 15, seed: 13, size: 12, narrow: .3, count: 380 }),
-    leafTexture({ hue: 86, saturation: 36, light: 21, seed: 23, size: 22, narrow: .62, count: 170 }), leafTexture({ hue: 336, spread: 30, saturation: 26, light: 46, seed: 24, size: 13, narrow: .8, count: 260 }),
+    leafTexture({ hue: 82, saturation: 25, light: 22, seed: 21, size: 17, narrow: .5 }), leafTexture({ hue: 70, saturation: 15, light: 15, seed: 13, size: 12, narrow: .3, count: 380 }),
+    leafTexture({ hue: 84, saturation: 28, light: 20, seed: 23, size: 22, narrow: .62, count: 170 }), leafTexture({ hue: 336, spread: 34, saturation: 19, light: 43, seed: 24, size: 13, narrow: .8, count: 260 }),
     palmFrondTexture(), palmFrondTexture(true),
   ]
   const leaf = textures.map((t, i) => foliageMaterial(t, { sway: [.12, .06, .08, .07, .16, .14][i], through: i === 5 ? .25 : .55, boost: i > 3 ? .1 : .26 }))
@@ -320,9 +320,9 @@ export function createBabylonGarden(scene, { quality = 'balanced', maxAnisotropy
   const split = (rows, n) => Array.from({ length: n }, (_, k) => rows.filter((_, i) => i % n === k))
   split(spots.broad, 3).forEach((rows, i) => { const t = leafTree(41 + i, 'broad', low ? 80 : 150); put(rows, t.wood, mats.bark, { name: 'Fig and pomegranate trunks' }); put(rows, t.leaves, leaf[0], { name: 'Fig and pomegranate crowns', tints }) })
   { const t = leafTree(47, 'cypress', low ? 70 : 120); put(spots.cypress, t.wood, mats.bark, { shadow: false }); put(spots.cypress, t.leaves, leaf[1], { name: 'Cypresses', tints }) }
-  split(spots.palm, 3).forEach((rows, i) => { const p = datePalm(5 + i * 6); put(rows, p.trunk, mats.bark, { name: 'Palm trunks' }); put(rows, p.crown, leaf[4], { name: 'Palm crowns', tints }); put(rows, p.skirt, leaf[5], { name: 'Dry fronds', shadow: false }) })
+  split(spots.palm, 3).forEach((rows, i) => { const p = datePalm(5 + i * 6); put(rows, p.trunk, mats.bark, { name: 'Palm trunks', shadow: false }); if (rows.length) shade(group, palmShade(5 + i * 6), rows); put(rows, p.crown, leaf[4], { name: 'Palm crowns', tints }); put(rows, p.skirt, leaf[5], { name: 'Dry fronds', shadow: false }) })
   split(spots.bush, 3).forEach((rows, i) => put(rows, bush(51 + i), leaf[2], { name: 'Shrubs', tints }))
-  put(spots.bloom, bush(57), leaf[3], { name: 'Oleander and roses', tints: ['#ffffff', '#ffd9c0', '#f4e6f0', '#ffb0a8'] })
+  put(spots.bloom, bush(57), leaf[3], { name: 'Oleander and roses', tints: ['#fff6ee', '#f2dccb', '#efe6ea', '#e2b9b0'] })
   split(spots.vine, 3).forEach((rows, i) => put(rows, creeper(61 + i, low ? 24 : 40), leaf[2], { name: 'Hanging vines', tints }))
   put(spots.flowerVine, creeper(67, low ? 24 : 40), leaf[3], { name: 'Flowering vines' })
   const spray = createWaterfallMist(mist, clock, low)

@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { gizaNoise, gizaOpenGround, gizaTerrain } from './giza-layout.js'
-import { datePalm, foliageMaterial, bladeTexture, palmFrondTexture, rock, scatter, setWind, tuft } from './flora.js'
+import { datePalm, foliageMaterial, bladeTexture, palmFrondTexture, palmShade, rock, scatter, setWind, shade, tuft } from './flora.js'
 import { randomFrom } from './masonry.js'
 import { mudHouse } from './town-kit.js'
 
@@ -806,7 +806,7 @@ function buildLife(group, mats, low) {
   const blocked = (x, z) => (Math.abs(z) < 25 && x < 368) || (x > 316 && x < 370 && z > -84 && z < 182) || (x > 192 && x < 292 && z > 92 && z < 164)
 
   // date groves crowd the river bank and thin out towards the plateau
-  const kinds = [1, 2, 3, 4].map(seed => ({ ...datePalm(seed * 7), rows: [] }))
+  const kinds = [1, 2, 3, 4].map(seed => ({ ...datePalm(seed * 7), stem: palmShade(seed * 7), rows: [] }))
   const total = low ? 220 : 560
   for (let i = 0, tries = 0; i < total && tries < 9000; tries++) {
     const east = r() < .42
@@ -817,7 +817,7 @@ function buildLife(group, mats, low) {
     i++
   }
   for (const kind of kinds) {
-    put(kind.trunk, mats.palmBark, kind.rows, { name: 'Palm trunks' })
+    put(kind.trunk, mats.palmBark, kind.rows, { name: 'Palm trunks', shadow: false }); shade(group, kind.stem, kind.rows)
     put(kind.skirt, dry, kind.rows, { name: 'Dry fronds', shadow: false })
     put(kind.crown, leaf, kind.rows, { name: 'Palm crowns', tints: ['#ffffff', '#e9efd2', '#dfe6c0'] })
   }

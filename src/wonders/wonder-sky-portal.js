@@ -4,6 +4,7 @@ import { RHODES } from './rhodes-layout.js'
 import { GIZA } from './giza-layout.js'
 import { PHAROS } from './pharos-layout.js'
 import { OLYMPIA } from './olympia-layout.js'
+import { MAUSOLEUM } from './mausoleum-layout.js'
 
 const METERS_PER_DEG_LAT = 111_195
 const EARTH_DIAMETER = 12_742_000
@@ -21,6 +22,7 @@ function createPortalDiscMaterial(style, sharedTime) {
   const isGiza = style === 'giza'
   const isPharos = style === 'pharos'
   const isOlympia = style === 'olympia'
+  const isMausoleum = style === 'mausoleum'
   const uniforms = {
     uTime: sharedTime,
     uOpacity: { value: 1 },
@@ -51,6 +53,37 @@ function createPortalDiscMaterial(style, sharedTime) {
       mirage = mix(mirage, vec3(0.68, 0.44, 0.18), statue * 0.92);
       mirage += vec3(1.0, 0.76, 0.22) * flame * 1.4;
       vec3 energy = mix(vec3(0.22, 0.78, 1.0), vec3(1.0, 0.82, 0.34), irid);
+    `
+    : isMausoleum
+      ? `
+      // Midnight blue, a full moon, and the white tomb above a dark harbor, with lamps behind its columns
+      float grad = clamp(p.y * 0.5 + 0.5, 0.0, 1.0);
+      vec3 mirage = mix(vec3(0.16, 0.22, 0.40), vec3(0.02, 0.04, 0.13), smoothstep(0.30, 0.90, grad));
+      vec2 grid = p * 17.0, cell = floor(grid); float seed = fract(sin(dot(cell, vec2(12.99, 78.23))) * 43758.5);
+      mirage += vec3(0.85, 0.92, 1.0) * step(0.72, seed) * exp(-dot(fract(grid) - 0.5, fract(grid) - 0.5) * 60.0) * (0.6 + 0.4 * sin(uTime * 2.0 + seed * 60.0));
+      vec2 m = p - vec2(0.50, 0.46); float moonD = length(m);
+      mirage += vec3(0.42, 0.52, 0.74) * exp(-moonD * 5.0) * 0.7;
+      mirage = mix(mirage, vec3(1.25, 1.22, 1.10) - 0.22 * step(0.2, sin(m.x * 60.0) * sin(m.y * 52.0 + 1.0)), 1.0 - smoothstep(0.105, 0.118, moonD));
+      float hill = step(p.y, -0.24 + 0.05 * sin(p.x * 4.0 + 1.0) + 0.02 * sin(p.x * 11.0));
+      mirage = mix(mirage, vec3(0.055, 0.075, 0.12), hill);
+      mirage += vec3(1.0, 0.58, 0.22) * hill * step(0.80, fract(sin(dot(floor(p * vec2(24.0, 34.0)), vec2(41.3, 17.7))) * 9731.7)) * exp(-dot(fract(p * vec2(24.0, 34.0)) - 0.5, fract(p * vec2(24.0, 34.0)) - 0.5) * 22.0);
+      float sea = step(p.y + 0.01 * sin(p.x * 18.0 + uTime * 1.6), -0.56);
+      mirage = mix(mirage, vec3(0.02, 0.05, 0.11) + vec3(0.55, 0.62, 0.75) * pow(0.5 + 0.5 * sin(p.x * 34.0 + p.y * 70.0 + uTime * 2.4), 6.0) * exp(-pow((p.x - 0.42) * 3.4, 2.0)), sea);
+      float q = abs(p.x);
+      float tier = step(-0.44, p.y) * step(p.y, -0.10) * step(q, 0.46 - floor((p.y + 0.44) / 0.1133) * 0.045);
+      float within = step(-0.10, p.y) * step(p.y, 0.18) * step(q, 0.32);
+      float shaft = abs(fract(p.x / 0.0775 + 0.5) - 0.5);
+      float column = within * step(shaft, 0.21);
+      float beam = step(0.18, p.y) * step(p.y, 0.25) * step(q, 0.345);
+      float steps = step(0.25, p.y) * step(p.y, 0.49) * step(q, 0.33 - floor((p.y - 0.25) / 0.02) * 0.0225);
+      float car = step(0.49, p.y) * step(p.y, 0.545) * step(q, 0.045) + step(0.545, p.y) * step(p.y, 0.585) * step(abs(q - 0.022), 0.012);
+      vec3 marble = mix(vec3(0.34, 0.40, 0.56), vec3(0.94, 0.96, 1.0), smoothstep(-0.36, 0.30, p.x));
+      mirage = mix(mirage, vec3(1.0, 0.56, 0.20) * (0.85 + 0.12 * sin(uTime * 5.0 + p.x * 20.0)), within);
+      mirage = mix(mirage, marble * (0.94 + 0.06 * step(0.5, fract(p.y * 50.0))), max(max(tier, beam), max(max(steps, column), min(car, 1.0))));
+      mirage = mix(mirage, vec3(0.10, 0.20, 0.44), step(0.20, p.y) * step(p.y, 0.23) * step(q, 0.34));
+      float gate = step(-0.44, p.y) * step(length(vec2(p.x, max(p.y + 0.355, 0.0))), 0.055);
+      mirage = mix(mirage, vec3(1.3, 0.70, 0.26), gate);
+      vec3 energy = mix(vec3(0.62, 0.76, 1.0), vec3(1.0, 0.70, 0.36), irid);
     `
     : isOlympia
       ? `
@@ -196,8 +229,8 @@ function createPortalDiscMaterial(style, sharedTime) {
 }
 
 function createBeamMaterial(style, sharedTime) {
-  const primaryHex = style === 'rhodes' ? '#38c8ff' : style === 'giza' ? '#ffcf54' : style === 'pharos' ? '#ff8f4a' : style === 'olympia' ? '#ffd98a' : '#3ee6d2'
-  const accentHex = style === 'rhodes' ? '#ffd166' : style === 'giza' ? '#24b4cc' : style === 'pharos' ? '#7a6cff' : style === 'olympia' ? '#7fb4ff' : '#ffbf47'
+  const primaryHex = style === 'rhodes' ? '#38c8ff' : style === 'giza' ? '#ffcf54' : style === 'pharos' ? '#ff8f4a' : style === 'olympia' ? '#ffd98a' : style === 'mausoleum' ? '#b8d0ff' : '#3ee6d2'
+  const accentHex = style === 'rhodes' ? '#ffd166' : style === 'giza' ? '#24b4cc' : style === 'pharos' ? '#7a6cff' : style === 'olympia' ? '#7fb4ff' : style === 'mausoleum' ? '#ffb45e' : '#ffbf47'
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime: sharedTime,
@@ -351,6 +384,7 @@ export class WonderSkyPortals {
       giza: buildPortalAssembly(GIZA, 'giza', this.sharedTime),
       pharos: buildPortalAssembly(PHAROS, 'pharos', this.sharedTime),
       olympia: buildPortalAssembly(OLYMPIA, 'olympia', this.sharedTime),
+      mausoleum: buildPortalAssembly(MAUSOLEUM, 'mausoleum', this.sharedTime),
     }
     for (const portal of Object.values(this.portals)) {
       this.root.add(portal.holder)

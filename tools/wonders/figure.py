@@ -53,6 +53,36 @@ def rod(a, b, r0, r1, seg=14):
     return sheet(rows, True, 0, 0)
 def lathe(rows, centre, seg=40): return sheet([[np.array(centre) + [r * np.sin(t), y, r * np.cos(t)] for t in np.linspace(0, 2 * np.pi, seg, endpoint=False)] for r, y in rows], True, 0, 1)
 
+class Skin:
+    """The surface of a body, for laying hair along it."""
+    def __init__(self, v, n):
+        from scipy.spatial import cKDTree
+        self.v, self.n, self.tree = v, n, cKDTree(v)
+    def lift(self, p, off):
+        """Moves p out of the body until it stands off above the skin. Returns the point and the way out."""
+        d, i = self.tree.query(p, 6); w = 1 / (d + 1e-3); n = (self.n[i] * w[:, None]).sum(0); n /= np.linalg.norm(n) + 1e-9
+        h = ((p - (self.v[i] * w[:, None]).sum(0) / w.sum()) * n).sum(); return p + n * max(0, off - h), n
+    def strand(self, start, way, length, wave=0., turns=1., phase=0., pull=(0, -.1, 0), off=(.05, .16), n=13, hook=0.):
+        """A path that sets off along way, bends with pull, winds from side to side and lies over whatever it meets."""
+        p = np.array(start, float); d = np.array(way, float); d /= np.linalg.norm(d); step = length / n; path, outs = [], []
+        for k in range(n + 1):
+            t = k / n; p, out = self.lift(p, off[0] + (off[1] - off[0]) * t); path.append(p.copy()); outs.append(out)
+            d = d + np.array(pull) * step; d -= out * min(0, d @ out) * .8; d /= np.linalg.norm(d); side = np.cross(out, d); side /= np.linalg.norm(side) + 1e-9
+            d2 = d + side * (wave * np.cos(phase + t * turns * 2 * np.pi) + hook * max(0, t - .55) * 4); p = p + d2 / np.linalg.norm(d2) * step
+        return np.array(path), np.array(outs)
+
+def lock(path, outs, width, thick, ridges=3, around=16, point=.75, root=1.):
+    """One carved lock of hair: broad at first, running out to a point, with grooves combed along its face. root narrows its start."""
+    path = gaussian_filter1d(path, .6, axis=0, mode='nearest'); d = np.gradient(path, axis=0); d /= np.linalg.norm(d, axis=1)[:, None] + 1e-9
+    side = np.cross(d, outs); side /= np.linalg.norm(side, axis=1)[:, None] + 1e-9; up = np.cross(side, d); q = -np.linspace(0, 2 * np.pi, around, endpoint=False); rows = []; n = len(path) - 1
+    for k in range(n + 1):
+        t = k / n; w = width * (.55 + .45 * np.sin(np.pi * min(.5, t * 1.5))) * max(.02, 1 - t ** 2.2) ** point; h = thick * (.6 + .4 * np.sin(np.pi * min(.5, t * 1.7))) * max(.04, 1 - t ** 3)
+        start = root + (1 - root) * min(1, t / .16) ** .6; w *= start; h *= start
+        c, s = np.cos(q), np.sin(q); comb = .62 + .38 * np.abs(np.cos(c * np.pi * ridges / 2 + (ridges % 2) * np.pi / 2 * 0 + .5 * np.sin(t * 5)))
+        rows.append(path[k] + np.outer(c * w, side[k]) + np.outer(np.where(s > 0, s * comb * 1.15, s * .5) * h, up[k]))
+    rows = [np.repeat(rows[0].mean(0)[None], around, 0)] + rows + [np.repeat(rows[-1].mean(0)[None], around, 0)]
+    return sheet(rows, True, 0, 0)
+
 class Figure:
     def __init__(self, targets, aim, spin, curl, age='male-young', muscle=(1.5, -.5), twist={}):
         V, F = mh.base(('body', 'helper-l-eye', 'helper-r-eye'))
@@ -89,9 +119,9 @@ class Figure:
     def frame(self):
         eye = (self.at('eye.L') + self.at('eye.R')) / 2; f = eye - self.at('head'); f[1] = 0; f /= np.linalg.norm(f)
         return eye, f, np.cross(f, [0, 1, 0])
-    def body(self, hair=1, beard=0, keep=None):
+    def body(self, hair=1, beard=0, keep=None, levels=2):
         F = self.F if keep is None else [f for f in self.F if keep(self.P[f].mean(0))]
-        o = obj('body', self.P, F); apply(o, 'SUBSURF', levels=2); v, n = arrays(o)
+        o = obj('body', self.P, F); apply(o, 'SUBSURF', levels=levels); v, n = arrays(o)
         eye, fwd, right = self.frame(); rel = v - eye; f_, u_, r_ = rel @ fwd, rel[:, 1], rel @ right
         head = np.abs(r_) < 3
         scalp = np.clip((u_ - (1.05 - .95 * np.clip((-f_ - .6) / 2.2, 0, 1.9))) / .35, 0, 1) * (u_ > -3.1) * head * np.clip((-f_ - .15) / .3, 0, 1)

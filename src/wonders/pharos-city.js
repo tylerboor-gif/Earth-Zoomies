@@ -163,7 +163,7 @@ export function createAlexandria(group, mats, { low = false } = {}) {
   }
   for (const [x, z, s] of [[96, -52, 9], [112, -34, 6], [84, -84, 7], [40, -98, 8], [-14, -112, 6.5], [-70, -128, 9], [-128, -120, 6], [100, 30, 5], [-180, -138, 8]]) for (let i = 0; i < 4; i++) { const q = s * (.4 + r() * .6); stones[i].push([x + (r() - .5) * s * 1.7, -1.6, z + (r() - .5) * s * 1.7, q, q * (.9 + r() * .7), q, r() * TAU, (r() - .5) * .6, (r() - .5) * .6]) }
   boulders.forEach((rows, i) => put(jagged(81 + i, low ? 1 : 1.25), mats.crag, rows, { name: 'Reef boulders' }))
-  stones.forEach((rows, i) => put(jagged(71 + i, low ? 2 : 3), mats.crag, rows, { name: 'Reef rocks' }))
+  stones.forEach((rows, i) => put(jagged(71 + i, 2), mats.crag, rows, { name: 'Reef rocks' }))
   // grass and thistle gather in the hollows, thin out on the bare rock
   for (let i = 0, tries = 0; i < (low ? 900 : 5200) && tries < 60000; tries++) {
     const x = 60 - r() ** 1.3 * 660, z = (r() - .5) * 240, thick = noise(x / 19 + 6, z / 19) * .6 + noise(x / 6, z / 6 + 2) * .5

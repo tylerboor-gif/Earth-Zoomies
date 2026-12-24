@@ -103,12 +103,16 @@ export function createOlympiaMaterials({ quality = 'balanced', maxAnisotropy = 8
   const eye = (x, y, z) => v3(ZEUS.x + z * ZEUS.scale, ZEUS.y + y * ZEUS.scale, -x * ZEUS.scale)
   const face = `
     for (int i = 0; i < 2; i++) {
-      vec3 e = wPos - (i == 0 ? ${eye(.715, 25.03, -4.82)} : ${eye(-.46, 25.03, -4.82)}); float far = length(e.zy);
+      vec3 e = wPos - (i == 0 ? ${eye(.73, 25.01, -4.82)} : ${eye(-.47, 25.01, -4.82)}); float far = length(e.zy);
       if (length(e) < .34 && e.x > .08 && far < .30) {
-        float iris = 1. - smoothstep(.085, .095, far), pupil = 1. - smoothstep(.034, .042, far);
+        float iris = 1. - smoothstep(.100, .112, far), pupil = 1. - smoothstep(.040, .050, far);
         vec3 glass = mix(vec3(.93, .90, .84), vec3(.05, .13, .20) * (1. + 2. * sNoise(vec2(atan(e.y, e.z) * 9., 1.))), iris); glass = mix(glass, vec3(.01), pupil);
         float ball = smoothstep(.115, .16, e.x) * (1. - smoothstep(.17, .2, abs(e.z))); diffuseColor.rgb = mix(diffuseColor.rgb, glass, iris * .999); wRough = mix(wRough, -.25, iris);
       }
+    }
+    { // lips and cheeks were tinted
+      vec3 lip = wPos - ${eye(.13, 23.72, -4.2)}; float on = 1. - smoothstep(.62, 1.05, length(lip.zy / vec2(.34, .115))); diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(.86, .50, .42), on * step(-1.2, lip.x) * step(length(lip), 1.3) * .8);
+      for (int i = 0; i < 2; i++) { vec3 c = wPos - (i == 0 ? ${eye(.95, 24.2, -4.8)} : ${eye(-.69, 24.2, -4.8)}); diffuseColor.rgb *= mix(vec3(1.), vec3(1.03, .84, .76), exp(-dot(c, c) * 7.)); }
     }
     // the ivory was laid in plates over a wooden core
     float seam = 1. - smoothstep(.004, .012 + wpx, abs(fract(wPos.y * .52 + .02 * sNoise(wp * 2.)) - .5) / .52); diffuseColor.rgb *= 1. - .16 * seam * wNear;

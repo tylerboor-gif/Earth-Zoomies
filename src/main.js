@@ -12,6 +12,7 @@ import { RHODES } from './wonders/rhodes-layout.js'
 import { GIZA } from './wonders/giza-layout.js'
 import { PHAROS } from './wonders/pharos-layout.js'
 import { OLYMPIA } from './wonders/olympia-layout.js'
+import { MAUSOLEUM } from './wonders/mausoleum-layout.js'
 
 globalThis.CESIUM_BASE_URL = new URL('./cesium/', document.baseURI).href
 
@@ -74,7 +75,7 @@ const movement = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft'
 const cardinal = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
 const featured = [
   'rockefeller-center', 'golden-gate', 'eiffel-tower', 'tokyo-station',
-  'big-ben', 'cloud-gate', 'colosseum', 'grand-canyon', BABYLON.id, RHODES.id, GIZA.id, PHAROS.id, OLYMPIA.id,
+  'big-ben', 'cloud-gate', 'colosseum', 'grand-canyon', BABYLON.id, RHODES.id, GIZA.id, PHAROS.id, OLYMPIA.id, MAUSOLEUM.id,
 ].map(id => PLACES.find(place => place.id === id)).filter(Boolean)
 const openingCities = [
   'rockefeller-center', 'golden-gate', 'tokyo-station', 'cloud-gate',
@@ -243,7 +244,9 @@ function pause() {
           ? 'Enter Lighthouse of Alexandria <span class="arrow-icon" aria-hidden="true"></span>'
           : near === 'olympia'
             ? 'Enter Statue of Zeus <span class="arrow-icon" aria-hidden="true"></span>'
-            : 'Enter Hanging Gardens <span class="arrow-icon" aria-hidden="true"></span>'
+            : near === 'mausoleum'
+              ? 'Enter Mausoleum at Halicarnassus <span class="arrow-icon" aria-hidden="true"></span>'
+              : 'Enter Hanging Gardens <span class="arrow-icon" aria-hidden="true"></span>'
   }
   menu.showModal()
   byId('resume').focus()
@@ -270,7 +273,7 @@ function setDestination(place, notify = false) {
 
 async function dropAt(place, opening = false) {
   const sequence = ++dropSequence
-  const wonder = place.id === BABYLON.id || place.id === RHODES.id || place.id === GIZA.id || place.id === PHAROS.id || place.id === OLYMPIA.id
+  const wonder = place.id === BABYLON.id || place.id === RHODES.id || place.id === GIZA.id || place.id === PHAROS.id || place.id === OLYMPIA.id || place.id === MAUSOLEUM.id
   world.leaveWonder()
   const lat = place.spawnLatitude
   const lon = place.spawnLongitude
@@ -347,7 +350,9 @@ function announceWonderCrossing(crossing) {
             ? 'The Lighthouse of Alexandria could not load'
             : wonder === 'olympia'
               ? 'The Statue of Zeus could not load'
-              : 'The Hanging Gardens could not load',
+              : wonder === 'mausoleum'
+                ? 'The Mausoleum at Halicarnassus could not load'
+                : 'The Hanging Gardens could not load',
       4,
     )
     return
@@ -356,7 +361,7 @@ function announceWonderCrossing(crossing) {
   state.openingDrop = false
   state.cruiseSpeed = null
   lastMode = flight.mode
-  if (state.target?.id === BABYLON.id || state.target?.id === RHODES.id || state.target?.id === GIZA.id || state.target?.id === PHAROS.id || state.target?.id === OLYMPIA.id) setDestination(null)
+  if (state.target?.id === BABYLON.id || state.target?.id === RHODES.id || state.target?.id === GIZA.id || state.target?.id === PHAROS.id || state.target?.id === OLYMPIA.id || state.target?.id === MAUSOLEUM.id) setDestination(null)
   const message = action === 'entered'
     ? (wonder === 'rhodes'
       ? 'Colossus of Rhodes · Mandraki Harbor · W to fly · X to hover'
@@ -366,7 +371,9 @@ function announceWonderCrossing(crossing) {
           ? 'Lighthouse of Alexandria · Fly in the great door and up through the fire'
           : wonder === 'olympia'
             ? 'Statue of Zeus at Olympia · Fly between the columns and in the great door'
-            : 'Hanging Gardens of Babylon · W to fly · X to hover')
+            : wonder === 'mausoleum'
+              ? 'Mausoleum at Halicarnassus · Fly in the tomb door, up the shaft and out between the columns'
+              : 'Hanging Gardens of Babylon · W to fly · X to hover')
     : (wonder === 'rhodes'
       ? 'Back over Rhodes · Fly through the glowing harbor portal to re-enter'
       : wonder === 'giza'
@@ -375,7 +382,9 @@ function announceWonderCrossing(crossing) {
           ? 'Back over Alexandria · Fly through the glowing harbor portal to re-enter'
           : wonder === 'olympia'
             ? 'Back over Olympia · Fly through the glowing portal to re-enter'
-            : 'Back above Babylon · Fly through the glowing golden portal to re-enter')
+            : wonder === 'mausoleum'
+              ? 'Back over Bodrum · Fly through the glowing portal to re-enter'
+              : 'Back above Babylon · Fly through the glowing golden portal to re-enter')
   announce(message, 5.5)
   if (!preferredMotion.matches) {
     portalFade?.cancel()
@@ -793,7 +802,7 @@ function animate(now) {
       announce(drop.name, 2.5)
     }
     if (flight.mode === 'flight' && lastMode !== 'flight' && lastMode !== 'crash'
-      && state.target?.id !== BABYLON.id && state.target?.id !== RHODES.id && state.target?.id !== GIZA.id && state.target?.id !== PHAROS.id && state.target?.id !== OLYMPIA.id) {
+      && state.target?.id !== BABYLON.id && state.target?.id !== RHODES.id && state.target?.id !== GIZA.id && state.target?.id !== PHAROS.id && state.target?.id !== OLYMPIA.id && state.target?.id !== MAUSOLEUM.id) {
       announce('Shift + W to boost · G to ragdoll · X to hover', 4)
     }
     if (lastBoom !== flight.boomCount) {

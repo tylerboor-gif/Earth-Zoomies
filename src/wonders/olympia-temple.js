@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Masonry } from './masonry.js'
 import { pave } from './town-kit.js'
-import { scatter } from './flora.js'
+import { scatter, shade } from './flora.js'
 import { TEMPLE, naveColumns, roofHeight, templeColumns } from './olympia-layout.js'
 
 // The temple itself: stepped base, thirty-four fluted columns, painted frieze, marble tiles, and
@@ -65,11 +65,7 @@ export function palmette(size) {
   return new THREE.ExtrudeGeometry(s, { depth: .12, bevelEnabled: true, bevelSize: .03, bevelThickness: .03, bevelSegments: 1 }).translate(0, 0, -.06).scale(size, size, size)
 }
 
-/** Plain stand-ins that throw the shadows of finely cut columns and tiles, and are never drawn themselves. */
-export function shade(group, geometry, rows = [[0, 0, 0, 1, 1, 1]]) {
-  const material = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false })
-  const mesh = scatter(geometry, material, rows, { name: 'Shadow shapes' }); mesh.receiveShadow = false; group.add(mesh)
-}
+export { shade }
 export const columnShade = (radius, height) => merge([new THREE.CylinderGeometry(radius * .8, radius, height - radius, 14).translate(0, (height - radius) / 2, 0), box(radius * 2.1, radius, radius * 2.1, 0, height - radius / 2, 0)])
 
 export function createTemple(scene, mats, { low = false } = {}) {

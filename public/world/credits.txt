@@ -27,7 +27,7 @@ https://api.plateauview.mlit.go.jp/datacatalog/3dtiles/13101-bldg-lod2-latest/ti
 https://api.plateauview.mlit.go.jp/datacatalog/3dtiles/13104-bldg-lod2-latest/tileset.json
 
 Wonders
-The Sphinx, the Colossus and the statues of the Lighthouse of Alexandria and of Olympia were sculpted for this game with the scripts in tools/wonders. The Colossus, the lighthouse and Olympia statues and the Sphinx's face start from the MakeHuman base mesh and targets, which are CC0.
+The Sphinx, the Colossus and the statues of the Lighthouse of Alexandria, of Olympia and of the Mausoleum were sculpted for this game with the scripts in tools/wonders. The Colossus, the lighthouse, Olympia and Mausoleum people and the Sphinx's face start from the MakeHuman base mesh and targets, which are CC0.
 http://www.makehumancommunity.org/
 https://github.com/makehumancommunity/makehuman/blob/master/LICENSE.md
 Contact shading in the wonders uses n8ao by N8Python, CC0.
