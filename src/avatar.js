@@ -2065,8 +2065,13 @@ export class AvatarEffects {
     const breeze = .5 + .35 * Math.sin(this.time * .7);
     const aloft = flight || drop;
     let updraft = aloft ? -squash(verticalSpeed) : 0;
-    // Sinking upright, the cape should billow behind him, not flip over his head.
-    if (flight && updraft > 3) updraft = lerp(3 + (updraft - 3) * .12, updraft, state.braking ? 0 : ease(25, 80, groundSpeed));
+    // Sinking upright, the cape should billow behind him, not flip over his head:
+    // more than about 2 m/s of rising air would lift the cloth's whole weight.
+    if (flight && updraft > 1.2) {
+      const { x, z } = this.suit.body.quaternion;
+      const upright = ease(.35, .8, 1 - 2 * (x * x + z * z));
+      updraft = lerp(updraft, 1.2 + (updraft - 1.2) * .03, upright);
+    }
     this.wind.set(
       Math.sin(this.time * .9) * .5 - turnRate * (flight ? 3.2 : 0) + breeze * .3,
       updraft,
