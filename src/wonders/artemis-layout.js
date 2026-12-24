@@ -211,3 +211,11 @@ export function resolveArtemis(position) {
 }
 
 export { crossGate }
+
+/** Whether any of the garden court could show from here: over its walls, or through the door or the windows of the gable. */
+export function seesCourt({ x, y, z }) {
+  const { cella, door, open } = TEMPLE, reach = Math.max(0, cella.x0 - x)
+  if (y > cella.top - 1 || (x > cella.x0 && x < cella.x1 && Math.abs(z) < cella.half)) return true
+  // from the front, the door shows it to whoever stands within the fan of lines that pass both jambs
+  return x <= open.x0 && Math.abs(z) < door.half + 1 + reach * (door.half * 2 + 2) / cella.thick
+}

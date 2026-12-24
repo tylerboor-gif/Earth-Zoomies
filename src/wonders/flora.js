@@ -201,6 +201,30 @@ export function scatter(geometry, material, rows, { shadow = true, name = '', ti
   return mesh
 }
 
+/**
+ * The same thing in several places, finely made close by and simpler further off. levels: [{ geometry, within, most }]
+ * from fine to plain; each place gets the first level it is near enough for. `rows` are as for scatter, or matrices.
+ */
+export function scatterByDistance(group, levels, material, rows, { shadow = true, name = '' } = {}) {
+  const spots = scatter(levels[0].geometry, material, rows.map(p => p.isMatrix4 ? [0, 0, 0, 1, 1, 1] : p)), places = rows.map((p, i) => { const m = new THREE.Matrix4(); if (p.isMatrix4) m.copy(p); else spots.getMatrixAt(i, m); return { m, at: new THREE.Vector3().setFromMatrixPosition(m), d: 0 } })
+  spots.dispose()
+  const meshes = levels.map(({ geometry, most = rows.length }) => {
+    const mesh = new THREE.InstancedMesh(geometry, material, Math.min(most, rows.length)); mesh.name = name; mesh.castShadow = shadow; mesh.receiveShadow = true
+    // one sphere around every place, since which of them are drawn changes
+    geometry.computeBoundingSphere(); mesh.boundingSphere = new THREE.Sphere().makeEmpty(); const s = new THREE.Sphere(); for (const { m } of places) mesh.boundingSphere.union(s.copy(geometry.boundingSphere).applyMatrix4(m))
+    mesh.count = 0; group.add(mesh); return mesh
+  })
+  const last = new THREE.Vector3(1e6, 0, 0)
+  const update = eye => {
+    if (last.distanceToSquared(eye) < 9) return
+    last.copy(eye); for (const p of places) p.d = p.at.distanceTo(eye); places.sort((a, b) => a.d - b.d)
+    for (const mesh of meshes) mesh.count = 0
+    for (const { m, d } of places) { const i = levels.findIndex(({ within = Infinity }, k) => d < within && (meshes[k].count < meshes[k].instanceMatrix.count)); if (i >= 0) meshes[i].setMatrixAt(meshes[i].count++, m) }
+    for (const mesh of meshes) mesh.instanceMatrix.needsUpdate = true
+  }
+  update(new THREE.Vector3()); return { meshes, update }
+}
+
 /** Plain stand-ins that throw the shadows of finely cut columns and tiles, and are never drawn themselves. */
 export function shade(group, geometry, rows = [[0, 0, 0, 1, 1, 1]]) {
   const material = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false })

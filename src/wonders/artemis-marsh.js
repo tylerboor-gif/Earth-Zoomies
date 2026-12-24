@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Reflector } from 'three/addons/objects/Reflector.js'
 import { gizaNoise as noise } from './giza-layout.js'
 import { randomFrom } from './masonry.js'
-import { bladeTexture, creeper, foliageMaterial, leafTexture, leafTree, rock, scatter, tuft } from './flora.js'
+import { bladeTexture, creeper, foliageMaterial, leafTexture, leafTree, rock, scatter, scatterByDistance, tuft } from './flora.js'
 import { STONE_NOISE } from './stone.js'
 import { ALTAR, BROOK_LEVEL, CAUSEWAY, LONE, TEMPLE, artemisTerrain, brook, gardenHeight, woodsPlan } from './artemis-layout.js'
 
@@ -47,7 +47,7 @@ function depthMap() {
 
 const WAKES = 6
 /** Still, shallow water. It mirrors the temple, the trees and the sky; a low pilot sends rings across it. */
-function createWater(hidden, { width, height }, horizon) {
+function createWater(hidden, mirrorOnly, { width, height }, horizon) {
   const depth = depthMap(), mirror = new Reflector(new THREE.PlaneGeometry(6400, 6400), {
     textureWidth: width, textureHeight: height, multisample: 0, clipBias: .02,
     shader: {
@@ -84,9 +84,9 @@ function createWater(hidden, { width, height }, horizon) {
   const reflect = mirror.onBeforeRender, eye = new THREE.Vector3()
   mirror.onBeforeRender = (renderer, scene, camera) => {
     eye.setFromMatrixPosition(camera.matrixWorld); if (eye.y < .02) return
-    const back = hidden.filter(o => o.visible); for (const o of back) o.visible = false
+    const back = hidden.filter(o => o.visible); for (const o of back) o.visible = false; for (const o of mirrorOnly) o.visible = true
     reflect.call(mirror, renderer, scene, camera)
-    for (const o of back) o.visible = true
+    for (const o of back) o.visible = true; for (const o of mirrorOnly) o.visible = false
   }
   let next = 0, lastX = 0, lastZ = 0
   return {
@@ -143,7 +143,7 @@ function createPetals(count) {
 }
 
 export function createMarsh(group, mats, { low = false, high = false, horizon }) {
-  const r = randomFrom(3565), hidden = [], T = artemisTerrain
+  const r = randomFrom(3565), hidden = [], mirrorOnly = [], byDistance = [], T = artemisTerrain
   const put = (geometry, material, rows, options = {}) => { const m = scatter(geometry, material, rows, options); group.add(m); if (options.small) hidden.push(m); return m }
   const single = (geometry, material, name, shadow = false) => { const m = new THREE.Mesh(geometry, material); m.name = name; m.receiveShadow = true; m.castShadow = shadow; group.add(m); return m }
 
@@ -153,7 +153,7 @@ export function createMarsh(group, mats, { low = false, high = false, horizon })
     const y = T(x, z), slope = Math.hypot(T(x + 2, z) - T(x - 2, z), T(x, z + 2) - T(x, z - 2)) / 4, wet = 1 - THREE.MathUtils.smoothstep(y, -.05, .55)
     return [y, Math.min(1, THREE.MathUtils.smoothstep(slope, .5, 1.1) + .8 * THREE.MathUtils.smoothstep(noise(x / 37 + 9, z / 37) * .6 + noise(x / 11, z / 11) * .4, .56, .72) * THREE.MathUtils.smoothstep(y, 12, 40) + (Math.abs(z) < CAUSEWAY.half && x > CAUSEWAY.x0 && x < CAUSEWAY.x1 ? .4 : 0)), (.72 + .6 * noise(x / 24 + 3, z / 24)) * (1 - wet * .9)]
   }), mats.ground, 'Flooded meadows')
-  const water = createWater(hidden, { width: low ? 480 : high ? 1400 : 1024, height: low ? 270 : high ? 788 : 576 }, horizon); group.add(water.mesh)
+  const water = createWater(hidden, mirrorOnly, { width: low ? 480 : high ? 1400 : 1024, height: low ? 270 : high ? 788 : 576 }, horizon); group.add(water.mesh)
 
   // ---- the garden's soil, with a brook
   const { garden, shrine } = TEMPLE, xs = [], zs = []; for (let x = garden.x0; x <= garden.x1; x += .75) xs.push(x); for (let z = -garden.half; z <= garden.half + .01; z += garden.half / 24) zs.push(z)
@@ -193,7 +193,7 @@ export function createMarsh(group, mats, { low = false, high = false, horizon })
   // ---- reeds, grass, flowers, lilies
   const reeds = [[], [], [], []], grass = [[], [], [], []], poppies = [], daisies = [], pads = [], lilies = []
   const free = (x, z) => Math.max(Math.abs(x) - 118, Math.abs(z) - 66) > 0 && !(Math.abs(z) < CAUSEWAY.half + .8 && x > CAUSEWAY.x0 - 1 && x < CAUSEWAY.x1 + 4) && !(Math.abs(x - ALTAR.x) < ALTAR.halfX + 5 && Math.abs(z) < ALTAR.halfZ + 5) && Math.hypot(x - LONE.x, z - LONE.z) > 5
-  const quarter = (list, x, z) => list[(x > -110 ? 1 : 0) + (z > 0 ? 2 : 0)], many = low ? .22 : 1
+  const quarter = (list, x, z) => list[(x > -110 ? 1 : 0) + (z > 0 ? 2 : 0)], many = low ? .22 : high ? 1 : .65
   for (let i = 0; i < 130000 * many; i++) {
     const x = -380 + r() * 660, z = -190 + r() * 430, y = T(x, z), patch = noise(x / 13 + 4, z / 13); if (!free(x, z)) continue
     if (y > -.75 && y < .18 && patch > .60 && noise(x / 60 + 9, z / 60) > .42) { if (r() < .55) { const s = .7 + r() * .6; quarter(reeds, x, z).push([x, y - .1, z, s, s * (.85 + r() * .5), s, r() * TAU]) } }
@@ -208,7 +208,8 @@ export function createMarsh(group, mats, { low = false, high = false, horizon })
   for (const rows of grass) if (rows.length) put(tuft(.95, 1, low ? 2 : 3, 9), leaves[4], rows, { name: 'Grass', shadow: false, small: true, tints: ['#ffffff', '#dcecb4', '#f0e6b0', '#c8dc9c'] })
   put(tuft(.95, .8, 3, 4), leaves[6], poppies, { name: 'Poppies', shadow: false, small: true }); put(tuft(.95, .7, 3, 6), leaves[7], daisies, { name: 'Daisies', shadow: false, small: true })
   const pad = new THREE.CircleGeometry(1, 14, .22, TAU - .44).rotateX(-Math.PI / 2), pp = pad.attributes.position; for (let i = 1; i < pp.count; i++) pp.setY(i, .02 + .015 * Math.sin(i * 2.1))
-  put(pad, new THREE.MeshStandardMaterial({ color: '#4f7a34', roughness: .38 }), pads, { name: 'Lily pads', shadow: false, small: true, tints: ['#ffffff', '#d8e8a8', '#c8b088', '#e6f0c8'] })
+  // two centimetres above the water is too little for the depth buffer from afar, so they are drawn a little nearer
+  put(pad, new THREE.MeshStandardMaterial({ color: '#4f7a34', roughness: .38, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 }), pads, { name: 'Lily pads', shadow: false, small: true, tints: ['#ffffff', '#d8e8a8', '#c8b088', '#e6f0c8'] })
   const cup = mergeGeometries([[8, .34, .9], [7, .27, .5], [5, .18, .2]].flatMap(([n, q, open], ring) => Array.from({ length: n }, (_, i) => new THREE.CircleGeometry(.5, 6).rotateX(-Math.PI / 2).scale(.24, 1, .56).translate(0, 0, .24).rotateX(-(1.2 - open)).scale(q / .34, q / .34, q / .34).rotateY((i + ring * .5) / n * TAU))))
   put(cup, new THREE.MeshStandardMaterial({ color: '#ffd9e2', roughness: .5, side: THREE.DoubleSide }), lilies, { name: 'Water lilies', shadow: false, small: true })
   const rocks = []; for (let i = 0; i < (low ? 60 : 260); i++) { const x = 130 + r() * 260, z = -240 - r() * 200, s = .6 + r() ** 3 * 4.5; rocks.push([x, T(x, z) - s * .3, z, s * 1.3, s, s, r() * TAU]) } put(rock(91, 2), mats.crag, rocks, { name: 'Hill rocks', shadow: false })
@@ -221,7 +222,7 @@ export function createMarsh(group, mats, { low = false, high = false, horizon })
   for (const o of group.children) if (o.name === 'Hill rocks' || o.name === 'Garden') hidden.push(o)
 
   return {
-    water, petals, hidden,
+    water, petals, hidden, mirrorOnly,
     /** Deer and cranes, once the figures have been loaded. */
     settle(figures) {
       const deer = [[], []], cranes = [[], []], taken = []
@@ -229,9 +230,11 @@ export function createMarsh(group, mats, { low = false, high = false, horizon })
       const wild = (n, list, test, area, apart, size, flat) => { for (let i = 0; i < n; i++) { const p = spot(test, ...area, apart); if (p) list[i % 2].push([p[0], flat ? Math.max(p[1], -.45) : p[1] - .03, p[2], size, size, size, r() * TAU]) } }
       wild(8, deer, y => y > .5, [-300, -130, 14, 90], 5, 1.5); wild(9, deer, y => y > .6, [-280, 160, -120, -72], 5, 1.5); wild(16, cranes, y => y < -.05 && y > -.5, [-300, -110, 30, 130], 4, 1.5, true); wild(12, cranes, y => y < -.05 && y > -.5, [-110, 200, 66, 150], 4, 1.5, true); wild(8, cranes, y => y < 0 && y > -.5, [-320, 100, -120, -66], 4, 1.5, true)
       cranes[0].push([LONE.x + .4, LONE.top + .45, LONE.z, 1.5, 1.5, 1.5, 2.6])
-      for (const [n, rows, m] of [['stag', deer[0], mats.hide], ['doe', deer[1], mats.hide], ['crane', cranes[0], mats.feathers], ['cranefeed', cranes[1], mats.feathers]]) { const g = figures[low || n !== 'crane' ? `${n}_far` : n]; if (g && rows.length) put(g, m, rows, { name: { stag: 'Stags', doe: 'Does', crane: 'Cranes', cranefeed: 'Feeding cranes' }[n] }) }
+      for (const [n, rows, m, name] of [['stag', deer[0], mats.hide, 'Stags'], ['doe', deer[1], mats.hide, 'Does'], ['crane', cranes[0], mats.feathers, 'Cranes'], ['cranefeed', cranes[1], mats.feathers, 'Feeding cranes']]) {
+        const far = figures[`${n}_far`]; if (far && rows.length) byDistance.push(scatterByDistance(group, [...n === 'crane' && !low ? [{ geometry: figures.crane, within: 30, most: 4 }] : [], { geometry: far }], m, rows, { name }))
+      }
     },
-    update(time, camera, pilot, dt, pixels) { water.update(time, pilot, dt); flock.update(time); petals.uniforms.uClock.value = time; petals.uniforms.uEye.value.copy(camera.position); petals.uniforms.uScale.value = pixels },
+    update(time, camera, pilot, dt, pixels) { for (const set of byDistance) set.update(camera.position); water.update(time, pilot, dt); flock.update(time); petals.uniforms.uClock.value = time; petals.uniforms.uEye.value.copy(camera.position); petals.uniforms.uScale.value = pixels },
     dispose() { water.dispose(); for (const t of textures) t.dispose() },
   }
 }

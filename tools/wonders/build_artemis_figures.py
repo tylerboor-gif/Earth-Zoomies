@@ -260,7 +260,7 @@ def amazon(S=1 / 21.):
     out = np.array(out); parts.append(sheet([[s0 + V(p[0] * k, 5.0 + p[1] * k - .8 * (1 - k), 1.1 + .8 * (1 - k * k) + dz) for p in out] for k, dz in ((1, -.25), (1.03, 0), (1, .22), (.9, .22), (.86, .05), (.5, .05), (.02, .05))], True, 0, 0))
     u = obj('one', *gather(parts, 900000, 1.)); p, n = arrays(u); store(u, p + n * .06); apply(u, 'REMESH', mode='VOXEL', voxel_size=.115); return {'amazon': gather([u], 34000, S, (lambda p: p[:, 1] - eye[1] + 3.2, 13000))}
 
-FAR = {'folk': 13000, 'amazon': 6000, 'stag': 6500, 'doe': 5500, 'crane': 2200, 'cranefeed': 2200}
+FAR = {'folk': 13000, 'amazon': 6000, 'stag': 6500, 'doe': 5500, 'crane': 2200, 'cranefeed': 2200, 'artemis_robe': 26000, 'artemis_gold': 20000}
 
 def main():
     makers = dict(beasts=beasts, crane=crane, artemis=artemis, folk=folk, amazon=amazon)
@@ -268,6 +268,7 @@ def main():
     for name in names:
         bpy.ops.wm.read_factory_settings(use_empty=True); figures.update(makers[name]())
     figures.update({f'{name}_far': thin(*figures[name], tris) for name, tris in FAR.items() if name in figures})
+    if 'folk_far' in figures: figures['folk_low'] = thin(*figures['folk_far'], 3600)      # across the water and in it
     for name, (v, f) in figures.items():
         print(name, len(f), 'triangles', v.min(0).round(2), v.max(0).round(2))
         if len(sys.argv) > 3: np.savez(f'{sys.argv[3]}/{name}.npz', v=v, f=f)

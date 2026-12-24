@@ -3,8 +3,7 @@ import test from 'node:test'
 import { Flight } from '../src/flight.js'
 import {
   ALTAR, ARTEMIS, ARTEMIS_ENTRY, ARTEMIS_RETURN_GATE, CAUSEWAY, LONE, TEMPLE, artemisApproach, artemisFloor, artemisLocal, artemisPosition, artemisTerrain, artemisWater,
-  crossArtemisReturnGate, crossGate, gardenColumns, gardenHeight, resolveArtemis, roofHeight, templeColumns, traceArtemis, woodsPlan,
-} from '../src/wonders/artemis-layout.js'
+  crossArtemisReturnGate, crossGate, gardenColumns, gardenHeight, resolveArtemis, roofHeight, templeColumns, traceArtemis, woodsPlan, seesCourt } from '../src/wonders/artemis-layout.js'
 
 const surfaceFor = flight => (lat, lon) => {
   const { x, z } = artemisLocal({ lat, lon, altitude: ARTEMIS.base })
@@ -85,4 +84,22 @@ test('the marsh around it', () => {
   const { almonds, willows, pines, court } = woodsPlan()
   assert.ok(almonds.length > 300 && willows.length > 60 && pines.length > 500 && court.length === 6)
   for (const [x, y, z] of almonds) assert.ok(Math.abs(y - artemisTerrain(x, z)) < .5 && y > -.5 && !(Math.abs(x) < 120 && Math.abs(z) < 68), 'no tree in the temple or the water')
+})
+
+test('the garden court is drawn wherever it can be seen, and not from beside the temple', () => {
+  const { door, garden, cella } = TEMPLE
+  assert.ok(seesCourt({ x: 0, y: 12, z: 0 }), 'inside')
+  assert.ok(seesCourt({ x: -300, y: 20, z: 0 }), 'through the open door')
+  assert.ok(seesCourt({ x: 30, y: cella.top + 20, z: 90 }), 'over the walls')
+  assert.ok(!seesCourt({ x: 30, y: 6, z: 90 }), 'behind a side wall')
+  assert.ok(!seesCourt({ x: 150, y: 20, z: 0 }), 'behind the back wall')
+  // every line from the front that passes the door into the garden starts where the court is drawn
+  for (let x = -400; x < cella.x0 - 1; x += 9) for (let z = -200; z <= 200; z += 7) {
+    let shows = false
+    for (const edge of [-door.half, 0, door.half]) {
+      const slope = (edge - z) / (cella.x0 - x), deep = edge + slope * cella.thick
+      if (Math.abs(deep) < door.half && garden.x0 > cella.x0) shows = true
+    }
+    if (shows) assert.ok(seesCourt({ x, y: 15, z }), `${x} ${z}`)
+  }
 })

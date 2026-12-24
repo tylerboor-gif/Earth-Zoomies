@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { Cartesian3, Matrix4, Transforms } from 'cesium'
-import { ARTEMIS, ARTEMIS_RETURN_GATE, TEMPLE, artemisTerrain } from './artemis-layout.js'
+import { ARTEMIS, ARTEMIS_RETURN_GATE, TEMPLE, artemisTerrain, seesCourt } from './artemis-layout.js'
 import { createArtemisMaterials } from './artemis-materials.js'
 import { createArtemision } from './artemis-temple.js'
 import { createMarsh } from './artemis-marsh.js'
@@ -66,7 +66,7 @@ export class ArtemisRealm {
     this.temple = createArtemision(this.group, mats, { low })
     this.marsh = createMarsh(this.group, mats, { low, high: quality === 'high', horizon: HAZE })
     // from the water nobody sees into the garden
-    this.marsh.hidden.push(this.temple.court)
+    this.marsh.hidden.push(this.temple.court, ...this.temple.notMirrored); this.marsh.mirrorOnly.push(...this.temple.mirrorOnly)
     this.spray = createPilotWaterSpray(low, artemisTerrain, [.86, .88, .90])
     this.sun = createSunLight(SUN, { color: [1, .83, .62], intensity: 6.2, resolution: low ? 1024 : quality === 'high' ? 4096 : 2048, near: 105, far: 250, reach: .5 })
     this.group.add(this.spray.points, this.sun.light, this.sun.light.target)
@@ -134,7 +134,7 @@ export class ArtemisRealm {
     const { x, y, z } = camera.position, { cella, open, column } = TEMPLE, ax = Math.abs(x), az = Math.abs(z)
     const shaded = ax < 92 && az < 42 && y < column.top && !(x > open.x0 && x < cella.x1 && az < cella.half)
     const inside = x > open.x0 && x < cella.x1 && az < cella.half && y < column.top; this.marsh.water.mesh.visible = !inside
-    this.temple.court.visible = y > 30 || Math.hypot(x, z) < 330
+    this.temple.court.visible = seesCourt(camera.position)
     this.renderer.toneMappingExposure += ((shaded ? 1.35 : inside ? 1.25 : 1.05) - this.renderer.toneMappingExposure) * Math.min(1, dt * 1.6)
   }
 

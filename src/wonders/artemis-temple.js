@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { Masonry, randomFrom } from './masonry.js'
 import { pave } from './town-kit.js'
-import { scatter } from './flora.js'
+import { scatter, scatterByDistance } from './flora.js'
 import { createFlame, createSmoke } from './pharos-fire.js'
 import { ionicColumn } from './mausoleum-tomb.js'
 import { box, columnShade, lathe, merge, palmette, plain, shade, tileCourse } from './olympia-temple.js'
@@ -69,8 +69,14 @@ export function createArtemision(scene, mats, { low = false } = {}) {
   const all = templeColumns(), high = column.top - floor, plainOnes = all.filter(c => !c[2]), carved = all.filter(c => c[2]), shape = low ? { flutes: 16, across: 3, drums: 2, curl: 14 } : { across: 3, drums: 4, curl: 26 }
   const turned = ([x, z]) => Math.abs(z) < 43 && Math.abs(x) > 60 && !(Math.abs(z) > 30 && Math.abs(x) < 80) ? Math.PI / 2 : 0
   const bottoms = columnShade(column.radius, high)
-  outside.add(scatter(ionicColumn(column.radius, high, shape), mats.column, plainOnes.map(c => [c[0], floor, c[1], 1, 1, 1, turned(c)]), { name: 'Ionic columns', shadow: false }))
-  outside.add(scatter(ionicColumn(column.radius, high - column.carved, shape), mats.column, carved.map(c => [c[0], floor + column.carved, c[1], 1, 1, 1, turned(c)]), { name: 'Columns on carved drums', shadow: false }))
+  // further off a plainer shaft will do, and in the rippled water always
+  const byDistance = [], mirrorOnly = [], notMirrored = [], simple = { flutes: low ? 12 : 24, across: 2, drums: 1, curl: 9 }
+  for (const [tall, base, places, name] of [[high, floor, plainOnes, 'Ionic columns'], [high - column.carved, floor + column.carved, carved, 'Columns on carved drums']]) {
+    const rows = places.map(c => [c[0], base, c[1], 1, 1, 1, turned(c)]), far = ionicColumn(column.radius, tall, simple)
+    const set = scatterByDistance(outside, [{ geometry: ionicColumn(column.radius, tall, shape), within: low ? 50 : 85 }, { geometry: far }], mats.column, rows, { name, shadow: false })
+    const wet = scatter(far, mats.column, rows, { name: `${name}, mirrored`, shadow: false }); wet.visible = false; outside.add(wet)
+    byDistance.push(set); mirrorOnly.push(wet); notMirrored.push(...set.meshes)
+  }
   shade(outside, bottoms, all.map(([x, z]) => [x, floor, z, 1, 1, 1]))
   const R = 1.92, drum = lathe([[0, 0], [R * 1.22, 0], [R * 1.26, .1], [R * 1.26, .22], [R * 1.14, .32], [R * 1.10, .42], [R * 1.17, .52], [R, .60], [R, column.carved - .42], [R * 1.08, column.carved - .36], [R * 1.20, column.carved - .26], [R * 1.36, column.carved - .20], [R * 1.36, column.carved - .02], [0, column.carved - .02]], low ? 24 : 48)
   outside.add(scatter(drum, mats.column, carved.map(([x, z], i) => [x, floor, z, 1, 1, 1, i]), { name: 'Carved drums', shadow: false }))
@@ -102,7 +108,7 @@ export function createArtemision(scene, mats, { low = false } = {}) {
   const cx = X - 3.4, cz = Z - 3.4
   for (const s of [-1, 1]) { ceiling(-cx, cx, s > 0 ? inZ + 1.4 : -cz, s > 0 ? cz : -inZ - 1.4); ceiling(-cx, cx, s > 0 ? cella.half + 1.4 : -inZ + 1.4, s > 0 ? inZ - 1.4 : -cella.half - 1.4) }
   ceiling(-cx, open.x0, -cella.half + 1.2, cella.half - 1.2); ceiling(cella.x1 - 1, cx, -cella.half + 1.2, cella.half - 1.2)
-  outside.add(scatter(rose(1.05, false), mats.gilt, stars, { name: 'Ceiling roses', shadow: false }))
+  { const m = scatter(rose(1.05, false), mats.gilt, stars, { name: 'Ceiling roses', shadow: false }); outside.add(m); notMirrored.push(m) }
 
   // ---- walls of the court
   const mid = (cella.x0 + cella.x1) / 2, length = cella.x1 - cella.x0, gap = y => (y < door.top ? door.half : 0), t = cella.thick / 2, upper = roofHeight(open.half)
@@ -221,7 +227,7 @@ export function createArtemision(scene, mats, { low = false } = {}) {
     for (const f_ of [-1, 1]) stone.wall({ x: x + halfX - .7 + f_ * .7, y, z: 0, nx: f_, nz: 0, length: halfZ * 2, height: h, course: 1.5, width: 3.2, depth: .8, rough: .008 })
     for (const s of [-1, 1]) for (let i = 0; i < 8; i++) { const px = x - halfX + .8 + i * 4.1; posts.push([px, s * inner, 0], [px, s * (halfZ + .55), 0]) }
     for (let z = -inner; z <= inner + .1; z += inner / 5) posts.push([x + halfX - wing + .8, z, Math.PI / 2]); for (let z = -24; z <= 24; z += 4) posts.push([x + halfX + .55, z, Math.PI / 2])
-    const post = ionicColumn(.44, h, { flutes: 14, across: 2, drums: 1, curl: 14 }); outside.add(scatter(post, mats.column, posts.map(([a, b, yaw]) => [a, y, b, 1, 1, 1, yaw]), { name: 'Altar columns', shadow: false })); shade(outside, columnShade(.44, h), posts.map(([a, b]) => [a, y, b, 1, 1, 1]))
+    const post = ionicColumn(.44, h, { flutes: 14, across: 2, drums: 1, curl: 14 }); byDistance.push(scatterByDistance(outside, [{ geometry: post, within: 60 }, { geometry: ionicColumn(.44, h, { flutes: 10, across: 1, drums: 1, curl: 5 }) }], mats.column, posts.map(([a, b, yaw]) => [a, y, b, 1, 1, 1, yaw]), { name: 'Altar columns', shadow: false })); shade(outside, columnShade(.44, h), posts.map(([a, b]) => [a, y, b, 1, 1, 1]))
     const top = (list, h_, y_, out) => { for (const s of [-1, 1]) list.push(box(halfX * 2 + 1 + out * 2, h_, wing + .8 + out * 2, x + .3, y_, s * (halfZ - wing / 2 + .4))); list.push(box(wing + .8 + out * 2, h_, halfZ * 2 - wing, x + halfX - wing / 2 + .4, y_, 0)) }
     top(white, .9, y + h + .45, 0); top(gilt, .1, y + h + .95, .08); top(blue, .5, y + h + 1.25, .0); top(white, .35, y + h + 1.68, .5); top(white, .35, y + h + 2.02, .8)
     white.push(box(8.8, 1, 16, x - 1, y + .5, 0), box(7.6, 2.2, 14.6, x - .6, y + 2, 0), box(8.6, .4, 15.8, x - 1, y + 3.4, 0), box(4.8, 1.4, 12, x + 1, y + 4.3, 0)); for (const s of [-1, 1]) white.push(lathe([[0, 0], [.5, 0], [.42, .3], [.62, .7], [.3, 1.1], [0, 1.1]], 20).rotateX(s * Math.PI / 2).translate(x + 1, y + 5.2, s * 5.6)); red.push(box(7.7, .5, 14.7, x - .6, y + 2.8, 0))
@@ -246,30 +252,25 @@ export function createArtemision(scene, mats, { low = false } = {}) {
 
   // ---- sculpture
   const figure = (group, geometry, material, rows_, name, shadow = true) => { if (!geometry) return; const m = scatter(geometry, material, rows_, { name, shadow }); group.add(m); return m }
-  const relief = carved.map(([x, z], i) => { const o = new THREE.Object3D(); o.position.set(x, floor + .62, z); o.rotation.y = i * 2.1; o.scale.set(R * .985, R * .79, R * .985); o.updateMatrix(); return { x, z, m: o.matrix.clone() } })
-  let near, far, last = V(1e5, 0, 0)
+  const relief = carved.map(([x, z], i) => { const o = new THREE.Object3D(); o.position.set(x, floor + .62, z); o.rotation.y = i * 2.1; o.scale.set(R * .985, R * .79, R * .985); o.updateMatrix(); return o.matrix.clone() })
   const ready = loadFigures().then(g => {
-    const goddess = (part, material) => figure(court, g[`artemis_${part}`], material, [[GODDESS.x, GODDESS.y + 1.05, 0, GODDESS.size, GODDESS.size, GODDESS.size, -Math.PI / 2]], `Artemis, ${part}`)
-    goddess('skin', mats.cedar); goddess('hair', mats.gilt); goddess('robe', mats.ivory); goddess('gold', mats.giltCarved)
+    const at = [[GODDESS.x, GODDESS.y + 1.05, 0, GODDESS.size, GODDESS.size, GODDESS.size, -Math.PI / 2]]
+    for (const [part, material] of [['skin', mats.cedar], ['hair', mats.gilt]]) figure(court, g[`artemis_${part}`], material, at, `Artemis, ${part}`)
+    for (const [part, material] of [['robe', mats.ivory], ['gold', mats.giltCarved]]) byDistance.push(scatterByDistance(court, [{ geometry: g[`artemis_${part}`], within: low ? 30 : 60 }, { geometry: g[`artemis_${part}_far`] }], material, at, { name: `Artemis, ${part}` }))
     figure(court, g.stag, mats.giltCarved, [-1, 1].map(s => [shrine.x - 4.6, garden.y + shrine.base, s * 4.4, 3, 3, 3, -Math.PI / 2 - s * .25]), 'Golden stags')
     // Amazons in the gable and at the altar
-    figure(outside, g.amazon, mats.figures, [...[-1, 1].map(s => [-98.7, beam.top + .16, s * 9.3, 2.5, 2.5, 2.5, -Math.PI / 2]), ...[-1, 1].map(s => [ALTAR.x + 7.5, ALTAR.y + 1.1, s * 14, 2.6, 2.6, 2.6, -Math.PI / 2 - s * .3])], 'Amazons')
+    byDistance.push(scatterByDistance(outside, [{ geometry: g.amazon, within: low ? 25 : 50, most: 2 }, { geometry: g.amazon_far }], mats.figures, [...[-1, 1].map(s => [-98.7, beam.top + .16, s * 9.3, 2.5, 2.5, 2.5, -Math.PI / 2]), ...[-1, 1].map(s => [ALTAR.x + 7.5, ALTAR.y + 1.1, s * 14, 2.6, 2.6, 2.6, -Math.PI / 2 - s * .3])], { name: 'Amazons' }))
     for (const s of [-1, 1]) put(outside, box(3.2, 1.1, 3.2, ALTAR.x + 7.5, ALTAR.y + .55, s * 14), mats.column, 'Pedestal')
     figure(outside, g.doe, mats.figures, [-1, 1].flatMap(s => [[-98.4, beam.top + .16, s * 20.5, 2.6, 2.6, 2.6, s > 0 ? 0 : Math.PI], [-98.4, beam.top + .16, s * 26.5, 2, 2, 2, s > 0 ? 0 : Math.PI]]), 'Deer in the gable')
-    if (low) { figure(outside, g.folk_far, mats.figures, relief.map(() => [0, 0, 0, 1, 1, 1]), 'People on the columns', false); far = outside.children.at(-1); relief.forEach((p, i) => far.setMatrixAt(i, p.m)); far.computeBoundingSphere(); return g }
-    near = new THREE.InstancedMesh(g.folk, mats.figures, 7); far = new THREE.InstancedMesh(g.folk_far, mats.figures, relief.length); near.name = far.name = 'People on the columns'
-    for (const m of [near, far]) { m.receiveShadow = true; m.frustumCulled = false; m.count = 0; outside.add(m) }
+    // the nearest drums in full detail, and the rest as simpler carvings
+    byDistance.push(scatterByDistance(outside, [...low ? [] : [{ geometry: g.folk, within: 34, most: 7 }], { geometry: g.folk_far, within: low ? 34 : 100 }, { geometry: g.folk_low }], mats.figures, relief, { name: 'People on the columns', shadow: false }))
     return g
   })
   return {
-    outside, court, ready,
+    outside, court, ready, mirrorOnly, notMirrored,
     update(time, camera) {
       for (const f_ of flames) f_.update(time)
-      if (low || !near || !camera || last.distanceToSquared(camera.position) < 9) return
-      // the nearest drums in full detail, and the rest as simpler carvings
-      last.copy(camera.position); const order = relief.map(p => ({ m: p.m, d: Math.hypot(p.x - last.x, (floor + 3 - last.y), p.z - last.z) })).sort((a, b) => a.d - b.d); near.count = far.count = 0
-      for (const { m, d } of order) if (near.count < 7 && d < 34) near.setMatrixAt(near.count++, m); else far.setMatrixAt(far.count++, m)
-      near.instanceMatrix.needsUpdate = far.instanceMatrix.needsUpdate = true
+      if (camera) for (const set of byDistance) set.update(camera.position)
     },
   }
 }
