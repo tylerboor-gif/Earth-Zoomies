@@ -523,9 +523,11 @@ function loadPilot(scene, suit, renderer) {
     group,
     viewRig,
     get ready() { return Boolean(model); },
+    get capeTangle() { return cape?.tangle ?? 0; },
     cloneRagdoll() {
       if (!model || !restMap) return null;
       const copy = cloneSkin(model);
+      copy.getObjectByName('Flyer.wisps')?.removeFromParent();
       copy.traverse(node => {
         if (!node.isMesh) return;
         node.frustumCulled = false;
@@ -572,14 +574,14 @@ function loadPilot(scene, suit, renderer) {
       }
     },
     /** Move the cape and hair with the air. Wind is in scene space. */
-    blow(dt, time, wind, gust, floor, visible) {
+    blow(dt, time, wind, gust, floor, visible, afoot) {
       if (!cape) return;
       cape.mesh.visible = visible;
       if (!visible) {
         cape.forget();
         return;
       }
-      cape.update(dt, wind, gust, floor);
+      cape.update(dt, wind, gust, floor, afoot);
       nextBlink -= dt;
       if (nextBlink < -.16) nextBlink = 1.6 + Math.random() * 3.4;
       dress.shape('blink', nextBlink < 0 ? Math.sin(-nextBlink / .16 * Math.PI) : 0);
@@ -2078,7 +2080,7 @@ export class AvatarEffects {
       squash(groundSpeed) * (aloft ? 1 : .6) + breeze,
     ).multiplyScalar(lerp(.25, 1, atmosphere));
     const floor = FOOT_LEVEL - Math.max(0, asNumber(state.heightAboveSurface)) + .02;
-    this.pilot.blow(dt, this.time, this.wind, aloft ? 1 : .6, floor, chaseVisible && this.pilot.ready);
+    this.pilot.blow(dt, this.time, this.wind, aloft ? 1 : .6, floor, chaseVisible && this.pilot.ready, state.mode === 'ground');
   }
 
   updateShadow(chaseVisible, surfaceDistance, crashing, progress) {

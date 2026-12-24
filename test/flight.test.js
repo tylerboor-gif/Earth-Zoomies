@@ -546,3 +546,42 @@ test('a running jump keeps its speed when he comes down', () => {
   assert.equal(player.mode, 'ground');
   assert.ok(player.forwardSpeed > before * .9);
 });
+
+test('taps nudge him, and letting go when slow settles him into a hover', () => {
+  const hovering = () => {
+    const player = new Flight({ lat: 40, lon: -100, ground: 0, altitude: 30 });
+    player.recover();
+    return player;
+  };
+  const press = (player, seconds, input) => {
+    for (let frame = 0; frame < Math.round(seconds * 60); frame += 1) player.step(1 / 60, input);
+  };
+  const tapped = hovering();
+  press(tapped, .1, { ascend: true });
+  press(tapped, 3, {});
+  assert.ok(tapped.altitude > 30.2 && tapped.altitude < 31.2, `a tap moved him ${tapped.altitude - 30} m`);
+
+  const held = hovering();
+  press(held, 1, { ascend: true });
+  assert.ok(held.altitude > 40, 'holding still climbs briskly');
+
+  const slow = hovering();
+  press(slow, .5, { forward: 1 });
+  press(slow, 2, {});
+  assert.ok(slow.speed < .5, `still drifting at ${slow.speed} m/s`);
+
+  const fast = hovering();
+  fast.altitude = 300;
+  fast.forwardSpeed = 150;
+  press(fast, 2, {});
+  assert.ok(fast.speed > 110, 'speed still carries');
+});
+
+test('he can place a jump but not stop it dead', () => {
+  const player = new Flight({ lat: 40, lon: -100, ground: 0, altitude: 0 });
+  for (let frame = 0; frame < 60; frame += 1) player.step(1 / 60, { forward: 1 });
+  player.step(1 / 60, { forward: 1, jump: true, jumpPressed: true });
+  for (let frame = 0; frame < 15; frame += 1) player.step(1 / 60, { forward: -1 });
+  assert.equal(player.mode, 'jump');
+  assert.ok(player.forwardSpeed > 1 && player.forwardSpeed < 2.6);
+});
