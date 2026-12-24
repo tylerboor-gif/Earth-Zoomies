@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { degreeMetres, growth, mercatorTiles, regionAt, treeLine, treeRuns } from '../src/live-ground/recipe.js'
+import { degreeMetres, mercatorTiles, regionAt, treeRuns } from '../src/live-ground/recipe.js'
+import { growth, treeLine } from '../src/plants/planting.js'
 
 test('the ground square around any player holds them well inside', () => {
   for (const [lat, lon] of [[35.83, -78.66], [-33.86, 151.2], [64.1, -21.9], [0, 179.99], [-54.8, -68.3]]) {
@@ -27,7 +28,7 @@ test('forest grows below the tree line and not above it', () => {
   assert.ok(growth({ ...forest, height: treeLine(46) + 700 }).chance < .05)
 })
 
-test('tree runs cover every tree and count the broadleaf ones', () => {
-  const trees = new Uint16Array([10, 10, 900, 1 << 8, 20, 20, 900, 0, 60000, 10, 900, 1 << 8, 60000, 60000, 900, 0])
-  assert.deepEqual([...treeRuns(trees, 1000, 1000, 500)], [0, 0, 2, 1, 1, 2, 1, 1, 3, 3, 1, 0])
+test('tree runs cover every tree and give the height of the tallest', () => {
+  const trees = new Uint16Array([10, 10, 90 | 5 << 10, 0, 20, 20, 70 | 7 << 10, 0, 60000, 10, 210, 0, 60000, 60000, 33, 0])
+  assert.deepEqual([...treeRuns(trees, 1000, 1000, 500)], [0, 0, 2, 90, 1, 2, 1, 210, 3, 3, 1, 33])
 })

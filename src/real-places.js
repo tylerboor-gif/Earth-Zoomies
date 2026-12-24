@@ -6,7 +6,8 @@ import {
 } from 'cesium'
 import { liveGroundShaders } from './live-ground-shaders.js'
 import { cellOf, regionAt, treeRuns } from './live-ground/recipe.js'
-import { blockShaders, fallShaders, grassShaders, groundShaders, skyShaders, treeShaders } from './real-place-shaders.js'
+import { GroundPlants } from './plants/ground-plants.js'
+import { blockShaders, fallShaders, groundShaders, skyShaders, treeShaders } from './real-place-shaders.js'
 
 // Hand-prepared real places, drawn from public survey data instead of a photo
 // draped over a coarse mesh. tools/places/bake_place.py makes the files.
@@ -26,7 +27,6 @@ const SMALLEST_NODE = 128
 const HEIGHT_CELL = 4
 const FAR_CELL = 1024
 const CLIP_INSET = 700
-const GRASS_PATCH = 72
 const HOLE_LAP = 20
 const SKY_REACH = 70000
 const SKY_CEILING = 14000
@@ -276,18 +276,6 @@ function shuffleInto(trees, keyOf) {
   return result
 }
 
-function grassMesh() {
-  const vertices = []
-  const indices = []
-  for (let i = 0; i < 3; i++) {
-    const c = Math.cos(i * Math.PI / 3) * .5, s = Math.sin(i * Math.PI / 3) * .5
-    const start = vertices.length / 5
-    vertices.push(-c, -s, 0, 0, 1, c, s, 0, 1, 1, c, s, 1, 1, 0, -c, -s, 1, 0, 0)
-    indices.push(start, start + 1, start + 2, start, start + 2, start + 3)
-  }
-  return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices) }
-}
-
 /** The elevation grid of a place on the CPU, for flight physics and for culling. */
 export class PlaceHeights {
   constructor(place, levels, columns, rows) {
@@ -507,19 +495,7 @@ export class PlaceScene {
     this.treeProgram = program([treeShaders[0], leaves], { corner: 0, card: 1, tree: 2 })
     this.plantState = RenderState.fromCache({ depthTest: { enabled: true }, depthMask: true, cull: { enabled: false } })
 
-    const grass = keep(grassMesh())
-    const seeds = new Float32Array(QUALITY.high.grass * 4)
-    for (let i = 0; i < seeds.length; i++) seeds[i] = Math.random()
-    this.grass = {
-      count: grass.count,
-      program: program(grassShaders, { corner: 0, uv: 1, seed: 2 }),
-      array: new VertexArray({
-        context,
-        attributes: [attribute(0, grass.vertices, 3, 0, 20), attribute(1, grass.vertices, 2, 12, 20),
-          attribute(2, vertexBuffer(seeds), 4, 0, 16, { instanceDivisor: 1 })],
-        indexBuffer: grass.indices,
-      }),
-    }
+    if (!this.place.far) this.groundPlants = new GroundPlants({ context, place: this.place, uniforms: this.uniforms, frame: this.frame, streets: this.streets })
     this.blockDraw = this.buildBlocks(context, attribute, program)
     this.falls = this.buildFalls(context, keep, attribute, program)
     this.sky = this.buildSky(context, keep, attribute, program)
@@ -704,16 +680,7 @@ export class PlaceScene {
     // The ground costs the most for each pixel, so it comes after everything that can hide it.
     for (const node of this.nodes) this.drawGround(node, list, visible)
     const above = this.camera.z - this.heights.at(this.camera.x, this.camera.y)
-    if (this.quality.grass && above < 60 && !this.place.far) {
-      const grass = this.command('grass', {
-        vertexArray: this.grass.array, count: this.grass.count, shaderProgram: this.grass.program,
-        renderState: this.plantState, cull: false, instanceCount: this.quality.grass,
-        boundingVolume: new BoundingSphere(), uniformMap: { ...this.uniforms, u_patch: () => GRASS_PATCH },
-      })
-      grass.instanceCount = this.quality.grass
-      grass.boundingVolume = new BoundingSphere(Cartesian3.clone(frameState.camera.positionWC), GRASS_PATCH + 60)
-      list.push(grass)
-    }
+    this.groundPlants?.update(frameState, this.camera, above, this.quality.grass)
     if (this.falls) list.push(this.falls)
     if (this.blockDraw) list.push(this.blockDraw)
     this.skyFade = CesiumMath.clamp((SKY_CEILING - z) / 2500, 0, 1)
@@ -737,9 +704,10 @@ export class PlaceScene {
     for (const sheet of Object.values(this.sheets)) sheet.close?.()
     this.sheets = {}
     if (!this.ready) return
+    this.groundPlants?.destroy()
     // Tree cells share their buffers, so only the attribute bindings belong to each one.
     const buffers = new Set([this.treeBuffer, this.farBuffer])
-    const arrays = [this.ground.array, this.grass.array, this.falls?.vertexArray, this.blockDraw?.vertexArray, this.sky.vertexArray,
+    const arrays = [this.ground.array, this.falls?.vertexArray, this.blockDraw?.vertexArray, this.sky.vertexArray,
       ...this.treeCells.flatMap(block => [block, ...block.cells]).flatMap(cell => Object.values(cell.arrays))].filter(Boolean)
     for (const mesh of Object.values(this.treeMeshes)) buffers.add(mesh.vertices).add(mesh.indices)
     for (const array of arrays) {
@@ -748,7 +716,7 @@ export class PlaceScene {
       array._vao?.destroy?.()
     }
     for (const buffer of buffers) if (!buffer.isDestroyed()) buffer.destroy()
-    for (const program of [this.ground.program, this.treeProgram, this.grass.program, this.falls?.shaderProgram, this.blockDraw?.shaderProgram, this.sky.shaderProgram]) program?.destroy()
+    for (const program of [this.ground.program, this.treeProgram, this.falls?.shaderProgram, this.blockDraw?.shaderProgram, this.sky.shaderProgram]) program?.destroy()
     this.ready = false
   }
 }
@@ -827,7 +795,7 @@ export class RealPlaces {
     if (Math.abs(place.width / height.width - HEIGHT_CELL) > .01) throw new Error('Unexpected elevation grid.')
     height.close()
     record.view = this.scene.primitives.add(new PlaceScene({ place, heights, trees: new Uint16Array(trees),
-      shared: this.shared, photos: this.photos, sheets: { relief, light, cover, colour } }, this.quality, this.credit))
+      shared: this.shared, photos: this.photos, streets: () => this.streets, sheets: { relief, light, cover, colour } }, this.quality, this.credit))
     this.clipGlobe()
     this.scene.requestRender()
   }
@@ -953,7 +921,7 @@ export class RealPlaces {
     next.seconds = seconds
     const size = Math.sqrt(levels.length)
     next.view = this.scene.primitives.add(new PlaceScene({
-      place, ...parts, shared: this.shared, photos: this.photos, heights: new PlaceHeights(place, levels, size, size),
+      place, ...parts, shared: this.shared, photos: this.photos, streets: () => this.streets, heights: new PlaceHeights(place, levels, size, size),
       sheets: Object.fromEntries(Object.entries(sheets).map(([name, sheet]) => [name, sheet.image ?? { width: sheet.size, height: sheet.size, arrayBufferView: sheet.data }])),
     }, this.quality, this.credit))
     next.view.show = false
