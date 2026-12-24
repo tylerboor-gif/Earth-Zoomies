@@ -34,6 +34,8 @@ import { PhotoDistricts } from './photo-world.js'
 import { RealPlaces } from './real-places.js'
 import { createGroundDetail } from './ground-detail.js'
 import { createContactShadows } from './contact-shadows.js'
+import { levelTile } from './level-ground.js'
+import { PictureLadder } from './picture-ladder.js'
 import { BabylonRealm } from './wonders/babylon-realm.js'
 import { BABYLON, RETURN_GATE, babylonApproach, babylonLocal, babylonPosition, crossGate, gardenFloor, resolveGarden, traceGarden } from './wonders/babylon-layout.js'
 import { PharosRealm } from './wonders/pharos-realm.js'
@@ -68,12 +70,13 @@ const MAX_MESH_LEVEL = 15
 const NILE_LEVEL = -3.4
 const EUPHRATES_LEVEL = -.75
 const MAX_MERCATOR_LAT = Math.atan(Math.sinh(Math.PI))
-const SHADOW_REACH = 1500
+// How far shadows reach, by height above ground. Low down a shorter reach makes them finer and cheaper.
+const SHADOW_REACH = [[70, 600], [260, 950], [Infinity, 1500]]
 const SUNLIGHT = new Cartesian3(Math.sin(4.3284) * Math.cos(.5934) * -1, Math.cos(4.3284) * Math.cos(.5934) * -1, -Math.sin(.5934))
 const QUALITY = {
   low: { resolution: 0.78, error: 3.6, cache: 130 },
-  balanced: { resolution: 0.98, error: 1.9, cache: 200 },
-  high: { resolution: 1, error: 1.2, cache: 280 },
+  balanced: { error: 1.9, cache: 200 },
+  high: { error: 1.2, cache: 280 },
 }
 
 function mercatorPixel(longitude, latitude, level) {
@@ -184,7 +187,8 @@ class TerrariumTiles {
         // Water surfaces are traversable at sea level in the pilot.
         heights[i] = Math.max(0, height)
       }
-      return heights
+      const [zoom, tileX, tileY] = key.split('/').map(Number)
+      return levelTile(heights, zoom, tileX, tileY, TILE_EDGE)
     } catch {
       return null
     }
@@ -387,7 +391,7 @@ export class EarthWorld {
     this.scene.globe.enableLighting = false
     // One low sun for everything, always in the same corner of the player's own sky.
     this.scene.light = new DirectionalLight({ direction: new Cartesian3(0, 0, -1) })
-    Object.assign(this.scene.shadowMap, { maximumDistance: SHADOW_REACH, darkness: .58, fadingEnabled: false, softShadows: true, size: 2048 })
+    Object.assign(this.scene.shadowMap, { maximumDistance: SHADOW_REACH.at(-1)[1], darkness: .58, fadingEnabled: false, softShadows: true, size: 2048 })
     // The shaders already know which walls face the sun, and only need the cast shadows.
     Object.assign(this.scene.shadowMap._primitiveBias, { normalShading: false, normalOffsetScale: 1.2, depthBias: .00025 })
     this.scene.highDynamicRange = false
@@ -517,17 +521,15 @@ export class EarthWorld {
     this.realm?.setQuality(value)
     const quality = QUALITY[value] ?? QUALITY.balanced
     this.balanceResolution = value === 'balanced'
-    this.frameSeconds = 0
-    this.intervals = []
-    this.fastWindows = 0
-    this.viewer.resolutionScale = quality.resolution
+    this.ladder ??= new PictureLadder(window.devicePixelRatio)
+    this.ladder.restart()
+    this.applyPicture()
     this.scene.globe.maximumScreenSpaceError = quality.error
     this.scene.globe.tileCacheSize = quality.cache
     this.scene.globe.showGroundAtmosphere = value !== 'low'
     const detail = value === 'low' ? undefined : this.terrainDetail
     if (this.scene.globe.material !== detail) this.scene.globe.material = detail
     this.terrainDetail.uniforms.grainStrength = value === 'high' ? .85 : .66
-    this.scene.msaaSamples = 1
     this.scene.postProcessStages.fxaa.enabled = value !== 'low'
     this.buildings.setQuality(value)
     this.photographs.setQuality(value)
@@ -537,23 +539,16 @@ export class EarthWorld {
     this.scene.requestRender()
   }
 
-  tuneResolution(dt) {
-    if (!this.balanceResolution || dt <= 0) return
-    this.frameSeconds += Math.min(dt, .09)
-    this.intervals.push(dt)
-    if (this.frameSeconds < 2.3) return
-    // The middle frame, so that a few pauses while ground loads do not blur the picture.
-    const interval = this.intervals.sort((a, b) => a - b)[this.intervals.length >> 1]
-    this.frameSeconds = 0
-    this.intervals = []
-    this.fastWindows = interval <= .019 ? this.fastWindows + 1 : 0
-    const oldScale = this.viewer.resolutionScale
-    const nextScale = interval > .029 ? Math.max(.64, oldScale - .055)
-      : this.fastWindows >= 2 ? Math.min(QUALITY.balanced.resolution, oldScale + .07) : oldScale
-    if (nextScale !== oldScale) {
-      this.viewer.resolutionScale = nextScale
-      this.fastWindows = 0
-    }
+  tuneResolution(dt, height) {
+    if (this.balanceResolution && this.ladder.frame(dt, height < 300)) this.applyPicture()
+  }
+
+  applyPicture() {
+    const { scale, samples } = this.balanceResolution ? this.ladder.current
+      : this.quality === 'high' ? { scale: Math.min(1.5, Math.max(1, window.devicePixelRatio || 1)), samples: 4 }
+        : { scale: QUALITY.low.resolution, samples: 1 }
+    this.viewer.resolutionScale = scale
+    this.scene.msaaSamples = samples
   }
 
   orbit(elapsed) {
@@ -1183,7 +1178,8 @@ export class EarthWorld {
   }
 
   clearTerrainView(lat, lon, height, altitude, dt) {
-    if (this.google.active || height > 520 || this.places.ground(lat, lon) !== undefined) {
+    // The hidden globe under a drawn place is coarser, and says nothing about what the player sees.
+    if (this.google.active || height > 520 || this.places.standsOn(lat, lon)) {
       this.terrainClearance = 0
       this.cameraGroundSample = null
       return 0
@@ -1240,7 +1236,10 @@ export class EarthWorld {
   shineSun(lat, lon, height) {
     const on = this.quality !== 'low' && !this.google.active && height < 2200
     if (this.scene.shadowMap.enabled !== on) this.scene.shadowMap.enabled = on
-    this.buildings.layer.shadowReach = on ? SHADOW_REACH : 0
+    // A step up happens a little higher than the step down, so that hovering between two never flickers.
+    const reach = SHADOW_REACH.find(([below]) => height < below)[1], { shadowMap } = this.scene
+    if (reach > shadowMap.maximumDistance || SHADOW_REACH.find(([below]) => height < below * .8)[1] < shadowMap.maximumDistance) shadowMap.maximumDistance = reach
+    this.buildings.layer.shadowReach = on ? shadowMap.maximumDistance : 0
     Transforms.eastNorthUpToFixedFrame(Cartesian3.fromDegrees(lon, lat, 0, Ellipsoid.WGS84, this.sunSpot ??= new Cartesian3()), Ellipsoid.WGS84, this.sunFrame ??= new Matrix4())
     Matrix4.multiplyByPointAsVector(this.sunFrame, SUNLIGHT, this.scene.light.direction)
   }
@@ -1253,7 +1252,7 @@ export class EarthWorld {
     }
     const { lat, lon, altitude } = flight
     this.terrainTiles.prioritize(lat, lon, height)
-    const shadowHeadroom = this.quality === 'high' || (this.balanceResolution && this.fastWindows >= 2)
+    const shadowHeadroom = this.quality === 'high' || (this.balanceResolution && this.ladder.calm)
     this.contactShadows.enabled = !this.google.active && height < 240 && shadowHeadroom
     this.places.update(lat, lon, height, !this.google.active, flight.speed)
     this.matchPlaceLight(this.places.visible)

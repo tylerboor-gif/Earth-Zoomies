@@ -4,7 +4,11 @@ const CONTACT = `
 uniform sampler2D depthTexture;
 in vec2 v_textureCoordinates;
 
-vec3 eyePoint(vec2 uv) {
+vec3 eyePoint(vec2 at) {
+  // This runs at half size, where a sample falls right between two depth pixels. Settle on one,
+  // or flat walls come out in stripes.
+  vec2 size = vec2(textureSize(depthTexture, 0));
+  vec2 uv = (floor(at * size + .01) + .5) / size;
   float depth = texture(depthTexture, uv).r;
   if (depth >= .999999 || depth <= 0.0) return vec3(0.0, 0.0, -100000.0);
   vec4 point = czm_windowToEyeCoordinates(czm_viewport.xy + uv * czm_viewport.zw, depth);

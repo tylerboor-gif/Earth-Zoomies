@@ -739,7 +739,7 @@ function animate(now) {
   }
 
   const playing = state.screen === 'playing'
-  if (playing && !state.pendingDrop) world.tuneResolution(dt)
+  if (playing && !state.pendingDrop) world.tuneResolution(dt, flight.altitude - flight.ground)
   const firstPerson = state.camera === 'first'
   const running = pressed('ShiftLeft', 'ShiftRight')
   const forwardInput = Number(pressed('KeyW', 'ArrowUp')) - Number(pressed('KeyS', 'ArrowDown'))

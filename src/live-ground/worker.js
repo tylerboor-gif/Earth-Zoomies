@@ -2,6 +2,7 @@ import { VectorTile, classifyRings } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
 import { aerialMosaic, inPhotoArea } from '../aerial-tiles.js'
 import earcut from 'earcut'
+import { levelTile } from '../level-ground.js'
 import {
   CELL, CELLS, COVER, REGION, blur, clamp, flatten, gridHeights, lightMap, mercatorTiles, mercatorX, mercatorY,
   noise, plantTrees, reliefMap, smooth, treeRuns, FAR_CELL, TREE_CELL,
@@ -72,6 +73,7 @@ async function loadHeights(place, template) {
     const { data } = context.getImageData(0, 0, 256, 256)
     tile.heights = new Float32Array(65536)
     for (let i = 0; i < 65536; i++) tile.heights[i] = data[i * 4] * 256 + data[i * 4 + 1] + data[i * 4 + 2] / 256 - 32768
+    levelTile(tile.heights, zoom, tile.x, tile.y)
   }, 10)
   if (missing > tiles.length * .1) throw new Error(`${missing} of ${tiles.length} elevation tiles are missing.`)
   return gridHeights(place, tiles, zoom)

@@ -344,7 +344,7 @@ out vec3 v_place;
 out vec3 v_normal;
 out vec2 v_uv;
 out vec4 v_tone;
-out vec2 v_fade;
+out float v_fade;
 
 void main() {
   vec2 p = (vec2(tree.x, 65535.0 - tree.y) / 65535.0 - .5) * u_place;
@@ -365,10 +365,9 @@ void main() {
   float view = smoothstep(seed * .45, seed * .45 + .55, photoView(vec3(p, ground)));
   float size = tree.z * .01 * (1.0 - view);
   float away = distance(vec3(p, ground + size * .4), u_camera);
-  // Trees change detail one at a time, across a short dithered band.
-  float close = u_kind.z > 0.0 ? 1.0 - smoothstep(u_kind.z * .91, u_kind.z * .95, away) : 0.0;
-  float keep = (u_kind.y > .5 ? close : 1.0 - close);
-  if (keep <= 0.0 || view > .98) {
+  // Trees change detail one at a time, each at its own distance and all at once, never half dissolved.
+  bool close = away < u_kind.z * (.80 + seed * .15);
+  if (close != (u_kind.y > .5) || view > .98) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
@@ -389,26 +388,27 @@ void main() {
   vec3 ray = normalize(u_camera - v_place);
   // Cards seen on edge fade: uprights from above, flat ones from the side.
   float facing = card.z < .5 ? 1.0 - smoothstep(.84, .95, abs(ray.z)) : card.z < 1.5 ? smoothstep(.12, .20, abs(ray.z)) : 1.0;
-  v_fade = vec2(keep, facing);
+  v_fade = facing;
   gl_Position = project(v_place);
 }`, `${shared}
 in vec3 v_place;
 in vec3 v_normal;
 in vec2 v_uv;
 in vec4 v_tone;
-in vec2 v_fade;
+in float v_fade;
 uniform float u_kindTone;
 
 void main() {
   float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
-  if (v_fade.x < noise || v_fade.y < noise) discard;
   vec4 leaf = texture(u_plantMap, v_uv);
   vec2 texel = fwidth(v_uv) * vec2(textureSize(u_plantMap, 0));
   float level = max(0.0, log2(max(texel.x, texel.y)));
   // Mipmaps thin out needles, so ask for less cover as the tree shrinks.
   float cutoff = mix(.45, .30, clamp(level / 4.0, 0.0, 1.0));
   bool solid = v_tone.w > 1.5 && v_tone.w < 2.5;
-  if (!solid && leaf.a < cutoff) discard;
+  // A card that turns edge on loses its leaves from the rims inwards, and so does one in the player's face.
+  float whole = min(v_fade, smoothstep(1.2, 3.8, length(u_camera - v_place)));
+  if (solid ? whole <= 0.0 : leaf.a < mix(1.01, cutoff, whole)) discard;
   vec3 colour = pow(leaf.rgb, vec3(2.2));
   if (solid) colour = vec3(.112, .084, .062) * (.75 + .5 * noise);
   else if (u_kindTone > .5) colour *= mix(vec3(.80, .86, .78), vec3(1.14, .94, .72), fract(v_tone.x * 7.0)) * .50;
@@ -417,7 +417,6 @@ void main() {
   if (!solid && u_live < .5 && u_layered < .5 && fract(v_tone.x * 41.0) > .955) colour = vec3(.075, .048, .030) * (.5 + leaf.g);
 
   vec3 toEye = u_camera - v_place;
-  if (length(toEye) < 1.2 + noise * 2.6) discard;
   vec3 n = normalize(v_normal);
   float facing = dot(n, u_sun);
   float direct = max(facing * .72 + .28, 0.0) * v_tone.y * v_tone.z;
