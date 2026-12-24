@@ -157,7 +157,7 @@ vec3 waterAt(sampler2D grain, vec3 place, vec3 toEye, float range, vec3 picture,
   vec3 sky = skyAt(bounce, u_sun);
   float overhead = max(1.0, u_clouds.x - place.z);
   vec2 cloudAt = at + u_spot.zw + bounce.xy / max(bounce.z, .06) * overhead;
-  float cloud = smoothstep(.60, .80, cloudCover(u_heavens, cloudAt, 2.0)) * u_clouds.z * smoothstep(.04, .25, bounce.z);
+  float cloud = smoothstep(.67, .85, cloudCover(u_heavens, cloudAt, 2.0)) * u_clouds.z * smoothstep(.04, .25, bounce.z);
   sky = mix(sky, vec3(1.02, 1.0, .98), cloud * .62);
 
   // Shallows let the bed through, and thin crests glow where the sun shines into them.
@@ -451,7 +451,8 @@ void main() {
   vec3 toEye = u_camera - v_place;
   vec3 n = normalize(v_normal);
   float facing = dot(n, u_sun);
-  float reach = leafReach(v_place + n * .15);
+  // Some light always finds its way through a crown.
+  float reach = mix(solid ? .06 : .24, 1.0, leafReach(v_place + n * .15));
   float direct = max(facing * .72 + .28, 0.0) * v_tone.y * v_tone.z * reach;
   float glow = pow(max(dot(-normalize(toEye), u_sun), 0.0), 4.0) * v_tone.y * v_tone.z * reach;
   vec3 lit = colour * (SUN_COLOUR * direct * .95 + skyLight(n, .35 + .65 * v_tone.z) * 1.05);
@@ -560,7 +561,7 @@ void main() {
 uniform float u_fade;
 in vec3 v_ray;
 
-float heap(vec2 at) { return smoothstep(.62, .76, cloudCover(u_heavens, at, 0.0)); }
+float heap(vec2 at) { return smoothstep(.67, .80, cloudCover(u_heavens, at, 0.0)); }
 
 void main() {
   vec3 ray = normalize(v_ray);

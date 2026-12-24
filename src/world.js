@@ -1428,6 +1428,19 @@ export class EarthWorld {
     Matrix4.multiplyByPointAsVector(this.sunFrame, SUNLIGHT, this.scene.light.direction)
   }
 
+  /** One when the flyer stands in the sun, zero when a building is in the way. */
+  sunShare({ lat, lon, altitude, ground }) {
+    if (this.realm || this.google.active || altitude - ground > 500) return 1
+    const now = performance.now()
+    if (now < (this.nextSunTrace ?? 0)) return this.sunSeen
+    this.nextSunTrace = now + 90
+    const reach = 260, { x, y, z } = this.sunward
+    const north = y * reach / 111195, east = x * reach / (111195 * Math.max(.05, Math.cos(CesiumMath.toRadians(lat))))
+    const from = { lat, lon, altitude: altitude + 1.1 }
+    this.sunSeen = this.buildings.trace(from, { lat: lat + north, lon: lon + east, altitude: from.altitude + z * reach }) ? 0 : 1
+    return this.sunSeen
+  }
+
   /** Once the camera stands where this frame is seen from: sun, clouds, the flyer's shadow and the finishing of the picture. */
   shareLight(flight, height, firstPerson, dt) {
     const { daylight, picture, scene } = this

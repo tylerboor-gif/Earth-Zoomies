@@ -209,7 +209,7 @@ float cloudShade(vec3 p) {
   float rise = u_clouds.x + 150.0 - p.z;
   if (rise < 0.0 || u_clouds.z <= 0.0) return 1.0;
   vec2 at = p.xy - u_camera.xy + u_spot.xy + u_spot.zw + u_sun.xy / u_sun.z * rise;
-  return 1.0 - .74 * u_clouds.z * smoothstep(.62, .80, cloudCover(u_heavens, at, 1.0));
+  return 1.0 - .74 * u_clouds.z * smoothstep(.67, .85, cloudCover(u_heavens, at, 1.6));
 }
 
 // The flyer, as a rounded rod between the light and the ground.

@@ -113,7 +113,7 @@ void main() {
 
 // Cumulus as real volumes between two heights. Colour is ready for the screen and already
 // multiplied by its cover, which is the fourth value.
-const CLOUDS = `
+export const CLOUDS = `
 uniform vec2 u_screen;
 uniform sampler2D u_heavens;
 uniform highp sampler3D u_billows;
@@ -126,18 +126,20 @@ ${skyShared}
 ${cloudShared}
 ${depthShared}
 
+// How far inside a heap this point lies, before its billows: a flat floor and a rounded dome.
 float bodyAt(vec3 p, float rise) {
-  float cover = cloudCover(u_heavens, p.xy, 0.0);
-  // Flat below, heaped above, and only the thickest reach the top.
-  return cover - mix(.645, .995, pow(rise, 1.25)) - .10 * (1.0 - smoothstep(0.0, .08, rise));
+  // Lean each layer a little differently, or steep heaps come out as curtains.
+  vec2 lean = vec2(sin(p.z * .013 + p.y * .0041), cos(p.z * .011 + p.x * .0037)) * 95.0;
+  float cover = cloudCover(u_heavens, p.xy + lean, 1.6);
+  return (cover - .73) * 2.9 - pow(rise, 1.6) * 1.0 - .30 * (1.0 - smoothstep(0.0, .06, rise));
 }
 
 float densityAt(vec3 p, float rise, float far) {
   float body = bodyAt(p, rise);
-  if (body < -.10) return 0.0;
-  float billow = textureLod(u_billows, p / vec3(1024.0, 1024.0, 820.0), 0.0).r;
-  if (far < 5000.0) billow = mix(billow, textureLod(u_billows, p.yzx / vec3(256.0), 0.0).r, .34);
-  return clamp((body + (billow - .62) * .30) * 6.5, 0.0, 1.0);
+  if (body < -.34) return 0.0;
+  float billow = textureLod(u_billows, p / 1500.0, 0.0).r * .62 + textureLod(u_billows, p.yzx / 560.0, 0.0).r * .38;
+  if (far < 6000.0) billow += (textureLod(u_billows, p.zxy / 190.0, 0.0).r - .5) * .20 * (1.0 - smoothstep(2500.0, 6000.0, far));
+  return clamp((body + (billow - .55) * .95) * 6.0, 0.0, 1.0);
 }
 
 void main() {
@@ -157,39 +159,51 @@ void main() {
   }
   to = min(to, wall);
   if (to <= from) return;
-  to = min(to, from + 9000.0);
 
   float sun = dot(ray, u_sunward);
   float forward = pow(max(sun, 0.0), 7.0);
-  vec3 bright = SUN_COLOUR * (.50 + .85 * forward), shade = vec3(.52, .64, .86) * .80;
+  vec3 bright = SUN_COLOUR * (.39 + .80 * forward), shade = vec3(.50, .61, .84) * .60;
   float grit = gritAt(gl_FragCoord.xy);
-  float steps = mix(16.0, 30.0, clamp((to - from) / 6000.0, 0.0, 1.0));
-  float stride = (to - from) / steps;
   vec3 light = vec3(0.0);
-  float clear = 1.0, middle = 0.0, weight = 0.0;
-  for (float i = 0.0; i < 30.0; i++) {
-    if (i >= steps || clear < .03) break;
-    float along = from + (i + grit) * stride;
+  float clear = 1.0, middle = 0.0, weight = 0.0, empty = 9.0, along = from, back = from;
+  // Long strides through clear air. On touching a cloud, step back and walk it slowly.
+  for (int i = 0; i < 52; i++) {
+    float stride = clamp(along * .022, 70.0, 420.0);
+    bool slow = empty < 4.0;
+    if (slow) stride *= .30;
+    if (i == 0) along += stride * grit;
+    if (along > to || clear < .03) break;
     vec3 p = vec3(u_spot.xy + u_spot.zw + ray.xy * along, u_height + ray.z * along - u_clouds.x);
     float rise = clamp(p.z / u_clouds.y, 0.0, 1.0);
     float density = densityAt(p, rise, along) * smoothstep(0.0, 90.0, along);
-    if (density <= 0.0) continue;
-    // How much cloud stands between here and the sun.
-    float thick = 0.0;
-    for (float j = 1.0; j < 4.0; j++) {
-      vec3 q = p + u_sunward * 62.0 * j * j;
-      float up = q.z / u_clouds.y;
-      if (up < 1.0) thick += clamp((bodyAt(q, up) - .06) * 5.0, 0.0, 1.0) * j;
+    if (density <= 0.0) {
+      empty += 1.0;
+      along += stride;
+      continue;
     }
-    float sunny = exp(-thick * .62) * .78 + exp(-thick * .16) * .22;
-    // Edges facing the player look darker inside their folds.
-    sunny *= mix(1.0, 1.0 - exp(-density * 5.0), .45);
-    vec3 here = bright * sunny + shade * (.42 + .58 * rise);
-    float share = 1.0 - exp(-density * stride * .0125);
+    if (!slow && along > back) {
+      back = along;
+      along = max(from, along - stride * (.72 + .28 * grit));
+      empty = 0.0;
+      continue;
+    }
+    empty = 0.0;
+    // How much cloud stands between here and the sun.
+    vec3 q = p + u_sunward * 45.0;
+    float thick = densityAt(q, clamp(q.z / u_clouds.y, 0.0, 1.0), 9000.0) * .9;
+    for (float j = 1.0; j < 4.0; j++) {
+      q = p + u_sunward * 75.0 * j * j;
+      float up = q.z / u_clouds.y;
+      if (up < 1.0) thick += clamp((bodyAt(q, up) + .05) * 2.4, 0.0, 1.0) * j * .9;
+    }
+    float sunny = exp(-thick * .75) * .82 + exp(-thick * .20) * .18;
+    vec3 here = bright * sunny + shade * (.34 + .66 * rise);
+    float share = 1.0 - exp(-density * stride * .020);
     light += clear * share * here;
     middle += clear * share * along;
     weight += clear * share;
     clear *= 1.0 - share;
+    along += stride;
   }
   if (weight <= .002) return;
   float cover = 1.0 - clear;
