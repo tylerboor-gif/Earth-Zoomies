@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
-import { composeTile } from '../src/city/tile.js'
+import { composeTile, onlyChanges } from '../src/city/tile.js'
 import { pitchedRoof } from '../src/city/roofs.js'
 import { Bins, drift, fitRoof } from '../src/lidar/fit.js'
 import { BUILDING, groundFrom, heightGrid } from '../src/lidar/grid.js'
@@ -143,4 +143,11 @@ test('a street tile takes measured roofs in, and leaves the other houses alone',
   near(house.roof, 207.1, .6)
   const other = homes.find(({ id }) => id !== chosen.id)
   assert.equal(after.suburbBuildings.find(({ id }) => id === other.id).roof, other.roof)
+  const { changes, mesh, cells } = onlyChanges(after, before.suburbBuildings.length)
+  assert.equal(changes.length, 1)
+  assert.equal(before.suburbBuildings[changes[0][0]].id, chosen.id)
+  assert.ok(mesh.vertices.length && !cells)
+  assert.equal(onlyChanges(after, 3), after)
+  const ids = before.suburbBuildings.map(({ id }) => id).filter(Boolean)
+  assert.equal(new Set(ids).size, ids.length)
 })

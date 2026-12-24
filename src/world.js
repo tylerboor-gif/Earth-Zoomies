@@ -1436,7 +1436,7 @@ export class EarthWorld {
     // The hidden globe under a prepared place is coarser, so it must not push the camera up.
     this.scene.screenSpaceCameraController.enableCollisionDetection = !this.places.standsOn(lat, lon)
     this.buildings.update(lat, lon, height)
-    if (this.quality !== 'low' && !this.google.active) this.laser.update(lat, lon, height, flight.speed, altitude - height, this.buildings.getReadyTiles())
+    if (this.quality !== 'low' && !this.google.active) this.laser.update(lat, lon, height, altitude - height, this.buildings.getReadyTiles())
     this.places.setStreets(this.buildings.drawnArea)
     this.buildings.setPaved(this.places.surveyedArea)
     this.shineSun(lat, lon, height)

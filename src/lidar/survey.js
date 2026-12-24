@@ -5,9 +5,9 @@ import { fromTilePosition } from '../city/tile.js'
 
 const REACH = 330
 const BUDGET = 1.4e6 // points, some ten megabytes
-const HEIGHT = 1500 // starts this far above the ground, so that a drop finds the houses measured
+const HEIGHT = 3000 // starts this far above the ground, so that a drop finds the houses measured
 const STEP = 150 // metres to walk before the next piece of the scan
-const CALM = 60 // metres a second. Whoever flies faster is not looking at roofs.
+const CALM = 60 // metres a second over the ground. Whoever flies faster is not looking at roofs, but a fall counts as calm.
 const CHECK = 700
 const REST = 30000
 const RETRY = 60000
@@ -28,10 +28,13 @@ export class LaserSurvey {
     this.nextJob = 0
   }
 
-  update(lat, lon, height, speed, ground, tiles) {
+  update(lat, lon, height, ground, tiles) {
     const now = performance.now()
     if (now < this.nextCheck) return
     this.nextCheck = now + CHECK
+    const { last } = this
+    this.last = { lat, lon, now }
+    const speed = last ? this.distance(last, lat, lon) / Math.max(.1, (now - last.now) / 1000) : Infinity
     if (height > HEIGHT || !inAmerica(lat, lon)) {
       if (this.worker && now > this.used + REST) this.stop()
       return
@@ -39,7 +42,7 @@ export class LaserSurvey {
     this.used = now
     const { spot } = this
     const far = spot ? this.distance(spot, lat, lon) : Infinity
-    if (far > STEP && speed < CALM && !(now < this.retryAfter && far < REACH * 3)) this.begin(lat, lon, ground, now)
+    if (speed < CALM && (far > STEP || now > this.retryAfter)) this.begin(lat, lon, ground, now)
     else if (spot && far > REACH * 2 && !this.ready) this.cancel()
     if (this.ready) this.ask(tiles)
   }
@@ -59,7 +62,7 @@ export class LaserSurvey {
     this.spot = { lat, lon, id: this.nextJob++ }
     this.ready = false
     this.asked = new Set()
-    this.retryAfter = now
+    this.retryAfter = Infinity
     this.worker.postMessage({ ...this.spot, expected, reach: REACH, budget: BUDGET, index: new URL(`${import.meta.env.BASE_URL}world/lidar/sources.json`, document.baseURI).href })
   }
 
@@ -82,10 +85,7 @@ export class LaserSurvey {
         this.facts = facts
         this.grid = grid
         this.onGrid(grid)
-      } else if (data.retry) {
-        this.retryAfter = performance.now() + RETRY
-        this.spot.lat += 90 // Nothing was read, so the next look counts as a new place.
-      }
+      } else if (data.retry) this.retryAfter = performance.now() + RETRY
     }
     worker.onerror = () => {
       this.stop()

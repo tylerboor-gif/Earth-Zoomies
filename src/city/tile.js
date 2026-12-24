@@ -405,7 +405,8 @@ function readBuildings(street, survey, maximum, toMetres) {
     let piece = 0
     for (const polygon of classifyRings(feature.loadGeometry())) {
       // The pieces of one feature stand apart, and each has a roof of its own.
-      const name = piece++ ? `${id}#${piece}` : id
+      // In the street tile many features share one id, so there the place in the list has to do.
+      const name = `${tags.id ?? `street ${i}`}${piece++ ? `#${piece}` : ''}`
       const rings = polygon.map(ring => ring.slice(0, -1).map(({ x, y }) => ({ x: x * EXTENT / source.extent, y: y * EXTENT / source.extent }))).filter(ring => ring.length > 2)
       if (!rings.length) continue
       const bounds = footprintBounds(rings[0])
@@ -422,7 +423,7 @@ function readBuildings(street, survey, maximum, toMetres) {
       for (let k = 0, j = outer.length - 1; k < outer.length; j = k++) size += outer[j][0] * outer[k][1] - outer[k][0] * outer[j][1]
       size = Math.abs(size / 2)
       if (size < 4) continue
-      found.push({ ...shape, id: name, rings, bounds, x, y, metres, area: size, seed: (hash >>> 0) % 9973 / 9973 })
+      found.push({ ...shape, key: name, rings, bounds, x, y, metres, area: size, seed: (hash >>> 0) % 9973 / 9973 })
     }
   }
   for (let i = 0; i < (layer?.length ?? 0); i++) read(layer, i, false)
@@ -569,7 +570,7 @@ function classify(whole, street, places, lat, lon, surveys) {
     for (const other of towers.around(x, y, 350)) if (other !== building && Math.hypot(other.centre[0] - x, other.centre[1] - y) < 350) tall++
     building.core = tall >= 6
     // A measured height beats every guess. A steep roof is not another storey, though.
-    const survey = building.hasParts || building.rings.length > 1 ? undefined : surveys?.[building.id]
+    const survey = building.hasParts || building.rings.length > 1 ? undefined : surveys?.[building.key]
     if (survey) {
       building.survey = survey
       building.height = survey.ridge
@@ -947,7 +948,7 @@ function street(mesh, line, { width, shoulder, lift, raised, colour, role }, gro
 /**
  * Everything the game needs to draw a street tile and to walk around in it.
  * refinements: what was learned about this place since the tile was first built.
- *   surveys: { building id: { eave, ridge, shape, turn, wings } }, see fitRoof() in lidar/fit.js.
+ *   surveys: { id in suburbBuildings: { eave, ridge, shape, turn, wings } }, see fitRoof() in lidar/fit.js.
  */
 export function composeTile({ x, y, streets, buildings, places, grid, gridSize, maximum, ground = true, refinements }) {
   const open = data => data?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(data))).layers : undefined
@@ -1017,8 +1018,8 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
   const american = lon > -135 && lon < -54 && lat > 14 && lat < 70
   addStreets(street.transportation, mesh, groundAt, toMetres, whole.length > 190, american)
 
-  const suburbBuildings = solid.map(({ id, parent, hasParts, survey, rings, bounds, x: bx, y: by, seed, height, bottom, floor, roof, gable, kind, area }, i) =>
-    ({ id: parent || hasParts ? undefined : id, measured: Boolean(survey), rings, bounds, x: bx, y: by, seed, height, bottom, floor, roof, gable, kind, area, color: BUILDING_COLORS[i % BUILDING_COLORS.length] }))
+  const suburbBuildings = solid.map(({ key, parent, hasParts, survey, rings, bounds, x: bx, y: by, seed, height, bottom, floor, roof, gable, kind, area }, i) =>
+    ({ id: parent || hasParts ? undefined : key, measured: Boolean(survey), rings, bounds, x: bx, y: by, seed, height, bottom, floor, roof, gable, kind, area, color: BUILDING_COLORS[i % BUILDING_COLORS.length] }))
   const cells = Array.from({ length: GRID_SIZE * GRID_SIZE }, () => [])
   for (const building of suburbBuildings) {
     const [left, top, right, bottom] = building.bounds.map(value => gridIndex(value, EXTENT))
@@ -1044,4 +1045,17 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
     northAmericanPaint: american, groundStreets: ground ? decodeGroundStreets(street.transportation, suburbBuildings.length, american) : [],
     groundLandcover: ground ? landcover : [], groundWater: water, suburbTrees: woods.concat(yards),
   }
+}
+
+/**
+ * A tile that is built again with refinements, without what the page has already. Copying thousands of
+ * footprints to the page takes long enough to be felt. known: how many buildings the page knows of.
+ */
+export function onlyChanges(tile, known) {
+  if (tile.suburbBuildings.length !== known) return tile
+  const changes = []
+  tile.suburbBuildings.forEach(({ measured, floor, roof, gable, height, kind }, index) => {
+    if (measured) changes.push([index, { measured, floor, roof, gable, height, kind }])
+  })
+  return { mesh: tile.mesh, top: tile.top, maxRoof: tile.maxRoof, changes }
 }
