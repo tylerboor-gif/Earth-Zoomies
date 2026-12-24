@@ -258,6 +258,8 @@ export class CityBuildings {
 
   /** Hand the heights and the map to the worker, which sends back walls, roofs and roads. */
   async placeTile(tile, streets, sample) {
+    // The time limit is for the network. A tile that waits its turn to be built must not be dropped.
+    clearTimeout(tile.timeout)
     const grid = new Float32Array(HEIGHT_GRID * HEIGHT_GRID)
     for (let j = 0; j < HEIGHT_GRID; j++) for (let i = 0; i < HEIGHT_GRID; i++) grid[j * HEIGHT_GRID + i] = sample((i - .5) / HEIGHT_CELLS, (j - .5) / HEIGHT_CELLS)
     const built = await this.compose({ x: tile.x, y: tile.y, streets, grid, gridSize: HEIGHT_GRID, maximum: this.config.features, ground: this.groundWanted })
@@ -373,10 +375,9 @@ export class CityBuildings {
       if (this.pending >= MAX_REQUESTS) continue
       if (existing) this.remove(existing)
       const controller = new AbortController()
-      const timeout = setTimeout(() => controller.abort(), 25000)
-      const record = { ...tile, used: now, controller }
+      const record = { ...tile, used: now, controller, timeout: setTimeout(() => controller.abort(), 25000) }
       this.tiles.set(tile.key, record)
-      void this.load(record).finally(() => clearTimeout(timeout))
+      void this.load(record).finally(() => clearTimeout(record.timeout))
     }
     const cached = [...this.tiles.values()].filter(tile => !this.wanted.has(tile.key)).sort((a, b) => a.used - b.used)
     for (const tile of cached) {

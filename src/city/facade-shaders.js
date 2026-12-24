@@ -229,7 +229,7 @@ vec3 cityFront(vec3 base, vec2 uv, float seed, int family, float g, int flags, v
       lobby = 1.0;
       hole = vec2(bay * .5 - .16, g * .5 - .3);
       lift = -.28;
-      deep = .9;
+      deep = family == 7 ? .9 : .24;
       coated = .10;
       tint = vec3(.92, .96, .95);
     } else if (shops) {

@@ -495,7 +495,8 @@ export function layStreets(mesh, layer, place) {
         const round = other && other.edge.paved && turn > .85 && turn < 2.4 && arm.pave[seen] < arm.limit - .5
         return { arm, seen, other, turn, round }
       })
-      if (inner[1] - inner[0] < 1) continue
+      // A scrap of pavement between two crossings reads as a slab lying in the road.
+      if (inner[1] - inner[0] < 6) continue
       const list = stops(edge, inner[0], inner[1], 13)
       const widths = list.map((s, i) => {
         const probe = clamp(s, inner[0] + (i ? 0 : 2), inner[1] - (i === list.length - 1 ? 2 : 0))

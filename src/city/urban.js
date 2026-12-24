@@ -6,6 +6,8 @@ import { mainAngle } from './roofs.js'
 // what that city really built at that height.
 export const CITY_WALL = 19
 const PLAIN = 0, BLANK = 3
+// Masonry with a dressed front and a plain back. Newer buildings look the same all around.
+const PLAIN_BACKS = new Set([FAMILY.sash, FAMILY.frame, FAMILY.paris, FAMILY.georgian, FAMILY.classical])
 const MOST_ESCAPES = 16000
 const URBAN = new Set(['apartments', 'shop', 'office', 'tower', 'deco', 'civic', 'pavilion'])
 const { sash, frame, piers, ribbon, curtain, steel, grid, balcony, paris, georgian, shutters, tiled, classical, panels } = FAMILY
@@ -329,7 +331,7 @@ export function raiseCity(mesh, building, { floor, foot, eave, wallTop, mansard,
         const road = !building.parent || !raised ? roadNear(...middle, 36) : undefined
         side.street = Boolean(road) && (road.at[0] - middle[0]) * side.n[0] + (road.at[1] - middle[1]) * side.n[1] > road.distance * .5
         // Backs show only on old masonry. A tower looks the same all around.
-        if (!side.street && !raised && !glazed && kind !== 'pavilion' && building.height < 60) role = ROLE.back
+        if (!side.street && !raised && PLAIN_BACKS.has(family) && kind !== 'pavilion' && building.height < 60) role = ROLE.back
         side.plain = !side.street && wallTop < 60
       }
       const flags = role + (attic ? ATTIC : 0) + (shops && role === ROLE.street ? SHOPS : 0) + variant * 16
