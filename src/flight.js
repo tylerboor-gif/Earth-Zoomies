@@ -687,8 +687,10 @@ export class Flight {
   #controlGround(dt, run, forward, strafe, jumpPressed) {
     const maxSpeed = run ? 8.6 : 3.2;
     const normalization = Math.max(1, Math.hypot(forward, strafe));
-    this.forwardSpeed = approach(this.forwardSpeed, forward * maxSpeed / normalization, 24 * dt);
-    this.sideSpeed = approach(this.sideSpeed, strafe * maxSpeed / normalization, 24 * dt);
+    // Quick off the mark, then building to a sprint, with a few steps to pull up.
+    const grip = (forward || strafe ? 10 + 12 * smoothRamp(3.2 - this.groundSpeed, 0, 3.2) : 20) * dt;
+    this.forwardSpeed = approach(this.forwardSpeed, forward * maxSpeed / normalization, grip);
+    this.sideSpeed = approach(this.sideSpeed, strafe * maxSpeed / normalization, grip);
     if (!jumpPressed) return;
 
     if (run && (forward > 0.25 || Math.abs(strafe) > 0.25 || this.forwardSpeed > 4)) {

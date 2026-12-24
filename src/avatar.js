@@ -9,6 +9,7 @@ import { FlyerAir } from './flyer/air.js';
 import { hypersonicSurge, sonicBoom } from './flyer/boom-sound.js';
 import { createCape } from './flyer/cape.js';
 import { FlightPose } from './flyer/flight-pose.js';
+import { GroundPose, strideLength } from './flyer/ground-pose.js';
 import { dressFlyer, setShape } from './flyer/look.js';
 
 const TAU = Math.PI * 2;
@@ -950,6 +951,12 @@ class FlightSound {
     }
   }
 
+  step(strength) {
+    if (this.context?.state !== 'running' || this.volume <= 0) return;
+    this.thudBuffer ??= groundThud(this.context);
+    this.play(this.thudBuffer, .03 + strength * .11, 0, 2.3 + Math.random() * .35 - strength * .5);
+  }
+
   splash(strength) {
     if (this.context?.state !== 'running' || this.volume <= 0) return;
     this.splashBuffer ??= waterSplash(this.context);
@@ -1496,6 +1503,7 @@ export class AvatarEffects {
     this.suit = makeSuit();
     this.air = makeAir();
     this.flightPose = new FlightPose(this.suit);
+    this.groundPose = new GroundPose(this.suit, FOOT_LEVEL);
     this.sound = new FlightSound();
     this.camera = new THREE.PerspectiveCamera(38, 1, 0.06, 3400);
     this.effectCamera = new THREE.Camera();
@@ -1569,9 +1577,8 @@ export class AvatarEffects {
     this.gait = 0;
     this.walkWeight = 0;
     this.flightAge = 0;
-    this.ankleTarget = new THREE.Vector3();
+    this.wasAloft = false;
     this.wind = new THREE.Vector3();
-    this.inverseBody = new THREE.Quaternion();
     this.shock = 0;
     this.mist = 0;
     this.impact = 0;
@@ -1679,8 +1686,6 @@ export class AvatarEffects {
     const jump = mode === 'jump' || mode === 'airborne';
     const running = mode === 'run' || Boolean(state.running);
     const moving = !flight && !drop && !jump && !crashing && (state.moving ?? (groundSpeed > .18 || mode === 'walk' || mode === 'run'));
-    const runBlend = moving && running ? ease(2.3, 7.5, groundSpeed) : 0;
-    const strideLength = lerp(1.18, 2.3, runBlend);
     const altitude = asNumber(state.altitude);
     const atmosphere = clamp(Math.exp(-Math.max(0, altitude - 8000) / 24500), 0, 1);
     const audibleAtmosphere = altitude < 36000 ? atmosphere : atmosphere * clamp((45000 - altitude) / 9000, 0, 1);
@@ -1696,7 +1701,7 @@ export class AvatarEffects {
     if (!paused) {
       this.time += dt;
       this.walkWeight = damp(this.walkWeight, moving ? ease(.01, 1.5, groundSpeed) : 0, dt, 13);
-      if (moving) this.gait = (this.gait + dt * groundSpeed / strideLength * TAU) % TAU;
+      if (moving) this.gait = (this.gait + dt * groundSpeed / strideLength(groundSpeed) * TAU) % TAU;
       this.flightAge = flight ? this.flightAge + dt : 0;
       this.jumpAge = jump ? this.jumpAge + dt : 0;
       this.shock = Math.max(0, this.shock - dt * 1.9);
@@ -1822,12 +1827,14 @@ export class AvatarEffects {
       this.camera.updateProjectionMatrix();
     }
     this.camera.up.copy(UP);
-    if (!flight || firstPerson) {
+    const afoot = !flight && !drop && !jump && !crashing;
+    if (!afoot || firstPerson) this.groundPose.end();
+    if ((!flight && !afoot) || firstPerson) {
       this.suit.extra.relax(chaseRate);
       if (drop) this.suit.extra.alarm = damp(this.suit.extra.alarm, 1, chaseRate, 20);
       else if (crashing) this.suit.extra.strain = damp(this.suit.extra.strain, 1, chaseRate, 20);
-      this.flightPose.end();
     }
+    if (!flight || firstPerson) this.flightPose.end();
     const braking = Boolean(state.braking);
     const liftInput = clamp(asNumber(state.liftInput), -1, 1);
     if (firstPerson) {
@@ -1855,16 +1862,24 @@ export class AvatarEffects {
         } else {
           this.poseCrash(crashProgress, crashStrength, state.crashPhase);
         }
+      } else if (afoot) {
+        const heading = asNumber(state.worldView?.bodyHeading);
+        const step = this.groundPose.update(chaseRate, this.time, {
+          speed: groundSpeed, heading, travel: asNumber(state.travelHeading, heading), pitch,
+          impact: this.impact * .75, wall: this.wallContact, landing: this.wasAloft,
+        });
+        if (step) this.sound.step(step);
       } else {
         this.poseChase(chaseRate, {
           flight, drop, jump, moving, bank, pitch, speed, mach, acceleration: asNumber(state.acceleration), turbulence, travelPitch, verticalSpeed, turnRate,
           braking, boosting: Boolean(state.boosting), liftInput,
-          strideLength, runBlend, groundSpeed, forward: asNumber(state.forwardSpeed, groundSpeed), strafe: asNumber(state.sideSpeed),
+          strafe: asNumber(state.sideSpeed),
         });
       }
       if (this.pilot.ready) this.pilot.update(wear);
       else chaseDraw.update();
     }
+    this.wasAloft = flight || drop || jump;
     this.updateWind(chaseRate, state, { flight, drop, chaseVisible, turnRate, verticalSpeed, groundSpeed, atmosphere });
     this.camera.lookAt(this.target);
     if (firstPerson) this.camera.rotation.z += jolt * .31 + gustJolt * .47;
@@ -2047,11 +2062,7 @@ export class AvatarEffects {
     this.shadow.material.uniforms.opacity.value = .43 * (1 - ease(.12, 4.9, height));
   }
 
-  poseChase(dt, { flight, drop, jump, bank, pitch, speed, mach, acceleration, turbulence, travelPitch, verticalSpeed, turnRate, braking, boosting, liftInput, strideLength, runBlend, groundSpeed, forward, strafe }) {
-    if (!flight && !drop && !jump) {
-      this.poseGround(dt, { bank, pitch, strideLength, runBlend, groundSpeed, forward, strafe });
-      return;
-    }
+  poseChase(dt, { flight, drop, jump, bank, pitch, speed, mach, acceleration, turbulence, travelPitch, verticalSpeed, turnRate, braking, boosting, liftInput, strafe }) {
     const { body, torso, head, chaseArms, legs } = this.suit;
     const t = this.time;
 
@@ -2159,136 +2170,6 @@ export class AvatarEffects {
       speed, travelPitch, verticalSpeed, acceleration, turnRate, bank, braking, boosting, liftInput, mach,
       firstFlight: this.flightAge < .1,
     });
-  }
-
-  poseGround(dt, { bank, pitch, strideLength, runBlend, groundSpeed, forward, strafe }) {
-    const { body, torso, head, chaseArms, legs } = this.suit;
-    const gait = this.gait;
-    const weight = this.walkWeight;
-    const idle = 1 - weight;
-    const breath = Math.sin(this.time * 1.85) * idle;
-    const sway = Math.sin(this.time * .72) * idle;
-    const lookAround = (Math.sin(this.time * .58) * .18 + Math.sin(this.time * .27 + 1.4) * .11) * idle;
-
-    // Realistic stance duty cycle (~62% walk, ~44% run)
-    const stance = lerp(.62, .44, runBlend);
-    const front = clamp(forward / Math.max(.1, groundSpeed), -1, 1);
-    const sideMotion = clamp(strafe / Math.max(.1, groundSpeed), -1, 1);
-    const bracing = this.impact * (this.wallContact ? 1.18 : .75);
-
-    // Double-frequency vertical center-of-mass bob: smooth rise at mid-stance, gentle cushion at heel-strike
-    const doubleStep = -Math.cos(gait * 2);
-    const walkBob = doubleStep * lerp(.036, .078, runBlend) * weight;
-    const lateralShift = Math.sin(gait) * lerp(.044, .032, runBlend) * weight;
-    const pelvicTwist = Math.cos(gait) * lerp(.11, .16, runBlend) * weight * front;
-    const pelvicList = Math.sin(gait) * lerp(.058, .082, runBlend) * weight;
-
-    const bodyRate = 14;
-    body.position.x = damp(body.position.x, (.020 + sway * .018) * idle + lateralShift, dt, bodyRate);
-    body.position.y = damp(body.position.y, -.29 + breath * .007 - weight * lerp(.042, .088, runBlend) + walkBob - bracing * .17, dt, 16);
-    body.position.z = damp(body.position.z, -this.surge * .025 + Math.sin(gait * 2) * .012 * weight * front, dt, bodyRate);
-    body.rotation.x = damp(body.rotation.x, weight * front * lerp(-.055, -.22, runBlend) + bracing * (this.wallContact ? .41 : -.35), dt, bodyRate);
-    body.rotation.y = damp(body.rotation.y, -sideMotion * weight * .24 + pelvicTwist + sway * .05, dt, bodyRate);
-    body.rotation.z = damp(body.rotation.z, -pelvicList - bank * .14 - sideMotion * weight * .08 + sway * .024, dt, bodyRate);
-
-    // Counter-rotating upper spine absorbs pelvic twist & adds organic shoulder roll
-    torso.rotation.set(
-      damp(torso.rotation.x, bracing * -.14 + breath * .024 + weight * lerp(.02, .08, runBlend) * front, dt, bodyRate),
-      damp(torso.rotation.y, -pelvicTwist * 1.85 - sway * .045, dt, bodyRate),
-      damp(torso.rotation.z, pelvicList * 1.15 - sway * .028, dt, bodyRate),
-    );
-    // Stabilized head counters subtle bob/sway so gaze tracks smoothly ahead
-    head.rotation.x = damp(head.rotation.x, -pitch * .15 + bracing * .30 + breath * .022 - walkBob * .55, dt, 11);
-    head.rotation.y = damp(head.rotation.y, bank * -.26 + pelvicTwist * .55 + lookAround, dt, 11);
-    head.rotation.z = damp(head.rotation.z, -pelvicList * .45 + sway * .025, dt, 11);
-    this.inverseBody.copy(body.quaternion).invert();
-
-    const legRate = weight > .08 ? 24 : 13;
-    for (let index = 0; index < 2; index++) {
-      const side = index === 0 ? -1 : 1;
-      const arm = chaseArms[index];
-      const leg = legs[index];
-      const phase = (gait / TAU + index * .5) % 1;
-      const inStance = phase < stance;
-      const stanceFrac = inStance ? phase / stance : 0;
-      const swing = inStance ? 0 : clamp((phase - stance) / (1 - stance), 0, 1);
-
-      // Smoothly eased forward/backward foot trajectory matching actual ground speed during stance
-      const swingEase = swing * swing * (3 - 2 * swing);
-      const halfSpan = strideLength * stance * .5;
-      const travel = (inStance
-        ? lerp(halfSpan, -halfSpan, stanceFrac)
-        : lerp(-halfSpan, halfSpan, swingEase)) * weight;
-
-      // Natural asymmetric swing arc: quick toe clearance off push-off, gentle descent into heel-strike
-      const arc = Math.sin(swing * Math.PI);
-      const liftShape = (arc ** 1.35) * (1 + .22 * Math.sin(swing * TAU));
-      const stepHeight = inStance
-        ? -Math.sin(stanceFrac * Math.PI) * .012 * weight
-        : Math.max(0, liftShape) * lerp(.145, .36, runBlend) * weight;
-
-      const idleFootZ = (index === 0 ? -.045 : .035) * idle;
-      const footWidth = lerp(.126, .106, weight * (1 - Math.abs(sideMotion))) + .012 * idle;
-      const ankle = this.ankleTarget.set(
-        side * footWidth + sideMotion * travel,
-        FOOT_LEVEL + .062 + stepHeight,
-        -front * travel + idleFootZ,
-      );
-      ankle.sub(body.position).applyQuaternion(this.inverseBody);
-      ankle.x -= side * .102;
-      ankle.y += .004;
-      ankle.z -= .010;
-
-      // Soft-knee-cushion 2-bone IK prevents rigid mechanical knee-lock popping at full extension
-      const a = .445;
-      const b = .408;
-      const maxReach = a + b - .014;
-      const rawLen = ankle.length();
-      const softLen = rawLen > maxReach - .055
-        ? (maxReach - .055) + Math.tanh((rawLen - (maxReach - .055)) / .055) * .055
-        : rawLen;
-      const length = clamp(softLen, .22, maxReach);
-      const knee = Math.acos(clamp((length ** 2 - a ** 2 - b ** 2) / (2 * a * b), -1, 1));
-      const hip = Math.atan2(-ankle.z, Math.hypot(ankle.x, ankle.y)) + Math.acos(clamp((a ** 2 + length ** 2 - b ** 2) / (2 * a * length), -1, 1));
-      const hipRoll = Math.atan2(ankle.x, -ankle.y);
-
-      leg.thigh.rotation.x = damp(leg.thigh.rotation.x, hip, dt, legRate);
-      leg.thigh.rotation.y = damp(leg.thigh.rotation.y, side * (.04 * idle - .025 * weight), dt, legRate);
-      leg.thigh.rotation.z = damp(leg.thigh.rotation.z, hipRoll, dt, legRate);
-      leg.calf.rotation.x = damp(leg.calf.rotation.x, -knee, dt, legRate);
-
-      // Authentic heel-strike -> flat-foot -> push-off toe roll -> swing dorsiflexion
-      let footPitch;
-      if (inStance) {
-        const heelContact = (1 - ease(0, .18, stanceFrac)) * -.24;
-        const toeOff = ease(.68, 1, stanceFrac) * .36;
-        footPitch = heelContact + toeOff;
-      } else {
-        // Plantarflexed push-off release smoothly curling into dorsiflexed heel prep
-        footPitch = lerp(.34, -.22, swingEase) + Math.sin(swing * Math.PI) * .10;
-      }
-      const targetFootX = footPitch * weight * front - body.rotation.x - hip + knee;
-      const targetFootZ = -body.rotation.z - hipRoll;
-      leg.foot.rotation.x = damp(leg.foot.rotation.x, targetFootX, dt, legRate);
-      leg.foot.rotation.z = damp(leg.foot.rotation.z, targetFootZ, dt, legRate);
-
-      // Natural phase-lagged arm counter-swing with dynamic elbow flexion (bends forward, relaxes back)
-      const armPhase = phase * TAU - .24;
-      const armSwing = -Math.cos(armPhase) * weight * front;
-      const forwardBoost = Math.max(0, armSwing);
-      const idleArmDrift = (Math.sin(this.time * 1.35 + index * 1.9) * .032 + breath * .02) * idle;
-      const targetArmX = armSwing * lerp(.42, .88, runBlend) + bracing * 1.03 + .055 + idleArmDrift;
-      const targetArmY = side * (bracing * -.26 + .05 * idle - forwardBoost * lerp(.14, .26, runBlend));
-      const targetArmZ = side * (.115 + breath * .016 + weight * lerp(.035, .09, runBlend) + bracing * .34);
-      const targetElbow = .24 + (index === 0 ? .05 : 0) * idle
-        + weight * (lerp(.12, .88, runBlend) + forwardBoost * lerp(.36, .46, runBlend))
-        + bracing * .29;
-
-      arm.upper.rotation.x = damp(arm.upper.rotation.x, targetArmX, dt, 15);
-      arm.upper.rotation.y = damp(arm.upper.rotation.y, targetArmY, dt, 15);
-      arm.upper.rotation.z = damp(arm.upper.rotation.z, targetArmZ, dt, 15);
-      arm.fore.rotation.x = damp(arm.fore.rotation.x, clamp(targetElbow, .08, 1.82), dt, 15);
-    }
   }
 
   poseRagdollCrash(dt, progress, strength, phase, heightAboveSurface) {
