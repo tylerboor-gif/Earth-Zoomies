@@ -42,6 +42,7 @@ export class FlightPose {
     this.practice = 0;
     this.nextSlip = .9;
     this.paddle = 0;
+    this.flare = 0;
     this.tilt = new Spring();
     this.roll = new Spring();
     this.yaw = new Spring();
@@ -62,6 +63,8 @@ export class FlightPose {
     this.yaw = new Spring(this.euler.y);
     this.offset = [body.position.x, body.position.y, body.position.z].map(value => new Spring(value));
     this.age = fromGround ? 0 : .6;
+    // Every takeoff teaches him something.
+    if (fromGround) this.practice = Math.min(1, this.practice + .12);
     this.nextSlip = .55;
     this.active = true;
   }
@@ -81,26 +84,28 @@ export class FlightPose {
   }
 
   update(dt, time, state) {
-    const { speed, travelPitch, verticalSpeed, acceleration, turnRate, bank, braking, boosting, liftInput, mach, firstFlight } = state;
+    const { speed, travelPitch, verticalSpeed, acceleration, turnRate, bank, braking, boosting, liftInput, mach, firstFlight, height = Infinity } = state;
     if (!this.active) this.begin(firstFlight);
     if (dt <= 0) return;
     const { body, torso, head, chaseArms, legs, extra } = this.suit;
     this.age += dt;
     this.practice = Math.min(1, this.practice + dt / 300);
 
-    const sure = ease(35, 235, speed);
+    const sure = ease(24, 150, speed);
     this.confidence += (sure - this.confidence) * (1 - Math.exp(-dt * 2.2));
     const nerve = (1 - this.confidence) * (1 - .45 * this.practice);
     const hover = 1 - ease(9, 48, speed);
     const boost = ease(190, 400, speed) * (boosting ? 1 : .55 + .45 * ease(500, 800, speed));
-    const cruise = ease(85, 235, speed) * (1 - boost);
+    const cruise = ease(62, 148, speed) * (1 - boost);
     const learn = Math.max(0, 1 - hover - boost - cruise);
     const blend = [hover, learn, cruise, boost];
     const total = hover + learn + cruise + boost;
     for (let i = 0; i < 4; i++) blend[i] /= total;
     const launch = 1 - ease(.22, .62, this.age);
-    const panic = ease(.30, .55, this.age) * (1 - ease(1.0, 2.3, this.age));
-    const brake = braking ? clamp(speed / 40, 0, 1) : 0;
+    const panic = ease(.30, .55, this.age) * (1 - ease(1.0, 2.3, this.age)) * (1 - .85 * this.practice);
+    // Coming down slowly he sits back and reaches for the ground with his feet.
+    this.flare += ((1 - ease(1.5, 9, height)) * ease(1, 4, -verticalSpeed) * (1 - ease(30, 60, speed)) - this.flare) * (1 - Math.exp(-dt * 7));
+    const brake = Math.max(braking ? clamp(speed / 40, 0, 1) : 0, this.flare * .62);
 
     // He loses his balance now and then, then overcorrects the other way.
     this.nextSlip -= dt;
