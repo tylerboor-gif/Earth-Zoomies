@@ -63,7 +63,7 @@ function vine(seed, cards) {
 export function plantTrees(parent, mats, quality, plan) {
   const yard = new Yard(parent, 'Trees of Rhodes', quality), { low } = yard
   const leaf = options => leafTexture({ size: 13, count: 260, ...options }), made = [leaf({ hue: 74, spread: 16, saturation: 13, light: 34, narrow: .26, seed: 3 }), leaf({ hue: 84, spread: 20, saturation: 30, light: 23, narrow: .15, size: 19, seed: 5 }), leaf({ hue: 98, spread: 18, saturation: 24, light: 17, narrow: .3, size: 12, seed: 7 }), leaf({ hue: 76, spread: 24, saturation: 38, light: 27, seed: 11 }), leaf({ hue: 82, spread: 30, saturation: 24, light: 27, narrow: .3, size: 10, seed: 13 })]
-  const [silver, needle, dark, green, dusty] = made.map((map, i) => foliageMaterial(map, { sway: [.14, .10, .10, .14, .08][i], through: [.45, .35, .2, .6, .4][i] }))
+  const [silver, needle, dark, green, dusty] = made.map((map, i) => foliageMaterial(map, { color: i === 2 ? '#cfc9a8' : '#ffffff', sway: [.14, .10, .10, .14, .08][i], through: [.45, .35, .2, .6, .4][i] }))
   const rows = list => list.map(([x, y, z, s, yaw]) => [x, y, z, s, s * (.92 + ((x * 7.3 + z) % 1 + 1) % 1 * .2), s, yaw])
   const grove = (list, kinds, material, name, { reach = [62, 230], tints = null } = {}) => kinds.forEach((kind, k) => {
     const mine = rows(list.filter((_, i) => i % kinds.length === k)); if (!mine.length) return

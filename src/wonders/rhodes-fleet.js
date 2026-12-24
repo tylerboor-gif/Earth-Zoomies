@@ -31,16 +31,16 @@ export function createFleet(group, mats, low) {
 
   // ---- under sail or oars beyond the moles: [middle x, middle z, half width, half depth, speed, phase, size]
   const routes = [[-150, -170, 105, 46, .026, .4, 1.75], [190, -190, 110, 60, -.022, 2.3, 1.85], [60, -420, 260, 80, .012, 1.2, 1.9], [-330, -330, 120, 120, -.018, 4.0, 1.8], [360, -420, 130, 90, .016, 5.2, 1.8], [-120, -640, 300, 90, .010, 3.1, 1.9]].slice(0, low ? 4 : 6)
-  const hulls = flock(joined(built.ships[0], n => kind(n) !== 'sail'), routes.length, 'Triremes under sail', false), cloths = [0, 1, 2].map(k => flock(joined(built.ships[k], n => kind(n) === 'sail'), Math.ceil(routes.length / 3), 'Sails', false))
+  const hulls = flock(joined(built.ships[0], n => kind(n) !== 'sail'), routes.length, 'Triremes under sail', false), cloths = [0, 1, 2].map(k => flock(joined(built.ships[k], n => kind(n) === 'sail'), routes.filter((_, i) => i % 3 === k).length, 'Sails', false))
   routes.forEach((r, i) => moving.push({ meshes: hulls, i, r }, { meshes: cloths[i % 3], i: Math.floor(i / 3), r }))
   // ---- moored stern to the quay, or along the inner side of the moles
-  const berths = [[-78, 60, 0], [-64, 60, .04], [-50, 60, -.03], [-36, 60, .02], [77.5, 24, 1.57 * 0], [-76.5, 24, Math.PI]].map(([x, z, yaw]) => [x, 0, z, 1.65, yaw + Math.PI])
+  const berths = [[-73, 60, 0], [-58.4, 60, .02], [-44, 60, -.02], [-29.6, 60, .01], [76.5, 32, 0], [-76.5, 22, Math.PI]].map(([x, z, yaw]) => [x, 0, z, 1.65, yaw + Math.PI])
   const tied = flock(joined(built.ships[0], n => !['sail', 'wake', 'oar'].includes(kind(n))), berths.length, 'Moored triremes'); berths.forEach((b, i) => moving.push({ meshes: tied, i, berth: b, phase: i * 1.7 }))
   // ---- hauled up in the sheds, without masts
   const dry = flock(joined(built.ships[0], n => kind(n) === 'hull'), SHEDS.count, 'Triremes in the sheds'); for (let i = 0; i < SHEDS.count; i++) place(dry, i, [SHEDS.x + i * SHEDS.step, 3.9, 96.5, 1.62, Math.PI], -.035); still.push(...dry)
   // ---- fishing boats
   const spots = Array.from({ length: low ? 9 : 18 }, (_, i) => [i % 2 ? 24 + (i * 7.7) % 60 : -(22 + (i * 11.3) % 62), 0, 74 - ((i * 5.3) % 9) - (i % 5 === 0 ? 22 : 0), 1.25 + (i % 3) * .15, i * 1.9]).filter(([x, , z]) => !(x < -28 && z > 44))
-  ;[0, 1, 2].forEach(k => { const mine = spots.filter((_, i) => i % 3 === k); if (!mine.length) return; const meshes = flock(joined(skiffs[k], () => true), mine.length, 'Fishing boats'); mine.forEach((b, i) => moving.push({ meshes, i, berth: b, phase: i * 2.3 + k })) })
+  ;[0, 1, 2].forEach(k => { const mine = spots.filter((_, i) => i % 3 === k); if (!mine.length) return; const meshes = flock(joined(skiffs[k], () => true), mine.length, 'Fishing boats', false); mine.forEach((b, i) => moving.push({ meshes, i, berth: b, phase: i * 2.3 + k })) })
   for (const m of still) m.computeBoundingSphere()
   return {
     update(time) {

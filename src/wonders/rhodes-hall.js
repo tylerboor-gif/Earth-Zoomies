@@ -38,8 +38,8 @@ export function createHall(parent, mats, quality) {
 
   // ---- floor of polished marble with a dark border and a lighter carpet of squares up the middle
   pave(polished, { left: -cella.half, right: cella.half, back: cella.z0 - .8, front: z1, y: F + .06, slab: 2.6 })
-  for (const s of [-1, 1]) { deep.push(box(.5, .06, 32, s * 7.4, F + .05, 207)); thin.push(box(.10, .07, 32, s * 7.0, F + .05, 207), box(.10, .07, 32, s * 7.8, F + .05, 207)) }
-  for (let i = 0; i < 6; i++) { deep.push(lathe([[1.9, .0], [1.9, .075], [2.35, .075], [2.35, 0]], 40).translate(0, F + .015, 196 + i * 4.7)); thin.push(sunburst(1.5, 12).rotateX(-Math.PI / 2).scale(1, .10, 1).translate(0, F + .05, 196 + i * 4.7)) }
+  for (const s of [-1, 1]) { deep.push(box(.5, .06, 32, s * 7.4, F + .08, 207)); thin.push(box(.10, .07, 32, s * 7.0, F + .08, 207), box(.10, .07, 32, s * 7.8, F + .08, 207)) }
+  for (let i = 0; i < 6; i++) { deep.push(lathe([[1.9, .0], [1.9, .075], [2.35, .075], [2.35, 0]], 40).translate(0, F + .06, 196 + i * 4.7)); thin.push(sunburst(1.5, 12).rotateX(-Math.PI / 2).scale(1, .10, 1).translate(0, F + .10, 196 + i * 4.7)) }
 
   // ---- walls: a dark foot, painted panels, a frieze of waves, plain marble, and a band of blue under the ceiling
   for (const s of [-1, 1]) windowedWall(room, s * cella.half, -s, z0, z1, ceiling)
@@ -128,10 +128,10 @@ export function createHall(parent, mats, quality) {
   const S = 2.75, team = [[-4.55, 'horsea', 231.8], [-1.55, 'horseb', 231.2], [1.55, 'horsea', 231.2], [4.55, 'horseb', 231.8]]
   const ready = Promise.all([loadFigures('mausoleum'), loadFigures('rhodes')]).then(([beasts, ours]) => {
     for (const name of ['horsea', 'horseb']) { const at = team.filter(t => t[1] === name).map(([x, , z]) => [x, C + .1, z, S, S, S, Math.PI]); yard.figures(beasts[`${name}_body`], mats.giltCarved, at, 'Horses of the sun', { within: 60, cells: 70 }); yard.figures(beasts[`${name}_gear`], mats.leaves, at, 'Harness', { within: 60, cells: 60, shadow: false }) }
-    const god = [[0, deck + .1, cz - .1, 2.85, 2.85, 2.85, Math.PI]]
+    const god = [[0, deck + .1, cz - .1, 3.5, 3.5, 3.5, Math.PI]]
     yard.figures(ours.driver_skin, mats.giltCarved, god, 'Helios', { within: 70, cells: 90 }); yard.figures(ours.driver_robe, mats.godRobe, god, 'His robe', { within: 70, cells: 80 }); yard.figures(ours.driver_gold, mats.giltCarved, god, 'His crown', { within: 70, cells: 90 })
     // reins from his two hands to the bits
-    const reins = []; for (const [x, , z] of team) for (const e of [-1, 1]) { const hand = [Math.sign(x) * 1.2, deck + 5.15, cz - 1.85]; reins.push(tube([hand, [(hand[0] + x) / 2, deck + 3.6, 236], [x + e * .4, C + 5.0, z - 1.6], [x + e * .32, C + 5.25, z - 3.55]], .045, 22, 4)) }
+    const reins = []; for (const [x, , z] of team) for (const e of [-1, 1]) { const hand = [Math.sign(x) * 1.47, deck + 6.4, cz - 2.2]; reins.push(tube([hand, [(hand[0] + x) / 2, deck + 4.4, 236], [x + e * .4, C + 5.0, z - 1.6], [x + e * .32, C + 5.25, z - 3.55]], .045, 22, 4)) }
     yard.put(merge(reins), mats.leaves, 'Reins'); yard.update(yard.eye ?? V(0, 40, -170))
   })
   return { yard, ready, update(time, eye) { yard.eye = eye.clone(); flames.forEach((f, i) => { f.update(time); f.mesh.visible = Math.hypot(eye.x - BOWLS[i][0], eye.z - BOWLS[i][2]) < 190 }); yard.update(eye) } }

@@ -198,7 +198,7 @@ const slab = (x0, x1, z0, z1, bottom, top) => { if (x1 > x0 && z1 > z0) add((x0 
   slab(-column.x, column.x, column.z0, column.z1, ceiling, beam.top)
   for (let i = 0; i < 12; i++) { const y0 = beam.top + (roof.ridge - beam.top) * i / 12, half = roof.halfX * (1 - (i + .5) / 12); slab(-half, half, roof.z0, roof.z1, y0, y0 + (roof.ridge - beam.top) / 12) }
   // the god, his car and his four horses
-  slab(-car.halfX, car.halfX, car.z0, car.z1, floor, car.top); add(0, 240.4, 2.2, 2.4, car.top, car.top + 4.6); add(0, 240, 1.1, 1, car.top + 4, car.top + 10.2)
+  slab(-car.halfX, car.halfX, car.z0, car.z1, floor, car.top); add(0, 240.4, 2.2, 2.4, car.top, car.top + 4.6); add(0, 240, 1.1, 1, car.top + 4, car.top + 12)
   for (const x of [-4.6, -1.6, 1.6, 4.6]) { add(x, 231.4, .9, 3, car.top + 1.6, car.top + 5); add(x, 227.8, .6, 1.2, car.top + 3, car.top + 7.2) }
   for (const [x, y, z] of BOWLS) add(x, z, .8, .8, z > 176 ? floor : TERRACE.top, y); for (const [x, y, z] of TRIPODS) add(x, z, .8, .8, mole.top, y)
 

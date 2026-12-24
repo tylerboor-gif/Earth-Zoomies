@@ -171,8 +171,8 @@ export class RhodesRealm {
     this.inverse = Matrix4.inverseTransformation(Transforms.eastNorthUpToFixedFrame(Cartesian3.fromDegrees(RHODES.lon, RHODES.lat, RHODES.base)), new Matrix4())
     this.vector = new Cartesian3()
     this.pipeline = this.isSoftwareGl ? null : new WonderPipeline(this.renderer, this.scene, this.camera, {
-      sun: SUN, air: HAZE, sunAir: [1.0, .80, .56], density: .00062, falloff: .011,
-      mist: .0016, mistTop: 18, shafts: .22, ao: 4, bloom: .20, grade: { uContrast: .55, uSaturation: 1.16 }, room: hallAir(SUN),
+      sun: SUN, air: HAZE, sunAir: [.80, .66, .49], density: .00052, falloff: .011,
+      mist: .0012, mistTop: 18, shafts: .13, ao: 4, bloom: .20, grade: { uContrast: .55, uSaturation: 1.16 }, room: hallAir(SUN),
     })
     this.lastTime = 0
     this.setQuality(quality)
@@ -222,7 +222,7 @@ export class RhodesRealm {
     this.sun.update(camera, dt)
     // the eye opens in the hall, which can be seen only from inside or through its door and windows
     const { cella, floor, ceiling } = TEMPLE, inside = Math.abs(eye.x) < cella.half && eye.z > cella.z0 && eye.z < cella.z1 && eye.y > floor - 1 && eye.y < ceiling
-    this.hall.yard.group.visible = inside || Math.hypot(eye.x, eye.y - 30, eye.z - 224) < 75 || eye.z < cella.z0 && eye.z > -120 && Math.abs(eye.x) < 9 + (cella.z0 - eye.z) * .55 && eye.y < 90
+    this.hall.yard.group.visible = inside || Math.hypot(eye.x, eye.y - 30, eye.z - 224) < 110 || eye.z > cella.z1 && eye.z < 480 && Math.abs(eye.x) < 9 + (eye.z - cella.z1) * .55 || eye.z < cella.z0 && eye.z > -120 && Math.abs(eye.x) < 9 + (cella.z0 - eye.z) * .55 && eye.y < 90
     this.renderer.toneMappingExposure += ((inside ? 1.55 : 1.05) - this.renderer.toneMappingExposure) * Math.min(1, dt * 1.6)
   }
 
