@@ -33,9 +33,10 @@ import { GoogleScenery } from './google-scenery.js'
 import { PhotoDistricts } from './photo-world.js'
 import { RealPlaces } from './real-places.js'
 import { createGroundDetail } from './ground-detail.js'
-import { createContactShadows } from './contact-shadows.js'
+import { Daylight } from './daylight.js'
+import { Picture } from './picture.js'
 import { levelTile } from './level-ground.js'
-import { PictureLadder } from './picture-ladder.js'
+import { FINEST, PLAINEST, PictureLadder } from './picture-ladder.js'
 import { BabylonRealm } from './wonders/babylon-realm.js'
 import { BABYLON, RETURN_GATE, babylonApproach, babylonLocal, babylonPosition, crossGate, gardenFloor, resolveGarden, traceGarden } from './wonders/babylon-layout.js'
 import { PharosRealm } from './wonders/pharos-realm.js'
@@ -81,6 +82,8 @@ const EUPHRATES_LEVEL = -.75
 const MAX_MERCATOR_LAT = Math.atan(Math.sinh(Math.PI))
 // How far shadows reach, by height above ground. Low down a shorter reach makes them finer and cheaper.
 const SHADOW_REACH = [[70, 600], [260, 950], [Infinity, 1500]]
+// Nothing of the outdoor picture is worth its cost from higher up than this.
+const PICTURE_BELOW = 30000
 const SUNLIGHT = new Cartesian3(Math.sin(4.3284) * Math.cos(.5934) * -1, Math.cos(4.3284) * Math.cos(.5934) * -1, -Math.sin(.5934))
 const QUALITY = {
   low: { resolution: 0.78, error: 3.6, cache: 130 },
@@ -394,13 +397,15 @@ export class EarthWorld {
       contextOptions: { webgl: { alpha: false, antialias: false, powerPreference: 'high-performance' } },
     })
     this.scene = this.viewer.scene
-    this.contactShadows = this.scene.postProcessStages.add(createContactShadows())
-    this.contactShadows.enabled = false
+    this.daylight = new Daylight(this.scene)
+    this.picture = new Picture(this.scene, this.daylight)
+    this.picture.stage.enabled = false
+    this.sunward = Cartesian3.negate(SUNLIGHT, new Cartesian3())
     this.scene.screenSpaceCameraController.enableInputs = false
     this.scene.globe.enableLighting = false
     // One low sun for everything, always in the same corner of the player's own sky.
     this.scene.light = new DirectionalLight({ direction: new Cartesian3(0, 0, -1) })
-    Object.assign(this.scene.shadowMap, { maximumDistance: SHADOW_REACH.at(-1)[1], darkness: .58, fadingEnabled: false, softShadows: true, size: 2048 })
+    Object.assign(this.scene.shadowMap, { maximumDistance: SHADOW_REACH.at(-1)[1], darkness: .52, fadingEnabled: false, softShadows: true, size: 2048 })
     // The shaders already know which walls face the sun, and only need the cast shadows.
     Object.assign(this.scene.shadowMap._primitiveBias, { normalShading: false, normalOffsetScale: 1.2, depthBias: .00025 })
     this.scene.highDynamicRange = false
@@ -417,13 +422,13 @@ export class EarthWorld {
     this.scene.moon.show = false
     this.viewer.useBrowserRecommendedResolution = true
     this.addressAerial = new AddressAerial(this.viewer.imageryLayers)
-    this.places = new RealPlaces(this.scene, this.addressAerial)
+    this.places = new RealPlaces(this.scene, this.addressAerial, this.daylight)
     this.terrainTiles = new TerrariumTiles(this.places)
     this.google = new GoogleScenery(this.scene, container, onGoogleScenery)
     this.googleDisplayed = false
     this.nextCollisionHeight = 0
     this.terrain = this.terrainTiles.provider(() => this.scene.requestRender())
-    this.buildings = new CityBuildings(this.scene, (x, y, level) => this.terrainTiles.samplerForTile(x, y, level), this.addressAerial)
+    this.buildings = new CityBuildings(this.scene, (x, y, level) => this.terrainTiles.samplerForTile(x, y, level), this.addressAerial, this.daylight)
     this.photographs = new PhotoDistricts(this.scene, regions => this.buildings.setPhotoCoverage(regions))
     this.terrainDetail = createGroundDetail()
     this.chaseCamera = new ChaseCamera()
@@ -555,14 +560,18 @@ export class EarthWorld {
   }
 
   applyPicture() {
-    const { scale, samples } = this.balanceResolution ? this.ladder.current
-      : this.quality === 'high' ? { scale: Math.min(1.5, Math.max(1, window.devicePixelRatio || 1)), samples: 4 }
-        : { scale: QUALITY.low.resolution, samples: 1 }
-    this.viewer.resolutionScale = scale
-    this.scene.msaaSamples = samples
+    const step = this.balanceResolution ? this.ladder.current
+      : this.quality === 'high' ? { ...FINEST, scale: Math.min(1.5, Math.max(1, window.devicePixelRatio || 1)) }
+        : { ...PLAINEST, scale: QUALITY.low.resolution }
+    this.viewer.resolutionScale = step.scale
+    this.scene.msaaSamples = step.samples
+    this.rich = step.rich
+    this.daylight.softness = step.soft
+    if (this.scene.shadowMap.size !== step.shadow) this.scene.shadowMap.size = step.shadow
   }
 
   orbit(elapsed) {
+    this.picture.stage.enabled = false
     const clientWidth = this.container.clientWidth || this.scene.canvas.clientWidth
     const clientHeight = this.container.clientHeight || this.scene.canvas.clientHeight
     const aspect = clientWidth / Math.max(1, clientHeight)
@@ -1414,9 +1423,48 @@ export class EarthWorld {
     // A step up happens a little higher than the step down, so that hovering between two never flickers.
     const reach = SHADOW_REACH.find(([below]) => height < below)[1], { shadowMap } = this.scene
     if (reach > shadowMap.maximumDistance || SHADOW_REACH.find(([below]) => height < below * .8)[1] < shadowMap.maximumDistance) shadowMap.maximumDistance = reach
-    this.buildings.layer.shadowReach = on ? shadowMap.maximumDistance : 0
+    this.shadowReach = on ? shadowMap.maximumDistance : 0
     Transforms.eastNorthUpToFixedFrame(Cartesian3.fromDegrees(lon, lat, 0, Ellipsoid.WGS84, this.sunSpot ??= new Cartesian3()), Ellipsoid.WGS84, this.sunFrame ??= new Matrix4())
     Matrix4.multiplyByPointAsVector(this.sunFrame, SUNLIGHT, this.scene.light.direction)
+  }
+
+  /** One when the flyer stands in the sun, zero when a building is in the way. */
+  sunShare({ lat, lon, altitude, ground }) {
+    if (this.realm || this.google.active || altitude - ground > 500) return 1
+    const now = performance.now()
+    if (now < (this.nextSunTrace ?? 0)) return this.sunSeen
+    this.nextSunTrace = now + 90
+    const reach = 260, { x, y, z } = this.sunward
+    const north = y * reach / 111195, east = x * reach / (111195 * Math.max(.05, Math.cos(CesiumMath.toRadians(lat))))
+    const from = { lat, lon, altitude: altitude + 1.1 }
+    this.sunSeen = this.buildings.trace(from, { lat: lat + north, lon: lon + east, altitude: from.altitude + z * reach }) ? 0 : 1
+    return this.sunSeen
+  }
+
+  /** Once the camera stands where this frame is seen from: sun, clouds, the flyer's shadow and the finishing of the picture. */
+  shareLight(flight, height, firstPerson, dt) {
+    const { daylight, picture, scene } = this
+    const seen = Cartographic.fromCartesian(this.eye, Ellipsoid.WGS84, this.cameraEyeCarto)
+    daylight.upload(scene.context)
+    picture.stage.enabled = !this.google.active && height < PICTURE_BELOW
+    daylight.update({
+      lat: CesiumMath.toDegrees(seen.latitude), lon: CesiumMath.toDegrees(seen.longitude), ground: flight.ground, height: seen.height,
+      dt, reach: this.shadowReach, volume: this.rich >= 2 && picture.stage.enabled,
+    })
+    if (firstPerson || height > 400 || this.google.active) daylight.setPilot()
+    else {
+      // He stands upright on the ground and lies along his path in the air.
+      const eye = Matrix4.multiplyByPoint(Matrix4.inverseTransformation(this.frame, this.inverseFrame), this.eye, this.pilotOffset ??= new Cartesian3())
+      const flat = flight.mode === 'flight' ? fadeBetween(4, 26, flight.speed) : flight.mode === 'crash' ? .9 : 0
+      const way = flight.travelHeading ?? flight.heading, rise = flight.mode === 'flight' ? flight.travelPitch ?? 0 : 0
+      const axis = Cartesian3.fromElements(Math.sin(way) * Math.cos(rise) * flat, Math.cos(way) * Math.cos(rise) * flat,
+        1 - flat + Math.sin(rise) * flat, this.pilotAxis ??= new Cartesian3())
+      if (Cartesian3.magnitudeSquared(axis) < .01) axis.z = 1
+      Cartesian3.normalize(axis, axis)
+      const middle = flight.mode === 'crash' ? .35 : .95
+      daylight.setPilot(Cartesian3.fromElements(-eye.x, -eye.y, middle - eye.z, eye), axis)
+    }
+    picture.update({ level: this.rich, sun: this.sunward, frame: this.sunFrame, height: seen.height })
   }
 
   updateOutdoorScenery(flight, height) {
@@ -1427,8 +1475,6 @@ export class EarthWorld {
     }
     const { lat, lon, altitude } = flight
     this.terrainTiles.prioritize(lat, lon, height)
-    const shadowHeadroom = this.quality === 'high' || (this.balanceResolution && this.ladder.calm)
-    this.contactShadows.enabled = !this.google.active && height < 240 && shadowHeadroom
     this.places.update(lat, lon, height, !this.google.active, flight.speed)
     this.matchPlaceLight(this.places.visible)
     // The hidden globe under a prepared place is coarser, so it must not push the camera up.
@@ -1665,6 +1711,7 @@ export class EarthWorld {
     }
     if (!this.realm) {
       this.scene.camera.setView({ destination: this.eye, orientation: { direction: this.direction, up: this.rolledUp } })
+      this.shareLight(flight, height, firstPerson, dt)
     }
     const verticalFovDeg = !this.realm && this.google.isMaps3D
       ? CesiumMath.clamp(CesiumMath.toDegrees(frustum.fovy), 18, 78)
@@ -1772,6 +1819,8 @@ export class EarthWorld {
     this.addressAerial.destroy()
     this.photographs.dispose()
     this.places.clear()
+    this.picture.destroy()
+    this.daylight.destroy()
     this.buildings.dispose()
     this.terrainDetail.destroy()
     this.viewer.destroy()

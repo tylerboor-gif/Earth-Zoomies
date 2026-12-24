@@ -12,13 +12,13 @@ uniform float u_detail;
 // towers keep their tone without shimmering.
 float barAt(float offset, float reach, float pixel, float period) {
   float sharp = clamp((reach - abs(offset)) / pixel + .5, 0.0, 1.0);
-  return mix(sharp, clamp(2.0 * reach / period, 0.0, 1.0), smoothstep(.45, 1.1, pixel / period));
+  return mix(sharp, clamp(2.0 * reach / period, 0.0, 1.0), smoothstep(.20, .60, pixel / period));
 }
 float roomHash(vec2 p) { return fract(sin(dot(p, vec2(41.31, 289.17))) * 7351.317); }
 
 // What stands across the street, for the glass to mirror: a row of buildings under the sky.
 vec3 mirrored(vec3 ray, vec3 n, vec3 along, vec2 at, float tall) {
-  vec3 sky = mix(vec3(.62, .72, .84), vec3(.12, .27, .55), smoothstep(-.02, .6, ray.z));
+  vec3 sky = skyAt(ray, u_sun);
   if (u_detail > .5) {
     float cloud = tileGrain(ray.xy / max(ray.z + .25, .1) * 2.6 + 40.0) * .6 + tileGrain(ray.xy / max(ray.z + .25, .1) * 6.1) * .4;
     sky = mix(sky, vec3(.86, .88, .92), smoothstep(.52, .80, cloud) * .65);
@@ -61,7 +61,7 @@ vec3 roomBehind(vec2 at, vec3 look, vec2 low, vec2 high, float deep, float id, f
   return paint * .5 * fall;
 }
 
-vec3 cityFront(vec3 base, vec2 uv, float seed, int family, float g, int flags, vec3 n, vec3 toEye, float range, float shine) {
+vec3 cityFront(vec3 base, vec2 uv, float seed, int family, float g, int flags, vec3 n, vec3 toEye, float range, float reach) {
   int role = flags & 3;
   bool attic = (flags & 4) != 0, shops = (flags & 8) != 0;
   int variant = flags >> 4;
@@ -437,7 +437,8 @@ vec3 cityFront(vec3 base, vec2 uv, float seed, int family, float g, int flags, v
     float sideSun = clamp((hole.x - abs(sideSpot.x)) / softness.x + .5, 0.0, 1.0) * clamp((hole.y - abs(sideSpot.y)) / softness.y + .5, 0.0, 1.0);
     // Where a pixel is wider than the hole is deep, use the share that is in shade.
     float blurred = smoothstep(deep * .7, deep * 2.0, fine);
-    sunIn = mix(sunIn, clamp(1.0 - deep * abs(shade.y) / min(hole.y, storey) * .5 - deep * abs(shade.x) / min(hole.x, bay) * .5, .15, 1.0), blurred);
+    sideSun *= reach;
+    sunIn = mix(sunIn, clamp(1.0 - deep * abs(shade.y) / min(hole.y, storey) * .5 - deep * abs(shade.x) / min(hole.x, bay) * .5, .15, 1.0), blurred) * reach;
 
     // Each pane hangs a little differently, so a tower never mirrors one smooth picture.
     vec2 tilt = (vec2(roomHash(cell + 5.0), roomHash(cell + 11.0)) - .5) * (family == 4 || family == 3 || family == 5 ? .022 : .05);
@@ -466,13 +467,13 @@ vec3 cityFront(vec3 base, vec2 uv, float seed, int family, float g, int flags, v
       float height = family == 7 ? 1.05 : .95, foot = p.y + hole.y;
       bool there = family == 7 || family == 10 || level == 1.0 || level == floors - 2.0 || vary > .7;
       if (there && foot < height + .1) {
-        vec3 iron = vec3(.012, .013, .014) * (skyLight(n, 1.0) + SUN_COLOUR * max(facing, 0.0));
+        vec3 iron = vec3(.012, .013, .014) * (skyLight(n, 1.0) + SUN_COLOUR * max(facing, 0.0) * reach);
         float hand = barAt(foot - height, .035, pixel.y, 99.0);
         if (family == 7 && vary < .55) {
           // Glass balustrade.
           float sheet = step(foot, height);
           seen = mix(seen, seen * vec3(.62, .70, .70) + seenIn * (.10 + .8 * glance), sheet * .85);
-          seen = mix(seen, vec3(.22) * (skyLight(n, 1.0) + SUN_COLOUR * max(facing, 0.0)), hand);
+          seen = mix(seen, vec3(.22) * (skyLight(n, 1.0) + SUN_COLOUR * max(facing, 0.0) * reach), hand);
         } else {
           float rods = barAt((fract(p.x / .12) - .5) * .12, .011, pixel.x, .12) * step(foot, height);
           float scroll = family == 7 ? 0.0 : barAt(abs(length(vec2((fract(p.x / .24) - .5) * .24, foot - height * .5)) - .10), .012, max(pixel.x, pixel.y), .24) * step(abs(foot - height * .5), .16);
@@ -492,7 +493,7 @@ vec3 cityFront(vec3 base, vec2 uv, float seed, int family, float g, int flags, v
   if (skin == 3 && (crown || role == 2)) colour = mix(frame, base, .5) * .8;
   // Canyons between towers get less sky lower down.
   float canyon = mix(.66, 1.0, smoothstep(0.0, 30.0, uv.y + (g > 0.0 ? 0.0 : 30.0)));
-  float direct = max(facing, shine);
+  float direct = max(facing, 0.0) * reach;
   vec3 lit = pow(max(colour, 0.0), vec3(2.2)) * .82 * (SUN_COLOUR * direct + skyLight(n, canyon) * 1.15);
   return mix(lit, glow * mix(canyon, 1.0, .5), gloss);
 }

@@ -49,7 +49,8 @@ function cornersOf(context, { vertices, indices }) {
 
 /** Draws the street tiles in the same local metres, light and air as the living ground. */
 export class StreetLayer {
-  constructor(sun, photos) {
+  constructor(sun, photos, daylight) {
+    this.daylight = daylight
     this.photos = photos
     this.show = false
     this.sun = sun
@@ -57,11 +58,9 @@ export class StreetLayer {
     this.photoRegions = Array.from({ length: 3 }, () => Array.from({ length: 4 }, () => new Cartesian4()))
     // A prepared place paints its own roads on its surveyed ground.
     this.paved = new Cartesian4()
-    this.shadowReach = 0
     this.fineReach = FINE_REACH
     // 0 leaves out the rooms behind the windows and the clouds in the glass.
     this.detail = 1
-    this.clock = performance.now()
   }
 
   add(tile) {
@@ -101,12 +100,12 @@ export class StreetLayer {
     const degree = degreeMetres(lat)
     const command = options => new DrawCommand({
       owner: this, vertexArray, primitiveType: PrimitiveType.TRIANGLES, modelMatrix: frame, shaderProgram: this.program,
-      renderState: this.state, pass: Pass.OPAQUE, cull: true, occlude: false, receiveShadows: true, uniformMap, ...options,
+      renderState: this.state, pass: Pass.OPAQUE, cull: true, occlude: false, uniformMap, ...options,
     })
     const uniformMap = {
       u_place: () => draw.place, u_curve: () => draw.curve, u_sun: () => this.sun, u_camera: () => draw.camera,
-      u_detail: () => this.detail, u_time: () => (performance.now() - this.clock) / 1000, u_live: () => 1, u_hole: () => nothing,
-      u_ground: () => draw.ground, u_shadows: () => this.shadowReach,
+      u_detail: () => this.detail, u_time: () => this.daylight.time, u_live: () => 1, u_hole: () => nothing,
+      u_ground: () => draw.ground, ...this.daylight.uniforms(context),
       u_surfaces: () => this.surfaces ?? context.defaultTexture,
       u_signs: () => draw.signs ?? context.defaultTexture,
       u_paved: () => this.paved, u_photoA: () => this.photoRegions[0], u_photoB: () => this.photoRegions[1], u_photoC: () => this.photoRegions[2],

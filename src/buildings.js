@@ -123,10 +123,10 @@ function intersectWall(building, ax, ay, bx, by, z0, z1, best) {
 }
 
 export class CityBuildings {
-  constructor(scene, loadGroundSampler, photos) {
+  constructor(scene, loadGroundSampler, photos, daylight) {
     this.scene = scene
     this.loadGroundSampler = loadGroundSampler
-    this.layer = scene.primitives.add(new StreetLayer(SUN, photos))
+    this.layer = scene.primitives.add(new StreetLayer(SUN, photos, daylight))
     this.credit = new Credit(BUILDING_CREDIT, true)
     this.coverageKey = ''
     this.config = QUALITY.balanced

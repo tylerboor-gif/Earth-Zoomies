@@ -1,5 +1,6 @@
 import { facadeShared } from './facade-shaders.js'
 import { signShared } from './sign-shaders.js'
+import { sunShared } from '../daylight.js'
 import { airShared, shared, vertexShared } from '../real-place-shaders.js'
 import { streetShared } from './street-shaders.js'
 
@@ -26,7 +27,6 @@ flat out ivec2 v_kind;
 flat out ivec2 v_extra;
 flat out vec2 v_size;
 out float v_view;
-out vec3 v_normalEC;
 flat out vec4 v_roof;
 uniform vec2 u_airReady;
 uniform vec4 u_airMidFit;
@@ -55,7 +55,6 @@ void main() {
   v_st = st;
   v_tint = tint;
   v_facing = (facing.xyz * 255.0 - 128.0) / 127.0;
-  v_normalEC = czm_normal * v_facing;
   v_kind = ivec2(kind.xy);
   // Lane count or depth, and the family or street style.
   v_extra = ivec2(kind.zw);
@@ -84,9 +83,8 @@ void main() {
     v_place += ray / range * min(range * .2, .03 + range * .004);
   }
   gl_Position = hidden ? vec4(2.0, 2.0, 2.0, 1.0) : project(v_place);
-}`, `${shared}${airShared}${signShared}
+}`, `${shared}${airShared}${sunShared}${signShared}
 uniform sampler2D u_surfaces;
-uniform float u_shadows;
 in vec3 v_place;
 flat in vec4 v_roof;
 in vec2 v_st;
@@ -96,8 +94,6 @@ flat in ivec2 v_kind;
 flat in ivec2 v_extra;
 flat in vec2 v_size;
 in float v_view;
-// Cesium's shadows look for this one by name.
-in vec3 v_normalEC;
 
 float surfaceNoise(vec2 cell) {
     return fract(52.9829189 * fract(dot(cell, vec2(0.06711056, 0.00583715))));
@@ -515,17 +511,16 @@ void main() {
   }
   vec3 albedo = linear(look.colour) * (kind < 20 ? .80 : .88);
   float facing = max(dot(n, u_sun), 0.0);
-  // Where the shadow map draws, it darkens walls that face away, so they must not go dark twice.
-  float floor_ = u_shadows > 0.0 && kind < 20 ? .36 * (1.0 - smoothstep(u_shadows * .7, u_shadows, range)) : 0.0;
-  vec3 lit = albedo * (SUN_COLOUR * max(facing, floor_) + skyLight(n, open) * 1.15);
-  if (kind == 19) lit = cityFront(mix(vec3(dot(base, vec3(.3, .59, .11))), base, .84), v_st, seed, v_extra.y & 15, v_extra.y < 16 ? 0.0 : 2.4 + .3 * float(v_extra.y >> 4), v_kind.y, n, toEye, range, floor_);
+  float reach = sunReach(v_place, n);
+  vec3 lit = albedo * (SUN_COLOUR * facing * reach + skyLight(n, open) * 1.15);
+  if (kind == 19) lit = cityFront(mix(vec3(dot(base, vec3(.3, .59, .11))), base, .84), v_st, seed, v_extra.y & 15, v_extra.y < 16 ? 0.0 : 2.4 + .3 * float(v_extra.y >> 4), v_kind.y, n, toEye, range, reach);
   if (look.gloss > .01) {
     vec3 ray = -toEye / range;
     vec3 bounce = reflect(ray, n);
     float mirror = .05 + .95 * pow(1.0 - max(dot(n, -ray), 0.0), 5.0);
-    vec3 sky = mix(vec3(.62, .72, .84), vec3(.12, .27, .55), smoothstep(-.02, .6, bounce.z));
+    vec3 sky = skyAt(bounce, u_sun);
     sky = mix(vec3(.12, .12, .11), sky, smoothstep(-.08, .05, bounce.z));
-    sky += SUN_COLOUR * pow(max(dot(bounce, u_sun), 0.0), 600.0) * 6.0;
+    sky += SUN_COLOUR * pow(max(dot(bounce, u_sun), 0.0), 600.0) * 6.0 * reach;
     lit = mix(lit, sky, clamp(mirror + .08, 0.0, 1.0) * look.gloss);
   }
   // From high up a road is the road in the photograph.
@@ -533,7 +528,7 @@ void main() {
   if (v_view > .01) {
     vec4 air = airPhoto(v_place.xy, vec4(0.0), 0.0);
     view = v_view * air.a;
-    lit = mix(lit, air.rgb * 1.12, view);
+    lit = mix(lit, air.rgb * 1.12 * mix(1.0, cloudShade(v_place), .55), view);
   }
   out_FragColor = vec4(toDisplay(throughAir(lit, toEye * (1.0 - .65 * view), v_place.z)), 1.0);
 }`]
