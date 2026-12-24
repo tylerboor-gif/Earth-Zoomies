@@ -107,7 +107,8 @@ void main() {
   float view = photoView(v_place) * air.a;
 
   float closeUp = 1.0 - smoothstep(160.0, 700.0, range);
-  float near = 1.0 - smoothstep(70.0, 330.0, range);
+  // The wide country around has no map of its towns, so it keeps the picture.
+  float near = u_edge > 1.5 ? 0.0 : 1.0 - smoothstep(70.0, 330.0, range);
   float town = smoothstep(.62, .95, v_setting.x), homes = smoothstep(.12, .36, v_setting.x);
   float tone = dot(picture, vec3(.3, .5, .2));
   float snow = smoothstep(.50, .66, tone) * (1.0 - smoothstep(.03, .10, picture.r - picture.b));
@@ -126,7 +127,7 @@ void main() {
   if (near > 0.0 && water < 1.0) {
     vec3 around = clearAir(v_around, .5);
     float broadTone = dot(around, vec3(.3, .59, .11));
-    float growing = clamp(max(greenIn(around) * 1.5, max(v_setting.y, cover.b)) + homes * .25 * step(.02, greenIn(around)), 0.0, 1.0);
+    float growing = clamp(max(smoothstep(.15, .75, greenIn(around)), max(v_setting.y, cover.b)) + homes * .25 * step(.02, greenIn(around)), 0.0, 1.0);
     vec3 lawn = vec3(.80, 1.12, .44) * (.062 + min(broadTone, .28) * .22);
     vec3 dry = around * mix(1.0, .82, homes);
     float worn = smoothstep(.35, .75, patchy.g + (tone - broadTone) * 1.6);

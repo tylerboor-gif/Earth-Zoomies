@@ -182,6 +182,8 @@ vec3 shadeFacade(vec3 base, vec2 uv, float style, float distance) {
         material = mix(material, base * 1.24 + vec3(0.045), cornice * 0.82);
     }
 
+    // No windows in the last strip under the roof when a whole storey does not fit there.
+    if (!streetLevel && (floorLevel + 1.0) * storey > v_size.y + 0.4 && floorLevel > 0.5) opening = vec2(-9.0);
     float panelEdge = distanceToBox(panel, opening);
     float surround = covered(panelEdge - (house ? 0.11 : 0.15), aa) * detail;
     float aperture = covered(panelEdge, aa) * detail;
@@ -496,6 +498,8 @@ void main() {
   } else if (kind == 0) {
     look.colour = surface(base, v_st / 1.8, 2.0, range, .5);
   } else {
+    // Painted walls and brick are quieter outdoors than their colour names suggest.
+    base = mix(vec3(dot(base, vec3(.3, .59, .11))), base, .74);
     if (kind <= 3) look = house(base, v_st, kind, flag, seed, range, aa);
     else if (kind == 4) look = barn(base, v_st, flag, seed, range, aa);
     else if (kind == 5) look = house(base, v_st, 1, flag == 2 ? 2 : 3, seed, range, aa);

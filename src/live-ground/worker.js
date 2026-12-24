@@ -19,6 +19,8 @@ const AERIAL_ZOOM = 14
 const FAR_AERIAL_ZOOM = 11
 const TREE_ZOOM = 16
 const TREE_REACH = 1400
+// How far away water counts as close by, as a share of the square.
+const SHORE = 22 / REGION
 const ROADS = { motorway: 22, trunk: 16, primary: 12, secondary: 10, tertiary: 9, minor: 7.5, service: 6, track: 5 }
 const URBAN = ['commercial', 'retail', 'industrial', 'railway', 'hospital', 'stadium', 'residential', 'university']
 
@@ -401,6 +403,9 @@ async function build({ place, spot, urls, budget }) {
   const sample = (u, v) => {
     const at = coverAt(u, v)
     if (cover[at] > 60 || cover[at + 1] > 100 || roofs[at] + roofs[at + 4] + roofs[Math.max(0, at - 4)] > 40) return undefined
+    // Nothing grows on a breakwater or a pier: water on both sides, close by.
+    const wet = (east, south) => cover[coverAt(clamp(u + east * SHORE, 0, 1), clamp(v + south * SHORE, 0, 1))] > 60
+    if (wet(-1, 0) && wet(1, 0) || wet(0, -1) && wet(0, 1)) return undefined
     const x = Math.min(CELLS - 1, Math.floor(u * CELLS)), y = Math.min(CELLS - 1, Math.floor(v * CELLS))
     const cell = y * CELLS + x
     const right = Math.min(CELLS - 1, x + 1), below = Math.min(CELLS - 1, y + 1)

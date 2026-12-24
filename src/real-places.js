@@ -210,15 +210,19 @@ function treeMesh(detail, oak) {
       const angle = i * 2.4, reach = .16 + random() * .12
       limb([0, 0, .26 + i * .015], [Math.cos(angle) * reach, Math.sin(angle) * reach, .52 + random() * .22], .012, .004)
     }
-    const sprays = 64
-    for (let i = 0; i < sprays; i++) {
-      // Even spread over a sphere, squashed into a crown and roughened a little.
-      const up = 1 - (i + .5) / sprays * 1.72, round = Math.sqrt(1 - up * up), angle = i * 2.39996
-      const swell = .80 + random() * .26
-      const at = [Math.cos(angle) * round * .37 * swell, Math.sin(angle) * round * .37 * swell, .62 + up * .36 * swell]
+    // A crown is a heap of smaller clumps, never one smooth ball.
+    const clumps = 11, sprays = 8
+    for (let i = 0; i < clumps * sprays; i++) {
+      const clump = Math.floor(i / sprays), part = i % sprays
+      const height = 1 - (clump + .5) / clumps * 1.62, around = clump * 2.39996, wide = Math.sqrt(1 - height * height)
+      const swell = .62 + (clump * 37 % 11) / 11 * .24
+      const up = 1 - (part + .5) / sprays * 1.5, round = Math.sqrt(1 - up * up), angle = part * 2.39996 + clump
+      const reach = .125 + (clump * 53 % 7) / 7 * .05
+      const at = [Math.cos(around) * wide * .37 * swell + Math.cos(angle) * round * reach, Math.sin(around) * wide * .37 * swell + Math.sin(angle) * round * reach,
+        .62 + height * .30 * swell + up * reach]
       // Each spray leans with the surface of the crown but never lies quite flat on it.
       const tilt = Math.atan2(round, up) * .8 + (random() - .5) * .9, spin = random() * 6.28
-      const size = .115 + random() * .05
+      const size = .09 + random() * .04
       const ca = Math.cos(angle), sa = Math.sin(angle), ct = Math.cos(tilt), st = Math.sin(tilt)
       const along = [ca * ct, sa * ct, -st], across = [-sa, ca, 0]
       const corner = (i_, j_) => {

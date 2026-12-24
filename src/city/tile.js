@@ -411,6 +411,8 @@ function readBuildings(street, survey, maximum, toMetres) {
       if (x < 0 || x >= EXTENT || y < 0 || y >= EXTENT) continue
       let hash = 7
       for (let k = 0; k < id.length; k++) hash = Math.imul(hash, 31) + id.charCodeAt(k) | 0
+      // Plain numbers that follow each other would dress a whole street alike.
+      if (id.length < 20) for (const shift of [16, 13, 16]) hash = Math.imul(hash ^ hash >>> shift, 0x45d9f3b)
       const metres = rings.map(ring => ring.map(point => toMetres(point.x, point.y)))
       let size = 0
       const outer = metres[0]

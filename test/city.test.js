@@ -26,6 +26,18 @@ test('other buildings are told apart by size, height and surroundings', () => {
   assert.equal(identify({ area: 2400, long: 60, wide: 40, height: 210 }, { land: 'commercial', neighbours: 20, bigger: 300, typical: 800 }), 'tower')
 })
 
+test('no houses, sheds or garages stand among the towers or in a city park', () => {
+  const centre = { ...suburb, land: undefined, core: true }, park = { ...suburb, land: 'park' }
+  const small = { area: 38, long: 7, wide: 5.5 }, hut = { area: 9, long: 3, wide: 3 }
+  for (const setting of [centre, park]) {
+    assert.equal(identify(home, setting), 'pavilion')
+    assert.equal(identify(small, setting), 'kiosk')
+    assert.equal(identify(hut, setting), 'kiosk')
+  }
+  // A lone home beside a country park is still a home.
+  assert.equal(identify(home, { ...country, land: 'park' }), 'house')
+})
+
 test('a home gets a pitched roof wherever it is, and a tower never does', () => {
   for (const style of ['america', 'europe']) {
     for (const seed of [.1, .4, .8]) assert.notEqual(dress('house', style, seed, { height: 6 }).shape, 'flat')
@@ -54,6 +66,20 @@ test('a bundled city tile becomes complete, finite geometry', () => {
   assert.ok(tile.mesh.indices.length > 10000)
   const vertices = tile.mesh.vertices.byteLength / 44
   assert.ok(tile.mesh.indices.every(index => index < vertices))
+  // The blocks hold every triangle once, and each one lies inside its block's bounds.
+  const { blocks, indices } = tile.mesh, floats = new Float32Array(tile.mesh.vertices.buffer ?? tile.mesh.vertices)
+  let next = 0
+  for (const { start, count, low, high } of blocks) {
+    assert.equal(start, next)
+    next += count
+    for (let i = start; i < start + count; i++) {
+      for (let axis = 0; axis < 3; axis++) {
+        const value = floats[indices[i] * 11 + axis]
+        assert.ok(value >= low[axis] - .01 && value <= high[axis] + .01)
+      }
+    }
+  }
+  assert.equal(next, indices.length)
   assert.ok(tile.suburbBuildings.every(({ roof, floor }) => Number.isFinite(roof) && roof > floor - 1))
 })
 
