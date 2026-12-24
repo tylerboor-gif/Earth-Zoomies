@@ -200,6 +200,8 @@ const slab = (x0, x1, z0, z1, bottom, top) => { if (x1 > x0 && z1 > z0) add((x0 
   for (const x of [-4.6, -1.6, 1.6, 4.6]) { add(x, 231.4, .9, 3, car.top + 1.6, car.top + 5); add(x, 227.8, .6, 1.2, car.top + 3, car.top + 7.2) }
   for (const [x, y, z] of BOWLS) add(x, z, .8, .8, z > 176 ? floor : TERRACE.top, y); for (const [x, y, z] of TRIPODS) add(x, z, .8, .8, mole.top, y)
 
+  for (const x of [-9, 9]) for (const z of [146, 157]) add(x, z, .95, .95, TERRACE.top, TERRACE.top + 4.6)
+
   // the stoa: a wall with shops behind it and an open colonnade in front; the ship sheds
   slab(STOA.x0, STOA.x1, STOA.wall, STOA.z1, quay.top, STOA.top); slab(STOA.x0 - .6, STOA.x1 + .6, STOA.z0 - .8, STOA.z1, STOA.top, STOA.top + 1.6)
   for (let x = STOA.x0 + 1; x <= STOA.x1; x += 4) drum(x, STOA.z0, .5, quay.top, STOA.top)
