@@ -261,8 +261,12 @@ float castShade(vec3 p, vec3 n) {
       blockers += 1.0;
     }
   }
-  float gap = blockers > 0.0 ? blocked / blockers / deep : 0.0;
+  // Most ground is wholly in the sun or wholly out of it, and needs no closer look.
+  float edge = smoothstep(reach * .8, reach, depth);
+  if (blockers < .5) return 1.0;
+  float gap = blocked / blockers / deep;
   float wide = clamp(gap * .022, texel * 1.15, search);
+  if (blockers > 3.5 && wide < search * .6) return edge;
   float lit = 0.0, count = u_sunState.z;
   for (int i = 0; i < 12; i++) {
     if (float(i) >= count) break;
@@ -270,7 +274,7 @@ float castShade(vec3 p, vec3 n) {
     vec2 d = spin * vec2(cos(a), sin(a)) * r * wide * scale;
     lit += step(at.z + clamp(dot(d, slope), -.02, .02) - bias, textureLod(u_sunMap, clamp(at.xy + d, low, high), 0.0).r);
   }
-  return mix(lit / count, 1.0, smoothstep(reach * .8, reach, depth));
+  return mix(lit / count, 1.0, edge);
 #endif
 }
 

@@ -328,6 +328,7 @@ export class PlaceScene {
     this.camera = new Cartesian3()
     this.eye = new Cartesian3()
     this.commands = new Map()
+    this.drawn = []
     this.hole = NO_HOLE
     this.near = NO_HOLE
     const { sunAzimuth, sunElevation } = this.place
@@ -479,6 +480,7 @@ export class PlaceScene {
       count: grid.count,
       array: new VertexArray({ context, attributes: [attribute(0, grid.vertices, 3, 0, 12)], indexBuffer: grid.indices }),
       program: program(this.place.live ? liveGroundShaders : groundShaders, { corner: 0 }),
+      whole: this.place.live ? program([liveGroundShaders[0], new ShaderSource({ defines: ['WHOLE'], sources: [liveGroundShaders[1]] })], { corner: 0 }) : undefined,
       state: RenderState.fromCache({ depthTest: { enabled: true }, depthMask: true }),
     }
 
@@ -649,7 +651,16 @@ export class PlaceScene {
       renderState: this.ground.state, boundingVolume: node.sphere,
       uniformMap: { ...this.uniforms, u_node: () => node.uniform },
     })
-    list.push(node.command)
+    node.command.shaderProgram = this.ground.whole && this.unbroken(node) ? this.ground.whole : this.ground.program
+    this.drawn.push(node)
+  }
+
+  /** True where no part of this ground dissolves at the border or makes way for a finer place. */
+  unbroken({ west, south, size }) {
+    const { width, height, far } = this.place
+    const rim = 720 * (far ? 6 : 1), { x, y, z, w } = this.hole
+    if (west < rim - width / 2 || south < rim - height / 2 || west + size > width / 2 - rim || south + size > height / 2 - rim) return false
+    return z <= x || west > z || south > w || west + size < x || south + size < y
   }
 
   drawTrees(cell, list, visible) {
@@ -703,7 +714,12 @@ export class PlaceScene {
     const list = frameState.commandList
     for (const cell of this.treeCells) this.drawTrees(cell, list, visible)
     // The ground costs the most for each pixel, so it comes after everything that can hide it.
+    // Nearest first, so that hills and yards in front spare the graphics card the ones behind.
+    this.drawn.length = 0
     for (const node of this.nodes) this.drawGround(node, list, visible)
+    for (const node of this.drawn) node.away = this.distance(node)
+    this.drawn.sort((a, b) => a.away - b.away)
+    for (const node of this.drawn) list.push(node.command)
     const above = this.camera.z - this.heights.at(this.camera.x, this.camera.y)
     if (this.quality.grass && above < 60 && !this.place.far) {
       const grass = this.command('grass', {
@@ -749,7 +765,7 @@ export class PlaceScene {
       array._vao?.destroy?.()
     }
     for (const buffer of buffers) if (!buffer.isDestroyed()) buffer.destroy()
-    for (const program of [this.ground.program, this.treeProgram, this.grass.program, this.falls?.shaderProgram, this.blockDraw?.shaderProgram, this.sky.shaderProgram]) program?.destroy()
+    for (const program of [this.ground.program, this.ground.whole, this.treeProgram, this.grass.program, this.falls?.shaderProgram, this.blockDraw?.shaderProgram, this.sky.shaderProgram]) program?.destroy()
     this.ready = false
   }
 }
@@ -859,6 +875,9 @@ export class RealPlaces {
     // Much faster than this, a square would be behind the player before it is ready.
     const near = this.updateLive('near', lat, lon, enabled && height < LIVE_BELOW, speed < 1400, baked)
     this.updateLive('far', lat, lon, enabled && height < FAR_BELOW, speed < 5000, near ?? baked)
+    // The wide country is behind everything, so it is drawn last.
+    const wide = this.live.far?.view
+    if (wide && this.scene.primitives.get(this.scene.primitives.length - 1) !== wide) this.scene.primitives.raiseToTop(wide)
     let sky = view?.show && view.skyFade > 0
     for (const { view: live } of [this.live.near, this.live.far].filter(Boolean)) {
       live.skyOff = Boolean(sky)

@@ -81,6 +81,8 @@ vec3 cliff(vec3 local, vec3 n, float steep, float closeUp) {
 }
 
 void main() {
+  // Ground that is all in view skips this, so that the graphics card can leave hidden parts out early.
+#ifndef WHOLE
   if (inHole(v_place.xy)) discard;
   // Dissolve into the globe over the last few hundred metres.
   vec2 inside = u_place * .5 - abs(v_place.xy);
@@ -89,6 +91,7 @@ void main() {
     border += (textureLod(u_grainMap, v_place.xy / 620.0 / u_edge, 0.0).b - .5) * 420.0;
     if (smoothstep(110.0, 470.0, border) <= fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))))) discard;
   }
+#endif
   vec2 uv = placeUv(v_place.xy);
   vec3 toEye = u_camera - v_place;
   float range = length(toEye);
