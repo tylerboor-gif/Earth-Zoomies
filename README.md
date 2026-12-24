@@ -57,6 +57,7 @@ Four of the Ancient Wonders have their own scenes, separate from the globe, with
 - **Colossus of Rhodes**, standing over Mandraki Harbor
 - **Hanging Gardens of Babylon**
 - **Lighthouse of Alexandria** at dusk. Fly in the great door, up the hollow shaft and out through the fire
+- **Statue of Zeus at Olympia** at sunrise, as a storm clears. Fly between the columns, in the great bronze doors, over the reflecting pool and out through the opening in the roof
 
 Choose one in **Esc → Set location** and select **Drop in** to start inside its scene. You can also fly to its location on the globe, then go through the glowing portal in the sky or choose **Enter** from the pause menu. To leave, fly through the return portal or choose **Esc → Return to globe**.
 

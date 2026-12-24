@@ -16,7 +16,7 @@ STONES = {  # name: (asset, target mean sRGB, how much of the scan's own colour 
     'plaster': ('rough_plaster_broken', (167, 147, 116), .6),
     'earth': ('dry_ground_rocks', (104, 82, 56), .9),
 }
-SKIES = {'rhodes': 'kloofendal_48d_partly_cloudy_puresky', 'giza': 'rustig_koppie_puresky', 'babylon': 'kloofendal_38d_partly_cloudy_puresky', 'pharos': 'belfast_sunset_puresky'}
+SKIES = {'rhodes': 'kloofendal_48d_partly_cloudy_puresky', 'giza': 'rustig_koppie_puresky', 'babylon': 'kloofendal_38d_partly_cloudy_puresky', 'pharos': 'belfast_sunset_puresky', 'olympia': 'table_mountain_2_puresky'}
 
 def stones():
     for name, (asset, mean, keep) in STONES.items():
@@ -45,9 +45,9 @@ def read_hdr(path):
     m = img.transpose(0, 2, 1).astype(np.float32)
     return m[..., :3] * np.exp2(m[..., 3:] - 136)
 
-def skies():
+def skies(places=SKIES):
     os.makedirs(f'{out}/sky', exist_ok=True)
-    for place, name in SKIES.items():
+    for place, name in places.items():
         a = read_hdr(f'{src}/{name}.hdr'); h, w, _ = a.shape
         lum = a.mean(2); y, x = np.unravel_index(lum.argmax(), lum.shape)
         k = .92 / np.percentile(lum, 97)
@@ -56,4 +56,6 @@ def skies():
         Image.fromarray((e * 255).astype(np.uint8)).save(f'{out}/sky/{place}.jpg', quality=84)
         print(name, 'sun u', round(float(x / w), 4), 'altitude deg', round(90 * (1 - y / h), 1), 'mean', e.mean((0, 1)).round(2))
 
-stones(); skies()
+# name one or more skies after the folders to bake only those
+if len(sys.argv) > 3: skies({k: SKIES[k] for k in sys.argv[3:]})
+else: stones(); skies()

@@ -41,6 +41,10 @@ import {
   PHAROS, PHAROS_ENTRY, crossPharosReturnGate, pharosFloor, pharosLocal, pharosPosition, pharosTerrain, resolvePharos, tracePharos,
 } from './wonders/pharos-layout.js'
 import { swellHeight } from './wonders/pharos-sea.js'
+import { OlympiaRealm } from './wonders/olympia-realm.js'
+import {
+  OLYMPIA, OLYMPIA_ENTRY, RIVER_LEVEL, crossOlympiaReturnGate, olympiaFloor, olympiaLocal, olympiaPosition, olympiaWater, resolveOlympia, traceOlympia,
+} from './wonders/olympia-layout.js'
 import { riverCenter, riverWidth } from './wonders/babylon-life.js'
 import { RhodesRealm } from './wonders/rhodes-realm.js'
 import { RHODES, RHODES_RETURN_GATE, harborFloor, islandHeight, resolveHarbor, rhodesLocal, rhodesPosition, traceHarbor } from './wonders/rhodes-layout.js'
@@ -478,6 +482,7 @@ export class EarthWorld {
     this.rhodesGround = RHODES.base
     this.gizaGround = GIZA.base
     this.pharosGround = PHAROS.base
+    this.olympiaGround = OLYMPIA.base
     this.wonderTime = 0
     this.groundRush = 0
   }
@@ -588,6 +593,7 @@ export class EarthWorld {
       if (this.realmId === 'rhodes') return RHODES.base
       if (this.realmId === 'giza') return GIZA.base
       if (this.realmId === 'pharos') return PHAROS.base
+      if (this.realmId === 'olympia') return OLYMPIA.base
       return BABYLON.base
     }
     const photo = this.photographs.realityMeshVisible && this.photoGroundSample
@@ -622,6 +628,7 @@ export class EarthWorld {
       if (this.realmId === 'rhodes') return 'Ancient Wonder · Colossus of Rhodes'
       if (this.realmId === 'giza') return 'Ancient Wonder · Great Pyramid of Giza'
       if (this.realmId === 'pharos') return 'Ancient Wonder · Lighthouse of Alexandria'
+      if (this.realmId === 'olympia') return 'Ancient Wonder · Statue of Zeus at Olympia'
       return 'Ancient Wonder · Hanging Gardens'
     }
     if (this.terrainClearance > 2) return 'Resolving local terrain'
@@ -629,12 +636,16 @@ export class EarthWorld {
     return this.places.label || this.photographs.label || this.addressAerial.label || this.aerialLabel || 'Open scenery · modeled buildings'
   }
 
-  // from: height of whoever is asking. Inside the hollow lighthouse it picks the floor below them, not the roof above.
+  // from: height of whoever is asking. Inside the hollow lighthouse and the temple it picks the floor below them, not the roof above.
   getBuildingRoof(lat, lon, from) {
     if (this.realm) {
       if (this.realmId === 'pharos') {
         const { x, z } = pharosLocal({ lat, lon, altitude: PHAROS.base })
         return PHAROS.base + pharosFloor(x, z, from === undefined ? undefined : from - PHAROS.base)
+      }
+      if (this.realmId === 'olympia') {
+        const { x, z } = olympiaLocal({ lat, lon, altitude: OLYMPIA.base })
+        return OLYMPIA.base + olympiaFloor(x, z, from === undefined ? undefined : from - OLYMPIA.base)
       }
       if (this.realmId === 'rhodes') {
         const { x, z } = rhodesLocal({ lat, lon, altitude: RHODES.base })
@@ -656,6 +667,10 @@ export class EarthWorld {
       const { x, z } = pharosLocal({ lat, lon, altitude: PHAROS.base })
       if (pharosTerrain(x, z) > -.35 || pharosFloor(x, z, from - PHAROS.base) > .05) return undefined
       return PHAROS.base + swellHeight(x, z, this.wonderTime)
+    }
+    if (this.realmId === 'olympia') {
+      const { x, z } = olympiaLocal({ lat, lon, altitude: OLYMPIA.base })
+      return olympiaWater(x, z) ? OLYMPIA.base + RIVER_LEVEL : undefined
     }
     if (this.realmId === 'rhodes') {
       const { x, z } = rhodesLocal({ lat, lon, altitude: RHODES.base })
@@ -682,6 +697,7 @@ export class EarthWorld {
       if (this.realmId === 'rhodes') return traceHarbor(from, to)
       if (this.realmId === 'giza') return traceGiza(from, to)
       if (this.realmId === 'pharos') return tracePharos(from, to)
+      if (this.realmId === 'olympia') return traceOlympia(from, to)
       return traceGarden(from, to)
     }
     return this.buildings.trace(from, to)
@@ -692,6 +708,7 @@ export class EarthWorld {
       if (this.realmId === 'rhodes') return resolveHarbor(position)
       if (this.realmId === 'giza') return resolveGiza(position)
       if (this.realmId === 'pharos') return resolvePharos(position)
+      if (this.realmId === 'olympia') return resolveOlympia(position)
       return resolveGarden(position)
     }
     return this.buildings.resolveInterior(position)
@@ -705,6 +722,7 @@ export class EarthWorld {
   get rhodesGateAltitude() { return this.rhodesGround + RHODES.gateHeight }
   get gizaGateAltitude() { return this.gizaGround + GIZA.gateHeight }
   get pharosGateAltitude() { return this.pharosGround + PHAROS.gateHeight }
+  get olympiaGateAltitude() { return this.olympiaGround + OLYMPIA.gateHeight }
 
   nearBabylon({ lat, lon }) {
     return Math.abs(lat - BABYLON.lat) < .045 && Math.abs(lon - BABYLON.lon) < .054
@@ -722,11 +740,16 @@ export class EarthWorld {
     return Math.abs(lat - PHAROS.lat) < .045 && Math.abs(lon - PHAROS.lon) < .054
   }
 
+  nearOlympia({ lat, lon }) {
+    return Math.abs(lat - OLYMPIA.lat) < .045 && Math.abs(lon - OLYMPIA.lon) < .054
+  }
+
   nearWonder(flight) {
     if (this.nearBabylon(flight)) return 'babylon'
     if (this.nearRhodes(flight)) return 'rhodes'
     if (this.nearGiza(flight)) return 'giza'
     if (this.nearPharos(flight)) return 'pharos'
+    if (this.nearOlympia(flight)) return 'olympia'
     return null
   }
 
@@ -736,6 +759,7 @@ export class EarthWorld {
       rhodes: this.nearRhodes(flight) ? this.rhodesGateAltitude : null,
       giza: this.nearGiza(flight) ? this.gizaGateAltitude : null,
       pharos: this.nearPharos(flight) ? this.pharosGateAltitude : null,
+      olympia: this.nearOlympia(flight) ? this.olympiaGateAltitude : null,
     }
   }
 
@@ -755,7 +779,9 @@ export class EarthWorld {
         ? 'giza'
         : id === PHAROS.id || id === 'pharos'
           ? 'pharos'
-          : 'babylon'
+          : id === OLYMPIA.id || id === 'olympia'
+            ? 'olympia'
+            : 'babylon'
     if (this.realm) this.leaveWonder()
     try {
       this.realm = key === 'rhodes'
@@ -764,7 +790,9 @@ export class EarthWorld {
           ? new GizaRealm(this.container, this.quality)
           : key === 'pharos'
             ? new PharosRealm(this.container, this.quality)
-            : new BabylonRealm(this.container, this.quality)
+            : key === 'olympia'
+              ? new OlympiaRealm(this.container, this.quality)
+              : new BabylonRealm(this.container, this.quality)
     } catch (error) {
       console.warn(`The ${key} wonder renderer could not start.`, error)
       return { action: 'unavailable', wonder: key }
@@ -786,6 +814,10 @@ export class EarthWorld {
       flight.heading = PHAROS_ENTRY.heading
       flight.recover({ ...pharosPosition(PHAROS_ENTRY), ground: PHAROS.base })
       flight.pitch = flight.steeringPitch = 0.02
+    } else if (key === 'olympia') {
+      flight.heading = OLYMPIA_ENTRY.heading
+      flight.recover({ ...olympiaPosition(OLYMPIA_ENTRY), ground: OLYMPIA.base })
+      flight.pitch = flight.steeringPitch = -0.08
     } else {
       const position = babylonPosition({ x: 0, y: 40, z: 124 })
       flight.heading = 0
@@ -800,7 +832,7 @@ export class EarthWorld {
 
   /** Only the ground the player comes back to stays in memory behind a wonder. */
   hideGlobe(key) {
-    const { lat, lon } = { rhodes: RHODES, giza: GIZA, pharos: PHAROS, babylon: BABYLON }[key]
+    const { lat, lon } = { rhodes: RHODES, giza: GIZA, pharos: PHAROS, olympia: OLYMPIA, babylon: BABYLON }[key]
     this.google.setHidden(true)
     this.places.keepOnly(lat, lon)
     this.buildings.keepOnly(lat, lon)
@@ -837,6 +869,14 @@ export class EarthWorld {
         if (!far && !crossPharosReturnGate(from, to)) return undefined
         this.leaveWonder(flight, { side: far && Math.cos(flight.travelHeading) < 0 ? -1 : 1 })
         return { action: 'left', wonder: 'pharos' }
+      }
+      if (this.realmId === 'olympia') {
+        const from = olympiaLocal(previous)
+        const to = olympiaLocal(flight)
+        const far = Math.hypot(to.x, to.z) > 1150 || to.y > 780
+        if (!far && !crossOlympiaReturnGate(from, to)) return undefined
+        this.leaveWonder(flight, { side: far && Math.cos(flight.travelHeading) < 0 ? -1 : 1 })
+        return { action: 'left', wonder: 'olympia' }
       }
       const from = babylonLocal(previous)
       const to = babylonLocal(flight)
@@ -968,6 +1008,40 @@ export class EarthWorld {
       }
     }
 
+    if (this.nearOlympia(flight)) {
+      const from = olympiaLocal(previous)
+      const to = olympiaLocal(flight)
+      const skyGate = {
+        x: 0, y: this.olympiaGateAltitude - OLYMPIA.base, z: 0,
+        radiusX: OLYMPIA.radiusX, radiusY: OLYMPIA.radiusY, tilt: OLYMPIA.tilt,
+      }
+      const lowGate = {
+        x: 0, y: this.olympiaGround + OLYMPIA.lowGateHeight - OLYMPIA.base, z: 0,
+        radiusX: OLYMPIA.lowRadiusX, radiusY: OLYMPIA.lowRadiusY, tilt: 0,
+      }
+      const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
+      if (hit) {
+        try {
+          this.realm = new OlympiaRealm(this.container, this.quality)
+        } catch (error) {
+          console.warn('The Statue of Zeus renderer could not start.', error)
+          return { action: 'unavailable', wonder: 'olympia' }
+        }
+        this.realmId = 'olympia'
+        this.wonderTime = 0
+        this.hideGlobe('olympia')
+        const across = Math.max(-26, Math.min(26, hit.x * .6))
+        const destination = {
+          x: OLYMPIA_ENTRY.x - Math.cos(OLYMPIA_ENTRY.heading) * across,
+          z: OLYMPIA_ENTRY.z - Math.sin(OLYMPIA_ENTRY.heading) * across,
+          y: Math.max(28, Math.min(80, OLYMPIA_ENTRY.y + hit.rise * .45)),
+        }
+        flight.heading = flight.steeringHeading = flight.travelHeading = OLYMPIA_ENTRY.heading
+        this.moveAcrossWonder('olympia', flight, destination, OLYMPIA.base)
+        return { action: 'entered', wonder: 'olympia' }
+      }
+    }
+
     return undefined
   }
 
@@ -1004,6 +1078,14 @@ export class EarthWorld {
       if (!hover) flight.steeringHeading = flight.travelHeading = flight.heading
       this.moveAcrossWonder('pharos', flight, destination, this.pharosGround, 0, hover)
       if (hover) flight.pitch = flight.steeringPitch = -0.04
+    } else if (exited === 'olympia') {
+      const destination = hover
+        ? { x: 0, z: -125, y: this.olympiaGround + 56 - OLYMPIA.base }
+        : { x: 0, z: -140 * side, y: this.olympiaGround + 62 - OLYMPIA.base }
+      flight.heading = hover ? Math.PI : side > 0 ? 0 : Math.PI
+      if (!hover) flight.steeringHeading = flight.travelHeading = flight.heading
+      this.moveAcrossWonder('olympia', flight, destination, this.olympiaGround, 0, hover)
+      if (hover) flight.pitch = flight.steeringPitch = -0.04
     } else {
       const destination = hover
         ? { x: 0, z: 120, y: this.babylonGround + 54 - BABYLON.base }
@@ -1026,7 +1108,9 @@ export class EarthWorld {
         ? gizaPosition(destination)
         : wonder === 'pharos'
           ? pharosPosition(destination)
-          : babylonPosition(destination)
+          : wonder === 'olympia'
+            ? olympiaPosition(destination)
+            : babylonPosition(destination)
     if (flight.mode !== 'flight' || hover) {
       flight.recover({ ...position, ground })
     } else {
@@ -1055,6 +1139,7 @@ export class EarthWorld {
       const { y } = pharosLocal(flight)
       return Math.exp(-Math.max(0, y - 6) / 44) * .42
     }
+    if (this.realmId === 'olympia') return 0
     const { x, y, z } = babylonLocal(flight)
     const distance = Math.hypot(Math.abs(x) - 34, Math.max(0, y - 21), z - 23)
     return Math.exp(-distance / 36) * .44
@@ -1216,6 +1301,10 @@ export class EarthWorld {
     if (this.nearPharos(flight)) {
       const groundHeight = this.terrainTiles.cachedPoint(CesiumMath.toRadians(PHAROS.lon), CesiumMath.toRadians(PHAROS.lat))
       if (Number.isFinite(groundHeight) && groundHeight >= 0 && groundHeight < 60) this.pharosGround = groundHeight
+    }
+    if (this.nearOlympia(flight)) {
+      const groundHeight = this.terrainTiles.cachedPoint(CesiumMath.toRadians(OLYMPIA.lon), CesiumMath.toRadians(OLYMPIA.lat))
+      if (Number.isFinite(groundHeight) && groundHeight >= 0 && groundHeight < 140) this.olympiaGround = groundHeight
     }
   }
 
