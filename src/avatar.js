@@ -2064,9 +2064,12 @@ export class AvatarEffects {
     const squash = speed => Math.sign(speed) * 30 * (1 - Math.exp(-Math.abs(speed) / 55));
     const breeze = .5 + .35 * Math.sin(this.time * .7);
     const aloft = flight || drop;
+    let updraft = aloft ? -squash(verticalSpeed) : 0;
+    // Sinking upright, the cape should billow behind him, not flip over his head.
+    if (flight && updraft > 3) updraft = lerp(3 + (updraft - 3) * .12, updraft, state.braking ? 0 : ease(25, 80, groundSpeed));
     this.wind.set(
       Math.sin(this.time * .9) * .5 - turnRate * (flight ? 3.2 : 0) + breeze * .3,
-      aloft ? -squash(verticalSpeed) : 0,
+      updraft,
       squash(groundSpeed) * (aloft ? 1 : .6) + breeze,
     ).multiplyScalar(lerp(.25, 1, atmosphere));
     const floor = FOOT_LEVEL - Math.max(0, asNumber(state.heightAboveSurface)) + .02;
