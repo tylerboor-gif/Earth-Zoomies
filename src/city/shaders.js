@@ -1,3 +1,4 @@
+import { sunShared } from '../daylight.js'
 import { airShared, shared, vertexShared } from '../real-place-shaders.js'
 import { homesShader } from './homes-shaders.js'
 
@@ -23,7 +24,6 @@ flat out vec3 v_facing;
 flat out ivec2 v_kind;
 flat out vec2 v_size;
 out float v_view;
-out vec3 v_normalEC;
 flat out vec4 v_roof;
 uniform vec2 u_airReady;
 uniform vec4 u_airMidFit;
@@ -52,7 +52,6 @@ void main() {
   v_st = st;
   v_tint = tint;
   v_facing = (facing.xyz * 255.0 - 128.0) / 127.0;
-  v_normalEC = czm_normal * v_facing;
   v_kind = ivec2(kind.xy);
   v_size = size;
   // Photographed districts bring their own buildings.
@@ -79,9 +78,8 @@ void main() {
     v_place += ray / range * min(range * .2, .03 + range * .004);
   }
   gl_Position = hidden ? vec4(2.0, 2.0, 2.0, 1.0) : project(v_place);
-}`, `${shared}${airShared}
+}`, `${shared}${airShared}${sunShared}
 uniform sampler2D u_surfaces;
-uniform float u_shadows;
 in vec3 v_place;
 flat in vec4 v_roof;
 in vec2 v_st;
@@ -90,8 +88,6 @@ flat in vec3 v_facing;
 flat in ivec2 v_kind;
 flat in vec2 v_size;
 in float v_view;
-// Cesium's shadows look for this one by name.
-in vec3 v_normalEC;
 
 float surfaceNoise(vec2 cell) {
     return fract(52.9829189 * fract(dot(cell, vec2(0.06711056, 0.00583715))));
@@ -442,20 +438,19 @@ void main() {
   if (h_slope != vec2(0.0)) n = normalize(n + h_along * h_slope.x + h_up * h_slope.y);
   open *= h_open;
   float facing = max(dot(n, u_sun), 0.0);
-  // Where the shadow map draws, it darkens walls that face away, so they must not go dark twice.
-  float floor_ = u_shadows > 0.0 && kind < 20 ? .36 * (1.0 - smoothstep(u_shadows * .7, u_shadows, range)) : 0.0;
+  float reach = sunReach(v_place, n);
   // Where trim and jambs keep the sun off, the lawn and the street still send some of it back.
-  vec3 lit = albedo * (SUN_COLOUR * max(facing, floor_) * mix(.20, 1.0, h_sun) + skyLight(n, open) * 1.15);
+  vec3 lit = albedo * (SUN_COLOUR * facing * reach * mix(.20, 1.0, h_sun) + skyLight(n, open) * 1.15);
   if (look.gloss > .01) {
     vec3 ray = -toEye / range;
     vec3 bounce = reflect(ray, n);
     float mirror = .05 + .95 * pow(1.0 - max(dot(n, -ray), 0.0), 5.0);
-    vec3 sky = mix(vec3(.62, .72, .84), vec3(.12, .27, .55), smoothstep(-.02, .6, bounce.z));
+    vec3 sky = skyAt(bounce, u_sun);
     bool home = kind <= 5 || kind == 12;
     // Homes look out on trees and other homes, not on an empty horizon.
     float line = home ? skyline(bounce) : 0.0;
     sky = mix(home ? vec3(.15, .17, .12) : vec3(.12, .12, .11), sky, smoothstep(line - .08 + line * .5, line + .05, bounce.z));
-    sky += SUN_COLOUR * pow(max(dot(bounce, u_sun), 0.0), 600.0) * 6.0;
+    sky += SUN_COLOUR * pow(max(dot(bounce, u_sun), 0.0), 600.0) * 6.0 * reach;
     lit = mix(lit, sky, clamp(mirror + (kind == 9 ? .28 : home ? .20 : .08), 0.0, 1.0) * look.gloss);
   }
   // From high up a road is the road in the photograph.
@@ -463,7 +458,7 @@ void main() {
   if (v_view > .01) {
     vec4 air = airPhoto(v_place.xy, vec4(0.0), 0.0);
     view = v_view * air.a;
-    lit = mix(lit, air.rgb * 1.12, view);
+    lit = mix(lit, air.rgb * 1.12 * mix(1.0, cloudShade(v_place), .55), view);
   }
   out_FragColor = vec4(toDisplay(throughAir(lit, toEye * (1.0 - .65 * view), v_place.z)), 1.0);
 }`]
