@@ -328,7 +328,6 @@ export class PlaceScene {
     this.camera = new Cartesian3()
     this.eye = new Cartesian3()
     this.commands = new Map()
-    this.clock = performance.now()
     this.hole = NO_HOLE
     this.near = NO_HOLE
     const { sunAzimuth, sunElevation } = this.place
@@ -442,14 +441,13 @@ export class PlaceScene {
     if (!this.uploadSheets(context)) return
     this.shared.upload(context)
 
-    const seconds = () => (performance.now() - this.clock) / 1000
     this.uniforms = {
       u_place: () => this.placeSize,
       u_curve: () => this.curve,
       u_sun: () => this.sun,
       u_camera: () => this.camera,
       u_eye: () => this.eye,
-      u_time: seconds,
+      u_time: () => this.daylight.time,
       u_edge: () => this.place.far ? 6 : 1,
       u_live: () => this.place.live ? 1 : 0,
       u_layered: () => this.place.layered ? 1 : 0,

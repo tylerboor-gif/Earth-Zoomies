@@ -30,7 +30,6 @@ export class StreetLayer {
     this.photoRegions = Array.from({ length: 3 }, () => Array.from({ length: 4 }, () => new Cartesian4()))
     // A prepared place paints its own roads on its surveyed ground.
     this.paved = new Cartesian4()
-    this.clock = performance.now()
   }
 
   add(tile) {
@@ -78,7 +77,7 @@ export class StreetLayer {
     })
     const uniformMap = {
       u_place: () => draw.place, u_curve: () => draw.curve, u_sun: () => this.sun, u_camera: () => draw.camera,
-      u_time: () => (performance.now() - this.clock) / 1000, u_live: () => 1, u_hole: () => nothing,
+      u_time: () => this.daylight.time, u_live: () => 1, u_hole: () => nothing,
       u_ground: () => draw.ground, ...this.daylight.uniforms(context),
       u_surfaces: () => this.surfaces ?? context.defaultTexture,
       u_paved: () => this.paved, u_photoA: () => this.photoRegions[0], u_photoB: () => this.photoRegions[1], u_photoC: () => this.photoRegions[2],

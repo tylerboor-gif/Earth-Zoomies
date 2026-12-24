@@ -52,12 +52,14 @@ export class Daylight {
     this.floor = undefined
     this.wind = [0, 0]
     this.softness = 8
+    this.began = performance.now()
     this.pictures = Promise.all(['waves', 'cloud-cover', 'cloud-billows'].map(picture)).then(images => { this.images = images })
       .catch(error => console.warn('The clouds and waves could not load.', error))
   }
 
-  get ready() {
-    return Boolean(this.images || this.textures)
+  // One clock for the waves, in the ground and in what they mirror.
+  get time() {
+    return (performance.now() - this.began) / 1000 % 3600
   }
 
   upload(context) {
@@ -151,8 +153,8 @@ export class Daylight {
 // The colour of the sky along a ray, without clouds. Air, water, glass and the sky itself agree on it.
 export const skyShared = `
 const vec3 SUN_COLOUR = vec3(1.0, .855, .655) * 2.95;
-const vec3 SKY_COLOUR = vec3(.43, .58, .86) * .66;
-const vec3 BOUNCE_COLOUR = vec3(.50, .43, .33) * .32;
+const vec3 SKY_COLOUR = vec3(.56, .645, .82) * .86;
+const vec3 BOUNCE_COLOUR = vec3(.50, .44, .34) * .44;
 
 vec3 horizonLight(float sun) {
   return mix(vec3(.50, .655, .86), vec3(1.16, .93, .66), pow(max(sun, 0.0), 5.0) * .72) * .92;
@@ -161,8 +163,8 @@ vec3 horizonLight(float sun) {
 vec3 skyAt(vec3 ray, vec3 toSun) {
   float up = max(ray.z, 0.0), sun = max(dot(ray, toSun), 0.0);
   vec3 low = horizonLight(sun);
-  vec3 sky = mix(low, vec3(.225, .42, .78), 1.0 - exp(-up * 5.0));
-  sky = mix(sky, vec3(.070, .185, .50), smoothstep(.12, 1.0, up));
+  vec3 sky = mix(low, vec3(.30, .475, .78), 1.0 - exp(-up * 5.0));
+  sky = mix(sky, vec3(.095, .225, .52), smoothstep(.12, 1.0, up));
   return sky + SUN_COLOUR * (pow(sun, 60.0) * .085 + pow(sun, 9.0) * .030);
 }
 
@@ -207,7 +209,7 @@ float cloudShade(vec3 p) {
   float rise = u_clouds.x + 150.0 - p.z;
   if (rise < 0.0 || u_clouds.z <= 0.0) return 1.0;
   vec2 at = p.xy - u_camera.xy + u_spot.xy + u_spot.zw + u_sun.xy / u_sun.z * rise;
-  return 1.0 - .74 * u_clouds.z * smoothstep(.56, .76, cloudCover(u_heavens, at, 1.0));
+  return 1.0 - .74 * u_clouds.z * smoothstep(.62, .80, cloudCover(u_heavens, at, 1.0));
 }
 
 // The flyer, as a rounded rod between the light and the ground.

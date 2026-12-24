@@ -45,7 +45,7 @@ vec3 throughAir(vec3 colour, vec3 toEye, float height) {
   vec3 ray = -toEye / max(range, 1.0);
   float a = max(0.0, height) / 1500.0, b = max(0.0, u_camera.z) / 1500.0, rise = b - a;
   float thickness = abs(rise) < .01 ? exp(-a) : (exp(-a) - exp(-b)) / rise;
-  vec3 lost = exp(-range * thickness * vec3(.000050, .000062, .000088));
+  vec3 lost = exp(-range * thickness * vec3(.000066, .000080, .000112));
   // Distant blue comes before distant white, as on a clear afternoon.
   vec3 glow = horizonLight(dot(ray, u_sun)) * mix(vec3(.80, .92, 1.06), vec3(1.0), 1.0 - lost.g);
   return colour * lost + glow * (1.0 - lost);
@@ -132,14 +132,15 @@ vec3 wavesAt(vec2 p, vec2 drift, float tile) { return texture(u_waves, (p + drif
 vec3 waterAt(sampler2D grain, vec3 place, vec3 toEye, float range, vec3 picture, float depth, vec3 light) {
   vec3 v = toEye / range;
   vec2 at = place.xy - u_camera.xy + u_spot.xy;
-  float open = u_live > .5 ? 1.0 : .45;
+  // Wide water has a swell, and a river or a pond only ripples.
+  float open = u_live > .5 ? mix(.24, 1.0, smoothstep(.55, .98, textureLod(u_coverMap, placeUv(place.xy), 5.0).r)) : .2;
   float near = 1.0 - smoothstep(60.0, 420.0, range), middle = 1.0 - smoothstep(500.0, 3200.0, range);
   vec3 long_ = wavesAt(at, vec2(1.5, .9), 128.0), swell = wavesAt(-at.yx, vec2(.8, -1.1), 512.0);
   vec2 slope = swell.xy * .20 * open + long_.xy * .26 * open * (.35 + .65 * middle);
   float crest = long_.z * .6 + swell.z * .4;
   if (near > 0.0) {
     vec3 chop = wavesAt(at.yx, vec2(-.7, .5), 32.0), ripple = wavesAt(at, vec2(.42, .34), 8.0);
-    slope += (chop.xy * .30 * mix(.6, 1.0, open) + ripple.xy * .26) * near;
+    slope += (chop.xy * .30 * mix(.4, 1.0, open) + ripple.xy * .26 * mix(.55, 1.0, open)) * near;
     crest = mix(crest, crest * .6 + chop.z * .4, near);
   }
   // A picture row is south, so the second slope points the other way.
@@ -156,12 +157,12 @@ vec3 waterAt(sampler2D grain, vec3 place, vec3 toEye, float range, vec3 picture,
   vec3 sky = skyAt(bounce, u_sun);
   float overhead = max(1.0, u_clouds.x - place.z);
   vec2 cloudAt = at + u_spot.zw + bounce.xy / max(bounce.z, .06) * overhead;
-  float cloud = smoothstep(.56, .74, cloudCover(u_heavens, cloudAt, 2.0)) * u_clouds.z * smoothstep(.04, .25, bounce.z);
+  float cloud = smoothstep(.60, .80, cloudCover(u_heavens, cloudAt, 2.0)) * u_clouds.z * smoothstep(.04, .25, bounce.z);
   sky = mix(sky, vec3(1.02, 1.0, .98), cloud * .62);
 
   // Shallows let the bed through, and thin crests glow where the sun shines into them.
   float deep = smoothstep(.42, .80, depth);
-  vec3 body = mix(vec3(.020, .060, .066), picture * vec3(.55, .85, .90), .42);
+  vec3 body = mix(mix(vec3(.030, .052, .045), vec3(.016, .055, .066), open), picture * vec3(.50, .70, .72), .42);
   if (u_live < .5) body = vec3(.030, .055, .042);
   vec3 bed = mix(vec3(.17, .155, .095), vec3(.10, .13, .10), texture(grain, place.xy / 5.3).r);
   vec3 under = mix(bed, body, mix(.55, 1.0, deep));
@@ -171,7 +172,7 @@ vec3 waterAt(sampler2D grain, vec3 place, vec3 toEye, float range, vec3 picture,
 
   // Thousands of small suns near by, one wide shining path far away.
   float towards = max(dot(reflect(-v, surface), u_sun), 0.0);
-  pool += SUN_COLOUR * (pow(towards, 520.0) * 9.0 * near + pow(towards, 90.0) * mix(.55, .22, near)) * sunny;
+  pool += SUN_COLOUR * (pow(towards, 520.0) * 9.0 * near + pow(towards, 130.0) * mix(.42, .16, near)) * sunny;
 
   // A broken line of foam that breathes along the shore.
   if (range < 700.0) {
@@ -559,7 +560,7 @@ void main() {
 uniform float u_fade;
 in vec3 v_ray;
 
-float heap(vec2 at) { return smoothstep(.56, .72, cloudCover(u_heavens, at, 0.0)); }
+float heap(vec2 at) { return smoothstep(.62, .76, cloudCover(u_heavens, at, 0.0)); }
 
 void main() {
   vec3 ray = normalize(v_ray);

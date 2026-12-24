@@ -87,7 +87,7 @@ void main() {
     }
     lit *= .0075;
   }
-  out_FragColor = vec4(open, lit, empty ? 60000.0 : length(point), 1.0);
+  out_FragColor = vec4(open, lit, empty ? 60000.0 : min(length(point), 60000.0), 1.0);
 }`
 
 // Smooths the grain of the field without crossing an edge in depth.
@@ -129,16 +129,15 @@ ${depthShared}
 float bodyAt(vec3 p, float rise) {
   float cover = cloudCover(u_heavens, p.xy, 0.0);
   // Flat below, heaped above, and only the thickest reach the top.
-  float body = cover - mix(.57, .97, rise * rise) - .10 * (1.0 - smoothstep(0.0, .07, rise));
-  return body;
+  return cover - mix(.645, .995, pow(rise, 1.25)) - .10 * (1.0 - smoothstep(0.0, .08, rise));
 }
 
 float densityAt(vec3 p, float rise, float far) {
   float body = bodyAt(p, rise);
-  if (body < -.02) return 0.0;
-  float billow = textureLod(u_billows, p / vec3(1024.0), 0.0).r;
+  if (body < -.10) return 0.0;
+  float billow = textureLod(u_billows, p / vec3(1024.0, 1024.0, 820.0), 0.0).r;
   if (far < 5000.0) billow = mix(billow, textureLod(u_billows, p.yzx / vec3(256.0), 0.0).r, .34);
-  return clamp((body - (1.0 - billow) * .17) * 7.5, 0.0, 1.0);
+  return clamp((body + (billow - .62) * .30) * 6.5, 0.0, 1.0);
 }
 
 void main() {
@@ -239,12 +238,15 @@ uniform vec4 u_clouds;
 uniform vec3 u_sunward;
 uniform mat3 u_level;
 uniform float u_height;
+uniform sampler2D u_waves;
+uniform vec4 u_spot;
+uniform float u_time;
 ${skyShared}
 ${depthShared}
 
 // Follow a mirrored ray across the frame until it goes behind something.
-vec4 mirrored(vec3 point, vec3 ray, float grit) {
-  float along = .4 + grit * .5, before = 0.0;
+vec4 mirrored(vec3 point, vec3 ray) {
+  float along = .5, before = 0.0;
   for (int i = 0; i < 26; i++) {
     vec3 at = point + ray * along;
     if (at.z > -.3) break;
@@ -299,7 +301,7 @@ void main() {
     // Pick the coarse neighbours that lie on the same surface.
     vec2 size = vec2(textureSize(u_field, 0)), at = uv * size - .5, base = floor(at), f = at - base;
     vec3 sum = vec3(0.0);
-    float own = empty ? 60000.0 : far;
+    float own = min(far, 60000.0);
     for (int i = 0; i < 4; i++) {
       vec2 o = vec2(float(i % 2), float(i / 2));
       vec4 near = texelFetch(u_field, clamp(ivec2(base + o), ivec2(0), ivec2(size) - 1), 0);
@@ -312,11 +314,13 @@ void main() {
 
   float water = !empty && frame.a < .985 ? (1.0 - frame.a) / .8 : 0.0;
   if (u_parts.y > 0.0 && water > .03) {
-    vec3 up = vec3(u_level[0][2], u_level[1][2], u_level[2][2]);
-    // The wave that this pixel shows is already in its colour. Its lean is guessed back from brightness.
-    vec3 lean = vec3(dFdx(frame.g), dFdy(frame.g), 0.0) * 1.6;
-    vec3 bounce = normalize(reflect(eye, normalize(up + clamp(lean, -.05, .05))));
-    vec4 shore = mirrored(point, bounce, grit);
+    // The same waves as in waterShared, a little calmer so that a shoreline stays readable.
+    vec2 at = (u_level * point).xy + u_spot.xy;
+    vec2 long_ = texture(u_waves, (at + vec2(1.5, .9) * u_time) / 128.0).xy - .5;
+    vec2 chop = texture(u_waves, (at.yx + vec2(-.7, .5) * u_time) / 32.0).xy - .5;
+    vec2 slope = (long_ * .09 + chop * .10) * (1.0 - smoothstep(60.0, 420.0, far) * .7);
+    vec3 surface = vec3(-slope.x, slope.y, 1.0) * u_level;
+    vec4 shore = mirrored(point, normalize(reflect(eye, normalize(surface))));
     colour = mix(colour, shore.rgb * .92, shore.a * clamp(water * 1.25, 0.0, .92) * u_parts.y);
   } else if (u_parts.x > 0.0) {
     // Shade in corners keeps a little of the blue of the sky.
@@ -368,7 +372,8 @@ export class Picture {
     }
     this.stage = new PostProcessStage({ name: 'earth-picture', fragmentShader: FINISH, sampleMode: PostProcessStageSampleMode.LINEAR,
       uniforms: { ...this.view, u_field: input('calm'), u_cloudPicture: input('clouds'), u_glow: input('glow'), u_clouds: () => this.daylight.clouds,
-        u_parts: () => this.parts } })
+        u_parts: () => this.parts, u_waves: () => this.daylight.textures?.waves ?? this.scene.context.defaultTexture, u_spot: () => this.daylight.spot,
+        u_time: () => this.daylight.time } })
     this.parts = { x: 0, y: 0, z: 0, w: 0 }
     const finish = this.stage.execute
     this.stage.execute = (context, colour, depth, id) => {
