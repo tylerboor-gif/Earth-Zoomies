@@ -829,7 +829,7 @@ function animate(now) {
       travelPitch: flight.travelPitch, verticalSpeed: flight.verticalSpeed, launchProgress: flight.launchProgress,
       turnRate: flight.turnRate, forwardSpeed: flight.forwardSpeed, sideSpeed: flight.sideSpeed,
       groundSpeed: flight.groundSpeed, heightAboveSurface: Math.max(0, flight.altitude - flight.ground),
-      overWater: flight.overWater, submerged: flight.submerged > 0, splash: flight.splash, splashCount: flight.splashCount,
+      overWater: flight.overWater, submerged: flight.submerged > 0, splash: flight.splash, splashCount: flight.splashCount, scuffCount: flight.scuffCount,
       travelHeading: flight.travelHeading, travelScale: flight.travelTimeScale,
       pilotView: world.pilotView,
       worldView: world.worldView,

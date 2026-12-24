@@ -47,7 +47,7 @@ const ROLL = {
   sprint: [[0, -.10], [.25, -.07], [.5, -.25], [.75, -.68], [1, -1.12]],
 };
 // Speed in m/s, metres in a full cycle of two steps, share of it each foot is down.
-const PACE = [[0, .55, .68], [.5, .75, .66], [1.4, 1.42, .62], [2, 1.75, .56], [2.6, 2.05, .42], [3.2, 2.4, .36], [5, 3.4, .26], [8.6, 4.75, .18]];
+const PACE = [[0, .55, .68], [.5, .75, .66], [1.4, 1.42, .62], [2, 1.75, .56], [2.6, 2.05, .42], [3.2, 2.4, .36], [5, 3.4, .26], [8.6, 4.75, .18], [13, 6.3, .14]];
 
 function table(rows, at, column) {
   let i = 1;
@@ -105,15 +105,16 @@ export class GroundPose {
   }
 
   /** Remember whatever he was doing, and melt out of it. */
-  begin(heading, landing) {
+  begin(heading, landing, speed = 0) {
     const { body } = this.suit;
     for (const node of this.joints) this.from.set(node, node.rotation.toArray().slice(0, 3));
     this.fromPlace.copy(body.position);
     this.fromTurn.copy(body.quaternion);
     this.fade = 0;
     this.facing = heading;
-    this.speed = 0;
-    this.go = 0;
+    this.speed = speed;
+    this.go = speed > 1 ? 1 : 0;
+    this.phase = .5;
     this.turning = false;
     this.dip = 0;
     this.dipSpeed = landing ? -1.5 : 0;
@@ -128,7 +129,7 @@ export class GroundPose {
    * @returns {number} how hard a foot came down this frame, or 0
    */
   update(dt, time, { speed, heading, travel, pitch, impact = 0, wall = false, landing = false }) {
-    if (!this.active) this.begin(heading, landing);
+    if (!this.active) this.begin(heading, landing, speed);
     if (dt <= 0) return 0;
     const { body, torso, head, chaseArms, legs, extra } = this.suit;
     const settle = rate => 1 - Math.exp(-dt * rate);

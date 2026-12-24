@@ -73,7 +73,7 @@ function sheetNormals(points, out, columns, rows) {
       const ax = points[r] - points[l], ay = points[r + 1] - points[l + 1], az = points[r + 2] - points[l + 2];
       const bx = points[b] - points[t], by = points[b + 1] - points[t + 1], bz = points[b + 2] - points[t + 2];
       const x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx;
-      const length = Math.hypot(x, y, z) || 1;
+      const length = Math.sqrt(x * x + y * y + z * z) || 1;
       const i = (row * columns + column) * 3;
       out[i] = x / length; out[i + 1] = y / length; out[i + 2] = z / length;
     }
@@ -135,6 +135,21 @@ export function createCape(skin, wear, daylight) {
       if (row + 2 < ROWS) connect(index, at(row + 2, column), .16);
       if (column + 2 < COLUMNS && row > 0) connect(index, at(row, column + 2), .10);
     }
+  }
+
+  // Flat arrays and plain square roots: this runs hundreds of thousands of times a second.
+  const linkCount = links.length / 4;
+  const ends = new Uint16Array(linkCount * 2);
+  const lengths = new Float64Array(linkCount);
+  const shares = new Float64Array(linkCount * 2);
+  for (let k = 0; k < linkCount; k++) {
+    const [a, b, length, stiffness] = links.slice(k * 4, k * 4 + 4);
+    const pinnedA = a < COLUMNS, pinnedB = b < COLUMNS;
+    ends[k * 2] = a * 3;
+    ends[k * 2 + 1] = b * 3;
+    lengths[k] = length;
+    shares[k * 2] = pinnedA ? 0 : pinnedB ? stiffness : stiffness * .5;
+    shares[k * 2 + 1] = pinnedB ? 0 : pinnedA ? stiffness : stiffness * .5;
   }
 
   // The drawn cloth is a smooth, finer sheet through the simulated points,
@@ -214,6 +229,7 @@ export function createCape(skin, wear, daylight) {
   const scratch = new THREE.Vector3();
   const pins = new Float32Array(COLUMNS * 3);
   const shapes = SHAPES.map(([from, to, r0, r1]) => ({ from: bones[from], to: bones[to], r0, r1, a: new THREE.Vector3(), b: new THREE.Vector3() }));
+  const solids = new Float64Array(shapes.length * 9); // start, direction, 1 / length squared, radius, taper
   let settled = false;
   let clock = 0;
   let remainder = 0;
@@ -234,6 +250,10 @@ export function createCape(skin, wear, daylight) {
         shape.a.copy(shape.b);
       }
     }
+    shapes.forEach(({ a, b, r0, r1 }, index) => {
+      const ex = b.x - a.x, ey = b.y - a.y, ez = b.z - a.z;
+      solids.set([a.x, a.y, a.z, ex, ey, ez, 1 / (ex * ex + ey * ey + ez * ez + 1e-9), r0 + .018, r1 - r0], index * 9);
+    });
   }
 
   function reset() {
@@ -282,28 +302,26 @@ export function createCape(skin, wear, daylight) {
       previous[i] = px; previous[i + 1] = py; previous[i + 2] = pz;
     }
     for (let pass = 0; pass < 10; pass++) {
-      for (let k = 0; k < links.length; k += 4) {
-        const a = links[k] * 3, b = links[k + 1] * 3;
+      for (let k = 0; k < linkCount; k++) {
+        const a = ends[k * 2], b = ends[k * 2 + 1];
         const dx = position[b] - position[a], dy = position[b + 1] - position[a + 1], dz = position[b + 2] - position[a + 2];
-        const length = Math.hypot(dx, dy, dz) || 1e-6;
-        const pull = (length - links[k + 2]) / length * links[k + 3];
-        const pinnedA = links[k] < COLUMNS, pinnedB = links[k + 1] < COLUMNS;
-        const shareA = pinnedA ? 0 : pinnedB ? 1 : .5;
-        const shareB = pinnedB ? 0 : pinnedA ? 1 : .5;
-        position[a] += dx * pull * shareA; position[a + 1] += dy * pull * shareA; position[a + 2] += dz * pull * shareA;
-        position[b] -= dx * pull * shareB; position[b + 1] -= dy * pull * shareB; position[b + 2] -= dz * pull * shareB;
+        const pull = 1 - lengths[k] / (Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-6);
+        const pullA = pull * shares[k * 2], pullB = pull * shares[k * 2 + 1];
+        position[a] += dx * pullA; position[a + 1] += dy * pullA; position[a + 2] += dz * pullA;
+        position[b] -= dx * pullB; position[b + 1] -= dy * pullB; position[b + 2] -= dz * pullB;
       }
     }
     for (let index = COLUMNS; index < count; index++) {
       const i = index * 3;
-      for (const { a, b, r0, r1 } of shapes) {
-        const ex = b.x - a.x, ey = b.y - a.y, ez = b.z - a.z;
-        const px = position[i] - a.x, py = position[i + 1] - a.y, pz = position[i + 2] - a.z;
-        const t = clamp((px * ex + py * ey + pz * ez) / (ex * ex + ey * ey + ez * ez + 1e-9), 0, 1);
+      for (let k = 0; k < solids.length; k += 9) {
+        const ex = solids[k + 3], ey = solids[k + 4], ez = solids[k + 5];
+        const px = position[i] - solids[k], py = position[i + 1] - solids[k + 1], pz = position[i + 2] - solids[k + 2];
+        const t = clamp((px * ex + py * ey + pz * ez) * solids[k + 6], 0, 1);
         const qx = px - ex * t, qy = py - ey * t, qz = pz - ez * t;
-        const radius = r0 + (r1 - r0) * t + .018;
-        const distance = Math.hypot(qx, qy, qz);
-        if (distance >= radius || distance < 1e-6) continue;
+        const radius = solids[k + 7] + solids[k + 8] * t;
+        const squared = qx * qx + qy * qy + qz * qz;
+        if (squared >= radius * radius || squared < 1e-12) continue;
+        const distance = Math.sqrt(squared);
         const out = (radius - distance) / distance;
         position[i] += qx * out; position[i + 1] += qy * out; position[i + 2] += qz * out;
         // Friction against the body.

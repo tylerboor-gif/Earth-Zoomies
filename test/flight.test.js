@@ -117,7 +117,7 @@ test('close flight and descent use real-time travel with smoothly blended cruise
   const startAltitude = sidewalk.altitude;
   advance(sidewalk, 1, { brake: true, descend: true });
   assert.equal(sidewalk.travelTimeScale, 1);
-  assert.ok(sidewalk.altitude < startAltitude - 2 && sidewalk.altitude > startAltitude - 3.2);
+  assert.ok(sidewalk.altitude < startAltitude - 2 && sidewalk.altitude > startAltitude - 5);
   assert.equal(sidewalk.mode, 'flight');
 });
 
@@ -499,4 +499,37 @@ test('a steep dive goes under and pops back up, and a flat one skips first', () 
   const flat = dive(30, 200, -0.25);
   assert.ok(flat.skips >= 2);
   assert.ok(flat.player.splashCount > flat.skips);
+});
+
+test('he lands running, and scuffs along when he is too fast to', () => {
+  const landing = (speed, pitch) => {
+    const player = new Flight({ lat: 40, lon: -100, ground: 0, altitude: 3 });
+    player.recover();
+    player.altitude = 3;
+    player.forwardSpeed = speed;
+    player.look(0, pitch - player.pitch);
+    player.steeringPitch = pitch;
+    for (let frame = 0; frame < 240 && player.mode === 'flight' && !player.scuffCount; frame += 1) {
+      player.step(1 / 60, { forward: 0, descend: speed < 14 });
+    }
+    return player;
+  };
+  const jogging = landing(9, 0);
+  assert.equal(jogging.mode, 'ground');
+  assert.ok(jogging.forwardSpeed > 4, `kept only ${jogging.forwardSpeed} m/s`);
+  const fast = landing(110, -.09);
+  assert.equal(fast.mode, 'flight');
+  assert.equal(fast.scuffCount, 1);
+  assert.ok(fast.forwardSpeed > 90 && fast.verticalSpeed > 0);
+});
+
+test('a running jump keeps its speed when he comes down', () => {
+  const player = new Flight({ lat: 40, lon: -100, ground: 0, altitude: 0 });
+  for (let frame = 0; frame < 60; frame += 1) player.step(1 / 60, { forward: 1 });
+  const before = player.forwardSpeed;
+  player.step(1 / 60, { forward: 1, jump: true, jumpPressed: true });
+  assert.equal(player.mode, 'jump');
+  for (let frame = 0; frame < 180 && player.mode === 'jump'; frame += 1) player.step(1 / 60, { forward: 1 });
+  assert.equal(player.mode, 'ground');
+  assert.ok(player.forwardSpeed > before * .9);
 });

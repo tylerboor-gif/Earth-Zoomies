@@ -379,6 +379,20 @@ function armGeometry(mesh, side) {
   return geometry;
 }
 
+// Shadows come from the lighter triangles too. Both lists share one index
+// buffer, and the shadow pass reads only its own end of it.
+function castLightShadow(mesh, light) {
+  const { geometry } = mesh;
+  const full = geometry.index;
+  const joined = new full.array.constructor(full.count + light.count);
+  joined.set(full.array);
+  joined.set(light.array, full.count);
+  geometry.setIndex(new THREE.BufferAttribute(joined, 1));
+  geometry.setDrawRange(0, full.count);
+  mesh.onBeforeShadow = () => geometry.setDrawRange(full.count, light.count);
+  mesh.onAfterShadow = () => geometry.setDrawRange(0, full.count);
+}
+
 function loadPilot(scene, suit, renderer) {
   const group = new THREE.Group();
   const viewRig = new THREE.Group();
@@ -491,6 +505,7 @@ function loadPilot(scene, suit, renderer) {
         light.morphTargetsRelative = node.geometry.morphTargetsRelative;
         light.setIndex(index);
         lightShapes.set(node.geometry, light);
+        castLightShadow(node, index);
       });
     });
     dress = dressFlyer(skin, wear, renderer);
@@ -1594,6 +1609,7 @@ export class AvatarEffects {
     this.wasCrashing = false;
     this.wasDropping = false;
     this.lastSplash = 0;
+    this.lastScuff = 0;
     this.pendingWilhelm = false;
     this.lastWilhelmTime = -10;
     this.crashSide = 1;
@@ -1799,6 +1815,12 @@ export class AvatarEffects {
       if (!crashing) this.lastRagdollBounces = 0;
       if (asNumber(state.splashCount) > this.lastSplash) this.sound.splash(clamp(asNumber(state.splash), 0, 1));
       this.lastSplash = asNumber(state.splashCount);
+      if (asNumber(state.scuffCount) > this.lastScuff) {
+        this.impact = Math.max(this.impact, .42);
+        this.impactAge = 0;
+        this.sound.step(1.6);
+      }
+      this.lastScuff = asNumber(state.scuffCount);
       this.wasCrashing = crashing;
       this.previousImpact = impact;
       this.previousWear = wear;
@@ -1873,7 +1895,7 @@ export class AvatarEffects {
         this.poseChase(chaseRate, {
           flight, drop, jump, moving, bank, pitch, speed, mach, acceleration: asNumber(state.acceleration), turbulence, travelPitch, verticalSpeed, turnRate,
           braking, boosting: Boolean(state.boosting), liftInput,
-          strafe: asNumber(state.sideSpeed),
+          strafe: asNumber(state.sideSpeed), height: asNumber(state.heightAboveSurface, Infinity),
         });
       }
       if (this.pilot.ready) this.pilot.update(wear);
@@ -2062,7 +2084,7 @@ export class AvatarEffects {
     this.shadow.material.uniforms.opacity.value = .43 * (1 - ease(.12, 4.9, height));
   }
 
-  poseChase(dt, { flight, drop, jump, bank, pitch, speed, mach, acceleration, turbulence, travelPitch, verticalSpeed, turnRate, braking, boosting, liftInput, strafe }) {
+  poseChase(dt, { flight, drop, jump, bank, pitch, speed, mach, acceleration, turbulence, travelPitch, verticalSpeed, turnRate, braking, boosting, liftInput, strafe, height }) {
     const { body, torso, head, chaseArms, legs } = this.suit;
     const t = this.time;
 
@@ -2168,7 +2190,7 @@ export class AvatarEffects {
     // 3. Flight: see flyer/flight-pose.js.
     this.flightPose.update(dt, t, {
       speed, travelPitch, verticalSpeed, acceleration, turnRate, bank, braking, boosting, liftInput, mach,
-      firstFlight: this.flightAge < .1,
+      firstFlight: this.flightAge < .1, height,
     });
   }
 
