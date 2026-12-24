@@ -104,11 +104,12 @@ export class StreetLayer {
     let uploads = 0
     for (const tile of this.tiles) {
       if (!tile.visible) continue
-      if (!tile.draw) {
-        // Two big uploads in one frame would show as a stutter.
-        if (!tile.mesh || uploads++) continue
+      if (tile.mesh && !uploads++) {
+        // Two big uploads in one frame would show as a stutter. An older version stays up until its successor is in.
+        this.release(tile)
         this.prepare(tile, context)
       }
+      if (!tile.draw) continue
       const { draw } = tile
       const eye = Matrix4.multiplyByPoint(draw.inverse, frameState.camera.positionWC, draw.camera)
       const { x, y, z } = eye

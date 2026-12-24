@@ -8,6 +8,7 @@ const MAX_LATITUDE = 85.05112878
 const MERCATOR_CIRCUMFERENCE = 40075016.6856
 const STREAM_INTERVAL = 160
 const WORKER_REST = 12000
+const YARD_TILES = 24
 const MAX_REQUESTS = 4
 const BODY_HEIGHT = 1.5
 const WALL_CLEARANCE = 0.46
@@ -135,6 +136,8 @@ export class CityBuildings {
     this.nextUpdate = 0
     this.jobs = new Map()
     this.nextJob = 0
+    // The real drives of homes whose yards have been read from the photograph.
+    this.yards = {}
   }
 
   setQuality(value) {
@@ -257,13 +260,32 @@ export class CityBuildings {
   async placeTile(tile, streets, sample) {
     const grid = new Float32Array(HEIGHT_GRID * HEIGHT_GRID)
     for (let j = 0; j < HEIGHT_GRID; j++) for (let i = 0; i < HEIGHT_GRID; i++) grid[j * HEIGHT_GRID + i] = sample((i - .5) / HEIGHT_CELLS, (j - .5) / HEIGHT_CELLS)
-    const built = await this.compose({ x: tile.x, y: tile.y, streets, grid, gridSize: HEIGHT_GRID, maximum: this.config.features, ground: this.groundWanted })
-    if (this.tiles.get(tile.key) !== tile || tile.controller.signal.aborted) return
-    this.layer.remove(tile)
+    const round = tile.round = (tile.round ?? 0) + 1
+    tile.source = { streets, sample }
+    const built = await this.compose({ x: tile.x, y: tile.y, streets, grid, gridSize: HEIGHT_GRID, maximum: this.config.features, ground: this.groundWanted, drives: this.yards[tile.key] })
+    if (this.tiles.get(tile.key) !== tile || tile.round !== round || tile.controller.signal.aborted) return
     Object.assign(tile, built, { ready: true, visible: this.wanted.has(tile.key), version: (tile.version ?? 0) + 1 })
     tile.sampleGround = (u, v) => sampleGrid(tile.groundGrid, tile.groundGridSize, u, v)
     this.layer.add(tile)
     this.scene.requestRender()
+  }
+
+  /** Homes whose drive the photograph shows. Their tiles are built again with the garage where it belongs. */
+  setYards(homes) {
+    const fresh = new Set()
+    for (const { id, lat, lon, driveway } of homes) {
+      if (!driveway) continue
+      const { x, y } = toTile(lat, lon), key = `${Math.floor(x)}/${Math.floor(y)}`
+      const known = this.yards[key] ??= {}
+      if (known[id]) continue
+      known[id] = driveway
+      fresh.add(key)
+    }
+    for (const key of Object.keys(this.yards).slice(0, -YARD_TILES)) if (!this.tiles.has(key)) delete this.yards[key]
+    for (const key of fresh) {
+      const tile = this.tiles.get(key)
+      if (tile?.source) void this.placeTile(tile, tile.source.streets, tile.source.sample).catch(() => {})
+    }
   }
 
   /** True once every wanted tile around the player is built. */
@@ -505,7 +527,7 @@ export class CityBuildings {
     let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity
     for (const key of this.wanted) {
       const tile = this.tiles.get(key)
-      if (!tile?.ready || tile.mesh) return undefined
+      if (!tile?.ready || tile.mesh && !tile.draw) return undefined
       left = Math.min(left, tile.x)
       right = Math.max(right, tile.x + 1)
       top = Math.min(top, tile.y)

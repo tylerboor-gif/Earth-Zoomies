@@ -6,6 +6,7 @@ import { makeRoadClearance, treeSites } from '../vegetation-sites.js'
 import { dress, identify, styleAt, usualHeight } from './identify.js'
 import { CURVES, eiffelTower, isPyramid, pyramidRoof } from './landmarks.js'
 import { mainAngle, pitchedRoof } from './roofs.js'
+import { wallOfDrive } from '../yards/driveways.js'
 
 // One street tile: what every building is, its walls and roof, the roads and
 // the driveways. Pure data in and out, so that it runs in a worker.
@@ -689,6 +690,9 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
   }
 
   const home = isHome(kind)
+  // Where the photograph shows the real drive, the garage opens onto it and none is made up.
+  const drive = home && building.drive && wallOfDrive(ring, building.drive)
+  const garage = drive && (look.garage || building.drive.width > 5)
   const foot = building.bottom > 0 ? floor : lowest - 1.2
   const parapet = pitched || small || building.parent ? 0 : Math.min(1, .3 + building.height * .03)
   metres.forEach((loop, index) => loop.forEach((a, i) => {
@@ -707,13 +711,19 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
       mesh.wall(p, q, sill, eave, floor, wallTop, n, colour, look.wall, flag)
       mesh.wall(p, q, ground.map(z => z - 1.2), sill, floor, wallTop, n, colour, look.wall, FOOTING)
     }
+    if (garage && !index && i === drive.side && (i !== front || kind === 'garage') && building.bottom <= 0) {
+      if (drive.from > .3) add(0, drive.from, drive.from < 1.7 ? BLANK : WINDOWS)
+      add(drive.from, drive.to, GARAGE)
+      if (width - drive.to > .3) add(drive.to, width, width - drive.to < 1.7 ? BLANK : WINDOWS)
+      return
+    }
     if (index || i !== front || !(home || kind === 'barn') || building.bottom > 0) {
       add(0, width, width < 1.7 ? BLANK : WINDOWS)
       return
     }
     if (kind === 'garage') {
-      add(0, width, GARAGE)
-      if (road) driveway(mesh, mix2(a, b, .5), n, road, groundAt, Math.min(width * .7, 5), building, floor)
+      add(0, width, drive ? WINDOWS : GARAGE)
+      if (road && !drive) driveway(mesh, mix2(a, b, .5), n, road, groundAt, Math.min(width * .7, 5), building, floor)
       return
     }
     if (kind === 'barn') {
@@ -725,8 +735,9 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
     const bays = []
     const doorWidth = Math.min(width, 2.6)
     let rest = width
-    if (look.garage && width > 10.5) {
-      const size = width > 13.5 ? 6 : 3.7
+    const beside = garage && drive.side === i && width - (drive.to - drive.from) > 3.2
+    if (beside || !drive && look.garage && width > 10.5) {
+      const size = beside ? drive.to - drive.from : width > 13.5 ? 6 : 3.7
       bays.push([size, GARAGE])
       rest -= size
     }
@@ -734,12 +745,12 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
     if (before > .3) bays.push([before, before < 1.7 ? BLANK : WINDOWS])
     bays.push([doorWidth, DOOR])
     if (rest - before - doorWidth > .05) bays.push([rest - before - doorWidth, rest - before - doorWidth < 1.7 ? BLANK : WINDOWS])
-    if (turned) bays.reverse()
+    if (beside ? drive.from + drive.to > width : turned) bays.reverse()
     let at = 0
     for (const [size, flag] of bays) {
       const middle = mix2(a, b, (at + size / 2) / width)
       add(at, Math.min(width, at + size), flag)
-      if (flag === GARAGE && road) driveway(mesh, middle, n, road, groundAt, size > 4 ? 5.2 : 3.1, building, floor)
+      if (flag === GARAGE && road && !drive) driveway(mesh, middle, n, road, groundAt, size > 4 ? 5.2 : 3.1, building, floor)
       if (flag === DOOR) {
         const drop = floor - groundAt(middle[0] + n[0] * 1.5, middle[1] + n[1] * 1.5)
         const dir = [-n[1], n[0]]
@@ -761,7 +772,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
           mesh.box([middle[0] + n[0] * (out * 2 + .3 * k - .15), middle[1] + n[1] * (out * 2 + .3 * k - .15)], Math.min(half, .9), .15, dir, floor - drop - .5, floor - .02 - k * .19, [158, 154, 146])
         }
         const foot = [middle[0] + n[0] * (out * 2 + .3 * Math.max(0, treads)), middle[1] + n[1] * (out * 2 + .3 * Math.max(0, treads))]
-        if (road && kind === 'house' && road.distance < 45) driveway(mesh, foot, n, road, groundAt, 1.2, building)
+        if (road && kind === 'house' && road.distance < 45 && !drive) driveway(mesh, foot, n, road, groundAt, 1.2, building)
       }
       at += size
     }
@@ -920,7 +931,7 @@ function street(mesh, line, { width, shoulder, lift, raised, colour, role }, gro
 }
 
 /** Everything the game needs to draw a street tile and to walk around in it. */
-export function composeTile({ x, y, streets, buildings, places, grid, gridSize, maximum, ground = true }) {
+export function composeTile({ x, y, streets, buildings, places, grid, gridSize, maximum, ground = true, drives }) {
   const open = data => data?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(data))).layers : undefined
   const street = open(streets) ?? {}, survey = open(buildings), spots = open(places)
   const latOf = v => Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + v) / TILES))) * 180 / Math.PI
@@ -950,6 +961,8 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
   mesh.downtown = whole.filter(({ height }) => height > 45).length >= 6
   const solid = []
   for (const building of whole) {
+    const drive = drives?.[building.id]
+    if (drive) building.drive = { width: drive.width, point: [(drive.lon - lon) * metres.east, (drive.lat - lat) * metres.north] }
     if (/eiffel/i.test(building.name ?? '') && Math.abs(lat - 48.858) < .03 && Math.abs(lon - 2.294) < .03) {
       // The pillars and pavilions share its name.
       if (building.height < 200) continue
