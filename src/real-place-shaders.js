@@ -366,7 +366,7 @@ void main() {
   float size = tree.z * .01 * (1.0 - view);
   float away = distance(vec3(p, ground + size * .4), u_camera);
   // Trees change detail one at a time, across a short dithered band.
-  float close = u_kind.z > 0.0 ? 1.0 - smoothstep(u_kind.z * .86, u_kind.z * .95, away) : 0.0;
+  float close = u_kind.z > 0.0 ? 1.0 - smoothstep(u_kind.z * .91, u_kind.z * .95, away) : 0.0;
   float keep = (u_kind.y > .5 ? close : 1.0 - close);
   if (keep <= 0.0 || view > .98) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -452,7 +452,8 @@ void main() {
     vec3 satellite = pow(textureLod(u_colourMap, place, 0.0).rgb, vec3(2.2));
     float green = clamp((satellite.g - (satellite.r * .62 + satellite.b * .38)) * 24.0, 0.0, 1.0);
     grows = max(cover.b, green * .75) * step(cover.r, .2) * step(cover.g, .2) * (1.0 - smoothstep(.9, 1.6, drop))
-      * mix(1.0, green * .6, 1.0 - textureLod(u_coverMap, place, 0.0).a);
+      // Lawns between houses are mown.
+      * smoothstep(.86, .97, textureLod(u_coverMap, place, 3.0).a);
   }
   if (seed.z > grows || edge <= 0.0 || inHole(p)) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);

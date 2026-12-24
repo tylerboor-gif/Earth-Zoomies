@@ -5,7 +5,7 @@ import {
   TextureMinificationFilter, TextureWrap, Transforms, VertexArray, BlendingState,
 } from 'cesium'
 import { liveGroundShaders } from './live-ground-shaders.js'
-import { regionAt } from './live-ground/recipe.js'
+import { cellOf, regionAt, treeRuns } from './live-ground/recipe.js'
 import { blockShaders, fallShaders, grassShaders, groundShaders, skyShaders, treeShaders } from './real-place-shaders.js'
 
 // Hand-prepared real places, drawn from public survey data instead of a photo
@@ -249,12 +249,6 @@ function treeMesh(detail, oak) {
   return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices) }
 }
 
-function cellOf(trees, tree, width, height, size) {
-  const columns = width / size, rows = height / size
-  return Math.min(rows - 1, Math.floor(trees[tree * 4 + 1] / 65535 * rows)) * columns
-    + Math.min(columns - 1, Math.floor(trees[tree * 4] / 65535 * columns))
-}
-
 /** Group trees by key in random order, so that any first part of a group is evenly spread. */
 function shuffleInto(trees, keyOf) {
   const groups = new Map()
@@ -386,10 +380,10 @@ export class PlaceScene {
   /** Trees arrive sorted by cell, so each cell is one run of the shared buffer. */
   sortTrees() {
     const { width, height, treeCell } = this.place
-    const near = this.runs(this.trees, treeCell)
+    const near = this.runs(this.trees, treeCell, this.treeRuns)
     // Distant forest draws in blocks of a kilometre, to keep the number of draw calls low.
     this.farTrees ??= shuffleInto(this.trees, tree => cellOf(this.trees, tree, width, height, FAR_CELL))
-    const blocks = this.runs(this.farTrees, FAR_CELL)
+    const blocks = this.runs(this.farTrees, FAR_CELL, this.farRuns)
     for (const block of blocks) {
       block.far = true
       block.cells = near.filter(({ west, south }) => west >= block.west && west < block.west + FAR_CELL
@@ -398,20 +392,17 @@ export class PlaceScene {
     return blocks
   }
 
-  runs(trees, size) {
+  /** The builder of living ground has already counted its own trees. */
+  runs(trees, size, counted) {
     const { width, height } = this.place
-    const cells = []
     const columns = width / size
-    const count = trees.length / 4
-    let index = 0
-    while (index < count) {
-      const start = index
-      const cell = cellOf(trees, start, width, height, size)
-      let oaks = 0
-      while (index < count && cellOf(trees, index, width, height, size) === cell) oaks += trees[index++ * 4 + 3] >> 8 & 1
+    const list = counted ?? treeRuns(trees, width, height, size)
+    const cells = []
+    for (let i = 0; i < list.length; i += 4) {
+      const [cell, start, count, oaks] = list.subarray(i, i + 4)
       const west = cell % columns * size - width / 2
       const south = height / 2 - (Math.floor(cell / columns) + 1) * size
-      cells.push({ start, count: index - start, oaks, west, south, size, arrays: {}, ...this.bounds(west, south, size, size, 45) })
+      cells.push({ start, count, oaks, west, south, size, arrays: {}, ...this.bounds(west, south, size, size, 45) })
     }
     return cells
   }
@@ -421,8 +412,12 @@ export class PlaceScene {
     const { sheets, heights } = this
     this.textures ??= {}
     if (!this.textures.heightMap) {
-      const metres = new Float32Array(heights.levels.length)
-      for (let i = 0; i < metres.length; i++) metres[i] = this.place.minHeight + heights.levels[i] * this.place.heightStep
+      let { metres } = this
+      this.metres = undefined
+      if (!metres) {
+        metres = new Float32Array(heights.levels.length)
+        for (let i = 0; i < metres.length; i++) metres[i] = this.place.minHeight + heights.levels[i] * this.place.heightStep
+      }
       this.textures.heightMap = new Texture({
         context, width: heights.columns, height: heights.rows, flipY: false,
         pixelFormat: PixelFormat.RED, pixelDatatype: PixelDatatype.FLOAT,

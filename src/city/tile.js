@@ -527,7 +527,13 @@ function classify(whole, street, places, lat, lon) {
   })
   const style = styleAt(lat, lon)
   const towers = new Cells(200)
-  for (const building of whole) if (building.height >= 24 || building.floors >= 7) towers.put(...building.centre, building)
+  let count = 0
+  for (const building of whole) {
+    if (!(building.height >= 24 || building.floors >= 7)) continue
+    towers.put(...building.centre, building)
+    count++
+  }
+  const city = count >= 6
   for (const building of whole) {
     const [x, y] = building.centre
     const areas = []
@@ -558,7 +564,7 @@ function classify(whole, street, places, lat, lon) {
     for (const other of towers.around(x, y, 350)) if (other !== building && Math.hypot(other.centre[0] - x, other.centre[1] - y) < 350) tall++
     building.core = tall >= 6
     building.kind = identify({ ...building, long, wide, place: placeIn(building) },
-      { land: landAt(building.x, building.y), neighbours: areas.length, typical: areas[areas.length >> 1] ?? 0, touching: building.touching, bigger, core: building.core })
+      { land: landAt(building.x, building.y), neighbours: city ? Math.max(7, areas.length) : areas.length, typical: areas[areas.length >> 1] ?? 0, touching: building.touching, bigger, core: building.core })
     building.style = style
     building.height ??= building.floors ? building.floors * 3.1 + 1 : usualHeight(building.kind, building.area, building.seed)
     building.height = Math.max(building.height, building.bottom + .5, 2.2)
@@ -912,7 +918,7 @@ function street(mesh, line, { width, shoulder, lift, raised, colour, role }, gro
 }
 
 /** Everything the game needs to draw a street tile and to walk around in it. */
-export function composeTile({ x, y, streets, buildings, places, grid, gridSize, maximum }) {
+export function composeTile({ x, y, streets, buildings, places, grid, gridSize, maximum, ground = true }) {
   const open = data => data?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(data))).layers : undefined
   const street = open(streets) ?? {}, survey = open(buildings), spots = open(places)
   const latOf = v => Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + v) / TILES))) * 180 / Math.PI
@@ -924,7 +930,8 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
   const north = (latOf(0) - lat) * metres.north
   const toUnits = (east, up) => ({ x: (east / wide + .5) * EXTENT, y: (north - up) / deep * EXTENT })
   const groundUv = (u, v) => {
-    const fx = clamp(u, 0, 1) * (gridSize - 1), fy = clamp(v, 0, 1) * (gridSize - 1)
+    // The outer samples lie half a cell outside the tile.
+    const fx = clamp(u, 0, 1) * (gridSize - 2) + .5, fy = clamp(v, 0, 1) * (gridSize - 2) + .5
     const x0 = Math.min(gridSize - 2, Math.floor(fx)), y0 = Math.min(gridSize - 2, Math.floor(fy))
     const tx = fx - x0, ty = fy - y0, i = y0 * gridSize + x0
     const top = grid[i] + (grid[i + 1] - grid[i]) * tx, bottom = grid[i + gridSize] + (grid[i + gridSize + 1] - grid[i + gridSize]) * tx
@@ -989,9 +996,9 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
   const nearRoad = makeRoadClearance(street.transportation, tile, ZOOM)
   const occupied = (px, py) => nearRoad(px, py) || cells[gridIndex(py, EXTENT) * GRID_SIZE + gridIndex(px, EXTENT)].some(building => contains(building, px, py))
   const metersPerUnit = MERCATOR_CIRCUMFERENCE / (TILES * EXTENT) * Math.cos(lat * Math.PI / 180)
-  const woods = street.landcover ? treeSites(street.landcover, tile, metersPerUnit, Math.min(340, Math.floor(maximum / 9)), occupied)
+  const woods = ground && street.landcover ? treeSites(street.landcover, tile, metersPerUnit, Math.min(340, Math.floor(maximum / 9)), occupied)
     .map(site => ({ ...site, ground: groundUv(site.x / EXTENT, site.y / EXTENT), yard: false })) : []
-  const yards = suburbanYardTrees(suburbBuildings, tile, metersPerUnit, groundUv, occupied, woods, Math.min(180, Math.max(0, 380 - woods.length)))
+  const yards = !ground ? [] : suburbanYardTrees(suburbBuildings, tile, metersPerUnit, groundUv, occupied, woods, Math.min(180, Math.max(0, 380 - woods.length)))
   const { landcover, water } = decodeGroundPolygons({ layers: street })
   let tallest = 0
   for (const { height } of suburbBuildings) tallest = Math.max(tallest, height)
@@ -1003,7 +1010,7 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
     groundGrid: buildGroundGrid(groundUv).grid, groundGridSize: GROUND_GRID_SIZE,
     urbanProfile: { buildingCount: suburbBuildings.length, tallCount: suburbBuildings.filter(({ height }) => height >= 24).length, maxHeight: tallest,
       residentialCount: suburbBuildings.filter(({ height }) => height <= 12).length },
-    northAmericanPaint: american, groundStreets: decodeGroundStreets(street.transportation, suburbBuildings.length, american),
-    groundLandcover: landcover, groundWater: water, suburbTrees: woods.concat(yards),
+    northAmericanPaint: american, groundStreets: ground ? decodeGroundStreets(street.transportation, suburbBuildings.length, american) : [],
+    groundLandcover: ground ? landcover : [], groundWater: water, suburbTrees: woods.concat(yards),
   }
 }

@@ -4,7 +4,7 @@ import { aerialMosaic, inPhotoArea } from '../aerial-tiles.js'
 import earcut from 'earcut'
 import {
   CELL, CELLS, COVER, REGION, blur, clamp, flatten, gridHeights, lightMap, mercatorTiles, mercatorX, mercatorY,
-  noise, plantTrees, reliefMap, smooth,
+  noise, plantTrees, reliefMap, smooth, treeRuns, FAR_CELL, TREE_CELL,
 } from './recipe.js'
 
 // Builds one square of the living Earth away from the main thread.
@@ -361,9 +361,14 @@ function finish(place, heights, plants, relief, light, cover, colour, aerial) {
   }
   const heightStep = Math.max(.02, (high - low) / 65000)
   const levels = new Uint16Array(heights.length)
-  for (let i = 0; i < levels.length; i++) levels[i] = Math.round((heights[i] - low) / heightStep)
+  const metres = new Float32Array(heights.length)
+  for (let i = 0; i < levels.length; i++) {
+    levels[i] = Math.round((heights[i] - low) / heightStep)
+    metres[i] = low + levels[i] * heightStep
+  }
   return {
-    place: { ...place, minHeight: low, heightStep }, levels, ...plants,
+    place: { ...place, minHeight: low, heightStep }, levels, metres, ...plants,
+    treeRuns: treeRuns(plants.trees, place.width, place.height, TREE_CELL), farRuns: treeRuns(plants.farTrees, place.width, place.height, FAR_CELL),
     sheets: { relief: { size: CELLS, data: relief }, light: { size: CELLS, data: light }, cover: { size: COVER, data: cover }, colour: { size: CELLS, data: colour },
       ...(aerial && { airWide: { image: aerial.canvas.transferToImageBitmap() } }) },
   }
@@ -431,7 +436,7 @@ self.onmessage = async ({ data }) => {
     const started = performance.now()
     const result = await (data.place.far ? buildFar : build)(data)
     result.seconds = (performance.now() - started) / 1000
-    const transfer = [result.levels, result.trees, result.farTrees, ...Object.values(result.sheets).filter(({ data: bytes }) => bytes).map(({ data: bytes }) => bytes),
+    const transfer = [result.levels, result.metres, result.trees, result.farTrees, result.treeRuns, result.farRuns, ...Object.values(result.sheets).filter(({ data: bytes }) => bytes).map(({ data: bytes }) => bytes),
       ...(result.blocks ? [result.blocks.vertices, result.blocks.indices] : [])].map(array => array.buffer)
     if (result.sheets.airWide) transfer.push(result.sheets.airWide.image)
     self.postMessage({ id: data.id, result }, transfer)

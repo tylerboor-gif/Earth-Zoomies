@@ -343,3 +343,25 @@ export function plantTrees(place, sample, budget) {
   far.push(pack(merged))
   return { trees: near[0], farTrees: far[0] }
 }
+
+/** Which square of the grid a tree stands in. */
+export function cellOf(trees, tree, width, height, size) {
+  const columns = width / size, rows = height / size
+  return Math.min(rows - 1, Math.floor(trees[tree * 4 + 1] / 65535 * rows)) * columns
+    + Math.min(columns - 1, Math.floor(trees[tree * 4] / 65535 * columns))
+}
+
+/** Runs of trees that share a square: its number, the first tree, how many, and how many of them are broadleaf. */
+export function treeRuns(trees, width, height, size) {
+  const runs = []
+  const count = trees.length / 4
+  let index = 0
+  while (index < count) {
+    const start = index
+    const cell = cellOf(trees, start, width, height, size)
+    let oaks = 0
+    while (index < count && cellOf(trees, index, width, height, size) === cell) oaks += trees[index++ * 4 + 3] >> 8 & 1
+    runs.push(cell, start, index - start, oaks)
+  }
+  return new Uint32Array(runs)
+}

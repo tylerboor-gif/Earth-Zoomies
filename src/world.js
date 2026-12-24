@@ -251,7 +251,26 @@ class TerrariumTiles {
       const lat = CesiumMath.toDegrees(Math.atan(Math.sinh(Math.PI * (1 - 2 * (tileY + v) / world))))
       return this.places.ground(lat, (tileX + u) / world * 360 - 180)
     }
-    const sample = (u, v) => surveyed(u, v) ?? this.height(left + u * scale, top + v * scale, MAX_SOURCE_LEVEL, key => byKey.get(key))
+    // Asked tens of thousands of times in one go, so remember the last elevation tile.
+    const width = (1 << MAX_SOURCE_LEVEL) * TILE_EDGE
+    let lastX, lastY, last
+    const pixel = (x, y) => {
+      const px = ((x % width) + width) % width, py = Math.max(0, Math.min(y, width - 1))
+      const column = Math.floor(px / TILE_EDGE), row = Math.floor(py / TILE_EDGE)
+      if (column !== lastX || row !== lastY) {
+        last = byKey.get(`${MAX_SOURCE_LEVEL}/${column}/${row}`)
+        lastX = column
+        lastY = row
+      }
+      return last?.[(py % TILE_EDGE) * TILE_EDGE + px % TILE_EDGE] ?? NaN
+    }
+    const mapped = (u, v) => {
+      const x = left + u * scale, y = top + v * scale, ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy
+      const north = pixel(ix, iy) * (1 - fx) + pixel(ix + 1, iy) * fx
+      const height = north * (1 - fy) + (pixel(ix, iy + 1) * (1 - fx) + pixel(ix + 1, iy + 1) * fx) * fy
+      return Number.isNaN(height) ? undefined : height
+    }
+    const sample = (u, v) => (this.places.current ? surveyed(u, v) : undefined) ?? mapped(u, v)
     const fallback = sample(0.5, 0.5) ?? 0
     return (u, v) => sample(u, v) ?? fallback
   }
@@ -475,12 +494,15 @@ export class EarthWorld {
       this.googleDisplayed = google
       this.scene.globe.show = !google
       this.buildings.setRendering(!google)
+      if (google) this.buildings.wantGround()
       if (google) this.photographs.clear()
       if (this.targetPlace) this.setTarget(this.targetPlace)
       this.scene.requestRender()
     }
     if (this.google.isMaps3D) return
     this.viewer.resize()
+    // Cesium asks for hard square pixels, which shows whenever the picture is drawn a little smaller.
+    if (this.scene.canvas.style.imageRendering !== 'auto') this.scene.canvas.style.imageRendering = 'auto'
     this.viewer.render()
   }
 
@@ -491,7 +513,7 @@ export class EarthWorld {
     const quality = QUALITY[value] ?? QUALITY.balanced
     this.balanceResolution = value === 'balanced'
     this.frameSeconds = 0
-    this.frames = 0
+    this.intervals = []
     this.fastWindows = 0
     this.viewer.resolutionScale = quality.resolution
     this.scene.globe.maximumScreenSpaceError = quality.error
@@ -501,6 +523,7 @@ export class EarthWorld {
     if (this.scene.globe.material !== detail) this.scene.globe.material = detail
     this.terrainDetail.uniforms.grainStrength = value === 'high' ? .85 : .66
     this.scene.msaaSamples = 1
+    this.scene.postProcessStages.fxaa.enabled = value !== 'low'
     this.buildings.setQuality(value)
     this.photographs.setQuality(value)
     this.places.setQuality(value)
@@ -512,15 +535,16 @@ export class EarthWorld {
   tuneResolution(dt) {
     if (!this.balanceResolution || dt <= 0) return
     this.frameSeconds += Math.min(dt, .09)
-    this.frames++
+    this.intervals.push(dt)
     if (this.frameSeconds < 2.3) return
-    const interval = this.frameSeconds / this.frames
+    // The middle frame, so that a few pauses while ground loads do not blur the picture.
+    const interval = this.intervals.sort((a, b) => a - b)[this.intervals.length >> 1]
     this.frameSeconds = 0
-    this.frames = 0
+    this.intervals = []
     this.fastWindows = interval <= .019 ? this.fastWindows + 1 : 0
     const oldScale = this.viewer.resolutionScale
     const nextScale = interval > .029 ? Math.max(.64, oldScale - .055)
-      : this.fastWindows >= 2 ? Math.min(QUALITY.balanced.resolution, oldScale + .035) : oldScale
+      : this.fastWindows >= 2 ? Math.min(QUALITY.balanced.resolution, oldScale + .07) : oldScale
     if (nextScale !== oldScale) {
       this.viewer.resolutionScale = nextScale
       this.fastWindows = 0
