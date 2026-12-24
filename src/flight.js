@@ -254,6 +254,7 @@ export class Flight {
     this.launchGrace = 0;
     this.launchProgress = 0;
     this.boostKick = 0;
+    this.liftHeld = 0;
     this.boostHeld = false;
     this.overWater = false;
     this.submerged = 0;
@@ -328,6 +329,14 @@ export class Flight {
     return distance / (this.groundSpeed * this.travelTimeScale);
   }
 
+  /** The real ground turned out higher or lower than the drop assumed: keep the same distance left to fall. */
+  correctDropGround(assumed, real) {
+    if (this.mode !== 'drop' || !Number.isFinite(real)) return false;
+    this.altitude = clamp(this.altitude + real - assumed, real, MAX_ALTITUDE);
+    this.ground = real;
+    return true;
+  }
+
   step(dt, input = {}, groundHeight = this.ground, traceBuildings, resolveInterior) {
     if (!Number.isFinite(dt) || dt <= 0) return;
     this.#recoverInterior(resolveInterior);
@@ -382,7 +391,13 @@ export class Flight {
       this.#controlDrop(dt, cinematicFall);
     }
     if (crashing) this.#controlCrash(dt);
-    if (this.mode === 'jump') this.verticalSpeed -= GRAVITY * dt;
+    if (this.mode === 'jump') {
+      this.verticalSpeed -= GRAVITY * dt;
+      // Enough say in the air to place a landing, never to stop dead.
+      const reach = Math.max(3.2, Math.min(8.6, this.groundSpeed));
+      if (forward) this.forwardSpeed = approach(this.forwardSpeed, forward * reach, 5 * dt);
+      if (strafe) this.sideSpeed = approach(this.sideSpeed, strafe * reach, 5 * dt);
+    }
     if (this.mode === 'flight') this.#controlFlight(dt, input, forward, strafe);
     this.boosting = this.mode === 'flight' && this.launchProgress > 0.6 && forward > 0 && Boolean(input.run) && !input.brake;
     this.braking = this.mode === 'flight' && Boolean(input.brake);
@@ -752,6 +767,9 @@ export class Flight {
       this.forwardSpeed -= Math.sin(this.steeringPitch) * 15 * smoothRamp(this.forwardSpeed, 20, 90) * dt;
     }
 
+    // Letting go at speed is a long glide. Letting go when slow gathers him into a hover,
+    // unless he is coming down to land, which he does on the run.
+    const settle = input.descend ? 0 : 10 * (1 - smoothRamp(speed, 8, 62));
     if (input.brake) {
       this.forwardSpeed = approach(this.forwardSpeed, 0, (24 + Math.abs(this.forwardSpeed) * 1.9) * dt);
       this.sideSpeed = approach(this.sideSpeed, 0, (17 + Math.abs(this.sideSpeed) * 2.1) * dt);
@@ -771,7 +789,7 @@ export class Flight {
       } else if (!this.waitForThrottleRelease && Number.isFinite(input.cruiseSpeed)) {
         this.forwardSpeed = approach(this.forwardSpeed, clamp(input.cruiseSpeed, 0, boost), 55 * dt);
       } else {
-        this.forwardSpeed = approach(this.forwardSpeed, 0, (2.4 + Math.abs(this.forwardSpeed) * 0.1) * dt);
+        this.forwardSpeed = approach(this.forwardSpeed, 0, (2.4 + Math.abs(this.forwardSpeed) * 0.1 + settle) * dt);
       }
 
       const lateralTarget = strafe * (9 + Math.abs(this.forwardSpeed) * 0.16);
@@ -789,7 +807,10 @@ export class Flight {
     }
 
     const lift = Number(Boolean(input.ascend)) - Number(Boolean(input.descend));
-    const hoverSpeed = lift < 0 ? clamp(2.6 + nearSurface * 0.42, 3.2, 150) : 22 + 42 * clamp(speed / 100, 0, 1);
+    // A tap nudges him up or down; holding on builds to the full rate.
+    this.liftHeld = lift && lift === Math.sign(this.liftHeld) ? clamp(this.liftHeld + lift * dt, -1, 1) : lift * dt;
+    const build = 0.4 + 0.6 * Math.max(smoothRamp(Math.abs(this.liftHeld), 0.08, 0.5), smoothRamp(speed, 20, 60));
+    const hoverSpeed = build * (lift < 0 ? clamp(2.6 + nearSurface * 0.42, 3.2, 150) : 22 + 42 * clamp(speed / 100, 0, 1));
     const attitudeAuthority = clamp(speed / 38, 0, 1);
     const inclinedLift = input.brake ? 0 : this.forwardSpeed * Math.sin(this.steeringPitch) * attitudeAuthority;
     let verticalTarget = inclinedLift + lift * hoverSpeed * launchBlend;
@@ -807,7 +828,10 @@ export class Flight {
       // It stiffens as the gap closes, so a shallow skim never clips a swell.
       this.verticalSpeed = Math.max(this.verticalSpeed, (0.6 - nearSurface) * 6);
     }
-    const response = 1 - Math.exp(-dt * (input.brake ? 6.5 : 3.35));
+    // He stops rising or sinking promptly when slow, and pulls out of a dive with some urgency.
+    const settling = !lift && this.launchGrace <= 0 ? 2.6 * (1 - smoothRamp(speed, 15, 50)) : 0;
+    const pullUp = this.verticalSpeed < 0 && verticalTarget > this.verticalSpeed ? 1.9 * smoothRamp(speed, 40, 90) : 0;
+    const response = 1 - Math.exp(-dt * (input.brake ? 6.5 : 3.35 + settling + pullUp));
     this.verticalSpeed += (verticalTarget - this.verticalSpeed) * response;
     if (Math.abs(this.verticalSpeed) < 0.003 && verticalTarget === 0) this.verticalSpeed = 0;
   }

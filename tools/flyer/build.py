@@ -708,6 +708,23 @@ def cape_line(shape, columns=21):
         points.append([x, near[:, 1].max() + .004, z])
     points = np.array(points)
     points[1:-1, 1] = (points[:-2, 1] + 2 * points[1:-1, 1] + points[2:, 1]) / 4
+    return lift_nape(crest(points), shape)
+
+
+def crest(points):
+    """End the seam on top of the shoulders, so no cloth has to climb over them from the front."""
+    points = points[points[:, 2] < .002]
+    along = np.r_[0, np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))]
+    return np.stack([np.interp(np.linspace(0, along[-1], 21), along, points[:, axis]) for axis in range(3)], 1)
+
+
+def lift_nape(points, shape):
+    """Behind the neck, run the seam in a shallow curve just clear of the suit."""
+    for point in points:
+        if abs(point[0]) < .075 and point[2] < 0:
+            point[1] = 1.504 + .022 * (point[0] / .075) ** 2
+            near = (np.abs(shape[:, 0] - point[0]) < .014) & (np.abs(shape[:, 1] - point[1]) < .012)
+            point[2] = shape[near, 2].min() - .006
     return points
 
 

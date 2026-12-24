@@ -324,6 +324,16 @@ async function dropAt(place, opening = false) {
   }
 }
 
+/** On a slow connection a drop starts before its ground is known. Once it is, keep the full fall. */
+function settleDropGround(drop) {
+  const real = world.measuredGround(drop.lat, drop.lon)
+  if (!Number.isFinite(real)) return
+  drop.measured = true
+  if (Math.abs(real - drop.ground) < 30 || !flight.correctDropGround(drop.ground, real)) return
+  drop.ground = real
+  world.resetFollowCamera()
+}
+
 function announceWonderCrossing(crossing) {
   const action = typeof crossing === 'string' ? crossing : crossing?.action
   const wonder = typeof crossing === 'object' && crossing?.wonder ? crossing.wonder : 'babylon'
@@ -738,7 +748,10 @@ function animate(now) {
   const motion = settings['speed-effects']
   let impact = 0
   if (playing && !state.pendingDrop) {
-    if (flight.mode === 'drop' && drop) drop.elapsed += dt
+    if (flight.mode === 'drop' && drop) {
+      drop.elapsed += dt
+      if (!drop.measured) settleDropGround(drop)
+    }
     const brake = pressed('KeyX')
     if (brake || forwardInput < 0) state.cruiseSpeed = null
     const previous = world.realm || world.nearWonder(flight) ? { lat: flight.lat, lon: flight.lon, altitude: flight.altitude } : undefined

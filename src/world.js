@@ -607,6 +607,11 @@ export class EarthWorld {
     return Number.isFinite(rendered) ? Math.max(0, rendered) : undefined
   }
 
+  /** Terrain height from real elevation data, or undefined while it is still loading. */
+  measuredGround(lat, lon) {
+    return this.terrainTiles.cachedPoint(CesiumMath.toRadians(lon), CesiumMath.toRadians(lat))
+  }
+
   async sampleGround(lat, lon) {
     const height = await this.terrainTiles.point(CesiumMath.toRadians(lon), CesiumMath.toRadians(lat))
     return Number.isFinite(height) ? height : this.getGround(lat, lon) ?? 0

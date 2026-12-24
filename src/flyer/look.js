@@ -174,11 +174,14 @@ const suitColor = `
   if (flyerWear > 0.002) {
     float grime = flyNoise(wp * 13.0) * 0.6 + flyNoise(wp * 37.0) * 0.4;
     suit = mix(suit, vec3(0.105, 0.078, 0.050), clamp(flyerWear * 1.15, 0.0, 0.72) * smoothstep(0.70 - flyerWear * 0.42, 0.92, grime + 0.12));
-    float slashes = flyNoise(vec3(wp.x * 15.0 + wp.y * 9.0, wp.y * 24.0 - wp.x * 13.0, wp.z * 9.0) + 7.3) + 0.12 * flyNoise(wp * 190.0);
-    float edge = 1.03 - flyerWear * 0.24;
-    suitTorn = smoothstep(edge, edge + 0.018, slashes) * step(0.05, flyerWear);
-    float fray = smoothstep(edge - 0.035, edge, slashes) * (1.0 - suitTorn) * step(0.05, flyerWear);
-    suit = mix(suit, cCream * 0.62, fray * 0.8);
+    // Cloth only tears after real punishment, in a few clear rips rather than flecks.
+    float ripped = smoothstep(0.28, 1.0, flyerWear) * (1.0 - collarFill);
+    float slashes = flyNoise(vec3(wp.x * 13.0 + wp.y * 8.0, wp.y * 19.0 - wp.x * 11.0, wp.z * 8.0) + 7.3) + 0.05 * flyNoise(wp * 70.0);
+    float rip = slashes - (1.03 - ripped * 0.23);
+    float ripEdge = max(fwidth(rip), 0.004);
+    suitTorn = smoothstep(-ripEdge, ripEdge, rip) * step(0.0001, ripped);
+    float fray = smoothstep(-0.030, 0.0, rip) * (1.0 - suitTorn) * smoothstep(0.0, 0.2, ripped);
+    suit = mix(suit, suit * 1.7 + 0.02, fray * 0.6);
     suit = mix(suit, vec3(0.50, 0.27, 0.18), suitTorn);
     suitHeight += 0.0012 * fray - 0.0025 * suitTorn;
   }
@@ -253,13 +256,15 @@ function eyeMaterial(source) {
   });
 }
 
-function hairMaterial(source, breeze) {
+function hairMaterial(source, breeze, soft = false) {
   const material = new THREE.MeshPhysicalMaterial({
-    map: source.map, roughness: .6, side: THREE.DoubleSide, alphaTest: .30, alphaToCoverage: true, premultipliedAlpha: true, transparent: true, specularIntensity: .4,
+    map: source.map, roughness: .6, side: THREE.DoubleSide, specularIntensity: .4,
+    // Solid locks first; `soft` then draws only their fine edges, blended.
+    ...(soft ? { transparent: true, depthWrite: false, forceSinglePass: true, alphaTest: .02 } : { alphaTest: .6 }),
   });
   material.name = 'Flyer.hair';
   source.map.colorSpace = THREE.NoColorSpace;
-  return patchMaterial(material, 'flyer-hair', breeze, {
+  return patchMaterial(material, soft ? 'flyer-wisps' : 'flyer-hair', breeze, {
     vertexHead: 'attribute vec4 _strand;\nattribute vec3 _along;\nvarying vec4 vStrand;\nvarying vec3 vAlong;\nuniform float hairWind;\nuniform float hairTime;',
     vertexBody: `vStrand = _strand;
       vec3 along = _along;
@@ -276,7 +281,7 @@ function hairMaterial(source, breeze) {
       vec3 hair = mix(vec3(0.024, 0.013, 0.008), vec3(0.185, 0.098, 0.048), clamp(tone * 0.75 + vStrand.y * 0.35 - 0.08 + vStrand.x * 0.14, 0.0, 1.0));
       diffuseColor.rgb = hair * mix(0.35, 1.0, smoothstep(0.0, 0.42, vStrand.x + vStrand.z * 0.25)) * mix(0.55, 1.0, buried);
       // Thin locks keep their weight as the texture shrinks.
-      diffuseColor.a *= 1.0 + 0.35 * smoothstep(0.004, 0.03, length(fwidth(vMapUv)));
+      diffuseColor.a *= 1.0 + ${soft ? "-0.45" : "0.35"} * smoothstep(0.004, 0.03, length(fwidth(vMapUv)));
       hairAlong = normalize(vAlong);
       hairShift = (tone - 0.5) * 0.22;`,
     // Two highlights along the strand: a pale one, and a warm one that has been through the hair.
@@ -411,6 +416,18 @@ export function dressFlyer(root, wear, renderer) {
     node.material = made.get(source);
     if (node.morphTargetDictionary) meshes.push(node);
   });
+  for (const mesh of root.getObjectsByProperty('isSkinnedMesh', true)) {
+    if (mesh.material.name !== 'Flyer.hair') continue;
+    const wisps = mesh.clone();
+    wisps.name = 'Flyer.wisps';
+    wisps.material = hairMaterial(mesh.material, breeze, true);
+    wisps.material.name = 'Flyer.wisps';
+    wisps.material.envMap = daylight.texture;
+    wisps.material.envMapIntensity = .55;
+    wisps.castShadow = false;
+    wisps.renderOrder = 1;
+    mesh.parent.add(wisps);
+  }
   for (const source of made.keys()) source.dispose();
   return {
     daylight: daylight.texture,

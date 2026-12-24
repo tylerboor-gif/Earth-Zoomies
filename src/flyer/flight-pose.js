@@ -231,7 +231,7 @@ export class FlightPose {
       const flutterKick = blend[2] * .035 * Math.sin(time * 5.1 + index * 2.6) + buffet * .010;
       let thigh = mix(blend, [index ? .02 : .38, index ? -.12 : .22, index ? -.05 : .07, index ? -.06 : -.02]) + kick * treading + flutterKick;
       let knee = mix(blend, [index ? -.30 : -.85, index ? -.46 : -.74, index ? -.10 : -.32, index ? -.05 : -.09])
-        - Math.max(0, -kick) * treading * 1.5;
+        - Math.max(0, -kick) * treading * .9;
       let straddle = mix(blend, [.09, .13, .035, .012]) + Math.abs(this.roll.x) * nerve * .22 + wobble * .10;
       thigh = lerp(thigh, .92 - index * .16, brake);
       knee = lerp(knee, -.42 - index * .22, brake);
@@ -243,10 +243,12 @@ export class FlightPose {
       const legDamping = lerp(.42, .85, 1 - nerve);
       // Legs swing out behind a turn.
       const trail = carve * .16 * (blend[1] + blend[2]);
-      this.joint(leg.thigh, 'x', thigh, dt, legRate, legDamping, -.75, 1.7);
+      this.joint(leg.thigh, 'x', thigh, dt, legRate, legDamping, -.42, 1.25);
       this.joint(leg.thigh, 'y', side * hover * .06, dt, legRate, .9, -.4, .4);
       this.joint(leg.thigh, 'z', side * straddle + trail, dt, legRate, legDamping, side < 0 ? -.55 : -.16, side < 0 ? .16 : .55);
-      this.joint(leg.calf, 'x', knee, dt, legRate * 1.1, legDamping, -2.1, -.02);
+      // A leg kicked out behind stays fairly straight, or his heel comes up past his hips.
+      const bend = -1.0 - Math.max(0, leg.thigh.rotation.x) * .8;
+      this.joint(leg.calf, 'x', Math.max(knee, bend + .1), dt, legRate * 1.1, legDamping, bend, -.02);
       this.joint(leg.foot, 'x', mix(blend, [-.45, -.50, -.82, -.95]) * (1 - brake) + brake * .28 + kick * treading * .4, dt, 2.6, .7, -1.05, .5);
       this.joint(leg.foot, 'z', 0, dt, 2.6, .8, -.4, .4);
       this.joint(extra.toes[index], 'x', (blend[2] + blend[3]) * -.25, dt, 2.6, .9, -.4, .3);
