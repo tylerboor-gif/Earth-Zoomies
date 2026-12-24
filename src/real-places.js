@@ -4,6 +4,7 @@ import {
   PixelFormat, PrimitiveType, RenderState, Sampler, ShaderProgram, ShaderSource, Texture, TextureMagnificationFilter,
   TextureMinificationFilter, TextureWrap, Transforms, VertexArray, BlendingState,
 } from 'cesium'
+import { liveGroundShaders } from './live-ground-shaders.js'
 import { regionAt } from './live-ground/recipe.js'
 import { blockShaders, fallShaders, grassShaders, groundShaders, skyShaders, treeShaders } from './real-place-shaders.js'
 
@@ -19,18 +20,19 @@ const DROP_BEYOND = 45000
 const DRAW_BELOW = 60000
 const METERS_PER_DEGREE = 111195
 const EARTH_RADIUS = 6371000
-const GRID = 64
+const GRID = 32
 const ROOT_NODE = 1024
 const SMALLEST_NODE = 128
 const HEIGHT_CELL = 4
 const FAR_CELL = 1024
 const CLIP_INSET = 700
 const GRASS_PATCH = 72
+const HOLE_LAP = 20
 const SKY_REACH = 70000
 const SKY_CEILING = 14000
 const QUALITY = {
   low: { split: 1.5, nearTrees: 0, fullTrees: 550, treeReach: 3600, grass: 0, texture: 3072 },
-  balanced: { split: 2.1, nearTrees: 110, fullTrees: 1100, treeReach: 7000, grass: 26000, texture: 6144 },
+  balanced: { split: 2.1, nearTrees: 100, fullTrees: 750, treeReach: 7000, grass: 26000, texture: 6144 },
   high: { split: 2.8, nearTrees: 200, fullTrees: 1900, treeReach: 11000, grass: 60000, texture: 6144 },
 }
 // Any other ground on Earth is built while you fly, one square at a time.
@@ -478,7 +480,7 @@ export class PlaceScene {
     this.ground = {
       count: grid.count,
       array: new VertexArray({ context, attributes: [attribute(0, grid.vertices, 3, 0, 12)], indexBuffer: grid.indices }),
-      program: program(groundShaders, { corner: 0 }),
+      program: program(this.place.live ? liveGroundShaders : groundShaders, { corner: 0 }),
       state: RenderState.fromCache({ depthTest: { enabled: true }, depthMask: true }),
     }
 
@@ -628,9 +630,15 @@ export class PlaceScene {
       Math.max(low - z, 0, z - high))
   }
 
+  /** True where a finer place covers all of this ground. */
+  covered({ west, south, size }) {
+    const { x, y, z, w } = this.hole
+    return z > x && west > x + HOLE_LAP && south > y + HOLE_LAP && west + size < z - HOLE_LAP && south + size < w - HOLE_LAP
+  }
+
   drawGround(node, list, visible) {
-    if (visible(node.sphere) === false) return
-    if (node.size > (this.place.smallestNode ?? SMALLEST_NODE) && this.distance(node) < node.size * this.quality.split) {
+    if (visible(node.sphere) === false || this.covered(node)) return
+    if (node.size > (this.place.smallestNode ?? SMALLEST_NODE) && this.distance(node) < node.size * this.quality.split * (this.place.live ? 1 : 1.4)) {
       const half = node.size / 2
       node.children ??= [0, 1, 2, 3].map(i => this.makeNode(node.west + (i & 1) * half, node.south + (i >> 1) * half, half))
       for (const child of node.children) this.drawGround(child, list, visible)
@@ -693,8 +701,9 @@ export class PlaceScene {
     const volume = frameState.cullingVolume
     const visible = sphere => volume.computeVisibility(sphere) !== -1
     const list = frameState.commandList
-    for (const node of this.nodes) this.drawGround(node, list, visible)
     for (const cell of this.treeCells) this.drawTrees(cell, list, visible)
+    // The ground costs the most for each pixel, so it comes after everything that can hide it.
+    for (const node of this.nodes) this.drawGround(node, list, visible)
     const above = this.camera.z - this.heights.at(this.camera.x, this.camera.y)
     if (this.quality.grass && above < 60 && !this.place.far) {
       const grass = this.command('grass', {

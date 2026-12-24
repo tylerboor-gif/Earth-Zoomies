@@ -8,6 +8,8 @@ import { degreeMetres } from '../live-ground/recipe.js'
 import { cityShaders } from './shaders.js'
 
 const EARTH_RADIUS = 6371000
+// Beyond this many metres a tile is drawn whole, since most of it is in view.
+const WHOLE_BEYOND = 900
 const LOCATIONS = { corner: 0, st: 1, size: 2, tint: 3, facing: 4, kind: 5, anchor: 6 }
 
 function picture(context, source) {
@@ -44,7 +46,7 @@ export class StreetLayer {
     const { draw } = tile
     tile.draw = undefined
     if (!draw) return
-    draw.command.vertexArray.destroy()
+    draw.whole.vertexArray.destroy()
   }
 
   prepare(tile, context) {
@@ -70,19 +72,25 @@ export class StreetLayer {
     Cartesian4.fromElements(tile.x * span - Math.PI, latOf(0), span, latOf(1) - latOf(0), draw.ground)
     const nothing = new Cartesian4(1, 1, 0, 0)
     const degree = degreeMetres(lat)
-    draw.command = new DrawCommand({
-      owner: this, vertexArray, count: mesh.indices.length, primitiveType: PrimitiveType.TRIANGLES, modelMatrix: frame, shaderProgram: this.program,
-      renderState: this.state, pass: Pass.OPAQUE, cull: true, occlude: false, castShadows: true, receiveShadows: true,
-      boundingVolume: new BoundingSphere(Cartesian3.fromDegrees(lon, lat, Math.max(0, top) / 2), Math.hypot(tile.wide * .75, Math.max(200, top) / 2)),
-      uniformMap: {
-        u_place: () => draw.place, u_curve: () => draw.curve, u_sun: () => this.sun, u_camera: () => draw.camera,
-        u_time: () => (performance.now() - this.clock) / 1000, u_live: () => 1, u_hole: () => nothing,
-        u_ground: () => draw.ground, u_shadows: () => this.shadowReach,
-        u_surfaces: () => this.surfaces ?? context.defaultTexture,
-        u_paved: () => this.paved, u_photoA: () => this.photoRegions[0], u_photoB: () => this.photoRegions[1], u_photoC: () => this.photoRegions[2],
-        ...this.photos.uniforms(context, lat, lon, degree.east, degree.north),
-      },
+    const command = options => new DrawCommand({
+      owner: this, vertexArray, primitiveType: PrimitiveType.TRIANGLES, modelMatrix: frame, shaderProgram: this.program,
+      renderState: this.state, pass: Pass.OPAQUE, cull: true, occlude: false, receiveShadows: true, uniformMap, ...options,
     })
+    const uniformMap = {
+      u_place: () => draw.place, u_curve: () => draw.curve, u_sun: () => this.sun, u_camera: () => draw.camera,
+      u_time: () => (performance.now() - this.clock) / 1000, u_live: () => 1, u_hole: () => nothing,
+      u_ground: () => draw.ground, u_shadows: () => this.shadowReach,
+      u_surfaces: () => this.surfaces ?? context.defaultTexture,
+      u_paved: () => this.paved, u_photoA: () => this.photoRegions[0], u_photoB: () => this.photoRegions[1], u_photoC: () => this.photoRegions[2],
+      ...this.photos.uniforms(context, lat, lon, degree.east, degree.north),
+    }
+    const middle = new Cartesian3()
+    draw.whole = command({ count: mesh.indices.length, castShadows: false,
+      boundingVolume: new BoundingSphere(Cartesian3.fromDegrees(lon, lat, Math.max(0, top) / 2), Math.hypot(tile.wide * .75, Math.max(200, top) / 2)) })
+    draw.blocks = mesh.blocks.map(({ start, count, solid, low, high }) => command({ offset: start, count, castShadows: solid,
+      boundingVolume: new BoundingSphere(
+        Matrix4.multiplyByPoint(frame, Cartesian3.fromElements((low[0] + high[0]) / 2, (low[1] + high[1]) / 2, (low[2] + high[2]) / 2, middle), new Cartesian3()),
+        Math.hypot(high[0] - low[0], high[1] - low[1], high[2] - low[2]) / 2 + 2) }))
     tile.mesh = undefined
   }
 
@@ -108,7 +116,9 @@ export class StreetLayer {
       eye.x = east
       eye.y = y - east * east * draw.curve.x * .5
       eye.z = z + (x * x + y * y) * draw.curve.y
-      frameState.commandList.push(draw.command)
+      const away = Math.hypot(Math.max(0, Math.abs(eye.x) - tile.wide / 2), Math.max(0, Math.abs(eye.y) - tile.wide / 2), Math.max(0, eye.z - tile.top))
+      if (away > WHOLE_BEYOND) frameState.commandList.push(draw.whole)
+      else for (const block of draw.blocks) frameState.commandList.push(block)
     }
   }
 

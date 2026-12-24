@@ -12,6 +12,8 @@ import { mainAngle, pitchedRoof } from './roofs.js'
 export const ZOOM = 14
 export const GRID_SIZE = 16
 export const STRIDE = 44
+const SOLID_BLOCKS = 4
+const FLAT_BLOCKS = 2
 const TILES = 2 ** ZOOM
 const EXTENT = 4096
 const MERCATOR_CIRCUMFERENCE = 40075016.6856
@@ -319,9 +321,38 @@ class Mesh {
     this.polygon(corners.map(p => [...p, high]), colour, kind, { up: true })
   }
 
-  finish() {
-    if (!this.indices.length) return undefined
-    return { vertices: this.floats.slice(0, this.count * STRIDE / 4), indices: new Uint32Array(this.indices) }
+  /**
+   * Triangles sorted into square blocks, so that a frame draws only what it shows. First the solid
+   * blocks, which cast shadows, and then the flat ones with the roads.
+   */
+  finish(wide) {
+    const { indices, floats, bytes } = this
+    if (!indices.length) return undefined
+    const lists = new Map()
+    for (let i = 0; i < indices.length; i += 3) {
+      const at = indices[i] * STRIDE
+      const flat = bytes[at + 36] >= 30, across = flat ? FLAT_BLOCKS : SOLID_BLOCKS
+      const cell = value => clamp(Math.floor((value / wide + .5) * across), 0, across - 1)
+      const key = (flat ? SOLID_BLOCKS * SOLID_BLOCKS : 0) + cell(floats[at / 4 + 1]) * across + cell(floats[at / 4])
+      if (!lists.has(key)) lists.set(key, [])
+      lists.get(key).push(indices[i], indices[i + 1], indices[i + 2])
+    }
+    const sorted = new Uint32Array(indices.length), blocks = []
+    let start = 0
+    for (const [key, list] of [...lists].sort(([a], [b]) => a - b)) {
+      const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity]
+      for (const index of list) {
+        for (let k = 0; k < 3; k++) {
+          const value = floats[index * STRIDE / 4 + k]
+          if (value < low[k]) low[k] = value
+          if (value > high[k]) high[k] = value
+        }
+      }
+      sorted.set(list, start)
+      blocks.push({ start, count: list.length, solid: key < SOLID_BLOCKS * SOLID_BLOCKS, low, high })
+      start += list.length
+    }
+    return { vertices: floats.slice(0, this.count * STRIDE / 4), indices: sorted, blocks }
   }
 }
 
@@ -910,7 +941,7 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
   const kinds = {}
   for (const { kind } of whole) kinds[kind] = (kinds[kind] ?? 0) + 1
   return {
-    ...tile, cells, suburbBuildings, kinds, lat, lon, wide, mesh: mesh.finish(), top: mesh.top,
+    ...tile, cells, suburbBuildings, kinds, lat, lon, wide, mesh: mesh.finish(wide), top: mesh.top,
     maxRoof: suburbBuildings.reduce((top, { roof }) => Math.max(top, roof), -Infinity),
     groundGrid: buildGroundGrid(groundUv).grid, groundGridSize: GROUND_GRID_SIZE,
     urbanProfile: { buildingCount: suburbBuildings.length, tallCount: suburbBuildings.filter(({ height }) => height >= 24).length, maxHeight: tallest,
