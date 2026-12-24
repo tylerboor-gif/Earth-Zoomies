@@ -32,7 +32,7 @@ function loadFigures() {
 }
 
 /** Ionic column on y = 0: moulded base, deep flutes with flat ridges, and a capital with two scrolls in front and behind. */
-export function ionicColumn(radius, height, { flutes = 24, across = 4, drums = 7 } = {}) {
+export function ionicColumn(radius, height, { flutes = 24, across = 4, drums = 7, curl = 40 } = {}) {
   const v = [], index = [], around = flutes * across, foot = radius * 1.05, neck = height - radius * 1.15, rows = []
   for (const [t, out] of [[0, 1.42], [.10, 1.46], [.20, 1.46], [.30, 1.40], [.36, 1.26], [.46, 1.17], [.56, 1.20], [.62, 1.30], [.74, 1.34], [.86, 1.28], [.92, 1.10], [1, 1.03]]) rows.push([foot * t, out, 1])
   rows.push([foot + radius * .16, 1, .2])
@@ -54,7 +54,7 @@ export function ionicColumn(radius, height, { flutes = 24, across = 4, drums = 7
     add(new THREE.CylinderGeometry(roll * .82, roll * .82, R * 2.05, 20, 4).rotateX(Math.PI / 2).translate(x, y, 0))
     for (const f of [-1, 1]) {
       const line = []; for (let i = 0; i <= 30; i++) { const a = i / 30 * TAU * 1.9, q = roll * (1 - .80 * i / 30); line.push(V(x + s * Math.sin(a) * q, y + Math.cos(a) * q, f * R * 1.06)) }
-      add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(line), 40, radius * .045, 5)); add(new THREE.SphereGeometry(radius * .10, 10, 8).translate(x, y, f * R * 1.06))
+      add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(line), curl, radius * .045, curl > 30 ? 5 : 3)); add(new THREE.SphereGeometry(radius * .10, 10, 8).translate(x, y, f * R * 1.06))
     }
   }
   add(box(R * 2.3, radius * .36, R * 1.98, 0, top + radius * .34, 0)); add(box(R * 2.75, radius * .16, R * 2.45, 0, height - radius * .24, 0)); add(box(R * 2.9, radius * .16, R * 2.6, 0, height - radius * .08, 0))
