@@ -4,7 +4,10 @@ import earcut from 'earcut'
 import { degreeMetres, smooth } from '../live-ground/recipe.js'
 import { makeRoadClearance, treeSites } from '../vegetation-sites.js'
 import { dress, identify, styleAt, usualHeight } from './identify.js'
+import { addChimney, addDormers, addPipes, addPorch, addSteeple, edgeRoof, roofOver } from './homes-roof.js'
+import { CRAFTSMAN, HOMES, COLONIAL, styleHome, trimOf } from './homes-style.js'
 import { CURVES, eiffelTower, isPyramid, pyramidRoof } from './landmarks.js'
+import { packPatch } from './patches.js'
 import { mainAngle, pitchedRoof } from './roofs.js'
 import { wallOfDrive } from '../yards/driveways.js'
 
@@ -241,8 +244,8 @@ function decodeGroundPolygons(vector) {
 
 /** Growing vertex storage: position, wall coordinates, colour, normal, kind and the building's own spot. */
 class Mesh {
-  constructor() {
-    this.room = 4096
+  constructor(room = 4096) {
+    this.room = room
     this.count = 0
     this.floats = new Float32Array(this.room * STRIDE / 4)
     this.bytes = new Uint8Array(this.floats.buffer)
@@ -253,6 +256,21 @@ class Mesh {
     this.sink = 0
     this.downtown = false
     this.top = -Infinity
+    this.patches = new Map()
+  }
+
+  /**
+   * The small parts of a home, such as gutters, posts and pipes, are kept apart in patches of the tile.
+   * Only the patches around the player ever reach the graphics card.
+   */
+  get fine() {
+    const key = `${this.anchor[0] >> 13}/${this.anchor[1] >> 13}`
+    if (!this.patches.has(key)) this.patches.set(key, new Mesh(512))
+    return Object.assign(this.patches.get(key), { anchor: this.anchor, seed: this.seed, sink: this.sink })
+  }
+
+  finishPatches() {
+    return [...this.patches.values()].map(packPatch).filter(Boolean)
   }
 
   vertex([x, y, z], u, v, width, top, colour, normal, kind, flag = 0) {
@@ -317,10 +335,12 @@ class Mesh {
   }
 
   /** An upright box: centre, half sizes, turned to face along [dx, dy]. */
-  box([x, y], along, across, [dx, dy], low, high, colour, kind = PLAIN) {
+  box([x, y], along, across, [dx, dy], low, high, colour, kind = PLAIN, step = false) {
     const at = (i, j) => [x + dx * along * i - dy * across * j, y + dy * along * i + dx * across * j]
     const corners = [at(-1, -1), at(1, -1), at(1, 1), at(-1, 1)]
     corners.forEach((p, i) => {
+      // Nobody sees the back of a step.
+      if (step && i === 0) return
       const q = corners[(i + 1) % 4]
       const mx = (p[0] + q[0]) / 2 - x, my = (p[1] + q[1]) / 2 - y, length = Math.hypot(mx, my) || 1
       this.wall(p, q, low, high, low, high - low, [mx / length, my / length], colour, kind, BLANK)
@@ -590,7 +610,7 @@ const isHome = kind => kind === 'house' || kind === 'rowhouse' || kind === 'gara
 /** Which side is the front: the one that faces the street. */
 function facing({ kind, centre }, ring, roadNear) {
   const home = isHome(kind)
-  const road = home || kind === 'shop' || kind === 'barn' ? roadNear(centre[0], centre[1], home ? 170 : 90) : undefined
+  const road = home || kind === 'shop' || kind === 'barn' || kind === 'church' ? roadNear(centre[0], centre[1], home ? 170 : 90) : undefined
   let clockwise = 0
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) clockwise += ring[j][0] * ring[i][1] - ring[i][0] * ring[j][1]
   let front = 0, best = -Infinity
@@ -615,7 +635,9 @@ function facing({ kind, centre }, ring, roadNear) {
 function raise(mesh, building, groundAt, roadNear, toUnits) {
   const { metres, kind, seed, centre } = building
   const [ring] = metres
-  const look = dress(kind, building.style, seed, building)
+  const homely = HOMES.includes(kind)
+  const look = homely ? styleHome(dress(kind, building.style, seed, building), building, mesh.where) : dress(kind, building.style, seed, building)
+  const era = (look.era ?? 0) * 32, trim = homely ? trimOf(look.era, seed) : [226, 223, 214]
   const colour = building.paint ?? look.colour
   const pyramid = metres.length === 1 && isPyramid(building)
   const roofColour = pyramid ? [191, 166, 124] : building.cap ?? look.roofColour
@@ -662,7 +684,8 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
     for (const point of ring) around += groundAt(...point) / ring.length
     wallTop = Math.max(kind === 'shed' ? 1.7 : 2.1, around + survey.eave - floor)
   } else if (pitched) {
-    wallTop = Math.max(kind === 'shed' ? 1.9 : 2.3, wallTop - pitched.rise)
+    // A style may change the pitch, but never how many floors the house has.
+    wallTop = Math.max(kind === 'shed' ? 1.9 : kind === 'church' ? 3.9 : 2.3, wallTop - pitched.rise * (look.usualPitch ?? look.pitch) / (look.pitch || 1))
     if (small && kind !== 'shed') wallTop = Math.max(1, Math.round(wallTop / look.floor)) * look.floor - (kind === 'garage' ? .3 : 0)
   }
   const eave = floor + wallTop
@@ -681,6 +704,9 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
         triangles.push([points[0], points[i - 1], points[i]].map(([x, y, z]) => ({ ...toUnits(x, y), z })))
       }
     }
+    const roofs = pitched.planes.map(plane => plane.map(lift))
+    if (kind !== 'greenhouse' && !pyramid) edgeRoof(mesh, roofs, ring, { kind, roofKind, colour: roofColour, trim, eave: look.eave, ground: groundAt })
+    const gableWall = look.gable ?? { wall: look.wall, colour }
     for (const gable of pitched.gables) {
       const points = gable.map(lift)
       const [a, b] = points, width = Math.hypot(b[0] - a[0], b[1] - a[1])
@@ -690,7 +716,9 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
       const start = mesh.count
       const along = points.map(p => ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / width)
       const first = Math.min(...along), across = Math.max(...along) - first
-      points.forEach((p, i) => mesh.vertex(p, along[i] - first, p[2] - floor, across, wallTop, colour, [normal[0] * sign, normal[1] * sign, 0], look.wall, BLANK))
+      const spot = [middle[0] + normal[0] * sign * .25, middle[1] + normal[1] * sign * .25, eave + .9]
+      const flag = BLANK + era + (homely && roofOver(roofs, spot) ? 8 : 0)
+      points.forEach((p, i) => mesh.vertex(p, along[i] - first, p[2] - floor, across, wallTop, gableWall.colour, [normal[0] * sign, normal[1] * sign, 0], gableWall.wall, flag))
       mesh.indices.push(start, start + 1, start + 2)
     }
     for (const [a, b, d,, inside] of pitched.skirts ?? []) {
@@ -718,6 +746,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
   // Where the photograph shows the real drive, the garage opens onto it and none is made up.
   const drive = home && building.drive && wallOfDrive(ring, building.drive)
   const garage = drive && (look.garage || building.drive.width > 5)
+  const gableEnds = pitched?.gables ?? []
   const foot = building.bottom > 0 ? floor : lowest - 1.2
   const parapet = pitched || small || building.parent ? 0 : Math.min(1, .3 + building.height * .03)
   metres.forEach((loop, index) => loop.forEach((a, i) => {
@@ -726,7 +755,12 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
     if (width < .05) return
     const n = outward(a, b, index > 0)
     const own = pitched?.edgeTop?.(a, b) ?? 0, eave = mainEave + own, wallTop = mainWall + own
+    // Footprints are never quite square. Under an eave the wall ends a little lower, so that it cannot poke through the roof.
+    const under = pitched && small && look.eave > .15 && !atGable(gableEnds, a, b, n) ? eave - .12 : eave
+    const face = !index && i === front && look.front || { wall: look.wall, colour }
     const add = (from, to, flag) => {
+      // A wall in several pieces has its corner boards at its true ends only.
+      if (homely) flag += era + (from > .02 ? 8 : 0) + (to < width - .02 ? 16 : 0)
       const p = mix2(a, b, from / width), q = mix2(a, b, to / width)
       if (!small || building.bottom > 0) {
         mesh.wall(p, q, foot, eave + parapet, floor, wallTop, n, colour, look.wall, flag + (mansard ? 16 : 0))
@@ -734,8 +768,8 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
       }
       // The siding follows the slope down, and only a low strip of foundation shows under it.
       const ground = [p, q].map(point => groundAt(...point)), sill = ground.map(z => Math.min(floor, z + .32))
-      mesh.wall(p, q, sill, eave, floor, wallTop, n, colour, look.wall, flag)
-      mesh.wall(p, q, ground.map(z => z - 1.2), sill, floor, wallTop, n, colour, look.wall, FOOTING)
+      mesh.wall(p, q, sill, under, floor, wallTop, n, face.colour, face.wall, flag)
+      mesh.wall(p, q, ground.map(z => z - 1.2), sill, floor, wallTop, n, face.colour, face.wall, FOOTING + era)
     }
     if (garage && !index && i === drive.side && (i !== front || kind === 'garage') && building.bottom <= 0) {
       if (drive.from > .3) add(0, drive.from, drive.from < 1.7 ? BLANK : WINDOWS)
@@ -743,7 +777,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
       if (width - drive.to > .3) add(drive.to, width, width - drive.to < 1.7 ? BLANK : WINDOWS)
       return
     }
-    if (index || i !== front || !(home || kind === 'barn') || building.bottom > 0) {
+    if (index || i !== front || !(home || kind === 'barn' || kind === 'church') || building.bottom > 0) {
       add(0, width, width < 1.7 ? BLANK : WINDOWS)
       return
     }
@@ -752,7 +786,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
       if (road && !drive) driveway(mesh, mix2(a, b, .5), n, road, groundAt, Math.min(width * .7, 5), building, floor)
       return
     }
-    if (kind === 'barn') {
+    if (kind === 'barn' || kind === 'church') {
       add(0, width, DOOR)
       return
     }
@@ -780,22 +814,18 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
       if (flag === DOOR) {
         const drop = floor - groundAt(middle[0] + n[0] * 1.5, middle[1] + n[1] * 1.5)
         const dir = [-n[1], n[0]]
-        const trim = [216, 212, 204]
-        const half = look.porch ? Math.min(3.4, Math.max(1.3, rest / 2 - .4)) : 1
-        const out = look.porch ? 1.15 : .55
+        const half = look.porch ? look.era === COLONIAL ? 1.45 : Math.min(3.4, Math.max(1.3, rest / 2 - .4)) : 1
+        const out = look.porch ? look.era === CRAFTSMAN ? 1.3 : 1.05 : .55
         const spot = [middle[0] + n[0] * out, middle[1] + n[1] * out]
         mesh.box(spot, half, out, dir, floor - Math.max(.3, drop + .4), floor - .02, [150, 146, 138])
         if (look.porch) {
-          for (const side of [-1, 1]) mesh.box([spot[0] + dir[0] * (half - .12) * side + n[0] * (out - .15), spot[1] + dir[1] * (half - .12) * side + n[1] * (out - .15)], .08, .08, dir, floor, floor + 2.45, trim)
-          const corner = (i, j, z) => [middle[0] + dir[0] * (half + .25) * i + n[0] * j, middle[1] + dir[1] * (half + .25) * i + n[1] * j, z]
-          const points = [corner(-1, 0, floor + 3.05), corner(1, 0, floor + 3.05), corner(1, out * 2 + .25, floor + 2.5), corner(-1, out * 2 + .25, floor + 2.5)]
-          mesh.polygon(points, roofColour, look.roof, { up: true })
-          mesh.wall(points[2], points[3], floor + 2.3, floor + 2.5, floor, 3, n, trim, PLAIN, BLANK)
+          addPorch(mesh, { middle, n, dir, half, out, floor, era: look.era, seed, trim, roofColour, roofKind: look.roof, colour, bits: era,
+            brick: face.wall === 2 ? face.colour : undefined })
         }
         // Steps down to the lawn, and a path to the street.
         const treads = Math.min(9, Math.ceil(drop / .19) - 1)
         for (let k = 1; k <= treads; k++) {
-          mesh.box([middle[0] + n[0] * (out * 2 + .3 * k - .15), middle[1] + n[1] * (out * 2 + .3 * k - .15)], Math.min(half, .9), .15, dir, floor - drop - .5, floor - .02 - k * .19, [158, 154, 146])
+          mesh.fine.box([middle[0] + n[0] * (out * 2 + .3 * k - .15), middle[1] + n[1] * (out * 2 + .3 * k - .15)], Math.min(half, .9), .15, dir, floor - drop - .5, floor - .02 - k * .19, [158, 154, 146], PLAIN, true)
         }
         const foot = [middle[0] + n[0] * (out * 2 + .3 * Math.max(0, treads)), middle[1] + n[1] * (out * 2 + .3 * Math.max(0, treads))]
         if (road && kind === 'house' && road.distance < 45 && !drive) driveway(mesh, foot, n, road, groundAt, 1.2, building)
@@ -803,10 +833,16 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
       at += size
     }
   }))
-  if (kind === 'house' && look.chimney && pitched) {
-    const angle = pitched.angle
-    const spot = [centre[0] + Math.cos(angle) * (seed - .5) * 5, centre[1] + Math.sin(angle) * (seed - .5) * 5]
-    if (inRing(ring, spot)) mesh.box(spot, .5, .38, [Math.cos(angle), Math.sin(angle)], eave, eave + pitched.rise + .8, [132, 84, 68])
+  if (pitched && (kind === 'house' || kind === 'church')) {
+    const planes = pitched.planes.map(plane => plane.map(([x, y, z]) => [x, y, eave + z])), gables = pitched.gables
+    if (kind === 'house') {
+      if (look.chimney) addChimney(mesh, { planes, gables, ring, centre, angle: pitched.angle, seed, era: look.era, eave, rise: pitched.rise, floor, ground: groundAt, front: step,
+        brick: look.wall === 2 ? colour : look.front?.colour })
+      addPipes(mesh, planes, step, seed)
+      if (look.dormers) addDormers(mesh, planes, step, { count: look.dormers, wall: 1, colour: look.gable?.colour ?? (look.wall === 1 ? colour : [228, 225, 216]), roofKind, roofColour, bits: era })
+    } else if (building.style === 'america' || building.style === 'south') {
+      if (building.area > 150 && building.area < 1500) addSteeple(mesh, { gables, ring, front: step, eave, rise: pitched.rise, floor, colour: [232, 230, 223], roofColour, seed })
+    }
   }
   if (!pitched && building.area > 260 && !building.parent) {
     // Air handlers and stair heads, so that flat roofs are not bare.
@@ -821,6 +857,15 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
       }
     }
   }
+}
+
+/** Does this wall carry one of the gables? */
+function atGable(gables, a, b, n) {
+  const x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2
+  return gables.some(([p, q]) => {
+    const wide = Math.hypot(q[0] - p[0], q[1] - p[1]), along = [(q[0] - p[0]) / wide, (q[1] - p[1]) / wide]
+    return Math.abs(along[0] * n[0] + along[1] * n[1]) < .4 && Math.abs((x - p[0]) * along[1] - (y - p[1]) * along[0]) < 1.2
+  })
 }
 
 function crownOver(mesh, ring, base, rise, curve, colour) {
@@ -989,6 +1034,7 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
   const roadNear = readRoads(street.transportation, toMetres)
   const mesh = new Mesh()
   // Between towers a flat photograph never looks right, so a downtown stands at any height.
+  mesh.where = [lat, lon]
   mesh.downtown = whole.filter(({ height }) => height > 45).length >= 6
   const solid = []
   for (const building of whole) {
@@ -1051,7 +1097,7 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
   const kinds = {}
   for (const { kind } of whole) kinds[kind] = (kinds[kind] ?? 0) + 1
   return {
-    ...tile, cells, suburbBuildings, kinds, lat, lon, wide, mesh: mesh.finish(wide), top: mesh.top,
+    ...tile, cells, suburbBuildings, kinds, lat, lon, wide, mesh: mesh.finish(wide), fine: mesh.finishPatches(), top: mesh.top,
     maxRoof: suburbBuildings.reduce((top, { roof }) => Math.max(top, roof), -Infinity),
     groundGrid: buildGroundGrid(groundUv).grid, groundGridSize: GROUND_GRID_SIZE,
     urbanProfile: { buildingCount: suburbBuildings.length, tallCount: suburbBuildings.filter(({ height }) => height >= 24).length, maxHeight: tallest,
@@ -1071,5 +1117,5 @@ export function onlyChanges(tile, known) {
   tile.suburbBuildings.forEach(({ measured, floor, roof, gable, height, kind }, index) => {
     if (measured) changes.push([index, { measured, floor, roof, gable, height, kind }])
   })
-  return { mesh: tile.mesh, top: tile.top, maxRoof: tile.maxRoof, changes }
+  return { mesh: tile.mesh, fine: tile.fine, top: tile.top, maxRoof: tile.maxRoof, changes }
 }

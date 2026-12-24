@@ -1,6 +1,6 @@
 import { Cartesian3, Credit, Math as CesiumMath } from 'cesium'
 import { GRID_SIZE, ZOOM, contains, fromTilePosition, gridIndex } from './city/tile.js'
-import { StreetLayer } from './city/layer.js'
+import { HOME_MATERIALS, StreetLayer } from './city/layer.js'
 
 const TILEJSON_URL = 'https://tiles.openfreemap.org/planet'
 const TILES = 2 ** ZOOM
@@ -371,6 +371,15 @@ export class CityBuildings {
         this.scene.requestRender()
       }
       this.surfaceTextures.src = `${import.meta.env.BASE_URL}world/materials/city-surfaces.webp`
+      // These hold slopes and tones rather than colours, so the browser must hand them over untouched.
+      for (const name of HOME_MATERIALS) {
+        fetch(`${import.meta.env.BASE_URL}world/homes/${name}.webp`).then(answer => answer.blob())
+          .then(blob => createImageBitmap(blob, { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }))
+          .then(image => {
+            this.layer.materialImages[name] = image
+            this.scene.requestRender()
+          }).catch(error => console.warn(`The ${name} of the homes did not load.`, error))
+      }
     }
     if (this.layer.show !== visible) {
       this.layer.show = visible
