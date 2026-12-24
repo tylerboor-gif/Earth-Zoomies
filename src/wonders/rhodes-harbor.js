@@ -1,14 +1,10 @@
 import * as THREE from 'three'
-import { setWind } from './flora.js'
 import { islandHeight } from './rhodes-layout.js'
-import { createRhodesTown } from './rhodes-town.js'
-import { createSunLight } from './sun-light.js'
 
-// Mid-morning sun over the sea to the north-west: it rakes his face, chest and the harbor walls.
-export const RHODES_SUN = new THREE.Vector3(-.78, .50, -.40).normalize()
-const SUN = RHODES_SUN
-export const RHODES_HAZE = new THREE.Color().setRGB(.60, .68, .76)
-const HAZE = RHODES_HAZE
+// Ships, gulls and the spray a low flyer throws up. The other sea wonders sail the same triremes.
+
+const HAZE = new THREE.Color().setRGB(.50, .58, .68)
+const SUN = new THREE.Vector3(-.78, .50, -.40).normalize()
 const TAU = Math.PI * 2
 
 function seededRandom(seed) {
@@ -18,276 +14,8 @@ function seededRandom(seed) {
   }
 }
 
-// Photorealistic Reactive Aegean Sea: Non-uniform graded mesh (fine ~4.5m grid across harbor & bay for real 3D wave displacement!),
-// multi-octave FBM wave normals, translucent turquoise shoals with underwater caustics, organic wispy shoreline foam lace,
-// golden-hour sun sparkle, AND real-time reactive water wakes + hover downwash ripples under the flying player!
-const WAKE_NODES = 8
-
-function createGradedSeaGeometry() {
-  const axis = (inner, outer, fine, coarse) => {
-    const pts = []
-    for (let a = -outer; a < -inner; a += coarse) pts.push(a)
-    for (let a = -inner; a < inner; a += fine) pts.push(a)
-    for (let a = inner; a <= outer; a += coarse) pts.push(a)
-    pts.unshift(-9000); pts.push(9000)
-    return pts
-  }
-  const xs = axis(320, 1800, 5.5, 42)
-  const zs = axis(320, 1800, 5.5, 42)
-  const positions = []
-  const indices = []
-  for (let row = 0; row < zs.length; row++) {
-    for (let col = 0; col < xs.length; col++) {
-      positions.push(xs[col], 0, zs[row])
-      if (!row || !col) continue
-      const d = row * xs.length + col
-      const a = d - xs.length - 1
-      indices.push(a, d - 1, d - xs.length, d - 1, d, d - xs.length)
-    }
-  }
-  const geo = new THREE.BufferGeometry()
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
-  geo.setIndex(indices)
-  geo.computeVertexNormals()
-  return geo
-}
-
-function aegeanSeaMesh() {
-  const geo = createGradedSeaGeometry()
-  const wakeUniforms = Array.from({ length: WAKE_NODES }, () => new THREE.Vector4(0, -9999, 10, 0))
-  const mat = new THREE.ShaderMaterial({
-    uniforms: {
-      clock: { value: 0 },
-      sun: { value: SUN },
-      haze: { value: HAZE },
-      uPilotPos: { value: new THREE.Vector3(0, 120, -200) },
-      uPilotVel: { value: new THREE.Vector3(0, 0, 1) }, // x = dirX, y = speed, z = dirZ
-      uWake: { value: wakeUniforms },
-    },
-    vertexShader: `
-      uniform float clock;
-      uniform vec3 uPilotPos;
-      uniform vec3 uPilotVel;
-      uniform vec4 uWake[${WAKE_NODES}];
-      varying vec3 vWorldPos;
-      varying float vWave;
-      varying float vDisturb;
-      void main() {
-        vec3 p = position;
-        float dist = length(p.xz);
-        float atten = 1.0 - smoothstep(180.0, 980.0, dist);
-        float w1 = sin(p.x * 0.08 + p.z * 0.065 + clock * 1.40) * 0.28;
-        float w2 = cos(p.x * 0.15 - p.z * 0.11 - clock * 1.85) * 0.18;
-        float w3 = sin(p.z * 0.26 + p.x * 0.13 + clock * 2.45) * 0.09;
-        float baseWave = (w1 + w2 + w3) * atten;
-
-        // Real-time 3D aerodynamic water displacement under the flying player!
-        float prox = 1.0 - smoothstep(1.0, 46.0, max(0.0, uPilotPos.y));
-        float speedNorm = clamp(uPilotVel.y / 140.0, 0.0, 1.0);
-        vec2 dp = p.xz - uPilotPos.xz;
-        float rPilot = length(dp);
-        float downwash = 0.0;
-        float disturb = 0.0;
-        if (prox > 0.005 && rPilot < 95.0) {
-          float bowlRadius = mix(9.0, 18.0, speedNorm) + uPilotPos.y * 0.28;
-          // Depressed aerodynamic blast crater right beneath the player + raised curling rim
-          float trough = -exp(-pow(rPilot / max(4.0, bowlRadius * 0.65), 2.0)) * (0.65 + speedNorm * 1.35);
-          float rim = exp(-pow((rPilot - bowlRadius * 1.15) / max(3.5, bowlRadius * 0.45), 2.0)) * (0.48 + speedNorm * 1.15);
-          float rings = sin(rPilot * 0.78 - clock * (7.5 + speedNorm * 5.0)) * exp(-rPilot / (24.0 + speedNorm * 22.0)) * (0.28 + 0.18 * (1.0 - speedNorm));
-          downwash = (trough + rim + rings) * prox;
-          disturb = exp(-pow(rPilot / max(8.0, bowlRadius * 1.6), 2.0)) * prox;
-        }
-
-        // Trailing supersonic V-wake furrow carved behind the flying player
-        for (int i = 0; i < ${WAKE_NODES}; i++) {
-          vec4 wk = uWake[i];
-          if (wk.w > 0.01) {
-            float dw = length(p.xz - wk.xy);
-            float rad = max(4.0, wk.z);
-            if (dw < rad * 2.8) {
-              float centerCut = -exp(-pow(dw / (rad * 0.52), 2.0)) * 0.82;
-              float sideCrest = exp(-pow((dw - rad * 1.05) / (rad * 0.42), 2.0)) * 0.78;
-              downwash += (centerCut + sideCrest) * wk.w;
-              disturb = max(disturb, exp(-pow(dw / (rad * 1.35), 2.0)) * wk.w);
-            }
-          }
-        }
-
-        p.y += baseWave + downwash;
-        vWave = w1 + w2 + downwash;
-        vDisturb = clamp(disturb, 0.0, 1.5);
-        vWorldPos = p;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
-      }
-    `,
-    fragmentShader: `
-      uniform float clock;
-      uniform vec3 sun, haze;
-      uniform vec3 uPilotPos;
-      uniform vec3 uPilotVel;
-      uniform vec4 uWake[${WAKE_NODES}];
-      varying vec3 vWorldPos;
-      varying float vWave;
-      varying float vDisturb;
-
-      float hash(vec2 p) {
-        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-      }
-      float vnoise(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
-          mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
-          u.y
-        );
-      }
-      float fbm(vec2 p) {
-        float v = 0.0;
-        float a = 0.5;
-        mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
-        for (int i = 0; i < 4; i++) {
-          v += a * vnoise(p);
-          p = rot * p * 2.05 + vec2(13.7, 9.2);
-          a *= 0.5;
-        }
-        return v;
-      }
-
-      float sdBox(vec2 p, vec2 c, vec2 b) {
-        vec2 d = abs(p - c) - b;
-        return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
-      }
-
-      void main() {
-        vec2 p = vWorldPos.xz;
-
-        // Multi-scale organic FBM wave height & finite-difference normal (real Mediterranean chop!)
-        vec2 uvA = p * 0.14 + vec2(clock * 0.24, clock * 0.16);
-        vec2 uvB = p * 0.34 + vec2(-clock * 0.30, clock * 0.22);
-        float h0 = fbm(uvA) * 0.65 + fbm(uvB) * 0.35;
-        float hx = fbm(uvA + vec2(0.08, 0.0)) * 0.65 + fbm(uvB + vec2(0.12, 0.0)) * 0.35;
-        float hz = fbm(uvA + vec2(0.0, 0.08)) * 0.65 + fbm(uvB + vec2(0.0, 0.12)) * 0.35;
-
-        // Player flight aerodynamic ripple & wake normal perturbation + frothy spray wake!
-        vec2 wakeGrad = vec2(0.0);
-        float pilotFoam = 0.0;
-        float churnTurquoise = 0.0;
-        float prox = 1.0 - smoothstep(1.0, 48.0, max(0.0, uPilotPos.y));
-        float speedNorm = clamp(uPilotVel.y / 140.0, 0.0, 1.0);
-        vec2 dp = p - uPilotPos.xz;
-        float rPilot = length(dp);
-
-        float fineSpray = fbm(p * 1.45 - vec2(clock * 0.65, -clock * 0.52));
-        float coarseSpray = fbm(p * 0.52 + vec2(clock * 0.42, clock * 0.38));
-
-        if (prox > 0.005 && rPilot < 95.0) {
-          vec2 dirOut = dp / max(0.05, rPilot);
-          float hoverRingR = mix(7.5, 16.0, speedNorm) + uPilotPos.y * 0.24;
-          // Outward-racing circular downwash wave crests catching sunlight!
-          float ripplePhase = rPilot * 1.15 - clock * (8.5 + speedNorm * 6.5) + coarseSpray * 2.4;
-          float rippleSlope = cos(ripplePhase) * exp(-rPilot / (22.0 + speedNorm * 24.0)) * prox;
-          wakeGrad += dirOut * rippleSlope * (0.42 + speedNorm * 0.38);
-
-          // Frothy circular hover-blast mist ring directly beneath the player
-          float blastRing = exp(-pow((rPilot - hoverRingR * 0.85) / max(3.0, hoverRingR * 0.42), 2.0));
-          float blastCore = exp(-pow(rPilot / max(3.5, hoverRingR * 0.55), 2.0));
-          float ringLace = smoothstep(0.28, 0.78, fineSpray * 0.65 + coarseSpray * 0.55);
-          pilotFoam += (blastRing * 0.82 + blastCore * (0.38 + speedNorm * 0.52)) * ringLace * prox;
-          churnTurquoise += (blastRing + blastCore) * prox * 0.72;
-        }
-
-        // Trailing supersonic V-wake froth & churning turquoise corridor behind the flying player
-        for (int i = 0; i < ${WAKE_NODES}; i++) {
-          vec4 wk = uWake[i];
-          if (wk.w > 0.01) {
-            vec2 dv = p - wk.xy;
-            float dw = length(dv);
-            float rad = max(4.0, wk.z);
-            if (dw < rad * 2.5) {
-              vec2 dirW = dv / max(0.05, dw);
-              float edgeCrest = exp(-pow((dw - rad * 0.92) / (rad * 0.34), 2.0));
-              float centerChurn = exp(-pow(dw / (rad * 0.68), 2.0));
-              wakeGrad += dirW * (edgeCrest - centerChurn * 0.45) * wk.w * 0.55;
-              float wakeLace = smoothstep(0.24, 0.76, fineSpray * 0.62 + coarseSpray * 0.58);
-              pilotFoam += (edgeCrest * 0.95 + centerChurn * 0.48) * wakeLace * wk.w;
-              churnTurquoise += (edgeCrest * 0.55 + centerChurn * 0.85) * wk.w;
-            }
-          }
-        }
-
-        vec3 normal = normalize(vec3((h0 - hx) * 1.9 + wakeGrad.x, 1.0, (h0 - hz) * 1.9 + wakeGrad.y));
-
-        vec3 view = normalize(cameraPosition - vWorldPos);
-        vec3 refl = reflect(-view, normal);
-
-        float ndotv = max(0.0, dot(view, normal));
-        float fresnel = 0.03 + 0.78 * pow(1.0 - ndotv, 4.4);
-        float glint = pow(max(dot(refl, sun), 0.0), 74.0);
-        float sparkle = pow(max(dot(refl, sun), 0.0), 420.0);
-
-        // Exact signed distance to all Mandraki stone breakwaters, piers & southern quay!
-        float dWestPier = sdBox(p, vec2(-51.5, 2.0), vec2(40.5, 16.0));
-        float dEastPier = sdBox(p, vec2(51.5, 2.0), vec2(40.5, 16.0));
-        float dWestArm  = sdBox(p, vec2(-105.0, 41.5), vec2(23.0, 53.5));
-        float dEastArm  = sdBox(p, vec2(105.0, 41.5), vec2(23.0, 53.5));
-        float dSouthQuay = sdBox(p, vec2(0.0, 116.5), vec2(135.0, 38.5));
-        float dStructure = min(min(min(dWestPier, dEastPier), min(dWestArm, dEastArm)), dSouthQuay);
-
-        // Translucent crystal-clear emerald shallows near piers & harbor basin -> deep rich sapphire Aegean Sea
-        float shallowMask = 1.0 - smoothstep(0.0, 18.0, dStructure);
-        float inBasin = 1.0 - smoothstep(35.0, 175.0, length(p - vec2(0.0, 34.0)));
-
-        vec3 deepSapphire = vec3(0.008, 0.040, 0.085);
-        vec3 midAegean = vec3(0.014, 0.078, 0.105);
-        vec3 crystalShoal = vec3(0.045, 0.150, 0.145);
-        vec3 aeratedWake = vec3(0.12, 0.34, 0.36);
-        vec3 waterCol = mix(deepSapphire, midAegean, clamp(inBasin * 0.85 + h0 * 0.22, 0.0, 1.0));
-        waterCol = mix(waterCol, crystalShoal, shallowMask * 0.72);
-        waterCol = mix(waterCol, aeratedWake, clamp(churnTurquoise * 0.65, 0.0, 0.78));
-
-        // Subtle animated underwater seabed sun-caustics visible through the crystal-clear harbor shallows!
-        float caustic = pow(clamp(fbm(p * 0.42 + vec2(clock * 0.22, -clock * 0.18)), 0.0, 1.0), 3.0);
-        waterCol += vec3(0.05, 0.11, 0.10) * caustic * (shallowMask * 0.85 + inBasin * 0.25);
-
-        // Contact AO darkening right against vertical stone quay walls (grounds piers realistically into water!)
-        float wallAO = 1.0 - smoothstep(0.0, 2.2, dStructure);
-        waterCol *= 1.0 - wallAO * 0.36;
-
-        vec3 skyRefl = mix(vec3(0.60, 0.68, 0.76), vec3(0.13, 0.27, 0.52), pow(clamp(refl.y * 1.3, 0.0, 1.0), 0.6));
-        vec3 col = mix(waterCol, skyRefl, fresnel);
-        col += glint * vec3(1.0, 0.84, 0.62) * 0.55 + sparkle * vec3(4.0, 3.5, 2.8);
-
-        // Organic wispy FBM foam lace lapping smoothly against piers & quays + player flight spray froth!
-        float foamNoise = fbm(p * 0.58 + vec2(clock * 0.18, -clock * 0.24));
-        float fineLace = fbm(p * 1.85 - vec2(clock * 0.32, clock * 0.20));
-        float wavePush = sin(dStructure * 1.35 - clock * 2.4 + foamNoise * 4.5) * 0.5 + 0.5;
-        float foamBand = (1.0 - smoothstep(0.0, 3.6, dStructure)) * (0.55 + 0.45 * wavePush);
-        float foamEdge = (1.0 - smoothstep(0.0, 0.85, dStructure)) * 0.85;
-        float foamAlpha = smoothstep(0.46, 0.78, foamNoise * 0.65 + fineLace * 0.45 + foamBand * 0.55) * (1.0 - smoothstep(1.2, 4.2, dStructure));
-        foamAlpha = clamp(max(foamAlpha, foamEdge * smoothstep(0.32, 0.72, fineLace)), 0.0, 0.82);
-        float totalFoam = clamp(max(foamAlpha, pilotFoam * 0.92), 0.0, 0.92);
-        col = mix(col, vec3(0.93, 0.96, 0.97), totalFoam);
-
-        // Warm flickering firelight reflection in the harbor channel beneath Helios's elevated torch!
-        float torchRefl = exp(-dot((p - vec2(9.9, -8.0)) * 0.036, (p - vec2(9.9, -8.0)) * 0.036));
-        col += vec3(1.1, 0.56, 0.14) * torchRefl * (0.10 + 0.16 * sin(clock * 7.2 + h0 * 5.0));
-
-        col = mix(col, haze, smoothstep(900.0, 4200.0, length(cameraPosition - vWorldPos)));
-        gl_FragColor = vec4(col, 1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }
-    `,
-  })
-  const mesh = new THREE.Mesh(geo, mat)
-  mesh.name = 'Aegean Sea'
-  return mesh
-}
-
 // Dynamic 3D Sea-Spray & Rooster-Tail Mist Plume kicked up off the Aegean Sea right beneath a low-flying player!
-export function createPilotWaterSpray(low, heightAt = islandHeight, tint = [1, 1, 1]) {
+export function createPilotWaterSpray(low, heightAt = islandHeight, tint = [1, 1, 1], sun = SUN) {
   const count = low ? 55 : 130
   const positions = new Float32Array(count * 3)
   const velocities = new Float32Array(count * 3)
@@ -306,7 +34,7 @@ export function createPilotWaterSpray(low, heightAt = islandHeight, tint = [1, 1
   const mat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    uniforms: { sun: { value: SUN }, uTint: { value: new THREE.Color(...tint) } },
+    uniforms: { sun: { value: sun }, uTint: { value: new THREE.Color(...tint) } },
     vertexShader: `
       attribute float aLife;
       attribute float aSize;
@@ -842,7 +570,7 @@ export function createTriremes(group, mats, low, { sailing = null, moored = null
 }
 
 // Soaring white Aegean seagulls gliding around Helios & harbor
-function createSeagulls(low) {
+export function createSeagulls(low) {
   const count = low ? 16 : 32
   const rand = seededRandom(61209)
   const verts = [
@@ -910,81 +638,4 @@ function createSeagulls(low) {
   mesh.userData.skipGtao = true
   mesh.name = 'Aegean seagulls'
   return mesh
-}
-
-export function createRhodesHarbor(scene, mats, { quality = 'balanced' } = {}) {
-  const low = quality === 'low' || quality === 0
-  const group = new THREE.Group()
-  group.name = 'Rhodes Aegean Harbor Landscape'
-  scene.add(group)
-
-  const sea = aegeanSeaMesh()
-  const spray = createPilotWaterSpray(low)
-  const gulls = createSeagulls(low)
-  group.add(sea, spray.points, gulls)
-
-  const ships = createTriremes(group, mats, low)
-  const town = createRhodesTown(group, mats, { low })
-  const sun = createSunLight(SUN, { color: [1, .90, .74], intensity: 6.2, resolution: low ? 1024 : quality === 'high' ? 4096 : 2048, near: 130, far: 260 })
-  group.add(sun.light, sun.light.target)
-
-  // Ring buffer tracking player flight wake trail over the Aegean Sea
-  let wakeCursor = 0
-  let lastWakeX = 0
-  let lastWakeZ = -9999
-
-  return {
-    update(time, camera, pilot = null, dt = 1 / 60) {
-      const clock = Number.isFinite(time) ? time : 0
-      const stepDt = Math.min(0.1, Math.max(0.001, dt))
-      setWind(clock)
-      if (camera) sun.update(camera, dt)
-      sea.material.uniforms.clock.value = clock
-      gulls.material.uniforms.clock.value = clock
-
-      // Update reactive water uniforms & trailing supersonic V-wake buffer!
-      const wakeArr = sea.material.uniforms.uWake.value
-      for (let i = 0; i < WAKE_NODES; i++) {
-        if (wakeArr[i].w > 0.001) {
-          wakeArr[i].z += stepDt * 7.5
-          wakeArr[i].w = Math.max(0, wakeArr[i].w - stepDt * 0.42)
-        }
-      }
-      if (pilot) {
-        sea.material.uniforms.uPilotPos.value.set(pilot.x, pilot.y, pilot.z)
-        const hSpd = Math.hypot(pilot.vx || 0, pilot.vz || 0)
-        sea.material.uniforms.uPilotVel.value.set(
-          hSpd > 0.1 ? pilot.vx / hSpd : 0,
-          pilot.speed || 0,
-          hSpd > 0.1 ? pilot.vz / hSpd : 1,
-        )
-        const prox = 1 - THREE.MathUtils.smoothstep(pilot.y, 1.5, 44)
-        if (prox > 0.04 && (pilot.speed || 0) > 10 && islandHeight(pilot.x, pilot.z) < 0.8) {
-          const moved = Math.hypot(pilot.x - lastWakeX, pilot.z - lastWakeZ)
-          if (moved > 8.5) {
-            const spdNorm = Math.min(1, (pilot.speed || 0) / 140)
-            wakeArr[wakeCursor].set(pilot.x, pilot.z, 6.5 + spdNorm * 7.5, prox * (0.45 + spdNorm * 0.72))
-            wakeCursor = (wakeCursor + 1) % WAKE_NODES
-            lastWakeX = pilot.x
-            lastWakeZ = pilot.z
-          }
-        }
-      }
-      spray.update(stepDt, pilot)
-      ships.update(clock)
-      town.update(clock)
-    },
-    dispose() {
-      const resources = new Set()
-      group.traverse(node => {
-        if (node.geometry) resources.add(node.geometry)
-        if (node.material?.isMaterial) resources.add(node.material)
-        if (node.isInstancedMesh) resources.add(node)
-      })
-      for (const r of resources) r.dispose()
-      town.dispose()
-      sun.light.shadow.dispose()
-      group.removeFromParent()
-    },
-  }
 }

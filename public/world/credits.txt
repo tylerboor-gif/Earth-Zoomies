@@ -32,5 +32,6 @@ http://www.makehumancommunity.org/
 https://github.com/makehumancommunity/makehuman/blob/master/LICENSE.md
 Contact shading in the wonders uses n8ao by N8Python, CC0.
 https://github.com/N8python/n8ao
-Scanned stone, plaster, soil and photographed skies in the wonders are from Poly Haven, CC0, baked by tools/wonders/bake_scans.py: Rock Boulder Dry, Marble Cliff 03, Sandstone Blocks 05, Rough Plaster Broken, Dry Ground Rocks, Kloofendal 48d Partly Cloudy, Kloofendal 38d Partly Cloudy, Evening Road 01 (Pure Sky), Belfast Sunset (Pure Sky), Table Mountain 2 (Pure Sky), Qwantani Late Afternoon (Pure Sky).
+Scanned stone, plaster, soil and photographed skies in the wonders are from Poly Haven, CC0, baked by tools/wonders/bake_scans.py: Rock Boulder Dry, Marble Cliff 03, Sandstone Blocks 05, Rough Plaster Broken, Dry Ground Rocks, Evening Road 01 (Pure Sky), Belfast Sunset (Pure Sky), Table Mountain 2 (Pure Sky), Qwantani Late Afternoon (Pure Sky).
+The morning sky and house plaster of Rhodes, baked by tools/wonders/build_rhodes_scans.py, are Table Mountain 1 (Pure Sky) and Painted Plaster Wall, also from Poly Haven, CC0.
 https://polyhaven.com/license
