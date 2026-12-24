@@ -52,7 +52,7 @@ export function createPlants(group, mats, { low = false, reach = 1 } = {}) {
   }
   for (const [shape, list, material, seed, flat] of [['broad', figs, M.fig, 3, .95], ['pine', acacias, M.thorn, 6, .78]]) {
     const tree = leafTree(seed, shape, 150), thin = fewerLeaves(tree.leaves, 2, 1.35), sparse = fewerLeaves(tree.leaves, 5, 2), rows = list.map(([x, y, z, s, a]) => [x, y, z, s, s * flat, s, a])
-    spread([{ geometry: tree.wood, within: E }], mats.palmBark, rows, { name: `${shape} wood` }); spread([{ geometry: tree.leaves, within: D }, { geometry: thin, within: E }, { geometry: sparse }], material, rows, { name: `${shape} crowns`, tints })
+    spread([{ geometry: tree.wood, within: E }], mats.palmBark, rows, { name: `${shape} wood`, shadow: false }); spread([{ geometry: tree.leaves, within: D }, { geometry: thin, within: E }, { geometry: sparse }], material, rows, { name: `${shape} crowns`, tints })
   }
 
   // ---- fields

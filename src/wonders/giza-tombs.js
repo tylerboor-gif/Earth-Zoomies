@@ -85,7 +85,7 @@ export function createTombs(group, mats, { low = false, reach = 1 } = {}) {
   for (const [x, z, a, t] of [[24, 156.6, .1, 0], [36, 157.4, 1.62, .06], [52, 156.4, -.2, 0], [47, 133.4, .3, 0]]) heap.add(mats.temple, new THREE.BoxGeometry(9, 1.2, 2.3).rotateZ(t).rotateY(a).translate(x, gizaTerrain(x, z) + .5, z))
   const ship = buildHull({ long: 36, beam: 2.7, rise: 4.6, posts: true }), sy = B.floor + 1.7
   const at = g => g.rotateY(Math.PI / 2).translate(37, sy, 145)
-  heap.add(mats.cedarWood, at(ship.hull), at(ship.deck), at(ship.rails), at(ship.posts)); for (let i = 0; i < 7; i++) heap.box(mats.cedarWood, .5, 1.6, 4.4, 24 + i * 4.3, B.floor + .8, 145)
+  heap.add(mats.cedarWood, at(ship.hull), at(ship.deck), at(ship.rails), at(ship.posts)); for (let i = 0; i < 6; i++) heap.box(mats.cedarWood, .5, 1.6, 4.4, 28 + i * 3.6, B.floor + .8, 145)
   for (const s of [-1, 1]) { heap.box(mats.cedarWood, 9, 2.3, .1, 32, sy + 3.5, 145 + s * 1.5); for (let i = 0; i < 5; i++) heap.pole(mats.cedarWood, [27.6 + i * 2.2, sy + 1.6, 145 + s * 1.6], [27.6 + i * 2.2, sy + 4.9, 145 + s * 1.6], .1, .08); for (let i = 0; i < 5; i++) heap.pole(mats.cedarWood, [40 + i * 1.7, sy + 1.9, 145 + s * 1.2], [36 + i * 1.7, sy + .9, 145 + s * 5.0], .07, .07, 5) }
   heap.box(mats.cedarWood, 9.8, .2, 3.8, 32, sy + 4.9, 145)
 

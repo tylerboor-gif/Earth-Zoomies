@@ -69,14 +69,14 @@ export function createLand(group, mats, { low = false, reach = 1 } = {}) {
   const sand = new THREE.Mesh(mergeGeometries(heaps), mats.drift); sand.name = 'Drifts'; sand.receiveShadow = true; group.add(sand)
 
   // ---- fallen stone: heaped at the pyramids' feet, strewn beyond, a few great boulders in the desert
-  const r = randomFrom(51923), stones = [[], [], []], blocks = [], away = (x, z) => isBuilt(x, z, 1) && !(Math.max(Math.abs(x), Math.abs(z)) < 117 && Math.max(Math.abs(x), Math.abs(z)) > 112)
-  const drop = (x, z, s, cut) => { if (x > 94 && x < 182 && Math.abs(z) < 40) return; const y = gizaTerrain(x, z); if (cut) blocks.push([x, y + s * .22, z, s * 1.6, s, s * 1.2, r() * 6.283, (r() - .5) * .8, (r() - .5) * .8]); else stones[Math.floor(r() * 3)].push([x, y + s * .08, z, s * (1 + r() * .5), s * .75, s, r() * 6.283, (r() - .5) * .6, (r() - .5) * .6]) }
+  const r = randomFrom(51923), stones = [[], []], blocks = [], away = (x, z) => isBuilt(x, z, 1) && !(Math.max(Math.abs(x), Math.abs(z)) < 117 && Math.max(Math.abs(x), Math.abs(z)) > 112)
+  const drop = (x, z, s, cut) => { if (x > 94 && x < 182 && Math.abs(z) < 40) return; const y = gizaTerrain(x, z); if (cut) blocks.push([x, y + s * .22, z, s * 1.6, s, s * 1.2, r() * 6.283, (r() - .5) * .8, (r() - .5) * .8]); else stones[Math.floor(r() * 2)].push([x, y + s * .08, z, s * (1 + r() * .5), s * .75, s, r() * 6.283, (r() - .5) * .6, (r() - .5) * .6]) }
   for (let i = 0; i < (low ? 60 : 150); i++) {
     const p = PYRAMIDS[r() < .5 ? 0 : r() < .7 ? 1 : 2], side = Math.floor(r() * 4), along = (r() - .5) * 1.9 * p.halfBase, off = p.halfBase + .5 + r() * r() * 9, n = 2 + Math.floor(r() * 9), big = r()
     for (let k = 0; k < n; k++) { const u = along + (r() - .5) * 11, o = off + (r() - .5) * 6 * r(), x = p.cx + (side === 0 ? o : side === 1 ? -o : u), z = p.cz + (side === 2 ? o : side === 3 ? -o : u); if (!away(x, z)) drop(x, z, .22 + big * r() * r() * 1.9, r() < .55) }
   }
   for (let i = 0; i < (low ? 120 : 420); i++) { const x = -760 + r() * 1040, z = (r() - .5) * 1400 + 100; if (isBuilt(x, z, 2) || x > 300 || noise(x / 60, z / 60 + 11) < .5) continue; const s = .3 + Math.pow(r(), 6) * 6; drop(x, z, s, false); for (let k = 0; k < 3; k++) drop(x + (r() - .5) * 5 * s, z + (r() - .5) * 5 * s, s * .2 * (.5 + r()), false) }
-  const near = [2, 5, 9].map(seed => rock(seed, 3)), plain = [2, 5, 9].map(seed => rock(seed, 1)), far = []
+  const near = [2, 5].map(seed => rock(seed, 3)), plain = [2, 5].map(seed => rock(seed, 1)), far = []
   stones.forEach((rows, i) => far.push(scatterByDistance(group, [{ geometry: near[i], within: 45 * reach, most: 90 }, { geometry: plain[i], within: 420 * reach + 60 }], mats.boulder, rows, { name: 'Fallen rock' })))
   far.push(scatterByDistance(group, [{ geometry: new THREE.BoxGeometry(1, 1, 1), within: 460 * reach + 60 }], mats.rubble, blocks, { name: 'Fallen blocks' }))
   return { update(eye) { for (const f of far) f.update(eye) } }

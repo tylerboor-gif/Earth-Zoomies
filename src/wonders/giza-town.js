@@ -28,7 +28,7 @@ function house({ rooms, yard, seed }) {
     const y = o.base ? o.base - .1 : -.9, tall = o.h + (o.base ? .1 : .9)
     wall.push(mud(o.w, tall, o.d, o.x, y, o.z, r)); far.push(mud(o.w, tall, o.d, o.x, y, o.z, r, 1))
     // parapet around the flat roof
-    const top = o.base + o.h, stacked = rooms.some(b => b !== o && b.base > o.base); for (const s of [-1, 1]) wall.push(mud(o.w * .97, .55, .26, o.x, top - .04, o.z + s * (o.d / 2 * .965 - .13), r, 4), mud(.26, .55, o.d * .97, o.x + s * (o.w / 2 * .965 - .13), top - .04, o.z, r, 4))
+    const top = o.base + o.h, stacked = rooms.some(b => b !== o && b.base > o.base); for (const s of [-1, 1]) wall.push(mud(o.w * .97, .8, .26, o.x, top - .3, o.z + s * (o.d / 2 * .965 - .13), r, 4), mud(.26, .8, o.d * .97, o.x + s * (o.w / 2 * .965 - .13), top - .3, o.z, r, 4))
     for (let k = 0, n = Math.round(o.w / .85); k < n; k++) { const X = o.x - o.w / 2 + (k + .5) * o.w / n; for (const s of [-1, 1]) wood.pole(W, [X, top - .34, o.z + s * (o.d / 2 - .4)], [X, top - .36 + r() * .05, o.z + s * (o.d / 2 + .3 + r() * .12)], .075, .065, 5) }
     // small windows high in the wall, with bars
     for (const [nx, nz, len, off] of [[0, 1, o.w, o.d / 2], [0, -1, o.w, o.d / 2], [1, 0, o.d, o.w / 2], [-1, 0, o.d, o.w / 2]]) for (let k = 0; k < 2; k++) if (r() < .55) {
@@ -59,7 +59,7 @@ export function createTown(group, mats, { low = false, reach = 1 } = {}) {
     const put = (levels, m, name, more) => far.push(scatterByDistance(group, levels, m, rows, { name, ...more })), D = 210 * reach + 20
     put([{ geometry: kit.wall, within: 150 * reach }, { geometry: kit.far }], k % 3 ? mats.mudbrick : mats.plaster, 'Houses', { tints: ['#ffffff', '#efe2cf', '#e2cfb4', '#f6efe4'] })
     put([{ geometry: kit.wood, within: D * .7 }], mats.cedarWood, 'House timber', { shadow: false }); put([{ geometry: kit.dark, within: 420 }], mats.dark, 'Doors and windows', { shadow: false }); put([{ geometry: kit.cloth, within: D }], mats.linen, 'Awnings', { tints: ['#ffffff', '#d9b48a', '#c98d6a', '#e8dcc0'] })
-    if (kit.mats) put([{ geometry: kit.mats, within: D }], mats.reedMat, 'Roof mats'); put([{ geometry: kit.pots, within: 90 * reach }], mats.terracottaMat, 'House jars', { shadow: false })
+    if (kit.mats) put([{ geometry: kit.mats, within: D }], mats.reedMat, 'Roof mats', { shadow: false }); put([{ geometry: kit.pots, within: 90 * reach }], mats.terracottaMat, 'House jars', { shadow: false })
   })
   // small things in the lanes
   const lane = [], bins = []; for (const h of townPlan()) for (let i = 0; i < 3; i++) { const a = r() * 6.28, x = h.x + Math.cos(a) * 8.6, z = h.z + Math.sin(a) * 8.6; if (townPlan().some(o => Math.hypot(o.x - x, o.z - z) < 7.8)) continue; const s = .7 + r() * .5; (r() < .6 ? lane : bins).push([x, gizaTerrain(x, z), z, s, s, s, r() * 6.28]) }
@@ -77,7 +77,7 @@ export function createTown(group, mats, { low = false, reach = 1 } = {}) {
   for (const [X, Z, n] of [[354, -14, 5], [353, 84, 6], [340, 118, 4]]) for (let i = 0; i < n; i++) for (let k = 0; k < n - i; k++) logs.push([X + (k + i / 2) * .62, y + .3 + i * .52, Z + (r() - .5) * 1.6, .85 + r() * .25, .85 + r() * .25, .75 + r() * .3, (r() - .5) * .05])
   for (const [X, Z] of [[352, 20], [355, -30], [350, 136]]) for (let i = 0; i < 9; i++) heap.box(i % 3 ? mats.cedarWood : mats.temple, 1.5 + r() * .8, 1.1, 1.3, X + (i % 3) * 2.1, y + .55 + (i > 6 ? 1.12 : 0), Z + Math.floor(i / 3) * 1.8 * (i > 6 ? .4 : 1), (r() - .5) * .3)
   const sack = new THREE.SphereGeometry(.45, 10, 8).scale(1, .72, .7).translate(0, .28, 0), log = new THREE.CylinderGeometry(.3, .33, 9, 9).rotateX(Math.PI / 2)
-  for (const [g, m, rows, name] of [[jar(12), mats.terracottaMat, jars, 'Jars'], [basket, mats.reedMat, baskets, 'Baskets'], [sack, mats.linen, sacks, 'Sacks'], [log, mats.cedarWood, logs, 'Cedar logs']]) group.add(scatter(g, m, rows, { name }))
+  for (const [g, m, rows, name] of [[jar(12), mats.terracottaMat, jars, 'Jars'], [basket, mats.reedMat, baskets, 'Baskets'], [sack, mats.linen, sacks, 'Sacks'], [log, mats.cedarWood, logs, 'Cedar logs']]) group.add(scatter(g, m, rows, { name, shadow: g === log }))
   // a crane of poles for unloading stone, and a sledge way
   heap.pole(mats.cedarWood, [357, y, 5 + 20], [357, y + 6, 25], .22, .16, 8).pole(mats.cedarWood, [352.6, y + 4.4, 25], [365.4, y + 7.6, 25], .15, .1, 8).pole(mats.reedMat, [365.2, y + 7.5, 25], [365.2, y + 2.4, 25], .03, .03, 4).box(mats.temple, 1.4, 1, 1.4, 365.2, y + 2, 25).box(mats.temple, 1.6, .9, 1.2, 352.8, y + 3.9, 25)
   heap.flush(group, 'Quay market')

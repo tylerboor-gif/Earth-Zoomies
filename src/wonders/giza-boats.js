@@ -17,6 +17,7 @@ export function buildHull({ long = 20, beam = 2.2, rise = 2.4, posts = true, seg
   }
   const depth = 1.5, hull = sheet(around, (t, u) => { const a = u * Math.PI / 2, plank = 1 + Math.sin(Math.abs(u) * Math.PI * 6) * .018; return [Math.sin(a) * wide(t) * plank, -.35 + (1 - Math.cos(a)) * depth + lift(t), (t - .5) * long, t * long * .2, u] })
   const deck = sheet(4, (t, u) => [u * wide(t) * .93, .84 + lift(t) * .95 + (1 - u * u) * .08, (t - .5) * long * .95, u * 2.5, t * long * .4]), rail = s => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(Array.from({ length: 17 }, (_, i) => { const t = i / 16; return new THREE.Vector3(s * wide(t) * .98, 1.17 + lift(t), (t - .5) * long) })), 26, .10, 5)
+  { const i = deck.index.array; for (let k = 0; k < i.length; k += 3) [i[k], i[k + 1]] = [i[k + 1], i[k]]; deck.computeVertexNormals() }                // the deck faces up, the hull down
   const both = new Heap(), M = {}; both.add(M, rail(-1), rail(1)); const rails = both.merged(M)
   let stems = null
   if (posts) {
@@ -81,7 +82,7 @@ export function createBoats(group, mats, { low = false } = {}) {
   for (const [kit, z, s] of low ? [[0, 47, 1.2]] : [[0, 47, 1.2], [1, -42, 1.05]]) { const boat = launch(kit, s, false); boat.position.set(367.4, NILE, z); boats.push({ boat, moored: true, phase: z }) }
   // fishermen's boats, pulled up on the mud or drifting by the reeds
   const reeds = []; for (const z of [-96, -103, -131, -168, 196, 203, 232, 281, 312, -214]) { const wet = Math.round(z) % 2, x = gizaShore(z) + (wet ? 9 : -.6); reeds.push([x, wet ? NILE + .1 : NILE + .55, z, 1.25, 1.25, 1.25, wet ? z : 1.35 + z % 3 * .2, 0, wet ? 0 : .06]) }
-  group.add(scatter(reedBoat(), mats.reedMat, reeds, { name: 'Reed boats' }))
+  group.add(scatter(reedBoat(), mats.reedMat, reeds, { name: 'Reed boats', shadow: false }))
   return {
     update(time) {
       clock.value = time

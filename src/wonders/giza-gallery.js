@@ -50,7 +50,7 @@ export function createPortal(group, mats) {
     }
   }
   put(merge(giant), mats.temple, 'Leaning blocks')
-  put(wingedSun(8.4).translate(X + 3.45, gable(0) + 3.3, 0), mats.electrumGold, 'Winged sun')
+  put(wingedSun(8.4).translate(X + 3.45, gable(0) + 3.3, 0), mats.electrumGold, 'Winged sun', false)
   const frame = []; for (const s of [-1, 1]) frame.push(box(3.4, door.spring - court.floor + .4, 1.3, X - .2, (door.spring + court.floor) / 2 + .1, s * (door.half + .55)))
   put(merge(frame), mats.granite, 'Door posts'); const signs = []
   for (const s of [-1, 1]) { const g = new THREE.PlaneGeometry(1.15, door.spring - court.floor - .6).rotateY(Math.PI / 2).translate(X + 1.53, (door.spring + court.floor) / 2 + .1, s * (door.half + .55)), uv = g.attributes.uv; for (let i = 0; i < 4; i++) uv.setXY(i, .22 + uv.getX(i) * .085, uv.getY(i) * .74); signs.push(g) }

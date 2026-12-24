@@ -30,7 +30,7 @@ export function createGizaMonument(scene, { quality = 'balanced', maxAnisotropy 
 
   // ---- inside: only drawn when it can be seen
   const inside = new THREE.Group(); inside.name = 'Inside the Great Pyramid'; group.add(inside)
-  createGallery(inside, mats.rooms); const chamber = createChamber(inside, mats.rooms, { low }), beams = createBeams(); inside.add(beams.mesh)
+  createGallery(inside, mats.rooms); const far = new THREE.Group(); inside.add(far); const chamber = createChamber(far, mats.rooms, { low }), beams = createBeams(); inside.add(beams.mesh)
   // two fires in the court, before the guards
   const heap = new Heap(), gate = FIRES.slice(0, 2).map(([x, y, z]) => {
     heap.add(mats.temple, carvedTower(2, 2, 1.5, 1.5, 1.5, 5).translate(x, INSIDE.court.floor, z)).add(mats.bronze, new THREE.LatheGeometry([[.05, 0], [.4, .05], [.9, .4], [1.25, .85], [1.1, .86], [0, .6]].map(p => new THREE.Vector2(...p)), 24).translate(x, y - .95, z))
@@ -57,6 +57,8 @@ export function createGizaMonument(scene, { quality = 'balanced', maxAnisotropy 
       if (!eye) return
       // through the east door, or down the shaft from the south
       const indoors = this.indoors(eye); inside.visible = indoors || (eye.x > 90 && Math.abs(eye.z) < (eye.x - 80) * 1.4 && eye.y < 90 && eye.x < 330) || (eye.z > 45 && eye.z < 330 && eye.y > 24 && Math.abs(eye.x - 5) < (eye.z - 30) * 1.2)
+      // the chamber lies at the far end of the gallery: too small to see from down the avenue
+      far.visible = indoors || eye.x < 190
       for (const p of pyramids) p.update(camera); temple.update(clock, eye); tombs.update(eye); guards?.update(eye); for (const f of gate) f.update(clock); if (inside.visible) { chamber.update(clock); beams.update(clock) }
     },
     dispose() {
