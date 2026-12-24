@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { gizaNoise as noise } from './giza-layout.js'
 import { Masonry, randomFrom } from './masonry.js'
 import { crenellate, pave, roundTower, stonePlatform } from './town-kit.js'
+import { boxFronts } from './detail.js'
 import { foliageMaterial, leafTexture, leafTree, scatter } from './flora.js'
 import { litPane } from './pharos-tower.js'
 import { jagged } from './pharos-city.js'
@@ -186,7 +187,7 @@ export function createHalicarnassus(group, mats, { low = false } = {}) {
   const washes = ['#efe2cc', '#e4cfae', '#d9bd96', '#efe6d6', '#cfae88', '#d8cdbb']
   for (const [i, kit] of kits.entries()) for (const at of ['near', 'far']) {
     const rows = kit[at], close = at === 'near'; if (!rows.length) continue
-    put(kit.wall, mats.plaster, rows, { name: 'House walls', shadow: close, tints: washes.slice(i % 6).concat(washes) }); put(kit.tile, mats.roof, rows, { name: 'House roofs', shadow: close }); put(kit.dark, mats.homes, rows, { name: 'House windows', shadow: false })
+    put(kit.wall, mats.plaster, rows, { name: 'House walls', shadow: close, tints: washes.slice(i % 6).concat(washes) }); put(kit.tile, mats.roof, rows, { name: 'House roofs', shadow: close }); put(close && !low ? kit.dark : boxFronts(kit.dark), mats.homes, rows, { name: 'House windows', shadow: false })
     if (close && !low) { put(kit.trim, mats.trim, rows, { name: 'House trim', shadow: false }); put(kit.wood, mats.shutter, rows, { name: 'Shutters', shadow: false }) }
   }
 

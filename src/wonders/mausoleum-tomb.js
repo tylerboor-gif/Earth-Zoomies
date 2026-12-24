@@ -4,6 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { Masonry, randomFrom } from './masonry.js'
 import { pave } from './town-kit.js'
+import { coarser, detailReach, scatterByDistance } from './detail.js'
 import { scatter } from './flora.js'
 import { createFlame } from './pharos-fire.js'
 import { box, columnShade, lathe, merge, palmette, plain, shade } from './olympia-temple.js'
@@ -73,7 +74,14 @@ const crowd = (group, source, material, rows, name, { scale = 1, shadow = true }
   group.add(mesh); return mesh
 }
 
-export function createTomb(scene, mats, { low = false } = {}) {
+export function createTomb(scene, mats, { quality = 'balanced' } = {}) {
+  const low = quality === 'low' || quality === 0, reach = detailReach(quality), byDistance = []
+  // sculpture that is plainer from afar: `within` metres on high, then `cells` points along its longest side
+  const gathering = (group, source, material, rows, name, { within, cells, shadow = true }) => {
+    if (!source || !rows.length) return
+    source.plain ??= coarser(source.geometry, cells)
+    byDistance.push(scatterByDistance(group, [{ geometry: source.geometry, within: within * reach }, { geometry: source.plain }], material, rows.map(([x, y, z, s, yaw = 0]) => [x, y, z, s, s, s, yaw]), { name, shadow }))
+  }
   const { steps, tiers, floor, column, beam, cella, pyramid, vault, car, door, chamber, shaft } = TOMB, r = randomFrom(353)
   const outside = new THREE.Group(), inside = new THREE.Group(); outside.name = 'Mausoleum'; inside.name = 'Burial chamber and hall'; scene.add(outside, inside)
   const put = (group, geometry, material, name, shadow = true) => { const m = new THREE.Mesh(geometry, material); m.name = name; m.castShadow = shadow; m.receiveShadow = true; group.add(m); return m }
@@ -285,18 +293,18 @@ export function createTomb(scene, mats, { low = false } = {}) {
   const ready = loadFigures().then(found => {
     const s = car.scale, high = car.y + car.base, k = 7.4 / 2.05, m = mats.statues
     const team = [[-4.4, 'horsea'], [-1.5, 'horseb'], [1.5, 'horsea'], [4.4, 'horseb']]
-    for (const name of ['horsea', 'horseb']) { const rows = team.filter(t => t[1] === name).map(([x]) => [x, high, 4.7 + (Math.abs(x) > 3 ? -.5 : 0), s * .96]); crowd(outside, found[`${name}_body`], m, rows, 'Chariot horses'); crowd(outside, found[`${name}_gear`], mats.giltCarved, rows, 'Harness', { shadow: false }) }
+    for (const name of ['horsea', 'horseb']) { const rows = team.filter(t => t[1] === name).map(([x]) => [x, high, 4.7 + (Math.abs(x) > 3 ? -.5 : 0), s * .96]); gathering(outside, found[`${name}_body`], m, rows, 'Chariot horses', { within: 130, cells: 56 }); crowd(outside, found[`${name}_gear`], mats.giltCarved, rows, 'Harness', { shadow: false }) }
     // the king and queen ride in the chariot, and stand again at the end of the hall
-    crowd(outside, found.mausolos, m, [[-.95, high + .78 * s, -3.8, 3.25]], 'King Mausolos'); crowd(outside, found.artemisia, m, [[1.15, high + .78 * s, -4.0, 3.2]], 'Queen Artemisia')
+    gathering(outside, found.mausolos, m, [[-.95, high + .78 * s, -3.8, 3.25]], 'King Mausolos', { within: 110, cells: 56 }); gathering(outside, found.artemisia, m, [[1.15, high + .78 * s, -4.0, 3.2]], 'Queen Artemisia', { within: 110, cells: 56 })
     crowd(inside, found.mausolos, m, [[-KINGS.x, floor + KINGS.base, KINGS.z, KINGS.scale, .12]], 'King Mausolos'); crowd(inside, found.artemisia, m, [[KINGS.x, floor + KINGS.base, KINGS.z, KINGS.scale, -.12]], 'Queen Artemisia')
-    crowd(outside, found.lion_far, m, roofLions().map(([x, z, a]) => [x, beam.top, z, 2.5, a]), 'Roof lions', { shadow: false }); crowd(outside, found.lion, m, [...pathLions.map(([x, z, a]) => [x, C + 2.4, z, 3.0, a])], 'Lions')
+    gathering(outside, found.lion_far, m, roofLions().map(([x, z, a]) => [x, beam.top, z, 2.5, a]), 'Roof lions', { within: 100, cells: 40, shadow: false }); gathering(outside, found.lion, m, [...pathLions.map(([x, z, a]) => [x, C + 2.4, z, 3.0, a])], 'Lions', { within: 90, cells: 64 })
     const stand = betweenColumns().map(([x, z, a]) => [x, floor + .5, z, k, a + (r() - .5) * .3]), ledge = ledgeFigures().map(([x, y, z, a, t]) => [x, y + .7, z, t ? 3.0 : 3.7, a + (r() - .5) * .5])
-    const all = stand.concat(ledge); for (const [i, name] of ['ancestor', 'ancestress'].entries()) { const rows = all.filter((_, j) => j % 2 === i); crowd(outside, found[name], m, rows, 'Portraits of the family', { shadow: false }); shade(outside, found[`${name}_shade`].geometry, rows.map(([x, y, z, q, a]) => [x, y, z, q, q, q, a])) }
+    const all = stand.concat(ledge); for (const [i, name] of ['ancestor', 'ancestress'].entries()) { const rows = all.filter((_, j) => j % 2 === i); gathering(outside, found[name], m, rows, 'Portraits of the family', { within: low ? 200 : 120, cells: 44, shadow: false }); shade(outside, found[`${name}_shade`].geometry, rows.map(([x, y, z, q, a]) => [x, y, z, q, q, q, a])) }
     if (found.frieze) {
       const g = found.frieze.geometry; g.computeBoundingBox(); const size = g.boundingBox.getSize(V()), low_ = g.boundingBox.min
-      const band = (g, bx, bz, y, tall, name) => { const rows = []; around(bx, bz, (nx, nz, length, off) => { const sc = tall / size.y, w = size.x * sc, n = Math.max(1, Math.round(length / w)), fit = length / n / size.x; for (let i = 0; i < n; i++) { const u = -length / 2 + i * length / n - low_.x * fit; rows.push([nx * (off - .04) + nz * u, y - low_.y * sc, nz * (off - .04) - nx * u, fit, sc, sc, Math.atan2(nx, nz)]) } }); outside.add(scatter(g, m, rows, { name, shadow: false })) }
-      band(found.frieze_far.geometry, X - .3, Z - .3, beam.frieze + .06, beam.cornice - beam.frieze - .3, 'Frieze of the colonnade')
-      band(g, tiers[2].halfX, tiers[2].halfZ, tiers[2].to - 5.6, 3.9, 'Battle of Greeks and Amazons')
+      const band = (g, bx, bz, y, tall, name, further) => { const rows = []; around(bx, bz, (nx, nz, length, off) => { const sc = tall / size.y, w = size.x * sc, n = Math.max(1, Math.round(length / w)), fit = length / n / size.x; for (let i = 0; i < n; i++) { const u = -length / 2 + i * length / n - low_.x * fit; rows.push([nx * (off - .04) + nz * u, y - low_.y * sc, nz * (off - .04) - nx * u, fit, sc, sc, Math.atan2(nx, nz)]) } }); byDistance.push(scatterByDistance(outside, [{ geometry: g, within: further.within * reach }, { geometry: further.geometry }], m, rows, { name, shadow: false })) }
+      band(found.frieze_far.geometry, X - .3, Z - .3, beam.frieze + .06, beam.cornice - beam.frieze - .3, 'Frieze of the colonnade', { within: 140, geometry: coarser(found.frieze_far.geometry, 90) })
+      band(g, tiers[2].halfX, tiers[2].halfZ, tiers[2].to - 5.6, 3.9, 'Battle of Greeks and Amazons', { within: 90, geometry: found.frieze_far.geometry })
     }
   })
   // painted ground for the great frieze, and bases for the statues
@@ -304,5 +312,5 @@ export function createTomb(scene, mats, { low = false } = {}) {
   const bases = [...betweenColumns().map(([x, z, a]) => box(2.1, .5, 2.1, x, floor + .25, z, a)), ...ledgeFigures().map(([x, y, z, a]) => box(2.3, .7, 2.1, x, y + .35, z, a)), ...pathLions.flatMap(([x, z, a]) => [box(3.4, 1.9, 7.6, x, C + 1.25, z, a), box(3.9, .5, 8.1, x, C + .25, z, a), box(3.8, .4, 8, x, C + 2.2, z, a)])]
   put(outside, merge(bases), mats.carved, 'Statue bases')
   put(inside, merge([-1, 1].flatMap(s => [box(5.2, KINGS.base - .5, 5.2, s * KINGS.x, floor + KINGS.base / 2 - .2, KINGS.z), box(5.9, .5, 5.9, s * KINGS.x, floor + .25, KINGS.z), box(5.8, .4, 5.8, s * KINGS.x, floor + KINGS.base - .2, KINGS.z)])), mats.roomTrim, 'Bases of the king and queen')
-  return { outside, inside, glow, ready, update(time) { flames.forEach((f, i) => f.update(time + i * 3.7)) } }
+  return { outside, inside, glow, ready, update(time, camera) { for (const set of byDistance) set.update(camera.position); flames.forEach((f, i) => f.update(time + i * 3.7)) } }
 }

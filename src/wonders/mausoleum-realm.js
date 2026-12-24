@@ -110,7 +110,7 @@ export class MausoleumRealm {
     const low = quality === 'low' || quality === 0
     const mats = this.mats = createMausoleumMaterials({ quality, maxAnisotropy: Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 4) })
     this.group = new THREE.Group(); this.group.name = 'Halicarnassus'; this.scene.add(this.group)
-    this.tomb = createTomb(this.group, mats, { low })
+    this.tomb = createTomb(this.group, mats, { quality })
     this.city = createHalicarnassus(this.group, mats, { low })
     this.lamps = createLamps(this.city.lamps.concat(this.tomb.glow)); this.group.add(this.lamps.mesh)
     this.sea = createPharosSea({ low, sky: this.sky, sun: MOON, site: HARBOR, depth: .30, glint: 2.2 })
@@ -184,7 +184,7 @@ export class MausoleumRealm {
     const { camera } = this, pixels = (this.height ?? 900) * (this.ratio ?? 1) / (2 * Math.tan(camera.fov * Math.PI / 360))
     setWind(time)
     this.exit.update(time); this.sky.update(time, camera); this.mats.update(time)
-    this.tomb.update(time); this.lamps.update(time); this.lanterns.update(time)
+    this.tomb.update(time, camera); this.lamps.update(time); this.lanterns.update(time)
     for (const u of [this.lamps.uniforms, this.lanterns.uniforms]) u.uScale.value = pixels
     this.sea.update(time, camera, pilot, dt); this.fleet.update(time); this.spray.update(Math.min(.1, dt), pilot)
     this.moon.update(camera, dt)

@@ -4,6 +4,7 @@ import { gizaNoise as noise } from './giza-layout.js'
 import { Masonry, randomFrom } from './masonry.js'
 import { crenellate, flutedColumn, roundTower, stonePlatform } from './town-kit.js'
 import { bladeTexture, datePalm, foliageMaterial, leafTexture, leafTree, palmFrondTexture, rock, scatter, tuft } from './flora.js'
+import { boxFronts, detailReach, fewerLeaves, scatterByDistance } from './detail.js'
 import { litPane } from './pharos-tower.js'
 import { createLamps } from './pharos-fire.js'
 import { BRIDGES, CAUSEWAY, HALLS, HILL, MOLE, OBELISKS, PODIUM, QUAY, cityHouses, cityPlan, pharosTerrain } from './pharos-layout.js'
@@ -34,8 +35,11 @@ function land(material, xs, zs, name) {
 }
 const span = (a, b, step) => { const out = []; for (let v = a; v < b; v += step) out.push(v); out.push(b); return out }
 
-export function createAlexandria(group, mats, { low = false } = {}) {
+export function createAlexandria(group, mats, { quality = 'balanced' } = {}) {
+  const low = quality === 'low' || quality === 0, reach = detailReach(quality), byDistance = []
   const r = randomFrom(4177), put = (...a) => { const m = scatter(...a); group.add(m); return m }
+  // levels: [geometry, how far it reaches on high], the last one without end unless it says so
+  const near = (levels, material, rows, options) => { if (rows.length) byDistance.push(scatterByDistance(group, levels.map(([geometry, within]) => ({ geometry, within: within && within * reach })), material, rows, options)) }
   const walls = new Masonry(401), pale = new Masonry(402), floor = new Masonry(403)
   const cores = [], roofs = [], dark = [], trim = [], arches = [], lamps = [], glass = []
   const plan = cityPlan()
@@ -61,7 +65,7 @@ export function createAlexandria(group, mats, { low = false } = {}) {
       if (r() < .75) lamps.push([x + 2.2, QUAY.top + 4.9, 504.6, 2.6, r()])
     }
   }
-  put(flutedColumn(.5, 6.5, 11), mats.marble, stoa, { name: 'Harbor colonnade' })
+  near([[flutedColumn(.5, 6.5, 11), 90], [flutedColumn(.5, 6.5, 11, false)]], mats.marble, stoa, { name: 'Harbor colonnade' })
   for (let x = QUAY.left + 8; x < QUAY.right; x += 17) lamps.push([x, QUAY.top + 2.3, 472.5, 3.2, r()])
 
   // ---- causeway: arches, parapets and two high bridges
@@ -116,7 +120,7 @@ export function createAlexandria(group, mats, { low = false } = {}) {
     for (const s of [-1, 1]) { glass.push([x, y, z + s * (d - 4.9), h * .62]); for (const e of [-1, 1]) lamps.push([x + e * 4.4, y + 3.4, z + s * (d - 3.6), 5, .4], [x + e * (w - 4), y + h * .7, z + s * (d - 3), 3.4, .5]) }
     roofs.push(new THREE.BoxGeometry(w * 2, .4, d * 2).translate(x, y + h + .3, z))
   }
-  for (const [h, rows] of Object.entries(pillars)) put(flutedColumn(h * .082, +h, 14), mats.marble, rows, { name: 'Temple columns' })
+  for (const [h, rows] of Object.entries(pillars)) near([[flutedColumn(h * .082, +h, 14), 130], [flutedColumn(h * .082, +h, 14, false)]], mats.marble, rows, { name: 'Temple columns' })
   const doors = glass.map(([x, y, z, h]) => litPane(h * .52, h, .3, x, y + h / 2, z))
   for (const [x, z] of OBELISKS) {
     trim.push(new THREE.BoxGeometry(3.4, 2.4, 3.4).translate(x, QUAY.top + 1.2, z), new THREE.CylinderGeometry(1.02 * .68, 1.5 * .95, 18, 4, 1).rotateY(Math.PI / 4).translate(x, QUAY.top + 11.4, z))
@@ -134,8 +138,8 @@ export function createAlexandria(group, mats, { low = false } = {}) {
   const washes = ['#efe2cc', '#e4cfae', '#d9bd96', '#efe6d6', '#cfae88', '#d8cdbb']
   for (const [i, kit] of kits.entries()) {
     put(kit.wall, mats.plaster, kit.rows, { name: 'House walls', tints: washes.slice(i % 6).concat(washes) })
-    put(kit.tile, mats.roof, kit.rows, { name: 'House roofs' }); put(kit.trim, mats.trim, kit.rows, { name: 'House trim', shadow: false })
-    put(kit.dark, mats.homes, kit.rows, { name: 'House windows', shadow: false }); put(kit.wood, mats.shutter, kit.rows, { name: 'Shutters', shadow: false })
+    put(kit.tile, mats.roof, kit.rows, { name: 'House roofs' }); near([[kit.trim, 170], [boxFronts(kit.trim, 2.5)]], mats.trim, kit.rows, { name: 'House trim', shadow: false })
+    near([[kit.dark, 170], [boxFronts(kit.dark)]], mats.homes, kit.rows, { name: 'House windows', shadow: false }); near([[kit.wood, 170], [boxFronts(kit.wood)]], mats.shutter, kit.rows, { name: 'Shutters', shadow: false })
   }
 
   // ---- palms and trees
@@ -145,12 +149,12 @@ export function createAlexandria(group, mats, { low = false } = {}) {
   ]
   const leaves = textures.map((t, i) => foliageMaterial(t, { sway: [.42, .3, .15, .09, .16][i], boost: i < 2 ? .1 : .24 }))
   // full palms on the island, lighter ones across the water in the city
-  const palms = (low ? [[3, 22, [7, 14]], [5, 22, [7, 14]]] : [[3, 44], [9, 40], [5, 27, [8, 18]], [8, 27, [8, 18]]]).map(args => ({ ...datePalm(...args), rows: [] })), half_ = palms.length / 2
+  const palms = (low ? [[3, 22, [7, 14]], [5, 22, [7, 14]]] : [[3, 44], [9, 40], [5, 27, [8, 18]], [8, 27, [8, 18]]]).map(args => ({ ...datePalm(...args), far: datePalm(args[0], args[1], [6, 6], [2, 3]), rows: [] })), half_ = palms.length / 2
   plan.palms.forEach(([x, y, z, s, a], i) => palms[(z > 440 ? half_ : 0) + i % half_].rows.push([x, y, z, s, s, s, a]))
-  for (const p of palms) { put(p.trunk, mats.bark, p.rows, { name: 'Palm trunks' }); put(p.crown, leaves[0], p.rows, { name: 'Palm crowns' }); put(p.skirt, leaves[1], p.rows, { name: 'Dry fronds', shadow: false }) }
+  for (const p of palms) { near([[p.trunk, 90], [p.far.trunk]], mats.bark, p.rows, { name: 'Palm trunks' }); near([[p.crown, 110], [p.far.crown]], leaves[0], p.rows, { name: 'Palm crowns' }); near([[p.skirt, 90], [p.far.skirt]], leaves[1], p.rows, { name: 'Dry fronds', shadow: false }) }
   const kinds = [['broad', 2, 31], ['cypress', 3, 32], ['broad', 2, 33], ['pine', 3, 34]].map(([shape, leaf, seed]) => ({ ...leafTree(seed, shape, low ? 90 : 260), leaf, rows: [] }))
   plan.trees.forEach(([x, y, z, s, a], i) => kinds[i % 4].rows.push([x, y, z, s, s * (i % 4 === 1 ? 1.3 : 1), s, a]))
-  for (const t of kinds) { put(t.wood, mats.bark, t.rows, { name: 'Tree trunks', shadow: false }); put(t.leaves, leaves[t.leaf], t.rows, { name: 'Tree crowns', tints: ['#ffffff', '#dfe8c6', '#e6dcc0'] }) }
+  for (const t of kinds) { put(t.wood, mats.bark, t.rows, { name: 'Tree trunks', shadow: false }); near([[t.leaves, 150], [fewerLeaves(t.leaves, low ? 2 : 3, low ? 1.35 : 1.6)]], leaves[t.leaf], t.rows, { name: 'Tree crowns', tints: ['#ffffff', '#dfe8c6', '#e6dcc0'] }) }
 
   // ---- the reef: torn rock standing out of the surf, scrub in the hollows
   const stones = [[], [], [], []], boulders = [[], []], scrub = []
@@ -162,10 +166,10 @@ export function createAlexandria(group, mats, { low = false } = {}) {
     list.push([x, Math.max(y, -1.6) - s * .28, z, s * (.8 + r() * .6), s * (.7 + r() * .9), s * (.8 + r() * .5), r() * TAU, (r() - .5) * .8, (r() - .5) * .8])
   }
   for (const [x, z, s] of [[96, -52, 9], [112, -34, 6], [84, -84, 7], [40, -98, 8], [-14, -112, 6.5], [-70, -128, 9], [-128, -120, 6], [100, 30, 5], [-180, -138, 8]]) for (let i = 0; i < 4; i++) { const q = s * (.4 + r() * .6); stones[i].push([x + (r() - .5) * s * 1.7, -1.6, z + (r() - .5) * s * 1.7, q, q * (.9 + r() * .7), q, r() * TAU, (r() - .5) * .6, (r() - .5) * .6]) }
-  boulders.forEach((rows, i) => put(jagged(81 + i, low ? 1 : 1.25), mats.crag, rows, { name: 'Reef boulders' }))
-  stones.forEach((rows, i) => put(jagged(71 + i, 2), mats.crag, rows, { name: 'Reef rocks' }))
+  boulders.forEach((rows, i) => near([[jagged(81 + i, low ? 1 : 1.25), 70], [jagged(81 + i, .5)]], mats.crag, rows, { name: 'Reef boulders' }))
+  stones.forEach((rows, i) => near([[jagged(71 + i, 2), 90], [jagged(71 + i, 1), 260], [jagged(71 + i, .75)]], mats.crag, rows, { name: 'Reef rocks' }))
   // grass and thistle gather in the hollows, thin out on the bare rock
-  for (let i = 0, tries = 0; i < (low ? 900 : 5200) && tries < 60000; tries++) {
+  for (let i = 0, tries = 0; i < (low ? 900 : quality === 'high' ? 5200 : 3600) && tries < 60000; tries++) {
     const x = 60 - r() ** 1.3 * 660, z = (r() - .5) * 240, thick = noise(x / 19 + 6, z / 19) * .6 + noise(x / 6, z / 6 + 2) * .5
     if (thick < .52 || (Math.abs(x) < 54 && Math.abs(z) < 54)) continue
     const y = pharosTerrain(x, z), s = .35 + r() * 1.1 * thick
@@ -183,7 +187,7 @@ export function createAlexandria(group, mats, { low = false } = {}) {
   group.add(walls.mesh(mats.wallBlocks, { name: 'Harbor walls' }), pale.mesh(mats.marbleBlocks, { name: 'Temple stonework' }), floor.mesh(mats.paving, { name: 'Harbor paving', shadow: false }))
   const lights = createLamps(lamps); group.add(lights.mesh)
 
-  return { lights, update(time) { lights.update(time) }, dispose() { for (const t of textures) t.dispose() } }
+  return { lights, update(time, camera) { lights.update(time); for (const set of byDistance) set.update(camera.position) }, dispose() { for (const t of textures) t.dispose() } }
 }
 
 /** Weather-torn limestone: sheared like rock(), then bitten into sharp ridges and layers. */
