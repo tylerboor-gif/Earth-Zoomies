@@ -71,12 +71,13 @@ class Skin:
             d2 = d + side * (wave * np.cos(phase + t * turns * 2 * np.pi) + hook * max(0, t - .55) * 4); p = p + d2 / np.linalg.norm(d2) * step
         return np.array(path), np.array(outs)
 
-def lock(path, outs, width, thick, ridges=3, around=16, point=.75):
-    """One carved lock of hair: broad at first, running out to a point, with grooves combed along its face."""
+def lock(path, outs, width, thick, ridges=3, around=16, point=.75, root=1.):
+    """One carved lock of hair: broad at first, running out to a point, with grooves combed along its face. root narrows its start."""
     path = gaussian_filter1d(path, .6, axis=0, mode='nearest'); d = np.gradient(path, axis=0); d /= np.linalg.norm(d, axis=1)[:, None] + 1e-9
     side = np.cross(d, outs); side /= np.linalg.norm(side, axis=1)[:, None] + 1e-9; up = np.cross(side, d); q = -np.linspace(0, 2 * np.pi, around, endpoint=False); rows = []; n = len(path) - 1
     for k in range(n + 1):
         t = k / n; w = width * (.55 + .45 * np.sin(np.pi * min(.5, t * 1.5))) * max(.02, 1 - t ** 2.2) ** point; h = thick * (.6 + .4 * np.sin(np.pi * min(.5, t * 1.7))) * max(.04, 1 - t ** 3)
+        start = root + (1 - root) * min(1, t / .16) ** .6; w *= start; h *= start
         c, s = np.cos(q), np.sin(q); comb = .62 + .38 * np.abs(np.cos(c * np.pi * ridges / 2 + (ridges % 2) * np.pi / 2 * 0 + .5 * np.sin(t * 5)))
         rows.append(path[k] + np.outer(c * w, side[k]) + np.outer(np.where(s > 0, s * comb * 1.15, s * .5) * h, up[k]))
     rows = [np.repeat(rows[0].mean(0)[None], around, 0)] + rows + [np.repeat(rows[-1].mean(0)[None], around, 0)]
