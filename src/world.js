@@ -37,7 +37,7 @@ import { createContactShadows } from './contact-shadows.js'
 import { levelTile } from './level-ground.js'
 import { PictureLadder } from './picture-ladder.js'
 import { BabylonRealm } from './wonders/babylon-realm.js'
-import { BABYLON, RETURN_GATE, babylonApproach, babylonLocal, babylonPosition, crossGate, gardenFloor, resolveGarden, traceGarden } from './wonders/babylon-layout.js'
+import { BABYLON, RETURN_GATE, babylonApproach, babylonLocal, babylonPosition, crossGate, gardenFloor, gardenWater, resolveGarden, traceGarden } from './wonders/babylon-layout.js'
 import { PharosRealm } from './wonders/pharos-realm.js'
 import {
   PHAROS, PHAROS_ENTRY, crossPharosReturnGate, pharosFloor, pharosLocal, pharosPosition, pharosTerrain, resolvePharos, tracePharos,
@@ -56,7 +56,6 @@ import { ArtemisRealm } from './wonders/artemis-realm.js'
 import {
   ARTEMIS, ARTEMIS_ENTRY, WATER, artemisFloor, artemisLocal, artemisPosition, artemisWater, crossArtemisReturnGate, resolveArtemis, traceArtemis,
 } from './wonders/artemis-layout.js'
-import { riverCenter, riverWidth } from './wonders/babylon-life.js'
 import { RhodesRealm } from './wonders/rhodes-realm.js'
 import { RHODES, RHODES_RETURN_GATE, harborFloor, islandHeight, resolveHarbor, rhodesLocal, rhodesPosition, traceHarbor } from './wonders/rhodes-layout.js'
 import { ride as rhodesWaves } from './wonders/rhodes-sea.js'
@@ -78,7 +77,6 @@ const MAX_TERRAIN_DOWNLOADS = 4
 const MAX_SOURCE_LEVEL = 13
 const MAX_MESH_LEVEL = 15
 const NILE_LEVEL = -3.4
-const EUPHRATES_LEVEL = -.75
 const MAX_MERCATOR_LAT = Math.atan(Math.sinh(Math.PI))
 // How far shadows reach, by height above ground. Low down a shorter reach makes them finer and cheaper.
 const SHADOW_REACH = [[70, 600], [260, 950], [Infinity, 1500]]
@@ -652,7 +650,7 @@ export class EarthWorld {
     return this.places.label || this.photographs.label || this.addressAerial.label || this.aerialLabel || 'Open scenery · modeled buildings'
   }
 
-  // from: height of whoever is asking. Inside the hollow lighthouse, the temples and the tomb it picks the floor below them, not the roof above.
+  // from: height of whoever is asking. Inside the lighthouse, the temples, the tomb and the hanging gardens it picks the floor below them, not the roof above.
   getBuildingRoof(lat, lon, from) {
     if (this.realm) {
       if (this.realmId === 'pharos') {
@@ -680,7 +678,7 @@ export class EarthWorld {
         return GIZA.base + gizaFloor(x, z, from === undefined ? undefined : from - GIZA.base)
       }
       const { x, z } = babylonLocal({ lat, lon, altitude: BABYLON.base })
-      return BABYLON.base + gardenFloor(x, z)
+      return BABYLON.base + gardenFloor(x, z, from === undefined ? undefined : from - BABYLON.base)
     }
     return this.buildings.getRoof(lat, lon)
   }
@@ -716,7 +714,8 @@ export class EarthWorld {
     }
     if (this.realm) {
       const { x, z } = babylonLocal({ lat, lon, altitude: BABYLON.base })
-      return Math.abs(x - riverCenter(z)) < riverWidth(z) * .5 && gardenFloor(x, z) === 0 ? BABYLON.base + EUPHRATES_LEVEL : undefined
+      const level = gardenWater(x, z, from - BABYLON.base)
+      return level === undefined ? undefined : BABYLON.base + level
     }
     const ground = this.getGround(lat, lon)
     if (!Number.isFinite(ground)) return undefined
