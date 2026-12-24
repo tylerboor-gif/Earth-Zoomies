@@ -1,3 +1,4 @@
+import { sunShared } from '../daylight.js'
 import { airShared, shared, vertexShared } from '../real-place-shaders.js'
 
 // Clumps in public/world/plants/ground-plants.webp, four across and two down, as
@@ -98,6 +99,9 @@ void main() { gl_Position = vec4((corner.xy * u_fit.xy + u_fit.zw - u_turfSpot.x
 'void main() { out_FragColor = vec4(0.0); }']
 
 const setting = `
+uniform float u_sunMapped;
+// The baked light has the shade of trees in it, which the shadow map draws better near by.
+vec2 daylightAt(vec2 uv) { vec3 light = daylightAt(uv)b; return vec2(mix(light.r, light.b, step(.01, u_sunMapped)), light.g); }
 uniform vec3 u_turfSpot;
 uniform sampler2D u_turfMap;
 uniform vec3 u_ring;
@@ -130,8 +134,10 @@ vec2 wind(vec2 p) {
 const vec4 NOWHERE = vec4(2.0, 2.0, 2.0, 1.0);
 `
 
-const light = `
-vec3 plantLight(vec3 colour, vec3 n, vec3 toEye, vec2 daylight, float inner) {
+const light = `${sunShared}
+vec3 plantLight(vec3 colour, vec3 n, vec3 place, vec2 daylight, float inner) {
+  vec3 toEye = u_camera - place;
+  daylight.r *= leafReach(place + vec3(0.0, 0.0, .05)) * pilotShade(place);
   float direct = max(dot(n, u_sun), 0.0) * daylight.r * inner;
   float glow = pow(max(dot(-normalize(toEye), u_sun), 0.0), 3.0) * daylight.r * inner;
   vec3 lit = colour * (SUN_COLOUR * direct + skyLight(n, daylight.g * mix(.55, 1.0, inner)));
@@ -176,7 +182,7 @@ void main() {
   vec3 fresh = turf.rgb * mix(vec3(.66, .82, .70), vec3(1.36, 1.22, .94), fract(own * 5.3));
   vec3 straw = dot(turf.rgb, vec3(.3, .59, .11)) * vec3(1.42, 1.34, .74);
   v_colour = mix(fresh, straw, step(.965 - .22 * u_groundCover.y, own)) * mix(.55, 1.50, up);
-  v_light = vec3(textureLod(u_lightMap, uv, 0.0).rg, mix(.55, 1.0, up));
+  v_light = vec3(daylightAt(uv), mix(.55, 1.0, up));
   gl_Position = project(v_place);
 }`, `${shared}${light}
 in vec3 v_place;
@@ -186,7 +192,7 @@ in vec3 v_light;
 
 void main() {
   vec3 toEye = u_camera - v_place;
-  vec3 lit = plantLight(v_colour, normalize(v_normal), toEye, v_light.rg, v_light.b);
+  vec3 lit = plantLight(v_colour, normalize(v_normal), v_place, v_light.rg, v_light.b);
   out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.0);
 }`]
 
@@ -248,7 +254,7 @@ void main() {
   if (fract(seed.w * 53.0) > .5) side = 1.0 - side;
   v_uv = vec2((mod(kind, 4.0) + .006 + side * .988) / 4.0, (floor(kind / 4.0) + .996 - corner.z * .99) / 2.0);
   v_colour = turf.rgb * mix(vec3(.88, .95, .9), vec3(1.12, 1.06, .95), fract(seed.w * 29.0));
-  v_light = vec4(textureLod(u_lightMap, uv, 0.0).rg, corner.z, fract(seed.w * 71.0));
+  v_light = vec4(daylightAt(uv), corner.z, fract(seed.w * 71.0));
   v_kind = kind;
   gl_Position = project(v_place);
 }`, `${shared}${light}
@@ -280,6 +286,6 @@ void main() {
   colour *= mix(1.0, clamp(dot(v_colour, vec3(.3, .59, .11)) / .07, .3, 1.0), own);
   float inner = mix(.55, 1.0, smoothstep(0.0, .7, v_light.z));
   vec3 toEye = u_camera - v_place;
-  vec3 lit = plantLight(colour, normalize(v_normal), toEye, v_light.rg, inner);
+  vec3 lit = plantLight(colour, normalize(v_normal), v_place, v_light.rg, inner);
   out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.0);
 }`]

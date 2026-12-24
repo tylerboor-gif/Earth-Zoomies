@@ -124,7 +124,7 @@ export class GroundPlants {
       usage: BufferUsage.STATIC_DRAW, indexDatatype: IndexDatatype.UNSIGNED_SHORT }) }))
     const size = new Cartesian3(patch, reach, spread)
     const command = new DrawCommand({ vertexArray, count: mesh.indices.length, shaderProgram, modelMatrix: this.frame, owner: this,
-      primitiveType: PrimitiveType.TRIANGLES, pass: Pass.OPAQUE, cull: false, occlude: false, receiveShadows: true, boundingVolume: new BoundingSphere(),
+      primitiveType: PrimitiveType.TRIANGLES, pass: Pass.OPAQUE, cull: false, occlude: false, boundingVolume: new BoundingSphere(),
       renderState: RenderState.fromCache({ depthTest: { enabled: true }, depthMask: true, cull: { enabled: false } }),
       uniformMap: { ...this.uniforms, u_ring: () => size, u_inner: () => inner } })
     return { ...RINGS[name], command }

@@ -316,7 +316,7 @@ export class PlaceScene {
     this.camera = new Cartesian3()
     this.eye = new Cartesian3()
     this.commands = new Map()
-    this.clock = performance.now()
+    this.drawn = []
     this.hole = NO_HOLE
     this.near = NO_HOLE
     const { sunAzimuth, sunElevation } = this.place
@@ -430,19 +430,19 @@ export class PlaceScene {
     if (!this.uploadSheets(context)) return
     this.shared.upload(context)
 
-    const seconds = () => (performance.now() - this.clock) / 1000
     this.uniforms = {
       u_place: () => this.placeSize,
       u_curve: () => this.curve,
       u_sun: () => this.sun,
       u_camera: () => this.camera,
       u_eye: () => this.eye,
-      u_time: seconds,
+      u_time: () => this.daylight.time,
       u_edge: () => this.place.far ? 6 : 1,
       u_live: () => this.place.live ? 1 : 0,
       u_layered: () => this.place.layered ? 1 : 0,
       u_hole: () => this.hole,
       u_near: () => this.near,
+      ...this.daylight.uniforms(context),
       ...this.photos.uniforms(context, this.place.lat, this.place.lon, this.place.width / (this.place.east - this.place.west),
         this.place.height / (this.place.north - this.place.south)),
       u_look: () => this.photographed ? this.photos.look : 0,
@@ -468,6 +468,7 @@ export class PlaceScene {
       count: grid.count,
       array: new VertexArray({ context, attributes: [attribute(0, grid.vertices, 3, 0, 12)], indexBuffer: grid.indices }),
       program: program(this.place.live ? liveGroundShaders : groundShaders, { corner: 0 }),
+      whole: this.place.live ? program([liveGroundShaders[0], new ShaderSource({ defines: ['WHOLE'], sources: [liveGroundShaders[1]] })], { corner: 0 }) : undefined,
       state: RenderState.fromCache({ depthTest: { enabled: true }, depthMask: true }),
     }
 
@@ -585,6 +586,8 @@ export class PlaceScene {
       renderState: RenderState.fromCache({ depthTest: { enabled: true }, depthMask: false,
         cull: { enabled: false }, blending: BlendingState.ALPHA_BLEND }),
       pass: Pass.TRANSLUCENT, modelMatrix: this.skyFrame, cull: false,
+      // Materials read the shadow map themselves. Cesium only aims it when something on show asks for shadows.
+      receiveShadows: true,
       uniformMap: { ...this.uniforms, u_reach: () => SKY_REACH, u_fade: () => this.skyFade },
     })
   }
@@ -621,10 +624,19 @@ export class PlaceScene {
     }
     node.command ??= this.command(node, {
       vertexArray: this.ground.array, count: this.ground.count, shaderProgram: this.ground.program,
-      renderState: this.ground.state, boundingVolume: node.sphere, receiveShadows: !this.place.far,
+      renderState: this.ground.state, boundingVolume: node.sphere,
       uniformMap: { ...this.uniforms, u_node: () => node.uniform },
     })
-    list.push(node.command)
+    node.command.shaderProgram = this.ground.whole && this.unbroken(node) ? this.ground.whole : this.ground.program
+    this.drawn.push(node)
+  }
+
+  /** True where no part of this ground dissolves at the border or makes way for a finer place. */
+  unbroken({ west, south, size }) {
+    const { width, height, far } = this.place
+    const rim = 720 * (far ? 6 : 1), { x, y, z, w } = this.hole
+    if (west < rim - width / 2 || south < rim - height / 2 || west + size > width / 2 - rim || south + size > height / 2 - rim) return false
+    return z <= x || west > z || south > w || west + size < x || south + size < y
   }
 
   drawTrees(cell, list, visible) {
@@ -678,7 +690,12 @@ export class PlaceScene {
     const list = frameState.commandList
     for (const cell of this.treeCells) this.drawTrees(cell, list, visible)
     // The ground costs the most for each pixel, so it comes after everything that can hide it.
+    // Nearest first, so that hills and yards in front spare the graphics card the ones behind.
+    this.drawn.length = 0
     for (const node of this.nodes) this.drawGround(node, list, visible)
+    for (const node of this.drawn) node.away = this.distance(node)
+    this.drawn.sort((a, b) => a.away - b.away)
+    for (const node of this.drawn) list.push(node.command)
     const above = this.camera.z - this.heights.at(this.camera.x, this.camera.y)
     this.groundPlants?.update(frameState, this.camera, above, this.quality.grass)
     if (this.falls) list.push(this.falls)
@@ -716,14 +733,15 @@ export class PlaceScene {
       array._vao?.destroy?.()
     }
     for (const buffer of buffers) if (!buffer.isDestroyed()) buffer.destroy()
-    for (const program of [this.ground.program, this.treeProgram, this.falls?.shaderProgram, this.blockDraw?.shaderProgram, this.sky.shaderProgram]) program?.destroy()
+    for (const program of [this.ground.program, this.ground.whole, this.treeProgram, this.falls?.shaderProgram, this.blockDraw?.shaderProgram, this.sky.shaderProgram]) program?.destroy()
     this.ready = false
   }
 }
 
 export class RealPlaces {
-  constructor(scene, photos) {
+  constructor(scene, photos, daylight) {
     this.scene = scene
+    this.daylight = daylight
     this.photos = photos
     this.credit = new Credit(CREDIT, true)
     this.quality = QUALITY.balanced
@@ -795,7 +813,7 @@ export class RealPlaces {
     if (Math.abs(place.width / height.width - HEIGHT_CELL) > .01) throw new Error('Unexpected elevation grid.')
     height.close()
     record.view = this.scene.primitives.add(new PlaceScene({ place, heights, trees: new Uint16Array(trees),
-      shared: this.shared, photos: this.photos, streets: () => this.streets, sheets: { relief, light, cover, colour } }, this.quality, this.credit))
+      shared: this.shared, photos: this.photos, streets: () => this.streets, daylight: this.daylight, sheets: { relief, light, cover, colour } }, this.quality, this.credit))
     this.clipGlobe()
     this.scene.requestRender()
   }
@@ -825,6 +843,9 @@ export class RealPlaces {
     // Much faster than this, a square would be behind the player before it is ready.
     const near = this.updateLive('near', lat, lon, enabled && height < LIVE_BELOW, speed < 1400, baked)
     this.updateLive('far', lat, lon, enabled && height < FAR_BELOW, speed < 5000, near ?? baked)
+    // The wide country is behind everything, so it is drawn last.
+    const wide = this.live.far?.view
+    if (wide && this.scene.primitives.get(this.scene.primitives.length - 1) !== wide) this.scene.primitives.raiseToTop(wide)
     let sky = view?.show && view.skyFade > 0
     for (const { view: live } of [this.live.near, this.live.far].filter(Boolean)) {
       live.skyOff = Boolean(sky)
@@ -921,7 +942,7 @@ export class RealPlaces {
     next.seconds = seconds
     const size = Math.sqrt(levels.length)
     next.view = this.scene.primitives.add(new PlaceScene({
-      place, ...parts, shared: this.shared, photos: this.photos, streets: () => this.streets, heights: new PlaceHeights(place, levels, size, size),
+      place, ...parts, shared: this.shared, photos: this.photos, streets: () => this.streets, daylight: this.daylight, heights: new PlaceHeights(place, levels, size, size),
       sheets: Object.fromEntries(Object.entries(sheets).map(([name, sheet]) => [name, sheet.image ?? { width: sheet.size, height: sheet.size, arrayBufferView: sheet.data }])),
     }, this.quality, this.credit))
     next.view.show = false

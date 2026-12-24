@@ -1,3 +1,4 @@
+import { sunShared } from './daylight.js'
 import { airShared, groundVertex, shared, vertexShared, waterShared } from './real-place-shaders.js'
 
 // Any ground on Earth, seen from anywhere between the sky and the pavement. This covers most of
@@ -40,7 +41,7 @@ ${groundVertex}
   // How built-up and how grassy the neighbourhood is.
   vec4 cover = textureLod(u_coverMap, uv, 3.0);
   v_setting = vec2(1.0 - cover.a, cover.b);
-}`, `${shared}${airShared}${waterShared}
+}`, `${shared}${airShared}${sunShared}${waterShared}
 uniform sampler2D u_reliefMap;
 uniform sampler2D u_colourMap;
 uniform sampler2D u_airWide;
@@ -80,6 +81,8 @@ vec3 cliff(vec3 local, vec3 n, float steep, float closeUp) {
 }
 
 void main() {
+  // Ground that is all in view skips this, so that the graphics card can leave hidden parts out early.
+#ifndef WHOLE
   if (inHole(v_place.xy)) discard;
   // Dissolve into the globe over the last few hundred metres.
   vec2 inside = u_place * .5 - abs(v_place.xy);
@@ -88,6 +91,7 @@ void main() {
     border += (textureLod(u_grainMap, v_place.xy / 620.0 / u_edge, 0.0).b - .5) * 420.0;
     if (smoothstep(110.0, 470.0, border) <= fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))))) discard;
   }
+#endif
   vec2 uv = placeUv(v_place.xy);
   vec3 toEye = u_camera - v_place;
   float range = length(toEye);
@@ -160,11 +164,12 @@ void main() {
   float rock = smoothstep(.13, .34, steep + (tone - .2) * .12) * (1.0 - snow * .8) * (1.0 - homes);
   if (rock > .01) land = mix(land, cliff(picture, n, steep, closeUp), rock);
 
-  float direct = max(dot(n, u_sun), 0.0) * light.r;
+  // Close by the shadow map shades each tree. Beyond it the baked light does.
+  float direct = max(dot(n, u_sun), 0.0) * mix(light.r, light.b, sunMapped(range)) * sunReach(v_place, n);
   float open = light.g * mix(.72, 1.18, relief.b);
   vec3 lit = land * (SUN_COLOUR * direct + skyLight(n, open));
   if (water > 0.0) lit = mix(lit, waterAt(u_grainMap, v_place, toEye, range, picture, cover.r, light), water);
   // The photograph brings its own daylight and shadows.
-  lit = mix(lit, air.rgb * 1.12, view * (1.0 - water * .5));
-  out_FragColor = vec4(toDisplay(throughAir(lit, toEye * (1.0 - .65 * view), v_place.z)), 1.0);
+  lit = mix(lit, air.rgb * 1.12 * mix(1.0, cloudShade(v_place), .55), view * (1.0 - water * .5));
+  out_FragColor = vec4(toDisplay(throughAir(lit, toEye * (1.0 - .65 * view), v_place.z)), 1.0 - .8 * waterMirror * water * (1.0 - view));
 }`]

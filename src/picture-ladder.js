@@ -1,22 +1,32 @@
-// How sharp the picture is, from the speed the frames really arrive at. The lower steps give up
-// resolution. The upper ones spend spare power on smooth edges, and then on a high density screen's
-// own pixels.
+// How rich the picture is, from the speed the frames really arrive at. The lower steps give up
+// contact shade, shadow detail and then resolution. The upper ones spend spare power on clouds
+// and reflections, beams of light, smooth edges, and last on a high density screen's own pixels.
+// rich: how much of picture.js runs. shadow: the side of each shadow map. soft: samples for each soft shadow.
 const STEPS = [
-  { scale: .64, samples: 1 }, { scale: .74, samples: 1 }, { scale: .86, samples: 1 },
-  { scale: .98, samples: 1 }, { scale: .98, samples: 4 }, { scale: 1.25, samples: 4 }, { scale: 1.5, samples: 4 },
+  { scale: .64, samples: 1, rich: 0, shadow: 1024, soft: 4 },
+  { scale: .74, samples: 1, rich: 0, shadow: 1024, soft: 4 },
+  { scale: .86, samples: 1, rich: 0, shadow: 1024, soft: 5 },
+  { scale: .98, samples: 1, rich: 0, shadow: 2048, soft: 6 },
+  { scale: .98, samples: 1, rich: 1, shadow: 2048, soft: 8 },
+  { scale: .98, samples: 1, rich: 2, shadow: 2048, soft: 8 },
+  { scale: .98, samples: 1, rich: 3, shadow: 2048, soft: 8 },
+  { scale: .98, samples: 4, rich: 3, shadow: 2048, soft: 8 },
+  { scale: 1.25, samples: 4, rich: 3, shadow: 2048, soft: 10 },
+  { scale: 1.5, samples: 4, rich: 3, shadow: 2048, soft: 10 },
 ]
-const START = 3
+const START = 4
 const WINDOW = 2.3, QUICK_WINDOW = .6
+export const FINEST = { ...STEPS.at(-1), soft: 12 }
+export const PLAINEST = STEPS[2]
 
 export class PictureLadder {
   constructor(density = 1) {
     this.highest = STEPS.findLastIndex(step => step.scale <= Math.max(1, density))
     this.step = START
     this.clock = 0
-    this.barredUntil = 0
-    this.patience = 60
-    // True once frames have kept up for a while, so that there is room for extras.
-    this.calm = false
+    // When each extra may be tried again, and how long to wait after its next failure.
+    this.barredUntil = STEPS.map(() => 0)
+    this.patience = STEPS.map(() => 60)
     this.restart()
   }
 
@@ -44,15 +54,14 @@ export class PictureLadder {
     this.fast = fast ? this.fast + this.seconds : 0
     this.seconds = 0
     this.intervals = []
-    if (this.fast > WINDOW * 1.9) this.calm = true
     if (slow) {
-      this.calm = false
       this.fast = 0
       if (extra) {
-        // The extras cost too much here: give them all back at once, and wait longer before the next try.
-        this.step = START
-        this.barredUntil = this.clock + this.patience
-        this.patience *= 3
+        // A little slow: give back the last extra. Clearly slow: give them all back at once.
+        const to = interval > .029 ? START : this.step - 1
+        for (let step = to + 1; step <= this.step; step++) this.barredUntil[step] = this.clock + this.patience[step]
+        this.patience[this.step] *= 3
+        this.step = to
         return true
       }
       if (this.step === 0) return false
@@ -60,8 +69,9 @@ export class PictureLadder {
       return true
     }
     // An extra has to prove itself where frames are dearest, or it would be taken back in the next fall.
+    const next = this.step + 1
     const ready = this.step < START ? this.fast > WINDOW * 1.9
-      : this.fast > WINDOW * 3 && busy && this.clock >= this.barredUntil && this.step < this.highest
+      : this.fast > WINDOW * (this.step === START ? 2 : 3) && busy && next <= this.highest && this.clock >= this.barredUntil[next]
     if (!ready) return false
     this.step++
     this.fast = 0
