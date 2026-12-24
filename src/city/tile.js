@@ -5,6 +5,7 @@ import { degreeMetres, smooth } from '../live-ground/recipe.js'
 import { makeRoadClearance, treeSites } from '../vegetation-sites.js'
 import { dress, identify, styleAt, usualHeight } from './identify.js'
 import { CURVES, eiffelTower, isPyramid, pyramidRoof } from './landmarks.js'
+import { addSigns } from './signs.js'
 import { mainAngle, pitchedRoof } from './roofs.js'
 
 // One street tile: what every building is, its walls and roof, the roads and
@@ -633,6 +634,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
     highest = Math.max(highest, z)
   }
   mesh.sink = mesh.downtown || building.parent || building.height > 45 ? 0 : Math.min(255, Math.ceil(building.height + highest - lowest + 7))
+  building.sink = mesh.sink
   const small = ['house', 'rowhouse', 'garage', 'shed'].includes(kind)
   const { front, outward, road } = facing(building, ring, roadNear)
   // The front door is level with the ground outside, as builders do it. On a slope the back of
@@ -936,6 +938,18 @@ function street(mesh, line, { width, shoulder, lift, raised, colour, role }, gro
   }
 }
 
+/** Finds the buildings around a spot in metres, and whether a point of the tile is inside one. */
+function signSpots(buildings) {
+  const cells = new Cells(40)
+  for (const building of buildings) {
+    const seen = building.metres[0], xs = seen.map(p => p[0]), ys = seen.map(p => p[1])
+    for (let i = Math.floor((Math.min(...xs) - 12) / 40); i <= Math.floor((Math.max(...xs) + 12) / 40); i++) {
+      for (let j = Math.floor((Math.min(...ys) - 12) / 40); j <= Math.floor((Math.max(...ys) + 12) / 40); j++) cells.put(i * 40 + 1, j * 40 + 1, building)
+    }
+  }
+  return { near: (x, y) => cells.around(x, y, 0), inside: contains }
+}
+
 /** Everything the game needs to draw a street tile and to walk around in it. */
 export function composeTile({ x, y, streets, buildings, places, grid, gridSize, maximum, ground = true }) {
   const open = data => data?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(data))).layers : undefined
@@ -1002,6 +1016,13 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
       solid.push(building)
     }
   }
+  const signs = addSigns(mesh, whole, { street, extent: EXTENT, toMetres, roadNear, ...signSpots(whole),
+    prepare(building) {
+      mesh.anchor = [building.x, building.y].map(value => Math.round(clamp(value / EXTENT, 0, 1) * 65535))
+      mesh.seed = building.seed
+      mesh.sink = building.sink ?? 0
+    },
+    region: { eastern: lon > 100 && lon < 146 && lat > 18 && lat < 46, british: styleAt(lat, lon) === 'britain' } })
   const american = lon > -135 && lon < -54 && lat > 14 && lat < 70
   addStreets(street.transportation, mesh, groundAt, toMetres, whole.length > 190, american)
 
@@ -1024,7 +1045,7 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
   const kinds = {}
   for (const { kind } of whole) kinds[kind] = (kinds[kind] ?? 0) + 1
   return {
-    ...tile, cells, suburbBuildings, kinds, lat, lon, wide, mesh: mesh.finish(wide), top: mesh.top,
+    ...tile, signs, cells, suburbBuildings, kinds, lat, lon, wide, mesh: mesh.finish(wide), top: mesh.top,
     maxRoof: suburbBuildings.reduce((top, { roof }) => Math.max(top, roof), -Infinity),
     groundGrid: buildGroundGrid(groundUv).grid, groundGridSize: GROUND_GRID_SIZE,
     urbanProfile: { buildingCount: suburbBuildings.length, tallCount: suburbBuildings.filter(({ height }) => height >= 24).length, maxHeight: tallest,

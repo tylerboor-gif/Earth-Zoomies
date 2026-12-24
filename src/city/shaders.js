@@ -1,3 +1,4 @@
+import { signShared } from './sign-shaders.js'
 import { airShared, shared, vertexShared } from '../real-place-shaders.js'
 
 // Walls, windows, roofs and roads of the streets around the player, lit by the
@@ -20,6 +21,7 @@ out vec2 v_st;
 flat out vec4 v_tint;
 flat out vec3 v_facing;
 flat out ivec2 v_kind;
+flat out int v_family;
 flat out vec2 v_size;
 out float v_view;
 out vec3 v_normalEC;
@@ -54,6 +56,7 @@ void main() {
   v_normalEC = czm_normal * v_facing;
   v_kind = ivec2(kind.xy);
   v_size = size;
+  v_family = int(kind.w);
   // Photographed districts bring their own buildings.
   vec2 spot = u_ground.xy + anchor * u_ground.zw;
   bool hidden = v_kind.x >= 30 && within(spot, u_paved);
@@ -78,7 +81,7 @@ void main() {
     v_place += ray / range * min(range * .2, .03 + range * .004);
   }
   gl_Position = hidden ? vec4(2.0, 2.0, 2.0, 1.0) : project(v_place);
-}`, `${shared}${airShared}
+}`, `${shared}${airShared}${signShared}
 uniform sampler2D u_surfaces;
 uniform float u_shadows;
 in vec3 v_place;
@@ -88,6 +91,7 @@ flat in vec4 v_tint;
 flat in vec3 v_facing;
 flat in ivec2 v_kind;
 flat in vec2 v_size;
+flat in int v_family;
 in float v_view;
 // Cesium's shadows look for this one by name.
 in vec3 v_normalEC;
@@ -495,6 +499,8 @@ void main() {
       roof *= .86 + .2 * tileGrain(uv * .22) + .08 * tileGrain(uv * 1.7);
     }
     look.colour = roof;
+  } else if (kind == 7) {
+    look = Look(signFace(base, v_st, v_size, v_kind.y, v_family), .25, 1.0);
   } else if (kind == 0) {
     look.colour = surface(base, v_st / 1.8, 2.0, range, .5);
   } else {
