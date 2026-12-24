@@ -30,6 +30,23 @@ function lettering(context, { width, height, data }) {
   return texture
 }
 
+/** From the eye to the nearest edge of a block. */
+function distanceTo({ low, high }, spot) {
+  const gap = axis => Math.max(0, low[axis] - spot[axis], spot[axis] - high[axis])
+  return Math.hypot(gap(0), gap(1), gap(2))
+}
+
+/** Sends one set of corners and triangles to the graphics card. */
+function cornersOf(context, { vertices, indices }) {
+  const vertexBuffer = Buffer.createVertexBuffer({ context, typedArray: vertices, usage: BufferUsage.STATIC_DRAW })
+  const indexBuffer = Buffer.createIndexBuffer({ context, typedArray: indices, usage: BufferUsage.STATIC_DRAW, indexDatatype: IndexDatatype.UNSIGNED_INT })
+  const attribute = (index, componentsPerAttribute, offsetInBytes, componentDatatype = ComponentDatatype.FLOAT, normalize = false) =>
+    ({ index, vertexBuffer, componentsPerAttribute, componentDatatype, offsetInBytes, strideInBytes: STRIDE, normalize })
+  const { UNSIGNED_BYTE, UNSIGNED_SHORT } = ComponentDatatype
+  return new VertexArray({ context, indexBuffer, attributes: [attribute(0, 3, 0), attribute(1, 2, 12), attribute(2, 2, 20),
+    attribute(3, 4, 28, UNSIGNED_BYTE, true), attribute(4, 4, 32, UNSIGNED_BYTE, true), attribute(5, 4, 36, UNSIGNED_BYTE), attribute(6, 2, 40, UNSIGNED_SHORT, true)] })
+}
+
 /** Draws the street tiles in the same local metres, light and air as the living ground. */
 export class StreetLayer {
   constructor(sun, photos) {
@@ -42,6 +59,8 @@ export class StreetLayer {
     this.paved = new Cartesian4()
     this.shadowReach = 0
     this.fineReach = FINE_REACH
+    // 0 leaves out the rooms behind the windows and the clouds in the glass.
+    this.detail = 1
     this.clock = performance.now()
   }
 
@@ -59,6 +78,7 @@ export class StreetLayer {
     tile.draw = undefined
     if (!draw) return
     draw.whole.vertexArray.destroy()
+    draw.fineArray?.destroy()
     draw.signs?.destroy()
   }
 
@@ -70,13 +90,7 @@ export class StreetLayer {
       curve: new Cartesian3(Math.tan(CesiumMath.toRadians(lat)) / EARTH_RADIUS, .5 / EARTH_RADIUS, 0),
       place: new Cartesian2(tile.wide, tile.wide),
       ground: new Cartesian4() }
-    const vertexBuffer = Buffer.createVertexBuffer({ context, typedArray: mesh.vertices, usage: BufferUsage.STATIC_DRAW })
-    const indexBuffer = Buffer.createIndexBuffer({ context, typedArray: mesh.indices, usage: BufferUsage.STATIC_DRAW, indexDatatype: IndexDatatype.UNSIGNED_INT })
-    const attribute = (index, componentsPerAttribute, offsetInBytes, componentDatatype = ComponentDatatype.FLOAT, normalize = false) =>
-      ({ index, vertexBuffer, componentsPerAttribute, componentDatatype, offsetInBytes, strideInBytes: STRIDE, normalize })
-    const { UNSIGNED_BYTE, UNSIGNED_SHORT } = ComponentDatatype
-    const vertexArray = new VertexArray({ context, indexBuffer, attributes: [attribute(0, 3, 0), attribute(1, 2, 12), attribute(2, 2, 20),
-      attribute(3, 4, 28, UNSIGNED_BYTE, true), attribute(4, 4, 32, UNSIGNED_BYTE, true), attribute(5, 4, 36, UNSIGNED_BYTE), attribute(6, 2, 40, UNSIGNED_SHORT, true)] })
+    const vertexArray = cornersOf(context, mesh)
     this.program ??= ShaderProgram.fromCache({ context, vertexShaderSource: cityShaders[0], fragmentShaderSource: cityShaders[1], attributeLocations: LOCATIONS })
     this.state ??= RenderState.fromCache({ depthTest: { enabled: true }, depthMask: true })
     const span = 2 * Math.PI / 16384
@@ -91,7 +105,7 @@ export class StreetLayer {
     })
     const uniformMap = {
       u_place: () => draw.place, u_curve: () => draw.curve, u_sun: () => this.sun, u_camera: () => draw.camera,
-      u_time: () => (performance.now() - this.clock) / 1000, u_live: () => 1, u_hole: () => nothing,
+      u_detail: () => this.detail, u_time: () => (performance.now() - this.clock) / 1000, u_live: () => 1, u_hole: () => nothing,
       u_ground: () => draw.ground, u_shadows: () => this.shadowReach,
       u_surfaces: () => this.surfaces ?? context.defaultTexture,
       u_signs: () => draw.signs ?? context.defaultTexture,
@@ -99,16 +113,18 @@ export class StreetLayer {
       ...this.photos.uniforms(context, lat, lon, degree.east, degree.north),
     }
     const middle = new Cartesian3()
-    draw.whole = command({ count: mesh.coarse, castShadows: false,
+    const block = ({ start, count, solid, low, high }, options) => command({ offset: start, count, castShadows: solid, boundingVolume: new BoundingSphere(
+      Matrix4.multiplyByPoint(frame, Cartesian3.fromElements((low[0] + high[0]) / 2, (low[1] + high[1]) / 2, (low[2] + high[2]) / 2, middle), new Cartesian3()),
+      Math.hypot(high[0] - low[0], high[1] - low[1], high[2] - low[2]) / 2 + 2), ...options })
+    draw.whole = command({ count: mesh.indices.length, castShadows: false,
       boundingVolume: new BoundingSphere(Cartesian3.fromDegrees(lon, lat, Math.max(0, top) / 2), Math.hypot(tile.wide * .75, Math.max(200, top) / 2)) })
+    draw.blocks = mesh.blocks.map(part => ({ low: part.low, high: part.high, block: block(part) }))
     draw.fine = []
-    draw.blocks = []
-    for (const { start, count, solid, fine, low, high } of mesh.blocks) {
-      const block = command({ offset: start, count, castShadows: solid || fine, boundingVolume: new BoundingSphere(
-        Matrix4.multiplyByPoint(frame, Cartesian3.fromElements((low[0] + high[0]) / 2, (low[1] + high[1]) / 2, (low[2] + high[2]) / 2, middle), new Cartesian3()),
-        Math.hypot(high[0] - low[0], high[1] - low[1], high[2] - low[2]) / 2 + 2) })
-      if (fine) draw.fine.push({ block, low, high })
-      else draw.blocks.push(block)
+    const { fine } = mesh
+    if (fine) draw.addFine = () => {
+      const vertexArray = draw.fineArray = cornersOf(context, fine)
+      draw.fine = fine.blocks.map(part => ({ low: part.low, high: part.high, block: block(part, { vertexArray }) }))
+      draw.addFine = undefined
     }
     tile.mesh = undefined
   }
@@ -121,6 +137,8 @@ export class StreetLayer {
       this.surfaceImage = undefined
     }
     let uploads = 0
+    const parts = this.parts ??= []
+    parts.length = 0
     for (const tile of this.tiles) {
       if (!tile.visible) continue
       if (!tile.draw) {
@@ -136,18 +154,28 @@ export class StreetLayer {
       eye.y = y - east * east * draw.curve.x * .5
       eye.z = z + (x * x + y * y) * draw.curve.y
       const away = Math.hypot(Math.max(0, Math.abs(eye.x) - tile.wide / 2), Math.max(0, Math.abs(eye.y) - tile.wide / 2), Math.max(0, eye.z - tile.top))
-      if (away > WHOLE_BEYOND) frameState.commandList.push(draw.whole)
-      else for (const block of draw.blocks) frameState.commandList.push(block)
       const spot = [eye.x, eye.y, eye.z]
+      if (away > WHOLE_BEYOND) {
+        draw.far ??= { block: draw.whole }
+        draw.far.distance = away
+        parts.push(draw.far)
+      } else for (const part of draw.blocks) {
+        part.distance = distanceTo(part, spot)
+        parts.push(part)
+      }
       if (away < this.fineReach && tile.signs?.data && !uploads++) {
         draw.signs = lettering(context, tile.signs)
         tile.signs = undefined
       }
-      if (away < this.fineReach) for (const { block, low, high } of draw.fine) {
-        const gap = axis => Math.max(0, low[axis] - spot[axis], spot[axis] - high[axis])
-        if (Math.hypot(gap(0), gap(1), gap(2)) < this.fineReach) frameState.commandList.push(block)
+      if (away < this.fineReach + 150 && draw.addFine && !uploads++) draw.addFine()
+      if (away < this.fineReach) for (const part of draw.fine) {
+        part.distance = distanceTo(part, spot)
+        if (part.distance < this.fineReach) parts.push(part)
       }
     }
+    // Nearest first: what a front wall hides is then never painted.
+    parts.sort((a, b) => a.distance - b.distance)
+    for (const { block } of parts) frameState.commandList.push(block)
   }
 
   isDestroyed() {

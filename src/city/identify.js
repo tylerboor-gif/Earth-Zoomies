@@ -105,7 +105,11 @@ export function styleAt(lat, lon) {
 }
 
 const hex = value => [parseInt(value.slice(0, 2), 16), parseInt(value.slice(2, 4), 16), parseInt(value.slice(4), 16)]
-const palette = text => text.split(' ').map(hex)
+const palettes = new Map()
+function palette(text) {
+  if (!palettes.has(text)) palettes.set(text, text.split(' ').map(hex))
+  return palettes.get(text)
+}
 const US_SIDING = palette('e6e4dc dcd7c8 c9c5b8 b9bfc2 9fb0b8 a9b29a d8c9a6 8f9aa0 cfcac4 efece4')
 const BRICK = palette('8e5442 9c6048 7d4a3b a56f56 6f4438')
 const SHINGLE = palette('4a4744 5a5550 3d3f42 6a5f54 55504c 73695f')

@@ -177,7 +177,8 @@ export function urbanLook(building, city) {
     variant = known[3]
   }
   colour ??= pick(colours, seed * 577).map(value => Math.max(0, Math.min(255, Math.round(value * (.94 + seed * 911 % 1 * .12)))))
-  return { family, colour, variant, homes }
+  const mansard = homes && [paris, frame, georgian, shutters].includes(family) && (city?.mansard || !city && style === 'europe' && seed * 97 % 1 < .3)
+  return { family, colour, variant, homes, mansard }
 }
 
 const BAY = { [sash]: 2.5, [frame]: 5.2, [piers]: 3, [ribbon]: 6, [curtain]: 1.6, [steel]: 1.7, [grid]: 3.4, [balcony]: 4.6, [paris]: 2.7, [georgian]: 2.6, [shutters]: 3.1, [tiled]: 3.3, [classical]: 4.2, [panels]: 3.6 }
@@ -225,7 +226,7 @@ function moulding(mesh, runs, profile, colour) {
   }
   sides.forEach(side => {
     // Only fronts that people see from the street are dressed.
-    if (side.party || side.plain || side.width < .6) return
+    if (side.party || side.plain || side.width < 1) return
     for (let k = 1; k < profile.length; k++) {
       const [o0, z0] = profile[k - 1], [o1, z1] = profile[k]
       const rise = z1 - z0, out = o1 - o0, size = Math.hypot(rise, out) || 1
@@ -291,7 +292,7 @@ export function raiseCity(mesh, building, { floor, foot, eave, wallTop, mansard,
   const { metres, seed, kind } = building
   const { family, colour, variant, homes } = urbanLook(building, city)
   const raised = building.bottom > 1, low = wallTop < 6.5
-  const attic = mansard || city?.mansard && family === paris && wallTop > 9
+  const attic = mansard
   const glazed = [curtain, steel, balcony].includes(family)
   const usual = STOREY[family] ?? (homes ? 3.1 : 3.9)
   const runs = metres.flatMap((ring, index) => wallRuns(ring, index > 0))
@@ -328,7 +329,7 @@ export function raiseCity(mesh, building, { floor, foot, eave, wallTop, mansard,
         const road = !building.parent || !raised ? roadNear(...middle, 36) : undefined
         side.street = Boolean(road) && (road.at[0] - middle[0]) * side.n[0] + (road.at[1] - middle[1]) * side.n[1] > road.distance * .5
         // Backs show only on old masonry. A tower looks the same all around.
-        if (!side.street && !raised && building.height < 60) role = ROLE.back
+        if (!side.street && !raised && !glazed && kind !== 'pavilion' && building.height < 60) role = ROLE.back
         side.plain = !side.street && wallTop < 60
       }
       const flags = role + (attic ? ATTIC : 0) + (shops && role === ROLE.street ? SHOPS : 0) + variant * 16
@@ -355,11 +356,11 @@ export function raiseCity(mesh, building, { floor, foot, eave, wallTop, mansard,
       const metal = family === sash && variant % 5 < 2 ? [92, 86, 78] : stone
       const attach = attic && !mansard ? eave - storey : top
       const crown = () => moulding(mesh, runs, tall ? [[0, attach - 1.1], [out, attach - .5], [out + .05, attach], [-.35, attach + .02]]
-        : [[0, attach - 1], [.14, attach - .6], [out, attach - .28], [out + .05, attach], [-.35, attach + .02]], metal)
+        : [[0, attach - .85], [out * .8, attach - .3], [out + .05, attach], [-.35, attach + .02]], metal)
       // A tower's crown shows for miles. On a low street it is too thin to see from afar.
       if (wallTop > 40) crown()
       else mesh.upClose(crown)
-      if (!raised && !low && ground && wallTop > 7) mesh.upClose(() => moulding(mesh, runs, [[0, floor + ground - .10], [.18, floor + ground], [.18, floor + ground + .16], [0, floor + ground + .22]], stone))
+      if (!raised && !low && ground && wallTop > 7) mesh.upClose(() => moulding(mesh, runs, [[0, floor + ground - .10], [.18, floor + ground], [.16, floor + ground + .2]], stone))
     } else {
       const cap = glazed ? [112, 116, 118] : stone
       const rim = () => moulding(mesh, runs, [[.06, top - .16], [.06, top], [-.32, top]], cap)

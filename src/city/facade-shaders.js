@@ -7,6 +7,7 @@ export const ROLE = { street: 0, back: 1, party: 2 }
 export const ATTIC = 4, SHOPS = 8
 
 export const facadeShared = `
+uniform float u_detail;
 // How much of a pixel a bar covers. Where bars get narrower than pixels only their average is left, so far
 // towers keep their tone without shimmering.
 float barAt(float offset, float reach, float pixel, float period) {
@@ -18,8 +19,10 @@ float roomHash(vec2 p) { return fract(sin(dot(p, vec2(41.31, 289.17))) * 7351.31
 // What stands across the street, for the glass to mirror: a row of buildings under the sky.
 vec3 mirrored(vec3 ray, vec3 n, vec3 along, vec2 at, float tall) {
   vec3 sky = mix(vec3(.62, .72, .84), vec3(.12, .27, .55), smoothstep(-.02, .6, ray.z));
-  float cloud = tileGrain(ray.xy / max(ray.z + .25, .1) * 2.6 + 40.0) * .6 + tileGrain(ray.xy / max(ray.z + .25, .1) * 6.1) * .4;
-  sky = mix(sky, vec3(.86, .88, .92), smoothstep(.52, .80, cloud) * .65);
+  if (u_detail > .5) {
+    float cloud = tileGrain(ray.xy / max(ray.z + .25, .1) * 2.6 + 40.0) * .6 + tileGrain(ray.xy / max(ray.z + .25, .1) * 6.1) * .4;
+    sky = mix(sky, vec3(.86, .88, .92), smoothstep(.52, .80, cloud) * .65);
+  }
   float ahead = 26.0 / max(dot(ray, n), .04);
   vec2 spot = vec2(at.x + dot(ray, along) * ahead, at.y + ray.z * ahead);
   float plot = floor(spot.x / 23.0);
@@ -49,11 +52,11 @@ vec3 roomBehind(vec2 at, vec3 look, vec2 low, vec2 high, float deep, float id, f
   }
   if (reach.z <= t) {
     // Shelves or furniture along the back wall.
-    vec2 thing = vec2(hit.x / .62, (hit.y - low.y) / .48);
-    float tone = roomHash(floor(thing) + id * 17.0);
-    float filled = step(hit.y - low.y, mix(1.1, 2.3, shop)) * step(.3, tone);
-    vec3 goods = mix(vec3(.18, .16, .14), vec3(.55, .42, .30), tone) * mix(vec3(1.0), vec3(roomHash(floor(thing) + 3.0), roomHash(floor(thing) + 7.0), .7) * 1.4, shop * .6);
-    return mix(paint * .5, goods * .6, filled) * mix(.55, 1.0, shop);
+    vec2 thing = vec2(hit.x / mix(.62, .27, shop), (hit.y - low.y) / mix(.48, .36, shop));
+    float tone = roomHash(floor(thing) + id * 17.0), kindOf = roomHash(vec2(floor(thing.y), id * 5.0));
+    float filled = step(hit.y - low.y, mix(1.1, 2.2, shop)) * step(.22, tone) * step(.12, fract(thing.y)) * step(.08, fract(thing.x));
+    vec3 goods = mix(mix(vec3(.20, .16, .12), vec3(.60, .54, .44), tone), mix(vec3(.45, .20, .14), vec3(.20, .30, .36), kindOf), .45);
+    return mix(paint * mix(.5, .34, shop), goods * .6, filled) * mix(.55, 1.0, shop);
   }
   return paint * .5 * fall;
 }
@@ -395,14 +398,23 @@ vec3 cityFront(vec3 base, vec2 uv, float seed, int family, float g, int flags, v
     // Behind the glass: a dark room with blinds or curtains, and close up a real one.
     vec3 room = vec3(.045, .050, .055) * (.7 + .9 * id) + vec3(.05, .038, .022) * step(.72, id);
     float shopLight = max(street, lobby);
-    float close = (1.0 - smoothstep(55.0, 95.0, range)) * (1.0 - smoothstep(.05, .2, fine));
+    float close = (1.0 - smoothstep(55.0, 95.0, range)) * (1.0 - smoothstep(.05, .2, fine)) * u_detail;
     if (shopLight > .5) room = vec3(.13, .115, .09);
     if (close > 0.0 && family != 8 && (shopLight > .5 || id > .30)) {
       vec3 look = normalize(vec3(sight, 1.0));
       vec2 low = vec2(-bay * .5, -high * .5 - lift + .02), up = vec2(bay * .5, high * .5 - lift - .3);
       vec2 at = hole.x > 500.0 || hole.y > 500.0 ? vec2(clamp(paneAt.x, -bay * .5, bay * .5), paneAt.y) : b;
       vec3 seen = roomBehind(clamp(at, low + .01, up - .01), look, low, up, shopLight > .5 ? 6.5 : 4.2, id, shopLight);
-      room = mix(room, seen * mix(.34, .62, shopLight), close);
+      if (street > .5) {
+        // What stands in the window: a low table with goods, half a metre behind the glass.
+        vec2 show = b + sight * .55;
+        float item = show.x / .42, pick = roomHash(vec2(floor(item) + column * 9.0, id * 31.0));
+        float tall = pick < .3 ? 0.0 : .12 + pick * pick * .75, up = clamp((show.y + hole.y - .34) / max(tall, .01), 0.0, 1.0);
+        float there = step(abs(fract(item) - .5), (.16 + pick * .24) * sqrt(max(0.0, 1.0 - up * up))) * step(door, .5) * step(.25, id * 1.9);
+        there = max(there, step(show.y + hole.y, .34) * step(door, .5) * step(.25, id * 1.9));
+        seen = mix(seen, mix(vec3(.16, .13, .10), vec3(.62, .52, .42), roomHash(vec2(floor(item), 3.0 + id))) * (show.y + hole.y < .34 ? .5 : .9), there);
+      }
+      room = mix(room, pow(seen * 1.5, vec3(1.7)) * mix(.42, .62, shopLight), close);
     }
     if (shopLight < .5 && family != 4 || family == 4 && id > .75) {
       float drop = fract(id * 7.3);
@@ -436,15 +448,13 @@ vec3 cityFront(vec3 base, vec2 uv, float seed, int family, float g, int flags, v
     vec3 seenIn = mirrored(bounce, n, along, uv, top);
     float glance = pow(1.0 - clamp(dot(pane, -ray), 0.0, 1.0), 5.0);
     float strength = mix(coated, 1.0, glance * .92);
-    float edgeShade = mix(1.0, .55, clamp(deep * 1.2, 0.0, 1.0)) ;
-
     vec3 backLit = back * (SUN_COLOUR * max(facing, 0.0) * sunIn + skyLight(n, .55 / (1.0 + deep * .5)));
     vec3 through = room * (skyLight(n, 1.0) * .9 + .30 + SUN_COLOUR * max(facing, 0.0) * sunIn * .22) * mix(vec3(1.0), tint, .7);
-    if (shopLight > .5) through += room * .55;
+    if (shopLight > .5) through += room * 1.25;
     vec3 inGlass = through * (1.0 - strength) + seenIn * mix(tint, vec3(1.0), glance) * strength;
     inGlass += SUN_COLOUR * pow(max(dot(bounce, u_sun), 0.0), 900.0) * 7.0 * sunIn;
     vec3 seen = mix(backLit, inGlass, glossy);
-    if (family == 4 && panel > .01) seen = mix(seen, backLit * .4 + seenIn * tint * strength * .85, panel * (1.0 - sash * .0));
+    if (family == 4 && panel > .01) seen = mix(seen, backLit * .4 + seenIn * tint * strength * .85, panel);
 
     vec3 sideNormal = side ? -sign(sight.x) * along : vec3(0.0, 0.0, -sign(sight.y));
     vec3 cheek = pow(max(skin == 3 ? frame : wall, 0.0), vec3(2.2)) * .82;

@@ -15,7 +15,8 @@ self.onmessage = async ({ data: { id, job } }) => {
       fewNames(job.streets) ? surveyTile('places', ZOOM, job.x, job.y) : undefined])
     const tile = composeTile({ ...job, buildings, places })
     tile.surveyed = Boolean(buildings?.byteLength)
-    self.postMessage({ id, tile }, [tile.mesh?.vertices.buffer, tile.mesh?.indices.buffer, tile.signs?.data?.buffer].filter(Boolean))
+    self.postMessage({ id, tile }, [tile.mesh?.vertices.buffer, tile.mesh?.indices.buffer, tile.mesh?.fine?.vertices.buffer, tile.mesh?.fine?.indices.buffer,
+       tile.signs?.data?.buffer].filter(Boolean))
   } catch (error) {
     self.postMessage({ id, error: error.message })
   }

@@ -355,40 +355,49 @@ class Mesh {
 
   /**
    * Triangles sorted into square blocks, so that a frame draws only what it shows. First the solid
-   * blocks, which cast shadows, then the flat ones with the roads, and last the fine ones.
+   * blocks, which cast shadows, then the flat ones with the roads. Small details get buffers of their
+   * own, so that they reach the graphics card only when the player comes near.
    */
   finish(wide) {
     const { coarse, fine, floats, bytes } = this
     if (!coarse.length) return undefined
-    const lists = new Map()
-    const sort = (indices, close) => {
+    const pack = (indices, close) => {
+      const lists = new Map()
       for (let i = 0; i < indices.length; i += 3) {
         const at = indices[i] * STRIDE
-        const layer = close ? 2 : bytes[at + 36] >= 30 ? 1 : 0, across = [SOLID_BLOCKS, FLAT_BLOCKS, FINE_BLOCKS][layer]
+        const flat = !close && bytes[at + 36] >= 30, across = close ? FINE_BLOCKS : flat ? FLAT_BLOCKS : SOLID_BLOCKS
         const cell = value => clamp(Math.floor((value / wide + .5) * across), 0, across - 1)
-        const key = layer * 1000 + cell(floats[at / 4 + 1]) * across + cell(floats[at / 4])
+        const key = (flat ? 1000 : 0) + cell(floats[at / 4 + 1]) * across + cell(floats[at / 4])
         if (!lists.has(key)) lists.set(key, [])
         lists.get(key).push(indices[i], indices[i + 1], indices[i + 2])
       }
-    }
-    sort(coarse, false)
-    sort(fine, true)
-    const sorted = new Uint32Array(coarse.length + fine.length), blocks = []
-    let start = 0
-    for (const [key, list] of [...lists].sort(([a], [b]) => a - b)) {
-      const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity]
-      for (const index of list) {
-        for (let k = 0; k < 3; k++) {
-          const value = floats[index * STRIDE / 4 + k]
-          if (value < low[k]) low[k] = value
-          if (value > high[k]) high[k] = value
+      // Each buffer holds only the corners that it uses.
+      const places = new Int32Array(this.count).fill(-1), sorted = new Uint32Array(indices.length), blocks = []
+      const words = new Uint32Array(floats.buffer), size = STRIDE / 4
+      let start = 0, used = 0
+      for (const [key, list] of [...lists].sort(([a], [b]) => a - b)) {
+        const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity]
+        for (const index of list) {
+          for (let k = 0; k < 3; k++) {
+            const value = floats[index * size + k]
+            if (value < low[k]) low[k] = value
+            if (value > high[k]) high[k] = value
+          }
+        }
+        blocks.push({ start, count: list.length, solid: key < 1000, low, high })
+        for (const index of list) {
+          if (places[index] < 0) places[index] = used++
+          sorted[start++] = places[index]
         }
       }
-      sorted.set(list, start)
-      blocks.push({ start, count: list.length, solid: key < 1000, fine: key >= 2000, low, high })
-      start += list.length
+      const vertices = new Uint32Array(used * size)
+      for (let i = 0; i < places.length; i++) {
+        if (places[i] < 0) continue
+        for (let k = 0; k < size; k++) vertices[places[i] * size + k] = words[i * size + k]
+      }
+      return { vertices: new Float32Array(vertices.buffer), indices: sorted, blocks }
     }
-    return { vertices: floats.slice(0, this.count * STRIDE / 4), indices: sorted, blocks, coarse: coarse.length }
+    return { ...pack(coarse, false), fine: fine.length ? pack(fine, true) : undefined }
   }
 }
 
@@ -399,16 +408,21 @@ class Cells {
   }
 
   put(x, y, item) {
-    const key = `${Math.floor(x / this.size)}/${Math.floor(y / this.size)}`
-    if (!this.cells.has(key)) this.cells.set(key, [])
-    this.cells.get(key).push(item)
+    const key = Math.floor(x / this.size) * 65536 + Math.floor(y / this.size)
+    const cell = this.cells.get(key)
+    if (cell) cell.push(item)
+    else this.cells.set(key, [item])
   }
 
-  * around(x, y, reach) {
-    const { size } = this
+  around(x, y, reach) {
+    const { size, cells } = this, found = []
     for (let j = Math.floor((y - reach) / size); j <= Math.floor((y + reach) / size); j++) {
-      for (let i = Math.floor((x - reach) / size); i <= Math.floor((x + reach) / size); i++) yield* this.cells.get(`${i}/${j}`) ?? []
+      for (let i = Math.floor((x - reach) / size); i <= Math.floor((x + reach) / size); i++) {
+        const cell = cells.get(i * 65536 + j)
+        if (cell) for (const item of cell) found.push(item)
+      }
     }
+    return found
   }
 }
 
@@ -551,7 +565,7 @@ function classify(whole, street, places, lat, lon) {
     building.centre = [middle.reduce((sum, p) => sum + p[0], 0) / middle.length, middle.reduce((sum, p) => sum + p[1], 0) / middle.length]
     near.put(...building.centre, building)
     for (const [x, y] of middle) {
-      const key = `${Math.round(x / 1.2)}/${Math.round(y / 1.2)}`
+      const key = Math.round(x / 1.2) * 65536 + Math.round(y / 1.2)
       const other = corners.get(key)
       if (other !== undefined && other !== index) building.touching = whole[other].touching = true
       corners.set(key, index)
@@ -657,7 +671,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   const base = building.base ?? (small ? clamp(atFront + (kind === 'house' || kind === 'rowhouse' ? .22 : .08), highest - 1, highest + .25) : Math.min(highest, lowest + 2.4))
   building.base = base
   const floor = base + building.bottom
-  let shape = look.shape
+  let shape = urban && look.shape === 'mansard' && !urban.mansard ? 'flat' : urban?.mansard ? 'mansard' : look.shape
   if (building.roofShape === 'flat') shape = 'flat'
   else if (['gabled', 'gambrel'].includes(building.roofShape) && shape !== 'cone') shape = 'gable'
   else if (['hipped', 'pyramidal', 'half_hipped'].includes(building.roofShape)) shape = 'hip'
@@ -1048,7 +1062,13 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
         building.roof = Math.max(building.roof ?? -Infinity, piece.roof)
       }
     } else {
-      if (building.kind === 'canopy') building.bottom = Math.max(building.bottom, building.height - .6)
+      if (building.kind === 'canopy') {
+        // A canopy mapped over a kiosk rests on it instead of cutting through its walls.
+        for (const under of spotted.near(...building.centre)) {
+          if (under.kind !== 'canopy' && under.height < 12 && building.rings[0].some(({ x: px, y: py }) => contains(under, px, py))) building.height = Math.max(building.height, under.height + 1)
+        }
+        building.bottom = Math.max(building.bottom, building.height - .6)
+      }
       raise(mesh, building, groundAt, roadNear, toUnits, town)
       solid.push(building)
     }
