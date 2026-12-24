@@ -3,6 +3,7 @@ import { BABYLON } from './babylon-layout.js'
 import { RHODES } from './rhodes-layout.js'
 import { GIZA } from './giza-layout.js'
 import { PHAROS } from './pharos-layout.js'
+import { OLYMPIA } from './olympia-layout.js'
 
 const METERS_PER_DEG_LAT = 111_195
 const EARTH_DIAMETER = 12_742_000
@@ -19,6 +20,7 @@ function createPortalDiscMaterial(style, sharedTime) {
   const isRhodes = style === 'rhodes'
   const isGiza = style === 'giza'
   const isPharos = style === 'pharos'
+  const isOlympia = style === 'olympia'
   const uniforms = {
     uTime: sharedTime,
     uOpacity: { value: 1 },
@@ -49,6 +51,32 @@ function createPortalDiscMaterial(style, sharedTime) {
       mirage = mix(mirage, vec3(0.68, 0.44, 0.18), statue * 0.92);
       mirage += vec3(1.0, 0.76, 0.22) * flame * 1.4;
       vec3 energy = mix(vec3(0.22, 0.78, 1.0), vec3(1.0, 0.82, 0.34), irid);
+    `
+    : isOlympia
+      ? `
+      // A clearing storm, a rainbow, and the white temple with the golden god alight inside it
+      float grad = clamp(p.y * 0.5 + 0.5, 0.0, 1.0);
+      vec3 mirage = mix(vec3(0.96, 0.62, 0.38), vec3(0.20, 0.25, 0.38), smoothstep(0.30, 0.66, grad));
+      mirage *= 0.88 + 0.12 * sin(p.x * 5.0 + p.y * 9.0 + sin(p.y * 6.0 + uTime * 0.2) * 2.0);
+      float bow = (length(p - vec2(0.0, -0.36)) - 0.80) / 0.075;
+      mirage += 0.42 * exp(-pow(vec3(bow - 0.75, bow, bow + 0.75) * 1.7, vec3(2.0))) * step(-0.36, p.y);
+      float grass = step(p.y, -0.36 + 0.012 * sin(p.x * 9.0));
+      mirage = mix(mirage, vec3(0.16, 0.24, 0.10) + 0.05 * sin(p.x * 40.0 + p.y * 90.0), grass);
+      float q = abs(p.x);
+      float base = step(-0.42, p.y) * step(p.y, -0.34) * step(q, 0.60 - floor((p.y + 0.42) / 0.027) * 0.02);
+      float beam = step(0.10, p.y) * step(p.y, 0.22) * step(q, 0.57);
+      float gable = step(0.22, p.y) * step(p.y, 0.42 - q * 0.33);
+      float inside = step(-0.34, p.y) * step(p.y, 0.10) * step(q, 0.53);
+      float shaft = abs(fract((p.x + 0.53) / 0.196 + 0.13) - 0.13);
+      float column = inside * step(min(shaft, 1.0 - shaft), 0.13);
+      vec3 marble = mix(vec3(0.62, 0.56, 0.55), vec3(1.0, 0.90, 0.74), smoothstep(-0.5, 0.5, p.x));
+      mirage = mix(mirage, vec3(0.10, 0.07, 0.06), inside);
+      float god = exp(-pow(length((p - vec2(0.0, -0.13)) * vec2(1.5, 0.75)) * 6.2, 2.0));
+      mirage += vec3(1.5, 0.86, 0.28) * god * (1.1 + 0.12 * sin(uTime * 3.0));
+      mirage = mix(mirage, marble, max(max(base, beam), max(gable, column)));
+      mirage = mix(mirage, vec3(0.12, 0.22, 0.46), gable * step(p.y, 0.385 - q * 0.33) * step(0.245, p.y) * 0.85);
+      mirage += vec3(1.3, 0.85, 0.3) * exp(-dot(p - vec2(0.0, 0.46), p - vec2(0.0, 0.46)) * 900.0);
+      vec3 energy = mix(vec3(1.0, 0.80, 0.38), vec3(0.55, 0.75, 1.0), irid);
     `
     : isPharos
       ? `
@@ -168,8 +196,8 @@ function createPortalDiscMaterial(style, sharedTime) {
 }
 
 function createBeamMaterial(style, sharedTime) {
-  const primaryHex = style === 'rhodes' ? '#38c8ff' : style === 'giza' ? '#ffcf54' : style === 'pharos' ? '#ff8f4a' : '#3ee6d2'
-  const accentHex = style === 'rhodes' ? '#ffd166' : style === 'giza' ? '#24b4cc' : style === 'pharos' ? '#7a6cff' : '#ffbf47'
+  const primaryHex = style === 'rhodes' ? '#38c8ff' : style === 'giza' ? '#ffcf54' : style === 'pharos' ? '#ff8f4a' : style === 'olympia' ? '#ffd98a' : '#3ee6d2'
+  const accentHex = style === 'rhodes' ? '#ffd166' : style === 'giza' ? '#24b4cc' : style === 'pharos' ? '#7a6cff' : style === 'olympia' ? '#7fb4ff' : '#ffbf47'
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime: sharedTime,
@@ -322,6 +350,7 @@ export class WonderSkyPortals {
       rhodes: buildPortalAssembly(RHODES, 'rhodes', this.sharedTime),
       giza: buildPortalAssembly(GIZA, 'giza', this.sharedTime),
       pharos: buildPortalAssembly(PHAROS, 'pharos', this.sharedTime),
+      olympia: buildPortalAssembly(OLYMPIA, 'olympia', this.sharedTime),
     }
     for (const portal of Object.values(this.portals)) {
       this.root.add(portal.holder)

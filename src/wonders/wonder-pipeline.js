@@ -33,6 +33,7 @@ const AirShader = {
       float dust = .55 + .9 * n3(p * .045 - vec3(uClock * .35, uClock * .05, 0.)) * n3(p * .16 + vec3(uClock * .5, 0., 0.));
       return exp(-gap * gap * 1.8) * path / (wide * wide) * (3. + s * .03) * exp(-s * .0019) * smoothstep(1.5, 9., s) * dust;
     }
+    /*ROOM*/
     void main() {
       vec4 tex = texture2D(tDiffuse, vUv);
       vec3 col = tex.rgb;
@@ -70,6 +71,16 @@ const AirShader = {
         float far = depth < .999997 ? dist : 2600.;
         col += uBeamLight * (shaft(uEye, ray, far, uBeam, grain) + .22 * shaft(uEye, ray, far, normalize(vec3(-uBeam.x, uBeam.y, -uBeam.z)), grain));
       }
+      #ifdef AIR_ROOM
+        // Light hanging in the air of one room, marched only where the view passes through it.
+        vec3 ra = (uRoomLo - uEye) / ray, rb = (uRoomHi - uEye) / ray, rn = min(ra, rb), rf = max(ra, rb);
+        float t0 = max(max(rn.x, max(rn.y, rn.z)), 0.), t1 = min(min(rf.x, min(rf.y, rf.z)), dist);
+        if (t1 > t0) {
+          float ds = (t1 - t0) / 14.; vec3 sum = vec3(0.);
+          for (int i = 0; i < 14; i++) sum += roomLight(uEye + ray * (t0 + (float(i) + grain) * ds));
+          col += sum * ds;
+        }
+      #endif
       gl_FragColor = vec4(col, tex.a);
     }`,
 }
@@ -91,7 +102,7 @@ const GradeShader = {
 }
 
 export class WonderPipeline {
-  constructor(renderer, scene, camera, { sun, air, sunAir, density, falloff, mist = 0, mistTop = 20, shafts = .3, ao = 5, bloom = .12, grade = {} }) {
+  constructor(renderer, scene, camera, { sun, air, sunAir, density, falloff, mist = 0, mistTop = 20, shafts = .3, ao = 5, bloom = .12, grade = {}, room = null }) {
     this.renderer = renderer; this.scene = scene; this.camera = camera; this.sun = sun
     this.composer = new EffectComposer(renderer)
     this.ao = new N8AOPass(scene, camera, 1280, 720)
@@ -102,7 +113,11 @@ export class WonderPipeline {
     this.ao.configuration.halfRes = true
     this.ao.configuration.gammaCorrection = false
     this.ao.configuration.transparencyAware = false
-    this.air = new ShaderPass(AirShader)
+    // room: { lo, hi, light } lets a wonder fill one indoor space with its own lit air.
+    this.air = new ShaderPass(room ? {
+      ...AirShader, defines: { AIR_ROOM: '' }, uniforms: { ...AirShader.uniforms, uRoomLo: { value: new THREE.Vector3(...room.lo) }, uRoomHi: { value: new THREE.Vector3(...room.hi) } },
+      fragmentShader: AirShader.fragmentShader.replace('/*ROOM*/', `uniform vec3 uRoomLo, uRoomHi; ${room.light}`),
+    } : AirShader)
     const u = this.air.uniforms
     u.uSun.value.copy(sun); u.uAir.value.setRGB(...air); u.uSunAir.value.setRGB(...sunAir)
     u.uDensity.value = density; u.uFalloff.value = falloff; u.uMist.value = mist; u.uMistTop.value = mistTop; u.uShafts.value = shafts
