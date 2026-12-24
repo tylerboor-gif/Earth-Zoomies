@@ -85,8 +85,8 @@ export function createChamber(group, m, { low = false } = {}) {
     for (let i = 0; i < 15; i++) rows.push([x + a + .55, F + 9.65, (i - 7) * .55, 1, 1, 1, Math.PI / 2]); for (const s of [-1, 1]) for (let i = 0; i < 17; i++) rows.push([x + (i - 8) * .57, F + 9.65, s * (b + .55), 1, 1, 1, s > 0 ? 0 : Math.PI]); group.add(scatter(cobra, m.gilt, rows, { name: 'Cobras', shadow: false }))
     // open box of granite, its lid pushed aside, the gold case inside
     const y = F + .6, L = 2.9, w = 1.3, h = 2.1; trim.push(box(L * 2 + .3, .3, w * 2 + .3, x, y + .15, 0)); for (const s of [-1, 1]) trim.push(box(L * 2, h, .34, x, y + .3 + h / 2, s * (w - .17)), box(.34, h, w * 2 - .68, x + s * (L - .17), y + .3 + h / 2, 0)); trim.push(box(L * 2 - .6, .2, w * 2 - .6, x, y + .5, 0))
-    trim.push(box(L * 2 + .1, .42, w * 2 + .1, 0, 0, 0).rotateY(.13).rotateX(.30).translate(x + .25, y + h + .52, -1.25)); put(coffin(4.9), m.gilt, 'Golden case', [x - 2.4, y + 1.55, .05])
-    for (const s of [-1, 1]) for (const e of [-1, 1]) alabaster.push(lathe([[0, 0], [.32, 0], [.42, .5], [.40, 1.0], [.22, 1.2], [.26, 1.3], [.24, 1.55], [.12, 1.75], [0, 1.8]], 18).translate(x + e * 1.1 + 1.6, y, s * 2.5))
+    trim.push(box(L * 2 + .1, .42, w * 2 + .1, 0, 0, 0).rotateX(1.12).rotateY(.05).translate(x + .15, y + 1.25, -2.35)); put(coffin(4.9), m.gilt, 'Golden case', [x - 2.4, y + 1.95, .05])
+    for (const s of [-1, 1]) for (const e of [-1, 1]) alabaster.push(lathe([[0, 0], [.32, 0], [.42, .5], [.40, 1.0], [.22, 1.2], [.26, 1.3], [.24, 1.55], [.12, 1.75], [0, 1.8]], 18).translate(x + 3.5 + (e > 0 ? .1 : 0), y, s * (e > 0 ? .75 : 1.75)))
   }
 
   // ---- treasure along both long walls and in the corners

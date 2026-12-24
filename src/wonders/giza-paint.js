@@ -49,16 +49,16 @@ function wear(c, r, w, h, stone, amount) {
 
 /** A bundled papyrus column, unrolled: u once around, v from foot to top. */
 export function columnPaint(anisotropy) {
-  const [c, x] = canvas(1024, 1024), r = randomFrom(41), W = 1024; x.fillStyle = '#d9c094'; x.fillRect(0, 0, W, W)
-  const at = v => W * (1 - v), band = (v0, v1, color) => { x.fillStyle = color; x.fillRect(0, at(v1), W, at(v0) - at(v1)) }
+  const [c, x] = canvas(1024, 2048), r = randomFrom(41), W = 1024, H = 2048; x.fillStyle = '#d9c094'; x.fillRect(0, 0, W, H)
+  const at = v => H * (1 - v), band = (v0, v1, color) => { x.fillStyle = color; x.fillRect(0, at(v1), W, at(v0) - at(v1)) }
   // foot: painted sheaths; shaft: rings of writing, a scene and cartouches; neck ties; an open flower on top
   for (let i = 0; i < 16; i++) { x.fillStyle = i % 2 ? '#2c6f62' : '#1f4e79'; x.beginPath(); x.moveTo(i * 64, at(.05)); x.quadraticCurveTo(i * 64 + 32, at(.21), i * 64 + 64, at(.05)); x.fill() }
   band(.19, .196, '#7c2a1a'); band(.2, .222, '#d2a441'); band(.226, .232, '#1f4e79'); writing(x, r, 0, at(.33), W, at(.24) - at(.33), 44); band(.335, .341, '#7c2a1a'); band(.345, .351, '#1f4e79')
-  for (let i = 0; i < 8; i++) { cartouche(x, r, i * 128 + 14, at(.535), 46, 160); writing(x, r, i * 128 + 66, at(.545), 58, at(.36) - at(.545), 30) }
+  for (let i = 0; i < 8; i++) { cartouche(x, r, i * 128 + 10, at(.53), 54, 300); writing(x, r, i * 128 + 66, at(.545), 58, at(.36) - at(.545), 30) }
   band(.56, .566, '#1f4e79'); band(.57, .592, '#8e2f1d'); band(.596, .602, '#d2a441'); writing(x, r, 0, at(.70), W, at(.61) - at(.70), 40, ['#1f4e79', '#1d1a17'])
   for (let i = 0; i < 5; i++) band(.715 + i * .0175, .728 + i * .0175, ['#1f4e79', '#d2a441', '#8e2f1d', '#d2a441', '#2c6f62'][i])
   for (let i = 0; i < 24; i++) { const u = i * W / 24, w = W / 24; x.fillStyle = i % 2 ? '#2c6f62' : '#d8c79a'; x.beginPath(); x.moveTo(u, at(.81)); x.quadraticCurveTo(u + w / 2, at(1.02), u + w, at(.81)); x.fill(); x.fillStyle = i % 2 ? '#8e2f1d' : '#1f4e79'; x.beginPath(); x.moveTo(u + w * .25, at(.81)); x.quadraticCurveTo(u + w / 2, at(.93), u + w * .75, at(.81)); x.fill() }
-  wear(x, r, W, W, '#d3bb8f', 900); return texture(c, anisotropy)
+  wear(x, r, W, H, '#d3bb8f', 1500); return texture(c, anisotropy)
 }
 
 /** Yellow walls of a royal burial chamber: registers of writing, gods and offerings, over a dark foot. Tiles sideways. */

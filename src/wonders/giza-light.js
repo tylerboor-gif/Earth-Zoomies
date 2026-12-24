@@ -40,7 +40,7 @@ export function lit(material, { shine = .25, glow = 1 } = {}) {
       varying vec3 fPos; uniform vec4 fFlicker; vec3 fLit, fWorld, fEye; ${SHAFT_BEAM}
       void fire(vec3 at, vec3 tint, float reach) {
         vec3 to = at - fPos; float d2 = dot(to, to); if (d2 > reach * reach * 22.) return; to /= sqrt(d2);
-        float fall = 1. / (.30 + d2 / (reach * reach)); fall *= fall * .35 + .65 * smoothstep(20., 1., d2 / (reach * reach));
+        float fall = 1. / (.62 + d2 / (reach * reach)); fall *= fall * .35 + .65 * smoothstep(20., 1., d2 / (reach * reach));
         fLit += tint * fall * (max(0., dot(fWorld, to)) * .86 + .14 + ${f(shine)} * pow(max(0., dot(reflect(-fEye, fWorld), to)), 14.));
       }`)
       .replace('#include <aomap_fragment>', `#include <aomap_fragment>
@@ -64,8 +64,10 @@ export function lit(material, { shine = .25, glow = 1 } = {}) {
           ${BEAMS.map(b => `{ vec2 q = fPos.xz - vec2(${f(b.x)}, ${f(b.z)}) - (fPos.y - ${f(b.y)}) * vec2(${f(b.dx)}, ${f(b.dz)}); float d = dot(q, q) / ${f((b.wide * .62) ** 2)};
             fLit += day * exp(-d * d) * (.10 + 1.5 * max(0., fWorld.y)); fire(vec3(${f(b.x)}, ${f(b.y + 1.5)}, ${f(b.z)}), day * .16, 5.); }`).join('\n')}
         }
-        reflectedLight.directDiffuse += BRDF_Lambert(diffuseColor.rgb) * (1. - metalness * .8) * fLit * ${f(2.5 * glow)};
-        reflectedLight.directSpecular += diffuseColor.rgb * metalness * fLit * .5;`)
+        reflectedLight.directDiffuse += BRDF_Lambert(diffuseColor.rgb) * (1. - metalness * .72) * fLit * ${f(2.5 * glow)};
+        // gold shows the room in itself: dark walls, bright bands of fire and ceiling
+        vec3 fR = reflect(-fEye, fWorld); float fBand = pow(.5 + .5 * sin(fR.y * 6. + fR.x * 3.1 + sin(fR.z * 4.) * 1.3), 4.) + .35 * smoothstep(.55, .95, fR.y);
+        reflectedLight.directSpecular += diffuseColor.rgb * metalness * fLit * (.04 + .85 * fBand);`)
   })
 }
 

@@ -11,13 +11,13 @@ import { NILE } from './giza-boats.js'
 // dry tufts that hold on at the edge of the sand.
 
 /** Rows of standing corn over one field, following the ground: cards with their light coming from above. */
-function cropRows(list, height, r) {
+function cropRows(list, height, r, dense) {
   const pos = [], nor = [], uv = [], color = [], index = []
   const strip = (x0, z0, x1, z1, tall) => {
     const long = Math.hypot(x1 - x0, z1 - z0), n = Math.max(1, Math.round(long / 9)), from = pos.length / 3, shift = r()
     for (let i = 0; i <= n; i++) { const t = i / n, x = x0 + (x1 - x0) * t + (r() - .5) * .3, z = z0 + (z1 - z0) * t + (r() - .5) * .3, y = gizaTerrain(x, z) - .05; for (const k of [0, 1]) { pos.push(x, y + k * tall, z + k * .1); nor.push(.1, .9, .3); uv.push(shift + t * long / 1.5, k * .96); const c = k ? 1 : .42; color.push(c, c, c, 1 - k * .7) } if (i) { const a = from + i * 2; index.push(a - 2, a, a - 1, a, a + 1, a - 1) } }
   }
-  for (const f of list) { const tall = height * (.85 + r() * .3); for (let z = f.z0 + .5; z < f.z1; z += 1.05) strip(f.x0, z, f.x1, z, tall); for (let x = f.x0 + .1; x <= f.x1; x += Math.max(4, (f.x1 - f.x0) / 4 - .01)) strip(x, f.z0, x, f.z1, tall) }
+  for (const f of list) { const tall = height * (.85 + r() * .3); for (let z = f.z0 + .5; z < f.z1; z += dense) strip(f.x0, z, f.x1, z, tall); for (let x = f.x0 + .1; x <= f.x1; x += Math.max(4, (f.x1 - f.x0) / 4 - .01)) strip(x, f.z0, x, f.z1, tall) }
   const g = new THREE.BufferGeometry(); for (const [name, data, size] of [['position', pos, 3], ['normal', nor, 3], ['uv', uv, 2], ['color', color, 4]]) g.setAttribute(name, new THREE.Float32BufferAttribute(data, size)); g.setIndex(index); return g
 }
 
@@ -37,7 +37,7 @@ function lotus() {
 }
 
 export function createPlants(group, mats, { low = false, reach = 1 } = {}) {
-  const r = randomFrom(7171), far = [], textures = { frond: palmFrondTexture(), dry: palmFrondTexture(true), reed: bladeTexture({ tips: true, light: 28 }), straw: bladeTexture({ hue: 48, saturation: 34, light: 48, count: 70, seed: 6 }), green: bladeTexture({ hue: 84, saturation: 40, light: 30, count: 120, seed: 9 }), ripe: bladeTexture({ hue: 44, saturation: 52, light: 50, count: 120, seed: 11 }), fig: leafTexture({ hue: 92, light: 23, size: 17 }), thorn: leafTexture({ hue: 72, saturation: 26, light: 34, size: 9, count: 260 }) }
+  const r = randomFrom(7171), far = [], textures = { frond: palmFrondTexture(), dry: palmFrondTexture(true), reed: bladeTexture({ tips: true, light: 28 }), straw: bladeTexture({ hue: 48, saturation: 34, light: 48, count: 70, seed: 6 }), green: bladeTexture({ hue: 80, saturation: 32, light: 27, count: 120, seed: 9 }), ripe: bladeTexture({ hue: 52, saturation: 30, light: 44, count: 120, seed: 11 }), fig: leafTexture({ hue: 92, light: 23, size: 17 }), thorn: leafTexture({ hue: 72, saturation: 26, light: 34, size: 9, count: 260 }) }
   for (const t of Object.values(textures)) t.wrapS = THREE.RepeatWrapping
   const M = { leaf: foliageMaterial(textures.frond, { boost: .1 }), dry: foliageMaterial(textures.dry, { through: .25, boost: .1 }), reed: foliageMaterial(textures.reed), straw: foliageMaterial(textures.straw, { sway: .06, through: .3 }), green: foliageMaterial(textures.green, { sway: .12 }), ripe: foliageMaterial(textures.ripe, { sway: .12, through: .4 }), flax: foliageMaterial(textures.green, { sway: .1, color: '#aebfd0' }), fig: foliageMaterial(textures.fig), thorn: foliageMaterial(textures.thorn, { through: .4 }) }
   const spread = (levels, material, rows, more) => { if (rows.length) far.push(scatterByDistance(group, levels, material, rows, more)) }
@@ -46,9 +46,9 @@ export function createPlants(group, mats, { low = false, reach = 1 } = {}) {
   const { palms, figs, acacias } = grovePlan(), tints = ['#ffffff', '#e9efd2', '#dfe6c0', '#f4ecc8'], D = 62 * reach, E = 190 * reach + 20
   for (let k = 0; k < 3; k++) {
     const seed = k * 7 + 5, fine = datePalm(seed, 36, [10, 30], [2, 7]), mid = datePalm(seed, 26, [6, 8], [1, 4]), far_ = datePalm(seed, 15, [4, 3], [1, 3]), rows = palms.filter((_, i) => i % 3 === k).map(([x, y, z, s, a], i) => [x, y, z, s, s * (.9 + (i * .37 % 1) * .3), s, a, Math.sin(i * 5.1) * .06, Math.cos(i * 3.7) * .06])
-    spread([{ geometry: fine.trunk, within: D, most: 26 }, { geometry: mid.trunk, within: E }, { geometry: far_.trunk }], mats.palmBark, rows, { name: 'Palm trunks' })
-    spread([{ geometry: fine.skirt, within: D, most: 26 }, { geometry: mid.skirt, within: E }], M.dry, rows, { name: 'Dry fronds', shadow: false })
-    spread([{ geometry: fine.crown, within: D, most: 26 }, { geometry: mid.crown, within: E }, { geometry: far_.crown }], M.leaf, rows, { name: 'Palm crowns', tints })
+    spread([{ geometry: fine.trunk, within: D, most: 60 }, { geometry: mid.trunk, within: E }, { geometry: far_.trunk }], mats.palmBark, rows, { name: 'Palm trunks' })
+    spread([{ geometry: fine.skirt, within: D, most: 60 }, { geometry: mid.skirt, within: E }], M.dry, rows, { name: 'Dry fronds', shadow: false })
+    spread([{ geometry: fine.crown, within: D, most: 60 }, { geometry: mid.crown, within: E }, { geometry: far_.crown }], M.leaf, rows, { name: 'Palm crowns', tints })
   }
   for (const [shape, list, material, seed, flat] of [['broad', figs, M.fig, 3, .95], ['pine', acacias, M.thorn, 6, .78]]) {
     const tree = leafTree(seed, shape, 150), thin = fewerLeaves(tree.leaves, 2, 1.35), sparse = fewerLeaves(tree.leaves, 5, 2), rows = list.map(([x, y, z, s, a]) => [x, y, z, s, s * flat, s, a])
@@ -57,7 +57,7 @@ export function createPlants(group, mats, { low = false, reach = 1 } = {}) {
 
   // ---- fields
   const fields = fieldPlan(), crop = k => fields.filter(f => f.crop === k), soil = new THREE.Mesh(beds(fields), mats.soil); soil.receiveShadow = true; soil.name = 'Field beds'; group.add(soil)
-  for (const [k, material, tall] of [[0, M.green, 1.0], [1, M.ripe, 1.15], [2, M.flax, .8], [3, M.green, .42]]) { const mesh = new THREE.Mesh(cropRows(low ? crop(k).filter(f => f.x0 < 500) : crop(k), tall, r), material); mesh.receiveShadow = true; mesh.name = 'Crops'; group.add(mesh) }
+  for (const [k, material, tall] of [[0, M.green, .85], [1, M.ripe, 1.05], [2, M.flax, .8], [3, M.green, .42]]) { const mesh = new THREE.Mesh(cropRows(low ? crop(k).filter(f => f.x0 < 500) : crop(k), tall, r, k === 3 ? 1.1 : low ? 1 : .58), material); mesh.receiveShadow = true; mesh.name = 'Crops'; group.add(mesh) }
 
   // ---- the water's edge
   const reeds = [], short = [], pads = [], wet = (x, z) => { const y = gizaTerrain(x, z); return y > -4.6 && y < -2.75 }

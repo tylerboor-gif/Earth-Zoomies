@@ -5,16 +5,15 @@ import { createLand } from './giza-land.js'
 import { createFalcons, createNile } from './giza-nile.js'
 import { createPlants } from './giza-plants.js'
 import { createTown } from './giza-town.js'
-import { detailReach } from './detail.js'
 import { setWind } from './flora.js'
 import { createPilotWaterSpray } from './rhodes-harbor.js'
 import { createSunLight } from './sun-light.js'
 
 /** An hour after sunrise: low in the south-east, warm, throwing long shadows over the sand. */
-export const GIZA_SUN = new THREE.Vector3(.62, .33, .72).normalize()
+export const GIZA_SUN = new THREE.Vector3(.44, .33, .80).normalize()
 
 export function createGizaLandscape(scene, mats, { quality = 'balanced', sky } = {}) {
-  const low = quality === 'low' || quality === 0, high = quality === 'high', reach = detailReach(quality), group = new THREE.Group(); group.name = 'Giza desert and Nile'; scene.add(group)
+  const low = quality === 'low' || quality === 0, high = quality === 'high', reach = low ? .4 : high ? 2.1 : 1.15, group = new THREE.Group(); group.name = 'Giza desert and Nile'; scene.add(group)
   const nile = createNile({ sky, sun: GIZA_SUN, low }), falcons = createFalcons(low ? 12 : 22), spray = createPilotWaterSpray(low, (x, z) => gizaTerrain(x, z) < NILE ? -1e3 : 0, [.92, .82, .68])
   spray.points.position.y = 0; group.add(nile.mesh, falcons.mesh, spray.points)
   const parts = [createLand(group, mats, { low, reach }), createPlants(group, mats, { low, reach }), createTown(group, mats, { low, reach })], town = parts[2], boats = createBoats(group, mats, { low })

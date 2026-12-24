@@ -676,7 +676,7 @@ export class EarthWorld {
       }
       if (this.realmId === 'giza') {
         const { x, z } = gizaLocal({ lat, lon, altitude: GIZA.base })
-        return GIZA.base + gizaFloor(x, z)
+        return GIZA.base + gizaFloor(x, z, from === undefined ? undefined : from - GIZA.base)
       }
       const { x, z } = babylonLocal({ lat, lon, altitude: BABYLON.base })
       return BABYLON.base + gardenFloor(x, z)

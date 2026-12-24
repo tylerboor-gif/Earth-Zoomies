@@ -41,8 +41,8 @@ export function buildPyramid({ cx, cz, halfBase, height, course = 1.6, width = 2
         const shine = white(side, mid, y0, half), clad = shine > 0 || y0 + h * .6 < foot * (.3 + 1.7 * noise(mid / 13 + side * 9, seed))
         if (clad) { place(skin, half - run / 2 - .5 * Math.cos(lean) + (r() - .5) * .04, y0 + h / 2 - .5 * Math.sin(lean), b - a - .014, Math.hypot(h, run) + .01, 1, lean, 0); if (shine > .5) continue }
         // blocks sit a little in and out; some have fallen, more of them along the edges
-        const lost = r() < .045 ? .5 + r() * 1.1 : 0
-        place(core, half - 1.05 - depth / 2 + (r() - .5) * .46 - lost, y0 + h / 2 - r() * .07, b - a - .03 - r() * .05, h * (1 - r() * .05), depth, 0, (r() - .5) * .045)
+        const lost = r() < .035 ? .4 + r() * .9 : 0
+        place(core, half - 1.05 - depth / 2 + (r() - .5) * .30 - lost, y0 + h / 2 - r() * .07, b - a - .03 - r() * .05, h * (1 - r() * .05), depth, 0, (r() - .5) * .045)
       }
     }
     for (const { core, skin } of cells) {

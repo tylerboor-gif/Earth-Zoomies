@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { coarser, detailReach, scatterByDistance } from './detail.js'
+import { coarser, scatterByDistance } from './detail.js'
 import { createFlame } from './pharos-fire.js'
 import { createChamber } from './giza-chamber.js'
 import { HEART_CUTS, createGallery, createPortal, openings } from './giza-gallery.js'
@@ -22,8 +22,8 @@ const LAID = [
 ]
 
 export function createGizaMonument(scene, { quality = 'balanced', maxAnisotropy = 8 } = {}) {
-  const low = quality === 'low' || quality === 0, reach = detailReach(quality), mats = createGizaMaterials(maxAnisotropy, { quality }), group = new THREE.Group(); group.name = 'Giza necropolis'; scene.add(group)
-  const pyramids = PYRAMIDS.map((p, i) => { const q = LAID[i], k = low ? 1.5 : 1; return buildPyramid({ ...p, ...q, course: q.course * k, width: q.width * k, near: (q.near ?? 60) * reach, mats, fields: i === 0 ? (low ? 1 : 5) : 1 }) })
+  const low = quality === 'low' || quality === 0, reach = low ? .4 : quality === 'high' ? 2 : 1.1, mats = createGizaMaterials(maxAnisotropy, { quality }), group = new THREE.Group(); group.name = 'Giza necropolis'; scene.add(group)
+  const pyramids = PYRAMIDS.map((p, i) => { const q = LAID[i], k = low ? 1.5 : 1; return buildPyramid({ ...p, ...q, course: q.course * k, width: q.width * k, near: (q.near ?? 60) * reach, mats, fields: i === 0 ? (low ? 1 : 3) : 1 }) })
   for (const p of pyramids) group.add(p.group)
   createPortal(group, mats)
   const temple = createTemple(group, mats, { low, reach }), tombs = createTombs(group, mats, { low, reach })

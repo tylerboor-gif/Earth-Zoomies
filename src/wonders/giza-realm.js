@@ -146,7 +146,7 @@ export class GizaRealm {
       this.scene.environment = this.envTarget.texture
       drawn.dispose()
     })
-    this.scene.environmentIntensity = .75
+    this.scene.environmentIntensity = .62
     // Only seen where the full camera pipeline is off (low quality or no graphics card).
     this.scene.fog = new THREE.FogExp2(new THREE.Color().setRGB(.74, .60, .47), .00045)
 
@@ -164,8 +164,8 @@ export class GizaRealm {
 
     this.ready = Promise.all([this.monument.ready.then(figures => { if (figures && !this.disposed) this.landscape.settle(figures) }), skyReady])
     this.pipeline = this.isSoftwareGl ? null : new WonderPipeline(this.renderer, this.scene, this.camera, {
-      sun: GIZA_SUN, air: [.56, .50, .46], sunAir: [1.35, .84, .46], density: .00055, falloff: .010,
-      mist: .0016, mistTop: 14, shafts: .26, ao: 4, bloom: .20, grade: { uContrast: .85, uSaturation: 1.16 }, room: PYRAMID_AIR,
+      sun: GIZA_SUN, air: [.56, .50, .46], sunAir: [.88, .54, .28], density: .00042, falloff: .010,
+      mist: .0016, mistTop: 14, shafts: .15, ao: 4, bloom: .20, grade: { uContrast: .85, uSaturation: 1.16 }, room: PYRAMID_AIR,
     })
 
     this.pilotState = { x: 340, y: 60, z: 0, vx: 0, vz: 0, speed: 0 }

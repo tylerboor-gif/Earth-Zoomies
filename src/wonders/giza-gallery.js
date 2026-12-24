@@ -13,7 +13,7 @@ const angle = Math.atan(GALLERY_SLOPE), cosA = Math.cos(angle), sinA = Math.sin(
 
 /** Which blocks of the pyramid's faces are left out for the court and the mouth of the shaft. */
 export function openings(side, at, y, half) {
-  if (side === 0) return Math.abs(at) < court.half + half * .8 && y > court.floor - .3 && y < faceAbove(court.x, 0) + .4
+  if (side === 0) return Math.abs(at) < court.half + half * .8 && y > court.floor - .3 && y < faceAbove(court.x, 0) - .9
   if (side !== 1) return false
   const z = KHUFU.halfBase * (1 - y / KHUFU.height), up = y - shaftFloor(z)
   return Math.abs(at - shaft.x) < shaft.half + 1.6 + half * .8 && up > -1.2 && up < shaft.tall + 3.2

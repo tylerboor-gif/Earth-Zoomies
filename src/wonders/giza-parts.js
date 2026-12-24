@@ -62,7 +62,7 @@ export function papyrusColumn(radius, height, around = 40) {
   const g = new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r * radius, y * height)), around)
   const p = g.attributes.position
   for (let i = 0; i < p.count; i++) {
-    const y = p.getY(i) / height, a = Math.atan2(p.getZ(i), p.getX(i))
+    const y = p.getY(i) / height, a = Math.atan2(p.getZ(i), p.getX(i)); g.attributes.uv.setY(i, y)
     if (y < .05 || y > .985) continue
     // eight bundled stems below, a ring of petals in the capital
     const k = y < .8 ? 1 - .085 * (1 - Math.abs(Math.cos(a * 4))) : 1 - .05 * (1 - Math.abs(Math.cos(a * 8)))
@@ -158,7 +158,7 @@ export function awning(w, d, sag = .5, cells = 8) {
  */
 export function courses(walls, { course = .8, width = 1.9, lean = .1, gap = .03, rough = .07, r, ruin = null }) {
   const position = [], normal = [], color = []
-  const face = (a, b, c, d, n, k) => { for (const v of [a, b, c, a, c, d]) { position.push(...v); normal.push(...n) } color.push(k, k, k, k, k, k, k, k, k, k, k, k, k, k, k, k, k, k) }
+  const face = (a, b, c, d, n, k) => { for (const v of [a, c, b, a, d, c]) { position.push(...v); normal.push(...n) } color.push(k, k, k, k, k, k, k, k, k, k, k, k, k, k, k, k, k, k) }
   for (const { x, z, nx, nz, length, height, y = 0 } of walls) {
     const at = (u, h, out) => [x + nz * u + nx * out, y + h, z - nx * u + nz * out], count = Math.max(1, Math.round(height / course)), tall = height / count
     for (let row = 0; row < count; row++) {

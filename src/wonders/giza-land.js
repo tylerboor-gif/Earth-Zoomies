@@ -37,8 +37,9 @@ function createTerrain(group, material, low) {
     if (x > 195 && x < 600) { const far = Math.abs(z - 20), begin = smoothstep(far, 100, 320) * 118; green = smoothstep(x + (noise(x / 24, z / 24) - .5) * 74 + (noise(x / 8, z / 8) - .5) * 24, 326 - begin, 352 - begin) * (z > -80 && z < 178 && x < 366 ? .35 : 1) } else if (x >= 600) green = (1 - smoothstep(x + (noise(x / 40, z / 40) - .5) * 160, 990, 1090)) * (y > -3.3 ? 1 : 0)
     for (const f of fields) if (x > f.x0 - 3 && x < f.x1 + 3 && z > f.z0 - 3 && z < f.z1 + 3) { green = Math.max(green, .75); break }
     // streets are trodden bare
-    for (const h of houses) if (Math.abs(h.x - x) < 13 && Math.abs(h.z - z) < 13) { green *= .12; break }
+    if (x > 180 && x < 330) { let near = 99; for (const h of houses) near = Math.min(near, Math.hypot(h.x - x, h.z - z)); green *= .1 + .9 * smoothstep(near + (noise(x / 9, z / 9) - .5) * 9, 7, 20) }
     if (y < -2.75 && x < 600) green *= .45
+    if (x < 600) green *= 1 - smoothstep(y + noise(x / 11, z / 11) * 2, 1.6, 4.4)
     color.set([1, bare * (1 - green), green * (.55 + .5 * noise(x / 13 + 3, z / 13))], i * 3)
   }))
   const P = new THREE.BufferAttribute(position, 3), C = new THREE.BufferAttribute(color, 3), whole = new THREE.BufferGeometry(), all = []

@@ -82,6 +82,8 @@ export const grovePlan = once(() => {
     for (let k = 0; k < n; k++) { const x = cx + (r() - .5) * 21, z = cz + (r() - .5) * 21; if (!inField(x, z, .2) || r() < .1) put(out.palms, x, z, .74 + r() * .55, .6) }
   }
   for (let i = 0; i < 130; i++) { const north = i % 2, x = 196 + r() * 124, z = north ? -296 + r() * 136 : 190 + r() * 124; if (!inField(x, z, .4)) (r() < .68 ? put(out.palms, x, z, .7 + r() * .4, .3) : put(out.figs, x, z, .75 + r() * .4, 1.2)) }
+  // shade for the procession: trees in pits along both sides of the causeway
+  for (let x = 208; x < 322; x += 8.6) for (const s of [-1, 1]) if (r() < .84) (r() < .8 ? out.palms : out.figs).push([x + r() * 2, gizaTerrain(x, s * 16.6) - .15, s * (16.2 + r() * 1.2), .62 + r() * .36, r() * 6.283])
   for (const [x, z] of [[314, 24], [318, 30], [311, 33], [316, -22], [309, -27], [318, -34], [293, 172], [300, 168], [297, 178], [292, 92], [299, 86], [303, 95], [296, 100], [308, 60], [313, 66]]) put(out.palms, x, z, .9 + r() * .35, 0)
   for (const [x, z] of [[310, 48], [314, 82], [306, 112], [312, 140], [306, -52], [312, -74], [304, 192]]) put(out.figs, x, z, 1 + r() * .35, 1)
   for (let i = 0; i < 900 && out.acacias.length < 90; i++) {

@@ -181,7 +181,7 @@ const outside = new Solids({ later: () => { for (const row of plannedSolids()) o
   for (const x of AVENUE) for (const s of [-1, 1]) add(x, s * 9.7, 1.0, 1.7, -3, causewayTop(x) + 4.2)
   for (const [x, z] of LAMPS) add(x, z, .7, .7, -2, (z > 100 ? S.top : x > 330 ? Q.top : causewayTop(x)) + 2.9)
   // the Sphinx, and the rock he lies in
-  slab(S.left, S.right, S.back, S.front, -2, S.top); add(239, 128, 27, 9.4, S.top, 9.5); add(259, 121.6, 9, 2.4, S.top, 4.2); add(259, 134.4, 9, 2.4, S.top, 4.2); add(254, 128, 5.4, 5.4, 9.5, 19.5)
+  slab(S.left, S.right, S.back, S.front, -2, S.top); add(230, 128, 21.5, 8.6, S.top, 9.6); add(230, 128, 20.5, 5.2, 9.6, 13.4); for (const e of [-1, 1]) add(261, 128 + e * 4.8, 9.5, 2.5, S.top, 5.2); add(246.2, 128, 5.6, 5.8, 9.6, 21.4)
   slab(S.left - 2.6, S.left, S.back - 2.6, S.front + 2.6, -2, S.rock - .4); for (const z of [S.back - 2.6, S.front]) for (let x = S.left; x < S.right; x += 4) slab(x, x + 4, z, z + 2.6, -2, Math.max(S.top + .4, gizaTerrain(x + 2, z < 120 ? z - 2 : z + 4.6)))
   // the edges of the boat pit and the ship in it
   slab(B.x0 - 2, B.x0, B.z0 - 2, B.z1 + 2, -8, 0); slab(B.x1, B.x1 + 2, B.z0 - 2, B.z1 + 2, -8, 0); slab(B.x0, B.x1, B.z0 - 2, B.z0, -8, 0); slab(B.x0, B.x1, B.z1, B.z1 + 2, -8, 0)
