@@ -134,7 +134,8 @@ void main() {
     vec3 open = mix(dry, mix(lawn, mix(lawn, dry, .30), worn), growing);
     float most = max(picture.r, max(picture.g, picture.b)), least = min(picture.r, min(picture.g, picture.b));
     float grey = (1.0 - smoothstep(.20, .42, (most - least) / max(most, .02))) * smoothstep(.13, .21, tone);
-    float paved = max(grey * air.a * homes, town * (1.0 - greenIn(picture)));
+    // On a green lot a grey smudge is a driveway or a car, and driveways are laid down on their own.
+    float paved = max(grey * air.a * homes * (1.0 - growing * .92), town * (1.0 - greenIn(picture)));
     if (range < 150.0) {
       float touch = 1.0 - smoothstep(30.0, 150.0, range);
       vec3 turf = texture(u_grassMap, v_place.xy / 2.3).rgb * .6 + texture(u_grassMap, v_place.yx / 6.1 + .37).rgb * .4;
