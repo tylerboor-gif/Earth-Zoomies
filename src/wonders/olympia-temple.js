@@ -45,7 +45,7 @@ export function doricColumn(radius, height, { flutes = 20, across = 5, drums = 9
 }
 
 /** A row of marble roof tiles with their ridge covers, merged into one course along x. */
-function tileCourse(length, step, run) {
+export function tileCourse(length, step, run) {
   const list = [], n = Math.round(length / step), w = length / n
   for (let i = 0; i < n; i++) {
     const x = -length / 2 + (i + .5) * w

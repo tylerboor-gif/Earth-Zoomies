@@ -27,10 +27,10 @@ https://api.plateauview.mlit.go.jp/datacatalog/3dtiles/13101-bldg-lod2-latest/ti
 https://api.plateauview.mlit.go.jp/datacatalog/3dtiles/13104-bldg-lod2-latest/tileset.json
 
 Wonders
-The Sphinx, the Colossus and the statues of the Lighthouse of Alexandria, of Olympia and of the Mausoleum were sculpted for this game with the scripts in tools/wonders. The Colossus, the lighthouse, Olympia and Mausoleum people and the Sphinx's face start from the MakeHuman base mesh and targets, which are CC0.
+The Sphinx, the Colossus and the statues of the Lighthouse of Alexandria, of Olympia, of the Mausoleum and of the Temple of Artemis were sculpted for this game with the scripts in tools/wonders. The Colossus, the lighthouse, Olympia, Mausoleum and Artemis people and the Sphinx's face start from the MakeHuman base mesh and targets, which are CC0.
 http://www.makehumancommunity.org/
 https://github.com/makehumancommunity/makehuman/blob/master/LICENSE.md
 Contact shading in the wonders uses n8ao by N8Python, CC0.
 https://github.com/N8python/n8ao
-Scanned stone, plaster, soil and photographed skies in the wonders are from Poly Haven, CC0, baked by tools/wonders/bake_scans.py: Rock Boulder Dry, Marble Cliff 03, Sandstone Blocks 05, Rough Plaster Broken, Dry Ground Rocks, Kloofendal 48d Partly Cloudy, Kloofendal 38d Partly Cloudy, Rustig Koppie, Belfast Sunset (Pure Sky), Table Mountain 2 (Pure Sky).
+Scanned stone, plaster, soil and photographed skies in the wonders are from Poly Haven, CC0, baked by tools/wonders/bake_scans.py: Rock Boulder Dry, Marble Cliff 03, Sandstone Blocks 05, Rough Plaster Broken, Dry Ground Rocks, Kloofendal 48d Partly Cloudy, Kloofendal 38d Partly Cloudy, Rustig Koppie, Belfast Sunset (Pure Sky), Table Mountain 2 (Pure Sky), Qwantani Late Afternoon (Pure Sky).
 https://polyhaven.com/license
