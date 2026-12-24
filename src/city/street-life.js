@@ -13,7 +13,7 @@ const BUILDING = 1, ROAD = 2, CROSSING = 4, TAKEN = 8
 const CITY_KINDS = new Set(['apartments', 'shop', 'office', 'tower', 'civic', 'rowhouse', 'pavilion', 'deco', 'parking', 'arcade', 'church'])
 const HOME_KINDS = new Set(['house', 'garage', 'shed'])
 // The most small things in one tile, so that a dense city stays light.
-const LIMITS = { cars: 520, lamps: 260, signals: 130, things: 300 }
+const LIMITS = { cars: 380, lamps: 220, signals: 110, things: 180 }
 
 export const REGIONS = { america: 0, britain: 1, europe: 2, mediterranean: 3, japan: 4, other: 5 }
 const LEFT_HAND = [[49.8, 60.9, -11, 1.9], [30, 46, 128, 146], [-48, -10, 110, 180], [-35, -8, 25, 41], [5, 30, 68, 89.9], [5, 21, 97, 106], [-11, 6, 95, 141], [22.1, 22.6, 113.8, 114.5], [17.6, 18.6, -78.5, -76]]

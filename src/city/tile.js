@@ -5,6 +5,8 @@ import { degreeMetres, smooth } from '../live-ground/recipe.js'
 import { makeRoadClearance, treeSites } from '../vegetation-sites.js'
 import { dress, identify, styleAt, usualHeight } from './identify.js'
 import { CURVES, eiffelTower, isPyramid, pyramidRoof } from './landmarks.js'
+import { ROLE } from './facade-shaders.js'
+import { CITY_WALL, cityAt, isUrban, raiseCity, urbanLook } from './urban.js'
 import { addSigns } from './signs.js'
 import { mainAngle, pitchedRoof } from './roofs.js'
 import { furnish, layStreets, streetStyle } from './street-life.js'
@@ -251,6 +253,8 @@ class Mesh {
     this.bytes = new Uint8Array(this.floats.buffer)
     this.coarse = this.indices = []
     this.fine = []
+    // Triangles spent on fire escapes.
+    this.escapes = 0
     this.anchor = [0, 0]
     this.seed = 0
     // How deep to go to be out of sight under the photograph, in metres. Towers never go.
@@ -626,11 +630,12 @@ function facing({ kind, centre }, ring, roadNear) {
   return { front, outward, road }
 }
 
-function raise(mesh, building, groundAt, roadNear, toUnits) {
+function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   const { metres, kind, seed, centre } = building
   const [ring] = metres
   const look = dress(kind, building.style, seed, building)
-  const colour = building.paint ?? look.colour
+  const urban = isUrban(building) ? urbanLook(building, town.city) : undefined
+  const colour = urban?.colour ?? building.paint ?? look.colour
   const pyramid = metres.length === 1 && isPyramid(building)
   const roofColour = pyramid ? [191, 166, 124] : building.cap ?? look.roofColour
   mesh.anchor = [Math.round(clamp(building.x / EXTENT, 0, 1) * 65535), Math.round(clamp(building.y / EXTENT, 0, 1) * 65535)]
@@ -696,7 +701,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
       const start = mesh.count
       const along = points.map(p => ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / width)
       const first = Math.min(...along), across = Math.max(...along) - first
-      points.forEach((p, i) => mesh.vertex(p, along[i] - first, p[2] - floor, across, wallTop, colour, [normal[0] * sign, normal[1] * sign, 0], look.wall, BLANK))
+      points.forEach((p, i) => mesh.vertex(p, along[i] - first, p[2] - floor, across, wallTop, colour, [normal[0] * sign, normal[1] * sign, 0], urban ? CITY_WALL : look.wall, urban ? ROLE.party : BLANK))
       mesh.indices.push(start, start + 1, start + 2)
     }
     building.gable = { eave, triangles }
@@ -717,6 +722,10 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
 
   const home = isHome(kind)
   const foot = building.bottom > 0 ? floor : lowest - 1.2
+  if (urban) {
+    raiseCity(mesh, building, { floor, foot, eave, wallTop, mansard, pitched: Boolean(pitched) }, town)
+    return
+  }
   const parapet = pitched || small || building.parent ? 0 : Math.min(1, .3 + building.height * .03)
   metres.forEach((loop, index) => loop.forEach((a, i) => {
     const b = loop[(i + 1) % loop.length]
@@ -1003,7 +1012,8 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
   const mesh = new Mesh()
   // Between towers a flat photograph never looks right, so a downtown stands at any height.
   mesh.downtown = whole.filter(({ height }) => height > 45).length >= 6
-  const solid = []
+  const solid = [], spotted = signSpots(whole)
+  const town = { roadNear, near: spotted.near, city: cityAt(lat, lon) }
   for (const building of whole) {
     if (/eiffel/i.test(building.name ?? '') && Math.abs(lat - 48.858) < .03 && Math.abs(lon - 2.294) < .03) {
       // The pillars and pavilions share its name.
@@ -1031,16 +1041,19 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
           // One seed for the whole building keeps its parts in one material.
           seed: building.seed, height: piece.height ?? building.height, area: piece.area })
         if (piece.height <= piece.bottom) continue
-        raise(mesh, piece, groundAt, roadNear, toUnits)
+        if (piece.bottom <= 1) piece.fronts = building.fronts ??= []
+        raise(mesh, piece, groundAt, roadNear, toUnits, town)
         solid.push(piece)
+        if (piece.bottom <= 1) building.floor = piece.floor
+        building.roof = Math.max(building.roof ?? -Infinity, piece.roof)
       }
     } else {
       if (building.kind === 'canopy') building.bottom = Math.max(building.bottom, building.height - .6)
-      raise(mesh, building, groundAt, roadNear, toUnits)
+      raise(mesh, building, groundAt, roadNear, toUnits, town)
       solid.push(building)
     }
   }
-  const signs = addSigns(mesh, whole, { street, extent: EXTENT, toMetres, roadNear, ...signSpots(whole),
+  const signs = addSigns(mesh, whole, { street, extent: EXTENT, toMetres, roadNear, ...spotted,
     prepare(building) {
       mesh.anchor = [building.x, building.y].map(value => Math.round(clamp(value / EXTENT, 0, 1) * 65535))
       mesh.seed = building.seed
