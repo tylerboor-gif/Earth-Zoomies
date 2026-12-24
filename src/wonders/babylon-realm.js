@@ -1,101 +1,49 @@
 import * as THREE from 'three'
 import { Cartesian3, Matrix4, Transforms } from 'cesium'
-import { BABYLON, RETURN_GATE } from './babylon-layout.js'
+import { BABYLON, HALL, PALACE, RETURN_GATE, SHAFT } from './babylon-layout.js'
+import { createBabylonMaterials } from './babylon-materials.js'
 import { createBabylonGarden } from './babylon-garden.js'
-import { createBabylonLandscape, BABYLON_SUN } from './babylon-landscape.js'
+import { createBabylonHall } from './babylon-hall.js'
+import { createBabylonPalace } from './babylon-palace.js'
+import { createIshtarGate } from './babylon-gate.js'
+import { createBabylonPlants } from './babylon-plants.js'
+import { createBabylonCity } from './babylon-city.js'
+import { createZiggurat } from './babylon-ziggurat.js'
+import { createBabylonLandscape } from './babylon-landscape.js'
+import { createReturnMirage, detectSoftwareGl } from './rhodes-realm.js'
+import { setWind } from './flora.js'
+import { createSunLight } from './sun-light.js'
 import { createSky } from './wonder-sky.js'
 import { WonderPipeline } from './wonder-pipeline.js'
 
-function detectSoftwareGl() {
-  try {
-    const probe = document.createElement('canvas')
-    const gl = probe.getContext('webgl2') || probe.getContext('webgl')
-    if (!gl) return false
-    const ext = gl.getExtension('WEBGL_debug_renderer_info')
-    const renderer = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '') : ''
-    gl.getExtension('WEBGL_lose_context')?.loseContext()
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(renderer)
-  } catch {
-    return false
-  }
-}
+// Late afternoon over Babylon. The sun stands low in the south-west: it lights the gate and the gardens from
+// the left, throws palm shadows across the way, and falls through the wells into the hall under the terraces.
+export const BABYLON_SUN = new THREE.Vector3(-.70, .44, .56).normalize()
+const HAZE = [.70, .61, .50]
 
-function createReturnMirage() {
-  const group = new THREE.Group()
-  group.name = 'Return Mirage Portal'
-  group.position.set(RETURN_GATE.x, RETURN_GATE.y, RETURN_GATE.z)
+const SKY = { name: 'babylon', sunU: .5996, sunAltitude: 37.9 }, SKY_GAIN = 1.7
+/** Warms the photographed sky towards the horizon, as dust does at the end of a hot day. */
+const GOLDEN = `
+  float lowSky = exp(-max(y, 0.) * 5.); col = mix(col, vec3(.98, .84, .64) * (.86 + .5 * pow(s, 3.)), lowSky * .62);
+`
 
-  const portalMaterial = new THREE.ShaderMaterial({
-    uniforms: { time: { value: 0 } },
-    transparent: true,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-    vertexShader: `
-      varying vec2 uv0;
-      void main() {
-        uv0 = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: `
-      uniform float time;
-      varying vec2 uv0;
-      void main() {
-        vec2 p = uv0 * 2.0 - 1.0;
-        float r = length(p);
-        float angle = atan(p.y, p.x);
-        float shimmer = sin(angle * 18.0 - time * 2.2) * 0.5 + 0.5;
-        float rim = exp(-pow((r - 0.90) * (28.0 + shimmer * 5.0), 2.0));
-        float innerGlow = exp(-pow((r - 0.78) * 14.0, 2.0)) * 0.45;
-        float fade = 1.0 - smoothstep(0.90, 1.0, r);
-        float ripple = sin(p.x * 11.0 + p.y * 14.0 + sin(p.x * 8.0 - time * 0.45) * 1.1);
-        float horizon = exp(-pow((p.y + 0.16 + 0.03 * ripple) * 5.2, 2.0));
-        vec3 deepSky = mix(vec3(0.03, 0.22, 0.42), vec3(0.24, 0.78, 0.90), horizon);
-        vec3 goldRim = mix(vec3(0.55, 0.94, 0.90), vec3(1.0, 0.84, 0.46), shimmer) * (rim * 1.7 + innerGlow);
-        gl_FragColor = vec4(deepSky + goldRim, fade * (0.72 + 0.22 * horizon) + rim * 0.28);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }
-    `,
-  })
-
-  const discGeo = new THREE.PlaneGeometry(2 * RETURN_GATE.radiusX, 2 * RETURN_GATE.radiusY)
-  const disc = new THREE.Mesh(discGeo, portalMaterial)
-  disc.renderOrder = 3
-  disc.userData.skipGtao = true
-
-  const ringMat = new THREE.MeshStandardMaterial({
-    color: '#f2c15a',
-    metalness: 0.9,
-    roughness: 0.22,
-    emissive: '#59370b',
-    emissiveIntensity: 0.35,
-  })
-  const outerRingGeo = new THREE.TorusGeometry(RETURN_GATE.radiusX * 0.98, 0.42, 12, 56)
-  const innerRingGeo = new THREE.TorusGeometry(RETURN_GATE.radiusX * 0.90, 0.20, 10, 48)
-  const outerRing = new THREE.Mesh(outerRingGeo, ringMat)
-  const innerRing = new THREE.Mesh(innerRingGeo, ringMat)
-  outerRing.scale.set(1, RETURN_GATE.radiusY / RETURN_GATE.radiusX, 1)
-  innerRing.scale.set(1, RETURN_GATE.radiusY / RETURN_GATE.radiusX, 1)
-
-  group.add(disc, outerRing, innerRing)
-
-  return {
-    group,
-    update(time) {
-      portalMaterial.uniforms.time.value = time
-      outerRing.rotation.z = time * 0.14
-      innerRing.rotation.z = -time * 0.24
-    },
-    dispose() {
-      discGeo.dispose()
-      portalMaterial.dispose()
-      outerRingGeo.dispose()
-      innerRingGeo.dispose()
-      ringMat.dispose()
-      group.removeFromParent()
-    },
-  }
+const f = v => v.toFixed(1)
+/** Light in the dusty air of the hall and the shaft. */
+const HALL_AIR = {
+  lo: [-HALL.half, 0, HALL.z0], hi: [HALL.half, 45, HALL.portal.z],
+  light: `
+    vec3 roomLight(vec3 p) {
+      bool shaft_ = abs(p.x) < ${f(SHAFT.half)} && p.z > ${f(SHAFT.z0)} && p.z < ${f(SHAFT.z1)};
+      if (p.y > ${f(HALL.top)} && !shaft_) return vec3(0.);
+      vec3 up = p + uSun * ((15. - p.y) / uSun.y); float x = abs(up.x) - 15.75;
+      float well = step(abs(x), 4.2) * max(step(abs(up.z + 4.), 3.4), step(abs(up.z + 14.4), 4.));
+      vec3 out_ = p + uSun * ((${f(HALL.portal.z)} - p.z) / uSun.z); float door = step(abs(out_.x), 7.) * step(out_.y, 11.);
+      float dust = .35 + 1.3 * n3(p * .22 + vec3(uClock * .05, -uClock * .03, 0.));
+      vec3 sum = vec3(1., .74, .44) * .034 * max(well, door * .5) * dust;
+      vec2 q = p.xz - vec2(0., ${f((SHAFT.z0 + SHAFT.z1) / 2)});
+      sum += vec3(.62, .74, .86) * .0052 * exp(-dot(q, q) / 60.) * (.6 + p.y * .035) * dust;
+      return sum + vec3(.55, .40, .26) * .0011 * dust * step(p.y, 13.);
+    }`,
 }
 
 export class BabylonRealm {
@@ -103,7 +51,7 @@ export class BabylonRealm {
     this.isSoftwareGl = detectSoftwareGl()
     this.contextLost = false
     this.scene = new THREE.Scene()
-    this.camera = new THREE.PerspectiveCamera(44, 1, 0.18, 4200)
+    this.camera = new THREE.PerspectiveCamera(44, 1, 0.18, 6000)
     this.look = new THREE.Vector3()
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
@@ -130,14 +78,27 @@ export class BabylonRealm {
     this.canvas.addEventListener('webglcontextrestored', this.onContextRestored, false)
 
     this.sky = createSky({
-      sun: BABYLON_SUN, photo: { name: 'babylon', sunU: 0.5996, sunAltitude: 37.9 }, gain: 2.1, cover: .42,
-      zenith: [.08, .21, .50], horizon: [.70, .72, .74], glow: [1.3, 1, .66], ground: [.36, .30, .22],
+      sun: BABYLON_SUN, photo: SKY, gain: SKY_GAIN, cover: .42,
+      zenith: [.10, .22, .46], horizon: HAZE, glow: [1.3, .94, .56], ground: [.36, .30, .22], extra: GOLDEN,
     })
     this.scene.add(this.sky.mesh)
-    this.envTarget = this.sky.environment(this.renderer)
-    this.scene.environment = this.envTarget.texture
     this.disposed = false
-    const skyReady = this.sky.ready.then(loaded => {
+    const low = quality === 'low' || quality === 0, clock = this.clock = { value: 0 }
+    const mats = this.mats = createBabylonMaterials(Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 4), clock, { quality })
+    const garden = createBabylonGarden(this.scene, mats, clock, { low }), hall = createBabylonHall(this.scene, mats, clock, { low }), palace = createBabylonPalace(this.scene, mats, { low })
+    Object.assign(this, { garden, hall, palace })
+    this.gate = createIshtarGate(this.scene, mats, { low })
+    this.plants = createBabylonPlants(this.scene, mats, clock, { garden, hall, palace, quality })
+    this.city = createBabylonCity(this.scene, mats, { low })
+    this.ziggurat = createZiggurat(this.scene, mats, { low })
+    this.landscape = createBabylonLandscape(this.scene, mats, { low })
+    this.sun = createSunLight(BABYLON_SUN, { color: [1, .80, .55], intensity: 6.4, resolution: low ? 1024 : quality === 'high' ? 4096 : 2048, near: 95, far: 240, reach: .5 })
+    this.scene.add(this.sun.light, this.sun.light.target)
+    this.exit = createReturnMirage(RETURN_GATE); this.scene.add(this.exit.group)
+
+    this.envTarget = this.sky.environment(this.renderer); this.scene.environment = this.envTarget.texture
+    this.scene.environmentIntensity = .85
+    this.ready = this.sky.ready.then(loaded => {
       // Relight everything from the photographed sky once it has arrived.
       if (!loaded || this.disposed || this.contextLost) return
       const drawn = this.envTarget
@@ -145,30 +106,16 @@ export class BabylonRealm {
       this.scene.environment = this.envTarget.texture
       drawn.dispose()
     })
-    this.scene.environmentIntensity = .8
     // Only seen where the full camera pipeline is off (low quality or no graphics card).
-    this.scene.fog = new THREE.FogExp2(new THREE.Color().setRGB(.70, .67, .63), .00045)
+    this.scene.fog = new THREE.FogExp2(new THREE.Color().setRGB(...HAZE), .0007)
 
-    this.inverse = Matrix4.inverseTransformation(
-      Transforms.eastNorthUpToFixedFrame(Cartesian3.fromDegrees(BABYLON.lon, BABYLON.lat, BABYLON.base)),
-      new Matrix4(),
-    )
+    this.inverse = Matrix4.inverseTransformation(Transforms.eastNorthUpToFixedFrame(Cartesian3.fromDegrees(BABYLON.lon, BABYLON.lat, BABYLON.base)), new Matrix4())
     this.vector = new Cartesian3()
-
-    const maxAnisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 4)
-    this.garden = createBabylonGarden(this.scene, { quality, maxAnisotropy })
-    this.landscape = createBabylonLandscape(this.scene, { quality, mats: this.garden.mats })
-    this.exit = createReturnMirage()
-    this.scene.add(this.exit.group)
-
-    this.ready = skyReady
     this.pipeline = this.isSoftwareGl ? null : new WonderPipeline(this.renderer, this.scene, this.camera, {
-      sun: BABYLON_SUN, air: [.46, .53, .60], sunAir: [1.3, 1, .68], density: .0007, falloff: .012,
-      mist: .0018, mistTop: 18, shafts: .3, ao: 3.5, bloom: .14, grade: { uContrast: 1, uSaturation: 1.2 },
+      sun: BABYLON_SUN, air: [.56, .54, .52], sunAir: [1.15, .84, .52], density: .00075, falloff: .010,
+      mist: .0022, mistTop: 16, shafts: .28, ao: 3.4, bloom: .16, grade: { uContrast: .34, uSaturation: 1.16 }, room: HALL_AIR,
     })
-
     this.lastTime = 0
-
     this.setQuality(quality)
     container.append(this.canvas)
   }
@@ -180,42 +127,44 @@ export class BabylonRealm {
     this.renderer.shadowMap.needsUpdate = this.renderer.shadowMap.enabled
     this.pipelineOn = Boolean(this.pipeline) && !low
     this.pipeline?.setQuality(quality)
-    if (this.scene.fog) this.scene.fog.density = this.pipelineOn ? 0 : .00045
+    if (this.scene.fog) this.scene.fog.density = this.pipelineOn ? 0 : .0007
   }
 
-  follow(eye, direction, up, fov, time, pixelScale) {
+  follow(eye, direction, up, fov, time, pixelScale, pilot = null) {
     if (this.contextLost) return
-    const matrix = this.inverse
-    const output = this.vector
-    Matrix4.multiplyByPoint(matrix, eye, output)
-    this.camera.position.set(output.x, output.z, -output.y)
-    Matrix4.multiplyByPointAsVector(matrix, direction, output)
-    this.look.set(output.x, output.z, -output.y).add(this.camera.position)
-    Matrix4.multiplyByPointAsVector(matrix, up, output)
-    this.camera.up.set(output.x, output.z, -output.y)
-    this.camera.lookAt(this.look)
-    this.camera.fov = fov
-    const maxDpr = this.isSoftwareGl ? 1 : 1.75
-    const ratio = Math.min(maxDpr, globalThis.devicePixelRatio || 1) * pixelScale
+    const { inverse, vector: v, camera } = this
+    Matrix4.multiplyByPoint(inverse, eye, v); camera.position.set(v.x, v.z, -v.y)
+    Matrix4.multiplyByPointAsVector(inverse, direction, v); this.look.set(v.x, v.z, -v.y).add(camera.position)
+    Matrix4.multiplyByPointAsVector(inverse, up, v); camera.up.set(v.x, v.z, -v.y)
+    camera.lookAt(this.look)
+    camera.fov = fov
+    const ratio = Math.min(this.isSoftwareGl ? 1 : 1.75, globalThis.devicePixelRatio || 1) * pixelScale
     const { clientWidth: width, clientHeight: height } = this.container
     if (width > 0 && height > 0 && (width !== this.width || height !== this.height || ratio !== this.ratio)) {
-      this.width = width
-      this.height = height
-      this.ratio = ratio
-      this.camera.aspect = width / height
-      this.renderer.setPixelRatio(ratio)
-      this.renderer.setSize(width, height, false)
-      this.pipeline?.setPixelRatio(ratio)
-      this.pipeline?.setSize(width, height)
+      Object.assign(this, { width, height, ratio })
+      camera.aspect = width / height
+      this.renderer.setPixelRatio(ratio); this.renderer.setSize(width, height, false)
+      this.pipeline?.setPixelRatio(ratio); this.pipeline?.setSize(width, height)
     }
-    this.camera.updateProjectionMatrix()
-    const dt = Math.min(0.1, Math.max(0.001, time - this.lastTime))
+    camera.updateProjectionMatrix()
+    const dt = Math.min(.1, Math.max(.001, time - this.lastTime))
     this.lastTime = time
-    this.exit.update(time)
-    this.sky.update(time, this.camera)
-    this.garden.update(time)
-    this.landscape.update(time, this.camera, dt)
+    this.step(time, pilot, dt)
     this.render()
+  }
+
+  step(time, pilot, dt) {
+    const { camera } = this, eye = camera.position, pixels = (this.height ?? 900) * (this.ratio ?? 1) / (2 * Math.tan(camera.fov * Math.PI / 360)), { x, y, z } = eye
+    this.clock.value = time; setWind(time)
+    this.exit.update(time); this.sky.update(time, camera); this.sun.update(camera, dt)
+    const inHall = Math.abs(x) < HALL.half && z > HALL.z0 && z < HALL.portal.z && y < HALL.top, inShaft = Math.abs(x) < SHAFT.half && z > SHAFT.z0 && z < SHAFT.z1 && y < 43
+    const inRoom = Math.abs(x) < PALACE.half && z > PALACE.back && z < PALACE.front && y > PALACE.y - .5 && y < PALACE.y + PALACE.ceiling, enclosed = inHall || inShaft
+    // the hall shows only through its arch, its wells and the shaft; from inside it, most of the city cannot be seen
+    this.hall.group.visible = enclosed || (Math.hypot(x, z + 30) < 210 && (z > HALL.portal.z || y > 14))
+    this.city.group.visible = this.ziggurat.group.visible = !(enclosed && z < -34)
+    this.garden.update(eye, pixels); if (this.hall.group.visible) this.hall.update(time, eye, pixels); this.palace.update(time, eye, pixels)
+    this.gate.update(eye); this.plants.update(eye); this.city.update(eye); this.ziggurat.update(eye); this.landscape.update(time, eye)
+    this.renderer.toneMappingExposure += ((enclosed ? 1.75 : inRoom ? 1.55 : 1.2) - this.renderer.toneMappingExposure) * Math.min(1, dt * 1.6)
   }
 
   render() {
@@ -228,12 +177,14 @@ export class BabylonRealm {
     this.disposed = true
     this.canvas.removeEventListener('webglcontextlost', this.onContextLost, false)
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored, false)
-    this.landscape.dispose()
-    this.garden.dispose()
+    const items = new Set()
+    this.scene.traverse(n => { if (n.geometry) items.add(n.geometry); for (const m of [n.material].flat()) if (m?.isMaterial) items.add(m); if (n.isInstancedMesh) items.add(n) })
+    for (const i of items) i.dispose()
+    this.landscape.dispose(); this.plants.dispose(); this.mats.dispose(); this.sun.light.shadow.dispose()
     this.exit.dispose()
     this.pipeline?.dispose()
     this.sky.dispose()
-    if (this.scene.environment === this.envTarget?.texture) this.scene.environment = null
+    this.scene.environment = null
     this.envTarget?.dispose()
     this.renderer.dispose()
     this.renderer.forceContextLoss()
