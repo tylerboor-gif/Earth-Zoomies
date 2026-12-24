@@ -10,6 +10,8 @@ import { cityShaders } from './shaders.js'
 const EARTH_RADIUS = 6371000
 // Beyond this many metres a tile is drawn whole, since most of it is in view.
 const WHOLE_BEYOND = 900
+// How far awnings, lamps, signs and parked cars are drawn, in metres.
+const FINE_REACH = 260
 const LOCATIONS = { corner: 0, st: 1, size: 2, tint: 3, facing: 4, kind: 5, anchor: 6 }
 
 function picture(context, source) {
@@ -30,6 +32,7 @@ export class StreetLayer {
     // A prepared place paints its own roads on its surveyed ground.
     this.paved = new Cartesian4()
     this.shadowReach = 0
+    this.fineReach = FINE_REACH
     this.clock = performance.now()
   }
 
@@ -63,7 +66,7 @@ export class StreetLayer {
       ({ index, vertexBuffer, componentsPerAttribute, componentDatatype, offsetInBytes, strideInBytes: STRIDE, normalize })
     const { UNSIGNED_BYTE, UNSIGNED_SHORT } = ComponentDatatype
     const vertexArray = new VertexArray({ context, indexBuffer, attributes: [attribute(0, 3, 0), attribute(1, 2, 12), attribute(2, 2, 20),
-      attribute(3, 4, 28, UNSIGNED_BYTE, true), attribute(4, 4, 32, UNSIGNED_BYTE, true), attribute(5, 3, 36, UNSIGNED_BYTE), attribute(6, 2, 40, UNSIGNED_SHORT, true)] })
+      attribute(3, 4, 28, UNSIGNED_BYTE, true), attribute(4, 4, 32, UNSIGNED_BYTE, true), attribute(5, 4, 36, UNSIGNED_BYTE), attribute(6, 2, 40, UNSIGNED_SHORT, true)] })
     this.program ??= ShaderProgram.fromCache({ context, vertexShaderSource: cityShaders[0], fragmentShaderSource: cityShaders[1], attributeLocations: LOCATIONS })
     this.state ??= RenderState.fromCache({ depthTest: { enabled: true }, depthMask: true })
     const span = 2 * Math.PI / 16384
@@ -85,12 +88,17 @@ export class StreetLayer {
       ...this.photos.uniforms(context, lat, lon, degree.east, degree.north),
     }
     const middle = new Cartesian3()
-    draw.whole = command({ count: mesh.indices.length, castShadows: false,
+    draw.whole = command({ count: mesh.coarse, castShadows: false,
       boundingVolume: new BoundingSphere(Cartesian3.fromDegrees(lon, lat, Math.max(0, top) / 2), Math.hypot(tile.wide * .75, Math.max(200, top) / 2)) })
-    draw.blocks = mesh.blocks.map(({ start, count, solid, low, high }) => command({ offset: start, count, castShadows: solid,
-      boundingVolume: new BoundingSphere(
+    draw.fine = []
+    draw.blocks = []
+    for (const { start, count, solid, fine, low, high } of mesh.blocks) {
+      const block = command({ offset: start, count, castShadows: solid || fine, boundingVolume: new BoundingSphere(
         Matrix4.multiplyByPoint(frame, Cartesian3.fromElements((low[0] + high[0]) / 2, (low[1] + high[1]) / 2, (low[2] + high[2]) / 2, middle), new Cartesian3()),
-        Math.hypot(high[0] - low[0], high[1] - low[1], high[2] - low[2]) / 2 + 2) }))
+        Math.hypot(high[0] - low[0], high[1] - low[1], high[2] - low[2]) / 2 + 2) })
+      if (fine) draw.fine.push({ block, low, high })
+      else draw.blocks.push(block)
+    }
     tile.mesh = undefined
   }
 
@@ -119,6 +127,11 @@ export class StreetLayer {
       const away = Math.hypot(Math.max(0, Math.abs(eye.x) - tile.wide / 2), Math.max(0, Math.abs(eye.y) - tile.wide / 2), Math.max(0, eye.z - tile.top))
       if (away > WHOLE_BEYOND) frameState.commandList.push(draw.whole)
       else for (const block of draw.blocks) frameState.commandList.push(block)
+      const spot = [eye.x, eye.y, eye.z]
+      if (away < this.fineReach) for (const { block, low, high } of draw.fine) {
+        const gap = axis => Math.max(0, low[axis] - spot[axis], spot[axis] - high[axis])
+        if (Math.hypot(gap(0), gap(1), gap(2)) < this.fineReach) frameState.commandList.push(block)
+      }
     }
   }
 

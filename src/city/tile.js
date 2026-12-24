@@ -14,6 +14,8 @@ export const GRID_SIZE = 16
 export const STRIDE = 44
 const SOLID_BLOCKS = 4
 const FLAT_BLOCKS = 2
+// Awnings, lamps and parked cars are drawn only near the player, so their blocks are small.
+const FINE_BLOCKS = 10
 const TILES = 2 ** ZOOM
 const EXTENT = 4096
 const MERCATOR_CIRCUMFERENCE = 40075016.6856
@@ -245,12 +247,15 @@ class Mesh {
     this.count = 0
     this.floats = new Float32Array(this.room * STRIDE / 4)
     this.bytes = new Uint8Array(this.floats.buffer)
-    this.indices = []
+    this.coarse = this.indices = []
+    this.fine = []
     this.anchor = [0, 0]
     this.seed = 0
     // How deep to go to be out of sight under the photograph, in metres. Towers never go.
     this.sink = 0
     this.downtown = false
+    // How a city front is built, for the shader. See urban.js.
+    this.family = 0
     this.top = -Infinity
   }
 
@@ -273,12 +278,20 @@ class Mesh {
     bytes[b + 8] = kind
     bytes[b + 9] = flag
     bytes[b + 10] = this.sink
+    bytes[b + 11] = this.family
     bytes[b + 12] = this.anchor[0] & 255
     bytes[b + 13] = this.anchor[0] >> 8
     bytes[b + 14] = this.anchor[1] & 255
     bytes[b + 15] = this.anchor[1] >> 8
     if (z > this.top) this.top = z
     return this.count++
+  }
+
+  /** Everything that `build` adds is small, and drawn only from nearby. */
+  upClose(build) {
+    this.indices = this.fine
+    build()
+    this.indices = this.coarse
   }
 
   point(index) {
@@ -329,21 +342,25 @@ class Mesh {
 
   /**
    * Triangles sorted into square blocks, so that a frame draws only what it shows. First the solid
-   * blocks, which cast shadows, and then the flat ones with the roads.
+   * blocks, which cast shadows, then the flat ones with the roads, and last the fine ones.
    */
   finish(wide) {
-    const { indices, floats, bytes } = this
-    if (!indices.length) return undefined
+    const { coarse, fine, floats, bytes } = this
+    if (!coarse.length) return undefined
     const lists = new Map()
-    for (let i = 0; i < indices.length; i += 3) {
-      const at = indices[i] * STRIDE
-      const flat = bytes[at + 36] >= 30, across = flat ? FLAT_BLOCKS : SOLID_BLOCKS
-      const cell = value => clamp(Math.floor((value / wide + .5) * across), 0, across - 1)
-      const key = (flat ? SOLID_BLOCKS * SOLID_BLOCKS : 0) + cell(floats[at / 4 + 1]) * across + cell(floats[at / 4])
-      if (!lists.has(key)) lists.set(key, [])
-      lists.get(key).push(indices[i], indices[i + 1], indices[i + 2])
+    const sort = (indices, close) => {
+      for (let i = 0; i < indices.length; i += 3) {
+        const at = indices[i] * STRIDE
+        const layer = close ? 2 : bytes[at + 36] >= 30 ? 1 : 0, across = [SOLID_BLOCKS, FLAT_BLOCKS, FINE_BLOCKS][layer]
+        const cell = value => clamp(Math.floor((value / wide + .5) * across), 0, across - 1)
+        const key = layer * 1000 + cell(floats[at / 4 + 1]) * across + cell(floats[at / 4])
+        if (!lists.has(key)) lists.set(key, [])
+        lists.get(key).push(indices[i], indices[i + 1], indices[i + 2])
+      }
     }
-    const sorted = new Uint32Array(indices.length), blocks = []
+    sort(coarse, false)
+    sort(fine, true)
+    const sorted = new Uint32Array(coarse.length + fine.length), blocks = []
     let start = 0
     for (const [key, list] of [...lists].sort(([a], [b]) => a - b)) {
       const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity]
@@ -355,10 +372,10 @@ class Mesh {
         }
       }
       sorted.set(list, start)
-      blocks.push({ start, count: list.length, solid: key < SOLID_BLOCKS * SOLID_BLOCKS, low, high })
+      blocks.push({ start, count: list.length, solid: key < 1000, fine: key >= 2000, low, high })
       start += list.length
     }
-    return { vertices: floats.slice(0, this.count * STRIDE / 4), indices: sorted, blocks }
+    return { vertices: floats.slice(0, this.count * STRIDE / 4), indices: sorted, blocks, coarse: coarse.length }
   }
 }
 

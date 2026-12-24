@@ -8,7 +8,7 @@ in vec2 st;
 in vec2 size;
 in vec4 tint;
 in vec4 facing;
-in vec3 kind;
+in vec4 kind;
 in vec2 anchor;
 uniform vec4 u_ground;
 uniform vec4 u_paved;
