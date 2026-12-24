@@ -28,9 +28,9 @@ export const HALL = Object.freeze({
   nave: { half: 7, spring: 5.5 }, aisle: { x: 15.75, half: 4.75, spring: 5.5 },
   wall: 1.2, walls: [-9, -20, -31, -42, -53, -64, -82],           // half thickness and middles of the cross walls
   pool: { half: 3.2, z0: -60, z1: -12, level: .55 },               // sunk into the floor of the nave
-  basin: { half: 6, z0: -80, z1: -67, level: .7 },                 // under the shaft
+  basin: { half: 6, z0: -77.6, z1: -67, level: .7 },                 // under the shaft
 })
-export const SHAFT = Object.freeze({ half: 7, z0: -80, z1: -66 })
+export const SHAFT = Object.freeze({ half: 7, z0: -76.6, z1: -66 })
 /** Wells of light over the aisles, open to the lowest terrace. */
 export const WELLS = Object.freeze([-1, 1].flatMap(s => [[-7.4, -.6], [-18.4, -10.4]].map(([z0, z1]) => ({ x: s * 15.75, half: 4.2, z0, z1 }))))
 

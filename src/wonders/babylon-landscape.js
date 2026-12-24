@@ -49,7 +49,7 @@ export function createBabylonLandscape(scene, mats, { low = false } = {}) {
   const group = new THREE.Group(); group.name = 'Euphrates plain'; scene.add(group)
   const r = randomFrom(2262), T = babylonTerrain, birds = createSoaringBirds(low), boats = createRiverBoats(group, low), sets = []
   group.add(terrain(mats.ground), waters(mats.river), birds)
-  const textures = [bladeTexture({ tips: true, hue: 78, light: 34, saturation: 30 }), bladeTexture({ hue: 56, saturation: 36, light: 38, count: 120, seed: 8 }), bladeTexture({ hue: 70, saturation: 24, light: 36, count: 60, seed: 9 })]
+  const textures = [bladeTexture({ tips: true, hue: 78, light: 34, saturation: 30 }), bladeTexture({ hue: 62, saturation: 30, light: 40, count: 120, seed: 8 }), bladeTexture({ hue: 70, saturation: 24, light: 36, count: 60, seed: 9 })]
   const leaves = textures.map(t => foliageMaterial(t, { through: .8 })), many = low ? .3 : 1, reach = low ? .5 : 1
   const reeds = [], barley = [], scrub = [], stones = []
   for (let i = 0; i < 3600 * many; i++) { const z = (r() - .5) * 1000, side = r() < .5 ? -1 : 1, x = riverCenter(z) + side * (riverWidth(z) * .5 + 1.5 + r() ** 1.5 * 7), s = .7 + r() * .7; if (noise(x / 20, z / 20) > .36) reeds.push([x, Math.max(-.8, T(x, z)) - .2, z, s, s, s, r() * TAU]) }
@@ -59,7 +59,7 @@ export function createBabylonLandscape(scene, mats, { low = false } = {}) {
   for (let i = 0; i < 2600 * many; i++) { const x = -200 + r() * 620, z = -480 + r() * 900, out = outsideCity(x, z), s = .35 + r() * .5; if (Math.abs(x) < 20 || (Math.abs(x) < 92 && z > -146 && z < 62) || fromRiver(x, z) < 6 || (out > 24 && out < 52)) continue; (r() < .82 ? scrub : stones).push(r() < 2 ? [x, T(x, z) - .08, z, s, s * .7, s, r() * TAU] : 0) }
   const lod = (levels, m, rows, name, tints) => sets.push(scatterByDistance(group, levels.map(l => ({ ...l, within: l.within && l.within * reach })), m, rows, { name, shadow: false, tints }))
   lod([{ geometry: tuft(2.2, 3.2, 6), within: 90 }, { geometry: tuft(2.6, 3.2, 2), within: 420 }], leaves[0], reeds, 'Papyrus and reeds')
-  lod([{ geometry: standing(26), within: 70 }, { geometry: standing(10, 1.6), within: 300 }], leaves[1], barley, 'Barley', ['#ffffff', '#f4ecc8', '#eceab8'])
+  lod([{ geometry: standing(26), within: 70 }, { geometry: standing(10, 1.6), within: 300 }], leaves[1], barley, 'Barley', ['#f2f4d8', '#e6e8b8', '#d6e0a4'])
   lod([{ geometry: tuft(1.6, 1, 4, 7), within: 80 }, { geometry: tuft(1.8, 1, 2, 7), within: 180 }], leaves[2], scrub, 'Scrub')
   group.add(scatter(rock(5, 1), mats.trim, stones.map(([x, y, z, s, , , a]) => [x, y, z, s * .5, s * .4, s * .5, a]), { name: 'Stones', shadow: false }))
 

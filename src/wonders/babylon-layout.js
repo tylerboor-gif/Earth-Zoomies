@@ -116,6 +116,8 @@ function addPalace() {
   for (const [a, b] of [[front - thick, front], [back, back + thick]]) archWall(-half, half, a, b, y, y + height, 0, D.half, y + D.spring)
   for (const s of [-1, 1]) { slab(s > 0 ? half - thick : -half, s > 0 ? half : -half + thick, back, front, y, y + height); slab(s * tower.x - tower.half, s * tower.x + tower.half, front - tower.deep + .8, front + tower.deep, y, y + tower.height) }
   slab(-half, half, back, front, y + ceiling, y + height + .3)
+  // the open door leaves stand into the room
+  for (const s of [-1, 1]) for (const z of [front - thick - 4.4, back + thick]) slab(s * (D.half - .25) - .25, s * (D.half - .25) + .25, z, z + 4.4, y, y + 7.2)
   slab(-6, 6, front - thick, front + 1.4, y + ceiling, y + crown)
   slab(throne.x - 3.4, throne.x + 2.6, throne.z - 4, throne.z + 4, y, y + 1.2); slab(throne.x - 2.4, throne.x - .2, throne.z - 1.5, throne.z + 1.5, y + 1.2, y + 5)
 }

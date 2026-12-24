@@ -102,7 +102,7 @@ const INDOOR = `
     if (p.y > ${f(PALACE.y - .2)}) return 1.;
     vec3 a = p + sun * max(0., 15. - p.y) / sun.y, c = p + sun * max(0., 45. - p.y) / sun.y; float open = 0.;
     ${WELLS.map(w => `open += step(abs(a.x - ${f(w.x)}), ${f(w.half)}) * step(abs(a.z - ${f((w.z0 + w.z1) / 2)}), ${f((w.z1 - w.z0) / 2)});`).join('\n    ')}
-    open += step(abs(c.x), 7.) * step(abs(c.z - ${f((SHAFT.z0 + SHAFT.z1) / 2)}), 7.);
+    open += step(abs(c.x), 7.) * step(abs(c.z - ${f((SHAFT.z0 + SHAFT.z1) / 2)}), ${f((SHAFT.z1 - SHAFT.z0) / 2)});
     vec3 d = p + sun * max(0., ${f(HALL.portal.z)} - p.z) / sun.z; open += step(abs(d.x), ${f(HALL.portal.half)}) * step(length(vec2(d.x, max(0., d.y - ${f(HALL.portal.spring)}))), ${f(HALL.portal.half)}) * step(p.z, ${f(HALL.portal.z)});
     return min(open, 1.);
   }`
@@ -149,7 +149,7 @@ export function createBabylonMaterials(maxAnisotropy = 8, clock = { value: 0 }, 
   const tinted = m => { m.vertexColors = true; return m }
   const mats = {
     brick: stoneMaterial(brick, { plain: true, ...wall }),
-    brickFar: tinted(stoneMaterial(brick, { plain: true, tile: 4.2, tint: '#ecdfc6', saturation: .36, normal: 1.4, dust: .4, dustColor: '#b79c74', macro: .42, lowDust: .3 })),
+    brickFar: tinted(stoneMaterial(brick, { plain: true, tile: 2.9, tint: '#ecdfc6', saturation: .36, normal: 1.4, dust: .4, dustColor: '#b79c74', macro: .42, lowDust: .3 })),
     glazed: stoneMaterial(glazed, { ...glaze, tint: '#1f3b80' }),
     enamel: tinted(stoneMaterial(glazed, { ...glaze, tile: 3.2 })),
     trim: stoneMaterial(limestone, { tile: 3.4, tint: '#ead9ba', saturation: .6, normal: .7, dust: .2, macro: .26 }),
@@ -157,7 +157,7 @@ export function createBabylonMaterials(maxAnisotropy = 8, clock = { value: 0 }, 
     steps: stoneMaterial(limestone, { blocks: true, tile: 3.4, tint: '#e6d5b6', saturation: .6, normal: .8, chip: .06, dust: .2, macro: .28 }),
     soil: stoneMaterial(earth, { tile: 3, tint: '#6b553b', saturation: .8, normal: 1.4, dust: 0 }),
     plaster: tinted(stoneMaterial(plaster, { tile: 4, tint: '#f4e8d0', saturation: .42, normal: .8, dust: .2, dustColor: '#c2ab84', macro: .34, lowDust: .22 })),
-    ground: stoneMaterial(earth, { tile: 7, tint: '#d8bf96', saturation: .55, normal: .9, dust: .16, dustColor: '#b0946a', macro: .26, greenColor: '#6a7f30', blend: { set: sand, tile: 11, tint: '#c4b594' } }),
+    ground: stoneMaterial(earth, { tile: 7, tint: '#d8bf96', saturation: .55, normal: .9, dust: .16, dustColor: '#b0946a', macro: .26, greenColor: '#6a7f30', blend: { set: sand, tile: 11, tint: '#bfb68a' } }),
     frieze: new THREE.MeshStandardMaterial({ map: frieze, roughness: .32 }),
     dark: new THREE.MeshStandardMaterial({ color: '#2a1d12', roughness: 1 }),
     timber: tinted(new THREE.MeshStandardMaterial({ color: '#6b4a2e', normalMap: bark.normalMap, roughness: .8 })),

@@ -29,7 +29,8 @@ export function createBabylonPalace(scene, mats, { low = false } = {}) {
       for (const q of [-1, 1]) parts.box(m, q > 0 ? rr : -rr - w, q > 0 ? rr + w : -rr, Y, D.spring, s > 0 ? z1 : z0 - d, s > 0 ? z1 + d : z0, 0, tint)
     }
     for (let i = 0; i <= 14; i++) { const a = i / 14 * Math.PI, R = D.half + .72; rosette(parts, m, Math.cos(a) * R, D.spring + Math.sin(a) * R, s > 0 ? z1 + .26 : z0 - .26, s > 0 ? 0 : Math.PI, .34, i % 2 ? gold : white) }
-    friezeBand(parts, mats.frieze, -X, X, z0, z1, top - 1.6, 1.15, .14, side); courses(parts, m, -X, X, z0, z1, Y + 1.5, side); parts.box(m, -X - .2, X + .2, Y, Y + 1.4, s > 0 ? z1 : z0 - .2, s > 0 ? z1 + .2 : z0, 0, deep)
+    friezeBand(parts, mats.frieze, -X, X, z0, z1, top - 1.6, 1.15, .14, side); 
+    for (const q of [-1, 1]) { const a = q > 0 ? D.half + 1.6 : -X, b = q > 0 ? X : -D.half - 1.6; courses(parts, m, a, b, z0, z1, Y + 1.5, side); parts.box(m, a - .1, b + .1, Y, Y + 1.4, s > 0 ? z1 : z0 - .2, s > 0 ? z1 + .2 : z0, 0, deep) }
     for (const q of [-1, 1]) { doorLeaf(parts, mats, q * (D.half - .25), s > 0 ? z0 - 4.4 : z1, s > 0 ? z0 : z1 + 4.4, Y, 7.2, -q); for (let k = 0; k < 3; k++) herd.add(s > 0 ? 'lion' : 'dragon', q * (15.4 + k * 3), Y + 2.6 + (k % 2 ? 0 : 0), s > 0 ? z1 : z0, side, (s > 0 ? -q : q), k ? .8 : .8) }
   }
   for (const s of [-1, 1]) {

@@ -50,8 +50,6 @@ export function createBabylonHall(scene, mats, clock, { low = false } = {}) {
       const g = archRing(nave.half, .9, .22, 26), q = archRing(aisle.half, .7, .2, 20); if (s < 0) { g.rotateY(Math.PI); q.rotateY(Math.PI) }
       parts.add(b, g.translate(0, nave.spring, z + s * wall))
       for (const o of [-1, 1]) parts.add(b, q.clone().translate(o * aisle.x, aisle.spring, z + s * wall))
-      // blue bands round the middle arch, one glazed course at the springing, a stone foot
-      const ring = archRing(nave.half + .9, .22, .3, 26); if (s < 0) ring.rotateY(Math.PI); parts.add(e, ring.translate(0, nave.spring, z + s * wall), s > 0 ? teal : lapis)
     }
     for (const s of [-1, 1]) {
       const x0 = s > 0 ? nave.half : -aisle.x + aisle.half, x1 = s > 0 ? aisle.x - aisle.half : -nave.half
