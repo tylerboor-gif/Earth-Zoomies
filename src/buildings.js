@@ -12,7 +12,7 @@ const MAX_REQUESTS = 4
 const BODY_HEIGHT = 1.5
 const WALL_CLEARANCE = 0.46
 const ROOF_TOLERANCE = 0.1
-const HEIGHT_GRID = 129
+const HEIGHT_GRID = 257
 const QUALITY = {
   low: { radius: 1, tiles: 5, cache: 9, features: 2200, height: 3000 },
   balanced: { radius: 1, tiles: 9, cache: 13, features: 5500, height: 5000 },

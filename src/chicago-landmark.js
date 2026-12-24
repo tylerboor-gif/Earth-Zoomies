@@ -283,37 +283,10 @@ function plazaDetails() {
     mesh.points.push(...points)
     for (const index of triangles) mesh.triangles.push(index + shift)
   }
-  function tree(east, north, size) {
-    box(trunks, east - 0.13, north - 0.13, -0.35, 0.26, 0.26, 3.7 * size)
-    for (let cluster = 0; cluster < 6; cluster++) {
-      const angle = cluster * tau / 5
-      const radial = cluster === 5 ? 0 : 1.32 * size
-      const middleE = east + Math.cos(angle) * radial
-      const middleN = north + Math.sin(angle) * radial
-      const middleZ = (cluster === 5 ? 5.45 : 4.0 + random() * 0.8) * size
-      const radius = (1.45 + random() * 0.30) * size
-      const points = [middleE, middleN, middleZ - radius]
-      for (let ring = 0; ring < 2; ring++) {
-        for (let segment = 0; segment < 7; segment++) {
-          const angle = (segment + ring * 0.45) * tau / 7
-          const varied = radius * (0.78 + random() * 0.26)
-          points.push(middleE + Math.cos(angle) * varied, middleN + Math.sin(angle) * varied, middleZ + radius * (ring - 0.53))
-        }
-      }
-      points.push(middleE, middleN, middleZ + radius)
-      for (let i = 0; i < 7; i++) {
-        const next = (i + 1) % 7
-        add(foliage[Math.floor(random() * foliage.length)], points, [0, next + 1, i + 1,
-          i + 1, next + 1, i + 8, next + 1, next + 8, i + 8, i + 8, next + 8, 15])
-      }
-    }
-  }
-
   box(stone, -22.0, -28.15, -0.80, 0.50, 68, 0.93)
   box(stone, 40.5, -28.15, -0.80, 0.48, 68, 0.93)
   for (const north of [-28.35, 39.52]) {
     box(stone, -21.5, north, -0.68, 62, 0.48, 0.81)
-    for (let east = -16; east < 40; east += 9.2) tree(east + random(), north + (north < 0 ? -4.1 : 4.15), 0.86 + random() * 0.30)
   }
   for (let step = 0; step < 4; step++) {
     const east = -22.7 - step * 0.55

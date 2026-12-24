@@ -34,7 +34,8 @@ function fromPlace(name = '') {
  * building: { area, long, wide, height, floors, type, subtype, place }
  * setting: { land, homes, neighbours, touching, bigger, typical }
  *   land: mapped land use, neighbours: buildings of house size or more within 120 m,
- *   touching: shares walls, bigger: metres to the nearest larger building, typical: median area nearby.
+ *   touching: shares walls, bigger: metres to the nearest larger building, typical: median area nearby,
+ *   core: among the towers of a city centre.
  */
 export function identify(building, setting) {
   const { area, long, wide, floors } = building
@@ -45,6 +46,8 @@ export function identify(building, setting) {
   // A tag can be sloppy, but size can only overrule it when the tag is impossible.
   if (tagged === 'house' && (tall > 22 || area > 2200)) return 'apartments'
   if (tagged === 'office' && tall > 60) return 'tower'
+  // Nobody has a clapboard house or a garden shed between skyscrapers.
+  if (setting.core && ['house', 'garage', 'shed', 'barn'].includes(tagged)) return area < 420 && tagged === 'house' ? 'rowhouse' : 'pavilion'
   if (tagged) return tagged
   if (/colosse|coliseum|amphithea|arena d|anfiteat/i.test(building.name ?? '')) return 'arcade'
   if (/rockefeller|empire state|chrysler building/i.test(building.name ?? '')) return 'deco'
@@ -54,7 +57,9 @@ export function identify(building, setting) {
   const residential = building.subtype === 'residential' || building.type === 'residential' || setting.land === 'residential'
   const business = ['commercial', 'retail', 'industrial'].includes(setting.land) || building.subtype === 'commercial'
   const rural = setting.neighbours < 7
-  if (area < 14) return 'shed'
+  const open = setting.land === 'park' && !rural
+  if (area < 14) return setting.core || open ? 'kiosk' : 'shed'
+  if ((setting.core || open) && area < 62 && tall < 6) return 'kiosk'
   if (area < 62 && setting.bigger < 45 && tall < 6) return area < 24 ? 'shed' : 'garage'
   const place = area > 90 && !(residential && area < 420) ? fromPlace(building.place) : undefined
   if (place) return place === 'shop' && tall > 16 ? (residential ? 'apartments' : 'office') : place
@@ -63,6 +68,9 @@ export function identify(building, setting) {
     if (building.subtype === 'commercial' || setting.land === 'commercial') return 'office'
     return tall > 45 && !residential ? 'office' : 'apartments'
   }
+  // Cafes, ticket halls and park buildings, and low shops at the foot of the towers.
+  if (open && area < 2600) return 'pavilion'
+  if (setting.core && !(setting.touching && residential)) return setting.touching || business || area > 260 ? 'shop' : 'pavilion'
   if (setting.touching && area < 420) return area < 160 || residential ? 'rowhouse' : 'apartments'
   // A long ranch house or one with wings is still a house.
   if (rural && !business) {
@@ -140,6 +148,8 @@ export function dress(kind, style, seed, building = {}) {
     apartments: { ...plain, wall: 6, colour: style === 'america' || style === 'britain' ? pick(BRICK.concat(palette('c4b49a b8a890 a89888')), seed) : pick(palette('dccfb4 d6c6a6 e2d8c4 cbbfa8 c9b89a ddd6c8'), seed),
       ...(style === 'europe' || style === 'mediterranean' ? { roof: style === 'europe' ? 22 : 21, roofColour: style === 'europe' ? pick(palette('5f666c 6a7076 7d5142 565c62'), seed) : pick(TILE, seed), shape: 'mansard' } : {}) },
     shop: { ...plain, wall: 7, colour: pick(palette('c9bda6 b39a80 d6d0c2 9c6048 a8a49a bfae92'), seed), floor: 4.2 },
+    pavilion: { ...plain, wall: 7, colour: pick(palette('cfc8b8 b9b4a8 d8d4ca a8a296 c2b49c'), seed), floor: 4.2 },
+    kiosk: { ...plain, wall: 15, colour: pick(palette('5c6660 6e6a62 4a5458 8a8478'), seed), floor: 3 },
     office: { ...plain, wall: 8, colour: pick(palette('b8b2a6 a59f94 c4bcae 8e8a84 9aa2a6 b7a68e'), seed), floor: 3.7 },
     tower: { ...plain, wall: seed * 19 % 1 < .5 ? 9 : 8, colour: pick(palette('8a9aa6 a8a294 b9b0a0 6f8290 c2b8a4 7a8a8e 9a8a78'), seed), floor: 3.7 },
     // Stone piers that run from the street to the sky, as New York built between the wars.
@@ -153,6 +163,7 @@ export function dress(kind, style, seed, building = {}) {
     canopy: { ...plain, wall: 15, colour: hex('c8c6c0') },
     silo: { wall: 10, colour: hex('bfc3c4'), roof: 22, roofColour: hex('a4a8aa'), shape: 'cone', pitch: .5, eave: .1, floor: 9 },
   }
+  if (building.core && kind === 'rowhouse') return { ...made.rowhouse, wall: 2, colour: pick(BRICK, seed), shape: 'flat', roof: 23, roofColour: plain.roofColour }
   if (old && (kind === 'tower' || kind === 'office' && building.height > 45)) return made.deco
   if (kind === 'apartments' && building.height > 32) return { ...made.apartments, colour: lofty, shape: 'flat', roof: 23, roofColour: plain.roofColour }
   return made[kind] ?? home
@@ -162,5 +173,5 @@ export function dress(kind, style, seed, building = {}) {
 export function usualHeight(kind, area, seed) {
   const storeys = { house: area > 190 && seed < .35 || area < 95 ? 1.75 : seed < .55 ? 1 : 2, rowhouse: 2 + Math.round(seed), apartments: 3 + Math.round(seed * 3), office: 3 + Math.round(seed * 3), tower: 22 }[kind]
   if (storeys) return storeys * 2.9 + (kind === 'house' ? 2 : .6)
-  return { garage: 3.6, shed: 2.6, barn: 6 + Math.min(5, area / 200), warehouse: 8, shop: 5.4, civic: 7.5, church: 11, parking: 9, greenhouse: 4, canopy: 4.5, silo: 14 }[kind] ?? 6
+  return { pavilion: 5, kiosk: 3, garage: 3.6, shed: 2.6, barn: 6 + Math.min(5, area / 200), warehouse: 8, shop: 5.4, civic: 7.5, church: 11, parking: 9, greenhouse: 4, canopy: 4.5, silo: 14 }[kind] ?? 6
 }
