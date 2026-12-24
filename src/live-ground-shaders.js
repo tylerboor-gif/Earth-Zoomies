@@ -155,7 +155,7 @@ void main() {
         vec3 clumps = texture(u_grainMap, v_place.xy / 4.7).rgb;
         growing *= mix(1.0, mix(grains * (.82 + clumps.r * .36), blades * (.86 + clumps.b * .28), lush), touch);
         // The air between the camera and the ground washed the picture out. Close by there is none.
-        growing *= mix(vec3(1.0), mix(vec3(.91, .84, .72), vec3(.80, .87, .54), lush), touch);
+        growing *= mix(vec3(1.0), mix(vec3(.91, .84, .72), vec3(.82, .85, .66), lush), touch);
         laid *= mix(vec3(1.0), vec3(.84, .81, .76), touch);
         // Clover, moss and straw between the blades.
         growing *= mix(vec3(1.0), mix(vec3(1.10, 1.0, .86), vec3(.92, 1.03, .96), smoothstep(.35, .65, clumps.g)), touch * .8);

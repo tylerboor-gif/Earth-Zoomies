@@ -1,4 +1,5 @@
 import { Cartesian3, Credit, Math as CesiumMath } from 'cesium'
+import { largestBlock } from './city/blocks.js'
 import { GRID_SIZE, ZOOM, contains, fromTilePosition, gridIndex } from './city/tile.js'
 import { HOME_MATERIALS, StreetLayer } from './city/layer.js'
 
@@ -560,21 +561,22 @@ export class CityBuildings {
     return best
   }
 
-  /** The block of streets that is fully drawn, in degrees, or undefined while some are still missing. */
+  /**
+   * The largest block of streets around the player that is fully drawn, in degrees. One tile that is
+   * late or failed must not bring back the plain blocks on top of all the others.
+   */
   get drawnArea() {
     if (!this.layer.show || !this.wanted.size) return undefined
-    let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity
-    for (const key of this.wanted) {
-      const tile = this.tiles.get(key)
-      if (!tile?.ready || tile.mesh && !tile.former) return undefined
-      left = Math.min(left, tile.x)
-      right = Math.max(right, tile.x + 1)
-      top = Math.min(top, tile.y)
-      bottom = Math.max(bottom, tile.y + 1)
+    const wanted = [...this.wanted].map(key => key.split('/').map(Number))
+    const drawn = (x, y) => {
+      const tile = this.tiles.get(`${x}/${y}`)
+      return this.wanted.has(`${x}/${y}`) && tile?.ready && !(tile.mesh && !tile.former)
     }
+    const block = largestBlock(wanted, drawn)
+    if (!block) return undefined
+    const { left, right, top, bottom } = block
     const corner = (x, y) => fromTilePosition({ x: 0, y: 0, extent: 1 }, x, y)
-    // At the date line the two sides are not one rectangle, so keep the plain blocks there.
-    return right - left > 8 ? undefined : { west: corner(left, 0).lon, east: right === TILES ? 180 : corner(right, 0).lon, north: corner(0, top).lat, south: corner(0, bottom).lat }
+    return { west: corner(left, 0).lon, east: right === TILES ? 180 : corner(right, 0).lon, north: corner(0, top).lat, south: corner(0, bottom).lat }
   }
 
   getReadyTiles() {
