@@ -10,6 +10,7 @@ const MERCATOR_CIRCUMFERENCE = 40075016.6856
 const STREAM_INTERVAL = 160
 const WORKER_REST = 12000
 const YARD_TILES = 24
+const BUILDERS = globalThis.navigator?.hardwareConcurrency >= 4 ? 2 : 1
 const MAX_REQUESTS = 4
 const BODY_HEIGHT = 1.5
 const WALL_CLEARANCE = 0.46
@@ -18,9 +19,9 @@ const ROOF_TOLERANCE = 0.1
 const HEIGHT_CELLS = 128
 const HEIGHT_GRID = HEIGHT_CELLS + 2
 const QUALITY = {
-  low: { radius: 1, tiles: 5, cache: 9, features: 2200, height: 3000 },
-  balanced: { radius: 1, tiles: 9, cache: 13, features: 5500, height: 5000 },
-  high: { radius: 2, tiles: 21, cache: 28, features: 9000, height: 6500 },
+  low: { radius: 1, tiles: 5, cache: 9, features: 2200, height: 3000, fine: 130 },
+  balanced: { radius: 1, tiles: 9, cache: 13, features: 5500, height: 5000, fine: 260 },
+  high: { radius: 2, tiles: 21, cache: 28, features: 9000, height: 6500, fine: 360 },
 }
 const SUN = new Cartesian3(Math.sin(CesiumMath.toRadians(248)) * Math.cos(CesiumMath.toRadians(34)),
   Math.cos(CesiumMath.toRadians(248)) * Math.cos(CesiumMath.toRadians(34)), Math.sin(CesiumMath.toRadians(34)))
@@ -135,7 +136,7 @@ export class CityBuildings {
     this.wanted = new Set()
     this.pending = 0
     this.nextUpdate = 0
-    this.jobs = new Map()
+    this.builders = []
     this.nextJob = 0
     // The real drives of homes whose yards have been read from the photograph.
     this.yards = {}
@@ -145,6 +146,8 @@ export class CityBuildings {
     const config = QUALITY[value] ?? QUALITY.balanced
     if (config === this.config) return
     this.config = config
+    this.layer.fineReach = config.fine
+    this.layer.detail = value === 'low' ? 0 : 1
     // Rebuild tiles only when the user changes the graphics profile.
     for (const tile of this.tiles.values()) this.remove(tile)
     this.nextUpdate = 0
@@ -259,6 +262,8 @@ export class CityBuildings {
 
   /** Hand the heights and the map to the worker, which sends back walls, roofs and roads. */
   async placeTile(tile, streets, sample, again = false) {
+    // The time limit is for the network. A tile that waits its turn to be built must not be dropped.
+    clearTimeout(tile.timeout)
     tile.source = { streets, sample }
     const grid = new Float32Array(HEIGHT_GRID * HEIGHT_GRID)
     for (let j = 0; j < HEIGHT_GRID; j++) for (let i = 0; i < HEIGHT_GRID; i++) grid[j * HEIGHT_GRID + i] = sample((i - .5) / HEIGHT_CELLS, (j - .5) / HEIGHT_CELLS)
@@ -332,34 +337,38 @@ export class CityBuildings {
   }
 
   compose(job) {
-    this.worker ??= this.startWorker()
+    // Two builders side by side, so that a dense city stands as soon as a plain one used to.
+    let builder = this.builders.reduce((a, b) => a && a.jobs.size <= b.jobs.size ? a : b, undefined)
+    if (!builder || builder.jobs.size && this.builders.length < BUILDERS) this.builders.push(builder = this.startWorker())
     const id = this.nextJob++
     return new Promise((resolve, reject) => {
-      this.jobs.set(id, { resolve, reject })
-      this.worker.postMessage({ id, job })
+      builder.jobs.set(id, { resolve, reject })
+      builder.worker.postMessage({ id, job })
     })
   }
 
   startWorker() {
     const worker = new Worker(new URL('./city/worker.js', import.meta.url), { type: 'module' })
+    const builder = { worker, jobs: new Map() }
+    const retire = () => { this.builders = this.builders.filter(other => other !== builder) }
     const settle = (id, action) => {
-      const job = this.jobs.get(id)
-      this.jobs.delete(id)
+      const job = builder.jobs.get(id)
+      builder.jobs.delete(id)
       if (job) action(job)
       // An idle worker keeps the scrap of its last tiles until it stops.
-      clearTimeout(this.workerRest)
-      if (!this.jobs.size) this.workerRest = setTimeout(() => {
-        if (this.jobs.size || this.worker !== worker) return
+      clearTimeout(builder.rest)
+      if (!builder.jobs.size) builder.rest = setTimeout(() => {
+        if (builder.jobs.size) return
         worker.terminate()
-        this.worker = undefined
+        retire()
       }, WORKER_REST)
     }
     worker.onmessage = ({ data: { id, tile, error } }) => settle(id, job => error ? job.reject(new Error(error)) : job.resolve(tile))
     worker.onerror = event => {
-      this.worker = undefined
-      for (const id of [...this.jobs.keys()]) settle(id, job => job.reject(new Error(event.message || 'The street builder stopped.')))
+      retire()
+      for (const id of [...builder.jobs.keys()]) settle(id, job => job.reject(new Error(event.message || 'The street builder stopped.')))
     }
-    return worker
+    return builder
   }
 
   setRendering(render) {
@@ -427,10 +436,9 @@ export class CityBuildings {
       if (this.pending >= MAX_REQUESTS) continue
       if (existing) this.remove(existing)
       const controller = new AbortController()
-      const timeout = setTimeout(() => controller.abort(), 25000)
-      const record = { ...tile, used: now, controller }
+      const record = { ...tile, used: now, controller, timeout: setTimeout(() => controller.abort(), 25000) }
       this.tiles.set(tile.key, record)
-      void this.load(record).finally(() => clearTimeout(timeout))
+      void this.load(record).finally(() => clearTimeout(record.timeout))
     }
     this.rebuildStale(lat, lon, height)
     const cached = [...this.tiles.values()].filter(tile => !this.wanted.has(tile.key)).sort((a, b) => a.used - b.used)
@@ -591,8 +599,10 @@ export class CityBuildings {
     for (const tile of this.tiles.values()) this.remove(tile)
     if (this.layer.show) this.scene.frameState.creditDisplay.removeStaticCredit(this.credit)
     this.scene.primitives.remove(this.layer)
-    clearTimeout(this.workerRest)
-    this.worker?.terminate()
+    for (const { worker, rest } of this.builders) {
+      clearTimeout(rest)
+      worker.terminate()
+    }
   }
 }
 

@@ -107,7 +107,11 @@ export function styleAt(lat, lon) {
 }
 
 const hex = value => [parseInt(value.slice(0, 2), 16), parseInt(value.slice(2, 4), 16), parseInt(value.slice(4), 16)]
-const palette = text => text.split(' ').map(hex)
+const palettes = new Map()
+function palette(text) {
+  if (!palettes.has(text)) palettes.set(text, text.split(' ').map(hex))
+  return palettes.get(text)
+}
 const US_SIDING = palette('e6e4dc dcd7c8 c9c5b8 b9bfc2 9fb0b8 a9b29a d8c9a6 8f9aa0 cfcac4 efece4')
 const BRICK = palette('8e5442 9c6048 7d4a3b a56f56 6f4438')
 const SHINGLE = palette('4a4744 5a5550 3d3f42 6a5f54 55504c 73695f')
@@ -149,8 +153,8 @@ export function dress(kind, style, seed, building = {}) {
     warehouse: { ...plain, wall: 10, colour: pick(palette('c4c6c4 b0b5b8 d2cfc6 9ea8ac bfb6a4 8d99a2'), seed), floor: 5 },
     apartments: { ...plain, wall: 6, colour: style === 'america' || style === 'britain' ? pick(BRICK.concat(palette('c4b49a b8a890 a89888')), seed) : pick(palette('dccfb4 d6c6a6 e2d8c4 cbbfa8 c9b89a ddd6c8'), seed),
       ...(style === 'europe' || style === 'mediterranean' ? { roof: style === 'europe' ? 22 : 21, roofColour: style === 'europe' ? pick(palette('5f666c 6a7076 7d5142 565c62'), seed) : pick(TILE, seed), shape: 'mansard' } : {}) },
-    shop: { ...plain, wall: 7, colour: pick(palette('c9bda6 b39a80 d6d0c2 9c6048 a8a49a bfae92'), seed), floor: 4.2 },
-    pavilion: { ...plain, wall: 7, colour: pick(palette('cfc8b8 b9b4a8 d8d4ca a8a296 c2b49c'), seed), floor: 4.2 },
+    shop: { ...plain, wall: 11, colour: pick(palette('c9bda6 b39a80 d6d0c2 9c6048 a8a49a bfae92'), seed), floor: 4.2 },
+    pavilion: { ...plain, wall: 11, colour: pick(palette('cfc8b8 b9b4a8 d8d4ca a8a296 c2b49c'), seed), floor: 4.2 },
     kiosk: { ...plain, wall: 15, colour: pick(palette('5c6660 6e6a62 4a5458 8a8478'), seed), floor: 3 },
     office: { ...plain, wall: 8, colour: pick(palette('b8b2a6 a59f94 c4bcae 8e8a84 9aa2a6 b7a68e'), seed), floor: 3.7 },
     tower: { ...plain, wall: seed * 19 % 1 < .5 ? 9 : 8, colour: pick(palette('8a9aa6 a8a294 b9b0a0 6f8290 c2b8a4 7a8a8e 9a8a78'), seed), floor: 3.7 },

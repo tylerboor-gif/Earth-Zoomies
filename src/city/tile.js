@@ -7,8 +7,12 @@ import { dress, identify, styleAt, usualHeight } from './identify.js'
 import { addChimney, addDormers, addPipes, addPorch, addSteeple, edgeRoof, roofOver } from './homes-roof.js'
 import { CRAFTSMAN, HOMES, COLONIAL, styleHome, trimOf } from './homes-style.js'
 import { CURVES, eiffelTower, isPyramid, pyramidRoof } from './landmarks.js'
-import { packPatch } from './patches.js'
+import { ROLE } from './facade-shaders.js'
+import { CITY_WALL, cityAt, isUrban, raiseCity, urbanLook } from './urban.js'
+import { addSigns } from './signs.js'
 import { mainAngle, pitchedRoof } from './roofs.js'
+import { furnish, layStreets, streetStyle } from './street-life.js'
+import { packPatch } from './patches.js'
 import { wallOfDrive } from '../yards/driveways.js'
 
 // One street tile: what every building is, its walls and roof, the roads and
@@ -18,6 +22,8 @@ export const GRID_SIZE = 16
 export const STRIDE = 44
 const SOLID_BLOCKS = 4
 const FLAT_BLOCKS = 2
+// Awnings, lamps and parked cars are drawn only near the player, so their blocks are small.
+const FINE_BLOCKS = 10
 const TILES = 2 ** ZOOM
 const EXTENT = 4096
 const MERCATOR_CIRCUMFERENCE = 40075016.6856
@@ -249,12 +255,17 @@ class Mesh {
     this.count = 0
     this.floats = new Float32Array(this.room * STRIDE / 4)
     this.bytes = new Uint8Array(this.floats.buffer)
-    this.indices = []
+    this.coarse = this.indices = []
+    this.fine = []
+    // Triangles spent on fire escapes.
+    this.escapes = 0
     this.anchor = [0, 0]
     this.seed = 0
     // How deep to go to be out of sight under the photograph, in metres. Towers never go.
     this.sink = 0
     this.downtown = false
+    // How a city front is built, for the shader. See urban.js.
+    this.family = 0
     this.top = -Infinity
     this.patches = new Map()
   }
@@ -282,8 +293,15 @@ class Mesh {
       this.bytes = new Uint8Array(floats.buffer)
     }
     const at = this.count * STRIDE / 4
-    this.floats.set([x, y, z, u, v, width, top], at)
-    const { bytes } = this, b = at * 4 + 28
+    const { floats, bytes } = this
+    floats[at] = x
+    floats[at + 1] = y
+    floats[at + 2] = z
+    floats[at + 3] = u
+    floats[at + 4] = v
+    floats[at + 5] = width
+    floats[at + 6] = top
+    const b = at * 4 + 28
     bytes[b] = colour[0]
     bytes[b + 1] = colour[1]
     bytes[b + 2] = colour[2]
@@ -292,12 +310,20 @@ class Mesh {
     bytes[b + 8] = kind
     bytes[b + 9] = flag
     bytes[b + 10] = this.sink
+    bytes[b + 11] = this.family
     bytes[b + 12] = this.anchor[0] & 255
     bytes[b + 13] = this.anchor[0] >> 8
     bytes[b + 14] = this.anchor[1] & 255
     bytes[b + 15] = this.anchor[1] >> 8
     if (z > this.top) this.top = z
     return this.count++
+  }
+
+  /** Everything that `build` adds is small, and drawn only from nearby. */
+  upClose(build) {
+    this.indices = this.fine
+    build()
+    this.indices = this.coarse
   }
 
   point(index) {
@@ -350,36 +376,49 @@ class Mesh {
 
   /**
    * Triangles sorted into square blocks, so that a frame draws only what it shows. First the solid
-   * blocks, which cast shadows, and then the flat ones with the roads.
+   * blocks, which cast shadows, then the flat ones with the roads. Small details get buffers of their
+   * own, so that they reach the graphics card only when the player comes near.
    */
   finish(wide) {
-    const { indices, floats, bytes } = this
-    if (!indices.length) return undefined
-    const lists = new Map()
-    for (let i = 0; i < indices.length; i += 3) {
-      const at = indices[i] * STRIDE
-      const flat = bytes[at + 36] >= 30, across = flat ? FLAT_BLOCKS : SOLID_BLOCKS
-      const cell = value => clamp(Math.floor((value / wide + .5) * across), 0, across - 1)
-      const key = (flat ? SOLID_BLOCKS * SOLID_BLOCKS : 0) + cell(floats[at / 4 + 1]) * across + cell(floats[at / 4])
-      if (!lists.has(key)) lists.set(key, [])
-      lists.get(key).push(indices[i], indices[i + 1], indices[i + 2])
-    }
-    const sorted = new Uint32Array(indices.length), blocks = []
-    let start = 0
-    for (const [key, list] of [...lists].sort(([a], [b]) => a - b)) {
-      const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity]
-      for (const index of list) {
-        for (let k = 0; k < 3; k++) {
-          const value = floats[index * STRIDE / 4 + k]
-          if (value < low[k]) low[k] = value
-          if (value > high[k]) high[k] = value
+    const { coarse, fine, floats, bytes } = this
+    if (!coarse.length) return undefined
+    const pack = (indices, close) => {
+      const lists = new Map()
+      for (let i = 0; i < indices.length; i += 3) {
+        const at = indices[i] * STRIDE
+        const flat = !close && bytes[at + 36] >= 30, across = close ? FINE_BLOCKS : flat ? FLAT_BLOCKS : SOLID_BLOCKS
+        const cell = value => clamp(Math.floor((value / wide + .5) * across), 0, across - 1)
+        const key = (flat ? 1000 : 0) + cell(floats[at / 4 + 1]) * across + cell(floats[at / 4])
+        if (!lists.has(key)) lists.set(key, [])
+        lists.get(key).push(indices[i], indices[i + 1], indices[i + 2])
+      }
+      // Each buffer holds only the corners that it uses.
+      const places = new Int32Array(this.count).fill(-1), sorted = new Uint32Array(indices.length), blocks = []
+      const words = new Uint32Array(floats.buffer), size = STRIDE / 4
+      let start = 0, used = 0
+      for (const [key, list] of [...lists].sort(([a], [b]) => a - b)) {
+        const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity]
+        for (const index of list) {
+          for (let k = 0; k < 3; k++) {
+            const value = floats[index * size + k]
+            if (value < low[k]) low[k] = value
+            if (value > high[k]) high[k] = value
+          }
+        }
+        blocks.push({ start, count: list.length, solid: key < 1000, low, high })
+        for (const index of list) {
+          if (places[index] < 0) places[index] = used++
+          sorted[start++] = places[index]
         }
       }
-      sorted.set(list, start)
-      blocks.push({ start, count: list.length, solid: key < SOLID_BLOCKS * SOLID_BLOCKS, low, high })
-      start += list.length
+      const vertices = new Uint32Array(used * size)
+      for (let i = 0; i < places.length; i++) {
+        if (places[i] < 0) continue
+        for (let k = 0; k < size; k++) vertices[places[i] * size + k] = words[i * size + k]
+      }
+      return { vertices: new Float32Array(vertices.buffer), indices: sorted, blocks }
     }
-    return { vertices: floats.slice(0, this.count * STRIDE / 4), indices: sorted, blocks }
+    return { ...pack(coarse, false), fine: fine.length ? pack(fine, true) : undefined }
   }
 }
 
@@ -390,16 +429,21 @@ class Cells {
   }
 
   put(x, y, item) {
-    const key = `${Math.floor(x / this.size)}/${Math.floor(y / this.size)}`
-    if (!this.cells.has(key)) this.cells.set(key, [])
-    this.cells.get(key).push(item)
+    const key = Math.floor(x / this.size) * 65536 + Math.floor(y / this.size)
+    const cell = this.cells.get(key)
+    if (cell) cell.push(item)
+    else this.cells.set(key, [item])
   }
 
-  * around(x, y, reach) {
-    const { size } = this
+  around(x, y, reach) {
+    const { size, cells } = this, found = []
     for (let j = Math.floor((y - reach) / size); j <= Math.floor((y + reach) / size); j++) {
-      for (let i = Math.floor((x - reach) / size); i <= Math.floor((x + reach) / size); i++) yield* this.cells.get(`${i}/${j}`) ?? []
+      for (let i = Math.floor((x - reach) / size); i <= Math.floor((x + reach) / size); i++) {
+        const cell = cells.get(i * 65536 + j)
+        if (cell) for (const item of cell) found.push(item)
+      }
     }
+    return found
   }
 }
 
@@ -546,7 +590,7 @@ function classify(whole, street, places, lat, lon, surveys) {
     building.centre = [middle.reduce((sum, p) => sum + p[0], 0) / middle.length, middle.reduce((sum, p) => sum + p[1], 0) / middle.length]
     near.put(...building.centre, building)
     for (const [x, y] of middle) {
-      const key = `${Math.round(x / 1.2)}/${Math.round(y / 1.2)}`
+      const key = Math.round(x / 1.2) * 65536 + Math.round(y / 1.2)
       const other = corners.get(key)
       if (other !== undefined && other !== index) building.touching = whole[other].touching = true
       corners.set(key, index)
@@ -632,13 +676,14 @@ function facing({ kind, centre }, ring, roadNear) {
   return { front, outward, road }
 }
 
-function raise(mesh, building, groundAt, roadNear, toUnits) {
+function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   const { metres, kind, seed, centre } = building
   const [ring] = metres
   const homely = HOMES.includes(kind)
   const look = homely ? styleHome(dress(kind, building.style, seed, building), building, mesh.where) : dress(kind, building.style, seed, building)
   const era = (look.era ?? 0) * 32, trim = homely ? trimOf(look.era, seed) : [226, 223, 214]
-  const colour = building.paint ?? look.colour
+  const urban = isUrban(building) ? urbanLook(building, town.city) : undefined
+  const colour = urban?.colour ?? building.paint ?? look.colour
   const pyramid = metres.length === 1 && isPyramid(building)
   const roofColour = pyramid ? [191, 166, 124] : building.cap ?? look.roofColour
   mesh.anchor = [Math.round(clamp(building.x / EXTENT, 0, 1) * 65535), Math.round(clamp(building.y / EXTENT, 0, 1) * 65535)]
@@ -650,6 +695,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
     highest = Math.max(highest, z)
   }
   mesh.sink = mesh.downtown || building.parent || building.height > 45 ? 0 : Math.min(255, Math.ceil(building.height + highest - lowest + 7))
+  building.sink = mesh.sink
   const small = ['house', 'rowhouse', 'garage', 'shed'].includes(kind)
   const { front, outward, road } = facing(building, ring, roadNear)
   // The front door is level with the ground outside, as builders do it. On a slope the back of
@@ -659,7 +705,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
   const base = building.base ?? (small ? clamp(atFront + (kind === 'house' || kind === 'rowhouse' ? .22 : .08), highest - 1, highest + .25) : Math.min(highest, lowest + 2.4))
   building.base = base
   const floor = base + building.bottom
-  let shape = look.shape
+  let shape = urban && look.shape === 'mansard' && !urban.mansard ? 'flat' : urban?.mansard ? 'mansard' : look.shape
   if (building.roofShape === 'flat') shape = 'flat'
   else if (['gabled', 'gambrel'].includes(building.roofShape) && shape !== 'cone') shape = 'gable'
   else if (['hipped', 'pyramidal', 'half_hipped'].includes(building.roofShape)) shape = 'hip'
@@ -706,7 +752,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
     }
     const roofs = pitched.planes.map(plane => plane.map(lift))
     if (kind !== 'greenhouse' && !pyramid) edgeRoof(mesh, roofs, ring, { kind, roofKind, colour: roofColour, trim, eave: look.eave, ground: groundAt })
-    const gableWall = look.gable ?? { wall: look.wall, colour }
+    const gableWall = urban ? { wall: CITY_WALL, colour } : look.gable ?? { wall: look.wall, colour }
     for (const gable of pitched.gables) {
       const points = gable.map(lift)
       const [a, b] = points, width = Math.hypot(b[0] - a[0], b[1] - a[1])
@@ -717,7 +763,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
       const along = points.map(p => ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / width)
       const first = Math.min(...along), across = Math.max(...along) - first
       const spot = [middle[0] + normal[0] * sign * .25, middle[1] + normal[1] * sign * .25, eave + .9]
-      const flag = BLANK + era + (homely && roofOver(roofs, spot) ? 8 : 0)
+      const flag = urban ? ROLE.party : BLANK + era + (homely && roofOver(roofs, spot) ? 8 : 0)
       points.forEach((p, i) => mesh.vertex(p, along[i] - first, p[2] - floor, across, wallTop, gableWall.colour, [normal[0] * sign, normal[1] * sign, 0], gableWall.wall, flag))
       mesh.indices.push(start, start + 1, start + 2)
     }
@@ -748,6 +794,10 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
   const garage = drive && (look.garage || building.drive.width > 5)
   const gableEnds = pitched?.gables ?? []
   const foot = building.bottom > 0 ? floor : lowest - 1.2
+  if (urban) {
+    raiseCity(mesh, building, { floor, foot, eave, wallTop, mansard, pitched: Boolean(pitched) }, town)
+    return
+  }
   const parapet = pitched || small || building.parent ? 0 : Math.min(1, .3 + building.height * .03)
   metres.forEach((loop, index) => loop.forEach((a, i) => {
     const b = loop[(i + 1) % loop.length]
@@ -933,7 +983,8 @@ function driveway(mesh, start, normal, nearRoad, groundAt, width, building, sill
   }
 }
 
-function addStreets(layer, mesh, groundAt, toMetres, crowded, american) {
+/** Paths, tracks and steps. The streets themselves are laid by street-life.js. */
+function addStreets(layer, mesh, groundAt, toMetres, crowded, american, laid) {
   mesh.anchor = [0, 0]
   mesh.seed = .5
   mesh.sink = 0
@@ -943,6 +994,7 @@ function addStreets(layer, mesh, groundAt, toMetres, crowded, american) {
     const walking = tags.class === 'path'
     const width = walking ? FOOTPATH_WIDTHS[tags.subclass] : ROAD_WIDTHS[tags.class]
     if (feature.type !== 2 || !Number.isFinite(width) || tags.brunnel === 'tunnel' || tags.indoor || tags.layer < 0) continue
+    if (!walking && tags.class !== 'track' && !['dirt', 'gravel', 'ground', 'unpaved', 'grass'].includes(tags.surface)) continue
     const raised = tags.brunnel === 'bridge'
     const lift = raised ? clamp(Number(tags.layer) * 4.2 || 4.2, 3.6, 14) : .12 + width * .004
     const dirt = tags.class === 'track' || ['dirt', 'gravel', 'ground', 'unpaved', 'grass'].includes(tags.surface)
@@ -950,12 +1002,25 @@ function addStreets(layer, mesh, groundAt, toMetres, crowded, american) {
     const shoulder = crowded && !raised && !dirt && width >= 6 && !['motorway', 'trunk'].includes(tags.class) ? Math.min(2.2, .65 + width * .105) : 0
     const colour = dirt ? [122, 106, 85] : walking ? [150, 146, 136] : [84, 86, 88]
     for (const line of feature.loadGeometry()) {
-      street(mesh, line.map(({ x, y }) => ({ x: x * EXTENT / layer.extent, y: y * EXTENT / layer.extent })), { width, shoulder, lift, raised, colour, role }, groundAt, toMetres)
+      street(mesh, line.map(({ x, y }) => ({ x: x * EXTENT / layer.extent, y: y * EXTENT / layer.extent })), { width, shoulder, lift, raised, colour, role }, groundAt, toMetres, walking && !raised ? laid : undefined)
     }
   }
 }
 
-function street(mesh, line, { width, shoulder, lift, raised, colour, role }, groundAt, toMetres) {
+/** The stretches of a path that are not on a street, each at most 16 m long, as shares of its length. */
+function clearRuns(a, b, distance, onRoad) {
+  const steps = Math.ceil(distance / 1.6), runs = []
+  let from = 0
+  for (let k = 0; k <= steps; k++) {
+    const taken = k === steps || onRoad(...mix2(a, b, (k + .5) / steps))
+    if (!taken && (k + 1 - from) * distance / steps <= 16) continue
+    if (k > from) runs.push([from / steps, k / steps])
+    from = taken ? k + 1 : k
+  }
+  return runs
+}
+
+function street(mesh, line, { width, shoulder, lift, raised, colour, role }, groundAt, toMetres, laid) {
   const half = width / 2 + shoulder
   const points = line.map(({ x, y }) => toMetres(x, y))
   const normals = points.slice(1).map((b, i) => {
@@ -970,22 +1035,23 @@ function street(mesh, line, { width, shoulder, lift, raised, colour, role }, gro
     const a = points[i - 1], b = points[i], normal = normals[i - 1]
     const distance = Math.hypot(b[0] - a[0], b[1] - a[1])
     if (!distance) continue
-    const pieces = Math.ceil(distance / 16)
-    for (let part = 0; part < pieces; part++) {
-      const middleX = line[i - 1].x + (line[i].x - line[i - 1].x) * (part + .5) / pieces
-      const middleY = line[i - 1].y + (line[i].y - line[i - 1].y) * (part + .5) / pieces
+    // Cut a footpath where it meets a street: it stops right at the kerb.
+    const parts = laid ? clearRuns(a, b, distance, laid.onRoad) : Array.from({ length: Math.ceil(distance / 16) }, (_, k) => [k, k + 1].map(value => value / Math.ceil(distance / 16)))
+    for (const [t0, t1] of parts) {
+      const middleX = line[i - 1].x + (line[i].x - line[i - 1].x) * (t0 + t1) / 2
+      const middleY = line[i - 1].y + (line[i].y - line[i - 1].y) * (t0 + t1) / 2
       if (middleX < 0 || middleY < 0 || middleX >= EXTENT || middleY >= EXTENT) continue
-      const p = mix2(a, b, part / pieces), q = mix2(a, b, (part + 1) / pieces)
-      const n0 = part === 0 ? roadJoin(normal, normals[i - 2]) : normal
-      const n1 = part === pieces - 1 ? roadJoin(normal, normals[i]) : normal
-      const s0 = travel + distance * part / pieces, s1 = travel + distance * (part + 1) / pieces
+      const p = mix2(a, b, t0), q = mix2(a, b, t1)
+      const n0 = t0 === 0 ? roadJoin(normal, normals[i - 2]) : normal
+      const n1 = t1 === 1 ? roadJoin(normal, normals[i]) : normal
+      const s0 = travel + distance * t0, s1 = travel + distance * t1
       const level = (x, y, s) => raised ? Math.max(groundAt(x, y) + .3, from + (to - from) * s / total + lift * Math.min(1, 4 * Math.min(s, total - s) / total + .25)) : groundAt(x, y) + lift
       const edge = (point, n, side, s) => {
         const x = point[0] + n.x * half * side, y = point[1] + n.y * half * side
         return [x, y, level(x, y, s)]
       }
       // Maps also trace climbing routes and stairs up cliffs.
-      if (role === 4 && Math.abs(groundAt(...p) - groundAt(...q)) > distance / pieces * .6) continue
+      if (role === 4 && Math.abs(groundAt(...p) - groundAt(...q)) > distance * (t1 - t0) * .6) continue
       const corners = [edge(p, n0, 1, s0), edge(p, n0, -1, s0), edge(q, n1, -1, s1), edge(q, n1, 1, s1)]
       const start = mesh.count
       corners.forEach((corner, k) => mesh.vertex(corner, k === 0 || k === 3 ? -half : half, k < 2 ? s0 : s1, width / 2, shoulder, colour, [0, 0, 1], 30 + role))
@@ -999,6 +1065,18 @@ function street(mesh, line, { width, shoulder, lift, raised, colour, role }, gro
     }
     travel += distance
   }
+}
+
+/** Finds the buildings around a spot in metres, and whether a point of the tile is inside one. */
+function signSpots(buildings) {
+  const cells = new Cells(40)
+  for (const building of buildings) {
+    const seen = building.metres[0], xs = seen.map(p => p[0]), ys = seen.map(p => p[1])
+    for (let i = Math.floor((Math.min(...xs) - 12) / 40); i <= Math.floor((Math.max(...xs) + 12) / 40); i++) {
+      for (let j = Math.floor((Math.min(...ys) - 12) / 40); j <= Math.floor((Math.max(...ys) + 12) / 40); j++) cells.put(i * 40 + 1, j * 40 + 1, building)
+    }
+  }
+  return { near: (x, y) => cells.around(x, y, 0), inside: contains }
 }
 
 /**
@@ -1036,7 +1114,8 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
   // Between towers a flat photograph never looks right, so a downtown stands at any height.
   mesh.where = [lat, lon]
   mesh.downtown = whole.filter(({ height }) => height > 45).length >= 6
-  const solid = []
+  const solid = [], spotted = signSpots(whole)
+  const town = { roadNear, near: spotted.near, city: cityAt(lat, lon) }
   for (const building of whole) {
     const drive = refinements?.yards?.[building.id]
     if (drive) building.drive = { width: drive.width, point: [(drive.lon - lon) * metres.east, (drive.lat - lat) * metres.north] }
@@ -1066,17 +1145,36 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
           // One seed for the whole building keeps its parts in one material.
           seed: building.seed, height: piece.height ?? building.height, area: piece.area })
         if (piece.height <= piece.bottom) continue
-        raise(mesh, piece, groundAt, roadNear, toUnits)
+        if (piece.bottom <= 1) piece.fronts = building.fronts ??= []
+        raise(mesh, piece, groundAt, roadNear, toUnits, town)
         solid.push(piece)
+        if (piece.bottom <= 1) building.floor = piece.floor
+        building.roof = Math.max(building.roof ?? -Infinity, piece.roof)
       }
     } else {
-      if (building.kind === 'canopy') building.bottom = Math.max(building.bottom, building.height - .6)
-      raise(mesh, building, groundAt, roadNear, toUnits)
+      if (building.kind === 'canopy') {
+        // A canopy mapped over a kiosk rests on it instead of cutting through its walls.
+        for (const under of spotted.near(...building.centre)) {
+          if (under.kind !== 'canopy' && under.height < 12 && building.rings[0].some(({ x: px, y: py }) => contains(under, px, py))) building.height = Math.max(building.height, under.height + 1)
+        }
+        building.bottom = Math.max(building.bottom, building.height - .6)
+      }
+      raise(mesh, building, groundAt, roadNear, toUnits, town)
       solid.push(building)
     }
   }
+  const signs = addSigns(mesh, whole, { street, extent: EXTENT, toMetres, roadNear, ...spotted,
+    prepare(building) {
+      mesh.anchor = [building.x, building.y].map(value => Math.round(clamp(value / EXTENT, 0, 1) * 65535))
+      mesh.seed = building.seed
+      mesh.sink = building.sink ?? 0
+    },
+    region: { eastern: lon > 100 && lon < 146 && lat > 18 && lat < 46, british: styleAt(lat, lon) === 'britain' } })
   const american = lon > -135 && lon < -54 && lat > 14 && lat < 70
-  addStreets(street.transportation, mesh, groundAt, toMetres, whole.length > 190, american)
+  const crowded = whole.length > 190, paving = streetStyle(lat, lon, styleAt(lat, lon))
+  const laid = layStreets(mesh, street.transportation, { groundAt, toMetres, extent: EXTENT, wide, buildings: solid, crowded, style: paving })
+  addStreets(street.transportation, mesh, groundAt, toMetres, crowded, american, laid)
+  if (crowded) furnish(mesh, laid, street.poi, { groundAt, toMetres, extent: EXTENT, style: paving })
 
   const suburbBuildings = solid.map(({ key, parent, hasParts, survey, rings, bounds, x: bx, y: by, seed, height, bottom, floor, roof, gable, kind, area }, i) =>
     ({ id: parent || hasParts ? undefined : key, measured: Boolean(survey), rings, bounds, x: bx, y: by, seed, height, bottom, floor, roof, gable, kind, area, color: BUILDING_COLORS[i % BUILDING_COLORS.length] }))
@@ -1097,7 +1195,7 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
   const kinds = {}
   for (const { kind } of whole) kinds[kind] = (kinds[kind] ?? 0) + 1
   return {
-    ...tile, cells, suburbBuildings, kinds, lat, lon, wide, mesh: mesh.finish(wide), patches: mesh.finishPatches(), top: mesh.top,
+    ...tile, signs, cells, suburbBuildings, kinds, lat, lon, wide, mesh: mesh.finish(wide), patches: mesh.finishPatches(), top: mesh.top,
     maxRoof: suburbBuildings.reduce((top, { roof }) => Math.max(top, roof), -Infinity),
     groundGrid: buildGroundGrid(groundUv).grid, groundGridSize: GROUND_GRID_SIZE,
     urbanProfile: { buildingCount: suburbBuildings.length, tallCount: suburbBuildings.filter(({ height }) => height >= 24).length, maxHeight: tallest,
@@ -1117,5 +1215,5 @@ export function onlyChanges(tile, known) {
   tile.suburbBuildings.forEach(({ measured, floor, roof, gable, height, kind }, index) => {
     if (measured) changes.push([index, { measured, floor, roof, gable, height, kind }])
   })
-  return { mesh: tile.mesh, patches: tile.patches, top: tile.top, maxRoof: tile.maxRoof, changes }
+  return { mesh: tile.mesh, patches: tile.patches, signs: tile.signs, top: tile.top, maxRoof: tile.maxRoof, changes }
 }
