@@ -222,7 +222,7 @@ export class RhodesRealm {
     this.sun.update(camera, dt)
     // the eye opens in the hall, which can be seen only from inside or through its door and windows
     const { cella, floor, ceiling } = TEMPLE, inside = Math.abs(eye.x) < cella.half && eye.z > cella.z0 && eye.z < cella.z1 && eye.y > floor - 1 && eye.y < ceiling
-    this.hall.yard.group.visible = inside || Math.hypot(eye.x, eye.y - 30, eye.z - 224) < 330
+    this.hall.yard.group.visible = inside || Math.hypot(eye.x, eye.y - 30, eye.z - 224) < 75 || eye.z < cella.z0 && eye.z > -120 && Math.abs(eye.x) < 9 + (cella.z0 - eye.z) * .55 && eye.y < 90
     this.renderer.toneMappingExposure += ((inside ? 1.55 : 1.05) - this.renderer.toneMappingExposure) * Math.min(1, dt * 1.6)
   }
 

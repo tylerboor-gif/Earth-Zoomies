@@ -98,14 +98,14 @@ function detailMaterial() {
 }
 
 /** Weathered bronze: polished where wind and rain rub it, green where water stands in the folds. */
-function bronzeMaterial({ color, green = .5, roughness = .34, metalness = .95 }) {
+function bronzeMaterial({ color, green = .5, roughness = .34, metalness = .95, open = .28 }) {
   const material = new THREE.MeshStandardMaterial({ color, metalness, roughness, vertexColors: true })
-  return chain(material, `rhodes-bronze${green}`, shader => {
+  return chain(material, `rhodes-bronze${green}${open}`, shader => {
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vAt, vOut;').replace('#include <fog_vertex>', `#include <fog_vertex>\n${WORLD}`)
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
       varying vec3 vAt, vOut; ${STONE_NOISE} float bGreen, bSeam;`)
       .replace('#include <color_fragment>', `
-        float ao = vColor.r; vec3 n = normalize(vOut);
+        float ao = mix(${f(open)}, 1., vColor.r); vec3 n = normalize(vOut);
         float run = sFbm(vec2((vAt.x + vAt.z * .7) * .9, vAt.y * .07)), spot = sFbm(vAt.xy * .9 + vAt.z * .8), fine = sFbm(vAt.xy * 5. + vAt.z * 4.3);
         bGreen = smoothstep(.40, .80, (1. - ao) * .95 + run * .55 + spot * .30 + (fine - .5) * .35 + ${(green - .75).toFixed(2)} - max(n.y, 0.) * .05);
         // the plates he was cast and riveted from, course above course
@@ -128,13 +128,15 @@ export function createRhodesPalette({ quality, maxAnisotropy }) {
   const gold = new THREE.Color().setRGB(1.0, .68, .25)
   const mats = {
     // the island and the works of the harbor
-    ground: stoneMaterial(earth, { tile: 11, tint: '#b09a68', saturation: .8, normal: .9, dust: 0, macro: .34, greenColor: '#6f7440', blend: { set: crag, tile: 15, tint: '#b3a995' } }),
+    ground: stoneMaterial(earth, { tile: 11, tint: '#dcc898', saturation: .6, normal: .9, dust: 0, macro: .34, greenColor: '#7d8544', blend: { set: crag, tile: 15, tint: '#cfc6b2' } }),
     crag: stoneMaterial(crag, { tile: 8, tint: '#b0a692', saturation: .5, normal: 1.4, dust: .25, dustColor: '#8d8355', macro: .34, moss: .25 }),
+    stem: stoneMaterial(crag, { tile: 1.6, tint: '#7d6a54', saturation: .4, normal: 1.6, dust: 0, macro: .4 }),
     dry: stoneMaterial(crag, { tile: 3.6, tint: '#b5aa92', saturation: .5, normal: 1.5, dust: .15, macro: .4, moss: .25 }),
-    pier: stoneMaterial(lime, { blocks: true, tile: 3.6, tint: '#d6c8a9', saturation: .6, normal: 1.1, chip: .11, dust: .16, dustColor: '#a69a80', macro: .36, moss: .14 }),
+    pier: stoneMaterial(lime, { blocks: true, tile: 3.6, tint: '#f0e3c6', saturation: .5, normal: 1.1, chip: .11, dust: .16, dustColor: '#a69a80', macro: .36, moss: .14 }),
+    terrace: stoneMaterial(lime, { blocks: true, marble: .18, tile: 4, tint: '#fff2d8', saturation: .45, normal: .85, chip: .08, dust: .10, dustColor: '#b8a988', macro: .34, moss: .08 }),
     city: stoneMaterial(ashlar, { blocks: true, tile: 3.8, tint: '#cdb890', saturation: .75, normal: 1.1, chip: .10, dust: .14, dustColor: '#a8987a', macro: .38, moss: .12 }),
     cityCore: stoneMaterial(lime, { tile: 4, tint: '#a8987a', saturation: .6, normal: .8, dust: .2, macro: .3 }),
-    paving: stoneMaterial(lime, { blocks: true, tile: 3.8, tint: '#d2c4a4', saturation: .55, normal: .8, chip: .06, dust: .3, dustColor: '#b09f7e', macro: .4 }),
+    paving: stoneMaterial(lime, { blocks: true, tile: 3.8, tint: '#efe0c0', saturation: .45, normal: .75, chip: .06, dust: .3, dustColor: '#c9b48c', macro: .4 }),
     plaster: stoneMaterial(lime_, { tile: 3.1, tint: '#ffffff', saturation: .5, normal: .55, dust: 0, macro: .20 }),
     roof: roofTileMaterial('#a35f42'),
     detail: detailMaterial(),
@@ -150,12 +152,12 @@ export function createRhodesPalette({ quality, maxAnisotropy }) {
     godRobe: new THREE.MeshStandardMaterial({ color: '#c06a2a', metalness: .85, roughness: .42, vertexColors: true }),
     fresco: new THREE.MeshStandardMaterial({ roughness: .9, color: '#d9cdb8' }),
     // the Colossus
-    bronze: bronzeMaterial({ color: '#b5743c', green: .44, roughness: .33 }), curls: bronzeMaterial({ color: '#8f5a2c', green: .52, roughness: .42 }),
-    cloak: bronzeMaterial({ color: '#7d5c38', green: .78, roughness: .46 }), rays: bronzeMaterial({ color: new THREE.Color().setRGB(1, .70, .27), green: .12, roughness: .22 }),
+    bronze: bronzeMaterial({ color: '#8e5c30', green: .60, roughness: .36 }), curls: bronzeMaterial({ color: '#6e4826', green: .62, roughness: .42 }),
+    cloak: bronzeMaterial({ color: '#6a5234', green: .84, roughness: .46 }), rays: bronzeMaterial({ color: new THREE.Color().setRGB(1, .70, .27), green: .10, roughness: .24, open: .72 }),
     relief: stoneMaterial(lime, { vertexAo: true, patina: true, tile: 3, tint: '#a87440', saturation: .5, normal: .4, roughness: .55, dust: 0, macro: .3, metalness: .8 }),
   }
   // vertex colour red strews pale sand and trodden dust over the ground
-  chain(mats.ground, 'sand', shader => { const line = 'alb = mix(alb, field, gField * .9);'; if (!shader.fragmentShader.includes(line)) console.warn('Rhodes: the stone shader has changed'); shader.fragmentShader = shader.fragmentShader.replace(line, line + ' alb = mix(alb, vec3(.70, .60, .43) * (.78 + .44 * mid), smoothstep(.15, .85, vColor.r + (mid - .5) * .35) * .9);') })
+  chain(mats.ground, 'sand', shader => { const line = 'alb = mix(alb, field, gField * .9);'; if (!shader.fragmentShader.includes(line)) console.warn('Rhodes: the stone shader has changed'); shader.fragmentShader = shader.fragmentShader.replace(line, line + ' alb = mix(alb, vec3(.70, .60, .43) * (.78 + .44 * mid), smoothstep(.15, .85, vColor.r + (mid - .5) * .35) * .9); float bushy = smoothstep(60., 200., gFar) * (1. - gRock * .75) * (1. - vColor.r) * smoothstep(3., 9., sPos.y); alb *= 1. - bushy * .15; alb = mix(alb, vec3(.105, .125, .055) * (.7 + .8 * sHash(floor(sPos.xz * .19))), bushy * .92 * smoothstep(.60, .72, sNoise(sPos.xz * .19) * .62 + sNoise(sPos.xz * .41 + 9.) * .30 + (big - .5) * .55 + .06)); alb = mix(alb, vec3(.60, .56, .49) * (.75 + .5 * mid), .55 * smoothstep(.80, .66, gN.y) * smoothstep(90., 260., gFar));') })
   mats.plaster.userData.uniforms.sNormalAmount.value = .55
   for (const m of [mats.marble, mats.carved, mats.hallStone, mats.blue, mats.red, mats.deep, mats.cream, mats.fresco]) firelit(m, flicker, .2)
   firelit(mats.floor, flicker, .8)

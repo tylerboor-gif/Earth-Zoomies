@@ -26,7 +26,7 @@ const together = (...list) => mergeGeometries(list)
 /** Three levels of a crown and its stem. */
 function olive(seed) {
   const { wood, leaves } = leafTree(seed, 'broad', 150), core = heart(new THREE.IcosahedronGeometry(1, 1).scale(1.75, 1.45, 1.75).translate(0, 4.2, 0), seed)
-  return { wood, near: together(leaves, core), mid: together(fewerLeaves(leaves, 5, 1.7), core), far: heart(new THREE.IcosahedronGeometry(1, 1).scale(2.25, 1.75, 2.25).translate(0, 4.2, 0), seed + 3, { shadeLow: .3 }) }
+  return { wood, near: together(leaves, core), mid: together(fewerLeaves(leaves, 5, 1.7), core), far: together(heart(new THREE.IcosahedronGeometry(1, 0).scale(2.3, 1.7, 2.1).translate(-.5, 4, .2), seed + 3, { shadeLow: .3 }), heart(new THREE.IcosahedronGeometry(1, 0).scale(1.7, 1.5, 1.9).translate(.9, 4.5, -.4), seed + 5, { shadeLow: .3 })) }
 }
 function pine(seed) {
   const r = randomFrom(seed), lean = (r() - .5) * 1.2, top = 8.2 + r(), wood = [], cards = [], pads = []
@@ -68,11 +68,11 @@ export function plantTrees(parent, mats, quality, plan) {
   const grove = (list, kinds, material, name, { reach = [62, 230], tints = null } = {}) => kinds.forEach((kind, k) => {
     const mine = rows(list.filter((_, i) => i % kinds.length === k)); if (!mine.length) return
     yard.near([[kind.near, reach[0]], [kind.mid, reach[1]], [kind.far]], material, mine, name, { farShadow: false, tints })
-    yard.near([[kind.wood, reach[1] * .7]], mats.bark, mine, `${name} stems`)
+    yard.near([[kind.wood, reach[1] * .7]], mats.stem, mine, `${name} stems`)
   })
   const vary = ['#ffffff', '#e8eed8', '#fff4dc', '#dfe8d6', '#f4ead2']
   grove(plan.olives, low ? [olive(4)] : [olive(4), olive(9)], silver, 'Olives', { tints: vary }); grove(plan.pines, low ? [pine(5)] : [pine(5), pine(12)], needle, 'Umbrella pines', { tints: vary }); grove(plan.cypresses, [cypress(3)], dark, 'Cypresses', { reach: [55, 210] }); grove(plan.broad, [olive(17)], green, 'Broad trees', { reach: [70, 230], tints: vary })
-  const across = [0, 1].map(k => plan.vines.filter((_, i) => i % 2 === k).map(([x, y, z, s, yaw]) => [x, y, z, 1, s, 1, yaw])); across.forEach((list, k) => yard.near([[vine(k + 2, 34), 80], [vine(k + 2, 0)]], green, list, 'Vines', { farShadow: false, tints: vary }))
+  const across = [0, 1].map(k => plan.vines.filter((_, i) => i % 2 === k).map(([x, y, z, s, yaw]) => [x, y, z, 1, s, 1, yaw])); across.forEach((list, k) => yard.near([[vine(k + 2, 34), 75], [vine(k + 2, 0), 190], [heart(new THREE.IcosahedronGeometry(1, 0).scale(3.7, .62, .5).translate(0, .6, 0), k + 4, { shadeLow: .3 })]], green, list, 'Vines', { farShadow: false, tints: vary }))
   yard.near([[bush(5, 30), 70], [heart(new THREE.IcosahedronGeometry(1, 0).scale(.85, .6, .85).translate(0, .35, 0), 8), 420]], dusty, plan.scrub.map(([x, y, z, s, yaw]) => [x, y, z, s, s, s, yaw]), 'Scrub', { farShadow: false, tints: vary })
   yard.dispose = () => { for (const t of made) t.dispose() }
   return yard

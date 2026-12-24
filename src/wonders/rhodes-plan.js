@@ -1,13 +1,15 @@
 import { gizaNoise as noise } from './giza-layout.js'
 import { randomFrom } from './masonry.js'
 import { HOUSE_KINDS, houseWings } from './rhodes-house.js'
-import { SHEDS, STOA, TERRACE, TERRACED, THEATRE, WALL_PATH, islandHeight as T, smooth, terraced, wildHeight } from './rhodes-layout.js'
+import { RISER, SHEDS, STOA, TERRACE, TERRACED, THEATRE, WALL_PATH, islandHeight as T, smooth, terraced, wildHeight } from './rhodes-layout.js'
 
 // Where every house, tree, vine row and field wall of the island stands. Shared by the scenery and by the
 // walls you bump into. Rhodes was laid out on a grid by Hippodamos, so its streets run straight up the slope.
 
 /** Middles of the streets that climb the town, as distances from the middle axis: [x, from z, to z]. */
-export const STREETS = Object.freeze([[-68, 137, 322], [68, 137, 322], [-96.4, 137, 326], [96.4, 137, 326], [-131, 20, 326], [131, 20, 178], [-166, 46, 322], [166, 48, 176], [-200.6, 142, 304], [200.6, 142, 304]].map(Object.freeze))
+export const STREETS = Object.freeze([[-65.6, 137, 322], [65.6, 137, 322], [-99.7, 137, 326], [99.7, 137, 326], [-134.5, 20, 326], [134.5, 20, 178], [-169.3, 46, 322], [169.3, 48, 176], [-204, 142, 304], [204, 142, 304]].map(Object.freeze))
+/** Level lanes across the town, from terrace to wall: their middles in z. */
+export const LANES = Object.freeze([38.6, 71.4, 104.2, 134.4, 167.6, 200.4, 233.2, 266, 298.8])
 /** Country roads: from the wall and the terrace out to the farms. */
 export const ROADS = Object.freeze([
   [[0, 303], [8, 350], [-34, 420], [-18, 500], [46, 580], [30, 680], [-40, 800]],
@@ -73,30 +75,32 @@ export function cityPlan() {
   const built = (x, z, gap = 9.5) => { for (let i = -1; i <= 1; i++) for (let k = -1; k <= 1; k++) for (const h of cells.get(`${Math.floor(x / 16) + i},${Math.floor(z / 16) + k}`) ?? []) if (Math.hypot(h.x - x, h.z - z) < gap) return true; return false }
   const slope = (x, z, e = 2) => Math.hypot(T(x + e, z) - T(x - e, z), T(x, z + e) - T(x, z - e)) / (2 * e)
 
+  /** Moves a point up or down the slope to the middle of its terrace, clear of the walls. */
+  const onLevel = (x, z) => { const e = 1.5, gx = (wildHeight(x + e, z) - wildHeight(x - e, z)) / (2 * e), gz = (wildHeight(x, z + e) - wildHeight(x, z - e)) / (2 * e), g = gx * gx + gz * gz, w = wildHeight(x, z) / TERRACED, k = g > .004 ? Math.max(-3.5, Math.min(3.5, (Math.floor(w) + .44 - w) * TERRACED / Math.sqrt(g))) / Math.sqrt(g) : 0; return [x + gx * k, z + gz * k] }
   // ---- groves and vineyards on the terraces: whole fields of one kind, not a sprinkling
   const field = (x, z) => noise(x / 74 + 13, z / 74 + 3)
-  for (let gx = -640; gx < 640; gx += 8.4) for (let gz = 96; gz < 880; gz += 8.4) {
-    const x = gx + (r() - .5) * 3.4, z = gz + (r() - .5) * 3.4, y = wildHeight(x, z), f = terraced(x, z, y)
+  for (let gx = -640; gx < 640; gx += 7.4) for (let gz = 96; gz < 880; gz += 7.4) {
+    const [x, z] = onLevel(gx + (r() - .5) * 3.4, gz + (r() - .5) * 3.4), y = wildHeight(x, z), f = terraced(x, z, y)
     if (f < .5 || insideWall(x, z) > -7 || roadDistance(x, z) < 4 || built(x, z)) continue
     const kind = field(x, z)
     if (kind > .50 && kind < .505) continue
-    if (kind < .56) { if (slope(x, z) < .55 && r() < .93) olives.push([x, z, .78 + r() * .5]) }
-    else if (slope(x, z, 3) < .5) {
+    if (kind < .56) { if (r() < .95) olives.push([x, z, .78 + r() * .5]) }
+    else if (slope(x, z, 5) < .75) {
       const e = 9, a = Math.atan2(T(x + e, z) - T(x - e, z), T(x, z + e) - T(x, z - e)) // rows follow the contour
-      for (const off of [-2.8, 0, 2.8]) { const vx = x + Math.sin(a) * off, vz = z + Math.cos(a) * off; if (slope(vx, vz, 2) < .5) vines.push([vx, T(vx, vz) - .05, vz, .9 + r() * .2, a]) }
+      for (const off of slope(x, z, 5) > .4 ? [0] : [-2.8, 0, 2.8]) { const vx = x + Math.sin(a) * off, vz = z + Math.cos(a) * off; vines.push([vx, T(vx, vz) - .05, vz, .9 + r() * .2, a]) }
     }
   }
   // ---- dry walls hold up every terrace: they run where the ground steps from one level to the next
-  const G = 6.5, raw = new Map(), at = (i, k) => { const key = i * 4096 + k; let v = raw.get(key); if (v === undefined) raw.set(key, v = wildHeight(i * G, k * G)); return v }
+  const WALL_AT = RISER - .05, G = 6.5, raw = new Map(), at = (i, k) => { const key = i * 4096 + k; let v = raw.get(key); if (v === undefined) raw.set(key, v = wildHeight(i * G, k * G)); return v }
   for (let i = -98; i < 98; i++) for (let k = 14; k < 135; k++) {
     const q = [at(i, k), at(i + 1, k), at(i + 1, k + 1), at(i, k + 1)], mx = (i + .5) * G, mz = (k + .5) * G, lo = Math.min(...q), hi = Math.max(...q)
     if (hi < 12 || terraced(mx, mz, (lo + hi) / 2) < .62 || insideWall(mx, mz) > -6 || roadDistance(mx, mz) < 4 || built(mx, mz, 11)) continue
-    for (let n = Math.ceil(lo / TERRACED - .86); (n + .86) * TERRACED < hi; n++) {
-      const level = (n + .86) * TERRACED, cut = [], c = [[i, k], [i + 1, k], [i + 1, k + 1], [i, k + 1]]
+    for (let n = Math.ceil(lo / TERRACED - WALL_AT); (n + WALL_AT) * TERRACED < hi; n++) {
+      const level = (n + WALL_AT) * TERRACED, cut = [], c = [[i, k], [i + 1, k], [i + 1, k + 1], [i, k + 1]]
       for (let e = 0; e < 4; e++) { const a = q[e], b = q[(e + 1) % 4]; if ((a < level) !== (b < level)) { const t = (level - a) / (b - a), [ax, az] = c[e], [bx, bz] = c[(e + 1) % 4]; cut.push([(ax + (bx - ax) * t) * G, (az + (bz - az) * t) * G]) } }
       if (cut.length !== 2) continue
       const [[ax, az], [bx, bz]] = cut, length = Math.hypot(bx - ax, bz - az); if (length < .8) continue
-      fieldWalls.push([(ax + bx) / 2, (n + .25) * TERRACED, (az + bz) / 2, length / 6 + .04, .9 + r() * .25, 1, -Math.atan2(bz - az, bx - ax)])
+      fieldWalls.push([(ax + bx) / 2, n * TERRACED, (az + bz) / 2, length / 6 + .05, TERRACED / 2.65 * (1.02 + r() * .10), 1, -Math.atan2(bz - az, bx - ax)])
     }
   }
   // ---- wild trees: umbrella pines on the capes and crests, cypresses in rows and clumps, broad trees in the valley

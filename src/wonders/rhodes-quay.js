@@ -39,13 +39,13 @@ function net() {
   for (let i = 0; i < 9; i++) add(new THREE.SphereGeometry(.08, 5, 4).translate(...hang(i / 8, 1)), C.ochre); return mergeGeometries(parts)
 }
 const crate = () => { const parts = [tinted(box(1, .9, 1, 0, .45, 0), C.wood)]; for (const s of [-1, 1]) for (const y of [.12, .45, .78]) parts.push(tinted(box(1.06, .14, .06, 0, y, s * .5), C.dark), tinted(box(.06, .14, 1.06, s * .5, y, 0), C.dark)); return mergeGeometries(parts) }
-const sack = () => tinted(new THREE.IcosahedronGeometry(.42, 1).scale(1, .62, .75).translate(0, .24, 0), C.cloth)
+const sack = () => tinted(lathe([[0, 0], [.32, .02], [.42, .22], [.37, .48], [.13, .64], [.21, .76], [0, .72]], 9).rotateZ(.12), '#b0966a')
 const coil = () => mergeGeometries([0, .1, .2].map((y, i) => tinted(new THREE.TorusGeometry(.42 - i * .05, .06, 5, 18).rotateX(Math.PI / 2).translate(0, .06 + y, 0), C.rope)))
 
 function stoa(yard, mats, stone) {
   const { x0, x1, z0, z1, wall, top } = STOA, y = HARBOR.quay.top, L = x1 - x0, M = (x0 + x1) / 2, white = yard.of(mats.carved), glass = [], h = top - y
   for (let i = 0; i < 2; i++) stone.wall({ x: M, y: y - .2 + i * .22, z: z0 - 1.3 + i * .45, nx: 0, nz: -1, length: L + 2, height: .42, course: 1, width: 2.4, depth: 2, rough: .01 })
-  const rows = []; for (let x = x0 + 1; x <= x1; x += 4) rows.push([x, y + .05, z0, 1, 1, 1]); yard.many(flutedColumn(.5, h - .05, 16, !yard.low), mats.carved, rows, 'Stoa columns')
+  const rows = []; for (let x = x0 + 1; x <= x1; x += 4) rows.push([x, y + .05, z0, 1, 1, 1]); yard.near([[flutedColumn(.5, h - .05, 16), 55], [flutedColumn(.5, h - .05, 10, false)]], mats.carved, rows, 'Stoa columns')
   white.push(box(L + 1.2, .8, 1.1, M, top + .4, z0), box(L + 2, .35, 2, M, top + 1.35, z0 - .1)); yard.of(mats.blue).push(box(L + 1, .55, .9, M, top + 1.0, z0)); for (let x = x0; x <= x1; x += 2) white.push(box(.55, .56, .2, x, top + 1.0, z0 - .5));
   // the back wall with a shop behind every second gap
   yard.of(mats.plaster).push(box(L, h + 1, z1 - wall, M, y + (h + 1) / 2, (wall + z1) / 2)); yard.of(mats.red, false).push(box(L, 1.5, .1, M, y + .8, wall - .03)); yard.of(mats.cream, false).push(box(L, .14, .16, M, y + 1.6, wall - .04)); yard.of(mats.blue, false).push(box(L, .7, .1, M, top - .7, wall - .03))
@@ -59,12 +59,12 @@ function stoa(yard, mats, stone) {
 function sheds(yard, mats, stone) {
   const { x, step, count, z0, z1, top } = SHEDS, y = HARBOR.quay.top, white = yard.of(mats.carved), mid = (z0 + z1) / 2, posts = []
   for (let i = 0; i <= count; i++) { const at = x + (i - .5) * step; for (const s of [-1, 1]) stone.wall({ x: at + s * .5, y: y - .2, z: mid + .5, nx: s, nz: 0, length: z1 - z0 - 1, height: top - y, course: 1.05, width: 2.4, depth: .6, rough: .02 }); posts.push([at, y, z0 + .3, 1, 1, 1]) }
-  yard.many(flutedColumn(.62, top - y, 16, !yard.low), mats.carved, posts, 'Shed columns')
+  yard.near([[flutedColumn(.62, top - y, 16), 55], [flutedColumn(.62, top - y, 10, false)]], mats.carved, posts, 'Shed columns')
   stone.wall({ x: x + (count - 1) * step / 2, y: y - .2, z: z1, nx: 0, nz: 1, length: count * step, height: top - y + 1, course: 1.05, width: 2.6, depth: .8, rough: .02 }); yard.of(mats.cityCore, false).push(box(count * step - 1, top - y, .3, x + (count - 1) * step / 2, (top + y) / 2, z1 - .8))
   for (let i = 0; i < count; i++) {
-    const at = x + i * step; yard.of(mats.roof).push(tiledRoof(step + .5 - 1.0, z1 - z0 + 2.4, 3.4, at, top + .7, mid, { hip: false })); white.push(box(step + .6, .8, 1.3, at, top + .4, z0 + .2)); yard.of(mats.cityCore).push(box(step, .3, z1 - z0, at, top + .55, mid))
-    const gable = new THREE.ExtrudeGeometry(new THREE.Shape([[-step / 2, 0], [step / 2, 0], [0, 3.2]].map(p => new THREE.Vector2(...p))), { depth: .4, bevelEnabled: false }); yard.of(i % 2 ? mats.blue : mats.red).push(gable.translate(at, top + .8, z0 - .1))
-    yard.of(mats.gilt).push(new THREE.CylinderGeometry(.62, .62, .14, 20).rotateX(Math.PI / 2).translate(at, top + 1.85, z0 - .16))
+    const at = x + i * step; yard.of(mats.roof).push(tiledRoof(step + .5 - 1.0, z1 - z0 + 2.4, 3.4, at, top + .7, mid, { hip: false })); white.push(box(step + .6, .8, 1.3, at, top + .4, z0 + .2), box(step + .6, .22, 2.2, at, top + .72, z0 - 1.0)); yard.of(mats.cityCore).push(box(step, .3, z1 - z0, at, top + .55, mid))
+    const gable = new THREE.ExtrudeGeometry(new THREE.Shape([[-step / 2, 0], [step / 2, 0], [0, 3.2]].map(p => new THREE.Vector2(...p))), { depth: .4, bevelEnabled: false }); yard.of(i % 2 ? mats.blue : mats.red).push(gable.translate(at, top + .75, z0 - 1.95))
+    yard.of(mats.gilt).push(new THREE.CylinderGeometry(.62, .62, .14, 20).rotateX(Math.PI / 2).translate(at, top + 1.95, z0 - 2.0))
     // timber slip with rollers and props under the hull
     const wood = yard.of(mats.timber); for (const s of [-1, 1]) wood.push(box(.4, .4, 28, at + s * 1.1, y + .2, mid)); for (let k = 0; k < 14; k++) wood.push(new THREE.CylinderGeometry(.2, .2, 3.6, 8).rotateZ(Math.PI / 2).translate(at, y + .55, z0 + 3 + k * 2)); for (const s of [-1, 1]) for (let k = 0; k < 5; k++) wood.push(beam([at + s * 3.6, y, z0 + 6 + k * 4.6], [at + s * 1.9, y + 1.9, z0 + 6 + k * 4.6], .12))
   }
@@ -77,12 +77,12 @@ function townsfolk(yard, mats, figures, rows) {
     for (let i = 0; i < p.count; i++) { const t = (p.getY(i) - min.y) / (max.y - min.y), face = p.getZ(i) > .02 && t < .965, k = t > .865 ? (face ? skin : hair) : t < .03 ? skin : wool, ao = .3 + .7 * c.getX(i); rgb.set([k.r * ao, k.g * ao, k.b * ao], i * 3) } out.setAttribute('color', new THREE.BufferAttribute(rgb, 3)); return out
   }
   const looks = [['ancestor', '#e8dcc2'], ['ancestress', '#a9442f'], ['ancestor', '#3f6a86'], ['ancestress', '#d8a24a']]
-  looks.forEach(([name, cloth], k) => { const mine = rows.filter((_, i) => i % looks.length === k); yard.figures(paintOn(figures[name], cloth), material, mine, 'Townsfolk', { within: 26, cells: 34 }) })
+  looks.forEach(([name, cloth], k) => { const mine = rows.filter((_, i) => i % looks.length === k); yard.figures(paintOn(figures[name], cloth), material, mine, 'Townsfolk', { within: 26, cells: yard.low ? 16 : 24 }) })
 }
 
 export function createQuay(parent, mats, quality) {
   const yard = new Yard(parent, 'Quay of Rhodes', quality), stone = new Masonry(71), floor = new Masonry(72), r = randomFrom(733), { quay } = HARBOR, y = quay.top, rows = { jars: [], crates: [], sacks: [], coils: [] }
-  yard.of(mats.cityCore).push(stonePlatform(stone, floor, { left: -quay.half, right: quay.half, back: quay.back, front: quay.front, bottom: -3, top: y, course: 1, width: 2.3, slab: 2.5 }).geometry)
+  yard.of(mats.cityCore).push(stonePlatform(stone, floor, { left: -quay.half, right: quay.half, back: quay.back, front: quay.front, bottom: -3, top: y, course: 1, width: 2.3, slab: 1.75 }).geometry)
   // a darker kerb and mooring posts along the water
   for (let x = -quay.half; x < quay.half - 1; x += 2.6) floor.block(x + 1.3, y + .06, quay.back + .5, 0, -1, 2.55, .5, 1.1)
   const post = lathe([[0, 0], [.34, 0], [.28, .2], [.22, .6], [.38, .8], [.3, .98], [0, 1]], 10); yard.many(post, mats.leaves, Array.from({ length: 24 }, (_, i) => [-126 + i * 11, y + .25, quay.back + 1.1, 1, 1, 1]), 'Mooring posts')
@@ -94,7 +94,7 @@ export function createQuay(parent, mats, quality) {
   for (const [x, z, n, kind] of [[-112, 84, 14, 'jars'], [-98, 85, 8, 'crates'], [-84, 84, 16, 'jars'], [-70, 85, 9, 'sacks'], [-55, 84, 15, 'jars'], [-42, 85, 8, 'crates'], [-30, 83, 6, 'coils'], [-27, 97, 16, 'jars'], [30, 84, 14, 'jars'], [27, 98, 9, 'crates'], [30, 104, 8, 'sacks'], [33, 90, 4, 'coils'], [122, 90, 12, 'crates'], [124, 104, 18, 'jars'], [-124, 98, 10, 'crates'], [-126, 106, 14, 'jars'], [121, 120, 9, 'sacks'], [90, 122, 12, 'jars'], [60, 122, 9, 'crates'], [-14, 122, 8, 'jars']]) heap(x, z, n, kind)
   for (const s of [-1, 1]) for (const [x, z, n, kind] of [[36, 15, 9, 'jars'], [52, 14, 7, 'crates'], [92, 30, 12, 'jars'], [95, 52, 8, 'crates'], [90, 64, 6, 'coils']]) { const at = rows[kind].length; heap(s * x, z, n, kind); for (const row of rows[kind].slice(at)) row[1] += (x > 80 ? HARBOR.arm.top : HARBOR.mole.top) - y }
   yard.near([[handled(), 50], [jar(5)]], mats.trimClay ??= new THREE.MeshStandardMaterial({ color: '#b56f49', roughness: .85 }), rows.jars, 'Amphorae', { tints: ['#ffffff', '#ffd9b8', '#e0b090', '#fff0dc'] })
-  yard.many(crate(), mats.detail, rows.crates, 'Crates'); yard.many(sack(), mats.detail, rows.sacks, 'Sacks'); yard.many(coil(), mats.detail, rows.coils, 'Coils of rope')
+  yard.near([[crate(), 60], [tinted(box(1, .9, 1, 0, .45, 0), C.wood)]], mats.detail, rows.crates, 'Crates'); yard.many(sack(), mats.detail, rows.sacks, 'Sacks'); yard.near([[coil(), 130]], mats.detail, rows.coils, 'Coils of rope')
   yard.many(crane(), mats.detail, [[-22, y, 80.6, 1, 1, 1, 0], [23, y, 80.6, 1, 1, 1, 0], [118, y, 80.6, 1.1, 1.1, 1.1, 0], [90, HARBOR.arm.top, 20, 1, 1, 1, Math.PI / 2], [-90, HARBOR.arm.top, 36, 1, 1, 1, -Math.PI / 2]], 'Cranes')
   yard.many(net(), mats.detail, [[34, y, 95, 1, 1, 1, .5], [98, HARBOR.arm.top, 60, 1, 1, 1, 1.6], [98, HARBOR.arm.top, 44, 1, 1, 1, 1.5], [-97, HARBOR.arm.top, 60, 1, 1, 1, 1.5], [-97, HARBOR.arm.top, 74, 1, 1, 1, 1.7], [126, y, 97, 1, 1, 1, 1.3]], 'Fishing nets')
   yard.masonry(stone, mats.pier, 'Quay walls'); yard.masonry(floor, mats.paving, 'Quay paving', false); yard.finish()

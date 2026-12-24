@@ -23,13 +23,16 @@ const kind = n => { const p = n.geometry.parameters ?? {}; return n.material.isS
 export function createFleet(group, mats, low) {
   const pen = new THREE.Group(), built = createTriremes(pen, mats, false, { sailing: [0, 1, 2].map(sail => ({ mode: 'sea', cx: 0, cz: 0, rx: 1, rz: 1, speed: 0, scale: 1, sail })), moored: [[0, 0], [0, 0], [0, 0]] })
   const skiffs = pen.children.slice(3), o = new THREE.Object3D(), moving = [], still = []
+  // the shared wake shader draws single ships; here it must follow the instances
+  const wake = parts => { for (const p of parts) if (p.material.isShaderMaterial && !p.material.vertexShader.includes('instanceMatrix')) p.material.vertexShader = p.material.vertexShader.replace('modelViewMatrix *', 'modelViewMatrix * instanceMatrix *'); return parts }
   /** One InstancedMesh for each material of a joined ship. */
-  const flock = (parts, count, name) => parts.map(({ geometry, material }) => { const m = new THREE.InstancedMesh(geometry, material, count); m.name = name; m.frustumCulled = false; const solid = !material.isShaderMaterial; m.castShadow = solid && !low; m.receiveShadow = solid; if (!solid) m.userData.skipGtao = true; group.add(m); return m })
+  const flock = (parts, count, name, shadow = !low) => wake(parts).map(({ geometry, material }) => { const m = new THREE.InstancedMesh(geometry, material, count); m.name = name; m.frustumCulled = false; const solid = !material.isShaderMaterial; m.castShadow = solid && shadow; m.receiveShadow = solid; if (!solid) m.userData.skipGtao = true; group.add(m); return m })
   const place = (meshes, i, [x, y, z, s, yaw], pitch = 0, roll = 0) => { o.position.set(x, y, z); o.scale.setScalar(s); o.rotation.set(pitch, yaw, roll, 'YXZ'); o.updateMatrix(); for (const m of meshes) m.setMatrixAt(i, o.matrix) }
 
   // ---- under sail or oars beyond the moles: [middle x, middle z, half width, half depth, speed, phase, size]
   const routes = [[-150, -170, 105, 46, .026, .4, 1.75], [190, -190, 110, 60, -.022, 2.3, 1.85], [60, -420, 260, 80, .012, 1.2, 1.9], [-330, -330, 120, 120, -.018, 4.0, 1.8], [360, -420, 130, 90, .016, 5.2, 1.8], [-120, -640, 300, 90, .010, 3.1, 1.9]].slice(0, low ? 4 : 6)
-  ;[0, 1, 2].forEach(k => { const mine = routes.filter((_, i) => i % 3 === k); if (!mine.length) return; const meshes = flock(joined(built.ships[k], () => true), mine.length, 'Triremes under sail'); mine.forEach((r, i) => moving.push({ meshes, i, r })) })
+  const hulls = flock(joined(built.ships[0], n => kind(n) !== 'sail'), routes.length, 'Triremes under sail', false), cloths = [0, 1, 2].map(k => flock(joined(built.ships[k], n => kind(n) === 'sail'), Math.ceil(routes.length / 3), 'Sails', false))
+  routes.forEach((r, i) => moving.push({ meshes: hulls, i, r }, { meshes: cloths[i % 3], i: Math.floor(i / 3), r }))
   // ---- moored stern to the quay, or along the inner side of the moles
   const berths = [[-78, 60, 0], [-64, 60, .04], [-50, 60, -.03], [-36, 60, .02], [77.5, 24, 1.57 * 0], [-76.5, 24, Math.PI]].map(([x, z, yaw]) => [x, 0, z, 1.65, yaw + Math.PI])
   const tied = flock(joined(built.ships[0], n => !['sail', 'wake', 'oar'].includes(kind(n))), berths.length, 'Moored triremes'); berths.forEach((b, i) => moving.push({ meshes: tied, i, berth: b, phase: i * 1.7 }))

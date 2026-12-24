@@ -14,11 +14,11 @@ import { squareTower } from './rhodes-walls.js'
 export const BEACON = V(9.48, 80.2, -6.5)
 
 // the epigram that was cut into the real one's base (Anthologia Palatina 6.171)
-const LINES = ['ΑΥΤΩ ΣΟΙ ΠΡΟΣ ΟΛΥΜΠΟΝ', 'ΕΜΑΚΥΝΑΝΤΟ ΚΟΛΟΣΣΟΝ', 'ΤΟΝΔΕ ΡΟΔΟΥ ΝΑΕΤΑΙ', 'ΔΩΡΙΔΟΣ ΑΕΛΙΕ']
+const LINES = ['ΑΥΤΩ ΣΟΙ ΠΡΟΣ ΟΛΥΜΠΟΝ ΕΜΑΚΥΝΑΝΤΟ', 'ΚΟΛΟΣΣΟΝ ΤΟΝΔΕ ΡΟΔΟΥ ΝΑΕΤΑΙ', 'ΔΩΡΙΔΟΣ ΑΕΛΙΕ']
 function inscription() {
-  const canvas = document.createElement('canvas'); canvas.width = 1024; canvas.height = 512
-  const c = canvas.getContext('2d'); c.clearRect(0, 0, 1024, 512); c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = '600 74px Georgia, "Times New Roman", serif'
-  LINES.forEach((line, i) => { const y = 82 + i * 116, letters = [...line], step = 38, x0 = 512 - (letters.length - 1) * step / 2; letters.forEach((ch, k) => { c.fillStyle = 'rgba(255,248,230,.55)'; c.fillText(ch, x0 + k * step + 2, y + 3, 44); c.fillStyle = 'rgba(66,32,18,.92)'; c.fillText(ch, x0 + k * step, y, 44) }) })
+  const canvas = document.createElement('canvas'); canvas.width = 2048; canvas.height = 400
+  const c = canvas.getContext('2d'); c.clearRect(0, 0, 2048, 400); c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = '700 92px Georgia, "Times New Roman", serif'
+  LINES.forEach((line, i) => { const y = 70 + i * 130, letters = [...line], step = 60, x0 = 1024 - (letters.length - 1) * step / 2; letters.forEach((ch, k) => { c.fillStyle = 'rgba(255,248,230,.55)'; c.fillText(ch, x0 + k * step + 2, y + 3, 60); c.fillStyle = 'rgba(66,32,18,.92)'; c.fillText(ch, x0 + k * step, y, 60) }) })
   const t = new THREE.CanvasTexture(canvas); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t
 }
 
@@ -43,9 +43,9 @@ export function createColossus(parent, mats, quality) {
       // bronze relief of a battle in a frame, a sun at each end
       bronze.push(box(wide - 3, .22, .32, ...at(0, y1 - .15, .10), yaw), box(wide - 3, .22, .32, ...at(0, y0 + 1.75, .10), yaw)); for (const e of [-1, 1]) bronze.push(box(.22, y1 - y0 - 1.7, .32, ...at(e * (wide / 2 - 1.6), (y1 + y0 + 1.6) / 2, .10), yaw))
       yard.of(mats.bowl).push(box(wide - 3.2, y1 - y0 - 1.75, .1, ...at(0, (y1 + y0 + 1.6) / 2, .02), yaw))
-      const k = (wide - 3.6) / 2 / 4.18; for (const e of [-1, 1]) friezes.push([...at(e * (wide - 3.6) / 4, y0 + 1.92, .02), k, Math.min(k * 1.05, 2.05), 1.9, yaw])
-      if (nz || nx === s) letters.push(new THREE.PlaneGeometry(6.4, 3.2).scale(.5, .5, 1).rotateY(yaw).translate(...at(0, y0 + .82, .03)))
-      for (const e of [-1, 1]) suns.push([...at(e * (wide / 2 - 3.4), y0 + .85, .06), .62, .62, .62, yaw])
+      const k = (wide - 3.6) / 2 / 4.18; for (const e of [-1, 1]) friezes.push([...at(e * (wide - 3.6) / 4 - 1.99 * k, y0 + 1.92, .02), k, Math.min(k * 1.05, 2.05), 1.9, yaw])
+      if (nz || nx === s) letters.push(new THREE.PlaneGeometry(7.4, 1.445).rotateY(yaw).translate(...at(0, y0 + .80, .05)))
+      for (const e of [-1, 1]) suns.push([...at(e * (wide / 2 - 2.6), y0 + .85, .06), .62, .62, .62, yaw])
     }
     // stairs up the back between two cheeks
     for (let i = 0; i < 26; i++) for (let x = 15.5; x < 20.4; x += 2.5) floor.block(s * (x + 1.25), mole.top + (i + .5) * 7 / 26 - .4, H + (26 - i) * .5 - .27, 0, 1, 2.48, 7 / 26 + .8, .56)
@@ -66,11 +66,11 @@ export function createColossus(parent, mats, quality) {
   // ---- fires on tripods
   const flames = [], coals = []
   for (const [i, [x, y, z]] of TRIPODS.entries()) {
-    yard.put(tripod(y - mole.top, .95).rotateY(i).translate(x, mole.top, z), mats.bowl, 'Tripod')
+    yard.of(mats.bowl).push(tripod(y - mole.top, .95).rotateY(i).translate(x, mole.top, z))
     for (let k = 0; k < 9; k++) coals.push(new THREE.DodecahedronGeometry(.24).translate(x + Math.cos(k * 2.4) * .5 * Math.sqrt(k / 9), y - .05, z + Math.sin(k * 2.4) * .5 * Math.sqrt(k / 9)))
     flames.push(createFlame(V(x, y + .02, z), .6, 2.6, { steps: low ? 10 : 14 }))
   }
-  flames.push(createFlame(BEACON.clone().add(V(0, -.4, 0)), 3.3, 12.5, { steps: low ? 16 : 26 })); coals.push(new THREE.CylinderGeometry(4, 3.4, .5, 20).translate(BEACON.x, BEACON.y - .7, BEACON.z))
+  flames.push(createFlame(BEACON.clone().add(V(0, -.4, 0)), 4.4, 19, { steps: low ? 16 : 26 })); coals.push(new THREE.CylinderGeometry(4, 3.4, .5, 20).translate(BEACON.x, BEACON.y - .7, BEACON.z))
   for (const f of flames) yard.group.add(f.mesh)
   yard.put(merge(coals), new THREE.MeshStandardMaterial({ color: '#2a1710', emissive: '#ff5a14', emissiveIntensity: 2.4, roughness: 1 }), 'Embers', false)
   const smoke = createSmoke(BEACON.clone().add(V(0, 7, 0)), low ? 12 : 26); smoke.uniforms.uLit.value.setRGB(.62, .46, .34); smoke.uniforms.uAir.value.setRGB(.40, .41, .44); yard.group.add(smoke.mesh)
@@ -88,12 +88,18 @@ export function createColossus(parent, mats, quality) {
   yard.masonry(rough, mats.pier, 'Moles'); yard.masonry(marble, mats.marble, 'Plinths'); yard.masonry(floor, mats.paving, 'Mole paving', false); yard.finish()
 
   const ready = Promise.all([loadFigures('rhodes'), loadFigures('mausoleum'), loadFigures('artemis')]).then(([his, theirs, beasts]) => {
+    for (const name of ['colossus_cloth', 'colossus_gold']) hitch(his[name])
     const one = [[0, 0, 0, 1, 1, 1]], figure = (name, material, cells) => yard.near([[his[name], 150], [coarser(his[name], cells)]], material, one, 'Helios')
     figure('colossus_bronze', mats.bronze, 230); figure('colossus_hair', mats.curls, 60); figure('colossus_cloth', mats.cloak, 200); figure('colossus_gold', mats.rays, 260)
-    yard.figures(theirs.frieze, mats.relief, friezes, 'Relief panels', { within: 70, cells: 90, shadow: false })
+    yard.figures(theirs.frieze, mats.curls, friezes, 'Relief panels', { within: 70, cells: 90, shadow: false })
     yard.figures(beasts.stag, mats.curls, [[-44, top, 9, 1.5, 1.5, 1.5, Math.PI]], 'Bronze stag', { within: 60 }); yard.figures(beasts.doe, mats.curls, [[44, top, 9, 1.75, 1.75, 1.75, Math.PI]], 'Bronze doe', { within: 60 })
   })
-  return { yard, ready, update(time, eye, pixels) { for (const f of flames) f.update(time); smoke.update(time); smoke.uniforms.uScale.value = pixels; yard.update(eye) } }
+  return { yard, ready, update(time, eye, pixels) { flames.forEach((f, i) => { f.update(time); f.mesh.visible = i === 4 || eye.z < 150 && Math.hypot(eye.x, eye.z) < 260 }); smoke.update(time); smoke.uniforms.uScale.value = pixels; yard.update(eye) } }
+}
+/** Gathers the cloak up behind him to the hem of his kilt, so that the way between his legs stays open. rhodes-body.js knows it like this. */
+function hitch(g) {
+  const p = g.attributes.position
+  for (let i = 0; i < p.count; i++) { const y = p.getY(i), t = Math.max(0, Math.min(1, (p.getZ(i) - 5.5) / 2)); if (y < 44) p.setY(i, y + t * t * (3 - 2 * t) * (44 - y) * .42) }
 }
 /** Planes side by side, keeping what is needed to map a picture onto them. */
 function mergeUv(list) {

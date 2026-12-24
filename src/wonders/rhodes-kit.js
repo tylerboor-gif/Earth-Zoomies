@@ -20,7 +20,7 @@ export function loadFigures(name) {
       const found = {}; scene.updateMatrixWorld(true)
       scene.traverse(n => {
         if (!n.isMesh) return
-        for (const key of ['position', 'normal', 'color']) { const a = n.geometry.attributes[key]; if (!a) continue; const flat = new Float32Array(a.count * 3); for (let i = 0; i < a.count; i++) for (let k = 0; k < 3; k++) flat[i * 3 + k] = a.getComponent(i, k); n.geometry.setAttribute(key, new THREE.BufferAttribute(flat, 3)) }
+        for (const key of ['position', 'normal', 'color']) { const a = n.geometry.attributes[key]; if (!a) continue; const flat = new Float32Array(a.count * 3); for (let i = 0; i < a.count; i++) for (let k = 0; k < 3; k++) flat[i * 3 + k] = key === 'color' && n.name.startsWith('driver') ? (n.name.endsWith('gold') ? .7 + .3 * a.getComponent(i, k) : .35 + .65 * a.getComponent(i, k)) : a.getComponent(i, k); n.geometry.setAttribute(key, new THREE.BufferAttribute(flat, 3)) }
         n.geometry.applyMatrix4(n.matrixWorld); found[n.name] = n.geometry
       })
       return found

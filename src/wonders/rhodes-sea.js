@@ -9,7 +9,9 @@ const away = (x, z, x0, x1, z0, z1) => { const a = Math.max(x0 - x, x - x1), b =
 /** Height of the bed, with the built edges sloping off steeply under water. */
 function bed(x, z) {
   const a = Math.abs(x), d = Math.min(away(a, z, mole.from, mole.to, mole.back, mole.front), away(a, z, arm.from, arm.to, arm.back, arm.front), away(x, z, -quay.half, quay.half, quay.back, quay.front))
-  return Math.max(islandHeight(x, z), 1 - d * (d > 0 ? 1.5 : .75))
+  // the island's bed steps at the ends of the moles; averaged, the shoals fade out into the deep
+  let y = islandHeight(x, z); if (y < -1.5) { let sum = 0; for (const o of [-48, -32, -16, 0, 16, 32, 48]) sum += Math.min(-1, islandHeight(x + o, z)); y = Math.min(-1.5, sum / 7) }
+  return Math.max(y, 1 - d * (d > 0 ? 1.5 : .75))
 }
 export const ride = (x, z, t) => swellHeight(x, z, t) * rhodesSwell(x, z) / Math.max(.17, 1 - .8 * calm(z))
 const calm = z => { const t = Math.max(0, Math.min(1, (z - 10) / 140)); return t * t * (3 - 2 * t) }

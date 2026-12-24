@@ -2,14 +2,14 @@ import * as THREE from 'three'
 import { rock } from './flora.js'
 import { gizaNoise as noise } from './giza-layout.js'
 import { randomFrom } from './masonry.js'
-import { HARBOR, TERRACE, inland, islandHeight, smooth, terraced } from './rhodes-layout.js'
+import { HARBOR, TERRACE, RISER, TERRACED, inland, islandHeight, smooth, terraced, wildHeight } from './rhodes-layout.js'
 import { insideWall, roadDistance } from './rhodes-plan.js'
-import { Yard, merge } from './rhodes-kit.js'
+import { Yard, merge, mergeGeometries } from './rhodes-kit.js'
 
 // The island itself: a chequer of ground tiles, finer the nearer they are, with farther hills behind them,
 // dry stone walls along the terraces and rocks on the shore.
 
-const TILE = 90, HALF = 7, ROWS = 11, BACK = -60   // tiles from x = -630 to 630 and z = -60 to 930
+const TILE = 126, HALF = 5, ROWS = 8, BACK = -78   // tiles from x = -630 to 630 and z = -78 to 930
 
 function tint(x, z, y, steep) {
   const worked = terraced(x, z, y), town = insideWall(x, z), road = roadDistance(x, z)
@@ -22,8 +22,14 @@ function tint(x, z, y, steep) {
 function groundTile(x0, z0, size, n) {
   const d = size / n, m = n + 3, h = new Float32Array(m * m), p = [], nor = [], col = [], index = []
   for (let k = 0; k < m; k++) for (let i = 0; i < m; i++) h[k * m + i] = islandHeight(x0 + (i - 1) * d, z0 + (k - 1) * d)
-  const add = (i, k, drop) => {
-    const at = (k + 1) * m + i + 1, x = x0 + i * d, z = z0 + k * d, a = (h[at - 1] - h[at + 1]) / (2 * d), b = (h[at - m] - h[at + m]) / (2 * d), l = Math.hypot(a, 1, b)
+  const add = (i, k_, drop) => {
+    const at = (k_ + 1) * m + i + 1, x = x0 + i * d, z = z0 + k_ * d, a = (h[at - 1] - h[at + 1]) / (2 * d), b = (h[at - m] - h[at + m]) / (2 * d), l = Math.hypot(a, 1, b)
+    if (d < 6 && terraced(x, z, h[at]) > .5) {
+      // points next to a terrace's edge move onto it, so the step runs along the wall instead of in saw teeth
+      const e = .8, gx = (wildHeight(x + e, z) - wildHeight(x - e, z)) / (2 * e), gz = (wildHeight(x, z + e) - wildHeight(x, z - e)) / (2 * e), g = Math.hypot(gx, gz), w = wildHeight(x, z) / TERRACED, k = Math.floor(w), t = w - k, near = Math.abs(t - RISER) < .5 ? RISER - t : RISER - 1 - t, far = near * TERRACED / Math.max(g, .01)
+      if (Math.abs(far) < d * .62 && !drop && i && k_ && i < n && k_ < n) { const X = x + gx / g * far, Z = z + gz / g * far; p.push(X, (k + (near === RISER - t ? 0 : -1)) * TERRACED + .05, Z) } else p.push(x, h[at] - drop, z)
+      const m_ = Math.hypot(gx * .4, 1, gz * .4); nor.push(-gx * .4 / m_, 1 / m_, -gz * .4 / m_); col.push(...tint(x, z, h[at], g * .5)); return
+    }
     p.push(x, h[at] - drop, z); nor.push(a / l, 1 / l, b / l); col.push(...tint(x, z, h[at], Math.hypot(a, b)))
   }
   for (let k = 0; k <= n; k++) for (let i = 0; i <= n; i++) { add(i, k, 0); if (i && k) { const q = k * (n + 1) + i; index.push(q - n - 2, q - 1, q - n - 1, q - 1, q, q - n - 1) } }
@@ -35,19 +41,19 @@ function groundTile(x0, z0, size, n) {
 
 export function createHills(parent, mats, quality, plan) {
   const yard = new Yard(parent, 'Hills of Rhodes', quality), { low, high, reach } = yard, r = randomFrom(77), tiles = []
-  const steps = low ? [18, 9, 6] : high ? [36, 18, 9] : [30, 15, 8], within = [100 * reach + 50, 330 * reach + 60]
+  const steps = low ? [24, 12, 8] : high ? [50, 25, 12] : [42, 21, 11], within = [100 * reach + 50, 330 * reach + 60]
   for (let k = 0; k < ROWS; k++) for (let i = -HALF; i < HALF; i++) {
-    const x = i * TILE, z = BACK + k * TILE; let highest = -99; for (let a = 0; a <= 6; a++) for (let b = 0; b <= 6; b++) highest = Math.max(highest, islandHeight(x + a * TILE / 6, z + b * TILE / 6)); if (highest < -2) continue
+    const x = i * TILE, z = BACK + k * TILE; let highest = -99; for (let a = 0; a <= 8; a++) for (let b = 0; b <= 8; b++) highest = Math.max(highest, islandHeight(x + a * TILE / 8, z + b * TILE / 8)); if (highest < -2) continue
     const mesh = new THREE.Mesh(new THREE.BufferGeometry(), mats.ground); mesh.name = 'Ground'; mesh.castShadow = mesh.receiveShadow = true; yard.group.add(mesh); tiles.push({ x: x + TILE / 2, z: z + TILE / 2, x0: x, z0: z, mesh, made: [], level: -1 })
   }
   // far hills in ever larger squares around the chequer
   const far = []; for (let x = -2520; x < 2520; x += 630) for (let z = -60; z < 3000; z += 495) { if (x >= -630 && x < 630 && z < 930) continue; if (Math.max(...[[0, 0], [1, 0], [0, 1], [1, 1], [.5, .5]].map(([a, b]) => islandHeight(x + a * 630, z + b * 495))) < -2) continue; far.push(groundSlab(x, z, 630, 495, low ? 12 : 20)) }
-  for (const g of far) { const m = yard.put(g, mats.ground, 'Far hills', false); m.receiveShadow = false }
-  const settle = eye => { for (const t of tiles) { const d = Math.hypot(Math.max(0, Math.abs(eye.x - t.x) - TILE / 2), Math.max(0, Math.abs(eye.z - t.z) - TILE / 2), Math.max(0, eye.y - 60)), level = d < within[0] ? 0 : d < within[1] ? 1 : 2; if (level !== t.level) { t.level = level; t.mesh.geometry = t.made[level] ??= groundTile(t.x0, t.z0, TILE, steps[level]); t.mesh.castShadow = level < 2 } } }
+  for (const g of [0, 1, 2, 3, 4, 5].map(k => far.filter(f => Math.floor((f.boundingSphere.center.x + 2520) / 840) === k)).filter(l => l.length).map(l => mergeGeometries(l))) { const m = yard.put(g, mats.ground, 'Far hills', false); m.receiveShadow = false }
+  const settle = eye => { for (const t of tiles) { const d = Math.hypot(Math.max(0, Math.abs(eye.x - t.x) - TILE / 2), Math.max(0, Math.abs(eye.z - t.z) - TILE / 2), Math.max(0, eye.y - 60)), level = d < within[0] ? 0 : d < within[1] ? 1 : 2; if (level !== t.level) { t.level = level; t.mesh.geometry = t.made[level] ??= groundTile(t.x0, t.z0, TILE, steps[level]); t.mesh.castShadow = level < 1 } } }
 
   // ---- dry walls: rough stones piled two deep, plainer from afar
-  const pile = (n, tall, rnd) => { const parts = []; for (let c = 0; c < tall; c++) for (let i = 0; i < n; i++) { const w = 6 / n * (.8 + rnd() * .45), h = 1.7 / tall * (.9 + rnd() * .3); parts.push(new THREE.BoxGeometry(w, h, .62 + rnd() * .2).rotateZ((rnd() - .5) * .10).rotateY((rnd() - .5) * .14).translate(-3 + (i + .5) * 6 / n + (c % 2 - .5) * 3 / n, (c + .5) * 1.7 / tall - .55, (rnd() - .5) * .14)) } return merge(parts) }
-  yard.near([[pile(8, 5, r), 55], [pile(3, 2, r), 190], [merge([new THREE.BoxGeometry(6, 1.75, .6).translate(0, .3, 0)]), 620]], mats.dry, plan.fieldWalls, 'Dry walls', { farShadow: false })
+  const pile = (n, tall, rnd) => { const parts = []; for (let c = 0; c < tall; c++) for (let i = 0; i < n; i++) { const w = 6 / n * (.8 + rnd() * .45), h = 2.9 / tall * (.9 + rnd() * .3); parts.push(new THREE.BoxGeometry(w, h, .85 + rnd() * .2).rotateZ((rnd() - .5) * .10).rotateY((rnd() - .5) * .14).translate(-3 + (i + .5) * 6 / n + (c % 2 - .5) * 3 / n, (c + .5) * 2.9 / tall - .25, (rnd() - .5) * .14)) } return merge(parts) }
+  yard.near([[pile(8, 7, r), 55], [pile(3, 3, r), 170], [merge([new THREE.BoxGeometry(6, 2.8, .8).translate(0, 1.2, 0)]), 620]], mats.dry, plan.fieldWalls, 'Dry walls', { farShadow: false })
   // ---- rocks along the shore and lying about the slopes
   const shapes = [rock(3, 2), rock(8, 2)], plainRock = [rock(3, 1), rock(8, 1)], lists = [[], []]
   for (let i = 0; i < 9000; i++) {

@@ -104,6 +104,8 @@ export function inland(x, z) {
   return z - 84 + arm + bays
 }
 export const TERRACED = 3
+/** Where within one level's climb its wall stands. */
+export const RISER = .84
 /** The slope of the hills before anyone worked them. */
 export function wildHeight(x, z) {
   const d = inland(x, z), a = Math.abs(x)
@@ -124,7 +126,7 @@ export function islandHeight(x, z) {
   if (y < 0) return y
   // terraces for olives and vines, with a dry wall along every step
   const farmed = terraced(x, z, y)
-  if (farmed > 0) { const t = y / TERRACED, k = Math.floor(t); y += (TERRACED * (k + smooth(t - k, .70, 1)) - y) * farmed }
+  if (farmed > 0) { const t = y / TERRACED, k = Math.floor(t); y += (TERRACED * (k + smooth(t - k, RISER, RISER + .07)) - y) * farmed }
   y += (noise(x / 9, z / 9 + 5) - .5) * 1.1 * smooth(y, 6, 20) * (1 - farmed * .9)
   // the theatre in its hollow and the hidden ground under quays and terrace
   const t = Math.hypot(x - THEATRE.x, z - THEATRE.z), outer = THEATRE.radius + THEATRE.rows * THEATRE.step
@@ -202,6 +204,7 @@ const slab = (x0, x1, z0, z1, bottom, top) => { if (x1 > x0 && z1 > z0) add((x0 
 
   for (const x of [-9, 9]) for (const z of [146, 157]) add(x, z, .95, .95, TERRACE.top, TERRACE.top + 4.6)
 
+  for (let i = 0; i < 17; i++) { const row = i % 2; add(-118 + i * 5.5, row ? 100.3 : 93.7, 1.85, .6, quay.top, quay.top + 1) }                                // counters of the market stalls
   // the stoa: a wall with shops behind it and an open colonnade in front; the ship sheds
   slab(STOA.x0, STOA.x1, STOA.wall, STOA.z1, quay.top, STOA.top); slab(STOA.x0 - .6, STOA.x1 + .6, STOA.z0 - .8, STOA.z1, STOA.top, STOA.top + 1.6)
   for (let x = STOA.x0 + 1; x <= STOA.x1; x += 4) drum(x, STOA.z0, .5, quay.top, STOA.top)

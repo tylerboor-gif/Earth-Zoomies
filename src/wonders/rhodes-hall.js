@@ -24,7 +24,7 @@ export function hallAir(sun) {
         vec2 q = p.yz + vec2(${f(sun.y / sun.x)}, ${f(sun.z / sun.x)}) * (${f(cella.half)} - p.x);
         if (q.x > ${f(light.y0)} && q.x < ${f(light.y1)}) { ${light.z.map(z => `beams += smoothstep(${f(light.half)}, ${f(light.half - .35)}, abs(q.y - ${f(z)}));`).join(' ')} }
         float halo = exp(-length(p - vec3(0., ${f(round.y)}, ${f(cella.z1)})) * .13);
-        return vec3(1.25, .92, .52) * (beams * .040 * smoke) + vec3(.80, .86, .95) * halo * .010 * smoke + vec3(.60, .34, .14) * .0008 * smoke;
+        return vec3(1.25, .92, .52) * (beams * .026 * smoke) + vec3(.80, .86, .95) * halo * .0035 * smoke + vec3(.60, .34, .14) * .0008 * smoke;
       }`,
   }
 }
@@ -94,7 +94,7 @@ export function createHall(parent, mats, quality) {
   // ---- fire bowls
   const flames = [], coals = []
   for (const [i, [x, y, z]] of BOWLS.entries()) {
-    const foot = i < 4 ? F : 17.5; yard.put(tripod(y - foot, .78).rotateY(i * 1.3).translate(x, foot, z), mats.bowl, 'Fire bowl')
+    const foot = i < 4 ? F : 17.5; yard.of(mats.bowl).push(tripod(y - foot, .78).rotateY(i * 1.3).translate(x, foot, z))
     for (let k = 0; k < 9; k++) coals.push(new THREE.DodecahedronGeometry(.2).translate(x + Math.cos(k * 2.4) * .42 * Math.sqrt(k / 9), y - .05, z + Math.sin(k * 2.4) * .42 * Math.sqrt(k / 9)))
     const flame = createFlame(V(x, y + .02, z), .50, 2.3, { steps: low ? 10 : 16 }); yard.group.add(flame.mesh); flames.push(flame)
   }
@@ -134,5 +134,5 @@ export function createHall(parent, mats, quality) {
     const reins = []; for (const [x, , z] of team) for (const e of [-1, 1]) { const hand = [Math.sign(x) * 1.2, deck + 5.15, cz - 1.85]; reins.push(tube([hand, [(hand[0] + x) / 2, deck + 3.6, 236], [x + e * .4, C + 5.0, z - 1.6], [x + e * .32, C + 5.25, z - 3.55]], .045, 22, 4)) }
     yard.put(merge(reins), mats.leaves, 'Reins'); yard.update(yard.eye ?? V(0, 40, -170))
   })
-  return { yard, ready, update(time, eye) { yard.eye = eye.clone(); for (const f of flames) f.update(time); yard.update(eye) } }
+  return { yard, ready, update(time, eye) { yard.eye = eye.clone(); flames.forEach((f, i) => { f.update(time); f.mesh.visible = Math.hypot(eye.x - BOWLS[i][0], eye.z - BOWLS[i][2]) < 190 }); yard.update(eye) } }
 }

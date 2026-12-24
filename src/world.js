@@ -59,6 +59,7 @@ import {
 import { riverCenter, riverWidth } from './wonders/babylon-life.js'
 import { RhodesRealm } from './wonders/rhodes-realm.js'
 import { RHODES, RHODES_RETURN_GATE, harborFloor, islandHeight, resolveHarbor, rhodesLocal, rhodesPosition, traceHarbor } from './wonders/rhodes-layout.js'
+import { ride as rhodesWaves } from './wonders/rhodes-sea.js'
 import { GizaRealm } from './wonders/giza-realm.js'
 import { GIZA, crossGizaReturnGate, gizaFloor, gizaLocal, gizaPosition, resolveGiza, traceGiza } from './wonders/giza-layout.js'
 
@@ -672,7 +673,7 @@ export class EarthWorld {
       }
       if (this.realmId === 'rhodes') {
         const { x, z } = rhodesLocal({ lat, lon, altitude: RHODES.base })
-        return RHODES.base + harborFloor(x, z)
+        return RHODES.base + harborFloor(x, z, from === undefined ? undefined : from - RHODES.base)
       }
       if (this.realmId === 'giza') {
         const { x, z } = gizaLocal({ lat, lon, altitude: GIZA.base })
@@ -706,7 +707,8 @@ export class EarthWorld {
     }
     if (this.realmId === 'rhodes') {
       const { x, z } = rhodesLocal({ lat, lon, altitude: RHODES.base })
-      return islandHeight(x, z) < -.35 && harborFloor(x, z) <= .05 ? RHODES.base : undefined
+      if (islandHeight(x, z) > -.35 || harborFloor(x, z, from - RHODES.base) > .05) return undefined
+      return RHODES.base + rhodesWaves(x, z, this.wonderTime)
     }
     if (this.realmId === 'giza') {
       const { x, z } = gizaLocal({ lat, lon, altitude: GIZA.base })
