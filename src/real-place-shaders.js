@@ -180,7 +180,7 @@ vec3 waterAt(sampler2D grain, vec3 place, vec3 toEye, float range, vec3 picture,
     float lace = smoothstep(.50, .80, wavesAt(at, vec2(.25, .15), 16.0).z * .6 + texture(grain, place.xy / 2.7).b * .6);
     pool = mix(pool, vec3(.78, .82, .84) * (SUN_COLOUR * .30 * sunny + SKY_COLOUR), shore * lace * .62 * open * (1.0 - smoothstep(250.0, 700.0, range)));
   }
-  waterMirror = clamp(mirror, 0.0, 1.0) * (1.0 - smoothstep(500.0, 1500.0, range));
+  waterMirror = clamp(mirror, 0.0, 1.0) * (1.0 - smoothstep(1500.0, 4000.0, range));
   return pool;
 }
 `

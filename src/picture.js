@@ -281,6 +281,9 @@ vec4 mirrored(vec3 point, vec3 ray) {
       vec4 colour = textureLod(colorTexture, uv, 0.0);
       // More water is no reflection.
       if (colour.a < .985) return vec4(0.0);
+      // Ripples smear a mirror image up and down.
+      float smear = (1.5 + along * .02) / u_screen.y;
+      colour = (colour * 2.0 + textureLod(colorTexture, uv + vec2(0.0, smear), 0.0) + textureLod(colorTexture, uv - vec2(0.0, smear), 0.0)) * .25;
       vec2 rim = min(uv, 1.0 - uv);
       return vec4(colour.rgb, smoothstep(0.0, .10, rim.x) * smoothstep(0.0, .06, rim.y));
     }

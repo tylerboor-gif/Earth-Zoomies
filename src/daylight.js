@@ -284,12 +284,27 @@ float sunReach(vec3 p, vec3 n) {
 #endif
 }
 
-// The same for leaves, which let light through from behind.
+// The same for leaves, which let light through from behind. Crowns cover the screen many times
+// over, so they ask the map only a few times and leave soft edges to the broken shape of the leaves.
 float leafReach(vec3 p) {
 #ifdef SHADOW_MAP
   return 1.0;
 #else
-  return min(castShade(p, u_sun), pilotShade(p)) * cloudShade(p);
+  float lit = 1.0;
+  if (u_sunState.x > 0.0) {
+    vec3 local = vec3(p.x * (1.0 - p.y * u_curve.x), p.y + p.x * p.x * u_curve.x * .5, p.z - dot(p.xy, p.xy) * u_curve.y);
+    vec3 eye = (czm_modelView * vec4(local, 1.0)).xyz;
+    float depth = -eye.z, reach = u_sunSplits[1].w;
+    if (depth < reach && depth > 0.0) {
+      int slice = depth > u_sunSplits[1].z ? 3 : depth > u_sunSplits[1].y ? 2 : depth > u_sunSplits[1].x ? 1 : 0;
+      vec3 at = (u_sunCascades[slice] * vec4(eye, 1.0)).xyz;
+      float turn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) * 3.1416;
+      vec2 d = vec2(cos(turn), sin(turn)) * u_sunState.y * 1.3;
+      lit = (step(at.z - .0002, textureLod(u_sunMap, at.xy + d, 0.0).r) + step(at.z - .0002, textureLod(u_sunMap, at.xy - d, 0.0).r)) * .5;
+      lit = mix(lit, 1.0, smoothstep(reach * .8, reach, depth));
+    }
+  }
+  return lit * cloudShade(p);
 #endif
 }
 
