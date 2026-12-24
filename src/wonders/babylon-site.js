@@ -67,7 +67,7 @@ export const BRIDGE = Object.freeze({ z: -168, half: 5, top: 4.6, piers: 7, x0: 
 
 /** Large buildings: middle, half sizes, height, court in the middle, and which side the door is on. */
 export const TEMPLES = Object.freeze([
-  { x: 128, z: 4, w: 38, d: 44, h: 13, name: 'southern palace', door: 'w', courts: 2 },
+  { x: 136, z: 4, w: 38, d: 44, h: 13, name: 'southern palace', door: 'w', courts: 2 },
   { x: -129, z: 24, w: 28, d: 24, h: 11, name: 'temple of Ninmah', door: 'e', courts: 1 },
   { x: 40, z: -418, w: 44, d: 30, h: 14, name: 'Esagila', door: 's', courts: 2 },
   { x: 312, z: -40, w: 25, d: 28, h: 11, name: 'temple of Nabu', door: 'w', courts: 1 },

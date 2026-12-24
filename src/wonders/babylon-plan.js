@@ -51,13 +51,13 @@ let city
 /** Houses: { kit, x, y, z, turned, tall }, turned by a half circle or not, so that streets stay straight. */
 export function cityPlan() {
   if (city) return city
-  const r = randomFrom(2261), blocks = []
+  const r = randomFrom(2261), blocks = [], orchards = []
   const inside = (x, z, a, b) => x + a < CITY.east - 6 && z - b > CITY.north + 6 && z + b < CITY.south - 6 && fromRiver(x - a, z) > 13 && fromRiver(x - a, z - b) > 13 && fromRiver(x - a, z + b) > 13 && x > riverCenter(z)
   const put = (kit, x, z) => blocks.push({ kit, x, y: babylonTerrain(x, z) - .1, z, turned: r() < .5, tall: .94 + r() * .22 })
   for (let i = -4; i < 8; i++) for (let k = 0; k < 13; k++) {
     const x = i * 52, z = 38 - k * 42.5
-    if (inside(x, z, 22, 17.5) && free(x, z, 22, 17.5)) { put(Math.floor(r() * BLOCK_SEEDS.length), x, z); continue }
-    for (const a of [-1, 1]) for (const b of [-1, 1]) { const X = x + a * 11.4, Z = z + b * 9.3; if (inside(X, Z, 10, 7.5) && free(X, Z, 10, 7.5) && r() < .93) put(BLOCK_SEEDS.length + Math.floor(r() * SMALL_SEEDS.length), X, Z) }
+    if (inside(x, z, 22, 17.5) && free(x, z, 22, 17.5)) { if (r() < .13) orchards.push([x, z, 20, 15.5]); else put(Math.floor(r() * BLOCK_SEEDS.length), x, z); continue }
+    for (const a of [-1, 1]) for (const b of [-1, 1]) { const X = x + a * 11.4, Z = z + b * 9.3; if (inside(X, Z, 10, 7.5) && free(X, Z, 10, 7.5)) r() < .3 ? orchards.push([X, Z, 9, 6.5]) : put(BLOCK_SEEDS.length + Math.floor(r() * SMALL_SEEDS.length), X, Z) }
   }
   // the newer town across the river, thinning out, and a few farmsteads along the roads
   for (let i = 0; i < 7; i++) for (let k = 0; k < 11; k++) {
@@ -68,6 +68,7 @@ export function cityPlan() {
     const s = r() < .5 ? -1 : 1, x = s * (46 + r() * 330), z = 150 + r() * 330
     if (fromRiver(x, z) > 24 && outsideCity(x, z) > 62 && !blocks.some(b => Math.abs(b.x - x) < 34 && Math.abs(b.z - z) < 30)) put(BLOCK_SEEDS.length + Math.floor(r() * SMALL_SEEDS.length), x, z)
   }
+  blocks.orchards = orchards
   return city = blocks
 }
 
@@ -103,23 +104,23 @@ export function gardenPlan() {
   const r = randomFrom(604), out = { fig: [], plane: [], pomegranate: [], tamarisk: [], almond: [], palm: [], young: [], cypress: [] }
   const grid = new Map()
   const crowded = (x, y, z, d) => { const k = `${Math.round(y / 9)}`; const list = grid.get(k) ?? []; if (list.some(p => Math.hypot(p[0] - x, p[1] - z) < (d + p[2]) / 2)) return true; list.push([x, z, d]); grid.set(k, list); return false }
-  const put = (kind, x, y, z, size, room) => { if (!crowded(x, y, z, room)) out[kind].push([x, y, z, size, r() * TAU]) }
+  const put = (kind, x, y, z, size, room) => { if (!crowded(x, y, z, room)) out[kind].push([x, y, z, size * 1.22, r() * TAU]) }
   for (const b of gardenBeds()) {
-    const wide = Math.min(b.x1 - b.x0, b.z1 - b.z0), area = (b.x1 - b.x0) * (b.z1 - b.z0), tries = Math.ceil(area / 9)
+    const wide = Math.min(b.x1 - b.x0, b.z1 - b.z0), area = (b.x1 - b.x0) * (b.z1 - b.z0), tries = Math.ceil(area / 3.2)
     if (b.kind === 'flower') { for (let i = 0; i < area / 22; i++) put(r() < .5 ? 'pomegranate' : 'almond', b.x0 + 1 + r() * (b.x1 - b.x0 - 2), b.y + .5, b.z0 + 1 + r() * (b.z1 - b.z0 - 2), .5 + r() * .2, 6); continue }
     for (let i = 0; i < tries; i++) {
       const x = b.x0 + 1 + r() * (b.x1 - b.x0 - 2), z = b.z0 + 1 + r() * (b.z1 - b.z0 - 2), k = r(), y = b.y + .5
       // the way in, the stairs and the wells stay open to the sky
       if (Math.abs(x) < 9 || WELLS.some(w => Math.abs(x - w.x) < 7 && z > w.z0 - 4 && z < w.z1 + 4 && b.y < 20)) continue
-      if (wide < 3.2) put(k < .4 ? 'young' : k < .75 ? 'pomegranate' : 'cypress', x, y, z, k < .4 ? .55 + r() * .25 : .5 + r() * .25, 6.4)
-      else if (k < .26) put('palm', x, y, z, .72 + r() * .42, 5.4)
-      else if (k < .40) put('young', x, y, z, .5 + r() * .25, 4.4)
-      else if (k < .54) put('fig', x, y, z, .75 + r() * .35, 7.4)
-      else if (k < .64) put('tamarisk', x, y, z, .7 + r() * .4, 7)
-      else if (k < .76) put('pomegranate', x, y, z, .55 + r() * .25, 5)
-      else if (k < .86) put('almond', x, y, z, .6 + r() * .3, 6)
-      else if (k < .93) put('cypress', x, y, z, .7 + r() * .45, 4.4)
-      else if (b.y < 30) put('plane', x, y, z, .95 + r() * .4, 10)
+      if (wide < 3.2) put(k < .4 ? 'young' : k < .75 ? 'pomegranate' : 'cypress', x, y, z, k < .4 ? .55 + r() * .25 : .55 + r() * .3, 4.4)
+      else if (k < .26) put('palm', x, y, z, .78 + r() * .45, 4.4)
+      else if (k < .40) put('young', x, y, z, .5 + r() * .25, 3.3)
+      else if (k < .54) put('fig', x, y, z, .9 + r() * .45, 6)
+      else if (k < .64) put('tamarisk', x, y, z, .8 + r() * .45, 5.8)
+      else if (k < .76) put('pomegranate', x, y, z, .65 + r() * .3, 4)
+      else if (k < .86) put('almond', x, y, z, .7 + r() * .35, 4.8)
+      else if (k < .93) put('cypress', x, y, z, .7 + r() * .45, 3.2)
+      else if (b.y < 30) put('plane', x, y, z, 1.1 + r() * .45, 8.4)
     }
   }
   return garden = out
@@ -135,6 +136,8 @@ export function countryPlan() {
   const built = (x, z, gap = 1.6) => (cells.get(key(x, z)) ?? []).some(b => Math.abs(b.x - x) < all[b.kit].w / 2 + gap && Math.abs(b.z - z) < all[b.kit].d / 2 + gap)
   const palm = (x, z, s = .8 + r() * .45) => palms.push([x, T(x, z) - .2, z, s, r() * TAU])
   for (const b of blocks) for (const [x, z, a, c] of all[b.kit].courts) if (a > 2.4 && c > 2.2 && r() < .55) palm(b.x + (b.turned ? -x : x), b.z + (b.turned ? -z : z), .62 + r() * .3)
+  // walled date gardens between the houses
+  for (const [x, z, a, c] of blocks.orchards) for (let u = -a + 2; u < a; u += 5.6) for (let v = -c + 2; v < c; v += 5.4) { const X = x + u + r() * 1.6, Z = z + v + r() * 1.6; r() < .78 ? palm(X, Z, .75 + r() * .45) : trees.push([X, T(X, Z) - .2, Z, .7 + r() * .3, r() * TAU]) }
   // two rows behind the walls of the way, and along the inner side of the moat
   for (const s of [-1, 1]) for (let z = 118; z < WAY.z1; z += 9.5) { palm(s * (22.5 + r()), z, .95 + r() * .2); if (r() < .8) palm(s * (31 + r() * 3), z + 5, .85 + r() * .3) }
   for (let x = -176; x < CITY.east; x += 11) if (Math.abs(x) > 24) palm(x + r() * 4, CITY.south + CITY.moat.to + 4 + r() * 3)

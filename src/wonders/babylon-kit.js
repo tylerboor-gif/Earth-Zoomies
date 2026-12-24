@@ -112,7 +112,7 @@ export function barrel(x0, x1, z, half, spring, segments = 18) {
 }
 
 // ---- relief
-export const GLAZE = Object.freeze({ lapis: '#1d3f8f', deep: '#122a66', gold: '#d49a34', amber: '#a8651f', white: '#e9e0c8', teal: '#2f8a92', dark: '#1a1712' })
+export const GLAZE = Object.freeze({ lapis: '#1c3676', deep: '#122350', gold: '#cf9738', amber: '#a8651f', white: '#e9e0c8', teal: '#2f8a92', dark: '#1a1712' })
 // Animals as tapering limbs [x, y, r, x2, y2, r2, colour, thickness]; they stride towards +x and stand on y = 0.
 const { gold, amber, white, lapis, teal } = GLAZE
 const chain = (points, colour, k = 1) => points.slice(1).map((p, i) => [...points[i], ...p, colour, k])

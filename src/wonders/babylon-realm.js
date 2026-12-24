@@ -18,13 +18,13 @@ import { WonderPipeline } from './wonder-pipeline.js'
 
 // Late afternoon over Babylon. The sun stands low in the south-west: it lights the gate and the gardens from
 // the left, throws palm shadows across the way, and falls through the wells into the hall under the terraces.
-export const BABYLON_SUN = new THREE.Vector3(-.70, .44, .56).normalize()
-const HAZE = [.70, .61, .50]
+export const BABYLON_SUN = new THREE.Vector3(-.70, .40, .58).normalize()
+const HAZE = [.80, .74, .65]
 
-const SKY = { name: 'babylon', sunU: .5996, sunAltitude: 37.9 }, SKY_GAIN = 1.7
+const SKY = { name: 'babylon', sunU: .5967, sunAltitude: 10 }, SKY_GAIN = 1.6
 /** Warms the photographed sky towards the horizon, as dust does at the end of a hot day. */
 const GOLDEN = `
-  float lowSky = exp(-max(y, 0.) * 5.); col = mix(col, vec3(.98, .84, .64) * (.86 + .5 * pow(s, 3.)), lowSky * .62);
+  float lowSky = exp(-max(y, 0.) * 5.); col = mix(col, vec3(1., .88, .70) * (.86 + .5 * pow(s, 3.)), lowSky * .34);
 `
 
 const f = v => v.toFixed(1)
@@ -92,7 +92,7 @@ export class BabylonRealm {
     this.city = createBabylonCity(this.scene, mats, { low })
     this.ziggurat = createZiggurat(this.scene, mats, { low })
     this.landscape = createBabylonLandscape(this.scene, mats, { low })
-    this.sun = createSunLight(BABYLON_SUN, { color: [1, .80, .55], intensity: 6.4, resolution: low ? 1024 : quality === 'high' ? 4096 : 2048, near: 95, far: 240, reach: .5 })
+    this.sun = createSunLight(BABYLON_SUN, { color: [1, .79, .52], intensity: 8.2, resolution: low ? 1024 : quality === 'high' ? 4096 : 2048, near: 95, far: 240, reach: .5 })
     this.scene.add(this.sun.light, this.sun.light.target)
     this.exit = createReturnMirage(RETURN_GATE); this.scene.add(this.exit.group)
 
@@ -107,13 +107,13 @@ export class BabylonRealm {
       drawn.dispose()
     })
     // Only seen where the full camera pipeline is off (low quality or no graphics card).
-    this.scene.fog = new THREE.FogExp2(new THREE.Color().setRGB(...HAZE), .0007)
+    this.scene.fog = new THREE.FogExp2(new THREE.Color().setRGB(...HAZE), .0005)
 
     this.inverse = Matrix4.inverseTransformation(Transforms.eastNorthUpToFixedFrame(Cartesian3.fromDegrees(BABYLON.lon, BABYLON.lat, BABYLON.base)), new Matrix4())
     this.vector = new Cartesian3()
     this.pipeline = this.isSoftwareGl ? null : new WonderPipeline(this.renderer, this.scene, this.camera, {
-      sun: BABYLON_SUN, air: [.56, .54, .52], sunAir: [1.15, .84, .52], density: .00075, falloff: .010,
-      mist: .0022, mistTop: 16, shafts: .28, ao: 3.4, bloom: .16, grade: { uContrast: .34, uSaturation: 1.16 }, room: HALL_AIR,
+      sun: BABYLON_SUN, air: [.60, .63, .67], sunAir: [1.25, .92, .56], density: .00042, falloff: .011,
+      mist: .0011, mistTop: 14, shafts: .28, ao: 3.4, bloom: .16, grade: { uContrast: .55, uSaturation: 1.2 }, room: HALL_AIR,
     })
     this.lastTime = 0
     this.setQuality(quality)
@@ -127,7 +127,7 @@ export class BabylonRealm {
     this.renderer.shadowMap.needsUpdate = this.renderer.shadowMap.enabled
     this.pipelineOn = Boolean(this.pipeline) && !low
     this.pipeline?.setQuality(quality)
-    if (this.scene.fog) this.scene.fog.density = this.pipelineOn ? 0 : .0007
+    if (this.scene.fog) this.scene.fog.density = this.pipelineOn ? 0 : .0005
   }
 
   follow(eye, direction, up, fov, time, pixelScale, pilot = null) {

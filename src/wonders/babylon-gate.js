@@ -44,9 +44,9 @@ export function glazedTower(parts, mats, merlons, herd, { x0, x1, z0, z1, y = 0,
   courses(parts, m, x0 - .06, x1 + .06, z0 - .06, z1 + .06, y + 1.6)
   // corner strips stand out so that the panels lie in shadow
   for (const a of [x0, x1]) for (const b of [z0, z1]) parts.box(m, a - .45, a + .45, y + 1.4, top - 2.6, b - .3, b + .3, 0, deep)
-  const n = Math.floor((top - 4.6 - y - rowsFrom) / row) + 1
+  const n = Math.round((top - 6.2 - y - rowsFrom) / row) + 1, gap = (top - 5.6 - y - rowsFrom) / Math.max(1, n - 1)
   for (let i = 0; i < n; i++) {
-    const at = y + rowsFrom + i * row
+    const at = y + rowsFrom + i * Math.min(gap, row * 1.25)
     courses(parts, m, x0, x1, z0, z1, at - .95, 'nsew', .06)
     for (const face of faces) for (let k = 0; k < across; k++) { const u = (k + .5) / across * w - w / 2, s = face === 's' ? 1 : -1; herd.add(kinds[i % kinds.length], cx + u, at - .35, face === 's' ? z1 : z0, face, ahead * s, size) }
   }

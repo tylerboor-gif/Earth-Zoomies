@@ -25,8 +25,8 @@ export const hallBays = () => {
 
 /** An endless chain of buckets that dips below and climbs a shaft: a treadwheel's work, two and a half thousand years ago. */
 function createChainPump(group, mats, spots) {
-  const bucket = mergeGeometries([lathe([[0, 0], [.22, 0], [.3, .5], [.27, .5], [.2, .06], [0, .06]], 9).toNonIndexed(), new THREE.BoxGeometry(.05, .5, .05).translate(0, .75, 0).toNonIndexed()].map(g => { g.deleteAttribute('uv'); return g }))
-  const each = 26, mesh = new THREE.InstancedMesh(bucket, mats.hallGold, spots.length * each), o = new THREE.Object3D(); mesh.name = 'Chain pumps'; mesh.frustumCulled = false; group.add(mesh)
+  const bucket = mergeGeometries([lathe([[0, 0], [.11, 0], [.17, .3], [.15, .3], [.1, .04], [0, .04]], 8).toNonIndexed(), new THREE.BoxGeometry(.035, 3.7, .035).translate(0, 1.6, 0).toNonIndexed()].map(g => { g.deleteAttribute('uv'); return g }))
+  const each = 26, mesh = new THREE.InstancedMesh(bucket, mats.hallClay, spots.length * each), o = new THREE.Object3D(); mesh.name = 'Chain pumps'; mesh.frustumCulled = false; group.add(mesh)
   return time => {
     spots.forEach(([x, z, y0, y1, turn], s) => {
       const tall = y1 - y0, loop = tall * 2
@@ -66,7 +66,6 @@ export function createBabylonHall(scene, mats, clock, { low = false } = {}) {
     const spans = wells ? [[-reach, reach]] : shaft ? [[-X, -nave.half], [nave.half, X]] : [[-X, X]]
     for (const [x0, x1] of spans) {
       parts.add(b, barrel(x0, x1, z, half, spring, low ? 12 : 20))
-      const n = Math.round((x1 - x0) / 7); for (let k = 1; k < n; k++) { const rib = archRing(half - .28, .32, .8, 18).translate(0, 0, -.4).rotateY(Math.PI / 2); parts.add(b, rib.translate(x0 + (x1 - x0) * k / n, spring, z)) }
     }
     if (wells) for (const s of [-1, 1]) {
       const w = WELLS.find(q => q.x * s > 0 && q.z0 >= a && q.z1 <= c), x0 = s > 0 ? reach : -X, x1 = s > 0 ? X : -reach

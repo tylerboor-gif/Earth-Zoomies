@@ -82,17 +82,17 @@ export function createBabylonCity(scene, mats, { low = false } = {}) {
   // ---- the market: awnings over heaps of goods
   {
     const { x0, x1, z0, z1 } = MARKET, stalls = [], goods = []; pave(floor, { left: x0, right: x1, back: z0, front: z1, y: .05, slab: 2.3 })
-    for (let i = 0; i < 9; i++) for (let k = 0; k < 5; k++) if (r() < .86) stalls.push([x0 + 6 + i * 7.6 + r(), z0 + 6 + k * 10.6 + r() * 2]); for (let i = 0; i < 14; i++) for (const s of [-1, 1]) if (r() < .7) stalls.push([s * 83 + (s > 0 ? 5 : -4.5), 28 - i * 11 + r() * 3])
+    for (let i = 0; i < 9; i++) for (let k = 0; k < 5; k++) if (r() < .86) stalls.push([x0 + 6 + i * 7.6 + r(), z0 + 6 + k * 10.6 + r() * 2])
     const post = mergeGeometries([[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([a, b]) => new THREE.CylinderGeometry(.06, .07, b > 0 ? 2.5 : 3, 5).translate(a * 1.9, b > 0 ? 1.25 : 1.5, b * 1.4)).concat(new THREE.BoxGeometry(3.6, .1, 1.1).translate(0, .85, .5), new THREE.BoxGeometry(3.4, .8, .08).translate(0, .42, 1))); post.setAttribute('color', new THREE.BufferAttribute(new Float32Array(post.attributes.position.count * 3).fill(.8), 3))
     const roof = new THREE.PlaneGeometry(4.4, 3.6, 8, 5).rotateX(-Math.PI / 2 + .16), p = roof.attributes.position; for (let j = 0; j < p.count; j++) p.setY(j, p.getY(j) + 2.85 - .16 * Math.cos(p.getX(j) * 1.4) - .1 * Math.cos(p.getZ(j) * 1.7)); roof.computeVertexNormals(); roof.setAttribute('color', new THREE.BufferAttribute(new Float32Array(p.count * 3).fill(1), 3))
-    const rows = stalls.map(([x, z]) => { for (let k = 0; k < 7; k++) { const s = .28 + r() * .3; goods.push([x + (r() - .5) * 3, k < 4 ? .92 : .02, z + (k < 4 ? .5 : -1.2 + r()), s, s * (.6 + r() * .5), s, r() * 6]) } return [x, .03, z, 1, 1, 1, z > z1 - 8 || Math.abs(x) < 100 ? (x > 0 ? Math.PI / 2 : -Math.PI / 2) : 0] })
+    const rows = stalls.map(([x, z]) => { for (let k = 0; k < 7; k++) { const s = .28 + r() * .3; goods.push([x + (r() - .5) * 3, k < 4 ? .92 : .02, z + (k < 4 ? .5 : -1.2 + r()), s, s * (.6 + r() * .5), s, r() * 6]) } return [x, .03, z, 1, 1, 1, (Math.floor(z / 11) % 2) * Math.PI] })
     lod([{ geometry: post, within: 240 }], mats.timber, rows, { name: 'Stalls', shadow: false }); group.add(scatter(roof, mats.cloth, rows, { name: 'Market awnings', tints: ['#e9dcbc', '#b5482f', '#d9a441', '#3f6d8c', '#efe6d2', '#8d2f3f', '#c98f5a'] }))
-    lod([{ geometry: new THREE.SphereGeometry(1, 9, 6, 0, Math.PI * 2, 0, Math.PI / 2), within: 110 }], mats.goods, goods, { name: 'Goods', shadow: false, tints: ['#b5522f', '#d99a34', '#7c2b2b', '#e6d3a0', '#6d7a38', '#a8703a', '#4a2f38'] })
+    lod([{ geometry: basket(), within: 110 }], mats.goods, goods, { name: 'Goods', shadow: false, tints: ['#b5522f', '#d99a34', '#7c2b2b', '#e6d3a0', '#6d7a38', '#a8703a', '#4a2f38'] })
     for (let i = 0; i < 3; i++) parts.box(mats.trim, x0 + 8 + i * 22, x0 + 18 + i * 22, 0, 1, (z0 + z1) / 2 - 1, (z0 + z1) / 2 + 1)
   }
 
   // ---- streets of stone beside the gardens and to the ziggurat; dust everywhere else
-  pave(floor, { left: 87, right: 91, back: -140, front: 57, y: .04, slab: 1.8 }); pave(floor, { left: 114, right: 130, back: -220, front: -146, y: .04, slab: 2.2 }); pave(floor, { left: -88, right: 114, back: -146, front: -139, y: .04, slab: 2.2 })
+  pave(floor, { left: 87, right: 97, back: -140, front: 57, y: .04, slab: 1.8 }); pave(floor, { left: 114, right: 130, back: -220, front: -146, y: .04, slab: 2.2 }); pave(floor, { left: -88, right: 114, back: -146, front: -139, y: .04, slab: 2.2 })
   pave(floor, { left: -17, right: 17, back: -404, front: -146, y: .04, slab: 3 })
 
   // ---- the bridge: boat-shaped piers of stone and a deck of cedar beams
@@ -110,4 +110,6 @@ export function createBabylonCity(scene, mats, { low = false } = {}) {
   lod([{ geometry: whiteMerlon(), within: 220 * reach }, { geometry: plainMerlon() }], mats.brickFar, pale, { name: 'City battlements' })
   return { group, update(eye) { for (const s of sets) s.update(eye) } }
 }
+/** A woven basket heaped with something: the heap takes the colour of its place. */
+const basket = () => mergeGeometries([[new THREE.LatheGeometry([[0, 0], [.72, 0], [.95, .5], [1, .95], [.9, .95]].map(p => new THREE.Vector2(...p)), 14), .42, .28, .15], [new THREE.SphereGeometry(.92, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, .55, 1).translate(0, .88, 0), 1, 1, 1]].map(([g, ...tone]) => { const n = g.toNonIndexed(), c = new Float32Array(n.attributes.position.count * 3); for (let i = 0; i < c.length; i += 3) c.set(tone, i); n.setAttribute('color', new THREE.BufferAttribute(c, 3)); return n }))
 const plainMerlon = () => { const g = new THREE.BoxGeometry(1.25, 1.35, .7).translate(0, .675, 0); g.deleteAttribute('uv'); g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(1), 3)); return g }

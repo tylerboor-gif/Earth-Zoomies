@@ -87,7 +87,7 @@ export function createBabylonPlants(scene, mats, clock, { garden, hall, palace, 
   const sets = [], r = randomFrom(4417)
   const lod = (g, levels, material, rows, options) => { if (rows.length) sets.push(scatterByDistance(g, levels.map(l => ({ ...l, within: l.within ? l.within * reach : undefined })), material, rows, options)) }
   const T = {
-    fig: boughTexture({ seed: 21, hue: 88, sat: 36, light: 33, size: 25, narrow: .72, leaves: 210 }), plane: boughTexture({ seed: 22, hue: 80, sat: 38, light: 38, size: 22, narrow: .8, leaves: 270 }),
+    fig: boughTexture({ seed: 21, hue: 86, sat: 34, light: 26, size: 23, narrow: .72, leaves: 210 }), plane: boughTexture({ seed: 22, hue: 80, sat: 36, light: 30, size: 20, narrow: .8, leaves: 270 }),
     pomegranate: boughTexture({ seed: 23, hue: 96, sat: 38, light: 30, size: 13, narrow: .4, leaves: 470, dots: 26, dot: (c, x, y, q) => { if (q() < .3) { c.fillStyle = `hsl(${8 + q() * 10} 62% ${34 + q() * 12}%)`; c.beginPath(); c.arc(x, y, 13, 0, TAU); c.fill(); c.fillStyle = 'rgba(255,190,140,.35)'; c.beginPath(); c.arc(x - 4, y - 5, 5, 0, TAU); c.fill() } else petals(5, 8, 7, w => `hsl(${8 + w() * 9} 88% ${46 + w() * 10}%)`, '#f2b13c')(c, x, y, q) } }),
     tamarisk: boughTexture({ seed: 24, hue: 92, sat: 16, light: 42, size: 9, narrow: .22, leaves: 780, dots: 70, dot: (c, x, y, q) => { for (let k = 0; k < 9; k++) { c.fillStyle = `hsl(${338 + q() * 12} 38% ${70 + q() * 12}%)`; c.beginPath(); c.arc(x + k * 2.2, y - k * 4.6, 3.6 - k * .25, 0, TAU); c.fill() } } }),
     almond: boughTexture({ seed: 25, hue: 88, sat: 34, light: 40, size: 9, narrow: .4, leaves: 60, dots: 230, dot: petals(5, 8, 6, q => `hsl(${342 + q() * 12} ${46 + q() * 22}% ${84 + q() * 9}%)`, '#b14a66') }),
@@ -96,7 +96,7 @@ export function createBabylonPlants(scene, mats, clock, { garden, hall, palace, 
     beds: [clumpTexture(31, 26, rose(345, 46)), clumpTexture(32, 30, petals(6, 8, 5, q => `hsl(${228 + q() * 26} 52% ${50 + q() * 14}%)`, '#e8c24a')), clumpTexture(33, 24, petals(6, 10, 6, q => `hsl(48 ${20 + q() * 20}% ${88 + q() * 8}%)`, '#d9a53a')), clumpTexture(34, 34, petals(9, 7, 4, q => `hsl(${34 + q() * 10} 88% ${50 + q() * 10}%)`, '#8a4a14'))],
   }
   const leaf = (map, sway, through, boost = .26) => foliageMaterial(map, { sway, through, boost })
-  const M = { fig: leaf(T.fig, .12, .9), plane: leaf(T.plane, .14, 1), pomegranate: leaf(T.pomegranate, .10, .85), tamarisk: leaf(T.tamarisk, .2, .9), almond: leaf(T.almond, .10, .95, .2), cypress: leaf(T.cypress, .05, .5), frond: leaf(T.frond, .16, .7, .1), dry: leaf(T.dry, .14, .25, .1), vine: leaf(T.vine, .14, .8, .2), roses: leaf(T.roses, .12, .8, .2), whiteRoses: leaf(T.whiteRoses, .12, .8, .2), fern: leaf(T.fern, .12, .9, .2), grass: leaf(T.grass, .16, .9), beds: T.beds.map(t => leaf(t, .12, .8)) }
+  const M = { fig: leaf(T.fig, .12, .7), plane: leaf(T.plane, .14, .8), pomegranate: leaf(T.pomegranate, .10, .85), tamarisk: leaf(T.tamarisk, .2, .9), almond: leaf(T.almond, .10, .95, .2), cypress: leaf(T.cypress, .05, .5), frond: leaf(T.frond, .16, .7, .1), dry: leaf(T.dry, .14, .25, .1), vine: leaf(T.vine, .14, .8, .2), roses: leaf(T.roses, .12, .8, .2), whiteRoses: leaf(T.whiteRoses, .12, .8, .2), fern: leaf(T.fern, .12, .9, .2), grass: leaf(T.grass, .16, .9), beds: T.beds.map(t => leaf(t, .12, .8)) }
   const room = { vine: indoors(leaf(T.vine, .05, 0, .2), clock), fern: indoors(leaf(T.fern, .04, 0, .2), clock), roots: indoors(leaf(T.roots, .03, 0, .12), clock) }
 
   // ---- trees
@@ -121,8 +121,8 @@ export function createBabylonPlants(scene, mats, clock, { garden, hall, palace, 
   // ---- curtains over the edges
   const spill = { vine: [[], [], []], roses: [[]], whiteRoses: [[]] }
   for (const [x, y, z, yaw, room_, thick] of [...garden.drapes, ...palace.drapes]) {
-    const wave = noise(x / 6 + z / 9 + 4, y / 7 + z / 5); if (r() > thick * (.5 + wave)) continue
-    const drop = Math.min(room_ * .96, 1.1 + room_ * (.12 + 1.05 * wave * r() ** .7)) / 4.4, s = .9 + r() * .5, q = r(), kind = q < .74 ? 'vine' : q < .9 ? 'roses' : 'whiteRoses'
+    const wave = noise(x / 6 + z / 9 + 4, y / 7 + z / 5); if (r() > thick * (.8 + wave)) continue
+    const drop = Math.min(room_ * .96, 1.4 + room_ * (.16 + 1.15 * wave * r() ** .6)) / 4.4, s = .9 + r() * .5, q = r(), kind = q < .74 ? 'vine' : q < .9 ? 'roses' : 'whiteRoses'
     const list = spill[kind]; list[Math.floor(r() * list.length)].push([x, y, z, s, Math.max(.3, drop), .9 + r() * .4, yaw])
   }
   for (const [kind, lists] of Object.entries(spill)) lists.forEach((rows, i) => { const seed = 61 + i * 3 + kind.length; lod(group, [...low ? [] : [{ geometry: curtain(seed, 9), within: 46 }], { geometry: curtain(seed, 5, 3), within: 130 }, { geometry: curtain(seed, 2, 2) }], M[kind], rows, { name: `Hanging ${kind}`, tints }) })

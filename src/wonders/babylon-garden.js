@@ -76,6 +76,7 @@ export function createBabylonGarden(scene, mats, clock, { low = false } = {}) {
     // what hangs over the edges, thickest in the corners of the arches
     if (index < 4) for (const s of [-1, 1]) {
       for (let x = open + .6; x < X - 5.8; x += .85 + r() * .6) if (Math.abs(x - FALL_X) > 2.7) drapes.push([s * x, y + .85, F + .12, 0, h, 1])
+      if (!index) for (let x = 1; x < 34; x += .9 + r() * .7) if (Math.abs(x - FALL_X) > 2.4 && (x < 20.6 || x > 34)) drapes.push([s * x, y + .85, F + .12, 0, x < 9.4 ? 1.2 : 6, .95])
       for (let z = B + 6; z < F - 6; z += 1 + r() * .7) drapes.push([s * (X + .12), y + .85, z, s * Math.PI / 2, h, .9])
     }
     for (let x = -X + 7; x < X - 7; x += 1.2 + r() * .8) drapes.push([x, y + .85, B - .12, Math.PI, h, .8])
