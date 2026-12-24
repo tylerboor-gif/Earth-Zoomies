@@ -51,13 +51,14 @@ The flight model uses WGS84 geography and an altitude-based standard atmosphere.
 
 ## Ancient Wonders
 
-Four of the Ancient Wonders have their own scenes, separate from the globe, with the same pilot, flight physics, cameras and controls.
+Six of the Ancient Wonders have their own scenes, separate from the globe, with the same pilot, flight physics, cameras and controls.
 
 - **Great Pyramid of Giza**, with the other pyramids of the plateau
 - **Colossus of Rhodes**, standing over Mandraki Harbor
 - **Hanging Gardens of Babylon**
 - **Lighthouse of Alexandria** at dusk. Fly in the great door, up the hollow shaft and out through the fire
 - **Statue of Zeus at Olympia** at sunrise, as a storm clears. Fly between the columns, in the great bronze doors, over the reflecting pool and out through the opening in the roof
+- **Mausoleum at Halicarnassus** on a moonlit night. Fly in the tomb door, through the painted burial chamber, up the shaft and out between the columns, high over a lamplit harbor
 
 Choose one in **Esc → Set location** and select **Drop in** to start inside its scene. You can also fly to its location on the globe, then go through the glowing portal in the sky or choose **Enter** from the pause menu. To leave, fly through the return portal or choose **Esc → Return to globe**.
 

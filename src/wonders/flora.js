@@ -201,6 +201,14 @@ export function scatter(geometry, material, rows, { shadow = true, name = '', ti
   return mesh
 }
 
+/** Plain stand-ins that throw the shadows of finely cut columns and tiles, and are never drawn themselves. */
+export function shade(group, geometry, rows = [[0, 0, 0, 1, 1, 1]]) {
+  const material = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false })
+  const mesh = scatter(geometry, material, rows, { name: 'Shadow shapes' }); mesh.receiveShadow = false; group.add(mesh)
+}
+/** The stem of datePalm(seed) in a few triangles, to throw its shadow. */
+export const palmShade = seed => datePalm(seed, 1, [6, 5]).trunk
+
 /** Leaf-card tree: { wood, leaves }. shape 'broad' (olive, fig), 'pine' (umbrella) or 'cypress' (flame). About 8 m tall. */
 export function leafTree(seed = 1, shape = 'broad', cards = 130) {
   const r = randomFrom(seed), wood = [], leaves = [], blobs = []

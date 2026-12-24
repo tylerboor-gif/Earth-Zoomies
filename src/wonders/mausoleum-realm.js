@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { Cartesian3, Matrix4, Transforms } from 'cesium'
-import { MAUSOLEUM, MAUSOLEUM_RETURN_GATE, MOLE, MOLES, QUAY, TOMB, COURT, mausoleumTerrain } from './mausoleum-layout.js'
+import { MAUSOLEUM, MAUSOLEUM_RETURN_GATE, MOLE, MOLES, QUAY, TOMB, COURT, mausoleumSwell, mausoleumTerrain } from './mausoleum-layout.js'
 import { createMausoleumMaterials } from './mausoleum-materials.js'
 import { createTomb } from './mausoleum-tomb.js'
 import { createHalicarnassus } from './mausoleum-city.js'
@@ -63,8 +63,8 @@ const TOMB_AIR = {
       vec2 q = abs(p.xz);
       bool room = p.y < ${TOMB.chamber.top.toFixed(1)} && q.x < 14.5 && q.y < 17.5, hall = p.y > ${TOMB.floor.toFixed(1)}, shaft_ = max(q.x, q.y) < 7.;
       if (!room && !hall && !shaft_) return vec3(0.);
-      vec3 sum = vec3(.60, .27, .095) * .0016 * smoke * (room ? 1.4 : .6);
-      sum += vec3(.75, .40, .16) * .0026 * smoke * exp(-pow(max(q.x, q.y) / 6., 4.)) * exp(-abs(p.y - ${TOMB.chamber.top.toFixed(1)}) * .05);
+      vec3 sum = vec3(.60, .30, .12) * .0007 * smoke * (room ? 1.4 : .6);
+      sum += vec3(.70, .42, .20) * .0015 * smoke * exp(-pow(max(q.x, q.y) / 6., 4.)) * exp(-abs(p.y - ${TOMB.chamber.top.toFixed(1)}) * .05);
       return sum;
     }`,
 }
@@ -77,10 +77,10 @@ const HARBOR = {
     for (const { ax, az, bx, bz } of MOLES) { const mx = bx - ax, mz = bz - az, u = Math.max(0, Math.min(1, ((x - ax) * mx + (z - az) * mz) / (mx * mx + mz * mz))); d = Math.min(d, Math.hypot(x - ax - mx * u, z - az - mz * u) - MOLE.half) }
     return Math.max(mausoleumTerrain(x, z), 1 - d * .75)
   },
-  open: (x, z) => .16 + .5 * THREE.MathUtils.smoothstep(z, 600, 720) + .3 * THREE.MathUtils.smoothstep(Math.abs(x), 480, 700) * THREE.MathUtils.smoothstep(z, 420, 600),
+  open: mausoleumSwell,
   front: { z: 332, left: -230, right: 270, top: 44, from: 346, to: 760 },
 }
-const ride = (x, z, t) => swellHeight(x, z, t) * .3
+const ride = (x, z, t) => swellHeight(x, z, t) * mausoleumSwell(x, z)
 
 export class MausoleumRealm {
   constructor(container, quality) {

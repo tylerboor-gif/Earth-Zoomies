@@ -24,7 +24,7 @@ function loadFigures() {
     // the file packs positions into a unit cube; put them back into metres, since the figures are drawn as instances
     scene.traverse(n => {
       if (!n.isMesh) return
-      for (const name of ['position', 'normal', 'color']) { const a = n.geometry.attributes[name]; if (!a) continue; const flat = new Float32Array(a.count * a.itemSize); for (let i = 0; i < a.count; i++) for (let k = 0; k < a.itemSize; k++) flat[i * a.itemSize + k] = name === 'color' ? .30 + .70 * a.getComponent(i, k) : a.getComponent(i, k); n.geometry.setAttribute(name, new THREE.BufferAttribute(flat, a.itemSize)) }
+      for (const name of ['position', 'normal', 'color']) { const a = n.geometry.attributes[name]; if (!a) continue; const flat = new Float32Array(a.count * a.itemSize); for (let i = 0; i < a.count; i++) for (let k = 0; k < a.itemSize; k++) flat[i * a.itemSize + k] = name === 'color' ? .46 + .54 * a.getComponent(i, k) : a.getComponent(i, k); n.geometry.setAttribute(name, new THREE.BufferAttribute(flat, a.itemSize)) }
       n.geometry.applyMatrix4(n.matrixWorld); found[n.name] = n
     })
     return found
@@ -61,6 +61,12 @@ export function ionicColumn(radius, height, { flutes = 24, across = 4, drums = 7
   return mergeGeometries(parts)
 }
 
+/** A flower of eight petals in a ring, beaten from gold sheet, facing +z. */
+function rosette(size) {
+  const s = new THREE.Shape(); for (let i = 0; i <= 96; i++) { const a = i / 96 * TAU, q = .34 + .44 * Math.abs(Math.cos(a * 4)) ** .45; s[i ? 'lineTo' : 'moveTo'](Math.cos(a) * q, Math.sin(a) * q) }
+  return merge([new THREE.ExtrudeGeometry(s, { depth: .06, bevelEnabled: true, bevelSize: .03, bevelThickness: .04, bevelSegments: 1 }), new THREE.SphereGeometry(.2, 12, 8).scale(1, 1, .7).translate(0, 0, .1), new THREE.TorusGeometry(.96, .05, 6, 40).translate(0, 0, .04)]).scale(size, size, size)
+}
+
 const crowd = (group, source, material, rows, name, { scale = 1, shadow = true } = {}) => {
   if (!source || !rows.length) return
   const mesh = scatter(source.geometry, material, rows.map(([x, y, z, s, yaw = 0]) => [x, y, z, s * scale, s * scale, s * scale, yaw]), { name, shadow })
@@ -72,7 +78,7 @@ export function createTomb(scene, mats, { low = false } = {}) {
   const outside = new THREE.Group(), inside = new THREE.Group(); outside.name = 'Mausoleum'; inside.name = 'Burial chamber and hall'; scene.add(outside, inside)
   const put = (group, geometry, material, name, shadow = true) => { const m = new THREE.Mesh(geometry, material); m.name = name; m.castShadow = shadow; m.receiveShadow = true; group.add(m); return m }
   const stone = new Masonry(701), dark = new Masonry(702), ground = new Masonry(703), room = new Masonry(704), roof = new Masonry(705), polished = new Masonry(706)
-  const cores = [], white = [], blue = [], red = [], gilt = [], inner = [], innerBlue = [], innerGold = [], bronze = []
+  const cores = [], white = [], blue = [], red = [], gilt = [], inner = [], innerBlue = [], innerRed = [], innerGold = [], bronze = []
   /** Four sides of a rectangle: calls make(nx, nz, length, off). */
   const around = (X, Z, make) => { make(0, 1, X * 2, Z); make(0, -1, X * 2, Z); make(1, 0, Z * 2, X); make(-1, 0, Z * 2, X) }
   /** A moulding laid around a rectangle, in lengths, as it was cut. */
@@ -131,6 +137,14 @@ export function createTomb(scene, mats, { low = false } = {}) {
       room.wall({ x: nx * off, y, z: nz * off, nx: -nx, nz: -nz, length, height: tall, course: 1.9, width: 3.6, depth: 1.2, rough: .008, ...(south ? { hole: h => arch(h - C), sill: door.spring + door.half } : {}) })
       const yaw = Math.atan2(nx, nz), n = Math.round(length / 5.8), at = (u, o) => [nx * (off - o) + nz * u, nz * (off - o) - nx * u]
       for (let i = 0; i <= n; i++) { const u = (i / n - .5) * (length - 1.4); if (south && Math.abs(u) < door.half + 1) continue; const [px, pz] = at(u, .35); inner.push(box(1.1, tall - 6, .7, px, y + (tall - 6) / 2, pz, yaw), box(1.5, .5, 1, px, y + tall - 6.2, pz, yaw), box(1.5, .8, 1, px, y + .4, pz, yaw)); innerGold.push(box(1.56, .14, 1.06, px, y + tall - 6.6, pz, yaw)) }
+      // painted plaster between the pilasters: a dark red field framed in gold over a blue foot
+      for (let i = 0; i < n; i++) {
+        const w = (length - 1.4) / n, u = ((i + .5) / n - .5) * (length - 1.4); if (south && Math.abs(u) < door.half + 3) continue
+        const [px, pz] = at(u, .12), [gx, gz] = at(u, .16); innerRed.push(box(w - 1.7, tall - 13.5, .2, px, y + 4.6 + (tall - 13.5) / 2, pz, yaw)); innerBlue.push(box(w - 1.7, 2.6, .2, px, y + 2.3, pz, yaw))
+        for (const e of [0, 1]) innerGold.push(box(w - 1.6, .12, .2, gx, y + 4.6 + e * (tall - 13.5), gz, yaw))
+        for (const e of [-1, 1]) { const [ex, ez] = at(u + e * (w - 1.7) / 2, .16); innerGold.push(box(.10, tall - 13.5, .2, ex, y + 4.6 + (tall - 13.5) / 2, ez, yaw)) }
+        for (let k = 0; k < 3; k++) innerGold.push(rosette(.8).rotateY(Math.atan2(-nx, -nz)).translate(gx, y + 7.2 + k * 5.4, gz))
+      }
       const [bx, bz] = at(0, .25); innerBlue.push(box(length, 2.6, .5, bx, y + tall - 4.5, bz, yaw)); innerGold.push(box(length, .18, .62, bx, y + tall - 5.9, bz, yaw), box(length, .18, .62, bx, y + tall - 3.1, bz, yaw))
       for (let i = 0; i < Math.round(length / 2.4); i++) { const [px, pz] = at((i + .5) * 2.4 - Math.round(length / 2.4) * 1.2, .52); innerGold.push(palmette(1.5).rotateY(Math.atan2(-nx, -nz)).translate(px, y + tall - 5.5, pz)) }
       inner.push(box(length, 1.1, 1.1, ...((p) => [p[0], y + tall - 2.5, p[1]])(at(0, .5)), yaw), box(length, .9, 1.9, ...((p) => [p[0], y + tall - 1.5, p[1]])(at(0, .9)), yaw))
@@ -170,7 +184,7 @@ export function createTomb(scene, mats, { low = false } = {}) {
   const X = column.x + beam.half, Z = column.z + beam.half, tallC = column.top - floor
   strip(white, X + .9, Z + .9, floor - .5, 1, 0, 3.2)
   for (const s of [-1, 1]) { pave(polished, { left: -X - .9, right: X + .9, back: s > 0 ? cella.halfZ - 1 : -Z - .9, front: s > 0 ? Z + .9 : 1 - cella.halfZ, y: floor, slab: 2.6 }); pave(polished, { left: s > 0 ? cella.halfX - 1 : -X - .9, right: s > 0 ? X + .9 : 1 - cella.halfX, back: 1 - cella.halfZ, front: cella.halfZ - 1, y: floor, slab: 2.6 }) }
-  const shaftGeometry = ionicColumn(column.radius, tallC, low ? { flutes: 16, across: 3, drums: 2 } : {})
+  const shaftGeometry = ionicColumn(column.radius, tallC, low ? { flutes: 16, across: 3, drums: 2 } : { across: 3 })
   outside.add(scatter(shaftGeometry, mats.carved, tombColumns().map(([x, z]) => [x, floor, z, 1, 1, 1, Math.abs(x) > column.x - .1 && Math.abs(z) < column.z - .1 ? Math.PI / 2 : 0]), { name: 'Ionic columns', shadow: false }))
   shade(outside, columnShade(column.radius, tallC), tombColumns().map(([x, z]) => [x, floor, z, 1, 1, 1]))
   // entablature: beam in three bands, carved frieze on blue, teeth, cornice with lion spouts and palmettes
@@ -201,8 +215,10 @@ export function createTomb(scene, mats, { low = false } = {}) {
     const yaw = Math.atan2(nx, nz), tall = cella.lintel - floor
     for (const s of [-1, 1]) { const u = s * (half + .3); white.push(box(1.1, tall + .6, 2.5, nx * off + nz * u, floor + tall / 2, nz * off - nx * u, yaw)) }
     white.push(box(half * 2 + 3, 1.2, 2.6, nx * off, cella.lintel + .5, nz * off, yaw), box(half * 2 + 4, .5, 3.3, nx * off, cella.lintel + 1.35, nz * off, yaw))
-    for (const s of [-1, 1]) gilt.push(box(.12, tall, 2.56, nx * off + nz * s * (half - .28), floor + tall / 2, nz * off - nx * s * (half - .28), yaw))
+    for (const s of [-1, 1]) for (const e of [-1, 1]) gilt.push(box(.16, tall, .10, nx * (off + e * 1.27) + nz * s * (half + .1), floor + tall / 2, nz * (off + e * 1.27) - nx * s * (half + .1), yaw))
     for (const s of [-1, 1]) { const u = s * (length / 2 - 1.6); inner.push(box(1.3, high, 1.3, nx * (off - 1.4) + nz * u, floor + high / 2, nz * (off - 1.4) - nx * u, yaw)) }
+    // a painted foot around the hall
+    for (const s of [-1, 1]) { const w = length / 2 - half - 3.4, u = s * (half + 1.4 + w / 2); innerRed.push(box(w, 6.2, .16, nx * (off - .95) + nz * u, floor + 4, nz * (off - .95) - nx * u, yaw)); for (const e of [0, 1]) innerGold.push(box(w, .12, .22, nx * (off - .95) + nz * u, floor + .9 + e * 6.2, nz * (off - .95) - nx * u, yaw)) }
     innerBlue.push(box(length - 1.8, 2, .3, nx * (off - .95), column.top - 2.4, nz * (off - .95), yaw)); for (const e of [-1, 1]) innerGold.push(box(length - 1.8, .16, .42, nx * (off - .95), column.top - 2.4 + e * 1.05, nz * (off - .95), yaw))
   })
   const wide = cella.halfX - .9, long = cella.halfZ - .9, h = shaft.half
@@ -246,7 +262,7 @@ export function createTomb(scene, mats, { low = false } = {}) {
   outside.add(stone.mesh(mats.tomb, { name: 'Tomb stonework' }), dark.mesh(mats.dark, { name: 'Blue plinths' }), ground.mesh(mats.court, { name: 'Ledges', shadow: false }), roof.mesh(mats.tomb, { name: 'Pyramid steps' }))
   inside.add(room.mesh(mats.room, { name: 'Inner walls', shadow: !low }), polished.mesh(mats.court, { name: 'Polished floors', shadow: false }))
   put(outside, merge(cores), mats.core, 'Tomb cores'); put(outside, merge(white), mats.carved, 'Cut marble'); put(outside, merge(blue), mats.blue, 'Blue paint', false); put(outside, merge(red), mats.red, 'Red paint', false); put(outside, merge(gilt), mats.gilt, 'Gilding', false)
-  put(inside, merge(inner), mats.roomTrim, 'Inner mouldings'); put(inside, merge(innerBlue), mats.blue, 'Blue bands', false); put(inside, merge(innerGold), mats.gilt, 'Inner gilding', false); put(inside, merge(bronze), mats.bowl, 'Bronze work')
+  put(inside, merge(inner), mats.roomTrim, 'Inner mouldings'); put(inside, merge(innerBlue), mats.azure, 'Blue bands', false); put(inside, merge(innerRed), mats.crimson, 'Painted panels', false); put(inside, merge(innerGold), mats.gilt, 'Inner gilding', false); put(inside, merge(bronze), mats.bowl, 'Bronze work')
 
   // ---- the chariot's own metal and wood: car, pole and four wheels' worth of spokes
   {
@@ -273,9 +289,9 @@ export function createTomb(scene, mats, { low = false } = {}) {
     // the king and queen ride in the chariot, and stand again at the end of the hall
     crowd(outside, found.mausolos, m, [[-.95, high + .78 * s, -3.8, 3.25]], 'King Mausolos'); crowd(outside, found.artemisia, m, [[1.15, high + .78 * s, -4.0, 3.2]], 'Queen Artemisia')
     crowd(inside, found.mausolos, m, [[-KINGS.x, floor + KINGS.base, KINGS.z, KINGS.scale, .12]], 'King Mausolos'); crowd(inside, found.artemisia, m, [[KINGS.x, floor + KINGS.base, KINGS.z, KINGS.scale, -.12]], 'Queen Artemisia')
-    crowd(outside, found.lion_far, m, roofLions().map(([x, z, a]) => [x, beam.top, z, 2.5, a]), 'Roof lions'); crowd(outside, found.lion, m, [...pathLions.map(([x, z, a]) => [x, C + 2.4, z, 3.0, a])], 'Lions')
+    crowd(outside, found.lion_far, m, roofLions().map(([x, z, a]) => [x, beam.top, z, 2.5, a]), 'Roof lions', { shadow: false }); crowd(outside, found.lion, m, [...pathLions.map(([x, z, a]) => [x, C + 2.4, z, 3.0, a])], 'Lions')
     const stand = betweenColumns().map(([x, z, a]) => [x, floor + .5, z, k, a + (r() - .5) * .3]), ledge = ledgeFigures().map(([x, y, z, a, t]) => [x, y + .7, z, t ? 3.0 : 3.7, a + (r() - .5) * .5])
-    const all = stand.concat(ledge); for (const [i, name] of ['ancestor', 'ancestress'].entries()) crowd(outside, found[name], m, all.filter((_, j) => j % 2 === i), 'Portraits of the family')
+    const all = stand.concat(ledge); for (const [i, name] of ['ancestor', 'ancestress'].entries()) { const rows = all.filter((_, j) => j % 2 === i); crowd(outside, found[name], m, rows, 'Portraits of the family', { shadow: false }); shade(outside, found[`${name}_shade`].geometry, rows.map(([x, y, z, q, a]) => [x, y, z, q, q, q, a])) }
     if (found.frieze) {
       const g = found.frieze.geometry; g.computeBoundingBox(); const size = g.boundingBox.getSize(V()), low_ = g.boundingBox.min
       const band = (g, bx, bz, y, tall, name) => { const rows = []; around(bx, bz, (nx, nz, length, off) => { const sc = tall / size.y, w = size.x * sc, n = Math.max(1, Math.round(length / w)), fit = length / n / size.x; for (let i = 0; i < n; i++) { const u = -length / 2 + i * length / n - low_.x * fit; rows.push([nx * (off - .04) + nz * u, y - low_.y * sc, nz * (off - .04) - nx * u, fit, sc, sc, Math.atan2(nx, nz)]) } }); outside.add(scatter(g, m, rows, { name, shadow: false })) }

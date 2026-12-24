@@ -194,10 +194,10 @@ export function createHalicarnassus(group, mats, { low = false } = {}) {
   const textures = [leafTexture({ hue: 98, saturation: 18, light: 13, seed: 54, size: 8, narrow: .26, count: 740 }), leafTexture({ hue: 82, spread: 14, saturation: 15, light: 33, seed: 51, size: 10, narrow: .22, count: 720 }), leafTexture({ hue: 84, saturation: 26, light: 21, seed: 52, size: 17, narrow: .62, count: 300 })]
   const leaves = textures.map((t, i) => foliageMaterial(t, { sway: [.08, .14, .18][i], through: .4 }))
   const resize = (g, k_) => { const p = g.attributes.position; for (let i = 0; i < p.count; i += 4) { let x = 0, y = 0, z = 0; for (let j = 0; j < 4; j++) { x += p.getX(i + j) / 4; y += p.getY(i + j) / 4; z += p.getZ(i + j) / 4 } for (let j = 0; j < 4; j++) p.setXYZ(i + j, x + (p.getX(i + j) - x) * k_, y + (p.getY(i + j) - y) * k_, z + (p.getZ(i + j) - z) * k_) } return g }
-  for (const [i, [name, shape, close, wide]] of [['cypresses', 'cypress', 90, 26], ['olives', 'broad', 300, 40], ['planes', 'broad', 340, 44]].entries()) {
+  for (const [i, [name, shape, close, wide]] of [['cypresses', 'cypress', 90, 40], ['olives', 'broad', 300, 40], ['planes', 'broad', 340, 44]].entries()) {
     const near = [], far = [[], []]
     for (const [x, y, z, s, a] of plan[name]) { const row = [x, y, z, s, s * (i ? 1 : 1.4), s, a]; Math.max(Math.abs(x), Math.abs(z)) < 125 ? near.push(row) : far[x > 0 ? 1 : 0].push(row) }
-    if (near.length) { const t = leafTree(61 + i * 4, shape, low ? wide : close); put(t.wood, mats.bark, near, { name: `${name} trunks` }); put(t.leaves, leaves[i], near, { name: `${name} crowns` }) }
+    if (near.length) { const t = leafTree(61 + i * 4, shape, low ? Math.max(wide, 56) : close); put(t.wood, mats.bark, near, { name: `${name} trunks` }); put(t.leaves, leaves[i], near, { name: `${name} crowns` }) }
     const t = leafTree(64 + i * 4, shape, wide), crown = resize(t.leaves, 1.55), stem = new THREE.CylinderGeometry(.16, .4, i ? 3.6 : 6, 5, 1, true).translate(0, i ? 1.4 : 2.6, 0)
     for (const rows of far) if (rows.length) { put(stem, mats.bark, rows, { name: `${name} trunks`, shadow: false }); put(crown, leaves[i], rows, { name: `${name} crowns`, shadow: false }) }
   }

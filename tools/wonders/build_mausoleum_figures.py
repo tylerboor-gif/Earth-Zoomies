@@ -220,12 +220,12 @@ def himation(g, low, over=1, reach=1.0, seed=2, thick=.22):
     P = g.P; hip = (g.at('upperleg01.L') + g.at('upperleg01.R')) / 2; sh = (g.at('upperarm01.L') + g.at('upperarm01.R')) / 2; n = 260; q = np.linspace(0, 2 * np.pi, n, endpoint=False); D = np.c_[np.sin(q), np.zeros(n), np.cos(q)]
     far = np.ones(len(P), bool)
     for s_ in 'LR':
-        for a, b, wide in ((g.at(f'upperarm01.{s_}') * .7 + g.at(f'lowerarm01.{s_}') * .3, g.at(f'lowerarm01.{s_}'), 2.2), (g.at(f'lowerarm01.{s_}'), g.at(f'wrist.{s_}', 'tail'), 3.2), (g.at(f'wrist.{s_}'), g.at(f'metacarpal3.{s_}', 'tail') * 2 - g.at(f'wrist.{s_}'), 4.4)):
+        for a, b, wide in ((g.at(f'upperarm01.{s_}') * .7 + g.at(f'lowerarm01.{s_}') * .3, g.at(f'lowerarm01.{s_}'), 2.2), (g.at(f'lowerarm01.{s_}'), g.at(f'wrist.{s_}', 'tail'), 3.2), (g.at(f'wrist.{s_}'), g.at(f'metacarpal3.{s_}', 'tail') * 2 - g.at(f'wrist.{s_}'), 5.5)):
             k = np.clip(((P - a) @ (b - a)) / (b - a).dot(b - a), 0, 1); far &= np.linalg.norm(P - a - k[:, None] * (b - a), axis=1) > wide
     ys = np.linspace(low, sh[1] + 1.6, 90); radii = []; prev = None
     for y in ys[::-1]:
         half = abs(g.at('upperarm01.L')[0] - sh[0]) + 1.6; pts = P[(np.abs(P[:, 1] - y) < .5) & far & (np.abs(P[:, 0] - sh[0]) < half)]; c = np.array([hip[0] * .5 + sh[0] * .5, 0, hip[2] * .5 + sh[2] * .5])
-        r = gaussian_filter1d(np.maximum(((pts - c) @ D.T).max(0), .5), 6, mode='wrap') if len(pts) else prev; r = r if prev is None or y > hip[1] else np.maximum(r, prev * .998); prev = r; radii.append(r)
+        r = gaussian_filter1d(np.maximum(((pts - c) @ D.T).max(0), .5), 6, mode='wrap') if len(pts) else prev; r = np.minimum(r, grey_opening(r, 41, mode='wrap') + .3); r = r if prev is None or y > hip[1] else np.maximum(r, prev * .998); prev = r; radii.append(r)
     # a hand held out in front must not push the cloth out with it
     R = gaussian_filter(np.minimum(np.array(radii[::-1]), grey_opening(np.array(radii[::-1]), (31, 1), mode='nearest') + .3), (2, 1.5), mode=('nearest', 'wrap')); top = hip[1] + 3.6 + 5.6 * blend(np.sin(q) * over, -.6, 1.); rows = []
     for t in np.linspace(0, 1, 110):
@@ -246,7 +246,7 @@ stand = {'upperleg01.L': (.05, -1, .03), 'upperleg02.L': (.05, -1, .03), 'lowerl
 
 def mausolos(scale=1 / 21., tris=52000):
     g = Figure(strong + [('stomach/stomach-pregnant-incr', .12), ('neck/neck-scale-horiz-incr', .6), ('nose/nose-hump-incr', .2), ('mouth/mouth-upperlip-volume-incr', .5), ('mouth/mouth-lowerlip-volume-incr', .5)], {**stand,
-        'clavicle.R': (-1, 0, 0), 'upperarm01.R': (-.30, -1, -.05), 'upperarm02.R': (-.30, -1, -.03), 'lowerarm01.R': (-.16, -.75, .75), 'lowerarm02.R': (-.14, -.72, .78), 'wrist.R': (-.05, -.5, .8),
+        'clavicle.R': (-1, 0, 0), 'upperarm01.R': (-.30, -1, -.05), 'upperarm02.R': (-.30, -1, -.03), 'lowerarm01.R': (-.42, .10, 1), 'lowerarm02.R': (-.42, .14, 1), 'wrist.R': (-.35, .2, 1),
         'clavicle.L': (1, .05, 0), 'upperarm01.L': (.34, -1, .05), 'upperarm02.L': (.34, -1, .08), 'lowerarm01.L': (.10, -.12, 1), 'lowerarm02.L': (.06, -.08, 1), 'wrist.L': (-.1, .1, 1)},
         {'head': ((0, 1, 0), 14), 'neck01': ((1, 0, 0), 3)}, {'L': 30, 'R': 25})
     body = g.body(0, 0, levels=3); v, n = arrays(body); eye, fwd, right = g.frame(); v = carve_face(v, n, eye, fwd, right, age=.6); store(body, v); parts = [body] + combed(g, body, True)
@@ -319,11 +319,16 @@ def frieze():
     return {'frieze': (v.astype(np.float32), f.astype(np.int32))}
 
 def small():
-    """Lighter copies of the king and the queen, for the family portraits that stand between the columns and along the ledges."""
+    """Lighter copies of the king and the queen, for the family portraits that stand between the columns and along the ledges.
+    The thin cloths are melted into one skin first; thinned as loose sheets, their hems would tear."""
     out = {}
-    for name, make in (('ancestor', mausolos), ('ancestress', artemisia)):
-        bpy.ops.wm.read_factory_settings(use_empty=True); out[name] = list(make(tris=7000).values())[0]
+    for name, make, eye in (('ancestor', mausolos, 1.79), ('ancestress', artemisia, 1.66)):
+        bpy.ops.wm.read_factory_settings(use_empty=True); v, f = list(make().values())[0]; out.update(melt(name, v, f, eye))
     return out
+
+def melt(name, v, f, eye, tris=10500, unit=21.):
+    o = obj(name, v * unit, f); p, n = arrays(o); store(o, p + n * .07); apply(o, 'REMESH', mode='VOXEL', voxel_size=.125); p, n = arrays(o); store(o, p - n * .06)
+    one = gather([o], tris, 1 / unit, (lambda q: q[:, 1] - eye * unit, int(tris * .42))); return {name: one, f'{name}_shade': thin(*one, 1300)}
 
 def horses():
     out = {}

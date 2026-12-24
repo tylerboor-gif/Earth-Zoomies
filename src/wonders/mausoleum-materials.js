@@ -42,7 +42,7 @@ export function createMausoleumMaterials({ quality = 'balanced', maxAnisotropy =
         bool hall = fp.x < ${f(cella.halfX + .2)} && fp.z < ${f(cella.halfZ + .2)} && fPos.y > ${f(chamber.top - .5)} && fPos.y < ${f(vault.to + 1)};
         bool chamberIn = fPos.y < ${f(chamber.top + .2)} && fPos.y > ${f(COURT.y + .3)} && ((fp.x < ${f(chamber.halfX + .4)} && fp.z < ${f(chamber.halfZ + .4)}) || (fp.x < ${f(door.half + .1)} && fPos.z > 0. && fPos.z < ${f(tiers[0].halfZ - .4)}));
         fLit = vec3(0.); fWorld = normalize((vec4(normal, 0.) * viewMatrix).xyz); fEye = normalize(cameraPosition - fPos);
-        vec3 warm = vec3(1.72, .90, .40);
+        vec3 warm = vec3(1.62, .96, .52);
         if (hall || chamberIn) {
           float open = chamberIn ? smoothstep(10., ${f(tiers[0].halfZ)}, fPos.z) * .5 : .10;
           reflectedLight.indirectDiffuse *= .10 + open; reflectedLight.indirectSpecular *= .16 + open;
@@ -79,10 +79,10 @@ export function createMausoleumMaterials({ quality = 'balanced', maxAnisotropy =
     roomTrim: stoneMaterial(lime, { marble: .4, tile: 4, tint: '#e6d6ba', saturation: .4, normal: .5, dust: .05, macro: .24 }),
     alabaster: new THREE.MeshStandardMaterial({ color: '#f3e2c4', roughness: .22 }),
     court: stoneMaterial(lime, { blocks: true, tile: 4.2, tint: '#d8d0c0', saturation: .35, normal: .75, chip: .06, dust: .16, dustColor: '#9c927c', macro: .34, wet: .25 }),
-    blue: paint('#234272'), red: paint('#8c2a1c'), gilt: metal(goldTone, .30), giltCarved: metal(goldTone, .32, { vertexColors: true }), bowl: metal('#7a4d26', .4),
+    blue: paint('#234272'), azure: paint('#3f74b8'), crimson: paint('#a03a28'), red: paint('#8c2a1c'), gilt: metal(goldTone, .30), giltCarved: metal(goldTone, .32, { vertexColors: true }), bowl: metal('#7a4d26', .4),
     slope: stoneMaterial(earth, { tile: 12, tint: '#6f6c58', saturation: .45, normal: .9, dust: 0, macro: .3, greenColor: '#3c4a2a', blend: { set: crag, tile: 17, tint: '#a29d90' } }),
   }
-  for (const m of [mats.tomb, mats.carved, mats.dark, mats.statues, mats.room, mats.roomTrim, mats.alabaster, mats.court, mats.blue, mats.red, mats.gilt, mats.giltCarved, mats.bowl]) firelit(m, { shine: m === mats.court || m === mats.alabaster ? .8 : m.metalness > .5 ? 2.4 : .2 })
+  for (const m of [mats.tomb, mats.carved, mats.dark, mats.statues, mats.room, mats.roomTrim, mats.alabaster, mats.court, mats.blue, mats.red, mats.azure, mats.crimson, mats.gilt, mats.giltCarved, mats.bowl]) firelit(m, { shine: m === mats.court || m === mats.alabaster ? .8 : m.metalness > .5 ? 2.4 : .2 })
   return {
     ...base, ...mats,
     update(time) { flicker.value.set(...[0, 1.7, 3.1, 4.6].map(p => 1 + .10 * Math.sin(time * 8.3 + p * 3) + .08 * Math.sin(time * 14.9 + p * 7) + .05 * Math.sin(time * 23.7 + p))) },

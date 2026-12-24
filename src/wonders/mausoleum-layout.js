@@ -68,7 +68,7 @@ export const TOMB = Object.freeze({
     { halfX: 35.8, halfZ: 43.4, from: C + 31, to: C + 44 },
   ],
   floor: C + 45,                                  // of the colonnade
-  column: { x: 30.4, z: 38, across: 9, along: 11, radius: 1.42, top: C + 72 },
+  column: { x: 30.4, z: 38, across: 10, middle: 5, radius: 1.42, top: C + 72 },
   beam: { half: 1.7, frieze: C + 74.6, cornice: C + 77.4, top: C + 79 },
   cella: { halfX: 21, halfZ: 28.6, thick: 1.8, door: 5.4, side: 4.6, lintel: C + 63 },
   pyramid: { from: C + 79, steps: 24, rise: 1.02, halfX: 32.6, halfZ: 40.2, topX: 6.4, topZ: 9.2 },
@@ -83,19 +83,21 @@ export const chamberTop = TOMB.chamber.top
 /** Half sizes of the pyramid's step i, 0 at the bottom. */
 export const pyramidStep = i => { const { steps, halfX, halfZ, topX, topZ, from, rise } = TOMB.pyramid, t = i / (steps - 1); return { halfX: halfX + (topX - halfX) * t, halfZ: halfZ + (topZ - halfZ) * t, y: from + i * rise, top: from + (i + 1) * rise } }
 
-/** Middles of the 36 columns: nine across the front, eleven down the side. */
+/** Ten columns to a side, set wider apart in the middle, where the doors of the hall look out and a flyer goes through. */
+const stops = half => { const { across, middle } = TOMB.column, n = across / 2; return Array.from({ length: across }, (_, i) => (i < n ? -1 : 1) * (middle + (half - middle) * (i < n ? n - 1 - i : i - n) / (n - 1))) }
+/** Middles of the 36 columns. */
 export const tombColumns = () => {
-  const { x: X, z: Z, across, along } = TOMB.column, list = []
-  for (let i = 0; i < across; i++) for (let k = 0; k < along; k++) if (!i || !k || i === across - 1 || k === along - 1) list.push([-X + i * 2 * X / (across - 1), -Z + k * 2 * Z / (along - 1)])
+  const xs = stops(TOMB.column.x), zs = stops(TOMB.column.z), last = xs.length - 1, list = []
+  xs.forEach((x, i) => zs.forEach((z, k) => { if (!i || !k || i === last || k === last) list.push([x, z]) }))
   return list
 }
-/** Where a figure stands on the tomb: [x, z, facing]. between: in the gaps of the colonnade, leaving three open on every side. */
+/** Where a figure stands on the tomb: [x, z, facing], in the gaps of the colonnade, leaving three open on every side. */
 export const betweenColumns = () => {
-  const { x: X, z: Z, across, along } = TOMB.column, list = []
-  for (const [n, half, off, way] of [[across - 1, X, Z, 'z'], [along - 1, Z, X, 'x']]) for (const s of [-1, 1]) for (let i = 0; i < n; i++) {
-    if (Math.abs(i - (n - 1) / 2) < 1.6) continue
-    const u = -half + (i + .5) * 2 * half / n; list.push(way === 'z' ? [u, s * off, s > 0 ? 0 : Math.PI] : [s * off, u, s * Math.PI / 2])
-  }
+  const { x: X, z: Z } = TOMB.column, list = []
+  for (const [half, off, way] of [[X, Z, 'z'], [Z, X, 'x']]) for (const s of [-1, 1]) stops(half).forEach((at, i, all) => {
+    if (i === all.length - 1 || Math.abs(i - 4) < 2) return
+    const u = (at + all[i + 1]) / 2; list.push(way === 'z' ? [u, s * off, s > 0 ? 0 : Math.PI] : [s * off, u, s * Math.PI / 2])
+  })
   return list
 }
 /** Groups on the two ledges: [x, y, z, facing, tier]. */
@@ -167,6 +169,8 @@ export function mausoleumTerrain(x, z) {
   if (edge < 40) y += (Math.min(y, COURT.y - 1.5) - y) * (1 - smooth(edge, 2, 40))
   return y
 }
+/** How much of the open sea's swell reaches a point: little behind the moles. */
+export const mausoleumSwell = (x, z) => .16 + .5 * smooth(z, 600, 720) + .3 * smooth(Math.abs(x), 480, 700) * smooth(z, 420, 600)
 export const mausoleumWater = (x, z) => mausoleumTerrain(x, z) < -.4
 
 // ---- solids
@@ -247,7 +251,7 @@ export const HALLS = Object.freeze([
   { x: 84, z: -232, w: 24, d: 14, h: 11.5, y: 66, columns: [11, 6] },     // Ares, high above the city
 ])
 for (const { x, z, w, d, h, y } of HALLS) { add(x, z, w, d, y - 14, y); add(x, z, w - 4, d - 4, y, y + h); add(x, z, w, d, y + h, y + h + 3); w > d ? add(x, z, w, d * .45, y + h + 3, y + h + 6) : add(x, z, w * .45, d, y + h + 3, y + h + 6) }
-{ const { x, z, y, radius, rows, step, rise } = THEATRE; add(x, z + radius * .8, radius * 1.05, 5, y - 8, y + 8.5) ; void rows; void step; void rise }
+{ const { x, z, y, radius, rows, step, rise } = THEATRE; add(x, z + radius * .8, radius * 1.05, 5, y - 8, y + 8.5) ;  }
 
 // ---- the city: terraces of houses that curve around the harbor like the seats of a theatre
 export const HOUSE_SEEDS = Object.freeze([5, 18, 31, 44, 57, 70, 83, 96, 109])

@@ -45,6 +45,11 @@ import { OlympiaRealm } from './wonders/olympia-realm.js'
 import {
   OLYMPIA, OLYMPIA_ENTRY, RIVER_LEVEL, crossOlympiaReturnGate, olympiaFloor, olympiaLocal, olympiaPosition, olympiaWater, resolveOlympia, traceOlympia,
 } from './wonders/olympia-layout.js'
+import { MausoleumRealm } from './wonders/mausoleum-realm.js'
+import {
+  MAUSOLEUM, MAUSOLEUM_ENTRY, crossMausoleumReturnGate, mausoleumFloor, mausoleumLocal, mausoleumPosition, mausoleumSwell, mausoleumWater, resolveMausoleum,
+  traceMausoleum,
+} from './wonders/mausoleum-layout.js'
 import { riverCenter, riverWidth } from './wonders/babylon-life.js'
 import { RhodesRealm } from './wonders/rhodes-realm.js'
 import { RHODES, RHODES_RETURN_GATE, harborFloor, islandHeight, resolveHarbor, rhodesLocal, rhodesPosition, traceHarbor } from './wonders/rhodes-layout.js'
@@ -483,6 +488,7 @@ export class EarthWorld {
     this.gizaGround = GIZA.base
     this.pharosGround = PHAROS.base
     this.olympiaGround = OLYMPIA.base
+    this.mausoleumGround = MAUSOLEUM.base
     this.wonderTime = 0
     this.groundRush = 0
   }
@@ -594,6 +600,7 @@ export class EarthWorld {
       if (this.realmId === 'giza') return GIZA.base
       if (this.realmId === 'pharos') return PHAROS.base
       if (this.realmId === 'olympia') return OLYMPIA.base
+      if (this.realmId === 'mausoleum') return MAUSOLEUM.base
       return BABYLON.base
     }
     const photo = this.photographs.realityMeshVisible && this.photoGroundSample
@@ -634,6 +641,7 @@ export class EarthWorld {
       if (this.realmId === 'giza') return 'Ancient Wonder · Great Pyramid of Giza'
       if (this.realmId === 'pharos') return 'Ancient Wonder · Lighthouse of Alexandria'
       if (this.realmId === 'olympia') return 'Ancient Wonder · Statue of Zeus at Olympia'
+      if (this.realmId === 'mausoleum') return 'Ancient Wonder · Mausoleum at Halicarnassus'
       return 'Ancient Wonder · Hanging Gardens'
     }
     if (this.terrainClearance > 2) return 'Resolving local terrain'
@@ -641,7 +649,7 @@ export class EarthWorld {
     return this.places.label || this.photographs.label || this.addressAerial.label || this.aerialLabel || 'Open scenery · modeled buildings'
   }
 
-  // from: height of whoever is asking. Inside the hollow lighthouse and the temple it picks the floor below them, not the roof above.
+  // from: height of whoever is asking. Inside the hollow lighthouse, the temple and the tomb it picks the floor below them, not the roof above.
   getBuildingRoof(lat, lon, from) {
     if (this.realm) {
       if (this.realmId === 'pharos') {
@@ -651,6 +659,10 @@ export class EarthWorld {
       if (this.realmId === 'olympia') {
         const { x, z } = olympiaLocal({ lat, lon, altitude: OLYMPIA.base })
         return OLYMPIA.base + olympiaFloor(x, z, from === undefined ? undefined : from - OLYMPIA.base)
+      }
+      if (this.realmId === 'mausoleum') {
+        const { x, z } = mausoleumLocal({ lat, lon, altitude: MAUSOLEUM.base })
+        return MAUSOLEUM.base + mausoleumFloor(x, z, from === undefined ? undefined : from - MAUSOLEUM.base)
       }
       if (this.realmId === 'rhodes') {
         const { x, z } = rhodesLocal({ lat, lon, altitude: RHODES.base })
@@ -676,6 +688,11 @@ export class EarthWorld {
     if (this.realmId === 'olympia') {
       const { x, z } = olympiaLocal({ lat, lon, altitude: OLYMPIA.base })
       return olympiaWater(x, z) ? OLYMPIA.base + RIVER_LEVEL : undefined
+    }
+    if (this.realmId === 'mausoleum') {
+      const { x, z } = mausoleumLocal({ lat, lon, altitude: MAUSOLEUM.base })
+      if (!mausoleumWater(x, z) || mausoleumFloor(x, z, from - MAUSOLEUM.base) > .05) return undefined
+      return MAUSOLEUM.base + swellHeight(x, z, this.wonderTime) * mausoleumSwell(x, z)
     }
     if (this.realmId === 'rhodes') {
       const { x, z } = rhodesLocal({ lat, lon, altitude: RHODES.base })
@@ -703,6 +720,7 @@ export class EarthWorld {
       if (this.realmId === 'giza') return traceGiza(from, to)
       if (this.realmId === 'pharos') return tracePharos(from, to)
       if (this.realmId === 'olympia') return traceOlympia(from, to)
+      if (this.realmId === 'mausoleum') return traceMausoleum(from, to)
       return traceGarden(from, to)
     }
     return this.buildings.trace(from, to)
@@ -714,6 +732,7 @@ export class EarthWorld {
       if (this.realmId === 'giza') return resolveGiza(position)
       if (this.realmId === 'pharos') return resolvePharos(position)
       if (this.realmId === 'olympia') return resolveOlympia(position)
+      if (this.realmId === 'mausoleum') return resolveMausoleum(position)
       return resolveGarden(position)
     }
     return this.buildings.resolveInterior(position)
@@ -728,6 +747,7 @@ export class EarthWorld {
   get gizaGateAltitude() { return this.gizaGround + GIZA.gateHeight }
   get pharosGateAltitude() { return this.pharosGround + PHAROS.gateHeight }
   get olympiaGateAltitude() { return this.olympiaGround + OLYMPIA.gateHeight }
+  get mausoleumGateAltitude() { return this.mausoleumGround + MAUSOLEUM.gateHeight }
 
   nearBabylon({ lat, lon }) {
     return Math.abs(lat - BABYLON.lat) < .045 && Math.abs(lon - BABYLON.lon) < .054
@@ -749,12 +769,17 @@ export class EarthWorld {
     return Math.abs(lat - OLYMPIA.lat) < .045 && Math.abs(lon - OLYMPIA.lon) < .054
   }
 
+  nearMausoleum({ lat, lon }) {
+    return Math.abs(lat - MAUSOLEUM.lat) < .045 && Math.abs(lon - MAUSOLEUM.lon) < .054
+  }
+
   nearWonder(flight) {
     if (this.nearBabylon(flight)) return 'babylon'
     if (this.nearRhodes(flight)) return 'rhodes'
     if (this.nearGiza(flight)) return 'giza'
     if (this.nearPharos(flight)) return 'pharos'
     if (this.nearOlympia(flight)) return 'olympia'
+    if (this.nearMausoleum(flight)) return 'mausoleum'
     return null
   }
 
@@ -765,6 +790,7 @@ export class EarthWorld {
       giza: this.nearGiza(flight) ? this.gizaGateAltitude : null,
       pharos: this.nearPharos(flight) ? this.pharosGateAltitude : null,
       olympia: this.nearOlympia(flight) ? this.olympiaGateAltitude : null,
+      mausoleum: this.nearMausoleum(flight) ? this.mausoleumGateAltitude : null,
     }
   }
 
@@ -786,7 +812,9 @@ export class EarthWorld {
           ? 'pharos'
           : id === OLYMPIA.id || id === 'olympia'
             ? 'olympia'
-            : 'babylon'
+            : id === MAUSOLEUM.id || id === 'mausoleum'
+              ? 'mausoleum'
+              : 'babylon'
     if (this.realm) this.leaveWonder()
     try {
       this.realm = key === 'rhodes'
@@ -797,7 +825,9 @@ export class EarthWorld {
             ? new PharosRealm(this.container, this.quality)
             : key === 'olympia'
               ? new OlympiaRealm(this.container, this.quality)
-              : new BabylonRealm(this.container, this.quality)
+              : key === 'mausoleum'
+                ? new MausoleumRealm(this.container, this.quality)
+                : new BabylonRealm(this.container, this.quality)
     } catch (error) {
       console.warn(`The ${key} wonder renderer could not start.`, error)
       return { action: 'unavailable', wonder: key }
@@ -823,6 +853,10 @@ export class EarthWorld {
       flight.heading = OLYMPIA_ENTRY.heading
       flight.recover({ ...olympiaPosition(OLYMPIA_ENTRY), ground: OLYMPIA.base })
       flight.pitch = flight.steeringPitch = -0.08
+    } else if (key === 'mausoleum') {
+      flight.heading = MAUSOLEUM_ENTRY.heading
+      flight.recover({ ...mausoleumPosition(MAUSOLEUM_ENTRY), ground: MAUSOLEUM.base })
+      flight.pitch = flight.steeringPitch = -0.06
     } else {
       const position = babylonPosition({ x: 0, y: 40, z: 124 })
       flight.heading = 0
@@ -837,7 +871,7 @@ export class EarthWorld {
 
   /** Only the ground the player comes back to stays in memory behind a wonder. */
   hideGlobe(key) {
-    const { lat, lon } = { rhodes: RHODES, giza: GIZA, pharos: PHAROS, olympia: OLYMPIA, babylon: BABYLON }[key]
+    const { lat, lon } = { rhodes: RHODES, giza: GIZA, pharos: PHAROS, olympia: OLYMPIA, mausoleum: MAUSOLEUM, babylon: BABYLON }[key]
     this.google.setHidden(true)
     this.places.keepOnly(lat, lon)
     this.buildings.keepOnly(lat, lon)
@@ -882,6 +916,14 @@ export class EarthWorld {
         if (!far && !crossOlympiaReturnGate(from, to)) return undefined
         this.leaveWonder(flight, { side: far && Math.cos(flight.travelHeading) < 0 ? -1 : 1 })
         return { action: 'left', wonder: 'olympia' }
+      }
+      if (this.realmId === 'mausoleum') {
+        const from = mausoleumLocal(previous)
+        const to = mausoleumLocal(flight)
+        const far = Math.hypot(to.x, to.z - 200) > 1250 || to.y > 800
+        if (!far && !crossMausoleumReturnGate(from, to)) return undefined
+        this.leaveWonder(flight, { side: far && Math.cos(flight.travelHeading) < 0 ? -1 : 1 })
+        return { action: 'left', wonder: 'mausoleum' }
       }
       const from = babylonLocal(previous)
       const to = babylonLocal(flight)
@@ -1047,6 +1089,40 @@ export class EarthWorld {
       }
     }
 
+    if (this.nearMausoleum(flight)) {
+      const from = mausoleumLocal(previous)
+      const to = mausoleumLocal(flight)
+      const skyGate = {
+        x: 0, y: this.mausoleumGateAltitude - MAUSOLEUM.base, z: 0,
+        radiusX: MAUSOLEUM.radiusX, radiusY: MAUSOLEUM.radiusY, tilt: MAUSOLEUM.tilt,
+      }
+      const lowGate = {
+        x: 0, y: this.mausoleumGround + MAUSOLEUM.lowGateHeight - MAUSOLEUM.base, z: 0,
+        radiusX: MAUSOLEUM.lowRadiusX, radiusY: MAUSOLEUM.lowRadiusY, tilt: 0,
+      }
+      const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
+      if (hit) {
+        try {
+          this.realm = new MausoleumRealm(this.container, this.quality)
+        } catch (error) {
+          console.warn('The Mausoleum renderer could not start.', error)
+          return { action: 'unavailable', wonder: 'mausoleum' }
+        }
+        this.realmId = 'mausoleum'
+        this.wonderTime = 0
+        this.hideGlobe('mausoleum')
+        const across = Math.max(-26, Math.min(26, hit.x * .6))
+        const destination = {
+          x: MAUSOLEUM_ENTRY.x - Math.cos(MAUSOLEUM_ENTRY.heading) * across,
+          z: MAUSOLEUM_ENTRY.z - Math.sin(MAUSOLEUM_ENTRY.heading) * across,
+          y: Math.max(60, Math.min(130, MAUSOLEUM_ENTRY.y + hit.rise * .45)),
+        }
+        flight.heading = flight.steeringHeading = flight.travelHeading = MAUSOLEUM_ENTRY.heading
+        this.moveAcrossWonder('mausoleum', flight, destination, MAUSOLEUM.base)
+        return { action: 'entered', wonder: 'mausoleum' }
+      }
+    }
+
     return undefined
   }
 
@@ -1091,6 +1167,14 @@ export class EarthWorld {
       if (!hover) flight.steeringHeading = flight.travelHeading = flight.heading
       this.moveAcrossWonder('olympia', flight, destination, this.olympiaGround, 0, hover)
       if (hover) flight.pitch = flight.steeringPitch = -0.04
+    } else if (exited === 'mausoleum') {
+      const destination = hover
+        ? { x: 0, z: -125, y: this.mausoleumGround + 56 - MAUSOLEUM.base }
+        : { x: 0, z: -140 * side, y: this.mausoleumGround + 62 - MAUSOLEUM.base }
+      flight.heading = hover ? Math.PI : side > 0 ? 0 : Math.PI
+      if (!hover) flight.steeringHeading = flight.travelHeading = flight.heading
+      this.moveAcrossWonder('mausoleum', flight, destination, this.mausoleumGround, 0, hover)
+      if (hover) flight.pitch = flight.steeringPitch = -0.04
     } else {
       const destination = hover
         ? { x: 0, z: 120, y: this.babylonGround + 54 - BABYLON.base }
@@ -1115,7 +1199,9 @@ export class EarthWorld {
           ? pharosPosition(destination)
           : wonder === 'olympia'
             ? olympiaPosition(destination)
-            : babylonPosition(destination)
+            : wonder === 'mausoleum'
+              ? mausoleumPosition(destination)
+              : babylonPosition(destination)
     if (flight.mode !== 'flight' || hover) {
       flight.recover({ ...position, ground })
     } else {
@@ -1145,6 +1231,10 @@ export class EarthWorld {
       return Math.exp(-Math.max(0, y - 6) / 44) * .42
     }
     if (this.realmId === 'olympia') return 0
+    if (this.realmId === 'mausoleum') {
+      const { y, z } = mausoleumLocal(flight)
+      return Math.exp(-Math.max(0, y - 6) / 40 - Math.max(0, 330 - z) / 60) * .30
+    }
     const { x, y, z } = babylonLocal(flight)
     const distance = Math.hypot(Math.abs(x) - 34, Math.max(0, y - 21), z - 23)
     return Math.exp(-distance / 36) * .44
@@ -1310,6 +1400,10 @@ export class EarthWorld {
     if (this.nearOlympia(flight)) {
       const groundHeight = this.terrainTiles.cachedPoint(CesiumMath.toRadians(OLYMPIA.lon), CesiumMath.toRadians(OLYMPIA.lat))
       if (Number.isFinite(groundHeight) && groundHeight >= 0 && groundHeight < 140) this.olympiaGround = groundHeight
+    }
+    if (this.nearMausoleum(flight)) {
+      const groundHeight = this.terrainTiles.cachedPoint(CesiumMath.toRadians(MAUSOLEUM.lon), CesiumMath.toRadians(MAUSOLEUM.lat))
+      if (Number.isFinite(groundHeight) && groundHeight >= 0 && groundHeight < 140) this.mausoleumGround = groundHeight
     }
   }
 
