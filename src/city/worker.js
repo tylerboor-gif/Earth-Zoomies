@@ -18,7 +18,7 @@ self.onmessage = async ({ data: { id, job } }) => {
     const whole = composeTile({ ...job, buildings, places })
     whole.surveyed = Boolean(buildings?.byteLength)
     const tile = onlyChanges(whole, job.known)
-    self.postMessage({ id, tile }, [tile.mesh?.vertices.buffer, tile.mesh?.indices.buffer, ...tile.fine.map(({ packed }) => packed.buffer)].filter(Boolean))
+    self.postMessage({ id, tile }, [tile.mesh?.vertices.buffer, tile.mesh?.indices.buffer, ...tile.patches.map(({ packed }) => packed.buffer)].filter(Boolean))
   } catch (error) {
     self.postMessage({ id, error: error.message })
   }

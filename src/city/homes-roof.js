@@ -100,7 +100,7 @@ export function roofOver(planes, [x, y, z]) {
 /** Boards, gutters and caps for a pitched roof whose planes already stand at their height. */
 export function edgeRoof(mesh, planes, ring, { kind, roofKind, colour, trim, eave, ground }) {
   const { eaves, rakes, ridges } = roofEdges(planes, ring)
-  const { fine } = mesh
+  const { small: fine } = mesh
   const deep = kind === 'shed' ? .11 : kind === 'barn' ? .16 : .19
   const guttered = kind === 'house' || kind === 'rowhouse' || kind === 'church'
   for (const { a, b, out, wide } of eaves) {
@@ -226,8 +226,8 @@ export function addChimney(mesh, { planes, gables, ring, centre, angle, seed, er
     half = [.46, .30]
   }
   post(mesh, spot, half[0], half[1], dir, low, top, paint, flag)
-  post(mesh.fine, spot, half[0] + .07, half[1] + .07, dir, top - .09, top, CONCRETE, PAINTED, { lid: true })
-  post(mesh.fine, spot, .13, .13, dir, top, top + .24, [150, 92, 70], PAINTED)
+  post(mesh.small, spot, half[0] + .07, half[1] + .07, dir, top - .09, top, CONCRETE, PAINTED, { lid: true })
+  post(mesh.small, spot, .13, .13, dir, top, top + .24, [150, 92, 70], PAINTED)
 }
 
 /** A plumbing vent, on the slope away from the street. */
@@ -237,12 +237,12 @@ export function addPipes(mesh, planes, front, seed) {
   const { a, b, c, d } = slope
   const t = .24 + seed * .5
   const p = between(between(a, b, t), between(d, c, t), .62)
-  post(mesh.fine, p, .045, .045, [1, 0], p[2] - .1, p[2] + .34, [196, 194, 188], PAINTED)
+  post(mesh.small, p, .045, .045, [1, 0], p[2] - .1, p[2] + .34, [196, 194, 188], PAINTED)
 }
 
 /** The roof, posts and beams in front of the door. Its floor and steps are there already. */
 export function addPorch(mesh, { middle, n, dir, half, out, floor, era, seed, trim, roofColour, roofKind, wall, colour, brick, bits }) {
-  const { fine } = mesh
+  const { small: fine } = mesh
   const corner = (i, j, z) => [middle[0] + dir[0] * half * i + n[0] * j, middle[1] + dir[1] * half * i + n[1] * j, z]
   const deep = out * 2, stand = deep - .18
   const beam = 2.36

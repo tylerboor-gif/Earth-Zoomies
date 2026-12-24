@@ -263,7 +263,7 @@ class Mesh {
    * The small parts of a home, such as gutters, posts and pipes, are kept apart in patches of the tile.
    * Only the patches around the player ever reach the graphics card.
    */
-  get fine() {
+  get small() {
     const key = `${this.anchor[0] >> 13}/${this.anchor[1] >> 13}`
     if (!this.patches.has(key)) this.patches.set(key, new Mesh(512))
     return Object.assign(this.patches.get(key), { anchor: this.anchor, seed: this.seed, sink: this.sink })
@@ -825,7 +825,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
         // Steps down to the lawn, and a path to the street.
         const treads = Math.min(9, Math.ceil(drop / .19) - 1)
         for (let k = 1; k <= treads; k++) {
-          mesh.fine.box([middle[0] + n[0] * (out * 2 + .3 * k - .15), middle[1] + n[1] * (out * 2 + .3 * k - .15)], Math.min(half, .9), .15, dir, floor - drop - .5, floor - .02 - k * .19, [158, 154, 146], PLAIN, true)
+          mesh.small.box([middle[0] + n[0] * (out * 2 + .3 * k - .15), middle[1] + n[1] * (out * 2 + .3 * k - .15)], Math.min(half, .9), .15, dir, floor - drop - .5, floor - .02 - k * .19, [158, 154, 146], PLAIN, true)
         }
         const foot = [middle[0] + n[0] * (out * 2 + .3 * Math.max(0, treads)), middle[1] + n[1] * (out * 2 + .3 * Math.max(0, treads))]
         if (road && kind === 'house' && road.distance < 45 && !drive) driveway(mesh, foot, n, road, groundAt, 1.2, building)
@@ -1097,7 +1097,7 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
   const kinds = {}
   for (const { kind } of whole) kinds[kind] = (kinds[kind] ?? 0) + 1
   return {
-    ...tile, cells, suburbBuildings, kinds, lat, lon, wide, mesh: mesh.finish(wide), fine: mesh.finishPatches(), top: mesh.top,
+    ...tile, cells, suburbBuildings, kinds, lat, lon, wide, mesh: mesh.finish(wide), patches: mesh.finishPatches(), top: mesh.top,
     maxRoof: suburbBuildings.reduce((top, { roof }) => Math.max(top, roof), -Infinity),
     groundGrid: buildGroundGrid(groundUv).grid, groundGridSize: GROUND_GRID_SIZE,
     urbanProfile: { buildingCount: suburbBuildings.length, tallCount: suburbBuildings.filter(({ height }) => height >= 24).length, maxHeight: tallest,
@@ -1117,5 +1117,5 @@ export function onlyChanges(tile, known) {
   tile.suburbBuildings.forEach(({ measured, floor, roof, gable, height, kind }, index) => {
     if (measured) changes.push([index, { measured, floor, roof, gable, height, kind }])
   })
-  return { mesh: tile.mesh, fine: tile.fine, top: tile.top, maxRoof: tile.maxRoof, changes }
+  return { mesh: tile.mesh, patches: tile.patches, top: tile.top, maxRoof: tile.maxRoof, changes }
 }

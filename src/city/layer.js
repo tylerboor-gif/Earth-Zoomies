@@ -115,8 +115,8 @@ export class StreetLayer {
       Matrix4.multiplyByPoint(frame, Cartesian3.fromElements((low[0] + high[0]) / 2, (low[1] + high[1]) / 2, (low[2] + high[2]) / 2, middle), new Cartesian3()),
       Math.hypot(high[0] - low[0], high[1] - low[1], high[2] - low[2]) / 2 + 2)
     draw.blocks = mesh.blocks.map(({ start, count, solid, low, high }) => command({ offset: start, count, castShadows: solid, boundingVolume: around(low, high) }))
-    draw.fine = (tile.fine ?? []).map(patch => ({ low: patch.low, high: patch.high, make: () => command({ vertexArray: arrayOf(unpackPatch(patch)), count: patch.triangles * 3, castShadows: true, boundingVolume: around(patch.low, patch.high) }) }))
-    tile.fine = undefined
+    draw.fine = (tile.patches ?? []).map(patch => ({ low: patch.low, high: patch.high, make: () => command({ vertexArray: arrayOf(unpackPatch(patch)), count: patch.triangles * 3, castShadows: true, boundingVolume: around(patch.low, patch.high) }) }))
+    tile.patches = undefined
     tile.mesh = undefined
   }
 
