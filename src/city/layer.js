@@ -1,6 +1,6 @@
 import {
   BoundingSphere, Buffer, BufferUsage, Cartesian2, Cartesian3, Cartesian4, ComponentDatatype, DrawCommand, IndexDatatype, Math as CesiumMath,
-  Matrix4, Pass, PrimitiveType, RenderState, Sampler, ShaderProgram, Texture, TextureMagnificationFilter, TextureMinificationFilter,
+  Matrix4, Pass, PixelDatatype, PixelFormat, PrimitiveType, RenderState, Sampler, ShaderProgram, Texture, TextureMagnificationFilter, TextureMinificationFilter,
   Transforms, VertexArray,
 } from 'cesium'
 import { STRIDE } from './tile.js'
@@ -17,6 +17,15 @@ const LOCATIONS = { corner: 0, st: 1, size: 2, tint: 3, facing: 4, kind: 5, anch
 function picture(context, source) {
   const texture = new Texture({ context, source, sampler: new Sampler({
     minificationFilter: TextureMinificationFilter.LINEAR_MIPMAP_LINEAR, magnificationFilter: TextureMagnificationFilter.LINEAR, maximumAnisotropy: 4 }) })
+  texture.generateMipmap()
+  return texture
+}
+
+/** Shop names: one byte a pixel. */
+function lettering(context, { width, height, data }) {
+  const texture = new Texture({ context, width, height, source: { width, height, arrayBufferView: data }, flipY: false,
+    pixelFormat: PixelFormat.RED, pixelDatatype: PixelDatatype.UNSIGNED_BYTE, sampler: new Sampler({
+      minificationFilter: TextureMinificationFilter.LINEAR_MIPMAP_LINEAR, magnificationFilter: TextureMagnificationFilter.LINEAR, maximumAnisotropy: 4 }) })
   texture.generateMipmap()
   return texture
 }
@@ -50,6 +59,7 @@ export class StreetLayer {
     tile.draw = undefined
     if (!draw) return
     draw.whole.vertexArray.destroy()
+    draw.signs?.destroy()
   }
 
   prepare(tile, context) {
@@ -84,6 +94,7 @@ export class StreetLayer {
       u_time: () => (performance.now() - this.clock) / 1000, u_live: () => 1, u_hole: () => nothing,
       u_ground: () => draw.ground, u_shadows: () => this.shadowReach,
       u_surfaces: () => this.surfaces ?? context.defaultTexture,
+      u_signs: () => draw.signs ?? context.defaultTexture,
       u_paved: () => this.paved, u_photoA: () => this.photoRegions[0], u_photoB: () => this.photoRegions[1], u_photoC: () => this.photoRegions[2],
       ...this.photos.uniforms(context, lat, lon, degree.east, degree.north),
     }
@@ -128,6 +139,10 @@ export class StreetLayer {
       if (away > WHOLE_BEYOND) frameState.commandList.push(draw.whole)
       else for (const block of draw.blocks) frameState.commandList.push(block)
       const spot = [eye.x, eye.y, eye.z]
+      if (away < this.fineReach && tile.signs?.data && !uploads++) {
+        draw.signs = lettering(context, tile.signs)
+        tile.signs = undefined
+      }
       if (away < this.fineReach) for (const { block, low, high } of draw.fine) {
         const gap = axis => Math.max(0, low[axis] - spot[axis], spot[axis] - high[axis])
         if (Math.hypot(gap(0), gap(1), gap(2)) < this.fineReach) frameState.commandList.push(block)

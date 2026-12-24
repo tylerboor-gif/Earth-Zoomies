@@ -1,3 +1,4 @@
+import { signShared } from './sign-shaders.js'
 import { airShared, shared, vertexShared } from '../real-place-shaders.js'
 import { streetShared } from './street-shaders.js'
 
@@ -82,7 +83,7 @@ void main() {
     v_place += ray / range * min(range * .2, .03 + range * .004);
   }
   gl_Position = hidden ? vec4(2.0, 2.0, 2.0, 1.0) : project(v_place);
-}`, `${shared}${airShared}
+}`, `${shared}${airShared}${signShared}
 uniform sampler2D u_surfaces;
 uniform float u_shadows;
 in vec3 v_place;
@@ -505,6 +506,8 @@ void main() {
       roof *= .86 + .2 * tileGrain(uv * .22) + .08 * tileGrain(uv * 1.7);
     }
     look.colour = roof;
+  } else if (kind == 7) {
+    look = Look(signFace(base, v_st, v_size, v_kind.y, v_extra.y), .25, 1.0);
   } else if (kind == 0) {
     look.colour = surface(base, v_st / 1.8, 2.0, range, .5);
   } else {
