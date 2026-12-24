@@ -45,12 +45,12 @@ function standing(count, wide = 1) {
   const r = randomFrom(12); return mergeGeometries(Array.from({ length: count }, (_, i) => tuft(1.35 * wide, .95, 1, i + 2).rotateY(r() * TAU).translate((r() - .5) * 4.2, 0, (r() - .5) * 4.2)))
 }
 
-export function createBabylonLandscape(scene, mats, { low = false } = {}) {
+export function createBabylonLandscape(scene, mats, { low = false, reach = low ? .5 : 1 } = {}) {
   const group = new THREE.Group(); group.name = 'Euphrates plain'; scene.add(group)
   const r = randomFrom(2262), T = babylonTerrain, birds = createSoaringBirds(low), boats = createRiverBoats(group, low), sets = []
   group.add(terrain(mats.ground), waters(mats.river), birds)
   const textures = [bladeTexture({ tips: true, hue: 78, light: 34, saturation: 30 }), bladeTexture({ hue: 62, saturation: 30, light: 40, count: 120, seed: 8 }), bladeTexture({ hue: 70, saturation: 24, light: 36, count: 60, seed: 9 })]
-  const leaves = textures.map(t => foliageMaterial(t, { through: .8 })), many = low ? .3 : 1, reach = low ? .5 : 1
+  const leaves = textures.map(t => foliageMaterial(t, { through: .8 })), many = low ? .3 : 1
   const reeds = [], barley = [], scrub = [], stones = []
   for (let i = 0; i < 3600 * many; i++) { const z = (r() - .5) * 1000, side = r() < .5 ? -1 : 1, x = riverCenter(z) + side * (riverWidth(z) * .5 + 1.5 + r() ** 1.5 * 7), s = .7 + r() * .7; if (noise(x / 20, z / 20) > .36) reeds.push([x, Math.max(-.8, T(x, z)) - .2, z, s, s, s, r() * TAU]) }
   for (const [a, b, c, d, h] of CANALS) for (let i = 0; i < 260 * many; i++) { const u = r(), s = .3 + r() * .45, q = (r() < .5 ? -1 : 1) * (h + r() * 1.2), x = a + (c - a) * u + (a === c ? q : 0), z = b + (d - b) * u + (a === c ? 0 : q); reeds.push([x, T(x, z) - .1, z, s, s, s, r() * TAU]) }

@@ -141,6 +141,8 @@ export function countryPlan() {
   // two rows behind the walls of the way, and along the inner side of the moat
   for (const s of [-1, 1]) for (let z = 118; z < WAY.z1; z += 9.5) { palm(s * (22.5 + r()), z, .95 + r() * .2); if (r() < .8) palm(s * (31 + r() * 3), z + 5, .85 + r() * .3) }
   for (let x = -176; x < CITY.east; x += 11) if (Math.abs(x) > 24) palm(x + r() * 4, CITY.south + CITY.moat.to + 4 + r() * 3)
+  // palms and figs in the lane between the two walls
+  for (let x = -150; x < CITY.east - 10; x += 8.5) if (Math.abs(x) > 27) { const X = x + r() * 3, Z = CITY.south + 9.5 + r() * 3; r() < .66 ? palm(X, Z, .85 + r() * .4) : trees.push([X, T(X, Z) - .2, Z, .75 + r() * .3, r() * TAU]) }
   for (let i = 0, tries = 0; i < 1500 && tries < 24000; tries++) {
     const bank = r() < .42, z = bank ? (r() - .5) * 1500 : -560 + r() * 1300, side = r() < .5 ? -1 : 1
     const x = bank ? riverCenter(z) + side * (34 + r() * r() * 110) : -620 + r() * 1300

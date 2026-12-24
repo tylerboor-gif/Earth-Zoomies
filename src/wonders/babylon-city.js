@@ -45,9 +45,9 @@ function blockGeometry({ masses, courts, doors, roofs, w, d }, seed) {
   return out
 }
 
-export function createBabylonCity(scene, mats, { low = false } = {}) {
+export function createBabylonCity(scene, mats, { low = false, reach = low ? .4 : 1 } = {}) {
   const group = new THREE.Group(); group.name = 'City of Babylon'; scene.add(group)
-  const parts = new Parts(), pale = [], floor = new Masonry(81), r = randomFrom(3119), sets = [], reach = low ? .4 : 1
+  const parts = new Parts(), pale = [], floor = new Masonry(81), r = randomFrom(3119), sets = []
   const lod = (levels, material, rows, options) => { if (rows.length) sets.push(scatterByDistance(group, levels, material, rows, options)) }
 
   // ---- houses

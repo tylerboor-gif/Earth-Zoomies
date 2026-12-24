@@ -83,15 +83,15 @@ export class BabylonRealm {
     })
     this.scene.add(this.sky.mesh)
     this.disposed = false
-    const low = quality === 'low' || quality === 0, clock = this.clock = { value: 0 }
+    const low = quality === 'low' || quality === 0, clock = this.clock = { value: 0 }, reach = low ? .45 : quality === 'high' ? 1.25 : .7
     const mats = this.mats = createBabylonMaterials(Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 4), clock, { quality })
     const garden = createBabylonGarden(this.scene, mats, clock, { low }), hall = createBabylonHall(this.scene, mats, clock, { low }), palace = createBabylonPalace(this.scene, mats, { low })
     Object.assign(this, { garden, hall, palace })
     this.gate = createIshtarGate(this.scene, mats, { low })
     this.plants = createBabylonPlants(this.scene, mats, clock, { garden, hall, palace, quality })
-    this.city = createBabylonCity(this.scene, mats, { low })
+    this.city = createBabylonCity(this.scene, mats, { low, reach })
     this.ziggurat = createZiggurat(this.scene, mats, { low })
-    this.landscape = createBabylonLandscape(this.scene, mats, { low })
+    this.landscape = createBabylonLandscape(this.scene, mats, { low, reach })
     this.sun = createSunLight(BABYLON_SUN, { color: [1, .79, .52], intensity: 8.2, resolution: low ? 1024 : quality === 'high' ? 4096 : 2048, near: 95, far: 240, reach: .5 })
     this.scene.add(this.sun.light, this.sun.light.target)
     this.exit = createReturnMirage(RETURN_GATE); this.scene.add(this.exit.group)

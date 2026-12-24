@@ -82,7 +82,7 @@ function fern(seed, fronds, rows = 5) {
 }
 
 export function createBabylonPlants(scene, mats, clock, { garden, hall, palace, quality = 'balanced' }) {
-  const low = quality === 'low' || quality === 0, high = quality === 'high', reach = low ? .45 : high ? 1 : .7
+  const low = quality === 'low' || quality === 0, high = quality === 'high', reach = low ? .45 : high ? 1.4 : .75
   const group = new THREE.Group(); group.name = 'Planting'; scene.add(group)
   const sets = [], r = randomFrom(4417)
   const lod = (g, levels, material, rows, options) => { if (rows.length) sets.push(scatterByDistance(g, levels.map(l => ({ ...l, within: l.within ? l.within * reach : undefined })), material, rows, options)) }
