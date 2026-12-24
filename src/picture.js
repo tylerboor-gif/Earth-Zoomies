@@ -260,7 +260,7 @@ ${depthShared}
 
 // Follow a mirrored ray across the frame until it goes behind something.
 vec4 mirrored(vec3 point, vec3 ray) {
-  float along = .5, before = 0.0;
+  float along = .5 + length(point) * .003, before = 0.0;
   for (int i = 0; i < 26; i++) {
     vec3 at = point + ray * along;
     if (at.z > -.3) break;
@@ -279,8 +279,12 @@ vec4 mirrored(vec3 point, vec3 ray) {
         if (seen.z < 0.0 && seen.z > (point + ray * half_).z) { high = half_; uv = there; } else low = half_;
       }
       vec4 colour = textureLod(colorTexture, uv, 0.0);
-      // More water is no reflection.
-      if (colour.a < .985) return vec4(0.0);
+      // More water is no reflection, only the ray grazing its own surface.
+      if (colour.a < .985) {
+        before = along;
+        along *= 1.30;
+        continue;
+      }
       // Ripples smear a mirror image up and down.
       float smear = (1.5 + along * .02) / u_screen.y;
       colour = (colour * 2.0 + textureLod(colorTexture, uv + vec2(0.0, smear), 0.0) + textureLod(colorTexture, uv - vec2(0.0, smear), 0.0)) * .25;
@@ -337,13 +341,22 @@ void main() {
     vec2 chop = texture(u_waves, (at.yx + vec2(-.7, .5) * u_time) / 32.0).xy - .5;
     vec2 slope = (long_ * .09 + chop * .10) * (1.0 - smoothstep(60.0, 420.0, far) * .7);
     vec3 surface = vec3(-slope.x, slope.y, 1.0) * u_level;
-    vec4 shore = mirrored(point, normalize(reflect(eye, normalize(surface))));
+    vec3 ray_ = u_level * reflect(eye, normalize(surface));
+    // Seen from far off, a tilted wave would throw its ray under the water.
+    ray_.z = max(ray_.z, abs(ray.z) * .5 + .002);
+    vec4 shore = mirrored(point, normalize(ray_ * u_level));
     colour = mix(colour, shore.rgb * .92, shore.a * clamp(water * 1.25, 0.0, .92) * u_parts.y);
   } else if (u_parts.x > 0.0) {
     // Shade in corners keeps a little of the blue of the sky.
     float open = field.x, bright = dot(colour, vec3(.3, .59, .11));
     open = mix(open, 1.0, smoothstep(.55, 1.0, bright) * .35);
     colour *= pow(vec3(open), vec3(1.06, 1.0, .90));
+  }
+
+  // The last of the land melts into the sky, so that the horizon has no hard rim.
+  if (!empty && far > 26000.0) {
+    float melt = smoothstep(26000.0, 48000.0, far) * (1.0 - smoothstep(2500.0, 7000.0, u_height));
+    colour = mix(colour, toDisplay(skyAt(normalize(vec3(ray.xy, 0.0)), u_sunward)), melt);
   }
 
   if (u_clouds.w > .5) {
