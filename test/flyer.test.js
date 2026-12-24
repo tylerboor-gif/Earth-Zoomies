@@ -137,3 +137,15 @@ test('no joint snaps while he starts, turns round and stops', () => {
   assert.ok(worst < .45, `a joint moved ${worst} radians in one frame`);
   assert.ok(Math.abs(Math.abs(pose.facing) - Math.PI) < .1 || Math.abs(pose.facing) < 1);
 });
+
+test('he settles after a landing however slowly the frames come', () => {
+  for (const dt of [1 / 144, 1 / 30, .05, .08]) {
+    const suit = standIn();
+    const pose = new GroundPose(suit, -1.2);
+    for (let time = 0; time < 90; time += dt) {
+      pose.update(dt, time, { speed: 0, heading: 0, travel: 0, pitch: 0, landing: true });
+      assert.ok(Math.abs(suit.body.position.y) < .6, `${dt} s frames put him ${suit.body.position.y} m off`);
+    }
+    assert.ok(Math.abs(pose.dip) < .001);
+  }
+});

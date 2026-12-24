@@ -1633,6 +1633,8 @@ export class AvatarEffects {
       this.width = width;
       this.height = height;
       this.pixelRatio = ratio;
+      // A new size wipes the picture.
+      this.stale = true;
       this.renderer.setPixelRatio(ratio);
       this.renderer.setSize(width, height, false);
       this.camera.aspect = width / height;
@@ -1709,6 +1711,7 @@ export class AvatarEffects {
     const audibleAtmosphere = altitude < 36000 ? atmosphere : atmosphere * clamp((45000 - altitude) / 9000, 0, 1);
     const flow = 1 - Math.exp(-Math.max(0, speed - 13) / 205);
     this.canvas.style.display = visible ? 'block' : 'none';
+    this.stale = false;
     if (!visible || !this.width) {
       this.sound.update(0, 0, 0, true);
       this.previousSpeed = null;

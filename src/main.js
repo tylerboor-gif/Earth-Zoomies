@@ -910,7 +910,8 @@ function animate(now) {
     world.render()
   }
 
-  if (playing || state.screen !== effectScreen) {
+  // Paused, he needs drawing only once, unless something wiped him.
+  if (playing || state.screen !== effectScreen || effects?.stale) {
     effects?.update(dt, {
       mode: flight.mode, firstPerson: state.camera === 'first',
       speed: flight.speed, mach: flight.mach, wear: flight.wear,
