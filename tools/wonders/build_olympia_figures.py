@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 import bpy
 from scipy.ndimage import gaussian_filter, gaussian_filter1d
-from figure import Figure, apply, arrays, axis, export, lathe, obj, rod, sheet, store
+from figure import Figure, apply, arrays, axis, Skin, export, lathe, lock, obj, rod, sheet, store
 from sdf import Grid, box, cone, ellipsoid, fbm, mesh_sdf, noise3, smax, smin
 
 strong = [('head/head-oval', .4), ('nose/nose-greek-incr', .8), ('torso/torso-vshape-incr', .6), ('torso/torso-muscle-pectoral-incr', .6), ('stomach/stomach-tone-incr', .9)] + \
@@ -14,17 +14,24 @@ strong = [('head/head-oval', .4), ('nose/nose-greek-incr', .8), ('torso/torso-vs
 ZEUS_SCALE = .80                                     # working units to metres
 
 
-def gather(parts, tris, scale):
-    """Joins the parts, thins them to about tris triangles and returns them in metres."""
+def gather(parts, tris, scale, fine=None):
+    """Joins the parts, thins them to about tris triangles and returns them in metres.
+    fine: (inside, count): the part of the surface where inside(points) > 0, such as a head, is thinned apart to count triangles."""
     bpy.ops.object.select_all(action='DESELECT')
     for o in parts: o.select_set(True)
     o = parts[0]; bpy.context.view_layer.objects.active = o
     if len(parts) > 1: bpy.ops.object.join()
     apply(o, 'TRIANGULATE')
-    if tris < len(o.data.polygons): apply(o, 'DECIMATE', ratio=tris / len(o.data.polygons))
-    v, _ = arrays(o); v = v * scale
-    f = np.empty(len(o.data.polygons) * 3, np.int32); o.data.polygons.foreach_get('vertices', f)
-    bpy.data.objects.remove(o); used, f = np.unique(f, return_inverse=True); return v[used], f.reshape(-1, 3).astype(np.int32)
+    v, m = arrays(o); f = np.empty(len(o.data.polygons) * 3, np.int32); o.data.polygons.foreach_get('vertices', f); f = f.reshape(-1, 3); bpy.data.objects.remove(o)
+    if fine is None: pieces = [(f, tris)]
+    else: near = fine[0](v); d = near[f].mean(1); pieces = [(f[d > 0], fine[1]), (f[d < .12], tris - fine[1])]     # the two overlap a little, so no gap opens
+    V, F, n = [], [], 0; low = v if fine is None else v - m * (.05 * blend(near, -.03, .04))[:, None]     # the lower edge tucks under the finer one
+    for k, (f, count) in enumerate(pieces):
+        used, f = np.unique(f, return_inverse=True); o = obj('piece', (low if k else v)[used], f.reshape(-1, 3))
+        if count < len(o.data.polygons): apply(o, 'DECIMATE', ratio=count / len(o.data.polygons))
+        w, _ = arrays(o); f = np.empty(len(o.data.polygons) * 3, np.int32); o.data.polygons.foreach_get('vertices', f); used, f = np.unique(f, return_inverse=True)
+        V.append(w[used] * scale); F.append(f.reshape(-1, 3) + n); n += len(used); bpy.data.objects.remove(o)
+    return np.concatenate(V), np.concatenate(F).astype(np.int32)
 
 
 class Locks:
@@ -62,8 +69,26 @@ def leaf(at, way, face, length, width):
     return sheet(rows, False, .035, 0)
 
 
+def carve_face(v, n, eye, fwd, right, age=0.):
+    """Cuts a face the way a Greek workshop would: a firm brow over deep eyes, crisp lids, full cheeks. age adds lines."""
+    rel = v - eye; f, u, r = rel @ fwd, rel[:, 1], rel @ right; a = np.abs(r); front = blend(f, -1.5, -.6); bump = lambda x, y, sx, sy: np.exp(-((a - x) / sx) ** 2 - ((u - y) / sy) ** 2)
+    arch = .20 + .24 * blend(a, .1, .9) + .06 * np.sin(np.clip((a - .15) / 1.3, 0, 1) * np.pi) - .30 * np.clip(a - 1.05, 0, 1)          # the line of the brow
+    ridge = np.exp(-((u - arch) / .17) ** 2) * blend(a, .02, .3) * (1 - blend(a, 1.35, 1.7))
+    under = np.exp(-((u - arch + .24) / .10) ** 2) * blend(a, .25, .45) * (1 - blend(a, 1.0, 1.4))              # shadow between brow and lid
+    out = .13 * ridge - .07 * under + .06 * bump(1.05, -.62, .42, .30) - .07 * bump(1.0, -1.35, .32, .35)
+    out += .05 * np.exp(-(r / .26) ** 2) * blend(u, -.9, -.2) * (1 - blend(u, .55, 1.1))                        # straight bridge into the forehead
+    if age:
+        out += age * (.045 * np.exp(-((u - .95 - .06 * np.cos(r * 2.2)) / .16) ** 2) * (1 - blend(a, .8, 1.3)) - .05 * np.exp(-((u - .76 - .07 * np.cos(r * 2.2)) / .05) ** 2) * (1 - blend(a, .7, 1.2)))
+        out -= age * .05 * np.exp(-((a - .17) / .05) ** 2) * np.exp(-((u - .40) / .15) ** 2)                      # two lines over the nose
+        fold = np.abs(a - (.50 + .32 * np.clip(-.85 - u, 0, 1))); out -= age * .06 * np.exp(-(fold / .07) ** 2) * blend(-u, .8, 1.0) * (1 - blend(-u, 1.4, 1.8))
+    return v + n * (out * front * (np.abs(r) < 2.2) * (u < 2.4) * (u > -2.6))[:, None]
+
+
 def zeus():
-    g = Figure(strong + [('macrodetails/caucasian-male-old', .30), ('macrodetails/universal-male-young-maxmuscle-maxweight', .30), ('neck/neck-scale-horiz-incr', .9), ('neck/neck-scale-depth-incr', .8), ('torso/torso-scale-horiz-incr', .5), ('chin/chin-width-incr', .4)], {
+    g = Figure(strong + [('macrodetails/caucasian-male-old', .30), ('macrodetails/universal-male-young-maxmuscle-maxweight', .30), ('neck/neck-scale-horiz-incr', .9), ('neck/neck-scale-depth-incr', .8), ('torso/torso-scale-horiz-incr', .5), ('chin/chin-width-incr', .4),
+                         ('nose/nose-hump-incr', .25), ('nose/nose-width1-incr', .7), ('nose/nose-scale-vert-incr', .25), ('nose/nose-point-width-decr', .3), ('eyebrows/eyebrows-trans-forward', .8), ('eyebrows/eyebrows-trans-down', .3), ('forehead/forehead-trans-forward', .3), ('forehead/forehead-scale-vert-decr', .7),
+                         ('mouth/mouth-lowerlip-volume-incr', .8), ('mouth/mouth-upperlip-volume-incr', .4), ('mouth/mouth-scale-horiz-incr', .3)] +
+               [(f'eyes/{s}-eye-{t}', w) for s in 'lr' for t, w in (('scale-incr', .9), ('height2-incr', .9), ('height1-incr', .5), ('height3-incr', .5), ('corner2-up', .9), ('eyefold-up', .5), ('trans-out', .25), ('bag-decr', .9))] + [(f'cheek/{s}-cheek-{t}', w) for s in 'lr' for t, w in (('bones-incr', .6), ('inner-decr', .3))], {
         'upperleg01.L': (.20, -.10, 1), 'upperleg02.L': (.18, -.10, 1), 'lowerleg01.L': (.05, -1, .16), 'lowerleg02.L': (.04, -1, .16),
         'upperleg01.R': (-.22, -.10, 1), 'upperleg02.R': (-.20, -.10, 1), 'lowerleg01.R': (-.06, -1, -.16), 'lowerleg02.R': (-.05, -1, -.18),
         'foot.L': (.12, -.36, 1), 'foot.R': (-.16, -.42, 1),
@@ -76,7 +101,8 @@ def zeus():
     at = {b: g.at(b) for b in ('upperleg01.L', 'upperleg01.R', 'lowerleg01.L', 'lowerleg01.R', 'foot.L', 'foot.R', 'upperarm01.L', 'eye.L', 'eye.R', 'metacarpal3.R', 'metacarpal3.L')}
     palm = (at['metacarpal3.R'] + g.at('metacarpal3.R', 'tail')) / 2; grip = (g.at('metacarpal3.L', 'tail') + g.at('finger3-2.L', 'tail')) / 2
     print('METRES', {k: (p * ZEUS_SCALE).round(2).tolist() for k, p in dict(eyeL=at['eye.L'], eyeR=at['eye.R'], palm=palm, grip=grip, fwd=fwd / ZEUS_SCALE).items()})
-    body = g.body(.2, 0); v, n = arrays(body); rng = np.random.default_rng(5)
+    body = g.body(.2, 0, levels=3); v, n = arrays(body); rng = np.random.default_rng(5)
+    v = carve_face(v, n, eye, fwd, right, age=1); store(body, v); v, n = arrays(body)
 
     # ---- the himation: a solid around the legs and hips, and a fold of it over the left shoulder
     q = Grid((-9.5, .2, -17), (10.5, 31, 6), .15)
@@ -113,35 +139,50 @@ def zeus():
     cv, cf = q.mesh(gaussian_filter(cloth, .5)); robe = obj('robe', cv, cf)
 
     # ---- hair and beard, lock by lock
-    rel = v - eye; f_, u_, r_ = rel @ fwd, rel[:, 1], rel @ right; crown = eye - fwd * 2.2 + up * 3.0
-    scalp = (u_ > 1.75 - 1.35 * np.clip((-f_ - .7) / 2.0, 0, 1.75)) & (np.abs(r_) < 3) & (f_ < .1)
-    jaw = (u_ < -1.62 + .10 * np.abs(r_) + .80 * np.clip(-f_ - .45, 0, 2.0)) & (u_ > -3.5) & (f_ > -2.3) & (np.abs(r_) < 2.3) & (n @ fwd + .5 * np.abs(n @ right) - .7 * n[:, 1] > .25)
-    jaw &= ~((np.abs(r_) < .68) & (u_ > -2.08))
+    rel = v - eye; f_, u_, r_ = rel @ fwd, rel[:, 1], rel @ right; crown = eye - fwd * 2.2 + up * 3.0; skull = Skin(v, n); locks = []
+    scalp = (u_ > 1.62 - 1.35 * np.clip((-f_ - .7) / 2.0, 0, 1.9)) & (np.abs(r_) < 3) & (f_ < .1)
+    lip = -1.42 - .02 * np.abs(r_)
+    jaw = (u_ < -1.62 + .30 * np.clip(np.abs(r_) - .9, 0, 1) + .80 * np.clip(-f_ - .45, 0, 2.0)) & (u_ > -3.3) & (f_ > -2.3) & (np.abs(r_) < 2.3) & (n @ fwd + .5 * np.abs(n @ right) - .7 * n[:, 1] > .1)
+    jaw &= ~((np.abs(r_) < .62 - .3 * np.clip(-2.0 - u_, 0, 1)) & (u_ > -2.22))
     def spread(where, gap):
         pick = []
         for i in rng.permutation(np.flatnonzero(where)):
             if all(((v[i] - v[j]) ** 2).sum() > gap * gap for j in pick): pick.append(i)
         return pick
-    hair = Locks(eye - [4.4, 6.2, 5.6], eye + [4.4, 5.2, 2.6], .055)
-    for i in spread(scalp, .46):
-        p, d = v[i], v[i] - crown; d[1] = 0; d /= np.linalg.norm(d) + 1e-6; front_ = blend(f_[i], -1.1, -.2); lower = blend(-u_[i], -1.6, .4)
-        way = n[i] * (.30 + .35 * front_) + d * (.45 - .9 * front_) + right * np.sign(r_[i]) * .8 * front_ + up * (.30 * front_ - .70 * (1 - front_) - .8 * lower)
-        size = .33 + .07 * rng.random(); L = 1.15 + .5 * rng.random() + 1.5 * lower
-        hair.strand(curl(p - n[i] * .08, way, L, .17 + .06 * lower, 1.1 + rng.random() * .7 + .8 * lower, rng.random() * 6.3, 13, .5 + .9 * lower), size, .13, .05)
-    for i in spread(jaw, .34):
-        p = v[i]; below = blend(-u_[i], 1.4, 3.0)
-        way = n[i] * .42 + fwd * .22 - up * (.95 + .3 * below) + right * r_[i] * .10 * (1 - below)
-        hair.strand(curl(p - n[i] * .08, way, .75 + 1.30 * below + .30 * rng.random(), .11 + .05 * below, 1.0 + .7 * rng.random() + .5 * below, rng.random() * 6.3, 11, .30), .25 + .05 * rng.random(), .09, .045)
-    lipz = lambda r, u: (rel @ fwd)[(np.abs(r_ - r) < .16) & (np.abs(u_ - u) < .16)].max(initial=0.) + .04
+    for i in spread(scalp, .40):
+        p, d, s = v[i], v[i] - crown, np.sign(r_[i]) or 1; d[1] = 0; d /= np.linalg.norm(d) + 1e-6; front_ = blend(f_[i], -1.5, -.5) * blend(u_[i], .6, 1.4); low_ = blend(-u_[i], -1.5, .4); r1 = rng.random(3)
+        way = up * (1.1 * front_ - .25 * (1 - front_)) + fwd * .55 * front_ + right * s * (.55 * front_) + d * (1 - front_) * (1 - .6 * low_) - up * .9 * low_
+        L = 1.3 + .5 * r1[0] + .9 * front_ + 1.5 * low_
+        path, outs = skull.strand(p, way, L, .55 + .25 * low_, .9 + .3 * r1[1] + .35 * low_, r1[2] * 6.3, right * s * .55 * front_ - up * (1.1 * front_ + .35 + .7 * low_), (.10, .18 + .26 * front_ + .16 * low_ * r1[0]), 15, .5 * s)
+        locks.append(lock(path, outs, .27 + .06 * r1[1], .20, 3))
+    # curls that fall from under the wreath over the forehead and the temples
+    for i in spread((np.abs(u_ - 1.60) < .16) & (f_ > -2.6) & (np.abs(r_) < 3) & (n @ fwd > -.35), .20):
+        s, r1 = np.sign(r_[i]) or 1, rng.random(3); side_ = blend(np.abs(r_[i]), .5, 1.5)
+        path, outs = skull.strand(v[i], -up + right * s * .5, .62 + .3 * r1[0] + 1.0 * side_, .42, .8 + .3 * r1[1] + .3 * side_, (0 if s > 0 else np.pi) + r1[2] * 1.3, -up * .5 - fwd * .35 * side_, (.05, .16 + .10 * side_), 13, .8 * s)
+        locks.append(lock(path, outs, .17 + .05 * r1[1], .15, 3))
+    for i in spread(jaw, .27):
+        p, s, r1 = v[i], np.sign(r_[i]) or 1, rng.random(3); below = blend(-u_[i], 1.5, 3.0); mid = 1 - blend(np.abs(r_[i]), .1, .9)
+        way = n[i] * .25 - up + right * s * (.10 + .15 * mid) + fwd * .15
+        path, outs = skull.strand(p, way, .95 + 1.0 * below + .55 * mid * below + .25 * r1[0], .50, .85 + .35 * r1[1], (0 if s > 0 else np.pi) + r1[2] * 1.6, -up * .9 + fwd * .1, (.06, .22 + .25 * below), 13, .75 * s)
+        locks.append(lock(path, outs, .19 + .04 * r1[1], .17, 3))
+    # moustache: from under the nose, over the corners of the mouth and down into the beard
     for s in (-1, 1):
-        for k in range(4):
-            line = [eye + right * s * a + up * (b - k * .075) + fwd * lipz(s * a, b) for a, b in ((.04, -1.44), (.26, -1.45), (.50, -1.54), (.74, -1.74), (.92, -2.06))]
-            hair.strand(line + [line[-1] - up * (.35 + .12 * k) + right * s * (.05 + .05 * k), line[-1] - up * (.62 + .2 * k) - right * s * .05], .125, .05, .035)
-    curls = hair.object()
+        for k in range(6):
+            t = k / 5; start = eye + right * s * (.05 + .37 * t) + up * (-1.27 - .05 * t) + fwd * 1.
+            near = (np.abs(r_ - s * (.05 + .37 * t)) < .12) & (np.abs(u_ + 1.27 + .05 * t) < .07); start += fwd * (np.median(f_[near]) - 1.08)
+            path, outs = skull.strand(start, right * s * (1 - .1 * t) - up * (.18 + .22 * t), 1.55 - .35 * t, .18, .6, 1. + k * .5 if s > 0 else 1. + k * .5 + np.pi, -up * (.85 + .25 * t) - right * s * .12, (.0, .12), 12, -.35 * s)
+            locks.append(lock(path, outs, .10, .08, 2, 12))
+    # eyebrows, combed outwards
+    for s in (-1, 1):
+        for k in range(9):
+            t = k / 8; a = .22 + 1.0 * t; line = lambda a: .23 + .24 * blend(a, .1, .9) + .06 * np.sin(np.clip((a - .15) / 1.3, 0, 1) * np.pi) - .30 * max(0, a - 1.05); near = (np.abs(r_ - s * a) < .1) & (np.abs(u_ - line(a)) < .1)
+            if not near.any(): continue
+            start = eye + right * s * a + up * line(a) + fwd * f_[near].max(); path, outs = skull.strand(start, right * s + up * (.55 - 1.0 * t), .42, .1, .5, k, -up * .5, (.0, .03), 7); locks.append(lock(path, outs, .11, .075, 2, 10))
+    hv = np.concatenate([arrays(o)[0] for o in locks]); curls = locks
 
     # ---- olive wreath
     wreath = []; c = eye - fwd * 1.9 + up * 1.75
-    hv, _ = arrays(curls); hv = hv[np.abs((hv - c)[:, 1]) < .5]
+    hv = hv[np.abs((hv - c)[:, 1]) < .5]
     q_ = np.linspace(0, 2 * np.pi, 97)[:-1]; D = np.outer(np.cos(q_), fwd) + np.outer(np.sin(q_), right)
     reach = gaussian_filter1d(np.percentile((hv - c) @ D.T, 98.5, axis=0), 5, mode='wrap')
     ring = c + D * reach[:, None] + up * (.45 * -np.cos(q_)[:, None] * -1)
@@ -149,7 +190,7 @@ def zeus():
     for j in range(0, 96, 2):
         s = 1 if j < 48 else -1; tangent = (ring[(j - s) % 96] - ring[j]); tangent /= np.linalg.norm(tangent)
         for k in (-1, 1):
-            way = tangent * (.8 + .4 * rng.random()) + up * k * (.35 + .45 * rng.random()) + D[j] * (.05 + .30 * rng.random()); wreath.append(leaf(ring[(j + (k > 0)) % 96] + D[j] * .06, way, D[j], .95 + .45 * rng.random(), .23))
+            way = tangent * (.8 + .4 * rng.random()) + up * k * (.35 + .45 * rng.random()) + D[j] * (.05 + .30 * rng.random()); wreath.append(leaf(ring[(j + (k > 0)) % 96] + D[j] * .06, way, D[j], .80 + .35 * rng.random(), .21))
         if j % 6 == 3: wreath.append(lathe([(.01, -.13), (.10, -.07), (.12, 0), (.09, .08), (.01, .13)], ring[j] + D[j] * .2 + up * (.2 * (-1) ** j), 10))
 
     # ---- sceptre and its eagle
@@ -165,7 +206,8 @@ def zeus():
     p = np.stack(np.broadcast_arrays(e.x, e.y, e.z), -1).reshape(-1, 3) - t
     feather = np.abs(np.sin(p[:, 1] * 6 + 1.2 * np.abs(np.sin(p[:, 0] * 7 + np.floor(p[:, 1] * 1.9) * 1.6)))) ** .6; bird = bird - (.06 * feather).reshape(e.n) * (e.y < t[1] + 1.5)
     staff.append(obj('eagle', *e.mesh(bird)))
-    return {'zeus_skin': gather([body], 80000, ZEUS_SCALE), 'zeus_robe': gather([robe], 90000, ZEUS_SCALE), 'zeus_hair': gather([curls], 54000, ZEUS_SCALE),
+    return {'zeus_skin': gather([body], 84000, ZEUS_SCALE, (lambda p: p[:, 1] - eye[1] + 3.1 - .55 * ((p - eye) @ fwd + 1.5), 46000)),
+            'zeus_hair': gather(curls, 100000, ZEUS_SCALE),
             'zeus_wreath': gather(wreath, 22000, ZEUS_SCALE), 'zeus_sceptre': gather(staff, 22000, ZEUS_SCALE)}
 
 
@@ -316,4 +358,4 @@ def main():
         if len(sys.argv) > 3: np.savez(f'{sys.argv[3]}/{name}.npz', v=v, f=f)
     if sys.argv[2] != '-': export(figures, sys.argv[2], 2.4)
 
-main()
+if __name__ == "__main__": main()
