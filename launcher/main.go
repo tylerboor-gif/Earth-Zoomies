@@ -27,6 +27,7 @@ const (
 	activityPath     = "/_earth_zoomies/activity"
 	statusPath       = "/_earth_zoomies/status"
 	scriptPath       = "/_earth_zoomies/launcher.js"
+	keyPath          = "/_earth_zoomies/key"
 	idleTimeout      = 5 * time.Minute
 )
 
@@ -123,10 +124,15 @@ func serveFromArguments(args []string) error {
 
 	ctx, finish := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer finish()
-	return serveGame(ctx, *dist, *idle, os.Stdout)
+	// The player's Google Maps key lives in their own settings folder, never beside the game.
+	keyFile := ""
+	if config, err := os.UserConfigDir(); err == nil {
+		keyFile = filepath.Join(config, "Earth Zoomies", "google-maps-key")
+	}
+	return serveGame(ctx, *dist, keyFile, *idle, os.Stdout)
 }
 
-func serveGame(ctx context.Context, gamePath string, idle time.Duration, ready io.Writer) error {
+func serveGame(ctx context.Context, gamePath, keyFile string, idle time.Duration, ready io.Writer) error {
 	index, err := os.ReadFile(filepath.Join(gamePath, "index.html"))
 	if err != nil {
 		return err
@@ -175,6 +181,8 @@ func serveGame(ctx context.Context, gamePath string, idle time.Duration, ready i
 				}
 				touch()
 				w.WriteHeader(http.StatusNoContent)
+			case keyPath:
+				serveKey(w, r, "http://"+address, keyFile)
 			case scriptPath:
 				w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 				http.ServeContent(w, r, "launcher.js", time.Time{}, strings.NewReader(heartbeat))
