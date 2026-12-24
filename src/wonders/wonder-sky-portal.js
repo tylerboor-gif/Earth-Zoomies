@@ -54,7 +54,7 @@ function createPortalDiscMaterial(style, sharedTime) {
     `
     : isOlympia
       ? `
-      // A clearing storm, a rainbow, and the white temple with the golden god alight inside it
+      // A clearing storm, a rainbow, and the white temple with the golden god alight within it
       float grad = clamp(p.y * 0.5 + 0.5, 0.0, 1.0);
       vec3 mirage = mix(vec3(0.96, 0.62, 0.38), vec3(0.20, 0.25, 0.38), smoothstep(0.30, 0.66, grad));
       mirage *= 0.88 + 0.12 * sin(p.x * 5.0 + p.y * 9.0 + sin(p.y * 6.0 + uTime * 0.2) * 2.0);
@@ -66,11 +66,11 @@ function createPortalDiscMaterial(style, sharedTime) {
       float base = step(-0.42, p.y) * step(p.y, -0.34) * step(q, 0.60 - floor((p.y + 0.42) / 0.027) * 0.02);
       float beam = step(0.10, p.y) * step(p.y, 0.22) * step(q, 0.57);
       float gable = step(0.22, p.y) * step(p.y, 0.42 - q * 0.33);
-      float inside = step(-0.34, p.y) * step(p.y, 0.10) * step(q, 0.53);
+      float within = step(-0.34, p.y) * step(p.y, 0.10) * step(q, 0.53);
       float shaft = abs(fract((p.x + 0.53) / 0.196 + 0.13) - 0.13);
-      float column = inside * step(min(shaft, 1.0 - shaft), 0.13);
+      float column = within * step(min(shaft, 1.0 - shaft), 0.13);
       vec3 marble = mix(vec3(0.62, 0.56, 0.55), vec3(1.0, 0.90, 0.74), smoothstep(-0.5, 0.5, p.x));
-      mirage = mix(mirage, vec3(0.10, 0.07, 0.06), inside);
+      mirage = mix(mirage, vec3(0.10, 0.07, 0.06), within);
       float god = exp(-pow(length((p - vec2(0.0, -0.13)) * vec2(1.5, 0.75)) * 6.2, 2.0));
       mirage += vec3(1.5, 0.86, 0.28) * god * (1.1 + 0.12 * sin(uTime * 3.0));
       mirage = mix(mirage, marble, max(max(base, beam), max(gable, column)));
