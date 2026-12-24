@@ -22,7 +22,7 @@ const QUALITY = {
 }
 const SUN = new Cartesian3(Math.sin(CesiumMath.toRadians(248)) * Math.cos(CesiumMath.toRadians(34)),
   Math.cos(CesiumMath.toRadians(248)) * Math.cos(CesiumMath.toRadians(34)), Math.sin(CesiumMath.toRadians(34)))
-const BUILDING_CREDIT = 'Buildings and streets © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, Microsoft and others via <a href="https://overturemaps.org" target="_blank" rel="noopener">Overture Maps</a> · <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a>'
+const BUILDING_CREDIT = 'Buildings and streets © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, Microsoft and others via <a href="https://overturemaps.org" target="_blank" rel="noopener">Overture Maps</a> · Roofs measured by <a href="https://www.usgs.gov/3d-elevation-program" target="_blank" rel="noopener">USGS 3DEP</a> and NOAA · <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a>'
 
 const wrapped = x => ((x % TILES) + TILES) % TILES
 const clamp = (value, min, max) => Math.max(min, Math.min(value, max))
@@ -255,15 +255,39 @@ export class CityBuildings {
 
   /** Hand the heights and the map to the worker, which sends back walls, roofs and roads. */
   async placeTile(tile, streets, sample) {
+    tile.source = { streets, sample }
     const grid = new Float32Array(HEIGHT_GRID * HEIGHT_GRID)
     for (let j = 0; j < HEIGHT_GRID; j++) for (let i = 0; i < HEIGHT_GRID; i++) grid[j * HEIGHT_GRID + i] = sample((i - .5) / HEIGHT_CELLS, (j - .5) / HEIGHT_CELLS)
-    const built = await this.compose({ x: tile.x, y: tile.y, streets, grid, gridSize: HEIGHT_GRID, maximum: this.config.features, ground: this.groundWanted })
+    const built = await this.compose({ x: tile.x, y: tile.y, streets, grid, gridSize: HEIGHT_GRID, maximum: this.config.features, ground: this.groundWanted, refinements: tile.refinements })
     if (this.tiles.get(tile.key) !== tile || tile.controller.signal.aborted) return
-    this.layer.remove(tile)
+    this.layer.renew(tile)
     Object.assign(tile, built, { ready: true, visible: this.wanted.has(tile.key), version: (tile.version ?? 0) + 1 })
     tile.sampleGround = (u, v) => sampleGrid(tile.groundGrid, tile.groundGridSize, u, v)
     this.layer.add(tile)
     this.scene.requestRender()
+  }
+
+  /**
+   * Better knowledge about one tile, such as { surveys: { building id: survey } }. Every kind of
+   * knowledge adds to what the tile already has, and the tile is built again when there is time.
+   */
+  refine(key, refinements) {
+    const tile = this.tiles.get(key)
+    if (!tile) return
+    tile.refinements ??= {}
+    for (const [kind, found] of Object.entries(refinements)) tile.refinements[kind] = { ...tile.refinements[kind], ...found }
+    tile.stale = true
+  }
+
+  /** New streets come first, and nobody's roof changes under their feet. */
+  rebuildStale(lat, lon, height) {
+    if (this.pending || this.rebuilding) return
+    const over = height < 40 && [...this.footprintsAt(lat, lon)].length > 0
+    const tile = this.tiles.get([...this.wanted].find(key => this.tiles.get(key)?.stale && this.tiles.get(key).ready))
+    if (!tile || over) return
+    this.rebuilding = true
+    tile.stale = false
+    void this.placeTile(tile, tile.source.streets, tile.source.sample).catch(() => {}).finally(() => { this.rebuilding = false })
   }
 
   /** True once every wanted tile around the player is built. */
@@ -371,6 +395,7 @@ export class CityBuildings {
       this.tiles.set(tile.key, record)
       void this.load(record).finally(() => clearTimeout(timeout))
     }
+    this.rebuildStale(lat, lon, height)
     const cached = [...this.tiles.values()].filter(tile => !this.wanted.has(tile.key)).sort((a, b) => a.used - b.used)
     for (const tile of cached) {
       if (this.tiles.size <= this.config.cache) break
@@ -505,7 +530,7 @@ export class CityBuildings {
     let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity
     for (const key of this.wanted) {
       const tile = this.tiles.get(key)
-      if (!tile?.ready || tile.mesh) return undefined
+      if (!tile?.ready || tile.mesh && !tile.former) return undefined
       left = Math.min(left, tile.x)
       right = Math.max(right, tile.x + 1)
       top = Math.min(top, tile.y)

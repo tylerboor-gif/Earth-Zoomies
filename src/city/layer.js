@@ -43,10 +43,16 @@ export class StreetLayer {
   }
 
   release(tile) {
-    const { draw } = tile
+    for (const draw of [tile.draw, tile.former]) draw?.whole.vertexArray.destroy()
+    tile.draw = tile.former = undefined
+  }
+
+  /** The tile has a better mesh waiting. The old one stays on screen until the new one can take its place. */
+  renew(tile) {
+    if (!tile.draw) return
+    tile.former?.whole.vertexArray.destroy()
+    tile.former = tile.draw
     tile.draw = undefined
-    if (!draw) return
-    draw.whole.vertexArray.destroy()
   }
 
   prepare(tile, context) {
@@ -106,10 +112,13 @@ export class StreetLayer {
       if (!tile.visible) continue
       if (!tile.draw) {
         // Two big uploads in one frame would show as a stutter.
-        if (!tile.mesh || uploads++) continue
-        this.prepare(tile, context)
+        if (tile.mesh && !uploads++) {
+          this.prepare(tile, context)
+          tile.former?.whole.vertexArray.destroy()
+          tile.former = undefined
+        } else if (!tile.former) continue
       }
-      const { draw } = tile
+      const draw = tile.draw ?? tile.former
       const eye = Matrix4.multiplyByPoint(draw.inverse, frameState.camera.positionWC, draw.camera)
       const { x, y, z } = eye
       const east = x * (1 + y * draw.curve.x)
