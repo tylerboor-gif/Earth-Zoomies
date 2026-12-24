@@ -1,3 +1,5 @@
+import { skyShared, sunShared } from './daylight.js'
+
 // GLSL for real-places.js. Positions are metres east and north of the middle of
 // the place, with the true height above sea level.
 export const shared = `
@@ -31,30 +33,22 @@ float hash(vec2 p) {
   return fract((q.x + q.y) * q.z);
 }
 
-const vec3 SUN_COLOUR = vec3(1.0, .87, .69) * 2.55;
-const vec3 SKY_COLOUR = vec3(.45, .58, .82) * .74;
-const vec3 BOUNCE_COLOUR = vec3(.50, .44, .34) * .30;
-
+${skyShared}
 vec3 skyLight(vec3 n, float open) {
   return mix(BOUNCE_COLOUR, SKY_COLOUR, n.z * .5 + .5) * open;
 }
 
-// Air scatters blue light in, and glows warmer towards the sun. It thins with height.
+// Air takes some of the light away over distance and puts the colour of the horizon in its place,
+// brighter towards the sun. It thins with height.
 vec3 throughAir(vec3 colour, vec3 toEye, float height) {
   float range = length(toEye);
   vec3 ray = -toEye / max(range, 1.0);
-  float thickness = exp(-max(0.0, (height + u_camera.z) * .5 - 1200.0) / 1700.0);
-  float air = 1.0 - exp(-range * thickness * .000105);
-  float glow = pow(max(dot(ray, u_sun), 0.0), 6.0);
-  vec3 haze = mix(vec3(.43, .58, .80), vec3(1.05, .86, .62), glow * .75);
-  vec3 lost = exp(-range * thickness * vec3(.000020, .000036, .000072));
-  return colour * lost * (1.0 - air * .72) + haze * air * .86;
-}
-
-vec3 toDisplay(vec3 x) {
-  x *= .80;
-  x = clamp((x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14), 0.0, 1.0);
-  return pow(x, vec3(1.0 / 2.2));
+  float a = max(0.0, height) / 1500.0, b = max(0.0, u_camera.z) / 1500.0, rise = b - a;
+  float thickness = abs(rise) < .01 ? exp(-a) : (exp(-a) - exp(-b)) / rise;
+  vec3 lost = exp(-range * thickness * vec3(.000050, .000062, .000088));
+  // Distant blue comes before distant white, as on a clear afternoon.
+  vec3 glow = horizonLight(dot(ray, u_sun)) * mix(vec3(.80, .92, 1.06), vec3(1.0), 1.0 - lost.g);
+  return colour * lost + glow * (1.0 - lost);
 }
 `
 
@@ -128,31 +122,64 @@ vec4 project(vec3 p) {
 }
 `
 
-// A dark, clear bed under a moving mirror of sky and shore.
+// Moving water: a clear edge, a dark body, and a mirror of the sky that breaks up with distance.
+// Needs sunShared. What stands on the shore is mirrored later, in picture.js, as strongly as waterMirror says.
 export const waterShared = `
+float waterMirror = 0.0;
+
+vec3 wavesAt(vec2 p, vec2 drift, float tile) { return texture(u_waves, (p + drift * u_time) / tile).rgb - vec3(.5, .5, 0.0); }
+
 vec3 waterAt(sampler2D grain, vec3 place, vec3 toEye, float range, vec3 picture, float depth, vec3 light) {
   vec3 v = toEye / range;
-  vec2 drift = vec2(u_time * .035, u_time * .021);
-  float calm = 1.0 - smoothstep(150.0, 1500.0, range);
-  vec2 waves = (texture(grain, place.xy / 9.0 + drift).rb + texture(grain, place.yx / 3.7 - drift * 1.6).br - 1.0) * calm;
-  if (u_live > .5) {
-    float swell = 1.0 - smoothstep(900.0, 7000.0, range);
-    waves += (texture(grain, place.xy / 71.0 + drift * .22).rb + texture(grain, place.yx / 173.0 - drift * .13).br - 1.0) * swell;
+  vec2 at = place.xy - u_camera.xy + u_spot.xy;
+  float open = u_live > .5 ? 1.0 : .45;
+  float near = 1.0 - smoothstep(60.0, 420.0, range), middle = 1.0 - smoothstep(500.0, 3200.0, range);
+  vec3 long_ = wavesAt(at, vec2(1.5, .9), 128.0), swell = wavesAt(-at.yx, vec2(.8, -1.1), 512.0);
+  vec2 slope = swell.xy * .20 * open + long_.xy * .26 * open * (.35 + .65 * middle);
+  float crest = long_.z * .6 + swell.z * .4;
+  if (near > 0.0) {
+    vec3 chop = wavesAt(at.yx, vec2(-.7, .5), 32.0), ripple = wavesAt(at, vec2(.42, .34), 8.0);
+    slope += (chop.xy * .30 * mix(.6, 1.0, open) + ripple.xy * .26) * near;
+    crest = mix(crest, crest * .6 + chop.z * .4, near);
   }
-  vec3 surface = normalize(vec3(waves * .16, 1.0));
-  float mirror = .03 + .97 * pow(1.0 - max(dot(surface, v), 0.0), 5.0);
+  // A picture row is south, so the second slope points the other way.
+  vec3 surface = normalize(vec3(-slope.x, slope.y, 1.0));
+  float facing = max(dot(surface, v), 0.0);
+  float mirror = .02 + .98 * pow(1.0 - facing, 5.0);
+  // Waves too small to see still tilt towards the eye, so distant water mirrors less than glass.
+  mirror *= mix(1.0, .62, smoothstep(150.0, 2500.0, range) * open);
   vec3 bounce = reflect(-v, surface);
-  vec3 sky = mix(vec3(.05, .07, .05), vec3(.34, .46, .64), smoothstep(.10, .38, bounce.z));
-  vec3 bed = mix(vec3(.16, .15, .085), vec3(.020, .055, .050), smoothstep(.55, .95, depth)) * (.7 + texture(grain, place.xy / 5.3).r * .6);
-  if (u_live > .5) {
-    bed = mix(vec3(.012, .050, .062), picture * 1.1, .45);
-    sky = mix(vec3(.40, .54, .74), vec3(.13, .28, .58), smoothstep(.0, .7, bounce.z));
-    // Rough water far away tilts towards the viewer, so it mirrors less than glass.
-    mirror = mix(mirror, min(mirror, .42), 1.0 - calm);
+  bounce.z = abs(bounce.z) + .02 + .10 * (1.0 - near) * open;
+  bounce = normalize(bounce);
+  float sunny = light.r * cloudShade(place) * min(castShade(place, vec3(0.0, 0.0, 1.0)), pilotShade(place));
+
+  vec3 sky = skyAt(bounce, u_sun);
+  float overhead = max(1.0, u_clouds.x - place.z);
+  vec2 cloudAt = at + u_spot.zw + bounce.xy / max(bounce.z, .06) * overhead;
+  float cloud = smoothstep(.56, .74, cloudCover(u_heavens, cloudAt, 2.0)) * u_clouds.z * smoothstep(.04, .25, bounce.z);
+  sky = mix(sky, vec3(1.02, 1.0, .98), cloud * .62);
+
+  // Shallows let the bed through, and thin crests glow where the sun shines into them.
+  float deep = smoothstep(.42, .80, depth);
+  vec3 body = mix(vec3(.020, .060, .066), picture * vec3(.55, .85, .90), .42);
+  if (u_live < .5) body = vec3(.030, .055, .042);
+  vec3 bed = mix(vec3(.17, .155, .095), vec3(.10, .13, .10), texture(grain, place.xy / 5.3).r);
+  vec3 under = mix(bed, body, mix(.55, 1.0, deep));
+  vec3 pool = under * (SUN_COLOUR * (.20 + .42 * sunny) + SKY_COLOUR * light.g);
+  pool += vec3(.010, .060, .052) * smoothstep(.45, 1.0, crest) * pow(max(dot(-v, u_sun) * .5 + .5, 0.0), 2.0) * sunny * SUN_COLOUR * open;
+  pool = mix(pool, sky * (.45 + .55 * light.g), mirror);
+
+  // Thousands of small suns near by, one wide shining path far away.
+  float towards = max(dot(reflect(-v, surface), u_sun), 0.0);
+  pool += SUN_COLOUR * (pow(towards, 520.0) * 9.0 * near + pow(towards, 90.0) * mix(.55, .22, near)) * sunny;
+
+  // A broken line of foam that breathes along the shore.
+  if (range < 700.0) {
+    float shore = smoothstep(.36, .46, depth) * (1.0 - smoothstep(.52, .66, depth + .07 * sin(u_time * .7 + long_.z * 9.0)));
+    float lace = smoothstep(.50, .80, wavesAt(at, vec2(.25, .15), 16.0).z * .6 + texture(grain, place.xy / 2.7).b * .6);
+    pool = mix(pool, vec3(.78, .82, .84) * (SUN_COLOUR * .30 * sunny + SKY_COLOUR), shore * lace * .62 * open * (1.0 - smoothstep(250.0, 700.0, range)));
   }
-  vec3 pool = bed * (SUN_COLOUR * .55 * light.r + SKY_COLOUR * light.g);
-  pool = mix(pool, sky * (.35 + .65 * light.g), mirror);
-  pool += SUN_COLOUR * pow(max(dot(bounce, u_sun), 0.0), mix(60.0, 340.0, max(calm, 1.0 - u_live))) * mix(.7, 5.0, max(calm, 1.0 - u_live)) * light.r;
+  waterMirror = clamp(mirror, 0.0, 1.0) * (1.0 - smoothstep(500.0, 1500.0, range));
   return pool;
 }
 `
@@ -178,7 +205,7 @@ out vec3 v_place;
 
 void main() {
 ${groundVertex}
-}`, `${shared}${waterShared}
+}`, `${shared}${sunShared}${waterShared}
 uniform sampler2D u_reliefMap;
 uniform sampler2D u_colourMap;
 uniform sampler2D u_grainMap;
@@ -321,7 +348,7 @@ void main() {
   dents = dents / (1.0 + length(dents) * .55) * (1.0 - road);
   n = normalize(n - (dents - n * dot(dents, n)));
 
-  float direct = max(dot(n, u_sun), 0.0) * light.r;
+  float direct = max(dot(n, u_sun), 0.0) * mix(light.r, light.b, sunMapped(range)) * sunReach(v_place, n);
   float open = light.g * mix(.72, 1.18, relief.b);
   // In the canyon, sunlit red walls light the shade across from them.
   vec3 lit = colour * (SUN_COLOUR * direct + skyLight(n, open) * (1.0 + .25 * u_layered) + u_layered * vec3(.34, .20, .11) * light.g);
@@ -331,7 +358,7 @@ void main() {
   if (water > 0.0) {
     lit = mix(lit, waterAt(u_grainMap, v_place, toEye, range, satellite, cover.r, light), water);
   }
-  out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.0);
+  out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.0 - .8 * waterMirror * water);
 }`]
 
 export const treeShaders = [`${shared}${vertexShared}
@@ -390,7 +417,7 @@ void main() {
   float facing = card.z < .5 ? 1.0 - smoothstep(.84, .95, abs(ray.z)) : card.z < 1.5 ? smoothstep(.12, .20, abs(ray.z)) : 1.0;
   v_fade = facing;
   gl_Position = project(v_place);
-}`, `${shared}
+}`, `${shared}${sunShared}
 in vec3 v_place;
 in vec3 v_normal;
 in vec2 v_uv;
@@ -409,6 +436,10 @@ void main() {
   // A card that turns edge on loses its leaves from the rims inwards, and so does one in the player's face.
   float whole = min(v_fade, smoothstep(1.2, 3.8, length(u_camera - v_place)));
   if (solid ? whole <= 0.0 : leaf.a < mix(1.01, cutoff, whole)) discard;
+  // The shadow map only asks where the leaves are.
+#ifdef SHADOW_MAP
+  out_FragColor = vec4(1.0);
+#else
   vec3 colour = pow(leaf.rgb, vec3(2.2));
   if (solid) colour = vec3(.112, .084, .062) * (.75 + .5 * noise);
   else if (u_kindTone > .5) colour *= mix(vec3(.80, .86, .78), vec3(1.14, .94, .72), fract(v_tone.x * 7.0)) * .50;
@@ -419,11 +450,13 @@ void main() {
   vec3 toEye = u_camera - v_place;
   vec3 n = normalize(v_normal);
   float facing = dot(n, u_sun);
-  float direct = max(facing * .72 + .28, 0.0) * v_tone.y * v_tone.z;
-  float glow = pow(max(dot(-normalize(toEye), u_sun), 0.0), 4.0) * v_tone.y * v_tone.z;
+  float reach = leafReach(v_place + n * .15);
+  float direct = max(facing * .72 + .28, 0.0) * v_tone.y * v_tone.z * reach;
+  float glow = pow(max(dot(-normalize(toEye), u_sun), 0.0), 4.0) * v_tone.y * v_tone.z * reach;
   vec3 lit = colour * (SUN_COLOUR * direct * .95 + skyLight(n, .35 + .65 * v_tone.z) * 1.05);
   lit += colour * vec3(1.0, 1.05, .35) * SUN_COLOUR * glow * .5;
   out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.0);
+#endif
 }`]
 
 export const grassShaders = [`${shared}${vertexShared}
@@ -431,6 +464,7 @@ in vec3 corner;
 in vec2 uv;
 in vec4 seed;
 uniform float u_patch;
+uniform float u_sunMapped;
 uniform sampler2D u_colourMap;
 out vec3 v_place;
 out vec2 v_uv;
@@ -465,9 +499,9 @@ void main() {
   v_place = vec3(p + spun * tall * 1.25 + wind * tall, height - .03 + corner.z * tall);
   v_uv = vec2((3.004 + uv.x * .992) / 4.0, (1.004 + uv.y * .992) / 2.0);
   vec3 light = textureLod(u_lightMap, place, 0.0).rgb;
-  v_tone = vec4(light.r, light.g, corner.z, fract(seed.w * 17.0 + cell.x * .37));
+  v_tone = vec4(mix(light.r, light.b, step(.01, u_sunMapped)), light.g, corner.z, fract(seed.w * 17.0 + cell.x * .37));
   gl_Position = project(v_place);
-}`, `${shared}
+}`, `${shared}${sunShared}
 in vec3 v_place;
 in vec2 v_uv;
 in vec4 v_tone;
@@ -479,7 +513,7 @@ void main() {
   vec3 toEye = u_camera - v_place;
   float inner = mix(.38, 1.0, v_tone.z);
   float glow = pow(max(dot(-normalize(toEye), u_sun), 0.0), 3.0);
-  vec3 lit = colour * inner * (SUN_COLOUR * v_tone.x * (.62 + glow * .8) + SKY_COLOUR * v_tone.y);
+  vec3 lit = colour * inner * (SUN_COLOUR * v_tone.x * leafReach(v_place + vec3(0.0, 0.0, .05)) * (.62 + glow * .8) + SKY_COLOUR * v_tone.y);
   out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.0);
 }`]
 
@@ -521,33 +555,33 @@ out vec3 v_ray;
 void main() {
   v_ray = corner;
   gl_Position = czm_projection * (czm_modelView * vec4(corner * u_reach, 1.0));
-}`, `${shared}
-uniform sampler2D u_grainMap;
+}`, `${shared}${sunShared}
 uniform float u_fade;
 in vec3 v_ray;
 
-float cloudAt(vec2 p) {
-  vec2 q = p + u_time * .0006;
-  float shape = texture(u_grainMap, q * .021).b * .60 + texture(u_grainMap, q * .06 + .3).b * .26 + texture(u_grainMap, q * .19).b * .14;
-  return smoothstep(.50, .70, shape);
-}
+float heap(vec2 at) { return smoothstep(.56, .72, cloudCover(u_heavens, at, 0.0)); }
 
 void main() {
   vec3 ray = normalize(v_ray);
-  float up = max(ray.z, 0.0);
   float sun = max(dot(ray, u_sun), 0.0);
-  vec3 sky = mix(vec3(.50, .66, .88), vec3(.075, .19, .50), pow(clamp(up * 1.35, 0.0, 1.0), .52));
-  sky = mix(sky, vec3(1.05, .86, .62), pow(sun, 6.0) * .75 * (1.0 - up * .6));
-  sky += SUN_COLOUR * (pow(sun, 1400.0) * 6.0 + pow(sun, 90.0) * .18);
-  if (ray.z > .015) {
-    vec2 at = ray.xy / (ray.z + .06) + u_camera.xy / 9000.0;
-    float cloud = cloudAt(at);
-    float shade = cloudAt(at + u_sun.xy * .22);
-    vec3 puff = mix(vec3(1.18, 1.10, .98), vec3(.56, .64, .76), shade * .75) + SUN_COLOUR * pow(sun, 8.0) * .16;
-    sky = mix(sky, puff, cloud * .82 * smoothstep(.02, .16, ray.z));
+  vec3 sky = skyAt(ray, u_sun);
+  sky += SUN_COLOUR * (smoothstep(.99990, .99996, sun) * 14.0 + pow(sun, 1800.0) * 2.2);
+  if (ray.z > .01) {
+    // Thin ice clouds, far above everything.
+    vec2 high = u_spot.xy + u_spot.zw * .5 + ray.xy / (ray.z + .05) * 7000.0;
+    float streaks = textureLod(u_heavens, high / SKY_TILE / 2.0, 0.0).b * .65 + textureLod(u_heavens, high.yx / SKY_TILE, 0.0).b * .35;
+    float veil = smoothstep(.48, .95, streaks) * smoothstep(.03, .30, ray.z);
+    sky = mix(sky, vec3(1.08, 1.05, 1.02) + SUN_COLOUR * pow(sun, 12.0) * .22, veil * .42);
+    float rise = u_clouds.x + 260.0 - u_camera.z;
+    if (rise > 0.0 && u_clouds.w < .5) {
+      // The same cumulus that picture.js draws in the round, painted flat for slower computers.
+      vec2 at = u_spot.xy + u_spot.zw + ray.xy / ray.z * rise;
+      float cloud = heap(at), shade = heap(at + u_sun.xy * 520.0) * .7 + heap(at + u_sun.xy * 230.0) * .3;
+      vec3 puff = mix(vec3(1.42, 1.30, 1.14), vec3(.60, .68, .82), shade * .85) + SUN_COLOUR * pow(sun, 8.0) * .20;
+      float air = exp(-rise / ray.z * .000050);
+      sky = mix(sky, mix(horizonLight(sun), puff, air), cloud * u_clouds.z * .92 * smoothstep(.015, .10, ray.z));
+    }
   }
-  vec3 horizon = mix(vec3(.43, .58, .80), vec3(1.05, .86, .62), pow(sun, 6.0) * .75) * .86;
-  sky = mix(horizon, sky, smoothstep(-.01, .13, ray.z));
   out_FragColor = vec4(toDisplay(sky), u_fade);
 }`]
 
@@ -570,7 +604,7 @@ void main() {
   v_view = photoView(corner);
   bool detailed = all(greaterThan(anchor, u_near.xy)) && all(lessThan(anchor, u_near.zw));
   gl_Position = detailed || inHole(anchor) ? vec4(2.0, 2.0, 2.0, 1.0) : project(corner);
-}`, `${shared}
+}`, `${shared}${sunShared}
 in vec3 v_place;
 in vec2 v_wall;
 flat in float v_seed;
@@ -597,6 +631,6 @@ void main() {
     base = mix(base, vec3(.035, .045, .055), window * .85);
     open = .55 + .45 * smoothstep(0.0, 14.0, v_wall.y);
   }
-  vec3 lit = base * (SUN_COLOUR * max(dot(n, u_sun), 0.0) * light.b + skyLight(n, open));
+  vec3 lit = base * (SUN_COLOUR * max(dot(n, u_sun), 0.0) * light.b * sunReach(v_place, n) + skyLight(n, open));
   out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.0);
 }`]

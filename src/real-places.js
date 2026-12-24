@@ -455,6 +455,7 @@ export class PlaceScene {
       u_layered: () => this.place.layered ? 1 : 0,
       u_hole: () => this.hole,
       u_near: () => this.near,
+      ...this.daylight.uniforms(context),
       ...this.photos.uniforms(context, this.place.lat, this.place.lon, this.place.width / (this.place.east - this.place.west),
         this.place.height / (this.place.north - this.place.south)),
       u_look: () => this.photographed ? this.photos.look : 0,
@@ -609,6 +610,8 @@ export class PlaceScene {
       renderState: RenderState.fromCache({ depthTest: { enabled: true }, depthMask: false,
         cull: { enabled: false }, blending: BlendingState.ALPHA_BLEND }),
       pass: Pass.TRANSLUCENT, modelMatrix: this.skyFrame, cull: false,
+      // Materials read the shadow map themselves. Cesium only aims it when something on show asks for shadows.
+      receiveShadows: true,
       uniformMap: { ...this.uniforms, u_reach: () => SKY_REACH, u_fade: () => this.skyFade },
     })
   }
@@ -645,7 +648,7 @@ export class PlaceScene {
     }
     node.command ??= this.command(node, {
       vertexArray: this.ground.array, count: this.ground.count, shaderProgram: this.ground.program,
-      renderState: this.ground.state, boundingVolume: node.sphere, receiveShadows: !this.place.far,
+      renderState: this.ground.state, boundingVolume: node.sphere,
       uniformMap: { ...this.uniforms, u_node: () => node.uniform },
     })
     list.push(node.command)
@@ -754,8 +757,9 @@ export class PlaceScene {
 }
 
 export class RealPlaces {
-  constructor(scene, photos) {
+  constructor(scene, photos, daylight) {
     this.scene = scene
+    this.daylight = daylight
     this.photos = photos
     this.credit = new Credit(CREDIT, true)
     this.quality = QUALITY.balanced
@@ -827,7 +831,7 @@ export class RealPlaces {
     if (Math.abs(place.width / height.width - HEIGHT_CELL) > .01) throw new Error('Unexpected elevation grid.')
     height.close()
     record.view = this.scene.primitives.add(new PlaceScene({ place, heights, trees: new Uint16Array(trees),
-      shared: this.shared, photos: this.photos, sheets: { relief, light, cover, colour } }, this.quality, this.credit))
+      shared: this.shared, photos: this.photos, daylight: this.daylight, sheets: { relief, light, cover, colour } }, this.quality, this.credit))
     this.clipGlobe()
     this.scene.requestRender()
   }
@@ -953,7 +957,7 @@ export class RealPlaces {
     next.seconds = seconds
     const size = Math.sqrt(levels.length)
     next.view = this.scene.primitives.add(new PlaceScene({
-      place, ...parts, shared: this.shared, photos: this.photos, heights: new PlaceHeights(place, levels, size, size),
+      place, ...parts, shared: this.shared, photos: this.photos, daylight: this.daylight, heights: new PlaceHeights(place, levels, size, size),
       sheets: Object.fromEntries(Object.entries(sheets).map(([name, sheet]) => [name, sheet.image ?? { width: sheet.size, height: sheet.size, arrayBufferView: sheet.data }])),
     }, this.quality, this.credit))
     next.view.show = false

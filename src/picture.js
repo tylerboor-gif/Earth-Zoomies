@@ -1,0 +1,460 @@
+import {
+  Cartesian2, Cartesian3, Framebuffer, Matrix3, Matrix4, PixelDatatype, PixelFormat, PostProcessStage, PostProcessStageSampleMode, RenderState,
+  Sampler, ShaderSource, Texture, TextureMagnificationFilter, TextureMinificationFilter, TextureWrap, BoundingRectangle,
+} from 'cesium'
+import { cloudShared, skyShared } from './daylight.js'
+
+// Everything that is worked out from the finished frame and its depth: contact shade, beams of
+// light, clouds in the round, reflections on water, glow and colour. How much of it runs is
+// decided by picture-ladder.js: 0 only colours the frame, 1 adds contact shade and glow,
+// 2 adds clouds and reflections, 3 adds beams of light and sharper detail.
+const SMOOTH = new Sampler({ wrapS: TextureWrap.CLAMP_TO_EDGE, wrapT: TextureWrap.CLAMP_TO_EDGE,
+  minificationFilter: TextureMinificationFilter.LINEAR, magnificationFilter: TextureMagnificationFilter.LINEAR })
+
+const depthShared = `
+uniform highp sampler2D depthTexture;
+in vec2 v_textureCoordinates;
+
+// The point behind a pixel, in the camera's own axes. Above zero in z where nothing was drawn.
+vec3 eyeAt(vec2 at) {
+  ivec2 size = textureSize(depthTexture, 0);
+  ivec2 cell = clamp(ivec2(at * vec2(size)), ivec2(0), size - 1);
+  float depth = texelFetch(depthTexture, cell, 0).r;
+  vec2 uv = (vec2(cell) + .5) / vec2(size);
+  if (depth >= .9999999 || depth <= 0.0) return vec3(uv, 1.0);
+  vec4 point = czm_windowToEyeCoordinates(czm_viewport.xy + uv * u_screen, depth);
+  return point.xyz / point.w;
+}
+float gritAt(vec2 pixel) { return fract(52.9829189 * fract(dot(floor(pixel), vec2(.06711056, .00583715)))); }
+`
+
+// Red: open air around the point. Green: sunlit air in front of it. Blue: metres away.
+const FIELD = `
+uniform vec2 u_screen;
+uniform highp sampler2D u_sunMap;
+uniform mat4 u_sunCascades[4];
+uniform vec4 u_sunSplits[2];
+uniform float u_beams;
+uniform vec3 u_ray;
+${depthShared}
+
+void main() {
+  vec2 uv = v_textureCoordinates;
+  vec3 point = eyeAt(uv);
+  bool empty = point.z > 0.0;
+  float grit = gritAt(gl_FragCoord.xy);
+  float open = 1.0;
+  if (!empty && point.z > -520.0) {
+    vec2 pixel = 1.0 / vec2(textureSize(depthTexture, 0));
+    vec3 e = eyeAt(uv + vec2(pixel.x, 0.0)), w = eyeAt(uv - vec2(pixel.x, 0.0));
+    vec3 s = eyeAt(uv + vec2(0.0, pixel.y)), t = eyeAt(uv - vec2(0.0, pixel.y));
+    vec3 dx = abs(e.z - point.z) < abs(point.z - w.z) ? e - point : point - w;
+    vec3 dy = abs(s.z - point.z) < abs(point.z - t.z) ? s - point : point - t;
+    vec3 normal = normalize(cross(dx, dy));
+    // Two sizes of shade at once: seams and sills close by, and the foot of a wall or a hedge.
+    float reach = clamp(-point.z * .06, 1.3, 7.0);
+    float span = reach * czm_projection[1][1] * .5 / -point.z;
+    vec2 wide = vec2(u_screen.y / u_screen.x, 1.0) * min(span, .22);
+    float blocked = 0.0, turn = grit * 6.2832;
+    for (int i = 0; i < 12; i++) {
+      float r = (float(i) + .35 + grit * .6) / 12.0, a = turn + float(i) * 2.39996;
+      vec3 other = eyeAt(uv + vec2(cos(a), sin(a)) * r * r * wide + vec2(cos(a), sin(a)) * pixel * 1.5);
+      if (other.z > 0.0) continue;
+      vec3 delta = other - point;
+      float far = length(delta), size = max(reach * r, reach * .12);
+      float rise = dot(normal, delta) / max(far, .001);
+      blocked += clamp(rise - .10 - .0009 * -point.z / max(far, .05), 0.0, 1.0) * (1.0 - smoothstep(size * 1.1, size * 2.6, far));
+    }
+    open = pow(clamp(1.0 - blocked / 12.0 * 2.5, 0.0, 1.0), 1.25);
+    open = mix(open, 1.0, smoothstep(320.0, 520.0, -point.z));
+  }
+
+  float lit = 0.0;
+  if (u_beams > 0.0 && u_sunSplits[1].w > 0.0) {
+    // Walk towards the point and ask the shadow map how much of the air on the way is in the sun.
+    vec4 far4 = czm_inverseProjection * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
+    vec3 ray = empty ? normalize(far4.xyz / far4.w) : normalize(point);
+    float last = empty ? 190.0 : min(length(point), 190.0);
+    const float STEPS = 12.0;
+    for (float i = 0.0; i < STEPS; i++) {
+      float a = (i + grit) / STEPS, along = last * a * a;
+      vec3 at = ray * along;
+      float depth = -at.z;
+      if (depth > u_sunSplits[1].w) break;
+      int slice = depth > u_sunSplits[1].z ? 3 : depth > u_sunSplits[1].y ? 2 : depth > u_sunSplits[1].x ? 1 : 0;
+      vec3 spot = (u_sunCascades[slice] * vec4(at, 1.0)).xyz;
+      lit += step(spot.z - .0004, textureLod(u_sunMap, spot.xy, 0.0).r) * last * 2.0 * a / STEPS * exp(-along * .006);
+    }
+    lit *= .0075;
+  }
+  out_FragColor = vec4(open, lit, empty ? 60000.0 : length(point), 1.0);
+}`
+
+// Smooths the grain of the field without crossing an edge in depth.
+const CALM = `
+uniform sampler2D u_field;
+uniform vec2 u_way;
+in vec2 v_textureCoordinates;
+
+void main() {
+  vec2 pixel = u_way / vec2(textureSize(u_field, 0));
+  vec4 middle = textureLod(u_field, v_textureCoordinates, 0.0);
+  vec2 sum = middle.rg;
+  float weight = 1.0;
+  for (int i = -3; i <= 3; i++) {
+    if (i == 0) continue;
+    vec4 near = textureLod(u_field, v_textureCoordinates + pixel * float(i), 0.0);
+    float w = exp(-float(i * i) * .16) * max(0.0, 1.0 - abs(near.b - middle.b) / (middle.b * .035 + .06));
+    sum += near.rg * w;
+    weight += w;
+  }
+  out_FragColor = vec4(sum / weight, middle.ba);
+}`
+
+// Cumulus as real volumes between two heights. Colour is ready for the screen and already
+// multiplied by its cover, which is the fourth value.
+const CLOUDS = `
+uniform vec2 u_screen;
+uniform sampler2D u_heavens;
+uniform highp sampler3D u_billows;
+uniform vec4 u_spot;
+uniform vec4 u_clouds;
+uniform vec3 u_sunward;
+uniform mat3 u_level;
+uniform float u_height;
+${skyShared}
+${cloudShared}
+${depthShared}
+
+float bodyAt(vec3 p, float rise) {
+  float cover = cloudCover(u_heavens, p.xy, 0.0);
+  // Flat below, heaped above, and only the thickest reach the top.
+  float body = cover - mix(.57, .97, rise * rise) - .10 * (1.0 - smoothstep(0.0, .07, rise));
+  return body;
+}
+
+float densityAt(vec3 p, float rise, float far) {
+  float body = bodyAt(p, rise);
+  if (body < -.02) return 0.0;
+  float billow = textureLod(u_billows, p / vec3(1024.0), 0.0).r;
+  if (far < 5000.0) billow = mix(billow, textureLod(u_billows, p.yzx / vec3(256.0), 0.0).r, .34);
+  return clamp((body - (1.0 - billow) * .17) * 7.5, 0.0, 1.0);
+}
+
+void main() {
+  vec4 target = czm_inverseProjection * vec4(v_textureCoordinates * 2.0 - 1.0, 1.0, 1.0);
+  vec3 eye = normalize(target.xyz / target.w), ray = u_level * eye;
+  out_FragColor = vec4(0.0);
+  float slope = abs(ray.z) < .0008 ? .0008 : ray.z;
+  float a = (u_clouds.x - u_height) / slope, b = (u_clouds.x + u_clouds.y - u_height) / slope;
+  float from = max(0.0, min(a, b)), to = min(max(a, b), 42000.0);
+  if (to <= from) return;
+  // Nothing to do behind a wall. Four looks, since one of these pixels covers sixteen.
+  vec2 edge = 1.5 / u_screen;
+  float wall = 0.0;
+  for (int i = 0; i < 4; i++) {
+    vec3 point = eyeAt(v_textureCoordinates + edge * vec2(i % 2 == 0 ? -1.0 : 1.0, i / 2 == 0 ? -1.0 : 1.0));
+    wall = max(wall, point.z > 0.0 ? 1e6 : length(point));
+  }
+  to = min(to, wall);
+  if (to <= from) return;
+  to = min(to, from + 9000.0);
+
+  float sun = dot(ray, u_sunward);
+  float forward = pow(max(sun, 0.0), 7.0);
+  vec3 bright = SUN_COLOUR * (.50 + .85 * forward), shade = vec3(.52, .64, .86) * .80;
+  float grit = gritAt(gl_FragCoord.xy);
+  float steps = mix(16.0, 30.0, clamp((to - from) / 6000.0, 0.0, 1.0));
+  float stride = (to - from) / steps;
+  vec3 light = vec3(0.0);
+  float clear = 1.0, middle = 0.0, weight = 0.0;
+  for (float i = 0.0; i < 30.0; i++) {
+    if (i >= steps || clear < .03) break;
+    float along = from + (i + grit) * stride;
+    vec3 p = vec3(u_spot.xy + u_spot.zw + ray.xy * along, u_height + ray.z * along - u_clouds.x);
+    float rise = clamp(p.z / u_clouds.y, 0.0, 1.0);
+    float density = densityAt(p, rise, along) * smoothstep(0.0, 90.0, along);
+    if (density <= 0.0) continue;
+    // How much cloud stands between here and the sun.
+    float thick = 0.0;
+    for (float j = 1.0; j < 4.0; j++) {
+      vec3 q = p + u_sunward * 62.0 * j * j;
+      float up = q.z / u_clouds.y;
+      if (up < 1.0) thick += clamp((bodyAt(q, up) - .06) * 5.0, 0.0, 1.0) * j;
+    }
+    float sunny = exp(-thick * .62) * .78 + exp(-thick * .16) * .22;
+    // Edges facing the player look darker inside their folds.
+    sunny *= mix(1.0, 1.0 - exp(-density * 5.0), .45);
+    vec3 here = bright * sunny + shade * (.42 + .58 * rise);
+    float share = 1.0 - exp(-density * stride * .0125);
+    light += clear * share * here;
+    middle += clear * share * along;
+    weight += clear * share;
+    clear *= 1.0 - share;
+  }
+  if (weight <= .002) return;
+  float cover = 1.0 - clear;
+  light /= weight;
+  // Distance melts them into the horizon.
+  float air = exp(-middle / weight * .000048);
+  light = mix(horizonLight(sun), light, air);
+  cover *= smoothstep(0.0, .25, air) * u_clouds.z;
+  out_FragColor = vec4(toDisplay(light) * cover, cover);
+}`
+
+const GLOW = `
+uniform sampler2D u_from;
+uniform vec2 u_way;
+uniform float u_first;
+in vec2 v_textureCoordinates;
+
+void main() {
+  vec2 pixel = 1.0 / vec2(textureSize(u_from, 0));
+  vec3 sum = vec3(0.0);
+  if (u_first > .5) {
+    for (int y = -1; y <= 1; y += 2) for (int x = -1; x <= 1; x += 2) {
+      vec3 c = texture(u_from, v_textureCoordinates + vec2(float(x), float(y)) * pixel * 2.0).rgb;
+      sum += c * smoothstep(.80, 1.0, max(c.r, max(c.g, c.b)));
+    }
+    out_FragColor = vec4(sum * .25, 1.0);
+    return;
+  }
+  sum = texture(u_from, v_textureCoordinates).rgb * .204;
+  for (float i = 1.0; i < 5.0; i++) {
+    vec2 step_ = u_way * pixel * (i * 2.0 - .5);
+    float w = i < 1.5 ? .180 : i < 2.5 ? .120 : i < 3.5 ? .066 : .032;
+    sum += (texture(u_from, v_textureCoordinates + step_).rgb + texture(u_from, v_textureCoordinates - step_).rgb) * w;
+  }
+  out_FragColor = vec4(sum, 1.0);
+}`
+
+const FINISH = `
+uniform sampler2D colorTexture;
+uniform vec2 u_screen;
+uniform sampler2D u_field;
+uniform sampler2D u_cloudPicture;
+uniform sampler2D u_glow;
+uniform vec4 u_parts;
+uniform vec4 u_clouds;
+uniform vec3 u_sunward;
+uniform mat3 u_level;
+uniform float u_height;
+${skyShared}
+${depthShared}
+
+// Follow a mirrored ray across the frame until it goes behind something.
+vec4 mirrored(vec3 point, vec3 ray, float grit) {
+  float along = .4 + grit * .5, before = 0.0;
+  for (int i = 0; i < 26; i++) {
+    vec3 at = point + ray * along;
+    if (at.z > -.3) break;
+    vec4 clip = czm_projection * vec4(at, 1.0);
+    vec2 uv = clip.xy / clip.w * .5 + .5;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) break;
+    vec3 found = eyeAt(uv);
+    float behind = found.z > 0.0 ? -1.0 : found.z - at.z;
+    if (behind > 0.0 && behind < max(2.0, (along - before) * 2.0)) {
+      float low = before, high = along;
+      for (int j = 0; j < 5; j++) {
+        float half_ = (low + high) * .5;
+        clip = czm_projection * vec4(point + ray * half_, 1.0);
+        vec2 there = clip.xy / clip.w * .5 + .5;
+        vec3 seen = eyeAt(there);
+        if (seen.z < 0.0 && seen.z > (point + ray * half_).z) { high = half_; uv = there; } else low = half_;
+      }
+      vec4 colour = textureLod(colorTexture, uv, 0.0);
+      // More water is no reflection.
+      if (colour.a < .985) return vec4(0.0);
+      vec2 rim = min(uv, 1.0 - uv);
+      return vec4(colour.rgb, smoothstep(0.0, .10, rim.x) * smoothstep(0.0, .06, rim.y));
+    }
+    before = along;
+    along *= 1.30;
+  }
+  return vec4(0.0);
+}
+
+void main() {
+  vec2 uv = v_textureCoordinates;
+  vec4 frame = texture(colorTexture, uv);
+  vec3 colour = frame.rgb;
+  vec3 point = eyeAt(uv);
+  bool empty = point.z > 0.0;
+  vec4 target = czm_inverseProjection * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
+  vec3 eye = normalize(target.xyz / target.w), ray = u_level * eye;
+  float far = empty ? 1e6 : length(point), sun = max(dot(ray, u_sunward), 0.0);
+  float grit = gritAt(gl_FragCoord.xy);
+
+  if (u_parts.w > 0.0) {
+    vec2 pixel = 1.0 / u_screen;
+    vec3 n = textureLod(colorTexture, uv + vec2(0.0, pixel.y), 0.0).rgb, s = textureLod(colorTexture, uv - vec2(0.0, pixel.y), 0.0).rgb;
+    vec3 e = textureLod(colorTexture, uv + vec2(pixel.x, 0.0), 0.0).rgb, w = textureLod(colorTexture, uv - vec2(pixel.x, 0.0), 0.0).rgb;
+    vec3 low = min(colour, min(min(n, s), min(e, w))), high = max(colour, max(max(n, s), max(e, w)));
+    vec3 room = sqrt(clamp(min(low, 1.0 - high) / max(high, .001), 0.0, 1.0)) * -.125 * u_parts.w;
+    colour = clamp((colour + (n + s + e + w) * room) / (1.0 + 4.0 * room), low, high);
+  }
+
+  vec2 field = vec2(1.0, 0.0);
+  if (u_parts.x > 0.0) {
+    // Pick the coarse neighbours that lie on the same surface.
+    vec2 size = vec2(textureSize(u_field, 0)), at = uv * size - .5, base = floor(at), f = at - base;
+    vec3 sum = vec3(0.0);
+    float own = empty ? 60000.0 : far;
+    for (int i = 0; i < 4; i++) {
+      vec2 o = vec2(float(i % 2), float(i / 2));
+      vec4 near = texelFetch(u_field, clamp(ivec2(base + o), ivec2(0), ivec2(size) - 1), 0);
+      float w = (o.x > .5 ? f.x : 1.0 - f.x) * (o.y > .5 ? f.y : 1.0 - f.y) + .002;
+      w /= 1.0 + abs(near.b - own) / (own * .004 + .02);
+      sum += vec3(near.rg, 1.0) * w;
+    }
+    field = sum.xy / sum.z;
+  }
+
+  float water = !empty && frame.a < .985 ? (1.0 - frame.a) / .8 : 0.0;
+  if (u_parts.y > 0.0 && water > .03) {
+    vec3 up = vec3(u_level[0][2], u_level[1][2], u_level[2][2]);
+    // The wave that this pixel shows is already in its colour. Its lean is guessed back from brightness.
+    vec3 lean = vec3(dFdx(frame.g), dFdy(frame.g), 0.0) * 1.6;
+    vec3 bounce = normalize(reflect(eye, normalize(up + clamp(lean, -.05, .05))));
+    vec4 shore = mirrored(point, bounce, grit);
+    colour = mix(colour, shore.rgb * .92, shore.a * clamp(water * 1.25, 0.0, .92) * u_parts.y);
+  } else if (u_parts.x > 0.0) {
+    // Shade in corners keeps a little of the blue of the sky.
+    float open = field.x, bright = dot(colour, vec3(.3, .59, .11));
+    open = mix(open, 1.0, smoothstep(.55, 1.0, bright) * .35);
+    colour *= pow(vec3(open), vec3(1.06, 1.0, .90));
+  }
+
+  if (u_clouds.w > .5) {
+    float slope = abs(ray.z) < .0008 ? .0008 : ray.z;
+    float entry = max(0.0, min((u_clouds.x - u_height) / slope, (u_clouds.x + u_clouds.y - u_height) / slope));
+    if (far > entry) {
+      vec2 soft = .75 / vec2(textureSize(u_cloudPicture, 0));
+      vec4 cloud = (texture(u_cloudPicture, uv + soft * vec2(1.0, .4)) + texture(u_cloudPicture, uv + soft * vec2(-.4, 1.0))
+        + texture(u_cloudPicture, uv - soft * vec2(1.0, .4)) + texture(u_cloudPicture, uv - soft * vec2(-.4, 1.0))) * .25;
+      colour = colour * (1.0 - cloud.a) + cloud.rgb;
+    }
+  }
+
+  if (u_parts.z > 0.0) {
+    float through = field.y * (.05 + .62 * pow(sun, 10.0) + .16 * pow(sun, 3.0));
+    colour = 1.0 - (1.0 - colour) * (1.0 - clamp(vec3(1.0, .86, .62) * through, 0.0, .8));
+  }
+  if (u_parts.x > 0.0) colour = 1.0 - (1.0 - colour) * (1.0 - texture(u_glow, uv).rgb * vec3(.34, .31, .27));
+
+  // Colour: deeper darks, fuller midtones, cool shade against warm light.
+  float tone = dot(colour, vec3(.299, .587, .114));
+  colour = mix(vec3(tone), colour, 1.10);
+  colour = mix(colour, colour * colour * (3.0 - 2.0 * colour), .30);
+  colour += mix(vec3(-.006, .000, .014), vec3(.014, .005, -.012), smoothstep(.15, .75, tone));
+  colour += (grit - .5) / 255.0;
+  out_FragColor = vec4(clamp(colour, 0.0, 1.0), 1.0);
+}`
+
+export class Picture {
+  constructor(scene, daylight) {
+    this.scene = scene
+    this.daylight = daylight
+    this.level = 0
+    this.targets = {}
+    this.commands = {}
+    this.sunward = new Cartesian3(0, 0, 1)
+    this.toLevel = new Matrix3()
+    this.screen = new Cartesian2()
+    this.height = 0
+    const input = name => () => this.targets[name]?.texture ?? this.scene.context.defaultTexture
+    this.view = {
+      u_screen: () => this.screen, u_sunward: () => this.sunward, u_level: () => this.toLevel, u_height: () => this.height,
+    }
+    this.stage = new PostProcessStage({ name: 'earth-picture', fragmentShader: FINISH, sampleMode: PostProcessStageSampleMode.LINEAR,
+      uniforms: { ...this.view, u_field: input('calm'), u_cloudPicture: input('clouds'), u_glow: input('glow'), u_clouds: () => this.daylight.clouds,
+        u_parts: () => this.parts } })
+    this.parts = { x: 0, y: 0, z: 0, w: 0 }
+    const finish = this.stage.execute
+    this.stage.execute = (context, colour, depth, id) => {
+      this.draw(context, colour, depth)
+      finish.call(this.stage, context, colour, depth, id)
+    }
+    scene.postProcessStages.add(this.stage)
+  }
+
+  /** level: 0 to 3, from the picture ladder. sun and frame describe the ground around the player. */
+  update({ level, sun, frame, height }) {
+    this.level = level
+    this.height = height
+    Cartesian3.clone(sun, this.sunward)
+    // From the camera's axes to east, north and up.
+    const turn = Matrix4.getMatrix3(frame, this.scratch ??= new Matrix3())
+    Matrix3.transpose(turn, turn)
+    Matrix3.multiply(turn, this.scene.camera.inverseViewMatrix ? Matrix4.getMatrix3(this.scene.camera.inverseViewMatrix, this.scratch2 ??= new Matrix3()) : Matrix3.IDENTITY, this.toLevel)
+    this.parts.x = level >= 1 ? 1 : 0
+    this.parts.y = level >= 2 ? 1 : 0
+    this.parts.z = level >= 3 && this.daylight.state.x > 0 ? 1 : 0
+    this.parts.w = level >= 3 ? 1 : 0
+  }
+
+  target(context, name, width, height, datatype) {
+    const known = this.targets[name]
+    if (known?.width === width && known.height === height) return known
+    known?.framebuffer.destroy()
+    const texture = new Texture({ context, width, height, pixelFormat: PixelFormat.RGBA, pixelDatatype: datatype, sampler: SMOOTH })
+    return this.targets[name] = { width, height, texture, framebuffer: new Framebuffer({ context, colorTextures: [texture] }),
+      state: RenderState.fromCache({ viewport: new BoundingRectangle(0, 0, width, height) }) }
+  }
+
+  pass(context, key, source, target, uniforms) {
+    const logarithmic = Boolean(this.stage._useLogDepth)
+    let made = this.commands[key]
+    if (!made || made.logarithmic !== logarithmic) {
+      made?.command.shaderProgram.destroy()
+      const inputs = {}
+      made = this.commands[key] = { logarithmic, inputs, command: context.createViewportQuadCommand(
+        new ShaderSource({ defines: [logarithmic ? 'LOG_DEPTH' : ''], sources: [source] }),
+        { owner: this, uniformMap: Object.fromEntries(Object.keys(uniforms).map(name => [name, () => inputs[name]()])) }) }
+    }
+    Object.assign(made.inputs, uniforms)
+    made.command.framebuffer = target.framebuffer
+    made.command.renderState = target.state
+    made.command.execute(context)
+  }
+
+  draw(context, colour, depth) {
+    const { width, height } = colour
+    Cartesian2.fromElements(width, height, this.screen)
+    if (this.level < 1) return
+    if (colour.sampler !== SMOOTH) colour.sampler = SMOOTH
+    const fine = context.halfFloatingPointTexture && context.colorBufferHalfFloat ? PixelDatatype.HALF_FLOAT : PixelDatatype.FLOAT
+    const part = scale => [Math.max(1, Math.ceil(width / scale)), Math.max(1, Math.ceil(height / scale))]
+    const light = this.lightUniforms ??= this.daylight.uniforms(context)
+    const { u_sunMap, u_sunCascades, u_sunSplits, u_spot, u_clouds, u_heavens } = light
+    const depthTexture = () => depth
+
+    const field = this.target(context, 'field', ...part(2), fine), rough = this.target(context, 'rough', ...part(2), fine)
+    const calm = this.target(context, 'calm', ...part(2), fine)
+    this.pass(context, 'field', FIELD, field, { ...this.view, depthTexture, u_sunMap, u_sunCascades, u_sunSplits, u_beams: () => this.parts.z })
+    this.across ??= new Cartesian2(1, 0)
+    this.down ??= new Cartesian2(0, 1)
+    this.pass(context, 'calm-x', CALM, rough, { u_field: () => field.texture, u_way: () => this.across })
+    this.pass(context, 'calm-y', CALM, calm, { u_field: () => rough.texture, u_way: () => this.down })
+
+    if (this.daylight.clouds.w > .5) {
+      const clouds = this.target(context, 'clouds', ...part(4), fine)
+      this.pass(context, 'clouds', CLOUDS, clouds, { ...this.view, depthTexture, u_spot, u_clouds, u_heavens,
+        u_billows: () => this.daylight.textures.billows })
+    }
+
+    const byte = PixelDatatype.UNSIGNED_BYTE
+    const bright = this.target(context, 'bright', ...part(4), byte), half = this.target(context, 'half', ...part(8), byte)
+    const glow = this.target(context, 'glow', ...part(8), byte)
+    this.pass(context, 'bright', GLOW, bright, { u_from: () => colour, u_way: () => this.across, u_first: () => 1 })
+    this.pass(context, 'glow-x', GLOW, half, { u_from: () => bright.texture, u_way: () => this.across, u_first: () => 0 })
+    this.pass(context, 'glow-y', GLOW, glow, { u_from: () => half.texture, u_way: () => this.down, u_first: () => 0 })
+  }
+
+  destroy() {
+    for (const { framebuffer } of Object.values(this.targets)) framebuffer.destroy()
+    for (const { command } of Object.values(this.commands)) command.shaderProgram.destroy()
+    this.targets = {}
+    this.commands = {}
+  }
+}
