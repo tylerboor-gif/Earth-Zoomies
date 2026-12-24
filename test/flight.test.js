@@ -370,6 +370,19 @@ test('the cinematic fall drifts onto its target before a hard rebound, slide, an
   takeOff(player);
 });
 
+test('ground that loads late keeps the full height of the drop', () => {
+  const player = new Flight({ ...raleigh, ground: 0, altitude: 1430, cinematic: true });
+  advance(player, 4, {}, () => undefined);
+  const left = player.altitude, speed = player.verticalSpeed;
+  assert.equal(player.correctDropGround(0, 1205), true);
+  assert.ok(Math.abs(player.altitude - 1205 - left) < 1e-6);
+  assert.equal(player.verticalSpeed, speed);
+  advance(player, 1, {}, () => 1205);
+  assert.equal(player.mode, 'drop');
+  player.mode = 'flight';
+  assert.equal(player.correctDropGround(1205, 0), false);
+});
+
 test('a roof arriving during the cinematic drop arrests the fall at the loaded surface', () => {
   const player = new Flight({ ...raleigh, altitude: 1400, cinematic: true });
   advance(player, 9);

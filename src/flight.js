@@ -328,6 +328,14 @@ export class Flight {
     return distance / (this.groundSpeed * this.travelTimeScale);
   }
 
+  /** The real ground turned out higher or lower than the drop assumed: keep the same distance left to fall. */
+  correctDropGround(assumed, real) {
+    if (this.mode !== 'drop' || !Number.isFinite(real)) return false;
+    this.altitude = clamp(this.altitude + real - assumed, real, MAX_ALTITUDE);
+    this.ground = real;
+    return true;
+  }
+
   step(dt, input = {}, groundHeight = this.ground, traceBuildings, resolveInterior) {
     if (!Number.isFinite(dt) || dt <= 0) return;
     this.#recoverInterior(resolveInterior);
