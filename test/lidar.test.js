@@ -1,0 +1,153 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync, readdirSync } from 'node:fs'
+import { composeTile, onlyChanges } from '../src/city/tile.js'
+import { pitchedRoof } from '../src/city/roofs.js'
+import { Bins, drift, fitRoof } from '../src/lidar/fit.js'
+import { BUILDING, groundFrom, heightGrid } from '../src/lidar/grid.js'
+import { nodeBox, nodesNear, withinBudget } from '../src/lidar/octree.js'
+import { planeAt, sourcesAt, utm } from '../src/lidar/sources.js'
+import { heightAt } from '../src/lidar/survey.js'
+
+const index = JSON.parse(readFileSync(new URL('../public/world/lidar/sources.json', import.meta.url)))
+let seed = 5
+const random = () => (seed = seed * 16807 % 2147483647) / 2147483647
+const turned = (points, angle, [dx, dy] = [0, 0]) => points.map(([x, y]) => [x * Math.cos(angle) - y * Math.sin(angle) + dx, x * Math.sin(angle) + y * Math.cos(angle) + dy])
+const box = (w, d) => [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]]
+
+/** A scan of a field with whatever height(x, y) stands on it, turned and moved. */
+function scanOf(height, { angle = 0, at = [0, 0], tree } = {}) {
+  const points = { east: [], north: [], up: [], kind: [], first: [] }, above = []
+  for (let x = -20; x < 20; x += .7) for (let y = -20; y < 20; y += .7) {
+    const u = x + random() * .5, v = y + random() * .5
+    const leafy = tree?.(u, v) && random() < .7, z = leafy ? 6 + random() * 6 : height(u, v) + (random() - .5) * .08
+    const [[east, north]] = turned([[u, v]], angle, at)
+    points.east.push(east); points.north.push(north); points.up.push(z + 100); points.kind.push(z < .3 ? 2 : 1); points.first.push(leafy ? 2 : 1)
+    above.push(z)
+  }
+  return { points, above: Float32Array.from(above), bins: new Bins(points, Float32Array.from(above)) }
+}
+const gable = (w, d, eave, rise, out = .4) => (x, y) => Math.abs(x) < w / 2 + out && Math.abs(y) < d / 2 + out ? eave + rise * (1 - Math.abs(y) / (d / 2)) : 0
+const near = (a, b, by) => assert.ok(Math.abs(a - b) < by, `${a} is not within ${by} of ${b}`)
+
+test('the list of laser scans is small and knows American suburbs, and nothing abroad', () => {
+  assert.ok(readFileSync(new URL('../public/world/lidar/sources.json', import.meta.url)).length < 300000)
+  assert.match(sourcesAt(index, 35.5732, -78.7884)[0].url, /noaa.*6209/)
+  for (const [lat, lon] of [[47.68, -122.31], [40.81, -81.93], [33.5405, -112.0655], [40.7259, -73.5143], [39.7, -104.93]]) assert.ok(sourcesAt(index, lat, lon).length, `${lat}, ${lon}`)
+  assert.equal(sourcesAt(index, 48.8584, 2.2945).length, 0)
+})
+
+test('scan coordinates turn into the metres of the street tiles', () => {
+  const [east, north] = utm(40, -75, 18)
+  near(east, 500000, .01)
+  near(north, 4427757.2, .3)
+  for (const zone of [0, 17]) {
+    const plane = planeAt(35.57, -78.79, zone), other = planeAt(35.571, -78.788, zone)
+    const [x, y] = plane.toMetres(...other.at)
+    near(x, 181.2, .5)
+    near(y, 110.9, .5)
+  }
+})
+
+test('only the files around the spot are read, coarse ones first and within the budget', async () => {
+  const survey = { bounds: [0, 0, 0, 1024, 1024, 1024], span: 128 }
+  const pages = { '0-0-0-0': { '0-0-0-0': 10, '1-0-0-0': -1, '1-1-0-0': 10 }, '1-0-0-0': { '1-0-0-0': 10, '2-0-0-0': 10, '2-1-1-0': 10 } }
+  const read = []
+  const nodes = await nodesNear(survey, [100, 100], 120, 2, async key => { read.push(key); return pages[key] })
+  assert.deepEqual(read, ['0-0-0-0', '1-0-0-0'])
+  assert.deepEqual(nodes.map(([key]) => key).sort(), ['0-0-0-0', '1-0-0-0', '2-0-0-0'].filter(key => nodeBox(survey, key).size < 1200))
+  assert.deepEqual(withinBudget(survey, [100, 100], nodes, 20).nodes.map(node => node.depth), [0, 1])
+})
+
+test('heights are counted from the ground, also under a roof', () => {
+  const { points } = scanOf(gable(14, 9, 3, 2))
+  const ground = groundFrom(points, 20)
+  near(ground(0, 0), 100, .15)
+  const above = Float32Array.from(points.up, (z, i) => z - ground(points.east[i], points.north[i]))
+  points.kind = points.kind.map((kind, i) => above[i] > 2 ? 6 : kind)
+  const grid = { ...heightGrid(points, above, 20), lat: 40, lon: -80 }
+  assert.ok(heightAt(grid, 40, -80).height > 4)
+  assert.equal(heightAt(grid, 40.0001, -80).height < 1, true)
+  assert.ok(grid.marks.some(mark => mark & BUILDING))
+  assert.equal(heightAt(grid, 41, -80), undefined)
+})
+
+test('a gable roof is measured to a hand, however it is turned and wherever its footprint was drawn', () => {
+  for (const angle of [0, .5, 1.3]) {
+    const { bins } = scanOf(gable(14, 9, 2.8, 2.4), { angle, at: [1.4, -.9] })
+    const roof = fitRoof(turned(box(14, 9), angle), bins)
+    assert.equal(roof.shape, 'gable')
+    near(roof.eave, 2.8, .3)
+    near(roof.ridge, 5.2, .3)
+    near(Math.abs(Math.sin(roof.turn - angle)), 0, .02)
+  }
+})
+
+test('hips, flat roofs and ridges across the short side are told apart', () => {
+  const hip = (x, y) => Math.abs(x) < 7.4 && Math.abs(y) < 4.9 ? 3 + 2.5 * Math.min(4.5 - Math.abs(y), 7 - Math.abs(x)) / 4.5 : 0
+  assert.equal(fitRoof(box(14, 9), scanOf(hip).bins).shape, 'hip')
+  assert.equal(fitRoof(box(14, 9), scanOf((x, y) => Math.abs(x) < 7 && Math.abs(y) < 4.5 ? 3.4 : 0).bins).shape, 'flat')
+  const across = fitRoof(box(11, 9), scanOf((x, y) => gable(9, 11, 3, 3)(y, x)).bins)
+  assert.equal(across.shape, 'gable')
+  near(Math.abs(Math.cos(across.turn)), 0, .02)
+})
+
+test('leaves over a corner do not lift the roof', () => {
+  const { bins } = scanOf(gable(14, 9, 2.8, 2.4), { tree: (x, y) => x > 3 && y > 0 })
+  const roof = fitRoof(box(14, 9), bins)
+  near(roof.eave, 2.8, .4)
+  near(roof.ridge, 5.2, .5)
+})
+
+test('nothing is made up where the scan shows bare ground or only a tree', () => {
+  assert.equal(fitRoof(box(14, 9), scanOf(() => 0).bins), undefined)
+  assert.equal(fitRoof(box(14, 9), scanOf(() => 0, { tree: () => true }).bins), undefined)
+})
+
+test('a whole street that lies a little off is found again', () => {
+  const at = [2, -2], { bins } = scanOf(gable(14, 9, 3, 2), { at })
+  const [x, y] = drift([box(14, 9)], bins)
+  near(x, 2, 1.1)
+  near(y, -2, 1.1)
+})
+
+test('wings of different heights each get their own eaves, and walls up to them', () => {
+  const ring = [[0, 0], [16, 0], [16, 8], [6, 8], [6, 14], [0, 14]]
+  const measured = [{ eave: 5.5, ridge: 8, shape: 'gable', alongX: true }, { eave: 2.6, ridge: 4, shape: 'hip', alongX: false }]
+  const roof = pitchedRoof(ring, { shape: 'gable', pitch: .5, eave: .4, measured })
+  near(roof.rise, 2.5, .01)
+  near(roof.lowest, -2.9, .01)
+  near(roof.edgeTop([0, 0], [16, 0]), 0, .01)
+  near(roof.edgeTop([6, 14], [0, 14]), -2.9, .01)
+  assert.equal(roof.skirts.length, 4)
+  for (const shape of ['flat', 'shed']) {
+    const { planes } = pitchedRoof(ring, { shape: 'gable', pitch: .5, eave: .4, measured: [{ eave: 3, ridge: shape === 'flat' ? 3 : 4, shape, alongX: true, high: 1 }] })
+    assert.ok(planes.flat(2).every(Number.isFinite))
+  }
+})
+
+test('a street tile takes measured roofs in, and leaves the other houses alone', () => {
+  const folder = new URL('../public/world/buildings/', import.meta.url)
+  const names = readdirSync(folder, { recursive: true }).filter(name => name.endsWith('.pbf'))
+  const [x, y] = names[0].replace('.pbf', '').split(/[/\\]/).map(Number)
+  const bytes = readFileSync(new URL(names[0], folder))
+  const job = { x, y, streets: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length), grid: new Float32Array(9).fill(200), gridSize: 3, maximum: 3000, ground: false }
+  const before = composeTile(job)
+  const homes = before.suburbBuildings.filter(({ id, rings, height, area }) => id && rings.length === 1 && height < 15 && area < 400)
+  const chosen = homes.find(({ id }) => before.suburbBuildings.filter(other => other.id === id).length === 1)
+  const survey = { eave: 4.2, ridge: 7.1, shape: 'gable', turn: 0, wings: [{ eave: 4.2, ridge: 7.1, shape: 'gable', alongX: true }] }
+  const after = composeTile({ ...job, refinements: { surveys: { [chosen.id]: survey, 'no such house': survey } } })
+  assert.equal(after.suburbBuildings.length, before.suburbBuildings.length)
+  assert.equal(after.suburbBuildings.filter(({ measured }) => measured).length, 1)
+  const house = after.suburbBuildings.find(({ id }) => id === chosen.id)
+  near(house.roof, 207.1, .6)
+  const other = homes.find(({ id }) => id !== chosen.id)
+  assert.equal(after.suburbBuildings.find(({ id }) => id === other.id).roof, other.roof)
+  const { changes, mesh, cells } = onlyChanges(after, before.suburbBuildings.length)
+  assert.equal(changes.length, 1)
+  assert.equal(before.suburbBuildings[changes[0][0]].id, chosen.id)
+  assert.ok(mesh.vertices.length && !cells)
+  assert.equal(onlyChanges(after, 3), after)
+  const ids = before.suburbBuildings.map(({ id }) => id).filter(Boolean)
+  assert.equal(new Set(ids).size, ids.length)
+})

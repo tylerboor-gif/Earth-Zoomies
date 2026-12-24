@@ -118,7 +118,7 @@ test('a home with a known drive loses the made-up one, and every other home stay
     const [y, x] = name.replace('.pbf', '').split(/[\\/]/).map(Number).reverse()
     const bytes = readFileSync(new URL(name, folder))
     const compose = drives => composeTile({ x, y, streets: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length),
-      grid: new Float32Array(33 * 33).fill(20), gridSize: 33, maximum: 1500, drives })
+      grid: new Float32Array(33 * 33).fill(20), gridSize: 33, maximum: 1500, refinements: drives && { yards: drives } })
     const plain = compose()
     if (!plain.suburbBuildings.some(({ kind }) => kind === 'garage')) continue
     // The ids are those of the map, so give every number it could have a drive at the same garage.

@@ -403,7 +403,11 @@ function readBuildings(street, survey, maximum, toMetres) {
     if (shape.height > 1100) return
     // OpenMapTiles writes 5 m when nobody measured the building.
     if (!survey?.building && shape.height === 5) shape.height = undefined
+    let piece = 0
     for (const polygon of classifyRings(feature.loadGeometry())) {
+      // The pieces of one feature stand apart, and each has a roof of its own.
+      // In the street tile many features share one id, so there the place in the list has to do.
+      const name = `${tags.id ?? `street ${i}`}${piece++ ? `#${piece}` : ''}`
       const rings = polygon.map(ring => ring.slice(0, -1).map(({ x, y }) => ({ x: x * EXTENT / source.extent, y: y * EXTENT / source.extent }))).filter(ring => ring.length > 2)
       if (!rings.length) continue
       const bounds = footprintBounds(rings[0])
@@ -420,7 +424,7 @@ function readBuildings(street, survey, maximum, toMetres) {
       for (let k = 0, j = outer.length - 1; k < outer.length; j = k++) size += outer[j][0] * outer[k][1] - outer[k][0] * outer[j][1]
       size = Math.abs(size / 2)
       if (size < 4) continue
-      found.push({ ...shape, rings, bounds, x, y, metres, area: size, seed: (hash >>> 0) % 9973 / 9973 })
+      found.push({ ...shape, key: name, rings, bounds, x, y, metres, area: size, seed: (hash >>> 0) % 9973 / 9973 })
     }
   }
   for (let i = 0; i < (layer?.length ?? 0); i++) read(layer, i, false)
@@ -514,7 +518,7 @@ function readRoads(layer, toMetres) {
 }
 
 /** Sort every footprint into a kind, using its neighbours as well as its own size. */
-function classify(whole, street, places, lat, lon) {
+function classify(whole, street, places, lat, lon, surveys) {
   const landAt = readLand(street), placeIn = readPlaces(street, places)
   const near = new Cells(120), corners = new Map()
   whole.forEach((building, index) => {
@@ -566,7 +570,14 @@ function classify(whole, street, places, lat, lon) {
     let tall = 0
     for (const other of towers.around(x, y, 350)) if (other !== building && Math.hypot(other.centre[0] - x, other.centre[1] - y) < 350) tall++
     building.core = tall >= 6
-    building.kind = identify({ ...building, long, wide, place: placeIn(building) },
+    // A measured height beats every guess. A steep roof is not another storey, though.
+    const survey = building.hasParts || building.rings.length > 1 ? undefined : surveys?.[building.key]
+    if (survey) {
+      building.survey = survey
+      building.height = survey.ridge
+      building.floors = undefined
+    }
+    building.kind = identify({ ...building, ...(survey ? { height: Math.min(survey.ridge, survey.eave + 2) } : {}), long, wide, place: placeIn(building) },
       { land: landAt(building.x, building.y), neighbours: city ? Math.max(7, areas.length) : areas.length, typical: areas[areas.length >> 1] ?? 0, touching: building.touching, bigger, core: building.core })
     building.style = style
     building.height ??= building.floors ? building.floors * 3.1 + 1 : usualHeight(building.kind, building.area, building.seed)
@@ -631,8 +642,12 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
   else if (['gabled', 'gambrel'].includes(building.roofShape) && shape !== 'cone') shape = 'gable'
   else if (['hipped', 'pyramidal', 'half_hipped'].includes(building.roofShape)) shape = 'hip'
   if (building.parent || metres.length > 1) shape = shape === 'mansard' ? shape : 'flat'
+  // The scan knows better than the tags, which mostly guess as well.
+  const survey = !building.parent && metres.length === 1 ? building.survey : undefined
+  const flat = survey?.wings.every(wing => !wing || wing.shape === 'flat')
+  if (survey) shape = flat && !small ? 'flat' : 'gable'
   const limit = kind === 'church' ? 9 : kind === 'barn' ? 5.5 : building.area > 450 ? 4 : 5
-  const pitched = pyramid ? pyramidRoof(ring, building.height - 2.3) : ['gable', 'hip'].includes(shape) ? pitchedRoof(ring, { shape, pitch: look.pitch, eave: look.eave, limit: Math.min(limit, building.height * .55) }) : undefined
+  const pitched = pyramid ? pyramidRoof(ring, building.height - 2.3) : ['gable', 'hip'].includes(shape) ? pitchedRoof(ring, { shape, pitch: look.pitch || .4, eave: look.eave || .3, measured: survey?.wings, limit: Math.min(limit, building.height * .55) }) : undefined
   let wallTop = building.height - building.bottom
   const curve = CURVES[building.roofShape === 'round' ? 'dome' : building.roofShape]
   if (curve && building.parent && metres.length === 1) {
@@ -641,7 +656,12 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
     wallTop -= rise
     building.crowned = rise
   }
-  if (pitched) {
+  if (survey) {
+    // Eaves are measured from the ground around the house, and the floor lies a little above it.
+    let around = 0
+    for (const point of ring) around += groundAt(...point) / ring.length
+    wallTop = Math.max(kind === 'shed' ? 1.7 : 2.1, around + survey.eave - floor)
+  } else if (pitched) {
     wallTop = Math.max(kind === 'shed' ? 1.9 : 2.3, wallTop - pitched.rise)
     if (small && kind !== 'shed') wallTop = Math.max(1, Math.round(wallTop / look.floor)) * look.floor - (kind === 'garage' ? .3 : 0)
   }
@@ -650,7 +670,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
   building.roof = eave + (pitched?.rise ?? building.crowned ?? 0)
   building.gable = undefined
   const mansard = shape === 'mansard' && wallTop > 9
-  const roofKind = pitched ? look.roof : 23
+  const roofKind = !pitched || flat ? 23 : look.roof === 23 ? 20 : look.roof
   const triangles = []
   if (pitched) {
     const lift = ([x, y, z]) => [x, y, eave + z]
@@ -673,7 +693,12 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
       points.forEach((p, i) => mesh.vertex(p, along[i] - first, p[2] - floor, across, wallTop, colour, [normal[0] * sign, normal[1] * sign, 0], look.wall, BLANK))
       mesh.indices.push(start, start + 1, start + 2)
     }
-    building.gable = { eave, triangles }
+    for (const [a, b, d,, inside] of pitched.skirts ?? []) {
+      const width = Math.hypot(b[0] - a[0], b[1] - a[1]), normal = [(b[1] - a[1]) / width, (a[0] - b[0]) / width]
+      const out = (a[0] - inside[0]) * normal[0] + (a[1] - inside[1]) * normal[1] > 0 ? 1 : -1
+      mesh.wall(a, b, eave + a[2], eave + d[2], floor, wallTop + d[2], normal.map(value => value * out), colour, look.wall, BLANK)
+    }
+    building.gable = { eave: eave + (pitched.lowest ?? 0), triangles }
   }
   // Small notches can miss the pitched roof, so close them at the eaves.
   if (!pitched?.whole) {
@@ -683,13 +708,13 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
       if (index) holes.push(flat.length / 2)
       for (const [x, y] of loop) {
         flat.push(x, y)
-        mesh.vertex([x, y, eave], x, y, 0, 0, mansard ? [128, 128, 126] : roofColour, [0, 0, 1], pitched ? 23 : roofKind)
+        mesh.vertex([x, y, eave + (pitched?.lowest ?? 0)], x, y, 0, 0, mansard ? [128, 128, 126] : roofColour, [0, 0, 1], pitched ? 23 : roofKind)
       }
     })
     for (const index of earcut(flat, holes)) mesh.indices.push(start + index)
   }
 
-  const home = isHome(kind)
+  const home = isHome(kind), mainEave = eave, mainWall = wallTop
   // Where the photograph shows the real drive, the garage opens onto it and none is made up.
   const drive = home && building.drive && wallOfDrive(ring, building.drive)
   const garage = drive && (look.garage || building.drive.width > 5)
@@ -700,6 +725,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits) {
     const width = Math.hypot(b[0] - a[0], b[1] - a[1])
     if (width < .05) return
     const n = outward(a, b, index > 0)
+    const own = pitched?.edgeTop?.(a, b) ?? 0, eave = mainEave + own, wallTop = mainWall + own
     const add = (from, to, flag) => {
       const p = mix2(a, b, from / width), q = mix2(a, b, to / width)
       if (!small || building.bottom > 0) {
@@ -930,8 +956,13 @@ function street(mesh, line, { width, shoulder, lift, raised, colour, role }, gro
   }
 }
 
-/** Everything the game needs to draw a street tile and to walk around in it. */
-export function composeTile({ x, y, streets, buildings, places, grid, gridSize, maximum, ground = true, drives }) {
+/**
+ * Everything the game needs to draw a street tile and to walk around in it.
+ * refinements: what was learned about this place since the tile was first built.
+ *   surveys: { id in suburbBuildings: { eave, ridge, shape, turn, wings } }, see fitRoof() in lidar/fit.js.
+ *   yards: { id of the footprint on the map: { lat, lon, width } }, the spot where its real drive meets it.
+ */
+export function composeTile({ x, y, streets, buildings, places, grid, gridSize, maximum, ground = true, refinements }) {
   const open = data => data?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(data))).layers : undefined
   const street = open(streets) ?? {}, survey = open(buildings), spots = open(places)
   const latOf = v => Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + v) / TILES))) * 180 / Math.PI
@@ -954,14 +985,14 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
 
   const tile = { x, y, extent: EXTENT }
   const { whole, parts } = readBuildings(street, survey, maximum, toMetres)
-  classify(whole, street, spots, lat, lon)
+  classify(whole, street, spots, lat, lon, refinements?.surveys)
   const roadNear = readRoads(street.transportation, toMetres)
   const mesh = new Mesh()
   // Between towers a flat photograph never looks right, so a downtown stands at any height.
   mesh.downtown = whole.filter(({ height }) => height > 45).length >= 6
   const solid = []
   for (const building of whole) {
-    const drive = drives?.[building.id]
+    const drive = refinements?.yards?.[building.id]
     if (drive) building.drive = { width: drive.width, point: [(drive.lon - lon) * metres.east, (drive.lat - lat) * metres.north] }
     if (/eiffel/i.test(building.name ?? '') && Math.abs(lat - 48.858) < .03 && Math.abs(lon - 2.294) < .03) {
       // The pillars and pavilions share its name.
@@ -1001,8 +1032,8 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
   const american = lon > -135 && lon < -54 && lat > 14 && lat < 70
   addStreets(street.transportation, mesh, groundAt, toMetres, whole.length > 190, american)
 
-  const suburbBuildings = solid.map(({ rings, bounds, x: bx, y: by, seed, height, bottom, floor, roof, gable, kind, area }, i) =>
-    ({ rings, bounds, x: bx, y: by, seed, height, bottom, floor, roof, gable, kind, area, color: BUILDING_COLORS[i % BUILDING_COLORS.length] }))
+  const suburbBuildings = solid.map(({ key, parent, hasParts, survey, rings, bounds, x: bx, y: by, seed, height, bottom, floor, roof, gable, kind, area }, i) =>
+    ({ id: parent || hasParts ? undefined : key, measured: Boolean(survey), rings, bounds, x: bx, y: by, seed, height, bottom, floor, roof, gable, kind, area, color: BUILDING_COLORS[i % BUILDING_COLORS.length] }))
   const cells = Array.from({ length: GRID_SIZE * GRID_SIZE }, () => [])
   for (const building of suburbBuildings) {
     const [left, top, right, bottom] = building.bounds.map(value => gridIndex(value, EXTENT))
@@ -1028,4 +1059,17 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
     northAmericanPaint: american, groundStreets: ground ? decodeGroundStreets(street.transportation, suburbBuildings.length, american) : [],
     groundLandcover: ground ? landcover : [], groundWater: water, suburbTrees: woods.concat(yards),
   }
+}
+
+/**
+ * A tile that is built again with refinements, without what the page has already. Copying thousands of
+ * footprints to the page takes long enough to be felt. known: how many buildings the page knows of.
+ */
+export function onlyChanges(tile, known) {
+  if (tile.suburbBuildings.length !== known) return tile
+  const changes = []
+  tile.suburbBuildings.forEach(({ measured, floor, roof, gable, height, kind }, index) => {
+    if (measured) changes.push([index, { measured, floor, roof, gable, height, kind }])
+  })
+  return { mesh: tile.mesh, top: tile.top, maxRoof: tile.maxRoof, changes }
 }
