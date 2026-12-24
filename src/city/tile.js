@@ -827,7 +827,7 @@ function driveway(mesh, start, normal, nearRoad, groundAt, width, building, sill
   const steps = Math.max(5, Math.ceil(length / 3))
   const point = t => mix2(mix2(start, bend, t), mix2(bend, end, t), t)
   const colour = dirt || length > 70 ? [134, 118, 96] : building.seed * 29 % 1 < .5 ? [168, 164, 154] : [92, 92, 92]
-  const kind = dirt || length > 70 ? 33 : colour[0] > 150 ? 36 : 35
+  const kind = dirt || length > 70 ? 33 : colour[0] > 150 ? 36 : 32
   const lift = sill === undefined ? 0 : sill - groundAt(start[0] + normal[0] * .5, start[1] + normal[1] * .5) - .11
   const ramp = Math.min(length * .8, Math.max(3, lift * 8))
   let last, travel = 0
