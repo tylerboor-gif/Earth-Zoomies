@@ -27,8 +27,6 @@ void homeFrame(vec3 n, vec3 toEye, float range) {
   vec3 ray = -toEye / range;
   h_into = vec2(dot(ray, h_along), dot(ray, h_up)) / max(-dot(ray, n), .16);
   h_toSun = clamp(vec2(dot(u_sun, h_along), dot(u_sun, h_up)) / max(dot(u_sun, n), .12), -3.5, 3.5);
-  h_slope = vec2(0.0);
-  h_sun = h_open = 1.0;
   h_near = 1.0 - smoothstep(70.0, 200.0, range);
 }
 
@@ -38,7 +36,10 @@ float stripe(float away, float half_, float aa) {
   return covered(away - wide, aa * .7) * half_ / wide;
 }
 
-vec4 laid(sampler2D map, vec2 uv, vec2 size) { return textureGrad(map, uv / size, h_dx / size, h_dy / size); }
+// Far away only the average of a material is left, and that needs no picture.
+vec4 laid(sampler2D map, vec2 uv, vec2 size) {
+  return h_near > 0.0 ? textureGrad(map, uv / size, h_dx / size, h_dy / size) : vec4(.5, .5, .5, .8);
+}
 
 float patchy(vec2 uv, float seed) { return .93 + .09 * tileGrain(uv * .55 + seed * 40.0) + .05 * tileGrain(uv * 2.3); }
 
@@ -244,7 +245,7 @@ vec3 doorPaint(float seed, int era) {
   float hue = fract(seed * 37.0);
   if (era == 5) return hue < .5 ? vec3(.40, .26, .16) : hue < .8 ? vec3(.13, .14, .15) : vec3(.70, .45, .16);
   if (era == 4) return hue < .7 ? vec3(.42, .26, .15) : vec3(.20, .30, .27);
-  return hue < .22 ? vec3(.45, .11, .09) : hue < .40 ? vec3(.12, .20, .31) : hue < .54 ? vec3(.14, .26, .19) : hue < .72 ? vec3(.40, .25, .15) : hue < .86 ? vec3(.84, .83, .79) : vec3(.21, .20, .20);
+  return hue < .22 ? vec3(.45, .11, .09) : hue < .40 ? vec3(.12, .20, .31) : hue < .54 ? vec3(.14, .26, .19) : hue < .72 ? vec3(.40, .25, .15) : hue < .86 ? vec3(.84, .83, .79) : vec3(.27, .26, .26);
 }
 
 void frontDoor(inout Look look, vec2 uv, float width, float seed, int era, vec3 trim, float aa) {

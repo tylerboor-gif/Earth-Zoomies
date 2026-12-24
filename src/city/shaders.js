@@ -352,7 +352,9 @@ void main() {
   float seed = v_tint.a;
   int kind = v_kind.x, flag = v_kind.y & 15;
   bool mansard = (v_kind.y & 16) != 0;
-  homeFrame(n, toEye, range);
+  h_slope = vec2(0.0);
+  h_sun = h_open = 1.0;
+  if (kind < 30) homeFrame(n, toEye, range);
   float aa = clamp(length(fwidth(v_st)) * .6, .006, .5);
   float open = 1.0;
   Look look = Look(base, 0.0, 1.0);
@@ -377,7 +379,7 @@ void main() {
     photo = mix(photo, vec3(grey) * vec3(1.03, 1.0, .96), clamp((photo.b - max(photo.r, photo.g)) / max(grey, .02) * 6.0, 0.0, .9));
     // Shingles are quiet greys and browns. A stronger colour comes from the trees beside them.
     if (kind == 20) photo = mix(vec3(dot(photo, vec3(.3, .59, .11))) * vec3(1.04, 1.0, .95), photo, mix(.45, 1.0, far));
-    else if (kind == 21 && base.r - base.b > .22) photo = mix(base * (.4 + .9 * dot(photo, vec3(.3, .59, .11))) , photo, mix(.4, 1.0, far));
+    else if (kind == 21 && base.r - base.b > .30) photo = mix(base * (.4 + .9 * dot(photo, vec3(.3, .59, .11))) , photo, mix(.4, 1.0, far));
     photo = max(photo * mix(.80, 1.0, far), base * .35);
     vec3 roof = mix(base, photo, known);
     // From below, the boards under the eaves.
@@ -386,7 +388,7 @@ void main() {
       roof = soffit(uv, seed, aa);
     } else if (kind == 20) roof = shingles(roof, uv, seed);
     // Barrels are red clay. Brown and grey tiles are flat.
-    else if (kind == 21) roof = base.r - base.b > .22 ? clayTiles(roof, uv, aa) : plainTiles(roof, uv, seed);
+    else if (kind == 21) roof = base.r - base.b > .30 ? clayTiles(roof, uv, aa) : plainTiles(roof, uv, seed);
     else if (kind == 22) {
       roof = seams(roof, uv, aa);
       look.gloss = .10;
