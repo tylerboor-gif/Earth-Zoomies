@@ -23,6 +23,26 @@ flat out ivec2 v_kind;
 flat out vec2 v_size;
 out float v_view;
 out vec3 v_normalEC;
+flat out vec4 v_roof;
+uniform vec2 u_airReady;
+uniform vec4 u_airMidFit;
+uniform vec4 u_airFineFit;
+uniform sampler2D u_airMid;
+uniform sampler2D u_airFine;
+
+// The colour of a whole roof, from a few spots around its middle. Trees that hang over it do not count.
+vec4 roofFrom(sampler2D photo, vec4 fit, vec2 middle, float level) {
+  vec4 sum = vec4(0.0);
+  for (int i = 0; i < 5; i++) {
+    vec2 uv = (middle + (i == 0 ? vec2(0.0) : 2.6 * vec2(cos(float(i) * 1.571), sin(float(i) * 1.571)))) * fit.zw + fit.xy;
+    vec4 found = textureLod(photo, uv, level);
+    vec3 c = found.rgb;
+    bool inside = all(greaterThan(uv, vec2(.01))) && all(lessThan(uv, vec2(.99)));
+    float good = found.a * step(c.g, max(c.r, c.b) + .025) * step(.16, dot(c, vec3(.333)));
+    if (inside) sum += vec4(c, 1.0) * good;
+  }
+  return sum.a > 0.0 ? vec4(sum.rgb / sum.a, min(1.0, sum.a / 2.0)) : vec4(0.0);
+}
 
 bool within(vec2 p, vec4 region) { return region.z > region.x && all(greaterThanEqual(p, region.xy)) && all(lessThanEqual(p, region.zw)); }
 
@@ -45,11 +65,24 @@ void main() {
     v_place.z -= kind.z * smoothstep(tint.w * .45, tint.w * .45 + .55, view);
     v_view = 0.0;
   } else v_view = smoothstep(.15, .75, photoView(corner));
+  v_roof = vec4(0.0);
+  if (v_kind.x >= 20 && v_kind.x < 30) {
+    vec2 middle = vec2(anchor.x - .5, .5 - anchor.y) * u_place;
+    if (u_airReady.y > 0.0) v_roof = roofFrom(u_airFine, u_airFineFit, middle, 1.5);
+    if (v_roof.a == 0.0 && u_airReady.x > 0.0) v_roof = roofFrom(u_airMid, u_airMidFit, middle, 0.0);
+  }
+  // Roads lie flat on the ground. Moved a hair towards the eye they stay clear of it from any distance.
+  if (v_kind.x >= 30) {
+    vec3 ray = u_camera - v_place;
+    float range = length(ray);
+    v_place += ray / range * min(range * .2, .03 + range * .004);
+  }
   gl_Position = hidden ? vec4(2.0, 2.0, 2.0, 1.0) : project(v_place);
 }`, `${shared}${airShared}
 uniform sampler2D u_surfaces;
 uniform float u_shadows;
 in vec3 v_place;
+flat in vec4 v_roof;
 in vec2 v_st;
 flat in vec4 v_tint;
 flat in vec3 v_facing;
@@ -149,6 +182,8 @@ vec3 shadeFacade(vec3 base, vec2 uv, float style, float distance) {
         material = mix(material, base * 1.24 + vec3(0.045), cornice * 0.82);
     }
 
+    // No windows in the last strip under the roof when a whole storey does not fit there.
+    if (!streetLevel && (floorLevel + 1.0) * storey > v_size.y + 0.4 && floorLevel > 0.5) opening = vec2(-9.0);
     float panelEdge = distanceToBox(panel, opening);
     float surround = covered(panelEdge - (house ? 0.11 : 0.15), aa) * detail;
     float aperture = covered(panelEdge, aa) * detail;
@@ -194,7 +229,7 @@ vec3 shadeRoad(vec3 base, vec2 uv, float roadHalfWidth, float shoulder, float ro
     float aggregate = tileGrain(uv * 24.0);
     float wear = tileGrain(uv / vec2(0.70, 6.0));
     vec3 asphalt = base * (0.96 + (aggregate * 0.20 + wear * 0.14 - 0.13) * detail);
-    if (role < 2.5 || role > 4.5) {
+    if (role < 2.5 || role > 4.5 && role < 5.5) {
         asphalt = shadePhotoSurface(asphalt, uv / 3.0, 4.0, distance, 0.89);
     }
     asphalt *= 1.0 - 0.11 * exp(-12.0 * abs(roadHalfWidth - lateral));
@@ -202,17 +237,18 @@ vec3 shadeRoad(vec3 base, vec2 uv, float roadHalfWidth, float shoulder, float ro
         float ruts = exp(-2.2 * abs(lateral - roadHalfWidth * 0.63));
         return mix(asphalt, asphalt * vec3(1.17, 1.08, 0.92), ruts * 0.80);
     }
-    if (shoulder > 0.0 || role > 3.5 && role < 4.5) {
+    bool slab = role > 3.5 && role < 4.5 || role > 5.5;
+    if (shoulder > 0.0 || slab) {
         vec3 concrete = vec3(0.59, 0.58, 0.53) * (0.91 + aggregate * 0.13 * detail);
         concrete = shadePhotoSurface(concrete, uv / 1.8, 5.0, distance, 0.93);
         float joints = covered(abs(fract(uv.y / 1.45) - 0.5) * 1.45 - 0.018, min(pixel.y, 0.08)) * detail;
         concrete *= 1.0 - 0.32 * joints;
-        if (role > 3.5 && role < 4.5) return mix(base, concrete, 0.7);
+        if (slab) return mix(base, concrete, 0.7);
         float edge = smoothstep(roadHalfWidth - aa, roadHalfWidth + aa, lateral);
         float curb = covered(abs(lateral - roadHalfWidth - 0.075) - 0.075, aa);
         asphalt = mix(mix(asphalt, concrete, edge), concrete * 1.20, curb);
     }
-    if (role < 1.5 || role > 4.5) {
+    if (role < 1.5 || role > 4.5 && role < 5.5) {
         float dash = smoothstep(0.15, 0.23, fract(uv.y / 8.5)) * (1.0 - smoothstep(0.57, 0.63, fract(uv.y / 8.5)));
         float center = covered(abs(lateral - (role < 1.5 ? 0.13 : 0.0)) - 0.062, aa);
         float edgeLine = covered(abs(lateral - roadHalfWidth + 0.35) - 0.05, aa);
@@ -253,7 +289,10 @@ Look house(vec3 base, vec2 uv, int kind, int flag, float seed, float range, floa
   // Corner boards, a band under the eaves, and the foundation.
   if (kind == 1) look.colour = mix(look.colour, trim, (covered(uv.x - .11, aa) + covered(width - uv.x - .11, aa)) * .9 * step(uv.y, top));
   vec3 stone = surface(vec3(.50, .49, .46), uv / 1.8, 2.0, range, .8);
-  look.colour = mix(look.colour, stone, covered(uv.y - .02, aa));
+  if (flag == 4) {
+    look.colour = stone;
+    return look;
+  }
   if (gable) {
     vec2 vent = vec2(uv.x - width * .5, uv.y - top - .75);
     float edge = distanceToBox(vent, vec2(.30, .38));
@@ -424,14 +463,20 @@ void main() {
   } else if (kind >= 20) {
     // Roofs. Real aerial photographs give the colour, and the material gives the texture.
     vec2 uv = v_st;
-    vec4 air = airPhoto(v_place.xy, vec4(0.0), 3.6 * (1.0 - smoothstep(25.0, 200.0, range)));
-    vec3 photo = pow(air.rgb, vec3(1.0 / 2.2));
-    float known = air.a;
-    // Shade looks blue from orbit, but a roof in shade is not blue.
+    // Up close the roof has one clean colour, and from the air it wears the photograph itself.
+    float far = smoothstep(90.0, 300.0, range);
+    vec3 photo = v_roof.rgb;
+    float known = v_roof.a * .8;
+    if (far > 0.0) {
+      vec4 air = airPhoto(v_place.xy, vec4(0.0), 0.0);
+      photo = mix(photo, pow(air.rgb, vec3(1.0 / 2.2)), far * air.a);
+      known = mix(known, .97, far * air.a);
+    }
+    // Shade looks blue from orbit, but a roof in shade is not blue. Sunlit shingle is paler there too.
     float grey = dot(photo, vec3(.3, .59, .11));
     photo = mix(photo, vec3(grey) * vec3(1.03, 1.0, .96), clamp((photo.b - max(photo.r, photo.g)) / max(grey, .02) * 6.0, 0.0, .9));
-    photo = max(photo, base * .35);
-    vec3 roof = mix(base, photo, known * mix(.72, .97, smoothstep(40.0, 260.0, range)));
+    photo = max(photo * mix(.80, 1.0, far), base * .35);
+    vec3 roof = mix(base, photo, known);
     if (kind == 20) roof = surface(roof, uv / 3.4, 3.0, range, 1.0);
     else if (kind == 21) {
       vec2 tile = fract(vec2(uv.x / .24, uv.y / .34));
@@ -453,6 +498,8 @@ void main() {
   } else if (kind == 0) {
     look.colour = surface(base, v_st / 1.8, 2.0, range, .5);
   } else {
+    // Painted walls and brick are quieter outdoors than their colour names suggest.
+    base = mix(vec3(dot(base, vec3(.3, .59, .11))), base, .74);
     if (kind <= 3) look = house(base, v_st, kind, flag, seed, range, aa);
     else if (kind == 4) look = barn(base, v_st, flag, seed, range, aa);
     else if (kind == 5) look = house(base, v_st, 1, flag == 2 ? 2 : 3, seed, range, aa);

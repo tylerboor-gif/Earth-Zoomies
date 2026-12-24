@@ -4,7 +4,8 @@ import {
   PixelFormat, PrimitiveType, RenderState, Sampler, ShaderProgram, ShaderSource, Texture, TextureMagnificationFilter,
   TextureMinificationFilter, TextureWrap, Transforms, VertexArray, BlendingState,
 } from 'cesium'
-import { regionAt } from './live-ground/recipe.js'
+import { liveGroundShaders } from './live-ground-shaders.js'
+import { cellOf, regionAt, treeRuns } from './live-ground/recipe.js'
 import { blockShaders, fallShaders, grassShaders, groundShaders, skyShaders, treeShaders } from './real-place-shaders.js'
 
 // Hand-prepared real places, drawn from public survey data instead of a photo
@@ -19,18 +20,19 @@ const DROP_BEYOND = 45000
 const DRAW_BELOW = 60000
 const METERS_PER_DEGREE = 111195
 const EARTH_RADIUS = 6371000
-const GRID = 64
+const GRID = 32
 const ROOT_NODE = 1024
 const SMALLEST_NODE = 128
 const HEIGHT_CELL = 4
 const FAR_CELL = 1024
 const CLIP_INSET = 700
 const GRASS_PATCH = 72
+const HOLE_LAP = 20
 const SKY_REACH = 70000
 const SKY_CEILING = 14000
 const QUALITY = {
   low: { split: 1.5, nearTrees: 0, fullTrees: 550, treeReach: 3600, grass: 0, texture: 3072 },
-  balanced: { split: 2.1, nearTrees: 110, fullTrees: 1100, treeReach: 7000, grass: 26000, texture: 6144 },
+  balanced: { split: 2.1, nearTrees: 100, fullTrees: 750, treeReach: 7000, grass: 26000, texture: 6144 },
   high: { split: 2.8, nearTrees: 200, fullTrees: 1900, treeReach: 11000, grass: 60000, texture: 6144 },
 }
 // Any other ground on Earth is built while you fly, one square at a time.
@@ -208,15 +210,19 @@ function treeMesh(detail, oak) {
       const angle = i * 2.4, reach = .16 + random() * .12
       limb([0, 0, .26 + i * .015], [Math.cos(angle) * reach, Math.sin(angle) * reach, .52 + random() * .22], .012, .004)
     }
-    const sprays = 64
-    for (let i = 0; i < sprays; i++) {
-      // Even spread over a sphere, squashed into a crown and roughened a little.
-      const up = 1 - (i + .5) / sprays * 1.72, round = Math.sqrt(1 - up * up), angle = i * 2.39996
-      const swell = .80 + random() * .26
-      const at = [Math.cos(angle) * round * .37 * swell, Math.sin(angle) * round * .37 * swell, .62 + up * .36 * swell]
+    // A crown is a heap of smaller clumps, never one smooth ball.
+    const clumps = 11, sprays = 8
+    for (let i = 0; i < clumps * sprays; i++) {
+      const clump = Math.floor(i / sprays), part = i % sprays
+      const height = 1 - (clump + .5) / clumps * 1.62, around = clump * 2.39996, wide = Math.sqrt(1 - height * height)
+      const swell = .62 + (clump * 37 % 11) / 11 * .24
+      const up = 1 - (part + .5) / sprays * 1.5, round = Math.sqrt(1 - up * up), angle = part * 2.39996 + clump
+      const reach = .125 + (clump * 53 % 7) / 7 * .05
+      const at = [Math.cos(around) * wide * .37 * swell + Math.cos(angle) * round * reach, Math.sin(around) * wide * .37 * swell + Math.sin(angle) * round * reach,
+        .62 + height * .30 * swell + up * reach]
       // Each spray leans with the surface of the crown but never lies quite flat on it.
       const tilt = Math.atan2(round, up) * .8 + (random() - .5) * .9, spin = random() * 6.28
-      const size = .115 + random() * .05
+      const size = .09 + random() * .04
       const ca = Math.cos(angle), sa = Math.sin(angle), ct = Math.cos(tilt), st = Math.sin(tilt)
       const along = [ca * ct, sa * ct, -st], across = [-sa, ca, 0]
       const corner = (i_, j_) => {
@@ -245,12 +251,6 @@ function treeMesh(detail, oak) {
     }
   }
   return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices) }
-}
-
-function cellOf(trees, tree, width, height, size) {
-  const columns = width / size, rows = height / size
-  return Math.min(rows - 1, Math.floor(trees[tree * 4 + 1] / 65535 * rows)) * columns
-    + Math.min(columns - 1, Math.floor(trees[tree * 4] / 65535 * columns))
 }
 
 /** Group trees by key in random order, so that any first part of a group is evenly spread. */
@@ -384,10 +384,10 @@ export class PlaceScene {
   /** Trees arrive sorted by cell, so each cell is one run of the shared buffer. */
   sortTrees() {
     const { width, height, treeCell } = this.place
-    const near = this.runs(this.trees, treeCell)
+    const near = this.runs(this.trees, treeCell, this.treeRuns)
     // Distant forest draws in blocks of a kilometre, to keep the number of draw calls low.
     this.farTrees ??= shuffleInto(this.trees, tree => cellOf(this.trees, tree, width, height, FAR_CELL))
-    const blocks = this.runs(this.farTrees, FAR_CELL)
+    const blocks = this.runs(this.farTrees, FAR_CELL, this.farRuns)
     for (const block of blocks) {
       block.far = true
       block.cells = near.filter(({ west, south }) => west >= block.west && west < block.west + FAR_CELL
@@ -396,20 +396,17 @@ export class PlaceScene {
     return blocks
   }
 
-  runs(trees, size) {
+  /** The builder of living ground has already counted its own trees. */
+  runs(trees, size, counted) {
     const { width, height } = this.place
-    const cells = []
     const columns = width / size
-    const count = trees.length / 4
-    let index = 0
-    while (index < count) {
-      const start = index
-      const cell = cellOf(trees, start, width, height, size)
-      let oaks = 0
-      while (index < count && cellOf(trees, index, width, height, size) === cell) oaks += trees[index++ * 4 + 3] >> 8 & 1
+    const list = counted ?? treeRuns(trees, width, height, size)
+    const cells = []
+    for (let i = 0; i < list.length; i += 4) {
+      const [cell, start, count, oaks] = list.subarray(i, i + 4)
       const west = cell % columns * size - width / 2
       const south = height / 2 - (Math.floor(cell / columns) + 1) * size
-      cells.push({ start, count: index - start, oaks, west, south, size, arrays: {}, ...this.bounds(west, south, size, size, 45) })
+      cells.push({ start, count, oaks, west, south, size, arrays: {}, ...this.bounds(west, south, size, size, 45) })
     }
     return cells
   }
@@ -419,8 +416,12 @@ export class PlaceScene {
     const { sheets, heights } = this
     this.textures ??= {}
     if (!this.textures.heightMap) {
-      const metres = new Float32Array(heights.levels.length)
-      for (let i = 0; i < metres.length; i++) metres[i] = this.place.minHeight + heights.levels[i] * this.place.heightStep
+      let { metres } = this
+      this.metres = undefined
+      if (!metres) {
+        metres = new Float32Array(heights.levels.length)
+        for (let i = 0; i < metres.length; i++) metres[i] = this.place.minHeight + heights.levels[i] * this.place.heightStep
+      }
       this.textures.heightMap = new Texture({
         context, width: heights.columns, height: heights.rows, flipY: false,
         pixelFormat: PixelFormat.RED, pixelDatatype: PixelDatatype.FLOAT,
@@ -478,7 +479,7 @@ export class PlaceScene {
     this.ground = {
       count: grid.count,
       array: new VertexArray({ context, attributes: [attribute(0, grid.vertices, 3, 0, 12)], indexBuffer: grid.indices }),
-      program: program(groundShaders, { corner: 0 }),
+      program: program(this.place.live ? liveGroundShaders : groundShaders, { corner: 0 }),
       state: RenderState.fromCache({ depthTest: { enabled: true }, depthMask: true }),
     }
 
@@ -628,9 +629,15 @@ export class PlaceScene {
       Math.max(low - z, 0, z - high))
   }
 
+  /** True where a finer place covers all of this ground. */
+  covered({ west, south, size }) {
+    const { x, y, z, w } = this.hole
+    return z > x && west > x + HOLE_LAP && south > y + HOLE_LAP && west + size < z - HOLE_LAP && south + size < w - HOLE_LAP
+  }
+
   drawGround(node, list, visible) {
-    if (visible(node.sphere) === false) return
-    if (node.size > (this.place.smallestNode ?? SMALLEST_NODE) && this.distance(node) < node.size * this.quality.split) {
+    if (visible(node.sphere) === false || this.covered(node)) return
+    if (node.size > (this.place.smallestNode ?? SMALLEST_NODE) && this.distance(node) < node.size * this.quality.split * (this.place.live ? 1 : 1.4)) {
       const half = node.size / 2
       node.children ??= [0, 1, 2, 3].map(i => this.makeNode(node.west + (i & 1) * half, node.south + (i >> 1) * half, half))
       for (const child of node.children) this.drawGround(child, list, visible)
@@ -693,8 +700,9 @@ export class PlaceScene {
     const volume = frameState.cullingVolume
     const visible = sphere => volume.computeVisibility(sphere) !== -1
     const list = frameState.commandList
-    for (const node of this.nodes) this.drawGround(node, list, visible)
     for (const cell of this.treeCells) this.drawTrees(cell, list, visible)
+    // The ground costs the most for each pixel, so it comes after everything that can hide it.
+    for (const node of this.nodes) this.drawGround(node, list, visible)
     const above = this.camera.z - this.heights.at(this.camera.x, this.camera.y)
     if (this.quality.grass && above < 60 && !this.place.far) {
       const grass = this.command('grass', {

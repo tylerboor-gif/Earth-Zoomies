@@ -12,7 +12,9 @@ const MAX_REQUESTS = 4
 const BODY_HEIGHT = 1.5
 const WALL_CLEARANCE = 0.46
 const ROOF_TOLERANCE = 0.1
-const HEIGHT_GRID = 129
+// One cell for each pixel of the elevation map, so streets follow the same slopes as the ground.
+const HEIGHT_CELLS = 128
+const HEIGHT_GRID = HEIGHT_CELLS + 2
 const QUALITY = {
   low: { radius: 1, tiles: 5, cache: 9, features: 2200, height: 3000 },
   balanced: { radius: 1, tiles: 9, cache: 13, features: 5500, height: 5000 },
@@ -254,8 +256,8 @@ export class CityBuildings {
   /** Hand the heights and the map to the worker, which sends back walls, roofs and roads. */
   async placeTile(tile, streets, sample) {
     const grid = new Float32Array(HEIGHT_GRID * HEIGHT_GRID)
-    for (let j = 0; j < HEIGHT_GRID; j++) for (let i = 0; i < HEIGHT_GRID; i++) grid[j * HEIGHT_GRID + i] = sample(i / (HEIGHT_GRID - 1), j / (HEIGHT_GRID - 1))
-    const built = await this.compose({ x: tile.x, y: tile.y, streets, grid, gridSize: HEIGHT_GRID, maximum: this.config.features })
+    for (let j = 0; j < HEIGHT_GRID; j++) for (let i = 0; i < HEIGHT_GRID; i++) grid[j * HEIGHT_GRID + i] = sample((i - .5) / HEIGHT_CELLS, (j - .5) / HEIGHT_CELLS)
+    const built = await this.compose({ x: tile.x, y: tile.y, streets, grid, gridSize: HEIGHT_GRID, maximum: this.config.features, ground: this.groundWanted })
     if (this.tiles.get(tile.key) !== tile || tile.controller.signal.aborted) return
     this.layer.remove(tile)
     Object.assign(tile, built, { ready: true, visible: this.wanted.has(tile.key), version: (tile.version ?? 0) + 1 })
@@ -267,6 +269,14 @@ export class CityBuildings {
   /** True once every wanted tile around the player is built. */
   get settled() {
     return Boolean(this.wanted?.size) && [...this.wanted].every(key => this.tiles.get(key)?.ready || this.tiles.get(key)?.retryAfter)
+  }
+
+  /** Google's ground needs the lawns, streets and trees as shapes too. Nothing else does, so tiles leave them out until then. */
+  wantGround() {
+    if (this.groundWanted) return
+    this.groundWanted = true
+    for (const tile of [...this.tiles.values()]) this.remove(tile)
+    this.nextUpdate = 0
   }
 
   compose(job) {
