@@ -91,7 +91,9 @@ export function identify(building, setting) {
 /** What people build with here. Rough regions, since that is how styles really change. */
 export function styleAt(lat, lon) {
   if (lon > -170 && lon < -50 && lat > 24.5) {
-    if (lat < 33.5 && lon < -96) return lon < -102 ? 'southwest' : 'south'
+    // Stucco and clay tiles reach from southern California to New Mexico.
+    if (lat < 36.6 && lon < -103) return 'southwest'
+    if (lat < 33.5 && lon < -96) return 'south'
     return lat < 33 ? 'south' : 'america'
   }
   if (lat > 49.8 && lat < 60.9 && lon > -11 && lon < 1.9) return 'britain'
