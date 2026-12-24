@@ -5,6 +5,8 @@ const SHEETS = [['soft', PixelFormat.RGBA, 2], ['hard', PixelFormat.RGBA, 2], ['
 const REST = 15000
 const FAR = 3000
 const FADE = 900
+// Finer than this shows nothing more, and the worker needs some 100 bytes for each pixel.
+const WIDEST = 1792
 
 /** Turns metres east and north of a point into a picture with these bounds, as offset and scale. */
 export function fitTo([west, south, east, north], lat, lon, eastDegree, northDegree, result) {
@@ -55,7 +57,8 @@ export class YardMaps {
     }
     this.worker.onmessage = ({ data }) => finish(data.yards)
     this.worker.onerror = () => finish()
-    this.worker.postMessage({ ...job, streets })
+    const scale = Math.min(1, WIDEST / job.width)
+    this.worker.postMessage({ ...job, width: Math.round(job.width * scale), height: Math.round(job.height * scale), streets })
   }
 
   stop() {

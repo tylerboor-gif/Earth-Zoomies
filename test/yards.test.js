@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { composeTile, fromTilePosition } from '../src/city/tile.js'
 import { findDriveways, wallOfDrive } from '../src/yards/driveways.js'
 import { GROUND, classifyGround, fillGaps, roofShift, yardMap } from '../src/yards/yard-map.js'
 
@@ -105,4 +107,29 @@ test('the garage door goes on the wall that the drive meets', () => {
   assert.ok(Math.abs(double.to - double.from - 5.6) < 1e-9 && double.to <= 14)
   assert.equal(wallOfDrive(ring, { point: [14.3, 5], width: 3 }).side, 1)
   assert.equal(wallOfDrive(ring, { point: [30, 5], width: 3 }), undefined)
+})
+
+test('a home with a known drive loses the made-up one, and every other home stays as it was', () => {
+  const folder = new URL('../public/world/buildings/', import.meta.url)
+  const names = readdirSync(folder, { recursive: true }).filter(path => /\.pbf$/.test(path))
+    .sort((a, b) => statSync(new URL(a, folder)).size - statSync(new URL(b, folder)).size)
+  let tried = 0
+  for (const name of names) {
+    const [y, x] = name.replace('.pbf', '').split(/[\\/]/).map(Number).reverse()
+    const bytes = readFileSync(new URL(name, folder))
+    const compose = drives => composeTile({ x, y, streets: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length),
+      grid: new Float32Array(33 * 33).fill(20), gridSize: 33, maximum: 1500, drives })
+    const plain = compose()
+    if (!plain.suburbBuildings.some(({ kind }) => kind === 'garage')) continue
+    // The ids are those of the map, so give every number it could have a drive at the same garage.
+    const garage = plain.suburbBuildings.find(({ kind }) => kind === 'garage'), [a, b] = garage.rings[0]
+    const spot = fromTilePosition(plain, (a.x + b.x) / 2, (a.y + b.y) / 2)
+    const drives = new Proxy({}, { get: () => ({ ...spot, width: 5.5 }) })
+    const known = compose(drives)
+    assert.ok(known.mesh.indices.length < plain.mesh.indices.length)
+    assert.equal(known.suburbBuildings.length, plain.suburbBuildings.length)
+    assert.deepEqual(compose({}).mesh.indices.length, plain.mesh.indices.length)
+    if (++tried === 1) break
+  }
+  assert.equal(tried, 1)
 })

@@ -165,7 +165,7 @@ export function classifyGround({ image, infrared, roofs, roads, width, height, m
     if (roofs[i]) kind[i] = GROUND.roof
     else if (softGreen[i] > line) {
       const dark = broadTone[i] < lawnTone * .80, lively = spread > 13 + lawnTone * .05
-      kind[i] = tone[i] < shadeTone * .9 ? GROUND.shade : dark || lively && softTone[i] < lawnTone * .97 ? GROUND.canopy : GROUND.growing
+      kind[i] = tone[i] < shadeTone * .9 ? GROUND.shade : dark || lively && softTone[i] < lawnTone * .97 || spread > 17 + lawnTone * .05 ? GROUND.canopy : GROUND.growing
     } else if (tone[i] < shadeTone) kind[i] = GROUND.shade
     else {
       const warm = (r - b) / (r + g + b + 1)
@@ -244,13 +244,15 @@ export function yardMap(input) {
   const shaded = blur(kind.map(k => k === GROUND.canopy || k === GROUND.shade ? 1 : 0), width, height, Math.round(metre * .8))
   const eaves = blur(roofs, width, height, Math.max(1, Math.round(metre * .7)))
   // The usual tint of the streets, against which paving in blue shade shows.
-  let roadBlue = 0, roadCount = 0
+  let roadBlue = 0, roadGreen = 0, roadCount = 0
   for (let i = 0; i < count; i += 5) {
     if (!roads[i] || kind[i] !== GROUND.paved || tone[i] < roadTone * .85) continue
     roadBlue += image[i * 4 + 2] - image[i * 4]
+    roadGreen += image[i * 4 + 1] - (image[i * 4] + image[i * 4 + 2]) / 2
     roadCount++
   }
   roadBlue = roadCount > 200 ? roadBlue / roadCount : 0
+  roadGreen = roadCount > 200 ? roadGreen / roadCount : 0
   // The usual tint of open grass. What is far bluer or darker lies in the shade of a bush.
   let grassBlue = 0, grassGreen = 0, grassCount = 0
   for (let i = 0; i < count; i += 5) {
@@ -259,8 +261,9 @@ export function yardMap(input) {
     grassGreen += image[i * 4 + 1] / (image[i * 4] + 1)
     grassCount++
   }
-  grassBlue = grassCount > 200 ? grassBlue / grassCount : .8
-  grassGreen = grassCount > 200 ? grassGreen / grassCount : 1.15
+  grassBlue = clamp(grassCount > 200 ? grassBlue / grassCount : .72, .5, .84)
+  grassGreen = clamp(grassCount > 200 ? grassGreen / grassCount : 1.15, .95, 1.22)
+  const leafy = clamp(lawnTone, 96, 128)
   const planes = () => [0, 1, 2].map(() => new Float32Array(size))
   const softly = planes(), softKnown = new Float32Array(size), bare = new Float32Array(size)
   const firmly = planes(), firmKnown = new Float32Array(size), water = new Float32Array(size), woods = new Float32Array(size)
@@ -273,15 +276,15 @@ export function yardMap(input) {
         const r = image[i * 4], g = image[i * 4 + 1], b = image[i * 4 + 2]
         if (k === GROUND.pool) water[at] += .25
         if (k === GROUND.canopy || k === GROUND.shade) woods[at] += .25
-        // Roof tiles that stick out past their outline are redder than any earth.
-        const strange = stain[i] > .02 || b > g * (grassBlue + .10) + 6 || tone[i] < lawnTone * .70 || k === GROUND.bare && (eaves[i] > .02 || r - b > (r + g + b) * .17)
+        // Roof tiles that stick out past their outline are redder than any earth, and autumn leaves than any lawn.
+        const strange = stain[i] > .02 || b > g * (grassBlue + .10) + 6 || tone[i] < lawnTone * .70 || k === GROUND.growing && r > g * 1.18 || k === GROUND.bare && (eaves[i] > .02 || r - b > (r + g + b) * .17)
         if ((k === GROUND.growing || k === GROUND.bare) && share < 105 && shaded[i] < .22 && !strange) {
           grown++
           softly[0][at] += r
           softly[1][at] += g
           softly[2][at] += b
           if (k === GROUND.bare) bare[at]++
-        } else if (k === GROUND.paved && share > 150 && tone[i] > roadTone * .72 && stain[i] < .02 && b - r < roadBlue + 14 && (eaves[i] < .02 || r - b < 30)) {
+        } else if (k === GROUND.paved && share > 150 && tone[i] > roadTone * .72 && stain[i] < .02 && b - r < roadBlue + 14 && g - (r + b) / 2 < roadGreen + 6 && (eaves[i] < .02 || r - b < 30)) {
           laid++
           firmly[0][at] += r
           firmly[1][at] += g
@@ -320,9 +323,9 @@ export function yardMap(input) {
     // Leaves at the rim of a wood are greener than any lawn here.
     const lush = softR[i] * (grassGreen + .10), green = Math.min(softG[i], lush + Math.max(0, softG[i] - lush) * .3)
     const blue = Math.min(softB[i], green * (grassBlue + .04))
-    soft[i * 4] = (softR[i] + (lawnTone * .92 - softR[i]) * inner) * (1 - floor * .16)
-    soft[i * 4 + 1] = (green + (lawnTone * .90 - green) * inner) * (1 - floor * .24)
-    soft[i * 4 + 2] = (blue + (lawnTone * .64 - blue) * inner) * (1 - floor * .26)
+    soft[i * 4] = (softR[i] + (leafy * .92 - softR[i]) * inner) * (1 - floor * .16)
+    soft[i * 4 + 1] = (green + (leafy * .90 - green) * inner) * (1 - floor * .24)
+    soft[i * 4 + 2] = (blue + (leafy * .64 - blue) * inner) * (1 - floor * .26)
     soft[i * 4 + 3] = Math.max(softBare[i], floor * .8) * 255
     let bright = 0
     for (let c = 0; c < 3; c++) {

@@ -121,22 +121,6 @@ void main() {
   vec4 cover = texture(u_coverMap, uv);
   float water = smoothstep(.30, .62, cover.r) * (1.0 - smoothstep(.12, .30, steep));
 
-  // The best picture there is of this spot.
-  vec2 size = vec2(textureSize(u_airWide, 0)) * fwidth(uv);
-  vec4 wide = textureLod(u_airWide, uv, max(0.0, log2(max(size.x, size.y))));
-  vec4 air = airPhotos(v_place.xy, vec4(pow(wide.rgb, vec3(2.2)), wide.a * u_airWideReady), v_season);
-  vec3 picture = clearAir(mix(pow(texture(u_colourMap, uv).rgb, vec3(2.2)), air.rgb * v_match, air.a), air.a);
-  float view = photoView(v_place) * air.a;
-
-  float closeUp = 1.0 - smoothstep(160.0, 700.0, range);
-  // The wide country around has no map of its towns, so it keeps the picture.
-  float near = u_edge > 1.5 ? 0.0 : 1.0 - smoothstep(70.0, 330.0, range);
-  float town = smoothstep(.62, .95, v_setting.x), homes = smoothstep(.12, .36, v_setting.x);
-  float tone = dot(picture, vec3(.3, .5, .2));
-  float snow = smoothstep(.50, .66, tone) * (1.0 - smoothstep(.03, .10, picture.r - picture.b));
-  float leafy = max(greenIn(picture), cover.b * (1.0 - smoothstep(.10, .25, steep)));
-  vec3 patchy = texture(u_grainMap, v_place.xy / 31.0).rgb;
-
   // Around the player the photograph has been read: what is paved, what grows, without cars, trees and roofs.
   float yard = 0.0, pool = 0.0;
   vec3 yardLand = vec3(0.0);
@@ -184,12 +168,36 @@ void main() {
     }
   }
 
+  // The best picture there is of this spot. Where the yards are known all of it is in them already.
+  vec4 air = vec4(0.0);
+  vec3 picture = yardLand;
+  float view = 0.0;
+  if (yard < 1.0 || u_look > 0.0) {
+    vec2 size = vec2(textureSize(u_airWide, 0)) * fwidth(uv);
+    vec4 wide = textureLod(u_airWide, uv, max(0.0, log2(max(size.x, size.y))));
+    air = airPhotos(v_place.xy, vec4(pow(wide.rgb, vec3(2.2)), wide.a * u_airWideReady), v_season);
+    picture = clearAir(mix(pow(texture(u_colourMap, uv).rgb, vec3(2.2)), air.rgb * v_match, air.a), air.a);
+    view = photoView(v_place) * air.a;
+  }
+
+  float closeUp = 1.0 - smoothstep(160.0, 700.0, range);
+  // The wide country around has no map of its towns, so it keeps the picture.
+  float near = u_edge > 1.5 ? 0.0 : 1.0 - smoothstep(70.0, 330.0, range);
+  float town = smoothstep(.62, .95, v_setting.x), homes = smoothstep(.12, .36, v_setting.x);
+  float tone = dot(picture, vec3(.3, .5, .2));
+  float snow = smoothstep(.50, .66, tone) * (1.0 - smoothstep(.03, .10, picture.r - picture.b));
+  float leafy = max(greenIn(picture), cover.b * (1.0 - smoothstep(.10, .25, steep)));
+  vec3 patchy = yard < 1.0 ? texture(u_grainMap, v_place.xy / 31.0).rgb : vec3(.5);
+
   // From a distance the picture is the ground. Growing things are pulled to the green and the
   // darkness of real grass, since one pixel mixes a lawn with roofs and dry verges.
-  vec3 land = picture * (.80 + patchy.b * .40);
-  float bright = dot(land, vec3(.3, .59, .11));
-  land = mix(land, vec3(.80, 1.17, .46) * min(bright, .085 + bright * .32), leafy * .72 * (1.0 - snow) * (1.0 - air.a * .6));
-  land = mix(land, mix(vec3(tone), vec3(.25, .24, .22), .62 * (1.0 - air.a * .75)) * (.84 + patchy.b * .28), town * (1.0 - leafy * .92));
+  vec3 land = picture;
+  if (yard < 1.0) {
+    land *= .80 + patchy.b * .40;
+    float bright = dot(land, vec3(.3, .59, .11));
+    land = mix(land, vec3(.80, 1.17, .46) * min(bright, .085 + bright * .32), leafy * .72 * (1.0 - snow) * (1.0 - air.a * .6));
+    land = mix(land, mix(vec3(tone), vec3(.25, .24, .22), .62 * (1.0 - air.a * .75)) * (.84 + patchy.b * .28), town * (1.0 - leafy * .92));
+  }
 
   // Underfoot a photograph is a blur of shadows and parked cars. It only says what the ground is
   // made of here, and clean lawn, dry soil and paving are laid down in its place.
@@ -222,10 +230,12 @@ void main() {
 
   // Roads that only the map knows. Around the player real ones are laid on top instead.
   bool streets = all(greaterThan(v_place.xy, u_near.xy)) && all(lessThan(v_place.xy, u_near.zw));
-  if (!streets && cover.g > .1) {
+  if (!streets && cover.g > .1 && yard < 1.0) {
+    vec3 seen = land;
     float road = smoothstep(.55, .80, cover.g), flatter = 1.0 - smoothstep(.24, .42, steep);
     land = mix(land, vec3(.24, .20, .145), smoothstep(.12, .36, cover.g) * (1.0 - road) * .8 * flatter * (1.0 - town));
     land = mix(land, vec3(.115, .113, .110), road * (1.0 - air.a * .5) * flatter);
+    land = mix(land, seen, yard);
   }
 
   float rock = smoothstep(.13, .34, steep + (tone - .2) * .12) * (1.0 - snow * .8) * (1.0 - homes) * (1.0 - yard * .85);
