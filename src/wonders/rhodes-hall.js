@@ -105,7 +105,7 @@ export function createHall(parent, mats, quality) {
   for (const [out, y, tall_] of [[0, F, .5], [-.35, F + .5, C - F - .5]]) for (const [nx, nz, length, off] of [[0, 1, (W + out) * 2, D + out], [0, -1, (W + out) * 2, D + out], [1, 0, (D + out) * 2, W + out], [-1, 0, (D + out) * 2, W + out]]) rock.wall({ x: nx * off, y, z: M + nz * off, nx, nz, length, height: tall_, course: tall_, width: 2.6, depth: .8, rough: .005 })
   carved.push(box(W * 2 + .3, .28, D * 2 + .3, 0, C - .10, M)); deep.push(box(W * 2 - .6, 1.2, D * 2 - .56, 0, F + 1.25, M)); thin.push(box(W * 2 + .36, .08, D * 2 + .36, 0, C - .28, M))
   const swell = [], dolphins = []
-  for (const s of [-1, 1]) { for (let i = 0; i < 15; i++) swell.push([s * (W - .32), F + .66, car.z0 + 1 + i * 1.44, 1, 1, 1, s * Math.PI / 2]); for (let i = 0; i < 4; i++) swell.push([s * (1 + i * 1.5) - (s > 0 ? .3 : -.3), F + .66, car.z0 + .32, s, 1, 1, Math.PI]) }
+  for (const s of [-1, 1]) { for (let i = 0; i < 15; i++) swell.push([s * (W - .32), F + .66, car.z0 + 1 + i * 1.44, 1, 1, 1, s * Math.PI / 2]); for (let i = 0; i < 4; i++) swell.push([s * (1 + i * 1.5) - (s > 0 ? .3 : -.3), F + .66, car.z0 + .32, 1, 1, 1, Math.PI]) }
   yard.many(wave(1.25, .07), mats.gilt, swell, 'Waves of the base', false)
   // real waves that break around the hooves
   const foam = new THREE.PlaneGeometry(W * 2 - .4, 13, 60, 60).rotateX(-Math.PI / 2), p = foam.attributes.position
