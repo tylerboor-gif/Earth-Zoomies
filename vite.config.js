@@ -12,6 +12,7 @@ const cesiumAssets = ['Assets', 'ThirdParty', 'Widgets', 'Workers'].map(director
 const notices = [
   ['cesium/LICENSE.md', 'Cesium.md'],
   ['three/LICENSE', 'Three.txt'],
+  ['n8ao/LICENSE', 'N8AO.txt'],
   ['@fontsource/barlow-condensed/LICENSE', 'Barlow Condensed.txt'],
   ['@fontsource-variable/dm-sans/LICENSE', 'DM Sans.txt'],
   ['@mapbox/vector-tile/LICENSE.txt', 'Vector Tile.txt'],

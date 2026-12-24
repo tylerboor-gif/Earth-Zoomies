@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { BABYLON } from './babylon-layout.js'
 import { RHODES } from './rhodes-layout.js'
 import { GIZA } from './giza-layout.js'
+import { PHAROS } from './pharos-layout.js'
 
 const METERS_PER_DEG_LAT = 111_195
 const EARTH_DIAMETER = 12_742_000
@@ -17,6 +18,7 @@ function wrappedLonDelta(lonA, lonB) {
 function createPortalDiscMaterial(style, sharedTime) {
   const isRhodes = style === 'rhodes'
   const isGiza = style === 'giza'
+  const isPharos = style === 'pharos'
   const uniforms = {
     uTime: sharedTime,
     uOpacity: { value: 1 },
@@ -47,6 +49,28 @@ function createPortalDiscMaterial(style, sharedTime) {
       mirage = mix(mirage, vec3(0.68, 0.44, 0.18), statue * 0.92);
       mirage += vec3(1.0, 0.76, 0.22) * flame * 1.4;
       vec3 energy = mix(vec3(0.22, 0.78, 1.0), vec3(1.0, 0.82, 0.34), irid);
+    `
+    : isPharos
+      ? `
+      // Violet dusk, the three-tiered lighthouse and its beam turning over a dark sea
+      float grad = clamp(p.y * 0.5 + 0.5, 0.0, 1.0);
+      vec3 mirage = mix(vec3(1.0, 0.46, 0.20), vec3(0.16, 0.13, 0.34), smoothstep(0.34, 0.78, grad));
+      float sunD = length((p - vec2(0.42, -0.24)) * vec2(1.0, 1.5));
+      mirage += vec3(1.0, 0.56, 0.22) * exp(-sunD * sunD * 9.0);
+      float sea = step(p.y + 0.012 * sin(p.x * 17.0 + uTime * 2.0), -0.36);
+      mirage = mix(mirage, vec3(0.04, 0.09, 0.17) + vec3(0.55, 0.30, 0.14) * pow(0.5 + 0.5 * sin(p.x * 31.0 + p.y * 60.0 + uTime * 3.0), 4.0), sea);
+      vec2 fire = p - vec2(-0.06, 0.50);
+      float turn = uTime * 0.7, along = fire.x * cos(turn) + fire.y * 0.25;
+      float ray = exp(-pow((fire.y + fire.x * 0.10 * sin(turn)) / (0.02 + abs(fire.x) * 0.10), 2.0)) * smoothstep(-0.1, 0.2, fire.x * sign(cos(turn))) * (0.25 + 0.75 * abs(cos(turn)));
+      mirage += vec3(1.0, 0.78, 0.44) * ray * 0.7;
+      float q = abs(p.x + 0.06);
+      float tower = max(step(-0.40, p.y) * step(p.y, 0.10) * step(q, 0.150 - 0.05 * p.y), max(step(0.10, p.y) * step(p.y, 0.32) * step(q, 0.092), step(0.32, p.y) * step(p.y, 0.45) * step(q, 0.058)));
+      tower = max(tower, step(-0.40, p.y) * step(p.y, -0.31) * step(q, 0.34));
+      vec3 stone = mix(vec3(0.16, 0.11, 0.13), vec3(0.88, 0.52, 0.32), smoothstep(-0.12, 0.12, p.x + 0.06));
+      float panes = step(0.72, fract((p.x + 0.06) * 21.0 + 0.36)) * step(0.62, fract(p.y * 13.0));
+      mirage = mix(mirage, stone + vec3(1.0, 0.62, 0.2) * panes, tower);
+      mirage += vec3(1.5, 0.80, 0.26) * exp(-dot(fire, fire) * 190.0) * (1.6 + 0.3 * sin(uTime * 9.0));
+      vec3 energy = mix(vec3(1.0, 0.56, 0.24), vec3(0.50, 0.44, 1.0), irid);
     `
     : isGiza
       ? `
@@ -144,8 +168,8 @@ function createPortalDiscMaterial(style, sharedTime) {
 }
 
 function createBeamMaterial(style, sharedTime) {
-  const primaryHex = style === 'rhodes' ? '#38c8ff' : style === 'giza' ? '#ffcf54' : '#3ee6d2'
-  const accentHex = style === 'rhodes' ? '#ffd166' : style === 'giza' ? '#24b4cc' : '#ffbf47'
+  const primaryHex = style === 'rhodes' ? '#38c8ff' : style === 'giza' ? '#ffcf54' : style === 'pharos' ? '#ff8f4a' : '#3ee6d2'
+  const accentHex = style === 'rhodes' ? '#ffd166' : style === 'giza' ? '#24b4cc' : style === 'pharos' ? '#7a6cff' : '#ffbf47'
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime: sharedTime,
@@ -297,6 +321,7 @@ export class WonderSkyPortals {
       babylon: buildPortalAssembly(BABYLON, 'babylon', this.sharedTime),
       rhodes: buildPortalAssembly(RHODES, 'rhodes', this.sharedTime),
       giza: buildPortalAssembly(GIZA, 'giza', this.sharedTime),
+      pharos: buildPortalAssembly(PHAROS, 'pharos', this.sharedTime),
     }
     for (const portal of Object.values(this.portals)) {
       this.root.add(portal.holder)

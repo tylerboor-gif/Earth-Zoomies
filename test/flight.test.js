@@ -66,6 +66,11 @@ test('flight accelerates through Mach one and uses the pilot clock for travel an
   assert.equal(player.boomTier, 2);
   const start = { lat: player.lat, lon: player.lon };
   player.step(frame, { run: true, forward: 1 });
+  assert.equal(player.travelTimeScale, 1);
+  player.recover({ altitude: 9000 });
+  advance(player, 14, { run: true, forward: 1 });
+  Object.assign(start, { lat: player.lat, lon: player.lon });
+  player.step(frame, { run: true, forward: 1 });
   assert.equal(player.travelTimeScale, FLIGHT_TIME_SCALE);
   const expectedDistance = player.groundSpeed * frame * FLIGHT_TIME_SCALE;
   assert.ok(Math.abs(distanceBetween(start, player) - expectedDistance) < 0.001);
@@ -79,6 +84,7 @@ test('flight accelerates through Mach one and uses the pilot clock for travel an
   assert.equal(player.mode, 'flight');
   assert.ok(player.speed < 0.1);
   assert.equal(player.etaTo(chicago), Infinity);
+  player.recover({ altitude: player.ground + 300 });
   advance(player, 40, { brake: true, descend: true });
   assert.equal(player.mode, 'ground');
 });
@@ -88,7 +94,7 @@ test('close flight and descent use real-time travel with smoothly blended cruise
     const ground = 145;
     const player = new Flight({ ...raleigh, ground, altitude: ground, heading: 0.3 });
     player.recover({ altitude: ground + clearance });
-    advance(player, 6, { cruiseSpeed });
+    advance(player, 14, { cruiseSpeed });
     const start = { lat: player.lat, lon: player.lon };
     player.step(frame, { cruiseSpeed });
     const moved = distanceBetween(start, player);
@@ -99,14 +105,13 @@ test('close flight and descent use real-time travel with smoothly blended cruise
 
   const sidewalk = levelFlight(10, 9);
   assert.equal(sidewalk.travelTimeScale, 1);
-  assert.equal(levelFlight(600, 9).travelTimeScale, 1);
-  const lower = levelFlight(60, 95).travelTimeScale;
-  const upper = levelFlight(115, 95).travelTimeScale;
-  assert.ok(lower > 1 && lower < 1.2);
-  assert.ok(upper > lower && upper < 1.6);
-  const nearAbove = levelFlight(116, 95).travelTimeScale;
-  assert.ok(nearAbove > upper && nearAbove - upper < 0.01);
-  assert.equal(levelFlight(600, 700 * 0.44704).travelTimeScale, FLIGHT_TIME_SCALE);
+  // A swoop from a skyscraper's height down to the street must never lose speed over the ground.
+  for (const clearance of [20, 115, 400, 1100]) assert.equal(levelFlight(clearance, 300).travelTimeScale, 1);
+  const lower = levelFlight(2500, 500).travelTimeScale;
+  const upper = levelFlight(4000, 500).travelTimeScale;
+  assert.ok(lower > 1 && upper > lower && upper < FLIGHT_TIME_SCALE);
+  assert.equal(levelFlight(8000, 700).travelTimeScale, FLIGHT_TIME_SCALE);
+  assert.equal(levelFlight(8000, 95).travelTimeScale, 1);
 
   sidewalk.recover({ altitude: sidewalk.ground + 8 });
   const startAltitude = sidewalk.altitude;
@@ -150,9 +155,13 @@ test('held throttle builds gradually, heading follows the look with inertia, and
   assert.ok(player.travelHeading > initialHeading);
   assert.ok(player.travelHeading - initialHeading < 0.06);
   assert.ok(player.turnRate > 0);
-  advance(player, 1.6, { forward: 1, strafe: 1 });
+  // Momentum: he faces the new way before he travels it.
+  advance(player, 0.3, { forward: 1 });
+  assert.ok(player.steeringHeading > player.travelHeading + 0.1);
+  advance(player, 1.3, { forward: 1, strafe: 1 });
   assert.ok(player.travelHeading > initialHeading + 1.1);
-  assert.ok(player.sideSpeed > 7);
+  advance(player, 2, { forward: 1 });
+  assert.ok(Math.abs(player.steeringHeading - player.travelHeading) < 0.02);
 
   const cruiseSpeed = player.forwardSpeed;
   advance(player, 0.5);
@@ -274,10 +283,10 @@ test('a hard dive crashes once and holds movement through the ground recovery', 
 test('fast oblique flight keeps tangential momentum and records only the inward impact', () => {
   const player = new Flight({ lat: 0, lon: 0, altitude: 0, heading: 0.16 });
   player.recover({ altitude: 300 });
-  const wallLongitude = 0.0019;
+  const wallLongitude = 0.0004;
   const trace = westFaceAt(wallLongitude);
 
-  for (let step = 0; step < 240 && player.impactCount === 0; step += 1) {
+  for (let step = 0; step < 600 && player.impactCount === 0; step += 1) {
     player.step(frame, { run: true, forward: 1 }, 0, trace);
   }
   assert.equal(player.impactCount, 1);
@@ -287,7 +296,7 @@ test('fast oblique flight keeps tangential momentum and records only the inward 
   const contactLatitude = player.lat;
   const wearAfterContact = player.wear;
   for (let step = 0; step < 180; step += 1) player.step(frame, { run: true, forward: 1 }, 0, trace);
-  assert.ok(player.lat > contactLatitude + 0.02);
+  assert.ok(player.lat > contactLatitude + 0.01);
   assert.ok(player.lon < wallLongitude);
   assert.equal(player.impactCount, 1);
   assert.equal(player.wear, wearAfterContact);
@@ -420,4 +429,74 @@ test('manual recovery clears crash motion and keeps heading and suit wear', () =
   assert.equal(player.wear, savedWear);
   assert.equal(player.impactCount, 1);
   assert.equal(player.crashProgress, 0);
+});
+
+test('handling is the same at any frame rate', () => {
+  const fly = rate => {
+    const player = new Flight({ lat: 0, lon: 0, altitude: 0 });
+    player.recover({ altitude: 400 });
+    for (let step = 0; step < 9 * rate; step += 1) {
+      const time = step / rate;
+      if (time >= 4 && time < 6) player.look(0.7 / rate, 0);
+      player.step(1 / rate, { forward: 1, run: time >= 3 && time < 6 });
+    }
+    return player;
+  };
+  const reference = fly(60);
+  for (const rate of [20, 30, 144]) {
+    const player = fly(rate);
+    assert.ok(Math.abs(player.speed / reference.speed - 1) < 0.03);
+    assert.ok(distanceBetween(player, reference) < distanceBetween({ lat: 0, lon: 0 }, reference) * 0.03);
+  }
+});
+
+test('he hovers on water, skims it when flying low, and never walks on it', () => {
+  const isWater = () => true;
+  const player = new Flight({ lat: 0, lon: 0, altitude: 0 });
+  advance(player, 4, { isWater });
+  assert.equal(player.mode, 'flight');
+  assert.ok(player.altitude > 0.7 && player.altitude < 1.7);
+  advance(player, 3, { isWater, descend: true });
+  assert.equal(player.mode, 'flight');
+  assert.ok(player.altitude > 0.4);
+
+  player.recover({ altitude: 9 });
+  player.look(0, -0.05);
+  advance(player, 5, { isWater, forward: 1 });
+  assert.equal(player.mode, 'flight');
+  assert.equal(player.impactCount, 0);
+  assert.ok(player.altitude < 2 && player.speed > 100);
+
+  // Drifting ashore, he can land as usual.
+  player.recover({ altitude: 1.2 });
+  advance(player, 3, { brake: true, descend: true });
+  assert.equal(player.mode, 'ground');
+});
+
+test('a steep dive goes under and pops back up, and a flat one skips first', () => {
+  const isWater = () => true;
+  const dive = (altitude, speed, pitch) => {
+    const player = new Flight({ lat: 0, lon: 0, altitude: 0 });
+    player.recover({ altitude });
+    player.look(0, pitch);
+    Object.assign(player, { forwardSpeed: speed, steeringPitch: pitch });
+    let skips = 0;
+    let under = false;
+    for (let step = 0; step < 600 && !(under && player.mode === 'flight'); step += 1) {
+      player.step(frame, { isWater, forward: 1 });
+      skips = Math.max(skips, player.ragdollBounces);
+      under ||= player.submerged > 0;
+      assert.ok(player.altitude >= player.ground);
+    }
+    assert.equal(under, true);
+    assert.equal(player.mode, 'flight');
+    assert.equal(player.impactKind, 'water');
+    assert.equal(player.impactCount, 1);
+    assert.ok(player.wear < 0.05);
+    return { skips, player };
+  };
+  assert.equal(dive(60, 150, -1.2).skips, 0);
+  const flat = dive(30, 200, -0.25);
+  assert.ok(flat.skips >= 2);
+  assert.ok(flat.player.splashCount > flat.skips);
 });

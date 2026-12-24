@@ -1,0 +1,67 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { dress, identify } from '../src/city/identify.js'
+import { pyramidRoof } from '../src/city/landmarks.js'
+import { pitchedRoof, wings } from '../src/city/roofs.js'
+import { composeTile } from '../src/city/tile.js'
+
+const suburb = { land: 'residential', neighbours: 30, bigger: 18, typical: 190 }
+const country = { neighbours: 1, bigger: 200, typical: 200 }
+const home = { area: 210, long: 19, wide: 11 }
+
+test('an ordinary home with no tags is a house, in a suburb and in the country', () => {
+  assert.equal(identify(home, suburb), 'house')
+  assert.equal(identify(home, country), 'house')
+  // Long ranch houses used to turn into white office blocks on landing.
+  assert.equal(identify({ area: 380, long: 34, wide: 12 }, suburb), 'house')
+  assert.equal(identify({ area: 380, long: 34, wide: 12 }, country), 'house')
+})
+
+test('other buildings are told apart by size, height and surroundings', () => {
+  assert.equal(identify({ area: 38, long: 7, wide: 5.5 }, suburb), 'garage')
+  assert.equal(identify({ area: 900, long: 45, wide: 20 }, country), 'barn')
+  assert.equal(identify({ area: 5200, long: 90, wide: 60 }, { land: 'industrial', neighbours: 12, bigger: 100, typical: 900 }), 'warehouse')
+  assert.equal(identify({ area: 1800, long: 50, wide: 36, height: 28 }, { land: 'commercial', neighbours: 20, bigger: 300, typical: 800 }), 'office')
+  assert.equal(identify({ area: 2400, long: 60, wide: 40, height: 210 }, { land: 'commercial', neighbours: 20, bigger: 300, typical: 800 }), 'tower')
+})
+
+test('a home gets a pitched roof wherever it is, and a tower never does', () => {
+  for (const style of ['america', 'europe']) {
+    for (const seed of [.1, .4, .8]) assert.notEqual(dress('house', style, seed, { height: 6 }).shape, 'flat')
+  }
+  assert.equal(dress('tower', 'america', .3, { height: 200 }).shape, 'flat')
+})
+
+test('an L-shaped house gets one ridge for each wing', () => {
+  const ring = [[0, 0], [18, 0], [18, 8], [8, 8], [8, 17], [0, 17]]
+  assert.equal(wings(ring).rectangles.length, 2)
+  const roof = pitchedRoof(ring, { shape: 'gable', pitch: .5, eave: .4 })
+  assert.equal(roof.rectangles, 2)
+  assert.ok(roof.rise > 1.5 && roof.rise < 5)
+  assert.ok(roof.planes.flat(2).every(Number.isFinite))
+})
+
+test('a bundled city tile becomes complete, finite geometry', () => {
+  const folder = new URL('../public/world/buildings/', import.meta.url)
+  const [name] = readdirSync(folder, { recursive: true }).filter(path => /\.pbf$/.test(path))
+    .sort((a, b) => statSync(new URL(b, folder)).size - statSync(new URL(a, folder)).size)
+  const [y, x] = name.replace('.pbf', '').split(/[\\/]/).map(Number).reverse()
+  const bytes = readFileSync(new URL(name, folder))
+  const tile = composeTile({ x, y, streets: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length),
+    grid: new Float32Array(129 * 129).fill(20), gridSize: 129, maximum: 1500 })
+  assert.ok(tile.suburbBuildings.length > 50)
+  assert.ok(tile.mesh.indices.length > 10000)
+  const vertices = tile.mesh.vertices.byteLength / 44
+  assert.ok(tile.mesh.indices.every(index => index < vertices))
+  assert.ok(tile.suburbBuildings.every(({ roof, floor }) => Number.isFinite(roof) && roof > floor - 1))
+})
+
+test('the pyramids at Giza are pyramids, not office blocks', () => {
+  const khufu = { area: 52900, long: 230, wide: 230, height: 138.8, floors: 40, subtype: 'entertainment', roofShape: 'pyramidal', roofHeight: 138 }
+  assert.equal(identify(khufu, { land: undefined, neighbours: 3, bigger: 900, typical: 100 }), 'monument')
+  assert.notEqual(identify({ ...khufu, roofHeight: 12 }, { land: 'commercial', neighbours: 30, bigger: 900, typical: 900 }), 'monument')
+  const roof = pyramidRoof([[0, 0], [230, 0], [230, 230], [0, 230]], 136)
+  assert.equal(roof.planes.length, 4)
+  for (const plane of roof.planes) assert.deepEqual(plane[2], [115, 115, 136])
+})

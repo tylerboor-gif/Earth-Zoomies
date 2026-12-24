@@ -4,6 +4,12 @@ import { clone as cloneSkin } from 'three/addons/utils/SkeletonUtils.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SuburbFill } from './suburb-fill.js';
 import { WonderSkyPortals } from './wonders/wonder-sky-portal.js';
+import { FlyerWater } from './flyer/water.js';
+import { FlyerAir } from './flyer/air.js';
+import { hypersonicSurge, sonicBoom } from './flyer/boom-sound.js';
+import { createCape } from './flyer/cape.js';
+import { FlightPose } from './flyer/flight-pose.js';
+import { dressFlyer, setShape } from './flyer/look.js';
 
 const TAU = Math.PI * 2;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -11,11 +17,13 @@ const damp = (value, target, dt, rate = 12) => THREE.MathUtils.damp(value, targe
 const asNumber = (value, fallback = 0) => Number.isFinite(value) ? value : fallback;
 const ease = (start, end, value) => THREE.MathUtils.smoothstep(value, start, end);
 
-const pilotAsset = new URL('../assets/pilot.glb', import.meta.url).href;
+const pilotAsset = new URL('../assets/flyer.glb', import.meta.url).href;
 const FOOT_LEVEL = -1.20;
 const UP = new THREE.Vector3(0, 1, 0);
 const SUN_WORLD_POS = new THREE.Vector3(-48, 86, 54);
 const SUN_DEFAULT_POS = new THREE.Vector3(-3, 5, 4);
+// Low sun over the sea to the west, as in the lighthouse scene.
+const SUN_DUSK_POS = new THREE.Vector3(-6.6, 1.9, -1.5);
 const lerp = THREE.MathUtils.lerp;
 
 function batchSuit(root) {
@@ -54,6 +62,26 @@ function batchSuit(root) {
       for (const { mesh } of batches) mesh.dispose();
     },
   };
+}
+
+// Joints that only the skinned model has: the upper spine, neck, collarbones,
+// wrists and toes. Poses that leave them alone should call relax().
+function makeExtraJoints() {
+  const pair = () => [new THREE.Object3D(), new THREE.Object3D()];
+  const extra = {
+    chest: new THREE.Object3D(), neck: new THREE.Object3D(),
+    clavicles: pair(), hands: pair(), toes: pair(), fist: 0,
+    alarm: 0, strain: 0, // how frightened and how hard at work his face looks
+    relax(dt, rate = 10) {
+      for (const node of [extra.chest, extra.neck, ...extra.clavicles, ...extra.hands, ...extra.toes]) {
+        node.rotation.set(damp(node.rotation.x, 0, dt, rate), damp(node.rotation.y, 0, dt, rate), damp(node.rotation.z, 0, dt, rate));
+      }
+      extra.fist = damp(extra.fist, .22, dt, rate);
+      extra.alarm = damp(extra.alarm, 0, dt, rate);
+      extra.strain = damp(extra.strain, 0, dt, rate);
+    },
+  };
+  return extra;
 }
 
 function makeSuit() {
@@ -285,7 +313,7 @@ function makeSuit() {
   let lastWear = -1;
 
   return {
-    body, torso, head, chaseArms, legs, fpRig, fpArms, chaseDraw, firstPersonDraw,
+    body, torso, head, chaseArms, legs, extra: makeExtraJoints(), fpRig, fpArms, chaseDraw, firstPersonDraw,
     updateWear(wear) {
       if (Math.abs(lastWear - wear) < .001) return;
       lastWear = wear;
@@ -319,48 +347,6 @@ function makeSuit() {
   };
 }
 
-function applyClothWear(material, wear) {
-  material.roughness = .94;
-  material.onBeforeCompile = shader => {
-    shader.uniforms.pilotWear = wear;
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 pilotGarment;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\npilotGarment = position;');
-    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `
-      #include <common>
-      varying vec3 pilotGarment;
-      uniform float pilotWear;
-
-      float snag(vec2 p, vec2 center, float slope, float span, float width, float seed) {
-        vec2 v = p - center;
-        float line = v.y - v.x * slope + 0.003 * sin(v.x * 412.0 + seed) + 0.0016 * sin(v.x * 850.0 - seed);
-        float tip = max(0.0, 1.0 - abs(v.x) / span);
-        float body = width * tip * (0.54 + 0.46 * abs(sin(v.x * 79.0 + seed)));
-        return (1.0 - smoothstep(body, body + 0.0016, abs(line))) * smoothstep(0.01, 0.27, tip);
-      }
-    `).replace('#include <map_fragment>', `
-      #include <map_fragment>
-      if (pilotWear > 0.001) {
-        vec3 p = pilotGarment;
-        float back = 1.0 - smoothstep(-0.034, 0.045, p.z);
-        float face = smoothstep(0.014, 0.107, p.z);
-        float abrasion = clamp(0.58 + 0.31 * sin(p.x * 48.1 + p.z * 23.7)
-           + 0.23 * sin(p.y * 31.5 - p.x * 12.7), 0.0, 1.0);
-        float ripped = back * (snag(p.xy, vec2(-0.046, 1.352), 0.30, 0.107, 0.022, 2.1) * smoothstep(0.10, 0.38, pilotWear)
-           + snag(p.xy, vec2(0.079, 1.182), -0.40, 0.065, 0.019, 5.2) * smoothstep(0.30, 0.65, pilotWear));
-        ripped += snag(p.xy, vec2(-0.197, 1.066), -0.24, 0.056, 0.020, 7.4) * smoothstep(0.45, 0.78, pilotWear);
-        ripped += (0.65 + 0.35 * face) * snag(p.xy, vec2(0.107, 0.558), 0.31, 0.057, 0.02, 0.2) * smoothstep(0.20, 0.52, pilotWear);
-        ripped += snag(p.xy, vec2(-0.116, 0.442), -0.44, 0.047, 0.022, 9.2) * smoothstep(0.55, 0.9, pilotWear);
-        float dirty = pilotWear * (0.14 + 0.35 * abrasion);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.135, 0.084, 0.045), dirty);
-        float threads = 0.53 + 0.40 * sin(p.y * 1900.0 + p.z * 230.0) * sin(p.x * 1730.0);
-        vec3 torn = mix(vec3(0.082, 0.063, 0.045), vec3(0.57, 0.48, 0.36), threads);
-        diffuseColor.rgb = mix(diffuseColor.rgb, torn, clamp(ripped * 0.87, 0.0, 0.9));
-      }
-    `);
-  };
-}
-
 function armGeometry(mesh, side) {
   const source = mesh.geometry;
   const keys = ['clavicle', 'upperarm', 'lowerarm', 'hand'].map(part => `${part}_${side}`);
@@ -386,6 +372,8 @@ function armGeometry(mesh, side) {
   if (!triangles.length) return null;
   const geometry = new THREE.BufferGeometry();
   for (const [name, attribute] of Object.entries(source.attributes)) geometry.setAttribute(name, attribute);
+  for (const [name, list] of Object.entries(source.morphAttributes)) geometry.morphAttributes[name] = list;
+  geometry.morphTargetsRelative = source.morphTargetsRelative;
   geometry.setIndex(triangles);
   return geometry;
 }
@@ -402,6 +390,10 @@ function loadPilot(scene, suit, renderer) {
   let model;
   let joints;
   let viewArms;
+  let dress;
+  let viewDress;
+  let cape;
+  let nextBlink = 2;
   let disposed = false;
 
   function release(...roots) {
@@ -429,6 +421,12 @@ function loadPilot(scene, suit, renderer) {
     }
   }
 
+  function handShape(root) {
+    const hands = [];
+    root.traverse(node => { if (node.morphTargetDictionary) hands.push(node); });
+    return amount => setShape(hands, 'fist', amount);
+  }
+
   function makeViewArm(skin, side, driver) {
     const pivot = new THREE.Group();
     const arm = cloneSkin(skin);
@@ -436,7 +434,7 @@ function loadPilot(scene, suit, renderer) {
     arm.traverse(node => {
       if (!node.isSkinnedMesh) return;
       const material = node.material.name;
-      const geometry = material === 'Human.body' || material === 'Human.male_casualsuit05'
+      const geometry = material === 'Flyer.suit' || material === 'Flyer.leather' || material === 'Flyer.skin'
         ? armGeometry(node, side) : null;
       if (geometry) node.geometry = geometry;
       else shed.push(node);
@@ -452,8 +450,9 @@ function loadPilot(scene, suit, renderer) {
   }
 
   let restMap = null;
+  const lightShapes = new Map();
 
-  new GLTFLoader().load(pilotAsset, ({ scene: skin }) => {
+  new GLTFLoader().load(pilotAsset, ({ scene: skin, parser }) => {
     const links = [
       ['spine_01', suit.torso],
       ['head', suit.head],
@@ -462,6 +461,10 @@ function loadPilot(scene, suit, renderer) {
       ['thigh_l', suit.legs[0].thigh], ['calf_l', suit.legs[0].calf],
       ['thigh_r', suit.legs[1].thigh], ['calf_r', suit.legs[1].calf],
       ['foot_l', suit.legs[0].foot], ['foot_r', suit.legs[1].foot],
+      ['spine_03', suit.extra.chest], ['neck_01', suit.extra.neck],
+      ['clavicle_l', suit.extra.clavicles[0]], ['clavicle_r', suit.extra.clavicles[1]],
+      ['hand_l', suit.extra.hands[0]], ['hand_r', suit.extra.hands[1]],
+      ['ball_l', suit.extra.toes[0]], ['ball_r', suit.extra.toes[1]],
     ].map(([name, driver]) => ({ name, bone: skin.getObjectByName(name), driver }));
     const pelvis = skin.getObjectByName('pelvis');
     if (disposed || !pelvis || links.some(({ bone }) => !bone?.isBone)) {
@@ -473,24 +476,30 @@ function loadPilot(scene, suit, renderer) {
     skin.position.y = -.92;
     // The source rig faces +Z and the chase pose is authored toward -Z.
     skin.quaternion.copy(flip);
-    const textureQuality = Math.min(4, renderer.capabilities.getMaxAnisotropy());
     skin.traverse(node => {
       if (!node.isMesh) return;
       node.frustumCulled = false;
       node.castShadow = true;
-      node.receiveShadow = true;
-      const { material } = node;
-      if (material.map) material.map.anisotropy = textureQuality;
-      if (material.name === 'Human.male_casualsuit05') applyClothWear(material, wear);
-      if (material.name === 'Human.body') {
-        material.roughness = .78;
-        material.color.setRGB(1, .92, .84);
-      }
+      // Shadows between thousands of hair cards read as noise; the strands carry their own shading.
+      node.receiveShadow = node.name !== 'Flyer.hair';
+      // The replicas draw fewer triangles over the same vertices.
+      parser.getDependency('accessor', node.geometry.userData.light).then(index => {
+        const light = new THREE.BufferGeometry();
+        Object.assign(light.attributes, node.geometry.attributes);
+        Object.assign(light.morphAttributes, node.geometry.morphAttributes);
+        light.morphTargetsRelative = node.geometry.morphTargetsRelative;
+        light.setIndex(index);
+        lightShapes.set(node.geometry, light);
+      });
     });
+    dress = dressFlyer(skin, wear, renderer);
     restMap = new Map(links.map(({ name, bone }) => [name, bone.quaternion.clone()]));
     joints = links.map(({ bone, driver }) => link(bone, driver));
     viewArms = ['l', 'r'].map((side, i) => makeViewArm(skin, side, suit.fpArms[i]));
+    viewDress = handShape(viewRig);
     group.add(skin);
+    cape = createCape(skin, wear, dress.daylight);
+    scene.add(cape.mesh);
     model = skin;
   }, undefined, () => {});
 
@@ -504,8 +513,8 @@ function loadPilot(scene, suit, renderer) {
       copy.traverse(node => {
         if (!node.isMesh) return;
         node.frustumCulled = false;
+        node.geometry = lightShapes.get(node.geometry) ?? node.geometry;
         node.castShadow = true;
-        node.receiveShadow = true;
       });
       const bones = {};
       for (const [name, rest] of restMap.entries()) {
@@ -514,6 +523,14 @@ function loadPilot(scene, suit, renderer) {
           bone.quaternion.copy(rest);
           bones[name] = { bone, rest };
         }
+      }
+      const drape = cape?.snapshot();
+      if (drape) {
+        // The bind-pose spine carries the still cape as the replica tumbles.
+        drape.castShadow = true;
+        drape.frustumCulled = false;
+        copy.add(drape);
+        copy.userData.drape = drape;
       }
       return { skin: copy, bones, flip, inverseFlip };
     },
@@ -528,16 +545,37 @@ function loadPilot(scene, suit, renderer) {
           pivot.position.y -= .10;
           drive(links);
         }
+        viewDress(suit.extra.fist);
       } else {
         group.position.copy(suit.body.position);
         group.quaternion.copy(suit.body.quaternion);
         drive(joints);
+        dress.shape('fist', suit.extra.fist);
+        dress.shape('alarm', suit.extra.alarm);
+        dress.shape('strain', suit.extra.strain * (1 - suit.extra.alarm));
       }
+    },
+    /** Move the cape and hair with the air. Wind is in scene space. */
+    blow(dt, time, wind, gust, floor, visible) {
+      if (!cape) return;
+      cape.mesh.visible = visible;
+      if (!visible) {
+        cape.forget();
+        return;
+      }
+      cape.update(dt, wind, gust, floor);
+      nextBlink -= dt;
+      if (nextBlink < -.16) nextBlink = 1.6 + Math.random() * 3.4;
+      dress.shape('blink', nextBlink < 0 ? Math.sin(-nextBlink / .16 * Math.PI) : 0);
+      dress.breeze(time, clamp(Math.hypot(wind.x, wind.y, wind.z) / 22, 0, 1.4) * gust);
     },
     dispose() {
       disposed = true;
       group.removeFromParent();
       viewRig.removeFromParent();
+      cape?.mesh.removeFromParent();
+      cape?.dispose();
+      dress?.dispose();
       if (model) release(model, viewRig);
     },
   };
@@ -560,22 +598,19 @@ function makeContactShadow() {
   return mesh;
 }
 
+// Lens-level effects: the shock front and mist that sweep the view when he
+// goes supersonic, and the grit and dust of a crash. Air in the world itself
+// (streaks, trails, the vapor cone) lives in flyer/air.js.
 function makeAir() {
   const uniforms = {
     time: { value: 0 },
     aspect: { value: 1 },
-    flow: { value: 0 },
-    machNorm: { value: 0 },
-    hypersonic: { value: 0 },
-    transonic: { value: 0 },
-    shock: { value: 0 },
-    boomTier: { value: 1 },
-    surge: { value: 0 },
+    front: { value: 0 },
+    frontAge: { value: 0 },
+    mist: { value: 0 },
     impact: { value: 0 },
     dust: { value: 0 },
-    turbulence: { value: 0 },
-    heightFade: { value: 1 },
-    tilt: { value: 0 },
+    center: { value: new THREE.Vector2(0, -.06) },
   };
   const material = new THREE.ShaderMaterial({
     uniforms,
@@ -589,64 +624,32 @@ function makeAir() {
         gl_Position = vec4(position.xy, 0.0, 1.0);
       }`,
     fragmentShader: `
-      uniform float time, aspect, flow, machNorm, hypersonic, transonic, shock, boomTier, surge, impact, dust, turbulence, heightFade, tilt;
+      uniform float time, aspect, front, frontAge, mist, impact, dust;
+      uniform vec2 center;
       varying vec2 screenPos;
 
       float hash(float n) { return fract(sin(n * 162.71) * 48376.281); }
-      float bell(float d) { return exp(-d * d); }
+      float cell(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+      float smoke(vec2 p) {
+        vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(cell(i), cell(i + vec2(1.0, 0.0)), f.x), mix(cell(i + vec2(0.0, 1.0)), cell(i + 1.0), f.x), f.y);
+      }
       void main() {
-        vec2 p = screenPos - vec2(tilt * 0.15, -0.06);
+        vec2 p = screenPos - center;
         p.x *= aspect;
         float radius = length(p);
         float angle = atan(p.y, p.x);
 
-        // Layer 1: Primary supersonic radial slipstream streaks
-        float direction = angle * 32.0 + (turbulence + hypersonic * 0.45) * sin(angle * 5.0 + radius * 6.0 + time * 4.2) * 1.1;
-        float rayId = floor(direction);
-        float noise = hash(rayId);
-        float streak = 1.0 - smoothstep(0.008, 0.052 + surge * 0.028 + hypersonic * 0.026, abs(fract(direction) - 0.5));
-        float travel = fract(radius * (0.85 + 0.65 * noise) - time * (0.58 + noise * 0.78 + machNorm * 0.95) + noise);
-        float trail = smoothstep(0.42 - surge * 0.18 - hypersonic * 0.16, 0.86, travel) * (1.0 - smoothstep(0.86, 0.99, travel));
-        float wind = streak * trail * smoothstep(0.18, 1.04, radius) * flow * (0.20 + 0.44 * noise + surge * 0.34 + machNorm * 0.42);
+        // A pressure front bends light: a thin dark line chased by a bright one.
+        float reach = 0.10 + frontAge * 5.4;
+        float width = 0.016 + frontAge * 0.16;
+        float gap = (radius - reach) / width;
+        float shine = exp(-gap * gap) * front * 0.12;
+        float shadow = exp(-(gap - 1.7) * (gap - 1.7)) * front * 0.05;
 
-        // Layer 2: High-velocity hypersonic needle streaks framing the outer FOV ("faster than a speeding bullet")
-        float dirFine = angle * 68.0 + sin(angle * 11.0 - time * 8.5) * (0.35 + hypersonic * 0.7);
-        float rayFine = hash(floor(dirFine) + 71.3);
-        float needle = 1.0 - smoothstep(0.004, 0.032 + hypersonic * 0.022, abs(fract(dirFine) - 0.5));
-        float travelFine = fract(radius * (1.25 + 0.8 * rayFine) - time * (1.35 + rayFine * 1.4) + rayFine);
-        float trailFine = smoothstep(0.26, 0.84, travelFine) * (1.0 - smoothstep(0.84, 0.99, travelFine));
-        float bulletStreaks = needle * trailFine * smoothstep(0.42, 1.18, radius) * (machNorm * 0.38 + hypersonic * 0.58) * (0.35 + 0.65 * rayFine);
-
-        // Atmospheric air-resistance pressure tunnel framing the edges of the viewport
-        float edgeMask = smoothstep(0.54, 1.38, radius);
-        float buffetWave = 0.55 + 0.45 * sin(angle * 14.0 + radius * 16.0 - time * 18.0);
-        float buffetRib = 0.50 + 0.50 * cos(angle * 23.0 - radius * 24.0 + time * 24.0);
-        float airPressure = edgeMask * (0.38 + 0.62 * buffetWave * buffetRib) * (machNorm * 0.16 + hypersonic * 0.28 + transonic * 0.12);
-
-        // Sonic boom shockwave ring (single ring on Mach 1, massive twin-ring compression blast on Mach 3.2!)
-        float wave = 0.0;
-        float waveHot = 0.0;
-        if (shock > 0.001) {
-          float ringRadius = 0.16 + pow(1.0 - shock, 0.78) * (0.85 + aspect);
-          float displaced = radius + sin(14.0 * angle + time * 4.2) * (0.018 + (boomTier - 1.0) * 0.014);
-          float rim = bell((displaced - ringRadius) * 34.0);
-          float halo = bell((displaced - ringRadius + 0.055) * 12.0);
-          wave = (rim * 0.62 + halo * 0.24) * shock;
-          if (boomTier > 1.5) {
-            float ring2 = max(0.0, ringRadius - 0.24);
-            float rim2 = bell((displaced - ring2) * 26.0);
-            float halo2 = bell((displaced - ring2 + 0.07) * 9.0);
-            float blast2 = (rim2 * 0.72 + halo2 * 0.32) * shock;
-            wave += blast2;
-            waveHot = blast2;
-          }
-        }
-
-        // Translucent Mach vapor cone framing the camera at transonic & hypersonic barriers
-        float shockFront = length(vec2(p.x * 0.76, p.y * 1.28)) - (0.68 - hypersonic * 0.08);
-        float curve = sin(angle * 6.0 + time * 8.5) * 0.020 + cos(angle * 11.0 - time * 12.0) * 0.010;
-        float cone = bell((shockFront + curve) * 16.0);
-        cone *= (0.32 + 0.68 * pow(abs(sin(angle)), 2.2)) * (transonic * 0.16 + hypersonic * 0.14);
+        vec2 drift = p * (1.6 - frontAge * 1.4);
+        float haze = smoke(drift * 2.3 + 3.0) * 0.6 + smoke(drift * 5.7) * 0.4;
+        float fog = mist * (0.35 + 0.75 * haze) * (0.45 + 0.55 * smoothstep(0.1, 1.2, radius));
 
         float edge = smoothstep(0.43, 1.43, radius);
         float grit = (0.76 + 0.24 * sin(angle * 15.0 + radius * 6.0)) * impact * edge * 0.31;
@@ -656,14 +659,10 @@ function makeAir() {
         float speck = (1.0 - smoothstep(0.018, 0.13, length(fract(particles) - offset))) * hash(seed);
         float cloud = (0.20 + 0.59 * speck) * (1.0 - smoothstep(-0.93, -0.17, p.y)) * dust;
 
-        float airAlpha = clamp((wind + bulletStreaks + airPressure + wave + cone) * heightFade, 0.0, 0.88);
-        float alpha = clamp(airAlpha + grit + cloud, 0.0, 0.94);
-
-        vec3 slipCol = mix(vec3(0.55, 0.74, 0.90), vec3(0.86, 0.95, 1.0), clamp(machNorm * 0.7 + bulletStreaks * 1.4, 0.0, 1.0));
-        // Subtle aerodynamic heat-compression shimmer on outer rim above Mach 3.2
-        vec3 hyperTint = mix(vec3(0.84, 0.94, 1.0), vec3(1.0, 0.86, 0.68), clamp(hypersonic * edgeMask * 0.72 + waveHot * 1.2, 0.0, 1.0));
-        vec3 hue = mix(slipCol, hyperTint, clamp(hypersonic * 0.65 + wave * 2.4, 0.0, 1.0));
-        hue = mix(hue, vec3(0.51, 0.43, 0.32), clamp(impact * 0.85 + dust * 0.66, 0.0, 1.0));
+        float air = clamp(shine + fog, 0.0, 0.9);
+        float dirt = clamp(grit + cloud, 0.0, 0.94);
+        float alpha = clamp(air + dirt + shadow, 0.0, 0.94);
+        vec3 hue = (vec3(0.95, 0.98, 1.0) * air + vec3(0.51, 0.43, 0.32) * dirt + vec3(0.05, 0.08, 0.13) * shadow) / max(alpha, 1e-4);
         gl_FragColor = vec4(hue, alpha);
       }`,
   });
@@ -778,6 +777,21 @@ function wilhelmScream(audio) {
   });
 }
 
+// A slap, then the hiss of falling water over a low gulp.
+function waterSplash(audio) {
+  let low = 0, body = 0;
+  return soundBuffer(audio, 1.9, t => {
+    const n = Math.random() * 2 - 1;
+    low += (n - low) * (0.10 + 0.55 * Math.exp(-t * 5));
+    body += (n - body) * 0.045;
+    const slap = n * Math.exp(-t * 46) * 0.8;
+    const rush = low * ease(0, 0.05, t) * Math.exp(-t * 2.7) * 1.25;
+    const patter = n * (Math.random() < 0.035 ? 1 : 0) * ease(0.22, 0.5, t) * Math.exp(-t * 2.1) * 0.55;
+    const gulp = Math.sin(TAU * (74 * t + 34 * Math.exp(-t * 9))) * Math.exp(-t * 8) * 0.75;
+    return Math.tanh((slap + rush + patter + gulp + body * 2.4 * Math.exp(-t * 5)) * 1.3) * (1 - ease(1.5, 1.9, t));
+  });
+}
+
 function splatPop(audio) {
   let squelch = 0;
   return soundBuffer(audio, 0.30, t => {
@@ -829,18 +843,22 @@ class FlightSound {
         this.source.connect(this.waterFilter).connect(this.waterGain).connect(this.master);
         this.source.start();
       }
+      this.prepareBooms();
       if (this.context.state === 'suspended') await this.context.resume();
     } catch {
       // The overlays still work with browser audio disabled.
     }
   }
 
-  update(flow, surge, altitudeFactor, muted, gardenWater = 0, machNorm = 0) {
+  update(flow, surge, altitudeFactor, muted, gardenWater = 0, machNorm = 0, supersonic = 0) {
     if (!this.windGain) return;
     const now = this.context.currentTime;
     this.master.gain.setTargetAtTime(muted ? 0 : this.volume, now, .035);
-    this.windFilter.frequency.setTargetAtTime(190 + flow * 2650 + surge * 1350 + machNorm * 2200, now, 0.10);
-    this.windGain.gain.setTargetAtTime((flow * 0.34 + surge * 0.18 + machNorm * 0.16) * altitudeFactor, now, 0.09);
+    // Past Mach 1 he leaves his own noise behind, so the roar turns low and close.
+    const hushed = now < (this.hush ?? 0);
+    const tone = (190 + flow * 2650 + surge * 1350 + machNorm * 900) * lerp(1, .36, supersonic);
+    this.windFilter.frequency.setTargetAtTime(tone, now, .10);
+    this.windGain.gain.setTargetAtTime(hushed ? 0 : (flow * .34 + surge * .18 + machNorm * .10) * altitudeFactor, now, hushed ? .018 : .12);
     this.waterGain.gain.setTargetAtTime(gardenWater * (1 - flow * .6), now, .32);
   }
 
@@ -856,35 +874,28 @@ class FlightSound {
     source.start(audio.currentTime + offset);
   }
 
+  prepareBooms() {
+    if (this.boomBuffer) return;
+    const { context } = this;
+    const store = samples => {
+      const buffer = context.createBuffer(1, samples.length, context.sampleRate);
+      buffer.copyToChannel(samples, 0);
+      return buffer;
+    };
+    this.boomBuffer = store(sonicBoom(context.sampleRate));
+    this.surgeBuffer = store(hypersonicSurge(context.sampleRate));
+  }
+
   boom(strength, tier = 1) {
     if (this.context?.state !== 'running' || this.volume <= 0) return;
-    if (!this.boomBuffer) {
-      let rumble = 0;
-      this.boomBuffer = soundBuffer(this.context, .72, t => {
-        const envelope = strikeEnvelope(t, 190, 15) + strikeEnvelope(t - .098, 185, 22) * .58;
-        rumble = rumble * .89 + (Math.random() * 2 - 1) * .11;
-        return clamp((rumble * 1.6 + Math.sin(t * TAU * 54 * Math.exp(-t * 1.6)) * .58) * envelope, -1, 1);
-      });
-    }
+    this.prepareBooms();
     if (tier >= 2) {
-      if (!this.boom2Buffer) {
-        let sub = 0;
-        let crack = 0;
-        this.boom2Buffer = soundBuffer(this.context, 1.05, t => {
-          const n = Math.random() * 2 - 1;
-          sub = sub * .92 + n * .08;
-          crack = crack * .72 + n * .28;
-          const hit1 = strikeEnvelope(t, 360, 14);
-          const hit2 = strikeEnvelope(t - .085, 320, 9.5) * .95;
-          const tail = strikeEnvelope(t - .16, 48, 4.4) * .55;
-          const bass = Math.sin(t * TAU * (42 * Math.exp(-t * 1.1) + 22)) * (hit1 * .72 + hit2 * .85);
-          return Math.tanh((bass + sub * 2.1 * (hit1 + hit2 + tail) + crack * .95 * (hit1 + hit2 * .7)) * 1.35) * (1 - ease(.90, 1.05, t));
-        });
-      }
-      this.play(this.boom2Buffer, Math.min(1, strength * .95), 0, 1);
+      this.play(this.surgeBuffer, Math.min(1, strength * .9));
       return;
     }
-    this.play(this.boomBuffer, strength * .74);
+    // The wind drops away for a heartbeat, then the crack lands.
+    this.hush = this.context.currentTime + .34;
+    this.play(this.boomBuffer, Math.min(1.1, strength * 1.1), .07);
   }
 
   hit(strength, tumble) {
@@ -937,6 +948,12 @@ class FlightSound {
     for (let i = 0; i < 4; i++) {
       this.play(this.oofBuffer, 0.26 + strength * 0.16, 0.04 + i * 0.065 + Math.random() * 0.03, 0.84 + Math.random() * 0.42);
     }
+  }
+
+  splash(strength) {
+    if (this.context?.state !== 'running' || this.volume <= 0) return;
+    this.splashBuffer ??= waterSplash(this.context);
+    this.play(this.splashBuffer, .16 + strength * .84, 0, (1.42 - strength * .62) * (.95 + Math.random() * .1));
   }
 
   cloneThud(strength = 0.4) {
@@ -1115,6 +1132,7 @@ function createSplatClones(pilot, sound) {
     entry.holder.removeFromParent();
     entry.shadowMesh.removeFromParent();
     if (entry.rig?.skin) {
+      entry.rig.skin.userData.drape?.geometry.dispose();
       entry.rig.skin.traverse(node => {
         if (node.isSkinnedMesh && node.skeleton) node.skeleton.dispose();
       });
@@ -1129,7 +1147,7 @@ function createSplatClones(pilot, sound) {
     slot.bone.quaternion.copy(rig.flip).multiply(tempQuat).multiply(rig.inverseFlip).multiply(slot.rest);
   }
 
-  function burst(count, { strength = 0.85, worldView = null, heightAboveSurface = 0 } = {}) {
+  function burst(count, { strength = 0.85, worldView = null, heightAboveSurface = 0, onWater = null } = {}) {
     const lat = worldView?.lat ?? 0;
     const lon = worldView?.lon ?? 0;
     const alt = worldView?.altitude ?? 0;
@@ -1187,6 +1205,7 @@ function createSplatClones(pilot, sound) {
         settled: false,
         side,
         sprawlSpin: (Math.random() - 0.5) * 2.2,
+        onWater, // called with a strength and a place each time this one hits the water
       });
     }
 
@@ -1227,17 +1246,18 @@ function createSplatClones(pilot, sound) {
           c.vNorth *= drag;
 
           // Ground bounce & splat!
-          const floorUp = 0.22;
+          const floorUp = c.onWater ? 0.02 : 0.22;
           if (c.up <= floorUp && c.vUp < 0) {
             c.up = floorUp;
             const impactSpd = -c.vUp;
             c.bounces += 1;
+            if (c.onWater && impactSpd > 1.5) c.touched = clamp(impactSpd / 60, 0.03, 0.2);
             if (impactSpd > 2.3 && c.bounces <= 3) {
               c.vUp = impactSpd * (0.42 + Math.random() * 0.12);
               c.vEast *= 0.66;
               c.vNorth *= 0.66;
               c.rag.blast(clamp(impactSpd / 14, 0.28, 0.95), c.side, false, true);
-              if (c.bounces === 1 && Math.random() < 0.55) {
+              if (c.bounces === 1 && !c.onWater && Math.random() < 0.55) {
                 sound.cloneThud(clamp(impactSpd / 16, 0.2, 0.85));
               }
             } else {
@@ -1287,7 +1307,12 @@ function createSplatClones(pilot, sound) {
       const popOut = c.dying ? Math.max(0.001, 1 - ease(0, 0.62, c.deathAge)) : 1.0;
       const s = c.baseScale * popIn * popOut;
 
-      c.holder.position.set(relEast, relGroundY + c.up, -relNorth);
+      if (c.touched) {
+        c.onWater(c.touched, relEast, -relNorth);
+        c.touched = 0;
+      }
+      const bob = c.onWater && c.settled ? Math.sin(c.age * 2.1 + c.yaw * 5) * 0.07 - 0.02 : 0;
+      c.holder.position.set(relEast, relGroundY + c.up + bob, -relNorth);
       c.holder.rotation.set(0, c.yaw, 0);
       c.holder.scale.setScalar(s);
 
@@ -1311,7 +1336,7 @@ function createSplatClones(pilot, sound) {
       const hFrac = clamp(1 - c.up / 9, 0.18, 1);
       c.shadowMesh.position.set(relEast, relGroundY + 0.05, -relNorth);
       c.shadowMesh.scale.setScalar(s * (0.95 + (1 - hFrac) * 0.45) * popOut);
-      c.shadowMesh.visible = c.up < 12;
+      c.shadowMesh.visible = c.up < 12 && !c.onWater;
     }
 
     root.visible = clones.length > 0;
@@ -1470,6 +1495,7 @@ export class AvatarEffects {
     this.scene = new THREE.Scene();
     this.suit = makeSuit();
     this.air = makeAir();
+    this.flightPose = new FlightPose(this.suit);
     this.sound = new FlightSound();
     this.camera = new THREE.PerspectiveCamera(38, 1, 0.06, 3400);
     this.effectCamera = new THREE.Camera();
@@ -1477,6 +1503,8 @@ export class AvatarEffects {
     this.suburbFill = new SuburbFill();
     this.skyPortal = new WonderSkyPortals();
     this.renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+    // Asking for shader errors makes the page wait for every shader.
+    this.renderer.debug.checkShaderErrors = Boolean(import.meta.env?.DEV);
     this.renderer.autoClear = false;
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -1510,7 +1538,13 @@ export class AvatarEffects {
     this.pilot = loadPilot(this.scene, this.suit, this.renderer);
     this.shadow = makeContactShadow();
     this.scene.add(this.shadow);
-    this.scene.add(new THREE.HemisphereLight(0xcbe4ff, 0x4b5244, 0.94));
+    this.flyerAir = new FlyerAir(this.scene);
+    this.flyerWater = new FlyerWater();
+    this.emitters = [0, 1, 2, 3].map(() => new THREE.Vector3());
+    this.airCenter = new THREE.Vector3();
+    this.screenSpot = new THREE.Vector3();
+    this.skyFill = new THREE.HemisphereLight(0xcbe4ff, 0x4b5244, 0.94);
+    this.scene.add(this.skyFill);
     const sun = new THREE.DirectionalLight(0xfff1d6, 2.25);
     sun.position.copy(SUN_DEFAULT_POS);
     sun.castShadow = false;
@@ -1526,6 +1560,7 @@ export class AvatarEffects {
     this.sunLight = sun;
     const rim = new THREE.DirectionalLight(0x98d4ff, 0.62);
     rim.position.set(3, 1, -3);
+    this.rimLight = rim;
     this.scene.add(sun, sun.target, rim);
     this.observer = new ResizeObserver(() => this.resize());
     this.observer.observe(container);
@@ -1535,8 +1570,10 @@ export class AvatarEffects {
     this.walkWeight = 0;
     this.flightAge = 0;
     this.ankleTarget = new THREE.Vector3();
+    this.wind = new THREE.Vector3();
     this.inverseBody = new THREE.Quaternion();
     this.shock = 0;
+    this.mist = 0;
     this.impact = 0;
     this.impactAge = 1;
     this.surge = 0;
@@ -1549,6 +1586,7 @@ export class AvatarEffects {
     this.boomTier = 1;
     this.wasCrashing = false;
     this.wasDropping = false;
+    this.lastSplash = 0;
     this.pendingWilhelm = false;
     this.lastWilhelmTime = -10;
     this.crashSide = 1;
@@ -1604,6 +1642,14 @@ export class AvatarEffects {
     this.sound.volume = clamp(asNumber(value, 0.52), 0, 1);
   }
 
+  /** Prepare the pilot's shaders, and his water's, ahead of the first drop. */
+  warmUp() {
+    this.scene.add(this.flyerWater.root);
+    const ready = this.renderer.compileAsync(this.scene, this.camera).catch(() => {});
+    this.flyerWater.unmountFromScene(this.scene);
+    return ready;
+  }
+
   unlockAudio() {
     return this.sound.unlock();
   }
@@ -1653,7 +1699,8 @@ export class AvatarEffects {
       if (moving) this.gait = (this.gait + dt * groundSpeed / strideLength * TAU) % TAU;
       this.flightAge = flight ? this.flightAge + dt : 0;
       this.jumpAge = jump ? this.jumpAge + dt : 0;
-      this.shock = Math.max(0, this.shock - dt * (this.boomTier >= 2 ? 0.72 : 0.86));
+      this.shock = Math.max(0, this.shock - dt * 1.9);
+      this.mist = Math.max(0, this.mist - dt * 2.6);
       this.impact = Math.max(0, this.impact - dt * 3.1);
       this.impactAge += dt;
       const boom = Boolean(state.boom);
@@ -1665,7 +1712,11 @@ export class AvatarEffects {
         : (state.boom === undefined ? crossedMach : boom && !this.lastBoom);
       if (atmosphere > .17 && triggered) {
         this.boomTier = boomTier;
-        this.shock = 1;
+        if (boomTier < 2) {
+          this.shock = .8;
+          this.mist = .6 * clamp(atmosphere * 1.4 - .4, 0, 1);
+          this.flyerAir.boom();
+        }
         this.sound.boom(audibleAtmosphere, boomTier);
       }
       if (boomCount !== null) this.lastBoomCount = boomCount;
@@ -1712,12 +1763,14 @@ export class AvatarEffects {
           this.lastRagdollBounces = ragdollBounces;
         }
         this.wallContact = state.impactKind === 'wall';
+        const wet = state.impactKind === 'water';
         // Every ground crash triggers a 7-clone splat-and-multiply ragdoll burst!
         if (crashStarted && !this.wallContact) {
           this.splatClones.burst(7, {
             strength: Math.max(0.6, crashStrength),
             worldView: state.worldView,
             heightAboveSurface: surfaceHeight,
+            onWater: wet ? (strength, x, z) => this.flyerWater.splash(strength, x, z) : null,
           });
           this.sound.splatMultiply(Math.max(0.55, crashStrength));
         }
@@ -1728,17 +1781,19 @@ export class AvatarEffects {
           if (crashStarted && crashStyle === 'ragdoll') {
             this.ragdoll.blast(crashStrength, this.crashSide, this.wallContact, false);
           }
-          this.sound.hit(this.impact, crashing);
+          if (!wet) this.sound.hit(this.impact, crashing);
         }
       } else if (crashing && crashStyle === 'ragdoll' && ragdollBounces > this.lastRagdollBounces) {
         const bounceStrength = clamp(crashStrength * (1 - crashProgress * .75), .22, 1);
         this.impact = Math.max(this.impact, bounceStrength * .78);
         this.impactAge = 0;
         this.ragdoll.blast(bounceStrength, this.crashSide, false, true);
-        this.sound.bounceHit(bounceStrength);
+        if (state.impactKind !== 'water') this.sound.bounceHit(bounceStrength);
         this.lastRagdollBounces = ragdollBounces;
       }
       if (!crashing) this.lastRagdollBounces = 0;
+      if (asNumber(state.splashCount) > this.lastSplash) this.sound.splash(clamp(asNumber(state.splash), 0, 1));
+      this.lastSplash = asNumber(state.splashCount);
       this.wasCrashing = crashing;
       this.previousImpact = impact;
       this.previousWear = wear;
@@ -1746,16 +1801,17 @@ export class AvatarEffects {
     const machNorm = flight ? clamp((mach - 0.55) / 5.4, 0, 1) : 0;
     const hypersonic = flight ? ease(2.2, 4.4, mach) : 0;
     const windSurge = this.surge + turbulence * (.18 + .1 * Math.sin(this.time * 14));
-    this.sound.update(crashing ? 0 : flow, windSurge, audibleAtmosphere, paused, asNumber(state.gardenWater), crashing ? 0 : machNorm);
+    this.sound.update(crashing ? 0 : flow, windSurge, audibleAtmosphere, paused, Math.max(asNumber(state.gardenWater), this.flyerWater.loudness), crashing ? 0 : machNorm, flight ? ease(.99, 1.12, mach) : 0);
     this.suit.updateWear(wear);
     this.suit.flutter(this.time, flow * atmosphere);
     const { chaseDraw, firstPersonDraw } = this.suit;
     const view = firstPerson ? null : state.pilotView;
-    const chaseVisible = !firstPerson && !view?.obscured;
+    const submerged = Boolean(state.submerged);
+    const chaseVisible = !firstPerson && !view?.obscured && !submerged;
     chaseDraw.group.visible = chaseVisible && !this.pilot.ready;
     this.pilot.group.visible = chaseVisible && this.pilot.ready;
     firstPersonDraw.group.visible = firstPerson && !this.pilot.ready;
-    this.pilot.viewRig.visible = firstPerson && this.pilot.ready;
+    this.pilot.viewRig.visible = firstPerson && this.pilot.ready && !submerged;
     const chaseRate = paused ? 0 : dt;
     const jolt = speedEffects ? this.impact * Math.cos(this.impactAge * 40) * .22 : 0;
     const gustJolt = speedEffects ? turbulence * (Math.sin(this.time * 7.8) + Math.sin(this.time * 18.3) * .25) * .08 : 0;
@@ -1766,6 +1822,12 @@ export class AvatarEffects {
       this.camera.updateProjectionMatrix();
     }
     this.camera.up.copy(UP);
+    if (!flight || firstPerson) {
+      this.suit.extra.relax(chaseRate);
+      if (drop) this.suit.extra.alarm = damp(this.suit.extra.alarm, 1, chaseRate, 20);
+      else if (crashing) this.suit.extra.strain = damp(this.suit.extra.strain, 1, chaseRate, 20);
+      this.flightPose.end();
+    }
     const braking = Boolean(state.braking);
     const liftInput = clamp(asNumber(state.liftInput), -1, 1);
     if (firstPerson) {
@@ -1795,7 +1857,7 @@ export class AvatarEffects {
         }
       } else {
         this.poseChase(chaseRate, {
-          flight, drop, jump, moving, bank, pitch, speed, turbulence, travelPitch, verticalSpeed, turnRate,
+          flight, drop, jump, moving, bank, pitch, speed, mach, acceleration: asNumber(state.acceleration), turbulence, travelPitch, verticalSpeed, turnRate,
           braking, boosting: Boolean(state.boosting), liftInput,
           strideLength, runBlend, groundSpeed, forward: asNumber(state.forwardSpeed, groundSpeed), strafe: asNumber(state.sideSpeed),
         });
@@ -1803,26 +1865,25 @@ export class AvatarEffects {
       if (this.pilot.ready) this.pilot.update(wear);
       else chaseDraw.update();
     }
+    this.updateWind(chaseRate, state, { flight, drop, chaseVisible, turnRate, verticalSpeed, groundSpeed, atmosphere });
     this.camera.lookAt(this.target);
     if (firstPerson) this.camera.rotation.z += jolt * .31 + gustJolt * .47;
-    this.updateShadow(chaseVisible, state.heightAboveSurface, crashing, crashProgress);
+    this.updateShadow(chaseVisible && !state.overWater, state.heightAboveSurface, crashing, crashProgress);
+
+    this.updateAir(chaseRate, state, { flight, firstPerson, chaseVisible, speedEffects, speed, mach, verticalSpeed, groundSpeed, turnRate, atmosphere });
 
     const uniforms = this.air.uniforms;
-    uniforms.time.value += paused ? 0 : dt * (0.55 + flow * 3.9 + this.surge * 2.2 + machNorm * 5.2);
-    uniforms.flow.value = moving || crashing ? 0 : flow;
-    uniforms.machNorm.value = moving || crashing ? 0 : machNorm;
-    uniforms.hypersonic.value = moving || crashing ? 0 : hypersonic;
-    const transonic1 = clamp(1 - Math.abs(mach - 1.08) * 1.9, 0, 1);
-    const transonic2 = clamp(1 - Math.abs(mach - 3.25) * 1.25, 0, 1);
-    uniforms.transonic.value = Math.max(transonic1, transonic2 * 1.15);
-    uniforms.shock.value = this.shock;
-    uniforms.boomTier.value = this.boomTier;
-    uniforms.surge.value = this.surge;
+    uniforms.time.value += paused ? 0 : dt;
+    uniforms.front.value = this.shock;
+    uniforms.frontAge.value = (this.shock > 0 ? 1 - this.shock : 0) / 1.9;
+    uniforms.mist.value = this.mist;
     uniforms.impact.value = this.impact;
-    uniforms.dust.value = crashing ? crashStrength * (1 - ease(.06, .46, crashProgress)) : this.impact * .42;
-    uniforms.turbulence.value = turbulence;
-    uniforms.heightFade.value = atmosphere;
-    uniforms.tilt.value = bank;
+    uniforms.dust.value = state.impactKind === 'water' ? 0 : crashing ? crashStrength * (1 - ease(.06, .46, crashProgress)) : this.impact * .42;
+    if (firstPerson) uniforms.center.value.set(0, -.06);
+    else {
+      const spot = this.screenSpot.copy(this.suit.body.position).project(this.camera);
+      uniforms.center.value.set(clamp(spot.x, -1, 1), clamp(spot.y, -1, 1));
+    }
     const suburbVisible = this.suburbFill.update(dt, {
       googleActive: Boolean(state.googleActive),
       inRealm: Boolean(state.inRealm),
@@ -1840,15 +1901,30 @@ export class AvatarEffects {
 
     const clonesVisible = this.splatClones.step(dt, state.worldView, paused);
     const bodyHeading = state.worldView?.bodyHeading ?? 0;
+    const water = this.flyerWater;
+    const waterVisible = state.worldView ? water.update(chaseRate, {
+      overWater: Boolean(state.overWater), height: asNumber(state.heightAboveSurface), altitude: asNumber(state.altitude),
+      lat: state.worldView.lat, lon: state.worldView.lon, speed: groundSpeed * asNumber(state.travelScale, 1),
+      direction: asNumber(state.travelHeading, bodyHeading), submerged, dusk: Boolean(state.dusk),
+      splashCount: asNumber(state.splashCount), splash: asNumber(state.splash), detail: this.quality < 1 ? .5 : 1,
+    }) : false;
+    // The modeled city ground draws its water a little above the terrain.
+    if (suburbVisible) water.drop -= .18;
+    this.setDusk(Boolean(state.dusk));
     const directGroundWorld = suburbVisible && !firstPerson && this.suburbFill.fade >= 0.985;
     if (directGroundWorld) {
       // Keep sunlight & cast shadows world-locked to true geographic orientation as the player turns
       this.sunLight.position.copy(SUN_WORLD_POS).applyAxisAngle(UP, bodyHeading);
-      this.sunLight.castShadow = !this.isSoftwareGl;
+      this.frameSunShadow(112, 10, 310, -.0005, .045);
+      this.sunLight.target.position.set(0, 0, 0);
     } else {
-      this.sunLight.position.copy(SUN_DEFAULT_POS);
-      this.sunLight.castShadow = false;
+      // With no scenery to light, the whole shadow map goes to the flyer.
+      this.sunLight.target.position.copy(this.suit.body.position);
+      if (this.dusk) this.sunLight.position.copy(SUN_DUSK_POS).applyAxisAngle(UP, bodyHeading).add(this.sunLight.target.position);
+      else this.sunLight.position.copy(SUN_DEFAULT_POS).add(this.sunLight.target.position);
+      this.frameSunShadow(1.7, 1, 14, -.0004, .006);
     }
+    this.sunLight.castShadow = !this.isSoftwareGl;
 
     this.renderer.clear();
     if (!suburbVisible) {
@@ -1857,7 +1933,9 @@ export class AvatarEffects {
     if (!clonesVisible) {
       this.splatClones.unmountFromScene(this.scene);
     }
-    if ((suburbVisible || portalVisible || clonesVisible) && firstPerson) {
+    if (!waterVisible || firstPerson) water.unmountFromScene(this.scene);
+    else water.mountInChaseScene(this.scene, FOOT_LEVEL, bodyHeading);
+    if ((suburbVisible || portalVisible || clonesVisible || waterVisible) && firstPerson) {
       if (suburbVisible) {
         this.suburbFill.unmountFromScene(this.scene);
         this.suburbFill.renderFirstPerson(this.renderer, this.camera.aspect, state.worldView);
@@ -1867,6 +1945,7 @@ export class AvatarEffects {
         this.splatClones.unmountFromScene(this.scene);
         this.splatClones.renderFirstPerson(this.renderer, this.camera.aspect, state.worldView);
       }
+      if (waterVisible) water.renderFirstPerson(this.renderer, this.camera.aspect, state.worldView);
       this.renderer.clearDepth();
       this.renderer.render(this.scene, this.camera);
     } else if (suburbVisible && !directGroundWorld) {
@@ -1893,9 +1972,68 @@ export class AvatarEffects {
       }
       this.renderer.render(this.scene, this.camera);
     }
-    if (speedEffects && (uniforms.flow.value > .005 || this.shock > 0 || this.impact > 0 || uniforms.dust.value > 0)) {
+    if (speedEffects && (this.shock > 0 || this.mist > 0 || this.impact > 0 || uniforms.dust.value > 0)) {
       this.renderer.render(this.air.scene, this.effectCamera);
     }
+  }
+
+  /** Warm, dim light for scenes that take place at sunset. */
+  setDusk(dusk) {
+    if (dusk === Boolean(this.dusk)) return;
+    this.dusk = dusk;
+    this.sunLight.color.set(dusk ? 0xff9458 : 0xfff1d6);
+    this.sunLight.intensity = dusk ? 2.6 : 2.25;
+    this.skyFill.color.set(dusk ? 0x9a8fb8 : 0xcbe4ff);
+    this.skyFill.groundColor.set(dusk ? 0x2b2a36 : 0x4b5244);
+    this.skyFill.intensity = dusk ? .7 : .94;
+    this.rimLight.color.set(dusk ? 0xffa060 : 0x98d4ff);
+    this.scene.environmentIntensity = dusk ? .2 : .38;
+  }
+
+  frameSunShadow(reach, near, far, bias, normalBias) {
+    const { shadow } = this.sunLight;
+    if (shadow.camera.right === reach) return;
+    Object.assign(shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near, far });
+    shadow.camera.updateProjectionMatrix();
+    shadow.bias = bias;
+    shadow.normalBias = normalBias;
+  }
+
+  updateAir(dt, state, { flight, firstPerson, chaseVisible, speedEffects, speed, mach, verticalSpeed, groundSpeed, turnRate, atmosphere }) {
+    if (!speedEffects || !flight || (!firstPerson && !chaseVisible)) {
+      this.flyerAir.clear();
+      return;
+    }
+    const { body, chaseArms, legs } = this.suit;
+    this.airCenter.set(0, .15, 0).applyQuaternion(body.quaternion).add(body.position);
+    if (firstPerson) {
+      for (const emitter of this.emitters) emitter.set(0, -40, 0);
+    } else {
+      body.updateMatrixWorld(true);
+      this.emitters[0].set(0, -.32, 0).applyMatrix4(chaseArms[0].fore.matrixWorld);
+      this.emitters[1].set(0, -.32, 0).applyMatrix4(chaseArms[1].fore.matrixWorld);
+      this.emitters[2].set(0, -.06, 0).applyMatrix4(legs[0].foot.matrixWorld);
+      this.emitters[3].set(0, -.06, 0).applyMatrix4(legs[1].foot.matrixWorld);
+    }
+    this.flyerAir.update(dt, {
+      camera: this.camera, center: this.airCenter, emitters: this.emitters, firstPerson,
+      speed, mach, verticalSpeed, groundSpeed, turnRate, density: atmosphere,
+      heading: state.worldView?.bodyHeading ?? 0, accelerating: asNumber(state.acceleration) > 1,
+    });
+  }
+
+  // Air rushing past the flyer, compressed so cloth stays readable at Mach 3.
+  updateWind(dt, state, { flight, drop, chaseVisible, turnRate, verticalSpeed, groundSpeed, atmosphere }) {
+    const squash = speed => Math.sign(speed) * 30 * (1 - Math.exp(-Math.abs(speed) / 55));
+    const breeze = .5 + .35 * Math.sin(this.time * .7);
+    const aloft = flight || drop;
+    this.wind.set(
+      Math.sin(this.time * .9) * .5 - turnRate * (flight ? 3.2 : 0) + breeze * .3,
+      aloft ? -squash(verticalSpeed) : 0,
+      squash(groundSpeed) * (aloft ? 1 : .6) + breeze,
+    ).multiplyScalar(lerp(.25, 1, atmosphere));
+    const floor = FOOT_LEVEL - Math.max(0, asNumber(state.heightAboveSurface)) + .02;
+    this.pilot.blow(dt, this.time, this.wind, aloft ? 1 : .6, floor, chaseVisible && this.pilot.ready);
   }
 
   updateShadow(chaseVisible, surfaceDistance, crashing, progress) {
@@ -1909,7 +2047,7 @@ export class AvatarEffects {
     this.shadow.material.uniforms.opacity.value = .43 * (1 - ease(.12, 4.9, height));
   }
 
-  poseChase(dt, { flight, drop, jump, bank, pitch, speed, turbulence, travelPitch, verticalSpeed, turnRate, braking, boosting, liftInput, strideLength, runBlend, groundSpeed, forward, strafe }) {
+  poseChase(dt, { flight, drop, jump, bank, pitch, speed, mach, acceleration, turbulence, travelPitch, verticalSpeed, turnRate, braking, boosting, liftInput, strideLength, runBlend, groundSpeed, forward, strafe }) {
     if (!flight && !drop && !jump) {
       this.poseGround(dt, { bank, pitch, strideLength, runBlend, groundSpeed, forward, strafe });
       return;
@@ -2016,136 +2154,11 @@ export class AvatarEffects {
       return;
     }
 
-    // 3. Novice-to-Hero Flight: relaxed buoyant hover -> gliding bank cruise -> streamlined supersonic boost + heels-out air-brake
-    const sp = this.flightSprings.channels;
-    const pedal = this.flightSprings.pedalPhase;
-    const hover = 1 - ease(14, 96, speed);
-    const streak = ease(175, 430, speed) * (boosting ? 1 : .84);
-    const cruise = (1 - hover) * (1 - streak);
-    const launch = 1 - ease(.08, 1.25, this.flightAge);
-    const brake = clamp(sp.brakeLean.x, 0, 1);
-    const descend = clamp(-verticalSpeed / 40, -1, 1);
-    const buffet = (streak * .45 + (boosting ? .35 : 0)) * (Math.sin(t * 24) * .55 + Math.sin(t * 37 + 1.3) * .45);
-
-    // Subtle organic hover float & balance sway (never a stiff scarecrow or jerky loop)
-    const noviceSway = (hover * .55 + cruise * .22) * (
-      Math.sin(t * 1.85) * .54 + Math.sin(t * 3.7 + 1.4) * .26 + Math.sin(t * .95 + .4) * .20
-    );
-    const catchBalance = clamp(sp.rollSlip.x * .62 + noviceSway * .38 - bank * .34 - turnRate * .22, -.95, .95);
-    const flap = clamp(sp.armFlap.x, -.45, .85);
-
-    // Body attitude: buoyant upright hover -> smooth forward glide in cruise -> streamlined horizontal in boost -> heels-out flare when braking
-    const travelTilt = clamp(travelPitch, -1.05, 1.05);
-    const fastTilt = lerp(-1.14, -1.46, streak) + travelTilt * (.68 + streak * .24);
-    const hoverTilt = -.10 - descend * .14 + noviceSway * .07 - liftInput * .10;
-    const baseTilt = lerp(fastTilt, hoverTilt, hover);
-    const bodyTilt = baseTilt + launch * (.28 + Math.sin(pedal) * .06) + brake * .88 + sp.pitchKick.x * .18 - this.surge * .12;
-
-    const rate = 9.5 + streak * 4.5 + brake * 3;
-    const floatBob = hover * (Math.sin(t * 2.2) * .045 + Math.sin(t * 3.8 + 1.1) * .018) + sp.bob.x * .06;
-    body.position.x = damp(body.position.x, catchBalance * .09 + sp.rollSlip.x * .06, dt, rate);
-    body.position.y = damp(body.position.y, -.26 - lerp(.07, .01, hover) + floatBob - launch * .08 + brake * .05 - this.surge * .04, dt, rate);
-    body.position.z = damp(body.position.z, launch * .08 + brake * .15 - this.surge * .10, dt, rate);
-    body.rotation.x = damp(body.rotation.x, bodyTilt, dt, rate);
-    body.rotation.y = damp(body.rotation.y, -turnRate * .14 + sp.yawDrift.x * .22 + noviceSway * .14 + brake * .12, dt, rate);
-    body.rotation.z = damp(body.rotation.z, -bank * (.62 + cruise * .24 + streak * .18) + catchBalance * .20 + buffet * .035, dt, rate);
-
-    // Subtle organic spine counter-twist
-    torso.rotation.set(
-      damp(torso.rotation.x, -launch * .14 + brake * .22 - cruise * .08 + sp.pitchKick.x * .12, dt, rate),
-      damp(torso.rotation.y, bank * .18 + sp.yawDrift.x * -.18 + Math.sin(pedal) * (hover * .06 + launch * .14), dt, rate),
-      damp(torso.rotation.z, -catchBalance * .16 + bank * .10, dt, rate),
-    );
-
-    // Natural head gaze: looks smoothly ahead in flight, relaxed glance in hover
-    const hoverLookAround = hover * Math.sin(t * 1.1 + Math.cos(t * .48)) * .18;
-    const headPitch = lerp(.48 - travelTilt * .16, -.10 - pitch * .20 - launch * .16, hover) + brake * -.28;
-    head.rotation.x = damp(head.rotation.x, headPitch + buffet * .025, dt, 10);
-    head.rotation.y = damp(head.rotation.y, -bank * .28 - turnRate * .14 - catchBalance * .14 + hoverLookAround, dt, 10);
-    head.rotation.z = damp(head.rotation.z, -catchBalance * .12 + bank * .10, dt, 10);
-
-    for (let index = 0; index < 2; index++) {
-      const side = index === 0 ? -1 : 1;
-      const arm = chaseArms[index];
-      const leg = legs[index];
-
-      // Note on rig axes: arm.upper.rotation.x > 0 raises arm FORWARD (+1.57 horizontal forward, +2.85 overhead Superman fist);
-      // arm.upper.rotation.x < 0 trails arm gently BACK toward hips (anatomical limit ~ -0.55).
-      const floatDrift = Math.sin(t * (2.3 + index * .55) + index * 2.4) * (hover * .22 + launch * .28);
-      const wingSteer = (cruise * .45 + hover * .22) * (-bank * side * .42 - turnRate * side * .18);
-      const slipReact = catchBalance * side * .32 + flap * (.18 + index * .06);
-      const tread = Math.sin(pedal + index * Math.PI);
-
-      // Arm pitch:
-      // - Hover: relaxed low arms slightly forward & easy (NOT a T-pose!)
-      // - Cruise: swept smoothly back-and-down like a gliding flyer, subtle steering into turns
-      // - Supersonic Boost: classic left fist reaching cleanly FORWARD overhead (+2.82), right arm swept sleekly back along hip (-0.24)
-      const hoverArmX = .18 + (index === 0 ? .10 : -.04) + floatDrift + slipReact * .28 + Math.max(0, liftInput) * .20;
-      const cruiseArmX = (index === 0 ? .24 : -.26) + wingSteer * .42 - this.surge * .14;
-      const boostArmX = index === 0 ? 2.82 + buffet * .04 : -.26 - this.surge * .14 + buffet * .05;
-      const flyArmX = lerp(lerp(cruiseArmX, boostArmX, streak), hoverArmX, hover);
-      const armX = clamp(
-        flyArmX + launch * (.26 + tread * .18) + brake * (.78 + Math.sin(t * 10 + index * 2.5) * .16),
-        -.58, 2.95,
-      );
-
-      // Arm abduction (spread): relaxed & close in hover (0.28..0.40), natural aerodynamic angle in cruise, tucked tight in boost
-      const hoverSpread = .30 + Math.abs(floatDrift) * .14 + Math.max(0, slipReact) * .18 + Math.sin(t * (2.8 + index * .7)) * .05;
-      const cruiseSpread = .34 + Math.max(0, wingSteer) * .20 + Math.abs(bank) * .14;
-      const boostSpread = index === 0 ? .09 : .18 + Math.abs(bank) * .14;
-      const armSpread = clamp(
-        lerp(lerp(cruiseSpread, boostSpread, streak), hoverSpread, hover)
-        + launch * .16 + brake * .34 + Math.max(0, flap) * .14,
-        .07, .82,
-      );
-
-      // Arm inward/outward twist: zero twist on outstretched supersonic arm so elbow & hand stay anatomically true
-      const hoverArmY = -side * (.16 + floatDrift * .20);
-      const cruiseArmY = -side * .12;
-      const boostArmY = index === 0 ? side * .06 : -side * .10;
-      const armY = lerp(lerp(cruiseArmY, boostArmY, streak), hoverArmY, hover);
-
-      // Elbow flexion: relaxed soft bend in hover, sleek aerodynamic slight bend in cruise, near-straight on Superman lead arm
-      const hoverElbow = .58 + (index === 0 ? .14 : -.04) + floatDrift * .25;
-      const cruiseElbow = .42 + (index === 1 ? .14 : 0) + Math.abs(bank) * .16;
-      const boostElbow = index === 0 ? .12 : .34 + Math.abs(bank) * .14;
-      const elbow = clamp(
-        lerp(lerp(cruiseElbow, boostElbow, streak), hoverElbow, hover) + launch * .16 + brake * .18,
-        .08, 1.45,
-      );
-
-      // Legs: natural asymmetric floating stagger in hover (one knee tucked slightly higher, narrow stance — no wide A-frame!)
-      const hoverThigh = (index === 0 ? .28 : .06) + tread * (.14 + Math.abs(liftInput) * .14 + launch * .20) + descend * .12;
-      const cruiseThigh = (index === 0 ? .16 : -.04) + Math.sin(t * 2.4 + index * 2.2) * .06 - this.surge * .12;
-      const boostThigh = (index === 0 ? .02 : -.05) + buffet * .03;
-      const thighX = lerp(lerp(cruiseThigh, boostThigh, streak), hoverThigh, hover) + brake * (.72 + side * .10);
-
-      const hoverKnee = (index === 0 ? -.64 : -.28) - Math.max(0, tread) * (.22 + launch * .28);
-      const cruiseKnee = (index === 0 ? -.42 : -.20) + Math.sin(t * 2.8 + index * 2.5) * .06;
-      const boostKnee = (index === 0 ? -.16 : -.08) + buffet * .02;
-      const kneeX = clamp(
-        lerp(lerp(cruiseKnee, boostKnee, streak), hoverKnee, hover) - brake * .22,
-        -1.65, -.06,
-      );
-
-      // Keep legs naturally close together instead of wide rigid straddle
-      const legSpread = side * clamp(
-        lerp(lerp(.06, .035, streak), .068 + Math.abs(catchBalance) * .045, hover) + brake * .09,
-        .025, .20,
-      );
-
-      arm.upper.rotation.x = damp(arm.upper.rotation.x, armX, dt, rate);
-      arm.upper.rotation.y = damp(arm.upper.rotation.y, armY, dt, rate);
-      arm.upper.rotation.z = damp(arm.upper.rotation.z, side * armSpread, dt, rate);
-      arm.fore.rotation.x = damp(arm.fore.rotation.x, elbow, dt, rate);
-
-      leg.thigh.rotation.x = damp(leg.thigh.rotation.x, thighX, dt, rate);
-      leg.thigh.rotation.y = damp(leg.thigh.rotation.y, side * (.04 * hover), dt, rate);
-      leg.thigh.rotation.z = damp(leg.thigh.rotation.z, legSpread - bank * .08 * cruise, dt, rate);
-      leg.calf.rotation.x = damp(leg.calf.rotation.x, kneeX, dt, rate);
-      leg.foot.rotation.x = damp(leg.foot.rotation.x, lerp(-.36, -.22, hover) + brake * .42 + tread * .08 * hover, dt, rate);
-      leg.foot.rotation.z = damp(leg.foot.rotation.z, 0, dt, rate);
-    }
+    // 3. Flight: see flyer/flight-pose.js.
+    this.flightPose.update(dt, t, {
+      speed, travelPitch, verticalSpeed, acceleration, turnRate, bank, braking, boosting, liftInput, mach,
+      firstFlight: this.flightAge < .1,
+    });
   }
 
   poseGround(dt, { bank, pitch, strideLength, runBlend, groundSpeed, forward, strafe }) {
@@ -2446,6 +2459,8 @@ export class AvatarEffects {
     this.observer.disconnect();
     this.sound.dispose();
     this.air.dispose();
+    this.flyerAir.dispose();
+    this.flyerWater.dispose();
     this.suburbFill.dispose();
     this.splatClones.dispose();
     this.skyPortal.dispose();

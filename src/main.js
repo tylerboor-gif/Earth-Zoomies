@@ -10,6 +10,7 @@ import { DROP_HEIGHT, DropClouds, dropView } from './drop-visuals.js'
 import { BABYLON } from './wonders/babylon-layout.js'
 import { RHODES } from './wonders/rhodes-layout.js'
 import { GIZA } from './wonders/giza-layout.js'
+import { PHAROS } from './wonders/pharos-layout.js'
 
 globalThis.CESIUM_BASE_URL = new URL('./cesium/', document.baseURI).href
 
@@ -72,12 +73,14 @@ const movement = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft'
 const cardinal = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
 const featured = [
   'rockefeller-center', 'golden-gate', 'eiffel-tower', 'tokyo-station',
-  'big-ben', 'cloud-gate', 'colosseum', 'grand-canyon', BABYLON.id, RHODES.id, GIZA.id,
+  'big-ben', 'cloud-gate', 'colosseum', 'grand-canyon', BABYLON.id, RHODES.id, GIZA.id, PHAROS.id,
 ].map(id => PLACES.find(place => place.id === id)).filter(Boolean)
 const openingCities = [
   'rockefeller-center', 'golden-gate', 'tokyo-station', 'cloud-gate',
   'eiffel-tower', 'big-ben', 'colosseum', 'sagrada-familia', 'sydney-opera',
 ].map(id => PLACES.find(place => place.id === id)).filter(Boolean)
+// Chosen up front, so it can load behind the title screen.
+const openingCity = openingCities[Math.floor(Math.random() * openingCities.length)]
 const settings = loadSettings()
 const flight = new Flight()
 const clouds = new DropClouds(byId('drop-clouds'))
@@ -86,6 +89,7 @@ const hostedGoogleKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY || import.meta
 let world
 let effects
 let jumpPressed = false
+let pilotWarmed = false
 let dragging = false
 let lockPending = false
 let dragFallback = !(earth.requestPointerLock || earth.webkitRequestPointerLock)
@@ -234,7 +238,9 @@ function pause() {
       ? 'Enter Colossus of Rhodes <span class="arrow-icon" aria-hidden="true"></span>'
       : near === 'giza'
         ? 'Enter Great Pyramid of Giza <span class="arrow-icon" aria-hidden="true"></span>'
-        : 'Enter Hanging Gardens <span class="arrow-icon" aria-hidden="true"></span>'
+        : near === 'pharos'
+          ? 'Enter Lighthouse of Alexandria <span class="arrow-icon" aria-hidden="true"></span>'
+          : 'Enter Hanging Gardens <span class="arrow-icon" aria-hidden="true"></span>'
   }
   menu.showModal()
   byId('resume').focus()
@@ -261,7 +267,7 @@ function setDestination(place, notify = false) {
 
 async function dropAt(place, opening = false) {
   const sequence = ++dropSequence
-  const wonder = place.id === BABYLON.id || place.id === RHODES.id || place.id === GIZA.id
+  const wonder = place.id === BABYLON.id || place.id === RHODES.id || place.id === GIZA.id || place.id === PHAROS.id
   world.leaveWonder()
   const lat = place.spawnLatitude
   const lon = place.spawnLongitude
@@ -301,7 +307,7 @@ async function dropAt(place, opening = false) {
   try {
     const sampled = await Promise.race([
       world.prepareDrop(lat, lon),
-      new Promise(resolve => { timer = setTimeout(() => resolve(undefined), 1700) }),
+      new Promise(resolve => { timer = setTimeout(() => resolve(undefined), 3000) }),
     ])
     if (sequence === dropSequence) {
       const ground = Number.isFinite(sampled) ? sampled : world.getGround(lat, lon) ?? flight.ground
@@ -324,7 +330,9 @@ function announceWonderCrossing(crossing) {
         ? 'The Colossus of Rhodes could not load'
         : wonder === 'giza'
           ? 'The Great Pyramid of Giza could not load'
-          : 'The Hanging Gardens could not load',
+          : wonder === 'pharos'
+            ? 'The Lighthouse of Alexandria could not load'
+            : 'The Hanging Gardens could not load',
       4,
     )
     return
@@ -333,18 +341,22 @@ function announceWonderCrossing(crossing) {
   state.openingDrop = false
   state.cruiseSpeed = null
   lastMode = flight.mode
-  if (state.target?.id === BABYLON.id || state.target?.id === RHODES.id || state.target?.id === GIZA.id) setDestination(null)
+  if (state.target?.id === BABYLON.id || state.target?.id === RHODES.id || state.target?.id === GIZA.id || state.target?.id === PHAROS.id) setDestination(null)
   const message = action === 'entered'
     ? (wonder === 'rhodes'
       ? 'Colossus of Rhodes · Mandraki Harbor · W to fly · X to hover'
       : wonder === 'giza'
         ? 'Great Pyramid of Giza · Ancient Necropolis · W to fly · X to hover'
-        : 'Hanging Gardens of Babylon · W to fly · X to hover')
+        : wonder === 'pharos'
+          ? 'Lighthouse of Alexandria · Fly in the great door and up through the fire'
+          : 'Hanging Gardens of Babylon · W to fly · X to hover')
     : (wonder === 'rhodes'
       ? 'Back over Rhodes · Fly through the glowing harbor portal to re-enter'
       : wonder === 'giza'
         ? 'Back over Giza · Fly through the glowing desert portal to re-enter'
-        : 'Back above Babylon · Fly through the glowing golden portal to re-enter')
+        : wonder === 'pharos'
+          ? 'Back over Alexandria · Fly through the glowing harbor portal to re-enter'
+          : 'Back above Babylon · Fly through the glowing golden portal to re-enter')
   announce(message, 5.5)
   if (!preferredMotion.matches) {
     portalFade?.cancel()
@@ -498,7 +510,7 @@ play.addEventListener('click', () => {
   setScreen('playing')
   effects?.unlockAudio()
   lockLook()
-  void dropAt(openingCities[Math.floor(Math.random() * openingCities.length)], true)
+  void dropAt(openingCity, true)
 })
 byId('pause').addEventListener('click', pause)
 byId('resume').addEventListener('click', resume)
@@ -654,7 +666,8 @@ function updateHUD() {
   const scale = flight.travelTimeScale
   const travel = scale > 1.05 ? ` · ${Number(scale.toFixed(1))}× travel` : ''
   byId('mach').textContent = `Mach ${flight.mach.toFixed(2)}${travel}`
-  const crashLabel = flight.crashStyle === 'superhero'
+  const crashLabel = flight.impactKind === 'water' ? (flight.submerged > 0 ? 'Underwater' : 'Skipping')
+    : flight.crashStyle === 'superhero'
     ? (flight.crashPhase === 'recovering' ? 'Rising' : 'Superhero landing')
     : (flight.crashPhase === 'stunned' ? 'Crumpled' : flight.crashPhase === 'rebound' ? 'Ragdoll' : 'Recovering')
   const labels = { drop: 'Free fall', crash: crashLabel, ground: 'On foot', jump: 'Jumping', flight: 'In flight' }
@@ -662,7 +675,9 @@ function updateHUD() {
     ? 'Hypersonic'
     : flight.mode === 'flight' && flight.mach >= 1
       ? 'Supersonic'
-      : labels[flight.mode]
+      : flight.mode === 'flight' && flight.overWater && flight.speed < 12 && flight.altitude - flight.ground < 4
+        ? 'Hovering'
+        : labels[flight.mode]
   byId('flight-mode').textContent = mode
   const view = state.camera === 'first' ? 'First person' : 'Chase camera'
   byId('camera-mode').textContent = state.cruiseSpeed === null ? view : `${view} · Cruise hold`
@@ -689,11 +704,17 @@ function updateHUD() {
 
 function animate(now) {
   if (!world) return
-  const dt = Math.min(.4, Math.max(0, (now - (lastTick || now)) / 1000))
+  // A long stall slows time for a moment instead of throwing him across the map.
+  const dt = Math.min(.1, Math.max(0, (now - (lastTick || now)) / 1000))
   lastTick = now
   requestAnimationFrame(animate)
   if (state.screen === 'welcome') {
     if (!preferredMotion.matches) orbitTime += dt
+    world.rehearse(openingCity)
+    if (world.rehearsal.done && !pilotWarmed) {
+      pilotWarmed = true
+      void effects?.warmUp()
+    }
     world.orbit(orbitTime)
     return
   }
@@ -717,13 +738,15 @@ function animate(now) {
       brake, jump: pressed('Space'), jumpPressed, ascend: pressed('Space'), descend: pressed('KeyC'),
       cruiseSpeed: state.cruiseSpeed,
       landingStyle: settings['superhero-landing'] ? 'superhero' : 'ragdoll',
+      isWater: overWater,
     }, sampleLandingSurface, traceBuildings, resolveBuildingInterior)
     const crossing = world.advanceWonder(previous, flight)
     jumpPressed = false
     state.lookImpulse *= Math.exp(-dt * 5)
     const headingError = flight.heading - (flight.travelHeading ?? flight.heading)
     const turn = Math.atan2(Math.sin(headingError), Math.cos(headingError))
-    const bank = flight.mode === 'flight' ? turn * .56 + flight.sideSpeed / (20 + flight.speed) * .55
+    // Lean with the turn itself, so the horizon tips as soon as he starts to carve.
+    const bank = flight.mode === 'flight' ? turn * .34 + flight.turnRate * (.12 + .26 * Math.min(1, flight.speed / 160)) + strafeInput * .10
       : strafeInput * .10
     const bankTarget = Math.max(-.68, Math.min(.68, bank + state.lookImpulse))
     state.bank += (bankTarget - state.bank) * (1 - Math.exp(-dt * 6))
@@ -748,11 +771,11 @@ function animate(now) {
       announce(drop.name, 2.5)
     }
     if (flight.mode === 'flight' && lastMode !== 'flight' && lastMode !== 'crash'
-      && state.target?.id !== BABYLON.id && state.target?.id !== RHODES.id && state.target?.id !== GIZA.id) {
+      && state.target?.id !== BABYLON.id && state.target?.id !== RHODES.id && state.target?.id !== GIZA.id && state.target?.id !== PHAROS.id) {
       announce('Shift + W to boost · G to ragdoll · X to hover', 4)
     }
     if (lastBoom !== flight.boomCount) {
-      announce(flight.boomTier >= 2 ? 'Mach 3.2 · Second sonic boom · Hypersonic' : 'Mach 1 · Sound barrier crossed', 2.4)
+      announce(flight.boomTier >= 2 ? 'Mach 3.2 · Hypersonic' : 'Mach 1 · Sound barrier crossed', 2.4)
     }
     if (lastImpact !== flight.impactCount) {
       impact = flight.impact
@@ -762,13 +785,14 @@ function animate(now) {
       if (flight.mode === 'crash' && flight.crashStyle === 'superhero' && flight.impactKind !== 'wall') {
         announce(`Superhero landing · ${speed} ${unit}`, 2.6)
       } else {
-        const kind = flight.impactKind === 'wall' ? 'Wall splat' : flight.mode === 'crash' ? 'Ragdoll wipeout' : 'Hard landing'
+        const kind = flight.impactKind === 'water' ? (flight.submerged > 0 ? 'Cannonball' : 'Skipping stone') : flight.impactKind === 'wall' ? 'Wall splat' : flight.mode === 'crash' ? 'Ragdoll wipeout' : 'Hard landing'
         announce(`${kind} · ${speed} ${unit} · Suit wear ${number.format(flight.wear * 100)}%`, 3.2)
       }
     }
-    if (flight.crashPhase !== lastCrashPhase && flight.crashPhase === 'stunned' && flight.crashStyle !== 'superhero') {
+    if (flight.crashPhase !== lastCrashPhase && flight.crashPhase === 'stunned' && flight.crashStyle !== 'superhero' && (flight.impactKind !== 'water' || flight.ragdollBounces)) {
       const bounces = flight.ragdollBounces
-      announce(bounces > 0 ? `Crumpled after ${bounces} ${bounces === 1 ? 'bounce' : 'bounces'} · Shaking it off…` : 'Crumpled · Shaking it off…', 1.7)
+      if (flight.impactKind === 'water') announce(`${bounces} ${bounces === 1 ? 'skip' : 'skips'}, then under`, 2)
+      else announce(bounces > 0 ? `Crumpled after ${bounces} ${bounces === 1 ? 'bounce' : 'bounces'} · Shaking it off…` : 'Crumpled · Shaking it off…', 1.7)
     }
     if (crossing) announceWonderCrossing(crossing)
     lastImpact = flight.impactCount
@@ -805,11 +829,14 @@ function animate(now) {
       travelPitch: flight.travelPitch, verticalSpeed: flight.verticalSpeed, launchProgress: flight.launchProgress,
       turnRate: flight.turnRate, forwardSpeed: flight.forwardSpeed, sideSpeed: flight.sideSpeed,
       groundSpeed: flight.groundSpeed, heightAboveSurface: Math.max(0, flight.altitude - flight.ground),
+      overWater: flight.overWater, submerged: flight.submerged > 0, splash: flight.splash, splashCount: flight.splashCount,
+      travelHeading: flight.travelHeading, travelScale: flight.travelTimeScale,
       pilotView: world.pilotView,
       worldView: world.worldView,
       suburbTiles: world.getSuburbTiles(),
       googleActive: world.google.active,
       inRealm: Boolean(world.realm),
+      dusk: world.realmId === 'pharos',
       wonderPortalAltitudes: world.getWonderPortalAltitudes(flight),
       gardenWater: world.gardenWaterLevel(flight), running,
       boom: flight.boom, boomCount: flight.boomCount, boomTier: flight.boomTier,
@@ -824,9 +851,24 @@ function animate(now) {
   }
 }
 
+// The flight model asks about the same spot several times a frame.
+const waterProbe = { lat: NaN, lon: NaN, clock: -1, level: undefined }
+function waterLevel(lat, lon) {
+  if (Math.abs(lat - waterProbe.lat) > 4e-6 || Math.abs(lon - waterProbe.lon) > 4e-6 || waterProbe.clock !== lastTick) {
+    Object.assign(waterProbe, { lat, lon, clock: lastTick, level: flight.altitude - flight.ground < 400 ? world.waterLevel(lat, lon, flight.altitude) : undefined })
+  }
+  return waterProbe.level
+}
+
+function overWater(lat, lon) {
+  return waterLevel(lat, lon) !== undefined
+}
+
 function sampleLandingSurface(lat, lon) {
+  const water = waterLevel(lat, lon)
+  if (water !== undefined) return water
   const terrain = world.getGround(lat, lon)
-  const roof = world.getBuildingRoof?.(lat, lon)
+  const roof = world.getBuildingRoof?.(lat, lon, flight.altitude)
   return Number.isFinite(roof) ? Math.max(roof, terrain ?? -Infinity) : terrain
 }
 
