@@ -1467,7 +1467,7 @@ export class EarthWorld {
       const middle = flight.mode === 'crash' ? .35 : .95
       daylight.setPilot(Cartesian3.fromElements(-eye.x, -eye.y, middle - eye.z, eye), axis)
     }
-    picture.update({ level: this.rich, sun: this.sunward, frame: this.sunFrame, height: seen.height })
+    picture.update({ level: this.rich, sun: this.sunward, frame: this.sunFrame, height: seen.height, gloom: this.places?.gloom ?? 0 })
   }
 
   updateOutdoorScenery(flight, height) {

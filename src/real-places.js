@@ -758,6 +758,12 @@ export class RealPlaces {
     return Boolean(this.live.near?.view.ready && this.live.far?.view.ready)
   }
 
+  /** From 0 in the open to 1 deep in the woods. */
+  get gloom() {
+    const crowns = Math.max(0, ...[this.current?.view, this.live.near?.view].map(view => view?.show && view.treeLayer.canopy || 0))
+    return Math.max(0, Math.min(1, (crowns - .7) / 1.1))
+  }
+
   /** True while a prepared or live place is on screen, so the globe can match its light. */
   get visible() {
     return Boolean(this.current?.view?.show || this.live.near?.view.show || this.live.far?.view.show)
