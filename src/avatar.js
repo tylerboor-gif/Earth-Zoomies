@@ -6,9 +6,11 @@ import { SuburbFill } from './suburb-fill.js';
 import { WonderSkyPortals } from './wonders/wonder-sky-portal.js';
 import { FlyerWater } from './flyer/water.js';
 import { FlyerAir } from './flyer/air.js';
-import { hypersonicSurge, sonicBoom } from './flyer/boom-sound.js';
 import { createCape } from './flyer/cape.js';
 import { FlightPose } from './flyer/flight-pose.js';
+import { FlightSound } from './flyer/flight-sound.js';
+import { GroundPose, strideLength } from './flyer/ground-pose.js';
+import { findFloor, meetWall } from './flyer/splat-landing.js';
 import { dressFlyer, setShape } from './flyer/look.js';
 
 const TAU = Math.PI * 2;
@@ -22,6 +24,10 @@ const FOOT_LEVEL = -1.20;
 const UP = new THREE.Vector3(0, 1, 0);
 const SUN_WORLD_POS = new THREE.Vector3(-48, 86, 54);
 const SUN_DEFAULT_POS = new THREE.Vector3(-3, 5, 4);
+// The afternoon sun over the real Earth, east, up and south, as in SUNLIGHT of world.js.
+const SUN_EARTH_POS = new THREE.Vector3(-.769, .559, .310).multiplyScalar(7);
+const DAY_SUN = new THREE.Color(0xfff1d6);
+const EARTH_SUN = new THREE.Color('#ffe0b0');
 // Low sun over the sea to the west, as in the lighthouse scene.
 const SUN_DUSK_POS = new THREE.Vector3(-6.6, 1.9, -1.5);
 const lerp = THREE.MathUtils.lerp;
@@ -378,6 +384,20 @@ function armGeometry(mesh, side) {
   return geometry;
 }
 
+// Shadows come from the lighter triangles too. Both lists share one index
+// buffer, and the shadow pass reads only its own end of it.
+function castLightShadow(mesh, light) {
+  const { geometry } = mesh;
+  const full = geometry.index;
+  const joined = new full.array.constructor(full.count + light.count);
+  joined.set(full.array);
+  joined.set(light.array, full.count);
+  geometry.setIndex(new THREE.BufferAttribute(joined, 1));
+  geometry.setDrawRange(0, full.count);
+  mesh.onBeforeShadow = () => geometry.setDrawRange(full.count, light.count);
+  mesh.onAfterShadow = () => geometry.setDrawRange(0, full.count);
+}
+
 function loadPilot(scene, suit, renderer) {
   const group = new THREE.Group();
   const viewRig = new THREE.Group();
@@ -490,6 +510,7 @@ function loadPilot(scene, suit, renderer) {
         light.morphTargetsRelative = node.geometry.morphTargetsRelative;
         light.setIndex(index);
         lightShapes.set(node.geometry, light);
+        castLightShadow(node, index);
       });
     });
     dress = dressFlyer(skin, wear, renderer);
@@ -507,9 +528,11 @@ function loadPilot(scene, suit, renderer) {
     group,
     viewRig,
     get ready() { return Boolean(model); },
+    get capeTangle() { return cape?.tangle ?? 0; },
     cloneRagdoll() {
       if (!model || !restMap) return null;
       const copy = cloneSkin(model);
+      copy.getObjectByName('Flyer.wisps')?.removeFromParent();
       copy.traverse(node => {
         if (!node.isMesh) return;
         node.frustumCulled = false;
@@ -556,14 +579,14 @@ function loadPilot(scene, suit, renderer) {
       }
     },
     /** Move the cape and hair with the air. Wind is in scene space. */
-    blow(dt, time, wind, gust, floor, visible) {
+    blow(dt, time, wind, gust, floor, visible, afoot) {
       if (!cape) return;
       cape.mesh.visible = visible;
       if (!visible) {
         cape.forget();
         return;
       }
-      cape.update(dt, wind, gust, floor);
+      cape.update(dt, wind, gust, floor, afoot);
       nextBlink -= dt;
       if (nextBlink < -.16) nextBlink = 1.6 + Math.random() * 3.4;
       dress.shape('blink', nextBlink < 0 ? Math.sin(-nextBlink / .16 * Math.PI) : 0);
@@ -674,300 +697,6 @@ function makeAir() {
   return { scene, uniforms, dispose: () => { material.dispose(); geometry.dispose(); } };
 }
 
-function soundBuffer(audio, seconds, sample) {
-  const buffer = audio.createBuffer(1, Math.round(audio.sampleRate * seconds), audio.sampleRate);
-  const samples = buffer.getChannelData(0);
-  for (let index = 0; index < samples.length; index++) samples[index] = sample(index / audio.sampleRate);
-  return buffer;
-}
-
-function strikeEnvelope(time, rise, decay) {
-  return (1 - Math.exp(-Math.max(0, time) * rise)) * Math.exp(-Math.max(0, time) * decay);
-}
-
-function groundThud(audio) {
-  let rumble = 0;
-  let previousNoise = 0;
-  return soundBuffer(audio, .43, t => {
-    const noise = Math.random() * 2 - 1;
-    rumble = rumble * .89 + noise * .11;
-    const grit = noise - previousNoise;
-    previousNoise = noise;
-    const weight = Math.sin(t * TAU * (45 + 35 * Math.exp(-t * 25))) * strikeEnvelope(t, 550, 19) * .78;
-    const smack = (rumble * .85 + grit * .11) * strikeEnvelope(t, 1550, 44);
-    const scrape = (rumble * .7 + noise * .08) * strikeEnvelope(t - .045, 92, 26);
-    return Math.tanh((weight + smack + scrape) * 1.7) * (1 - ease(.35, .43, t));
-  });
-}
-
-function oof(audio) {
-  let phase = 0;
-  let previousNoise = 0;
-  const resonance = (frequency, center, width) => 1 / (1 + ((frequency - center) / width) ** 2);
-  return soundBuffer(audio, .34, t => {
-    // A pitch drop and moving vowel resonances make a short voiced exhale.
-    const frequency = 97 + 45 * Math.exp(-t * 9) + 11 * Math.sin(t * 41) * Math.exp(-t * 18);
-    phase += frequency * TAU / audio.sampleRate;
-    const vowelEnd = ease(.12, .24, t);
-    let voice = 0;
-    for (let number = 1; number <= 19; number++) {
-      const harmonic = number * frequency;
-      const mouth = resonance(harmonic, 367 + vowelEnd * 102, 95)
-        + .58 * resonance(harmonic, 860 + vowelEnd * 175, 134)
-        + .20 * resonance(harmonic, 2240, 230);
-      voice += Math.sin(phase * number + number * .24) * mouth / number ** .84;
-    }
-    const noise = Math.random() * 2 - 1;
-    const breath = (noise - previousNoise * .72) * strikeEnvelope(t - .137, 90, 19);
-    previousNoise = noise;
-    const vowel = voice * strikeEnvelope(t, 93, 6.4) * (1 - vowelEnd);
-    return Math.tanh(vowel * 2.6 + breath * .32) * (1 - ease(.28, .34, t));
-  });
-}
-
-function wilhelmScream(audio) {
-  let phase = 0;
-  let prevNoise = 0;
-  const resonance = (frequency, center, width) => 1 / (1 + ((frequency - center) / width) ** 2);
-  return soundBuffer(audio, 1.12, t => {
-    // Classic 3-stage Wilhelm scream pitch contour:
-    // sharp leap ("AAH!") -> strained high falsetto with frantic hitch -> dramatic plunging ("—AAUGH!")
-    let pitch;
-    if (t < 0.13) {
-      const u = t / 0.13;
-      pitch = 315 + 285 * (1 - (1 - u) * (1 - u));
-    } else if (t < 0.44) {
-      const u = (t - 0.13) / 0.31;
-      const hitch = -54 * Math.exp(-Math.pow((t - 0.25) / 0.032, 2));
-      pitch = 600 - 38 * u + hitch + Math.sin(t * TAU * 27) * 16;
-    } else {
-      const u = clamp((t - 0.44) / 0.62, 0, 1);
-      pitch = 562 * Math.exp(-u * 1.18) + 32 * Math.sin(t * TAU * 19) * (1 - u);
-    }
-    const tremor = 1 + Math.sin(t * TAU * 34) * 0.022;
-    const freq = Math.max(135, pitch * tremor);
-    phase += freq * TAU / audio.sampleRate;
-
-    // Vowel shifts from wide open panic "AA" -> strained "AE" -> falling "AW/UH"
-    const fallBlend = ease(0.42, 0.96, t);
-    const f1 = lerp(790, 510, fallBlend);
-    const f2 = lerp(1380, 910, fallBlend);
-    const f3 = lerp(2780, 2320, fallBlend);
-
-    let voice = 0;
-    for (let h = 1; h <= 16; h++) {
-      const harm = h * freq;
-      const formant = resonance(harm, f1, 130)
-        + 0.78 * resonance(harm, f2, 185)
-        + 0.42 * resonance(harm, f3, 290);
-      // Slight odd-harmonic grit for classic vintage film-mic scream clipping
-      const weight = (h % 2 === 1 ? 1.12 : 0.88) / Math.pow(h, 0.74);
-      voice += Math.sin(phase * h + h * 0.31) * formant * weight;
-    }
-
-    const n = Math.random() * 2 - 1;
-    const rasp = (n - prevNoise * 0.55) * (0.28 + 0.26 * ease(0.10, 0.65, t));
-    prevNoise = n;
-
-    const attack = 1 - Math.exp(-t * 68);
-    const tail = 1 - ease(0.84, 1.10, t);
-    const swell = 0.86 + 0.22 * Math.exp(-Math.pow((t - 0.34) / 0.16, 2));
-    const env = attack * tail * swell;
-    return Math.tanh((voice * 2.15 + rasp * 0.48) * env) * 0.78;
-  });
-}
-
-// A slap, then the hiss of falling water over a low gulp.
-function waterSplash(audio) {
-  let low = 0, body = 0;
-  return soundBuffer(audio, 1.9, t => {
-    const n = Math.random() * 2 - 1;
-    low += (n - low) * (0.10 + 0.55 * Math.exp(-t * 5));
-    body += (n - body) * 0.045;
-    const slap = n * Math.exp(-t * 46) * 0.8;
-    const rush = low * ease(0, 0.05, t) * Math.exp(-t * 2.7) * 1.25;
-    const patter = n * (Math.random() < 0.035 ? 1 : 0) * ease(0.22, 0.5, t) * Math.exp(-t * 2.1) * 0.55;
-    const gulp = Math.sin(TAU * (74 * t + 34 * Math.exp(-t * 9))) * Math.exp(-t * 8) * 0.75;
-    return Math.tanh((slap + rush + patter + gulp + body * 2.4 * Math.exp(-t * 5)) * 1.3) * (1 - ease(1.5, 1.9, t));
-  });
-}
-
-function splatPop(audio) {
-  let squelch = 0;
-  return soundBuffer(audio, 0.30, t => {
-    const n = Math.random() * 2 - 1;
-    squelch = squelch * 0.78 + n * 0.22;
-    const popFreq = 165 + 480 * Math.exp(-t * 36) + 210 * Math.exp(-Math.max(0, t - 0.045) * 42);
-    const bubble = Math.sin(t * TAU * popFreq) * strikeEnvelope(t, 420, 24);
-    const wet = squelch * (strikeEnvelope(t, 650, 32) + strikeEnvelope(t - 0.055, 520, 28) * 0.75);
-    return Math.tanh((bubble * 0.85 + wet * 1.45) * 1.55) * (1 - ease(0.24, 0.30, t));
-  });
-}
-
-class FlightSound {
-  volume = 0.52;
-  context = null;
-
-  async unlock() {
-    const Audio = globalThis.AudioContext ?? globalThis.webkitAudioContext;
-    if (!Audio) return;
-    try {
-      if (!this.context) {
-        this.context = new Audio();
-        const audio = this.context;
-        this.master = audio.createGain();
-        this.master.gain.value = this.volume;
-        this.master.connect(audio.destination);
-        const wind = audio.createBuffer(1, audio.sampleRate * 2, audio.sampleRate);
-        const samples = wind.getChannelData(0);
-        let brown = 0;
-        for (let index = 0; index < samples.length; index++) {
-          brown = brown * 0.962 + (Math.random() * 2 - 1) * 0.052;
-          samples[index] = brown * 1.85 + (Math.random() * 2 - 1) * 0.13;
-        }
-        this.source = audio.createBufferSource();
-        this.source.buffer = wind;
-        this.source.loop = true;
-        this.windFilter = audio.createBiquadFilter();
-        this.windFilter.type = 'lowpass';
-        this.windFilter.frequency.value = 320;
-        this.windGain = audio.createGain();
-        this.windGain.gain.value = 0;
-        this.source.connect(this.windFilter).connect(this.windGain).connect(this.master);
-        this.waterFilter = audio.createBiquadFilter();
-        this.waterFilter.type = 'bandpass';
-        this.waterFilter.frequency.value = 1370;
-        this.waterFilter.Q.value = .60;
-        this.waterGain = audio.createGain();
-        this.waterGain.gain.value = 0;
-        this.source.connect(this.waterFilter).connect(this.waterGain).connect(this.master);
-        this.source.start();
-      }
-      this.prepareBooms();
-      if (this.context.state === 'suspended') await this.context.resume();
-    } catch {
-      // The overlays still work with browser audio disabled.
-    }
-  }
-
-  update(flow, surge, altitudeFactor, muted, gardenWater = 0, machNorm = 0, supersonic = 0) {
-    if (!this.windGain) return;
-    const now = this.context.currentTime;
-    this.master.gain.setTargetAtTime(muted ? 0 : this.volume, now, .035);
-    // Past Mach 1 he leaves his own noise behind, so the roar turns low and close.
-    const hushed = now < (this.hush ?? 0);
-    const tone = (190 + flow * 2650 + surge * 1350 + machNorm * 900) * lerp(1, .36, supersonic);
-    this.windFilter.frequency.setTargetAtTime(tone, now, .10);
-    this.windGain.gain.setTargetAtTime(hushed ? 0 : (flow * .34 + surge * .18 + machNorm * .10) * altitudeFactor, now, hushed ? .018 : .12);
-    this.waterGain.gain.setTargetAtTime(gardenWater * (1 - flow * .6), now, .32);
-  }
-
-  play(buffer, amplitude, offset = 0, rate = 1) {
-    const audio = this.context;
-    const source = audio.createBufferSource();
-    source.buffer = buffer;
-    source.playbackRate.value = rate;
-    const gain = audio.createGain();
-    gain.gain.value = amplitude;
-    source.connect(gain).connect(this.master);
-    source.onended = () => { source.disconnect(); gain.disconnect(); };
-    source.start(audio.currentTime + offset);
-  }
-
-  prepareBooms() {
-    if (this.boomBuffer) return;
-    const { context } = this;
-    const store = samples => {
-      const buffer = context.createBuffer(1, samples.length, context.sampleRate);
-      buffer.copyToChannel(samples, 0);
-      return buffer;
-    };
-    this.boomBuffer = store(sonicBoom(context.sampleRate));
-    this.surgeBuffer = store(hypersonicSurge(context.sampleRate));
-  }
-
-  boom(strength, tier = 1) {
-    if (this.context?.state !== 'running' || this.volume <= 0) return;
-    this.prepareBooms();
-    if (tier >= 2) {
-      this.play(this.surgeBuffer, Math.min(1, strength * .9));
-      return;
-    }
-    // The wind drops away for a heartbeat, then the crack lands.
-    this.hush = this.context.currentTime + .34;
-    this.play(this.boomBuffer, Math.min(1.1, strength * 1.1), .07);
-  }
-
-  hit(strength, tumble) {
-    if (this.context?.state !== 'running' || this.volume <= 0) return;
-    this.thudBuffer ??= groundThud(this.context);
-    this.play(this.thudBuffer, .26 + strength * .64, 0, 1.12 - strength * .22);
-    if (tumble) {
-      this.play(this.thudBuffer, strength * .34, .18, 1.12);
-      this.play(this.thudBuffer, strength * .2, .36, 1.35);
-    }
-    if (tumble || strength >= .56) {
-      this.oofBuffer ??= oof(this.context);
-      this.play(this.oofBuffer, .76 + strength * .22, .045, .99 - strength * .045);
-    }
-  }
-
-  bounceHit(strength) {
-    if (this.context?.state !== 'running' || this.volume <= 0) return;
-    this.thudBuffer ??= groundThud(this.context);
-    const pitch = .95 + Math.random() * .38;
-    this.play(this.thudBuffer, .24 + strength * .46, 0, pitch);
-    if (strength > .25) {
-      this.oofBuffer ??= oof(this.context);
-      this.play(this.oofBuffer, .45 + strength * .35, .02, .92 + Math.random() * .26);
-    }
-  }
-
-  heroSlam(strength) {
-    if (this.context?.state !== 'running' || this.volume <= 0) return;
-    this.thudBuffer ??= groundThud(this.context);
-    this.play(this.thudBuffer, .55 + strength * .45, 0, .68);
-    this.boom(.55 + strength * .45);
-  }
-
-  wilhelm(strength = 1) {
-    if (this.context?.state !== 'running' || this.volume <= 0) return false;
-    this.wilhelmBuffer ??= wilhelmScream(this.context);
-    const pitch = 0.96 + Math.random() * 0.08;
-    this.play(this.wilhelmBuffer, clamp(0.62 * strength, 0.25, 0.88), 0, pitch);
-    return true;
-  }
-
-  splatMultiply(strength = 1) {
-    if (this.context?.state !== 'running' || this.volume <= 0) return;
-    this.splatBuffer ??= splatPop(this.context);
-    this.oofBuffer ??= oof(this.context);
-    this.play(this.splatBuffer, 0.56 + strength * 0.30, 0, 0.94 + Math.random() * 0.14);
-    this.play(this.splatBuffer, 0.38 + strength * 0.20, 0.06, 1.18 + Math.random() * 0.18);
-    // Comedic staggered chorus of mini-oofs as the 7 clones explode outward
-    for (let i = 0; i < 4; i++) {
-      this.play(this.oofBuffer, 0.26 + strength * 0.16, 0.04 + i * 0.065 + Math.random() * 0.03, 0.84 + Math.random() * 0.42);
-    }
-  }
-
-  splash(strength) {
-    if (this.context?.state !== 'running' || this.volume <= 0) return;
-    this.splashBuffer ??= waterSplash(this.context);
-    this.play(this.splashBuffer, .16 + strength * .84, 0, (1.42 - strength * .62) * (.95 + Math.random() * .1));
-  }
-
-  cloneThud(strength = 0.4) {
-    if (this.context?.state !== 'running' || this.volume <= 0) return;
-    this.thudBuffer ??= groundThud(this.context);
-    this.play(this.thudBuffer, clamp(0.14 + strength * 0.24, 0.08, 0.42), 0, 1.05 + Math.random() * 0.45);
-  }
-
-  dispose() {
-    this.source?.stop();
-    this.context?.close().catch(() => {});
-  }
-}
-
 function createRagdoll() {
   const joints = {
     bodyX: { a: 0, v: 0, min: -24, max: 24, k: 0, d: 1.9 },
@@ -1054,6 +783,9 @@ function createRagdoll() {
       }
     }
     if (settling) {
+      // Whole turns left over from the tumble would otherwise unwind in a blur.
+      joints.bodyX.a -= TAU * Math.round((joints.bodyX.a - settleTilt) / TAU);
+      joints.bodyZ.a -= TAU * Math.round((joints.bodyZ.a - settleRoll) / TAU);
       joints.bodyX.a = damp(joints.bodyX.a, settleTilt, sub, 5.5);
       joints.bodyZ.a = damp(joints.bodyZ.a, settleRoll, sub, 5.5);
       joints.bodyY.v *= Math.exp(-sub * 7);
@@ -1147,7 +879,7 @@ function createSplatClones(pilot, sound) {
     slot.bone.quaternion.copy(rig.flip).multiply(tempQuat).multiply(rig.inverseFlip).multiply(slot.rest);
   }
 
-  function burst(count, { strength = 0.85, worldView = null, heightAboveSurface = 0, onWater = null } = {}) {
+  function burst(count, { strength = 0.85, worldView = null, heightAboveSurface = 0, onWater = null, sampleFloor = null, traceWalls = null } = {}) {
     const lat = worldView?.lat ?? 0;
     const lon = worldView?.lon ?? 0;
     const alt = worldView?.altitude ?? 0;
@@ -1205,6 +937,9 @@ function createSplatClones(pilot, sound) {
         settled: false,
         side,
         sprawlSpin: (Math.random() - 0.5) * 2.2,
+        sampleFloor: onWater ? null : sampleFloor,
+        traceWalls: onWater ? null : traceWalls,
+        floorCheck: i * .07,
         onWater, // called with a strength and a place each time this one hits the water
       });
     }
@@ -1235,11 +970,16 @@ function createSplatClones(pilot, sound) {
         if (c.age > CLONE_LIFETIME) c.dying = true;
         if (c.dying) c.deathAge += stepDt;
 
+        const fromEast = c.east;
+        const fromNorth = c.north;
+        const fromUp = c.up;
         if (!c.settled) {
           c.vUp += GRAVITY * stepDt;
           c.east += c.vEast * stepDt;
           c.north += c.vNorth * stepDt;
           c.up += c.vUp * stepDt;
+          meetWall(c, fromEast, fromNorth, fromUp);
+          findFloor(c);
           // Mild air drag
           const drag = Math.exp(-stepDt * 0.35);
           c.vEast *= drag;
@@ -1272,6 +1012,15 @@ function createSplatClones(pilot, sound) {
           c.vNorth *= slide;
           c.east += c.vEast * stepDt;
           c.north += c.vNorth * stepDt;
+          meetWall(c, fromEast, fromNorth, fromUp);
+          // Slid off a roof, or the ground under him has only now loaded.
+          c.floorCheck -= stepDt;
+          if (c.floorCheck <= 0) {
+            c.floorCheck = Math.hypot(c.vEast, c.vNorth) > .3 ? .05 : .5;
+            findFloor(c);
+            if (c.up > .6) c.settled = false;
+            else c.up = c.onWater ? c.up : .22;
+          }
         }
 
         const airborne = !c.settled && c.up > 0.32;
@@ -1496,6 +1245,7 @@ export class AvatarEffects {
     this.suit = makeSuit();
     this.air = makeAir();
     this.flightPose = new FlightPose(this.suit);
+    this.groundPose = new GroundPose(this.suit, FOOT_LEVEL);
     this.sound = new FlightSound();
     this.camera = new THREE.PerspectiveCamera(38, 1, 0.06, 3400);
     this.effectCamera = new THREE.Camera();
@@ -1569,9 +1319,8 @@ export class AvatarEffects {
     this.gait = 0;
     this.walkWeight = 0;
     this.flightAge = 0;
-    this.ankleTarget = new THREE.Vector3();
+    this.wasAloft = false;
     this.wind = new THREE.Vector3();
-    this.inverseBody = new THREE.Quaternion();
     this.shock = 0;
     this.mist = 0;
     this.impact = 0;
@@ -1581,12 +1330,14 @@ export class AvatarEffects {
     this.previousImpact = 0;
     this.previousWear = null;
     this.supersonic = false;
+    this.sunShare = 1;
     this.lastBoom = false;
     this.lastBoomCount = 0;
     this.boomTier = 1;
     this.wasCrashing = false;
     this.wasDropping = false;
     this.lastSplash = 0;
+    this.lastScuff = 0;
     this.pendingWilhelm = false;
     this.lastWilhelmTime = -10;
     this.crashSide = 1;
@@ -1608,6 +1359,8 @@ export class AvatarEffects {
       this.width = width;
       this.height = height;
       this.pixelRatio = ratio;
+      // A new size wipes the picture.
+      this.stale = true;
       this.renderer.setPixelRatio(ratio);
       this.renderer.setSize(width, height, false);
       this.camera.aspect = width / height;
@@ -1642,16 +1395,21 @@ export class AvatarEffects {
     this.sound.volume = clamp(asNumber(value, 0.52), 0, 1);
   }
 
-  /** Prepare the pilot's shaders, and his water's, ahead of the first drop. */
+  /** Prepare the pilot's shaders, and his water's, ahead of the first drop, and every sound he makes. */
   warmUp() {
     this.scene.add(this.flyerWater.root);
     const ready = this.renderer.compileAsync(this.scene, this.camera).catch(() => {});
     this.flyerWater.unmountFromScene(this.scene);
-    return ready;
+    return Promise.all([ready, this.sound.prepare()]);
   }
 
   unlockAudio() {
     return this.sound.unlock();
+  }
+
+  /** Fades to silence at once. A hidden tab draws no more frames, so nothing else would do it. */
+  muteAudio() {
+    this.sound.mute();
   }
 
   update(dt, state = {}) {
@@ -1679,15 +1437,14 @@ export class AvatarEffects {
     const jump = mode === 'jump' || mode === 'airborne';
     const running = mode === 'run' || Boolean(state.running);
     const moving = !flight && !drop && !jump && !crashing && (state.moving ?? (groundSpeed > .18 || mode === 'walk' || mode === 'run'));
-    const runBlend = moving && running ? ease(2.3, 7.5, groundSpeed) : 0;
-    const strideLength = lerp(1.18, 2.3, runBlend);
     const altitude = asNumber(state.altitude);
     const atmosphere = clamp(Math.exp(-Math.max(0, altitude - 8000) / 24500), 0, 1);
     const audibleAtmosphere = altitude < 36000 ? atmosphere : atmosphere * clamp((45000 - altitude) / 9000, 0, 1);
     const flow = 1 - Math.exp(-Math.max(0, speed - 13) / 205);
     this.canvas.style.display = visible ? 'block' : 'none';
+    this.stale = false;
     if (!visible || !this.width) {
-      this.sound.update(0, 0, 0, true);
+      this.sound.mute();
       this.previousSpeed = null;
       this.wasCrashing = false;
       return;
@@ -1696,7 +1453,7 @@ export class AvatarEffects {
     if (!paused) {
       this.time += dt;
       this.walkWeight = damp(this.walkWeight, moving ? ease(.01, 1.5, groundSpeed) : 0, dt, 13);
-      if (moving) this.gait = (this.gait + dt * groundSpeed / strideLength * TAU) % TAU;
+      if (moving) this.gait = (this.gait + dt * groundSpeed / strideLength(groundSpeed) * TAU) % TAU;
       this.flightAge = flight ? this.flightAge + dt : 0;
       this.jumpAge = jump ? this.jumpAge + dt : 0;
       this.shock = Math.max(0, this.shock - dt * 1.9);
@@ -1770,6 +1527,8 @@ export class AvatarEffects {
             strength: Math.max(0.6, crashStrength),
             worldView: state.worldView,
             heightAboveSurface: surfaceHeight,
+            sampleFloor: state.sampleFloor,
+            traceWalls: state.traceBuildings,
             onWater: wet ? (strength, x, z) => this.flyerWater.splash(strength, x, z) : null,
           });
           this.sound.splatMultiply(Math.max(0.55, crashStrength));
@@ -1794,6 +1553,12 @@ export class AvatarEffects {
       if (!crashing) this.lastRagdollBounces = 0;
       if (asNumber(state.splashCount) > this.lastSplash) this.sound.splash(clamp(asNumber(state.splash), 0, 1));
       this.lastSplash = asNumber(state.splashCount);
+      if (asNumber(state.scuffCount) > this.lastScuff) {
+        this.impact = Math.max(this.impact, .42);
+        this.impactAge = 0;
+        this.sound.step(1.6);
+      }
+      this.lastScuff = asNumber(state.scuffCount);
       this.wasCrashing = crashing;
       this.previousImpact = impact;
       this.previousWear = wear;
@@ -1801,7 +1566,12 @@ export class AvatarEffects {
     const machNorm = flight ? clamp((mach - 0.55) / 5.4, 0, 1) : 0;
     const hypersonic = flight ? ease(2.2, 4.4, mach) : 0;
     const windSurge = this.surge + turbulence * (.18 + .1 * Math.sin(this.time * 14));
-    this.sound.update(crashing ? 0 : flow, windSurge, audibleAtmosphere, paused, Math.max(asNumber(state.gardenWater), this.flyerWater.loudness), crashing ? 0 : machNorm, flight ? ease(.99, 1.12, mach) : 0);
+    if (paused) this.sound.mute();
+    else this.sound.update({
+      flow: crashing ? 0 : flow, surge: windSurge, air: audibleAtmosphere, aloft: flight || drop,
+      water: Math.max(asNumber(state.gardenWater), this.flyerWater.loudness), submerged: Boolean(state.submerged),
+      machNorm: crashing ? 0 : machNorm, supersonic: flight ? ease(.99, 1.12, mach) : 0,
+    });
     this.suit.updateWear(wear);
     this.suit.flutter(this.time, flow * atmosphere);
     const { chaseDraw, firstPersonDraw } = this.suit;
@@ -1822,12 +1592,14 @@ export class AvatarEffects {
       this.camera.updateProjectionMatrix();
     }
     this.camera.up.copy(UP);
-    if (!flight || firstPerson) {
+    const afoot = !flight && !drop && !jump && !crashing;
+    if (!afoot || firstPerson) this.groundPose.end();
+    if ((!flight && !afoot) || firstPerson) {
       this.suit.extra.relax(chaseRate);
       if (drop) this.suit.extra.alarm = damp(this.suit.extra.alarm, 1, chaseRate, 20);
       else if (crashing) this.suit.extra.strain = damp(this.suit.extra.strain, 1, chaseRate, 20);
-      this.flightPose.end();
     }
+    if (!flight || firstPerson) this.flightPose.end();
     const braking = Boolean(state.braking);
     const liftInput = clamp(asNumber(state.liftInput), -1, 1);
     if (firstPerson) {
@@ -1855,16 +1627,24 @@ export class AvatarEffects {
         } else {
           this.poseCrash(crashProgress, crashStrength, state.crashPhase);
         }
+      } else if (afoot) {
+        const heading = asNumber(state.worldView?.bodyHeading);
+        const step = this.groundPose.update(chaseRate, this.time, {
+          speed: groundSpeed, heading, travel: asNumber(state.travelHeading, heading), pitch,
+          impact: this.impact * .75, wall: this.wallContact, landing: this.wasAloft,
+        });
+        if (step) this.sound.step(step);
       } else {
         this.poseChase(chaseRate, {
           flight, drop, jump, moving, bank, pitch, speed, mach, acceleration: asNumber(state.acceleration), turbulence, travelPitch, verticalSpeed, turnRate,
           braking, boosting: Boolean(state.boosting), liftInput,
-          strideLength, runBlend, groundSpeed, forward: asNumber(state.forwardSpeed, groundSpeed), strafe: asNumber(state.sideSpeed),
+          strafe: asNumber(state.sideSpeed), height: asNumber(state.heightAboveSurface, Infinity),
         });
       }
       if (this.pilot.ready) this.pilot.update(wear);
       else chaseDraw.update();
     }
+    this.wasAloft = flight || drop || jump;
     this.updateWind(chaseRate, state, { flight, drop, chaseVisible, turnRate, verticalSpeed, groundSpeed, atmosphere });
     this.camera.lookAt(this.target);
     if (firstPerson) this.camera.rotation.z += jolt * .31 + gustJolt * .47;
@@ -1921,10 +1701,19 @@ export class AvatarEffects {
       // With no scenery to light, the whole shadow map goes to the flyer.
       this.sunLight.target.position.copy(this.suit.body.position);
       if (this.dusk) this.sunLight.position.copy(SUN_DUSK_POS).applyAxisAngle(UP, bodyHeading).add(this.sunLight.target.position);
-      else this.sunLight.position.copy(SUN_DEFAULT_POS).add(this.sunLight.target.position);
+      else if (state.inRealm) this.sunLight.position.copy(SUN_DEFAULT_POS).add(this.sunLight.target.position);
+      else this.sunLight.position.copy(SUN_EARTH_POS).applyAxisAngle(UP, bodyHeading).add(this.sunLight.target.position);
       this.frameSunShadow(1.7, 1, 14, -.0004, .006);
     }
     this.sunLight.castShadow = !this.isSoftwareGl;
+    if (!this.dusk) {
+      // Behind a building he loses the sun, as the street around him does.
+      const target = state.inRealm ? 1 : asNumber(state.sunShare, 1);
+      this.sunShare += (target - this.sunShare) * (1 - Math.exp(-dt * 9));
+      this.sunLight.intensity = (state.inRealm ? 2.25 : 2.7) * (.06 + .94 * this.sunShare);
+      this.sunLight.color.copy(state.inRealm ? DAY_SUN : EARTH_SUN);
+      this.rimLight.intensity = .62 * (.45 + .55 * this.sunShare);
+    }
 
     this.renderer.clear();
     if (!suburbVisible) {
@@ -2027,13 +1816,26 @@ export class AvatarEffects {
     const squash = speed => Math.sign(speed) * 30 * (1 - Math.exp(-Math.abs(speed) / 55));
     const breeze = .5 + .35 * Math.sin(this.time * .7);
     const aloft = flight || drop;
+    let updraft = aloft ? -squash(verticalSpeed) : 0;
+    // Sinking upright, the cape should billow behind him, not flip over his head:
+    // more than about 2 m/s of rising air would lift the cloth's whole weight.
+    if (flight && updraft > 1.2) {
+      const { x, z } = this.suit.body.quaternion;
+      const upright = ease(.35, .8, 1 - 2 * (x * x + z * z));
+      updraft = lerp(updraft, 1.2 + (updraft - 1.2) * .03, upright);
+    }
+    // The air meets him along his path, whichever way he faces.
+    const facing = asNumber(state.worldView?.bodyHeading);
+    const drift = drop ? 0 : asNumber(state.travelHeading, facing) - facing;
+    const rush = squash(groundSpeed) * (aloft ? 1 : .6);
+    const along = rush * Math.cos(drift);
     this.wind.set(
-      Math.sin(this.time * .9) * .5 - turnRate * (flight ? 3.2 : 0) + breeze * .3,
-      aloft ? -squash(verticalSpeed) : 0,
-      squash(groundSpeed) * (aloft ? 1 : .6) + breeze,
+      -rush * Math.sin(drift) + Math.sin(this.time * .9) * .5 - turnRate * (flight ? 3.2 : 0) + breeze * .3,
+      updraft,
+      (aloft ? Math.max(-2, along) : along) + breeze,
     ).multiplyScalar(lerp(.25, 1, atmosphere));
     const floor = FOOT_LEVEL - Math.max(0, asNumber(state.heightAboveSurface)) + .02;
-    this.pilot.blow(dt, this.time, this.wind, aloft ? 1 : .6, floor, chaseVisible && this.pilot.ready);
+    this.pilot.blow(dt, this.time, this.wind, aloft ? 1 : .6, floor, chaseVisible && this.pilot.ready, state.mode === 'ground');
   }
 
   updateShadow(chaseVisible, surfaceDistance, crashing, progress) {
@@ -2047,11 +1849,7 @@ export class AvatarEffects {
     this.shadow.material.uniforms.opacity.value = .43 * (1 - ease(.12, 4.9, height));
   }
 
-  poseChase(dt, { flight, drop, jump, bank, pitch, speed, mach, acceleration, turbulence, travelPitch, verticalSpeed, turnRate, braking, boosting, liftInput, strideLength, runBlend, groundSpeed, forward, strafe }) {
-    if (!flight && !drop && !jump) {
-      this.poseGround(dt, { bank, pitch, strideLength, runBlend, groundSpeed, forward, strafe });
-      return;
-    }
+  poseChase(dt, { flight, drop, jump, bank, pitch, speed, mach, acceleration, turbulence, travelPitch, verticalSpeed, turnRate, braking, boosting, liftInput, strafe, height }) {
     const { body, torso, head, chaseArms, legs } = this.suit;
     const t = this.time;
 
@@ -2157,138 +1955,8 @@ export class AvatarEffects {
     // 3. Flight: see flyer/flight-pose.js.
     this.flightPose.update(dt, t, {
       speed, travelPitch, verticalSpeed, acceleration, turnRate, bank, braking, boosting, liftInput, mach,
-      firstFlight: this.flightAge < .1,
+      firstFlight: this.flightAge < .1, height,
     });
-  }
-
-  poseGround(dt, { bank, pitch, strideLength, runBlend, groundSpeed, forward, strafe }) {
-    const { body, torso, head, chaseArms, legs } = this.suit;
-    const gait = this.gait;
-    const weight = this.walkWeight;
-    const idle = 1 - weight;
-    const breath = Math.sin(this.time * 1.85) * idle;
-    const sway = Math.sin(this.time * .72) * idle;
-    const lookAround = (Math.sin(this.time * .58) * .18 + Math.sin(this.time * .27 + 1.4) * .11) * idle;
-
-    // Realistic stance duty cycle (~62% walk, ~44% run)
-    const stance = lerp(.62, .44, runBlend);
-    const front = clamp(forward / Math.max(.1, groundSpeed), -1, 1);
-    const sideMotion = clamp(strafe / Math.max(.1, groundSpeed), -1, 1);
-    const bracing = this.impact * (this.wallContact ? 1.18 : .75);
-
-    // Double-frequency vertical center-of-mass bob: smooth rise at mid-stance, gentle cushion at heel-strike
-    const doubleStep = -Math.cos(gait * 2);
-    const walkBob = doubleStep * lerp(.036, .078, runBlend) * weight;
-    const lateralShift = Math.sin(gait) * lerp(.044, .032, runBlend) * weight;
-    const pelvicTwist = Math.cos(gait) * lerp(.11, .16, runBlend) * weight * front;
-    const pelvicList = Math.sin(gait) * lerp(.058, .082, runBlend) * weight;
-
-    const bodyRate = 14;
-    body.position.x = damp(body.position.x, (.020 + sway * .018) * idle + lateralShift, dt, bodyRate);
-    body.position.y = damp(body.position.y, -.29 + breath * .007 - weight * lerp(.042, .088, runBlend) + walkBob - bracing * .17, dt, 16);
-    body.position.z = damp(body.position.z, -this.surge * .025 + Math.sin(gait * 2) * .012 * weight * front, dt, bodyRate);
-    body.rotation.x = damp(body.rotation.x, weight * front * lerp(-.055, -.22, runBlend) + bracing * (this.wallContact ? .41 : -.35), dt, bodyRate);
-    body.rotation.y = damp(body.rotation.y, -sideMotion * weight * .24 + pelvicTwist + sway * .05, dt, bodyRate);
-    body.rotation.z = damp(body.rotation.z, -pelvicList - bank * .14 - sideMotion * weight * .08 + sway * .024, dt, bodyRate);
-
-    // Counter-rotating upper spine absorbs pelvic twist & adds organic shoulder roll
-    torso.rotation.set(
-      damp(torso.rotation.x, bracing * -.14 + breath * .024 + weight * lerp(.02, .08, runBlend) * front, dt, bodyRate),
-      damp(torso.rotation.y, -pelvicTwist * 1.85 - sway * .045, dt, bodyRate),
-      damp(torso.rotation.z, pelvicList * 1.15 - sway * .028, dt, bodyRate),
-    );
-    // Stabilized head counters subtle bob/sway so gaze tracks smoothly ahead
-    head.rotation.x = damp(head.rotation.x, -pitch * .15 + bracing * .30 + breath * .022 - walkBob * .55, dt, 11);
-    head.rotation.y = damp(head.rotation.y, bank * -.26 + pelvicTwist * .55 + lookAround, dt, 11);
-    head.rotation.z = damp(head.rotation.z, -pelvicList * .45 + sway * .025, dt, 11);
-    this.inverseBody.copy(body.quaternion).invert();
-
-    const legRate = weight > .08 ? 24 : 13;
-    for (let index = 0; index < 2; index++) {
-      const side = index === 0 ? -1 : 1;
-      const arm = chaseArms[index];
-      const leg = legs[index];
-      const phase = (gait / TAU + index * .5) % 1;
-      const inStance = phase < stance;
-      const stanceFrac = inStance ? phase / stance : 0;
-      const swing = inStance ? 0 : clamp((phase - stance) / (1 - stance), 0, 1);
-
-      // Smoothly eased forward/backward foot trajectory matching actual ground speed during stance
-      const swingEase = swing * swing * (3 - 2 * swing);
-      const halfSpan = strideLength * stance * .5;
-      const travel = (inStance
-        ? lerp(halfSpan, -halfSpan, stanceFrac)
-        : lerp(-halfSpan, halfSpan, swingEase)) * weight;
-
-      // Natural asymmetric swing arc: quick toe clearance off push-off, gentle descent into heel-strike
-      const arc = Math.sin(swing * Math.PI);
-      const liftShape = (arc ** 1.35) * (1 + .22 * Math.sin(swing * TAU));
-      const stepHeight = inStance
-        ? -Math.sin(stanceFrac * Math.PI) * .012 * weight
-        : Math.max(0, liftShape) * lerp(.145, .36, runBlend) * weight;
-
-      const idleFootZ = (index === 0 ? -.045 : .035) * idle;
-      const footWidth = lerp(.126, .106, weight * (1 - Math.abs(sideMotion))) + .012 * idle;
-      const ankle = this.ankleTarget.set(
-        side * footWidth + sideMotion * travel,
-        FOOT_LEVEL + .062 + stepHeight,
-        -front * travel + idleFootZ,
-      );
-      ankle.sub(body.position).applyQuaternion(this.inverseBody);
-      ankle.x -= side * .102;
-      ankle.y += .004;
-      ankle.z -= .010;
-
-      // Soft-knee-cushion 2-bone IK prevents rigid mechanical knee-lock popping at full extension
-      const a = .445;
-      const b = .408;
-      const maxReach = a + b - .014;
-      const rawLen = ankle.length();
-      const softLen = rawLen > maxReach - .055
-        ? (maxReach - .055) + Math.tanh((rawLen - (maxReach - .055)) / .055) * .055
-        : rawLen;
-      const length = clamp(softLen, .22, maxReach);
-      const knee = Math.acos(clamp((length ** 2 - a ** 2 - b ** 2) / (2 * a * b), -1, 1));
-      const hip = Math.atan2(-ankle.z, Math.hypot(ankle.x, ankle.y)) + Math.acos(clamp((a ** 2 + length ** 2 - b ** 2) / (2 * a * length), -1, 1));
-      const hipRoll = Math.atan2(ankle.x, -ankle.y);
-
-      leg.thigh.rotation.x = damp(leg.thigh.rotation.x, hip, dt, legRate);
-      leg.thigh.rotation.y = damp(leg.thigh.rotation.y, side * (.04 * idle - .025 * weight), dt, legRate);
-      leg.thigh.rotation.z = damp(leg.thigh.rotation.z, hipRoll, dt, legRate);
-      leg.calf.rotation.x = damp(leg.calf.rotation.x, -knee, dt, legRate);
-
-      // Authentic heel-strike -> flat-foot -> push-off toe roll -> swing dorsiflexion
-      let footPitch;
-      if (inStance) {
-        const heelContact = (1 - ease(0, .18, stanceFrac)) * -.24;
-        const toeOff = ease(.68, 1, stanceFrac) * .36;
-        footPitch = heelContact + toeOff;
-      } else {
-        // Plantarflexed push-off release smoothly curling into dorsiflexed heel prep
-        footPitch = lerp(.34, -.22, swingEase) + Math.sin(swing * Math.PI) * .10;
-      }
-      const targetFootX = footPitch * weight * front - body.rotation.x - hip + knee;
-      const targetFootZ = -body.rotation.z - hipRoll;
-      leg.foot.rotation.x = damp(leg.foot.rotation.x, targetFootX, dt, legRate);
-      leg.foot.rotation.z = damp(leg.foot.rotation.z, targetFootZ, dt, legRate);
-
-      // Natural phase-lagged arm counter-swing with dynamic elbow flexion (bends forward, relaxes back)
-      const armPhase = phase * TAU - .24;
-      const armSwing = -Math.cos(armPhase) * weight * front;
-      const forwardBoost = Math.max(0, armSwing);
-      const idleArmDrift = (Math.sin(this.time * 1.35 + index * 1.9) * .032 + breath * .02) * idle;
-      const targetArmX = armSwing * lerp(.42, .88, runBlend) + bracing * 1.03 + .055 + idleArmDrift;
-      const targetArmY = side * (bracing * -.26 + .05 * idle - forwardBoost * lerp(.14, .26, runBlend));
-      const targetArmZ = side * (.115 + breath * .016 + weight * lerp(.035, .09, runBlend) + bracing * .34);
-      const targetElbow = .24 + (index === 0 ? .05 : 0) * idle
-        + weight * (lerp(.12, .88, runBlend) + forwardBoost * lerp(.36, .46, runBlend))
-        + bracing * .29;
-
-      arm.upper.rotation.x = damp(arm.upper.rotation.x, targetArmX, dt, 15);
-      arm.upper.rotation.y = damp(arm.upper.rotation.y, targetArmY, dt, 15);
-      arm.upper.rotation.z = damp(arm.upper.rotation.z, targetArmZ, dt, 15);
-      arm.fore.rotation.x = damp(arm.fore.rotation.x, clamp(targetElbow, .08, 1.82), dt, 15);
-    }
   }
 
   poseRagdollCrash(dt, progress, strength, phase, heightAboveSurface) {
@@ -2310,9 +1978,9 @@ export class AvatarEffects {
 
     body.position.set(this.ragdoll.offsetX * ragdollWeight, y, 0);
     body.rotation.set(
-      lerp(rise > .05 ? wrapAngle(j.bodyX.a) : j.bodyX.a, 0, rise) + plant * .46,
-      lerp(rise > .05 ? wrapAngle(j.bodyY.a) : j.bodyY.a, 0, rise),
-      lerp(rise > .05 ? wrapAngle(j.bodyZ.a) : j.bodyZ.a, 0, rise) - this.crashSide * plant * .24,
+      lerp(wrapAngle(j.bodyX.a), 0, rise) + plant * .46,
+      lerp(wrapAngle(j.bodyY.a), 0, rise),
+      lerp(wrapAngle(j.bodyZ.a), 0, rise) - this.crashSide * plant * .24,
     );
     torso.rotation.set(
       j.torsoX.a * ragdollWeight - plant * .26,

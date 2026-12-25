@@ -3,6 +3,9 @@ import { BABYLON } from './babylon-layout.js'
 import { RHODES } from './rhodes-layout.js'
 import { GIZA } from './giza-layout.js'
 import { PHAROS } from './pharos-layout.js'
+import { OLYMPIA } from './olympia-layout.js'
+import { MAUSOLEUM } from './mausoleum-layout.js'
+import { ARTEMIS } from './artemis-layout.js'
 
 const METERS_PER_DEG_LAT = 111_195
 const EARTH_DIAMETER = 12_742_000
@@ -19,6 +22,9 @@ function createPortalDiscMaterial(style, sharedTime) {
   const isRhodes = style === 'rhodes'
   const isGiza = style === 'giza'
   const isPharos = style === 'pharos'
+  const isOlympia = style === 'olympia'
+  const isMausoleum = style === 'mausoleum'
+  const isArtemis = style === 'artemis'
   const uniforms = {
     uTime: sharedTime,
     uOpacity: { value: 1 },
@@ -49,6 +55,92 @@ function createPortalDiscMaterial(style, sharedTime) {
       mirage = mix(mirage, vec3(0.68, 0.44, 0.18), statue * 0.92);
       mirage += vec3(1.0, 0.76, 0.22) * flame * 1.4;
       vec3 energy = mix(vec3(0.22, 0.78, 1.0), vec3(1.0, 0.82, 0.34), irid);
+    `
+    : isArtemis
+      ? `
+      // A pale spring sky, green hills, and the white temple with its double in still water, framed in blossom
+      float line = -0.20, down = step(p.y, line), h = abs(p.y - line);
+      vec2 at2 = vec2(p.x + down * (0.012 * sin(p.y * 70.0 + uTime * 2.2) + 0.006 * sin(p.y * 151.0 - uTime * 3.0)), h);
+      float q = abs(at2.x);
+      vec3 mirage = mix(vec3(1.02, 0.90, 0.82), vec3(0.36, 0.58, 0.86), smoothstep(0.0, 0.85, h));
+      mirage += vec3(0.24, 0.20, 0.15) * smoothstep(0.45, 0.9, sin(at2.x * 3.1 + h * 9.0 + 0.6) * 0.5 + 0.5) * smoothstep(0.2, 0.6, h);
+      float hill = step(h, 0.13 + 0.05 * sin(at2.x * 3.4 + 0.8) + 0.02 * sin(at2.x * 9.0));
+      mirage = mix(mirage, mix(vec3(0.46, 0.60, 0.40), vec3(0.62, 0.70, 0.62), h * 5.0), hill);
+      float stair = step(h, 0.075) * step(q, 0.66 - floor(h / 0.0125) * 0.013);
+      float hall = step(0.075, h) * step(h, 0.41) * step(q, 0.565);
+      float shaft = abs(fract(at2.x / 0.142 + 0.5) - 0.5), swell_ = 0.20 + 0.06 * (step(h, 0.10) + step(0.385, h));
+      float column = hall * step(shaft, swell_);
+      float beam = step(0.41, h) * step(h, 0.475) * step(q, 0.60);
+      float gable = step(0.475, h) * step(h, 0.475 + 0.215 * (1.0 - q / 0.62)), field = step(0.49, h) * step(h, 0.475 + 0.215 * (1.0 - q / 0.55));
+      float window = step(0.505, h) * step(h, 0.585) * step(q, 0.05) + step(0.505, h) * step(h, 0.545) * step(abs(q - 0.19), 0.02);
+      vec3 marble = mix(vec3(0.80, 0.74, 0.70), vec3(1.10, 1.02, 0.90), smoothstep(-0.5, 0.5, at2.x)) * (1.0 - 0.28 * smoothstep(0.05, 0.24, shaft) * hall);
+      mirage = mix(mirage, vec3(0.42, 0.36, 0.34), hall);
+      mirage = mix(mirage, marble, max(max(stair, column), max(beam, gable)));
+      mirage = mix(mirage, vec3(0.16, 0.32, 0.62), field); mirage = mix(mirage, vec3(1.15, 0.92, 0.62), min(window, 1.0));
+      mirage = mix(mirage, vec3(1.0, 0.76, 0.30), step(length(vec2(at2.x, (h - 0.71) * 0.9)), 0.034));
+      mirage = mix(mirage, mirage * vec3(0.52, 0.62, 0.66) + vec3(0.02, 0.05, 0.07), down);
+      // blossom hangs in from above
+      vec2 bloom = p * 13.0; float cell = fract(sin(dot(floor(bloom), vec2(12.9, 78.2))) * 43758.5);
+      float bough = smoothstep(0.62, 0.86, length(p * vec2(0.95, 1.0)) + 0.10 * sin(p.x * 9.0) - 0.25 * step(p.y, 0.1)) * step(0.0, p.y);
+      mirage = mix(mirage, mix(vec3(1.05, 0.74, 0.80), vec3(1.10, 0.96, 0.96), cell), bough * smoothstep(0.52, 0.30, length(fract(bloom) - 0.5 + 0.2 * (cell - 0.5))));
+      vec3 energy = mix(vec3(1.0, 0.72, 0.82), vec3(0.68, 0.90, 0.60), irid);
+    `
+    : isMausoleum
+      ? `
+      // Midnight blue, a full moon, and the white tomb above a dark harbor, with lamps behind its columns
+      float grad = clamp(p.y * 0.5 + 0.5, 0.0, 1.0);
+      vec3 mirage = mix(vec3(0.16, 0.22, 0.40), vec3(0.02, 0.04, 0.13), smoothstep(0.30, 0.90, grad));
+      vec2 grid = p * 17.0, cell = floor(grid); float seed = fract(sin(dot(cell, vec2(12.99, 78.23))) * 43758.5);
+      mirage += vec3(0.85, 0.92, 1.0) * step(0.72, seed) * exp(-dot(fract(grid) - 0.5, fract(grid) - 0.5) * 60.0) * (0.6 + 0.4 * sin(uTime * 2.0 + seed * 60.0));
+      vec2 m = p - vec2(0.50, 0.46); float moonD = length(m);
+      mirage += vec3(0.42, 0.52, 0.74) * exp(-moonD * 5.0) * 0.7;
+      mirage = mix(mirage, vec3(1.25, 1.22, 1.10) - 0.22 * step(0.2, sin(m.x * 60.0) * sin(m.y * 52.0 + 1.0)), 1.0 - smoothstep(0.105, 0.118, moonD));
+      float hill = step(p.y, -0.24 + 0.05 * sin(p.x * 4.0 + 1.0) + 0.02 * sin(p.x * 11.0));
+      mirage = mix(mirage, vec3(0.055, 0.075, 0.12), hill);
+      mirage += vec3(1.0, 0.58, 0.22) * hill * step(0.80, fract(sin(dot(floor(p * vec2(24.0, 34.0)), vec2(41.3, 17.7))) * 9731.7)) * exp(-dot(fract(p * vec2(24.0, 34.0)) - 0.5, fract(p * vec2(24.0, 34.0)) - 0.5) * 22.0);
+      float sea = step(p.y + 0.01 * sin(p.x * 18.0 + uTime * 1.6), -0.56);
+      mirage = mix(mirage, vec3(0.02, 0.05, 0.11) + vec3(0.55, 0.62, 0.75) * pow(0.5 + 0.5 * sin(p.x * 34.0 + p.y * 70.0 + uTime * 2.4), 6.0) * exp(-pow((p.x - 0.42) * 3.4, 2.0)), sea);
+      float q = abs(p.x);
+      float tier = step(-0.44, p.y) * step(p.y, -0.10) * step(q, 0.46 - floor((p.y + 0.44) / 0.1133) * 0.045);
+      float within = step(-0.10, p.y) * step(p.y, 0.18) * step(q, 0.32);
+      float shaft = abs(fract(p.x / 0.0775 + 0.5) - 0.5);
+      float column = within * step(shaft, 0.21);
+      float beam = step(0.18, p.y) * step(p.y, 0.25) * step(q, 0.345);
+      float steps = step(0.25, p.y) * step(p.y, 0.49) * step(q, 0.33 - floor((p.y - 0.25) / 0.02) * 0.0225);
+      float car = step(0.49, p.y) * step(p.y, 0.545) * step(q, 0.045) + step(0.545, p.y) * step(p.y, 0.585) * step(abs(q - 0.022), 0.012);
+      vec3 marble = mix(vec3(0.34, 0.40, 0.56), vec3(0.94, 0.96, 1.0), smoothstep(-0.36, 0.30, p.x));
+      mirage = mix(mirage, vec3(1.0, 0.56, 0.20) * (0.85 + 0.12 * sin(uTime * 5.0 + p.x * 20.0)), within);
+      mirage = mix(mirage, marble * (0.94 + 0.06 * step(0.5, fract(p.y * 50.0))), max(max(tier, beam), max(max(steps, column), min(car, 1.0))));
+      mirage = mix(mirage, vec3(0.10, 0.20, 0.44), step(0.20, p.y) * step(p.y, 0.23) * step(q, 0.34));
+      float gate = step(-0.44, p.y) * step(length(vec2(p.x, max(p.y + 0.355, 0.0))), 0.055);
+      mirage = mix(mirage, vec3(1.3, 0.70, 0.26), gate);
+      vec3 energy = mix(vec3(0.62, 0.76, 1.0), vec3(1.0, 0.70, 0.36), irid);
+    `
+    : isOlympia
+      ? `
+      // A clearing storm, a rainbow, and the white temple with the golden god alight within it
+      float grad = clamp(p.y * 0.5 + 0.5, 0.0, 1.0);
+      vec3 mirage = mix(vec3(0.96, 0.62, 0.38), vec3(0.20, 0.25, 0.38), smoothstep(0.30, 0.66, grad));
+      mirage *= 0.88 + 0.12 * sin(p.x * 5.0 + p.y * 9.0 + sin(p.y * 6.0 + uTime * 0.2) * 2.0);
+      float bow = (length(p - vec2(0.0, -0.36)) - 0.80) / 0.075;
+      mirage += 0.42 * exp(-pow(vec3(bow - 0.75, bow, bow + 0.75) * 1.7, vec3(2.0))) * step(-0.36, p.y);
+      float grass = step(p.y, -0.36 + 0.012 * sin(p.x * 9.0));
+      mirage = mix(mirage, vec3(0.16, 0.24, 0.10) + 0.05 * sin(p.x * 40.0 + p.y * 90.0), grass);
+      float q = abs(p.x);
+      float base = step(-0.42, p.y) * step(p.y, -0.34) * step(q, 0.60 - floor((p.y + 0.42) / 0.027) * 0.02);
+      float beam = step(0.10, p.y) * step(p.y, 0.22) * step(q, 0.57);
+      float gable = step(0.22, p.y) * step(p.y, 0.42 - q * 0.33);
+      float within = step(-0.34, p.y) * step(p.y, 0.10) * step(q, 0.53);
+      float shaft = abs(fract((p.x + 0.53) / 0.196 + 0.13) - 0.13);
+      float column = within * step(min(shaft, 1.0 - shaft), 0.13);
+      vec3 marble = mix(vec3(0.62, 0.56, 0.55), vec3(1.0, 0.90, 0.74), smoothstep(-0.5, 0.5, p.x));
+      mirage = mix(mirage, vec3(0.10, 0.07, 0.06), within);
+      float god = exp(-pow(length((p - vec2(0.0, -0.13)) * vec2(1.5, 0.75)) * 6.2, 2.0));
+      mirage += vec3(1.5, 0.86, 0.28) * god * (1.1 + 0.12 * sin(uTime * 3.0));
+      mirage = mix(mirage, marble, max(max(base, beam), max(gable, column)));
+      mirage = mix(mirage, vec3(0.12, 0.22, 0.46), gable * step(p.y, 0.385 - q * 0.33) * step(0.245, p.y) * 0.85);
+      mirage += vec3(1.3, 0.85, 0.3) * exp(-dot(p - vec2(0.0, 0.46), p - vec2(0.0, 0.46)) * 900.0);
+      vec3 energy = mix(vec3(1.0, 0.80, 0.38), vec3(0.55, 0.75, 1.0), irid);
     `
     : isPharos
       ? `
@@ -168,8 +260,8 @@ function createPortalDiscMaterial(style, sharedTime) {
 }
 
 function createBeamMaterial(style, sharedTime) {
-  const primaryHex = style === 'rhodes' ? '#38c8ff' : style === 'giza' ? '#ffcf54' : style === 'pharos' ? '#ff8f4a' : '#3ee6d2'
-  const accentHex = style === 'rhodes' ? '#ffd166' : style === 'giza' ? '#24b4cc' : style === 'pharos' ? '#7a6cff' : '#ffbf47'
+  const primaryHex = style === 'rhodes' ? '#38c8ff' : style === 'giza' ? '#ffcf54' : style === 'pharos' ? '#ff8f4a' : style === 'olympia' ? '#ffd98a' : style === 'mausoleum' ? '#b8d0ff' : style === 'artemis' ? '#ffc4d4' : '#3ee6d2'
+  const accentHex = style === 'rhodes' ? '#ffd166' : style === 'giza' ? '#24b4cc' : style === 'pharos' ? '#7a6cff' : style === 'olympia' ? '#7fb4ff' : style === 'mausoleum' ? '#ffb45e' : style === 'artemis' ? '#a6e08c' : '#ffbf47'
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime: sharedTime,
@@ -260,6 +352,7 @@ function buildPortalAssembly(config, style, sharedTime) {
   const lowHeightOffset = (config.lowGateHeight ?? 26) - config.gateHeight
   const lowHolder = new THREE.Group()
   lowHolder.position.y = lowHeightOffset
+  if (config.lowEast) { lowHolder.position.x = config.lowEast; lowHolder.rotation.y = Math.PI / 2 }
   holder.add(lowHolder)
 
   const lowDiscGeo = new THREE.PlaneGeometry(lowRadiusX * 2.3, lowRadiusY * 2.3)
@@ -288,7 +381,7 @@ function buildPortalAssembly(config, style, sharedTime) {
   const haloGeo = new THREE.TorusGeometry(30, 0.85, 8, 48)
   haloGeo.rotateX(Math.PI / 2)
   const halo = new THREE.Mesh(haloGeo, ringMat)
-  halo.position.y = -config.gateHeight + 2.5
+  halo.position.set(config.lowEast ?? 0, -config.gateHeight + 2.5, 0)
   halo.frustumCulled = false
   holder.add(halo)
 
@@ -322,6 +415,9 @@ export class WonderSkyPortals {
       rhodes: buildPortalAssembly(RHODES, 'rhodes', this.sharedTime),
       giza: buildPortalAssembly(GIZA, 'giza', this.sharedTime),
       pharos: buildPortalAssembly(PHAROS, 'pharos', this.sharedTime),
+      olympia: buildPortalAssembly(OLYMPIA, 'olympia', this.sharedTime),
+      mausoleum: buildPortalAssembly(MAUSOLEUM, 'mausoleum', this.sharedTime),
+      artemis: buildPortalAssembly(ARTEMIS, 'artemis', this.sharedTime),
     }
     for (const portal of Object.values(this.portals)) {
       this.root.add(portal.holder)

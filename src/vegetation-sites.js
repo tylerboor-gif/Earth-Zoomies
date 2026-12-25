@@ -2,7 +2,7 @@ import { classifyRings } from '@mapbox/vector-tile'
 
 // Where trees can stand among mapped woods, parks and roads.
 const CIRCUMFERENCE = 40075016.69
-const ROAD_RADIUS = { motorway: 10, trunk: 8, primary: 7, secondary: 6, tertiary: 5.5, minor: 4.5, service: 2.3, track: 1.8, path: 1.35 }
+export const ROAD_RADIUS = { motorway: 10, trunk: 8, primary: 7, secondary: 6, tertiary: 5.5, minor: 4.5, service: 2.3, track: 1.8, path: 1.35 }
 
 function noise(x, y) {
   let value = Math.imul(x, 1597334677) ^ Math.imul(y, 3812015801)

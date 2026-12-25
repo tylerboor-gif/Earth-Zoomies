@@ -6,7 +6,7 @@ import { BRIDGES, CAUSEWAY, COURT, MOLE, QUAY, pharosTerrain } from './pharos-la
 // A winter sea off Alexandria: long swell from the north-west that breaks on the island's rocks,
 // calmer water inside the harbor, and reflections of the real sky, the fire, the beam and the city.
 
-const MAP = { x: -760, z: -360, w: 1600, d: 1100 }, WAKES = 8
+const WAKES = 8
 const smooth = (v, a, b) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t) }
 
 // direction, wavelength, height, steepness
@@ -18,6 +18,8 @@ const WAVE_GLSL = WAVES.map(([x, z, length, height, steep], i) => {
 }).join('\n')
 const SWELL = `void swell(vec2 p, float t, float grow, out vec3 move, out vec2 slope, out float crest) { move = vec3(0.); slope = vec2(0.); crest = 0.; ${WAVE_GLSL} }`
 
+const FAR = new THREE.Vector3(0, -1e5, 0), UP = new THREE.Vector3(0, 1, 0)
+
 /** Height of the swell under a hull, for ships to ride. */
 export function swellHeight(x, z, t) {
   const calm = 1 - .8 * smooth(z, 10, 150)
@@ -26,20 +28,32 @@ export function swellHeight(x, z, t) {
   return y * calm * .85
 }
 
-/** Red: ground height near the shore. Green: how open the water is to the swell. */
-function shoreMap(low) {
-  const w = low ? 400 : 800, h = low ? 275 : 550, data = new Uint8Array(w * h * 4)
+/** Alexandria's shore: the ground, the built edges, and how open each patch of water is to the swell. */
+function pharosShore() {
   const away = (x, z, cx, cz, hx, hz) => { const a = Math.abs(x - cx) - hx, b = Math.abs(z - cz) - hz; return Math.hypot(Math.max(a, 0), Math.max(b, 0)) + Math.min(0, Math.max(a, b)) }
   const mx = MOLE.bx - MOLE.ax, mz = MOLE.bz - MOLE.az, ml = Math.hypot(mx, mz)
+  return {
+    map: { x: -760, z: -360, w: 1600, d: 1100 }, terrain: pharosTerrain,
+    height(x, z) {
+      let d = Math.min(away(x, z, 0, 0, COURT.half, COURT.half), away(x, z, (QUAY.left + QUAY.right) / 2, (QUAY.back + QUAY.front) / 2, (QUAY.right - QUAY.left) / 2, 15))
+      if (!BRIDGES.some(([a, b]) => z > a && z < b)) d = Math.min(d, away(x, z, CAUSEWAY.x, (CAUSEWAY.from + CAUSEWAY.to) / 2, CAUSEWAY.half, (CAUSEWAY.to - CAUSEWAY.from) / 2))
+      const u = Math.max(0, Math.min(1, ((x - MOLE.ax) * mx + (z - MOLE.az) * mz) / ml ** 2))
+      d = Math.min(d, Math.hypot(x - MOLE.ax - mx * u, z - MOLE.az - mz * u) - MOLE.half)
+      return Math.max(pharosTerrain(x, z), 1 - d * .75)
+    },
+    open: (x, z) => 1 - .8 * smooth(z, 10, 150) * (1 - .8 * smooth(x, 300, 620) * (1 - smooth(z, 150, 260))),
+    // lamps of the waterfront, mirrored in the harbor: facade plane, its ends and its height
+    front: { z: 478, left: -250, right: 430, top: 34, from: -40, to: 470 },
+  }
+}
+
+/** Red: ground height near the shore. Green: how open the water is to the swell. */
+function shoreMap(low, { map: MAP, height, open }) {
+  const w = low ? 400 : 800, h = low ? 275 : 550, data = new Uint8Array(w * h * 4)
   for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
     const x = MAP.x + (i + .5) / w * MAP.w, z = MAP.z + (j + .5) / h * MAP.d
-    let d = Math.min(away(x, z, 0, 0, COURT.half, COURT.half), away(x, z, (QUAY.left + QUAY.right) / 2, (QUAY.back + QUAY.front) / 2, (QUAY.right - QUAY.left) / 2, 15))
-    if (!BRIDGES.some(([a, b]) => z > a && z < b)) d = Math.min(d, away(x, z, CAUSEWAY.x, (CAUSEWAY.from + CAUSEWAY.to) / 2, CAUSEWAY.half, (CAUSEWAY.to - CAUSEWAY.from) / 2))
-    const u = Math.max(0, Math.min(1, ((x - MOLE.ax) * mx + (z - MOLE.az) * mz) / ml ** 2))
-    d = Math.min(d, Math.hypot(x - MOLE.ax - mx * u, z - MOLE.az - mz * u) - MOLE.half)
-    const y = Math.max(pharosTerrain(x, z), 1 - d * .75)
-    const open = 1 - .8 * smooth(z, 10, 150) * (1 - .8 * smooth(x, 300, 620) * (1 - smooth(z, 150, 260)))
-    data.set([Math.max(0, Math.min(255, (y + 12) / 18 * 255)), open * 255, 0, 255], (j * w + i) * 4)
+    const y = height(x, z)
+    data.set([Math.max(0, Math.min(255, (y + 12) / 18 * 255)), open(x, z) * 255, 0, 255], (j * w + i) * 4)
   }
   const t = new THREE.DataTexture(data, w, h); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true
   return t
@@ -57,8 +71,12 @@ function seaGeometry(low) {
   return g
 }
 
-export function createPharosSea({ low, sky, sun, fire, beam }) {
-  const shore = shoreMap(low), s = sky.uniforms
+/**
+ * site: { map, terrain, height, open, front } describes another harbor in place of Alexandria's.
+ * depth: brightness of the water's own colour. glint: strength of the light path under the sun or moon.
+ */
+export function createPharosSea({ low, sky, sun, fire = FAR, beam = UP, site = pharosShore(), depth = 1, glint = 1 }) {
+  const shore = shoreMap(low, site), { map: MAP, front } = site, north = front.z < front.from, num = v => v.toFixed(1), s = sky.uniforms
   const uniforms = {
     uClock: { value: 0 }, uShore: { value: shore }, uMap: { value: new THREE.Vector4(MAP.x, MAP.z, 1 / MAP.w, 1 / MAP.d) }, uCentre: { value: new THREE.Vector2() },
     uSun: s.uSun, uPhoto: s.uPhoto, uHasPhoto: s.uHasPhoto, uTurn: s.uTurn, uLift: s.uLift, uGain: s.uGain, uZenith: s.uZenith, uHorizon: s.uHorizon, uGlow: s.uGlow,
@@ -110,7 +128,7 @@ export function createPharosSea({ low, sky, sun, fire, beam }) {
           rise = rise < uLift.x ? rise * uLift.y / uLift.x : uLift.y + (rise - uLift.x) * (1. - uLift.y) / (1. - uLift.x);
           c = mix(c, textureLod(uPhoto, vec2(atan(r.z, r.x) * .15915494 + .5 + uTurn, rise), blur).rgb * uGain, smoothstep(-.005, .1, y));
         }
-        return c + uGlow * (.35 * pow(s, 14.) + 1.6 * pow(s, 180.) + 14. * pow(s, 1400.));
+        return c + uGlow * (.35 * pow(s, 14.) + 1.6 * pow(s, 180.) + 14. * pow(s, 1400.)) * ${glint.toFixed(2)};
       }
       void main() {
         vec3 to = vAt - cameraPosition; float dist = length(to); vec3 view = to / dist;
@@ -136,8 +154,9 @@ export function createPharosSea({ low, sky, sun, fire, beam }) {
         // body colour, brighter where low sun shines through a rising crest and over sandy shallows
         vec3 deepC = vec3(.0065, .017, .024), shoal = vec3(.026, .062, .060);
         vec3 body = mix(deepC, shoal, smoothstep(-8., -.5, bed));
+        body *= ${depth.toFixed(2)};
         float through = pow(max(dot(normalize(view * vec3(1., .2, 1.)), uSun), 0.), 3.) * smoothstep(.2, 1.4, move.y + crest * .3) * open;
-        body += vec3(.07, .105, .075) * through + vec3(.02, .05, .048) * vChurn;
+        body += vec3(.07, .105, .075) * ${depth.toFixed(2)} * through + vec3(.02, .05, .048) * vChurn;
         body *= mix(.42 + 1.15 * clamp(chop + .1, 0., .5), 1., smoothstep(30., 160., dist));
         col += body * (1. - fresnel);
         // glitter path of the beacon
@@ -150,12 +169,12 @@ export function createPharosSea({ low, sky, sun, fire, beam }) {
         float lit = step(0., reach) * exp(-off * off * 1.6) * exp(-reach * .0011);
         col += vec3(1., .74, .42) * lit * (.05 + .22 * pow(max(dot(r, -uBeam), 0.), 6.) + .5 * smoothstep(.5, .9, chop) * .3);
         // lamps of the waterfront, mirrored in the harbor
-        if (r.z > .05 && vAt.z < 470. && vAt.z > -40.) {
-          float k = (478. - vAt.z) / r.z; vec2 h = vec2(vAt.x + r.x * k, r.y * k);
-          if (h.x > -250. && h.x < 430. && h.y < 34.) {
+        if (r.z ${north ? '< -.05' : '> .05'} && vAt.z < ${num(front.to)} && vAt.z > ${num(front.from)}) {
+          float k = (${num(front.z)} - vAt.z) / r.z; vec2 h = vec2(vAt.x + r.x * k, r.y * k);
+          if (h.x > ${num(front.left)} && h.x < ${num(front.right)} && h.y < ${num(front.top)}) {
             vec2 cell = floor(h / vec2(7., 6.)), f = fract(h / vec2(7., 6.)) - .5;
             float on = step(.52, sHash(cell + 3.)) * exp(-dot(f, f) * 5.);
-            col += vec3(1.5, .62, .18) * on * fresnel * 1.5 * (1. - smoothstep(18., 34., h.y));
+            col += vec3(1.5, .62, .18) * on * fresnel * 1.5 * (1. - smoothstep(${num(front.top * .53)}, ${num(front.top)}, h.y));
           }
         }
         // foam: whitecaps, surf rolling in over the shallows, lace against the rocks, and the pilot's wake
@@ -197,7 +216,7 @@ export function createPharosSea({ low, sky, sun, fire, beam }) {
       if (!pilot) return
       uniforms.uPilot.value.set(pilot.x, pilot.y, pilot.z, pilot.speed)
       const close = 1 - THREE.MathUtils.smoothstep(pilot.y, 1.5, 42)
-      if (close > .04 && pilot.speed > 10 && pharosTerrain(pilot.x, pilot.z) < 0 && Math.hypot(pilot.x - lastX, pilot.z - lastZ) > 8.5) {
+      if (close > .04 && pilot.speed > 10 && site.terrain(pilot.x, pilot.z) < 0 && Math.hypot(pilot.x - lastX, pilot.z - lastZ) > 8.5) {
         const k = Math.min(1, pilot.speed / 140); wakes[cursor].set(pilot.x, pilot.z, 6.5 + k * 7.5, close * (.45 + k * .7)); cursor = (cursor + 1) % WAKES; lastX = pilot.x; lastZ = pilot.z
       }
     },

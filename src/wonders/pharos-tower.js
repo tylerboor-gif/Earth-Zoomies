@@ -4,6 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { Masonry } from './masonry.js'
 import { crenellate, flutedColumn, roundTower, stonePlatform } from './town-kit.js'
+import { coarser, detailReach, scatterByDistance } from './detail.js'
 import { scatter } from './flora.js'
 import { createEmbers, createFlame, createLamps, createSmoke } from './pharos-fire.js'
 import { COURT, COURT_TOWERS, PODIUM, TOWER, rampHeight } from './pharos-layout.js'
@@ -94,7 +95,7 @@ function inscription(anisotropy) {
 }
 
 export function createPharosTower(scene, mats, { quality = 'balanced', maxAnisotropy = 8 } = {}) {
-  const low = quality === 'low' || quality === 0
+  const low = quality === 'low' || quality === 0, reach = detailReach(quality), byDistance = []
   const group = new THREE.Group(); group.name = 'Lighthouse of Alexandria'; scene.add(group)
   const add = (geometry, material, name, { shadow = true, receive = true } = {}) => { const m = new THREE.Mesh(geometry, material); m.name = name; m.castShadow = shadow; m.receiveShadow = receive; group.add(m); return m }
   const walls = new Masonry(301), pale = new Masonry(302), floor = new Masonry(303), inner = new Masonry(304)
@@ -276,7 +277,8 @@ export function createPharosTower(scene, mats, { quality = 'balanced', maxAnisot
   add(merge(trim), mats.towerTrim, 'Cut stone'); add(merge(lining), mats.innerStone, 'Vaults, ramp and terraces')
   add(merge(dark), mats.dark, 'Arrow slits', { shadow: false }); add(merge(glass), mats.lit, 'Lit windows', { shadow: false })
   add(merge(roofs), mats.roof, 'Court roofs'); add(merge(gilded), mats.gold, 'Gilded roof')
-  group.add(scatter(flutedColumn(.62, 11, 12), mats.towerTrim, columns, { name: 'Octagon half-columns' }), scatter(flutedColumn(.42, 5), mats.marble, shortColumns, { name: 'Court colonnades' }))
+  group.add(scatter(flutedColumn(.62, 11, 12), mats.towerTrim, columns, { name: 'Octagon half-columns' }))
+  byDistance.push(scatterByDistance(group, [{ geometry: flutedColumn(.42, 5), within: 100 * reach }, { geometry: flutedColumn(.42, 5, 20, false) }], mats.marble, shortColumns, { name: 'Court colonnades' }))
 
   // ---- fire
   const fireAt = new THREE.Vector3(0, 129.6, 0)
@@ -301,8 +303,8 @@ export function createPharosTower(scene, mats, { quality = 'balanced', maxAnisot
     const place = (source, material, x, y, z, yaw) => {
       if (!source) return
       // the file's own scale lives on the node, so keep it under the placement
-      const m = add(source.geometry, material, 'Statue'); m.matrixAutoUpdate = false
-      m.matrix.multiplyMatrices(spot.makeRotationY(yaw).setPosition(x, y, z), source.matrixWorld)
+      spot.makeRotationY(yaw).setPosition(x, y, z).multiply(source.matrixWorld)
+      byDistance.push(scatterByDistance(group, [{ geometry: source.geometry, within: 130 * reach }, { geometry: source.plain ??= coarser(source.geometry, 56) }], material, [spot], { name: 'Statue' }))
     }
     place(found.poseidon, mats.gold, 0, 150, 0, Math.PI / 2 + .35)
     for (const s of [-1, 1]) place(found.king, mats.granite, PODIUM.half - 4.6, PODIUM.top + 2.2, s * 10.6, Math.PI / 2)
@@ -316,7 +318,8 @@ export function createPharosTower(scene, mats, { quality = 'balanced', maxAnisot
 
   return {
     group, ready, mirror,
-    update(time, beam) {
+    update(time, beam, camera) {
+      for (const set of byDistance) set.update(camera.position)
       flame.update(time); for (const f of bowlFires) f.update(time + f.mesh.id); embers.update(time); smoke.update(time); lampGlow.update(time)
       const beat = 1 + .13 * Math.sin(time * 9.1) + .08 * Math.sin(time * 15.7 + 1) + .06 * Math.sin(time * 23.3)
       glow.intensity = 150 * beat

@@ -11,12 +11,17 @@ import { BABYLON } from './wonders/babylon-layout.js'
 import { RHODES } from './wonders/rhodes-layout.js'
 import { GIZA } from './wonders/giza-layout.js'
 import { PHAROS } from './wonders/pharos-layout.js'
+import { OLYMPIA } from './wonders/olympia-layout.js'
+import { MAUSOLEUM } from './wonders/mausoleum-layout.js'
+import { ARTEMIS } from './wonders/artemis-layout.js'
+import { KEY_PATTERN, openKeyStore } from './google-key.js'
+import { needsReload } from './google-scenery.js'
 
 globalThis.CESIUM_BASE_URL = new URL('./cesium/', document.baseURI).href
 
 // Tier 1 Google Maps Platform quota defense (Demo Key)
 globalThis.gm_authFailure = () => {
-  window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'))
+  window.dispatchEvent(new CustomEvent('gmp-auth-failure'))
 }
 const origConsoleError = console.error
 console.error = (...args) => {
@@ -48,7 +53,7 @@ const number = new Intl.NumberFormat('en', { maximumFractionDigits: 0 })
 
 const defaults = {
   quality: 'balanced', units: 'imperial', sensitivity: 1, volume: 0.45,
-  'suburb-fill': 'auto',
+  'ground-over-google': 'off',
   'superhero-landing': false,
   'speed-effects': !preferredMotion.matches,
 }
@@ -66,6 +71,7 @@ const state = {
   lookImpulse: 0,
   cursorFree: false,
   showHUD: true,
+  hintTime: 0,
 }
 const keys = new Set()
 const movement = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight',
@@ -73,7 +79,7 @@ const movement = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft'
 const cardinal = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
 const featured = [
   'rockefeller-center', 'golden-gate', 'eiffel-tower', 'tokyo-station',
-  'big-ben', 'cloud-gate', 'colosseum', 'grand-canyon', BABYLON.id, RHODES.id, GIZA.id, PHAROS.id,
+  'big-ben', 'cloud-gate', 'colosseum', 'grand-canyon', BABYLON.id, RHODES.id, GIZA.id, PHAROS.id, OLYMPIA.id, MAUSOLEUM.id, ARTEMIS.id,
 ].map(id => PLACES.find(place => place.id === id)).filter(Boolean)
 const openingCities = [
   'rockefeller-center', 'golden-gate', 'tokyo-station', 'cloud-gate',
@@ -85,13 +91,20 @@ const settings = loadSettings()
 const flight = new Flight()
 const clouds = new DropClouds(byId('drop-clouds'))
 const hostedGoogleKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY || import.meta.env.VITE_GOOGLE_MAPS_KEY)?.trim()
+// The player's own key, once saved, is used ahead of one built into the game.
+let googleKey = hostedGoogleKey
+let keyStore
 
 let world
 let effects
 let jumpPressed = false
 let pilotWarmed = false
+let pilotReady = false
+let sceneryStatus = 'open'
 let dragging = false
 let lockPending = false
+// Browsers refuse the mouse for a moment after Esc. Only one that never gave it falls back to dragging.
+let everLocked = false
 let dragFallback = !(earth.requestPointerLock || earth.webkitRequestPointerLock)
 let searchRequest
 let lastTick = 0
@@ -114,7 +127,7 @@ function loadSettings() {
       units: ['metric', 'imperial'].includes(saved.units) ? saved.units : defaults.units,
       sensitivity: Number.isFinite(saved.sensitivity) ? Math.min(2, Math.max(.4, saved.sensitivity)) : defaults.sensitivity,
       volume: Number.isFinite(saved.volume) ? Math.min(1, Math.max(0, saved.volume)) : defaults.volume,
-      'suburb-fill': ['auto', 'on', 'off'].includes(saved['suburb-fill']) ? saved['suburb-fill'] : defaults['suburb-fill'],
+      'ground-over-google': ['auto', 'on', 'off'].includes(saved['ground-over-google']) ? saved['ground-over-google'] : defaults['ground-over-google'],
       'superhero-landing': typeof saved['superhero-landing'] === 'boolean' ? saved['superhero-landing'] : defaults['superhero-landing'],
       'speed-effects': typeof saved['speed-effects'] === 'boolean' ? saved['speed-effects'] : defaults['speed-effects'],
     }
@@ -123,11 +136,17 @@ function loadSettings() {
   }
 }
 
+function showSliderValues() {
+  byId('sensitivity-value').textContent = `${settings.sensitivity.toFixed(1)}×`
+  byId('volume-value').textContent = settings.volume > 0 ? `${Math.round(settings.volume * 100)}%` : 'Off'
+}
+
 function updateSettings() {
+  showSliderValues()
   world?.setQuality(settings.quality)
   effects?.setVolume(settings.volume)
   effects?.setQuality({ low: .8, balanced: 1.2, high: 1.65 }[settings.quality], settings.quality)
-  effects?.setSuburbFillMode(settings['suburb-fill'])
+  effects?.setSuburbFillMode(settings['ground-over-google'])
   try {
     localStorage.setItem(storageKey, JSON.stringify(settings))
   } catch {
@@ -148,6 +167,16 @@ for (const [id, value] of Object.entries(settings)) {
   })
 }
 
+showSliderValues()
+
+// The display refreshes eleven times a second, but most of its lines have not changed.
+const shownText = new Map()
+function setText(id, text) {
+  if (shownText.get(id) === text) return
+  shownText.set(id, text)
+  byId(id).textContent = text
+}
+
 function simPosition(place) {
   return { lat: place.latitude, lon: place.longitude }
 }
@@ -156,6 +185,29 @@ function announce(message, seconds = 3.5) {
   callout.textContent = message
   callout.hidden = !message
   state.calloutTime = seconds
+}
+
+/** Says how far the first drop has loaded. Play works all along; it is only smoother afterwards. */
+function updatePreparation() {
+  const { rehearsal } = world
+  const ready = Boolean(rehearsal?.done) && (pilotReady || !effects)
+  const share = world.rehearsed * .9 + (ready ? .1 : 0)
+  if (state.preparation !== share) {
+    state.preparation = share
+    byId('prep-fill').style.transform = `scaleX(${Math.max(.03, share)})`
+    byId('prep').dataset.ready = String(ready && !rehearsal.late)
+  }
+  const { name } = openingCity
+  setText('load-status', sceneryStatus === 'loading' ? 'Connecting to Google Photorealistic 3D…'
+    : !ready ? `Preparing your first drop: ${name}. You can jump now, but it is smoother once this line fills.`
+      : sceneryStatus === 'active' ? `Google Photorealistic 3D is on. First drop: ${name}.`
+        : rehearsal.late ? `You can drop now. Parts of ${name} are still loading and will fill in as you fall.`
+          : `The world is ready. First drop: ${name}.`)
+}
+
+function showSceneryMessage(message, tone) {
+  byId('scenery-status').textContent = message
+  byId('scenery-card').dataset.tone = tone
 }
 
 function pointerLocked() {
@@ -177,7 +229,7 @@ function lockLook() {
   const request = earth.requestPointerLock ?? earth.webkitRequestPointerLock
   const failed = () => {
     lockPending = false
-    dragFallback = true
+    dragFallback = !everLocked
     updateCapture()
   }
   lockPending = true
@@ -223,9 +275,16 @@ function updateHUDVisibility() {
   updateCapture()
 }
 
+/** The key hints step aside after a while. They come back after a pause, and Esc lists them all. */
+function showHints(seconds) {
+  state.hintTime = seconds
+  byId('input-hint').dataset.shown = String(seconds > 0)
+}
+
 function pause() {
   if (state.screen !== 'playing') return
   setScreen('paused')
+  effects?.muteAudio()
   clearMovement()
   unlockLook()
   showMenuScreen('pause')
@@ -240,7 +299,13 @@ function pause() {
         ? 'Enter Great Pyramid of Giza <span class="arrow-icon" aria-hidden="true"></span>'
         : near === 'pharos'
           ? 'Enter Lighthouse of Alexandria <span class="arrow-icon" aria-hidden="true"></span>'
-          : 'Enter Hanging Gardens <span class="arrow-icon" aria-hidden="true"></span>'
+          : near === 'olympia'
+            ? 'Enter Statue of Zeus <span class="arrow-icon" aria-hidden="true"></span>'
+            : near === 'mausoleum'
+              ? 'Enter Mausoleum at Halicarnassus <span class="arrow-icon" aria-hidden="true"></span>'
+              : near === 'artemis'
+                ? 'Enter Temple of Artemis at Ephesus <span class="arrow-icon" aria-hidden="true"></span>'
+              : 'Enter Hanging Gardens <span class="arrow-icon" aria-hidden="true"></span>'
   }
   menu.showModal()
   byId('resume').focus()
@@ -252,6 +317,7 @@ function resume() {
   clearMovement()
   menu.close()
   setScreen('playing')
+  showHints(12)
   effects?.unlockAudio()
   if (!state.cursorFree) lockLook()
 }
@@ -267,7 +333,7 @@ function setDestination(place, notify = false) {
 
 async function dropAt(place, opening = false) {
   const sequence = ++dropSequence
-  const wonder = place.id === BABYLON.id || place.id === RHODES.id || place.id === GIZA.id || place.id === PHAROS.id
+  const wonder = place.id === BABYLON.id || place.id === RHODES.id || place.id === GIZA.id || place.id === PHAROS.id || place.id === OLYMPIA.id || place.id === MAUSOLEUM.id || place.id === ARTEMIS.id
   world.leaveWonder()
   const lat = place.spawnLatitude
   const lon = place.spawnLongitude
@@ -321,6 +387,16 @@ async function dropAt(place, opening = false) {
   }
 }
 
+/** On a slow connection a drop starts before its ground is known. Once it is, keep the full fall. */
+function settleDropGround(drop) {
+  const real = world.measuredGround(drop.lat, drop.lon)
+  if (!Number.isFinite(real)) return
+  drop.measured = true
+  if (Math.abs(real - drop.ground) < 30 || !flight.correctDropGround(drop.ground, real)) return
+  drop.ground = real
+  world.resetFollowCamera()
+}
+
 function announceWonderCrossing(crossing) {
   const action = typeof crossing === 'string' ? crossing : crossing?.action
   const wonder = typeof crossing === 'object' && crossing?.wonder ? crossing.wonder : 'babylon'
@@ -332,7 +408,13 @@ function announceWonderCrossing(crossing) {
           ? 'The Great Pyramid of Giza could not load'
           : wonder === 'pharos'
             ? 'The Lighthouse of Alexandria could not load'
-            : 'The Hanging Gardens could not load',
+            : wonder === 'olympia'
+              ? 'The Statue of Zeus could not load'
+              : wonder === 'mausoleum'
+                ? 'The Mausoleum at Halicarnassus could not load'
+                : wonder === 'artemis'
+                  ? 'The Temple of Artemis could not load'
+                : 'The Hanging Gardens could not load',
       4,
     )
     return
@@ -341,7 +423,7 @@ function announceWonderCrossing(crossing) {
   state.openingDrop = false
   state.cruiseSpeed = null
   lastMode = flight.mode
-  if (state.target?.id === BABYLON.id || state.target?.id === RHODES.id || state.target?.id === GIZA.id || state.target?.id === PHAROS.id) setDestination(null)
+  if (state.target?.id === BABYLON.id || state.target?.id === RHODES.id || state.target?.id === GIZA.id || state.target?.id === PHAROS.id || state.target?.id === OLYMPIA.id || state.target?.id === MAUSOLEUM.id || state.target?.id === ARTEMIS.id) setDestination(null)
   const message = action === 'entered'
     ? (wonder === 'rhodes'
       ? 'Colossus of Rhodes · Mandraki Harbor · W to fly · X to hover'
@@ -349,14 +431,26 @@ function announceWonderCrossing(crossing) {
         ? 'Great Pyramid of Giza · Ancient Necropolis · W to fly · X to hover'
         : wonder === 'pharos'
           ? 'Lighthouse of Alexandria · Fly in the great door and up through the fire'
-          : 'Hanging Gardens of Babylon · W to fly · X to hover')
+          : wonder === 'olympia'
+            ? 'Statue of Zeus at Olympia · Fly between the columns and in the great door'
+            : wonder === 'mausoleum'
+              ? 'Mausoleum at Halicarnassus · Fly in the tomb door, up the shaft and out between the columns'
+              : wonder === 'artemis'
+                ? 'Temple of Artemis at Ephesus · Skim the water, weave between the columns and find the garden inside'
+              : 'Hanging Gardens of Babylon · W to fly · X to hover')
     : (wonder === 'rhodes'
       ? 'Back over Rhodes · Fly through the glowing harbor portal to re-enter'
       : wonder === 'giza'
         ? 'Back over Giza · Fly through the glowing desert portal to re-enter'
         : wonder === 'pharos'
           ? 'Back over Alexandria · Fly through the glowing harbor portal to re-enter'
-          : 'Back above Babylon · Fly through the glowing golden portal to re-enter')
+          : wonder === 'olympia'
+            ? 'Back over Olympia · Fly through the glowing portal to re-enter'
+            : wonder === 'mausoleum'
+              ? 'Back over Bodrum · Fly through the glowing portal to re-enter'
+              : wonder === 'artemis'
+                ? 'Back over Ephesus · Fly through the glowing portal to re-enter'
+              : 'Back above Babylon · Fly through the glowing golden portal to re-enter')
   announce(message, 5.5)
   if (!preferredMotion.matches) {
     portalFade?.cancel()
@@ -365,6 +459,7 @@ function announceWonderCrossing(crossing) {
 }
 
 function recoverFlight() {
+  if (state.openingDrop || state.drop && flight.mode === 'drop') state.camera = 'chase'
   clearMovement()
   dropSequence++
   state.pendingDrop = false
@@ -383,6 +478,8 @@ function showMenuScreen(name) {
   searchRequest = null
   const names = { pause: 'Paused', location: 'Set location', scenery: 'Scenery', controls: 'Controls', settings: 'Settings' }
   byId('menu-title').textContent = names[name]
+  menu.dataset.screen = name
+  byId('menu-back').hidden = name === 'pause'
   for (const screen of Object.keys(names)) byId(`screen-${screen}`).hidden = screen !== name
   if (name === 'location') {
     renderLocalResults()
@@ -395,7 +492,10 @@ function showMenuScreen(name) {
     }
   } else if (name === 'pause' && menu.open) {
     byId('resume').focus()
+  } else if (menu.open) {
+    byId('menu-back').focus({ focusVisible: false })
   }
+  menu.scrollTop = 0
 }
 
 function addAction(label, place, action) {
@@ -476,23 +576,20 @@ function updateScenery(status, message) {
   const loading = status === 'loading'
   document.body.dataset.scenery = active ? 'google' : 'open'
   document.body.dataset.googleEngine = active ? (world?.google?.engine ?? '') : ''
-  byId('scenery-status').textContent = message
+  sceneryStatus = status
+  showSceneryMessage(message, status)
   const connectButton = byId('google-connect')
   if (connectButton) {
-    connectButton.hidden = active || !hostedGoogleKey
+    connectButton.hidden = active || !googleKey
     connectButton.disabled = loading
   }
   byId('google-disconnect').hidden = !loading && !active
   byId('open-search-credit').hidden = active
   byId('google-search-credit').hidden = !active
   byId('collision-credits').hidden = !active
-  const loadStatus = byId('load-status')
-  if (loadStatus && state.screen === 'welcome') {
-    loadStatus.hidden = false
-    loadStatus.textContent = active
-      ? 'Google Photorealistic 3D ready · Ragdoll chaos active'
-      : loading ? 'Streaming Google Photorealistic 3D…' : message
-  }
+  const loadNote = byId('load-note')
+  loadNote.hidden = status !== 'error'
+  loadNote.textContent = status === 'error' ? message : ''
   searchRequest?.abort()
   searchRequest = null
   if (state.target && (active ? state.target.source !== 'catalog' : state.target.source === 'google')) setDestination(null)
@@ -501,13 +598,65 @@ function updateScenery(status, message) {
 }
 
 byId('google-connect')?.addEventListener('click', () => {
-  if (hostedGoogleKey) void world.google.connect(hostedGoogleKey)
+  if (googleKey) connectGoogle()
 })
 byId('google-disconnect')?.addEventListener('click', () => world.google.disconnect())
+
+function connectGoogle() {
+  // Google's map library cannot swap keys, so start the page again with the new one.
+  if (needsReload(googleKey)) location.reload()
+  else void world.google.connect(googleKey)
+}
+
+function showKeyState() {
+  const saved = Boolean(keyStore?.load())
+  const where = keyStore?.inApp ? 'on this Mac, outside the game' : 'in this browser'
+  byId('google-key-note').textContent = saved
+    ? `A key is saved ${where}. Paste another to replace it.`
+    : `Paste it once. It is saved ${keyStore ? where : 'on this computer'}.`
+  byId('google-key-remove').hidden = !saved
+  byId('ground-over-google-row').hidden = !googleKey
+}
+
+byId('google-key-form').addEventListener('submit', async event => {
+  event.preventDefault()
+  const field = byId('google-key')
+  const key = field.value.trim()
+  if (!keyStore) return
+  if (!KEY_PATTERN.test(key)) {
+    showSceneryMessage('That does not look like a Google Maps key. Copy the whole key and paste it again.', 'error')
+    return
+  }
+  try {
+    await keyStore.save(key)
+  } catch {
+    showSceneryMessage('The key could not be saved. Quit Earth Zoomies, open it again and retry.', 'error')
+    return
+  }
+  field.value = ''
+  googleKey = key
+  showKeyState()
+  connectGoogle()
+})
+
+byId('google-key-remove').addEventListener('click', async () => {
+  try {
+    await keyStore.remove()
+  } catch {
+    showSceneryMessage('The key could not be removed. Quit Earth Zoomies, open it again and retry.', 'error')
+    return
+  }
+  byId('google-key').value = ''
+  googleKey = hostedGoogleKey
+  world.google.disconnect()
+  updateScenery('open', 'Key removed. Open scenery is active.')
+  showKeyState()
+})
 
 play.addEventListener('click', () => {
   if (!world || state.screen !== 'welcome') return
   setScreen('playing')
+  showHints(60)
   effects?.unlockAudio()
   lockLook()
   void dropAt(openingCity, true)
@@ -524,6 +673,10 @@ byId('enter-babylon').addEventListener('click', () => {
   if (world.realm) return
   const near = world.nearWonder(flight)
   if (!near) return
+  // A drop that still waits for its ground must not start inside the wonder.
+  dropSequence++
+  state.pendingDrop = false
+  state.drop = null
   const crossing = world.enterWonderDirect(near, flight)
   announceWonderCrossing(crossing)
   resume()
@@ -535,10 +688,13 @@ document.querySelectorAll('[data-screen]').forEach(button => {
   button.addEventListener('click', () => showMenuScreen(button.dataset.screen))
 })
 menu.addEventListener('cancel', event => { event.preventDefault(); resume() })
+// Pressed twice in a row, Esc closes the menu without asking first.
+menu.addEventListener('close', () => { if (!menu.open) resume() })
 
 for (const type of ['pointerlockchange', 'webkitpointerlockchange']) {
   document.addEventListener(type, () => {
     lockPending = false
+    if (pointerLocked()) everLocked = true
     if (pointerLocked() && (state.cursorFree || state.screen !== 'playing')) unlockLook()
     if (!pointerLocked() && state.screen === 'playing' && !state.cursorFree) pause()
     updateCapture()
@@ -547,7 +703,7 @@ for (const type of ['pointerlockchange', 'webkitpointerlockchange']) {
 for (const type of ['pointerlockerror', 'webkitpointerlockerror']) {
   document.addEventListener(type, () => {
     lockPending = false
-    dragFallback = true
+    dragFallback = !everLocked
     updateCapture()
   })
 }
@@ -567,6 +723,11 @@ window.addEventListener('blur', clearMovement)
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause() })
 
 window.addEventListener('keydown', event => {
+  if (state.screen === 'welcome' && event.code === 'Enter' && !event.repeat && event.target === document.body) {
+    event.preventDefault()
+    play.click()
+    return
+  }
   if (state.screen !== 'playing') {
     if (state.screen === 'paused' && event.code === 'KeyP' && !event.repeat
       && !['INPUT', 'SELECT'].includes(document.activeElement?.tagName)) resume()
@@ -598,6 +759,7 @@ window.addEventListener('keydown', event => {
   }
   if (event.code === 'KeyG' && !event.repeat) {
     if (flight.goLimp()) {
+      state.drop = null
       state.cruiseSpeed = null
       state.camera = 'chase'
       announce('Ragdoll dive · Brace for impact', 2.4)
@@ -605,16 +767,16 @@ window.addEventListener('keydown', event => {
     return
   }
   if (event.code === 'KeyB' && !event.repeat) {
-    const order = ['auto', 'on', 'off']
-    const next = order[(order.indexOf(settings['suburb-fill']) + 1) % order.length]
-    settings['suburb-fill'] = next
-    const field = byId('suburb-fill')
+    const order = ['off', 'auto', 'on']
+    const next = order[(order.indexOf(settings['ground-over-google']) + 1) % order.length]
+    settings['ground-over-google'] = next
+    const field = byId('ground-over-google')
     if (field) field.value = next
     updateSettings()
     const labels = {
-      auto: '3D Ground Terrain · Auto (low altitude)',
-      on: '3D Ground Terrain · Extended altitude',
-      off: '3D Ground Terrain · Off',
+      auto: 'Our ground over Google · Low altitude',
+      on: 'Our ground over Google · Extended altitude',
+      off: 'Our ground over Google · Off',
     }
     announce(labels[next], 2.6)
     updateHUD()
@@ -656,39 +818,38 @@ function updateHUD() {
   const height = Math.max(0, flight.altitude - flight.ground)
   const shownAltitude = height * (imperial ? 3.28084 : 1)
   const heading = direction(flight.heading)
-  byId('heading').textContent = `${heading.number}° ${heading.name}`
-  byId('bearing-left').textContent = `${direction(flight.heading - Math.PI / 6).number}°`
-  byId('bearing-right').textContent = `${direction(flight.heading + Math.PI / 6).number}°`
-  byId('speed').textContent = number.format(flight.speed * (imperial ? 2.236936 : 3.6))
-  byId('speed-unit').textContent = imperial ? ' MPH' : ' KM/H'
-  byId('altitude').textContent = number.format(shownAltitude)
-  byId('altitude-unit').textContent = imperial ? ' FT' : ' M'
+  setText('heading', `${heading.number}° ${heading.name}`)
+  setText('bearing-left', `${direction(flight.heading - Math.PI / 6).number}°`)
+  setText('bearing-right', `${direction(flight.heading + Math.PI / 6).number}°`)
+  setText('speed', number.format(flight.speed * (imperial ? 2.236936 : 3.6)))
+  setText('speed-unit', imperial ? ' MPH' : ' KM/H')
+  setText('altitude', number.format(shownAltitude))
+  setText('altitude-unit', imperial ? ' FT' : ' M')
   const scale = flight.travelTimeScale
   const travel = scale > 1.05 ? ` · ${Number(scale.toFixed(1))}× travel` : ''
-  byId('mach').textContent = `Mach ${flight.mach.toFixed(2)}${travel}`
+  setText('mach', `Mach ${flight.mach.toFixed(2)}${travel}`)
   const crashLabel = flight.impactKind === 'water' ? (flight.submerged > 0 ? 'Underwater' : 'Skipping')
     : flight.crashStyle === 'superhero'
     ? (flight.crashPhase === 'recovering' ? 'Rising' : 'Superhero landing')
     : (flight.crashPhase === 'stunned' ? 'Crumpled' : flight.crashPhase === 'rebound' ? 'Ragdoll' : 'Recovering')
   const labels = { drop: 'Free fall', crash: crashLabel, ground: 'On foot', jump: 'Jumping', flight: 'In flight' }
-  const mode = flight.mode === 'flight' && flight.mach >= 3.2
+  const mode = flight.mode === 'flight' && flight.altitude >= MAX_ALTITUDE - 2 ? 'Flight ceiling' : flight.mode === 'flight' && flight.mach >= 3.2
     ? 'Hypersonic'
     : flight.mode === 'flight' && flight.mach >= 1
       ? 'Supersonic'
       : flight.mode === 'flight' && flight.overWater && flight.speed < 12 && flight.altitude - flight.ground < 4
         ? 'Hovering'
         : labels[flight.mode]
-  byId('flight-mode').textContent = mode
+  setText('flight-mode', mode)
   const view = state.camera === 'first' ? 'First person' : 'Chase camera'
-  byId('camera-mode').textContent = state.cruiseSpeed === null ? view : `${view} · Cruise hold`
-  byId('position').textContent = `${coordinate(flight.lat, 'N', 'S')}  ·  ${coordinate(flight.lon, 'E', 'W')}`
-  byId('suit-wear').textContent = `Suit wear ${number.format(flight.wear * 100)}%`
-  byId('mast-status').textContent = flight.altitude >= MAX_ALTITUDE - 2 ? 'Flight ceiling' : mode
+  setText('camera-mode', state.cruiseSpeed === null ? view : `${view} · Cruise hold`)
+  setText('position', `${coordinate(flight.lat, 'N', 'S')}  ·  ${coordinate(flight.lon, 'E', 'W')}`)
+  setText('suit-wear', `Suit wear ${number.format(flight.wear * 100)}%`)
   const districtText = effects?.suburbFillActive && world?.google?.active && !world?.realm
     ? 'Google Maps · Photorealistic 3D + Ground World'
     : world?.photoDistrict ?? ''
   byId('photo-district').hidden = !districtText
-  byId('photo-district').textContent = districtText
+  setText('photo-district', districtText)
   if (state.target) {
     const target = simPosition(state.target)
     const distance = distanceBetween(flight, target)
@@ -697,8 +858,8 @@ function updateHUD() {
     const displayedDistance = distance / (imperial ? 1609.344 : 1000)
     const range = displayedDistance < .1 ? (imperial ? `${number.format(distance * 3.28084)} ft` : `${number.format(distance)} m`)
       : `${displayedDistance < 10 ? displayedDistance.toFixed(1) : number.format(displayedDistance)} ${units}`
-    byId('target-data').textContent = distance < 25 ? 'Destination reached'
-      : `${range} · ${headingToTarget.number}° ${headingToTarget.name} · Direct ETA ${timeLabel(flight.etaTo(target))}`
+    setText('target-data', distance < 25 ? 'Destination reached'
+      : `${range} · ${headingToTarget.number}° ${headingToTarget.name} · Direct ETA ${timeLabel(flight.etaTo(target))}`)
   }
 }
 
@@ -713,14 +874,15 @@ function animate(now) {
     world.rehearse(openingCity)
     if (world.rehearsal.done && !pilotWarmed) {
       pilotWarmed = true
-      void effects?.warmUp()
+      void effects?.warmUp().catch(() => {}).then(() => { pilotReady = true })
     }
+    updatePreparation()
     world.orbit(orbitTime)
     return
   }
 
   const playing = state.screen === 'playing'
-  if (playing && !state.pendingDrop) world.tuneResolution(dt)
+  if (playing && !state.pendingDrop) world.tuneResolution(dt, flight.altitude - flight.ground)
   const firstPerson = state.camera === 'first'
   const running = pressed('ShiftLeft', 'ShiftRight')
   const forwardInput = Number(pressed('KeyW', 'ArrowUp')) - Number(pressed('KeyS', 'ArrowDown'))
@@ -729,7 +891,10 @@ function animate(now) {
   const motion = settings['speed-effects']
   let impact = 0
   if (playing && !state.pendingDrop) {
-    if (flight.mode === 'drop' && drop) drop.elapsed += dt
+    if (flight.mode === 'drop' && drop) {
+      drop.elapsed += dt
+      if (!drop.measured) settleDropGround(drop)
+    }
     const brake = pressed('KeyX')
     if (brake || forwardInput < 0) state.cruiseSpeed = null
     const previous = world.realm || world.nearWonder(flight) ? { lat: flight.lat, lon: flight.lon, altitude: flight.altitude } : undefined
@@ -750,6 +915,10 @@ function animate(now) {
       : strafeInput * .10
     const bankTarget = Math.max(-.68, Math.min(.68, bank + state.lookImpulse))
     state.bank += (bankTarget - state.bank) * (1 - Math.exp(-dt * 6))
+    // Lift the view off the ground however the fall ends, even rolling off a roof.
+    if ((lastMode === 'crash' && flight.mode !== 'crash') || (lastMode === 'drop' && flight.mode === 'ground')) {
+      flight.pitch = -.09
+    }
     if (flight.mode === 'ground' && lastMode !== 'ground') {
       state.cruiseSpeed = null
       if (state.openingDrop) {
@@ -757,7 +926,6 @@ function animate(now) {
         state.camera = 'chase'
       }
       if (lastMode === 'drop' || lastMode === 'crash') {
-        flight.pitch = -.09
         announce('W + Shift + Space to launch · G mid-air to ragdoll', 6)
       }
     }
@@ -771,7 +939,7 @@ function animate(now) {
       announce(drop.name, 2.5)
     }
     if (flight.mode === 'flight' && lastMode !== 'flight' && lastMode !== 'crash'
-      && state.target?.id !== BABYLON.id && state.target?.id !== RHODES.id && state.target?.id !== GIZA.id && state.target?.id !== PHAROS.id) {
+      && state.target?.id !== BABYLON.id && state.target?.id !== RHODES.id && state.target?.id !== GIZA.id && state.target?.id !== PHAROS.id && state.target?.id !== OLYMPIA.id && state.target?.id !== MAUSOLEUM.id && state.target?.id !== ARTEMIS.id) {
       announce('Shift + W to boost · G to ragdoll · X to hover', 4)
     }
     if (lastBoom !== flight.boomCount) {
@@ -799,6 +967,10 @@ function animate(now) {
     lastBoom = flight.boomCount
     lastMode = flight.mode
     lastCrashPhase = flight.crashPhase
+    if (state.hintTime > 0) {
+      state.hintTime -= dt
+      if (state.hintTime <= 0) showHints(0)
+    }
     if (state.calloutTime > 0) {
       state.calloutTime -= dt
       if (state.calloutTime <= 0) callout.hidden = true
@@ -815,7 +987,8 @@ function animate(now) {
     world.render()
   }
 
-  if (playing || state.screen !== effectScreen) {
+  // Paused, he needs drawing only once, unless something wiped him.
+  if (playing || state.screen !== effectScreen || effects?.stale) {
     effects?.update(dt, {
       mode: flight.mode, firstPerson: state.camera === 'first',
       speed: flight.speed, mach: flight.mach, wear: flight.wear,
@@ -829,10 +1002,11 @@ function animate(now) {
       travelPitch: flight.travelPitch, verticalSpeed: flight.verticalSpeed, launchProgress: flight.launchProgress,
       turnRate: flight.turnRate, forwardSpeed: flight.forwardSpeed, sideSpeed: flight.sideSpeed,
       groundSpeed: flight.groundSpeed, heightAboveSurface: Math.max(0, flight.altitude - flight.ground),
-      overWater: flight.overWater, submerged: flight.submerged > 0, splash: flight.splash, splashCount: flight.splashCount,
+      overWater: flight.overWater, submerged: flight.submerged > 0, splash: flight.splash, splashCount: flight.splashCount, scuffCount: flight.scuffCount,
       travelHeading: flight.travelHeading, travelScale: flight.travelTimeScale,
       pilotView: world.pilotView,
-      worldView: world.worldView,
+      sunShare: world.sunShare(flight),
+      worldView: world.worldView, sampleFloor, traceBuildings,
       suburbTiles: world.getSuburbTiles(),
       googleActive: world.google.active,
       inRealm: Boolean(world.realm),
@@ -865,10 +1039,13 @@ function overWater(lat, lon) {
 }
 
 function sampleLandingSurface(lat, lon) {
-  const water = waterLevel(lat, lon)
-  if (water !== undefined) return water
+  return waterLevel(lat, lon) ?? sampleFloor(lat, lon, flight.altitude)
+}
+
+/** The roof or ground under a place, seen from the given altitude. */
+function sampleFloor(lat, lon, from) {
   const terrain = world.getGround(lat, lon)
-  const roof = world.getBuildingRoof?.(lat, lon, flight.altitude)
+  const roof = world.getBuildingRoof?.(lat, lon, from)
   return Number.isFinite(roof) ? Math.max(roof, terrain ?? -Infinity) : terrain
 }
 
@@ -880,6 +1057,7 @@ function resolveBuildingInterior(position) {
   return world.resolveBuildingInterior(position)
 }
 
+let characterProblem
 try {
   world = new EarthWorld(earth, { creditContainer: byId('cesium-credits'), onGoogleScenery: updateScenery })
   world.setQuality(settings.quality)
@@ -888,21 +1066,27 @@ try {
     effects = new AvatarEffects(byId('effects'))
     effects.setVolume(settings.volume)
     effects.setQuality({ low: .8, balanced: 1.2, high: 1.65 }[settings.quality], settings.quality)
-    effects.setSuburbFillMode(settings['suburb-fill'])
+    effects.setSuburbFillMode(settings['ground-over-google'])
   } catch (error) {
     console.warn('Character effects could not start.', error)
-    byId('load-status').textContent = 'Flight is available. Character effects are unavailable on this device.'
+    characterProblem = 'The flyer cannot be drawn on this device, but you can still fly.'
   }
-  if (effects && !hostedGoogleKey) byId('load-status').hidden = true
-  if (hostedGoogleKey) {
-    void world.google.connect(hostedGoogleKey)
-  } else {
-    updateScenery('open', 'Open scenery is active.')
+  updateScenery('open', 'Open scenery is active.')
+  if (characterProblem) {
+    byId('load-note').textContent = characterProblem
+    byId('load-note').hidden = false
   }
+  void openKeyStore().then(store => {
+    keyStore = store
+    googleKey = store.load() || hostedGoogleKey
+    showKeyState()
+    byId('google-connect').hidden = !googleKey
+    if (googleKey) connectGoogle()
+  })
   play.disabled = false
   requestAnimationFrame(animate)
 } catch (error) {
   console.error('The Earth renderer could not start.', error)
-  byId('mast-status').textContent = 'Globe unavailable'
+  byId('prep').dataset.failed = 'true'
   byId('load-status').textContent = 'The globe needs a browser with WebGL 2 and hardware acceleration.'
 }

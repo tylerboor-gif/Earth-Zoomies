@@ -1,0 +1,342 @@
+import { crossGate } from './babylon-layout.js'
+import { gizaNoise as noise } from './giza-layout.js'
+import { randomFrom } from './masonry.js'
+import { Solids } from './solids.js'
+import { house as houseKit } from './town-kit.js'
+
+// The Mausoleum at Halicarnassus. Local metres: +x east, +y up from sea level, +z south.
+// The tomb stands at the origin on its walled terrace, halfway up the bowl of the city, and looks
+// south over the harbor. It is built nearly two and a half times life size, so that a flyer fits
+// through the tomb door, up through the king's chamber and out between the columns.
+export const MAUSOLEUM = Object.freeze({
+  id: 'mausoleum-at-halicarnassus',
+  name: 'Mausoleum at Halicarnassus',
+  lat: 37.0379,
+  lon: 27.4241,
+  base: 0,
+  gateHeight: 190,
+  lowGateHeight: 58,
+  radiusX: 52,
+  radiusY: 36,
+  lowRadiusX: 28,
+  lowRadiusY: 24,
+  tilt: 20 * Math.PI / 180,
+  range: 3400,
+})
+
+const northMeters = 111195
+const eastMeters = northMeters * Math.cos(MAUSOLEUM.lat * Math.PI / 180)
+
+export function mausoleumLocal({ lat, lon, altitude }) {
+  return { x: (lon - MAUSOLEUM.lon) * eastMeters, y: altitude - MAUSOLEUM.base, z: (MAUSOLEUM.lat - lat) * northMeters }
+}
+
+export function mausoleumPosition({ x, y, z }) {
+  return { lat: MAUSOLEUM.lat - z / northMeters, lon: MAUSOLEUM.lon + x / eastMeters, altitude: MAUSOLEUM.base + y }
+}
+
+export function mausoleumApproach(gateAltitude) {
+  return { ...mausoleumPosition({ x: 0, y: gateAltitude - MAUSOLEUM.base + 60, z: -140 }), pitch: -Math.atan2(60, 140) }
+}
+
+// ---- entry and return: over the harbor, a little to the west, so the moonlit front and the dark side both show
+const OUT = { x: -.5, z: .866 }
+export const MAUSOLEUM_ENTRY = Object.freeze({ x: -150, y: 92, z: 262, heading: Math.atan2(-OUT.x, OUT.z) })
+export const MAUSOLEUM_RETURN_GATE = Object.freeze({ x: -212, y: 104, z: 369, radiusX: 36, radiusY: 29, yaw: Math.atan2(OUT.x, OUT.z) })
+
+/** True when the pilot flies out through the return mirage, away from the tomb. */
+export function crossMausoleumReturnGate(from, to) {
+  const flat = p => {
+    const dx = p.x - MAUSOLEUM_RETURN_GATE.x, dz = p.z - MAUSOLEUM_RETURN_GATE.z
+    return { x: dx * OUT.z - dz * OUT.x, y: p.y, z: dx * OUT.x + dz * OUT.z }
+  }
+  return crossGate(flat(from), flat(to), { x: 0, y: MAUSOLEUM_RETURN_GATE.y, z: 0, radiusX: MAUSOLEUM_RETURN_GATE.radiusX, radiusY: MAUSOLEUM_RETURN_GATE.radiusY }, 1)
+}
+
+// ---- the terrace around the tomb
+export const COURT = Object.freeze({ halfX: 104, halfZ: 112, y: 34, wall: 5, thick: 2.4 })
+export const GATEHOUSE = Object.freeze({ z: 112, halfX: 21, depth: 9, passage: 7, top: 17 })          // over the terrace, in the south wall
+export const STAIR = Object.freeze({ half: 11, z0: 121, z1: 176 })
+
+// ---- the tomb: three stepped tiers, 36 columns, 24 steps and a chariot
+const C = COURT.y
+export const TOMB = Object.freeze({
+  steps: { count: 3, rise: 1, tread: 1.7 },
+  tiers: [
+    { halfX: 45, halfZ: 52.6, from: C + 3, to: C + 17 },
+    { halfX: 40.4, halfZ: 48, from: C + 17, to: C + 31 },
+    { halfX: 35.8, halfZ: 43.4, from: C + 31, to: C + 44 },
+  ],
+  floor: C + 45,                                  // of the colonnade
+  column: { x: 30.4, z: 38, across: 10, middle: 5, radius: 1.42, top: C + 72 },
+  beam: { half: 1.7, frieze: C + 74.6, cornice: C + 77.4, top: C + 79 },
+  cella: { halfX: 21, halfZ: 28.6, thick: 1.8, door: 5.4, side: 4.6, lintel: C + 63 },
+  pyramid: { from: C + 79, steps: 24, rise: 1.02, halfX: 32.6, halfZ: 40.2, topX: 6.4, topZ: 9.2 },
+  // hollow under the steps: corbelled, the way it was lightened in antiquity
+  vault: { from: C + 72, to: C + 96, halfX: 19.2, halfZ: 26.8 },
+  car: { y: C + 103.5, base: 3, scale: 3.35 },
+  door: { half: 5, spring: C + 9.4 },                // in the south face, at terrace level
+  chamber: { halfX: 14.5, halfZ: 17.5, floor: C + .6, top: C + 34 },
+  shaft: { half: 7 },                             // open from the chamber up into the hall above
+})
+export const chamberTop = TOMB.chamber.top
+/** Half sizes of the pyramid's step i, 0 at the bottom. */
+export const pyramidStep = i => { const { steps, halfX, halfZ, topX, topZ, from, rise } = TOMB.pyramid, t = i / (steps - 1); return { halfX: halfX + (topX - halfX) * t, halfZ: halfZ + (topZ - halfZ) * t, y: from + i * rise, top: from + (i + 1) * rise } }
+
+/** Ten columns to a side, set wider apart in the middle, where the doors of the hall look out and a flyer goes through. */
+const stops = half => { const { across, middle } = TOMB.column, n = across / 2; return Array.from({ length: across }, (_, i) => (i < n ? -1 : 1) * (middle + (half - middle) * (i < n ? n - 1 - i : i - n) / (n - 1))) }
+/** Middles of the 36 columns. */
+export const tombColumns = () => {
+  const xs = stops(TOMB.column.x), zs = stops(TOMB.column.z), last = xs.length - 1, list = []
+  xs.forEach((x, i) => zs.forEach((z, k) => { if (!i || !k || i === last || k === last) list.push([x, z]) }))
+  return list
+}
+/** Where a figure stands on the tomb: [x, z, facing], in the gaps of the colonnade, leaving three open on every side. */
+export const betweenColumns = () => {
+  const { x: X, z: Z } = TOMB.column, list = []
+  for (const [half, off, way] of [[X, Z, 'z'], [Z, X, 'x']]) for (const s of [-1, 1]) stops(half).forEach((at, i, all) => {
+    if (i === all.length - 1 || Math.abs(i - 4) < 2) return
+    const u = (at + all[i + 1]) / 2; list.push(way === 'z' ? [u, s * off, s > 0 ? 0 : Math.PI] : [s * off, u, s * Math.PI / 2])
+  })
+  return list
+}
+/** Groups on the two ledges: [x, y, z, facing, tier]. */
+export const ledgeFigures = () => {
+  const list = []
+  TOMB.tiers.slice(0, 2).forEach((tier, t) => {
+    const next = TOMB.tiers[t + 1], X = (tier.halfX + next.halfX) / 2, Z = (tier.halfZ + next.halfZ) / 2, step = t ? 8.8 : 10.4
+    for (const s of [-1, 1]) {
+      const n = Math.floor(X * 2 / step), m = Math.floor(Z * 2 / step)
+      for (let i = 0; i < n; i++) list.push([(i - (n - 1) / 2) * step, tier.to, s * Z, s > 0 ? 0 : Math.PI, t])
+      for (let i = 0; i < m; i++) list.push([s * X, tier.to, (i - (m - 1) / 2) * step, s * Math.PI / 2, t])
+    }
+  })
+  return list
+}
+/** Lions around the foot of the pyramid: [x, z, facing]. */
+export const roofLions = () => {
+  const { halfX, halfZ } = TOMB.pyramid, X = halfX + .1, Z = halfZ + .1, list = []
+  for (const s of [-1, 1]) { for (let i = 0; i < 6; i++) list.push([(i - 2.5) * 11.4, s * Z, s > 0 ? (i < 3 ? 1 : -1) * Math.PI / 2 : (i < 3 ? 1 : -1) * Math.PI / 2]); for (let i = 0; i < 8; i++) list.push([s * X, (i - 3.5) * 10.4, i < 4 ? 0 : Math.PI]) }
+  return list
+}
+/** Two pairs of lions guard the way from the gate to the tomb door: [x, z, facing]. */
+export const pathLions = Object.freeze([[-10.5, 62, .5], [10.5, 62, -.5], [-10.5, 82, .5], [10.5, 82, -.5]])
+/** The king and the queen stand at the far end of the upper hall. */
+export const KINGS = Object.freeze({ x: 12.4, z: -21.5, base: 2.6, scale: 5.6 })
+/** Fire bowls: x, y of the bowl, z. Two at the tomb door, four along the way, two in the chamber, four in the hall above. */
+export const BOWLS = Object.freeze([
+  [-10.4, C + 5.2, 57.6], [10.4, C + 5.2, 57.6], [-11, C + 4.4, 98], [11, C + 4.4, 98],
+  [-11, TOMB.chamber.floor + 4.4, 12], [11, TOMB.chamber.floor + 4.4, 12], [-11, TOMB.chamber.floor + 4.4, -12], [11, TOMB.chamber.floor + 4.4, -12],
+  [-16, TOMB.floor + 4.4, 21], [16, TOMB.floor + 4.4, 21], [-16.4, TOMB.floor + 4.4, -9.5], [16.4, TOMB.floor + 4.4, -9.5],
+])
+
+// ---- land: a bowl of hills open to the sea, a peninsula to the east with the palace, another to the west
+const smooth = (v, a, b) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t) }
+const segment = (x, z, ax, az, bx, bz) => {
+  const dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)))
+  return [Math.hypot(x - ax - dx * t, z - az - dz * t), t]
+}
+const ridge = (x, z) => 1 - Math.abs(noise(x, z) * 2 - 1)
+export const QUAY = Object.freeze({ left: -190, right: 235, back: 318, front: 346, top: 3.4 })
+export const PALACE = Object.freeze({ x: 372, z: 470, y: 21, w: 44, d: 34 })
+export const THEATRE = Object.freeze({ x: -250, z: -262, y: 62, radius: 26, rows: 24, step: 2.1, rise: 1.15 })
+export const MOLES = Object.freeze([{ ax: 318, az: 585, bx: 92, bz: 618 }, { ax: -300, az: 612, bx: -34, bz: 622 }])
+export const MOLE = Object.freeze({ half: 6, top: 3 })
+
+function shores(x, z) {
+  const wobble = (noise(x / 62 + 3, z / 62) - .5) * 44 + (noise(x / 18, z / 18 + 8) - .5) * 14, built = smooth(Math.max(QUAY.left - x, x - QUAY.right), -6, 46)
+  const coast = 334 - z + Math.max(0, Math.abs(x) - 520) * .26 + wobble * built
+  const [e, u] = segment(x, z, 420, 250, 365, 560), east = 104 - 30 * u - e + wobble * .8
+  const [w, v] = segment(x, z, -520, 250, -372, 600), west = 116 - 44 * v - w + wobble
+  return Math.max(coast, east, west)
+}
+
+/** Height of the open ground, below zero under the sea. */
+export function mausoleumTerrain(x, z) {
+  const d = shores(x, z)
+  if (d < 0) return Math.max(-14, d * .22)
+  const crags = (ridge(x / 23, z / 19) ** 2 * 3.4 + ridge(x / 7.7 + 4, z / 7.1) ** 2 * 1.8) * smooth(d, 0, 9) * (1 - .9 * smooth(d, 18, 46)) * smooth(Math.max(QUAY.left - x, x - QUAY.right), 4, 60)
+  // the slope up from the water, steeper behind the tomb, then the ring of hills
+  const inland = 318 - z, rise = Math.max(0, inland), back = Math.max(0, -z - 150)
+  let y = 3.2 * (1 - Math.exp(-d / 5)) + crags + rise * .092 + Math.max(0, back) * .12 + smooth(back, 0, 420) * 52 * (.55 + .8 * noise(x / 260 + 1, z / 260)) + smooth(Math.abs(x) - 380, 0, 700) * 120 * smooth(inland, -330, 160) * (.45 + .8 * noise(x / 230, z / 230 + 6))
+  y += smooth(back, 60, 500) * (ridge(x / 120, z / 120) * 26 + ridge(x / 41, z / 41) * 8) + (noise(x / 45, z / 45) - .5) * 3 * smooth(d, 20, 80)
+  y += smooth(Math.hypot(x, z + 200), 1000, 2300) * 170 * (.4 + ridge(x / 520 + 3, z / 520) * .9)
+  // the palace on its knoll, the theatre in its hollow and the level terrace of the tomb
+  const knoll = Math.hypot((x - PALACE.x) / 1.2, z - PALACE.z), on = 1 - smooth(knoll, 46, 92); y += (PALACE.y - 1 - y) * on
+  const t = Math.hypot(x - THEATRE.x, z - THEATRE.z), outer = THEATRE.radius + THEATRE.rows * THEATRE.step
+  if (t < outer + 40) { const seat = THEATRE.y + Math.max(0, t - THEATRE.radius) / THEATRE.step * THEATRE.rise - 1.6, front = smooth(z - THEATRE.z, 6, 60); y += ((front > 0 ? THEATRE.y - .4 - front * Math.max(0, THEATRE.y - y) : seat) - y) * (1 - smooth(t, outer - 1, outer + 40)) * (1 - front) }
+  const edge = Math.max(Math.abs(x) - COURT.halfX, Math.abs(z) - COURT.halfZ)
+  if (edge < 40) y += (Math.min(y, COURT.y - 1.5) - y) * (1 - smooth(edge, 2, 40))
+  return y
+}
+/** How much of the open sea's swell reaches a point: little behind the moles. */
+export const mausoleumSwell = (x, z) => .16 + .5 * smooth(z, 600, 720) + .3 * smooth(Math.abs(x), 480, 700) * smooth(z, 420, 600)
+export const mausoleumWater = (x, z) => mausoleumTerrain(x, z) < -.4
+
+// ---- solids
+const solids = new Solids({ later: () => addCity() })
+const add = (...box) => solids.add(...box), drum = (...column) => solids.drum(...column)
+const slab = (x0, x1, z0, z1, bottom, top) => { if (x1 > x0 && z1 > z0) add((x0 + x1) / 2, (z0 + z1) / 2, (x1 - x0) / 2, (z1 - z0) / 2, bottom, top) }
+/** A block with an upright rectangular well through it. */
+const well = (X, Z, hx, hz, bottom, top) => { for (const s of [-1, 1]) { slab(s > 0 ? hx : -X, s > 0 ? X : -hx, -Z, Z, bottom, top); slab(-hx, hx, s > 0 ? hz : -Z, s > 0 ? Z : -hz, bottom, top) } }
+{
+  const { halfX, halfZ, y, wall, thick } = COURT, g = GATEHOUSE
+  add(0, 0, halfX, halfZ, -2, y)
+  add(0, -halfZ, halfX, thick / 2, y, y + wall)
+  for (const s of [-1, 1]) {
+    add(s * halfX, 0, thick / 2, halfZ, y, y + wall)
+    slab(s > 0 ? g.halfX : -halfX, s > 0 ? halfX : -g.halfX, halfZ - thick / 2, halfZ + thick / 2, y, y + wall)
+    slab(s > 0 ? g.passage : -g.halfX, s > 0 ? g.halfX : -g.passage, g.z - 1.4, g.z + 1.4, y, y + g.top)
+    for (const e of [-1, 1]) for (const x of [8.6, 13.6, 18.8]) drum(s * x, g.z + e * (g.depth - 1.4), .95, y, y + 11.6)
+    // stairs down to the street, in five landings
+    slab(s > 0 ? STAIR.half : -STAIR.half - 1.6, s > 0 ? STAIR.half + 1.6 : -STAIR.half, STAIR.z0, STAIR.z1, 5, y + 1)
+  }
+  add(0, g.z, g.halfX, g.depth, y + 11.6, y + g.top); add(0, g.z, 6, g.depth, y + g.top, y + g.top + 3.4); add(0, g.z, g.halfX, g.depth, 0, y)
+
+  const { steps, tiers, floor, column, beam, cella, pyramid, vault, door, chamber, shaft } = TOMB
+  // stepped base and tiers, hollowed by the door passage, the chamber and the shaft
+  const hollow = (X, Z, bottom, top) => {
+    const h = door.half, open = bottom < door.spring + h - 1
+    if (bottom >= chamber.top) return well(X, Z, shaft.half, shaft.half, bottom, top)
+    for (const s of [-1, 1]) slab(s > 0 ? chamber.halfX : -X, s > 0 ? X : -chamber.halfX, -Z, Z, bottom, top)
+    slab(-chamber.halfX, chamber.halfX, -Z, -chamber.halfZ, bottom, top)
+    if (open) for (const s of [-1, 1]) slab(s > 0 ? h : -chamber.halfX, s > 0 ? chamber.halfX : -h, chamber.halfZ, Z, bottom, top)
+    else slab(-chamber.halfX, chamber.halfX, chamber.halfZ, Z, bottom, top)
+  }
+  for (let i = 0; i < steps.count; i++) { const out = (steps.count - i) * steps.tread; hollow(tiers[0].halfX + out, tiers[0].halfZ + out, y + i * steps.rise, y + (i + 1) * steps.rise) }
+  const crown = door.spring + door.half
+  hollow(tiers[0].halfX, tiers[0].halfZ, tiers[0].from, crown); hollow(tiers[0].halfX, tiers[0].halfZ, crown, tiers[0].to)
+  hollow(tiers[1].halfX, tiers[1].halfZ, tiers[1].from, tiers[1].to)
+  hollow(tiers[2].halfX, tiers[2].halfZ, tiers[2].from, chamber.top); hollow(tiers[2].halfX, tiers[2].halfZ, chamber.top, floor)
+  slab(-chamber.halfX, chamber.halfX, -chamber.halfZ, tiers[0].halfZ, y, chamber.floor)
+  add(0, -8, 3.4, 5.6, chamber.floor, chamber.floor + 6.4)                                   // the king's sarcophagus
+  for (const [x, z] of tombColumns()) drum(x, z, column.radius, floor, column.top)
+  for (const s of [-1, 1]) add(s * KINGS.x, KINGS.z, 3, 3, floor, floor + 14)
+  for (const [x, z] of betweenColumns()) add(x, z, .9, .9, floor, floor + 7.4)
+  for (const s of [-1, 1]) {
+    // beams over the columns, the ceiling of the walk, and the hall's walls with a door in each
+    add(0, s * column.z, column.x + beam.half, beam.half, column.top, beam.top); add(s * column.x, 0, beam.half, column.z, column.top, beam.top)
+    slab(-column.x, column.x, s > 0 ? cella.halfZ : -column.z, s > 0 ? column.z : -cella.halfZ, column.top - 1, beam.top)
+    slab(s > 0 ? cella.halfX : -column.x, s > 0 ? column.x : -cella.halfX, -cella.halfZ, cella.halfZ, column.top - 1, beam.top)
+    for (const e of [-1, 1]) {
+      slab(e > 0 ? cella.door : -cella.halfX, e > 0 ? cella.halfX : -cella.door, s * cella.halfZ - .9, s * cella.halfZ + .9, floor, column.top)
+      slab(s * cella.halfX - .9, s * cella.halfX + .9, e > 0 ? cella.side : -cella.halfZ, e > 0 ? cella.halfZ : -cella.side, floor, column.top)
+    }
+    slab(-cella.door, cella.door, s * cella.halfZ - .9, s * cella.halfZ + .9, cella.lintel, column.top); slab(s * cella.halfX - .9, s * cella.halfX + .9, -cella.side, cella.side, cella.lintel, column.top)
+  }
+  // the pyramid's steps around the hollow, then the chariot
+  for (let i = 0; i < pyramid.steps; i++) {
+    const { halfX: X, halfZ: Z, y: a, top: b } = pyramidStep(i), t = (a - vault.from) / (vault.to - vault.from)
+    if (t < .92) well(X, Z, Math.max(3, vault.halfX * (1 - t * .8)), Math.max(4, vault.halfZ * (1 - t * .8)), a, b); else add(0, 0, X, Z, a, b)
+  }
+  const { car } = TOMB, high = car.y + car.base
+  add(0, 0, 6.2, 8.8, pyramidStep(23).top, high)
+  add(0, -3.4, 3.6, 2.6, high, high + 5.6); for (const s of [-1, 1]) add(s * 1.05, -3.6, .8, .8, high + 1, high + 10)
+  for (const x of [-4.4, -1.5, 1.5, 4.4]) { add(x, 4, .95, 3.4, high + 2, high + 5.2); add(x, 7, .7, 1.3, high + 3.6, high + 7) }
+  for (const [x, z, a] of pathLions) add(x, z, 1.9, 3.9, y, y + 6.6, a)
+  for (const [x, , z] of BOWLS.slice(2, 4)) drum(x, z, .8, y, y + 5)
+  for (const [x, , z] of BOWLS.slice(0, 2)) add(x, z, 1.1, 1.1, y, y + 5.6)
+}
+add((QUAY.left + QUAY.right) / 2, (QUAY.back + QUAY.front) / 2, (QUAY.right - QUAY.left) / 2, (QUAY.front - QUAY.back) / 2, -14, QUAY.top)
+for (const { ax, az, bx, bz } of MOLES) {
+  const dx = bx - ax, dz = bz - az
+  add((ax + bx) / 2, (az + bz) / 2, Math.hypot(dx, dz) / 2, MOLE.half, -14, MOLE.top, -Math.atan2(dz, dx)); drum(bx, bz, 6, MOLE.top, 24)
+}
+add(PALACE.x, PALACE.z, PALACE.w, PALACE.d, 2, PALACE.y); add(PALACE.x, PALACE.z, PALACE.w - 5, PALACE.d - 5, PALACE.y, PALACE.y + 15); add(PALACE.x, PALACE.z, 17, 13, PALACE.y + 15, PALACE.y + 27)
+for (const a of [-1, 1]) for (const b of [-1, 1]) drum(PALACE.x + a * PALACE.w, PALACE.z + b * PALACE.d, 7, 2, PALACE.y + 21)
+/** Temples: centre, half sizes, column height, ground, columns along x and z. */
+export const HALLS = Object.freeze([
+  { x: -168, z: 70, w: 13, d: 21, h: 10, y: 29, columns: [6, 10] },       // Hermes and Aphrodite, on the way to Salmakis
+  { x: 196, z: 20, w: 22, d: 13, h: 10.5, y: 33, columns: [10, 6] },      // Apollo
+  { x: 84, z: -232, w: 24, d: 14, h: 11.5, y: 66, columns: [11, 6] },     // Ares, high above the city
+])
+for (const { x, z, w, d, h, y } of HALLS) { add(x, z, w, d, y - 14, y); add(x, z, w - 4, d - 4, y, y + h); add(x, z, w, d, y + h, y + h + 3); w > d ? add(x, z, w, d * .45, y + h + 3, y + h + 6) : add(x, z, w * .45, d, y + h + 3, y + h + 6) }
+{ const { x, z, y, radius, rows, step, rise } = THEATRE; add(x, z + radius * .8, radius * 1.05, 5, y - 8, y + 8.5)
+  // the banks beside the seats end in a sheer face: something to bump into, not to be lifted over
+  for (const side of [-1, 1]) for (let d = radius; d < radius + rows * step + 40; d += 2) {
+    const at = x + side * (d + 1), low = mausoleumTerrain(at, z + 6.5), high = Math.min(...[-1, 0, 1].map(o => mausoleumTerrain(at + o, z + 5.5)))
+    if (high - low > .8) add(at, z + 5.7, 1, .3, low - 2, high)
+  }
+}
+
+// ---- the city: terraces of houses that curve around the harbor like the seats of a theatre
+export const HOUSE_SEEDS = Object.freeze([5, 18, 31, 44, 57, 70, 83, 96, 109])
+let plan
+export const onStreet = (x, z) => Math.abs(x) < 9 && z > 100 && z < 320
+/** Where every house and tree stands. Shared by the scenery and the walls you bump into. */
+export function cityPlan() {
+  if (plan) return plan
+  const r = randomFrom(353), houses = [], cypresses = [], olives = [], planes = []
+  const T = mausoleumTerrain, steep = (x, z) => Math.hypot(T(x + 5, z) - T(x - 5, z), T(x, z + 5) - T(x, z - 5)) / 10
+  const clear = (x, z, gap) => (Math.abs(x) > COURT.halfX + 5 + gap || Math.abs(z) > COURT.halfZ + 5 + gap) && !HALLS.some(h => Math.abs(x - h.x) < h.w + 4 + gap && Math.abs(z - h.z) < h.d + 4 + gap)
+    && !(Math.abs(x) < 9 + gap && z > 100 && z < 330) && !(Math.abs(x - PALACE.x) < PALACE.w + 9 + gap && Math.abs(z - PALACE.z) < PALACE.d + 9 + gap)
+    && Math.hypot(x - THEATRE.x, z - THEATRE.z) > THEATRE.radius + THEATRE.rows * THEATRE.step + 6 + gap && !(z > QUAY.back - 6 - gap && x > QUAY.left - 6 && x < QUAY.right + 6)
+  const cells = new Map(), near = (x, z) => { for (let i = -1; i <= 1; i++) for (let k = -1; k <= 1; k++) for (const h of cells.get(`${Math.floor(x / 14) + i},${Math.floor(z / 14) + k}`) ?? []) if (Math.hypot(h.x - x, h.z - z) < 11.4) return true; return false }
+  // rings around the middle of the harbor
+  for (let ring = -6; ring < 34; ring++) {
+    const q = 262 + ring * 14.6 + (ring >> 2) * 5, n = Math.floor(q * Math.PI * 1.25 / 13)
+    for (let i = 0; i < n; i++) {
+      if (i % 11 === 5) continue                                           // lanes that run uphill
+      const a = -Math.PI * 1.125 + (i + .5 + (r() - .5) * .14) / n * Math.PI * 1.25, x = 20 + Math.cos(a) * q * 1.12, z = 470 + Math.sin(a) * q, y = T(x, z), thin = smooth(q, 500, 780) * .75 + smooth(Math.abs(x), 420, 640) * .35
+      if (y < 3 || y > 150 || !clear(x, z, 7)) continue
+      if (r() < .94 - thin && steep(x, z) < .62 && !near(x, z)) {
+        const s = .92 + r() * .28, h = { kit: Math.floor(r() * HOUSE_SEEDS.length), x, y: y - .4, z, s, tall: s * (.95 + r() * .35), turn: Math.PI / 2 - a + Math.PI + (r() - .5) * .12 }
+        houses.push(h); const key = `${Math.floor(x / 14)},${Math.floor(z / 14)}`; cells.has(key) ? cells.get(key).push(h) : cells.set(key, [h])
+      } else if (r() < .5) (r() < .45 ? cypresses : olives).push([x, z, .8 + r() * .6])
+    }
+  }
+  // gardens in the court and along the walls, orchards and wild trees up the hills
+  for (const s of [-1, 1]) {
+    for (let i = 0; i < 9; i++) if (i !== 4) cypresses.push([s * 91, -88 + i * 21, 1.15 + r() * .25])
+    for (let i = 0; i < 5; i++) { cypresses.push([s * (22 + i * 15), -96, 1.1 + r() * .3]); if (i) cypresses.push([s * (24 + i * 15), 98, 1.0 + r() * .3]) }
+    for (let i = 0; i < 6; i++) olives.push([s * (73 + r() * 8), -66 + i * 25 + r() * 6, .95 + r() * .3])
+  }
+  for (let i = 0; i < 4200; i++) {
+    const x = (r() - .5) * 1900, z = 560 - r() * 1500, y = T(x, z), wood = noise(x / 90 + 5, z / 90)
+    if (y < 3.2 || (Math.abs(x) < COURT.halfX + 8 && Math.abs(z) < COURT.halfZ + 8) || !clear(x, z, 3) || near(x, z)) continue
+    if (z > -330 && Math.abs(x) < 460 ? r() < .22 : wood > .42) (r() < .24 ? cypresses : r() < .75 ? olives : planes).push([x, z, .8 + r() * .7])
+  }
+  const open = ([x, z]) => !near(x, z), place = list => list.filter(open).map(([x, z, s]) => [x, (Math.abs(x) < COURT.halfX && Math.abs(z) < COURT.halfZ ? COURT.y : T(x, z)) - .2, z, s, r() * 6.283])
+  return plan = { houses, cypresses: place(cypresses), olives: place(olives), planes: place(planes) }
+}
+
+let kits
+export const cityHouses = () => (kits ??= HOUSE_SEEDS.map(houseKit))
+
+function addCity() {
+  const { houses, cypresses, olives, planes } = cityPlan()
+  for (const h of houses) {
+    const c = Math.cos(h.turn), s = Math.sin(h.turn)
+    for (const wing of cityHouses()[h.kit].wings) {
+      const x = wing.x * h.s, z = wing.z * h.s
+      add(h.x + x * c + z * s, h.z - x * s + z * c, wing.w / 2 * h.s, wing.d / 2 * h.s, h.y - 3, h.y + (wing.h + .6) * h.tall, h.turn)
+    }
+  }
+  for (const [x, y, z, s] of cypresses.concat(olives, planes)) if (Math.hypot(x, z) < 620) add(x, z, .32 * s, .32 * s, y, y + 3.6 * s)
+}
+
+const inCourt = (x, z) => Math.abs(x) < COURT.halfX && Math.abs(z) < COURT.halfZ
+const ground = (x, z) => Math.max(0, inCourt(x, z) ? -Infinity : mausoleumTerrain(x, z))
+
+/** The highest surface at or below height y (or the very top when y is left out). */
+export function mausoleumFloor(x, z, y = Infinity) {
+  const reach = y + .36
+  let floor = solids.top(x, z, ground(x, z), reach)
+  const step = height => { if (height > floor && height <= reach) floor = height }
+  // the stair from the street, the shallow steps to the tomb door, and the seats of the theatre
+  if (Math.abs(x) < STAIR.half && z >= STAIR.z0 && z < STAIR.z1) step(COURT.y + (mausoleumTerrain(0, STAIR.z1) - COURT.y) * (z - STAIR.z0) / (STAIR.z1 - STAIR.z0))
+  const t = Math.hypot(x - THEATRE.x, z - THEATRE.z)
+  if (z < THEATRE.z + 6 && t > THEATRE.radius && t < THEATRE.radius + THEATRE.rows * THEATRE.step) step(THEATRE.y + (Math.floor((t - THEATRE.radius) / THEATRE.step) + 1) * THEATRE.rise)
+  return floor
+}
+
+export const traceMausoleum = (from, to) => solids.trace(mausoleumLocal(from), mausoleumLocal(to))
+
+export function resolveMausoleum(position) {
+  const out = solids.resolve(mausoleumLocal(position), mausoleumFloor, ground)
+  if (!out) return undefined
+  const { normalEast, normalNorth } = out
+  return { ...position, ...mausoleumPosition(out), ...(normalEast === undefined ? {} : { normalEast, normalNorth }) }
+}
+
+export { crossGate }

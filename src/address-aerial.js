@@ -3,6 +3,7 @@ import {
   TextureMinificationFilter,
 } from 'cesium'
 import { inPhotoArea } from './aerial-tiles.js'
+import { YardMaps, fitTo } from './yards/maps.js'
 
 const DATA = 'https://planetarycomputer.microsoft.com/api/data/v1/item/bbox'
 const SEARCH = 'https://planetarycomputer.microsoft.com/api/stac/v1/search'
@@ -124,9 +125,10 @@ class Mosaics {
 }
 
 export class AddressAerial {
-  constructor(layers) {
+  constructor(layers, turns) {
     this.layers = layers
     this.mosaics = new Mosaics()
+    this.yards = new YardMaps(turns)
     this.quality = 'balanced'
     this.slots = Object.fromEntries(Object.keys(LEVELS).map(name => [name, { name, ...LEVELS[name], nextRequestAt: 0 }]))
     // How strongly the photograph replaces the modelled ground, houses and trees, from 0 to 1.
@@ -135,6 +137,7 @@ export class AddressAerial {
 
   setQuality(quality) {
     this.quality = quality
+    this.yards.wanted = quality !== 'low'
   }
 
   /** Fetch both photographs, and resolve once the neighbourhood can be recognised from the sky. */
@@ -162,6 +165,7 @@ export class AddressAerial {
       this.release(slot.current)
       // The ground and the roofs share this one texture. The first to draw uploads it.
       slot.current = { lat, lon, born: again ? -Infinity : performance.now(), ...found }
+      if (found.yards) this.yards.read(found.yards)
     }).catch(() => {
       if (slot.pending === request) slot.missed = { lat, lon, until: performance.now() + 15000 }
     }).finally(() => {
@@ -197,11 +201,14 @@ export class AddressAerial {
     const item = await chooseImage(lat, lon, bounds, signal)
     if (!item) throw new Error('No aerial photo for this location')
     const [width, height] = this.size(slot, bounds)
-    const url = new URL(`${DATA}/${bounds.join(',')}/${width}x${height}.jpg`)
-    url.search = new URLSearchParams({
-      collection: 'naip', item: item.id, assets: 'image', asset_bidx: 'image|1,2,3', dst_crs: 'EPSG:4326', reproject: 'bilinear',
-    })
-    const response = await fetch(url, { signal, credentials: 'omit', referrerPolicy: 'no-referrer' })
+    const bands = numbers => {
+      const url = new URL(`${DATA}/${bounds.join(',')}/${width}x${height}.jpg`)
+      url.search = new URLSearchParams({
+        collection: 'naip', item: item.id, assets: 'image', asset_bidx: `image|${numbers}`, dst_crs: 'EPSG:4326', reproject: 'bilinear',
+      })
+      return url.href
+    }
+    const response = await fetch(bands('1,2,3'), { signal, credentials: 'omit', referrerPolicy: 'no-referrer' })
     if (!response.ok) throw new Error('Aerial photo unavailable')
     const blob = await response.blob()
     const image = await picture(blob)
@@ -210,7 +217,7 @@ export class AddressAerial {
     const provider = await SingleTileImageryProvider.fromUrl(objectUrl, { rectangle: Rectangle.fromDegrees(...bounds), credit: CREDIT })
     const layer = new ImageryLayer(provider, { show: false })
     this.layers.add(layer)
-    const found = { bounds, image, layer, objectUrl, year: item.properties?.datetime?.slice(0, 4) }
+    const found = { bounds, image, layer, objectUrl, yards: { photo: blob, infrared: bands('4'), bounds, width, height }, year: item.properties?.datetime?.slice(0, 4) }
     if (signal.aborted) {
       this.release(found)
       signal.throwIfAborted()
@@ -245,13 +252,7 @@ export class AddressAerial {
   /** Turns metres east and north of a point into the picture, as offset and scale. */
   fit(name, lat, lon, eastDegree, northDegree, result) {
     const { current } = this.slots[name]
-    if (!current) return result
-    const [west, south, east, north] = current.bounds
-    result.x = (lon - west) / (east - west)
-    result.y = (north - lat) / (north - south)
-    result.z = 1 / (eastDegree * (east - west))
-    result.w = -1 / (northDegree * (north - south))
-    return result
+    return current ? fitTo(current.bounds, lat, lon, eastDegree, northDegree, result) : result
   }
 
   /** What every shader that shows the photograph needs, for a scene centred on this point. */
@@ -264,6 +265,7 @@ export class AddressAerial {
       u_airMidFit: () => this.fit('mid', lat, lon, eastDegree, northDegree, fits.mid),
       u_airFineFit: () => this.fit('fine', lat, lon, eastDegree, northDegree, fits.fine),
       u_look: () => this.look,
+      ...this.yards.uniforms(context, lat, lon, eastDegree, northDegree),
       u_airReady: () => Cartesian2.fromElements(this.strength('mid', context), this.strength('fine', context), ready),
     }
   }
@@ -278,6 +280,7 @@ export class AddressAerial {
         slot.current = undefined
       }
     }
+    this.yards.update(lat, lon)
     if (fine.current?.layer) fine.current.layer.show = height < DETAIL_CEILING && covers(fine.current.bounds, lat, lon)
   }
 
@@ -297,6 +300,7 @@ export class AddressAerial {
 
   destroy() {
     this.mosaics.destroy()
+    this.yards.destroy()
     for (const slot of Object.values(this.slots)) {
       slot.pending?.controller.abort()
       slot.pending = undefined

@@ -1,5 +1,6 @@
 import { Cesium3DTileset, Credit, RequestScheduler, Resource } from 'cesium'
 import { importLibrary, setOptions } from '@googlemaps/js-api-loader'
+import { KEY_PATTERN, isFinal, rejectionKind, rejectionMessage } from './google-key.js'
 
 const TILE_URL = 'https://tile.googleapis.com/v1/3dtiles/root.json'
 const ATTRIBUTION_ID = 'gmp_mcp_codeassist_v1_aistudio'
@@ -69,7 +70,8 @@ function loadMapsLibrary(key, libraryName) {
   return libraryPromises.get(libraryName)
 }
 
-const KEY_PATTERN = /^[\w-]{20,120}$/
+/** Google's map library keeps the first key it is given until the page is reloaded. */
+export const needsReload = key => Boolean(loaderConfiguredKey && loaderConfiguredKey !== key)
 
 export class GoogleScenery {
   constructor(scene, container, onChange) {
@@ -96,6 +98,11 @@ export class GoogleScenery {
         this.setStatus('error', 'Google Maps Platform quota reached. Switched back to open scenery.')
       }
       window.addEventListener('gmp-quota-exceeded', this.onGlobalQuota)
+      this.onAuthFailure = () => {
+        if (this.engine !== 'maps3d' || !this.session) return
+        this.fail(this.session, this.session.reason ?? 'Google does not accept this key for its 3D map. Open scenery is active.')
+      }
+      window.addEventListener('gmp-auth-failure', this.onAuthFailure)
     }
   }
 
@@ -110,7 +117,7 @@ export class GoogleScenery {
   async connect(key) {
     this.disconnect()
     if (!KEY_PATTERN.test(key ?? '')) {
-      this.setStatus('error', 'Google Photorealistic 3D is not configured in this environment. Open scenery is active.')
+      this.setStatus('error', 'Add your Google Maps key to use Google Photorealistic 3D. Open scenery is active.')
       return
     }
     this.key = key
@@ -118,7 +125,13 @@ export class GoogleScenery {
     const session = {}
     this.session = session
     this.setStatus('loading', 'Connecting to Google Photorealistic 3D…')
-    session.timeout = setTimeout(() => this.fail(session, 'Google 3D timed out. Open scenery is active.'), ROOT_TIMEOUT)
+    const expire = () => {
+      if (this.session !== session) return
+      // Nothing of the globe is drawn inside a wonder or in a hidden tab, so nothing can have arrived.
+      if (this.tileset && (globalThis.document?.hidden || globalThis.document?.body?.dataset.wonder)) session.timeout = setTimeout(expire, ROOT_TIMEOUT)
+      else this.fail(session, 'Google 3D timed out. Open scenery is active.')
+    }
+    session.timeout = setTimeout(expire, ROOT_TIMEOUT)
 
     // Path 1: Try Map Tiles API (tile.googleapis.com) directly in CesiumJS.
     // If unavailable on the key (e.g. Maps Demo Key, which supports maps3d via Maps JS API),
@@ -128,10 +141,16 @@ export class GoogleScenery {
       if (connectedTiles || this.session !== session) return
     } catch (error) {
       if (this.session !== session) return
-      if (isQuotaError(error)) {
+      // Cesium's error carries Google's reply. Only its reason is used, never the request URL.
+      const status = error?.statusCode
+      const kind = isQuotaError(error) ? 'quota' : rejectionKind(status, error?.response)
+      session.reason = rejectionMessage(kind, { origin: globalThis.location?.origin, status })
+      if (kind === 'quota') {
         this.quotaLatched = true
         notifyQuotaExceeded()
-        this.fail(session, 'Google Maps Platform quota reached. Open scenery is active.')
+      }
+      if (isFinal(kind)) {
+        this.fail(session, session.reason)
         return
       }
     }
@@ -146,7 +165,7 @@ export class GoogleScenery {
         notifyQuotaExceeded()
         this.fail(session, 'Google Maps Platform quota reached. Open scenery is active.')
       } else {
-        this.fail(session, 'Google Photorealistic 3D could not connect. Open scenery is active.')
+        this.fail(session, session.reason ?? 'Google Photorealistic 3D could not connect. Open scenery is active.')
       }
     }
   }
@@ -239,6 +258,8 @@ export class GoogleScenery {
         this.quotaLatched = true
         notifyQuotaExceeded()
         this.fail(session, 'Google Maps Platform quota reached. Switched back to open scenery.')
+      } else {
+        this.fail(session, session.reason ?? 'Google’s 3D map could not load. Open scenery is active.')
       }
     })
 
@@ -389,6 +410,7 @@ export class GoogleScenery {
     this.disconnect()
     if (typeof window !== 'undefined' && this.onGlobalQuota) {
       window.removeEventListener('gmp-quota-exceeded', this.onGlobalQuota)
+      window.removeEventListener('gmp-auth-failure', this.onAuthFailure)
     }
   }
 

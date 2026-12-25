@@ -38,13 +38,15 @@ const FRAGMENT = `
       c += uGlow * pow(s, 6.) * (1. - a) * 1.5;
       col = mix(col, c, a * smoothstep(.015, .16, y) * .94);
     }
+    /*EXTRA*/
     if (y < 0.) col = mix(uHorizon, uGround, smoothstep(0., -.25, y));
     gl_FragColor = vec4(col, 1.);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }`
 
-export function createSky({ sun, zenith, horizon, glow, ground, cover = .45, photo = null, gain = 1.1, radius = 3400 }) {
+export function createSky({ sun, zenith, horizon, glow, ground, cover = .45, photo = null, extra = '', gain = 1.1, radius = 3400 }) {
+  // extra: GLSL that may repaint `col` along the ray `r` (height `y`), for weather.
   // photo: { name, sunU, sunAltitude } of a baked sky in public/world/wonders/sky.
   const sunU = Math.atan2(sun.z, sun.x) / (2 * Math.PI) + .5
   const uniforms = {
@@ -54,7 +56,7 @@ export function createSky({ sun, zenith, horizon, glow, ground, cover = .45, pho
     uLift: { value: new THREE.Vector2(Math.asin(sun.y) / Math.PI * 2, (photo?.sunAltitude ?? 45) / 90) },
   }
   const material = new THREE.ShaderMaterial({
-    uniforms, side: THREE.BackSide, depthWrite: false, fog: false, fragmentShader: FRAGMENT,
+    uniforms, side: THREE.BackSide, depthWrite: false, fog: false, fragmentShader: FRAGMENT.replace('/*EXTRA*/', extra),
     vertexShader: `varying vec3 vRay; void main() { vRay = position; vec4 c = projectionMatrix * modelViewMatrix * vec4(position, 1.); gl_Position = vec4(c.xy, c.w * .9999999, c.w); }`,
   })
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 48, 24), material)

@@ -90,14 +90,33 @@ export function eiffelTower(mesh, [x, y], angle, ground) {
 }
 
 /** A building that is all roof, like the pyramids at Giza. */
-export const isPyramid = ({ roofShape, roofHeight, height, area, parent }) =>
-  !parent && roofShape === 'pyramidal' && area > 900 && roofHeight >= height * .85
+export const isPyramid = ({ roofShape, roofHeight, height, area, parent, rings, name }) =>
+  !parent && !(rings?.length > 1) && roofShape === 'pyramidal' && (area > 900 && roofHeight >= height * .85 || area > 60 && /pyramid|هرم/i.test(name ?? ''))
 
-/** Sloping sides from every edge of the footprint to one point, shaped like the other pitched roofs. */
-export function pyramidRoof(ring, rise) {
-  const peak = [...[0, 1].map(axis => (Math.min(...ring.map(point => point[axis])) + Math.max(...ring.map(point => point[axis]))) / 2), rise]
-  return { rise, whole: true, gables: [], planes: ring.map(([x, y], i) => [[x, y, 0], [...ring[(i + 1) % ring.length], 0], peak]) }
+/**
+ * Sloping sides from every edge of the footprint to one point, in courses of worn stone. The sides
+ * reach below the ground, so that no gap opens where it falls away. Returns the triangles in metres.
+ */
+export function stonePyramid(mesh, ring, low, base, height) {
+  const [x, y] = [0, 1].map(axis => (Math.min(...ring.map(point => point[axis])) + Math.max(...ring.map(point => point[axis]))) / 2)
+  const spread = 1 + (base - low) / height, foot = ring.map(([px, py]) => [x + (px - x) * spread, y + (py - y) * spread, low]), peak = [x, y, base + height]
+  mesh.family = STONE_COURSES
+  const triangles = foot.map((a, i) => {
+    const b = foot[(i + 1) % foot.length], width = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
+    const middle = [(a[0] + b[0]) / 2 - x, (a[1] + b[1]) / 2 - y], side = [(b[1] - a[1]) / width, (a[0] - b[0]) / width]
+    const run = middle[0] * side[0] + middle[1] * side[1], sign = run < 0 ? -1 : 1, tall = peak[2] - low, slope = Math.hypot(run, tall)
+    const normal = [side[0] * sign * tall / slope, side[1] * sign * tall / slope, Math.abs(run) / slope], start = mesh.count
+    const along = p => ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / width
+    for (const point of [a, b, peak]) mesh.vertex(point, along(point), point[2] - base, height, 0, [205, 178, 134], normal, 6)
+    mesh.indices.push(start, start + 1, start + 2)
+    return [a, b, peak]
+  })
+  mesh.family = 0
+  return triangles
 }
+
+// The family of this surface in streetObject() of street-shaders.js.
+const STONE_COURSES = 5
 
 /** Curved and pointed tops, as rings of the footprint that shrink towards its middle. */
 export const CURVES = {

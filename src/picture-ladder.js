@@ -1,0 +1,80 @@
+// How rich the picture is, from the speed the frames really arrive at. The lower steps give up
+// shadow detail and then resolution. The upper ones spend spare power on contact shade, clouds
+// and reflections, beams of light, smooth edges, and last on a high density screen's own pixels.
+// rich: how much of picture.js runs. shadow: the side of each shadow map. soft: samples for each soft shadow.
+const STEPS = [
+  { scale: .64, samples: 1, rich: 0, shadow: 1024, soft: 4 },
+  { scale: .74, samples: 1, rich: 0, shadow: 1024, soft: 4 },
+  { scale: .86, samples: 1, rich: 0, shadow: 1024, soft: 5 },
+  { scale: .98, samples: 1, rich: 0, shadow: 1536, soft: 5 },
+  { scale: .98, samples: 1, rich: 1, shadow: 2048, soft: 8 },
+  { scale: .98, samples: 1, rich: 2, shadow: 2048, soft: 8 },
+  { scale: .98, samples: 1, rich: 3, shadow: 2048, soft: 8 },
+  { scale: .98, samples: 4, rich: 3, shadow: 2048, soft: 8 },
+  { scale: 1.25, samples: 4, rich: 3, shadow: 2048, soft: 10 },
+  { scale: 1.5, samples: 4, rich: 3, shadow: 2048, soft: 10 },
+]
+const START = 3
+const WINDOW = 2.3, QUICK_WINDOW = .6
+export const FINEST = { ...STEPS.at(-1), soft: 12 }
+export const PLAINEST = STEPS[2]
+
+export class PictureLadder {
+  constructor(density = 1) {
+    this.highest = STEPS.findLastIndex(step => step.scale <= Math.max(1, density))
+    this.step = START
+    this.clock = 0
+    // When each extra may be tried again, and how long to wait after its next failure.
+    this.barredUntil = STEPS.map(() => 0)
+    this.patience = STEPS.map(() => 60)
+    this.restart()
+  }
+
+  get current() {
+    return STEPS[this.step]
+  }
+
+  restart() {
+    this.seconds = 0
+    this.intervals = []
+    this.fast = 0
+  }
+
+  /** Counts a frame. busy: close to the ground, where a frame is dearest. Returns true when the step changes. */
+  frame(dt, busy) {
+    if (!(dt > 0)) return false
+    this.clock += dt
+    this.seconds += Math.min(dt, .09)
+    this.intervals.push(dt)
+    const extra = this.step > START
+    if (this.seconds < (extra ? QUICK_WINDOW : WINDOW)) return false
+    // The middle frame, so that a few pauses while ground loads do not blur the picture.
+    const interval = this.intervals.sort((a, b) => a - b)[this.intervals.length >> 1]
+    const fast = interval <= .019, slow = interval > (extra ? .021 : .029)
+    this.fast = fast ? this.fast + this.seconds : 0
+    this.seconds = 0
+    this.intervals = []
+    if (slow) {
+      this.fast = 0
+      if (extra) {
+        // A little slow: give back the last extra. Clearly slow: give them all back at once.
+        const to = interval > .029 ? START : this.step - 1
+        for (let step = to + 1; step <= this.step; step++) this.barredUntil[step] = this.clock + this.patience[step]
+        this.patience[this.step] *= 3
+        this.step = to
+        return true
+      }
+      if (this.step === 0) return false
+      this.step--
+      return true
+    }
+    // An extra has to prove itself where frames are dearest, or it would be taken back in the next fall.
+    const next = this.step + 1
+    const ready = this.step < START ? this.fast > WINDOW * 1.9
+      : this.fast > WINDOW * (this.step === START ? 2 : 3) && busy && next <= this.highest && this.clock >= this.barredUntil[next]
+    if (!ready) return false
+    this.step++
+    this.fast = 0
+    return true
+  }
+}

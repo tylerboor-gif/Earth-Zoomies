@@ -37,7 +37,7 @@ To package the macOS launcher from source, use Go 1.23 or later, `zip`, and the 
 | **Space / C** | Climb / descend while flying |
 | **X** | Brake to a hover. Hold **C** to descend for landing. |
 | **G** | Go limp in the air and ragdoll into the ground |
-| **B** | Cycle 3D Ground Terrain between auto, extended altitude and off |
+| **B** | In Google 3D, cycle our own ground at low altitude: off, low altitude, extended altitude |
 | **R** | Clear an obstruction and return to a hover |
 | **F** | Hold or release your current forward speed. Braking or reversing releases it. |
 | **V** | Switch between chase and first-person cameras |
@@ -47,16 +47,19 @@ To package the macOS launcher from source, use Go 1.23 or later, `zip`, and the 
 
 **Set location** accepts a city, landmark or street address. **Guide to** sets a waypoint with a bearing and direct ETA. **Drop in** starts a cloud descent near the result. If the destination is inside a loaded building, the approach moves clear of its footprint and the waypoint stays at the selected destination. The curated landmarks and 34,267 GeoNames places work without a search service. Try **Helsinki Cathedral** for a live aerial photo mesh, **Tokyo Station** and **Shinjuku Government District** for live photo-textured buildings, **Cloud Gate** for Chicago’s modeled sculpture and 2025 aerial imagery, or **Rockefeller Center** for Midtown’s 2024 aerial imagery. Add a region to distinguish similarly named cities. Submitted online searches go to Photon, whose address coverage and precision vary by location.
 
-The flight model uses WGS84 geography and an altitude-based standard atmosphere. Slow flight and close maneuvers run at real time. The travel clock ramps to four times real time at speed more than about 1,200 m above the ground; lower down it always runs at real time. The HUD shows physical speed, local Mach, and any travel multiplier. At 700 mph and level in still air, the direct Raleigh–Chicago trip is about 55 minutes at real time and 14 minutes at full travel acceleration. The pilot can fly past Mach 2 and climb to 145 km. Hold the throttle to build speed, steer ahead of turns at high speed, and brake to settle into a hover. Velocity carries through a turn, so he drifts wide before the new heading bites. Over water he hovers instead of walking and can skim just above the surface, which dents, foams and sprays under him. Hit it fast and flat and he skips like a stone; dive in and he goes under, then pops back up. Roofs support landings where collision geometry has loaded. Glancing wall contacts keep some sideways motion. Harder collisions rebound, stun the pilot briefly, and add wear to the suit and cape. **Superhero landing mode** in Settings swaps the ragdoll landing for a superhero one.
+The flight model uses WGS84 geography and an altitude-based standard atmosphere. Slow flight and close maneuvers run at real time. The travel clock ramps to four times real time at speed more than about 1,200 m above the ground; lower down it always runs at real time. The HUD shows physical speed, local Mach, and any travel multiplier. At 700 mph and level in still air, the direct Raleigh–Chicago trip is about 55 minutes at real time and 14 minutes at full travel acceleration. The pilot can fly past Mach 2 and climb to 145 km. Hold the throttle to build speed, steer ahead of turns at high speed, and brake to settle into a hover. Touch down below about 30 mph and he lands running; touch at a shallow angle any faster and his boots scuff the ground while he skims on. He gets steadier with every takeoff. Tap Space or C to nudge up or down, and hold for the full rate. Letting go of the throttle settles him into a hover when he is slow; at speed he glides. Velocity carries through a turn, so he drifts wide before the new heading bites. Over water he hovers instead of walking and can skim just above the surface, which dents, foams and sprays under him. Hit it fast and flat and he skips like a stone; dive in and he goes under, then pops back up. Roofs support landings where collision geometry has loaded. Glancing wall contacts keep some sideways motion. Harder collisions rebound, stun the pilot briefly, and add wear to the suit and cape: dirt first, then a frayed hem, then holes and rips. **Superhero landing mode** in Settings swaps the ragdoll landing for a superhero one.
 
 ## Ancient Wonders
 
-Four of the Ancient Wonders have their own scenes, separate from the globe, with the same pilot, flight physics, cameras and controls.
+All seven Ancient Wonders have their own scenes, separate from the globe, with the same pilot, flight physics, cameras and controls.
 
 - **Great Pyramid of Giza**, with the other pyramids of the plateau
 - **Colossus of Rhodes**, standing over Mandraki Harbor
 - **Hanging Gardens of Babylon**
 - **Lighthouse of Alexandria** at dusk. Fly in the great door, up the hollow shaft and out through the fire
+- **Statue of Zeus at Olympia** at sunrise, as a storm clears. Fly between the columns, in the great bronze doors, over the reflecting pool and out through the opening in the roof
+- **Mausoleum at Halicarnassus** on a moonlit night. Fly in the tomb door, through the painted burial chamber, up the shaft and out between the columns, high over a lamplit harbor
+- **Temple of Artemis at Ephesus** in spring haze. Skim the flooded meadow that mirrors it, weave between 126 giant columns, find the goddess in the garden behind them, and leave through the great window in the gable
 
 Choose one in **Esc → Set location** and select **Drop in** to start inside its scene. You can also fly to its location on the globe, then go through the glowing portal in the sky or choose **Enter** from the pause menu. To leave, fly through the return portal or choose **Esc → Return to globe**.
 
@@ -70,7 +73,7 @@ The scenes are interpretations built for Earth Zoomies, not historical reconstru
 - [NYC Open Data](https://github.com/CityOfNewYork/nyc-geo-metadata/blob/main/Metadata/Metadata_AerialImagery.md) supplies 2024 orthophotography under CC BY 4.0. The [bundled and reprojected Midtown subset](public/world/midtown/SOURCES.md) is available without a live imagery connection.
 - [MLIT Project PLATEAU](https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/) supplies live 2025 LOD2 buildings with photo textures in Tokyo's Chiyoda and Shinjuku districts. Earth Zoomies adjusts the rendered elevation to match the in-game terrain. Collision geometry uses the available open building footprints.
 - [City of Helsinki](https://www.hel.fi/en/decision-making/information-on-helsinki/maps-and-geospatial-data/helsinki-3d) supplies the public 2024 aerial-photogrammetry mesh under CC BY 4.0. The game streams it without a key and uses independent terrain and building geometry for flight physics.
-- [Poly Haven](https://polyhaven.com/license) supplies CC0 photographed materials for modeled surfaces. The release contains the [building and paving material atlas](public/world/materials/SOURCES.md) and [grass and sand photographs](public/world/ground-photos/SOURCES.md).
+- [Poly Haven](https://polyhaven.com/license) supplies CC0 photographed materials for modeled surfaces. The release contains the [building and paving material atlas](public/world/materials/SOURCES.md), the [brick, shingle, stone and stucco of homes](public/world/homes/SOURCES.md) and [grass and sand photographs](public/world/ground-photos/SOURCES.md).
 - [Mapzen Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) provide bare-earth elevation. Opening areas include [bundled elevation tiles](public/world/terrain/SOURCES.md). The bundled [NASA Blue Marble](https://earthdata.nasa.gov/data/tools/gibs) texture serves as a low-resolution imagery fallback.
 - [OpenFreeMap](https://openfreemap.org/) supplies OpenMapTiles building footprints, heights, and street centerlines from [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The launcher bundles opening-area city data in Chicago, Midtown Manhattan, Paris, London, Barcelona, Dubai, Singapore, and Sydney. See [the bundled tiles' sources](public/world/buildings/SOURCES.md).
 - [USGS 3DEP lidar](https://www.usgs.gov/3d-elevation-program), Copernicus Sentinel-2 and [Overture Maps](https://overturemaps.org) make up the prepared Yosemite Valley and Grand Canyon. Choose **Yosemite Valley → Drop in** to land in El Capitan Meadow, or **Grand Canyon → Drop in** for the South Rim. The ground, waterfalls, river and roads are surveyed; single trees are generated to fill the forest that the satellite sees. See [its sources](public/world/places/SOURCES.md) and `tools/places/` for how it is made. It works without a key or a live map connection.
@@ -86,17 +89,15 @@ Outside photo-mesh districts, the game works out what stands at each address: a 
 
 Open scenery is the default and works without a key. With a Google Maps key, the game can stream [Google Photorealistic 3D Tiles](https://developers.google.com/maps/documentation/tile/3d-tiles), which supply textured 3D geometry where available. Google's [Street View panoramas](https://developers.google.com/maps/documentation/javascript/streetview) are captured from fixed street positions and are a separate product.
 
-The key is read when the game is started or built. It cannot be typed into the game. Create a billing-enabled Google Cloud project, enable the **Map Tiles API**, and create a browser key restricted to the address the game runs on. For Google address search in Set location, also enable **Maps JavaScript API** and **Places API (New)**.
+Create a billing-enabled Google Cloud project, enable the **Map Tiles API**, and create a browser key. For Google address search in Set location, also enable **Maps JavaScript API** and **Places API (New)**.
 
-To use the key while developing, put it in a file named `.env.local` in the project folder, then run `npm run dev`.
+In the game, open **Esc → Scenery**, paste the key and choose **Save key**. The macOS app keeps it in a private file on your Mac (`~/Library/Application Support/Earth Zoomies/google-maps-key`), not in the app or the game files. In a browser without the app it stays in that browser's storage. **Remove key** deletes it. If Google turns the key down, the same screen says why.
 
-```sh
-VITE_GOOGLE_MAPS_KEY=your-key
-```
+If you restrict the key to websites, allow `http://127.0.0.1:41837/`, where the macOS app normally runs. When that port is busy the app uses another one, and the game tells you which address was refused.
 
-For a build, set the same variable before `npm run build`. The key becomes part of the public browser files, so it must be restricted to the site you deploy to. For the macOS launcher, that address is normally `http://127.0.0.1:41837/`.
+With a key saved, the game connects to Google 3D when it loads. Switch between Google and open scenery in **Esc → Scenery**.
 
-With a key set, the game connects to Google 3D when it loads. Switch between Google and open scenery in **Esc → Scenery**.
+A developer can instead build a key into the game by setting `VITE_GOOGLE_MAPS_KEY` in `.env.local` or before `npm run build`. Such a key is public to anyone who has the built files, so restrict it to the site you deploy to.
 
 Connecting may create a billable root request. At standard [pricing](https://developers.google.com/maps/billing-and-pricing/pricing), 1,000 root requests per month are free, and subsequent requests can incur charges. Check [coverage and regional availability](https://developers.google.com/maps/documentation/tile/3d-tiles) for your project. The game uses the Google imagery only for rendering and displays Google Maps and provider credits. Flight collisions still use independent elevation and OpenStreetMap building footprints. The [bundled EGM96 grid](public/world/datum/SOURCES.md) approximately aligns the camera with the rendered ellipsoid.
 

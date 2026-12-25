@@ -11,13 +11,13 @@ const AirShader = {
   uniforms: {
     tDiffuse: { value: null }, tDepth: { value: null }, uInverse: { value: new THREE.Matrix4() }, uEye: { value: new THREE.Vector3() },
     uSun: { value: new THREE.Vector3(0, 1, 0) }, uSunUv: { value: new THREE.Vector3() }, uAir: { value: new THREE.Color() }, uSunAir: { value: new THREE.Color() },
-    uDensity: { value: .0005 }, uFalloff: { value: .012 }, uMist: { value: 0 }, uMistTop: { value: 20 }, uShafts: { value: .3 }, uClock: { value: 0 }, uAspect: { value: 1 },
+    uDensity: { value: .0005 }, uFalloff: { value: .012 }, uMist: { value: 0 }, uMistTop: { value: 20 }, uShafts: { value: .3 }, uClock: { value: 0 }, uAspect: { value: 1 }, uClear: { value: 0 },
     uBeamAt: { value: new THREE.Vector3() }, uBeam: { value: new THREE.Vector3(1, 0, 0) }, uBeamLight: { value: new THREE.Color(0, 0, 0) },
   },
   vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
   fragmentShader: `
     uniform sampler2D tDiffuse, tDepth; uniform mat4 uInverse; uniform vec3 uEye, uSun, uSunUv, uAir, uSunAir, uBeamAt, uBeam, uBeamLight;
-    uniform float uDensity, uFalloff, uMist, uMistTop, uShafts, uClock, uAspect; varying vec2 vUv;
+    uniform float uDensity, uFalloff, uMist, uMistTop, uShafts, uClock, uAspect, uClear; varying vec2 vUv;
     float h3(vec3 p) { p = fract(p * .1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
     float n3(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
       return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y),
@@ -33,6 +33,7 @@ const AirShader = {
       float dust = .55 + .9 * n3(p * .045 - vec3(uClock * .35, uClock * .05, 0.)) * n3(p * .16 + vec3(uClock * .5, 0., 0.));
       return exp(-gap * gap * 1.8) * path / (wide * wide) * (3. + s * .03) * exp(-s * .0019) * smoothstep(1.5, 9., s) * dust;
     }
+    /*ROOM*/
     void main() {
       vec4 tex = texture2D(tDiffuse, vUv);
       vec3 col = tex.rgb;
@@ -42,10 +43,11 @@ const AirShader = {
       float dist = length(to); vec3 ray = to / dist;
       float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
       float toward = max(dot(ray, uSun), 0.);
-      vec3 air = mix(uAir, uSunAir, pow(toward, 5.) * .85);
+      vec3 air = mix(uAir, uSunAir, pow(toward, 5. + uClear * 9.) * .85);
+      float thin = 1. - uClear * pow(toward, 1.5);      // how much of the haze is left where the view turns to the sun
       if (depth < .999997) {
         float dy = to.y * uFalloff;
-        float optical = uDensity * exp(-max(uEye.y, 0.) * uFalloff) * dist * (abs(dy) > 1e-3 ? (1. - exp(-dy)) / dy : 1.);
+        float optical = uDensity * exp(-max(uEye.y, 0.) * uFalloff) * dist * thin * (abs(dy) > 1e-3 ? (1. - exp(-dy)) / dy : 1.);
         col = mix(col, air, 1. - exp(-optical));
       }
       if (uMist > 0.) {
@@ -57,19 +59,29 @@ const AirShader = {
           float low = exp(-max(p.y, 0.) / uMistTop);
           sum += low * smoothstep(.42, .82, n3(p * vec3(.011, .03, .011) + vec3(uClock * .03, 0., uClock * .015)) * .65 + n3(p * vec3(.04, .08, .04)) * .35) * reach / 7.;
         }
-        col = mix(col, air * 1.02, (1. - exp(-sum * uMist)) * .8);
+        col = mix(col, air * 1.02, (1. - exp(-sum * uMist * thin)) * .8);
       }
       if (uSunUv.z > 0.) {
         vec2 step2 = (uSunUv.xy - vUv) / 22.; float glow = 0.;
         vec2 at = vUv + step2 * grain;
         for (int i = 0; i < 22; i++) { glow += step(.999997, texture2D(tDepth, clamp(at, 0., 1.)).x) * (1. - float(i) / 30.); at += step2; }
         vec2 off = (uSunUv.xy - vUv) * vec2(uAspect, 1.);
-        col += uSunAir * (glow / 22.) * uShafts * uSunUv.z * exp(-dot(off, off) * 2.2);
+        col += uSunAir * (glow / 22.) * uShafts * uSunUv.z * exp(-dot(off, off) * (2.2 + uClear * 6.)) * (depth < .999997 ? 1. - uClear * .85 : 1.);
       }
       if (uBeamLight.r > 0.) {
         float far = depth < .999997 ? dist : 2600.;
         col += uBeamLight * (shaft(uEye, ray, far, uBeam, grain) + .22 * shaft(uEye, ray, far, normalize(vec3(-uBeam.x, uBeam.y, -uBeam.z)), grain));
       }
+      #ifdef AIR_ROOM
+        // Light hanging in the air of one room, marched only where the view passes through it.
+        vec3 ra = (uRoomLo - uEye) / ray, rb = (uRoomHi - uEye) / ray, rn = min(ra, rb), rf = max(ra, rb);
+        float t0 = max(max(rn.x, max(rn.y, rn.z)), 0.), t1 = min(min(rf.x, min(rf.y, rf.z)), dist);
+        if (t1 > t0) {
+          float ds = (t1 - t0) / 14.; vec3 sum = vec3(0.);
+          for (int i = 0; i < 14; i++) sum += roomLight(uEye + ray * (t0 + (float(i) + grain) * ds));
+          col += sum * ds;
+        }
+      #endif
       gl_FragColor = vec4(col, tex.a);
     }`,
 }
@@ -91,7 +103,7 @@ const GradeShader = {
 }
 
 export class WonderPipeline {
-  constructor(renderer, scene, camera, { sun, air, sunAir, density, falloff, mist = 0, mistTop = 20, shafts = .3, ao = 5, bloom = .12, grade = {} }) {
+  constructor(renderer, scene, camera, { sun, air, sunAir, density, falloff, mist = 0, mistTop = 20, shafts = .3, ao = 5, bloom = .12, clear = 0, grade = {}, room = null }) {
     this.renderer = renderer; this.scene = scene; this.camera = camera; this.sun = sun
     this.composer = new EffectComposer(renderer)
     this.ao = new N8AOPass(scene, camera, 1280, 720)
@@ -102,10 +114,14 @@ export class WonderPipeline {
     this.ao.configuration.halfRes = true
     this.ao.configuration.gammaCorrection = false
     this.ao.configuration.transparencyAware = false
-    this.air = new ShaderPass(AirShader)
+    // room: { lo, hi, light } lets a wonder fill one indoor space with its own lit air.
+    this.air = new ShaderPass(room ? {
+      ...AirShader, defines: { AIR_ROOM: '' }, uniforms: { ...AirShader.uniforms, uRoomLo: { value: new THREE.Vector3(...room.lo) }, uRoomHi: { value: new THREE.Vector3(...room.hi) } },
+      fragmentShader: AirShader.fragmentShader.replace('/*ROOM*/', `uniform vec3 uRoomLo, uRoomHi; ${room.light}`),
+    } : AirShader)
     const u = this.air.uniforms
     u.uSun.value.copy(sun); u.uAir.value.setRGB(...air); u.uSunAir.value.setRGB(...sunAir)
-    u.uDensity.value = density; u.uFalloff.value = falloff; u.uMist.value = mist; u.uMistTop.value = mistTop; u.uShafts.value = shafts
+    u.uDensity.value = density; u.uFalloff.value = falloff; u.uMist.value = mist; u.uMistTop.value = mistTop; u.uShafts.value = shafts; u.uClear.value = clear
     this.bloom = new UnrealBloomPass(new THREE.Vector2(1280, 720), bloom, .55, 1.1)
     this.grade = new ShaderPass(GradeShader)
     for (const [key, value] of Object.entries(grade)) this.grade.uniforms[key].value = value

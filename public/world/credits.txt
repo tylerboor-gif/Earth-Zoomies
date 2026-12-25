@@ -26,11 +26,26 @@ https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/
 https://api.plateauview.mlit.go.jp/datacatalog/3dtiles/13101-bldg-lod2-latest/tileset.json
 https://api.plateauview.mlit.go.jp/datacatalog/3dtiles/13104-bldg-lod2-latest/tileset.json
 
+Measured roofs in the United States
+Laser scans read live from USGS 3DEP (public domain, https://registry.opendata.aws/usgs-lidar/) and the NOAA Digital Coast (public domain, https://registry.opendata.aws/noaa-coastal-lidar/). The list of scans is made by tools/lidar/build_index.py. Unpacked with laz-perf, Apache 2.0.
+
+Trees and plants
+The trees (public/world/plants) are grown by tools/plants/tree-shapes.js, with leaves and bark from Poly Haven scans, CC0, drawn by tools/plants/bake_trees.mjs: Shrub 01, 02, 03 and 04, Island Tree 01, Jacaranda Tree, Pine Tree 01, Fir Tree 01, Jolcham Oak Bark 01, Japanese Zelkova Bark, Palm Tree Bark, Pine Bark, Bark Platanus, Japanese Cedar Bark and Bark Willow.
+The ground plants (public/world/plants/ground-plants.webp) are composed by tools/plants/bake_ground.py from Poly Haven scans, CC0: Grass Medium 01, Grass Medium 02, Grass Bermuda 01, Dandelion 01, Fern 02, Nettle Plant and Weed Plant 02.
+https://polyhaven.com/license
+Which trees grow where comes from RESOLVE Ecoregions 2017 (Dinerstein et al., "An Ecoregion-Based Approach to Protecting Half the Terrestrial Realm", BioScience 2017), CC BY 4.0, simplified to 36 kinds of vegetation on a 0.1 degree grid by tools/plants/bake_ecoregions.py.
+https://ecoregions.appspot.com/
+https://creativecommons.org/licenses/by/4.0/
+Single mapped trees, with their species where known, are from OpenStreetMap contributors (ODbL) through Overture Maps.
+https://www.openstreetmap.org/copyright
+https://overturemaps.org
+
 Wonders
-The Sphinx, the Colossus and the statues of the Lighthouse of Alexandria were sculpted for this game with the scripts in tools/wonders. The Colossus, the lighthouse statues and the Sphinx's face start from the MakeHuman base mesh and targets, which are CC0.
+The Sphinx, the Colossus and the statues of the Lighthouse of Alexandria, of Olympia, of the Mausoleum, of the Temple of Artemis and of Giza were sculpted for this game with the scripts in tools/wonders. The Colossus, the lighthouse, Olympia, Mausoleum, Artemis and Giza people and the Sphinx's face start from the MakeHuman base mesh and targets, which are CC0.
 http://www.makehumancommunity.org/
 https://github.com/makehumancommunity/makehuman/blob/master/LICENSE.md
 Contact shading in the wonders uses n8ao by N8Python, CC0.
 https://github.com/N8python/n8ao
-Scanned stone, plaster, soil and photographed skies in the wonders are from Poly Haven, CC0, baked by tools/wonders/bake_scans.py: Rock Boulder Dry, Marble Cliff 03, Sandstone Blocks 05, Rough Plaster Broken, Dry Ground Rocks, Kloofendal 48d Partly Cloudy, Kloofendal 38d Partly Cloudy, Rustig Koppie, Belfast Sunset (Pure Sky).
+Scanned stone, plaster, soil and photographed skies in the wonders are from Poly Haven, CC0, baked by tools/wonders/bake_scans.py: Rock Boulder Dry, Marble Cliff 03, Sandstone Blocks 05, Rough Plaster Broken, Dry Ground Rocks, Evening Road 01 (Pure Sky), Belfast Sunset (Pure Sky), Table Mountain 2 (Pure Sky), Qwantani Late Afternoon (Pure Sky).
+The morning sky and house plaster of Rhodes, baked by tools/wonders/build_rhodes_scans.py, are Table Mountain 1 (Pure Sky) and Painted Plaster Wall, also from Poly Haven, CC0.
 https://polyhaven.com/license

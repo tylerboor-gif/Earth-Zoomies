@@ -1,3 +1,5 @@
+import { skyShared, sunShared } from './daylight.js'
+
 // GLSL for real-places.js. Positions are metres east and north of the middle of
 // the place, with the true height above sea level.
 export const shared = `
@@ -12,7 +14,6 @@ uniform float u_edge;
 uniform vec4 u_hole;
 uniform sampler2D u_lightMap;
 uniform sampler2D u_coverMap;
-uniform sampler2D u_plantMap;
 
 uniform float u_look;
 // From high up and looking down, the photograph is the truth. Seen from the side it would look
@@ -31,30 +32,22 @@ float hash(vec2 p) {
   return fract((q.x + q.y) * q.z);
 }
 
-const vec3 SUN_COLOUR = vec3(1.0, .87, .69) * 2.55;
-const vec3 SKY_COLOUR = vec3(.45, .58, .82) * .74;
-const vec3 BOUNCE_COLOUR = vec3(.50, .44, .34) * .30;
-
+${skyShared}
 vec3 skyLight(vec3 n, float open) {
   return mix(BOUNCE_COLOUR, SKY_COLOUR, n.z * .5 + .5) * open;
 }
 
-// Air scatters blue light in, and glows warmer towards the sun. It thins with height.
+// Air takes some of the light away over distance and puts the colour of the horizon in its place,
+// brighter towards the sun. It thins with height.
 vec3 throughAir(vec3 colour, vec3 toEye, float height) {
   float range = length(toEye);
   vec3 ray = -toEye / max(range, 1.0);
-  float thickness = exp(-max(0.0, (height + u_camera.z) * .5 - 1200.0) / 1700.0);
-  float air = 1.0 - exp(-range * thickness * .000105);
-  float glow = pow(max(dot(ray, u_sun), 0.0), 6.0);
-  vec3 haze = mix(vec3(.43, .58, .80), vec3(1.05, .86, .62), glow * .75);
-  vec3 lost = exp(-range * thickness * vec3(.000020, .000036, .000072));
-  return colour * lost * (1.0 - air * .72) + haze * air * .86;
-}
-
-vec3 toDisplay(vec3 x) {
-  x *= .80;
-  x = clamp((x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14), 0.0, 1.0);
-  return pow(x, vec3(1.0 / 2.2));
+  float a = max(0.0, height) / 1500.0, b = max(0.0, u_camera.z) / 1500.0, rise = b - a;
+  float thickness = abs(rise) < .01 ? exp(-a) : (exp(-a) - exp(-b)) / rise;
+  vec3 lost = exp(-range * thickness * vec3(.000066, .000080, .000112));
+  // Distant blue comes before distant white, as on a clear afternoon.
+  vec3 glow = horizonLight(dot(ray, u_sun)) * mix(vec3(.80, .92, 1.06), vec3(1.0), 1.0 - lost.g);
+  return colour * lost + glow * (1.0 - lost);
 }
 `
 
@@ -74,6 +67,21 @@ vec4 airLayer(sampler2D photo, vec4 fit, float ready, vec2 p, float soften) {
   vec4 found = texture(photo, uv, soften);
   float known = ready * smoothstep(.0, .05, min(inside.x, inside.y)) * found.a * step(.012, max(found.r, max(found.g, found.b)));
   return vec4(pow(found.rgb, vec3(2.2)), known);
+}
+// The same without softening, with the difference between the two photos worked out beforehand.
+vec4 airPhotos(vec2 p, vec4 under, vec3 season) {
+  vec4 found = under;
+  if (u_airReady.x > 0.0) {
+    vec4 mid = airLayer(u_airMid, u_airMidFit, u_airReady.x, p, 0.0);
+    found = vec4(mix(found.rgb, mid.rgb, mid.a), max(found.a, mid.a));
+  }
+  if (u_airReady.y > 0.0) {
+    vec4 fine = airLayer(u_airFine, u_airFineFit, u_airReady.y, p, 0.0);
+    vec2 uv = p * u_airFineFit.zw + u_airFineFit.xy, inside = min(uv, 1.0 - uv);
+    fine.rgb *= mix(vec3(1.0), season, mix(.9, .35, smoothstep(.05, .35, min(inside.x, inside.y))));
+    found = vec4(mix(found.rgb, fine.rgb, fine.a), max(found.a, fine.a));
+  }
+  return found;
 }
 vec4 airPhoto(vec2 p, vec4 under, float soften) {
   vec4 mid = airLayer(u_airMid, u_airMidFit, u_airReady.x, p, max(0.0, soften - 2.0));
@@ -113,12 +121,71 @@ vec4 project(vec3 p) {
 }
 `
 
-export const groundShaders = [`${shared}${vertexShared}
-in vec3 corner;
-uniform vec3 u_node;
-out vec3 v_place;
+// Moving water: a clear edge, a dark body, and a mirror of the sky that breaks up with distance.
+// Needs sunShared. What stands on the shore is mirrored later, in picture.js, as strongly as waterMirror says.
+export const waterShared = `
+float waterMirror = 0.0;
 
-void main() {
+vec3 wavesAt(vec2 p, vec2 drift, float tile) { return texture(u_waves, (p + drift * u_time) / tile).rgb - vec3(.5, .5, 0.0); }
+
+vec3 waterAt(sampler2D grain, vec3 place, vec3 toEye, float range, vec3 picture, float depth, vec3 light) {
+  vec3 v = toEye / range;
+  vec2 at = place.xy - u_camera.xy + u_spot.xy;
+  // Wide water has a swell, and a river or a pond only ripples.
+  float open = u_live > .5 ? mix(.24, 1.0, smoothstep(.55, .98, textureLod(u_coverMap, placeUv(place.xy), 5.0).r)) : .2;
+  float near = 1.0 - smoothstep(60.0, 420.0, range), middle = 1.0 - smoothstep(500.0, 3200.0, range);
+  vec3 long_ = wavesAt(at, vec2(1.5, .9), 128.0), swell = wavesAt(-at.yx, vec2(.8, -1.1), 512.0);
+  vec2 slope = swell.xy * .20 * open + long_.xy * .26 * open * (.35 + .65 * middle);
+  float crest = long_.z * .6 + swell.z * .4;
+  if (near > 0.0) {
+    vec3 chop = wavesAt(at.yx, vec2(-.7, .5), 32.0), ripple = wavesAt(at, vec2(.42, .34), 8.0);
+    slope += (chop.xy * .30 * mix(.4, 1.0, open) + ripple.xy * .26 * mix(.55, 1.0, open)) * near;
+    crest = mix(crest, crest * .6 + chop.z * .4, near);
+  }
+  // A picture row is south, so the second slope points the other way.
+  vec3 surface = normalize(vec3(-slope.x, slope.y, 1.0));
+  float facing = max(dot(surface, v), 0.0);
+  float mirror = .02 + .98 * pow(1.0 - facing, 5.0);
+  // Waves too small to see still tilt towards the eye, so distant water mirrors less than glass.
+  mirror *= mix(1.0, .62, smoothstep(150.0, 2500.0, range) * open);
+  vec3 bounce = reflect(-v, surface);
+  bounce.z = abs(bounce.z) + .02 + .10 * (1.0 - near) * open;
+  bounce = normalize(bounce);
+  float sunny = light.r * cloudShade(place) * min(castShade(place, vec3(0.0, 0.0, 1.0)), pilotShade(place));
+
+  vec3 sky = skyAt(bounce, u_sun);
+  float overhead = max(1.0, u_clouds.x - place.z);
+  vec2 cloudAt = at + u_spot.zw + bounce.xy / max(bounce.z, .06) * overhead;
+  float cloud = smoothstep(.67, .85, cloudCover(u_heavens, cloudAt, 2.0)) * u_clouds.z * smoothstep(.04, .25, bounce.z);
+  sky = mix(sky, vec3(1.02, 1.0, .98), cloud * .62);
+
+  // Shallows let the bed through, and thin crests glow where the sun shines into them.
+  float deep = smoothstep(.42, .80, depth);
+  vec3 body = mix(mix(vec3(.030, .052, .045), vec3(.016, .055, .066), open), picture * vec3(.50, .70, .72), .42);
+  if (u_live < .5) body = vec3(.030, .055, .042);
+  vec3 bed = mix(vec3(.17, .155, .095), vec3(.10, .13, .10), texture(grain, place.xy / 5.3).r);
+  vec3 under = mix(bed, body, mix(.55, 1.0, deep));
+  vec3 pool = under * (SUN_COLOUR * (.20 + .42 * sunny) + SKY_COLOUR * light.g);
+  pool += vec3(.010, .060, .052) * smoothstep(.45, 1.0, crest) * pow(max(dot(-v, u_sun) * .5 + .5, 0.0), 2.0) * sunny * SUN_COLOUR * open;
+  pool = mix(pool, sky * (.45 + .55 * light.g), mirror);
+
+  // Thousands of small suns near by, one wide shining path far away.
+  float towards = max(dot(reflect(-v, surface), u_sun), 0.0);
+  pool += SUN_COLOUR * (pow(towards, 520.0) * 9.0 * near + pow(towards, 130.0) * mix(.42, .16, near)) * sunny;
+
+  // A broken line of foam that breathes along the shore.
+  if (range < 700.0) {
+    float shore = smoothstep(.36, .46, depth) * (1.0 - smoothstep(.52, .66, depth + .07 * sin(u_time * .7 + long_.z * 9.0)));
+    float lace = smoothstep(.50, .80, wavesAt(at, vec2(.25, .15), 16.0).z * .6 + texture(grain, place.xy / 2.7).b * .6);
+    pool = mix(pool, vec3(.78, .82, .84) * (SUN_COLOUR * .30 * sunny + SKY_COLOUR), shore * lace * .62 * open * (1.0 - smoothstep(250.0, 700.0, range)));
+  }
+  waterMirror = clamp(mirror, 0.0, 1.0) * (1.0 - smoothstep(1500.0, 4000.0, range));
+  return pool;
+}
+`
+
+// Places one corner of a square of ground.
+export const groundVertex = `
   vec2 p = u_node.xy + corner.xy * u_node.z;
   p = clamp(p, -u_place * .5, u_place * .5);
   v_place = vec3(p, heightAt(p));
@@ -129,11 +196,23 @@ void main() {
   vec2 outside = max(u_hole.xy - p, p - u_hole.zw);
   if (u_hole.z > u_hole.x) v_place.z -= 70.0 * (1.0 - smoothstep(0.0, 380.0, max(outside.x, outside.y)));
   gl_Position = project(v_place - vec3(0.0, 0.0, corner.z * (6.0 + u_node.z * .09)));
-}`, `${shared}${airShared}
+#ifdef CORNER_DEPTH
+  // Cesium works out its curved depth for each pixel, which stops the graphics card from skipping hidden ground.
+  // Some way off a square of the mesh is so small in depth that its corners are enough.
+  gl_Position.z = (2.0 * log2(max(gl_Position.w - czm_currentFrustum.x + 1.0, 1e-6)) * czm_oneOverLog2FarDepthFromNearPlusOne - 1.0) * gl_Position.w;
+#endif
+`
+
+export const groundShaders = [`${shared}${vertexShared}
+in vec3 corner;
+uniform vec3 u_node;
+out vec3 v_place;
+
+void main() {
+${groundVertex}
+}`, `${shared}${sunShared}${waterShared}
 uniform sampler2D u_reliefMap;
 uniform sampler2D u_colourMap;
-uniform sampler2D u_airWide;
-uniform float u_airWideReady;
 uniform sampler2D u_grainMap;
 uniform sampler2D u_grassMap;
 uniform sampler2D u_sandMap;
@@ -165,54 +244,6 @@ vec3 closeRatio(sampler2D photo, vec2 p, vec3 average) {
   return pow(mix(a, b, .45), vec3(2.2)) / average;
 }
 
-vec3 satelliteAround(vec2 uv) { return pow(textureLod(u_colourMap, uv, 3.0).rgb, vec3(2.2)); }
-
-// Any ground on Earth: the satellite gives the hue, and everything finer is drawn here.
-vec3 liveGround(vec3 satellite, vec3 n, vec3 weight, float range, float grassy, float town, float closeUp, float touch, float known, out float rock) {
-  float steep = 1.0 - n.z;
-  float tone = dot(satellite, vec3(.3, .5, .2));
-  float green = clamp((satellite.g - (satellite.r * .62 + satellite.b * .38)) * 24.0, 0.0, 1.0);
-  float snow = smoothstep(.50, .66, tone) * (1.0 - smoothstep(.03, .10, satellite.r - satellite.b));
-  float warm = clamp((satellite.r - satellite.b) * 5.0, 0.0, 1.0);
-  rock = smoothstep(.13, .34, steep + (tone - .2) * .12) * (1.0 - snow * .8) * (1.0 - town);
-  vec3 broad = grainOn(v_place, weight, 210.0), middle = grainOn(v_place + 37.0, weight, 31.0);
-  vec3 fine = closeUp > 0.0 ? grainOn(v_place, weight, 5.3) : vec3(.5);
-  vec3 tiny = touch > 0.0 ? grainOn(v_place, weight, 1.1) : vec3(.5);
-
-  // Cliffs keep the local rock's colour. Warm, dry rock is mostly laid down in beds.
-  vec3 stone = mix(satellite, vec3(tone) * vec3(1.06, 1.0, .92), .25 * (1.0 - warm)) * 1.05;
-  float level = v_place.z + broad.g * 26.0 + middle.b * 5.0;
-  float beds = texture(u_grainMap, vec2(.31, level / 190.0)).r * .55 + texture(u_grainMap, vec2(.67, level / 47.0)).g * .45;
-  stone *= mix(1.0, .52 + beds * 1.0, (.25 + .65 * warm) * smoothstep(.16, .45, steep));
-  stone *= .70 + broad.g * .30 + middle.g * .32;
-  stone *= 1.0 + (fine.r - .5) * .55 * closeUp + (tiny.r - .5) * .7 * touch;
-  stone *= mix(.55, 1.0, smoothstep(.16, .30, middle.g) * mix(1.0, smoothstep(.14, .30, fine.g), closeUp));
-
-  // Soil, sand and turf. Fields and lawns come from the same picture in the local hue.
-  vec3 land = satellite * (.80 + middle.b * .40) * (.90 + broad.b * .20);
-  land = mix(land, mix(satellite, vec3(.128, .165, .048) * (.7 + min(tone, .24) * 3.0), .55) * (.78 + middle.b * .44), grassy * (1.0 - snow) * (1.0 - town * .5) * (1.0 - known * .6));
-  float leafy = max(green, grassy);
-  // A satellite pixel mixes a lawn with roofs and dry verges, which turns it pale yellow.
-  // Pull growing things back to the green and the darkness of real grass.
-  float light = dot(land, vec3(.3, .59, .11));
-  vec3 grass = vec3(.80, 1.17, .46) * min(light, .085 + light * .32);
-  land = mix(land, grass, leafy * (.60 + .25 * smoothstep(.05, .4, town)) * (1.0 - snow) * (1.0 - known * .6));
-  float near = 1.0 - smoothstep(25.0, 150.0, range);
-  if (near > 0.0) {
-    vec3 turf = closeRatio(u_grassMap, v_place.xy, vec3(.075, .105, .032)), grit = closeRatio(u_sandMap, v_place.xy, vec3(.34, .25, .15));
-    vec3 ratio = mix(mix(grit, vec3(dot(grit, vec3(.33))), .5), mix(turf, vec3(dot(turf, vec3(.33))), .35), leafy);
-    land *= mix(vec3(1.0), clamp(ratio, .25, 2.2), near * (1.0 - snow * .85));
-  }
-  land *= 1.0 + (fine.b - .5) * .45 * closeUp + (tiny.b - .5) * .5 * touch;
-
-  // Town ground: paving and worn asphalt between the buildings, lawn where it is green.
-  vec3 paving = mix(vec3(tone), vec3(.25, .24, .22), .62 * (1.0 - known * .75)) * (.80 + middle.b * .22 + fine.r * .18);
-  vec2 slab = abs(fract(v_place.xy / 1.6) - .5);
-  paving *= 1.0 - .22 * smoothstep(.485, .497, max(slab.x, slab.y)) * touch;
-  land = mix(land, paving, town * (1.0 - leafy * .92));
-  return mix(land, stone, rock);
-}
-
 void main() {
   if (inHole(v_place.xy)) discard;
   // Dissolve into the globe over the last few hundred metres.
@@ -227,16 +258,14 @@ void main() {
   // A height grid turns sheer walls into steps, so read those from a softer level.
   vec3 soft = texture(u_reliefMap, uv, 2.6).rgb;
   float sheer = smoothstep(.55, .92, length(soft.rg * 2.0 - 1.0));
-  relief = mix(relief, soft, sheer * .8 * (1.0 - u_live));
+  relief = mix(relief, soft, sheer * .8);
   vec2 lean = relief.rg * 2.0 - 1.0;
   vec3 n = normalize(vec3(lean, sqrt(max(.0025, 1.0 - dot(lean, lean)))));
   // Seen from above, a cliff is only a few pixels wide. Draw its colour and light from a softer
   // copy, or those pixels run down the whole face as streaks.
   float face = smoothstep(.45, .85, length(soft.rg * 2.0 - 1.0));
   vec3 light = texture(u_lightMap, uv, face * 2.6).rgb;
-  vec4 land = texture(u_coverMap, uv);
-  vec3 cover = land.rgb;
-  float town = (1.0 - land.a) * u_live;
+  vec3 cover = texture(u_coverMap, uv).rgb;
   vec2 wander = (texture(u_grainMap, vec2(dot(v_place.xy, vec2(.7, .7)) / 90.0, v_place.z / 70.0)).rb - .5) * 34.0 * face / u_place;
   vec3 satellite = pow(texture(u_colourMap, uv + wander, face * 2.2).rgb, vec3(2.2));
 
@@ -308,31 +337,13 @@ void main() {
     rock = smoothstep(.10, .30, steep);
   }
   vec3 colour = mix(mix(soil, turf, smoothstep(.10, .55, meadow)), granite, rock);
-  vec4 air = vec4(0.0);
-  float view = 0.0;
-  if (u_live > .5) {
-    vec4 wide = texture(u_airWide, uv);
-    float low = 1.0 - smoothstep(60.0, 420.0, range);
-    air = airPhoto(v_place.xy, vec4(pow(wide.rgb, vec3(2.2)), wide.a * u_airWideReady), face * 2.4 + low * 1.3);
-    view = photoView(v_place) * air.a;
-    // The aircraft and the satellite saw different light. Meet halfway, so nothing jumps at the edges.
-    vec4 broadAir = texture(u_airWide, uv, 3.5);
-    vec3 match = clamp(satelliteAround(uv) / max(pow(broadAir.rgb, vec3(2.2)), .004), .55, 1.9);
-    satellite = mix(satellite, air.rgb * mix(vec3(1.0), match, .55 * broadAir.a * u_airWideReady), air.a);
-    // The photo is darker and bluer than bare ground, since it looks through the air.
-    satellite = max(satellite - vec3(.003, .006, .011), 0.0) * vec3(1.26, 1.18, 1.14);
-    // Leaves and grass come out blue-green and nearly black in the photo. In low sun they are warm.
-    float leaf = clamp((satellite.g - (satellite.r * .62 + satellite.b * .38)) * 24.0, 0.0, 1.0);
-    satellite = mix(satellite, vec3(min(satellite.g * .80 + satellite.r * .30, satellite.g * 1.04), satellite.g * 1.24, satellite.b * .62) + vec3(.010, .012, .002), leaf * (1.0 - air.a * .45));
-    colour = liveGround(satellite, n, weight, range, cover.b * (1.0 - smoothstep(.10, .25, steep)), town, closeUp, touch, air.a, rock);
-  }
 
   // Roads and trails. Maps also trace climbing routes, which leave no mark on a cliff.
   cover.g *= 1.0 - smoothstep(.24, .42, steep);
   float road = smoothstep(.55, .80, cover.g);
   float trail = smoothstep(.12, .36, cover.g) * (1.0 - road);
-  colour = mix(colour, vec3(.24, .20, .145) * (.7 + fine.b * .6), trail * .8 * (1.0 - rock * .5) * (1.0 - town));
-  colour = mix(colour, vec3(.105, .103, .100) * (.86 + fine.r * .28), road * (1.0 - air.a * .5));
+  colour = mix(colour, vec3(.24, .20, .145) * (.7 + fine.b * .6), trail * .8 * (1.0 - rock * .5));
+  colour = mix(colour, vec3(.105, .103, .100) * (.86 + fine.r * .28), road);
 
   vec3 mask = mix(vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0), rock);
   vec3 dents = vec3(0.0);
@@ -342,7 +353,7 @@ void main() {
   dents = dents / (1.0 + length(dents) * .55) * (1.0 - road);
   n = normalize(n - (dents - n * dot(dents, n)));
 
-  float direct = max(dot(n, u_sun), 0.0) * light.r;
+  float direct = max(dot(n, u_sun), 0.0) * mix(light.r, light.b, sunMapped(range)) * sunReach(v_place, n);
   float open = light.g * mix(.72, 1.18, relief.b);
   // In the canyon, sunlit red walls light the shade across from them.
   vec3 lit = colour * (SUN_COLOUR * direct + skyLight(n, open) * (1.0 + .25 * u_layered) + u_layered * vec3(.34, .20, .11) * light.g);
@@ -350,182 +361,9 @@ void main() {
   // The river: a dark, clear bed under a moving mirror of sky and walls.
   float water = smoothstep(.30, .62, cover.r) * (1.0 - smoothstep(.12, .30, steep));
   if (water > 0.0) {
-    vec3 v = toEye / range;
-    vec2 drift = vec2(u_time * .035, u_time * .021);
-    float calm = 1.0 - smoothstep(150.0, 1500.0, range);
-    vec2 waves = (texture(u_grainMap, v_place.xy / 9.0 + drift).rb + texture(u_grainMap, v_place.yx / 3.7 - drift * 1.6).br - 1.0) * calm;
-    if (u_live > .5) {
-      float swell = 1.0 - smoothstep(900.0, 7000.0, range);
-      waves += (texture(u_grainMap, v_place.xy / 71.0 + drift * .22).rb + texture(u_grainMap, v_place.yx / 173.0 - drift * .13).br - 1.0) * swell;
-    }
-    vec3 surface = normalize(vec3(waves * .16, 1.0));
-    float mirror = .03 + .97 * pow(1.0 - max(dot(surface, v), 0.0), 5.0);
-    vec3 bounce = reflect(-v, surface);
-    vec3 sky = mix(vec3(.05, .07, .05), vec3(.34, .46, .64), smoothstep(.10, .38, bounce.z));
-    vec3 bed = mix(vec3(.16, .15, .085), vec3(.020, .055, .050), smoothstep(.55, .95, cover.r)) * (.7 + fine.r * .6);
-    if (u_live > .5) {
-      bed = mix(vec3(.012, .050, .062), satellite * 1.1, .45);
-      sky = mix(vec3(.40, .54, .74), vec3(.13, .28, .58), smoothstep(.0, .7, bounce.z));
-      // Rough water far away tilts towards the viewer, so it mirrors less than glass.
-      mirror = mix(mirror, min(mirror, .42), 1.0 - calm);
-    }
-    vec3 pool = bed * (SUN_COLOUR * .55 * light.r + SKY_COLOUR * light.g);
-    pool = mix(pool, sky * (.35 + .65 * light.g), mirror);
-    pool += SUN_COLOUR * pow(max(dot(bounce, u_sun), 0.0), mix(60.0, 340.0, max(calm, 1.0 - u_live))) * mix(.7, 5.0, max(calm, 1.0 - u_live)) * light.r;
-    lit = mix(lit, pool, water);
+    lit = mix(lit, waterAt(u_grainMap, v_place, toEye, range, satellite, cover.r, light), water);
   }
-  // The photograph brings its own daylight and shadows.
-  lit = mix(lit, air.rgb * 1.12, view * (1.0 - water * .5));
-  out_FragColor = vec4(toDisplay(throughAir(lit, toEye * (1.0 - .65 * view), v_place.z)), 1.0);
-}`]
-
-export const treeShaders = [`${shared}${vertexShared}
-in vec3 corner;
-in vec3 card;
-in vec4 tree;
-uniform float u_share;
-uniform vec3 u_kind;
-out vec3 v_place;
-out vec3 v_normal;
-out vec2 v_uv;
-out vec4 v_tone;
-out vec2 v_fade;
-
-void main() {
-  vec2 p = (vec2(tree.x, 65535.0 - tree.y) / 65535.0 - .5) * u_place;
-  float bits = floor(tree.w / 256.0);
-  float sun = mod(tree.w, 256.0) / 255.0;
-  bool oak = mod(bits, 2.0) > .5;
-  if (inHole(p)) {
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    return;
-  }
-  float seed = floor(bits * .5) / 128.0;
-  if (oak != (u_kind.x > .5)) {
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    return;
-  }
-  float ground = heightAt(p);
-  // Trees grow out of the photograph as the player comes down.
-  float view = smoothstep(seed * .45, seed * .45 + .55, photoView(vec3(p, ground)));
-  float size = tree.z * .01 * (1.0 - view);
-  float away = distance(vec3(p, ground + size * .4), u_camera);
-  // Trees change detail one at a time, across a short dithered band.
-  float close = u_kind.z > 0.0 ? 1.0 - smoothstep(u_kind.z * .86, u_kind.z * .95, away) : 0.0;
-  float keep = (u_kind.y > .5 ? close : 1.0 - close);
-  if (keep <= 0.0 || view > .98) {
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    return;
-  }
-  float turn = seed * 6.2832 + p.x;
-  float c = cos(turn), s = sin(turn);
-  float wide = size * (oak ? 1.15 : 1.02 + seed * .55) * mix(1.0, 1.35, 1.0 - u_share);
-  vec3 q = vec3(corner.x * c - corner.y * s, corner.x * s + corner.y * c, corner.z);
-  vec3 offset = vec3(q.xy * wide, q.z * size);
-  float sway = q.z * q.z * size * .0035;
-  offset.xy += vec2(sin(u_time * 1.1 + p.x * .07), cos(u_time * .9 + p.y * .06)) * sway;
-  v_place = vec3(p, ground - .25) + offset;
-  // Shade the whole crown as one rounded shape, so flat cards never show.
-  vec3 round = oak ? vec3(q.xy * 1.9, (q.z - .56) * 1.7) : vec3(q.xy * 5.0, .30);
-  v_normal = normalize(round + vec3(0.0, 0.0, .12));
-  v_uv = card.xy;
-  float inner = oak ? mix(.45, 1.0, clamp(length(vec3(q.xy, q.z - .6)) * 2.3, 0.0, 1.0)) * mix(.55, 1.0, smoothstep(.25, .75, q.z)) : mix(.35, 1.0, clamp(length(q.xy) * 5.0 + q.z * .35, 0.0, 1.0)) * mix(.42, 1.0, smoothstep(.05, .75, q.z));
-  v_tone = vec4(seed, sun, inner, card.z);
-  vec3 ray = normalize(u_camera - v_place);
-  // Cards seen on edge fade: uprights from above, flat ones from the side.
-  float facing = card.z < .5 ? 1.0 - smoothstep(.84, .95, abs(ray.z)) : card.z < 1.5 ? smoothstep(.12, .20, abs(ray.z)) : 1.0;
-  v_fade = vec2(keep, facing);
-  gl_Position = project(v_place);
-}`, `${shared}
-in vec3 v_place;
-in vec3 v_normal;
-in vec2 v_uv;
-in vec4 v_tone;
-in vec2 v_fade;
-uniform float u_kindTone;
-
-void main() {
-  float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
-  if (v_fade.x < noise || v_fade.y < noise) discard;
-  vec4 leaf = texture(u_plantMap, v_uv);
-  vec2 texel = fwidth(v_uv) * vec2(textureSize(u_plantMap, 0));
-  float level = max(0.0, log2(max(texel.x, texel.y)));
-  // Mipmaps thin out needles, so ask for less cover as the tree shrinks.
-  float cutoff = mix(.45, .30, clamp(level / 4.0, 0.0, 1.0));
-  bool solid = v_tone.w > 1.5 && v_tone.w < 2.5;
-  if (!solid && leaf.a < cutoff) discard;
-  vec3 colour = pow(leaf.rgb, vec3(2.2));
-  if (solid) colour = vec3(.112, .084, .062) * (.75 + .5 * noise);
-  else if (u_kindTone > .5) colour *= mix(vec3(.80, .86, .78), vec3(1.14, .94, .72), fract(v_tone.x * 7.0)) * .50;
-  else colour *= mix(vec3(.62, .82, .74), vec3(1.08, 1.0, .78), v_tone.x) * .40;
-  // A few trees died in the drought and beetle years.
-  if (!solid && u_live < .5 && u_layered < .5 && fract(v_tone.x * 41.0) > .955) colour = vec3(.075, .048, .030) * (.5 + leaf.g);
-
-  vec3 toEye = u_camera - v_place;
-  if (length(toEye) < 1.2 + noise * 2.6) discard;
-  vec3 n = normalize(v_normal);
-  float facing = dot(n, u_sun);
-  float direct = max(facing * .72 + .28, 0.0) * v_tone.y * v_tone.z;
-  float glow = pow(max(dot(-normalize(toEye), u_sun), 0.0), 4.0) * v_tone.y * v_tone.z;
-  vec3 lit = colour * (SUN_COLOUR * direct * .95 + skyLight(n, .35 + .65 * v_tone.z) * 1.05);
-  lit += colour * vec3(1.0, 1.05, .35) * SUN_COLOUR * glow * .5;
-  out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.0);
-}`]
-
-export const grassShaders = [`${shared}${vertexShared}
-in vec3 corner;
-in vec2 uv;
-in vec4 seed;
-uniform float u_patch;
-uniform sampler2D u_colourMap;
-out vec3 v_place;
-out vec2 v_uv;
-out vec4 v_tone;
-
-void main() {
-  // The same tufts wrap around the camera, but each one stays put on the ground.
-  vec2 p = u_camera.xy + (fract(seed.xy - u_camera.xy / u_patch) - .5) * u_patch;
-  vec2 cell = floor(p / u_patch + .5);
-  vec2 place = placeUv(p);
-  vec3 cover = textureLod(u_coverMap, place, 0.0).rgb;
-  float height = heightAt(p);
-  float drop = abs(heightAt(p + vec2(1.5, 0.0)) - height) + abs(heightAt(p + vec2(0.0, 1.5)) - height);
-  float edge = 1.0 - smoothstep(u_patch * .14, u_patch * .48, distance(p, u_camera.xy));
-  float grows = max(smoothstep(.12, .5, cover.b), .24) * (1.0 - smoothstep(.10, .25, cover.r)) * (1.0 - smoothstep(.04, .12, cover.g))
-    * (1.0 - smoothstep(.9, 1.6, drop));
-  if (u_live > .5) {
-    vec3 satellite = pow(textureLod(u_colourMap, place, 0.0).rgb, vec3(2.2));
-    float green = clamp((satellite.g - (satellite.r * .62 + satellite.b * .38)) * 24.0, 0.0, 1.0);
-    grows = max(cover.b, green * .75) * step(cover.r, .2) * step(cover.g, .2) * (1.0 - smoothstep(.9, 1.6, drop))
-      * mix(1.0, green * .6, 1.0 - textureLod(u_coverMap, place, 0.0).a);
-  }
-  if (seed.z > grows || edge <= 0.0 || inHole(p)) {
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    return;
-  }
-  float tall = (.22 + .42 * seed.w) * mix(.7, 1.15, cover.b) * edge;
-  float turn = seed.z * 61.0;
-  vec2 spun = vec2(corner.x * cos(turn) - corner.y * sin(turn), corner.x * sin(turn) + corner.y * cos(turn));
-  vec2 wind = vec2(sin(u_time * 1.7 + p.x * .35 + p.y * .2), cos(u_time * 1.3 + p.y * .3)) * .10 * corner.z;
-  v_place = vec3(p + spun * tall * 1.25 + wind * tall, height - .03 + corner.z * tall);
-  v_uv = vec2((3.004 + uv.x * .992) / 4.0, (1.004 + uv.y * .992) / 2.0);
-  vec3 light = textureLod(u_lightMap, place, 0.0).rgb;
-  v_tone = vec4(light.r, light.g, corner.z, fract(seed.w * 17.0 + cell.x * .37));
-  gl_Position = project(v_place);
-}`, `${shared}
-in vec3 v_place;
-in vec2 v_uv;
-in vec4 v_tone;
-
-void main() {
-  vec4 leaf = texture(u_plantMap, v_uv);
-  if (leaf.a < .32) discard;
-  vec3 colour = pow(leaf.rgb, vec3(2.2)) * mix(vec3(.80, .95, .75), mix(vec3(1.75, 1.32, .95), vec3(1.05, 1.12, .80), u_live), v_tone.w) * mix(1.15, .85, u_live);
-  vec3 toEye = u_camera - v_place;
-  float inner = mix(.38, 1.0, v_tone.z);
-  float glow = pow(max(dot(-normalize(toEye), u_sun), 0.0), 3.0);
-  vec3 lit = colour * inner * (SUN_COLOUR * v_tone.x * (.62 + glow * .8) + SKY_COLOUR * v_tone.y);
-  out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.0);
+  out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.0 - .8 * waterMirror * water);
 }`]
 
 export const fallShaders = [`${shared}${vertexShared}
@@ -566,33 +404,35 @@ out vec3 v_ray;
 void main() {
   v_ray = corner;
   gl_Position = czm_projection * (czm_modelView * vec4(corner * u_reach, 1.0));
-}`, `${shared}
-uniform sampler2D u_grainMap;
+  // Behind everything, and known before any pixel is worked out, so that the sky costs nothing where land hides it.
+  gl_Position.z = gl_Position.w * .99999;
+}`, `${shared}${sunShared}
 uniform float u_fade;
 in vec3 v_ray;
 
-float cloudAt(vec2 p) {
-  vec2 q = p + u_time * .0006;
-  float shape = texture(u_grainMap, q * .021).b * .60 + texture(u_grainMap, q * .06 + .3).b * .26 + texture(u_grainMap, q * .19).b * .14;
-  return smoothstep(.50, .70, shape);
-}
+float heap(vec2 at) { return smoothstep(.67, .80, cloudCover(u_heavens, at, 0.0)); }
 
 void main() {
   vec3 ray = normalize(v_ray);
-  float up = max(ray.z, 0.0);
   float sun = max(dot(ray, u_sun), 0.0);
-  vec3 sky = mix(vec3(.50, .66, .88), vec3(.075, .19, .50), pow(clamp(up * 1.35, 0.0, 1.0), .52));
-  sky = mix(sky, vec3(1.05, .86, .62), pow(sun, 6.0) * .75 * (1.0 - up * .6));
-  sky += SUN_COLOUR * (pow(sun, 1400.0) * 6.0 + pow(sun, 90.0) * .18);
-  if (ray.z > .015) {
-    vec2 at = ray.xy / (ray.z + .06) + u_camera.xy / 9000.0;
-    float cloud = cloudAt(at);
-    float shade = cloudAt(at + u_sun.xy * .22);
-    vec3 puff = mix(vec3(1.18, 1.10, .98), vec3(.56, .64, .76), shade * .75) + SUN_COLOUR * pow(sun, 8.0) * .16;
-    sky = mix(sky, puff, cloud * .82 * smoothstep(.02, .16, ray.z));
+  vec3 sky = skyAt(ray, u_sun);
+  sky += SUN_COLOUR * (smoothstep(.99990, .99996, sun) * 14.0 + pow(sun, 1800.0) * 2.2);
+  if (ray.z > .01) {
+    // Thin ice clouds, far above everything.
+    vec2 high = u_spot.xy + u_spot.zw * .5 + ray.xy / (ray.z + .05) * 7000.0;
+    float streaks = textureLod(u_heavens, high / SKY_TILE / 2.0, 0.0).b * .65 + textureLod(u_heavens, high.yx / SKY_TILE, 0.0).b * .35;
+    float veil = smoothstep(.48, .95, streaks) * smoothstep(.03, .30, ray.z);
+    sky = mix(sky, vec3(1.08, 1.05, 1.02) + SUN_COLOUR * pow(sun, 12.0) * .22, veil * .42);
+    float rise = u_clouds.x + 260.0 - u_camera.z;
+    if (rise > 0.0 && u_clouds.w < .5) {
+      // The same cumulus that picture.js draws in the round, painted flat for slower computers.
+      vec2 at = u_spot.xy + u_spot.zw + ray.xy / ray.z * rise;
+      float cloud = heap(at), shade = heap(at + u_sun.xy * 520.0) * .7 + heap(at + u_sun.xy * 230.0) * .3;
+      vec3 puff = mix(vec3(1.42, 1.30, 1.14), vec3(.60, .68, .82), shade * .85) + SUN_COLOUR * pow(sun, 8.0) * .20;
+      float air = exp(-rise / ray.z * .000050);
+      sky = mix(sky, mix(horizonLight(sun), puff, air), cloud * u_clouds.z * .92 * smoothstep(.015, .10, ray.z));
+    }
   }
-  vec3 horizon = mix(vec3(.43, .58, .80), vec3(1.05, .86, .62), pow(sun, 6.0) * .75) * .86;
-  sky = mix(horizon, sky, smoothstep(-.01, .13, ray.z));
   out_FragColor = vec4(toDisplay(sky), u_fade);
 }`]
 
@@ -615,7 +455,7 @@ void main() {
   v_view = photoView(corner);
   bool detailed = all(greaterThan(anchor, u_near.xy)) && all(lessThan(anchor, u_near.zw));
   gl_Position = detailed || inHole(anchor) ? vec4(2.0, 2.0, 2.0, 1.0) : project(corner);
-}`, `${shared}
+}`, `${shared}${sunShared}
 in vec3 v_place;
 in vec2 v_wall;
 flat in float v_seed;
@@ -642,6 +482,6 @@ void main() {
     base = mix(base, vec3(.035, .045, .055), window * .85);
     open = .55 + .45 * smoothstep(0.0, 14.0, v_wall.y);
   }
-  vec3 lit = base * (SUN_COLOUR * max(dot(n, u_sun), 0.0) * light.b + skyLight(n, open));
+  vec3 lit = base * (SUN_COLOUR * max(dot(n, u_sun), 0.0) * light.b * sunReach(v_place, n) + skyLight(n, open));
   out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.0);
 }`]

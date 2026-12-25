@@ -112,7 +112,7 @@ function setColor(geometry, shade, bend) {
 }
 
 /** Date palm: { trunk, crown, skirt }, about 13 m tall, standing on y = 0. */
-export function datePalm(seed = 1, fronds = 38, [around, rows] = [12, 46]) {
+export function datePalm(seed = 1, fronds = 38, [around, rows] = [12, 46], [across_, along] = [2, 9]) {
   const r = randomFrom(seed), height = 9.2 + r() * 2.4, bow = (r() - .5) * 1.6, bow2 = (r() - .5) * 1.2
   const line = t => new THREE.Vector3(bow * t * t, height * t, bow2 * t * t)
   const trunk = new THREE.CylinderGeometry(1, 1, 1, around, rows, true)
@@ -128,7 +128,7 @@ export function datePalm(seed = 1, fronds = 38, [around, rows] = [12, 46]) {
   trunk.computeVertexNormals()
   const top = line(1)
   const frond = (yaw, lift, length, droop, twist, width) => {
-    const g = new THREE.PlaneGeometry(1, 1, 2, 9), p = g.attributes.position, n = g.attributes.normal
+    const g = new THREE.PlaneGeometry(1, 1, across_, along), p = g.attributes.position, n = g.attributes.normal
     const cy = Math.cos(yaw), sy = Math.sin(yaw)
     for (let i = 0; i < p.count; i++) {
       const across = p.getX(i), t = p.getY(i) + .5
@@ -200,6 +200,14 @@ export function scatter(geometry, material, rows, { shadow = true, name = '', ti
   mesh.computeBoundingSphere()
   return mesh
 }
+
+/** Plain stand-ins that throw the shadows of finely cut columns and tiles, and are never drawn themselves. */
+export function shade(group, geometry, rows = [[0, 0, 0, 1, 1, 1]]) {
+  const material = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false })
+  const mesh = scatter(geometry, material, rows, { name: 'Shadow shapes' }); mesh.receiveShadow = false; group.add(mesh)
+}
+/** The stem of datePalm(seed) in a few triangles, to throw its shadow. */
+export const palmShade = seed => datePalm(seed, 1, [6, 5]).trunk
 
 /** Leaf-card tree: { wood, leaves }. shape 'broad' (olive, fig), 'pine' (umbrella) or 'cypress' (flame). About 8 m tall. */
 export function leafTree(seed = 1, shape = 'broad', cards = 130) {

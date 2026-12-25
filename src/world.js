@@ -1,4 +1,4 @@
-import { ChaseCamera } from './flyer/chase-camera.js'
+import { BodyHeading, ChaseCamera, FramingHandoff } from './flyer/chase-camera.js'
 import {
   Cartesian2,
   Cartesian3,
@@ -26,6 +26,8 @@ import {
   WebMercatorTilingScheme,
 } from 'cesium'
 import { CityBuildings } from './buildings.js'
+import { LaserSurvey } from './lidar/survey.js'
+import { Turns } from './turns.js'
 import { YorkAerial } from './nyc-aerial.js'
 import { AddressAerial, createChicagoAerial } from './address-aerial.js'
 import { CLOUD_GATE, createChicagoLandmark } from './chicago-landmark.js'
@@ -33,19 +35,35 @@ import { GoogleScenery } from './google-scenery.js'
 import { PhotoDistricts } from './photo-world.js'
 import { RealPlaces } from './real-places.js'
 import { createGroundDetail } from './ground-detail.js'
-import { createContactShadows } from './contact-shadows.js'
+import { Daylight } from './daylight.js'
+import { Picture } from './picture.js'
+import { levelTile } from './level-ground.js'
+import { FINEST, PLAINEST, PictureLadder } from './picture-ladder.js'
 import { BabylonRealm } from './wonders/babylon-realm.js'
-import { BABYLON, RETURN_GATE, babylonApproach, babylonLocal, babylonPosition, crossGate, gardenFloor, resolveGarden, traceGarden } from './wonders/babylon-layout.js'
+import { BABYLON, RETURN_GATE, babylonApproach, babylonLocal, babylonPosition, crossGate, gardenFloor, gardenWater, resolveGarden, traceGarden } from './wonders/babylon-layout.js'
 import { PharosRealm } from './wonders/pharos-realm.js'
 import {
   PHAROS, PHAROS_ENTRY, crossPharosReturnGate, pharosFloor, pharosLocal, pharosPosition, pharosTerrain, resolvePharos, tracePharos,
 } from './wonders/pharos-layout.js'
 import { swellHeight } from './wonders/pharos-sea.js'
-import { riverCenter, riverWidth } from './wonders/babylon-life.js'
+import { OlympiaRealm } from './wonders/olympia-realm.js'
+import {
+  OLYMPIA, OLYMPIA_ENTRY, RIVER_LEVEL, crossOlympiaReturnGate, olympiaFloor, olympiaLocal, olympiaPosition, olympiaWater, resolveOlympia, traceOlympia,
+} from './wonders/olympia-layout.js'
+import { MausoleumRealm } from './wonders/mausoleum-realm.js'
+import {
+  MAUSOLEUM, MAUSOLEUM_ENTRY, crossMausoleumReturnGate, mausoleumFloor, mausoleumLocal, mausoleumPosition, mausoleumSwell, mausoleumWater, resolveMausoleum,
+  traceMausoleum,
+} from './wonders/mausoleum-layout.js'
+import { ArtemisRealm } from './wonders/artemis-realm.js'
+import {
+  ARTEMIS, ARTEMIS_ENTRY, WATER, artemisFloor, artemisLocal, artemisPosition, artemisWater, crossArtemisReturnGate, resolveArtemis, traceArtemis,
+} from './wonders/artemis-layout.js'
 import { RhodesRealm } from './wonders/rhodes-realm.js'
 import { RHODES, RHODES_RETURN_GATE, harborFloor, islandHeight, resolveHarbor, rhodesLocal, rhodesPosition, traceHarbor } from './wonders/rhodes-layout.js'
+import { ride as rhodesWaves } from './wonders/rhodes-sea.js'
 import { GizaRealm } from './wonders/giza-realm.js'
-import { GIZA, crossGizaReturnGate, gizaFloor, gizaLocal, gizaPosition, resolveGiza, traceGiza } from './wonders/giza-layout.js'
+import { GIZA, crossGizaLowGate, crossGizaReturnGate, gizaFloor, gizaLocal, gizaPosition, resolveGiza, traceGiza } from './wonders/giza-layout.js'
 
 const TERRARIUM_URL = 'https://elevation-tiles-prod.s3.amazonaws.com/terrarium'
 const BUNDLED_TERRAIN = `${import.meta.env.BASE_URL}world/terrain/`
@@ -60,16 +78,20 @@ const MESH_EDGE = 33
 const COARSE_MESH = new Float32Array(MESH_EDGE * MESH_EDGE)
 const MAX_TERRAIN_DOWNLOADS = 4
 const MAX_SOURCE_LEVEL = 13
+// Metres per second at most on the way into a wonder.
+const ENTRY_SPEED = 60
 const MAX_MESH_LEVEL = 15
 const NILE_LEVEL = -3.4
-const EUPHRATES_LEVEL = -.75
 const MAX_MERCATOR_LAT = Math.atan(Math.sinh(Math.PI))
-const SHADOW_REACH = 1500
+// How far shadows reach, by height above ground. Low down a shorter reach makes them finer and cheaper.
+const SHADOW_REACH = [[70, 600], [260, 950], [Infinity, 1500]]
+// Nothing of the outdoor picture is worth its cost from higher up than this.
+const PICTURE_BELOW = 30000
 const SUNLIGHT = new Cartesian3(Math.sin(4.3284) * Math.cos(.5934) * -1, Math.cos(4.3284) * Math.cos(.5934) * -1, -Math.sin(.5934))
 const QUALITY = {
   low: { resolution: 0.78, error: 3.6, cache: 130 },
-  balanced: { resolution: 0.98, error: 1.9, cache: 200 },
-  high: { resolution: 1, error: 1.2, cache: 280 },
+  balanced: { error: 1.9, cache: 200 },
+  high: { error: 1.2, cache: 280 },
 }
 
 function mercatorPixel(longitude, latitude, level) {
@@ -180,7 +202,8 @@ class TerrariumTiles {
         // Water surfaces are traversable at sea level in the pilot.
         heights[i] = Math.max(0, height)
       }
-      return heights
+      const [zoom, tileX, tileY] = key.split('/').map(Number)
+      return levelTile(heights, zoom, tileX, tileY, TILE_EDGE)
     } catch {
       return null
     }
@@ -251,8 +274,29 @@ class TerrariumTiles {
       const lat = CesiumMath.toDegrees(Math.atan(Math.sinh(Math.PI * (1 - 2 * (tileY + v) / world))))
       return this.places.ground(lat, (tileX + u) / world * 360 - 180)
     }
-    const sample = (u, v) => surveyed(u, v) ?? this.height(left + u * scale, top + v * scale, MAX_SOURCE_LEVEL, key => byKey.get(key))
-    const fallback = sample(0.5, 0.5) ?? 0
+    // Asked tens of thousands of times in one go, so remember the last elevation tile.
+    const width = (1 << MAX_SOURCE_LEVEL) * TILE_EDGE
+    let lastX, lastY, last
+    const pixel = (x, y) => {
+      const px = ((x % width) + width) % width, py = Math.max(0, Math.min(y, width - 1))
+      const column = Math.floor(px / TILE_EDGE), row = Math.floor(py / TILE_EDGE)
+      if (column !== lastX || row !== lastY) {
+        last = byKey.get(`${MAX_SOURCE_LEVEL}/${column}/${row}`)
+        lastX = column
+        lastY = row
+      }
+      return last?.[(py % TILE_EDGE) * TILE_EDGE + px % TILE_EDGE] ?? NaN
+    }
+    const mapped = (u, v) => {
+      const x = left + u * scale, y = top + v * scale, ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy
+      const north = pixel(ix, iy) * (1 - fx) + pixel(ix + 1, iy) * fx
+      const height = north * (1 - fy) + (pixel(ix, iy + 1) * (1 - fx) + pixel(ix + 1, iy + 1) * fx) * fy
+      return Number.isNaN(height) ? undefined : height
+    }
+    const sample = (u, v) => (this.places.current ? surveyed(u, v) : undefined) ?? mapped(u, v)
+    const fallback = sample(0.5, 0.5)
+    // A city built at sea level would stay there, buried under any higher ground. Better to ask again later.
+    if (fallback === undefined) throw new Error('The elevation of this tile did not arrive.')
     return (u, v) => sample(u, v) ?? fallback
   }
 
@@ -294,6 +338,8 @@ class TerrariumTiles {
         }
       }
       const tiles = await Promise.all([...addresses.values()].map(async address => [address.key, await this.load(address, focused)]))
+      // Without its heights the globe keeps stretching the coarser tile above this one.
+      if (tiles.some(([, heights]) => !heights)) throw new Error('The elevation of this tile did not arrive.')
       const byKey = new Map(tiles)
       for (let i = 0; i < points.length; i++) {
         const [px, py, covered] = points[i]
@@ -358,13 +404,15 @@ export class EarthWorld {
       contextOptions: { webgl: { alpha: false, antialias: false, powerPreference: 'high-performance' } },
     })
     this.scene = this.viewer.scene
-    this.contactShadows = this.scene.postProcessStages.add(createContactShadows())
-    this.contactShadows.enabled = false
+    this.daylight = new Daylight(this.scene)
+    this.picture = new Picture(this.scene, this.daylight)
+    this.picture.stage.enabled = false
+    this.sunward = Cartesian3.negate(SUNLIGHT, new Cartesian3())
     this.scene.screenSpaceCameraController.enableInputs = false
     this.scene.globe.enableLighting = false
     // One low sun for everything, always in the same corner of the player's own sky.
     this.scene.light = new DirectionalLight({ direction: new Cartesian3(0, 0, -1) })
-    Object.assign(this.scene.shadowMap, { maximumDistance: SHADOW_REACH, darkness: .58, fadingEnabled: false, softShadows: true, size: 2048 })
+    Object.assign(this.scene.shadowMap, { maximumDistance: SHADOW_REACH.at(-1)[1], darkness: .52, fadingEnabled: false, softShadows: true, size: 2048 })
     // The shaders already know which walls face the sun, and only need the cast shadows.
     Object.assign(this.scene.shadowMap._primitiveBias, { normalShading: false, normalOffsetScale: 1.2, depthBias: .00025 })
     this.scene.highDynamicRange = false
@@ -380,17 +428,24 @@ export class EarthWorld {
     this.scene.sun.show = false
     this.scene.moon.show = false
     this.viewer.useBrowserRecommendedResolution = true
-    this.addressAerial = new AddressAerial(this.viewer.imageryLayers)
-    this.places = new RealPlaces(this.scene, this.addressAerial)
+    this.turns = new Turns()
+    this.addressAerial = new AddressAerial(this.viewer.imageryLayers, this.turns)
+    this.places = new RealPlaces(this.scene, this.addressAerial, this.daylight)
     this.terrainTiles = new TerrariumTiles(this.places)
     this.google = new GoogleScenery(this.scene, container, onGoogleScenery)
     this.googleDisplayed = false
     this.nextCollisionHeight = 0
     this.terrain = this.terrainTiles.provider(() => this.scene.requestRender())
-    this.buildings = new CityBuildings(this.scene, (x, y, level) => this.terrainTiles.samplerForTile(x, y, level), this.addressAerial)
+    this.buildings = new CityBuildings(this.scene, (x, y, level) => this.terrainTiles.samplerForTile(x, y, level), this.addressAerial, this.daylight, this.turns)
+    this.places.streets = this.buildings.layer
+    this.addressAerial.yards.onHomes = homes => this.buildings.setYards(homes)
+    this.laser = new LaserSurvey({ turns: this.turns, onSurveys: (tile, surveys) => this.buildings.refine(tile, { surveys }), onGrid: grid => this.places.measure(grid) })
     this.photographs = new PhotoDistricts(this.scene, regions => this.buildings.setPhotoCoverage(regions))
     this.terrainDetail = createGroundDetail()
     this.chaseCamera = new ChaseCamera()
+    this.bodyHeading = new BodyHeading()
+    this.framing = new FramingHandoff()
+    this.cameraGrip = 13
     this.neutralFov = this.scene.camera.frustum.fov
     this.setQuality('balanced')
     this.hasTerrain = false
@@ -459,6 +514,9 @@ export class EarthWorld {
     this.rhodesGround = RHODES.base
     this.gizaGround = GIZA.base
     this.pharosGround = PHAROS.base
+    this.olympiaGround = OLYMPIA.base
+    this.mausoleumGround = MAUSOLEUM.base
+    this.artemisGround = ARTEMIS.base
     this.wonderTime = 0
     this.groundRush = 0
   }
@@ -475,12 +533,15 @@ export class EarthWorld {
       this.googleDisplayed = google
       this.scene.globe.show = !google
       this.buildings.setRendering(!google)
+      if (google) this.buildings.wantGround()
       if (google) this.photographs.clear()
       if (this.targetPlace) this.setTarget(this.targetPlace)
       this.scene.requestRender()
     }
     if (this.google.isMaps3D) return
     this.viewer.resize()
+    // Cesium asks for hard square pixels, which shows whenever the picture is drawn a little smaller.
+    if (this.scene.canvas.style.imageRendering !== 'auto') this.scene.canvas.style.imageRendering = 'auto'
     this.viewer.render()
   }
 
@@ -490,18 +551,19 @@ export class EarthWorld {
     this.realm?.setQuality(value)
     const quality = QUALITY[value] ?? QUALITY.balanced
     this.balanceResolution = value === 'balanced'
-    this.frameSeconds = 0
-    this.frames = 0
-    this.fastWindows = 0
-    this.viewer.resolutionScale = quality.resolution
+    this.ladder ??= new PictureLadder(window.devicePixelRatio)
+    this.ladder.restart()
+    this.applyPicture()
     this.scene.globe.maximumScreenSpaceError = quality.error
     this.scene.globe.tileCacheSize = quality.cache
     this.scene.globe.showGroundAtmosphere = value !== 'low'
     const detail = value === 'low' ? undefined : this.terrainDetail
     if (this.scene.globe.material !== detail) this.scene.globe.material = detail
     this.terrainDetail.uniforms.grainStrength = value === 'high' ? .85 : .66
-    this.scene.msaaSamples = 1
+    this.scene.postProcessStages.fxaa.enabled = value !== 'low'
     this.buildings.setQuality(value)
+    // The tiles start afresh, so their roofs have to be measured again.
+    this.laser?.asked?.clear()
     this.photographs.setQuality(value)
     this.places.setQuality(value)
     this.google.setQuality(value)
@@ -509,25 +571,23 @@ export class EarthWorld {
     this.scene.requestRender()
   }
 
-  tuneResolution(dt) {
-    if (!this.balanceResolution || dt <= 0) return
-    this.frameSeconds += Math.min(dt, .09)
-    this.frames++
-    if (this.frameSeconds < 2.3) return
-    const interval = this.frameSeconds / this.frames
-    this.frameSeconds = 0
-    this.frames = 0
-    this.fastWindows = interval <= .019 ? this.fastWindows + 1 : 0
-    const oldScale = this.viewer.resolutionScale
-    const nextScale = interval > .029 ? Math.max(.64, oldScale - .055)
-      : this.fastWindows >= 2 ? Math.min(QUALITY.balanced.resolution, oldScale + .035) : oldScale
-    if (nextScale !== oldScale) {
-      this.viewer.resolutionScale = nextScale
-      this.fastWindows = 0
-    }
+  tuneResolution(dt, height) {
+    if (this.balanceResolution && this.ladder.frame(dt, height < 300)) this.applyPicture()
+  }
+
+  applyPicture() {
+    const step = this.balanceResolution ? this.ladder.current
+      : this.quality === 'high' ? { ...FINEST, scale: Math.min(1.5, Math.max(1, window.devicePixelRatio || 1)) }
+        : { ...PLAINEST, scale: QUALITY.low.resolution }
+    this.viewer.resolutionScale = step.scale
+    this.scene.msaaSamples = step.samples
+    this.rich = step.rich
+    this.daylight.softness = step.soft
+    if (this.scene.shadowMap.size !== step.shadow) this.scene.shadowMap.size = step.shadow
   }
 
   orbit(elapsed) {
+    this.picture.stage.enabled = false
     const clientWidth = this.container.clientWidth || this.scene.canvas.clientWidth
     const clientHeight = this.container.clientHeight || this.scene.canvas.clientHeight
     const aspect = clientWidth / Math.max(1, clientHeight)
@@ -553,7 +613,10 @@ export class EarthWorld {
   }
 
   resetFollowCamera() {
+    this.cameraGrip = 13
     this.chaseCamera.reset()
+    this.bodyHeading.reset()
+    this.framing.reset()
     this.cameraRange = null
     this.cameraHeading = null
     this.cameraPitch = null
@@ -564,6 +627,9 @@ export class EarthWorld {
       if (this.realmId === 'rhodes') return RHODES.base
       if (this.realmId === 'giza') return GIZA.base
       if (this.realmId === 'pharos') return PHAROS.base
+      if (this.realmId === 'olympia') return OLYMPIA.base
+      if (this.realmId === 'mausoleum') return MAUSOLEUM.base
+      if (this.realmId === 'artemis') return ARTEMIS.base
       return BABYLON.base
     }
     const photo = this.photographs.realityMeshVisible && this.photoGroundSample
@@ -575,6 +641,11 @@ export class EarthWorld {
     const rendered = this.scene.globe.getHeight(this.groundQuery)
     // Coarse terrain triangles sit inside the ellipsoid before higher levels load.
     return Number.isFinite(rendered) ? Math.max(0, rendered) : undefined
+  }
+
+  /** Terrain height from real elevation data, or undefined while it is still loading. */
+  measuredGround(lat, lon) {
+    return this.terrainTiles.cachedPoint(CesiumMath.toRadians(lon), CesiumMath.toRadians(lat))
   }
 
   async sampleGround(lat, lon) {
@@ -598,6 +669,9 @@ export class EarthWorld {
       if (this.realmId === 'rhodes') return 'Ancient Wonder · Colossus of Rhodes'
       if (this.realmId === 'giza') return 'Ancient Wonder · Great Pyramid of Giza'
       if (this.realmId === 'pharos') return 'Ancient Wonder · Lighthouse of Alexandria'
+      if (this.realmId === 'olympia') return 'Ancient Wonder · Statue of Zeus at Olympia'
+      if (this.realmId === 'mausoleum') return 'Ancient Wonder · Mausoleum at Halicarnassus'
+      if (this.realmId === 'artemis') return 'Ancient Wonder · Temple of Artemis at Ephesus'
       return 'Ancient Wonder · Hanging Gardens'
     }
     if (this.terrainClearance > 2) return 'Resolving local terrain'
@@ -605,25 +679,37 @@ export class EarthWorld {
     return this.places.label || this.photographs.label || this.addressAerial.label || this.aerialLabel || 'Open scenery · modeled buildings'
   }
 
-  // from: height of whoever is asking. Inside the hollow lighthouse it picks the floor below them, not the roof above.
+  // from: height of whoever is asking. Inside the lighthouse, the temples, the tomb and the hanging gardens it picks the floor below them, not the roof above.
   getBuildingRoof(lat, lon, from) {
     if (this.realm) {
       if (this.realmId === 'pharos') {
         const { x, z } = pharosLocal({ lat, lon, altitude: PHAROS.base })
         return PHAROS.base + pharosFloor(x, z, from === undefined ? undefined : from - PHAROS.base)
       }
+      if (this.realmId === 'olympia') {
+        const { x, z } = olympiaLocal({ lat, lon, altitude: OLYMPIA.base })
+        return OLYMPIA.base + olympiaFloor(x, z, from === undefined ? undefined : from - OLYMPIA.base)
+      }
+      if (this.realmId === 'mausoleum') {
+        const { x, z } = mausoleumLocal({ lat, lon, altitude: MAUSOLEUM.base })
+        return MAUSOLEUM.base + mausoleumFloor(x, z, from === undefined ? undefined : from - MAUSOLEUM.base)
+      }
+      if (this.realmId === 'artemis') {
+        const { x, z } = artemisLocal({ lat, lon, altitude: ARTEMIS.base })
+        return ARTEMIS.base + artemisFloor(x, z, from === undefined ? undefined : from - ARTEMIS.base)
+      }
       if (this.realmId === 'rhodes') {
         const { x, z } = rhodesLocal({ lat, lon, altitude: RHODES.base })
-        return RHODES.base + harborFloor(x, z)
+        return RHODES.base + harborFloor(x, z, from === undefined ? undefined : from - RHODES.base)
       }
       if (this.realmId === 'giza') {
         const { x, z } = gizaLocal({ lat, lon, altitude: GIZA.base })
-        return GIZA.base + gizaFloor(x, z)
+        return GIZA.base + gizaFloor(x, z, from === undefined ? undefined : from - GIZA.base)
       }
       const { x, z } = babylonLocal({ lat, lon, altitude: BABYLON.base })
-      return BABYLON.base + gardenFloor(x, z)
+      return BABYLON.base + gardenFloor(x, z, from === undefined ? undefined : from - BABYLON.base)
     }
-    return this.buildings.getRoof(lat, lon)
+    return this.buildings.getRoof(lat, lon, from)
   }
 
   /** Height of the water's surface at a point, or undefined over land, decks and quays. */
@@ -633,9 +719,23 @@ export class EarthWorld {
       if (pharosTerrain(x, z) > -.35 || pharosFloor(x, z, from - PHAROS.base) > .05) return undefined
       return PHAROS.base + swellHeight(x, z, this.wonderTime)
     }
+    if (this.realmId === 'olympia') {
+      const { x, z } = olympiaLocal({ lat, lon, altitude: OLYMPIA.base })
+      return olympiaWater(x, z) ? OLYMPIA.base + RIVER_LEVEL : undefined
+    }
+    if (this.realmId === 'mausoleum') {
+      const { x, z } = mausoleumLocal({ lat, lon, altitude: MAUSOLEUM.base })
+      if (!mausoleumWater(x, z) || mausoleumFloor(x, z, from - MAUSOLEUM.base) > .05) return undefined
+      return MAUSOLEUM.base + swellHeight(x, z, this.wonderTime) * mausoleumSwell(x, z)
+    }
+    if (this.realmId === 'artemis') {
+      const { x, z } = artemisLocal({ lat, lon, altitude: ARTEMIS.base })
+      return artemisWater(x, z) && artemisFloor(x, z, from - ARTEMIS.base) <= WATER ? ARTEMIS.base + WATER : undefined
+    }
     if (this.realmId === 'rhodes') {
       const { x, z } = rhodesLocal({ lat, lon, altitude: RHODES.base })
-      return islandHeight(x, z) < -.35 && harborFloor(x, z) <= .05 ? RHODES.base : undefined
+      if (islandHeight(x, z) > -.35 || harborFloor(x, z, from - RHODES.base) > .05) return undefined
+      return RHODES.base + rhodesWaves(x, z, this.wonderTime)
     }
     if (this.realmId === 'giza') {
       const { x, z } = gizaLocal({ lat, lon, altitude: GIZA.base })
@@ -643,7 +743,8 @@ export class EarthWorld {
     }
     if (this.realm) {
       const { x, z } = babylonLocal({ lat, lon, altitude: BABYLON.base })
-      return Math.abs(x - riverCenter(z)) < riverWidth(z) * .5 && gardenFloor(x, z) === 0 ? BABYLON.base + EUPHRATES_LEVEL : undefined
+      const level = gardenWater(x, z, from - BABYLON.base)
+      return level === undefined ? undefined : BABYLON.base + level
     }
     const ground = this.getGround(lat, lon)
     if (!Number.isFinite(ground)) return undefined
@@ -658,6 +759,9 @@ export class EarthWorld {
       if (this.realmId === 'rhodes') return traceHarbor(from, to)
       if (this.realmId === 'giza') return traceGiza(from, to)
       if (this.realmId === 'pharos') return tracePharos(from, to)
+      if (this.realmId === 'olympia') return traceOlympia(from, to)
+      if (this.realmId === 'mausoleum') return traceMausoleum(from, to)
+      if (this.realmId === 'artemis') return traceArtemis(from, to)
       return traceGarden(from, to)
     }
     return this.buildings.trace(from, to)
@@ -668,6 +772,9 @@ export class EarthWorld {
       if (this.realmId === 'rhodes') return resolveHarbor(position)
       if (this.realmId === 'giza') return resolveGiza(position)
       if (this.realmId === 'pharos') return resolvePharos(position)
+      if (this.realmId === 'olympia') return resolveOlympia(position)
+      if (this.realmId === 'mausoleum') return resolveMausoleum(position)
+      if (this.realmId === 'artemis') return resolveArtemis(position)
       return resolveGarden(position)
     }
     return this.buildings.resolveInterior(position)
@@ -681,6 +788,9 @@ export class EarthWorld {
   get rhodesGateAltitude() { return this.rhodesGround + RHODES.gateHeight }
   get gizaGateAltitude() { return this.gizaGround + GIZA.gateHeight }
   get pharosGateAltitude() { return this.pharosGround + PHAROS.gateHeight }
+  get olympiaGateAltitude() { return this.olympiaGround + OLYMPIA.gateHeight }
+  get mausoleumGateAltitude() { return this.mausoleumGround + MAUSOLEUM.gateHeight }
+  get artemisGateAltitude() { return this.artemisGround + ARTEMIS.gateHeight }
 
   nearBabylon({ lat, lon }) {
     return Math.abs(lat - BABYLON.lat) < .045 && Math.abs(lon - BABYLON.lon) < .054
@@ -698,11 +808,26 @@ export class EarthWorld {
     return Math.abs(lat - PHAROS.lat) < .045 && Math.abs(lon - PHAROS.lon) < .054
   }
 
+  nearOlympia({ lat, lon }) {
+    return Math.abs(lat - OLYMPIA.lat) < .045 && Math.abs(lon - OLYMPIA.lon) < .054
+  }
+
+  nearMausoleum({ lat, lon }) {
+    return Math.abs(lat - MAUSOLEUM.lat) < .045 && Math.abs(lon - MAUSOLEUM.lon) < .054
+  }
+
+  nearArtemis({ lat, lon }) {
+    return Math.abs(lat - ARTEMIS.lat) < .045 && Math.abs(lon - ARTEMIS.lon) < .054
+  }
+
   nearWonder(flight) {
     if (this.nearBabylon(flight)) return 'babylon'
     if (this.nearRhodes(flight)) return 'rhodes'
     if (this.nearGiza(flight)) return 'giza'
     if (this.nearPharos(flight)) return 'pharos'
+    if (this.nearOlympia(flight)) return 'olympia'
+    if (this.nearMausoleum(flight)) return 'mausoleum'
+    if (this.nearArtemis(flight)) return 'artemis'
     return null
   }
 
@@ -712,6 +837,9 @@ export class EarthWorld {
       rhodes: this.nearRhodes(flight) ? this.rhodesGateAltitude : null,
       giza: this.nearGiza(flight) ? this.gizaGateAltitude : null,
       pharos: this.nearPharos(flight) ? this.pharosGateAltitude : null,
+      olympia: this.nearOlympia(flight) ? this.olympiaGateAltitude : null,
+      mausoleum: this.nearMausoleum(flight) ? this.mausoleumGateAltitude : null,
+      artemis: this.nearArtemis(flight) ? this.artemisGateAltitude : null,
     }
   }
 
@@ -731,7 +859,13 @@ export class EarthWorld {
         ? 'giza'
         : id === PHAROS.id || id === 'pharos'
           ? 'pharos'
-          : 'babylon'
+          : id === OLYMPIA.id || id === 'olympia'
+            ? 'olympia'
+            : id === MAUSOLEUM.id || id === 'mausoleum'
+              ? 'mausoleum'
+              : id === ARTEMIS.id || id === 'artemis'
+                ? 'artemis'
+                : 'babylon'
     if (this.realm) this.leaveWonder()
     try {
       this.realm = key === 'rhodes'
@@ -740,7 +874,13 @@ export class EarthWorld {
           ? new GizaRealm(this.container, this.quality)
           : key === 'pharos'
             ? new PharosRealm(this.container, this.quality)
-            : new BabylonRealm(this.container, this.quality)
+            : key === 'olympia'
+              ? new OlympiaRealm(this.container, this.quality)
+              : key === 'mausoleum'
+                ? new MausoleumRealm(this.container, this.quality)
+                : key === 'artemis'
+                  ? new ArtemisRealm(this.container, this.quality)
+                  : new BabylonRealm(this.container, this.quality)
     } catch (error) {
       console.warn(`The ${key} wonder renderer could not start.`, error)
       return { action: 'unavailable', wonder: key }
@@ -762,6 +902,18 @@ export class EarthWorld {
       flight.heading = PHAROS_ENTRY.heading
       flight.recover({ ...pharosPosition(PHAROS_ENTRY), ground: PHAROS.base })
       flight.pitch = flight.steeringPitch = 0.02
+    } else if (key === 'olympia') {
+      flight.heading = OLYMPIA_ENTRY.heading
+      flight.recover({ ...olympiaPosition(OLYMPIA_ENTRY), ground: OLYMPIA.base })
+      flight.pitch = flight.steeringPitch = -0.08
+    } else if (key === 'mausoleum') {
+      flight.heading = MAUSOLEUM_ENTRY.heading
+      flight.recover({ ...mausoleumPosition(MAUSOLEUM_ENTRY), ground: MAUSOLEUM.base })
+      flight.pitch = flight.steeringPitch = -0.06
+    } else if (key === 'artemis') {
+      flight.heading = ARTEMIS_ENTRY.heading
+      flight.recover({ ...artemisPosition(ARTEMIS_ENTRY), ground: ARTEMIS.base })
+      flight.pitch = flight.steeringPitch = -0.02
     } else {
       const position = babylonPosition({ x: 0, y: 40, z: 124 })
       flight.heading = 0
@@ -776,7 +928,7 @@ export class EarthWorld {
 
   /** Only the ground the player comes back to stays in memory behind a wonder. */
   hideGlobe(key) {
-    const { lat, lon } = { rhodes: RHODES, giza: GIZA, pharos: PHAROS, babylon: BABYLON }[key]
+    const { lat, lon } = { rhodes: RHODES, giza: GIZA, pharos: PHAROS, olympia: OLYMPIA, mausoleum: MAUSOLEUM, artemis: ARTEMIS, babylon: BABYLON }[key]
     this.google.setHidden(true)
     this.places.keepOnly(lat, lon)
     this.buildings.keepOnly(lat, lon)
@@ -813,6 +965,30 @@ export class EarthWorld {
         if (!far && !crossPharosReturnGate(from, to)) return undefined
         this.leaveWonder(flight, { side: far && Math.cos(flight.travelHeading) < 0 ? -1 : 1 })
         return { action: 'left', wonder: 'pharos' }
+      }
+      if (this.realmId === 'olympia') {
+        const from = olympiaLocal(previous)
+        const to = olympiaLocal(flight)
+        const far = Math.hypot(to.x, to.z) > 1150 || to.y > 780
+        if (!far && !crossOlympiaReturnGate(from, to)) return undefined
+        this.leaveWonder(flight, { side: far && Math.cos(flight.travelHeading) < 0 ? -1 : 1 })
+        return { action: 'left', wonder: 'olympia' }
+      }
+      if (this.realmId === 'mausoleum') {
+        const from = mausoleumLocal(previous)
+        const to = mausoleumLocal(flight)
+        const far = Math.hypot(to.x, to.z - 200) > 1250 || to.y > 800
+        if (!far && !crossMausoleumReturnGate(from, to)) return undefined
+        this.leaveWonder(flight, { side: far && Math.cos(flight.travelHeading) < 0 ? -1 : 1 })
+        return { action: 'left', wonder: 'mausoleum' }
+      }
+      if (this.realmId === 'artemis') {
+        const from = artemisLocal(previous)
+        const to = artemisLocal(flight)
+        const far = Math.hypot(to.x, to.z) > 1150 || to.y > 780
+        if (!far && !crossArtemisReturnGate(from, to)) return undefined
+        this.leaveWonder(flight, { side: far && Math.cos(flight.travelHeading) < 0 ? -1 : 1 })
+        return { action: 'left', wonder: 'artemis' }
       }
       const from = babylonLocal(previous)
       const to = babylonLocal(flight)
@@ -886,11 +1062,7 @@ export class EarthWorld {
         x: 0, y: this.gizaGateAltitude - GIZA.base, z: 0,
         radiusX: GIZA.radiusX, radiusY: GIZA.radiusY, tilt: GIZA.tilt,
       }
-      const lowGate = {
-        x: 0, y: this.gizaGround + GIZA.lowGateHeight - GIZA.base, z: 0,
-        radiusX: GIZA.lowRadiusX, radiusY: GIZA.lowRadiusY, tilt: 0,
-      }
-      const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
+      const hit = crossGate(from, to, skyGate) ?? crossGizaLowGate(from, to, this.gizaGround + GIZA.lowGateHeight - GIZA.base)
       if (hit) {
         try {
           this.realm = new GizaRealm(this.container, this.quality)
@@ -944,6 +1116,108 @@ export class EarthWorld {
       }
     }
 
+    if (this.nearOlympia(flight)) {
+      const from = olympiaLocal(previous)
+      const to = olympiaLocal(flight)
+      const skyGate = {
+        x: 0, y: this.olympiaGateAltitude - OLYMPIA.base, z: 0,
+        radiusX: OLYMPIA.radiusX, radiusY: OLYMPIA.radiusY, tilt: OLYMPIA.tilt,
+      }
+      const lowGate = {
+        x: 0, y: this.olympiaGround + OLYMPIA.lowGateHeight - OLYMPIA.base, z: 0,
+        radiusX: OLYMPIA.lowRadiusX, radiusY: OLYMPIA.lowRadiusY, tilt: 0,
+      }
+      const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
+      if (hit) {
+        try {
+          this.realm = new OlympiaRealm(this.container, this.quality)
+        } catch (error) {
+          console.warn('The Statue of Zeus renderer could not start.', error)
+          return { action: 'unavailable', wonder: 'olympia' }
+        }
+        this.realmId = 'olympia'
+        this.wonderTime = 0
+        this.hideGlobe('olympia')
+        const across = Math.max(-26, Math.min(26, hit.x * .6))
+        const destination = {
+          x: OLYMPIA_ENTRY.x - Math.cos(OLYMPIA_ENTRY.heading) * across,
+          z: OLYMPIA_ENTRY.z - Math.sin(OLYMPIA_ENTRY.heading) * across,
+          y: Math.max(28, Math.min(80, OLYMPIA_ENTRY.y + hit.rise * .45)),
+        }
+        flight.heading = flight.steeringHeading = flight.travelHeading = OLYMPIA_ENTRY.heading
+        this.moveAcrossWonder('olympia', flight, destination, OLYMPIA.base)
+        return { action: 'entered', wonder: 'olympia' }
+      }
+    }
+
+    if (this.nearMausoleum(flight)) {
+      const from = mausoleumLocal(previous)
+      const to = mausoleumLocal(flight)
+      const skyGate = {
+        x: 0, y: this.mausoleumGateAltitude - MAUSOLEUM.base, z: 0,
+        radiusX: MAUSOLEUM.radiusX, radiusY: MAUSOLEUM.radiusY, tilt: MAUSOLEUM.tilt,
+      }
+      const lowGate = {
+        x: 0, y: this.mausoleumGround + MAUSOLEUM.lowGateHeight - MAUSOLEUM.base, z: 0,
+        radiusX: MAUSOLEUM.lowRadiusX, radiusY: MAUSOLEUM.lowRadiusY, tilt: 0,
+      }
+      const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
+      if (hit) {
+        try {
+          this.realm = new MausoleumRealm(this.container, this.quality)
+        } catch (error) {
+          console.warn('The Mausoleum renderer could not start.', error)
+          return { action: 'unavailable', wonder: 'mausoleum' }
+        }
+        this.realmId = 'mausoleum'
+        this.wonderTime = 0
+        this.hideGlobe('mausoleum')
+        const across = Math.max(-26, Math.min(26, hit.x * .6))
+        const destination = {
+          x: MAUSOLEUM_ENTRY.x - Math.cos(MAUSOLEUM_ENTRY.heading) * across,
+          z: MAUSOLEUM_ENTRY.z - Math.sin(MAUSOLEUM_ENTRY.heading) * across,
+          y: Math.max(60, Math.min(130, MAUSOLEUM_ENTRY.y + hit.rise * .45)),
+        }
+        flight.heading = flight.steeringHeading = flight.travelHeading = MAUSOLEUM_ENTRY.heading
+        this.moveAcrossWonder('mausoleum', flight, destination, MAUSOLEUM.base)
+        return { action: 'entered', wonder: 'mausoleum' }
+      }
+    }
+
+    if (this.nearArtemis(flight)) {
+      const from = artemisLocal(previous)
+      const to = artemisLocal(flight)
+      const skyGate = {
+        x: 0, y: this.artemisGateAltitude - ARTEMIS.base, z: 0,
+        radiusX: ARTEMIS.radiusX, radiusY: ARTEMIS.radiusY, tilt: ARTEMIS.tilt,
+      }
+      const lowGate = {
+        x: 0, y: this.artemisGround + ARTEMIS.lowGateHeight - ARTEMIS.base, z: 0,
+        radiusX: ARTEMIS.lowRadiusX, radiusY: ARTEMIS.lowRadiusY, tilt: 0,
+      }
+      const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
+      if (hit) {
+        try {
+          this.realm = new ArtemisRealm(this.container, this.quality)
+        } catch (error) {
+          console.warn('The Artemis renderer could not start.', error)
+          return { action: 'unavailable', wonder: 'artemis' }
+        }
+        this.realmId = 'artemis'
+        this.wonderTime = 0
+        this.hideGlobe('artemis')
+        const across = Math.max(-26, Math.min(26, hit.x * .6))
+        const destination = {
+          x: ARTEMIS_ENTRY.x - Math.cos(ARTEMIS_ENTRY.heading) * across,
+          z: ARTEMIS_ENTRY.z - Math.sin(ARTEMIS_ENTRY.heading) * across,
+          y: Math.max(28, Math.min(80, ARTEMIS_ENTRY.y + hit.rise * .45)),
+        }
+        flight.heading = flight.steeringHeading = flight.travelHeading = ARTEMIS_ENTRY.heading
+        this.moveAcrossWonder('artemis', flight, destination, ARTEMIS.base)
+        return { action: 'entered', wonder: 'artemis' }
+      }
+    }
+
     return undefined
   }
 
@@ -967,18 +1241,42 @@ export class EarthWorld {
       if (hover) flight.pitch = flight.steeringPitch = -0.04
     } else if (exited === 'giza') {
       const destination = hover
-        ? { x: 145, z: 0, y: this.gizaGround + 74 - GIZA.base }
-        : { x: 165 * side, z: 0, y: this.gizaGround + 80 - GIZA.base }
+        ? { x: 290, z: 0, y: this.gizaGround + 46 - GIZA.base }
+        : { x: 200 * side, z: 0, y: this.gizaGround + 80 - GIZA.base }
       if (hover) flight.heading = -Math.PI / 2
       this.moveAcrossWonder('giza', flight, destination, this.gizaGround, 0, hover)
       if (hover) flight.pitch = flight.steeringPitch = -0.05
     } else if (exited === 'pharos') {
       const destination = hover
-        ? { x: 0, z: -125, y: this.pharosGround + 56 - PHAROS.base }
+        ? { x: 0, z: -125, y: this.pharosGround + 46 - PHAROS.base }
         : { x: 0, z: -140 * side, y: this.pharosGround + 62 - PHAROS.base }
       flight.heading = hover ? Math.PI : side > 0 ? 0 : Math.PI
       if (!hover) flight.steeringHeading = flight.travelHeading = flight.heading
       this.moveAcrossWonder('pharos', flight, destination, this.pharosGround, 0, hover)
+      if (hover) flight.pitch = flight.steeringPitch = -0.04
+    } else if (exited === 'olympia') {
+      const destination = hover
+        ? { x: 0, z: -125, y: this.olympiaGround + 42 - OLYMPIA.base }
+        : { x: 0, z: -140 * side, y: this.olympiaGround + 62 - OLYMPIA.base }
+      flight.heading = hover ? Math.PI : side > 0 ? 0 : Math.PI
+      if (!hover) flight.steeringHeading = flight.travelHeading = flight.heading
+      this.moveAcrossWonder('olympia', flight, destination, this.olympiaGround, 0, hover)
+      if (hover) flight.pitch = flight.steeringPitch = -0.04
+    } else if (exited === 'mausoleum') {
+      const destination = hover
+        ? { x: 0, z: -125, y: this.mausoleumGround + 56 - MAUSOLEUM.base }
+        : { x: 0, z: -140 * side, y: this.mausoleumGround + 62 - MAUSOLEUM.base }
+      flight.heading = hover ? Math.PI : side > 0 ? 0 : Math.PI
+      if (!hover) flight.steeringHeading = flight.travelHeading = flight.heading
+      this.moveAcrossWonder('mausoleum', flight, destination, this.mausoleumGround, 0, hover)
+      if (hover) flight.pitch = flight.steeringPitch = -0.04
+    } else if (exited === 'artemis') {
+      const destination = hover
+        ? { x: 0, z: -125, y: this.artemisGround + 44 - ARTEMIS.base }
+        : { x: 0, z: -140 * side, y: this.artemisGround + 62 - ARTEMIS.base }
+      flight.heading = hover ? Math.PI : side > 0 ? 0 : Math.PI
+      if (!hover) flight.steeringHeading = flight.travelHeading = flight.heading
+      this.moveAcrossWonder('artemis', flight, destination, this.artemisGround, 0, hover)
       if (hover) flight.pitch = flight.steeringPitch = -0.04
     } else {
       const destination = hover
@@ -1002,11 +1300,22 @@ export class EarthWorld {
         ? gizaPosition(destination)
         : wonder === 'pharos'
           ? pharosPosition(destination)
-          : babylonPosition(destination)
+          : wonder === 'olympia'
+            ? olympiaPosition(destination)
+            : wonder === 'mausoleum'
+              ? mausoleumPosition(destination)
+              : wonder === 'artemis'
+                ? artemisPosition(destination)
+                : babylonPosition(destination)
     if (flight.mode !== 'flight' || hover) {
       flight.recover({ ...position, ground })
     } else {
       Object.assign(flight, position, { ground, wallContacts: [] })
+      // The monument stands right behind the gate, too close to meet at the speed of a long flight.
+      if (this.realm) {
+        const slower = Math.min(1, ENTRY_SPEED / Math.max(1, Math.hypot(flight.forwardSpeed, flight.sideSpeed, flight.verticalSpeed)))
+        for (const speed of ['forwardSpeed', 'sideSpeed', 'verticalSpeed']) flight[speed] *= slower
+      }
     }
     if (turn) {
       for (const axis of ['heading', 'steeringHeading', 'travelHeading']) flight[axis] = (flight[axis] + turn) % (2 * Math.PI)
@@ -1031,6 +1340,12 @@ export class EarthWorld {
       const { y } = pharosLocal(flight)
       return Math.exp(-Math.max(0, y - 6) / 44) * .42
     }
+    if (this.realmId === 'olympia') return 0
+    if (this.realmId === 'mausoleum') {
+      const { y, z } = mausoleumLocal(flight)
+      return Math.exp(-Math.max(0, y - 6) / 40 - Math.max(0, 330 - z) / 60) * .30
+    }
+    if (this.realmId === 'artemis') return 0
     const { x, y, z } = babylonLocal(flight)
     const distance = Math.hypot(Math.abs(x) - 34, Math.max(0, y - 21), z - 23)
     return Math.exp(-distance / 36) * .44
@@ -1069,7 +1384,8 @@ export class EarthWorld {
   }
 
   clearTerrainView(lat, lon, height, altitude, dt) {
-    if (this.google.active || height > 520 || this.places.ground(lat, lon) !== undefined) {
+    // The hidden globe under a drawn place is coarser, and says nothing about what the player sees.
+    if (this.google.active || height > 520 || this.places.standsOn(lat, lon)) {
       this.terrainClearance = 0
       this.cameraGroundSample = null
       return 0
@@ -1126,9 +1442,51 @@ export class EarthWorld {
   shineSun(lat, lon, height) {
     const on = this.quality !== 'low' && !this.google.active && height < 2200
     if (this.scene.shadowMap.enabled !== on) this.scene.shadowMap.enabled = on
-    this.buildings.layer.shadowReach = on ? SHADOW_REACH : 0
+    // A step up happens a little higher than the step down, so that hovering between two never flickers.
+    const reach = SHADOW_REACH.find(([below]) => height < below)[1], { shadowMap } = this.scene
+    if (reach > shadowMap.maximumDistance || SHADOW_REACH.find(([below]) => height < below * .8)[1] < shadowMap.maximumDistance) shadowMap.maximumDistance = reach
+    this.shadowReach = on ? shadowMap.maximumDistance : 0
     Transforms.eastNorthUpToFixedFrame(Cartesian3.fromDegrees(lon, lat, 0, Ellipsoid.WGS84, this.sunSpot ??= new Cartesian3()), Ellipsoid.WGS84, this.sunFrame ??= new Matrix4())
     Matrix4.multiplyByPointAsVector(this.sunFrame, SUNLIGHT, this.scene.light.direction)
+  }
+
+  /** One when the flyer stands in the sun, zero when a building is in the way. */
+  sunShare({ lat, lon, altitude, ground }) {
+    if (this.realm || this.google.active || altitude - ground > 500) return 1
+    const now = performance.now()
+    if (now < (this.nextSunTrace ?? 0)) return this.sunSeen
+    this.nextSunTrace = now + 90
+    const reach = 260, { x, y, z } = this.sunward
+    const north = y * reach / 111195, east = x * reach / (111195 * Math.max(.05, Math.cos(CesiumMath.toRadians(lat))))
+    const from = { lat, lon, altitude: altitude + 1.1 }
+    this.sunSeen = this.buildings.trace(from, { lat: lat + north, lon: lon + east, altitude: from.altitude + z * reach }) ? 0 : 1
+    return this.sunSeen
+  }
+
+  /** Once the camera stands where this frame is seen from: sun, clouds, the flyer's shadow and the finishing of the picture. */
+  shareLight(flight, height, firstPerson, dt) {
+    const { daylight, picture, scene } = this
+    const seen = Cartographic.fromCartesian(this.eye, Ellipsoid.WGS84, this.cameraEyeCarto)
+    daylight.upload(scene.context)
+    picture.stage.enabled = !this.google.active && height < PICTURE_BELOW
+    daylight.update({
+      lat: CesiumMath.toDegrees(seen.latitude), lon: CesiumMath.toDegrees(seen.longitude), ground: flight.ground, height: seen.height,
+      dt, reach: this.shadowReach, volume: this.rich >= 2 && picture.stage.enabled,
+    })
+    if (firstPerson || height > 400 || this.google.active) daylight.setPilot()
+    else {
+      // He stands upright on the ground and lies along his path in the air.
+      const eye = Matrix4.multiplyByPoint(Matrix4.inverseTransformation(this.frame, this.inverseFrame), this.eye, this.pilotOffset ??= new Cartesian3())
+      const flat = flight.mode === 'flight' ? fadeBetween(4, 26, flight.speed) : flight.mode === 'crash' ? .9 : 0
+      const way = flight.travelHeading ?? flight.heading, rise = flight.mode === 'flight' ? flight.travelPitch ?? 0 : 0
+      const axis = Cartesian3.fromElements(Math.sin(way) * Math.cos(rise) * flat, Math.cos(way) * Math.cos(rise) * flat,
+        1 - flat + Math.sin(rise) * flat, this.pilotAxis ??= new Cartesian3())
+      if (Cartesian3.magnitudeSquared(axis) < .01) axis.z = 1
+      Cartesian3.normalize(axis, axis)
+      const middle = flight.mode === 'crash' ? .35 : .95
+      daylight.setPilot(Cartesian3.fromElements(-eye.x, -eye.y, middle - eye.z, eye), axis)
+    }
+    picture.update({ level: this.rich, sun: this.sunward, frame: this.sunFrame, height: seen.height, gloom: this.places?.gloom ?? 0 })
   }
 
   updateOutdoorScenery(flight, height) {
@@ -1139,23 +1497,24 @@ export class EarthWorld {
     }
     const { lat, lon, altitude } = flight
     this.terrainTiles.prioritize(lat, lon, height)
-    const shadowHeadroom = this.quality === 'high' || (this.balanceResolution && this.fastWindows >= 2)
-    this.contactShadows.enabled = !this.google.active && height < 240 && shadowHeadroom
     this.places.update(lat, lon, height, !this.google.active, flight.speed)
     this.matchPlaceLight(this.places.visible)
     // The hidden globe under a prepared place is coarser, so it must not push the camera up.
     this.scene.screenSpaceCameraController.enableCollisionDetection = !this.places.standsOn(lat, lon)
     this.buildings.update(lat, lon, height)
+    if (this.quality !== 'low' && !this.google.active) this.laser.update(lat, lon, height, altitude - height, this.buildings.getReadyTiles())
+    this.turns.clear = this.buildings.settled && this.places.settled
+    this.turns.next()
     this.places.setStreets(this.buildings.drawnArea)
     this.buildings.setPaved(this.places.surveyedArea)
     this.shineSun(lat, lon, height)
-    if (this.google.active) {
-      const now = performance.now()
-      if (height < 4200 && now >= this.nextCollisionHeight) {
-        this.nextCollisionHeight = now + 650
-        if (!Number.isFinite(this.getGround(lat, lon))) void this.sampleGround(lat, lon).catch(() => {})
-      }
-    } else {
+    // The ground he stands on is asked for again when its first download failed or it left the cache.
+    const now = performance.now()
+    if (height < 4200 && now >= this.nextCollisionHeight) {
+      this.nextCollisionHeight = now + 650
+      if (!Number.isFinite(this.measuredGround(lat, lon))) void this.sampleGround(lat, lon).catch(() => {})
+    }
+    if (!this.google.active) {
       this.photographs.update(lat, lon, height)
       this.updatePhotoGround(lat, lon, height)
       const aerialOpacity = CesiumMath.clamp(1 - (height - 2500) / 6500, 0, 1)
@@ -1186,12 +1545,26 @@ export class EarthWorld {
       if (Number.isFinite(groundHeight) && groundHeight >= 0 && groundHeight < 60) this.rhodesGround = groundHeight
     }
     if (this.nearGiza(flight)) {
-      const groundHeight = this.terrainTiles.cachedPoint(CesiumMath.toRadians(GIZA.lon), CesiumMath.toRadians(GIZA.lat))
+      // beside the lower gate: at the middle, the terrain itself bulges with the pyramid
+      const { lat, lon } = gizaPosition({ x: GIZA.lowEast + 50, y: 0, z: 0 })
+      const groundHeight = this.terrainTiles.cachedPoint(CesiumMath.toRadians(lon), CesiumMath.toRadians(lat))
       if (Number.isFinite(groundHeight) && groundHeight >= 15 && groundHeight < 140) this.gizaGround = groundHeight
     }
     if (this.nearPharos(flight)) {
       const groundHeight = this.terrainTiles.cachedPoint(CesiumMath.toRadians(PHAROS.lon), CesiumMath.toRadians(PHAROS.lat))
       if (Number.isFinite(groundHeight) && groundHeight >= 0 && groundHeight < 60) this.pharosGround = groundHeight
+    }
+    if (this.nearOlympia(flight)) {
+      const groundHeight = this.terrainTiles.cachedPoint(CesiumMath.toRadians(OLYMPIA.lon), CesiumMath.toRadians(OLYMPIA.lat))
+      if (Number.isFinite(groundHeight) && groundHeight >= 0 && groundHeight < 140) this.olympiaGround = groundHeight
+    }
+    if (this.nearMausoleum(flight)) {
+      const groundHeight = this.terrainTiles.cachedPoint(CesiumMath.toRadians(MAUSOLEUM.lon), CesiumMath.toRadians(MAUSOLEUM.lat))
+      if (Number.isFinite(groundHeight) && groundHeight >= 0 && groundHeight < 140) this.mausoleumGround = groundHeight
+    }
+    if (this.nearArtemis(flight)) {
+      const groundHeight = this.terrainTiles.cachedPoint(CesiumMath.toRadians(ARTEMIS.lon), CesiumMath.toRadians(ARTEMIS.lat))
+      if (Number.isFinite(groundHeight) && groundHeight >= 0 && groundHeight < 140) this.artemisGround = groundHeight
     }
   }
 
@@ -1205,6 +1578,7 @@ export class EarthWorld {
     const run = this.rehearsal ??= { began: now, next: now + 1200, step: 0, frames: 0, done: false }
     if (run.done || now < run.next) return
     if (this.google.active || now - run.began > REHEARSAL_LIMIT) {
+      run.late = !this.google.active
       run.done = true
       return
     }
@@ -1230,6 +1604,13 @@ export class EarthWorld {
     if (++run.frames < frames) return
     run.frames = 0
     run.done = ++run.step === REHEARSAL.length
+  }
+
+  /** How much of that first city has loaded and been drawn, 0 to 1. */
+  get rehearsed() {
+    const run = this.rehearsal
+    if (!run) return 0
+    return run.done && !run.late ? 1 : (Number(Boolean(run.placed)) + run.step) / (REHEARSAL.length + 1)
   }
 
   follow(flight, { firstPerson = false, bank = 0, dt = 1 / 60, speedEffects = true, dropView } = {}) {
@@ -1284,12 +1665,15 @@ export class EarthWorld {
 
     const shake = speedEffects ? (flight.impact || 0) * 0.021 : 0
     const crashAngle = crash === null ? 0 : .17 + Math.sin(Math.PI * crash) * .48
-    const bodyHeading = crash === null ? (airborne ? flight.travelHeading ?? heading : heading) : flight.crashHeading ?? heading
-    const targetHeading = crash === null ? heading + (descent?.yaw ?? 0) : bodyHeading + crashAngle
+    const targetHeading = crash === null ? heading + (descent?.yaw ?? 0) : (flight.crashHeading ?? heading) + crashAngle
     const targetPitch = crash !== null ? CesiumMath.lerp(-.27, -.09, crash)
       : airborne || firstPerson ? pitch + (descent?.pitch ?? 0) : CesiumMath.clamp(pitch, -.84, .36)
-    const easing = 1 - Math.exp(-dt * (crash !== null ? 6 : 13))
+    // After a crash the camera takes hold of his heading again gradually.
+    this.cameraGrip = crash !== null ? 3 : Math.min(13, this.cameraGrip + dt * 14)
+    const easing = 1 - Math.exp(-dt * Math.max(crash !== null ? 6 : 0, this.cameraGrip))
     if (firstPerson) this.resetFollowCamera()
+    const bodyHeading = this.bodyHeading.follow(flight, dt)
+    if (mode !== 'flight') this.chaseCamera.reset()
     const chase = mode === 'flight' && !firstPerson
       ? this.chaseCamera.frame(flight, dt, CesiumMath.toDegrees(frustum.fovy), speedEffects)
       : null
@@ -1323,14 +1707,17 @@ export class EarthWorld {
     if (firstPerson) {
       Matrix4.multiplyByPoint(this.frame, Cartesian3.fromElements(0, 0, 1.66, this.offset), this.eye)
     } else {
-      const pivot = chase?.pivot ?? (crash !== null ? .56 + .43 * crash : airborne ? 1.06 : 1.24)
-      const distance = chase?.distance ?? (airborne ? 5.3 + Math.min(4.6, Math.sqrt(flight.speed) * .15) : 4.7)
-      const shoulder = chase?.shoulder ?? (crash !== null ? .08 : airborne ? .34 : .42)
+      const { pivot, distance, shoulder, rise } = this.framing.settle(crash !== null ? 'crash' : airborne ? mode : 'foot', {
+        pivot: chase?.pivot ?? (crash !== null ? .56 + .43 * crash : airborne ? 1.06 : 1.24),
+        distance: chase?.distance ?? (airborne ? 5.3 + Math.min(4.6, Math.sqrt(flight.speed) * .15) : 4.7),
+        shoulder: chase?.shoulder ?? (crash !== null ? .08 : airborne ? .34 : .42),
+        rise: chase?.height ?? (airborne ? .24 : .34),
+      }, dt)
       const horizontal = distance * cosPitch
       Matrix4.multiplyByPoint(this.frame, Cartesian3.fromElements(0, 0, pivot, this.offset), this.cameraPivot)
       Cartesian3.fromElements(-horizontal * sinHeading + shoulder * cosHeading,
         -horizontal * cosHeading - shoulder * sinHeading,
-        Math.max(minimum - altitude, pivot + (chase?.height ?? (airborne ? .24 : .34)) - distance * sinPitch), this.offset)
+        Math.max(minimum - altitude, pivot + rise - distance * sinPitch), this.offset)
       Matrix4.multiplyByPoint(this.frame, this.offset, this.eye)
       const spot = Cartographic.fromCartesian(this.eye, Ellipsoid.WGS84, this.cameraGroundQuery)
       const wall = this.traceBuildings(
@@ -1365,6 +1752,7 @@ export class EarthWorld {
     }
     if (!this.realm) {
       this.scene.camera.setView({ destination: this.eye, orientation: { direction: this.direction, up: this.rolledUp } })
+      this.shareLight(flight, height, firstPerson, dt)
     }
     const verticalFovDeg = !this.realm && this.google.isMaps3D
       ? CesiumMath.clamp(CesiumMath.toDegrees(frustum.fovy), 18, 78)
@@ -1416,7 +1804,8 @@ export class EarthWorld {
       toPilot(this.cameraViewPosition, this.pilotView.up)
       this.pilotView.fov = verticalFovDeg
       // The camera frame already rides on any coarse terrain, so the flyer stays in view while it refines.
-      this.pilotView.obscured = this.cameraRange < 1.35
+      // Two limits, or he would flicker while the camera hovers around one.
+      this.pilotView.obscured = this.cameraRange < (this.pilotView.obscured ? 1.5 : 1.25)
     }
     if (this.realm) {
       // FlyerWater draws his effect on every sea and river, so the realms' own wash gets no pilot.
@@ -1472,6 +1861,9 @@ export class EarthWorld {
     this.addressAerial.destroy()
     this.photographs.dispose()
     this.places.clear()
+    this.laser.stop()
+    this.picture.destroy()
+    this.daylight.destroy()
     this.buildings.dispose()
     this.terrainDetail.destroy()
     this.viewer.destroy()

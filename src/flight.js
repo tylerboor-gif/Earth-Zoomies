@@ -17,6 +17,7 @@ const WALL_SKIN = 0.48;
 const WALL_REARM_DISTANCE = 1.8;
 const MOTION_EPSILON = 1e-7;
 const HOVER_HEIGHT = 1.15; // how far his boots stay off the water
+const RUN_OUT = 13; // the fastest touchdown he can run off
 const SPLASH_SPEED = 14; // falling faster than this breaks the surface
 
 const atmosphere = [
@@ -206,6 +207,7 @@ export class Flight {
     this.boomTier = 0;
     this.impactCount = 0;
     this.splashCount = 0;
+    this.scuffCount = 0; // boots catching the ground at speed
     this.drop(options);
   }
 
@@ -252,6 +254,7 @@ export class Flight {
     this.launchGrace = 0;
     this.launchProgress = 0;
     this.boostKick = 0;
+    this.liftHeld = 0;
     this.boostHeld = false;
     this.overWater = false;
     this.submerged = 0;
@@ -309,6 +312,8 @@ export class Flight {
 
   goLimp() {
     if (this.mode !== 'flight' && this.mode !== 'jump') return false;
+    // In flight the speed runs along the dive. A fall counts only its level part.
+    if (this.mode === 'flight') this.forwardSpeed *= Math.cos(this.steeringPitch);
     this.mode = 'drop';
     this.cinematicDrop = false;
     this.softDrop = false;
@@ -324,6 +329,14 @@ export class Flight {
     if (distance < 1) return 0;
     if (this.groundSpeed < 0.1) return Infinity;
     return distance / (this.groundSpeed * this.travelTimeScale);
+  }
+
+  /** The real ground turned out higher or lower than the drop assumed: keep the same distance left to fall. */
+  correctDropGround(assumed, real) {
+    if (this.mode !== 'drop' || !Number.isFinite(real)) return false;
+    this.altitude = clamp(this.altitude + real - assumed, real, MAX_ALTITUDE);
+    this.ground = real;
+    return true;
   }
 
   step(dt, input = {}, groundHeight = this.ground, traceBuildings, resolveInterior) {
@@ -380,7 +393,13 @@ export class Flight {
       this.#controlDrop(dt, cinematicFall);
     }
     if (crashing) this.#controlCrash(dt);
-    if (this.mode === 'jump') this.verticalSpeed -= GRAVITY * dt;
+    if (this.mode === 'jump') {
+      this.verticalSpeed -= GRAVITY * dt;
+      // Enough say in the air to place a landing, never to stop dead.
+      const reach = Math.max(3.2, Math.min(8.6, this.groundSpeed));
+      if (forward) this.forwardSpeed = approach(this.forwardSpeed, forward * reach, 5 * dt);
+      if (strafe) this.sideSpeed = approach(this.sideSpeed, strafe * reach, 5 * dt);
+    }
     if (this.mode === 'flight') this.#controlFlight(dt, input, forward, strafe);
     this.boosting = this.mode === 'flight' && this.launchProgress > 0.6 && forward > 0 && Boolean(input.run) && !input.brake;
     this.braking = this.mode === 'flight' && Boolean(input.brake);
@@ -666,7 +685,8 @@ export class Flight {
   #controlCrash(dt) {
     this.crashProgress = Math.min(1, this.crashProgress + dt / this.crashDuration);
     // Skipping across water lasts as long as the speed does.
-    if (this.impactKind === 'water') this.crashProgress = Math.min(this.crashProgress, 0.4);
+    // Skipped ashore, he gets up like after any other fall.
+      if (this.impactKind === 'water' && (this.overWater || this.altitude > this.ground + GROUND_EPSILON)) this.crashProgress = Math.min(this.crashProgress, 0.4);
     if (this.crashStyle === 'superhero') {
       this.crashPhase = this.crashProgress < 0.2 ? 'rebound' : this.crashProgress < 0.68 ? 'stunned' : 'recovering';
       this.forwardSpeed = approach(this.forwardSpeed, 0, 48 * dt);
@@ -687,8 +707,10 @@ export class Flight {
   #controlGround(dt, run, forward, strafe, jumpPressed) {
     const maxSpeed = run ? 8.6 : 3.2;
     const normalization = Math.max(1, Math.hypot(forward, strafe));
-    this.forwardSpeed = approach(this.forwardSpeed, forward * maxSpeed / normalization, 24 * dt);
-    this.sideSpeed = approach(this.sideSpeed, strafe * maxSpeed / normalization, 24 * dt);
+    // Quick off the mark, then building to a sprint, with a few steps to pull up.
+    const grip = (this.groundSpeed > maxSpeed + 0.5 ? 13 : forward || strafe ? 10 + 12 * smoothRamp(3.2 - this.groundSpeed, 0, 3.2) : 20) * dt;
+    this.forwardSpeed = approach(this.forwardSpeed, forward * maxSpeed / normalization, grip);
+    this.sideSpeed = approach(this.sideSpeed, strafe * maxSpeed / normalization, grip);
     if (!jumpPressed) return;
 
     if (run && (forward > 0.25 || Math.abs(strafe) > 0.25 || this.forwardSpeed > 4)) {
@@ -748,6 +770,9 @@ export class Flight {
       this.forwardSpeed -= Math.sin(this.steeringPitch) * 15 * smoothRamp(this.forwardSpeed, 20, 90) * dt;
     }
 
+    // Letting go at speed is a long glide. Letting go when slow gathers him into a hover,
+    // unless he is coming down to land, which he does on the run.
+    const settle = input.descend ? 0 : 10 * (1 - smoothRamp(speed, 8, 62));
     if (input.brake) {
       this.forwardSpeed = approach(this.forwardSpeed, 0, (24 + Math.abs(this.forwardSpeed) * 1.9) * dt);
       this.sideSpeed = approach(this.sideSpeed, 0, (17 + Math.abs(this.sideSpeed) * 2.1) * dt);
@@ -767,7 +792,7 @@ export class Flight {
       } else if (!this.waitForThrottleRelease && Number.isFinite(input.cruiseSpeed)) {
         this.forwardSpeed = approach(this.forwardSpeed, clamp(input.cruiseSpeed, 0, boost), 55 * dt);
       } else {
-        this.forwardSpeed = approach(this.forwardSpeed, 0, (1.4 + Math.abs(this.forwardSpeed) * 0.06) * dt);
+        this.forwardSpeed = approach(this.forwardSpeed, 0, (2.4 + Math.abs(this.forwardSpeed) * 0.1 + settle) * dt);
       }
 
       const lateralTarget = strafe * (9 + Math.abs(this.forwardSpeed) * 0.16);
@@ -785,7 +810,10 @@ export class Flight {
     }
 
     const lift = Number(Boolean(input.ascend)) - Number(Boolean(input.descend));
-    const hoverSpeed = lift < 0 ? clamp(nearSurface * 0.19, 3.2, 150) : 22 + 42 * clamp(speed / 100, 0, 1);
+    // A tap nudges him up or down; holding on builds to the full rate.
+    this.liftHeld = lift && lift === Math.sign(this.liftHeld) ? clamp(this.liftHeld + lift * dt, -1, 1) : lift * dt;
+    const build = 0.4 + 0.6 * Math.max(smoothRamp(Math.abs(this.liftHeld), 0.08, 0.5), smoothRamp(speed, 20, 60));
+    const hoverSpeed = build * (lift < 0 ? clamp(2.6 + nearSurface * 0.42, 3.2, 150) : 22 + 42 * clamp(speed / 100, 0, 1));
     const attitudeAuthority = clamp(speed / 38, 0, 1);
     const inclinedLift = input.brake ? 0 : this.forwardSpeed * Math.sin(this.steeringPitch) * attitudeAuthority;
     let verticalTarget = inclinedLift + lift * hoverSpeed * launchBlend;
@@ -803,7 +831,10 @@ export class Flight {
       // It stiffens as the gap closes, so a shallow skim never clips a swell.
       this.verticalSpeed = Math.max(this.verticalSpeed, (0.6 - nearSurface) * 6);
     }
-    const response = 1 - Math.exp(-dt * (input.brake ? 6.5 : 3.35));
+    // He stops rising or sinking promptly when slow, and pulls out of a dive with some urgency.
+    const settling = !lift && this.launchGrace <= 0 ? 2.6 * (1 - smoothRamp(speed, 15, 50)) : 0;
+    const pullUp = this.verticalSpeed < 0 && verticalTarget > this.verticalSpeed ? 1.9 * smoothRamp(speed, 40, 90) : 0;
+    const response = 1 - Math.exp(-dt * (input.brake ? 6.5 : 3.35 + settling + pullUp));
     this.verticalSpeed += (verticalTarget - this.verticalSpeed) * response;
     if (Math.abs(this.verticalSpeed) < 0.003 && verticalTarget === 0) this.verticalSpeed = 0;
   }
@@ -919,6 +950,7 @@ export class Flight {
     const threshold = ragdoll ? 20 : 30;
     const hardDrop = this.mode === 'drop' && !this.softDrop && impactSpeed >= 24 && (ragdoll || superhero);
     const hardFlightLanding = (this.mode === 'flight' || this.mode === 'jump') && impactSpeed >= threshold;
+    const scuffing = this.mode === 'flight' && !hardFlightLanding && this.groundSpeed > RUN_OUT;
     const rebound = superhero ? 0
       : ragdoll ? clamp(-this.verticalSpeed * (cinematicFall ? 0.085 : 0.115) + this.groundSpeed * 0.055, 2.8, 14.5)
       : clamp(-this.verticalSpeed * (cinematicFall ? 0.029 : 0.047), 0, 5.2);
@@ -932,14 +964,27 @@ export class Flight {
       this.#recordImpact(Math.min(impactSpeed, 14), 'landing');
       this.impactSpeed = impactSpeed;
       this.impact = clamp((impactSpeed - 7) / 36, 0.35, 1);
-    } else {
+    } else if (!scuffing) {
       this.#recordImpact(impactSpeed, 'landing');
     }
     if (cinematicFall || hardFlightLanding || hardDrop) {
       this.#startCrash(impactSpeed, crashHeading, rebound, slide, cinematicFall, landingStyle);
+    } else if (scuffing) {
+      // Too fast to put his feet down: his boots scuff the ground and he skims on.
+      this.altitude = this.ground + 0.04;
+      this.verticalSpeed = 1.4 - Math.min(0, this.verticalSpeed) * 0.3;
+      this.steeringPitch = Math.max(this.steeringPitch, 0);
+      this.forwardSpeed *= 0.94;
+      this.sideSpeed *= 0.8;
+      this.scuffCount += 1;
     } else {
+      // Land running, whichever way he was going.
+      const pace = this.mode === 'drop' ? 0 : Math.min(this.groundSpeed, RUN_OUT);
+      const drift = this.travelHeading - this.heading;
       this.mode = 'ground';
       this.#stop();
+      this.forwardSpeed = pace * Math.cos(drift);
+      this.sideSpeed = pace * Math.sin(drift);
     }
   }
 

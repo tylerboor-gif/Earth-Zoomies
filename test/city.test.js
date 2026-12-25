@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { dress, identify } from '../src/city/identify.js'
-import { pyramidRoof } from '../src/city/landmarks.js'
+import { stonePyramid } from '../src/city/landmarks.js'
 import { pitchedRoof, wings } from '../src/city/roofs.js'
 import { composeTile } from '../src/city/tile.js'
 
@@ -24,6 +24,18 @@ test('other buildings are told apart by size, height and surroundings', () => {
   assert.equal(identify({ area: 5200, long: 90, wide: 60 }, { land: 'industrial', neighbours: 12, bigger: 100, typical: 900 }), 'warehouse')
   assert.equal(identify({ area: 1800, long: 50, wide: 36, height: 28 }, { land: 'commercial', neighbours: 20, bigger: 300, typical: 800 }), 'office')
   assert.equal(identify({ area: 2400, long: 60, wide: 40, height: 210 }, { land: 'commercial', neighbours: 20, bigger: 300, typical: 800 }), 'tower')
+})
+
+test('no houses, sheds or garages stand among the towers or in a city park', () => {
+  const centre = { ...suburb, land: undefined, core: true }, park = { ...suburb, land: 'park' }
+  const small = { area: 38, long: 7, wide: 5.5 }, hut = { area: 9, long: 3, wide: 3 }
+  for (const setting of [centre, park]) {
+    assert.equal(identify(home, setting), 'pavilion')
+    assert.equal(identify(small, setting), 'kiosk')
+    assert.equal(identify(hut, setting), 'kiosk')
+  }
+  // A lone home beside a country park is still a home.
+  assert.equal(identify(home, { ...country, land: 'park' }), 'house')
 })
 
 test('a home gets a pitched roof wherever it is, and a tower never does', () => {
@@ -54,6 +66,20 @@ test('a bundled city tile becomes complete, finite geometry', () => {
   assert.ok(tile.mesh.indices.length > 10000)
   const vertices = tile.mesh.vertices.byteLength / 44
   assert.ok(tile.mesh.indices.every(index => index < vertices))
+  // The blocks hold every triangle once, and each one lies inside its block's bounds.
+  const { blocks, indices } = tile.mesh, floats = new Float32Array(tile.mesh.vertices.buffer ?? tile.mesh.vertices)
+  let next = 0
+  for (const { start, count, low, high } of blocks) {
+    assert.equal(start, next)
+    next += count
+    for (let i = start; i < start + count; i++) {
+      for (let axis = 0; axis < 3; axis++) {
+        const value = floats[indices[i] * 11 + axis]
+        assert.ok(value >= low[axis] - .01 && value <= high[axis] + .01)
+      }
+    }
+  }
+  assert.equal(next, indices.length)
   assert.ok(tile.suburbBuildings.every(({ roof, floor }) => Number.isFinite(roof) && roof > floor - 1))
 })
 
@@ -61,7 +87,15 @@ test('the pyramids at Giza are pyramids, not office blocks', () => {
   const khufu = { area: 52900, long: 230, wide: 230, height: 138.8, floors: 40, subtype: 'entertainment', roofShape: 'pyramidal', roofHeight: 138 }
   assert.equal(identify(khufu, { land: undefined, neighbours: 3, bigger: 900, typical: 100 }), 'monument')
   assert.notEqual(identify({ ...khufu, roofHeight: 12 }, { land: 'commercial', neighbours: 30, bigger: 900, typical: 900 }), 'monument')
-  const roof = pyramidRoof([[0, 0], [230, 0], [230, 230], [0, 230]], 136)
-  assert.equal(roof.planes.length, 4)
-  for (const plane of roof.planes) assert.deepEqual(plane[2], [115, 115, 136])
+  // A small one without a height is known by its name.
+  assert.equal(identify({ area: 350, long: 21, wide: 17, name: 'Subsidiary pyramid', roofShape: 'pyramidal' }, country), 'monument')
+  // Stone from the ground to the point, with no wall under it.
+  const vertices = [], mesh = { indices: [], get count() { return vertices.length }, vertex: (p, u, v, width, top, colour, normal) => vertices.push({ p, normal }) }
+  const sides = stonePyramid(mesh, [[0, 0], [230, 0], [230, 230], [0, 230]], 58, 60, 138)
+  assert.equal(sides.length, 4)
+  for (const [a, b, peak] of sides) {
+    assert.deepEqual(peak, [115, 115, 198])
+    assert.ok(a[2] === 58 && b[2] === 58)
+  }
+  for (const { p, normal } of vertices) assert.ok(normal[2] > .4 && normal[0] * (p[0] - 115) + normal[1] * (p[1] - 115) >= 0)
 })
