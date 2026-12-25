@@ -616,6 +616,10 @@ byId('enter-babylon').addEventListener('click', () => {
   if (world.realm) return
   const near = world.nearWonder(flight)
   if (!near) return
+  // A drop that still waits for its ground must not start inside the wonder.
+  dropSequence++
+  state.pendingDrop = false
+  state.drop = null
   const crossing = world.enterWonderDirect(near, flight)
   announceWonderCrossing(crossing)
   resume()

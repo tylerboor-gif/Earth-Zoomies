@@ -119,7 +119,7 @@ export class OlympiaRealm {
 
     this.inverse = Matrix4.inverseTransformation(Transforms.eastNorthUpToFixedFrame(Cartesian3.fromDegrees(OLYMPIA.lon, OLYMPIA.lat, OLYMPIA.base)), new Matrix4())
     this.vector = new Cartesian3()
-    this.ready = Promise.all([this.statue.ready, skyReady])
+    this.ready = Promise.all([this.statue.ready.catch(error => console.warn('The statues of Olympia could not load.', error)), skyReady])
     this.pipeline = this.isSoftwareGl ? null : new WonderPipeline(this.renderer, this.scene, this.camera, {
       sun: SUN, air: HAZE, sunAir: [.86, .50, .27], density: .00034, falloff: .009,
       mist: .0011, mistTop: 9, shafts: .2, ao: 3.4, bloom: .15, grade: { uContrast: .5, uSaturation: 1.14 }, room: HALL_AIR,

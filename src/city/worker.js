@@ -17,6 +17,7 @@ self.onmessage = async ({ data: { id, job } }) => {
     if (job.surveyed && !buildings) throw new Error('The buildings did not arrive.')
     const whole = composeTile({ ...job, buildings, places })
     whole.surveyed = Boolean(buildings?.byteLength)
+    whole.incomplete = !buildings
     const tile = onlyChanges(whole, job.known), { mesh } = tile
     self.postMessage({ id, tile }, [mesh?.vertices, mesh?.indices, mesh?.fine?.vertices, mesh?.fine?.indices, tile.signs?.data,
       ...tile.patches.map(({ packed }) => packed)].flatMap(array => array ? [array.buffer] : []))

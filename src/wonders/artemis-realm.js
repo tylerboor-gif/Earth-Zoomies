@@ -73,10 +73,16 @@ export class ArtemisRealm {
     this.exit = createReturnMirage(ARTEMIS_RETURN_GATE); this.scene.add(this.exit.group)
 
     this.scene.environmentIntensity = .85
-    this.ready = Promise.all([this.temple.ready.then(figures => { if (!this.disposed) this.marsh.settle(figures) }), this.sky.ready]).then(() => {
-      if (this.disposed) return
+    // Lit at once by the plain sky, and again when its photograph is there. The statues may come later, or never.
+    const light = () => {
+      const old = this.envTarget
       this.envTarget = this.sky.environment(this.renderer); this.scene.environment = this.envTarget.texture
-    })
+      old?.dispose()
+    }
+    light()
+    const figures = this.temple.ready.then(found => { if (!this.disposed) this.marsh.settle(found) })
+      .catch(error => console.warn('The figures of Ephesus could not load.', error))
+    this.ready = Promise.all([figures, this.sky.ready.then(() => { if (!this.disposed && !this.contextLost) light() })])
     this.scene.fog = new THREE.FogExp2(new THREE.Color().setRGB(...HAZE), .0007)
 
     this.inverse = Matrix4.inverseTransformation(Transforms.eastNorthUpToFixedFrame(Cartesian3.fromDegrees(ARTEMIS.lon, ARTEMIS.lat, ARTEMIS.base)), new Matrix4())

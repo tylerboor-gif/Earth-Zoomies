@@ -209,7 +209,7 @@ export function gizaFloor(x, z, y = Infinity) {
     const face = pyramidSurface(p, x, z)
     if (face === -Infinity) continue
     if (face <= reach || p !== KHUFU) { floor = Math.max(floor, face); continue }
-    const room = insideFloor(x, z, reach)
+    const room = insideFloor(x, z, reach) ?? roomAt(x, y, z, 2.6)?.floor(x, z)
     floor = room === undefined ? face : inner.top(x, z, Math.max(room, floor > reach ? -Infinity : floor), reach)
   }
   // the cut in the east face has no stone above it

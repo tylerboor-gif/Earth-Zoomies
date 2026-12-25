@@ -83,7 +83,8 @@ async function loadHeights(place, template) {
     for (let i = 0; i < 65536; i++) tile.heights[i] = data[i * 4] * 256 + data[i * 4 + 1] + data[i * 4 + 2] / 256 - 32768
     levelTile(tile.heights, zoom, tile.x, tile.y)
   }, 10)
-  if (missing > tiles.length * .1) throw new Error(`${missing} of ${tiles.length} elevation tiles are missing.`)
+  // Even one would be a pit down to sea level. The square is asked for again a little later.
+  if (missing) throw new Error(`${missing} of ${tiles.length} elevation tiles are missing.`)
   return gridHeights(place, tiles, zoom)
 }
 
