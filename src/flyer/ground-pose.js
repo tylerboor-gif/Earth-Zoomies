@@ -173,9 +173,13 @@ export class GroundPose {
     const phase = this.phase;
     const strike = this.go > .4 && (phase < last || (last < .5 && phase >= .5)) ? blend(.25, .55, 1) * lerp(1, .4, march) : 0;
 
-    // Knees soak up a landing.
-    this.dipSpeed += (-this.dip * 210 - this.dipSpeed * 17) * dt;
-    this.dip += this.dipSpeed * dt;
+    // Knees soak up a landing. In one long step this spring would overshoot
+    // further every frame and fling him out of sight, so it takes short ones.
+    const steps = Math.ceil(dt * 120);
+    for (let i = 0; i < steps; i++) {
+      this.dipSpeed += (-this.dip * 210 - this.dipSpeed * 17) * dt / steps;
+      this.dip += this.dipSpeed * dt / steps;
+    }
 
     const leanGoal = blend(.05, .13, .22) * this.go + clamp(this.push * .026, -.26, .28);
     this.lean += (leanGoal - this.lean) * settle(9);
