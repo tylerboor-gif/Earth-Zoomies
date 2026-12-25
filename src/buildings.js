@@ -10,7 +10,7 @@ const MERCATOR_CIRCUMFERENCE = 40075016.6856
 const STREAM_INTERVAL = 160
 const WORKER_REST = 12000
 const YARD_TILES = 24
-const BUILDERS = globalThis.navigator?.hardwareConcurrency >= 4 ? 2 : 1
+const BUILDERS = globalThis.navigator?.hardwareConcurrency >= 6 ? 2 : 1
 const MAX_REQUESTS = 4
 const BODY_HEIGHT = 1.5
 const WALL_CLEARANCE = 0.46
@@ -125,7 +125,8 @@ function intersectWall(building, ax, ay, bx, by, z0, z1, best) {
 }
 
 export class CityBuildings {
-  constructor(scene, loadGroundSampler, photos, daylight) {
+  constructor(scene, loadGroundSampler, photos, daylight, turns) {
+    this.turns = turns
     this.scene = scene
     this.loadGroundSampler = loadGroundSampler
     this.layer = scene.primitives.add(new StreetLayer(SUN, photos, daylight))
@@ -314,13 +315,18 @@ export class CityBuildings {
 
   /** New streets come first, and nobody's roof changes under their feet. */
   rebuildStale(lat, lon, height) {
-    if (this.pending || this.rebuilding) return
+    // Once the photograph and the scan have both been read, one new building of the tile takes in all they found.
+    if (this.pending || this.rebuilding || !this.turns.idle) return
     const over = height < 40 && [...this.footprintsAt(lat, lon)].length > 0
     const tile = this.tiles.get([...this.wanted].find(key => this.tiles.get(key)?.stale <= performance.now() && this.tiles.get(key).ready))
     if (!tile || over) return
     this.rebuilding = true
+    const turn = this.turns.take(3)
     tile.stale = undefined
-    void this.placeTile(tile, tile.source.streets, tile.source.sample, true).catch(() => { tile.stale = performance.now() + 20000 }).finally(() => { this.rebuilding = false })
+    void this.placeTile(tile, tile.source.streets, tile.source.sample, true).catch(() => { tile.stale = performance.now() + 20000 }).finally(async () => {
+      (await turn)()
+      this.rebuilding = false
+    })
   }
 
   /** True once every wanted tile around the player is built. */

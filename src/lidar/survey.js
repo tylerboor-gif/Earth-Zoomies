@@ -1,6 +1,7 @@
 // Real roofs for American homes: follows the player, has the laser scan around them read in a worker,
 // and hands what it measures to the street tiles. Where there is no scan, nothing happens at all.
 import { degreeMetres } from '../live-ground/recipe.js'
+import { Turns } from '../turns.js'
 import { fromTilePosition } from '../city/tile.js'
 
 const REACH = 330
@@ -21,7 +22,9 @@ const inAmerica = (lat, lon) => lat > 17.5 && lat < 71.5 && lon > -179 && lon < 
  *   { lat, lon, reach, size, height, marks, year }, see heightGrid() in grid.js and heightAt() below.
  */
 export class LaserSurvey {
-  constructor({ onSurveys, onGrid = () => {} }) {
+  constructor({ onSurveys, onGrid = () => {}, turns = new Turns() }) {
+    this.turns = turns
+    this.giveBack = () => {}
     this.onSurveys = onSurveys
     this.onGrid = onGrid
     this.nextCheck = 0
@@ -59,6 +62,7 @@ export class LaserSurvey {
       this.nextCheck = Infinity
       return
     }
+    this.giveBack()
     this.spot = { lat, lon, id: this.nextJob++ }
     this.ready = false
     this.asked = new Set()
@@ -66,7 +70,16 @@ export class LaserSurvey {
     this.worker.postMessage({ ...this.spot, expected, reach: REACH, budget: BUDGET, index: new URL(`${import.meta.env.BASE_URL}world/lidar/sources.json`, document.baseURI).href })
   }
 
+  /** Waits for a turn, and then has the worker do this. The turn ends with its answer. */
+  async whenFree(message) {
+    const { spot, worker } = this, release = await this.turns.take(2)
+    if (this.spot !== spot || this.worker !== worker) return release()
+    this.giveBack = release
+    worker.postMessage(message)
+  }
+
   cancel() {
+    this.giveBack()
     this.worker?.postMessage({ stop: true })
     this.spot = undefined
     this.ready = false
@@ -77,6 +90,8 @@ export class LaserSurvey {
     this.homes = new Map()
     worker.onmessage = ({ data }) => {
       if (data.id !== this.spot?.id) return
+      this.giveBack()
+      if (data.waiting) return void this.whenFree({ begin: true })
       if (data.surveys) this.deliver(data)
       else if (data.ready) {
         this.ready = true
@@ -113,7 +128,7 @@ export class LaserSurvey {
         }) })
       }
     }
-    if (homes.length) this.worker.postMessage({ id: spot.id, homes })
+    if (homes.length) void this.whenFree({ id: spot.id, homes })
   }
 
   deliver({ surveys, asked, time }) {
@@ -128,6 +143,7 @@ export class LaserSurvey {
   }
 
   stop() {
+    this.giveBack()
     this.worker?.terminate()
     this.worker = this.spot = this.grid = this.homes = undefined
     this.ready = false
