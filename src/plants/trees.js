@@ -23,7 +23,7 @@ const NEAR_STRIDE = 12
  */
 export const TREE_QUALITY = {
   low: { full: 0, fullMost: 0, plain: 3.5, plainMost: 45, thin: 550, reach: 3600, shadows: 0 },
-  balanced: { full: 2.4, fullMost: 34, plain: 7.5, plainMost: 105, thin: 750, reach: 7000, shadows: 380 },
+  balanced: { full: 2.4, fullMost: 34, plain: 7.5, plainMost: 105, thin: 750, reach: 7000, shadows: 300 },
   high: { full: 4, fullMost: 65, plain: 12, plainMost: 190, thin: 1900, reach: 11000, shadows: 620 },
 }
 

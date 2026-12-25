@@ -404,6 +404,8 @@ out vec3 v_ray;
 void main() {
   v_ray = corner;
   gl_Position = czm_projection * (czm_modelView * vec4(corner * u_reach, 1.0));
+  // Behind everything, and known before any pixel is worked out, so that the sky costs nothing where land hides it.
+  gl_Position.z = gl_Position.w * .99999;
 }`, `${shared}${sunShared}
 uniform float u_fade;
 in vec3 v_ray;
