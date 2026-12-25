@@ -15,6 +15,7 @@ export const GIZA = Object.freeze({
   radiusY: 38,
   lowRadiusX: 30,
   lowRadiusY: 24,
+  lowEast: 140,       // the lower gate stands clear of the real pyramid, at its east foot, and faces east and west
   tilt: 20 * Math.PI / 180,
   range: 3600,
 })
@@ -262,6 +263,12 @@ export function crossGizaReturnGate(from, to) {
   const dy = (y - gate.y) / gate.radiusY
   if (dz * dz + dy * dy > 1) return undefined
   return { t, z: z - gate.z, rise: y - gate.y }
+}
+
+/** Crossing of the lower gate on the real plateau, in either direction. `height` is its middle above GIZA.base. */
+export function crossGizaLowGate(from, to, height) {
+  const turn = p => ({ x: p.z, y: p.y, z: p.x - GIZA.lowEast })
+  return crossGate(turn(from), turn(to), { x: 0, y: height, z: 0, radiusX: GIZA.lowRadiusX, radiusY: GIZA.lowRadiusY })
 }
 
 export { crossGate }

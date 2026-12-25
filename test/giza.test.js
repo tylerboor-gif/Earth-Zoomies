@@ -5,6 +5,7 @@ import {
   GIZA,
   GIZA_RETURN_GATE,
   crossGate,
+  crossGizaLowGate,
   crossGizaReturnGate,
   gizaFloor,
   gizaLocal,
@@ -141,4 +142,13 @@ test('tombs, houses, trees and monuments stand on the ground and stop a pilot', 
   assert.ok(gizaFloor(60, 141, -2) < -6, 'the ship\'s pit is open');
   assert.ok(trace({ x: 60, y: -3, z: 145 }, { x: 60, y: -3, z: BOAT_PIT.z1 + 1 }), 'and has walls');
   assert.ok(Math.abs(gizaFloor(RAMP.x, 150) - rampTop(150)) < .1, 'the old ramp can be walked');
+});
+
+test('the lower gate at Giza stands beside the real pyramid and opens to the west and the east', () => {
+  const y = GIZA.lowGateHeight, at = x => ({ x: GIZA.lowEast + x, y, z: 4 });
+  assert.ok(GIZA.lowEast - 115 > 20);
+  assert.ok(crossGizaLowGate(at(20), at(-20), y));
+  assert.ok(crossGizaLowGate(at(-20), at(20), y));
+  assert.equal(crossGizaLowGate({ x: 20, y, z: 0 }, { x: -20, y, z: 0 }, y), undefined);
+  assert.equal(crossGizaLowGate({ ...at(20), z: 40 }, { ...at(-20), z: 40 }, y), undefined);
 });

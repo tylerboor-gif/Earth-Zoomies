@@ -352,6 +352,7 @@ function buildPortalAssembly(config, style, sharedTime) {
   const lowHeightOffset = (config.lowGateHeight ?? 26) - config.gateHeight
   const lowHolder = new THREE.Group()
   lowHolder.position.y = lowHeightOffset
+  if (config.lowEast) { lowHolder.position.x = config.lowEast; lowHolder.rotation.y = Math.PI / 2 }
   holder.add(lowHolder)
 
   const lowDiscGeo = new THREE.PlaneGeometry(lowRadiusX * 2.3, lowRadiusY * 2.3)
@@ -380,7 +381,7 @@ function buildPortalAssembly(config, style, sharedTime) {
   const haloGeo = new THREE.TorusGeometry(30, 0.85, 8, 48)
   haloGeo.rotateX(Math.PI / 2)
   const halo = new THREE.Mesh(haloGeo, ringMat)
-  halo.position.y = -config.gateHeight + 2.5
+  halo.position.set(config.lowEast ?? 0, -config.gateHeight + 2.5, 0)
   halo.frustumCulled = false
   holder.add(halo)
 

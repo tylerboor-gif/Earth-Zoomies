@@ -60,7 +60,7 @@ import { RhodesRealm } from './wonders/rhodes-realm.js'
 import { RHODES, RHODES_RETURN_GATE, harborFloor, islandHeight, resolveHarbor, rhodesLocal, rhodesPosition, traceHarbor } from './wonders/rhodes-layout.js'
 import { ride as rhodesWaves } from './wonders/rhodes-sea.js'
 import { GizaRealm } from './wonders/giza-realm.js'
-import { GIZA, crossGizaReturnGate, gizaFloor, gizaLocal, gizaPosition, resolveGiza, traceGiza } from './wonders/giza-layout.js'
+import { GIZA, crossGizaLowGate, crossGizaReturnGate, gizaFloor, gizaLocal, gizaPosition, resolveGiza, traceGiza } from './wonders/giza-layout.js'
 
 const TERRARIUM_URL = 'https://elevation-tiles-prod.s3.amazonaws.com/terrarium'
 const BUNDLED_TERRAIN = `${import.meta.env.BASE_URL}world/terrain/`
@@ -1033,11 +1033,7 @@ export class EarthWorld {
         x: 0, y: this.gizaGateAltitude - GIZA.base, z: 0,
         radiusX: GIZA.radiusX, radiusY: GIZA.radiusY, tilt: GIZA.tilt,
       }
-      const lowGate = {
-        x: 0, y: this.gizaGround + GIZA.lowGateHeight - GIZA.base, z: 0,
-        radiusX: GIZA.lowRadiusX, radiusY: GIZA.lowRadiusY, tilt: 0,
-      }
-      const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
+      const hit = crossGate(from, to, skyGate) ?? crossGizaLowGate(from, to, this.gizaGround + GIZA.lowGateHeight - GIZA.base)
       if (hit) {
         try {
           this.realm = new GizaRealm(this.container, this.quality)
@@ -1216,14 +1212,14 @@ export class EarthWorld {
       if (hover) flight.pitch = flight.steeringPitch = -0.04
     } else if (exited === 'giza') {
       const destination = hover
-        ? { x: 145, z: 0, y: this.gizaGround + 74 - GIZA.base }
-        : { x: 165 * side, z: 0, y: this.gizaGround + 80 - GIZA.base }
+        ? { x: 290, z: 0, y: this.gizaGround + 46 - GIZA.base }
+        : { x: 200 * side, z: 0, y: this.gizaGround + 80 - GIZA.base }
       if (hover) flight.heading = -Math.PI / 2
       this.moveAcrossWonder('giza', flight, destination, this.gizaGround, 0, hover)
       if (hover) flight.pitch = flight.steeringPitch = -0.05
     } else if (exited === 'pharos') {
       const destination = hover
-        ? { x: 0, z: -125, y: this.pharosGround + 56 - PHAROS.base }
+        ? { x: 0, z: -125, y: this.pharosGround + 46 - PHAROS.base }
         : { x: 0, z: -140 * side, y: this.pharosGround + 62 - PHAROS.base }
       flight.heading = hover ? Math.PI : side > 0 ? 0 : Math.PI
       if (!hover) flight.steeringHeading = flight.travelHeading = flight.heading
@@ -1231,7 +1227,7 @@ export class EarthWorld {
       if (hover) flight.pitch = flight.steeringPitch = -0.04
     } else if (exited === 'olympia') {
       const destination = hover
-        ? { x: 0, z: -125, y: this.olympiaGround + 56 - OLYMPIA.base }
+        ? { x: 0, z: -125, y: this.olympiaGround + 48 - OLYMPIA.base }
         : { x: 0, z: -140 * side, y: this.olympiaGround + 62 - OLYMPIA.base }
       flight.heading = hover ? Math.PI : side > 0 ? 0 : Math.PI
       if (!hover) flight.steeringHeading = flight.travelHeading = flight.heading
@@ -1247,7 +1243,7 @@ export class EarthWorld {
       if (hover) flight.pitch = flight.steeringPitch = -0.04
     } else if (exited === 'artemis') {
       const destination = hover
-        ? { x: 0, z: -125, y: this.artemisGround + 56 - ARTEMIS.base }
+        ? { x: 0, z: -125, y: this.artemisGround + 48 - ARTEMIS.base }
         : { x: 0, z: -140 * side, y: this.artemisGround + 62 - ARTEMIS.base }
       flight.heading = hover ? Math.PI : side > 0 ? 0 : Math.PI
       if (!hover) flight.steeringHeading = flight.travelHeading = flight.heading
