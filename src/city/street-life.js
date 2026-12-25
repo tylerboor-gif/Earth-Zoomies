@@ -2,6 +2,7 @@
 // to the house fronts, and the lamps, signals, cars and benches along them.
 // A street's own coordinates run across it (positive on the right hand side) and along it. Along
 // starts at the stop line zone of its first junction, so the shader knows how far the next one is.
+import { closeCar } from './cars.js'
 import { rectangle } from './elevated.js'
 
 const WIDTHS = { motorway: 17, trunk: 14, primary: 11, secondary: 9, tertiary: 8, minor: 6, service: 4 }
@@ -768,7 +769,8 @@ export function furnish(mesh, plan, poi, { groundAt, toMetres, extent, style }) 
           const [x, y] = spot
           mesh.seed = roll * 57 % 1
           const dir = along.map(value => forward ? value : -value), z = groundAt(x, y) + ROAD_LIFT, { long, wide, hood, tail, heights } = model
-          car(mesh, spot, dir, z, model, colour, taxi && [250, 236, 180])
+          const lit = taxi && [250, 232, 170]
+          mesh.swap(() => closeCar(mesh, spot, dir, z, model, colour, lit), () => car(mesh, spot, dir, z, model, colour, lit))
           block(spot, dir, long / 2, wide / 2, z - .5, z + heights[1])
           const back = long / 2 - (hood + tail) / 2 - .2
           block([x + dir[0] * back, y + dir[1] * back], dir, (tail - hood) / 2 - .25, wide / 2 - .15, z - .5, z + heights[2])

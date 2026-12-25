@@ -16,6 +16,8 @@ const WHOLE_BEYOND = 900
 export const HOME_MATERIALS = ['brick', 'shingle', 'stone', 'stucco']
 // How far awnings, lamps, signs, parked cars and the small parts of homes are drawn, in metres.
 const FINE_REACH = 260
+// Within this share of that distance cars are drawn with every curve.
+const SWAP_REACH = .13
 const LOCATIONS = { corner: 0, st: 1, size: 2, tint: 3, facing: 4, kind: 5, anchor: 6 }
 
 function picture(context, source, repeat = false) {
@@ -143,7 +145,7 @@ export class StreetLayer {
     const { fine } = mesh
     if (fine) draw.addFine = () => {
       const vertexArray = draw.fineArray = cornersOf(context, fine)
-      draw.fine = fine.blocks.map(part => ({ low: part.low, high: part.high, block: block(part, { vertexArray }) }))
+      draw.fine = fine.blocks.map(part => ({ low: part.low, high: part.high, swap: part.swap, block: block(part, { vertexArray }) }))
       draw.addFine = undefined
     }
     draw.patches = (tile.patches ?? []).map(patch => ({ low: patch.low, high: patch.high, make: () =>
@@ -204,6 +206,8 @@ export class StreetLayer {
       if (away < this.fineReach + 150 && draw.addFine && !uploads++) draw.addFine()
       if (away < this.fineReach) for (const part of draw.fine) {
         part.distance = distanceTo(part, spot)
+        const { swap } = part
+        if (swap && swap.detailed !== Math.max(distanceTo(swap, [spot[0], spot[1], 0]), spot[2] - part.high[2]) < SWAP_REACH * this.fineReach) continue
         if (part.distance < this.fineReach) parts.push(part)
       }
       if (away < this.fineReach) for (const patch of draw.patches) {

@@ -223,7 +223,7 @@ vec3 pavementAt(vec3 base, vec2 st, float wide, float lay, int family, float ran
 }
 
 // Car paint, glass, wheels and steel. The flag says which panel of the car this is.
-// Car bodies bulge: the light rolls over their flat sides and bumpers as over pressed steel.
+// Stone courses and car bodies: surfaces whose shape is finer than their triangles.
 vec3 bodyCurve(vec3 n, vec2 st, vec2 size, int flag, int family) {
   if (family == 5) {
     // Each course is an upright face with a ledge on top, until they get too fine to tell apart.
@@ -231,9 +231,7 @@ vec3 bodyCurve(vec3 n, vec2 st, vec2 size, int flag, int family) {
     return normalize(mix(mix(vec3(n.xy, .12), vec3(n.xy * .22, 1.0), ledge), n, smoothstep(.12, .42, pixel)));
   }
   if (family > 1 || size.x < 1.5) return n;
-  if (size.y > .5) return family > 0 ? n : normalize(n + vec3(0.0, 0.0, clamp(st.y - .60, -.4, .5) * 1.1));
-  if (length(n.xy) < .3) return n;
-  return normalize(n + vec3(-n.y, n.x, 0.0) * st.x * (flag == 6 || flag == 10 ? -.55 : .55));
+  return n;
 }
 
 Look streetObject(vec3 base, vec2 st, vec2 size, int flag, int family, float range) {
@@ -245,6 +243,18 @@ Look streetObject(vec3 base, vec2 st, vec2 size, int flag, int family, float ran
     look.colour = mix(look.colour, vec3(.32), covered(r - .16, aa));
     look.gloss = .15;
     return look;
+  }
+  if (family == 6) {
+    // The word TAXI in black on a lit box.
+    vec2 p = vec2(st.x * 2.3 + 2.0, (st.y - .5) * 1.5);
+    float slot = floor(p.x);
+    vec2 q = vec2(fract(p.x) - .5, p.y);
+    float d = 9.0, h = .42;
+    if (slot == 0.0) d = min(distanceToBox(q - vec2(0.0, h - .07), vec2(.34, .07)), distanceToBox(q, vec2(.075, h)));
+    else if (slot == 1.0) d = max(min(abs(abs(q.x) - (h - q.y) * .36) - .075, distanceToBox(q + vec2(0.0, .14), vec2(.2, .055))), abs(q.y) - h);
+    else if (slot == 2.0) d = max(abs(abs(q.x) - abs(q.y) * .68) - .075, abs(q.y) - h);
+    else if (slot == 3.0) d = distanceToBox(q, vec2(.075, h));
+    return Look(mix(base * 1.05, vec3(.03), covered(d, max(fwidth(p.x), .01) * .7)), .1, 1.0);
   }
   if (family == 3) return look;
   if (family == 5) {
@@ -273,8 +283,10 @@ Look streetObject(vec3 base, vec2 st, vec2 size, int flag, int family, float ran
   if (size.x < 1.5) return Look(mix(base, vec3(.55, .65, .68), .3), .8, 1.0);
   bool van = size.x > 5.2, high = size.x > 4.72 && !van;
   if (family == 1) {
-    look.gloss = 1.0;
-    look.colour = vec3(.045, .052, .058);
+    // Dark glass, with the seats and the dashboard just showing through.
+    look.gloss = .72;
+    float seat = min(distanceToBox(vec2(abs(st.x) - .37, st.y - size.x * .012 - 1.10), vec2(.13, .16)), 9.0);
+    look.colour = vec3(.035, .040, .043) * (1.0 + 1.1 * covered(size.y > .5 ? .5 : seat, .05) * near) * mix(.7, 1.5, smoothstep(1.0, 1.7, st.y));
     if (size.y > 1.5) {
       // Side windows: pillars, a frame along the roof and a bright strip under the glass.
       float belt = van ? 1.32 : high ? 1.20 : 1.05, top = van ? 2.10 : high ? 1.64 : 1.36;
@@ -283,7 +295,7 @@ Look streetObject(vec3 base, vec2 st, vec2 size, int flag, int family, float ran
       body = max(max(covered(pillar, aa), body), covered(st.y - belt, aa));
       look.colour = mix(look.colour, base, body);
       look.colour = mix(look.colour, vec3(.50, .51, .52), covered(abs(st.y - belt - .012) - .014, aa) * near * (van ? 0.0 : 1.0));
-      look.gloss = mix(1.0, .5, body);
+      look.gloss = mix(.72, .5, body);
     } else if (flag == 8) {
       // Wipers, and the dark border that hides the glue.
       look.colour *= 1.0 + 1.6 * covered(abs(abs(st.x) - .33) - .02, aa) * near;
@@ -305,6 +317,13 @@ Look streetObject(vec3 base, vec2 st, vec2 size, int flag, int family, float ran
     look.colour = mix(look.colour, base * .45 + .12, covered(handle, aa) * near);
     float nose = covered(distanceToBox(vec2(x - .08, y - .66 - rise * .8), vec2(.22, .062)), aa), back = covered(distanceToBox(vec2(x - size.x + .06, y - .80 - rise), vec2(.20, .075)), aa);
     look.colour = mix(mix(look.colour, vec3(.56, .59, .61), nose), vec3(.40, .016, .014), back);
+    if (flag == 1) {
+      // A taxi's chequered band along the doors.
+      vec2 cell = floor(vec2(x, y - .60 - rise * .4) / .062);
+      float band = covered(distanceToBox(vec2(x - size.x * .52, y - .662 - rise * .4), vec2(size.x * .5 - 1.28, .062)), aa);
+      float dark = mix(mod(cell.x + cell.y, 2.0), .5, smoothstep(.02, .06, aa));
+      look.colour = mix(look.colour, mix(look.colour, vec3(.025), dark), band);
+    }
     look.gloss = mix(look.gloss, .9, max(nose, back)) * (1.0 - covered(arch, aa)) * (1.0 - .8 * covered(y - .27, aa));
     return look;
   }
