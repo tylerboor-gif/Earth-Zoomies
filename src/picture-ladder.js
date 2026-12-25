@@ -1,5 +1,5 @@
 // How rich the picture is, from the speed the frames really arrive at. The lower steps give up
-// contact shade, shadow detail and then resolution. The upper ones spend spare power on clouds
+// shadow detail and then resolution. The upper ones spend spare power on contact shade, clouds
 // and reflections, beams of light, smooth edges, and last on a high density screen's own pixels.
 // rich: how much of picture.js runs. shadow: the side of each shadow map. soft: samples for each soft shadow.
 const STEPS = [
@@ -14,7 +14,7 @@ const STEPS = [
   { scale: 1.25, samples: 4, rich: 3, shadow: 2048, soft: 10 },
   { scale: 1.5, samples: 4, rich: 3, shadow: 2048, soft: 10 },
 ]
-const START = 4
+const START = 3
 const WINDOW = 2.3, QUICK_WINDOW = .6
 export const FINEST = { ...STEPS.at(-1), soft: 12 }
 export const PLAINEST = STEPS[2]
