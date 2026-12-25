@@ -116,7 +116,7 @@ function bronzeMaterial({ color, green = .5, roughness = .34, metalness = .95, o
         diffuseColor.rgb = mix(diffuseColor.rgb * mix(1., tone.r, .55) * (1. - bSeam * .55), verd, bGreen * .85) * mix(vec3(.42, .36, .32), vec3(1.), smoothstep(.05, .8, ao));`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(roughness * (.75 + .6 * fine), .86, bGreen);')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = metalness * (1. - bGreen * .92);')
-      .replace('#include <aomap_fragment>', 'reflectedLight.indirectDiffuse *= ao; reflectedLight.indirectSpecular *= .25 + .75 * ao;\n#include <aomap_fragment>')
+      .replace('#include <aomap_fragment>', 'reflectedLight.indirectDiffuse *= ao; reflectedLight.indirectSpecular *= .25 + .75 * ao;\n        { // what the sunlit moles, the town and the sea throw back up at him\n          float low_ = .5 - .5 * normalize(vOut).y, side = .5 + .5 * normalize(vOut).z;\n          reflectedLight.indirectDiffuse += diffuseColor.rgb * ao * mix(vec3(.34, .40, .46), vec3(.62, .50, .36), low_ * .6 + side * .4) * .55;\n        }\n#include <aomap_fragment>')
   })
 }
 

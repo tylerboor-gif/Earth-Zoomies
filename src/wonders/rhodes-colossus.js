@@ -89,6 +89,10 @@ export function createColossus(parent, mats, quality) {
 
   const ready = Promise.all([loadFigures('rhodes'), loadFigures('mausoleum'), loadFigures('artemis')]).then(([his, theirs, beasts]) => {
     for (const name of ['colossus_cloth', 'colossus_gold']) hitch(his[name])
+    for (const name of ['colossus_bronze', 'colossus_cloth']) {   // the torch stands in the light of its own fire
+      const { position, color } = his[name].attributes, p = V(0, 0, 0)
+      for (let i = 0; i < position.count; i++) { p.fromBufferAttribute(position, i); const near = 1 - Math.min(1, Math.max(0, (p.distanceTo(BEACON) - 14) / 5)); if (near > 0) color.setX(i, Math.max(color.getX(i), near)) }
+    }
     const one = [[0, 0, 0, 1, 1, 1]], figure = (name, material, cells) => yard.near([[his[name], 150], [coarser(his[name], cells)]], material, one, 'Helios')
     figure('colossus_bronze', mats.bronze, 230); figure('colossus_hair', mats.curls, 60); figure('colossus_cloth', mats.cloak, 200); figure('colossus_gold', mats.rays, 260)
     yard.figures(theirs.frieze, mats.curls, friezes, 'Relief panels', { within: 70, cells: 90, shadow: false })

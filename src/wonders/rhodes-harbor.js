@@ -184,7 +184,7 @@ export function createTriremes(group, mats, low, { sailing = null, moored = null
       deckPos.push(u * beam, y + (1 - u * u) * 0.08, z)
       if (iz > 0 && ix > 0) {
         const d = iz * 5 + ix
-        deckIdx.push(d - 6, d - 5, d - 1, d - 1, d - 5, d)
+        deckIdx.push(d - 6, d - 1, d - 5, d - 1, d, d - 5)   // facing up
       }
     }
   }

@@ -54,7 +54,7 @@ export function createBabylonCity(scene, mats, { low = false, reach = low ? .4 :
   const plan = cityPlan()
   blockKits().forEach((kit, k) => {
     const rows = plan.filter(b => b.kit === k).map(b => [b.x, b.y, b.z, 1, b.tall, 1, b.turned ? Math.PI : 0]); if (!rows.length) return
-    const g = blockGeometry(kit, k + 3), tints = ['#ffffff', '#f6ead6', '#ecdcc2', '#fbf4ea']
+    const g = blockGeometry(kit, k + 3), tints = ['#ffffff', '#e2c79c', '#f6ead6', '#cfa878', '#fffaf0', '#e8c3a2', '#d8c8a4']   // whitewash, lime and bare clay
     lod([{ geometry: g.near, within: 170 * reach, most: 9 }, { geometry: g.far }], mats.plaster, rows, { name: 'Courtyard houses', tints })
     lod([{ geometry: g.wood, within: 110 * reach, most: 6 }], mats.timber, rows, { name: 'Beams and doors', shadow: false }); if (g.cloth) lod([{ geometry: g.cloth, within: 260 }], mats.cloth, rows, { name: 'Awnings on the roofs' })
   })

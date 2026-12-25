@@ -22,8 +22,6 @@ const kind = n => { const p = n.geometry.parameters ?? {}; return n.material.isS
 
 export function createFleet(group, mats, low) {
   const pen = new THREE.Group(), built = createTriremes(pen, mats, false, { sailing: [0, 1, 2].map(sail => ({ mode: 'sea', cx: 0, cz: 0, rx: 1, rz: 1, speed: 0, scale: 1, sail })), moored: [[0, 0], [0, 0], [0, 0]] })
-  // the decks of the shared ship face down; show them from above as well
-  pen.traverse(n => { if (n.isMesh && !n.material.isShaderMaterial) n.material.side = THREE.DoubleSide })
   const skiffs = pen.children.slice(3), o = new THREE.Object3D(), moving = [], still = []
   // the shared wake shader draws single ships; here it must follow the instances
   const wake = parts => { for (const p of parts) if (p.material.isShaderMaterial && !p.material.vertexShader.includes('instanceMatrix')) p.material.vertexShader = p.material.vertexShader.replace('modelViewMatrix *', 'modelViewMatrix * instanceMatrix *'); return parts }

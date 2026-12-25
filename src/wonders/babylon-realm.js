@@ -112,7 +112,7 @@ export class BabylonRealm {
     this.inverse = Matrix4.inverseTransformation(Transforms.eastNorthUpToFixedFrame(Cartesian3.fromDegrees(BABYLON.lon, BABYLON.lat, BABYLON.base)), new Matrix4())
     this.vector = new Cartesian3()
     this.pipeline = this.isSoftwareGl ? null : new WonderPipeline(this.renderer, this.scene, this.camera, {
-      sun: BABYLON_SUN, air: [.60, .63, .67], sunAir: [1.25, .92, .56], density: .00042, falloff: .011,
+      sun: BABYLON_SUN, air: [.72, .68, .61], sunAir: [1.25, .92, .56], density: .00058, falloff: .011,
       mist: .0011, mistTop: 14, shafts: .28, ao: 3.4, bloom: .16, grade: { uContrast: .55, uSaturation: 1.2 }, room: HALL_AIR,
     })
     this.lastTime = 0
