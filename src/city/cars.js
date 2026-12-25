@@ -77,10 +77,10 @@ export function closeCar(mesh, spot, dir, z, model, colour, sign) {
   const rim = hull.at(-1), across = Array.from({ length: ARC + 1 }, (_, i) => i / ARC * 2 - 1)
   const lid = (left, right) => across.map(t => [blend(left[0], right[0], (t + 1) / 2), blend(left[1], right[1], (t + 1) / 2), left[2] + .045 * (1 - t * t)])
   const pair = i => [rim[count - 1 - i], rim[ARC + 1 + i]]
-  const front = [rim.slice(0, ARC + 1).map((p, i) => [...p.slice(0, 2), p[2] + .02 * (1 - across[i] ** 2)]), ...[0, 1, 2, 3].map(i => lid(...pair(i)))]
+  const front = [rim.slice(0, ARC + 1), ...[0, 1, 2, 3].map(i => lid(...pair(i)))]
   skin(front, false, true, () => [PAINT, 0, 4])
   const last = rim.slice(ARC + side + 1, ARC * 2 + side + 2).reverse()
-  skin([...[side - 3, side - 2, side - 1].map(i => lid(...pair(i))), last.map((p, i) => [...p.slice(0, 2), p[2] + .02 * (1 - across[i] ** 2)])], false, true, () => [PAINT, 0, 4])
+  skin([...[side - 3, side - 2, side - 1].map(i => lid(...pair(i))), last], false, true, () => [PAINT, 0, 4])
 
   // The cabin: glass leaning in to a roof with soft edges.
   const flat = [.12, .3, .5, .7, .88], cabin = [0, .45, .86, .95, 1].map((share, k) => {
@@ -102,7 +102,7 @@ export function closeCar(mesh, spot, dir, z, model, colour, sign) {
     const [left, right] = crown(k)
     return dome(across.map(t => [blend(left[0], right[0], (t + 1) / 2), blend(left[1], right[1], (t + 1) / 2), left[2]]), .055)
   }
-  skin([dome(edge.slice(0, ARC + 1), .03), ...flat.map((_, k) => rung(k)), dome(edge.slice(ARC + sides + 1, ARC * 2 + sides + 2).reverse(), .03)], false, true, () => [PAINT, 0, 4])
+  skin([edge.slice(0, ARC + 1), ...flat.map((_, k) => rung(k)), edge.slice(ARC + sides + 1, ARC * 2 + sides + 2).reverse()], false, true, () => [PAINT, 0, 4])
 
   const quad = (points, normal, tint, family, st, size = 0) => {
     mesh.family = family
