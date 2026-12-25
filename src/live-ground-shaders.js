@@ -153,7 +153,9 @@ void main() {
         float blades = clamp(1.0 + (dot(pow(turf, vec3(2.2)), vec3(3.106)) - 1.0) * 2.6, .25, 2.3);
         float grains = clamp(1.0 + (dot(pow(grit, vec3(2.2)), vec3(3.922)) - 1.0) * 1.5, .45, 1.7);
         vec3 clumps = texture(u_grainMap, v_place.xy / 4.7).rgb;
-        growing *= mix(1.0, mix(grains * (.82 + clumps.r * .36), blades * (.86 + clumps.b * .28), lush), touch);
+        // Seen from above, a small picture of turf laid side by side shows as a grid.
+        float leaves = 1.0 - smoothstep(14.0, 60.0, range);
+        growing *= mix(1.0, mix(mix(1.0, grains, leaves) * (.82 + clumps.r * .36), mix(1.0, blades, leaves) * (.86 + clumps.b * .28), lush), touch);
         // The air between the camera and the ground washed the picture out. Close by there is none.
         growing *= mix(vec3(1.0), mix(vec3(.91, .84, .72), vec3(.82, .85, .66), lush), touch);
         laid *= mix(vec3(1.0), vec3(.84, .81, .76), touch);
@@ -249,7 +251,7 @@ void main() {
   float direct = max(dot(n, u_sun), 0.0) * mix(light.r, light.b, sunMapped(range)) * sunReach(v_place, n);
   float open = light.g * mix(.72, 1.18, relief.b);
   vec3 lit = land * (SUN_COLOUR * direct + skyLight(n, open));
-  if (pool > 0.0) lit = mix(lit, poolWater(toEye, range, light), pool);
+  if (pool > 0.0) lit = mix(lit, poolWater(toEye, range, vec3(light.r * sunReach(v_place, vec3(0.0, 0.0, 1.0)), light.gb)), pool);
   if (water > 0.0) lit = mix(lit, waterAt(u_grainMap, v_place, toEye, range, picture, cover.r, light), water);
   // The photograph brings its own daylight and shadows.
   lit = mix(lit, air.rgb * 1.12 * mix(1.0, cloudShade(v_place), .55), view * (1.0 - water * .5));

@@ -151,3 +151,18 @@ test('a street tile takes measured roofs in, and leaves the other houses alone',
   const ids = before.suburbBuildings.map(({ id }) => id).filter(Boolean)
   assert.equal(new Set(ids).size, ids.length)
 })
+
+test('wings with dormers over them share the eaves of the house, and a plain low wing keeps its own', async () => {
+  const { agree } = await import('../src/lidar/fit.js')
+  const rectangles = [{ x0: 0, x1: 9, y0: 0, y1: 18 }, { x0: 9, x1: 16, y0: 0, y1: 8 }, { x0: 9, x1: 11, y0: 8, y1: 12 }, { x0: -6, x1: 0, y0: 0, y1: 7 }]
+  const [main, garage, corner, porch] = agree([
+    { eave: 5.2, ridge: 9.4, shape: 'hip', alongX: false, share: .38, rough: true },
+    { eave: 6.9, ridge: 8.1, shape: 'shed', high: 1, alongX: true, share: .35, rough: true },
+    { eave: 3.9, ridge: 9.2, shape: 'gable', alongX: false, share: .13, rough: true },
+    { eave: 2.6, ridge: 3.4, shape: 'shed', high: 1, alongX: true, share: .8, rough: false },
+  ], rectangles)
+  assert.equal(garage.eave, main.eave)
+  assert.equal(garage.shape, 'hip')
+  assert.equal(corner, undefined)
+  assert.equal(porch.eave, 2.6)
+})

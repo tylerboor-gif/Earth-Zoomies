@@ -256,6 +256,34 @@ function fitRectangle(points, { x0, x1, y0, y1 }, patience) {
  * could not be measured. alongX: its ridge follows the x axis of the turned rectangles, high: the side
  * (1 or -1 along the other axis) that a shed roof rises to. rough: only its size is right, not each slope.
  */
+const STOREY = 2.8
+
+/**
+ * Builders put the eaves of one house at one height, or a whole storey lower over a garage or a porch.
+ * A wing with dormers or trees over it is measured badly, so it keeps its height and takes the rest from the house.
+ */
+export function agree(parts, rectangles) {
+  const size = ({ x0, x1, y0, y1 }) => (x1 - x0) * (y1 - y0)
+  const votes = parts.flatMap((part, i) => part ? [[part.eave, size(rectangles[i]) * (part.rough ? part.share : part.share + .4) * (i ? 1 : 1.5)]] : []).sort((a, b) => a[0] - b[0])
+  const half = votes.reduce((sum, vote) => sum + vote[1], 0) / 2
+  let seen = 0
+  const [eave] = votes.find(vote => (seen += vote[1]) >= half)
+  const sure = part => !part.rough && part.share > .55
+  const shape = ['hip', 'gable'].includes(parts[0].shape) ? parts[0].shape : parts.find(part => part && ['hip', 'gable'].includes(part.shape))?.shape
+  return parts.map((part, i) => {
+    if (!part || sure(part)) return part
+    const { x0, x1, y0, y1 } = rectangles[i], slim = Math.min(x1 - x0, y1 - y0)
+    // A flat or leaning roof is only believed where it is plain to see, and over a slim part.
+    if (!shape || !i && part.share > .5 && part.shape === 'flat') return part
+    if (i && (slim < 2.6 || size(rectangles[i]) < 12)) return undefined
+    const low = eave > 4.6 && part.eave < eave - 1.7 && part.ridge < eave + 1.2
+    const level = low ? eave - STOREY : eave
+    const alongX = part.share > .45 && part.alongX !== undefined ? part.alongX : x1 - x0 >= y1 - y0
+    const reach = (alongX ? y1 - y0 : x1 - x0) / 2
+    return { ...part, eave: level, ridge: level + Math.max(reach * .3, Math.min(reach * 1.05, part.ridge - level)), shape, alongX, high: undefined }
+  })
+}
+
 export function fitRoof(ring, bins, shift = [0, 0]) {
   const { angle, rectangles, fit } = wings(ring)
   if (fit < .8) return undefined
@@ -292,8 +320,8 @@ export function fitRoof(ring, bins, shift = [0, 0]) {
     const level = shape === 'flat' || rise < .45
     return { eave: level ? low + rise / 2 : low, ridge: level ? low + rise / 2 : low + rise, shape: level ? 'flat' : shed ? 'shed' : shape === 'hip' ? 'hip' : 'gable', alongX: across ? !alongX : alongX, share, rough, ...(shed && !level ? { high: shape === 'shedLeft' || shape === 'shedFar' ? 1 : -1 } : {}) }
   }
-  const parts = measured.map(found => usable(found) ? roof(found) : undefined)
-  if (!parts[0]) return undefined
+  if (!usable(main)) return undefined
+  const parts = agree(measured.map(found => usable(found) ? roof(found) : undefined), rectangles)
   const { eave, ridge, shape, alongX } = parts[0]
   return { eave, ridge: Math.max(...parts.map(part => part?.ridge ?? 0)), shape, turn: angle + (alongX ? 0 : Math.PI / 2), wings: parts, share: main.share, rough: main.rough, off: main.off, moved: [mx, my], points: all.length }
 }

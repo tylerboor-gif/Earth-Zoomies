@@ -100,7 +100,12 @@ export function fillGaps(planes, known, width, height) {
 }
 
 /** Drops patches of set pixels that are smaller than this many. */
-function dropSpecks(mask, width, height, least) {
+const dropSpecks = (mask, width, height, least) => dropPatches(mask, width, height, pixels => pixels.length < least)
+
+/** Drops patches of set pixels that nowhere touch a pixel for which this holds. */
+const dropApart = (mask, width, height, joins) => dropPatches(mask, width, height, pixels => !pixels.some(joins))
+
+function dropPatches(mask, width, height, unwanted) {
   const seen = new Uint8Array(mask.length), queue = new Int32Array(mask.length)
   for (let start = 0; start < mask.length; start++) {
     if (!mask[start] || seen[start]) continue
@@ -115,7 +120,7 @@ function dropSpecks(mask, width, height, least) {
         queue[tail++] = j
       }
     }
-    if (tail < least) for (let k = 0; k < tail; k++) mask[queue[k]] = 0
+    if (unwanted(queue.subarray(0, tail))) for (let k = 0; k < tail; k++) mask[queue[k]] = 0
   }
 }
 
@@ -234,6 +239,15 @@ export function yardMap(input) {
     else if (!mask[i]) votes[i] = Math.min(votes[i], .48)
     if (!holes[i]) mask[i] = 1
     if (!mask[i]) votes[i] = Math.min(votes[i], .48)
+  }
+  // People pave from the street to the door. What lies apart from both is dry grass, rock or sand.
+  const doorstep = blur(roofs, width, height, Math.round(metre * 9)), kerb = blur(roads, width, height, Math.max(1, Math.round(metre * 1.5)))
+  const apart = mask.slice()
+  dropApart(apart, width, height, i => doorstep[i] > .0005 || kerb[i] > .0005)
+  for (let i = 0; i < count; i++) {
+    if (!mask[i] || apart[i]) continue
+    votes[i] = 0
+    if (kind[i] === GROUND.paved) kind[i] = GROUND.bare
   }
   const edge = blur(votes, width, height, 1)
   const paved = new Uint8Array(count)
