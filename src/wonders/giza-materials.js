@@ -122,7 +122,7 @@ export function createGizaMaterials(maxAnisotropy = 8, { quality = 'balanced' } 
     cliff: stoneMaterial(crag, { tile: 7, tint: '#dcbf90', saturation: .8, normal: 1.1, dust: .5, macro: .3 }),
     mudbrick: stoneMaterial(plaster, { tile: 3.4, tint: '#d0ae80', saturation: .75, normal: .9, dust: .35, macro: .3, dustColor: '#c4a47a' }),
     plaster: stoneMaterial(plaster, { tile: 4, tint: '#f1e2c6', saturation: .5, normal: .6, dust: .3, macro: .3, dustColor: '#c9ab80' }),
-    ground: rippled(stoneMaterial(sand, { roughness: 1.6, tile: 9, tint: '#eed6ae', saturation: .66, normal: .7, dust: 0, macro: .13, greenColor: '#4a5426', blend: { set: limestone, tile: 13, tint: '#f3dfbb' } })),
+    ground: rippled(stoneMaterial(sand, { roughness: 1.6, tile: 9, tint: '#eed6ae', saturation: .66, normal: .7, dust: 0, macro: .13, greenColor: '#4a5426', plots: true, blend: { set: limestone, tile: 13, tint: '#f3dfbb' } })),
     drift: rippled(stoneMaterial(sand, { roughness: 1.6, tile: 9, tint: '#eed6ae', saturation: .66, normal: .7, dust: 0, macro: .13, blend: { set: limestone, tile: 13, tint: '#f3dfbb' } })),
     soil: stoneMaterial(earth, { tile: 5, tint: '#8a7050', saturation: .8, normal: 1, dust: 0, macro: .3 }),
     granite: stoneMaterial(granite, { tile: 1.6, tint: '#c4b0a6', saturation: .5, normal: .5, roughness: .75, dust: .2 }),
