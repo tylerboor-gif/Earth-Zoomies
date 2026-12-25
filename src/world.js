@@ -78,6 +78,8 @@ const MESH_EDGE = 33
 const COARSE_MESH = new Float32Array(MESH_EDGE * MESH_EDGE)
 const MAX_TERRAIN_DOWNLOADS = 4
 const MAX_SOURCE_LEVEL = 13
+// Metres per second at most on the way into a wonder.
+const ENTRY_SPEED = 60
 const MAX_MESH_LEVEL = 15
 const NILE_LEVEL = -3.4
 const MAX_MERCATOR_LAT = Math.atan(Math.sinh(Math.PI))
@@ -292,7 +294,9 @@ class TerrariumTiles {
       return Number.isNaN(height) ? undefined : height
     }
     const sample = (u, v) => (this.places.current ? surveyed(u, v) : undefined) ?? mapped(u, v)
-    const fallback = sample(0.5, 0.5) ?? 0
+    const fallback = sample(0.5, 0.5)
+    // A city built at sea level would stay there, buried under any higher ground. Better to ask again later.
+    if (fallback === undefined) throw new Error('The elevation of this tile did not arrive.')
     return (u, v) => sample(u, v) ?? fallback
   }
 
@@ -334,6 +338,8 @@ class TerrariumTiles {
         }
       }
       const tiles = await Promise.all([...addresses.values()].map(async address => [address.key, await this.load(address, focused)]))
+      // Without its heights the globe keeps stretching the coarser tile above this one.
+      if (tiles.some(([, heights]) => !heights)) throw new Error('The elevation of this tile did not arrive.')
       const byKey = new Map(tiles)
       for (let i = 0; i < points.length; i++) {
         const [px, py, covered] = points[i]
@@ -556,6 +562,8 @@ export class EarthWorld {
     this.terrainDetail.uniforms.grainStrength = value === 'high' ? .85 : .66
     this.scene.postProcessStages.fxaa.enabled = value !== 'low'
     this.buildings.setQuality(value)
+    // The tiles start afresh, so their roofs have to be measured again.
+    this.laser?.asked?.clear()
     this.photographs.setQuality(value)
     this.places.setQuality(value)
     this.google.setQuality(value)
@@ -1303,6 +1311,11 @@ export class EarthWorld {
       flight.recover({ ...position, ground })
     } else {
       Object.assign(flight, position, { ground, wallContacts: [] })
+      // The monument stands right behind the gate, too close to meet at the speed of a long flight.
+      if (this.realm) {
+        const slower = Math.min(1, ENTRY_SPEED / Math.max(1, Math.hypot(flight.forwardSpeed, flight.sideSpeed, flight.verticalSpeed)))
+        for (const speed of ['forwardSpeed', 'sideSpeed', 'verticalSpeed']) flight[speed] *= slower
+      }
     }
     if (turn) {
       for (const axis of ['heading', 'steeringHeading', 'travelHeading']) flight[axis] = (flight[axis] + turn) % (2 * Math.PI)
@@ -1495,13 +1508,13 @@ export class EarthWorld {
     this.places.setStreets(this.buildings.drawnArea)
     this.buildings.setPaved(this.places.surveyedArea)
     this.shineSun(lat, lon, height)
-    if (this.google.active) {
-      const now = performance.now()
-      if (height < 4200 && now >= this.nextCollisionHeight) {
-        this.nextCollisionHeight = now + 650
-        if (!Number.isFinite(this.getGround(lat, lon))) void this.sampleGround(lat, lon).catch(() => {})
-      }
-    } else {
+    // The ground he stands on is asked for again when its first download failed or it left the cache.
+    const now = performance.now()
+    if (height < 4200 && now >= this.nextCollisionHeight) {
+      this.nextCollisionHeight = now + 650
+      if (!Number.isFinite(this.measuredGround(lat, lon))) void this.sampleGround(lat, lon).catch(() => {})
+    }
+    if (!this.google.active) {
       this.photographs.update(lat, lon, height)
       this.updatePhotoGround(lat, lon, height)
       const aerialOpacity = CesiumMath.clamp(1 - (height - 2500) / 6500, 0, 1)

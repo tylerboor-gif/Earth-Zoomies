@@ -234,7 +234,7 @@ export class CityBuildings {
       // A bundled city stays playable while the live terrain provider is offline.
       const assumedElevation = Number.isFinite(elevation) ? elevation : 0
       const sample = bundled
-        ? await Promise.race([pendingSample, new Promise(resolve => {
+        ? await Promise.race([pendingSample.catch(() => undefined), new Promise(resolve => {
           terrainTimer = setTimeout(resolve, 1100)
         })])
         : await pendingSample
@@ -281,6 +281,8 @@ export class CityBuildings {
       return
     }
     Object.assign(tile, built, { ready: true, visible: this.wanted.has(tile.key), version: (tile.version ?? 0) + 1 })
+    // Many homes come from a second map. When it did not answer, ask it again a few times.
+    if (built.incomplete && (tile.repairs = (tile.repairs ?? 0) + 1) <= 3) tile.stale = performance.now() + 30000
     tile.sampleGround = (u, v) => sampleGrid(tile.groundGrid, tile.groundGridSize, u, v)
     this.layer.add(tile)
     this.scene.requestRender()

@@ -152,3 +152,9 @@ test('the lower gate at Giza stands beside the real pyramid and opens to the wes
   assert.equal(crossGizaLowGate({ x: 20, y, z: 0 }, { x: -20, y, z: 0 }, y), undefined);
   assert.equal(crossGizaLowGate({ ...at(20), z: 40 }, { ...at(-20), z: 40 }, y), undefined);
 });
+
+test('nobody slips out of the King\'s Chamber above the mouth of the shaft', () => {
+  const { chamber, shaft } = INSIDE;
+  const hit = traceGiza(gizaPosition({ x: shaft.x, y: chamber.top - 1.5, z: chamber.half - 1 }), gizaPosition({ x: shaft.x, y: chamber.top - 1.5, z: chamber.half + 1 }));
+  assert.ok(hit);
+});

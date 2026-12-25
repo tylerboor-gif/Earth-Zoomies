@@ -116,6 +116,7 @@ export function insideSolids() {
   slab(x0 - T, x1, -half - T, half + T, floor - T, floor); slab(x0 - T, x1 + T, -half - T, half + T, top, top + T)
   slab(x0 - T, x0, -half - T, half + T, floor - T, top + T); slab(x0, x1, -half - T, -half, floor - T, top + T)
   slab(x0, s0, half, half + T, floor - T, top + T); slab(s1, x1, half, half + T, floor - T, top + T)
+  slab(s0, s1, half, half + T, shaftFloor(half) + shaft.tall + 1, top + T)
   // the shaft
   for (let z = shaft.from; z < SHAFT_END.floor + 3; z += 1.6) {
     const low = shaftFloor(z), high = shaftFloor(z + 1.6)

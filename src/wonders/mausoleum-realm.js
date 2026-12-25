@@ -142,7 +142,7 @@ export class MausoleumRealm {
 
     this.inverse = Matrix4.inverseTransformation(Transforms.eastNorthUpToFixedFrame(Cartesian3.fromDegrees(MAUSOLEUM.lon, MAUSOLEUM.lat, MAUSOLEUM.base)), new Matrix4())
     this.vector = new Cartesian3()
-    this.ready = this.tomb.ready
+    this.ready = this.tomb.ready.catch(error => console.warn('The statues of Halicarnassus could not load.', error))
     this.pipeline = this.isSoftwareGl ? null : new WonderPipeline(this.renderer, this.scene, this.camera, {
       sun: MOON, air: HAZE, sunAir: [.13, .165, .24], density: .00042, falloff: .009,
       mist: .0022, mistTop: 16, shafts: .06, ao: 3.6, bloom: .30, grade: { uContrast: .42, uSaturation: 1.12 }, room: TOMB_AIR,

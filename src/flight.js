@@ -312,6 +312,8 @@ export class Flight {
 
   goLimp() {
     if (this.mode !== 'flight' && this.mode !== 'jump') return false;
+    // In flight the speed runs along the dive. A fall counts only its level part.
+    if (this.mode === 'flight') this.forwardSpeed *= Math.cos(this.steeringPitch);
     this.mode = 'drop';
     this.cinematicDrop = false;
     this.softDrop = false;
@@ -683,7 +685,8 @@ export class Flight {
   #controlCrash(dt) {
     this.crashProgress = Math.min(1, this.crashProgress + dt / this.crashDuration);
     // Skipping across water lasts as long as the speed does.
-    if (this.impactKind === 'water') this.crashProgress = Math.min(this.crashProgress, 0.4);
+    // Skipped ashore, he gets up like after any other fall.
+      if (this.impactKind === 'water' && (this.overWater || this.altitude > this.ground + GROUND_EPSILON)) this.crashProgress = Math.min(this.crashProgress, 0.4);
     if (this.crashStyle === 'superhero') {
       this.crashPhase = this.crashProgress < 0.2 ? 'rebound' : this.crashProgress < 0.68 ? 'stunned' : 'recovering';
       this.forwardSpeed = approach(this.forwardSpeed, 0, 48 * dt);

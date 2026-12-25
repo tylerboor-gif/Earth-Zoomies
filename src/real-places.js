@@ -714,7 +714,7 @@ export class RealPlaces {
   }
 
   async buildLive(kind, region, next) {
-    this.mapTiles ??= fetch(import.meta.env?.VITE_OPENFREEMAP_TILEJSON || MAP_INDEX).then(response => response.json())
+    this.mapTiles ??= fetch(import.meta.env?.VITE_OPENFREEMAP_TILEJSON || MAP_INDEX, { signal: AbortSignal.timeout(8000) }).then(response => response.json())
       .then(({ tiles }) => tiles[0]).catch(error => {
         this.mapTiles = undefined
         throw error
