@@ -69,6 +69,9 @@ test('cars park at the kerb and clear of the junction, on the side of the countr
   mesh.vertices.length = 0
   const counts = furnish(mesh, plan, undefined, place)
   assert.ok(counts.cars > 5 && counts.lamps > 3 && counts.signals === 4)
+  // Hull and cabin of every car, and at least one post for each lamp and signal, stop the player.
+  assert.ok(counts.solids.length >= counts.cars * 2 + counts.lamps + counts.signals)
+  assert.ok(counts.solids.every(({ ring, low, high }) => ring.length === 4 && high > low && ring.flat().every(Number.isFinite)))
   for (const { p: [x, y], kind } of mesh.vertices) if (kind === 6) assert.ok(Math.min(Math.abs(x), Math.abs(y)) < plan.edges[0].half + .4 && Math.max(Math.abs(x), Math.abs(y)) > 12)
   assert.equal(streetStyle(51.5, -.1, 'britain').left, true)
   assert.equal(streetStyle(35.66, 139.7, 'japan').left, true)

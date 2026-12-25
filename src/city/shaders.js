@@ -345,6 +345,7 @@ void main() {
   h_slope = vec2(0.0);
   h_sun = h_open = 1.0;
   if (kind < 30 && kind != 19 && kind != 7) homeFrame(n, toEye, range);
+  if (kind == 6) n = bodyCurve(n, v_st, v_size, v_kind.y, v_extra.y);
   float aa = clamp(length(fwidth(v_st)) * .6, .006, .5);
   float open = 1.0, pictured = 0.0;
   Look look = Look(base, 0.0, 1.0);

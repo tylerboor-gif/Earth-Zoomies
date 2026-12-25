@@ -701,7 +701,7 @@ export class EarthWorld {
       const { x, z } = babylonLocal({ lat, lon, altitude: BABYLON.base })
       return BABYLON.base + gardenFloor(x, z, from === undefined ? undefined : from - BABYLON.base)
     }
-    return this.buildings.getRoof(lat, lon)
+    return this.buildings.getRoof(lat, lon, from)
   }
 
   /** Height of the water's surface at a point, or undefined over land, decks and quays. */
