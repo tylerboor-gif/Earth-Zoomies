@@ -2,7 +2,7 @@
 // wheels. Every corner carries its own normal, so that light rolls over the metal without an edge.
 // Further away the plain car of street-life.js stands in.
 const SHINY = 6, PAINT = 0, GLASS = 1, WHEEL = 2, METAL = 3, SIGN = 6
-const ARC = 8, SPOKES = 18
+const ARC = 6, SPOKES = 14
 
 const blend = (a, b, t) => a + (b - a) * t
 const smooth = t => t * t * (3 - 2 * t)
@@ -64,8 +64,8 @@ export function closeCar(mesh, spot, dir, z, model, colour, sign) {
   // The height of the shoulder along the car: low at the nose, up over the hood, level to the boot.
   const shoulder = along => along < hood ? blend(bonnet - .17, belt - .03, smooth(Math.min(1, along / hood)) * .55 + .45 * Math.min(1, along / hood))
     : along < tail ? blend(belt - .03, boot, (along - hood) / (tail - hood)) : blend(boot, boot - .11, smooth(Math.min(1, (along - tail) / Math.max(.05, long - tail))))
-  const flanks = [.12, .2, hood / long, .42, .56, .7, .8, .88]
-  const rows = [[0, .075], [.13, .02], [.40, 0], [.66, .012], [.88, .035], [.97, .062], [1, .10]]
+  const flanks = [.12, .2, hood / long, .45, .62, .8, .88]
+  const rows = [[0, .075], [.13, .02], [.42, 0], [.72, .016], [.93, .048], [1, .10]]
   const plan = outline(0, long, half, { bow: .07, round: .19, flanks }), count = plan.length, side = flanks.length
   const hull = rows.map(([share, inset]) => plan.map(([along, across], i) => {
     const near = i <= ARC ? 1 : i > ARC + side && i <= ARC * 2 + side + 1 ? -1 : 0, high = shoulder(along)
@@ -83,7 +83,7 @@ export function closeCar(mesh, spot, dir, z, model, colour, sign) {
   skin([...[side - 3, side - 2, side - 1].map(i => lid(...pair(i))), last], false, true, () => [PAINT, 0, 4])
 
   // The cabin: glass leaning in to a roof with soft edges.
-  const flat = [.12, .3, .5, .7, .88], cabin = [0, .45, .86, .95, 1].map((share, k) => {
+  const flat = [.14, .38, .62, .86], cabin = [0, .45, .86, .95, 1].map((share, k) => {
     const slope = share + .10 * Math.sin(share * Math.PI) * .5, pull = k === 4 ? .10 : 0
     const low = blend(hood - .06, roof[0], slope) + pull, high = blend(Math.min(tail, long - .16), roof[1], slope) - pull
     const reach = blend(half - .085, half - .25, share ** 1.35) - (k === 4 ? .09 : 0)
