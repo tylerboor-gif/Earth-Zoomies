@@ -6,7 +6,7 @@ import { makeRoadClearance, treeSites } from '../vegetation-sites.js'
 import { dress, identify, styleAt, usualHeight } from './identify.js'
 import { addChimney, addDormers, addPipes, addPorch, addSteeple, edgeRoof, roofOver } from './homes-roof.js'
 import { CRAFTSMAN, HOMES, COLONIAL, styleHome, trimOf } from './homes-style.js'
-import { CURVES, eiffelTower, isPyramid, pyramidRoof } from './landmarks.js'
+import { CURVES, eiffelTower, isPyramid, stonePyramid } from './landmarks.js'
 import { ROLE } from './facade-shaders.js'
 import { CITY_WALL, cityAt, isUrban, raiseCity, urbanLook } from './urban.js'
 import { addSigns } from './signs.js'
@@ -648,6 +648,8 @@ function classify(whole, street, places, lat, lon, surveys) {
     building.kind = identify({ ...building, ...(survey ? { height: Math.min(survey.ridge, survey.eave + 2) } : {}), long, wide, place: placeIn(building) },
       { land: landAt(building.x, building.y), neighbours: city ? Math.max(7, areas.length) : areas.length, typical: areas[areas.length >> 1] ?? 0, touching: building.touching, bigger, core: building.core })
     building.style = style
+    // Most of the smaller pyramids have no height on the map. Their sides usually rise at about 50 degrees.
+    if (isPyramid(building)) building.height ??= wide * .6
     building.height ??= building.floors ? building.floors * 3.1 + 1 : usualHeight(building.kind, building.area, building.seed)
     building.height = Math.max(building.height, building.bottom + .5, 2.2)
   }
@@ -688,8 +690,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   const era = (look.era ?? 0) * 32, trim = homely ? trimOf(look.era, seed) : [226, 223, 214]
   const urban = isUrban(building) ? urbanLook(building, town.city) : undefined
   const colour = urban?.colour ?? building.paint ?? look.colour
-  const pyramid = metres.length === 1 && isPyramid(building)
-  const roofColour = pyramid ? [191, 166, 124] : building.cap ?? look.roofColour
+  const roofColour = building.cap ?? look.roofColour
   mesh.anchor = [Math.round(clamp(building.x / EXTENT, 0, 1) * 65535), Math.round(clamp(building.y / EXTENT, 0, 1) * 65535)]
   mesh.seed = seed
   let lowest = Infinity, highest = -Infinity
@@ -700,6 +701,13 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   }
   mesh.sink = mesh.downtown || building.parent || building.height > 45 ? 0 : Math.min(255, Math.ceil(building.height + highest - lowest + 7))
   building.sink = mesh.sink
+  if (isPyramid(building)) {
+    const base = building.base = (lowest + highest) / 2, low = lowest - 1.5
+    building.floor = low
+    building.roof = base + building.height
+    building.gable = { eave: low, triangles: stonePyramid(mesh, ring, low, base, building.height).map(points => points.map(([x, y, z]) => ({ ...toUnits(x, y), z }))) }
+    return
+  }
   const small = ['house', 'rowhouse', 'garage', 'shed'].includes(kind)
   const { front, outward, road } = facing(building, ring, roadNear)
   // The front door is level with the ground outside, as builders do it. On a slope the back of
@@ -719,7 +727,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   const flat = survey?.wings.every(wing => !wing || wing.shape === 'flat')
   if (survey) shape = flat && !small ? 'flat' : 'gable'
   const limit = kind === 'church' ? 9 : kind === 'barn' ? 5.5 : building.area > 450 ? 4 : 5
-  const pitched = pyramid ? pyramidRoof(ring, building.height - 2.3) : ['gable', 'hip'].includes(shape) ? pitchedRoof(ring, { shape, pitch: look.pitch || .4, eave: look.eave || .3, measured: survey?.wings, limit: Math.min(limit, building.height * .55) }) : undefined
+  const pitched = ['gable', 'hip'].includes(shape) ? pitchedRoof(ring, { shape, pitch: look.pitch || .4, eave: look.eave || .3, measured: survey?.wings, limit: Math.min(limit, building.height * .55) }) : undefined
   let wallTop = building.height - building.bottom
   const curve = CURVES[building.roofShape === 'round' ? 'dome' : building.roofShape]
   if (curve && building.parent && metres.length === 1) {
@@ -755,7 +763,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
       }
     }
     const roofs = pitched.planes.map(plane => plane.map(lift))
-    if (kind !== 'greenhouse' && !pyramid) edgeRoof(mesh, roofs, ring, { kind, roofKind, colour: roofColour, trim, eave: look.eave, ground: groundAt })
+    if (kind !== 'greenhouse') edgeRoof(mesh, roofs, ring, { kind, roofKind, colour: roofColour, trim, eave: look.eave, ground: groundAt })
     const gableWall = urban ? { wall: CITY_WALL, colour } : look.gable ?? { wall: look.wall, colour }
     for (const gable of pitched.gables) {
       const points = gable.map(lift)

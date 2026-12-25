@@ -225,6 +225,11 @@ vec3 pavementAt(vec3 base, vec2 st, float wide, float lay, int family, float ran
 // Car paint, glass, wheels and steel. The flag says which panel of the car this is.
 // Car bodies bulge: the light rolls over their flat sides and bumpers as over pressed steel.
 vec3 bodyCurve(vec3 n, vec2 st, vec2 size, int flag, int family) {
+  if (family == 5) {
+    // Each course is an upright face with a ledge on top, until they get too fine to tell apart.
+    float pixel = fwidth(st.y) / .78, ledge = smoothstep(.62 - pixel, .62 + pixel, fract(st.y / .78));
+    return normalize(mix(mix(vec3(n.xy, .12), vec3(n.xy * .22, 1.0), ledge), n, smoothstep(.12, .42, pixel)));
+  }
   if (family > 1 || size.x < 1.5) return n;
   if (size.y > .5) return family > 0 ? n : normalize(n + vec3(0.0, 0.0, clamp(st.y - .60, -.4, .5) * 1.1));
   if (length(n.xy) < .3) return n;
@@ -242,6 +247,20 @@ Look streetObject(vec3 base, vec2 st, vec2 size, int flag, int family, float ran
     return look;
   }
   if (family == 3) return look;
+  if (family == 5) {
+    // Courses of limestone blocks: some paler, some broken away, with sand on the ledges.
+    float step_ = st.y / .78, row = floor(step_), rise = fract(step_), pixel = fwidth(step_), fade = 1.0 - smoothstep(.12, .42, pixel);
+    float slot = st.x / 1.35 + fract(row * .5) + surfaceNoise(vec2(row, 7.0)) * .6, luck = surfaceNoise(vec2(floor(slot), row));
+    vec3 stone = base * (.80 + .26 * tileGrain(st * .045) + .16 * tileGrain(st * vec2(.02, .35) + 9.0));
+    float joint = covered(abs(fract(slot) - .5) * -1.0 + .5 - .018, fwidth(slot) * .7) * step(rise, .62);
+    vec3 close = stone * (.80 + .34 * luck) * (.84 + .32 * tileGrain(st * 2.3));
+    close *= 1.0 - .55 * joint * (1.0 - smoothstep(.05, .3, fwidth(slot)));
+    close *= mix(.62, 1.0, smoothstep(.0, .16, rise));
+    close = mix(close, stone * 1.10, smoothstep(.62 - pixel, .62 + pixel, rise) * .7);
+    look.colour = mix(stone * .93, close, fade);
+    look.gloss = 0.0;
+    return look;
+  }
   if (family == 4) {
     // Two rails on timber sleepers, with the street far below showing dark between them.
     float tie = stripes(st.y, .62, .27, fwidth(st.y)), side = abs(st.x);
