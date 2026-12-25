@@ -133,3 +133,12 @@ test('a home with a known drive loses the made-up one, and every other home stay
   }
   assert.equal(tried, 1)
 })
+
+test('trees that hang over the street do not turn dry lawns into concrete', () => {
+  // Grass this dry is only a little greener than the street.
+  LOOKS.dry = [150, 147, 136, 172]
+  LOOKS.leaves = [96, 118, 84, 190]
+  const { kind } = classifyGround(lot((x, y) => y >= 130 ? x < 70 ? 'leaves' : undefined : y > 95 && x > 105 ? 'dry' : undefined))
+  assert.notEqual(kind[115 * SIZE + 130], GROUND.paved)
+  assert.equal(kind[125 * SIZE + 90], GROUND.paved)
+})
