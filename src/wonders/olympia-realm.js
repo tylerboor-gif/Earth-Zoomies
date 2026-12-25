@@ -79,7 +79,13 @@ export class OlympiaRealm {
     this.canvas.className = 'wonder-scene'
     this.canvas.setAttribute('aria-label', OLYMPIA.name)
     this.onContextLost = event => { event.preventDefault(); this.contextLost = true }
-    this.onContextRestored = () => { this.contextLost = false }
+    this.onContextRestored = () => {
+      this.contextLost = false
+      // the sky's light was drawn on the graphics card and is gone after a reset: draw it again
+      if (!this.envTarget) return
+      this.envTarget?.dispose(); this.envTarget = this.sky.environment(this.renderer); this.scene.environment = this.envTarget.texture
+      if (this.hallLight) { this.hallLight.dispose(); this.hallLight = hallEnvironment(this.renderer); mats.setHall(this.hallLight.texture) }
+    }
     this.canvas.addEventListener('webglcontextlost', this.onContextLost, false)
     this.canvas.addEventListener('webglcontextrestored', this.onContextRestored, false)
 

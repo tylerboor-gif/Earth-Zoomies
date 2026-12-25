@@ -73,6 +73,9 @@ export class BabylonRealm {
     }
     this.onContextRestored = () => {
       this.contextLost = false
+      // the sky's light was drawn on the graphics card and is gone after a reset: draw it again
+      if (!this.envTarget) return
+      this.envTarget?.dispose(); this.envTarget = this.sky.environment(this.renderer); this.scene.environment = this.envTarget.texture
     }
     this.canvas.addEventListener('webglcontextlost', this.onContextLost, false)
     this.canvas.addEventListener('webglcontextrestored', this.onContextRestored, false)
