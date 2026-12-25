@@ -1,5 +1,9 @@
+import { facadeShared } from './facade-shaders.js'
+import { signShared } from './sign-shaders.js'
 import { sunShared } from '../daylight.js'
 import { airShared, shared, vertexShared } from '../real-place-shaders.js'
+import { streetShared } from './street-shaders.js'
+import { homesShader } from './homes-shaders.js'
 
 // Walls, windows, roofs and roads of the streets around the player, lit by the
 // same sun and seen through the same air as the ground they stand on.
@@ -9,7 +13,7 @@ in vec2 st;
 in vec2 size;
 in vec4 tint;
 in vec4 facing;
-in vec3 kind;
+in vec4 kind;
 in vec2 anchor;
 uniform vec4 u_ground;
 uniform vec4 u_paved;
@@ -21,6 +25,7 @@ out vec2 v_st;
 flat out vec4 v_tint;
 flat out vec3 v_facing;
 flat out ivec2 v_kind;
+flat out ivec2 v_extra;
 flat out vec2 v_size;
 out float v_view;
 flat out vec4 v_roof;
@@ -52,6 +57,8 @@ void main() {
   v_tint = tint;
   v_facing = (facing.xyz * 255.0 - 128.0) / 127.0;
   v_kind = ivec2(kind.xy);
+  // Lane count or depth, and the family or street style.
+  v_extra = ivec2(kind.zw);
   v_size = size;
   // Photographed districts bring their own buildings.
   vec2 spot = u_ground.xy + anchor * u_ground.zw;
@@ -77,7 +84,7 @@ void main() {
     v_place += ray / range * min(range * .2, .03 + range * .004);
   }
   gl_Position = hidden ? vec4(2.0, 2.0, 2.0, 1.0) : project(v_place);
-}`, `${shared}${airShared}${sunShared}
+}`, `${shared}${airShared}${sunShared}${signShared}
 uniform sampler2D u_surfaces;
 in vec3 v_place;
 flat in vec4 v_roof;
@@ -85,6 +92,7 @@ in vec2 v_st;
 flat in vec4 v_tint;
 flat in vec3 v_facing;
 flat in ivec2 v_kind;
+flat in ivec2 v_extra;
 flat in vec2 v_size;
 in float v_view;
 
@@ -267,111 +275,7 @@ vec3 glassAt(vec2 pane, vec2 reach, float seed) {
   return room * (.75 + .35 * smoothstep(-reach.y, reach.y, pane.y));
 }
 
-Look house(vec3 base, vec2 uv, int kind, int flag, float seed, float range, float aa) {
-  Look look = Look(base, 0.0, 1.0);
-  float width = v_size.x, top = v_size.y;
-  float near = 1.0 - smoothstep(60.0, 220.0, range);
-  if (kind == 2) look.colour = surface(base, uv / vec2(2.6, 2.6), 1.0, range, .95);
-  else if (kind == 3) look.colour = surface(base, uv / 2.4 + seed, 2.0, range, .7);
-  else {
-    look.colour = surface(base, uv / 1.35, 0.0, range, .35);
-    float board = fract(uv.y / .19);
-    look.colour *= 1.0 - .28 * (1.0 - smoothstep(0.0, .16, board)) * (1.0 - smoothstep(.02, .09, aa));
-  }
-  vec3 trim = kind == 2 ? vec3(.86, .84, .79) : mix(base * 1.12 + .08, vec3(.90, .89, .86), .75);
-  float storey = max(2.4, top / max(1.0, floor(top / 2.55 + .15)));
-  float level = floor(uv.y / storey);
-  bool gable = uv.y > top + .02;
-  // Corner boards, a band under the eaves, and the foundation.
-  if (kind == 1) look.colour = mix(look.colour, trim, (covered(uv.x - .11, aa) + covered(width - uv.x - .11, aa)) * .9 * step(uv.y, top));
-  vec3 stone = surface(vec3(.50, .49, .46), uv / 1.8, 2.0, range, .8);
-  if (flag == 4) {
-    look.colour = stone;
-    return look;
-  }
-  if (gable) {
-    vec2 vent = vec2(uv.x - width * .5, uv.y - top - .75);
-    float edge = distanceToBox(vent, vec2(.30, .38));
-    if (width > 5.0) {
-      look.colour = mix(look.colour, trim, covered(edge - .09, aa));
-      look.colour = mix(look.colour, base * .30 * (.7 + .6 * step(.5, fract(uv.y / .11))), covered(edge, aa));
-    }
-    return look;
-  }
-  if (flag == 3 || uv.y < 0.0) return look;
-  float y = uv.y - level * storey;
-  if (flag == 2 && level < .5) {
-    float span = min(width * .84, 5.0);
-    vec2 door = vec2(uv.x - width * .5, uv.y - 1.08);
-    float edge = distanceToBox(door, vec2(span * .5, 1.08));
-    vec3 panel = mix(vec3(.88, .87, .84), base * .8, step(.72, fract(seed * 5.0)));
-    vec2 cell = fract(vec2(door.x / (span / 4.0), (door.y + 1.08) / .54));
-    float groove = 1.0 - smoothstep(.02, .06, min(min(cell.x, 1.0 - cell.x), min(cell.y, 1.0 - cell.y)));
-    panel *= 1.0 - .30 * groove * near;
-    if (door.y > .58) panel = mix(panel, vec3(.16, .19, .22), step(.14, cell.x) * step(cell.x, .86) * step(.2, cell.y) * step(cell.y, .8) * step(.4, fract(seed * 17.0)));
-    look.colour = mix(look.colour, trim, covered(edge - .12, aa));
-    look.colour = mix(look.colour, panel, covered(edge, aa));
-    look.hollow = mix(1.0, .8, covered(edge, aa));
-    return look;
-  }
-  if (flag == 1 && level < .5) {
-    vec2 door = vec2(uv.x - width * .5, uv.y - 1.05);
-    float edge = distanceToBox(door, vec2(.46, 1.05));
-    float hue = fract(seed * 37.0);
-    vec3 paint = hue < .25 ? vec3(.42, .12, .10) : hue < .45 ? vec3(.12, .19, .28) : hue < .6 ? vec3(.14, .24, .18) : hue < .8 ? vec3(.36, .23, .14) : vec3(.16, .15, .15);
-    vec2 panel = abs(vec2(abs(door.x) - .21, abs(door.y - .1) - .44)) - vec2(.13, .33);
-    paint *= 1.0 - .35 * covered(abs(max(panel.x, panel.y)) - .012, aa) * near;
-    if (distanceToBox(door - vec2(0.0, .72), vec2(.30, .14)) < 0.0) {
-      paint = vec3(.20, .24, .28);
-      look.gloss = 1.0;
-    }
-    paint = mix(paint, vec3(.75, .62, .30), covered(length(door - vec2(.36, -.08)) - .035, aa));
-    look.colour = mix(look.colour, trim, covered(edge - .11, aa));
-    look.colour = mix(look.colour, paint, covered(edge, aa));
-    look.gloss *= covered(edge, aa);
-    return look;
-  }
-  // Windows sit evenly along each stretch of wall.
-  float count = max(1.0, floor(width / 3.3 + fract(seed * 11.0) * .5));
-  float slot = uv.x / width * count;
-  vec2 pane = vec2((fract(slot) - .5) * width / count, y - 1.52);
-  float id = surfaceNoise(vec2(floor(slot) + v_facing.x * 9.0, level) + seed * 71.0);
-  vec2 half_ = vec2(id > .72 && width / count > 3.0 ? .92 : .50, id < .16 ? .42 : .70);
-  half_.x = min(half_.x, width / count * .5 - .28);
-  if (half_.x < .22 || id < .07) return look;
-  float edge = distanceToBox(pane, half_);
-  float shutter = step(.60, fract(seed * 23.0)) * step(half_.x, .6);
-  float shut = covered(distanceToBox(vec2(abs(pane.x) - half_.x - .26, pane.y), vec2(.17, half_.y + .03)), aa) * shutter;
-  vec3 leaf = mix(vec3(.13, .16, .15), base * .42, fract(seed * 3.0)) * (.75 + .4 * step(.45, fract(uv.y / .075)) * near + .15);
-  look.colour = mix(look.colour, leaf, shut);
-  look.colour = mix(look.colour, trim, covered(edge - .085, aa));
-  look.colour = mix(look.colour, trim * .92, covered(distanceToBox(pane + vec2(0.0, half_.y + .10), vec2(half_.x + .14, .045)), aa));
-  float glass = covered(edge, aa);
-  float bars = max(covered(abs(pane.y) - .028, aa), covered(abs(half_.x > .7 ? pane.x : pane.x + 9.0) - .035, aa));
-  look.colour = mix(look.colour, glassAt(pane, half_, id), glass);
-  look.colour = mix(look.colour, trim, glass * bars * (1.0 - smoothstep(.05, .2, aa)));
-  look.colour *= 1.0 - glass * .45 * (1.0 - smoothstep(0.0, .12, half_.y - pane.y));
-  look.gloss = glass * (1.0 - bars * near);
-  return look;
-}
-
-Look barn(vec3 base, vec2 uv, int flag, float seed, float range, float aa) {
-  float board = fract(uv.x / .22);
-  Look look = Look(base * (.84 + .28 * surfaceNoise(vec2(floor(uv.x / .22), seed * 40.0))), 0.0, 1.0);
-  look.colour *= 1.0 - .34 * (1.0 - smoothstep(0.0, .14, board)) * (1.0 - smoothstep(.03, .12, aa));
-  look.colour *= .86 + .2 * tileGrain(uv * vec2(9.0, .7));
-  if (flag != 1) return look;
-  float span = min(3.6, v_size.x * .55), tall = min(3.5, v_size.y * .85);
-  vec2 door = vec2(uv.x - v_size.x * .5, uv.y - tall * .5);
-  float edge = distanceToBox(door, vec2(span, tall) * .5);
-  vec3 trim = vec3(.84, .82, .77);
-  float brace = covered(abs(abs(door.x) - span * .25 - (door.y / tall) * span * .5 * sign(door.x)) - .06, aa);
-  float frame = max(covered(abs(edge) - .09, aa), covered(abs(door.x) - .05, aa));
-  look.colour = mix(look.colour, base * .72, covered(edge, aa));
-  look.colour = mix(look.colour, trim, max(frame, brace) * covered(edge - .09, aa));
-  return look;
-}
-
+${homesShader}
 Look metal(vec3 base, vec2 uv, float seed, float range, float aa) {
   float rib = fract(uv.x / .30);
   Look look = Look(base * (1.0 + (smoothstep(.0, .2, rib) - smoothstep(.5, .7, rib) - .35) * .16 * (1.0 - smoothstep(.05, .2, aa))), .12, 1.0);
@@ -419,28 +323,8 @@ Look arcade(vec3 base, vec2 uv, float range, float aa) {
   return look;
 }
 
-Look deco(vec3 base, vec2 uv, float seed, float range, float aa) {
-  Look look = Look(surface(base, uv / 1.8, 2.0, range, .5), 0.0, 1.0);
-  float bay = 2.9;
-  float x = (fract(uv.x / bay + .5) - .5) * bay;
-  float y = fract(uv.y / 3.7) * 3.7;
-  float strip = covered(abs(x) - .78, aa);
-  float pane = covered(abs(y - 2.1) - 1.05, aa);
-  bool foot = uv.y < 7.0;
-  if (foot) pane = covered(abs(uv.y - 3.3) - 2.6, aa);
-  float id = surfaceNoise(vec2(floor(uv.x / bay + .5), floor(uv.y / 3.7)) + seed * 63.0);
-  vec3 spandrel = mix(base * .46, vec3(.24, .24, .23), .5);
-  look.colour = mix(look.colour, spandrel, strip);
-  look.colour = mix(look.colour, glassAt(vec2(x, y - 2.1), vec2(.78, 1.05), id), strip * pane);
-  look.colour = mix(look.colour, spandrel, strip * pane * covered(abs(y - 2.15) - .04, aa) * (foot ? 0.0 : 1.0));
-  look.gloss = strip * pane;
-  // Every third pier stands a little prouder, and the parapet is plain stone.
-  float pier = covered(abs((fract(uv.x / (bay * 3.0)) - .5) * bay * 3.0) - .62, aa);
-  look.colour *= 1.0 + .10 * pier;
-  if (uv.y > v_size.y - 2.2) look = Look(base * 1.05, 0.0, 1.0);
-  return look;
-}
-
+${streetShared}
+${facadeShared}
 vec3 linear(vec3 c) { return pow(max(c, 0.0), vec3(2.2)); }
 
 void main() {
@@ -450,11 +334,17 @@ void main() {
   vec3 base = v_tint.rgb;
   float seed = v_tint.a;
   int kind = v_kind.x, flag = v_kind.y & 15;
-  bool mansard = v_kind.y >= 16;
+  h_slope = vec2(0.0);
+  h_sun = h_open = 1.0;
+  if (kind < 30 && kind != 19 && kind != 7) homeFrame(n, toEye, range);
   float aa = clamp(length(fwidth(v_st)) * .6, .006, .5);
   float open = 1.0;
   Look look = Look(base, 0.0, 1.0);
-  if (kind >= 30) {
+  if (kind == 37) look.colour = carriageway(base, v_st, v_size.x, v_size.y, v_kind.y, v_extra.x, v_extra.y, range);
+  else if (kind == 38) look.colour = pavementAt(base, v_st, v_size.x, seed, v_extra.y, range);
+  else if (kind == 39) look.colour = asphaltAt(base, v_place.xy, range, length(fwidth(v_place.xy)));
+  else if (kind == 6) look = streetObject(base, v_st, v_size, v_kind.y, v_extra.y, range);
+  else if (kind >= 30) {
     look.colour = shadeRoad(base, v_st, v_size.x, v_size.y, float(kind - 30), range);
   } else if (kind >= 20) {
     // Roofs. Real aerial photographs give the colour, and the material gives the texture.
@@ -468,20 +358,25 @@ void main() {
       photo = mix(photo, pow(air.rgb, vec3(1.0 / 2.2)), far * air.a);
       known = mix(known, .97, far * air.a);
     }
+    // A tree over the roof is right from above, but from the side it would paint the roof green.
+    known *= 1.0 - smoothstep(.0, .06, photo.g - max(photo.r, photo.b)) * (1.0 - smoothstep(.35, .75, toEye.z / range));
     // Shade looks blue from orbit, but a roof in shade is not blue. Sunlit shingle is paler there too.
     float grey = dot(photo, vec3(.3, .59, .11));
     photo = mix(photo, vec3(grey) * vec3(1.03, 1.0, .96), clamp((photo.b - max(photo.r, photo.g)) / max(grey, .02) * 6.0, 0.0, .9));
+    // Shingles are quiet greys and browns. A stronger colour comes from the trees beside them.
+    if (kind == 20) photo = mix(vec3(dot(photo, vec3(.3, .59, .11))) * vec3(1.04, 1.0, .95), photo, mix(.45, 1.0, far));
+    else if (kind == 21 && base.r - base.b > .30) photo = mix(base * (.4 + .9 * dot(photo, vec3(.3, .59, .11))) , photo, mix(.4, 1.0, far));
     photo = max(photo * mix(.80, 1.0, far), base * .35);
     vec3 roof = mix(base, photo, known);
-    if (kind == 20) roof = surface(roof, uv / 3.4, 3.0, range, 1.0);
-    else if (kind == 21) {
-      vec2 tile = fract(vec2(uv.x / .24, uv.y / .34));
-      float fade = 1.0 - smoothstep(.04, .2, aa);
-      roof *= 1.0 + (sin(tile.x * 6.2832) * .20 - .30 * (1.0 - smoothstep(0.0, .22, tile.y)) + (surfaceNoise(floor(vec2(uv.x / .24, uv.y / .34))) - .5) * .28) * fade;
-      roof *= .88 + .24 * tileGrain(uv * .6);
-    } else if (kind == 22) {
-      roof *= 1.0 - .25 * covered(abs(fract(uv.x / .45) - .5) * .45 - .025, aa) * (1.0 - smoothstep(.06, .25, aa));
-      roof *= .9 + .2 * tileGrain(uv * vec2(1.3, .3));
+    // From below, the boards under the eaves.
+    if (dot(n, toEye) < 0.0) {
+      n = -n;
+      roof = soffit(uv, seed, aa);
+    } else if (kind == 20) roof = shingles(roof, uv, seed);
+    // Barrels are red clay. Brown and grey tiles are flat.
+    else if (kind == 21) roof = base.r - base.b > .30 ? clayTiles(roof, uv, aa) : plainTiles(roof, uv, seed);
+    else if (kind == 22) {
+      roof = seams(roof, uv, aa);
       look.gloss = .10;
     } else if (kind == 24) {
       roof = mix(vec3(.55, .68, .66), vec3(.86), covered(min(abs(fract(uv.x / 1.0) - .5), abs(fract(uv.y / 1.4) - .5)) - .03, aa));
@@ -491,14 +386,18 @@ void main() {
       roof *= .86 + .2 * tileGrain(uv * .22) + .08 * tileGrain(uv * 1.7);
     }
     look.colour = roof;
-  } else if (kind == 0) {
-    look.colour = surface(base, v_st / 1.8, 2.0, range, .5);
+  } else if (kind == 7) {
+    look = Look(signFace(base, v_st, v_size, v_kind.y, v_extra.y), .25, 1.0);
+  } else if (kind == 19) look.gloss = 0.0;
+  else if (kind == 0) {
+    look.colour = flag > 4 ? fitting(base, v_st, flag, seed) : surface(base, v_st / 1.8, 2.0, range, .5);
   } else {
     // Painted walls and brick are quieter outdoors than their colour names suggest.
     base = mix(vec3(dot(base, vec3(.3, .59, .11))), base, .74);
-    if (kind <= 3) look = house(base, v_st, kind, flag, seed, range, aa);
+    if (kind <= 3) look = house(base, v_st, kind, v_kind.y, seed, range, aa);
     else if (kind == 4) look = barn(base, v_st, flag, seed, range, aa);
-    else if (kind == 5) look = house(base, v_st, 1, flag == 2 ? 2 : 3, seed, range, aa);
+    else if (kind == 5) look = house(base, v_st, 1, (v_kind.y & 248) | ((v_kind.y & 7) == 0 ? 3 : v_kind.y & 7), seed, range, aa);
+    else if (kind == 12) look = chapel(base, v_st, flag, seed, aa);
     else if (kind == 10) look = metal(base, v_st, seed, range, aa);
     else if (kind == 15) look = Look(base, 0.0, 1.0);
     else if (kind == 16) look = arcade(base, v_st, range, aa);
@@ -506,40 +405,35 @@ void main() {
       look.colour = surface(base, v_st / 2.2, 2.0, range, .8) * (.90 + .16 * tileGrain(v_st * .5));
       look.colour *= 1.0 - .22 * covered(abs(fract(v_st.y / 7.5) - .5) * 7.5 - .16, aa);
     }
-    else if (kind == 18) look = deco(base, v_st, seed, range, aa);
     else if (kind == 13) look = decks(base, v_st, aa);
     else if (kind == 14) look = Look(vec3(.60, .72, .70), .7, 1.0);
     else {
-      float style = kind == 9 ? 3.0 : kind == 8 ? 4.0 : kind == 7 ? 2.0 : 2.0;
-      if (mansard && v_st.y > v_size.y - 3.1) {
-        // The top floor sits in the roof, behind dormers.
-        vec3 slate = surface(vec3(.33, .35, .38), v_st / 2.2, 3.0, range, .8);
-        vec2 dormer = vec2((fract(v_st.x / 3.4 + seed) - .5) * 3.4, v_st.y - v_size.y + 1.6);
-        float edge = distanceToBox(dormer, vec2(.55, .95));
-        look.colour = mix(slate, vec3(.80, .77, .70), covered(edge - .16, aa));
-        look.colour = mix(look.colour, glassAt(dormer, vec2(.55, .95), seed), covered(edge, aa));
-        look.gloss = covered(edge, aa);
-      } else {
-        look.colour = shadeFacade(base, v_st, style, range);
-        float lum = dot(look.colour, vec3(.333)), wall = dot(base, vec3(.333));
-        look.gloss = kind == 9 ? .75 : smoothstep(wall * .72, wall * .45, lum) * (1.0 - smoothstep(300.0, 900.0, range));
-      }
+      look.colour = shadeFacade(base, v_st, 2.0, range);
+      float lum = dot(look.colour, vec3(.333)), wall = dot(base, vec3(.333));
+      look.gloss = smoothstep(wall * .72, wall * .45, lum) * (1.0 - smoothstep(300.0, 900.0, range));
     }
     // Daylight fades under the eaves and close to the ground.
     open = mix(.62, 1.0, smoothstep(0.0, 2.6, v_st.y)) * mix(.80, 1.0, smoothstep(0.0, .9, abs(v_size.y - v_st.y)));
   }
   vec3 albedo = linear(look.colour) * (kind < 20 ? .80 : .88);
+  if (h_slope != vec2(0.0)) n = normalize(n + h_along * h_slope.x + h_up * h_slope.y);
+  open *= h_open;
   float facing = max(dot(n, u_sun), 0.0);
   float reach = sunReach(v_place, n);
-  vec3 lit = albedo * (SUN_COLOUR * facing * reach + skyLight(n, open) * 1.15);
+  // Where trim and jambs keep the sun off, the lawn and the street still send some of it back.
+  vec3 lit = albedo * (SUN_COLOUR * facing * reach * mix(.20, 1.0, h_sun) + skyLight(n, open) * 1.15);
+  if (kind == 19) lit = cityFront(mix(vec3(dot(base, vec3(.3, .59, .11))), base, .84), v_st, seed, v_extra.y & 15, v_extra.y < 16 ? 0.0 : 2.4 + .3 * float(v_extra.y >> 4), v_kind.y, n, toEye, range, reach);
   if (look.gloss > .01) {
     vec3 ray = -toEye / range;
     vec3 bounce = reflect(ray, n);
     float mirror = .05 + .95 * pow(1.0 - max(dot(n, -ray), 0.0), 5.0);
     vec3 sky = skyAt(bounce, u_sun);
-    sky = mix(vec3(.12, .12, .11), sky, smoothstep(-.08, .05, bounce.z));
+    bool home = kind <= 5 || kind == 12;
+    // Homes look out on trees and other homes, not on an empty horizon.
+    float line = home ? skyline(bounce) : 0.0;
+    sky = mix(home ? vec3(.15, .17, .12) : vec3(.12, .12, .11), sky, smoothstep(line - .08 + line * .5, line + .05, bounce.z));
     sky += SUN_COLOUR * pow(max(dot(bounce, u_sun), 0.0), 600.0) * 6.0 * reach;
-    lit = mix(lit, sky, clamp(mirror + (kind == 9 ? .28 : .08), 0.0, 1.0) * look.gloss);
+    lit = mix(lit, sky, clamp(mirror + (kind == 9 ? .28 : home ? .20 : .08), 0.0, 1.0) * look.gloss);
   }
   // From high up a road is the road in the photograph.
   float view = 0.0;

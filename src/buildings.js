@@ -1,6 +1,7 @@
 import { Cartesian3, Credit, Math as CesiumMath } from 'cesium'
+import { largestBlock } from './city/blocks.js'
 import { GRID_SIZE, ZOOM, contains, fromTilePosition, gridIndex } from './city/tile.js'
-import { StreetLayer } from './city/layer.js'
+import { HOME_MATERIALS, StreetLayer } from './city/layer.js'
 
 const TILEJSON_URL = 'https://tiles.openfreemap.org/planet'
 const TILES = 2 ** ZOOM
@@ -8,6 +9,8 @@ const MAX_LATITUDE = 85.05112878
 const MERCATOR_CIRCUMFERENCE = 40075016.6856
 const STREAM_INTERVAL = 160
 const WORKER_REST = 12000
+const YARD_TILES = 24
+const BUILDERS = globalThis.navigator?.hardwareConcurrency >= 4 ? 2 : 1
 const MAX_REQUESTS = 4
 const BODY_HEIGHT = 1.5
 const WALL_CLEARANCE = 0.46
@@ -16,13 +19,13 @@ const ROOF_TOLERANCE = 0.1
 const HEIGHT_CELLS = 128
 const HEIGHT_GRID = HEIGHT_CELLS + 2
 const QUALITY = {
-  low: { radius: 1, tiles: 5, cache: 9, features: 2200, height: 3000 },
-  balanced: { radius: 1, tiles: 9, cache: 13, features: 5500, height: 5000 },
-  high: { radius: 2, tiles: 21, cache: 28, features: 9000, height: 6500 },
+  low: { radius: 1, tiles: 5, cache: 9, features: 2200, height: 3000, fine: 130 },
+  balanced: { radius: 1, tiles: 9, cache: 13, features: 5500, height: 5000, fine: 260 },
+  high: { radius: 2, tiles: 21, cache: 28, features: 9000, height: 6500, fine: 360 },
 }
 const SUN = new Cartesian3(Math.sin(CesiumMath.toRadians(248)) * Math.cos(CesiumMath.toRadians(34)),
   Math.cos(CesiumMath.toRadians(248)) * Math.cos(CesiumMath.toRadians(34)), Math.sin(CesiumMath.toRadians(34)))
-const BUILDING_CREDIT = 'Buildings and streets © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, Microsoft and others via <a href="https://overturemaps.org" target="_blank" rel="noopener">Overture Maps</a> · <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a>'
+const BUILDING_CREDIT = 'Buildings and streets © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, Microsoft and others via <a href="https://overturemaps.org" target="_blank" rel="noopener">Overture Maps</a> · Roofs measured by <a href="https://www.usgs.gov/3d-elevation-program" target="_blank" rel="noopener">USGS 3DEP</a> and NOAA · <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a>'
 
 const wrapped = x => ((x % TILES) + TILES) % TILES
 const clamp = (value, min, max) => Math.max(min, Math.min(value, max))
@@ -133,14 +136,18 @@ export class CityBuildings {
     this.wanted = new Set()
     this.pending = 0
     this.nextUpdate = 0
-    this.jobs = new Map()
+    this.builders = []
     this.nextJob = 0
+    // The real drives of homes whose yards have been read from the photograph.
+    this.yards = {}
   }
 
   setQuality(value) {
     const config = QUALITY[value] ?? QUALITY.balanced
     if (config === this.config) return
     this.config = config
+    this.layer.fineReach = config.fine
+    this.layer.detail = value === 'low' ? 0 : 1
     // Rebuild tiles only when the user changes the graphics profile.
     for (const tile of this.tiles.values()) this.remove(tile)
     this.nextUpdate = 0
@@ -254,16 +261,66 @@ export class CityBuildings {
   }
 
   /** Hand the heights and the map to the worker, which sends back walls, roofs and roads. */
-  async placeTile(tile, streets, sample) {
+  async placeTile(tile, streets, sample, again = false) {
+    // The time limit is for the network. A tile that waits its turn to be built must not be dropped.
+    clearTimeout(tile.timeout)
+    tile.source = { streets, sample }
     const grid = new Float32Array(HEIGHT_GRID * HEIGHT_GRID)
     for (let j = 0; j < HEIGHT_GRID; j++) for (let i = 0; i < HEIGHT_GRID; i++) grid[j * HEIGHT_GRID + i] = sample((i - .5) / HEIGHT_CELLS, (j - .5) / HEIGHT_CELLS)
-    const built = await this.compose({ x: tile.x, y: tile.y, streets, grid, gridSize: HEIGHT_GRID, maximum: this.config.features, ground: this.groundWanted })
+    const built = await this.compose({ x: tile.x, y: tile.y, streets, grid, gridSize: HEIGHT_GRID, maximum: this.config.features, ground: this.groundWanted, refinements: { ...tile.refinements, yards: this.yards[tile.key] }, known: again ? tile.suburbBuildings.length : undefined, surveyed: again && tile.surveyed })
     if (this.tiles.get(tile.key) !== tile || tile.controller.signal.aborted) return
-    this.layer.remove(tile)
+    this.layer.renew(tile)
+    if (built.changes) {
+      // The same footprints with better roofs. The grid of the tile holds these very objects.
+      const { changes, ...rest } = built
+      Object.assign(tile, rest)
+      for (const [index, change] of changes) Object.assign(tile.suburbBuildings[index], change)
+      this.layer.add(tile)
+      this.scene.requestRender()
+      return
+    }
     Object.assign(tile, built, { ready: true, visible: this.wanted.has(tile.key), version: (tile.version ?? 0) + 1 })
     tile.sampleGround = (u, v) => sampleGrid(tile.groundGrid, tile.groundGridSize, u, v)
     this.layer.add(tile)
     this.scene.requestRender()
+  }
+
+  /** Homes whose drive the photograph shows. Their tiles are built again with the garage where it belongs. */
+  setYards(homes) {
+    const fresh = new Set()
+    for (const { id, lat, lon, driveway } of homes) {
+      if (!driveway) continue
+      const { x, y } = toTile(lat, lon), key = `${Math.floor(x)}/${Math.floor(y)}`
+      const known = this.yards[key] ??= {}
+      if (known[id]) continue
+      known[id] = driveway
+      fresh.add(key)
+    }
+    for (const key of Object.keys(this.yards).slice(0, -YARD_TILES)) if (!this.tiles.has(key)) delete this.yards[key]
+    for (const key of fresh) if (this.tiles.get(key)?.source) this.refine(key, {})
+  }
+
+  /**
+   * Better knowledge about one tile, such as { surveys: { building id: survey } }. Every kind of
+   * knowledge adds to what the tile already has, and the tile is built again when there is time.
+   */
+  refine(key, refinements) {
+    const tile = this.tiles.get(key)
+    if (!tile) return
+    tile.refinements ??= {}
+    for (const [kind, found] of Object.entries(refinements)) tile.refinements[kind] = { ...tile.refinements[kind], ...found }
+    tile.stale = performance.now()
+  }
+
+  /** New streets come first, and nobody's roof changes under their feet. */
+  rebuildStale(lat, lon, height) {
+    if (this.pending || this.rebuilding) return
+    const over = height < 40 && [...this.footprintsAt(lat, lon)].length > 0
+    const tile = this.tiles.get([...this.wanted].find(key => this.tiles.get(key)?.stale <= performance.now() && this.tiles.get(key).ready))
+    if (!tile || over) return
+    this.rebuilding = true
+    tile.stale = undefined
+    void this.placeTile(tile, tile.source.streets, tile.source.sample, true).catch(() => { tile.stale = performance.now() + 20000 }).finally(() => { this.rebuilding = false })
   }
 
   /** True once every wanted tile around the player is built. */
@@ -280,34 +337,38 @@ export class CityBuildings {
   }
 
   compose(job) {
-    this.worker ??= this.startWorker()
+    // Two builders side by side, so that a dense city stands as soon as a plain one used to.
+    let builder = this.builders.reduce((a, b) => a && a.jobs.size <= b.jobs.size ? a : b, undefined)
+    if (!builder || builder.jobs.size && this.builders.length < BUILDERS) this.builders.push(builder = this.startWorker())
     const id = this.nextJob++
     return new Promise((resolve, reject) => {
-      this.jobs.set(id, { resolve, reject })
-      this.worker.postMessage({ id, job })
+      builder.jobs.set(id, { resolve, reject })
+      builder.worker.postMessage({ id, job })
     })
   }
 
   startWorker() {
     const worker = new Worker(new URL('./city/worker.js', import.meta.url), { type: 'module' })
+    const builder = { worker, jobs: new Map() }
+    const retire = () => { this.builders = this.builders.filter(other => other !== builder) }
     const settle = (id, action) => {
-      const job = this.jobs.get(id)
-      this.jobs.delete(id)
+      const job = builder.jobs.get(id)
+      builder.jobs.delete(id)
       if (job) action(job)
       // An idle worker keeps the scrap of its last tiles until it stops.
-      clearTimeout(this.workerRest)
-      if (!this.jobs.size) this.workerRest = setTimeout(() => {
-        if (this.jobs.size || this.worker !== worker) return
+      clearTimeout(builder.rest)
+      if (!builder.jobs.size) builder.rest = setTimeout(() => {
+        if (builder.jobs.size) return
         worker.terminate()
-        this.worker = undefined
+        retire()
       }, WORKER_REST)
     }
     worker.onmessage = ({ data: { id, tile, error } }) => settle(id, job => error ? job.reject(new Error(error)) : job.resolve(tile))
     worker.onerror = event => {
-      this.worker = undefined
-      for (const id of [...this.jobs.keys()]) settle(id, job => job.reject(new Error(event.message || 'The street builder stopped.')))
+      retire()
+      for (const id of [...builder.jobs.keys()]) settle(id, job => job.reject(new Error(event.message || 'The street builder stopped.')))
     }
-    return worker
+    return builder
   }
 
   setRendering(render) {
@@ -320,6 +381,15 @@ export class CityBuildings {
         this.scene.requestRender()
       }
       this.surfaceTextures.src = `${import.meta.env.BASE_URL}world/materials/city-surfaces.webp`
+      // These hold slopes and tones rather than colours, so the browser must hand them over untouched.
+      for (const name of HOME_MATERIALS) {
+        fetch(`${import.meta.env.BASE_URL}world/homes/${name}.webp`).then(answer => answer.blob())
+          .then(blob => createImageBitmap(blob, { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }))
+          .then(image => {
+            this.layer.materialImages[name] = image
+            this.scene.requestRender()
+          }).catch(error => console.warn(`The ${name} of the homes did not load.`, error))
+      }
     }
     if (this.layer.show !== visible) {
       this.layer.show = visible
@@ -366,11 +436,11 @@ export class CityBuildings {
       if (this.pending >= MAX_REQUESTS) continue
       if (existing) this.remove(existing)
       const controller = new AbortController()
-      const timeout = setTimeout(() => controller.abort(), 25000)
-      const record = { ...tile, used: now, controller }
+      const record = { ...tile, used: now, controller, timeout: setTimeout(() => controller.abort(), 25000) }
       this.tiles.set(tile.key, record)
-      void this.load(record).finally(() => clearTimeout(timeout))
+      void this.load(record).finally(() => clearTimeout(record.timeout))
     }
+    this.rebuildStale(lat, lon, height)
     const cached = [...this.tiles.values()].filter(tile => !this.wanted.has(tile.key)).sort((a, b) => a.used - b.used)
     for (const tile of cached) {
       if (this.tiles.size <= this.config.cache) break
@@ -499,21 +569,22 @@ export class CityBuildings {
     return best
   }
 
-  /** The block of streets that is fully drawn, in degrees, or undefined while some are still missing. */
+  /**
+   * The largest block of streets around the player that is fully drawn, in degrees. One tile that is
+   * late or failed must not bring back the plain blocks on top of all the others.
+   */
   get drawnArea() {
     if (!this.layer.show || !this.wanted.size) return undefined
-    let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity
-    for (const key of this.wanted) {
-      const tile = this.tiles.get(key)
-      if (!tile?.ready || tile.mesh) return undefined
-      left = Math.min(left, tile.x)
-      right = Math.max(right, tile.x + 1)
-      top = Math.min(top, tile.y)
-      bottom = Math.max(bottom, tile.y + 1)
+    const wanted = [...this.wanted].map(key => key.split('/').map(Number))
+    const drawn = (x, y) => {
+      const tile = this.tiles.get(`${x}/${y}`)
+      return this.wanted.has(`${x}/${y}`) && tile?.ready && !(tile.mesh && !tile.former)
     }
+    const block = largestBlock(wanted, drawn)
+    if (!block) return undefined
+    const { left, right, top, bottom } = block
     const corner = (x, y) => fromTilePosition({ x: 0, y: 0, extent: 1 }, x, y)
-    // At the date line the two sides are not one rectangle, so keep the plain blocks there.
-    return right - left > 8 ? undefined : { west: corner(left, 0).lon, east: right === TILES ? 180 : corner(right, 0).lon, north: corner(0, top).lat, south: corner(0, bottom).lat }
+    return { west: corner(left, 0).lon, east: right === TILES ? 180 : corner(right, 0).lon, north: corner(0, top).lat, south: corner(0, bottom).lat }
   }
 
   getReadyTiles() {
@@ -528,8 +599,10 @@ export class CityBuildings {
     for (const tile of this.tiles.values()) this.remove(tile)
     if (this.layer.show) this.scene.frameState.creditDisplay.removeStaticCredit(this.credit)
     this.scene.primitives.remove(this.layer)
-    clearTimeout(this.workerRest)
-    this.worker?.terminate()
+    for (const { worker, rest } of this.builders) {
+      clearTimeout(rest)
+      worker.terminate()
+    }
   }
 }
 

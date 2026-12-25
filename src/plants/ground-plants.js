@@ -155,7 +155,7 @@ export class GroundPlants {
       const [e, n] = this.local(tile.lat, tile.lon)
       if (Math.max(Math.abs(e - x), Math.abs(n - y)) > (tile.wide + TURF_SPAN) / 2) continue
       Cartesian4.fromElements(Math.cos(this.place.lat * Math.PI / 180) / Math.cos(tile.lat * Math.PI / 180), 1, e, n, this.fit)
-      for (const block of tile.draw.blocks) {
+      for (const { block } of tile.draw.blocks) {
         // Only flat blocks hold paving. Whatever casts a shadow is a building.
         if (block.castShadows) continue
         Object.assign(this.pavingDraw, { vertexArray: block.vertexArray, offset: block.offset, count: block.count })

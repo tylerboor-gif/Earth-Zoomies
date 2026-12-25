@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { composeTile, fromTilePosition } from '../src/city/tile.js'
+import { findDriveways, wallOfDrive } from '../src/yards/driveways.js'
+import { GROUND, classifyGround, fillGaps, roofShift, yardMap } from '../src/yards/yard-map.js'
+
+const SIZE = 160, METRE = 2
+const LOOKS = {
+  lawn: [104, 128, 84, 190], street: [150, 150, 148, 120], concrete: [196, 192, 184, 170], car: [190, 30, 30, 90],
+  water: [70, 170, 200, 40], roof: [120, 116, 112, 105], shade: [30, 40, 46, 24], field: [190, 160, 120, 190],
+}
+
+/** A house on a lawn with a drive to the street, a pool behind it and a red car on the drive. */
+function lot(extra = () => undefined) {
+  const image = new Uint8ClampedArray(SIZE * SIZE * 4), infrared = new Uint8Array(SIZE * SIZE)
+  const roofs = new Uint8Array(SIZE * SIZE), roads = new Uint8Array(SIZE * SIZE)
+  for (let y = 0; y < SIZE; y++) {
+    for (let x = 0; x < SIZE; x++) {
+      const i = y * SIZE + x, inside = (x0, y0, x1, y1) => x >= x0 && x < x1 && y >= y0 && y < y1
+      let look = 'lawn'
+      if (y >= 130) { look = 'street'; roads[i] = 1 }
+      if (inside(84, 90, 96, 130)) look = 'concrete'
+      if (inside(88, 106, 92, 114)) look = 'car'
+      if (inside(60, 14, 84, 28)) look = 'water'
+      if (inside(50, 60, 100, 90)) { look = 'roof'; roofs[i] = 1 }
+      look = extra(x, y) ?? look
+      const [r, g, b, near] = LOOKS[look], noise = (x * 7 + y * 13) % 5 - 2
+      image.set([r + noise, g + noise, b + noise, 255], i * 4)
+      infrared[i] = near + noise
+    }
+  }
+  return { image, infrared, roofs, roads, width: SIZE, height: SIZE, metre: METRE }
+}
+const house = { id: 'home', ring: [[50, 60], [100, 60], [100, 90], [50, 90]] }
+const at = (plane, x, y) => [...plane.slice(((y >> 1) * (SIZE >> 1) + (x >> 1)) * 4).slice(0, 4)]
+
+test('gaps take the colours around them and known spots keep theirs', () => {
+  const plane = new Float32Array(64), known = new Float32Array(64)
+  plane[0] = 100
+  plane[63] = 200
+  known[0] = known[63] = 1
+  const [filled] = fillGaps([plane], known, 8, 8)
+  assert.equal(filled[0], 100)
+  assert.equal(filled[63], 200)
+  assert.ok(filled.every(value => value >= 99.9 && value <= 200.1))
+  assert.ok(filled[9] < filled[54])
+  assert.equal(fillGaps([plane], new Float32Array(64), 8, 8), undefined)
+})
+
+test('a photograph is sorted into lawn, paving, pool and roof', () => {
+  const { kind } = classifyGround(lot())
+  const look = (x, y) => kind[y * SIZE + x]
+  assert.equal(look(20, 40), GROUND.growing)
+  assert.equal(look(90, 122), GROUND.paved)
+  assert.equal(look(70, 20), GROUND.pool)
+  assert.equal(look(70, 75), GROUND.roof)
+  assert.equal(look(20, 145), GROUND.paved)
+})
+
+test('cars, roofs and pools leave no colour behind, and lawns keep their own', () => {
+  const { soft, hard, paved } = yardMap(lot())
+  assert.ok(paved[110 * SIZE + 90] > 200, 'the drive runs on under the car')
+  assert.ok(paved[40 * SIZE + 20] < 60)
+  const [r, , b] = at(hard, 90, 110)
+  assert.ok(r - b < 25, 'no red from the car')
+  assert.ok(at(hard, 72, 20)[3] > 195, 'water in the pool')
+  for (const [x, y] of [[20, 40], [75, 75], [56, 20]]) {
+    const colour = at(soft, x, y)
+    LOOKS.lawn.slice(0, 3).forEach((value, c) => assert.ok(Math.abs(colour[c] - value) < 12, `${x}, ${y}: ${colour}`))
+  }
+})
+
+test('two neighbours keep the difference between their lawns', () => {
+  const { soft, paved } = yardMap(lot((x, y) => x < 40 && y < 120 ? 'field' : undefined))
+  assert.ok(at(soft, 15, 60)[0] > at(soft, 130, 60)[0] + 60)
+  assert.ok(paved[60 * SIZE + 15] < 100, 'a dry field is not paving')
+})
+
+test('without infrared or anything known the map still holds together', () => {
+  const blank = { ...lot(() => 'shade'), infrared: undefined, roofs: new Uint8Array(SIZE * SIZE), roads: new Uint8Array(SIZE * SIZE) }
+  const { soft } = yardMap(blank)
+  assert.ok(soft.every(Number.isFinite))
+  assert.ok(at(soft, 80, 80)[1] > 20)
+})
+
+test('a footprint that was drawn beside its roof finds it', () => {
+  const input = lot(), off = house.ring.map(([x, y]) => [x - 5, y + 3])
+  const [dx, dy] = roofShift(off, input)
+  assert.ok(Math.abs(dx - 5) < 2.5 && Math.abs(dy + 3) < 2.5, `${dx}, ${dy}`)
+})
+
+test('the real drive is found, and only where it reaches the street', () => {
+  const input = lot(), found = findDriveways({ ...yardMap(input), roads: input.roads, metre: METRE }, [house])
+  const drive = found.get('home')
+  assert.equal(drive.side, 2)
+  assert.ok(Math.abs(drive.point[0] - 90) < 4 && drive.point[1] === 90, `${drive.point}`)
+  assert.ok(drive.width > 4 && drive.width < 8.5)
+  const patio = lot((x, y) => y >= 116 && y < 130 ? 'lawn' : undefined)
+  assert.equal(findDriveways({ ...yardMap(patio), roads: patio.roads, metre: METRE }, [house]).size, 0)
+})
+
+test('the garage door goes on the wall that the drive meets', () => {
+  const ring = [[0, 0], [14, 0], [14, 9], [0, 9]]
+  const double = wallOfDrive(ring, { point: [12, -.4], width: 6 })
+  assert.equal(double.side, 0)
+  assert.ok(Math.abs(double.to - double.from - 5.6) < 1e-9 && double.to <= 14)
+  assert.equal(wallOfDrive(ring, { point: [14.3, 5], width: 3 }).side, 1)
+  assert.equal(wallOfDrive(ring, { point: [30, 5], width: 3 }), undefined)
+})
+
+test('a home with a known drive loses the made-up one, and every other home stays as it was', () => {
+  const folder = new URL('../public/world/buildings/', import.meta.url)
+  const names = readdirSync(folder, { recursive: true }).filter(path => /\.pbf$/.test(path))
+    .sort((a, b) => statSync(new URL(a, folder)).size - statSync(new URL(b, folder)).size)
+  let tried = 0
+  for (const name of names) {
+    const [y, x] = name.replace('.pbf', '').split(/[\\/]/).map(Number).reverse()
+    const bytes = readFileSync(new URL(name, folder))
+    const compose = drives => composeTile({ x, y, streets: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length),
+      grid: new Float32Array(33 * 33).fill(20), gridSize: 33, maximum: 1500, refinements: drives && { yards: drives } })
+    const plain = compose()
+    if (!plain.suburbBuildings.some(({ kind }) => kind === 'garage')) continue
+    // The ids are those of the map, so give every number it could have a drive at the same garage.
+    const garage = plain.suburbBuildings.find(({ kind }) => kind === 'garage'), [a, b] = garage.rings[0]
+    const spot = fromTilePosition(plain, (a.x + b.x) / 2, (a.y + b.y) / 2)
+    const drives = new Proxy({}, { get: () => ({ ...spot, width: 5.5 }) })
+    const known = compose(drives)
+    assert.ok(known.mesh.indices.length < plain.mesh.indices.length)
+    assert.equal(known.suburbBuildings.length, plain.suburbBuildings.length)
+    assert.deepEqual(compose({}).mesh.indices.length, plain.mesh.indices.length)
+    if (++tried === 1) break
+  }
+  assert.equal(tried, 1)
+})

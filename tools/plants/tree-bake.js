@@ -151,13 +151,13 @@ async function drawSprays() {
     return ctx.canvas
   })
   const draw = {
-    oak: ctx => spray(ctx, { leaves: oaks, twigs: 8, along: 8, size: .185, squash: [.5, .9], reach: .46, tint: [.70, .84, .66] }),
-    maple: ctx => spray(ctx, { leaves: maples, twigs: 8, along: 7, size: .190, squash: [.65, 1.05], reach: .46, tint: [.72, .78, .62] }),
-    linden: ctx => spray(ctx, { leaves: hearts, twigs: 9, along: 9, size: .150, squash: [.6, 1], reach: .46, tint: [.58, .76, .62] }),
-    locust: ctx => boughs(ctx, { twigs: feathers, count: 10, size: .52, fan: 1.0, tint: [1.02, 1.12, .84], stretch: .85 }),
-    birch: ctx => spray(ctx, { leaves: birches, twigs: 9, along: 10, size: .115, squash: [.55, 1], reach: .50, tint: [.80, .86, .66], thick: .006 }),
-    pine: ctx => boughs(ctx, { twigs: pines, count: 13, size: .50, fan: 1.05, tint: [1.02, 1.22, .92], stretch: 1.12, light: [.8, 1.35] }),
-    spruce: ctx => boughs(ctx, { twigs: firs, count: 13, size: .44, fan: 1.0, tint: [1.05, 1.2, 1.08], light: [.8, 1.3], stretch: 1.1 }),
+    oak: ctx => spray(ctx, { leaves: oaks, twigs: 11, along: 13, size: .118, squash: [.5, .9], reach: .46, tint: [.70, .84, .66] }),
+    maple: ctx => spray(ctx, { leaves: maples, twigs: 11, along: 12, size: .122, squash: [.65, 1.05], reach: .46, tint: [.72, .78, .62] }),
+    linden: ctx => spray(ctx, { leaves: hearts, twigs: 11, along: 13, size: .100, squash: [.6, 1], reach: .46, tint: [.58, .76, .62] }),
+    locust: ctx => boughs(ctx, { twigs: feathers, count: 16, size: .36, fan: 1.05, tint: [1.02, 1.12, .84], stretch: .85 }),
+    birch: ctx => spray(ctx, { leaves: birches, twigs: 11, along: 13, size: .085, squash: [.55, 1], reach: .50, tint: [.80, .86, .66], thick: .006 }),
+    pine: ctx => boughs(ctx, { twigs: pines, count: 21, size: .34, fan: 1.05, tint: [1.02, 1.22, .92], stretch: 1.12, light: [.8, 1.35] }),
+    spruce: ctx => boughs(ctx, { twigs: firs, count: 17, size: .36, fan: 1.0, tint: [1.05, 1.2, 1.08], light: [.8, 1.3], stretch: 1.1 }),
     cypress: ctx => boughs(ctx, { twigs: firs, count: 24, size: .36, fan: .42, tint: [1.05, 1.22, .85], light: [.7, 1.3], stretch: 1.5 }),
     palm: ctx => {
       const K = DRAWN
@@ -168,15 +168,15 @@ async function drawSprays() {
       }
       ctx.strokeStyle = '#8f8f4a'; ctx.lineWidth = K * .012; ctx.beginPath(); ctx.moveTo(K / 2, K); ctx.lineTo(K / 2, K * .04); ctx.stroke()
     },
-    acacia: ctx => boughs(ctx, { twigs: feathers, count: 13, size: .40, fan: 1.2, tint: [.86, .94, .74], stretch: .72 }),
-    eucalyptus: ctx => spray(ctx, { leaves: longs, twigs: 9, along: 8, size: .23, squash: [.45, .8], reach: .44, tint: [.86, .94, .74], thick: .006, twig: '#7a5b44' }),
-    rainforest: ctx => spray(ctx, { leaves: islands, twigs: 8, along: 9, size: .19, squash: [.6, 1], reach: .46, tint: [.72, .88, .72] }),
-    olive: ctx => spray(ctx, { leaves: greys, twigs: 9, along: 11, size: .13, squash: [.45, .8], reach: .48, tint: [.74, .82, .66], thick: .007 }),
-    shrub: ctx => spray(ctx, { leaves: birches, twigs: 9, along: 9, size: .120, squash: [.55, 1], reach: .48, tint: [.68, .84, .60] }),
+    acacia: ctx => boughs(ctx, { twigs: feathers, count: 19, size: .32, fan: 1.2, tint: [.86, .94, .74], stretch: .72 }),
+    eucalyptus: ctx => spray(ctx, { leaves: longs, twigs: 11, along: 12, size: .155, squash: [.45, .8], reach: .44, tint: [.86, .94, .74], thick: .006, twig: '#7a5b44' }),
+    rainforest: ctx => spray(ctx, { leaves: islands, twigs: 11, along: 12, size: .130, squash: [.6, 1], reach: .46, tint: [.72, .88, .72] }),
+    olive: ctx => spray(ctx, { leaves: greys, twigs: 12, along: 14, size: .095, squash: [.45, .8], reach: .48, tint: [.74, .82, .66], thick: .007 }),
+    shrub: ctx => spray(ctx, { leaves: birches, twigs: 11, along: 13, size: .092, squash: [.55, 1], reach: .48, tint: [.68, .84, .60] }),
     sagebrush: ctx => spray(ctx, { leaves: greys, twigs: 10, along: 9, size: .11, squash: [.4, .7], angle: [.2, .7], reach: .56, tint: [1.02, 1.04, .92], thick: .009, twig: '#77695a' }),
     blossom: ctx => {
-      spray(ctx, { leaves: birches, twigs: 8, along: 7, size: .115, reach: .46, tint: [.72, .86, .66] })
-      spray(ctx, { leaves: petals, twigs: 8, along: 8, size: .105, squash: [.8, 1.1], reach: .48, light: [.75, 1.1], twig: 'rgba(0,0,0,0)' })
+      spray(ctx, { leaves: birches, twigs: 8, along: 7, size: .09, reach: .46, tint: [.72, .86, .66] })
+      spray(ctx, { leaves: petals, twigs: 11, along: 11, size: .072, squash: [.8, 1.1], reach: .48, light: [.75, 1.1], twig: 'rgba(0,0,0,0)' })
     },
   }
   const atlas = sheet(CELL * 4)
@@ -236,7 +236,7 @@ function photographer(sprays, bark) {
         if (v_look.w < .5 && found.a < .42) discard;
         vec3 n = normalize(v_normal);
         colour = vec4(found.rgb, 1.0);
-        shape = vec4(n.xy * .5 + .5, v_look.z, clamp(.5 + v_far * .5, 0.0, 1.0));
+        shape = vec4(n.xy * .5 + .5, v_look.z, clamp(1.0 + v_far * .5, 0.0, 1.0));
       }` })
   const scene = new THREE.Scene(), camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -4, 4)
   renderer.setClearColor(0, 0)
@@ -306,7 +306,7 @@ window.bake = async () => {
       colour[at + 3] = cover * 255
       for (let c = 0; c < 4; c++) shape[at + c] = found[c + 4]
     })
-    const plain = meshTree(tree, k, { sides: [5, 3, 3], ranks: 1, keep: .27, grow: 1.85, parts: 2 })
+    const plain = meshTree(tree, k, { sides: [5, 3, 3], ranks: 1, keep: .46, grow: 1.42, parts: 2 })
     const saved = [full, plain].map(mesh => { const { vertices, indices } = packMesh(mesh); return { vertices: [store(vertices), vertices.byteLength], indices: [store(indices), indices.length] } })
     meshes.push({ id, reach, full: saved[0], plain: saved[1] })
   })

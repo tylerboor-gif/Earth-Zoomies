@@ -101,7 +101,7 @@ void main() { gl_Position = vec4((corner.xy * u_fit.xy + u_fit.zw - u_turfSpot.x
 const setting = `
 uniform float u_sunMapped;
 // The baked light has the shade of trees in it, which the shadow map draws better near by.
-vec2 daylightAt(vec2 uv) { vec3 light = daylightAt(uv)b; return vec2(mix(light.r, light.b, step(.01, u_sunMapped)), light.g); }
+vec2 daylightAt(vec2 uv) { vec3 light = textureLod(u_lightMap, uv, 0.0).rgb; return vec2(mix(light.r, light.b, step(.01, u_sunMapped)), light.g); }
 uniform vec3 u_turfSpot;
 uniform sampler2D u_turfMap;
 uniform vec3 u_ring;

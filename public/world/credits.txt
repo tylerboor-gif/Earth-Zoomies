@@ -26,6 +26,9 @@ https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/
 https://api.plateauview.mlit.go.jp/datacatalog/3dtiles/13101-bldg-lod2-latest/tileset.json
 https://api.plateauview.mlit.go.jp/datacatalog/3dtiles/13104-bldg-lod2-latest/tileset.json
 
+Measured roofs in the United States
+Laser scans read live from USGS 3DEP (public domain, https://registry.opendata.aws/usgs-lidar/) and the NOAA Digital Coast (public domain, https://registry.opendata.aws/noaa-coastal-lidar/). The list of scans is made by tools/lidar/build_index.py. Unpacked with laz-perf, Apache 2.0.
+
 Wonders
 The Sphinx, the Colossus and the statues of the Lighthouse of Alexandria, of Olympia, of the Mausoleum and of the Temple of Artemis were sculpted for this game with the scripts in tools/wonders. The Colossus, the lighthouse, Olympia, Mausoleum and Artemis people and the Sphinx's face start from the MakeHuman base mesh and targets, which are CC0.
 http://www.makehumancommunity.org/

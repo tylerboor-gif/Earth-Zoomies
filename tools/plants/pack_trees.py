@@ -31,6 +31,15 @@ def bleed(colour, cover, block):
     return np.clip(fill, 0, 255).astype('u1')
 
 
+# What a sunlit leaf of each kind sends back, red, green and blue in linear light. Scans were lit
+# differently, so the game multiplies each kind until its mean is this.
+LEAVES = {
+    'oak': (.037, .056, .018), 'maple': (.041, .064, .020), 'linden': (.037, .060, .020), 'locust': (.056, .078, .024),
+    'birch': (.052, .073, .025), 'pine': (.033, .048, .021), 'spruce': (.025, .041, .023), 'cypress': (.025, .038, .016),
+    'palm': (.044, .062, .019), 'acacia': (.048, .060, .022), 'eucalyptus': (.048, .060, .033), 'rainforest': (.026, .049, .015),
+    'olive': (.056, .066, .038), 'shrub': (.040, .062, .021), 'sagebrush': (.090, .096, .062), 'blossom': (.23, .10, .13),
+}
+
 OUT.mkdir(parents=True, exist_ok=True)
 sprays = np.asarray(Image.open(WORK / 'sprays.png').convert('RGBA'))
 leaves = bleed(sprays[..., :3], (sprays[..., 3] > 127).astype('f4'), 512)
@@ -47,6 +56,12 @@ Image.fromarray(np.dstack([bleed(colour[..., :3], cover, meta['frame']), colour[
 half = lambda a: a.reshape(wide // 2, 2, wide // 2, 2, -1).mean((1, 3))
 filled = bleed(shape, cover, meta['frame'])
 Image.fromarray(np.round(half(filled.astype('f4'))).astype('u1')).save(OUT / 'far-shape.webp', quality=90, alpha_quality=90, method=4, exact=True)
+for index, tree in enumerate(meta['trees']):
+    y, x = index // 4 * 512, index % 4 * 512
+    cell = sprays[y:y + 512, x:x + 512]
+    mean = ((cell[..., :3][cell[..., 3] > 127] / 255) ** 2.2).mean(0)
+    tree['tone'] = [round(float(want / have), 3) for want, have in zip(LEAVES[tree['id']], mean)]
+    print(tree['id'], tree['tone'])
 (OUT / 'trees.bin').write_bytes((WORK / 'trees.bin').read_bytes())
 (OUT / 'trees.json').write_text(json.dumps(meta, separators=(',', ':')))
 for file in sorted(OUT.iterdir()):
