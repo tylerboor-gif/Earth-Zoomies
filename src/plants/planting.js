@@ -298,6 +298,6 @@ export function bakedKind(placeId) {
     return ({ broad, height, seed }) => height < 2.2 ? KIND.sagebrush : height > 10 ? KIND.pine
       : broad ? (seed < .55 ? KIND.olive : KIND.shrub) : seed < .5 ? KIND.olive : seed < .78 ? KIND.cypress : KIND.pine
   }
-  return ({ broad, height, seed }) => broad ? (height < 2.5 ? KIND.shrub : KIND.oak) : seed < .58 ? KIND.pine : KIND.spruce
+  return ({ broad, height, seed }) => broad ? (height < 2.5 ? KIND.shrub : KIND.oak) : seed < .34 ? KIND.pine : KIND.spruce
 }
 

@@ -77,9 +77,8 @@ export class TreeModels {
     this.coverProgram = program(meshShaders, LOCATIONS, 'COVER')
     this.pictureProgram = program(pictureShaders, { corner: 0, tree: 1 })
     this.state = RenderState.fromCache({ depthTest: { enabled: true }, depthMask: true, cull: { enabled: false } })
-    // Models are drawn twice: first only how near they are, then the light on what is nearest.
-    this.coverState = RenderState.fromCache({ ...this.state, colorMask: { red: false, green: false, blue: false, alpha: false } })
-    this.lightState = RenderState.fromCache({ ...this.state, depthTest: { enabled: true, func: DepthFunction.LESS_OR_EQUAL }, depthMask: false })
+    // Models are drawn twice: first how near they are, in plain shade, then the light on what is nearest.
+    this.lightState = RenderState.fromCache({ ...this.state, depthTest: { enabled: true, func: DepthFunction.LESS_OR_EQUAL }, depthMask: false, polygonOffset: { enabled: true, factor: -1, units: -4 } })
   }
 }
 
@@ -136,7 +135,7 @@ class NearList {
       const { models } = layer, both = { owner: layer, primitiveType: PrimitiveType.TRIANGLES, modelMatrix: layer.scene.frame, vertexArray: this.array, count: mesh.count,
         pass: Pass.OPAQUE, cull: true, occlude: false, castShadows: false, boundingVolume: new BoundingSphere(),
         uniformMap: { ...layer.uniforms, u_whole: () => this.detail === 'full' ? 1 : 0 } }
-      this.cover = new DrawCommand({ ...both, shaderProgram: models.coverProgram, renderState: models.coverState })
+      this.cover = new DrawCommand({ ...both, shaderProgram: models.coverProgram, renderState: models.state })
       this.command = new DrawCommand({ ...both, shaderProgram: models.meshProgram, renderState: models.lightState })
     }
     this.buffer.copyFromArrayView(this.data.subarray(0, this.count * 4))

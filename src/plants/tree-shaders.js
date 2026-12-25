@@ -73,7 +73,7 @@ vec3 leafLight(vec3 colour, vec3 n, float open, float sun, vec3 place, float cle
   float glow = pow(max(dot(-normalize(toEye), u_sun), 0.0), 3.0) * (.35 + .65 * open) * reach;
   // Leaves let through about as much light as they send back, so the side away from the sun is never black.
   float through = max(-facing, 0.0) * .30 * deep * reach + glow * .55;
-  vec3 lit = colour * (SUN_COLOUR * direct + skyLight(n, .72 + .80 * open));
+  vec3 lit = colour * (SUN_COLOUR * direct + skyLight(n, .92 + .62 * open));
   return lit + colour * vec3(1.05, 1.10, .42) * SUN_COLOUR * through;
 }
 `
@@ -140,8 +140,10 @@ void main() {
     if (leaf.a * (1.0 + level * .20) < mix(1.6, .46, smoothstep(.5, 1.7, range))) discard;
   }
 #ifdef COVER
-  // Only how near it is. The light comes afterwards, and then what lies behind other leaves is skipped.
-  out_FragColor = vec4(1.0);
+  // How near it is, in the plain colour of shade. The light comes afterwards, and then what lies behind
+  // other leaves is skipped. Where the two passes round differently, a shaded leaf shows and not the sky.
+  vec3 plain = v_bark.x > .5 ? vec3(.10, .08, .06) * v_tint.rgb : pow(leaf.rgb, vec3(2.2)) * v_tint.rgb;
+  out_FragColor = vec4(toDisplay(plain * skyLight(normalize(v_slant.xyz), .30 + .62 * v_slant.w)), 1.0);
 #else
   vec3 lit, n = normalize(v_slant.xyz);
   if (v_bark.x > .5) {
@@ -229,6 +231,15 @@ void main() {
   weight /= weight.x + weight.y + weight.z;
   // A tree that is only some pixels tall needs one picture.
   if (away > t.size * 34.0) weight = weight.x >= max(weight.y, weight.z) ? vec3(1.0, 0.0, 0.0) : weight.y >= weight.z ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
+#ifdef SHADOW_MAP
+  // One picture is enough for a shadow.
+  float most = max(weight.x, max(weight.y, weight.z));
+  weight = weight.x == most ? vec3(1.0, 0.0, 0.0) : weight.y == most ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
+#else
+  // A picture with a small say is left out altogether, which saves reading it.
+  weight = max(weight - .14, 0.0);
+  weight /= weight.x + weight.y + weight.z;
+#endif
   v_weight = weight;
   vec2 shift0, shift1, shift2;
   onto(a, q, d, v_at0, shift0);
