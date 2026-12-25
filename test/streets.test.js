@@ -25,6 +25,11 @@ class Recorder {
   point(i) { return this.vertices[i].p }
   wall() {}
   box(spot) { (this.boxes ??= []).push(spot) }
+  swap(detailed, plain) {
+    detailed()
+    plain()
+  }
+
   upClose(build) {
     this.indices = this.fine
     build()

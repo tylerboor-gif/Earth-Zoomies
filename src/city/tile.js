@@ -25,6 +25,8 @@ const SOLID_BLOCKS = 4
 const FLAT_BLOCKS = 2
 // Awnings, lamps and parked cars are drawn only near the player, so their blocks are small.
 const FINE_BLOCKS = 10
+// Things that come in a detailed and a plain version lie in smaller blocks, so that few are drawn in full.
+const SWAP_BLOCKS = 20
 const TILES = 2 ** ZOOM
 const EXTENT = 4096
 const MERCATOR_CIRCUMFERENCE = 40075016.6856
@@ -258,6 +260,8 @@ class Mesh {
     this.bytes = new Uint8Array(this.floats.buffer)
     this.coarse = this.indices = []
     this.fine = []
+    this.detailed = []
+    this.plain = []
     // Triangles spent on fire escapes.
     this.escapes = 0
     this.anchor = [0, 0]
@@ -327,6 +331,16 @@ class Mesh {
     this.indices = this.coarse
   }
 
+  /** The same thing twice: the first is drawn right beside the player, the second from further away. */
+  swap(detailed, plain) {
+    const before = this.indices
+    this.indices = this.detailed
+    detailed()
+    this.indices = this.plain
+    plain()
+    this.indices = before
+  }
+
   point(index) {
     return Array.from(this.floats.subarray(index * STRIDE / 4, index * STRIDE / 4 + 3))
   }
@@ -383,13 +397,14 @@ class Mesh {
   finish(wide) {
     const { coarse, fine, floats, bytes } = this
     if (!coarse.length) return undefined
+    const { detailed, plain } = this, first = fine.length, second = first + detailed.length
     const pack = (indices, close) => {
       const lists = new Map()
       for (let i = 0; i < indices.length; i += 3) {
         const at = indices[i] * STRIDE
-        const flat = !close && bytes[at + 36] >= 30, across = close ? FINE_BLOCKS : flat ? FLAT_BLOCKS : SOLID_BLOCKS
+        const flat = !close && bytes[at + 36] >= 30, swapped = close && i >= first, across = swapped ? SWAP_BLOCKS : close ? FINE_BLOCKS : flat ? FLAT_BLOCKS : SOLID_BLOCKS
         const cell = value => clamp(Math.floor((value / wide + .5) * across), 0, across - 1)
-        const key = (flat ? 1000 : 0) + cell(floats[at / 4 + 1]) * across + cell(floats[at / 4])
+        const key = (swapped ? i >= second ? 4000 : 2000 : flat ? 1000 : 0) + cell(floats[at / 4 + 1]) * across + cell(floats[at / 4])
         if (!lists.has(key)) lists.set(key, [])
         lists.get(key).push(indices[i], indices[i + 1], indices[i + 2])
       }
@@ -406,7 +421,13 @@ class Mesh {
             if (value > high[k]) high[k] = value
           }
         }
-        blocks.push({ start, count: list.length, solid: key < 1000, low, high })
+        const block = { start, count: list.length, solid: key < 1000 || key >= 2000, low, high }
+        if (key >= 2000) {
+          // Both versions of a block measure their distance to the same square.
+          const cell = key % 2000, [i, j] = [cell % SWAP_BLOCKS, Math.floor(cell / SWAP_BLOCKS)], edge = value => (value / SWAP_BLOCKS - .5) * wide
+          block.swap = { detailed: key < 4000, low: [edge(i), edge(j), -Infinity], high: [edge(i + 1), edge(j + 1), Infinity] }
+        }
+        blocks.push(block)
         for (const index of list) {
           if (places[index] < 0) places[index] = used++
           sorted[start++] = places[index]
@@ -419,7 +440,7 @@ class Mesh {
       }
       return { vertices: new Float32Array(vertices.buffer), indices: sorted, blocks }
     }
-    return { ...pack(coarse, false), fine: fine.length ? pack(fine, true) : undefined }
+    return { ...pack(coarse, false), fine: second ? pack([...fine, ...detailed, ...plain], true) : undefined }
   }
 }
 

@@ -24,6 +24,7 @@ out vec3 v_place;
 out vec2 v_st;
 flat out vec4 v_tint;
 flat out vec3 v_facing;
+out vec3 v_body;
 flat out ivec2 v_kind;
 flat out ivec2 v_extra;
 flat out vec2 v_size;
@@ -56,6 +57,7 @@ void main() {
   v_st = st;
   v_tint = tint;
   v_facing = (facing.xyz * 255.0 - 128.0) / 127.0;
+  v_body = v_facing;
   v_kind = ivec2(kind.xy);
   // Lane count or depth, and the family or street style.
   v_extra = ivec2(kind.zw);
@@ -96,6 +98,8 @@ flat in vec4 v_roof;
 in vec2 v_st;
 flat in vec4 v_tint;
 flat in vec3 v_facing;
+// The same, but blended between the corners, for car bodies.
+in vec3 v_body;
 flat in ivec2 v_kind;
 flat in ivec2 v_extra;
 flat in vec2 v_size;
@@ -345,7 +349,7 @@ void main() {
   h_slope = vec2(0.0);
   h_sun = h_open = 1.0;
   if (kind < 30 && kind != 19 && kind != 7) homeFrame(n, toEye, range);
-  if (kind == 6) n = bodyCurve(n, v_st, v_size, v_kind.y, v_extra.y);
+  if (kind == 6) n = bodyCurve(normalize(v_body), v_st, v_size, v_kind.y, v_extra.y);
   float aa = clamp(length(fwidth(v_st)) * .6, .006, .5);
   float open = 1.0, pictured = 0.0;
   Look look = Look(base, 0.0, 1.0);
