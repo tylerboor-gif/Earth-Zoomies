@@ -1082,6 +1082,9 @@ function createRagdoll() {
       }
     }
     if (settling) {
+      // Whole turns left over from the tumble would otherwise unwind in a blur.
+      joints.bodyX.a -= TAU * Math.round((joints.bodyX.a - settleTilt) / TAU);
+      joints.bodyZ.a -= TAU * Math.round((joints.bodyZ.a - settleRoll) / TAU);
       joints.bodyX.a = damp(joints.bodyX.a, settleTilt, sub, 5.5);
       joints.bodyZ.a = damp(joints.bodyZ.a, settleRoll, sub, 5.5);
       joints.bodyY.v *= Math.exp(-sub * 7);
@@ -2091,10 +2094,15 @@ export class AvatarEffects {
       const upright = ease(.35, .8, 1 - 2 * (x * x + z * z));
       updraft = lerp(updraft, 1.2 + (updraft - 1.2) * .03, upright);
     }
+    // The air meets him along his path, whichever way he faces.
+    const facing = asNumber(state.worldView?.bodyHeading);
+    const drift = drop ? 0 : asNumber(state.travelHeading, facing) - facing;
+    const rush = squash(groundSpeed) * (aloft ? 1 : .6);
+    const along = rush * Math.cos(drift);
     this.wind.set(
-      Math.sin(this.time * .9) * .5 - turnRate * (flight ? 3.2 : 0) + breeze * .3,
+      -rush * Math.sin(drift) + Math.sin(this.time * .9) * .5 - turnRate * (flight ? 3.2 : 0) + breeze * .3,
       updraft,
-      squash(groundSpeed) * (aloft ? 1 : .6) + breeze,
+      (aloft ? Math.max(-2, along) : along) + breeze,
     ).multiplyScalar(lerp(.25, 1, atmosphere));
     const floor = FOOT_LEVEL - Math.max(0, asNumber(state.heightAboveSurface)) + .02;
     this.pilot.blow(dt, this.time, this.wind, aloft ? 1 : .6, floor, chaseVisible && this.pilot.ready, state.mode === 'ground');
@@ -2240,9 +2248,9 @@ export class AvatarEffects {
 
     body.position.set(this.ragdoll.offsetX * ragdollWeight, y, 0);
     body.rotation.set(
-      lerp(rise > .05 ? wrapAngle(j.bodyX.a) : j.bodyX.a, 0, rise) + plant * .46,
-      lerp(rise > .05 ? wrapAngle(j.bodyY.a) : j.bodyY.a, 0, rise),
-      lerp(rise > .05 ? wrapAngle(j.bodyZ.a) : j.bodyZ.a, 0, rise) - this.crashSide * plant * .24,
+      lerp(wrapAngle(j.bodyX.a), 0, rise) + plant * .46,
+      lerp(wrapAngle(j.bodyY.a), 0, rise),
+      lerp(wrapAngle(j.bodyZ.a), 0, rise) - this.crashSide * plant * .24,
     );
     torso.rotation.set(
       j.torsoX.a * ragdollWeight - plant * .26,
