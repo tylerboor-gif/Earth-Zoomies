@@ -59,7 +59,10 @@ function glazedSet(anisotropy, size) {
     bricks(c, r, '#57493a', (x, y, w, h, k) => { const l = 62 + k * 34; c.fillStyle = `hsl(${40 + k * 180} ${6 + k * 8}% ${l}%)`; c.beginPath(); c.roundRect(x, y, w, h, 4); c.fill(); if (k > .93) { c.fillStyle = 'rgba(120,92,60,.75)'; c.beginPath(); c.ellipse(x + w * .7, y + h * .6, 26, 13, k * 9, 0, 7); c.fill() } })
     for (let i = 0; i < 900; i++) { c.fillStyle = `rgba(${r() < .5 ? '40,34,30' : '255,255,255'},${r() * .16})`; c.beginPath(); c.ellipse(r() * 1024, r() * 1024, 3 + r() * 16, 2 + r() * 7, r() * 6, 0, 7); c.fill() }
   })
-  const height = draw((c, r) => { c.filter = 'blur(1.6px)'; bricks(c, r, '#202020', (x, y, w, h, k) => { const l = 60 + k * 14; c.fillStyle = `hsl(0 0% ${l}%)`; c.fillRect(x, y, w, h) }); c.filter = 'blur(5px)'; for (let i = 0; i < 500; i++) { c.fillStyle = `rgba(0,0,0,${r() * .12})`; c.beginPath(); c.arc(r() * 1024, r() * 1024, 6 + r() * 22, 0, 7); c.fill() } })
+  // each layer is softened once as a whole: a blur for every single brick took seconds
+  const rows = draw((c, r) => bricks(c, r, '#202020', (x, y, w, h, k) => { c.fillStyle = `hsl(0 0% ${60 + k * 14}%)`; c.fillRect(x, y, w, h) }))
+  const dents = draw((c, r) => { for (let i = 0; i < 500; i++) { c.fillStyle = `rgba(0,0,0,${r() * .12})`; c.beginPath(); c.arc(r() * 1024, r() * 1024, 6 + r() * 22, 0, 7); c.fill() } })
+  const height = draw(c => { c.drawImage(rows, 0, 0, 1024, 1024); c.filter = 'blur(1.6px)'; c.drawImage(rows, 0, 0, 1024, 1024); c.filter = 'blur(5px)'; c.drawImage(dents, 0, 0, 1024, 1024) })
   const h = height.getContext('2d').getImageData(0, 0, size, size).data, normal = new Uint8Array(size * size * 4), rough = new Uint8Array(size * size * 4), H = (x, y) => h[((y + size) % size * size + (x + size) % size) * 4]
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
     const dx = (H(x - 1, y) - H(x + 1, y)) / 48, dy = (H(x, y + 1) - H(x, y - 1)) / 48, l = Math.hypot(dx, dy, 1), i = ((size - 1 - y) * size + x) * 4, k = H(x, y)
