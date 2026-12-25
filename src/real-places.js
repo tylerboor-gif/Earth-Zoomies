@@ -32,6 +32,8 @@ const SMALLEST_NODE = 128
 const HEIGHT_CELL = 4
 const CLIP_INSET = 700
 const HOLE_LAP = 20
+// From this many metres on, the corners of the ground say well enough how deep it is.
+const CORNER_DEPTH_BEYOND = 70
 const SKY_REACH = 70000
 const SKY_CEILING = 14000
 const QUALITY = {
@@ -304,7 +306,8 @@ export class PlaceScene {
       count: grid.count,
       array: new VertexArray({ context, attributes: [attribute(0, grid.vertices, 3, 0, 12)], indexBuffer: grid.indices }),
       program: program(this.place.live ? liveGroundShaders : groundShaders, { corner: 0 }),
-      whole: this.place.live ? program([liveGroundShaders[0], new ShaderSource({ defines: ['WHOLE'], sources: [liveGroundShaders[1]] })], { corner: 0 }) : undefined,
+      whole: this.place.live ? program([new ShaderSource({ defines: ['CORNER_DEPTH'], sources: [liveGroundShaders[0]] }),
+        new ShaderSource({ defines: ['WHOLE', 'LOG_DEPTH_READ_ONLY'], sources: [liveGroundShaders[1]] })], { corner: 0 }) : undefined,
       state: RenderState.fromCache({ depthTest: { enabled: true }, depthMask: true }),
     }
 
@@ -442,7 +445,7 @@ export class PlaceScene {
       renderState: this.ground.state, boundingVolume: node.sphere,
       uniformMap: { ...this.uniforms, u_node: () => node.uniform },
     })
-    node.command.shaderProgram = this.ground.whole && this.unbroken(node) ? this.ground.whole : this.ground.program
+    node.command.shaderProgram = this.ground.whole && this.distance(node) > CORNER_DEPTH_BEYOND && this.unbroken(node) ? this.ground.whole : this.ground.program
     this.drawn.push(node)
   }
 
@@ -622,9 +625,9 @@ export class RealPlaces {
     // Much faster than this, a square would be behind the player before it is ready.
     const near = this.updateLive('near', lat, lon, enabled && height < LIVE_BELOW, speed < 1400, baked)
     this.updateLive('far', lat, lon, enabled && height < FAR_BELOW, speed < 5000, near ?? baked)
-    // The wide country is behind everything, so it is drawn last.
-    const wide = this.live.far?.view
-    if (wide && this.scene.primitives.get(this.scene.primitives.length - 1) !== wide) this.scene.primitives.raiseToTop(wide)
+    // The ground is behind the streets and the wide country behind everything, so they are drawn last.
+    const { primitives } = this.scene, last = [this.live.near?.view, this.live.far?.view].filter(Boolean)
+    if (last.some((view, i) => primitives.get(primitives.length - last.length + i) !== view)) for (const view of last) primitives.raiseToTop(view)
     let sky = view?.show && view.skyFade > 0
     for (const { view: live } of [this.live.near, this.live.far].filter(Boolean)) {
       live.skyOff = Boolean(sky)
@@ -753,6 +756,12 @@ export class RealPlaces {
   /** True once both squares of living ground are on the graphics card. */
   get settled() {
     return Boolean(this.live.near?.view.ready && this.live.far?.view.ready)
+  }
+
+  /** From 0 in the open to 1 deep in the woods. */
+  get gloom() {
+    const crowns = Math.max(0, ...[this.current?.view, this.live.near?.view].map(view => view?.show && view.treeLayer.canopy || 0))
+    return Math.max(0, Math.min(1, (crowns - .7) / 1.1))
   }
 
   /** True while a prepared or live place is on screen, so the globe can match its light. */

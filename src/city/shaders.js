@@ -70,7 +70,12 @@ void main() {
     float view = photoView(vec3(vec2(anchor.x - .5, .5 - anchor.y) * u_place, corner.z));
     v_place.z -= kind.z * smoothstep(tint.w * .45, tint.w * .45 + .55, view);
     v_view = 0.0;
-  } else v_view = smoothstep(.15, .75, photoView(corner));
+  } else {
+    // Seen from above, a street keeps the photograph until the player is low enough to see its markings.
+    vec3 down = u_camera - corner;
+    float height = length(down);
+    v_view = max(smoothstep(.15, .75, photoView(corner)), smoothstep(.40, .70, down.z / height) * smoothstep(110.0, 280.0, height));
+  }
   v_roof = vec4(0.0);
   if (v_kind.x >= 20 && v_kind.x < 30) {
     vec2 middle = vec2(anchor.x - .5, .5 - anchor.y) * u_place;
@@ -333,12 +338,16 @@ void main() {
   vec3 n = normalize(v_facing);
   vec3 base = v_tint.rgb;
   float seed = v_tint.a;
+  // The far sides of a building are behind its near sides, and painting them would be half of all the work downtown.
+  bool solid = v_kind.x == 19 || v_kind.x > 0 && v_kind.x < 19 && v_kind.x != 6 && v_kind.x != 7 && v_kind.x != 14;
+  if (solid && dot(n, toEye) < -.012 * range) discard;
   int kind = v_kind.x, flag = v_kind.y & 15;
   h_slope = vec2(0.0);
   h_sun = h_open = 1.0;
   if (kind < 30 && kind != 19 && kind != 7) homeFrame(n, toEye, range);
+  if (kind == 6) n = bodyCurve(n, v_st, v_size, v_kind.y, v_extra.y);
   float aa = clamp(length(fwidth(v_st)) * .6, .006, .5);
-  float open = 1.0;
+  float open = 1.0, pictured = 0.0;
   Look look = Look(base, 0.0, 1.0);
   if (kind == 37) look.colour = carriageway(base, v_st, v_size.x, v_size.y, v_kind.y, v_extra.x, v_extra.y, range);
   else if (kind == 38) look.colour = pavementAt(base, v_st, v_size.x, seed, v_extra.y, range);
@@ -357,6 +366,7 @@ void main() {
       vec4 air = airPhoto(v_place.xy, vec4(0.0), 0.0);
       photo = mix(photo, pow(air.rgb, vec3(1.0 / 2.2)), far * air.a);
       known = mix(known, .97, far * air.a);
+      pictured = far * air.a;
     }
     // A tree over the roof is right from above, but from the side it would paint the roof green.
     known *= 1.0 - smoothstep(.0, .06, photo.g - max(photo.r, photo.b)) * (1.0 - smoothstep(.35, .75, toEye.z / range));
@@ -416,6 +426,8 @@ void main() {
     open = mix(.62, 1.0, smoothstep(0.0, 2.6, v_st.y)) * mix(.80, 1.0, smoothstep(0.0, .9, abs(v_size.y - v_st.y)));
   }
   vec3 albedo = linear(look.colour) * (kind < 20 ? .80 : .88);
+  // The photograph has the sun in it already. Lit again, roofs would jump to near white on the way down.
+  albedo *= mix(vec3(1.0), 1.27 / (SUN_COLOUR * max(u_sun.z, .2) + SKY_COLOUR), pictured);
   if (h_slope != vec2(0.0)) n = normalize(n + h_along * h_slope.x + h_up * h_slope.y);
   open *= h_open;
   float facing = max(dot(n, u_sun), 0.0);

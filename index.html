@@ -29,15 +29,18 @@
 
     <header class="masthead" aria-hidden="true">
       <div class="brand"><span class="orbit-mark"></span> Earth Zoomies</div>
-      <span class="live-label"><i></i> <span id="mast-status">Globe online</span></span>
     </header>
 
     <section id="welcome" class="welcome" aria-labelledby="title">
       <div class="hero">
         <h1 id="title">EARTH<br><em>ZOOMIES</em></h1>
-        <p>Fly anywhere on a photorealistic 3D globe—and crash-test every rooftop.</p>
+        <p class="tagline">Fly anywhere on the real Earth, and crash-test every rooftop.</p>
         <button id="play" class="primary" type="button" disabled>Play <span class="arrow-icon" aria-hidden="true"></span></button>
-        <p id="load-status" class="status" role="status">Loading…</p>
+        <div id="prep" class="prep">
+          <div class="prep-bar" aria-hidden="true"><i id="prep-fill"></i></div>
+          <p id="load-status" class="status" role="status">Loading the globe…</p>
+          <p id="load-note" class="status" role="status" hidden></p>
+        </div>
       </div>
     </section>
 
@@ -76,18 +79,18 @@
     <dialog id="menu" aria-labelledby="menu-title">
       <div class="menu-card">
         <div class="menu-header">
-          <span class="orbit-mark" aria-hidden="true"></span>
+          <button id="menu-back" class="icon-button" data-screen="pause" type="button" aria-label="Back to the pause menu" hidden><span class="chevron back-chevron" aria-hidden="true"></span></button>
+          <h2 id="menu-title">Paused</h2>
           <button id="menu-close" class="icon-button" type="button" aria-label="Resume game">×</button>
         </div>
-        <h2 id="menu-title">Paused</h2>
         <section id="screen-pause" class="menu-screen">
           <button class="primary" id="resume" type="button">Resume <span class="arrow-icon" aria-hidden="true"></span></button>
-          <button data-screen="location" type="button">Set location <span class="arrow-icon" aria-hidden="true"></span></button>
+          <button data-screen="location" type="button">Set location <span class="chevron" aria-hidden="true"></span></button>
           <button id="return-globe" type="button" hidden>Return to globe <span class="arrow-icon" aria-hidden="true"></span></button>
           <button id="enter-babylon" type="button" hidden>Enter Hanging Gardens <span class="arrow-icon" aria-hidden="true"></span></button>
-          <button data-screen="scenery" type="button">Scenery <span class="arrow-icon" aria-hidden="true"></span></button>
-          <button data-screen="controls" type="button">Controls <span class="arrow-icon" aria-hidden="true"></span></button>
-          <button data-screen="settings" type="button">Settings <span class="arrow-icon" aria-hidden="true"></span></button>
+          <button data-screen="scenery" type="button">Scenery <span class="chevron" aria-hidden="true"></span></button>
+          <button data-screen="controls" type="button">Controls <span class="chevron" aria-hidden="true"></span></button>
+          <button data-screen="settings" type="button">Settings <span class="chevron" aria-hidden="true"></span></button>
         </section>
 
         <section id="screen-location" class="menu-screen" hidden>
@@ -100,57 +103,74 @@
           <p id="search-status" class="status" role="status"></p>
           <div id="results" class="results" aria-label="Search results"></div>
           <button id="clear-target" type="button" hidden>Clear destination</button>
-          <button class="back" data-screen="pause" type="button">Back</button>
         </section>
 
         <section id="screen-scenery" class="menu-screen" hidden>
-          <p class="status" id="scenery-status" role="status">Open scenery is active.</p>
-          <p class="fine-print">Google Photorealistic 3D streams real-world 3D cities, buildings, and terrain worldwide via Google Maps Platform. Open scenery provides an offline/fallback globe.</p>
-          <form id="google-key-form" class="scenery-actions" autocomplete="off">
-            <label for="google-key">Your Google Maps key</label>
-            <input id="google-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
-            <p class="fine-print" id="google-key-note"></p>
-            <button type="submit">Save key</button>
-            <button id="google-key-remove" type="button" hidden>Remove key</button>
-          </form>
+          <div id="scenery-card" class="scenery-card" data-tone="open">
+            <small class="label">Status</small>
+            <p id="scenery-status" role="status">Open scenery is active.</p>
+          </div>
           <div class="scenery-actions">
             <button id="google-connect" class="primary" type="button">Use Google Photorealistic 3D</button>
-            <button id="google-disconnect" type="button" hidden>Switch to Open Scenery</button>
+            <button id="google-disconnect" type="button" hidden>Switch to open scenery</button>
           </div>
-          <p class="fine-print">Subject to the <a href="https://cloud.google.com/maps-platform/terms?utm_campaign=gmp_mcp_codeassist_v1_aistudio" target="_blank" rel="noopener noreferrer">Google Maps Platform Terms of Service</a>.</p>
-          <button class="back" data-screen="pause" type="button">Back</button>
+          <label id="ground-over-google-row" class="setting" hidden>Our ground over Google 3D <select id="ground-over-google"><option value="off">Off</option><option value="auto">Low altitude</option><option value="on">Extended altitude</option></select></label>
+          <form id="google-key-form" class="scenery-actions" autocomplete="off">
+            <label for="google-key">Your Google Maps key</label>
+            <div class="field-row"><input id="google-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your key"><button type="submit">Save key</button></div>
+            <p class="fine-print" id="google-key-note"></p>
+            <button id="google-key-remove" type="button" hidden>Remove key</button>
+          </form>
+          <p class="fine-print">Open scenery is free and needs no key. Google Photorealistic 3D shows Google’s own 3D cities. It needs a key from a Google Cloud project with billing and the Map Tiles API turned on, and Google <a href="https://developers.google.com/maps/billing-and-pricing/pricing" target="_blank" rel="noopener noreferrer">may charge</a> for heavy use. Subject to the <a href="https://cloud.google.com/maps-platform/terms?utm_campaign=gmp_mcp_codeassist_v1_aistudio" target="_blank" rel="noopener noreferrer">Google Maps Platform Terms of Service</a>.</p>
         </section>
 
         <section id="screen-controls" class="menu-screen" hidden>
-          <dl class="controls-list">
-            <dt>Move / steer</dt><dd>W A S D or arrows</dd>
-            <dt>Look and aim flight</dt><dd>Mouse</dd>
-            <dt>Run / boost flight</dt><dd>Shift</dd>
-            <dt>Jump</dt><dd>Space</dd>
-            <dt>Launch</dt><dd>W + Shift + Space or Space twice</dd>
-            <dt>Rise / descend in flight</dt><dd>Space / C</dd>
-            <dt>Go limp / ragdoll dive</dt><dd>G</dd>
-            <dt>Brake to a hover</dt><dd>X</dd>
-            <dt>Clear an obstruction and hover</dt><dd>R</dd>
-            <dt>Hold current cruise speed</dt><dd>F</dd>
-            <dt>Switch camera</dt><dd>V</dd>
-            <dt>Our ground over Google 3D</dt><dd>B</dd>
-            <dt>Release / capture mouse</dt><dd>Shift + M</dd>
-            <dt>Hide / show flight display</dt><dd>H</dd>
-            <dt>Pause</dt><dd>Esc or P</dd>
-          </dl>
-          <button class="back" data-screen="pause" type="button">Back</button>
+          <div class="control-group">
+            <h3 class="label">Fly</h3>
+            <dl class="controls-list">
+              <div><dt>Steer</dt><dd><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> or arrows</dd></div>
+              <div><dt>Look and aim</dt><dd>Mouse</dd></div>
+              <div><dt>Boost</dt><dd><kbd>Shift</kbd></dd></div>
+              <div><dt>Rise / descend</dt><dd><kbd>Space</kbd> <kbd>C</kbd></dd></div>
+              <div><dt>Brake to a hover</dt><dd><kbd>X</kbd></dd></div>
+              <div><dt>Hold this speed</dt><dd><kbd>F</kbd></dd></div>
+            </dl>
+          </div>
+          <div class="control-group">
+            <h3 class="label">On foot</h3>
+            <dl class="controls-list">
+              <div><dt>Run</dt><dd><kbd>Shift</kbd></dd></div>
+              <div><dt>Jump</dt><dd><kbd>Space</kbd></dd></div>
+              <div><dt>Take off</dt><dd><kbd>Space</kbd> twice</dd></div>
+              <div><dt>Take off at speed</dt><dd><kbd>W</kbd> <span>+</span> <kbd>Shift</kbd> <span>+</span> <kbd>Space</kbd></dd></div>
+            </dl>
+          </div>
+          <div class="control-group">
+            <h3 class="label">Fun and rescue</h3>
+            <dl class="controls-list">
+              <div><dt>Go limp and tumble</dt><dd><kbd>G</kbd></dd></div>
+              <div><dt>Stuck? Back to a hover</dt><dd><kbd>R</kbd></dd></div>
+            </dl>
+          </div>
+          <div class="control-group">
+            <h3 class="label">View</h3>
+            <dl class="controls-list">
+              <div><dt>Switch camera</dt><dd><kbd>V</kbd></dd></div>
+              <div><dt>Hide / show the display</dt><dd><kbd>H</kbd></dd></div>
+              <div><dt>Free / catch the mouse</dt><dd><kbd>Shift</kbd> <span>+</span> <kbd>M</kbd></dd></div>
+              <div><dt>Our ground over Google 3D</dt><dd><kbd>B</kbd></dd></div>
+              <div><dt>Pause</dt><dd><kbd>Esc</kbd> or <kbd>P</kbd></dd></div>
+            </dl>
+          </div>
         </section>
 
         <section id="screen-settings" class="menu-screen" hidden>
           <label class="setting">Graphics <select id="quality"><option value="low">Low</option><option value="balanced">Balanced</option><option value="high">High</option></select></label>
           <label class="setting">Units <select id="units"><option value="imperial">Imperial</option><option value="metric">Metric</option></select></label>
-          <label class="setting">Mouse sensitivity <input id="sensitivity" type="range" min="0.4" max="2" step="0.1"></label>
-          <label class="setting">Sound <input id="volume" type="range" min="0" max="1" step="0.05"></label>
-          <label class="setting">Our ground over Google 3D <select id="ground-over-google"><option value="off">Off</option><option value="auto">Low altitude</option><option value="on">Extended altitude</option></select></label>
-          <label class="setting">Superhero landing mode <input id="superhero-landing" type="checkbox"></label>
-          <label class="setting">Camera and speed effects <input id="speed-effects" type="checkbox"></label>
-          <button class="back" data-screen="pause" type="button">Back</button>
+          <label class="setting">Mouse sensitivity <span class="slider"><output id="sensitivity-value"></output><input id="sensitivity" type="range" min="0.4" max="2" step="0.1"></span></label>
+          <label class="setting">Sound <span class="slider"><output id="volume-value"></output><input id="volume" type="range" min="0" max="1" step="0.05"></span></label>
+          <label class="setting">Superhero landing mode <input id="superhero-landing" class="switch" type="checkbox"></label>
+          <label class="setting">Camera and speed effects <input id="speed-effects" class="switch" type="checkbox"></label>
         </section>
       </div>
     </dialog>

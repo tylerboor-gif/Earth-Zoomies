@@ -81,3 +81,15 @@ test('the small parts of homes come out of their packing as they went in', async
     for (let k = 28; k < 44; k++) assert.equal(out[i * 44 + k], bytes[i * 44 + k])
   }
 })
+
+test('a hipped roof whose ends meet in one point has no slope without a direction', () => {
+  // Square, and longer across its ridge than along it, as a laser scan sometimes has it.
+  for (const [ring, alongX] of [[[[0, 0], [10, 0], [10, 10], [0, 10]], false], [[[0, 0], [16, 0], [16, 8], [0, 8]], false], [[[0, 0], [8, 0], [8, 16], [0, 16]], true]]) {
+    const { planes } = pitchedRoof(ring, { shape: 'hip', pitch: .5, eave: .4, measured: [{ alongX, shape: 'hip', eave: 3, ridge: 6 }] })
+    assert.equal(planes.length, 4)
+    for (const [a, b, c] of planes) {
+      const u = b.map((value, i) => value - a[i]), v = c.map((value, i) => value - a[i])
+      assert.ok(Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) > 1)
+    }
+  }
+})

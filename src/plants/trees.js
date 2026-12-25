@@ -12,7 +12,9 @@ const FAR_CELL = 1024
 const HEADROOM = 45
 // Metres the camera may move before the trees around it are gathered again.
 const STRIDE = 3
-const LOCATIONS = { corner: 0, slant: 1, look: 2, tree: 3 }
+const LOCATIONS = { corner: 0, slant: 1, look: 2, tree: 3, stand: 4 }
+// A tree near by is sent as the four numbers of its packed form and the height of the ground it stands on.
+const NEAR_STRIDE = 12
 
 /**
  * Every tree is a flat picture taken from all sides, except those that look big. `full` and `plain` say
@@ -41,7 +43,7 @@ export class TreeModels {
   load(quality) {
     const scale = quality === 'low' ? .5 : 1
     return this.loading ??= Promise.all([fetch(`${BASE}trees.json`).then(response => response.json()), fetch(`${BASE}trees.bin`).then(response => response.arrayBuffer()),
-      picture('sprays.webp', scale), picture('bark.webp', scale), picture('far-colour.webp', scale), picture('far-shape.webp', scale)])
+      picture('sprays.webp', scale), picture('bark.webp', scale), picture('far-colour.webp', scale), picture('far-shape.webp', scale), picture('far-grain.webp', scale)])
       .then(files => { this.files = files }, error => {
         this.loading = undefined
         throw error
@@ -50,16 +52,16 @@ export class TreeModels {
 
   upload(context) {
     if (this.kinds) return
-    const [about, bytes, sprays, bark, colour, shape] = this.files
+    const [about, bytes, sprays, bark, colour, shape, grain] = this.files
     this.files = undefined
-    const texture = (source, mips, wrapT = TextureWrap.CLAMP_TO_EDGE) => {
-      const result = new Texture({ context, source, flipY: false, sampler: new Sampler({ wrapS: TextureWrap.CLAMP_TO_EDGE, wrapT,
+    const texture = (source, mips, wrapT = TextureWrap.CLAMP_TO_EDGE, wrapS = TextureWrap.CLAMP_TO_EDGE) => {
+      const result = new Texture({ context, source, flipY: false, sampler: new Sampler({ wrapS, wrapT,
         minificationFilter: TextureMinificationFilter.LINEAR_MIPMAP_LINEAR, magnificationFilter: TextureMagnificationFilter.LINEAR, maximumAnisotropy: mips }) })
       result.generateMipmap()
       source.close()
       return result
     }
-    this.textures = { sprayMap: texture(sprays, 2), barkMap: texture(bark, 4, TextureWrap.REPEAT), farColour: texture(colour, 1), farShape: texture(shape, 1) }
+    this.textures = { sprayMap: texture(sprays, 2), barkMap: texture(bark, 4, TextureWrap.REPEAT), farColour: texture(colour, 1), farShape: texture(shape, 1), farGrain: texture(grain, 1, TextureWrap.REPEAT, TextureWrap.REPEAT) }
     const mesh = ({ vertices: [at, size], indices: [from, count] }) => ({
       vertices: Buffer.createVertexBuffer({ context, typedArray: new Uint8Array(bytes, at, size), usage: BufferUsage.STATIC_DRAW }),
       indices: Buffer.createIndexBuffer({ context, typedArray: new Uint16Array(bytes, from, count), usage: BufferUsage.STATIC_DRAW, indexDatatype: IndexDatatype.UNSIGNED_SHORT }),
@@ -106,31 +108,27 @@ function shuffleInto(trees, keyOf) {
 /** Models of one kind around the camera, in one buffer that is filled again as the player moves. */
 class NearList {
   constructor(layer, kind, detail) {
-    Object.assign(this, { layer, kind, detail, count: 0, room: 0, data: undefined })
+    Object.assign(this, { layer, kind, detail, count: 0, room: 0, found: [] })
   }
 
-  push(trees, at) {
-    if ((this.count + 1) * 4 > (this.data?.length ?? 0)) {
-      const larger = new Uint16Array(Math.max(64 * 4, (this.data?.length ?? 0) * 2))
-      if (this.data) larger.set(this.data)
-      this.data = larger
-    }
-    for (let k = 0; k < 4; k++) this.data[this.count * 4 + k] = trees[at + k]
-    this.count++
-  }
-
-  upload(context) {
-    if (!this.count) return
-    if (this.room < this.data.length) {
+  /** Send the trees that are in view. A model has thousands of corners, so none is drawn behind the player's back. */
+  upload(context, visible, camera) {
+    this.count = 0
+    const { found } = this
+    if (!found.length) return
+    if (this.room < found.length) {
       this.release()
-      this.room = this.data.length
+      this.room = Math.max(32, found.length * 2)
+      this.data = new Uint16Array(this.room * NEAR_STRIDE / 2)
+      this.stands = new Float32Array(this.data.buffer)
       this.buffer = Buffer.createVertexBuffer({ context, sizeInBytes: this.data.byteLength, usage: BufferUsage.DYNAMIC_DRAW })
       const mesh = this.layer.models.kinds[this.kind][this.detail]
       const { BYTE, SHORT, UNSIGNED_SHORT } = ComponentDatatype
       const corner = (index, componentsPerAttribute, componentDatatype, offsetInBytes) => ({ index, vertexBuffer: mesh.vertices, componentsPerAttribute, componentDatatype,
         normalize: true, offsetInBytes, strideInBytes: 16 })
       this.array = new VertexArray({ context, indexBuffer: mesh.indices, attributes: [corner(0, 4, SHORT, 0), corner(1, 4, BYTE, 8), corner(2, 2, UNSIGNED_SHORT, 12),
-        { index: 3, vertexBuffer: this.buffer, componentsPerAttribute: 4, componentDatatype: UNSIGNED_SHORT, offsetInBytes: 0, strideInBytes: 8, instanceDivisor: 1 }] })
+        { index: 3, vertexBuffer: this.buffer, componentsPerAttribute: 4, componentDatatype: UNSIGNED_SHORT, offsetInBytes: 0, strideInBytes: NEAR_STRIDE, instanceDivisor: 1 },
+        { index: 4, vertexBuffer: this.buffer, componentsPerAttribute: 1, componentDatatype: ComponentDatatype.FLOAT, offsetInBytes: 8, strideInBytes: NEAR_STRIDE, instanceDivisor: 1 }] })
       const { layer } = this
       const { models } = layer, both = { owner: layer, primitiveType: PrimitiveType.TRIANGLES, modelMatrix: layer.scene.frame, vertexArray: this.array, count: mesh.count,
         pass: Pass.OPAQUE, cull: true, occlude: false, castShadows: false, boundingVolume: new BoundingSphere(),
@@ -138,7 +136,17 @@ class NearList {
       this.cover = new DrawCommand({ ...both, shaderProgram: models.coverProgram, renderState: models.state })
       this.command = new DrawCommand({ ...both, shaderProgram: models.meshProgram, renderState: models.lightState })
     }
-    this.buffer.copyFromArrayView(this.data.subarray(0, this.count * 4))
+    for (const { packed, stand, sphere, east, north, middle, nearest, furthest, cell } of found) {
+      const away = Math.hypot(east - camera.x, north - camera.y, middle - camera.z)
+      const grown = this.layer.grown(cell)
+      if (grown === 1 && away < nearest || away > furthest || !visible(sphere)) continue
+      const at = this.count++ * NEAR_STRIDE / 2
+      this.data.set(packed, at)
+      if (grown < 1) this.data[at + 2] = packed[2] & ~1023 | Math.max(1, (packed[2] & 1023) * grown)
+      this.stands[at / 2 + 2] = stand
+    }
+    if (!this.count) return
+    this.buffer.copyFromArrayView(this.data.subarray(0, this.count * NEAR_STRIDE / 2))
     this.command.instanceCount = this.cover.instanceCount = this.count
   }
 
@@ -213,7 +221,14 @@ export class TreeLayer {
       { index: 1, vertexBuffer: buffer, componentsPerAttribute: 4, componentDatatype: ComponentDatatype.UNSIGNED_SHORT, offsetInBytes: cell.start * 8, strideInBytes: 8, instanceDivisor: 1 }] })
     return cell.command = new DrawCommand({ owner: this, primitiveType: PrimitiveType.TRIANGLES, modelMatrix: this.scene.frame, vertexArray: cell.array, count: 6,
       shaderProgram: models.pictureProgram, renderState: models.state, pass: Pass.OPAQUE, cull: true, occlude: false, boundingVolume: cell.sphere,
-      uniformMap: { ...this.uniforms, u_share: () => cell.share } })
+      uniformMap: { ...this.uniforms, u_share: () => cell.share, u_grown: () => this.grown(cell) } })
+  }
+
+  /** Trees that a laser scan adds under the player's eyes grow up within two seconds, and never pop up. */
+  grown({ born }) {
+    if (born === undefined) return 1
+    const t = Math.min(1, (performance.now() - born) / 2000)
+    return Math.max(.05, t * t * (3 - 2 * t))
   }
 
   collect(cell, visible, found) {
@@ -235,7 +250,8 @@ export class TreeLayer {
     for (const cell of this.added) this.collect(cell, visible, found)
     // Nearest first, so that crowns in front spare the graphics card the ones behind.
     found.sort((a, b) => a.away - b.away)
-    this.gather(quality, context)
+    this.gather(quality)
+    for (const list of this.lists) list.upload(context, visible, scene.camera)
     const near = this.lists.filter(list => list.count)
     for (const { cover } of near) {
       Cartesian3.clone(camera.positionWC, cover.boundingVolume.center)
@@ -254,13 +270,14 @@ export class TreeLayer {
   }
 
   /** Find the trees near enough for a model. The shader draws the same line, tree by tree. */
-  gather({ full, fullMost, plain, plainMost }, context) {
+  gather({ full, fullMost, plain, plainMost }) {
     const { scene } = this, { camera } = scene
     if (Cartesian3.distance(camera, this.gathered) < STRIDE && this.gatheredFor === plainMost) return
     Cartesian3.clone(camera, this.gathered)
     this.gatheredFor = plainMost
-    for (const list of this.lists) list.count = 0
+    for (const list of this.lists) list.found.length = 0
     const { width, height } = scene.place, lists = this.lists
+    let crowns = 0
     const scan = (cell, trees) => {
       if (scene.distance(cell) > plainMost + STRIDE) return
       for (let i = cell.start * 4, end = i + cell.count * 4; i < end; i += 4) {
@@ -268,17 +285,22 @@ export class TreeLayer {
         const east = (trees[i] / 65535 - .5) * width - camera.x, north = (.5 - trees[i + 1] / 65535) * height - camera.y
         const flat = east * east + north * north
         if (flat > limit * limit) continue
-        const up = scene.heights.at(east + camera.x, north + camera.y) + size * .5 - camera.z, away = Math.sqrt(flat + up * up)
+        const x = east + camera.x, y = north + camera.y, stand = scene.heights.at(x, y), middle = stand + size * .5
+        const up = middle - camera.z, away = Math.sqrt(flat + up * up)
         if (away > limit) continue
+        // How many crowns lie over the camera, for eyes that get used to the dark.
+        const wide = size * SPECIES[kindOf(trees[i + 3])].spread * .5
+        if (flat < 400 && stand + size > camera.z + 4) crowns += wide * wide / 400
         const kind = kindOf(trees[i + 3]), whole = Math.min(size * full, fullMost)
-        if (away < whole + STRIDE + 1) lists[kind * 2].push(trees, i)
-        // Each tree has its own line between .84 and 1 of the limit.
-        if (away > whole * .82 - STRIDE - 1) lists[kind * 2 + 1].push(trees, i)
+        const tree = { cell, packed: trees.slice(i, i + 4), stand, east: x, north: y, middle, sphere: new BoundingSphere(scene.world(x, y, middle), size * this.models.reach[kind] * 1.7 + 1) }
+        // Each tree has its own line between .84 and 1 of the limit, which the shader draws exactly.
+        if (away < whole + STRIDE + 1) lists[kind * 2].found.push({ ...tree, nearest: 0, furthest: whole + .5 })
+        if (away > whole * .82 - STRIDE - 1) lists[kind * 2 + 1].found.push({ ...tree, nearest: whole * .83 - .5, furthest: Math.min(size * plain, plainMost) + .5 })
       }
     }
     for (const block of this.blocks) if (scene.distance(block) < plainMost + STRIDE) for (const cell of block.cells) scan(cell, this.trees)
     for (const cell of this.added) scan(cell, cell.trees)
-    for (const list of lists) list.upload(context)
+    this.canopy = crowns
   }
 
   /**
@@ -367,7 +389,7 @@ export class TreeLayer {
     this.dropAdded()
     if (!packed.length) return
     const trees = new Uint16Array(packed)
-    this.added = [{ start: 0, count: trees.length / 4, west: square.west, south: square.south, size: square.size, trees,
+    this.added = [{ born: performance.now(), start: 0, count: trees.length / 4, west: square.west, south: square.south, size: square.size, trees,
       buffer: Buffer.createVertexBuffer({ context: this.context, typedArray: trees, usage: BufferUsage.STATIC_DRAW }),
       ...this.scene.bounds(square.west, square.south, square.size, square.size, HEADROOM) }]
   }

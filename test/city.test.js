@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { dress, identify } from '../src/city/identify.js'
-import { pyramidRoof } from '../src/city/landmarks.js'
+import { stonePyramid } from '../src/city/landmarks.js'
 import { pitchedRoof, wings } from '../src/city/roofs.js'
 import { composeTile } from '../src/city/tile.js'
 
@@ -87,7 +87,15 @@ test('the pyramids at Giza are pyramids, not office blocks', () => {
   const khufu = { area: 52900, long: 230, wide: 230, height: 138.8, floors: 40, subtype: 'entertainment', roofShape: 'pyramidal', roofHeight: 138 }
   assert.equal(identify(khufu, { land: undefined, neighbours: 3, bigger: 900, typical: 100 }), 'monument')
   assert.notEqual(identify({ ...khufu, roofHeight: 12 }, { land: 'commercial', neighbours: 30, bigger: 900, typical: 900 }), 'monument')
-  const roof = pyramidRoof([[0, 0], [230, 0], [230, 230], [0, 230]], 136)
-  assert.equal(roof.planes.length, 4)
-  for (const plane of roof.planes) assert.deepEqual(plane[2], [115, 115, 136])
+  // A small one without a height is known by its name.
+  assert.equal(identify({ area: 350, long: 21, wide: 17, name: 'Subsidiary pyramid', roofShape: 'pyramidal' }, country), 'monument')
+  // Stone from the ground to the point, with no wall under it.
+  const vertices = [], mesh = { indices: [], get count() { return vertices.length }, vertex: (p, u, v, width, top, colour, normal) => vertices.push({ p, normal }) }
+  const sides = stonePyramid(mesh, [[0, 0], [230, 0], [230, 230], [0, 230]], 58, 60, 138)
+  assert.equal(sides.length, 4)
+  for (const [a, b, peak] of sides) {
+    assert.deepEqual(peak, [115, 115, 198])
+    assert.ok(a[2] === 58 && b[2] === 58)
+  }
+  for (const { p, normal } of vertices) assert.ok(normal[2] > .4 && normal[0] * (p[0] - 115) + normal[1] * (p[1] - 115) >= 0)
 })

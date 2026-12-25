@@ -196,6 +196,11 @@ export const groundVertex = `
   vec2 outside = max(u_hole.xy - p, p - u_hole.zw);
   if (u_hole.z > u_hole.x) v_place.z -= 70.0 * (1.0 - smoothstep(0.0, 380.0, max(outside.x, outside.y)));
   gl_Position = project(v_place - vec3(0.0, 0.0, corner.z * (6.0 + u_node.z * .09)));
+#ifdef CORNER_DEPTH
+  // Cesium works out its curved depth for each pixel, which stops the graphics card from skipping hidden ground.
+  // Some way off a square of the mesh is so small in depth that its corners are enough.
+  gl_Position.z = (2.0 * log2(max(gl_Position.w - czm_currentFrustum.x + 1.0, 1e-6)) * czm_oneOverLog2FarDepthFromNearPlusOne - 1.0) * gl_Position.w;
+#endif
 `
 
 export const groundShaders = [`${shared}${vertexShared}

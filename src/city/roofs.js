@@ -115,7 +115,11 @@ export function pitchedRoof(ring, { shape, pitch, eave, limit = 6, measured }) {
     const middle = (v0 + v1) / 2
     rise = Math.max(rise, level + top)
     const flip = !alongX
-    const add = (list, ...points) => list.push(flip ? points.reverse() : points)
+    const add = (list, ...corners) => {
+      // Where a hipped roof has no ridge its two ends are one point. Kept twice, the slope would face nowhere and turn black.
+      const points = corners.filter((p, i) => i === 0 || Math.hypot(...p.map((value, k) => value - corners[i - 1][k])) > .02)
+      if (points.length > 2) list.push(flip ? points.reverse() : points)
+    }
     if (level > lowest + .05) {
       // The walls of a taller part go on above the roofs that lean against it.
       const inset = .03, down = lowest - level

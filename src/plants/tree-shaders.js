@@ -84,6 +84,7 @@ in vec4 corner;
 in vec4 slant;
 in vec2 look;
 in vec4 tree;
+in float stand;
 uniform float u_whole;
 uniform float u_reach[${KINDS}];
 out vec3 v_place;
@@ -94,7 +95,7 @@ flat out vec3 v_bark;
 
 void main() {
   Tree t = readTree(tree);
-  t.ground = heightAt(t.p);
+  t.ground = stand;
   float asleep_ = asleep(t), away = distance(vec3(t.p, t.ground + t.size * .5), u_camera);
   vec2 limits = limitsOf(t);
   bool mine = u_whole > .5 ? away < limits.x : away >= limits.x && away < limits.y;
@@ -113,7 +114,9 @@ void main() {
   v_slant = vec4(normalize(spin(vec3(slant.xy / t.wide, slant.z), t.turn)), slant.w);
   v_look = bark ? vec2(look.x, look.y * 16.0) : look;
   v_bark = vec3(bark ? 1.0 : 0.0, t.size * u_reach[t.kind] * .62, t.kind == ${KIND.palm} ? 0.0 : 1.0);
-  v_tint = vec4(bark ? vec3(.86 + .28 * fract(t.seed * 31.7)) : tintOf(t), t.sun);
+  // Real gaps between sprays make a model darker than its picture, most of all between needles.
+  float match = t.kind >= ${KIND.pine} && t.kind <= ${KIND.cypress} ? 1.28 : 1.09;
+  v_tint = vec4(bark ? vec3(.86 + .28 * fract(t.seed * 31.7)) : tintOf(t) * match, t.sun);
   gl_Position = onScreen(v_place);
 }`, `${shared}${sunShared}${light}
 uniform sampler2D u_sprayMap;
@@ -166,11 +169,13 @@ export const pictureShaders = [`${shared}${vertexShared}${depthShared}${setting}
 in vec2 corner;
 in vec4 tree;
 uniform float u_share;
+uniform float u_grown;
 uniform float u_reach[${KINDS}];
 out vec3 v_place;
 out vec2 v_at0;
 out vec2 v_at1;
 out vec2 v_at2;
+out vec3 v_grain;
 flat out vec4 v_spot01;
 flat out vec3 v_spot2;
 flat out vec3 v_weight;
@@ -195,6 +200,7 @@ void onto(vec2 frame, vec3 q, vec3 d, out vec2 at, out vec2 shift) {
 
 void main() {
   Tree t = readTree(tree);
+  t.size *= u_grown;
   t.ground = heightAt(t.p);
   float asleep_ = asleep(t);
   vec3 middle = vec3(t.p, t.ground - .05 + t.size * .5 * (1.0 - asleep_));
@@ -221,6 +227,8 @@ void main() {
   vec3 offset = spin(vec3(q.xy * t.wide, q.z), t.turn) * reach * t.size;
   offset.xy += breeze(t, clamp(q.z * reach + .5, 0.0, 1.0));
   v_place = middle + offset;
+  // Seven metres of leaves to a tile, and another part of it for each tree.
+  v_grain = vec3(corner * reach * t.size / 7.0 + t.seed * vec2(7.3, 3.7), t.kind >= ${KIND.pine} && t.kind <= ${KIND.cypress} ? 1.0 : 0.0);
 
   vec3 folded = d / (abs(d.x) + abs(d.y) + abs(d.z));
   vec2 grid = clamp(vec2(folded.x + folded.y, folded.x - folded.y) * .5 + .5, 0.0, 1.0) * ${(FRAMES - 1).toFixed(1)};
@@ -258,10 +266,12 @@ void main() {
 }`, `${shared}${sunShared}${light}
 uniform sampler2D u_farColour;
 uniform sampler2D u_farShape;
+uniform sampler2D u_farGrain;
 in vec3 v_place;
 in vec2 v_at0;
 in vec2 v_at1;
 in vec2 v_at2;
+in vec3 v_grain;
 flat in vec4 v_spot01;
 flat in vec3 v_spot2;
 flat in vec3 v_weight;
@@ -287,21 +297,33 @@ void look(vec2 at, vec2 spot, vec2 shift, float weight, float level) {
   sumShape += vec4(shape.rgb, 1.0) * share;
 }
 
+#ifdef SHADOW_MAP
+// The sun sees one flat picture of each tree, and only its outline counts.
+void main() {
+  vec2 at = v_weight.x > .5 ? v_at0 : v_weight.y > .5 ? v_at1 : v_at2, spot = v_weight.x > .5 ? v_spot01.xy : v_weight.y > .5 ? v_spot01.zw : v_spot2.xy;
+  if (max(abs(at.x), abs(at.y)) > .985) discard;
+  float texels = max(length(dFdx(v_at0)), length(dFdy(v_at0))) * .5 * float(textureSize(u_farColour, 0).x) / ACROSS;
+  float level = clamp(log2(max(texels, 1.0)), 0.0, 4.0), rim = .5 / 64.0 * exp2(min(level, 3.0));
+  if (textureLod(u_farColour, (spot + clamp(at * .5 + .5, rim, 1.0 - rim)) / ACROSS, level).a < mix(.46, .36, level / 4.0)) discard;
+  out_FragColor = vec4(1.0);
+}
+#else
 void main() {
   float texels = max(length(dFdx(v_at0)), length(dFdy(v_at0))) * .5 * float(textureSize(u_farColour, 0).x) / ACROSS;
   float level = clamp(log2(max(texels, 1.0)), 0.0, 4.0);
   look(v_at0, v_spot01.xy, v_shift01.xy, v_weight.x, level);
   look(v_at1, v_spot01.zw, v_shift01.zw, v_weight.y, level);
   look(v_at2, v_spot2.xy, v_shift2, v_weight.z, level);
-  if (sumColour.a < mix(.46, .36, level / 4.0)) discard;
-#ifdef SHADOW_MAP
-  out_FragColor = vec4(1.0);
-#else
-  vec3 colour = sumColour.rgb / sumColour.a * v_tint.rgb, shape = sumShape.rgb / sumShape.a;
+  // Seen larger than it was taken, a picture is soft, so leaves of the right size are laid over it.
+  float larger = 1.0 - smoothstep(.45, 1.1, texels), leaves = .5;
+  if (larger > 0.0) leaves = mix(.5, dot(texture(u_farGrain, v_grain.xy).rg, vec2(1.0 - v_grain.z, v_grain.z)), larger);
+  if (sumColour.a + (leaves - .5) * .55 < mix(.46, .36, level / 4.0)) discard;
+  vec3 colour = sumColour.rgb / sumColour.a * v_tint.rgb * max(.25, .1 + 1.8 * leaves);
+  vec3 shape = sumShape.rgb / sumShape.a;
   vec2 lean = shape.xy * 2.0 - 1.0;
   vec3 n = normalize(v_right * lean.x + v_up * lean.y + v_out * sqrt(max(.02, 1.0 - dot(lean, lean))));
   vec3 toEye = u_camera - v_place;
   vec3 lit = leafLight(colour, n, shape.z, v_tint.a, v_place, v_spot2.z, toEye);
   out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.0);
-#endif
-}`]
+}
+#endif`]
