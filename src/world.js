@@ -1227,7 +1227,7 @@ export class EarthWorld {
       if (hover) flight.pitch = flight.steeringPitch = -0.04
     } else if (exited === 'olympia') {
       const destination = hover
-        ? { x: 0, z: -125, y: this.olympiaGround + 48 - OLYMPIA.base }
+        ? { x: 0, z: -125, y: this.olympiaGround + 42 - OLYMPIA.base }
         : { x: 0, z: -140 * side, y: this.olympiaGround + 62 - OLYMPIA.base }
       flight.heading = hover ? Math.PI : side > 0 ? 0 : Math.PI
       if (!hover) flight.steeringHeading = flight.travelHeading = flight.heading
@@ -1243,7 +1243,7 @@ export class EarthWorld {
       if (hover) flight.pitch = flight.steeringPitch = -0.04
     } else if (exited === 'artemis') {
       const destination = hover
-        ? { x: 0, z: -125, y: this.artemisGround + 48 - ARTEMIS.base }
+        ? { x: 0, z: -125, y: this.artemisGround + 44 - ARTEMIS.base }
         : { x: 0, z: -140 * side, y: this.artemisGround + 62 - ARTEMIS.base }
       flight.heading = hover ? Math.PI : side > 0 ? 0 : Math.PI
       if (!hover) flight.steeringHeading = flight.travelHeading = flight.heading
@@ -1471,7 +1471,9 @@ export class EarthWorld {
       if (Number.isFinite(groundHeight) && groundHeight >= 0 && groundHeight < 60) this.rhodesGround = groundHeight
     }
     if (this.nearGiza(flight)) {
-      const groundHeight = this.terrainTiles.cachedPoint(CesiumMath.toRadians(GIZA.lon), CesiumMath.toRadians(GIZA.lat))
+      // beside the lower gate: at the middle, the terrain itself bulges with the pyramid
+      const { lat, lon } = gizaPosition({ x: GIZA.lowEast + 50, y: 0, z: 0 })
+      const groundHeight = this.terrainTiles.cachedPoint(CesiumMath.toRadians(lon), CesiumMath.toRadians(lat))
       if (Number.isFinite(groundHeight) && groundHeight >= 15 && groundHeight < 140) this.gizaGround = groundHeight
     }
     if (this.nearPharos(flight)) {
