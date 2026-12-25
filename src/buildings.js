@@ -20,8 +20,8 @@ const HEIGHT_CELLS = 128
 const HEIGHT_GRID = HEIGHT_CELLS + 2
 const QUALITY = {
   low: { radius: 1, tiles: 5, cache: 9, features: 2200, height: 3000, fine: 130 },
-  balanced: { radius: 1, tiles: 9, cache: 13, features: 5500, height: 5000, fine: 260 },
-  high: { radius: 2, tiles: 21, cache: 28, features: 9000, height: 6500, fine: 360 },
+  balanced: { radius: 1, tiles: 9, cache: 13, features: 5500, height: 5000, fine: 225 },
+  high: { radius: 2, tiles: 21, cache: 28, features: 9000, height: 6500, fine: 300 },
 }
 const SUN = new Cartesian3(Math.sin(CesiumMath.toRadians(248)) * Math.cos(CesiumMath.toRadians(34)),
   Math.cos(CesiumMath.toRadians(248)) * Math.cos(CesiumMath.toRadians(34)), Math.sin(CesiumMath.toRadians(34)))
