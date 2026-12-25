@@ -400,7 +400,7 @@ export class PlaceScene {
     return this.command('sky', {
       vertexArray: new VertexArray({ context, indexBuffer: mesh.indices, attributes: [attribute(0, mesh.vertices, 3, 0, 12)] }),
       count: mesh.count,
-      shaderProgram: program(skyShaders, { corner: 0 }),
+      shaderProgram: program([skyShaders[0], new ShaderSource({ defines: ['LOG_DEPTH_READ_ONLY'], sources: [skyShaders[1]] })], { corner: 0 }),
       renderState: RenderState.fromCache({ depthTest: { enabled: true }, depthMask: false,
         cull: { enabled: false }, blending: BlendingState.ALPHA_BLEND }),
       pass: Pass.TRANSLUCENT, modelMatrix: this.skyFrame, cull: false,
@@ -643,6 +643,9 @@ export class RealPlaces {
       if (this.live[kind]) this.scene.primitives.remove(this.live[kind].view)
       this.live[kind] = next
       this.next[kind] = undefined
+    } else if (next?.view) {
+      // It is sent to the graphics card a piece each frame, so keep frames coming while the player hangs still.
+      this.scene.requestRender()
     }
     this.dropFarLive(kind, lat, lon)
     const view = this.live[kind]?.view
