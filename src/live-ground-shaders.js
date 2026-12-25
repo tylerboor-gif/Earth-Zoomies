@@ -159,6 +159,11 @@ void main() {
         // The air between the camera and the ground washed the picture out. Close by there is none.
         growing *= mix(vec3(1.0), mix(vec3(.91, .84, .72), vec3(.82, .85, .66), lush), touch);
         laid *= mix(vec3(1.0), vec3(.84, .81, .76), touch);
+        // Pale concrete burns out to white in a photograph. Underfoot it is a light grey.
+        laid /= 1.0 + max(0.0, dot(laid, vec3(.3, .59, .11)) - .26) * 1.5 * touch;
+        // No field is as yellow as a photograph of ripe grass.
+        float rich = 1.0 - min(growing.r, min(growing.g, growing.b)) / max(growing.r, max(growing.g, max(growing.b, .001)));
+        growing = mix(growing, vec3(dot(growing, vec3(.3, .59, .11))), smoothstep(.72, 1.0, rich) * .45 * touch);
         // Clover, moss and straw between the blades.
         growing *= mix(vec3(1.0), mix(vec3(1.10, 1.0, .86), vec3(.92, 1.03, .96), smoothstep(.35, .65, clumps.g)), touch * .8);
         vec3 chips = texture(u_grainMap, v_place.xy / .83).rgb;
@@ -204,6 +209,9 @@ void main() {
     land = mix(land, vec3(.80, 1.17, .46) * min(bright, .085 + bright * .32), leafy * .72 * (1.0 - snow) * (1.0 - air.a * .6));
     land = mix(land, mix(vec3(tone), vec3(.25, .24, .22), .62 * (1.0 - air.a * .75)) * (.84 + patchy.b * .28), town * (1.0 - leafy * .92));
   }
+
+  // Lit by the sun, the photograph has to come out as bright as it was from the sky.
+  if (yard < 1.0) land = mix(land, air.rgb * 1.12 / (SUN_COLOUR * max(u_sun.z, .2) + SKY_COLOUR), air.a * .9);
 
   // Underfoot a photograph is a blur of shadows and parked cars. It only says what the ground is
   // made of here, and clean lawn, dry soil and paving are laid down in its place.

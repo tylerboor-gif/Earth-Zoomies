@@ -126,6 +126,9 @@ function dropPatches(mask, width, height, unwanted) {
 
 export const GROUND = { growing: 1, bare: 2, paved: 3, pool: 4, canopy: 5, shade: 6, roof: 7 }
 
+/** How far a colour leans to red and away from blue. */
+const warmth = (image, i) => (image[i * 4] - image[i * 4 + 2]) / (image[i * 4] + image[i * 4 + 1] + image[i * 4 + 2] + 1)
+
 /**
  * What each pixel shows. image: RGBA bytes, infrared: one byte a pixel, or nothing where there is none.
  * roofs, roads: 1 where the map has them. metre: pixels in a metre.
@@ -147,13 +150,20 @@ export function classifyGround({ image, infrared, roofs, roads, width, height, m
   const softGreen = blur(green, width, height, 1)
 
   // Every state flies its own cameras. Roads are the one thing whose look is known everywhere.
-  let roadGreen = 0, roadCount = 0
+  const roadGreens = new Uint32Array(64)
+  let roadWarm = 0, roadCount = 0
   for (let i = 0; i < count; i += 5) {
     if (!roads[i] || roofs[i] || tone[i] < 60) continue
-    roadGreen += clamp(green[i], -.5, .25)
+    roadGreens[clamp((green[i] + .5) * 64 | 0, 0, 63)]++
+    roadWarm += clamp(warmth(image, i), -.05, .10)
     roadCount++
   }
-  const line = clamp((roadCount > 200 ? roadGreen / roadCount : -.05) + .13, -.04, .16)
+  // Trees reach over many streets and maps are a little off, so the greener half of it is not street.
+  let bin = 0
+  for (let seen = 0; bin < 63 && (seen += roadGreens[bin]) < roadCount * .4;) bin++
+  const line = clamp((roadCount > 200 ? (bin + .5) / 64 - .5 : -.05) + .13, -.04, .16)
+  // Dry grass is hardly greener than a street, but it is warmer.
+  const grey = roadCount > 200 ? clamp(roadWarm / roadCount + .055, .045, .085) : .085
   const roadTone = roadCount > 200 ? percentile(tone, .5, i => roads[i] && !roofs[i] && tone[i] > 60) : 130
   const lawnTone = percentile(softTone, .7, i => softGreen[i] > line + .08 && !roofs[i]) ?? 110
   const shadeTone = clamp(Math.min(roadTone * .55, lawnTone * .62), 38, 84)
@@ -173,9 +183,9 @@ export function classifyGround({ image, infrared, roofs, roads, width, height, m
       kind[i] = tone[i] < shadeTone * .9 ? GROUND.shade : dark || lively && softTone[i] < lawnTone * .97 || spread > 17 + lawnTone * .05 ? GROUND.canopy : GROUND.growing
     } else if (tone[i] < shadeTone) kind[i] = GROUND.shade
     else {
-      const warm = (r - b) / (r + g + b + 1)
+      const warm = warmth(image, i), grass = smooth(line - .10, line - .01, softGreen[i])
       // Dry earth and straw are warm. Concrete, gravel and asphalt are all but grey.
-      kind[i] = warm > .085 || softGreen[i] > line - .045 && warm > .045 ? GROUND.bare : GROUND.paved
+      kind[i] = warm > grey - grass * .035 ? GROUND.bare : GROUND.paved
     }
   }
   // Trees are lumps of light and dark leaves. Where most of a spot is tree, all of it is.
