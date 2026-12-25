@@ -1,10 +1,25 @@
 import * as THREE from 'three'
 import { Cartesian3, Matrix4, Transforms } from 'cesium'
-import { RHODES, RHODES_RETURN_GATE } from './rhodes-layout.js'
-import { createColossusMonument } from './rhodes-colossus.js'
-import { createRhodesHarbor, RHODES_SUN } from './rhodes-harbor.js'
+import { RHODES, RHODES_RETURN_GATE, TEMPLE, islandHeight } from './rhodes-layout.js'
+import { SUN, createRhodesPalette } from './rhodes-palette.js'
+import { createColossus } from './rhodes-colossus.js'
+import { createSunTemple } from './rhodes-temple.js'
+import { createHall, hallAir } from './rhodes-hall.js'
+import { createTown } from './rhodes-town.js'
+import { createQuay } from './rhodes-quay.js'
+import { createHills } from './rhodes-hills.js'
+import { plantTrees } from './rhodes-trees.js'
+import { createFleet } from './rhodes-fleet.js'
+import { createRhodesSea } from './rhodes-sea.js'
+import { cityPlan } from './rhodes-plan.js'
+import { forgetFigures } from './rhodes-kit.js'
+import { createPilotWaterSpray, createSeagulls } from './rhodes-harbor.js'
+import { setWind } from './flora.js'
 import { createSky } from './wonder-sky.js'
+import { createSunLight } from './sun-light.js'
 import { WonderPipeline } from './wonder-pipeline.js'
+
+const HAZE = [.50, .58, .68]
 
 export function detectSoftwareGl() {
   try {
@@ -98,78 +113,68 @@ export function createReturnMirage(gate = RHODES_RETURN_GATE) {
   }
 }
 
+/** Rhodes a few hours after sunrise: the harbor, the Colossus, the town and the Temple of Helios. */
 export class RhodesRealm {
   constructor(container, quality) {
     this.isSoftwareGl = detectSoftwareGl()
     this.contextLost = false
+    this.disposed = false
+    this.container = container
     this.scene = new THREE.Scene()
-    this.camera = new THREE.PerspectiveCamera(44, 1, 0.18, 9000)
+    this.camera = new THREE.PerspectiveCamera(44, 1, .18, 32000)
     this.look = new THREE.Vector3()
-    this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
-      powerPreference: 'high-performance',
-    })
+    this.renderer = new THREE.WebGLRenderer({ antialias: !this.isSoftwareGl, powerPreference: 'high-performance' })
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.AgXToneMapping
-    this.renderer.toneMappingExposure = 1.12
+    this.renderer.toneMappingExposure = 1.05
     this.renderer.shadowMap.type = THREE.PCFShadowMap
-    this.renderer.shadowMap.autoUpdate = true
     this.canvas = this.renderer.domElement
     this.canvas.className = 'wonder-scene'
     this.canvas.setAttribute('aria-label', RHODES.name)
-    this.container = container
-
-    this.onContextLost = event => {
-      event.preventDefault()
-      this.contextLost = true
-    }
-    this.onContextRestored = () => {
-      this.contextLost = false
-    }
+    this.onContextLost = event => { event.preventDefault(); this.contextLost = true }
+    this.onContextRestored = () => { this.contextLost = false }
     this.canvas.addEventListener('webglcontextlost', this.onContextLost, false)
     this.canvas.addEventListener('webglcontextrestored', this.onContextRestored, false)
 
-    this.sky = createSky({
-      sun: RHODES_SUN, photo: { name: 'rhodes', sunU: 0.595, sunAltitude: 47.9 }, gain: 1.45, cover: .46,
-      zenith: [.09, .21, .48], horizon: [.60, .68, .76], glow: [1.25, 1.08, .84], ground: [.16, .20, .22],
-    })
+    this.sky = createSky({ sun: SUN, photo: { name: 'rhodes', sunU: .6372, sunAltitude: 12.9 }, gain: 1.35, cover: 0, zenith: [.10, .22, .48], horizon: HAZE, glow: [1.15, .92, .66], ground: [.26, .28, .26] })
     this.scene.add(this.sky.mesh)
-    this.envTarget = this.sky.environment(this.renderer)
-    this.scene.environment = this.envTarget.texture
-    this.disposed = false
-    const skyReady = this.sky.ready.then(loaded => {
-      // Relight everything from the photographed sky once it has arrived.
+
+    const low = quality === 'low' || quality === 0, plan = cityPlan()
+    const mats = this.mats = createRhodesPalette({ quality, maxAnisotropy: Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 4) })
+    this.group = new THREE.Group(); this.group.name = 'Rhodes'; this.scene.add(this.group)
+    this.colossus = createColossus(this.group, mats, quality)
+    this.temple = createSunTemple(this.group, mats, quality)
+    this.hall = createHall(this.group, mats, quality)
+    this.hills = createHills(this.group, mats, quality, plan)
+    this.trees = plantTrees(this.group, mats, quality, plan)
+    this.town = createTown(this.group, mats, quality, plan)
+    this.quay = createQuay(this.group, mats, quality)
+    this.fleet = createFleet(this.group, mats, low)
+    this.sea = createRhodesSea({ low, sky: this.sky, sun: SUN })
+    this.spray = createPilotWaterSpray(low, islandHeight, [.95, .97, 1], SUN)
+    this.gulls = createSeagulls(low)
+    this.sun = createSunLight(SUN, { color: [1, .82, .60], intensity: 6.0, resolution: low ? 1024 : quality === 'high' ? 4096 : 2048, near: 105, far: 260, reach: .5 })
+    this.group.add(this.sea.mesh, this.spray.points, this.gulls, this.sun.light, this.sun.light.target)
+    this.exit = createReturnMirage(RHODES_RETURN_GATE); this.scene.add(this.exit.group)
+
+    this.scene.environmentIntensity = .85
+    this.envTarget = this.sky.environment(this.renderer); this.scene.environment = this.envTarget.texture
+    const relit = this.sky.ready.then(loaded => {
       if (!loaded || this.disposed || this.contextLost) return
-      const drawn = this.envTarget
-      this.envTarget = this.sky.environment(this.renderer)
-      this.scene.environment = this.envTarget.texture
-      drawn.dispose()
+      this.envTarget.dispose(); this.envTarget = this.sky.environment(this.renderer); this.scene.environment = this.envTarget.texture
     })
-    this.scene.environmentIntensity = .65
+    const figures = Promise.all([this.colossus.ready, this.hall.ready, this.town.ready, this.quay.ready]).catch(error => console.warn('The statues of Rhodes could not load.', error))
+    this.ready = Promise.all([figures, relit])
     // Only seen where the full camera pipeline is off (low quality or no graphics card).
-    this.scene.fog = new THREE.FogExp2(new THREE.Color().setRGB(.60, .68, .76), .0008)
+    this.scene.fog = new THREE.FogExp2(new THREE.Color().setRGB(...HAZE), .00055)
 
-    this.inverse = Matrix4.inverseTransformation(
-      Transforms.eastNorthUpToFixedFrame(Cartesian3.fromDegrees(RHODES.lon, RHODES.lat, RHODES.base)),
-      new Matrix4(),
-    )
+    this.inverse = Matrix4.inverseTransformation(Transforms.eastNorthUpToFixedFrame(Cartesian3.fromDegrees(RHODES.lon, RHODES.lat, RHODES.base)), new Matrix4())
     this.vector = new Cartesian3()
-
-    const maxAnisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 4)
-    this.monument = createColossusMonument(this.scene, { quality, maxAnisotropy })
-    this.harbor = createRhodesHarbor(this.scene, this.monument.mats, { quality })
-    this.exit = createReturnMirage()
-    this.scene.add(this.exit.group)
-
-    this.ready = Promise.all([this.monument.ready, skyReady])
     this.pipeline = this.isSoftwareGl ? null : new WonderPipeline(this.renderer, this.scene, this.camera, {
-      sun: RHODES_SUN, air: [.40, .49, .60], sunAir: [1.3, 1.08, .8], density: .0010, falloff: .014,
-      mist: .0026, mistTop: 24, shafts: .30, ao: 4, bloom: .14, grade: { uContrast: 1, uSaturation: 1.25 },
+      sun: SUN, air: HAZE, sunAir: [.80, .66, .49], density: .00052, falloff: .011,
+      mist: .0012, mistTop: 18, shafts: .13, ao: 4, bloom: .20, grade: { uContrast: .55, uSaturation: 1.16 }, room: hallAir(SUN),
     })
-
-    this.pilotState = { x: 0, y: 80, z: -120, vx: 0, vz: 0, speed: 0 }
     this.lastTime = 0
-
     this.setQuality(quality)
     container.append(this.canvas)
   }
@@ -181,50 +186,44 @@ export class RhodesRealm {
     this.renderer.shadowMap.needsUpdate = this.renderer.shadowMap.enabled
     this.pipelineOn = Boolean(this.pipeline) && !low
     this.pipeline?.setQuality(quality)
-    if (this.scene.fog) this.scene.fog.density = this.pipelineOn ? 0 : .0008
+    this.scene.fog.density = this.pipelineOn ? 0 : .00055
   }
 
   follow(eye, direction, up, fov, time, pixelScale, pilot = null) {
     if (this.contextLost) return
-    const matrix = this.inverse
-    const output = this.vector
-    Matrix4.multiplyByPoint(matrix, eye, output)
-    this.camera.position.set(output.x, output.z, -output.y)
-    Matrix4.multiplyByPointAsVector(matrix, direction, output)
-    this.look.set(output.x, output.z, -output.y).add(this.camera.position)
-    Matrix4.multiplyByPointAsVector(matrix, up, output)
-    this.camera.up.set(output.x, output.z, -output.y)
-    this.camera.lookAt(this.look)
-    this.camera.fov = fov
-    const maxDpr = this.isSoftwareGl ? 1 : 1.75
-    const ratio = Math.min(maxDpr, globalThis.devicePixelRatio || 1) * pixelScale
+    const { inverse, vector: v, camera } = this
+    Matrix4.multiplyByPoint(inverse, eye, v); camera.position.set(v.x, v.z, -v.y)
+    Matrix4.multiplyByPointAsVector(inverse, direction, v); this.look.set(v.x, v.z, -v.y).add(camera.position)
+    Matrix4.multiplyByPointAsVector(inverse, up, v); camera.up.set(v.x, v.z, -v.y)
+    camera.lookAt(this.look)
+    camera.fov = fov
+    const ratio = Math.min(this.isSoftwareGl ? 1 : 1.75, globalThis.devicePixelRatio || 1) * pixelScale
     const { clientWidth: width, clientHeight: height } = this.container
     if (width > 0 && height > 0 && (width !== this.width || height !== this.height || ratio !== this.ratio)) {
-      this.width = width
-      this.height = height
-      this.ratio = ratio
-      this.camera.aspect = width / height
-      this.renderer.setPixelRatio(ratio)
-      this.renderer.setSize(width, height, false)
-      this.pipeline?.setPixelRatio(ratio)
-      this.pipeline?.setSize(width, height)
+      Object.assign(this, { width, height, ratio })
+      camera.aspect = width / height
+      this.renderer.setPixelRatio(ratio); this.renderer.setSize(width, height, false)
+      this.pipeline?.setPixelRatio(ratio); this.pipeline?.setSize(width, height)
     }
-    this.camera.updateProjectionMatrix()
-    const dt = Math.min(0.1, Math.max(0.001, time - this.lastTime))
+    camera.updateProjectionMatrix()
+    const dt = Math.min(.1, Math.max(.001, time - this.lastTime))
     this.lastTime = time
-    if (pilot) {
-      this.pilotState.x = pilot.x
-      this.pilotState.y = pilot.y
-      this.pilotState.z = pilot.z
-      this.pilotState.vx = pilot.vx
-      this.pilotState.vz = pilot.vz
-      this.pilotState.speed = pilot.speed
-    }
-    this.exit.update(time)
-    this.sky.update(time, this.camera)
-    this.monument.update(time)
-    this.harbor.update(time, this.camera, pilot ? this.pilotState : null, dt)
+    this.step(time, pilot, dt)
     this.render()
+  }
+
+  step(time, pilot, dt) {
+    const { camera } = this, eye = camera.position, pixels = (this.height ?? 900) * (this.ratio ?? 1) / (2 * Math.tan(camera.fov * Math.PI / 360))
+    setWind(time)
+    this.exit.update(time); this.sky.update(time, camera); this.mats.update(time)
+    this.colossus.update(time, eye, pixels); this.hall.update(time, eye)
+    for (const part of [this.temple, this.hills, this.trees, this.town, this.quay]) part.update(eye)
+    this.sea.update(time, camera, pilot, dt); this.fleet.update(time); this.gulls.material.uniforms.clock.value = time; this.spray.update(Math.min(.1, dt), pilot)
+    this.sun.update(camera, dt)
+    // the eye opens in the hall, which can be seen only from inside or through its door and windows
+    const { cella, floor, ceiling } = TEMPLE, inside = Math.abs(eye.x) < cella.half && eye.z > cella.z0 && eye.z < cella.z1 && eye.y > floor - 1 && eye.y < ceiling
+    this.hall.yard.group.visible = inside || Math.hypot(eye.x, eye.y - 30, eye.z - 224) < 110 || eye.z > cella.z1 && eye.z < 480 && Math.abs(eye.x) < 9 + (eye.z - cella.z1) * .55 || eye.z < cella.z0 && eye.z > -120 && Math.abs(eye.x) < 9 + (cella.z0 - eye.z) * .55 && eye.y < 90
+    this.renderer.toneMappingExposure += ((inside ? 1.55 : 1.05) - this.renderer.toneMappingExposure) * Math.min(1, dt * 1.6)
   }
 
   render() {
@@ -237,12 +236,14 @@ export class RhodesRealm {
     this.disposed = true
     this.canvas.removeEventListener('webglcontextlost', this.onContextLost, false)
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored, false)
-    this.harbor.dispose()
-    this.monument.dispose()
+    const items = new Set()
+    this.group.traverse(n => { if (n.geometry) items.add(n.geometry); for (const m of [n.material].flat()) if (m?.isMaterial) items.add(m); if (n.isInstancedMesh) items.add(n) })
+    for (const i of items) i.dispose()
+    this.hills.dispose(); this.trees.dispose(); this.sea.dispose(); this.sun.light.shadow.dispose(); this.mats.dispose(); forgetFigures()
     this.exit.dispose()
     this.pipeline?.dispose()
     this.sky.dispose()
-    if (this.scene.environment === this.envTarget?.texture) this.scene.environment = null
+    this.scene.environment = null
     this.envTarget?.dispose()
     this.renderer.dispose()
     this.renderer.forceContextLoss()

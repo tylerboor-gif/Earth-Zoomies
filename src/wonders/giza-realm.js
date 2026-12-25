@@ -3,6 +3,7 @@ import { Cartesian3, Matrix4, Transforms } from 'cesium'
 import { GIZA, GIZA_RETURN_GATE } from './giza-layout.js'
 import { createGizaMonument } from './giza-monument.js'
 import { createGizaLandscape, GIZA_SUN } from './giza-landscape.js'
+import { PYRAMID_AIR } from './giza-light.js'
 import { createSky } from './wonder-sky.js'
 import { WonderPipeline } from './wonder-pipeline.js'
 
@@ -130,8 +131,8 @@ export class GizaRealm {
     this.canvas.addEventListener('webglcontextrestored', this.onContextRestored, false)
 
     this.sky = createSky({
-      sun: GIZA_SUN, photo: { name: 'giza', sunU: 0.5972, sunAltitude: 28.3 }, gain: 1.9, cover: .42,
-      zenith: [.10, .22, .47], horizon: [.58, .64, .71], glow: [1.25, .92, .56], ground: [.46, .36, .25],
+      sun: GIZA_SUN, photo: { name: 'giza', sunU: .5967, sunAltitude: 10 }, gain: 1.9, cover: .42,
+      zenith: [.10, .20, .42], horizon: [.74, .60, .47], glow: [1.35, .84, .42], ground: [.42, .31, .20],
     })
     this.scene.add(this.sky.mesh)
     this.envTarget = this.sky.environment(this.renderer)
@@ -145,9 +146,9 @@ export class GizaRealm {
       this.scene.environment = this.envTarget.texture
       drawn.dispose()
     })
-    this.scene.environmentIntensity = .75
+    this.scene.environmentIntensity = .62
     // Only seen where the full camera pipeline is off (low quality or no graphics card).
-    this.scene.fog = new THREE.FogExp2(new THREE.Color().setRGB(.72, .64, .54), .00045)
+    this.scene.fog = new THREE.FogExp2(new THREE.Color().setRGB(.74, .60, .47), .00045)
 
     this.inverse = Matrix4.inverseTransformation(
       Transforms.eastNorthUpToFixedFrame(Cartesian3.fromDegrees(GIZA.lon, GIZA.lat, GIZA.base)),
@@ -157,14 +158,14 @@ export class GizaRealm {
 
     const maxAnisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 4)
     this.monument = createGizaMonument(this.scene, { quality, maxAnisotropy })
-    this.landscape = createGizaLandscape(this.scene, this.monument.mats, { quality })
+    this.landscape = createGizaLandscape(this.scene, this.monument.mats, { quality, sky: this.sky })
     this.exit = createReturnMirage()
     this.scene.add(this.exit.group)
 
-    this.ready = Promise.all([this.monument.ready, skyReady])
+    this.ready = Promise.all([this.monument.ready.then(figures => { if (figures && !this.disposed) this.landscape.settle(figures) }), skyReady])
     this.pipeline = this.isSoftwareGl ? null : new WonderPipeline(this.renderer, this.scene, this.camera, {
-      sun: GIZA_SUN, air: [.50, .56, .64], sunAir: [1.2, .88, .56], density: .00042, falloff: .009,
-      mist: .0011, mistTop: 16, shafts: .22, ao: 4, bloom: .14, grade: { uContrast: .85, uSaturation: 1.2 },
+      sun: GIZA_SUN, air: [.56, .50, .46], sunAir: [.88, .54, .28], density: .00042, falloff: .010,
+      mist: .0016, mistTop: 14, shafts: .15, ao: 4, bloom: .20, grade: { uContrast: .85, uSaturation: 1.16 }, room: PYRAMID_AIR,
     })
 
     this.pilotState = { x: 340, y: 60, z: 0, vx: 0, vz: 0, speed: 0 }
@@ -220,11 +221,19 @@ export class GizaRealm {
       this.pilotState.vz = pilot.vz
       this.pilotState.speed = pilot.speed
     }
+    this.step(time, pilot ? this.pilotState : null, dt)
+    this.render()
+  }
+
+  /** Moves the world on. Eyes take a moment to get used to the dark inside, and to the sun outside. */
+  step(time, pilot, dt) {
     this.exit.update(time)
     this.sky.update(time, this.camera)
     this.monument.update(time, this.camera)
-    this.landscape.update(time, this.camera, pilot ? this.pilotState : null, dt)
-    this.render()
+    this.landscape.update(time, this.camera, pilot, dt)
+    const want = this.monument.indoors(this.camera.position) ? 1.75 : 1.4
+    this.renderer.toneMappingExposure += (want - this.renderer.toneMappingExposure) * Math.min(1, dt * 1.6)
+    this.exit.group.visible = !this.monument.indoors(this.camera.position)
   }
 
   render() {
