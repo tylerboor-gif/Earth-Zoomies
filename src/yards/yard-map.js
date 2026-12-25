@@ -227,7 +227,8 @@ export function yardMap(input) {
   const mask = new Uint8Array(count)
   for (let i = 0; i < count; i++) {
     const hidden = kind[i] === GROUND.shade || kind[i] === GROUND.canopy || kind[i] === GROUND.roof
-    votes[i] = hidden ? wide[i] : narrow[i] * .8 + wide[i] * .2
+    // Under a tree or in its shade paving has to show clearly all around.
+    votes[i] = hidden ? wide[i] - .1 : narrow[i] * .8 + wide[i] * .2
     mask[i] = votes[i] > .5 ? 1 : 0
   }
   dropSpecks(mask, width, height, 9 * metre * metre)
