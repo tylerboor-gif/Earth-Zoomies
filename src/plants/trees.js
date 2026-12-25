@@ -12,7 +12,9 @@ const FAR_CELL = 1024
 const HEADROOM = 45
 // Metres the camera may move before the trees around it are gathered again.
 const STRIDE = 3
-const LOCATIONS = { corner: 0, slant: 1, look: 2, tree: 3 }
+const LOCATIONS = { corner: 0, slant: 1, look: 2, tree: 3, stand: 4 }
+// A tree near by is sent as the four numbers of its packed form and the height of the ground it stands on.
+const NEAR_STRIDE = 12
 
 /**
  * Every tree is a flat picture taken from all sides, except those that look big. `full` and `plain` say
@@ -106,31 +108,27 @@ function shuffleInto(trees, keyOf) {
 /** Models of one kind around the camera, in one buffer that is filled again as the player moves. */
 class NearList {
   constructor(layer, kind, detail) {
-    Object.assign(this, { layer, kind, detail, count: 0, room: 0, data: undefined })
+    Object.assign(this, { layer, kind, detail, count: 0, room: 0, found: [] })
   }
 
-  push(trees, at) {
-    if ((this.count + 1) * 4 > (this.data?.length ?? 0)) {
-      const larger = new Uint16Array(Math.max(64 * 4, (this.data?.length ?? 0) * 2))
-      if (this.data) larger.set(this.data)
-      this.data = larger
-    }
-    for (let k = 0; k < 4; k++) this.data[this.count * 4 + k] = trees[at + k]
-    this.count++
-  }
-
-  upload(context) {
-    if (!this.count) return
-    if (this.room < this.data.length) {
+  /** Send the trees that are in view. A model has thousands of corners, so none is drawn behind the player's back. */
+  upload(context, visible, camera) {
+    this.count = 0
+    const { found } = this
+    if (!found.length) return
+    if (this.room < found.length) {
       this.release()
-      this.room = this.data.length
+      this.room = Math.max(32, found.length * 2)
+      this.data = new Uint16Array(this.room * NEAR_STRIDE / 2)
+      this.stands = new Float32Array(this.data.buffer)
       this.buffer = Buffer.createVertexBuffer({ context, sizeInBytes: this.data.byteLength, usage: BufferUsage.DYNAMIC_DRAW })
       const mesh = this.layer.models.kinds[this.kind][this.detail]
       const { BYTE, SHORT, UNSIGNED_SHORT } = ComponentDatatype
       const corner = (index, componentsPerAttribute, componentDatatype, offsetInBytes) => ({ index, vertexBuffer: mesh.vertices, componentsPerAttribute, componentDatatype,
         normalize: true, offsetInBytes, strideInBytes: 16 })
       this.array = new VertexArray({ context, indexBuffer: mesh.indices, attributes: [corner(0, 4, SHORT, 0), corner(1, 4, BYTE, 8), corner(2, 2, UNSIGNED_SHORT, 12),
-        { index: 3, vertexBuffer: this.buffer, componentsPerAttribute: 4, componentDatatype: UNSIGNED_SHORT, offsetInBytes: 0, strideInBytes: 8, instanceDivisor: 1 }] })
+        { index: 3, vertexBuffer: this.buffer, componentsPerAttribute: 4, componentDatatype: UNSIGNED_SHORT, offsetInBytes: 0, strideInBytes: NEAR_STRIDE, instanceDivisor: 1 },
+        { index: 4, vertexBuffer: this.buffer, componentsPerAttribute: 1, componentDatatype: ComponentDatatype.FLOAT, offsetInBytes: 8, strideInBytes: NEAR_STRIDE, instanceDivisor: 1 }] })
       const { layer } = this
       const { models } = layer, both = { owner: layer, primitiveType: PrimitiveType.TRIANGLES, modelMatrix: layer.scene.frame, vertexArray: this.array, count: mesh.count,
         pass: Pass.OPAQUE, cull: true, occlude: false, castShadows: false, boundingVolume: new BoundingSphere(),
@@ -138,7 +136,15 @@ class NearList {
       this.cover = new DrawCommand({ ...both, shaderProgram: models.coverProgram, renderState: models.state })
       this.command = new DrawCommand({ ...both, shaderProgram: models.meshProgram, renderState: models.lightState })
     }
-    this.buffer.copyFromArrayView(this.data.subarray(0, this.count * 4))
+    for (const { packed, stand, sphere, east, north, middle, nearest, furthest } of found) {
+      const away = Math.hypot(east - camera.x, north - camera.y, middle - camera.z)
+      if (away < nearest || away > furthest || !visible(sphere)) continue
+      const at = this.count++ * NEAR_STRIDE / 2
+      this.data.set(packed, at)
+      this.stands[at / 2 + 2] = stand
+    }
+    if (!this.count) return
+    this.buffer.copyFromArrayView(this.data.subarray(0, this.count * NEAR_STRIDE / 2))
     this.command.instanceCount = this.cover.instanceCount = this.count
   }
 
@@ -235,7 +241,8 @@ export class TreeLayer {
     for (const cell of this.added) this.collect(cell, visible, found)
     // Nearest first, so that crowns in front spare the graphics card the ones behind.
     found.sort((a, b) => a.away - b.away)
-    this.gather(quality, context)
+    this.gather(quality)
+    for (const list of this.lists) list.upload(context, visible, scene.camera)
     const near = this.lists.filter(list => list.count)
     for (const { cover } of near) {
       Cartesian3.clone(camera.positionWC, cover.boundingVolume.center)
@@ -254,12 +261,12 @@ export class TreeLayer {
   }
 
   /** Find the trees near enough for a model. The shader draws the same line, tree by tree. */
-  gather({ full, fullMost, plain, plainMost }, context) {
+  gather({ full, fullMost, plain, plainMost }) {
     const { scene } = this, { camera } = scene
     if (Cartesian3.distance(camera, this.gathered) < STRIDE && this.gatheredFor === plainMost) return
     Cartesian3.clone(camera, this.gathered)
     this.gatheredFor = plainMost
-    for (const list of this.lists) list.count = 0
+    for (const list of this.lists) list.found.length = 0
     const { width, height } = scene.place, lists = this.lists
     const scan = (cell, trees) => {
       if (scene.distance(cell) > plainMost + STRIDE) return
@@ -268,17 +275,18 @@ export class TreeLayer {
         const east = (trees[i] / 65535 - .5) * width - camera.x, north = (.5 - trees[i + 1] / 65535) * height - camera.y
         const flat = east * east + north * north
         if (flat > limit * limit) continue
-        const up = scene.heights.at(east + camera.x, north + camera.y) + size * .5 - camera.z, away = Math.sqrt(flat + up * up)
+        const x = east + camera.x, y = north + camera.y, stand = scene.heights.at(x, y), middle = stand + size * .5
+        const up = middle - camera.z, away = Math.sqrt(flat + up * up)
         if (away > limit) continue
         const kind = kindOf(trees[i + 3]), whole = Math.min(size * full, fullMost)
-        if (away < whole + STRIDE + 1) lists[kind * 2].push(trees, i)
-        // Each tree has its own line between .84 and 1 of the limit.
-        if (away > whole * .82 - STRIDE - 1) lists[kind * 2 + 1].push(trees, i)
+        const tree = { packed: trees.slice(i, i + 4), stand, east: x, north: y, middle, sphere: new BoundingSphere(scene.world(x, y, middle), size * this.models.reach[kind] * 1.7 + 1) }
+        // Each tree has its own line between .84 and 1 of the limit, which the shader draws exactly.
+        if (away < whole + STRIDE + 1) lists[kind * 2].found.push({ ...tree, nearest: 0, furthest: whole + .5 })
+        if (away > whole * .82 - STRIDE - 1) lists[kind * 2 + 1].found.push({ ...tree, nearest: whole * .83 - .5, furthest: Math.min(size * plain, plainMost) + .5 })
       }
     }
     for (const block of this.blocks) if (scene.distance(block) < plainMost + STRIDE) for (const cell of block.cells) scan(cell, this.trees)
     for (const cell of this.added) scan(cell, cell.trees)
-    for (const list of lists) list.upload(context)
   }
 
   /**

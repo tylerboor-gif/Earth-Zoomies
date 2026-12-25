@@ -14,20 +14,22 @@ test('a slow computer gives up effects and then resolution, and gets them back w
   assert.equal(slow.rich, 0)
   const back = play(ladder, 30, 1 / 60, false)
   assert.equal(back.scale, .98)
-  assert.equal(back.rich, 1)
+  assert.equal(back.rich, 0)
+  assert.equal(play(ladder, 6, 1 / 60).rich, 1)
 })
 
 test('effects go before the picture loses sharpness', () => {
   const ladder = new PictureLadder(2)
-  const step = play(ladder, 3, 1 / 25)
+  assert.equal(play(ladder, 13, 1 / 60).rich, 2)
+  const step = play(ladder, 1.3, 1 / 25)
   assert.equal(step.rich, 0)
   assert.equal(step.scale, .98)
 })
 
 test('spare power buys clouds, beams and smooth edges, but only once it is proven near the ground', () => {
   const ladder = new PictureLadder(2)
-  assert.equal(play(ladder, 60, 1 / 60, false).rich, 1)
-  assert.equal(play(ladder, 6, 1 / 60).rich, 2)
+  assert.equal(play(ladder, 60, 1 / 60, false).rich, 0)
+  assert.equal(play(ladder, 6, 1 / 60).rich, 1)
   const best = play(ladder, 60, 1 / 60)
   assert.deepEqual([best.scale, best.samples, best.rich], [1.5, 4, 3])
   const plain = play(new PictureLadder(1), 90, 1 / 60)
@@ -38,8 +40,8 @@ test('extras that clearly slow the game all go within a second, and stay away fo
   const ladder = new PictureLadder(2)
   play(ladder, 90, 1 / 60)
   const after = play(ladder, 1.3, 1 / 30)
-  assert.deepEqual([after.scale, after.samples, after.rich], [.98, 1, 1])
-  assert.equal(play(ladder, 50, 1 / 60).rich, 1)
+  assert.deepEqual([after.scale, after.samples, after.rich], [.98, 1, 0])
+  assert.equal(play(ladder, 50, 1 / 60).rich, 0)
   assert.equal(play(ladder, 60, 1 / 60).samples, 4)
 })
 
