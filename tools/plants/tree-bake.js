@@ -194,19 +194,27 @@ async function drawSprays() {
   return atlas.canvas
 }
 
-const BARKS = [['jolcham_oak_bark_01', [.94, .86, .84], .55], ['japanese_zelkova_bark', [.72, .72, .74], .6], ['palm_tree_bark', [1.12, 1.12, 1.10], .75], ['pine_bark', [1.05, .92, .84], .9],
-  ['palm_tree_bark', [.74, .68, .60], .9], ['bark_platanus', [1.45, 1.42, 1.36], .4], ['japanese_cedar_bark', [1.1, 1, .95], .8], ['bark_willow', [1.35, 1.25, 1.12], .8]]
+// Scan, the mean colour the bark should have in linear light, and how much of the scan's own colour stays.
+const BARKS = [['jolcham_oak_bark_01', [.125, .110, .092], .55], ['japanese_zelkova_bark', [.150, .134, .114], .6], ['palm_tree_bark', [.40, .37, .32], .75], ['pine_bark', [.150, .108, .080], .55],
+  ['palm_tree_bark', [.177, .140, .100], .9], ['bark_platanus', [.27, .24, .20], .4], ['japanese_cedar_bark', [.140, .102, .078], .55], ['bark_willow', [.130, .106, .084], .7]]
 async function drawBark() {
   const W = 256, H = 512, ctx = sheet(W * 8, H)
-  for (const [i, [name, tint, colour]] of BARKS.entries()) {
+  for (const [i, [name, want, colour]] of BARKS.entries()) {
     const part = sheet(W, H)
     // One tile across the column and two up it, so both ways repeat.
     const picture = await scan(`bark_${name}.jpg`)
     for (const y of [0, H / 2]) part.drawImage(picture, 0, y, W, H / 2)
     const data = part.getImageData(0, 0, W, H)
-    for (let k = 0; k < data.data.length; k += 4) {
+    const muted = (k, c) => {
       const grey = data.data[k] * .33 + data.data[k + 1] * .5 + data.data[k + 2] * .17
-      for (let c = 0; c < 3; c++) data.data[k + c] = Math.min(255, (grey + (data.data[k + c] - grey) * colour) * tint[c])
+      return grey + (data.data[k + c] - grey) * colour
+    }
+    const sum = [0, 0, 0], pixels = W * H
+    for (let k = 0; k < pixels * 4; k += 4) for (let c = 0; c < 3; c++) sum[c] += Math.max(0, muted(k, c) / 255) ** 2.2
+    const tint = want.map((mean, c) => (mean * pixels / sum[c]) ** (1 / 2.2))
+    for (let k = 0; k < pixels * 4; k += 4) {
+      const pixel = [0, 1, 2].map(c => muted(k, c) * tint[c])
+      for (let c = 0; c < 3; c++) data.data[k + c] = Math.min(255, pixel[c])
     }
     part.putImageData(data, 0, 0)
     ctx.drawImage(part.canvas, i * W, 0)

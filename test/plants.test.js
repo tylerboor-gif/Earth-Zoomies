@@ -6,7 +6,7 @@ import { FLORA, floraAt, pick, unpackFlora } from '../src/plants/climate.js'
 import { readTags } from '../src/plants/mapped-trees.js'
 import { findCrowns } from '../src/plants/photo-crowns.js'
 import { bakedKind, gatherSites, plantTrees, streetRows } from '../src/plants/planting.js'
-import { KIND, SPECIES, heightOf, kindOf, packTree, seedOf, upgradeTrees } from '../src/plants/species.js'
+import { KIND, SPECIES, grownKind, heightOf, kindOf, packTree, seedOf, upgradeTrees } from '../src/plants/species.js'
 
 const cells = await unpackFlora(readFileSync(new URL('../public/world/plants/ecoregions.bin', import.meta.url)))
 const forest = { red: 35, green: 55, blue: 32, wood: 1, urban: 0, farm: 0, grass: 0, height: 100, steep: 0, sun: 1 }
@@ -96,4 +96,23 @@ test('the trees of the prepared places get kinds of their own', () => {
   const old = new Uint16Array([5, 6, 2500, 200 | 40 << 9, 7, 8, 900, 255 | 1 << 8 | 90 << 9])
   upgradeTrees(old, bakedKind('yosemite'))
   assert.deepEqual([kindOf(old[3]), heightOf(old[2]), kindOf(old[7]), heightOf(old[6])], [KIND.pine, 25, KIND.oak, 9])
+})
+
+test('a tree that a laser scan finds tall is never a kind that stays small', () => {
+  assert.equal(grownKind(KIND.blossom, 8), KIND.blossom)
+  assert.equal(grownKind(KIND.oak, 35), KIND.oak)
+  for (const id of ['blossom', 'olive', 'cypress', 'shrub']) assert.ok(SPECIES[grownKind(KIND[id], 25)].height[1] > 20, id)
+})
+
+test('every kind has a model whose triangles stay inside its own points', () => {
+  const { trees } = JSON.parse(readFileSync(new URL('../public/world/plants/trees.json', import.meta.url)))
+  const bytes = readFileSync(new URL('../public/world/plants/trees.bin', import.meta.url))
+  assert.deepEqual(trees.map(tree => tree.id), SPECIES.map(tree => tree.id))
+  for (const { id, full, plain } of trees) {
+    for (const { vertices: [, size], indices: [from, count] } of [full, plain]) {
+      const points = size / 16, indices = new Uint16Array(bytes.buffer.slice(bytes.byteOffset + from, bytes.byteOffset + from + count * 2))
+      assert.ok(count > 0 && indices.every(index => index < points), id)
+    }
+    assert.ok(plain.indices[1] < full.indices[1], id)
+  }
 })

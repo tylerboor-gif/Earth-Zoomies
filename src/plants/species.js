@@ -24,6 +24,13 @@ export const SPECIES = [
 ]
 export const KIND = Object.fromEntries(SPECIES.map(({ id }, index) => [id, index]))
 
+/** A small kind cannot be as tall as a laser scan may find a tree to be, so a taller kind stands there. */
+const LARGER = { cypress: 'spruce', shrub: 'oak', sagebrush: 'oak', acacia: 'locust', olive: 'oak', blossom: 'linden' }
+export function grownKind(kind, height) {
+  const { id, height: [, most] } = SPECIES[kind]
+  return height > most * 1.3 && LARGER[id] ? KIND[LARGER[id]] : kind
+}
+
 export const TALLEST = 102.3
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value))
 

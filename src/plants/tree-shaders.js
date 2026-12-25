@@ -1,14 +1,33 @@
 import { sunShared } from '../daylight.js'
+import { KIND } from './species.js'
 import { shared, vertexShared } from '../real-place-shaders.js'
 
 // Trees near by are models, and all others are pictures taken from 36 sides (tools/plants), lit anew here.
 const FRAMES = 6, KINDS = 16, COLUMNS = 4
 const PINK = KINDS - 1
 
+// Cesium keeps depth on a curve and works it out for each pixel, which stops the graphics card from
+// skipping what is hidden. Leaves are small, so their corners are enough. The programs in trees.js say
+// LOG_DEPTH_READ_ONLY, so that Cesium leaves them alone.
+const depthShared = `
+#ifdef COVER
+const float LIFT = 0.0;
+#else
+// The light pass comes a hair nearer than the pass before it, as cards may round the same place differently.
+const float LIFT = 3e-5;
+#endif
+vec4 onScreen(vec3 p) {
+  vec4 at = project(p);
+#ifndef SHADOW_MAP
+  at.z = (2.0 * log2(max(at.w - czm_currentFrustum.x + 1.0, 1e-6)) * czm_oneOverLog2FarDepthFromNearPlusOne - 1.0 - LIFT) * at.w;
+#endif
+  return at;
+}
+`
+
 // Reads one packed tree (src/plants/species.js) and decides who draws it.
 const setting = `
 uniform vec4 u_limits;
-uniform vec3 u_tone[${KINDS}];
 struct Tree { vec2 p; float ground, size, wide, seed, sun; int kind; vec2 tone; vec2 turn; };
 
 Tree readTree(vec4 tree) {
@@ -39,7 +58,7 @@ vec2 breeze(Tree t, float up) {
 vec3 tintOf(Tree t) {
   vec3 warm = mix(vec3(.88, 1.0, 1.08), vec3(1.14, 1.0, .82), t.tone.y);
   vec3 tint = mix(.70, 1.30, t.tone.x) * warm * (.93 + .14 * fract(t.seed * 31.7));
-  return u_tone[t.kind] * (t.kind == ${PINK} ? mix(vec3(1.0), tint, .35) : tint);
+  return t.kind == ${PINK} ? mix(vec3(1.0), tint, .35) : tint;
 }
 const vec4 NOWHERE = vec4(2.0, 2.0, 2.0, 1.0);
 `
@@ -48,17 +67,19 @@ const light = `
 // Leaves catch the sun on their side of the crown, pass some on to the other, and glow against the light.
 vec3 leafLight(vec3 colour, vec3 n, float open, float sun, vec3 place, float clear, vec3 toEye) {
   // Trees throw their shadow as a flat picture, so a crown asks for its shade from just outside itself.
-  float facing = dot(n, u_sun), reach = sun * mix(.22, 1.0, leafReach(place + u_sun * clear));
-  float deep = mix(.34, 1.0, smoothstep(.10, .62, open));
+  float facing = dot(n, u_sun), reach = sun * mix(.30, 1.0, leafReach(place + u_sun * clear));
+  float deep = mix(.42, 1.0, smoothstep(.08, .55, open));
   float direct = max(facing * .74 + .26, 0.0) * deep * reach;
   float glow = pow(max(dot(-normalize(toEye), u_sun), 0.0), 3.0) * (.35 + .65 * open) * reach;
-  vec3 lit = colour * (SUN_COLOUR * direct + skyLight(n, .16 + 1.02 * open));
-  return lit + colour * vec3(1.05, 1.10, .42) * SUN_COLOUR * glow * .55;
+  // Leaves let through about as much light as they send back, so the side away from the sun is never black.
+  float through = max(-facing, 0.0) * .30 * deep * reach + glow * .55;
+  vec3 lit = colour * (SUN_COLOUR * direct + skyLight(n, .72 + .80 * open));
+  return lit + colour * vec3(1.05, 1.10, .42) * SUN_COLOUR * through;
 }
 `
 
 /** A tree near by. One vertex holds its place and sway, slant and openness, and where to read the picture. */
-export const meshShaders = [`${shared}${vertexShared}${setting}
+export const meshShaders = [`${shared}${vertexShared}${depthShared}${setting}
 in vec4 corner;
 in vec4 slant;
 in vec2 look;
@@ -69,7 +90,7 @@ out vec3 v_place;
 out vec4 v_slant;
 out vec2 v_look;
 out vec4 v_tint;
-flat out vec2 v_bark;
+flat out vec3 v_bark;
 
 void main() {
   Tree t = readTree(tree);
@@ -91,9 +112,9 @@ void main() {
   v_place = vec3(t.p, t.ground - .05) + offset;
   v_slant = vec4(normalize(spin(vec3(slant.xy / t.wide, slant.z), t.turn)), slant.w);
   v_look = bark ? vec2(look.x, look.y * 16.0) : look;
-  v_bark = vec2(bark ? 1.0 : 0.0, t.size * u_reach[t.kind] * .62);
+  v_bark = vec3(bark ? 1.0 : 0.0, t.size * u_reach[t.kind] * .62, t.kind == ${KIND.palm} ? 0.0 : 1.0);
   v_tint = vec4(bark ? vec3(.86 + .28 * fract(t.seed * 31.7)) : tintOf(t), t.sun);
-  gl_Position = project(v_place);
+  gl_Position = onScreen(v_place);
 }`, `${shared}${sunShared}${light}
 uniform sampler2D u_sprayMap;
 uniform sampler2D u_barkMap;
@@ -101,32 +122,36 @@ in vec3 v_place;
 in vec4 v_slant;
 in vec2 v_look;
 in vec4 v_tint;
-flat in vec2 v_bark;
+flat in vec3 v_bark;
 
 void main() {
   vec2 dx = dFdx(v_look), dy = dFdy(v_look);
-  vec3 toEye = u_camera - v_place, colour, n = normalize(v_slant.xyz);
+  vec3 toEye = u_camera - v_place;
   float range = length(toEye);
-  if (v_bark.x > .5) colour = pow(textureGrad(u_barkMap, v_look, dx, dy).rgb, vec3(2.2)) * v_tint.rgb;
-  else {
-    float texels = max(length(dx), length(dy)) * float(textureSize(u_sprayMap, 0).x), level = clamp(log2(max(texels, 1.0)), 0.0, 6.0);
-    vec4 leaf = textureLod(u_sprayMap, v_look, min(level, 5.0));
+  vec4 leaf;
+  if (v_bark.x < .5) {
+    float texels = max(length(dx), length(dy)) * float(textureSize(u_sprayMap, 0).x), level = clamp(log2(max(texels, 1.0)), 0.0, 5.0);
+    leaf = textureLod(u_sprayMap, v_look, level);
+    // Seen along its edge a spray is a smear of long streaks, so it thins out as it turns away.
+    float turned = 2.0 * abs(dx.x * dy.y - dx.y * dy.x) / max(dot(dx, dx) + dot(dy, dy), 1e-16);
+    leaf.a *= mix(1.0, smoothstep(.16, .52, turned), v_bark.z);
     // Smaller copies average thin leaves away, so they count for more there. A spray in the
     // player's face loses its leaves from the rims inwards.
     if (leaf.a * (1.0 + level * .20) < mix(1.6, .46, smoothstep(.5, 1.7, range))) discard;
-    colour = pow(leaf.rgb, vec3(2.2)) * v_tint.rgb;
   }
-#ifdef SHADOW_MAP
+#ifdef COVER
+  // Only how near it is. The light comes afterwards, and then what lies behind other leaves is skipped.
   out_FragColor = vec4(1.0);
 #else
-  vec3 lit;
+  vec3 lit, n = normalize(v_slant.xyz);
   if (v_bark.x > .5) {
+    vec3 colour = pow(textureGrad(u_barkMap, v_look, dx, dy).rgb, vec3(2.2)) * v_tint.rgb;
     // Bark has a grain that light picks out, read from the picture itself.
     vec3 across = normalize(cross(vec3(0.0, 0.0, 1.0), n) + 1e-4);
     float step_ = max(1.0 / 2048.0, length(dx)), rough = dot(textureGrad(u_barkMap, v_look + vec2(step_, 0.0), dx, dy).rgb - textureGrad(u_barkMap, v_look - vec2(step_, 0.0), dx, dy).rgb, vec3(.6));
     n = normalize(n - across * rough * 2.2 * (1.0 - smoothstep(8.0, 30.0, range)));
     lit = colour * (SUN_COLOUR * max(dot(n, u_sun), 0.0) * v_tint.a * sunReach(v_place, normalize(v_slant.xyz)) + skyLight(n, .2 + .8 * v_slant.w));
-  } else lit = leafLight(colour, n, v_slant.w, v_tint.a, v_place, v_bark.y, toEye);
+  } else lit = leafLight(pow(leaf.rgb, vec3(2.2)) * v_tint.rgb, n, v_slant.w, v_tint.a, v_place, v_bark.y, toEye);
   out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.0);
 #endif
 }`]
@@ -135,7 +160,7 @@ void main() {
  * A tree further away: one square that faces the player and mixes the three pictures taken from
  * nearest to that side. In the shadow map it faces the sun instead, for near trees too.
  */
-export const pictureShaders = [`${shared}${vertexShared}${setting}
+export const pictureShaders = [`${shared}${vertexShared}${depthShared}${setting}
 in vec2 corner;
 in vec4 tree;
 uniform float u_share;
@@ -218,7 +243,7 @@ void main() {
   v_up = normalize(spin(vec3(up.xy / t.wide, up.z), t.turn));
   v_out = normalize(spin(vec3(d.xy / t.wide, d.z), t.turn));
   v_tint = vec4(tintOf(t), t.sun);
-  gl_Position = project(v_place);
+  gl_Position = onScreen(v_place);
 }`, `${shared}${sunShared}${light}
 uniform sampler2D u_farColour;
 uniform sampler2D u_farShape;

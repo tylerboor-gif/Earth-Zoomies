@@ -1,10 +1,10 @@
 import {
-  BoundingSphere, Buffer, BufferUsage, Cartesian3, Cartesian4, ComponentDatatype, DrawCommand, IndexDatatype, Pass, PrimitiveType,
+  BoundingSphere, Buffer, BufferUsage, Cartesian3, Cartesian4, ComponentDatatype, DepthFunction, DrawCommand, IndexDatatype, Pass, PrimitiveType,
   RenderState, Sampler, ShaderProgram, ShaderSource, Texture, TextureMagnificationFilter, TextureMinificationFilter, TextureWrap, VertexArray,
 } from 'cesium'
 import { cellOf, treeRuns } from '../live-ground/recipe.js'
 import { LEAFY } from '../lidar/grid.js'
-import { packTree, SPECIES, TALLEST, heightOf, kindOf } from './species.js'
+import { grownKind, packTree, SPECIES, TALLEST, heightOf, kindOf } from './species.js'
 import { meshShaders, pictureShaders } from './tree-shaders.js'
 
 const BASE = `${import.meta.env?.BASE_URL ?? './'}world/plants/`
@@ -67,15 +67,19 @@ export class TreeModels {
     })
     this.kinds = about.trees.map(({ full, plain }) => ({ full: mesh(full), plain: mesh(plain) }))
     this.reach = about.trees.map(({ reach }) => reach)
-    this.tone = about.trees.map(({ tone }) => Cartesian3.fromArray(tone))
     this.corners = Buffer.createVertexBuffer({ context, typedArray: new Float32Array([-1, -1, 1, -1, 1, 1, -1, 1]), usage: BufferUsage.STATIC_DRAW })
     this.square = Buffer.createIndexBuffer({ context, typedArray: new Uint16Array([0, 1, 2, 0, 2, 3]), usage: BufferUsage.STATIC_DRAW, indexDatatype: IndexDatatype.UNSIGNED_SHORT })
-    const program = ([vertexShaderSource, fragment], attributeLocations) => ShaderProgram.fromCache({ context, vertexShaderSource, attributeLocations,
+    const program = ([vertexShaderSource, fragment], attributeLocations, ...defines) => ShaderProgram.fromCache({ context, attributeLocations,
+      vertexShaderSource: new ShaderSource({ defines, sources: [vertexShaderSource] }),
       // Cesium only honours holes in a shadow for shaders with this define, and leaves need them.
-      fragmentShaderSource: new ShaderSource({ defines: ['HAS_CLIPPING_PLANES'], sources: [fragment] }) })
+      fragmentShaderSource: new ShaderSource({ defines: ['HAS_CLIPPING_PLANES', 'LOG_DEPTH_READ_ONLY', ...defines], sources: [fragment] }) })
     this.meshProgram = program(meshShaders, LOCATIONS)
+    this.coverProgram = program(meshShaders, LOCATIONS, 'COVER')
     this.pictureProgram = program(pictureShaders, { corner: 0, tree: 1 })
     this.state = RenderState.fromCache({ depthTest: { enabled: true }, depthMask: true, cull: { enabled: false } })
+    // Models are drawn twice: first only how near they are, then the light on what is nearest.
+    this.coverState = RenderState.fromCache({ ...this.state, colorMask: { red: false, green: false, blue: false, alpha: false } })
+    this.lightState = RenderState.fromCache({ ...this.state, depthTest: { enabled: true, func: DepthFunction.LESS_OR_EQUAL }, depthMask: false })
   }
 }
 
@@ -129,12 +133,14 @@ class NearList {
       this.array = new VertexArray({ context, indexBuffer: mesh.indices, attributes: [corner(0, 4, SHORT, 0), corner(1, 4, BYTE, 8), corner(2, 2, UNSIGNED_SHORT, 12),
         { index: 3, vertexBuffer: this.buffer, componentsPerAttribute: 4, componentDatatype: UNSIGNED_SHORT, offsetInBytes: 0, strideInBytes: 8, instanceDivisor: 1 }] })
       const { layer } = this
-      this.command = new DrawCommand({ owner: layer, primitiveType: PrimitiveType.TRIANGLES, modelMatrix: layer.scene.frame, vertexArray: this.array, count: mesh.count,
-        shaderProgram: layer.models.meshProgram, renderState: layer.models.state, pass: Pass.OPAQUE, cull: true, occlude: false, castShadows: false, boundingVolume: new BoundingSphere(),
-        uniformMap: { ...layer.uniforms, u_whole: () => this.detail === 'full' ? 1 : 0 } })
+      const { models } = layer, both = { owner: layer, primitiveType: PrimitiveType.TRIANGLES, modelMatrix: layer.scene.frame, vertexArray: this.array, count: mesh.count,
+        pass: Pass.OPAQUE, cull: true, occlude: false, castShadows: false, boundingVolume: new BoundingSphere(),
+        uniformMap: { ...layer.uniforms, u_whole: () => this.detail === 'full' ? 1 : 0 } }
+      this.cover = new DrawCommand({ ...both, shaderProgram: models.coverProgram, renderState: models.coverState })
+      this.command = new DrawCommand({ ...both, shaderProgram: models.meshProgram, renderState: models.lightState })
     }
     this.buffer.copyFromArrayView(this.data.subarray(0, this.count * 4))
-    this.command.instanceCount = this.count
+    this.command.instanceCount = this.cover.instanceCount = this.count
   }
 
   release() {
@@ -187,7 +193,7 @@ export class TreeLayer {
     models.upload(context)
     this.context = context
     const limits = new Cartesian4()
-    this.uniforms = { ...uniforms, u_reach: () => models.reach, u_tone: () => models.tone,
+    this.uniforms = { ...uniforms, u_reach: () => models.reach,
       u_limits: () => {
         const { full, fullMost, plain, plainMost } = scene.quality.trees
         return Cartesian4.fromElements(full, fullMost, plain, plainMost, limits)
@@ -231,11 +237,11 @@ export class TreeLayer {
     // Nearest first, so that crowns in front spare the graphics card the ones behind.
     found.sort((a, b) => a.away - b.away)
     this.gather(quality, context)
-    for (const { command, count } of this.lists) {
-      if (!count) continue
-      Cartesian3.clone(camera.positionWC, command.boundingVolume.center)
-      command.boundingVolume.radius = quality.plainMost + HEADROOM
-      commandList.push(command)
+    const near = this.lists.filter(list => list.count)
+    for (const { cover } of near) {
+      Cartesian3.clone(camera.positionWC, cover.boundingVolume.center)
+      cover.boundingVolume.radius = quality.plainMost + HEADROOM
+      commandList.push(cover)
     }
     for (const cell of found) {
       const command = this.commandOf(cell, cell.buffer ?? (cell.far ? this.farBuffer : this.nearBuffer))
@@ -245,6 +251,7 @@ export class TreeLayer {
       command.castShadows = cell.away < quality.shadows
       commandList.push(command)
     }
+    for (const { command } of near) commandList.push(command)
   }
 
   /** Find the trees near enough for a model. The shader draws the same line, tree by tree. */
@@ -312,7 +319,10 @@ export class TreeLayer {
           const clear = Math.round(Math.max(3, Math.min(6, top * .26)))
           for (let v = Math.max(0, y - clear); v <= Math.min(size - 1, y + clear); v++) for (let u = Math.max(0, x - clear); u <= Math.min(size - 1, x + clear); u++) taken[v * size + u] = 1
         }
-        if (top > 2.5) trees[i + 2] = trees[i + 2] & ~1023 | Math.min(1023, Math.round(Math.min(TALLEST, top) * 10))
+        if (top > 2.5) {
+          trees[i + 3] = trees[i + 3] & ~(15 << 5) | grownKind(kindOf(trees[i + 3]), top) << 5
+          trees[i + 2] = trees[i + 2] & ~1023 | Math.min(1023, Math.round(Math.min(TALLEST, top) * 10))
+        }
       }
       buffer.copyFromArrayView(trees.subarray(cell.start * 4, (cell.start + cell.count) * 4), cell.start * 8)
     }
@@ -351,7 +361,7 @@ export class TreeLayer {
       if (!like) continue
       const seed = (Math.imul(x * 7919 + y, 2654435761) >>> 0) / 4294967296
       const u = (square.west + x + .5) / place.width + .5, v = .5 - (square.south + y + .5) / place.height
-      const tree = packTree(Math.round(u * 65535), Math.round(v * 65535), { height: top / 10, kind: kindOf(like[3]), seed, sun: (like[3] & 31) / 31 })
+      const tree = packTree(Math.round(u * 65535), Math.round(v * 65535), { height: top / 10, kind: grownKind(kindOf(like[3]), top / 10), seed, sun: (like[3] & 31) / 31 })
       tree[2] = tree[2] & 1023 | like[2] & ~1023
       packed.push(...tree)
     }

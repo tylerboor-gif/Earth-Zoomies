@@ -32,7 +32,7 @@ def bleed(colour, cover, block):
 
 
 # What a sunlit leaf of each kind sends back, red, green and blue in linear light. Scans were lit
-# differently, so the game multiplies each kind until its mean is this.
+# differently, so each kind is multiplied until its mean is this. Bark and twigs, never greener than red, stay.
 LEAVES = {
     'oak': (.037, .056, .018), 'maple': (.041, .064, .020), 'linden': (.037, .060, .020), 'locust': (.056, .078, .024),
     'birch': (.052, .073, .025), 'pine': (.033, .048, .021), 'spruce': (.025, .041, .023), 'cypress': (.025, .038, .016),
@@ -41,14 +41,39 @@ LEAVES = {
 }
 
 OUT.mkdir(parents=True, exist_ok=True)
-sprays = np.asarray(Image.open(WORK / 'sprays.png').convert('RGBA'))
+sprays = np.array(Image.open(WORK / 'sprays.png').convert('RGBA'))
+
+
+def tones(sprays):
+    for index, (name, want) in enumerate(LEAVES.items()):
+        y, x = index // 4 * 512, index % 4 * 512
+        cell = sprays[y:y + 512, x:x + 512]
+        yield np.asarray(want) / ((cell[..., :3][cell[..., 3] > 127] / 255) ** 2.2).mean(0)
+
+
+def toned(picture, tones, columns, twig=1):
+    size = picture.shape[0] // columns
+    for index, tone in enumerate(tones):
+        y, x = index // columns * size, index % columns * size
+        cell = picture[y:y + size, x:x + size]
+        colour = cell[..., :3].astype('f4')
+        # The last kind is in blossom, and its petals are leaves too.
+        leaf = np.clip((colour[..., 1] / np.maximum(colour[..., 0], 1) - .98) / .10, 0, 1) if index < 15 else np.clip((colour.max(-1) / np.maximum(colour.min(-1), 1) - 1.35) / .15, 0, 1)
+        colour *= (leaf[..., None] * (tone - twig) + twig) ** (1 / 2.2)
+        cell[..., :3] = np.clip(colour, 0, 255)
+
+
+tones = list(tones(sprays))
+# Twigs in the leaf pictures sit in the shade of the leaves.
+toned(sprays, tones, 4, .34)
 leaves = bleed(sprays[..., :3], (sprays[..., 3] > 127).astype('f4'), 512)
 Image.fromarray(np.dstack([leaves, sprays[..., 3]])).save(OUT / 'sprays.webp', quality=86, alpha_quality=90, method=4, exact=True)
 Image.open(WORK / 'bark.png').convert('RGB').save(OUT / 'bark.webp', quality=82, method=4)
 
 meta = json.loads((WORK / 'trees.json').read_text())
 wide = meta['frame'] * meta['frames'] * meta['columns']
-colour = np.fromfile(WORK / 'colour.raw', 'u1').reshape(wide, wide, 4)
+colour = np.fromfile(WORK / 'colour.raw', 'u1').reshape(wide, wide, 4).copy()
+toned(colour, tones, meta['columns'])
 shape = np.fromfile(WORK / 'shape.raw', 'u1').reshape(wide, wide, 4)
 cover = colour[..., 3].astype('f4') / 255
 Image.fromarray(np.dstack([bleed(colour[..., :3], cover, meta['frame']), colour[..., 3]])).save(OUT / 'far-colour.webp', quality=84, alpha_quality=85, method=4, exact=True)
@@ -56,12 +81,6 @@ Image.fromarray(np.dstack([bleed(colour[..., :3], cover, meta['frame']), colour[
 half = lambda a: a.reshape(wide // 2, 2, wide // 2, 2, -1).mean((1, 3))
 filled = bleed(shape, cover, meta['frame'])
 Image.fromarray(np.round(half(filled.astype('f4'))).astype('u1')).save(OUT / 'far-shape.webp', quality=90, alpha_quality=90, method=4, exact=True)
-for index, tree in enumerate(meta['trees']):
-    y, x = index // 4 * 512, index % 4 * 512
-    cell = sprays[y:y + 512, x:x + 512]
-    mean = ((cell[..., :3][cell[..., 3] > 127] / 255) ** 2.2).mean(0)
-    tree['tone'] = [round(float(want / have), 3) for want, have in zip(LEAVES[tree['id']], mean)]
-    print(tree['id'], tree['tone'])
 (OUT / 'trees.bin').write_bytes((WORK / 'trees.bin').read_bytes())
 (OUT / 'trees.json').write_text(json.dumps(meta, separators=(',', ':')))
 for file in sorted(OUT.iterdir()):
