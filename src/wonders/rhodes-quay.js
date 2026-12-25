@@ -77,11 +77,11 @@ function townsfolk(yard, mats, figures, rows) {
     for (let i = 0; i < p.count; i++) { const t = (p.getY(i) - min.y) / (max.y - min.y), face = p.getZ(i) > .02 && t < .965, k = t > .865 ? (face ? skin : hair) : t < .03 ? skin : wool, ao = .3 + .7 * c.getX(i); rgb.set([k.r * ao, k.g * ao, k.b * ao], i * 3) } out.setAttribute('color', new THREE.BufferAttribute(rgb, 3)); return out
   }
   const looks = [['ancestor', '#e8dcc2'], ['ancestress', '#a9442f'], ['ancestor', '#3f6a86'], ['ancestress', '#d8a24a']]
-  looks.forEach(([name, cloth], k) => { const mine = rows.filter((_, i) => i % looks.length === k); yard.figures(paintOn(figures[name], cloth), material, mine, 'Townsfolk', { within: 26, cells: yard.low ? 16 : 24 }) })
+  looks.forEach(([name, cloth], k) => { const mine = rows.filter((_, i) => i % looks.length === k); yard.figures(paintOn(figures[name], cloth), material, mine, 'Townsfolk', { within: 26, cells: yard.low ? 11 : 24 }) })
 }
 
 export function createQuay(parent, mats, quality) {
-  const yard = new Yard(parent, 'Quay of Rhodes', quality), stone = new Masonry(71), floor = new Masonry(72), r = randomFrom(733), { quay } = HARBOR, y = quay.top, rows = { jars: [], crates: [], sacks: [], coils: [] }
+  const yard = new Yard(parent, 'Quay of Rhodes', quality), stone = new Masonry(71, yard.low ? 1.6 : 1), floor = new Masonry(72, yard.low ? 1.6 : 1), r = randomFrom(733), { quay } = HARBOR, y = quay.top, rows = { jars: [], crates: [], sacks: [], coils: [] }
   yard.of(mats.cityCore).push(stonePlatform(stone, floor, { left: -quay.half, right: quay.half, back: quay.back, front: quay.front, bottom: -3, top: y, course: 1, width: 2.3, slab: 1.75 }).geometry)
   // a darker kerb and mooring posts along the water
   for (let x = -quay.half; x < quay.half - 1; x += 2.6) floor.block(x + 1.3, y + .06, quay.back + .5, 0, -1, 2.55, .5, 1.1)

@@ -172,7 +172,7 @@ export class RhodesRealm {
     this.vector = new Cartesian3()
     this.pipeline = this.isSoftwareGl ? null : new WonderPipeline(this.renderer, this.scene, this.camera, {
       sun: SUN, air: HAZE, sunAir: [.80, .66, .49], density: .00052, falloff: .011,
-      mist: .0012, mistTop: 18, shafts: .13, ao: 4, bloom: .20, grade: { uContrast: .55, uSaturation: 1.16 }, room: hallAir(SUN),
+      mist: .0012, mistTop: 18, shafts: .13, ao: 4, bloom: .09, clear: .9, grade: { uContrast: .55, uSaturation: 1.16 }, room: hallAir(SUN),
     })
     this.lastTime = 0
     this.setQuality(quality)

@@ -47,7 +47,7 @@ export class ArtemisRealm {
     this.renderer = new THREE.WebGLRenderer({ antialias: !this.isSoftwareGl, powerPreference: 'high-performance' })
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.AgXToneMapping
-    this.renderer.toneMappingExposure = 1.05
+    this.renderer.toneMappingExposure = .92
     this.renderer.shadowMap.type = THREE.PCFShadowMap
     this.canvas = this.renderer.domElement
     this.canvas.className = 'wonder-scene'
@@ -83,7 +83,7 @@ export class ArtemisRealm {
     this.vector = new Cartesian3()
     this.pipeline = this.isSoftwareGl ? null : new WonderPipeline(this.renderer, this.scene, this.camera, {
       sun: SUN, air: HAZE, sunAir: [.84, .69, .50], density: .00030, falloff: .010,
-      mist: .0026, mistTop: 9, shafts: .20, ao: 3.4, bloom: .16, grade: { uContrast: .56, uSaturation: 1.26 }, room: COURT_AIR,
+      mist: .0026, mistTop: 9, shafts: .20, ao: 3.4, bloom: .16, grade: { uContrast: .72, uSaturation: 1.24 }, room: COURT_AIR,
     })
     this.lastTime = 0
     this.setQuality(quality)
@@ -135,7 +135,7 @@ export class ArtemisRealm {
     const shaded = ax < 92 && az < 42 && y < column.top && !(x > open.x0 && x < cella.x1 && az < cella.half)
     const inside = x > open.x0 && x < cella.x1 && az < cella.half && y < column.top; this.marsh.water.mesh.visible = !inside
     this.temple.court.visible = seesCourt(camera.position)
-    this.renderer.toneMappingExposure += ((shaded ? 1.35 : inside ? 1.25 : 1.05) - this.renderer.toneMappingExposure) * Math.min(1, dt * 1.6)
+    this.renderer.toneMappingExposure += ((shaded ? 1.35 : inside ? 1.25 : .92) - this.renderer.toneMappingExposure) * Math.min(1, dt * 1.6)
   }
 
   render() {
