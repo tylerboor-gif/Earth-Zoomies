@@ -125,10 +125,10 @@ class Mosaics {
 }
 
 export class AddressAerial {
-  constructor(layers) {
+  constructor(layers, turns) {
     this.layers = layers
     this.mosaics = new Mosaics()
-    this.yards = new YardMaps()
+    this.yards = new YardMaps(turns)
     this.quality = 'balanced'
     this.slots = Object.fromEntries(Object.keys(LEVELS).map(name => [name, { name, ...LEVELS[name], nextRequestAt: 0 }]))
     // How strongly the photograph replaces the modelled ground, houses and trees, from 0 to 1.

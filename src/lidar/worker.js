@@ -12,7 +12,7 @@ const AT_ONCE = 6
 const KEEP = 24e6 // bytes of packed files, so that a walk down the street reads few of them twice
 const FEET = .3048
 const files = new Map()
-let kept = 0, laz, index, scan, reading
+let kept = 0, laz, index, scan, reading, begin
 
 async function read(url, signal, as = 'json') {
   const response = await fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]) })
@@ -46,7 +46,15 @@ function heightUnit(points, expected) {
   return ratio > 2.7 && ratio < 3.9 ? FEET : 1
 }
 
-async function readScan(source, { lat, lon, reach, budget, expected }, signal) {
+function turn(id, signal) {
+  self.postMessage({ id, waiting: true })
+  return new Promise((resolve, reject) => {
+    begin = resolve
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+  })
+}
+
+async function readScan(source, { id, lat, lon, reach, budget, expected }, signal) {
   const survey = await file(`${source.url}ept.json`, signal, 'json'), plane = planeAt(lat, lon, source.zone)
   const nodes = await nodesNear(survey, plane.at, reach * plane.unit, SPACING * plane.unit, key => file(`${source.url}ept-hierarchy/${key}.json`, signal, 'json'))
   const { nodes: chosen } = withinBudget(survey, plane.at, nodes, budget)
@@ -54,16 +62,24 @@ async function readScan(source, { lat, lon, reach, budget, expected }, signal) {
   laz ??= createLazPerf({ locateFile: () => wasm })
   const unpack = await laz
   const points = { east: [], north: [], up: [], kind: [], first: [] }
-  const queue = [...chosen]
+  // Fetching costs next to nothing. Unpacking keeps a core busy, so it waits until the page says so.
+  const queue = [...chosen], packed = []
   let bytes = 0
   await Promise.all(Array.from({ length: AT_ONCE }, async () => {
     while (queue.length) {
       const data = await file(`${source.url}ept-data/${queue.shift().key}.laz`, signal)
       signal.throwIfAborted()
       bytes += data.byteLength
-      readPoints(unpack, new Uint8Array(data), plane, reach, points)
+      packed.push(data)
     }
   }))
+  await turn(id, signal)
+  for (const data of packed) {
+    readPoints(unpack, new Uint8Array(data), plane, reach, points)
+    // A place that is no longer wanted is noticed between two files.
+    await new Promise(resolve => setTimeout(resolve))
+    signal.throwIfAborted()
+  }
   const unit = heightUnit(points, expected)
   if (unit !== 1) points.up = points.up.map(value => value * unit)
   const ground = groundFrom(points, reach)
@@ -119,6 +135,7 @@ function fit({ id, homes }) {
 
 self.onmessage = ({ data }) => {
   if (data.homes) fit(data)
+  else if (data.begin) begin?.()
   else if (data.stop) {
     reading?.abort()
     scan = undefined

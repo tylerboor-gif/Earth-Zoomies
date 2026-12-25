@@ -1,5 +1,7 @@
 import { Cartesian4, PixelDatatype, PixelFormat, Sampler, Texture, TextureMagnificationFilter, TextureMinificationFilter } from 'cesium'
 
+import { Turns } from '../turns.js'
+
 const TILEJSON = 'https://tiles.openfreemap.org/planet'
 const SHEETS = [['soft', PixelFormat.RGBA, 2], ['hard', PixelFormat.RGBA, 2], ['paved', PixelFormat.RED, 1]]
 const REST = 15000
@@ -19,7 +21,8 @@ export function fitTo([west, south, east, north], lat, lon, eastDegree, northDeg
 
 /** The yards around the player, read from the aerial photograph in a worker. */
 export class YardMaps {
-  constructor() {
+  constructor(turns = new Turns()) {
+    this.turns = turns
     this.wanted = true
     // Told about the homes whose drives were found: [{ id, lat, lon, driveway? }].
     this.onHomes = undefined
@@ -39,12 +42,16 @@ export class YardMaps {
     const turn = this.turn = {}
     const streets = await this.streets().catch(() => undefined)
     if (this.turn !== turn || !streets) return
+    const release = await this.turns.take(1)
+    if (this.turn !== turn) return release()
+    this.giveBack = release
     clearTimeout(this.rest)
     this.worker ??= new Worker(new URL('./worker.js', import.meta.url), { type: 'module' })
     this.busy = true
     const finish = yards => {
       if (this.turn !== turn) return
       this.busy = false
+      release()
       const { worker } = this
       this.rest = setTimeout(() => {
         worker.terminate()
@@ -67,6 +74,7 @@ export class YardMaps {
     this.worker.terminate()
     this.worker = undefined
     this.busy = false
+    this.giveBack()
   }
 
   /** Hands the maps to the graphics card, one a frame, and shows them once all are there. */
