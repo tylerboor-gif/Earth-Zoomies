@@ -1559,6 +1559,7 @@ export class EarthWorld {
     const run = this.rehearsal ??= { began: now, next: now + 1200, step: 0, frames: 0, done: false }
     if (run.done || now < run.next) return
     if (this.google.active || now - run.began > REHEARSAL_LIMIT) {
+      run.late = !this.google.active
       run.done = true
       return
     }
@@ -1584,6 +1585,13 @@ export class EarthWorld {
     if (++run.frames < frames) return
     run.frames = 0
     run.done = ++run.step === REHEARSAL.length
+  }
+
+  /** How much of that first city has loaded and been drawn, 0 to 1. */
+  get rehearsed() {
+    const run = this.rehearsal
+    if (!run) return 0
+    return run.done && !run.late ? 1 : (Number(Boolean(run.placed)) + run.step) / (REHEARSAL.length + 1)
   }
 
   follow(flight, { firstPerson = false, bank = 0, dt = 1 / 60, speedEffects = true, dropView } = {}) {

@@ -71,6 +71,7 @@ const state = {
   lookImpulse: 0,
   cursorFree: false,
   showHUD: true,
+  hintTime: 0,
 }
 const keys = new Set()
 const movement = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight',
@@ -98,6 +99,8 @@ let world
 let effects
 let jumpPressed = false
 let pilotWarmed = false
+let pilotReady = false
+let sceneryStatus = 'open'
 let dragging = false
 let lockPending = false
 let dragFallback = !(earth.requestPointerLock || earth.webkitRequestPointerLock)
@@ -131,7 +134,13 @@ function loadSettings() {
   }
 }
 
+function showSliderValues() {
+  byId('sensitivity-value').textContent = `${settings.sensitivity.toFixed(1)}×`
+  byId('volume-value').textContent = settings.volume > 0 ? `${Math.round(settings.volume * 100)}%` : 'Off'
+}
+
 function updateSettings() {
+  showSliderValues()
   world?.setQuality(settings.quality)
   effects?.setVolume(settings.volume)
   effects?.setQuality({ low: .8, balanced: 1.2, high: 1.65 }[settings.quality], settings.quality)
@@ -156,6 +165,16 @@ for (const [id, value] of Object.entries(settings)) {
   })
 }
 
+showSliderValues()
+
+// The display refreshes eleven times a second, but most of its lines have not changed.
+const shownText = new Map()
+function setText(id, text) {
+  if (shownText.get(id) === text) return
+  shownText.set(id, text)
+  byId(id).textContent = text
+}
+
 function simPosition(place) {
   return { lat: place.latitude, lon: place.longitude }
 }
@@ -164,6 +183,29 @@ function announce(message, seconds = 3.5) {
   callout.textContent = message
   callout.hidden = !message
   state.calloutTime = seconds
+}
+
+/** Says how far the first drop has loaded. Play works all along; it is only smoother afterwards. */
+function updatePreparation() {
+  const { rehearsal } = world
+  const ready = Boolean(rehearsal?.done) && (pilotReady || !effects)
+  const share = world.rehearsed * .9 + (ready ? .1 : 0)
+  if (state.preparation !== share) {
+    state.preparation = share
+    byId('prep-fill').style.transform = `scaleX(${Math.max(.03, share)})`
+    byId('prep').dataset.ready = String(ready && !rehearsal.late)
+  }
+  const { name } = openingCity
+  setText('load-status', sceneryStatus === 'loading' ? 'Connecting to Google Photorealistic 3D…'
+    : !ready ? `Preparing your first drop: ${name}. You can jump now, but it is smoother once this line fills.`
+      : sceneryStatus === 'active' ? `Google Photorealistic 3D is on. First drop: ${name}.`
+        : rehearsal.late ? `You can drop now. Parts of ${name} are still loading and will fill in as you fall.`
+          : `The world is ready. First drop: ${name}.`)
+}
+
+function showSceneryMessage(message, tone) {
+  byId('scenery-status').textContent = message
+  byId('scenery-card').dataset.tone = tone
 }
 
 function pointerLocked() {
@@ -231,9 +273,16 @@ function updateHUDVisibility() {
   updateCapture()
 }
 
+/** The key hints step aside after a while. They come back after a pause, and Esc lists them all. */
+function showHints(seconds) {
+  state.hintTime = seconds
+  byId('input-hint').dataset.shown = String(seconds > 0)
+}
+
 function pause() {
   if (state.screen !== 'playing') return
   setScreen('paused')
+  effects?.muteAudio()
   clearMovement()
   unlockLook()
   showMenuScreen('pause')
@@ -266,6 +315,7 @@ function resume() {
   clearMovement()
   menu.close()
   setScreen('playing')
+  showHints(12)
   effects?.unlockAudio()
   if (!state.cursorFree) lockLook()
 }
@@ -425,6 +475,8 @@ function showMenuScreen(name) {
   searchRequest = null
   const names = { pause: 'Paused', location: 'Set location', scenery: 'Scenery', controls: 'Controls', settings: 'Settings' }
   byId('menu-title').textContent = names[name]
+  menu.dataset.screen = name
+  byId('menu-back').hidden = name === 'pause'
   for (const screen of Object.keys(names)) byId(`screen-${screen}`).hidden = screen !== name
   if (name === 'location') {
     renderLocalResults()
@@ -437,7 +489,10 @@ function showMenuScreen(name) {
     }
   } else if (name === 'pause' && menu.open) {
     byId('resume').focus()
+  } else if (menu.open) {
+    byId('menu-back').focus({ focusVisible: false })
   }
+  menu.scrollTop = 0
 }
 
 function addAction(label, place, action) {
@@ -518,7 +573,8 @@ function updateScenery(status, message) {
   const loading = status === 'loading'
   document.body.dataset.scenery = active ? 'google' : 'open'
   document.body.dataset.googleEngine = active ? (world?.google?.engine ?? '') : ''
-  byId('scenery-status').textContent = message
+  sceneryStatus = status
+  showSceneryMessage(message, status)
   const connectButton = byId('google-connect')
   if (connectButton) {
     connectButton.hidden = active || !googleKey
@@ -528,13 +584,9 @@ function updateScenery(status, message) {
   byId('open-search-credit').hidden = active
   byId('google-search-credit').hidden = !active
   byId('collision-credits').hidden = !active
-  const loadStatus = byId('load-status')
-  if (loadStatus && state.screen === 'welcome') {
-    loadStatus.hidden = false
-    loadStatus.textContent = active
-      ? 'Google Photorealistic 3D ready · Ragdoll chaos active'
-      : loading ? 'Streaming Google Photorealistic 3D…' : message
-  }
+  const loadNote = byId('load-note')
+  loadNote.hidden = status !== 'error'
+  loadNote.textContent = status === 'error' ? message : ''
   searchRequest?.abort()
   searchRequest = null
   if (state.target && (active ? state.target.source !== 'catalog' : state.target.source === 'google')) setDestination(null)
@@ -560,6 +612,7 @@ function showKeyState() {
     ? `A key is saved ${where}. Paste another to replace it.`
     : `Paste it once. It is saved ${keyStore ? where : 'on this computer'}.`
   byId('google-key-remove').hidden = !saved
+  byId('ground-over-google-row').hidden = !googleKey
 }
 
 byId('google-key-form').addEventListener('submit', async event => {
@@ -568,13 +621,13 @@ byId('google-key-form').addEventListener('submit', async event => {
   const key = field.value.trim()
   if (!keyStore) return
   if (!KEY_PATTERN.test(key)) {
-    byId('scenery-status').textContent = 'That does not look like a Google Maps key. Copy the whole key and paste it again.'
+    showSceneryMessage('That does not look like a Google Maps key. Copy the whole key and paste it again.', 'error')
     return
   }
   try {
     await keyStore.save(key)
   } catch {
-    byId('scenery-status').textContent = 'The key could not be saved. Quit Earth Zoomies, open it again and retry.'
+    showSceneryMessage('The key could not be saved. Quit Earth Zoomies, open it again and retry.', 'error')
     return
   }
   field.value = ''
@@ -587,7 +640,7 @@ byId('google-key-remove').addEventListener('click', async () => {
   try {
     await keyStore.remove()
   } catch {
-    byId('scenery-status').textContent = 'The key could not be removed. Quit Earth Zoomies, open it again and retry.'
+    showSceneryMessage('The key could not be removed. Quit Earth Zoomies, open it again and retry.', 'error')
     return
   }
   byId('google-key').value = ''
@@ -600,6 +653,7 @@ byId('google-key-remove').addEventListener('click', async () => {
 play.addEventListener('click', () => {
   if (!world || state.screen !== 'welcome') return
   setScreen('playing')
+  showHints(60)
   effects?.unlockAudio()
   lockLook()
   void dropAt(openingCity, true)
@@ -659,6 +713,11 @@ window.addEventListener('blur', clearMovement)
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause() })
 
 window.addEventListener('keydown', event => {
+  if (state.screen === 'welcome' && event.code === 'Enter' && !event.repeat && event.target === document.body) {
+    event.preventDefault()
+    play.click()
+    return
+  }
   if (state.screen !== 'playing') {
     if (state.screen === 'paused' && event.code === 'KeyP' && !event.repeat
       && !['INPUT', 'SELECT'].includes(document.activeElement?.tagName)) resume()
@@ -748,39 +807,38 @@ function updateHUD() {
   const height = Math.max(0, flight.altitude - flight.ground)
   const shownAltitude = height * (imperial ? 3.28084 : 1)
   const heading = direction(flight.heading)
-  byId('heading').textContent = `${heading.number}° ${heading.name}`
-  byId('bearing-left').textContent = `${direction(flight.heading - Math.PI / 6).number}°`
-  byId('bearing-right').textContent = `${direction(flight.heading + Math.PI / 6).number}°`
-  byId('speed').textContent = number.format(flight.speed * (imperial ? 2.236936 : 3.6))
-  byId('speed-unit').textContent = imperial ? ' MPH' : ' KM/H'
-  byId('altitude').textContent = number.format(shownAltitude)
-  byId('altitude-unit').textContent = imperial ? ' FT' : ' M'
+  setText('heading', `${heading.number}° ${heading.name}`)
+  setText('bearing-left', `${direction(flight.heading - Math.PI / 6).number}°`)
+  setText('bearing-right', `${direction(flight.heading + Math.PI / 6).number}°`)
+  setText('speed', number.format(flight.speed * (imperial ? 2.236936 : 3.6)))
+  setText('speed-unit', imperial ? ' MPH' : ' KM/H')
+  setText('altitude', number.format(shownAltitude))
+  setText('altitude-unit', imperial ? ' FT' : ' M')
   const scale = flight.travelTimeScale
   const travel = scale > 1.05 ? ` · ${Number(scale.toFixed(1))}× travel` : ''
-  byId('mach').textContent = `Mach ${flight.mach.toFixed(2)}${travel}`
+  setText('mach', `Mach ${flight.mach.toFixed(2)}${travel}`)
   const crashLabel = flight.impactKind === 'water' ? (flight.submerged > 0 ? 'Underwater' : 'Skipping')
     : flight.crashStyle === 'superhero'
     ? (flight.crashPhase === 'recovering' ? 'Rising' : 'Superhero landing')
     : (flight.crashPhase === 'stunned' ? 'Crumpled' : flight.crashPhase === 'rebound' ? 'Ragdoll' : 'Recovering')
   const labels = { drop: 'Free fall', crash: crashLabel, ground: 'On foot', jump: 'Jumping', flight: 'In flight' }
-  const mode = flight.mode === 'flight' && flight.mach >= 3.2
+  const mode = flight.mode === 'flight' && flight.altitude >= MAX_ALTITUDE - 2 ? 'Flight ceiling' : flight.mode === 'flight' && flight.mach >= 3.2
     ? 'Hypersonic'
     : flight.mode === 'flight' && flight.mach >= 1
       ? 'Supersonic'
       : flight.mode === 'flight' && flight.overWater && flight.speed < 12 && flight.altitude - flight.ground < 4
         ? 'Hovering'
         : labels[flight.mode]
-  byId('flight-mode').textContent = mode
+  setText('flight-mode', mode)
   const view = state.camera === 'first' ? 'First person' : 'Chase camera'
-  byId('camera-mode').textContent = state.cruiseSpeed === null ? view : `${view} · Cruise hold`
-  byId('position').textContent = `${coordinate(flight.lat, 'N', 'S')}  ·  ${coordinate(flight.lon, 'E', 'W')}`
-  byId('suit-wear').textContent = `Suit wear ${number.format(flight.wear * 100)}%`
-  byId('mast-status').textContent = flight.altitude >= MAX_ALTITUDE - 2 ? 'Flight ceiling' : mode
+  setText('camera-mode', state.cruiseSpeed === null ? view : `${view} · Cruise hold`)
+  setText('position', `${coordinate(flight.lat, 'N', 'S')}  ·  ${coordinate(flight.lon, 'E', 'W')}`)
+  setText('suit-wear', `Suit wear ${number.format(flight.wear * 100)}%`)
   const districtText = effects?.suburbFillActive && world?.google?.active && !world?.realm
     ? 'Google Maps · Photorealistic 3D + Ground World'
     : world?.photoDistrict ?? ''
   byId('photo-district').hidden = !districtText
-  byId('photo-district').textContent = districtText
+  setText('photo-district', districtText)
   if (state.target) {
     const target = simPosition(state.target)
     const distance = distanceBetween(flight, target)
@@ -789,8 +847,8 @@ function updateHUD() {
     const displayedDistance = distance / (imperial ? 1609.344 : 1000)
     const range = displayedDistance < .1 ? (imperial ? `${number.format(distance * 3.28084)} ft` : `${number.format(distance)} m`)
       : `${displayedDistance < 10 ? displayedDistance.toFixed(1) : number.format(displayedDistance)} ${units}`
-    byId('target-data').textContent = distance < 25 ? 'Destination reached'
-      : `${range} · ${headingToTarget.number}° ${headingToTarget.name} · Direct ETA ${timeLabel(flight.etaTo(target))}`
+    setText('target-data', distance < 25 ? 'Destination reached'
+      : `${range} · ${headingToTarget.number}° ${headingToTarget.name} · Direct ETA ${timeLabel(flight.etaTo(target))}`)
   }
 }
 
@@ -805,8 +863,9 @@ function animate(now) {
     world.rehearse(openingCity)
     if (world.rehearsal.done && !pilotWarmed) {
       pilotWarmed = true
-      void effects?.warmUp()
+      void effects?.warmUp().catch(() => {}).then(() => { pilotReady = true })
     }
+    updatePreparation()
     world.orbit(orbitTime)
     return
   }
@@ -894,6 +953,10 @@ function animate(now) {
     lastBoom = flight.boomCount
     lastMode = flight.mode
     lastCrashPhase = flight.crashPhase
+    if (state.hintTime > 0) {
+      state.hintTime -= dt
+      if (state.hintTime <= 0) showHints(0)
+    }
     if (state.calloutTime > 0) {
       state.calloutTime -= dt
       if (state.calloutTime <= 0) callout.hidden = true
@@ -977,6 +1040,7 @@ function resolveBuildingInterior(position) {
   return world.resolveBuildingInterior(position)
 }
 
+let characterProblem
 try {
   world = new EarthWorld(earth, { creditContainer: byId('cesium-credits'), onGoogleScenery: updateScenery })
   world.setQuality(settings.quality)
@@ -988,10 +1052,13 @@ try {
     effects.setSuburbFillMode(settings['ground-over-google'])
   } catch (error) {
     console.warn('Character effects could not start.', error)
-    byId('load-status').textContent = 'Flight is available. Character effects are unavailable on this device.'
+    characterProblem = 'The flyer cannot be drawn on this device, but you can still fly.'
   }
   updateScenery('open', 'Open scenery is active.')
-  if (effects) byId('load-status').hidden = true
+  if (characterProblem) {
+    byId('load-note').textContent = characterProblem
+    byId('load-note').hidden = false
+  }
   void openKeyStore().then(store => {
     keyStore = store
     googleKey = store.load() || hostedGoogleKey
@@ -1003,6 +1070,6 @@ try {
   requestAnimationFrame(animate)
 } catch (error) {
   console.error('The Earth renderer could not start.', error)
-  byId('mast-status').textContent = 'Globe unavailable'
+  byId('prep').dataset.failed = 'true'
   byId('load-status').textContent = 'The globe needs a browser with WebGL 2 and hardware acceleration.'
 }
