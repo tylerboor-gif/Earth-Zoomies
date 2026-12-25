@@ -440,7 +440,6 @@ export class EarthWorld {
     this.bodyHeading = new BodyHeading()
     this.framing = new FramingHandoff()
     this.cameraGrip = 13
-    this.cameraHold = 0
     this.neutralFov = this.scene.camera.frustum.fov
     this.setQuality('balanced')
     this.hasTerrain = false
@@ -607,7 +606,6 @@ export class EarthWorld {
 
   resetFollowCamera() {
     this.cameraGrip = 13
-    this.cameraHold = 0
     this.chaseCamera.reset()
     this.bodyHeading.reset()
     this.framing.reset()
@@ -1707,12 +1705,8 @@ export class EarthWorld {
       )
       const clearance = Cartesian3.distance(this.cameraPivot, this.eye)
       const available = wall ? Math.max(.06, wall.fraction * clearance - .30) : clearance
-      // In at once, or it would show the inside of a wall. Back out gently, and only
-      // once the way has stayed clear, so a row of posts doesn't pump it in and out.
-      const pulledIn = this.cameraRange !== null && available < this.cameraRange - .05 && Boolean(wall)
-      this.cameraHold = pulledIn ? .3 : Math.max(0, this.cameraHold - dt)
       this.cameraRange = this.cameraRange === null ? available : Math.min(available,
-        CesiumMath.lerp(this.cameraRange, available, this.cameraHold > 0 ? 0 : 1 - Math.exp(-dt * 6)))
+        CesiumMath.lerp(this.cameraRange, available, 1 - Math.exp(-dt * 6)))
       if (this.cameraRange < clearance) {
         Cartesian3.lerp(this.cameraPivot, this.eye, this.cameraRange / clearance, this.eye)
         Cartographic.fromCartesian(this.eye, Ellipsoid.WGS84, spot)
