@@ -23,7 +23,7 @@ export const roundHole = y => { const { window: w } = TEMPLE, d = Math.abs(y - w
 export function createSunTemple(parent, mats, quality) {
   const yard = new Yard(parent, 'Temple of Helios', quality), { low } = yard
   const { steps, column, beam, roof, cella, door, window: round, light, ceiling } = TEMPLE
-  const stone = new Masonry(811), ground = new Masonry(812), white = yard.of(mats.carved), blue = yard.of(mats.blue), red = yard.of(mats.red), gilt = yard.of(mats.gilt), small = yard.of(mats.carved, false), tint = yard.of(mats.blue, false), warm = yard.of(mats.red, false)
+  const stone = new Masonry(811, yard.low ? 1.6 : 1), ground = new Masonry(812, yard.low ? 1.6 : 1), white = yard.of(mats.carved), blue = yard.of(mats.blue), red = yard.of(mats.red), gilt = yard.of(mats.gilt), small = yard.of(mats.carved, false), tint = yard.of(mats.blue, false), warm = yard.of(mats.red, false)
   const put = (list, w, h, d, nx, nz, u, y, out, off) => list.push(box(w, h, d, nx * (off + out - d / 2) + nz * u, y, MID + nz * (off + out - d / 2) - nx * u, Math.atan2(nx, nz)))
 
   // ---- steps, with a flight of ordinary stairs before and behind

@@ -86,7 +86,7 @@ function terrace(yard, mats, stone, floor) {
 }
 
 export function createTown(parent, mats, quality, plan) {
-  const yard = new Yard(parent, 'Town of Rhodes', quality), wall = new Masonry(61), pale = new Masonry(62), floor = new Masonry(63), towers = { core: [], tile: [], detail: [] }
+  const yard = new Yard(parent, 'Town of Rhodes', quality), wall = new Masonry(61, yard.low ? 1.6 : 1), pale = new Masonry(62, yard.low ? 1.6 : 1), floor = new Masonry(63, yard.low ? 1.6 : 1), towers = { core: [], tile: [], detail: [] }
   houses(yard, mats, plan); streets(yard, floor); cityWall(yard, mats, wall, towers); theatre(yard, mats, pale); terrace(yard, mats, pale, floor)
   yard.of(mats.cityCore).push(...towers.core); yard.put(merge(towers.tile), mats.roof, 'Tower roofs'); yard.put(mergeGeometries(towers.detail), mats.detail, 'Tower windows', false)
   yard.masonry(wall, mats.city, 'City wall', false); yard.masonry(pale, mats.terrace, 'Terrace stonework'); yard.masonry(floor, mats.paving, 'Streets and stairs', false); yard.finish()

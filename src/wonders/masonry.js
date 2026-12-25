@@ -34,7 +34,8 @@ export const unitBlock = () => (shared ??= blockGeometry())
 const X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), M = new THREE.Matrix4()
 
 export class Masonry {
-  constructor(seed = 1) { this.rand = randomFrom(seed); this.rows = [] }
+  /** coarse: how much larger than asked the stones of walls and floors are laid; 1.5 leaves fewer than half as many to draw. */
+  constructor(seed = 1, coarse = 1) { this.rand = randomFrom(seed); this.rows = []; this.coarse = coarse }
 
   /** Centre c, outward direction n (unit, horizontal), size (width, height, depth), lean back in radians. */
   block(cx, cy, cz, nx, nz, w, h, d, lean = 0, yaw = 0) {
@@ -53,7 +54,7 @@ export class Masonry {
    * hole(y): half-width of an opening in the middle of the wall at that height, or 0.
    */
   wall({ x, y = 0, z, nx, nz, length, height, batter = 0, taper = 0, course = 1, width = 1.8, depth = 1, rough = .06, missing = 0, ruin = null, hole = null, sill = null }) {
-    const r = this.rand
+    const r = this.rand; course *= this.coarse; width *= this.coarse
     for (let y0 = 0; y0 < height - .05;) {
       let h = Math.min(course * (.82 + r() * .4), height - y0)
       // One course ends exactly at the foot of the opening, so no light shows under it.

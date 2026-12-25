@@ -24,7 +24,7 @@ function inscription() {
 
 export function createColossus(parent, mats, quality) {
   const yard = new Yard(parent, 'Colossus of Rhodes', quality), { low } = yard, { mole, plinth, arm } = HARBOR
-  const rough = new Masonry(41), marble = new Masonry(42), floor = new Masonry(43), towers = { core: [], tile: [], detail: [] }
+  const rough = new Masonry(41, yard.low ? 1.6 : 1), marble = new Masonry(42), floor = new Masonry(43, yard.low ? 1.6 : 1), towers = { core: [], tile: [], detail: [] }
   const carved = yard.of(mats.carved), gilt = yard.of(mats.gilt), bronze = yard.of(mats.leaves), core = yard.of(mats.cityCore), letters = [], friezes = [], suns = []
 
   for (const s of [-1, 1]) {
@@ -93,9 +93,9 @@ export function createColossus(parent, mats, quality) {
       const { position, color } = his[name].attributes, p = V(0, 0, 0)
       for (let i = 0; i < position.count; i++) { p.fromBufferAttribute(position, i); const near = 1 - Math.min(1, Math.max(0, (p.distanceTo(BEACON) - 14) / 5)); if (near > 0) color.setX(i, Math.max(color.getX(i), near)) }
     }
-    const one = [[0, 0, 0, 1, 1, 1]], figure = (name, material, cells) => yard.near([[his[name], 150], [coarser(his[name], cells)]], material, one, 'Helios')
+    const one = [[0, 0, 0, 1, 1, 1]], figure = (name, material, cells) => yard.near([[his[name], 150], [coarser(his[name], low ? Math.round(cells * .6) : cells)]], material, one, 'Helios')
     figure('colossus_bronze', mats.bronze, 230); figure('colossus_hair', mats.curls, 60); figure('colossus_cloth', mats.cloak, 200); figure('colossus_gold', mats.rays, 260)
-    yard.figures(theirs.frieze, mats.curls, friezes, 'Relief panels', { within: 70, cells: 90, shadow: false })
+    yard.figures(theirs.frieze, mats.curls, friezes, 'Relief panels', { within: 70, cells: low ? 50 : 90, shadow: false })
     yard.figures(beasts.stag, mats.curls, [[-44, top, 9, 1.5, 1.5, 1.5, Math.PI]], 'Bronze stag', { within: 60 }); yard.figures(beasts.doe, mats.curls, [[44, top, 9, 1.75, 1.75, 1.75, Math.PI]], 'Bronze doe', { within: 60 })
   })
   return { yard, ready, update(time, eye, pixels) { flames.forEach((f, i) => { f.update(time); f.mesh.visible = i === 4 || eye.z < 150 && Math.hypot(eye.x, eye.z) < 260 }); smoke.update(time); smoke.uniforms.uScale.value = pixels; yard.update(eye) } }

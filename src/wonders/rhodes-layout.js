@@ -213,6 +213,11 @@ const slab = (x0, x1, z0, z1, bottom, top) => { if (x1 > x0 && z1 > z0) add((x0 
   for (let i = 0; i < SHEDS.count; i++) { slab(SHEDS.x + i * SHEDS.step - 2.4, SHEDS.x + i * SHEDS.step + 2.4, 84, 108, quay.top, 7); slab(SHEDS.x + (i - .5) * SHEDS.step, SHEDS.x + (i + .5) * SHEDS.step, SHEDS.z0 - 1, SHEDS.z1 + 1, SHEDS.top, SHEDS.top + 1.6); slab(SHEDS.x + (i - .25) * SHEDS.step, SHEDS.x + (i + .25) * SHEDS.step, SHEDS.z0 - 1, SHEDS.z1 + 1, SHEDS.top + 1.6, SHEDS.top + 3.4) }
   // the scene building of the theatre
   add(THEATRE.x, THEATRE.z - 15, 13, 3, THEATRE.y - 5, THEATRE.y + 7)
+  // the banks beside the theatre end in a sheer face: something to bump into, not to be lifted over
+  for (const side of [-1, 1]) for (let d = THEATRE.radius; d < THEATRE.radius + THEATRE.rows * THEATRE.step + 34; d += 2) {
+    const x = THEATRE.x + side * (d + 1), z = THEATRE.z - 3, low = islandHeight(x, z - .5), high = Math.min(...[-1, 0, 1].map(o => islandHeight(x + o, z + .5)))
+    if (high - low > .8) add(x, z + .3, 1, .3, low - 2, high)
+  }
   // walls and towers
   for (const s of [-1, 1]) WALL_PATH.forEach(([x, z], i) => {
     const y = wallFoot(s * x, z); add(s * x, z, 4.4, 4.4, y - 6, y + 17)

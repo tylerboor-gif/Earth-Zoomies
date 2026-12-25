@@ -34,7 +34,7 @@ export function stoneSet(name, anisotropy = 8) {
 export function stoneMaterial(set, {
   tile = 4, tint = '#ffffff', normal = 1, roughness = 1, blocks = false, chip = .07, vertexAo = false,
   dust = .3, dustColor = '#cdb287', macro = .22, lowDust = 0, metalness = 0, moss = 0, detail = null, detailTile = .9, saturation = 1,
-  blend = null, patina = false, plain = false, granite = false, marble = 0, wet = 0, greenColor = '#5d6a2f',
+  blend = null, patina = false, plain = false, granite = false, marble = 0, wet = 0, greenColor = '#5d6a2f', plots = false,
 } = {}) {
   const material = new THREE.MeshStandardMaterial({ color: tint, roughness: 1, metalness })
   const uniforms = {
@@ -51,7 +51,7 @@ export function stoneMaterial(set, {
     // Vertex colour green mixes in a second ground (rock under sand), blue lays planted earth on top.
     Object.assign(uniforms, {
       sMap2: { value: blend.set.map }, sNormal2: { value: blend.set.normalMap }, sTile2: { value: 1 / (blend.tile ?? tile) },
-      sTint2: { value: new THREE.Color(blend.tint ?? '#ffffff') }, sGreen: { value: new THREE.Color(greenColor) },
+      sTint2: { value: new THREE.Color(blend.tint ?? '#ffffff') }, sGreen: { value: new THREE.Color(greenColor) }, sPlots: { value: plots ? 1 : 0 }, // plots: farmed in squares; otherwise a meadow that changes softly
     })
     material.vertexColors = true
   }
@@ -93,7 +93,7 @@ export function stoneMaterial(set, {
         uniform float sWet, sTile, sNormalAmount, sRoughAmount, sChip, sMoss, sSat, sDetailTile;
         uniform vec3 sDust, sDustColor;
         #ifdef STONE_BLEND
-          uniform sampler2D sMap2, sNormal2; uniform float sTile2; uniform vec3 sTint2, sGreen; float gRock, gField;
+          uniform sampler2D sMap2, sNormal2; uniform float sTile2; uniform float sPlots; uniform vec3 sTint2, sGreen; float gRock, gField;
         #endif
         ${NOISE}
         vec3 gW, gN, gUvw, gNormal; float gPool = 0., gRough, gVerd, gEdge, gDust, gFar, gNear;
@@ -173,7 +173,7 @@ export function stoneMaterial(set, {
           gRock = smoothstep(.32, .68, vColor.g + (mid - .5) * .8 + (dot(alb2, vec3(.33)) - .45) * .35);
           alb = mix(alb, alb2 * (.75 + .5 * big), gRock) ;
           gField = smoothstep(.3, .7, vColor.b + (sFbm(sPos.xz * .12) - .5) * .7);
-          vec3 field = sGreen * (.45 + 1.1 * sFbm(sPos.xz * vec2(.9, .23))) * mix(vec3(1.25, 1.02, .7), vec3(.8, 1.05, .75), step(.5, sHash(floor(sPos.xz / vec2(46., 31.)))));
+          vec3 field = sGreen * (.45 + 1.1 * sFbm(sPos.xz * vec2(.9, .23))) * mix(vec3(1.25, 1.02, .7), vec3(.8, 1.05, .75), mix(smoothstep(.3, .7, big), step(.5, sHash(floor(sPos.xz / vec2(46., 31.)))), sPlots));
           alb = mix(alb, field, gField * .9);
         #endif
         #ifdef STONE_GRANITE

@@ -126,6 +126,9 @@ export class GizaRealm {
     }
     this.onContextRestored = () => {
       this.contextLost = false
+      // the sky's light was drawn on the graphics card and is gone after a reset: draw it again
+      if (!this.envTarget) return
+      this.envTarget?.dispose(); this.envTarget = this.sky.environment(this.renderer); this.scene.environment = this.envTarget.texture
     }
     this.canvas.addEventListener('webglcontextlost', this.onContextLost, false)
     this.canvas.addEventListener('webglcontextrestored', this.onContextRestored, false)
@@ -165,7 +168,7 @@ export class GizaRealm {
     this.ready = Promise.all([this.monument.ready.then(figures => { if (figures && !this.disposed) this.landscape.settle(figures) }), skyReady])
     this.pipeline = this.isSoftwareGl ? null : new WonderPipeline(this.renderer, this.scene, this.camera, {
       sun: GIZA_SUN, air: [.56, .50, .46], sunAir: [.88, .54, .28], density: .00042, falloff: .010,
-      mist: .0016, mistTop: 14, shafts: .15, ao: 4, bloom: .20, grade: { uContrast: .85, uSaturation: 1.16 }, room: PYRAMID_AIR,
+      mist: .0016, mistTop: 14, shafts: .15, ao: 4, bloom: .09, clear: .9, grade: { uContrast: .85, uSaturation: 1.16 }, room: PYRAMID_AIR,
     })
 
     this.pilotState = { x: 340, y: 60, z: 0, vx: 0, vz: 0, speed: 0 }

@@ -251,7 +251,13 @@ export const HALLS = Object.freeze([
   { x: 84, z: -232, w: 24, d: 14, h: 11.5, y: 66, columns: [11, 6] },     // Ares, high above the city
 ])
 for (const { x, z, w, d, h, y } of HALLS) { add(x, z, w, d, y - 14, y); add(x, z, w - 4, d - 4, y, y + h); add(x, z, w, d, y + h, y + h + 3); w > d ? add(x, z, w, d * .45, y + h + 3, y + h + 6) : add(x, z, w * .45, d, y + h + 3, y + h + 6) }
-{ const { x, z, y, radius, rows, step, rise } = THEATRE; add(x, z + radius * .8, radius * 1.05, 5, y - 8, y + 8.5) ;  }
+{ const { x, z, y, radius, rows, step, rise } = THEATRE; add(x, z + radius * .8, radius * 1.05, 5, y - 8, y + 8.5)
+  // the banks beside the seats end in a sheer face: something to bump into, not to be lifted over
+  for (const side of [-1, 1]) for (let d = radius; d < radius + rows * step + 40; d += 2) {
+    const at = x + side * (d + 1), low = mausoleumTerrain(at, z + 6.5), high = Math.min(...[-1, 0, 1].map(o => mausoleumTerrain(at + o, z + 5.5)))
+    if (high - low > .8) add(at, z + 5.7, 1, .3, low - 2, high)
+  }
+}
 
 // ---- the city: terraces of houses that curve around the harbor like the seats of a theatre
 export const HOUSE_SEEDS = Object.freeze([5, 18, 31, 44, 57, 70, 83, 96, 109])

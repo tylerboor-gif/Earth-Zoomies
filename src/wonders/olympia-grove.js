@@ -18,7 +18,7 @@ const span = (a, b, step) => { const out = []; for (let v = a; v < b; v += step)
 const trodden = (x, z) => {
   const near = (d, w) => 1 - THREE.MathUtils.smoothstep(d, w * .5, w)
   const path = (ax, az, bx, bz, w) => { const dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz))); return near(Math.hypot(x - ax - dx * t, z - az - dz * t) + (noise(x / 5, z / 5) - .5) * 4, w) }
-  return Math.max(path(95, 5, 270, 6, 15), path(-110, 52, 110, 62, 14), path(-110, 52, -128, -170, 13), path(-125, -172, 200, -176, 13), path(125, 20, 140, -178, 14), path(140, -168, 230, -164, 11), path(-110, 52, -230, 90, 11), path(66, -80, 90, 0, 13),
+  return Math.max(path(95, 0, 270, 1, 20), path(-110, 52, 110, 62, 14), path(-110, 52, -128, -170, 13), path(-125, -172, 200, -176, 13), path(125, 20, 140, -178, 14), path(140, -168, 230, -164, 11), path(-110, 52, -230, 90, 11), path(66, -80, 90, 0, 13),
     near(Math.hypot(x - ALTAR.x, z - ALTAR.z), 42), near(Math.max(Math.abs(x) - 82, Math.abs(z) - 37), 16), near(Math.max(STADIUM.x0 - x, x - STADIUM.x1, STADIUM.z0 - z, z - STADIUM.z1, 0), 4), near(Math.hypot(x - 262, (z - 6) * .8), 34))
 }
 
@@ -177,7 +177,13 @@ export function createGrove(group, mats, { low = false } = {}) {
   for (const [x, z, yaw] of WINNERS) { trim.push(box(2.7, .5, 2.7, x, .1, z, yaw), box(2, 1.35, 2, x, 1, z, yaw), box(2.35, .28, 2.35, x, 1.76, z, yaw)) }
   for (const x of [STADIUM.x0 + 16, STADIUM.x1 - 16]) floor.wall({ x, y: -.55, z: -164, nx: 1, nz: 0, length: 40, height: .3, course: .3, width: 2, depth: 1, rough: .02 })
   // the sacred way
-  pave(floor, { left: 99, right: 236, back: -7.5, front: 7.5, y: .12, slab: 3.2 })
+  const before = floor.rows.length, wear = randomFrom(4711); pave(floor, { left: 99, right: 236, back: -7.5, front: 7.5, y: .12, slab: 3.2 })
+  // worn at the edges: some slabs are lost, others have sunk or slid, so the way has no ruled border
+  floor.rows = floor.rows.filter((m, i) => {
+    if (i < before) return true
+    const edge = Math.max(0, (Math.abs(m[14]) - 3.4) / 4.1), end = Math.max(0, (m[12] - 218) / 18), r = wear(); if (r < edge * .38 + end * .6) return false
+    m[14] += (wear() - .5) * .5 * edge; m[13] -= wear() * .07 * edge; m[1] += (wear() - .5) * .03 * edge; return true
+  })
 
   const add = (geometry, material, name, shadow = true) => { const m = new THREE.Mesh(geometry, material); m.name = name; m.castShadow = shadow; m.receiveShadow = true; group.add(m) }
   for (const [key, rows] of pillars) { const [radius, height] = key.split('|').map(Number); put(doricColumn(radius, height, { flutes: 16, across: 2, drums: radius > .7 ? 3 : 1, detail: 0 }), mats.column, rows, { name: 'Sanctuary columns', shadow: false }); shade(group, columnShade(radius, height), rows) }
