@@ -23,6 +23,10 @@ const FOOT_LEVEL = -1.20;
 const UP = new THREE.Vector3(0, 1, 0);
 const SUN_WORLD_POS = new THREE.Vector3(-48, 86, 54);
 const SUN_DEFAULT_POS = new THREE.Vector3(-3, 5, 4);
+// The afternoon sun over the real Earth, east, up and south, as in SUNLIGHT of world.js.
+const SUN_EARTH_POS = new THREE.Vector3(-.769, .559, .310).multiplyScalar(7);
+const DAY_SUN = new THREE.Color(0xfff1d6);
+const EARTH_SUN = new THREE.Color('#ffe0b0');
 // Low sun over the sea to the west, as in the lighthouse scene.
 const SUN_DUSK_POS = new THREE.Vector3(-6.6, 1.9, -1.5);
 const lerp = THREE.MathUtils.lerp;
@@ -1605,6 +1609,7 @@ export class AvatarEffects {
     this.previousImpact = 0;
     this.previousWear = null;
     this.supersonic = false;
+    this.sunShare = 1;
     this.lastBoom = false;
     this.lastBoomCount = 0;
     this.boomTier = 1;
@@ -1960,10 +1965,19 @@ export class AvatarEffects {
       // With no scenery to light, the whole shadow map goes to the flyer.
       this.sunLight.target.position.copy(this.suit.body.position);
       if (this.dusk) this.sunLight.position.copy(SUN_DUSK_POS).applyAxisAngle(UP, bodyHeading).add(this.sunLight.target.position);
-      else this.sunLight.position.copy(SUN_DEFAULT_POS).add(this.sunLight.target.position);
+      else if (state.inRealm) this.sunLight.position.copy(SUN_DEFAULT_POS).add(this.sunLight.target.position);
+      else this.sunLight.position.copy(SUN_EARTH_POS).applyAxisAngle(UP, bodyHeading).add(this.sunLight.target.position);
       this.frameSunShadow(1.7, 1, 14, -.0004, .006);
     }
     this.sunLight.castShadow = !this.isSoftwareGl;
+    if (!this.dusk) {
+      // Behind a building he loses the sun, as the street around him does.
+      const target = state.inRealm ? 1 : asNumber(state.sunShare, 1);
+      this.sunShare += (target - this.sunShare) * (1 - Math.exp(-dt * 9));
+      this.sunLight.intensity = (state.inRealm ? 2.25 : 2.7) * (.06 + .94 * this.sunShare);
+      this.sunLight.color.copy(state.inRealm ? DAY_SUN : EARTH_SUN);
+      this.rimLight.intensity = .62 * (.45 + .55 * this.sunShare);
+    }
 
     this.renderer.clear();
     if (!suburbVisible) {

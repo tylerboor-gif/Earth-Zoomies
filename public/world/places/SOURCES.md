@@ -11,4 +11,4 @@
 
 Forest cover follows the satellite image. The position, height and kind of each single tree are generated to fill that cover; they are not surveyed trees.
 
-`plants.webp` and `grain.webp` are drawn by `tools/places/draw_sprites.py` and use no outside images.
+`grain.webp` is drawn by `tools/places/draw_sprites.py` and uses no outside images. The trees and plants are credited in `public/world/credits.txt`.

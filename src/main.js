@@ -927,6 +927,7 @@ function animate(now) {
       overWater: flight.overWater, submerged: flight.submerged > 0, splash: flight.splash, splashCount: flight.splashCount, scuffCount: flight.scuffCount,
       travelHeading: flight.travelHeading, travelScale: flight.travelTimeScale,
       pilotView: world.pilotView,
+      sunShare: world.sunShare(flight),
       worldView: world.worldView,
       suburbTiles: world.getSuburbTiles(),
       googleActive: world.google.active,
