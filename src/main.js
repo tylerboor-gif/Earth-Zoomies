@@ -845,6 +845,10 @@ function animate(now) {
       : strafeInput * .10
     const bankTarget = Math.max(-.68, Math.min(.68, bank + state.lookImpulse))
     state.bank += (bankTarget - state.bank) * (1 - Math.exp(-dt * 6))
+    // Lift the view off the ground however the fall ends, even rolling off a roof.
+    if ((lastMode === 'crash' && flight.mode !== 'crash') || (lastMode === 'drop' && flight.mode === 'ground')) {
+      flight.pitch = -.09
+    }
     if (flight.mode === 'ground' && lastMode !== 'ground') {
       state.cruiseSpeed = null
       if (state.openingDrop) {
@@ -852,7 +856,6 @@ function animate(now) {
         state.camera = 'chase'
       }
       if (lastMode === 'drop' || lastMode === 'crash') {
-        flight.pitch = -.09
         announce('W + Shift + Space to launch · G mid-air to ragdoll', 6)
       }
     }
@@ -929,7 +932,7 @@ function animate(now) {
       travelHeading: flight.travelHeading, travelScale: flight.travelTimeScale,
       pilotView: world.pilotView,
       sunShare: world.sunShare(flight),
-      worldView: world.worldView,
+      worldView: world.worldView, sampleFloor, traceBuildings,
       suburbTiles: world.getSuburbTiles(),
       googleActive: world.google.active,
       inRealm: Boolean(world.realm),
@@ -962,10 +965,13 @@ function overWater(lat, lon) {
 }
 
 function sampleLandingSurface(lat, lon) {
-  const water = waterLevel(lat, lon)
-  if (water !== undefined) return water
+  return waterLevel(lat, lon) ?? sampleFloor(lat, lon, flight.altitude)
+}
+
+/** The roof or ground under a place, seen from the given altitude. */
+function sampleFloor(lat, lon, from) {
   const terrain = world.getGround(lat, lon)
-  const roof = world.getBuildingRoof?.(lat, lon, flight.altitude)
+  const roof = world.getBuildingRoof?.(lat, lon, from)
   return Number.isFinite(roof) ? Math.max(roof, terrain ?? -Infinity) : terrain
 }
 

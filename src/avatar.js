@@ -10,6 +10,7 @@ import { hypersonicSurge, sonicBoom } from './flyer/boom-sound.js';
 import { createCape } from './flyer/cape.js';
 import { FlightPose } from './flyer/flight-pose.js';
 import { GroundPose, strideLength } from './flyer/ground-pose.js';
+import { findFloor, meetWall } from './flyer/splat-landing.js';
 import { dressFlyer, setShape } from './flyer/look.js';
 
 const TAU = Math.PI * 2;
@@ -1178,7 +1179,7 @@ function createSplatClones(pilot, sound) {
     slot.bone.quaternion.copy(rig.flip).multiply(tempQuat).multiply(rig.inverseFlip).multiply(slot.rest);
   }
 
-  function burst(count, { strength = 0.85, worldView = null, heightAboveSurface = 0, onWater = null } = {}) {
+  function burst(count, { strength = 0.85, worldView = null, heightAboveSurface = 0, onWater = null, sampleFloor = null, traceWalls = null } = {}) {
     const lat = worldView?.lat ?? 0;
     const lon = worldView?.lon ?? 0;
     const alt = worldView?.altitude ?? 0;
@@ -1236,6 +1237,9 @@ function createSplatClones(pilot, sound) {
         settled: false,
         side,
         sprawlSpin: (Math.random() - 0.5) * 2.2,
+        sampleFloor: onWater ? null : sampleFloor,
+        traceWalls: onWater ? null : traceWalls,
+        floorCheck: i * .07,
         onWater, // called with a strength and a place each time this one hits the water
       });
     }
@@ -1266,11 +1270,16 @@ function createSplatClones(pilot, sound) {
         if (c.age > CLONE_LIFETIME) c.dying = true;
         if (c.dying) c.deathAge += stepDt;
 
+        const fromEast = c.east;
+        const fromNorth = c.north;
+        const fromUp = c.up;
         if (!c.settled) {
           c.vUp += GRAVITY * stepDt;
           c.east += c.vEast * stepDt;
           c.north += c.vNorth * stepDt;
           c.up += c.vUp * stepDt;
+          meetWall(c, fromEast, fromNorth, fromUp);
+          findFloor(c);
           // Mild air drag
           const drag = Math.exp(-stepDt * 0.35);
           c.vEast *= drag;
@@ -1303,6 +1312,15 @@ function createSplatClones(pilot, sound) {
           c.vNorth *= slide;
           c.east += c.vEast * stepDt;
           c.north += c.vNorth * stepDt;
+          meetWall(c, fromEast, fromNorth, fromUp);
+          // Slid off a roof, or the ground under him has only now loaded.
+          c.floorCheck -= stepDt;
+          if (c.floorCheck <= 0) {
+            c.floorCheck = Math.hypot(c.vEast, c.vNorth) > .3 ? .05 : .5;
+            findFloor(c);
+            if (c.up > .6) c.settled = false;
+            else c.up = c.onWater ? c.up : .22;
+          }
         }
 
         const airborne = !c.settled && c.up > 0.32;
@@ -1804,6 +1822,8 @@ export class AvatarEffects {
             strength: Math.max(0.6, crashStrength),
             worldView: state.worldView,
             heightAboveSurface: surfaceHeight,
+            sampleFloor: state.sampleFloor,
+            traceWalls: state.traceBuildings,
             onWater: wet ? (strength, x, z) => this.flyerWater.splash(strength, x, z) : null,
           });
           this.sound.splatMultiply(Math.max(0.55, crashStrength));
