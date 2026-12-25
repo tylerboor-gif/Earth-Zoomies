@@ -10,6 +10,7 @@ import { createCape } from './flyer/cape.js';
 import { FlightPose } from './flyer/flight-pose.js';
 import { FlightSound } from './flyer/flight-sound.js';
 import { GroundPose, strideLength } from './flyer/ground-pose.js';
+import { findFloor, meetWall } from './flyer/splat-landing.js';
 import { dressFlyer, setShape } from './flyer/look.js';
 
 const TAU = Math.PI * 2;
@@ -782,6 +783,9 @@ function createRagdoll() {
       }
     }
     if (settling) {
+      // Whole turns left over from the tumble would otherwise unwind in a blur.
+      joints.bodyX.a -= TAU * Math.round((joints.bodyX.a - settleTilt) / TAU);
+      joints.bodyZ.a -= TAU * Math.round((joints.bodyZ.a - settleRoll) / TAU);
       joints.bodyX.a = damp(joints.bodyX.a, settleTilt, sub, 5.5);
       joints.bodyZ.a = damp(joints.bodyZ.a, settleRoll, sub, 5.5);
       joints.bodyY.v *= Math.exp(-sub * 7);
@@ -875,7 +879,7 @@ function createSplatClones(pilot, sound) {
     slot.bone.quaternion.copy(rig.flip).multiply(tempQuat).multiply(rig.inverseFlip).multiply(slot.rest);
   }
 
-  function burst(count, { strength = 0.85, worldView = null, heightAboveSurface = 0, onWater = null } = {}) {
+  function burst(count, { strength = 0.85, worldView = null, heightAboveSurface = 0, onWater = null, sampleFloor = null, traceWalls = null } = {}) {
     const lat = worldView?.lat ?? 0;
     const lon = worldView?.lon ?? 0;
     const alt = worldView?.altitude ?? 0;
@@ -933,6 +937,9 @@ function createSplatClones(pilot, sound) {
         settled: false,
         side,
         sprawlSpin: (Math.random() - 0.5) * 2.2,
+        sampleFloor: onWater ? null : sampleFloor,
+        traceWalls: onWater ? null : traceWalls,
+        floorCheck: i * .07,
         onWater, // called with a strength and a place each time this one hits the water
       });
     }
@@ -963,11 +970,16 @@ function createSplatClones(pilot, sound) {
         if (c.age > CLONE_LIFETIME) c.dying = true;
         if (c.dying) c.deathAge += stepDt;
 
+        const fromEast = c.east;
+        const fromNorth = c.north;
+        const fromUp = c.up;
         if (!c.settled) {
           c.vUp += GRAVITY * stepDt;
           c.east += c.vEast * stepDt;
           c.north += c.vNorth * stepDt;
           c.up += c.vUp * stepDt;
+          meetWall(c, fromEast, fromNorth, fromUp);
+          findFloor(c);
           // Mild air drag
           const drag = Math.exp(-stepDt * 0.35);
           c.vEast *= drag;
@@ -1000,6 +1012,15 @@ function createSplatClones(pilot, sound) {
           c.vNorth *= slide;
           c.east += c.vEast * stepDt;
           c.north += c.vNorth * stepDt;
+          meetWall(c, fromEast, fromNorth, fromUp);
+          // Slid off a roof, or the ground under him has only now loaded.
+          c.floorCheck -= stepDt;
+          if (c.floorCheck <= 0) {
+            c.floorCheck = Math.hypot(c.vEast, c.vNorth) > .3 ? .05 : .5;
+            findFloor(c);
+            if (c.up > .6) c.settled = false;
+            else c.up = c.onWater ? c.up : .22;
+          }
         }
 
         const airborne = !c.settled && c.up > 0.32;
@@ -1506,6 +1527,8 @@ export class AvatarEffects {
             strength: Math.max(0.6, crashStrength),
             worldView: state.worldView,
             heightAboveSurface: surfaceHeight,
+            sampleFloor: state.sampleFloor,
+            traceWalls: state.traceBuildings,
             onWater: wet ? (strength, x, z) => this.flyerWater.splash(strength, x, z) : null,
           });
           this.sound.splatMultiply(Math.max(0.55, crashStrength));
@@ -1801,10 +1824,15 @@ export class AvatarEffects {
       const upright = ease(.35, .8, 1 - 2 * (x * x + z * z));
       updraft = lerp(updraft, 1.2 + (updraft - 1.2) * .03, upright);
     }
+    // The air meets him along his path, whichever way he faces.
+    const facing = asNumber(state.worldView?.bodyHeading);
+    const drift = drop ? 0 : asNumber(state.travelHeading, facing) - facing;
+    const rush = squash(groundSpeed) * (aloft ? 1 : .6);
+    const along = rush * Math.cos(drift);
     this.wind.set(
-      Math.sin(this.time * .9) * .5 - turnRate * (flight ? 3.2 : 0) + breeze * .3,
+      -rush * Math.sin(drift) + Math.sin(this.time * .9) * .5 - turnRate * (flight ? 3.2 : 0) + breeze * .3,
       updraft,
-      squash(groundSpeed) * (aloft ? 1 : .6) + breeze,
+      (aloft ? Math.max(-2, along) : along) + breeze,
     ).multiplyScalar(lerp(.25, 1, atmosphere));
     const floor = FOOT_LEVEL - Math.max(0, asNumber(state.heightAboveSurface)) + .02;
     this.pilot.blow(dt, this.time, this.wind, aloft ? 1 : .6, floor, chaseVisible && this.pilot.ready, state.mode === 'ground');
@@ -1950,9 +1978,9 @@ export class AvatarEffects {
 
     body.position.set(this.ragdoll.offsetX * ragdollWeight, y, 0);
     body.rotation.set(
-      lerp(rise > .05 ? wrapAngle(j.bodyX.a) : j.bodyX.a, 0, rise) + plant * .46,
-      lerp(rise > .05 ? wrapAngle(j.bodyY.a) : j.bodyY.a, 0, rise),
-      lerp(rise > .05 ? wrapAngle(j.bodyZ.a) : j.bodyZ.a, 0, rise) - this.crashSide * plant * .24,
+      lerp(wrapAngle(j.bodyX.a), 0, rise) + plant * .46,
+      lerp(wrapAngle(j.bodyY.a), 0, rise),
+      lerp(wrapAngle(j.bodyZ.a), 0, rise) - this.crashSide * plant * .24,
     );
     torso.rotation.set(
       j.torsoX.a * ragdollWeight - plant * .26,

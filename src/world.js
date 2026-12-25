@@ -1,4 +1,4 @@
-import { ChaseCamera } from './flyer/chase-camera.js'
+import { BodyHeading, ChaseCamera, FramingHandoff } from './flyer/chase-camera.js'
 import {
   Cartesian2,
   Cartesian3,
@@ -437,6 +437,9 @@ export class EarthWorld {
     this.photographs = new PhotoDistricts(this.scene, regions => this.buildings.setPhotoCoverage(regions))
     this.terrainDetail = createGroundDetail()
     this.chaseCamera = new ChaseCamera()
+    this.bodyHeading = new BodyHeading()
+    this.framing = new FramingHandoff()
+    this.cameraGrip = 13
     this.neutralFov = this.scene.camera.frustum.fov
     this.setQuality('balanced')
     this.hasTerrain = false
@@ -602,7 +605,10 @@ export class EarthWorld {
   }
 
   resetFollowCamera() {
+    this.cameraGrip = 13
     this.chaseCamera.reset()
+    this.bodyHeading.reset()
+    this.framing.reset()
     this.cameraRange = null
     this.cameraHeading = null
     this.cameraPitch = null
@@ -1646,12 +1652,15 @@ export class EarthWorld {
 
     const shake = speedEffects ? (flight.impact || 0) * 0.021 : 0
     const crashAngle = crash === null ? 0 : .17 + Math.sin(Math.PI * crash) * .48
-    const bodyHeading = crash === null ? (airborne ? flight.travelHeading ?? heading : heading) : flight.crashHeading ?? heading
-    const targetHeading = crash === null ? heading + (descent?.yaw ?? 0) : bodyHeading + crashAngle
+    const targetHeading = crash === null ? heading + (descent?.yaw ?? 0) : (flight.crashHeading ?? heading) + crashAngle
     const targetPitch = crash !== null ? CesiumMath.lerp(-.27, -.09, crash)
       : airborne || firstPerson ? pitch + (descent?.pitch ?? 0) : CesiumMath.clamp(pitch, -.84, .36)
-    const easing = 1 - Math.exp(-dt * (crash !== null ? 6 : 13))
+    // After a crash the camera takes hold of his heading again gradually.
+    this.cameraGrip = crash !== null ? 3 : Math.min(13, this.cameraGrip + dt * 14)
+    const easing = 1 - Math.exp(-dt * Math.max(crash !== null ? 6 : 0, this.cameraGrip))
     if (firstPerson) this.resetFollowCamera()
+    const bodyHeading = this.bodyHeading.follow(flight, dt)
+    if (mode !== 'flight') this.chaseCamera.reset()
     const chase = mode === 'flight' && !firstPerson
       ? this.chaseCamera.frame(flight, dt, CesiumMath.toDegrees(frustum.fovy), speedEffects)
       : null
@@ -1685,14 +1694,17 @@ export class EarthWorld {
     if (firstPerson) {
       Matrix4.multiplyByPoint(this.frame, Cartesian3.fromElements(0, 0, 1.66, this.offset), this.eye)
     } else {
-      const pivot = chase?.pivot ?? (crash !== null ? .56 + .43 * crash : airborne ? 1.06 : 1.24)
-      const distance = chase?.distance ?? (airborne ? 5.3 + Math.min(4.6, Math.sqrt(flight.speed) * .15) : 4.7)
-      const shoulder = chase?.shoulder ?? (crash !== null ? .08 : airborne ? .34 : .42)
+      const { pivot, distance, shoulder, rise } = this.framing.settle(crash !== null ? 'crash' : airborne ? mode : 'foot', {
+        pivot: chase?.pivot ?? (crash !== null ? .56 + .43 * crash : airborne ? 1.06 : 1.24),
+        distance: chase?.distance ?? (airborne ? 5.3 + Math.min(4.6, Math.sqrt(flight.speed) * .15) : 4.7),
+        shoulder: chase?.shoulder ?? (crash !== null ? .08 : airborne ? .34 : .42),
+        rise: chase?.height ?? (airborne ? .24 : .34),
+      }, dt)
       const horizontal = distance * cosPitch
       Matrix4.multiplyByPoint(this.frame, Cartesian3.fromElements(0, 0, pivot, this.offset), this.cameraPivot)
       Cartesian3.fromElements(-horizontal * sinHeading + shoulder * cosHeading,
         -horizontal * cosHeading - shoulder * sinHeading,
-        Math.max(minimum - altitude, pivot + (chase?.height ?? (airborne ? .24 : .34)) - distance * sinPitch), this.offset)
+        Math.max(minimum - altitude, pivot + rise - distance * sinPitch), this.offset)
       Matrix4.multiplyByPoint(this.frame, this.offset, this.eye)
       const spot = Cartographic.fromCartesian(this.eye, Ellipsoid.WGS84, this.cameraGroundQuery)
       const wall = this.traceBuildings(
@@ -1779,7 +1791,8 @@ export class EarthWorld {
       toPilot(this.cameraViewPosition, this.pilotView.up)
       this.pilotView.fov = verticalFovDeg
       // The camera frame already rides on any coarse terrain, so the flyer stays in view while it refines.
-      this.pilotView.obscured = this.cameraRange < 1.35
+      // Two limits, or he would flicker while the camera hovers around one.
+      this.pilotView.obscured = this.cameraRange < (this.pilotView.obscured ? 1.5 : 1.25)
     }
     if (this.realm) {
       // FlyerWater draws his effect on every sea and river, so the realms' own wash gets no pilot.

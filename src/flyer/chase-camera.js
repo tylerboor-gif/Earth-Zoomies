@@ -5,6 +5,62 @@ const ease = (start, end, value) => {
   return t * t * (3 - 2 * t);
 };
 
+const wrap = angle => Math.atan2(Math.sin(angle), Math.cos(angle));
+
+/**
+ * The way his body faces. At speed he lies along his line of travel. Slow, he
+ * faces where he is steering, so sidestepping or backing up never spins him.
+ */
+export class BodyHeading {
+  constructor() { this.reset(); }
+
+  reset() { this.value = null; }
+
+  follow(flight, dt) {
+    const { mode, heading } = flight;
+    let goal = heading;
+    if (mode === 'crash') goal = flight.crashHeading ?? heading;
+    else if (mode === 'flight') {
+      const steering = flight.steeringHeading ?? heading;
+      const drift = wrap((flight.travelHeading ?? steering) - steering);
+      goal = steering + (Math.abs(drift) < 2 ? drift : 0) * ease(6, 30, flight.groundSpeed ?? 0);
+    } else if (mode === 'drop') goal = flight.travelHeading ?? heading;
+    // Landing, taking off and glancing off a wall all change the goal in one frame. He takes a moment.
+    this.value = this.value === null ? goal : this.value + wrap(goal - this.value) * (1 - Math.exp(-dt * 11));
+    return this.value;
+  }
+}
+
+/** Carries the camera's framing over from one kind of move to the next instead of cutting. */
+export class FramingHandoff {
+  constructor() { this.reset(); }
+
+  reset() {
+    this.kind = null;
+    this.last = null;
+    this.left = null;
+    this.age = 0;
+  }
+
+  settle(kind, framing, dt) {
+    const keys = Object.keys(framing);
+    if (this.last && kind !== this.kind) {
+      this.left = Object.fromEntries(keys.map(key => [key, this.last[key] - framing[key]]));
+      this.age = 0;
+    }
+    this.kind = kind;
+    this.last = framing;
+    if (this.left) {
+      // Starts from rest as well as ending at rest.
+      this.age += dt;
+      const fade = (1 + 8 * this.age) * Math.exp(-8 * this.age);
+      for (const key of keys) framing[key] += this.left[key] * fade;
+      if (fade < .001) this.left = null;
+    }
+    return framing;
+  }
+}
+
 /**
  * Chase framing for flight. It sits close and level while he finds his feet,
  * climbs above his back as he flattens out, falls behind when he surges, and
