@@ -255,6 +255,7 @@ uniform float u_height;
 uniform sampler2D u_waves;
 uniform vec4 u_spot;
 uniform float u_time;
+uniform float u_eyes;
 ${skyShared}
 ${depthShared}
 
@@ -376,6 +377,9 @@ void main() {
   }
   if (u_parts.x > 0.0) colour = 1.0 - (1.0 - colour) * (1.0 - texture(u_glow, uv).rgb * vec3(.34, .31, .27));
 
+  // Under dense trees the eye opens up.
+  if (u_eyes > .01) colour = pow(max(colour, 0.0), vec3(1.0 - .31 * u_eyes));
+
   // Colour: deeper darks, fuller midtones, cool shade against warm light.
   float tone = dot(colour, vec3(.299, .587, .114));
   colour = mix(vec3(tone), colour, 1.10);
@@ -403,8 +407,9 @@ export class Picture {
     this.stage = new PostProcessStage({ name: 'earth-picture', fragmentShader: FINISH, sampleMode: PostProcessStageSampleMode.LINEAR,
       uniforms: { ...this.view, u_field: input('calm'), u_cloudPicture: input('clouds'), u_glow: input('glow'), u_clouds: () => this.daylight.clouds,
         u_parts: () => this.parts, u_waves: () => this.daylight.textures?.waves ?? this.scene.context.defaultTexture, u_spot: () => this.daylight.spot,
-        u_time: () => this.daylight.time } })
+        u_time: () => this.daylight.time, u_eyes: () => this.eyes } })
     this.parts = { x: 0, y: 0, z: 0, w: 0 }
+    this.eyes = 0
     const finish = this.stage.execute
     this.stage.execute = (context, colour, depth, id) => {
       this.draw(context, colour, depth)
@@ -414,7 +419,11 @@ export class Picture {
   }
 
   /** level: 0 to 3, from the picture ladder. sun and frame describe the ground around the player. */
-  update({ level, sun, frame, height }) {
+  update({ level, sun, frame, height, gloom = 0 }) {
+    // Eyes take about a second to get used to the shade of a wood, and to the light outside.
+    const now = performance.now()
+    this.eyes += (gloom - this.eyes) * (1 - Math.exp(-Math.min(1, (now - (this.seenAt ?? 0)) / 1000) * 2.2))
+    this.seenAt = now
     this.level = level
     this.height = height
     Cartesian3.clone(sun, this.sunward)
