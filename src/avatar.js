@@ -872,6 +872,10 @@ class FlightSound {
     }
   }
 
+  silence() {
+    this.master?.gain.setTargetAtTime(0, this.context.currentTime, .035);
+  }
+
   update(flow, surge, altitudeFactor, muted, gardenWater = 0, machNorm = 0, supersonic = 0) {
     if (!this.windGain) return;
     const now = this.context.currentTime;
@@ -1684,6 +1688,10 @@ export class AvatarEffects {
 
   unlockAudio() {
     return this.sound.unlock();
+  }
+
+  silence() {
+    this.sound.silence();
   }
 
   update(dt, state = {}) {

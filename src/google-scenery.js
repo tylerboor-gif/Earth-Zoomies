@@ -125,7 +125,13 @@ export class GoogleScenery {
     const session = {}
     this.session = session
     this.setStatus('loading', 'Connecting to Google Photorealistic 3D…')
-    session.timeout = setTimeout(() => this.fail(session, 'Google 3D timed out. Open scenery is active.'), ROOT_TIMEOUT)
+    const expire = () => {
+      if (this.session !== session) return
+      // Nothing of the globe is drawn inside a wonder or in a hidden tab, so nothing can have arrived.
+      if (this.tileset && (globalThis.document?.hidden || globalThis.document?.body?.dataset.wonder)) session.timeout = setTimeout(expire, ROOT_TIMEOUT)
+      else this.fail(session, 'Google 3D timed out. Open scenery is active.')
+    }
+    session.timeout = setTimeout(expire, ROOT_TIMEOUT)
 
     // Path 1: Try Map Tiles API (tile.googleapis.com) directly in CesiumJS.
     // If unavailable on the key (e.g. Maps Demo Key, which supports maps3d via Maps JS API),

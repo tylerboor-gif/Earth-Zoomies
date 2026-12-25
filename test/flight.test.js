@@ -585,3 +585,23 @@ test('he can place a jump but not stop it dead', () => {
   assert.equal(player.mode, 'jump');
   assert.ok(player.forwardSpeed > 1 && player.forwardSpeed < 2.6);
 });
+
+test('skipping off the water onto a beach ends on his feet', () => {
+  for (const shore of [.0004, .0008, .0012, .0016, .002]) {
+    const isWater = (lat) => lat < shore;
+    const player = new Flight({ lat: 0, lon: 0, altitude: 0 });
+    player.recover({ altitude: 12, heading: 0 });
+    player.look(0, -.12);
+    Object.assign(player, { forwardSpeed: 170, steeringPitch: -.12 });
+    for (let step = 0; step < 60 * 25; step += 1) player.step(frame, { isWater });
+    assert.notEqual(player.mode, 'crash');
+  }
+});
+
+test('going limp in a dive keeps the direction of the dive', () => {
+  const player = new Flight({ lat: 0, lon: 0, altitude: 0 });
+  player.recover({ altitude: 6000 });
+  Object.assign(player, { pitch: -1.4, steeringPitch: -1.4, forwardSpeed: 600, verticalSpeed: -590 });
+  assert.ok(player.goLimp());
+  assert.ok(player.forwardSpeed < 110);
+});

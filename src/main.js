@@ -100,6 +100,8 @@ let jumpPressed = false
 let pilotWarmed = false
 let dragging = false
 let lockPending = false
+// Browsers refuse the mouse for a moment after Esc. Only one that never gave it falls back to dragging.
+let everLocked = false
 let dragFallback = !(earth.requestPointerLock || earth.webkitRequestPointerLock)
 let searchRequest
 let lastTick = 0
@@ -185,7 +187,7 @@ function lockLook() {
   const request = earth.requestPointerLock ?? earth.webkitRequestPointerLock
   const failed = () => {
     lockPending = false
-    dragFallback = true
+    dragFallback = !everLocked
     updateCapture()
   }
   lockPending = true
@@ -258,6 +260,8 @@ function pause() {
   }
   menu.showModal()
   byId('resume').focus()
+  // In a hidden tab no further frame comes to turn the wind down.
+  effects?.silence()
 }
 
 function resume() {
@@ -407,6 +411,7 @@ function announceWonderCrossing(crossing) {
 }
 
 function recoverFlight() {
+  if (state.openingDrop || state.drop && flight.mode === 'drop') state.camera = 'chase'
   clearMovement()
   dropSequence++
   state.pendingDrop = false
@@ -631,10 +636,13 @@ document.querySelectorAll('[data-screen]').forEach(button => {
   button.addEventListener('click', () => showMenuScreen(button.dataset.screen))
 })
 menu.addEventListener('cancel', event => { event.preventDefault(); resume() })
+// Pressed twice in a row, Esc closes the menu without asking first.
+menu.addEventListener('close', () => { if (!menu.open) resume() })
 
 for (const type of ['pointerlockchange', 'webkitpointerlockchange']) {
   document.addEventListener(type, () => {
     lockPending = false
+    if (pointerLocked()) everLocked = true
     if (pointerLocked() && (state.cursorFree || state.screen !== 'playing')) unlockLook()
     if (!pointerLocked() && state.screen === 'playing' && !state.cursorFree) pause()
     updateCapture()
@@ -643,7 +651,7 @@ for (const type of ['pointerlockchange', 'webkitpointerlockchange']) {
 for (const type of ['pointerlockerror', 'webkitpointerlockerror']) {
   document.addEventListener(type, () => {
     lockPending = false
-    dragFallback = true
+    dragFallback = !everLocked
     updateCapture()
   })
 }
@@ -694,6 +702,7 @@ window.addEventListener('keydown', event => {
   }
   if (event.code === 'KeyG' && !event.repeat) {
     if (flight.goLimp()) {
+      state.drop = null
       state.cruiseSpeed = null
       state.camera = 'chase'
       announce('Ragdoll dive · Brace for impact', 2.4)
