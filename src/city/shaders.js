@@ -74,7 +74,7 @@ void main() {
     // Seen from above, a street keeps the photograph until the player is low enough to see its markings.
     vec3 down = u_camera - corner;
     float height = length(down);
-    v_view = max(smoothstep(.15, .75, photoView(corner)), smoothstep(.40, .70, down.z / height) * smoothstep(110.0, 280.0, height));
+    v_view = max(smoothstep(.15, .75, photoView(corner)), (v_kind.x > 36 ? 0.0 : smoothstep(.40, .70, down.z / height) * smoothstep(110.0, 280.0, height)));
   }
   v_roof = vec4(0.0);
   if (v_kind.x >= 20 && v_kind.x < 30) {
