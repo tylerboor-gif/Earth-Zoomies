@@ -338,6 +338,9 @@ void main() {
   vec3 n = normalize(v_facing);
   vec3 base = v_tint.rgb;
   float seed = v_tint.a;
+  // The far sides of a building are behind its near sides, and painting them would be half of all the work downtown.
+  bool solid = v_kind.x == 19 || v_kind.x > 0 && v_kind.x < 19 && v_kind.x != 6 && v_kind.x != 7 && v_kind.x != 14;
+  if (solid && dot(n, toEye) < -.012 * range) discard;
   int kind = v_kind.x, flag = v_kind.y & 15;
   h_slope = vec2(0.0);
   h_sun = h_open = 1.0;
