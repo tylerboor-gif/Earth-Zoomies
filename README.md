@@ -37,7 +37,7 @@ To package the macOS launcher from source, use Go 1.23 or later, `zip`, and the 
 | **Space / C** | Climb / descend while flying |
 | **X** | Brake to a hover. Hold **C** to descend for landing. |
 | **G** | Go limp in the air and ragdoll into the ground |
-| **B** | Cycle 3D Ground Terrain between auto, extended altitude and off |
+| **B** | In Google 3D, cycle our own ground at low altitude: off, low altitude, extended altitude |
 | **R** | Clear an obstruction and return to a hover |
 | **F** | Hold or release your current forward speed. Braking or reversing releases it. |
 | **V** | Switch between chase and first-person cameras |
@@ -89,17 +89,15 @@ Outside photo-mesh districts, the game works out what stands at each address: a 
 
 Open scenery is the default and works without a key. With a Google Maps key, the game can stream [Google Photorealistic 3D Tiles](https://developers.google.com/maps/documentation/tile/3d-tiles), which supply textured 3D geometry where available. Google's [Street View panoramas](https://developers.google.com/maps/documentation/javascript/streetview) are captured from fixed street positions and are a separate product.
 
-The key is read when the game is started or built. It cannot be typed into the game. Create a billing-enabled Google Cloud project, enable the **Map Tiles API**, and create a browser key restricted to the address the game runs on. For Google address search in Set location, also enable **Maps JavaScript API** and **Places API (New)**.
+Create a billing-enabled Google Cloud project, enable the **Map Tiles API**, and create a browser key. For Google address search in Set location, also enable **Maps JavaScript API** and **Places API (New)**.
 
-To use the key while developing, put it in a file named `.env.local` in the project folder, then run `npm run dev`.
+In the game, open **Esc → Scenery**, paste the key and choose **Save key**. The macOS app keeps it in a private file on your Mac (`~/Library/Application Support/Earth Zoomies/google-maps-key`), not in the app or the game files. In a browser without the app it stays in that browser's storage. **Remove key** deletes it. If Google turns the key down, the same screen says why.
 
-```sh
-VITE_GOOGLE_MAPS_KEY=your-key
-```
+If you restrict the key to websites, allow `http://127.0.0.1:41837/`, where the macOS app normally runs. When that port is busy the app uses another one, and the game tells you which address was refused.
 
-For a build, set the same variable before `npm run build`. The key becomes part of the public browser files, so it must be restricted to the site you deploy to. For the macOS launcher, that address is normally `http://127.0.0.1:41837/`.
+With a key saved, the game connects to Google 3D when it loads. Switch between Google and open scenery in **Esc → Scenery**.
 
-With a key set, the game connects to Google 3D when it loads. Switch between Google and open scenery in **Esc → Scenery**.
+A developer can instead build a key into the game by setting `VITE_GOOGLE_MAPS_KEY` in `.env.local` or before `npm run build`. Such a key is public to anyone who has the built files, so restrict it to the site you deploy to.
 
 Connecting may create a billable root request. At standard [pricing](https://developers.google.com/maps/billing-and-pricing/pricing), 1,000 root requests per month are free, and subsequent requests can incur charges. Check [coverage and regional availability](https://developers.google.com/maps/documentation/tile/3d-tiles) for your project. The game uses the Google imagery only for rendering and displays Google Maps and provider credits. Flight collisions still use independent elevation and OpenStreetMap building footprints. The [bundled EGM96 grid](public/world/datum/SOURCES.md) approximately aligns the camera with the rendered ellipsoid.
 

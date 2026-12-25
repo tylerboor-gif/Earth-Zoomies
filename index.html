@@ -37,7 +37,7 @@
         <h1 id="title">EARTH<br><em>ZOOMIES</em></h1>
         <p>Fly anywhere on a photorealistic 3D globe—and crash-test every rooftop.</p>
         <button id="play" class="primary" type="button" disabled>Play <span class="arrow-icon" aria-hidden="true"></span></button>
-        <p id="load-status" class="status" role="status">Connecting to Google Photorealistic 3D…</p>
+        <p id="load-status" class="status" role="status">Loading…</p>
       </div>
     </section>
 
@@ -62,7 +62,7 @@
         <div class="telemetry-footer"><span id="position" class="position"></span><span id="suit-wear" class="position">Suit wear 0%</span></div>
       </div>
       <div class="quick-controls">
-        <span id="input-hint"><kbd>W A S D</kbd> Move <kbd>G</kbd> Ragdoll <kbd>B</kbd> Ground 3D <kbd>V</kbd> View <kbd>Shift + M</kbd> Cursor</span>
+        <span id="input-hint"><kbd>W A S D</kbd> Move <kbd>G</kbd> Ragdoll <kbd>V</kbd> View <kbd>Shift + M</kbd> Cursor</span>
         <button id="pause" class="lite-button" type="button"><kbd>Esc</kbd> Pause</button>
       </div>
       <button id="capture" class="capture lite-button" type="button" hidden>Click to look</button>
@@ -104,8 +104,15 @@
         </section>
 
         <section id="screen-scenery" class="menu-screen" hidden>
-          <p class="status" id="scenery-status" role="status">Connecting to Google Photorealistic 3D…</p>
+          <p class="status" id="scenery-status" role="status">Open scenery is active.</p>
           <p class="fine-print">Google Photorealistic 3D streams real-world 3D cities, buildings, and terrain worldwide via Google Maps Platform. Open scenery provides an offline/fallback globe.</p>
+          <form id="google-key-form" class="scenery-actions" autocomplete="off">
+            <label for="google-key">Your Google Maps key</label>
+            <input id="google-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+            <p class="fine-print" id="google-key-note"></p>
+            <button type="submit">Save key</button>
+            <button id="google-key-remove" type="button" hidden>Remove key</button>
+          </form>
           <div class="scenery-actions">
             <button id="google-connect" class="primary" type="button">Use Google Photorealistic 3D</button>
             <button id="google-disconnect" type="button" hidden>Switch to Open Scenery</button>
@@ -127,7 +134,7 @@
             <dt>Clear an obstruction and hover</dt><dd>R</dd>
             <dt>Hold current cruise speed</dt><dd>F</dd>
             <dt>Switch camera</dt><dd>V</dd>
-            <dt>Cycle 3D Ground Terrain</dt><dd>B</dd>
+            <dt>Our ground over Google 3D</dt><dd>B</dd>
             <dt>Release / capture mouse</dt><dd>Shift + M</dd>
             <dt>Hide / show flight display</dt><dd>H</dd>
             <dt>Pause</dt><dd>Esc or P</dd>
@@ -140,7 +147,7 @@
           <label class="setting">Units <select id="units"><option value="imperial">Imperial</option><option value="metric">Metric</option></select></label>
           <label class="setting">Mouse sensitivity <input id="sensitivity" type="range" min="0.4" max="2" step="0.1"></label>
           <label class="setting">Sound <input id="volume" type="range" min="0" max="1" step="0.05"></label>
-          <label class="setting">3D Ground Terrain <select id="suburb-fill"><option value="auto">Auto (low altitude)</option><option value="on">Extended altitude</option><option value="off">Off</option></select></label>
+          <label class="setting">Our ground over Google 3D <select id="ground-over-google"><option value="off">Off</option><option value="auto">Low altitude</option><option value="on">Extended altitude</option></select></label>
           <label class="setting">Superhero landing mode <input id="superhero-landing" type="checkbox"></label>
           <label class="setting">Camera and speed effects <input id="speed-effects" type="checkbox"></label>
           <button class="back" data-screen="pause" type="button">Back</button>

@@ -24,6 +24,54 @@ export function loadFigures() {
   })
 }
 
+/**
+ * Hides the join where a finely made head overlaps the plainer body. Along the open edges the baked shade is too
+ * dark and the surface leans the wrong way, so both are taken from the skin around them, within `reach` metres,
+ * and a narrow hem closes the gaps between the two.
+ */
+export function mendJoin({ geometry, matrixWorld }, { reach = .3, except = null } = {}) {
+  const { position, normal, color } = geometry.attributes, index = geometry.index
+  if (!index || !color) return 0
+  const uses = new Map(), n = position.count, key = (a, b) => a < b ? a * n + b : b * n + a
+  const each = visit => { for (let i = 0; i < index.count; i += 3) for (let k = 0; k < 3; k++) visit(index.getX(i + k), index.getX(i + (k + 1) % 3)) }
+  each((a, b) => { const k = key(a, b); uses.set(k, (uses.get(k) ?? 0) + 1) })
+  const edge = new Set(); each((a, b) => { if (uses.get(key(a, b)) === 1) edge.add(a).add(b) })
+  if (!edge.size) return 0
+  // the edge and the next two rows of corners in from it
+  const band = new Set(edge); for (let ring = 0; ring < 2; ring++) { const next = []; each((a, b) => { if (band.has(a) !== band.has(b)) next.push(a, b) }); for (const v of next) band.add(v) }
+  const at = Array.from({ length: n }, (_, i) => new THREE.Vector3().fromBufferAttribute(position, i).applyMatrix4(matrixWorld)), cells = new Map()
+  const cell = (x, y, z) => `${x},${y},${z}`, home = p => [p.x, p.y, p.z].map(c => Math.floor(c / reach))
+  at.forEach((p, i) => { if (band.has(i)) return; const k = cell(...home(p)); if (!cells.has(k)) cells.set(k, []); cells.get(k).push(i) })
+  const lean = new THREE.Vector3(), own = new THREE.Vector3(), other = new THREE.Vector3(), mended = []
+  for (const i of band) {
+    const [x, y, z] = home(at[i]); let shade = 0, sum = 0; lean.set(0, 0, 0); own.fromBufferAttribute(normal, i)
+    for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) for (let c = -1; c < 2; c++) for (const j of cells.get(cell(x + a, y + b, z + c)) ?? []) {
+      const d = at[i].distanceTo(at[j]); if (d > reach) continue
+      other.fromBufferAttribute(normal, j); if (own.dot(other) < 0) continue
+      const w = (1 - d / reach) ** 2; shade += color.getX(j) * w; sum += w; lean.addScaledVector(other, w)
+    }
+    if (sum > 0) mended.push([i, shade / sum, lean.clone().normalize()])
+    else mended.push([i, Math.max(.8, color.getX(i)), own.clone()])
+  }
+  for (const [i, shade, way] of mended) { color.setX(i, shade); normal.setXYZ(i, way.x, way.y, way.z) }
+  // a narrow hem along the open edges, just under the skin beyond them, closes what gaps are left between the two
+  const hem = [], back = matrixWorld.clone().invert(), along = new THREE.Vector3(), up = new THREE.Vector3()
+  each((a, b) => { if (uses.get(key(a, b)) === 1 && !(except?.containsPoint(at[a]))) hem.push([a, b]) })
+  const grow = a => { const array = new a.array.constructor((n + hem.length * 4) * a.itemSize); for (let i = 0; i < n; i++) for (let k = 0; k < a.itemSize; k++) array[i * a.itemSize + k] = a.isInterleavedBufferAttribute ? a.data.array[i * a.data.stride + a.offset + k] : a.array[i * a.itemSize + k]; return new THREE.BufferAttribute(array, a.itemSize, a.normalized) }
+  const P = grow(position), N = grow(normal), C = grow(color), corners = Array.from(index.array)
+  hem.forEach(([a, b], q) => {
+    const from = n + q * 4; up.fromBufferAttribute(N, a).add(other.fromBufferAttribute(N, b)).normalize()
+    along.subVectors(at[b], at[a]).cross(up).normalize().multiplyScalar(.14).addScaledVector(up, -.022)
+    ;[[a, 0], [b, 0], [b, 1], [a, 1]].forEach(([v, out], k) => {
+      own.copy(at[v]).addScaledVector(along, out).addScaledVector(up, -.002).applyMatrix4(back); P.setXYZ(from + k, own.x, own.y, own.z)
+      N.setXYZ(from + k, up.x, up.y, up.z); for (let c = 0; c < C.itemSize; c++) C.setComponent(from + k, c, C.getComponent(v, c))
+    })
+    corners.push(from + 1, from, from + 3, from + 1, from + 3, from + 2)
+  })
+  geometry.setAttribute('position', P); geometry.setAttribute('normal', N); geometry.setAttribute('color', C); geometry.setIndex(corners)
+  return mended.length
+}
+
 /** The dark pool of olive oil that kept the ivory from cracking. It mirrors the hall, and only the hall. */
 function createPool(hidden, { size = 768 } = {}) {
   const { x0, x1, half, y } = TEMPLE.pool
@@ -131,6 +179,7 @@ export function createStatue(scene, mats, { outside, hall, put, hidden, low = fa
   }
   const ready = loadFigures().then(found => {
     if (disposed) { for (const n of Object.values(found)) n.geometry.dispose(); return }
+    mendJoin(found.zeus_skin, { except: new THREE.Sphere(new THREE.Vector3(.13, 23.72, -4.2), 1.3) })   // the lips have open edges of their own
     const god = [[ZEUS.x, ZEUS.y, ZEUS.z], FRONT, ZEUS.scale]
     for (const [part, material] of Object.entries({ skin: mats.ivory, robe: mats.robe, hair: mats.hair, wreath: mats.wreath, sceptre: mats.statueGold })) crowd(hall, found[`zeus_${part}`], material, [god], `Zeus ${part}`)
     const palm = [ZEUS.x + 1.15 * ZEUS.scale, ZEUS.y + 16.9 * ZEUS.scale, 7.2 * ZEUS.scale]

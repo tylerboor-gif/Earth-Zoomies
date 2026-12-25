@@ -16,7 +16,8 @@ STONES = {  # name: (asset, target mean sRGB, how much of the scan's own colour 
     'plaster': ('rough_plaster_broken', (167, 147, 116), .6),
     'earth': ('dry_ground_rocks', (104, 82, 56), .9),
 }
-SKIES = {'rhodes': 'kloofendal_48d_partly_cloudy_puresky', 'giza': 'rustig_koppie_puresky', 'babylon': 'kloofendal_38d_partly_cloudy_puresky', 'pharos': 'belfast_sunset_puresky', 'olympia': 'table_mountain_2_puresky', 'artemis': 'qwantani_late_afternoon_puresky'}
+# Rhodes has its own script, build_rhodes_scans.py
+SKIES = {'giza': 'evening_road_01_puresky', 'babylon': 'evening_road_01_puresky', 'pharos': 'belfast_sunset_puresky', 'olympia': 'table_mountain_2_puresky', 'artemis': 'qwantani_late_afternoon_puresky'}
 
 def stones():
     for name, (asset, mean, keep) in STONES.items():

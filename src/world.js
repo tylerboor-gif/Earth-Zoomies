@@ -40,7 +40,7 @@ import { Picture } from './picture.js'
 import { levelTile } from './level-ground.js'
 import { FINEST, PLAINEST, PictureLadder } from './picture-ladder.js'
 import { BabylonRealm } from './wonders/babylon-realm.js'
-import { BABYLON, RETURN_GATE, babylonApproach, babylonLocal, babylonPosition, crossGate, gardenFloor, resolveGarden, traceGarden } from './wonders/babylon-layout.js'
+import { BABYLON, RETURN_GATE, babylonApproach, babylonLocal, babylonPosition, crossGate, gardenFloor, gardenWater, resolveGarden, traceGarden } from './wonders/babylon-layout.js'
 import { PharosRealm } from './wonders/pharos-realm.js'
 import {
   PHAROS, PHAROS_ENTRY, crossPharosReturnGate, pharosFloor, pharosLocal, pharosPosition, pharosTerrain, resolvePharos, tracePharos,
@@ -59,11 +59,11 @@ import { ArtemisRealm } from './wonders/artemis-realm.js'
 import {
   ARTEMIS, ARTEMIS_ENTRY, WATER, artemisFloor, artemisLocal, artemisPosition, artemisWater, crossArtemisReturnGate, resolveArtemis, traceArtemis,
 } from './wonders/artemis-layout.js'
-import { riverCenter, riverWidth } from './wonders/babylon-life.js'
 import { RhodesRealm } from './wonders/rhodes-realm.js'
 import { RHODES, RHODES_RETURN_GATE, harborFloor, islandHeight, resolveHarbor, rhodesLocal, rhodesPosition, traceHarbor } from './wonders/rhodes-layout.js'
+import { ride as rhodesWaves } from './wonders/rhodes-sea.js'
 import { GizaRealm } from './wonders/giza-realm.js'
-import { GIZA, crossGizaReturnGate, gizaFloor, gizaLocal, gizaPosition, resolveGiza, traceGiza } from './wonders/giza-layout.js'
+import { GIZA, crossGizaLowGate, crossGizaReturnGate, gizaFloor, gizaLocal, gizaPosition, resolveGiza, traceGiza } from './wonders/giza-layout.js'
 
 const TERRARIUM_URL = 'https://elevation-tiles-prod.s3.amazonaws.com/terrarium'
 const BUNDLED_TERRAIN = `${import.meta.env.BASE_URL}world/terrain/`
@@ -80,7 +80,6 @@ const MAX_TERRAIN_DOWNLOADS = 4
 const MAX_SOURCE_LEVEL = 13
 const MAX_MESH_LEVEL = 15
 const NILE_LEVEL = -3.4
-const EUPHRATES_LEVEL = -.75
 const MAX_MERCATOR_LAT = Math.atan(Math.sinh(Math.PI))
 // How far shadows reach, by height above ground. Low down a shorter reach makes them finer and cheaper.
 const SHADOW_REACH = [[70, 600], [260, 950], [Infinity, 1500]]
@@ -666,7 +665,7 @@ export class EarthWorld {
     return this.places.label || this.photographs.label || this.addressAerial.label || this.aerialLabel || 'Open scenery · modeled buildings'
   }
 
-  // from: height of whoever is asking. Inside the hollow lighthouse, the temples and the tomb it picks the floor below them, not the roof above.
+  // from: height of whoever is asking. Inside the lighthouse, the temples, the tomb and the hanging gardens it picks the floor below them, not the roof above.
   getBuildingRoof(lat, lon, from) {
     if (this.realm) {
       if (this.realmId === 'pharos') {
@@ -687,14 +686,14 @@ export class EarthWorld {
       }
       if (this.realmId === 'rhodes') {
         const { x, z } = rhodesLocal({ lat, lon, altitude: RHODES.base })
-        return RHODES.base + harborFloor(x, z)
+        return RHODES.base + harborFloor(x, z, from === undefined ? undefined : from - RHODES.base)
       }
       if (this.realmId === 'giza') {
         const { x, z } = gizaLocal({ lat, lon, altitude: GIZA.base })
-        return GIZA.base + gizaFloor(x, z)
+        return GIZA.base + gizaFloor(x, z, from === undefined ? undefined : from - GIZA.base)
       }
       const { x, z } = babylonLocal({ lat, lon, altitude: BABYLON.base })
-      return BABYLON.base + gardenFloor(x, z)
+      return BABYLON.base + gardenFloor(x, z, from === undefined ? undefined : from - BABYLON.base)
     }
     return this.buildings.getRoof(lat, lon)
   }
@@ -721,7 +720,8 @@ export class EarthWorld {
     }
     if (this.realmId === 'rhodes') {
       const { x, z } = rhodesLocal({ lat, lon, altitude: RHODES.base })
-      return islandHeight(x, z) < -.35 && harborFloor(x, z) <= .05 ? RHODES.base : undefined
+      if (islandHeight(x, z) > -.35 || harborFloor(x, z, from - RHODES.base) > .05) return undefined
+      return RHODES.base + rhodesWaves(x, z, this.wonderTime)
     }
     if (this.realmId === 'giza') {
       const { x, z } = gizaLocal({ lat, lon, altitude: GIZA.base })
@@ -729,7 +729,8 @@ export class EarthWorld {
     }
     if (this.realm) {
       const { x, z } = babylonLocal({ lat, lon, altitude: BABYLON.base })
-      return Math.abs(x - riverCenter(z)) < riverWidth(z) * .5 && gardenFloor(x, z) === 0 ? BABYLON.base + EUPHRATES_LEVEL : undefined
+      const level = gardenWater(x, z, from - BABYLON.base)
+      return level === undefined ? undefined : BABYLON.base + level
     }
     const ground = this.getGround(lat, lon)
     if (!Number.isFinite(ground)) return undefined
@@ -1047,11 +1048,7 @@ export class EarthWorld {
         x: 0, y: this.gizaGateAltitude - GIZA.base, z: 0,
         radiusX: GIZA.radiusX, radiusY: GIZA.radiusY, tilt: GIZA.tilt,
       }
-      const lowGate = {
-        x: 0, y: this.gizaGround + GIZA.lowGateHeight - GIZA.base, z: 0,
-        radiusX: GIZA.lowRadiusX, radiusY: GIZA.lowRadiusY, tilt: 0,
-      }
-      const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
+      const hit = crossGate(from, to, skyGate) ?? crossGizaLowGate(from, to, this.gizaGround + GIZA.lowGateHeight - GIZA.base)
       if (hit) {
         try {
           this.realm = new GizaRealm(this.container, this.quality)
@@ -1230,14 +1227,14 @@ export class EarthWorld {
       if (hover) flight.pitch = flight.steeringPitch = -0.04
     } else if (exited === 'giza') {
       const destination = hover
-        ? { x: 145, z: 0, y: this.gizaGround + 74 - GIZA.base }
-        : { x: 165 * side, z: 0, y: this.gizaGround + 80 - GIZA.base }
+        ? { x: 290, z: 0, y: this.gizaGround + 46 - GIZA.base }
+        : { x: 200 * side, z: 0, y: this.gizaGround + 80 - GIZA.base }
       if (hover) flight.heading = -Math.PI / 2
       this.moveAcrossWonder('giza', flight, destination, this.gizaGround, 0, hover)
       if (hover) flight.pitch = flight.steeringPitch = -0.05
     } else if (exited === 'pharos') {
       const destination = hover
-        ? { x: 0, z: -125, y: this.pharosGround + 56 - PHAROS.base }
+        ? { x: 0, z: -125, y: this.pharosGround + 46 - PHAROS.base }
         : { x: 0, z: -140 * side, y: this.pharosGround + 62 - PHAROS.base }
       flight.heading = hover ? Math.PI : side > 0 ? 0 : Math.PI
       if (!hover) flight.steeringHeading = flight.travelHeading = flight.heading
@@ -1245,7 +1242,7 @@ export class EarthWorld {
       if (hover) flight.pitch = flight.steeringPitch = -0.04
     } else if (exited === 'olympia') {
       const destination = hover
-        ? { x: 0, z: -125, y: this.olympiaGround + 56 - OLYMPIA.base }
+        ? { x: 0, z: -125, y: this.olympiaGround + 42 - OLYMPIA.base }
         : { x: 0, z: -140 * side, y: this.olympiaGround + 62 - OLYMPIA.base }
       flight.heading = hover ? Math.PI : side > 0 ? 0 : Math.PI
       if (!hover) flight.steeringHeading = flight.travelHeading = flight.heading
@@ -1261,7 +1258,7 @@ export class EarthWorld {
       if (hover) flight.pitch = flight.steeringPitch = -0.04
     } else if (exited === 'artemis') {
       const destination = hover
-        ? { x: 0, z: -125, y: this.artemisGround + 56 - ARTEMIS.base }
+        ? { x: 0, z: -125, y: this.artemisGround + 44 - ARTEMIS.base }
         : { x: 0, z: -140 * side, y: this.artemisGround + 62 - ARTEMIS.base }
       flight.heading = hover ? Math.PI : side > 0 ? 0 : Math.PI
       if (!hover) flight.steeringHeading = flight.travelHeading = flight.heading
@@ -1529,7 +1526,9 @@ export class EarthWorld {
       if (Number.isFinite(groundHeight) && groundHeight >= 0 && groundHeight < 60) this.rhodesGround = groundHeight
     }
     if (this.nearGiza(flight)) {
-      const groundHeight = this.terrainTiles.cachedPoint(CesiumMath.toRadians(GIZA.lon), CesiumMath.toRadians(GIZA.lat))
+      // beside the lower gate: at the middle, the terrain itself bulges with the pyramid
+      const { lat, lon } = gizaPosition({ x: GIZA.lowEast + 50, y: 0, z: 0 })
+      const groundHeight = this.terrainTiles.cachedPoint(CesiumMath.toRadians(lon), CesiumMath.toRadians(lat))
       if (Number.isFinite(groundHeight) && groundHeight >= 15 && groundHeight < 140) this.gizaGround = groundHeight
     }
     if (this.nearPharos(flight)) {

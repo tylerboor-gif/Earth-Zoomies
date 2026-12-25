@@ -14,12 +14,14 @@ import { PHAROS } from './wonders/pharos-layout.js'
 import { OLYMPIA } from './wonders/olympia-layout.js'
 import { MAUSOLEUM } from './wonders/mausoleum-layout.js'
 import { ARTEMIS } from './wonders/artemis-layout.js'
+import { KEY_PATTERN, openKeyStore } from './google-key.js'
+import { needsReload } from './google-scenery.js'
 
 globalThis.CESIUM_BASE_URL = new URL('./cesium/', document.baseURI).href
 
 // Tier 1 Google Maps Platform quota defense (Demo Key)
 globalThis.gm_authFailure = () => {
-  window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'))
+  window.dispatchEvent(new CustomEvent('gmp-auth-failure'))
 }
 const origConsoleError = console.error
 console.error = (...args) => {
@@ -51,7 +53,7 @@ const number = new Intl.NumberFormat('en', { maximumFractionDigits: 0 })
 
 const defaults = {
   quality: 'balanced', units: 'imperial', sensitivity: 1, volume: 0.45,
-  'suburb-fill': 'auto',
+  'ground-over-google': 'off',
   'superhero-landing': false,
   'speed-effects': !preferredMotion.matches,
 }
@@ -88,6 +90,9 @@ const settings = loadSettings()
 const flight = new Flight()
 const clouds = new DropClouds(byId('drop-clouds'))
 const hostedGoogleKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY || import.meta.env.VITE_GOOGLE_MAPS_KEY)?.trim()
+// The player's own key, once saved, is used ahead of one built into the game.
+let googleKey = hostedGoogleKey
+let keyStore
 
 let world
 let effects
@@ -117,7 +122,7 @@ function loadSettings() {
       units: ['metric', 'imperial'].includes(saved.units) ? saved.units : defaults.units,
       sensitivity: Number.isFinite(saved.sensitivity) ? Math.min(2, Math.max(.4, saved.sensitivity)) : defaults.sensitivity,
       volume: Number.isFinite(saved.volume) ? Math.min(1, Math.max(0, saved.volume)) : defaults.volume,
-      'suburb-fill': ['auto', 'on', 'off'].includes(saved['suburb-fill']) ? saved['suburb-fill'] : defaults['suburb-fill'],
+      'ground-over-google': ['auto', 'on', 'off'].includes(saved['ground-over-google']) ? saved['ground-over-google'] : defaults['ground-over-google'],
       'superhero-landing': typeof saved['superhero-landing'] === 'boolean' ? saved['superhero-landing'] : defaults['superhero-landing'],
       'speed-effects': typeof saved['speed-effects'] === 'boolean' ? saved['speed-effects'] : defaults['speed-effects'],
     }
@@ -130,7 +135,7 @@ function updateSettings() {
   world?.setQuality(settings.quality)
   effects?.setVolume(settings.volume)
   effects?.setQuality({ low: .8, balanced: 1.2, high: 1.65 }[settings.quality], settings.quality)
-  effects?.setSuburbFillMode(settings['suburb-fill'])
+  effects?.setSuburbFillMode(settings['ground-over-google'])
   try {
     localStorage.setItem(storageKey, JSON.stringify(settings))
   } catch {
@@ -516,7 +521,7 @@ function updateScenery(status, message) {
   byId('scenery-status').textContent = message
   const connectButton = byId('google-connect')
   if (connectButton) {
-    connectButton.hidden = active || !hostedGoogleKey
+    connectButton.hidden = active || !googleKey
     connectButton.disabled = loading
   }
   byId('google-disconnect').hidden = !loading && !active
@@ -538,9 +543,59 @@ function updateScenery(status, message) {
 }
 
 byId('google-connect')?.addEventListener('click', () => {
-  if (hostedGoogleKey) void world.google.connect(hostedGoogleKey)
+  if (googleKey) connectGoogle()
 })
 byId('google-disconnect')?.addEventListener('click', () => world.google.disconnect())
+
+function connectGoogle() {
+  // Google's map library cannot swap keys, so start the page again with the new one.
+  if (needsReload(googleKey)) location.reload()
+  else void world.google.connect(googleKey)
+}
+
+function showKeyState() {
+  const saved = Boolean(keyStore?.load())
+  const where = keyStore?.inApp ? 'on this Mac, outside the game' : 'in this browser'
+  byId('google-key-note').textContent = saved
+    ? `A key is saved ${where}. Paste another to replace it.`
+    : `Paste it once. It is saved ${keyStore ? where : 'on this computer'}.`
+  byId('google-key-remove').hidden = !saved
+}
+
+byId('google-key-form').addEventListener('submit', async event => {
+  event.preventDefault()
+  const field = byId('google-key')
+  const key = field.value.trim()
+  if (!keyStore) return
+  if (!KEY_PATTERN.test(key)) {
+    byId('scenery-status').textContent = 'That does not look like a Google Maps key. Copy the whole key and paste it again.'
+    return
+  }
+  try {
+    await keyStore.save(key)
+  } catch {
+    byId('scenery-status').textContent = 'The key could not be saved. Quit Earth Zoomies, open it again and retry.'
+    return
+  }
+  field.value = ''
+  googleKey = key
+  showKeyState()
+  connectGoogle()
+})
+
+byId('google-key-remove').addEventListener('click', async () => {
+  try {
+    await keyStore.remove()
+  } catch {
+    byId('scenery-status').textContent = 'The key could not be removed. Quit Earth Zoomies, open it again and retry.'
+    return
+  }
+  byId('google-key').value = ''
+  googleKey = hostedGoogleKey
+  world.google.disconnect()
+  updateScenery('open', 'Key removed. Open scenery is active.')
+  showKeyState()
+})
 
 play.addEventListener('click', () => {
   if (!world || state.screen !== 'welcome') return
@@ -642,16 +697,16 @@ window.addEventListener('keydown', event => {
     return
   }
   if (event.code === 'KeyB' && !event.repeat) {
-    const order = ['auto', 'on', 'off']
-    const next = order[(order.indexOf(settings['suburb-fill']) + 1) % order.length]
-    settings['suburb-fill'] = next
-    const field = byId('suburb-fill')
+    const order = ['off', 'auto', 'on']
+    const next = order[(order.indexOf(settings['ground-over-google']) + 1) % order.length]
+    settings['ground-over-google'] = next
+    const field = byId('ground-over-google')
     if (field) field.value = next
     updateSettings()
     const labels = {
-      auto: '3D Ground Terrain · Auto (low altitude)',
-      on: '3D Ground Terrain · Extended altitude',
-      off: '3D Ground Terrain · Off',
+      auto: 'Our ground over Google · Low altitude',
+      on: 'Our ground over Google · Extended altitude',
+      off: 'Our ground over Google · Off',
     }
     announce(labels[next], 2.6)
     updateHUD()
@@ -855,7 +910,8 @@ function animate(now) {
     world.render()
   }
 
-  if (playing || state.screen !== effectScreen) {
+  // Paused, he needs drawing only once, unless something wiped him.
+  if (playing || state.screen !== effectScreen || effects?.stale) {
     effects?.update(dt, {
       mode: flight.mode, firstPerson: state.camera === 'first',
       speed: flight.speed, mach: flight.mach, wear: flight.wear,
@@ -929,17 +985,20 @@ try {
     effects = new AvatarEffects(byId('effects'))
     effects.setVolume(settings.volume)
     effects.setQuality({ low: .8, balanced: 1.2, high: 1.65 }[settings.quality], settings.quality)
-    effects.setSuburbFillMode(settings['suburb-fill'])
+    effects.setSuburbFillMode(settings['ground-over-google'])
   } catch (error) {
     console.warn('Character effects could not start.', error)
     byId('load-status').textContent = 'Flight is available. Character effects are unavailable on this device.'
   }
-  if (effects && !hostedGoogleKey) byId('load-status').hidden = true
-  if (hostedGoogleKey) {
-    void world.google.connect(hostedGoogleKey)
-  } else {
-    updateScenery('open', 'Open scenery is active.')
-  }
+  updateScenery('open', 'Open scenery is active.')
+  if (effects) byId('load-status').hidden = true
+  void openKeyStore().then(store => {
+    keyStore = store
+    googleKey = store.load() || hostedGoogleKey
+    showKeyState()
+    byId('google-connect').hidden = !googleKey
+    if (googleKey) connectGoogle()
+  })
   play.disabled = false
   requestAnimationFrame(animate)
 } catch (error) {
