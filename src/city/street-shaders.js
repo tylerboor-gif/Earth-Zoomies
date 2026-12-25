@@ -223,9 +223,17 @@ vec3 pavementAt(vec3 base, vec2 st, float wide, float lay, int family, float ran
 }
 
 // Car paint, glass, wheels and steel. The flag says which panel of the car this is.
+// Car bodies bulge: the light rolls over their flat sides and bumpers as over pressed steel.
+vec3 bodyCurve(vec3 n, vec2 st, vec2 size, int flag, int family) {
+  if (family > 1 || size.x < 1.5) return n;
+  if (size.y > .5) return family > 0 ? n : normalize(n + vec3(0.0, 0.0, clamp(st.y - .60, -.4, .5) * 1.1));
+  if (length(n.xy) < .3) return n;
+  return normalize(n + vec3(-n.y, n.x, 0.0) * st.x * (flag == 6 || flag == 10 ? -.55 : .55));
+}
+
 Look streetObject(vec3 base, vec2 st, vec2 size, int flag, int family, float range) {
   Look look = Look(base, .5, 1.0);
-  float aa = clamp(length(fwidth(st)) * .6, .003, .3), near = 1.0 - smoothstep(25.0, 90.0, range);
+  float aa = clamp(length(fwidth(st)) * .6, .003, .3), near = 1.0 - smoothstep(18.0, 70.0, range);
   if (family == 2) {
     float r = length(st);
     look.colour = mix(vec3(.055), vec3(.50, .51, .53) * (.55 + .45 * step(.35, abs(sin(atan(st.y, st.x) * 2.5)))), covered(r - .62, aa * 1.5));
@@ -234,43 +242,71 @@ Look streetObject(vec3 base, vec2 st, vec2 size, int flag, int family, float ran
     return look;
   }
   if (family == 3) return look;
+  if (family == 4) {
+    // Two rails on timber sleepers, with the street far below showing dark between them.
+    float tie = stripes(st.y, .62, .27, fwidth(st.y)), side = abs(st.x);
+    look.colour = mix(vec3(.10, .095, .09), base * (.80 + .35 * tileGrain(st * vec2(.9, 3.0))), tie * covered(side - 1.35, aa));
+    look.colour = mix(look.colour, base * .62, covered(abs(side - 1.85) - .32, aa));
+    look.colour = mix(look.colour, vec3(.52, .50, .48), covered(abs(side - .72) - .045, aa));
+    look.gloss = 0.0;
+    return look;
+  }
   if (size.x < 1.5) return Look(mix(base, vec3(.55, .65, .68), .3), .8, 1.0);
+  bool van = size.x > 5.2, high = size.x > 4.72 && !van;
   if (family == 1) {
-    vec3 glass = vec3(.055, .065, .072);
     look.gloss = 1.0;
-    look.colour = glass;
+    look.colour = vec3(.045, .052, .058);
     if (size.y > 1.5) {
-      // Pillars and the frame around the side windows.
-      float belt = st.y - (flag >= 8 ? 0.0 : size.x > 5.2 ? 1.40 : size.x > 4.72 ? 1.20 : 1.05);
-      float pillar = min(abs(st.x - size.x * .52), size.x > 5.2 && st.x > size.x * .5 ? 0.0 : 9.0) - .05;
-      float body = max(covered(pillar, aa), covered(belt, aa));
-      look.colour = mix(glass, base, body);
+      // Side windows: pillars, a frame along the roof and a bright strip under the glass.
+      float belt = van ? 1.32 : high ? 1.20 : 1.05, top = van ? 2.10 : high ? 1.64 : 1.36;
+      float pillar = min(abs(st.x - size.x * .52), van && st.x > size.x * .5 ? 0.0 : 9.0) - .05;
+      float body = max(covered(top - st.y, aa), covered(belt - .03 - st.y, aa) * 0.0);
+      body = max(max(covered(pillar, aa), body), covered(st.y - belt, aa));
+      look.colour = mix(look.colour, base, body);
+      look.colour = mix(look.colour, vec3(.50, .51, .52), covered(abs(st.y - belt - .012) - .014, aa) * near * (van ? 0.0 : 1.0));
       look.gloss = mix(1.0, .5, body);
+    } else if (flag == 8) {
+      // Wipers, and the dark border that hides the glue.
+      look.colour *= 1.0 + 1.6 * covered(abs(abs(st.x) - .33) - .02, aa) * near;
     }
     return look;
   }
   float x = st.x, y = st.y;
   if (size.y > .5) {
-    // The side: wheel arches, doors, handles, sill and lamps at the corners.
-    float arch = min(length(vec2(x - .82, y - .33)), length(vec2(x - size.x + .86, y - .33))) - .40;
-    look.colour = mix(look.colour, vec3(.03), covered(arch, aa));
-    float seam = min(min(abs(x - size.x * .33), abs(x - size.x * .52)), abs(x - size.x * .735)) - .008;
-    look.colour *= 1.0 - .55 * covered(seam, aa) * near * step(.32, y);
-    look.colour = mix(look.colour, vec3(.05), covered(y - .29, aa) * .85);
-    float handle = distanceToBox(vec2(min(abs(x - size.x * .47), abs(x - size.x * .69)), y - .80), vec2(.09, .015));
-    look.colour = mix(look.colour, base * .5 + .1, covered(handle, aa) * near);
-    look.colour = mix(look.colour, vec3(.82, .84, .84), covered(distanceToBox(vec2(x - .16, y - .66), vec2(.17, .07)), aa));
-    look.colour = mix(look.colour, vec3(.45, .03, .025), covered(distanceToBox(vec2(x - size.x + .12, y - .78), vec2(.13, .08)), aa));
-    look.gloss *= 1.0 - covered(arch, aa);
+    // The side: wheel arches, doors, handles, sill and lamps that wrap around the corners.
+    float wheels = min(length(vec2(x - .82, y - .33)), length(vec2(x - size.x + .86, y - .33))), arch = wheels - .39;
+    float rise = van ? .34 : high ? .22 : .06;
+    look.colour *= 1.0 + .16 * smoothstep(.012, 0.0, abs(y - .70 - rise * .4) - .004) * near;
+    look.colour *= 1.0 - .22 * covered(abs(wheels - .43) - .012, aa) * near;
+    look.colour = mix(look.colour, vec3(.018), covered(arch, aa));
+    float seam = min(min(abs(x - size.x * .315), abs(x - size.x * .52)), abs(x - size.x * .735)) - .007;
+    look.colour *= 1.0 - .62 * covered(seam, aa) * near * step(.32, y) * step(.42, wheels);
+    look.colour = mix(look.colour, vec3(.035), covered(y - (high ? .36 : .27), aa) * .9);
+    float handle = distanceToBox(vec2(min(abs(x - size.x * .475), abs(x - size.x * .69)), y - .82 - rise * .8), vec2(.09, .013));
+    look.colour = mix(look.colour, base * .45 + .12, covered(handle, aa) * near);
+    float nose = covered(distanceToBox(vec2(x - .08, y - .66 - rise * .8), vec2(.22, .062)), aa), back = covered(distanceToBox(vec2(x - size.x + .06, y - .80 - rise), vec2(.20, .075)), aa);
+    look.colour = mix(mix(look.colour, vec3(.56, .59, .61), nose), vec3(.40, .016, .014), back);
+    look.gloss = mix(look.gloss, .9, max(nose, back)) * (1.0 - covered(arch, aa)) * (1.0 - .8 * covered(y - .27, aa));
     return look;
   }
+  float rise = van ? .30 : high ? .18 : .04, wide = van ? .80 : high ? .77 : .72;
   if (flag == 2) {
-    float light = covered(distanceToBox(vec2(abs(x) - .66, y - .65), vec2(.17, .07)), aa), grille = covered(distanceToBox(vec2(x, y - .60), vec2(.40, .085)), aa);
-    look.colour = mix(mix(look.colour, vec3(.04), grille), vec3(.92, .94, .92), light);
-  } else if (flag == 6 || flag == 5) {
-    float light = covered(distanceToBox(vec2(abs(x) - .68, y - .80), vec2(.16, .08)), aa), sign_ = covered(distanceToBox(vec2(x, y - .66), vec2(.24, .06)), aa);
-    look.colour = mix(mix(look.colour, vec3(.80, .80, .74), sign_), vec3(.50, .03, .025), light);
-  } else if (flag == 1 || flag == 7) look.colour = mix(base, vec3(.05), .8);
+    // The front: lamps with a dark rim, a grille with bars, the plate and the intake below.
+    float light = distanceToBox(vec2(abs(x) - wide + .20, y - .63 - rise * .7), vec2(.20, .058 + rise * .12));
+    float grille = distanceToBox(vec2(x, y - .61 - rise * .7), vec2(.42, .075 + rise * .3)), intake = distanceToBox(vec2(x, y - .33), vec2(wide - .16, .062));
+    look.colour = mix(look.colour, vec3(.022) + .10 * stripes(y, .045, .014, fwidth(y)), covered(min(grille, intake), aa));
+    look.colour = mix(look.colour, vec3(.60, .61, .62), covered(abs(grille) - .010, aa) * near);
+    look.colour = mix(look.colour, vec3(.03), covered(light - .014, aa));
+    look.colour = mix(look.colour, vec3(.70, .73, .75) * (.60 + .4 * smoothstep(.09, .02, length(vec2(abs(abs(x) - wide + .20) - .08, y - .63 - rise * .7)))), covered(light, aa));
+    look.colour = mix(look.colour, vec3(.74, .75, .72), covered(distanceToBox(vec2(x, y - .455), vec2(.155, .048)), aa));
+    look.colour = mix(look.colour, vec3(.03), covered(y - .24, aa));
+  } else if (flag == 6) {
+    float light = distanceToBox(vec2(abs(x) - wide + .16, y - .78 - rise), vec2(.19, .062 + rise * .2));
+    look.colour *= 1.0 - .5 * covered(abs(distanceToBox(vec2(x, y - .86), vec2(wide - .06, .30))) - .006, aa) * near;
+    look.colour = mix(look.colour, vec3(.74, .75, .72), covered(distanceToBox(vec2(x, y - .66), vec2(.155, .052)), aa));
+    look.colour = mix(look.colour, vec3(.42, .014, .012) * (1.0 + 1.2 * smoothstep(.05, .0, abs(y - .78 - rise))), covered(light, aa));
+    look.colour = mix(look.colour, vec3(.035), covered(y - .34, aa));
+  }
   return look;
 }
 `

@@ -10,6 +10,7 @@ import { CURVES, eiffelTower, isPyramid, pyramidRoof } from './landmarks.js'
 import { ROLE } from './facade-shaders.js'
 import { CITY_WALL, cityAt, isUrban, raiseCity, urbanLook } from './urban.js'
 import { addSigns } from './signs.js'
+import { buildElevated, readTracks, takeStations } from './elevated.js'
 import { mainAngle, pitchedRoof } from './roofs.js'
 import { furnish, layStreets, streetStyle } from './street-life.js'
 import { packPatch } from './patches.js'
@@ -462,9 +463,12 @@ function readBuildings(street, survey, maximum, toMetres) {
       height: Number(survey?.building ? tags.height : tags.render_height) || undefined,
       bottom: Number(survey?.building ? tags.min_height : tags.render_min_height) || 0,
       paint: colourOf(survey?.building ? tags.facade_color : tags.colour), cap: colourOf(tags.roof_color), roofShape: tags.roof_shape, roofHeight: Number(tags.roof_height) || undefined, name: tags['@name'], material: tags.facade_material,
+      level: Number(tags.level) || 0,
       hasParts: !part && tags.has_parts === true, parent: tags.building_id,
     }
     if (shape.height > 1100) return
+    // A small porch at the foot of a tower was measured at the wall above it.
+    const porch = shape.type === 'roof' && shape.height > 15
     // OpenMapTiles writes 5 m when nobody measured the building.
     if (!survey?.building && shape.height === 5) shape.height = undefined
     let piece = 0
@@ -488,7 +492,7 @@ function readBuildings(street, survey, maximum, toMetres) {
       for (let k = 0, j = outer.length - 1; k < outer.length; j = k++) size += outer[j][0] * outer[k][1] - outer[k][0] * outer[j][1]
       size = Math.abs(size / 2)
       if (size < 4) continue
-      found.push({ ...shape, key: name, rings, bounds, x, y, metres, area: size, seed: (hash >>> 0) % 9973 / 9973 })
+      found.push({ ...shape, ...(porch && size < 400 ? { height: undefined } : {}), key: name, rings, bounds, x, y, metres, area: size, seed: (hash >>> 0) % 9973 / 9973 })
     }
   }
   for (let i = 0; i < (layer?.length ?? 0); i++) read(layer, i, false)
@@ -984,7 +988,7 @@ function driveway(mesh, start, normal, nearRoad, groundAt, width, building, sill
 }
 
 /** Paths, tracks and steps. The streets themselves are laid by street-life.js. */
-function addStreets(layer, mesh, groundAt, toMetres, crowded, american, laid) {
+function addStreets(layer, mesh, groundAt, toMetres, crowded, american, laid, stations) {
   mesh.anchor = [0, 0]
   mesh.seed = .5
   mesh.sink = 0
@@ -1002,6 +1006,14 @@ function addStreets(layer, mesh, groundAt, toMetres, crowded, american, laid) {
     const shoulder = crowded && !raised && !dirt && width >= 6 && !['motorway', 'trunk'].includes(tags.class) ? Math.min(2.2, .65 + width * .105) : 0
     const colour = dirt ? [122, 106, 85] : walking ? [150, 146, 136] : [84, 86, 88]
     for (const line of feature.loadGeometry()) {
+      // The footbridges of a railway above the street are part of its platforms.
+      if (walking && raised && line.some(({ x, y }) => {
+        const [east, up] = toMetres(x * EXTENT / layer.extent, y * EXTENT / layer.extent)
+        return stations.some(({ middle, dir, long }) => {
+          const dx = east - middle[0], dy = up - middle[1]
+          return Math.abs(dx * dir[0] + dy * dir[1]) < long + 12 && Math.abs(dir[0] * dy - dir[1] * dx) < 14
+        })
+      })) continue
       street(mesh, line.map(({ x, y }) => ({ x: x * EXTENT / layer.extent, y: y * EXTENT / layer.extent })), { width, shoulder, lift, raised, colour, role }, groundAt, toMetres, walking && !raised ? laid : undefined)
     }
   }
@@ -1108,6 +1120,7 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
 
   const tile = { x, y, extent: EXTENT }
   const { whole, parts } = readBuildings(street, survey, maximum, toMetres)
+  const tracks = readTracks(street.transportation, toMetres, EXTENT), stations = takeStations(whole, tracks)
   classify(whole, street, spots, lat, lon, refinements?.surveys)
   const roadNear = readRoads(street.transportation, toMetres)
   const mesh = new Mesh()
@@ -1173,8 +1186,13 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
   const american = lon > -135 && lon < -54 && lat > 14 && lat < 70
   const crowded = whole.length > 190, paving = streetStyle(lat, lon, styleAt(lat, lon))
   const laid = layStreets(mesh, street.transportation, { groundAt, toMetres, extent: EXTENT, wide, buildings: solid, crowded, style: paving })
-  addStreets(street.transportation, mesh, groundAt, toMetres, crowded, american, laid)
-  if (crowded) furnish(mesh, laid, street.poi, { groundAt, toMetres, extent: EXTENT, style: paving })
+  addStreets(street.transportation, mesh, groundAt, toMetres, crowded, american, laid, stations)
+  const things = tracks.length ? buildElevated(mesh, tracks, stations, { groundAt, own: laid.own, steel: american,
+    blocked(east, up) {
+      const { x: px, y: py } = toUnits(east, up)
+      return spotted.near(east, up).some(building => !(building.bottom > 3) && contains(building, px, py))
+    } }) : []
+  if (crowded) things.push(...furnish(mesh, laid, street.poi, { groundAt, toMetres, extent: EXTENT, style: paving }).solids)
 
   const suburbBuildings = solid.map(({ key, parent, hasParts, survey, rings, bounds, x: bx, y: by, seed, height, bottom, floor, roof, gable, kind, area }, i) =>
     ({ id: parent || hasParts ? undefined : key, measured: Boolean(survey), rings, bounds, x: bx, y: by, seed, height, bottom, floor, roof, gable, kind, area, color: BUILDING_COLORS[i % BUILDING_COLORS.length] }))
@@ -1182,6 +1200,16 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
   for (const building of suburbBuildings) {
     const [left, top, right, bottom] = building.bounds.map(value => gridIndex(value, EXTENT))
     for (let j = top; j <= bottom; j++) for (let i = left; i <= right; i++) cells[j * GRID_SIZE + i].push(building)
+  }
+  // Cars, posts and railway decks are solid too, but only for the player: no tree or sign asks about them.
+  const seen = cells.map(list => list.slice())
+  let highest = -Infinity
+  for (const { ring, low, high } of things) {
+    const corners = ring.map(([east, up]) => toUnits(east, up)), bounds = footprintBounds(corners)
+    const thing = { rings: [corners], bounds, floor: low, roof: high, bottom: low - groundAt(...ring[0]) }
+    highest = Math.max(highest, high)
+    const [left, top, right, bottom] = bounds.map(value => gridIndex(value, EXTENT))
+    for (let j = top; j <= bottom; j++) for (let i = left; i <= right; i++) seen[j * GRID_SIZE + i].push(thing)
   }
   const nearRoad = makeRoadClearance(street.transportation, tile, ZOOM)
   const occupied = (px, py) => nearRoad(px, py) || cells[gridIndex(py, EXTENT) * GRID_SIZE + gridIndex(px, EXTENT)].some(building => contains(building, px, py))
@@ -1195,8 +1223,8 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
   const kinds = {}
   for (const { kind } of whole) kinds[kind] = (kinds[kind] ?? 0) + 1
   return {
-    ...tile, signs, cells, suburbBuildings, kinds, lat, lon, wide, mesh: mesh.finish(wide), patches: mesh.finishPatches(), top: mesh.top,
-    maxRoof: suburbBuildings.reduce((top, { roof }) => Math.max(top, roof), -Infinity),
+    ...tile, signs, cells: seen, suburbBuildings, kinds, lat, lon, wide, mesh: mesh.finish(wide), patches: mesh.finishPatches(), top: mesh.top,
+    maxRoof: suburbBuildings.reduce((top, { roof }) => Math.max(top, roof), highest),
     groundGrid: buildGroundGrid(groundUv).grid, groundGridSize: GROUND_GRID_SIZE,
     urbanProfile: { buildingCount: suburbBuildings.length, tallCount: suburbBuildings.filter(({ height }) => height >= 24).length, maxHeight: tallest,
       residentialCount: suburbBuildings.filter(({ height }) => height <= 12).length },

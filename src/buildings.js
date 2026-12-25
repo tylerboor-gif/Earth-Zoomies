@@ -487,9 +487,10 @@ export class CityBuildings {
     }
   }
 
-  getRoof(lat, lon) {
+  /** The highest roof here. From below a railway deck or a canopy, its top is not the ground: from is how high the player is. */
+  getRoof(lat, lon, from = Infinity) {
     let roof
-    for (const { building, x, y } of this.footprintsAt(lat, lon)) roof = Math.max(roof ?? -Infinity, roofHeightAt(building, x, y))
+    for (const { building, x, y } of this.footprintsAt(lat, lon)) if (!(building.bottom > 2 && building.floor >= from + BODY_HEIGHT)) roof = Math.max(roof ?? -Infinity, roofHeightAt(building, x, y))
     return roof
   }
 

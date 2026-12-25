@@ -2,6 +2,7 @@
 // to the house fronts, and the lamps, signals, cars and benches along them.
 // A street's own coordinates run across it (positive on the right hand side) and along it. Along
 // starts at the stop line zone of its first junction, so the shader knows how far the next one is.
+import { rectangle } from './elevated.js'
 
 const WIDTHS = { motorway: 17, trunk: 14, primary: 11, secondary: 9, tertiary: 8, minor: 6, service: 4 }
 const CARRIAGE = 37, PAVEMENT = 38, JUNCTION = 39
@@ -13,7 +14,7 @@ const BUILDING = 1, ROAD = 2, CROSSING = 4, TAKEN = 8
 const CITY_KINDS = new Set(['apartments', 'shop', 'office', 'tower', 'civic', 'rowhouse', 'pavilion', 'deco', 'parking', 'arcade', 'church'])
 const HOME_KINDS = new Set(['house', 'garage', 'shed'])
 // The most small things in one tile, so that a dense city stays light.
-const LIMITS = { cars: 380, lamps: 220, signals: 110, things: 180 }
+const LIMITS = { cars: 320, lamps: 220, signals: 110, things: 180 }
 
 export const REGIONS = { america: 0, britain: 1, europe: 2, mediterranean: 3, japan: 4, other: 5 }
 const LEFT_HAND = [[49.8, 60.9, -11, 1.9], [30, 46, 128, 146], [-48, -10, 110, 180], [-35, -8, 25, 41], [5, 30, 68, 89.9], [5, 21, 97, 106], [-11, 6, 95, 141], [22.1, 22.6, 113.8, 114.5], [17.6, 18.6, -78.5, -76]]
@@ -598,31 +599,47 @@ function frameAt([x, y], [dx, dy], z) {
   return (along, across, up) => [x + dx * along - dy * across, y + dy * along + dx * across, z + up]
 }
 
-/** A parked car: hull, cabin and wheels. The shader draws lights, seams and hubs on it. */
-function car(mesh, spot, dir, z, model, colour) {
+/**
+ * A parked car: a hull with rounded corners, a cabin that leans in, and wheels in their arches. The
+ * shader draws lamps, seams, trim and hubs on it. panel: 2 the front, 6 the tail, 4 the hood and boot.
+ */
+function car(mesh, spot, dir, z, model, colour, sign) {
   const at = frameAt(spot, dir, z), { long, wide, hood, roof, tail, heights, boot } = model, w = wide / 2
   const turned = ([a, b, c]) => [dir[0] * a - dir[1] * b, dir[1] * a + dir[0] * b, c]
   const face = (points, normal, tint, family, side = 0, panel = 0) => {
     mesh.family = family
-    const n = turned(normal), start = mesh.count
+    const size = Math.hypot(...normal), n = turned(normal.map(value => value / size)), start = mesh.count
     for (const [along, across, up] of points) mesh.vertex(at(long / 2 - along, across, up), side ? along : across, up, long, side, tint, n, SHINY, panel)
     for (let i = 2; i < points.length; i++) mesh.indices.push(start, start + i - 1, start + i)
   }
   const [bonnet, belt, top] = heights
-  // The outline from the front bumper over the hood to the tail.
-  const line = [[.06, .24], [0, .5], [.1, bonnet - .2], [hood, bonnet], [tail, boot], [long - .02, boot - .14], [long, .5], [long - .08, .26]]
-  for (const side of [-1, 1]) face(line.map(([along, up]) => [along, w * side, up]), [0, side, .12], colour, PAINT, 1)
-  for (let i = 1; i < line.length; i++) {
-    const [a, za] = line[i - 1], [b, zb] = line[i], size = Math.hypot(b - a, zb - za)
-    face([[a, -w, za], [a, w, za], [b, w, zb], [b, -w, zb]], [(zb - za) / size, 0, (b - a) / size], colour, PAINT, 0, i)
+  // From the nose to the tail: how far back, half the width, and the height of the shoulder.
+  const hull = [[0, w * .80, bonnet - .20], [.26, w * .955, bonnet - .09], [hood, w, bonnet + .03], [Math.min(tail, long - .42), w, boot], [long - .2, w * .96, boot - .05], [long, w * .84, boot - .15]]
+  for (let i = 1; i < hull.length; i++) {
+    const [a, wa, za] = hull[i - 1], [b, wb, zb] = hull[i], slant = (wa - wb) / (b - a)
+    for (const side of [-1, 1]) {
+      face([[a, (wa - .05) * side, .2], [a, wa * side, .56], [b, wb * side, .56], [b, (wb - .05) * side, .2]], [slant, side, -.14], colour, PAINT, 1)
+      face([[a, wa * side, .56], [a, (wa - .06) * side, za], [b, (wb - .06) * side, zb], [b, wb * side, .56]], [slant, side, .16], colour, PAINT, 1)
+    }
+    if (i !== 3) face([[a, .06 - wa, za], [a, wa - .06, za], [b, wb - .06, zb], [b, .06 - wb, zb]], [zb - za, 0, b - a], colour, PAINT, 0, 4)
   }
-  const inset = w - .1, crown = w - .3
+  for (const [[along, half, high], out, panel] of [[hull[0], 1, 2], [hull[5], -1, 6]]) {
+    face([[along, .05 - half, .2], [along, half - .05, .2], [along, half, .56], [along, -half, .56]], [out, 0, -.1], colour, PAINT, 0, panel)
+    face([[along, -half, .56], [along, half, .56], [along, half - .06, high], [along, .06 - half, high]], [out, 0, .16], colour, PAINT, 0, panel)
+  }
+  const inset = w - .09, crown = w - .27
   const cabin = [[hood - .04, belt - .08], [roof[0], top], [roof[1], top], [tail, boot - .06]]
   const span = [inset, crown, crown, inset]
   for (const side of [-1, 1]) face(cabin.map(([along, up], i) => [along, span[i] * side, up]), [0, side * .93, .36], colour, GLASS, 2)
-  for (const [i, j, family, panel] of [[0, 1, GLASS, 8], [1, 2, PAINT, 9], [2, 3, GLASS, 10]]) {
-    const [a, za] = cabin[i], [b, zb] = cabin[j], size = Math.hypot(b - a, zb - za)
-    face([[a, -span[i], za], [a, span[i], za], [b, span[j], zb], [b, -span[j], zb]], [(zb - za) / size, 0, (b - a) / size], colour, family, 0, panel)
+  for (const [i, j, family, panel] of [[0, 1, GLASS, 8], [1, 2, PAINT, 4], [2, 3, GLASS, 10]]) {
+    const [a, za] = cabin[i], [b, zb] = cabin[j]
+    face([[a, -span[i], za], [a, span[i], za], [b, span[j], zb], [b, -span[j], zb]], [zb - za, 0, b - a], colour, family, 0, panel)
+  }
+  // Mirrors, as wedges on the front pillars.
+  for (const side of [-1, 1]) {
+    const m = hood + .32, mirror = up => [[m, (w - .1) * side, up], [m + .02, (w + .15) * side, up]]
+    face([...mirror(belt), ...mirror(belt + .15).reverse()], [1, side * .3, .2], colour, METAL)
+    face([[m + .02, (w + .15) * side, belt], [m + .02, (w + .15) * side, belt + .15], [m + .16, (w - .1) * side, belt + .13], [m + .16, (w - .1) * side, belt]], [-.8, side, 0], colour, METAL)
   }
   mesh.family = WHEEL
   for (const along of [.82, long - .86]) {
@@ -633,9 +650,16 @@ function car(mesh, spot, dir, z, model, colour) {
         mesh.vertex(at(long / 2 - along - Math.cos(angle) * .33, (w + .012) * side, .33 + Math.sin(angle) * .33), Math.cos(angle), Math.sin(angle), 0, 0, [30, 30, 31], n, SHINY)
       }
       for (let k = 2; k < 8; k++) mesh.indices.push(start, start + k - 1, start + k)
+      // The tread, which shows under the bumpers.
+      for (const out of [-1, 1]) {
+        const tread = mesh.count, normal = turned([out, 0, 0])
+        for (const [across, up] of [[w + .01, .02], [w - .2, .02], [w - .2, .3], [w + .01, .3]]) mesh.vertex(at(long / 2 - along + out * .15, across * side, up), 0, .95, 0, 0, [24, 24, 25], normal, SHINY)
+        mesh.indices.push(tread, tread + 1, tread + 2, tread, tread + 2, tread + 3)
+      }
     }
   }
   mesh.family = 0
+  if (sign) mesh.box(at(long / 2 - (roof[0] + roof[1]) / 2, 0, 0), .14, .32, dir, z + top, z + top + .16, sign)
 }
 
 /** A thin upright with a few sides. */
@@ -701,6 +725,10 @@ export function furnish(mesh, plan, poi, { groundAt, toMetres, extent, style }) 
   mesh.sink = 0
   mesh.seed = .5
   const counts = { cars: 0, lamps: 0, signals: 0, things: 0 }
+  // What the player bumps into, as { ring, low, high } in metres.
+  const solids = counts.solids = []
+  const block = (spot, along, reach, across, low, high) => solids.push({ ring: rectangle(spot, along, reach, across), low, high })
+  const stand = (spot, along, z, high = 4.2, reach = .28) => block(spot, along, reach, reach, z - .5, z + high)
   const pavement = (x, y) => groundAt(x, y) + ROAD_LIFT + KERB
   const clear = (x, y, reach, bits = BUILDING | ROAD | CROSSING | TAKEN) => {
     if (plot.at(x, y) & bits) return false
@@ -739,7 +767,11 @@ export function furnish(mesh, plan, poi, { groundAt, toMetres, extent, style }) 
           const colour = taxi ? style.city === 'york' ? [236, 176, 24] : [20, 20, 22] : model === CARS[3] ? [226, 226, 222] : CAR_COLOURS[Math.floor(hue ** 1.35 * CAR_COLOURS.length)]
           const [x, y] = spot
           mesh.seed = roll * 57 % 1
-          car(mesh, spot, along.map(value => forward ? value : -value), groundAt(x, y) + ROAD_LIFT, model, colour)
+          const dir = along.map(value => forward ? value : -value), z = groundAt(x, y) + ROAD_LIFT, { long, wide, hood, tail, heights } = model
+          car(mesh, spot, dir, z, model, colour, taxi && [250, 236, 180])
+          block(spot, dir, long / 2, wide / 2, z - .5, z + heights[1])
+          const back = long / 2 - (hood + tail) / 2 - .2
+          block([x + dir[0] * back, y + dir[1] * back], dir, (tail - hood) / 2 - .25, wide / 2 - .15, z - .5, z + heights[2])
           counts.cars++
           plot.mark(x, y, TAKEN)
         }
@@ -750,6 +782,7 @@ export function furnish(mesh, plan, poi, { groundAt, toMetres, extent, style }) 
           const { spot, normal } = place(s, -(half + 1.2))
           if (!own(spot) || !clear(...spot, .7)) continue
           lamp(mesh, spot, normal, groundAt(...spot), style, false)
+          stand(spot, normal, groundAt(...spot))
           counts.lamps++
         }
         continue
@@ -761,6 +794,7 @@ export function furnish(mesh, plan, poi, { groundAt, toMetres, extent, style }) 
         const sign = side ? -1 : 1, { spot, normal } = place(s, (half + .55) * sign)
         if (!own(spot) || plot.at(...spot) & (BUILDING | CROSSING | TAKEN)) continue
         lamp(mesh, spot, normal.map(value => -value * sign), pavement(...spot), style, half < 4 && style.region === 'america')
+        stand(spot, normal, pavement(...spot))
         counts.lamps++
         plot.mark(...spot, TAKEN)
         // A hydrant and a bin keep the lamp company here and there.
@@ -768,6 +802,7 @@ export function furnish(mesh, plan, poi, { groundAt, toMetres, extent, style }) 
         const beside = place(s + 2.2, (half + .6) * sign).spot
         if (luck > .55 || counts.things >= LIMITS.things || plot.at(...beside) & (BUILDING | CROSSING | TAKEN)) continue
         const z = pavement(...beside)
+        stand(beside, normal, z, .85)
         if (style.region === 'america' && luck < .3) {
           const red = style.city === 'york' ? [40, 42, 44] : [186, 38, 30]
           post(mesh, beside, .13, z, z + .62, red, 6, .12)
@@ -786,6 +821,7 @@ export function furnish(mesh, plan, poi, { groundAt, toMetres, extent, style }) 
         if (!own(spot) || plot.at(...spot) & (BUILDING | TAKEN) || !(edge.walks[side]?.width > 1)) continue
         const z = pavement(...spot), facing = along.map(value => end ? -value : value), over = normal.map(value => -value * sign)
         const shown = Math.abs(along[0]) > Math.abs(along[1]) ? 2 : 0
+        stand(spot, normal, z, 3.4)
         const shell = far ? style.city === 'york' ? [206, 160, 36] : [36, 38, 40] : [30, 32, 34]
         if (far && half > 3.6) {
           const reach = Math.min(half * .9, 6.5), tip = [spot[0] + over[0] * reach, spot[1] + over[1] * reach]
@@ -801,13 +837,13 @@ export function furnish(mesh, plan, poi, { groundAt, toMetres, extent, style }) 
         plot.mark(...spot, TAKEN)
       }
     }
-    mapped(mesh, plan, poi, { groundAt, toMetres, extent, style, clear, pavement, counts })
+    mapped(mesh, plan, poi, { groundAt, toMetres, extent, style, clear, pavement, counts, block, stand })
   })
   return counts
 }
 
 /** What the map marks by itself, each at its own spot, or a step aside when that is in the road. */
-function mapped(mesh, { edges, plot, own }, poi, { groundAt, toMetres, extent, style, clear, pavement, counts }) {
+function mapped(mesh, { edges, plot, own }, poi, { groundAt, toMetres, extent, style, clear, pavement, counts, block, stand }) {
   const roads = new Map()
   for (const edge of edges) {
     if (edge.cls === 'service') continue
@@ -864,15 +900,19 @@ function mapped(mesh, { edges, plot, own }, poi, { groundAt, toMetres, extent, s
     const move = (a, b) => [spot[0] + along[0] * a + out[0] * b, spot[1] + along[1] * a + out[1] * b]
     const { region, city } = style
     if (name === 'bench') {
+      block(spot, along, .9, .3, z - .3, z + .46)
       const wood = [128, 92, 60]
       mesh.box(spot, .85, .22, along, z + .4, z + .46, wood)
       mesh.box(move(0, -.24), .85, .03, along, z + .55, z + .88, wood)
       for (const a of [-.65, .65]) mesh.box(move(a, 0), .04, .2, along, z, z + .4, DARK)
     } else if (name === 'waste_basket' || name === 'recycling') {
+      stand(spot, along, z, name === 'recycling' ? 1.35 : .95, name === 'recycling' ? .45 : .3)
       post(mesh, spot, name === 'recycling' ? .42 : .24, z, z + (name === 'recycling' ? 1.35 : .95), city === 'paris' ? [92, 116, 92] : name === 'recycling' ? [44, 92, 74] : [58, 62, 60], 6, .27)
     } else if (name === 'bollard') {
+      stand(spot, along, z, .95, .2)
       post(mesh, spot, .08, z, z + .95, region === 'europe' || region === 'mediterranean' ? [74, 76, 78] : [38, 40, 42], 6, .07)
     } else if (name === 'post_box') {
+      stand(spot, along, z, 1.4, .32)
       if (region === 'britain') {
         post(mesh, spot, .24, z, z + 1.45, [186, 24, 28], 8)
         post(mesh, spot, .28, z + 1.45, z + 1.62, [186, 24, 28], 8, .05)
@@ -883,6 +923,7 @@ function mapped(mesh, { edges, plot, own }, poi, { groundAt, toMetres, extent, s
       }
     } else if (name === 'telephone') {
       if (region !== 'britain') continue
+      stand(spot, along, z, 2.45, .5)
       mesh.box(spot, .45, .45, along, z, z + 2.45, [170, 20, 24])
       for (const [a, b] of [[along, out], [out, along], [along.map(v => -v), out], [out.map(v => -v), along]]) {
         const at = (s, up) => [spot[0] + a[0] * .46 + b[0] * s, spot[1] + a[1] * .46 + b[1] * s, z + up]
@@ -893,6 +934,7 @@ function mapped(mesh, { edges, plot, own }, poi, { groundAt, toMetres, extent, s
       for (let k = 0; k < count; k++) {
         const a = (k - (count - 1) / 2) * .9
         if (!clear(...move(a, 0), .3)) continue
+        block(move(a, 0), along, .15, .36, z - .3, z + .81)
         for (const b of [-.32, .32]) mesh.box(move(a, b), .025, .025, along, z, z + .78, steel)
         mesh.box(move(a, 0), .025, .34, along, z + .76, z + .81, steel)
       }
@@ -900,6 +942,7 @@ function mapped(mesh, { edges, plot, own }, poi, { groundAt, toMetres, extent, s
       // A shelter where there is space for one, and else a sign on a pole.
       const pole = move(1.9, .3)
       if (clear(...pole, .3)) {
+        stand(pole, along, z, 2.7, .2)
         post(mesh, pole, .035, z, z + 2.7, STEEL, 4)
         mesh.box(pole, .22, .025, out, z + 2.2, z + 2.7, region === 'britain' ? [190, 28, 34] : region === 'america' ? [34, 74, 142] : [40, 88, 120])
       }
@@ -907,6 +950,9 @@ function mapped(mesh, { edges, plot, own }, poi, { groundAt, toMetres, extent, s
       mesh.box(move(0, -.1), 1.75, .75, along, z + 2.35, z + 2.45, [70, 74, 78])
       for (const a of [-1.65, 1.65]) mesh.box(move(a, -.7), .04, .04, along, z, z + 2.35, [70, 74, 78])
       const at = (a, b, up) => [...move(a, b), z + up]
+      block(move(0, -.7), along, 1.7, .12, z - .3, z + 2.35)
+      block(move(-1.65, -.1), out, .6, .12, z - .3, z + 2.35)
+      block(move(0, -.1), along, 1.75, .75, z + 2.35, z + 2.45)
       plate(mesh, [at(-1.65, -.7, .25), at(1.65, -.7, .25), at(1.65, -.7, 2.25), at(-1.65, -.7, 2.25)], [...out, 0], [150, 170, 176], GLASS)
       plate(mesh, [at(-1.65, -.7, .25), at(-1.65, .5, .25), at(-1.65, .5, 2.25), at(-1.65, -.7, 2.25)], [...along, 0], [150, 170, 176], GLASS)
       mesh.box(move(.2, -.5), .9, .16, along, z + .42, z + .47, [118, 90, 64])
