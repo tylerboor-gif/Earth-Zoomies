@@ -309,13 +309,13 @@ export async function searchPlaces(query, { signal, limit = 6 } = {}) {
 async function searchAddress(text, signal) {
   const wanted = parseAddress(text);
   let down = false;
-  const photon = fetchPhoton(text, signal).catch((error) => {
-    if (signal?.aborted) throw error;
+  const photon = fetchPhoton(text, signal).catch(() => {
     down = true;
     return [];
   });
   if (!wanted) {
     const found = await photon;
+    signal?.throwIfAborted();
     if (down && !found.length) throw new Error("The address search did not answer.");
     return found;
   }
@@ -336,6 +336,7 @@ async function searchAddress(text, signal) {
   // The door is found. A slow server elsewhere has nothing to add.
   if (american && listed.places.some((place) => place.exact)) return listed.places;
   const found = await photon;
+  signal?.throwIfAborted();
   if (down && !listed.places.length && (listed.failed || !american)) throw new Error("No address list answered.");
 
   const numbered = found.filter((place) => place.number?.toLowerCase() === wanted.number);

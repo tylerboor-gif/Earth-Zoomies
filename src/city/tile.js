@@ -14,6 +14,7 @@ import { buildElevated, readTracks, takeStations } from './elevated.js'
 import { mainAngle, pitchedRoof } from './roofs.js'
 import { furnish, layStreets, streetStyle } from './street-life.js'
 import { packPatch } from './patches.js'
+import { missingHomes, readDoors } from './new-homes.js'
 import { wallOfDrive } from '../yards/driveways.js'
 
 // One street tile: what every building is, its walls and roof, the roads and
@@ -530,6 +531,15 @@ function readBuildings(street, survey, maximum, toMetres) {
   return { whole, parts }
 }
 
+/** A home that no map has an outline of yet, in the form that readBuildings() gives. */
+function newHome(id, ring, outer, bounds, x, y) {
+  let hash = 7
+  for (let k = 0; k < id.length; k++) hash = Math.imul(hash, 31) + id.charCodeAt(k) | 0
+  let area = 0
+  for (let k = 0, j = ring.length - 1; k < ring.length; j = k++) area += ring[j][0] * ring[k][1] - ring[k][0] * ring[j][1]
+  return { id, key: id, type: 'house', bottom: 0, level: 0, hasParts: false, rings: [outer], bounds, x, y, metres: [ring], area: Math.abs(area / 2), seed: (hash >>> 0) % 9973 / 9973 }
+}
+
 const PARK = 'park'
 const BUSY_LAND = ['industrial', 'retail', 'commercial', 'school', 'university', 'hospital', 'residential']
 
@@ -823,6 +833,8 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
 
   const home = isHome(kind), mainEave = eave, mainWall = wallTop
   // Where the photograph shows the real drive, the garage opens onto it and none is made up.
+  // A home newer than the photograph needs its drive and path drawn.
+  const laid = building.drive && !building.unseen
   const drive = home && building.drive && wallOfDrive(ring, building.drive)
   const garage = drive && (look.garage || building.drive.width > 5)
   const gableEnds = pitched?.gables ?? []
@@ -857,6 +869,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
     if (garage && !index && i === drive.side && (i !== front || kind === 'garage') && building.bottom <= 0) {
       if (drive.from > .3) add(0, drive.from, drive.from < 1.7 ? BLANK : WINDOWS)
       add(drive.from, drive.to, GARAGE)
+      if (road && !laid) driveway(mesh, mix2(a, b, (drive.from + drive.to) / 2 / width), n, road, groundAt, drive.to - drive.from > 4 ? 5.2 : 3.1, building, floor)
       if (width - drive.to > .3) add(drive.to, width, width - drive.to < 1.7 ? BLANK : WINDOWS)
       return
     }
@@ -893,7 +906,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
     for (const [size, flag] of bays) {
       const middle = mix2(a, b, (at + size / 2) / width)
       add(at, Math.min(width, at + size), flag)
-      if (flag === GARAGE && road && !drive) driveway(mesh, middle, n, road, groundAt, size > 4 ? 5.2 : 3.1, building, floor)
+      if (flag === GARAGE && road && !(drive && laid)) driveway(mesh, middle, n, road, groundAt, size > 4 ? 5.2 : 3.1, building, floor)
       if (flag === DOOR) {
         const drop = floor - groundAt(middle[0] + n[0] * 1.5, middle[1] + n[1] * 1.5)
         const dir = [-n[1], n[0]]
@@ -911,7 +924,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
           mesh.small.box([middle[0] + n[0] * (out * 2 + .3 * k - .15), middle[1] + n[1] * (out * 2 + .3 * k - .15)], Math.min(half, .9), .15, dir, floor - drop - .5, floor - .02 - k * .19, [158, 154, 146], PLAIN, true)
         }
         const foot = [middle[0] + n[0] * (out * 2 + .3 * Math.max(0, treads)), middle[1] + n[1] * (out * 2 + .3 * Math.max(0, treads))]
-        if (road && kind === 'house' && road.distance < 45 && !drive) driveway(mesh, foot, n, road, groundAt, 1.2, building)
+        if (road && kind === 'house' && road.distance < 45 && !(drive && laid)) driveway(mesh, foot, n, road, groundAt, 1.2, building)
       }
       at += size
     }
@@ -1126,7 +1139,7 @@ function signSpots(buildings) {
  *   surveys: { id in suburbBuildings: { eave, ridge, shape, turn, wings } }, see fitRoof() in lidar/fit.js.
  *   yards: { id of the footprint on the map: { lat, lon, width } }, the spot where its real drive meets it.
  */
-export function composeTile({ x, y, streets, buildings, places, grid, gridSize, maximum, ground = true, refinements }) {
+export function composeTile({ x, y, streets, buildings, places, addresses, grid, gridSize, maximum, ground = true, refinements }) {
   const open = data => data?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(data))).layers : undefined
   const street = open(streets) ?? {}, survey = open(buildings), spots = open(places)
   const latOf = v => Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + v) / TILES))) * 180 / Math.PI
@@ -1149,9 +1162,21 @@ export function composeTile({ x, y, streets, buildings, places, grid, gridSize, 
 
   const tile = { x, y, extent: EXTENT }
   const { whole, parts } = readBuildings(street, survey, maximum, toMetres)
+  const roadNear = readRoads(street.transportation, toMetres)
+  // Without the survey far more than the new homes would seem to be missing.
+  const doors = buildings ? readDoors(open(addresses)?.address, EXTENT, toMetres) : []
+  if (doors.length) {
+    const landAt = readLand(street)
+    const homes = missingHomes({ doors, buildings: whole.map(({ metres: [ring], area }) => ({ ring, area })), roadNear, landAt: (east, up) => { const at = toUnits(east, up); return landAt(at.x, at.y) } })
+    for (const { id, ring, drive } of homes) {
+      const outer = ring.map(([east, up]) => toUnits(east, up)), bounds = footprintBounds(outer)
+      const px = (bounds[0] + bounds[2]) / 2, py = (bounds[1] + bounds[3]) / 2
+      if (px < 0 || px >= EXTENT || py < 0 || py >= EXTENT) continue
+      whole.push({ ...newHome(`address:${id}`, ring, outer, bounds, px, py), drive, unseen: true })
+    }
+  }
   const tracks = readTracks(street.transportation, toMetres, EXTENT), stations = takeStations(whole, tracks)
   classify(whole, street, spots, lat, lon, refinements?.surveys)
-  const roadNear = readRoads(street.transportation, toMetres)
   const mesh = new Mesh()
   // Between towers a flat photograph never looks right, so a downtown stands at any height.
   mesh.where = [lat, lon]
