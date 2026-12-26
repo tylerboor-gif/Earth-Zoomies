@@ -8,8 +8,15 @@ const ease = (start, end, value) => {
   return t * t * (3 - 2 * t);
 };
 
-// Every sound is made here in code, so there are no recordings to credit. The browser converts the rate.
+// Every sound but the scream is made here in code. The browser converts the rate.
 const RATE = 44100;
+
+// Three takes of the original Wilhelm scream, the famous one first. See assets/licenses/WILHELM-SCREAM.md.
+const RECORDINGS = {
+  scream1: new URL('../../assets/sounds/scream-1.mp3', import.meta.url).href,
+  scream2: new URL('../../assets/sounds/scream-2.mp3', import.meta.url).href,
+  scream3: new URL('../../assets/sounds/scream-3.mp3', import.meta.url).href,
+};
 
 function render(rate, seconds, sample) {
   const samples = new Float32Array(Math.round(rate * seconds));
@@ -58,58 +65,6 @@ function oof(rate) {
     previousNoise = noise;
     const vowel = voice * strikeEnvelope(t, 93, 6.4) * (1 - vowelEnd);
     return Math.tanh(vowel * 2.6 + breath * .32) * (1 - ease(.28, .34, t));
-  });
-}
-
-function wilhelmScream(rate) {
-  let phase = 0;
-  let prevNoise = 0;
-  const resonance = (frequency, center, width) => 1 / (1 + ((frequency - center) / width) ** 2);
-  return render(rate, 1.12, t => {
-    // Classic 3-stage Wilhelm scream pitch contour:
-    // sharp leap ("AAH!") -> strained high falsetto with frantic hitch -> dramatic plunging ("—AAUGH!")
-    let pitch;
-    if (t < 0.13) {
-      const u = t / 0.13;
-      pitch = 315 + 285 * (1 - (1 - u) * (1 - u));
-    } else if (t < 0.44) {
-      const u = (t - 0.13) / 0.31;
-      const hitch = -54 * Math.exp(-Math.pow((t - 0.25) / 0.032, 2));
-      pitch = 600 - 38 * u + hitch + Math.sin(t * TAU * 27) * 16;
-    } else {
-      const u = clamp((t - 0.44) / 0.62, 0, 1);
-      pitch = 562 * Math.exp(-u * 1.18) + 32 * Math.sin(t * TAU * 19) * (1 - u);
-    }
-    const tremor = 1 + Math.sin(t * TAU * 34) * 0.022;
-    const freq = Math.max(135, pitch * tremor);
-    phase += freq * TAU / rate;
-
-    // Vowel shifts from wide open panic "AA" -> strained "AE" -> falling "AW/UH"
-    const fallBlend = ease(0.42, 0.96, t);
-    const f1 = lerp(790, 510, fallBlend);
-    const f2 = lerp(1380, 910, fallBlend);
-    const f3 = lerp(2780, 2320, fallBlend);
-
-    let voice = 0;
-    for (let h = 1; h <= 16; h++) {
-      const harm = h * freq;
-      const formant = resonance(harm, f1, 130)
-        + 0.78 * resonance(harm, f2, 185)
-        + 0.42 * resonance(harm, f3, 290);
-      // Slight odd-harmonic grit for classic vintage film-mic scream clipping
-      const weight = (h % 2 === 1 ? 1.12 : 0.88) / Math.pow(h, 0.74);
-      voice += Math.sin(phase * h + h * 0.31) * formant * weight;
-    }
-
-    const n = Math.random() * 2 - 1;
-    const rasp = (n - prevNoise * 0.55) * (0.28 + 0.26 * ease(0.10, 0.65, t));
-    prevNoise = n;
-
-    const attack = 1 - Math.exp(-t * 68);
-    const tail = 1 - ease(0.84, 1.10, t);
-    const swell = 0.86 + 0.22 * Math.exp(-Math.pow((t - 0.34) / 0.16, 2));
-    const env = attack * tail * swell;
-    return Math.tanh((voice * 2.15 + rasp * 0.48) * env) * 0.78;
   });
 }
 
@@ -164,7 +119,6 @@ export function windLoop(rate, seconds = 7, blend = 1) {
 export const RECIPES = {
   windLeft: windLoop,
   windRight: windLoop,
-  scream: wilhelmScream,
   thud: groundThud,
   oof,
   splat: splatPop,
@@ -187,6 +141,7 @@ export class FlightSound {
   buffers = {};
   voices = 0;
   hush = 0;
+  screams = 0;
 
   sample(name) {
     return this.samples[name] ??= RECIPES[name](RATE);
@@ -203,11 +158,28 @@ export class FlightSound {
 
   /** Works the sounds out one at a time behind the title screen, so no landing has to wait for its thud. */
   async prepare() {
+    const recordings = this.load();
     for (const name of Object.keys(RECIPES)) {
       if (this.samples[name]) continue;
       this.sample(name);
       await breathe();
     }
+    await recordings;
+  }
+
+  /** Fetches the recordings and unpacks them, which works before the player's first click too. */
+  async load() {
+    const Offline = globalThis.OfflineAudioContext ?? globalThis.webkitOfflineAudioContext;
+    if (!Offline) return;
+    await Promise.all(Object.entries(RECORDINGS).map(async ([name, address]) => {
+      try {
+        const file = await (await fetch(address)).arrayBuffer();
+        const decoded = await new Offline(1, 1, RATE).decodeAudioData(file);
+        this.samples[name] = decoded.getChannelData(0);
+      } catch (error) {
+        console.warn('A scream could not be loaded.', error);
+      }
+    }));
   }
 
   async unlock() {
@@ -359,8 +331,11 @@ export class FlightSound {
   }
 
   wilhelm(strength = 1) {
-    if (!this.audible) return false;
-    this.play('scream', clamp(.62 * strength, .25, .88), 0, .96 + Math.random() * .08);
+    // The famous take comes first, then the three take turns.
+    const name = `scream${this.screams % 3 + 1}`;
+    if (!this.audible || !this.samples[name]) return false;
+    this.screams++;
+    this.play(name, clamp(.7 * strength, .3, .88));
     return true;
   }
 
