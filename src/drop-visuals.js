@@ -18,7 +18,8 @@ export function dropView(elapsed, height, motion) {
     pitch: -.40 * reveal + scale * .24 * Math.sin(elapsed * 2.5 + .8) * turbulence,
     roll: scale * (Math.PI * 2 * ease(.35, 5.4, elapsed)
       + turbulence * (.42 * Math.sin(elapsed * 3.4) + .11 * Math.sin(elapsed * 7.9))),
-    fov: scale * (.05 + .16 * reveal + .10 * throughCloud),
+    // The view widens as he gains speed.
+    fov: scale * (.22 * ease(1420, 60, height) + .08 * throughCloud),
     turbulence: scale * turbulence,
   }
 }

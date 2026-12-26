@@ -333,14 +333,14 @@ test('the cinematic fall drifts onto its target before a hard rebound, slide, an
   const ground = 100;
   const player = new Flight({ ...raleigh, ground, altitude: ground + 1400, heading: 1.19, cinematic: true });
   assert.ok(distanceBetween(raleigh, player) >= 160);
-  assert.ok(player.groundSpeed >= 10 && player.groundSpeed <= 30);
+  assert.ok(player.groundSpeed > 1 && player.groundSpeed < 4);
 
   let frames = 0;
-  while (player.mode === 'drop' && frames * frame < 13) {
+  while (player.mode === 'drop' && frames * frame < 14) {
     player.step(frame, { forward: -1, brake: true });
     frames += 1;
   }
-  assert.ok(frames * frame < 12);
+  assert.ok(frames * frame > 11 && frames * frame < 13.5);
   assert.equal(player.mode, 'crash');
   assert.equal(player.hasLanded, true);
   assert.equal(player.altitude, ground);
@@ -405,7 +405,7 @@ test('a roof arriving during the cinematic drop arrests the fall at the loaded s
 
 test('the crash slide stops short of a wall while the vertical rebound continues', () => {
   const player = new Flight({ lat: 0, lon: 0, altitude: 1400, heading: Math.PI / 2, cinematic: true });
-  advance(player, 11.2);
+  advance(player, 12.9);
   assert.equal(player.mode, 'crash');
   const wallLongitude = player.lon + 0.000012;
   const wall = (from, to) => from.lon < wallLongitude && to.lon >= wallLongitude
@@ -424,7 +424,7 @@ test('the crash slide stops short of a wall while the vertical rebound continues
 
 test('manual recovery clears crash motion and keeps heading and suit wear', () => {
   const player = new Flight({ ...raleigh, altitude: 1400, heading: 0.25, cinematic: true });
-  advance(player, 11.2);
+  advance(player, 13.3);
   assert.equal(player.mode, 'crash');
   const savedHeading = player.heading;
   const savedWear = player.wear;
@@ -604,4 +604,15 @@ test('going limp in a dive keeps the direction of the dive', () => {
   Object.assign(player, { pitch: -1.4, steeringPitch: -1.4, forwardSpeed: 600, verticalSpeed: -590 });
   assert.ok(player.goLimp());
   assert.ok(player.forwardSpeed < 110);
+});
+
+test('the opening fall starts gently and gains speed all the way down', () => {
+  const player = new Flight({ ...raleigh, ground: 0, altitude: 1420, cinematic: true });
+  const speeds = [];
+  for (let index = 0; player.mode === 'drop' && index < 900; index += 1) {
+    if (index % 60 === 0) speeds.push(-player.verticalSpeed);
+    player.step(frame);
+  }
+  assert.ok(speeds[0] < 20 && speeds.at(-1) > 170);
+  for (let index = 1; index < speeds.length; index += 1) assert.ok(speeds[index] > speeds[index - 1] + 5);
 });
