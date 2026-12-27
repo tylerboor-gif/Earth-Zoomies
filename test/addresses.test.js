@@ -84,10 +84,31 @@ test('a new street is found from its ZIP code, and a list that is down is told f
 })
 
 test('a suburb several miles from the middle of its town is still searched', async () => {
-  const seen = new Set(), tile = async (theme, zoom, x, y) => { seen.add(`${x}/${y}`) }
+  const seen = new Set(), tile = async (theme, zoom, x, y) => { seen.add(`${x}/${y}`); return new ArrayBuffer(0) }
   await findAddress('3608 W Marble St, San Tan Valley, AZ', { census: silent, cities: [{ latitude: 33.1911, longitude: -111.528 }], tile })
   const x = Math.floor((-111.60493 + 180) / 360 * 2 ** 14), y = Math.floor((1 - Math.asinh(Math.tan(33.20299 * Math.PI / 180)) / Math.PI) / 2 * 2 ** 14)
   assert.ok(seen.has(`${x}/${y}`))
+})
+
+test('a slow or stumbling list still gives the house, and the ZIP code area shows meanwhile', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const house = only([{ number: '7', street: 'Brand New Way', postcode: '62704' }]), asked = new Map(), shown = []
+  const tile = async (...at) => {
+    await new Promise(resolve => setTimeout(resolve, 5000))
+    const key = at.join('/'), times = (asked.get(key) ?? 0) + 1
+    asked.set(key, times)
+    return times < 2 ? undefined : house(...at)
+  }
+  let result
+  findAddress('7 Brand New Way, Springfield, IL 62704', { census: silent, centre: async () => place, tile, onWait: places => shown.push(places[0].name) }).then(value => { result = value })
+  for (let step = 0; step < 400 && !result; step++) { t.mock.timers.tick(500); await new Promise(resolve => setImmediate(resolve)) }
+  assert.deepEqual(shown, ['ZIP code 62704'])
+  assert.ok(result.places[0].exact && result.places[0].name === '7 Brand New Way')
+})
+
+test('a house in a part of the list that would not load is not called missing', async () => {
+  const { places, failed } = await findAddress('7 Brand New Way, Springfield, IL 62704', { census: silent, centre: async () => place, tile: async (theme, zoom, x, y) => (x + y) % 9 ? new ArrayBuffer(0) : undefined })
+  assert.ok(places[0].closest && places[0].unsure && failed)
 })
 
 test('answers of the Census Bureau are checked before they are used', async () => {
