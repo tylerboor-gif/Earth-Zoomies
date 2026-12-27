@@ -320,7 +320,7 @@ vec3 pavementAt(vec3 base, vec2 st, float wide, float lay, int family, float ran
 // The upright face of a kerb: rubber, splashes and dirt at the foot, a paler worn edge on top.
 vec3 kerbFace(vec3 base, vec2 st, float range) {
   float along = max(fwidth(st.x), .003), close = 1.0 - smoothstep(25.0, 80.0, range);
-  vec3 stone = base * (.84 + .16 * hash(vec2(floor(st.x / 1.2), 3.0)));
+  vec3 stone = base * (.90 + .08 * hash(vec2(floor(st.x / 1.2), 3.0)));
   float end = .6 - abs(fract(st.x / 1.2) - .5) * 1.2;
   stone *= 1.0 - .55 * covered(end - .006, along) * close * roomy(along, .03);
   stone *= mix(1.0, .62 + .38 * smoothstep(-.17, .0, st.y) + .18 * (tileGrain(st * vec2(2.2, 14.0)) - .5), close);
@@ -485,7 +485,7 @@ Look streetObject(vec3 base, vec2 st, vec2 size, int flag, int family, float ran
     look.colour *= 1.0 - .22 * covered(abs(wheels - .43) - .012, aa) * near;
     look.colour = mix(look.colour, vec3(.018), covered(arch, aa));
     float seam = min(min(abs(x - size.x * .315), abs(x - size.x * .52)), abs(x - size.x * .735)) - .007;
-    look.colour *= 1.0 - .62 * covered(seam, aa) * near * step(.32, y) * step(.42, wheels);
+    look.colour *= 1.0 - .55 * covered(seam + .003, aa) * near * step(.32, y) * step(.42, wheels);
     look.colour = mix(look.colour, vec3(.035), covered(y - (high ? .36 : .27), aa) * .9);
     look.colour *= 1.0 - .30 * covered(length((vec2(min(abs(x - size.x * .475), abs(x - size.x * .69)), y - .83 - rise * .8)) * vec2(.5, 1.0)) - .035, .012) * near;
     float handle = distanceToBox(vec2(min(abs(x - size.x * .475), abs(x - size.x * .69)), y - .82 - rise * .8), vec2(.09, .013));

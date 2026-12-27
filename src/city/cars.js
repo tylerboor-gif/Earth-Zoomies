@@ -43,7 +43,9 @@ export function closeCar(mesh, spot, dir, z, model, colour, sign) {
       const u = [0, 1, 2].map(k => b[k] - a[k]), v = [0, 1, 2].map(k => e[k] - d[k])
       const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
       const p = rings[r][c], out = up ? n[2] : n[0] * (p[0] - long / 2) / long + n[1] * p[1] / wide
-      return turned(out < 0 ? n.map(value => -value) : n)
+      const size = Math.hypot(...n) * (out < 0 ? -1 : 1) || 1
+      // Lids mirror the sky, which shows every flat spot, so they lean less than their corners say.
+      return turned(n.map((value, k) => value / size + (up && k === 2 ? .9 : 0)))
     }
     const corner = (r, c, look) => {
       const key = `${r}/${c}/${look}`

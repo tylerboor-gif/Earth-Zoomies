@@ -481,7 +481,12 @@ export function layStreets(mesh, layer, place) {
   // Pavements, as wide as the space in front of the buildings.
   mesh.sink = 0
   const kerbTone = style.region === 'america' ? [168, 165, 156] : [150, 148, 144]
-  const kerb = (a, b, normal) => mesh.upClose(() => mesh.wall(a, b, [a[2] - KERB - .05, b[2] - KERB - .05], [a[2], b[2]], a[2], 1, normal, kerbTone, 0, KERB_FACE))
+  // from, to: how far along the street, so that its stones run on from one piece to the next.
+  const kerb = (a, b, normal, from, to) => mesh.upClose(() => {
+    const drop = KERB + .05, n = [normal[0], normal[1], 0], start = mesh.count
+    for (const [p, along, up] of [[a, from, -drop], [b, to, -drop], [b, to, 0], [a, from, 0]]) mesh.vertex([p[0], p[1], p[2] + up], along, up, 1, 1, kerbTone, n, 0, KERB_FACE)
+    mesh.indices.push(start, start + 1, start + 2, start, start + 2, start + 3)
+  })
   const slab = (p, u, v, size) => {
     const z = groundAt(...p) + ROAD_LIFT + KERB
     return mesh.vertex([p[0], p[1], z], u, v, size, 0, paveTone, up, PAVEMENT)
@@ -518,7 +523,7 @@ export function layStreets(mesh, layer, place) {
       // Round corners start this far back from where the kerbs would meet.
       const radius = Math.min(style.region === 'america' ? 4 : 2.6, usual, (inner[1] - inner[0]) * .3)
       corner.forEach(item => { item.radius = item.round && radius > .8 ? radius : 0 })
-      let last, previous
+      let last, lastAt, previous
       list.forEach((s, i) => {
         const end = i === 0 ? 0 : i === list.length - 1 ? 1 : -1, width = widths[i]
         const place = off => {
@@ -542,9 +547,10 @@ export function layStreets(mesh, layer, place) {
         if (last && Math.max(width, previous) > .35 && own(edge.at((s + list[i - 1]) / 2).p)) {
           mesh.indices.push(last[0], last[1], row[1], last[0], row[1], row[0])
           const n = edge.at((s + list[i - 1]) / 2).normal.map(value => -value * sign)
-          kerb(mesh.point(last[0]), mesh.point(row[0]), n)
+          kerb(mesh.point(last[0]), mesh.point(row[0]), n, lastAt, sa)
         }
         last = row
+        lastAt = sa
         previous = width
       })
       corner.forEach(({ arm, seen, radius }, end) => {
@@ -576,7 +582,7 @@ export function layStreets(mesh, layer, place) {
           mesh.indices.push(hub, last, index)
           const dx = point[0] - before[0], dy = point[1] - before[1], size = Math.hypot(dx, dy) || 1
           const out = [p[0] - centre[0], p[1] - centre[1]], sign = -dy * out[0] + dx * out[1] > 0 ? 1 : -1
-          kerb(mesh.point(last), mesh.point(index), [-dy / size * sign, dx / size * sign])
+          kerb(mesh.point(last), mesh.point(index), [-dy / size * sign, dx / size * sign], (k - 1) * 1.1, k * 1.1)
         }
         last = index
         before = point
