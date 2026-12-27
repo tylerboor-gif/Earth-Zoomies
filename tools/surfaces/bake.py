@@ -38,14 +38,14 @@ SURFACES = {
     'concrete': ('granular_concrete', 2.4, .80, .4, True),
     'slabs': ('concrete_pavement', 1.8, .78, .6, False),
     'pavers': ('pavement_06', 1.8, .80, .6, False),
-    'brick': ('red_brick', 1.4, .84, .7, False),
+    'brick': ('red_brick', 1.4, .84, .1, False),
     'stucco': ('white_stucco_02', 1.8, .88, .4, True),
-    'ashlar': ('white_sandstone_bricks', 2, .88, .6, False),
-    'rubble': ('stone_wall_04', 1.7, .86, .7, False),
+    'ashlar': ('white_sandstone_bricks', 2, .88, .25, False),
+    'rubble': ('stone_wall_04', 1.7, .86, .35, False),
     'cast': ('painted_concrete_02', 4, .72, .4, True),
     'limestone': ('rough_concrete', 1.23, .86, .4, True),
     'shingles': (None, 2, .92, 1, False),
-    'slate': ('roof_slates_02', 3, .76, .6, False),
+    'slate': ('roof_slates_02', 3, .76, .25, False),
     'clay': ('clay_roof_tiles_02', 2.5, .80, .7, False),
     'boards': ('wood_planks_grey', 1.5, .72, .5, False),
 }
@@ -79,9 +79,9 @@ def slopes(height, depth, metres):
     return normal / np.linalg.norm(normal, axis=2, keepdims=True)
 
 
-def even(colour, keep):
+def even(colour, keep, reach):
     """Take out broad blotches, which would give the repeat away."""
-    broad = np.dstack([ndi.gaussian_filter(colour[..., i], SIZE / 9, mode='wrap') for i in range(3)])
+    broad = np.dstack([ndi.gaussian_filter(colour[..., i], reach, mode='wrap') for i in range(3)])
     average = colour.mean((0, 1))
     return colour * (average / broad) ** (1 - keep), average
 
@@ -177,9 +177,12 @@ def shingles(metres):
 def bake(name):
     asset, metres, rough, keep, loose = SURFACES[name]
     colour, normal, height = read(asset) if asset else {'lawn': lawn, 'shingles': shingles}[name](metres)
-    colour, average = even(colour, keep)
+    colour, average = even(colour, keep, SIZE / (9 if loose else 16))
     ratio = np.clip(colour / average, 0, BRIGHTEST)
     ratio /= ratio.mean((0, 1))
+    if asset and not loose:
+        # A wall that bulges would shade the same band dark in every repeat.
+        height = height - ndi.gaussian_filter(height, SIZE / 16, mode='wrap') * (1 - keep)
     low, high = np.percentile(height, (1, 99))
     height = np.clip((height - low) / max(high - low, .02), 0, 1)
     OUT.mkdir(parents=True, exist_ok=True)

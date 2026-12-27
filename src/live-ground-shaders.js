@@ -150,6 +150,7 @@ void main() {
       float lush = (1.0 - soft.a) * smoothstep(-.03, .03, soft.g - soft.r * .97);
       vec3 clumps = texture(u_grainMap, v_place.xy / 4.7).rgb;
       Scan turf = skin;
+      scanRagged = true;
       if (field < .62) turf = scanned(lush + (clumps.b - .5) * .9 > .42 ? SCAN_LAWN : SCAN_STRAW, v_place.xy, east, north);
       // Blades hang over the edge of the paving.
       field += ((turf.height - .5) * .16 + (clumps.g - .5) * .10) * touch;
