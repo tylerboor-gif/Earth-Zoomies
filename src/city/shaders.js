@@ -79,7 +79,7 @@ void main() {
     v_view = max(smoothstep(.15, .75, photoView(corner)), (v_kind.x > 36 ? 0.0 : smoothstep(.40, .70, down.z / height) * smoothstep(110.0, 280.0, height)));
   }
   v_roof = vec4(0.0);
-  if (v_kind.x >= 20 && v_kind.x < 30) {
+  if (v_kind.x >= 20 && v_kind.x < 30 && (v_kind.y & 16) == 0) {
     vec2 middle = vec2(anchor.x - .5, .5 - anchor.y) * u_place;
     if (u_airReady.y > 0.0) v_roof = roofFrom(u_airFine, u_airFineFit, middle, 1.5);
     if (v_roof.a == 0.0 && u_airReady.x > 0.0) v_roof = roofFrom(u_airMid, u_airMidFit, middle, 0.0);
@@ -357,6 +357,7 @@ void main() {
   else if (kind == 38) look.colour = pavementAt(base, v_st, v_size.x, seed, v_extra.y, range);
   else if (kind == 39) look.colour = asphaltAt(base, v_place.xy, range, length(fwidth(v_place.xy)));
   else if (kind == 6) look = streetObject(base, v_st, v_size, v_kind.y, v_extra.y, range);
+  else if (kind == 36 || kind == 32) look.colour = homeDrive(base, v_st, v_size.x, seed, kind == 36, range);
   else if (kind >= 30) {
     look.colour = shadeRoad(base, v_st, v_size.x, v_size.y, float(kind - 30), range);
   } else if (kind >= 20) {
@@ -366,7 +367,7 @@ void main() {
     float far = smoothstep(90.0, 300.0, range);
     vec3 photo = v_roof.rgb;
     float known = v_roof.a * .8;
-    if (far > 0.0) {
+    if (far > 0.0 && (v_kind.y & 16) == 0) {
       vec4 air = airPhoto(v_place.xy, vec4(0.0), 0.0);
       photo = mix(photo, pow(air.rgb, vec3(1.0 / 2.2)), far * air.a);
       known = mix(known, .97, far * air.a);
@@ -438,7 +439,8 @@ void main() {
     albedo = mix(albedo, dot(albedo, vec3(.3, .59, .11)) * vec3(1.05, 1.0, .93), cold * .65 * pictured * (1.0 - v_view));
   }
   if (h_slope != vec2(0.0)) n = normalize(n + h_along * h_slope.x + h_up * h_slope.y);
-  open *= h_open;
+  // Most of the sky's light falls from above, so joints and edges stand out in the shade as well.
+  open *= h_open * (1.0 + clamp(h_slope.y * .55 + h_slope.x * .20, -.40, .40));
   float facing = max(dot(n, u_sun), 0.0);
   float reach = sunReach(v_place, n);
   // Where trim and jambs keep the sun off, the lawn and the street still send some of it back.

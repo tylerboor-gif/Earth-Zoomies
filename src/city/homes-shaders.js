@@ -41,7 +41,7 @@ vec4 laid(sampler2D map, vec2 uv, vec2 size) {
   return h_near > 0.0 ? textureGrad(map, uv / size, h_dx / size, h_dy / size) : vec4(.5, .5, .5, .8);
 }
 
-float patchy(vec2 uv, float seed) { return .93 + .09 * tileGrain(uv * .55 + seed * 40.0) + .05 * tileGrain(uv * 2.3); }
+float patchy(vec2 uv, float seed) { return .96 + .035 * tileGrain(uv * .55 + seed * 40.0) + .045 * tileGrain(uv * 2.3); }
 
 vec3 brickwork(vec3 base, vec2 uv, float seed) {
   vec4 s = laid(u_brick, uv + seed * 3.0, vec2(2.032, 1.6256));
@@ -88,7 +88,7 @@ vec3 rendered(vec3 base, vec2 uv, float seed) {
   h_slope = (s.rg * 2.0 - 1.0) * .55 * h_near;
   // Rain leaves long faint marks down a rendered wall.
   float rain = tileGrain(vec2(uv.x * 2.2 + seed * 60.0, uv.y * .22));
-  return base * mix(1.0, s.b * 2.0, .6) * (.95 + .07 * rain) * patchy(uv * .6, seed);
+  return base * mix(1.0, s.b * 2.0, .6) * (.98 + .03 * rain) * patchy(uv * .6, seed);
 }
 
 vec3 stonework(vec3 base, vec2 uv, float seed) {

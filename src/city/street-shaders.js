@@ -182,6 +182,36 @@ vec3 slabs(vec3 tone, vec2 uv, vec2 size, float shift, float joint, float vary, 
   return tone * (1.0 - .42 * covered(gap - joint, max(pixel * .6, .003)) * keep * smoothstep(0.0, .4, joint * 2.0 / max(pixel, .001) * .5 + .15));
 }
 
+// The drive or front walk of a home. Concrete is poured in slabs, asphalt is rolled in one piece.
+// Made without a picture, because the same crack in every drive of a street gives a picture away.
+vec3 homeDrive(vec3 base, vec2 st, float halfWidth, float seed, bool concrete, float range) {
+  vec2 pixel = max(fwidth(st), vec2(.003)), p = st + seed * vec2(31.0, 57.0);
+  float px = max(pixel.x, pixel.y), close = 1.0 - smoothstep(25.0, 90.0, range), fine = close * (1.0 - smoothstep(.01, .05, px));
+  float cloudy = tileGrain(p * .35) * .6 + tileGrain(p * 1.3) * .4;
+  float edge = halfWidth - abs(st.x);
+  if (!concrete) {
+    vec3 tar = base * vec3(.80, .80, .81) * (.88 + .24 * cloudy);
+    tar *= 1.0 + (gravel(p * 60.0) - .5) * .42 * fine + (gravel(p * 23.0) - .5) * .20 * close;
+    return tar * (1.0 - .30 * cracksAt(p, seed, px) * close) * (1.0 - .22 * smoothstep(.16, .0, edge) * close);
+  }
+  bool walk = halfWidth < .9;
+  vec2 size = walk ? vec2(halfWidth * 2.0, 1.2) : vec2(halfWidth, 3.0);
+  vec2 at = vec2(st.x + halfWidth, st.y), slab = floor(at / size), within_ = abs(fract(at / size) - .5) * size;
+  float luck = surfaceNoise(slab + seed * 77.0);
+  vec3 tone = vec3(.60, .585, .54) * mix(vec3(1.0), base / .63, .5) * (.93 + .12 * cloudy) * (1.0 + (luck - .5) * .09);
+  // The broom leaves fine lines across, and sand shows where the skin has worn off.
+  tone *= 1.0 + (tileGrain(vec2(p.x * 2.0, p.y * 85.0)) - .5) * .10 * fine + (gravel(p * 70.0) - .5) * .13 * fine;
+  float gap = min(size.x * .5 - within_.x, size.y * .5 - within_.y);
+  if (walk) gap = size.y * .5 - within_.y;
+  tone *= 1.0 - .45 * covered(gap - .006, max(px * .6, .003)) * min(1.0, .012 / px) * close;
+  // A smooth rim runs around each slab.
+  tone *= 1.0 + .06 * covered(gap - .06, px) * (1.0 - covered(gap - .008, px)) * fine;
+  if (luck > .86) tone *= 1.0 - .34 * cracksAt(p, luck, px) * close;
+  // Where cars stand there is a little oil.
+  if (!walk) tone *= 1.0 - .16 * smoothstep(.55, .9, tileGrain(p * vec2(.9, .5) + 5.0)) * exp(-1.4 * pow(abs(abs(st.x) - halfWidth * .5), 2.0));
+  return tone * (1.0 - .16 * smoothstep(.10, .0, edge) * close);
+}
+
 vec3 pavementAt(vec3 base, vec2 st, float wide, float lay, int family, float range) {
   int region = family & 7;
   bool smoothTop = (family & 8) != 0;

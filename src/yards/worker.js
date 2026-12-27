@@ -50,7 +50,7 @@ async function build({ photo, infrared, streets, bounds: [west, south, east, nor
     return context
   }
   const roofSheet = sheet(), roadSheet = sheet()
-  const homes = [], rings = []
+  const homes = [], rings = [], large = []
   for (const { x, y, street, survey } of maps) {
     const place = extent => point => [(((x + point.x / extent) / TILES * 360 - 180) - west) / (east - west) * width,
       (north - latOf(y + point.y / extent)) / (north - south) * height]
@@ -70,6 +70,7 @@ async function build({ photo, infrared, streets, bounds: [west, south, east, nor
         area = Math.abs(area / 2) / metre ** 2
         const id = feature.properties.id ?? String(feature.id ?? i)
         const middle = [ring.reduce((sum, p) => sum + p[0], 0) / ring.length, ring.reduce((sum, p) => sum + p[1], 0) / ring.length]
+        if (area > HOME_AREA[1]) large.push(ring)
         if (area > HOME_AREA[0] && area < HOME_AREA[1]) homes.push({ id, ring, middle })
       }
     }
@@ -101,7 +102,14 @@ async function build({ photo, infrared, streets, bounds: [west, south, east, nor
     }
   }
   const roofs = flag(roofSheet), roads = flag(roadSheet)
-  const map = yardMap({ image, infrared: single, roofs, roads, width, height, metre })
+  // Beside a school or a shop a wide paved block is a car park.
+  const homely = new Uint8Array(width * height).fill(1), around = 45 * metre
+  for (const ring of large) {
+    const xs = ring.map(([x]) => x), ys = ring.map(([, y]) => y)
+    const from = Math.max(0, Math.floor(Math.min(...xs) - around)), to = Math.min(width, Math.ceil(Math.max(...xs) + around))
+    for (let y = Math.max(0, Math.floor(Math.min(...ys) - around)); y < Math.min(height, Math.max(...ys) + around); y++) homely.fill(0, y * width + from, y * width + Math.max(from, to))
+  }
+  const map = yardMap({ image, infrared: single, roofs, roads, homely, width, height, metre })
   const drives = findDriveways({ ...map, roads, metre }, homes)
   tidyFronts({ paved: map.paved, roads, width, height, metre }, homes)
   const spot = ([px, py]) => ({ lat: north - py / height * (north - south), lon: west + px / width * (east - west) })

@@ -1,4 +1,5 @@
 import { sunShared } from './daylight.js'
+import { yardShared } from './yards/yard-shaders.js'
 import { airShared, groundVertex, shared, vertexShared, waterShared } from './real-place-shaders.js'
 
 // Any ground on Earth, seen from anywhere between the sky and the pavement. This covers most of
@@ -50,11 +51,7 @@ uniform sampler2D u_grainMap;
 uniform sampler2D u_grassMap;
 uniform sampler2D u_sandMap;
 uniform vec4 u_near;
-uniform float u_yardReady;
-uniform vec4 u_yardFit;
-uniform sampler2D u_yardSoft;
-uniform sampler2D u_yardHard;
-uniform sampler2D u_yardPaved;
+${yardShared}
 in vec3 v_place;
 in vec3 v_around;
 in vec3 v_match;
@@ -102,15 +99,6 @@ vec3 poolWater(vec3 toEye, float range, vec3 light) {
   return lit + SUN_COLOUR * pow(max(dot(bounce, u_sun), 0.0), 420.0) * 4.0 * light.r;
 }
 
-// Where the photograph lies in the shade of a tree it is nearly black, and blue. The trees here throw
-// their own shade, so the lawn under them has to be as bright as the rest of it.
-vec3 outOfShade(vec3 seen, float below, float risen) {
-  float dim = dot(seen, vec3(.3, .59, .11));
-  if (dim >= below || risen <= 0.0) return seen;
-  vec3 lawn = mix(seen * (.15 / max(dim, .012)), vec3(.150, .172, .082), .7);
-  return mix(seen, lawn, (1.0 - smoothstep(below * .2, below, dim)) * .85 * risen);
-}
-
 void main() {
   // Ground that is all in view skips this, so that the graphics card can leave hidden parts out early.
 #ifndef WHOLE
@@ -152,15 +140,14 @@ void main() {
       float concrete = clamp(wet * 2.2, 0.0, 1.0);
       vec3 growing = pow(soft.rgb, vec3(2.2)), laid = pow(hard.rgb, vec3(2.2));
       float low = 1.0 - photoView(v_place);
-      growing = outOfShade(growing, .15, low);
-      // Photographs from the sky lean to blue. Low down that turns lawns teal and driveways icy.
-      growing *= mix(vec3(1.0), vec3(1.10, 1.02, .78), low);
+      float lush = lushness(growing, soft.a);
+      growing = yardGround(growing, lush, low, touch);
+      // Photographs from the sky lean to blue, which makes driveways icy.
       laid = mix(laid, dot(laid, vec3(.3, .59, .11)) * vec3(1.05, 1.0, .91), .6 * low);
       laid = mix(laid, max(laid, vec3(.40, .38, .34)), coping);
       paved = max(paved, coping);
       if (touch > 0.0) {
         // The picture keeps its colours. Only what is too fine for it is added, light and dark in equal parts.
-        float lush = (1.0 - soft.a) * smoothstep(-.03, .03, growing.g - growing.r * .95);
         vec3 turf = texture(u_grassMap, v_place.xy / 2.3).rgb * .55 + texture(u_grassMap, v_place.yx / 5.3 + .37).rgb * .45;
         vec3 grit = texture(u_sandMap, v_place.xy / 1.7).rgb;
         // Both are 1 on average, so that they never change how bright the picture is.
@@ -170,14 +157,9 @@ void main() {
         // Seen from above, a small picture of turf laid side by side shows as a grid.
         float leaves = 1.0 - smoothstep(14.0, 60.0, range);
         growing *= mix(1.0, mix(mix(1.0, grains, leaves) * (.82 + clumps.r * .36), mix(1.0, blades, leaves) * (.86 + clumps.b * .28), lush), touch);
-        // The air between the camera and the ground washed the picture out. Close by there is none.
-        growing *= mix(vec3(1.0), mix(vec3(.91, .84, .72), vec3(.82, .85, .66), lush), touch);
         laid *= mix(vec3(1.0), vec3(.84, .81, .76), touch);
         // Pale concrete burns out to white in a photograph. Underfoot it is a light grey.
         laid /= 1.0 + max(0.0, dot(laid, vec3(.3, .59, .11)) - .26) * 1.5 * touch;
-        // No field is as yellow as a photograph of ripe grass.
-        float rich = 1.0 - min(growing.r, min(growing.g, growing.b)) / max(growing.r, max(growing.g, max(growing.b, .001)));
-        growing = mix(growing, vec3(dot(growing, vec3(.3, .59, .11))), smoothstep(.72, 1.0, rich) * .45 * touch);
         // Clover, moss and straw between the blades.
         growing *= mix(vec3(1.0), mix(vec3(1.10, 1.0, .86), vec3(.92, 1.03, .96), smoothstep(.35, .65, clumps.g)), touch * .8);
         vec3 chips = texture(u_grainMap, v_place.xy / .83).rgb;

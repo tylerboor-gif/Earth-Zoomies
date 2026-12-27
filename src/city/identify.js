@@ -116,10 +116,12 @@ const US_SIDING = palette('e6e4dc dcd7c8 c9c5b8 b9bfc2 9fb0b8 a9b29a d8c9a6 8f9a
 const BRICK = palette('8e5442 9c6048 7d4a3b a56f56 6f4438')
 const SHINGLE = palette('4a4744 5a5550 3d3f42 6a5f54 55504c 73695f')
 const TILE = palette('a0593c b06a47 94502f a8644a 8a4b34')
+// New desert suburbs have flat concrete tiles in browns and greys, with red clay here and there.
+const DESERT_TILE = palette('8c7763 9e8872 7b6a5d 86695b 927463 776f69 948270')
 const STYLES = {
   america: { walls: [[1, .72, US_SIDING], [2, 1, BRICK]], roof: [20, SHINGLE], pitch: .50, hip: .28, eave: .45, garage: .62, porch: .55, floor: 2.75 },
   south: { walls: [[2, .62, BRICK.concat(palette('b58f74 c2a184'))], [1, 1, US_SIDING]], roof: [20, SHINGLE], pitch: .48, hip: .66, eave: .5, garage: .66, porch: .5, floor: 2.9 },
-  southwest: { walls: [[3, 1, palette('d8c2a0 cdb08a e2d2b6 c9a27c dccbb0')]], roof: [21, TILE], pitch: .30, hip: .6, eave: .5, garage: .7, porch: .3, floor: 2.9 },
+  southwest: { walls: [[3, 1, palette('d3c3a8 c6b397 ddd0ba bfa88c cbbda6 b9ac99')]], roof: [21, DESERT_TILE], pitch: .30, hip: .6, eave: .5, garage: .7, porch: .3, floor: 2.9 },
   britain: { walls: [[2, .74, BRICK.concat(palette('a8765a b58a68'))], [3, 1, palette('e4dfd2 d9d2c0 cfc9bb')]], roof: [21, palette('5a4a44 6e4a3c 4c4a4c 7c4f3e')], pitch: .72, hip: .3, eave: .25, garage: .15, porch: .2, floor: 2.6 },
   europe: { walls: [[3, 1, palette('ece7da e2d6bd d9ccb4 e8dcc8 d6cfc4 e5cfa8')]], roof: [21, palette('8a4b38 9a5540 6e443a 5a4e4a 7d5142')], pitch: .84, hip: .25, eave: .5, garage: .15, porch: .12, floor: 2.8 },
   mediterranean: { walls: [[3, 1, palette('e8d8b8 dfc498 e9e2d2 d9b288 e3cda6 d6a57e')]], roof: [21, TILE], pitch: .36, hip: .55, eave: .4, garage: .1, porch: .15, floor: 3 },
