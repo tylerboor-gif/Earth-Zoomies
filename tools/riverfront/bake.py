@@ -45,6 +45,9 @@ known = ~np.isnan(ground)
 def cover(area):
     return shapely.contains_xy(area, xx, yy)
 
+def polygons(area):
+    return [g for g in getattr(area, 'geoms', [area]) if g.geom_type == 'Polygon' and g.area > .05]
+
 def strip(a, b, half):
     return LineString([a, b]).buffer(half, cap_style='flat')
 
@@ -87,21 +90,39 @@ def field(mask):
     gy, gx = np.mgrid[0:size[0], 0:size[1]] * STEP
     return np.stack([full[np.minimum(gy, H - 1), np.minimum(gx, W - 1)]])[0]
 
+# Under the edge of a street with an arcade runs the lower street, open towards the river.
+def arcade_of(x, y):
+    return next((k + 2 for k, r in enumerate(place['arcades']) if Polygon(r).contains(shapely.Point(x, y))), 1)
+
+rims = []
+for polygon in polygons(deck):
+    for ring in (polygon.exterior, *polygon.interiors):
+        for a, b in zip(ring.coords, list(ring.coords)[1:]):
+            count = max(1, round(math.dist(a, b) / 6))
+            for k in range(count):
+                m = [a[i] + (b[i] - a[i]) * k / count for i in (0, 1)]
+                n = [a[i] + (b[i] - a[i]) * (k + 1) / count for i in (0, 1)]
+                if math.dist(m, n) < .3:
+                    continue
+                x, y = (m[0] + n[0]) / 2, (m[1] + n[1]) / 2
+                if arcade_of(x, y) > 1 and quay.buffer(1.5).contains(shapely.Point(x, y)):
+                    rims.append(LineString([m, n]))
+hollow = unary_union(rims).buffer(place['lower_street'], join_style='mitre', cap_style='flat')
+hollow = hollow.buffer(14, join_style='mitre').buffer(-14, join_style='mitre').intersection(deck).intersection(near.buffer(-4)).simplify(.4)
+hollow = unary_union([g for g in polygons(hollow) if g.area > 150])
+
 spanning = cover(span)
-levels = [field(known & cover(quay) & (ground < place['upper'] + 4)), field(known & (ground > place['upper']) & (cover(top) | spanning))]
+levels = [field(known & cover(quay) & (ground < np.where(cover(unary_union([Polygon(r) for r in place['slopes']])), place['upper'] + 4, place['level']))), field(known & (ground > place['upper']) & (cover(top) | spanning))]
 def at(level, x, y):
-    grid = levels[level]
+    grid = levels[int(level)]
     fx, fy = np.clip((np.asarray(x) - X0) / STEP, 0, grid.shape[1] - 1.001), np.clip((np.asarray(y) - Y0) / STEP, 0, grid.shape[0] - 1.001)
     i, j = fx.astype(int), fy.astype(int)
     u, v = fx - i, fy - j
     return (grid[j, i] * (1 - u) + grid[j, i + 1] * u) * (1 - v) + (grid[j + 1, i] * (1 - u) + grid[j + 1, i + 1] * u) * v
 
-def polygons(area):
-    return [g for g in getattr(area, 'geoms', [area]) if g.geom_type == 'Polygon' and g.area > .05]
-
 CELL = 9
 surface = []
-for level, area in ((0, quay), (1, deck), (2, span)):
+for level, area in ((0, quay), (1, deck), (2, span), (3, hollow)):
     x0, y0, x1, y1 = area.bounds
     shapely.prepare(area)
     for i in range(int((x0 - X0) // CELL), int((x1 - X0) // CELL) + 1):
@@ -110,7 +131,7 @@ for level, area in ((0, quay), (1, deck), (2, span)):
                 rings = [np.array(r.coords)[:-1] for r in (piece.exterior, *piece.interiors)]
                 points = np.concatenate(rings)
                 index = earcut.triangulate_float64(points, np.cumsum([len(r) for r in rings]).astype(np.uint32))
-                heights = at(min(level, 1), points[:, 0], points[:, 1])
+                heights = at(level in (1, 2), points[:, 0], points[:, 1])
                 for t in index.reshape(-1, 3):
                     a, b, d = points[t]
                     if (b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0]) < 0:
@@ -149,31 +170,46 @@ def edges(area, level):
                     lows = [WATER - 1.6] * 2 if below == 'water' else [float(at(0, *point)) - .3 for point in (m, n)]
                     if min(highs) - max(lows) < .5:
                         continue
-                    style = 0 if level == 0 else next((k + 2 for k, r in enumerate(place['arcades']) if Polygon(r).contains(out)), 1)
+                    style = 0 if level == 0 else arcade_of(out.x, out.y) if hollow.buffer(1).contains(shapely.Point((m + n) / 2)) else 1
                     walls.append([style, 0 if below == 'water' else 1, *m, *n, *highs, *lows])
 edges(quay, 0)
 edges(deck, 1)
+# The wall behind the lower street.
+for polygon in polygons(hollow):
+    for ring in (polygon.exterior, *polygon.interiors):
+        for a, b in zip(ring.coords, list(ring.coords)[1:]):
+            if math.dist(a, b) < .3 or not deck.buffer(-1).contains(LineString([a, b]).centroid):
+                continue
+            middle = LineString([a, b]).centroid
+            side = np.array([b[1] - a[1], a[0] - b[0]]) / math.dist(a, b)
+            if not hollow.contains(shapely.Point(middle.x + side[0] * .5, middle.y + side[1] * .5)):
+                a, b = b, a
+            walls.append([9, 1, *a, *b, *[float(at(1, *p)) - .8 for p in (a, b)], *[float(at(0, *p)) - .3 for p in (a, b)]])
 
 mask = np.zeros((H, W), np.uint8)
 mask[cover(near)] = 1
 mask[cover(deck)] = 2
+mask[cover(hollow)] = 5
 mask[cover(span)] = 3
 mask[wet & (mask != 3)] = 4
+# The lie of the land around, for the ground beyond the riverfront.
+index = nd.distance_transform_edt(~known | wet, return_distances=False, return_indices=True)
+land_ = nd.gaussian_filter(nd.median_filter(ground[tuple(index)][::2, ::2], 9), 2.5)[::4, ::4]
 line = lambda b: {**b, 'heights': [round(float(at(1, b['a'][0] + (b['b'][0] - b['a'][0]) * t, b['a'][1] + (b['b'][1] - b['a'][1]) * t)), 2) for t in np.linspace(0, 1, 9)]}
 runs, flatmask = [], mask.ravel()
 change = np.flatnonzero(np.diff(flatmask)) + 1
 starts = np.r_[0, change]
 lengths = np.diff(np.r_[starts, len(flatmask)])
 runs = np.stack([flatmask[starts].astype(int), lengths], 1).ravel().tolist()
-result = dict(name=name, origin=[LAT, LON], area=[X0, Y0, W, H], water=WATER, step=STEP, columns=levels[0].shape[1],
+result = dict(name=name, origin=[LAT, LON], area=[X0, Y0, W, H], water=WATER, course=place['course'], step=STEP, columns=levels[0].shape[1],
   low=[round(float(v) * 100 - 17000) for v in levels[0].ravel()], high=[round(float(v) * 100 - 17000) for v in levels[1].ravel()],
-  mask=runs, surface=[[round(v, 2) for v in t] for t in surface], walls=[[round(float(v), 2) for v in w] for w in walls],
+  mask=runs, landStep=8, landColumns=land_.shape[1], land=[round(float(v) * 100 - 17000) for v in land_.ravel()], surface=[[round(v, 2) for v in t] for t in surface], walls=[[round(float(v), 2) for v in w] for w in walls],
   bridges={k: line(b) for k, b in place['bridges'].items()})
 with open(f'{out}/{name}.json', 'w') as file:
     json.dump(result, file, separators=(',', ':'))
 print(len(surface), 'triangles', len(walls), 'walls')
 if len(sys.argv) == 5:
     from PIL import Image
-    colours = np.array([[40, 40, 40], [150, 170, 110], [200, 180, 140], [190, 80, 60], [40, 90, 150]], np.uint8)
+    colours = np.array([[40, 40, 40], [150, 170, 110], [200, 180, 140], [190, 80, 60], [40, 90, 150], [230, 210, 90]], np.uint8)
     picture = colours[mask]
     Image.fromarray(picture[::-1]).save('/tmp/riverfront.png')

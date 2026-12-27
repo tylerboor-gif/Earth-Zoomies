@@ -14,6 +14,7 @@ import { buildElevated, readTracks, takeStations } from './elevated.js'
 import { mainAngle, pitchedRoof } from './roofs.js'
 import { furnish, layStreets, streetStyle } from './street-life.js'
 import { packPatch } from './patches.js'
+import { BRIDGE } from '../riverfront/front.js'
 import { missingHomes, readDoors } from './new-homes.js'
 import { wallOfDrive } from '../yards/driveways.js'
 
@@ -340,6 +341,18 @@ class Mesh {
     this.indices = this.plain
     plain()
     this.indices = before
+  }
+
+  /** Pieces of road that run up a wall between two levels, which no road does. */
+  dropCliffs() {
+    const { floats, bytes } = this, size = STRIDE / 4
+    this.coarse = this.indices = this.coarse.filter((_, i, all) => {
+      const three = [0, 1, 2].map(k => all[i - i % 3 + k])
+      if (bytes[three[0] * STRIDE + 36] < 30) return true
+      const [a, b, c] = three.map(index => index * size), u = [0, 1, 2].map(k => floats[b + k] - floats[a + k]), v = [0, 1, 2].map(k => floats[c + k] - floats[a + k])
+      const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+      return Math.abs(n[2]) > .93 * Math.hypot(...n) || Math.max(Math.abs(u[2]), Math.abs(v[2])) < .5
+    })
   }
 
   point(index) {
@@ -1030,7 +1043,7 @@ function driveway(mesh, start, normal, nearRoad, groundAt, width, building, sill
 }
 
 /** Paths, tracks and steps. The streets themselves are laid by street-life.js. */
-function addStreets(layer, mesh, groundAt, toMetres, crowded, american, laid, stations) {
+function addStreets(layer, mesh, groundAt, toMetres, crowded, american, laid, stations, carried) {
   mesh.anchor = [0, 0]
   mesh.seed = .5
   mesh.sink = 0
@@ -1041,13 +1054,13 @@ function addStreets(layer, mesh, groundAt, toMetres, crowded, american, laid, st
     const width = walking ? FOOTPATH_WIDTHS[tags.subclass] : ROAD_WIDTHS[tags.class]
     if (feature.type !== 2 || !Number.isFinite(width) || tags.brunnel === 'tunnel' || tags.indoor || tags.layer < 0) continue
     if (!walking && tags.class !== 'track' && !['dirt', 'gravel', 'ground', 'unpaved', 'grass'].includes(tags.surface)) continue
-    const raised = tags.brunnel === 'bridge'
-    const lift = raised ? clamp(Number(tags.layer) * 4.2 || 4.2, 3.6, 14) : .12 + width * .004
+    const bridge = tags.brunnel === 'bridge'
     const dirt = tags.class === 'track' || ['dirt', 'gravel', 'ground', 'unpaved', 'grass'].includes(tags.surface)
     const role = dirt ? 3 : walking ? 4 : width < 8 ? 2 : american && !tags.oneway ? 1 : 5
-    const shoulder = crowded && !raised && !dirt && width >= 6 && !['motorway', 'trunk'].includes(tags.class) ? Math.min(2.2, .65 + width * .105) : 0
+    const shoulder = crowded && !bridge && !dirt && width >= 6 && !['motorway', 'trunk'].includes(tags.class) ? Math.min(2.2, .65 + width * .105) : 0
     const colour = dirt ? [122, 106, 85] : walking ? [150, 146, 136] : [84, 86, 88]
     for (const line of feature.loadGeometry()) {
+      const raised = bridge && !(carried && line.filter(({ x, y }) => carried(...toMetres(x * EXTENT / layer.extent, y * EXTENT / layer.extent))).length * 2 > line.length)
       // The footbridges of a railway above the street are part of its platforms.
       if (walking && raised && line.some(({ x, y }) => {
         const [east, up] = toMetres(x * EXTENT / layer.extent, y * EXTENT / layer.extent)
@@ -1056,7 +1069,7 @@ function addStreets(layer, mesh, groundAt, toMetres, crowded, american, laid, st
           return Math.abs(dx * dir[0] + dy * dir[1]) < long + 12 && Math.abs(dir[0] * dy - dir[1] * dx) < 14
         })
       })) continue
-      street(mesh, line.map(({ x, y }) => ({ x: x * EXTENT / layer.extent, y: y * EXTENT / layer.extent })), { width, shoulder, lift, raised, colour, role }, groundAt, toMetres, walking && !raised ? laid : undefined)
+      street(mesh, line.map(({ x, y }) => ({ x: x * EXTENT / layer.extent, y: y * EXTENT / layer.extent })), { width, shoulder, lift: raised ? clamp(Number(tags.layer) * 4.2 || 4.2, 3.6, 14) : .12 + width * .004, raised, colour, role }, groundAt, toMetres, walking && !raised ? laid : undefined, carried)
     }
   }
 }
@@ -1074,7 +1087,7 @@ function clearRuns(a, b, distance, onRoad) {
   return runs
 }
 
-function street(mesh, line, { width, shoulder, lift, raised, colour, role }, groundAt, toMetres, laid) {
+function street(mesh, line, { width, shoulder, lift, raised, colour, role }, groundAt, toMetres, laid, carried) {
   const half = width / 2 + shoulder
   const points = line.map(({ x, y }) => toMetres(x, y))
   const normals = points.slice(1).map((b, i) => {
@@ -1104,6 +1117,8 @@ function street(mesh, line, { width, shoulder, lift, raised, colour, role }, gro
         const x = point[0] + n.x * half * side, y = point[1] + n.y * half * side
         return [x, y, level(x, y, s)]
       }
+      // Riverfronts bring their own paving.
+      if (role === 4 && carried?.(...mix2(p, q, .5))) continue
       // Maps also trace climbing routes and stairs up cliffs.
       if (role === 4 && Math.abs(groundAt(...p) - groundAt(...q)) > distance * (t1 - t0) * .6) continue
       const corners = [edge(p, n0, 1, s0), edge(p, n0, -1, s0), edge(q, n1, -1, s1), edge(q, n1, 1, s1)]
@@ -1139,7 +1154,7 @@ function signSpots(buildings) {
  *   surveys: { id in suburbBuildings: { eave, ridge, shape, turn, wings } }, see fitRoof() in lidar/fit.js.
  *   yards: { id of the footprint on the map: { lat, lon, width } }, the spot where its real drive meets it.
  */
-export function composeTile({ x, y, streets, buildings, places, addresses, grid, gridSize, maximum, ground = true, refinements }) {
+export function composeTile({ x, y, streets, buildings, places, addresses, grid, gridSize, maximum, ground = true, refinements, front }) {
   const open = data => data?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(data))).layers : undefined
   const street = open(streets) ?? {}, survey = open(buildings), spots = open(places)
   const latOf = v => Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + v) / TILES))) * 180 / Math.PI
@@ -1158,7 +1173,11 @@ export function composeTile({ x, y, streets, buildings, places, addresses, grid,
     const top = grid[i] + (grid[i + 1] - grid[i]) * tx, bottom = grid[i + gridSize] + (grid[i + gridSize + 1] - grid[i + gridSize]) * tx
     return top + (bottom - top) * ty
   }
-  const groundAt = (east, up) => groundUv(east / wide + .5, (north - up) / deep)
+  // Beside a river with walls, streets and bridges have heights that no elevation map knows.
+  const onFront = front && ((east, up) => front.local(lat + up / metres.north, lon + east / metres.east))
+  const groundAt = (east, up) => (front && front.surface(...onFront(east, up))) ?? groundUv(east / wide + .5, (north - up) / deep)
+  const carried = front && ((east, up) => front.kind(...onFront(east, up)) > 0)
+  const overWater = front && ((east, up) => front.kind(...onFront(east, up)) === BRIDGE)
 
   const tile = { x, y, extent: EXTENT }
   const { whole, parts } = readBuildings(street, survey, maximum, toMetres)
@@ -1184,6 +1203,15 @@ export function composeTile({ x, y, streets, buildings, places, addresses, grid,
   const solid = [], spotted = signSpots(whole)
   const town = { roadNear, near: spotted.near, city: cityAt(lat, lon) }
   for (const building of whole) {
+    // Its own shape is drawn with the riverfront. Here it only stays solid.
+    const replaced = front?.replaces(...onFront(...building.centre), building.area)
+    if (replaced) {
+      building.base = building.floor = groundAt(...building.centre)
+      building.roof = building.base + (replaced.roof ?? building.height)
+      building.rings = replaced.solid === false ? [] : building.rings
+      if (building.rings.length) solid.push(building)
+      continue
+    }
     const drive = refinements?.yards?.[building.id]
     if (drive) building.drive = { width: drive.width, point: [(drive.lon - lon) * metres.east, (drive.lat - lat) * metres.north] }
     if (/eiffel/i.test(building.name ?? '') && Math.abs(lat - 48.858) < .03 && Math.abs(lon - 2.294) < .03) {
@@ -1213,7 +1241,9 @@ export function composeTile({ x, y, streets, buildings, places, addresses, grid,
           seed: building.seed, height: piece.height ?? building.height, area: piece.area })
         if (piece.height <= piece.bottom) continue
         if (piece.bottom <= 1) piece.fronts = building.fronts ??= []
-        raise(mesh, piece, groundAt, roadNear, toUnits, town)
+        const [ring] = piece.metres, drawn = front?.replaces(...onFront(...[0, 1].map(k => (Math.min(...ring.map(p => p[k])) + Math.max(...ring.map(p => p[k]))) / 2)), piece.area, piece.height)
+        if (drawn) Object.assign(piece, { floor: lowest, roof: lowest + piece.height })
+        else raise(mesh, piece, groundAt, roadNear, toUnits, town)
         solid.push(piece)
         if (piece.bottom <= 1) building.floor = piece.floor
         building.roof = Math.max(building.roof ?? -Infinity, piece.roof)
@@ -1239,14 +1269,16 @@ export function composeTile({ x, y, streets, buildings, places, addresses, grid,
     region: { eastern: lon > 100 && lon < 146 && lat > 18 && lat < 46, british: styleAt(lat, lon) === 'britain' } })
   const american = lon > -135 && lon < -54 && lat > 14 && lat < 70
   const crowded = whole.length > 190, paving = streetStyle(lat, lon, styleAt(lat, lon))
-  const laid = layStreets(mesh, street.transportation, { groundAt, toMetres, extent: EXTENT, wide, buildings: solid, crowded, style: paving })
-  addStreets(street.transportation, mesh, groundAt, toMetres, crowded, american, laid, stations)
-  const things = tracks.length ? buildElevated(mesh, tracks, stations, { groundAt, own: laid.own, steel: american,
+  const laid = layStreets(mesh, street.transportation, { groundAt, toMetres, extent: EXTENT, wide, buildings: solid, crowded, style: paving, carried, overWater })
+  addStreets(street.transportation, mesh, groundAt, toMetres, crowded, american, laid, stations, carried)
+  const things = tracks.length ? buildElevated(mesh, tracks, stations, { groundAt: carried ? (east, up) => carried(east, up) ? front.street(...onFront(east, up)) : groundAt(east, up) : groundAt, own: laid.own, steel: american,
     blocked(east, up) {
       const { x: px, y: py } = toUnits(east, up)
       return spotted.near(east, up).some(building => !(building.bottom > 3) && contains(building, px, py))
     } }) : []
   if (crowded) things.push(...furnish(mesh, laid, street.poi, { groundAt, toMetres, extent: EXTENT, style: paving }).solids)
+
+  if (front) mesh.dropCliffs()
 
   const suburbBuildings = solid.map(({ key, parent, hasParts, survey, rings, bounds, x: bx, y: by, seed, height, bottom, floor, roof, gable, kind, area }, i) =>
     ({ id: parent || hasParts ? undefined : key, measured: Boolean(survey), rings, bounds, x: bx, y: by, seed, height, bottom, floor, roof, gable, kind, area, color: BUILDING_COLORS[i % BUILDING_COLORS.length] }))

@@ -12,6 +12,7 @@ import { mappedTrees } from '../plants/mapped-trees.js'
 import { toneSatellite } from '../satellite.js'
 import { findCrowns } from '../plants/photo-crowns.js'
 import { gatherSites, plantTrees, streetRows } from '../plants/planting.js'
+import { loadFront } from '../riverfront/front.js'
 import { SPECIES, heightOf, kindOf } from '../plants/species.js'
 import { ROAD_RADIUS, makeRoadClearance } from '../vegetation-sites.js'
 
@@ -431,6 +432,21 @@ function finish(place, heights, plants, relief, light, cover, colour, aerial) {
   }
 }
 
+/** Behind river walls the real streets bring their own ground. What lies under them must stay out of sight. */
+function lowerBanks(front, place, heights, cover) {
+  const [x0, y0, wide, high] = front.area
+  const across = (place.east - place.west) * front.metres.east, down = (place.north - place.south) * front.metres.north
+  const west = (place.west - front.lon) * front.metres.east, north = (place.north - front.lat) * front.metres.north
+  const each = (size, visit) => {
+    const row = y => clamp(Math.round((north - y) / down * size), 0, size), column = x => clamp(Math.round((x - west) / across * size), 0, size)
+    for (let j = row(y0 + high); j < row(y0); j++) for (let i = column(x0); i < column(x0 + wide); i++) visit(j * size + i, west + (i + .5) / size * across, north - (j + .5) / size * down)
+  }
+  each(CELLS, (at, x, y) => { heights[at] = front.terrain(x, y, heights[at]) })
+  each(COVER, (at, x, y) => {
+    if (front.wet(x, y)) cover.set([255, 0, 0], at * 4)
+  })
+}
+
 async function build({ place, spot, urls, budget }) {
   const middle = { zoom: DETAIL_ZOOM, tiles: [] }
   const n = 2 ** DETAIL_ZOOM
@@ -443,6 +459,8 @@ async function build({ place, spot, urls, budget }) {
     loadMaps(place, urls.maps, MAP_ZOOM), loadMaps(place, urls.maps, DETAIL_ZOOM, middle.tiles),
   ])
   const { cover, kinds, roofs } = drawMaps(place, maps, detail)
+  const front = await loadFront(urls.front)
+  if (front) lowerBanks(front, place, heights, cover)
   const coverAt = (u, v) => (Math.min(COVER - 1, Math.floor(v * COVER)) * COVER + Math.min(COVER - 1, Math.floor(u * COVER))) * 4
 
   const calm = new Float32Array(CELLS * CELLS)
