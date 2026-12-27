@@ -12,7 +12,7 @@ const FAR_CELL = 1024
 const HEADROOM = 45
 // Metres the camera may move before the trees around it are gathered again.
 const STRIDE = 3
-const LOCATIONS = { corner: 0, slant: 1, look: 2, tree: 3, stand: 4 }
+const LOCATIONS = { corner: 0, slant: 1, look: 2, tree: 3, stand: 4, up: 5, side: 6 }
 // A tree near by is sent as the four numbers of its packed form and the height of the ground it stands on.
 const NEAR_STRIDE = 12
 
@@ -125,8 +125,8 @@ class NearList {
       const mesh = this.layer.models.kinds[this.kind][this.detail]
       const { BYTE, SHORT, UNSIGNED_SHORT } = ComponentDatatype
       const corner = (index, componentsPerAttribute, componentDatatype, offsetInBytes) => ({ index, vertexBuffer: mesh.vertices, componentsPerAttribute, componentDatatype,
-        normalize: true, offsetInBytes, strideInBytes: 16 })
-      this.array = new VertexArray({ context, indexBuffer: mesh.indices, attributes: [corner(0, 4, SHORT, 0), corner(1, 4, BYTE, 8), corner(2, 2, UNSIGNED_SHORT, 12),
+        normalize: true, offsetInBytes, strideInBytes: 24 })
+      this.array = new VertexArray({ context, indexBuffer: mesh.indices, attributes: [corner(0, 4, SHORT, 0), corner(1, 4, BYTE, 8), corner(2, 2, UNSIGNED_SHORT, 12), corner(5, 3, BYTE, 16), corner(6, 3, BYTE, 20),
         { index: 3, vertexBuffer: this.buffer, componentsPerAttribute: 4, componentDatatype: UNSIGNED_SHORT, offsetInBytes: 0, strideInBytes: NEAR_STRIDE, instanceDivisor: 1 },
         { index: 4, vertexBuffer: this.buffer, componentsPerAttribute: 1, componentDatatype: ComponentDatatype.FLOAT, offsetInBytes: 8, strideInBytes: NEAR_STRIDE, instanceDivisor: 1 }] })
       const { layer } = this
