@@ -83,7 +83,7 @@ void main() {
     v_view = max(smoothstep(.15, .75, photoView(corner)), (v_kind.x > 36 ? 0.0 : smoothstep(.40, .70, down.z / height) * smoothstep(110.0, 280.0, height)));
   }
   v_roof = vec4(0.0);
-  if (v_kind.x >= 20 && v_kind.x < 30) {
+  if (v_kind.x >= 20 && v_kind.x < 30 && (v_kind.y & 16) == 0) {
     vec2 middle = vec2(anchor.x - .5, .5 - anchor.y) * u_place;
     if (u_airReady.y > 0.0) v_roof = roofFrom(u_airFine, u_airFineFit, middle, 1.5);
     if (v_roof.a == 0.0 && u_airReady.x > 0.0) v_roof = roofFrom(u_airMid, u_airMidFit, middle, 0.0);
@@ -353,6 +353,7 @@ void main() {
   int kind = v_kind.x, flag = v_kind.y & 15;
   h_slope = vec2(0.0);
   h_sun = h_open = 1.0;
+  h_skin = Scan(vec3(1.0), vec2(0.0), .5, .85, 0.0);
   if (kind < 30 && kind != 19 && kind != 7) homeFrame(n, toEye, range);
   if (kind == 6) n = bodyCurve(normalize(v_body), v_st, v_size, v_kind.y, v_extra.y);
   float aa = clamp(length(fwidth(v_st)) * .6, .006, .5);
@@ -367,6 +368,7 @@ void main() {
   else if (kind == 38) look.colour = pavementAt(base, v_st, v_size.x, seed, v_extra.y, range);
   else if (kind == 39) look.colour = asphaltAt(base, v_spot);
   else if (kind == 6) look = streetObject(base, v_st, v_size, v_kind.y, v_extra.y, range);
+  else if (kind == 36 || kind == 32) look.colour = homeDrive(base, v_st, v_size.x, seed, kind == 36, range);
   else if (kind >= 30) {
     look.colour = shadeRoad(base, v_st, v_size.x, v_size.y, float(kind - 30), range);
   } else if (kind >= 20) {
@@ -376,7 +378,7 @@ void main() {
     float far = smoothstep(90.0, 300.0, range);
     vec3 photo = v_roof.rgb;
     float known = v_roof.a * .8;
-    if (far > 0.0) {
+    if (far > 0.0 && (v_kind.y & 16) == 0) {
       vec4 air = airPhoto(v_place.xy, vec4(0.0), 0.0);
       photo = mix(photo, pow(air.rgb, vec3(1.0 / 2.2)), far * air.a);
       known = mix(known, .97, far * air.a);
@@ -390,7 +392,7 @@ void main() {
     // Shingles are quiet greys and browns. A stronger colour comes from the trees beside them.
     if (kind == 20) photo = mix(vec3(dot(photo, vec3(.3, .59, .11))) * vec3(1.04, 1.0, .95), photo, mix(.45, 1.0, far));
     else if (kind == 21 && base.r - base.b > .30) photo = mix(base * (.4 + .9 * dot(photo, vec3(.3, .59, .11))) , photo, mix(.4, 1.0, far));
-    photo = max(photo * mix(.80, 1.0, far), base * .35);
+    photo = max(photo * mix(.70, 1.0, far), base * .35);
     vec3 roof = mix(base, photo, known);
     // From below, the boards under the eaves.
     if (dot(n, toEye) < 0.0) {
@@ -398,7 +400,7 @@ void main() {
       roof = soffit(uv, seed, aa);
     } else if (kind == 20) roof = shingles(roof, uv, seed);
     // Barrels are red clay. Brown and grey tiles are flat.
-    else if (kind == 21) roof = base.r - base.b > .30 ? clayTiles(roof, uv, aa) : plainTiles(roof, uv, seed);
+    else if (kind == 21) roof = base.r - base.b > .30 ? clayTiles(roof, uv, seed) : plainTiles(roof, uv, seed);
     else if (kind == 22) {
       roof = seams(roof, uv, aa);
       look.gloss = .10;
@@ -406,7 +408,8 @@ void main() {
       roof = mix(vec3(.55, .68, .66), vec3(.86), covered(min(abs(fract(uv.x / 1.0) - .5), abs(fract(uv.y / 1.4) - .5)) - .03, aa));
       look.gloss = .6;
     } else {
-      roof = surface(roof, uv / 3.0, 2.0, range, .65);
+      // Flat roofs lie under felt and loose gravel.
+      roof *= worn(SCAN_GRAVEL, uv, .8, .4);
       roof *= .86 + .2 * tileGrain(uv * .22) + .08 * tileGrain(uv * 1.7);
     }
     look.colour = roof;
@@ -440,7 +443,9 @@ void main() {
     // Daylight fades under the eaves and close to the ground.
     open = mix(.62, 1.0, smoothstep(0.0, 2.6, v_st.y)) * mix(.80, 1.0, smoothstep(0.0, .9, abs(v_size.y - v_st.y)));
   }
-  vec3 albedo = linear(look.colour) * (kind < 20 ? .80 : .88) * s_scan.tint;
+  // White boards and shingles in the sun are no whiter than concrete.
+  bool home = kind <= 5 || kind == 12;
+  vec3 albedo = linear(look.colour) * (home ? .72 : kind < 20 ? .80 : kind < 30 ? mix(.76, .88, pictured) : .88) * s_scan.tint;
   // The photograph has the sun in it already. Lit again, roofs would jump to near white on the way down.
   albedo *= mix(vec3(1.0), 1.27 / (SUN_COLOUR * max(u_sun.z, .2) + SKY_COLOUR), pictured);
   // Roofs in a tower's shade are photographed blue. Low down they get their shade here instead.
@@ -451,12 +456,15 @@ void main() {
   vec3 level = n;
   if (kind >= 30) n = normalize(n + vec3(s_scan.slope - s_lean, 0.0));
   if (h_slope != vec2(0.0)) n = normalize(n + h_along * h_slope.x + h_up * h_slope.y);
-  open *= h_open;
+  // Most of the sky's light falls from above, so joints and edges stand out in the shade as well.
+  open *= h_open * (1.0 + clamp(h_slope.y * .55 + h_slope.x * .20, -.40, .40) * (1.0 - h_skin.clear));
   float facing = max(dot(n, u_sun), 0.0);
   float reach = sunReach(v_place, n);
   // Where trim and jambs keep the sun off, the lawn and the street still send some of it back.
-  vec3 lit = albedo * (SUN_COLOUR * facing * reach * mix(.20, 1.0, h_sun) + skyLight(n, open) * 1.15);
-  if (kind >= 30) lit = scanLight(albedo, n, level, s_scan, toEye / range, reach, open * 1.15);
+  float sunny = reach * mix(.20, 1.0, h_sun);
+  vec3 lit = kind >= 30 ? scanLight(albedo, n, level, s_scan, toEye / range, reach, open * 1.15)
+    : h_skin.clear > 0.0 ? scanLight(albedo, n, level, h_skin, toEye / range, sunny, open * 1.15)
+    : albedo * (SUN_COLOUR * facing * sunny + skyLight(n, open) * 1.15);
   if (kind == 19) lit = cityFront(mix(vec3(dot(base, vec3(.3, .59, .11))), base, .84), v_st, seed, v_extra.y & 15, v_extra.y < 16 ? 0.0 : 2.4 + .3 * float(v_extra.y >> 4), v_kind.y, n, toEye, range, reach);
   // Worn asphalt and concrete shine towards a low sun, more the flatter one looks along them.
   if (kind >= 20 && kind < 30 && n.z > .9 && reach > .01) {
@@ -469,7 +477,6 @@ void main() {
     vec3 bounce = reflect(ray, n);
     float mirror = .05 + .95 * pow(1.0 - max(dot(n, -ray), 0.0), 5.0);
     vec3 sky = skyAt(bounce, u_sun);
-    bool home = kind <= 5 || kind == 12;
     // Homes look out on trees and other homes, not on an empty horizon.
     float line = home ? skyline(bounce) : 0.0;
     sky = mix(home ? vec3(.15, .17, .12) : vec3(.12, .12, .11), sky, smoothstep(line - .08 + line * .5, line + .05, bounce.z));

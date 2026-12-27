@@ -12,8 +12,6 @@ import { cityShaders } from './shaders.js'
 const EARTH_RADIUS = 6371000
 // Beyond this many metres a tile is drawn whole, since most of it is in view.
 const WHOLE_BEYOND = 900
-// Repeating materials of homes, from world/homes.
-export const HOME_MATERIALS = ['brick', 'shingle', 'stone', 'stucco']
 // How far awnings, lamps, signs, parked cars and the small parts of homes are drawn, in metres.
 const FINE_REACH = 260
 // Within this share of that distance cars are drawn with every curve.
@@ -65,8 +63,6 @@ export class StreetLayer {
     this.photoRegions = Array.from({ length: 3 }, () => Array.from({ length: 4 }, () => new Cartesian4()))
     // A prepared place paints its own roads on its surveyed ground.
     this.paved = new Cartesian4()
-    this.materials = {}
-    this.materialImages = {}
     this.fineReach = FINE_REACH
     // 0 leaves out the rooms behind the windows and the clouds in the glass.
     this.detail = 1
@@ -129,7 +125,6 @@ export class StreetLayer {
       u_detail: () => this.detail, u_time: () => this.daylight.time, u_live: () => 1, u_hole: () => nothing,
       u_ground: () => draw.ground, ...this.daylight.uniforms(context),
       u_surfaces: () => this.surfaces ?? context.defaultTexture,
-      ...Object.fromEntries(HOME_MATERIALS.map(name => [`u_${name}`, () => this.materials[name] ?? this.blank])),
       u_signs: () => draw.signs ?? context.defaultTexture,
       u_paved: () => this.paved, u_photoA: () => this.photoRegions[0], u_photoB: () => this.photoRegions[1], u_photoC: () => this.photoRegions[2],
       ...this.photos.uniforms(context, lat, lon, degree.east, degree.north),
@@ -160,14 +155,6 @@ export class StreetLayer {
     if (this.surfaceImage) {
       this.surfaces = picture(context, this.surfaceImage)
       this.surfaceImage = undefined
-    }
-    // Until its photograph arrives, a material is flat and of one tone.
-    this.blank ??= new Texture({ context, source: { width: 1, height: 1, arrayBufferView: new Uint8Array([128, 128, 128, 255]) } })
-    // One a frame, because each needs its smaller copies made.
-    const [name] = Object.keys(this.materialImages)
-    if (name) {
-      this.materials[name] = picture(context, this.materialImages[name], true)
-      delete this.materialImages[name]
     }
     let uploads = 0
     const parts = this.parts ??= []
@@ -234,8 +221,6 @@ export class StreetLayer {
     for (const tile of this.tiles) this.release(tile)
     this.tiles.clear()
     this.surfaces?.destroy()
-    this.blank?.destroy()
-    for (const material of Object.values(this.materials)) material.destroy()
     this.program?.destroy()
   }
 }

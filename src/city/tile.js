@@ -316,7 +316,8 @@ class Mesh {
     bytes[b + 3] = Math.floor(this.seed * 255)
     for (let i = 0; i < 3; i++) bytes[b + 4 + i] = Math.round(normal[i] * 127) + 128
     bytes[b + 8] = kind
-    bytes[b + 9] = flag
+    // A home newer than the photograph has no picture of its roof.
+    bytes[b + 9] = this.unseen && kind >= 20 && kind < 30 ? flag | 16 : flag
     bytes[b + 10] = this.sink
     bytes[b + 11] = this.family
     bytes[b + 12] = this.anchor[0] & 255
@@ -736,7 +737,8 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   const urban = isUrban(building) ? urbanLook(building, town.city) : undefined
   const colour = urban?.colour ?? building.paint ?? look.colour
   const roofColour = building.cap ?? look.roofColour
-  mesh.anchor = [Math.round(clamp(building.x / EXTENT, 0, 1) * 65535), Math.round(clamp(building.y / EXTENT, 0, 1) * 65535)]
+  mesh.seed = seed
+  mesh.unseen = Boolean(building.unseen)
   mesh.seed = seed
   let lowest = Infinity, highest = -Infinity
   for (const point of ring) {
@@ -1018,7 +1020,7 @@ function driveway(mesh, start, normal, nearRoad, groundAt, width, building, sill
   const bend = [start[0] + normal[0] * length * .45, start[1] + normal[1] * length * .45]
   const steps = Math.max(5, Math.ceil(length / 3))
   const point = t => mix2(mix2(start, bend, t), mix2(bend, end, t), t)
-  const colour = dirt || length > 70 ? [134, 118, 96] : building.seed * 29 % 1 < .5 ? [168, 164, 154] : [92, 92, 92]
+  const colour = dirt || length > 70 ? [134, 118, 96] : width < 2 || building.seed * 29 % 1 < .5 ? [168, 164, 154] : [92, 92, 92]
   const kind = dirt || length > 70 ? 33 : colour[0] > 150 ? 36 : 32
   const lift = sill === undefined ? 0 : sill - groundAt(start[0] + normal[0] * .5, start[1] + normal[1] * .5) - .11
   const ramp = Math.min(length * .8, Math.max(3, lift * 8))
