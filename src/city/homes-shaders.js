@@ -9,6 +9,8 @@ vec2 h_into, h_toSun;
 vec2 h_dx, h_dy;
 vec2 h_slope;
 float h_sun, h_open, h_near;
+// Lamplight that a window gives off by itself.
+vec3 h_lamp;
 // The scanned material at this spot, for the light. Trim, glass and doors take it away again.
 Scan h_skin;
 
@@ -182,6 +184,11 @@ vec3 roomBehind(vec2 p, vec2 half_, float id, float aa) {
   vec2 hit = p + h_into * deep;
   // Something stands against the far wall.
   if (deep > 3.49 && hit.y < -.1 + id * .5 && abs(hit.x - (id - .5) * 2.0) < .7) room *= .55;
+  // The sun is low, and in some rooms a lamp is on already.
+  if (fract(id * 53.9) < .34) {
+    vec2 lamp = hit - vec2((id - .5) * 1.6, .15);
+    h_lamp = vec3(1.0, .56, .22) * mix(room * (.35 + 2.4 * exp(-dot(lamp, lamp) * 1.6)), fabric * .55, cloth);
+  }
   h_sun = mix(0.0, .42 * h_sun, cloth);
   h_open = mix(1.25, .8, cloth);
   return mix(room, fabric, cloth);
@@ -234,6 +241,7 @@ void window(inout Look look, vec2 p, Window w, float id, float aa) {
   smoothed(inside_);
   look.colour = mix(look.colour, found, inside_);
   look.gloss = max(look.gloss * (1.0 - inside_), inside_ * (1.0 - jamb) * (1.0 - wood));
+  h_lamp *= inside_ * (1.0 - jamb) * (1.0 - wood);
 }
 
 vec3 doorPaint(float seed, int era) {

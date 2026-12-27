@@ -57,7 +57,9 @@ vec2 breeze(Tree t, float up) {
 // The photograph's own colour of this crown, over the kind's.
 vec3 tintOf(Tree t) {
   vec3 warm = mix(vec3(.88, 1.0, 1.08), vec3(1.14, 1.0, .82), t.tone.y);
-  vec3 tint = mix(.70, 1.30, t.tone.x) * warm * (.93 + .14 * fract(t.seed * 31.7));
+  vec3 tint = mix(.70, 1.30, t.tone.x) * warm * (.80 + .40 * fract(t.seed * 31.7));
+  // Each tree is its own green, some towards blue and some towards yellow.
+  tint *= mix(vec3(.84, .97, 1.12), vec3(1.20, 1.03, .80), fract(t.seed * 57.3 + t.p.x * .013));
   return t.kind == ${PINK} ? mix(vec3(1.0), tint, .35) : tint;
 }
 const vec4 NOWHERE = vec4(2.0, 2.0, 2.0, 1.0);
@@ -341,13 +343,19 @@ void main() {
   // Seen larger than it was taken, a picture is soft, so leaves of the right size are laid over it.
   float larger = 1.0 - smoothstep(.45, 1.1, texels), leaves = .5;
   if (larger > 0.0) leaves = mix(.5, dot(texture(u_farGrain, v_grain.xy).rg, vec2(1.0 - v_grain.z, v_grain.z)), larger);
-  if (sumColour.a + (leaves - .5) * .55 < mix(.46, .36, level / 4.0)) discard;
-  vec3 colour = sumColour.rgb / sumColour.a * v_tint.rgb * max(.25, .1 + 1.8 * leaves);
+  // Twigs in bunches as wide as an arm: they break the outline, stand in the light or lie in the shade of the next one.
+  // Without them a crown further off is a smooth ball.
+  vec2 bunches = texture(u_farGrain, v_grain.yx * .31 + .37).rg - .5, boughs = textureLod(u_farGrain, v_grain.xy * .11 + .71, 2.0).rg - .5;
+  float bunch = (bunches.x * 1.5 + boughs.y * 1.3) * (1.0 - .5 * v_grain.z);
+  leaves = .5 + (leaves - .5) * 1.35;
+  if (sumColour.a + (leaves - .5) * .55 + bunch * .55 < mix(.46, .36, level / 4.0)) discard;
+  vec3 colour = sumColour.rgb / sumColour.a * v_tint.rgb * max(.22, .1 + 1.8 * leaves) * clamp(1.0 + bunch * 1.5, .35, 1.9);
   vec3 shape = sumShape.rgb / sumShape.a;
   vec2 lean = shape.xy * 2.0 - 1.0;
   vec3 n = normalize(v_right * lean.x + v_up * lean.y + v_out * sqrt(max(.02, 1.0 - dot(lean, lean))));
   vec3 toEye = u_camera - v_place;
-  vec3 lit = leafLight(colour, n, shape.z, v_tint.a, v_place, v_spot2.z, toEye);
+  n = normalize(n + (v_right * bunches.x + v_up * bunches.y) * 1.8);
+  vec3 lit = leafLight(colour, n, clamp(shape.z + bunch * .8, 0.0, 1.0), v_tint.a, v_place, v_spot2.z, toEye);
   out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.42);
 }
 #endif`]

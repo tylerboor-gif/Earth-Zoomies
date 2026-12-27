@@ -23,7 +23,7 @@ function patch(x, y, size) {
 /** Shares of ranch, colonial, split level, craftsman and modern homes, by height and region. */
 function shares(tall, lat, lon, southern) {
   if (lon < -114) return tall ? [0, .16, .14, .44, .26] : [.46, .04, 0, .36, .14]
-  if (lon > -80.6 && lat > 38.5) return tall ? [0, .66, .20, .08, .06] : [.42, .51, 0, .04, .03]
+  if (lon > -80.6 && lat > 38.5) return tall ? [0, .56, .18, .18, .08] : [.36, .42, 0, .16, .06]
   if (southern) return tall ? [0, .54, .08, .28, .10] : [.70, .08, 0, .17, .05]
   return tall ? [0, .42, .24, .24, .10] : [.60, .16, 0, .19, .05]
 }
@@ -35,7 +35,9 @@ export function eraOf(building, style, [lat, lon]) {
   if (style !== 'america' && style !== 'south') return EUROPEAN
   const { seed, centre, area, height } = building
   const own = wrap(seed * 131.7)
-  const pick = own < .62 ? patch(centre[0] + lat * 7000, centre[1] + lon * 7000, 240) : wrap(seed * 263.3)
+  // The north-eastern suburbs were built all alike, and every owner since has rebuilt a front.
+  const alike = lon > -80.6 && lat > 38.5 ? .30 : .62
+  const pick = own < alike ? patch(centre[0] + lat * 7000, centre[1] + lon * 7000, 240) : wrap(seed * 263.3)
   let sum = 0
   // Nobody puts a second floor on a home this long and calls it a colonial.
   const parts = shares(height > 7 && area < 330, lat, lon, style === 'south' || lat < 37.5)

@@ -139,7 +139,7 @@ export function furnishHomes(mesh, yards, order, { groundAt, plot, own, clear, c
     for (const sign of [1, -1]) for (let s = edge.start + 9; s < edge.stop - 9 && counts.cars < MOST.cars; s += 6.6) {
       if (edge.half < 2.9 || edge.crossing[0] || edge.length < 40) break
       const luck = chance(s + sign * 3, edge.points[0][0] + edge.points[0][1])
-      if (luck > .13) continue
+      if (luck > .22) continue
       const { p, normal } = edge.at(s), off = (edge.half - 1.02) * sign, spot = [p[0] + normal[0] * off, p[1] + normal[1] * off]
       if (!own(spot) || plot.at(...spot) & (BUILDING | TAKEN)) continue
       const forward = (sign < 0) !== style.left ? 1 : -1

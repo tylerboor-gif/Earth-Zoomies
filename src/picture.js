@@ -338,7 +338,7 @@ vec3 developed(vec3 light, vec2 uv, float grit) {
   float tone = dot(c, vec3(.2126, .7152, .0722));
   // Cool shade, warm light.
   c *= mix(vec3(.965, .985, 1.055), vec3(1.040, 1.0, .935), smoothstep(.04, .55, tone));
-  c = mix(vec3(tone), c, 1.16);
+  c = mix(vec3(tone), c, 1.08);
   vec2 rim = uv - .5;
   c *= 1.0 - dot(rim, rim) * .28;
   c = pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2));

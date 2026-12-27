@@ -190,8 +190,8 @@ export function calmLawns({ soft, kind, width, height }, lots, GROUND) {
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const at = (y * w + x) * 4
     if (!lots[full(x, y)]) continue
-    const share = .74 * firm
+    const share = .48 * firm
     for (let c = 0; c < 3; c++) soft[at + c] += (lawn[c] - soft[at + c]) * share
-    soft[at + 3] *= 1 - .8 * firm
+    soft[at + 3] *= 1 - .6 * firm
   }
 }

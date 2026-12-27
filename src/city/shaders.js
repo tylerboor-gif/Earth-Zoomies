@@ -373,6 +373,7 @@ void main() {
   int kind = v_kind.x, flag = v_kind.y & 15;
   h_slope = vec2(0.0);
   h_sun = h_open = 1.0;
+  h_lamp = vec3(0.0);
   h_skin = Scan(vec3(1.0), vec2(0.0), .5, .85, 0.0);
   if (kind < 30 && kind != 19 && kind != 7) homeFrame(n, toEye, range);
   if (kind == 6) n = bodyCurve(normalize(v_body), v_st, v_size, v_kind.y, v_extra.y);
@@ -501,9 +502,12 @@ void main() {
     float mirror = .05 + .95 * pow(1.0 - max(dot(n, -ray), 0.0), 5.0);
     vec3 sky = skyAt(bounce, u_sun);
     bool car = kind == 6 && v_extra.y <= 3;
+    // No pane hangs quite true, so each mirrors another piece of the street.
+    if (home) bounce = normalize(bounce + vec3(tileGrain(v_st * .9) - .5, tileGrain(v_st * .9 + 7.0) - .5, 0.0) * .05);
     // Homes look out on trees and other homes, not on an empty horizon.
     float line = home ? skyline(bounce) : 0.0;
     sky = mix(home ? vec3(.15, .17, .12) : vec3(.12, .12, .11), sky, smoothstep(line - .08 + line * .5, line + .05, bounce.z));
+    if (home && range < 120.0) sky = mix(sky, streetSeen(bounce) * 1.15, .55 * smoothstep(.45, .10, bounce.z));
     if (car) {
       // Lacquer over paint: a clear layer that mirrors the whole street.
       sky = range < 90.0 ? streetSeen(bounce) : mix(vec3(.16, .15, .14), sky, smoothstep(.2, .7, bounce.z));
@@ -512,8 +516,9 @@ void main() {
       mirror += .035;
     }
     sky += SUN_COLOUR * pow(max(dot(bounce, u_sun), 0.0), 600.0) * (car ? 30.0 : 6.0) * reach;
-    lit = mix(lit, sky, clamp(mirror + (kind == 9 ? .28 : home ? .20 : car ? 0.0 : .08), 0.0, 1.0) * look.gloss);
+    lit = mix(lit, sky, clamp(mirror + (kind == 9 ? .28 : home ? .36 : car ? 0.0 : .08), 0.0, 1.0) * look.gloss);
   }
+  lit += h_lamp;
   // From high up a road is the road in the photograph.
   float view = 0.0;
   if (v_view > .01) {
