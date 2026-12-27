@@ -214,7 +214,9 @@ export function classifyGround({ image, infrared, roofs, roads, width, height, m
  *   paved: how surely a spot is paved, 128 at the very edge.
  */
 export function yardMap(input) {
-  const { image, roofs, roads, homely, width, height, metre } = input
+  const { image, infrared, roofs, roads, homely, width, height, metre } = input
+  // A lawn in a dry summer is as brown as earth, but its roots live, and living things shine in infrared.
+  const lifeless = i => infrared ? 1 - smooth(.01, .11, (infrared[i] - image[i * 4]) / (infrared[i] + image[i * 4] + 1)) : 1
   const { kind, tone, stain, forest, roadTone, lawnTone } = classifyGround(input)
   const count = width * height
 
@@ -323,7 +325,7 @@ export function yardMap(input) {
           softly[0][at] += r
           softly[1][at] += g
           softly[2][at] += b
-          if (k === GROUND.bare) bare[at]++
+          if (k === GROUND.bare) bare[at] += lifeless(i)
         } else if (k === GROUND.paved && share > 150 && tone[i] > roadTone * .72 && stain[i] < .02 && b - r < roadBlue + 14 && g - (r + b) / 2 < roadGreen + 6 && (eaves[i] < .02 || r - b < 30)) {
           laid++
           firmly[0][at] += r

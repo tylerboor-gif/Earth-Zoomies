@@ -123,7 +123,7 @@ async function build({ photo, infrared, streets, bounds: [west, south, east, nor
   const { walks, verges } = findSidewalks({ image, paved: map.paved, streets: avenues, roads, roofs, width, height, metre })
   fillShapes(verges, width, height).forEach((sure, i) => { if (sure && !roofs[i]) map.paved[i] *= 1 - sure })
   const { lots } = layOut({ paved: map.paved, hard: map.hard, roads, width, height, metre }, homes, drives, walks, SIDEWALK)
-  calmLawns(map, lots, GROUND)
+  calmLawns({ ...map, metre }, lots, GROUND)
   const spot = ([px, py]) => ({ lat: north - py / height * (north - south), lon: west + px / width * (east - west) })
   return {
     width, height, soft: map.soft, hard: map.hard, paved: map.paved, ...self.name === 'debug' ? { kind: map.kind } : {},

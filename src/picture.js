@@ -324,7 +324,7 @@ uniform float u_exposure;
 
 // A film curve with a straight middle, a soft shoulder and a short toe (after Uchimura).
 vec3 filmed(vec3 x) {
-  const float P = 1.0, A = 1.12, M = .22, L = .34, C = 1.62, B = .0;
+  const float P = 1.0, A = 1.12, M = .22, L = .34, C = 1.48, B = .0;
   float l0 = (P - M) * L / A, S0 = M + l0, S1 = M + A * l0, C2 = A * P / (P - S1), CP = -C2 / P;
   vec3 w0 = 1.0 - smoothstep(0.0, M, x), w2 = step(M + l0, x), w1 = 1.0 - w0 - w2;
   return (M * pow(x / M, vec3(C)) + B) * w0 + (M + A * (x - M)) * w1 + (P - (P - S1) * exp(CP * (x - S0))) * w2;
@@ -443,7 +443,7 @@ void main() {
     vec3 fromSky = light * share;
     light -= fromSky * (1.0 - open) + (light - fromSky) * (1.0 - open) * .22;
     // The sky's light is known, so dividing by it leaves the colour of the thing itself.
-    light += clamp(fromSky / .58, 0.0, 1.0) * bounced * 1.9;
+    light += clamp(fromSky / .58, 0.0, 1.0) * bounced * 2.7;
     colour = toDisplay(light);
   }
 
@@ -476,7 +476,7 @@ void main() {
       vec2 o = spin * vec2(cos(float(i) * 2.39996), sin(float(i) * 2.39996)) * sqrt((float(i) + .5) / 8.0);
       around += clamp(log2(dot(fromDisplay(textureLod(colorTexture, uv + o * arm, 0.0).rgb), vec3(.3, .59, .11)) + .02) - here, -1.6, 1.6);
     }
-    light *= exp2(clamp(around / 8.0, -1.0, 1.0) * -.34);
+    light *= exp2(clamp(around / 8.0, -1.0, .5) * -.32);
   }
   if (u_parts.z > 0.0) {
     float through = field.y * (.004 + .34 * pow(sun, 10.0) + .05 * pow(sun, 3.0));

@@ -3,6 +3,7 @@
 // of them is. What it cannot do is draw them: half a metre a pixel turns every shadow, car and dry patch
 // into another grey smear, and a street of smears looks like no street at all.
 
+import { blur } from './yard-map.js'
 import { frontOf } from './tidy.js'
 
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value))
@@ -18,6 +19,10 @@ const RAMP = 44
 const CONCRETE = [186, 183, 176]
 // Brighter than this in the photograph a drive is concrete, and else asphalt.
 const CONCRETE_FROM = 138
+// How far a spot of lawn moves towards the lawn around it.
+const CALM = .8
+// From here on the fourth value of the paving's colour is water, as yard-map.js writes it.
+const WATER = 128
 
 /** Draws a rectangle into the plan as the distance to its edge. from, to: middle of the short sides. */
 function draw(plan, width, height, from, to, half, paint) {
@@ -69,7 +74,8 @@ export function layOut({ paved, hard, roads, width, height, metre }, homes, driv
   const w = width >> 1, h = height >> 1
   const painter = ([r, g, b, a]) => (x, y) => {
     const i = x >> 1, j = y >> 1
-    if (i < w && j < h) hard.set([r, g, b, a], (j * w + i) * 4)
+    // No patio is poured over a pool.
+    if (i < w && j < h && hard[(j * w + i) * 4 + 3] < WATER) hard.set([r, g, b, a], (j * w + i) * 4)
   }
   let planned = 0
   for (const { id, ring } of homes) {
@@ -158,40 +164,37 @@ export function layOut({ paved, hard, roads, width, height, metre }, homes, driv
     const x = (b[0] - a[0]) / long * 4, y = (b[1] - a[1]) / long * 4
     draw(plan, width, height, [a[0] - x, a[1] - y], [b[0] + x, b[1] + y], sidewalk / 2 * metre, slab)
   }
+  // The paving around a pool stays as the photograph shows it.
+  const water = new Float32Array(w * h)
+  for (let i = 0; i < water.length; i++) water[i] = hard[i * 4 + 3] >= WATER ? 1 : 0
+  const deck = blur(water, w, h, Math.max(1, Math.round(metre * 1.25)))
   for (let i = 0; i < paved.length; i++) {
-    const old = lots[i] && !roads[i] ? 0 : seen[i]
+    const x = Math.min(w - 1, i % width >> 1), y = Math.min(h - 1, (i / width | 0) >> 1)
+    const old = lots[i] && !roads[i] && deck[y * w + x] < .002 ? 0 : seen[i]
     paved[i] = Math.max(old, plan[i])
   }
   return { planned, lots }
 }
 
 /**
- * Lawns among homes, in place: one green with a few drier spots, as they look from the porch. In the
- * photograph each pixel mixes grass with leaves, toys and shade. Dry country, where hardly anything grows
- * between the houses, stays as it is.
+ * Lawns among homes, in place. Every lawn keeps the colour it has in the photograph, green or dry, but as one
+ * lawn: each spot moves towards the usual colour of the grass some metres around it. Pixel by pixel the photograph
+ * mixes grass with leaves, toys and shade.
  */
-export function calmLawns({ soft, kind, width, height }, lots, GROUND) {
-  const w = width >> 1, h = height >> 1, sum = [0, 0, 0]
-  let grown = 0, bare = 0
-  const full = (x, y) => y * 2 * width + x * 2
+export function calmLawns({ soft, kind, width, height, metre }, lots, GROUND) {
+  const w = width >> 1, h = height >> 1, size = w * h, reach = Math.max(1, Math.round(metre * 1.5))
+  const open = new Float32Array(size), planes = [0, 1, 2, 3].map(() => new Float32Array(size))
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const i = full(x, y), at = (y * w + x) * 4
-    if (!lots[i]) continue
-    if (kind[i] === GROUND.bare) bare++
-    if (kind[i] !== GROUND.growing) continue
-    grown++
-    for (let c = 0; c < 3; c++) sum[c] += soft[at + c]
+    const at = y * w + x, k = kind[y * 2 * width + x * 2]
+    if (k !== GROUND.growing && k !== GROUND.bare) continue
+    open[at] = 1
+    for (let c = 0; c < 4; c++) planes[c][at] = soft[at * 4 + c]
   }
-  const green = grown / (grown + bare + 1)
-  if (grown < 400 || green < .35) return
-  const [r, g, b] = sum.map(value => value / grown), firm = clamp((green - .35) / .2, 0, 1)
-  // Whoever mows a lawn also waters it a little.
-  const lawn = [Math.min(r, g * .84), g, Math.min(b, g * .66)]
+  const twice = plane => blur(blur(plane, w, h, reach), w, h, reach)
+  const known = twice(open), around = planes.map(twice)
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const at = (y * w + x) * 4
-    if (!lots[full(x, y)]) continue
-    const share = .48 * firm
-    for (let c = 0; c < 3; c++) soft[at + c] += (lawn[c] - soft[at + c]) * share
-    soft[at + 3] *= 1 - .6 * firm
+    const at = y * w + x
+    if (!lots[y * 2 * width + x * 2] || known[at] < .02) continue
+    for (let c = 0; c < 4; c++) soft[at * 4 + c] += (around[c][at] / known[at] - soft[at * 4 + c]) * CALM
   }
 }

@@ -176,7 +176,7 @@ export function searchLocalPlaces(query, limit = 6) {
 // https://github.com/komoot/photon#demo-server
 const photonEndpoint = import.meta.env?.VITE_PHOTON_ENDPOINT || "https://photon.komoot.io/api/";
 const requestIntervalMs = 1000;
-const requestTimeoutMs = 3800;
+const requestTimeoutMs = 9000;
 const retryStatuses = new Set([500, 502, 503, 504]);
 const cacheLifetimeMs = 10 * 60 * 1000;
 const cacheLimit = 24;

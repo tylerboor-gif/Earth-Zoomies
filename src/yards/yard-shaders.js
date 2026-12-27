@@ -15,8 +15,10 @@ vec3 outOfShade(vec3 seen, float below, float risen) {
   return mix(seen, lawn, (1.0 - smoothstep(below * .2, below, dim)) * .85 * risen);
 }
 
-// How surely grass grows here, and not bare earth, sand or gravel.
-float lushness(vec3 seen, float bare) { return (1.0 - bare) * smoothstep(-.03, .03, seen.g - seen.r * .95); }
+// How surely grass grows here, and not bare earth, sand or gravel. A brown lawn that is alive is still a lawn.
+float lushness(vec3 seen, float bare) {
+  return (1.0 - bare) * max(smoothstep(-.03, .03, seen.g - seen.r * .95), .42 * (1.0 - smoothstep(.2, .6, bare)));
+}
 
 // A lawn is never one green: moss and clover in the damp spots, thin and yellow ones where feet and dogs go.
 // broad and fine are three noises each, some metres and some hand widths wide.

@@ -78,7 +78,7 @@ vec3 leafLight(vec3 colour, vec3 n, float open, float sun, vec3 place, float cle
   float back = max(-dot(eye, u_sun), 0.0), glow = back * back * back * (.35 + .65 * open) * reach;
   // Leaves let through about as much light as they send back, so the side away from the sun is never black.
   float through = max(-facing, 0.0) * .30 * deep * reach + glow * .55;
-  vec3 lit = colour * (SUN_COLOUR * direct + skyLight(n, .16 + 1.12 * open));
+  vec3 lit = colour * (SUN_COLOUR * direct + skyLight(n, .25 + 1.08 * open));
   // Their waxy side gives back a little white light, or a crown looks cut from felt.
   float wax = max(dot(n, normalize(eye + u_sun)), 0.0);
   wax *= wax;

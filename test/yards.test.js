@@ -208,3 +208,19 @@ test('a sidewalk half hidden by trees is found, with grass between it and the st
   assert.ok(verges.length > 100)
   assert.ok(verges.every(shape => shape.every(([x]) => x < 180 || x > 192)), 'the drive stays open')
 })
+
+test('infrared tells a dry lawn from bare earth', () => {
+  const W = 120, count = W * W, build = shine => {
+    const image = new Uint8ClampedArray(count * 4), infrared = new Uint8Array(count), roads = new Uint8Array(count)
+    for (let i = 0; i < count; i++) {
+      const road = i / W < 20
+      image.set(road ? [140, 140, 140, 255] : [150, 134, 96, 255], i * 4)
+      infrared[i] = road ? 110 : shine
+      roads[i] = road ? 1 : 0
+    }
+    const { soft } = yardMap({ image, infrared, roofs: new Uint8Array(count), roads, width: W, height: W, metre: 2 })
+    return soft[(45 * (W / 2) + 30) * 4 + 3]
+  }
+  assert.ok(build(240) < 30)
+  assert.ok(build(140) > 200)
+})
