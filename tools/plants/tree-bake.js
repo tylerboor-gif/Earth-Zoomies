@@ -196,7 +196,7 @@ async function drawSprays() {
     oak: ctx => spray(ctx, { leaves: oaks, size: .058, squash: [.5, .9], tint: [.70, .84, .66] }),
     maple: ctx => spray(ctx, { leaves: maples, size: .056, squash: [.65, 1.05], tint: [.72, .78, .62] }),
     linden: ctx => spray(ctx, { leaves: hearts, size: .050, squash: [.6, 1], tint: [.58, .76, .62] }),
-    locust: ctx => spray(ctx, { leaves: feathers, size: .12, twigs: 5, along: 3, squash: [.7, .95], light: [.7, 1.15], tint: [1.02, 1.12, .84] }),
+    locust: ctx => spray(ctx, { leaves: feathers, size: .095, twigs: 6, along: 3, squash: [.7, .95], light: [.5, 1.25], tint: [1.02, 1.12, .84] }),
     birch: ctx => spray(ctx, { leaves: birches, size: .043, along: 8, squash: [.55, 1], reach: .50, tint: [.80, .86, .66], thick: .005 }),
     pine: ctx => spray(ctx, { leaves: pines, size: .12, branches: 9, twigs: 5, along: 2, squash: [.95, 1.2], light: [.8, 1.35], tint: [1.02, 1.22, .92] }),
     spruce: ctx => spray(ctx, { leaves: firs, size: .19, along: 1, twigs: 4, branches: 10, squash: [.85, 1.1], angle: [.8, 1.15], light: [.5, 1.45], tint: [1.05, 1.2, 1.0] }),

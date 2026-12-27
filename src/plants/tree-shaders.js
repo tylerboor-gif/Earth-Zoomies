@@ -179,7 +179,14 @@ void main() {
     float step_ = max(1.0 / 2048.0, length(dx)), rough = dot(textureGrad(u_barkMap, v_look + vec2(step_, 0.0), dx, dy).rgb - textureGrad(u_barkMap, v_look - vec2(step_, 0.0), dx, dy).rgb, vec3(.6));
     n = normalize(n - across * rough * 2.2 * (1.0 - smoothstep(8.0, 30.0, range)));
     lit = colour * (SUN_COLOUR * max(dot(n, u_sun), 0.0) * v_tint.a * sunReach(v_place, normalize(v_slant.xyz)) + skyLight(n, .2 + .8 * v_slant.w));
-  } else lit = leafLight(pow(leaf.rgb, vec3(2.2)) * v_tint.rgb, n, v_slant.w, v_tint.a, v_place, v_bark.y, toEye);
+  } else {
+    // Each leaf lies its own way. How bright it is beside its neighbours tells which, so a spray is no longer a flat card.
+    float own = dot(leaf.rgb, vec3(.3, .6, .1)) / max(dot(textureLod(u_sprayMap, v_look, 6.0).rgb, vec3(.3, .6, .1)), .02) - 1.0;
+    float near = 1.0 - smoothstep(25.0, 90.0, range);
+    own = clamp(own, -.7, .9) * near;
+    n = normalize(n + (u_sun + vec3(0.0, 0.0, .4)) * own * .9);
+    lit = leafLight(pow(leaf.rgb, vec3(2.2)) * v_tint.rgb, n, clamp(v_slant.w * (1.0 + own * .6), 0.0, 1.0), v_tint.a, v_place, v_bark.y, toEye);
+  }
   out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.42);
 #endif
 }`]

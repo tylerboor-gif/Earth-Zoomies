@@ -48,7 +48,7 @@ vec3 asphaltAt(vec3 base, vec2 p) {
 vec3 repaired(vec3 colour, vec2 st, float halfWidth, float seed, float pixel, float close, vec2 across, bool city) {
   float block = floor(st.y / 19.0), luck = hash(vec2(block, seed * 251.0));
   // Few pipes lie under a quiet street of homes, and it is dug up as seldom.
-  if (luck < (city ? .42 : .94)) return colour;
+  if (luck < (city ? .42 : .97)) return colour;
   bool trench = luck > (city ? .74 : .97);
   float a = fract(luck * 37.0), b = fract(luck * 91.0), c = fract(luck * 153.0);
   vec2 size = trench ? vec2(.32 + .22 * a, 3.5 + 5.5 * b) : vec2(.55 + .75 * a, .5 + 1.1 * b);

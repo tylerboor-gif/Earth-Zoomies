@@ -20,10 +20,10 @@ function randomFrom(seed) {
  * droop: how much sprays hang. trunk: radius at the foot. fork: where the limbs begin. bark: column of the bark picture.
  */
 const BUILD = {
-  oak: { base: .25, profile: [.55, .92, 1, .98, .84, .56, .14], clumps: 34, swell: .150, card: .098, sprays: 25, droop: .1, trunk: .030, fork: .20, bark: 0 },
-  maple: { base: .23, profile: [.60, .96, 1, .93, .76, .50, .13], clumps: 34, swell: .130, card: .090, sprays: 25, droop: .15, trunk: .023, fork: .20, bark: 1 },
-  linden: { base: .22, profile: [.66, .97, 1, .90, .70, .43, .10], clumps: 34, swell: .118, card: .084, sprays: 25, droop: .35, trunk: .021, fork: .2, bark: 1 },
-  locust: { base: .28, profile: [.40, .76, .95, 1, .90, .66, .20], clumps: 30, swell: .115, card: .125, sprays: 16, droop: .3, trunk: .018, fork: .26, bark: 0, airy: true },
+  oak: { base: .25, profile: [.55, .92, 1, .98, .84, .56, .14], clumps: 34, swell: .150, card: .074, sprays: 44, droop: .1, trunk: .030, fork: .20, bark: 0 },
+  maple: { base: .23, profile: [.60, .96, 1, .93, .76, .50, .13], clumps: 34, swell: .130, card: .068, sprays: 44, droop: .15, trunk: .023, fork: .20, bark: 1 },
+  linden: { base: .22, profile: [.66, .97, 1, .90, .70, .43, .10], clumps: 34, swell: .118, card: .064, sprays: 44, droop: .35, trunk: .021, fork: .2, bark: 1 },
+  locust: { base: .28, profile: [.40, .76, .95, 1, .90, .66, .20], clumps: 30, swell: .115, card: .080, sprays: 38, droop: .3, trunk: .018, fork: .26, bark: 0, airy: true },
   birch: { base: .25, profile: [.62, .95, 1, .84, .62, .36, .07], clumps: 30, swell: .078, card: .068, sprays: 21, droop: .7, trunk: .012, fork: .9, bark: 2, airy: true },
   pine: { base: .48, profile: [.42, .80, 1, .80, .84, .52, .14], clumps: 23, swell: .080, card: .068, sprays: 24, droop: -.25, trunk: .0145, fork: .95, bark: 3, flat: .46, radial: true, stubs: true },
   spruce: { base: .13, bough: true, trunk: .0125, bark: 3 },
@@ -33,7 +33,7 @@ const BUILD = {
   eucalyptus: { base: .36, profile: [.50, .80, 1, .95, .88, .62, .24], clumps: 21, swell: .112, card: .092, sprays: 26, droop: .9, trunk: .0155, fork: .34, bark: 5, airy: true, wander: 1.6 },
   rainforest: { base: .52, profile: [.50, .85, 1, 1, .88, .62, .22], clumps: 34, swell: .112, card: .078, sprays: 26, droop: .2, trunk: .0175, fork: .52, bark: 2, flat: .8 },
   olive: { base: .20, profile: [.70, 1, 1, .94, .80, .54, .18], clumps: 26, swell: .165, card: .125, sprays: 23, droop: .1, trunk: .046, fork: .15, bark: 7, wander: 2 },
-  shrub: { base: .02, profile: [.86, 1, 1, .92, .78, .54, .20], clumps: 24, swell: .22, card: .215, sprays: 14, droop: 0, trunk: .014, fork: .02, bark: 7, stems: 6 },
+  shrub: { base: .02, profile: [.86, 1, 1, .92, .78, .54, .20], clumps: 24, swell: .22, card: .165, sprays: 24, droop: 0, trunk: .014, fork: .02, bark: 7, stems: 6 },
   sagebrush: { base: .03, profile: [.55, .85, 1, .98, .84, .62, .24], clumps: 20, swell: .25, card: .27, sprays: 13, droop: -.5, trunk: .022, fork: .03, bark: 7, stems: 6 },
   blossom: { base: .24, profile: [.46, .80, .97, 1, .92, .66, .22], clumps: 28, swell: .145, card: .118, sprays: 22, droop: .1, trunk: .021, fork: .12, bark: 1, stems: 3 },
 }
