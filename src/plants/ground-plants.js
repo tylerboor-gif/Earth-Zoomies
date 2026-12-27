@@ -13,8 +13,8 @@ const TURF_SECONDS = 2.5
 const RINGS = {
   blades: { patch: 6.4, reach: 3.15, spread: .07, below: 7, count: 11000, most: 20000 },
   lawn: { patch: 18, reach: 8.9, spread: .14, below: 18, count: 27000, most: 42000 },
-  // Farther out the same lawn needs fewer, wider blades.
-  sward: { patch: 48, reach: 23.5, spread: .34, below: 16, count: 32000, most: 48000 },
+  // Farther out the same lawn needs fewer, wider blades. They wait until the picture can afford all of the grass.
+  sward: { patch: 48, reach: 23.5, spread: .34, below: 16, count: 32000, most: 48000, from: 1 },
   clumps: { patch: 92, reach: 45, spread: 0, below: 60, count: 11000, most: 22000 },
 }
 // The quality settings count tufts; this many is the ordinary amount.
@@ -172,8 +172,8 @@ export class GroundPlants {
     if (!amount || above > RINGS.clumps.below || !this.rings && !this.image) return
     if (!this.rings) this.build()
     this.paintTurf(camera)
-    for (const { command, below, count, most, reach } of this.rings) {
-      if (above > below) continue
+    for (const { command, below, count, most, reach, from } of this.rings) {
+      if (above > below || amount < (from ?? 0) * ORDINARY) continue
       command.instanceCount = Math.min(most, Math.round(count * amount / ORDINARY))
       Cartesian3.clone(frameState.camera.positionWC, command.boundingVolume.center)
       command.boundingVolume.radius = reach + below

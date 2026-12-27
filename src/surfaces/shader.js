@@ -48,7 +48,9 @@ Scan scanned(int layer, vec2 at, vec2 dx, vec2 dy) {
   // Loose ground is read coarser with distance, twice as large each time, so that turf still shows its tufts
   // where single blades are far smaller than a pixel. Bricks and slabs have one true size.
   float far = loose ? max(0.0, log2(pixel / .007)) : 0.0;
-  s.clear = loose ? 1.0 - smoothstep(.5, 5.0, far) * .75 - .25 * smoothstep(4.5, 6.0, far) : 1.0 - smoothstep(.018, .062, pixel);
+  // Slower machines, which get no help with slants, see the average a little sooner.
+  float reach = u_scanReady < 0 ? .62 : 1.0;
+  s.clear = loose ? 1.0 - smoothstep(.5, 5.0 * reach, far) * .75 - .25 * smoothstep(4.5 * reach, 6.0 * reach, far) : 1.0 - smoothstep(.018, .062, pixel);
   if (s.clear <= 0.0 || (u_scanReady >> layer & 1) == 0) {
     s.clear = 0.0;
     return s;
@@ -104,6 +106,7 @@ vec3 scanLight(vec3 colour, vec3 n, vec3 flat_, Scan s, vec3 toEye, float sunny,
   vec3 lit = colour * (SUN_COLOUR * facing * sunny + skyLight(n, open));
   float smooth_ = 1.0 - s.rough;
   float skim = 1.0 - max(dot(n, toEye), 0.0), fresnel = skim * skim * skim * skim * skim;
+  if (u_scanReady < 0) return lit + SKY_COLOUR * open * (.03 + fresnel) * smooth_ * (.35 + smooth_);
   vec3 half_ = normalize(toEye + u_sun);
   float a = s.rough * s.rough, a2 = a * a, near = max(dot(n, half_), 0.0), low = max(dot(u_sun, half_), .32);
   float d = near * near * (a2 - 1.0) + 1.0;

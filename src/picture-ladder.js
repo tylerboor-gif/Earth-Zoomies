@@ -6,7 +6,7 @@ const STEPS = [
   { scale: .64, samples: 1, rich: 0, shadow: 1024, soft: 4, sharp: false, grass: .4 },
   { scale: .74, samples: 1, rich: 0, shadow: 1024, soft: 4, sharp: false, grass: .4 },
   { scale: .86, samples: 1, rich: 0, shadow: 1024, soft: 5, sharp: false, grass: .7 },
-  { scale: .98, samples: 1, rich: 0, shadow: 1536, soft: 5, sharp: false, grass: 1 },
+  { scale: .98, samples: 1, rich: 0, shadow: 1536, soft: 5, sharp: false, grass: .9 },
   { scale: .98, samples: 1, rich: 1, shadow: 2048, soft: 8, sharp: true, grass: 1 },
   { scale: .98, samples: 1, rich: 2, shadow: 2048, soft: 8, sharp: true, grass: 1 },
   { scale: .98, samples: 1, rich: 3, shadow: 2048, soft: 8, sharp: true, grass: 1 },
