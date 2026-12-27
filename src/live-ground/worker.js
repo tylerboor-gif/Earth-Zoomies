@@ -89,7 +89,9 @@ async function loadHeights(place, template) {
 }
 
 async function loadPhoto(place, template) {
-  const zoom = place.far ? FAR_PHOTO_ZOOM : PHOTO_ZOOM
+  // Where aerial photographs lie on top, the satellite only gives the colour behind them. A quarter of the
+  // tiles is enough for that, and the ground is there seconds earlier on the first drop.
+  const zoom = place.far ? FAR_PHOTO_ZOOM : inPhotoArea(place.lat, place.lon) ? PHOTO_ZOOM - 1 : PHOTO_ZOOM
   const span = 180 / 2 ** zoom
   const tiles = []
   for (let y = Math.floor((90 - place.north) / span); y <= Math.floor((90 - place.south) / span); y++) {
