@@ -160,49 +160,62 @@ float bevel(vec2 p, vec2 half_, float wide, float aa) {
   return on;
 }
 
-// What the eye meets behind the glass: blinds, curtains, or the walls of a dim room.
+// What the eye meets behind the glass: blinds or curtains, and between them a room that is dark by day, with
+// furniture in it and pictures on its walls. By a lamp it is warm around the lamp and nowhere else.
 vec3 roomBehind(vec2 p, vec2 half_, float id, float aa) {
   vec2 near = p + h_into * .10;
   float kind_ = fract(id * 7.31), pull = fract(id * 23.7);
   float cloth = 0.0;
-  vec3 fabric = mix(vec3(.80, .78, .73), vec3(.66, .62, .56), fract(id * 3.7));
-  if (kind_ < .38) {
+  vec3 fabric = mix(vec3(.84, .82, .77), vec3(.62, .57, .50), step(.62, fract(id * 3.7)));
+  if (kind_ < .34) {
     float slat = fract(near.y / .05);
-    cloth = step(half_.y * (1.0 - 2.0 * smoothstep(0.0, .8, pull)), near.y);
-    fabric *= mix(.86, .66 + .34 * slat, 1.0 - smoothstep(.01, .04, aa));
-  } else if (kind_ < .80) {
-    float side = half_.x * (.42 + .40 * pull);
-    cloth = smoothstep(-.012, .012, abs(near.x) - side);
-    fabric *= .80 + .20 * sin(near.x * 62.0 + sin(near.y * 2.0)) * (1.0 - smoothstep(.02, .06, aa));
+    cloth = step(half_.y * (1.0 - 2.0 * smoothstep(0.0, .9, pull * .8)), near.y);
+    fabric *= mix(.80, .58 + .42 * slat, 1.0 - smoothstep(.01, .04, aa));
+  } else if (kind_ < .90) {
+    float side = half_.x * (.38 + .34 * pull), fold = near.x * 62.0 + sin(near.y * 2.0);
+    cloth = max(smoothstep(-.012, .012, abs(near.x) - side), step(half_.y - .16, near.y) * step(.5, fract(id * 91.0)));
+    fabric *= .74 + .26 * sin(fold) * (1.0 - smoothstep(.02, .06, aa));
   }
   // A box of a room, three and a half metres deep.
   vec2 wall = vec2(half_.x + .9, half_.y + (h_into.y > 0.0 ? .40 : 1.0));
   vec2 reach = (sign(h_into) * wall - p) / (sign(h_into) * max(abs(h_into), .001));
   float deep = min(3.5, min(reach.x, reach.y));
-  vec3 room = reach.y <= deep + .001 ? (h_into.y > 0.0 ? vec3(.62, .61, .58) : vec3(.44, .36, .29)) : vec3(.55, .52, .48);
-  room *= mix(1.0, .50, smoothstep(.2, 3.5, deep));
   vec2 hit = p + h_into * deep;
-  // Something stands against the far wall.
-  if (deep > 3.49 && hit.y < -.1 + id * .5 && abs(hit.x - (id - .5) * 2.0) < .7) room *= .55;
-  // The sun is low, and in some rooms a lamp is on already.
-  if (fract(id * 53.9) < .34) {
-    vec2 lamp = hit - vec2((id - .5) * 1.6, .15);
-    h_lamp = vec3(1.0, .56, .22) * mix(room * (.35 + 2.4 * exp(-dot(lamp, lamp) * 1.6)), fabric * .55, cloth);
+  vec3 room = reach.y <= deep + .001 ? (h_into.y > 0.0 ? vec3(.62, .61, .58) : vec3(.36, .27, .20)) : mix(vec3(.55, .52, .46), vec3(.42, .47, .48), step(.6, fract(id * 41.0)));
+  if (deep > 3.49) {
+    // A sofa or a cupboard stands against the far wall, with a picture over it.
+    float left = (id - .5) * 1.6;
+    float low = distanceToBox(hit - vec2(left, -.75), vec2(.95, .42)), art = distanceToBox(hit - vec2(left + .1, .42), vec2(.40, .28));
+    room = mix(room, mix(vec3(.17, .20, .25), vec3(.30, .19, .12), step(.5, fract(id * 17.0))), covered(low, aa * 2.0 + .01));
+    room = mix(room, vec3(.70, .68, .62), covered(art, aa * 2.0 + .01));
+    room = mix(room, vec3(.22, .28, .30) + .25 * tileGrain(hit * 3.0 + id * 9.0), covered(art + .06, aa * 2.0 + .01));
   }
-  h_sun = mix(0.0, .42 * h_sun, cloth);
-  h_open = mix(1.25, .8, cloth);
-  return mix(room, fabric, cloth);
+  // Daylight falls in a metre or so.
+  float day = mix(.46, .07, smoothstep(.1, 2.6, deep));
+  if (fract(id * 53.9) < .30) {
+    vec2 lamp = hit - vec2(sign(id - .5) * -.7, .1);
+    float glow = exp(-dot(lamp, lamp) * 1.3);
+    h_lamp = vec3(1.0, .60, .27) * mix(room * (.05 + 1.5 * glow) + vec3(1.6) * exp(-dot(lamp, lamp) * 40.0) * step(3.49, deep), fabric * .16, cloth);
+  }
+  h_sun = mix(0.0, .55 * h_sun, cloth);
+  h_open = mix(1.25, .85, cloth);
+  // Under the frame at the top the glass lies in its shade.
+  float shade = mix(.72, 1.0, smoothstep(0.0, .22, half_.y - p.y));
+  return mix(room * day, fabric * shade, cloth);
 }
 
 struct Window { vec2 half_; float units; vec2 upper; vec2 lower; float hung; float casing; float depth; vec3 trim; vec3 sash; };
 
 void window(inout Look look, vec2 p, Window w, float id, float aa) {
+  w.depth += .04;
   float edge = distanceToBox(p, w.half_);
   if (edge > .75) return;
   // The sill and the head stand out over the wall, and the casing goes round.
   if (w.casing > 0.0) {
-    raised(look, p, w.half_ + w.casing, .022, w.trim, aa);
-    raised(look, p + vec2(0.0, w.half_.y + .03), vec2(w.half_.x + w.casing + .045, .032), .06, w.trim * 1.02, aa);
+    raised(look, p, w.half_ + w.casing, .042, w.trim, aa);
+    // A cap over the head keeps the rain off, and throws the deepest shadow.
+    raised(look, p - vec2(0.0, w.half_.y + w.casing + .02), vec2(w.half_.x + w.casing + .05, .03), .10, w.trim * 1.03, aa);
+    raised(look, p + vec2(0.0, w.half_.y + .03), vec2(w.half_.x + w.casing + .055, .036), .11, w.trim * 1.02, aa);
   }
   float inside_ = covered(edge, aa);
   if (inside_ < .004) return;

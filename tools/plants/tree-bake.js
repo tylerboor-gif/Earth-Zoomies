@@ -80,7 +80,7 @@ function shade(leaf, light, tint = [1, 1, 1]) {
  * A bough: a stalk from the bottom of the cell, branches from the stalk, twigs from the branches and leaves
  * along the twigs. A cell is two to four metres of tree, so `size`, the length of a leaf in cells, is small.
  */
-function spray(ctx, { leaves, branches = 10, twigs = 7, along = 6, size = .05, squash = [.45, 1], angle = [.5, 1.2], reach = .46, side: reachOut = .15, tint, twig = '#5b4a34', thick = .008, light = [.62, 1.12], top = .93 }) {
+function spray(ctx, { leaves, stem = [.34, .62], branches = 10, twigs = 7, along = 6, size = .05, squash = [.45, 1], angle = [.5, 1.2], reach = .46, side: reachOut = .15, tint, twig = '#5b4a34', thick = .008, light = [.62, 1.12], top = .93 }) {
   const K = DRAWN, foot = [.5, .985], lines = [], placed = []
   const line = (from, turn, long, wide, depth) => { const made = { from, turn, long, wide, depth, to: [from[0] + Math.sin(turn) * long, from[1] - Math.cos(turn) * long] }; lines.push(made); return made }
   const at = ({ from, to }, t) => [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t]
@@ -92,7 +92,7 @@ function spray(ctx, { leaves, branches = 10, twigs = 7, along = 6, size = .05, s
   for (const branch of main) {
     const stalk = branch === main[0], count = stalk ? twigs + 2 : twigs
     for (let j = 0; j <= count; j++) {
-      const last = j === count, t = last ? .93 : (stalk ? .34 : .16) + (stalk ? .62 : .78) * j / count
+      const last = j === count, t = last ? .93 : (stalk ? stem[0] : .16) + (stalk ? stem[1] : .78) * j / count
       line(at(branch, t), branch.turn + (last ? 0 : (j % 2 ? 1 : -1) * range(.45, 1.05)), reachOut * range(.7, 1.15) * (1 - t * .35), .34, random())
     }
   }
@@ -192,12 +192,14 @@ async function drawSprays() {
     }
     return ctx.canvas
   })
+  const TWIG_OF = { branches: 5, twigs: 2, along: 1, reach: .34, side: .13, angle: [.6, 1.15], stem: [.45, .5], thick: .009, light: [.55, 1.2] }
   const draw = {
-    oak: ctx => spray(ctx, { leaves: oaks, size: .058, squash: [.5, .9], tint: [.70, .84, .66] }),
-    maple: ctx => spray(ctx, { leaves: maples, size: .056, squash: [.65, 1.05], tint: [.72, .78, .62] }),
-    linden: ctx => spray(ctx, { leaves: hearts, size: .050, squash: [.6, 1], tint: [.58, .76, .62] }),
-    locust: ctx => spray(ctx, { leaves: feathers, size: .095, twigs: 6, along: 3, squash: [.7, .95], light: [.5, 1.25], tint: [1.02, 1.12, .84] }),
-    birch: ctx => spray(ctx, { leaves: birches, size: .043, along: 8, squash: [.55, 1], reach: .50, tint: [.80, .86, .66], thick: .005 }),
+    // The five kinds with a scanned tree under them show one twig in a cell, half a metre long, and not a whole bough.
+    oak: ctx => spray(ctx, { leaves: oaks, ...TWIG_OF, size: .30, squash: [.5, .85], tint: [.70, .84, .66] }),
+    maple: ctx => spray(ctx, { leaves: maples, ...TWIG_OF, size: .30, squash: [.7, 1.05], tint: [.72, .78, .62] }),
+    linden: ctx => spray(ctx, { leaves: hearts, ...TWIG_OF, twigs: 3, size: .24, squash: [.65, 1], tint: [.58, .76, .62] }),
+    locust: ctx => spray(ctx, { leaves: feathers, ...TWIG_OF, twigs: 1, along: 1, size: .52, squash: [.8, 1.05], light: [.6, 1.2], tint: [1.02, 1.12, .84] }),
+    birch: ctx => spray(ctx, { leaves: birches, ...TWIG_OF, twigs: 3, size: .20, squash: [.6, 1], tint: [.80, .86, .66] }),
     pine: ctx => spray(ctx, { leaves: pines, size: .12, branches: 9, twigs: 5, along: 2, squash: [.95, 1.2], light: [.8, 1.35], tint: [1.02, 1.22, .92] }),
     spruce: ctx => spray(ctx, { leaves: firs, size: .19, along: 1, twigs: 4, branches: 10, squash: [.85, 1.1], angle: [.8, 1.15], light: [.5, 1.45], tint: [1.05, 1.2, 1.0] }),
     cypress: ctx => spray(ctx, { leaves: firs, size: .125, along: 4, branches: 14, squash: [1.2, 1.5], angle: [.25, .55], reach: .36, side: .12, light: [.7, 1.3], tint: [1.05, 1.22, .85] }),
@@ -339,7 +341,18 @@ function photographer(sprays, bark) {
 const base64 = async blob => new Promise(done => { const r = new FileReader(); r.onload = () => done(r.result.split(',')[1]); r.readAsDataURL(blob) })
 const png = canvas => new Promise(done => canvas.toBlob(done, 'image/png')).then(base64)
 
-window.bake = async () => {
+/** A model made by scan_trees.py, in the form that meshTree gives: 17 numbers for each point. */
+async function scanned(id, detail) {
+  const [points, indices] = await Promise.all(['points', 'indices'].map(async part => (await fetch(`/plant-scans/tree_${id}_${detail}.${part}`)).arrayBuffer()))
+  const p = new Float32Array(points), found = []
+  for (let i = 0; i < p.length; i += 17) {
+    const at = (from, to) => Array.from(p.subarray(i + from, i + to))
+    found.push({ at: at(0, 3), normal: at(3, 6), ao: p[i + 6], u: p[i + 7], v: p[i + 8], bark: p[i + 9] > .5, sway: p[i + 10], edges: [at(11, 14), at(14, 17)] })
+  }
+  return { points: found, indices: Array.from(new Uint32Array(indices)) }
+}
+
+window.bake = async (scans = []) => {
   const sprays = tone(await drawSprays()), bark = await drawBark()
   const files = { 'sprays.png': await png(sprays), 'bark.png': await png(bark) }
   const span = FRAME * FRAMES, wide = span * 4
@@ -348,9 +361,9 @@ window.bake = async () => {
   const shoot = photographer(sprays, bark), meshes = [], chunks = []
   let offset = 0
   const store = array => { const start = offset; chunks.push(new Uint8Array(array.buffer, array.byteOffset, array.byteLength)); offset += array.byteLength; const pad = -offset & 3; if (pad) { chunks.push(new Uint8Array(pad)); offset += pad } return start }
-  SPECIES.forEach(({ id }, k) => {
-    const tree = growTree(id), full = meshTree(tree, k, { keep: .84 })
-    const reach = Math.max(.52, ...full.points.map(({ at }) => Math.max(Math.hypot(at[0], at[1]), Math.abs(at[2] - .5)))) * 1.02
+  for (const [k, { id }] of SPECIES.entries()) {
+    const whole = scans.includes(id), tree = growTree(id), full = whole ? await scanned(id, 'full') : meshTree(tree, k, { keep: .84 })
+    const reach = full.points.reduce((most, { at }) => Math.max(most, Math.hypot(at[0], at[1]), Math.abs(at[2] - .5)), .52) * 1.02
     const left = k % 4 * span, top = (k >> 2) * span
     shoot(full, reach, (x, y, found, cover) => {
       const at = ((top + y) * wide + left + x) * 4
@@ -359,10 +372,10 @@ window.bake = async () => {
       colour[at + 3] = cover * 255
       for (let c = 0; c < 4; c++) shape[at + c] = found[c + 4]
     })
-    const plain = meshTree(tree, k, { sides: [5, 3, 3], ranks: 1, keep: .38, grow: 1.46, parts: 2 })
+    const plain = whole ? await scanned(id, 'plain') : meshTree(tree, k, { sides: [5, 3, 3], ranks: 1, keep: .38, grow: 1.46, parts: 2 })
     const saved = [full, plain].map(mesh => { const { vertices, indices } = packMesh(mesh); return { vertices: [store(vertices), vertices.byteLength], indices: [store(indices), indices.length] } })
     meshes.push({ id, reach, full: saved[0], plain: saved[1] })
-  })
+  }
   const blob = new Blob(chunks)
   return { ...files, 'trees.bin': await base64(blob), 'colour.raw': await base64(new Blob([colour])), 'shape.raw': await base64(new Blob([shape])),
     'trees.json': btoa(JSON.stringify({ frames: FRAMES, frame: FRAME, columns: 4, trees: meshes })) }

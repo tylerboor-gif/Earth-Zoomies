@@ -16,6 +16,9 @@ const globalModules = execFileSync('npm', ['root', '-g']).toString().trim()
 const { chromium } = createRequire(`${globalModules}/`)('playwright')
 mkdirSync(scans, { recursive: true })
 
+// Kinds that scan_trees.py has made from whole scanned trees.
+const scanned = ['oak', 'maple', 'locust', 'linden', 'birch'].filter(id => existsSync(path.join(scans, `tree_${id}_full.points`)))
+
 const leaf = (name, colour, alpha) => [[`${name}_${colour}.jpg`, name, colour, '2k'], [`${name}_${alpha}.jpg`, name, alpha, '2k']]
 const NEEDED = [
   ...['shrub_01', 'shrub_02', 'shrub_03', 'shrub_04'].flatMap(name => leaf(name, 'Diffuse', 'Alpha')),
@@ -41,7 +44,7 @@ try {
   await page.route('**/plant-bake', route => route.fulfill({ body: '<script type="module" src="/tools/plants/tree-bake.js"></script>', contentType: 'text/html' }))
   await page.goto(`http://localhost:${server.config.server.port || server.httpServer.address().port}/plant-bake`)
   await page.waitForFunction(() => window.bake)
-  const files = await page.evaluate(() => window.bake())
+  const files = await page.evaluate(ids => window.bake(ids), scanned)
   for (const [name, data] of Object.entries(files)) writeFileSync(path.join(work, name), Buffer.from(data, 'base64'))
 } finally {
   await browser.close()

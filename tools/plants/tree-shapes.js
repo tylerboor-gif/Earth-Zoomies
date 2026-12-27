@@ -270,7 +270,8 @@ export function packMesh({ points, indices }) {
     // Bark repeats up the trunk, so it counts in eighths of a tile up to sixteen tiles.
     view.setUint16(o + 12, Math.round(u * 65535), true)
     view.setUint16(o + 14, Math.round((bark ? Math.min(1, v / 16) : v) * 65535), true)
-    edges?.forEach((edge, j) => edge.forEach((value, k) => view.setInt8(o + 16 + j * 4 + k, Math.round(value * 2 * 127))))
+    // Square roots, so that a card of a hand's width is as exact as one of two metres.
+    edges?.forEach((edge, j) => edge.forEach((value, k) => view.setInt8(o + 16 + j * 4 + k, Math.round(Math.sign(value) * Math.sqrt(Math.min(1, Math.abs(value) * 2)) * 127))))
   })
   return { vertices: new Uint8Array(bytes), indices: new Uint16Array(indices) }
 }

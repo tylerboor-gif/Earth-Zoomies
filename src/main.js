@@ -5,6 +5,7 @@ import './style.css'
 import { EarthWorld } from './world.js'
 import { AvatarEffects } from './avatar.js'
 import { Flight, bearingBetween, distanceBetween, MAX_ALTITUDE } from './flight.js'
+import { FrameRate } from './frame-rate.js'
 import { PLACES, loadLocalPlaces, searchLocalPlaces, searchPlaces } from './places.js'
 import { DROP_HEIGHT, DropClouds, dropView } from './drop-visuals.js'
 import { BABYLON } from './wonders/babylon-layout.js'
@@ -56,6 +57,7 @@ const defaults = {
   'ground-over-google': 'off',
   'superhero-landing': false,
   'speed-effects': !preferredMotion.matches,
+  'frame-rate': false,
 }
 const storageKey = 'earth-zoomies-settings-v1'
 const state = {
@@ -130,6 +132,7 @@ function loadSettings() {
       'ground-over-google': ['auto', 'on', 'off'].includes(saved['ground-over-google']) ? saved['ground-over-google'] : defaults['ground-over-google'],
       'superhero-landing': typeof saved['superhero-landing'] === 'boolean' ? saved['superhero-landing'] : defaults['superhero-landing'],
       'speed-effects': typeof saved['speed-effects'] === 'boolean' ? saved['speed-effects'] : defaults['speed-effects'],
+      'frame-rate': typeof saved['frame-rate'] === 'boolean' ? saved['frame-rate'] : defaults['frame-rate'],
     }
   } catch {
     return { ...defaults }
@@ -141,8 +144,12 @@ function showSliderValues() {
   byId('volume-value').textContent = settings.volume > 0 ? `${Math.round(settings.volume * 100)}%` : 'Off'
 }
 
+const frameRate = new FrameRate(byId('hud').parentElement)
+frameRate.show(settings['frame-rate'])
+
 function updateSettings() {
   showSliderValues()
+  frameRate.show(settings['frame-rate'])
   world?.setQuality(settings.quality)
   effects?.setVolume(settings.volume)
   effects?.setQuality({ low: .8, balanced: 1.2, high: 1.65 }[settings.quality], settings.quality)
@@ -877,7 +884,7 @@ function updateHUD() {
 function animate(now) {
   if (!world) return
   // A long stall slows time for a moment instead of throwing him across the map.
-  const dt = Math.min(.1, Math.max(0, (now - (lastTick || now)) / 1000))
+  const gap = (now - (lastTick || now)) / 1000, dt = Math.min(.1, Math.max(0, gap))
   lastTick = now
   requestAnimationFrame(animate)
   if (state.screen === 'welcome') {
@@ -894,6 +901,8 @@ function animate(now) {
 
   const playing = state.screen === 'playing'
   if (playing && !state.pendingDrop) world.tuneResolution(dt, flight.altitude - flight.ground)
+  // A gap of seconds is a pause or a hidden window, and no frame.
+  if (playing && gap < 3) frameRate.frame(gap, world.pictureState)
   const firstPerson = state.camera === 'first'
   const running = pressed('ShiftLeft', 'ShiftRight')
   const forwardInput = Number(pressed('KeyW', 'ArrowUp')) - Number(pressed('KeyS', 'ArrowDown'))

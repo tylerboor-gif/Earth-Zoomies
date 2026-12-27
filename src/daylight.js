@@ -265,8 +265,11 @@ float castShade(vec3 p, vec3 n) {
   float turn = grit * 6.2832, bias = (texel * .35 + .012) * deep;
   mat2 spin = mat2(cos(turn), sin(turn), -sin(turn), cos(turn));
   float search = clamp(texel * 4.0, .55, 3.0), blocked = 0.0, blockers = 0.0;
-  for (int i = 0; i < 4; i++) {
-    float r = sqrt((float(i) + .5) / 4.0), a = float(i) * 2.39996;
+  // With four looks, a spot in the thin shade of leaves often finds no leaf at all and shines out as a white dot.
+  float looks = u_sunState.z < 7.5 ? 4.0 : 9.0;
+  for (int i = 0; i < 9; i++) {
+    if (float(i) >= looks) break;
+    float r = sqrt((float(i) + .5) / looks), a = float(i) * 2.39996;
     vec2 d = spin * vec2(cos(a), sin(a)) * r * search * scale;
     float found = textureLod(u_sunMap, clamp(at.xy + d, low, high), 0.0).r, here = at.z + clamp(dot(d, slope), -.02, .02) - bias;
     if (found < here) {
@@ -279,7 +282,7 @@ float castShade(vec3 p, vec3 n) {
   if (blockers < .5) return 1.0;
   float gap = blocked / blockers / deep;
   float wide = clamp(gap * .022, texel * 1.15, search);
-  if (blockers > 3.5 && wide < search * .6) return edge;
+  if (blockers > looks - .5 && wide < search * .6) return edge;
   float lit = 0.0, count = u_sunState.z;
   for (int i = 0; i < 12; i++) {
     if (float(i) >= count) break;

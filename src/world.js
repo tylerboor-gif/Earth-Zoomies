@@ -590,6 +590,12 @@ export class EarthWorld {
     if (this.balanceResolution && this.ladder.frame(dt, height < 300)) this.applyPicture()
   }
 
+  /** What the frame rate line in main.js tells about the picture. */
+  get pictureState() {
+    const { width, height } = this.scene.canvas
+    return { quality: this.quality, width, height, ...this.balanceResolution && { step: this.ladder.step, steps: this.ladder.highest } }
+  }
+
   applyPicture() {
     const step = this.balanceResolution ? this.ladder.current
       : this.quality === 'high' ? { ...FINEST, scale: Math.min(1.5, Math.max(1, window.devicePixelRatio || 1)) }

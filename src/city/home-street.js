@@ -6,12 +6,12 @@ const clamp = (value, low, high) => Math.min(high, Math.max(low, value))
 const mix2 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
 
 // The numbers of PROPS in props.js. The first ones are cars.
-export const PROP = { pole: 4, transformer: 5, lampArm: 6, mailbox: 7, rollBin: 8, hoop: 9, cooler: 10 }
+export const PROP = { pole: 4, transformer: 5, lampArm: 6, mailbox: 7, rollBin: 8, hoop: 9, cooler: 10, flag: 11 }
 const POLE = { arm: 10.35, neutral: 8.7, cable: 6.62, reach: 1.05 }
 const WIRE = 18
 const SPAN = 37
 // The most in one tile.
-const MOST = { cars: 1500, poles: 700, small: 1800, beds: 9000 }
+const MOST = { cars: 3600, poles: 1500, small: 4200, beds: 9000 }
 
 /** What each home adds while its walls are built. */
 export class HomeYards {
@@ -96,6 +96,11 @@ export function furnishHomes(mesh, yards, order, { groundAt, plot, own, clear, c
         counts.small++
       }
     }
+    if (american && seed * 173.9 % 1 < .30) {
+      const spot = [start[0] + normal[0] * .04 + side[0] * (wide / 2 + .45), start[1] + normal[1] * .04 + side[1] * (wide / 2 + .45)]
+      put(PROP.flag, spot, normal, groundAt(...spot))
+      counts.small++
+    }
     // The bins stand out on the street on the same day for everybody around, and else beside the garage.
     const day = chance(Math.floor(start[0] / 160), Math.floor(start[1] / 160)) < .45
     if (luck > .12) for (const [k, colour] of [[52, 58, 56], luck > .5 ? [38, 72, 122] : [46, 92, 60]].entries()) {
@@ -105,7 +110,7 @@ export function furnishHomes(mesh, yards, order, { groundAt, plot, own, clear, c
       stand(spot, normal, groundAt(...spot), 1, .32)
       counts.small++
     }
-    if (american && road.distance > 13 && seed * 97.7 % 1 < .07) {
+    if (american && road.distance > 13 && seed * 97.7 % 1 < .14) {
       const spot = [start[0] + normal[0] * 5.5 + side[0] * (wide / 2 + 1.2), start[1] + normal[1] * 5.5 + side[1] * (wide / 2 + 1.2)]
       if (clear(...spot, .5)) {
         put(PROP.hoop, spot, side.map(value => -value), groundAt(...spot))
@@ -132,18 +137,21 @@ export function furnishHomes(mesh, yards, order, { groundAt, plot, own, clear, c
     if (!near.has(key)) near.set(key, [])
     near.get(key).push(home)
   }
-  const wired = new Set(), lines = new Map()
+  // Where the kerbs could take more cars than there may be, every street gives up the same share.
+  const alone = edge => !edge.city && edge.cls !== 'service' && edge.half >= 2.9 && edge.length >= 40
+  const free = order.reduce((sum, edge) => sum + (alone(edge) ? Math.max(0, edge.clear - 18) / 3.3 : 0), 0)
+  const kerbside = Math.min(.34, (MOST.cars - counts.cars) / Math.max(1, free))
+  const wired = new Set()
   for (const edge of order) {
     if (edge.city || edge.cls === 'service') continue
     // Cars at the kerb, a few on every block.
-    for (const sign of [1, -1]) for (let s = edge.start + 9; s < edge.stop - 9 && counts.cars < MOST.cars; s += 6.6) {
-      if (edge.half < 2.9 || edge.crossing[0] || edge.length < 40) break
+    if (alone(edge)) for (const sign of [1, -1]) for (let s = edge.start + 9; s < edge.stop - 9 && counts.cars < MOST.cars; s += 6.6) {
       const luck = chance(s + sign * 3, edge.points[0][0] + edge.points[0][1])
-      if (luck > .22) continue
+      if (luck > kerbside) continue
       const { p, normal } = edge.at(s), off = (edge.half - 1.02) * sign, spot = [p[0] + normal[0] * off, p[1] + normal[1] * off]
       if (!own(spot) || plot.at(...spot) & (BUILDING | TAKEN)) continue
       const forward = (sign < 0) !== style.left ? 1 : -1
-      park(spot, [normal[1] * forward, -normal[0] * forward], luck * 7.6 % 1, liftOf(spot))
+      park(spot, [normal[1] * forward, -normal[0] * forward], luck / kerbside % 1, liftOf(spot))
     }
     if (!american || edge.length < 45 || counts.poles >= MOST.poles) continue
     // Wires hang over the streets of older suburbs. Newer ones have them in the ground.

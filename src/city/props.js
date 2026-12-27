@@ -96,6 +96,23 @@ function cooler(mesh, sides) {
   turned(mesh, [0, 0, .78], [[.33, 0], [.33, .03], [.30, .035], [.05, .04], [.05, .06]], [62, 64, 64], { sides: sides * 2 })
 }
 
+/** A flag on a slanted pole beside the front door. The wall is behind it, the street along x. */
+function flag(mesh, detail) {
+  const RED = [150, 34, 44], BLUE = [36, 44, 88], lean = [.77, 0, .64], close = detail > 4
+  turned(mesh, [0, 0, 2.05], [[.013, 0], [.013, 1.75]], WHITE, { axis: lean, sides: close ? 6 : 3 })
+  // Cloth hangs from the pole and swings out in folds, so it is built in strips.
+  const strips = close ? 8 : 2, top = t => [.42 + t * .70, 0, 2.40 + t * .58]
+  const hang = (t, down) => { const [x, , z] = top(t); return [x - down * .10, Math.sin(t * 9 + down * 2.2) * .07 * down, z - down * .98] }
+  const rows = close ? 13 : 3
+  for (let i = 0; i < strips; i++) for (let k = 0; k < rows; k++) {
+    const a = i / strips, b = (i + 1) / strips, low = k / rows, high = (k + 1) / rows
+    const blue = low < .53 && a >= .6 - .01, colour = blue ? BLUE : k % 2 ? WHITE : RED, slope = Math.cos((a + b) * 4.5 + low * 2.2) * .5
+    const points = [hang(a, high), hang(b, high), hang(b, low), hang(a, low)], size = Math.hypot(1, slope)
+    sheet(mesh, points, [-slope / size, 1 / size, 0], colour)
+    sheet(mesh, points.toReversed(), [slope / size, -1 / size, 0], colour)
+  }
+}
+
 // near: up to how many metres the first version is drawn. far: where the second ends.
 const both = (build, near, far) => ({ build: [mesh => build(mesh, 8), mesh => build(mesh, 4)], near, far })
 export const PROPS = [
@@ -107,6 +124,7 @@ export const PROPS = [
   { name: 'rollBin', ...both(rollBin, 30, 220) },
   { name: 'hoop', ...both(hoop, 40, 220) },
   { name: 'cooler', ...both(cooler, 30, 160) },
+  { name: 'flag', ...both(flag, 40, 200) },
 ]
 
 /** One prop as a mesh of its own: detail 0 for close by, 1 for further away. */

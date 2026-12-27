@@ -113,6 +113,8 @@ body[data-hud="hidden"][data-state="playing"] .masthead { display: none; }
 #cesium-credits .google-maps-credit { max-height: 17px; margin: 6px 10px 5px; vertical-align: middle; }
 #collision-credits { border-left: 1px solid var(--line); padding-left: 8px; }
 body[data-scenery="google"] dialog::backdrop { background: linear-gradient(#05091099 0 82%, transparent 95%); backdrop-filter: none; }
+.frame-rate { position: absolute; z-index: 6; top: 58px; left: 16px; padding: 4px 8px; background: #050910b8; color: #edf6e9; font: 12px ui-monospace, monospace; pointer-events: none; }
+.frame-rate[hidden] { display: none; }
 .panel { border: 1px solid var(--line); border-radius: 2px; background: var(--panel); box-shadow: 0 8px 26px #060a1255; }
 .label { display: block; text-transform: uppercase; color: var(--muted); letter-spacing: .11em; font-size: 10px; font-weight: 800; }
 .compass { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; justify-content: center; gap: 12px; text-shadow: 0 0 3px #070b12, 0 1px 8px #070b12; font-family: ui-monospace, monospace; }

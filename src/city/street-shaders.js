@@ -124,11 +124,18 @@ vec3 carriageway(vec3 base, vec2 st, float halfWidth, float clear, int flags, in
     // Seams run where two passes of the paver met.
     float seam = lanes > 1 ? covered(abs(abs(inLane) - lane * .5) - .012, pixel.x) : 0.0;
     colour *= 1.0 - .22 * seam * close * along * step(.35, tileGrain(vec2(st.x, st.y * .12)));
-    if (city) {
+    // What drips from parked cars, in the lane beside the kerb, and what rubber leaves behind.
+    if (!city) {
+      float spot = floor(st.y / 6.6), luck = hash(vec2(spot + sign(st.x) * 40.0, floor(v_tint.a * 255.0)));
+      vec2 drip = vec2(lateral - halfWidth + 1.1 + (luck - .5) * .5, (fract(st.y / 6.6) - .5) * 6.6 + (luck - .5) * 3.0);
+      float oil = exp(-dot(drip, drip) * (5.0 + 9.0 * luck)) * step(luck, .55) * (.6 + .8 * tileGrain(st * 5.0));
+      colour *= 1.0 - .52 * clamp(oil, 0.0, 1.0) * close;
+    }
+    {
       float step_ = floor(st.y / 23.0), pick = surfaceNoise(vec2(step_, floor(v_tint.a * 255.0)));
       vec2 lid = vec2(st.x - (pick - .5) * halfWidth * .9, st.y - (step_ + .3 + .4 * fract(pick * 17.0)) * 23.0);
       float r = length(lid), iron = covered(r - .33, px);
-      if (r < 1.0 && zone > 6.0) {
+      if (r < 1.0 && zone > 6.0 && (city || pick < .55)) {
         vec3 iron_ = vec3(.20, .19, .18) * (.8 + .5 * covered(abs(fract(lid.x * 7.0) - .5) - .22, px * 5.0) * covered(abs(fract(lid.y * 7.0) - .5) - .22, px * 5.0));
         colour = mix(colour * (1.0 - .3 * covered(abs(r - .38) - .05, px)), iron_, iron * close);
       }

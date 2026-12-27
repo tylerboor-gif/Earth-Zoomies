@@ -51,7 +51,7 @@ filled = bleed(shape, cover, meta['frame'])
 Image.fromarray(np.round(half(filled.astype('f4'))).astype('u1')).save(OUT / 'far-shape.webp', quality=90, alpha_quality=90, method=4, exact=True)
 
 
-def grain(kinds, seed, size=512, count=240):
+def grain(kinds, seed, size=512, count=240, reach=(120, 200)):
     """A heap of leaf sprays as light and dark that repeats without a seam. Near .5 on average."""
     rng = np.random.default_rng(seed)
     sheet = Image.new('LA', (size, size), (26, 255))
@@ -66,7 +66,7 @@ def grain(kinds, seed, size=512, count=240):
         grey, cover = cells[i % len(cells)]
         # The first sprays lie deep in the crown and dark, the last on top and light.
         shade = (.22 + 1.0 * (i / count) ** 1.4) * rng.uniform(.75, 1.25)
-        wide = int(rng.uniform(120, 200))
+        wide = int(rng.uniform(*reach))
         spray = Image.fromarray(np.dstack([np.clip(grey * shade, 0, 255), cover]).astype('u1'), 'LA').resize((wide, wide), Image.LANCZOS).rotate(rng.uniform(0, 360), expand=True)
         x, y = (int(v) for v in rng.integers(0, size, 2))
         for dx in (0, -size):
@@ -78,7 +78,7 @@ def grain(kinds, seed, size=512, count=240):
 
 
 # Leaves for the tree pictures when they are seen larger than they were taken: red for broad leaves, green for needles.
-broad, needles = grain([0, 1, 2, 4], 3), grain([5, 6], 4)
+broad, needles = grain([0, 1, 2, 4], 3, count=1500, reach=(44, 78)), grain([5, 6], 4)
 Image.fromarray((np.dstack([broad, needles, broad]) * 255).astype('u1')).save(OUT / 'far-grain.webp', quality=80, method=4)
 (OUT / 'trees.bin').write_bytes((WORK / 'trees.bin').read_bytes())
 (OUT / 'trees.json').write_text(json.dumps(meta, separators=(',', ':')))

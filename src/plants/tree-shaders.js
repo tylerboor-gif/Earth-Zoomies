@@ -130,7 +130,8 @@ void main() {
   }
   v_place = vec3(t.p, t.ground - .05) + offset;
   if (dot(up, up) > 0.0) {
-    vec3 a = spin(vec3(up.xy * t.wide, up.z), t.turn) * t.size * .5, b = spin(vec3(side.xy * t.wide, side.z), t.turn) * t.size * .5;
+    vec3 rise = up * abs(up), reach = side * abs(side);
+    vec3 a = spin(vec3(rise.xy * t.wide, rise.z), t.turn) * t.size * .5, b = spin(vec3(reach.xy * t.wide, reach.z), t.turn) * t.size * .5;
     vec3 middle = v_place - a - b, eye = normalize(u_camera - middle);
     v_place = middle + across(a, eye) + across(b, eye);
   }
@@ -169,16 +170,17 @@ void main() {
   // How near it is, in the plain colour of shade. The light comes afterwards, and then what lies behind
   // other leaves is skipped. Where the two passes round differently, a shaded leaf shows and not the sky.
   vec3 plain = v_bark.x > .5 ? vec3(.10, .08, .06) * v_tint.rgb : pow(leaf.rgb, vec3(2.2)) * v_tint.rgb;
-  out_FragColor = vec4(toDisplay(plain * skyLight(normalize(v_slant.xyz), .30 + .62 * v_slant.w)), 1.0);
+  out_FragColor = vec4(toDisplay(plain * skyLight(normalize(v_slant.xyz + vec3(0.0, 0.0, 2e-3)), .30 + .62 * v_slant.w)), 1.0);
 #else
-  vec3 lit, n = normalize(v_slant.xyz);
+  // On thin twigs the slants of two corners can cancel out half way between them.
+  vec3 lit, n = normalize(v_slant.xyz + vec3(0.0, 0.0, 2e-3));
   if (v_bark.x > .5) {
     vec3 colour = pow(textureGrad(u_barkMap, v_look, dx, dy).rgb, vec3(2.2)) * v_tint.rgb;
     // Bark has a grain that light picks out, read from the picture itself.
     vec3 across = normalize(cross(vec3(0.0, 0.0, 1.0), n) + 1e-4);
     float step_ = max(1.0 / 2048.0, length(dx)), rough = dot(textureGrad(u_barkMap, v_look + vec2(step_, 0.0), dx, dy).rgb - textureGrad(u_barkMap, v_look - vec2(step_, 0.0), dx, dy).rgb, vec3(.6));
     n = normalize(n - across * rough * 2.2 * (1.0 - smoothstep(8.0, 30.0, range)));
-    lit = colour * (SUN_COLOUR * max(dot(n, u_sun), 0.0) * v_tint.a * sunReach(v_place, normalize(v_slant.xyz)) + skyLight(n, .2 + .8 * v_slant.w));
+    lit = colour * (SUN_COLOUR * max(dot(n, u_sun), 0.0) * v_tint.a * sunReach(v_place, normalize(v_slant.xyz + vec3(0.0, 0.0, 2e-3))) + skyLight(n, .2 + .8 * v_slant.w));
   } else {
     // Each leaf lies its own way. How bright it is beside its neighbours tells which, so a spray is no longer a flat card.
     float own = dot(leaf.rgb, vec3(.3, .6, .1)) / max(dot(textureLod(u_sprayMap, v_look, 6.0).rgb, vec3(.3, .6, .1)), .02) - 1.0;
