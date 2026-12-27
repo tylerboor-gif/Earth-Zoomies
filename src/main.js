@@ -563,11 +563,15 @@ byId('search-form').addEventListener('submit', async event => {
       : await searchPlaces(text, { signal: request.signal })
     if (request.signal.aborted) return
     showResults(places)
-    searchStatus.textContent = places.length ? '' : 'No matches. Try adding the city or postal code.'
+    // A house number that no list has still has a street.
+    const near = places.length > 0 && !google && places.every(place => place.closest)
+    searchStatus.textContent = near
+      ? 'That house number isn’t on the map yet. These are the closest matches. Look for the house as you fall.'
+      : places.length ? '' : 'No matches. Try the street, city, state and ZIP code, or just the street and city.'
   } catch {
     if (!request.signal.aborted) searchStatus.textContent = google
       ? 'Google Places search is unavailable right now. Try a featured landmark or switch to open scenery.'
-      : 'Address lookup is unavailable. You can still search for cities and landmarks.'
+      : 'The address search isn’t answering. Check the internet connection and press Search again. Cities and landmarks still work.'
   }
 })
 

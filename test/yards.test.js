@@ -3,6 +3,7 @@ import test from 'node:test'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { composeTile, fromTilePosition } from '../src/city/tile.js'
 import { findDriveways, wallOfDrive } from '../src/yards/driveways.js'
+import { tidyFronts } from '../src/yards/tidy.js'
 import { GROUND, classifyGround, fillGaps, roofShift, yardMap } from '../src/yards/yard-map.js'
 
 const SIZE = 160, METRE = 2
@@ -141,4 +142,21 @@ test('trees that hang over the street do not turn dry lawns into concrete', () =
   const { kind } = classifyGround(lot((x, y) => y >= 130 ? x < 70 ? 'leaves' : undefined : y > 95 && x > 105 ? 'dry' : undefined))
   assert.notEqual(kind[115 * SIZE + 130], GROUND.paved)
   assert.equal(kind[125 * SIZE + 90], GROUND.paved)
+})
+
+test('wavy drives come out straight, and round or paved yards are left alone', () => {
+  const W = 120, metre = 2, ring = [[40, 20], [80, 20], [80, 40], [40, 40]]
+  const roads = Uint8Array.from({ length: W * W }, (_, i) => (i / W | 0) >= 76 ? 1 : 0)
+  const draw = look => Uint8Array.from({ length: W * W }, (_, i) => look(i % W, i / W | 0) || roads[i] ? 255 : 0)
+  // Three metres wide, and its edges wander by a metre.
+  const paved = draw((x, y) => y >= 40 && Math.abs(x - 70 - Math.sin(y / 4) * 1.6) < 3.5)
+  assert.equal(tidyFronts({ paved, roads, width: W, height: W, metre }, [{ ring }]), 1)
+  const edges = Array.from({ length: 24 }, (_, k) => paved.subarray((44 + k) * W, (45 + k) * W).findIndex(value => value > 127))
+  assert.equal(new Set(edges).size, 1)
+  assert.ok(Math.abs(edges[0] - 67) <= 2)
+  for (const look of [(x, y) => y >= 40, (x, y) => Math.abs(Math.hypot(x - 60, y - 58) - 14) < 4]) {
+    const other = draw(look), before = other.slice()
+    tidyFronts({ paved: other, roads, width: W, height: W, metre }, [{ ring }])
+    assert.deepEqual(other, before)
+  }
 })

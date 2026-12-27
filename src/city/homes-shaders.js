@@ -105,7 +105,7 @@ vec3 shingles(vec3 base, vec2 uv, float seed) {
   h_slope = (s.rg * 2.0 - 1.0) * 1.6 * h_near;
   float tone = s.b * 2.0;
   float worn = tileGrain(vec2(uv.x * .9, uv.y * .25) + seed * 50.0);
-  return base * mix(1.0, tone, .85) * (.96 + .08 * worn);
+  return base * mix(1.0, tone, .62) * (.96 + .08 * worn);
 }
 
 // Barrel tiles: a row of rounded backs, each course over the next.
@@ -120,7 +120,7 @@ vec3 clayTiles(vec3 base, vec2 uv, float aa) {
   float lip = stripe((1.0 - at.y) * .36, .030, (abs(h_dx.y) + abs(h_dy.y)) * .6 + .0006);
   h_open *= 1.0 - (gutter * .45 + lip * .35) * clear;
   h_sun *= 1.0 - (gutter * .55 + lip * .75) * clear - .22 * (1.0 - clear);
-  return base * (1.0 + (id - .5) * .34 * clear) * (.90 + .18 * tileGrain(uv * .7));
+  return base * (1.0 + (id - .5) * .34 * clear) * (.96 + .07 * tileGrain(uv * .7));
 }
 
 // Flat clay or concrete tiles and slates.

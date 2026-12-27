@@ -1,3 +1,5 @@
+import { findAddress, parseAddress } from './addresses.js'
+
 // The first coordinates identify the landmark. The optional second pair is
 // a nearby open area for drops, useful for landmarks on summits or over water.
 const landmarks = [
@@ -225,7 +227,7 @@ function photonPlaces(data) {
 
     places.push({
       id, name, region, latitude, longitude, spawnLatitude: latitude, spawnLongitude: longitude,
-      aliases: [], source: "photon",
+      aliases: [], source: "photon", number: properties.housenumber, country: properties.countrycode,
     });
   }
   return places;
@@ -285,10 +287,11 @@ export async function searchPlaces(query, { signal, limit = 6 } = {}) {
   const local = ranked.map(({ place }) => place);
   if (ranked.some(({ score }) => score === 8)) return uniquePlaces(local, limit);
 
+  const key = text.toLocaleLowerCase("en");
+  const cached = recentSearches.get(key);
+  const online = cached?.expiresAt > Date.now() ? Promise.resolve(cached.places) : addressQuery ? searchAddress(text, signal) : fetchPhoton(text, signal);
   try {
-    const key = text.toLocaleLowerCase("en");
-    const cached = recentSearches.get(key);
-    const live = cached?.expiresAt > Date.now() ? cached.places : await fetchPhoton(text, signal);
+    const live = await online;
     cacheSearch(key, live);
     if (!live.length) return uniquePlaces(local, limit);
 
@@ -300,4 +303,47 @@ export async function searchPlaces(query, { signal, limit = 6 } = {}) {
     if (local.length) return uniquePlaces(local, limit);
     throw new Error("Online search is unavailable. Try again or search for a city or landmark.", { cause: error });
   }
+}
+
+// Asks for a house number in several lists at once. One of them being down is no reason to give up.
+async function searchAddress(text, signal) {
+  const wanted = parseAddress(text);
+  let down = false;
+  const photon = fetchPhoton(text, signal).catch(() => {
+    down = true;
+    return [];
+  });
+  if (!wanted) {
+    const found = await photon;
+    signal?.throwIfAborted();
+    if (down && !found.length) throw new Error("The address search did not answer.");
+    return found;
+  }
+  const abroad = (place) => place.country && place.country !== "US";
+  const cities = async () => {
+    if (!wanted.town) return [];
+    await loadLocalPlaces().catch(() => {});
+    return rankLocalPlaces([wanted.town, wanted.state].filter(Boolean).join(" "), 4)
+      .map(({ place }) => place).filter((place) => /United States/u.test(place.region));
+  };
+  const american = Boolean(wanted.zip || wanted.state);
+  const listed = await cities().then((towns) => findAddress(text, {
+    signal, cities: towns, streets: photon.then((places) => places.filter((place) => !abroad(place))),
+  })).catch((error) => {
+    if (signal?.aborted) throw error;
+    return { places: [], failed: true };
+  });
+  // The door is found. A slow server elsewhere has nothing to add.
+  if (american && listed.places.some((place) => place.exact)) return listed.places;
+  const found = await photon;
+  signal?.throwIfAborted();
+  if (down && !listed.places.length && (listed.failed || !american)) throw new Error("No address list answered.");
+
+  const numbered = found.filter((place) => place.number?.toLowerCase() === wanted.number);
+  const others = found.filter((place) => !numbered.includes(place)).map((place) => ({ ...place, closest: true }));
+  const exact = listed.places.filter((place) => place.exact), closest = listed.places.filter((place) => !place.exact);
+  // The same door in two lists is one door.
+  const twin = (place) => exact.some((other) => Math.abs(place.latitude - other.latitude) < 0.002 && Math.abs(place.longitude - other.longitude) < 0.002);
+  const first = numbered.filter((place) => !twin(place));
+  return [...(american ? [...exact, ...first] : [...first, ...exact]), ...closest, ...others];
 }

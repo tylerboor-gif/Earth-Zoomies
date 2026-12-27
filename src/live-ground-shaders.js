@@ -150,7 +150,7 @@ void main() {
         vec3 turf = texture(u_grassMap, v_place.xy / 2.3).rgb * .55 + texture(u_grassMap, v_place.yx / 5.3 + .37).rgb * .45;
         vec3 grit = texture(u_sandMap, v_place.xy / 1.7).rgb;
         // Both are 1 on average, so that they never change how bright the picture is.
-        float blades = clamp(1.0 + (dot(pow(turf, vec3(2.2)), vec3(3.106)) - 1.0) * 2.6, .25, 2.3);
+        float blades = clamp(1.0 + (dot(pow(turf, vec3(2.2)), vec3(3.106)) - 1.0) * 1.5, .45, 1.8);
         float grains = clamp(1.0 + (dot(pow(grit, vec3(2.2)), vec3(3.922)) - 1.0) * 1.5, .45, 1.7);
         vec3 clumps = texture(u_grainMap, v_place.xy / 4.7).rgb;
         // Seen from above, a small picture of turf laid side by side shows as a grid.
