@@ -2,6 +2,7 @@ import { VectorTile, classifyRings } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
 import { surveyTile } from '../city/overture.js'
 import { findDriveways } from './driveways.js'
+import { tidyFronts } from './tidy.js'
 import { roofShift, yardMap } from './yard-map.js'
 
 // Turns the aerial photograph of a neighbourhood into its yards, away from the main thread.
@@ -102,6 +103,7 @@ async function build({ photo, infrared, streets, bounds: [west, south, east, nor
   const roofs = flag(roofSheet), roads = flag(roadSheet)
   const map = yardMap({ image, infrared: single, roofs, roads, width, height, metre })
   const drives = findDriveways({ ...map, roads, metre }, homes)
+  tidyFronts({ paved: map.paved, roads, width, height, metre }, homes)
   const spot = ([px, py]) => ({ lat: north - py / height * (north - south), lon: west + px / width * (east - west) })
   return {
     width, height, soft: map.soft, hard: map.hard, paved: map.paved, ...self.name === 'debug' ? { kind: map.kind } : {},
