@@ -35,6 +35,9 @@ struct Scan {
   float clear;   // 1 close by, 0 where only the average is left
 };
 
+// Set this before a read to save half of it: patches then meet along a ragged line of grains instead of blending.
+bool scanRagged = false;
+
 float scanHash(vec2 cell) { return fract(52.9829189 * fract(dot(cell, vec2(.06711056, .00583715)))); }
 
 // at: metres. Reads two pictures as a rule, four where patches meet, and none where only the average is left.
@@ -75,6 +78,7 @@ Scan scanned(int layer, vec2 at, vec2 dx, vec2 dy) {
       dx2 = dx * .5;
       dy2 = dy * .5;
     }
+    if (scanRagged) turn = step(scanHash(floor(at * 90.0 * exp2(-floor(far)))) * .98 + .01, turn);
     if (turn <= 0.0 || turn >= 1.0) {
       if (turn >= 1.0) {
         one = two;

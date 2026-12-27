@@ -3,6 +3,9 @@
 export const streetShared = `
 // How the paving under this pixel leans: added to its normal, so joints and patches catch the sun.
 vec2 s_lean = vec2(0.0);
+// The scanned surface under this pixel. Each pixel reads one: a second would cost as much again.
+Scan s_scan;
+vec2 s_dx, s_dy;
 float roomy(float pixel, float size) { return 1.0 - smoothstep(.25, 1.1, pixel / size); }
 
 // Which way a value grows over the ground.
@@ -15,32 +18,29 @@ vec2 uphill(float value, vec2 p) {
 // Cracks run across the road where it shrinks in winter, and along it where the wheels press.
 // Each one is crooked, and stops somewhere.
 float cracksAt(vec2 st, float seed, float pixel, float wide) {
-  float crook = (tileGrain(st * vec2(1.1, .3) + seed * 90.0) - .5) * 1.5 + (tileGrain(st * vec2(5.0, 1.0)) - .5) * .22;
-  float row = floor(st.y / 9.0), luck = surfaceNoise(vec2(row, seed * 200.0));
-  float across = abs((fract(st.y / 9.0) - .3 - .4 * fract(luck * 7.0)) * 9.0 + crook);
+  float row = floor(st.y / 9.0), luck = surfaceNoise(vec2(row, seed * 200.0)), line = 0.0;
+  float across = (fract(st.y / 9.0) - .3 - .4 * fract(luck * 7.0)) * 9.0;
   float reach = smoothstep(.1, .5, luck * 7.0 - abs(st.x + (fract(luck * 31.0) - .5) * 6.0));
-  float line = covered(across - wide, max(pixel, .006)) * reach * step(.35, luck);
-  float sway = (tileGrain(st * vec2(.2, .5) + seed * 40.0) - .5) * 1.1 + (tileGrain(st.yx * vec2(4.0, 1.0)) - .5) * .16;
-  float beside = abs(abs(st.x) - 1.75 + sway);
-  line = max(line, covered(beside - wide, max(pixel, .006)) * smoothstep(.52, .62, tileGrain(vec2(st.y * .07, seed * 70.0 + sign(st.x)))));
+  if (luck > .35 && reach > 0.0 && abs(across) < 1.0) {
+    float crook = (tileGrain(st * vec2(1.1, .3) + seed * 90.0) - .5) * 1.5 + (tileGrain(st * vec2(5.0, 1.0)) - .5) * .22;
+    line = covered(abs(across + crook) - wide, max(pixel, .006)) * reach;
+  }
+  float beside = abs(st.x) - 1.75;
+  if (abs(beside) < .75) {
+    float some = smoothstep(.52, .62, tileGrain(vec2(st.y * .07, seed * 70.0 + sign(st.x))));
+    if (some > 0.0) {
+      float sway = (tileGrain(st * vec2(.2, .5) + seed * 40.0) - .5) * 1.1 + (tileGrain(st.yx * vec2(4.0, 1.0)) - .5) * .16;
+      line = max(line, covered(abs(beside + sway) - wide, max(pixel, .006)) * some);
+    }
+  }
   return line;
 }
 
-// Loose grain without the weave that the cheaper noise shows up close.
-float gravel(vec2 p) {
-  vec2 cell = floor(p), f = fract(p);
-  return mix(mix(hash(cell), hash(cell + vec2(1.0, 0.0)), f.x), mix(hash(cell + vec2(0.0, 1.0)), hash(cell + 1.0), f.x), f.y);
-}
-
 // Asphalt in the tile's own metres, so that streets which overlap in a junction match exactly.
-vec3 asphaltAt(vec3 base, vec2 p, float range, float pixel) {
-  float close = 1.0 - smoothstep(35.0, 130.0, range);
-  vec3 colour = base * vec3(.90, .90, .915) * (.90 + .14 * tileGrain(p * .06) + .09 * tileGrain(p * .31));
-  colour = surface(colour, p / 2.4, 4.0, range, .12);
-  if (close > .01) {
-    colour *= 1.0 + (gravel(p * 34.0) - .5) * .34 * close * (1.0 - smoothstep(.02, .10, pixel));
-  }
-  return colour;
+vec3 asphaltAt(vec3 base, vec2 p) {
+  s_scan = scanned(SCAN_ASPHALT, p, s_dx, s_dy);
+  s_scan.tint = mix(vec3(dot(s_scan.tint, vec3(.3, .59, .11))), s_scan.tint, .5);
+  return base * vec3(.93, .915, .895) * (.93 + .16 * tileGrain(p * .09));
 }
 
 // Where the road was opened and closed again: long trenches for pipes, and squares cut around a leak. Each is
@@ -52,9 +52,9 @@ vec3 repaired(vec3 colour, vec2 st, float halfWidth, float seed, float pixel, fl
   float a = fract(luck * 37.0), b = fract(luck * 91.0), c = fract(luck * 153.0);
   vec2 size = trench ? vec2(.32 + .22 * a, 3.5 + 5.5 * b) : vec2(.55 + .75 * a, .5 + 1.1 * b);
   vec2 at = vec2(st.x - (c - .5) * (halfWidth * 2.0 - 3.4), (fract(st.y / 19.0) - .5) * 19.0);
-  float rough = (tileGrain(st * 3.7) - .5) * .07;
-  float edge = distanceToBox(at, size) + rough;
-  if (edge > .3) return colour;
+  float edge = distanceToBox(at, size);
+  if (edge > .2) return colour;
+  edge += (tileGrain(st * 3.7) - .5) * .07;
   float inside = covered(edge, max(pixel, .012)) * close;
   colour *= mix(1.0, (c > .35 ? .70 : 1.17) * (.95 + .10 * tileGrain(st * 1.3)), inside);
   // A band of tar over the cut, uneven because it was poured by hand.
@@ -80,11 +80,11 @@ vec3 carriageway(vec3 base, vec2 st, float halfWidth, float clear, int flags, in
   bool oneway = (flags & 16) != 0;
   vec2 pixel = max(fwidth(st), vec2(.004));
   float px = max(pixel.x, pixel.y);
-  vec2 p = v_place.xy, across = uphill(st.x, p);
-  vec3 colour = asphaltAt(service ? base * .93 : base, p, range, px);
+  vec2 p = v_spot, across = uphill(st.x, p);
+  vec3 colour = asphaltAt(service ? base * .93 : base, p);
   float lateral = abs(st.x);
   if (lateral > halfWidth && !service) {
-    vec3 pan = surface(vec3(.58, .57, .53), p / 1.8, 5.0, range, .8);
+    vec3 pan = vec3(.58, .57, .53);
     float joint = covered(abs(fract(st.y / 3.0) - .5) * 3.0 - .012, pixel.y);
     return mix(colour, pan * (1.0 - .3 * joint * (1.0 - smoothstep(.05, .2, pixel.y))), covered(halfWidth - lateral, pixel.x));
   }
@@ -138,14 +138,13 @@ vec3 carriageway(vec3 base, vec2 st, float halfWidth, float clear, int flags, in
   if (close > .01 && zone > 0.0) {
     // Some streets have had their cracks filled with tar, which leaves wide black ribbons.
     bool filled = fract(v_tint.a * 5.7) > .55;
-    float crack = cracksAt(st, v_tint.a, px, filled ? .032 + .022 * tileGrain(st * 3.0) : .008) * close * (1.0 - smoothstep(.02, filled ? .22 : .10, px));
+    float crack = px > (filled ? .22 : .10) ? 0.0 : cracksAt(st, v_tint.a, px, filled ? .032 + .022 * tileGrain(st * 3.0) : .008) * close * (1.0 - smoothstep(.02, filled ? .22 : .10, px));
     colour = mix(colour, filled ? vec3(.115, .115, .12) : colour * .42, crack * (filled ? .80 : 1.0));
   }
   if (service) return colour;
 
   // Paint.
   float white = 0.0, yellow = 0.0;
-  float wear = worn(p, px);
   bool american = region == 0, british = region == 1, japanese = region == 4;
   bool startCross = (flags & 1) != 0, endCross = (flags & 2) != 0;
   bool nearStart = st.y < clear * .5;
@@ -207,6 +206,11 @@ vec3 carriageway(vec3 base, vec2 st, float halfWidth, float clear, int flags, in
     white *= strength;
     yellow *= strength;
   }
+  // Paint fills the gaps between the stones.
+  if (max(white, yellow) < .004) return colour;
+  float wear = worn(p, px), paint = max(white, yellow) * wear;
+  s_scan.tint = mix(s_scan.tint, vec3(1.0), paint * .75);
+  s_scan.slope *= 1.0 - paint * .5;
   colour = mix(colour, vec3(.80, .60, .18), yellow * wear * .90);
   return mix(colour, vec3(.80, .81, .79), white * wear * .92);
 }
@@ -231,14 +235,14 @@ vec3 slabs(vec3 tone, vec2 uv, vec2 size, float shift, float joint, float vary, 
   return tone * (1.0 - .58 * covered(gap - joint, max(pixel * .6, .002)) * keep * smoothstep(0.0, .4, joint * 2.0 / max(pixel, .001) * .5 + .15));
 }
 
-// Poured concrete: brushed across while it was wet, smoothed by hand around the edge, and cracked since.
-vec3 poured(vec3 tone, vec2 p, float size, float pixel, mat2 frame) {
+// Poured concrete: smoothed by hand around the edge, and cracked since.
+vec3 poured(vec3 tone, vec2 p, float size, float pixel) {
   vec2 cell = floor(p / size), from = (fract(p / size) - .5) * size;
   float luck = hash(cell + 77.0), gap = size * .5 - max(abs(from.x), abs(from.y));
-  float brush = tileGrain(vec2(p.x * 3.0, p.y * 210.0) + luck * 50.0) - .5, fine = roomy(pixel, .008);
-  float inner = covered(.075 - gap, .006);
-  tone *= 1.0 + brush * .16 * fine * inner + .06 * (1.0 - inner) * roomy(pixel, .06);
-  s_lean += frame * vec2(0.0, brush * .22) * fine * inner;
+  // The margin was smoothed with a trowel, so the brush marks stop short of the joint.
+  float margin = covered(gap - .065, .006) * roomy(pixel, .05);
+  tone *= 1.0 + .05 * margin;
+  s_scan.slope *= 1.0 - .7 * margin;
   if (luck > .70) {
     // A crack from one side to the other, with a branch.
     float turn = luck * 40.0, c = cos(turn), s = sin(turn);
@@ -254,18 +258,25 @@ vec3 pavementAt(vec3 base, vec2 st, float wide, float lay, int family, float ran
   int region = family & 7;
   bool smoothTop = (family & 8) != 0;
   float angle = lay * 1.5707963, c = cos(angle), s = sin(angle);
-  vec2 p = vec2(v_place.x * c + v_place.y * s, v_place.y * c - v_place.x * s);
+  vec2 p = vec2(v_spot.x * c + v_spot.y * s, v_spot.y * c - v_spot.x * s);
   vec2 spread = max(fwidth(p), vec2(.002));
   float px = max(spread.x, spread.y);
   mat2 frame = mat2(c, s, -s, c);
   float close = 1.0 - smoothstep(30.0, 110.0, range);
-  vec3 tone = base * (.92 + .10 * tileGrain(p * .09) + .08 * tileGrain(p * .7));
-  // The photograph of concrete shows small tiles of its own, which would read as slabs within the slabs.
-  if (region != 0) tone = surface(tone, p / 1.9, region == 1 || region == 3 ? 2.0 : 5.0, range, .55);
-  else if (close > .01) tone *= 1.0 + ((gravel(p * 60.0) - .5) * .20 * roomy(px, .012) + (tileGrain(p * 11.0) - .5) * .07 + (tileGrain(p * 2.9 + 5.0) - .5) * .09) * close;
+  vec3 tone = base * (.92 + .16 * tileGrain(p * .3));
+  // Every slab was cut from another piece, so each shows another part of the scan, and some are laid the other way.
+  vec2 size = region == 0 ? vec2(1.52) : region == 1 ? vec2(.90, .60) : region == 3 ? vec2(.40) : region == 4 ? vec2(.21, .105) : vec2(.62, .42);
+  float row = floor(p.y / size.y);
+  vec2 piece = floor(vec2(p.x + (region == 0 || region == 3 ? 0.0 : .5) * size.x * mod(row, 2.0), p.y) / size);
+  float cut = hash(piece + 60.0), way = step(.5, cut);
+  if (!smoothTop) {
+    vec2 q = way > .5 ? p.yx : p, dx = vec2(s_dx.x * c + s_dx.y * s, s_dx.y * c - s_dx.x * s), dy = vec2(s_dy.x * c + s_dy.y * s, s_dy.y * c - s_dy.x * s);
+    s_scan = scanned(region == 0 ? SCAN_BROOMED : region == 1 ? SCAN_LIMESTONE : SCAN_CONCRETE, q + vec2(cut, fract(cut * 17.0)) * 9.0, way > .5 ? dx.yx : dx, way > .5 ? dy.yx : dy);
+    s_scan.slope = frame * (way > .5 ? s_scan.slope.yx : s_scan.slope);
+  }
   if (region == 0) {
     tone = slabs(tone, p, vec2(1.52), 0.0, .008, .15, px, frame);
-    if (close > .01 && px < .06) tone = poured(tone, p, 1.52, px, frame);
+    if (close > .01 && px < .06) tone = poured(tone, p, 1.52, px);
   }
   else if (region == 1) tone = slabs(tone, p, vec2(.90, .60), .5, .007, .20, px, frame);
   else if (region == 3) {
@@ -273,7 +284,7 @@ vec3 pavementAt(vec3 base, vec2 st, float wide, float lay, int family, float ran
     vec2 flower = fract(p / .40) - .5;
     tone *= 1.0 - .16 * covered(abs(length(abs(flower) - .17) - .13) - .02, px * 2.5) * (1.0 - smoothstep(.03, .09, px));
   } else if (region == 4) tone = slabs(tone, p, vec2(.21, .105), .5, .004, .26, px, frame);
-  else if (smoothTop) tone = asphaltAt(base * .82, p, range, px);
+  else if (smoothTop) tone = asphaltAt(base * .82, v_spot);
   else tone = slabs(tone, p, vec2(.62, .42), .5, .007, .18, px, frame);
   // Old chewing gum and stains.
   if (close > .01) {
@@ -298,7 +309,7 @@ vec3 pavementAt(vec3 base, vec2 st, float wide, float lay, int family, float ran
   float end = .6 - abs(fract(st.y / 1.2) - .5) * 1.2, along = max(fwidth(st.y), .003);
   stone *= 1.0 - .55 * covered(end - .006, along) * close * roomy(along, .03);
   if (kerb > 0.0 && close > .01) {
-    vec2 out_ = uphill(st.x, v_place.xy);
+    vec2 out_ = uphill(st.x, v_spot);
     float chip = smoothstep(.62, .80, tileGrain(vec2(st.y * 3.1, 7.0))) * smoothstep(.07, .02, st.x);
     stone *= 1.0 - .38 * chip * close;
     s_lean -= out_ * (.75 * smoothstep(.045, 0.0, st.x) * roomy(px, .05)) * kerb;

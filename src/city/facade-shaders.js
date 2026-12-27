@@ -280,14 +280,32 @@ vec3 cityFront(vec3 base, vec2 uv, float seed, int family, float g, int flags, v
   float inside = acrossK * upK;
 
   // The face of the wall, and how it leans at joints and mouldings: along the wall, and up.
-  vec2 lean = vec2(0.0);
+  vec2 lean = vec2(0.0), upX = dFdx(uv), upY = dFdy(uv);
+  float bare = role == 2 || crown ? 1.0 : 1.0 - smoothstep(.93, 1.0, inside);
+  if (bare > 0.0 && skin != 3) {
+    vec2 at = uv + seed * vec2(37.0, 0.0);
+    int layer = skin == 0 ? SCAN_BRICK : skin == 1 ? SCAN_LIMESTONE : skin == 4 ? SCAN_SLATE : family == 8 || family == 10 ? SCAN_STUCCO : SCAN_CAST;
+    if (skin == 1) {
+      // Every block shows another part of the stone.
+      float course = ground ? .62 : .48, row = floor(uv.y / course);
+      at += vec2(roomHash(vec2(floor(uv.x / (course * 2.1) + .5 * mod(row, 2.0)), row)), roomHash(vec2(row, seed * 9.0))) * 11.0;
+    }
+    s_scan = scanned(layer, at, upX, upY);
+    // The scan's red bricks lie in blue-grey mortar relative to their average. On pale brick only light and dark count.
+    if (skin == 0) s_scan.tint = mix(vec3(dot(s_scan.tint, vec3(.3, .59, .11))), s_scan.tint, clamp((base.r - base.b) * 2.6 - .1, 0.0, .9));
+    // City stone was sawn or rubbed smooth, and only the ground floor was left rougher.
+    if (skin == 1) {
+      float rough = ground ? .75 : .5;
+      s_scan.tint = mix(vec3(1.0), s_scan.tint, rough);
+      s_scan.slope *= rough;
+      s_scan.clear *= rough;
+    }
+  }
   vec3 wall = base;
   float near = 1.0 - smoothstep(.05, .30, fine);
   if (skin == 0) {
-    wall = surface(base, uv / 2.6 + seed, 1.0, range, .95);
     wall *= .93 + .14 * tileGrain(uv * vec2(.35, .8) + seed * 50.0);
   } else if (skin == 1) {
-    wall = surface(base, uv / 1.9 + seed, 2.0, range, .5);
     float course = ground ? .62 : .48;
     vec2 block = vec2(uv.x / (course * 2.1) + .5 * mod(floor(uv.y / course), 2.0), uv.y / course);
     float joint = max(barAt(fract(block.y) - .5, .5 - .018 / course, pixel.y / course, 9.0) * -1.0 + 1.0, 1.0 - barAt(fract(block.x) - .5, .5 - .008 / course, pixel.x / course * .5, 9.0));
@@ -299,14 +317,15 @@ vec3 cityFront(vec3 base, vec2 uv, float seed, int family, float g, int flags, v
     wall *= mix(vec3(1.0), mix(vec3(.90, .90, .92), vec3(1.10, 1.07, 1.01), bed), near) * (1.0 - .10 * smoothstep(.09, 0.0, min(room.x, room.y)) * near);
     wall *= 1.0 + ((surfaceNoise(floor(block) + seed * 20.0) - .5) * .13 - joint * (ground && role == 0 ? .40 : .16)) * (1.0 - smoothstep(.08, .35, fine));
   } else if (skin == 2) {
-    wall = surface(base, uv / 2.7 + seed, 5.0, range, family == 10 || family == 8 ? .30 : .55);
     if (family == 11) {
       vec2 tile = fract(uv / vec2(.24, .08));
       wall *= 1.0 - .14 * (1.0 - smoothstep(.02, .10, min(min(tile.x, 1.0 - tile.x), min(tile.y, 1.0 - tile.y)))) * (1.0 - smoothstep(.015, .05, fine));
     }
   } else if (skin == 4) {
-    wall = surface(base, uv / 2.2, 3.0, range, .8);
-    if (abs(p.x) < hole.x + .17 && abs(p.y - .1) < hole.y + .26) wall = trim;
+    if (abs(p.x) < hole.x + .17 && abs(p.y - .1) < hole.y + .26) {
+      wall = trim;
+      bare = 0.0;
+    }
   }
   // Rain leaves long streaks, and streets leave soot near the ground.
   float grime = tileGrain(vec2(uv.x * 1.3 + seed * 90.0, uv.y * .05)) * .6 + tileGrain(vec2(uv.x * .22, uv.y * .09) + seed * 31.0) * .4;
@@ -318,7 +337,9 @@ vec3 cityFront(vec3 base, vec2 uv, float seed, int family, float g, int flags, v
     float sill = barAt(p.y + hole.y + .07, .07, pixel.y, 99.0) * barAt(p.x, hole.x + .16, pixel.x, 99.0);
     float edge = family == 8 || family == 12 || family == 10 && vary > .6 ? barAt(p.x, hole.x + .16, pixel.x, 99.0) * barAt(p.y, hole.y + .02, pixel.y, 99.0) : 0.0;
     float strength = 1.0 - smoothstep(.10, .55, fine);
-    wall = mix(wall, trim, max(max(lintel * (family == 9 && vary < .5 ? .0 : 1.0), sill), edge) * strength * .9);
+    float dressed = max(max(lintel * (family == 9 && vary < .5 ? .0 : 1.0), sill), edge) * strength * .9;
+    wall = mix(wall, trim, dressed);
+    if (skin == 0) bare *= 1.0 - dressed;
     wall *= 1.0 - .30 * barAt(p.y + hole.y + .21, .06, pixel.y, 99.0) * barAt(p.x, hole.x + .16, pixel.x, 99.0) * strength;
     // Rain runs off both ends of a sill and draws dark tongues down the wall.
     float below = -(p.y + hole.y + .14);
@@ -330,6 +351,7 @@ vec3 cityFront(vec3 base, vec2 uv, float seed, int family, float g, int flags, v
     vec3 paint = vary < .3 ? vec3(.20, .30, .24) : vary < .6 ? vec3(.36, .26, .19) : vary < .8 ? vec3(.30, .38, .44) : vec3(.58, .54, .46);
     paint *= .80 + .30 * step(.5, fract(p.y / .09)) * near + .10 * (1.0 - near);
     wall = mix(wall, paint, side * (1.0 - smoothstep(.2, .7, fine)));
+    bare *= 1.0 - side;
   }
   if (street > .5) {
     // The band over the windows, where names go. Neighbouring bays belong to one shop, and each shop built its
@@ -361,6 +383,7 @@ vec3 cityFront(vec3 base, vec2 uv, float seed, int family, float g, int flags, v
     // Old paint fades and streaks.
     face *= .90 + .20 * tileGrain(vec2(uv.x * 5.0, uv.y * .8) + seed * 60.0);
     wall = mix(wall, face, band);
+    if (make >= .34) bare *= 1.0 - band;
     wall *= 1.0 - .42 * smoothstep(.26, 0.0, .40 - y) * band;
     // Mouldings along the top and the bottom, lit from above and dark beneath.
     float ledge = barAt(abs(y) - .42, .035, pixel.y, 99.0);
@@ -549,12 +572,10 @@ vec3 cityFront(vec3 base, vec2 uv, float seed, int family, float g, int flags, v
   if (skin == 3 && (crown || role == 2)) colour = mix(frame, base, .5) * .8;
   // Canyons between towers get less sky lower down.
   float canyon = mix(.66, 1.0, smoothstep(0.0, 30.0, uv.y + (g > 0.0 ? 0.0 : 30.0)));
-  float direct = max(facing, 0.0) * reach;
-  if (lean != vec2(0.0)) {
-    normal = normalize(n + along * lean.x + vec3(0.0, 0.0, lean.y));
-    direct = max(dot(normal, u_sun), 0.0) * reach * step(0.0, facing);
-  }
-  vec3 lit = pow(max(colour, 0.0), vec3(2.2)) * .82 * (SUN_COLOUR * direct + skyLight(normal, canyon) * 1.15);
+  s_scan.clear *= bare;
+  s_scan.slope = s_scan.slope * bare + lean;
+  normal = scanTilt(n, along, vec3(0.0, 0.0, 1.0), s_scan, 1.0);
+  vec3 lit = scanLight(pow(max(colour, 0.0), vec3(2.2)) * .82 * mix(vec3(1.0), s_scan.tint, bare), normal, n, s_scan, -ray, reach, canyon * 1.15);
   return mix(lit, glow * mix(canyon, 1.0, .5), gloss);
 }
 `
