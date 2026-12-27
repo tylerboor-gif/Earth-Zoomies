@@ -171,6 +171,9 @@ def edges(area, level):
                     if min(highs) - max(lows) < .5:
                         continue
                     style = 0 if level == 0 else arcade_of(out.x, out.y) if hollow.buffer(1).contains(shapely.Point((m + n) / 2)) else 1
+                    west, east, foot, head = place['steps']
+                    if style == 2 and west - 1 < (m[0] + n[0]) / 2 < east + 1 and abs(m[1] - head) < 2:
+                        style = 4
                     walls.append([style, 0 if below == 'water' else 1, *m, *n, *highs, *lows])
 edges(quay, 0)
 edges(deck, 1)
@@ -201,7 +204,7 @@ change = np.flatnonzero(np.diff(flatmask)) + 1
 starts = np.r_[0, change]
 lengths = np.diff(np.r_[starts, len(flatmask)])
 runs = np.stack([flatmask[starts].astype(int), lengths], 1).ravel().tolist()
-result = dict(name=name, origin=[LAT, LON], area=[X0, Y0, W, H], water=WATER, course=place['course'], step=STEP, columns=levels[0].shape[1],
+result = dict(name=name, origin=[LAT, LON], area=[X0, Y0, W, H], water=WATER, course=place['course'], steps=place['steps'], step=STEP, columns=levels[0].shape[1],
   low=[round(float(v) * 100 - 17000) for v in levels[0].ravel()], high=[round(float(v) * 100 - 17000) for v in levels[1].ravel()],
   mask=runs, landStep=8, landColumns=land_.shape[1], land=[round(float(v) * 100 - 17000) for v in land_.ravel()], surface=[[round(v, 2) for v in t] for t in surface], walls=[[round(float(v), 2) for v in w] for w in walls],
   bridges={k: line(b) for k, b in place['bridges'].items()})

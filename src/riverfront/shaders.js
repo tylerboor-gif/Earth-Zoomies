@@ -107,7 +107,7 @@ void main() {
   }
   float sunny = max(dot(n, u_sun), 0.0) > 0.0 ? sunReach(v_place, n) * smoothstep(.12, .5, open) : 0.0;
   vec3 lit;
-  int layer = m == 0 ? SCAN_CONCRETE : m == 1 ? SCAN_ASHLAR : m == 2 ? SCAN_SLABS : m == 3 ? SCAN_PAVERS : m == 4 ? SCAN_ASPHALT : m == 6 ? SCAN_LAWN
+  int layer = m == 0 ? SCAN_CONCRETE : m == 1 ? SCAN_LIMESTONE : m == 2 ? SCAN_SLABS : m == 3 ? SCAN_PAVERS : m == 4 ? SCAN_ASPHALT : m == 6 ? SCAN_LAWN
     : m == 7 ? SCAN_BOARDS : m == 10 ? SCAN_LIMESTONE : m == 14 ? SCAN_SLATE : m == 15 ? SCAN_BRICK : -1;
   if (layer >= 0) {
     Scan s = scanned(layer, v_st, dx, dy);
@@ -120,9 +120,24 @@ void main() {
       colour *= mix(vec3(.34, .36, .29), vec3(1.0), smoothstep(-.1, .55, tide));
       colour *= 1.0 - .30 * bar((fract(v_st.x / 6.0) - .5) * 6.0, .03, pixel.x, 6.0);
     }
-    // Dressed stone is smoother than the quarry face that was scanned.
-    if (m == 10) s.tint = sqrt(s.tint);
-    vec3 tilted = scanTilt(n, along, up, s, m == 10 ? .45 : 1.0);
+    // Dressed stone and poured concrete are far more even than the rough faces that were scanned.
+    if (m < 4 || m == 10) {
+      colour *= .80;
+      float grey = dot(s.tint, vec3(.3, .6, .1));
+      s.tint = mix(vec3(grey), s.tint, .35);
+      s.tint = pow(max(s.tint, .01), vec3(m == 2 || m == 3 ? .7 : .32));
+      if (m < 2 || m == 10) s.height = mix(.75, s.height, .28);
+    }
+    if (m == 1) {
+      // Sawn blocks in courses, every other one shifted by half, with a groove around each.
+      vec2 cell = vec2(1.30, .62), at = v_st / cell;
+      at.x += .5 * mod(floor(at.y), 2.0);
+      vec2 inside = (fract(at) - .5) * cell, edge = cell * .5 - abs(inside), groove = 1.0 - smoothstep(.012, .032, edge);
+      float clear = 1.0 - smoothstep(.02, .09, max(pixel.x, pixel.y));
+      colour *= mix(1.0, (.90 + .20 * hash(floor(at))) * (1.0 - .45 * max(groove.x, groove.y)), clear);
+      n = normalize(n + (along * sign(inside.x) * groove.x + up * sign(inside.y) * groove.y) * .5 * clear);
+    }
+    vec3 tilted = scanTilt(n, along, up, s, m == 10 || m < 2 ? .4 : 1.0);
     lit = scanLight(colour * s.tint, tilted, n, s, view, sunny, open);
     if (lean < .3 && n.z > 0.0 && u_airReady.x > 0.0) {
       // From high above the photograph is the truth.
@@ -157,7 +172,7 @@ void main() {
       float hole = bar(inside.x, half_.x, pixel.x, cell.x) * bar(inside.y, half_.y, pixel.y, cell.y);
       float room = fronthash(id), curtain = step(.45, room) * smoothstep(half_.x * .35, half_.x * .5, abs(inside.x));
       vec3 deep = mix(vec3(.028, .030, .032), vec3(.10, .083, .058), step(.62, fract(room * 7.3)));
-      deep = mix(deep, vec3(.36, .34, .30), max(curtain, step(half_.y * (1.0 - 1.7 * fract(room * 3.7)), inside.y) * step(.5, fract(room * 11.0))) * .75);
+      deep = mix(deep, vec3(.36, .34, .30), max(curtain, step(half_.y * (1.0 - 1.7 * fract(room * 3.7)), inside.y) * step(.5, fract(room * 11.0))) * (m == 8 ? .42 : .75));
       deep = deep * open + vec3(1.0, .72, .40) * .35 * step(.93, fract(room * 5.1)) * smoothstep(-half_.y, half_.y, inside.y);
       deep = mix(deep, deep * .4, m == 16 ? smoothstep(half_.y - .5, half_.y, inside.y) : 0.0);
       vec3 wall = m == 16 ? colour * (.85 + .3 * soft(v_st * .6)) : mix(vec3(.13, .135, .14), colour, .3);
@@ -167,7 +182,7 @@ void main() {
       vec3 pane = mix(deep * mix(vec3(1.0), colour * 2.4, m == 8 ? .75 : 0.0), mirrorAt(normalize(ray + (fronthash(id + 9.0) - .5) * .012), v_place.z) * mix(vec3(1.0), colour * 2.2, m == 8 ? .5 : 0.0), mirror * mix(.4, 1.0, open));
       pane += SUN_COLOUR * pow(max(dot(ray, u_sun), 0.0), 700.0) * 5.0 * sunny;
       lit = mix(wall, pane, hole);
-      out_FragColor = vec4(toDisplay(throughAir(lit + v_light.y * colour * vec3(1.0, .62, .28), toEye, v_place.z)), 1.0);
+      out_FragColor = vec4(toDisplay(throughAir(lit + v_light.y * colour * vec3(1.0, .80, .56), toEye, v_place.z)), 1.0);
       return;
     } else if (m == 9) glow = colour * 5.0;
     else if (m == 11) gloss = .75;
@@ -181,6 +196,6 @@ void main() {
     }
   }
   // Lamps under the decks.
-  lit += v_light.y * colour * vec3(1.0, .62, .28) * 1.15;
+  lit += v_light.y * colour * vec3(1.0, .80, .56) * .9;
   out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.0);
 }`]

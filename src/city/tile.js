@@ -1238,7 +1238,7 @@ export function composeTile({ x, y, streets, buildings, places, addresses, grid,
         Object.assign(piece, { kind: building.kind, style: building.style, centre: building.centre, base: lowest, paint: piece.paint ?? building.paint, name: building.name,
           material: piece.material ?? building.material,
           // One seed for the whole building keeps its parts in one material.
-          seed: building.seed, height: piece.height ?? building.height, area: piece.area })
+          seed: building.seed, height: piece.height ?? (piece.floors ? piece.floors * 3.6 + 1 : building.height), area: piece.area })
         if (piece.height <= piece.bottom) continue
         if (piece.bottom <= 1) piece.fronts = building.fronts ??= []
         const [ring] = piece.metres, drawn = front?.replaces(...onFront(...[0, 1].map(k => (Math.min(...ring.map(p => p[k])) + Math.max(...ring.map(p => p[k]))) / 2)), piece.area, piece.height)

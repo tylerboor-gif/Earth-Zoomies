@@ -66,19 +66,30 @@ export class Riverfront {
     return Object.values(this.bridges).some(({ a, b, wide }) => [a, b].some(end => Math.hypot(end[0] - x, end[1] - y) < wide / 2 + 13)) ? { solid: false } : undefined
   }
 
+  /** How far up the broad steps a spot is, from 0 at their foot to 1 at the street. Undefined beside them. */
+  climb(x, y) {
+    const [west, east, foot, head] = this.steps ?? []
+    return x > west && x < east && y < foot && y > head - 1.5 ? Math.min(1, (foot - y) / (foot - head)) : undefined
+  }
+
   quay(x, y) { return this.read(this.low, this.columns, this.step, x, y) }
   street(x, y) { return this.read(this.high, this.columns, this.step, x, y) }
 
   /** What one stands on when nothing is overhead: streets, bridges, quays, or the water. Undefined off the banks. */
   surface(x, y) {
     const kind = this.kind(x, y)
-    return kind === OPEN ? undefined : kind === WATER ? this.water : kind === QUAY ? this.quay(x, y) : this.street(x, y)
+    return kind === OPEN ? undefined : kind === WATER ? this.water : kind === QUAY ? this.ascent(x, y) : this.street(x, y)
+  }
+
+  ascent(x, y) {
+    const low = this.quay(x, y), up = this.climb(x, y)
+    return up === undefined ? low : low + (this.street(x, y) - low) * up
   }
 
   /** The lowest of them, under bridges and in the lower street. */
   bottom(x, y) {
     const kind = this.kind(x, y)
-    return kind === OPEN ? undefined : kind === WATER || kind === BRIDGE ? this.water : kind === STREET ? this.street(x, y) : this.quay(x, y)
+    return kind === OPEN ? undefined : kind === WATER || kind === BRIDGE ? this.water : kind === STREET ? this.street(x, y) : kind === QUAY ? this.ascent(x, y) : this.quay(x, y)
   }
 
   /** The street or bridge that spans this spot, with nothing solid under it. */

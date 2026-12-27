@@ -3,42 +3,19 @@ import { STONE } from './banks.js'
 
 // The Riverwalk, block by block from State Street to Lake Street, with the rooms that Chicago gave it, and what grows
 // and happens along both banks. Which room lies where is from the city's own plan. Sizes come from the map and the laser scan.
-const GREENS = [[84, 108, 46], [98, 118, 54], [72, 98, 44], [112, 126, 62]], BARK = [86, 74, 62], TEAK = [156, 120, 84], DARK = [52, 54, 54]
+const GREENS = [[84, 108, 46], [98, 118, 54], [72, 98, 44], [112, 126, 62]], TEAK = [138, 118, 96], DARK = [52, 54, 54]
 const CLOTHES = [[182, 44, 40], [44, 66, 108], [230, 226, 214], [40, 42, 46], [206, 170, 74], [92, 122, 96], [150, 154, 160], [120, 74, 96], [84, 128, 160]]
 const SKIN = [[206, 160, 128], [150, 104, 76], [104, 70, 50], [226, 184, 152]]
+const muted = colour => colour.map(value => value * .5 + (colour[0] + colour[1] + colour[2]) / 3 * .34)
 const chance = (a, b = 0) => {
   const value = Math.sin(a * 127.1 + b * 311.7) * 43758.5453
   return value - Math.floor(value)
 }
 
-/** A tree in full leaf: a trunk, a few limbs, and leaves on cards that face every way. */
-export function tree(mesh, [x, y, z], tall, seed = chance(x, y)) {
-  const colour = GREENS[Math.floor(seed * 4)], crown = tall * .30, foot = tall * .30
-  mesh.turned([x, y], [[tall * .028, z - .2], [tall * .020, z + foot], [tall * .008, z + tall * .82]], 6, BOARDS, BARK)
-  const limbs = 5
-  for (let k = 0; k < limbs; k++) {
-    const a = seed * 9 + k * 2.4
-    mesh.close(() => mesh.beam([x, y, z + foot + k * tall * .06], [x + Math.cos(a) * crown * .8, y + Math.sin(a) * crown * .8, z + tall * (.52 + .06 * k)], tall * .012, tall * .012, BOARDS, BARK))
-  }
-  const cards = 46
-  for (let k = 0; k < cards; k++) {
-    // Evenly over a ball, a little inside of it here and there.
-    const up = 1 - 2 * (k + .5) / cards, a = k * 2.39996 + seed * 6, flat = Math.sqrt(1 - up * up), r = .62 + .38 * chance(k, seed), size = tall * (.125 + .05 * chance(k, seed + 2))
-    const c = [x + Math.cos(a) * flat * crown * r, y + Math.sin(a) * flat * crown * r, z + tall * .62 + up * tall * .33 * r]
-    const n = [Math.cos(a) * flat, Math.sin(a) * flat, up * .7 + .5], turn = chance(k, seed + 5) * 6.3
-    const side = [-Math.sin(a + turn * .2), Math.cos(a + turn * .2), Math.sin(turn) * .5], rise = [n[1] * side[2] - n[2] * side[1], n[2] * side[0] - n[0] * side[2], n[0] * side[1] - n[1] * side[0]]
-    const start = mesh.count, long = Math.hypot(...rise) || 1, shade = .72 + .5 * (up * .5 + .5)
-    mesh.under(.62 + .38 * (up * .5 + .5), 0, () => {
-      for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) mesh.corner(c.map((value, m) => value + (side[m] * i + rise[m] / long * j) * size), (i + 1) * size + k * 3, (j + 1) * size + k * 7, n.map(value => value / Math.hypot(...n)), LEAVES, colour.map(value => Math.min(255, value * shade)))
-    })
-    mesh.indices.push(start, start + 1, start + 2, start, start + 2, start + 3)
-  }
-}
-
 /** A long box of concrete full of grasses. */
 function planter(mesh, [x, y, z], dir, along, across, walls, tall = .55) {
   mesh.box([x, y], dir, along, across, z, z + tall, LIMESTONE, STONE)
-  const count = Math.round(along * across * 4.2)
+  const count = Math.round(along * across * 3)
   for (let k = 0; k < count; k++) {
     const i = (chance(k, x) * 2 - 1) * along * .92, j = (chance(k, y + 3) * 2 - 1) * across * .8, a = chance(k, 7) * 3.14, size = .32 + .3 * chance(k, 9)
     const p = [x + dir[0] * i - dir[1] * j, y + dir[1] * i + dir[0] * j], w = [Math.cos(a) * size, Math.sin(a) * size]
@@ -65,7 +42,7 @@ function umbrella(mesh, [x, y, z], colour) {
 
 /** Somebody out for a walk, or sitting down. */
 export function person(mesh, [x, y, z], seed, seated = false) {
-  const top = CLOTHES[Math.floor(chance(seed, 1) * 9)], legs = CLOTHES[Math.floor(chance(seed, 2) * 4)], skin = SKIN[Math.floor(chance(seed, 3) * 4)], hair = [[34, 26, 22], [92, 64, 40], [150, 120, 80], [28, 28, 30]][Math.floor(chance(seed, 4) * 4)]
+  const top = muted(CLOTHES[Math.floor(chance(seed, 1) * 9)]), legs = [[52, 62, 84], [58, 58, 60], [128, 116, 96], [34, 38, 48]][Math.floor(chance(seed, 2) * 4)], skin = SKIN[Math.floor(chance(seed, 3) * 4)], hair = [[34, 26, 22], [92, 64, 40], [150, 120, 80], [28, 28, 30]][Math.floor(chance(seed, 4) * 4)]
   const a = chance(seed, 5) * 6.28, dir = [Math.cos(a), Math.sin(a)], side = [-dir[1], dir[0]], tall = .92 + .14 * chance(seed, 6), at = (i, j) => [x + dir[0] * i + side[0] * j, y + dir[1] * i + side[1] * j]
   const hip = seated ? .46 : .86 * tall
   for (const s of [-1, 1]) {
@@ -91,9 +68,9 @@ function crowd(mesh, front, [x0, x1, y0, y1], count, seed) {
 
 const EAST = [1, 0]
 
-/** Broad steps from Upper Wacker down to the water, with trees that grow out of them. */
+/** Broad steps from Upper Wacker down to the water. */
 function theater(mesh, front) {
-  const west = -513, east = -442, first = -121, last = -133.6, low = front.quay(-478, -119.5), high = front.street(-478, -138), steps = 13, deep = (first - last) / steps, rise = (high - low) / steps
+  const [west, east, first, last] = front.steps, low = front.quay(-478, -119.5), high = front.street(-478, -138), steps = 13, deep = (first - last) / steps, rise = (high - low) / steps
   for (let k = 0; k < steps; k++) {
     const y = first - (k + .5) * deep, z = low + (k + 1) * rise
     mesh.box([(west + east) / 2, y], EAST, (east - west) / 2, deep / 2, low - .4, z, SLABS, [196, 188, 172])
@@ -108,7 +85,6 @@ function theater(mesh, front) {
     const at = y => low + (first - y) / (first - last) * (high - low) + rise * .7
     mesh.beam([x0, y0, at(y0)], [x1, y1, at(y1)], 1.5, .5, CAST, [212, 206, 192])
   }
-  for (const [x, y] of [[-500, -124], [-487, -128], [-474, -124.5], [-461, -129], [-450, -125], [-466, -122.6], [-495, -130.5]]) tree(mesh, [x, y, low + (first - y) / (first - last) * (high - low)], 7.5 + 2 * chance(x))
 }
 
 export function buildRiverwalk(mesh, front, walls) {
@@ -135,7 +111,6 @@ export function buildRiverwalk(mesh, front, walls) {
   })
   row(-365, -312, -120.6, 5.2, ([x, y, low]) => mesh.box([x, y], [Math.cos(x), Math.sin(x)], 1.1, .7, low, low + .5, LIMESTONE, [198, 188, 168]))
   row(-362, -312, -130.2, 12, p => planter(mesh, p, EAST, 3.6, 1.1, walls))
-  row(-360, -314, -126.8, 11, p => tree(mesh, p, 8 + 2 * chance(p[0])))
 
   // Water Plaza, LaSalle to Wells: jets that rise out of the paving.
   mesh.box([-600, -124], EAST, 34, 3.4, z(-600, -124), z(-600, -124) + .04, PAVERS, [120, 122, 122])
@@ -152,13 +127,12 @@ export function buildRiverwalk(mesh, front, walls) {
   for (let k = 0; k < 6; k++) {
     const x = -762 + k * 16.5, low = front.water + .55
     mesh.box([x, -114.6], EAST, 1.25, 5.6, low - .35, low, BOARDS, TEAK, { floor: true })
-    for (const y of [-109.6, -113.6, -117.6]) for (const side of [-1.3, 1.3]) mesh.turned([x + side, y], [[.16, front.water - 1], [.16, low + .7], [.02, low + .8]], 6, BOARDS, BARK)
+    for (const y of [-109.6, -113.6, -117.6]) for (const side of [-1.3, 1.3]) mesh.turned([x + side, y], [[.16, front.water - 1], [.16, low + .7], [.02, low + .8]], 6, BOARDS, [86, 74, 62])
     if (k === 5) continue
     mesh.box([x + 8.2, -114.8], EAST, 5.4, 3.6, front.water - .1, front.water + .28, TURF, [74, 104, 44])
     mesh.close(() => planter(mesh, [x + 8.2, -114.8, front.water - .25], EAST, 5.2, 3.4, walls, .5))
   }
   row(-776, -676, -131, 10, p => planter(mesh, p, EAST, 3.2, 1.1, walls))
-  row(-770, -680, -127.6, 15, p => tree(mesh, p, 8 + 2.4 * chance(p[0])))
   row(-774, -678, -123.4, 13, p => bench(mesh, p, EAST))
 
   // The Boardwalk along the bend to Lake Street, and the green slope at the end.
@@ -166,7 +140,6 @@ export function buildRiverwalk(mesh, front, walls) {
   for (let s = 5; s < 104; s += 10.5) {
     const p = [bend[0][0] + way[0] * s, bend[0][1] + way[1] * s], inland = [way[1], -way[0]], at = off => [p[0] - inland[0] * off, p[1] - inland[1] * off]
     if (front.kind(...at(2)) === 1) planter(mesh, [...at(2), z(...at(2))], way, 3.6, 1.0, walls)
-    if (front.kind(...at(5)) === 1) tree(mesh, [...at(5), z(...at(5))], 7.5 + 2.4 * chance(s))
   }
 
   // Vietnam Veterans Memorial Plaza, State to Wabash: a lawn in steps under a wall of falling water.
@@ -180,8 +153,8 @@ export function buildRiverwalk(mesh, front, walls) {
     for (let y = 34; y > -60; y -= 1) {
       if (front.kind(x, y) !== 1 || front.kind(x, y - 7) !== 1) continue
       const low = z(x, y - 6), roll = chance(x, 3)
-      if (roll < .62) tree(mesh, [x, y - 6.4, low], 8 + 3 * chance(x))
-      else if (roll < .8) planter(mesh, [x, y - 6, low], EAST, 3.6, 1.1, walls)
+      if (chance(x + .3) < .62) break
+      if (roll < .5) planter(mesh, [x, y - 6, low], EAST, 3.6, 1.1, walls)
       else {
         mesh.box([x, y - 7], EAST, 2.6, 1.2, low, low + 1.05, BOARDS, TEAK)
         mesh.box([x, y - 6.8], EAST, 3, 1.8, low + 2.5, low + 2.62, PAINT, [[52, 104, 142], [198, 60, 46], [226, 190, 84]][Math.floor(roll * 997) % 3], { floor: true })

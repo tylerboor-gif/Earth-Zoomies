@@ -10,10 +10,12 @@ PLACES = {
     'ceiling': ([-1150, -560, -559, 170, 190, 1150], [186.6, 186.6, 189.5, 189.5, 194.5, 194.5]),
     # The middle of the river, for its boats.
     'course': [(-985, -60), (-905, -120), (-850, -110), (-770, -80), (-660, -77), (-538, -76), (-415, -79), (-292, -80), (-165, -76), (-110, -62), (-68, -36), (-20, 18), (50, 66), (136, 76), (260, 62), (450, 43), (600, 20), (760, 16), (900, 18), (980, 24)],
+    # Broad steps from a quay up to the street: west, east, foot, head.
+    'steps': [-513, -442, -121, -134.7],
     # A street is higher than this, a quay lower than four metres above it.
     'upper': 179.5,
     'reach': 64,
-    'corridor': [(-1105, -262), (-1105, 100), (-700, 60), (-300, 60), (-100, 90), (60, 180), (980, 170), (980, -90), (60, -30), (0, -135), (-200, -168), (-780, -168), (-900, -262)],
+    'corridor': [(-1105, -279), (-1105, 100), (-700, 60), (-300, 60), (-100, 90), (60, 180), (1006, 170), (1006, -90), (60, -30), (0, -135), (-200, -168), (-780, -168), (-900, -279)],
     # The upper streets: outlines of everything that is built above the quays.
     'streets': [
       # South: Upper Wacker Drive from Lake Street to Lake Shore Drive.
@@ -29,7 +31,7 @@ PLACES = {
     ],
     # Quays are level, up to this height. Only here do ramps and flights of steps lead up from them.
     'level': 179.4,
-    'slopes': [[(-1140, -340), (-930, -340), (-930, -60), (-560, -34), (-280, -40), (-100, 0), (100, 128), (440, 78), (1150, 60), (1150, 350), (-1140, 350)], [(-518, -136), (-438, -136), (-438, -120), (-518, -120)]],
+    'slopes': [[(-1140, -340), (-930, -340), (-930, -60), (-560, -34), (-280, -40), (-100, 0), (100, 128), (440, 78), (1150, 60), (1150, 350), (-1140, 350)]],
     # How far the lower street reaches in under the upper one, in metres.
     'lower_street': 15,
     # Where the wall under the street is an open arcade: Wacker's stone arches, and further east plain columns.

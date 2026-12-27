@@ -1,4 +1,4 @@
-import { ASHLAR, BOARDS, BRICK, CAST, FRONT, GLASS, LAMP, LIMESTONE, PAINT, SLATE, STEEL } from './solid.js'
+import { ASHLAR, BOARDS, BRICK, CAST, FRONT, GLASS, LAMP, LIMESTONE, PAINT, SLABS, SLATE, STEEL } from './solid.js'
 
 // The buildings along the main branch that everybody knows. Footprints are from Overture Maps, heights from there and
 // from the buildings' own published figures. Metres east and north of the origin of the plan, as everywhere here.
@@ -88,6 +88,10 @@ function clock(mesh, [x, y, z], out, radius) {
 
 function wrigley(mesh, front) {
   const spot = [97.8, 144.6], street = 187.6, angle = Math.atan2(6.7, -10.2) + Math.PI / 4, square = half => turnedSquare(spot, half, angle)
+  const body = [[96.3, 153.2], [89.2, 143], [99.4, 136.3], [91, 123.9], [68.3, 120.8], [67.4, 147.9], [113.2, 158.9], [114.1, 158.1], [106.1, 146.5]]
+  block(mesh, body, 178, street, LIMESTONE, TERRACOTTA)
+  block(mesh, body, street, street + 60, FRONT, TERRACOTTA, { bay: 2.4, storey: 3.7 })
+  for (const [z, out, tall] of [[0, .2, .5], [11.2, .5, .7], [52, .5, .8], [59, 1.1, 1.6]]) ledge(mesh, body, street + z, out, tall, TERRACOTTA)
   block(mesh, square(6.1), street, street + 88, FRONT, TERRACOTTA, { bay: 2.4, storey: 3.7 })
   ledge(mesh, square(6.1), street + 88, .8, 1.2, TERRACOTTA)
   block(mesh, square(5.6), street + 89.2, street + 102, LIMESTONE, TERRACOTTA)
@@ -151,7 +155,7 @@ const GUARANTEE = [81.9, -19.6]
 function guarantee(mesh) { temple(mesh, GUARANTEE, 185 + 97, 4.4, 13, CREAM) }
 
 function reidMurdoch(mesh, front) {
-  const RED = [138, 74, 56], main = [[-522.6, -35.4], [-430.6, -38.8], [-431, -26], [-455.5, -25.6], [-456, 18], [-523.4, 20]], foot = 177, z = 181
+  const RED = [106, 78, 68], main = [[-522.6, -35.4], [-430.6, -38.8], [-431, -26], [-455.5, -25.6], [-456, 18], [-523.4, 20]], foot = 177, z = 181
   block(mesh, main, foot, z + 33, FRONT, RED, { bay: 3.4, storey: 4.1 })
   ledge(mesh, main, z + 32.4, .5, 1, CREAM)
   ledge(mesh, main, z + 3.6, .25, .7, CREAM)
@@ -241,6 +245,11 @@ function marinaBlock(mesh, front) {
       mesh.face([at(a, i / 5), at(b, i / 5), at(b, (i + 1) / 5), at(a, (i + 1) / 5)], [0, 0, 1], STEEL, LEAD)
     }
   }
+  // The low restaurants at the feet of the towers, glass between concrete, down to the quay.
+  const low = [[-275, -45], [-192.4, -42.4], [-193, -19], [-275.4, -19.8]], top = ground + 4.2
+  block(mesh, low, 176, top, GLASS, [86, 92, 88], { bay: 2.4, storey: 3.6 })
+  ledge(mesh, low, top - .5, .5, .8, [184, 178, 162])
+  flat(mesh, low, top + .3, SLABS, [176, 170, 158])
   const slab = [[-284.4, 32.4], [-187.7, 34.4], [-188.2, 50.3], [-285, 48]], z = front.surface(-236, 42) ?? 183, SHELL = [184, 178, 162]
   block(mesh, slab, z + 9, z + 38, FRONT, SHELL, { bay: 1.55, storey: 3.3 })
   flat(mesh, slab, z + 9, CAST, SHELL, -1)

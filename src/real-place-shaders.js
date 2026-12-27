@@ -160,11 +160,12 @@ vec3 waterAt(sampler2D grain, vec3 place, vec3 toEye, float range, vec3 picture,
   sky = mix(sky, vec3(1.02, 1.0, .98), cloud * .62);
 
   // Banks, trees and walls stand in the way of the palest, lowest sky, most of all along a river.
-  sky *= mix(.60, .84, open);
+  sky *= mix(.46, .84, open);
 
   // Shallows let the bed through, and thin crests glow where the sun shines into them.
   float deep = smoothstep(.42, .80, depth);
-  vec3 body = mix(mix(vec3(.030, .052, .045), vec3(.016, .055, .066), open), picture * vec3(.50, .70, .72), .42);
+  // Rivers and canals carry silt and algae, so they are greener than the sea, and their banks hide more of the sky.
+  vec3 body = mix(mix(vec3(.030, .068, .045), vec3(.016, .055, .066), open), picture * vec3(.50, .70, .72), mix(.30, .42, open));
   if (u_live < .5) body = vec3(.030, .055, .042);
   vec3 bed = mix(vec3(.17, .155, .095), vec3(.10, .13, .10), texture(grain, place.xy / 5.3).r);
   vec3 under = mix(bed, body, mix(.55, 1.0, deep));

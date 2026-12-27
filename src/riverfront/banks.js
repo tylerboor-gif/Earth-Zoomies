@@ -1,9 +1,12 @@
-import { ASHLAR, ASPHALT, BALUSTERS, CAST, LAMP, LIMESTONE, SLABS, STEEL } from './solid.js'
+import { ASHLAR, ASPHALT, BALUSTERS, CAST, LAMP, LIMESTONE, SLABS, STEEL, TURF } from './solid.js'
 import { DECK } from './front.js'
 
 // The banks: paving at two levels, walls into the water, and the street that runs under the street.
 export const STONE = [196, 186, 164], CONCRETE = [168, 163, 152], PALE = [206, 199, 182]
 const PAVING = [176, 170, 158], QUAY_PAVING = [170, 160, 145], TAR = [92, 90, 86], IRON = [44, 47, 46]
+const LAWN = [92, 112, 58]
+/** Quays higher than this over the water are planted banks. */
+export const GREEN = 2.9
 const mix = (a, b, t) => a.map((value, i) => value + (b[i] - value) * t)
 
 /** A stone balustrade, or a plain parapet from further away. */
@@ -85,8 +88,10 @@ export function buildBanks(mesh, front, walls) {
   // The city's streets lie on this, so it stays a hair below them.
   const LOWER = .05
   for (const [level, ...t] of front.skin) {
-    const points = [0, 3, 6].map(i => [t[i], t[i + 1], t[i + 2] - (level === 0 ? 0 : LOWER)])
-    if (level === 0) mesh.face(points, up, SLABS, QUAY_PAVING, points)
+    const points = [0, 3, 6].map(i => [t[i], t[i + 1], t[i + 2] - (level === 0 || level === 3 ? 0 : LOWER)])
+    // Where a quay climbs it is planted, and where it is level it is paved.
+    if (level === 0 && Math.min(...points.map(p => p[2])) > front.water + GREEN) mesh.face(points, up, TURF, LAWN, points)
+    else if (level === 0) mesh.face(points, up, SLABS, QUAY_PAVING, points)
     else if (level === 1) mesh.face(points, up, SLABS, PAVING, points)
     else if (level === 2) mesh.face(points, up, ASPHALT, TAR, points)
     else {
@@ -123,6 +128,11 @@ export function buildBanks(mesh, front, walls) {
         const t = (k + .5) / count, p = [ax + (bx - ax) * t + out[0] * 5.5, ay + (by - ay) * t + out[1] * 5.5, highA + (highB - highA) * t - .38]
         mesh.under(1, 0, () => mesh.box(p, dir, .62, .14, p[2] - .09, p[2], LAMP, [255, 196, 118], { floor: true }))
       }
+      continue
+    }
+    if (style === 4) {
+      // The back of the broad steps, which end level with the street.
+      mesh.under(.3, .3, () => mesh.wall(a, b, lows, highs.map(value => value - DECK), out.map(value => -value), CAST, CONCRETE))
       continue
     }
     walls.add(a, b, top - DECK, top + 1.05)

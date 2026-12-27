@@ -8,6 +8,7 @@ import {
   degreeMetres, noise, reliefMap, smooth, treeRuns, FAR_CELL, TREE_CELL,
 } from './recipe.js'
 import { floraAt, loadFlora } from '../plants/climate.js'
+import { plantedOn } from '../riverfront/planted.js'
 import { mappedTrees } from '../plants/mapped-trees.js'
 import { toneSatellite } from '../satellite.js'
 import { findCrowns } from '../plants/photo-crowns.js'
@@ -460,7 +461,13 @@ async function build({ place, spot, urls, budget }) {
   ])
   const { cover, kinds, roofs } = drawMaps(place, maps, detail)
   const front = await loadFront(urls.front)
-  if (front) lowerBanks(front, place, heights, cover)
+  if (front) {
+    lowerBanks(front, place, heights, cover)
+    for (const [x, y, height] of plantedOn(front)) {
+      const [lat, lon] = front.place(x, y)
+      mapped.push({ lat, lon, height })
+    }
+  }
   const coverAt = (u, v) => (Math.min(COVER - 1, Math.floor(v * COVER)) * COVER + Math.min(COVER - 1, Math.floor(u * COVER))) * 4
 
   const calm = new Float32Array(CELLS * CELLS)
