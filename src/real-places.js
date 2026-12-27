@@ -481,7 +481,7 @@ export class PlaceScene {
     this.drawn.sort((a, b) => a.away - b.away)
     for (const node of this.drawn) list.push(node.command)
     const above = this.camera.z - this.heights.at(this.camera.x, this.camera.y)
-    this.groundPlants?.update(frameState, this.camera, above, this.quality.grass)
+    this.groundPlants?.update(frameState, this.camera, above, this.quality.grass * (this.daylight.grass ?? 1))
     if (this.falls) list.push(this.falls)
     if (this.blockDraw) list.push(this.blockDraw)
     this.skyFade = CesiumMath.clamp((SKY_CEILING - z) / 2500, 0, 1)

@@ -301,7 +301,6 @@ vec3 cityFront(vec3 base, vec2 uv, float seed, int family, float g, int flags, v
       at += vec2(roomHash(vec2(floor(uv.x / (course * 2.1) + .5 * mod(row, 2.0)), row)), roomHash(vec2(row, seed * 9.0))) * 11.0;
     }
     // Cast concrete has large stains, on which a ragged seam would show.
-    scanRagged = layer != SCAN_CAST;
     s_scan = scanned(layer, at, upX, upY);
     // The scan's red bricks lie in blue-grey mortar relative to their average. On pale brick only light and dark count.
     if (skin == 0) s_scan.tint = mix(vec3(dot(s_scan.tint, vec3(.3, .59, .11))), s_scan.tint, clamp((base.r - base.b) * 2.6 - .1, 0.0, .9));

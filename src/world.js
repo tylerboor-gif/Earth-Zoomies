@@ -597,6 +597,8 @@ export class EarthWorld {
     this.scene.msaaSamples = step.samples
     this.rich = step.rich
     this.daylight.softness = step.soft
+    this.daylight.surfaces.sharpen(step.sharp)
+    this.daylight.grass = step.grass
     if (this.scene.shadowMap.size !== step.shadow) this.scene.shadowMap.size = step.shadow
   }
 

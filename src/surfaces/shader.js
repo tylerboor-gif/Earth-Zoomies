@@ -33,12 +33,9 @@ struct Scan {
   float clear;   // 1 close by, 0 where only the average is left
 };
 
-// Set this before a read to save half of it: patches then meet along a ragged line of grains instead of blending.
-bool scanRagged = false;
-
 float scanHash(vec2 cell) { return fract(52.9829189 * fract(dot(cell, vec2(.06711056, .00583715)))); }
 
-// at: metres. Reads two pictures as a rule, four where patches meet, and none where only the average is left.
+// at: metres. Reads two pictures, and none where only the average is left.
 Scan scanned(int layer, vec2 at, vec2 dx, vec2 dy) {
   vec4 nature = u_scanNature[layer];
   bool loose = nature.w > .5;
@@ -56,47 +53,33 @@ Scan scanned(int layer, vec2 at, vec2 dx, vec2 dy) {
     s.clear = 0.0;
     return s;
   }
-  vec4 skin;
-  vec2 slope;
-  if (loose) {
-    float octave = floor(far), step_ = far - octave;
-    // Patches of the same scan, each from another spot of it, that meet where one stands higher than the other.
+  // Without the card's own help for slanted views, find a middle way between shimmer and smear.
+  if (u_scanReady < 0) {
+    float level = max(.5, pixel / max(max(length(dx), length(dy)), 1e-6));
+    dx *= level;
+    dy *= level;
+  }
+  vec2 spot = at;
+  if (loose && far > 0.0) {
+    // The next octave takes over along a ragged line of grains. Blending the two would read twice as much.
+    float octave = floor(far), step_ = clamp((far - octave - .72) / .28, 0.0, 1.0);
+    octave += step(scanHash(floor(at * 90.0 * exp2(-octave))) * .98 + .01, step_);
+    float size = exp2(-octave);
+    spot = at * size + octave * .37;
+    dx *= size;
+    dy *= size;
+  } else if (loose) {
+    // Patches of the same scan, each from another spot of it, that meet in the same way.
     vec2 cell = floor(at * .9), f = fract(at * .9);
     f *= f * (3.0 - 2.0 * f);
     float k = 7.0 * mix(mix(scanHash(cell), scanHash(cell + vec2(1.0, 0.0)), f.x), mix(scanHash(cell + vec2(0.0, 1.0)), scanHash(cell + 1.0), f.x), f.y);
-    float id = floor(k), turn = clamp((k - id - .34) / .32, 0.0, 1.0);
-    vec3 one = vec3(at + fract(sin(vec2(3.0, 7.0) * id) * 43.7), layer), two = vec3(at + fract(sin(vec2(3.0, 7.0) * (id + 1.0)) * 43.7), layer);
-    vec2 dx2 = dx, dy2 = dy;
-    if (far > 0.0) {
-      float size = exp2(-octave);
-      turn = clamp((step_ - .72) / .28, 0.0, 1.0);
-      one = vec3(at * size + octave * .37, layer);
-      two = vec3(at * size * .5 + octave * .37 + .37, layer);
-      dx *= size;
-      dy *= size;
-      dx2 = dx * .5;
-      dy2 = dy * .5;
-    }
-    if (scanRagged) turn = step(scanHash(floor(at * 90.0 * exp2(-floor(far)))) * .98 + .01, turn);
-    if (turn <= 0.0 || turn >= 1.0) {
-      if (turn >= 1.0) {
-        one = two;
-        dx = dx2;
-        dy = dy2;
-      }
-      skin = textureGrad(u_scanSkin, one, dx, dy);
-      slope = textureGrad(u_scanSlope, one, dx, dy).rg;
-    } else {
-      vec4 other = textureGrad(u_scanSkin, two, dx2, dy2);
-      skin = textureGrad(u_scanSkin, one, dx, dy);
-      turn = smoothstep(.25, .75, turn + (other.a - skin.a) * turn * (1.0 - turn) * 2.0);
-      skin = mix(skin, other, turn);
-      slope = mix(textureGrad(u_scanSlope, one, dx, dy).rg, textureGrad(u_scanSlope, two, dx2, dy2).rg, turn);
-    }
-  } else {
-    skin = textureGrad(u_scanSkin, vec3(at, layer), dx, dy);
-    slope = textureGrad(u_scanSlope, vec3(at, layer), dx, dy).rg;
+    float id = floor(k);
+    id += step(scanHash(floor(at * 90.0)) * .98 + .01, clamp((k - id - .34) / .32, 0.0, 1.0));
+    spot = at + fract(sin(vec2(3.0, 7.0) * id) * 43.7);
   }
+  // These two are the only reads. Every further one is paid for at each place that calls this.
+  vec4 skin = textureGrad(u_scanSkin, vec3(spot, layer), dx, dy);
+  vec2 slope = textureGrad(u_scanSlope, vec3(spot, layer), dx, dy).rg;
   s.tint = mix(vec3(1.0), skin.rgb * skin.rgb * 4.0, s.clear);
   s.slope = (slope * 2.0 - 1.0) * s.clear;
   s.height = mix(nature.z, skin.a, s.clear);

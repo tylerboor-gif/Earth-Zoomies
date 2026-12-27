@@ -27,19 +27,21 @@ function teachStacks(gl) {
 
 /**
  * Scanned surfaces that everything outdoors shares: turf, paving, walls and roofs, one layer each.
- * They load once and stay: 22 layers take about 59 MB on the graphics card. The matching GLSL is in shader.js,
+ * They load once and stay: 23 layers take about 61 MB on the graphics card. The matching GLSL is in shader.js,
  * and Daylight hands the uniforms to every material.
  */
 export class Surfaces {
   constructor() {
     this.arrived = []
     this.ready = 0
+    this.sharp = false
   }
 
   /** Call once a frame. It hands over at most one surface at a time, so that no frame waits for all of them. */
   upload(context) {
     const gl = context._gl
     if (!this.skin) this.begin(gl)
+    if (this.tuned !== this.sharp) this.tune(gl)
     const next = this.arrived.shift()
     if (!next) return
     const { layer, skins, slopes } = next
@@ -63,6 +65,23 @@ export class Surfaces {
     this.ready |= 1 << layer
   }
 
+  /** Help from the graphics card for surfaces seen at a slant. It is the dearest part of reading them. */
+  sharpen(sharp) {
+    this.sharp = sharp
+  }
+
+  tune(gl) {
+    const extension = gl.getExtension('EXT_texture_filter_anisotropic')
+    this.tuned = this.sharp
+    if (!extension) return
+    gl.activeTexture(gl.TEXTURE0)
+    for (const { _texture } of [this.skin, this.slope]) {
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, _texture)
+      gl.texParameterf(gl.TEXTURE_2D_ARRAY, extension.TEXTURE_MAX_ANISOTROPY_EXT, this.sharp ? 4 : 1)
+    }
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, null)
+  }
+
   begin(gl) {
     teachStacks(gl)
     const four = gl.getExtension('WEBGL_compressed_texture_s3tc'), two = gl.getExtension('EXT_texture_compression_rgtc')
@@ -71,7 +90,6 @@ export class Surfaces {
     this.size = this.packed ? SIZE : SIZE / 2
     const inside = this.packed ? [four.COMPRESSED_RGBA_S3TC_DXT5_EXT, two.COMPRESSED_RED_GREEN_RGTC2_EXT] : [gl.RGBA8, gl.RG8]
     this.formats = this.packed ? inside : [gl.RGBA, gl.RG]
-    const sharp = gl.getExtension('EXT_texture_filter_anisotropic')
     const stack = format => {
       const texture = gl.createTexture()
       gl.activeTexture(gl.TEXTURE0)
@@ -79,7 +97,6 @@ export class Surfaces {
       gl.texStorage3D(gl.TEXTURE_2D_ARRAY, Math.log2(this.size) + 1, format, this.size, this.size, SURFACES.length)
       gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
       gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-      if (sharp) gl.texParameterf(gl.TEXTURE_2D_ARRAY, sharp.TEXTURE_MAX_ANISOTROPY_EXT, 2)
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, null)
       return { _target: gl.TEXTURE_2D_ARRAY, _texture: texture }
     }
@@ -97,6 +114,6 @@ export class Surfaces {
 
   uniforms(context) {
     if (!this.skin) this.begin(context._gl)
-    return { u_scanSkin: () => this.skin, u_scanSlope: () => this.slope, u_scanReady: () => this.ready, u_scanNature: () => NATURE }
+    return { u_scanSkin: () => this.skin, u_scanSlope: () => this.slope, u_scanReady: () => this.tuned ? this.ready : this.ready | 1 << 31, u_scanNature: () => NATURE }
   }
 }

@@ -140,7 +140,6 @@ void main() {
       float lush = lushness(growing, soft.a);
       vec3 clumps = texture(u_grainMap, v_place.xy / 4.7).rgb;
       Scan turf = skin;
-      scanRagged = true;
       if (field < .62) {
         // Bare ground is raked gravel where it is pale, leaves and needles under dark trees, and else soil.
         float seen = dot(growing, vec3(.3, .59, .11)), mixed = (clumps.b - .5) * .9;
@@ -244,7 +243,6 @@ void main() {
           : max(homes, town) > .3 || patchy.r + fray * .3 < .56 ? SCAN_LAWN : SCAN_MEADOW;
         // The hollows between the blades take light away, which the flat colour did not count on.
         open *= 1.0 + .22 * growing;
-        scanRagged = true;
         skin = scanned(kind, v_place.xy, east, north);
         scanShown = near * (1.0 - snow) * (1.0 - water);
       }

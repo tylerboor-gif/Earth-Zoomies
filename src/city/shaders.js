@@ -359,7 +359,6 @@ void main() {
   float aa = clamp(length(fwidth(v_st)) * .6, .006, .5);
   s_dx = dFdx(v_spot);
   s_dy = dFdy(v_spot);
-  scanRagged = true;
   s_scan = Scan(vec3(1.0), vec2(0.0), .5, .8, 0.0);
   vec2 stX = dFdx(v_st), stY = dFdy(v_st);
   float open = 1.0, pictured = 0.0;
