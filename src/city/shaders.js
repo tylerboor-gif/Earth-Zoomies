@@ -432,6 +432,11 @@ void main() {
   vec3 albedo = linear(look.colour) * (kind < 20 ? .80 : .88);
   // The photograph has the sun in it already. Lit again, roofs would jump to near white on the way down.
   albedo *= mix(vec3(1.0), 1.27 / (SUN_COLOUR * max(u_sun.z, .2) + SKY_COLOUR), pictured);
+  // Roofs in a tower's shade are photographed blue. Low down they get their shade here instead.
+  if (pictured > 0.0) {
+    float cold = smoothstep(.0, .30, (albedo.b - albedo.r) / max(albedo.b, .004));
+    albedo = mix(albedo, dot(albedo, vec3(.3, .59, .11)) * vec3(1.05, 1.0, .93), cold * .65 * pictured * (1.0 - v_view));
+  }
   if (h_slope != vec2(0.0)) n = normalize(n + h_along * h_slope.x + h_up * h_slope.y);
   open *= h_open;
   float facing = max(dot(n, u_sun), 0.0);
@@ -439,6 +444,12 @@ void main() {
   // Where trim and jambs keep the sun off, the lawn and the street still send some of it back.
   vec3 lit = albedo * (SUN_COLOUR * facing * reach * mix(.20, 1.0, h_sun) + skyLight(n, open) * 1.15);
   if (kind == 19) lit = cityFront(mix(vec3(dot(base, vec3(.3, .59, .11))), base, .84), v_st, seed, v_extra.y & 15, v_extra.y < 16 ? 0.0 : 2.4 + .3 * float(v_extra.y >> 4), v_kind.y, n, toEye, range, reach);
+  // Worn asphalt and concrete shine towards a low sun, more the flatter one looks along them.
+  if (kind >= 20 && n.z > .9 && reach > .01) {
+    vec3 ray = -toEye / range;
+    float skim = 1.0 - max(dot(n, -ray), 0.0);
+    lit += SUN_COLOUR * pow(max(dot(reflect(ray, n), u_sun), 0.0), 7.0) * (.012 + .16 * pow(skim, 5.0)) * reach;
+  }
   if (look.gloss > .01) {
     vec3 ray = -toEye / range;
     vec3 bounce = reflect(ray, n);

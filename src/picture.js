@@ -380,11 +380,11 @@ void main() {
   // Under dense trees the eye opens up.
   if (u_eyes > .01) colour = pow(max(colour, 0.0), vec3(1.0 - .31 * u_eyes));
 
-  // Colour: deeper darks, fuller midtones, cool shade against warm light.
+  // Colour: deeper darks, fuller midtones, neutral shade against warm light.
   float tone = dot(colour, vec3(.299, .587, .114));
-  colour = mix(vec3(tone), colour, 1.10);
-  colour = mix(colour, colour * colour * (3.0 - 2.0 * colour), .30);
-  colour += mix(vec3(-.006, .000, .014), vec3(.014, .005, -.012), smoothstep(.15, .75, tone));
+  colour = mix(vec3(tone), colour, 1.13);
+  colour = mix(colour, colour * colour * (3.0 - 2.0 * colour), .40);
+  colour += mix(vec3(.002, .000, .003), vec3(.014, .005, -.012), smoothstep(.15, .75, tone));
   colour += (grit - .5) / 255.0;
   out_FragColor = vec4(clamp(colour, 0.0, 1.0), 1.0);
 }`
