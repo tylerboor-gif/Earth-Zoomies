@@ -367,7 +367,11 @@ void main() {
   if (kind == 37) look.colour = carriageway(base, v_st, v_size.x, v_size.y, v_kind.y, v_extra.x, v_extra.y, range);
   else if (kind == 38) look.colour = pavementAt(base, v_st, v_size.x, seed, v_extra.y, range);
   else if (kind == 39) look.colour = asphaltAt(base, v_spot);
-  else if (kind == 6) look = streetObject(base, v_st, v_size, v_kind.y, v_extra.y, range);
+  else if (kind == 6) {
+    look = streetObject(base, v_st, v_size, v_kind.y, v_extra.y, range, n, toEye);
+    // Little of the sky reaches under a car.
+    if (v_extra.y <= 1 && v_size.x > 1.5) open = mix(.40, 1.0, smoothstep(.12, .75, v_st.y + max(n.z, 0.0)));
+  }
   else if (kind == 36 || kind == 32) look.colour = homeDrive(base, v_st, v_size.x, seed, kind == 36, range);
   else if (kind >= 30) {
     look.colour = shadeRoad(base, v_st, v_size.x, v_size.y, float(kind - 30), range);
@@ -477,11 +481,19 @@ void main() {
     vec3 bounce = reflect(ray, n);
     float mirror = .05 + .95 * pow(1.0 - max(dot(n, -ray), 0.0), 5.0);
     vec3 sky = skyAt(bounce, u_sun);
+    bool car = kind == 6 && v_extra.y <= 3;
     // Homes look out on trees and other homes, not on an empty horizon.
     float line = home ? skyline(bounce) : 0.0;
     sky = mix(home ? vec3(.15, .17, .12) : vec3(.12, .12, .11), sky, smoothstep(line - .08 + line * .5, line + .05, bounce.z));
-    sky += SUN_COLOUR * pow(max(dot(bounce, u_sun), 0.0), 600.0) * 6.0 * reach;
-    lit = mix(lit, sky, clamp(mirror + (kind == 9 ? .28 : home ? .20 : .08), 0.0, 1.0) * look.gloss);
+    if (car) {
+      // Lacquer over paint: a clear layer that mirrors the whole street.
+      sky = range < 90.0 ? streetSeen(bounce) : mix(vec3(.16, .15, .14), sky, smoothstep(.2, .7, bounce.z));
+      // Glass that leans back would show little but sky, and hide who sits behind it.
+      if (v_extra.y == 1) sky *= mix(.5, 1.0, mirror);
+      mirror += .035;
+    }
+    sky += SUN_COLOUR * pow(max(dot(bounce, u_sun), 0.0), 600.0) * (car ? 30.0 : 6.0) * reach;
+    lit = mix(lit, sky, clamp(mirror + (kind == 9 ? .28 : home ? .20 : car ? 0.0 : .08), 0.0, 1.0) * look.gloss);
   }
   // From high up a road is the road in the photograph.
   float view = 0.0;

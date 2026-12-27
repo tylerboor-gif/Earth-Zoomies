@@ -3,6 +3,7 @@
 // A street's own coordinates run across it (positive on the right hand side) and along it. Along
 // starts at the stop line zone of its first junction, so the shader knows how far the next one is.
 import { closeCar } from './cars.js'
+import { bench, bin, highLamp, hydrant, lantern, signalHead, turned } from './ironwork.js'
 import { rectangle } from './elevated.js'
 
 const WIDTHS = { motorway: 17, trunk: 14, primary: 11, secondary: 9, tertiary: 8, minor: 6, service: 4 }
@@ -480,7 +481,12 @@ export function layStreets(mesh, layer, place) {
   // Pavements, as wide as the space in front of the buildings.
   mesh.sink = 0
   const kerbTone = style.region === 'america' ? [168, 165, 156] : [150, 148, 144]
-  const kerb = (a, b, normal) => mesh.upClose(() => mesh.wall(a, b, [a[2] - KERB - .05, b[2] - KERB - .05], [a[2], b[2]], a[2], 1, normal, kerbTone, 0, KERB_FACE))
+  // from, to: how far along the street, so that its stones run on from one piece to the next.
+  const kerb = (a, b, normal, from, to) => mesh.upClose(() => {
+    const drop = KERB + .05, n = [normal[0], normal[1], 0], start = mesh.count
+    for (const [p, along, up] of [[a, from, -drop], [b, to, -drop], [b, to, 0], [a, from, 0]]) mesh.vertex([p[0], p[1], p[2] + up], along, up, 1, 1, kerbTone, n, 0, KERB_FACE)
+    mesh.indices.push(start, start + 1, start + 2, start, start + 2, start + 3)
+  })
   const slab = (p, u, v, size) => {
     const z = groundAt(...p) + ROAD_LIFT + KERB
     return mesh.vertex([p[0], p[1], z], u, v, size, 0, paveTone, up, PAVEMENT)
@@ -517,7 +523,7 @@ export function layStreets(mesh, layer, place) {
       // Round corners start this far back from where the kerbs would meet.
       const radius = Math.min(style.region === 'america' ? 4 : 2.6, usual, (inner[1] - inner[0]) * .3)
       corner.forEach(item => { item.radius = item.round && radius > .8 ? radius : 0 })
-      let last, previous
+      let last, lastAt, previous
       list.forEach((s, i) => {
         const end = i === 0 ? 0 : i === list.length - 1 ? 1 : -1, width = widths[i]
         const place = off => {
@@ -541,9 +547,10 @@ export function layStreets(mesh, layer, place) {
         if (last && Math.max(width, previous) > .35 && own(edge.at((s + list[i - 1]) / 2).p)) {
           mesh.indices.push(last[0], last[1], row[1], last[0], row[1], row[0])
           const n = edge.at((s + list[i - 1]) / 2).normal.map(value => -value * sign)
-          kerb(mesh.point(last[0]), mesh.point(row[0]), n)
+          kerb(mesh.point(last[0]), mesh.point(row[0]), n, lastAt, sa)
         }
         last = row
+        lastAt = sa
         previous = width
       })
       corner.forEach(({ arm, seen, radius }, end) => {
@@ -575,7 +582,7 @@ export function layStreets(mesh, layer, place) {
           mesh.indices.push(hub, last, index)
           const dx = point[0] - before[0], dy = point[1] - before[1], size = Math.hypot(dx, dy) || 1
           const out = [p[0] - centre[0], p[1] - centre[1]], sign = -dy * out[0] + dx * out[1] > 0 ? 1 : -1
-          kerb(mesh.point(last), mesh.point(index), [-dy / size * sign, dx / size * sign])
+          kerb(mesh.point(last), mesh.point(index), [-dy / size * sign, dx / size * sign], (k - 1) * 1.1, k * 1.1)
         }
         last = index
         before = point
@@ -690,10 +697,12 @@ const DARK = [44, 46, 48], STEEL = [128, 131, 133]
 
 function lamp(mesh, spot, toRoad, z, style, old) {
   if (style.region === 'america' && !old) {
-    post(mesh, spot, .1, z - .3, z + 8.6, STEEL, 5, .06)
-    const end = [spot[0] + toRoad[0] * 1.9, spot[1] + toRoad[1] * 1.9]
-    mesh.box(mix2(spot, end, .5), .95, .04, toRoad, z + 8.5, z + 8.6, STEEL)
-    mesh.box(end, .38, .15, toRoad, z + 8.42, z + 8.58, [92, 95, 97])
+    mesh.swap(() => highLamp(mesh, spot, toRoad, z), () => {
+      post(mesh, spot, .1, z - .3, z + 8.6, STEEL, 5, .06)
+      const end = [spot[0] + toRoad[0] * 1.9, spot[1] + toRoad[1] * 1.9]
+      mesh.box(mix2(spot, end, .5), .95, .04, toRoad, z + 8.5, z + 8.6, STEEL)
+      mesh.box(end, .38, .15, toRoad, z + 8.42, z + 8.58, [92, 95, 97])
+    })
     return
   }
   if (style.region === 'japan' || style.region === 'other') {
@@ -703,13 +712,19 @@ function lamp(mesh, spot, toRoad, z, style, old) {
   }
   // A lantern on an iron column.
   const iron = style.region === 'britain' ? [30, 32, 34] : style.city === 'paris' ? [48, 58, 52] : DARK
-  post(mesh, spot, .16, z - .3, z + .7, iron, 6, .12)
-  post(mesh, spot, .07, z + .7, z + 4.1, iron, 5, .05)
-  post(mesh, spot, .13, z + 4.1, z + 4.62, [222, 218, 200], 5, .24)
-  post(mesh, spot, .27, z + 4.62, z + 4.86, iron, 5, .03)
+  mesh.swap(() => lantern(mesh, spot, z, iron), () => {
+    post(mesh, spot, .16, z - .3, z + .7, iron, 6, .12)
+    post(mesh, spot, .07, z + .7, z + 4.1, iron, 5, .05)
+    post(mesh, spot, .13, z + 4.1, z + 4.62, [222, 218, 200], 5, .24)
+    post(mesh, spot, .27, z + 4.62, z + 4.86, iron, 5, .03)
+  })
 }
 
-function lights(mesh, [x, y], facing, low, shown, colour) {
+function lights(mesh, spot, facing, low, shown, colour) {
+  mesh.swap(() => signalHead(mesh, spot, facing, low, shown, colour), () => plainLights(mesh, spot, facing, low, shown, colour))
+}
+
+function plainLights(mesh, [x, y], facing, low, shown, colour) {
   mesh.box([x, y], .13, .17, facing, low, low + .98, colour)
   const side = [-facing[1], facing[0]], n = [facing[0], facing[1], 0]
   ;[[70, 14, 12], [70, 48, 8], [10, 54, 34]].forEach((dim, i) => {
@@ -809,10 +824,16 @@ export function furnish(mesh, plan, poi, { groundAt, toMetres, extent, style }) 
         stand(beside, normal, z, .85)
         if (style.region === 'america' && luck < .3) {
           const red = style.city === 'york' ? [40, 42, 44] : [186, 38, 30]
-          post(mesh, beside, .13, z, z + .62, red, 6, .12)
-          post(mesh, beside, .14, z + .62, z + .8, style.city === 'york' ? [170, 172, 172] : red, 6, .03)
-          mesh.box([beside[0], beside[1]], .23, .06, normal, z + .4, z + .52, red)
-        } else post(mesh, beside, .24, z, z + .95, style.city === 'paris' ? [92, 116, 92] : [58, 62, 60], 6, .28)
+          const cap = style.city === 'york' ? [170, 172, 172] : red
+          mesh.swap(() => hydrant(mesh, beside, normal, z, red, cap), () => {
+            post(mesh, beside, .13, z, z + .62, red, 6, .12)
+            post(mesh, beside, .14, z + .62, z + .8, cap, 6, .03)
+            mesh.box([beside[0], beside[1]], .23, .06, normal, z + .4, z + .52, red)
+          })
+        } else {
+          const tint = style.city === 'paris' ? [92, 116, 92] : [58, 62, 60]
+          mesh.swap(() => bin(mesh, beside, z, tint), () => post(mesh, beside, .24, z, z + .95, tint, 6, .28))
+        }
         counts.things++
       }
       // Signals stand on the driver's side, just before the crossing.
@@ -829,12 +850,13 @@ export function furnish(mesh, plan, poi, { groundAt, toMetres, extent, style }) 
         const shell = far ? style.city === 'york' ? [206, 160, 36] : [36, 38, 40] : [30, 32, 34]
         if (far && half > 3.6) {
           const reach = Math.min(half * .9, 6.5), tip = [spot[0] + over[0] * reach, spot[1] + over[1] * reach]
-          post(mesh, spot, .13, z - .2, z + 6.1, STEEL, 5, .09)
+          mesh.swap(() => turned(mesh, [...spot, z - .2], [[.2, 0], [.2, .5], [.13, .56], [.09, 6.3]], STEEL), () => post(mesh, spot, .13, z - .2, z + 6.1, STEEL, 5, .09))
           mesh.box(mix2(spot, tip, .5), reach / 2, .06, over, z + 5.7, z + 5.82, STEEL)
           lights(mesh, tip, facing, z + 5.1, shown, shell)
           lights(mesh, [spot[0] + facing[0] * .2, spot[1] + facing[1] * .2], facing, z + 2.7, shown, shell)
         } else {
-          post(mesh, spot, .07, z - .2, z + 3.5, far ? STEEL : [52, 54, 56], 5)
+          const tint = far ? STEEL : [52, 54, 56]
+          mesh.swap(() => turned(mesh, [...spot, z - .2], [[.13, 0], [.13, .45], [.07, .5], [.07, 3.66], [.05, 3.7]], tint), () => post(mesh, spot, .07, z - .2, z + 3.5, tint, 5))
           lights(mesh, [spot[0] + facing[0] * .16, spot[1] + facing[1] * .16], facing, z + 2.4, shown, shell)
         }
         counts.signals++
@@ -906,12 +928,17 @@ function mapped(mesh, { edges, plot, own }, poi, { groundAt, toMetres, extent, s
     if (name === 'bench') {
       block(spot, along, .9, .3, z - .3, z + .46)
       const wood = [128, 92, 60]
-      mesh.box(spot, .85, .22, along, z + .4, z + .46, wood)
-      mesh.box(move(0, -.24), .85, .03, along, z + .55, z + .88, wood)
-      for (const a of [-.65, .65]) mesh.box(move(a, 0), .04, .2, along, z, z + .4, DARK)
+      mesh.swap(() => bench(mesh, move, along, z), () => {
+        mesh.box(spot, .85, .22, along, z + .4, z + .46, wood)
+        mesh.box(move(0, -.24), .85, .03, along, z + .55, z + .88, wood)
+        for (const a of [-.65, .65]) mesh.box(move(a, 0), .04, .2, along, z, z + .4, DARK)
+      })
     } else if (name === 'waste_basket' || name === 'recycling') {
       stand(spot, along, z, name === 'recycling' ? 1.35 : .95, name === 'recycling' ? .45 : .3)
-      post(mesh, spot, name === 'recycling' ? .42 : .24, z, z + (name === 'recycling' ? 1.35 : .95), city === 'paris' ? [92, 116, 92] : name === 'recycling' ? [44, 92, 74] : [58, 62, 60], 6, .27)
+      const tint = city === 'paris' ? [92, 116, 92] : name === 'recycling' ? [44, 92, 74] : [58, 62, 60]
+      const plain = () => post(mesh, spot, name === 'recycling' ? .42 : .24, z, z + (name === 'recycling' ? 1.35 : .95), tint, 6, .27)
+      if (name === 'recycling') plain()
+      else mesh.swap(() => bin(mesh, spot, z, tint), plain)
     } else if (name === 'bollard') {
       stand(spot, along, z, .95, .2)
       post(mesh, spot, .08, z, z + .95, region === 'europe' || region === 'mediterranean' ? [74, 76, 78] : [38, 40, 42], 6, .07)

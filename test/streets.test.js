@@ -19,7 +19,7 @@ class Recorder {
 
   vertex(p, u, v, width, top, colour, normal, kind, flag = 0) {
     assert.ok([...p, u, v, width, top].every(Number.isFinite))
-    return this.vertices.push({ p, u, v, kind, flag, clear: top }) - 1
+    return this.vertices.push({ p, u, v, kind, flag, width, clear: top }) - 1
   }
 
   point(i) { return this.vertices[i].p }
@@ -77,7 +77,10 @@ test('cars park at the kerb and clear of the junction, on the side of the countr
   // Hull and cabin of every car, and at least one post for each lamp and signal, stop the player.
   assert.ok(counts.solids.length >= counts.cars * 2 + counts.lamps + counts.signals)
   assert.ok(counts.solids.every(({ ring, low, high }) => ring.length === 4 && high > low && ring.flat().every(Number.isFinite)))
-  for (const { p: [x, y], kind } of mesh.vertices) if (kind === 6) assert.ok(Math.min(Math.abs(x), Math.abs(y)) < plan.edges[0].half + .4 && Math.max(Math.abs(x), Math.abs(y)) > 12)
+  // Panels of cars carry the length of the car. Lamps and hydrants share the material, and stand on the pavement.
+  const panels = mesh.vertices.filter(({ kind, width }) => kind === 6 && width > 3)
+  assert.ok(panels.length > counts.cars * 40)
+  for (const { p: [x, y] } of panels) assert.ok(Math.min(Math.abs(x), Math.abs(y)) < plan.edges[0].half + .4 && Math.max(Math.abs(x), Math.abs(y)) > 12)
   assert.equal(streetStyle(51.5, -.1, 'britain').left, true)
   assert.equal(streetStyle(35.66, 139.7, 'japan').left, true)
   assert.equal(streetStyle(48.86, 2.34, 'europe').left, false)

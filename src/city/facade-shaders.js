@@ -51,12 +51,15 @@ vec3 roomBehind(vec2 at, vec3 look, vec2 low, vec2 high, float deep, float id, f
     return paint * .55 + vec3(1.0, .90, .72) * smoothstep(.20, .14, lamp.x) * smoothstep(.34, .28, lamp.y) * mix(.45, 1.3, shop);
   }
   if (reach.z <= t) {
-    // Shelves or furniture along the back wall.
-    vec2 thing = vec2(hit.x / mix(.62, .27, shop), (hit.y - low.y) / mix(.48, .36, shop));
-    float tone = roomHash(floor(thing) + id * 17.0), kindOf = roomHash(vec2(floor(thing.y), id * 5.0));
-    float filled = step(hit.y - low.y, mix(1.1, 2.2, shop)) * step(.22, tone) * step(.12, fract(thing.y)) * step(.08, fract(thing.x));
-    vec3 goods = mix(mix(vec3(.20, .16, .12), vec3(.60, .54, .44), tone), mix(vec3(.45, .20, .14), vec3(.20, .30, .36), kindOf), .45);
-    return mix(paint * mix(.5, .34, shop), goods * .6, filled) * mix(.55, 1.0, shop);
+    // Shelves along the back wall: boards with goods of every height on them, or a few cabinets.
+    vec2 thing = vec2(hit.x / mix(.62, .17, shop), (hit.y - low.y) / mix(.48, .38, shop)), at_ = fract(thing);
+    float tone = roomHash(floor(thing) + id * 17.0), row = roomHash(vec2(floor(thing.y), id * 5.0));
+    float shelf = step(hit.y - low.y, mix(1.1, 2.3, shop)), board = shelf * step(at_.y, .09);
+    float filled = shelf * step(.14, tone) * step(at_.y, .42 + .5 * fract(tone * 7.0)) * step(.05, at_.x) * step(at_.x, .70 + .28 * fract(tone * 13.0));
+    vec3 goods = mix(mix(vec3(.24, .19, .14), vec3(.56, .51, .43), fract(tone * 5.0)), mix(vec3(.38, .15, .11), vec3(.13, .22, .28), step(.5, fract(tone * 23.0))), step(.72, fract(row * 3.0 + tone * 11.0)));
+    goods *= (.72 + .4 * step(abs(at_.y - .34), .07)) * (1.0 - .35 * smoothstep(.55, 1.0, at_.y));
+    vec3 seen = mix(paint * mix(.5, .26, shop), goods * .62, filled);
+    return mix(seen, paint * .75, board) * mix(.55, 1.0, shop);
   }
   return paint * .5 * fall;
 }
@@ -297,6 +300,8 @@ vec3 cityFront(vec3 base, vec2 uv, float seed, int family, float g, int flags, v
       float course = ground ? .62 : .48, row = floor(uv.y / course);
       at += vec2(roomHash(vec2(floor(uv.x / (course * 2.1) + .5 * mod(row, 2.0)), row)), roomHash(vec2(row, seed * 9.0))) * 11.0;
     }
+    // Cast concrete has large stains, on which a ragged seam would show.
+    scanRagged = layer != SCAN_CAST;
     s_scan = scanned(layer, at, upX, upY);
     // The scan's red bricks lie in blue-grey mortar relative to their average. On pale brick only light and dark count.
     if (skin == 0) s_scan.tint = mix(vec3(dot(s_scan.tint, vec3(.3, .59, .11))), s_scan.tint, clamp((base.r - base.b) * 2.6 - .1, 0.0, .9));
@@ -487,6 +492,11 @@ vec3 cityFront(vec3 base, vec2 uv, float seed, int family, float g, int flags, v
         float half_width = sort_ > .4 && sort_ < .7 ? mix(.034, .012, smoothstep(tall * .55, tall * .75, rise)) : wide * .42;
         float there = step(rise, tall) * step(across, half_width);
         vec3 thing = mix(mix(vec3(.55, .48, .38), vec3(.22, .28, .30), step(.6, fract(pick * 11.0))), vec3(.45, .17, .12), step(.84, fract(pick * 17.0)));
+        // Labels, caps and lids.
+        float up_ = rise / max(tall, .01), bottle = step(.4, sort_) * step(sort_, .7);
+        thing = mix(thing, vec3(.66, .62, .52), step(abs(up_ - .28), .14) * bottle + step(abs(up_ - .55), .16) * step(across, wide * .26) * (1.0 - bottle) * step(.4, fract(pick * 29.0)));
+        thing = mix(thing, vec3(.10, .09, .08), step(.94, up_) * bottle + step(abs(up_ - .86), .012) * (1.0 - bottle));
+        thing += .22 * smoothstep(half_width * .30, .0, abs(across - half_width * .45)) * bottle;
         thing *= (.65 + .35 * smoothstep(0.0, max(tall, .01), rise)) * (1.0 - .35 * smoothstep(half_width * .5, half_width, across));
         if (id > .62) {
           // Shoulders, waist and skirt or legs, on a stand.
