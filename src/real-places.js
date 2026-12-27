@@ -4,6 +4,7 @@ import {
   PixelFormat, PrimitiveType, RenderState, Sampler, ShaderProgram, ShaderSource, Texture, TextureMagnificationFilter,
   TextureMinificationFilter, TextureWrap, Transforms, VertexArray, BlendingState,
 } from 'cesium'
+import { SATELLITE_URL } from './satellite.js'
 import { liveGroundShaders } from './live-ground-shaders.js'
 import { regionAt } from './live-ground/recipe.js'
 import { GroundPlants } from './plants/ground-plants.js'
@@ -44,7 +45,7 @@ const QUALITY = {
 // Any other ground on Earth is built while you fly, one square at a time.
 const LIVE_URLS = {
   heights: 'https://elevation-tiles-prod.s3.amazonaws.com/terrarium/{z}/{x}/{y}.png',
-  photo: 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless/default/WGS84/{z}/{y}/{x}.jpg',
+  photo: SATELLITE_URL,
 }
 const MAP_INDEX = 'https://tiles.openfreemap.org/planet'
 const LIVE_BELOW = 14000

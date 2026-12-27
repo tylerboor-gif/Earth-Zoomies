@@ -63,15 +63,14 @@ import {
 import { RhodesRealm } from './wonders/rhodes-realm.js'
 import { RHODES, RHODES_RETURN_GATE, harborFloor, islandHeight, resolveHarbor, rhodesLocal, rhodesPosition, traceHarbor } from './wonders/rhodes-layout.js'
 import { ride as rhodesWaves } from './wonders/rhodes-sea.js'
+import { SATELLITE_CREDIT, SATELLITE_TONE, SATELLITE_URL } from './satellite.js'
 import { GizaRealm } from './wonders/giza-realm.js'
 import { GIZA, crossGizaLowGate, crossGizaReturnGate, gizaFloor, gizaLocal, gizaPosition, resolveGiza, traceGiza } from './wonders/giza-layout.js'
 
 const TERRARIUM_URL = 'https://elevation-tiles-prod.s3.amazonaws.com/terrarium'
 const BUNDLED_TERRAIN = `${import.meta.env.BASE_URL}world/terrain/`
-const IMAGERY_URL = 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless/default/WGS84/{z}/{y}/{x}.jpg'
 const USGS_URL = 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}'
 const TERRAIN_CREDIT = '<a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">Mapzen Terrain Tiles</a>'
-const IMAGERY_CREDIT = '<a href="https://cloudless.eox.at" target="_blank" rel="noopener">EOxCloudless · EOX IT Services GmbH · Copernicus Sentinel 2016</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>'
 const NASA_CREDIT = '<a href="https://earthdata.nasa.gov/data/tools/gibs" target="_blank" rel="noopener">NASA Blue Marble / GIBS</a>'
 const USGS_CREDIT = '<a href="https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer" target="_blank" rel="noopener">USDA / USGS The National Map: Orthoimagery</a>'
 const TILE_EDGE = 256
@@ -487,14 +486,14 @@ export class EarthWorld {
       credit: new Credit(NASA_CREDIT, true),
     }))
     const satellite = new UrlTemplateImageryProvider({
-      url: IMAGERY_URL,
+      url: SATELLITE_URL,
       tilingScheme: new GeographicTilingScheme(),
       maximumLevel: 14,
-      credit: new Credit(IMAGERY_CREDIT, true),
+      credit: new Credit(SATELLITE_CREDIT, true),
     })
     // Keep the sharper bundled Blue Marble until the first useful live imagery arrives.
     omitCoarseImagery(satellite, 3)
-    this.satelliteLayer = new ImageryLayer(satellite, { show: false })
+    this.satelliteLayer = new ImageryLayer(satellite, { show: false, ...SATELLITE_TONE })
     this.viewer.imageryLayers.add(this.satelliteLayer)
 
     const aerial = new UrlTemplateImageryProvider({
@@ -1436,8 +1435,8 @@ export class EarthWorld {
     const layer = this.satelliteLayer
     layer.brightness = on ? 1.25 : 1
     layer.contrast = on ? .72 : 1
-    layer.saturation = on ? .62 : 1
-    layer.gamma = on ? 1.3 : 1
+    layer.saturation = SATELLITE_TONE.saturation * (on ? .62 : 1)
+    layer.gamma = SATELLITE_TONE.gamma * (on ? 1.3 : 1)
     this.terrainDetail.uniforms.haze = on ? 1 : 0
   }
 

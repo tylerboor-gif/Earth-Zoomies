@@ -12,6 +12,8 @@ const ZOOM = 14
 const TILES = 2 ** ZOOM
 const SCAN_TIMEOUT = 12000
 const AT_ONCE = 8
+// New suburbs lie far from the middle of their town: tiles to each side, about 2 km each.
+const TOWN_REACH = 5
 
 const TYPES = {
   street: 'st str', avenue: 'ave av', road: 'rd', drive: 'dr drv', lane: 'ln', court: 'ct crt', circle: 'cir', boulevard: 'blvd boul', parkway: 'pkwy pky',
@@ -262,7 +264,7 @@ export async function findAddress(text, { signal, streets, cities = [], census =
   const near = (await Promise.race([streets?.catch(() => []) ?? [], patience])).slice(0, 3)
   const zip = wanted.zip ? await centre(wanted.zip) : undefined
   let nearest
-  for (const [anchors, reach, trusted] of [[near, 1, true], [zip ? [zip] : cities.slice(0, 2), zip ? 4 : 3, false]]) {
+  for (const [anchors, reach, trusted] of [[near, 1, true], [zip ? [zip] : cities.slice(0, 2), TOWN_REACH, false]]) {
     if (!anchors.length) continue
     const found = await scanAddresses(wanted, anchors, { reach, trusted, signal, tile })
     if (found.exact) return { places: [toPlace(found.exact, { exact: true })], failed: false }
