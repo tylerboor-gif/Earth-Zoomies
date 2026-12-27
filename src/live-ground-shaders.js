@@ -139,6 +139,7 @@ void main() {
       float lush = lushness(growing, soft.a);
       vec3 clumps = texture(u_grainMap, v_place.xy / 4.7).rgb;
       Scan turf = skin;
+      scanRagged = true;
       if (field < .62) {
         // Bare ground is raked gravel where it is pale, leaves and needles under dark trees, and else soil.
         float seen = dot(growing, vec3(.3, .59, .11)), mixed = (clumps.b - .5) * .9;

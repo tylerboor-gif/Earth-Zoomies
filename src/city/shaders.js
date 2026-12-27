@@ -22,6 +22,8 @@ uniform vec4 u_photoA[4];
 uniform vec4 u_photoB[4];
 uniform vec4 u_photoC[4];
 out vec3 v_place;
+// Where the paving really lies, before it is moved towards the eye, so that its stones stay put.
+out vec2 v_spot;
 out vec2 v_st;
 flat out vec4 v_tint;
 flat out vec3 v_facing;
@@ -55,6 +57,7 @@ bool within(vec2 p, vec4 region) { return region.z > region.x && all(greaterThan
 
 void main() {
   v_place = corner;
+  v_spot = corner.xy;
   v_st = st;
   v_tint = tint;
   v_facing = (facing.xyz * 255.0 - 128.0) / 127.0;
@@ -95,6 +98,7 @@ void main() {
 }`, `${shared}${airShared}${sunShared}${surfacesShared}${signShared}
 uniform sampler2D u_surfaces;
 in vec3 v_place;
+in vec2 v_spot;
 flat in vec4 v_roof;
 in vec2 v_st;
 flat in vec4 v_tint;
@@ -353,11 +357,16 @@ void main() {
   if (kind < 30 && kind != 19 && kind != 7) homeFrame(n, toEye, range);
   if (kind == 6) n = bodyCurve(normalize(v_body), v_st, v_size, v_kind.y, v_extra.y);
   float aa = clamp(length(fwidth(v_st)) * .6, .006, .5);
+  s_dx = dFdx(v_spot);
+  s_dy = dFdy(v_spot);
+  scanRagged = true;
+  s_scan = Scan(vec3(1.0), vec2(0.0), .5, .8, 0.0);
+  vec2 stX = dFdx(v_st), stY = dFdy(v_st);
   float open = 1.0, pictured = 0.0;
   Look look = Look(base, 0.0, 1.0);
   if (kind == 37) look.colour = carriageway(base, v_st, v_size.x, v_size.y, v_kind.y, v_extra.x, v_extra.y, range);
   else if (kind == 38) look.colour = pavementAt(base, v_st, v_size.x, seed, v_extra.y, range);
-  else if (kind == 39) look.colour = asphaltAt(base, v_place.xy, range, length(fwidth(v_place.xy)));
+  else if (kind == 39) look.colour = asphaltAt(base, v_spot);
   else if (kind == 6) look = streetObject(base, v_st, v_size, v_kind.y, v_extra.y, range);
   else if (kind == 36 || kind == 32) look.colour = homeDrive(base, v_st, v_size.x, seed, kind == 36, range);
   else if (kind >= 30) {
@@ -408,7 +417,8 @@ void main() {
     look = Look(signFace(base, v_st, v_size, v_kind.y, v_extra.y), .25, 1.0);
   } else if (kind == 19) look.gloss = 0.0;
   else if (kind == 0) {
-    look.colour = flag > 4 ? fitting(base, v_st, flag, seed) : surface(base, v_st / 1.8, 2.0, range, .5);
+    if (flag == 4) s_scan = scanned(SCAN_CONCRETE, v_st, stX, stY);
+    look.colour = flag == 4 ? kerbFace(base, v_st, range) : flag > 4 ? fitting(base, v_st, flag, seed) : surface(base, v_st / 1.8, 2.0, range, .5);
   } else {
     // Painted walls and brick are quieter outdoors than their colour names suggest.
     base = mix(vec3(dot(base, vec3(.3, .59, .11))), base, .74);
@@ -433,7 +443,9 @@ void main() {
     // Daylight fades under the eaves and close to the ground.
     open = mix(.62, 1.0, smoothstep(0.0, 2.6, v_st.y)) * mix(.80, 1.0, smoothstep(0.0, .9, abs(v_size.y - v_st.y)));
   }
-  vec3 albedo = linear(look.colour) * (kind < 20 ? .72 : kind < 30 ? mix(.76, .88, pictured) : .88);
+  // White boards and shingles in the sun are no whiter than concrete.
+  bool home = kind <= 5 || kind == 12;
+  vec3 albedo = linear(look.colour) * (home ? .72 : kind < 20 ? .80 : kind < 30 ? mix(.76, .88, pictured) : .88) * s_scan.tint;
   // The photograph has the sun in it already. Lit again, roofs would jump to near white on the way down.
   albedo *= mix(vec3(1.0), 1.27 / (SUN_COLOUR * max(u_sun.z, .2) + SKY_COLOUR), pictured);
   // Roofs in a tower's shade are photographed blue. Low down they get their shade here instead.
@@ -441,7 +453,8 @@ void main() {
     float cold = smoothstep(.0, .30, (albedo.b - albedo.r) / max(albedo.b, .004));
     albedo = mix(albedo, dot(albedo, vec3(.3, .59, .11)) * vec3(1.05, 1.0, .93), cold * .65 * pictured * (1.0 - v_view));
   }
-  vec3 flat_ = n;
+  vec3 level = n;
+  if (kind >= 30) n = normalize(n + vec3(s_scan.slope - s_lean, 0.0));
   if (h_slope != vec2(0.0)) n = normalize(n + h_along * h_slope.x + h_up * h_slope.y);
   // Most of the sky's light falls from above, so joints and edges stand out in the shade as well.
   open *= h_open * (1.0 + clamp(h_slope.y * .55 + h_slope.x * .20, -.40, .40) * (1.0 - h_skin.clear));
@@ -449,11 +462,12 @@ void main() {
   float reach = sunReach(v_place, n);
   // Where trim and jambs keep the sun off, the lawn and the street still send some of it back.
   float sunny = reach * mix(.20, 1.0, h_sun);
-  vec3 lit = h_skin.clear > 0.0 ? scanLight(albedo, n, flat_, h_skin, toEye / range, sunny, open * 1.15)
+  vec3 lit = kind >= 30 ? scanLight(albedo, n, level, s_scan, toEye / range, reach, open * 1.15)
+    : h_skin.clear > 0.0 ? scanLight(albedo, n, level, h_skin, toEye / range, sunny, open * 1.15)
     : albedo * (SUN_COLOUR * facing * sunny + skyLight(n, open) * 1.15);
   if (kind == 19) lit = cityFront(mix(vec3(dot(base, vec3(.3, .59, .11))), base, .84), v_st, seed, v_extra.y & 15, v_extra.y < 16 ? 0.0 : 2.4 + .3 * float(v_extra.y >> 4), v_kind.y, n, toEye, range, reach);
   // Worn asphalt and concrete shine towards a low sun, more the flatter one looks along them.
-  if (kind >= 20 && n.z > .9 && reach > .01) {
+  if (kind >= 20 && kind < 30 && n.z > .9 && reach > .01) {
     vec3 ray = -toEye / range;
     float skim = 1.0 - max(dot(n, -ray), 0.0);
     lit += SUN_COLOUR * pow(max(dot(reflect(ray, n), u_sun), 0.0), 7.0) * (.012 + .16 * pow(skim, 5.0)) * reach;
@@ -463,7 +477,6 @@ void main() {
     vec3 bounce = reflect(ray, n);
     float mirror = .05 + .95 * pow(1.0 - max(dot(n, -ray), 0.0), 5.0);
     vec3 sky = skyAt(bounce, u_sun);
-    bool home = kind <= 5 || kind == 12;
     // Homes look out on trees and other homes, not on an empty horizon.
     float line = home ? skyline(bounce) : 0.0;
     sky = mix(home ? vec3(.15, .17, .12) : vec3(.12, .12, .11), sky, smoothstep(line - .08 + line * .5, line + .05, bounce.z));
