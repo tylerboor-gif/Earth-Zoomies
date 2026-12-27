@@ -110,13 +110,27 @@ export function closeCar(mesh, spot, dir, z, model, colour, sign) {
     points.forEach((p, i) => mesh.vertex(at(...p), ...(st?.[i] ?? [0, 0]), size, 0, tint, n, SHINY))
     mesh.indices.push(start, start + 1, start + 2, start, start + 2, start + 3)
   }
+  /** A small closed shape, lit as if it swelled out from its middle. */
+  const pod = (rings, middle) => {
+    mesh.family = METAL
+    const index = rings.map((ring, r) => ring.map(p => mesh.vertex(at(...p), 0, p[2], 0, 0, colour, turned([(p[0] - middle[0]) * (r < 2 ? 1.6 : .4), (p[1] - middle[1]) * .8, (p[2] - middle[2]) * 1.4]), SHINY)))
+    for (let k = 1; k < 7; k++) mesh.indices.push(index[0][0], index[0][k], index[0][k + 1])
+    for (let r = 1; r < rings.length; r++) for (let k = 0; k < 8; k++) {
+      const n = (k + 1) % 8
+      mesh.indices.push(index[r - 1][k], index[r - 1][n], index[r][n], index[r - 1][k], index[r][n], index[r][k])
+    }
+  }
   for (const s of [-1, 1]) {
-    // A mirror on its foot.
-    const m = hood + .40, x0 = half - .10, x1 = half + .13, y0 = belt + .01, y1 = belt + .15
-    quad([[m, x0, y0 + .03], [m + .03, x1, y0], [m + .03, x1, y1], [m, x0, y1 - .02]].map(([a, b, c]) => [a, b * s, c]), [-1, s * .35, .25], colour, METAL)
-    quad([[m + .03, x1, y0], [m + .13, x1 - .02, y0], [m + .13, x1 - .02, y1], [m + .03, x1, y1]].map(([a, b, c]) => [a, b * s, c]), [0, s, .1], colour, METAL)
-    quad([[m + .13, x0, y0 + .03], [m + .13, x1 - .02, y0], [m + .13, x1 - .02, y1], [m + .13, x0, y1 - .02]].map(([a, b, c]) => [a, b * s, c]), [1, 0, 0], [40, 44, 50], METAL)
-    quad([[m, x0, y1 - .02], [m + .03, x1, y1], [m + .13, x1 - .02, y1], [m + .13, x0, y1 - .02]].map(([a, b, c]) => [a, b * s, c]), [0, 0, 1], colour, METAL)
+    // A mirror: a rounded shell on a short arm, open at the back where the glass is.
+    const m = hood + .42, away = half + .07, up = belt + .10
+    const shell = [[0, .25], [.02, .72], [.07, .98], [.13, 1]].map(([back, share]) => Array.from({ length: 8 }, (_, i) => {
+      const angle = i / 8 * Math.PI * 2, c = Math.cos(angle), v = Math.sin(angle)
+      return [m + back, (away + Math.sign(c) * Math.abs(c) ** .7 * .115 * share) * s, up + Math.sign(v) * Math.abs(v) ** .7 * .075 * share]
+    }))
+    pod(shell, [m + .09, away * s, up])
+    const glass = shell.at(-1).map(p => [p[0] - .012, blend(p[1], away * s, .06), blend(p[2], up, .08)])
+    quad([glass[1], glass[3], glass[5], glass[7]], [1, 0, 0], [120, 128, 136], METAL)
+    quad([[m + .05, (half - .12) * s, belt - .01], [m + .12, (half - .12) * s, belt - .01], [m + .11, away * s, up - .04], [m + .06, away * s, up - .04]], [-.4, 0, 1], [30, 31, 33], METAL)
     for (const axle of [.82, long - .86]) {
       const face = (half + .012) * s, inner = (half - .2) * s, R = .335
       mesh.family = WHEEL
