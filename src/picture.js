@@ -506,7 +506,7 @@ export class Picture {
         u_time: () => this.daylight.time, u_eyes: () => this.eyes } })
     this.parts = { x: 0, y: 0, z: 0, w: 0 }
     this.eyes = 0
-    this.exposure = 1.14
+    this.exposure = 1.42
     keepBrightLight(scene)
     const finish = this.stage.execute
     this.stage.execute = (context, colour, depth, id) => {

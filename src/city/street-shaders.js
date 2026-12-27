@@ -83,7 +83,7 @@ vec3 carriageway(vec3 base, vec2 st, float halfWidth, float clear, int flags, in
   float px = max(pixel.x, pixel.y);
   vec2 p = v_spot, across = uphill(st.x, p);
   vec3 colour = asphaltAt(service ? base * .93 : base, p);
-  if (!city && !service && !fast) colour *= vec3(.80, .81, .84);
+  if (!city && !service && !fast) colour *= vec3(.98, .96, .93);
   float lateral = abs(st.x);
   if (lateral > halfWidth && !service) {
     vec3 pan = vec3(.47, .46, .43) * (.86 + .22 * tileGrain(p * .7)) * (1.0 - .22 * smoothstep(.62, .80, tileGrain(p * 3.1)));
