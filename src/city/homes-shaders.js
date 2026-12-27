@@ -2,11 +2,6 @@
 // what stands out or lies deep on a real wall does so here too, by the angle of the eye and the sun.
 // Eras: 0 European, 1 ranch, 2 colonial, 3 split level, 4 craftsman, 5 modern, 6 British, 7 Spanish.
 export const homesShader = `
-uniform sampler2D u_brick;
-uniform sampler2D u_shingle;
-uniform sampler2D u_stone;
-uniform sampler2D u_stucco;
-
 // Along the wall, up the wall, and out of it.
 vec3 h_along, h_up;
 // The way into the wall for the eye, and the way back to the sun, for each metre of depth.
@@ -14,6 +9,8 @@ vec2 h_into, h_toSun;
 vec2 h_dx, h_dy;
 vec2 h_slope;
 float h_sun, h_open, h_near;
+// The scanned material at this spot, for the light. Trim, glass and doors take it away again.
+Scan h_skin;
 
 void homeFrame(vec3 n, vec3 toEye, float range) {
   vec3 t = length(n.xy) > .05 ? vec3(normalize(vec2(-n.y, n.x)), 0.0) : vec3(1.0, 0.0, 0.0);
@@ -36,23 +33,28 @@ float stripe(float away, float half_, float aa) {
   return covered(away - wide, aa * .7) * half_ / wide;
 }
 
-// Far away only the average of a material is left, and that needs no picture.
-vec4 laid(sampler2D map, vec2 uv, vec2 size) {
-  return h_near > 0.0 ? textureGrad(map, uv / size, h_dx / size, h_dy / size) : vec4(.5, .5, .5, .8);
+// What a scanned material does to the paint. rich: how much of its own colours it keeps.
+vec3 worn(int layer, vec2 uv, float depth, float rich) {
+  h_skin = scanned(layer, uv, h_dx, h_dy);
+  h_slope = h_skin.slope * depth;
+  return pow(max(mix(vec3(dot(h_skin.tint, vec3(.3, .59, .11))), h_skin.tint, rich), .001), vec3(1.0 / 2.2));
 }
 
-float patchy(vec2 uv, float seed) { return .93 + .09 * tileGrain(uv * .55 + seed * 40.0) + .05 * tileGrain(uv * 2.3); }
+// Something smooth covers the wall here.
+void smoothed(float on) {
+  h_slope *= 1.0 - on;
+  h_skin.clear *= 1.0 - on;
+}
+
+float patchy(vec2 uv, float seed) { return .96 + .035 * tileGrain(uv * .55 + seed * 40.0) + .045 * tileGrain(uv * 2.3); }
 
 vec3 brickwork(vec3 base, vec2 uv, float seed) {
-  vec4 s = laid(u_brick, uv + seed * 3.0, vec2(2.032, 1.6256));
-  h_slope = (s.rg * 2.0 - 1.0) * h_near;
-  float tone = s.b * 2.0;
   base = mix(vec3(dot(base, vec3(.3, .59, .11))), base, .80);
-  // Bricks that sat closer to the fire turn darker and bluer.
-  vec3 face = base * pow(vec3(tone), vec3(1.0, 1.25, 1.05));
-  vec3 mortar = mix(vec3(.66, .63, .58), vec3(.74, .71, .65), fract(seed * 9.0));
-  h_open *= mix(.86, 1.0, s.a);
-  return mix(mortar * (.75 + .25 * tone), face, s.a) * patchy(uv, seed);
+  vec3 wear = worn(SCAN_BRICK, uv + floor(seed * 3.0) * .7, 1.0, .55);
+  // The joints are deeper than the bricks, and their mortar is no redder on a red wall.
+  float joint = smoothstep(.42, .22, h_skin.height) * h_skin.clear;
+  vec3 mortar = mix(vec3(.60, .57, .52), vec3(.70, .67, .61), fract(seed * 9.0));
+  return mix(base * wear, mortar * mix(.8, 1.0, min(wear.g, 1.0)), joint * .7) * patchy(uv, seed);
 }
 
 // Boards that overlap. Each one keeps the top of the board below it in shade.
@@ -84,50 +86,43 @@ vec3 battens(vec3 base, vec2 uv, float seed) {
 }
 
 vec3 rendered(vec3 base, vec2 uv, float seed) {
-  vec4 s = laid(u_stucco, uv, vec2(1.8));
-  h_slope = (s.rg * 2.0 - 1.0) * .55 * h_near;
+  // Sprayed on homes, it has a finer grain than the scanned wall.
+  h_dx *= 2.2;
+  h_dy *= 2.2;
+  vec3 wear = worn(SCAN_STUCCO, uv * 2.2 + seed * 5.0, .32, .3);
+  h_dx /= 2.2;
+  h_dy /= 2.2;
+  h_skin.height = mix(.75, h_skin.height, .4);
   // Rain leaves long faint marks down a rendered wall.
   float rain = tileGrain(vec2(uv.x * 2.2 + seed * 60.0, uv.y * .22));
-  return base * mix(1.0, s.b * 2.0, .6) * (.95 + .07 * rain) * patchy(uv * .6, seed);
+  return base * wear * (.98 + .03 * rain) * patchy(uv * .6, seed);
 }
 
 vec3 stonework(vec3 base, vec2 uv, float seed) {
-  vec4 s = laid(u_stone, uv + seed * 5.0, vec2(2.27));
-  h_slope = (s.rg * 2.0 - 1.0) * .8 * h_near;
-  float tone = s.b * 2.0;
-  h_open *= mix(.75, 1.0, smoothstep(.15, .6, s.a));
-  return base * tone * mix(vec3(1.0), vec3(1.07, 1.0, .88), clamp((1.05 - tone) * 1.6, -.5, 1.0));
+  return base * worn(fract(seed * 13.0) < .6 ? SCAN_ASHLAR : SCAN_RUBBLE, uv + seed * 5.0, 1.0, .8) * patchy(uv, seed);
 }
 
-// Asphalt shingles in courses of 14 cm, in tabs of all widths, as they are laid today.
+// Rows of tiles still show from the street, where single ones are too small to see.
+float courses(vec2 uv, float show) {
+  float pixel = (abs(h_dx.y) + abs(h_dy.y)) * .6 + .0006;
+  return 1.0 - .34 * stripe((1.0 - fract(uv.y / show)) * show, .035, pixel) * (1.0 - h_skin.clear) * (1.0 - smoothstep(show * .3, show * .9, pixel));
+}
+
+// Asphalt shingles in tabs of all widths, as they are laid today.
 vec3 shingles(vec3 base, vec2 uv, float seed) {
-  vec4 s = laid(u_shingle, uv + seed * 7.0, vec2(2.0));
-  h_slope = (s.rg * 2.0 - 1.0) * 1.6 * h_near;
-  float tone = s.b * 2.0;
-  float worn = tileGrain(vec2(uv.x * .9, uv.y * .25) + seed * 50.0);
-  return base * mix(1.0, tone, .62) * (.96 + .08 * worn);
+  vec3 wear = worn(SCAN_SHINGLES, uv + seed * 7.0, 1.0, 1.0);
+  float faded = tileGrain(vec2(uv.x * .9, uv.y * .25) + seed * 50.0);
+  return base * mix(vec3(1.0), wear, .85) * (.96 + .08 * faded);
 }
 
-// Barrel tiles: a row of rounded backs, each course over the next.
-vec3 clayTiles(vec3 base, vec2 uv, float aa) {
-  vec2 cell = vec2(uv.x / .23, uv.y / .36);
-  vec2 at = fract(cell);
-  float clear = 1.0 - smoothstep(.035, .13, aa);
-  float round_ = at.x * 2.0 - 1.0;
-  float gutter = smoothstep(.62, .95, abs(round_));
-  h_slope = vec2(round_ * 1.1 * (1.0 - gutter), .12) * clear;
-  float id = surfaceNoise(floor(cell));
-  float lip = stripe((1.0 - at.y) * .36, .030, (abs(h_dx.y) + abs(h_dy.y)) * .6 + .0006);
-  h_open *= 1.0 - (gutter * .45 + lip * .35) * clear;
-  h_sun *= 1.0 - (gutter * .55 + lip * .75) * clear - .22 * (1.0 - clear);
-  return base * (1.0 + (id - .5) * .34 * clear) * (.96 + .07 * tileGrain(uv * .7));
+// Barrel tiles: rows of rounded backs, each course over the next.
+vec3 clayTiles(vec3 base, vec2 uv, float seed) {
+  return base * worn(SCAN_CLAY, uv + seed * 7.0, 1.0, .35) * courses(uv, .36) * (.96 + .07 * tileGrain(uv * .7));
 }
 
 // Flat clay or concrete tiles and slates.
 vec3 plainTiles(vec3 base, vec2 uv, float seed) {
-  vec4 s = laid(u_shingle, uv * vec2(1.0, .78) + seed * 7.0, vec2(2.0));
-  h_slope = (s.rg * 2.0 - 1.0) * 2.2 * h_near;
-  return base * mix(1.0, s.b * 2.0, .9) * (.92 + .14 * tileGrain(uv * .8 + seed * 30.0));
+  return base * worn(SCAN_SLATE, uv + seed * 7.0, 1.0, .4) * courses(uv, .36) * (.94 + .10 * tileGrain(uv * .8 + seed * 30.0));
 }
 
 vec3 seams(vec3 base, vec2 uv, float aa) {
@@ -148,7 +143,7 @@ void raised(inout Look look, vec2 p, vec2 half_, float out_, vec3 colour, float 
   float edge = distanceToBox(p, half_), on = covered(edge, aa);
   h_sun *= 1.0 - shadeOf(p, half_, out_, aa) * (1.0 - on);
   if (on < .004) return;
-  h_slope *= 1.0 - on;
+  smoothed(on);
   h_sun = mix(h_sun, 1.0, on);
   h_open = mix(h_open, 1.0, on);
   look.colour = mix(look.colour, colour * (1.0 - .35 * stripe(abs(edge + .003), .003, aa)), on);
@@ -236,7 +231,7 @@ void window(inout Look look, vec2 p, Window w, float id, float aa) {
   vec3 found = mix(mix(glass, frame, wood), side, jamb);
   h_sun = mix(sunBefore, mix(mix(glassSun, lit, wood), foot * lit * .8, jamb), inside_);
   h_open = mix(openBefore, mix(mix(glassOpen, .82, wood), mix(.62, .45, head), jamb), inside_);
-  h_slope *= 1.0 - inside_;
+  smoothed(inside_);
   look.colour = mix(look.colour, found, inside_);
   look.gloss = max(look.gloss * (1.0 - inside_), inside_ * (1.0 - jamb) * (1.0 - wood));
 }
@@ -263,7 +258,7 @@ void frontDoor(inout Look look, vec2 uv, float width, float seed, int era, vec3 
   float jamb = 1.0 - covered(distanceToBox(q, whole), aa);
   vec3 paint = doorPaint(seed, era), colour = paint;
   float glass = 0.0;
-  h_slope *= 1.0 - inside_;
+  smoothed(inside_);
   vec2 rest = vec2(abs(q.x), q.y);
   if (era == 5) {
     glass = covered(distanceToBox(q - vec2(.26, .05), vec2(.07, .74)), aa);
@@ -282,7 +277,7 @@ void frontDoor(inout Look look, vec2 uv, float width, float seed, int era, vec3 
     colour *= 1.0 - .30 * bevel(rest - vec2(.20, .16), vec2(.135, .32), .010, aa);
     colour *= 1.0 - .30 * bevel(rest - vec2(.20, .75), vec2(.135, .14), .010, aa);
   }
-  h_slope *= 1.0 - glass;
+  smoothed(glass);
   if (flanked) {
     float post = stripe(abs(abs(q.x) - .485), .028, aa);
     float light = covered(distanceToBox(vec2(abs(q.x) - .69, q.y - .14), vec2(.13, .80)), aa);
@@ -314,7 +309,7 @@ void garageDoor(inout Look look, vec2 uv, float width, float seed, int era, vec3
   float lit = covered(distanceToBox(q + h_toSun * depth, half_), aa + .01);
   float pick_ = fract(seed * 5.0);
   vec3 paint = era == 5 ? mix(vec3(.18, .18, .19), vec3(.46, .31, .20), step(.6, pick_)) : era == 4 ? mix(vec3(.45, .32, .22), vec3(.80, .77, .70), step(.4, pick_)) : pick_ < .66 ? vec3(.87, .86, .82) : pick_ < .85 ? vec3(.74, .68, .58) : mix(base, vec3(.8), .25);
-  h_slope *= 1.0 - inside_;
+  smoothed(inside_);
   float glass = 0.0;
   // Four sections that hinge, each with its pressed panels.
   float section = tall / 4.0, y = q.y + half_.y, row = floor(y / section);
@@ -527,10 +522,13 @@ Look house(vec3 base, vec2 uv, int kind, int bits, float seed, float range, floa
 Look barn(vec3 base, vec2 uv, int flag, float seed, float range, float aa) {
   float show = .24, x = fract(uv.x / show), pixel = (abs(h_dx.x) + abs(h_dy.x)) * .6 + .0006;
   float clear = 1.0 - smoothstep(show * .2, show * .7, pixel);
-  Look look = Look(base * (1.0 + (surfaceNoise(vec2(floor(uv.x / show), seed * 40.0)) - .5) * .26 * clear), 0.0, 1.0);
+  Look look = Look(base * mix(vec3(1.0), worn(SCAN_BOARDS, uv + vec2(0.0, seed * 5.0), 1.0, .3), .8), 0.0, 1.0);
+  // Up close the scan has its own joints.
+  clear *= 1.0 - h_skin.clear;
+  look.colour *= 1.0 + (surfaceNoise(vec2(floor(uv.x / show), seed * 40.0)) - .5) * .26 * clear;
   float gap = min(x, 1.0 - x) * show;
-  look.colour *= 1.0 - .55 * stripe(gap, .006, pixel);
-  h_slope.x += (x < .5 ? -.5 : .5) * stripe(gap, .012, pixel);
+  look.colour *= 1.0 - .55 * stripe(gap, .006, pixel) * (1.0 - h_skin.clear);
+  h_slope.x += (x < .5 ? -.5 : .5) * stripe(gap, .012, pixel) * (1.0 - h_skin.clear);
   // Weather runs down the boards.
   look.colour *= .84 + .24 * tileGrain(vec2(uv.x * 9.0, uv.y * .7)) * tileGrain(vec2(uv.x * 31.0, uv.y * 1.9)) + .06;
   if (flag == 4) look.colour = stonework(vec3(.56, .53, .48), uv, seed);
@@ -585,7 +583,7 @@ Look chapel(vec3 base, vec2 uv, int flag, float seed, float aa) {
       vec3 paint = wood ? vec3(.86, .85, .81) : vec3(.36, .20, .13);
       paint *= 1.0 - .5 * stripe(abs(p.x), .010, aa) - .25 * stripe(abs(fract(p.x / .17) - .5) * .17, .005, aa);
       look.colour = mix(look.colour, paint, on);
-      h_slope *= 1.0 - on;
+      smoothed(on);
       h_sun *= 1.0 - on * (1.0 - covered(length(max(vec2(abs(p.x + h_toSun.x * .25), p.y + h_toSun.y * .25), vec2(0.0))) - 1.0, .02));
       return look;
     }
@@ -599,7 +597,7 @@ Look chapel(vec3 base, vec2 uv, int flag, float seed, float aa) {
   float edge = p.y > 0.0 || body == 0.0 ? length(p) - radius : max(abs(p.x) - radius, -p.y - body);
   float round_ = covered(edge - .14, aa), on = covered(edge, aa);
   if (round_ < .004) return look;
-  h_slope *= 1.0 - round_;
+  smoothed(round_);
   look.colour = mix(look.colour, trim, round_);
   if (on < .004) return look;
   float depth = wood ? .10 : .24;

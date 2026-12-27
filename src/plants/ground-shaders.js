@@ -1,4 +1,5 @@
 import { sunShared } from '../daylight.js'
+import { yardShared } from '../yards/yard-shaders.js'
 import { airShared, shared, vertexShared } from '../real-place-shaders.js'
 
 // Clumps in public/world/plants/ground-plants.webp, four across and two down, as
@@ -26,6 +27,7 @@ uniform sampler2D u_colourMap;
 uniform sampler2D u_airWide;
 uniform float u_airWideReady;
 uniform sampler2D u_grainMap;
+${yardShared}
 in vec2 v_at;
 
 // The same reading of the photographs as in live-ground-shaders.js, so that grass has the colour of its lawn.
@@ -46,13 +48,13 @@ void main() {
   vec3 patchy = textureLod(u_grainMap, p / 31.0, 2.0).rgb;
   vec3 satellite = broad(u_colourMap, uv, 0.0);
   vec3 colour;
+  vec3 season = vec3(1.0);
   float grows, soil = 1.0;
   if (u_live > .5) {
     vec3 orbit = broad(u_colourMap, uv, 3.0);
     float flown = textureLod(u_airWide, uv, 3.5).a * u_airWideReady;
     vec3 match = mix(vec3(1.0), clamp(orbit / max(broad(u_airWide, uv, 3.5), .004), .55, 1.9), .55 * flown);
     vec3 around = clearAir(mix(orbit, broad(u_airWide, uv, 3.0) * match, flown), .5);
-    vec3 season = vec3(1.0);
     if (u_airReady.x > 0.0 && u_airReady.y > 0.0)
       season = clamp(broad(u_airMid, p * u_airMidFit.zw + u_airMidFit.xy, 4.0) / max(broad(u_airFine, p * u_airFineFit.zw + u_airFineFit.xy, 6.0), .004), .55, 1.8);
     vec4 wide = textureLod(u_airWide, uv, 0.0);
@@ -84,10 +86,26 @@ void main() {
     grows = max(meadow, greenness * .45 * (1.0 - u_layered));
     soil = 1.0 - smoothstep(.2, .6, rock);
   }
-  soil *= (1.0 - smoothstep(.10, .25, cover.r)) * (1.0 - smoothstep(.06, .2, cover.g));
+  colour *= (.88 + patchy.b * .24) * mix(1.0, 1.39, grows * u_live);
+  soil *= 1.0 - smoothstep(.06, .2, cover.g);
+  // Among homes the yard map knows each lawn, and where its drive begins.
+  if (u_yardReady > 0.0 && u_live > .5) {
+    vec2 at = p * u_yardFit.zw + u_yardFit.xy, inner = min(at, 1.0 - at);
+    float yard = u_yardReady * smoothstep(.004, .05, min(inner.x, inner.y));
+    vec4 soft = textureLod(u_yardSoft, at, 0.0);
+    vec3 seen = pow(soft.rgb, vec3(2.2));
+    float lush = lushness(seen, soft.a);
+    vec3 lawn = yardGround(seen, lush, 1.0, 1.0) * season * 1.12 / (SUN_COLOUR * max(u_sun.z, .2) + SKY_COLOUR);
+    colour = mix(colour, lawn, yard);
+    // Dry grass is grass too. Only where all of it is bare is it desert or a flower bed.
+    grows = mix(grows, 1.0 - smoothstep(.40, .75, soft.a), yard) * mix(1.0, smoothstep(.05, .35, lush + .25 * step(seen.r, .16)), yard);
+    float open = (1.0 - smoothstep(.35, .55, textureLod(u_yardPaved, at, 0.0).r)) * (1.0 - smoothstep(.5, .6, textureLod(u_yardHard, at, 0.0).a));
+    soil = mix(soil, open, yard);
+  }
+  soil *= 1.0 - smoothstep(.10, .25, cover.r);
   if (all(greaterThan(p, u_slab.xy)) && all(lessThan(p, u_slab.zw)) || inHole(p)) soil = 0.0;
   // The turf photo that the ground shader lays over this is much brighter than the plain colour.
-  out_FragColor = vec4(pow(colour * (.88 + patchy.b * .24) * mix(1.0, 1.39, grows * u_live), vec3(1.0 / 2.2)), soil * (.25 + .75 * grows));
+  out_FragColor = vec4(pow(colour, vec3(1.0 / 2.2)), soil * (.25 + .75 * grows));
 }`]
 
 // Roads, paths and drives of the detailed streets are cut out of the turf map.
@@ -132,6 +150,11 @@ vec2 wind(vec2 p) {
   return vec2(sin(u_time * 1.7 + p.x * .35 + p.y * .2), cos(u_time * 1.3 + p.y * .3)) * .09 * gust;
 }
 const vec4 NOWHERE = vec4(2.0, 2.0, 2.0, 1.0);
+// Two thirds of the plants stand beside or behind the player. They are not worth reading any map for.
+bool outOfView(vec2 p) {
+  vec4 at = project(vec3(p, u_camera.z));
+  return at.w < -2.5 || abs(at.x) > abs(at.w) * 1.05 + 4.0;
+}
 `
 
 const light = `${sunShared}
@@ -158,6 +181,7 @@ out vec3 v_light;
 
 void main() {
   vec2 p = wrapped(seed.xy);
+  if (outOfView(p)) { gl_Position = NOWHERE; return; }
   vec4 turf = turfAt(p);
   float away = distance(p, u_camera.xy), reach = u_ring.y * mix(.5, 1.0, sqrt(fract(seed.w * 11.3)));
   // Every blade has its own reach, so the lawn thins out instead of ending in a line.
@@ -166,7 +190,7 @@ void main() {
   if (thick < .06 || seed.z > thick * 2.2 || edge <= 0.0 || inHole(p)) { gl_Position = NOWHERE; return; }
   vec2 uv = placeUv(p);
   float wild = wildness(uv), own = fract(bend.y * 13.7 + seed.w * 7.0);
-  float tall = mix(.050 + .034 * own, .10 + .15 * own * own, wild) * edge * mix(.6, 1.0, thick);
+  float tall = mix(.072 + .045 * own, .10 + .15 * own * own, wild) * edge * mix(.6, 1.0, thick);
   float turn = seed.w * 6.2832, c = cos(turn), s = sin(turn);
   vec2 at = p + mat2(c, s, -s, c) * root.xy * u_ring.z;
   float up = root.z, facing = bend.y + turn, lean = bend.z * (.7 + .5 * wild);
@@ -174,15 +198,15 @@ void main() {
   float height = meshAt(at);
   float range = distance(vec3(at, height), u_camera);
   // A blade never gets thinner than the picture can show, or the lawn would sparkle.
-  float half_ = max(mix(.0046, .0046, wild), range * .0026) * (1.0 - up * up * up * .85) * bend.x;
+  float half_ = max(mix(.0046, .0046, wild), range * .0024) * (1.0 - up * up * up * .85) * bend.x;
   vec2 over = forward * lean * up * up * tall + wind(at) * up * up * tall * 1.4;
   v_place = vec3(at + over + across * half_, height - .012 + up * tall * (1.0 - .28 * lean * up));
   v_normal = normalize(vec3(across * bend.x * .45 - forward * .25, 1.0));
   // Most blades have the lawn's own colour. A few are yellowed, and all are dark at the root.
   vec3 fresh = turf.rgb * mix(vec3(.66, .82, .70), vec3(1.36, 1.22, .94), fract(own * 5.3));
   vec3 straw = dot(turf.rgb, vec3(.3, .59, .11)) * vec3(1.42, 1.34, .74);
-  v_colour = mix(fresh, straw, step(.965 - .22 * u_groundCover.y, own)) * mix(.55, 1.50, up);
-  v_light = vec3(daylightAt(uv), mix(.55, 1.0, up));
+  v_colour = mix(fresh, straw, step(.965 - .22 * u_groundCover.y, own)) * mix(1.25, 1.95, up);
+  v_light = vec3(daylightAt(uv), mix(.70, 1.0, up));
   gl_Position = project(v_place);
 }`, `${shared}${light}
 in vec3 v_place;
@@ -210,6 +234,7 @@ const float WIDE[8] = float[8](${list('wide')});
 
 void main() {
   vec2 p = wrapped(seed.xy);
+  if (outOfView(p)) { gl_Position = NOWHERE; return; }
   vec4 turf = turfAt(p);
   float edge = 1.0 - smoothstep(u_ring.y * .55, u_ring.y, distance(p, u_camera.xy));
   float thick = max(0.0, (turf.a - .25) / .75);

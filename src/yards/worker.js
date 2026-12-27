@@ -2,6 +2,8 @@ import { VectorTile, classifyRings } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
 import { surveyTile } from '../city/overture.js'
 import { findDriveways } from './driveways.js'
+import { fillShapes } from './outline.js'
+import { findSidewalks } from './sidewalks.js'
 import { tidyFronts } from './tidy.js'
 import { roofShift, yardMap } from './yard-map.js'
 
@@ -9,6 +11,9 @@ import { roofShift, yardMap } from './yard-map.js'
 const ZOOM = 14
 const TILES = 2 ** ZOOM
 const ROADS = { motorway: 11, trunk: 10, primary: 10, secondary: 9, tertiary: 8, minor: 6.5, service: 4 }
+// Streets that may have a sidewalk, and how wide it is.
+const WALKED = ['secondary', 'tertiary', 'minor']
+const SIDEWALK = 1.4
 const HOME_AREA = [55, 900]
 
 const rowOf = lat => (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * TILES
@@ -50,7 +55,7 @@ async function build({ photo, infrared, streets, bounds: [west, south, east, nor
     return context
   }
   const roofSheet = sheet(), roadSheet = sheet()
-  const homes = [], rings = []
+  const homes = [], rings = [], large = [], avenues = []
   for (const { x, y, street, survey } of maps) {
     const place = extent => point => [(((x + point.x / extent) / TILES * 360 - 180) - west) / (east - west) * width,
       (north - latOf(y + point.y / extent)) / (north - south) * height]
@@ -70,6 +75,7 @@ async function build({ photo, infrared, streets, bounds: [west, south, east, nor
         area = Math.abs(area / 2) / metre ** 2
         const id = feature.properties.id ?? String(feature.id ?? i)
         const middle = [ring.reduce((sum, p) => sum + p[0], 0) / ring.length, ring.reduce((sum, p) => sum + p[1], 0) / ring.length]
+        if (area > HOME_AREA[1]) large.push(ring)
         if (area > HOME_AREA[0] && area < HOME_AREA[1]) homes.push({ id, ring, middle })
       }
     }
@@ -80,7 +86,11 @@ async function build({ photo, infrared, streets, bounds: [west, south, east, nor
       const at = place(roads.extent)
       roadSheet.lineWidth = size * metre
       roadSheet.beginPath()
-      for (const line of feature.loadGeometry()) line.map(at).forEach(([px, py], k) => k ? roadSheet.lineTo(px, py) : roadSheet.moveTo(px, py))
+      for (const line of feature.loadGeometry()) {
+        const points = line.map(at)
+        points.forEach(([px, py], k) => k ? roadSheet.lineTo(px, py) : roadSheet.moveTo(px, py))
+        if (WALKED.includes(feature.properties.class)) avenues.push({ points, width: size })
+      }
       roadSheet.stroke()
     }
   }
@@ -101,9 +111,28 @@ async function build({ photo, infrared, streets, bounds: [west, south, east, nor
     }
   }
   const roofs = flag(roofSheet), roads = flag(roadSheet)
-  const map = yardMap({ image, infrared: single, roofs, roads, width, height, metre })
+  // Beside a school or a shop a wide paved block is a car park.
+  const homely = new Uint8Array(width * height).fill(1), around = 45 * metre
+  for (const ring of large) {
+    const xs = ring.map(([x]) => x), ys = ring.map(([, y]) => y)
+    const from = Math.max(0, Math.floor(Math.min(...xs) - around)), to = Math.min(width, Math.ceil(Math.max(...xs) + around))
+    for (let y = Math.max(0, Math.floor(Math.min(...ys) - around)); y < Math.min(height, Math.max(...ys) + around); y++) homely.fill(0, y * width + from, y * width + Math.max(from, to))
+  }
+  const map = yardMap({ image, infrared: single, roofs, roads, homely, width, height, metre })
   const drives = findDriveways({ ...map, roads, metre }, homes)
   tidyFronts({ paved: map.paved, roads, width, height, metre }, homes)
+  const { walks, verges } = findSidewalks({ image, paved: map.paved, streets: avenues, roads, roofs, width, height, metre })
+  // First the grass, and the sidewalks over it.
+  const half = SIDEWALK / 2 * metre, slabs = walks.flatMap(walk => walk.slice(1).map((b, i) => {
+    const a = walk[i], length = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
+    const x = (a[1] - b[1]) / length * half, y = (b[0] - a[0]) / length * half
+    return [[a[0] + x, a[1] + y], [b[0] + x, b[1] + y], [b[0] - x, b[1] - y], [a[0] - x, a[1] - y]]
+  }))
+  for (const [shapes, value] of [[verges, 0], [slabs, 255]]) {
+    fillShapes(shapes, width, height).forEach((sure, i) => {
+      if (sure && !roofs[i]) map.paved[i] += (value - map.paved[i]) * sure
+    })
+  }
   const spot = ([px, py]) => ({ lat: north - py / height * (north - south), lon: west + px / width * (east - west) })
   return {
     width, height, soft: map.soft, hard: map.hard, paved: map.paved, ...self.name === 'debug' ? { kind: map.kind } : {},

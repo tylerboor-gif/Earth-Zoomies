@@ -1,6 +1,5 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, statSync } from 'node:fs'
 import { pitchedRoof } from '../src/city/roofs.js'
 import { roofEdges, roofOver } from '../src/city/homes-roof.js'
 import { BRITISH, CRAFTSMAN, EUROPEAN, MODERN, RANCH, SPANISH, eraOf, styleHome, trimOf } from '../src/city/homes-style.js'
@@ -55,14 +54,12 @@ test('homes suit their region and never change', () => {
   }
 })
 
-test('the materials of homes are there, and small', () => {
-  let size = 0
-  for (const [, name] of homesShader.matchAll(/uniform sampler2D u_(\w+)/g)) {
-    const file = new URL(`../public/world/homes/${name}.webp`, import.meta.url)
-    assert.ok(existsSync(file), name)
-    size += statSync(file).size
-  }
-  assert.ok(size > 1e5 && size < 3e6)
+test('homes wear scanned materials that the library has', async () => {
+  const { SURFACES } = await import('../src/surfaces/catalog.js')
+  const layers = SURFACES.map(({ name }) => name.replace(/[A-Z]/g, letter => `_${letter}`).toUpperCase())
+  const worn = [...homesShader.matchAll(/SCAN_(\w+)/g)].map(([, name]) => name)
+  assert.ok(new Set(worn).size >= 7)
+  for (const name of worn) assert.ok(layers.includes(name), name)
 })
 
 test('the small parts of homes come out of their packing as they went in', async () => {

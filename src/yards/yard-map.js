@@ -2,6 +2,8 @@
 // things grow, where there is a pool, and what colour all of it has once shade, cars, trees and roofs
 // are taken away. Pure numbers in and out, so that it runs in a worker and in a test.
 
+import { straighten } from './outline.js'
+
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value))
 const smooth = (low, high, value) => {
   const t = clamp((value - low) / (high - low), 0, 1)
@@ -206,12 +208,13 @@ export function classifyGround({ image, infrared, roofs, roads, width, height, m
 
 /**
  * The finished yard map. Colours are half as fine as the photograph, and the outline of the paving is as fine as it.
+ * homely: 1 where only homes stand around, if known.
  *   soft: colour of what grows, or of bare earth, everywhere, also under paving. Fourth value: how bare.
  *   hard: colour of paving everywhere. Fourth value: up to 115 how much like concrete, above it water in a pool.
  *   paved: how surely a spot is paved, 128 at the very edge.
  */
 export function yardMap(input) {
-  const { image, roofs, roads, width, height, metre } = input
+  const { image, roofs, roads, homely, width, height, metre } = input
   const { kind, tone, stain, forest, roadTone, lawnTone } = classifyGround(input)
   const count = width * height
 
@@ -260,9 +263,21 @@ export function yardMap(input) {
     votes[i] = 0
     if (kind[i] === GROUND.paved) kind[i] = GROUND.bare
   }
-  const edge = blur(votes, width, height, 1)
-  const paved = new Uint8Array(count)
-  for (let i = 0; i < count; i++) paved[i] = Math.round(clamp(edge[i], 0, 1) * 255)
+  // Among homes nobody paves a block as wide as a house. It is a roof that no map has yet.
+  if (homely) {
+    const kerbs = blur(roads, width, height, Math.round(metre * 4.5))
+    const inner = blur(mask.map((value, i) => value && !roofs[i] && kerbs[i] < .002 ? 1 : 0), width, height, Math.round(metre * 4))
+    const block = blur(inner.map(value => value > .985 ? 1 : 0), width, height, Math.round(metre * 5.2))
+    for (let i = 0; i < count; i++) {
+      if (block[i] < .002 || !homely[i] || roads[i] || !mask[i]) continue
+      mask[i] = 0
+      kind[i] = GROUND.roof
+    }
+  }
+  // Slivers along walls and hedges are shade, and what is left gets the straight edges of poured concrete.
+  const body = blur(mask, width, height, 1), solid = blur(body.map(value => value > .95 ? 1 : 0), width, height, 1).map((value, i) => value > .02 && mask[i] || roads[i] ? 1 : 0)
+  dropSpecks(solid, width, height, 14 * metre * metre)
+  const paved = straighten(solid, width, height, metre * .8)
 
   const w = width >> 1, h = height >> 1, size = w * h
   // Right beside a tree the colours are half shade.
@@ -340,6 +355,18 @@ export function yardMap(input) {
   // Cars and stains stand out from the paving around them.
   const calm = laid.map(plane => blur(plane, w, h, Math.max(2, Math.round(metre * 1.1))))
   const pools = blur(water, w, h, 1)
+  // Curbs and sidewalks are one pour of concrete. In the photograph the street runs into them, so they get
+  // the usual colour of the paler paving here.
+  const pale = [0, 0, 0]
+  let paleCount = 0
+  for (let i = 0; i < size; i++) {
+    const at = (i / w | 0) * 2 * width + i % w * 2, bright = (firmly[0][i] + firmly[1][i] + firmly[2][i]) / 3
+    if (firmKnown[i] < .9 || roads[at] || bright < roadTone * 1.08 || bright > roadTone * 1.7) continue
+    for (let c = 0; c < 3; c++) pale[c] += firmly[c][i]
+    paleCount++
+  }
+  for (let c = 0; c < 3; c++) pale[c] = paleCount > 200 ? pale[c] / paleCount : roadTone * 1.2
+  const curb = blur(roads, width, height, Math.round(metre * 2.5))
 
   const soft = new Uint8ClampedArray(size * 4), hard = new Uint8ClampedArray(size * 4)
   for (let i = 0; i < size; i++) {
@@ -352,9 +379,10 @@ export function yardMap(input) {
     soft[i * 4 + 1] = (green + (leafy * .90 - green) * inner) * (1 - floor * .24)
     soft[i * 4 + 2] = (blue + (leafy * .64 - blue) * inner) * (1 - floor * .26)
     soft[i * 4 + 3] = Math.max(softBare[i], floor * .8) * 255
+    const poured = smooth(.01, .12, curb[(i / w | 0) * 2 * width + i % w * 2]) * .85
     let bright = 0
     for (let c = 0; c < 3; c++) {
-      const own = laid[c][i], around = calm[c][i]
+      const around = calm[c][i] + (pale[c] - calm[c][i]) * poured, own = laid[c][i] + around - calm[c][i]
       hard[i * 4 + c] = around + clamp(own - around, -13, 13)
       bright += around / 3
     }

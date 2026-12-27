@@ -1,4 +1,5 @@
 import { sunShared } from './daylight.js'
+import { yardShared } from './yards/yard-shaders.js'
 import { surfacesShared } from './surfaces/shader.js'
 import { airShared, groundVertex, shared, vertexShared, waterShared } from './real-place-shaders.js'
 
@@ -51,11 +52,7 @@ uniform sampler2D u_grainMap;
 uniform sampler2D u_grassMap;
 uniform sampler2D u_sandMap;
 uniform vec4 u_near;
-uniform float u_yardReady;
-uniform vec4 u_yardFit;
-uniform sampler2D u_yardSoft;
-uniform sampler2D u_yardHard;
-uniform sampler2D u_yardPaved;
+${yardShared}
 in vec3 v_place;
 in vec3 v_around;
 in vec3 v_match;
@@ -103,15 +100,6 @@ vec3 poolWater(vec3 toEye, float range, vec3 light) {
   return lit + SUN_COLOUR * pow(max(dot(bounce, u_sun), 0.0), 420.0) * 4.0 * light.r;
 }
 
-// Where the photograph lies in the shade of a tree it is nearly black, and blue. The trees here throw
-// their own shade, so the lawn under them has to be as bright as the rest of it.
-vec3 outOfShade(vec3 seen, float below, float risen) {
-  float dim = dot(seen, vec3(.3, .59, .11));
-  if (dim >= below || risen <= 0.0) return seen;
-  vec3 lawn = mix(seen * (.15 / max(dim, .012)), vec3(.150, .172, .082), .7);
-  return mix(seen, lawn, (1.0 - smoothstep(below * .2, below, dim)) * .85 * risen);
-}
-
 void main() {
   // Ground that is all in view skips this, so that the graphics card can leave hidden parts out early.
 #ifndef WHOLE
@@ -148,41 +136,39 @@ void main() {
       vec4 soft = texture(u_yardSoft, at), hard = texture(u_yardHard, at);
       float field = texture(u_yardPaved, at).r;
       float touch = 1.0 - smoothstep(45.0, 170.0, range);
-      float lush = (1.0 - soft.a) * smoothstep(-.03, .03, soft.g - soft.r * .97);
+      vec3 growing = pow(soft.rgb, vec3(2.2)), laid = pow(hard.rgb, vec3(2.2));
+      float lush = lushness(growing, soft.a);
       vec3 clumps = texture(u_grainMap, v_place.xy / 4.7).rgb;
       Scan turf = skin;
       scanRagged = true;
-      if (field < .62) turf = scanned(lush + (clumps.b - .5) * .9 > .42 ? SCAN_LAWN : SCAN_STRAW, v_place.xy, east, north);
+      if (field < .62) {
+        // Bare ground is raked gravel where it is pale, leaves and needles under dark trees, and else soil.
+        float seen = dot(growing, vec3(.3, .59, .11)), mixed = (clumps.b - .5) * .9;
+        int kind = soft.a + mixed * .5 > .58 ? (seen > .24 ? SCAN_GRAVEL : seen < .09 ? SCAN_LITTER : SCAN_SOIL) : lush + mixed > .42 ? SCAN_LAWN : SCAN_STRAW;
+        turf = scanned(kind, v_place.xy, east, north);
+      }
       // Blades hang over the edge of the paving.
       field += ((turf.height - .5) * .16 + (clumps.g - .5) * .10) * touch;
       float edge = clamp(fwidth(field) * .75, .035, .5), paved = smoothstep(.5 - edge, .5 + edge, field);
       float wet = hard.a, coping = smoothstep(.54, .62, wet);
       pool = smoothstep(.74, .77, wet);
       float concrete = clamp(wet * 2.2, 0.0, 1.0);
-      vec3 growing = pow(soft.rgb, vec3(2.2)), laid = pow(hard.rgb, vec3(2.2));
       float low = 1.0 - photoView(v_place);
-      growing = outOfShade(growing, .15, low);
-      // Photographs from the sky lean to blue. Low down that turns lawns teal and driveways icy.
-      growing *= mix(vec3(1.0), vec3(1.10, 1.02, .78), low);
-      laid = mix(laid, dot(laid, vec3(.3, .59, .11)) * vec3(1.05, 1.0, .91), .6 * low);
+      growing = yardGround(growing, lush, low, touch);
+      // Photographs from the sky lean to blue, which makes driveways icy.
+      laid = mix(laid, dot(laid, vec3(.3, .59, .11)) * vec3(1.06, 1.0, .89), .8 * low);
       laid = mix(laid, max(laid, vec3(.40, .38, .34)), coping);
       paved = max(paved, coping);
       if (touch > 0.0) {
         // The picture keeps its colours. Only what is too fine for it is added, light and dark in equal parts.
         growing *= mix(1.0, .84 + clumps.b * .32, touch);
-        // A photograph from the sky is exposed for roofs and concrete, and lawns come out nearly black in it.
-        float dull = dot(growing, vec3(.3, .59, .11));
-        growing *= 1.0 + touch * .55 * (1.0 - smoothstep(.10, .34, dull));
-        // The air between the camera and the ground washed the picture out. Close by there is none.
-        growing *= mix(vec3(1.0), mix(vec3(.91, .84, .72), vec3(.82, .85, .66), lush), touch);
         laid *= mix(vec3(1.0), vec3(.84, .81, .76), touch);
         // Pale concrete burns out to white in a photograph. Underfoot it is a light grey.
-        laid /= 1.0 + max(0.0, dot(laid, vec3(.3, .59, .11)) - .16) * 2.6 * touch;
-        // No field is as yellow as a photograph of ripe grass.
-        float rich = 1.0 - min(growing.r, min(growing.g, growing.b)) / max(growing.r, max(growing.g, max(growing.b, .001)));
-        growing = mix(growing, vec3(dot(growing, vec3(.3, .59, .11))), smoothstep(.72, 1.0, rich) * .45 * touch);
+        laid /= 1.0 + max(0.0, dot(laid, vec3(.3, .59, .11)) - .16) * 1.9 * touch;
         // Clover, moss and straw between the blades.
-        growing *= mix(vec3(1.0), mix(vec3(1.10, 1.0, .86), vec3(.92, 1.03, .96), smoothstep(.35, .65, clumps.g)), touch * .8);
+        growing *= mix(vec3(1.0), mix(vec3(1.10, 1.0, .86), vec3(.92, 1.03, .96), smoothstep(.35, .65, clumps.g)), touch * .8 * lush);
+        // Pale gravel is no more white than concrete is.
+        growing /= 1.0 + max(0.0, dot(growing, vec3(.3, .59, .11)) - .16) * 1.9 * touch;
         laid *= 1.0 + (clumps.b - .5) * .16 * touch;
         // Earth and dust gather where the paving ends.
         float rim = smoothstep(.5, .56, field) * (1.0 - smoothstep(.60, .95, field)) * (1.0 - coping);
@@ -190,7 +176,7 @@ void main() {
       }
       skin = turf;
       if (paved > 0.0) {
-        Scan hardScan = scanned(concrete > .5 ? SCAN_CONCRETE : SCAN_ASPHALT, v_place.xy, east, north);
+        Scan hardScan = scanned(concrete > .5 ? SCAN_BROOMED : SCAN_ASPHALT, v_place.xy, east, north);
         skin = Scan(mix(turf.tint, hardScan.tint, paved), mix(turf.slope, hardScan.slope, paved), mix(turf.height, hardScan.height, paved),
           mix(turf.rough, hardScan.rough, paved), mix(turf.clear, hardScan.clear, paved));
       }
