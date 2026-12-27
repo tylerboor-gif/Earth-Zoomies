@@ -17,7 +17,7 @@ const { chromium } = createRequire(`${globalModules}/`)('playwright')
 mkdirSync(scans, { recursive: true })
 
 // Kinds that scan_trees.py has made from whole scanned trees.
-const scanned = ['oak', 'maple', 'locust', 'linden', 'birch'].filter(id => existsSync(path.join(scans, `tree_${id}_full.points`)))
+const scanned = ['oak', 'maple', 'locust', 'linden', 'birch', 'pine', 'spruce'].filter(id => existsSync(path.join(scans, `tree_${id}_full.points`)))
 
 const leaf = (name, colour, alpha) => [[`${name}_${colour}.jpg`, name, colour, '2k'], [`${name}_${alpha}.jpg`, name, alpha, '2k']]
 const NEEDED = [

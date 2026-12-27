@@ -281,7 +281,7 @@ float castShade(vec3 p, vec3 n) {
   float edge = smoothstep(reach * .8, reach, depth);
   if (blockers < .5) return 1.0;
   float gap = blocked / blockers / deep;
-  float wide = clamp(gap * .022, texel * 1.15, search);
+  float wide = clamp(gap * .013, texel * 1.1, search);
   if (blockers > looks - .5 && wide < search * .6) return edge;
   float lit = 0.0, count = u_sunState.z;
   for (int i = 0; i < 12; i++) {

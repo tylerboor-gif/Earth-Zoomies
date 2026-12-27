@@ -70,7 +70,7 @@ const light = `
 vec3 leafLight(vec3 colour, vec3 n, float open, float sun, vec3 place, float clear, vec3 toEye) {
   // Trees throw their shadow as a flat picture, so a crown asks for its shade from just outside itself.
   float facing = dot(n, u_sun), reach = sun * mix(.40, 1.0, leafReach(place + u_sun * clear));
-  float deep = mix(.20, 1.0, smoothstep(.10, .70, open));
+  float deep = mix(.12, 1.0, smoothstep(.14, .74, open));
   float direct = max(facing * .84 + .16, 0.0) * deep * reach;
   // Photographs of leaves are taken against the light. In the crown they are a deeper, cooler green.
   colour *= mix(vec3(.66, .84, .74), vec3(.86, .96, .80), open);
@@ -78,7 +78,7 @@ vec3 leafLight(vec3 colour, vec3 n, float open, float sun, vec3 place, float cle
   float back = max(-dot(eye, u_sun), 0.0), glow = back * back * back * (.35 + .65 * open) * reach;
   // Leaves let through about as much light as they send back, so the side away from the sun is never black.
   float through = max(-facing, 0.0) * .30 * deep * reach + glow * .55;
-  vec3 lit = colour * (SUN_COLOUR * direct + skyLight(n, .30 + 1.05 * open));
+  vec3 lit = colour * (SUN_COLOUR * direct + skyLight(n, .16 + 1.12 * open));
   // Their waxy side gives back a little white light, or a crown looks cut from felt.
   float wax = max(dot(n, normalize(eye + u_sun)), 0.0);
   wax *= wax;
@@ -356,7 +356,7 @@ void main() {
   // Without them a crown further off is a smooth ball.
   vec2 bunches = texture(u_farGrain, v_grain.yx * .31 + .37).rg - .5, boughs = textureLod(u_farGrain, v_grain.xy * .11 + .71, 2.0).rg - .5;
   float bunch = (bunches.x * 1.5 + boughs.y * 1.3) * (1.0 - .5 * v_grain.z);
-  leaves = .5 + (leaves - .5) * 1.35;
+  leaves = .5 + (leaves - .5) * 1.1;
   if (sumColour.a + (leaves - .5) * .55 + bunch * .55 < mix(.46, .36, level / 4.0)) discard;
   vec3 colour = sumColour.rgb / sumColour.a * v_tint.rgb * max(.22, .1 + 1.8 * leaves) * clamp(1.0 + bunch * 1.5, .35, 1.9);
   vec3 shape = sumShape.rgb / sumShape.a;

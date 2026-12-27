@@ -58,7 +58,7 @@ vec3 throughAir(vec3 colour, vec3 toEye, float height) {
   // Late in the day a thin golden haze lies between the trees. It never hides anything, but sets near apart from far.
   float c = max(0.0, height) / 70.0, d = max(0.0, u_camera.z) / 70.0, climb = d - c;
   float low = abs(climb) < .01 ? exp(-c) : (exp(-c) - exp(-d)) / climb;
-  float haze = .26 * (1.0 - exp(-range * low * .0042));
+  float haze = .15 * (1.0 - exp(-range * low * .0030));
   return mix(colour, vec3(1.05, .86, .60) * (.62 + 1.1 * pow(max(dot(ray, u_sun), 0.0), 3.0)), haze);
 }
 `

@@ -96,6 +96,7 @@ void main() {
     vec3 seen = pow(soft.rgb, vec3(2.2));
     float lush = lushness(seen, soft.a);
     vec3 lawn = yardGround(seen, lush, 1.0, 1.0) * season * 1.12 / (SUN_COLOUR * max(u_sun.z, .2) + SKY_COLOUR);
+    lawn = mottled(lawn, texture(u_grainMap, p / 23.0).rgb, texture(u_grainMap, p / 3.1).rgb, lush);
     colour = mix(colour, lawn, yard);
     // Dry grass is grass too. Only where all of it is bare is it desert or a flower bed.
     grows = mix(grows, 1.0 - smoothstep(.40, .75, soft.a), yard) * mix(1.0, smoothstep(.05, .35, lush + .25 * step(seen.r, .16)), yard);
@@ -191,6 +192,9 @@ void main() {
   vec2 uv = placeUv(p);
   float wild = wildness(uv), own = fract(bend.y * 13.7 + seed.w * 7.0);
   float tall = mix(.055 + .034 * own, .10 + .15 * own * own, wild) * edge * mix(.6, 1.0, thick);
+  // Tufts the mower missed, low spots, and long grass where the lawn meets the paving.
+  float tuft = sin(p.x * 2.3 + sin(p.y * 1.7) * 1.4) * sin(p.y * 2.6 + sin(p.x * 1.3) * 1.7), rim = smoothstep(.95, .75, thick) * step(.3, thick);
+  tall *= mix(1.0 + .45 * tuft + .25 * rim, 1.0, wild);
   float turn = seed.w * 6.2832, c = cos(turn), s = sin(turn);
   vec2 at = p + mat2(c, s, -s, c) * root.xy * u_ring.z;
   float up = root.z, facing = bend.y + turn, lean = bend.z * (.7 + .5 * wild);

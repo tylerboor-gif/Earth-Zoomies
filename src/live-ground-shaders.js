@@ -161,6 +161,7 @@ void main() {
       if (touch > 0.0) {
         // The picture keeps its colours. Only what is too fine for it is added, light and dark in equal parts.
         growing *= mix(1.0, .84 + clumps.b * .32, touch);
+        growing = mix(growing, mottled(growing, texture(u_grainMap, v_place.xy / 23.0).rgb, texture(u_grainMap, v_place.xy / 3.1).rgb, lush), touch);
         laid *= mix(vec3(1.0), vec3(.84, .81, .76), touch);
         // Pale concrete burns out to white in a photograph. Underfoot it is a light grey.
         laid /= 1.0 + max(0.0, dot(laid, vec3(.3, .59, .11)) - .16) * 1.9 * touch;

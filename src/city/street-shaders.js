@@ -48,8 +48,8 @@ vec3 asphaltAt(vec3 base, vec2 p) {
 vec3 repaired(vec3 colour, vec2 st, float halfWidth, float seed, float pixel, float close, vec2 across, bool city) {
   float block = floor(st.y / 19.0), luck = hash(vec2(block, seed * 251.0));
   // Few pipes lie under a quiet street of homes, and it is dug up as seldom.
-  if (luck < (city ? .42 : .97)) return colour;
-  bool trench = luck > (city ? .74 : .97);
+  if (luck < (city ? .42 : .70)) return colour;
+  bool trench = luck > (city ? .74 : .88);
   float a = fract(luck * 37.0), b = fract(luck * 91.0), c = fract(luck * 153.0);
   vec2 size = trench ? vec2(.32 + .22 * a, 3.5 + 5.5 * b) : vec2(.55 + .75 * a, .5 + 1.1 * b);
   vec2 at = vec2(st.x - (c - .5) * (halfWidth * 2.0 - 3.4), (fract(st.y / 19.0) - .5) * 19.0);
@@ -83,11 +83,19 @@ vec3 carriageway(vec3 base, vec2 st, float halfWidth, float clear, int flags, in
   float px = max(pixel.x, pixel.y);
   vec2 p = v_spot, across = uphill(st.x, p);
   vec3 colour = asphaltAt(service ? base * .93 : base, p);
-  if (!city && !service && !fast) colour *= vec3(.98, .96, .93);
+  bool home = !city && !service && !fast;
+  if (home) {
+    // Old tarmac: greyer and paler where the sun and the wheels have had it, dark where water stands.
+    float aged = tileGrain(vec2(st.x * .30, st.y * .055) + v_tint.a * 60.0) * .65 + tileGrain(st * vec2(.9, .22)) * .35;
+    colour *= vec3(.80, .815, .84) * mix(.74, 1.20, smoothstep(.25, .75, aged));
+  }
   float lateral = abs(st.x);
   if (lateral > halfWidth && !service) {
     vec3 pan = vec3(.47, .46, .43) * (.86 + .22 * tileGrain(p * .7)) * (1.0 - .22 * smoothstep(.62, .80, tileGrain(p * 3.1)));
     float joint = covered(abs(fract(st.y / 3.0) - .5) * 3.0 - .012, pixel.y);
+    // Rain leaves silt in it, darkest in the bend, and rubber on its lip.
+    float silt = smoothstep(.30, .75, tileGrain(vec2(st.y * .8, lateral * 5.0)) * .6 + tileGrain(vec2(st.y * .13, 4.0)) * .5);
+    pan *= mix(vec3(.80), vec3(.46, .42, .35), silt * .8) * (1.0 - .25 * smoothstep(.12, .0, lateral - halfWidth));
     return mix(colour, pan * (1.0 - .3 * joint * (1.0 - smoothstep(.05, .2, pixel.y))), covered(halfWidth - lateral, pixel.x));
   }
   float parkLeft = (flags & 32) != 0 ? 2.2 : 0.0, parkRight = (flags & 64) != 0 ? 2.2 : 0.0;
@@ -121,6 +129,11 @@ vec3 carriageway(vec3 base, vec2 st, float halfWidth, float clear, int flags, in
       float leaf = covered(length(spot) - .17 - .10 * fract(turn), px * 6.0) * step(bit, heap * .30) * roomy(px, .10);
       colour = mix(colour, mix(vec3(.30, .23, .14), vec3(.46, .42, .36), fract(bit * 71.0)), leaf * .8);
     }
+    // Sand washed off the lawns, in tongues along the gutter.
+    if (home) {
+      float tongue = smoothstep(.34, .72, tileGrain(vec2(st.y * .21, sign(st.x) * 3.0)) * .7 + tileGrain(st * vec2(2.4, 1.1)) * .4 - (halfWidth - lateral) * .55);
+      colour = mix(colour, vec3(.235, .205, .16) * (.75 + .5 * tileGrain(st * 14.0)), tongue * .7 * close);
+    }
     // Seams run where two passes of the paver met.
     float seam = lanes > 1 ? covered(abs(abs(inLane) - lane * .5) - .012, pixel.x) : 0.0;
     colour *= 1.0 - .22 * seam * close * along * step(.35, tileGrain(vec2(st.x, st.y * .12)));
@@ -146,9 +159,25 @@ vec3 carriageway(vec3 base, vec2 st, float halfWidth, float clear, int flags, in
   }
   if (close > .01 && zone > 0.0) {
     // Some streets have had their cracks filled with tar, which leaves wide black ribbons.
-    bool filled = city && fract(v_tint.a * 5.7) > .55;
-    float crack = px > (filled ? .22 : .10) ? 0.0 : cracksAt(st, v_tint.a, px, filled ? .032 + .022 * tileGrain(st * 3.0) : .008) * close * (1.0 - smoothstep(.02, filled ? .22 : .10, px));
-    colour = mix(colour, filled ? vec3(.115, .115, .12) : colour * (city ? .42 : .62), crack * (filled ? .80 : 1.0));
+    bool filled = fract(v_tint.a * 5.7) > (city ? .55 : .30);
+    float crack = px > (filled ? .22 : .10) ? 0.0 : cracksAt(st, v_tint.a, px, filled ? (city ? .032 : .016) + .022 * tileGrain(st * 3.0) : .008) * close * (1.0 - smoothstep(.02, filled && city ? .22 : .10, px));
+    colour = mix(colour, filled ? vec3(.115, .115, .12) : colour * .42, crack * (filled ? .85 : 1.0));
+    // Tar is smoother than the stones around it, and shines against the light.
+    if (filled) s_scan.rough = mix(s_scan.rough, .74, crack);
+    // Where wheels break the edge, the crust falls into scales as wide as a hand.
+    if (home && px < .12) {
+      float weak = smoothstep(.60, .74, tileGrain(vec2(st.y * .16, sign(st.x) * 9.0 + v_tint.a * 30.0))) * smoothstep(1.9, .7, abs(halfWidth - lateral - .9));
+      if (weak > 0.0) {
+        vec2 q = st * 5.2 + (tileGrain(st * 3.0) - .5) * .8, c = floor(q), f = fract(q);
+        float first = 9.0, second = 9.0;
+        for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+          vec2 o = vec2(float(i), float(j)), d = o + vec2(surfaceNoise(c + o), surfaceNoise(c + o + 31.0)) * .8 + .1 - f;
+          float r = dot(d, d);
+          if (r < first) { second = first; first = r; } else second = min(second, r);
+        }
+        colour *= 1.0 - .55 * weak * covered(sqrt(second) - sqrt(first) - .07, max(px * 5.2, .03)) * (1.0 - smoothstep(.03, .10, px)) * close;
+      }
+    }
   }
   if (service) return colour;
 

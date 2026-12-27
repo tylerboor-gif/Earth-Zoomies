@@ -18,6 +18,15 @@ vec3 outOfShade(vec3 seen, float below, float risen) {
 // How surely grass grows here, and not bare earth, sand or gravel.
 float lushness(vec3 seen, float bare) { return (1.0 - bare) * smoothstep(-.03, .03, seen.g - seen.r * .95); }
 
+// A lawn is never one green: moss and clover in the damp spots, thin and yellow ones where feet and dogs go.
+// broad and fine are three noises each, some metres and some hand widths wide.
+vec3 mottled(vec3 lawn, vec3 broad, vec3 fine, float lush) {
+  float damp = smoothstep(.52, .70, broad.g * .7 + fine.g * .3), tired = smoothstep(.54, .74, broad.b * .72 + fine.r * .28);
+  vec3 seen = mix(lawn, lawn * vec3(.62, .82, .78), damp * .85);
+  seen = mix(seen, dot(lawn, vec3(.3, .59, .11)) * vec3(1.62, 1.36, .66), tired * .75 * (1.0 - damp));
+  return mix(lawn, seen * (.80 + .40 * fine.b), lush);
+}
+
 // What grows, or lies bare. low: 1 near the ground, 0 where the photograph is the truth. touch: 1 close to the eye.
 vec3 yardGround(vec3 seen, float lush, float low, float touch) {
   seen = outOfShade(seen, .15, low);

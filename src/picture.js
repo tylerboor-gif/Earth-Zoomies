@@ -324,7 +324,7 @@ uniform float u_exposure;
 
 // A film curve with a straight middle, a soft shoulder and a short toe (after Uchimura).
 vec3 filmed(vec3 x) {
-  const float P = 1.0, A = 1.12, M = .22, L = .34, C = 1.42, B = .0;
+  const float P = 1.0, A = 1.12, M = .22, L = .34, C = 1.62, B = .0;
   float l0 = (P - M) * L / A, S0 = M + l0, S1 = M + A * l0, C2 = A * P / (P - S1), CP = -C2 / P;
   vec3 w0 = 1.0 - smoothstep(0.0, M, x), w2 = step(M + l0, x), w1 = 1.0 - w0 - w2;
   return (M * pow(x / M, vec3(C)) + B) * w0 + (M + A * (x - M)) * w1 + (P - (P - S1) * exp(CP * (x - S0))) * w2;
@@ -466,6 +466,18 @@ void main() {
 
   // From here on the frame is light again, and the sun is far brighter than paper.
   vec3 light = fromDisplay(colour);
+  if (u_parts.x > 0.0 && !empty) {
+    // Every spot moves a little away from what lies around it, as when a photograph is developed in parts:
+    // shade under trees and eaves gets its depth, and what stands in the sun comes forward.
+    vec2 arm = vec2(u_screen.y / u_screen.x, 1.0) * .030;
+    float turn = grit * 6.2832, around = 0.0, here = log2(dot(light, vec3(.3, .59, .11)) + .02);
+    mat2 spin = mat2(cos(turn), sin(turn), -sin(turn), cos(turn));
+    for (int i = 0; i < 8; i++) {
+      vec2 o = spin * vec2(cos(float(i) * 2.39996), sin(float(i) * 2.39996)) * sqrt((float(i) + .5) / 8.0);
+      around += clamp(log2(dot(fromDisplay(textureLod(colorTexture, uv + o * arm, 0.0).rgb), vec3(.3, .59, .11)) + .02) - here, -1.6, 1.6);
+    }
+    light *= exp2(clamp(around / 8.0, -1.0, 1.0) * -.34);
+  }
   if (u_parts.z > 0.0) {
     float through = field.y * (.004 + .34 * pow(sun, 10.0) + .05 * pow(sun, 3.0));
     light += SUN_COLOUR * through * .55;

@@ -483,6 +483,15 @@ Look house(vec3 base, vec2 uv, int kind, int bits, float seed, float range, floa
     h_slope *= .8;
   } else if (era == 5 && fract(seed * 19.0) < .55 || gable && fract(seed * 19.0) < .2) look.colour = battens(base, lay, seed);
   else look.colour = boards(base, lay, era == 5 || era == 4 && fract(seed * 19.0) < .5 ? .178 : era == 2 ? .114 : .127, seed);
+  if (h_near > .01) {
+    // Weather: earth splashed up by the rain, runs down from the eaves, and a green film on walls that never see the sun.
+    float splash = smoothstep(.95, .0, uv.y + (tileGrain(lay * vec2(2.1, 3.0)) - .5) * .9);
+    float runs = smoothstep(.48, .80, tileGrain(vec2(lay.x * 3.4, uv.y * .22 + seed * 30.0)) * .75 + tileGrain(vec2(lay.x * 11.0, uv.y * .5)) * .25);
+    float film = smoothstep(.45, .75, tileGrain(lay * vec2(.5, .9) + seed * 50.0)) * smoothstep(.2, -.3, dot(v_facing.xy, u_sun.xy));
+    look.colour *= mix(vec3(1.0), vec3(.70, .64, .54), splash * .30 * h_near);
+    look.colour *= 1.0 - .07 * runs * h_near;
+    look.colour *= mix(vec3(1.0), vec3(.80, .86, .70), film * .35 * h_near);
+  }
 
   if (kind == 1 && skirt > 0.0) raised(look, vec2(0.0, uv.y - skirt), vec2(999.0, .06), .04, trim, aa);
   if (kind == 1 && !gable) {

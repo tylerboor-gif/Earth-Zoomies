@@ -21,12 +21,20 @@ SCANS = Path(sys.argv[1] if len(sys.argv) > 1 else '/tmp/tree-scans')
 WORK = Path(sys.argv[2] if len(sys.argv) > 2 else '/tmp/plant-bake') / 'scans'
 # scan: the model. spread: crown width over height, as in species.js. clear: height below which nothing grows. cell: place in the leaf picture. bark: column of the bark
 # picture. weld: points closer than one part in this many of the height are one, which also ends twigs too thin to see. turn: which side faces east, so that kinds from one scan differ. leaf: how much more than its share a frond covers.
+# gather: needles are far too many for a card each, so those within so much of the height share one.
 TREES = {
     'oak': dict(scan='jacaranda_tree', weld={'full': 420, 'plain': 150}, clear=.27, spread=1.05, cell=0, bark=0, turn=0, leaf=1.6),
     'maple': dict(scan='jacaranda_tree', weld={'full': 420, 'plain': 150}, clear=.27, spread=.84, cell=1, bark=1, turn=2.2, leaf=1.6),
     'locust': dict(scan='jacaranda_tree', weld={'full': 420, 'plain': 150}, clear=.27, spread=1.0, cell=3, bark=0, turn=4.1, leaf=1.55),
     'linden': dict(scan='tree_small_02', weld={'full': 8000, 'plain': 700}, clear=.33, spread=.70, cell=2, bark=1, turn=0, leaf=1.95),
     'birch': dict(scan='tree_small_02', weld={'full': 8000, 'plain': 700}, clear=.33, spread=.52, cell=4, bark=2, turn=2.5, leaf=1.75),
+    'pine': dict(scan='pine_sapling_medium', weld={'full': 1200, 'plain': 300}, clear=.24, spread=.42, cell=5, bark=3, turn=0, leaf=2.5, gather=.018),
+    'spruce': dict(scan='fir_sapling_medium', weld={'full': 1200, 'plain': 300}, clear=.10, spread=.36, cell=6, bark=3, turn=0, leaf=2.5, gather=.018),
+}
+# What these scans call trunk and leaves.
+PARTS = {
+    'pine_sapling_medium': {'bark': 'trunk', 'twig': 'leaves', 'dead_branches': 'branches'},
+    'fir_sapling_medium': {'branches': 'trunk', 'twigs': 'leaves', 'branches_dead': 'branches'},
 }
 # Fronds, twigs and triangles of trunk and limbs in the whole model and in the lighter one.
 DETAIL = {'full': (11000, 1300, 9600), 'plain': (2500, 90, 1500)}
@@ -49,6 +57,7 @@ def load(name):
     found = {}
     for part in about['meshes'][0]['primitives']:
         label = about['materials'][part['material']]['name'][len(name):].strip('_') or 'trunk'
+        label = PARTS.get(name, {}).get(label, label)
         place = read(part['attributes']['POSITION'])
         # glTF stands upright along y, the game along z.
         turned = np.stack([place[:, 0], -place[:, 2], place[:, 1]], 1).astype('f8')
@@ -148,6 +157,13 @@ def grow(kind, want):
 
     count, label = leaves['pieces']
     heart, half, axes = frames(leaf, count, label)
+    if 'gather' in want:
+        _, label = np.unique(np.floor(heart / want['gather']).astype('i8'), axis=0, return_inverse=True)
+        needles = np.bincount(label.ravel())
+        heart, half, axes = frames(heart, len(needles), label.ravel())
+        half = np.clip(half, want['gather'] * .30, want['gather'] * .7)
+        # A few needles by themselves are no bough.
+        half *= np.clip(needles / np.percentile(needles, 60), .3, 1)[:, None] ** .5
     area = 4 * half[:, 0] * half[:, 1]
     # Cities cut the low boughs off, so that people and cars pass under the crown.
     keep = np.flatnonzero((area > np.percentile(area, 8)) & (heart[:, 2] > want['clear'] + .06 * np.hypot(heart[:, 0], heart[:, 1])))
@@ -178,7 +194,8 @@ def grow(kind, want):
             size += n
 
         # Trunk and limbs. Their picture is laid by the way the bark faces, mirrored, so that no seam shows.
-        body, faces_ = fast_simplification.simplify(*welded(wood, grain, want['weld'][detail]), target_count=faces, agg=9)
+        bark_ = welded(wood, grain, want['weld'][detail])
+        body, faces_ = fast_simplification.simplify(*bark_, target_count=min(faces, len(bark_[1]) - 1), agg=9)
         body, inverse = np.unique(np.round(body, 5), axis=0, return_inverse=True)
         faces_ = inverse.ravel()[faces_]
         faces_ = faces_[(faces_[:, 0] != faces_[:, 1]) & (faces_[:, 1] != faces_[:, 2]) & (faces_[:, 0] != faces_[:, 2])]
