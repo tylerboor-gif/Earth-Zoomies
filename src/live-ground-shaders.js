@@ -140,6 +140,7 @@ void main() {
   vec2 east = dFdx(v_place.xy), north = dFdy(v_place.xy);
   Scan skin = Scan(vec3(1.0), vec2(0.0), .5, .85, 0.0);
   vec3 yardLand = vec3(0.0);
+  float scanShown = 0.0;  // how much of the scan shows
   if (u_yardReady > 0.0 && u_edge < 1.5) {
     vec2 at = v_place.xy * u_yardFit.zw + u_yardFit.xy, inner = min(at, 1.0 - at);
     yard = u_yardReady * smoothstep(.004, .05, min(inner.x, inner.y));
@@ -249,11 +250,18 @@ void main() {
     // On a green lot a grey smudge is a driveway or a car, and driveways are laid down on their own.
     float paved = max(grey * air.a * homes * (1.0 - growing * .92), town * (1.0 - greenIn(picture)));
     if (range < 150.0) {
-      float touch = 1.0 - smoothstep(30.0, 150.0, range);
-      vec3 turf = texture(u_grassMap, v_place.xy / 2.3).rgb * .6 + texture(u_grassMap, v_place.yx / 6.1 + .37).rgb * .4;
-      vec3 grit = texture(u_sandMap, v_place.xy / 2.9).rgb;
-      float blades = dot(pow(turf, vec3(2.2)), vec3(4.4)), grains = dot(pow(grit, vec3(2.2)), vec3(1.32));
-      open *= mix(1.0, clamp(mix(grains, blades, growing), .45, 1.7), touch);
+      if (yard < .5) {
+        // One scan for each spot, with a frayed border where two kinds of ground meet.
+        float fray = (texture(u_grainMap, v_place.xy / 4.7).b - .5) * .7;
+        int kind = paved + fray * .3 > .5 ? SCAN_ASPHALT
+          : growing + fray < .10 ? SCAN_SOIL : growing + fray < .45 ? SCAN_STRAW
+          : max(homes, town) > .3 || patchy.r + fray * .3 < .56 ? SCAN_LAWN : SCAN_MEADOW;
+        // The hollows between the blades take light away, which the flat colour did not count on.
+        open *= 1.0 + .22 * growing;
+        scanRagged = true;
+        skin = scanned(kind, v_place.xy, east, north);
+        scanShown = near * (1.0 - snow) * (1.0 - water);
+      }
     }
     vec3 paving = vec3(.205, .198, .184) * clamp(.55 + tone * 1.7, .8, 1.3) * (.90 + patchy.r * .20);
     if (range < 60.0) paving *= .92 + .16 * texture(u_grainMap, v_place.xy / 1.7).b;
@@ -262,6 +270,7 @@ void main() {
   }
 
   land = mix(land, yardLand, yard);
+  scanShown = max(scanShown, yard);
 
   // Roads that only the map knows. Around the player real ones are laid on top instead.
   bool streets = all(greaterThan(v_place.xy, u_near.xy)) && all(lessThan(v_place.xy, u_near.zw));
@@ -274,16 +283,20 @@ void main() {
   }
 
   float rock = smoothstep(.13, .34, steep + (tone - .2) * .12) * (1.0 - snow * .8) * (1.0 - homes) * (1.0 - yard * .85);
-  if (rock > .01) land = mix(land, cliff(picture, n, steep, closeUp), rock);
+  if (rock > .01) {
+    land = mix(land, cliff(picture, n, steep, closeUp), rock);
+    scanShown *= 1.0 - rock;
+  }
 
   // Close by the shadow map shades each tree. Beyond it the baked light does.
   float sunny = mix(light.r, light.b, sunMapped(range)) * sunReach(v_place, n), direct = max(dot(n, u_sun), 0.0) * sunny;
   // Sunny grass and walls all around light up the shade of a tree as well.
   float open = mix(light.g, 1.0, .5 * near) * mix(.72, 1.18, relief.b);
-  vec3 lit = land * (SUN_COLOUR * direct + skyLight(n, open));
-  if (skin.clear * yard > 0.0) {
+  float dressed = skin.clear > 0.0 ? scanShown : 0.0;
+  vec3 lit = dressed < 1.0 ? land * (SUN_COLOUR * direct + skyLight(n, open)) : vec3(0.0);
+  if (dressed > 0.0) {
     vec3 flat_ = n, tilted = scanTilt(n, vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), skin, 1.0);
-    lit = mix(lit, scanLight(land * skin.tint, tilted, flat_, skin, toEye / range, sunny, open), yard);
+    lit = mix(lit, scanLight(land * skin.tint, tilted, flat_, skin, toEye / range, sunny, open), dressed);
   }
   if (pool > 0.0) lit = mix(lit, poolWater(toEye, range, vec3(light.r * sunReach(v_place, vec3(0.0, 0.0, 1.0)), light.gb)), pool);
   if (water > 0.0) lit = mix(lit, waterAt(u_grainMap, v_place, toEye, range, picture, cover.r, light), water);
