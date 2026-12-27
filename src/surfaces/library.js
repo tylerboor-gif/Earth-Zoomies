@@ -1,7 +1,9 @@
+import { Cartesian4 } from 'cesium'
 import { SURFACES } from './catalog.js'
 
 const BASE = `${import.meta.env?.BASE_URL ?? '/'}world/surfaces/`
 const SIZE = 1024
+const NATURE = SURFACES.map(({ metres, rough, middle, loose }) => new Cartesian4(1 / metres, rough, middle, loose ? 1 : 0))
 // What a player sees first comes first. The rest follows while they fall.
 const FIRST = ['lawn', 'asphalt', 'concrete', 'broomed', 'shingles', 'soil', 'brick', 'stucco', 'litter']
 
@@ -95,6 +97,6 @@ export class Surfaces {
 
   uniforms(context) {
     if (!this.skin) this.begin(context._gl)
-    return { u_scanSkin: () => this.skin, u_scanSlope: () => this.slope, u_scanReady: () => this.ready }
+    return { u_scanSkin: () => this.skin, u_scanSlope: () => this.slope, u_scanReady: () => this.ready, u_scanNature: () => NATURE }
   }
 }

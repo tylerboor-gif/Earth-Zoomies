@@ -186,7 +186,7 @@ def bake(name):
     low, high = np.percentile(height, (1, 99))
     height = np.clip((height - low) / max(high - low, .02), 0, 1)
     OUT.mkdir(parents=True, exist_ok=True)
-    stored = np.clip(ratio / BRIGHTEST, 0, 1) ** (1 / 2.2)
+    stored = np.clip(ratio / BRIGHTEST, 0, 1) ** .5  # the shader squares it
     Image.fromarray((stored * 255 + .5).astype(np.uint8)).save(OUT / f'{name}-colour.webp', quality=80, method=6)
     form = np.dstack([normal[..., 0] * .5 + .5, normal[..., 1] * .5 + .5, height])
     Image.fromarray((np.clip(form, 0, 1) * 255 + .5).astype(np.uint8)).save(OUT / f'{name}-form.webp', quality=82, method=6)

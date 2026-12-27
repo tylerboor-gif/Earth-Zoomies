@@ -15,13 +15,11 @@ const title = name => name.replace(/[A-Z]/g, letter => `_${letter}`).toUpperCase
  */
 export const surfacesShared = `
 ${SURFACES.map(({ name }, i) => `const int SCAN_${title(name)} = ${i};`).join('\n')}
-// How many metres one picture covers.
-const float SCAN_METRES[${SURFACES.length}] = ${list('float', SURFACES.map(s => number(s.metres)))};
 // The scan's own average colour, in linear light.
 const vec3 SCAN_COLOUR[${SURFACES.length}] = ${list('vec3', SURFACES.map(s => `vec3(${s.colour.map(number).join(', ')})`))};
-// How rough it is, and its average height.
-const vec2 SCAN_NATURE[${SURFACES.length}] = ${list('vec2', SURFACES.map(s => `vec2(${number(s.rough)}, ${number(s.middle)})`))};
-const bool SCAN_LOOSE[${SURFACES.length}] = ${list('bool', SURFACES.map(s => s.loose))};
+// One over the metres that a picture covers, how rough it is, its average height, and 1 if it may be shuffled.
+// A uniform, because some drivers fill a constant array again for every pixel.
+uniform vec4 u_scanNature[${SURFACES.length}];
 
 uniform highp sampler2DArray u_scanSkin;
 uniform highp sampler2DArray u_scanSlope;
@@ -42,24 +40,25 @@ float scanHash(vec2 cell) { return fract(52.9829189 * fract(dot(cell, vec2(.0671
 
 // at: metres. Reads two pictures as a rule, four where patches meet, and none where only the average is left.
 Scan scanned(int layer, vec2 at, vec2 dx, vec2 dy) {
-  vec2 nature = SCAN_NATURE[layer];
-  Scan s = Scan(vec3(1.0), vec2(0.0), nature.y, nature.x, 0.0);
-  vec2 fit = vec2(1.0, -1.0) / SCAN_METRES[layer];
+  vec4 nature = u_scanNature[layer];
+  bool loose = nature.w > .5;
+  Scan s = Scan(vec3(1.0), vec2(0.0), nature.z, nature.y, 0.0);
+  vec2 fit = vec2(1.0, -1.0) * nature.x;
   at *= fit;
   dx *= fit;
   dy *= fit;
   float pixel = sqrt(length(dx) * length(dy));
   // Loose ground is read coarser with distance, twice as large each time, so that turf still shows its tufts
   // where single blades are far smaller than a pixel. Bricks and slabs have one true size.
-  float far = SCAN_LOOSE[layer] ? max(0.0, log2(pixel / .007)) : 0.0;
-  s.clear = SCAN_LOOSE[layer] ? 1.0 - smoothstep(.5, 5.0, far) * .75 - .25 * smoothstep(4.5, 6.0, far) : 1.0 - smoothstep(.018, .062, pixel);
+  float far = loose ? max(0.0, log2(pixel / .007)) : 0.0;
+  s.clear = loose ? 1.0 - smoothstep(.5, 5.0, far) * .75 - .25 * smoothstep(4.5, 6.0, far) : 1.0 - smoothstep(.018, .062, pixel);
   if (s.clear <= 0.0 || (u_scanReady >> layer & 1) == 0) {
     s.clear = 0.0;
     return s;
   }
   vec4 skin;
   vec2 slope;
-  if (SCAN_LOOSE[layer]) {
+  if (loose) {
     float octave = floor(far), step_ = far - octave;
     // Patches of the same scan, each from another spot of it, that meet where one stands higher than the other.
     vec2 cell = floor(at * .9), f = fract(at * .9);
@@ -98,9 +97,9 @@ Scan scanned(int layer, vec2 at, vec2 dx, vec2 dy) {
     skin = textureGrad(u_scanSkin, vec3(at, layer), dx, dy);
     slope = textureGrad(u_scanSlope, vec3(at, layer), dx, dy).rg;
   }
-  s.tint = mix(vec3(1.0), pow(skin.rgb, vec3(2.2)) * 4.0, s.clear);
+  s.tint = mix(vec3(1.0), skin.rgb * skin.rgb * 4.0, s.clear);
   s.slope = (slope * 2.0 - 1.0) * s.clear;
-  s.height = mix(nature.y, skin.a, s.clear);
+  s.height = mix(nature.z, skin.a, s.clear);
   return s;
 }
 

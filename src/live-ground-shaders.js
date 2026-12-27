@@ -235,7 +235,7 @@ void main() {
     float grey = (1.0 - smoothstep(.20, .42, (most - least) / max(most, .02))) * smoothstep(.13, .21, tone);
     // On a green lot a grey smudge is a driveway or a car, and driveways are laid down on their own.
     float paved = max(grey * air.a * homes * (1.0 - growing * .92), town * (1.0 - greenIn(picture)));
-    if (range < 150.0) {
+    if (range < 90.0) {
       if (yard < .5) {
         // One scan for each spot, with a frayed border where two kinds of ground meet.
         float fray = (texture(u_grainMap, v_place.xy / 4.7).b - .5) * .7;
