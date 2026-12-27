@@ -1,6 +1,7 @@
 import { facadeShared } from './facade-shaders.js'
 import { signShared } from './sign-shaders.js'
 import { sunShared } from '../daylight.js'
+import { surfacesShared } from '../surfaces/shader.js'
 import { airShared, shared, vertexShared } from '../real-place-shaders.js'
 import { streetShared } from './street-shaders.js'
 import { homesShader } from './homes-shaders.js'
@@ -91,7 +92,7 @@ void main() {
     v_place += ray / range * min(range * .2, .03 + range * .004);
   }
   gl_Position = hidden ? vec4(2.0, 2.0, 2.0, 1.0) : project(v_place);
-}`, `${shared}${airShared}${sunShared}${signShared}
+}`, `${shared}${airShared}${sunShared}${surfacesShared}${signShared}
 uniform sampler2D u_surfaces;
 in vec3 v_place;
 flat in vec4 v_roof;
@@ -348,6 +349,7 @@ void main() {
   int kind = v_kind.x, flag = v_kind.y & 15;
   h_slope = vec2(0.0);
   h_sun = h_open = 1.0;
+  h_skin = Scan(vec3(1.0), vec2(0.0), .5, .85, 0.0);
   if (kind < 30 && kind != 19 && kind != 7) homeFrame(n, toEye, range);
   if (kind == 6) n = bodyCurve(normalize(v_body), v_st, v_size, v_kind.y, v_extra.y);
   float aa = clamp(length(fwidth(v_st)) * .6, .006, .5);
@@ -381,7 +383,7 @@ void main() {
     // Shingles are quiet greys and browns. A stronger colour comes from the trees beside them.
     if (kind == 20) photo = mix(vec3(dot(photo, vec3(.3, .59, .11))) * vec3(1.04, 1.0, .95), photo, mix(.45, 1.0, far));
     else if (kind == 21 && base.r - base.b > .30) photo = mix(base * (.4 + .9 * dot(photo, vec3(.3, .59, .11))) , photo, mix(.4, 1.0, far));
-    photo = max(photo * mix(.80, 1.0, far), base * .35);
+    photo = max(photo * mix(.70, 1.0, far), base * .35);
     vec3 roof = mix(base, photo, known);
     // From below, the boards under the eaves.
     if (dot(n, toEye) < 0.0) {
@@ -389,7 +391,7 @@ void main() {
       roof = soffit(uv, seed, aa);
     } else if (kind == 20) roof = shingles(roof, uv, seed);
     // Barrels are red clay. Brown and grey tiles are flat.
-    else if (kind == 21) roof = base.r - base.b > .30 ? clayTiles(roof, uv, aa) : plainTiles(roof, uv, seed);
+    else if (kind == 21) roof = base.r - base.b > .30 ? clayTiles(roof, uv, seed) : plainTiles(roof, uv, seed);
     else if (kind == 22) {
       roof = seams(roof, uv, aa);
       look.gloss = .10;
@@ -397,7 +399,8 @@ void main() {
       roof = mix(vec3(.55, .68, .66), vec3(.86), covered(min(abs(fract(uv.x / 1.0) - .5), abs(fract(uv.y / 1.4) - .5)) - .03, aa));
       look.gloss = .6;
     } else {
-      roof = surface(roof, uv / 3.0, 2.0, range, .65);
+      // Flat roofs lie under felt and loose gravel.
+      roof *= worn(SCAN_GRAVEL, uv, .8, .4);
       roof *= .86 + .2 * tileGrain(uv * .22) + .08 * tileGrain(uv * 1.7);
     }
     look.colour = roof;
@@ -430,7 +433,7 @@ void main() {
     // Daylight fades under the eaves and close to the ground.
     open = mix(.62, 1.0, smoothstep(0.0, 2.6, v_st.y)) * mix(.80, 1.0, smoothstep(0.0, .9, abs(v_size.y - v_st.y)));
   }
-  vec3 albedo = linear(look.colour) * (kind < 20 ? .80 : .88);
+  vec3 albedo = linear(look.colour) * (kind < 20 ? .72 : kind < 30 ? mix(.76, .88, pictured) : .88);
   // The photograph has the sun in it already. Lit again, roofs would jump to near white on the way down.
   albedo *= mix(vec3(1.0), 1.27 / (SUN_COLOUR * max(u_sun.z, .2) + SKY_COLOUR), pictured);
   // Roofs in a tower's shade are photographed blue. Low down they get their shade here instead.
@@ -438,13 +441,16 @@ void main() {
     float cold = smoothstep(.0, .30, (albedo.b - albedo.r) / max(albedo.b, .004));
     albedo = mix(albedo, dot(albedo, vec3(.3, .59, .11)) * vec3(1.05, 1.0, .93), cold * .65 * pictured * (1.0 - v_view));
   }
+  vec3 flat_ = n;
   if (h_slope != vec2(0.0)) n = normalize(n + h_along * h_slope.x + h_up * h_slope.y);
   // Most of the sky's light falls from above, so joints and edges stand out in the shade as well.
-  open *= h_open * (1.0 + clamp(h_slope.y * .55 + h_slope.x * .20, -.40, .40));
+  open *= h_open * (1.0 + clamp(h_slope.y * .55 + h_slope.x * .20, -.40, .40) * (1.0 - h_skin.clear));
   float facing = max(dot(n, u_sun), 0.0);
   float reach = sunReach(v_place, n);
   // Where trim and jambs keep the sun off, the lawn and the street still send some of it back.
-  vec3 lit = albedo * (SUN_COLOUR * facing * reach * mix(.20, 1.0, h_sun) + skyLight(n, open) * 1.15);
+  float sunny = reach * mix(.20, 1.0, h_sun);
+  vec3 lit = h_skin.clear > 0.0 ? scanLight(albedo, n, flat_, h_skin, toEye / range, sunny, open * 1.15)
+    : albedo * (SUN_COLOUR * facing * sunny + skyLight(n, open) * 1.15);
   if (kind == 19) lit = cityFront(mix(vec3(dot(base, vec3(.3, .59, .11))), base, .84), v_st, seed, v_extra.y & 15, v_extra.y < 16 ? 0.0 : 2.4 + .3 * float(v_extra.y >> 4), v_kind.y, n, toEye, range, reach);
   // Worn asphalt and concrete shine towards a low sun, more the flatter one looks along them.
   if (kind >= 20 && n.z > .9 && reach > .01) {

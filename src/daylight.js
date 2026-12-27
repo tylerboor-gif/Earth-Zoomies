@@ -2,6 +2,7 @@ import {
   Cartesian2, Cartesian3, Cartesian4, Math as CesiumMath, Matrix4, PixelDatatype, PixelFormat, Sampler, Texture, Texture3D,
   TextureMagnificationFilter, TextureMinificationFilter, TextureWrap,
 } from 'cesium'
+import { Surfaces } from './surfaces/library.js'
 
 const BASE = `${import.meta.env?.BASE_URL ?? './'}world/light/`
 // Clouds and waves repeat after this many metres, so positions can wrap around and stay precise.
@@ -53,6 +54,7 @@ export class Daylight {
     this.wind = [0, 0]
     this.softness = 8
     this.began = performance.now()
+    this.surfaces = new Surfaces()
     this.pictures = Promise.all(['waves', 'cloud-cover', 'cloud-billows'].map(picture)).then(images => { this.images = images })
       .catch(error => console.warn('The clouds and waves could not load.', error))
   }
@@ -63,6 +65,7 @@ export class Daylight {
   }
 
   upload(context) {
+    this.surfaces.upload(context)
     if (this.textures || !this.images) return
     const repeat = image => {
       const texture = new Texture({ context, source: image, flipY: false, sampler: new Sampler({ wrapS: TextureWrap.REPEAT, wrapT: TextureWrap.REPEAT,
@@ -126,6 +129,7 @@ export class Daylight {
     const blank = () => context.defaultTexture
     const on = () => this.state.x > 0 && shadowMap.enabled && shadowMap._shadowMapTexture
     return {
+      ...this.surfaces.uniforms(context),
       u_sunMap: () => on() ? shadowMap._shadowMapTexture : context.defaultTexture,
       u_sunCascades: () => on() ? shadowMap._cascadeMatrices : IDENTITIES,
       u_sunSplits: () => on() ? shadowMap._cascadeSplits : NO_SPLITS,

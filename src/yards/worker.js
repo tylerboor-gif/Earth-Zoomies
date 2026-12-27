@@ -2,6 +2,7 @@ import { VectorTile, classifyRings } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
 import { surveyTile } from '../city/overture.js'
 import { findDriveways } from './driveways.js'
+import { findSidewalks } from './sidewalks.js'
 import { tidyFronts } from './tidy.js'
 import { roofShift, yardMap } from './yard-map.js'
 
@@ -9,6 +10,9 @@ import { roofShift, yardMap } from './yard-map.js'
 const ZOOM = 14
 const TILES = 2 ** ZOOM
 const ROADS = { motorway: 11, trunk: 10, primary: 10, secondary: 9, tertiary: 8, minor: 6.5, service: 4 }
+// Streets that may have a sidewalk, and how wide it is.
+const WALKED = ['secondary', 'tertiary', 'minor']
+const SIDEWALK = 1.4
 const HOME_AREA = [55, 900]
 
 const rowOf = lat => (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * TILES
@@ -50,7 +54,7 @@ async function build({ photo, infrared, streets, bounds: [west, south, east, nor
     return context
   }
   const roofSheet = sheet(), roadSheet = sheet()
-  const homes = [], rings = [], large = []
+  const homes = [], rings = [], large = [], avenues = []
   for (const { x, y, street, survey } of maps) {
     const place = extent => point => [(((x + point.x / extent) / TILES * 360 - 180) - west) / (east - west) * width,
       (north - latOf(y + point.y / extent)) / (north - south) * height]
@@ -81,7 +85,11 @@ async function build({ photo, infrared, streets, bounds: [west, south, east, nor
       const at = place(roads.extent)
       roadSheet.lineWidth = size * metre
       roadSheet.beginPath()
-      for (const line of feature.loadGeometry()) line.map(at).forEach(([px, py], k) => k ? roadSheet.lineTo(px, py) : roadSheet.moveTo(px, py))
+      for (const line of feature.loadGeometry()) {
+        const points = line.map(at)
+        points.forEach(([px, py], k) => k ? roadSheet.lineTo(px, py) : roadSheet.moveTo(px, py))
+        if (WALKED.includes(feature.properties.class)) avenues.push({ points, width: size })
+      }
       roadSheet.stroke()
     }
   }
@@ -112,6 +120,28 @@ async function build({ photo, infrared, streets, bounds: [west, south, east, nor
   const map = yardMap({ image, infrared: single, roofs, roads, homely, width, height, metre })
   const drives = findDriveways({ ...map, roads, metre }, homes)
   tidyFronts({ paved: map.paved, roads, width, height, metre }, homes)
+  const { walks, verges } = findSidewalks({ image, paved: map.paved, streets: avenues, roads, roofs, width, height, metre })
+  // Strips of grass in green, sidewalks over them in red.
+  const verge = sheet()
+  verge.lineWidth = SIDEWALK * metre
+  verge.lineCap = 'butt'
+  verge.fillStyle = '#0f0'
+  verge.strokeStyle = '#f00'
+  for (const shape of verges) {
+    verge.beginPath()
+    shape.forEach(([px, py], k) => k ? verge.lineTo(px, py) : verge.moveTo(px, py))
+    verge.fill()
+  }
+  for (const walk of walks) {
+    verge.beginPath()
+    walk.forEach(([px, py], k) => k ? verge.lineTo(px, py) : verge.moveTo(px, py))
+    verge.stroke()
+  }
+  const laid = verge.getImageData(0, 0, width, height).data
+  for (let i = 0; i < map.paved.length; i++) {
+    const sure = laid[i * 4 + 3] / 255
+    if (sure && !roofs[i]) map.paved[i] = map.paved[i] * (1 - sure) + laid[i * 4] * sure
+  }
   const spot = ([px, py]) => ({ lat: north - py / height * (north - south), lon: west + px / width * (east - west) })
   return {
     width, height, soft: map.soft, hard: map.hard, paved: map.paved, ...self.name === 'debug' ? { kind: map.kind } : {},

@@ -98,7 +98,7 @@ void main() {
     vec3 lawn = yardGround(seen, lush, 1.0, 1.0) * season * 1.12 / (SUN_COLOUR * max(u_sun.z, .2) + SKY_COLOUR);
     colour = mix(colour, lawn, yard);
     // Dry grass is grass too. Only where all of it is bare is it desert or a flower bed.
-    grows = mix(grows, 1.0 - smoothstep(.40, .75, soft.a), yard);
+    grows = mix(grows, 1.0 - smoothstep(.40, .75, soft.a), yard) * mix(1.0, smoothstep(.05, .35, lush + .25 * step(seen.r, .16)), yard);
     float open = (1.0 - smoothstep(.35, .55, textureLod(u_yardPaved, at, 0.0).r)) * (1.0 - smoothstep(.5, .6, textureLod(u_yardHard, at, 0.0).a));
     soil = mix(soil, open, yard);
   }
@@ -198,14 +198,14 @@ void main() {
   float height = meshAt(at);
   float range = distance(vec3(at, height), u_camera);
   // A blade never gets thinner than the picture can show, or the lawn would sparkle.
-  float half_ = max(mix(.0046, .0046, wild), range * .0032) * (1.0 - up * up * up * .85) * bend.x;
+  float half_ = max(mix(.0046, .0046, wild), range * .0024) * (1.0 - up * up * up * .85) * bend.x;
   vec2 over = forward * lean * up * up * tall + wind(at) * up * up * tall * 1.4;
   v_place = vec3(at + over + across * half_, height - .012 + up * tall * (1.0 - .28 * lean * up));
   v_normal = normalize(vec3(across * bend.x * .45 - forward * .25, 1.0));
   // Most blades have the lawn's own colour. A few are yellowed, and all are dark at the root.
   vec3 fresh = turf.rgb * mix(vec3(.66, .82, .70), vec3(1.36, 1.22, .94), fract(own * 5.3));
   vec3 straw = dot(turf.rgb, vec3(.3, .59, .11)) * vec3(1.42, 1.34, .74);
-  v_colour = mix(fresh, straw, step(.965 - .22 * u_groundCover.y, own)) * mix(.80, 1.75, up);
+  v_colour = mix(fresh, straw, step(.965 - .22 * u_groundCover.y, own)) * mix(1.25, 1.95, up);
   v_light = vec3(daylightAt(uv), mix(.70, 1.0, up));
   gl_Position = project(v_place);
 }`, `${shared}${light}

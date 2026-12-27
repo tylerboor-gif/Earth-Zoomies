@@ -181,3 +181,30 @@ test('ragged paving gets straight edges, and holes and neighbours stay apart', a
   const along = Array.from({ length: 30 }, (_, i) => paved[23 * width + 8 + i] + paved[24 * width + 8 + i])
   assert.ok(Math.max(...along) - Math.min(...along) < 120, 'the wavy edge is straight')
 })
+
+test('a sidewalk half hidden by trees is found, with grass between it and the street', async () => {
+  const { findSidewalks } = await import('../src/yards/sidewalks.js')
+  const metre = 2, width = 400, height = 120, image = new Uint8Array(width * height * 4)
+  const roads = new Uint8Array(width * height), roofs = new Uint8Array(width * height), paved = new Uint8Array(width * height)
+  const middle = 60
+  let seed = 7
+  const noise = () => (seed = seed * 16807 % 2147483647) / 2147483647
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x, away = (y + .5 - middle) / metre, drive = x > 180 && x < 192 && away > 0
+      if (Math.abs(away) < 3.25) roads[i] = 1
+      // The real street is 4.5 m wide on each side, and the sidewalk lies 7 m from its middle, on one side only.
+      const laid = Math.abs(away) < 4.5 || drive || Math.abs(away - 7) < .7
+      if (Math.abs(away) < 4.5 || drive) paved[i] = 255
+      let tone = (laid ? 170 : 90) + noise() * 14
+      if (away > 5 && !drive && x % 70 < 30) tone = 40 + noise() * 60
+      image.set([tone, tone, tone, 255], i * 4)
+    }
+  }
+  const { walks, verges } = findSidewalks({ image, paved, roads, roofs, width, height, metre, streets: [{ points: [[0, middle], [width, middle]], width: 6.5 }] })
+  assert.ok(walks.length > 0)
+  for (const [, y] of walks.flat()) assert.ok(Math.abs((y - middle) / metre - 7) < .8, `a sidewalk at ${(y - middle) / metre} m`)
+  assert.ok(walks.reduce((sum, walk) => sum + walk.length, 0) > 150)
+  assert.ok(verges.length > 100)
+  assert.ok(verges.every(shape => shape.every(([x]) => x < 180 || x > 192)), 'the drive stays open')
+})

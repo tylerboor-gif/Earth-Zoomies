@@ -1,0 +1,27 @@
+// Written by tools/surfaces/bake.py. The order is the order of layers in the library.
+// metres: what one picture covers. loose: may be shuffled to hide repeats. middle: average height. colour: average, linear.
+export const SURFACES = [
+  { name: 'lawn', metres: 1.5, rough: 0.78, loose: true, middle: 0.671, colour: [0.1029, 0.1503, 0.0396] },
+  { name: 'straw', metres: 2, rough: 0.86, loose: true, middle: 0.451, colour: [0.437, 0.314, 0.2082] },
+  { name: 'meadow', metres: 2, rough: 0.84, loose: true, middle: 0.449, colour: [0.3294, 0.2425, 0.1076] },
+  { name: 'soil', metres: 1, rough: 0.9, loose: true, middle: 0.457, colour: [0.1848, 0.1468, 0.0786] },
+  { name: 'litter', metres: 2.3, rough: 0.72, loose: true, middle: 0.5, colour: [0.07, 0.0442, 0.0157] },
+  { name: 'gravel', metres: 2, rough: 0.82, loose: true, middle: 0.563, colour: [0.4352, 0.4137, 0.3576] },
+  { name: 'sand', metres: 2.48, rough: 0.9, loose: true, middle: 0.398, colour: [0.299, 0.1647, 0.0752] },
+  { name: 'asphalt', metres: 2, rough: 0.74, loose: true, middle: 0.583, colour: [0.056, 0.0443, 0.0346] },
+  { name: 'oldAsphalt', metres: 3, rough: 0.8, loose: true, middle: 0.555, colour: [0.1155, 0.1136, 0.1007] },
+  { name: 'broomed', metres: 2, rough: 0.84, loose: true, middle: 0.597, colour: [0.1513, 0.113, 0.0738] },
+  { name: 'concrete', metres: 2.4, rough: 0.8, loose: true, middle: 0.469, colour: [0.1579, 0.1368, 0.1018] },
+  { name: 'slabs', metres: 1.8, rough: 0.78, loose: false, middle: 0.699, colour: [0.2205, 0.1812, 0.1377] },
+  { name: 'pavers', metres: 1.8, rough: 0.8, loose: false, middle: 0.664, colour: [0.1291, 0.0875, 0.0596] },
+  { name: 'brick', metres: 1.4, rough: 0.84, loose: false, middle: 0.55, colour: [0.2824, 0.1389, 0.0842] },
+  { name: 'stucco', metres: 1.8, rough: 0.88, loose: true, middle: 0.707, colour: [0.4335, 0.4283, 0.4096] },
+  { name: 'ashlar', metres: 2, rough: 0.88, loose: false, middle: 0.681, colour: [0.2668, 0.2309, 0.1697] },
+  { name: 'rubble', metres: 1.7, rough: 0.86, loose: false, middle: 0.657, colour: [0.178, 0.1532, 0.1325] },
+  { name: 'cast', metres: 4, rough: 0.72, loose: true, middle: 0.641, colour: [0.0911, 0.0847, 0.071] },
+  { name: 'limestone', metres: 1.23, rough: 0.86, loose: true, middle: 0.489, colour: [0.4992, 0.4806, 0.3497] },
+  { name: 'shingles', metres: 2, rough: 0.92, loose: false, middle: 0.521, colour: [0.1095, 0.1028, 0.0951] },
+  { name: 'slate', metres: 3, rough: 0.76, loose: false, middle: 0.513, colour: [0.3026, 0.2583, 0.1973] },
+  { name: 'clay', metres: 2.5, rough: 0.8, loose: false, middle: 0.661, colour: [0.3171, 0.0849, 0.023] },
+  { name: 'boards', metres: 1.5, rough: 0.72, loose: false, middle: 0.505, colour: [0.0618, 0.0586, 0.0507] },
+]

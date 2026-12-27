@@ -23,6 +23,8 @@ vec3 yardGround(vec3 seen, float lush, float low, float touch) {
   seen = outOfShade(seen, .15, low);
   // Photographs from the sky lean to blue. Low down that turns lawns teal. Dry earth is warm already.
   seen *= mix(vec3(1.0), mix(vec3(1.05, 1.0, .92), vec3(1.10, 1.02, .78), lush), low);
+  // A photograph from the sky is exposed for roofs and concrete, and lawns come out nearly black in it.
+  seen *= 1.0 + touch * .55 * (1.0 - smoothstep(.10, .34, dot(seen, vec3(.3, .59, .11))));
   // The air between the camera and the ground washed the picture out. Close by there is none.
   seen *= mix(vec3(1.0), mix(vec3(.90, .85, .80), vec3(.82, .85, .66), lush), touch);
   // No field is as yellow as a photograph of ripe grass, and no desert as orange.

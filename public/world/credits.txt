@@ -31,6 +31,10 @@ https://api.plateauview.mlit.go.jp/datacatalog/3dtiles/13104-bldg-lod2-latest/ti
 Measured roofs in the United States
 Laser scans read live from USGS 3DEP (public domain, https://registry.opendata.aws/usgs-lidar/) and the NOAA Digital Coast (public domain, https://registry.opendata.aws/noaa-coastal-lidar/). The list of scans is made by tools/lidar/build_index.py. Unpacked with laz-perf, Apache 2.0.
 
+Scanned surfaces
+The turf, paving, walls and roofs in public/world/surfaces are baked by tools/surfaces/bake.py from Poly Haven scans, CC0: Asphalt 02, Asphalt Pit Lane, Brushed Concrete 03, Clay Roof Tiles 02, Concrete Pavement, Forest Leaves 03, Granular Concrete, Grass Path 3, Gravel Floor 02, Gravelly Sand, Leafy Grass, Painted Concrete 02, Pavement 06, Red Brick, Roof Slates 02, Rough Concrete, Stone Wall 04, White Sandstone Bricks, White Stucco 02, Withered Grass, Wood Planks Grey. The mown lawn and the asphalt shingles are laid by the same script, with thatch and grains from those scans.
+https://polyhaven.com/license
+
 Trees and plants
 The trees (public/world/plants) are grown by tools/plants/tree-shapes.js, with leaves and bark from Poly Haven scans, CC0, drawn by tools/plants/bake_trees.mjs: Shrub 01, 02, 03 and 04, Island Tree 01, Jacaranda Tree, Pine Tree 01, Fir Tree 01, Jolcham Oak Bark 01, Japanese Zelkova Bark, Palm Tree Bark, Pine Bark, Bark Platanus, Japanese Cedar Bark and Bark Willow.
 The ground plants (public/world/plants/ground-plants.webp) are composed by tools/plants/bake_ground.py from Poly Haven scans, CC0: Grass Medium 01, Grass Medium 02, Grass Bermuda 01, Dandelion 01, Fern 02, Nettle Plant and Weed Plant 02.

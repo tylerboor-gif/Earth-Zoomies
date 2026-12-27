@@ -189,9 +189,15 @@ vec3 homeDrive(vec3 base, vec2 st, float halfWidth, float seed, bool concrete, f
   float px = max(pixel.x, pixel.y), close = 1.0 - smoothstep(25.0, 90.0, range), fine = close * (1.0 - smoothstep(.01, .05, px));
   float cloudy = tileGrain(p * .35) * .6 + tileGrain(p * 1.3) * .4;
   float edge = halfWidth - abs(st.x);
+  // Scanned concrete and tarmac give the grain. Slabs, joints and cracks have their place on the drive.
+  h_along = vec3(1.0, 0.0, 0.0);
+  h_up = vec3(0.0, 1.0, 0.0);
+  h_dx = dFdx(v_place.xy);
+  h_dy = dFdy(v_place.xy);
+  vec3 wear = worn(concrete ? SCAN_BROOMED : SCAN_OLD_ASPHALT, v_place.xy, 1.0, .5);
   if (!concrete) {
     vec3 tar = base * vec3(.80, .80, .81) * (.88 + .24 * cloudy);
-    tar *= 1.0 + (gravel(p * 60.0) - .5) * .42 * fine + (gravel(p * 23.0) - .5) * .20 * close;
+    tar *= wear;
     return tar * (1.0 - .30 * cracksAt(p, seed, px) * close) * (1.0 - .22 * smoothstep(.16, .0, edge) * close);
   }
   bool walk = halfWidth < .9;
@@ -199,8 +205,8 @@ vec3 homeDrive(vec3 base, vec2 st, float halfWidth, float seed, bool concrete, f
   vec2 at = vec2(st.x + halfWidth, st.y), slab = floor(at / size), within_ = abs(fract(at / size) - .5) * size;
   float luck = surfaceNoise(slab + seed * 77.0);
   vec3 tone = vec3(.60, .585, .54) * mix(vec3(1.0), base / .63, .5) * (.93 + .12 * cloudy) * (1.0 + (luck - .5) * .09);
-  // The broom leaves fine lines across, and sand shows where the skin has worn off.
-  tone *= 1.0 + (tileGrain(vec2(p.x * 2.0, p.y * 85.0)) - .5) * .10 * fine + (gravel(p * 70.0) - .5) * .13 * fine;
+  // The broom leaves fine lines across.
+  tone *= wear * (1.0 + (tileGrain(vec2(p.x * 2.0, p.y * 85.0)) - .5) * .08 * fine);
   float gap = min(size.x * .5 - within_.x, size.y * .5 - within_.y);
   if (walk) gap = size.y * .5 - within_.y;
   tone *= 1.0 - .45 * covered(gap - .006, max(px * .6, .003)) * min(1.0, .012 / px) * close;
