@@ -152,25 +152,26 @@ export class Daylight {
 
 // The colour of the sky along a ray, without clouds. Air, water, glass and the sky itself agree on it.
 export const skyShared = `
-const vec3 SUN_COLOUR = vec3(1.0, .855, .655) * 2.95;
-const vec3 SKY_COLOUR = vec3(.61, .655, .755) * .86;
-const vec3 BOUNCE_COLOUR = vec3(.50, .44, .34) * .44;
+const vec3 SUN_COLOUR = vec3(1.0, .835, .600) * 3.70;
+const vec3 SKY_COLOUR = vec3(.700, .685, .690) * .98;
+const vec3 BOUNCE_COLOUR = vec3(.56, .47, .33) * .60;
 
 vec3 horizonLight(float sun) {
-  return mix(vec3(.50, .655, .86), vec3(1.16, .93, .66), pow(max(sun, 0.0), 5.0) * .72) * .92;
+  return mix(vec3(.68, .79, .93), vec3(1.46, 1.13, .78), pow(max(sun, 0.0), 4.0) * .80);
 }
 
 vec3 skyAt(vec3 ray, vec3 toSun) {
   float up = max(ray.z, 0.0), sun = max(dot(ray, toSun), 0.0);
   vec3 low = horizonLight(sun);
-  vec3 sky = mix(low, vec3(.30, .475, .78), 1.0 - exp(-up * 5.0));
-  sky = mix(sky, vec3(.095, .225, .52), smoothstep(.12, 1.0, up));
+  vec3 sky = mix(low, vec3(.315, .505, .80), 1.0 - exp(-up * 4.6));
+  sky = mix(sky, vec3(.090, .215, .50), smoothstep(.15, 1.0, up));
   return sky + SUN_COLOUR * (pow(sun, 60.0) * .085 + pow(sun, 9.0) * .030);
 }
 
+// Film: shade keeps its detail, and bright colours pale towards white instead of turning into paint.
 vec3 toDisplay(vec3 x) {
-  x *= .80;
-  x = clamp((x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14), 0.0, 1.0);
+  x = mix(x, vec3(dot(x, vec3(.30, .55, .15))), .07) * .72;
+  x = clamp((x * (2.51 * x + .13)) / (x * (2.43 * x + .63) + .15), 0.0, 1.0);
   return pow(x, vec3(1.0 / 2.2));
 }
 `

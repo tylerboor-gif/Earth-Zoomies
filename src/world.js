@@ -36,6 +36,7 @@ import { PhotoDistricts } from './photo-world.js'
 import { RealPlaces } from './real-places.js'
 import { createGroundDetail } from './ground-detail.js'
 import { Daylight } from './daylight.js'
+import { takeTurns } from './shadow-turns.js'
 import { Picture } from './picture.js'
 import { levelTile } from './level-ground.js'
 import { FINEST, PLAINEST, PictureLadder } from './picture-ladder.js'
@@ -413,6 +414,7 @@ export class EarthWorld {
     // One low sun for everything, always in the same corner of the player's own sky.
     this.scene.light = new DirectionalLight({ direction: new Cartesian3(0, 0, -1) })
     Object.assign(this.scene.shadowMap, { maximumDistance: SHADOW_REACH.at(-1)[1], darkness: .52, fadingEnabled: false, softShadows: true, size: 2048 })
+    takeTurns(this.scene.shadowMap)
     // The shaders already know which walls face the sun, and only need the cast shadows.
     Object.assign(this.scene.shadowMap._primitiveBias, { normalShading: false, normalOffsetScale: 1.2, depthBias: .00025 })
     this.scene.highDynamicRange = false

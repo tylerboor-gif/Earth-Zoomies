@@ -44,9 +44,9 @@ vec3 throughAir(vec3 colour, vec3 toEye, float height) {
   vec3 ray = -toEye / max(range, 1.0);
   float a = max(0.0, height) / 1500.0, b = max(0.0, u_camera.z) / 1500.0, rise = b - a;
   float thickness = abs(rise) < .01 ? exp(-a) : (exp(-a) - exp(-b)) / rise;
-  vec3 lost = exp(-range * thickness * vec3(.000066, .000080, .000112));
+  vec3 lost = exp(-range * thickness * vec3(.000072, .000086, .000120));
   // Distant blue comes before distant white, as on a clear afternoon.
-  vec3 glow = horizonLight(dot(ray, u_sun)) * mix(vec3(.80, .92, 1.06), vec3(1.0), 1.0 - lost.g);
+  vec3 glow = horizonLight(dot(ray, u_sun)) * mix(vec3(.80, .92, 1.06), vec3(1.0), 1.0 - lost.g) * .90;
   return colour * lost + glow * (1.0 - lost);
 }
 `
@@ -159,13 +159,16 @@ vec3 waterAt(sampler2D grain, vec3 place, vec3 toEye, float range, vec3 picture,
   float cloud = smoothstep(.67, .85, cloudCover(u_heavens, cloudAt, 2.0)) * u_clouds.z * smoothstep(.04, .25, bounce.z);
   sky = mix(sky, vec3(1.02, 1.0, .98), cloud * .62);
 
+  // Banks, trees and walls stand in the way of the palest, lowest sky, most of all along a river.
+  sky *= mix(.60, .84, open);
+
   // Shallows let the bed through, and thin crests glow where the sun shines into them.
   float deep = smoothstep(.42, .80, depth);
   vec3 body = mix(mix(vec3(.030, .052, .045), vec3(.016, .055, .066), open), picture * vec3(.50, .70, .72), .42);
   if (u_live < .5) body = vec3(.030, .055, .042);
   vec3 bed = mix(vec3(.17, .155, .095), vec3(.10, .13, .10), texture(grain, place.xy / 5.3).r);
   vec3 under = mix(bed, body, mix(.55, 1.0, deep));
-  vec3 pool = under * (SUN_COLOUR * (.20 + .42 * sunny) + SKY_COLOUR * light.g);
+  vec3 pool = under * (SUN_COLOUR * (.15 + .32 * sunny) + SKY_COLOUR * light.g);
   pool += vec3(.010, .060, .052) * smoothstep(.45, 1.0, crest) * pow(max(dot(-v, u_sun) * .5 + .5, 0.0), 2.0) * sunny * SUN_COLOUR * open;
   pool = mix(pool, sky * (.45 + .55 * light.g), mirror);
 
@@ -426,7 +429,8 @@ void main() {
     float rise = u_clouds.x + 260.0 - u_camera.z;
     if (rise > 0.0 && u_clouds.w < .5) {
       // The same cumulus that picture.js draws in the round, painted flat for slower computers.
-      vec2 at = u_spot.xy + u_spot.zw + ray.xy / ray.z * rise;
+      // A flat layer would stretch into streaks low in the sky, where real heaps stand up and are seen from the side.
+      vec2 at = u_spot.xy + u_spot.zw + ray.xy / (ray.z + .16) * rise;
       float cloud = heap(at), shade = heap(at + u_sun.xy * 520.0) * .7 + heap(at + u_sun.xy * 230.0) * .3;
       vec3 puff = mix(vec3(1.42, 1.30, 1.14), vec3(.60, .68, .82), shade * .85) + SUN_COLOUR * pow(sun, 8.0) * .20;
       float air = exp(-rise / ray.z * .000050);

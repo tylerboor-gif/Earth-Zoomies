@@ -102,6 +102,15 @@ vec3 poolWater(vec3 toEye, float range, vec3 light) {
   return lit + SUN_COLOUR * pow(max(dot(bounce, u_sun), 0.0), 420.0) * 4.0 * light.r;
 }
 
+// Where the photograph lies in the shade of a tree it is nearly black, and blue. The trees here throw
+// their own shade, so the lawn under them has to be as bright as the rest of it.
+vec3 outOfShade(vec3 seen, float below, float risen) {
+  float dim = dot(seen, vec3(.3, .59, .11));
+  if (dim >= below || risen <= 0.0) return seen;
+  vec3 lawn = mix(seen * (.15 / max(dim, .012)), vec3(.150, .172, .082), .7);
+  return mix(seen, lawn, (1.0 - smoothstep(below * .2, below, dim)) * .85 * risen);
+}
+
 void main() {
   // Ground that is all in view skips this, so that the graphics card can leave hidden parts out early.
 #ifndef WHOLE
@@ -142,6 +151,11 @@ void main() {
       pool = smoothstep(.74, .77, wet);
       float concrete = clamp(wet * 2.2, 0.0, 1.0);
       vec3 growing = pow(soft.rgb, vec3(2.2)), laid = pow(hard.rgb, vec3(2.2));
+      float low = 1.0 - photoView(v_place);
+      growing = outOfShade(growing, .15, low);
+      // Photographs from the sky lean to blue. Low down that turns lawns teal and driveways icy.
+      growing *= mix(vec3(1.0), vec3(1.10, 1.02, .78), low);
+      laid = mix(laid, dot(laid, vec3(.3, .59, .11)) * vec3(1.05, 1.0, .91), .6 * low);
       laid = mix(laid, max(laid, vec3(.40, .38, .34)), coping);
       paved = max(paved, coping);
       if (touch > 0.0) {
@@ -211,7 +225,7 @@ void main() {
   }
 
   // Lit by the sun, the photograph has to come out as bright as it was from the sky.
-  if (yard < 1.0) land = mix(land, air.rgb * 1.12 / (SUN_COLOUR * max(u_sun.z, .2) + SKY_COLOUR), air.a * .9);
+  if (yard < 1.0) land = mix(land, outOfShade(air.rgb, .05, 1.0 - photoView(v_place)) * 1.12 / (SUN_COLOUR * max(u_sun.z, .2) + SKY_COLOUR), air.a * .9);
 
   // Underfoot a photograph is a blur of shadows and parked cars. It only says what the ground is
   // made of here, and clean lawn, dry soil and paving are laid down in its place.
@@ -257,7 +271,8 @@ void main() {
 
   // Close by the shadow map shades each tree. Beyond it the baked light does.
   float direct = max(dot(n, u_sun), 0.0) * mix(light.r, light.b, sunMapped(range)) * sunReach(v_place, n);
-  float open = light.g * mix(.72, 1.18, relief.b);
+  // Sunny grass and walls all around light up the shade of a tree as well.
+  float open = mix(light.g, 1.0, .5 * near) * mix(.72, 1.18, relief.b);
   vec3 lit = land * (SUN_COLOUR * direct + skyLight(n, open));
   if (pool > 0.0) lit = mix(lit, poolWater(toEye, range, vec3(light.r * sunReach(v_place, vec3(0.0, 0.0, 1.0)), light.gb)), pool);
   if (water > 0.0) lit = mix(lit, waterAt(u_grainMap, v_place, toEye, range, picture, cover.r, light), water);
