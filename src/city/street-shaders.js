@@ -222,7 +222,7 @@ vec3 slabs(vec3 tone, vec2 uv, vec2 size, float shift, float joint, float vary, 
   if (keep < .01) return tone;
   float luck = hash(cell + 5.0), other = hash(cell.yx + 31.0);
   tone *= 1.0 + ((luck - .5) * vary + (luck > .93 ? .10 : luck < .06 ? -.13 : 0.0) * vary * 5.0) * keep;
-  tone *= 1.0 - .17 * smoothstep(least * .14, 0.0, gap - joint) * (.5 + tileGrain(uv * 2.3)) * keep;
+  tone *= 1.0 - .11 * smoothstep(least * .10, 0.0, gap - joint) * (.5 + tileGrain(uv * 2.3)) * keep;
   float sharp = roomy(pixel, joint * 3.0 + .012);
   vec2 lean = (vec2(luck, other) - .5) * .05 * keep;
   vec2 way = room.x < room.y ? vec2(sign(from.x), 0.0) : vec2(0.0, sign(from.y));
@@ -260,7 +260,9 @@ vec3 pavementAt(vec3 base, vec2 st, float wide, float lay, int family, float ran
   mat2 frame = mat2(c, s, -s, c);
   float close = 1.0 - smoothstep(30.0, 110.0, range);
   vec3 tone = base * (.92 + .10 * tileGrain(p * .09) + .08 * tileGrain(p * .7));
-  tone = surface(tone, p / 1.9, region == 1 || region == 3 ? 2.0 : 5.0, range, .55);
+  // The photograph of concrete shows small tiles of its own, which would read as slabs within the slabs.
+  if (region != 0) tone = surface(tone, p / 1.9, region == 1 || region == 3 ? 2.0 : 5.0, range, .55);
+  else if (close > .01) tone *= 1.0 + ((gravel(p * 60.0) - .5) * .20 * roomy(px, .012) + (tileGrain(p * 11.0) - .5) * .07 + (tileGrain(p * 2.9 + 5.0) - .5) * .09) * close;
   if (region == 0) {
     tone = slabs(tone, p, vec2(1.52), 0.0, .008, .15, px, frame);
     if (close > .01 && px < .06) tone = poured(tone, p, 1.52, px, frame);
