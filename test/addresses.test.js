@@ -83,6 +83,13 @@ test('a new street is found from its ZIP code, and a list that is down is told f
   assert.ok(area.places[0].closest && area.places[0].name === 'ZIP code 62704')
 })
 
+test('a suburb several miles from the middle of its town is still searched', async () => {
+  const seen = new Set(), tile = async (theme, zoom, x, y) => { seen.add(`${x}/${y}`) }
+  await findAddress('3608 W Marble St, San Tan Valley, AZ', { census: silent, cities: [{ latitude: 33.1911, longitude: -111.528 }], tile })
+  const x = Math.floor((-111.60493 + 180) / 360 * 2 ** 14), y = Math.floor((1 - Math.asinh(Math.tan(33.20299 * Math.PI / 180)) / Math.PI) / 2 * 2 ** 14)
+  assert.ok(seen.has(`${x}/${y}`))
+})
+
 test('answers of the Census Bureau are checked before they are used', async () => {
   const good = { coordinates: { x: -90, y: 40 }, matchedAddress: '1 MAIN ST NW, TROY, IL, 62294' }
   const ask = async () => ({ result: { addressMatches: [good, { coordinates: { x: 'far', y: 1 }, matchedAddress: 'A, B' }, {}] } })
@@ -92,7 +99,7 @@ test('answers of the Census Bureau are checked before they are used', async () =
 
 test('the bundled ZIP codes unpack to real places', () => {
   const zips = readZips(readFileSync(new URL('../public/places/us-zips.txt', import.meta.url), 'utf8'))
-  assert.ok(zips.size > 33000)
+  assert.ok(zips.size > 41000 && zips.has('85144'))
   const { latitude, longitude } = zips.get('27601')
   assert.ok(Math.abs(latitude - 35.77) < .05 && Math.abs(longitude + 78.63) < .05)
 })

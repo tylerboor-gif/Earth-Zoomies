@@ -8,4 +8,4 @@ Earth Zoomies sorted the city records by population, discarded fields the game d
 
 # Bundled US ZIP code centers
 
-`us-zips.txt` holds the centers of 33,000 US ZIP code areas from the US Census Bureau's ZIP Code Tabulation Areas, which are in the public domain, as packaged by [us-zips](https://www.npmjs.com/package/us-zips) 2022.9.1 (MIT). Each record is the step from the ZIP code before it, then latitude and longitude in hundredths of a degree. The address search uses it to know where to look.
+`us-zips.txt` holds the centers of US ZIP code areas from the US Census Bureau's ZIP Code Tabulation Areas, which are in the public domain, as packaged by [us-zips](https://www.npmjs.com/package/us-zips) 2022.9.1 (MIT). Each record is the step from the ZIP code before it, then latitude and longitude in hundredths of a degree. ZIP codes missing from that list, such as new ones and those with only post office boxes, come from the [GeoNames postal codes](https://download.geonames.org/export/zip/) (CC BY 4.0), as packaged by [zipcodes-us](https://www.npmjs.com/package/zipcodes-us) 1.2.0 of September 2026. The address search uses the list to know where to look.

@@ -239,7 +239,7 @@ export function lightMap(place, heights, canopy) {
   return light
 }
 
-/** Take the morning light of the satellite pass out, so that the game's own sun can replace it. */
+/** Take the morning light left in the satellite picture out, so that the game's own sun can replace it. */
 export function flatten(place, colour, heights) {
   const size = CELLS, cell = place.width / CELLS
   const azimuth = (place.lat >= 0 ? 152 : 42) * RADIANS, elevation = 52 * RADIANS
@@ -251,7 +251,7 @@ export function flatten(place, colour, heights) {
       const east = (heights[j * size + Math.min(size - 1, i + 1)] - heights[j * size + Math.max(0, i - 1)]) / (2 * cell)
       const north = (heights[up + i] - heights[down + i]) / (2 * cell)
       const facing = (sz - east * sx - north * sy) / Math.sqrt(1 + east * east + north * north)
-      const gain = clamp((sz / Math.max(facing, .2)) ** .36, .75, 1.6)
+      const gain = clamp((sz / Math.max(facing, .2)) ** .18, .85, 1.25)
       for (let k = 0; k < 3; k++) colour[at * 4 + k] = Math.min(255, colour[at * 4 + k] * gain)
     }
   }
