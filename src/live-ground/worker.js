@@ -9,6 +9,7 @@ import {
 } from './recipe.js'
 import { floraAt, loadFlora } from '../plants/climate.js'
 import { mappedTrees } from '../plants/mapped-trees.js'
+import { toneSatellite } from '../satellite.js'
 import { findCrowns } from '../plants/photo-crowns.js'
 import { gatherSites, plantTrees, streetRows } from '../plants/planting.js'
 import { SPECIES, heightOf, kindOf } from '../plants/species.js'
@@ -114,7 +115,7 @@ async function loadPhoto(place, template) {
     image.close()
   }, 10)
   if (missing > tiles.length * .1) throw new Error(`${missing} of ${tiles.length} satellite tiles are missing.`)
-  return context.getImageData(0, 0, CELLS, CELLS).data
+  return toneSatellite(context.getImageData(0, 0, CELLS, CELLS).data)
 }
 
 const loadAerial = async (place, zoom) => inPhotoArea(place.lat, place.lon)
