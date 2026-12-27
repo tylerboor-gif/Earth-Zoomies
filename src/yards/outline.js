@@ -10,7 +10,7 @@ export function outlines(mask, width, height) {
   const WAYS = [[1, 0], [0, 1], [-1, 0], [0, -1]]
   for (let y0 = 0; y0 < height; y0++) {
     for (let x0 = 0; x0 < width; x0++) {
-      if (!at(x0, y0) || at(x0, y0 - 1) || walked[y0 * width + x0] & 1) continue
+      if (!mask[y0 * width + x0] || at(x0, y0 - 1) || walked[y0 * width + x0] & 1) continue
       const ring = []
       let x = x0, y = y0, side = 0
       do {
@@ -87,10 +87,40 @@ export function fillRings(rings, width, height) {
       for (let x = Math.floor(from); x < to; x++) cover[line + x] += (Math.min(to, x + 1) - Math.max(from, x)) / ROWS
     }
   })
-  return Uint8Array.from(cover, value => Math.round(Math.min(1, value) * 255))
+  const result = new Uint8Array(cover.length)
+  for (let i = 0; i < result.length; i++) if (cover[i]) result[i] = Math.round(Math.min(1, cover[i]) * 255)
+  return result
 }
 
 /** Paving with straight edges: `slack` is how many pixels an edge may wander before it gets a corner. */
 export function straighten(mask, width, height, slack) {
   return fillRings(outlines(mask, width, height).map(ring => corners(ring, slack)).filter(ring => ring.length > 2), width, height)
+}
+
+/** Fills small convex shapes that may touch and overlap. Returns how much of each pixel is covered, 0 to 1. */
+export function fillShapes(shapes, width, height) {
+  const ROWS = 4, cover = new Float32Array(width * height)
+  for (const shape of shapes) {
+    let top = Infinity, bottom = -Infinity
+    for (const [, y] of shape) {
+      top = Math.min(top, y)
+      bottom = Math.max(bottom, y)
+    }
+    const last = Math.min(height * ROWS - 1, Math.ceil(bottom * ROWS - .5) - 1)
+    for (let row = Math.max(0, Math.ceil(top * ROWS - .5)); row <= last; row++) {
+      const y = (row + .5) / ROWS, line = (row / ROWS | 0) * width
+      let from = Infinity, to = -Infinity
+      for (let i = 0, j = shape.length - 1; i < shape.length; j = i++) {
+        const [ax, ay] = shape[j], [bx, by] = shape[i]
+        if (ay > y === by > y) continue
+        const x = ax + (bx - ax) * (y - ay) / (by - ay)
+        from = Math.min(from, x)
+        to = Math.max(to, x)
+      }
+      from = Math.max(0, from)
+      to = Math.min(width, to)
+      for (let x = Math.floor(from); x < to; x++) cover[line + x] = Math.min(1, cover[line + x] + (Math.min(to, x + 1) - Math.max(from, x)) / ROWS)
+    }
+  }
+  return cover
 }

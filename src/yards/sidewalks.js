@@ -13,19 +13,27 @@ const CLEAR = 5
 
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value))
 
-/** Points every metre along a line, each with the way to its left. */
-function pace(points, metre) {
-  const steps = []
-  let left = 0
+/** Points every metre along a line, each with the way to its left: one list for each stretch inside the photograph. */
+function pace(points, metre, width, height) {
+  const stretches = []
+  let left = 0, steps = []
   for (let i = 1; i < points.length; i++) {
     const [ax, ay] = points[i - 1], [bx, by] = points[i], length = Math.hypot(bx - ax, by - ay)
     if (!length) continue
     const dx = (bx - ax) / length, dy = (by - ay) / length
     let at = left
-    for (; at < length; at += metre) steps.push({ x: ax + dx * at, y: ay + dy * at, nx: -dy, ny: dx })
+    for (; at < length; at += metre) {
+      const x = ax + dx * at, y = ay + dy * at
+      if (x >= 0 && y >= 0 && x < width && y < height) steps.push({ x, y, nx: -dy, ny: dx })
+      else if (steps.length) {
+        stretches.push(steps)
+        steps = []
+      }
+    }
     left = at - length
   }
-  return steps
+  if (steps.length) stretches.push(steps)
+  return stretches.filter(({ length }) => length >= WINDOW)
 }
 
 /** Running average over reach steps to both sides. */
@@ -54,9 +62,8 @@ export function findSidewalks({ image, paved, streets, roads, roofs, width, heig
     return image[i] * .3 + image[i + 1] * .59 + image[i + 2] * .11
   }
   const walks = [], verges = []
-  for (const street of streets) {
-    const steps = pace(street.points, metre)
-    if (steps.length < WINDOW) continue
+  const stretches = streets.flatMap(street => pace(street.points, metre, width, height).map(steps => ({ street, steps })))
+  for (const { street, steps } of stretches) {
     for (const side of [1, -1]) {
       const first = street.width / 2 + NEAREST - BESIDE, lanes = Math.round((FARTHEST - NEAREST + BESIDE * 2) / STEP), gap = BESIDE / STEP
       const seen = Array.from({ length: lanes }, (_, lane) => Float32Array.from(steps, ({ x, y, nx, ny }) => {

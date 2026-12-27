@@ -2,6 +2,7 @@ import { VectorTile, classifyRings } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
 import { surveyTile } from '../city/overture.js'
 import { findDriveways } from './driveways.js'
+import { fillShapes } from './outline.js'
 import { findSidewalks } from './sidewalks.js'
 import { tidyFronts } from './tidy.js'
 import { roofShift, yardMap } from './yard-map.js'
@@ -121,26 +122,16 @@ async function build({ photo, infrared, streets, bounds: [west, south, east, nor
   const drives = findDriveways({ ...map, roads, metre }, homes)
   tidyFronts({ paved: map.paved, roads, width, height, metre }, homes)
   const { walks, verges } = findSidewalks({ image, paved: map.paved, streets: avenues, roads, roofs, width, height, metre })
-  // Strips of grass in green, sidewalks over them in red.
-  const verge = sheet()
-  verge.lineWidth = SIDEWALK * metre
-  verge.lineCap = 'butt'
-  verge.fillStyle = '#0f0'
-  verge.strokeStyle = '#f00'
-  for (const shape of verges) {
-    verge.beginPath()
-    shape.forEach(([px, py], k) => k ? verge.lineTo(px, py) : verge.moveTo(px, py))
-    verge.fill()
-  }
-  for (const walk of walks) {
-    verge.beginPath()
-    walk.forEach(([px, py], k) => k ? verge.lineTo(px, py) : verge.moveTo(px, py))
-    verge.stroke()
-  }
-  const laid = verge.getImageData(0, 0, width, height).data
-  for (let i = 0; i < map.paved.length; i++) {
-    const sure = laid[i * 4 + 3] / 255
-    if (sure && !roofs[i]) map.paved[i] = map.paved[i] * (1 - sure) + laid[i * 4] * sure
+  // First the grass, and the sidewalks over it.
+  const half = SIDEWALK / 2 * metre, slabs = walks.flatMap(walk => walk.slice(1).map((b, i) => {
+    const a = walk[i], length = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
+    const x = (a[1] - b[1]) / length * half, y = (b[0] - a[0]) / length * half
+    return [[a[0] + x, a[1] + y], [b[0] + x, b[1] + y], [b[0] - x, b[1] - y], [a[0] - x, a[1] - y]]
+  }))
+  for (const [shapes, value] of [[verges, 0], [slabs, 255]]) {
+    fillShapes(shapes, width, height).forEach((sure, i) => {
+      if (sure && !roofs[i]) map.paved[i] += (value - map.paved[i]) * sure
+    })
   }
   const spot = ([px, py]) => ({ lat: north - py / height * (north - south), lon: west + px / width * (east - west) })
   return {
