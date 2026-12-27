@@ -9,6 +9,8 @@ const WIDTHS = { motorway: 17, trunk: 14, primary: 11, secondary: 9, tertiary: 8
 const CARRIAGE = 37, PAVEMENT = 38, JUNCTION = 39
 const SHINY = 6
 const PAINT = 0, GLASS = 1, WHEEL = 2, METAL = 3
+// How the shader tells the upright side of a kerb from other plain walls.
+const KERB_FACE = 4
 const ROAD_LIFT = .12, KERB = .13, SERVICE_LIFT = .09
 const PIECE = 16
 const BUILDING = 1, ROAD = 2, CROSSING = 4, TAKEN = 8
@@ -478,7 +480,7 @@ export function layStreets(mesh, layer, place) {
   // Pavements, as wide as the space in front of the buildings.
   mesh.sink = 0
   const kerbTone = style.region === 'america' ? [168, 165, 156] : [150, 148, 144]
-  const kerb = (a, b, normal) => mesh.upClose(() => mesh.wall(a, b, [a[2] - KERB - .05, b[2] - KERB - .05], [a[2], b[2]], a[2], 1, normal, kerbTone, 0, 3))
+  const kerb = (a, b, normal) => mesh.upClose(() => mesh.wall(a, b, [a[2] - KERB - .05, b[2] - KERB - .05], [a[2], b[2]], a[2], 1, normal, kerbTone, 0, KERB_FACE))
   const slab = (p, u, v, size) => {
     const z = groundAt(...p) + ROAD_LIFT + KERB
     return mesh.vertex([p[0], p[1], z], u, v, size, 0, paveTone, up, PAVEMENT)

@@ -240,7 +240,9 @@ vec3 cityFront(vec3 base, vec2 uv, float seed, int family, float g, int flags, v
       hole = vec2(bay * .5 - .24, (head - foot) * .5);
       lift = (head + foot) * .5 - middle;
       deep = door > .5 ? .75 : .26;
-      vec3 paint = mix(vec3(.10, .11, .11), mix(vec3(.16, .22, .20), vec3(.30, .14, .11), step(.5, fract(id * 7.0))), step(.5, fract(id * 3.0)));
+      // One shop, one paint, over all of its bays.
+      float owner = roomHash(vec2(floor((column + floor(seed * 31.0)) / (2.0 + step(.5, fract(seed * 7.0)))), seed * 45.0));
+      vec3 paint = mix(vec3(.12, .13, .13), mix(vec3(.17, .22, .20), vec3(.27, .15, .12), step(.5, fract(owner * 7.0))), step(.5, fract(owner * 3.0)));
       frame = paint;
       coated = .06;
       if (skin == 0 && vary > .3) skin = 1;
@@ -277,7 +279,8 @@ vec3 cityFront(vec3 base, vec2 uv, float seed, int family, float g, int flags, v
   if (hole.x > 500.0) acrossK = 1.0;
   float inside = acrossK * upK;
 
-  // The face of the wall.
+  // The face of the wall, and how it leans at joints and mouldings: along the wall, and up.
+  vec2 lean = vec2(0.0);
   vec3 wall = base;
   float near = 1.0 - smoothstep(.05, .30, fine);
   if (skin == 0) {
@@ -288,6 +291,12 @@ vec3 cityFront(vec3 base, vec2 uv, float seed, int family, float g, int flags, v
     float course = ground ? .62 : .48;
     vec2 block = vec2(uv.x / (course * 2.1) + .5 * mod(floor(uv.y / course), 2.0), uv.y / course);
     float joint = max(barAt(fract(block.y) - .5, .5 - .018 / course, pixel.y / course, 9.0) * -1.0 + 1.0, 1.0 - barAt(fract(block.x) - .5, .5 - .008 / course, pixel.x / course * .5, 9.0));
+    vec2 from = vec2(fract(block.x) - .5, fract(block.y) - .5), room = (.5 - abs(from)) * vec2(course * 2.1, course);
+    float cut = ground && role == 0 ? .035 : .014, sharp = 1.0 - smoothstep(cut * .5, cut * 2.0, fine);
+    if (sharp > 0.0) lean += (room.x < room.y ? vec2(sign(from.x), 0.0) : vec2(0.0, sign(from.y))) * .8 * smoothstep(cut, cut * .35, min(room.x, room.y)) * sharp;
+    // No two blocks come from the same bed of the quarry, and their edges have weathered.
+    float bed = roomHash(floor(block) + floor(seed * 90.0));
+    wall *= mix(vec3(1.0), mix(vec3(.90, .90, .92), vec3(1.10, 1.07, 1.01), bed), near) * (1.0 - .10 * smoothstep(.09, 0.0, min(room.x, room.y)) * near);
     wall *= 1.0 + ((surfaceNoise(floor(block) + seed * 20.0) - .5) * .13 - joint * (ground && role == 0 ? .40 : .16)) * (1.0 - smoothstep(.08, .35, fine));
   } else if (skin == 2) {
     wall = surface(base, uv / 2.7 + seed, 5.0, range, family == 10 || family == 8 ? .30 : .55);
@@ -311,6 +320,9 @@ vec3 cityFront(vec3 base, vec2 uv, float seed, int family, float g, int flags, v
     float strength = 1.0 - smoothstep(.10, .55, fine);
     wall = mix(wall, trim, max(max(lintel * (family == 9 && vary < .5 ? .0 : 1.0), sill), edge) * strength * .9);
     wall *= 1.0 - .30 * barAt(p.y + hole.y + .21, .06, pixel.y, 99.0) * barAt(p.x, hole.x + .16, pixel.x, 99.0) * strength;
+    // Rain runs off both ends of a sill and draws dark tongues down the wall.
+    float below = -(p.y + hole.y + .14);
+    if (below > 0.0 && role < 2) wall *= 1.0 - .24 * exp(-below * 1.5) * exp(-9.0 * abs(abs(p.x) - hole.x - .06)) * (.4 + tileGrain(vec2(uv.x * 14.0, uv.y * .6))) * strength;
   }
   if (leaf && open && !ground) {
     // Shutters folded back against the wall. A few are closed.
@@ -320,10 +332,41 @@ vec3 cityFront(vec3 base, vec2 uv, float seed, int family, float g, int flags, v
     wall = mix(wall, paint, side * (1.0 - smoothstep(.2, .7, fine)));
   }
   if (street > .5) {
-    // The fascia, where names go, between two thin mouldings.
-    float band = barAt(uv.y - (g - .60), .40, pixel.y, 99.0);
-    wall = mix(wall, mix(frame * 1.25, trim * .9, step(.6, fract(seed * 19.0))), band);
-    wall *= 1.0 - .35 * barAt(abs(uv.y - (g - .60)) - .42, .03, pixel.y, 99.0);
+    // The band over the windows, where names go. Neighbouring bays belong to one shop, and each shop built its
+    // own: the stone of the house with a sunk panel, painted boards in frames, small panes, or slats.
+    float shopWide = 2.0 + step(.5, fract(seed * 7.0)), unit = floor((column + floor(seed * 31.0)) / shopWide);
+    float make = roomHash(vec2(unit, floor(seed * 251.0) + 3.0)), y = uv.y - (g - .60);
+    float band = barAt(y, .40, pixel.y, 99.0), detail = 1.0 - smoothstep(.02, .09, fine);
+    vec3 paint = mix(frame * 1.25, trim * .82, step(.6, fract(make * 19.0))), face = paint;
+    if (make < .34) face = wall * 1.04;
+    if (make < .66) {
+      float boards = make < .34 ? 1.0 : max(2.0, floor(bay / 1.15 + .5)), size = bay / boards;
+      float x = (fract(uv.x / size) - .5) * size;
+      vec2 room = vec2(size * .5 - .10 - abs(x), .29 - abs(y));
+      float edge = min(room.x, room.y);
+      face *= mix(1.0, edge > 0.0 ? .93 : 1.05, detail);
+      face *= 1.0 - .42 * smoothstep(.018, .004, abs(edge)) * detail;
+      lean += (room.x < room.y ? vec2(-sign(x), 0.0) : vec2(0.0, -sign(y))) * .9 * smoothstep(.030, .012, abs(edge - .018)) * detail * band;
+    } else if (make < .84) {
+      // Small panes that let light deep into the shop.
+      vec2 small = vec2(bay / floor(bay / .34 + .5), .39), at = (fract(vec2(uv.x, y) / small) - .5) * small;
+      float lead = 1.0 - barAt(at.x, small.x * .5 - .022, pixel.x, small.x) * barAt(at.y, small.y * .5 - .022, pixel.y, small.y);
+      float tone = roomHash(floor(vec2(uv.x, y) / small) + unit);
+      vec3 pane = mix(vec3(.21, .25, .26), vec3(.50, .44, .33), .25 + .45 * tone) * (.8 + .4 * smoothstep(-.4, .4, y));
+      face = mix(pane, paint, lead);
+    } else {
+      float slat = fract(y / .075);
+      face *= mix(.72, mix(1.12, .42, smoothstep(.35, .95, slat)), 1.0 - smoothstep(.02, .06, fine));
+    }
+    // Old paint fades and streaks.
+    face *= .90 + .20 * tileGrain(vec2(uv.x * 5.0, uv.y * .8) + seed * 60.0);
+    wall = mix(wall, face, band);
+    wall *= 1.0 - .42 * smoothstep(.26, 0.0, .40 - y) * band;
+    // Mouldings along the top and the bottom, lit from above and dark beneath.
+    float ledge = barAt(abs(y) - .42, .035, pixel.y, 99.0);
+    wall = mix(wall, mix(paint, trim, step(make, .34)) * (1.0 + .22 * sign(fract(abs(y) * 14.0) - .5) * detail), ledge);
+    lean.y += ledge * .5 * detail;
+    wall *= 1.0 - .40 * barAt(y - .33, .04, pixel.y, 99.0) - .35 * barAt(y + .50, .035, pixel.y, 99.0);
   } else if (!ground && !crown && family != 4 && family != 5 && skin < 2 && role == 0 && variant % 3 == 0) {
     // A thin course between the storeys.
     wall = mix(wall, trim, barAt(fract((uv.y - g) / storey + .5) * storey - storey * .5, .07, pixel.y, storey) * .5);
@@ -406,13 +449,26 @@ vec3 cityFront(vec3 base, vec2 uv, float seed, int family, float g, int flags, v
       vec2 at = hole.x > 500.0 || hole.y > 500.0 ? vec2(clamp(paneAt.x, -bay * .5, bay * .5), paneAt.y) : b;
       vec3 seen = roomBehind(clamp(at, low + .01, up - .01), look, low, up, shopLight > .5 ? 6.5 : 4.2, id, shopLight);
       if (street > .5) {
-        // What stands in the window: a low table with goods, half a metre behind the glass.
+        // What stands in the window: a low plinth with boxes, bottles or books, and here and there a dressed figure.
         vec2 show = b + sight * .55;
-        float item = show.x / .42, pick = roomHash(vec2(floor(item) + column * 9.0, id * 31.0));
-        float tall = pick < .3 ? 0.0 : .12 + pick * pick * .75, up = clamp((show.y + hole.y - .34) / max(tall, .01), 0.0, 1.0);
-        float there = step(abs(fract(item) - .5), (.16 + pick * .24) * sqrt(max(0.0, 1.0 - up * up))) * step(door, .5) * step(.25, id * 1.9);
-        there = max(there, step(show.y + hole.y, .34) * step(door, .5) * step(.25, id * 1.9));
-        seen = mix(seen, mix(vec3(.16, .13, .10), vec3(.62, .52, .42), roomHash(vec2(floor(item), 3.0 + id))) * (show.y + hole.y < .34 ? .5 : .9), there);
+        float rise = show.y + hole.y - .34, sort_ = fract(id * 23.0), wide = sort_ < .4 ? .16 : sort_ < .7 ? .09 : .27;
+        float item = show.x / wide, pick = roomHash(vec2(floor(item) + column * 9.0, id * 31.0)), across = abs(fract(item) - .5) * wide;
+        float tall = pick < .30 ? 0.0 : (sort_ < .4 ? .10 + pick * .22 : sort_ < .7 ? .26 + .06 * pick : .10 + pick * .5);
+        float half_width = sort_ > .4 && sort_ < .7 ? mix(.034, .012, smoothstep(tall * .55, tall * .75, rise)) : wide * .42;
+        float there = step(rise, tall) * step(across, half_width);
+        vec3 thing = mix(mix(vec3(.55, .48, .38), vec3(.22, .28, .30), step(.6, fract(pick * 11.0))), vec3(.45, .17, .12), step(.84, fract(pick * 17.0)));
+        thing *= (.65 + .35 * smoothstep(0.0, max(tall, .01), rise)) * (1.0 - .35 * smoothstep(half_width * .5, half_width, across));
+        if (id > .62) {
+          // Shoulders, waist and skirt or legs, on a stand.
+          float slot = show.x / 1.15, who = roomHash(vec2(floor(slot), id * 9.0)), x = abs(fract(slot) - .5) * 1.15;
+          float body = rise < .75 ? mix(.17, .13, rise / .75) : rise < 1.0 ? mix(.12, .20, (rise - .75) / .25) : rise < 1.17 ? .205 - .9 * (rise - 1.0) : rise < 1.24 ? .04 : .075 * sqrt(max(0.0, 1.0 - pow((rise - 1.34) / .11, 2.0)));
+          float dressed = step(x, body) * step(.05, rise) * step(rise, 1.45) * step(.35, who);
+          vec3 cloth = rise > 1.17 ? vec3(.62, .57, .50) : mix(mix(vec3(.18, .20, .26), vec3(.50, .44, .36), fract(who * 5.0)), vec3(.42, .16, .15), step(.8, fract(who * 13.0))) * (rise > .75 ? 1.1 : .8);
+          thing = mix(thing, cloth * (1.0 - .45 * x / max(body, .02)), dressed);
+          there = max(there * step(.5, fract(id * 41.0)), dressed);
+        }
+        float base_ = step(rise, 0.0);
+        seen = mix(seen, mix(thing, vec3(.27, .25, .22) * (.8 + .2 * step(-.03, rise)), base_), max(there, base_) * step(door, .5) * step(.25, id * 1.9));
       }
       room = mix(room, pow(seen * 1.5, vec3(1.7)) * mix(.42, .62, shopLight), close);
     }
@@ -494,7 +550,11 @@ vec3 cityFront(vec3 base, vec2 uv, float seed, int family, float g, int flags, v
   // Canyons between towers get less sky lower down.
   float canyon = mix(.66, 1.0, smoothstep(0.0, 30.0, uv.y + (g > 0.0 ? 0.0 : 30.0)));
   float direct = max(facing, 0.0) * reach;
-  vec3 lit = pow(max(colour, 0.0), vec3(2.2)) * .82 * (SUN_COLOUR * direct + skyLight(n, canyon) * 1.15);
+  if (lean != vec2(0.0)) {
+    normal = normalize(n + along * lean.x + vec3(0.0, 0.0, lean.y));
+    direct = max(dot(normal, u_sun), 0.0) * reach * step(0.0, facing);
+  }
+  vec3 lit = pow(max(colour, 0.0), vec3(2.2)) * .82 * (SUN_COLOUR * direct + skyLight(normal, canyon) * 1.15);
   return mix(lit, glow * mix(canyon, 1.0, .5), gloss);
 }
 `

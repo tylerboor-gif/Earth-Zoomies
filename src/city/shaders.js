@@ -404,7 +404,7 @@ void main() {
     look = Look(signFace(base, v_st, v_size, v_kind.y, v_extra.y), .25, 1.0);
   } else if (kind == 19) look.gloss = 0.0;
   else if (kind == 0) {
-    look.colour = flag > 4 ? fitting(base, v_st, flag, seed) : surface(base, v_st / 1.8, 2.0, range, .5);
+    look.colour = flag == 4 ? kerbFace(base, v_st, range) : flag > 4 ? fitting(base, v_st, flag, seed) : surface(base, v_st / 1.8, 2.0, range, .5);
   } else {
     // Painted walls and brick are quieter outdoors than their colour names suggest.
     base = mix(vec3(dot(base, vec3(.3, .59, .11))), base, .74);
@@ -437,6 +437,7 @@ void main() {
     float cold = smoothstep(.0, .30, (albedo.b - albedo.r) / max(albedo.b, .004));
     albedo = mix(albedo, dot(albedo, vec3(.3, .59, .11)) * vec3(1.05, 1.0, .93), cold * .65 * pictured * (1.0 - v_view));
   }
+  if (kind >= 30) n = normalize(n - vec3(s_lean, 0.0));
   if (h_slope != vec2(0.0)) n = normalize(n + h_along * h_slope.x + h_up * h_slope.y);
   open *= h_open;
   float facing = max(dot(n, u_sun), 0.0);
