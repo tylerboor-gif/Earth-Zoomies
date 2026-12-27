@@ -26,7 +26,7 @@ const BUILD = {
   locust: { base: .28, profile: [.40, .76, .95, 1, .90, .66, .20], clumps: 30, swell: .115, card: .125, sprays: 16, droop: .3, trunk: .018, fork: .26, bark: 0, airy: true },
   birch: { base: .25, profile: [.62, .95, 1, .84, .62, .36, .07], clumps: 30, swell: .078, card: .068, sprays: 21, droop: .7, trunk: .012, fork: .9, bark: 2, airy: true },
   pine: { base: .48, profile: [.42, .80, 1, .80, .84, .52, .14], clumps: 23, swell: .080, card: .068, sprays: 24, droop: -.25, trunk: .0145, fork: .95, bark: 3, flat: .46, radial: true, stubs: true },
-  spruce: { base: .05, bough: true, trunk: .0125, bark: 3 },
+  spruce: { base: .13, bough: true, trunk: .0125, bark: 3 },
   cypress: { base: .02, profile: [.72, .95, 1, .95, .80, .52, .06], clumps: 40, swell: .058, card: .078, sprays: 14, droop: -1.6, trunk: .016, fork: .95, bark: 6 },
   palm: { base: .78, frond: true, trunk: .0135, bark: 4 },
   acacia: { base: .66, profile: [.42, .78, .97, 1, .92, .70, .34], clumps: 34, swell: .150, card: .150, sprays: 17, droop: 0, trunk: .030, fork: .24, bark: 7, flat: .42 },

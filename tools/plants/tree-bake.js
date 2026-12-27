@@ -133,7 +133,7 @@ const LEAVES = {
   locust: [.050, .066, .028],
   birch: [.047, .061, .029],
   pine: [.030, .040, .024],
-  spruce: [.023, .034, .026],
+  spruce: [.024, .039, .021],
   cypress: [.023, .032, .018],
   palm: [.044, .062, .019],
   acacia: [.043, .050, .025],
@@ -144,7 +144,7 @@ const LEAVES = {
   sagebrush: [.090, .096, .062],
   blossom: [.23, .10, .13],
 }
-const TWIG = .22
+const TWIG = .17
 function tone(canvas) {
   const ctx = canvas.getContext('2d', { willReadFrequently: true })
   SPECIES.forEach(({ id }, index) => {
@@ -199,7 +199,7 @@ async function drawSprays() {
     locust: ctx => spray(ctx, { leaves: feathers, size: .12, twigs: 5, along: 3, squash: [.7, .95], light: [.7, 1.15], tint: [1.02, 1.12, .84] }),
     birch: ctx => spray(ctx, { leaves: birches, size: .043, along: 8, squash: [.55, 1], reach: .50, tint: [.80, .86, .66], thick: .005 }),
     pine: ctx => spray(ctx, { leaves: pines, size: .12, branches: 9, twigs: 5, along: 2, squash: [.95, 1.2], light: [.8, 1.35], tint: [1.02, 1.22, .92] }),
-    spruce: ctx => spray(ctx, { leaves: firs, size: .12, along: 3, twigs: 6, branches: 13, squash: [.85, 1.1], angle: [.8, 1.15], light: [.8, 1.3], tint: [1.05, 1.2, 1.08] }),
+    spruce: ctx => spray(ctx, { leaves: firs, size: .19, along: 1, twigs: 4, branches: 10, squash: [.85, 1.1], angle: [.8, 1.15], light: [.5, 1.45], tint: [1.05, 1.2, 1.0] }),
     cypress: ctx => spray(ctx, { leaves: firs, size: .125, along: 4, branches: 14, squash: [1.2, 1.5], angle: [.25, .55], reach: .36, side: .12, light: [.7, 1.3], tint: [1.05, 1.22, .85] }),
     palm: ctx => {
       const K = DRAWN
