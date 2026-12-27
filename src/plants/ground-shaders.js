@@ -99,7 +99,7 @@ void main() {
     colour = mix(colour, lawn, yard);
     // Dry grass is grass too. Only where all of it is bare is it desert or a flower bed.
     grows = mix(grows, 1.0 - smoothstep(.40, .75, soft.a), yard) * mix(1.0, smoothstep(.05, .35, lush + .25 * step(seen.r, .16)), yard);
-    float open = (1.0 - smoothstep(.40, .50, textureLod(u_yardPaved, at, 0.0).r)) * (1.0 - smoothstep(.5, .6, textureLod(u_yardHard, at, 0.0).a));
+    float open = (1.0 - smoothstep(.36, .46, textureLod(u_yardPaved, at, 0.0).r)) * (1.0 - smoothstep(.5, .6, textureLod(u_yardHard, at, 0.0).a));
     soil = mix(soil, open, yard);
   }
   soil *= 1.0 - smoothstep(.10, .25, cover.r);
@@ -187,10 +187,10 @@ void main() {
   // Every blade has its own reach, so the lawn thins out instead of ending in a line.
   float edge = (1.0 - smoothstep(reach * .6, reach, away)) * step(u_inner, away);
   float thick = (turf.a - .25) / .75;
-  if (thick < .06 || seed.z > thick * 2.2 || edge <= 0.0 || inHole(p)) { gl_Position = NOWHERE; return; }
+  if (thick < .2 || seed.z > thick * 2.2 || edge <= 0.0 || inHole(p)) { gl_Position = NOWHERE; return; }
   vec2 uv = placeUv(p);
   float wild = wildness(uv), own = fract(bend.y * 13.7 + seed.w * 7.0);
-  float tall = mix(.072 + .045 * own, .10 + .15 * own * own, wild) * edge * mix(.6, 1.0, thick);
+  float tall = mix(.055 + .034 * own, .10 + .15 * own * own, wild) * edge * mix(.6, 1.0, thick);
   float turn = seed.w * 6.2832, c = cos(turn), s = sin(turn);
   vec2 at = p + mat2(c, s, -s, c) * root.xy * u_ring.z;
   float up = root.z, facing = bend.y + turn, lean = bend.z * (.7 + .5 * wild);
@@ -198,14 +198,14 @@ void main() {
   float height = meshAt(at);
   float range = distance(vec3(at, height), u_camera);
   // A blade never gets thinner than the picture can show, or the lawn would sparkle.
-  float half_ = max(mix(.0046, .0046, wild), range * .0024) * (1.0 - up * up * up * .85) * bend.x;
+  float half_ = max(mix(.0036, .0046, wild), range * .00125) * (1.0 - up * up * up * .85) * bend.x;
   vec2 over = forward * lean * up * up * tall + wind(at) * up * up * tall * 1.4;
   v_place = vec3(at + over + across * half_, height - .012 + up * tall * (1.0 - .28 * lean * up));
   v_normal = normalize(vec3(across * bend.x * .45 - forward * .25, 1.0));
   // Most blades have the lawn's own colour. A few are yellowed, and all are dark at the root.
-  vec3 fresh = turf.rgb * mix(vec3(.66, .82, .70), vec3(1.36, 1.22, .94), fract(own * 5.3));
+  vec3 fresh = turf.rgb * mix(vec3(.80, .90, .78), vec3(1.14, 1.12, .92), fract(own * 5.3));
   vec3 straw = dot(turf.rgb, vec3(.3, .59, .11)) * vec3(1.42, 1.34, .74);
-  v_colour = mix(fresh, straw, step(.965 - .22 * u_groundCover.y, own)) * mix(1.25, 1.95, up);
+  v_colour = mix(fresh, straw, step(.985 - .22 * u_groundCover.y, own)) * mix(.92, 1.50, up);
   v_light = vec3(daylightAt(uv), mix(.70, 1.0, up));
   gl_Position = project(v_place);
 }`, `${shared}${light}

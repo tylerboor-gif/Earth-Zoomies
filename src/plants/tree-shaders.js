@@ -325,7 +325,10 @@ void main() {
   if (max(abs(at.x), abs(at.y)) > .985) discard;
   float texels = max(length(dFdx(v_at0)), length(dFdy(v_at0))) * .5 * float(textureSize(u_farColour, 0).x) / ACROSS;
   float level = clamp(log2(max(texels, 1.0)), 0.0, 4.0), rim = .5 / 64.0 * exp2(min(level, 3.0));
-  if (textureLod(u_farColour, (spot + clamp(at * .5 + .5, rim, 1.0 - rim)) / ACROSS, level).a < mix(.46, .36, level / 4.0)) discard;
+  float solid = textureLod(u_farColour, (spot + clamp(at * .5 + .5, rim, 1.0 - rim)) / ACROSS, level).a;
+  // Light falls through a crown in flecks. The holes between branches are wide, those between leaves are small.
+  float leaves = dot(texture(u_farGrain, v_grain.xy * .9).rg, vec2(1.0 - v_grain.z, v_grain.z)), branches = texture(u_farGrain, v_grain.yx * .27 + .4).r;
+  if (solid + (leaves - .5) * .9 + (branches - .5) * 1.1 < mix(.46, .36, level / 4.0)) discard;
   out_FragColor = vec4(1.0);
 }
 #else

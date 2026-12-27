@@ -8,7 +8,7 @@ import { Mesh } from './tile.js'
 /** Takes the colour of its copy. No real thing is painted like this. */
 export const PAINTED = [255, 0, 254]
 const SHINY = 6
-const WOOD = [112, 94, 76], GREY = [132, 136, 138], DARK = [38, 40, 42], WHITE = [226, 224, 218]
+const WOOD = [86, 81, 75], GREY = [132, 136, 138], DARK = [38, 40, 42], WHITE = [226, 224, 218]
 
 /** A box between two corners. */
 function slab(mesh, [x0, y0, z0], [x1, y1, z1], colour, kind) {

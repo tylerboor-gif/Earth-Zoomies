@@ -173,12 +173,16 @@ void main() {
         float rim = smoothstep(.49, .52, field) * (1.0 - smoothstep(.52, .60, field)) * (1.0 - coping);
         laid *= 1.0 - rim * .30 * touch;
       }
+      // Seen at a slant, a lawn shows the sides of its blades. Only smooth ground mirrors the sky there.
+      turf.rough = mix(turf.rough, 1.0, lush);
       skin = turf;
       if (paved > 0.0) {
         Scan hardScan = scanned(concrete > .5 ? SCAN_BROOMED : SCAN_ASPHALT, v_place.xy, east, north);
         skin = Scan(mix(turf.tint, hardScan.tint, paved), mix(turf.slope, hardScan.slope, paved), mix(turf.height, hardScan.height, paved),
           mix(turf.rough, hardScan.rough, paved), mix(turf.clear, hardScan.clear, paved));
       }
+      // Clean concrete is brighter than an average photograph, where it lies between dark roofs.
+      laid *= 1.0 + touch * mix(.25, .60, concrete);
       yardLand = mix(growing, laid, paved) * mix(vec3(1.0), v_season, mix(.9, .35, smoothstep(.05, .35, min(inner.x, inner.y))));
       // Lit by the sun on level ground this is as bright as the photograph from the sky, so nothing jumps on the way down.
       yardLand *= 1.12 / (SUN_COLOUR * max(u_sun.z, .2) + SKY_COLOUR);

@@ -26,7 +26,7 @@ vec3 yardGround(vec3 seen, float lush, float low, float touch) {
   // A photograph from the sky is exposed for roofs and concrete, and lawns come out nearly black in it.
   seen *= 1.0 + touch * mix(.55, .25, lush) * (1.0 - smoothstep(.10, .34, dot(seen, vec3(.3, .59, .11))));
   // The air between the camera and the ground washed the picture out. Close by there is none.
-  seen *= mix(vec3(1.0), mix(vec3(.90, .85, .80), vec3(.76, .84, .54), lush), touch);
+  seen *= mix(vec3(1.0), mix(vec3(.90, .85, .80), vec3(.70, .84, .44), lush), touch);
   // No field is as yellow as a photograph of ripe grass, and no desert as orange.
   float most = max(seen.r, max(seen.g, max(seen.b, .001))), rich = 1.0 - min(seen.r, min(seen.g, seen.b)) / most;
   float limit = mix(.42, .72, lush);

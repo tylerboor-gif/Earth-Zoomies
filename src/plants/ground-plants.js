@@ -12,9 +12,11 @@ const TURF_SECONDS = 2.5
 // Metres across which plants repeat, how far they reach, and up to which height above ground they are drawn.
 const RINGS = {
   blades: { patch: 6.4, reach: 3.15, spread: .07, below: 7, count: 11000, most: 20000 },
-  lawn: { patch: 18, reach: 8.9, spread: .14, below: 18, count: 27000, most: 42000 },
+  lawn: { patch: 18, reach: 8.9, spread: .14, below: 18, count: 42000, most: 60000 },
   // Farther out the same lawn needs fewer, wider blades. They wait until the picture can afford all of the grass.
-  sward: { patch: 48, reach: 23.5, spread: .34, below: 16, count: 32000, most: 48000, from: 1 },
+  sward: { patch: 48, reach: 23.5, spread: .30, below: 16, count: 62000, most: 80000, from: 1 },
+  // Past that a lawn is still not flat: tufts a hand wide keep its edge and its nap.
+  nap: { patch: 116, reach: 57, spread: .55, below: 14, count: 70000, most: 90000, from: 1 },
   clumps: { patch: 92, reach: 45, spread: 0, below: 60, count: 11000, most: 22000 },
 }
 // The quality settings count tufts; this many is the ordinary amount.
@@ -109,6 +111,7 @@ export class GroundPlants {
       this.ring('blades', bladeMesh(true), blades),
       this.ring('lawn', bladeMesh(false), blades, RINGS.blades.reach * .35),
       this.ring('sward', bladeMesh(false), blades, RINGS.lawn.reach * .55),
+      this.ring('nap', bladeMesh(false), blades, RINGS.sward.reach * .6),
       this.ring('clumps', clumpMesh(3), clumps),
     ]
   }

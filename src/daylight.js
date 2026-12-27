@@ -158,7 +158,7 @@ export class Daylight {
 export const skyShared = `
 const vec3 SUN_COLOUR = vec3(1.0, .800, .545) * 4.70;
 // Shade is lit by a blue sky from above and by warm, sunlit ground from below.
-const vec3 SKY_COLOUR = vec3(.545, .640, .800) * .92;
+const vec3 SKY_COLOUR = vec3(.585, .650, .755) * .95;
 const vec3 BOUNCE_COLOUR = vec3(.60, .49, .32) * .62;
 
 vec3 horizonLight(float sun) {

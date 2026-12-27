@@ -337,7 +337,7 @@ vec3 developed(vec3 light, vec2 uv, float grit) {
   vec3 c = mix(whole, single, .72);
   float tone = dot(c, vec3(.2126, .7152, .0722));
   // Cool shade, warm light.
-  c *= mix(vec3(.955, .985, 1.075), vec3(1.035, 1.0, .945), smoothstep(.04, .55, tone));
+  c *= mix(vec3(.965, .985, 1.055), vec3(1.040, 1.0, .935), smoothstep(.04, .55, tone));
   c = mix(vec3(tone), c, 1.16);
   vec2 rim = uv - .5;
   c *= 1.0 - dot(rim, rim) * .28;
@@ -506,7 +506,7 @@ export class Picture {
         u_time: () => this.daylight.time, u_eyes: () => this.eyes } })
     this.parts = { x: 0, y: 0, z: 0, w: 0 }
     this.eyes = 0
-    this.exposure = 1.0
+    this.exposure = 1.14
     keepBrightLight(scene)
     const finish = this.stage.execute
     this.stage.execute = (context, colour, depth, id) => {
