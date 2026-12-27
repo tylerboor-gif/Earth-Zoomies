@@ -99,7 +99,7 @@ void main() {
     colour = mix(colour, lawn, yard);
     // Dry grass is grass too. Only where all of it is bare is it desert or a flower bed.
     grows = mix(grows, 1.0 - smoothstep(.40, .75, soft.a), yard) * mix(1.0, smoothstep(.05, .35, lush + .25 * step(seen.r, .16)), yard);
-    float open = (1.0 - smoothstep(.35, .55, textureLod(u_yardPaved, at, 0.0).r)) * (1.0 - smoothstep(.5, .6, textureLod(u_yardHard, at, 0.0).a));
+    float open = (1.0 - smoothstep(.40, .50, textureLod(u_yardPaved, at, 0.0).r)) * (1.0 - smoothstep(.5, .6, textureLod(u_yardHard, at, 0.0).a));
     soil = mix(soil, open, yard);
   }
   soil *= 1.0 - smoothstep(.10, .25, cover.r);
@@ -217,7 +217,7 @@ in vec3 v_light;
 void main() {
   vec3 toEye = u_camera - v_place;
   vec3 lit = plantLight(v_colour, normalize(v_normal), v_place, v_light.rg, v_light.b);
-  out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.0);
+  out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.40);
 }`]
 
 /** Cut-out clumps: low tufts and dandelions in the lawn, or meadow plants, ferns and bunch grass. */
@@ -312,5 +312,5 @@ void main() {
   float inner = mix(.55, 1.0, smoothstep(0.0, .7, v_light.z));
   vec3 toEye = u_camera - v_place;
   vec3 lit = plantLight(colour, normalize(v_normal), v_place, v_light.rg, inner);
-  out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.0);
+  out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.40);
 }`]

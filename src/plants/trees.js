@@ -4,7 +4,7 @@ import {
 } from 'cesium'
 import { cellOf, treeRuns } from '../live-ground/recipe.js'
 import { LEAFY } from '../lidar/grid.js'
-import { grownKind, packTree, SPECIES, TALLEST, heightOf, kindOf } from './species.js'
+import { grownKind, KIND, packTree, SPECIES, TALLEST, heightOf, kindOf } from './species.js'
 import { meshShaders, pictureShaders } from './tree-shaders.js'
 
 const BASE = `${import.meta.env?.BASE_URL ?? './'}world/plants/`
@@ -167,6 +167,8 @@ export class TreeLayer {
     this.trees = scene.trees
     this.blocks = this.sort()
     this.added = []
+    // Shrubs beside the homes around the player.
+    this.beds = []
   }
 
   /** Trees arrive sorted by cell, so each cell is one run of the shared buffer. */
@@ -247,7 +249,7 @@ export class TreeLayer {
     if (scene.place.far) return
     const found = []
     for (const block of this.blocks) this.collect(block, visible, found)
-    for (const cell of this.added) this.collect(cell, visible, found)
+    for (const cell of this.added.concat(this.beds)) this.collect(cell, visible, found)
     // Nearest first, so that crowns in front spare the graphics card the ones behind.
     found.sort((a, b) => a.away - b.away)
     this.gather(quality)
@@ -299,7 +301,7 @@ export class TreeLayer {
       }
     }
     for (const block of this.blocks) if (scene.distance(block) < plainMost + STRIDE) for (const cell of block.cells) scan(cell, this.trees)
-    for (const cell of this.added) scan(cell, cell.trees)
+    for (const cell of this.added.concat(this.beds)) scan(cell, cell.trees)
     this.canopy = crowns
   }
 
@@ -417,12 +419,39 @@ export class TreeLayer {
     }
   }
 
-  dropAdded() {
-    for (const { array, buffer } of this.added) {
+  /** Plants shrubs where people have them. shrubs: { east, north, height, seed } in metres from the middle of the place. */
+  setBeds(shrubs) {
+    if (!this.nearBuffer) return false
+    const { place } = this.scene, packed = []
+    let west = Infinity, east = -Infinity, south = Infinity, north = -Infinity
+    for (const { east: x, north: y, height, seed } of shrubs) {
+      const u = x / place.width + .5, v = .5 - y / place.height
+      if (u <= 0 || v <= 0 || u >= 1 || v >= 1) continue
+      packed.push(...packTree(Math.round(u * 65535), Math.round(v * 65535), { height, kind: KIND.shrub, seed, sun: 1, light: .15 + seed * 5 % 1 * .5, warm: .2 + seed * 11 % 1 * .5 }))
+      west = Math.min(west, x)
+      east = Math.max(east, x)
+      south = Math.min(south, y)
+      north = Math.max(north, y)
+    }
+    this.beds = this.dropCells(this.beds)
+    this.gathered.x = NaN
+    if (!packed.length) return true
+    const trees = new Uint16Array(packed), size = Math.max(east - west, north - south) + 4
+    this.beds = [{ start: 0, count: trees.length / 4, west: west - 2, south: south - 2, size, trees,
+      buffer: Buffer.createVertexBuffer({ context: this.context, typedArray: trees, usage: BufferUsage.STATIC_DRAW }), ...this.scene.bounds(west - 2, south - 2, size, size, HEADROOM) }]
+    return true
+  }
+
+  dropCells(cells) {
+    for (const { array, buffer } of cells) {
       array?._vao?.destroy?.()
       buffer.destroy()
     }
-    this.added = []
+    return []
+  }
+
+  dropAdded() {
+    this.added = this.dropCells(this.added)
   }
 
   isDestroyed() {
@@ -432,6 +461,7 @@ export class TreeLayer {
   destroy() {
     for (const list of this.lists) list.release()
     this.dropAdded()
+    this.beds = this.dropCells(this.beds)
     for (const block of this.blocks) for (const { array } of [block, ...block.cells]) array?._vao?.destroy?.()
     this.nearBuffer?.destroy()
     this.farBuffer?.destroy()

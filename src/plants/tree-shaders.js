@@ -68,13 +68,15 @@ const light = `
 vec3 leafLight(vec3 colour, vec3 n, float open, float sun, vec3 place, float clear, vec3 toEye) {
   // Trees throw their shadow as a flat picture, so a crown asks for its shade from just outside itself.
   float facing = dot(n, u_sun), reach = sun * mix(.40, 1.0, leafReach(place + u_sun * clear));
-  float deep = mix(.42, 1.0, smoothstep(.08, .55, open));
-  float direct = max(facing * .74 + .26, 0.0) * deep * reach;
+  float deep = mix(.20, 1.0, smoothstep(.10, .70, open));
+  float direct = max(facing * .84 + .16, 0.0) * deep * reach;
+  // Photographs of leaves are taken against the light. In the crown they are a deeper, cooler green.
+  colour *= mix(vec3(.66, .84, .74), vec3(.86, .96, .80), open);
   vec3 eye = normalize(toEye);
   float back = max(-dot(eye, u_sun), 0.0), glow = back * back * back * (.35 + .65 * open) * reach;
   // Leaves let through about as much light as they send back, so the side away from the sun is never black.
   float through = max(-facing, 0.0) * .30 * deep * reach + glow * .55;
-  vec3 lit = colour * (SUN_COLOUR * direct + skyLight(n, 1.06 + .50 * open));
+  vec3 lit = colour * (SUN_COLOUR * direct + skyLight(n, .30 + 1.05 * open));
   // Their waxy side gives back a little white light, or a crown looks cut from felt.
   float wax = max(dot(n, normalize(eye + u_sun)), 0.0);
   wax *= wax;
@@ -176,7 +178,7 @@ void main() {
     n = normalize(n - across * rough * 2.2 * (1.0 - smoothstep(8.0, 30.0, range)));
     lit = colour * (SUN_COLOUR * max(dot(n, u_sun), 0.0) * v_tint.a * sunReach(v_place, normalize(v_slant.xyz)) + skyLight(n, .2 + .8 * v_slant.w));
   } else lit = leafLight(pow(leaf.rgb, vec3(2.2)) * v_tint.rgb, n, v_slant.w, v_tint.a, v_place, v_bark.y, toEye);
-  out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.0);
+  out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.42);
 #endif
 }`]
 
@@ -343,6 +345,6 @@ void main() {
   vec3 n = normalize(v_right * lean.x + v_up * lean.y + v_out * sqrt(max(.02, 1.0 - dot(lean, lean))));
   vec3 toEye = u_camera - v_place;
   vec3 lit = leafLight(colour, n, shape.z, v_tint.a, v_place, v_spot2.z, toEye);
-  out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.0);
+  out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.42);
 }
 #endif`]

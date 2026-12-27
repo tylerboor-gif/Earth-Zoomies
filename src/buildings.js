@@ -1,7 +1,8 @@
-import { Cartesian3, Credit, Math as CesiumMath } from 'cesium'
+import { Cartesian3, Credit } from 'cesium'
 import { largestBlock } from './city/blocks.js'
 import { GRID_SIZE, ZOOM, contains, fromTilePosition, gridIndex } from './city/tile.js'
 import { StreetLayer } from './city/layer.js'
+import { SUNWARD } from './sun.js'
 import { frontIn, frontUrl } from './riverfront/front.js'
 
 const TILEJSON_URL = 'https://tiles.openfreemap.org/planet'
@@ -24,8 +25,7 @@ const QUALITY = {
   balanced: { radius: 1, tiles: 9, cache: 13, features: 5500, height: 5000, fine: 225 },
   high: { radius: 2, tiles: 21, cache: 28, features: 9000, height: 6500, fine: 300 },
 }
-const SUN = new Cartesian3(Math.sin(CesiumMath.toRadians(248)) * Math.cos(CesiumMath.toRadians(34)),
-  Math.cos(CesiumMath.toRadians(248)) * Math.cos(CesiumMath.toRadians(34)), Math.sin(CesiumMath.toRadians(34)))
+const SUN = new Cartesian3(...SUNWARD)
 const BUILDING_CREDIT = 'Buildings and streets © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, Microsoft and others via <a href="https://overturemaps.org" target="_blank" rel="noopener">Overture Maps</a> · Roofs measured by <a href="https://www.usgs.gov/3d-elevation-program" target="_blank" rel="noopener">USGS 3DEP</a> and NOAA · <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a>'
 
 const wrapped = x => ((x % TILES) + TILES) % TILES

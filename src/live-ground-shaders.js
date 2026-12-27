@@ -140,15 +140,15 @@ void main() {
       float lush = lushness(growing, soft.a);
       vec3 clumps = texture(u_grainMap, v_place.xy / 4.7).rgb;
       Scan turf = skin;
-      if (field < .62) {
+      if (field < .66) {
         // Bare ground is raked gravel where it is pale, leaves and needles under dark trees, and else soil.
         float seen = dot(growing, vec3(.3, .59, .11)), mixed = (clumps.b - .5) * .9;
         int kind = soft.a + mixed * .5 > .58 ? (seen > .24 ? SCAN_GRAVEL : seen < .09 ? SCAN_LITTER : SCAN_SOIL) : lush + mixed > .42 ? SCAN_LAWN : SCAN_STRAW;
         turf = scanned(kind, v_place.xy, east, north);
       }
       // Blades hang over the edge of the paving.
-      field += ((turf.height - .5) * .16 + (clumps.g - .5) * .10) * touch;
-      float edge = clamp(fwidth(field) * .75, .035, .5), paved = smoothstep(.5 - edge, .5 + edge, field);
+      field += ((turf.height - .5) * .07 + (clumps.g - .5) * .03) * touch;
+      float edge = clamp(fwidth(field) * .75, .012, .5), paved = smoothstep(.5 - edge, .5 + edge, field);
       float wet = hard.a, coping = smoothstep(.54, .62, wet);
       pool = smoothstep(.74, .77, wet);
       float concrete = clamp(wet * 2.2, 0.0, 1.0);
@@ -170,8 +170,8 @@ void main() {
         growing /= 1.0 + max(0.0, dot(growing, vec3(.3, .59, .11)) - .16) * 1.9 * touch;
         laid *= 1.0 + (clumps.b - .5) * .16 * touch;
         // Earth and dust gather where the paving ends.
-        float rim = smoothstep(.5, .56, field) * (1.0 - smoothstep(.60, .95, field)) * (1.0 - coping);
-        laid *= 1.0 - rim * .14 * touch;
+        float rim = smoothstep(.49, .52, field) * (1.0 - smoothstep(.52, .60, field)) * (1.0 - coping);
+        laid *= 1.0 - rim * .30 * touch;
       }
       skin = turf;
       if (paved > 0.0) {
@@ -286,5 +286,6 @@ void main() {
   if (water > 0.0) lit = mix(lit, waterAt(u_grainMap, v_place, toEye, range, picture, cover.r, light), water);
   // The photograph brings its own daylight and shadows.
   lit = mix(lit, air.rgb * 1.12 * mix(1.0, cloudShade(v_place), .55), view * (1.0 - water * .5));
-  out_FragColor = vec4(toDisplay(throughAir(lit, toEye * (1.0 - .65 * view), v_place.z)), 1.0 - .8 * waterMirror * water * (1.0 - view));
+  out_FragColor = vec4(toDisplay(throughAir(lit, toEye * (1.0 - .65 * view), v_place.z)),
+    water > .01 ? 1.0 - .8 * waterMirror * water * (1.0 - view) : skyShare(n, open, direct * (1.0 - view)));
 }`]

@@ -5,6 +5,7 @@
 import { closeCar } from './cars.js'
 import { bench, bin, highLamp, hydrant, lantern, signalHead, turned } from './ironwork.js'
 import { rectangle } from './elevated.js'
+import { furnishHomes } from './home-street.js'
 
 const WIDTHS = { motorway: 17, trunk: 14, primary: 11, secondary: 9, tertiary: 8, minor: 6, service: 4 }
 const CARRIAGE = 37, PAVEMENT = 38, JUNCTION = 39
@@ -601,7 +602,7 @@ export function layStreets(mesh, layer, place) {
 
 const CAR_COLOURS = [[232, 232, 228], [28, 29, 32], [92, 95, 99], [168, 171, 174], [58, 61, 66], [196, 198, 198], [34, 48, 78], [120, 26, 26], [78, 92, 104], [214, 208, 192], [44, 62, 54], [138, 116, 92]]
 // Metres from the front: hood end, roof start, roof end, tail, then heights of hood, belt, roof.
-const CARS = [
+export const CARS = [
   { long: 4.7, wide: 1.82, hood: 1.35, roof: [2.05, 3.35], tail: 4.1, heights: [.92, .98, 1.45], boot: 1.0 },
   { long: 4.1, wide: 1.76, hood: 1.05, roof: [1.75, 3.45], tail: 3.95, heights: [.94, 1.0, 1.5], boot: 1.02 },
   { long: 4.75, wide: 1.92, hood: 1.25, roof: [1.95, 4.05], tail: 4.6, heights: [1.08, 1.14, 1.74], boot: 1.16 },
@@ -616,7 +617,7 @@ function frameAt([x, y], [dx, dy], z) {
  * A parked car: a hull with rounded corners, a cabin that leans in, and wheels in their arches. The
  * shader draws lamps, seams, trim and hubs on it. panel: 2 the front, 6 the tail, 4 the hood and boot.
  */
-function car(mesh, spot, dir, z, model, colour, sign) {
+export function car(mesh, spot, dir, z, model, colour, sign) {
   const at = frameAt(spot, dir, z), { long, wide, hood, roof, tail, heights, boot } = model, w = wide / 2
   const turned = ([a, b, c]) => [dir[0] * a - dir[1] * b, dir[1] * a + dir[0] * b, c]
   const face = (points, normal, tint, family, side = 0, panel = 0) => {
@@ -765,13 +766,14 @@ export function furnish(mesh, plan, poi, { groundAt, toMetres, extent, style }) 
   }
   const share = Math.min(.8, LIMITS.cars * 6.2 / Math.max(1, kerbside)), gap = Math.max(34, lit / LIMITS.lamps)
   mesh.upClose(() => {
+    if (mesh.yards) furnishHomes(mesh, mesh.yards, order, { groundAt, plot, own, clear, chance, stand, block, style, bits: { TAKEN, BUILDING, ROAD }, models: CARS, colours: CAR_COLOURS, liftOf: spot => groundAt(...spot) + ROAD_LIFT })
     for (const edge of order) {
       const { half, length } = edge
       const place = (s, off) => {
         const { p, normal } = edge.at(s)
         return { spot: [p[0] + normal[0] * off, p[1] + normal[1] * off], normal, along: [normal[1], -normal[0]] }
       }
-      const parked = edge.city ? edge.parking : [false, edge.cls === 'minor' && !edge.crossing[0]]
+      const parked = edge.city ? edge.parking : [false, false]
       for (const side of [0, 1]) {
         if (!parked[side]) continue
         const sign = side ? -1 : 1
@@ -779,7 +781,7 @@ export function furnish(mesh, plan, poi, { groundAt, toMetres, extent, style }) 
         const forward = edge.oneway || (side === 1) !== style.left
         for (let s = edge.start + 9.5; s < edge.stop - 9.5 && counts.cars < LIMITS.cars; s += 6.2) {
           const roll = chance(s + sign * 3, edge.points[0][0] + edge.points[0][1])
-          if (roll > (edge.city ? share : .1)) continue
+          if (roll > share) continue
           const { spot, along } = place(s + (roll * 97 % 1 - .5) * .5, (half - 1.08) * sign)
           if (!own(spot) || plot.at(...spot) & (CROSSING | BUILDING | TAKEN)) continue
           const hue = roll * 991 % 1, shape = roll * 313 % 1
@@ -800,7 +802,8 @@ export function furnish(mesh, plan, poi, { groundAt, toMetres, extent, style }) 
       }
       mesh.seed = .5
       if (!edge.city) {
-        if (edge.cls !== 'service' && length > 50 && lit < 2000) for (let s = 25; s < length - 10 && counts.lamps < 90; s += 62) {
+        // Streets whose wires hang on poles have their lamps on them too.
+        if (edge.cls !== 'service' && length > 50 && lit < 2000 && !edge.poles) for (let s = 25; s < length - 10 && counts.lamps < 90; s += 62) {
           const { spot, normal } = place(s, -(half + 1.2))
           if (!own(spot) || !clear(...spot, .7)) continue
           lamp(mesh, spot, normal, groundAt(...spot), style, false)

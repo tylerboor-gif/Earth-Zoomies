@@ -1,5 +1,7 @@
 // Turns open map data into the ground, forests and light of any 16 km square on
 // Earth. Pure arithmetic, so it runs in a worker and in the tests.
+import { SUN_AZIMUTH, SUN_ELEVATION } from '../sun.js'
+
 export const REGION = 16384
 export const CELLS = 2048
 export const CELL = REGION / CELLS
@@ -10,8 +12,6 @@ export const REGION_STEP = 3000
 export const FAR_REGION = 98304
 export const FAR_STEP = 18000
 const RADIANS = Math.PI / 180
-const SUN_AZIMUTH = 248 * RADIANS
-const SUN_ELEVATION = 34 * RADIANS
 
 export const clamp = (value, low = 0, high = 1) => Math.max(low, Math.min(high, value))
 export const smooth = (low, high, value) => {

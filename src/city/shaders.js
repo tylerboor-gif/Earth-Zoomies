@@ -16,6 +16,11 @@ in vec4 tint;
 in vec4 facing;
 in vec4 kind;
 in vec2 anchor;
+#ifdef CROWD
+// Where one of many copies stands and how far it is turned, then its paint and a number of its own.
+in vec4 stand;
+in vec4 paint;
+#endif
 uniform vec4 u_ground;
 uniform vec4 u_paved;
 uniform vec4 u_photoA[4];
@@ -57,17 +62,25 @@ bool within(vec2 p, vec4 region) { return region.z > region.x && all(greaterThan
 
 void main() {
   v_place = corner;
-  v_spot = corner.xy;
   v_st = st;
   v_tint = tint;
   v_facing = (facing.xyz * 255.0 - 128.0) / 127.0;
+  vec2 around = anchor;
+#ifdef CROWD
+  mat2 turn = mat2(cos(stand.w), sin(stand.w), -sin(stand.w), cos(stand.w));
+  v_place = vec3(turn * corner.xy, corner.z) + stand.xyz;
+  v_facing.xy = turn * v_facing.xy;
+  around = vec2(stand.x / u_place.x + .5, .5 - stand.y / u_place.y);
+  v_tint = vec4(tint.r > .99 && tint.g < .01 && tint.b > .99 ? paint.rgb : tint.rgb, paint.a);
+#endif
+  v_spot = v_place.xy;
   v_body = v_facing;
   v_kind = ivec2(kind.xy);
   // Lane count or depth, and the family or street style.
   v_extra = ivec2(kind.zw);
   v_size = size;
   // Photographed districts bring their own buildings.
-  vec2 spot = u_ground.xy + anchor * u_ground.zw;
+  vec2 spot = u_ground.xy + around * u_ground.zw;
   bool hidden = v_kind.x >= 30 && within(spot, u_paved);
   if (v_kind.x < 30) for (int i = 0; i < 4; i++) hidden = hidden || within(spot, u_photoA[i]) || within(spot, u_photoB[i]) || within(spot, u_photoC[i]);
   // Homes rise out of the photograph as the player comes down, each in its own moment.
@@ -93,6 +106,13 @@ void main() {
     vec3 ray = u_camera - v_place;
     float range = length(ray);
     v_place += ray / range * min(range * .2, .03 + range * .004);
+  }
+  // A wire is a ribbon that always turns its face to the eye, and never gets thinner than a pixel.
+  if (v_kind.x == 18) {
+    vec3 ray = u_camera - v_place;
+    float range = length(ray);
+    v_place += normalize(cross(v_facing, ray)) * st.x * max(st.y, range * .00050) * (1.0 - smoothstep(150.0, 230.0, range));
+    v_facing = v_body = vec3(0.0, 0.0, 1.0);
   }
   gl_Position = hidden ? vec4(2.0, 2.0, 2.0, 1.0) : project(v_place);
 }`, `${shared}${airShared}${sunShared}${surfacesShared}${signShared}
@@ -430,7 +450,7 @@ void main() {
     else if (kind == 5) look = house(base, v_st, 1, (v_kind.y & 248) | ((v_kind.y & 7) == 0 ? 3 : v_kind.y & 7), seed, range, aa);
     else if (kind == 12) look = chapel(base, v_st, flag, seed, aa);
     else if (kind == 10) look = metal(base, v_st, seed, range, aa);
-    else if (kind == 15) look = Look(base, 0.0, 1.0);
+    else if (kind == 15 || kind == 18) look = Look(base, 0.0, 1.0);
     else if (kind == 16) look = arcade(base, v_st, range, aa);
     else if (kind == 17) {
       look.colour = surface(base, v_st / 2.2, 2.0, range, .8) * (.90 + .16 * tileGrain(v_st * .5));
@@ -501,5 +521,5 @@ void main() {
     view = v_view * air.a;
     lit = mix(lit, air.rgb * 1.12 * mix(1.0, cloudShade(v_place), .55), view);
   }
-  out_FragColor = vec4(toDisplay(throughAir(lit, toEye * (1.0 - .65 * view), v_place.z)), 1.0);
+  out_FragColor = vec4(toDisplay(throughAir(lit, toEye * (1.0 - .65 * view), v_place.z)), mix(skyShare(n, open * 1.15, facing * sunny), 1.0, look.gloss * .7));
 }`]

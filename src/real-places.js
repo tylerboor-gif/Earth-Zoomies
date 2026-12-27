@@ -7,7 +7,7 @@ import {
 } from 'cesium'
 import { SATELLITE_URL } from './satellite.js'
 import { liveGroundShaders } from './live-ground-shaders.js'
-import { regionAt } from './live-ground/recipe.js'
+import { degreeMetres, regionAt } from './live-ground/recipe.js'
 import { GroundPlants } from './plants/ground-plants.js'
 import { groundCoverAt } from './plants/climate.js'
 import { bakedKind } from './plants/planting.js'
@@ -54,6 +54,8 @@ const LIVE_REACH = 2300
 const FAR_BELOW = 30000
 const FAR_REACH = 14000
 const LIVE_TREES = { low: 260000, balanced: 700000, high: 1100000 }
+// Shrubs beside homes are planted this far around the player, and again after this many metres.
+const BED_REACH = 340, BED_STEP = 90
 const NO_HOLE = new Cartesian4(1, 1, 0, 0)
 const CREDIT = '<a href="https://www.usgs.gov/3d-elevation-program" target="_blank" rel="noopener">USGS 3DEP lidar</a> · '
   + 'contains modified Copernicus Sentinel data 2026 · '
@@ -796,6 +798,26 @@ export class RealPlaces {
   measure(grid) {
     this.scan = grid
     this.live.near?.view.treeLayer.measure(grid)
+  }
+
+  /** Shrubs under the windows of the homes around the player. tiles: street tiles, each with a list of them. */
+  plantBeds(tiles, lat, lon) {
+    const view = this.live.near?.view
+    if (!view?.ready) return
+    const { place } = view, metres = degreeMetres(lat), known = this.bedsFor
+    const same = known && known.view === view && known.lists.length === tiles.length && tiles.every((tile, i) => tile.shrubs === known.lists[i])
+    if (same && Math.hypot((lat - known.lat) * metres.north, (lon - known.lon) * metres.east) < BED_STEP) return
+    const middle = { lat: (place.south + place.north) / 2, lon: (place.west + place.east) / 2 }, found = []
+    for (const { shrubs, lat: tileLat, lon: tileLon } of tiles) {
+      if (!shrubs?.length) continue
+      const own = degreeMetres(tileLat)
+      for (let i = 0; i < shrubs.length; i += 4) {
+        const y = tileLat + shrubs[i + 1] / own.north, x = tileLon + shrubs[i] / own.east
+        if (Math.hypot((y - lat) * metres.north, (x - lon) * metres.east) > BED_REACH) continue
+        found.push({ east: (x - middle.lon) / (place.east - place.west) * place.width, north: (y - middle.lat) / (place.north - place.south) * place.height, height: shrubs[i + 2], seed: shrubs[i + 3] })
+      }
+    }
+    if (view.treeLayer.setBeds(found)) this.bedsFor = { view, lat, lon, lists: tiles.map(({ shrubs }) => shrubs) }
   }
 
   /** Tell the plain far city where the detailed streets have taken over. */

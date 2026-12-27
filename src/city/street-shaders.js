@@ -45,10 +45,11 @@ vec3 asphaltAt(vec3 base, vec2 p) {
 
 // Where the road was opened and closed again: long trenches for pipes, and squares cut around a leak. Each is
 // newer or older than the road, sealed with tar along its edges, and has sunk a little.
-vec3 repaired(vec3 colour, vec2 st, float halfWidth, float seed, float pixel, float close, vec2 across) {
+vec3 repaired(vec3 colour, vec2 st, float halfWidth, float seed, float pixel, float close, vec2 across, bool city) {
   float block = floor(st.y / 19.0), luck = hash(vec2(block, seed * 251.0));
-  if (luck < .42) return colour;
-  bool trench = luck > .74;
+  // Few pipes lie under a quiet street of homes, and it is dug up as seldom.
+  if (luck < (city ? .42 : .80)) return colour;
+  bool trench = luck > (city ? .74 : .97);
   float a = fract(luck * 37.0), b = fract(luck * 91.0), c = fract(luck * 153.0);
   vec2 size = trench ? vec2(.32 + .22 * a, 3.5 + 5.5 * b) : vec2(.55 + .75 * a, .5 + 1.1 * b);
   vec2 at = vec2(st.x - (c - .5) * (halfWidth * 2.0 - 3.4), (fract(st.y / 19.0) - .5) * 19.0);
@@ -82,9 +83,10 @@ vec3 carriageway(vec3 base, vec2 st, float halfWidth, float clear, int flags, in
   float px = max(pixel.x, pixel.y);
   vec2 p = v_spot, across = uphill(st.x, p);
   vec3 colour = asphaltAt(service ? base * .93 : base, p);
+  if (!city && !service && !fast) colour *= vec3(.80, .81, .84);
   float lateral = abs(st.x);
   if (lateral > halfWidth && !service) {
-    vec3 pan = vec3(.58, .57, .53);
+    vec3 pan = vec3(.47, .46, .43) * (.86 + .22 * tileGrain(p * .7)) * (1.0 - .22 * smoothstep(.62, .80, tileGrain(p * 3.1)));
     float joint = covered(abs(fract(st.y / 3.0) - .5) * 3.0 - .012, pixel.y);
     return mix(colour, pan * (1.0 - .3 * joint * (1.0 - smoothstep(.05, .2, pixel.y))), covered(halfWidth - lateral, pixel.x));
   }
@@ -106,12 +108,12 @@ vec3 carriageway(vec3 base, vec2 st, float halfWidth, float clear, int flags, in
   }
   if (!driven) colour *= .90 + .10 * tileGrain(p * .8);
   // Dust and damp collect in the gutter.
-  if (city && !service) colour *= 1.0 - .26 * smoothstep(halfWidth - .55, halfWidth, lateral);
+  if (!service) colour *= 1.0 - (city ? .26 : .34) * smoothstep(halfWidth - .55, halfWidth, lateral);
   float close = 1.0 - smoothstep(45.0, 130.0, range);
-  if (close > .01 && !service && zone > 5.0) colour = repaired(colour, st, halfWidth, v_tint.a, px, close, across);
+  if (close > .01 && !service && zone > 5.0) colour = repaired(colour, st, halfWidth, v_tint.a, px, close, across, city);
   if (close > .01 && !service) {
     // Grit, leaves and flattened litter gather along the kerb.
-    if (city && halfWidth - lateral < 1.1) {
+    if (halfWidth - lateral < 1.1) {
       vec2 cell = floor(st * 6.0), spot = fract(st * 6.0) - .5;
       float bit = hash(cell), turn = bit * 90.0, heap = smoothstep(1.1, .1, halfWidth - lateral);
       spot -= (vec2(hash(cell + 9.0), hash(cell + 4.0)) - .5) * .6;
@@ -137,9 +139,9 @@ vec3 carriageway(vec3 base, vec2 st, float halfWidth, float clear, int flags, in
   }
   if (close > .01 && zone > 0.0) {
     // Some streets have had their cracks filled with tar, which leaves wide black ribbons.
-    bool filled = fract(v_tint.a * 5.7) > .55;
+    bool filled = city && fract(v_tint.a * 5.7) > .55;
     float crack = px > (filled ? .22 : .10) ? 0.0 : cracksAt(st, v_tint.a, px, filled ? .032 + .022 * tileGrain(st * 3.0) : .008) * close * (1.0 - smoothstep(.02, filled ? .22 : .10, px));
-    colour = mix(colour, filled ? vec3(.115, .115, .12) : colour * .42, crack * (filled ? .80 : 1.0));
+    colour = mix(colour, filled ? vec3(.115, .115, .12) : colour * (city ? .42 : .62), crack * (filled ? .80 : 1.0));
   }
   if (service) return colour;
 
@@ -272,7 +274,7 @@ vec3 homeDrive(vec3 base, vec2 st, float halfWidth, float seed, bool concrete, f
   vec2 size = walk ? vec2(halfWidth * 2.0, 1.2) : vec2(halfWidth, 3.0);
   vec2 at = vec2(st.x + halfWidth, st.y), slab = floor(at / size), within_ = abs(fract(at / size) - .5) * size;
   float luck = surfaceNoise(slab + seed * 77.0);
-  vec3 tone = vec3(.60, .585, .54) * mix(vec3(1.0), base / .63, .5) * (.93 + .12 * cloudy) * (1.0 + (luck - .5) * .09);
+  vec3 tone = vec3(.535, .525, .495) * mix(vec3(1.0), base / .63, .5) * (.93 + .12 * cloudy) * (1.0 + (luck - .5) * .09);
   // The broom leaves fine lines across.
   tone *= 1.0 + (tileGrain(vec2(p.x * 2.0, p.y * 85.0)) - .5) * .08 * fine;
   float gap = min(size.x * .5 - within_.x, size.y * .5 - within_.y);

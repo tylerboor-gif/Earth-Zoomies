@@ -28,7 +28,7 @@ self.onmessage = async ({ data: { id, job } }) => {
     whole.surveyed = Boolean(buildings?.byteLength)
     whole.incomplete = !buildings || !addresses
     const tile = onlyChanges(whole, job.known), { mesh } = tile
-    self.postMessage({ id, tile }, [mesh?.vertices, mesh?.indices, mesh?.fine?.vertices, mesh?.fine?.indices, tile.signs?.data,
+    self.postMessage({ id, tile }, [mesh?.vertices, mesh?.indices, mesh?.fine?.vertices, mesh?.fine?.indices, tile.signs?.data, tile.props, tile.shrubs,
       ...tile.patches.map(({ packed }) => packed)].flatMap(array => array ? [array.buffer] : []))
   } catch (error) {
     self.postMessage({ id, error: error.message })

@@ -4,8 +4,8 @@ import { surveyTile } from '../city/overture.js'
 import { findDriveways } from './driveways.js'
 import { fillShapes } from './outline.js'
 import { findSidewalks } from './sidewalks.js'
-import { tidyFronts } from './tidy.js'
-import { roofShift, yardMap } from './yard-map.js'
+import { calmLawns, layOut } from './plan.js'
+import { GROUND, roofShift, yardMap } from './yard-map.js'
 
 // Turns the aerial photograph of a neighbourhood into its yards, away from the main thread.
 const ZOOM = 14
@@ -120,19 +120,10 @@ async function build({ photo, infrared, streets, bounds: [west, south, east, nor
   }
   const map = yardMap({ image, infrared: single, roofs, roads, homely, width, height, metre })
   const drives = findDriveways({ ...map, roads, metre }, homes)
-  tidyFronts({ paved: map.paved, roads, width, height, metre }, homes)
   const { walks, verges } = findSidewalks({ image, paved: map.paved, streets: avenues, roads, roofs, width, height, metre })
-  // First the grass, and the sidewalks over it.
-  const half = SIDEWALK / 2 * metre, slabs = walks.flatMap(walk => walk.slice(1).map((b, i) => {
-    const a = walk[i], length = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
-    const x = (a[1] - b[1]) / length * half, y = (b[0] - a[0]) / length * half
-    return [[a[0] + x, a[1] + y], [b[0] + x, b[1] + y], [b[0] - x, b[1] - y], [a[0] - x, a[1] - y]]
-  }))
-  for (const [shapes, value] of [[verges, 0], [slabs, 255]]) {
-    fillShapes(shapes, width, height).forEach((sure, i) => {
-      if (sure && !roofs[i]) map.paved[i] += (value - map.paved[i]) * sure
-    })
-  }
+  fillShapes(verges, width, height).forEach((sure, i) => { if (sure && !roofs[i]) map.paved[i] *= 1 - sure })
+  const { lots } = layOut({ paved: map.paved, hard: map.hard, roads, width, height, metre }, homes, drives, walks, SIDEWALK)
+  calmLawns(map, lots, GROUND)
   const spot = ([px, py]) => ({ lat: north - py / height * (north - south), lon: west + px / width * (east - west) })
   return {
     width, height, soft: map.soft, hard: map.hard, paved: map.paved, ...self.name === 'debug' ? { kind: map.kind } : {},

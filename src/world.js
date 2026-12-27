@@ -27,6 +27,7 @@ import {
 } from 'cesium'
 import { CityBuildings } from './buildings.js'
 import { LaserSurvey } from './lidar/survey.js'
+import { SUNWARD } from './sun.js'
 import { Turns } from './turns.js'
 import { YorkAerial } from './nyc-aerial.js'
 import { AddressAerial, createChicagoAerial } from './address-aerial.js'
@@ -89,7 +90,7 @@ const MAX_MERCATOR_LAT = Math.atan(Math.sinh(Math.PI))
 const SHADOW_REACH = [[70, 600], [260, 950], [Infinity, 1500]]
 // Nothing of the outdoor picture is worth its cost from higher up than this.
 const PICTURE_BELOW = 30000
-const SUNLIGHT = new Cartesian3(Math.sin(4.3284) * Math.cos(.5934) * -1, Math.cos(4.3284) * Math.cos(.5934) * -1, -Math.sin(.5934))
+const SUNLIGHT = new Cartesian3(...SUNWARD.map(value => -value))
 const QUALITY = {
   low: { resolution: 0.78, error: 3.6, cache: 130 },
   balanced: { error: 1.9, cache: 200 },
@@ -1523,6 +1524,7 @@ export class EarthWorld {
     this.buildings.update(lat, lon, height)
     this.riverfront.update(lat, lon, height, !this.google.active)
     if (this.quality !== 'low' && !this.google.active) this.laser.update(lat, lon, height, altitude - height, this.buildings.getReadyTiles())
+    if (height < 700) this.places.plantBeds(this.buildings.getReadyTiles(), lat, lon)
     this.turns.clear = this.buildings.settled && this.places.settled
     this.turns.next()
     this.places.setStreets(this.buildings.drawnArea)

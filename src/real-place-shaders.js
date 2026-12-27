@@ -37,6 +37,13 @@ vec3 skyLight(vec3 n, float open) {
   return mix(BOUNCE_COLOUR, SKY_COLOUR, n.z * .5 + .5) * open;
 }
 
+// Written beside the colour, above one: how much of the light at this spot is the sky's and not the sun's.
+// picture.js shades corners with it, and only the light that corners can take away.
+float skyShare(vec3 n, float open, float direct) {
+  float sky = dot(skyLight(n, open), vec3(.3, .59, .11));
+  return 1.0 + sky / max(sky + dot(SUN_COLOUR, vec3(.3, .59, .11)) * direct, .001);
+}
+
 // Air takes some of the light away over distance and puts the colour of the horizon in its place,
 // brighter towards the sun. It thins with height.
 vec3 throughAir(vec3 colour, vec3 toEye, float height) {

@@ -1,12 +1,13 @@
 import {
   BoundingSphere, Buffer, BufferUsage, Cartesian2, Cartesian3, Cartesian4, ComponentDatatype, DrawCommand, IndexDatatype, Math as CesiumMath,
-  Matrix4, Pass, PixelDatatype, PixelFormat, PrimitiveType, RenderState, Sampler, ShaderProgram, Texture, TextureMagnificationFilter, TextureMinificationFilter,
+  Matrix4, Pass, PixelDatatype, PixelFormat, PrimitiveType, RenderState, Sampler, ShaderProgram, ShaderSource, Texture, TextureMagnificationFilter, TextureMinificationFilter,
   TextureWrap,
   Transforms, VertexArray,
 } from 'cesium'
 import { STRIDE } from './tile.js'
 import { degreeMetres } from '../live-ground/recipe.js'
 import { unpackPatch } from './patches.js'
+import { PROPS, propMesh } from './props.js'
 import { cityShaders } from './shaders.js'
 
 const EARTH_RADIUS = 6371000
@@ -16,7 +17,10 @@ const WHOLE_BEYOND = 900
 const FINE_REACH = 260
 // Within this share of that distance cars are drawn with every curve.
 const SWAP_REACH = .13
-const LOCATIONS = { corner: 0, st: 1, size: 2, tint: 3, facing: 4, kind: 5, anchor: 6 }
+const LOCATIONS = { corner: 0, st: 1, size: 2, tint: 3, facing: 4, kind: 5, anchor: 6, stand: 7, paint: 8 }
+// How far the eye may move before the copies around it are counted again.
+const STRIDE_COPIES = 3
+const COPY_BYTES = 20
 
 function picture(context, source, repeat = false) {
   const wrap = repeat ? TextureWrap.REPEAT : TextureWrap.CLAMP_TO_EDGE
@@ -41,15 +45,21 @@ function distanceTo({ low, high }, spot) {
   return Math.hypot(gap(0), gap(1), gap(2))
 }
 
-/** Sends one set of corners and triangles to the graphics card. */
-function cornersOf(context, { vertices, indices }) {
-  const vertexBuffer = Buffer.createVertexBuffer({ context, typedArray: vertices, usage: BufferUsage.STATIC_DRAW })
-  const indexBuffer = Buffer.createIndexBuffer({ context, typedArray: indices, usage: BufferUsage.STATIC_DRAW, indexDatatype: IndexDatatype.UNSIGNED_INT })
+function buffersOf(context, { vertices, indices }) {
+  return { vertexBuffer: Buffer.createVertexBuffer({ context, typedArray: vertices, usage: BufferUsage.STATIC_DRAW }),
+    indexBuffer: Buffer.createIndexBuffer({ context, typedArray: indices, usage: BufferUsage.STATIC_DRAW, indexDatatype: IndexDatatype.UNSIGNED_INT }) }
+}
+
+/** Sends one set of corners and triangles to the graphics card. copies: a buffer that says where each copy stands. */
+function cornersOf(context, mesh, copies) {
+  const { vertexBuffer, indexBuffer } = mesh.vertexBuffer ? mesh : buffersOf(context, mesh)
   const attribute = (index, componentsPerAttribute, offsetInBytes, componentDatatype = ComponentDatatype.FLOAT, normalize = false) =>
     ({ index, vertexBuffer, componentsPerAttribute, componentDatatype, offsetInBytes, strideInBytes: STRIDE, normalize })
   const { UNSIGNED_BYTE, UNSIGNED_SHORT } = ComponentDatatype
   return new VertexArray({ context, indexBuffer, attributes: [attribute(0, 3, 0), attribute(1, 2, 12), attribute(2, 2, 20),
-    attribute(3, 4, 28, UNSIGNED_BYTE, true), attribute(4, 4, 32, UNSIGNED_BYTE, true), attribute(5, 4, 36, UNSIGNED_BYTE), attribute(6, 2, 40, UNSIGNED_SHORT, true)] })
+    attribute(3, 4, 28, UNSIGNED_BYTE, true), attribute(4, 4, 32, UNSIGNED_BYTE, true), attribute(5, 4, 36, UNSIGNED_BYTE), attribute(6, 2, 40, UNSIGNED_SHORT, true),
+    ...copies ? [{ index: 7, vertexBuffer: copies, componentsPerAttribute: 4, componentDatatype: ComponentDatatype.FLOAT, offsetInBytes: 0, strideInBytes: COPY_BYTES, instanceDivisor: 1 },
+      { index: 8, vertexBuffer: copies, componentsPerAttribute: 4, componentDatatype: UNSIGNED_BYTE, normalize: true, offsetInBytes: 16, strideInBytes: COPY_BYTES, instanceDivisor: 1 }] : []] })
 }
 
 /** Draws the street tiles in the same local metres, light and air as the living ground. */
@@ -60,6 +70,7 @@ export class StreetLayer {
     this.show = false
     this.sun = sun
     this.tiles = new Set()
+    this.models = []
     this.photoRegions = Array.from({ length: 3 }, () => Array.from({ length: 4 }, () => new Cartesian4()))
     // A prepared place paints its own roads on its surveyed ground.
     this.paved = new Cartesian4()
@@ -83,6 +94,11 @@ export class StreetLayer {
     draw.whole.vertexArray.destroy()
     draw.fineArray?.destroy()
     draw.signs?.destroy()
+    // The models belong to every tile, so only the list of copies goes.
+    for (const { array, copies } of draw.crowds?.filter(Boolean) ?? []) {
+      array._vao?.destroy?.()
+      copies.destroy()
+    }
   }
 
   release(tile) {
@@ -146,7 +162,63 @@ export class StreetLayer {
     draw.patches = (tile.patches ?? []).map(patch => ({ low: patch.low, high: patch.high, make: () =>
       block({ start: 0, count: patch.triangles * 3, solid: true, low: patch.low, high: patch.high }, { vertexArray: cornersOf(context, unpackPatch(patch)) }) }))
     tile.patches = undefined
+    draw.props = tile.props
+    tile.props = undefined
+    draw.crowds = []
+    draw.gathered = new Cartesian3(NaN, NaN, NaN)
+    draw.crowdOf = (index, detail, bytes) => {
+      this.crowdProgram ??= ShaderProgram.fromCache({ context, vertexShaderSource: new ShaderSource({ defines: ['CROWD'], sources: [cityShaders[0]] }), fragmentShaderSource: cityShaders[1], attributeLocations: LOCATIONS })
+      const model = this.modelOf(context, index, detail), copies = Buffer.createVertexBuffer({ context, sizeInBytes: bytes, usage: BufferUsage.DYNAMIC_DRAW }), array = cornersOf(context, model, copies)
+      return { copies, array, room: bytes, block: command({ vertexArray: array, shaderProgram: this.crowdProgram, count: model.count, castShadows: true, boundingVolume: new BoundingSphere() }) }
+    }
     tile.mesh = undefined
+  }
+
+  /** One prop in one of its two versions, shared by all tiles. */
+  modelOf(context, index, detail) {
+    const key = index * 2 + detail
+    if (!this.models[key]) {
+      const mesh = propMesh(PROPS[index], detail)
+      this.models[key] = { ...buffersOf(context, mesh), count: mesh.indices.length }
+      // Shared by many arrays, so an array that goes must not take them along.
+      this.models[key].vertexBuffer.vertexArrayDestroyable = this.models[key].indexBuffer.vertexArrayDestroyable = false
+    }
+    return this.models[key]
+  }
+
+  /** Sorts what stands around the player by model and distance, whenever the player has moved a little. */
+  gather(draw, context) {
+    const { camera, gathered, props, crowds } = draw
+    if (Cartesian3.distance(camera, gathered) < STRIDE_COPIES) return
+    Cartesian3.clone(camera, gathered)
+    const lists = this.lists ??= PROPS.flatMap(() => [[], []])
+    for (const list of lists) list.length = 0
+    const near = this.fineReach / FINE_REACH
+    for (let at = 0; at < props.length; at += 7) {
+      const { near: close, far } = PROPS[props[at]], away = Math.hypot(props[at + 1] - camera.x, props[at + 2] - camera.y, props[at + 3] - camera.z)
+      if (away < far * near) lists[props[at] * 2 + (away < close * near ? 0 : 1)].push(at)
+    }
+    lists.forEach((list, key) => {
+      if (crowds[key]) crowds[key].count = list.length
+      if (!list.length) return
+      const bytes = list.length * COPY_BYTES
+      if (!(crowds[key]?.room >= bytes)) {
+        if (crowds[key]) {
+          crowds[key].array._vao?.destroy?.()
+          crowds[key].copies.destroy()
+        }
+        crowds[key] = draw.crowdOf(key >> 1, key & 1, Math.max(32 * COPY_BYTES, bytes * 1.5 | 0))
+        crowds[key].count = list.length
+      }
+      const floats = new Float32Array(list.length * COPY_BYTES / 4), colours = new Uint8Array(floats.buffer)
+      list.forEach((at, i) => {
+        for (let k = 0; k < 4; k++) floats[i * 5 + k] = props[at + 1 + k]
+        const colour = props[at + 5]
+        colours.set([colour >> 16, colour >> 8 & 255, colour & 255, props[at + 6] * 255], i * COPY_BYTES + 16)
+      })
+      crowds[key].copies.copyFromArrayView(floats)
+      crowds[key].block.instanceCount = list.length
+    })
   }
 
   update(frameState) {
@@ -197,6 +269,15 @@ export class StreetLayer {
         if (swap && swap.detailed !== Math.max(distanceTo(swap, [spot[0], spot[1], 0]), spot[2] - part.high[2]) < SWAP_REACH * this.fineReach) continue
         if (part.distance < this.fineReach) parts.push(part)
       }
+      if (away < this.fineReach * 2 && draw.props?.length) {
+        this.gather(draw, context)
+        for (const crowd of draw.crowds) if (crowd?.count) {
+          Cartesian3.clone(frameState.camera.positionWC, crowd.block.boundingVolume.center)
+          crowd.block.boundingVolume.radius = this.fineReach * 2
+          crowd.distance = 2
+          parts.push(crowd)
+        }
+      }
       if (away < this.fineReach) for (const patch of draw.patches) {
         patch.distance = distanceTo(patch, spot)
         if (patch.distance > this.fineReach) continue
@@ -222,5 +303,10 @@ export class StreetLayer {
     this.tiles.clear()
     this.surfaces?.destroy()
     this.program?.destroy()
+    this.crowdProgram?.destroy()
+    for (const model of this.models) {
+      model?.vertexBuffer.destroy()
+      model?.indexBuffer.destroy()
+    }
   }
 }

@@ -23,7 +23,7 @@ function patch(x, y, size) {
 /** Shares of ranch, colonial, split level, craftsman and modern homes, by height and region. */
 function shares(tall, lat, lon, southern) {
   if (lon < -114) return tall ? [0, .16, .14, .44, .26] : [.46, .04, 0, .36, .14]
-  if (lon > -80.6 && lat > 38.5) return tall ? [0, .62, .16, .14, .08] : [.34, .46, 0, .16, .04]
+  if (lon > -80.6 && lat > 38.5) return tall ? [0, .66, .20, .08, .06] : [.42, .51, 0, .04, .03]
   if (southern) return tall ? [0, .54, .08, .28, .10] : [.70, .08, 0, .17, .05]
   return tall ? [0, .42, .24, .24, .10] : [.60, .16, 0, .19, .05]
 }

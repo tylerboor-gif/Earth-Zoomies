@@ -10,6 +10,7 @@ const BESIDE = 1.5
 const WINDOW = 22
 // How much paler, on average along the window.
 const CLEAR = 5
+const SHOWN = .3
 
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value))
 
@@ -80,6 +81,9 @@ export function findSidewalks({ image, paved, streets, roads, roofs, width, heig
         const [x, y] = place(step, street.width / 2 + NEAREST + best[i] * STEP + 2.2)
         return x < 0 || y < 0 || x >= width || y >= height || paved[(y | 0) * width + (x | 0)] > 127 ? 1 : 0
       }), 1)
+      // Where a good part of the block shows its walk, all of it has one, at the same distance from the kerb.
+      const clear = best.filter((lane, i) => scores[lane][i] >= CLEAR), whole = clear.length > steps.length * SHOWN
+      const usual = clear.sort((a, b) => a - b)[clear.length >> 1]
       let walk = [], from = 0
       const finish = end => {
         if (walk.length > 12) {
@@ -94,12 +98,12 @@ export function findSidewalks({ image, paved, streets, roads, roofs, width, heig
       }
       steps.forEach(({ x, y, nx, ny }, i) => {
         // The middle one of the distances found nearby, so that a single pale car moves nothing.
-        const nearby = best.slice(Math.max(0, i - 8), i + 9).sort((a, b) => a - b), lane = nearby[nearby.length >> 1]
+        const nearby = best.slice(Math.max(0, i - 8), i + 9).sort((a, b) => a - b), lane = whole ? usual : nearby[nearby.length >> 1]
         const out = (street.width / 2 + NEAREST + lane * STEP) * metre * side
         const px = x + nx * out, py = y + ny * out, at = (py | 0) * width + (px | 0)
         const jump = walk.length && Math.hypot(px - walk.at(-1)[0], py - walk.at(-1)[1]) > metre * 2.2
         if (jump) finish(i)
-        if (scores[lane][i] < CLEAR || px < 0 || py < 0 || px >= width || py >= height || roads[at] || roofs[at]) finish(i)
+        if (!whole && scores[lane][i] < CLEAR || px < 0 || py < 0 || px >= width || py >= height || roads[at] || roofs[at]) finish(i)
         else {
           if (!walk.length) from = i
           walk.push([px, py])

@@ -12,7 +12,7 @@ const NARROWEST = 2.2
 const FARTHEST = 32
 
 /** The front of a house as a frame: where along the wall, how far out, and where the wall and the street are. */
-function frontOf(ring, { roads, width, height, metre }) {
+export function frontOf(ring, { roads, width, height, metre }) {
   let turn = 0, best
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) turn += ring[j][0] * ring[i][1] - ring[i][0] * ring[j][1]
   ring.forEach((a, side) => {

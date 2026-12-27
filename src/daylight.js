@@ -156,9 +156,10 @@ export class Daylight {
 
 // The colour of the sky along a ray, without clouds. Air, water, glass and the sky itself agree on it.
 export const skyShared = `
-const vec3 SUN_COLOUR = vec3(1.0, .835, .600) * 3.70;
-const vec3 SKY_COLOUR = vec3(.700, .685, .690) * .98;
-const vec3 BOUNCE_COLOUR = vec3(.56, .47, .33) * .60;
+const vec3 SUN_COLOUR = vec3(1.0, .800, .545) * 4.70;
+// Shade is lit by a blue sky from above and by warm, sunlit ground from below.
+const vec3 SKY_COLOUR = vec3(.545, .640, .800) * .92;
+const vec3 BOUNCE_COLOUR = vec3(.60, .49, .32) * .62;
 
 vec3 horizonLight(float sun) {
   return mix(vec3(.68, .79, .93), vec3(1.46, 1.13, .78), pow(max(sun, 0.0), 4.0) * .80);
@@ -172,11 +173,18 @@ vec3 skyAt(vec3 ray, vec3 toSun) {
   return sky + SUN_COLOUR * (pow(sun, 60.0) * .085 + pow(sun, 9.0) * .030);
 }
 
-// Film: shade keeps its detail, and bright colours pale towards white instead of turning into paint.
+// How the light of a scene is written into the frame. It is a curve that never reaches its end, so
+// picture.js can turn it back into light, with the sun still brighter than white. Screens that only
+// get this far see a plain film look.
 vec3 toDisplay(vec3 x) {
-  x = mix(x, vec3(dot(x, vec3(.30, .55, .15))), .07) * .72;
-  x = clamp((x * (2.51 * x + .13)) / (x * (2.43 * x + .63) + .15), 0.0, 1.0);
-  return pow(x, vec3(1.0 / 2.2));
+  x = min(x, vec3(40.0)) * .72;
+  x = (x * (2.51 * x + .13)) / (x * (2.43 * x + .63) + .15);
+  return pow(max(x, 0.0), vec3(1.0 / 2.2));
+}
+vec3 fromDisplay(vec3 y) {
+  y = min(pow(max(y, 0.0), vec3(2.2)), vec3(1.0305));
+  vec3 a = 2.43 * y - 2.51, b = .63 * y - .13, c = .15 * y;
+  return (-b - sqrt(max(b * b - 4.0 * a * c, 0.0))) / (2.0 * a) / .72;
 }
 `
 

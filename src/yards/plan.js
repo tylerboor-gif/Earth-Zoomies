@@ -1,0 +1,197 @@
+// The yards of a street of homes as they were laid out: a drive from the garage to the street, a patio
+// behind the house, a sidewalk along the block, and lawn everywhere else. The photograph decides where each
+// of them is. What it cannot do is draw them: half a metre a pixel turns every shadow, car and dry patch
+// into another grey smear, and a street of smears looks like no street at all.
+
+import { frontOf } from './tidy.js'
+
+const clamp = (value, low, high) => Math.min(high, Math.max(low, value))
+const STRIP = .25
+// Between here and the street lie the sidewalk and a strip of grass.
+const KERB = 3.2
+const FARTHEST = 32
+const ONE_CAR = 3, TWO_CARS = 5.4
+// How far a lot reaches past its house, to the sides and behind.
+const BESIDE = 6, BEHIND = 13
+// An edge is a ramp this many steps of 255 steep for each pixel, so that it stays sharp and straight close up.
+const RAMP = 44
+const CONCRETE = [186, 183, 176]
+// Brighter than this in the photograph a drive is concrete, and else asphalt.
+const CONCRETE_FROM = 138
+
+/** Draws a rectangle into the plan as the distance to its edge. from, to: middle of the short sides. */
+function draw(plan, width, height, from, to, half, paint) {
+  const long = Math.hypot(to[0] - from[0], to[1] - from[1])
+  if (long < .5) return
+  const dx = (to[0] - from[0]) / long, dy = (to[1] - from[1]) / long, wide = half + 3
+  const xs = [from[0], to[0]], ys = [from[1], to[1]]
+  const x0 = Math.max(0, Math.floor(Math.min(...xs) - wide)), x1 = Math.min(width - 1, Math.ceil(Math.max(...xs) + wide))
+  const y0 = Math.max(0, Math.floor(Math.min(...ys) - wide)), y1 = Math.min(height - 1, Math.ceil(Math.max(...ys) + wide))
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const px = x + .5 - from[0], py = y + .5 - from[1], along = px * dx + py * dy, across = Math.abs(px * dy - py * dx)
+      const inside = Math.min(half - across, along, long - along)
+      if (inside < -3) continue
+      const value = clamp(127.5 + inside * RAMP, 0, 255), i = y * width + x
+      if (value > plan[i]) plan[i] = value
+      if (paint && value > 0) paint(x, y)
+    }
+  }
+}
+
+/** The longest stretch of values above half, near `wanted` if given: [from, to) or nothing. */
+function bestRun(values, least, score = size => size) {
+  let best, from = -1
+  for (let i = 0; i <= values.length; i++) {
+    const on = i < values.length && values[i] >= .5
+    if (on && from < 0) from = i
+    if (on || from < 0) continue
+    const worth = score(i - from)
+    if (i - from >= least && !(worth <= best?.worth)) best = { from, to: i, worth }
+    from = -1
+  }
+  return best
+}
+
+const softened = (values, reach) => values.map((_, i) => {
+  const part = values.slice(Math.max(0, i - reach), i + reach + 1)
+  return part.reduce((sum, value) => sum + value, 0) / part.length
+})
+
+/**
+ * Lays the yards out again, in place. homes: { id, ring } in pixels. drives: what findDriveways found.
+ * walks: middle lines of sidewalks in pixels. Homes that stand far from any street keep the photograph's paving.
+ * Returns how many lots were laid out.
+ */
+export function layOut({ paved, hard, roads, width, height, metre }, homes, drives, walks, sidewalk) {
+  const seen = paved.slice(), lots = new Uint8Array(paved.length), plan = new Float32Array(paved.length)
+  // One pour has one colour. In the photograph it is a mix of shade, oil and parked cars.
+  const w = width >> 1, h = height >> 1
+  const painter = ([r, g, b, a]) => (x, y) => {
+    const i = x >> 1, j = y >> 1
+    if (i < w && j < h) hard.set([r, g, b, a], (j * w + i) * 4)
+  }
+  let planned = 0
+  for (const { id, ring } of homes) {
+    const front = frontOf(ring, { roads, width, height, metre })
+    if (!front) continue
+    const { along, out, wall } = front
+    const place = (u, v) => [u * along[0] + v * out[0], u * along[1] + v * out[1]]
+    const pixel = (u, v) => {
+      const [x, y] = place(u, v).map(Math.floor)
+      return x < 0 || y < 0 || x >= width || y >= height ? -1 : y * width + x
+    }
+    const us = ring.map(([x, y]) => x * along[0] + y * along[1]), vs = ring.map(([x, y]) => x * out[0] + y * out[1])
+    const west = Math.min(...us), east = Math.max(...us), back = Math.min(...vs)
+    const left = west - 4 * metre, step = STRIP * metre, count = Math.ceil((east + 4 * metre - left) / step)
+    const share = new Array(count).fill(0), street = new Array(count).fill(0)
+    for (let i = 0; i < count; i++) {
+      const u = left + (i + .5) * step
+      let v = wall + .6 * metre
+      while (v < wall + FARTHEST * metre && pixel(u, v) >= 0 && !roads[pixel(u, v)]) v++
+      if (pixel(u, v) < 0 || !roads[pixel(u, v)]) continue
+      street[i] = v
+      let hits = 0, all = 0
+      for (let at = wall + .8 * metre; at < v - KERB * metre; at++, all++) if (seen[pixel(u, at)] > 127) hits++
+      share[i] = all ? hits / all : 0
+    }
+    const reached = street.filter(Boolean)
+    if (reached.length < count * .6) continue
+    const smooth = softened(share, 3)
+    // A front yard that is paved all over is somebody's choice, and a round drive is too.
+    if (smooth.filter(value => value >= .5).length > count * .8) continue
+    planned++
+
+    // The lot is cleared up to its street, and then gets back what was built on it.
+    const depth = Math.max(...reached), reach = Math.hypot(east - west, depth - back) / 2 + (BESIDE + BEHIND) * metre
+    const [mx, my] = place((west + east) / 2, (back + depth) / 2)
+    for (let y = Math.max(0, Math.floor(my - reach)); y < Math.min(height, my + reach); y++) {
+      for (let x = Math.max(0, Math.floor(mx - reach)); x < Math.min(width, mx + reach); x++) {
+        const u = x * along[0] + y * along[1], v = x * out[0] + y * out[1]
+        if (u > west - BESIDE * metre && u < east + BESIDE * metre && v > back - BEHIND * metre && v < depth + metre) lots[y * width + x] = 1
+      }
+    }
+
+    const ideal = TWO_CARS / STRIP, run = bestRun(smooth, 2 / STRIP, size => Math.min(size, ideal) - Math.max(0, size - ideal * 1.4) * .6)
+    const drive = drives.get(id)
+    let middle, wide
+    if (run) {
+      middle = left + (run.from + run.to) / 2 * step
+      wide = (run.to - run.from) * STRIP
+    } else if (drive) {
+      middle = drive.point[0] * along[0] + drive.point[1] * along[1]
+      wide = drive.width
+    }
+    if (middle !== undefined) {
+      const size = wide > 4.3 ? TWO_CARS : ONE_CAR
+      // Beside the house a drive goes on to its back corner. In front of it, it ends at the garage.
+      const past = middle < west - .5 * metre || middle > east + .5 * metre
+      // The usual brightness along the middle says whether it is concrete or asphalt.
+      const tones = []
+      for (let v = wall + 2 * metre; v < depth - KERB * metre; v += metre) {
+        const [x, y] = place(middle, v), at = ((y >> 1) * w + (x >> 1)) * 4
+        if (hard[at + 3] < 128) tones.push(hard[at] * .3 + hard[at + 1] * .59 + hard[at + 2] * .11)
+      }
+      const tone = tones.sort((a, b) => a - b)[tones.length >> 1] ?? 130, luck = Math.abs(Math.sin(middle * 12.9 + wall * 78.2)) * 14
+      const paint = painter(tone > CONCRETE_FROM ? [CONCRETE[0] - luck, CONCRETE[1] - luck, CONCRETE[2] - luck, 115] : [84 + luck, 84 + luck, 86 + luck, 0])
+      const end = street[clamp(Math.floor((middle - left) / step), 0, count - 1)] || depth
+      draw(plan, width, height, place(middle, past ? Math.max(back, wall - 9 * metre) : wall - 1.5 * metre), place(middle, end + metre), size / 2 * metre, paint)
+    }
+
+    // Behind the house: where most of the first metres is paved, there is a patio.
+    const rear = Array.from({ length: Math.ceil((east - west) / step) }, (_, i) => {
+      let hits = 0
+      for (let k = 1; k <= 8; k++) if (seen[pixel(west + (i + .5) * step, back - k * .5 * metre)] > 127) hits++
+      return hits / 8
+    })
+    const patio = bestRun(softened(rear, 3), 2.4 / STRIP)
+    if (patio) {
+      const at = west + (patio.from + patio.to) / 2 * step, size = clamp((patio.to - patio.from) * STRIP, 3, 7)
+      draw(plan, width, height, place(at, back + .5 * metre), place(at, back - clamp(size * .7, 2.6, 4.2) * metre), size / 2 * metre, painter([...CONCRETE, 115]))
+    }
+  }
+
+  const slab = painter([...CONCRETE, 115])
+  for (const walk of walks) for (let i = 1; i < walk.length; i += 1) {
+    const a = walk[i - 1], b = walk[i], long = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
+    // Each piece reaches past its ends, so that the edge has no notch where two meet.
+    const x = (b[0] - a[0]) / long * 4, y = (b[1] - a[1]) / long * 4
+    draw(plan, width, height, [a[0] - x, a[1] - y], [b[0] + x, b[1] + y], sidewalk / 2 * metre, slab)
+  }
+  for (let i = 0; i < paved.length; i++) {
+    const old = lots[i] && !roads[i] ? 0 : seen[i]
+    paved[i] = Math.max(old, plan[i])
+  }
+  return { planned, lots }
+}
+
+/**
+ * Lawns among homes, in place: one green with a few drier spots, as they look from the porch. In the
+ * photograph each pixel mixes grass with leaves, toys and shade. Dry country, where hardly anything grows
+ * between the houses, stays as it is.
+ */
+export function calmLawns({ soft, kind, width, height }, lots, GROUND) {
+  const w = width >> 1, h = height >> 1, sum = [0, 0, 0]
+  let grown = 0, bare = 0
+  const full = (x, y) => y * 2 * width + x * 2
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = full(x, y), at = (y * w + x) * 4
+    if (!lots[i]) continue
+    if (kind[i] === GROUND.bare) bare++
+    if (kind[i] !== GROUND.growing) continue
+    grown++
+    for (let c = 0; c < 3; c++) sum[c] += soft[at + c]
+  }
+  const green = grown / (grown + bare + 1)
+  if (grown < 400 || green < .35) return
+  const [r, g, b] = sum.map(value => value / grown), firm = clamp((green - .35) / .2, 0, 1)
+  // Whoever mows a lawn also waters it a little.
+  const lawn = [Math.min(r, g * .84), g, Math.min(b, g * .66)]
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const at = (y * w + x) * 4
+    if (!lots[full(x, y)]) continue
+    const share = .74 * firm
+    for (let c = 0; c < 3; c++) soft[at + c] += (lawn[c] - soft[at + c]) * share
+    soft[at + 3] *= 1 - .8 * firm
+  }
+}

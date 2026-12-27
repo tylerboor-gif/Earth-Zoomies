@@ -12,6 +12,7 @@ import { CITY_WALL, cityAt, isUrban, raiseCity, urbanLook } from './urban.js'
 import { addSigns } from './signs.js'
 import { buildElevated, readTracks, takeStations } from './elevated.js'
 import { mainAngle, pitchedRoof } from './roofs.js'
+import { HomeYards } from './home-street.js'
 import { furnish, layStreets, streetStyle } from './street-life.js'
 import { packPatch } from './patches.js'
 import { BRIDGE } from '../riverfront/front.js'
@@ -255,7 +256,7 @@ function decodeGroundPolygons(vector) {
 }
 
 /** Growing vertex storage: position, wall coordinates, colour, normal, kind and the building's own spot. */
-class Mesh {
+export class Mesh {
   constructor(room = 4096) {
     this.room = room
     this.count = 0
@@ -276,6 +277,8 @@ class Mesh {
     this.family = 0
     this.top = -Infinity
     this.patches = new Map()
+    // What stands here in many copies, seven numbers each: which one, x, y, z, its turn, its colour and a number of its own.
+    this.props = []
   }
 
   /**
@@ -886,6 +889,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
       if (drive.from > .3) add(0, drive.from, drive.from < 1.7 ? BLANK : WINDOWS)
       add(drive.from, drive.to, GARAGE)
       if (road && !laid) driveway(mesh, mix2(a, b, (drive.from + drive.to) / 2 / width), n, road, groundAt, drive.to - drive.from > 4 ? 5.2 : 3.1, building, floor)
+      if (road) mesh.yards?.drive(mix2(a, b, (drive.from + drive.to) / 2 / width), n, road, drive.to - drive.from, seed)
       if (width - drive.to > .3) add(drive.to, width, width - drive.to < 1.7 ? BLANK : WINDOWS)
       return
     }
@@ -923,6 +927,9 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
       const middle = mix2(a, b, (at + size / 2) / width)
       add(at, Math.min(width, at + size), flag)
       if (flag === GARAGE && road && !(drive && laid)) driveway(mesh, middle, n, road, groundAt, size > 4 ? 5.2 : 3.1, building, floor)
+      if (flag === GARAGE && road) mesh.yards?.drive(middle, n, road, size, seed)
+      if (flag === WINDOWS && kind === 'house' && size > 2) mesh.yards?.bed(mix2(a, b, at / width), mix2(a, b, (at + size) / width), n, seed)
+      if (flag === DOOR && kind === 'house') mesh.yards?.home(mix2(a, b, .12), n, eave, seed)
       if (flag === DOOR) {
         const drop = floor - groundAt(middle[0] + n[0] * 1.5, middle[1] + n[1] * 1.5)
         const dir = [-n[1], n[0]]
@@ -1200,6 +1207,7 @@ export function composeTile({ x, y, streets, buildings, places, addresses, grid,
   const tracks = readTracks(street.transportation, toMetres, EXTENT), stations = takeStations(whole, tracks)
   classify(whole, street, spots, lat, lon, refinements?.surveys)
   const mesh = new Mesh()
+  mesh.yards = new HomeYards()
   // Between towers a flat photograph never looks right, so a downtown stands at any height.
   mesh.where = [lat, lon]
   mesh.downtown = whole.filter(({ height }) => height > 45).length >= 6
@@ -1312,7 +1320,7 @@ export function composeTile({ x, y, streets, buildings, places, addresses, grid,
   const kinds = {}
   for (const { kind } of whole) kinds[kind] = (kinds[kind] ?? 0) + 1
   return {
-    ...tile, signs, cells: seen, suburbBuildings, kinds, lat, lon, wide, mesh: mesh.finish(wide), patches: mesh.finishPatches(), top: mesh.top,
+    ...tile, signs, cells: seen, suburbBuildings, kinds, lat, lon, wide, mesh: mesh.finish(wide), patches: mesh.finishPatches(), props: new Float32Array(mesh.props), shrubs: ground ? mesh.yards.shrubs() : new Float32Array(0), top: mesh.top,
     maxRoof: suburbBuildings.reduce((top, { roof }) => Math.max(top, roof), highest),
     groundGrid: buildGroundGrid(groundUv).grid, groundGridSize: GROUND_GRID_SIZE,
     urbanProfile: { buildingCount: suburbBuildings.length, tallCount: suburbBuildings.filter(({ height }) => height >= 24).length, maxHeight: tallest,
@@ -1332,5 +1340,5 @@ export function onlyChanges(tile, known) {
   tile.suburbBuildings.forEach(({ measured, floor, roof, gable, height, kind }, index) => {
     if (measured) changes.push([index, { measured, floor, roof, gable, height, kind }])
   })
-  return { mesh: tile.mesh, patches: tile.patches, signs: tile.signs, top: tile.top, maxRoof: tile.maxRoof, changes }
+  return { mesh: tile.mesh, patches: tile.patches, props: tile.props, shrubs: tile.shrubs, signs: tile.signs, top: tile.top, maxRoof: tile.maxRoof, changes }
 }

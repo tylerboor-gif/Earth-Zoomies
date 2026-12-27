@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkin } from 'three/addons/utils/SkeletonUtils.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SuburbFill } from './suburb-fill.js';
+import { SUNWARD } from './sun.js';
 import { WonderSkyPortals } from './wonders/wonder-sky-portal.js';
 import { FlyerWater } from './flyer/water.js';
 import { FlyerAir } from './flyer/air.js';
@@ -25,7 +26,7 @@ const UP = new THREE.Vector3(0, 1, 0);
 const SUN_WORLD_POS = new THREE.Vector3(-48, 86, 54);
 const SUN_DEFAULT_POS = new THREE.Vector3(-3, 5, 4);
 // The afternoon sun over the real Earth, east, up and south, as in SUNLIGHT of world.js.
-const SUN_EARTH_POS = new THREE.Vector3(-.769, .559, .310).multiplyScalar(7);
+const SUN_EARTH_POS = new THREE.Vector3(SUNWARD[0], SUNWARD[2], -SUNWARD[1]).multiplyScalar(7);
 const DAY_SUN = new THREE.Color(0xfff1d6);
 const EARTH_SUN = new THREE.Color('#ffe0b0');
 // Low sun over the sea to the west, as in the lighthouse scene.
