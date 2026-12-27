@@ -104,6 +104,7 @@ out vec4 v_slant;
 out vec2 v_look;
 out vec4 v_tint;
 flat out vec3 v_bark;
+flat out vec3 v_cell;
 
 // Turns one way of a spray across the line of sight. What lies along that line would be seen from its thin side.
 vec3 across(vec3 way, vec3 eye) {
@@ -129,14 +130,18 @@ void main() {
     offset += vec3(sin(phase), cos(phase * .83), sin(phase * 1.27) * .7) * corner.w * min(.035, t.size * .004);
   }
   v_place = vec3(t.p, t.ground - .05) + offset;
+  float times = 1.0;
   if (dot(up, up) > 0.0) {
     vec3 rise = up * abs(up), reach = side * abs(side);
     vec3 a = spin(vec3(rise.xy * t.wide, rise.z), t.turn) * t.size * .5, b = spin(vec3(reach.xy * t.wide, reach.z), t.turn) * t.size * .5;
     vec3 middle = v_place - a - b, eye = normalize(u_camera - middle);
     v_place = middle + across(a, eye) + across(b, eye);
+    // A tall tree has more leaves and not larger ones: the picture of a twig comes as often as it fits.
+    if (t.kind <= ${KIND.birch}) times = clamp(floor(2.0 * length(a) / .80 + .5), 1.0, 4.0);
   }
   v_slant = vec4(normalize(spin(vec3(slant.xy / t.wide, slant.z), t.turn)), slant.w);
-  v_look = bark ? vec2(look.x, look.y * 16.0) : look;
+  v_cell = vec3(floor(look * 4.0), times);
+  v_look = bark ? vec2(look.x, look.y * 16.0) : (look * 4.0 - v_cell.xy) * times;
   v_bark = vec3(bark ? 1.0 : 0.0, t.size * u_reach[t.kind] * .62, t.kind == ${KIND.palm} ? 0.0 : 1.0);
   // Real gaps between sprays make a model darker than its picture, most of all between needles.
   float match = t.kind >= ${KIND.pine} && t.kind <= ${KIND.cypress} ? 1.24 : 1.17;
@@ -150,16 +155,34 @@ in vec4 v_slant;
 in vec2 v_look;
 in vec4 v_tint;
 flat in vec3 v_bark;
+flat in vec3 v_cell;
+
+// How much of a trunk one bark covers in metres, across and up. Eight of them stand side by side in the picture.
+const vec2 BARK = vec2(.6, 1.2);
+
+// Mirrored where it ends, so that it has no seam. dx and dy say how fast the spot moves across the screen.
+vec3 barkAt(vec2 spot, vec2 dx, vec2 dy, float column) {
+  float u = abs(fract(spot.x / BARK.x * .5) - .5) * 2.0;
+  vec2 scale = 1.0 / (BARK * vec2(8.0, 1.0));
+  return pow(textureGrad(u_barkMap, vec2((column + .02 + .96 * u) / 8.0, spot.y / BARK.y), dx * scale, dy * scale).rgb, vec3(2.2));
+}
 
 void main() {
-  vec2 dx = dFdx(v_look), dy = dFdy(v_look);
+  vec2 dx = dFdx(v_look), dy = dFdy(v_look), at = v_look;
+  vec3 placeX = dFdx(v_place), placeY = dFdy(v_place);
   vec3 toEye = u_camera - v_place;
   float range = length(toEye);
   vec4 leaf;
   if (v_bark.x < .5) {
     // A little sharper than usual, or leaves on a slanted spray run together.
+    vec2 tile = min(floor(v_look), v_cell.z - 1.0), local = v_look - tile;
+    // Every other twig is mirrored, or their stalks would stand in rows.
+    if (mod(tile.x + tile.y, 2.0) > .5) local.x = 1.0 - local.x;
+    at = (v_cell.xy + clamp(local, .004, .996)) * .25;
+    dx *= .25;
+    dy *= .25;
     float texels = sqrt(length(dx) * length(dy)) * float(textureSize(u_sprayMap, 0).x), level = clamp(log2(max(texels, 1.0)) - .6, 0.0, 5.0);
-    leaf = textureLod(u_sprayMap, v_look, level);
+    leaf = textureLod(u_sprayMap, at, level);
     // Seen along its edge a spray is a smear of long streaks, so it thins out as it turns away.
     float turned = 2.0 * abs(dx.x * dy.y - dx.y * dy.x) / max(dot(dx, dx) + dot(dy, dy), 1e-16);
     leaf.a *= mix(1.0, smoothstep(.42, .80, turned), v_bark.z);
@@ -175,15 +198,23 @@ void main() {
   // On thin twigs the slants of two corners can cancel out half way between them.
   vec3 lit, n = normalize(v_slant.xyz + vec3(0.0, 0.0, 2e-3));
   if (v_bark.x > .5) {
-    vec3 colour = pow(textureGrad(u_barkMap, v_look, dx, dy).rgb, vec3(2.2)) * v_tint.rgb;
+    // Laid on from the two sides of the world it faces most, so that it never swirls around knots and forks.
+    bool faced = abs(n.x) > abs(n.y);
+    vec3 along = faced ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), aside = along.yxz;
+    float column = clamp(floor(v_look.x * 8.0), 0.0, 7.0), blend = smoothstep(.72, 1.0, min(abs(n.x), abs(n.y)) / max(max(abs(n.x), abs(n.y)), .01)) * .5;
+    vec2 wall = vec2(dot(v_place, along), v_place.z), wallX = vec2(dot(placeX, along), placeX.z), wallY = vec2(dot(placeY, along), placeY.z);
+    vec3 colour = barkAt(wall, wallX, wallY, column);
+    if (blend > .01) colour = mix(colour, barkAt(vec2(dot(v_place, aside), v_place.z), vec2(dot(placeX, aside), placeX.z), vec2(dot(placeY, aside), placeY.z), column), blend);
+    colour *= v_tint.rgb;
     // Bark has a grain that light picks out, read from the picture itself.
     vec3 across = normalize(cross(vec3(0.0, 0.0, 1.0), n) + 1e-4);
-    float step_ = max(1.0 / 2048.0, length(dx)), rough = dot(textureGrad(u_barkMap, v_look + vec2(step_, 0.0), dx, dy).rgb - textureGrad(u_barkMap, v_look - vec2(step_, 0.0), dx, dy).rgb, vec3(.6));
+    vec2 step_ = vec2(max(.004, range * .0012), 0.0);
+    float rough = dot(sqrt(barkAt(wall + step_, wallX, wallY, column)) - sqrt(barkAt(wall - step_, wallX, wallY, column)), vec3(.6)) * (dot(across, along) < 0.0 ? -1.0 : 1.0);
     n = normalize(n - across * rough * 2.2 * (1.0 - smoothstep(8.0, 30.0, range)));
     lit = colour * (SUN_COLOUR * max(dot(n, u_sun), 0.0) * v_tint.a * sunReach(v_place, normalize(v_slant.xyz + vec3(0.0, 0.0, 2e-3))) + skyLight(n, .2 + .8 * v_slant.w));
   } else {
     // Each leaf lies its own way. How bright it is beside its neighbours tells which, so a spray is no longer a flat card.
-    float own = dot(leaf.rgb, vec3(.3, .6, .1)) / max(dot(textureLod(u_sprayMap, v_look, 6.0).rgb, vec3(.3, .6, .1)), .02) - 1.0;
+    float own = dot(leaf.rgb, vec3(.3, .6, .1)) / max(dot(textureLod(u_sprayMap, at, 6.0).rgb, vec3(.3, .6, .1)), .02) - 1.0;
     float near = 1.0 - smoothstep(25.0, 90.0, range);
     own = clamp(own, -.7, .9) * near;
     n = normalize(n + (u_sun + vec3(0.0, 0.0, .4)) * own * .9);

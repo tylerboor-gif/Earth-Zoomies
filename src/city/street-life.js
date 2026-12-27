@@ -108,7 +108,7 @@ export function network(layer, extent, toMetres, carried) {
       const points = loop.map(({ x, y }) => toMetres(x * extent / layer.extent, y * extent / layer.extent)).filter((p, k, all) => !k || Math.hypot(p[0] - all[k - 1][0], p[1] - all[k - 1][1]) > .3)
       if (tags.oneway === -1) points.reverse()
       const raised = bridge && !(carried && points.filter(p => carried(...p)).length * 2 > points.length)
-      if (points.length > 1) lines.push({ points, cls: tags.class, width, raised, oneway: Boolean(tags.oneway), layer: raised ? Number(tags.layer) || 1 : 0 })
+      if (points.length > 1) lines.push({ points, cls: tags.class, width, bridge, raised, oneway: Boolean(tags.oneway), layer: raised ? Number(tags.layer) || 1 : 0 })
     }
   }
   // Every place where two lines meet, as a cut on a segment of each.

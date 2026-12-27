@@ -16,18 +16,19 @@ import numpy as np
 from scipy import ndimage
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
+from scipy.spatial import cKDTree
 
 SCANS = Path(sys.argv[1] if len(sys.argv) > 1 else '/tmp/tree-scans')
 WORK = Path(sys.argv[2] if len(sys.argv) > 2 else '/tmp/plant-bake') / 'scans'
 # scan: the model. spread: crown width over height, as in species.js. clear: height below which nothing grows. cell: place in the leaf picture. bark: column of the bark
 # picture. weld: points closer than one part in this many of the height are one, which also ends twigs too thin to see. turn: which side faces east, so that kinds from one scan differ. leaf: how much more than its share a frond covers.
-# gather: needles are far too many for a card each, so those within so much of the height share one.
+# slim: how much thinner the wood is than in the scan. gather: needles are far too many for a card each, so those within so much of the height share one.
 TREES = {
-    'oak': dict(scan='jacaranda_tree', weld={'full': 420, 'plain': 150}, clear=.27, spread=1.05, cell=0, bark=0, turn=0, leaf=1.6),
-    'maple': dict(scan='jacaranda_tree', weld={'full': 420, 'plain': 150}, clear=.27, spread=.84, cell=1, bark=1, turn=2.2, leaf=1.6),
-    'locust': dict(scan='jacaranda_tree', weld={'full': 420, 'plain': 150}, clear=.27, spread=1.0, cell=3, bark=0, turn=4.1, leaf=1.55),
-    'linden': dict(scan='tree_small_02', weld={'full': 8000, 'plain': 700}, clear=.33, spread=.70, cell=2, bark=1, turn=0, leaf=1.95),
-    'birch': dict(scan='tree_small_02', weld={'full': 8000, 'plain': 700}, clear=.33, spread=.52, cell=4, bark=2, turn=2.5, leaf=1.75),
+    'oak': dict(scan='jacaranda_tree', slim=.7, weld={'full': 420, 'plain': 150}, clear=.27, spread=1.05, cell=0, bark=0, turn=0, leaf=1.6),
+    'maple': dict(scan='jacaranda_tree', slim=.7, weld={'full': 420, 'plain': 150}, clear=.27, spread=.84, cell=1, bark=1, turn=2.2, leaf=1.6),
+    'locust': dict(scan='jacaranda_tree', slim=.7, weld={'full': 420, 'plain': 150}, clear=.27, spread=1.0, cell=3, bark=0, turn=4.1, leaf=1.55),
+    'linden': dict(scan='tree_small_02', slim=.3, weld={'full': 8000, 'plain': 2500}, clear=.33, spread=.70, cell=2, bark=1, turn=0, leaf=1.95),
+    'birch': dict(scan='tree_small_02', slim=.3, weld={'full': 8000, 'plain': 2500}, clear=.33, spread=.52, cell=4, bark=2, turn=2.5, leaf=1.75),
     'pine': dict(scan='pine_sapling_medium', weld={'full': 1200, 'plain': 300}, clear=.24, spread=.42, cell=5, bark=3, turn=0, leaf=2.5, gather=.018),
     'spruce': dict(scan='fir_sapling_medium', weld={'full': 1200, 'plain': 300}, clear=.10, spread=.36, cell=6, bark=3, turn=0, leaf=2.5, gather=.018),
 }
@@ -37,7 +38,7 @@ PARTS = {
     'fir_sapling_medium': {'branches': 'trunk', 'twigs': 'leaves', 'branches_dead': 'branches'},
 }
 # Fronds, twigs and triangles of trunk and limbs in the whole model and in the lighter one.
-DETAIL = {'full': (11000, 1300, 9600), 'plain': (2500, 90, 1500)}
+DETAIL = {'full': (11000, 1300, 9600), 'plain': (2500, 160, 2600)}
 # The pieces with the most bark carry the limbs on where the trunk's own model stops.
 LIMBS = 260
 KINDS = {5121: 'u1', 5123: '<u2', 5125: '<u4', 5126: '<f4'}
@@ -142,6 +143,27 @@ def welded(at, tri, grain):
     return at[used][left], np.unique(tri.reshape(-1, 3), axis=0).astype('i4')
 
 
+def stands(at, tri, clear):
+    """Whether there is a trunk at every height below the crown."""
+    low, high = at[tri][:, :, 2].min(1), at[tri][:, :, 2].max(1)
+    return all(((low <= z) & (high >= z)).sum() > 4 for z in np.arange(.02, clear, .04))
+
+
+def slimmed(at, tri, share):
+    """Wood with thinner limbs: every point moves inwards by a share of the limb's radius there. Also how the bark faces, smoothed."""
+    flat, normal = np.cross(at[tri[:, 1]] - at[tri[:, 0]], at[tri[:, 2]] - at[tri[:, 0]]), np.zeros_like(at)
+    for k in range(3):
+        np.add.at(normal, tri[:, k], flat)
+    normal, tree = unit(normal), cKDTree(at)
+    # The largest ball that touches the bark here from within and fits into the limb.
+    radius = np.zeros(len(at))
+    for r in np.geomspace(.001, .06, 22):
+        free = tree.query(at - normal * r)[0] > r * .82
+        radius[free & (radius >= r / 1.6 - 1e-9) | free & (r < .0012)] = r
+    near = tree.query(at, 24)[1]
+    return at - unit(normal[near].sum(1)) * (np.median(radius[near], 1) * share)[:, None]
+
+
 def grow(kind, want):
     mesh = SCANNED[want['scan']]
     trunk, leaves, twigs = mesh['trunk'], mesh['leaves'], mesh['branches']
@@ -195,7 +217,12 @@ def grow(kind, want):
 
         # Trunk and limbs. Their picture is laid by the way the bark faces, mirrored, so that no seam shows.
         bark_ = welded(wood, grain, want['weld'][detail])
-        body, faces_ = fast_simplification.simplify(*bark_, target_count=min(faces, len(bark_[1]) - 1), agg=9)
+        bark_ = slimmed(*bark_, want.get('slim', 0)).astype('f4'), bark_[1]
+        # In a hurry it can swallow a slender trunk whole, so then it is asked to take more care.
+        for hurry in (9, 7, 5, 3, 1):
+            body, faces_ = fast_simplification.simplify(*bark_, target_count=min(faces, len(bark_[1]) - 1), agg=hurry)
+            if stands(body, faces_, want['clear']):
+                break
         body, inverse = np.unique(np.round(body, 5), axis=0, return_inverse=True)
         faces_ = inverse.ravel()[faces_]
         faces_ = faces_[(faces_[:, 0] != faces_[:, 1]) & (faces_[:, 1] != faces_[:, 2]) & (faces_[:, 0] != faces_[:, 2])]
@@ -204,8 +231,10 @@ def grow(kind, want):
         faces_ = faces_[first[twins == 1]]
         longest = np.max([np.linalg.norm(body[faces_[:, k]] - body[faces_[:, k - 1]], axis=1) for k in range(3)], 0)
         flat = np.cross(body[faces_[:, 1]] - body[faces_[:, 0]], body[faces_[:, 2]] - body[faces_[:, 0]])
-        # A sheet much longer than it is thick, where several twigs were pulled into one.
-        faces_ = faces_[(longest < .10) | (np.linalg.norm(flat, axis=1) > .06 * longest ** 2)]
+        # A sheet much longer than it is thick, where several twigs were pulled into one. A slender trunk has such faces too.
+        low = body[faces_].mean(1)[:, 2] < want['clear']
+        faces_ = faces_[low | (longest < .10) | (np.linalg.norm(flat, axis=1) > .06 * longest ** 2)]
+        assert stands(body, faces_, want['clear']), (kind, detail, 'has lost its trunk')
         left, faces_ = np.unique(faces_, return_inverse=True)
         body, faces_ = body[left], faces_.reshape(-1, 3)
         flat = np.cross(body[faces_[:, 1]] - body[faces_[:, 0]], body[faces_[:, 2]] - body[faces_[:, 0]])
@@ -217,7 +246,9 @@ def grow(kind, want):
         normal = unit(normal)
         skin = lambda n: (want['bark'] + .02 + .96 * np.abs(np.arctan2(n[:, 1], n[:, 0])) / np.pi) / 8
         climb = lambda at: np.clip((at[:, 2] + .5 * np.hypot(at[:, 0], at[:, 1])) / .17 + .3, 0, 15.9)
-        add(body, normal, np.maximum(.2, crown.open(body + normal * .01)), skin(normal), climb(body), 1, body[:, 2] * .3, np.zeros((len(body), 6)), faces_)
+        # Bark turns with the limb and not with each of its knots.
+        facing = unit(normal[cKDTree(body).query(body, 14)[1]].sum(1) + normal * .5)
+        add(body, normal, np.maximum(.2, crown.open(body + normal * .01)), skin(facing), climb(body), 1, body[:, 2] * .3, np.zeros((len(body), 6)), faces_)
 
         if twig_count:
             true = np.flatnonzero(~limb & (reach[:, 0] < .14) & (reach[:, 1] < reach[:, 0] * .30) & (twig[:, 2] > want['clear']))

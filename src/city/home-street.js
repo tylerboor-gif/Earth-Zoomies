@@ -96,7 +96,7 @@ export function furnishHomes(mesh, yards, order, { groundAt, plot, own, clear, c
         counts.small++
       }
     }
-    if (american && seed * 173.9 % 1 < .30) {
+    if (american && seed * 173.9 % 1 < .12) {
       const spot = [start[0] + normal[0] * .04 + side[0] * (wide / 2 + .45), start[1] + normal[1] * .04 + side[1] * (wide / 2 + .45)]
       put(PROP.flag, spot, normal, groundAt(...spot))
       counts.small++
@@ -137,13 +137,22 @@ export function furnishHomes(mesh, yards, order, { groundAt, plot, own, clear, c
     if (!near.has(key)) near.set(key, [])
     near.get(key).push(home)
   }
+  // A street without a home on it, or one in the middle of a downtown, gets nothing of all this.
+  const homely = edge => {
+    if (mesh.downtown || edge.city || edge.line.bridge) return false
+    for (let s = 0; s <= edge.length; s += CELL) {
+      const { p } = edge.at(s)
+      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) if (near.has(`${Math.floor(p[0] / CELL) + i}/${Math.floor(p[1] / CELL) + j}`)) return true
+    }
+    return false
+  }
+  const streets = order.filter(edge => edge.cls !== 'service' && homely(edge))
   // Where the kerbs could take more cars than there may be, every street gives up the same share.
-  const alone = edge => !edge.city && edge.cls !== 'service' && edge.half >= 2.9 && edge.length >= 40
-  const free = order.reduce((sum, edge) => sum + (alone(edge) ? Math.max(0, edge.clear - 18) / 3.3 : 0), 0)
+  const alone = edge => edge.half >= 2.9 && edge.length >= 40
+  const free = streets.reduce((sum, edge) => sum + (alone(edge) ? Math.max(0, edge.clear - 18) / 3.3 : 0), 0)
   const kerbside = Math.min(.34, (MOST.cars - counts.cars) / Math.max(1, free))
   const wired = new Set()
-  for (const edge of order) {
-    if (edge.city || edge.cls === 'service') continue
+  for (const edge of streets) {
     // Cars at the kerb, a few on every block.
     if (alone(edge)) for (const sign of [1, -1]) for (let s = edge.start + 9; s < edge.stop - 9 && counts.cars < MOST.cars; s += 6.6) {
       const luck = chance(s + sign * 3, edge.points[0][0] + edge.points[0][1])
