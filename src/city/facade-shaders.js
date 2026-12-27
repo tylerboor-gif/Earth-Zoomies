@@ -282,8 +282,15 @@ vec3 cityFront(vec3 base, vec2 uv, float seed, int family, float g, int flags, v
   // The face of the wall, and how it leans at joints and mouldings: along the wall, and up.
   vec2 lean = vec2(0.0), upX = dFdx(uv), upY = dFdy(uv);
   float bare = role == 2 || crown ? 1.0 : 1.0 - smoothstep(.93, 1.0, inside);
-  if (bare > 0.0 && skin != 3) {
-    vec2 at = uv + seed * vec2(37.0, 0.0);
+  // Deep openings show the side of the wall, which is made of the same stuff.
+  float turned = open && hole.x < 500.0 && inside > .5 && fine < .06 ? (sign(sight.x) * hole.x - p.x) / (sight.x + 1e-5) : 99.0;
+  bool cheeky = turned < deep && abs(p.y + sight.y * turned) < hole.y;
+  if ((bare > 0.0 || cheeky) && skin != 3) {
+    vec2 at = (cheeky ? vec2(uv.x + turned, uv.y) : uv) + seed * vec2(37.0, 0.0);
+    if (cheeky) {
+      upX.x = upX.y;
+      upY.x = upY.y;
+    }
     int layer = skin == 0 ? SCAN_BRICK : skin == 1 ? SCAN_LIMESTONE : skin == 4 ? SCAN_SLATE : family == 8 || family == 10 ? SCAN_STUCCO : SCAN_CAST;
     if (skin == 1) {
       // Every block shows another part of the stone.
@@ -295,7 +302,7 @@ vec3 cityFront(vec3 base, vec2 uv, float seed, int family, float g, int flags, v
     if (skin == 0) s_scan.tint = mix(vec3(dot(s_scan.tint, vec3(.3, .59, .11))), s_scan.tint, clamp((base.r - base.b) * 2.6 - .1, 0.0, .9));
     // City stone was sawn or rubbed smooth, and only the ground floor was left rougher.
     if (skin == 1) {
-      float rough = ground ? .75 : .5;
+      float rough = ground ? .55 : .45;
       s_scan.tint = mix(vec3(1.0), s_scan.tint, rough);
       s_scan.slope *= rough;
       s_scan.clear *= rough;
@@ -537,7 +544,7 @@ vec3 cityFront(vec3 base, vec2 uv, float seed, int family, float g, int flags, v
     if (family == 4 && panel > .01) seen = mix(seen, backLit * .4 + seenIn * tint * strength * .85, panel);
 
     vec3 sideNormal = side ? -sign(sight.x) * along : vec3(0.0, 0.0, -sign(sight.y));
-    vec3 cheek = pow(max(skin == 3 ? frame : wall, 0.0), vec3(2.2)) * .82;
+    vec3 cheek = pow(max(skin == 3 ? frame : wall, 0.0), vec3(2.2)) * .82 * (cheeky ? s_scan.tint : vec3(1.0));
     vec3 sideLit = cheek * (SUN_COLOUR * max(dot(sideNormal, u_sun), 0.0) * sideSun * step(0.0, facing) + skyLight(sideNormal, .62) * mix(1.0, .6, t / max(deep, .01)));
     seen = mix(seen, sideLit, reveal);
 
