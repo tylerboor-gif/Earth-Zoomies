@@ -9,6 +9,8 @@ const WIDTHS = { motorway: 17, trunk: 14, primary: 11, secondary: 9, tertiary: 8
 const CARRIAGE = 37, PAVEMENT = 38, JUNCTION = 39
 const SHINY = 6
 const PAINT = 0, GLASS = 1, WHEEL = 2, METAL = 3
+// How the shader tells the upright side of a kerb from other plain walls.
+const KERB_FACE = 4
 const ROAD_LIFT = .12, KERB = .13, SERVICE_LIFT = .09
 const PIECE = 16
 const BUILDING = 1, ROAD = 2, CROSSING = 4, TAKEN = 8
@@ -92,16 +94,18 @@ class Plot {
 }
 
 /** Roads as edges between junctions. Lines are cut wherever another road starts, ends or crosses. */
-export function network(layer, extent, toMetres) {
+/** carried: whether the ground here is a street or bridge with a height of its own, so that nothing on it needs raising. */
+export function network(layer, extent, toMetres, carried) {
   const lines = []
   for (let i = 0; i < (layer?.length ?? 0); i++) {
     const feature = layer.feature(i), tags = feature.properties, width = WIDTHS[tags.class]
     if (feature.type !== 2 || !width || tags.brunnel === 'tunnel' || tags.indoor || tags.layer < 0) continue
     if (['dirt', 'gravel', 'ground', 'unpaved', 'grass'].includes(tags.surface)) continue
-    const raised = tags.brunnel === 'bridge'
+    const bridge = tags.brunnel === 'bridge'
     for (const loop of feature.loadGeometry()) {
       const points = loop.map(({ x, y }) => toMetres(x * extent / layer.extent, y * extent / layer.extent)).filter((p, k, all) => !k || Math.hypot(p[0] - all[k - 1][0], p[1] - all[k - 1][1]) > .3)
       if (tags.oneway === -1) points.reverse()
+      const raised = bridge && !(carried && points.filter(p => carried(...p)).length * 2 > points.length)
       if (points.length > 1) lines.push({ points, cls: tags.class, width, raised, oneway: Boolean(tags.oneway), layer: raised ? Number(tags.layer) || 1 : 0 })
     }
   }
@@ -281,8 +285,8 @@ function stops(edge, from, to, step = PIECE) {
  * place: { groundAt, toMetres, extent, wide, style, buildings, crowded }
  */
 export function layStreets(mesh, layer, place) {
-  const { groundAt, toMetres, extent, wide, buildings, crowded, style } = place
-  const web = network(layer, extent, toMetres)
+  const { groundAt, toMetres, extent, wide, buildings, crowded, style, carried, overWater } = place
+  const web = network(layer, extent, toMetres, carried)
   const plot = new Plot(wide)
   const settled = new Map()
   for (const { metres, kind, bottom, centre } of buildings) {
@@ -396,6 +400,7 @@ export function layStreets(mesh, layer, place) {
     const halt = [edge.from, edge.to].map((node, end) => edge.full[end] && edge.clear > 12 && (edge.signals[end] || edge.width < widest(node) || node.main.length > 3))
     edge.crossing = crossing
     const parkable = edge.city && !edge.raised && ['minor', 'tertiary', 'secondary', 'primary'].includes(edge.cls)
+      && !(overWater && overWater(...edge.at(edge.length / 2).p))
     const spare = half * 2 - (edge.oneway ? 3 : 5.4)
     edge.parking = [parkable && spare >= 4.4, parkable && spare >= 2.2].map(Boolean)
     if (style.left) edge.parking.reverse()
@@ -478,7 +483,7 @@ export function layStreets(mesh, layer, place) {
   // Pavements, as wide as the space in front of the buildings.
   mesh.sink = 0
   const kerbTone = style.region === 'america' ? [168, 165, 156] : [150, 148, 144]
-  const kerb = (a, b, normal) => mesh.upClose(() => mesh.wall(a, b, [a[2] - KERB - .05, b[2] - KERB - .05], [a[2], b[2]], a[2], 1, normal, kerbTone, 0, 3))
+  const kerb = (a, b, normal) => mesh.upClose(() => mesh.wall(a, b, [a[2] - KERB - .05, b[2] - KERB - .05], [a[2], b[2]], a[2], 1, normal, kerbTone, 0, KERB_FACE))
   const slab = (p, u, v, size) => {
     const z = groundAt(...p) + ROAD_LIFT + KERB
     return mesh.vertex([p[0], p[1], z], u, v, size, 0, paveTone, up, PAVEMENT)

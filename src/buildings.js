@@ -2,6 +2,7 @@ import { Cartesian3, Credit, Math as CesiumMath } from 'cesium'
 import { largestBlock } from './city/blocks.js'
 import { GRID_SIZE, ZOOM, contains, fromTilePosition, gridIndex } from './city/tile.js'
 import { HOME_MATERIALS, StreetLayer } from './city/layer.js'
+import { frontIn, frontUrl } from './riverfront/front.js'
 
 const TILEJSON_URL = 'https://tiles.openfreemap.org/planet'
 const TILES = 2 ** ZOOM
@@ -253,7 +254,8 @@ export class CityBuildings {
           if (changed) return this.placeTile(tile, data, loaded)
         }).catch(() => {})
       }
-    } catch {
+    } catch (error) {
+      if (!tile.controller?.signal.aborted) console.warn(`The streets of tile ${tile.key} could not be built.`, error)
       if (this.tiles.get(tile.key) === tile) tile.retryAfter = performance.now() + 25000
     } finally {
       clearTimeout(terrainTimer)
@@ -268,7 +270,9 @@ export class CityBuildings {
     tile.source = { streets, sample }
     const grid = new Float32Array(HEIGHT_GRID * HEIGHT_GRID)
     for (let j = 0; j < HEIGHT_GRID; j++) for (let i = 0; i < HEIGHT_GRID; i++) grid[j * HEIGHT_GRID + i] = sample((i - .5) / HEIGHT_CELLS, (j - .5) / HEIGHT_CELLS)
-    const built = await this.compose({ x: tile.x, y: tile.y, streets, grid, gridSize: HEIGHT_GRID, maximum: this.config.features, ground: this.groundWanted, refinements: { ...tile.refinements, yards: this.yards[tile.key] }, known: again ? tile.suburbBuildings.length : undefined, surveyed: again && tile.surveyed })
+    const corner = (u, v) => fromTilePosition({ x: tile.x, y: tile.y, extent: 1 }, u, v), first = corner(0, 0), last = corner(1, 1)
+    const front = frontUrl(frontIn({ west: first.lon, north: first.lat, east: last.lon, south: last.lat }))
+    const built = await this.compose({ x: tile.x, y: tile.y, front, streets, grid, gridSize: HEIGHT_GRID, maximum: this.config.features, ground: this.groundWanted, refinements: { ...tile.refinements, yards: this.yards[tile.key] }, known: again ? tile.suburbBuildings.length : undefined, surveyed: again && tile.surveyed })
     if (this.tiles.get(tile.key) !== tile || tile.controller.signal.aborted) return
     this.layer.renew(tile)
     if (built.changes) {

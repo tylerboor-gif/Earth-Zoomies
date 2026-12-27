@@ -3,6 +3,7 @@ import { PbfReader } from 'pbf'
 import { ZOOM, composeTile, onlyChanges } from './tile.js'
 import { listsHomes } from './new-homes.js'
 import { surveyTile } from './overture.js'
+import { loadFront } from '../riverfront/front.js'
 
 // Homes without an outline are few. The others don't wait long for them.
 const ADDRESS_PATIENCE = 2500
@@ -23,7 +24,7 @@ self.onmessage = async ({ data: { id, job } }) => {
     // A house should not turn into the plainer one of the street map because a server took too long.
     if (job.surveyed && !buildings) throw new Error('The buildings did not arrive.')
     const addresses = await Promise.race([doors, new Promise(resolve => setTimeout(resolve, ADDRESS_PATIENCE))])
-    const whole = composeTile({ ...job, buildings, places, addresses })
+    const whole = composeTile({ ...job, buildings, places, addresses, front: await loadFront(job.front) })
     whole.surveyed = Boolean(buildings?.byteLength)
     whole.incomplete = !buildings || !addresses
     const tile = onlyChanges(whole, job.known), { mesh } = tile

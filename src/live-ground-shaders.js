@@ -1,4 +1,5 @@
 import { sunShared } from './daylight.js'
+import { surfacesShared } from './surfaces/shader.js'
 import { airShared, groundVertex, shared, vertexShared, waterShared } from './real-place-shaders.js'
 
 // Any ground on Earth, seen from anywhere between the sky and the pavement. This covers most of
@@ -41,7 +42,7 @@ ${groundVertex}
   // How built-up and how grassy the neighbourhood is.
   vec4 cover = textureLod(u_coverMap, uv, 3.0);
   v_setting = vec2(1.0 - cover.a, cover.b);
-}`, `${shared}${airShared}${sunShared}${waterShared}
+}`, `${shared}${airShared}${sunShared}${surfacesShared}${waterShared}
 uniform sampler2D u_reliefMap;
 uniform sampler2D u_colourMap;
 uniform sampler2D u_airWide;
@@ -136,6 +137,8 @@ void main() {
 
   // Around the player the photograph has been read: what is paved, what grows, without cars, trees and roofs.
   float yard = 0.0, pool = 0.0;
+  vec2 east = dFdx(v_place.xy), north = dFdy(v_place.xy);
+  Scan skin = Scan(vec3(1.0), vec2(0.0), .5, .85, 0.0);
   vec3 yardLand = vec3(0.0);
   if (u_yardReady > 0.0 && u_edge < 1.5) {
     vec2 at = v_place.xy * u_yardFit.zw + u_yardFit.xy, inner = min(at, 1.0 - at);
@@ -143,9 +146,13 @@ void main() {
     if (yard > 0.0) {
       vec4 soft = texture(u_yardSoft, at), hard = texture(u_yardHard, at);
       float field = texture(u_yardPaved, at).r;
-      float touch = 1.0 - smoothstep(45.0, 170.0, range), feet = 1.0 - smoothstep(6.0, 34.0, range);
-      // The turf creeps over the edge a little.
-      if (touch > 0.0) field += (texture(u_grainMap, v_place.xy / 1.9).g - .5) * .07 * touch;
+      float touch = 1.0 - smoothstep(45.0, 170.0, range);
+      float lush = (1.0 - soft.a) * smoothstep(-.03, .03, soft.g - soft.r * .97);
+      vec3 clumps = texture(u_grainMap, v_place.xy / 4.7).rgb;
+      Scan turf = skin;
+      if (field < .62) turf = scanned(lush + (clumps.b - .5) * .9 > .42 ? SCAN_LAWN : SCAN_STRAW, v_place.xy, east, north);
+      // Blades hang over the edge of the paving.
+      field += ((turf.height - .5) * .16 + (clumps.g - .5) * .10) * touch;
       float edge = clamp(fwidth(field) * .75, .035, .5), paved = smoothstep(.5 - edge, .5 + edge, field);
       float wet = hard.a, coping = smoothstep(.54, .62, wet);
       pool = smoothstep(.74, .77, wet);
@@ -160,31 +167,30 @@ void main() {
       paved = max(paved, coping);
       if (touch > 0.0) {
         // The picture keeps its colours. Only what is too fine for it is added, light and dark in equal parts.
-        float lush = (1.0 - soft.a) * smoothstep(-.03, .03, growing.g - growing.r * .95);
-        vec3 turf = texture(u_grassMap, v_place.xy / 2.3).rgb * .55 + texture(u_grassMap, v_place.yx / 5.3 + .37).rgb * .45;
-        vec3 grit = texture(u_sandMap, v_place.xy / 1.7).rgb;
-        // Both are 1 on average, so that they never change how bright the picture is.
-        float blades = clamp(1.0 + (dot(pow(turf, vec3(2.2)), vec3(3.106)) - 1.0) * 1.5, .45, 1.8);
-        float grains = clamp(1.0 + (dot(pow(grit, vec3(2.2)), vec3(3.922)) - 1.0) * 1.5, .45, 1.7);
-        vec3 clumps = texture(u_grainMap, v_place.xy / 4.7).rgb;
-        // Seen from above, a small picture of turf laid side by side shows as a grid.
-        float leaves = 1.0 - smoothstep(14.0, 60.0, range);
-        growing *= mix(1.0, mix(mix(1.0, grains, leaves) * (.82 + clumps.r * .36), mix(1.0, blades, leaves) * (.86 + clumps.b * .28), lush), touch);
+        growing *= mix(1.0, .84 + clumps.b * .32, touch);
+        // A photograph from the sky is exposed for roofs and concrete, and lawns come out nearly black in it.
+        float dull = dot(growing, vec3(.3, .59, .11));
+        growing *= 1.0 + touch * .55 * (1.0 - smoothstep(.10, .34, dull));
         // The air between the camera and the ground washed the picture out. Close by there is none.
         growing *= mix(vec3(1.0), mix(vec3(.91, .84, .72), vec3(.82, .85, .66), lush), touch);
         laid *= mix(vec3(1.0), vec3(.84, .81, .76), touch);
         // Pale concrete burns out to white in a photograph. Underfoot it is a light grey.
-        laid /= 1.0 + max(0.0, dot(laid, vec3(.3, .59, .11)) - .26) * 1.5 * touch;
+        laid /= 1.0 + max(0.0, dot(laid, vec3(.3, .59, .11)) - .16) * 2.6 * touch;
         // No field is as yellow as a photograph of ripe grass.
         float rich = 1.0 - min(growing.r, min(growing.g, growing.b)) / max(growing.r, max(growing.g, max(growing.b, .001)));
         growing = mix(growing, vec3(dot(growing, vec3(.3, .59, .11))), smoothstep(.72, 1.0, rich) * .45 * touch);
         // Clover, moss and straw between the blades.
         growing *= mix(vec3(1.0), mix(vec3(1.10, 1.0, .86), vec3(.92, 1.03, .96), smoothstep(.35, .65, clumps.g)), touch * .8);
-        vec3 chips = texture(u_grainMap, v_place.xy / .83).rgb;
-        laid *= 1.0 + (mix((chips.g - .5) * .42 + (grains - 1.0) * .30, (chips.r - .5) * .16 + (clumps.b - .5) * .14, concrete)) * mix(.45, 1.0, feet) * touch;
+        laid *= 1.0 + (clumps.b - .5) * .16 * touch;
         // Earth and dust gather where the paving ends.
         float rim = smoothstep(.5, .56, field) * (1.0 - smoothstep(.60, .95, field)) * (1.0 - coping);
         laid *= 1.0 - rim * .14 * touch;
+      }
+      skin = turf;
+      if (paved > 0.0) {
+        Scan hardScan = scanned(concrete > .5 ? SCAN_CONCRETE : SCAN_ASPHALT, v_place.xy, east, north);
+        skin = Scan(mix(turf.tint, hardScan.tint, paved), mix(turf.slope, hardScan.slope, paved), mix(turf.height, hardScan.height, paved),
+          mix(turf.rough, hardScan.rough, paved), mix(turf.clear, hardScan.clear, paved));
       }
       yardLand = mix(growing, laid, paved) * mix(vec3(1.0), v_season, mix(.9, .35, smoothstep(.05, .35, min(inner.x, inner.y))));
       // Lit by the sun on level ground this is as bright as the photograph from the sky, so nothing jumps on the way down.
@@ -270,10 +276,14 @@ void main() {
   if (rock > .01) land = mix(land, cliff(picture, n, steep, closeUp), rock);
 
   // Close by the shadow map shades each tree. Beyond it the baked light does.
-  float direct = max(dot(n, u_sun), 0.0) * mix(light.r, light.b, sunMapped(range)) * sunReach(v_place, n);
+  float sunny = mix(light.r, light.b, sunMapped(range)) * sunReach(v_place, n), direct = max(dot(n, u_sun), 0.0) * sunny;
   // Sunny grass and walls all around light up the shade of a tree as well.
   float open = mix(light.g, 1.0, .5 * near) * mix(.72, 1.18, relief.b);
   vec3 lit = land * (SUN_COLOUR * direct + skyLight(n, open));
+  if (skin.clear * yard > 0.0) {
+    vec3 flat_ = n, tilted = scanTilt(n, vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), skin, 1.0);
+    lit = mix(lit, scanLight(land * skin.tint, tilted, flat_, skin, toEye / range, sunny, open), yard);
+  }
   if (pool > 0.0) lit = mix(lit, poolWater(toEye, range, vec3(light.r * sunReach(v_place, vec3(0.0, 0.0, 1.0)), light.gb)), pool);
   if (water > 0.0) lit = mix(lit, waterAt(u_grainMap, v_place, toEye, range, picture, cover.r, light), water);
   // The photograph brings its own daylight and shadows.

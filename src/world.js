@@ -39,6 +39,8 @@ import { Daylight } from './daylight.js'
 import { takeTurns } from './shadow-turns.js'
 import { Picture } from './picture.js'
 import { levelTile } from './level-ground.js'
+import { frontNear, frontIn, frontUrl, loadFront } from './riverfront/front.js'
+import { RiverfrontScene } from './riverfront/scene.js'
 import { FINEST, PLAINEST, PictureLadder } from './picture-ladder.js'
 import { BabylonRealm } from './wonders/babylon-realm.js'
 import { BABYLON, RETURN_GATE, babylonApproach, babylonLocal, babylonPosition, crossGate, gardenFloor, gardenWater, resolveGarden, traceGarden } from './wonders/babylon-layout.js'
@@ -241,7 +243,9 @@ class TerrariumTiles {
     const addresses = this.addresses(x, y, MAX_SOURCE_LEVEL)
     const tiles = await Promise.all(addresses.map(address => this.load(address, true)))
     const byKey = new Map(addresses.map((address, index) => [address.key, tiles[index]]))
-    return this.height(x, y, MAX_SOURCE_LEVEL, key => byKey.get(key))
+    const height = this.height(x, y, MAX_SOURCE_LEVEL, key => byKey.get(key))
+    const front = height !== undefined && await loadFront(frontUrl(frontNear(lat, lon)))
+    return front ? front.floor(lat, lon, height) : height
   }
 
   cachedPoint(longitude, latitude) {
@@ -249,7 +253,9 @@ class TerrariumTiles {
     const surveyed = this.places.ground(CesiumMath.toDegrees(latitude), CesiumMath.toDegrees(longitude))
     if (surveyed !== undefined) return surveyed
     const [x, y] = mercatorPixel(longitude, latitude, MAX_SOURCE_LEVEL)
-    return this.height(x, y, MAX_SOURCE_LEVEL, key => this.cache.get(key)?.pixels)
+    const height = this.height(x, y, MAX_SOURCE_LEVEL, key => this.cache.get(key)?.pixels)
+    if (!this.front || height === undefined) return height
+    return this.front.floor(CesiumMath.toDegrees(latitude), CesiumMath.toDegrees(longitude), height)
   }
 
   isSea(lat, lon) {
@@ -293,7 +299,13 @@ class TerrariumTiles {
       const height = north * (1 - fy) + (pixel(ix, iy + 1) * (1 - fx) + pixel(ix + 1, iy + 1) * fx) * fy
       return Number.isNaN(height) ? undefined : height
     }
-    const sample = (u, v) => (this.places.current ? surveyed(u, v) : undefined) ?? mapped(u, v)
+    const world = 2 ** zoom, latAt = v => CesiumMath.toDegrees(Math.atan(Math.sinh(Math.PI * (1 - 2 * (tileY + v) / world)))), lonAt = u => (tileX + u) / world * 360 - 180
+    const front = await loadFront(frontUrl(frontIn({ west: lonAt(0), east: lonAt(1), south: latAt(1), north: latAt(0) })))
+    const built = front ? (u, v) => {
+      const height = mapped(u, v)
+      return height === undefined ? height : front.built(latAt(v), lonAt(u), height)
+    } : mapped
+    const sample = (u, v) => (this.places.current ? surveyed(u, v) : undefined) ?? built(u, v)
     const fallback = sample(0.5, 0.5)
     // A city built at sea level would stay there, buried under any higher ground. Better to ask again later.
     if (fallback === undefined) throw new Error('The elevation of this tile did not arrive.')
@@ -439,6 +451,7 @@ export class EarthWorld {
     this.terrain = this.terrainTiles.provider(() => this.scene.requestRender())
     this.buildings = new CityBuildings(this.scene, (x, y, level) => this.terrainTiles.samplerForTile(x, y, level), this.addressAerial, this.daylight, this.turns)
     this.places.streets = this.buildings.layer
+    this.riverfront = new RiverfrontScene(this.scene, { photos: this.addressAerial, daylight: this.daylight, sun: this.buildings.layer.sun, onFront: front => { this.terrainTiles.front = front } })
     this.addressAerial.yards.onHomes = homes => this.buildings.setYards(homes)
     this.laser = new LaserSurvey({ turns: this.turns, onSurveys: (tile, surveys) => this.buildings.refine(tile, { surveys }), onGrid: grid => this.places.measure(grid) })
     this.photographs = new PhotoDistricts(this.scene, regions => this.buildings.setPhotoCoverage(regions))
@@ -657,6 +670,7 @@ export class EarthWorld {
   async prepareDrop(lat, lon) {
     this.terrainTiles.prioritize(lat, lon, 0)
     this.buildings.update(lat, lon, 0)
+    this.riverfront.prepare(lat, lon)
     if (!this.google.active) {
       void this.places.prepare(lat, lon)
       this.photographs.prepare(lat, lon)
@@ -710,7 +724,8 @@ export class EarthWorld {
       const { x, z } = babylonLocal({ lat, lon, altitude: BABYLON.base })
       return BABYLON.base + gardenFloor(x, z, from === undefined ? undefined : from - BABYLON.base)
     }
-    return this.buildings.getRoof(lat, lon, from)
+    const roof = this.buildings.getRoof(lat, lon, from), deck = this.riverfront.deck(lat, lon, from)
+    return deck === undefined ? roof : Math.max(roof ?? -Infinity, deck)
   }
 
   /** Height of the water's surface at a point, or undefined over land, decks and quays. */
@@ -749,7 +764,7 @@ export class EarthWorld {
     }
     const ground = this.getGround(lat, lon)
     if (!Number.isFinite(ground)) return undefined
-    const mapped = this.buildings.isWater(lat, lon)
+    const mapped = this.riverfront.isWater(lat, lon) ?? this.buildings.isWater(lat, lon)
     // Away from the street map, only the open sea is certain: its floor is stored at zero.
     if (!(mapped ?? this.terrainTiles.isSea(lat, lon))) return undefined
     return this.getBuildingRoof(lat, lon, from) > ground + .5 ? undefined : ground
@@ -765,7 +780,8 @@ export class EarthWorld {
       if (this.realmId === 'artemis') return traceArtemis(from, to)
       return traceGarden(from, to)
     }
-    return this.buildings.trace(from, to)
+    const wall = this.buildings.trace(from, to), bank = this.riverfront.trace(from, to)
+    return bank && !(wall?.fraction <= bank.fraction) ? bank : wall
   }
 
   resolveBuildingInterior(position) {
@@ -1503,6 +1519,7 @@ export class EarthWorld {
     // The hidden globe under a prepared place is coarser, so it must not push the camera up.
     this.scene.screenSpaceCameraController.enableCollisionDetection = !this.places.standsOn(lat, lon)
     this.buildings.update(lat, lon, height)
+    this.riverfront.update(lat, lon, height, !this.google.active)
     if (this.quality !== 'low' && !this.google.active) this.laser.update(lat, lon, height, altitude - height, this.buildings.getReadyTiles())
     this.turns.clear = this.buildings.settled && this.places.settled
     this.turns.next()
@@ -1866,6 +1883,7 @@ export class EarthWorld {
     this.picture.destroy()
     this.daylight.destroy()
     this.buildings.dispose()
+    this.riverfront.dispose()
     this.terrainDetail.destroy()
     this.viewer.destroy()
   }
