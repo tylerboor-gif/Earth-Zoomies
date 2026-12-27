@@ -67,14 +67,14 @@ const light = `
 // Leaves catch the sun on their side of the crown, pass some on to the other, and glow against the light.
 vec3 leafLight(vec3 colour, vec3 n, float open, float sun, vec3 place, float clear, vec3 toEye) {
   // Trees throw their shadow as a flat picture, so a crown asks for its shade from just outside itself.
-  float facing = dot(n, u_sun), reach = sun * mix(.30, 1.0, leafReach(place + u_sun * clear));
+  float facing = dot(n, u_sun), reach = sun * mix(.40, 1.0, leafReach(place + u_sun * clear));
   float deep = mix(.42, 1.0, smoothstep(.08, .55, open));
   float direct = max(facing * .74 + .26, 0.0) * deep * reach;
   vec3 eye = normalize(toEye);
   float back = max(-dot(eye, u_sun), 0.0), glow = back * back * back * (.35 + .65 * open) * reach;
   // Leaves let through about as much light as they send back, so the side away from the sun is never black.
   float through = max(-facing, 0.0) * .30 * deep * reach + glow * .55;
-  vec3 lit = colour * (SUN_COLOUR * direct + skyLight(n, .92 + .62 * open));
+  vec3 lit = colour * (SUN_COLOUR * direct + skyLight(n, 1.06 + .50 * open));
   // Their waxy side gives back a little white light, or a crown looks cut from felt.
   float wax = max(dot(n, normalize(eye + u_sun)), 0.0);
   wax *= wax;
@@ -91,6 +91,8 @@ in vec4 slant;
 in vec2 look;
 in vec4 tree;
 in float stand;
+in vec3 up;
+in vec3 side;
 uniform float u_whole;
 uniform float u_reach[${KINDS}];
 out vec3 v_place;
@@ -98,6 +100,12 @@ out vec4 v_slant;
 out vec2 v_look;
 out vec4 v_tint;
 flat out vec3 v_bark;
+
+// Turns one way of a spray across the line of sight. What lies along that line would be seen from its thin side.
+vec3 across(vec3 way, vec3 eye) {
+  vec3 turned = way - eye * dot(way, eye) * .8;
+  return turned * sqrt(dot(way, way) / max(dot(turned, turned), 1e-12));
+}
 
 void main() {
   Tree t = readTree(tree);
@@ -117,11 +125,16 @@ void main() {
     offset += vec3(sin(phase), cos(phase * .83), sin(phase * 1.27) * .7) * corner.w * min(.035, t.size * .004);
   }
   v_place = vec3(t.p, t.ground - .05) + offset;
+  if (dot(up, up) > 0.0) {
+    vec3 a = spin(vec3(up.xy * t.wide, up.z), t.turn) * t.size * .5, b = spin(vec3(side.xy * t.wide, side.z), t.turn) * t.size * .5;
+    vec3 middle = v_place - a - b, eye = normalize(u_camera - middle);
+    v_place = middle + across(a, eye) + across(b, eye);
+  }
   v_slant = vec4(normalize(spin(vec3(slant.xy / t.wide, slant.z), t.turn)), slant.w);
   v_look = bark ? vec2(look.x, look.y * 16.0) : look;
   v_bark = vec3(bark ? 1.0 : 0.0, t.size * u_reach[t.kind] * .62, t.kind == ${KIND.palm} ? 0.0 : 1.0);
   // Real gaps between sprays make a model darker than its picture, most of all between needles.
-  float match = t.kind >= ${KIND.pine} && t.kind <= ${KIND.cypress} ? 1.28 : 1.09;
+  float match = t.kind >= ${KIND.pine} && t.kind <= ${KIND.cypress} ? 1.24 : 1.17;
   v_tint = vec4(bark ? vec3(.86 + .28 * fract(t.seed * 31.7)) : tintOf(t) * match, t.sun);
   gl_Position = onScreen(v_place);
 }`, `${shared}${sunShared}${light}
@@ -139,14 +152,14 @@ void main() {
   float range = length(toEye);
   vec4 leaf;
   if (v_bark.x < .5) {
-    float texels = max(length(dx), length(dy)) * float(textureSize(u_sprayMap, 0).x), level = clamp(log2(max(texels, 1.0)), 0.0, 5.0);
+    // A little sharper than usual, or leaves on a slanted spray run together.
+    float texels = sqrt(length(dx) * length(dy)) * float(textureSize(u_sprayMap, 0).x), level = clamp(log2(max(texels, 1.0)) - .6, 0.0, 5.0);
     leaf = textureLod(u_sprayMap, v_look, level);
     // Seen along its edge a spray is a smear of long streaks, so it thins out as it turns away.
     float turned = 2.0 * abs(dx.x * dy.y - dx.y * dy.x) / max(dot(dx, dx) + dot(dy, dy), 1e-16);
-    leaf.a *= mix(1.0, smoothstep(.16, .52, turned), v_bark.z);
-    // Smaller copies average thin leaves away, so they count for more there. A spray in the
-    // player's face loses its leaves from the rims inwards.
-    if (leaf.a * (1.0 + level * .20) < mix(1.6, .46, smoothstep(.5, 1.7, range))) discard;
+    leaf.a *= mix(1.0, smoothstep(.42, .80, turned), v_bark.z);
+    // A spray in the player's face loses its leaves from the rims inwards.
+    if (leaf.a < mix(1.6, .47 + level * .02, smoothstep(.5, 1.7, range))) discard;
   }
 #ifdef COVER
   // How near it is, in the plain colour of shade. The light comes afterwards, and then what lies behind

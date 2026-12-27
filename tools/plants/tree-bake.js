@@ -4,7 +4,7 @@ import * as THREE from 'three'
 import { SPECIES } from '../../src/plants/species.js'
 import { growTree, meshTree, packMesh } from './tree-shapes.js'
 
-const CELL = 512, DRAWN = 1024, FRAME = 128, FRAMES = 6, OVER = 4
+const CELL = 768, DRAWN = 1536, FRAME = 128, FRAMES = 6, OVER = 4
 const TAU = Math.PI * 2
 let seed = 1
 const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
@@ -76,34 +76,45 @@ function shade(leaf, light, tint = [1, 1, 1]) {
   return tinted.get(id)
 }
 
-/** Leaves along twigs that branch from one stalk at the bottom of the cell. */
-function spray(ctx, { leaves, twigs = 7, along = 13, size = .15, squash = [.45, 1], angle = [.5, 1.2], reach = .5, tint, twig = '#5b4a34', thick = .010, light = [.62, 1.12], top = .93 }) {
-  const K = DRAWN, foot = [.5, .985]
-  const lines = []
-  for (let i = 0; i < twigs; i++) {
-    const t = (i + .5) / twigs, side = i % 2 ? 1 : -1
-    const from = [.5 + Math.sin(t * 3) * .02, foot[1] - t * top * .62]
-    const a = side * range(angle[0], angle[1]) * (1 - t * .55), long = reach * (1 - Math.abs(t - .38) * .75) * range(.85, 1.1)
-    lines.push({ from, to: [from[0] + Math.sin(a) * long, from[1] - Math.cos(a) * long] })
+/**
+ * A bough: a stalk from the bottom of the cell, branches from the stalk, twigs from the branches and leaves
+ * along the twigs. A cell is two to four metres of tree, so `size`, the length of a leaf in cells, is small.
+ */
+function spray(ctx, { leaves, branches = 10, twigs = 7, along = 6, size = .05, squash = [.45, 1], angle = [.5, 1.2], reach = .46, side: reachOut = .15, tint, twig = '#5b4a34', thick = .008, light = [.62, 1.12], top = .93 }) {
+  const K = DRAWN, foot = [.5, .985], lines = [], placed = []
+  const line = (from, turn, long, wide, depth) => { const made = { from, turn, long, wide, depth, to: [from[0] + Math.sin(turn) * long, from[1] - Math.cos(turn) * long] }; lines.push(made); return made }
+  const at = ({ from, to }, t) => [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t]
+  const main = [line(foot, 0, top - .015, 1.3, .5)]
+  for (let i = 0; i < branches; i++) {
+    const t = (i + .5) / branches, side = i % 2 ? 1 : -1
+    main.push(line([.5 + Math.sin(t * 3) * .01, foot[1] - t * top * .66], side * range(...angle) * (1 - t * .55), reach * (1 - Math.abs(t - .38) * .75) * range(.85, 1.1), .75, .5))
   }
-  lines.push({ from: foot, to: [.5, 1 - top] })
-  ctx.lineCap = 'round'
-  const placed = []
-  for (const { from, to } of lines) {
-    ctx.strokeStyle = twig
-    ctx.lineWidth = K * thick * (from === foot ? 1.3 : .75)
-    ctx.beginPath(); ctx.moveTo(from[0] * K, from[1] * K); ctx.lineTo(to[0] * K, to[1] * K); ctx.stroke()
-    const way = Math.atan2(to[0] - from[0], from[1] - to[1])
-    for (let j = 0; j <= along; j++) {
-      const t = (from === foot ? .3 : .14) + (from === foot ? .7 : .86) * j / along
-      placed.push({ x: from[0] + (to[0] - from[0]) * t, y: from[1] + (to[1] - from[1]) * t,
-        turn: way + (j === along ? 0 : (j % 2 ? 1 : -1) * range(.35, 1.25)), depth: random() })
+  for (const branch of main) {
+    const stalk = branch === main[0], count = stalk ? twigs + 2 : twigs
+    for (let j = 0; j <= count; j++) {
+      const last = j === count, t = last ? .93 : (stalk ? .34 : .16) + (stalk ? .62 : .78) * j / count
+      line(at(branch, t), branch.turn + (last ? 0 : (j % 2 ? 1 : -1) * range(.45, 1.05)), reachOut * range(.7, 1.15) * (1 - t * .35), .34, random())
     }
   }
+  ctx.lineCap = 'round'
+  ctx.strokeStyle = twig
+  for (const made of lines) {
+    ctx.lineWidth = K * thick * made.wide
+    ctx.beginPath(); ctx.moveTo(made.from[0] * K, made.from[1] * K); ctx.lineTo(made.to[0] * K, made.to[1] * K); ctx.stroke()
+    if (made.wide > .5) continue
+    for (let j = 0; j <= along; j++) {
+      const [x, y] = at(made, .12 + .88 * j / along)
+      placed.push({ x, y, turn: made.turn + (j === along ? 0 : (j % 2 ? 1 : -1) * range(.35, 1.25)), depth: made.depth * .55 + random() * .45 })
+    }
+  }
+  // Leaves at the back are darker, so that those in front stand out from them.
   placed.sort((a, b) => a.depth - b.depth)
   for (const { x, y, turn, depth } of placed) {
-    const leaf = shade(leaves[Math.floor(random() * leaves.length)], light[0] + (light[1] - light[0]) * depth + range(-.08, .08), tint)
+    const leaf = shade(leaves[Math.floor(random() * leaves.length)], light[0] + (light[1] - light[0]) * depth + range(-.12, .12), tint)
     const s = size * range(.72, 1.15) * K, w = s * leaf.width / leaf.height * range(...squash), h = s * range(.7, 1)
+    // Whatever would cross the rim of the cell is left out, or it would show a straight cut.
+    const [tipX, tipY] = [x + Math.sin(turn) * h / K, y - Math.cos(turn) * h / K]
+    if (Math.min(tipX, 1 - tipX, tipY, 1 - tipY) < .012) continue
     ctx.save()
     ctx.translate(x * K, y * K)
     ctx.rotate(turn)
@@ -113,19 +124,50 @@ function spray(ctx, { leaves, twigs = 7, along = 13, size = .15, squash = [.45, 
   }
 }
 
-/** Whole scanned twigs laid along a stem, for needles and feathered leaves. */
-function boughs(ctx, { twigs, count, size, fan = 1.1, tint, light = [.7, 1.15], stem = '#4a3a28', spread = .30, base = .1, stretch = 1 }) {
-  const K = DRAWN
-  ctx.strokeStyle = stem; ctx.lineWidth = K * .011; ctx.lineCap = 'round'
-  ctx.beginPath(); ctx.moveTo(K / 2, K * .99); ctx.lineTo(K / 2, K * .2); ctx.stroke()
-  for (let i = 0; i < count; i++) {
-    const t = base + (1 - base) * i / (count - 1), side = i % 2 ? 1 : -1, last = i === count - 1
-    const turn = last ? 0 : side * fan * range(.8, 1.15) * (1 - t * .45), twig = shade(twigs[Math.floor(random() * twigs.length)], range(...light), tint)
-    const h = size * K * (last ? 1 : range(.8, 1.1) * (1 - Math.abs(t - .35) * .5)), w = h * twig.width / twig.height * stretch
-    const x = .5, y = .99 - t * (1 - size * .92) * .98
-    ctx.save(); ctx.translate(x * K, y * K); ctx.rotate(turn); ctx.drawImage(twig, -w / 2, -h, w, h); ctx.restore()
-    void spread
-  }
+// What a sunlit leaf of each kind sends back, red, green and blue in linear light. Scans were lit differently, so
+// each kind is multiplied until its leaves have this mean. Twigs, much redder than any leaf, sit in their shade.
+const LEAVES = {
+  oak: [.033, .047, .021],
+  maple: [.037, .054, .023],
+  linden: [.033, .050, .023],
+  locust: [.050, .066, .028],
+  birch: [.047, .061, .029],
+  pine: [.030, .040, .024],
+  spruce: [.023, .034, .026],
+  cypress: [.023, .032, .018],
+  palm: [.044, .062, .019],
+  acacia: [.043, .050, .025],
+  eucalyptus: [.038, .054, .032],
+  rainforest: [.023, .041, .017],
+  olive: [.043, .057, .036],
+  shrub: [.036, .052, .024],
+  sagebrush: [.090, .096, .062],
+  blossom: [.23, .10, .13],
+}
+const TWIG = .22
+function tone(canvas) {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  SPECIES.forEach(({ id }, index) => {
+    const x = index % 4 * CELL, y = (index >> 2) * CELL, picture = ctx.getImageData(x, y, CELL, CELL), { data } = picture, sum = [0, 0, 0]
+    // How much a pixel is leaf and not twig. Petals count as leaves too.
+    const leafAt = i => {
+      const r = Math.max(data[i], 1), g = data[i + 1], b = data[i + 2]
+      return Math.max(0, Math.min(1, id === 'blossom' ? (Math.max(r, g, b) / Math.max(1, Math.min(r, g, b)) - 1.35) / .15 : Math.max(g / r - .86, b / r - .78) / .08))
+    }
+    let count = 0
+    for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 127) {
+      const leaf = leafAt(i)
+      count += leaf
+      for (let c = 0; c < 3; c++) sum[c] += leaf * (data[i + c] / 255) ** 2.2
+    }
+    const gain = LEAVES[id].map((want, c) => want / (sum[c] / count))
+    for (let i = 0; i < data.length; i += 4) {
+      const leaf = leafAt(i)
+      for (let c = 0; c < 3; c++) data[i + c] = Math.min(255, data[i + c] * (leaf * (gain[c] - TWIG) + TWIG) ** (1 / 2.2))
+    }
+    ctx.putImageData(picture, x, y)
+  })
+  return canvas
 }
 
 async function drawSprays() {
@@ -151,14 +193,14 @@ async function drawSprays() {
     return ctx.canvas
   })
   const draw = {
-    oak: ctx => spray(ctx, { leaves: oaks, twigs: 11, along: 13, size: .118, squash: [.5, .9], reach: .46, tint: [.70, .84, .66] }),
-    maple: ctx => spray(ctx, { leaves: maples, twigs: 11, along: 12, size: .122, squash: [.65, 1.05], reach: .46, tint: [.72, .78, .62] }),
-    linden: ctx => spray(ctx, { leaves: hearts, twigs: 11, along: 13, size: .100, squash: [.6, 1], reach: .46, tint: [.58, .76, .62] }),
-    locust: ctx => boughs(ctx, { twigs: feathers, count: 16, size: .36, fan: 1.05, tint: [1.02, 1.12, .84], stretch: .85 }),
-    birch: ctx => spray(ctx, { leaves: birches, twigs: 11, along: 13, size: .085, squash: [.55, 1], reach: .50, tint: [.80, .86, .66], thick: .006 }),
-    pine: ctx => boughs(ctx, { twigs: pines, count: 21, size: .34, fan: 1.05, tint: [1.02, 1.22, .92], stretch: 1.12, light: [.8, 1.35] }),
-    spruce: ctx => boughs(ctx, { twigs: firs, count: 17, size: .36, fan: 1.0, tint: [1.05, 1.2, 1.08], light: [.8, 1.3], stretch: 1.1 }),
-    cypress: ctx => boughs(ctx, { twigs: firs, count: 24, size: .36, fan: .42, tint: [1.05, 1.22, .85], light: [.7, 1.3], stretch: 1.5 }),
+    oak: ctx => spray(ctx, { leaves: oaks, size: .058, squash: [.5, .9], tint: [.70, .84, .66] }),
+    maple: ctx => spray(ctx, { leaves: maples, size: .056, squash: [.65, 1.05], tint: [.72, .78, .62] }),
+    linden: ctx => spray(ctx, { leaves: hearts, size: .050, squash: [.6, 1], tint: [.58, .76, .62] }),
+    locust: ctx => spray(ctx, { leaves: feathers, size: .12, twigs: 5, along: 3, squash: [.7, .95], light: [.7, 1.15], tint: [1.02, 1.12, .84] }),
+    birch: ctx => spray(ctx, { leaves: birches, size: .043, along: 8, squash: [.55, 1], reach: .50, tint: [.80, .86, .66], thick: .005 }),
+    pine: ctx => spray(ctx, { leaves: pines, size: .12, branches: 9, twigs: 5, along: 2, squash: [.95, 1.2], light: [.8, 1.35], tint: [1.02, 1.22, .92] }),
+    spruce: ctx => spray(ctx, { leaves: firs, size: .12, along: 3, twigs: 6, branches: 13, squash: [.85, 1.1], angle: [.8, 1.15], light: [.8, 1.3], tint: [1.05, 1.2, 1.08] }),
+    cypress: ctx => spray(ctx, { leaves: firs, size: .125, along: 4, branches: 14, squash: [1.2, 1.5], angle: [.25, .55], reach: .36, side: .12, light: [.7, 1.3], tint: [1.05, 1.22, .85] }),
     palm: ctx => {
       const K = DRAWN
       for (let i = 0; i < 46; i++) for (const side of [-1, 1]) {
@@ -168,15 +210,15 @@ async function drawSprays() {
       }
       ctx.strokeStyle = '#8f8f4a'; ctx.lineWidth = K * .012; ctx.beginPath(); ctx.moveTo(K / 2, K); ctx.lineTo(K / 2, K * .04); ctx.stroke()
     },
-    acacia: ctx => boughs(ctx, { twigs: feathers, count: 19, size: .32, fan: 1.2, tint: [.86, .94, .74], stretch: .72 }),
-    eucalyptus: ctx => spray(ctx, { leaves: longs, twigs: 11, along: 12, size: .155, squash: [.45, .8], reach: .44, tint: [.86, .94, .74], thick: .006, twig: '#7a5b44' }),
-    rainforest: ctx => spray(ctx, { leaves: islands, twigs: 11, along: 12, size: .130, squash: [.6, 1], reach: .46, tint: [.72, .88, .72] }),
-    olive: ctx => spray(ctx, { leaves: greys, twigs: 12, along: 14, size: .095, squash: [.45, .8], reach: .48, tint: [.74, .82, .66], thick: .007 }),
-    shrub: ctx => spray(ctx, { leaves: birches, twigs: 11, along: 13, size: .092, squash: [.55, 1], reach: .48, tint: [.68, .84, .60] }),
-    sagebrush: ctx => spray(ctx, { leaves: greys, twigs: 10, along: 9, size: .11, squash: [.4, .7], angle: [.2, .7], reach: .56, tint: [1.02, 1.04, .92], thick: .009, twig: '#77695a' }),
+    acacia: ctx => spray(ctx, { leaves: feathers, size: .11, twigs: 6, along: 3, squash: [.6, .8], angle: [.7, 1.35], light: [.7, 1.15], tint: [.86, .94, .74] }),
+    eucalyptus: ctx => spray(ctx, { leaves: longs, size: .066, along: 7, squash: [.5, .85], reach: .44, tint: [.86, .94, .74], thick: .005, twig: '#7a5b44' }),
+    rainforest: ctx => spray(ctx, { leaves: islands, size: .058, squash: [.6, 1], tint: [.72, .88, .72] }),
+    olive: ctx => spray(ctx, { leaves: greys, size: .048, along: 8, squash: [.5, .85], reach: .48, tint: [.74, .82, .66], thick: .006 }),
+    shrub: ctx => spray(ctx, { leaves: birches, size: .058, squash: [.55, 1], reach: .48, tint: [.68, .84, .60] }),
+    sagebrush: ctx => spray(ctx, { leaves: greys, size: .068, squash: [.45, .75], angle: [.2, .7], reach: .52, tint: [1.02, 1.04, .92], thick: .007, twig: '#77695a' }),
     blossom: ctx => {
-      spray(ctx, { leaves: birches, twigs: 8, along: 7, size: .09, reach: .46, tint: [.72, .86, .66] })
-      spray(ctx, { leaves: petals, twigs: 11, along: 11, size: .072, squash: [.8, 1.1], reach: .48, light: [.75, 1.1], twig: 'rgba(0,0,0,0)' })
+      spray(ctx, { leaves: birches, size: .05, along: 3, tint: [.72, .86, .66] })
+      spray(ctx, { leaves: petals, along: 6, size: .036, squash: [.8, 1.1], light: [.75, 1.1], twig: 'rgba(0,0,0,0)' })
     },
   }
   const atlas = sheet(CELL * 4)
@@ -232,7 +274,8 @@ function photographer(sprays, bark) {
   const renderer = new THREE.WebGLRenderer({ antialias: false })
   const side = FRAME * OVER
   const target = new THREE.WebGLRenderTarget(side, side, { count: 2, type: THREE.UnsignedByteType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })
-  const texture = canvas => { const t = new THREE.CanvasTexture(canvas); t.flipY = false; t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; return t }
+  // Clear pixels are black, so smaller copies must count colour by its cover, or every leaf gets a dark rim.
+  const texture = canvas => { const t = new THREE.CanvasTexture(canvas); t.flipY = false; t.premultiplyAlpha = true; t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; return t }
   const material = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, side: THREE.DoubleSide,
     uniforms: { sprays: { value: texture(sprays) }, bark: { value: texture(bark) } },
     vertexShader: `uniform mat4 modelViewMatrix, projectionMatrix; in vec3 position, normal; in vec4 look; out vec4 v_look; out vec3 v_normal; out float v_far;
@@ -242,8 +285,10 @@ function photographer(sprays, bark) {
       void main() {
         vec4 found = v_look.w > .5 ? texture(bark, v_look.xy) : texture(sprays, v_look.xy);
         if (v_look.w < .5 && found.a < .42) discard;
+        found.rgb /= found.a;
         vec3 n = normalize(v_normal);
-        colour = vec4(found.rgb, 1.0);
+        // The pictures are lit as leaves are, which is too bright for bark.
+        colour = vec4(v_look.w > .5 ? found.rgb * .66 : found.rgb, 1.0);
         shape = vec4(n.xy * .5 + .5, v_look.z, clamp(1.0 + v_far * .5, 0.0, 1.0));
       }` })
   const scene = new THREE.Scene(), camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -4, 4)
@@ -295,7 +340,7 @@ const base64 = async blob => new Promise(done => { const r = new FileReader(); r
 const png = canvas => new Promise(done => canvas.toBlob(done, 'image/png')).then(base64)
 
 window.bake = async () => {
-  const sprays = await drawSprays(), bark = await drawBark()
+  const sprays = tone(await drawSprays()), bark = await drawBark()
   const files = { 'sprays.png': await png(sprays), 'bark.png': await png(bark) }
   const span = FRAME * FRAMES, wide = span * 4
   // Colour and cover, then shape, as raw bytes: a canvas would spoil colours with little cover.
@@ -304,7 +349,7 @@ window.bake = async () => {
   let offset = 0
   const store = array => { const start = offset; chunks.push(new Uint8Array(array.buffer, array.byteOffset, array.byteLength)); offset += array.byteLength; const pad = -offset & 3; if (pad) { chunks.push(new Uint8Array(pad)); offset += pad } return start }
   SPECIES.forEach(({ id }, k) => {
-    const tree = growTree(id), full = meshTree(tree, k)
+    const tree = growTree(id), full = meshTree(tree, k, { keep: .84 })
     const reach = Math.max(.52, ...full.points.map(({ at }) => Math.max(Math.hypot(at[0], at[1]), Math.abs(at[2] - .5)))) * 1.02
     const left = k % 4 * span, top = (k >> 2) * span
     shoot(full, reach, (x, y, found, cover) => {
@@ -314,7 +359,7 @@ window.bake = async () => {
       colour[at + 3] = cover * 255
       for (let c = 0; c < 4; c++) shape[at + c] = found[c + 4]
     })
-    const plain = meshTree(tree, k, { sides: [5, 3, 3], ranks: 1, keep: .46, grow: 1.42, parts: 2 })
+    const plain = meshTree(tree, k, { sides: [5, 3, 3], ranks: 1, keep: .38, grow: 1.46, parts: 2 })
     const saved = [full, plain].map(mesh => { const { vertices, indices } = packMesh(mesh); return { vertices: [store(vertices), vertices.byteLength], indices: [store(indices), indices.length] } })
     meshes.push({ id, reach, full: saved[0], plain: saved[1] })
   })
