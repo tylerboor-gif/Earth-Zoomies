@@ -11,8 +11,7 @@ export function plantedOn(front) {
   if (front.name !== 'chicago') return []
   const found = [], put = (x, y, tall) => { if (front.kind(x, y) === QUAY) found.push([x, y, tall]) }
   const row = (x0, x1, y, step) => { for (let x = x0 + step / 2; x < x1; x += step) put(x, y, 8 + 2.4 * chance(x)) }
-  // The broad steps, The Cove and The Jetty.
-  for (const [x, y] of [[-500, -124], [-487, -128], [-474, -124.5], [-461, -129], [-450, -125], [-466, -122.6], [-495, -130.5]]) put(x, y, 9 + 2 * chance(x))
+  // The Cove and The Jetty. The map already knows the trees on the broad steps.
   row(-360, -314, -126.8, 11)
   row(-770, -680, -127.6, 15)
   // The Boardwalk.

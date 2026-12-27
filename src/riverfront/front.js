@@ -37,6 +37,9 @@ export class Riverfront {
     }
   }
 
+  /** Buildings of the map that the plan draws itself. */
+  get replaced() { return REPLACED[this.name] ?? [] }
+
   /** Metres east and north of the origin of the plan. */
   local(lat, lon) {
     return [(lon - this.lon) * this.metres.east, (lat - this.lat) * this.metres.north]
@@ -60,7 +63,7 @@ export class Riverfront {
 
   /** The building of the map here that has a shape of its own in this plan. part: how high it is, when it is part of a larger building. */
   replaces(x, y, area, part = 0) {
-    const found = REPLACED[this.name]?.find(({ at, reach, tall = 0 }) => (part ? tall > 0 && part >= tall : !tall) && Math.hypot(at[0] - x, at[1] - y) < reach)
+    const found = this.replaced.find(({ at, reach, tall = 0 }) => (part ? tall > 0 && part >= tall : !tall) && Math.hypot(at[0] - x, at[1] - y) < reach)
     if (found || part || area > 160) return found
     // The map draws the bridge tenders' houses as well.
     return Object.values(this.bridges).some(({ a, b, wide }) => [a, b].some(end => Math.hypot(end[0] - x, end[1] - y) < wide / 2 + 13)) ? { solid: false } : undefined

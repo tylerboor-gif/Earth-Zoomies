@@ -308,8 +308,22 @@ function drawMaps(place, maps, detail) {
   return { cover: read(cover), kinds: read(kinds), roofs: read(roofs) }
 }
 
+const inside = (ring, x, y) => {
+  let odd = false
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [ax, ay] = ring[i], [bx, by] = ring[j]
+    if (ay > y !== by > y && x < (bx - ax) * (y - ay) / (by - ay) + ax) odd = !odd
+  }
+  return odd
+}
+
 /** Plain blocks for the city beyond the detailed streets, so the skyline does not stop. */
-function buildBlocks(place, maps, detail, heights) {
+function buildBlocks(place, maps, detail, heights, front) {
+  // A riverfront draws some buildings itself, at any distance.
+  const drawn = (front?.replaced ?? []).map(({ at: [x, y] }) => {
+    const [lat, lon] = front.place(x, y)
+    return [(lon - place.west) / (place.east - place.west), (place.north - lat) / (place.north - place.south)]
+  })
   // Learn how tall this town is from its detailed middle.
   let area = 0, tall = 0
   for (const tile of detail) {
@@ -346,6 +360,7 @@ function buildBlocks(place, maps, detail, heights) {
           v += y / first.length
         }
         if (u <= .02 || v <= .02 || u >= .98 || v >= .98) continue
+        if (drawn.some(([x, y]) => Math.hypot(x - u, y - v) < 150 / REGION && inside(first, x, y))) continue
         const size = Math.sqrt(Math.abs(ringArea(first.map(([x, y]) => ({ x, y }))))) * REGION
         const seed = noise(Math.round((place.lon + u) * 1e5), Math.round((place.lat + v) * 1e5))
         const outside = 1 - .55 * smooth(.16, .5, Math.hypot(u - .5, v - .5))
@@ -517,7 +532,7 @@ async function build({ place, spot, urls, budget }) {
   }
   for (let i = 0; i < canopy.length; i++) canopy[i] = Math.min(1, canopy[i])
   const light = lightMap(place, heights, blur(canopy, CELLS, 1))
-  const blocks = buildBlocks(place, maps, detail, heights)
+  const blocks = buildBlocks(place, maps, detail, heights, front)
 
   // Alpha says how built-up the ground is, so town ground can look paved.
   for (let i = 0; i < cover.length; i += 4) cover[i + 3] = 255 - kinds[i + 1]

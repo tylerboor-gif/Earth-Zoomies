@@ -70,7 +70,8 @@ export function withinRing(ring, x, y) {
 
 export function contains(building, x, y) {
   return x >= building.bounds[0] && y >= building.bounds[1] && x <= building.bounds[2] && y <= building.bounds[3]
-    && withinRing(building.rings[0], x, y)
+    // What a riverfront draws itself, and does not make solid, has no rings left.
+    && building.rings.length > 0 && withinRing(building.rings[0], x, y)
     && !building.rings.slice(1).some(ring => withinRing(ring, x, y))
 }
 

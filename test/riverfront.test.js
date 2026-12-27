@@ -4,6 +4,7 @@ import test from 'node:test'
 import { frontNear, Riverfront } from '../src/riverfront/front.js'
 import { buildFront } from '../src/riverfront/build.js'
 import { STRIDE } from '../src/riverfront/solid.js'
+import { contains } from '../src/city/tile.js'
 import { searchLocalPlaces } from '../src/places.js'
 
 const front = new Riverfront(JSON.parse(await readFile(new URL('../public/world/riverfront/chicago.json', import.meta.url))))
@@ -48,4 +49,10 @@ test('the river can be searched, and its drop is over the plan', () => {
   for (const query of ['Chicago River', 'riverwalk', 'Marina City']) assert.equal(searchLocalPlaces(query)[0].id, 'chicago-river')
   const { spawnLatitude: lat, spawnLongitude: lon } = searchLocalPlaces('chicago river')[0]
   assert.equal(frontNear(lat, lon)?.name, 'chicago')
+})
+
+test('a map building that the plan leaves without walls holds nobody and stops no tile', () => {
+  const { a } = front.bridges.state
+  assert.equal(front.replaces(a[0] + 12, a[1], 40).solid, false)
+  assert.equal(contains({ bounds: [0, 0, 10, 10], rings: [] }, 5, 5), false)
 })

@@ -254,7 +254,8 @@ export class CityBuildings {
           if (changed) return this.placeTile(tile, data, loaded)
         }).catch(() => {})
       }
-    } catch {
+    } catch (error) {
+      if (!tile.controller?.signal.aborted) console.warn(`The streets of tile ${tile.key} could not be built.`, error)
       if (this.tiles.get(tile.key) === tile) tile.retryAfter = performance.now() + 25000
     } finally {
       clearTimeout(terrainTimer)

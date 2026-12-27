@@ -69,6 +69,12 @@ vec4 airLayer(sampler2D photo, vec4 fit, float ready, vec2 p, float soften) {
   return vec4(pow(found.rgb, vec3(2.2)), known);
 }
 // The same without softening, with the difference between the two photos worked out beforehand.
+// Only the blue sky lights a shadow in a photograph, so shaded streets between towers look like water. Take the blue out.
+vec4 lessBlue(vec4 seen) {
+  float dim = dot(seen.rgb, vec3(.3, .59, .11));
+  float blue = smoothstep(1.12, 1.75, seen.b / max(seen.r, .003)) * (1.0 - smoothstep(.07, .19, dim));
+  return vec4(mix(seen.rgb, dim * vec3(1.05, 1.0, .92), blue * .92), seen.a);
+}
 vec4 airPhotos(vec2 p, vec4 under, vec3 season) {
   vec4 found = under;
   if (u_airReady.x > 0.0) {
@@ -81,7 +87,7 @@ vec4 airPhotos(vec2 p, vec4 under, vec3 season) {
     fine.rgb *= mix(vec3(1.0), season, mix(.9, .35, smoothstep(.05, .35, min(inside.x, inside.y))));
     found = vec4(mix(found.rgb, fine.rgb, fine.a), max(found.a, fine.a));
   }
-  return found;
+  return lessBlue(found);
 }
 vec4 airPhoto(vec2 p, vec4 under, float soften) {
   vec4 mid = airLayer(u_airMid, u_airMidFit, u_airReady.x, p, max(0.0, soften - 2.0));
@@ -95,7 +101,7 @@ vec4 airPhoto(vec2 p, vec4 under, float soften) {
     vec3 around = pow(textureLod(u_airMid, p * u_airMidFit.zw + u_airMidFit.xy, 4.0).rgb, vec3(2.2));
     fine.rgb *= mix(vec3(1.0), clamp(around / max(here, .004), .55, 1.8), mix(.9, .35, smoothstep(.05, .35, min(inside.x, inside.y))));
   }
-  return vec4(mix(found.rgb, fine.rgb, fine.a), max(found.a, fine.a));
+  return lessBlue(vec4(mix(found.rgb, fine.rgb, fine.a), max(found.a, fine.a)));
 }
 `
 
@@ -165,7 +171,7 @@ vec3 waterAt(sampler2D grain, vec3 place, vec3 toEye, float range, vec3 picture,
   // Shallows let the bed through, and thin crests glow where the sun shines into them.
   float deep = smoothstep(.42, .80, depth);
   // Rivers and canals carry silt and algae, so they are greener than the sea, and their banks hide more of the sky.
-  vec3 body = mix(mix(vec3(.030, .068, .045), vec3(.016, .055, .066), open), picture * vec3(.50, .70, .72), mix(.30, .42, open));
+  vec3 body = mix(mix(vec3(.030, .068, .045), vec3(.016, .055, .066), open), picture * vec3(.50, .70, .72), mix(.10, .42, open));
   if (u_live < .5) body = vec3(.030, .055, .042);
   vec3 bed = mix(vec3(.17, .155, .095), vec3(.10, .13, .10), texture(grain, place.xy / 5.3).r);
   vec3 under = mix(bed, body, mix(.55, 1.0, deep));
