@@ -20,13 +20,13 @@ function randomFrom(seed) {
  * droop: how much sprays hang. trunk: radius at the foot. fork: where the limbs begin. bark: column of the bark picture.
  */
 const BUILD = {
-  oak: { base: .20, profile: [.55, .92, 1, .98, .84, .56, .14], clumps: 34, swell: .150, card: .098, sprays: 25, droop: .1, trunk: .030, fork: .20, bark: 0 },
-  maple: { base: .17, profile: [.60, .96, 1, .93, .76, .50, .13], clumps: 34, swell: .130, card: .090, sprays: 25, droop: .15, trunk: .023, fork: .20, bark: 1 },
-  linden: { base: .16, profile: [.66, .97, 1, .90, .70, .43, .10], clumps: 34, swell: .118, card: .084, sprays: 25, droop: .35, trunk: .021, fork: .2, bark: 1 },
+  oak: { base: .25, profile: [.55, .92, 1, .98, .84, .56, .14], clumps: 34, swell: .150, card: .098, sprays: 25, droop: .1, trunk: .030, fork: .20, bark: 0 },
+  maple: { base: .23, profile: [.60, .96, 1, .93, .76, .50, .13], clumps: 34, swell: .130, card: .090, sprays: 25, droop: .15, trunk: .023, fork: .20, bark: 1 },
+  linden: { base: .22, profile: [.66, .97, 1, .90, .70, .43, .10], clumps: 34, swell: .118, card: .084, sprays: 25, droop: .35, trunk: .021, fork: .2, bark: 1 },
   locust: { base: .28, profile: [.40, .76, .95, 1, .90, .66, .20], clumps: 30, swell: .115, card: .125, sprays: 16, droop: .3, trunk: .018, fork: .26, bark: 0, airy: true },
-  birch: { base: .20, profile: [.62, .95, 1, .84, .62, .36, .07], clumps: 30, swell: .078, card: .068, sprays: 21, droop: .7, trunk: .012, fork: .9, bark: 2, airy: true },
-  pine: { base: .46, profile: [.55, .95, 1, .92, .74, .48, .12], clumps: 30, swell: .076, card: .068, sprays: 24, droop: -.25, trunk: .0145, fork: .95, bark: 3, flat: .62, radial: true, stubs: true },
-  spruce: { base: .05, bough: true, trunk: .0125, bark: 3 },
+  birch: { base: .25, profile: [.62, .95, 1, .84, .62, .36, .07], clumps: 30, swell: .078, card: .068, sprays: 21, droop: .7, trunk: .012, fork: .9, bark: 2, airy: true },
+  pine: { base: .48, profile: [.42, .80, 1, .80, .84, .52, .14], clumps: 23, swell: .080, card: .068, sprays: 24, droop: -.25, trunk: .0145, fork: .95, bark: 3, flat: .46, radial: true, stubs: true },
+  spruce: { base: .13, bough: true, trunk: .0125, bark: 3 },
   cypress: { base: .02, profile: [.72, .95, 1, .95, .80, .52, .06], clumps: 40, swell: .058, card: .078, sprays: 14, droop: -1.6, trunk: .016, fork: .95, bark: 6 },
   palm: { base: .78, frond: true, trunk: .0135, bark: 4 },
   acacia: { base: .66, profile: [.42, .78, .97, 1, .92, .70, .34], clumps: 34, swell: .150, card: .150, sprays: 17, droop: 0, trunk: .030, fork: .24, bark: 7, flat: .42 },
@@ -171,7 +171,7 @@ export function meshTree(tree, cell, { sides = [8, 5, 3], ranks = 2, keep = 1, g
   const points = [], indices = []
   const { limbs, sprays, build, middle } = tree
   const open = opennessOf(tree)
-  const vertex = (at, normal, ao, u, v, bark, sway) => points.push({ at, normal, ao, u, v, bark, sway }) - 1
+  const vertex = (at, normal, ao, u, v, bark, sway, edges) => points.push({ at, normal, ao, u, v, bark, sway, edges }) - 1
   for (const { path, from, to, rank } of limbs) {
     if (rank > ranks || rank === 2 && ranks < 2) continue
     const line = parts > 1 && path.length > 3 ? path.filter((_, i) => i % parts === 0 || i === path.length - 1) : path
@@ -198,7 +198,7 @@ export function meshTree(tree, cell, { sides = [8, 5, 3], ranks = 2, keep = 1, g
     if (spray.strip) {
       // A frond: two half blades that fold down from the rib.
       const { strip, across, size, heart, old } = spray, line = parts > 1 ? strip.filter((_, i) => i % 2 === 1 || i === 0) : strip
-      if (keep < 1 && index % 3 === 1) return
+      if (keep < .6 && index % 3 === 1) return
       for (const side of [-1, 1]) line.forEach(({ at, way }, i) => {
         const t = i / (line.length - 1), up = unit(cross(across, way)), lift = up[2] < 0 ? -1 : 1
         const rim = add(add(at, across, side * size * grow), up, -size * .55 * lift), normal = unit(add(up.map(x => x * lift), across, side * .45))
@@ -217,7 +217,7 @@ export function meshTree(tree, cell, { sides = [8, 5, 3], ranks = 2, keep = 1, g
     for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
       const corner = add(add(at, axis, y * s), across, x * s * wide), u = (flip ? -x : x) * .5 + .5
       const round = unit(add(lean, unit(add(corner, heart, -1)), .5))
-      vertex(corner, round, open(add(corner, lean, size * .3)), ...uv(u, .5 - y * .5), false, .35 + corner[2] * .65 + (y > 0 ? .25 : 0))
+      vertex(corner, round, open(add(corner, lean, size * .3)), ...uv(u, .5 - y * .5), false, .35 + corner[2] * .65 + (y > 0 ? .25 : 0), [axis.map(k => k * y * s), across.map(k => k * x * s * wide)])
     }
     indices.push(start, start + 1, start + 2, start, start + 2, start + 3)
   })
@@ -256,12 +256,12 @@ function opennessOf({ sprays, build }) {
   }
 }
 
-/** Sixteen bytes for each corner: place (x, y, z and sway), normal and openness, then where to read the picture. */
+/** 24 bytes for each corner: place (x, y, z and sway), normal and openness, where to read the picture, and for sprays the two ways from the middle to this corner. */
 export function packMesh({ points, indices }) {
-  const bytes = new ArrayBuffer(points.length * 16), view = new DataView(bytes)
+  const bytes = new ArrayBuffer(points.length * 24), view = new DataView(bytes)
   const short = value => Math.max(-32767, Math.min(32767, Math.round(value * 32767)))
-  points.forEach(({ at, normal, ao, u, v, bark, sway }, i) => {
-    const o = i * 16
+  points.forEach(({ at, normal, ao, u, v, bark, sway, edges }, i) => {
+    const o = i * 24
     at.forEach((value, k) => view.setInt16(o + k * 2, short(value / 1.6), true))
     // Bark is marked by a negative sway.
     view.setInt16(o + 6, short(bark ? -.02 - sway * .5 : .02 + Math.min(.97, sway * .7)), true)
@@ -270,6 +270,7 @@ export function packMesh({ points, indices }) {
     // Bark repeats up the trunk, so it counts in eighths of a tile up to sixteen tiles.
     view.setUint16(o + 12, Math.round(u * 65535), true)
     view.setUint16(o + 14, Math.round((bark ? Math.min(1, v / 16) : v) * 65535), true)
+    edges?.forEach((edge, j) => edge.forEach((value, k) => view.setInt8(o + 16 + j * 4 + k, Math.round(value * 2 * 127))))
   })
   return { vertices: new Uint8Array(bytes), indices: new Uint16Array(indices) }
 }
