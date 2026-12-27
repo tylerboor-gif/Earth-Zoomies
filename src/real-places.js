@@ -1,3 +1,4 @@
+import { frontIn, frontUrl } from './riverfront/front.js'
 import {
   BoundingSphere, Buffer, BufferUsage, Cartesian2, Cartesian3, Cartesian4, ClippingPolygon, ClippingPolygonCollection,
   ComponentDatatype, Credit, DrawCommand, IndexDatatype, Math as CesiumMath, Matrix4, Pass, PixelDatatype,
@@ -723,7 +724,7 @@ export class RealPlaces {
     const [maps] = await Promise.all([this.mapTiles, this.shared.load(), this.models.load(this.qualityName)])
     if (this.next[kind] !== next) return
     const { place, levels, sheets, seconds, ...parts } = await this.askWorker(kind,
-      { place: region, spot: next.spot, urls: { ...LIVE_URLS, maps, flora: new URL(FLORA, document.baseURI).href }, budget: LIVE_TREES[this.qualityName] })
+      { place: region, spot: next.spot, urls: { ...LIVE_URLS, maps, flora: new URL(FLORA, document.baseURI).href, front: frontUrl(frontIn(region)) }, budget: LIVE_TREES[this.qualityName] })
     if (this.next[kind] !== next) return
     next.seconds = seconds
     const size = Math.sqrt(levels.length)

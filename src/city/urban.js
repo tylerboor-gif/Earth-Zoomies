@@ -118,7 +118,8 @@ const CITIES = [
 // Famous fronts that everybody would miss. Everything here is seen from the street or in any guide.
 const KNOWN = [
   [/willis tower|sears tower/i, steel, '26272a', 0], [/hancock center|875 north michigan/i, steel, '262524', 0], [/aon center/i, piers, 'dcdad2', 2], [/prudential plaza/i, piers, 'b9b3a4', 6],
-  [/tribune tower/i, piers, 'c6bfae', 3], [/wrigley building/i, frame, 'e6e4da', 9], [/crain communications|smurfit|150 north michigan/i, ribbon, 'd3d3ce', 5], [/marina city/i, balcony, 'b3ada0', 12],
+  [/tribune tower/i, piers, 'c6bfae', 3], [/wrigley building/i, frame, 'e6e4da', 9], [/crain communications|smurfit|150 north michigan/i, ribbon, 'd3d3ce', 5], [/330 north wabash/i, steel, '2b2926', 0], [/333 wacker/i, curtain, '4d8071', 2], [/merchandise mart/i, frame, 'cfc3a6', 3], [/london guarantee/i, frame, 'cdc3a8', 6],
+  [/marina city/i, balcony, 'b3ada0', 12],
   [/trump/i, curtain, '7f94a3', 2], [/seagram/i, steel, '3c2f22', 2], [/lever house/i, curtain, '5f8784', 2], [/metlife building/i, grid, 'a9a396', 4], [/equitable building/i, frame, 'bdb298', 8],
   [/flatiron/i, frame, 'c5b799', 9], [/woolworth/i, piers, 'd4ccb6', 3], [/one world trade|freedom tower/i, curtain, '7c97ab', 1], [/transamerica/i, ribbon, 'd9d8d2', 4],
   [/salesforce tower/i, curtain, '92a4ae', 1], [/the shard/i, curtain, '93a6b0', 1], [/gherkin|30 st mary axe/i, curtain, '4f6a76', 8], [/lloyd's/i, steel, '8d9296', 9], [/walkie|20 fenchurch/i, curtain, '7e94a0', 2],

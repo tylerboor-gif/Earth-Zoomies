@@ -110,7 +110,7 @@ test('every kind has a model whose triangles stay inside its own points', () => 
   assert.deepEqual(trees.map(tree => tree.id), SPECIES.map(tree => tree.id))
   for (const { id, full, plain } of trees) {
     for (const { vertices: [, size], indices: [from, count] } of [full, plain]) {
-      const points = size / 16, indices = new Uint16Array(bytes.buffer.slice(bytes.byteOffset + from, bytes.byteOffset + from + count * 2))
+      const points = size / 24, indices = new Uint16Array(bytes.buffer.slice(bytes.byteOffset + from, bytes.byteOffset + from + count * 2))
       assert.ok(count > 0 && indices.every(index => index < points), id)
     }
     assert.ok(plain.indices[1] < full.indices[1], id)
