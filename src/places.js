@@ -276,7 +276,8 @@ function cacheSearch(query, places) {
 
 // Only call after the player explicitly submits an address or city. For
 // suggestions while typing, call searchLocalPlaces, which stays on-device.
-export async function searchPlaces(query, { signal, limit = 6 } = {}) {
+// onWait gets the places known so far when a house number takes a while.
+export async function searchPlaces(query, { signal, limit = 6, onWait } = {}) {
   signal?.throwIfAborted();
   const text = query.trim().replace(/\s+/gu, " ").slice(0, 220);
   if (text.length < 2) return searchLocalPlaces(text, limit);
@@ -289,10 +290,11 @@ export async function searchPlaces(query, { signal, limit = 6 } = {}) {
 
   const key = text.toLocaleLowerCase("en");
   const cached = recentSearches.get(key);
-  const online = cached?.expiresAt > Date.now() ? Promise.resolve(cached.places) : addressQuery ? searchAddress(text, signal) : fetchPhoton(text, signal);
+  const online = cached?.expiresAt > Date.now() ? Promise.resolve(cached.places) : addressQuery ? searchAddress(text, signal, onWait) : fetchPhoton(text, signal);
   try {
     const live = await online;
-    cacheSearch(key, live);
+    // Only a found house is kept. Another press of Search looks again for one that was not.
+    if (!addressQuery || live.some((place) => !place.closest)) cacheSearch(key, live);
     if (!live.length) return uniquePlaces(local, limit);
 
     const strongLocal = ranked.filter(({ score }) => score >= 4).map(({ place }) => place);
@@ -306,7 +308,7 @@ export async function searchPlaces(query, { signal, limit = 6 } = {}) {
 }
 
 // Asks for a house number in several lists at once. One of them being down is no reason to give up.
-async function searchAddress(text, signal) {
+async function searchAddress(text, signal, onWait) {
   const wanted = parseAddress(text);
   let down = false;
   const photon = fetchPhoton(text, signal).catch(() => {
@@ -328,7 +330,7 @@ async function searchAddress(text, signal) {
   };
   const american = Boolean(wanted.zip || wanted.state);
   const listed = await cities().then((towns) => findAddress(text, {
-    signal, cities: towns, streets: photon.then((places) => places.filter((place) => !abroad(place))),
+    signal, onWait: american ? onWait : undefined, cities: towns, streets: photon.then((places) => places.filter((place) => !abroad(place))),
   })).catch((error) => {
     if (signal?.aborted) throw error;
     return { places: [], failed: true };

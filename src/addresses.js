@@ -10,7 +10,11 @@ const CENSUS = 'https://geocoding.geo.census.gov/geocoder/locations/onelineaddre
 const CENSUS_TIMEOUT = 7000
 const ZOOM = 14
 const TILES = 2 ** ZOOM
-const SCAN_TIMEOUT = 12000
+// Long, because a busy game or a slow network can take seconds over each tile. The player sees the area meanwhile.
+const SCAN_TIMEOUT = 75000
+const PATIENCE = 3000
+const TRIES = 3
+const RETRY_AFTER = 400
 const AT_ONCE = 8
 // New suburbs lie far from the middle of their town: tiles to each side, about 2 km each.
 const TOWN_REACH = 5
@@ -138,22 +142,35 @@ export async function scanAddresses(wanted, anchors, { reach = 0, trusted = fals
     }
   }
   const queue = [...tiles.values()].sort((a, b) => a.away - b.away), until = Date.now() + SCAN_TIMEOUT
-  let exact, nearest, read = 0, missed = 0
+  let exact, nearest, read = 0, missed = 0, failures = 0
   const plain = value => parseInt(value, 10)
   // Someone who gave a ZIP code or a state means the house there, not its twin across the border.
   const fits = ({ zip, score }) => score + (wanted.zip && zip ? (zip.startsWith(wanted.zip) ? 1 : -1) : 0)
   // Every town has a Main Street. The house next door has to be in the right one.
   const town = wanted.town && tidy(wanted.town)
   const here = house => trusted || wanted.zip && house.zip?.startsWith(wanted.zip) || town && house.town && tidy(house.town) === town
-  await Promise.all(Array.from({ length: AT_ONCE }, async () => {
+  // The right door ends the search at once, without waiting for the tiles still on their way.
+  let found
+  const door = new Promise(resolve => { found = resolve })
+  await Promise.race([door, Promise.all(Array.from({ length: AT_ONCE }, async () => {
     while (queue.length && Date.now() < until && !signal?.aborted && !(exact && exact.fit >= 3)) {
-      const { x, y } = queue.shift(), data = await tile('addresses', ZOOM, x, y)
-      if (!data) { missed++; continue }
+      const next = queue.shift(), { x, y } = next, data = await tile('addresses', ZOOM, x, y)
+      if (!data) {
+        // Not one answer in three rounds: the list is down.
+        const down = !read && ++failures >= AT_ONCE * TRIES
+        next.tries = (next.tries ?? 0) + 1
+        if (down) queue.length = 0
+        if (down || next.tries >= TRIES) { missed++; continue }
+        queue.unshift(next)
+        await new Promise(resolve => setTimeout(resolve, RETRY_AFTER))
+        continue
+      }
       read++
       for (const house of readTile(data, x, y, wanted)) {
         const fit = fits(house), off = Math.abs(plain(house.number) - plain(wanted.number))
         if (house.number === wanted.number) {
           if (!exact || fit > exact.fit) exact = { ...house, fit }
+          if (exact.fit >= 3) found()
         } else if (Number.isFinite(off) && here(house)) {
           // The other side of the street has the other half of the numbers.
           const cost = off + (off % 2 ? 6 : 0) - fit * 40
@@ -161,7 +178,7 @@ export async function scanAddresses(wanted, anchors, { reach = 0, trusted = fals
         }
       }
     }
-  }))
+  }))])
   signal?.throwIfAborted()
   return { exact, nearest: exact || nearest?.off > 400 ? undefined : nearest, complete: read > 0 && !missed && !queue.length }
 }
@@ -240,38 +257,56 @@ const toPlace = (house, extra = {}) => ({
 
 /**
  * Finds a US street address. streets: places another search already found, a promise.
- * cities: centres of towns by that name. Returns { places, failed }: failed when no list could be asked.
+ * cities: centres of towns by that name. onWait: called with the area of the ZIP code when the house takes a while.
+ * Returns { places, failed }: failed when no list could be asked. A place is unsure when part of the list went unread.
  */
-export async function findAddress(text, { signal, streets, cities = [], census = askCensus, tile, centre = zipCentre } = {}) {
+export async function findAddress(text, { signal, streets, cities = [], census = askCensus, tile, centre = zipCentre, onWait } = {}) {
   const wanted = parseAddress(text)
   if (!wanted?.street.length) return { places: [], failed: false }
-  let failed = false
-  const matches = await census(text, { signal }).catch(() => { failed = true; return [] })
-  signal?.throwIfAborted()
-  if (matches.length) {
-    const places = []
-    for (const match of matches) {
-      const own = parseAddress(`${match.line}, ${match.town}, ${match.state} ${match.zip}`) ?? wanted
-      const { exact } = await scanAddresses(own, [match], { reach: .25, signal, tile }).catch(() => ({}))
-      signal?.throwIfAborted()
-      // A house of that number far from the block the Census Bureau means is another house.
-      places.push(toPlace(exact && metres(exact, match) < 900 ? { ...match, latitude: exact.latitude, longitude: exact.longitude } : match, { exact: true }))
+  const area = Promise.resolve(wanted.zip ? centre(wanted.zip) : undefined).catch(() => undefined)
+  const areaPlace = zip => zip ? [toPlace({ ...zip, line: `ZIP code ${wanted.zip}`, state: wanted.state?.toUpperCase() }, { closest: true })] : []
+  let settled = false
+  const waiting = onWait && setTimeout(async () => {
+    const places = areaPlace(await area)
+    if (!settled && !signal?.aborted) onWait(places)
+  }, PATIENCE)
+  try {
+    return await look()
+  } finally {
+    settled = true
+    clearTimeout(waiting)
+  }
+
+  async function look() {
+    let failed = false
+    const matches = await census(text, { signal }).catch(() => { failed = true; return [] })
+    signal?.throwIfAborted()
+    if (matches.length) {
+      const places = []
+      for (const match of matches) {
+        const own = parseAddress(`${match.line}, ${match.town}, ${match.state} ${match.zip}`) ?? wanted
+        const { exact } = await scanAddresses(own, [match], { reach: .25, signal, tile }).catch(() => ({}))
+        signal?.throwIfAborted()
+        // A house of that number far from the block the Census Bureau means is another house.
+        places.push(toPlace(exact && metres(exact, match) < 900 ? { ...match, latitude: exact.latitude, longitude: exact.longitude } : match, { exact: true }))
+      }
+      return { places, failed: false }
     }
-    return { places, failed: false }
+    // New streets reach the address list years before the Census Bureau's.
+    const patience = new Promise(resolve => setTimeout(resolve, 4000, []))
+    const near = (await Promise.race([streets?.catch(() => []) ?? [], patience])).slice(0, 3)
+    const zip = await area
+    let nearest, unsure = false
+    for (const [anchors, reach, trusted] of [[near, 1, true], [zip ? [zip] : cities.slice(0, 2), TOWN_REACH, false]]) {
+      if (!anchors.length) continue
+      const found = await scanAddresses(wanted, anchors, { reach, trusted, signal, tile })
+      if (found.exact) return { places: [toPlace(found.exact, { exact: true })], failed: false }
+      if (found.nearest && (!nearest || found.nearest.cost < nearest.cost)) nearest = found.nearest
+      if (found.complete) failed = false
+      else unsure = true
+    }
+    if (nearest) return { places: [toPlace(nearest, { closest: true, unsure })], failed }
+    // Better the right neighbourhood than nothing.
+    return { places: areaPlace(zip).map(place => ({ ...place, unsure })), failed: failed || unsure }
   }
-  // New streets reach the address list years before the Census Bureau's.
-  const patience = new Promise(resolve => setTimeout(resolve, 4000, []))
-  const near = (await Promise.race([streets?.catch(() => []) ?? [], patience])).slice(0, 3)
-  const zip = wanted.zip ? await centre(wanted.zip) : undefined
-  let nearest
-  for (const [anchors, reach, trusted] of [[near, 1, true], [zip ? [zip] : cities.slice(0, 2), TOWN_REACH, false]]) {
-    if (!anchors.length) continue
-    const found = await scanAddresses(wanted, anchors, { reach, trusted, signal, tile })
-    if (found.exact) return { places: [toPlace(found.exact, { exact: true })], failed: false }
-    if (found.nearest && (!nearest || found.nearest.cost < nearest.cost)) nearest = found.nearest
-    if (found.complete) failed = false
-  }
-  if (nearest) return { places: [toPlace(nearest, { closest: true })], failed }
-  // Better the right neighbourhood than nothing.
-  return { places: zip ? [toPlace({ ...zip, line: `ZIP code ${wanted.zip}`, state: wanted.state?.toUpperCase() }, { closest: true })] : [], failed }
 }

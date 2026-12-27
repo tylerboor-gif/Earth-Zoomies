@@ -518,8 +518,8 @@ function showResults(places) {
     region.textContent = place.region
     title.append(name, region)
     row.append(title,
-      addAction('Guide to', place, () => { setDestination(place, true); resume() }),
-      addAction('Drop in', place, () => { setDestination(place); resume(); void dropAt(place) }),
+      addAction('Guide to', place, () => { searchRequest?.abort(); setDestination(place, true); resume() }),
+      addAction('Drop in', place, () => { searchRequest?.abort(); setDestination(place); resume(); void dropAt(place) }),
     )
     return row
   })
@@ -560,12 +560,19 @@ byId('search-form').addEventListener('submit', async event => {
   try {
     const places = google
       ? await world.google.search(text, request.signal)
-      : await searchPlaces(text, { signal: request.signal })
+      : await searchPlaces(text, { signal: request.signal, onWait: places => {
+        if (request.signal.aborted) return
+        showResults(places)
+        searchStatus.textContent = places.length
+          ? 'Still looking for the house. This is its ZIP code area for now.' : 'Still looking for the house…'
+      } })
     if (request.signal.aborted) return
     showResults(places)
     // A house number that no list has still has a street.
     const near = places.length > 0 && !google && places.every(place => place.closest)
-    searchStatus.textContent = near
+    searchStatus.textContent = near && places.some(place => place.unsure)
+      ? 'The address list is slow to answer, so the house may still be there. Press Search to look again.'
+      : near
       ? 'That house number isn’t on the map yet. These are the closest matches. Look for the house as you fall.'
       : places.length ? '' : 'No matches. Try the street, city, state and ZIP code, or just the street and city.'
   } catch {
