@@ -4,7 +4,7 @@ import { linear, noiseChunk, patchMaterial, standardLight } from './look.js';
 const COLUMNS = 21;
 const ROWS = 24;
 const FINE = 3; // drawn quads per simulated one, along each side
-const LENGTH = .96;
+const LENGTH = .90;
 const STEP = 1 / 120;
 const OUTWARD = 1; // which way the sheet's normals face when it hangs
 const REACH = .055; // farthest a cloth point may move in one step
@@ -37,7 +37,7 @@ function capeMaterial(wear, daylight) {
     vertexBody: 'vCloth = uv;',
     fragmentHead: `varying vec2 vCloth;\nuniform float flyerWear;\nuniform vec3 cOuter, cInner, cCream;\n${noiseChunk}`,
     color: `
-      vec2 cloth = vCloth * vec2(0.95, 0.96);
+      vec2 cloth = vCloth * vec2(0.72, 0.90);
       float hem = 1.0 - vCloth.y;
       // A few scrapes only soil the cloth. Real damage frays the hem, then opens holes.
       // Cuts fade over a pixel, and no detail is finer than the eye can follow.
@@ -56,7 +56,7 @@ function capeMaterial(wear, daylight) {
       float mottle = flyNoise(vec3(cloth * 7.0, 2.0)) * 0.55 + flyNoise(vec3(cloth * vec2(60.0, 22.0), 5.0)) * 0.3 + flyNoise(vec3(cloth * 160.0, 8.0)) * 0.15;
       dyed *= 0.76 + 0.48 * mottle;
       // A turned, double-stitched hem.
-      float border = min(min(vCloth.x, 1.0 - vCloth.x) * 0.95, hem * 0.96);
+      float border = min(min(vCloth.x, 1.0 - vCloth.x) * 0.72, hem * 0.90);
       float turned = 1.0 - smoothstep(0.0215, 0.0230, border);
       float stitching = (1.0 - smoothstep(0.0005, 0.0012, abs(border - 0.0195))) * step(0.36, fract((cloth.x + cloth.y) * 210.0)) * flyVisible(0.0070);
       dyed = mix(dyed * mix(1.0, 0.80, turned), cCream * 0.8, stitching);
@@ -127,7 +127,7 @@ export function createCape(skin, wear, daylight) {
       .map(([name, weight]) => ({ bone: bones[name], weight, local: point.clone().applyMatrix4(inverseBind[name]) }));
     anchors.push(parts);
   }
-  const halfWidth = v => lerp(.215, .50, v ** .95);
+  const halfWidth = v => lerp(.215, .36, v ** .9);
   const rest = (row, column) => {
     const v = row / (ROWS - 1);
     return [(column / (COLUMNS - 1) * 2 - 1) * halfWidth(v), v * LENGTH];

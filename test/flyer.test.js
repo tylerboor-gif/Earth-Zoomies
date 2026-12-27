@@ -98,11 +98,11 @@ function run(speed, seconds, watch) {
 test('he takes as many steps a second as a person does', () => {
   assert.ok(Math.abs(run(1.4, 10) / 10 - 2) < .25);
   assert.ok(Math.abs(run(3.2, 10) / 10 - 2.7) < .3);
-  assert.ok(Math.abs(run(8.6, 10) / 10 - 3.6) < .4);
+  assert.ok(Math.abs(run(7.2, 10) / 10 - 4.1) < .4);
 });
 
 test('feet stay on the ground without sinking or sliding', () => {
-  for (const speed of [1.4, 3.2, 8.6]) {
+  for (const speed of [1.4, 3.2, 7.2]) {
     let before = null, slid = 0, planted = 0, airborne = 0, frames = 0;
     run(speed, 5, (frame, points) => {
       if (frame < 120) return;
@@ -128,7 +128,7 @@ test('no joint snaps while he starts, turns round and stops', () => {
   const joints = suit.legs.flatMap(leg => [leg.thigh, leg.calf, leg.foot]);
   let before = null, worst = 0, speed = 0;
   for (let frame = 0; frame < 420; frame += 1) {
-    const goal = frame > 60 && frame < 330 ? 8.6 : 0;
+    const goal = frame > 60 && frame < 330 ? 7.2 : 0;
     speed += Math.max(-.33, Math.min(.25, goal - speed));
     pose.update(1 / 60, frame / 60, { speed, heading: 0, travel: frame > 200 ? Math.PI : 0, pitch: 0 });
     const now = joints.map(joint => joint.rotation.x);

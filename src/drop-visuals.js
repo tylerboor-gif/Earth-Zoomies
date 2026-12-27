@@ -10,7 +10,7 @@ function ease(start, end, value) {
 
 export function dropView(elapsed, height, motion) {
   const reveal = 1 - ease(140, 720, height)
-  const throughCloud = ease(680, 940, height) * (1 - ease(1080, 1390, height))
+  const throughCloud = ease(860, 1010, height) * (1 - ease(1170, 1400, height))
   const turbulence = (.58 + .42 * throughCloud) * (1 - .84 * reveal)
   const scale = motion ? 1 : 0
   return {
@@ -18,7 +18,8 @@ export function dropView(elapsed, height, motion) {
     pitch: -.40 * reveal + scale * .24 * Math.sin(elapsed * 2.5 + .8) * turbulence,
     roll: scale * (Math.PI * 2 * ease(.35, 5.4, elapsed)
       + turbulence * (.42 * Math.sin(elapsed * 3.4) + .11 * Math.sin(elapsed * 7.9))),
-    fov: scale * (.05 + .16 * reveal + .10 * throughCloud),
+    // The view widens as he gains speed.
+    fov: scale * (.22 * ease(1420, 60, height) + .08 * throughCloud),
     turbulence: scale * turbulence,
   }
 }
@@ -62,8 +63,8 @@ float noise(vec3 p) {
 }
 
 void main() {
-  const float base = 805.0;
-  const float top = 1195.0;
+  const float base = 960.0;
+  const float top = 1250.0;
   vec3 ray = normalize(forward + right * screen.x * viewScale.x + up * screen.y * viewScale.y);
   float z = ray.z;
   if (abs(z) < .001) z = z < 0.0 ? -.001 : .001;
@@ -90,7 +91,7 @@ void main() {
     // The main bank crosses the drop path, with gaps and wisps around the edges.
     vec2 bankOffset = (samplePoint.xy - vec2(-42.0, 36.0)) / vec2(395.0, 515.0);
     float bank = exp(-dot(bankOffset, bankOffset));
-    float density = smoothstep(.47, .73, broad * .63 + detail * .26 + fringe * .11 + bank * .30) * ceiling;
+    float density = smoothstep(.54, .80, broad * .63 + detail * .26 + fringe * .11 + bank * .30) * ceiling;
     density *= 1.0 - smoothstep(1450.0, 2450.0, t);
     float alpha = 1.0 - exp(-density * stepT * .011);
     float light = clamp(.26 + height * .55 + (1.0 - density) * .22 - detail * .13, 0.0, 1.0);

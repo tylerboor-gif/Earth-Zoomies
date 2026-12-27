@@ -1827,7 +1827,8 @@ export class AvatarEffects {
     // The air meets him along his path, whichever way he faces.
     const facing = asNumber(state.worldView?.bodyHeading);
     const drift = drop ? 0 : asNumber(state.travelHeading, facing) - facing;
-    const rush = squash(groundSpeed) * (aloft ? 1 : .6);
+    // Running lifts the cape off his legs, so that the run can be seen from behind.
+    const rush = squash(groundSpeed) * (aloft ? 1 : 1.5);
     const along = rush * Math.cos(drift);
     this.wind.set(
       -rush * Math.sin(drift) + Math.sin(this.time * .9) * .5 - turnRate * (flight ? 3.2 : 0) + breeze * .3,

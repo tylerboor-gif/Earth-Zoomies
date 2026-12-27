@@ -11,12 +11,16 @@ const TAU = Math.PI * 2;
 const RAD = Math.PI / 180;
 const GROUND_EPSILON = 0.02;
 const GRAVITY = 9.80665;
+// The opening fall starts slowly and gains speed all the way down, harder than real gravity
+// would, so that it can be felt in the dozen seconds it lasts. In m/s and m/s².
+const PLUNGE = { start: 14, pull: 18, terminal: 270 };
 const CRASH_DURATION = 1.8;
 const LAUNCH_DURATION = 0.72;
 const WALL_SKIN = 0.48;
 const WALL_REARM_DISTANCE = 1.8;
 const MOTION_EPSILON = 1e-7;
 const HOVER_HEIGHT = 1.15; // how far his boots stay off the water
+const RUN_SPEED = 7.2; // m/s, a fast human sprint
 const RUN_OUT = 13; // the fastest touchdown he can run off
 const SPLASH_SPEED = 14; // falling faster than this breaks the surface
 
@@ -283,7 +287,7 @@ export class Flight {
       this.lat = start.lat;
       this.lon = start.lon;
       this.crashHeading = headingAngle(start.bearing + Math.PI);
-      this.verticalSpeed = -115;
+      this.verticalSpeed = -PLUNGE.start;
       this.forwardSpeed = -this.verticalSpeed * this.dropDrift;
       this.groundSpeed = this.forwardSpeed * EARTH_RADIUS / (EARTH_RADIUS + Math.max(0, this.altitude));
       this.speed = Math.hypot(this.forwardSpeed, this.verticalSpeed);
@@ -396,7 +400,7 @@ export class Flight {
     if (this.mode === 'jump') {
       this.verticalSpeed -= GRAVITY * dt;
       // Enough say in the air to place a landing, never to stop dead.
-      const reach = Math.max(3.2, Math.min(8.6, this.groundSpeed));
+      const reach = Math.max(3.2, Math.min(RUN_SPEED, this.groundSpeed));
       if (forward) this.forwardSpeed = approach(this.forwardSpeed, forward * reach, 5 * dt);
       if (strafe) this.sideSpeed = approach(this.sideSpeed, strafe * reach, 5 * dt);
     }
@@ -669,8 +673,7 @@ export class Flight {
   #controlDrop(dt, cinematicFall) {
     const thinAir = 1 - Math.exp(-Math.max(0, this.altitude) / 8500);
     if (cinematicFall) {
-      const terminal = 134 + 37 * thinAir;
-      this.verticalSpeed -= GRAVITY * (1 - (this.verticalSpeed / terminal) ** 2) * dt;
+      this.verticalSpeed -= PLUNGE.pull * (1 - (this.verticalSpeed / PLUNGE.terminal) ** 2) * dt;
       this.forwardSpeed = -this.verticalSpeed * this.dropDrift;
     } else {
       const terminal = 90 + 45 * thinAir;
@@ -705,7 +708,7 @@ export class Flight {
   }
 
   #controlGround(dt, run, forward, strafe, jumpPressed) {
-    const maxSpeed = run ? 8.6 : 3.2;
+    const maxSpeed = run ? RUN_SPEED : 3.2;
     const normalization = Math.max(1, Math.hypot(forward, strafe));
     // Quick off the mark, then building to a sprint, with a few steps to pull up.
     const grip = (this.groundSpeed > maxSpeed + 0.5 ? 13 : forward || strafe ? 10 + 12 * smoothRamp(3.2 - this.groundSpeed, 0, 3.2) : 20) * dt;

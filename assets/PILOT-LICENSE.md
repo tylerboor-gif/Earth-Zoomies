@@ -7,6 +7,8 @@
 
 [MakeHuman CC0 license](https://github.com/makehumancommunity/makehuman/blob/master/LICENSE.ASSETS.md)
 
+- Walk, jog and run: motion capture of real people from Carnegie Mellon University, prepared by `tools/flyer/gait.py`. See [CMU-MOCAP.md](licenses/CMU-MOCAP.md).
+
 ## Earlier pilot model
 
 `pilot.glb` uses CC0 1.0 MakeHuman character assets. Its source is the [char-kit export at 4d24672](https://github.com/MMWilliams/char-kit/tree/4d246721857a3147bf36830442a98703191360fa/characters).
