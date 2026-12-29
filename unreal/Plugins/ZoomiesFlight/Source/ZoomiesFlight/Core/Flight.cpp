@@ -707,6 +707,11 @@ void Flight::finishPose(double dt, Vec before) {
   const double slope = speed > 1 ? std::asin(clamp(dot(vel_, up_) / speed, -1, 1)) : 0;
   pose_.climb += (slope * ramp(speed, 4, 25) - pose_.climb) * closing(8, dt);
   pose_.flat += ((flying ? ramp(speed, 12, 70) : opening_ ? 1.0 : 0.0) - pose_.flat) * closing(4, dt);
+  // Spread out in a long fall, and feet down again in time for the ground. The animation blends over the same speeds.
+  const double down = -dot(vel_, up_);
+  const bool skydiving = mode_ == Mode::Fall && !opening_ && down > 9;
+  const double belly = skydiving ? ramp(down, 9, 20) * ramp(clearance_ / down, 0.45, 1.1) : 0;
+  pose_.belly += (belly - pose_.belly) * closing(8, dt);
   pose_.canopy = mode_ == Mode::Parachute ? canopy_ : 0;
   pose_.progress = mode_ == Mode::HeroLanding || mode_ == Mode::Knockback ? clamp(held_ / heldFor_, 0, 1) : 0;
 }

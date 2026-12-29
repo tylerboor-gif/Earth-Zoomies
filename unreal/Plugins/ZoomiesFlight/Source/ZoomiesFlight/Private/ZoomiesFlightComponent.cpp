@@ -229,7 +229,7 @@ FQuat UZoomiesFlightComponent::GetBodyRotation() const
 	const FQuat Heading = FRotationMatrix::MakeFromZX(Up, Same(Pose.facing)).ToQuat();
 	const FVector Right = Heading.GetAxisY();
 	// Turning about his right side by a positive angle tips his head forward.
-	const double Tip = Pose.flat * (UE_HALF_PI - Pose.climb);
+	const double Tip = Pose.tip();
 	const FQuat Lying = FQuat(Right, Tip) * Heading;
 	const FVector Travel = FMath::Lerp(Heading.GetAxisX(), Lying.GetAxisZ(), Pose.flat).GetSafeNormal(UE_SMALL_NUMBER, Heading.GetAxisX());
 	// About his line of travel, a negative angle takes his right side down.

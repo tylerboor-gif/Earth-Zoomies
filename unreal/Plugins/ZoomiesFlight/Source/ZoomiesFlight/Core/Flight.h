@@ -87,10 +87,13 @@ struct Pose {
   double bank = 0;       // right wing down is positive
   double climb = 0;      // slope of his travel
   double flat = 0;       // 0 upright, 1 stretched out along his travel
+  double belly = 0;      // 1 falling spread out, belly to the ground, whichever way he drifts
   double clumsy = 1;     // 1 flailing, 0 steady
   double load = 1;       // g he feels
   double canopy = 0;     // how far the parachute is open
   double progress = 0;   // through a landing or knockback, 0 to 1
+  /** How far his head tips forward from upright: along his travel in flight, level in a skydive. */
+  double tip() const { return lerp(flat * (1.5707963267948966 - climb), 1.5707963267948966, belly); }
 };
 
 class Flight {
