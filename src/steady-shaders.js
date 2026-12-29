@@ -68,6 +68,8 @@ export function steadyGlobe(globe) {
   const { showTileThisFrame } = provider
   provider.showTileThisFrame = function (tile, frameState) {
     showTileThisFrame.call(this, tile, frameState)
+    // A stand-in for ground that has not loaded is only finished while it is drawn, and its neighbours borrow from it.
+    if (!tile.data.vertexArray) return
     if (!steady.cleared().some(hole => holds(hole, tile.rectangle))) return
     const sets = this._tilesToRenderByTextureCount
     for (const tiles of sets) if (tiles?.at(-1) === tile) tiles.pop()

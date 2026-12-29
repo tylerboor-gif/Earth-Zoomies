@@ -46,6 +46,11 @@ Single mapped trees, with their species where known, are from OpenStreetMap cont
 https://www.openstreetmap.org/copyright
 https://overturemaps.org
 
+Flyer
+The denim of the flyer's jacket and jeans is scanned: Denim Fabric 03 from Poly Haven, CC0.
+https://polyhaven.com/a/denim_fabric_03
+https://polyhaven.com/license
+
 Wonders
 The pictures in the portals (public/world/portals) were taken in this game's own wonders.
 The hills around the Mausoleum, Olympia and the Temple of Artemis (public/world/wonders/land, src/wonders/land) are shaped from USGS 3DEP elevation and colored from USDA / USGS National Agriculture Imagery Program aerial photographs of California, both public domain, by tools/wonders/bake_land.py.
