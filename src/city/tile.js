@@ -758,6 +758,8 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   mesh.corner = [building.x, building.y].map(value => Math.floor(clamp(value / EXTENT, 0, .999) * PATCHES))
   mesh.seed = seed
   mesh.unseen = Boolean(building.unseen)
+  // Where the roof finds its own colour in the aerial photograph.
+  mesh.anchor = [building.x, building.y].map(value => Math.round(clamp(value / EXTENT, 0, 1) * 65535))
   let lowest = Infinity, highest = -Infinity
   for (const point of ring) {
     const z = groundAt(...point)

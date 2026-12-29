@@ -864,6 +864,8 @@ export class RealPlaces {
   measure(grid) {
     this.scan = grid
     this.live.near?.view.treeLayer.measure(grid)
+    // Ground that is built but not shown yet must hear of it too, or its trees keep their guessed heights.
+    this.next.near?.view?.treeLayer.measure(grid)
   }
 
   /** Shrubs under the windows of the homes around the player. tiles: street tiles, each with a list of them. */

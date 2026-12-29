@@ -4,7 +4,7 @@ import {
 } from 'cesium'
 import { cellOf, treeRuns } from '../live-ground/recipe.js'
 import { LEAFY } from '../lidar/grid.js'
-import { grownKind, KIND, packTree, SPECIES, TALLEST, heightOf, kindOf } from './species.js'
+import { grownKind, KIND, measuredHeight, packTree, SPECIES, heightOf, kindOf } from './species.js'
 import { meshShaders, pictureShaders } from './tree-shaders.js'
 
 const BASE = `${import.meta.env?.BASE_URL ?? './'}world/plants/`
@@ -344,14 +344,19 @@ export class TreeLayer {
     const middleNorth = ((grid.lat - place.south) / (place.north - place.south) - .5) * place.height
     const { size, reach, height, marks } = grid
     const taken = new Uint8Array(size * size)
-    const crownAt = (x, y, radius) => {
+    const crownAt = (x, y, radius, any) => {
       let best = 0
       for (let j = -radius; j <= radius; j++) for (let i = -radius; i <= radius; i++) {
         const u = x + i, v = y + j
-        if (i * i + j * j > radius * radius + 1 || u < 0 || v < 0 || u >= size || v >= size || !(marks[v * size + u] & LEAFY)) continue
+        if (i * i + j * j > radius * radius + 1 || u < 0 || v < 0 || u >= size || v >= size || !any && !(marks[v * size + u] & LEAFY)) continue
         best = Math.max(best, height[v * size + u])
       }
       return best / 10
+    }
+    // Where the scan has a hole, everything is zero for many metres around.
+    const scanned = (x, y) => {
+      for (let v = Math.max(0, y - 9); v <= Math.min(size - 1, y + 9); v += 3) for (let u = Math.max(0, x - 9); u <= Math.min(size - 1, x + 9); u += 3) if (height[v * size + u] || marks[v * size + u]) return true
+      return false
     }
     const square = { west: middleEast - reach, south: middleNorth - reach, size: reach * 2 }
     const touches = ({ west, south, size: wide }) => west < square.west + square.size && west + wide > square.west && south < square.south + square.size && south + wide > square.south
@@ -362,13 +367,12 @@ export class TreeLayer {
         if (x < 0 || y < 0 || x >= size || y >= size) continue
         const top = crownAt(x, y, 3)
         if (marking) {
-          const clear = Math.round(Math.max(3, Math.min(6, top * .26)))
+          const clear = Math.round(Math.max(3, Math.min(7, top * .36)))
           for (let v = Math.max(0, y - clear); v <= Math.min(size - 1, y + clear); v++) for (let u = Math.max(0, x - clear); u <= Math.min(size - 1, x + clear); u++) taken[v * size + u] = 1
         }
-        if (top > 2.5) {
-          trees[i + 3] = trees[i + 3] & ~(15 << 5) | grownKind(kindOf(trees[i + 3]), top) << 5
-          trees[i + 2] = trees[i + 2] & ~1023 | Math.min(1023, Math.round(Math.min(TALLEST, top) * 10))
-        }
+        if (top <= 2.5 && !scanned(x, y)) continue
+        if (top > 2.5) trees[i + 3] = trees[i + 3] & ~(15 << 5) | grownKind(kindOf(trees[i + 3]), top) << 5
+        trees[i + 2] = trees[i + 2] & ~1023 | Math.min(1023, Math.round(measuredHeight((trees[i + 2] & 1023) / 10, top, grid.year, top > 2.5 ? 0 : crownAt(x, y, 3, true)) * 10))
       }
       buffer.copyFromArrayView(trees.subarray(cell.start * 4, (cell.start + cell.count) * 4), cell.start * 8)
     }
@@ -401,7 +405,7 @@ export class TreeLayer {
     const known = this.kindsAround(square), packed = []
     for (const [x, y, top] of tops) {
       if (taken[y * size + x]) continue
-      const clear = Math.round(Math.max(2, Math.min(5, top * .02)))
+      const clear = Math.round(Math.max(3, Math.min(6, top * .032)))
       for (let j = -clear; j <= clear; j++) for (let i = -clear; i <= clear; i++) taken[Math.max(0, Math.min(size - 1, y + j)) * size + Math.max(0, Math.min(size - 1, x + i))] = 1
       const like = known(x, y)
       if (!like) continue

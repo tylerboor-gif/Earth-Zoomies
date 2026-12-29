@@ -59,7 +59,7 @@ vec3 tintOf(Tree t) {
   vec3 warm = mix(vec3(.88, 1.0, 1.08), vec3(1.14, 1.0, .82), t.tone.y);
   vec3 tint = mix(.70, 1.30, t.tone.x) * warm * (.80 + .40 * fract(t.seed * 31.7));
   // Each tree is its own green, some towards blue and some towards yellow.
-  tint *= mix(vec3(.84, .97, 1.12), vec3(1.20, 1.03, .80), fract(t.seed * 57.3 + t.p.x * .013));
+  tint *= mix(vec3(.84, .97, 1.12), vec3(1.08, 1.02, .86), fract(t.seed * 57.3 + t.p.x * .013));
   return t.kind == ${PINK} ? mix(vec3(1.0), tint, .35) : tint;
 }
 const vec4 NOWHERE = vec4(2.0, 2.0, 2.0, 1.0);
@@ -73,7 +73,7 @@ vec3 leafLight(vec3 colour, vec3 n, float open, float sun, vec3 place, float cle
   float deep = mix(.12, 1.0, smoothstep(.14, .74, open));
   float direct = max(facing * .84 + .16, 0.0) * deep * reach;
   // Photographs of leaves are taken against the light. In the crown they are a deeper, cooler green.
-  colour *= mix(vec3(.66, .84, .74), vec3(.86, .96, .80), open);
+  colour *= mix(vec3(.58, .72, .62), vec3(.62, .76, .60), open);
   vec3 eye = normalize(toEye);
   float back = max(-dot(eye, u_sun), 0.0), glow = back * back * back * (.35 + .65 * open) * reach;
   // Leaves let through about as much light as they send back, so the side away from the sun is never black.
