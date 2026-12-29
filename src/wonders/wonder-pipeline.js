@@ -153,5 +153,32 @@ export class WonderPipeline {
     this.composer.render()
   }
 
+  /** The shaders of all passes, to be made before their first use. */
+  get materials() {
+    const found = new Set(), look = (value, deep) => {
+      if (value?.isMaterial) found.add(value)
+      else if (Array.isArray(value)) for (const item of value) look(item, deep)
+      else if (deep && value && typeof value === 'object' && !value.isScene && !value.isTexture && !value.isWebGLRenderTarget) for (const item of Object.values(value)) look(item, deep - 1)
+    }
+    for (const pass of this.composer.passes) look(pass, 3)
+    return [...found]
+  }
+
+  /** Let the passes run for the first time one after the other. */
+  * warmUp() {
+    const { composer } = this, { passes } = composer
+    composer.renderToScreen = false
+    try {
+      for (let i = 0; i < passes.length; i++) {
+        passes.forEach((pass, j) => { pass.enabled = j <= i })
+        this.render()
+        yield
+      }
+    } finally {
+      composer.renderToScreen = true
+      for (const pass of passes) pass.enabled = true
+    }
+  }
+
   dispose() { for (const pass of this.composer.passes) pass.dispose?.(); this.composer.dispose() }
 }

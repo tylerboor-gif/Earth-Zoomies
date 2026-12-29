@@ -408,6 +408,9 @@ async function dropAt(place, opening = false) {
 
   if (wonder) {
     state.drop = null
+    announce(`Opening · ${place.name}`, 8)
+    await world.readyWonder(place.id, () => sequence === dropSequence)
+    if (sequence !== dropSequence) return
     const crossing = world.enterWonderDirect(place.id, flight)
     state.pendingDrop = false
     announceWonderCrossing(crossing)
@@ -754,17 +757,20 @@ byId('return-globe').addEventListener('click', () => {
   announceWonderCrossing({ action: 'left', wonder: exited })
   resume()
 })
-byId('enter-babylon').addEventListener('click', () => {
+byId('enter-babylon').addEventListener('click', async () => {
   if (world.realm) return
   const near = world.nearWonder(flight)
   if (!near) return
   // A drop that still waits for its ground must not start inside the wonder.
-  dropSequence++
-  state.pendingDrop = false
+  const sequence = ++dropSequence
+  state.pendingDrop = true
   state.drop = null
-  const crossing = world.enterWonderDirect(near, flight)
-  announceWonderCrossing(crossing)
   resume()
+  await world.readyWonder(near, () => sequence === dropSequence)
+  if (sequence !== dropSequence) return
+  const crossing = world.enterWonderDirect(near, flight)
+  state.pendingDrop = false
+  announceWonderCrossing(crossing)
 })
 byId('menu-close').addEventListener('click', resume)
 byId('clear-target').addEventListener('click', () => setDestination(null))

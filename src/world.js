@@ -68,7 +68,7 @@ import { ArtemisRealm } from './wonders/artemis-realm.js'
 import {
   ARTEMIS, ARTEMIS_ENTRY, WATER, artemisFloor, artemisLocal, artemisPosition, artemisWater, crossArtemisReturnGate, resolveArtemis, traceArtemis,
 } from './wonders/artemis-layout.js'
-import { RhodesRealm } from './wonders/rhodes-realm.js'
+import { RhodesRealm, detectSoftwareGl } from './wonders/rhodes-realm.js'
 import { RHODES, RHODES_RETURN_GATE, harborFloor, islandHeight, resolveHarbor, rhodesLocal, rhodesPosition, traceHarbor } from './wonders/rhodes-layout.js'
 import { ride as rhodesWaves } from './wonders/rhodes-sea.js'
 import { inPhotoArea } from './aerial-tiles.js'
@@ -87,6 +87,16 @@ const MESH_EDGE = 33
 const COARSE_MESH = new Float32Array(MESH_EDGE * MESH_EDGE)
 const MAX_TERRAIN_DOWNLOADS = 4
 const MAX_SOURCE_LEVEL = 13
+const REALMS = { rhodes: RhodesRealm, giza: GizaRealm, pharos: PharosRealm, olympia: OlympiaRealm, mausoleum: MausoleumRealm, artemis: ArtemisRealm, babylon: BabylonRealm }
+// Where the player comes in, in metres from the middle of each wonder.
+const ARRIVALS = {
+  rhodes: { x: 0, y: 38, z: -128, heading: Math.PI }, giza: { x: 355, y: 52, z: 24, heading: -Math.PI / 2 }, babylon: { x: 0, y: 40, z: 124, heading: 0 },
+  pharos: PHAROS_ENTRY, olympia: OLYMPIA_ENTRY, mausoleum: MAUSOLEUM_ENTRY, artemis: ARTEMIS_ENTRY,
+}
+const wonderKey = id => Object.entries({ rhodes: RHODES, giza: GIZA, pharos: PHAROS, olympia: OLYMPIA, mausoleum: MAUSOLEUM, artemis: ARTEMIS })
+  .find(([key, place]) => id === key || id === place.id)?.[0] ?? 'babylon'
+// Milliseconds. With a slow connection the statues and trees come after the player.
+const LONGEST_WONDER = 8000
 // Metres per second at most on the way into a wonder.
 const ENTRY_SPEED = 60
 const MAX_MESH_LEVEL = 15
@@ -546,6 +556,7 @@ export class EarthWorld {
     this.mausoleumGround = MAUSOLEUM.base
     this.artemisGround = ARTEMIS.base
     this.wonderTime = 0
+    detectSoftwareGl(this.scene.context._gl)
     this.groundRush = 0
   }
 
@@ -897,35 +908,76 @@ export class EarthWorld {
     return { ...babylonApproach(this.babylonGateAltitude), ground: this.babylonGround, heading: 0 }
   }
 
+  /**
+   * A wonder is far too much for one frame. It is built bit by bit while the player flies near it,
+   * or in the moment after they have picked it.
+   */
+  approachWonder(flight) {
+    if (this.hurrying || performance.now() < (this.nextWonderEntry ?? 0) + 2000) return
+    const near = this.nearWonder(flight)
+    // A phone has no memory to spare for a wonder beside the Earth, and a fall needs every frame.
+    const key = near && this.quality !== 'phone' && flight.mode !== 'drop' ? near : this.coming?.key === near ? near : null
+    if (key && key === this.troubled) return
+    try {
+      this.prepareRealm(key)
+      this.coming?.realm.advance()
+    } catch (error) {
+      console.warn(`The ${key} wonder could not be prepared.`, error)
+      this.coming = undefined
+      this.troubled = key
+    }
+  }
+
+  prepareRealm(key) {
+    const { coming } = this
+    if (coming && (coming.key !== key || coming.quality !== this.realmQuality)) this.dropRealm()
+    if (!key || this.coming) return
+    const realm = new REALMS[key](this.container, this.realmQuality, true)
+    realm.arrival = ARRIVALS[key]
+    this.coming = { key, realm, quality: this.realmQuality }
+  }
+
+  dropRealm() {
+    this.coming?.realm.discard()
+    this.coming = undefined
+  }
+
+  /** Get a wonder ready while the Earth goes on being drawn. `wanted` says whether anyone still waits. */
+  async readyWonder(id, wanted = () => true) {
+    const key = wonderKey(id), until = performance.now() + LONGEST_WONDER
+    this.hurrying = true
+    try {
+      this.prepareRealm(key)
+      const { realm } = this.coming
+      let done = false
+      while (!done && wanted() && performance.now() < until) {
+        const enough = performance.now() + 12
+        do done = realm.advance()
+        while (!done && !realm.waiting && performance.now() < enough)
+        await new Promise(resolve => requestAnimationFrame(resolve))
+      }
+    } catch (error) {
+      console.warn(`The ${key} wonder could not be prepared.`, error)
+      this.coming = undefined
+    } finally {
+      this.hurrying = false
+    }
+  }
+
+  /** The wonder that was prepared, or a new one, now in view. */
+  takeRealm(key) {
+    this.prepareRealm(key)
+    const { realm } = this.coming
+    this.coming = undefined
+    realm.open()
+    return realm
+  }
+
   enterWonderDirect(id, flight) {
-    const key = id === RHODES.id || id === 'rhodes'
-      ? 'rhodes'
-      : id === GIZA.id || id === 'giza'
-        ? 'giza'
-        : id === PHAROS.id || id === 'pharos'
-          ? 'pharos'
-          : id === OLYMPIA.id || id === 'olympia'
-            ? 'olympia'
-            : id === MAUSOLEUM.id || id === 'mausoleum'
-              ? 'mausoleum'
-              : id === ARTEMIS.id || id === 'artemis'
-                ? 'artemis'
-                : 'babylon'
+    const key = wonderKey(id)
     if (this.realm) this.leaveWonder()
     try {
-      this.realm = key === 'rhodes'
-        ? new RhodesRealm(this.container, this.realmQuality)
-        : key === 'giza'
-          ? new GizaRealm(this.container, this.realmQuality)
-          : key === 'pharos'
-            ? new PharosRealm(this.container, this.realmQuality)
-            : key === 'olympia'
-              ? new OlympiaRealm(this.container, this.realmQuality)
-              : key === 'mausoleum'
-                ? new MausoleumRealm(this.container, this.realmQuality)
-                : key === 'artemis'
-                  ? new ArtemisRealm(this.container, this.realmQuality)
-                  : new BabylonRealm(this.container, this.realmQuality)
+      this.realm = this.takeRealm(key)
     } catch (error) {
       console.warn(`The ${key} wonder renderer could not start.`, error)
       return { action: 'unavailable', wonder: key }
@@ -1058,7 +1110,7 @@ export class EarthWorld {
       const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
       if (hit) {
         try {
-          this.realm = new BabylonRealm(this.container, this.realmQuality)
+          this.realm = this.takeRealm('babylon')
         } catch (error) {
           console.warn('The Hanging Gardens renderer could not start.', error)
           return { action: 'unavailable', wonder: 'babylon' }
@@ -1086,7 +1138,7 @@ export class EarthWorld {
       const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
       if (hit) {
         try {
-          this.realm = new RhodesRealm(this.container, this.realmQuality)
+          this.realm = this.takeRealm('rhodes')
         } catch (error) {
           console.warn('The Colossus of Rhodes renderer could not start.', error)
           return { action: 'unavailable', wonder: 'rhodes' }
@@ -1110,7 +1162,7 @@ export class EarthWorld {
       const hit = crossGate(from, to, skyGate) ?? crossGizaLowGate(from, to, this.gizaGround + GIZA.lowGateHeight - GIZA.base)
       if (hit) {
         try {
-          this.realm = new GizaRealm(this.container, this.realmQuality)
+          this.realm = this.takeRealm('giza')
         } catch (error) {
           console.warn('The Great Pyramid of Giza renderer could not start.', error)
           return { action: 'unavailable', wonder: 'giza' }
@@ -1141,7 +1193,7 @@ export class EarthWorld {
       const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
       if (hit) {
         try {
-          this.realm = new PharosRealm(this.container, this.realmQuality)
+          this.realm = this.takeRealm('pharos')
         } catch (error) {
           console.warn('The Lighthouse of Alexandria renderer could not start.', error)
           return { action: 'unavailable', wonder: 'pharos' }
@@ -1175,7 +1227,7 @@ export class EarthWorld {
       const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
       if (hit) {
         try {
-          this.realm = new OlympiaRealm(this.container, this.realmQuality)
+          this.realm = this.takeRealm('olympia')
         } catch (error) {
           console.warn('The Statue of Zeus renderer could not start.', error)
           return { action: 'unavailable', wonder: 'olympia' }
@@ -1209,7 +1261,7 @@ export class EarthWorld {
       const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
       if (hit) {
         try {
-          this.realm = new MausoleumRealm(this.container, this.realmQuality)
+          this.realm = this.takeRealm('mausoleum')
         } catch (error) {
           console.warn('The Mausoleum renderer could not start.', error)
           return { action: 'unavailable', wonder: 'mausoleum' }
@@ -1243,7 +1295,7 @@ export class EarthWorld {
       const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
       if (hit) {
         try {
-          this.realm = new ArtemisRealm(this.container, this.realmQuality)
+          this.realm = this.takeRealm('artemis')
         } catch (error) {
           console.warn('The Artemis renderer could not start.', error)
           return { action: 'unavailable', wonder: 'artemis' }
@@ -1687,7 +1739,10 @@ export class EarthWorld {
   follow(flight, { firstPerson = false, bank = 0, dt = 1 / 60, speedEffects = true, dropView } = {}) {
     const { lat, lon, heading, pitch, mode, altitude, ground } = flight
     const height = Math.max(0, altitude - ground)
-    if (!this.realm) this.updateOutdoorScenery(flight, height)
+    if (!this.realm) {
+      this.updateOutdoorScenery(flight, height)
+      this.approachWonder(flight)
+    }
     const falling = mode === 'drop'
     const crash = mode === 'crash' && !firstPerson ? CesiumMath.clamp(flight.crashProgress || 0, 0, 1) : null
     const airborne = mode === 'flight' || falling
