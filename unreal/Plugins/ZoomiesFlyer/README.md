@@ -2,9 +2,9 @@
 
 The flyer: long dark hair, denim jacket, black T-shirt and jeans, no cape. The face is his own.
 
-`Content/Python/zoomies_flyer_setup.py` imports everything into `/ZoomiesFlyer/Flyer`. It needs the folder `Art/` here, which is too large for Git: unzip `flyer-art.zip` into this folder (it is in the project's files under `unreal/`, and belongs in the game's zip).
+`Content/Python/zoomiesflyer_setup.py` imports everything into `/ZoomiesFlyer/Flyer`. It needs the folder `Art/` here, which is too large for Git: unzip `flyer-art.zip` into this folder (it is in the project's files under `unreal/`, and belongs in the game's zip).
 
-**Not tried in Unreal yet.** The script is written from the 5.8 documentation. The FBX files were opened again in Blender, where size, facing, textures and poses are right.
+**Not compiled or tried in Unreal yet.** The code and the script are written from the documentation. The FBX files were opened again in Blender, where size, facing, textures and poses are right.
 
 ## What there is
 
@@ -18,9 +18,19 @@ The flyer: long dark hair, denim jacket, black T-shirt and jeans, no cape. The f
 - **Skeleton:** one for all three meshes, so clothes and hair can follow the body with `SetLeaderPoseComponent`. Bones have the names of Unreal's mannequin (three spine bones, one neck bone, no fingers), so moves made for the mannequin can be retargeted.
 - **Size:** centimetres, feet at zero, hips at 92, 174 tall with hair. On the flight pawn's `Body`, put him at Z = -92. The files face Y, like Epic's mannequin: turn the mesh by -90 degrees to face X.
 - **Laser eyes:** bones `eye_l` and `eye_r` sit at the front of each pupil, X pointing out of the eye. Use them as sockets, by name. `M_Flyer_Eyes` has `LaserGlow` (0 to 1), `LaserColor` and `LaserBrightness`: make a dynamic material instance for the slot.
-- **Hair:** 16 chains of four bones, `hair_00_0` to `hair_15_3`, hanging from `head`. The moves do not touch them. Nothing swings them yet: they need a physics asset or a small spring solver. `src/flyer/hair.js` has the behavior to match, and its lessons.
+- **Hair:** 16 chains of four bones, `hair_00_0` to `hair_15_3`, hanging from `head`. The moves do not touch them.
+
+## Putting him on the pawn
+
+`UZoomiesCharacterComponent` (`ZoomiesCharacterComponent.h`) is a scene component. Attach it to the flight pawn's `Body`, at zero. When play begins it adds the three meshes below itself, reads `UZoomiesFlightComponent::GetState()`, mixes the moves, swings the hair, blinks and pulls faces. It follows the visibility of `Body`. If any asset is missing it writes one warning and does nothing. Assets are found by path, so a packaged game needs `/ZoomiesFlyer` in `DirectoriesToAlwaysCook`.
+
+- `Core/FlyerMoves.h`: which moves, how much of each. `Core/FlyerHair.h`: the hair, after `src/flyer/hair.js`. Both are plain C++: `sh Tests/run.sh`.
+- `ZoomiesCharacterAnim`: mixes the moves without an animation blueprint.
+- `ZoomiesHairComponent`: worked out around him, so that his speed comes in only as wind; the world's moving origin does not disturb it.
 
 ## Moves
+
+Walk, jog and sprint all start with the left foot farthest forward, so they blend in step.
 
 Looping: `Idle`, `Walk` (3.2 m/s), `Jog` (5.2), `Sprint` (21.6), `Hover`, `FlySlowClumsy`, `FlySlowSteady`, `FlyFast`, `Boost`, `OpeningFall`, `Parachute`.
 Once: `Launch` (1.6 s), `Jump` (0.9), `Brake` (1.4), `SuperheroLanding` (1.5, from impact), `Knockback` (1.1).

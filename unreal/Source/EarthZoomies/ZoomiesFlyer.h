@@ -7,7 +7,7 @@
 #include "ZoomiesFlyer.generated.h"
 
 class UCameraComponent;
-class UStaticMeshComponent;
+class UZoomiesCharacterComponent;
 class UZoomiesEarth;
 class UZoomiesLaserComponent;
 
@@ -43,6 +43,7 @@ private:
 	void ShowFlight(bool bShow);
 
 	UPROPERTY(VisibleAnywhere, Category = "Zoomies") TObjectPtr<UCameraComponent> SpaceCamera;
+	UPROPERTY(VisibleAnywhere, Category = "Zoomies") TObjectPtr<UZoomiesCharacterComponent> Character;
 	UPROPERTY(VisibleAnywhere, Category = "Zoomies") TObjectPtr<UZoomiesLaserComponent> Laser;
 	UPROPERTY() TObjectPtr<UZoomiesEarth> Earth;
 

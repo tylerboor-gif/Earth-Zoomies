@@ -1,12 +1,10 @@
 #include "ZoomiesFlyer.h"
 
 #include "Camera/CameraComponent.h"
-#include "Components/StaticMeshComponent.h"
 #include "Engine/GameInstance.h"
 #include "Engine/HitResult.h"
-#include "Engine/StaticMesh.h"
 #include "EnhancedInputComponent.h"
-#include "UObject/ConstructorHelpers.h"
+#include "ZoomiesCharacterComponent.h"
 #include "ZoomiesChaseCameraComponent.h"
 #include "ZoomiesCoreLog.h"
 #include "ZoomiesEarth.h"
@@ -32,24 +30,8 @@ AZoomiesFlyer::AZoomiesFlyer()
 
 	Laser = CreateDefaultSubobject<UZoomiesLaserComponent>(TEXT("Laser"));
 
-	// A stand-in out of Unreal's basic shapes, 1 m across each, until the character is here.
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> Ball(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> Rod(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
-	const auto Part = [this](const TCHAR* Name, UStaticMesh* Mesh, const FVector& At, const FVector& Size)
-	{
-		UStaticMeshComponent* Made = CreateDefaultSubobject<UStaticMeshComponent>(Name);
-		Made->SetupAttachment(Body);
-		Made->SetStaticMesh(Mesh);
-		Made->SetRelativeLocation(At);
-		Made->SetRelativeScale3D(Size);
-		Made->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	};
-	Part(TEXT("Head"), Ball.Object, FVector(0, 0, 76), FVector(0.21, 0.19, 0.27));
-	Part(TEXT("Chest"), Rod.Object, FVector(0, 0, 32), FVector(0.24, 0.42, 0.56));
-	Part(TEXT("LeftArm"), Rod.Object, FVector(0, -28, 28), FVector(0.11, 0.11, 0.62));
-	Part(TEXT("RightArm"), Rod.Object, FVector(0, 28, 28), FVector(0.11, 0.11, 0.62));
-	Part(TEXT("LeftLeg"), Rod.Object, FVector(0, -11, -44), FVector(0.16, 0.16, 0.92));
-	Part(TEXT("RightLeg"), Rod.Object, FVector(0, 11, -44), FVector(0.16, 0.16, 0.92));
+	Character = CreateDefaultSubobject<UZoomiesCharacterComponent>(TEXT("Character"));
+	Character->SetupAttachment(Body);
 }
 
 void AZoomiesFlyer::BeginPlay()
