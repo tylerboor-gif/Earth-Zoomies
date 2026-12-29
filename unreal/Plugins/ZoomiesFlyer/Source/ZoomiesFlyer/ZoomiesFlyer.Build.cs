@@ -6,6 +6,6 @@ public class ZoomiesFlyer : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine" });
-		PrivateDependencyModuleNames.Add("ZoomiesFlight");
+		PrivateDependencyModuleNames.AddRange(new[] { "ProceduralMeshComponent", "ZoomiesFlight" });
 	}
 }
