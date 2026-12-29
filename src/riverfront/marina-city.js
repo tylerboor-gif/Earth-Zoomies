@@ -1,4 +1,5 @@
-import { CAST, GLASS, LAMP, PAINT, RAILING, STEEL } from './solid.js'
+import { carSolids, parkedCar, pickCar } from '../cars/parking.js'
+import { CAST, GLASS, LAMP, RAILING, STEEL } from './solid.js'
 
 // Bertrand Goldberg's two corncobs of 1964: a round core, sixteen bays with a half-round balcony each, and nineteen
 // open storeys of parked cars that wind up below the homes. Heights above the river, in metres, from marinacity.org.
@@ -7,7 +8,6 @@ const FEET = .3048, BAYS = 16, TURN = 2 * Math.PI
 const HOMES = 194.5 * FEET + 4.4, STOREY = 8.5 * FEET, FLOORS = 40, ROOF = HOMES + FLOORS * STOREY, TOP = 588 * FEET
 const DECKS = 17, WALL = 15.2, LOBE = 16.1
 const CONCRETE = [196, 188, 170], SHADED = [150, 144, 132], IRON = [70, 70, 66]
-const CARS = [[178, 28, 26], [196, 196, 192], [232, 232, 228], [34, 38, 44], [52, 74, 112], [96, 100, 102], [150, 118, 60], [70, 92, 74], [120, 30, 34], [208, 170, 60], [44, 44, 46], [140, 148, 154]]
 
 /** Half circles side by side, as [angle, radius]. deep: how round they are, 1 for a true half circle. */
 function lobes(steps, radius, deep) {
@@ -81,7 +81,9 @@ function tower(mesh, front, walls, x, y, twist) {
     // A column stands beside every second car.
     if (roll < .16) continue
     const angle = (k + .5) / places * TURN, z = first + (turn + angle / TURN) * pitch
-    parked(mesh, at(angle, 14.0 + roll * .4, z), out(angle), CARS[Math.floor(roll * 997) % CARS.length], roll)
+    const { kind, paint } = pickCar({ region: 'america' }, roll), [east, north, up] = at(angle, 14.0 + roll * .3, z), dir = out(angle)
+    mesh.cars.push(...parkedCar(kind, [east, north], dir, up + .03, paint))
+    for (const { middle, reach, across, low, high } of carSolids(kind, [east, north], dir, up)) walls.box(middle, dir, reach, across, low, high)
   }
   for (let turn = 0; turn < DECKS; turn++) for (let k = 0; k < 8; k++) {
     const angle = (k + .5) / 8 * TURN, z = first + (turn + 1 + angle / TURN) * pitch - .3
@@ -99,25 +101,4 @@ function tower(mesh, front, walls, x, y, twist) {
     walls.add(at(a, 11.6, 0), at(b, 11.6, 0), ground - 6, first)
   }
   mesh.turned([x + 1.5, y], [[.16, water + TOP], [.1, water + TOP + 7], [.02, water + TOP + 11]], 5, STEEL, [170, 60, 50])
-}
-
-/** A parked car, nose outwards: a body and a cabin, enough from the river. */
-function parked(mesh, [x, y, z], dir, colour, roll) {
-  const long = 2.2, tall = roll > .72 ? 1.0 : .82
-  mesh.under(.6, 0, () => {
-    mesh.box([x, y], dir, long, .88, z + .22, z + tall, PAINT, colour)
-    const at = (i, j, up) => [x + dir[0] * i - dir[1] * j, y + dir[1] * i + dir[0] * j, z + up], roof = tall + .56
-    const low = [[1.15, .8], [-1.7, .8], [-1.7, -.8], [1.15, -.8]].map(([i, j]) => at(i, j, tall)), high = [[.35, .66], [-1.2, .66], [-1.2, -.66], [.35, -.66]].map(([i, j]) => at(i, j, roof))
-    low.forEach((p, i) => {
-      const next = (i + 1) % 4
-      mesh.face([p, low[next], high[next], high[i]], [(p[0] + low[next][0]) / 2 - x, (p[1] + low[next][1]) / 2 - y, .4], PAINT, [28, 32, 36])
-    })
-    mesh.face(high, [0, 0, 1], PAINT, colour)
-    mesh.close(() => {
-      for (const side of [-1, 1]) {
-        mesh.box(at(long - .02, side * .6, 0), dir, .04, .16, z + tall - .26, z + tall - .12, PAINT, [240, 238, 226])
-        for (const end of [1.35, -1.35]) mesh.box(at(end, side * .8, 0), dir, .32, .1, z, z + .6, PAINT, [22, 22, 23])
-      }
-    })
-  })
 }

@@ -397,27 +397,17 @@ vec3 kerbFace(vec3 base, vec2 st, float range) {
   return stone * (1.0 - .14 * smoothstep(.60, .85, tileGrain(vec2(st.x * 1.7, st.y * 9.0))) * close);
 }
 
-// Car paint, glass, wheels and steel. The flag says which panel of the car this is.
-// Stone courses and car bodies: surfaces whose shape is finer than their triangles.
-vec3 bodyCurve(vec3 n, vec2 st, vec2 size, int flag, int family) {
+// Stone courses, whose shape is finer than their triangles.
+vec3 bodyCurve(vec3 n, vec2 st, int family) {
   if (family == 5) {
     // Each course is an upright face with a ledge on top, until they get too fine to tell apart.
     float pixel = fwidth(st.y) / .78, ledge = smoothstep(.62 - pixel, .62 + pixel, fract(st.y / .78));
     return normalize(mix(mix(vec3(n.xy, .12), vec3(n.xy * .22, 1.0), ledge), n, smoothstep(.12, .42, pixel)));
   }
-  if (family == 0 && size.x > 1.5 && size.y > .5 && fwidth(st.y) < .03) {
-    // Pressed steel: a crease under the windows, a hollow below it, and lips around the wheels.
-    float rise = size.x > 5.2 ? .34 : size.x > 4.72 ? .22 : .06, line = st.y - .74 - rise * .7;
-    n.z += .34 * smoothstep(-.012, .012, line) * smoothstep(.14, .02, line) - .30 * smoothstep(.012, -.012, line) * smoothstep(-.26, -.03, line);
-    n.z += .16 * smoothstep(.16, .0, abs(st.y - .40)) * sign(.40 - st.y + .001) * -1.0;
-    float wheels = min(length(vec2(st.x - .82, st.y - .33)), length(vec2(st.x - size.x + .86, st.y - .33)));
-    n.z += .55 * smoothstep(.47, .41, wheels) * step(.33, st.y);
-    n = normalize(n);
-  }
   return n;
 }
 
-// The street as a car sees it, for paint and glass to mirror: road below, fronts with windows, sky in the gap.
+// The street as a window sees it, for glass to mirror: road below, fronts with windows, sky in the gap.
 vec3 streetSeen(vec3 ray) {
   float turn = atan(ray.y, ray.x), climb = ray.z / max(length(ray.xy), .02);
   float plot = turn * 5.1, roof = mix(.35, 1.5, surfaceNoise(vec2(floor(plot), 4.0)));
@@ -431,72 +421,10 @@ vec3 streetSeen(vec3 ray) {
   return mix(road, seen, smoothstep(-.03, .02, climb));
 }
 
-// How far the line of sight moves sideways and up for each metre it goes level into the car.
-vec2 sightInto(vec3 n, vec2 st, vec3 toEye) {
-  float level = length(n.xy);
-  if (level < .1) return vec2(0.0);
-  vec2 in_ = -n.xy / level, along = vec2(-in_.y, in_.x);
-  float same = dot(dFdx(v_place.xy), along) * dFdx(st.x) + dot(dFdy(v_place.xy), along) * dFdy(st.x);
-  vec3 ray = -normalize(toEye);
-  return clamp(vec2(dot(ray.xy, along) * sign(same), ray.z) / max(dot(ray.xy, in_), .2), -3.0, 3.0);
-}
-
-// Seats, wheel and dashboard behind the glass, and daylight through the windows on the far side.
-vec3 cabinSeen(vec2 st, vec2 sight, float belt, float top, bool side, bool front, float long_) {
-  // The windscreen leans back, so its top is nearer to the seats than its foot.
-  float lean = side ? 0.0 : (st.y - belt) * 1.3;
-  vec3 dark = vec3(.018, .018, .020);
-  vec2 far = st + sight * (side ? 1.35 : 2.6 - lean);
-  float half_ = side ? long_ * .22 : .52;
-  vec2 mid = vec2(side ? long_ * .54 : 0.0, (belt + top) * .5 + .02);
-  float window = covered(distanceToBox(far - mid, vec2(half_, (top - belt) * .5 - .08)), .03);
-  if (side) window *= smoothstep(.03, .06, abs(far.x - long_ * .52));
-  vec3 seen = mix(dark, vec3(.34, .36, .37) * (.7 + .5 * smoothstep(belt, top, far.y)), window);
-  // Seats with their headrests, in two rows.
-  for (int i = 1; i >= 0; i--) {
-    vec2 q = st + sight * (side ? .42 : (front ? 1.0 + .85 * float(i) : 1.6 - .85 * float(i)) - lean);
-    if (side) q.x -= long_ * (.47 + .20 * float(i)); else q.x = abs(q.x) - .36;
-    q.y -= belt;
-    float back = distanceToBox(q - vec2(side ? q.y * .18 : 0.0, -.12), vec2(side ? .07 : .22, .22)) - .03;
-    float rest = distanceToBox(q - vec2(side ? .05 : 0.0, .22), vec2(side ? .035 : .10, .055)) - .025;
-    float post = distanceToBox(q - vec2(side ? .04 : 0.0, .13), vec2(side ? .01 : .05, .05));
-    seen = mix(seen, vec3(.060, .056, .052) * (1.0 + .7 * smoothstep(-.1, .25, q.y)), covered(min(min(back, rest), post), .012));
-  }
-  if (front) {
-    vec2 w = st + sight * max(.05, .52 - lean) - vec2(.34, belt + .02);
-    seen = mix(seen, vec3(.045), covered(abs(length(w * vec2(1.0, 1.15)) - .17) - .013, .008));
-    vec2 d = st + sight * max(.0, .30 - lean);
-    seen = mix(seen, vec3(.05, .049, .047) * (.7 + .6 * smoothstep(belt - .1, belt + .04, d.y)), covered(d.y - belt - .02 - .03 * smoothstep(.12, .0, abs(d.x - .34) - .16), .008));
-    // The mirror inside.
-    seen = mix(seen, vec3(.03), covered(distanceToBox(st + sight * .08 - vec2(0.0, top - .13), vec2(.11, .026)) - .01, .008));
-  }
-  return seen;
-}
-
-Look streetObject(vec3 base, vec2 st, vec2 size, int flag, int family, float range, vec3 n, vec3 toEye) {
-  vec2 sight = family <= 1 && size.x > 1.5 && range < 45.0 ? sightInto(n, st, toEye) : vec2(0.0);
+// Steel, stone courses, rails and the glass of shelters.
+Look streetObject(vec3 base, vec2 st, int family) {
   Look look = Look(base, .5, 1.0);
-  float aa = clamp(length(fwidth(st)) * .6, .003, .3), near = 1.0 - smoothstep(18.0, 70.0, range);
-  if (family == 2) {
-    float r = length(st);
-    look.colour = mix(vec3(.055), vec3(.50, .51, .53) * (.55 + .45 * step(.35, abs(sin(atan(st.y, st.x) * 2.5)))), covered(r - .62, aa * 1.5));
-    look.colour = mix(look.colour, vec3(.32), covered(r - .16, aa));
-    look.gloss = .55 * covered(r - .62, aa);
-    look.colour *= mix(1.0, .55, covered(abs(r - .64) - .03, aa));
-    return look;
-  }
-  if (family == 6) {
-    // The word TAXI in black on a lit box.
-    vec2 p = vec2(st.x * 2.3 + 2.0, (st.y - .5) * 1.5);
-    float slot = floor(p.x);
-    vec2 q = vec2(fract(p.x) - .5, p.y);
-    float d = 9.0, h = .42;
-    if (slot == 0.0) d = min(distanceToBox(q - vec2(0.0, h - .07), vec2(.34, .07)), distanceToBox(q, vec2(.075, h)));
-    else if (slot == 1.0) d = max(min(abs(abs(q.x) - (h - q.y) * .36) - .075, distanceToBox(q + vec2(0.0, .14), vec2(.2, .055))), abs(q.y) - h);
-    else if (slot == 2.0) d = max(abs(abs(q.x) - abs(q.y) * .68) - .075, abs(q.y) - h);
-    else if (slot == 3.0) d = distanceToBox(q, vec2(.075, h));
-    return Look(mix(base * 1.05, vec3(.03), covered(d, max(fwidth(p.x), .01) * .7)), .1, 1.0);
-  }
+  float aa = clamp(length(fwidth(st)) * .6, .003, .3);
   if (family == 3) return look;
   if (family == 5) {
     // Courses of limestone blocks: some paler, some broken away, with sand on the ledges.
@@ -521,95 +449,7 @@ Look streetObject(vec3 base, vec2 st, vec2 size, int flag, int family, float ran
     look.gloss = 0.0;
     return look;
   }
-  if (size.x < 1.5) return Look(mix(base, vec3(.55, .65, .68), .3), .8, 1.0);
-  bool van = size.x > 5.2, high = size.x > 4.72 && !van;
-  if (family == 1) {
-    look.gloss = .95;
-    look.colour = vec3(.05, .052, .054);
-    if (range < 45.0) {
-      float sill = van ? 1.32 : high ? 1.20 : 1.05, crown = van ? 2.10 : high ? 1.64 : 1.36;
-      look.colour = mix(look.colour, pow(cabinSeen(st, sight, sill, crown, size.y > 1.5, flag == 8, size.x) * 2.3, vec3(.4545)), 1.0 - smoothstep(28.0, 45.0, range));
-    }
-    if (size.y > 1.5) {
-      // Side windows: pillars, a frame along the roof and a bright strip under the glass.
-      float belt = van ? 1.32 : high ? 1.20 : 1.05, top = van ? 2.10 : high ? 1.64 : 1.36;
-      float pillar = min(abs(st.x - size.x * .52), van && st.x > size.x * .5 ? 0.0 : 9.0) - .05;
-      float body = max(covered(top - st.y, aa), covered(belt - .03 - st.y, aa) * 0.0);
-      body = max(max(covered(pillar, aa), body), covered(st.y - belt, aa));
-      look.colour = mix(look.colour, base, body);
-      look.colour = mix(look.colour, vec3(.50, .51, .52), covered(abs(st.y - belt - .012) - .014, aa) * near * (van ? 0.0 : 1.0));
-      look.gloss = mix(.95, .6, body);
-    } else if (flag == 8) {
-      // Wipers, and the dark border that hides the glue.
-      float wiper = abs(st.y - 1.0 - (high ? .13 : van ? .27 : 0.0) - .10 * fract((st.x + .62) / .62)) - .008;
-      look.colour = mix(look.colour, vec3(.02), covered(wiper, aa) * near * step(abs(st.x), .56));
-    }
-    return look;
-  }
-  float x = st.x, y = st.y;
-  if (size.y > .5) {
-    // The side: wheel arches, doors, handles, sill and lamps that wrap around the corners.
-    float wheels = min(length(vec2(x - .82, y - .33)), length(vec2(x - size.x + .86, y - .33))), arch = wheels - .39;
-    float rise = van ? .34 : high ? .22 : .06;
-    look.colour *= 1.0 + .16 * smoothstep(.012, 0.0, abs(y - .70 - rise * .4) - .004) * near;
-    look.colour *= 1.0 - .22 * covered(abs(wheels - .43) - .012, aa) * near;
-    look.colour = mix(look.colour, vec3(.018), covered(arch, aa));
-    float seam = min(min(abs(x - size.x * .315), abs(x - size.x * .52)), abs(x - size.x * .735)) - .007;
-    look.colour *= 1.0 - .55 * covered(seam + .003, aa) * near * step(.32, y) * step(.42, wheels);
-    look.colour = mix(look.colour, vec3(.035), covered(y - (high ? .36 : .27), aa) * .9);
-    look.colour *= 1.0 - .30 * covered(length((vec2(min(abs(x - size.x * .475), abs(x - size.x * .69)), y - .83 - rise * .8)) * vec2(.5, 1.0)) - .035, .012) * near;
-    float handle = distanceToBox(vec2(min(abs(x - size.x * .475), abs(x - size.x * .69)), y - .82 - rise * .8), vec2(.09, .013));
-    look.colour = mix(look.colour, base * .45 + .12, covered(handle, aa) * near);
-    float nose = covered(distanceToBox(vec2(x - .08, y - .66 - rise * .8), vec2(.22, .062)), aa), back = covered(distanceToBox(vec2(x - size.x + .06, y - .80 - rise), vec2(.20, .075)), aa);
-    look.colour = mix(mix(look.colour, mix(vec3(.30, .32, .34), vec3(.62, .64, .65), smoothstep(-.06, .06, y - .66 - rise * .8)), nose), vec3(.40, .016, .014), back);
-    if (flag == 1) {
-      // A taxi's chequered band along the doors.
-      vec2 cell = floor(vec2(x, y - .60 - rise * .4) / .062);
-      float band = covered(distanceToBox(vec2(x - size.x * .52, y - .662 - rise * .4), vec2(size.x * .5 - 1.28, .062)), aa);
-      float dark = mix(mod(cell.x + cell.y, 2.0), .5, smoothstep(.02, .06, aa));
-      look.colour = mix(look.colour, mix(look.colour, vec3(.025), dark), band);
-    }
-    look.gloss = mix(look.gloss, .9, max(nose, back)) * (1.0 - covered(arch, aa)) * (1.0 - .8 * covered(y - .27, aa));
-    return look;
-  }
-  float rise = van ? .30 : high ? .18 : .04, wide = van ? .80 : high ? .77 : .72;
-  if (flag == 2) {
-    // The front: lamps with a dark rim, a grille with bars, the plate and the intake below.
-    float level = .63 + rise * .7, tall = .058 + rise * .12;
-    vec2 lampAt = vec2(abs(x) - wide + .20, y - level);
-    float light = distanceToBox(vec2(lampAt.x, lampAt.y - .10 * lampAt.x), vec2(.20, tall) - .02) - .02;
-    float grille = distanceToBox(vec2(x, y - level + .02), vec2(.42 - .25 * max(0.0, level - y), .075 + rise * .3) - .02) - .02;
-    float intake = distanceToBox(vec2(x, y - .33), vec2(wide - .16, .062) - .02) - .02;
-    // Openings: a bright rim, slats at the front, and darkness some way behind them.
-    float hole = min(grille, intake);
-    vec2 deep = vec2(x, y) + sight * .055;
-    float walls = covered(min(distanceToBox(vec2(deep.x, deep.y - level + .02), vec2(.42, .075 + rise * .3)), distanceToBox(vec2(deep.x, deep.y - .33), vec2(wide - .16, .062))), .006);
-    float slat = grille < intake ? stripes(y, .040, .012, fwidth(y)) : max(stripes(y, .062, .010, fwidth(y)), stripes(x, .30, .012, fwidth(x)));
-    vec3 inside = mix(vec3(.10), vec3(.012), walls);
-    inside = mix(inside, grille < intake ? vec3(.40, .41, .42) * (.7 + .5 * smoothstep(.0, .5, fract(y / .040))) : vec3(.07), slat);
-    look.colour = mix(look.colour, inside, covered(hole, aa));
-    look.gloss = mix(look.gloss, slat * .7, covered(hole, aa));
-    look.colour = mix(look.colour, vec3(.64, .65, .66), covered(abs(grille) - .012, aa) * near);
-    look.colour *= 1.0 - .55 * covered(abs(intake) - .006, aa) * near;
-    // Lamps: a clear cover over a chromed bowl, with two round lenses and a strip of daytime light.
-    vec2 bowl = lampAt + vec2(sign(x) * sight.x, sight.y) * .06;
-    float lens = length(vec2(abs(bowl.x) - .085, bowl.y) * vec2(1.0, 1.05)), reachOf = tall * .80;
-    vec3 lamp = mix(vec3(.16, .165, .17), vec3(.46, .48, .50), smoothstep(-tall, tall, bowl.y + .03 * sin(bowl.x * 60.0)));
-    lamp = mix(lamp, vec3(.05), covered(abs(lens - reachOf) - .007, .004));
-    lamp = mix(lamp, mix(vec3(.86, .89, .92), vec3(.24, .27, .31), smoothstep(.0, reachOf, length(vec2(abs(bowl.x) - .085, bowl.y - .015)))), covered(lens - reachOf + .009, .004));
-    lamp = mix(lamp, vec3(.95, .95, .92), covered(abs(bowl.y + tall * .92) - .006, .004));
-    look.colour = mix(look.colour, vec3(.03), covered(light - .012, aa));
-    look.colour = mix(look.colour, lamp, covered(light, aa));
-    look.gloss = mix(look.gloss, .95, covered(light, aa));
-    look.colour = mix(look.colour, vec3(.74, .75, .72), covered(distanceToBox(vec2(x, y - .455), vec2(.155, .048)), aa));
-    look.colour = mix(look.colour, vec3(.03), covered(y - .24, aa));
-  } else if (flag == 6) {
-    float light = distanceToBox(vec2(abs(x) - wide + .16, y - .78 - rise), vec2(.19, .062 + rise * .2));
-    look.colour *= 1.0 - .5 * covered(abs(distanceToBox(vec2(x, y - .86), vec2(wide - .06, .30))) - .006, aa) * near;
-    look.colour = mix(look.colour, vec3(.74, .75, .72), covered(distanceToBox(vec2(x, y - .66), vec2(.155, .052)), aa));
-    look.colour = mix(look.colour, vec3(.40, .016, .014) * (.7 + 1.1 * smoothstep(.05, .0, abs(y + sight.y * .03 - .78 - rise)) + .25 * step(.5, fract((x + sight.x * .03) * 40.0)) * near), covered(light, aa));
-    look.colour = mix(look.colour, vec3(.035), covered(y - .34, aa));
-  }
-  return look;
+  // Glass of shelters and boards.
+  return Look(mix(base, vec3(.55, .65, .68), .3), .8, 1.0);
 }
 `

@@ -463,7 +463,7 @@ export class EarthWorld {
     this.viewer.terrainProvider = this.terrainTiles.provider(() => this.scene.requestRender())
     this.buildings = new CityBuildings(this.scene, (x, y, level) => this.terrainTiles.samplerForTile(x, y, level), this.addressAerial, this.daylight, this.turns, this.uploads)
     this.places.streets = this.buildings.layer
-    this.riverfront = new RiverfrontScene(this.scene, { photos: this.addressAerial, daylight: this.daylight, sun: this.buildings.layer.sun, onFront: front => { this.terrainTiles.front = front } })
+    this.riverfront = new RiverfrontScene(this.scene, { photos: this.addressAerial, daylight: this.daylight, sun: this.buildings.layer.sun, garage: this.buildings.layer.garage, onFront: front => { this.terrainTiles.front = front } })
     this.addressAerial.yards.onHomes = homes => this.buildings.setYards(homes)
     this.laser = new LaserSurvey({ turns: this.turns, onSurveys: (tile, surveys) => this.buildings.refine(tile, { surveys }), onGrid: grid => this.places.measure(grid) })
     this.photographs = new PhotoDistricts(this.scene, regions => this.buildings.setPhotoCoverage(regions))

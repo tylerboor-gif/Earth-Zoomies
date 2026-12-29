@@ -1,8 +1,6 @@
-// Things that stand in streets and yards in many copies: cars, poles, mailboxes, bins. Each is built once,
+// Things that stand in streets and yards in many copies: poles, mailboxes, bins. Each is built once,
 // around its own middle and facing east, and the graphics card draws it wherever the tile says one stands.
-import { closeCar } from './cars.js'
 import { turned } from './ironwork.js'
-import { CARS, car } from './street-life.js'
 import { Mesh } from './tile.js'
 
 /** Takes the colour of its copy. No real thing is painted like this. */
@@ -116,7 +114,6 @@ function flag(mesh, detail) {
 // near: up to how many metres the first version is drawn. far: where the second ends.
 const both = (build, near, far) => ({ build: [mesh => build(mesh, 8), mesh => build(mesh, 4)], near, far })
 export const PROPS = [
-  ...CARS.map(model => ({ build: [mesh => closeCar(mesh, [0, 0], [1, 0], 0, model, PAINTED), mesh => car(mesh, [0, 0], [1, 0], 0, model, PAINTED)], near: 46, far: 460 })),
   { name: 'pole', ...both(pole, 40, 420) },
   { name: 'transformer', ...both((mesh, sides) => pole(mesh, sides, true), 40, 420) },
   { name: 'lampArm', ...both(lampArm, 40, 320) },

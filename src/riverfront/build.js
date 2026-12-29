@@ -17,5 +17,5 @@ export function buildFront(front) {
     buildBoat(boat, kind)
     return boat.finish()
   })
-  return { ...mesh.finish(), boats, solids: { walls: walls.walls, cells: walls.cells } }
+  return { ...mesh.finish(), boats, cars: new Float32Array(mesh.cars), solids: { walls: walls.walls, cells: walls.cells } }
 }

@@ -1,6 +1,6 @@
 import { Cartesian3, Credit } from 'cesium'
 import { largestBlock } from './city/blocks.js'
-import { GRID_SIZE, ZOOM, contains, fromTilePosition, gridIndex } from './city/tile.js'
+import { GRID_SIZE, ZOOM, contains, fromTilePosition, gridIndex, withThings } from './city/tile.js'
 import { StreetLayer } from './city/layer.js'
 import { SUNWARD } from './sun.js'
 import { frontIn, frontUrl } from './riverfront/front.js'
@@ -26,7 +26,7 @@ const QUALITY = {
   high: { radius: 2, tiles: 21, cache: 28, features: 9000, height: 6500, fine: 300 },
 }
 const SUN = new Cartesian3(...SUNWARD)
-const BUILDING_CREDIT = 'Buildings and streets © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, Microsoft and others via <a href="https://overturemaps.org" target="_blank" rel="noopener">Overture Maps</a> · Roofs measured by <a href="https://www.usgs.gov/3d-elevation-program" target="_blank" rel="noopener">USGS 3DEP</a> and NOAA · <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a>'
+const BUILDING_CREDIT = 'Buildings and streets © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, Microsoft and others via <a href="https://overturemaps.org" target="_blank" rel="noopener">Overture Maps</a> · Roofs measured by <a href="https://www.usgs.gov/3d-elevation-program" target="_blank" rel="noopener">USGS 3DEP</a> and NOAA · Cars from the <a href="https://carla.org" target="_blank" rel="noopener">CARLA</a> simulator, CC BY 4.0, simplified, and based on "<a href="https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5" target="_blank" rel="noopener">Generic passenger car pack</a>" by <a href="https://sketchfab.com/comrade1280" target="_blank" rel="noopener">Comrade1280</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> · <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a>'
 
 const wrapped = x => ((x % TILES) + TILES) % TILES
 const clamp = (value, min, max) => Math.max(min, Math.min(value, max))
@@ -277,8 +277,10 @@ export class CityBuildings {
     this.layer.renew(tile)
     if (built.changes) {
       // The same footprints with better roofs. The grid of the tile holds these very objects.
-      const { changes, ...rest } = built
+      const { changes, things, ...rest } = built
       Object.assign(tile, rest)
+      // Once the drives are known, cars stand on them. They are as solid as those before.
+      tile.cells = withThings(tile.cells, things, tile.extent)
       for (const [index, change] of changes) Object.assign(tile.suburbBuildings[index], change)
       this.layer.add(tile)
       this.scene.requestRender()
