@@ -36,4 +36,4 @@ g++ -std=c++20 -I ../Source/ZoomiesCore/Public geo_test.cpp -o /tmp/geo_test && 
 
 ## What happens on Play
 
-The map is empty. `AZoomiesGameMode` makes the player (`AZoomiesPlayer`: menus, drops), the flyer (`AZoomiesFlyer`: controls, joins ZoomiesFlight to the Earth) and the globe (`AZoomiesGlobe`: ground, sun, sky). With the player's Google key the ground is Google's 3D world; without it, aerial photos on a smooth globe. The key is kept in `~/Library/Application Support/Earth Zoomies/google-maps-key`, the file the browser game's Mac app uses.
+The map is empty. `AZoomiesGameMode` makes the player (`AZoomiesPlayer`: menus, drops), the flyer (`AZoomiesFlyer`: controls, joins ZoomiesFlight to the Earth) and the globe (`AZoomiesGlobe`: ground, sun, sky). With the player's Google key the ground is Google's 3D world; without it, aerial photos on a smooth globe with no hills. Where `ZoomiesWorld` has laid a street, the globe cuts its own ground away. The key is kept in `~/Library/Application Support/Earth Zoomies/google-maps-key`, the file the browser game's Mac app uses.

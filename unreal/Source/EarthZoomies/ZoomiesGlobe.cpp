@@ -3,15 +3,20 @@
 #include "Async/Async.h"
 #include "Cesium3DTileset.h"
 #include "Cesium3DTilesetLoadFailureDetails.h"
+#include "CesiumCartographicPolygon.h"
 #include "CesiumGeoreference.h"
+#include "CesiumPolygonRasterOverlay.h"
 #include "CesiumSampleHeightResult.h"
 #include "CesiumSunSky.h"
 #include "CesiumUrlTemplateRasterOverlay.h"
 #include "Engine/PostProcessVolume.h"
+#include "Engine/HitResult.h"
 #include "Engine/World.h"
 #include "GoogleKey.h"
+#include "TimerManager.h"
 #include "ZoomiesCoreLog.h"
 #include "ZoomiesEarth.h"
+#include "ZoomiesPlaces.h"
 
 #define LOCTEXT_NAMESPACE "ZoomiesGlobe"
 
@@ -40,12 +45,23 @@ void AZoomiesGlobe::BeginPlay()
 
 	FailureHandle = OnCesium3DTilesetLoadFailure.AddUObject(this, &AZoomiesGlobe::OnGroundFailed);
 	ReloadGround();
+
+	Places = UZoomiesPlaces::Get(this);
+	if (!Places) return;
+	Places->OnTileReady.AddUObject(this, &AZoomiesGlobe::CutOut);
+	Places->OnTileGone.AddUObject(this, &AZoomiesGlobe::FillIn);
+	for (const FIntPoint& Tile : Places->GetReadyTiles()) CutOut(Tile, UZoomiesPlaces::CornersOf(Tile));
 }
 
 void AZoomiesGlobe::EndPlay(const EEndPlayReason::Type Reason)
 {
 	OnCesium3DTilesetLoadFailure.Remove(FailureHandle);
 	if (Earth) Earth->OnOriginMoved.RemoveAll(this);
+	if (Places)
+	{
+		Places->OnTileReady.RemoveAll(this);
+		Places->OnTileGone.RemoveAll(this);
+	}
 	Super::EndPlay(Reason);
 }
 
@@ -92,14 +108,28 @@ void AZoomiesGlobe::ReloadGround()
 	}
 	Ground->FinishSpawning(FTransform::Identity);
 	if (!bGoogle) AddPhotos();
+	Cutter = nullptr;
+	Cut();
 }
 
 void AZoomiesGlobe::FindHeight(double Lon, double Lat, TFunction<void(TOptional<double>)> Done)
 {
 	if (!bGoogle)
 	{
-		// The smooth globe is the ellipsoid itself.
-		Done(0.0);
+		const TWeakObjectPtr<AZoomiesGlobe> Weak(this);
+		FTimerHandle Next;
+		GetWorldTimerManager().SetTimer(Next, FTimerDelegate::CreateLambda([Weak, Lon, Lat, Done]
+		{
+			if (!Weak.IsValid() || !Weak->Places) return;
+			FHitResult Hit;
+			const UZoomiesEarth* On = Weak->Earth;
+			if (Weak->Places->GetReadiness(Lon, Lat) >= 1.0f && On->FindGround(On->GeoToWorld(Lon, Lat, 10000.0), Hit))
+			{
+				Done(On->WorldToGeo(Hit.ImpactPoint).Height);
+				return;
+			}
+			Weak->FindHeight(Lon, Lat, Done);
+		}), 0.25f, false);
 		return;
 	}
 	Ground->SampleHeightMostDetailed({ FVector(Lon, Lat, 0.0) }, FCesiumSampleHeightMostDetailedCallback::CreateLambda(
@@ -135,6 +165,48 @@ void AZoomiesGlobe::AddPhotos()
 		Add(TEXT("America"), TEXT("Overlay1"), TEXT("https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{reverseY}/{x}"),
 			ECesiumUrlTemplateRasterOverlayProjection::WebMercator, 16);
 	}
+}
+
+void AZoomiesGlobe::CutOut(FIntPoint Tile, const TArray<FVector2D>& Corners)
+{
+	if (Holes.Contains(Tile)) return;
+	TArray<FVector> Points;
+	for (const FVector2D& Corner : Corners) Points.Emplace(Corner.X, Corner.Y, 0.0);
+	ACesiumCartographicPolygon* Hole = GetWorld()->SpawnActor<ACesiumCartographicPolygon>();
+	Hole->SetPolygonPoints(ECesiumCoordinateReferenceSystem::LongitudeLatitudeHeight, Points);
+	Holes.Add(Tile, Hole);
+	CutSoon();
+}
+
+void AZoomiesGlobe::FillIn(FIntPoint Tile)
+{
+	TObjectPtr<ACesiumCartographicPolygon> Hole;
+	if (!Holes.RemoveAndCopyValue(Tile, Hole)) return;
+	if (Cutter) Cutter->Polygons.Remove(Hole.Get());
+	Hole->Destroy();
+	CutSoon();
+}
+
+/** Every cut makes Cesium prepare its ground again, so tiles that come together share one. */
+void AZoomiesGlobe::CutSoon()
+{
+	FTimerManager& Timers = GetWorldTimerManager();
+	if (!Timers.IsTimerActive(Cutting)) Timers.SetTimer(Cutting, this, &AZoomiesGlobe::Cut, 0.5f, false);
+}
+
+void AZoomiesGlobe::Cut()
+{
+	if (!Ground || (Holes.IsEmpty() && !Cutter)) return;
+	const bool bNew = !Cutter;
+	if (bNew) Cutter = NewObject<UCesiumPolygonRasterOverlay>(Ground, TEXT("Cutter"));
+	Cutter->Polygons.Reset();
+	for (const auto& [Tile, Hole] : Holes) Cutter->Polygons.Add(Hole.Get());
+	if (bNew)
+	{
+		Cutter->RegisterComponent();
+		Cutter->Activate();
+	}
+	Cutter->Refresh();
 }
 
 float AZoomiesGlobe::GetLoaded() const

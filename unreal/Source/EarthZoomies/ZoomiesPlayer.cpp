@@ -27,7 +27,7 @@ namespace
 {
 	constexpr double Fall = 1500.0;        // metres; ZoomiesFlight is tuned for 13 seconds of this
 	constexpr double BlindHeight = 5000.0; // metres, where the ground's height is unknown
-	constexpr float LongestWait = 10.0f;   // seconds to find out
+	constexpr float LongestWait = 25.0f;   // seconds to find out; homes take 5 to 15 to build
 }
 
 void AZoomiesPlayer::BeginPlay()
