@@ -1215,8 +1215,8 @@ export function composeTile({ x, y, streets, buildings, places, addresses, grid,
   mesh.downtown = whole.filter(({ height }) => height > 45).length >= 6
   const solid = [], spotted = signSpots(whole)
   const town = { roadNear, near: spotted.near, city: cityAt(lat, lon) }
-  const standing = ({ lat: north_, lon: east_ }) => Math.hypot(lat - north_, lon - east_) < .03 && [(east_ - lon) * metres.east, (north_ - lat) * metres.north]
-  const opera = standing(OPERA_HOUSE), temple = standing(PARTHENON), clock = standing(CLOCK_TOWER)
+  const landmarkAt = ({ lat: north_, lon: east_ }) => Math.hypot(lat - north_, lon - east_) < .03 && [(east_ - lon) * metres.east, (north_ - lat) * metres.north]
+  const opera = landmarkAt(OPERA_HOUSE), temple = landmarkAt(PARTHENON), clock = landmarkAt(CLOCK_TOWER)
   for (const building of whole) {
     // Its own shape is drawn with the riverfront. Here it only stays solid.
     const replaced = front?.replaces(...onFront(...building.centre), building.area)
