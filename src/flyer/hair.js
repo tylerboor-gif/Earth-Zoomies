@@ -21,7 +21,7 @@ const SHAPES = [
   ['upperarm_l', 'lowerarm_l', .078, .062], ['upperarm_r', 'lowerarm_r', .078, .062],
 ];
 // The skull, measured from the head bone: center and radii.
-const SKULL = [0, .082, .012, .083, .112, .102];
+const SKULL = [0, .070, .006, .077, .089, .105];
 
 export const hairVertexHead = `
   attribute vec4 _guide;
@@ -212,6 +212,9 @@ export function createHair(skin) {
       position[i] += lx; position[i + 1] += ly; position[i + 2] += lz;
       previous[i] += lx; previous[i + 1] += ly; previous[i + 2] += lz;
     }
+    // It was combed while it hung, so its own set carries its weight as long as he holds his head up; the ends hang free.
+    const up = bones.head.matrixWorld.elements, weight = 9.8 / scale;
+    const setX = up[4] * weight, setY = up[5] * weight, setZ = up[6] * weight;
     for (let guide = 0; guide < GUIDES; guide++) {
       // Neighbours wave together.
       const root = guide * NODES * 3;
@@ -228,10 +231,10 @@ export function createHair(skin) {
         const open = .25 + .75 * Math.min(1, v * 1.8);
         const beat = clock * (5 + speed * .9) - v * 6.5;
         const swirl = flutter * v * (2.5 + speed * .55);
-        const drag = 2.6 * open;
-        const ax = (wind.x - vx) * drag + swirl * (Math.sin(beat + own) + .5 * Math.sin(beat * 1.9 + own * 3.1));
-        const ay = (wind.y - vy) * drag - 9.8 + swirl * .8 * Math.sin(beat * 1.13 + own * 1.7);
-        const az = (wind.z - vz) * drag + swirl * .6 * Math.sin(beat * .87 + own * 2.3);
+        const drag = 2.6 * open, set = 1 - .7 * v;
+        const ax = (wind.x - vx) * drag + setX * set + swirl * (Math.sin(beat + own) + .5 * Math.sin(beat * 1.9 + own * 3.1));
+        const ay = (wind.y - vy) * drag - 9.8 + setY * set + swirl * .8 * Math.sin(beat * 1.13 + own * 1.7);
+        const az = (wind.z - vz) * drag + setZ * set + swirl * .6 * Math.sin(beat * .87 + own * 2.3);
         const px = position[i], py = position[i + 1], pz = position[i + 2];
         position[i] += clamp((px - previous[i]) * .975 + ax * STEP * STEP, -REACH, REACH);
         position[i + 1] += clamp((py - previous[i + 1]) * .975 + ay * STEP * STEP, -REACH, REACH);

@@ -149,13 +149,6 @@ neck_lift = body.v[:, 1] + .62 * (body.v[:, 2] - J['neck_01'][2]) - J['neck_01']
 head_side = (np.abs(body.v[:, 0]) < .125) & (body.v[:, 1] > 1.44)
 
 
-def tint(v):
-    """Darken the scalp under the hair."""
-    edge = hair.scalp_edge(v, J['head'])
-    cover = smooth(-.003, .006, edge) * (v[:, 1] > 1.62)
-    return 1 - cover[:, None] * (1 - np.array([.085, .075, .075]))
-
-
 EXPRESSIONS = {
     'blink': {f'eye-{e}-closure': 1 for e in ('left', 'right')},
     'strain': {'eyebrows-left-down': .8, 'eyebrows-right-down': .8, 'eye-left-slit': .5, 'eye-right-slit': .5,
@@ -183,7 +176,7 @@ def build_skin():
     source, uvs, triangles, (p, ww) = split_corners(q, uv, v, w)
     n = normals(v, q)
     morphs = {k: (d[source], (normals(v + d, q) - n)[source]) for k, d in zip(EXPRESSIONS, shifts)}
-    add('Flyer.skin', p, triangles, ww, 'Flyer.skin', n[source], flip(uvs), color=tint(p), morphs=morphs)
+    add('Flyer.skin', p, triangles, ww, 'Flyer.skin', n[source], flip(uvs), color=np.ones((len(p), 3)), morphs=morphs)
 
     select = real & (past[quads] > -.030).all(1)
     source, uvs, triangles, (p, closed, ww) = split_corners(quads[select], human.uvs[human.quad_uvs[select]], relaxed, fist, body.weights)
@@ -990,11 +983,10 @@ def build_hair(jacket):
     n = normals(body.v, quads[real])
     used = np.unique(quads[select])
     used = used[np.linalg.norm(body.v[used] - (J['head'] + [0, .075, .01]), axis=1) > .07]
-    # The hair lies on the head and neck, then on the jacket.
-    upper = np.unique(quads[real & (body.v[quads][..., 1] > 1.36).all(1) & (np.abs(body.v[quads][..., 0]) < .16).all(1)])
-    cloth = jacket[0][jacket[0][:, 1] > 1.10] + jacket[4][jacket[0][:, 1] > 1.10] * .012
-    around = np.concatenate([body.v[upper], cloth]), np.concatenate([n[upper], jacket[4][jacket[0][:, 1] > 1.10]])
-    mesh, guides = hair.grow(body.v[used], n[used], J['head'], around)
+    # The hair lies on the head and neck, then on the collar and jacket.
+    upper = np.unique(quads[real & (body.v[quads][..., 1] > 1.50).all(1) & (np.abs(body.v[quads][..., 0]) < .16).all(1)])
+    collar = next(part['v'] for part in parts if part['name'] == 'Flyer.collar')
+    mesh, guides = hair.grow(body.v[used], n[used], J['head'], (body.v[upper], n[upper]), np.concatenate([jacket[0], collar]))
     v = mesh.pop('v')
     add('Flyer.hair', v, mesh.pop('triangles'), head_weights(len(v)), 'Flyer.hair', mesh.pop('n'), mesh.pop('uv'), **mesh)
     return guides

@@ -363,11 +363,25 @@ function skinMaterial(source) {
     vertexHead: 'varying vec3 vFlesh;',
     vertexBody: 'vFlesh = position;',
     fragmentHead: `varying vec3 vFlesh;\nfloat scalp;\n${noiseChunk}
+      // How much hair grows here. The line of tools/flyer/hair.py, broken up into single short hairs.
+      float scalpAt(vec3 at) {
+        vec3 q = at - vec3(0.0, 1.66774, 0.04950);
+        float x = abs(q.x), front = smoothstep(0.045, 0.085, q.z);
+        float line = -0.020 + 0.060 * smoothstep(-0.062, -0.020, q.z);
+        line = mix(line, 0.110 - 0.012 * smoothstep(0.028, 0.058, x), front);
+        float temple = smoothstep(0.045, 0.068, x) * smoothstep(0.0, 0.035, q.z);
+        line = max(line, 0.086 * temple * smoothstep(0.090, 0.050, q.z));
+        float burn = smoothstep(0.016, 0.0, abs(q.z - 0.032)) * smoothstep(0.055, 0.064, x);
+        line = mix(line, 0.040, burn);
+        float fine = flyNoise(vec3(q.x * 1500.0, q.y * 260.0, q.z * 700.0)), clump = flyNoise(q * 170.0);
+        float over = q.y - line + (fine - 0.5) * 0.010 + (clump - 0.5) * 0.007;
+        return smoothstep(-0.004, 0.011, over) * step(-0.04, q.y);
+      }
       float skinLight(vec2 at) { return dot(texture2D(map, at).rgb, vec3(0.3, 0.6, 0.1)); }`,
     // The photographed lips and gums are redder than daylight makes them.
     color: `
       vec3 photo = diffuseColor.rgb;
-      float flush = smoothstep(2.2, 5.0, diffuseColor.r / max(diffuseColor.g, 0.004)) * vColor.g;
+      float flush = smoothstep(2.2, 5.0, diffuseColor.r / max(diffuseColor.g, 0.004)) * smoothstep(0.02, 0.0, vFlesh.y - 1.715);
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 1.05, 0.95) * diffuseColor.rgb, flush);
       // Freckles and small blood vessels break up the photograph's smoothness up close.
       float mottled = flyNoise(vFlesh * 210.0) * 0.5 + flyNoise(vFlesh * 560.0) * 0.5;
@@ -379,8 +393,8 @@ function skinMaterial(source) {
       beard *= 1.0 - smoothstep(1.55, 2.05, photo.r / max(photo.g, 0.004));
       float bristle = smoothstep(0.62, 0.80, flyNoise(vFlesh * vec3(1500.0, 1100.0, 1500.0)));
       diffuseColor.rgb *= 1.0 - beard * (0.13 + 0.40 * bristle * flyVisible(0.0022)) * vec3(1.0, 0.92, 0.84);
-      scalp = 1.0 - vColor.g;
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.014, 0.009, 0.007), smoothstep(0.35, 0.85, scalp));`,
+      scalp = scalpAt(vFlesh);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.022, 0.014, 0.010), smoothstep(0.10, 0.95, scalp) * 0.94);`,
     surface: `
       float pores = flyNoise(vFlesh * 900.0) * 0.6 + flyNoise(vFlesh * 1900.0) * 0.4;
       // Oilier on the forehead, nose and lips.
@@ -477,10 +491,10 @@ function hairMaterial(source, uniforms, soft = false) {
       float pale = pow(sqrt(max(0.0, 1.0 - a * a)), 170.0), warm = pow(sqrt(max(0.0, 1.0 - b * b)), 28.0);
       float open = saturate(facing * 1.6 + 0.35) * mix(0.25, 1.0, hairOpen);
       reflectedLight.directDiffuse += directLight.color * lit * across * BRDF_Lambert(material.diffuseContribution);
-      reflectedLight.directSpecular += directLight.color * open * (pale * vec3(0.040, 0.036, 0.032) + warm * material.diffuseContribution * 0.38);`,
+      reflectedLight.directSpecular += directLight.color * open * (pale * vec3(0.020, 0.017, 0.014) + warm * material.diffuseContribution * 0.30);`,
     // Locks are shaded as one mass, whichever way each card happens to face.
     normal: 'normal = normalize(vNormal);',
-    ambient: 'reflectedLight.indirectSpecular *= 0.35 * hairOpen;',
+    ambient: 'reflectedLight.indirectSpecular *= 0.16 * hairOpen;\n reflectedLight.indirectDiffuse *= vec3(1.35, 1.15, 1.0);',
   });
 }
 
@@ -605,7 +619,7 @@ export function dressFlyer(root, wear, renderer, hair, pants, light = false) {
     if (mesh.material.name !== 'Flyer.hair') continue;
     mesh.customDepthMaterial = hairDepthMaterial(hair);
     if (light) {
-      const cards = mesh.geometry.index, each = 72; // indices per card, see STEPS in tools/flyer/hair.py
+      const cards = mesh.geometry.index, each = 84; // indices per card, see STEPS in tools/flyer/hair.py
       mesh.geometry.setIndex(new THREE.BufferAttribute(cards.array.filter((_, i) => Math.floor(i / each) % 3), 1));
       continue;
     }
