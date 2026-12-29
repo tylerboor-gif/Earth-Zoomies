@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "ZoomiesFlightComponent.h"
 #include "ZoomiesFlyerPawn.h"
 #include "ZoomiesPlanet.h"
 
@@ -37,6 +38,7 @@ public:
 	bool IsWaiting() const { return bWaiting; }
 
 private:
+	UFUNCTION() void HearEvent(EZoomiesEvent Event, FVector Location, FVector Direction, double Speed, double Strength);
 	void FollowOrigin(const FTransform& OldToNew);
 	void TurnInSpace(double Seconds);
 	void HoldForGround();

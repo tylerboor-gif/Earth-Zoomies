@@ -19,6 +19,7 @@
 #include "ZoomiesGlobe.h"
 #include "ZoomiesInput.h"
 #include "ZoomiesMenu.h"
+#include "ZoomiesMusic.h"
 #include "ZoomiesPlaces.h"
 
 #define LOCTEXT_NAMESPACE "ZoomiesPlayer"
@@ -59,7 +60,7 @@ void AZoomiesPlayer::BeginPlay()
 		]
 		+ SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Bottom).Padding(0, 0, 12, 8)
 		[
-			SNew(STextBlock).Font(Small).ColorAndOpacity(FLinearColor(1, 1, 1, 0.7f)).ShadowOffset(FVector2D(1, 1))
+			SNew(STextBlock).Font(Small).ColorAndOpacity(FLinearColor(1, 1, 1, 0.7f)).ShadowOffset(FVector2D(1, 1)).Justification(ETextJustify::Right)
 			.Text_Lambda([this] { return Credits(); })
 		];
 	GetWorld()->GetGameViewport()->AddViewportWidgetContent(Display.ToSharedRef(), 1);
@@ -105,6 +106,7 @@ void AZoomiesPlayer::OpenMenu()
 	const TWeakObjectPtr<AZoomiesPlayer> Weak(this);
 	Menu = SNew(SZoomiesMenu)
 		.bCanResume(bDropped)
+		.Music(UZoomiesMusic::Get(this))
 		.OnPlace_Lambda([Weak](const FPlace& Place) { if (Weak.IsValid()) Weak->DropAt(Place); })
 		.OnResume_Lambda([Weak] { if (Weak.IsValid() && !Weak->bFinding) Weak->CloseMenu(); })
 		.OnKeyChanged_Lambda([Weak] { if (Weak.IsValid() && Weak->Globe) Weak->Globe->ReloadGround(); })
@@ -184,9 +186,12 @@ FText AZoomiesPlayer::Reading() const
 
 FText AZoomiesPlayer::Credits() const
 {
+	const UZoomiesMusic* Music = UZoomiesMusic::Get(this);
+	const FText Song = Music ? Music->GetCredit() : FText::GetEmpty();
 	// Cesium shows Google's own credits. These are for the photos used without a key.
-	if (!Globe || Globe->HasGoogle()) return FText::GetEmpty();
-	return LOCTEXT("Credits", "Imagery: EOxCloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2025, CC BY-NC-SA 4.0); USDA / USGS The National Map");
+	if (!Globe || Globe->HasGoogle()) return Song;
+	const FText Photos = LOCTEXT("Credits", "Imagery: EOxCloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2025, CC BY-NC-SA 4.0); USDA / USGS The National Map");
+	return Song.IsEmpty() ? Photos : FText::Format(LOCTEXT("Both", "{0}\n{1}"), Song, Photos);
 }
 
 #undef LOCTEXT_NAMESPACE

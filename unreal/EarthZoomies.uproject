@@ -12,6 +12,7 @@
 		{ "Name": "ZoomiesFlight", "Enabled": true },
 		{ "Name": "ZoomiesFlyer", "Enabled": true },
 		{ "Name": "ZoomiesLaser", "Enabled": true },
+		{ "Name": "ZoomiesMusic", "Enabled": true },
 		{ "Name": "ZoomiesWorld", "Enabled": true },
 		{ "Name": "EnhancedInput", "Enabled": true },
 		{ "Name": "PythonScriptPlugin", "Enabled": true, "TargetAllowList": [ "Editor" ] }

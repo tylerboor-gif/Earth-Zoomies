@@ -8,9 +8,9 @@
 #include "ZoomiesChaseCameraComponent.h"
 #include "ZoomiesCoreLog.h"
 #include "ZoomiesEarth.h"
-#include "ZoomiesFlightComponent.h"
 #include "ZoomiesInput.h"
 #include "ZoomiesLaserComponent.h"
+#include "ZoomiesMusic.h"
 
 namespace
 {
@@ -40,6 +40,7 @@ void AZoomiesFlyer::BeginPlay()
 	Earth = UZoomiesEarth::Get(this);
 	Earth->OnOriginMoved.AddUObject(this, &AZoomiesFlyer::FollowOrigin);
 	Flight->SetPlanet(this);
+	Flight->OnFlightEvent.AddUniqueDynamic(this, &AZoomiesFlyer::HearEvent);
 	WatchFromSpace();
 }
 
@@ -142,9 +143,18 @@ void AZoomiesFlyer::Tick(float Seconds)
 		TurnInSpace(Seconds);
 		return;
 	}
+	if (UZoomiesMusic* Music = UZoomiesMusic::Get(this)) Music->SetSubmerged(Flight->GetState().Move == EZoomiesMove::Underwater);
 	if (bFrozen) return;
 	HoldForGround();
 	Earth->KeepOriginNear(GetActorLocation());
+}
+
+void AZoomiesFlyer::HearEvent(EZoomiesEvent Event, FVector, FVector, double, double Strength)
+{
+	const bool bLoud = Event == EZoomiesEvent::SonicBoom || Event == EZoomiesEvent::HypersonicSurge
+		|| Event == EZoomiesEvent::HeroLanding || Event == EZoomiesEvent::Knockback || Event == EZoomiesEvent::Smash;
+	UZoomiesMusic* Music = bLoud ? UZoomiesMusic::Get(this) : nullptr;
+	if (Music) Music->Duck(static_cast<float>(Strength));
 }
 
 /** Stops in the air while the map below has not arrived, instead of falling through it. */

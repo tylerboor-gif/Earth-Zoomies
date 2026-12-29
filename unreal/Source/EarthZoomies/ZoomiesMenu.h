@@ -5,6 +5,7 @@
 #include "Widgets/SCompoundWidget.h"
 
 class SEditableTextBox;
+class UZoomiesMusic;
 struct FPlace;
 
 DECLARE_DELEGATE_OneParam(FOnZoomiesPlace, const FPlace&);
@@ -15,6 +16,7 @@ class SZoomiesMenu : public SCompoundWidget
 public:
 	SLATE_BEGIN_ARGS(SZoomiesMenu) : _bCanResume(false) {}
 		SLATE_ARGUMENT(bool, bCanResume)
+		SLATE_ARGUMENT(TWeakObjectPtr<UZoomiesMusic>, Music)
 		SLATE_ATTRIBUTE(FText, Trouble)
 		SLATE_EVENT(FOnZoomiesPlace, OnPlace)
 		SLATE_EVENT(FSimpleDelegate, OnResume)
@@ -31,7 +33,7 @@ private:
 	void Search();
 	FReply SaveKey();
 	FReply RemoveKey();
-	TSharedRef<SWidget> Button(const FText& Label, FOnClicked OnClicked, bool bStrong = false);
+	TSharedRef<SWidget> Button(const TAttribute<FText>& Label, FOnClicked OnClicked, bool bStrong = false);
 	FText Message() const;
 
 	FButtonStyle Strong;

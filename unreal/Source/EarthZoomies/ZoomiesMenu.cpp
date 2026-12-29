@@ -12,6 +12,7 @@
 #include "Widgets/Layout/SWrapBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Text/STextBlock.h"
+#include "ZoomiesMusic.h"
 
 #define LOCTEXT_NAMESPACE "ZoomiesMenu"
 
@@ -56,6 +57,11 @@ void SZoomiesMenu::Construct(const FArguments& Args)
 	}
 
 	const FSimpleDelegate OnQuit = Args._OnQuit;
+	const TWeakObjectPtr<UZoomiesMusic> Music = Args._Music;
+	const TAttribute<FText> MusicLabel = TAttribute<FText>::CreateLambda([Music]
+	{
+		return Music.IsValid() && Music->IsSwitchedOn() ? LOCTEXT("MusicOn", "Music: on") : LOCTEXT("MusicOff", "Music: off");
+	});
 	const FSlateFontInfo Typing = FCoreStyle::GetDefaultFontStyle("Regular", 14);
 
 	const TSharedRef<SVerticalBox> Column = SNew(SVerticalBox)
@@ -121,6 +127,14 @@ void SZoomiesMenu::Construct(const FArguments& Args)
 				SNew(SBox).Visibility(bCanResume ? EVisibility::Visible : EVisibility::Collapsed)
 				[ Button(LOCTEXT("Resume", "Keep flying"), FOnClicked::CreateLambda([this] { OnResume.ExecuteIfBound(); return FReply::Handled(); }), true) ]
 			]
+			+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 8, 0)
+			[
+				Button(MusicLabel, FOnClicked::CreateLambda([Music]
+				{
+					if (Music.IsValid()) Music->SetSwitchedOn(!Music->IsSwitchedOn());
+					return FReply::Handled();
+				}))
+			]
 			+ SHorizontalBox::Slot().AutoWidth()
 			[ Button(LOCTEXT("Quit", "Quit"), FOnClicked::CreateLambda([OnQuit] { OnQuit.ExecuteIfBound(); return FReply::Handled(); })) ]
 		];
@@ -132,7 +146,7 @@ void SZoomiesMenu::Construct(const FArguments& Args)
 	];
 }
 
-TSharedRef<SWidget> SZoomiesMenu::Button(const FText& Label, FOnClicked OnClicked, bool bStrong)
+TSharedRef<SWidget> SZoomiesMenu::Button(const TAttribute<FText>& Label, FOnClicked OnClicked, bool bStrong)
 {
 	return SNew(SButton).ButtonStyle(bStrong ? &Strong : &Quiet).OnClicked(OnClicked)
 		[ SNew(STextBlock).Text(Label).Font(FCoreStyle::GetDefaultFontStyle("Bold", 13)).ColorAndOpacity(FLinearColor::White) ];
