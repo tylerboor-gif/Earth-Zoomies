@@ -4,7 +4,7 @@ import {
 } from 'cesium'
 import { cellOf, treeRuns } from '../live-ground/recipe.js'
 import { LEAFY } from '../lidar/grid.js'
-import { grownKind, KIND, packTree, SPECIES, TALLEST, heightOf, kindOf } from './species.js'
+import { grownKind, KIND, measuredHeight, packTree, SPECIES, heightOf, kindOf } from './species.js'
 import { meshShaders, pictureShaders } from './tree-shaders.js'
 
 const BASE = `${import.meta.env?.BASE_URL ?? './'}world/plants/`
@@ -353,6 +353,11 @@ export class TreeLayer {
       }
       return best / 10
     }
+    // Where the scan has a hole, everything is zero for many metres around.
+    const scanned = (x, y) => {
+      for (let v = Math.max(0, y - 9); v <= Math.min(size - 1, y + 9); v += 3) for (let u = Math.max(0, x - 9); u <= Math.min(size - 1, x + 9); u += 3) if (height[v * size + u] || marks[v * size + u]) return true
+      return false
+    }
     const square = { west: middleEast - reach, south: middleNorth - reach, size: reach * 2 }
     const touches = ({ west, south, size: wide }) => west < square.west + square.size && west + wide > square.west && south < square.south + square.size && south + wide > square.south
     const correct = (cell, trees, buffer, marking) => {
@@ -365,10 +370,9 @@ export class TreeLayer {
           const clear = Math.round(Math.max(3, Math.min(6, top * .26)))
           for (let v = Math.max(0, y - clear); v <= Math.min(size - 1, y + clear); v++) for (let u = Math.max(0, x - clear); u <= Math.min(size - 1, x + clear); u++) taken[v * size + u] = 1
         }
-        if (top > 2.5) {
-          trees[i + 3] = trees[i + 3] & ~(15 << 5) | grownKind(kindOf(trees[i + 3]), top) << 5
-          trees[i + 2] = trees[i + 2] & ~1023 | Math.min(1023, Math.round(Math.min(TALLEST, top) * 10))
-        }
+        if (top <= 2.5 && !scanned(x, y)) continue
+        if (top > 2.5) trees[i + 3] = trees[i + 3] & ~(15 << 5) | grownKind(kindOf(trees[i + 3]), top) << 5
+        trees[i + 2] = trees[i + 2] & ~1023 | Math.min(1023, Math.round(measuredHeight((trees[i + 2] & 1023) / 10, top, grid.year) * 10))
       }
       buffer.copyFromArrayView(trees.subarray(cell.start * 4, (cell.start + cell.count) * 4), cell.start * 8)
     }

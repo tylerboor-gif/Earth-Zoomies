@@ -166,3 +166,12 @@ test('wings with dormers over them share the eaves of the house, and a plain low
   assert.equal(corner, undefined)
   assert.equal(porch.eave, 2.6)
 })
+
+test('a tree that the laser scan did not meet is no taller than a sapling grown since', async () => {
+  const { measuredHeight } = await import('../src/plants/species.js')
+  assert.equal(measuredHeight(10.5, 14.2, 2014), 14.2)
+  assert.ok(measuredHeight(10.5, 0, 2024) < 2.2)
+  assert.ok(measuredHeight(10.5, 1.2, 2014) < 4)
+  assert.equal(measuredHeight(1.8, 0, 2014), 1.8)
+  assert.ok(measuredHeight(10.5, 0, undefined) < 3.5)
+})
