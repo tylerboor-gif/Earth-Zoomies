@@ -7,6 +7,7 @@ import {
   CELL, CELLS, COVER, REGION, blur, clamp, flatten, gridHeights, lightMap, mercatorTiles, mercatorX, mercatorY,
   degreeMetres, noise, reliefMap, smooth, treeRuns, FAR_CELL, TREE_CELL,
 } from './recipe.js'
+import { shapeTowns } from './plot-colours.js'
 import { floraAt, loadFlora } from '../plants/climate.js'
 import { plantedOn } from '../riverfront/planted.js'
 import { mappedTrees } from '../plants/mapped-trees.js'
@@ -533,6 +534,9 @@ async function build({ place, spot, urls, budget }) {
   for (let i = 0; i < canopy.length; i++) canopy[i] = Math.min(1, canopy[i])
   const light = lightMap(place, heights, blur(canopy, CELLS, 1))
   const blocks = buildBlocks(place, maps, detail, heights, front)
+
+  // Last, since the trees still ask the real picture what grows where.
+  if (!aerial) shapeTowns(photo, { cover, kinds, roofs }, CELLS, COVER)
 
   // Alpha says how built-up the ground is, so town ground can look paved.
   for (let i = 0; i < cover.length; i += 4) cover[i + 3] = 255 - kinds[i + 1]

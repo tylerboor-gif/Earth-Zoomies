@@ -84,6 +84,9 @@ const LEVELS = {
   fine: { half: 420, refresh: 170, below: 2600, slower: 90, interval: 4500, width: { low: 1024, balanced: 1792, high: 2560 } },
 }
 
+// Where no free photograph exists the street map draws the ground around the player. It knows nothing finer than this.
+const MAPPED = { half: 800, refresh: 330, below: 5000, slower: 160, interval: 2500, width: 1280 }
+
 const picture = blob => createImageBitmap(blob, { colorSpaceConversion: 'none' })
 
 /** Joins photo tiles in a worker. */
@@ -133,6 +136,7 @@ export class AddressAerial {
     this.slots = Object.fromEntries(Object.keys(LEVELS).map(name => [name, { name, ...LEVELS[name], nextRequestAt: 0 }]))
     // How strongly the photograph replaces the modelled ground, houses and trees, from 0 to 1.
     this.look = 0
+    this.mapped = { nextRequestAt: 0 }
   }
 
   setQuality(quality) {
@@ -142,9 +146,17 @@ export class AddressAerial {
 
   /** Fetch both photographs, and resolve once the neighbourhood can be recognised from the sky. */
   async prepare(lat, lon) {
-    if (!inPhotoArea(lat, lon)) return
+    if (!inPhotoArea(lat, lon)) return this.drawMap(lat, lon)
     for (const slot of Object.values(this.slots)) this.request(slot, lat, lon)
     await this.slots.mid.pending?.settled
+  }
+
+  /** Asks for the yards around a place that no photograph shows. */
+  drawMap(lat, lon) {
+    if (this.mapped.lat !== undefined && distance(this.mapped, lat, lon) < MAPPED.refresh || !this.yards.wanted) return
+    this.mapped = { lat, lon, nextRequestAt: performance.now() + MAPPED.interval }
+    const bounds = neighborhoodBounds(lat, lon, MAPPED.half)
+    this.yards.read({ bounds, width: MAPPED.width, height: MAPPED.width })
   }
 
   request(slot, lat, lon) {
@@ -280,6 +292,7 @@ export class AddressAerial {
         slot.current = undefined
       }
     }
+    if (!inPhotoArea(lat, lon) && height < MAPPED.below && speed < MAPPED.slower && performance.now() >= this.mapped.nextRequestAt) this.drawMap(lat, lon)
     this.yards.update(lat, lon)
     if (fine.current?.layer) fine.current.layer.show = height < DETAIL_CEILING && covers(fine.current.bounds, lat, lon)
   }

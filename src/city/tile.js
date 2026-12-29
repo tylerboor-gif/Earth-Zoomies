@@ -6,7 +6,7 @@ import { makeRoadClearance, treeSites } from '../vegetation-sites.js'
 import { dress, identify, styleAt, usualHeight } from './identify.js'
 import { addChimney, addDormers, addPipes, addPorch, addSteeple, edgeRoof, roofOver } from './homes-roof.js'
 import { CRAFTSMAN, HOMES, COLONIAL, styleHome, trimOf } from './homes-style.js'
-import { CURVES, eiffelTower, isPyramid, stonePyramid } from './landmarks.js'
+import { CLOCK_TOWER, CURVES, clockTower, eiffelTower, isPyramid, stonePyramid } from './landmarks.js'
 import { ROLE } from './facade-shaders.js'
 import { CITY_WALL, cityAt, isUrban, raiseCity, urbanLook } from './urban.js'
 import { addSigns } from './signs.js'
@@ -1213,6 +1213,7 @@ export function composeTile({ x, y, streets, buildings, places, addresses, grid,
   mesh.downtown = whole.filter(({ height }) => height > 45).length >= 6
   const solid = [], spotted = signSpots(whole)
   const town = { roadNear, near: spotted.near, city: cityAt(lat, lon) }
+  const clock = Math.hypot(lat - CLOCK_TOWER.lat, lon - CLOCK_TOWER.lon) < .03 && [(CLOCK_TOWER.lon - lon) * metres.east, (CLOCK_TOWER.lat - lat) * metres.north]
   for (const building of whole) {
     // Its own shape is drawn with the riverfront. Here it only stays solid.
     const replaced = front?.replaces(...onFront(...building.centre), building.area)
@@ -1237,6 +1238,22 @@ export function composeTile({ x, y, streets, buildings, places, addresses, grid,
       building.roof = building.base + eiffelTower(mesh, centre, mainAngle(building.metres[0]), building.base)
       // Only the slender top is solid. The player can fly between the legs.
       building.rings = [[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => toUnits(centre[0] + i * 9, centre[1] + j * 9))]
+      building.bounds = footprintBounds(building.rings[0])
+      solid.push(building)
+      continue
+    }
+    // Big Ben. One of the two maps has no names, and cuts the tower into slices that all stand on this spot.
+    if (clock && Math.hypot(building.centre[0] - clock[0], building.centre[1] - clock[1]) < 7.5 && building.area < 500) {
+      if (clock.drawn) continue
+      clock.drawn = true
+      const [half, c, s] = [6.4, Math.cos(CLOCK_TOWER.angle), Math.sin(CLOCK_TOWER.angle)]
+      mesh.anchor = [0, 0]
+      mesh.sink = 0
+      building.base = building.floor = groundAt(...clock)
+      building.bottom = 0
+      clockTower(mesh, clock, CLOCK_TOWER.angle, building.base)
+      building.roof = building.base + 77
+      building.rings = [[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => toUnits(clock[0] + (i * c - j * s) * half, clock[1] + (i * s + j * c) * half))]
       building.bounds = footprintBounds(building.rings[0])
       solid.push(building)
       continue
