@@ -193,9 +193,14 @@ void UZoomiesLaserComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	{
 		return;
 	}
-	if (USkeletalMeshComponent* Face = FindFace(); Face && Glow != Before)
+	if (Glow != Before)
 	{
-		Face->SetScalarParameterValueOnMaterials(TEXT("LaserGlow"), Glow);
+		// He is made of several meshes, all with eye points; only one has the eyes' material.
+		TInlineComponentArray<USkeletalMeshComponent*> Meshes(Owner);
+		for (USkeletalMeshComponent* Mesh : Meshes)
+		{
+			Mesh->SetScalarParameterValueOnMaterials(TEXT("LaserGlow"), Glow);
+		}
 	}
 
 	FVector Eye = Owner->GetActorLocation();
