@@ -83,10 +83,16 @@ void main() {
   vec2 spot = u_ground.xy + around * u_ground.zw;
   bool hidden = v_kind.x >= 30 && within(spot, u_paved);
   if (v_kind.x < 30) for (int i = 0; i < 4; i++) hidden = hidden || within(spot, u_photoA[i]) || within(spot, u_photoB[i]) || within(spot, u_photoC[i]);
-  // Homes rise out of the photograph as the player comes down, each in its own moment.
+  // Homes rise out of the photograph as the player comes down.
   // Their roofs wear the same picture, so from above only the shape changes.
   if (v_kind.x < 30) {
-    float view = photoView(vec3(vec2(anchor.x - .5, .5 - anchor.y) * u_place, corner.z));
+#ifdef CROWD
+    vec2 foot = vec2(anchor.x - .5, .5 - anchor.y) * u_place;
+#else
+    // The homes of one tile rise together. anchor only says where a roof finds its colour.
+    vec2 foot = vec2(-.5, .5) * u_place;
+#endif
+    float view = photoView(vec3(foot, corner.z));
     v_place.z -= kind.z * smoothstep(tint.w * .45, tint.w * .45 + .55, view);
     v_view = 0.0;
   } else {
@@ -415,7 +421,7 @@ void main() {
       // between a charcoal roof, a grey one and a brown one, and keeps which is which.
       grey = dot(photo, vec3(.3, .59, .11));
       vec3 hue = clamp(photo / max(grey, .02), .6, 1.5);
-      vec3 true_ = mix(vec3(1.0), hue, .9) * clamp(.92 * grey * grey - .04, .11, .40);
+      vec3 true_ = mix(vec3(1.0), hue, .9) * clamp(1.02 * grey * grey + .02, .14, .48);
       photo = mix(true_ / .70, photo, far);
     }
     else if (kind == 21 && base.r - base.b > .30) photo = mix(base * (.4 + .9 * dot(photo, vec3(.3, .59, .11))) , photo, mix(.4, 1.0, far));

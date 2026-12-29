@@ -367,7 +367,7 @@ export class TreeLayer {
         if (x < 0 || y < 0 || x >= size || y >= size) continue
         const top = crownAt(x, y, 3)
         if (marking) {
-          const clear = Math.round(Math.max(3, Math.min(6, top * .26)))
+          const clear = Math.round(Math.max(3, Math.min(7, top * .36)))
           for (let v = Math.max(0, y - clear); v <= Math.min(size - 1, y + clear); v++) for (let u = Math.max(0, x - clear); u <= Math.min(size - 1, x + clear); u++) taken[v * size + u] = 1
         }
         if (top <= 2.5 && !scanned(x, y)) continue
@@ -405,7 +405,7 @@ export class TreeLayer {
     const known = this.kindsAround(square), packed = []
     for (const [x, y, top] of tops) {
       if (taken[y * size + x]) continue
-      const clear = Math.round(Math.max(2, Math.min(5, top * .02)))
+      const clear = Math.round(Math.max(3, Math.min(6, top * .032)))
       for (let j = -clear; j <= clear; j++) for (let i = -clear; i <= clear; i++) taken[Math.max(0, Math.min(size - 1, y + j)) * size + Math.max(0, Math.min(size - 1, x + i))] = 1
       const like = known(x, y)
       if (!like) continue
