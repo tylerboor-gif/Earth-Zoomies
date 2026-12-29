@@ -18,6 +18,7 @@ from PIL import Image, ImageFilter
 from scipy.spatial import cKDTree
 
 import hair
+import pants
 from body import BONES, PARENTS, SIDES, Body, smooth
 from cloth import normals, subdivide
 from human import Human
@@ -235,11 +236,50 @@ def nearest_weights(v, among=None):
 
 
 def build_boots():
-    """The jeans cover the shafts, so only the shoes are kept."""
+    """The cuffs cover the shafts, so only the shoes are kept."""
     v, t, uv, _ = fitted('shoes_shoes03', 'Flyer.boots', False, lambda v, q, corner: (v[q][..., 1] < .118).all(1))
     leg = body.weights[:, [bi(f'{b}_{s}') for b in ('calf', 'foot', 'ball') for s, _ in SIDES]].sum(1) > .5
     print('boots reach', v.min(0), v.max(0))
     add('Flyer.boots', v, t, nearest_weights(v, leg & (human.regions != 255)), 'Flyer.boots', None, flip(uv))
+    return parts[-1]
+
+
+def skinning(w):
+    """The turn and shift that take each point from the sculpted pose to the standing one."""
+    turns, place = rig()
+    top = np.argsort(-w, 1)[:, :4]
+    ww = np.zeros_like(w)
+    np.put_along_axis(ww, top, np.take_along_axis(w, top, 1), 1)
+    ww /= ww.sum(1, keepdims=True)
+    return np.einsum('ij,jkl->ikl', ww, np.stack([turns[b] for b in BONES])), ww @ np.stack([place[b] - turns[b] @ J[b] for b in BONES])
+
+
+def build_pants(boots, tee):
+    """Harem pants, laid out on the standing pose and carried back to the sculpted one."""
+    def stand(p, w):
+        r, t = skinning(w)
+        return np.einsum('ijk,ik->ij', r, p) + t
+
+    def back(p, w):
+        r, t = skinning(w)
+        return np.linalg.solve(r, (p - t)[..., None])[..., 0]
+
+    bare = human.regions != 255
+    bare &= body.weights[:, ARM].sum(1) < .2
+    points = pants.cage(stand(body.v[bare], body.weights[bare]), stand(boots['v'], boots['w']), stand(tee[0], tee[3]), rig()[1])
+    w = pants.weights(points)
+    # The waistband moves exactly as the shirt over it.
+    band = np.tile(np.repeat(np.arange(pants.ROWS) < pants.WAIST, pants.COLUMNS + 1), 2)
+    distance, near = cKDTree(stand(tee[0], tee[3])).query(points.reshape(-1, 3)[band], k=6)
+    share = 1 / (distance + .004)
+    w[band] = (tee[3][near] * (share / share.sum(1, keepdims=True))[..., None]).sum(1)
+    m = pants.mesh(points)
+    column, row = m['cage'][:len(m['cage']) // 2, :2].T
+    mixed = pants.surface(w.reshape(2, -1, pants.COLUMNS + 1, len(BONES)), column, row).reshape(-1, len(BONES))
+    mixed = np.clip(mixed, 0, None)
+    mixed /= mixed.sum(1, keepdims=True)
+    add('Flyer.pants', back(m['p'], mixed), m['triangles'], mixed, 'Flyer.pants', m['n'], m['uv'], cage=m['cage'])
+    return points, w
 
 
 # --- Clothes --------------------------------------------------------------------
@@ -331,13 +371,13 @@ def settle_shoulders(p, w, quads, amount=.75):
     return np.linalg.solve(r, (hung - t)[..., None])[..., 0]
 
 
-def limb_space(v, w, chain=('upperarm', 'lowerarm', 'hand')):
-    """Coordinates along an arm or a leg: outward, distance down it (negative), and forward."""
+def limb_space(v, w):
+    """Coordinates along an arm: outward, distance down it (negative), and forward."""
     result = np.zeros((len(v), 3))
     for s, _ in SIDES:
-        a, b, c = (J[f'{name}_{s}'] for name in chain)
+        a, b, c = (J[f'{name}_{s}'] for name in ('upperarm', 'lowerarm', 'hand'))
         upper = np.linalg.norm(b - a)
-        lower = w[:, [bi(f'{name}_{s}') for name in (*chain[1:], *(('ball',) if chain[0] == 'thigh' else ()))]].sum(1)
+        lower = w[:, [bi(f'{name}_{s}') for name in ('lowerarm', 'hand')]].sum(1)
         side = (v[:, 0] > 0) == (s == 'l')
         local = []
         for start, end, offset in ((a, b, 0), (b, c, upper)):
@@ -351,11 +391,11 @@ def limb_space(v, w, chain=('upperarm', 'lowerarm', 'hand')):
     return result
 
 
-def weave(quads, x, w, limb, arms):
+def weave(quads, x, w, limb):
     """Metres across and along the cloth for every corner, so that the scanned weave runs true and only breaks at seams."""
     torso = np.stack([x[:, 0], x[:, 1], x[:, 2] - .004], 1)
     result = np.zeros((len(quads), 4, 2))
-    on_limb = (w[:, ARM].sum(1) > .5)[quads].mean(1) > .5 if arms else np.ones(len(quads), bool)
+    on_limb = (w[:, ARM].sum(1) > .5)[quads].mean(1) > .5
     for part, points in ((~on_limb, torso), (on_limb, limb)):
         q = quads[part]
         if not len(q):
@@ -429,8 +469,6 @@ def kept(name, quads, x):
         angle = np.abs(np.arctan2(p[..., 0], p[..., 2] + .02))
         neck = p[..., 1] + .62 * (p[..., 2] - J['neck_01'][2]) - J['neck_01'][1]
         return (angle < .95).any(1) | (p[..., 1] < 1.0).any(1) | ((neck > -.055) & (np.abs(p[..., 0]) < .12)).any(1)
-    if name == 'jeans':
-        return (p[..., 1] < .985).any(1)
     return np.ones(len(quads), bool)
 
 
@@ -464,13 +502,11 @@ def build_garment(name, garments, shapes, material, size):
     # Coarser levels keep their vertex order in finer ones, so the game mesh is a subset.
     shape_flat = flatten(shape, fine_q, 14)
     v = shape_flat[:len(coarse_x)]
-    if name != 'jeans':
-        v = settle_shoulders(v, coarse_w, coarse_q, .75 if name == 'tee' else .55)
+    v = settle_shoulders(v, coarse_w, coarse_q, .75 if name == 'tee' else .55)
     v = smooth_rim(v, edge_strip(coarse_q, np.ones(len(v), bool)), 160 if name == 'tee' else 14)
-    legs = name == 'jeans'
-    limb = limb_space(coarse_x, coarse_w, ('thigh', 'calf', 'foot')) if legs else limb_space(coarse_x, coarse_w)
+    limb = limb_space(coarse_x, coarse_w)
     n_all = normals(v, coarse_q)
-    grain = weave(coarse_q, coarse_x, coarse_w, limb, not legs)
+    grain = weave(coarse_q, coarse_x, coarse_w, limb)
     keep = kept(name, coarse_q, coarse_x)
     key = np.concatenate([coarse_q[keep].reshape(-1, 1), np.round(coarse_uv[keep].reshape(-1, 2) * 1e6), np.round(grain[keep].reshape(-1, 2) * 1e5)], 1).astype(np.int64)
     unique, index = np.unique(key, axis=0, return_inverse=True)
@@ -510,7 +546,7 @@ def build_garment(name, garments, shapes, material, size):
     packed = spread(np.where(mark[..., None] > 0, packed, [.5, .5, 1, .5]), mark)
 
     arm = w[:, ARM].sum(1)
-    pocket = limb_space(flat, w, ('thigh', 'calf', 'foot')) if legs else limb_space(flat, w)
+    pocket = limb_space(flat, w)
     # How freely each spot swings in the wind.
     loose = np.zeros(len(p))
     if name == 'jacket':
@@ -519,7 +555,7 @@ def build_garment(name, garments, shapes, material, size):
     elif name == 'tee':
         loose = .5 * smooth(1.02, .95, flat[:, 1])
     dyed = np.concatenate([flat, arm[:, None]], 1)
-    limbs = np.concatenate([pocket, np.full((len(p), 1), float(legs))], 1)
+    limbs = np.concatenate([pocket, np.zeros((len(p), 1))], 1)
     weaves = np.concatenate([cloth, loose[:, None], np.zeros((len(p), 1))], 1)
 
     # Turn the open edges in, so the cloth has thickness.
@@ -658,8 +694,8 @@ def build_collar(jacket):
     add('Flyer.collar', both, triangles, ww, 'Flyer.denim', nnn, uv, tangent=frame, paint=paint_, limb=limbs, weave=weaves)
 
 
-def build_buttons(jacket, jeans):
-    """Shank buttons down the front, on the pockets and cuffs, and rivets on the jeans."""
+def build_buttons(jacket):
+    """Shank buttons down the front, on the pockets and cuffs."""
     rows = [(0, .0), (.55, .0012), (.70, .0009), (.86, .0022), (1., .0010), (1.04, -.0016)]
     turns_ = 20
     spin = np.linspace(0, 2 * np.pi, turns_, endpoint=False)
@@ -724,7 +760,7 @@ def boot_leather():
     return result
 
 
-def materials(folds, soft, fade):
+def materials(folds, soft, fade, gathers):
     skin = picture('skin_young_caucasian_male.jpg')
     clear = dict(alphaMode='MASK', alphaCutoff=.35, doubleSided=True)
     return {
@@ -736,6 +772,7 @@ def materials(folds, soft, fade):
         'Flyer.hair': dict(color=encode(hair.paint_locks(), 'WEBP', quality=90), rough=.5, **clear),
         'Flyer.denim': dict(normal=encode(folds, 'JPEG', quality=92, subsampling=0), color=encode(fade, 'WEBP', quality=88), rough=.8, doubleSided=True),
         'Flyer.cotton': dict(normal=encode(soft, 'JPEG', quality=90, subsampling=0), rough=.8, doubleSided=True),
+        'Flyer.pants': dict(normal=encode(gathers, 'JPEG', quality=92, subsampling=0), rough=.6, doubleSided=True),
         'Flyer.metal': dict(rough=.3),
     }
 
@@ -762,7 +799,18 @@ def rig():
     return turns, place
 
 
-def write(looks, seam, guides):
+def cloth_cage(cage):
+    """What the game needs to simulate the pants: the cage on the standing pose, and its bones."""
+    points, w = cage
+    order = np.argsort(-w, 1)[:, :3]
+    share = np.take_along_axis(w, order, 1)
+    share /= share.sum(1, keepdims=True)
+    return {'columns': pants.COLUMNS, 'rows': pants.ROWS, 'crotch': pants.CROTCH, 'waist': pants.WAIST, 'cuff': pants.CUFF, 'slope': pants.SLOPE,
+            'bones': BONES, 'points': [round(float(x), 4) for x in points.ravel()],
+            'joints': order.ravel().tolist(), 'weights': [round(float(x), 3) for x in share.ravel()]}
+
+
+def write(looks, seam, guides, cage):
     blob, views, accessors = bytearray(), [], []
 
     def view(data, target=None):
@@ -793,7 +841,7 @@ def write(looks, seam, guides):
     turns, place = rig()
     nodes = [{'name': 'Flyer', 'children': [], 'extras': {
         'capeSeam': [round(float(x), 5) for x in seam.ravel()],
-        'hairNodes': hair.NODES, 'hairGuides': [round(float(x), 5) for x in guides.ravel()]}}]
+        'pants': cloth_cage(cage), 'hairNodes': hair.NODES, 'hairGuides': [round(float(x), 5) for x in guides.ravel()]}}]
     spot = {}
     for b in BONES:
         parent = PARENTS[b]
@@ -846,7 +894,7 @@ def write(looks, seam, guides):
         if 'color' in part:
             shade = np.concatenate([np.round(part['color'] * 255), np.full((len(part['v']), 1), 255)], 1).astype(np.uint8)
             attributes['COLOR_0'] = push(shade, 'VEC4', 5121, True)
-        for key in ('paint', 'limb', 'weave'):
+        for key in ('paint', 'limb', 'weave', 'cage'):
             if key in part:
                 attributes[f'_{key.upper()}'] = f32(part[key], 'VEC4')
         # The hair has many vertices, so its data is packed: metres as shares of 0.1.
@@ -968,16 +1016,13 @@ for name, (levels, shape) in garments.items():
     if name != 'tee':
         shown[:] = True
     shapes[name] = shape, levels[-1][1][shown], levels[-1][2][shown]
-soft, _, _ = build_garment('tee', garments, shapes, 'Flyer.cotton', 1024)
-below, on_below, jeans = build_garment('jeans', garments, shapes, 'Flyer.denim', 2048)
-above, on_above, jacket = build_garment('jacket', garments, shapes, 'Flyer.denim', 2048)
-grown = np.asarray(Image.fromarray(on_above * 255).filter(ImageFilter.MaxFilter(9))) > 0
-denim = np.where(grown[..., None], above, below)
+soft, _, tee = build_garment('tee', garments, shapes, 'Flyer.cotton', 1024)
+denim, _, jacket = build_garment('jacket', garments, shapes, 'Flyer.denim', 2048)
 build_collar(jacket)
-build_buttons(jacket, jeans)
+build_buttons(jacket)
 build_skin()
 build_face()
-build_boots()
+cage = build_pants(build_boots(), tee)
 guides = build_hair(jacket)
 fade = Image.fromarray(bytes_of(np.stack([denim[..., 2], denim[..., 3], denim[..., 2]], 2))).resize((1024, 1024), Image.LANCZOS)
-write(materials(Image.fromarray(bytes_of(denim[..., :3])), Image.fromarray(bytes_of(soft[..., :3])), fade), cape_line(garments['jacket'][1]), guides)
+write(materials(Image.fromarray(bytes_of(denim[..., :3])), Image.fromarray(bytes_of(soft[..., :3])), fade, pants.picture(cage[0])), cape_line(garments['jacket'][1]), guides, cage)

@@ -1,4 +1,4 @@
-"""Cuts jeans, a T-shirt and an open jacket from the body, gives them slack where cloth bunches, and drapes them."""
+"""Cuts a T-shirt and an open jacket from the body, gives them slack where cloth bunches, and drapes them."""
 import numpy as np
 import scipy.sparse as sp
 from scipy.interpolate import griddata
@@ -11,7 +11,6 @@ bi = BONES.index
 bell = lambda x, center, width: np.exp(-((x - center) / width) ** 2)
 ARM = [bi(f'{b}_{s}') for b in ('upperarm', 'lowerarm', 'hand') for s, _ in SIDES]
 FOOT = [bi(f'{b}_{s}') for b in ('foot', 'ball') for s, _ in SIDES]
-JEANS_TOP, JEANS_HEM = 1.022, .070
 TEE_HEM = .950
 JACKET_HEM = .975
 CUFF = .012  # how far short of the wrist the sleeve ends
@@ -94,10 +93,6 @@ def calm(v, quads, rounds):
 
 STILL = (lambda t: .01, .01)
 SPARE = {
-    # Tight, with stacks behind the knee and at the ankle.
-    'jeans': dict(torso=(lambda y: .006, .006), upperarm=STILL, lowerarm=STILL,
-                  thigh=(lambda t: .008 + .075 * bell(t, 1, .10) + .075 * bell(t, .05, .10), .010),
-                  calf=(lambda t: .012 + .080 * bell(t, 0, .12) + .10 * bell(t, .94, .13), .010)),
     'tee': dict(torso=(lambda y: .018 + .06 * bell(y, 1.04, .06), .050), upperarm=(lambda t: .02, .04), lowerarm=STILL,
                 thigh=(lambda t: .02, .05), calf=STILL),
     # Stiff cloth: fewer, broader folds, deep at the elbow.
@@ -158,7 +153,7 @@ class Tailor:
                 x, quads, uv, both = subdivide(x, quads, uv, np.concatenate([w, shape], 1))
                 w, shape = both[:, :-3], both[:, -3:]
             n = normals(x, quads)
-            flat = calm(loosen(x, n), quads, 6 if kind == 'jeans' else 24 if level == 2 else 60)
+            flat = calm(loosen(x, n), quads, 24 if level == 2 else 60)
             pinned = pin(x, w, self.rim(quads)).astype(float)
             start = flat if shape is None else np.where(pinned[:, None] > 0, flat, shape)
             start = start + n * rng.uniform(0, noise, len(x))[:, None] * (1 - pinned[:, None])
@@ -167,36 +162,6 @@ class Tailor:
             levels.append((x, quads, uv, w))
             print(kind, level, len(x), 'moved', np.linalg.norm(shape - flat, axis=1).max())
         return levels, shape
-
-    def jeans(self):
-        v, w = self.skin, self.body.weights
-        inside = (v[:, 1] < JEANS_TOP + .012) & (v[:, 1] > JEANS_HEM - .010) & (self.arm < .3) & (w[:, FOOT].sum(1) < .75)
-        pattern = self.cut(self.real & inside[self.human.quads].all(1))
-        x = pattern[0]
-        edge = self.rim(pattern[1])
-        low = edge[x[edge, 1] < .3]
-        x[low, 1] = JEANS_HEM - .10 * (x[low, 2] - self.joints['foot_l'][2])
-        x[edge[x[edge, 1] > .9], 1] = JEANS_TOP
-        # The hem has to clear the shoe; draw it round the ankle as a smooth tube.
-        for s, _ in SIDES:
-            ankle, knee = self.joints[f'foot_{s}'], self.joints[f'calf_{s}']
-            side = (x[:, 0] > 0) == (s == 'l')
-            t = np.clip((x[:, 1] - ankle[1]) / (knee[1] - ankle[1]), -.2, 1)
-            axis = ankle + (knee - ankle) * t[:, None]
-            axis[:, 2] += .004
-            out = x - axis
-            out[:, 1] = 0
-            radius = np.linalg.norm(out, axis=1)
-            least = .049
-            amount = smooth(.26, .06, t) * side
-            x += out / np.maximum(radius, 1e-6)[:, None] * (np.maximum(least - radius, 0) * amount)[:, None]
-        loosen = lambda p, n: p + n * (.0030 + .002 * smooth(.30, .10, p[:, 1]))[:, None]
-
-        def pin(p, w, edge):
-            held = np.zeros(len(p), bool)
-            held[edge] = True
-            return held | (p[:, 1] > JEANS_TOP - .030)
-        return self.sew('jeans', pattern, loosen, pin, .003, .13, 260, .10)
 
     def tee(self):
         v = self.skin
@@ -290,4 +255,4 @@ class Tailor:
 
 def tailor(body):
     t = Tailor(body)
-    return {'jeans': t.jeans(), 'tee': t.tee(), 'jacket': t.jacket()}
+    return {'tee': t.tee(), 'jacket': t.jacket()}

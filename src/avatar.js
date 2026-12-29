@@ -13,6 +13,7 @@ import { FlightSound } from './flyer/flight-sound.js';
 import { GroundPose, strideLength } from './flyer/ground-pose.js';
 import { Parachute } from './flyer/parachute.js';
 import { createHair } from './flyer/hair.js';
+import { createPants } from './flyer/pants.js';
 import { byTouch } from './phone/device.js';
 import { dressFlyer, setShape } from './flyer/look.js';
 
@@ -419,6 +420,7 @@ function loadPilot(scene, suit, renderer) {
   let viewDress;
   let cape;
   let hair;
+  let pants;
   let chest;
   const bodyWind = new THREE.Vector3();
   const chestTurn = new THREE.Quaternion();
@@ -514,7 +516,8 @@ function loadPilot(scene, suit, renderer) {
       });
     });
     hair = createHair(skin);
-    dress = dressFlyer(skin, wear, renderer, hair.uniforms, byTouch);
+    pants = createPants(skin);
+    dress = dressFlyer(skin, wear, renderer, hair.uniforms, pants.uniforms, byTouch);
     chest = skin.getObjectByName('spine_03');
     joints = links.map(({ bone, driver }) => link(bone, driver));
     viewArms = ['l', 'r'].map((side, i) => makeViewArm(skin, side, suit.fpArms[i]));
@@ -554,17 +557,19 @@ function loadPilot(scene, suit, renderer) {
         dress.shape('strain', suit.extra.strain * (1 - suit.extra.alarm));
       }
     },
-    /** Move the hair, jacket and cape with the air. Wind is in scene space. */
+    /** Move the hair, jacket, pants and cape with the air. Wind is in scene space. */
     blow(dt, time, wind, gust, floor, visible, afoot) {
       if (!model) return;
       if (cape) cape.mesh.visible = visible;
       if (!visible) {
         hair.forget();
+        pants.forget();
         cape?.forget();
         return;
       }
       model.updateWorldMatrix(true, true);
       hair.update(dt, time, wind, gust, floor, afoot);
+      pants.update(dt, time, wind, gust, floor);
       cape?.update(dt, wind, gust, floor, afoot);
       dress.flap(time, bodyWind.copy(wind).applyQuaternion(chest.getWorldQuaternion(chestTurn).invert()).multiplyScalar(gust));
       nextBlink -= dt;
@@ -578,6 +583,7 @@ function loadPilot(scene, suit, renderer) {
       cape?.mesh.removeFromParent();
       cape?.dispose();
       hair?.dispose();
+      pants?.dispose();
       dress?.dispose();
       if (model) release(model, viewRig);
     },
