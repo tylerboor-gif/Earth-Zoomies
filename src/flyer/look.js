@@ -317,7 +317,7 @@ function pantsMaterial(source, shared, uniforms) {
       float near = flyVisible(0.0022);
       float weave = (sin(threads.x * 3.1416) * sin(threads.y * 3.1416) * 0.10 + (slub - 0.5) * 0.30) * near;
       float held = gathers.b;
-      vec3 deep = vec3(0.066, 0.005, 0.095), rich = vec3(0.225, 0.022, 0.275);
+      vec3 deep = vec3(0.080, 0.012, 0.082), rich = vec3(0.270, 0.050, 0.235);
       vec3 dye = mix(deep, rich, clamp(0.30 + 0.62 * held + 0.18 * (blotch - 0.5), 0.0, 1.0)) * (1.0 + weave);
       if (inside) dye *= 0.80;
       // The top of the band is lined in the shirt's black: it only ever shows in the gap under the jacket.
