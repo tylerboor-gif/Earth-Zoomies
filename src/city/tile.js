@@ -1425,7 +1425,7 @@ export function composeTile({ x, y, streets, buildings, places, addresses, grid,
     urbanProfile: { buildingCount: suburbBuildings.length, tallCount: suburbBuildings.filter(({ height }) => height >= 24).length, maxHeight: tallest,
       residentialCount: suburbBuildings.filter(({ height }) => height <= 12).length },
     northAmericanPaint: american, groundStreets: ground ? decodeGroundStreets(street.transportation, suburbBuildings.length, american) : [],
-    groundLandcover: ground ? landcover : [], groundWater: water, suburbTrees: woods.concat(yards),
+    groundLandcover: ground ? landcover : [], groundWater: street.water ? water : undefined, suburbTrees: woods.concat(yards),
   }
 }
 

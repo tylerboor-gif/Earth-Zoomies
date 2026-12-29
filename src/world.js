@@ -1,4 +1,4 @@
-import { BodyHeading, ChaseCamera, FramingHandoff } from './flyer/chase-camera.js'
+import { BodyHeading, ChaseCamera, FramingHandoff, parachuteFraming } from './flyer/chase-camera.js'
 import {
   Cartesian2,
   Cartesian3,
@@ -1689,7 +1689,7 @@ export class EarthWorld {
     if (!this.realm) this.updateOutdoorScenery(flight, height)
     const falling = mode === 'drop'
     const crash = mode === 'crash' && !firstPerson ? CesiumMath.clamp(flight.crashProgress || 0, 0, 1) : null
-    const airborne = mode === 'flight' || falling
+    const airborne = mode === 'flight' || falling || mode === 'chute'
     const descent = falling ? dropView : undefined
     const accel = Math.max(0, flight.acceleration || 0)
     const mach = flight.mach || 0
@@ -1777,7 +1777,7 @@ export class EarthWorld {
     if (firstPerson) {
       Matrix4.multiplyByPoint(this.frame, Cartesian3.fromElements(0, 0, 1.66, this.offset), this.eye)
     } else {
-      const { pivot, distance, shoulder, rise } = this.framing.settle(crash !== null ? 'crash' : airborne ? mode : 'foot', {
+      const { pivot, distance, shoulder, rise } = this.framing.settle(crash !== null ? 'crash' : airborne ? mode : 'foot', mode === 'chute' ? parachuteFraming(flight) : {
         pivot: chase?.pivot ?? (crash !== null ? .56 + .43 * crash : airborne ? 1.06 : 1.24),
         distance: chase?.distance ?? (airborne ? 5.3 + Math.min(4.6, Math.sqrt(flight.speed) * .15) : 4.7),
         shoulder: chase?.shoulder ?? (crash !== null ? .08 : airborne ? .34 : .42),
