@@ -1,16 +1,19 @@
 import * as THREE from 'three';
+import { hairDepthMaterial, hairVertexHead } from './hair.js';
 
-// Materials for assets/flyer.glb (built by tools/flyer/build.py). Panels, seams
-// and wear on the suit are painted in the shader, so they stay sharp at any
-// distance; the folds come from a simulated drape baked into its normal map.
-//   _paint:   position on the unposed body (xyz) and arm weight (w)
-//   _limb:    sleeve coordinates: across, minus the distance down it, depth
-//   _leather: leather coordinates (xyz) and distance past the wrist (w)
-//   _strand:  along the lock, random, height off the scalp, looseness
+// Materials for assets/flyer.glb (built by tools/flyer/build.py). The weave of the
+// denim is a scan (assets/denim.jpg); seams, stitches, pockets and fading are drawn
+// in the shader, so they stay sharp at any distance. The folds come from a simulated
+// drape baked into the normal maps.
+//   _paint: position on the unposed body (xyz) and arm weight (w), 2 on the collar
+//   _limb:  along an arm or leg: outward, minus the distance down it, forward; w is 1 on the jeans.
+//           On the collar: distance in from its edge, and up its cross-section
+//   _weave: metres across and along the cloth, looseness in the wind, and 1 on the inside
+//   _strand: along the lock, random, openness to the light, height off the skin
 
-const palette = {
-  navy: '#262e3d', slate: '#4b5866', orange: '#9a421b', cream: '#cdbf9f', dark: '#12161f', hide: '#4a2c1a',
-};
+const denimScan = new URL('../../assets/denim.jpg', import.meta.url).href;
+// Navy, orange and cream belong to the cape, which he can still wear (see WEARS_CAPE in avatar.js).
+const palette = { navy: '#262e3d', orange: '#9a421b', cream: '#cdbf9f' };
 const linear = name => new THREE.Color(palette[name]);
 
 const noiseChunk = `
@@ -36,12 +39,13 @@ const reliefChunk = `
  * Adds stages to a built-in material: color, roughness, normal, ambient
  * (after lighting) and direct, which replaces the response to each light.
  */
-function patchMaterial(material, key, uniforms, { vertexHead = '', vertexBody = '', fragmentHead = '', color = '', surface = '', normal = '', ambient = '', direct = '' }) {
+function patchMaterial(material, key, uniforms, { vertexHead = '', vertexNormal = '', vertexBody = '', fragmentHead = '', color = '', surface = '', normal = '', ambient = '', direct = '' }) {
   material.customProgramCacheKey = () => key;
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${vertexHead}`)
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>\n${vertexNormal}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${vertexBody}`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <lights_pars_begin>', `${reliefChunk}\n${fragmentHead}\n#include <lights_pars_begin>`)
@@ -62,155 +66,252 @@ function patchMaterial(material, key, uniforms, { vertexHead = '', vertexBody = 
 
 const standardLight = 'RE_Direct_Physical(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);';
 
-// --- Suit ------------------------------------------------------------------
+// --- Clothes ---------------------------------------------------------------
 
-const suitHead = `
+const clothVertexHead = `
+  attribute vec4 _paint;
+  attribute vec4 _limb;
+  attribute vec4 _weave;
   varying vec4 vPaint;
   varying vec4 vLimb;
+  varying vec4 vWeave;
+  uniform vec4 clothWind;`;
+
+// The open front and the hems lift and flap: away from the body, never into it.
+const clothVertexBody = `
+  vPaint = _paint;
+  vLimb = _limb;
+  vWeave = _weave;
+  float gale = length(clothWind.xyz);
+  vec3 push = clothWind.xyz / (gale + 9.0) * 0.050;
+  push -= objectNormal * min(0.0, dot(push, objectNormal));
+  float flap = sin(clothWind.w * (9.0 + gale * 0.55) - position.y * 17.0 + position.x * 11.0) + 0.5 * sin(clothWind.w * (15.0 + gale * 0.9) - position.y * 31.0);
+  transformed += _weave.z * (push + objectNormal * (0.020 + 0.013 * flap) * smoothstep(1.0, 16.0, gale));`;
+
+const clothHead = `
+  varying vec4 vPaint;
+  varying vec4 vLimb;
+  varying vec4 vWeave;
   uniform float flyerWear;
-  uniform vec3 cNavy, cSlate, cOrange, cCream, cDark;
-  float suitHeight, suitShade, suitTorn, suitGloss;
+  uniform sampler2D denimScan;
+  float clothHeight, clothShade;
+  vec2 weaveTilt;
   ${noiseChunk}
-  float flyFill(float d) { float w = max(fwidth(d), 0.0004); return 1.0 - smoothstep(-w, w, d); }
-  float flyLine(float d, float halfWidth) { return flyFill(abs(d) - halfWidth); }
-  float flyRidge(float d, float width) { return exp(-d * d / (width * width)); }`;
-
-const suitColor = `
-  vec3 bp = vPaint.xyz;
-  vec3 ap = vLimb.xyz;
-  float ax = abs(bp.x);
-  float sleeve = smoothstep(0.35, 0.65, vPaint.w);
-  bool onArm = vPaint.w > 0.5;
-  bool front = bp.z > 0.0;
-  suitShade = texture2D(normalMap, vNormalMapUv).b;
-  suitHeight = 0.0;
-  suitGloss = 0.0;
-  vec3 suit = cNavy;
-  float seam = 0.0;
-
-  // Stretch panel down the flank and the outside of the leg.
-  float legX = 0.114 + max(0.0, 0.978 - bp.y) * 0.090;
-  float legZ = -0.006 + 0.036 * smoothstep(0.98, 0.52, bp.y);
-  float flank = onArm ? 1.0 : bp.y > 0.98
-    ? abs(bp.z - 0.004) - (0.020 + 0.034 * smoothstep(1.02, 1.32, bp.y))
-    : max(abs(bp.z - legZ) - mix(0.030, 0.020, smoothstep(0.55, 0.98, bp.y)), legX + 0.020 - ax);
-  float panel = flyFill(flank) * step(bp.y, 1.44);
-  suit = mix(suit, cSlate, panel);
-  seam = max(seam, flyLine(flank, 0.0012) * step(bp.y, 1.36));
-  suitHeight -= 0.0007 * panel;
-
-  // Yoke over the chest, shoulders and sleeve caps, with a corded edge.
-  float hem = front ? 1.322 + 0.56 * ax : 1.352 + 0.36 * ax;
-  float yoke = mix(hem - bp.y, -0.112 - ap.y - 0.16 * ap.x, sleeve);
-  float yokeFill = flyFill(yoke);
-  suit = mix(suit, cOrange, yokeFill);
-  suitHeight += 0.0009 * yokeFill;
-  float cord = flyLine(yoke, 0.0026);
-  suitHeight += 0.0022 * flyRidge(yoke, 0.0026);
-  float run = onArm ? atan(ap.z, ap.x) * 0.052 : ax;
-  float threads = step(0.38, fract(run * 260.0));
-  float stitch = flyLine(yoke + 0.0072, 0.00055) * threads + flyLine(yoke + 0.0100, 0.00055) * threads;
-
-  // Elbow and knee patches, quilted.
-  vec2 pad = onArm ? vec2(ap.x, ap.y + 0.267) * vec2(1.0, 0.82) : vec2(ax - 0.156, bp.y - 0.540) * vec2(1.0, 0.80);
-  float patchEdge = length(pad) - 0.047 + (onArm ? step(0.0, ap.z) : step(bp.z, 0.03));
-  float patchFill = flyFill(patchEdge);
-  suit = mix(suit, cDark * 1.7, patchFill * 0.85);
-  float quilt = max(flyRidge(fract((pad.x + pad.y) * 58.0) - 0.5, 0.10), flyRidge(fract((pad.x - pad.y) * 58.0) - 0.5, 0.10));
-  suitHeight += patchFill * (0.0014 - 0.0012 * quilt);
-  stitch = max(stitch, flyLine(patchEdge + 0.0035, 0.0005) * step(0.4, fract(atan(pad.y, pad.x) * 13.0)));
-
-  // Raised seams: center back, thighs, inner sleeve.
-  if (!onArm && !front && bp.y > 1.03) seam = max(seam, flyLine(bp.x, 0.0010));
-  if (!onArm && front && bp.y < 1.30 && bp.y > 1.04) seam = max(seam, flyLine(ax - 0.086 - 0.22 * (bp.y - 1.05), 0.0010));
-  if (onArm) seam = max(seam, flyLine(ap.x + 0.012, 0.0010) * step(ap.z, 0.0));
-  suitHeight -= 0.0012 * seam;
-
-  // Ribbed collar.
-  float collar = onArm ? 1.0 : max(1.528 - (bp.y + 0.62 * (bp.z - 0.014)), length(bp.xz - vec2(0.0, 0.012)) - 0.088);
-  float collarFill = flyFill(collar);
-  suit = mix(suit, cNavy * 0.8, collarFill);
-  suitHeight += collarFill * (0.0008 + 0.0006 * sin(atan(bp.x, bp.z - 0.01) * 95.0));
-
-  // Chest badge: a ringed planet, matching the game's logo. A heavy sewn patch.
-  if (!onArm && front) {
-    vec2 e = vec2(bp.x, bp.y - 1.402);
-    float disc = length(e) - 0.0370;
-    float discFill = flyFill(disc);
-    suitHeight = mix(suitHeight, 0.0022 + 0.0010 * flyRidge(disc + 0.0022, 0.0018), discFill);
-    seam *= 1.0 - discFill; cord *= 1.0 - discFill; stitch *= 1.0 - discFill;
-    suit = mix(suit, cCream * 0.9, discFill);
-    suit = mix(suit, cNavy * 0.8, flyFill(disc + 0.0040));
-    vec2 r = mat2(0.87, 0.49, -0.49, 0.87) * e;
-    float planet = length(e) - 0.0165;
-    float planetFill = flyFill(planet);
-    float orbit = abs(length(r * vec2(1.0, 2.9)) - 0.0290) - 0.0030;
-    float orbitFill = flyFill(orbit) * (1.0 - planetFill * step(0.0, r.y));
-    suit = mix(suit, cCream, planetFill);
-    suit = mix(suit, cOrange * 1.1, orbitFill);
-    suitHeight += 0.0008 * max(planetFill, orbitFill);
+  float flyFill(float d) { float w = max(fwidth(d), 0.0003); return 1.0 - smoothstep(-w, w, d); }
+  // A line that keeps its weight as it gets thinner than a pixel.
+  float flyLine(float d, float halfWidth) {
+    float w = max(fwidth(d), 0.0002);
+    return clamp((halfWidth + w - abs(d)) / (2.0 * w), 0.0, 1.0) * min(1.0, 2.0 * halfWidth / w + 0.25);
   }
-  // Threads merge into the cloth with distance instead of sparkling.
-  stitch *= flyVisible(0.0060);
-  suit = mix(suit, cCream * 0.75, max(cord * 0.9, stitch * 0.85));
-  suitHeight += 0.0004 * stitch;
+  float flyRidge(float d, float width) { return exp(-d * d / (width * width)); }
+  // Tilt a normal by the scan, in the direction the weave runs.
+  vec3 flyWeave(vec3 n, vec2 tilt) {
+    vec3 q0 = dFdx(-vViewPosition), q1 = dFdy(-vViewPosition);
+    vec2 st0 = dFdx(vWeave.xy), st1 = dFdy(vWeave.xy);
+    vec3 a = cross(q1, n), b = cross(n, q0);
+    vec3 t = a * st0.x + b * st1.x, u = a * st0.y + b * st1.y;
+    float size = max(dot(t, t), dot(u, u));
+    return normalize(n + (size > 0.0 ? inversesqrt(size) : 0.0) * (t * tilt.x + u * tilt.y));
+  }`;
 
-  // Cloth is never one flat color: uneven dye, and paler where folds rub.
-  vec3 wp = onArm ? ap + 3.0 : bp;
-  float dye = flyNoise(wp * 9.0) * 0.55 + flyNoise(wp * 31.0) * 0.30 + flyNoise(wp * 140.0) * 0.15;
-  suit *= 0.80 + 0.40 * dye;
-  suit = mix(suit, suit * 1.25 + 0.012, 0.6 * smoothstep(0.80, 1.0, suitShade) * smoothstep(0.42, 0.72, dye));
-  suit *= mix(0.55, 1.0, smoothstep(0.25, 0.85, suitShade)) * (1.0 - 0.45 * seam);
+// Every seam adds to these: thread, the groove or fold beside it, and rubbed cloth.
+const denimColor = `
+  vec3 bp = vPaint.xyz, ap = vLimb.xyz;
+  float ax = abs(bp.x);
+  bool collar = vPaint.w > 1.5, jeans = vLimb.w > 0.5, onArm = vPaint.w > 0.5 && !collar && !jeans;
+  bool front = bp.z > 0.0;
+  bool inside = vWeave.w > 0.6 || !gl_FrontFacing;
+  vec3 baked = texture2D(map, vMapUv).rgb;
+  clothShade = collar ? 0.92 : baked.r;
+  float ridge = collar ? 0.55 : baked.g;
+  clothHeight = 0.0;
+  float thread = 0.0, groove = 0.0, rubbed = 0.0, run = vWeave.y;
+  float side = bp.x < 0.0 ? -1.0 : 1.0;
 
-  // Twill weave, faded out before it can shimmer.
-  float girth = onArm ? atan(ap.z, ap.x) * 0.048 : abs(bp.x) + bp.z;
-  float twillFade = flyVisible(0.0022);
-  float twill = sin((girth + wp.y) * 2850.0) * (0.75 + 0.25 * sin((girth - wp.y) * 2850.0));
-  suitHeight += 0.00016 * twill * twillFade * (1.0 - patchFill);
-  suit *= 1.0 + 0.10 * twill * twillFade;
+  // Two rows of stitching beside a seam at d = 0, on the side where d is positive.
+  #define FELLED(d, along) { float e = (d); groove = max(groove, flyLine(e, 0.0007)); clothHeight += 0.0009 * smoothstep(-0.0010, 0.0010, e) * (1.0 - smoothstep(0.0085, 0.0105, e)); \
+    float dash = step(0.30, fract((along) * 330.0)); thread = max(thread, max(flyLine(e - 0.0022, 0.00042), flyLine(e - 0.0080, 0.00042)) * dash); rubbed = max(rubbed, flyRidge(e - 0.004, 0.006)); }
+  #define TOPSTITCH(d, along) { float dash = step(0.30, fract((along) * 330.0)); thread = max(thread, flyLine((d), 0.00042) * dash); clothHeight -= 0.0003 * flyRidge((d), 0.0012); }
+  // A patch sewn on top: a raised plate with a rubbed, stitched edge. d is negative inside it.
+  #define PATCH(d, along) { float e = (d); float in_ = flyFill(e); clothHeight += 0.0013 * in_; groove = max(groove, flyRidge(e - 0.0008, 0.0011) * 0.8); rubbed = max(rubbed, in_ * flyRidge(e, 0.0030)); \
+    float dash = step(0.30, fract((along) * 330.0)); thread = max(thread, max(flyLine(e + 0.0024, 0.00042), flyLine(e + 0.0082, 0.00042)) * dash); }
 
-  // Wear: grime first, then ragged tears.
-  suitTorn = 0.0;
+  float faded = 0.0;
+  if (collar) {
+    float rim = vLimb.x;
+    TOPSTITCH(rim - 0.0050, vWeave.x)
+    rubbed = max(rubbed, flyRidge(rim, 0.0030));
+    rubbed = max(rubbed, 0.8 * flyRidge(vLimb.y - 0.0015, 0.0040));
+  } else if (jeans) {
+    // Out along the leg, forward, and down from the hip.
+    float down = -ap.y;
+    float ring = length(ap.xz);
+    float turn = atan(ap.z, ap.x);
+    // Outseam and inseam.
+    if (ap.x > 0.0) FELLED(ap.z + 0.004, bp.y)
+    else FELLED(-(ap.z + 0.004), bp.y)
+    // Hem.
+    TOPSTITCH(bp.y - 0.086, vWeave.x)
+    rubbed = max(rubbed, 0.9 * flyRidge(bp.y - 0.070, 0.0050));
+    if (front) {
+      // Front pocket, fly.
+      vec2 scoop = vec2(ax - 0.192, bp.y - 0.992) * vec2(1.0, 0.92);
+      if (ap.x > -0.02 && bp.y > 0.80) PATCH(0.098 - length(scoop), atan(scoop.y, scoop.x) * 0.098)
+      if (bp.y > 0.86) { FELLED(bp.x, bp.y) if (bp.x > 0.0) TOPSTITCH(bp.x - 0.034 * smoothstep(0.865, 0.900, bp.y), bp.y) }
+    } else {
+      // Back pocket with its curved double row, yoke, center seam.
+      vec2 at = vec2(ax - 0.088, bp.y - 0.892);
+      float wide = 0.066 - 0.10 * max(0.0, -at.y);
+      float bottom = -0.070 - 0.022 * (1.0 - abs(at.x) / 0.066);
+      float pocket = max(max(abs(at.x) - wide, at.y - 0.066), bottom - at.y);
+      if (bp.y > 0.76) {
+        PATCH(pocket, abs(at.x) > wide - 0.012 ? bp.y : at.x)
+        float curve = at.y - 0.012 + 0.020 * cos(min(abs(at.x) / 0.060, 1.0) * 6.2832) ;
+        if (pocket < -0.009) { TOPSTITCH(curve, at.x) TOPSTITCH(curve + 0.0060, at.x) }
+        FELLED(bp.y - 0.972 - 0.20 * (ax - 0.09) * -1.0, bp.x)
+        FELLED(bp.x, bp.y)
+      }
+    }
+    // Worn pale on the thighs, knees and seat; whiskers from the hip.
+    float facing = smoothstep(-0.2, 0.9, ap.z / max(ring, 0.001));
+    faded += facing * (0.55 * exp(-pow((down - 0.20) / 0.17, 2.0)) + 0.60 * exp(-pow((down - 0.475) / 0.075, 2.0)) + 0.18 * exp(-pow((down - 0.72) / 0.16, 2.0)));
+    faded += smoothstep(0.3, 1.0, -ap.z / max(ring, 0.001)) * (0.35 * exp(-pow((bp.y - 0.85) / 0.09, 2.0)) + 0.20 * exp(-pow((down - 0.62) / 0.14, 2.0)));
+    float whisker = sin((bp.y + 0.45 * ax) * 190.0 + 3.0 * flyNoise(bp * 28.0));
+    faded += facing * 0.22 * whisker * exp(-pow((bp.y - 0.86) / 0.050, 2.0)) * smoothstep(0.02, 0.07, ax) * flyVisible(0.03);
+    float crease = sin(bp.y * 210.0 + 5.0 * flyNoise(bp * 22.0));
+    faded += (1.0 - facing) * 0.09 * crease * exp(-pow((down - 0.455) / 0.055, 2.0)) * flyVisible(0.03);
+  } else if (onArm) {
+    float down = -ap.y;
+    float turn = atan(ap.z, ap.x);
+    // Armhole, the seam behind the arm, the cuff and its placket.
+    FELLED((vPaint.w - 0.62) * 0.10, vWeave.x)
+    if (ap.z < 0.0 && down > 0.05) FELLED(ap.x - 0.004, bp.x)
+    float cuff = down - 0.480;
+    PATCH(-cuff, vWeave.x)
+    TOPSTITCH(cuff - 0.046, vWeave.x)
+    rubbed = max(rubbed, flyRidge(cuff - 0.052, 0.0045));
+    // Elbows and the outside of the forearm.
+    faded += 0.32 * exp(-pow((down - 0.268) / 0.070, 2.0)) * smoothstep(0.2, 0.9, -ap.z / max(length(ap.xz), 0.001));
+    faded += 0.25 * exp(-pow((down - 0.12) / 0.09, 2.0)) * smoothstep(0.1, 0.9, ap.x / max(length(ap.xz), 0.001));
+  } else {
+    float open = 0.040 + 0.030 * smoothstep(1.30, 1.46, bp.y) + 0.026 * smoothstep(1.22, 0.98, bp.y);
+    // Waistband.
+    float band = bp.y - 1.018;
+    PATCH(band, vWeave.x)
+    TOPSTITCH(bp.y - 0.981, vWeave.x)
+    rubbed = max(rubbed, flyRidge(bp.y - 0.976, 0.0045));
+    if (front) {
+      // Placket, chest seam, pointed pocket flaps, and the two slanting seams below them.
+      float placket = ax - open;
+      if (band > 0.0) PATCH(placket - 0.030, bp.y)
+      rubbed = max(rubbed, flyRidge(placket, 0.0040));
+      if (placket > 0.031) {
+        float chest = bp.y - 1.334;
+        if (ax < 0.185) FELLED(chest, bp.x)
+        vec2 at = vec2(ax - 0.123, bp.y - 1.334);
+        float flapEdge = max(max(abs(at.x) - 0.046, at.y), -at.y - 0.040 - 0.018 * (1.0 - abs(at.x) / 0.046));
+        PATCH(flapEdge, at.y < -0.034 ? at.x : bp.y)
+        clothHeight += 0.0010 * flyFill(flapEdge);
+        if (chest < 0.0 && band > 0.0 && flapEdge > 0.0) {
+          float fall = 1.334 - bp.y;
+          FELLED(ax - 0.100 + 0.030 * smoothstep(0.0, 0.32, fall), bp.y)
+          FELLED(0.150 - 0.028 * smoothstep(0.0, 0.32, fall) - ax, bp.y)
+        }
+      }
+    } else {
+      // Yoke and two seams that narrow to the waist.
+      float yoke = bp.y - 1.372 + 0.05 * ax;
+      FELLED(yoke, bp.x)
+      if (yoke < 0.0 && band > 0.0) FELLED(ax - 0.062 - 0.10 * (bp.y - 1.02), bp.y)
+      faded += 0.18 * exp(-pow((bp.y - 1.42) / 0.06, 2.0));
+    }
+    if (bp.y < 1.30 && band > 0.0) FELLED(bp.z - 0.004, bp.y)
+    faded += 0.16 * smoothstep(1.36, 1.44, bp.y);
+  }
+  if (inside) { thread *= 0.7; groove *= 0.6; clothHeight *= -0.6; faded = 0.0; rubbed = 0.0; }
+
+  // The scanned weave, at its real size.
+  vec3 scan = texture2D(denimScan, vWeave.xy / 0.271).rgb;
+  float yarn = scan.r * 2.5;
+  weaveTilt = (scan.gb * 2.0 - 1.0) * 1.5;
+  vec3 wp = collar ? bp : onArm ? ap + 3.0 : bp;
+  float blotch = flyNoise(wp * 7.0) * 0.5 + flyNoise(wp * 24.0) * 0.3 + flyNoise(wp * 90.0) * 0.2;
+  // Cloth puckers along its seams, and the high spots rub pale.
+  float pucker = 0.5 + 0.5 * sin(run * 700.0 + 4.0 * flyNoise(wp * 60.0));
+  rubbed *= 0.70 + 0.45 * (pucker - 0.35) * flyVisible(0.012);
+  float wash = 0.27 + (blotch - 0.5) * 0.42 + (ridge - 0.5) * 0.70 + faded * 0.60 + rubbed * 0.30 - groove * 0.35 - (1.0 - clothShade) * 0.30;
+  wash = clamp(wash + (yarn - 1.0) * 0.16, 0.0, 1.0);
+  vec3 deep = vec3(0.029, 0.044, 0.073), mid = vec3(0.102, 0.148, 0.212), pale = vec3(0.330, 0.420, 0.520);
+  vec3 dye = mix(mix(deep, mid, smoothstep(0.0, 0.45, wash)), pale, smoothstep(0.38, 1.0, wash));
+  if (inside) dye = vec3(0.250, 0.315, 0.385) * (0.80 + 0.4 * blotch);
+  dye *= mix(1.0, yarn, 0.62);
+  dye *= mix(0.42, 1.0, smoothstep(0.20, 0.85, clothShade)) * (1.0 - 0.55 * groove);
+  // Thread: tobacco yellow, catching a little light. It fades into the cloth with distance.
+  thread *= mix(0.45, 1.0, flyVisible(0.0035));
+  dye = mix(dye, vec3(0.470, 0.235, 0.062) * (0.8 + 0.5 * blotch), thread * 0.92);
+  clothHeight += 0.00055 * thread;
+  // Dust and scorch from hard knocks.
   if (flyerWear > 0.002) {
     float grime = flyNoise(wp * 13.0) * 0.6 + flyNoise(wp * 37.0) * 0.4;
-    suit = mix(suit, vec3(0.105, 0.078, 0.050), clamp(flyerWear * 1.15, 0.0, 0.72) * smoothstep(0.70 - flyerWear * 0.42, 0.92, grime + 0.12));
-    // Cloth only tears after real punishment, in a few clear rips rather than flecks.
-    float ripped = smoothstep(0.28, 1.0, flyerWear) * (1.0 - collarFill);
-    float slashes = flyNoise(vec3(wp.x * 13.0 + wp.y * 8.0, wp.y * 19.0 - wp.x * 11.0, wp.z * 8.0) + 7.3) + 0.05 * flyNoise(wp * 70.0);
-    float rip = slashes - (1.03 - ripped * 0.23);
-    float ripEdge = max(fwidth(rip), 0.004);
-    suitTorn = smoothstep(-ripEdge, ripEdge, rip) * step(0.0001, ripped);
-    float fray = smoothstep(-0.030, 0.0, rip) * (1.0 - suitTorn) * smoothstep(0.0, 0.2, ripped);
-    suit = mix(suit, suit * 1.7 + 0.02, fray * 0.6);
-    suit = mix(suit, vec3(0.50, 0.27, 0.18), suitTorn);
-    suitHeight += 0.0012 * fray - 0.0025 * suitTorn;
+    dye = mix(dye, vec3(0.120, 0.092, 0.062), clamp(flyerWear, 0.0, 0.62) * smoothstep(0.72 - flyerWear * 0.40, 0.94, grime + 0.12));
   }
-  diffuseColor.rgb = suit;`;
+  diffuseColor.rgb = dye;`;
 
-function suitMaterial(source, wear) {
+const foldNormal = `
+  vec2 fold = (texture2D(normalMap, vNormalMapUv).xy * 2.0 - 1.0) * normalScale;
+  normal = normalize(tbn * vec3(fold, sqrt(max(0.05, 1.0 - dot(fold, fold)))));`;
+
+const clothAmbient = `
+  float open_ = smoothstep(0.0, 1.0, clothShade);
+  reflectedLight.indirectDiffuse *= open_ * 0.85;
+  reflectedLight.indirectSpecular *= open_ * 0.6;
+  reflectedLight.directDiffuse *= mix(0.70, 1.0, open_);`;
+
+function denimMaterial(source, shared) {
   const material = new THREE.MeshPhysicalMaterial({
-    roughness: .82, metalness: 0, normalMap: source.normalMap, normalScale: new THREE.Vector2(1.15, 1.15),
-    sheen: .55, sheenRoughness: .55, sheenColor: new THREE.Color('#5a6272'), specularIntensity: .55,
+    map: source.map, normalMap: source.normalMap, normalScale: new THREE.Vector2(.78, .78), side: THREE.DoubleSide, shadowSide: THREE.BackSide,
+    roughness: .86, metalness: 0, sheen: .22, sheenRoughness: .7, sheenColor: new THREE.Color('#6b7c96'), specularIntensity: .28,
   });
-  material.name = 'Flyer.suit';
-  const uniforms = { flyerWear: wear };
-  for (const name of ['navy', 'slate', 'orange', 'cream', 'dark']) uniforms[`c${name[0].toUpperCase()}${name.slice(1)}`] = { value: linear(name) };
-  return patchMaterial(material, 'flyer-suit', uniforms, {
-    vertexHead: 'attribute vec4 _paint;\nattribute vec4 _limb;\nvarying vec4 vPaint;\nvarying vec4 vLimb;',
-    vertexBody: 'vPaint = _paint;\nvLimb = _limb;',
-    fragmentHead: suitHead,
-    color: suitColor,
-    surface: 'roughnessFactor = mix(roughnessFactor, 0.95, suitTorn);',
-    // Red and green hold the folds; blue holds their occlusion.
-    normal: `
-      vec2 fold = (texture2D(normalMap, vNormalMapUv).xy * 2.0 - 1.0) * normalScale;
-      normal = normalize(tbn * vec3(fold, sqrt(max(0.05, 1.0 - dot(fold, fold)))));
-      normal = flyRelief(normal, suitHeight);`,
-    ambient: `
-      float suitAmbient = smoothstep(0.0, 1.0, suitShade);
-      reflectedLight.indirectDiffuse *= suitAmbient * 0.85;
-      reflectedLight.indirectSpecular *= suitAmbient * 0.7;
-      reflectedLight.directDiffuse *= mix(0.72, 1.0, suitAmbient);`,
+  material.name = 'Flyer.denim';
+  source.map.colorSpace = THREE.NoColorSpace;
+  return patchMaterial(material, 'flyer-denim', shared, {
+    vertexHead: clothVertexHead, vertexBody: clothVertexBody, fragmentHead: clothHead,
+    color: denimColor,
+    surface: 'roughnessFactor = mix(roughnessFactor, 0.55, thread);',
+    normal: `${foldNormal}
+      normal = flyWeave(normal, weaveTilt * faceDirection);
+      normal = flyRelief(normal, clothHeight);`,
+    ambient: clothAmbient,
+  });
+}
+
+function cottonMaterial(source, shared) {
+  const material = new THREE.MeshPhysicalMaterial({
+    normalMap: source.normalMap, normalScale: new THREE.Vector2(1.1, 1.1), side: THREE.DoubleSide, shadowSide: THREE.BackSide,
+    roughness: .92, metalness: 0, sheen: .5, sheenRoughness: .5, sheenColor: new THREE.Color('#3a3c42'), specularIntensity: .35,
+  });
+  material.name = 'Flyer.cotton';
+  return patchMaterial(material, 'flyer-cotton', shared, {
+    vertexHead: clothVertexHead, vertexBody: clothVertexBody, fragmentHead: clothHead,
+    color: `
+      vec3 bp = vPaint.xyz;
+      clothShade = texture2D(normalMap, vNormalMapUv).b;
+      clothHeight = 0.0;
+      // A ribbed band at the neck, a doubled hem.
+      float neckline = 0.0205 - (1.4765 - (bp.y + 0.62 * (bp.z - 0.014)));
+      float band = flyFill(-neckline) * step(1.36, bp.y);
+      clothHeight += band * (0.0011 + 0.0004 * sin(atan(bp.x, bp.z - 0.01) * 230.0) * flyVisible(0.004));
+      float hem = bp.y - 0.972;
+      clothHeight += 0.0005 * flyFill(hem) - 0.0004 * flyRidge(hem, 0.0011) - 0.0004 * flyRidge(hem + 0.004, 0.0011);
+      float dye = flyNoise(bp * 12.0) * 0.6 + flyNoise(bp * 60.0) * 0.4;
+      float knit = sin(vWeave.x * 5200.0) * (0.7 + 0.3 * sin(vWeave.y * 4200.0)) * flyVisible(0.0015);
+      vec3 cotton = vec3(0.0170, 0.0175, 0.0190) * (0.75 + 0.5 * dye + 0.18 * knit);
+      cotton *= 1.0 - 0.5 * flyRidge(neckline, 0.0012) * step(1.36, bp.y);
+      clothHeight += 0.00008 * knit;
+      if (flyerWear > 0.002) cotton = mix(cotton, vec3(0.115, 0.090, 0.062), clamp(flyerWear, 0.0, 0.5) * smoothstep(0.55, 0.95, flyNoise(bp * 15.0) * 0.6 + dye * 0.5));
+      diffuseColor.rgb = cotton;`,
+    normal: `${foldNormal}\n normal = flyRelief(normal, clothHeight);`,
+    ambient: clothAmbient,
   });
 }
 
@@ -223,67 +324,109 @@ function skinMaterial(source) {
   return patchMaterial(material, 'flyer-skin', {}, {
     vertexHead: 'varying vec3 vFlesh;',
     vertexBody: 'vFlesh = position;',
-    fragmentHead: `varying vec3 vFlesh;\n${noiseChunk}`,
+    fragmentHead: `varying vec3 vFlesh;\nfloat scalp;\n${noiseChunk}
+      float skinLight(vec2 at) { return dot(texture2D(map, at).rgb, vec3(0.3, 0.6, 0.1)); }`,
     // The photographed lips and gums are redder than daylight makes them.
     color: `
-      float flush = smoothstep(2.2, 5.0, diffuseColor.r / max(diffuseColor.g, 0.004));
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 1.05, 0.95) * diffuseColor.rgb, flush);`,
+      vec3 photo = diffuseColor.rgb;
+      float flush = smoothstep(2.2, 5.0, diffuseColor.r / max(diffuseColor.g, 0.004)) * vColor.g;
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 1.05, 0.95) * diffuseColor.rgb, flush);
+      // Freckles and small blood vessels break up the photograph's smoothness up close.
+      float mottled = flyNoise(vFlesh * 210.0) * 0.5 + flyNoise(vFlesh * 560.0) * 0.5;
+      float nearby = flyVisible(0.0060);
+      diffuseColor.rgb *= 1.0 + (mottled - 0.5) * vec3(0.10, 0.17, 0.17) * nearby;
+      // A day's stubble on the jaw and lip, in the head's own measurements.
+      vec3 jaw = vFlesh - vec3(0.0, 1.590, 0.112);
+      float beard = smoothstep(0.034, -0.004, jaw.y) * smoothstep(-0.125, -0.030, jaw.z) * smoothstep(-0.095, -0.062, jaw.y);
+      beard *= 1.0 - smoothstep(1.55, 2.05, photo.r / max(photo.g, 0.004));
+      float bristle = smoothstep(0.62, 0.80, flyNoise(vFlesh * vec3(1500.0, 1100.0, 1500.0)));
+      diffuseColor.rgb *= 1.0 - beard * (0.13 + 0.40 * bristle * flyVisible(0.0022)) * vec3(1.0, 0.92, 0.84);
+      scalp = 1.0 - vColor.g;
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.014, 0.009, 0.007), smoothstep(0.35, 0.85, scalp));`,
     surface: `
       float pores = flyNoise(vFlesh * 900.0) * 0.6 + flyNoise(vFlesh * 1900.0) * 0.4;
-      roughnessFactor *= 0.82 + 0.36 * flyNoise(vFlesh * 60.0);`,
-    normal: 'normal = flyRelief(normal, pores * 0.00007 * flyVisible(0.0026));',
+      // Oilier on the forehead, nose and lips.
+      float shine = smoothstep(0.55, 1.0, normalize(vNormal).y * 0.5 + 0.5) * 0.10;
+      roughnessFactor *= 0.80 + 0.36 * flyNoise(vFlesh * 60.0) - shine;
+      roughnessFactor = mix(roughnessFactor, 0.36, flush * 0.7);
+      roughnessFactor = mix(roughnessFactor, 1.0, scalp);`,
+    // The photograph's own light and dark carries the pores, creases and lip lines.
+    normal: `
+      vec2 texel = vec2(0.75 / 2048.0, 0.0);
+      float relief = 0.0;
+      {
+        float here = skinLight(vMapUv);
+        vec2 rise = vec2(skinLight(vMapUv + texel.xy) - skinLight(vMapUv - texel.xy), skinLight(vMapUv + texel.yx) - skinLight(vMapUv - texel.yx)) / max(here, 0.05);
+        vec3 q0 = dFdx(-vViewPosition), q1 = dFdy(-vViewPosition);
+        vec2 st0 = dFdx(vMapUv), st1 = dFdy(vMapUv);
+        vec3 a = cross(q1, normal), b = cross(normal, q0);
+        vec3 t = a * st0.x + b * st1.x, u = a * st0.y + b * st1.y;
+        float size = max(dot(t, t), dot(u, u));
+        if (size > 0.0) normal = normalize(normal - inversesqrt(size) * (t * rise.x + u * rise.y) * 1.5 * (1.0 - scalp));
+      }
+      normal = flyRelief(normal, (pores * 0.00008 + bristle * beard * 0.00006) * flyVisible(0.0026));`,
     // Light bleeds past the shadow edge under the skin, red the farthest.
     direct: `
       ${standardLight}
       float facing = dot(geometryNormal, directLight.direction);
       vec3 reach = vec3(0.36, 0.17, 0.11);
       vec3 soft = saturate((vec3(facing) + reach) / (1.0 + reach));
-      reflectedLight.directDiffuse += max(soft * soft - saturate(facing) * soft, 0.0) * directLight.color * BRDF_Lambert(material.diffuseContribution) * 1.1;`,
-    ambient: 'reflectedLight.indirectDiffuse *= vec3(0.98, 0.86, 0.80);',
+      reflectedLight.directDiffuse += max(soft * soft - saturate(facing) * soft, 0.0) * (1.0 - scalp) * directLight.color * BRDF_Lambert(material.diffuseContribution) * 1.1;`,
+    ambient: `
+      reflectedLight.indirectDiffuse *= vec3(0.98, 0.86, 0.80);
+      reflectedLight.directSpecular *= 1.0 - scalp;
+      reflectedLight.indirectSpecular *= 1.0 - scalp;`,
   });
 }
 
 function eyeMaterial(source) {
-  const material = new THREE.MeshPhysicalMaterial({ map: source.map, roughness: .28, clearcoat: 1, clearcoatRoughness: .03 });
+  const material = new THREE.MeshPhysicalMaterial({ map: source.map, roughness: .28, clearcoat: 1, clearcoatRoughness: .02 });
   material.name = 'Flyer.eyes';
-  material.color.setRGB(.80, .78, .76);
-  // The upper lid shades the eyeball.
+  material.color.setRGB(.92, .90, .88);
   return patchMaterial(material, 'flyer-eyes', {}, {
-    vertexHead: 'varying float vLid;',
-    vertexBody: 'vLid = normal.y;',
-    fragmentHead: 'varying float vLid;',
-    color: 'diffuseColor.rgb *= mix(1.0, 0.30, smoothstep(0.02, 0.45, vLid));',
+    vertexHead: 'varying float vLid;\nvarying float vCorner;',
+    vertexBody: 'vLid = normal.y;\nvCorner = abs(normal.x);',
+    fragmentHead: 'varying float vLid;\nvarying float vCorner;',
+    // The upper lid shades the eyeball, and the white turns pink toward the corners.
+    color: `
+      diffuseColor.rgb = pow(diffuseColor.rgb, vec3(1.12)) * 1.10;
+      diffuseColor.rgb *= mix(vec3(1.0), vec3(0.88, 0.62, 0.56), 0.75 * smoothstep(0.38, 0.80, vCorner));
+      diffuseColor.rgb *= mix(1.0, 0.30, smoothstep(0.04, 0.42, vLid));`,
   });
 }
 
-function hairMaterial(source, breeze, soft = false) {
+function hairMaterial(source, uniforms, soft = false) {
   const material = new THREE.MeshPhysicalMaterial({
     map: source.map, roughness: .6, side: THREE.DoubleSide, specularIntensity: .4,
     // Solid locks first; `soft` then draws only their fine edges, blended.
-    ...(soft ? { transparent: true, depthWrite: false, forceSinglePass: true, alphaTest: .02 } : { alphaTest: .6 }),
+    ...(soft ? { transparent: true, depthWrite: false, forceSinglePass: true, alphaTest: .02 } : { alphaTest: .55 }),
   });
   material.name = 'Flyer.hair';
   source.map.colorSpace = THREE.NoColorSpace;
-  return patchMaterial(material, soft ? 'flyer-wisps' : 'flyer-hair', breeze, {
-    vertexHead: 'attribute vec4 _strand;\nattribute vec3 _along;\nvarying vec4 vStrand;\nvarying vec3 vAlong;\nuniform float hairWind;\nuniform float hairTime;',
+  return patchMaterial(material, soft ? 'flyer-wisps' : 'flyer-hair', uniforms, {
+    vertexHead: `${hairVertexHead}\nattribute vec3 _along;\nvarying vec4 vStrand;\nvarying vec3 vAlong;`,
+    vertexNormal: 'hairBend();\nobjectNormal = hairTurn(objectNormal);',
     vertexBody: `vStrand = _strand;
-      vec3 along = _along;
+      transformed = hairPlace();
+      vec3 along = hairTurn(_along);
       #ifdef USE_SKINNING
         along = (bindMatrixInverse * skinMatrix * bindMatrix * vec4(along, 0.0)).xyz;
       #endif
-      vAlong = normalMatrix * along;
-      float loose = _strand.w * hairWind;
-      float quiver = sin(hairTime * 27.0 + position.x * 70.0 + _strand.y * 6.0) * 0.35 + sin(hairTime * 15.0 + position.y * 50.0) * 0.4;
-      transformed += loose * (vec3(0.0, -0.010, -0.034) + vec3(0.35, 0.8, 0.35) * quiver * 0.010);`,
-    fragmentHead: 'varying vec4 vStrand;\nvarying vec3 vAlong;\nvec3 hairAlong;\nfloat hairShift;',
+      vAlong = normalMatrix * along;`,
+    fragmentHead: 'varying vec4 vStrand;\nvarying vec3 vAlong;\nvec3 hairAlong;\nfloat hairShift, hairOpen;',
     color: `
       float tone = diffuseColor.r, buried = diffuseColor.g;
-      vec3 hair = mix(vec3(0.024, 0.013, 0.008), vec3(0.185, 0.098, 0.048), clamp(tone * 0.75 + vStrand.y * 0.35 - 0.08 + vStrand.x * 0.14, 0.0, 1.0));
-      diffuseColor.rgb = hair * mix(0.35, 1.0, smoothstep(0.0, 0.42, vStrand.x + vStrand.z * 0.25)) * mix(0.55, 1.0, buried);
+      // Dark brown, a little warmer and lighter toward the ends.
+      float depth_ = clamp(tone * 0.80 + vStrand.y * 0.34 - 0.10 + vStrand.x * 0.16, 0.0, 1.0);
+      vec3 hair = mix(vec3(0.0105, 0.0060, 0.0040), vec3(0.072, 0.0405, 0.0245), depth_);
+      hairOpen = smoothstep(0.02, 0.62, vStrand.z);
+      diffuseColor.rgb = hair * mix(0.30, 1.0, hairOpen) * mix(0.50, 1.0, buried);
       // Thin locks keep their weight as the texture shrinks.
-      diffuseColor.a *= 1.0 + ${soft ? "-0.45" : "0.35"} * smoothstep(0.004, 0.03, length(fwidth(vMapUv)));
+      diffuseColor.a *= 1.0 + ${soft ? '-0.45' : '0.55'} * smoothstep(0.002, 0.02, length(fwidth(vMapUv)));
+      // Single strands leave the scalp one by one, not as a cut edge.
+      diffuseColor.a *= smoothstep(0.0, 0.018, vStrand.x - 0.012 * tone);
       hairAlong = normalize(vAlong);
-      hairShift = (tone - 0.5) * 0.22;`,
+      hairShift = (tone - 0.5) * 0.30 + (vStrand.y - 0.5) * 0.10;`,
     // Two highlights along the strand: a pale one, and a warm one that has been through the hair.
     direct: `
       float along = dot(hairAlong, directLight.direction);
@@ -293,13 +436,13 @@ function hairMaterial(source, breeze, soft = false) {
       vec3 halfway = normalize(directLight.direction + geometryViewDir);
       float a = dot(normalize(hairAlong + geometryNormal * (hairShift - 0.10)), halfway);
       float b = dot(normalize(hairAlong + geometryNormal * (hairShift + 0.16)), halfway);
-      float pale = pow(sqrt(max(0.0, 1.0 - a * a)), 130.0), warm = pow(sqrt(max(0.0, 1.0 - b * b)), 26.0);
-      float open = saturate(facing * 1.6 + 0.35);
+      float pale = pow(sqrt(max(0.0, 1.0 - a * a)), 170.0), warm = pow(sqrt(max(0.0, 1.0 - b * b)), 28.0);
+      float open = saturate(facing * 1.6 + 0.35) * mix(0.25, 1.0, hairOpen);
       reflectedLight.directDiffuse += directLight.color * lit * across * BRDF_Lambert(material.diffuseContribution);
-      reflectedLight.directSpecular += directLight.color * open * (pale * vec3(0.042) + warm * material.diffuseContribution * 0.55);`,
+      reflectedLight.directSpecular += directLight.color * open * (pale * vec3(0.040, 0.036, 0.032) + warm * material.diffuseContribution * 0.38);`,
     // Locks are shaded as one mass, whichever way each card happens to face.
     normal: 'normal = normalize(vNormal);',
-    ambient: 'reflectedLight.indirectSpecular *= 0.35;',
+    ambient: 'reflectedLight.indirectSpecular *= 0.35 * hairOpen;',
   });
 }
 
@@ -311,7 +454,7 @@ function coverMaterial(source, name) {
   });
 }
 
-// --- Leather and metal ------------------------------------------------------------
+// --- Shoes and buttons ------------------------------------------------------------
 
 const hideChunk = `
   ${noiseChunk}
@@ -320,28 +463,6 @@ const hideChunk = `
     float creases = 1.0 - smoothstep(0.0, 0.16, abs(flyNoise(p * vec3(70.0, 110.0, 70.0)) - 0.5));
     return cells * 0.0005 * flyVisible(0.0030) - creases * 0.00035 * flyVisible(0.02);
   }`;
-
-function leatherMaterial() {
-  const material = new THREE.MeshPhysicalMaterial({ color: '#ffffff', roughness: .52, specularIntensity: .8 });
-  material.name = 'Flyer.leather';
-  return patchMaterial(material, 'flyer-leather', { cHide: { value: linear('hide') } }, {
-    vertexHead: 'attribute vec4 _leather;\nvarying vec4 vLeather;',
-    vertexBody: 'vLeather = _leather;',
-    fragmentHead: `varying vec4 vLeather;\nuniform vec3 cHide;\n${hideChunk}`,
-    color: `
-      bool belt = vLeather.w < -1.0;
-      float rub = flyNoise(vLeather.xyz * 38.0) * 0.6 + flyNoise(vLeather.xyz * 120.0) * 0.4;
-      vec3 hide = cHide * (0.62 + 0.75 * rub);
-      float edge = belt ? abs(vLeather.y) - 0.0165 : abs(vLeather.w + 0.020);
-      float run = belt ? vLeather.x : atan(vLeather.x - sign(vLeather.x) * 0.53, vLeather.z - 0.2) * 0.04;
-      float line = 1.0 - smoothstep(0.0005, 0.0010, abs(edge));
-      float thread = line * step(0.35, fract(run * 230.0)) * flyVisible(0.0060);
-      hide = mix(hide, vec3(0.42, 0.33, 0.22), thread * 0.8);
-      diffuseColor.rgb *= hide;`,
-    surface: 'roughnessFactor *= 0.80 + 0.45 * rub;',
-    normal: 'normal = flyRelief(normal, flyGrain(vLeather.xyz) + 0.0006 * thread - 0.0008 * line);',
-  });
-}
 
 function bootMaterial(source) {
   const material = new THREE.MeshPhysicalMaterial({ map: source.map, roughness: .50, specularIntensity: .8 });
@@ -354,12 +475,9 @@ function bootMaterial(source) {
       float scuff = flyNoise(vHide * 24.0) * 0.55 + flyNoise(vHide * 90.0) * 0.45;
       diffuseColor.rgb *= 0.70 + 0.60 * scuff;
       // Road dust on the soles and toes.
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.17, 0.135, 0.095), 0.55 * smoothstep(0.075, 0.0, vHide.y) * smoothstep(0.25, 0.7, scuff));
-      float strap = abs(vHide.y - 0.205) - 0.011;
-      float strapped = 1.0 - smoothstep(-0.0008, 0.0008, strap);
-      diffuseColor.rgb *= mix(1.0, 0.62, strapped);`,
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.17, 0.135, 0.095), 0.55 * smoothstep(0.075, 0.0, vHide.y) * smoothstep(0.25, 0.7, scuff));`,
     surface: 'roughnessFactor *= 0.75 + 0.6 * scuff;',
-    normal: 'normal = flyRelief(normal, flyGrain(vHide) + 0.0028 * strapped);',
+    normal: 'normal = flyRelief(normal, flyGrain(vHide));',
   });
 }
 
@@ -390,16 +508,42 @@ function makeDaylight(renderer) {
   return target;
 }
 
-/** Swap in the hero materials on a freshly loaded flyer model. */
-export function dressFlyer(root, wear, renderer) {
-  const breeze = { hairWind: { value: 0 }, hairTime: { value: 0 } };
+/** The denim scan: brightness in red, tilt in green and blue. Plain cloth until it has arrived. */
+function loadScan(uniform, anisotropy, size) {
+  uniform.value = new THREE.DataTexture(new Uint8Array([102, 128, 128, 255]), 1, 1);
+  uniform.value.needsUpdate = true;
+  return new Promise(done => new THREE.TextureLoader().load(denimScan, scan => {
+    if (size) {
+      const small = document.createElement('canvas');
+      small.width = small.height = size;
+      small.getContext('2d').drawImage(scan.image, 0, 0, size, size);
+      scan.image = small;
+    }
+    scan.wrapS = scan.wrapT = THREE.RepeatWrapping;
+    scan.anisotropy = anisotropy;
+    uniform.value.dispose();
+    uniform.value = scan;
+    done();
+  }, undefined, done));
+}
+
+/**
+ * Swap in the hero materials on a freshly loaded flyer model.
+ * @param hair uniforms of the simulated hair
+ * @param light for a phone: a smaller denim scan, and two of every three hair cards without the fine edges
+ */
+export function dressFlyer(root, wear, renderer, hair, light = false) {
   const daylight = makeDaylight(renderer);
   const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const scan = { value: null };
+  const ready = loadScan(scan, anisotropy, light ? 1024 : 0);
+  const clothWind = { value: new THREE.Vector4() };
+  const shared = { flyerWear: wear, denimScan: scan, clothWind };
   const make = {
-    'Flyer.suit': source => suitMaterial(source, wear), 'Flyer.skin': skinMaterial, 'Flyer.eyes': eyeMaterial,
-    'Flyer.hair': source => hairMaterial(source, breeze), 'Flyer.leather': leatherMaterial, 'Flyer.boots': bootMaterial,
+    'Flyer.denim': source => denimMaterial(source, shared), 'Flyer.cotton': source => cottonMaterial(source, shared),
+    'Flyer.skin': skinMaterial, 'Flyer.eyes': eyeMaterial, 'Flyer.hair': source => hairMaterial(source, hair), 'Flyer.boots': bootMaterial,
     'Flyer.brows': source => coverMaterial(source, 'Flyer.brows'), 'Flyer.lashes': source => coverMaterial(source, 'Flyer.lashes'),
-    'Flyer.metal': () => new THREE.MeshStandardMaterial({ name: 'Flyer.metal', color: '#a39a86', metalness: 1, roughness: .34 }),
+    'Flyer.metal': () => new THREE.MeshStandardMaterial({ name: 'Flyer.metal', color: '#a8794a', metalness: 1, roughness: .36 }),
   };
   const made = new Map();
   const meshes = [];
@@ -418,9 +562,15 @@ export function dressFlyer(root, wear, renderer) {
   });
   for (const mesh of root.getObjectsByProperty('isSkinnedMesh', true)) {
     if (mesh.material.name !== 'Flyer.hair') continue;
+    mesh.customDepthMaterial = hairDepthMaterial(hair);
+    if (light) {
+      const cards = mesh.geometry.index, each = 72; // indices per card, see STEPS in tools/flyer/hair.py
+      mesh.geometry.setIndex(new THREE.BufferAttribute(cards.array.filter((_, i) => Math.floor(i / each) % 3), 1));
+      continue;
+    }
     const wisps = mesh.clone();
     wisps.name = 'Flyer.wisps';
-    wisps.material = hairMaterial(mesh.material, breeze, true);
+    wisps.material = hairMaterial(mesh.material, hair, true);
     wisps.material.name = 'Flyer.wisps';
     wisps.material.envMap = daylight.texture;
     wisps.material.envMapIntensity = .55;
@@ -430,14 +580,17 @@ export function dressFlyer(root, wear, renderer) {
   }
   for (const source of made.keys()) source.dispose();
   return {
+    /** Settles once the scanned denim is in. */
+    ready,
     daylight: daylight.texture,
-    breeze(time, wind) {
-      breeze.hairTime.value = time;
-      breeze.hairWind.value = wind;
-    },
+    /** Let the loose edges of the clothes flap. Wind is in the unposed body's space. */
+    flap(time, wind) { clothWind.value.set(wind.x, wind.y, wind.z, time); },
     /** Set a shape by name: fist, blink, strain or alarm. */
     shape(name, amount) { setShape(meshes, name, amount); },
-    dispose() { daylight.dispose(); },
+    dispose() {
+      daylight.dispose();
+      scan.value.dispose();
+    },
   };
 }
 
