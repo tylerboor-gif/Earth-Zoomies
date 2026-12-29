@@ -83,10 +83,16 @@ void main() {
   vec2 spot = u_ground.xy + around * u_ground.zw;
   bool hidden = v_kind.x >= 30 && within(spot, u_paved);
   if (v_kind.x < 30) for (int i = 0; i < 4; i++) hidden = hidden || within(spot, u_photoA[i]) || within(spot, u_photoB[i]) || within(spot, u_photoC[i]);
-  // Homes rise out of the photograph as the player comes down, each in its own moment.
+  // Homes rise out of the photograph as the player comes down.
   // Their roofs wear the same picture, so from above only the shape changes.
   if (v_kind.x < 30) {
-    float view = photoView(vec3(vec2(anchor.x - .5, .5 - anchor.y) * u_place, corner.z));
+#ifdef CROWD
+    vec2 foot = vec2(anchor.x - .5, .5 - anchor.y) * u_place;
+#else
+    // The homes of one tile rise together. anchor only says where a roof finds its colour.
+    vec2 foot = vec2(-.5, .5) * u_place;
+#endif
+    float view = photoView(vec3(foot, corner.z));
     v_place.z -= kind.z * smoothstep(tint.w * .45, tint.w * .45 + .55, view);
     v_view = 0.0;
   } else {
@@ -386,7 +392,7 @@ void main() {
   Look look = Look(base, 0.0, 1.0);
   if (kind == 37) look.colour = carriageway(base, v_st, v_size.x, v_size.y, v_kind.y, v_extra.x, v_extra.y, range);
   else if (kind == 38) look.colour = pavementAt(base, v_st, v_size.x, seed, v_extra.y, range);
-  else if (kind == 39) look.colour = asphaltAt(base, v_spot);
+  else if (kind == 39) look.colour = asphaltAt((v_extra.y & 112) == 0 ? base * 1.12 : base, v_spot);
   else if (kind == 6) look = streetObject(base, v_st, v_extra.y);
   else if (kind == 36 || kind == 32) look.colour = homeDrive(base, v_st, v_size.x, seed, kind == 36, range);
   else if (kind >= 30) {
@@ -410,10 +416,18 @@ void main() {
     float grey = dot(photo, vec3(.3, .59, .11));
     photo = mix(photo, vec3(grey) * vec3(1.03, 1.0, .96), clamp((photo.b - max(photo.r, photo.g)) / max(grey, .02) * 6.0, 0.0, .9));
     // Shingles are quiet greys and browns. A stronger colour comes from the trees beside them.
-    if (kind == 20) photo = mix(vec3(dot(photo, vec3(.3, .59, .11))) * vec3(1.04, 1.0, .95), photo, mix(.45, 1.0, far));
+    if (kind == 20) {
+      // Taken at noon and exposed for lawns, every shingle comes out pale. The curve gives back the spread
+      // between a charcoal roof, a grey one and a brown one, and keeps which is which.
+      grey = dot(photo, vec3(.3, .59, .11));
+      vec3 hue = clamp(photo / max(grey, .02), .6, 1.5);
+      vec3 true_ = mix(vec3(1.0), hue, .9) * clamp(1.02 * grey * grey + .02, .14, .48);
+      photo = mix(true_ / .70, photo, far);
+    }
     else if (kind == 21 && base.r - base.b > .30) photo = mix(base * (.4 + .9 * dot(photo, vec3(.3, .59, .11))) , photo, mix(.4, 1.0, far));
     photo = max(photo * mix(.70, 1.0, far), base * .35);
-    vec3 roof = mix(base, photo, known);
+    // Until the photograph is there, or where it shows only trees, a shingle of the usual grey.
+    vec3 roof = mix(kind == 20 ? base * 1.3 : base, photo, known);
     // From below, the boards under the eaves.
     if (dot(n, toEye) < 0.0) {
       n = -n;
@@ -469,7 +483,9 @@ void main() {
   // White boards and shingles in the sun are no whiter than concrete.
   bool home = kind <= 5 || kind == 12;
   vec3 albedo = linear(look.colour) * (home ? .72 : kind < 20 ? .80 : kind < 30 ? mix(.76, .88, pictured) : .88) * s_scan.tint;
-  if (tar > 0.0) albedo *= mix(1.0, 1.0 / (1.0 + 2.1 * dot(albedo, vec3(.3, .59, .11))), tar);
+  // This sun is golden, and under it grey chips would look like straw.
+  if (kind == 20) albedo *= mix(vec3(1.0), vec3(.95, .99, 1.08), tar);
+  if (tar > 0.0) albedo *= mix(1.0, 1.0 / (1.0 + 1.3 * dot(albedo, vec3(.3, .59, .11))), tar);
   // House paint and brick fired by the thousand are earth colours. The square of the display curve makes them glow.
   if (home || tar > 0.0) {
     // Fired clay is darker than a paint chart makes it.
