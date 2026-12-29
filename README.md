@@ -1,6 +1,6 @@
 # Earth Zoomies
 
-A keyboard-and-mouse free-flight game on a real Earth globe. Play starts with a first-person fall through clouds near a landmark in a randomly selected city. The chase camera shows the pilot hit, tumble, and get back up. Press **G** in the air to go limp and crash on purpose. After a hard impact, wait for the pilot to recover to regain control. Switch views with **V**. Use **Camera and speed effects** in Settings to turn off the view shake and other motion effects. **Save performance log** in Settings writes a text file with frame times and the causes of late frames, without places or addresses.
+A free-flight game on a real Earth globe, for keyboard and mouse or for two thumbs on an iPhone. Play starts with a first-person fall through clouds near a landmark in a randomly selected city. The chase camera shows the pilot hit, tumble, and get back up. Press **G** in the air to go limp and crash on purpose. After a hard impact, wait for the pilot to recover to regain control. Switch views with **V**. Use **Camera and speed effects** in Settings to turn off the view shake and other motion effects. **Save performance log** in Settings writes a text file with frame times and the causes of late frames, without places or addresses.
 
 ## Run on macOS
 
@@ -24,6 +24,12 @@ npm run dev
 Open [localhost:3000](http://localhost:3000/). `package-lock.json` is the lockfile for `npm ci`. If you change dependencies, update it with `npm install` and commit it. Use `npm test` for simulation checks and `npm run build` to produce the static `dist/` folder. You can serve that folder from a static host, including under a subdirectory.
 
 To package the macOS launcher from source, use Go 1.23 or later, `zip`, and the production game build. Run `launcher/build-macos.sh /path/to/output`. Use `EARTH_ZOOMIES_GO` to select a different Go executable. The script signs the app with `codesign` on a Mac. On other systems, install [`rcodesign`](https://crates.io/crates/apple-codesign) first.
+
+## Run on iPhone
+
+`ios/` holds an Xcode project that shows the same game full screen on an iPhone. It serves the game's files from the phone itself, at the same local address as the macOS app. `ios/package.sh /path/to/output` builds the game and zips it with the project; its [Read Me](ios/Read%20Me.txt) has the steps to put it on a phone. What only a phone needs is in `src/phone/`: touch controls, phone screens and a lighter picture called **Standard** in Settings. None of it loads on a Mac. If iOS closes the game because it used too much memory, the app opens it again with the **Light** picture. A saved Google Maps key stays in the phone's keychain.
+
+The workflow in `.github/workflows/iphone.yml` builds the app on GitHub, opens it in Apple's simulator and keeps pictures and memory figures.
 
 ## Fly
 

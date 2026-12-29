@@ -55,7 +55,27 @@ final class GameViewController: UIViewController {
         view.addSubview(web)
         self.web = web
         web.load(URLRequest(url: server.address))
+        #if DEBUG
+        rehearse()
+        #endif
     }
+
+    #if DEBUG
+    /// For simulate.sh, where no thumb can press Play: starts the first drop and tells the log how it goes.
+    private func rehearse() {
+        guard let wait = ProcessInfo.processInfo.environment["PLAY_AFTER"].flatMap(Double.init) else { return }
+        let errors = "window.oops ??= (addEventListener('error', e => oops.push(e.message)), addEventListener('unhandledrejection', e => oops.push(String(e.reason))), []); "
+        let state = errors + "[document.body.dataset.state, document.querySelector('#load-status').textContent, document.querySelector('#flight-mode').textContent, document.querySelector('#altitude').textContent, document.querySelector('.frame-rate')?.textContent, oops.slice(-3).join('; ')].join(' | ')"
+        Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+            self?.web?.evaluateJavaScript(state) { found, error in
+                NSLog("GAME %@ closures %d", "\(found ?? error ?? "nothing")", self?.closures ?? -1)
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            self?.web?.evaluateJavaScript("document.querySelector('#frame-rate').click(); document.querySelector('#play').click()")
+        }
+    }
+    #endif
 
     /// What the game may want to know about the phone before it starts.
     private var introduction: String {

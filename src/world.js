@@ -1542,7 +1542,8 @@ export class EarthWorld {
     this.scene.screenSpaceCameraController.enableCollisionDetection = !this.places.standsOn(lat, lon)
     this.buildings.update(lat, lon, height)
     this.riverfront.update(lat, lon, height, !this.google.active)
-    if (this.quality !== 'low' && !this.google.active) this.laser.update(lat, lon, height, altitude - height, this.buildings.getReadyTiles())
+    // Reading the laser scans takes more memory than a phone has to spare.
+    if (this.quality !== 'low' && !byTouch && !this.google.active) this.laser.update(lat, lon, height, altitude - height, this.buildings.getReadyTiles())
     if (height < 700) this.places.plantBeds(this.buildings.getReadyTiles(), lat, lon)
     this.turns.clear = this.buildings.settled && this.places.settled
     this.turns.next()
