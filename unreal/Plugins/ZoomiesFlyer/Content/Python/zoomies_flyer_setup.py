@@ -1,0 +1,268 @@
+"""Brings the flyer into Unreal: textures, materials, three skeletal meshes on one skeleton, and his moves.
+
+Run by zoomies_runner (see ZoomiesCore). The source files are too large for Git: they come in the
+folder Plugins/ZoomiesFlyer/Art, made by tools/flyer/unreal (see the README beside this plugin).
+"""
+from pathlib import Path
+
+import unreal
+
+VERSION = 1
+ROOT = "/ZoomiesFlyer/Flyer"
+ART = Path(__file__).resolve().parents[2] / "Art"
+
+edit = unreal.MaterialEditingLibrary
+library = unreal.EditorAssetLibrary
+Sampler = unreal.MaterialSamplerType
+Property = unreal.MaterialProperty
+Usage = unreal.MaterialUsage
+
+
+def bring(source, folder, options=None, factory=None):
+    task = unreal.AssetImportTask()
+    task.filename = str(source)
+    task.destination_path = f"{ROOT}/{folder}"
+    task.destination_name = source.stem
+    task.automated = True
+    task.replace_existing = True
+    task.save = True
+    if options:
+        task.options = options
+    if factory:
+        task.factory = factory
+    unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
+    asset = library.load_asset(f"{ROOT}/{folder}/{source.stem}")
+    if not asset:
+        raise RuntimeError(f"{source.name} did not import")
+    return asset
+
+
+# --- Textures -----------------------------------------------------------------
+
+def bring_textures():
+    found = {}
+    for source in sorted((ART / "Textures").glob("*.png")):
+        texture = bring(source, "Textures")
+        kind = source.stem.rsplit("_", 1)[1]
+        compression = unreal.TextureCompressionSettings
+        texture.set_editor_property("compression_settings", {
+            "BC": compression.TC_DEFAULT, "N": compression.TC_NORMALMAP}.get(kind, compression.TC_MASKS))
+        texture.set_editor_property("srgb", kind == "BC")
+        library.save_loaded_asset(texture)
+        found[source.stem.replace("T_Flyer_", "")] = texture
+    return found
+
+
+# --- Materials ------------------------------------------------------------------
+
+class Builder:
+    """A short way to write a material graph."""
+
+    def __init__(self, name, usages=(), **settings):
+        tools = unreal.AssetToolsHelpers.get_asset_tools()
+        self.material = tools.create_asset(f"M_Flyer_{name}", f"{ROOT}/Materials", unreal.Material, unreal.MaterialFactoryNew())
+        for key, value in settings.items():
+            self.material.set_editor_property(key, value)
+        for usage in (Usage.MATUSAGE_SKELETAL_MESH, *usages):
+            edit.set_base_material_usage(self.material, usage)
+        self.row = 0
+
+    def node(self, kind, **settings):
+        self.row += 1
+        made = edit.create_material_expression(self.material, kind, -300 * (1 + self.row % 5), 160 * self.row)
+        for key, value in settings.items():
+            made.set_editor_property(key, value)
+        return made
+
+    def join(self, source, target, pin="", output=""):
+        if not edit.connect_material_expressions(source, output, target, pin):
+            raise RuntimeError(f"{self.material.get_name()}: no input {pin!r} on {target.get_class().get_name()}")
+
+    def out(self, source, prop, output=""):
+        if not edit.connect_material_property(source, output, prop):
+            raise RuntimeError(f"{self.material.get_name()}: could not set {prop}")
+
+    def picture(self, texture, name, kind, coordinates=None):
+        made = self.node(unreal.MaterialExpressionTextureSampleParameter2D, parameter_name=name, texture=texture, sampler_type=kind)
+        if coordinates:
+            self.join(coordinates, made, "UVs")
+        return made
+
+    def number(self, name, value):
+        return self.node(unreal.MaterialExpressionScalarParameter, parameter_name=name, default_value=value)
+
+    def color(self, name, *rgb):
+        return self.node(unreal.MaterialExpressionVectorParameter, parameter_name=name, default_value=unreal.LinearColor(*rgb, 1))
+
+    def math(self, kind, a, b, a_out="", b_out=""):
+        made = self.node(kind)
+        self.join(a, made, "A", a_out)
+        self.join(b, made, "B", b_out)
+        return made
+
+    def times(self, a, b, a_out="", b_out=""):
+        return self.math(unreal.MaterialExpressionMultiply, a, b, a_out, b_out)
+
+    def plus(self, a, b, a_out="", b_out=""):
+        return self.math(unreal.MaterialExpressionAdd, a, b, a_out, b_out)
+
+    def blend(self, a, b, share, share_out=""):
+        made = self.math(unreal.MaterialExpressionLinearInterpolate, a, b)
+        self.join(share, made, "Alpha", share_out)
+        return made
+
+    def done(self):
+        edit.layout_material_expressions(self.material)
+        edit.recompile_material(self.material)
+        library.save_loaded_asset(self.material)
+        return self.material
+
+
+MORPH = Usage.MATUSAGE_MORPH_TARGETS
+
+
+def painted(textures, part, usages=(), weave=False, **settings):
+    """Color, normal, and occlusion, roughness and metal from the painted pictures."""
+    b = Builder(part, usages, **settings)
+    color = b.picture(textures[f"{part}_BC"], "Color", Sampler.SAMPLERTYPE_COLOR)
+    normal = b.picture(textures[f"{part}_N"], "Normal", Sampler.SAMPLERTYPE_NORMAL)
+    surface = b.picture(textures[f"{part}_ORM"], "Surface", Sampler.SAMPLERTYPE_MASKS)
+    if weave:
+        # The threads themselves, from the scan. The second UV set runs along the cloth, one tile in 27 cm.
+        cloth = b.node(unreal.MaterialExpressionTextureCoordinate, coordinate_index=1)
+        threads = b.picture(textures["Weave_Mask"], "Weave", Sampler.SAMPLERTYPE_MASKS, cloth)
+        lit = b.times(threads, b.number("WeaveBrightness", 2.5), "R")
+        one = b.node(unreal.MaterialExpressionConstant, r=1.0)
+        color = b.times(color, b.blend(one, lit, b.number("WeaveContrast", .62)))
+        tilt = b.picture(textures["Weave_N"], "WeaveNormal", Sampler.SAMPLERTYPE_NORMAL, cloth)
+        flat = b.node(unreal.MaterialExpressionConstant3Vector, constant=unreal.LinearColor(1.5, 1.5, 0, 0))
+        normal = b.plus(normal, b.times(tilt, flat))
+    b.out(color, Property.MP_BASE_COLOR)
+    b.out(normal, Property.MP_NORMAL)
+    b.out(surface, Property.MP_AMBIENT_OCCLUSION, "R")
+    b.out(surface, Property.MP_ROUGHNESS, "G")
+    b.out(surface, Property.MP_METALLIC, "B")
+    return b
+
+
+def make_materials(textures):
+    made = {}
+    for part in ("Jacket", "Jeans", "Collar"):
+        made[part] = painted(textures, part, weave=True, two_sided=True).done()
+    made["Tee"] = painted(textures, "Tee", two_sided=True).done()
+    made["Shoes"] = painted(textures, "Shoes").done()
+    made["Skin"] = painted(textures, "Skin", (MORPH,), shading_model=unreal.MaterialShadingModel.MSM_SUBSURFACE_PROFILE).done()
+
+    # LaserGlow, 0 to 1, lights the irises.
+    b = painted(textures, "Eyes")
+    iris = b.picture(textures["Eyes_Glow"], "Iris", Sampler.SAMPLERTYPE_MASKS)
+    glow = b.times(b.times(iris, b.number("LaserGlow", 0.0), "R"), b.number("LaserBrightness", 60.0))
+    b.out(b.times(glow, b.color("LaserColor", 1.0, .06, .02)), Property.MP_EMISSIVE_COLOR)
+    made["Eyes"] = b.done()
+
+    for part in ("Brows", "Lashes"):
+        b = Builder(part, (MORPH,), two_sided=True, blend_mode=unreal.BlendMode.BLEND_MASKED, opacity_mask_clip_value=.3)
+        hairs = b.picture(textures[f"{part}_BC"], "Color", Sampler.SAMPLERTYPE_COLOR)
+        b.out(hairs, Property.MP_BASE_COLOR)
+        b.out(hairs, Property.MP_OPACITY_MASK, "A")
+        b.out(b.number("Roughness", .85), Property.MP_ROUGHNESS)
+        made[part] = b.done()
+
+    b = Builder("Metal")
+    b.out(b.color("Color", .391, .191, .069), Property.MP_BASE_COLOR)
+    b.out(b.node(unreal.MaterialExpressionConstant, r=1.0), Property.MP_METALLIC)
+    b.out(b.number("Roughness", .36), Property.MP_ROUGHNESS)
+    made["Metal"] = b.done()
+
+    # Hair. The picture holds brightness (R), depth in the lock (G) and coverage (A). The vertex color holds
+    # the place along the lock (R), a random number per lock (G) and openness to the light (B).
+    b = Builder("Hair", two_sided=True, blend_mode=unreal.BlendMode.BLEND_MASKED, opacity_mask_clip_value=.4,
+                shading_model=unreal.MaterialShadingModel.MSM_HAIR)
+    locks = b.picture(textures["Hair_Mask"], "Locks", Sampler.SAMPLERTYPE_MASKS)
+    lock = b.node(unreal.MaterialExpressionVertexColor)
+    number = lambda value: b.node(unreal.MaterialExpressionConstant, r=value)
+    tone = b.plus(b.times(locks, number(.80), "R"), b.times(lock, number(.34), "G"))
+    tone = b.plus(b.plus(tone, b.times(lock, number(.16), "R")), number(-.10))
+    clear = b.node(unreal.MaterialExpressionSaturate)
+    b.join(tone, clear)
+    brown = b.blend(b.color("Dark", .0105, .0060, .0040), b.color("Light", .072, .0405, .0245), clear)
+    b.out(brown, Property.MP_BASE_COLOR)
+    b.out(b.blend(number(.30), number(1.0), lock, "B"), Property.MP_AMBIENT_OCCLUSION)
+    b.out(b.number("Roughness", .42), Property.MP_ROUGHNESS)
+    b.out(b.number("Specular", .4), Property.MP_SPECULAR)
+    # For this kind of material the normal is the way the strand runs.
+    b.out(b.node(unreal.MaterialExpressionConstant3Vector, constant=unreal.LinearColor(0, 1, 0, 0)), Property.MP_NORMAL)
+    b.out(locks, Property.MP_OPACITY_MASK, "A")
+    made["Hair"] = b.done()
+    return made
+
+
+# --- Meshes and moves ---------------------------------------------------------------
+
+def fbx(kind, skeleton=None):
+    options = unreal.FbxImportUI()
+    options.set_editor_property("automated_import_should_detect_type", False)
+    options.set_editor_property("mesh_type_to_import", kind)
+    options.set_editor_property("import_materials", False)
+    options.set_editor_property("import_textures", False)
+    if skeleton:
+        options.set_editor_property("skeleton", skeleton)
+    return options
+
+
+def bring_meshes(materials):
+    skeleton, made = None, {}
+    # The body first: it makes the skeleton that the others share.
+    for part in ("Body", "Clothes", "Hair"):
+        options = fbx(unreal.FBXImportType.FBXIT_SKELETAL_MESH, skeleton)
+        options.set_editor_property("import_mesh", True)
+        options.set_editor_property("import_as_skeletal", True)
+        options.set_editor_property("import_animations", False)
+        options.set_editor_property("create_physics_asset", part == "Body")
+        data = options.get_editor_property("skeletal_mesh_import_data")
+        data.set_editor_property("import_morph_targets", True)
+        data.set_editor_property("normal_import_method", unreal.FBXNormalImportMethod.FBXNIM_IMPORT_NORMALS)
+        data.set_editor_property("vertex_color_import_option", unreal.VertexColorImportOption.REPLACE)
+        mesh = bring(ART / "Meshes" / f"SK_Flyer_{part}.fbx", "Meshes", options, unreal.FbxFactory())
+        skeleton = skeleton or mesh.get_editor_property("skeleton")
+        slots = mesh.get_editor_property("materials")
+        dressed = []
+        for slot in slots:
+            name = str(slot.get_editor_property("material_slot_name")).replace("M_Flyer_", "")
+            if name not in materials:
+                raise RuntimeError(f"No material for slot {name} of {part}")
+            slot.set_editor_property("material_interface", materials[name])
+            dressed.append(slot)
+        mesh.set_editor_property("materials", dressed)
+        library.save_loaded_asset(mesh)
+        made[part] = mesh
+    return skeleton, made
+
+
+def bring_moves(skeleton):
+    for source in sorted((ART / "Animations").glob("*.fbx")):
+        options = fbx(unreal.FBXImportType.FBXIT_ANIMATION, skeleton)
+        options.set_editor_property("import_mesh", False)
+        options.set_editor_property("import_animations", True)
+        data = options.get_editor_property("anim_sequence_import_data")
+        data.set_editor_property("animation_length", unreal.FBXAnimationLengthImportType.FBXALIT_EXPORTED_TIME)
+        bring(source, "Animations", options, unreal.FbxFactory())
+
+
+def run():
+    if not (ART / "Meshes").is_dir():
+        raise RuntimeError(f"The flyer's files are missing. Unzip flyer-art.zip into {ART}")
+    # Importing over an asset can open a window that stops the script, so start clean.
+    if library.does_directory_exist(ROOT):
+        library.delete_directory(ROOT)
+    with unreal.ScopedSlowTask(4, "Earth Zoomies: bringing in the flyer") as progress:
+        progress.make_dialog(False)
+        progress.enter_progress_frame(1, "Textures")
+        textures = bring_textures()
+        progress.enter_progress_frame(1, "Materials")
+        materials = make_materials(textures)
+        progress.enter_progress_frame(1, "Body, clothes and hair")
+        skeleton, _ = bring_meshes(materials)
+        progress.enter_progress_frame(1, "Moves")
+        bring_moves(skeleton)
+    unreal.log("Earth Zoomies: the flyer is in")

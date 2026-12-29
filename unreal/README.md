@@ -11,6 +11,7 @@ Status: the game is written but not yet compiled against Unreal. Only the Earth 
 | `Source/EarthZoomies` | The game itself: puts the Earth in the world, the opening drop, the menus. It joins the plugins together and is the only code that knows Cesium. |
 | `Plugins/ZoomiesCore` | What every other plugin may use: where things are on Earth, the moving origin, the controls, the setup scripts. Uses neither Cesium nor any other plugin. |
 | `Plugins/ZoomiesFlight` | How the flyer moves, lands and hits things, and the camera behind him. |
+| `Plugins/ZoomiesFlyer` | The character: body, clothes, hair and moves. Its `Art/` folder is not in Git. |
 | `Plugins/ZoomiesLaser` | Laser eyes and everything that breaks. |
 | `Plugins/ZoomiesWorld` | Real homes and streets, built by the scripts in `../place`. Run `../place/build.sh` first. Needs `ZoomiesBreak` from the laser plugin. |
 | `Plugins/Zoomies…` | One per part of the game, each worked on separately. |
