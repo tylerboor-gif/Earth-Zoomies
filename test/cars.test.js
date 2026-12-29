@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import test from 'node:test'
+import { fileSize, Garage } from '../src/cars/fleet.js'
 import { CARS, CAR_STRIDE, carSolids, parkedCar, pickCar } from '../src/cars/parking.js'
 import { contains, GRID_SIZE, onlyChanges, withThings } from '../src/city/tile.js'
 
@@ -52,4 +53,21 @@ test('cars that come with a better plan of a street are solid, and those that go
   assert.ok(later.includes(house))
   assert.ok(later.some(item => contains(item, 2010, 105)))
   assert.ok(!later.some(item => contains(item, 110, 105)))
+})
+
+test('a car file that arrives damaged is left out, and does not stop the game', async t => {
+  const page = '<!doctype html>'
+  t.mock.method(globalThis, 'fetch', async () => new Response(page))
+  t.mock.method(console, 'warn', () => {})
+  const garage = new Garage()
+  await garage.want('far.bin', 1000, () => assert.fail('it was used'))
+  assert.equal(garage.waiting.length, 0)
+  await garage.want('far.bin', page.length, bytes => bytes.byteLength)
+  assert.deepEqual(garage.waiting, [page.length])
+})
+
+test('the files have the size the game expects', () => {
+  const real = name => fs.statSync(new URL(name, FOLDER)).size
+  assert.equal(real('far.bin'), fileSize(CARS.flatMap(({ sizes }) => sizes.slice(2))))
+  for (const { name, sizes } of CARS) assert.equal(real(`${name}.bin`), fileSize(sizes.slice(0, 2)), name)
 })

@@ -21,6 +21,9 @@ async function fetched(name) {
   return response
 }
 
+/** How long the file with these models is. Each model fills up to whole groups of four bytes. */
+export const fileSize = sizes => Math.max(...sizes.map(({ at, corners, indices, wide }) => at + corners * CORNER_BYTES + Math.ceil(indices * (wide ? 4 : 2) / 4) * 4))
+
 /** The models of all parked cars. Plain ones load at the start, and detailed ones when a player comes close. */
 export class Garage {
   constructor() {
@@ -29,9 +32,12 @@ export class Garage {
     this.waiting = []
   }
 
-  async want(name, take) {
+  /** size: how many bytes the file must have. Reading a damaged one would stop the whole picture. */
+  async want(name, size, take) {
     try {
-      this.waiting.push(take(await (await fetched(name)).arrayBuffer()))
+      const bytes = await (await fetched(name)).arrayBuffer()
+      if (bytes.byteLength !== size) throw new Error(`${name} has ${bytes.byteLength} bytes instead of ${size}`)
+      this.waiting.push(take(bytes))
     } catch (error) {
       console.warn('A car could not load.', error)
     }
@@ -40,7 +46,7 @@ export class Garage {
   begin() {
     if (this.begun) return
     this.begun = true
-    this.want('far.bin', bytes => context => CARS.forEach((car, kind) => { for (const size of [2, 3]) this.place(context, kind, size, bytes) }))
+    this.want('far.bin', fileSize(CARS.flatMap(({ sizes }) => sizes.slice(2))), bytes => context => CARS.forEach((car, kind) => { for (const size of [2, 3]) this.place(context, kind, size, bytes) }))
   }
 
   /** Asks for the detailed model of one car. */
@@ -49,7 +55,7 @@ export class Garage {
     if (model.asked) return
     model.asked = true
     const { name } = CARS[kind]
-    this.want(`${name}.bin`, bytes => context => { for (const size of [0, 1]) this.place(context, kind, size, bytes) })
+    this.want(`${name}.bin`, fileSize(CARS[kind].sizes.slice(0, 2)), bytes => context => { for (const size of [0, 1]) this.place(context, kind, size, bytes) })
     for (const picture of PICTURES) fetched(`${name}-${picture}.webp`).then(async response => {
       const image = await createImageBitmap(await response.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })
       this.waiting.push(context => {
