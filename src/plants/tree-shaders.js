@@ -173,6 +173,7 @@ void main() {
   vec3 toEye = u_camera - v_place;
   float range = length(toEye);
   vec4 leaf;
+  bool hole = false;
   if (v_bark.x < .5) {
     // A little sharper than usual, or leaves on a slanted spray run together.
     vec2 tile = min(floor(v_look), v_cell.z - 1.0), local = v_look - tile;
@@ -187,8 +188,10 @@ void main() {
     float turned = 2.0 * abs(dx.x * dy.y - dx.y * dy.x) / max(dot(dx, dx) + dot(dy, dy), 1e-16);
     leaf.a *= mix(1.0, smoothstep(.42, .80, turned), v_bark.z);
     // A spray in the player's face loses its leaves from the rims inwards.
-    if (leaf.a < mix(1.6, .47 + level * .02, smoothstep(.5, 1.7, range))) discard;
+    if (leaf.a < mix(1.6, .47 + level * .02, smoothstep(.5, 1.7, range))) hole = true;
   }
+  // Written as a choice: after a bare discard the chip may still work out the light.
+  if (hole) discard; else {
 #ifdef COVER
   // How near it is, in the plain colour of shade. The light comes afterwards, and then what lies behind
   // other leaves is skipped. Where the two passes round differently, a shaded leaf shows and not the sky.
@@ -222,6 +225,7 @@ void main() {
   }
   out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.42);
 #endif
+  }
 }`]
 
 /**
@@ -388,7 +392,7 @@ void main() {
   vec2 bunches = texture(u_farGrain, v_grain.yx * .31 + .37).rg - .5, boughs = textureLod(u_farGrain, v_grain.xy * .11 + .71, 2.0).rg - .5;
   float bunch = (bunches.x * 1.5 + boughs.y * 1.3) * (1.0 - .5 * v_grain.z);
   leaves = .5 + (leaves - .5) * 1.1;
-  if (sumColour.a + (leaves - .5) * .55 + bunch * .55 < mix(.46, .36, level / 4.0)) discard;
+  if (sumColour.a + (leaves - .5) * .55 + bunch * .55 < mix(.46, .36, level / 4.0)) discard; else {
   vec3 colour = sumColour.rgb / sumColour.a * v_tint.rgb * max(.22, .1 + 1.8 * leaves) * clamp(1.0 + bunch * 1.5, .35, 1.9);
   vec3 shape = sumShape.rgb / sumShape.a;
   vec2 lean = shape.xy * 2.0 - 1.0;
@@ -397,5 +401,6 @@ void main() {
   n = normalize(n + (v_right * bunches.x + v_up * bunches.y) * 1.8);
   vec3 lit = leafLight(colour, n, clamp(shape.z + bunch * .8, 0.0, 1.0), v_tint.a, v_place, v_spot2.z, toEye);
   out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.42);
+  }
 }
 #endif`]

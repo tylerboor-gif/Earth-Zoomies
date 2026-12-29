@@ -13,8 +13,8 @@ import { cityShaders, turnedAway } from './shaders.js'
 import { FRONT_BELOW, FRONT_REACH, FrontPass } from './front-pass.js'
 
 const EARTH_RADIUS = 6371000
-// Beyond this many metres a tile is drawn whole, since most of it is in view.
-const WHOLE_BEYOND = 900
+// Beyond this many metres, blocks of a tile that lie side by side are drawn together.
+const JOINED_BEYOND = 900
 // How far awnings, lamps, signs and the small parts of homes are drawn, in metres.
 const FINE_REACH = 260
 // Within this share of that distance street furniture is drawn with every curve.
@@ -168,11 +168,10 @@ export class StreetLayer {
     const block = ({ start, count, solid, low, high }, options) => command({ offset: start, count, castShadows: solid, boundingVolume: new BoundingSphere(
       Matrix4.multiplyByPoint(frame, Cartesian3.fromElements((low[0] + high[0]) / 2, (low[1] + high[1]) / 2, (low[2] + high[2]) / 2, middle), new Cartesian3()),
       Math.hypot(high[0] - low[0], high[1] - low[1], high[2] - low[2]) / 2 + 2), ...options })
-    // Buildings come first in the mesh and roads last, and each kind can be drawn in one go.
-    const solids = mesh.blocks.filter(({ solid }) => solid), split = solids.reduce((sum, { count }) => sum + count, 0)
-    const whole = (offset, end, long) => end > offset && { distance: 0, long, block: command({ offset, count: end - offset, castShadows: false,
-      boundingVolume: new BoundingSphere(Cartesian3.fromDegrees(lon, lat, Math.max(0, top) / 2), Math.hypot(tile.wide * .75, Math.max(200, top) / 2)) }) }
-    draw.whole = [whole(0, split, Math.max(...solids.map(({ long }) => long))), whole(split, mesh.indices.length)].filter(Boolean)
+    // Neighbouring blocks also lie side by side in the mesh, so that a row of them can be drawn in one go.
+    const around = new BoundingSphere(Cartesian3.fromDegrees(lon, lat, Math.max(0, top) / 2), Math.hypot(tile.wide * .75, Math.max(200, top) / 2))
+    draw.rows = []
+    draw.makeRow = () => ({ block: command({ castShadows: false, boundingVolume: around }) })
     draw.array = vertexArray
     draw.blocks = mesh.blocks.map(part => ({ low: part.low, high: part.high, long: part.solid ? part.long : undefined, block: block(part) }))
     draw.fine = []
@@ -201,9 +200,35 @@ export class StreetLayer {
     tile.mesh = undefined
   }
 
+  /** Adds the blocks of a tile that are in view, with as few commands as rows of neighbours allow. */
+  joined({ blocks, rows, makeRow }, view, spot, parts) {
+    let used = 0, row
+    for (const { block, long, low, high } of blocks) {
+      if (view.computeVisibility(block.boundingVolume) === -1) {
+        row = undefined
+        continue
+      }
+      const distance = distanceTo({ low, high }, spot)
+      if (row && row.solid === (long !== undefined) && row.block.offset + row.block.count === block.offset) {
+        row.block.count += block.count
+        row.distance = Math.min(row.distance, distance)
+        row.long = Math.max(row.long, long)
+      } else {
+        row = rows[used++] ??= makeRow()
+        Object.assign(row, { distance, long: long ?? NaN, solid: long !== undefined })
+        row.block.offset = block.offset
+        row.block.count = block.count
+      }
+    }
+    for (row of rows.slice(0, used)) {
+      this.byCorner(row)
+      parts.push(row)
+    }
+  }
+
   /** Depth from the corners alone will do where it puts no wall noticeably too far back. Roads lie too close to the ground for it. */
   byCorner({ block, long, distance }) {
-    block.shaderProgram = long !== undefined && cornerError(long, distance) < CORNER_SLACK ? this.farProgram : this.program
+    block.shaderProgram = cornerError(long, distance) < CORNER_SLACK ? this.farProgram : this.program
   }
 
   /** Behind the title screen: every shader of the streets drawn once, also where no car or wall happens to be near. */
@@ -295,12 +320,8 @@ export class StreetLayer {
       eye.z = z + (x * x + y * y) * draw.curve.y
       const away = Math.hypot(Math.max(0, Math.abs(eye.x) - tile.wide / 2), Math.max(0, Math.abs(eye.y) - tile.wide / 2), Math.max(0, eye.z - tile.top))
       const spot = [eye.x, eye.y, eye.z]
-      if (away > WHOLE_BEYOND) {
-        for (const part of draw.whole) {
-          part.distance = away
-          this.byCorner(part)
-          parts.push(part)
-        }
+      if (away > JOINED_BEYOND) {
+        this.joined(draw, frameState.cullingVolume, spot, parts)
       } else for (const part of draw.blocks) {
         part.distance = distanceTo(part, spot)
         this.byCorner(part)

@@ -17,7 +17,7 @@ uniform sampler2D u_airMid;
 uniform sampler2D u_airFine;
 uniform vec2 u_airReady;
 in vec3 corner;
-uniform vec3 u_node;
+in vec3 node;
 out vec3 v_place;
 out vec3 v_around;
 out vec3 v_match;

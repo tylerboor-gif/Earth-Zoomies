@@ -66,7 +66,7 @@ test('old places are let go when the player goes somewhere else', () => {
     const region = regionAt(36.06, -112.11, far)
     return { id: region.id, region, view: { place: region, show: true } }
   }
-  const canyon = { show: true, place: { id: 'canyon', west: -112.1862, south: 36.0465, east: -112.0498, north: 36.1295, width: 12288, height: 9216 } }
+  const canyon = { show: true, place: { id: 'canyon', lat: 36.088, west: -112.1862, south: 36.0465, east: -112.0498, north: 36.1295, width: 12288, height: 9216 } }
   const near = square(false), far = square(true)
   let stopped = 0
   places.current = { id: 'canyon', view: canyon }

@@ -26,8 +26,10 @@ import { wallOfDrive } from '../yards/driveways.js'
 export const ZOOM = 14
 export const GRID_SIZE = 16
 export const STRIDE = 44
-const SOLID_BLOCKS = 4
-const FLAT_BLOCKS = 2
+const SOLID_BLOCKS = 6
+const FLAT_BLOCKS = 4
+// The small parts of homes lie in this many by this many patches.
+const PATCHES = 8
 // Awnings, lamps and parked cars are drawn only near the player, so their blocks are small.
 const FINE_BLOCKS = 10
 // Things that come in a detailed and a plain version lie in smaller blocks, so that few are drawn in full.
@@ -279,6 +281,8 @@ export class Mesh {
     this.family = 0
     this.top = -Infinity
     this.patches = new Map()
+    // The square of the tile that the home of the moment stands in, for its patch.
+    this.corner = [0, 0]
     // What stands here in many copies, seven numbers each: which one, x, y, z, its turn, its colour and a number of its own.
     this.props = []
     this.cars = []
@@ -289,7 +293,7 @@ export class Mesh {
    * Only the patches around the player ever reach the graphics card.
    */
   get small() {
-    const key = `${this.anchor[0] >> 13}/${this.anchor[1] >> 13}`
+    const key = this.corner.join()
     if (!this.patches.has(key)) this.patches.set(key, new Mesh(512))
     return Object.assign(this.patches.get(key), { anchor: this.anchor, seed: this.seed, sink: this.sink })
   }
@@ -751,9 +755,9 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   const colour = urban?.colour ?? (isHome(kind) ? building.paint : aged(building.paint)) ?? look.colour
   // The spires of a great church are stone to the tip.
   const roofColour = building.cap ?? (kind === 'church' && building.height > 60 ? colour : look.roofColour)
+  mesh.corner = [building.x, building.y].map(value => Math.floor(clamp(value / EXTENT, 0, .999) * PATCHES))
   mesh.seed = seed
   mesh.unseen = Boolean(building.unseen)
-  mesh.seed = seed
   let lowest = Infinity, highest = -Infinity
   for (const point of ring) {
     const z = groundAt(...point)

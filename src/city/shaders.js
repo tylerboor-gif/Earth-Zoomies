@@ -126,7 +126,7 @@ void main() {
     v_facing = v_body = vec3(0.0, 0.0, 1.0);
   }
   gl_Position = hidden ? vec4(2.0, 2.0, 2.0, 1.0) : project(v_place);
-#ifdef CORNER_DEPTH
+#if defined(CORNER_DEPTH) && !defined(SHADOW_MAP)
   if (!hidden) gl_Position.z = cornerDepth(gl_Position.w);
 #endif
 }`, `${shared}${airShared}${sunShared}${surfacesShared}${signShared}${frontShared}${turnedAway}
