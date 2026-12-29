@@ -2,11 +2,12 @@ import * as THREE from 'three'
 import { gizaNoise as noise } from './giza-layout.js'
 import { Masonry, randomFrom } from './masonry.js'
 import { pave, stonePlatform } from './town-kit.js'
-import { bladeTexture, foliageMaterial, leafTexture, leafTree, rock, scatter, tuft } from './flora.js'
+import { bladeTexture, foliageMaterial, rock, scatter, tuft } from './flora.js'
 import { createSmoke } from './pharos-fire.js'
+import { createRealTrees } from './real-trees.js'
 import { STONE_NOISE } from './stone.js'
 import { box, columnShade, doricColumn, lathe, merge, shade } from './olympia-temple.js'
-import { ALTAR, GUESTHOUSE, HERA, KRONION, PALAESTRA, PHILIPPEION, RIVER_LEVEL, STADIUM, STOA, TERRACE, TREASURIES, VICTORY, WINNERS, WORKSHOP, grovePlan, olympiaTerrain, riverGap } from './olympia-layout.js'
+import { ALTAR, GUESTHOUSE, HERA, KRONION, PALAESTRA, PHILIPPEION, RIVER_LEVEL, STADIUM, STOA, TERRACE, TREASURIES, VICTORY, WINNERS, WORKSHOP, grovePlan, olympiaTerrain, riverGap, wildShare } from './olympia-layout.js'
 
 // The Altis, the sacred grove around the temple: olives and planes after rain, the older temple of
 // Hera, the round Philippeion, the treasuries under the hill of Kronos, two rivers and the hills.
@@ -23,29 +24,20 @@ const trodden = (x, z) => {
 }
 
 function land(material, xs, zs, name) {
-  const w = xs.length, position = new Float32Array(w * zs.length * 3), color = new Float32Array(w * zs.length * 3), index = []
+  const w = xs.length, position = new Float32Array(w * zs.length * 3), color = new Float32Array(w * zs.length * 3), kind = new Float32Array(w * zs.length * 2), index = []
   zs.forEach((z, row) => xs.forEach((x, col) => {
     const i = row * w + col, y = olympiaTerrain(x, z), e = 1.6
     const slope = Math.hypot(olympiaTerrain(x + e, z) - olympiaTerrain(x - e, z), olympiaTerrain(x, z + e) - olympiaTerrain(x, z - e)) / (2 * e)
     const bank = 1 - THREE.MathUtils.smoothstep(riverGap(x, z), 5, 16), bare = Math.min(1, THREE.MathUtils.smoothstep(slope, .45, 1) + bank * .55)
     const grown = (.42 + .95 * noise(x / 27 + 3, z / 27)) * (1 - trodden(x, z)) * (1 - bank) * (1 - bare)
     position.set([x, y, z], i * 3); color.set([1, bare, Math.min(1, grown + (Math.hypot(x, z) > 500 ? .2 : 0))], i * 3)
+    kind[i * 2 + 1] = wildShare(x, z)
     if (row && col) index.push(i - w - 1, i - 1, i - w, i - 1, i, i - w)
   }))
   const g = new THREE.BufferGeometry()
-  g.setAttribute('position', new THREE.BufferAttribute(position, 3)); g.setAttribute('color', new THREE.BufferAttribute(color, 3)); g.setIndex(index); g.computeVertexNormals()
+  g.setAttribute('position', new THREE.BufferAttribute(position, 3)); g.setAttribute('color', new THREE.BufferAttribute(color, 3)); g.setAttribute('kind', new THREE.BufferAttribute(kind, 2)); g.setIndex(index); g.computeVertexNormals()
   const mesh = new THREE.Mesh(g, material); mesh.receiveShadow = true; mesh.name = name
   return mesh
-}
-
-/** Grows or shrinks every leaf card about its own middle. */
-function resize(leaves, k) {
-  const a = leaves.attributes.position.array
-  for (let c = 0; c < a.length; c += 12) for (let q = 0; q < 3; q++) {
-    const middle = (a[c + q] + a[c + 3 + q] + a[c + 6 + q] + a[c + 9 + q]) / 4
-    for (let v = 0; v < 12; v += 3) a[c + v + q] = middle + (a[c + v + q] - middle) * k
-  }
-  return leaves
 }
 
 /** Slow green river water that mirrors the sky. */
@@ -64,7 +56,7 @@ function riverMaterial(clock) {
   return m
 }
 
-export function createGrove(group, mats, { low = false } = {}) {
+export function createGrove(group, mats, { low = false, quality = 'balanced' } = {}) {
   const r = randomFrom(3320), put = (...a) => { const m = scatter(...a); group.add(m); return m }
   const walls = new Masonry(601), pale = new Masonry(602), floor = new Masonry(603)
   const cores = [], roofs = [], trim = [], dark = [], blue = [], red = [], pillars = new Map()
@@ -75,7 +67,7 @@ export function createGrove(group, mats, { low = false } = {}) {
   group.add(land(mats.ground, span(X[0], X[1], 4 * k), span(Z[0], Z[1], 4 * k), 'Sanctuary ground'))
   const ring = [[-560, X[0], -740, 640], [X[1], 620, -740, 640], [X[0], X[1], -740, Z[0]], [X[0], X[1], Z[1], 640]]
   for (const [a, b, c, d] of ring) group.add(land(mats.ground, span(a, b, 9 * k), span(c, d, 9 * k), 'Valley floor'))
-  for (const [a, b, c, d] of [[-3000, -560, -3000, 3000], [620, 3000, -3000, 3000], [-560, 620, -3000, -740], [-560, 620, 640, 3000]]) group.add(land(mats.ground, span(a, b, 52), span(c, d, 52), 'Hills'))
+  for (const [a, b, c, d] of [[-2800, -560, -2800, 2800], [620, 2800, -2800, 2800], [-560, 620, -2800, -740], [-560, 620, 640, 2800]]) group.add(land(mats.ground, span(a, b, 26 * k), span(c, d, 26 * k), 'Hills'))
   const clock = { value: 0 }, water = new THREE.Mesh(new THREE.PlaneGeometry(6000, 2400).rotateX(-Math.PI / 2).translate(0, RIVER_LEVEL, 180), riverMaterial(clock)); water.name = 'Rivers'; water.receiveShadow = true; group.add(water)
 
   // ---- small temples
@@ -190,39 +182,23 @@ export function createGrove(group, mats, { low = false } = {}) {
   add(merge(cores), mats.core, 'Sanctuary cores'); add(merge(roofs), mats.roof, 'Tiled roofs'); add(merge(trim), mats.column, 'Sanctuary trim'); add(merge(dark), mats.dark, 'Doorways', false); add(merge(blue), mats.blue, 'Blue friezes', false); add(merge(red), mats.red, 'Red friezes', false)
   group.add(walls.mesh(mats.temple, { name: 'Sanctuary walls' }), pale.mesh(mats.temple, { name: 'Shrine walls' }), floor.mesh(mats.paving, { name: 'Sanctuary paving', shadow: false }))
 
-  // ---- trees: full crowns close by, light ones in the valley
-  const textures = [
-    leafTexture({ hue: 82, spread: 14, saturation: 15, light: 33, seed: 51, size: 10, narrow: .22, count: 720 }), leafTexture({ hue: 84, saturation: 26, light: 21, seed: 52, size: 17, narrow: .62, count: 300 }),
-    leafTexture({ hue: 92, saturation: 22, light: 17, seed: 53, size: 9, narrow: .24, count: 720 }), leafTexture({ hue: 98, saturation: 18, light: 13, seed: 54, size: 8, narrow: .26, count: 740 }), bladeTexture({ hue: 72, saturation: 32, light: 29, count: 100, seed: 8 }),
-  ]
-  const leaves = textures.map((t, i) => foliageMaterial(t, { sway: [.14, .18, .12, .08, .16][i], through: i === 4 ? .8 : .6 }))
-  const plan = grovePlan()
-  for (const [i, [name, shape, close, wide]] of [['olives', 'broad', 460, 64], ['planes', 'broad', 520, 70], ['pines', 'pine', 170, 60], ['cypresses', 'cypress', 90, 34]].entries()) {
-    const near = [[], []], far = [[], [], [], []]
-    for (const [x, y, z, s, a] of plan[name]) {
-      const row = [x, y, z, s, s * (i === 3 ? 1.35 : 1), s, a]
-      if (Math.abs(x) < 240 && z > -200 && z < 190) near[x > 0 ? 1 : 0].push(row); else far[(x > 0 ? 1 : 0) + (z > 0 ? 2 : 0)].push(row)
-    }
-    const tints = ['#ffffff', '#e2ebcb', '#ece2c4', '#cfdcb8']
-    near.forEach((rows, j) => { if (!rows.length) return; const t = leafTree(61 + i * 4 + j, shape, low ? wide : close); if (!low && i < 2) resize(t.leaves, .74); put(t.wood, mats.bark, rows, { name: `${name} trunks` }); put(t.leaves, leaves[i], rows, { name: `${name} crowns`, tints }) })
-    // fewer leaf cards, each a little larger, so far crowns stay as full
-    const t = leafTree(64 + i * 4, shape, wide), broad = resize(t.leaves, 1.4)
-    const stem = new THREE.CylinderGeometry(.16, .4, shape === 'broad' ? 3.6 : 6, 5, 1, true).translate(0, shape === 'broad' ? 1.4 : 2.6, 0)
-    for (const rows of far) if (rows.length) { put(stem, mats.bark, rows, { name: `${name} trunks`, shadow: false }); put(broad, leaves[i], rows, { name: `${name} crowns`, tints, shadow: false }) }
-  }
+  // ---- trees
+  const blades = bladeTexture({ hue: 72, saturation: 32, light: 29, count: 100, seed: 8 }), grassy = foliageMaterial(blades, { sway: .16, through: .8 }), plan = grovePlan()
+  const stand = (list, kind, tall) => list.map(([x, y, z, s]) => ({ kind, x, y, z, height: tall * s }))
+  const trees = createRealTrees(group, [...stand(plan.olives, 'olive', 7), ...stand(plan.planes, 'maple', 8.6), ...stand(plan.pines, 'pine', 10), ...stand(plan.cypresses, 'cypress', 10), ...plan.wild], { quality: low ? 'low' : quality, shadow: !low, bright: 1.2 })
   // ---- wet grass and stones
-  const grass = [[], [], [], []], count = low ? 2600 : 13000
+  const grass = [[], [], [], []], count = low ? 2600 : 12800
   for (let i = 0, tries = 0; i < count && tries < count * 6; tries++) {
     const x = -235 + r() * 480, z = -192 + r() * 360, clear = Math.max(Math.abs(x) - 90, Math.abs(z) - 44)
     if (clear < 0 || trodden(x, z) > .3 || noise(x / 16 + 8, z / 16) < .34 || floorBlocked(x, z)) continue
     const s = .35 + r() * .5 + .3 * noise(x / 9, z / 9); grass[(x > 0 ? 1 : 0) + (z > 0 ? 2 : 0)].push([x, olympiaTerrain(x, z) - .06, z, s * 1.4, s * (.7 + r() * .6), s * 1.4, r() * TAU]); i++
   }
-  for (const rows of grass) put(tuft(1.5, .85, 4, 9), leaves[4], rows, { name: 'Grass', shadow: false, tints: ['#ffffff', '#d8e6b0', '#efe0ab', '#c4d69a'] })
+  for (const rows of grass) put(tuft(1.5, .85, 4, 9), grassy, rows, { name: 'Grass', shadow: false, tints: ['#ffffff', '#d8e6b0', '#efe0ab', '#c4d69a'] })
   const stones = [[], []]
   for (let i = 0; i < (low ? 120 : 420); i++) { const a = r() * TAU, d = Math.sqrt(r()) * 215, x = KRONION.x + Math.cos(a) * d * 1.1, z = Math.min(-236, KRONION.z + Math.sin(a) * d), s = .5 + r() ** 3 * 3.6; stones[i % 2].push([x, olympiaTerrain(x, z) - s * .25, z, s * 1.3, s, s, r() * TAU, r() * .6, r() * .6]) }
   stones.forEach((rows, i) => put(rock(91 + i, 2), mats.crag, rows, { name: 'Hill rocks', shadow: false }))
 
-  return { water, update(time) { clock.value = time; smoke.update(time) }, setPixels(height) { smoke.uniforms.uScale.value = height }, dispose() { for (const t of textures) t.dispose() } }
+  return { water, trees, update(time, camera) { clock.value = time; smoke.update(time); trees.update(time, camera) }, setPixels(height) { smoke.uniforms.uScale.value = height }, dispose() { blades.dispose(); trees.dispose() } }
 }
 
 const floors = [[HERA.x, HERA.z, HERA.w + 2, HERA.d + 2], [PHILIPPEION.x, PHILIPPEION.z, 15, 15], [STOA.x, STOA.z, STOA.depth + 2, STOA.length + 2], [WORKSHOP.x, WORKSHOP.z, WORKSHOP.w + 1, WORKSHOP.d + 1], [PALAESTRA.x, PALAESTRA.z, 32, 32], [GUESTHOUSE.x, GUESTHOUSE.z, 37, 37], [ALTAR.x, ALTAR.z, 21, 21], [74, -207, 92, 21], [168, 0, 70, 8.5]]

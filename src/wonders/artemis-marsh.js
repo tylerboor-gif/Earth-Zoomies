@@ -6,7 +6,8 @@ import { randomFrom } from './masonry.js'
 import { bladeTexture, creeper, foliageMaterial, leafTexture, leafTree, rock, scatter, tuft } from './flora.js'
 import { scatterByDistance } from './detail.js'
 import { STONE_NOISE } from './stone.js'
-import { ALTAR, BROOK_LEVEL, CAUSEWAY, LONE, TEMPLE, artemisTerrain, brook, gardenHeight, woodsPlan } from './artemis-layout.js'
+import { createRealTrees } from './real-trees.js'
+import { ALTAR, BROOK_LEVEL, CAUSEWAY, LONE, TEMPLE, artemisTerrain, brook, gardenHeight, wildShare, woodsPlan } from './artemis-layout.js'
 
 // The flooded meadows of the Kaystros in spring: still water that mirrors the temple, reeds and water
 // lilies, almond trees in blossom, poppies, and the animals of the goddess, deer and cranes.
@@ -21,13 +22,13 @@ function axis(from, to, step, reach) {
 }
 
 function sheet(xs, zs, make) {
-  const w = xs.length, position = new Float32Array(w * zs.length * 3), color = new Float32Array(w * zs.length * 3), index = []
+  const w = xs.length, position = new Float32Array(w * zs.length * 3), color = new Float32Array(w * zs.length * 3), kind = new Float32Array(w * zs.length * 2), index = []
   zs.forEach((z, row) => xs.forEach((x, col) => {
-    const i = row * w + col, [y, bare, green] = make(x, z)
-    position.set([x, y, z], i * 3); color.set([1, bare, green], i * 3)
+    const i = row * w + col, [y, bare, green, share = 0] = make(x, z)
+    position.set([x, y, z], i * 3); color.set([1, bare, green], i * 3); kind[i * 2 + 1] = share
     if (row && col) index.push(i - w - 1, i - 1, i - w, i - 1, i, i - w)
   }))
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(position, 3)); g.setAttribute('color', new THREE.BufferAttribute(color, 3)); g.setIndex(index); g.computeVertexNormals()
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(position, 3)); g.setAttribute('color', new THREE.BufferAttribute(color, 3)); g.setAttribute('kind', new THREE.BufferAttribute(kind, 2)); g.setIndex(index); g.computeVertexNormals()
   return g
 }
 
@@ -143,7 +144,7 @@ function createPetals(count) {
   return { mesh, uniforms }
 }
 
-export function createMarsh(group, mats, { low = false, high = false, horizon }) {
+export function createMarsh(group, mats, { low = false, high = false, quality = 'balanced', horizon }) {
   const r = randomFrom(3565), hidden = [], mirrorOnly = [], byDistance = [], T = artemisTerrain
   const put = (geometry, material, rows, options = {}) => { const m = scatter(geometry, material, rows, options); group.add(m); if (options.small) hidden.push(m); return m }
   const single = (geometry, material, name, shadow = false) => { const m = new THREE.Mesh(geometry, material); m.name = name; m.receiveShadow = true; m.castShadow = shadow; group.add(m); return m }
@@ -152,7 +153,7 @@ export function createMarsh(group, mats, { low = false, high = false, horizon })
   const k = low ? 6 : 3
   single(sheet(axis(-354, 246, k, 3300), axis(-150, 210, k, 3300), (x, z) => {
     const y = T(x, z), slope = Math.hypot(T(x + 2, z) - T(x - 2, z), T(x, z + 2) - T(x, z - 2)) / 4, wet = 1 - THREE.MathUtils.smoothstep(y, -.05, .55)
-    return [y, Math.min(1, THREE.MathUtils.smoothstep(slope, .5, 1.1) + .8 * THREE.MathUtils.smoothstep(noise(x / 37 + 9, z / 37) * .6 + noise(x / 11, z / 11) * .4, .56, .72) * THREE.MathUtils.smoothstep(y, 12, 40) + (Math.abs(z) < CAUSEWAY.half && x > CAUSEWAY.x0 && x < CAUSEWAY.x1 ? .4 : 0)), (.72 + .6 * noise(x / 24 + 3, z / 24)) * (1 - wet * .9)]
+    return [y, Math.min(1, THREE.MathUtils.smoothstep(slope, .5, 1.1) + .8 * THREE.MathUtils.smoothstep(noise(x / 37 + 9, z / 37) * .6 + noise(x / 11, z / 11) * .4, .56, .72) * THREE.MathUtils.smoothstep(y, 12, 40) + (Math.abs(z) < CAUSEWAY.half && x > CAUSEWAY.x0 && x < CAUSEWAY.x1 ? .4 : 0)), (.72 + .6 * noise(x / 24 + 3, z / 24)) * (1 - wet * .9), wildShare(x, z)]
   }), mats.ground, 'Flooded meadows')
   const water = createWater(hidden, mirrorOnly, { width: low ? 480 : high ? 1400 : 1024, height: low ? 270 : high ? 788 : 576 }, horizon); group.add(water.mesh)
 
@@ -180,15 +181,9 @@ export function createMarsh(group, mats, { low = false, high = false, horizon })
     flowerTexture((c, x, y, q) => { c.fillStyle = `hsl(${2 + q() * 8} 82% ${42 + q() * 10}%)`; for (let j = 0; j < 4; j++) { const a = j * 1.57 + q(); c.beginPath(); c.ellipse(x + Math.cos(a) * 6, y + Math.sin(a) * 5, 11, 9, a, 0, TAU); c.fill() } c.fillStyle = '#1c1210'; c.beginPath(); c.arc(x, y, 4, 0, TAU); c.fill() }, 13, 3),
     flowerTexture((c, x, y, q) => { for (let j = 0; j < 9; j++) { c.fillStyle = j % 3 ? '#f4efe6' : '#f0c83c'; c.beginPath(); c.arc(x + (q() - .5) * 26, y + (q() - .5) * 26, 4, 0, TAU); c.fill() } }, 15, 5)]
   const leaves = textures.map((t, i) => foliageMaterial(t, { sway: [.10, .22, .10, .07, .16, .30, .22, .22][i], through: i === 0 ? .9 : i > 3 ? .8 : .6, boost: i === 0 ? .2 : .26 })); leaves[0].roughness = .9
-  const plan = woodsPlan(), kinds = [['almonds', 'broad', low ? 70 : 340, 60, 0], ['willows', 'broad', low ? 70 : 340, 62, 1], ['pines', 'pine', low ? 60 : 150, 42, 2], ['cypresses', 'cypress', 90, 26, 3]]
-  for (const [name, shape, close, wide, leaf] of kinds) {
-    const near = [[], []], far = [[], [], [], []]
-    for (const [x, y, z, s, a] of plan[name]) { const row = [x, y, z, s, s * (leaf === 3 ? 1.35 : leaf === 1 ? 1.15 : .92), s, a]; if (x > -345 && x < 190 && z > -165 && z < 190) near[Math.floor(Math.abs(x * 7 + z)) % 2].push(row); else far[(x > 0 ? 1 : 0) + (z > 0 ? 2 : 0)].push(row) }
-    const tints = leaf ? ['#ffffff', '#e2ebcb', '#ece2c4', '#cfdcb8'] : ['#ffffff', '#ffe9ec', '#fff6f2', '#ffdde4', '#ffffff']
-    near.forEach((rows, j) => { if (!rows.length) return; const t = leafTree(161 + leaf * 4 + j, shape, close); put(t.wood, mats.bark, rows, { name: `${name}, trunks` }); put(t.leaves, leaves[leaf], rows, { name: `${name}, crowns`, tints }) })
-    const t = leafTree(164 + leaf * 4, shape, wide), stem = new THREE.CylinderGeometry(.16, .4, shape === 'broad' ? 3.6 : 6, 5, 1, true).translate(0, shape === 'broad' ? 1.4 : 2.6, 0); { const a = t.leaves.attributes.position.array; for (let c = 0; c < a.length; c += 12) for (let q = 0; q < 3; q++) { const m = (a[c + q] + a[c + 3 + q] + a[c + 6 + q] + a[c + 9 + q]) / 4; for (let v = 0; v < 12; v += 3) a[c + v + q] = m + (a[c + v + q] - m) * 1.45 } }
-    for (const rows of far) if (rows.length) { put(stem, mats.bark, rows, { name: `${name}, trunks`, shadow: false }); put(t.leaves, leaves[leaf], rows, { name: `${name}, crowns`, tints, shadow: false }) }
-  }
+  const plan = woodsPlan()
+  const stand = (list, kind, tall) => list.map(([x, y, z, s]) => ({ kind, x, y, z, height: tall * s, tone: kind === 'blossom' ? 2 : undefined }))
+  const trees = createRealTrees(group, [...stand(plan.almonds, 'blossom', 6.4), ...stand(plan.willows, 'olive', 7.6), ...stand(plan.pines, 'pine', 10), ...stand(plan.cypresses, 'cypress', 10), ...plan.wild], { quality: low ? 'low' : quality, shadow: !low, bright: 1.3 })
   { const t = leafTree(172, 'broad', low ? 90 : 420), rows = plan.court.map(([x, y, z, s, a]) => [x, y, z, s, s, s, a]); put(t.wood, mats.bark, rows, { name: 'Garden trees, trunks' }); put(t.leaves, leaves[0], rows, { name: 'Garden trees, crowns' }) }
 
   // ---- reeds, grass, flowers, lilies
@@ -223,7 +218,7 @@ export function createMarsh(group, mats, { low = false, high = false, horizon })
   for (const o of group.children) if (o.name === 'Hill rocks' || o.name === 'Garden') hidden.push(o)
 
   return {
-    water, petals, hidden, mirrorOnly,
+    water, petals, hidden, mirrorOnly, trees,
     /** Deer and cranes, once the figures have been loaded. */
     settle(figures) {
       const deer = [[], []], cranes = [[], []], taken = []
@@ -235,7 +230,7 @@ export function createMarsh(group, mats, { low = false, high = false, horizon })
         const far = figures[`${n}_far`]; if (far && rows.length) byDistance.push(scatterByDistance(group, [...n === 'crane' && !low ? [{ geometry: figures.crane, within: 30, most: 4 }] : [], { geometry: far }], m, rows, { name }))
       }
     },
-    update(time, camera, pilot, dt, pixels) { for (const set of byDistance) set.update(camera.position); water.update(time, pilot, dt); flock.update(time); petals.uniforms.uClock.value = time; petals.uniforms.uEye.value.copy(camera.position); petals.uniforms.uScale.value = pixels },
-    dispose() { water.dispose(); for (const t of textures) t.dispose() },
+    update(time, camera, pilot, dt, pixels) { trees.update(time, camera); for (const set of byDistance) set.update(camera.position); water.update(time, pilot, dt); flock.update(time); petals.uniforms.uClock.value = time; petals.uniforms.uEye.value.copy(camera.position); petals.uniforms.uScale.value = pixels },
+    dispose() { trees.dispose(); water.dispose(); for (const t of textures) t.dispose() },
   }
 }

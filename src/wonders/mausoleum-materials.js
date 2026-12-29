@@ -1,7 +1,8 @@
 import * as THREE from 'three'
 import { createPharosMaterials } from './pharos-materials.js'
 import { stoneMaterial, stoneSet } from './stone.js'
-import { landMaterial } from './mausoleum-ground.js'
+import { landMaterial, landPictures } from './land-material.js'
+import HALICARNASSUS from './land/halicarnassus.js'
 import { BOWLS, COURT, TOMB } from './mausoleum-layout.js'
 
 // Marble, paint and gold by moonlight. The moon and the sky light everything out of doors; the fire
@@ -83,12 +84,11 @@ export function createMausoleumMaterials({ quality = 'balanced', maxAnisotropy =
     blue: paint('#234272'), azure: paint('#3f74b8'), crimson: paint('#a03a28'), red: paint('#8c2a1c'), gilt: metal(goldTone, .30), giltCarved: metal(goldTone, .32, { vertexColors: true }), bowl: metal('#7a4d26', .4),
     slope: stoneMaterial(earth, { tile: 12, tint: '#6f6c58', saturation: .45, normal: .9, dust: 0, macro: .3, greenColor: '#3c4a2a', blend: { set: crag, tile: 17, tint: '#a29d90' } }),
   }
-  const picture = (part, srgb) => { const t = new THREE.TextureLoader().load(`${import.meta.env?.BASE_URL ?? './'}world/wonders/land/halicarnassus_${part}.jpg`); t.flipY = false; t.anisotropy = maxAnisotropy; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t }
-  const photo = picture('color', true), form = picture('form', false); landMaterial(mats.slope, { photo, form, rock: crag, masonry: ashlar, paving: lime })
+  const pictures = landPictures('halicarnassus', maxAnisotropy); landMaterial(mats.slope, { land: HALICARNASSUS, ...pictures, rock: crag, masonry: ashlar, paving: lime })
   for (const m of [mats.tomb, mats.carved, mats.dark, mats.statues, mats.room, mats.roomTrim, mats.alabaster, mats.court, mats.blue, mats.red, mats.azure, mats.crimson, mats.gilt, mats.giltCarved, mats.bowl]) firelit(m, { shine: m === mats.court || m === mats.alabaster ? .8 : m.metalness > .5 ? 2.4 : .2 })
   return {
     ...base, ...mats,
     update(time) { flicker.value.set(...[0, 1.7, 3.1, 4.6].map(p => 1 + .10 * Math.sin(time * 8.3 + p * 3) + .08 * Math.sin(time * 14.9 + p * 7) + .05 * Math.sin(time * 23.7 + p))) },
-    dispose() { base.dispose(); for (const s of [lime, earth, crag, ashlar, photo, form, ...Object.values(mats)]) s.dispose() },
+    dispose() { base.dispose(); for (const s of [lime, earth, crag, ashlar, pictures, ...Object.values(mats)]) s.dispose() },
   }
 }

@@ -5,7 +5,7 @@ import { KIND, SPECIES } from '../plants/species.js'
 // beyond that one square with pictures taken from 36 sides, so a hillside of thousands costs next to nothing.
 
 const BASE = `${import.meta.env?.BASE_URL ?? './'}world/plants/`, FRAMES = 6, COLUMNS = 4
-const NEAR = { low: [0, 26], balanced: [16, 62], high: [34, 120] }
+const NEAR = { low: [0, 26], balanced: [16, 56], high: [30, 95] }
 
 let files
 /** Loads once for all wonders. */
@@ -131,12 +131,12 @@ function pictureMaterial(colour, shape, grain, reaches, limit) {
 
 /**
  * trees: [{ kind, x, y, z, height, tone? }], kind a name from src/plants/species.js.
- * finish(material) may add a wonder's own light. Returns at once; the trees stand when `ready` resolves.
+ * bright: lighter leaves for a sunlit place. finish(material) may add a wonder's own light. Returns at once; the trees stand when `ready` resolves.
  */
-export function createRealTrees(group, trees, { quality = 'balanced', finish = null, shadow = true } = {}) {
+export function createRealTrees(group, trees, { quality = 'balanced', finish = null, shadow = true, bright = 1 } = {}) {
   const [full, plain] = NEAR[quality] ?? NEAR.balanced, garbage = [], last = new THREE.Vector3(1e6, 0, 0), limit = { value: plain }; let sets = [], gone = false
   const spots = trees.map(({ kind, x, y, z, height, tone }, i) => {
-    const h = Math.abs(Math.sin(x * 12.98 + z * 78.23) * 43758.5) % 1, g = (h * 57.3) % 1, w = (h * 311.7) % 1, light = (tone ?? .8 + .4 * w)
+    const h = Math.abs(Math.sin(x * 12.98 + z * 78.23) * 43758.5) % 1, g = (h * 57.3) % 1, w = (h * 311.7) % 1, light = (tone ?? .8 + .4 * w) * bright
     return { kind: KIND[kind], x, y, z, height, seed: h, wide: .86 + .3 * ((h * 11.3) % 1), hue: [light * (.86 + .3 * g), light * (.98 + .05 * g), light * (1.1 - .28 * g)], d: 0 }
   })
   const ready = treeFiles().then(([about, buffer, ...pictures]) => {

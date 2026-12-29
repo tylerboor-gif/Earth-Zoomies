@@ -22,10 +22,14 @@ PHOTO = 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/Ma
 ZONE = 'EPSG:26911'
 
 # at: where on Earth the local point `here` (x east, z south, metres) lies; turn: degrees clockwise;
-# area: x0, z0, x1, z1; step: metres to a texel; grid: metres between heights; up: height scale;
+# area: x0, z0, x1, z1; step: metres to a texel; grid: metres between heights; base: height that becomes zero;
+# wild: longitude, latitude, reach of open country whose photo is laid on instead, where the place itself is built up; up: height scale;
+# squeeze: real metres to one of ours, across;
 # sun: towards the light, as in the realm; tint: what a grey card should look like
 LANDS = {
     'halicarnassus': dict(at=(-119.0388, 34.0843), here=(0, 420), turn=24, area=(-2800, -2800, 2800, 1500), step=2.8, grid=20, up=.9, sun=(.60, .44, .67)),
+    'olympia': dict(at=(-118.9050, 34.1455), here=(0, 0), turn=-82, squeeze=1.45, area=(-2800, -2800, 2800, 2800), step=3.2, grid=25, base=318, up=.86, wild=(-118.986, 34.122, 2000), sun=(.985, .17, .022)),
+    'ephesus': dict(at=(-118.9050, 34.1455), here=(0, 0), turn=128, squeeze=1.45, area=(-2400, -2800, 2800, 2600), step=3.2, grid=25, base=318, up=.80, wild=(-118.986, 34.122, 2000), sun=(-.50, .34, .80)),
 }
 
 def photo(west, south, east, north, folder, z=16):
@@ -66,28 +70,39 @@ def main(name, cache='/tmp/land-cache'):
     xs, zs = np.meshgrid(np.arange(x0, x1, step) + step / 2, np.arange(z0, z1, step) + step / 2)
     (e,), (n,) = transform('EPSG:4326', ZONE, [o['at'][0]], [o['at'][1]])
     def utm(x, z):
-        a, b = x - o['here'][0], z - o['here'][1]
+        k = o.get('squeeze', 1); a, b = (x - o['here'][0]) * k, (z - o['here'][1]) * k
         return e + a * math.cos(t) - b * math.sin(t), n - a * math.sin(t) - b * math.cos(t)
     E, N = utm(xs, zs)
     box = E.min() - 60, N.min() - 60, E.max() + 60, N.max() + 60
     box = [math.floor(v / 10) * 10 for v in box]
     ground, spot = heights(*box)
-    h = map_coordinates(ground, spot(E, N), order=1, mode='nearest') * o['up']
+    h = map_coordinates(ground, spot(E, N), order=1, mode='nearest'); h = (h - o.get('base', 0)) * o['up']
+    if 'wild' in o:
+        # house plots and roads are cut into gentle ground: smooth that, and leave the ridges
+        wide = gaussian_filter(h, 45 / step); gz, gx = np.gradient(wide, step); steep = np.clip((np.hypot(gx, gz) - .07) / .16, 0, 1); steep = gaussian_filter(steep, 30 / step)
+        h = wide + (h - wide) * steep
+    normal, open_ = relief(h, step)
+    if 'wild' in o:
+        (we,), (wn,) = transform('EPSG:4326', ZONE, [o['wild'][0]], [o['wild'][1]]); R = o['wild'][2]
+        fold = lambda a: R - np.abs((a + R) % (4 * R) - 2 * R)                      # mirrored past its edge, so that it never ends in a seam
+        a, b_ = xs - (x0 + x1) / 2, zs - (z0 + z1) / 2; E, N = we + fold(a + 25 * np.sin(b_ / 170)), wn - fold(b_ + 25 * np.sin(a / 210))
+        box = we - R - 60, wn - R - 60, we + R + 60, wn + R + 60; box = [math.floor(v / 10) * 10 for v in box]
+        there, spot = heights(*box); at = spot(E, N); below = map_coordinates(there, at, order=1, mode='nearest')
+        # its own shade comes out below, by the lean it has in the photo
+        tz, tx = np.gradient(there, 2); lean = [map_coordinates(v, at, order=1, mode='nearest') for v in (tx, tz)]; size = np.sqrt(1 + lean[0] ** 2 + lean[1] ** 2); pictured = np.dstack([-lean[0] / size, 1 / size, -lean[1] / size])
+    else: pictured = normal
     lon, lat = transform(ZONE, 'EPSG:4326', [box[0], box[2], box[0], box[2]], [box[1], box[1], box[3], box[3]])
     image, spot = photo(min(lon), min(lat), max(lon), max(lat), cache)
-    lo, la = transform_all(E, N)
+    lo, la = transform_all(E, N) if 'wild' not in o else affine(E, N, box, lon, lat)
     at = spot(lo, la)
     color = np.dstack([map_coordinates(image[..., c].astype('float32'), at, order=1, mode='nearest') for c in range(3)]) / 255
     color = color ** 2.2
 
-    gz, gx = np.gradient(h, step); normal = np.dstack([-gx, np.ones_like(h), -gz]); normal /= np.linalg.norm(normal, axis=2, keepdims=True)
-    hollow = sum(np.clip((gaussian_filter(h, s / step) - h) / s, -.5, 1) * w for s, w in ((9, .9), (35, 1.3), (120, 1.4)))
-    open_ = np.clip(1 - np.clip(hollow, 0, 1) * 1.1, .3, 1)
     # the photo's sun: fit its brightness to the slope, and divide that away, leaving scrub, rock and bare earth
-    grey = color @ np.array([.3, .6, .1]); land = h > 2
-    basis = np.dstack([normal[..., 0], normal[..., 2], np.ones_like(h)])[land]
+    grey = color @ np.array([.3, .6, .1]); land = h > 2 if 'base' not in o else h > -1e3
+    basis = np.dstack([pictured[..., 0], pictured[..., 2], np.ones_like(h)])[land]
     fit, *_ = np.linalg.lstsq(basis, np.log(grey[land] + .01), rcond=None)
-    lit = np.exp(normal[..., 0] * fit[0] + normal[..., 2] * fit[1]); print('photo sun', fit)
+    lit = np.exp(pictured[..., 0] * fit[0] + pictured[..., 2] * fit[1]); print('photo sun', fit)
     color /= lit[..., None]
     wide = np.dstack([gaussian_filter(color[..., c], 140 / step) for c in range(3)]) @ np.array([.3, .6, .1])
     mean = np.median(wide[land]); color *= (mean / np.maximum(wide, .01))[..., None] ** .55
@@ -115,6 +130,17 @@ def main(name, cache='/tmp/land-cache'):
         f.write(f'export default {{ x: {x0}, z: {z0}, step: {g}, across: {packed.shape[1]}, down: {packed.shape[0]}, width: {x1 - x0}, depth: {z1 - z0}, heights: {json.dumps(base64.b64encode(steps.tobytes()).decode())} }}\n')
     print(name, color.shape, 'height', h.min(), h.max(), [os.path.getsize(f'{out}/{name}_{p}.jpg') // 1024 for p in ('color', 'form')], 'kB, heights', os.path.getsize(f'{root}/src/wonders/land/{name}.js') // 1024)
     return h, color, normal, direct
+
+def relief(h, step):
+    """Which way the ground leans, and how open it lies to the sky."""
+    gz, gx = np.gradient(h, step); normal = np.dstack([-gx, np.ones_like(h), -gz]); normal /= np.linalg.norm(normal, axis=2, keepdims=True)
+    hollow = sum(np.clip((gaussian_filter(h, s / step) - h) / s, -.5, 1) * w for s, w in ((9, .9), (35, 1.3), (120, 1.4)))
+    return normal, np.clip(1 - np.clip(hollow, 0, 1) * 1.1, .3, 1)
+
+def affine(E, N, box, lon, lat):
+    """UTM to longitude and latitude inside a small box, from its corners (south-west, south-east, north-west, north-east)."""
+    u, v = (E - box[0]) / (box[2] - box[0]), (N - box[1]) / (box[3] - box[1])
+    return [c[0] * (1 - u) * (1 - v) + c[1] * u * (1 - v) + c[2] * (1 - u) * v + c[3] * u * v for c in (lon, lat)]
 
 def transform_all(E, N, k=40):
     """UTM to longitude and latitude, worked out on a coarse net and filled in between."""

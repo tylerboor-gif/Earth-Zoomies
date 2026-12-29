@@ -169,7 +169,7 @@ export class RhodesRealm {
       this.envTarget.dispose(); this.envTarget = this.sky.environment(this.renderer); this.scene.environment = this.envTarget.texture
     })
     const figures = Promise.all([this.colossus.ready, this.hall.ready, this.town.ready, this.quay.ready]).catch(error => console.warn('The statues of Rhodes could not load.', error))
-    this.ready = Promise.all([figures, relit])
+    this.ready = Promise.all([this.trees.ready.catch(error => console.warn('The trees could not load.', error)), figures, relit])
     // Only seen where the full camera pipeline is off (low quality or no graphics card).
     this.scene.fog = new THREE.FogExp2(new THREE.Color().setRGB(...HAZE), .00055)
 
@@ -223,6 +223,7 @@ export class RhodesRealm {
     this.exit.update(time); this.sky.update(time, camera); this.mats.update(time)
     this.colossus.update(time, eye, pixels); this.hall.update(time, eye)
     for (const part of [this.temple, this.hills, this.trees, this.town, this.quay]) part.update(eye)
+    this.trees.sway(time, camera)
     this.sea.update(time, camera, pilot, dt); this.fleet.update(time); this.gulls.material.uniforms.clock.value = time; this.spray.update(Math.min(.1, dt), pilot)
     this.sun.update(camera, dt)
     // the eye opens in the hall, which can be seen only from inside or through its door and windows
