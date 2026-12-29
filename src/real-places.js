@@ -85,14 +85,14 @@ function readLevels(image) {
   return levels
 }
 
-function makeTexture(context, source, { repeat = false } = {}) {
+function makeTexture(context, source, { repeat = false, batch } = {}) {
   const wrap = repeat ? TextureWrap.REPEAT : TextureWrap.CLAMP_TO_EDGE
-  const result = new Texture({
-    context, source, flipY: false,
-    sampler: new Sampler({ wrapS: wrap, wrapT: wrap,
-      minificationFilter: TextureMinificationFilter.LINEAR_MIPMAP_LINEAR,
-      magnificationFilter: TextureMagnificationFilter.LINEAR, maximumAnisotropy: 8 }),
-  })
+  const options = { source, sampler: new Sampler({ wrapS: wrap, wrapT: wrap,
+    minificationFilter: TextureMinificationFilter.LINEAR_MIPMAP_LINEAR,
+    magnificationFilter: TextureMagnificationFilter.LINEAR, maximumAnisotropy: 8 }) }
+  // Plain bytes can go in slices. A decoded picture cannot.
+  if (batch && source.arrayBufferView) return batch.picture(options, texture => texture.generateMipmap())
+  const result = new Texture({ context, flipY: false, ...options })
   result.generateMipmap()
   source.close?.()
   return result
@@ -241,10 +241,12 @@ export class PlaceScene {
     return nodes
   }
 
-  /** Upload the sheets, one each frame when the player is already flying. */
+  /** Upload the sheets, a slice each frame when the player is already flying. */
   uploadSheets(context) {
     const { sheets, heights } = this
     this.textures ??= {}
+    this.sent ??= this.uploads.batch(context)
+    if (this.place.live && this.uploads.busy) return false
     if (!this.textures.heightMap) {
       let { metres } = this
       this.metres = undefined
@@ -252,8 +254,7 @@ export class PlaceScene {
         metres = new Float32Array(heights.levels.length)
         for (let i = 0; i < metres.length; i++) metres[i] = this.place.minHeight + heights.levels[i] * this.place.heightStep
       }
-      this.textures.heightMap = new Texture({
-        context, width: heights.columns, height: heights.rows, flipY: false,
+      this.textures.heightMap = this.sent.picture({
         pixelFormat: PixelFormat.RED, pixelDatatype: PixelDatatype.FLOAT,
         source: { width: heights.columns, height: heights.rows, arrayBufferView: metres },
         sampler: Sampler.NEAREST,
@@ -261,7 +262,7 @@ export class PlaceScene {
       if (this.place.live) return false
     }
     for (const name of Object.keys(sheets)) {
-      this.textures[`${name}Map`] = makeTexture(context, sheets[name])
+      this.textures[`${name}Map`] = makeTexture(context, sheets[name], { batch: this.sent })
       delete sheets[name]
       if (this.place.live) return false
     }
@@ -269,6 +270,10 @@ export class PlaceScene {
   }
 
   build(context) {
+    if (this.built) {
+      this.ready = this.sent.done
+      return
+    }
     if (!this.uploadSheets(context)) return
     this.shared.upload(context)
 
@@ -318,11 +323,11 @@ export class PlaceScene {
     this.treeLayer.build(context, this.uniforms)
     this.plantState = RenderState.fromCache({ depthTest: { enabled: true }, depthMask: true, cull: { enabled: false } })
 
-    if (!this.place.far) this.groundPlants = new GroundPlants({ context, place: this.place, uniforms: this.uniforms, frame: this.frame, streets: this.streets })
+    if (!this.place.far) this.groundPlants = new GroundPlants({ context, place: this.place, uniforms: this.uniforms, frame: this.frame, streets: this.streets, uploads: this.uploads })
     this.blockDraw = this.buildBlocks(context, attribute, program)
     this.falls = this.buildFalls(context, keep, attribute, program)
     this.sky = this.buildSky(context, keep, attribute, program)
-    this.ready = true
+    this.built = true
   }
 
   /** The city beyond the detailed streets, as one mesh of plain sunlit blocks. */
@@ -330,11 +335,11 @@ export class PlaceScene {
     if (!this.blocks) return undefined
     const { vertices, indices } = this.blocks
     this.blocks = undefined
-    const buffer = Buffer.createVertexBuffer({ context, typedArray: vertices, usage: BufferUsage.STATIC_DRAW })
+    const buffer = this.sent.vertices(vertices)
     return this.command('blocks', {
       vertexArray: new VertexArray({ context,
         attributes: [attribute(0, buffer, 3, 0, 32), attribute(1, buffer, 2, 12, 32), attribute(2, buffer, 3, 20, 32)],
-        indexBuffer: Buffer.createIndexBuffer({ context, typedArray: indices, usage: BufferUsage.STATIC_DRAW, indexDatatype: IndexDatatype.UNSIGNED_INT }),
+        indexBuffer: this.sent.indices(indices, IndexDatatype.UNSIGNED_INT),
       }),
       count: indices.length,
       shaderProgram: program(blockShaders, { corner: 0, wall: 1, block: 2 }),
@@ -506,7 +511,7 @@ export class PlaceScene {
     for (const texture of Object.values(this.textures ?? {})) texture.destroy()
     for (const sheet of Object.values(this.sheets)) sheet.close?.()
     this.sheets = {}
-    if (!this.ready) return
+    if (!this.built) return
     this.groundPlants?.destroy()
     this.treeLayer.destroy()
     const buffers = new Set()
@@ -518,12 +523,13 @@ export class PlaceScene {
     }
     for (const buffer of buffers) if (!buffer.isDestroyed()) buffer.destroy()
     for (const program of [this.ground.program, this.ground.whole, this.falls?.shaderProgram, this.blockDraw?.shaderProgram, this.sky.shaderProgram]) program?.destroy()
-    this.ready = false
+    this.built = this.ready = false
   }
 }
 
 export class RealPlaces {
-  constructor(scene, photos, daylight) {
+  constructor(scene, photos, daylight, uploads) {
+    this.uploads = uploads
     this.scene = scene
     this.daylight = daylight
     this.photos = photos
@@ -599,7 +605,7 @@ export class RealPlaces {
     if (Math.abs(place.width / height.width - HEIGHT_CELL) > .01) throw new Error('Unexpected elevation grid.')
     height.close()
     record.view = this.scene.primitives.add(new PlaceScene({ place, heights, trees: upgradeTrees(new Uint16Array(trees), bakedKind(record.id)),
-      shared: this.shared, models: this.models, photos: this.photos, streets: () => this.streets, daylight: this.daylight, sheets: { relief, light, cover, colour } }, this.quality, this.credit))
+      shared: this.shared, models: this.models, photos: this.photos, streets: () => this.streets, daylight: this.daylight, uploads: this.uploads, sheets: { relief, light, cover, colour } }, this.quality, this.credit))
     this.clipGlobe()
     this.scene.requestRender()
   }
@@ -731,8 +737,8 @@ export class RealPlaces {
     next.seconds = seconds
     const size = Math.sqrt(levels.length)
     next.view = this.scene.primitives.add(new PlaceScene({
-      place, ...parts, shared: this.shared, models: this.models, photos: this.photos, streets: () => this.streets, daylight: this.daylight, heights: new PlaceHeights(place, levels, size, size),
-      sheets: Object.fromEntries(Object.entries(sheets).map(([name, sheet]) => [name, sheet.image ?? { width: sheet.size, height: sheet.size, arrayBufferView: sheet.data }])),
+      place, ...parts, shared: this.shared, models: this.models, photos: this.photos, streets: () => this.streets, daylight: this.daylight, uploads: this.uploads, heights: new PlaceHeights(place, levels, size, size),
+      sheets: Object.fromEntries(Object.entries(sheets).map(([name, sheet]) => [name, { width: sheet.size, height: sheet.size, arrayBufferView: sheet.data }])),
     }, this.quality, this.credit))
     next.view.show = false
     if (kind === 'near' && this.scan) next.view.treeLayer.measure(this.scan)

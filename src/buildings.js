@@ -126,11 +126,11 @@ function intersectWall(building, ax, ay, bx, by, z0, z1, best) {
 }
 
 export class CityBuildings {
-  constructor(scene, loadGroundSampler, photos, daylight, turns) {
+  constructor(scene, loadGroundSampler, photos, daylight, turns, uploads) {
     this.turns = turns
     this.scene = scene
     this.loadGroundSampler = loadGroundSampler
-    this.layer = scene.primitives.add(new StreetLayer(SUN, photos, daylight))
+    this.layer = scene.primitives.add(new StreetLayer(SUN, photos, daylight, uploads))
     this.credit = new Credit(BUILDING_CREDIT, true)
     this.coverageKey = ''
     this.config = QUALITY.balanced
@@ -582,7 +582,7 @@ export class CityBuildings {
     const wanted = [...this.wanted].map(key => key.split('/').map(Number))
     const drawn = (x, y) => {
       const tile = this.tiles.get(`${x}/${y}`)
-      return this.wanted.has(`${x}/${y}`) && tile?.ready && !(tile.mesh && !tile.former)
+      return this.wanted.has(`${x}/${y}`) && tile?.ready && (tile.former || !tile.mesh && tile.draw?.sent.done !== false)
     }
     const block = largestBlock(wanted, drawn)
     if (!block) return undefined

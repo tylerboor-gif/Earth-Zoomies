@@ -1118,9 +1118,13 @@ function createSplatClones(pilot, sound) {
     renderer.render(fpScene, fpCamera);
   }
 
-  function dispose() {
+  function clear() {
     for (const c of clones) disposeClone(c);
     clones.length = 0;
+  }
+
+  function dispose() {
+    clear();
     root.removeFromParent();
     shadowGeo.dispose();
     shadowMat.dispose();
@@ -1141,6 +1145,7 @@ function createSplatClones(pilot, sound) {
     mountInChaseScene,
     unmountFromScene,
     renderFirstPerson,
+    clear,
     dispose,
   };
 }
@@ -1399,9 +1404,49 @@ export class AvatarEffects {
   /** Prepare the pilot's shaders, and his water's, ahead of the first drop, and every sound he makes. */
   warmUp() {
     this.scene.add(this.flyerWater.root);
-    const ready = this.renderer.compileAsync(this.scene, this.camera).catch(() => {});
+    const ready = this.renderer.compileAsync(this.scene, this.camera).catch(() => {}).then(() => this.drawAllOnce());
     this.flyerWater.unmountFromScene(this.scene);
     return Promise.all([ready, this.sound.prepare()]);
+  }
+
+  /**
+   * A shader is only really ready once something was drawn with it. So draw everything he will ever wear, kick up or
+   * trail in a single pixel, behind the title screen.
+   */
+  drawAllOnce() {
+    const { renderer, scene } = this;
+    this.scene.add(this.flyerWater.root);
+    this.splatClones.burst(1);
+    this.splatClones.mountInChaseScene(scene, FOOT_LEVEL, 0);
+    const before = [];
+    for (const root of [scene, this.air.scene]) root.traverse(object => {
+      before.push([object, object.visible, object.frustumCulled, object.count]);
+      object.visible = true;
+      object.frustumCulled = false;
+      if (object.isInstancedMesh && !object.count) object.count = 1;
+    });
+    const casts = this.sunLight.castShadow;
+    this.sunLight.castShadow = !this.isSoftwareGl;
+    renderer.setScissorTest(true);
+    renderer.setScissor(0, 0, 1, 1);
+    try {
+      renderer.render(scene, this.camera);
+      renderer.render(this.air.scene, this.effectCamera);
+      this.splatClones.renderFirstPerson(renderer, 1, { position: [0, 0, 4], direction: [0, 0, -1], up: [0, 1, 0] });
+    } finally {
+      renderer.setScissorTest(false);
+      this.sunLight.castShadow = casts;
+      for (const [object, visible, culled, count] of before) {
+        object.visible = visible;
+        object.frustumCulled = culled;
+        if (object.isInstancedMesh) object.count = count;
+      }
+      this.flyerWater.unmountFromScene(scene);
+      this.splatClones.root.removeFromParent();
+      this.splatClones.clear();
+      renderer.clear();
+      this.stale = true;
+    }
   }
 
   unlockAudio() {

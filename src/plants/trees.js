@@ -209,7 +209,7 @@ export class TreeLayer {
       },
       ...Object.fromEntries(Object.entries(models.textures).map(([name, value]) => [`u_${name}`, () => value])) }
     // Open sea and desert can have no trees at all, but a buffer cannot be empty.
-    const upload = typedArray => Buffer.createVertexBuffer({ context, typedArray: typedArray.length ? typedArray : new Uint16Array(4), usage: BufferUsage.STATIC_DRAW })
+    const upload = typedArray => scene.sent.vertices(typedArray.length ? typedArray : new Uint16Array(4))
     this.nearBuffer = upload(this.trees)
     this.farBuffer = upload(this.farTrees)
     if (this.waiting) this.measure(this.waiting)
@@ -265,7 +265,7 @@ export class TreeLayer {
       // Far away, fewer but slightly wider trees cover the ground just as well.
       cell.share = cell.away <= quality.thin ? 1 : Math.max(.22, quality.thin / cell.away)
       command.instanceCount = Math.max(1, Math.round(cell.count * cell.share))
-      command.castShadows = cell.away < quality.shadows
+      command.castShadows = cell.away < quality.shadows || Boolean(scene.daylight.rehearsing)
       commandList.push(command)
     }
     for (const { command } of near) commandList.push(command)

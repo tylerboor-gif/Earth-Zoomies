@@ -1,6 +1,7 @@
 // How rich the picture is, from the speed the frames really arrive at. The lower steps give up
 // shadow detail and then resolution. The upper ones spend spare power on contact shade, clouds
-// and reflections, beams of light, smooth edges, and last on a high density screen's own pixels.
+// and reflections, beams of light, and last on a high density screen's own pixels.
+// samples stays 1 on all steps: another number makes the graphics card prepare every shader afresh, in mid-flight.
 // rich: how much of picture.js runs. sharp: scanned surfaces stay crisp at a slant. grass: share of the blades. shadow: the side of each shadow map. soft: samples for each soft shadow.
 const STEPS = [
   { scale: .64, samples: 1, rich: 0, shadow: 1024, soft: 4, sharp: false, grass: .4 },
@@ -10,13 +11,12 @@ const STEPS = [
   { scale: .98, samples: 1, rich: 1, shadow: 2048, soft: 8, sharp: true, grass: 1 },
   { scale: .98, samples: 1, rich: 2, shadow: 2048, soft: 8, sharp: true, grass: 1 },
   { scale: .98, samples: 1, rich: 3, shadow: 2048, soft: 8, sharp: true, grass: 1 },
-  { scale: .98, samples: 4, rich: 3, shadow: 2048, soft: 8, sharp: true, grass: 1 },
-  { scale: 1.25, samples: 4, rich: 3, shadow: 2048, soft: 10, sharp: true, grass: 1 },
-  { scale: 1.5, samples: 4, rich: 3, shadow: 2048, soft: 10, sharp: true, grass: 1 },
+  { scale: 1.25, samples: 1, rich: 3, shadow: 2048, soft: 10, sharp: true, grass: 1 },
+  { scale: 1.5, samples: 1, rich: 3, shadow: 2048, soft: 10, sharp: true, grass: 1 },
 ]
 const START = 3
 const WINDOW = 2.3, QUICK_WINDOW = .6
-export const FINEST = { ...STEPS.at(-1), soft: 12 }
+export const FINEST = { ...STEPS.at(-1), samples: 4, soft: 12 }
 export const PLAINEST = STEPS[2]
 
 export class PictureLadder {
