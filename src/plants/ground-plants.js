@@ -137,6 +137,11 @@ export class GroundPlants {
     return { ...RINGS[name], command }
   }
 
+  /** True once all of it is on the graphics card. */
+  get ready() {
+    return Boolean(this.rings && this.sent.done)
+  }
+
   /** East and north of the middle of this place. */
   local(lat, lon) {
     const { west, east, south, north, width, height } = this.place

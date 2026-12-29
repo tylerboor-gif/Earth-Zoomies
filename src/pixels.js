@@ -18,11 +18,14 @@ function start() {
   }
 }
 
-/** { width, height, arrayBufferView }: four bytes a pixel, its first row first. A source that Cesium's Texture takes too. */
-export function pixelsOf(blob) {
+/**
+ * { width, height, arrayBufferView }: four bytes a pixel, its first row first. A source that Cesium's Texture takes too.
+ * With `small`, also `copy`: the same picture as a file this many pixels wide.
+ */
+export function pixelsOf(blob, { small } = {}) {
   if (!worker) start()
   return new Promise((resolve, reject) => {
     waiting.set(++last, { resolve, reject })
-    worker.postMessage({ id: last, blob })
+    worker.postMessage({ id: last, blob, small })
   })
 }

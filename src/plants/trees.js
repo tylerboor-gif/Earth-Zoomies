@@ -253,6 +253,8 @@ export class TreeLayer {
     // Nearest first, so that crowns in front spare the graphics card the ones behind.
     found.sort((a, b) => a.away - b.away)
     this.gather(quality)
+    const { rehearsing } = scene.daylight
+    if (rehearsing) this.rehearse(camera)
     for (const list of this.lists) list.upload(context, visible, scene.camera)
     const near = this.lists.filter(list => list.count)
     for (const { cover } of near) {
@@ -265,10 +267,30 @@ export class TreeLayer {
       // Far away, fewer but slightly wider trees cover the ground just as well.
       cell.share = cell.away <= quality.thin ? 1 : Math.max(.22, quality.thin / cell.away)
       command.instanceCount = Math.max(1, Math.round(cell.count * cell.share))
-      command.castShadows = cell.away < quality.shadows || Boolean(scene.daylight.rehearsing)
+      command.castShadows = cell.away < quality.shadows
       commandList.push(command)
     }
     for (const { command } of near) commandList.push(command)
+    if (rehearsing) commandList.push(this.trial(camera))
+  }
+
+  /** Behind the title screen: one tree of each kind right here, so that their shaders are drawn also in a city without any. */
+  rehearse({ positionWC }) {
+    const { x, y, z } = this.scene.camera
+    for (const { found } of this.lists) {
+      found.push({ cell: {}, packed: new Uint16Array(4), stand: z, sphere: new BoundingSphere(positionWC, 1000), east: x, north: y, middle: z, nearest: 0, furthest: Infinity })
+    }
+    // The next look around forgets them again.
+    this.gathered.x = NaN
+  }
+
+  /** And one far tree that throws a shadow. */
+  trial({ positionWC }) {
+    this.trialCell ??= { start: 0, share: 1 }
+    const command = this.trialCell.trial ??= Object.assign(DrawCommand.shallowClone(this.commandOf(this.trialCell, this.nearBuffer)),
+      { castShadows: true, instanceCount: 1, boundingVolume: new BoundingSphere(new Cartesian3(), 1000) })
+    Cartesian3.clone(positionWC, command.boundingVolume.center)
+    return command
   }
 
   /** Find the trees near enough for a model. The shader draws the same line, tree by tree. */
@@ -463,6 +485,7 @@ export class TreeLayer {
     this.dropAdded()
     this.beds = this.dropCells(this.beds)
     for (const block of this.blocks) for (const { array } of [block, ...block.cells]) array?._vao?.destroy?.()
+    this.trialCell?.array?._vao?.destroy?.()
     this.nearBuffer?.destroy()
     this.farBuffer?.destroy()
     this.blocks = []

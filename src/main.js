@@ -62,7 +62,7 @@ const defaults = {
 }
 const storageKey = 'earth-zoomies-settings-v1'
 // The most a player who pressed Play early waits for the first drop to be prepared, in ms.
-const LONGEST_WAIT = 14000
+const LONGEST_WAIT = 20000
 const state = {
   screen: 'welcome',
   camera: 'chase',
@@ -923,10 +923,14 @@ function animate(now) {
   lastTick = now
   requestAnimationFrame(animate)
   if (state.screen === 'welcome') {
+    // What is prepared here is nobody's wait.
+    performanceLog.frame(0)
     if (!preferredMotion.matches) orbitTime += dt
     world.rehearse(openingCity)
-    if (world.rehearsal.done && !pilotWarmed) {
+    // The flyer can get ready while the first city is still on its way.
+    if (!pilotWarmed && (world.rehearsal?.done || world.rehearsal?.placed && effects?.pilot.ready)) {
       pilotWarmed = true
+      clouds.warmUp(world.scene.camera, settings.quality)
       void effects?.warmUp().catch(() => {}).then(() => { pilotReady = true })
     }
     updatePreparation()

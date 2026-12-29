@@ -206,9 +206,9 @@ export class AddressAerial {
     const response = await fetch(bands('1,2,3'), { signal, credentials: 'omit', referrerPolicy: 'no-referrer' })
     if (!response.ok) throw new Error('Aerial photo unavailable')
     const blob = await response.blob()
-    const image = await pixelsOf(blob)
-    // Until the living ground is ready the globe itself wears the picture.
-    const objectUrl = URL.createObjectURL(blob)
+    // Until the living ground is ready the globe itself wears the picture. It goes to the graphics card in one piece, so it is a small one.
+    const { copy, ...image } = await pixelsOf(blob, { small: 896 })
+    const objectUrl = URL.createObjectURL(copy)
     const provider = await SingleTileImageryProvider.fromUrl(objectUrl, { rectangle: Rectangle.fromDegrees(...bounds), credit: CREDIT })
     const layer = new ImageryLayer(provider, { show: false })
     this.layers.add(layer)

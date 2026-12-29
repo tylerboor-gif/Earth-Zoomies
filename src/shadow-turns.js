@@ -51,6 +51,15 @@ function widen(frustum, spare) {
   frustum.far += (frustum.far - frustum.near) * spare
 }
 
+/**
+ * Rounds to what the graphics card keeps. Cesium compares a list of numbers with what it sent last, and sends it
+ * again for every single thing in view when they differ in digits that only JavaScript has.
+ */
+export function asSent(values) {
+  for (let i = 0; i < 16 && values[i] !== undefined; i++) values[i] = Math.fround(values[i])
+  return values
+}
+
 /** Makes a cascaded shadow map draw its rings in turns. Works on Cesium's own object, so it belongs to one version of Cesium. */
 export function takeTurns(shadowMap) {
   const passes = shadowMap._passes
@@ -92,8 +101,9 @@ export function takeTurns(shadowMap) {
       }
       const matrix = this._cascadeMatrices[i]
       Matrix4.multiply(ring.world, view.inverseViewMatrix, matrix)
-      Matrix4.multiply(pass.textureOffsets, matrix, matrix)
+      asSent(Matrix4.multiply(pass.textureOffsets, matrix, matrix))
     })
+    for (const split of this._cascadeSplits) for (const axis of ['x', 'y', 'z', 'w']) split[axis] = Math.fround(split[axis])
     // Whatever throws a shadow into the spare rim has to be let in as well.
     const whole = this._shadowMapCamera
     widen(whole.frustum, .08)

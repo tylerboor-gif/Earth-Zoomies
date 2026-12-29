@@ -79,4 +79,5 @@ test('a slow frame may send more, but never everything', () => {
   assert.equal(budgetFor(1 / 60), 4 * 2 ** 20)
   assert.equal(budgetFor(.05), 12 * 2 ** 20)
   assert.equal(budgetFor(3), 14 * 2 ** 20)
+  assert.ok(Number.isInteger(budgetFor(.0213)), 'half a byte cannot be sent')
 })
