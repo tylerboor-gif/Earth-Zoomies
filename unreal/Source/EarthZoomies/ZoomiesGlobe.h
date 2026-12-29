@@ -1,0 +1,53 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+
+#include "ZoomiesGlobe.generated.h"
+
+class ACesium3DTileset;
+class ACesiumGeoreference;
+class ACesiumSunSky;
+class UZoomiesEarth;
+struct FCesium3DTilesetLoadFailureDetails;
+
+/**
+ * The Earth itself: ground, sun and sky. The only code that talks to Cesium.
+ * With the player's Google key the ground is Google's 3D world. Without it, it is
+ * aerial photos on a smooth globe, with no hills or buildings.
+ */
+UCLASS()
+class AZoomiesGlobe : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+
+	/** Moves the world to a place on Earth and lights it for a late afternoon there. */
+	void GoTo(double Lon, double Lat);
+
+	/** Loads the ground again, with or without Google, after the key has changed. */
+	void ReloadGround();
+
+	bool HasGoogle() const { return bGoogle; }
+	/** 0 to 100. */
+	float GetLoaded() const;
+	/** What went wrong with Google's ground, for the player. Empty if nothing did. */
+	const FText& GetTrouble() const { return Trouble; }
+
+private:
+	void FollowOrigin(const FTransform& OldToNew);
+	void AddPhotos();
+	void OnGroundFailed(const FCesium3DTilesetLoadFailureDetails& Details);
+
+	UPROPERTY() TObjectPtr<UZoomiesEarth> Earth;
+	UPROPERTY() TObjectPtr<ACesiumGeoreference> Georeference;
+	UPROPERTY() TObjectPtr<ACesiumSunSky> Sky;
+	UPROPERTY() TObjectPtr<ACesium3DTileset> Ground;
+
+	FDelegateHandle FailureHandle;
+	FText Trouble;
+	bool bGoogle = false;
+};

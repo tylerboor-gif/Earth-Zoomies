@@ -2,7 +2,7 @@
 
 The rebuild of the game in Unreal Engine **5.8**. The browser game in the folders above stays as it is.
 
-Status: written but not yet compiled against Unreal. Only the Earth maths has been tested.
+Status: the game is written but not yet compiled against Unreal. Only the Earth maths and the flight model have been tested.
 
 ## Layout
 
@@ -10,6 +10,7 @@ Status: written but not yet compiled against Unreal. Only the Earth maths has be
 | --- | --- |
 | `Source/EarthZoomies` | The game itself: puts the Earth in the world, the opening drop, the menus. It joins the plugins together and is the only code that knows Cesium. |
 | `Plugins/ZoomiesCore` | What every other plugin may use: where things are on Earth, the moving origin, the controls, the setup scripts. Uses neither Cesium nor any other plugin. |
+| `Plugins/ZoomiesFlight` | How the flyer moves, lands and hits things, and the camera behind him. |
 | `Plugins/Zoomies…` | One per part of the game, each worked on separately. |
 | `Plugins/CesiumForUnreal` | Not in Git. Unzip `CesiumForUnreal-58-v2.32.0.zip` from [Cesium's releases](https://github.com/CesiumGS/cesium-unreal/releases) here, or install it to the engine from Fab. |
 
@@ -30,3 +31,7 @@ Status: written but not yet compiled against Unreal. Only the Earth maths has be
 cd Plugins/ZoomiesCore/Tests
 g++ -std=c++20 -I ../Source/ZoomiesCore/Public geo_test.cpp -o /tmp/geo_test && /tmp/geo_test ../Content/Data/egm96-degree.bin
 ```
+
+## What happens on Play
+
+The map is empty. `AZoomiesGameMode` makes the player (`AZoomiesPlayer`: menus, drops), the flyer (`AZoomiesFlyer`: controls, joins ZoomiesFlight to the Earth) and the globe (`AZoomiesGlobe`: ground, sun, sky). With the player's Google key the ground is Google's 3D world; without it, aerial photos on a smooth globe. The key is kept in `~/Library/Application Support/Earth Zoomies/google-maps-key`, the file the browser game's Mac app uses.
