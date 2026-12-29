@@ -19,7 +19,7 @@ struct Limb {
 /** The head: an ellipsoid with its own axes. */
 struct Skull {
   Point center;
-  Point axis[3]{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+  Point axis[3]{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};  // the last one toward the crown
   double radius[3]{0.1, 0.1, 0.1};
 };
 
@@ -118,7 +118,9 @@ class Hair {
         const double drag = 2.6 * (0.25 + 0.75 * std::min(1.0, v * 1.8));
         const double beat = clock_ * (5 + speed * 0.9) - v * 6.5, swirl = flutter * v * (2.5 + speed * 0.55);
         const Point eddy{std::sin(beat + own) + 0.5 * std::sin(beat * 1.9 + own * 3.1), 0.8 * std::sin(beat * 1.13 + own * 1.7), 0.8 * std::sin(beat * 0.87 + own * 2.3)};
-        const Point pull = (wind - pace) * drag - up * 9.8 + eddy * swirl;
+        // It was combed while it hung, so its own set carries its weight while he holds his head up; the ends hang free.
+        const Point set = skull.axis[2] * (9.8 * (1 - 0.7 * v));
+        const Point pull = (wind - pace) * drag - up * 9.8 + set + eddy * swirl;
         const Point was = now[j];
         Point move = (now[j] - before[j]) * 0.975 + pull * (Step * Step);
         const double far = size(move);

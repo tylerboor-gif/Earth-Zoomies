@@ -4,13 +4,14 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createHair } from '../../../src/flyer/hair.js';
 import { dressFlyer } from '../../../src/flyer/look.js';
+import { createPants } from '../../../src/flyer/pants.js';
 
 const url = new URL('../../../assets/flyer.glb', import.meta.url).href;
 const renderer = new THREE.WebGLRenderer({ antialias: false });
 renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
 const { scene } = await new GLTFLoader().loadAsync(url);
 const wear = { value: 0 };
-const dress = dressFlyer(scene, wear, renderer, createHair(scene).uniforms);
+const dress = dressFlyer(scene, wear, renderer, createHair(scene).uniforms, createPants(scene).uniforms);
 await dress.ready;
 scene.updateMatrixWorld(true);
 

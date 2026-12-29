@@ -1,6 +1,7 @@
 """python3 tools/flyer/unreal/export.py <clips.json or -> <out folder>
 Turns assets/flyer.glb into FBX files for Unreal: centimetres, one shared skeleton,
-body, clothes and hair apart, and one file per animation. Needs `pip install bpy`.
+body, clothes and hair apart, and one file per animation. The harem pants have a skeleton of their own,
+a bone for each crossing of a coarse net of cloth, and come with their pictures and FlyerPantsCage.h. Needs `pip install bpy`.
 
 The skeleton uses the names of Unreal's mannequin. Extra bones: eye_l and eye_r at the
 front of each pupil with X pointing out of the eye, and hair_NN_M chains for physics."""
@@ -16,6 +17,9 @@ from mathutils import Matrix, Quaternion, Vector
 from PIL import Image
 from scipy.cluster.vq import kmeans2
 
+sys.path.insert(0, str(Path(__file__).parents[1]))
+import pants
+
 here = Path(__file__).parent
 repo = here.parents[2]
 clips = {} if sys.argv[1] == '-' else json.loads(Path(sys.argv[1]).read_text())
@@ -23,6 +27,7 @@ out = Path(sys.argv[2])
 for folder in ('Meshes', 'Animations', 'Textures'):
     (out / folder).mkdir(parents=True, exist_ok=True)
 CHAINS, LINKS = 16, 4  # hair bones
+KEPT, EVERY = [0, 2, 4, 6, 7, 9, 11, 13, 15, 16, 18], 2  # rows and columns of the pants' cage that get a bone
 WEAVE = .271  # metres of cloth in one tile of the denim scan
 
 # --- Read the game's model ---------------------------------------------------
@@ -150,7 +155,7 @@ bpy.ops.object.mode_set(mode='OBJECT')
 # --- Meshes ------------------------------------------------------------------------
 
 jobs = {j['as']: j for j in json.loads((here / 'jobs.json').read_text())}
-MATERIAL = dict(tee='Tee', jeans='Jeans', jacket='Jacket', collar='Collar', metal='Metal', skin='Skin', hands='Skin', eyes='Eyes',
+MATERIAL = dict(tee='Tee', jacket='Jacket', collar='Collar', metal='Metal', skin='Skin', hands='Skin', eyes='Eyes',
                 brows='Brows', lashes='Lashes', boots='Shoes', hair='Hair')
 
 
@@ -224,7 +229,7 @@ def build(part):
     return thing
 
 
-def export(path, things, animated=False):
+def export(path, things, animated=False, rig=rig):
     bpy.ops.object.select_all(action='DESELECT')
     rig.select_set(True)
     for thing in things:
@@ -239,7 +244,7 @@ def export(path, things, animated=False):
     print(path.name, f'{path.stat().st_size / 1e6:.1f} MB')
 
 
-for name, parts in dict(Body=('skin', 'hands', 'eyes', 'brows', 'lashes'), Clothes=('jacket', 'collar', 'metal', 'tee', 'jeans', 'boots'), Hair=('hair',)).items():
+for name, parts in dict(Body=('skin', 'hands', 'eyes', 'brows', 'lashes'), Clothes=('jacket', 'collar', 'metal', 'tee', 'boots'), Hair=('hair',)).items():
     export(out / 'Meshes' / f'SK_Flyer_{name}.fbx', [build(p) for p in parts])
 
 # --- The hair's own picture, and the denim weave ------------------------------------------
@@ -262,6 +267,154 @@ across, down_ = np.meshgrid(*(np.arange(512) / 512 + 1 / 1024,) * 2)
 for u, v in ((.704, .298), (.293, .700)):
     eye_picture = np.maximum(eye_picture, np.clip((.118 - np.hypot(across - u, down_ - v)) / .012, 0, 1))
 Image.fromarray((eye_picture * 255).astype(np.uint8)).save(out / 'Textures' / 'T_Flyer_Eyes_Glow.png')
+
+# --- Harem pants ---------------------------------------------------------------------------
+
+cage = next(n['extras']['pants'] for n in nodes if n.get('extras', {}).get('pants'))
+points = np.array(cage['points']).reshape(2, pants.ROWS, pants.COLUMNS + 1, 3) * SCALE / 100
+
+# The game's code gets the whole cage, and how the body carries it.
+stand = {}
+
+
+def walk(i, at):
+    n = nodes[i]
+    at = at @ np.array(Matrix.LocRotScale(Vector(n.get('translation', (0, 0, 0))), Quaternion(np.roll(n.get('rotation', (0, 0, 0, 1)), 1)),
+                                          Vector(n.get('scale', (1, 1, 1)))))
+    stand[n['name']] = at
+    for child in n.get('children', []):
+        walk(child, at)
+
+
+for i in gltf['scenes'][0]['nodes']:
+    walk(i, np.eye(4))
+lead = ['pelvis'] + [f'{n}_{s}' for s in 'lr' for n in ('thigh', 'calf', 'foot')]
+joint, share = np.array(cage['joints']).reshape(-1, 3), np.array(cage['weights']).reshape(-1, 3)
+share = np.round(share * 1000).astype(int)
+share[:, 0] += 1000 - share.sum(1)
+carriers = lead + sorted({cage['bones'][b] for b in joint[share > 0]} - set(lead))
+for n in carriers:
+    assert np.abs(stand[n][:3, :3] / np.linalg.norm(stand[n][:3, 0]) - np.eye(3)).max() < 1e-4, f'{n} is turned while he stands'
+rows = []
+for p, j, w in zip(np.round(points.reshape(-1, 3) * 1e4).astype(int), joint, share):
+    bone = [carriers.index(cage['bones'][b]) if a else 0 for b, a in zip(j, w)]
+    rows.append(f"{{{', '.join(map(str, p))}, {{{', '.join(map(str, bone))}}}, {{{', '.join(map(str, w))}}}}}")
+number = lambda a: '{' + ', '.join(f'{x:.5g}' if abs(x) > 1e-6 else '0' for x in a) + '}'
+lines_ = '\n'.join('    ' + ', '.join(rows[i:i + 4]) + ',' for i in range(0, len(rows), 4))
+(repo / 'unreal/Plugins/ZoomiesFlyer/Source/ZoomiesFlyer/Core/FlyerPantsCage.h').write_text(f'''#pragma once
+// The cage of his harem pants as he stands straight. Written by tools/flyer/unreal/export.py; do not edit.
+#include <cstdint>
+
+namespace flyermodel {{
+
+constexpr int CageColumns = {pants.COLUMNS}, CageRows = {pants.ROWS}, CageCrotch = {pants.CROTCH}, CageWaist = {pants.WAIST}, CageCuff = {pants.CUFF}, CageBones = {len(carriers)};
+constexpr double CageScale = {SCALE / 100:.5g};  // his size here against the browser game's model
+constexpr const char* CageBoneNames[CageBones] = {{{', '.join(f'"{n}"' for n in carriers)}}};
+/** Where each bone is while he stands straight, in metres: his left, up, ahead. */
+constexpr double CageStand[CageBones][3] = {{{', '.join(number(stand[n][:3, 3] * SCALE / 100) for n in carriers)}}};
+/** How the bone is turned in the files' rest pose, seen from there. Row by row. */
+constexpr double CageTurn[CageBones][9] = {{
+    {(',' + chr(10) + '    ').join(number((bind[n][:3, :3] / np.linalg.norm(bind[n][:3, 0])).ravel()) for n in carriers)}}};
+
+/** A tenth of a millimetre; the bones that carry the point; and their shares of a thousand. */
+struct CagePoint {{
+  std::int16_t x, y, z;
+  std::uint8_t bone[3];
+  std::int16_t share[3];
+}};
+/** Leg by leg, row by row from the waistband down. */
+constexpr CagePoint Cage[2 * CageRows * (CageColumns + 1)] = {{
+{lines_}
+}};
+
+/** The crossings that have a bone in SK_Flyer_Pants, named cloth_<leg>_<row>_<column>. */
+constexpr int CageBoneRows[] = {{{', '.join(map(str, KEPT))}}};
+constexpr int CageBoneEvery = {EVERY};  // columns
+
+}}  // namespace flyermodel
+''')
+
+# The fine cloth, each point carried by the four nearest crossings that have a bone.
+fine = pants.mesh(points)
+rig.name = 'Flyer'  # only one may have the name that Unreal drops
+net = bpy.data.objects.new('Armature', bpy.data.armatures.new('Pants'))
+scene.collection.objects.link(net)
+bpy.context.view_layer.objects.active = net
+bpy.ops.object.mode_set(mode='EDIT')
+ground = net.data.edit_bones.new('root')
+ground.head, ground.tail = (0, 0, 0), (0, 0, 12)
+
+
+def knot(leg, row, column):
+    """One name for all crossings that are the same point."""
+    if row == pants.CROTCH and column in (0, pants.COLUMNS):
+        return 0, row, 0
+    if row < pants.CROTCH and column in (0, pants.COLUMNS):
+        return 0, row, column
+    return leg, row, 0 if column == pants.COLUMNS else column
+
+
+for leg in range(2):
+    for row in KEPT:
+        for column in range(0, pants.COLUMNS + 1, EVERY):
+            if knot(leg, row, column) == (leg, row, column):
+                bone = net.data.edit_bones.new(f'cloth_{leg}_{row:02d}_{column:02d}')
+                bone.head = Vector(place(points[leg, row, column] * 100 / SCALE))
+                bone.tail = bone.head + Vector((0, 0, 2))
+                bone.parent = ground
+bpy.ops.object.mode_set(mode='OBJECT')
+print('bones in the pants', len(net.data.bones))
+mesh = bpy.data.meshes.new('Flyer_pants')
+mesh.from_pydata(place(fine['p'] * 100 / SCALE).tolist(), [], fine['triangles'].tolist())
+corners = fine['triangles'].ravel()
+mesh.uv_layers.new(name='UVMap').data.foreach_set('uv', (fine['uv'] * [1, -1] + [0, 1])[corners].ravel().astype(np.float32))
+mesh.materials.append(bpy.data.materials.new('M_Flyer_Pants'))
+mesh.polygons.foreach_set('use_smooth', np.ones(len(mesh.polygons), bool))
+mesh.normals_split_custom_set_from_vertices((fine['n'] @ TURN.T).tolist())
+cloth = bpy.data.objects.new('Flyer_pants', mesh)
+scene.collection.objects.link(cloth)
+cloth.parent = net
+cloth.modifiers.new('Armature', 'ARMATURE').object = net
+column, row, leg, _ = fine['cage'].T
+high = np.clip(np.searchsorted(KEPT, row, side='right') - 1, 0, len(KEPT) - 2)
+part = (row - np.array(KEPT)[high]) / np.diff(KEPT)[high]
+near = np.minimum((column // EVERY).astype(int), pants.COLUMNS // EVERY - 1)
+beside = column / EVERY - near
+pull = {}
+for j, b in ((0, 1 - part), (1, part)):
+    for i, a in ((0, 1 - beside), (1, beside)):
+        for v in np.where(a * b > .002)[0]:
+            name = 'cloth_%d_%02d_%02d' % knot(int(leg[v]), KEPT[high[v] + j], int(near[v] + i) * EVERY)
+            pull.setdefault(name, {}).setdefault(round(float(a[v] * b[v]), 3), []).append(int(v))
+for name, groups in pull.items():
+    group = cloth.vertex_groups.new(name=name)
+    for w, who in groups.items():
+        group.add(who, w, 'ADD')
+export(out / 'Meshes' / 'SK_Flyer_Pants.fbx', [cloth], rig=net)
+bpy.data.objects.remove(cloth)
+bpy.data.objects.remove(net)
+rig.name = 'Armature'
+
+# Their pictures: the gathers as a normal map, and the dye, as in pantsMaterial of src/flyer/look.js.
+size = 2048
+u, v = np.meshgrid(*((np.arange(size) + .5) / size,) * 2)
+slope = np.asarray(pants.picture(points)) / 255.
+coarse_u, coarse_v = (a.ravel() for a in np.meshgrid(np.linspace(0, 1, 129), np.linspace(0, 1, 129)))
+laid = pants.surface(points, coarse_u * pants.COLUMNS, coarse_v * (pants.ROWS - 1))[0].reshape(129, 129, 3)
+reach = [np.linalg.norm(np.gradient(laid, 1 / 128, axis=k), axis=2) for k in (1, 0)]
+reach = [np.asarray(Image.fromarray(a.astype(np.float32)).resize((size, size), Image.BICUBIC)) for a in reach]
+tilt = [-(slope[..., k] * 2 - 1) * pants.SLOPE / np.maximum(reach[k], .05) for k in (0, 1)]
+normal = np.dstack([*tilt, np.ones_like(u)])
+normal /= np.linalg.norm(normal, axis=2, keepdims=True)
+blotch = .6 * pants.value_noise(u * 9, v * 9, 1, 9) + .4 * pants.value_noise(u * 37, v * 37, 2, 37)
+held = np.clip(.30 + .62 * slope[..., 2] + .18 * (blotch - .5), 0, 1)[..., None]
+outer = np.clip((v * 18 - 1.15) / .30, 0, 1)[..., None]
+dye = np.array([.080, .012, .082]) * (1 - held) + np.array([.270, .050, .235]) * held
+dye = .006 * (1 - outer) + dye * outer
+save = lambda name, a: Image.fromarray((np.clip(a, 0, 1) * 255).round().astype(np.uint8)).save(out / 'Textures' / f'T_Flyer_Pants_{name}.png')
+save('BC', np.where(dye < .0031308, dye * 12.92, 1.055 * np.maximum(dye, 1e-6) ** (1 / 2.4) - .055))
+save('N', normal * .5 + .5)
+save('ORM', np.dstack([(.35 + .65 * slope[..., 2]) * (.3 + .7 * outer[..., 0]), np.full_like(u, .58), np.zeros_like(u)]))
 
 # --- Animations ----------------------------------------------------------------------------
 

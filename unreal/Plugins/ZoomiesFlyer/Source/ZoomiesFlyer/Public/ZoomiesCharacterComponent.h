@@ -10,6 +10,7 @@ class USkeletalMeshComponent;
 class UZoomiesCharacterAnim;
 class UZoomiesFlightComponent;
 class UZoomiesHairComponent;
+class UZoomiesPantsComponent;
 
 /**
  * The flyer as you see him. Attach it to the flight pawn's Body; it stands him up, dresses him, and
@@ -36,6 +37,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<USkeletalMeshComponent> Figure;
 	UPROPERTY(Transient) TObjectPtr<USkeletalMeshComponent> Clothes;
 	UPROPERTY(Transient) TObjectPtr<UZoomiesHairComponent> Hair;
+	UPROPERTY(Transient) TObjectPtr<UZoomiesPantsComponent> Pants;
 	UPROPERTY(Transient) TObjectPtr<UZoomiesFlightComponent> Flight;
 
 	void ShowFace(double Seconds);
