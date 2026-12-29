@@ -222,6 +222,15 @@ static void openingDrop() {
   f.in.jump = true; f.go(3); EXPECT(f.him.mode() == Mode::Flight && f.him.position().z > 20, "flies out of the parachute");
 }
 
+static void skydiving() {
+  Run r; r.world.boxes.push_back({{-5, -5, 0}, {5, 5, 400}}); r.him.place({0, 0, 400 + kHalf + 0.02}, {1, 0, 0}); r.in.jump = true;
+  double hop = 0; r.go(0.9, [&] { hop = std::max(hop, r.him.pose().tip()); return false; });
+  r.in.forward = 1; r.go(6); const double lying = r.him.pose().tip(), clumsyBank = std::fabs(r.him.pose().bank);
+  double last = 0; r.go(20, [&] { if (r.him.mode() == Mode::Fall) last = r.him.pose().tip(); return r.him.mode() != Mode::Fall; });
+  std::printf("  off a roof: tips %.0f degrees in the hop, %.0f in the long fall, %.0f as he meets the ground\n", hop * 57.3, lying * 57.3, last * 57.3);
+  EXPECT(hop < 0.1 && std::fabs(lying - 1.5708) < 0.1 && last < 0.35 && clumsyBank < 0.1, "upright, belly down, upright");
+}
+
 static void walls() {
   for (double v : {20.0, 60.0, 200.0, 2000.0}) for (double fps : {15.0, 60.0}) {
     Run r; r.fps = fps; r.world.boxes.push_back({{6000, -500, 0}, {6000.2, 500, 5000}});
@@ -376,7 +385,7 @@ static void abuse() {
 int main() {
   const std::pair<const char*, void (*)()> tests[] = {
       {"Speeds", speeds}, {"Hover, brake, glide", hoverAndBrake}, {"Turning", turning}, {"Thin air", thinAir}, {"Diving", diving},
-      {"Opening fall and parachute", openingDrop}, {"Walls", walls}, {"Things that move and break", thingsThatMove}, {"On foot", onFoot},
+      {"Opening fall and parachute", openingDrop}, {"Skydiving", skydiving}, {"Walls", walls}, {"Things that move and break", thingsThatMove}, {"On foot", onFoot},
       {"Landings", landings}, {"Water", water}, {"Round the globe", roundTheGlobe}, {"Moving the origin", movingTheOrigin},
       {"Booms", booms}, {"Frame rate", sameAtAnyFrameRate}, {"Camera", camera}, {"Abuse", abuse}};
   for (const auto& [name, test] : tests) { std::printf("%s\n", name); test(); }
