@@ -2,7 +2,7 @@ import { strokes } from './record.js'
 import { cityWall, gableDress, homeWall, otherWall } from './openings.js'
 
 /** What a surface is made of. The Unreal side has one material for each, in this order, so only ever add at the end. */
-export const SLOTS = ['Siding', 'Battens', 'Shakes', 'Brick', 'Stone', 'Stucco', 'Concrete', 'Tile', 'Metal', 'Barn', 'Foundation', 'Trim', 'Glass', 'Door', 'RoofShingle', 'RoofTile', 'RoofMetal', 'RoofFlat', 'Facade', 'Paving', 'Soil', 'Ground']
+export const SLOTS = ['Siding', 'Battens', 'Shakes', 'Brick', 'Stone', 'Stucco', 'Concrete', 'Tile', 'Metal', 'Barn', 'Foundation', 'Trim', 'Glass', 'Door', 'RoofShingle', 'RoofTile', 'RoofMetal', 'RoofFlat', 'Facade', 'Paving', 'Soil', 'Ground', 'Bark', 'Leaves', 'TreeFar']
 const SLOT = Object.fromEntries(SLOTS.map((name, i) => [name, i]))
 // Above this height a city front has painted windows, so that no tower costs more than a street of houses.
 const REAL_WINDOWS = 34

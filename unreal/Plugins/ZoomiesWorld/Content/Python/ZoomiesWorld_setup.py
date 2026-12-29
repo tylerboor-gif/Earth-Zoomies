@@ -8,7 +8,7 @@ from pathlib import Path
 
 import unreal
 
-VERSION = 2
+VERSION = 3
 HOME = "/ZoomiesWorld/Materials"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -163,10 +163,10 @@ SLOTS = {
 }
 
 
-def texture(name, colour):
+def texture(name, colour, kind="jpg"):
     path = f"{HOME}/Scans/{name}"
     task = unreal.AssetImportTask()
-    task.set_editor_property("filename", str(ART / f"{name}.jpg"))
+    task.set_editor_property("filename", str(ART / f"{name}.{kind}"))
     task.set_editor_property("destination_path", f"{HOME}/Scans")
     task.set_editor_property("destination_name", name)
     task.set_editor_property("automated", True)
@@ -175,7 +175,7 @@ def texture(name, colour):
     unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
     found = unreal.load_asset(path)
     if not found:
-        raise RuntimeError(f"{name}.jpg could not be imported")
+        raise RuntimeError(f"{name}.{kind} could not be imported")
     found.set_editor_property("srgb", colour)
     found.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_DEFAULT if colour else unreal.TextureCompressionSettings.TC_BC7)
     unreal.EditorAssetLibrary.save_loaded_asset(found)
@@ -194,9 +194,9 @@ def join(one, out, other, into):
         raise RuntimeError(f"{one.get_name()}.{out} does not fit {other.get_name()}.{into}")
 
 
-def custom(material, code, inputs):
+def custom(material, code, inputs, *more):
     outputs = []
-    for name, kind in (("Normal", unreal.CustomMaterialOutputType.CMOT_FLOAT3), ("Roughness", unreal.CustomMaterialOutputType.CMOT_FLOAT1)):
+    for name, kind in (("Normal", unreal.CustomMaterialOutputType.CMOT_FLOAT3), ("Roughness", unreal.CustomMaterialOutputType.CMOT_FLOAT1), *more):
         one = unreal.CustomOutput()
         one.set_editor_property("output_name", name)
         one.set_editor_property("output_type", kind)
@@ -296,16 +296,84 @@ def ground(textures):
     finish(made, custom(made, GROUND, inputs), 0.0, 0.2)
 
 
+# Tone: how light and how warm the photograph shows this crown, and a number of its own.
+LEAF_TINT = """
+float3 Warm = lerp(float3(0.88f, 1.0f, 1.08f), float3(1.14f, 1.0f, 0.82f), Warmth);
+float3 Tone = lerp(0.70f, 1.30f, Lightness) * Warm * (0.80f + 0.40f * frac(Seed * 31.7f));
+Tone *= lerp(float3(0.84f, 0.97f, 1.12f), float3(1.08f, 1.02f, 0.86f), frac(Seed * 57.3f));
+"""
+# A card shows its twig several times, every other one mirrored. The corners say which twig of the sheet: see modelOf in place/trees.js.
+LEAVES = LEAF_TINT + """
+float Cell = floor(Tint.g * 255.0f / 16.0f + 0.5f);
+float Times = max(1.0f, floor(Tint.b * 255.0f / 60.0f + 0.5f));
+float2 Spot = UV * Times;
+float2 Part = min(floor(Spot), Times - 1.0f);
+float2 In = Spot - Part;
+if (fmod(Part.x + Part.y, 2.0f) > 0.5f) In.x = 1.0f - In.x;
+float2 At = (float2(fmod(Cell, 4.0f), floor(Cell / 4.0f)) + clamp(In, 0.004f, 0.996f)) * 0.25f;
+float4 Leaf = Texture2DSampleGrad(Sheet, SheetSampler, At, ddx(UV) * Times * 0.17f, ddy(UV) * Times * 0.17f);
+Normal = float3(0.0f, 0.0f, 1.0f);
+Roughness = 0.72f;
+Opacity = Leaf.a;
+float3 Colour = saturate(Leaf.rgb * Tone * 1.25f * lerp(0.45f, 1.0f, Tint.r));
+Through = Colour * float3(1.02f, 1.04f, 0.50f) * 0.55f;
+return Colour;
+"""
+FAR_TREE = LEAF_TINT + """
+float4 Leaf = Texture2DSample(Sheet, SheetSampler, UV);
+Normal = float3(0.0f, 0.0f, 1.0f);
+Roughness = 0.85f;
+Opacity = Leaf.a * 1.25f;
+float3 Colour = saturate(Leaf.rgb * Tone * 1.35f);
+Through = Colour * 0.35f;
+return Colour;
+"""
+BARK = """
+float Strip = floor(Tint.g * 255.0f / 32.0f + 0.5f);
+float Across = abs(frac(UV.x * 0.5f) - 0.5f) * 2.0f;
+float2 At = float2((Strip + 0.02f + 0.96f * Across) / 8.0f, -UV.y);
+Normal = float3(0.0f, 0.0f, 1.0f);
+Roughness = 0.92f;
+return Texture2DSampleGrad(Sheet, SheetSampler, At, ddx(UV) / float2(8.0f, 1.0f), ddy(UV) / float2(8.0f, 1.0f)).rgb * lerp(0.45f, 1.0f, Tint.r);
+"""
+
+
+def tree(name, code, sheet, leaves):
+    made = material(name)
+    made.set_editor_property("used_with_instanced_static_meshes", True)
+    uv = node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 0)
+    tint = node(made, unreal.MaterialExpressionVertexColor, -1100, -200)
+    inputs = {"UV": (uv, ""), "Tint": (tint, ""), "Sheet": (node(made, unreal.MaterialExpressionTextureObject, -800, 0, texture=sheet), "")}
+    if not leaves:
+        finish(made, custom(made, code, inputs), 0.0, 0.2)
+        return
+    made.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
+    made.set_editor_property("two_sided", True)
+    made.set_editor_property("opacity_mask_clip_value", 0.42)
+    made.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE)
+    for index, (kind, usual) in enumerate((("Lightness", 0.5), ("Warmth", 0.5), ("Seed", 0.3))):
+        inputs[kind] = (node(made, unreal.MaterialExpressionPerInstanceCustomData, -800, 200 + index * 100, data_index=index, const_default_value=usual), "")
+    drawn = custom(made, code, inputs, ("Opacity", unreal.CustomMaterialOutputType.CMOT_FLOAT1), ("Through", unreal.CustomMaterialOutputType.CMOT_FLOAT3))
+    for out, into in (("Opacity", unreal.MaterialProperty.MP_OPACITY_MASK), ("Through", unreal.MaterialProperty.MP_SUBSURFACE_COLOR)):
+        if not EDIT.connect_material_property(drawn, out, into):
+            raise RuntimeError(f"M_{name}: {out} could not be connected")
+    finish(made, drawn, 0.0, 0.25)
+
+
 def run():
     textures = {}
     for scan in sorted({values[0] for values in SLOTS.values()}):
         for kind in ("colour", "form"):
             name = f"T_{scan}_{kind}"
             textures[name] = texture(name, kind == "colour")
-    with unreal.ScopedSlowTask(len(SLOTS) + 2, "Making the materials of homes and streets") as task:
+    with unreal.ScopedSlowTask(len(SLOTS) + 3, "Making the materials of homes and streets") as task:
         for name, values in SLOTS.items():
             task.enter_progress_frame(1, name)
             solid(name, *values, textures)
+        task.enter_progress_frame(1, "Trees")
+        tree("Bark", BARK, texture("T_bark", True), False)
+        tree("Leaves", LEAVES, texture("T_sprays", True, "png"), True)
+        tree("TreeFar", FAR_TREE, texture("T_trees_far", True, "png"), True)
         task.enter_progress_frame(1, "Ground")
         ground(textures)
         task.enter_progress_frame(1, "Glass")

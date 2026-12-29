@@ -7,6 +7,9 @@
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
+#include "Async/Async.h"
+#include "Engine/StaticMesh.h"
+#include "PlaceMeshes.h"
 #include "PlaceServices.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
@@ -51,6 +54,9 @@ struct FZoomiesPlacesInner
 	};
 
 	TQueue<TSharedPtr<FAnswer>, EQueueMode::Mpsc> Answers;
+	// Three forms for each kind of tree, once a thread has prepared them.
+	using FForms = TArray<TArray<TSharedRef<PlaceMeshes::FMade>>>;
+	TSharedPtr<FForms> Forms;
 	// Last, so that its threads end before the rest goes.
 	std::unique_ptr<FHost> Host;
 };
@@ -99,6 +105,7 @@ void UZoomiesPlaces::OnWorldBeginPlay(UWorld& World)
 		}
 		Raw->Answers.Enqueue(Answer);
 	});
+	Inner->Host->Send("{\"op\":\"models\"}");
 #else
 	UE_LOG(LogZoomiesWorld, Warning, TEXT("Homes and streets need macOS or iOS, which bring a script engine."));
 #endif
@@ -240,6 +247,21 @@ void UZoomiesPlaces::LookAround()
 	}
 }
 
+/** One kind in each frame. */
+void UZoomiesPlaces::BuildTrees()
+{
+	if (!Inner->Forms) return;
+	const int32 Kind = TreeKinds.Num();
+	if (!Inner->Forms->IsValidIndex(Kind))
+	{
+		Inner->Forms.Reset();
+		return;
+	}
+	UStaticMesh* const Made = PlaceMeshes::FinishTree(this, (*Inner->Forms)[Kind], true);
+	if (!Made) UE_LOG(LogZoomiesWorld, Warning, TEXT("Tree %d could not be built."), Kind);
+	TreeKinds.Add(Made);
+}
+
 void UZoomiesPlaces::Tick(float Seconds)
 {
 	Super::Tick(Seconds);
@@ -256,6 +278,33 @@ void UZoomiesPlaces::Tick(float Seconds)
 			continue;
 		}
 		TObjectPtr<AZoomiesTile>* const Known = Tiles.Find(Answer->Tile);
+		if (Answer->Op == TEXT("models"))
+		{
+			if (!Answer->Place)
+			{
+				UE_LOG(LogZoomiesWorld, Warning, TEXT("No trees: %s"), *Answer->Error);
+				continue;
+			}
+			Async(EAsyncExecution::ThreadPool, [Weak = TWeakObjectPtr<UZoomiesPlaces>(this), From = Answer->Place.ToSharedRef()]
+			{
+				const TSharedRef<FZoomiesPlacesInner::FForms> Forms = MakeShared<FZoomiesPlacesInner::FForms>();
+				// The forms of a kind follow each other in the file, the fullest first.
+				for (const FMeshView& Mesh : From->TreeModels)
+				{
+					const int32 Kind = static_cast<int32>(Mesh.Id & 0xffffffff);
+					while (Forms->Num() <= Kind) Forms->AddDefaulted();
+					(*Forms)[Kind].Add(PlaceMeshes::Prepare(Mesh));
+				}
+				AsyncTask(ENamedThreads::GameThread, [Weak, Forms] { if (UZoomiesPlaces* const Self = Weak.Get(); Self && Self->Inner) Self->Inner->Forms = Forms; });
+			});
+			continue;
+		}
+		if (Answer->Op == TEXT("trees"))
+		{
+			if (Known && *Known && Answer->Place) (*Known)->Plant(Answer->Place.ToSharedRef());
+			else if (!Answer->Error.IsEmpty()) UE_LOG(LogZoomiesWorld, Warning, TEXT("Trees of tile %d/%d: %s"), Answer->Tile.X, Answer->Tile.Y, *Answer->Error);
+			continue;
+		}
 		if (Answer->Op == TEXT("photo"))
 		{
 			if (Known && *Known) (*Known)->Wear(Answer->Pixels, Answer->Size);
@@ -282,6 +331,8 @@ void UZoomiesPlaces::Tick(float Seconds)
 		{
 			Tile->Open(Answer->Place.ToSharedRef());
 			Tiles.Add(Answer->Tile, Tile);
+			const FTCHARToUTF8 Trees(*FString::Printf(TEXT("{\"op\":\"trees\",\"x\":%d,\"y\":%d}"), Answer->Tile.X, Answer->Tile.Y));
+			Inner->Host->Send(Trees.Get());
 			NextLook = 0.0;
 		}
 	}
@@ -292,8 +343,9 @@ void UZoomiesPlaces::Tick(float Seconds)
 		NextLook = Now + .25;
 		LookAround();
 	}
+	BuildTrees();
 	const double Until = FPlatformTime::Seconds() + SecondsPerFrame;
-	for (const auto& One : Tiles) if (One.Value) One.Value->Work(Until);
+	for (const auto& One : Tiles) if (One.Value) One.Value->Work(Until, TreeKinds);
 	TArray<FIntPoint> New;
 	for (const auto& One : Tiles) if (One.Value && !Ready.Contains(One.Key) && One.Value->Stands()) New.Add(One.Key);
 	for (const FIntPoint& Tile : New)

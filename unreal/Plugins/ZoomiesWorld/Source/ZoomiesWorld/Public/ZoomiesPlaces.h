@@ -6,6 +6,7 @@
 #include "ZoomiesPlaces.generated.h"
 
 class AZoomiesTile;
+class UStaticMesh;
 struct FZoomiesPlacesInner;
 
 /** A tile stands: drawn, solid, with its own ground. Corners as longitude and latitude: north-west, north-east, south-east, south-west. */
@@ -43,12 +44,17 @@ public:
 private:
 	void LookAround();
 	void Want(const FIntPoint& Tile);
+	void BuildTrees();
 	void Measure(double Lon, double Lat, double Speed);
 
 	TSharedPtr<FZoomiesPlacesInner> Inner;
 
 	UPROPERTY(Transient)
 	TMap<FIntPoint, TObjectPtr<AZoomiesTile>> Tiles;
+
+	/** One for each kind in src/plants/species.js, a metre tall. Empty until they are built. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMesh>> TreeKinds;
 
 	/** Tiles that were asked for, and when to ask again. */
 	TMap<FIntPoint, double> Asked;

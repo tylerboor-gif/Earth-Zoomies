@@ -25,6 +25,9 @@ namespace PlaceMeshes
 	/** Game thread. bSolid: with collision on its own triangles, which is ready a little later. */
 	UStaticMesh* Finish(UObject* Outer, const FMade& Made, bool bSolid);
 
+	/** Game thread. The same thing in ever simpler forms, with a slim post in place of its trunk to run into. */
+	UStaticMesh* FinishTree(UObject* Outer, const TArray<TSharedRef<FMade>>& Forms, bool bSolid);
+
 	/** Game thread. A picture with its smaller copies, the largest first: blue, green, red, alpha, as sRGB. */
 	UTexture2D* Picture(UObject* Outer, const TArray<TArray<uint8>>& Levels, int32 Size);
 

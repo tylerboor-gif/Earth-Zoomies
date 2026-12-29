@@ -10,6 +10,7 @@ The logic that turns public maps into homes and streets lives once, in `src/`. T
 | `builder.js` | Loads maps and heights, and answers `tile`, `middle` (blocks) and `near` (single buildings). |
 | `lidar.js` | The laser reader of `src/lidar`, which gives American homes their true roofs. The builder starts it for `measure` and answers `better`. |
 | `photo.js` | The aerial photograph of a tile, coarse for all and sharp close by. |
+| `trees.js` | Where trees stand, from the map, the photograph and the laser scan by the rules of `src/plants`, and their models from `public/world/plants`. Runs beside `photo.js`. |
 | `load.js` | Downloads with second tries. |
 | `pack.js` | The binary form, read by `PlaceFile.h`. |
 | `shims.js` | The few browser features the workers use, on top of `PlaceHost.cpp`. |
