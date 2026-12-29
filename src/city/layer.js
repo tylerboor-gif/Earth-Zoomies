@@ -74,7 +74,7 @@ export class StreetLayer {
     this.sun = sun
     this.tiles = new Set()
     this.models = []
-    this.garage = new Garage()
+    this.garage = new Garage(uploads)
     this.photoRegions = Array.from({ length: 3 }, () => Array.from({ length: 4 }, () => new Cartesian4()))
     // A prepared place paints its own roads on its surveyed ground.
     this.paved = new Cartesian4()
@@ -258,7 +258,7 @@ export class StreetLayer {
       }
       const draw = tile.draw?.sent.done ? tile.draw : tile.former
       if (!draw) continue
-      if (this.daylight.rehearsing) parts.push(...this.rehearsalOf(draw, frameState.camera))
+      if (this.daylight.rehearsing) parts.push(...this.rehearsalOf(draw, frameState.camera), ...draw.fleet?.rehearse(frameState) ?? [])
       const eye = Matrix4.multiplyByPoint(draw.inverse, frameState.camera.positionWC, draw.camera)
       const { x, y, z } = eye
       const east = x * (1 + y * draw.curve.x)
