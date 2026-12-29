@@ -2,7 +2,7 @@
 # simulate.sh <folder>: opens the built app in Apple's simulator and saves pictures of it. For a Mac with Xcode.
 set -euo pipefail
 shots="${1:?a folder for the pictures}"
-mkdir -p "$shots"
+mkdir -p "$shots"; shots="$(cd "$shots" && pwd)"
 app="$(dirname "$0")/build/Build/Products/Debug-iphonesimulator/Earth Zoomies.app"
 bundle=com.tylerboor-gif.earthzoomies
 phone=$(xcrun simctl list devices available -j | python3 -c '
@@ -19,7 +19,7 @@ xcrun simctl install "$phone" "$app"
 step opening
 within() { perl -e 'alarm shift; exec @ARGV' "$@"; }  # a Mac has no timeout command
 opened=$SECONDS
-SIMCTL_CHILD_PLAY_AFTER=60 within 90 xcrun simctl launch --stdout="$shots/out.txt" --stderr="$shots/log.txt" "$phone" "$bundle"
+SIMCTL_CHILD_PLAY_AFTER=60 within 150 xcrun simctl launch --stdout="$shots/out.txt" --stderr="$shots/log.txt" "$phone" "$bundle" 2>&1 | tee "$shots/launch.txt" || echo "::notice::launch: $(tail -3 "$shots/launch.txt" | tr "\n" " ")"
 trap 'xcrun simctl shutdown "$phone" & sleep 5' EXIT
 picture=
 while ((SECONDS - opened < 240)); do
@@ -33,7 +33,7 @@ while ((SECONDS - opened < 240)); do
 done
 # One notice for each, because GitHub keeps only ten for a step.
 tell() { echo "::notice::$1:%0A$(awk '{printf "%s%%0A", substr($0, 1, 300)}')"; }
-{ grep -F 'GAME ' "$shots/log.txt" || echo none; } | sed 's/.*GAME/GAME/' | tell game
+{ grep -F 'GAME ' "$shots/log.txt" 2> /dev/null || echo none; } | sed 's/.*GAME/GAME/' | tell game
 { grep -vF 'GAME ' "$shots/log.txt" || echo none; } | tail -20 | tell log
 awk 'NR % 2 == 0' "$shots/memory.txt" | tell memory
 (cd "$shots" && wc -c ./*) | tell files
