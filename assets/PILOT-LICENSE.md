@@ -3,7 +3,8 @@
 `flyer.glb` is the character in the game. It is released under CC0 1.0. `tools/flyer/build.py` makes it from CC0 MakeHuman character data in the npm package [ara3d-data 1.4.0](https://www.npmjs.com/package/ara3d-data/v/1.4.0), whose license is CC0 1.0.
 
 - From MakeHuman: the base body and its shape targets, skeleton weights, skin photograph, eyes, eyebrows, eyelashes and the `shoes03` leather.
-- Made for Earth Zoomies: the body's proportions, the suit and its simulated folds, gloves, boot shafts, belt, strand hair, face and hand shapes, and all shaders. The suit's colors and wear are painted in `src/flyer/look.js`.
+- From Poly Haven, CC0: `denim.jpg` is [Denim Fabric 03](https://polyhaven.com/a/denim_fabric_03) in one picture: red is the brightness of the cloth (divided by 2.5), green and blue are the normal map's x and y. One tile is 27.1 cm wide.
+- Made for Earth Zoomies: the body's proportions, the jacket, T-shirt and jeans with their simulated folds, the simulated hair, buttons, face and hand shapes, and all shaders. Colors, seams, fading and dirt are painted in `src/flyer/look.js`.
 
 [MakeHuman CC0 license](https://github.com/makehumancommunity/makehuman/blob/master/LICENSE.ASSETS.md)
 

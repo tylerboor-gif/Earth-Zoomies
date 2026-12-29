@@ -15,13 +15,13 @@ import numba as nb
 import meshoptimizer
 import numpy as np
 from PIL import Image, ImageFilter
-from scipy.spatial import ConvexHull, cKDTree
+from scipy.spatial import cKDTree
 
 import hair
 from body import BONES, PARENTS, SIDES, Body, smooth
 from cloth import normals, subdivide
 from human import Human
-from suit import WAIST, build_suit
+from garments import JACKET_HEM, opening, tailor
 
 ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = ROOT / 'assets/flyer.glb'
@@ -59,6 +59,9 @@ def add(name, v, triangles, w, material, n=None, uv=None, **extra):
         n = smooth_normals(v, triangles)
     parts.append(dict(name=name, v=v, n=n, triangles=triangles, w=w, material=material, uv=uv, **extra))
     print(name, len(v), 'vertices', len(triangles), 'triangles')
+
+
+ARM = [bi(f'{b}_{s}') for b in ('upperarm', 'lowerarm', 'hand') for s, _ in SIDES]
 
 
 def smooth_normals(v, triangles, same=None):
@@ -148,8 +151,8 @@ head_side = (np.abs(body.v[:, 0]) < .125) & (body.v[:, 1] > 1.44)
 def tint(v):
     """Darken the scalp under the hair."""
     edge = hair.scalp_edge(v, J['head'])
-    cover = smooth(-.004, .012, edge) * (v[:, 1] > 1.62)
-    return 1 - cover[:, None] * (1 - np.array([.16, .15, .15]))
+    cover = smooth(-.003, .006, edge) * (v[:, 1] > 1.62)
+    return 1 - cover[:, None] * (1 - np.array([.085, .075, .075]))
 
 
 EXPRESSIONS = {
@@ -185,45 +188,6 @@ def build_skin():
     source, uvs, triangles, (p, closed, ww) = split_corners(quads[select], human.uvs[human.quad_uvs[select]], relaxed, fist, body.weights)
     n, m = smooth_normals(p, triangles), smooth_normals(closed, triangles, p)
     add('Flyer.hands', p, triangles, ww, 'Flyer.skin', n, flip(uvs), color=np.ones((len(p), 3)), morphs={'fist': (closed - p, m - n)})
-
-
-def build_gloves():
-    """Fingerless leather gloves, cut from the hand with a turned edge."""
-    names, w = body.fine_names, body.fine_weights
-    far = sum(w[:, i] for i, n in enumerate(names) if n.startswith('finger') and n[8] in '23')
-    first = np.zeros(len(body.v))
-    for s, S in SIDES:
-        for f in range(1, 6):
-            a, b = human.joint(body.v, f'finger{f}-1.{S}____head'), human.joint(body.v, f'finger{f}-2.{S}____head')
-            t = (body.v - a) @ (b - a) / ((b - a) @ (b - a))
-            on = w[:, names.index(f'finger{f}-1.{S}')] + sum(w[:, names.index(f'finger{f}-{k}.{S}')] for k in (2, 3)) > .5
-            first = np.where(on, t, first)
-    select = real & (past[quads] > -.034).all(1) & (first[quads].max(1) < .80) & (far[quads].max(1) < .55)
-    used = np.unique(quads[select])
-    index = np.full(len(body.v), -1)
-    index[used] = np.arange(len(used))
-    data = np.concatenate([body.weights[used], fist[used], past[used, None]], 1)
-    v, q, uv, data = subdivide(relaxed[used], index[quads[select]], human.uvs[human.quad_uvs[select]], data)
-    w, closed, along = data[:, :len(BONES)], data[:, len(BONES):len(BONES) + 3], data[:, -1]
-    n, m = normals(v, q), normals(closed, q)
-    thick = .0020 + .0052 * smooth(.012, -.010, along)
-    outer, outer_fist = v + n * thick[:, None], closed + m * thick[:, None]
-    # Turn the open edges in so the leather has thickness.
-    sides = np.concatenate([q[:, [a, (a + 1) % 4]] for a in range(4)])
-    key, count = np.unique(np.sort(sides, 1), axis=0, return_counts=True)
-    border = set(map(tuple, key[count == 1]))
-    rim = np.array([e for e in sides if tuple(sorted(e)) in border])
-    ring = np.unique(rim)
-    lower = np.full(len(v), -1)
-    lower[ring] = len(v) + np.arange(len(ring))
-    both = lambda skin_, out_, nn: np.concatenate([out_, (skin_ - nn * .0006)[ring]])
-    p, c = both(v, outer, n), both(closed, outer_fist, m)
-    triangles = np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]],
-                                np.stack([rim[:, 1], rim[:, 0], lower[rim[:, 0]]], 1), np.stack([rim[:, 1], lower[rim[:, 0]], lower[rim[:, 1]]], 1)])
-    ww = np.concatenate([w, w[ring]])
-    tone = np.concatenate([along, along[ring]])
-    nn, mm = smooth_normals(p, triangles), smooth_normals(c, triangles)
-    add('Flyer.glove', p, triangles, ww, 'Flyer.leather', nn, morphs={'fist': (c - p, mm - nn)}, leather=np.stack([p[:, 0], p[:, 1], p[:, 2], tone], 1))
 
 
 # --- Face details, boots, belt ----------------------------------------------------
@@ -271,49 +235,14 @@ def nearest_weights(v, among=None):
 
 
 def build_boots():
-    v, t, uv, _ = fitted('shoes_shoes03', 'Flyer.boots', False)
+    """The jeans cover the shafts, so only the shoes are kept."""
+    v, t, uv, _ = fitted('shoes_shoes03', 'Flyer.boots', False, lambda v, q, corner: (v[q][..., 1] < .118).all(1))
     leg = body.weights[:, [bi(f'{b}_{s}') for b in ('calf', 'foot', 'ball') for s, _ in SIDES]].sum(1) > .5
     print('boots reach', v.min(0), v.max(0))
     add('Flyer.boots', v, t, nearest_weights(v, leg & (human.regions != 255)), 'Flyer.boots', None, flip(uv))
 
 
-def build_belt(shape):
-    """A leather strap swept around the waist of the draped suit, with a steel buckle."""
-    near = shape[(np.abs(shape[:, 1] - WAIST) < .022) & (np.abs(shape[:, 0]) < .22)][:, [0, 2]]
-    ring = near[ConvexHull(near).vertices]
-    middle = ring.mean(0)
-    count = 96
-    angle = np.linspace(0, 2 * np.pi, count, endpoint=False)
-    around = np.arctan2(*(ring - middle).T)
-    order = np.argsort(around)
-    radius = np.interp(angle, around[order], np.linalg.norm(ring - middle, axis=1)[order], period=2 * np.pi)
-    radius = sum(np.roll(radius, k) for k in (-2, -1, 0, 1, 2)) / 5 + .0015
-    profile = np.array([[0, -.0205], [.0035, -.0215], [.0050, -.0185], [.0052, 0], [.0050, .0185], [.0035, .0215], [0, .0205]])
-    out = np.stack([np.sin(angle), np.zeros(count), np.cos(angle)], 1)
-    base = np.stack([middle[0] + np.sin(angle) * radius, np.full(count, WAIST) - .006 * np.cos(angle), middle[1] + np.cos(angle) * radius], 1)
-    v = (base[:, None] + out[:, None] * profile[None, :, :1] + np.array([0, 1, 0]) * profile[None, :, 1:]).reshape(-1, 3)
-    m = len(profile)
-    q = np.array([[i * m + k, ((i + 1) % count) * m + k, ((i + 1) % count) * m + k + 1, i * m + k + 1] for i in range(count) for k in range(m - 1)])
-    girth = angle * radius.mean()
-    leather = np.stack([np.repeat(girth, m), np.tile(profile[:, 1], count), np.zeros(len(v)), np.full(len(v), -2.)], 1)
-    w = np.zeros((len(v), len(BONES)))
-    w[:, bi('pelvis')], w[:, bi('spine_01')] = .8, .2
-    add('Flyer.belt', v, np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]]]), w, 'Flyer.leather', leather=leather)
-
-    # Buckle: a rounded plate with a raised rim.
-    front = np.array([middle[0], WAIST - .006, middle[1] + radius[0] + .005])
-    rows = [(1.0, 0), (1.0, .0032), (.95, .0045), (.84, .0045), (.80, .0028), (0, .0036)]
-    spin = np.linspace(0, 2 * np.pi, 48, endpoint=False)
-    outline = np.stack([np.sign(np.cos(spin)) * np.abs(np.cos(spin)) ** .55 * .031, np.sign(np.sin(spin)) * np.abs(np.sin(spin)) ** .55 * .0245], 1)
-    v = np.concatenate([np.concatenate([outline * r, np.full((48, 1), z)], 1) for r, z in rows])
-    v[:, 2] -= 2.2 * v[:, 0] ** 2
-    q = np.array([[r * 48 + i, r * 48 + (i + 1) % 48, r * 48 + 48 + (i + 1) % 48, r * 48 + 48 + i] for r in range(len(rows) - 1) for i in range(48)])
-    w = np.zeros((len(v), len(BONES)))
-    w[:, bi('pelvis')], w[:, bi('spine_01')] = .8, .2
-    add('Flyer.buckle', v + front, np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]]]), w, 'Flyer.metal')
-
-
-# --- The suit --------------------------------------------------------------------
+# --- Clothes --------------------------------------------------------------------
 
 @nb.njit(cache=True)
 def paint(target, mark, uv, values, size):
@@ -402,13 +331,13 @@ def settle_shoulders(p, w, quads, amount=.75):
     return np.linalg.solve(r, (hung - t)[..., None])[..., 0]
 
 
-def limb_space(v, w):
-    """Arm coordinates: across, distance down the sleeve (negative), and depth."""
+def limb_space(v, w, chain=('upperarm', 'lowerarm', 'hand')):
+    """Coordinates along an arm or a leg: outward, distance down it (negative), and forward."""
     result = np.zeros((len(v), 3))
     for s, _ in SIDES:
-        a, b, c = J[f'upperarm_{s}'], J[f'lowerarm_{s}'], J[f'hand_{s}']
+        a, b, c = (J[f'{name}_{s}'] for name in chain)
         upper = np.linalg.norm(b - a)
-        lower = w[:, [bi(f'lowerarm_{s}'), bi(f'hand_{s}')]].sum(1)
+        lower = w[:, [bi(f'{name}_{s}') for name in (*chain[1:], *(('ball',) if chain[0] == 'thigh' else ()))]].sum(1)
         side = (v[:, 0] > 0) == (s == 'l')
         local = []
         for start, end, offset in ((a, b, 0), (b, c, upper)):
@@ -419,6 +348,29 @@ def limb_space(v, w):
             local.append(np.stack([q @ across, -(q @ axis) - offset, q @ ahead], 1))
         blend = smooth(.2, .8, lower)[:, None]
         result = np.where(side[:, None], local[0] * (1 - blend) + local[1] * blend, result)
+    return result
+
+
+def weave(quads, x, w, limb, arms):
+    """Metres across and along the cloth for every corner, so that the scanned weave runs true and only breaks at seams."""
+    torso = np.stack([x[:, 0], x[:, 1], x[:, 2] - .004], 1)
+    result = np.zeros((len(quads), 4, 2))
+    on_limb = (w[:, ARM].sum(1) > .5)[quads].mean(1) > .5 if arms else np.ones(len(quads), bool)
+    for part, points in ((~on_limb, torso), (on_limb, limb)):
+        q = quads[part]
+        if not len(q):
+            continue
+        used = np.unique(q)
+        height, radius = points[used, 1], np.hypot(points[used, 0], points[used, 2])
+        bins = np.linspace(height.min() - 1e-6, height.max() + 1e-6, 25)
+        which = np.digitize(height, bins) - 1
+        middle = (bins[1:] + bins[:-1]) / 2
+        filled = np.array([k for k in range(24) if (which == k).any()])
+        mean = np.array([radius[which == k].mean() for k in filled])
+        r = np.interp(points[:, 1], middle[filled], np.convolve(np.pad(mean, 2, 'edge'), np.ones(5) / 5, 'valid'))
+        angle = np.arctan2(points[:, 2], points[:, 0])[q]
+        angle = angle[:, :1] + (angle - angle[:, :1] + np.pi) % (2 * np.pi) - np.pi
+        result[part] = np.stack([angle * r[q], points[q][..., 1]], 2)
     return result
 
 
@@ -437,72 +389,318 @@ def tangents(p, n, uv, triangles):
     return np.concatenate([t, sign[:, None]], 1)
 
 
-def bake_occlusion(v, q, corner, size=1024):
-    """Ambient occlusion of the draped suit, from Cycles."""
+def bake_occlusion(shapes, name, size=1024):
+    """Ambient occlusion of one garment among the others, from Cycles."""
     import bpy
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    mesh = bpy.data.meshes.new('suit')
-    mesh.from_pydata([(p[0], -p[2], p[1]) for p in v], [], q.tolist())
-    mesh.uv_layers.new().data.foreach_set('uv', np.stack([corner[..., 0], corner[..., 1]], 2).ravel())
-    mesh.polygons.foreach_set('use_smooth', [True] * len(mesh.polygons))
-    thing = bpy.data.objects.new('suit', mesh)
     scene = bpy.context.scene
-    scene.collection.objects.link(thing)
+    for other, (v, q, corner) in shapes.items():
+        mesh = bpy.data.meshes.new(other)
+        mesh.from_pydata([(p[0], -p[2], p[1]) for p in v], [], q.tolist())
+        mesh.polygons.foreach_set('use_smooth', [True] * len(mesh.polygons))
+        thing = bpy.data.objects.new(other, mesh)
+        scene.collection.objects.link(thing)
+        if other == name:
+            chosen = thing
+            mesh.uv_layers.new().data.foreach_set('uv', corner.ravel())
     image = bpy.data.images.new('ao', size, size, float_buffer=True)
     material = bpy.data.materials.new('ao')
     material.use_nodes = True
     node = material.node_tree.nodes.new('ShaderNodeTexImage')
     node.image = image
     material.node_tree.nodes.active = node
-    mesh.materials.append(material)
+    chosen.data.materials.append(material)
     scene.world = bpy.data.worlds.new('world')
     scene.world.light_settings.distance = .16
     scene.render.engine = 'CYCLES'
-    scene.cycles.samples = 48
-    thing.select_set(True)
-    bpy.context.view_layer.objects.active = thing
+    scene.cycles.samples = 64
+    chosen.select_set(True)
+    bpy.context.view_layer.objects.active = chosen
     bpy.ops.object.bake(type='AO', margin=8)
     pixels = np.empty(size * size * 4, np.float32)
     image.pixels.foreach_get(pixels)
     return pixels.reshape(size, size, 4)[::-1, :, 0]
 
 
-def build_cloth(levels, shape, size=2048):
+def kept(name, quads, x):
+    """Leave out cloth that another garment always covers."""
+    p = x[quads]
+    if name == 'tee':
+        angle = np.abs(np.arctan2(p[..., 0], p[..., 2] + .02))
+        neck = p[..., 1] + .62 * (p[..., 2] - J['neck_01'][2]) - J['neck_01'][1]
+        return (angle < .95).any(1) | (p[..., 1] < 1.0).any(1) | ((neck > -.055) & (np.abs(p[..., 0]) < .12)).any(1)
+    if name == 'jeans':
+        return (p[..., 1] < .985).any(1)
+    return np.ones(len(quads), bool)
+
+
+def edge_strip(quads, border):
+    """The border's edges in winding order, and the index of each border vertex's inner twin."""
+    sides = np.concatenate([quads[:, [a, (a + 1) % 4]] for a in range(4)])
+    key, count = np.unique(np.sort(sides, 1), axis=0, return_counts=True)
+    open_ = set(map(tuple, key[count == 1]))
+    return np.array([e for e in sides if tuple(sorted(e)) in open_ and border[e].all()])
+
+
+def smooth_rim(v, rim, rounds=14):
+    """Draw the open edges as clean curves."""
+    near = np.zeros((len(v), 3))
+    count = np.bincount(rim.ravel(), minlength=len(v))[:, None]
+    v = v.copy()
+    on = count[:, 0] == 2
+    for _ in range(rounds):
+        for amount in (.6, -.62):
+            near[:] = 0
+            np.add.at(near, rim[:, 0], v[rim[:, 1]])
+            np.add.at(near, rim[:, 1], v[rim[:, 0]])
+            v[on] += amount * (near[on] / 2 - v[on])
+    return v
+
+
+def build_garment(name, garments, shapes, material, size):
+    levels, shape = garments[name]
     fine_x, fine_q, fine_uv, fine_w = levels[-1]
     coarse_x, coarse_q, coarse_uv, coarse_w = levels[0]
     # Coarser levels keep their vertex order in finer ones, so the game mesh is a subset.
-    calm = flatten(shape, fine_q, 14)
-    v = settle_shoulders(calm[:len(coarse_x)], coarse_w, coarse_q)
-    source, uv, triangles, (p, w, flat) = split_corners(coarse_q, coarse_uv, v, coarse_w, coarse_x)
-    n = normals(v, coarse_q)[source]
-    uv = flip(uv)
+    shape_flat = flatten(shape, fine_q, 14)
+    v = shape_flat[:len(coarse_x)]
+    if name != 'jeans':
+        v = settle_shoulders(v, coarse_w, coarse_q, .75 if name == 'tee' else .55)
+    v = smooth_rim(v, edge_strip(coarse_q, np.ones(len(v), bool)), 160 if name == 'tee' else 14)
+    legs = name == 'jeans'
+    limb = limb_space(coarse_x, coarse_w, ('thigh', 'calf', 'foot')) if legs else limb_space(coarse_x, coarse_w)
+    n_all = normals(v, coarse_q)
+    grain = weave(coarse_q, coarse_x, coarse_w, limb, not legs)
+    keep = kept(name, coarse_q, coarse_x)
+    key = np.concatenate([coarse_q[keep].reshape(-1, 1), np.round(coarse_uv[keep].reshape(-1, 2) * 1e6), np.round(grain[keep].reshape(-1, 2) * 1e5)], 1).astype(np.int64)
+    unique, index = np.unique(key, axis=0, return_inverse=True)
+    index = index.reshape(-1, 4)
+    source = unique[:, 0]
+    uv, cloth = flip(unique[:, 1:3] / 1e6), unique[:, 3:] / 1e5
+    triangles = np.concatenate([index[:, [0, 1, 2]], index[:, [0, 2, 3]]])
+    p, w, flat, n = v[source], coarse_w[source], coarse_x[source], n_all[source]
     frame = tangents(p, n, uv, triangles)
-    lookup = np.full((len(coarse_q), 4), -1)
-    half = len(coarse_q)
-    lookup[:, [0, 1, 2]] = triangles[:half]
-    lookup[:, 3] = triangles[half:, 2]
-    corners = np.concatenate([n, frame], 1)[lookup]
-    corners = bilinear(corners, 2)
-    high = normals(shape, fine_q)[fine_q]
-    data = np.concatenate([corners, high], 2)
+
+    # Bake the folds against the mesh the game draws.
+    whole_uv = flip(coarse_uv.reshape(-1, 2))
+    loose_q = np.arange(len(whole_uv)).reshape(-1, 4)
+    loose_p, loose_n = v[coarse_q.ravel()], n_all[coarse_q.ravel()]
+    loose_t = np.concatenate([loose_q[:, [0, 1, 2]], loose_q[:, [0, 2, 3]]])
+    # Average the frame over shared corners, as the drawn mesh does.
+    frames = tangents(loose_p, loose_n, whole_uv, loose_t)
+    share = np.concatenate([coarse_q.reshape(-1, 1), np.round(whole_uv * 1e6)], 1).astype(np.int64)
+    _, group = np.unique(share, axis=0, return_inverse=True)
+    group = group.reshape(-1)
+    total = np.zeros((group.max() + 1, 3))
+    np.add.at(total, group, frames[:, :3])
+    frames[:, :3] = unit(total[group])
+    corners = bilinear(np.concatenate([loose_n, frames], 1).reshape(-1, 4, 7), 2)
+    ridge = np.einsum('ij,ij->i', shape - shape_flat, normals(shape, fine_q)) / .0022
+    data = np.concatenate([corners, normals(shape, fine_q)[fine_q], ridge[fine_q][..., None]], 2)
     fuv = np.stack([fine_uv[..., 0], 1 - fine_uv[..., 1]], 2)
     tri = lambda a: np.concatenate([a[:, [0, 1, 2]], a[:, [0, 2, 3]]])
-    canvas, mark = np.zeros((size, size, 10)), np.zeros((size, size), np.uint8)
+    canvas, mark = np.zeros((size, size, 11)), np.zeros((size, size), np.uint8)
     paint(canvas, mark, tri(fuv).astype(float), tri(data).astype(float), size)
-    base, along, sign, fold = unit(canvas[..., :3]), unit(canvas[..., 3:6]), np.sign(canvas[..., 6:7]), unit(canvas[..., 7:])
+    base, along, sign, fold = unit(canvas[..., :3]), unit(canvas[..., 3:6]), np.sign(canvas[..., 6:7]), unit(canvas[..., 7:10])
     side = np.cross(base, along) * sign
     local = np.stack([(fold * along).sum(2), (fold * side).sum(2)], 2)
-    shade = bake_occlusion(shape, fine_q, fine_uv)
-    shade = np.asarray(Image.fromarray((np.clip(shade, 0, 1) * 255).astype(np.uint8)).resize((size, size), Image.BICUBIC)) / 255.
-    packed = np.concatenate([local * .5 + .5, shade[..., None]], 2)
-    packed = np.where(mark[..., None] > 0, packed, [.5, .5, 1])
-    packed = spread(packed, mark)
-    folds = Image.fromarray((np.clip(packed, 0, 1) * 255).round().astype(np.uint8))
-    arm = w[:, [bi(f'{b}_{s}') for b in ('upperarm', 'lowerarm', 'hand') for s, _ in SIDES]].sum(1)
-    limb = limb_space(flat, w)
-    add('Flyer.suit', p, triangles, w, 'Flyer.suit', n, uv, tangent=frame,
-        paint=np.concatenate([flat, arm[:, None]], 1), limb=np.concatenate([limb, np.zeros((len(p), 1))], 1))
-    return folds
+    shade = bake_occlusion(shapes, name)
+    shade = np.asarray(Image.fromarray((np.clip(shade, .40, 1) * 255).astype(np.uint8)).resize((size, size), Image.BICUBIC)) / 255.
+    packed = np.concatenate([local * .5 + .5, shade[..., None], canvas[..., 10:] * .5 + .5], 2)
+    packed = spread(np.where(mark[..., None] > 0, packed, [.5, .5, 1, .5]), mark)
+
+    arm = w[:, ARM].sum(1)
+    pocket = limb_space(flat, w, ('thigh', 'calf', 'foot')) if legs else limb_space(flat, w)
+    # How freely each spot swings in the wind.
+    loose = np.zeros(len(p))
+    if name == 'jacket':
+        front = smooth(.17, .05, np.abs(flat[:, 0])) * (flat[:, 2] > 0) * (arm < .3)
+        loose = front * smooth(1.40, 1.02, flat[:, 1]) + .25 * smooth(1.10, JACKET_HEM, flat[:, 1]) * (arm < .3)
+    elif name == 'tee':
+        loose = .5 * smooth(1.02, .95, flat[:, 1])
+    dyed = np.concatenate([flat, arm[:, None]], 1)
+    limbs = np.concatenate([pocket, np.full((len(p), 1), float(legs))], 1)
+    weaves = np.concatenate([cloth, loose[:, None], np.zeros((len(p), 1))], 1)
+
+    # Turn the open edges in, so the cloth has thickness.
+    border = np.ones(len(p), bool)
+    rim = edge_strip(coarse_q[keep], np.ones(len(v), bool)) if name != 'tee' else np.zeros((0, 2), int)
+    if len(rim):
+        first = {}
+        for i, s in enumerate(source):
+            first.setdefault(s, i)
+        ring = np.unique(rim)
+        inward = np.zeros((len(v), 3))
+        # Away from the edge, into the cloth.
+        for a in range(4):
+            q = coarse_q[keep]
+            for near in ((a + 1) % 4, (a + 3) % 4):
+                np.add.at(inward, q[:, a], v[q[:, near]] - v[q[:, a]])
+        # Turn gently past the corners, where the strip would fold over itself.
+        inward = unit(inward)
+        for _ in range(5):
+            beside = np.zeros_like(inward)
+            np.add.at(beside, rim[:, 0], inward[rim[:, 1]])
+            np.add.at(beside, rim[:, 1], inward[rim[:, 0]])
+            inward[ring] = unit(inward[ring] + beside[ring] * .5)
+        inward = unit(inward[ring] - n_all[ring] * np.einsum('ij,ij->i', inward[ring], n_all[ring])[:, None])
+        thick = .0026
+        twin = np.array([first[r] for r in ring])
+        start = len(p)
+        steps = ((-thick * .5, -.0004), (-thick, .0012), (-thick, .016))
+        rows = [v[ring] + n_all[ring] * down + inward * into for down, into in steps]
+        lookup = np.full(len(v), -1)
+        lookup[ring] = np.arange(len(ring))
+        above = lambda k: twin if k < 0 else start + k * len(ring) + np.arange(len(ring))
+        extra = []
+        for k in range(len(steps)):
+            a, b_ = lookup[rim[:, 0]], lookup[rim[:, 1]]
+            top, bottom = above(k - 1), above(k)
+            extra += [np.stack([top[b_], top[a], bottom[a]], 1), np.stack([top[b_], bottom[a], bottom[b_]], 1)]
+        facing = [unit(-inward), unit(-inward - n_all[ring]), -n_all[ring]]
+        p = np.concatenate([p, *rows])
+        n = np.concatenate([n, *facing])
+        triangles = np.concatenate([triangles, *extra])
+        repeat = lambda a: np.concatenate([a] + [a[twin]] * len(steps))
+        w, uv, frame, dyed, limbs, weaves = (repeat(a) for a in (w, uv, frame, dyed, limbs, weaves))
+        weaves[start:, 3] = np.repeat([.0, .5, 1.], len(ring))
+    add(f'Flyer.{name}', p, triangles, w, material, n, uv, tangent=frame, paint=dyed, limb=limbs, weave=weaves)
+    return packed, mark, (v, coarse_x, coarse_q, coarse_w, n_all)
+
+
+def nearest_on(surface, point, count=5):
+    v, _, _, w, n = surface
+    distance, near = cKDTree(v).query(point, k=count)
+    share = 1 / (distance + .0015)
+    share /= share.sum(-1, keepdims=True)
+    mix = lambda a: (a[near] * share[..., None]).sum(-2)
+    return mix(v), unit(mix(n)), mix(w)
+
+
+def build_collar(jacket):
+    """A stand and a fold-over fall with points, swept along the neckline."""
+    v, x, quads, w, n = jacket
+    sides = edge_strip(quads, np.ones(len(v), bool))
+    neck = J['neck_01']
+    line = x[:, 1] + .62 * (x[:, 2] - neck[2]) - neck[1]
+    on = np.unique(sides)
+    on = on[(line[on] > -.012) & (np.abs(x[on, 0]) < .14)]
+    points = v[on]
+    angle = np.arctan2(points[:, 0], -(points[:, 2] - neck[2]))  # zero at the nape
+    order = np.argsort(angle)
+    points, angle = points[order], angle[order]
+    length = np.r_[0, np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))]
+    count = 61
+    s = np.linspace(0, length[-1], count)
+    path = np.stack([np.interp(s, length, points[:, k]) for k in range(3)], 1)
+    for _ in range(3):
+        path[1:-1] = (path[:-2] + 2 * path[1:-1] + path[2:]) / 4
+    u = np.linspace(-1, 1, count)
+    along = unit(np.gradient(path, axis=0))
+    middle = np.array([0, 0, neck[2]])
+    out = path * [1, 0, 1] - middle
+    out = unit(out - along * np.einsum('ij,ij->i', out, along)[:, None])
+    up = np.array([0, 1., 0])
+    ends = np.abs(u) ** 6
+    height = .034 - .016 * np.abs(u) ** 3
+    fall = .052 + .030 * np.abs(u) ** 5
+    sweep = along * np.sign(u)[:, None]  # toward the front ends
+    rows, weights, spans = [], [], []
+    # Up the stand...
+    for t in (0, .35, .7, .95):
+        rows.append(path + up * (height * t)[:, None] + out * (.001 + .004 * t))
+        spans.append(-height * (1 - t))
+    # ...over the fold...
+    for a in (.35, .7, 1.):
+        rows.append(path + up * (height + .0035 * np.sin(np.pi * a))[:, None] + out * (.005 + .0085 * a))
+        spans.append(np.full(count, .003 * a))
+    # ...and down, lying on the shoulders.
+    for t in np.linspace(.12, 1, 9):
+        drop = path + up * (height - fall * t * .80)[:, None] + out * (.0135 + fall * t * .52)[:, None] + sweep * (ends * fall * t * .22)[:, None]
+        base, away, _ = nearest_on(jacket, drop)
+        depth = np.einsum('ij,ij->i', drop - base, away)
+        target = .0055 + .010 * (1 - t)
+        drop = drop + away * np.clip(target - depth, 0, None)[:, None]
+        rows.append(drop)
+        spans.append(.003 + fall * t)
+    grid = np.stack(rows)
+    for _ in range(2):
+        grid[7:-1] = (grid[6:-2] + 2 * grid[7:-1] + grid[8:]) / 4
+        grid[7:, 1:-1] = (grid[7:, :-2] + 2 * grid[7:, 1:-1] + grid[7:, 2:]) / 4
+    span = np.stack(spans)
+    m = len(grid)
+    # Close the back of the fall with a second layer 2 mm under it.
+    q = np.array([[r * count + c, r * count + c + 1, (r + 1) * count + c + 1, (r + 1) * count + c] for r in range(m - 1) for c in range(count - 1)])
+    p = grid.reshape(-1, 3)
+    nn = normals(p, q)
+    if np.einsum('ij,ij->i', nn[-count * 3:], np.repeat(out[None], 3, 0).reshape(-1, 3)).mean() < 0:
+        q, nn = q[:, ::-1], -nn
+    lower = p - nn * .0022
+    border = edge_strip(q, np.ones(len(p), bool))
+    size = len(p)
+    both = np.concatenate([p, lower])
+    tri = lambda q_: np.concatenate([q_[:, [0, 1, 2]], q_[:, [0, 2, 3]]])
+    triangles = np.concatenate([tri(q), tri(q[:, ::-1] + size), np.stack([border[:, 1], border[:, 0], border[:, 0] + size], 1), np.stack([border[:, 1], border[:, 0] + size, border[:, 1] + size], 1)])
+    _, _, ww = nearest_on(jacket, both)
+    # The stand follows the neck a little.
+    ww[:, bi('neck_01')] += .15
+    ww /= ww.sum(1, keepdims=True)
+    girth = np.tile(s - s.mean(), m)
+    # Metres in from the outer edge, for the stitching.
+    rim = np.minimum((span[-1][None] - span).reshape(-1), np.tile(np.minimum(s, s[-1] - s), m))
+    twice = lambda a: np.concatenate([a, a])
+    nnn = np.concatenate([nn, -nn])
+    uv = np.full((len(both), 2), .002)
+    frame = np.concatenate([unit(np.cross(up, nnn)), np.ones((len(both), 1))], 1)
+    paint_ = np.concatenate([both, np.full((len(both), 1), 2.)], 1)
+    limbs = np.stack([twice(rim), twice(span.reshape(-1)), np.zeros(len(both)), np.zeros(len(both))], 1)
+    weaves = np.stack([twice(girth), twice(span.reshape(-1)), np.zeros(len(both)), np.r_[np.zeros(size), np.zeros(size)]], 1)
+    add('Flyer.collar', both, triangles, ww, 'Flyer.denim', nnn, uv, tangent=frame, paint=paint_, limb=limbs, weave=weaves)
+
+
+def build_buttons(jacket, jeans):
+    """Shank buttons down the front, on the pockets and cuffs, and rivets on the jeans."""
+    rows = [(0, .0), (.55, .0012), (.70, .0009), (.86, .0022), (1., .0010), (1.04, -.0016)]
+    turns_ = 20
+    spin = np.linspace(0, 2 * np.pi, turns_, endpoint=False)
+    spots = []
+    v, x, quads, w, n = jacket
+    arm = w[:, ARM].sum(1)
+    body_ = np.where((x[:, 2] > 0) & (arm < .3))[0]
+    for y in (1.425, 1.335, 1.245, 1.155, 1.070, .990):
+        spots.append((body_, [opening(np.array(y)) + .0135, y], .0082))
+    for sign in (-1, 1):
+        spots.append((body_, [sign * .118, 1.297], .0070))
+    tree = {}
+    out_v, out_n, out_w, out_t = [], [], [], []
+
+    def place(p, normal, weight, radius):
+        side = unit(np.cross([0, 1., 0], normal))
+        top = np.cross(normal, side)
+        start = sum(len(a) for a in out_v)
+        ring = [p + normal * (.0012 + h * radius / .0082) + (side * np.cos(spin)[:, None] + top * np.sin(spin)[:, None]) * radius * r for r, h in rows]
+        pts = np.concatenate(ring)
+        q = np.array([[k * turns_ + i, (k + 1) * turns_ + i, (k + 1) * turns_ + (i + 1) % turns_, k * turns_ + (i + 1) % turns_] for k in range(len(rows) - 1) for i in range(turns_)])
+        t = np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]]])
+        out_v.append(pts)
+        out_n.append(smooth_normals(pts, t))
+        out_w.append(np.repeat(weight[None], len(pts), 0))
+        out_t.append(t + start)
+
+    for pool, (px, py), radius in spots:
+        near = pool[np.argsort(np.hypot(x[pool, 0] - px, x[pool, 1] - py))[:6]]
+        share = 1 / (np.hypot(x[near, 0] - px, x[near, 1] - py) + .002)
+        share /= share.sum()
+        place((v[near] * share[:, None]).sum(0), unit((n[near] * share[:, None]).sum(0)), (w[near] * share[:, None]).sum(0), radius)
+    limb = limb_space(x, w)
+    for sign in (-1, 1):
+        pool = np.where((arm > .9) & (x[:, 0] * sign > 0))[0]
+        reach_ = limb[pool, 1].min()
+        goal = np.array([.030, reach_ + .020, -.020])
+        near = pool[np.argmin(np.linalg.norm(limb[pool] - goal, axis=1))]
+        place(v[near], n[near], w[near], .0070)
+    v, t = np.concatenate(out_v), np.concatenate(out_t)
+    add('Flyer.metal', v, t, np.concatenate(out_w), 'Flyer.metal', np.concatenate(out_n))
 
 
 # --- Textures ----------------------------------------------------------------------
@@ -526,18 +724,19 @@ def boot_leather():
     return result
 
 
-def materials(folds):
+def materials(folds, soft, fade):
     skin = picture('skin_young_caucasian_male.jpg')
     clear = dict(alphaMode='MASK', alphaCutoff=.35, doubleSided=True)
     return {
-        'Flyer.skin': dict(color=encode(skin, 'WEBP', quality=90), rough=.55),
-        'Flyer.eyes': dict(color=encode(picture('eyes_brownlight.png', 512).convert('RGB'), 'WEBP', quality=88), rough=.1),
+        'Flyer.skin': dict(color=encode(skin, 'WEBP', quality=92), rough=.55),
+        'Flyer.eyes': dict(color=encode(picture('eyes_brownlight.png').convert('RGB'), 'WEBP', quality=90), rough=.1),
         'Flyer.brows': dict(color=encode(picture('eyebrows_eyebrow009.png', 512), 'WEBP', quality=88), rough=.8, **clear),
         'Flyer.lashes': dict(color=encode(picture('eyelashes_eyelashes02.png', 512), 'WEBP', quality=88), rough=.8, **clear),
         'Flyer.boots': dict(color=encode(boot_leather(), 'WEBP', quality=88), rough=.5),
         'Flyer.hair': dict(color=encode(hair.paint_locks(), 'WEBP', quality=90), rough=.5, **clear),
-        'Flyer.suit': dict(normal=encode(folds, 'JPEG', quality=92, subsampling=0), rough=.8),
-        'Flyer.leather': dict(rough=.5), 'Flyer.metal': dict(rough=.3),
+        'Flyer.denim': dict(normal=encode(folds, 'JPEG', quality=92, subsampling=0), color=encode(fade, 'WEBP', quality=88), rough=.8, doubleSided=True),
+        'Flyer.cotton': dict(normal=encode(soft, 'JPEG', quality=90, subsampling=0), rough=.8, doubleSided=True),
+        'Flyer.metal': dict(rough=.3),
     }
 
 
@@ -563,7 +762,7 @@ def rig():
     return turns, place
 
 
-def write(looks, seam):
+def write(looks, seam, guides):
     blob, views, accessors = bytearray(), [], []
 
     def view(data, target=None):
@@ -592,7 +791,9 @@ def write(looks, seam):
         return accessor_
 
     turns, place = rig()
-    nodes = [{'name': 'Flyer', 'children': [], 'extras': {'capeSeam': [round(float(x), 5) for x in seam.ravel()]}}]
+    nodes = [{'name': 'Flyer', 'children': [], 'extras': {
+        'capeSeam': [round(float(x), 5) for x in seam.ravel()],
+        'hairNodes': hair.NODES, 'hairGuides': [round(float(x), 5) for x in guides.ravel()]}}]
     spot = {}
     for b in BONES:
         parent = PARENTS[b]
@@ -645,11 +846,19 @@ def write(looks, seam):
         if 'color' in part:
             shade = np.concatenate([np.round(part['color'] * 255), np.full((len(part['v']), 1), 255)], 1).astype(np.uint8)
             attributes['COLOR_0'] = push(shade, 'VEC4', 5121, True)
-        for key in ('paint', 'limb', 'strand', 'leather'):
+        for key in ('paint', 'limb', 'weave'):
             if key in part:
                 attributes[f'_{key.upper()}'] = f32(part[key], 'VEC4')
-        if 'along' in part:
-            attributes['_ALONG'] = f32(part['along'])
+        # The hair has many vertices, so its data is packed: metres as shares of 0.1.
+        for key in ('along', 'lean'):
+            if key in part:
+                attributes[f'_{key.upper()}'] = direction(part[key])
+        if 'guide' in part:
+            four = lambda a: np.concatenate([a, np.zeros((len(a), 4 - a.shape[1]), a.dtype)], 1)
+            attributes['_OFFSET'] = push(four(np.round(np.clip(part['offset'] / .1, -1, 1) * 32767).astype(np.int16)), 'VEC4', 5122, True)
+            attributes['_MIX'] = push(four(np.round(part['mix'] * 255).astype(np.uint8)), 'VEC4', 5121, True)
+            attributes['_GUIDE'] = push(part['guide'].astype(np.uint8), 'VEC4', 5121)
+            attributes['_STRAND'] = push(np.round(np.clip(part['strand'], 0, 1) * 255).astype(np.uint8), 'VEC4', 5121, True)
         wide = len(part['v']) > 65535
         primitive = {'attributes': attributes, 'material': slots[part['material']],
                      'indices': push(part['triangles'].astype(np.uint32 if wide else np.uint16).reshape(-1, 1), 'SCALAR', 5125 if wide else 5123, target=34963)}
@@ -682,7 +891,7 @@ def write(looks, seam):
 
 
 def lighter(part):
-    """Fewer triangles over the same vertices, for the crowd of replicas."""
+    """Fewer triangles over the same vertices, for shadows."""
     if part['name'] == 'Flyer.hair':
         # Two cards in five, with half the bends.
         first = np.arange(0, len(part['v']), hair.STEPS * 2)
@@ -691,7 +900,7 @@ def lighter(part):
         return np.stack([np.stack([a, a + 1, a + 5], 1), np.stack([a, a + 5, a + 4], 1)], 1).ravel()
     source = part['triangles'].astype(np.uint32).ravel()
     result = np.zeros_like(source)
-    count = meshoptimizer.simplify(result, source, part['v'].astype(np.float32), target_index_count=len(source) // 6 // 3 * 3, target_error=.02)
+    count = meshoptimizer.simplify(result, source, part['v'].astype(np.float32), target_index_count=len(source) // 4 // 3 * 3, target_error=.006)
     return result[:count]
 
 
@@ -728,27 +937,47 @@ def lift_nape(points, shape):
     return points
 
 
-def build_hair():
+def build_hair(jacket):
     select = real & (human.regions[quads] == 0).all(1)
     n = normals(body.v, quads[real])
     used = np.unique(quads[select])
     used = used[np.linalg.norm(body.v[used] - (J['head'] + [0, .075, .01]), axis=1) > .07]
-    v, n, triangles, uv, strand, along = hair.grow(body.v[used], n[used], J['head'])
-    add('Flyer.hair', v, triangles, head_weights(len(v)), 'Flyer.hair', n, uv, strand=strand, along=along)
+    # The hair lies on the head and neck, then on the jacket.
+    upper = np.unique(quads[real & (body.v[quads][..., 1] > 1.36).all(1) & (np.abs(body.v[quads][..., 0]) < .16).all(1)])
+    cloth = jacket[0][jacket[0][:, 1] > 1.10] + jacket[4][jacket[0][:, 1] > 1.10] * .012
+    around = np.concatenate([body.v[upper], cloth]), np.concatenate([n[upper], jacket[4][jacket[0][:, 1] > 1.10]])
+    mesh, guides = hair.grow(body.v[used], n[used], J['head'], around)
+    v = mesh.pop('v')
+    add('Flyer.hair', v, mesh.pop('triangles'), head_weights(len(v)), 'Flyer.hair', mesh.pop('n'), mesh.pop('uv'), **mesh)
+    return guides
+
+
+def bytes_of(array):
+    return (np.clip(array, 0, 1) * 255).round().astype(np.uint8)
 
 
 if CACHE and CACHE.exists():
-    shape, suit, folds = pickle.loads(CACHE.read_bytes())
-    parts.append(suit)
+    garments = pickle.loads(CACHE.read_bytes())
 else:
-    levels, shape = build_suit(body)
-    folds = build_cloth(levels, shape)
+    garments = tailor(body)
     if CACHE:
-        CACHE.write_bytes(pickle.dumps((shape, parts[-1], folds)))
+        CACHE.write_bytes(pickle.dumps(garments))
+shapes = {}
+for name, (levels, shape) in garments.items():
+    shown = kept(name, levels[-1][1], levels[-1][0])
+    if name != 'tee':
+        shown[:] = True
+    shapes[name] = shape, levels[-1][1][shown], levels[-1][2][shown]
+soft, _, _ = build_garment('tee', garments, shapes, 'Flyer.cotton', 1024)
+below, on_below, jeans = build_garment('jeans', garments, shapes, 'Flyer.denim', 2048)
+above, on_above, jacket = build_garment('jacket', garments, shapes, 'Flyer.denim', 2048)
+grown = np.asarray(Image.fromarray(on_above * 255).filter(ImageFilter.MaxFilter(9))) > 0
+denim = np.where(grown[..., None], above, below)
+build_collar(jacket)
+build_buttons(jacket, jeans)
 build_skin()
-build_gloves()
 build_face()
 build_boots()
-build_belt(shape)
-build_hair()
-write(materials(folds), cape_line(shape))
+guides = build_hair(jacket)
+fade = Image.fromarray(bytes_of(np.stack([denim[..., 2], denim[..., 3], denim[..., 2]], 2))).resize((1024, 1024), Image.LANCZOS)
+write(materials(Image.fromarray(bytes_of(denim[..., :3])), Image.fromarray(bytes_of(soft[..., :3])), fade), cape_line(garments['jacket'][1]), guides)
