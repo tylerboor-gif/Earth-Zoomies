@@ -8,45 +8,70 @@ const SLOT = Object.fromEntries(SLOTS.map((name, i) => [name, i]))
 const REAL_WINDOWS = 34
 const clamp = (value, min, max) => Math.max(min, Math.min(value, max))
 const byte = value => clamp(Math.round(value), 0, 255)
-const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-const minus = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+/** How much of a building is made: its bare shape for miles away, flat windows and doors, or everything. */
+export const BARE = -1, FLAT = 0, FULL = 1
 
 /** Triangles in metres east, north and up, counter-clockwise from outside, sorted by slot. */
 export class Skin {
-  constructor() {
-    this.position = []
-    this.normal = []
-    this.uv = []
-    this.colour = []
-    this.lists = SLOTS.map(() => [])
+  constructor(room = 256) {
+    this.count = 0
+    this.lists = SLOTS.map(() => undefined)
+    this.make(room)
+  }
+
+  make(room) {
+    const { position, normal, uv, colour } = this
+    this.room = room
+    Object.assign(this, { position: new Float32Array(room * 3), normal: new Float32Array(room * 3), uv: new Float32Array(room * 2), colour: new Uint8Array(room * 4) })
+    if (!position) return
+    this.position.set(position)
+    this.normal.set(normal)
+    this.uv.set(uv)
+    this.colour.set(colour)
   }
 
   face(slot, points, n, uvs, colour, extra = 0) {
-    const start = this.position.length / 3, list = this.lists[SLOT[slot]]
-    const size = Math.hypot(...n) || 1
-    points.forEach((p, i) => {
-      this.position.push(...p)
-      this.normal.push(n[0] / size, n[1] / size, n[2] / size)
-      this.uv.push(...uvs[i])
-      this.colour.push(byte(colour[0]), byte(colour[1]), byte(colour[2]), extra)
-    })
+    const [a] = points, start = this.count, list = this.lists[SLOT[slot]] ??= [], before = list.length
     for (let i = 2; i < points.length; i++) {
-      const facing = cross(minus(points[i - 1], points[0]), minus(points[i], points[0]))
-      const area = Math.hypot(...facing)
-      if (area < 1e-7) continue
-      if (facing[0] * n[0] + facing[1] * n[1] + facing[2] * n[2] < 0) list.push(start, start + i, start + i - 1)
+      const b = points[i - 1], c = points[i]
+      const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2]
+      const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx
+      if (x * x + y * y + z * z < 1e-13) continue
+      if (x * n[0] + y * n[1] + z * n[2] < 0) list.push(start, start + i, start + i - 1)
       else list.push(start, start + i - 1, start + i)
     }
+    if (list.length === before) return false
+    while (start + points.length > this.room) this.make(this.room * 2)
+    const size = Math.hypot(n[0], n[1], n[2]) || 1, { position, normal, uv } = this
+    for (let i = 0; i < points.length; i++) {
+      const at = start + i, p = points[i]
+      position[at * 3] = p[0]
+      position[at * 3 + 1] = p[1]
+      position[at * 3 + 2] = p[2]
+      normal[at * 3] = n[0] / size
+      normal[at * 3 + 1] = n[1] / size
+      normal[at * 3 + 2] = n[2] / size
+      uv[at * 2] = uvs[i][0]
+      uv[at * 2 + 1] = uvs[i][1]
+      this.colour[at * 4] = byte(colour[0])
+      this.colour[at * 4 + 1] = byte(colour[1])
+      this.colour[at * 4 + 2] = byte(colour[2])
+      this.colour[at * 4 + 3] = extra
+    }
+    this.count += points.length
+    return true
   }
 
   finish() {
-    const indices = [], sections = []
+    const sections = [], indices = new Uint32Array(this.lists.reduce((sum, list) => sum + (list?.length ?? 0), 0)), { count } = this
+    let first = 0
     this.lists.forEach((list, slot) => {
-      if (!list.length) return
-      sections.push({ slot, first: indices.length, count: list.length })
-      for (const index of list) indices.push(index)
+      if (!list?.length) return
+      sections.push({ slot, first, count: list.length })
+      indices.set(list, first)
+      first += list.length
     })
-    return { position: new Float32Array(this.position), normal: new Float32Array(this.normal), uv: new Float32Array(this.uv), colour: new Uint8Array(this.colour), indices: new Uint32Array(indices), sections }
+    return { position: this.position.subarray(0, count * 3), normal: this.normal.subarray(0, count * 3), uv: this.uv.subarray(0, count * 2), colour: this.colour.subarray(0, count * 4), indices, sections }
   }
 }
 
@@ -237,19 +262,22 @@ function drawWall(skin, wall, detail) {
   const easel = new Easel(skin, wall, detail), [a, b, c, d] = wall.corners, { kind } = wall
   const low = [a.v, b.v], high = [d.v, c.v], width = easel.width
   let look
-  if (kind === 19) {
+  if (detail === BARE && kind !== 19) {
+    look = kind === 4 || kind === 12 ? otherWall({ ...wall, width: 0 }) : homeWall({ ...wall, flag: wall.flag & 248 | ((wall.flag & 7) === 4 ? 4 : 3), width: 0 })
+    look.openings = []
+  } else if (kind === 19) {
     const bays = Math.floor(wall.width / 2048), floors = Math.floor(wall.top / 2048), run = wall.width - bays * 2048, tall = wall.top - floors * 2048, step = wall.family >> 4, ground = step ? 2.4 + step * .3 : 0
     const all = { ...wall, width, first: a.u, bays, run, floors, tall, ground, family: wall.family & 15 }
     look = cityWall(all)
-    const real = detail ? look.openings.filter(({ y, hy }) => y + hy < REAL_WINDOWS) : [], storey = floors ? (tall - ground) / floors : tall
-    const whole = Math.max(ground, ground + Math.floor((REAL_WINDOWS - ground) / storey) * storey), split = detail ? Math.min(high[0], whole) : low[0]
+    const real = detail > 0 ? look.openings.filter(({ y, hy }) => y + hy < REAL_WINDOWS) : [], storey = floors ? (tall - ground) / floors : tall
+    const whole = Math.max(ground, ground + Math.floor((REAL_WINDOWS - ground) / storey) * storey), split = detail > 0 ? Math.min(high[0], whole) : low[0]
     const painted = (from, to) => {
       // The material draws the windows: one unit across is a bay, one unit up is a storey, and below zero is the ground floor.
       const bay = run / Math.max(1, bays), up = y => y < ground ? (y - ground) / Math.max(ground, .1) : (y - ground) / storey
       const extra = all.family + (wall.flag & 3) * 16 + (wall.flag & 8 ? 64 : 0)
       for (const [p, q] of from < ground && to > ground ? [[from, ground], [ground, to]] : [[from, to]]) easel.flat('Facade', [[0, p], [width, p], [width, q], [0, q]], 0, wall.colour, { extra, uv: [[a.u / bay, up(p)], [(a.u + width) / bay, up(p)], [(a.u + width) / bay, up(q)], [a.u / bay, up(q)]] })
     }
-    if (!detail || !real.length) {
+    if (detail <= 0 || !real.length) {
       if (look.openings.length) return painted(low[0], high[0])
     } else if (split < high[0] - .01) {
       painted(split, high[0])
@@ -272,7 +300,7 @@ function drawWall(skin, wall, detail) {
     paint(look.slot, [skirt.high, skirt.high], high, colour)
   } else paint(look.slot, low, high, colour)
   for (const hole of holes) hole.type === 'window' ? drawWindow(easel, hole, colour) : drawDoor(easel, hole)
-  if (!detail) return
+  if (detail <= 0) return
   for (const { x0, x1, y0, y1, out, colour, slot } of look.boards) {
     // Boards stop at the frames of doors and windows.
     let runs = [[x0, x1]]
@@ -286,7 +314,7 @@ const type = hole => hole.type !== 'window'
 function drawGable(skin, { corners, ...one }, detail) {
   const look = gableDress({ ...one, width: corners[0].width, top: corners[0].top }), points = corners.map(({ p }) => p)
   skin.face(look.slot, points, one.n, corners.map(({ u, v }) => [u, v]), one.colour)
-  if (!detail) return
+  if (detail <= 0) return
   // The first corner tells where the drawing starts.
   const { p, u, v } = corners[0], far = corners.reduce((best, other) => Math.abs(other.u - u) > Math.abs(best.u - u) ? other : best)
   const run = far.u - u || 1, t = [(far.p[0] - p[0]) / run, (far.p[1] - p[1]) / run], size = Math.hypot(...t) || 1
@@ -301,8 +329,8 @@ function drawGable(skin, { corners, ...one }, detail) {
 
 const ROOFS = { 20: 'RoofShingle', 21: 'RoofTile', 22: 'RoofMetal', 23: 'RoofFlat', 24: 'Glass' }
 
-/** Everything of a building that shows from outside. detail: 0 from afar, 1 from nearby. */
-export function skinOf(mesh, range, detail) {
+/** Everything of a building that shows from outside. detail: BARE, FLAT or FULL. wires: takes the lines that hang over streets, two ends each. */
+export function skinOf(mesh, range, detail, wires) {
   const skin = new Skin(), paving = new Skin(), { walls, faces } = strokes(mesh, range, detail > 0)
   for (const wall of walls) drawWall(skin, wall, detail)
   for (const face of faces) {
@@ -313,6 +341,17 @@ export function skinOf(mesh, range, detail) {
     }
     if ([1, 2, 3, 5].includes(kind) && Math.abs(n[2]) < .02 && face.box === undefined) {
       drawGable(skin, face, detail)
+      continue
+    }
+    // Boards and gutters are too thin to show from afar.
+    if (detail === BARE && !kind && face.box === undefined) continue
+    const far = wires && corners.length === 3 && corners.findIndex(({ p }, i) => p.every((value, k) => value === corners[(i + 1) % 3].p[k]))
+    if (far !== false && far !== undefined && far >= 0) {
+      // A line is given as strips of no width, more than once.
+      const [one, two] = [corners[far].p, corners[(far + 2) % 3].p], line = one[0] < two[0] || one[0] === two[0] && one[1] < two[1] ? [...one, ...two] : [...two, ...one]
+      let known = false
+      for (let back = 6; back <= 48 && !known && back <= wires.length; back += 6) known = line.every((value, i) => value === wires[wires.length - back + i])
+      if (!known) wires.push(...line)
       continue
     }
     const use = flag & 15, slot = ROOFS[kind] ?? ([1, 5].includes(kind) ? 'Siding' : kind === 2 || kind === 0 && use === 6 ? 'Brick' : kind === 0 && use === 7 || kind === 12 || kind === 17 ? 'Stone' : kind === 0 && use === 8 ? 'Soil' : kind === 0 ? 'Trim'

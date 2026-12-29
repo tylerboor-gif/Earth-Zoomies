@@ -68,6 +68,13 @@ export function corner({ floats, bytes }, index) {
 export function strokes(mesh, { from, to }, close = true) {
   const walls = [], faces = []
   const read = (source, list, first, last, small, boxes) => {
+    // Boxes come in the order they were drawn, and so do most triangles.
+    let next = 0
+    const boxOf = index => {
+      if (!(boxes[next]?.[0] <= index)) next = 0
+      while (next < boxes.length && boxes[next][1] <= index) next++
+      return next < boxes.length && boxes[next][0] <= index ? next : -1
+    }
     for (let i = first; i < last;) {
       const [a, b, c] = [list[i], list[i + 1], list[i + 2]]
       if (a === b) {
@@ -75,7 +82,7 @@ export function strokes(mesh, { from, to }, close = true) {
         continue
       }
       const one = corner(source, a), quad = i + 5 < last && list[i + 3] === a && list[i + 4] === c && b === a + 1 && c === a + 2 && list[i + 5] === a + 3
-      const box = boxes.findIndex(([low, high]) => a >= low && a < high)
+      const box = boxOf(a)
       const corners = [one, corner(source, b), corner(source, c)]
       if (quad) corners.push(corner(source, a + 3))
       const upright = Math.abs(corners[0].n[2]) < .02
