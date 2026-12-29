@@ -1,6 +1,6 @@
 import {
   BlendEquation, BlendFunction, BoundingSphere, Buffer, BufferUsage, Cartesian2, Cartesian3, ComponentDatatype, DrawCommand, IndexDatatype, Pass, PrimitiveType, RenderState,
-  Sampler, ShaderProgram, Texture, TextureMagnificationFilter, TextureMinificationFilter, TextureWrap, VertexArray,
+  Sampler, ShaderProgram, TextureMagnificationFilter, TextureMinificationFilter, TextureWrap, VertexArray,
 } from 'cesium'
 import { CARS, CAR_STRIDE } from './parking.js'
 import { carShaders } from './shaders.js'
@@ -12,7 +12,7 @@ const CORNER_BYTES = 20, COPY_BYTES = 20, SIZES = 4
 const REACH = [12, 40, 125], MOST = [5, 30, 260]
 // How far the eye may move before the cars around it are sorted again.
 const STEP = 2
-const PICTURES = ['colour', 'shape', 'metal']
+const PICTURES = ['colour', 'shape', 'metal'], STRIP = 128
 const { SHORT, UNSIGNED_BYTE, UNSIGNED_SHORT, FLOAT } = ComponentDatatype
 
 async function fetched(name) {
@@ -26,7 +26,8 @@ export const fileSize = sizes => Math.max(...sizes.map(({ at, corners, indices, 
 
 /** The models of all parked cars. Plain ones load at the start, and detailed ones when a player comes close. */
 export class Garage {
-  constructor() {
+  constructor(uploads) {
+    this.uploads = uploads
     this.models = CARS.map(() => ({ sizes: [] }))
     // Uploads that wait for a frame of their own.
     this.waiting = []
@@ -57,25 +58,24 @@ export class Garage {
     const { name } = CARS[kind]
     this.want(`${name}.bin`, fileSize(CARS[kind].sizes.slice(0, 2)), bytes => context => { for (const size of [0, 1]) this.place(context, kind, size, bytes) })
     for (const picture of PICTURES) fetched(`${name}-${picture}.webp`).then(async response => {
-      const image = await createImageBitmap(await response.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })
-      this.waiting.push(context => {
-        const texture = new Texture({ context, source: image, flipY: false, preMultiplyAlpha: false, sampler: new Sampler({ wrapS: TextureWrap.REPEAT, wrapT: TextureWrap.REPEAT,
-          minificationFilter: TextureMinificationFilter.LINEAR_MIPMAP_LINEAR, magnificationFilter: TextureMagnificationFilter.LINEAR, maximumAnisotropy: 4 }) })
+      const asIs = { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }, image = await createImageBitmap(await response.blob(), asIs), { width, height } = image
+      const strips = await Promise.all(Array.from({ length: Math.ceil(height / STRIP) }, (_, i) => createImageBitmap(image, 0, i * STRIP, width, Math.min(STRIP, height - i * STRIP), asIs)))
+      image.close()
+      this.waiting.push(context => this.uploads.batch(context).strips(strips, { width, height, sampler: new Sampler({ wrapS: TextureWrap.REPEAT, wrapT: TextureWrap.REPEAT,
+        minificationFilter: TextureMinificationFilter.LINEAR_MIPMAP_LINEAR, magnificationFilter: TextureMagnificationFilter.LINEAR, maximumAnisotropy: 4 }) }, texture => {
         texture.generateMipmap()
-        image.close()
         model[picture] = texture
-      })
+      }))
     }).catch(error => console.warn('A car could not load.', error))
   }
 
   place(context, kind, size, bytes) {
-    const { at, corners, indices, wide } = CARS[kind].sizes[size], split = at + corners * CORNER_BYTES
-    const vertexBuffer = Buffer.createVertexBuffer({ context, typedArray: new Uint8Array(bytes, at, corners * CORNER_BYTES), usage: BufferUsage.STATIC_DRAW })
-    const indexBuffer = Buffer.createIndexBuffer({ context, typedArray: new (wide ? Uint32Array : Uint16Array)(bytes, split, indices), usage: BufferUsage.STATIC_DRAW,
-      indexDatatype: wide ? IndexDatatype.UNSIGNED_INT : IndexDatatype.UNSIGNED_SHORT })
+    const { at, corners, indices, wide } = CARS[kind].sizes[size], split = at + corners * CORNER_BYTES, sent = this.uploads.batch(context)
+    const vertexBuffer = sent.vertices(new Uint8Array(bytes, at, corners * CORNER_BYTES))
+    const indexBuffer = sent.indices(new (wide ? Uint32Array : Uint16Array)(bytes, split, indices), wide ? IndexDatatype.UNSIGNED_INT : IndexDatatype.UNSIGNED_SHORT)
     // Shared by the streets of many tiles, so a street that goes must not take them along.
     vertexBuffer.vertexArrayDestroyable = indexBuffer.vertexArrayDestroyable = false
-    this.models[kind].sizes[size] = { vertexBuffer, indexBuffer }
+    this.models[kind].sizes[size] = { vertexBuffer, indexBuffer, sent }
   }
 
   /** The dark patch under a car. */
@@ -94,7 +94,7 @@ export class Garage {
     return this.ground
   }
 
-  /** Call often: it does one upload a frame. */
+  /** Call often: it starts one upload a frame. */
   update({ context, frameNumber }) {
     this.begin()
     if (this.frame === frameNumber) return
@@ -104,7 +104,7 @@ export class Garage {
 
   ready(kind, size) {
     const model = this.models[kind]
-    return Boolean(model.sizes[size] && (size > 1 || PICTURES.every(picture => model[picture])))
+    return Boolean(model.sizes[size]?.sent.done && (size > 1 || PICTURES.every(picture => model[picture])))
   }
 
   prepare(context) {
@@ -165,6 +165,7 @@ export class Fleet {
     const key = kind * SIZES + size, known = this.rows.get(key)
     if (known?.room >= room) return known
     this.drop(known)
+    this.trials = undefined
     const { garage } = this, model = garage.models[kind], { indices, glass } = CARS[kind].sizes[size], half = new Cartesian2(CARS[kind].long / 2, CARS[kind].wide / 2)
     garage.prepare(context)
     const space = Math.max(8, Math.ceil(room * 1.5)), copies = Buffer.createVertexBuffer({ context, sizeInBytes: space * COPY_BYTES, usage: BufferUsage.DYNAMIC_DRAW })
@@ -188,6 +189,17 @@ export class Fleet {
     if (fine) row.commands.push(command({ vertexArray: body, offset: glass, count: indices - glass, renderState: garage.clear, pass: Pass.TRANSLUCENT }))
     this.rows.set(key, row)
     return row
+  }
+
+  /** Behind the title screen: paint, glass and ground patch drawn once, so that the first car near a player costs no pause. */
+  rehearse(frameState) {
+    const { garage } = this, { context, camera } = frameState
+    garage.update(frameState)
+    if (!garage.ready(0, 2)) return []
+    this.trials ??= this.row(context, 0, 2, 1).commands.map(block => ({ distance: 1, block: Object.assign(DrawCommand.shallowClone(block),
+      { count: 3, instanceCount: 1, boundingVolume: new BoundingSphere(new Cartesian3(), 2000) }) }))
+    for (const { block } of this.trials) Cartesian3.clone(camera.positionWC, block.boundingVolume.center)
+    return this.trials
   }
 
   drop(row) {

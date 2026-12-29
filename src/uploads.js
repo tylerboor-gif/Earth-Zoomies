@@ -88,4 +88,22 @@ class Batch {
       return rows * rowBytes
     })
   }
+
+  /** strips: images as wide as the picture, from its first row down. One of them is the least that goes in a frame. */
+  strips(strips, { width, height, ...options }, finish) {
+    const texture = new Texture({ context: this.context, width, height, flipY: false, preMultiplyAlpha: false, ...options })
+    let top = 0
+    return this.push(texture, strips.length, function (budget) {
+      let sent = 0
+      do {
+        const strip = strips[this.at++], { height: rows } = strip
+        texture.copyFrom({ xOffset: 0, yOffset: top, source: strip })
+        strip.close()
+        top += rows
+        sent += rows * width * 4
+      } while (sent < budget && this.at < this.end)
+      if (this.at >= this.end) finish?.(texture)
+      return sent
+    })
+  }
 }
