@@ -52,7 +52,7 @@ void SZoomiesMenu::Construct(const FArguments& Args)
 	const TSharedRef<SWrapBox> Favourites = SNew(SWrapBox).UseAllottedSize(true).InnerSlotPadding(FVector2D(8, 8));
 	for (const FPlace& Place : PlaceSearch::Favourites())
 	{
-		Favourites->AddSlot()[ Button(FText::FromString(Place.Name), FOnClicked::CreateLambda([this, Place] { OnPlace.ExecuteIfBound(Place); return FReply::Handled(); })) ];
+		Favourites->AddSlot()[ Button(FText::FromString(Place.Name), FOnClicked::CreateLambda([this, Place] { Pick(Place); return FReply::Handled(); })) ];
 	}
 
 	const FSimpleDelegate OnQuit = Args._OnQuit;
@@ -62,7 +62,7 @@ void SZoomiesMenu::Construct(const FArguments& Args)
 		+ SVerticalBox::Slot().AutoHeight()
 		[ Words(LOCTEXT("Title", "EARTH\nZOOMIES"), 58, 1.0f, "Black") ]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 26)
-		[ Words(LOCTEXT("Lead", "Pick a spot on Earth. You start three miles above it."), 14, 0.75f) ]
+		[ Words(LOCTEXT("Lead", "Pick a spot on Earth. You start a mile above it."), 14, 0.75f) ]
 		+ SVerticalBox::Slot().AutoHeight()
 		[
 			SNew(SHorizontalBox)
@@ -148,6 +148,13 @@ FReply SZoomiesMenu::OnKeyDown(const FGeometry& Geometry, const FKeyEvent& Event
 	return SCompoundWidget::OnKeyDown(Geometry, Event);
 }
 
+void SZoomiesMenu::Pick(const FPlace& Place)
+{
+	Note = LOCTEXT("Finding", "Finding the ground there…");
+	// May close this menu.
+	OnPlace.ExecuteIfBound(Place);
+}
+
 void SZoomiesMenu::Search()
 {
 	if (bSearching) return;
@@ -160,7 +167,7 @@ void SZoomiesMenu::Search()
 		if (!Menu) return;
 		Menu->bSearching = false;
 		Menu->Note = FText::FromString(Why);
-		if (Place) Menu->OnPlace.ExecuteIfBound(*Place);
+		if (Place) Menu->Pick(*Place);
 	});
 }
 

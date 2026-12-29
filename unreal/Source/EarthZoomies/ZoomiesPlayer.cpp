@@ -10,6 +10,7 @@
 #include "Kismet/KismetSystemLibrary.h"
 #include "PlaceSearch.h"
 #include "Styling/CoreStyle.h"
+#include "TimerManager.h"
 #include "Widgets/SOverlay.h"
 #include "Widgets/Text/STextBlock.h"
 #include "ZoomiesEarth.h"
@@ -23,7 +24,9 @@
 
 namespace
 {
-	constexpr double DropHeight = 5000.0; // metres above the sea
+	constexpr double Fall = 1500.0;        // metres; ZoomiesFlight is tuned for 13 seconds of this
+	constexpr double BlindHeight = 5000.0; // metres, where the ground's height is unknown
+	constexpr float LongestWait = 10.0f;   // seconds to find out
 }
 
 void AZoomiesPlayer::BeginPlay()
@@ -102,7 +105,7 @@ void AZoomiesPlayer::OpenMenu()
 	Menu = SNew(SZoomiesMenu)
 		.bCanResume(bDropped)
 		.OnPlace_Lambda([Weak](const FPlace& Place) { if (Weak.IsValid()) Weak->DropAt(Place); })
-		.OnResume_Lambda([Weak] { if (Weak.IsValid()) Weak->CloseMenu(); })
+		.OnResume_Lambda([Weak] { if (Weak.IsValid() && !Weak->bFinding) Weak->CloseMenu(); })
 		.OnKeyChanged_Lambda([Weak] { if (Weak.IsValid() && Weak->Globe) Weak->Globe->ReloadGround(); })
 		.OnQuit_Lambda([Weak] { if (Weak.IsValid()) UKismetSystemLibrary::QuitGame(Weak.Get(), Weak.Get(), EQuitPreference::Quit, false); })
 		.Trouble_Lambda([Weak] { return Weak.IsValid() && Weak->Globe ? Weak->Globe->GetTrouble() : FText::GetEmpty(); });
@@ -132,10 +135,32 @@ void AZoomiesPlayer::DropAt(const FPlace& Place)
 	AZoomiesFlyer* Hero = Flyer();
 	if (!Hero || !Globe) return;
 
-	bDropped = true;
 	Globe->GoTo(Place.Lon, Place.Lat);
-	Hero->StartDrop(UZoomiesEarth::Get(this)->PlaceToWorld(Place.Lon, Place.Lat, DropHeight).GetLocation());
+	Hero->WatchFromSpace();
+	bFinding = true;
+
+	const int32 This = ++Asked;
+	const TWeakObjectPtr<AZoomiesPlayer> Weak(this);
+	const auto Go = [Weak, This, Lon = Place.Lon, Lat = Place.Lat](TOptional<double> Height)
+	{
+		if (Weak.IsValid() && Weak->bFinding && Weak->Asked == This) Weak->StartFall(Lon, Lat, Height);
+	};
+	GetWorldTimerManager().SetTimer(GivingUp, FTimerDelegate::CreateLambda([Go] { Go({}); }), LongestWait, false);
+	Globe->FindHeight(Place.Lon, Place.Lat, Go);
+}
+
+void AZoomiesPlayer::StartFall(double Lon, double Lat, TOptional<double> GroundHeight)
+{
+	bFinding = false;
+	GetWorldTimerManager().ClearTimer(GivingUp);
+	AZoomiesFlyer* Hero = Flyer();
+	if (!Hero) return;
+
+	const UZoomiesEarth* Earth = UZoomiesEarth::Get(this);
+	const double Height = GroundHeight ? *GroundHeight + Fall : BlindHeight;
+	bDropped = true;
 	CloseMenu();
+	Hero->StartDrop(Earth->GeoToWorld(Lon, Lat, Height));
 }
 
 FText AZoomiesPlayer::Reading() const

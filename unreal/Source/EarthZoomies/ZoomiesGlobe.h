@@ -28,6 +28,12 @@ public:
 	/** Moves the world to a place on Earth and lights it for a late afternoon there. */
 	void GoTo(double Lon, double Lat);
 
+	/**
+	 * Finds the ground's height above the ellipsoid, in metres. Calls back once on the game
+	 * thread, maybe at once, with nothing if Google's ground could not say.
+	 */
+	void FindHeight(double Lon, double Lat, TFunction<void(TOptional<double>)> Done);
+
 	/** Loads the ground again, with or without Google, after the key has changed. */
 	void ReloadGround();
 

@@ -1,8 +1,10 @@
 #include "ZoomiesGlobe.h"
 
+#include "Async/Async.h"
 #include "Cesium3DTileset.h"
 #include "Cesium3DTilesetLoadFailureDetails.h"
 #include "CesiumGeoreference.h"
+#include "CesiumSampleHeightResult.h"
 #include "CesiumSunSky.h"
 #include "CesiumUrlTemplateRasterOverlay.h"
 #include "Engine/PostProcessVolume.h"
@@ -90,6 +92,24 @@ void AZoomiesGlobe::ReloadGround()
 	}
 	Ground->FinishSpawning(FTransform::Identity);
 	if (!bGoogle) AddPhotos();
+}
+
+void AZoomiesGlobe::FindHeight(double Lon, double Lat, TFunction<void(TOptional<double>)> Done)
+{
+	if (!bGoogle)
+	{
+		// The smooth globe is the ellipsoid itself.
+		Done(0.0);
+		return;
+	}
+	Ground->SampleHeightMostDetailed({ FVector(Lon, Lat, 0.0) }, FCesiumSampleHeightMostDetailedCallback::CreateLambda(
+		[Done](ACesium3DTileset*, const TArray<FCesiumSampleHeightResult>& Results, const TArray<FString>&)
+		{
+			TOptional<double> Height;
+			if (!Results.IsEmpty() && Results[0].SampleSuccess) Height = Results[0].LongitudeLatitudeHeight.Z;
+			// Cesium does not promise which thread this is.
+			AsyncTask(ENamedThreads::GameThread, [Done, Height] { Done(Height); });
+		}));
 }
 
 void AZoomiesGlobe::AddPhotos()

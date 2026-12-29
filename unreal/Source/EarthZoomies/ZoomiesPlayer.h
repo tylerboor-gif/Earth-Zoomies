@@ -25,7 +25,9 @@ public:
 private:
 	void OpenMenu();
 	void CloseMenu();
+	/** Looks up the ground's height first, so that every fall is equally long. */
 	void DropAt(const FPlace& Place);
+	void StartFall(double Lon, double Lat, TOptional<double> GroundHeight);
 	FText Reading() const;
 	FText Credits() const;
 	AZoomiesFlyer* Flyer() const;
@@ -33,5 +35,8 @@ private:
 	UPROPERTY() TObjectPtr<AZoomiesGlobe> Globe;
 	TSharedPtr<SZoomiesMenu> Menu;
 	TSharedPtr<SWidget> Display;
+	FTimerHandle GivingUp;
+	int32 Asked = 0; // counts drops, so that a late answer to an older one is ignored
+	bool bFinding = false;
 	bool bDropped = false;
 };

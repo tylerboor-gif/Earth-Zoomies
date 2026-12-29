@@ -27,6 +27,7 @@ public:
 	virtual FReply OnKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
 
 private:
+	void Pick(const FPlace& Place);
 	void Search();
 	FReply SaveKey();
 	FReply RemoveKey();
