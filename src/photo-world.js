@@ -17,6 +17,7 @@ const DISTRICTS = [
 const QUALITY = {
   low: { error: 26, cache: 38, range: 1450 },
   balanced: { error: 16, cache: 72, range: 2350 },
+  phone: { error: 22, cache: 38, range: 1800 },
   high: { error: 10, cache: 120, range: 3300 },
 }
 const CC_BY = '<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>'

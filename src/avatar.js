@@ -1379,7 +1379,7 @@ export class AvatarEffects {
     this.quality = clamp(asNumber(value, 1.5), 0.65, 2);
     this.suburbFill.setQuality(preset);
     if (this.sunLight && !this.isSoftwareGl) {
-      const sz = preset === 'low' ? 1024 : 2048;
+      const sz = preset === 'low' || preset === 'phone' ? 1024 : 2048;
       if (this.sunLight.shadow.mapSize.x !== sz) {
         this.sunLight.shadow.mapSize.set(sz, sz);
         this.sunLight.shadow.map?.dispose();

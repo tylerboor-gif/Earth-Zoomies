@@ -24,6 +24,7 @@ const NEAR_STRIDE = 12
 export const TREE_QUALITY = {
   low: { full: 0, fullMost: 0, plain: 3.5, plainMost: 45, thin: 550, reach: 3600, shadows: 0 },
   balanced: { full: 2.4, fullMost: 34, plain: 7.5, plainMost: 105, thin: 750, reach: 7000, shadows: 300 },
+  phone: { full: 1.6, fullMost: 14, plain: 5, plainMost: 60, thin: 550, reach: 5000, shadows: 120 },
   high: { full: 3.4, fullMost: 58, plain: 13, plainMost: 210, thin: 1900, reach: 11000, shadows: 620 },
 }
 
@@ -41,7 +42,7 @@ const picture = async (name, scale = 1) => {
 /** The models and pictures of all kinds, made by tools/plants. They load once and every place shares them. */
 export class TreeModels {
   load(quality) {
-    const scale = quality === 'low' ? .5 : 1
+    const scale = quality === 'low' || quality === 'phone' ? .5 : 1
     return this.loading ??= Promise.all([fetch(`${BASE}trees.json`).then(response => response.json()), fetch(`${BASE}trees.bin`).then(response => response.arrayBuffer()),
       picture('sprays.webp', scale), picture('bark.webp', scale), picture('far-colour.webp', scale), picture('far-shape.webp', scale), picture('far-grain.webp', scale)])
       .then(files => { this.files = files }, error => {

@@ -23,6 +23,7 @@ const HEIGHT_GRID = HEIGHT_CELLS + 2
 const QUALITY = {
   low: { radius: 1, tiles: 5, cache: 9, features: 2200, height: 3000, fine: 130 },
   balanced: { radius: 1, tiles: 9, cache: 13, features: 5500, height: 5000, fine: 225 },
+  phone: { radius: 1, tiles: 5, cache: 6, features: 4000, height: 3600, fine: 170 },
   high: { radius: 2, tiles: 21, cache: 28, features: 9000, height: 6500, fine: 300 },
 }
 const SUN = new Cartesian3(...SUNWARD)

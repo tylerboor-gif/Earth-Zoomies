@@ -18,6 +18,8 @@ import { MAUSOLEUM } from './wonders/mausoleum-layout.js'
 import { ARTEMIS } from './wonders/artemis-layout.js'
 import { KEY_PATTERN, openKeyStore } from './google-key.js'
 import { needsReload } from './google-scenery.js'
+import { byTouch, shell, strained } from './phone/device.js'
+import { keychain, tellApp } from './phone/app.js'
 
 globalThis.CESIUM_BASE_URL = new URL('./cesium/', document.baseURI).href
 
@@ -53,8 +55,11 @@ const callout = byId('callout')
 const preferredMotion = matchMedia('(prefers-reduced-motion: reduce)')
 const number = new Intl.NumberFormat('en', { maximumFractionDigits: 0 })
 
+// A phone has its own picture, and the plain one for when that is too much.
+const qualities = byTouch ? ['phone', 'low'] : ['low', 'balanced', 'high']
+const FLYER_DETAIL = { low: .8, balanced: 1.2, high: 1.65, phone: 1.5 }
 const defaults = {
-  quality: 'balanced', units: 'imperial', sensitivity: 1, volume: 0.45,
+  quality: byTouch ? 'phone' : 'balanced', units: 'imperial', sensitivity: 1, volume: 0.45,
   'ground-over-google': 'off',
   'superhero-landing': false,
   'speed-effects': !preferredMotion.matches,
@@ -102,6 +107,7 @@ let keyStore
 
 let world
 let effects
+let touch
 let jumpPressed = false
 let pilotWarmed = false
 let pilotReady = false
@@ -130,7 +136,7 @@ function loadSettings() {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey)) ?? {}
     return {
-      quality: ['low', 'balanced', 'high'].includes(saved.quality) ? saved.quality : defaults.quality,
+      quality: strained ? 'low' : qualities.includes(saved.quality) ? saved.quality : defaults.quality,
       units: ['metric', 'imperial'].includes(saved.units) ? saved.units : defaults.units,
       sensitivity: Number.isFinite(saved.sensitivity) ? Math.min(2, Math.max(.4, saved.sensitivity)) : defaults.sensitivity,
       volume: Number.isFinite(saved.volume) ? Math.min(1, Math.max(0, saved.volume)) : defaults.volume,
@@ -153,10 +159,32 @@ const performanceLog = new PerformanceLog()
 performanceLog.watch(globalThis.WebGL2RenderingContext?.prototype)
 byId('save-log').addEventListener('click', () => {
   const { width, height } = world.pictureState
-  saveText('earth-zoomies-performance.txt', performanceLog.text({
-    ...describeMachine(world.scene.context._gl), graphics: `${settings.quality}, drawn at ${width} x ${height}`, google: world.google.active ? 'on' : 'off',
-  }))
+  const text = performanceLog.text({
+    ...describeMachine(world.scene.context._gl), ...shell && { app: `iPhone, ${shell.memory} GB, closed by iOS ${shell.closures} times` }, graphics: `${settings.quality}, drawn at ${width} x ${height}`, google: world.google.active ? 'on' : 'off',
+  })
+  if (shell) tellApp('share', { name: 'earth-zoomies-performance.txt', text })
+  else saveText('earth-zoomies-performance.txt', text)
 })
+
+if (byTouch) {
+  const { TouchControls, inThumbs, phoneMenus } = await import('./phone/touch.js')
+  const key = (code, down) => window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { code }))
+  touch = new TouchControls({
+    parent: byId('game'), surface: earth, key, sensitivity: () => settings.sensitivity,
+    look(yaw, pitch) {
+      if (state.screen !== 'playing') return
+      flight.look(yaw, pitch)
+      state.lookImpulse = Math.max(-.24, Math.min(.24, state.lookImpulse + yaw * .6))
+    },
+    onTap() { if (!state.showHUD) key('KeyH', true) },
+  })
+  touch.wording = inThumbs
+  phoneMenus({
+    qualities: [['phone', 'Standard'], ['low', 'Light']],
+    recover() { resume(); recoverFlight() },
+    hideDisplay() { resume(); key('KeyH', true) },
+  })
+}
 
 const frameRate = new FrameRate(byId('hud').parentElement)
 frameRate.show(settings['frame-rate'])
@@ -166,7 +194,7 @@ function updateSettings() {
   frameRate.show(settings['frame-rate'])
   world?.setQuality(settings.quality)
   effects?.setVolume(settings.volume)
-  effects?.setQuality({ low: .8, balanced: 1.2, high: 1.65 }[settings.quality], settings.quality)
+  effects?.setQuality(FLYER_DETAIL[settings.quality], settings.quality)
   effects?.setSuburbFillMode(settings['ground-over-google'])
   try {
     localStorage.setItem(storageKey, JSON.stringify(settings))
@@ -203,7 +231,7 @@ function simPosition(place) {
 }
 
 function announce(message, seconds = 3.5) {
-  callout.textContent = message
+  callout.textContent = touch ? touch.wording(message) : message
   callout.hidden = !message
   state.calloutTime = seconds
 }
@@ -286,10 +314,12 @@ function clearMovement() {
   keys.clear()
   dragging = false
   jumpPressed = false
+  touch?.release()
 }
 
 function setScreen(screen) {
   state.screen = screen
+  tellApp('playing', screen === 'playing')
   document.body.dataset.state = screen
   byId('welcome').hidden = screen !== 'welcome'
   updateHUDVisibility()
@@ -510,7 +540,8 @@ function showMenuScreen(name) {
   for (const screen of Object.keys(names)) byId(`screen-${screen}`).hidden = screen !== name
   if (name === 'location') {
     renderLocalResults()
-    query.focus()
+    // On a phone the keyboard would hide the places to choose from.
+    if (!byTouch) query.focus()
     if (!world?.google.active) {
       void loadLocalPlaces().then(count => {
         cityCount = count
@@ -574,6 +605,7 @@ query.addEventListener('input', () => {
 })
 byId('search-form').addEventListener('submit', async event => {
   event.preventDefault()
+  if (byTouch) query.blur()
   const text = query.value.trim()
   if (text.length < 2) {
     searchStatus.textContent = 'Enter a city, landmark or street address.'
@@ -648,10 +680,10 @@ function connectGoogle() {
 
 function showKeyState() {
   const saved = Boolean(keyStore?.load())
-  const where = keyStore?.inApp ? 'on this Mac, outside the game' : 'in this browser'
+  const where = shell ? 'in this phone’s keychain' : keyStore?.inApp ? 'on this Mac, outside the game' : 'in this browser'
   byId('google-key-note').textContent = saved
     ? `A key is saved ${where}. Paste another to replace it.`
-    : `Paste it once. It is saved ${keyStore ? where : 'on this computer'}.`
+    : `Paste it once. It is saved ${keyStore ? where : byTouch ? 'on this phone' : 'on this computer'}.`
   byId('google-key-remove').hidden = !saved
   byId('ground-over-google-row').hidden = !googleKey
 }
@@ -894,6 +926,7 @@ function updateHUD() {
         ? 'Hovering'
         : labels[flight.mode]
   setText('flight-mode', mode)
+  touch?.show(flight, state.cruiseSpeed !== null)
   const view = state.camera === 'first' ? 'First person' : 'Chase camera'
   setText('camera-mode', state.cruiseSpeed === null ? view : `${view} · Cruise hold`)
   setText('position', `${coordinate(flight.lat, 'N', 'S')}  ·  ${coordinate(flight.lon, 'E', 'W')}`)
@@ -947,9 +980,10 @@ function animate(now) {
   // A gap of seconds is a pause or a hidden window, and no frame.
   if (playing && gap < 3) frameRate.frame(gap, world.pictureState)
   const firstPerson = state.camera === 'first'
-  const running = pressed('ShiftLeft', 'ShiftRight')
-  const forwardInput = Number(pressed('KeyW', 'ArrowUp')) - Number(pressed('KeyS', 'ArrowDown'))
-  const strafeInput = Number(pressed('KeyD', 'ArrowRight')) - Number(pressed('KeyA', 'ArrowLeft'))
+  if (playing) touch?.frame(dt)
+  const running = pressed('ShiftLeft', 'ShiftRight') || Boolean(touch?.running)
+  const forwardInput = Number(pressed('KeyW', 'ArrowUp')) - Number(pressed('KeyS', 'ArrowDown')) || (touch?.forward ?? 0)
+  const strafeInput = Number(pressed('KeyD', 'ArrowRight')) - Number(pressed('KeyA', 'ArrowLeft')) || (touch?.strafe ?? 0)
   const drop = state.drop
   const motion = settings['speed-effects']
   let impact = 0
@@ -959,7 +993,7 @@ function animate(now) {
       if (!drop.measured) settleDropGround(drop)
     }
     const brake = pressed('KeyX')
-    if (brake || forwardInput < 0) state.cruiseSpeed = null
+    if (brake || forwardInput < 0 || touch?.running) state.cruiseSpeed = null
     const previous = world.realm || world.nearWonder(flight) ? { lat: flight.lat, lon: flight.lon, altitude: flight.altitude } : undefined
     flight.step(dt, {
       forward: state.cruiseSpeed === null ? forwardInput : 0, strafe: strafeInput, run: running,
@@ -1006,10 +1040,12 @@ function animate(now) {
       announce('Hold Shift + W to build speed · G to ragdoll · X to hover', 4)
     }
     if (lastBoom !== flight.boomCount) {
+      tellApp('tap', 'heavy')
       announce(flight.boomTier >= 2 ? 'Mach 3.2 · Hypersonic' : 'Mach 1 · Sound barrier crossed', 2.4)
     }
     if (lastImpact !== flight.impactCount) {
       impact = flight.impact
+      tellApp('tap', flight.mode === 'crash' ? 'heavy' : 'light')
       const imperial = settings.units === 'imperial'
       const speed = number.format(flight.impactSpeed * (imperial ? 2.236936 : 3.6))
       const unit = imperial ? 'mph' : 'km/h'
@@ -1129,18 +1165,19 @@ try {
   try {
     effects = new AvatarEffects(byId('effects'))
     effects.setVolume(settings.volume)
-    effects.setQuality({ low: .8, balanced: 1.2, high: 1.65 }[settings.quality], settings.quality)
+    effects.setQuality(FLYER_DETAIL[settings.quality], settings.quality)
     effects.setSuburbFillMode(settings['ground-over-google'])
   } catch (error) {
     console.warn('Character effects could not start.', error)
     characterProblem = 'The flyer cannot be drawn on this device, but you can still fly.'
   }
   updateScenery('open', 'Open scenery is active.')
-  if (characterProblem) {
-    byId('load-note').textContent = characterProblem
+  const problem = characterProblem ?? (strained ? 'The game ran out of memory, so it started again with the light picture.' : undefined)
+  if (problem) {
+    byId('load-note').textContent = problem
     byId('load-note').hidden = false
   }
-  void openKeyStore().then(store => {
+  void (shell ? keychain() : openKeyStore()).then(store => {
     keyStore = store
     googleKey = store.load() || hostedGoogleKey
     showKeyState()

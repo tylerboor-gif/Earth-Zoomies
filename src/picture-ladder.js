@@ -14,24 +14,36 @@ const STEPS = [
   { scale: 1.25, samples: 1, rich: 3, shadow: 2048, soft: 10, sharp: true, grass: 1 },
   { scale: 1.5, samples: 1, rich: 3, shadow: 2048, soft: 10, sharp: true, grass: 1 },
 ]
+// A phone packs three pixels into each point, so the same numbers look coarser there and cost less.
+export const PHONE_STEPS = [
+  { scale: .75, samples: 1, rich: 0, shadow: 1024, soft: 4, sharp: false, grass: .2 },
+  { scale: .9, samples: 1, rich: 0, shadow: 1024, soft: 4, sharp: false, grass: .4 },
+  { scale: 1.05, samples: 1, rich: 0, shadow: 1024, soft: 4, sharp: false, grass: .5 },
+  { scale: 1.2, samples: 1, rich: 0, shadow: 1024, soft: 4, sharp: false, grass: .7 },
+  { scale: 1.35, samples: 1, rich: 1, shadow: 1024, soft: 5, sharp: false, grass: .8 },
+  { scale: 1.5, samples: 1, rich: 1, shadow: 1024, soft: 5, sharp: true, grass: 1 },
+  { scale: 1.7, samples: 1, rich: 2, shadow: 1024, soft: 8, sharp: true, grass: 1 },
+]
 const START = 3
 const WINDOW = 2.3, QUICK_WINDOW = .6
 export const FINEST = { ...STEPS.at(-1), samples: 4, soft: 12 }
 export const PLAINEST = STEPS[2]
 
 export class PictureLadder {
-  constructor(density = 1) {
-    this.highest = STEPS.findLastIndex(step => step.scale <= Math.max(1, density))
+  constructor(density = 1, steps = STEPS) {
+    this.steps = steps
+    this.richest = Math.max(...steps.map(({ rich }) => rich))
+    this.highest = steps.findLastIndex(step => step.scale <= Math.max(1, density))
     this.step = START
     this.clock = 0
     // When each extra may be tried again, and how long to wait after its next failure.
-    this.barredUntil = STEPS.map(() => 0)
-    this.patience = STEPS.map(() => 60)
+    this.barredUntil = steps.map(() => 0)
+    this.patience = steps.map(() => 60)
     this.restart()
   }
 
   get current() {
-    return STEPS[this.step]
+    return this.steps[this.step]
   }
 
   restart() {

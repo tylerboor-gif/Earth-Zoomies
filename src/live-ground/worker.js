@@ -5,7 +5,7 @@ import earcut from 'earcut'
 import { levelTile } from '../level-ground.js'
 import {
   CELL, CELLS, COVER, REGION, blur, clamp, flatten, gridHeights, lightMap, mercatorTiles, mercatorX, mercatorY,
-  degreeMetres, noise, reliefMap, smooth, treeRuns, FAR_CELL, TREE_CELL,
+  degreeMetres, noise, reliefMap, smooth, treeRuns, useCells, FAR_CELL, TREE_CELL,
 } from './recipe.js'
 import { shapeTowns } from './plot-colours.js'
 import { floraAt, loadFlora } from '../plants/climate.js'
@@ -95,7 +95,7 @@ async function loadHeights(place, template) {
 async function loadPhoto(place, template) {
   // Where aerial photographs lie on top, the satellite only gives the colour behind them. A quarter of the
   // tiles is enough for that, and the ground is there seconds earlier on the first drop.
-  const zoom = place.far ? FAR_PHOTO_ZOOM : inPhotoArea(place.lat, place.lon) ? PHOTO_ZOOM - 1 : PHOTO_ZOOM
+  const zoom = place.far ? FAR_PHOTO_ZOOM : inPhotoArea(place.lat, place.lon) || CELL > 8 ? PHOTO_ZOOM - 1 : PHOTO_ZOOM
   const span = 180 / 2 ** zoom
   const tiles = []
   for (let y = Math.floor((90 - place.north) / span); y <= Math.floor((90 - place.south) / span); y++) {
@@ -363,6 +363,8 @@ function buildBlocks(place, maps, detail, heights, front) {
         if (u <= .02 || v <= .02 || u >= .98 || v >= .98) continue
         if (drawn.some(([x, y]) => Math.hypot(x - u, y - v) < 150 / REGION && inside(first, x, y))) continue
         const size = Math.sqrt(Math.abs(ringArea(first.map(([x, y]) => ({ x, y }))))) * REGION
+        // On a coarse ground, houses too small to make out from here only cost memory.
+        if (CELL > 8 && size < 22 && Math.hypot(u - .5, v - .5) > .12 && !(feature.properties.render_height > 20)) continue
         const seed = noise(Math.round((place.lon + u) * 1e5), Math.round((place.lat + v) * 1e5))
         const outside = 1 - .55 * smooth(.16, .5, Math.hypot(u - .5, v - .5))
         const height = Number(feature.properties.render_height) || typical * outside * (.72 + seed * .56) * (size < 14 ? .75 : 1)
@@ -551,6 +553,7 @@ async function build({ place, spot, urls, budget }) {
 self.onmessage = async ({ data }) => {
   try {
     const started = performance.now()
+    if (data.cells) useCells(data.cells)
     const result = await (data.place.far ? buildFar : build)(data)
     result.seconds = (performance.now() - started) / 1000
     const transfer = [result.levels, result.metres, result.trees, result.farTrees, result.treeRuns, result.farRuns, ...Object.values(result.sheets).filter(({ data: bytes }) => bytes).map(({ data: bytes }) => bytes),
