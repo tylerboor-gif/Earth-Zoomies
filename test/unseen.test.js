@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { cornerError } from '../src/city/layer.js'
-import { holds } from '../src/steady-shaders.js'
+import { holds, steadyGlobe } from '../src/steady-shaders.js'
 import { outOfView, scatter, squareSpans } from '../src/plants/ground-plants.js'
 import { Realm } from '../src/wonders/realm.js'
 
@@ -76,4 +76,14 @@ test('a wonder can be built bit by bit, at once, or not at all', () => {
   assert.deepEqual(done.splice(0), ['early 1', 'early 2'], 'a player who is quicker still gets a whole wonder')
   early.discard()
   assert.deepEqual(done, ['gone'])
+})
+
+test('ground that is still on its way is drawn even under a hole, or its neighbours stop the game', () => {
+  const provider = { _uniformMaps: [], _tilesToRenderByTextureCount: [[]], showTileThisFrame(tile) { this._tilesToRenderByTextureCount[0].push(tile) } }
+  const steady = steadyGlobe({ _surfaceShaderSet: { getShaderProgram() {} }, _surface: { _tileProvider: provider } })
+  steady.cleared = () => [{ west: 0, south: 0, east: 10, north: 10 }]
+  const rectangle = { west: 1, south: 1, east: 2, north: 2 }
+  const loaded = { rectangle, data: { vertexArray: {} } }, coming = { rectangle, data: {} }, outside = { rectangle: { ...rectangle, east: 12 }, data: { vertexArray: {} } }
+  for (const tile of [loaded, coming, outside]) provider.showTileThisFrame(tile, {})
+  assert.deepEqual(provider._tilesToRenderByTextureCount[0], [coming, outside])
 })
