@@ -4,8 +4,10 @@ import earcut from 'earcut'
 import { degreeMetres, smooth } from '../live-ground/recipe.js'
 import { makeRoadClearance, treeSites } from '../vegetation-sites.js'
 import { dress, identify, styleAt, usualHeight } from './identify.js'
-import { addChimney, addDormers, addPipes, addPorch, addSteeple, edgeRoof, roofOver } from './homes-roof.js'
+import { addTerrace, terraceRoof } from './terrace.js'
+import { addChimney, addDormers, addPorch, addSteeple, edgeRoof, roofOver } from './homes-roof.js'
 import { CRAFTSMAN, HOMES, COLONIAL, styleHome, trimOf } from './homes-style.js'
+import { addBay, addBed, addLamp, addMeter, addRoofDetails, addStoneFoot, bayFor, dressed } from './home-details.js'
 import { CLOCK_TOWER, CURVES, OPERA_HOUSE, PARTHENON, clockTower, eiffelTower, isPyramid, operaHouse, parthenon, stonePyramid } from './landmarks.js'
 import { ROLE } from './facade-shaders.js'
 import { CITY_WALL, cityAt, isUrban, raiseCity, urbanLook, weathered } from './urban.js'
@@ -780,7 +782,9 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   const flat = survey?.wings.every(wing => !wing || wing.shape === 'flat')
   if (survey) shape = flat && !small ? 'flat' : 'gable'
   const limit = kind === 'church' ? 9 : kind === 'barn' ? 5.5 : building.area > 450 ? 4 : 5
-  const pitched = ['gable', 'hip'].includes(shape) ? pitchedRoof(ring, { shape, pitch: look.pitch || .4, eave: look.eave || .3, measured: survey?.wings, limit: Math.min(limit, building.height * .55) }) : undefined
+  const terrace = look.terraced && !survey && !building.parent && metres.length === 1 && ['gable', 'hip'].includes(shape) && building.bottom <= 0
+    ? terraceRoof(ring, doorA, step, { pitch: look.pitch || .7 }) : undefined
+  const pitched = terrace ?? (['gable', 'hip'].includes(shape) ? pitchedRoof(ring, { shape, pitch: look.pitch || .4, eave: look.eave || .3, measured: survey?.wings, limit: Math.min(limit, building.height * .55) }) : undefined)
   let wallTop = building.height - building.bottom
   const curve = CURVES[building.roofShape === 'round' ? 'dome' : building.roofShape]
   if (curve && building.parent && metres.length === 1) {
@@ -816,7 +820,8 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
       }
     }
     const roofs = pitched.planes.map(plane => plane.map(lift))
-    if (kind !== 'greenhouse') edgeRoof(mesh, roofs, ring, { kind, roofKind, colour: roofColour, trim, eave: look.eave, ground: groundAt })
+    if (terrace) addTerrace(mesh, terrace, { a: doorA, b: doorB, normal: step, eave, colour: look.wall === 2 ? colour : [128, 104, 80], trim: [222, 218, 206], seed, outward: (p, q) => outward(p, q, false) })
+    else if (kind !== 'greenhouse') edgeRoof(mesh, roofs, ring, { kind, roofKind, colour: roofColour, trim, eave: look.eave, ground: groundAt })
     const gableWall = urban ? { wall: CITY_WALL, colour } : look.gable ?? { wall: look.wall, colour }
     for (const gable of pitched.gables) {
       const points = gable.map(lift)
@@ -865,6 +870,8 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
     raiseCity(mesh, building, { floor, foot, eave, wallTop, mansard, pitched: Boolean(pitched) }, town)
     return
   }
+  // Tells the shader that these walls belong to a terrace.
+  mesh.family = terrace ? 1 : 0
   const parapet = pitched || small || building.parent ? 0 : Math.min(1, .3 + building.height * .03)
   metres.forEach((loop, index) => loop.forEach((a, i) => {
     const b = loop[(i + 1) % loop.length]
@@ -898,6 +905,15 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
     }
     if (index || i !== front || !(home || kind === 'barn' || kind === 'church') || building.bottom > 0) {
       add(0, width, width < 1.7 ? BLANK : WINDOWS)
+      if (kind === 'house' && !index && building.bottom <= 0 && width > 3) {
+        mesh.yards?.bed(a, b, n, seed, true)
+        addBed(mesh, a, b, n, seed, groundAt)
+        // The wall beside the front carries the meter, and what cools the house stands next to it.
+        if (i === (front + 1) % loop.length) {
+          addMeter(mesh, mix2(a, b, .16), n, floor, eave)
+          mesh.yards?.cooler(mix2(a, b, .72), n, seed)
+        }
+      }
       return
     }
     if (kind === 'garage') {
@@ -925,18 +941,49 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
     bays.push([doorWidth, DOOR])
     if (rest - before - doorWidth > .05) bays.push([rest - before - doorWidth, rest - before - doorWidth < 1.7 ? BLANK : WINDOWS])
     if (beside ? drive.from + drive.to > width : turned) bays.reverse()
+    // The porch stands in front of the door. A bay window goes where it leaves room for one.
+    const half = look.porch ? look.era === COLONIAL ? 1.45 : Math.min(3.4, Math.max(1.3, rest / 2 - .4)) : 1
+    let bay, reached = 0, porch
+    const stretches = bays.map(([size, flag]) => ({ from: reached, to: reached += size, flag }))
+    for (const { from, to, flag } of stretches) if (flag === DOOR) porch = { from: (from + to) / 2 - half - .3, to: (from + to) / 2 + half + .3 }
+    const storey = Math.max(2.4, wallTop / Math.max(1, Math.floor(wallTop / 2.55 + .15)))
+    if (home && small) for (const stretch of stretches) {
+      if (stretch.flag !== WINDOWS || stretch.to > width + .1) continue
+      bay ??= bayFor(stretch, porch, { era: look.era, seed, storeys: Math.round(wallTop / storey), kind })
+    }
+    if (bay) {
+      const spot = mix2(a, b, bay.middle / width)
+      // Bays of a terrace are dressed in painted stone.
+      addBay(mesh, spot, n, bay, { floor, foot: groundAt(spot[0] + n[0] * bay.deep, spot[1] + n[1] * bay.deep) - .5, wallTop, storey, eave: under, wall: terrace ? 3 : face.wall, colour: terrace ? [226, 221, 208] : face.colour, trim, roofColour, roofKind: look.roof === 23 ? 20 : look.roof, bits: era })
+    }
+    const stone = home && small && face.wall !== 2 && dressed(seed, look.era)
     let at = 0
     for (const [size, flag] of bays) {
+      if (stone && flag !== DOOR) {
+        const stop = Math.min(width, at + size), gap = flag === GARAGE ? (size - Math.min(size * .84, 4.9)) / 2 - .13 : 0
+        const foot = (from, to) => to > from && addStoneFoot(mesh, mix2(a, b, from / width), mix2(a, b, to / width), n, { seed, floor, groundAt })
+        if (flag === GARAGE) {
+          foot(at, at + gap)
+          foot(stop - gap, stop)
+        } else foot(at, stop)
+      }
       const middle = mix2(a, b, (at + size / 2) / width)
       add(at, Math.min(width, at + size), flag)
       const rise = flag === GARAGE && road && !(drive && laid) && driveway(mesh, middle, n, road, groundAt, size > 4 ? 5.2 : 3.1, building, floor)
       if (flag === GARAGE && road) mesh.yards?.drive(middle, n, road, size, seed, rise)
-      if (flag === WINDOWS && kind === 'house' && size > 2) mesh.yards?.bed(mix2(a, b, at / width), mix2(a, b, (at + size) / width), n, seed)
+      if (flag === WINDOWS && kind === 'house' && size > 2) {
+        const from = mix2(a, b, at / width), to = mix2(a, b, (at + size) / width)
+        mesh.yards?.bed(from, to, n, seed)
+        addBed(mesh, from, to, n, seed, groundAt)
+      }
+      if (flag === GARAGE && kind === 'house') {
+        const half = Math.min(size * .84, 4.9) / 2 + .28
+        if (half < size / 2 - .05) for (const way of [-1, 1]) addLamp(mesh, mix2(a, b, (at + size / 2 + way * half) / width), n, floor, look.era)
+      }
       if (flag === DOOR && kind === 'house') mesh.yards?.home(mix2(a, b, .12), n, eave, seed)
       if (flag === DOOR) {
         const drop = floor - groundAt(middle[0] + n[0] * 1.5, middle[1] + n[1] * 1.5)
         const dir = [-n[1], n[0]]
-        const half = look.porch ? look.era === COLONIAL ? 1.45 : Math.min(3.4, Math.max(1.3, rest / 2 - .4)) : 1
         const out = look.porch ? look.era === CRAFTSMAN ? 1.3 : 1.05 : .55
         const spot = [middle[0] + n[0] * out, middle[1] + n[1] * out]
         mesh.box(spot, half, out, dir, floor - Math.max(.3, drop + .4), floor - .02, [150, 146, 138])
@@ -958,14 +1005,15 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   if (pitched && (kind === 'house' || kind === 'church')) {
     const planes = pitched.planes.map(plane => plane.map(([x, y, z]) => [x, y, eave + z])), gables = pitched.gables
     if (kind === 'house') {
-      if (look.chimney) addChimney(mesh, { planes, gables, ring, centre, angle: pitched.angle, seed, era: look.era, eave, rise: pitched.rise, floor, ground: groundAt, front: step,
+      if (look.chimney && !terrace) addChimney(mesh, { planes, gables, ring, centre, angle: pitched.angle, seed, era: look.era, eave, rise: pitched.rise, floor, ground: groundAt, front: step,
         brick: look.wall === 2 ? colour : look.front?.colour })
-      addPipes(mesh, planes, step, seed)
+      if (!terrace) addRoofDetails(mesh, planes, step, { seed, era: look.era, over: spot => roofOver(planes, spot) })
       if (look.dormers) addDormers(mesh, planes, step, { count: look.dormers, wall: 1, colour: look.gable?.colour ?? (look.wall === 1 ? colour : [228, 225, 216]), roofKind, roofColour, bits: era })
     } else if (building.style === 'america' || building.style === 'south') {
       if (building.area > 150 && building.area < 1500) addSteeple(mesh, { gables, ring, front: step, eave, rise: pitched.rise, floor, colour: [232, 230, 223], roofColour, seed })
     }
   }
+  mesh.family = 0
   if (!pitched && building.area > 260 && !building.parent) {
     // Air handlers and stair heads, so that flat roofs are not bare.
     const count = Math.min(7, 1 + Math.floor(building.area / 420))

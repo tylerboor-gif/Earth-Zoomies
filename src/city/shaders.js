@@ -461,11 +461,22 @@ void main() {
       look.gloss = smoothstep(wall * .72, wall * .45, lum) * (1.0 - smoothstep(300.0, 900.0, range));
     }
     // Daylight fades under the eaves and close to the ground.
-    open = mix(.62, 1.0, smoothstep(0.0, 2.6, v_st.y)) * mix(.80, 1.0, smoothstep(0.0, .9, abs(v_size.y - v_st.y)));
+    open = mix(.50, 1.0, smoothstep(0.0, 2.6, v_st.y)) * mix(.62, 1.0, smoothstep(0.0, 1.1, abs(v_size.y - v_st.y)));
   }
+  // Shingles are stone chips on tar: the palest give back a third of the light. The photograph, taken
+  // in full sun, calls them near white. Dark ones stay as they are.
+  float tar = (kind == 20 || kind == 21) ? 1.0 - pictured : 0.0;
   // White boards and shingles in the sun are no whiter than concrete.
   bool home = kind <= 5 || kind == 12;
   vec3 albedo = linear(look.colour) * (home ? .72 : kind < 20 ? .80 : kind < 30 ? mix(.76, .88, pictured) : .88) * s_scan.tint;
+  if (tar > 0.0) albedo *= mix(1.0, 1.0 / (1.0 + 2.1 * dot(albedo, vec3(.3, .59, .11))), tar);
+  // House paint and brick fired by the thousand are earth colours. The square of the display curve makes them glow.
+  if (home || tar > 0.0) {
+    // Fired clay is darker than a paint chart makes it.
+    if (kind == 2) albedo *= .78;
+    float grey = dot(albedo, vec3(.3, .59, .11)), strong = (max(albedo.r, max(albedo.g, albedo.b)) - min(albedo.r, min(albedo.g, albedo.b))) / max(grey, .01);
+    albedo = mix(vec3(grey), albedo, mix(1.0, 1.0 / (1.0 + .28 * strong), home ? 1.0 : tar));
+  }
   // The photograph has the sun in it already. Lit again, roofs would jump to near white on the way down.
   albedo *= mix(vec3(1.0), 1.27 / (SUN_COLOUR * max(u_sun.z, .2) + SKY_COLOUR), pictured);
   // Roofs in a tower's shade are photographed blue. Low down they get their shade here instead.
@@ -503,14 +514,16 @@ void main() {
     if (home) bounce = normalize(bounce + vec3(tileGrain(v_st * .9) - .5, tileGrain(v_st * .9 + 7.0) - .5, 0.0) * .05);
     // Homes look out on trees and other homes, not on an empty horizon.
     float line = home ? skyline(bounce) : 0.0;
-    sky = mix(home ? vec3(.15, .17, .12) : vec3(.12, .12, .11), sky, smoothstep(line - .08 + line * .5, line + .05, bounce.z));
-    if (home && range < 120.0) sky = mix(sky, streetSeen(bounce) * 1.15, .55 * smoothstep(.45, .10, bounce.z));
+    // Leaves let some sky through, and are darker inside than on top.
+    vec3 yonder = home ? vec3(.075, .095, .055) * (.55 + 1.5 * tileGrain(vec2(atan(bounce.y, bounce.x) * 46.0, bounce.z * 34.0))) : vec3(.12, .12, .11);
+    sky = mix(yonder, sky, home ? smoothstep(line - .015, line + .03, bounce.z) : smoothstep(-.08, .05, bounce.z));
+    if (home && range < 120.0) sky = mix(sky, streetSeen(bounce) * 1.15, .55 * smoothstep(.12, .02, bounce.z));
     if (clear) {
       sky = range < 90.0 ? streetSeen(bounce) : mix(vec3(.16, .15, .14), sky, smoothstep(.2, .7, bounce.z));
       mirror += .035;
     }
     sky += SUN_COLOUR * pow(max(dot(bounce, u_sun), 0.0), 600.0) * (clear ? 30.0 : 6.0) * reach;
-    lit = mix(lit, sky, clamp(mirror + (kind == 9 ? .28 : home ? .36 : clear ? 0.0 : .08), 0.0, 1.0) * look.gloss);
+    lit = mix(lit, sky, clamp(mirror + (kind == 9 ? .28 : home ? .42 : clear ? 0.0 : .08), 0.0, 1.0) * look.gloss);
   }
   lit += h_lamp;
   // From high up a road is the road in the photograph.
