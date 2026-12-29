@@ -1,4 +1,5 @@
 import { hypersonicSurge, sonicBoom } from './boom-sound.js';
+import { Music } from './music.js';
 
 const TAU = Math.PI * 2;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -161,6 +162,7 @@ export class FlightSound {
   voices = 0;
   hush = 0;
   screams = 0;
+  music = new Music();
 
   sample(name) {
     return this.samples[name] ??= RECIPES[name](RATE);
@@ -206,7 +208,8 @@ export class FlightSound {
     if (!Audio) return;
     try {
       if (!this.context) this.build(new Audio());
-      if (this.context.state === 'suspended') await this.context.resume();
+      this.music.settle();
+      if (this.context.state !== 'running') await this.context.resume();
     } catch {
       // The overlays still work with browser audio disabled.
     }
@@ -238,6 +241,9 @@ export class FlightSound {
     limiter.release.value = .18;
     this.master = gain(0);
     this.mix.connect(this.muffle).connect(limiter).connect(gain(LIMITER_LIFT)).connect(this.master).connect(audio.destination);
+
+    // The music has its own way out, so a pause can silence the world and leave it playing.
+    this.music.connect(audio);
 
     this.source = audio.createBufferSource();
     this.source.buffer = this.buffer('windLeft', 'windRight');
@@ -278,6 +284,7 @@ export class FlightSound {
   update({ flow = 0, surge = 0, air = 1, aloft = false, water = 0, submerged = false, machNorm = 0, supersonic = 0 }) {
     if (!this.context) return;
     const now = this.context.currentTime;
+    this.music.submerge(submerged);
     this.glide('master', this.master.gain, this.volume, .05);
     this.glide('muffle', this.muffle.frequency, submerged ? UNDERWATER : OPEN_AIR, .14);
     // Past Mach 1 he leaves his own noise behind, so the roar turns low and close.
@@ -318,6 +325,7 @@ export class FlightSound {
 
   boom(strength, tier = 1) {
     if (!this.audible) return;
+    this.music.duck(strength);
     if (tier >= 2) {
       this.play('surge', Math.min(1, strength * .9));
       return;
@@ -329,6 +337,7 @@ export class FlightSound {
 
   hit(strength, tumble) {
     if (!this.audible) return;
+    this.music.duck(strength * .7);
     this.play('thud', .26 + strength * .64, 0, (1.12 - strength * .22) * (.96 + Math.random() * .08));
     if (tumble) {
       this.play('thud', strength * .34, .18, 1.12);
@@ -373,6 +382,7 @@ export class FlightSound {
   }
 
   dispose() {
+    this.music.dispose();
     this.source?.stop();
     this.context?.close().catch(() => {});
   }
