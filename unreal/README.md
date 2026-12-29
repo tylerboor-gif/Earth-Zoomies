@@ -2,7 +2,7 @@
 
 The rebuild of the game in Unreal Engine **5.8**. The browser game in the folders above stays as it is.
 
-Status: the game is written but not yet compiled against Unreal. Only the Earth maths and the flight model have been tested.
+Status, paused 2026-12-29: every part is written and joined here, but nothing has been compiled against Unreal or opened in it. Only the parts that run without Unreal have been tested (each plugin's `Tests/`, and `../place/test`).
 
 ## Layout
 
