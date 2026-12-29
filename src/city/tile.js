@@ -298,6 +298,9 @@ export class Mesh {
     return Object.assign(this.patches.get(key), { anchor: this.anchor, seed: this.seed, sink: this.sink })
   }
 
+  /** What follows belongs to this building, or to the street. Only place/ keeps count, for the Unreal game. */
+  start() {}
+
   finishPatches() {
     return [...this.patches.values()].map(packPatch).filter(Boolean)
   }
@@ -1236,7 +1239,7 @@ function signSpots(buildings) {
  *   surveys: { id in suburbBuildings: { eave, ridge, shape, turn, wings } }, see fitRoof() in lidar/fit.js.
  *   yards: { id of the footprint on the map: { lat, lon, width } }, the spot where its real drive meets it.
  */
-export function composeTile({ x, y, streets, buildings, places, addresses, grid, gridSize, maximum, ground = true, refinements, front }) {
+export function composeTile({ x, y, streets, buildings, places, addresses, grid, gridSize, maximum, ground = true, refinements, front, mesh = new Mesh() }) {
   const open = data => data?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(data))).layers : undefined
   const street = open(streets) ?? {}, survey = open(buildings), spots = open(places)
   const latOf = v => Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + v) / TILES))) * 180 / Math.PI
@@ -1278,7 +1281,6 @@ export function composeTile({ x, y, streets, buildings, places, addresses, grid,
   }
   const tracks = readTracks(street.transportation, toMetres, EXTENT), stations = takeStations(whole, tracks)
   classify(whole, street, spots, lat, lon, refinements?.surveys)
-  const mesh = new Mesh()
   mesh.yards = new HomeYards()
   // Between towers a flat photograph never looks right, so a downtown stands at any height.
   mesh.where = [lat, lon]
@@ -1288,6 +1290,7 @@ export function composeTile({ x, y, streets, buildings, places, addresses, grid,
   const landmarkAt = ({ lat: north_, lon: east_ }) => Math.hypot(lat - north_, lon - east_) < .03 && [(east_ - lon) * metres.east, (north_ - lat) * metres.north]
   const opera = landmarkAt(OPERA_HOUSE), temple = landmarkAt(PARTHENON), clock = landmarkAt(CLOCK_TOWER)
   for (const building of whole) {
+    mesh.start(building)
     // Its own shape is drawn with the riverfront. Here it only stays solid.
     const replaced = front?.replaces(...onFront(...building.centre), building.area)
     if (replaced) {
@@ -1386,6 +1389,7 @@ export function composeTile({ x, y, streets, buildings, places, addresses, grid,
       solid.push(building)
     }
   }
+  mesh.start()
   const signs = addSigns(mesh, whole, { street, extent: EXTENT, toMetres, roadNear, ...spotted,
     prepare(building) {
       mesh.anchor = [building.x, building.y].map(value => Math.round(clamp(value / EXTENT, 0, 1) * 65535))

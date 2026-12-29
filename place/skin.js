@@ -1,0 +1,326 @@
+import { strokes } from './record.js'
+import { cityWall, gableDress, homeWall, otherWall } from './openings.js'
+
+/** What a surface is made of. The Unreal side has one material for each, in this order, so only ever add at the end. */
+export const SLOTS = ['Siding', 'Battens', 'Shakes', 'Brick', 'Stone', 'Stucco', 'Concrete', 'Tile', 'Metal', 'Barn', 'Foundation', 'Trim', 'Glass', 'Door', 'RoofShingle', 'RoofTile', 'RoofMetal', 'RoofFlat', 'Facade', 'Paving', 'Soil']
+const SLOT = Object.fromEntries(SLOTS.map((name, i) => [name, i]))
+// Above this height a city front has painted windows, so that no tower costs more than a street of houses.
+const REAL_WINDOWS = 34
+const clamp = (value, min, max) => Math.max(min, Math.min(value, max))
+const byte = value => clamp(Math.round(value), 0, 255)
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+const minus = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+
+/** Triangles in metres east, north and up, counter-clockwise from outside, sorted by slot. */
+export class Skin {
+  constructor() {
+    this.position = []
+    this.normal = []
+    this.uv = []
+    this.colour = []
+    this.lists = SLOTS.map(() => [])
+  }
+
+  face(slot, points, n, uvs, colour, extra = 0) {
+    const start = this.position.length / 3, list = this.lists[SLOT[slot]]
+    const size = Math.hypot(...n) || 1
+    points.forEach((p, i) => {
+      this.position.push(...p)
+      this.normal.push(n[0] / size, n[1] / size, n[2] / size)
+      this.uv.push(...uvs[i])
+      this.colour.push(byte(colour[0]), byte(colour[1]), byte(colour[2]), extra)
+    })
+    for (let i = 2; i < points.length; i++) {
+      const facing = cross(minus(points[i - 1], points[0]), minus(points[i], points[0]))
+      const area = Math.hypot(...facing)
+      if (area < 1e-7) continue
+      if (facing[0] * n[0] + facing[1] * n[1] + facing[2] * n[2] < 0) list.push(start, start + i, start + i - 1)
+      else list.push(start, start + i - 1, start + i)
+    }
+  }
+
+  finish() {
+    const indices = [], sections = []
+    this.lists.forEach((list, slot) => {
+      if (!list.length) return
+      sections.push({ slot, first: indices.length, count: list.length })
+      for (const index of list) indices.push(index)
+    })
+    return { position: new Float32Array(this.position), normal: new Float32Array(this.normal), uv: new Float32Array(this.uv), colour: new Uint8Array(this.colour), indices: new Uint32Array(indices), sections }
+  }
+}
+
+/** Draws on one upright wall: x along it, y up from the floor, out towards the street. */
+class Easel {
+  constructor(skin, wall, detail) {
+    const [a, b] = wall.corners
+    this.width = Math.hypot(b.p[0] - a.p[0], b.p[1] - a.p[1]) || 1e-6
+    this.t = [(b.p[0] - a.p[0]) / this.width, (b.p[1] - a.p[1]) / this.width]
+    this.a = a.p
+    this.floor = a.p[2] - a.v
+    this.n = wall.n
+    this.first = a.u
+    this.skin = skin
+    this.detail = detail
+  }
+
+  at(x, y, out = 0) {
+    return [this.a[0] + this.t[0] * x + this.n[0] * out, this.a[1] + this.t[1] * x + this.n[1] * out, this.floor + y]
+  }
+
+  /** corners: x and y of each. */
+  flat(slot, corners, out, colour, { extra, uv } = {}) {
+    this.skin.face(slot, corners.map(([x, y]) => this.at(x, y, out)), this.n, uv ?? corners.map(([x, y]) => [x + this.first, y]), colour, extra)
+  }
+
+  rect(slot, x0, x1, y0, y1, out, colour, options) {
+    if (x1 - x0 > .001 && y1 - y0 > .001) this.flat(slot, [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], out, colour, options)
+  }
+
+  /** The four sides between two depths: those of a box that stands out, or of a hole that goes in. */
+  sides(slot, x0, x1, y0, y1, near, far, colour, inwards = false) {
+    const sign = inwards ? -1 : 1, deep = Math.abs(far - near)
+    const t = [this.t[0], this.t[1], 0], side = (p, q, n) => this.skin.face(slot, [this.at(...p, near), this.at(...q, near), this.at(...q, far), this.at(...p, far)], n.map(value => value * sign),
+      [[0, 0], [Math.hypot(q[0] - p[0], q[1] - p[1]), 0], [Math.hypot(q[0] - p[0], q[1] - p[1]), deep], [0, deep]], colour)
+    side([x0, y0], [x0, y1], t.map(value => -value))
+    side([x1, y0], [x1, y1], t)
+    side([x0, y0], [x1, y0], [0, 0, -1])
+    side([x0, y1], [x1, y1], [0, 0, 1])
+  }
+
+  box(slot, x0, x1, y0, y1, back, front, colour) {
+    if (x1 - x0 < .002 || y1 - y0 < .002) return
+    this.rect(slot, x0, x1, y0, y1, front, colour)
+    this.sides(slot, x0, x1, y0, y1, front, back, colour)
+  }
+
+  /** A plane with rectangular holes, as few upright strips as possible. low and high may slope along the wall. */
+  pierced(low, high, holes, draw) {
+    const cuts = [0, this.width]
+    for (const { x, hx } of holes) cuts.push(x - hx, x + hx)
+    const xs = [...new Set(cuts.map(value => Math.round(clamp(value, 0, this.width) * 1e4) / 1e4))].sort((p, q) => p - q)
+    const line = ([p, q], x) => p + (q - p) * x / this.width
+    for (let i = 1; i < xs.length; i++) {
+      const x0 = xs[i - 1], x1 = xs[i], middle = (x0 + x1) / 2
+      if (x1 - x0 < .001) continue
+      const inside = holes.filter(({ x, hx }) => Math.abs(middle - x) < hx).sort((p, q) => p.y - q.y)
+      let from = [line(low, x0), line(low, x1)]
+      for (const { y, hy } of inside) {
+        const to = [y - hy, y - hy]
+        if (to[0] > from[0] + .001 || to[1] > from[1] + .001) draw([[x0, from[0]], [x1, from[1]], [x1, to[1]], [x0, to[0]]])
+        from = [y + hy, y + hy]
+      }
+      const to = [line(high, x0), line(high, x1)]
+      if (to[0] > from[0] + .001 || to[1] > from[1] + .001) draw([[x0, from[0]], [x1, from[1]], [x1, to[1]], [x0, to[0]]])
+    }
+  }
+}
+
+const shade = (colour, by) => colour.map(value => value * by)
+
+function drawWindow(easel, w, brick) {
+  const { x, y, hx, hy, depth, casing, colour, sash } = w, [x0, x1, y0, y1] = [x - hx, x + hx, y - hy, y + hy]
+  const pane = { extra: w.shop ? 1 : w.stained ? 2 : 0, uv: [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]] }, glass = [Math.round((w.id ?? .5) * 255), byte(hx * 80), byte(hy * 80)]
+  if (!easel.detail) return easel.rect('Glass', x0, x1, y0, y1, 0, glass, pane)
+  easel.sides('Trim', x0, x1, y0, y1, 0, -depth, colour, true)
+  easel.rect('Glass', x0, x1, y0, y1, -depth, glass, pane)
+  const back = -depth, bar = (a, b, c, d, out = .032) => easel.box('Trim', a, b, c, d, back, back + out, sash), rim = .044
+  bar(x0, x1, y0, y0 + rim)
+  bar(x0, x1, y1 - rim, y1)
+  bar(x0, x0 + rim, y0 + rim, y1 - rim)
+  bar(x1 - rim, x1, y0 + rim, y1 - rim)
+  const units = Math.round(w.units), one = 2 * hx / units
+  for (let i = 1; i < units; i++) bar(x0 + i * one - .045, x0 + i * one + .045, y0 + rim, y1 - rim, .04)
+  if (w.hung) bar(x0 + rim, x1 - rim, y - .022, y + .022, .045)
+  for (let i = 0; i < units; i++) for (const [low, high, [across, up]] of w.hung ? [[y0, y, w.lower], [y, y1, w.upper]] : [[y0, y1, w.upper]]) {
+    for (let k = 1; k < across; k++) bar(x0 + (i + k / across) * one - .010, x0 + (i + k / across) * one + .010, low + .02, high - .02, .018)
+    for (let k = 1; k < up; k++) bar(x0 + i * one + .02, x0 + (i + 1) * one - .02, low + (high - low) * k / up - .010, low + (high - low) * k / up + .010, .016)
+  }
+  if (casing > 0) {
+    const c = casing
+    easel.box('Trim', x0 - c, x0, y0, y1, 0, .042, colour)
+    easel.box('Trim', x1, x1 + c, y0, y1, 0, .042, colour)
+    easel.box('Trim', x0 - c, x1 + c, y1, y1 + c, 0, .042, colour)
+    easel.box('Trim', x0 - c - .05, x1 + c + .05, y1 + c, y1 + c + .05, 0, .10, colour)
+    easel.box('Trim', x0 - c - .055, x1 + c + .055, y0 - .066, y0, 0, .11, colour)
+  }
+  const c = casing
+  if (w.dress === 'soldier') {
+    easel.box('Brick', x0 - .10, x1 + .10, y1 + c + (c ? .05 : 0), y1 + c + .23, 0, .012, shade(brick, .93))
+    if (!c) easel.box('Brick', x0 - .10, x1 + .10, y0 - .11, y0, 0, .045, shade(brick, .96))
+  } else if (w.dress === 'lintel') {
+    easel.box('Stone', x0 - .14, x1 + .14, y1, y1 + .24, 0, .03, [214, 207, 187])
+    easel.box('Stone', x0 - .13, x1 + .13, y0 - .11, y0, 0, .09, [214, 207, 187])
+  } else if (w.dress === 'sill') easel.box('Stone', x0 - .08, x1 + .08, y0 - .07, y0, 0, .06, [168, 163, 153])
+  else if (w.dress === 'surround') {
+    easel.box('Stucco', x0 - .13, x0, y0 - .13, y1 + .13, 0, .035, colour)
+    easel.box('Stucco', x1, x1 + .13, y0 - .13, y1 + .13, 0, .035, colour)
+    easel.box('Stucco', x0, x1, y1, y1 + .13, 0, .035, colour)
+    easel.box('Stucco', x0, x1, y0 - .13, y0, 0, .06, colour)
+  }
+  if (w.shutters) for (const way of [-1, 1]) {
+    const leaf = hx * .5, middle = x + way * (hx + c + leaf + .015), low = y0 - .04, high = y1 + .04
+    easel.box('Trim', middle - leaf, middle + leaf, low, high, 0, .028, shade(w.shutters, .8))
+    // A frame, and slats that lean.
+    for (const [p, q, r, s] of [[middle - leaf, middle - leaf + .045, low, high], [middle + leaf - .045, middle + leaf, low, high], [middle - leaf, middle + leaf, low, low + .06], [middle - leaf, middle + leaf, high - .06, high], [middle - leaf, middle + leaf, y - .035, y + .035]]) easel.box('Trim', p, q, r, s, .028, .042, w.shutters)
+  }
+  if (w.rail) {
+    const out = depth > 1 ? -.04 : .10, low = y0, high = Math.min(y1, y0 + 1.02), iron = [38, 40, 42]
+    easel.box('Metal', x0, x1, high - .04, high, out - .02, out + .02, iron)
+    easel.box('Metal', x0, x1, low + .08, low + .11, out - .015, out + .015, iron)
+    const count = Math.min(24, Math.ceil(2 * hx / .13))
+    for (let i = 0; i <= count; i++) easel.box('Metal', x0 + 2 * hx * i / count - .008, x0 + 2 * hx * i / count + .008, low + .11, high - .04, out - .008, out + .008, iron)
+  }
+}
+
+function drawDoor(easel, d) {
+  const { x, y, hx, hy, colour, trim } = d, [x0, x1, y0, y1] = [x - hx, x + hx, y - hy, y + hy]
+  if (!easel.detail) return easel.rect('Door', x0, x1, y0, y1, 0, colour)
+  const depth = d.depth ?? .09, back = -depth, c = d.casing ?? 0, glass = (a, b, e, f, out) => easel.rect('Glass', a, b, e, f, out, [90, byte((b - a) * 40), byte((f - e) * 40)], { extra: 3, uv: [[a - x, e - y], [b - x, e - y], [b - x, f - y], [a - x, f - y]] })
+  easel.sides('Trim', x0, x1, y0, y1, 0, back, trim, true)
+  if (c) {
+    easel.box('Trim', x0 - c, x0, y0, y1 + c, 0, .03, trim)
+    easel.box('Trim', x1, x1 + c, y0, y1 + c, 0, .03, trim)
+    easel.box('Trim', x0, x1, y1, y1 + c, 0, .03, trim)
+    if (d.head) easel.box('Trim', x0 - c - .08, x1 + c + .08, y1 + c, y1 + c + .10, 0, .09, trim)
+  }
+  // A panel sunk into the door, with a raised field in it.
+  const panel = (a, b, e, f) => {
+    easel.sides('Door', a, b, e, f, back, back - .014, colour, true)
+    easel.rect('Door', a, b, e, f, back - .014, colour)
+    if (b - a > .16 && f - e > .16) easel.box('Door', a + .045, b - .045, e + .045, f - .045, back - .014, back - .003, colour)
+  }
+  if (d.type === 'garage') {
+    const rows = 4, tall = 2 * hy / rows, across = d.across, wide = 2 * hx / across
+    const holes = []
+    for (let row = 0; row < rows; row++) for (let k = 0; k < across; k++) if (!d.flat || d.lights && row === 3) holes.push({ x: x0 + (k + .5) * wide, y: y0 + (row + .5) * tall, hx: wide / 2 - .075, hy: tall / 2 - .085, light: d.lights && row === 3 })
+    leaf(easel, 'Door', x0, x1, y0, y1, back, holes, colour)
+    for (const h of holes) h.light ? (easel.sides('Door', h.x - h.hx, h.x + h.hx, h.y - h.hy, h.y + h.hy, back, back - .02, colour, true), glass(h.x - h.hx, h.x + h.hx, h.y - h.hy, h.y + h.hy, back - .02)) : panel(h.x - h.hx, h.x + h.hx, h.y - h.hy, h.y + h.hy)
+    for (let row = 1; row < rows; row++) easel.box('Trim', x0, x1, y0 + row * tall - .004, y0 + row * tall + .004, back, back + .001, shade(colour, .35))
+    return
+  }
+  if (d.type === 'barn') {
+    for (const way of [-1, 1]) {
+      const [a, b] = way < 0 ? [x0, x] : [x, x1]
+      easel.box('Barn', a + .01, b - .01, y0, y1, 0, .05, colour)
+      for (const [p, q, r, s] of [[a, a + .14, y0, y1], [b - .14, b, y0, y1], [a, b, y0, y0 + .14], [a, b, y1 - .14, y1], [a, b, y - .07, y + .07]]) easel.box('Trim', p + .01, q - .01, r, s, .05, .075, trim)
+    }
+    easel.box('Metal', x - hx * 1.5, x + hx * 1.5, y1 + .03, y1 + .13, 0, .09, [70, 70, 72])
+    return
+  }
+  const half = d.plain ? hx : .46
+  if (d.flanked) for (const way of [-1, 1]) {
+    const [a, b] = way < 0 ? [x0, x - half] : [x + half, x1]
+    leaf(easel, 'Trim', a, b, y0, y1, back + .02, [{ x: (a + b) / 2, y: y + .14, hx: .13, hy: .80 }], trim)
+    glass((a + b) / 2 - .13, (a + b) / 2 + .13, y - .66, y + .94, back)
+  }
+  const E = d.era, holes = d.plain ? [-1, 1].flatMap(way => [[-.5, .42], [.45, .40]].map(([up, tall]) => ({ x: x + way * half * .5, y: y + up * hy, hx: half * .5 - .09, hy: tall * hy })))
+    : E === 5 ? [{ x: x + .26, y: y + .05, hx: .07, hy: .74, light: true }]
+      : E === 4 ? [-1, 1].flatMap(way => [{ x: x + way * .165, y: y + .66, hx: .145, hy: .20, light: true }, { x: x + way * .165, y: y - .30, hx: .12, hy: .56 }])
+        : E === 1 || E === 3 ? [{ x, y: y + .70, hx: .30, hy: .13, light: true }, ...[-1, 1].flatMap(way => [{ x: x + way * .20, y: y - .42, hx: .135, hy: .42 }, { x: x + way * .20, y: y + .30, hx: .135, hy: .17 }])]
+          : [-1, 1].flatMap(way => [[-.58, .30], [.16, .32], [.75, .14]].map(([up, tall]) => ({ x: x + way * .20, y: y + up, hx: .135, hy: tall })))
+  leaf(easel, 'Door', x - half, x + half, y0, y1, back, holes, colour)
+  for (const h of holes) h.light ? (easel.sides('Door', h.x - h.hx, h.x + h.hx, h.y - h.hy, h.y + h.hy, back, back - .02, colour, true), glass(h.x - h.hx, h.x + h.hx, h.y - h.hy, h.y + h.hy, back - .02)) : panel(h.x - h.hx, h.x + h.hx, h.y - h.hy, h.y + h.hy)
+  if (!d.plain) {
+    easel.box('Metal', x + .36, x + .41, y - .10, y - .02, back, back + .06, [184, 158, 97])
+    easel.box('Metal', x - half, x + half, y0, y0 + .03, back, back + .05, [115, 110, 102])
+  }
+}
+
+/** A board with holes in it, which need not reach the ends of the wall. */
+function leaf(easel, slot, x0, x1, y0, y1, out, holes, colour) {
+  const part = Object.assign(Object.create(Easel.prototype), easel, { a: easel.at(x0, 0).slice(0, 2).concat(0), width: x1 - x0, first: easel.first + x0 })
+  part.pierced([y0, y0], [y1, y1], holes.map(hole => ({ ...hole, x: hole.x - x0 })), corners => part.flat(slot, corners, out, colour))
+}
+
+function drawWall(skin, wall, detail) {
+  const easel = new Easel(skin, wall, detail), [a, b, c, d] = wall.corners, { kind } = wall
+  const low = [a.v, b.v], high = [d.v, c.v], width = easel.width
+  let look
+  if (kind === 19) {
+    const bays = Math.floor(wall.width / 2048), floors = Math.floor(wall.top / 2048), run = wall.width - bays * 2048, tall = wall.top - floors * 2048, step = wall.family >> 4, ground = step ? 2.4 + step * .3 : 0
+    const all = { ...wall, width, first: a.u, bays, run, floors, tall, ground, family: wall.family & 15 }
+    look = cityWall(all)
+    const real = detail ? look.openings.filter(({ y, hy }) => y + hy < REAL_WINDOWS) : [], storey = floors ? (tall - ground) / floors : tall
+    const whole = Math.max(ground, ground + Math.floor((REAL_WINDOWS - ground) / storey) * storey), split = detail ? Math.min(high[0], whole) : low[0]
+    const painted = (from, to) => {
+      // The material draws the windows: one unit across is a bay, one unit up is a storey, and below zero is the ground floor.
+      const bay = run / Math.max(1, bays), up = y => y < ground ? (y - ground) / Math.max(ground, .1) : (y - ground) / storey
+      const extra = all.family + (wall.flag & 3) * 16 + (wall.flag & 8 ? 64 : 0)
+      for (const [p, q] of from < ground && to > ground ? [[from, ground], [ground, to]] : [[from, to]]) easel.flat('Facade', [[0, p], [width, p], [width, q], [0, q]], 0, wall.colour, { extra, uv: [[a.u / bay, up(p)], [(a.u + width) / bay, up(p)], [(a.u + width) / bay, up(q)], [a.u / bay, up(q)]] })
+    }
+    if (!detail || !real.length) {
+      if (look.openings.length) return painted(low[0], high[0])
+    } else if (split < high[0] - .01) {
+      painted(split, high[0])
+      high[0] = high[1] = split
+      look.openings = real.filter(({ y, hy }) => y + hy < split)
+      look.boards = look.boards.filter(({ y1 }) => y1 <= split)
+    }
+  } else if (kind === 4 || kind === 12) look = otherWall({ ...wall, width })
+  else look = homeWall({ ...wall, width: wall.width || width })
+  const bottom = Math.max(...low), ceiling = Math.min(...high)
+  const holes = look.openings.filter(({ type, x, y, hx, hy }) => x - hx > -.001 && x + hx < width + .001 && (type !== 'window' || y - hy > bottom + .01) && y + hy < ceiling - .01 && y + hy > bottom + .1)
+    .map(hole => { const foot = Math.max(hole.y - hole.hy, type(hole) ? bottom : -1e9), top = hole.y + hole.hy; return { ...hole, y: (foot + top) / 2, hy: (top - foot) / 2, trim: look.trim } })
+  const skirt = look.skirt && look.skirt.high < ceiling && look.skirt.high > bottom ? look.skirt : undefined, colour = look.colour ?? wall.colour
+  const paint = (slot, from, to, colour) => easel.pierced(from, to, holes.filter(({ type }) => type !== 'barn').flatMap(({ x, y, hx, hy }) => {
+    const foot = Math.max(y - hy, Math.min(...from)), top = Math.min(y + hy, Math.max(...to))
+    return top > foot + .001 ? [{ x, hx, y: (foot + top) / 2, hy: (top - foot) / 2 }] : []
+  }), corners => easel.flat(slot, corners, 0, colour))
+  if (skirt) {
+    paint(skirt.slot, low, [skirt.high, skirt.high], skirt.colour)
+    paint(look.slot, [skirt.high, skirt.high], high, colour)
+  } else paint(look.slot, low, high, colour)
+  for (const hole of holes) hole.type === 'window' ? drawWindow(easel, hole, colour) : drawDoor(easel, hole)
+  if (!detail) return
+  for (const { x0, x1, y0, y1, out, colour, slot } of look.boards) {
+    // Boards stop at the frames of doors and windows.
+    let runs = [[x0, x1]]
+    for (const { x, y, hx, hy, casing = 0 } of holes) if (y0 < y + hy + casing && y1 > y - hy) runs = runs.flatMap(([p, q]) => [[p, Math.min(q, x - hx - casing)], [Math.max(p, x + hx + casing), q]].filter(([p, q]) => q - p > .02))
+    const from = Math.max(y0, bottom), to = Math.min(y1, Math.min(...high))
+    if (to > from) for (const [p, q] of runs) easel.box(slot, p, q, from, to, 0, out, colour)
+  }
+}
+const type = hole => hole.type !== 'window'
+
+function drawGable(skin, { corners, ...one }, detail) {
+  const look = gableDress({ ...one, width: corners[0].width, top: corners[0].top }), points = corners.map(({ p }) => p)
+  skin.face(look.slot, points, one.n, corners.map(({ u, v }) => [u, v]), one.colour)
+  if (!detail) return
+  // The first corner tells where the drawing starts.
+  const { p, u, v } = corners[0], far = corners.reduce((best, other) => Math.abs(other.u - u) > Math.abs(best.u - u) ? other : best)
+  const run = far.u - u || 1, t = [(far.p[0] - p[0]) / run, (far.p[1] - p[1]) / run], size = Math.hypot(...t) || 1
+  const easel = new Easel(skin, { n: one.n, corners: [{ p: [p[0] - t[0] / size * u, p[1] - t[1] / size * u, p[2]], u: 0, v }, { p: [p[0] - t[0] / size * (u - 10), p[1] - t[1] / size * (u - 10), p[2]] }] }, true)
+  if (look.window) drawWindow(easel, look.window, one.colour)
+  if (look.vent) {
+    const { x, y } = look.vent, half = .33, tall = .42
+    easel.box('Trim', x - half, x + half, y - tall, y + tall, 0, .025, look.trim)
+    for (let i = 0; i < 9; i++) easel.box('Trim', x - half + .07, x + half - .07, y - tall + .08 + i * .075, y - tall + .11 + i * .075, .025, .045, shade(look.trim, .8))
+  }
+}
+
+const ROOFS = { 20: 'RoofShingle', 21: 'RoofTile', 22: 'RoofMetal', 23: 'RoofFlat', 24: 'Glass' }
+
+/** Everything of a building that shows from outside. detail: 0 from afar, 1 from nearby. */
+export function skinOf(mesh, range, detail) {
+  const skin = new Skin(), paving = new Skin(), { walls, faces } = strokes(mesh, range, detail > 0)
+  for (const wall of walls) drawWall(skin, wall, detail)
+  for (const face of faces) {
+    const { corners, kind, flag, n, colour } = face
+    if (kind >= 30) {
+      paving.face('Paving', corners.map(({ p }) => p), [0, 0, 1], corners.map(({ u, v }) => [u, v]), colour, kind)
+      continue
+    }
+    if ([1, 2, 3, 5].includes(kind) && Math.abs(n[2]) < .02 && face.box === undefined) {
+      drawGable(skin, face, detail)
+      continue
+    }
+    const use = flag & 15, slot = ROOFS[kind] ?? ([1, 5].includes(kind) ? 'Siding' : kind === 2 || kind === 0 && use === 6 ? 'Brick' : kind === 0 && use === 7 || kind === 12 || kind === 17 ? 'Stone' : kind === 0 && use === 8 ? 'Soil' : kind === 0 ? 'Trim'
+      : kind === 14 ? 'Glass' : kind === 10 ? 'Metal' : kind === 3 ? 'Stucco' : 'Concrete')
+    // Without its photograph the browser game lifts shingles by the same share.
+    const paint = kind === 20 ? shade(colour, 1.3) : colour
+    // Panels are given in the order of their corners, whichever way they face.
+    skin.face(slot, corners.map(({ p }) => p), n, corners.map(({ p, u, v }) => u || v ? [u, v] : [p[0] + p[1], p[2]]), paint)
+  }
+  return { ...skin.finish(), paving: paving.finish() }
+}
