@@ -195,13 +195,13 @@ void UZoomiesChuteComponent::Draw(int32 Index)
 		for (const auto& Mark : One.Canopy.marks) Marks.Add(FVector2D(Mark[0], Mark[1]));
 		TArray<int32> Triangles;
 		for (const int Corner : One.Canopy.triangles) Triangles.Add(Corner);
-		Mesh->CreateMeshSection_LinearColor(0, Points, Triangles, Normals, Marks, TArray<FLinearColor>(), TArray<FProcMeshTangent>(), false);
+		Mesh->CreateMeshSection_LinearColor(0, Points, Triangles, Normals, Marks, TArray<FLinearColor>(), TArray<FProcMeshTangent>(), false, false);
 		if (Dyes[Index]) Mesh->SetMaterial(0, Dyes[Index]);
 		One.bMade = true;
 	}
 	else
 	{
-		Mesh->UpdateMeshSection_LinearColor(0, Points, Normals, TArray<FVector2D>(), TArray<FLinearColor>(), TArray<FProcMeshTangent>());
+		Mesh->UpdateMeshSection_LinearColor(0, Points, Normals, TArray<FVector2D>(), TArray<FLinearColor>(), TArray<FProcMeshTangent>(), false);
 	}
 	if (Dyes[Index]) Dyes[Index]->SetScalarParameterValue(TEXT("Fray"), static_cast<float>(One.Canopy.fray()));
 	Mesh->SetHiddenInGame(false);
