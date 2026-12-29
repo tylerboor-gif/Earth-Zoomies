@@ -14,6 +14,7 @@ Status: the game is written but not yet compiled against Unreal. Only the Earth 
 | `Plugins/ZoomiesFlyer` | The character: body, clothes, hair and moves. Its `Art/` folder is not in Git. |
 | `Plugins/ZoomiesLaser` | Laser eyes and everything that breaks. |
 | `Plugins/ZoomiesMusic` | The lofi jazz soundtrack. |
+| `Plugins/ZoomiesWonders` | The seven ancient wonders, a level each. Its `Art/` folder is not in Git. No portals lead there yet. |
 | `Plugins/ZoomiesWorld` | Real homes and streets, built by the scripts in `../place`. Run `../place/build.sh` first. Needs `ZoomiesBreak` from the laser plugin. |
 | `Plugins/Zoomies…` | One per part of the game, each worked on separately. |
 | `Plugins/CesiumForUnreal` | Not in Git. Unzip `CesiumForUnreal-58-v2.32.0.zip` from [Cesium's releases](https://github.com/CesiumGS/cesium-unreal/releases) here, or install it to the engine from Fab. |
