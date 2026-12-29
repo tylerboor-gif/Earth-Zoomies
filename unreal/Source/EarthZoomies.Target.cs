@@ -8,5 +8,6 @@ public class EarthZoomiesTarget : TargetRules
 		DefaultBuildSettings = BuildSettingsVersion.Latest;
 		IncludeOrderVersion = EngineIncludeOrderVersion.Latest;
 		ExtraModuleNames.Add("EarthZoomies");
+		bUseUnityBuild = false; // The plugins have only ever been compiled file by file; joined into bigger files, names could clash.
 	}
 }

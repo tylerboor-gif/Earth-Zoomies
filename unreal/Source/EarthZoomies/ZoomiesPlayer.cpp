@@ -8,11 +8,13 @@
 #include "EnhancedInputSubsystems.h"
 #include "InputMappingContext.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "Misc/App.h"
 #include "PlaceSearch.h"
 #include "Styling/CoreStyle.h"
 #include "TimerManager.h"
 #include "Widgets/SOverlay.h"
 #include "Widgets/Text/STextBlock.h"
+#include "ZoomiesCoreLog.h"
 #include "ZoomiesEarth.h"
 #include "ZoomiesFlightComponent.h"
 #include "ZoomiesFlyer.h"
@@ -88,6 +90,23 @@ void AZoomiesPlayer::SetupInputComponent()
 		Input->BindActionValueLambda(Actions->Find(ZoomiesActions::Pause), ETriggerEvent::Started,
 			[this](const FInputActionValue&) { if (!Menu) OpenMenu(); });
 	}
+}
+
+void AZoomiesPlayer::PlayerTick(float Seconds)
+{
+	Super::PlayerTick(Seconds);
+	// Every ten seconds of flying, tell the log how smoothly it goes. The log says nothing about where.
+	if (!bDropped || Menu) return;
+	const double Frame = FApp::GetDeltaTime();
+	++Frames;
+	Passed += Frame;
+	Slowest = FMath::Max(Slowest, Frame);
+	if (Passed < 10) return;
+	FVector2D Screen = FVector2D::ZeroVector;
+	if (const UGameViewportClient* View = GetWorld()->GetGameViewport()) View->GetViewportSize(Screen);
+	UE_LOG(LogZoomies, Log, TEXT("Smoothness: %.0f frames a second, slowest frame %.0f ms, window %.0f by %.0f"), Frames / Passed, Slowest * 1000, Screen.X, Screen.Y);
+	Frames = 0;
+	Passed = Slowest = 0;
 }
 
 AZoomiesFlyer* AZoomiesPlayer::Flyer() const

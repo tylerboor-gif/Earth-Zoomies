@@ -18,6 +18,7 @@ Status, 2026-12-29: every part is written and joined here, and all of the game's
 | `Plugins/ZoomiesWorld` | Real homes and streets, built by the scripts in `../place`. Run `../place/build.sh` first. Needs `ZoomiesBreak` from the laser plugin. |
 | `Plugins/Zoomies…` | One per part of the game, each worked on separately. |
 | `Plugins/CesiumForUnreal` | Not in Git. Run `./get-cesium.sh`. It fetches Cesium's own release and leaves it for Unreal to compile, because Cesium has no ready-made build for 5.9 yet. |
+| `first-flight` | The download for a Mac. `package.sh` puts it together; the player runs `start.sh`, which checks the Mac, builds, makes the assets without opening the editor (`zoomies_make_all.py`) and starts the game. Without the wonders. |
 
 ## Rules
 

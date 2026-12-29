@@ -53,6 +53,9 @@ def run_all(force=False):
 
 def run_when_ready():
     """Waits until the editor knows which assets exist, then runs what is due."""
+    # Unreal also comes past here when it only plays the game, and when start.sh has it make the assets without a window.
+    if not unreal.is_editor() or "-run=" in unreal.SystemLibrary.get_command_line():
+        return
     assets = unreal.AssetRegistryHelpers.get_asset_registry()
     handle = None
 
@@ -60,6 +63,9 @@ def run_when_ready():
         if assets.is_loading_assets():
             return
         unreal.unregister_slate_post_tick_callback(handle)
-        run_all()
+        failed = run_all()
+        if failed:
+            unreal.EditorDialog.show_message(
+                "Earth Zoomies", "These could not be made: " + ", ".join(failed) + ".\nThe Output Log says why.", unreal.AppMsgType.OK)
 
     handle = unreal.register_slate_post_tick_callback(tick)

@@ -21,6 +21,7 @@ public:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 	virtual void SetupInputComponent() override;
+	virtual void PlayerTick(float Seconds) override;
 
 private:
 	void OpenMenu();
@@ -37,6 +38,9 @@ private:
 	TSharedPtr<SWidget> Display;
 	FTimerHandle GivingUp;
 	int32 Asked = 0; // counts drops, so that a late answer to an older one is ignored
+	int32 Frames = 0; // since the log last heard about the frame rate
+	double Passed = 0;
+	double Slowest = 0;
 	bool bFinding = false;
 	bool bDropped = false;
 };
