@@ -9,7 +9,7 @@ import bpy
 from scipy.interpolate import CubicSpline
 from scipy.ndimage import gaussian_filter, gaussian_filter1d
 from sdf import Grid, box, cone, ellipsoid, smax, smin, fbm
-from figure import Figure, apply, arrays, export, lathe, obj, rod, sheet, store
+from figure import Figure, apply, arrays, export, lathe, much, obj, rod, sheet, store
 V = lambda *a: np.array(a, float)
 young = [('head/head-oval', .4), ('nose/nose-greek-incr', .5), ('torso/torso-vshape-incr', .5), ('torso/torso-muscle-pectoral-incr', .4), ('stomach/stomach-tone-incr', .6)] + \
     [(f'armslegs/{s}-{p}-muscle-incr', .3) for s in 'lr' for p in ('upperarm', 'lowerarm', 'lowerleg')]
@@ -24,6 +24,7 @@ def gather(parts, tris, scale=1.):
     o = parts[0]; bpy.context.view_layer.objects.active = o
     if len(parts) > 1: bpy.ops.object.join()
     apply(o, 'TRIANGULATE')
+    tris = much(tris)
     if tris < len(o.data.polygons): apply(o, 'DECIMATE', ratio=tris / len(o.data.polygons))
     v, _ = arrays(o); v = v.copy(); f = np.empty(len(o.data.polygons) * 3, np.int32); o.data.polygons.foreach_get('vertices', f); bpy.data.objects.remove(o); used, f = np.unique(f, return_inverse=True); return v[used] * scale, f.reshape(-1, 3).astype(np.int32)
 

@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 import bpy
 from scipy.ndimage import gaussian_filter, gaussian_filter1d
-from figure import Figure, apply, arrays, axis, Skin, export, lathe, lock, obj, rod, sheet, store
+from figure import Figure, apply, arrays, axis, Skin, export, lathe, lock, much, obj, rod, sheet, store
 from sdf import Grid, box, cone, ellipsoid, fbm, mesh_sdf, noise3, smax, smin
 
 strong = [('head/head-oval', .4), ('nose/nose-greek-incr', .8), ('torso/torso-vshape-incr', .6), ('torso/torso-muscle-pectoral-incr', .6), ('stomach/stomach-tone-incr', .9)] + \
@@ -28,6 +28,7 @@ def gather(parts, tris, scale, fine=None):
     V, F, n = [], [], 0; low = v if fine is None else v - m * (.05 * blend(near, -.03, .04))[:, None]     # the lower edge tucks under the finer one
     for k, (f, count) in enumerate(pieces):
         used, f = np.unique(f, return_inverse=True); o = obj('piece', (low if k else v)[used], f.reshape(-1, 3))
+        count = much(count)
         if count < len(o.data.polygons): apply(o, 'DECIMATE', ratio=count / len(o.data.polygons))
         w, _ = arrays(o); f = np.empty(len(o.data.polygons) * 3, np.int32); o.data.polygons.foreach_get('vertices', f); used, f = np.unique(f, return_inverse=True)
         V.append(w[used] * scale); F.append(f.reshape(-1, 3) + n); n += len(used); bpy.data.objects.remove(o)
@@ -207,7 +208,7 @@ def zeus():
     feather = np.abs(np.sin(p[:, 1] * 6 + 1.2 * np.abs(np.sin(p[:, 0] * 7 + np.floor(p[:, 1] * 1.9) * 1.6)))) ** .6; bird = bird - (.06 * feather).reshape(e.n) * (e.y < t[1] + 1.5)
     staff.append(obj('eagle', *e.mesh(bird)))
     return {'zeus_skin': gather([body], 84000, ZEUS_SCALE, (lambda p: p[:, 1] - eye[1] + 3.1 - .55 * ((p - eye) @ fwd + 1.5), 46000)),
-            'zeus_hair': gather(curls, 100000, ZEUS_SCALE),
+            'zeus_robe': gather([robe], 90000, ZEUS_SCALE), 'zeus_hair': gather(curls, 100000, ZEUS_SCALE),
             'zeus_wreath': gather(wreath, 22000, ZEUS_SCALE), 'zeus_sceptre': gather(staff, 22000, ZEUS_SCALE)}
 
 

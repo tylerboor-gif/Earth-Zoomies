@@ -17,6 +17,7 @@ export function landPictures(name, anisotropy = 4) {
 export function landMaterial(material, { land, photo, form, rock, masonry = rock, paving = rock, tint = [.27, .235, .165], leaf = [[.016, .024, .010], [.046, .054, .024]], share = false }) {
   const compile = material.onBeforeCompile, key = material.customProgramCacheKey(), { x, z, width, depth } = land, rgb = v => new THREE.Color().setRGB(...v)
   material.customProgramCacheKey = () => `${key}|land`
+  material.userData.land = { box: [x, z, width, depth], photo, form, rock, masonry, paving, tint, leaf, share }   // for tools/unreal
   material.onBeforeCompile = (shader, renderer) => {
     compile.call(material, shader, renderer)
     Object.assign(shader.uniforms, { lRock: { value: rock.map }, lPhoto: { value: photo }, lForm: { value: form }, lWall: { value: masonry.map }, lWallN: { value: masonry.normalMap }, lPave: { value: paving.map }, lBox: { value: new THREE.Vector4(x, z, 1 / width, 1 / depth) }, lTint: { value: rgb(tint) }, lDark: { value: rgb(leaf[0]) }, lPale: { value: rgb(leaf[1]) }, lShare: { value: share ? 1 : 0 } })
