@@ -224,6 +224,8 @@ dialog::backdrop { background: rgba(5, 9, 16, .59); backdrop-filter: blur(6px); 
 @media (max-width: 920px) {
   #input-hint { display: none; }
   .capture { right: 32px; bottom: 96px; left: auto; transform: none; }
+  .telemetry { min-width: 270px; }
+  .instruments { font-size: 34px; }
 }
 @media (max-width: 740px) {
   .masthead { inset: 17px 18px auto; }
