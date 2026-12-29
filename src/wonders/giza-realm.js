@@ -6,6 +6,7 @@ import { createGizaLandscape, GIZA_SUN } from './giza-landscape.js'
 import { PYRAMID_AIR } from './giza-light.js'
 import { createSky } from './wonder-sky.js'
 import { WonderPipeline } from './wonder-pipeline.js'
+import { Realm } from './realm.js'
 
 function detectSoftwareGl() {
   try {
@@ -100,8 +101,8 @@ function createReturnMirage() {
   }
 }
 
-export class GizaRealm {
-  constructor(container, quality) {
+export class GizaRealm extends Realm {
+  * build(container, quality) {
     this.isSoftwareGl = detectSoftwareGl()
     this.contextLost = false
     this.scene = new THREE.Scene()
@@ -139,7 +140,9 @@ export class GizaRealm {
       zenith: [.10, .20, .42], horizon: [.74, .60, .47], glow: [1.35, .84, .42], ground: [.42, .31, .20],
     })
     this.scene.add(this.sky.mesh)
+    yield
     this.envTarget = this.sky.environment(this.renderer)
+    yield
     this.scene.environment = this.envTarget.texture
     this.disposed = false
     const skyReady = this.sky.ready.then(loaded => {
@@ -162,7 +165,9 @@ export class GizaRealm {
 
     const maxAnisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 4)
     this.monument = createGizaMonument(this.scene, { quality, maxAnisotropy })
+    yield
     this.landscape = createGizaLandscape(this.scene, this.monument.mats, { quality, sky: this.sky })
+    yield
     this.exit = createReturnMirage()
     this.scene.add(this.exit.group)
 
@@ -176,7 +181,6 @@ export class GizaRealm {
     this.lastTime = 0
 
     this.setQuality(quality)
-    container.append(this.canvas)
   }
 
   setQuality(quality) {

@@ -12,6 +12,7 @@ import { setWind } from './flora.js'
 import { createSky } from './wonder-sky.js'
 import { createSunLight } from './sun-light.js'
 import { WonderPipeline } from './wonder-pipeline.js'
+import { Realm } from './realm.js'
 
 // A clear night with a full moon over the sea to the south-east. It whitens the front of the tomb,
 // lays a path of light across the harbor, and leaves the rest to lamps and fire bowls.
@@ -82,8 +83,8 @@ const HARBOR = {
 }
 const ride = (x, z, t) => swellHeight(x, z, t) * mausoleumSwell(x, z)
 
-export class MausoleumRealm {
-  constructor(container, quality) {
+export class MausoleumRealm extends Realm {
+  * build(container, quality) {
     this.isSoftwareGl = detectSoftwareGl()
     this.contextLost = false
     this.disposed = false
@@ -110,15 +111,21 @@ export class MausoleumRealm {
     this.canvas.addEventListener('webglcontextrestored', this.onContextRestored, false)
 
     this.sky = createSky({ sun: MOON, cover: 0, extra: NIGHT, zenith: [.0065, .012, .034], horizon: HAZE, glow: [.20, .23, .30], ground: [.010, .014, .022] })
+    yield
     this.scene.add(this.sky.mesh)
+    yield
 
     const low = quality === 'low' || quality === 0
     const mats = this.mats = createMausoleumMaterials({ quality, maxAnisotropy: Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 4) })
+    yield
     this.group = new THREE.Group(); this.group.name = 'Halicarnassus'; this.scene.add(this.group)
     this.tomb = createTomb(this.group, mats, { quality })
+    yield
     this.city = createHalicarnassus(this.group, mats, { quality, low, moon: MOON })
+    yield
     this.lamps = createLamps(this.city.lamps.concat(this.tomb.glow)); this.group.add(this.lamps.mesh)
     this.sea = createPharosSea({ low, sky: this.sky, sun: MOON, site: HARBOR, depth: .30, glint: 2.2 })
+    yield
     this.spray = createPilotWaterSpray(low, mausoleumTerrain, [.34, .40, .52])
     this.fleet = createTriremes(this.group, mats, low, {
       ride, light: .12,
@@ -136,6 +143,7 @@ export class MausoleumRealm {
     this.exit = createReturnMirage(MAUSOLEUM_RETURN_GATE); this.scene.add(this.exit.group)
 
     this.envTarget = this.sky.environment(this.renderer)
+    yield
     this.scene.environment = this.envTarget.texture
     this.scene.environmentIntensity = 1.7
     this.scene.fog = new THREE.FogExp2(new THREE.Color().setRGB(...HAZE), .0005)
@@ -149,7 +157,6 @@ export class MausoleumRealm {
     })
     this.lastTime = 0
     this.setQuality(quality)
-    container.append(this.canvas)
   }
 
   setQuality(quality) {

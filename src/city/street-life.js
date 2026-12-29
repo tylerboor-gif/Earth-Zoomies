@@ -572,7 +572,7 @@ export function layStreets(mesh, layer, place) {
       if (!a?.radius || !b?.radius) continue
       const p = mix2(a.p, b.p, .5), centre = [a.q[0] + b.q[0] - p[0], a.q[1] + b.q[1] - p[1]]
       mesh.seed = .5
-      mesh.family = style.code + 16
+      mesh.family = style.code + (arm.edge.city ? 16 : 0)
       const z = point => [...point, groundAt(...point) + ROAD_LIFT]
       const wedge = [p, a.q, b.q].map(point => mesh.vertex(z(point), 0, 0, 0, 0, tone, up, JUNCTION))
       mesh.indices.push(...wedge)

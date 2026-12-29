@@ -10,6 +10,7 @@ import { setWind } from './flora.js'
 import { createSky } from './wonder-sky.js'
 import { createSunLight } from './sun-light.js'
 import { WonderPipeline } from './wonder-pipeline.js'
+import { Realm } from './realm.js'
 
 // A still spring day in the river meadows. Haze lies on the water, and a low, soft sun in the
 // south-west reaches the front of the temple, its long side and deep in between the columns.
@@ -35,8 +36,8 @@ const COURT_AIR = {
     }`,
 }
 
-export class ArtemisRealm {
-  constructor(container, quality) {
+export class ArtemisRealm extends Realm {
+  * build(container, quality) {
     this.isSoftwareGl = detectSoftwareGl()
     this.contextLost = false
     this.disposed = false
@@ -63,13 +64,18 @@ export class ArtemisRealm {
     this.canvas.addEventListener('webglcontextrestored', this.onContextRestored, false)
 
     this.sky = createSky({ sun: SUN, cover: 0, extra: SPRING, photo: { name: 'artemis', sunU: .6001, sunAltitude: 19.2 }, zenith: [.20, .34, .58], horizon: HAZE, glow: [1.05, .86, .62], ground: [.30, .28, .20], gain: 1.45 })
+    yield
     this.scene.add(this.sky.mesh)
+    yield
 
     const low = quality === 'low' || quality === 0
     const mats = this.mats = createArtemisMaterials({ quality, maxAnisotropy: Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 4) })
+    yield
     this.group = new THREE.Group(); this.group.name = 'Ephesus'; this.scene.add(this.group)
     this.temple = createArtemision(this.group, mats, { low })
+    yield
     this.marsh = createMarsh(this.group, mats, { low, high: quality === 'high', quality, horizon: HAZE })
+    yield
     // from the water nobody sees into the garden
     this.marsh.hidden.push(this.temple.court, ...this.temple.notMirrored); this.marsh.mirrorOnly.push(...this.temple.mirrorOnly)
     this.spray = createPilotWaterSpray(low, artemisTerrain, [.86, .88, .90])
@@ -85,6 +91,7 @@ export class ArtemisRealm {
       old?.dispose()
     }
     light()
+    yield
     const figures = this.temple.ready.then(found => { if (!this.disposed) this.marsh.settle(found) })
       .catch(error => console.warn('The figures of Ephesus could not load.', error))
     this.ready = Promise.all([figures, this.marsh.trees.ready.catch(error => console.warn('The trees could not load.', error)), this.sky.ready.then(() => { if (!this.disposed && !this.contextLost) light() })])
@@ -98,7 +105,6 @@ export class ArtemisRealm {
     })
     this.lastTime = 0
     this.setQuality(quality)
-    container.append(this.canvas)
   }
 
   setQuality(quality) {

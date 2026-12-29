@@ -59,7 +59,7 @@ vec3 tintOf(Tree t) {
   vec3 warm = mix(vec3(.88, 1.0, 1.08), vec3(1.14, 1.0, .82), t.tone.y);
   vec3 tint = mix(.70, 1.30, t.tone.x) * warm * (.80 + .40 * fract(t.seed * 31.7));
   // Each tree is its own green, some towards blue and some towards yellow.
-  tint *= mix(vec3(.84, .97, 1.12), vec3(1.20, 1.03, .80), fract(t.seed * 57.3 + t.p.x * .013));
+  tint *= mix(vec3(.84, .97, 1.12), vec3(1.08, 1.02, .86), fract(t.seed * 57.3 + t.p.x * .013));
   return t.kind == ${PINK} ? mix(vec3(1.0), tint, .35) : tint;
 }
 const vec4 NOWHERE = vec4(2.0, 2.0, 2.0, 1.0);
@@ -73,7 +73,7 @@ vec3 leafLight(vec3 colour, vec3 n, float open, float sun, vec3 place, float cle
   float deep = mix(.12, 1.0, smoothstep(.14, .74, open));
   float direct = max(facing * .84 + .16, 0.0) * deep * reach;
   // Photographs of leaves are taken against the light. In the crown they are a deeper, cooler green.
-  colour *= mix(vec3(.66, .84, .74), vec3(.86, .96, .80), open);
+  colour *= mix(vec3(.58, .72, .62), vec3(.62, .76, .60), open);
   vec3 eye = normalize(toEye);
   float back = max(-dot(eye, u_sun), 0.0), glow = back * back * back * (.35 + .65 * open) * reach;
   // Leaves let through about as much light as they send back, so the side away from the sun is never black.
@@ -173,6 +173,7 @@ void main() {
   vec3 toEye = u_camera - v_place;
   float range = length(toEye);
   vec4 leaf;
+  bool hole = false;
   if (v_bark.x < .5) {
     // A little sharper than usual, or leaves on a slanted spray run together.
     vec2 tile = min(floor(v_look), v_cell.z - 1.0), local = v_look - tile;
@@ -187,8 +188,10 @@ void main() {
     float turned = 2.0 * abs(dx.x * dy.y - dx.y * dy.x) / max(dot(dx, dx) + dot(dy, dy), 1e-16);
     leaf.a *= mix(1.0, smoothstep(.42, .80, turned), v_bark.z);
     // A spray in the player's face loses its leaves from the rims inwards.
-    if (leaf.a < mix(1.6, .47 + level * .02, smoothstep(.5, 1.7, range))) discard;
+    if (leaf.a < mix(1.6, .47 + level * .02, smoothstep(.5, 1.7, range))) hole = true;
   }
+  // Written as a choice: after a bare discard the chip may still work out the light.
+  if (hole) discard; else {
 #ifdef COVER
   // How near it is, in the plain colour of shade. The light comes afterwards, and then what lies behind
   // other leaves is skipped. Where the two passes round differently, a shaded leaf shows and not the sky.
@@ -222,6 +225,7 @@ void main() {
   }
   out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.42);
 #endif
+  }
 }`]
 
 /**
@@ -388,7 +392,7 @@ void main() {
   vec2 bunches = texture(u_farGrain, v_grain.yx * .31 + .37).rg - .5, boughs = textureLod(u_farGrain, v_grain.xy * .11 + .71, 2.0).rg - .5;
   float bunch = (bunches.x * 1.5 + boughs.y * 1.3) * (1.0 - .5 * v_grain.z);
   leaves = .5 + (leaves - .5) * 1.1;
-  if (sumColour.a + (leaves - .5) * .55 + bunch * .55 < mix(.46, .36, level / 4.0)) discard;
+  if (sumColour.a + (leaves - .5) * .55 + bunch * .55 < mix(.46, .36, level / 4.0)) discard; else {
   vec3 colour = sumColour.rgb / sumColour.a * v_tint.rgb * max(.22, .1 + 1.8 * leaves) * clamp(1.0 + bunch * 1.5, .35, 1.9);
   vec3 shape = sumShape.rgb / sumShape.a;
   vec2 lean = shape.xy * 2.0 - 1.0;
@@ -397,5 +401,6 @@ void main() {
   n = normalize(n + (v_right * bunches.x + v_up * bunches.y) * 1.8);
   vec3 lit = leafLight(colour, n, clamp(shape.z + bunch * .8, 0.0, 1.0), v_tint.a, v_place, v_spot2.z, toEye);
   out_FragColor = vec4(toDisplay(throughAir(lit, toEye, v_place.z)), 1.42);
+  }
 }
 #endif`]

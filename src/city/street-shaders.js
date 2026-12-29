@@ -87,7 +87,7 @@ vec3 carriageway(vec3 base, vec2 st, float halfWidth, float clear, int flags, in
   if (home) {
     // Old tarmac: greyer and paler where the sun and the wheels have had it, dark where water stands.
     float aged = tileGrain(vec2(st.x * .30, st.y * .055) + v_tint.a * 60.0) * .65 + tileGrain(st * vec2(.9, .22)) * .35;
-    colour *= vec3(.80, .815, .84) * mix(.74, 1.20, smoothstep(.25, .75, aged));
+    colour *= vec3(1.12, 1.125, 1.125) * mix(.86, 1.12, smoothstep(.25, .75, aged));
   }
   float lateral = abs(st.x);
   if (lateral > halfWidth && !service) {
