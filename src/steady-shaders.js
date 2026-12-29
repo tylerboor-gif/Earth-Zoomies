@@ -68,7 +68,8 @@ export function steadyGlobe(globe) {
   const { showTileThisFrame } = provider
   provider.showTileThisFrame = function (tile, frameState) {
     showTileThisFrame.call(this, tile, frameState)
-    // A stand-in for ground that has not loaded is only finished while it is drawn, and its neighbours borrow from it.
+    // Ground still on its way gets a stand-in shape, which Cesium finishes only while it draws the tile. The
+    // neighbours borrow its edges and stop the game when it is missing.
     if (!tile.data.vertexArray) return
     if (!steady.cleared().some(hole => holds(hole, tile.rectangle))) return
     const sets = this._tilesToRenderByTextureCount
