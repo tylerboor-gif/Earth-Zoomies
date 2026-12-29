@@ -2,7 +2,7 @@
 
 The rebuild of the game in Unreal Engine **5.9**. The browser game in the folders above stays as it is.
 
-Status, paused 2026-12-29: every part is written and joined here, but nothing has been compiled against Unreal or opened in it. Only the parts that run without Unreal have been tested (each plugin's `Tests/`, and `../place/test`).
+Status, 2026-12-29: every part is written and joined here, and all of the game's C++ compiles against Unreal 5.9.0 on Linux. It has never been linked, opened or played: the setup scripts, the materials and the look are untested. The parts that run without Unreal have tests (each plugin's `Tests/`, and `../place/test`).
 
 ## Layout
 
@@ -36,6 +36,8 @@ Status, paused 2026-12-29: every part is written and joined here, but nothing ha
 cd Plugins/ZoomiesCore/Tests
 g++ -std=c++20 -I ../Source/ZoomiesCore/Public geo_test.cpp -o /tmp/geo_test && /tmp/geo_test ../Content/Data/egm96-degree.bin
 ```
+
+After compiling on Linux, `Tools/link_check.py <engine folder> .` finds modules missing from a `Build.cs` and names that aren't exported, which only show when linking. It always lists `ZoomiesPlace::FHost::Send`, because homes and streets need the script engine that macOS brings.
 
 ## What happens on Play
 
