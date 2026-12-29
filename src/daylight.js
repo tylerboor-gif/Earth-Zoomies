@@ -266,7 +266,12 @@ float castShade(vec3 p, vec3 n) {
   mat2 spin = mat2(cos(turn), sin(turn), -sin(turn), cos(turn));
   float search = clamp(texel * 4.0, .55, 3.0), blocked = 0.0, blockers = 0.0;
   // With four looks, a spot in the thin shade of leaves often finds no leaf at all and shines out as a white dot.
+  // On smooth car paint even a few of those dots show, so it always takes the full number.
+#ifdef SMOOTH_SHADE
+  float looks = 9.0;
+#else
   float looks = u_sunState.z < 7.5 ? 4.0 : 9.0;
+#endif
   for (int i = 0; i < 9; i++) {
     if (float(i) >= looks) break;
     float r = sqrt((float(i) + .5) / looks), a = float(i) * 2.39996;
@@ -283,7 +288,11 @@ float castShade(vec3 p, vec3 n) {
   float gap = blocked / blockers / deep;
   float wide = clamp(gap * .013, texel * 1.1, search);
   if (blockers > looks - .5 && wide < search * .6) return edge;
+#ifdef SMOOTH_SHADE
+  float lit = 0.0, count = max(u_sunState.z, 9.0);
+#else
   float lit = 0.0, count = u_sunState.z;
+#endif
   for (int i = 0; i < 12; i++) {
     if (float(i) >= count) break;
     float r = sqrt((float(i) + .5) / count), a = float(i) * 2.39996;

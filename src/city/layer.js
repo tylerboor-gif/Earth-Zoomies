@@ -8,19 +8,22 @@ import { STRIDE } from './tile.js'
 import { degreeMetres } from '../live-ground/recipe.js'
 import { unpackPatch } from './patches.js'
 import { PROPS, propMesh } from './props.js'
+import { Fleet, Garage } from '../cars/fleet.js'
 import { cityShaders } from './shaders.js'
 
 const EARTH_RADIUS = 6371000
 // Beyond this many metres a tile is drawn whole, since most of it is in view.
 const WHOLE_BEYOND = 900
-// How far awnings, lamps, signs, parked cars and the small parts of homes are drawn, in metres.
+// How far awnings, lamps, signs and the small parts of homes are drawn, in metres.
 const FINE_REACH = 260
-// Within this share of that distance cars are drawn with every curve.
+// Within this share of that distance street furniture is drawn with every curve.
 const SWAP_REACH = .13
 const LOCATIONS = { corner: 0, st: 1, size: 2, tint: 3, facing: 4, kind: 5, anchor: 6, stand: 7, paint: 8 }
 // How far the eye may move before the copies around it are counted again.
 const STRIDE_COPIES = 3
 const COPY_BYTES = 20
+// How far parked cars are drawn, in metres.
+const CAR_REACH = 460
 
 function picture(context, source, repeat = false) {
   const wrap = repeat ? TextureWrap.REPEAT : TextureWrap.CLAMP_TO_EDGE
@@ -71,6 +74,7 @@ export class StreetLayer {
     this.sun = sun
     this.tiles = new Set()
     this.models = []
+    this.garage = new Garage()
     this.photoRegions = Array.from({ length: 3 }, () => Array.from({ length: 4 }, () => new Cartesian4()))
     // A prepared place paints its own roads on its surveyed ground.
     this.paved = new Cartesian4()
@@ -95,10 +99,8 @@ export class StreetLayer {
     draw.fineArray?.destroy()
     draw.signs?.destroy()
     // The models belong to every tile, so only the list of copies goes.
-    for (const { array, copies } of draw.crowds?.filter(Boolean) ?? []) {
-      array._vao?.destroy?.()
-      copies.destroy()
-    }
+    for (const { array } of draw.crowds?.filter(Boolean) ?? []) array.destroy()
+    draw.fleet?.destroy()
   }
 
   release(tile) {
@@ -164,6 +166,9 @@ export class StreetLayer {
     tile.patches = undefined
     draw.props = tile.props
     tile.props = undefined
+    // Paint mirrors tall fronts in a downtown, and trees elsewhere.
+    if (tile.cars?.length) draw.fleet = new Fleet(this.garage, tile.cars, { owner: this, frame, uniforms: uniformMap, town: tile.urbanProfile?.tallCount > 25 ? 1 : 0 })
+    tile.cars = undefined
     draw.crowds = []
     draw.gathered = new Cartesian3(NaN, NaN, NaN)
     draw.crowdOf = (index, detail, bytes) => {
@@ -203,10 +208,7 @@ export class StreetLayer {
       if (!list.length) return
       const bytes = list.length * COPY_BYTES
       if (!(crowds[key]?.room >= bytes)) {
-        if (crowds[key]) {
-          crowds[key].array._vao?.destroy?.()
-          crowds[key].copies.destroy()
-        }
+        crowds[key]?.array.destroy()
         crowds[key] = draw.crowdOf(key >> 1, key & 1, Math.max(32 * COPY_BYTES, bytes * 1.5 | 0))
         crowds[key].count = list.length
       }
@@ -278,6 +280,7 @@ export class StreetLayer {
           parts.push(crowd)
         }
       }
+      if (away < CAR_REACH) draw.fleet?.collect(parts, frameState, eye, CAR_REACH * this.fineReach / FINE_REACH, this.fineReach / FINE_REACH)
       if (away < this.fineReach) for (const patch of draw.patches) {
         patch.distance = distanceTo(patch, spot)
         if (patch.distance > this.fineReach) continue
@@ -304,6 +307,7 @@ export class StreetLayer {
     this.surfaces?.destroy()
     this.program?.destroy()
     this.crowdProgram?.destroy()
+    this.garage.destroy()
     for (const model of this.models) {
       model?.vertexBuffer.destroy()
       model?.indexBuffer.destroy()

@@ -279,6 +279,7 @@ export class Mesh {
     this.patches = new Map()
     // What stands here in many copies, seven numbers each: which one, x, y, z, its turn, its colour and a number of its own.
     this.props = []
+    this.cars = []
   }
 
   /**
@@ -888,8 +889,8 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
     if (garage && !index && i === drive.side && (i !== front || kind === 'garage') && building.bottom <= 0) {
       if (drive.from > .3) add(0, drive.from, drive.from < 1.7 ? BLANK : WINDOWS)
       add(drive.from, drive.to, GARAGE)
-      if (road && !laid) driveway(mesh, mix2(a, b, (drive.from + drive.to) / 2 / width), n, road, groundAt, drive.to - drive.from > 4 ? 5.2 : 3.1, building, floor)
-      if (road) mesh.yards?.drive(mix2(a, b, (drive.from + drive.to) / 2 / width), n, road, drive.to - drive.from, seed)
+      const rise = road && !laid && driveway(mesh, mix2(a, b, (drive.from + drive.to) / 2 / width), n, road, groundAt, drive.to - drive.from > 4 ? 5.2 : 3.1, building, floor)
+      if (road) mesh.yards?.drive(mix2(a, b, (drive.from + drive.to) / 2 / width), n, road, drive.to - drive.from, seed, rise)
       if (width - drive.to > .3) add(drive.to, width, width - drive.to < 1.7 ? BLANK : WINDOWS)
       return
     }
@@ -926,8 +927,8 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
     for (const [size, flag] of bays) {
       const middle = mix2(a, b, (at + size / 2) / width)
       add(at, Math.min(width, at + size), flag)
-      if (flag === GARAGE && road && !(drive && laid)) driveway(mesh, middle, n, road, groundAt, size > 4 ? 5.2 : 3.1, building, floor)
-      if (flag === GARAGE && road) mesh.yards?.drive(middle, n, road, size, seed)
+      const rise = flag === GARAGE && road && !(drive && laid) && driveway(mesh, middle, n, road, groundAt, size > 4 ? 5.2 : 3.1, building, floor)
+      if (flag === GARAGE && road) mesh.yards?.drive(middle, n, road, size, seed, rise)
       if (flag === WINDOWS && kind === 'house' && size > 2) mesh.yards?.bed(mix2(a, b, at / width), mix2(a, b, (at + size) / width), n, seed)
       if (flag === DOOR && kind === 'house') mesh.yards?.home(mix2(a, b, .12), n, eave, seed)
       if (flag === DOOR) {
@@ -1017,7 +1018,10 @@ function inRing(ring, [x, y]) {
   return inside
 }
 
-/** A drive or path from the house to the edge of its road. A sill is the height it leaves the house at. */
+/**
+ * A drive or path from the house to the edge of its road. A sill is the height it leaves the house at.
+ * Tells how high above the ground its surface lies, so many metres from the wall.
+ */
 function driveway(mesh, start, normal, nearRoad, groundAt, width, building, sill) {
   const { at, half, dirt } = nearRoad
   const length = Math.hypot(at[0] - start[0], at[1] - start[1]) - half
@@ -1031,13 +1035,18 @@ function driveway(mesh, start, normal, nearRoad, groundAt, width, building, sill
   const kind = dirt || length > 70 ? 33 : colour[0] > 150 ? 36 : 32
   const lift = sill === undefined ? 0 : sill - groundAt(start[0] + normal[0] * .5, start[1] + normal[1] * .5) - .11
   const ramp = Math.min(length * .8, Math.max(3, lift * 8))
+  const rise = away => .11 + Math.max(0, lift) * (1 - smooth(0, 1, away / ramp))
+  const slab = length / steps, surface = away => {
+    const row = Math.floor(away / slab) * slab
+    return rise(row) + (rise(row + slab) - rise(row)) * (away - row) / slab
+  }
   let last, travel = 0
   for (let i = 0; i <= steps; i++) {
     const p = point(i / steps), q = point(Math.min(1, i / steps + .02)), r = point(Math.max(0, i / steps - .02))
     const dx = q[0] - r[0], dy = q[1] - r[1], size = Math.hypot(dx, dy) || 1
     const row = [-1, 1].map(side => {
       const x = p[0] - dy / size * width / 2 * side, y = p[1] + dx / size * width / 2 * side
-      return mesh.vertex([x, y, groundAt(x, y) + .11 + Math.max(0, lift) * (1 - smooth(0, 1, travel / ramp))], side * width / 2, travel, width / 2, 0, colour, [0, 0, 1], kind)
+      return mesh.vertex([x, y, groundAt(x, y) + rise(travel)], side * width / 2, travel, width / 2, 0, colour, [0, 0, 1], kind)
     })
     if (last && lift > .2 && travel - length / steps < ramp) {
       // The raised start has solid sides.
@@ -1050,6 +1059,7 @@ function driveway(mesh, start, normal, nearRoad, groundAt, width, building, sill
     last = row
     travel += length / steps
   }
+  return surface
 }
 
 /** Paths, tracks and steps. The streets themselves are laid by street-life.js. */
@@ -1299,15 +1309,11 @@ export function composeTile({ x, y, streets, buildings, places, addresses, grid,
     for (let j = top; j <= bottom; j++) for (let i = left; i <= right; i++) cells[j * GRID_SIZE + i].push(building)
   }
   // Cars, posts and railway decks are solid too, but only for the player: no tree or sign asks about them.
-  const seen = cells.map(list => list.slice())
-  let highest = -Infinity
-  for (const { ring, low, high } of things) {
-    const corners = ring.map(([east, up]) => toUnits(east, up)), bounds = footprintBounds(corners)
-    const thing = { rings: [corners], bounds, floor: low, roof: high, bottom: low - groundAt(...ring[0]) }
-    highest = Math.max(highest, high)
-    const [left, top, right, bottom] = bounds.map(value => gridIndex(value, EXTENT))
-    for (let j = top; j <= bottom; j++) for (let i = left; i <= right; i++) seen[j * GRID_SIZE + i].push(thing)
-  }
+  const standing = things.map(({ ring, low, high }) => {
+    const corners = ring.map(([east, up]) => toUnits(east, up))
+    return { rings: [corners], bounds: footprintBounds(corners), floor: low, roof: high, bottom: low - groundAt(...ring[0]), thing: true }
+  })
+  const highest = standing.reduce((top, { roof }) => Math.max(top, roof), -Infinity)
   const nearRoad = makeRoadClearance(street.transportation, tile, ZOOM)
   const occupied = (px, py) => nearRoad(px, py) || cells[gridIndex(py, EXTENT) * GRID_SIZE + gridIndex(px, EXTENT)].some(building => contains(building, px, py))
   const metersPerUnit = MERCATOR_CIRCUMFERENCE / (TILES * EXTENT) * Math.cos(lat * Math.PI / 180)
@@ -1320,7 +1326,7 @@ export function composeTile({ x, y, streets, buildings, places, addresses, grid,
   const kinds = {}
   for (const { kind } of whole) kinds[kind] = (kinds[kind] ?? 0) + 1
   return {
-    ...tile, signs, cells: seen, suburbBuildings, kinds, lat, lon, wide, mesh: mesh.finish(wide), patches: mesh.finishPatches(), props: new Float32Array(mesh.props), shrubs: ground ? mesh.yards.shrubs() : new Float32Array(0), top: mesh.top,
+    ...tile, signs, cells: withThings(cells, standing, EXTENT), things: standing, suburbBuildings, kinds, lat, lon, wide, mesh: mesh.finish(wide), patches: mesh.finishPatches(), props: new Float32Array(mesh.props), cars: new Float32Array(mesh.cars), shrubs: ground ? mesh.yards.shrubs() : new Float32Array(0), top: mesh.top,
     maxRoof: suburbBuildings.reduce((top, { roof }) => Math.max(top, roof), highest),
     groundGrid: buildGroundGrid(groundUv).grid, groundGridSize: GROUND_GRID_SIZE,
     urbanProfile: { buildingCount: suburbBuildings.length, tallCount: suburbBuildings.filter(({ height }) => height >= 24).length, maxHeight: tallest,
@@ -1328,6 +1334,16 @@ export function composeTile({ x, y, streets, buildings, places, addresses, grid,
     northAmericanPaint: american, groundStreets: ground ? decodeGroundStreets(street.transportation, suburbBuildings.length, american) : [],
     groundLandcover: ground ? landcover : [], groundWater: water, suburbTrees: woods.concat(yards),
   }
+}
+
+/** The grid of what is solid in a tile, with other cars, posts and decks in it than before. */
+export function withThings(cells, things, extent) {
+  const all = cells.map(list => list.filter(({ thing }) => !thing))
+  for (const thing of things) {
+    const [left, top, right, bottom] = thing.bounds.map(value => gridIndex(value, extent))
+    for (let j = top; j <= bottom; j++) for (let i = left; i <= right; i++) all[j * GRID_SIZE + i].push(thing)
+  }
+  return all
 }
 
 /**
@@ -1340,5 +1356,5 @@ export function onlyChanges(tile, known) {
   tile.suburbBuildings.forEach(({ measured, floor, roof, gable, height, kind }, index) => {
     if (measured) changes.push([index, { measured, floor, roof, gable, height, kind }])
   })
-  return { mesh: tile.mesh, patches: tile.patches, props: tile.props, shrubs: tile.shrubs, signs: tile.signs, top: tile.top, maxRoof: tile.maxRoof, changes }
+  return { mesh: tile.mesh, patches: tile.patches, props: tile.props, cars: tile.cars, things: tile.things, shrubs: tile.shrubs, signs: tile.signs, top: tile.top, maxRoof: tile.maxRoof, changes }
 }

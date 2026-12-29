@@ -25,6 +25,8 @@ export class Solid {
     this.open = 1
     this.lit = 0
     this.settings = [0, 0]
+    // Parked cars, drawn by src/cars.
+    this.cars = []
   }
 
   /** What `build` adds is drawn only from nearby. */

@@ -6,18 +6,21 @@ import { frontNear, frontUrl, loadFront } from './front.js'
 import { crossing } from './solids.js'
 import { frontShaders } from './shaders.js'
 import { STRIDE } from './solid.js'
+import { Fleet } from '../cars/fleet.js'
 
 const EARTH_RADIUS = 6371000
 const REACH = 9000, NEAR = 330, RELEASE = 40000
 const LOCATIONS = { corner: 0, st: 1, facing: 2, tint: 3, extra: 4 }
+// How far cars in a garage are drawn, in metres.
+const CAR_REACH = 1600
 const NOWHERE = new Cartesian4(1, 1, 0, 0), STILL = new Cartesian4()
 // Boats go up and down the river along this line, keeping to the right: metres, and how many of each kind.
 const KEEP = 9, FLEET = [[0, 0], [0, .27], [1, .4], [0, .55], [1, .72], [0, .86], [1, .12]], SPEEDS = [2.6, 4.2]
 
 /** Banks, bridges and landmarks of the riverfront around the player: loads, draws and answers what is solid there. */
 export class RiverfrontScene {
-  constructor(scene, { photos, daylight, sun, onFront }) {
-    Object.assign(this, { photos, daylight, sun, onFront })
+  constructor(scene, { photos, daylight, sun, garage, onFront }) {
+    Object.assign(this, { photos, daylight, sun, garage, onFront })
     this.shown = false
     this.scene = scene
     this.primitive = scene.primitives.add({ update: frameState => this.draws(frameState), isDestroyed: () => false, destroy() {} })
@@ -124,6 +127,7 @@ export class RiverfrontScene {
         renderState, uniformMap: { ...uniformMap, u_boat: () => where }, pass: Pass.OPAQUE, cull: true, occlude: false, castShadows: true, count: indices.length, boundingVolume: sphere }) }
     })
     draw.frame = frame
+    if (mesh.cars.length) draw.fleet = new Fleet(this.garage, mesh.cars, { owner: this, frame, uniforms: uniformMap, town: 1 })
     this.mesh = undefined
   }
 
@@ -163,6 +167,7 @@ export class RiverfrontScene {
       if (!part.near || part.distance < NEAR) parts.push(part)
     }
     this.sail(parts, eye)
+    draw.fleet?.collect(parts, frameState, eye, CAR_REACH)
     parts.sort((a, b) => a.distance - b.distance)
     for (const { command } of parts) frameState.commandList.push(command)
   }
@@ -171,6 +176,7 @@ export class RiverfrontScene {
     this.worker?.terminate()
     this.draw?.vertexArray.destroy()
     for (const hull of this.draw?.hulls ?? []) hull.destroy()
+    this.draw?.fleet?.destroy()
     this.worker = this.draw = this.mesh = this.solids = this.front = this.place = undefined
     this.onFront(undefined)
   }
