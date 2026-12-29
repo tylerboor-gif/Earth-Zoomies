@@ -1,0 +1,32 @@
+# Earth Zoomies in Unreal
+
+The rebuild of the game in Unreal Engine **5.8**. The browser game in the folders above stays as it is.
+
+Status: written but not yet compiled against Unreal. Only the Earth maths has been tested.
+
+## Layout
+
+| Folder | What it is |
+| --- | --- |
+| `Source/EarthZoomies` | The game itself: puts the Earth in the world, the opening drop, the menus. It joins the plugins together and is the only code that knows Cesium. |
+| `Plugins/ZoomiesCore` | What every other plugin may use: where things are on Earth, the moving origin, the controls, the setup scripts. Uses neither Cesium nor any other plugin. |
+| `Plugins/Zoomies…` | One per part of the game, each worked on separately. |
+| `Plugins/CesiumForUnreal` | Not in Git. Unzip `CesiumForUnreal-58-v2.32.0.zip` from [Cesium's releases](https://github.com/CesiumGS/cesium-unreal/releases) here, or install it to the engine from Fab. |
+
+## Rules
+
+- **World:** centimetres, X east, Y south, Z up at the origin. Files and plain C++ use metres east, north, up. Convert once, at the edge.
+- **Heights:** "altitude" is above sea level, "height" is above the ellipsoid. `UZoomiesEarth` converts.
+- **Origin:** only `UZoomiesEarth` moves it. Listen to `OnOriginMoved`, and turn velocities as well as positions. Away from the origin, up is `UpAt(position)`, not +Z.
+- **Ground:** Cesium's ground has no simple collision. Trace with complex collision on the Pawn channel.
+- **Controls:** ask `UZoomiesInput` for an action by name (`ZoomiesActions`). Don't bind keys.
+- **Assets:** made by `Plugins/<Name>/Content/Python/<name>_setup.py`, with a number `VERSION` and a function `run()`. See `zoomies_runner.py`.
+- **Materials with custom HLSL:** write `1.0f`, never `1.0`. Doubles stop Mac shaders from compiling.
+- **Git:** this repository is public. No keys, no Epic or Fab files, nothing over 5 MB.
+
+## Test without Unreal
+
+```sh
+cd Plugins/ZoomiesCore/Tests
+g++ -std=c++20 -I ../Source/ZoomiesCore/Public geo_test.cpp -o /tmp/geo_test && /tmp/geo_test ../Content/Data/egm96-degree.bin
+```

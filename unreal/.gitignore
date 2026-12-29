@@ -1,0 +1,9 @@
+Binaries/
+Intermediate/
+Saved/
+DerivedDataCache/
+Build/
+*.xcworkspace
+*.xcodeproj
+# Put beside our own plugins by hand or by the zip, see README.md.
+Plugins/CesiumForUnreal/
