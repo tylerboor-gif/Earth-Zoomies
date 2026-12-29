@@ -152,7 +152,7 @@ void AZoomiesGlobe::AddPhotos()
 		Photos->Projection = Projection;
 		Photos->MaximumLevel = Deepest;
 		Photos->RegisterComponent();
-		Photos->Activate();
+		Photos->Activate(false);
 		Photos->AddToTileset();
 	};
 	// Cesium counts rows from the south; both services count from the north, hence reverseY.
@@ -204,7 +204,7 @@ void AZoomiesGlobe::Cut()
 	if (bNew)
 	{
 		Cutter->RegisterComponent();
-		Cutter->Activate();
+		Cutter->Activate(false);
 	}
 	Cutter->Refresh();
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/PlaceFile.h"
+#include "Containers/Queue.h"
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "ZoomiesBreakable.h"

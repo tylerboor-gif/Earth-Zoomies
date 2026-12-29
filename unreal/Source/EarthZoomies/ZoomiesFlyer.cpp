@@ -1,6 +1,7 @@
 #include "ZoomiesFlyer.h"
 
 #include "Camera/CameraComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Engine/GameInstance.h"
 #include "Engine/HitResult.h"
 #include "EnhancedInputComponent.h"
