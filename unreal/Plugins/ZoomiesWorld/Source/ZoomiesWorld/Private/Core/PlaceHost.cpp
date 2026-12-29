@@ -28,18 +28,18 @@ namespace ZoomiesPlace
 		return Size ? std::string(Room.data(), Size - 1) : std::string();
 	}
 
-	struct FName
+	struct FJsName
 	{
 		JSStringRef Ref;
-		explicit FName(const char* Text) : Ref(JSStringCreateWithUTF8CString(Text)) {}
-		~FName() { JSStringRelease(Ref); }
-		FName(const FName&) = delete;
-		FName& operator=(const FName&) = delete;
+		explicit FJsName(const char* Text) : Ref(JSStringCreateWithUTF8CString(Text)) {}
+		~FJsName() { JSStringRelease(Ref); }
+		FJsName(const FJsName&) = delete;
+		FJsName& operator=(const FJsName&) = delete;
 	};
 
 	static JSValueRef StringValue(JSContextRef Js, const std::string& Text)
 	{
-		const FName Name(Text.c_str());
+		const FJsName Name(Text.c_str());
 		return JSValueMakeString(Js, Name.Ref);
 	}
 
@@ -131,7 +131,7 @@ namespace ZoomiesPlace
 				Registry()[Global] = this;
 			}
 			Host = JSObjectMake(Js, nullptr, nullptr);
-			const FName HostName("host");
+			const FJsName HostName("host");
 			JSObjectSetProperty(Js, JSContextGetGlobalObject(Js), HostName.Ref, Host, kJSPropertyAttributeNone, nullptr);
 			Offer("log", [](FContext& Self, size_t, const JSValueRef* Values) { Self.Services->Log(TextOf(Self.Js, Values[0])); return 0.0; });
 			Offer("now", [](FContext& Self, size_t, const JSValueRef*) { return Seconds(Self.Began) * 1000; });
@@ -147,12 +147,12 @@ namespace ZoomiesPlace
 			{
 				const double Id = Self.Number(Values[0]);
 				const std::weak_ptr<FContext> Weak = Self.shared_from_this();
-				Self.Services->Fetch(TextOf(Self.Js, Values[1]), TextOf(Self.Js, Values[2]), [Weak, Id](FReply Reply)
+				Self.Services->Fetch(TextOf(Self.Js, Values[1]), TextOf(Self.Js, Values[2]), [Weak, Id](FWebReply Reply)
 				{
 					const std::shared_ptr<FContext> Alive = Weak.lock();
 					if (!Alive) return;
 					FContext* const Raw = Alive.get();
-					const auto Kept = std::make_shared<FReply>(std::move(Reply));
+					const auto Kept = std::make_shared<FWebReply>(std::move(Reply));
 					Alive->Later([Raw, Id, Kept] { Raw->Done(Id, Kept->Status, &Kept->Body, Kept->Headers); });
 				});
 				return 0.0;
@@ -205,7 +205,7 @@ namespace ZoomiesPlace
 			if (Services->Read(Script, Source))
 			{
 				Source.push_back(0);
-				const FName Text(reinterpret_cast<const char*>(Source.data())), Name(Script.c_str());
+				const FJsName Text(reinterpret_cast<const char*>(Source.data())), Name(Script.c_str());
 				JSValueRef Error = nullptr;
 				JSEvaluateScript(Js, Text.Ref, nullptr, Name.Ref, 1, &Error);
 				Report(Error);
@@ -243,7 +243,7 @@ namespace ZoomiesPlace
 		void Offer(const char* Name, FOffer Work)
 		{
 			Offers[Name] = Work;
-			const FName Text(Name);
+			const FJsName Text(Name);
 			JSObjectSetProperty(Js, Host, Text.Ref, JSObjectMakeFunctionWithCallback(Js, Text.Ref, &FContext::Called), kJSPropertyAttributeNone, nullptr);
 		}
 
@@ -256,7 +256,7 @@ namespace ZoomiesPlace
 				if (Found != Registry().end()) Self = Found->second;
 			}
 			if (!Self) return JSValueMakeUndefined(Context);
-			const FName Key("name");
+			const FJsName Key("name");
 			const auto Offered = Self->Offers.find(TextOf(Context, JSObjectGetProperty(Context, Function, Key.Ref, nullptr)));
 			if (Offered == Self->Offers.end()) return JSValueMakeUndefined(Context);
 			// Missing values read as undefined.
@@ -279,7 +279,7 @@ namespace ZoomiesPlace
 
 		void Call(const char* Name, const std::vector<JSValueRef>& Values)
 		{
-			const FName Text(Name);
+			const FJsName Text(Name);
 			JSValueRef Error = nullptr, Function = JSObjectGetProperty(Js, Host, Text.Ref, nullptr);
 			if (!JSValueIsObject(Js, Function)) return;
 			JSObjectCallAsFunction(Js, JSValueToObject(Js, Function, nullptr), Host, Values.size(), Values.data(), &Error);
@@ -292,7 +292,7 @@ namespace ZoomiesPlace
 			std::string Line = Script + ": " + TextOf(Js, Error);
 			if (JSValueIsObject(Js, Error))
 			{
-				const FName Key("stack");
+				const FJsName Key("stack");
 				Line += "\n" + TextOf(Js, JSObjectGetProperty(Js, JSValueToObject(Js, Error, nullptr), Key.Ref, nullptr));
 			}
 			Services->Log(Line);

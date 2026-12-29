@@ -8,3 +8,4 @@ for name in builder; do
   node_modules/.bin/rolldown "place/$name.js" --format iife --minify --file "$out/$name.js" --log-level warn
 done
 ls -l "$out"
+python3 -I place/art.py

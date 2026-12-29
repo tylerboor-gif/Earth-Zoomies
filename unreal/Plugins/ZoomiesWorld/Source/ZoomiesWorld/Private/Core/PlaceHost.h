@@ -15,7 +15,7 @@ namespace ZoomiesPlace
 	using FBytes = std::vector<uint8_t>;
 	using FShared = std::shared_ptr<const FBytes>;
 
-	struct FReply
+	struct FWebReply
 	{
 		// 0 means that nothing came back.
 		int Status = 0;
@@ -38,7 +38,7 @@ namespace ZoomiesPlace
 	public:
 		virtual ~IServices() = default;
 		/** Range is empty or "bytes=0-99". */
-		virtual void Fetch(const std::string& Url, const std::string& Range, std::function<void(FReply)> Done) = 0;
+		virtual void Fetch(const std::string& Url, const std::string& Range, std::function<void(FWebReply)> Done) = 0;
 		virtual void Decode(FBytes Data, std::function<void(FPicture)> Done) = 0;
 		/** The text of a script in the plugin's own folder, or of a data file. */
 		virtual bool Read(const std::string& Name, FBytes& Out) = 0;

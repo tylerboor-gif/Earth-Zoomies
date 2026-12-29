@@ -1,3 +1,5 @@
+import { gunzipSync } from 'fflate'
+
 // The few browser features that the place workers use, on top of what the game's own host offers. Loaded before
 // everything else in each script context. The host is PlaceHost.cpp in the Unreal plugin.
 const { host } = globalThis
@@ -133,7 +135,10 @@ globalThis.fetch = (url, { signal, headers } = {}) => new Promise((resolve, reje
   const id = ask(id => host.fetch(id, String(url), new Headers(headers).get('range') ?? ''), (status, bytes, words) => {
     if (!status) return reject(new TypeError(`No answer from the server. ${words ?? ''}`))
     // Each line: name: value.
-    resolve(new Response(status, bytes, new Headers(Object.fromEntries((words ?? '').split('\n').filter(Boolean).map(text => [text.slice(0, text.indexOf(':')).trim(), text.slice(text.indexOf(':') + 1).trim()])))))
+    const about = new Headers(Object.fromEntries((words ?? '').split('\n').filter(Boolean).map(text => [text.slice(0, text.indexOf(':')).trim(), text.slice(text.indexOf(':') + 1).trim()])))
+    // Some hosts unpack what a server has packed, and some don't.
+    const start = new Uint8Array(bytes, 0, Math.min(2, bytes.byteLength)), packed = status === 200 && about.get('content-encoding') === 'gzip' && start[0] === 0x1f && start[1] === 0x8b
+    resolve(new Response(status, packed ? gunzipSync(new Uint8Array(bytes)).slice().buffer : bytes, about))
   })
   signal?.addEventListener('abort', () => {
     if (!waiting.delete(id)) return

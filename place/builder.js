@@ -162,9 +162,15 @@ async function tile({ x, y, refinements }) {
   return { bytes, buildings: rows.length, incomplete: source.incomplete, loading: loaded - began, composing: composed - loaded, packing: performance.now() - composed }
 }
 
+/** After a long flight a tile may be forgotten here while the game still shows it. */
+async function keptTile(x, y) {
+  if (!kept.has(`${x}/${y}`)) await tile({ x, y })
+  return kept.get(`${x}/${y}`)
+}
+
 /** Blocks of buildings with their windows and doors, flat, for the middle distance. */
-function middle({ x, y, blocks }) {
-  const known = kept.get(`${x}/${y}`), packer = new Packer()
+async function middle({ x, y, blocks }) {
+  const known = await keptTile(x, y), packer = new Packer()
   for (const block of known ? blocks : []) {
     const { mesh, ranges } = merge((known.blocks[block] ?? []).map(({ range, index }) => ({ skin: skinOf(known.mesh, range, FLAT), index })))
     addMesh(packer, 'MID_', [block, 0], mesh, ranges)
@@ -173,8 +179,8 @@ function middle({ x, y, blocks }) {
 }
 
 /** Buildings in full, for near the player. keys: "high/low". */
-function near({ x, y, keys }) {
-  const known = kept.get(`${x}/${y}`), packer = new Packer()
+async function near({ x, y, keys }) {
+  const known = await keptTile(x, y), packer = new Packer()
   for (const key of known ? keys : []) {
     const found = known.byKey.get(key)
     if (found) addMesh(packer, 'NEAR', key.split('/').map(Number).reverse(), skinOf(known.mesh, found.range, FULL))

@@ -23,11 +23,11 @@ class FCurlServices : public IServices
 public:
 	explicit FCurlServices(std::string InFolder) : Folder(std::move(InFolder)) {}
 
-	void Fetch(const std::string& Url, const std::string& Range, std::function<void(FReply)> Done) override
+	void Fetch(const std::string& Url, const std::string& Range, std::function<void(FWebReply)> Done) override
 	{
 		std::thread([Url, Range, Done = std::move(Done)]
 		{
-			FReply Reply;
+			FWebReply Reply;
 			CURL* Curl = curl_easy_init();
 			curl_easy_setopt(Curl, CURLOPT_URL, Url.c_str());
 			curl_easy_setopt(Curl, CURLOPT_FOLLOWLOCATION, 1L);

@@ -1,0 +1,30 @@
+#pragma once
+
+#include "Core/PlaceFile.h"
+#include "CoreMinimal.h"
+#include "MeshDescription.h"
+
+class UMaterialInterface;
+class UStaticMesh;
+
+/** Turns meshes of a place file into Unreal's. Metres east, north, up become centimetres X, -Y, Z here and nowhere else. */
+namespace PlaceMeshes
+{
+	struct FMade
+	{
+		FMeshDescription Description;
+		TArray<uint32> Slots;
+	};
+
+	inline FVector3f ToUnreal(const float* P) { return FVector3f(P[0] * 100.f, P[1] * -100.f, P[2] * 100.f); }
+
+	/** Any thread. Corners are moved by -Pivot, which is in metres. */
+	TSharedRef<FMade> Prepare(const ZoomiesPlace::FMeshView& Mesh, const FVector3d& Pivot = FVector3d::ZeroVector);
+
+	/** Game thread. bSolid: with collision on its own triangles, which is ready a little later. */
+	UStaticMesh* Finish(UObject* Outer, const FMade& Made, bool bSolid);
+
+	/** Game thread. One for each slot, made by Content/Python/ZoomiesWorld_setup.py. */
+	UMaterialInterface* MaterialOf(uint32 Slot);
+	const TCHAR* NameOf(uint32 Slot);
+}
