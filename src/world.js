@@ -30,6 +30,7 @@ import { LaserSurvey } from './lidar/survey.js'
 import { SUNWARD } from './sun.js'
 import { Turns } from './turns.js'
 import { Uploads } from './uploads.js'
+import { leanContext } from './lean-context.js'
 import { pixelsOf } from './pixels.js'
 import { YorkAerial } from './nyc-aerial.js'
 import { AddressAerial, createChicagoAerial } from './address-aerial.js'
@@ -385,8 +386,8 @@ const REHEARSAL_STREET = 5
 const REHEARSAL_PAUSE = 140
 const RICHEST = 3
 const REHEARSAL_LIMIT = 45000
-// How long to wait for the ground and the first streets once the player has pressed Play, in ms.
-const HURRY = 5000
+// How long to wait for the first streets, and for the ground, once the player has pressed Play, in ms.
+const HURRY = [5000, 14000]
 const OUT_OF_SIGHT = 1e7
 
 const fadeBetween = (low, high, value) => {
@@ -432,6 +433,7 @@ export class EarthWorld {
     this.groundShaders = steadyGlobe(this.scene.globe)
     steadyShadows()
     keepShaders(this.scene.context)
+    leanContext(this.scene.context._gl)
     this.uploads = new Uploads()
     // Behind the title screen nobody minds a slow frame.
     this.scene.preUpdate.addEventListener(() => this.uploads.step(this.rehearsing ? Infinity : undefined))
@@ -457,7 +459,8 @@ export class EarthWorld {
     this.google = new GoogleScenery(this.scene, container, onGoogleScenery)
     this.googleDisplayed = false
     this.nextCollisionHeight = 0
-    this.terrain = this.terrainTiles.provider(() => this.scene.requestRender())
+    // From the start: new terrain throws away every tile and picture of the globe, and at the first drop that was a long frame.
+    this.viewer.terrainProvider = this.terrainTiles.provider(() => this.scene.requestRender())
     this.buildings = new CityBuildings(this.scene, (x, y, level) => this.terrainTiles.samplerForTile(x, y, level), this.addressAerial, this.daylight, this.turns, this.uploads)
     this.places.streets = this.buildings.layer
     this.riverfront = new RiverfrontScene(this.scene, { photos: this.addressAerial, daylight: this.daylight, sun: this.buildings.layer.sun, onFront: front => { this.terrainTiles.front = front } })
@@ -471,7 +474,6 @@ export class EarthWorld {
     this.cameraGrip = 13
     this.neutralFov = this.scene.camera.frustum.fov
     this.setQuality('balanced')
-    this.hasTerrain = false
     this.groundQuery = new Cartographic()
     this.cameraGroundQuery = new Cartographic()
     this.cameraEyeCarto = new Cartographic()
@@ -1524,11 +1526,7 @@ export class EarthWorld {
   }
 
   updateOutdoorScenery(flight, height) {
-    if (!this.hasTerrain && !this.rehearsing) {
-      this.viewer.terrainProvider = this.terrain
-      this.satelliteLayer.show = true
-      this.hasTerrain = true
-    }
+    if (!this.rehearsing) this.satelliteLayer.show = true
     const { lat, lon, altitude } = flight
     this.terrainTiles.prioritize(lat, lon, height)
     this.places.update(lat, lon, height, !this.google.active, flight.speed)
@@ -1619,7 +1617,7 @@ export class EarthWorld {
       run.done = true
       return
     }
-    run.next = now + REHEARSAL_PAUSE
+    run.next = now + (run.hurry ? 0 : REHEARSAL_PAUSE)
     const { spawnLatitude: lat, spawnLongitude: lon } = place
     run.ready ??= this.prepareDrop(lat, lon).catch(() => {}).then(() => { run.placed = true })
     if (!run.placed) return
@@ -1641,7 +1639,11 @@ export class EarthWorld {
       this.resetFollowCamera()
     }
     // Wait for the ground and the first streets before going lower.
-    if (run.step === 0 && !(this.places.settled && this.buildings.settled) && !(now - run.hurry > HURRY)) return
+    // A player who waits only waits for the ground, because it brings most shaders, and a moment for the streets.
+    const waited = now - run.hurry
+    if (run.step === 0 && !(waited > HURRY[1] || this.places.settled && (this.buildings.settled || waited > HURRY[0]))) return
+    // Grass takes a few frames to arrive.
+    if (run.step === REHEARSAL_STREET && this.daylight.grass && !this.places.planted && now - (run.sown ??= now) < 2500) return
     if (++run.frames < frames) return
     run.frames = 0
     // Down on the street, draw it once with every extra of the picture, or each would stop a later fall when it first comes on.

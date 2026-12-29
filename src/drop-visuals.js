@@ -143,6 +143,12 @@ export class DropClouds {
     return true
   }
 
+  /** Draws them once, unseen, so that the first drop does not have to wait for them. */
+  warmUp(camera, quality) {
+    this.draw(camera, { lat: 0, lon: 0, ground: 0, elapsed: 0 }, quality)
+    this.hide()
+  }
+
   hide() {
     this.canvas.hidden = true
   }

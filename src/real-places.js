@@ -772,6 +772,11 @@ export class RealPlaces {
     return Boolean(this.live.near?.view.ready && this.live.far?.view.ready)
   }
 
+  /** True once grass can grow around the player. */
+  get planted() {
+    return Boolean(this.live.near?.view.groundPlants?.ready)
+  }
+
   /** From 0 in the open to 1 deep in the woods. */
   get gloom() {
     const crowns = Math.max(0, ...[this.current?.view, this.live.near?.view].map(view => view?.show && view.treeLayer.canopy || 0))

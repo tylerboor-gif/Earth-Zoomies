@@ -5,7 +5,7 @@ import { Buffer, BufferUsage, Texture } from 'cesium'
 const SLICE = 2 ** 20
 // Bytes a second, and the least and most in one frame. A slow frame may bring more, or a slow machine would wait for ever.
 const RATE = 240 * SLICE, LEAST = 4 * SLICE, MOST = 14 * SLICE
-export const budgetFor = seconds => Math.min(MOST, Math.max(LEAST, RATE * seconds))
+export const budgetFor = seconds => Math.min(MOST, Math.max(LEAST, Math.floor(RATE * seconds)))
 
 export class Uploads {
   constructor() {
