@@ -25,6 +25,7 @@ The flyer: long dark hair, denim jacket, black T-shirt and jeans, no cape. The f
 `UZoomiesCharacterComponent` (`ZoomiesCharacterComponent.h`) is a scene component. Attach it to the flight pawn's `Body`, at zero. When play begins it adds the three meshes below itself, reads `UZoomiesFlightComponent::GetState()`, mixes the moves, swings the hair, blinks and pulls faces. It follows the visibility of `Body`. If any asset is missing it writes one warning and does nothing. Assets are found by path, so a packaged game needs `/ZoomiesFlyer` in `DirectoriesToAlwaysCook`.
 
 - `Core/FlyerMoves.h`: which moves, how much of each. `Core/FlyerHair.h`: the hair, after `src/flyer/hair.js`. Both are plain C++: `sh Tests/run.sh`.
+- `ZoomiesChuteComponent`: the parachute, drawn from `Canopy`: it opens, hangs, folds up and drifts off when cut, and settles on the ground after a landing. The shape is `Core/FlyerChute.h`.
 - `ZoomiesCharacterAnim`: mixes the moves without an animation blueprint.
 - `ZoomiesHairComponent`: worked out around him, so that his speed comes in only as wind; the world's moving origin does not disturb it.
 

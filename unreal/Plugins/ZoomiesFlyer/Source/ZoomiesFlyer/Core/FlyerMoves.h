@@ -25,6 +25,7 @@ struct Now {
   Doing doing = Doing::Flight;
   double speed = 0;       // m/s
   double climbing = 0;    // m/s upwards
+  double clearance = 1e6; // metres to whatever is below
   double clumsy = 0;      // 1 flailing, 0 steady
   double progress = 0;    // through a landing or knockback
   bool boosting = false;
@@ -63,8 +64,10 @@ class Moves {
     switch (now.doing) {
       case Doing::Ground: onFoot(goal, now.speed); quick = 11; break;
       case Doing::Fall: {
-        // A hop keeps its own pose until he is really falling.
-        const double falling = now.openingFall ? 1 : std::max(ease(-now.climbing, 9, 20), jumped_ ? 0.0 : 1.0);
+        // A hop keeps its own pose until he is really falling. He gets his feet under him in the last
+        // second. The flight tilts his body by the same two measures.
+        const double down = std::max(0.1, -now.climbing);
+        const double falling = now.openingFall ? 1 : ease(down, 9, 20) * ease(now.clearance / down, 0.45, 1.1);
         goal[Fall] = falling;
         goal[Jump] = 1 - falling;
         quick = jumped_ ? 16 : 6;

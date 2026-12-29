@@ -6,16 +6,9 @@
 #include <cmath>
 #include <vector>
 
-namespace flyermodel {
+#include "FlyerPoint.h"
 
-struct Point {
-  double x = 0, y = 0, z = 0;
-};
-inline Point operator+(Point a, Point b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
-inline Point operator-(Point a, Point b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
-inline Point operator*(Point a, double s) { return {a.x * s, a.y * s, a.z * s}; }
-inline double dot(Point a, Point b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-inline double size(Point a) { return std::sqrt(dot(a, a)); }
+namespace flyermodel {
 
 /** A round limb between two points. */
 struct Limb {

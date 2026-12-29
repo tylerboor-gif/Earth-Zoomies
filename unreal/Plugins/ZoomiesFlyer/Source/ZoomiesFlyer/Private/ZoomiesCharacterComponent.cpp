@@ -6,6 +6,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "GameFramework/Actor.h"
 #include "ZoomiesCharacterAnim.h"
+#include "ZoomiesChuteComponent.h"
 #include "ZoomiesFlightComponent.h"
 #include "ZoomiesHairComponent.h"
 
@@ -110,6 +111,13 @@ void UZoomiesCharacterComponent::BeginPlay()
 	AddTickPrerequisiteActor(Owner);
 	AddTickPrerequisiteComponent(Flight);
 	Figure->AddTickPrerequisiteComponent(this);
+
+	UZoomiesChuteComponent* Chute = NewObject<UZoomiesChuteComponent>(Owner, TEXT("FlyerParachute"));
+	Chute->SetupAttachment(this);
+	Chute->SetVisibility(IsVisible());
+	Owner->AddInstanceComponent(Chute);
+	Chute->RegisterComponent();
+	Chute->Follow(Figure, Flight);
 }
 
 void UZoomiesCharacterComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
@@ -128,6 +136,7 @@ void UZoomiesCharacterComponent::TickComponent(float DeltaTime, ELevelTick TickT
 	Now.doing = ToDoing(State.Move);
 	Now.speed = State.Speed;
 	Now.climbing = FVector::DotProduct(Velocity, Up) * 0.01;
+	Now.clearance = State.Clearance;
 	Now.clumsy = State.Clumsy;
 	Now.progress = State.Progress;
 	Now.boosting = State.bBoosting;

@@ -194,7 +194,58 @@ def make_materials(textures):
     b.out(b.node(unreal.MaterialExpressionConstant3Vector, constant=unreal.LinearColor(0, 1, 0, 0)), Property.MP_NORMAL)
     b.out(locks, Property.MP_OPACITY_MASK, "A")
     made["Hair"] = b.done()
+    make_chute()
     return made
+
+
+# U is the cell plus 20 for each part (top, underside, rib, slider, drogue, strap, cord), V runs front to back.
+CHUTE = """
+struct Cloth {
+  float hash(float2 p) { return frac(sin(dot(p, float2(127.1f, 311.7f))) * 43758.5453f); }
+  float noise(float2 p) {
+    float2 i = floor(p), f = frac(p);
+    f = f * f * (3.0f - 2.0f * f);
+    return lerp(lerp(hash(i), hash(i + float2(1.0f, 0.0f)), f.x), lerp(hash(i + float2(0.0f, 1.0f)), hash(i + float2(1.0f, 1.0f)), f.x), f.y);
+  }
+} cloth;
+float part = floor(UV.x / 20.0f + 0.001f);
+float across = UV.x - part * 20.0f, along = UV.y;
+float side = abs(floor(across) - 4.0f);
+float3 navy = float3(0.0160f, 0.0296f, 0.0782f), orange = float3(0.6867f, 0.0953f, 0.0116f), cream = float3(0.8228f, 0.7379f, 0.5520f);
+float3 dye = side > 3.5f ? navy : side > 2.5f ? cream : orange;
+float hem = smoothstep(0.835f, 0.840f, along), band = smoothstep(0.755f, 0.760f, along) * (1.0f - hem);
+if (side < 2.5f) dye = lerp(lerp(dye, cream, band), navy, hem);
+if (part > 1.5f) dye = part < 2.5f ? cream * 0.8f : part < 3.5f ? navy : part < 4.5f ? orange : part < 5.5f ? navy : float3(0.70f, 0.68f, 0.62f);
+float near = min(frac(across), 1.0f - frac(across));
+float seam = part < 1.5f ? 1.0f - smoothstep(0.018f, 0.018f + max(fwidth(UV.x), 0.012f), near) : 0.0f;
+float2 spot = float2(across, along * 3.2f) + part * 9.0f;
+dye *= (1.0f - 0.34f * seam) * (0.93f + 0.13f * cloth.noise(spot * 1.7f));
+float bits = cloth.noise(spot * 5.0f) * 0.7f + cloth.noise(spot * 17.0f) * 0.3f;
+return float4(dye, bits - Fray * 1.1f + 0.05f < 0.0f ? 0.0f : 1.0f);
+"""
+
+
+def make_chute():
+    b = Builder("Chute", two_sided=True, blend_mode=unreal.BlendMode.BLEND_MASKED,
+                shading_model=unreal.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE)
+    inputs = []
+    for name in ("UV", "Fray"):
+        pin = unreal.CustomInput()
+        pin.set_editor_property("input_name", name)
+        inputs.append(pin)
+    cloth = b.node(unreal.MaterialExpressionCustom, code=CHUTE, inputs=inputs, output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT4)
+    b.join(b.node(unreal.MaterialExpressionTextureCoordinate), cloth, "UV")
+    b.join(b.number("Fray", 0.0), cloth, "Fray")
+    dye = b.node(unreal.MaterialExpressionComponentMask, r=True, g=True, b=True, a=False)
+    b.join(cloth, dye)
+    whole = b.node(unreal.MaterialExpressionComponentMask, r=False, g=False, b=False, a=True)
+    b.join(cloth, whole)
+    b.out(dye, Property.MP_BASE_COLOR)
+    b.out(whole, Property.MP_OPACITY_MASK)
+    # Thin cloth: sun on the far side glows through.
+    b.out(b.times(dye, b.number("Glow", .55)), Property.MP_SUBSURFACE_COLOR)
+    b.out(b.number("Roughness", .62), Property.MP_ROUGHNESS)
+    b.done()
 
 
 # --- Meshes and moves ---------------------------------------------------------------

@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "../Source/ZoomiesFlyer/Core/FlyerChute.h"
 #include "../Source/ZoomiesFlyer/Core/FlyerHair.h"
 #include "../Source/ZoomiesFlyer/Core/FlyerMoves.h"
 
@@ -50,6 +51,7 @@ static void moves(double dt) {
   Now hop = doing(Doing::Fall, 5); hop.climbing = 4;
   run(m, hop, .4, dt); CHECK(m.weight(Jump) > .9);
   hop.climbing = -30; hop.speed = 30; run(m, hop, 1, dt); CHECK(m.weight(Fall) > .95);
+  hop.clearance = 10; run(m, hop, .3, dt); CHECK(m.weight(Jump) > .9);
   run(m, doing(Doing::Parachute, 8), 1.5, dt); CHECK(m.weight(Parachute) > .95);
   // Knocked off a wall and back into the air: no launch.
   run(m, doing(Doing::Knockback), .3, dt); CHECK(m.weight(Knockback) > .9);
@@ -89,7 +91,44 @@ static Point swing(double fps, Point air, bool afoot, double bob, double& worst)
   return tips;
 }
 
+static void box(const Canopy& c, Point& low, Point& high) {
+  low = high = c.points[0];
+  for (const Point& p : c.points) {
+    CHECK(std::isfinite(p.x + p.y + p.z));
+    low = {std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z)};
+    high = {std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z)};
+  }
+  for (const Point& n : c.normals) if (std::fabs(size(n) - 1) > 1e-6) { CHECK(!"a normal is not one long"); break; }
+}
+static void parachute(double dt) {
+  Canopy c;
+  Point low, high;
+  c.ends = {{{-.18, 0, 0}, {.18, 0, 0}, {-.3, .5, -.1}, {.3, .5, -.1}}};
+  CHECK(!c.shown());
+  c.open(.3);
+  c.hang(dt, 0, 0, 0, {0, -60, 0});
+  box(c, low, high); CHECK(high.x - low.x < 2);
+  for (double t = 0; t < 8; t += dt) c.hang(dt, std::min(1.0, t / 2), 0, 0, {0, -5, -9});
+  box(c, low, high);
+  CHECK(high.x - low.x > 6.5 && high.x - low.x < 9); CHECK(high.y > 5.5 && high.y < 8); CHECK(low.y > -.1);
+  // A right turn swings it to the left, over the inside of the turn it leans right.
+  for (double t = 0; t < 4; t += dt) c.hang(dt, 1, .6, 0, {0, -5, -9});
+  box(c, low, high); CHECK(high.x + low.x > .5);
+  Canopy cut = c;
+  cut.letGo({0, -5, -9}, false);
+  Point went;
+  for (double t = 0; t < 6; t += dt) went = went + cut.drift(dt);
+  box(cut, low, high); CHECK(went.y < -15); CHECK(high.x - low.x < 7); CHECK(cut.shown());
+  for (double t = 0; t < 4; t += dt) cut.drift(dt);
+  CHECK(!cut.shown());
+  c.letGo({0, -2, -4}, true);
+  c.floor = -1.4;
+  for (double t = 0; t < 6; t += dt) c.drift(dt);
+  box(c, low, high); CHECK(low.y > c.floor - .12); CHECK(high.y < c.floor + 1.2);
+}
+
 int main() {
+  for (double fps : {13.0, 60.0, 144.0}) parachute(1 / fps);
   for (double fps : {20.0, 60.0, 144.0}) moves(1 / fps);
   for (double fps : {13.0, 30.0, 60.0, 144.0}) {
     double worst;
