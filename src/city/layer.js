@@ -34,12 +34,10 @@ function picture(context, source, repeat = false) {
 }
 
 /** Shop names: one byte a pixel. */
-function lettering(context, { width, height, data }) {
-  const texture = new Texture({ context, width, height, source: { width, height, arrayBufferView: data }, flipY: false,
+function lettering(batch, { width, height, data }) {
+  return batch.picture({ source: { width, height, arrayBufferView: data },
     pixelFormat: PixelFormat.RED, pixelDatatype: PixelDatatype.UNSIGNED_BYTE, sampler: new Sampler({
-      minificationFilter: TextureMinificationFilter.LINEAR_MIPMAP_LINEAR, magnificationFilter: TextureMagnificationFilter.LINEAR, maximumAnisotropy: 4 }) })
-  texture.generateMipmap()
-  return texture
+      minificationFilter: TextureMinificationFilter.LINEAR_MIPMAP_LINEAR, magnificationFilter: TextureMagnificationFilter.LINEAR, maximumAnisotropy: 4 }) }, texture => texture.generateMipmap())
 }
 
 /** From the eye to the nearest edge of a block. */
@@ -48,14 +46,15 @@ function distanceTo({ low, high }, spot) {
   return Math.hypot(gap(0), gap(1), gap(2))
 }
 
-function buffersOf(context, { vertices, indices }) {
+function buffersOf(context, { vertices, indices }, batch) {
+  if (batch) return { vertexBuffer: batch.vertices(vertices), indexBuffer: batch.indices(indices, IndexDatatype.UNSIGNED_INT) }
   return { vertexBuffer: Buffer.createVertexBuffer({ context, typedArray: vertices, usage: BufferUsage.STATIC_DRAW }),
     indexBuffer: Buffer.createIndexBuffer({ context, typedArray: indices, usage: BufferUsage.STATIC_DRAW, indexDatatype: IndexDatatype.UNSIGNED_INT }) }
 }
 
 /** Sends one set of corners and triangles to the graphics card. copies: a buffer that says where each copy stands. */
-function cornersOf(context, mesh, copies) {
-  const { vertexBuffer, indexBuffer } = mesh.vertexBuffer ? mesh : buffersOf(context, mesh)
+function cornersOf(context, mesh, copies, batch) {
+  const { vertexBuffer, indexBuffer } = mesh.vertexBuffer ? mesh : buffersOf(context, mesh, batch)
   const attribute = (index, componentsPerAttribute, offsetInBytes, componentDatatype = ComponentDatatype.FLOAT, normalize = false) =>
     ({ index, vertexBuffer, componentsPerAttribute, componentDatatype, offsetInBytes, strideInBytes: STRIDE, normalize })
   const { UNSIGNED_BYTE, UNSIGNED_SHORT } = ComponentDatatype
@@ -67,7 +66,8 @@ function cornersOf(context, mesh, copies) {
 
 /** Draws the street tiles in the same local metres, light and air as the living ground. */
 export class StreetLayer {
-  constructor(sun, photos, daylight) {
+  constructor(sun, photos, daylight, uploads) {
+    this.uploads = uploads
     this.daylight = daylight
     this.photos = photos
     this.show = false
@@ -112,8 +112,11 @@ export class StreetLayer {
   /** The tile has a better mesh waiting. The old one stays on screen until the new one can take its place. */
   renew(tile) {
     if (!tile.draw) return
-    this.discard(tile.former)
-    tile.former = tile.draw
+    // One that is still on its way was never on screen, and what it was to replace still is.
+    if (tile.draw.sent.done) {
+      this.discard(tile.former)
+      tile.former = tile.draw
+    } else this.discard(tile.draw)
     tile.draw = undefined
   }
 
@@ -125,7 +128,7 @@ export class StreetLayer {
       curve: new Cartesian3(Math.tan(CesiumMath.toRadians(lat)) / EARTH_RADIUS, .5 / EARTH_RADIUS, 0),
       place: new Cartesian2(tile.wide, tile.wide),
       ground: new Cartesian4() }
-    const vertexArray = cornersOf(context, mesh)
+    const sent = draw.sent = this.uploads.batch(context), vertexArray = cornersOf(context, mesh, undefined, sent)
     this.program ??= ShaderProgram.fromCache({ context, vertexShaderSource: cityShaders[0], fragmentShaderSource: cityShaders[1], attributeLocations: LOCATIONS })
     this.state ??= RenderState.fromCache({ depthTest: { enabled: true }, depthMask: true })
     const span = 2 * Math.PI / 16384
@@ -143,7 +146,7 @@ export class StreetLayer {
       u_detail: () => this.detail, u_time: () => this.daylight.time, u_live: () => 1, u_hole: () => nothing,
       u_ground: () => draw.ground, ...this.daylight.uniforms(context),
       u_surfaces: () => this.surfaces ?? context.defaultTexture,
-      u_signs: () => draw.signs ?? context.defaultTexture,
+      u_signs: () => draw.signsSent?.done ? draw.signs : context.defaultTexture,
       u_paved: () => this.paved, u_photoA: () => this.photoRegions[0], u_photoB: () => this.photoRegions[1], u_photoC: () => this.photoRegions[2],
       ...this.photos.uniforms(context, lat, lon, degree.east, degree.north),
     }
@@ -157,12 +160,13 @@ export class StreetLayer {
     draw.fine = []
     const { fine } = mesh
     if (fine) draw.addFine = () => {
-      const vertexArray = draw.fineArray = cornersOf(context, fine)
+      draw.fineSent = this.uploads.batch(context)
+      const vertexArray = draw.fineArray = cornersOf(context, fine, undefined, draw.fineSent)
       draw.fine = fine.blocks.map(part => ({ low: part.low, high: part.high, swap: part.swap, block: block(part, { vertexArray }) }))
       draw.addFine = undefined
     }
-    draw.patches = (tile.patches ?? []).map(patch => ({ low: patch.low, high: patch.high, make: () =>
-      block({ start: 0, count: patch.triangles * 3, solid: true, low: patch.low, high: patch.high }, { vertexArray: cornersOf(context, unpackPatch(patch)) }) }))
+    draw.patches = (tile.patches ?? []).map(patch => ({ low: patch.low, high: patch.high, make: sent =>
+      block({ start: 0, count: patch.triangles * 3, solid: true, low: patch.low, high: patch.high }, { vertexArray: cornersOf(context, unpackPatch(patch), undefined, sent) }) }))
     tile.patches = undefined
     draw.props = tile.props
     tile.props = undefined
@@ -177,6 +181,15 @@ export class StreetLayer {
       return { copies, array, room: bytes, block: command({ vertexArray: array, shaderProgram: this.crowdProgram, count: model.count, castShadows: true, boundingVolume: new BoundingSphere() }) }
     }
     tile.mesh = undefined
+  }
+
+  /** Behind the title screen: every shader of the streets drawn once, also where no car or wall happens to be near. */
+  rehearsalOf(draw, { positionWC }) {
+    draw.trials ??= [[draw.blocks[0]?.block, 0], [(draw.crowds[PROPS.length * 2] = draw.crowdOf(0, 1, 32 * COPY_BYTES)).block, 1]]
+      .filter(([block]) => block).map(([block, instanceCount]) => ({ distance: 1, block: Object.assign(DrawCommand.shallowClone(block),
+        { castShadows: true, count: 3, instanceCount, boundingVolume: new BoundingSphere(new Cartesian3(), 2000) }) }))
+    for (const { block } of draw.trials) Cartesian3.clone(positionWC, block.boundingVolume.center)
+    return draw.trials
   }
 
   /** One prop in one of its two versions, shared by all tiles. */
@@ -237,13 +250,15 @@ export class StreetLayer {
       if (!tile.visible) continue
       if (!tile.draw) {
         // Two big uploads in one frame would show as a stutter.
-        if (tile.mesh && !uploads++) {
-          this.prepare(tile, context)
-          this.discard(tile.former)
-          tile.former = undefined
-        } else if (!tile.former) continue
+        if (tile.mesh && !this.uploads.busy && !uploads++) this.prepare(tile, context)
       }
-      const draw = tile.draw ?? tile.former
+      if (tile.former && tile.draw?.sent.done) {
+        this.discard(tile.former)
+        tile.former = undefined
+      }
+      const draw = tile.draw?.sent.done ? tile.draw : tile.former
+      if (!draw) continue
+      if (this.daylight.rehearsing) parts.push(...this.rehearsalOf(draw, frameState.camera))
       const eye = Matrix4.multiplyByPoint(draw.inverse, frameState.camera.positionWC, draw.camera)
       const { x, y, z } = eye
       const east = x * (1 + y * draw.curve.x)
@@ -261,11 +276,11 @@ export class StreetLayer {
         parts.push(part)
       }
       if (away < this.fineReach && tile.signs?.data && !uploads++) {
-        draw.signs = lettering(context, tile.signs)
+        draw.signs = lettering(draw.signsSent = this.uploads.batch(context), tile.signs)
         tile.signs = undefined
       }
-      if (away < this.fineReach + 150 && draw.addFine && !uploads++) draw.addFine()
-      if (away < this.fineReach) for (const part of draw.fine) {
+      if (away < this.fineReach + 150 && draw.addFine && !this.uploads.busy && !uploads++) draw.addFine()
+      if (away < this.fineReach && draw.fineSent?.done) for (const part of draw.fine) {
         part.distance = distanceTo(part, spot)
         const { swap } = part
         if (swap && swap.detailed !== Math.max(distanceTo(swap, [spot[0], spot[1], 0]), spot[2] - part.high[2]) < SWAP_REACH * this.fineReach) continue
@@ -285,10 +300,12 @@ export class StreetLayer {
         patch.distance = distanceTo(patch, spot)
         if (patch.distance > this.fineReach) continue
         if (!patch.block) {
-          if (uploads++) continue
-          patch.block = patch.make()
+          if (this.uploads.busy || uploads++) continue
+          patch.sent = this.uploads.batch(context)
+          patch.block = patch.make(patch.sent)
           patch.make = undefined
         }
+        if (!patch.sent.done) continue
         parts.push(patch)
       }
     }

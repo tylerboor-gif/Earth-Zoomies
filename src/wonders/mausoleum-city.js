@@ -1,12 +1,13 @@
 import * as THREE from 'three'
-import { gizaNoise as noise } from './giza-layout.js'
 import { Masonry, randomFrom } from './masonry.js'
 import { crenellate, pave, roundTower, stonePlatform } from './town-kit.js'
-import { boxFronts } from './detail.js'
-import { foliageMaterial, leafTexture, leafTree, scatter } from './flora.js'
+import { detailReach, scatterByDistance } from './detail.js'
+import { scatter } from './flora.js'
+import { createGround } from './mausoleum-ground.js'
+import { createRealTrees } from './real-trees.js'
+import { createTownLight } from './town-light.js'
 import { litPane } from './pharos-tower.js'
 import { jagged } from './pharos-city.js'
-import { createLamps } from './pharos-fire.js'
 import { box, columnShade, doricColumn, merge, plain, shade } from './olympia-temple.js'
 import { COURT, GATEHOUSE, HALLS, MOLE, MOLES, PALACE, QUAY, STAIR, THEATRE, cityHouses, cityPlan, mausoleumTerrain as T } from './mausoleum-layout.js'
 
@@ -14,40 +15,12 @@ import { COURT, GATEHOUSE, HALLS, MOLE, MOLES, PALACE, QUAY, STAIR, THEATRE, cit
 // seats of a theatre, the palace on its point, temples, a real theatre, and the wall along the hills.
 
 const TAU = Math.PI * 2, C = COURT.y
-const { smoothstep } = THREE.MathUtils
-const span = (a, b, step) => { const out = []; for (let v = a; v < b; v += step) out.push(v); out.push(b); return out }
-
-function land(material, xs, zs, name, shadow = true) {
-  // a skirt around the edge closes the cracks between coarse and fine ground
-  xs = [xs[0], ...xs, xs.at(-1)]; zs = [zs[0], ...zs, zs.at(-1)]
-  const w = xs.length, position = new Float32Array(w * zs.length * 3), color = new Float32Array(w * zs.length * 3), index = []
-  const under = (x, z) => Math.abs(x) < COURT.halfX - .5 && Math.abs(z) < COURT.halfZ - .5
-  zs.forEach((z, row) => xs.forEach((x, col) => {
-    const i = row * w + col, y = T(x, z), e = 2, slope = Math.hypot(T(x + e, z) - T(x - e, z), T(x, z + e) - T(x, z - e)) / (2 * e)
-    position.set([x, row && col && row < zs.length - 1 && col < w - 1 ? y : y - 14, z], i * 3)
-    const bare = Math.min(1, .12 + smoothstep(slope, .28, .8) + (1 - smoothstep(y, 1, 4)) * .8 + .4 * smoothstep(noise(x / 60 + 9, z / 60), .6, .8))
-    color.set([1, bare, Math.max(0, 1 - bare * 1.2) * (.35 + .6 * noise(x / 70, z / 70))], i * 3)
-    if (row && col) {
-      const a = i - w - 1; if (under(xs[col - 1], zs[row - 1]) && under(x, z)) return
-      if (Math.max(position[a * 3 + 1], position[(i - 1) * 3 + 1], position[(i - w) * 3 + 1], y) > -6) index.push(a, i - 1, i - w, i - 1, i, i - w)
-    }
-  }))
-  const g = new THREE.BufferGeometry()
-  g.setAttribute('position', new THREE.BufferAttribute(position, 3)); g.setAttribute('color', new THREE.BufferAttribute(color, 3)); g.setIndex(index); g.computeVertexNormals()
-  const mesh = new THREE.Mesh(g, material); mesh.castShadow = shadow; mesh.receiveShadow = true; mesh.name = name
-  return mesh
-}
-
-export function createHalicarnassus(group, mats, { low = false } = {}) {
+export function createHalicarnassus(group, mats, { quality = 'balanced', low = false, moon } = {}) {
+  const reach = detailReach(quality)
   const r = randomFrom(4177), put = (...a) => { const m = scatter(...a); group.add(m); return m }
   const walls = new Masonry(801), pale = new Masonry(802), floor = new Masonry(803), court = new Masonry(804)
   const cores = [], roofs = [], dark = [], trim = [], panes = [], lamps = [], gold = [], blue = [], pillars = new Map()
   const column = (radius, height, row) => { const key = `${radius}|${height}`; pillars.has(key) ? pillars.get(key).push(row) : pillars.set(key, [row]) }
-
-  // ---- ground: fine around the harbor and the tomb, coarse in the hills
-  const k = low ? 1.7 : 1
-  group.add(land(mats.slope, span(-640, 640, 7 * k), span(-470, 700, 7 * k), 'City slopes'))
-  group.add(land(mats.slope, span(-2800, -640, 45 * k), span(-2800, 1500, 45 * k), 'Western hills', false), land(mats.slope, span(640, 2800, 45 * k), span(-2800, 1500, 45 * k), 'Eastern hills', false), land(mats.slope, span(-640, 640, 32 * k), span(-2800, -470, 32 * k), 'Northern hills', false))
 
   // ---- the walled terrace
   {
@@ -164,48 +137,32 @@ export function createHalicarnassus(group, mats, { low = false } = {}) {
     cores.push(box(radius * 2 - 1, 16, 7, x, y, sz)); for (let i = -4; i <= 4; i++) { column(.4, 5, [x + i * 5.4, y, sz - 5.6, 1, 1, 1]); lamps.push([x + i * 5.4, y + 5.4, sz - 6.2, 4, .4]) } trim.push(box(radius * 2, .8, 2.4, x, y + 5.4, sz - 5.2))
   }
 
-  // ---- the city wall runs up over the hills, with square towers
-  {
-    let last = null
-    for (let i = 0; i <= 74; i++) {
-      const a = Math.PI * (1.02 + .96 * i / 74), q = 790 + 60 * Math.sin(i * .5) + 30 * Math.sin(i * 1.3), x = 20 + Math.cos(a) * q * 1.05, z = 360 + Math.sin(a) * q, y = T(x, z)
-      if (last && y > 1 && last[1] > 1) {
-        const dx = x - last[0], dz = z - last[2], length = Math.hypot(dx, dz), mid = (y + last[1]) / 2, nx = dz / length, nz = -dx / length, foot = Math.min(y, last[1]) - 3
-        for (const f of [1, -1]) walls.wall({ x: (x + last[0]) / 2 + nx * f * 1.6, y: foot, z: (z + last[2]) / 2 + nz * f * 1.6, nx: nx * f, nz: nz * f, length, height: mid + 7 - foot, course: 2.1, width: 5, depth: 1.4 }); cores.push(new THREE.BoxGeometry(length, mid + 6.8 - foot, 1.8).rotateY(-Math.atan2(dz, dx)).translate((x + last[0]) / 2, (mid + 6.8 + foot) / 2, (z + last[2]) / 2))
-      }
-      if (i % 3 === 0 && y > 1) { const yaw = -a; for (const [cx, cz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const c = Math.cos(yaw), s = Math.sin(yaw), nx = cx * c + cz * s, nz = -cx * s + cz * c; walls.wall({ x: x + nx * 4.6, y: y - 4, z: z + nz * 4.6, nx, nz, length: 9.2, height: 18, course: 1.9, width: 3.6, depth: 1.4 }) } cores.push(new THREE.BoxGeometry(8, 17.6, 8).rotateY(yaw).translate(x, y + 5, z)); lamps.push([x, y + 15.5, z, 6.5, .25]) }
-      last = [x, y, z]
-    }
-  }
+  // ---- the ground, its terraces and the long wall
+  createGround(group, mats, lamps, { low })
 
-  // ---- houses: every detail near the harbor and the tomb, walls, roofs and windows farther up
-  const plan = cityPlan(), kits = cityHouses().map(kit => ({ ...kit, near: [], far: [] }))
+  // ---- houses: every shutter and beam close by, walls, roofs and windows farther up
+  const plan = cityPlan(), kits = cityHouses(), rows = kits.map(() => []), glow = lamps.map(([x, y, z, size]) => [x, Math.max(T(x, z), y - 5), z, Math.min(1.6, size * .28), 6 + size]), blocks = [], homes = []
   for (const h of plan.houses) {
-    kits[h.kit][h.y < 48 && Math.abs(h.x) < 250 ? 'near' : 'far'].push([h.x, h.y, h.z, h.s, h.tall, h.s, h.turn])
-    if (r() < .34) lamps.push([h.x + Math.sin(h.turn) * 5.4 * h.s, h.y + 2.8, h.z + Math.cos(h.turn) * 5.4 * h.s, 1.9 + r(), r()])
+    rows[h.kit].push([h.x, h.y, h.z, ...h.s, h.turn]); const c = Math.cos(h.turn), s = Math.sin(h.turn), at = (u, v) => [h.x + u * h.s[0] * c + v * s, h.z - u * h.s[0] * s + v * c], kit = kits[h.kit]
+    for (const b of kit.solids) { const [x, z] = at(b.x, b.z); blocks.push({ x, z, halfX: b.w / 2 * h.s[0], halfZ: b.d / 2, height: b.h, turn: h.turn }) }
+    // a lamp in most courts, and one by every other door
+    if (h.tone < .72) { const [x, z] = at(kit.lampAt[0], kit.lampAt[2]); lamps.push([x, h.y + kit.lampAt[1], z, 1.7, r()]); const [u, v] = at(kit.court.x, kit.court.z); glow.push([u, h.y, v, .75 + r() * .7, 7]) }
+    if (r() < .55) { const u = (r() - .5) * 9, [x, z] = at(u, 11.9); lamps.push([x, h.y + 2.7, z, 2.2, r()]); const [e, f] = at(u, 13.6); glow.push([e, h.y, f, 1.1 + r() * .8, 9]) }
   }
-  const washes = ['#efe2cc', '#e4cfae', '#d9bd96', '#efe6d6', '#cfae88', '#d8cdbb']
-  for (const [i, kit] of kits.entries()) for (const at of ['near', 'far']) {
-    const rows = kit[at], close = at === 'near'; if (!rows.length) continue
-    put(kit.wall, mats.plaster, rows, { name: 'House walls', shadow: close, tints: washes.slice(i % 6).concat(washes) }); put(kit.tile, mats.roof, rows, { name: 'House roofs', shadow: close }); put(close && !low ? kit.dark : boxFronts(kit.dark), mats.homes, rows, { name: 'House windows', shadow: false })
-    if (close && !low) { put(kit.trim, mats.trim, rows, { name: 'House trim', shadow: false }); put(kit.wood, mats.shutter, rows, { name: 'Shutters', shadow: false }) }
+  const light = createTownLight({ box: { x: -740, z: -360, w: 1520, d: 780 }, lamps: glow, blocks, sun: moon })
+  light.finish(mats.slope, { ground: true }); for (const m of [mats.plaster, mats.roof, mats.shutter, mats.trim, mats.paving]) light.finish(m, m === mats.roof ? { strength: .6 } : {})
+  const washes = ['#efe2cc', '#e2c6a0', '#cfa679', '#efe6d6', '#c79a78', '#d8cdbb', '#b9b7a8', '#e8d3b8']
+  for (const [i, kit] of kits.entries()) for (const [part, material, far] of [['wall', mats.plaster, 1], ['tile', mats.roof, 1], ['pane', mats.homes, 1], ['trim', mats.trim, 0], ['wood', mats.shutter, 0]]) {
+    const levels = [{ geometry: kit.near[part], within: reach * (far ? 190 : 150) }]; if (far) levels.push({ geometry: kit.far[part] })
+    homes.push(scatterByDistance(group, levels, material, rows[i], { name: `House ${part}`, shadow: part === 'wall' || part === 'tile', tints: part === 'wall' ? washes.slice(i % 8).concat(washes.slice(0, i % 8)) : part === 'tile' ? ['#ffffff', '#d9c8c0', '#f3d6c2', '#b9aaa6'] : null }))
   }
 
   // ---- trees
-  const textures = [leafTexture({ hue: 98, saturation: 18, light: 13, seed: 54, size: 8, narrow: .26, count: 740 }), leafTexture({ hue: 82, spread: 14, saturation: 15, light: 33, seed: 51, size: 10, narrow: .22, count: 720 }), leafTexture({ hue: 84, saturation: 26, light: 21, seed: 52, size: 17, narrow: .62, count: 300 })]
-  const leaves = textures.map((t, i) => foliageMaterial(t, { sway: [.08, .14, .18][i], through: .4 }))
-  const resize = (g, k_) => { const p = g.attributes.position; for (let i = 0; i < p.count; i += 4) { let x = 0, y = 0, z = 0; for (let j = 0; j < 4; j++) { x += p.getX(i + j) / 4; y += p.getY(i + j) / 4; z += p.getZ(i + j) / 4 } for (let j = 0; j < 4; j++) p.setXYZ(i + j, x + (p.getX(i + j) - x) * k_, y + (p.getY(i + j) - y) * k_, z + (p.getZ(i + j) - z) * k_) } return g }
-  for (const [i, [name, shape, close, wide]] of [['cypresses', 'cypress', 90, 40], ['olives', 'broad', 300, 40], ['planes', 'broad', 340, 44]].entries()) {
-    const near = [], far = [[], []]
-    for (const [x, y, z, s, a] of plan[name]) { const row = [x, y, z, s, s * (i ? 1 : 1.4), s, a]; Math.max(Math.abs(x), Math.abs(z)) < 125 ? near.push(row) : far[x > 0 ? 1 : 0].push(row) }
-    if (near.length) { const t = leafTree(61 + i * 4, shape, low ? Math.max(wide, 56) : close); put(t.wood, mats.bark, near, { name: `${name} trunks` }); put(t.leaves, leaves[i], near, { name: `${name} crowns` }) }
-    const t = leafTree(64 + i * 4, shape, wide), crown = resize(t.leaves, 1.55), stem = new THREE.CylinderGeometry(.16, .4, i ? 3.6 : 6, 5, 1, true).translate(0, i ? 1.4 : 2.6, 0)
-    for (const rows of far) if (rows.length) { put(stem, mats.bark, rows, { name: `${name} trunks`, shadow: false }); put(crown, leaves[i], rows, { name: `${name} crowns`, shadow: false }) }
-  }
+  const trees = createRealTrees(group, plan.trees, { quality: low ? 'low' : quality, finish: m => light.finish(m, { strength: .8 }) })
   // rocks along both points and up the hills
   const stones = [[], []]
-  for (let i = 0, tries = 0; i < (low ? 240 : 620) && tries < 14000; tries++) {
-    const x = (r() - .5) * 1500, z = 700 - r() * 1300, y = T(x, z), wet = y < 4; if (y < -2.6 || (x > QUAY.left - 6 && x < QUAY.right + 6 && z > 200 && z < 360) || (!wet && (y < 90 || r() < .5))) continue
+  for (let i = 0, tries = 0; i < (low ? 90 : 190) && tries < 9000; tries++) {
+    const x = (r() - .5) * 1500, z = 700 - r() * 1300, y = T(x, z), wet = y < 4; if (y < -2.6 || (x > QUAY.left - 6 && x < QUAY.right + 6 && z > 200 && z < 360) || !wet) continue
     const s = .9 + r() ** 3 * (wet ? 5 : 7); stones[i % 2].push([x, y - s * .3, z, s * (.8 + r() * .6), s * (.7 + r() * .7), s * (.8 + r() * .5), r() * TAU, (r() - .5) * .8, (r() - .5) * .8]); i++
   }
   stones.forEach((rows, i) => put(jagged(81 + i, .75), mats.crag, rows, { name: 'Rocks', shadow: false })); put(jagged(83, .75), mats.crag, heap, { name: 'Mole boulders', shadow: false })
@@ -216,7 +173,7 @@ export function createHalicarnassus(group, mats, { low = false } = {}) {
   if (dark.length) add(merge(dark), mats.dark, 'Shadows', false)
   add(mergePanes(panes), mats.lit, 'Lit windows', false)
   group.add(walls.mesh(mats.wallBlocks, { name: 'City walls' }), pale.mesh(mats.marbleBlocks, { name: 'Temple stonework' }), floor.mesh(mats.paving, { name: 'Street paving', shadow: false }), court.mesh(mats.court, { name: 'Terrace stonework' }))
-  return { lamps, dispose() { for (const t of textures) t.dispose() } }
+  return { lamps, trees, update(time, camera) { trees.update(time, camera); for (const h of homes) h.update(camera.position) }, dispose() { trees.dispose(); light.dispose() } }
 }
 
 /** Panes keep the attribute that tells the material where its lamp stands. */

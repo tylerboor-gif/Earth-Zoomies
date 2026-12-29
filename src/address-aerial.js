@@ -1,8 +1,9 @@
 import {
-  Cartesian2, Cartesian4, Credit, ImageryLayer, Rectangle, Sampler, SingleTileImageryProvider, Texture, TextureMagnificationFilter,
+  Cartesian2, Cartesian4, Credit, ImageryLayer, Rectangle, Sampler, SingleTileImageryProvider, TextureMagnificationFilter,
   TextureMinificationFilter,
 } from 'cesium'
 import { inPhotoArea } from './aerial-tiles.js'
+import { pixelsOf } from './pixels.js'
 import { YardMaps, fitTo } from './yards/maps.js'
 
 const DATA = 'https://planetarycomputer.microsoft.com/api/data/v1/item/bbox'
@@ -84,8 +85,6 @@ const LEVELS = {
   fine: { half: 420, refresh: 170, below: 2600, slower: 90, interval: 4500, width: { low: 1024, balanced: 1792, high: 2560 } },
 }
 
-const picture = blob => createImageBitmap(blob, { colorSpaceConversion: 'none' })
-
 /** Joins photo tiles in a worker. */
 class Mosaics {
   constructor() {
@@ -96,7 +95,6 @@ class Mosaics {
       const done = this.waiting.get(data.id)
       this.waiting.delete(data.id)
       if (done) done(data.image)
-      else data.image?.close()
     }
     this.worker.onerror = () => {
       for (const done of this.waiting.values()) done()
@@ -125,10 +123,11 @@ class Mosaics {
 }
 
 export class AddressAerial {
-  constructor(layers, turns) {
+  constructor(layers, turns, uploads) {
     this.layers = layers
+    this.uploads = uploads
     this.mosaics = new Mosaics()
-    this.yards = new YardMaps(turns)
+    this.yards = new YardMaps(turns, uploads)
     this.quality = 'balanced'
     this.slots = Object.fromEntries(Object.keys(LEVELS).map(name => [name, { name, ...LEVELS[name], nextRequestAt: 0 }]))
     // How strongly the photograph replaces the modelled ground, houses and trees, from 0 to 1.
@@ -157,10 +156,7 @@ export class AddressAerial {
     const timer = setTimeout(() => request.controller.abort(), 60000)
     const load = slot.name === 'mid' ? this.loadMid(slot, request) : this.loadFine(slot, request)
     request.settled = load.then(found => {
-      if (slot.pending !== request) {
-        found.image.close()
-        return
-      }
+      if (slot.pending !== request) return
       const again = slot.current && covers(slot.current.bounds, lat, lon)
       this.release(slot.current)
       // The ground and the roofs share this one texture. The first to draw uploads it.
@@ -183,7 +179,6 @@ export class AddressAerial {
     const bounds = neighborhoodBounds(lat, lon, slot.half)
     const [west, south, east, north] = bounds
     const image = await this.mosaics.load({ west, south, east, north }, 16, ...this.size(slot, bounds), controller.signal)
-    if (controller.signal.aborted) image?.close()
     controller.signal.throwIfAborted()
     if (!image) throw new Error('No aerial photo here')
     return { bounds, image }
@@ -195,7 +190,7 @@ export class AddressAerial {
     if (bundled) {
       const response = await fetch(import.meta.env.BASE_URL + bundled.url, { signal })
       if (!response.ok) throw new Error('Aerial photo unavailable')
-      return { bounds: bundled.bounds, image: await picture(await response.blob()) }
+      return { bounds: bundled.bounds, image: await pixelsOf(await response.blob()) }
     }
     const bounds = neighborhoodBounds(lat, lon, slot.half).map(value => Number(value.toFixed(7)))
     const item = await chooseImage(lat, lon, bounds, signal)
@@ -211,9 +206,9 @@ export class AddressAerial {
     const response = await fetch(bands('1,2,3'), { signal, credentials: 'omit', referrerPolicy: 'no-referrer' })
     if (!response.ok) throw new Error('Aerial photo unavailable')
     const blob = await response.blob()
-    const image = await picture(blob)
-    // Until the living ground is ready the globe itself wears the picture.
-    const objectUrl = URL.createObjectURL(blob)
+    // Until the living ground is ready the globe itself wears the picture. It goes to the graphics card in one piece, so it is a small one.
+    const { copy, ...image } = await pixelsOf(blob, { small: 896 })
+    const objectUrl = URL.createObjectURL(copy)
     const provider = await SingleTileImageryProvider.fromUrl(objectUrl, { rectangle: Rectangle.fromDegrees(...bounds), credit: CREDIT })
     const layer = new ImageryLayer(provider, { show: false })
     this.layers.add(layer)
@@ -230,18 +225,20 @@ export class AddressAerial {
     return Boolean(this.slots.mid.current)
   }
 
-  /** The picture in a slot as a texture, or nothing while there is none. */
+  /** The picture in a slot as a texture, or nothing while none has arrived in full. */
   texture(name, context) {
     const { current } = this.slots[name]
     if (current?.image) {
       const { image } = current
       current.image = undefined
-      current.texture = new Texture({ context, source: image, flipY: false, sampler: new Sampler({
-        minificationFilter: TextureMinificationFilter.LINEAR_MIPMAP_LINEAR, magnificationFilter: TextureMagnificationFilter.LINEAR, maximumAnisotropy: 8 }) })
-      current.texture.generateMipmap()
-      image.close()
+      current.sent = this.uploads.batch(context)
+      current.texture = current.sent.picture({ source: image, sampler: new Sampler({
+        minificationFilter: TextureMinificationFilter.LINEAR_MIPMAP_LINEAR, magnificationFilter: TextureMagnificationFilter.LINEAR, maximumAnisotropy: 8 }) }, texture => {
+        texture.generateMipmap()
+        if (current.born > 0) current.born = performance.now()
+      })
     }
-    return current?.texture
+    return current?.sent?.done ? current.texture : undefined
   }
 
   strength(name, context) {
@@ -292,7 +289,6 @@ export class AddressAerial {
 
   release(found) {
     if (!found) return
-    found.image?.close()
     found.texture?.destroy()
     if (found.layer) this.layers.remove(found.layer)
     if (found.objectUrl) URL.revokeObjectURL(found.objectUrl)

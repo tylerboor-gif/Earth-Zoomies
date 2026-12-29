@@ -98,7 +98,7 @@ export class OlympiaRealm {
     const low = quality === 'low' || quality === 0
     const mats = this.mats = createOlympiaMaterials({ quality, maxAnisotropy: Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 4) })
     this.group = new THREE.Group(); this.group.name = 'Olympia'; this.scene.add(this.group)
-    this.grove = createGrove(this.group, mats, { low })
+    this.grove = createGrove(this.group, mats, { low, quality })
     this.birds = createSoaringBirds(low); this.birds.position?.set(-30, 58, -60); this.group.add(this.birds)
     this.exit = createReturnMirage(OLYMPIA_RETURN_GATE); this.scene.add(this.exit.group)
     this.temple = createTemple(this.group, mats, { low })
@@ -125,7 +125,7 @@ export class OlympiaRealm {
 
     this.inverse = Matrix4.inverseTransformation(Transforms.eastNorthUpToFixedFrame(Cartesian3.fromDegrees(OLYMPIA.lon, OLYMPIA.lat, OLYMPIA.base)), new Matrix4())
     this.vector = new Cartesian3()
-    this.ready = Promise.all([this.statue.ready.catch(error => console.warn('The statues of Olympia could not load.', error)), skyReady])
+    this.ready = Promise.all([this.grove.trees.ready.catch(error => console.warn('The trees could not load.', error)), this.statue.ready.catch(error => console.warn('The statues of Olympia could not load.', error)), skyReady])
     this.pipeline = this.isSoftwareGl ? null : new WonderPipeline(this.renderer, this.scene, this.camera, {
       sun: SUN, air: HAZE, sunAir: [.86, .50, .27], density: .00034, falloff: .009,
       mist: .0011, mistTop: 9, shafts: .2, ao: 3.4, bloom: .15, grade: { uContrast: .5, uSaturation: 1.14 }, room: HALL_AIR,
@@ -172,7 +172,7 @@ export class OlympiaRealm {
     const { camera } = this, pixels = (this.height ?? 900) * (this.ratio ?? 1) / (2 * Math.tan(camera.fov * Math.PI / 360))
     setWind(time)
     this.exit.update(time); this.sky.update(time, camera); this.mats.update(time)
-    this.grove.setPixels(pixels); this.statue.setPixels(pixels); this.grove.update(time); this.statue.update(time)
+    this.grove.setPixels(pixels); this.statue.setPixels(pixels); this.grove.update(time, camera); this.statue.update(time)
     if (this.birds.material?.uniforms?.clock) this.birds.material.uniforms.clock.value = time
     this.sun.update(camera, dt)
     // eyes adjust on the way out of the dim hall

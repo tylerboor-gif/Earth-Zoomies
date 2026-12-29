@@ -2,7 +2,10 @@ import { crossGate } from './babylon-layout.js'
 import { gizaNoise as noise } from './giza-layout.js'
 import { randomFrom } from './masonry.js'
 import { Solids } from './solids.js'
-import { house as houseKit } from './town-kit.js'
+import HALICARNASSUS from './land/halicarnassus.js'
+import { landHeight } from './land.js'
+import { PLOT, townHouse } from './mausoleum-houses.js'
+import { TOWN, createTerraces, laneGap, laneTurn, townEdge, townPlace, townSpot } from './mausoleum-town.js'
 
 // The Mausoleum at Halicarnassus. Local metres: +x east, +y up from sea level, +z south.
 // The tomb stands at the origin on its walled terrace, halfway up the bowl of the city, and looks
@@ -151,8 +154,28 @@ function shores(x, z) {
   return Math.max(coast, east, west)
 }
 
+/** The hills behind are a real stretch of coast. How much of them there is at a point: none in the bowl of the city, all of it outside. */
+const hills = landHeight(HALICARNASSUS)
+export const wildShare = (x, z) => smooth(Math.hypot((x - 10) / 1.2, z - 110), 500, 800) * (1 - .9 * (1 - smooth(Math.hypot(x - PALACE.x, z - PALACE.z), 120, 240)))
+function slopes(x, z) {
+  const wild = wildShare(x, z), near = wild < 1 ? bowl(x, z) : 0
+  if (!wild) return near
+  const h = hills(x, z), far = h < 3 ? 3 - (3 - h) * 2.2 : h                 // the beach goes on under the sea
+  return near + (far - near) * wild
+}
+/** Metres to the nearest place the town leaves free, below zero inside it. */
+function room(x, z) {
+  const box = (cx, cz, w, d) => Math.max(Math.abs(x - cx) - w, Math.abs(z - cz) - d)
+  let gap = Math.min(box(0, 6, COURT.halfX + 9, COURT.halfZ + 15), box(0, 215, 10.5, 115), box(PALACE.x, PALACE.z, PALACE.w + 17, PALACE.d + 17), box((QUAY.left + QUAY.right) / 2, 345, (QUAY.right - QUAY.left) / 2 + 9, 43))
+  for (const h of HALLS) gap = Math.min(gap, box(h.x, h.z, h.w + 8, h.d + 8))
+  return Math.min(gap, Math.hypot(x - THEATRE.x, z - THEATRE.z) - THEATRE.radius - THEATRE.rows * THEATRE.step - 9, (slopes(x, z) - 3.4) * 5)
+}
+export const town = createTerraces(slopes, room)
 /** Height of the open ground, below zero under the sea. */
-export function mausoleumTerrain(x, z) {
+export const mausoleumTerrain = (x, z) => town.height(x, z)
+
+/** The bowl of the city, from the harbor up to the theatre. */
+function bowl(x, z) {
   const d = shores(x, z)
   if (d < 0) return Math.max(-14, d * .22)
   const crags = (ridge(x / 23, z / 19) ** 2 * 3.4 + ridge(x / 7.7 + 4, z / 7.1) ** 2 * 1.8) * smooth(d, 0, 9) * (1 - .9 * smooth(d, 18, 46)) * smooth(Math.max(QUAY.left - x, x - QUAY.right), 4, 60)
@@ -259,60 +282,105 @@ for (const { x, z, w, d, h, y } of HALLS) { add(x, z, w, d, y - 14, y); add(x, z
   }
 }
 
-// ---- the city: terraces of houses that curve around the harbor like the seats of a theatre
-export const HOUSE_SEEDS = Object.freeze([5, 18, 31, 44, 57, 70, 83, 96, 109])
+// ---- the city: rows of houses on terraces that curve around the harbor like the seats of a theatre
+export const HOUSE_SEEDS = Object.freeze([5, 18, 31, 44, 57, 70, 83, 96, 109, 122])
 let plan
-export const onStreet = (x, z) => Math.abs(x) < 9 && z > 100 && z < 320
 /** Where every house and tree stands. Shared by the scenery and the walls you bump into. */
 export function cityPlan() {
   if (plan) return plan
-  const r = randomFrom(353), houses = [], cypresses = [], olives = [], planes = []
-  const T = mausoleumTerrain, steep = (x, z) => Math.hypot(T(x + 5, z) - T(x - 5, z), T(x, z + 5) - T(x, z - 5)) / 10
-  const clear = (x, z, gap) => (Math.abs(x) > COURT.halfX + 5 + gap || Math.abs(z) > COURT.halfZ + 5 + gap) && !HALLS.some(h => Math.abs(x - h.x) < h.w + 4 + gap && Math.abs(z - h.z) < h.d + 4 + gap)
-    && !(Math.abs(x) < 9 + gap && z > 100 && z < 330) && !(Math.abs(x - PALACE.x) < PALACE.w + 9 + gap && Math.abs(z - PALACE.z) < PALACE.d + 9 + gap)
-    && Math.hypot(x - THEATRE.x, z - THEATRE.z) > THEATRE.radius + THEATRE.rows * THEATRE.step + 6 + gap && !(z > QUAY.back - 6 - gap && x > QUAY.left - 6 && x < QUAY.right + 6)
-  const cells = new Map(), near = (x, z) => { for (let i = -1; i <= 1; i++) for (let k = -1; k <= 1; k++) for (const h of cells.get(`${Math.floor(x / 14) + i},${Math.floor(z / 14) + k}`) ?? []) if (Math.hypot(h.x - x, h.z - z) < 11.4) return true; return false }
-  // rings around the middle of the harbor
-  for (let ring = -6; ring < 34; ring++) {
-    const q = 262 + ring * 14.6 + (ring >> 2) * 5, n = Math.floor(q * Math.PI * 1.25 / 13)
-    for (let i = 0; i < n; i++) {
-      if (i % 11 === 5) continue                                           // lanes that run uphill
-      const a = -Math.PI * 1.125 + (i + .5 + (r() - .5) * .14) / n * Math.PI * 1.25, x = 20 + Math.cos(a) * q * 1.12, z = 470 + Math.sin(a) * q, y = T(x, z), thin = smooth(q, 500, 780) * .75 + smooth(Math.abs(x), 420, 640) * .35
-      if (y < 3 || y > 150 || !clear(x, z, 7)) continue
-      if (r() < .94 - thin && steep(x, z) < .62 && !near(x, z)) {
-        const s = .92 + r() * .28, h = { kit: Math.floor(r() * HOUSE_SEEDS.length), x, y: y - .4, z, s, tall: s * (.95 + r() * .35), turn: Math.PI / 2 - a + Math.PI + (r() - .5) * .12 }
-        houses.push(h); const key = `${Math.floor(x / 14)},${Math.floor(z / 14)}`; cells.has(key) ? cells.get(key).push(h) : cells.set(key, [h])
-      } else if (r() < .5) (r() < .45 ? cypresses : olives).push([x, z, .8 + r() * .6])
+  const r = randomFrom(353), houses = [], trees = [], T = mausoleumTerrain
+  const plant = (kind, x, z, height, y = T(x, z)) => trees.push({ kind, x, y: y - .15, z, height, tone: height < 3.4 ? .9 + r() * .7 : undefined })
+  for (let k = 0; k < TOWN.bands; k++) {
+    const turn = laneTurn(k), q = TOWN.first + k * TOWN.band, middle = q + TOWN.street + .6 + PLOT.deep / 2
+    for (let lane = 0; lane < Math.round((TOWN.to - TOWN.from) / turn); lane++) {
+      const a0 = TOWN.from + lane * turn, [ax, az] = townSpot(middle, a0), [bx, bz] = townSpot(middle, a0 + turn), length = Math.hypot(bx - ax, bz - az) - TOWN.lane * 2 - 1, n = Math.max(1, Math.round(length / PLOT.wide))
+      for (let i = 0; i < n; i++) {
+        const a = a0 + turn * (.5 + ((i + .5) / n - .5) * length / (length + TOWN.lane * 2 + 1)), [x, z] = townSpot(middle, a)
+        if ([[q + 6, 0], [q + TOWN.band - 1.5, 0], [middle, -7.6], [middle, 7.6], [q + 7, -7], [q + 7, 7], [q + 28, -7], [q + 28, 7]].some(([d, u]) => town.inside(...townSpot(d, a + u / d)) < 3.5)) {
+          // what is left between streets and temples is planted
+          for (let j = 0; j < 5; j++) { const [u, v] = townSpot(middle - 9 + r() * 19, a + (r() - .5) * 13 / middle), any = r(); if (town.inside(u, v) > 1) plant(any < .4 ? 'olive' : any < .65 ? 'cypress' : any < .85 ? 'oak' : 'shrub', u, v, any < .85 ? 4.5 + r() * 5 : 1.6 + r()) }
+          continue
+        }
+        const wide = length / n / PLOT.wide, thin = smooth(townEdge(a) - q, 170, 0)
+        if (r() < .075 + thin * .5) {                                       // a garden instead
+          for (let j = 0; j < 4; j++) if (r() < .8) { const [u, v] = townSpot(middle - 8 + r() * 16, a + (r() - .5) * 11 / middle); plant(r() < .5 ? 'olive' : r() < .5 ? 'cypress' : 'oak', u, v, 4.5 + r() * 3.5) }
+          continue
+        }
+        const facing = Math.atan2(-Math.cos(a) / TOWN.wide, -Math.sin(a)), h = { kit: Math.floor(r() * HOUSE_SEEDS.length), x, y: town.level(k, a), z, s: [wide, .94 + r() * .16, 1], turn: facing, k, a, tone: r() }
+        houses.push(h)
+        if (r() < .45) { const { court } = cityHouses()[h.kit], c = Math.cos(facing), s = Math.sin(facing), u = court.x * h.s[0], v = court.z + 1.2; plant(r() < .7 ? 'olive' : 'cypress', x + u * c + v * s, z - u * s + v * c, 5 + r() * 2.5, h.y) }
+      }
+      // a cypress where some lanes meet a street
+      if (r() < .3) { const [x, z] = townSpot(q + 3.6, a0 + (TOWN.lane + 1.2) / q); if (town.inside(x, z) > 7) plant('cypress', x, z, 7 + r() * 5) }
     }
   }
-  // gardens in the court and along the walls, orchards and wild trees up the hills
+  // an avenue up to the tomb
+  for (let z = STAIR.z1 + 2; z < QUAY.back - 14; z += 9.4) for (const s of [-1, 1]) plant(Math.round(z / 9.4) % 2 ? 'cypress' : 'oak', s * 13.4, z, 8 + r() * 2.5)
+  // gardens in the court
   for (const s of [-1, 1]) {
-    for (let i = 0; i < 9; i++) if (i !== 4) cypresses.push([s * 91, -88 + i * 21, 1.15 + r() * .25])
-    for (let i = 0; i < 5; i++) { cypresses.push([s * (22 + i * 15), -96, 1.1 + r() * .3]); if (i) cypresses.push([s * (24 + i * 15), 98, 1.0 + r() * .3]) }
-    for (let i = 0; i < 6; i++) olives.push([s * (73 + r() * 8), -66 + i * 25 + r() * 6, .95 + r() * .3])
+    for (let i = 0; i < 9; i++) if (i !== 4) plant('cypress', s * 91, -88 + i * 21, 11.5 + r() * 2.5, COURT.y)
+    for (let i = 0; i < 5; i++) { plant('cypress', s * (22 + i * 15), -96, 11 + r() * 3, COURT.y); if (i) plant('cypress', s * (24 + i * 15), 98, 10 + r() * 3, COURT.y) }
+    for (let i = 0; i < 6; i++) plant('olive', s * (73 + r() * 8), -66 + i * 25 + r() * 6, 6.5 + r() * 2, COURT.y)
   }
-  for (let i = 0; i < 4200; i++) {
-    const x = (r() - .5) * 1900, z = 560 - r() * 1500, y = T(x, z), wood = noise(x / 90 + 5, z / 90)
-    if (y < 3.2 || (Math.abs(x) < COURT.halfX + 8 && Math.abs(z) < COURT.halfZ + 8) || !clear(x, z, 3) || near(x, z)) continue
-    if (z > -330 && Math.abs(x) < 460 ? r() < .22 : wood > .42) (r() < .24 ? cypresses : r() < .75 ? olives : planes).push([x, z, .8 + r() * .7])
+  // olive groves in rows above the houses, then pines and oaks in the gullies and scrub over everything
+  const free = (x, z) => room(x, z) > 2 && wallGap(x, z) > 6
+  for (let k = 0; k < 26; k++) for (let i = 0; i < 260; i++) {
+    const q = 470 + k * 11.5, a = TOWN.from + (i + (k % 2) * .5 + (r() - .5) * .3) * 9.5 / q; if (a > TOWN.to) break
+    const [x, z] = townSpot(q + (r() - .5) * 2, a)
+    if (town.inside(x, z) > -6 || !free(x, z) || noise(x / 95 + 5, z / 95) < .34 || r() < .12 || T(x, z) < 6) continue
+    plant('olive', x, z, 4.6 + r() * 2.4)
   }
-  const open = ([x, z]) => !near(x, z), place = list => list.filter(open).map(([x, z, s]) => [x, (Math.abs(x) < COURT.halfX && Math.abs(z) < COURT.halfZ ? COURT.y : T(x, z)) - .2, z, s, r() * 6.283])
-  return plan = { houses, cypresses: place(cypresses), olives: place(olives), planes: place(planes) }
+  for (let i = 0; i < 52000; i++) {
+    // most of them near by, where they can be told apart, and in thickets
+    const far = r() ** 1.5 * 1500, a = r() * 6.283, x = 10 + Math.cos(a) * (190 + far) * 1.25, z = 110 + Math.sin(a) * (190 + far)
+    if (z > 640 || town.inside(x, z) > -4) continue
+    const wood = noise(x / 130 + 5, z / 130), thicket = noise(x / 21 + 3, z / 21) * .7 + noise(x / 7, z / 7 + 4) * .3, any = r()
+    if (thicket < .46 && any < .9) continue
+    const y = slopes(x, z); if (y < 5 || !free(x, z)) continue
+    if (wood > .64 && any < .5) plant(any < .3 ? 'pine' : 'oak', x, z, 7 + r() * 8, y)
+    else if (any < .97) plant(any < .55 ? 'shrub' : 'sagebrush', x, z, 1.1 + r() * 2.2, y)
+    else plant('cypress', x, z, 7 + r() * 5, y)
+  }
+  return plan = { houses, trees }
 }
 
 let kits
-export const cityHouses = () => (kits ??= HOUSE_SEEDS.map(houseKit))
+export const cityHouses = () => (kits ??= HOUSE_SEEDS.map(townHouse))
+
+/** The city wall climbs from the western shore over the hills behind the theatre and down to the palace: its middle line, a point every few metres. */
+const wallAt = a => 850 + 46 * Math.sin(a * 5 + 1) + 22 * Math.sin(a * 11) + 95 * Math.exp(-(((a + 1.89) / .22) ** 2))
+export const cityWall = (() => {
+  let path
+  return () => path ??= Array.from({ length: 321 }, (_, i) => {
+    const a = TOWN.from + .02 + (TOWN.to - TOWN.from - .1) * i / 320, [x, z] = townSpot(wallAt(a), a)
+    return { x, y: slopes(x, z), z, tower: i % 9 === 4 }
+  }).filter(p => p.y > 2.5)
+})()
+const wallGap = (x, z) => { const [q, a] = townPlace(x, z); return Math.abs(q - wallAt(a)) }
 
 function addCity() {
-  const { houses, cypresses, olives, planes } = cityPlan()
+  const { houses, trees } = cityPlan()
   for (const h of houses) {
-    const c = Math.cos(h.turn), s = Math.sin(h.turn)
-    for (const wing of cityHouses()[h.kit].wings) {
-      const x = wing.x * h.s, z = wing.z * h.s
-      add(h.x + x * c + z * s, h.z - x * s + z * c, wing.w / 2 * h.s, wing.d / 2 * h.s, h.y - 3, h.y + (wing.h + .6) * h.tall, h.turn)
+    const c = Math.cos(h.turn), s = Math.sin(h.turn), [wide, tall] = h.s
+    for (const part of cityHouses()[h.kit].solids) {
+      const x = part.x * wide, z = part.z
+      add(h.x + x * c + z * s, h.z - x * s + z * c, part.w / 2 * wide, part.d / 2, h.y - 2.6, h.y + part.h * tall, h.turn)
     }
   }
-  for (const [x, y, z, s] of cypresses.concat(olives, planes)) if (Math.hypot(x, z) < 620) add(x, z, .32 * s, .32 * s, y, y + 3.6 * s)
+  for (const { kind, x, y, z, height } of trees) if (height > 4 && Math.hypot(x, z) < 620) add(x, z, height * .03, height * .03, y, y + height * .5)
+  // the walls that hold the streets up
+  for (let k = 1; k < TOWN.bands; k++) {
+    const q = TOWN.first + k * TOWN.band, piece = 8 / q
+    for (let a = TOWN.from; a < TOWN.to; a += piece) {
+      const [x, z] = townSpot(q - .25, a + piece / 2); if (town.inside(x, z) < 7 || laneGap(k - 1, q, a + piece / 2) < 5) continue
+      const low = town.level(k - 1, a + piece / 2), high = Math.min(town.level(k, a), town.level(k, a + piece)); if (high - low > .8) add(x, z, 4.4, .25, low - 1, high, Math.atan2(-Math.cos(a) / TOWN.wide, -Math.sin(a)))
+    }
+  }
+  const wall = cityWall()
+  wall.forEach((p, i) => {
+    const n = wall[i + 1]; if (p.tower) add(p.x, p.z, 4.6, 4.6, p.y - 6, p.y + 14)
+    if (n && Math.hypot(n.x - p.x, n.z - p.z) < 14) add((p.x + n.x) / 2, (p.z + n.z) / 2, Math.hypot(n.x - p.x, n.z - p.z) / 2, 1.5, Math.min(p.y, n.y) - 5, (p.y + n.y) / 2 + 6.5, -Math.atan2(n.z - p.z, n.x - p.x))
+  })
 }
 
 const inCourt = (x, z) => Math.abs(x) < COURT.halfX && Math.abs(z) < COURT.halfZ

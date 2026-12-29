@@ -3,6 +3,7 @@ import {
   Pass, PixelDatatype, PixelFormat, PrimitiveType, RenderState, Sampler, ShaderProgram, Texture, TextureMagnificationFilter,
   TextureMinificationFilter, TextureWrap, VertexArray,
 } from 'cesium'
+import { pixelsOf } from '../pixels.js'
 import { bladeShaders, clumpShaders, pavingShaders, turfShaders } from './ground-shaders.js'
 
 // Grass, weeds, flowers and ferns around the player's feet.
@@ -32,7 +33,7 @@ let picture
 const loadPicture = () => picture ??= fetch(PICTURE).then(response => {
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   return response.blob()
-}).then(blob => createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })).catch(error => {
+}).then(pixelsOf).catch(error => {
   picture = undefined
   throw error
 })
@@ -63,8 +64,8 @@ function clumpMesh(cards) {
 
 export class GroundPlants {
   /** `uniforms` are those of the place, `streets` gives the layer of detailed streets, if there is one. */
-  constructor({ context, place, uniforms, frame, streets }) {
-    Object.assign(this, { context, place, uniforms, frame, streets })
+  constructor({ context, place, uniforms, frame, streets, uploads }) {
+    Object.assign(this, { context, place, uniforms, frame, streets, uploads })
     this.spot = new Cartesian3(NaN, NaN, TURF_SPAN)
     this.slab = NO_SLAB
     this.drawnAt = -Infinity
@@ -83,13 +84,13 @@ export class GroundPlants {
 
   build() {
     const { context } = this
+    this.sent = this.uploads.batch(context)
     this.turf = this.keep(new Texture({ context, width: TURF_PIXELS, height: TURF_PIXELS, pixelFormat: PixelFormat.RGBA,
       pixelDatatype: PixelDatatype.UNSIGNED_BYTE, sampler: Sampler.LINEAR ?? new Sampler({ minificationFilter: TextureMinificationFilter.LINEAR, magnificationFilter: TextureMagnificationFilter.LINEAR }) }))
     this.framebuffer = this.keep(new Framebuffer({ context, colorTextures: [this.turf], destroyAttachments: false }))
-    this.plants = this.keep(new Texture({ context, source: this.image, flipY: false, sampler: new Sampler({
+    this.plants = this.keep(this.sent.picture({ source: this.image, sampler: new Sampler({
       wrapS: TextureWrap.CLAMP_TO_EDGE, wrapT: TextureWrap.CLAMP_TO_EDGE, minificationFilter: TextureMinificationFilter.LINEAR_MIPMAP_LINEAR,
-      magnificationFilter: TextureMagnificationFilter.LINEAR, maximumAnisotropy: 1 }) }))
-    this.plants.generateMipmap()
+      magnificationFilter: TextureMagnificationFilter.LINEAR, maximumAnisotropy: 1 }) }, texture => texture.generateMipmap()))
     const cover = Cartesian4.clone(DEFAULT_COVER)
     const { groundCover } = this.place
     if (groundCover) Cartesian4.unpack(groundCover, 0, cover)
@@ -136,6 +137,11 @@ export class GroundPlants {
     return { ...RINGS[name], command }
   }
 
+  /** True once all of it is on the graphics card. */
+  get ready() {
+    return Boolean(this.rings && this.sent.done)
+  }
+
   /** East and north of the middle of this place. */
   local(lat, lon) {
     const { west, east, south, north, width, height } = this.place
@@ -157,7 +163,7 @@ export class GroundPlants {
     }
     this.turfDraw.execute(this.context)
     for (const tile of this.streets?.()?.tiles ?? []) {
-      if (!tile.draw) continue
+      if (!tile.draw?.sent.done) continue
       const [e, n] = this.local(tile.lat, tile.lon)
       if (Math.max(Math.abs(e - x), Math.abs(n - y)) > (tile.wide + TURF_SPAN) / 2) continue
       Cartesian4.fromElements(Math.cos(this.place.lat * Math.PI / 180) / Math.cos(tile.lat * Math.PI / 180), 1, e, n, this.fit)
@@ -174,6 +180,7 @@ export class GroundPlants {
   update(frameState, camera, above, amount) {
     if (!amount || above > RINGS.clumps.below || !this.rings && !this.image) return
     if (!this.rings) this.build()
+    if (!this.sent.done) return
     this.paintTurf(camera)
     for (const { command, below, count, most, reach, from } of this.rings) {
       if (above > below || amount < (from ?? 0) * ORDINARY) continue

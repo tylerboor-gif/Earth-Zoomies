@@ -1,6 +1,6 @@
 # Earth Zoomies
 
-A keyboard-and-mouse free-flight game on a real Earth globe. Play starts with a first-person fall through clouds near a landmark in a randomly selected city. The chase camera shows the pilot hit, tumble, and get back up. Press **G** in the air to go limp and crash on purpose. After a hard impact, wait for the pilot to recover to regain control. Switch views with **V**. Use **Camera and speed effects** in Settings to turn off the view shake and other motion effects.
+A keyboard-and-mouse free-flight game on a real Earth globe. Play starts with a first-person fall through clouds near a landmark in a randomly selected city. The chase camera shows the pilot hit, tumble, and get back up. Press **G** in the air to go limp and crash on purpose. After a hard impact, wait for the pilot to recover to regain control. Switch views with **V**. Use **Camera and speed effects** in Settings to turn off the view shake and other motion effects. **Save performance log** in Settings writes a text file with frame times and the causes of late frames, without places or addresses.
 
 ## Run on macOS
 
