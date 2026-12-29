@@ -1,0 +1,42 @@
+#pragma once
+
+#include "Components/SceneComponent.h"
+#include "CoreMinimal.h"
+#include "Templates/PimplPtr.h"
+
+#include "ZoomiesCharacterComponent.generated.h"
+
+class USkeletalMeshComponent;
+class UZoomiesCharacterAnim;
+class UZoomiesFlightComponent;
+class UZoomiesHairComponent;
+
+/**
+ * The flyer as you see him. Attach it to the flight pawn's Body; it stands him up, dresses him, and
+ * shows the move that fits the pawn's flight. Without the assets of zoomiesflyer_setup.py it does nothing.
+ */
+UCLASS(ClassGroup = Zoomies, meta = (BlueprintSpawnableComponent))
+class ZOOMIESFLYER_API UZoomiesCharacterComponent : public USceneComponent
+{
+	GENERATED_BODY()
+
+public:
+	UZoomiesCharacterComponent();
+
+	virtual void BeginPlay() override;
+	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+
+	/** False while the assets are missing. */
+	UFUNCTION(BlueprintPure, Category = "Zoomies") bool IsReady() const { return Hair != nullptr; }
+
+private:
+	struct FImpl;
+	TPimplPtr<FImpl> Impl;
+
+	UPROPERTY(Transient) TObjectPtr<USkeletalMeshComponent> Figure;
+	UPROPERTY(Transient) TObjectPtr<USkeletalMeshComponent> Clothes;
+	UPROPERTY(Transient) TObjectPtr<UZoomiesHairComponent> Hair;
+	UPROPERTY(Transient) TObjectPtr<UZoomiesFlightComponent> Flight;
+
+	void ShowFace(double Seconds);
+};

@@ -300,6 +300,10 @@ for name, clip in clips.items():
     frames[..., 1] += 1.20 if clip['whole'] else .92
     x, y, z, w = np.moveaxis(frames[..., 3:].copy(), -1, 0)
     frames[..., 3:] = np.stack([z, w, -x, -y], -1)  # half a turn about Y, applied first
+    if clip.get('gait'):
+        # Every gait starts with the left foot farthest forward, so that they can be blended.
+        ahead = frames[:, clip['bones'].index('foot_l'), 2] - frames[:, clip['bones'].index('foot_r'), 2]
+        frames = frames[int(ahead[:34].argmax()):]
     if clip.get('loop'):
         frames, miss = closed(frames, *(int(t * 30) for t in clip['loop']))
         print(name, len(frames) - 1, 'frames, seam', round(float(miss), 4))
