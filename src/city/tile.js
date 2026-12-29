@@ -443,7 +443,13 @@ export class Mesh {
             if (value > high[k]) high[k] = value
           }
         }
-        const block = { start, count: list.length, solid: key < 1000 || key >= 2000, low, high }
+        // The longest edge of a triangle, in metres.
+        let long = 0
+        for (let i = 0; i < list.length; i++) {
+          const a = list[i] * size, b = list[i % 3 === 2 ? i - 2 : i + 1] * size
+          long = Math.max(long, Math.hypot(floats[a] - floats[b], floats[a + 1] - floats[b + 1], floats[a + 2] - floats[b + 2]))
+        }
+        const block = { start, count: list.length, solid: key < 1000 || key >= 2000, low, high, long }
         if (key >= 2000) {
           // Both versions of a block measure their distance to the same square.
           const cell = key % 2000, [i, j] = [cell % SWAP_BLOCKS, Math.floor(cell / SWAP_BLOCKS)], edge = value => (value / SWAP_BLOCKS - .5) * wide

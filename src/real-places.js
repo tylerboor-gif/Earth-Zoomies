@@ -2,7 +2,7 @@ import { frontIn, frontUrl } from './riverfront/front.js'
 import {
   BoundingSphere, Buffer, BufferUsage, Cartesian2, Cartesian3, Cartesian4, ClippingPolygon, ClippingPolygonCollection,
   ComponentDatatype, Credit, DrawCommand, IndexDatatype, Math as CesiumMath, Matrix4, Pass, PixelDatatype,
-  PixelFormat, PrimitiveType, RenderState, Sampler, ShaderProgram, ShaderSource, Texture, TextureMagnificationFilter,
+  PixelFormat, PrimitiveType, Rectangle, RenderState, Sampler, ShaderProgram, ShaderSource, Texture, TextureMagnificationFilter,
   TextureMinificationFilter, TextureWrap, Transforms, VertexArray, BlendingState,
 } from 'cesium'
 import { SATELLITE_URL } from './satellite.js'
@@ -332,23 +332,37 @@ export class PlaceScene {
     this.built = true
   }
 
-  /** The city beyond the detailed streets, as one mesh of plain sunlit blocks. */
+  /** The city beyond the detailed streets: plain sunlit blocks in one mesh, with a command for each square of it. */
   buildBlocks(context, attribute, program) {
     if (!this.blocks) return undefined
-    const { vertices, indices } = this.blocks
+    const { vertices, indices, runs, squares } = this.blocks
     this.blocks = undefined
     const buffer = this.sent.vertices(vertices)
-    return this.command('blocks', {
+    const mesh = {
       vertexArray: new VertexArray({ context,
         attributes: [attribute(0, buffer, 3, 0, 32), attribute(1, buffer, 2, 12, 32), attribute(2, buffer, 3, 20, 32)],
         indexBuffer: this.sent.indices(indices, IndexDatatype.UNSIGNED_INT),
       }),
-      count: indices.length,
       shaderProgram: program(blockShaders, { corner: 0, wall: 1, block: 2 }),
-      renderState: this.plantState,
-      boundingVolume: new BoundingSphere(this.origin, this.place.width),
-      uniformMap: this.uniforms,
-    })
+      renderState: this.plantState, uniformMap: this.uniforms,
+    }
+    const { width, height } = this.place, wide = width / squares, deep = height / squares
+    return { ...mesh, squares: runs.map(({ column, row, offset, count, low, high, reach }) => {
+      const west = column * wide - width / 2, south = height / 2 - (row + 1) * deep
+      const sphere = new BoundingSphere(this.world(west + wide / 2, south + deep / 2, (low + high) / 2),
+        Math.hypot(wide + reach * 2, deep + reach * 2, high - low) / 2 + 12)
+      return { west, south, east: west + wide, north: south + deep, low, high, sphere,
+        command: this.command(`blocks ${column} ${row}`, { ...mesh, offset, count, boundingVolume: sphere }) }
+    }) }
+  }
+
+  /** Nearest first. Squares that the detailed streets or a finer place have taken over whole draw nothing, so they stay out. */
+  drawBlocks(list, visible) {
+    const { x, y } = this.camera
+    const taken = ({ west, south, east, north }) => [this.near, this.hole].some(hole => hole.z > hole.x && west > hole.x && south > hole.y && east < hole.z && north < hole.w)
+    const shown = this.blockDraw.squares.filter(square => visible(square.sphere) && !taken(square))
+    for (const square of shown) square.away = Math.hypot(Math.max(square.west - x, 0, x - square.east), Math.max(square.south - y, 0, y - square.north))
+    for (const { command } of shown.sort((a, b) => a.away - b.away)) list.push(command)
   }
 
   /** One soft white ribbon for each real waterfall, along its surveyed drop. */
@@ -492,7 +506,7 @@ export class PlaceScene {
     const above = this.camera.z - this.heights.at(this.camera.x, this.camera.y)
     this.groundPlants?.update(frameState, this.camera, above, this.quality.grass * (this.daylight.grass ?? 1))
     if (this.falls) list.push(this.falls)
-    if (this.blockDraw) list.push(this.blockDraw)
+    if (this.blockDraw) this.drawBlocks(list, visible)
     this.skyFade = CesiumMath.clamp((SKY_CEILING - z) / 2500, 0, 1)
       * (this.place.live ? 1 : CesiumMath.clamp((LOAD_WITHIN - Math.hypot(x, y)) / 6000, 0, 1))
     if (this.skyFade > 0 && !this.skyOff) {
@@ -546,6 +560,8 @@ export class RealPlaces {
     this.next = {}
     this.workers = {}
     this.clipKey = ''
+    // Rectangles where the globe is cut away.
+    this.cleared = []
     this.liveRetry = 0
   }
 
@@ -619,11 +635,16 @@ export class RealPlaces {
     const key = views.map(({ place }) => place.id ?? place.name).join()
     if (key === this.clipKey) return
     this.clipKey = key
-    const polygons = views.map(({ place }) => {
-      const { west, south, east, north, width, height } = place
-      const inset = CLIP_INSET * (place.far ? 6 : 1)
+    const inside = ({ west, south, east, north, width, height }, inset) => {
       const x = inset / width * (east - west), y = inset / height * (north - south)
-      const corners = [west + x, south + y, east - x, south + y, east - x, north - y, west + x, north - y]
+      return [west + x, south + y, east - x, north - y]
+    }
+    // Tiles in here need no drawing at all. The clipped edges run along great circles, which bow towards the pole.
+    this.cleared = views.map(({ place }) => Rectangle.fromDegrees(...inside(place, CLIP_INSET * (place.far ? 6 : 1) + 60
+      + place.width ** 2 / (8 * EARTH_RADIUS) * Math.abs(Math.tan(CesiumMath.toRadians(place.lat))))))
+    const polygons = views.map(({ place }) => {
+      const [west, south, east, north] = inside(place, CLIP_INSET * (place.far ? 6 : 1))
+      const corners = [west, south, east, south, east, north, west, north]
       return new ClippingPolygon({ positions: Cartesian3.fromDegreesArray(corners) })
     })
     this.scene.globe.clippingPolygons = polygons.length ? new ClippingPolygonCollection({ polygons }) : undefined
@@ -788,6 +809,11 @@ export class RealPlaces {
   /** True while a prepared or live place is on screen, so the globe can match its light. */
   get visible() {
     return Boolean(this.current?.view?.show || this.live.near?.view.show || this.live.far?.view.show)
+  }
+
+  /** True while our own sky hides everything behind it. */
+  get skyWhole() {
+    return [this.current?.view, this.live.near?.view, this.live.far?.view].some(view => view?.show && view.ready && !view.skyOff && view.skyFade === 1)
   }
 
   /** West, south, east and north in degrees of the prepared place on show. */

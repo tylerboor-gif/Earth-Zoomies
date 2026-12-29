@@ -5,6 +5,15 @@ import { surfacesShared } from '../surfaces/shader.js'
 import { airShared, shared, vertexShared } from '../real-place-shaders.js'
 import { streetShared } from './street-shaders.js'
 import { homesShader } from './homes-shaders.js'
+import { frontShared } from './front-pass.js'
+
+// The far sides of a building are behind its near sides, and painting them would be half of all the work downtown.
+export const turnedAway = `
+bool turnedAway(vec3 n, vec3 toEye, float range, int kind) {
+  bool solid = kind == 19 || kind > 0 && kind < 19 && kind != 6 && kind != 7 && kind != 14;
+  return solid && dot(n, toEye) < -.012 * range;
+}
+`
 
 // Walls, windows, roofs and roads of the streets around the player, lit by the
 // same sun and seen through the same air as the ground they stand on.
@@ -96,11 +105,13 @@ void main() {
     v_view = max(smoothstep(.15, .75, photoView(corner)), (v_kind.x > 36 ? 0.0 : smoothstep(.40, .70, down.z / height) * smoothstep(110.0, 280.0, height)));
   }
   v_roof = vec4(0.0);
+#ifndef FRONT_PASS
   if (v_kind.x >= 20 && v_kind.x < 30 && (v_kind.y & 16) == 0) {
     vec2 middle = vec2(anchor.x - .5, .5 - anchor.y) * u_place;
     if (u_airReady.y > 0.0) v_roof = roofFrom(u_airFine, u_airFineFit, middle, 1.5);
     if (v_roof.a == 0.0 && u_airReady.x > 0.0) v_roof = roofFrom(u_airMid, u_airMidFit, middle, 0.0);
   }
+#endif
   // Roads lie flat on the ground. Moved a hair towards the eye they stay clear of it from any distance.
   if (v_kind.x >= 30) {
     vec3 ray = u_camera - v_place;
@@ -115,7 +126,10 @@ void main() {
     v_facing = v_body = vec3(0.0, 0.0, 1.0);
   }
   gl_Position = hidden ? vec4(2.0, 2.0, 2.0, 1.0) : project(v_place);
-}`, `${shared}${airShared}${sunShared}${surfacesShared}${signShared}
+#ifdef CORNER_DEPTH
+  if (!hidden) gl_Position.z = cornerDepth(gl_Position.w);
+#endif
+}`, `${shared}${airShared}${sunShared}${surfacesShared}${signShared}${frontShared}${turnedAway}
 uniform sampler2D u_surfaces;
 in vec3 v_place;
 in vec2 v_spot;
@@ -361,15 +375,9 @@ ${streetShared}
 ${facadeShared}
 vec3 linear(vec3 c) { return pow(max(c, 0.0), vec3(2.2)); }
 
-void main() {
-  vec3 toEye = u_camera - v_place;
-  float range = length(toEye);
-  vec3 n = normalize(v_facing);
+void paint(vec3 toEye, float range, vec3 n) {
   vec3 base = v_tint.rgb;
   float seed = v_tint.a;
-  // The far sides of a building are behind its near sides, and painting them would be half of all the work downtown.
-  bool solid = v_kind.x == 19 || v_kind.x > 0 && v_kind.x < 19 && v_kind.x != 6 && v_kind.x != 7 && v_kind.x != 14;
-  if (solid && dot(n, toEye) < -.012 * range) discard;
   int kind = v_kind.x, flag = v_kind.y & 15;
   h_slope = vec2(0.0);
   h_sun = h_open = 1.0;
@@ -534,4 +542,13 @@ void main() {
     lit = mix(lit, air.rgb * 1.12 * mix(1.0, cloudShade(v_place), .55), view);
   }
   out_FragColor = vec4(toDisplay(throughAir(lit, toEye * (1.0 - .65 * view), v_place.z)), mix(skyShare(n, open * 1.15, facing * sunny), 1.0, look.gloss * .7));
+}
+
+void main() {
+  vec3 toEye = u_camera - v_place;
+  float range = length(toEye);
+  vec3 n = normalize(v_facing);
+  // Written as a choice, because the graphics card finishes a pixel that only says discard.
+  if (turnedAway(n, toEye, range, v_kind.x) || behindFront()) discard;
+  else paint(toEye, range, n);
 }`]

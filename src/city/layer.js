@@ -9,7 +9,8 @@ import { degreeMetres } from '../live-ground/recipe.js'
 import { unpackPatch } from './patches.js'
 import { PROPS, propMesh } from './props.js'
 import { Fleet, Garage } from '../cars/fleet.js'
-import { cityShaders } from './shaders.js'
+import { cityShaders, turnedAway } from './shaders.js'
+import { FRONT_BELOW, FRONT_REACH, FrontPass } from './front-pass.js'
 
 const EARTH_RADIUS = 6371000
 // Beyond this many metres a tile is drawn whole, since most of it is in view.
@@ -22,6 +23,8 @@ const LOCATIONS = { corner: 0, st: 1, size: 2, tint: 3, facing: 4, kind: 5, anch
 // How far the eye may move before the copies around it are counted again.
 const STRIDE_COPIES = 3
 const COPY_BYTES = 20
+// How many metres too far back the middle of a wall may lie in the depth of the picture.
+const CORNER_SLACK = 1.5
 // How far parked cars are drawn, in metres.
 const CAR_REACH = 460
 
@@ -39,6 +42,12 @@ function lettering(batch, { width, height, data }) {
     pixelFormat: PixelFormat.RED, pixelDatatype: PixelDatatype.UNSIGNED_BYTE, sampler: new Sampler({
       minificationFilter: TextureMinificationFilter.LINEAR_MIPMAP_LINEAR, magnificationFilter: TextureMagnificationFilter.LINEAR, maximumAnisotropy: 4 }) }, texture => texture.generateMipmap())
 }
+
+/**
+ * Depth grows as a logarithm, and a triangle bends that into a straight line. How many metres too far back its
+ * middle then lies, for an edge of `long` metres that runs straight away from the eye.
+ */
+export const cornerError = (long, distance) => distance > 0 ? Math.log(1 + long / distance) ** 2 / 8 * distance : Infinity
 
 /** From the eye to the nearest edge of a block. */
 function distanceTo({ low, high }, spot) {
@@ -75,6 +84,7 @@ export class StreetLayer {
     this.tiles = new Set()
     this.models = []
     this.garage = new Garage(uploads)
+    this.front = new FrontPass(daylight)
     this.photoRegions = Array.from({ length: 3 }, () => Array.from({ length: 4 }, () => new Cartesian4()))
     // A prepared place paints its own roads on its surveyed ground.
     this.paved = new Cartesian4()
@@ -95,7 +105,7 @@ export class StreetLayer {
   discard(draw) {
     if (!draw) return
     for (const { block } of draw.patches) block?.vertexArray.destroy()
-    draw.whole.vertexArray.destroy()
+    draw.array.destroy()
     draw.fineArray?.destroy()
     draw.signs?.destroy()
     // The models belong to every tile, so only the list of copies goes.
@@ -130,7 +140,11 @@ export class StreetLayer {
       ground: new Cartesian4() }
     const sent = draw.sent = this.uploads.batch(context), vertexArray = cornersOf(context, mesh, undefined, sent)
     this.program ??= ShaderProgram.fromCache({ context, vertexShaderSource: cityShaders[0], fragmentShaderSource: cityShaders[1], attributeLocations: LOCATIONS })
+    // The same, with depth from the corners. Then the graphics card itself skips what nearer streets hide.
+    this.farProgram ??= ShaderProgram.fromCache({ context, vertexShaderSource: new ShaderSource({ defines: ['CORNER_DEPTH'], sources: [cityShaders[0]] }),
+      fragmentShaderSource: new ShaderSource({ defines: ['LOG_DEPTH_READ_ONLY'], sources: [cityShaders[1]] }), attributeLocations: LOCATIONS })
     this.state ??= RenderState.fromCache({ depthTest: { enabled: true }, depthMask: true })
+    this.front.prepare(context, cityShaders[0], turnedAway, LOCATIONS)
     const span = 2 * Math.PI / 16384
     const latOf = v => Math.atan(Math.sinh(Math.PI * (1 - 2 * (tile.y + v) / 16384)))
     // The spot runs east and then south across the tile, in radians.
@@ -154,9 +168,13 @@ export class StreetLayer {
     const block = ({ start, count, solid, low, high }, options) => command({ offset: start, count, castShadows: solid, boundingVolume: new BoundingSphere(
       Matrix4.multiplyByPoint(frame, Cartesian3.fromElements((low[0] + high[0]) / 2, (low[1] + high[1]) / 2, (low[2] + high[2]) / 2, middle), new Cartesian3()),
       Math.hypot(high[0] - low[0], high[1] - low[1], high[2] - low[2]) / 2 + 2), ...options })
-    draw.whole = command({ count: mesh.indices.length, castShadows: false,
-      boundingVolume: new BoundingSphere(Cartesian3.fromDegrees(lon, lat, Math.max(0, top) / 2), Math.hypot(tile.wide * .75, Math.max(200, top) / 2)) })
-    draw.blocks = mesh.blocks.map(part => ({ low: part.low, high: part.high, block: block(part) }))
+    // Buildings come first in the mesh and roads last, and each kind can be drawn in one go.
+    const solids = mesh.blocks.filter(({ solid }) => solid), split = solids.reduce((sum, { count }) => sum + count, 0)
+    const whole = (offset, end, long) => end > offset && { distance: 0, long, block: command({ offset, count: end - offset, castShadows: false,
+      boundingVolume: new BoundingSphere(Cartesian3.fromDegrees(lon, lat, Math.max(0, top) / 2), Math.hypot(tile.wide * .75, Math.max(200, top) / 2)) }) }
+    draw.whole = [whole(0, split, Math.max(...solids.map(({ long }) => long))), whole(split, mesh.indices.length)].filter(Boolean)
+    draw.array = vertexArray
+    draw.blocks = mesh.blocks.map(part => ({ low: part.low, high: part.high, long: part.solid ? part.long : undefined, block: block(part) }))
     draw.fine = []
     const { fine } = mesh
     if (fine) draw.addFine = () => {
@@ -183,9 +201,14 @@ export class StreetLayer {
     tile.mesh = undefined
   }
 
+  /** Depth from the corners alone will do where it puts no wall noticeably too far back. Roads lie too close to the ground for it. */
+  byCorner({ block, long, distance }) {
+    block.shaderProgram = long !== undefined && cornerError(long, distance) < CORNER_SLACK ? this.farProgram : this.program
+  }
+
   /** Behind the title screen: every shader of the streets drawn once, also where no car or wall happens to be near. */
   rehearsalOf(draw, { positionWC }) {
-    draw.trials ??= [[draw.blocks[0]?.block, 0], [(draw.crowds[PROPS.length * 2] = draw.crowdOf(0, 1, 32 * COPY_BYTES)).block, 1]]
+    draw.trials ??= [[draw.blocks[0]?.block, 0], [draw.blocks[0] && Object.assign(DrawCommand.shallowClone(draw.blocks[0].block), { shaderProgram: this.farProgram }), 0], [(draw.crowds[PROPS.length * 2] = draw.crowdOf(0, 1, 32 * COPY_BYTES)).block, 1]]
       .filter(([block]) => block).map(([block, instanceCount]) => ({ distance: 1, block: Object.assign(DrawCommand.shallowClone(block),
         { castShadows: true, count: 3, instanceCount, boundingVolume: new BoundingSphere(new Cartesian3(), 2000) }) }))
     for (const { block } of draw.trials) Cartesian3.clone(positionWC, block.boundingVolume.center)
@@ -246,6 +269,11 @@ export class StreetLayer {
     let uploads = 0
     const parts = this.parts ??= []
     parts.length = 0
+    const fronts = this.fronts ??= []
+    fronts.length = 0
+    // How far above the nearest street the eye is.
+    let low = Infinity
+    this.front.show(false)
     for (const tile of this.tiles) {
       if (!tile.visible) continue
       if (!tile.draw) {
@@ -268,13 +296,18 @@ export class StreetLayer {
       const away = Math.hypot(Math.max(0, Math.abs(eye.x) - tile.wide / 2), Math.max(0, Math.abs(eye.y) - tile.wide / 2), Math.max(0, eye.z - tile.top))
       const spot = [eye.x, eye.y, eye.z]
       if (away > WHOLE_BEYOND) {
-        draw.far ??= { block: draw.whole }
-        draw.far.distance = away
-        parts.push(draw.far)
+        for (const part of draw.whole) {
+          part.distance = away
+          this.byCorner(part)
+          parts.push(part)
+        }
       } else for (const part of draw.blocks) {
         part.distance = distanceTo(part, spot)
+        this.byCorner(part)
         parts.push(part)
+        if (part.distance < FRONT_REACH) fronts.push(part.block)
       }
+      if (away < FRONT_REACH) low = Math.min(low, eye.z)
       if (away < this.fineReach && tile.signs?.data && !uploads++) {
         draw.signs = lettering(draw.signsSent = this.uploads.batch(context), tile.signs)
         tile.signs = undefined
@@ -312,6 +345,7 @@ export class StreetLayer {
     // Nearest first: what a front wall hides is then never painted.
     parts.sort((a, b) => a.distance - b.distance)
     for (const { block } of parts) frameState.commandList.push(block)
+    if (low < FRONT_BELOW || this.daylight.rehearsing) this.front.draw(frameState, fronts)
   }
 
   isDestroyed() {
@@ -322,7 +356,9 @@ export class StreetLayer {
     for (const tile of this.tiles) this.release(tile)
     this.tiles.clear()
     this.surfaces?.destroy()
+    this.front.destroy()
     this.program?.destroy()
+    this.farProgram?.destroy()
     this.crowdProgram?.destroy()
     this.garage.destroy()
     for (const model of this.models) {

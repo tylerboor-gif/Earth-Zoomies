@@ -456,6 +456,8 @@ export class EarthWorld {
     this.turns = new Turns()
     this.addressAerial = new AddressAerial(this.viewer.imageryLayers, this.turns, this.uploads)
     this.places = new RealPlaces(this.scene, this.addressAerial, this.daylight, this.uploads)
+    // The rehearsal has to draw the tiles under the holes too, for their shader.
+    this.groundShaders.cleared = () => this.rehearsing ? [] : this.places.cleared
     this.terrainTiles = new TerrariumTiles(this.places)
     this.google = new GoogleScenery(this.scene, container, onGoogleScenery)
     this.googleDisplayed = false
@@ -1512,6 +1514,8 @@ export class EarthWorld {
     const seen = Cartographic.fromCartesian(this.eye, Ellipsoid.WGS84, this.cameraEyeCarto)
     daylight.upload(scene.context)
     picture.stage.enabled = !this.google.active && height < PICTURE_BELOW
+    // Our own sky covers these two whole.
+    scene.skyAtmosphere.show = scene.skyBox.show = this.rehearsing || !this.places.skyWhole
     daylight.update({
       lat: CesiumMath.toDegrees(seen.latitude), lon: CesiumMath.toDegrees(seen.longitude), ground: flight.ground, height: seen.height,
       dt, reach: this.shadowReach, volume: this.rich >= 2 && picture.stage.enabled,
