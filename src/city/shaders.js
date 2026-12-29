@@ -426,7 +426,8 @@ void main() {
     }
     else if (kind == 21 && base.r - base.b > .30) photo = mix(base * (.4 + .9 * dot(photo, vec3(.3, .59, .11))) , photo, mix(.4, 1.0, far));
     photo = max(photo * mix(.70, 1.0, far), base * .35);
-    vec3 roof = mix(base, photo, known);
+    // Until the photograph is there, or where it shows only trees, a shingle of the usual grey.
+    vec3 roof = mix(kind == 20 ? base * 1.3 : base, photo, known);
     // From below, the boards under the eaves.
     if (dot(n, toEye) < 0.0) {
       n = -n;
@@ -483,7 +484,7 @@ void main() {
   bool home = kind <= 5 || kind == 12;
   vec3 albedo = linear(look.colour) * (home ? .72 : kind < 20 ? .80 : kind < 30 ? mix(.76, .88, pictured) : .88) * s_scan.tint;
   // This sun is golden, and under it grey chips would look like straw.
-  if (kind == 20) albedo *= mix(vec3(1.0), vec3(.93, 1.0, 1.12), tar);
+  if (kind == 20) albedo *= mix(vec3(1.0), vec3(.95, .99, 1.08), tar);
   if (tar > 0.0) albedo *= mix(1.0, 1.0 / (1.0 + 1.3 * dot(albedo, vec3(.3, .59, .11))), tar);
   // House paint and brick fired by the thousand are earth colours. The square of the display curve makes them glow.
   if (home || tar > 0.0) {

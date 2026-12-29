@@ -173,5 +173,7 @@ test('a tree that the laser scan did not meet is no taller than a sapling grown 
   assert.ok(measuredHeight(10.5, 0, 2024) < 2.2)
   assert.ok(measuredHeight(10.5, 1.2, 2014) < 4)
   assert.equal(measuredHeight(1.8, 0, 2014), 1.8)
+  assert.equal(measuredHeight(10.5, 0, 2014, 12), 10.5, 'a bare winter crown keeps its size')
+  assert.equal(measuredHeight(10.5, 0, 2014, 6), 6)
   assert.ok(measuredHeight(10.5, 0, undefined) < 3.5)
 })

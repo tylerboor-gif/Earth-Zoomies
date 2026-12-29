@@ -344,11 +344,11 @@ export class TreeLayer {
     const middleNorth = ((grid.lat - place.south) / (place.north - place.south) - .5) * place.height
     const { size, reach, height, marks } = grid
     const taken = new Uint8Array(size * size)
-    const crownAt = (x, y, radius) => {
+    const crownAt = (x, y, radius, any) => {
       let best = 0
       for (let j = -radius; j <= radius; j++) for (let i = -radius; i <= radius; i++) {
         const u = x + i, v = y + j
-        if (i * i + j * j > radius * radius + 1 || u < 0 || v < 0 || u >= size || v >= size || !(marks[v * size + u] & LEAFY)) continue
+        if (i * i + j * j > radius * radius + 1 || u < 0 || v < 0 || u >= size || v >= size || !any && !(marks[v * size + u] & LEAFY)) continue
         best = Math.max(best, height[v * size + u])
       }
       return best / 10
@@ -372,7 +372,7 @@ export class TreeLayer {
         }
         if (top <= 2.5 && !scanned(x, y)) continue
         if (top > 2.5) trees[i + 3] = trees[i + 3] & ~(15 << 5) | grownKind(kindOf(trees[i + 3]), top) << 5
-        trees[i + 2] = trees[i + 2] & ~1023 | Math.min(1023, Math.round(measuredHeight((trees[i + 2] & 1023) / 10, top, grid.year) * 10))
+        trees[i + 2] = trees[i + 2] & ~1023 | Math.min(1023, Math.round(measuredHeight((trees[i + 2] & 1023) / 10, top, grid.year, top > 2.5 ? 0 : crownAt(x, y, 3, true)) * 10))
       }
       buffer.copyFromArrayView(trees.subarray(cell.start * 4, (cell.start + cell.count) * 4), cell.start * 8)
     }
