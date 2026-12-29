@@ -212,7 +212,7 @@ test('a head-on wall causes one crash, recoils outside the wall, and restores ho
     return undefined;
   };
 
-  for (let step = 0; step < 180 && player.impactCount === 0; step += 1) {
+  for (let step = 0; step < 400 && player.impactCount === 0; step += 1) {
     player.step(frame, { run: true, forward: 1 }, 0, trace);
   }
   assert.equal(player.mode, 'crash');
@@ -242,7 +242,7 @@ test('a head-on wall causes one crash, recoils outside the wall, and restores ho
   const reboundLongitude = player.lon;
   for (let step = 0; step < 30; step += 1) player.step(frame, { forward: -1 }, 0, trace);
   assert.ok(player.lon < reboundLongitude - 0.000015);
-  for (let step = 0; step < 180 && player.impactCount === 1; step += 1) {
+  for (let step = 0; step < 400 && player.impactCount === 1; step += 1) {
     player.step(frame, { run: true, forward: 1 }, 0, trace);
   }
   assert.equal(player.impactCount, 2);
@@ -255,7 +255,7 @@ test('a hard dive crashes once and holds movement through the ground recovery', 
   const player = new Flight({ ...raleigh, altitude: 0 });
   player.recover({ altitude: 470 });
   player.look(0, -0.8);
-  for (let step = 0; step < 240 && player.mode === 'flight'; step += 1) {
+  for (let step = 0; step < 480 && player.mode === 'flight'; step += 1) {
     player.step(frame, { run: true, forward: 1 });
   }
   assert.equal(player.mode, 'crash');
@@ -283,6 +283,7 @@ test('a hard dive crashes once and holds movement through the ground recovery', 
 test('fast oblique flight keeps tangential momentum and records only the inward impact', () => {
   const player = new Flight({ lat: 0, lon: 0, altitude: 0, heading: 0.16 });
   player.recover({ altitude: 300 });
+  player.forwardSpeed = 250;
   const wallLongitude = 0.0004;
   const trace = westFaceAt(wallLongitude);
 
@@ -478,7 +479,7 @@ test('he hovers on water, skims it when flying low, and never walks on it', () =
   advance(player, 5, { isWater, forward: 1 });
   assert.equal(player.mode, 'flight');
   assert.equal(player.impactCount, 0);
-  assert.ok(player.altitude < 2 && player.speed > 100);
+  assert.ok(player.altitude < 2 && player.speed > 50);
 
   // Drifting ashore, he can land as usual.
   player.recover({ altitude: 1.2 });

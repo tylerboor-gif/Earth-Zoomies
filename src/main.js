@@ -1003,7 +1003,7 @@ function animate(now) {
     }
     if (flight.mode === 'flight' && lastMode !== 'flight' && lastMode !== 'crash'
       && state.target?.id !== BABYLON.id && state.target?.id !== RHODES.id && state.target?.id !== GIZA.id && state.target?.id !== PHAROS.id && state.target?.id !== OLYMPIA.id && state.target?.id !== MAUSOLEUM.id && state.target?.id !== ARTEMIS.id) {
-      announce('Shift + W to boost · G to ragdoll · X to hover', 4)
+      announce('Hold Shift + W to build speed · G to ragdoll · X to hover', 4)
     }
     if (lastBoom !== flight.boomCount) {
       announce(flight.boomTier >= 2 ? 'Mach 3.2 · Hypersonic' : 'Mach 1 · Sound barrier crossed', 2.4)

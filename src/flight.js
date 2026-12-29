@@ -20,8 +20,23 @@ const WALL_SKIN = 0.48;
 const WALL_REARM_DISTANCE = 1.8;
 const MOTION_EPSILON = 1e-7;
 const HOVER_HEIGHT = 1.15; // how far his boots stay off the water
-const RUN_SPEED = 7.2; // m/s, a fast human sprint
-const RUN_OUT = 13; // the fastest touchdown he can run off
+// How fast he goes. Change these to retune the game; speeds are in m/s, times in seconds.
+export const PACE = {
+  walk: 3.2,
+  sprint: 21.6, // three times a fast human sprint
+  sprintBuild: 18, // m/s gained each second on the way to a sprint
+  cruise: 75, // forward without Shift, low down. Then this much more well clear of the ground and in thin air:
+  cruiseClear: 195,
+  cruiseThin: 140,
+  cruiseBuild: [15, 13], // m/s gained each second from a hover, and how much more once moving
+  boost: 2120, // Shift's top speed, and how much more in thin air
+  boostThin: 2280,
+  // With Shift held his speed grows exponentially: what he gains doubles every so many seconds.
+  // The head start sets how gently it begins, at about head start x 0.35 m/s gained in the first second for a 2 second doubling.
+  boostDoubling: 2,
+  boostHeadStart: 45,
+};
+const RUN_OUT = PACE.sprint; // the fastest touchdown he can run off
 const SPLASH_SPEED = 14; // falling faster than this breaks the surface
 
 const atmosphere = [
@@ -257,9 +272,7 @@ export class Flight {
     this.wallContacts = [];
     this.launchGrace = 0;
     this.launchProgress = 0;
-    this.boostKick = 0;
     this.liftHeld = 0;
-    this.boostHeld = false;
     this.overWater = false;
     this.submerged = 0;
     this.splash = 0;
@@ -400,7 +413,7 @@ export class Flight {
     if (this.mode === 'jump') {
       this.verticalSpeed -= GRAVITY * dt;
       // Enough say in the air to place a landing, never to stop dead.
-      const reach = Math.max(3.2, Math.min(RUN_SPEED, this.groundSpeed));
+      const reach = Math.max(3.2, Math.min(PACE.sprint, this.groundSpeed));
       if (forward) this.forwardSpeed = approach(this.forwardSpeed, forward * reach, 5 * dt);
       if (strafe) this.sideSpeed = approach(this.sideSpeed, strafe * reach, 5 * dt);
     }
@@ -708,12 +721,14 @@ export class Flight {
   }
 
   #controlGround(dt, run, forward, strafe, jumpPressed) {
-    const maxSpeed = run ? RUN_SPEED : 3.2;
+    const maxSpeed = run ? PACE.sprint : PACE.walk;
     const normalization = Math.max(1, Math.hypot(forward, strafe));
     // Quick off the mark, then building to a sprint, with a few steps to pull up.
-    const grip = (this.groundSpeed > maxSpeed + 0.5 ? 13 : forward || strafe ? 10 + 12 * smoothRamp(3.2 - this.groundSpeed, 0, 3.2) : 20) * dt;
-    this.forwardSpeed = approach(this.forwardSpeed, forward * maxSpeed / normalization, grip);
-    this.sideSpeed = approach(this.sideSpeed, strafe * maxSpeed / normalization, grip);
+    const gain = PACE.sprintBuild + 4 * smoothRamp(PACE.walk - this.groundSpeed, 0, PACE.walk);
+    const stop = 20 + 0.7 * this.groundSpeed;
+    const toward = (now, goal) => approach(now, goal, (Math.abs(goal) > Math.abs(now) && goal * now >= 0 ? gain : stop) * dt);
+    this.forwardSpeed = toward(this.forwardSpeed, forward * maxSpeed / normalization);
+    this.sideSpeed = toward(this.sideSpeed, strafe * maxSpeed / normalization);
     if (!jumpPressed) return;
 
     if (run && (forward > 0.25 || Math.abs(strafe) > 0.25 || this.forwardSpeed > 4)) {
@@ -740,8 +755,8 @@ export class Flight {
     const nearSurface = Math.max(0, this.altitude - this.ground);
     const thinnerAir = 1 - Math.exp(-Math.max(0, this.altitude) / 12500);
     // Low down, plain forward settles at a speed he can steer between buildings.
-    const cruise = 150 + 390 * smoothRamp(nearSurface, 90, 2600) + 280 * thinnerAir;
-    const boost = 2120 + 2280 * thinnerAir;
+    const cruise = PACE.cruise + PACE.cruiseClear * smoothRamp(nearSurface, 90, 2600) + PACE.cruiseThin * thinnerAir;
+    const boost = PACE.boost + PACE.boostThin * thinnerAir;
     this.launchProgress = 1 - Math.max(0, this.launchGrace) / LAUNCH_DURATION;
     const launchBlend = 0.55 + 0.45 * this.launchProgress;
     const speed = Math.hypot(this.forwardSpeed, this.sideSpeed);
@@ -762,12 +777,6 @@ export class Flight {
     const pitchStep = (this.pitch - this.steeringPitch) * steeringResponse;
     this.steeringPitch += clamp(pitchStep, -turnLimit * 0.9 * dt, turnLimit * 0.9 * dt);
 
-    const boosting = Boolean(input.run) && forward > 0 && !input.brake && this.launchProgress > 0.6;
-    if (boosting && !this.boostHeld && speed > 25) this.boostKick = 1;
-    this.boostHeld = boosting && speed > 25;
-    this.boostKick *= Math.exp(-dt * 2.4);
-    if (this.boostKick < 0.01) this.boostKick = 0;
-
     // Dives gather speed and climbs spend it, but only while he is moving.
     if (!input.brake && this.forwardSpeed > 20) {
       this.forwardSpeed -= Math.sin(this.steeringPitch) * 15 * smoothRamp(this.forwardSpeed, 20, 90) * dt;
@@ -783,10 +792,9 @@ export class Flight {
       if (forward > 0) {
         const target = forward * (input.run ? boost : cruise);
         const ready = 1 - Math.exp(-speed / 44);
-        const afterburner = smoothRamp(speed, 330, 920);
-        // Boost lands as a shove, then settles into a steady climb in speed.
-        const shove = this.boostKick * 95 * (1 - 0.6 * smoothRamp(speed, 500, 1500));
-        const acceleration = (input.run ? 44 + 90 * ready + 175 * afterburner + shove : 30 + 26 * ready) * launchBlend;
+        // The faster he already goes, the more Shift adds: gentle from a hover, ferocious past Mach 1.
+        const surge = (Math.max(0, this.forwardSpeed) + PACE.boostHeadStart) * Math.LN2 / PACE.boostDoubling;
+        const acceleration = (input.run ? surge : PACE.cruiseBuild[0] + PACE.cruiseBuild[1] * ready) * launchBlend;
         // Speed from a dive or a boost bleeds away slowly, so a swoop carries through.
         const bleed = 5 + 0.13 * Math.max(0, this.forwardSpeed - target);
         this.forwardSpeed = approach(this.forwardSpeed, target, (this.forwardSpeed > target ? bleed : acceleration) * dt);

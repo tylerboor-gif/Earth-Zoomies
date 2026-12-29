@@ -1685,7 +1685,7 @@ export class EarthWorld {
     const speedNorm = CesiumMath.clamp((mach - 0.35) / 5.4, 0, 1)
     const boomKick = (flight.boom || 0) * ((flight.boomTier || 1) >= 2 ? 1.55 : 0.95)
     const widening = speedEffects && mode === 'flight'
-      ? CesiumMath.toRadians(11) * CesiumMath.clamp(accel / 44 + (flight.boosting ? 0.32 : 0), 0, 1)
+      ? CesiumMath.toRadians(11) * CesiumMath.clamp(accel / 44 + (flight.boosting ? 0.32 * fadeBetween(10, 260, flight.speed) : 0), 0, 1)
         + CesiumMath.toRadians(13) * Math.pow(speedNorm, 0.85)
         + CesiumMath.toRadians(4.5) * Math.min(1.4, boomKick)
         + CesiumMath.toRadians(12) * this.groundRush

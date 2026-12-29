@@ -84,7 +84,7 @@ export class ChaseCamera {
   frame(flight, dt, verticalFov = 45, motion = true) {
     const { speed } = flight;
     if (this.lastBoom === null) this.lastBoom = flight.boomCount;
-    if (motion && flight.boosting && !this.wasBoosting) this.surge = Math.max(this.surge, .75);
+    if (motion && flight.boosting && !this.wasBoosting) this.surge = Math.max(this.surge, lerp(.12, .75, ease(20, 300, speed)));
     if (motion && flight.boomCount !== this.lastBoom) this.surge = 1.5;
     this.wasBoosting = flight.boosting;
     this.lastBoom = flight.boomCount;
