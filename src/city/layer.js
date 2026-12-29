@@ -172,6 +172,7 @@ export class StreetLayer {
     tile.props = undefined
     // Paint mirrors tall fronts in a downtown, and trees elsewhere.
     if (tile.cars?.length) draw.fleet = new Fleet(this.garage, tile.cars, { owner: this, frame, uniforms: uniformMap, town: tile.urbanProfile?.tallCount > 25 ? 1 : 0 })
+    tile.parked = tile.cars
     tile.cars = undefined
     draw.crowds = []
     draw.gathered = new Cartesian3(NaN, NaN, NaN)

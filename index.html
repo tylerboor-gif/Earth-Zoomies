@@ -72,6 +72,7 @@
     </section>
 
     <footer id="credits" class="credits" aria-label="Map data attribution">
+      <span id="credit-line">Map data © OpenStreetMap contributors, Overture Maps, EOX and others. All credits: Esc, Credits</span>
       <span id="cesium-credits"></span>
       <span id="collision-credits" hidden>Collision data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a> and <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener noreferrer">Mapzen</a></span>
     </footer>
@@ -84,6 +85,10 @@
           <button id="menu-close" class="icon-button" type="button" aria-label="Resume game">×</button>
         </div>
         <section id="screen-pause" class="menu-screen">
+          <div id="graphics-lost" class="scenery-card" data-tone="error" role="alert" hidden>
+            <p>The graphics chip was reset, so the Earth can no longer be drawn.</p>
+            <button id="graphics-reload" class="primary" type="button">Start the game again</button>
+          </div>
           <button class="primary" id="resume" type="button">Resume <span class="arrow-icon" aria-hidden="true"></span></button>
           <button data-screen="location" type="button">Set location <span class="chevron" aria-hidden="true"></span></button>
           <button id="return-globe" type="button" hidden>Return to globe <span class="arrow-icon" aria-hidden="true"></span></button>
@@ -91,6 +96,21 @@
           <button data-screen="scenery" type="button">Scenery <span class="chevron" aria-hidden="true"></span></button>
           <button data-screen="controls" type="button">Controls <span class="chevron" aria-hidden="true"></span></button>
           <button data-screen="settings" type="button">Settings <span class="chevron" aria-hidden="true"></span></button>
+          <button data-screen="credits" type="button">Credits <span class="chevron" aria-hidden="true"></span></button>
+        </section>
+
+        <section id="screen-credits" class="menu-screen" hidden>
+          <h3 class="label">Used where you are now</h3>
+          <p id="credits-here" class="fine-print"></p>
+          <h3 class="label">Used around the world</h3>
+          <ul class="fine-print credit-list">
+            <li>Maps and buildings: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>, Microsoft and others via <a href="https://overturemaps.org" target="_blank" rel="noopener noreferrer">Overture Maps</a>, <a href="https://openfreemap.org/" target="_blank" rel="noopener noreferrer">OpenFreeMap</a>, <a href="https://openmaptiles.org/" target="_blank" rel="noopener noreferrer">© OpenMapTiles</a></li>
+            <li>Satellite: <a href="https://cloudless.eox.at" target="_blank" rel="noopener noreferrer">EOxCloudless</a> by <a href="https://eox.at" target="_blank" rel="noopener noreferrer">EOX IT Services GmbH</a> (contains modified Copernicus Sentinel data 2025), <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-NC-SA 4.0</a>, colors softened; <a href="https://earthdata.nasa.gov/data/tools/gibs" target="_blank" rel="noopener noreferrer">NASA Blue Marble / GIBS</a></li>
+            <li>Heights: <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener noreferrer">Mapzen Terrain Tiles</a>; roofs measured by <a href="https://www.usgs.gov/3d-elevation-program" target="_blank" rel="noopener noreferrer">USGS 3DEP</a> and NOAA</li>
+            <li>Cars: from the <a href="https://carla.org" target="_blank" rel="noopener noreferrer">CARLA</a> simulator, simplified, and based on “<a href="https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5" target="_blank" rel="noopener noreferrer">Generic passenger car pack</a>” by <a href="https://sketchfab.com/comrade1280" target="_blank" rel="noopener noreferrer">Comrade1280</a>, both <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a></li>
+            <li>Globe: <a href="https://cesium.com/platform/cesiumjs/" target="_blank" rel="noopener noreferrer">CesiumJS</a></li>
+          </ul>
+          <p class="fine-print"><a href="./world/credits.txt" target="_blank" rel="noopener noreferrer">Every source and license</a></p>
         </section>
 
         <section id="screen-location" class="menu-screen" hidden>

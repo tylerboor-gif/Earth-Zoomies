@@ -1544,7 +1544,10 @@ export class EarthWorld {
     this.riverfront.update(lat, lon, height, !this.google.active)
     // Reading the laser scans takes more memory than a phone has to spare.
     if (this.quality !== 'low' && !byTouch && !this.google.active) this.laser.update(lat, lon, height, altitude - height, this.buildings.getReadyTiles())
-    if (height < 700) this.places.plantBeds(this.buildings.getReadyTiles(), lat, lon)
+    if (height < 700) {
+      this.places.plantBeds(this.buildings.getReadyTiles(), lat, lon)
+      this.places.clearCars(this.buildings.getReadyTiles())
+    }
     this.turns.clear = this.buildings.settled && this.places.settled
     this.turns.next()
     this.places.setStreets(this.buildings.drawnArea)
