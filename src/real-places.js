@@ -864,7 +864,7 @@ export class RealPlaces {
   measure(grid) {
     this.scan = grid
     this.live.near?.view.treeLayer.measure(grid)
-    this.cleared = undefined
+    this.carsCleared = undefined
     // Ground that is built but not shown yet must hear of it too, or its trees keep their guessed heights.
     this.next.near?.view?.treeLayer.measure(grid)
   }
@@ -893,13 +893,13 @@ export class RealPlaces {
   clearCars(tiles) {
     const view = this.live.near?.view
     if (!view?.ready) return
-    if (this.cleared?.view !== view) this.cleared = { view, cars: new WeakSet() }
-    const tile = tiles.find(({ parked }) => parked?.length && !this.cleared.cars.has(parked))
+    if (this.carsCleared?.view !== view) this.carsCleared = { view, cars: new WeakSet() }
+    const tile = tiles.find(({ parked }) => parked?.length && !this.carsCleared.cars.has(parked))
     if (!tile) return
     const { place } = view, own = degreeMetres(tile.lat), east = place.width / (place.east - place.west), north = place.height / (place.north - place.south)
     const x = (tile.lon - (place.west + place.east) / 2) * east, y = (tile.lat - (place.south + place.north) / 2) * north
     const toPlace = (right, up) => [x + right / own.east * east, y + up / own.north * north], half = tile.wide / 2 + 20
-    if (view.treeLayer.clearCars(tile.parked, toPlace, [x - half, y - half, x + half, y + half])) this.cleared.cars.add(tile.parked)
+    if (view.treeLayer.clearCars(tile.parked, toPlace, [x - half, y - half, x + half, y + half])) this.carsCleared.cars.add(tile.parked)
   }
 
   /** Tell the plain far city where the detailed streets have taken over. */
