@@ -31,6 +31,8 @@ namespace
 		return FVector2D((Lon + 180.0) / 360.0 * Across, (1.0 - FMath::Loge(FMath::Tan(UE_DOUBLE_PI / 4.0 + FMath::DegreesToRadians(FMath::Clamp(Lat, -85.0, 85.0)) / 2.0)) / UE_DOUBLE_PI) / 2.0 * Across);
 	}
 
+	double LatOf(double Row) { return FMath::RadiansToDegrees(FMath::Atan(FMath::Sinh(UE_DOUBLE_PI * (1.0 - 2.0 * Row / Across)))); }
+
 	double TileMetres(double Lat) { return 40075016.7 / Across * FMath::Cos(FMath::DegreesToRadians(Lat)); }
 }
 
@@ -42,6 +44,10 @@ struct FZoomiesPlacesInner
 		FString Op, Error;
 		FIntPoint Tile = FIntPoint::ZeroValue;
 		TSharedPtr<FPlace> Place;
+		// An aerial photograph, so many pixels wide.
+		FShared Pixels;
+		int32 Size = 0, Found = 0;
+		bool bRetry = false;
 	};
 
 	TQueue<TSharedPtr<FAnswer>, EQueueMode::Mpsc> Answers;
@@ -81,7 +87,11 @@ void UZoomiesPlaces::OnWorldBeginPlay(UWorld& World)
 		Json->TryGetStringField(TEXT("error"), Answer->Error);
 		Json->TryGetNumberField(TEXT("x"), Answer->Tile.X);
 		Json->TryGetNumberField(TEXT("y"), Answer->Tile.Y);
-		if (!Buffers.empty())
+		Json->TryGetNumberField(TEXT("size"), Answer->Size);
+		Json->TryGetNumberField(TEXT("found"), Answer->Found);
+		Json->TryGetBoolField(TEXT("retry"), Answer->bRetry);
+		if (!Buffers.empty() && Answer->Op == TEXT("photo")) Answer->Pixels = Buffers[0];
+		else if (!Buffers.empty())
 		{
 			const TSharedRef<FPlace> Place = MakeShared<FPlace>();
 			if (ReadPlace(Buffers[0], *Place)) Answer->Place = Place;
@@ -105,6 +115,32 @@ void UZoomiesPlaces::Deinitialize()
 	Super::Deinitialize();
 }
 
+TArray<FIntPoint> UZoomiesPlaces::GetReadyTiles() const
+{
+	return Ready.Array();
+}
+
+TArray<FVector2D> UZoomiesPlaces::CornersOf(const FIntPoint& Tile)
+{
+	const double West = Tile.X / Across * 360.0 - 180.0, East = (Tile.X + 1) / Across * 360.0 - 180.0, North = LatOf(Tile.Y), South = LatOf(Tile.Y + 1);
+	return { FVector2D(West, North), FVector2D(East, North), FVector2D(East, South), FVector2D(West, South) };
+}
+
+/** Asks for the true roofs around a spot, once he is slow enough to see them. */
+void UZoomiesPlaces::Measure(double Lon, double Lat, double Speed)
+{
+	const double Now = GetWorld()->GetTimeSeconds();
+	const double Metres = 111195.0, East = (Lon - Measured.X) * Metres * FMath::Cos(FMath::DegreesToRadians(Lat)), North = (Lat - Measured.Y) * Metres;
+	if (Now < NextMeasure || Speed > 60.0 || FMath::Sqrt(East * East + North * North) < 150.0) return;
+	const FVector2D Spot = ToTile(Lon, Lat);
+	if (!Ready.Contains(FIntPoint(FMath::FloorToInt32(Spot.X), FMath::FloorToInt32(Spot.Y)))) return;
+	Measured = FVector2D(Lon, Lat);
+	// Until the answer comes, or should none come at all.
+	NextMeasure = Now + 90.0;
+	const FTCHARToUTF8 Text(*FString::Printf(TEXT("{\"op\":\"measure\",\"lat\":%.7f,\"lon\":%.7f}"), Lat, Lon));
+	Inner->Host->Send(Text.Get());
+}
+
 void UZoomiesPlaces::PrepareFor(double Lon, double Lat)
 {
 	Prepared = FVector2D(Lon, Lat);
@@ -115,7 +151,7 @@ void UZoomiesPlaces::PrepareFor(double Lon, double Lat)
 float UZoomiesPlaces::GetReadiness(double Lon, double Lat) const
 {
 	const FVector2D Spot = ToTile(Lon, Lat);
-	return Tiles.Contains(FIntPoint(FMath::FloorToInt32(Spot.X), FMath::FloorToInt32(Spot.Y))) ? 1.f : 0.f;
+	return Ready.Contains(FIntPoint(FMath::FloorToInt32(Spot.X), FMath::FloorToInt32(Spot.Y))) ? 1.f : 0.f;
 }
 
 void UZoomiesPlaces::Want(const FIntPoint& Tile)
@@ -160,6 +196,7 @@ void UZoomiesPlaces::LookAround()
 	{
 		const Zoomies::FGeo Soon = Earth->WorldToGeo(Eye + Speed * 3.0);
 		Around(Here.Lon, Here.Lat, 0.0);
+		Measure(Here.Lon, Here.Lat, Speed.Size() / 100.0);
 		Around(Soon.Lon, Soon.Lat, 400.0);
 	}
 	if (PreparedUntil > GetWorld()->GetTimeSeconds()) Around(Prepared.X, Prepared.Y, 0.0);
@@ -171,6 +208,7 @@ void UZoomiesPlaces::LookAround()
 		const FIntPoint Tile = It->Key;
 		if (Order.ContainsByPredicate([&Tile](const TPair<double, FIntPoint>& One) { return One.Value == Tile; })) continue;
 		if (It->Value && FVector::Dist(It->Value->GetActorLocation(), Eye) < Leave * 100.0) continue;
+		if (Ready.Remove(Tile)) OnTileGone.Broadcast(Tile);
 		if (It->Value) It->Value->Destroy();
 		It.RemoveCurrent();
 		Asked.Remove(Tile);
@@ -179,6 +217,11 @@ void UZoomiesPlaces::LookAround()
 	for (const auto& One : Tiles)
 	{
 		if (!One.Value) continue;
+		if (const int32 Finer = One.Value->WantsPhoto(Eye))
+		{
+			const FTCHARToUTF8 Text(*FString::Printf(TEXT("{\"op\":\"photo\",\"x\":%d,\"y\":%d,\"zoom\":%d}"), One.Key.X, One.Key.Y, Finer));
+			Inner->Host->Send(Text.Get());
+		}
 		TArray<int32> Blocks;
 		TArray<FString> Keys;
 		One.Value->Look(Eye, Blocks, Keys);
@@ -205,7 +248,19 @@ void UZoomiesPlaces::Tick(float Seconds)
 	TSharedPtr<FZoomiesPlacesInner::FAnswer> Answer;
 	while (Inner->Answers.Dequeue(Answer))
 	{
+		if (Answer->Op == TEXT("measure"))
+		{
+			if (!Answer->Error.IsEmpty()) UE_LOG(LogZoomiesWorld, Warning, TEXT("Laser scan: %s"), *Answer->Error);
+			NextMeasure = GetWorld()->GetTimeSeconds() + (Answer->bRetry ? 30.0 : 2.0);
+			if (Answer->bRetry) Measured = FVector2D(1000.0, 1000.0);
+			continue;
+		}
 		TObjectPtr<AZoomiesTile>* const Known = Tiles.Find(Answer->Tile);
+		if (Answer->Op == TEXT("photo"))
+		{
+			if (Known && *Known) (*Known)->Wear(Answer->Pixels, Answer->Size);
+			continue;
+		}
 		if (!Answer->Place)
 		{
 			UE_LOG(LogZoomiesWorld, Warning, TEXT("Tile %d/%d, %s: %s"), Answer->Tile.X, Answer->Tile.Y, *Answer->Op, *Answer->Error);
@@ -215,7 +270,9 @@ void UZoomiesPlaces::Tick(float Seconds)
 		}
 		if (Answer->Op != TEXT("tile"))
 		{
-			if (Known && *Known) (*Known)->Add(Answer->Place.ToSharedRef());
+			if (!Known || !*Known) continue;
+			if (Answer->Op == TEXT("better")) (*Known)->Improve(Answer->Place.ToSharedRef());
+			else (*Known)->Add(Answer->Place.ToSharedRef());
 			continue;
 		}
 		if (Known) continue;
@@ -237,4 +294,11 @@ void UZoomiesPlaces::Tick(float Seconds)
 	}
 	const double Until = FPlatformTime::Seconds() + SecondsPerFrame;
 	for (const auto& One : Tiles) if (One.Value) One.Value->Work(Until);
+	TArray<FIntPoint> New;
+	for (const auto& One : Tiles) if (One.Value && !Ready.Contains(One.Key) && One.Value->Stands()) New.Add(One.Key);
+	for (const FIntPoint& Tile : New)
+	{
+		Ready.Add(Tile);
+		OnTileReady.Broadcast(Tile, CornersOf(Tile));
+	}
 }

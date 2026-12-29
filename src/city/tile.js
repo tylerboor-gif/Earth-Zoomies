@@ -1377,6 +1377,8 @@ export function composeTile({ x, y, streets, buildings, places, addresses, grid,
         if (piece.bottom <= 1) building.floor = piece.floor
         building.roof = Math.max(building.roof ?? -Infinity, piece.roof)
       }
+      // Nothing of it may touch the ground, like a big wheel.
+      building.floor ??= lowest
     } else {
       if (building.kind === 'canopy') {
         // A canopy mapped over a kiosk rests on it instead of cutting through its walls.
