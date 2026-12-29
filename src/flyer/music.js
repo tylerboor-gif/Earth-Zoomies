@@ -21,6 +21,8 @@ const CROSSFADE = 4;
 const FETCH_AHEAD = 25;
 // With both sliders where they start, the music measures -30 LUFS: over the wind at 170 mph (-38), level with it at Mach 1.
 const LEVEL = .6;
+// How long the music takes to swell back after a boom.
+const SWELL = .7;
 const UNDERWATER = 700;
 const OPEN_AIR = 20000;
 
@@ -50,6 +52,8 @@ export class Music {
   last = -1;
   failures = 0;
   resting = false;
+  floor = 1;
+  duckedUntil = 0;
 
   constructor(tracks = TRACKS) {
     this.tracks = tracks;
@@ -173,9 +177,12 @@ export class Music {
       // Stopped by the switch or a hidden tab before it began. settle() picks it up again.
       if (error.name === 'AbortError') return;
       this.next = null;
-      // One missing track is skipped. If none of them plays, the game goes on without music.
-      if (++this.failures <= this.tracks.length) this.retry = setTimeout(() => { this.retry = null; if (this.wanted) void this.advance(); }, 2000);
-      else console.warn('The music could not be played.', error);
+      // One missing track is skipped. If none of them plays, the game goes on without music and asks again now and then.
+      if (++this.failures === this.tracks.length) console.warn('The music could not be played.', error);
+      this.retry = setTimeout(() => {
+        this.retry = null;
+        if (this.wanted) void this.advance();
+      }, this.failures < this.tracks.length ? 2000 : 10000);
     } finally {
       this.advancing = false;
     }
@@ -203,16 +210,17 @@ export class Music {
     const now = this.context.currentTime;
     let floor = 1 - .75 * Math.min(1, strength);
     let until = now + .5 + strength * .5;
-    // A soft landing during a boom must not lift the music back up.
-    if (now < this.duckedUntil) {
-      floor = Math.min(floor, this.floor);
+    // A soft landing must not lift the music back up while it is still low from a boom.
+    const left = (1 - this.floor) * Math.exp(-Math.max(0, now - this.duckedUntil) / SWELL);
+    if (1 - left < floor) {
+      floor = 1 - left;
       until = Math.max(until, this.duckedUntil);
     }
     this.floor = floor;
     this.duckedUntil = until;
     dial.cancelScheduledValues(now);
     dial.setTargetAtTime(floor, now, .025);
-    dial.setTargetAtTime(1, until, .7);
+    dial.setTargetAtTime(1, until, SWELL);
   }
 
   submerge(under) {

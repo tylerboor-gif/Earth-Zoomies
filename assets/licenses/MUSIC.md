@@ -11,4 +11,4 @@ allows sharing the files themselves as long as the artist is credited.
 Checked 2026-12-29: each source page states the license. The albums were put there from the artist's own address,
 and https://purrplecat.itch.io offers all of the artist's albums under the same license.
 
-Changes: silence at the ends removed, rumble under 35 Hz removed, every track set to -20 LUFS, saved as 128 kbps MP3.
+Changes: silence and some quiet openings and endings removed, rumble under 35 Hz removed, every track set to -20 LUFS, saved as 128 kbps MP3.
