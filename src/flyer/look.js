@@ -371,8 +371,8 @@ function skinMaterial(source) {
         line = mix(line, 0.110 - 0.012 * smoothstep(0.028, 0.058, x), front);
         float temple = smoothstep(0.045, 0.068, x) * smoothstep(0.0, 0.035, q.z);
         line = max(line, 0.086 * temple * smoothstep(0.090, 0.050, q.z));
-        float burn = smoothstep(0.016, 0.0, abs(q.z - 0.032)) * smoothstep(0.055, 0.064, x);
-        line = mix(line, 0.040, burn);
+        float burn = smoothstep(0.034, 0.004, abs(q.z - 0.018)) * smoothstep(0.050, 0.066, x);
+        line = mix(line, 0.046, burn);
         float fine = flyNoise(vec3(q.x * 1500.0, q.y * 260.0, q.z * 700.0)), clump = flyNoise(q * 170.0);
         float over = q.y - line + (fine - 0.5) * 0.010 + (clump - 0.5) * 0.007;
         return smoothstep(-0.004, 0.011, over) * step(-0.04, q.y);

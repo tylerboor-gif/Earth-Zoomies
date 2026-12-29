@@ -58,8 +58,8 @@ def scalp_edge(p, head):
     line = line + (brow - line) * front
     line = np.maximum(line, .086 * temple * smooth(.090, .050, z))
     # Sideburn just ahead of the ear.
-    burn = smooth(.016, .0, np.abs(z - .032)) * smooth(.055, .064, x)
-    return y - (line * (1 - burn) + .040 * burn)
+    burn = smooth(.034, .004, np.abs(z - .018)) * smooth(.050, .066, x)
+    return y - (line * (1 - burn) + .046 * burn)
 
 
 def unit(a):
@@ -244,6 +244,9 @@ def grow(surface, normal, head, around, below, count=3000, seed=8):
     facing = np.cross(across, tangent)
     across = across * np.cos(twist) + facing * np.sin(twist)
     half = rng.uniform(.0045, .0085, n)[:, None, None] * (.50 + .50 * smooth(0, .16, t))[None, :, None] * (.72 + .5 * np.sin(np.pi * np.minimum(t * 1.15, 1)) - .28 * t ** 3)[None, :, None]
+    # Along the hairline each card starts as a thin wisp, or its square end shows.
+    thin = 1 - smooth(.016, .002, edge)[:, None] * smooth(.45, .0, t)[None] * .78
+    half = half * thin[..., None]
     sides = np.stack([spine - across * half, spine + across * half], 2)
     shade = np.cross(across, tangent)
     shade *= np.sign(np.einsum('ijk,ijk->ij', shade, outward))[..., None]
