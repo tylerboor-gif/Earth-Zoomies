@@ -20,7 +20,7 @@ int main(int Count, char** Words)
 		FPlace Place;
 		Check(ReadPlace(File, Place), "the file is whole");
 		size_t Triangles = 0, Turned = 0, Loose = 0;
-		for (const auto* List : { &Place.Far, &Place.Middle, &Place.Near, &Place.Roads, &Place.Things }) for (const FMeshView& Mesh : *List)
+		for (const auto* List : { &Place.Far, &Place.Middle, &Place.Near, &Place.Roads, &Place.Things, &Place.Land }) for (const FMeshView& Mesh : *List)
 		{
 			Triangles += Mesh.Indices / 3;
 			for (uint32_t K = 0; K < Mesh.Indices; K += 3)
@@ -46,6 +46,11 @@ int main(int Count, char** Words)
 		Check(Keys.size() == Place.BuildingCount, "every building has a key of its own");
 		Check(!Turned, "triangles face the way of their normals: " + std::to_string(Turned));
 		Check(!Loose, "corners lie in the tile: " + std::to_string(Loose));
+		for (const FMeshView& Land : Place.Land) for (uint32_t K = 0; K < Place.GroundSize * Place.GroundSize; K++)
+		{
+			const float* const P = Land.Position + K * 3;
+			if (std::abs(P[2] - Place.GroundAt(P[0], P[1])) > .02f) { Check(false, "the drawn ground is where the houses stand"); break; }
+		}
 		if (Place.BuildingCount) Check(std::abs(Place.Wide - Place.High) < Place.Wide * .02, "a tile is nearly square");
 		std::cout << Words[I] << ": " << Place.BuildingCount << " buildings, " << Triangles << " triangles, " << Place.Wires.Count / 6 << " wires, ground " << Place.GroundAt(0, 0) << " m, " << Place.Wide << " by " << Place.High << " m\n";
 	}

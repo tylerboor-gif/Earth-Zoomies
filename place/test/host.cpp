@@ -131,7 +131,7 @@ int main(int Count, char** Words)
 		for (const FShared& Buffer : Buffers)
 		{
 			std::cout << "  " << Buffer->size() << " bytes\n";
-			std::ofstream("answer-" + std::to_string(Answers) + ".bin", std::ios::binary).write(reinterpret_cast<const char*>(Buffer->data()), static_cast<std::streamsize>(Buffer->size()));
+			std::ofstream((Text.find("\"op\":\"photo\"") == std::string::npos ? "answer-" : "photo-") + std::to_string(Answers) + ".bin", std::ios::binary).write(reinterpret_cast<const char*>(Buffer->data()), static_cast<std::streamsize>(Buffer->size()));
 		}
 		Answers++;
 		Wake.notify_all();
@@ -141,7 +141,7 @@ int main(int Count, char** Words)
 	{
 		Host.Send(Words[3 + i]);
 		std::unique_lock<std::mutex> Lock(Mutex);
-		if (!Wake.wait_for(Lock, std::chrono::seconds(50), [&] { return Answers > i; })) { std::cout << "no answer\n"; return 1; }
+		if (!Wake.wait_for(Lock, std::chrono::seconds(25), [&] { return Answers > i; })) { std::cout << "no answer\n"; return 1; }
 	}
 	return 0;
 }

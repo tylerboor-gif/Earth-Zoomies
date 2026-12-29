@@ -8,7 +8,7 @@ from pathlib import Path
 
 import unreal
 
-VERSION = 1
+VERSION = 2
 HOME = "/ZoomiesWorld/Materials"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -263,15 +263,50 @@ def glass():
     finish(made, custom(made, GLASS, {"UV": (uv, ""), "Tint": (tint, ""), "Kinds": (tint, "A"), "Look": (turned, "")}), 0.0, 1.0)
 
 
+# The photograph shows what grows and lies where. Close by, a scan of soil breaks up its large pixels.
+GROUND = """
+float3 Photo = lerp(pow(max(Tint, 0.0f), 2.2f), Picture, HasPhoto);
+float Close = 1.0f - smoothstep(1500.0f, 9000.0f, Away);
+float Grain = dot(clamp(Scan / float3(0.1848f, 0.1468f, 0.0786f), 0.3f, 2.2f), float3(0.3f, 0.59f, 0.11f));
+float Green = saturate((Photo.g - max(Photo.r, Photo.b)) * 12.0f + 0.5f);
+float2 Lean = (Form.xy * 2.0f - 1.0f) * 0.8f * Close;
+Normal = normalize(float3(Lean, 1.0f));
+Roughness = 0.95f;
+return saturate(Photo * lerp(1.0f, lerp(0.75f, 0.55f, Green) + lerp(0.25f, 0.45f, Green) * Grain, Close));
+"""
+
+
+def ground(textures):
+    made = material("Ground")
+    made.set_editor_property("tangent_space_normal", True)
+    uv = node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 0)
+    # A tile is some two kilometres wide, in steps of its own width.
+    scaled = node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 200, u_tiling=1400.0, v_tiling=-1400.0)
+    tint = node(made, unreal.MaterialExpressionVertexColor, -1100, -200)
+    away = node(made, unreal.MaterialExpressionPixelDepth, -800, 600)
+    has = node(made, unreal.MaterialExpressionScalarParameter, -800, 700, parameter_name="HasPhoto", default_value=0.0)
+    photo = node(made, unreal.MaterialExpressionTextureSampleParameter2D, -800, -300, parameter_name="Photo",
+                 texture=unreal.load_asset("/Engine/EngineResources/WhiteSquareTexture"), sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    join(uv, "", photo, "UVs")
+    inputs = {"Picture": (photo, "RGB"), "Tint": (tint, ""), "Away": (away, ""), "HasPhoto": (has, "")}
+    for y, name, kind, sampler in ((0, "Scan", "colour", unreal.MaterialSamplerType.SAMPLERTYPE_COLOR), (300, "Form", "form", unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)):
+        one = node(made, unreal.MaterialExpressionTextureSample, -800, y, texture=textures[f"T_soil_{kind}"], sampler_type=sampler)
+        join(scaled, "", one, "UVs")
+        inputs[name] = (one, "RGB")
+    finish(made, custom(made, GROUND, inputs), 0.0, 0.2)
+
+
 def run():
     textures = {}
     for scan in sorted({values[0] for values in SLOTS.values()}):
         for kind in ("colour", "form"):
             name = f"T_{scan}_{kind}"
             textures[name] = texture(name, kind == "colour")
-    with unreal.ScopedSlowTask(len(SLOTS) + 1, "Making the materials of homes and streets") as task:
+    with unreal.ScopedSlowTask(len(SLOTS) + 2, "Making the materials of homes and streets") as task:
         for name, values in SLOTS.items():
             task.enter_progress_frame(1, name)
             solid(name, *values, textures)
+        task.enter_progress_frame(1, "Ground")
+        ground(textures)
         task.enter_progress_frame(1, "Glass")
         glass()

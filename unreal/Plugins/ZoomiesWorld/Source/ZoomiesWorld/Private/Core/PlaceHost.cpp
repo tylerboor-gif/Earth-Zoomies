@@ -146,8 +146,17 @@ namespace ZoomiesPlace
 			Offer("fetch", [](FContext& Self, size_t, const JSValueRef* Values)
 			{
 				const double Id = Self.Number(Values[0]);
+				const std::string Url = TextOf(Self.Js, Values[1]);
+				if (Url.rfind("game://", 0) == 0)
+				{
+					// A file that came with the game.
+					const auto File = std::make_shared<FBytes>();
+					const int Status = Self.Services->Read(Url.substr(7), *File) ? 200 : 404;
+					Self.Later([&Self, Id, File, Status] { Self.Done(Id, Status, File.get(), std::string()); });
+					return 0.0;
+				}
 				const std::weak_ptr<FContext> Weak = Self.shared_from_this();
-				Self.Services->Fetch(TextOf(Self.Js, Values[1]), TextOf(Self.Js, Values[2]), [Weak, Id](FWebReply Reply)
+				Self.Services->Fetch(Url, TextOf(Self.Js, Values[2]), [Weak, Id](FWebReply Reply)
 				{
 					const std::shared_ptr<FContext> Alive = Weak.lock();
 					if (!Alive) return;

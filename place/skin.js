@@ -2,7 +2,7 @@ import { strokes } from './record.js'
 import { cityWall, gableDress, homeWall, otherWall } from './openings.js'
 
 /** What a surface is made of. The Unreal side has one material for each, in this order, so only ever add at the end. */
-export const SLOTS = ['Siding', 'Battens', 'Shakes', 'Brick', 'Stone', 'Stucco', 'Concrete', 'Tile', 'Metal', 'Barn', 'Foundation', 'Trim', 'Glass', 'Door', 'RoofShingle', 'RoofTile', 'RoofMetal', 'RoofFlat', 'Facade', 'Paving', 'Soil']
+export const SLOTS = ['Siding', 'Battens', 'Shakes', 'Brick', 'Stone', 'Stucco', 'Concrete', 'Tile', 'Metal', 'Barn', 'Foundation', 'Trim', 'Glass', 'Door', 'RoofShingle', 'RoofTile', 'RoofMetal', 'RoofFlat', 'Facade', 'Paving', 'Soil', 'Ground']
 const SLOT = Object.fromEntries(SLOTS.map((name, i) => [name, i]))
 // Above this height a city front has painted windows, so that no tower costs more than a street of houses.
 const REAL_WINDOWS = 34
@@ -359,7 +359,12 @@ export function skinOf(mesh, range, detail, wires) {
     // Without its photograph the browser game lifts shingles by the same share.
     const paint = kind === 20 ? shade(colour, 1.3) : colour
     // Panels are given in the order of their corners, whichever way they face.
-    skin.face(slot, corners.map(({ p }) => p), n, corners.map(({ p, u, v }) => u || v ? [u, v] : [p[0] + p[1], p[2]]), paint)
+    const points = corners.map(({ p }) => p), uvs = corners.map(({ p, u, v }) => u || v ? [u, v] : [p[0] + p[1], p[2]])
+    skin.face(slot, points, n, uvs, paint)
+    if (detail < FULL || face.box !== undefined) continue
+    // The boards under an eave, and the backs of gutters and trim, which are single sheets.
+    if (kind >= 20 && kind <= 22 && n[2] > .1 && n[2] < .999 && !face.small) skin.face('Trim', points.map(([x, y, z]) => [x, y, z - .16]), n.map(value => -value), uvs, [218, 215, 205])
+    else if (!kind) skin.face(slot, points, n.map(value => -value), uvs, shade(paint, .9))
   }
   return { ...skin.finish(), paving: paving.finish() }
 }

@@ -2,7 +2,7 @@
 // Used on the main thread and in the ground builder, so nothing here may touch the page.
 const RADIANS = Math.PI / 180
 // The service answers with a tiny plain picture where it has no photograph.
-const EMPTY_BYTES = 3000
+export const EMPTY_BYTES = 3000
 
 const rowOf = (lat, n) => (1 - Math.asinh(Math.tan(lat * RADIANS)) / Math.PI) / 2 * n
 const latOf = (row, n) => Math.atan(Math.sinh(Math.PI * (1 - 2 * row / n))) / RADIANS

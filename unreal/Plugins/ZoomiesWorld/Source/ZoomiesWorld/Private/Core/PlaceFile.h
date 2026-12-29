@@ -10,7 +10,7 @@
 namespace ZoomiesPlace
 {
 	/** The order of SLOTS in place/skin.js. */
-	enum class ESlot : uint32_t { Siding, Battens, Shakes, Brick, Stone, Stucco, Concrete, Tile, Metal, Barn, Foundation, Trim, Glass, Door, RoofShingle, RoofTile, RoofMetal, RoofFlat, Facade, Paving, Soil, Count };
+	enum class ESlot : uint32_t { Siding, Battens, Shakes, Brick, Stone, Stucco, Concrete, Tile, Metal, Barn, Foundation, Trim, Glass, Door, RoofShingle, RoofTile, RoofMetal, RoofFlat, Facade, Paving, Soil, Ground, Count };
 
 	struct FSection { uint32_t Slot, First, Count; };
 	/** Which triangles of a merged mesh belong to a building. */
@@ -56,7 +56,7 @@ namespace ZoomiesPlace
 		FNumbers Points, Props, Cars, Shrubs, Wires;
 		uint32_t GroundSize = 0, GroundCells = 0;
 		const float* Ground = nullptr;
-		std::vector<FMeshView> Far, Middle, Near, Roads, Things;
+		std::vector<FMeshView> Far, Middle, Near, Roads, Things, Land;
 
 		/** Metres above the sea, at metres east and north of the middle. */
 		float GroundAt(double East, double North) const
@@ -155,7 +155,7 @@ namespace ZoomiesPlace
 				if (uint64_t(Out.GroundSize) * Out.GroundSize * 4 + 8 != Size) return false;
 				Out.Ground = reinterpret_cast<const float*>(Block + 8);
 			}
-			else if (Name == "FAR_" ? !Mesh(Out.Far) : Name == "MID_" ? !Mesh(Out.Middle) : Name == "NEAR" ? !Mesh(Out.Near) : Name == "ROAD" ? !Mesh(Out.Roads) : Name == "THNG" ? !Mesh(Out.Things) : false) return false;
+			else if (Name == "FAR_" ? !Mesh(Out.Far) : Name == "MID_" ? !Mesh(Out.Middle) : Name == "NEAR" ? !Mesh(Out.Near) : Name == "ROAD" ? !Mesh(Out.Roads) : Name == "THNG" ? !Mesh(Out.Things) : Name == "LAND" ? !Mesh(Out.Land) : false) return false;
 			At += 8 + ((size_t(Size) + 7) & ~size_t(7));
 		}
 		Out.File = std::move(File);

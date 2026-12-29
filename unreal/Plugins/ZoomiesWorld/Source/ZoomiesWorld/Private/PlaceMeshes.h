@@ -6,6 +6,7 @@
 
 class UMaterialInterface;
 class UStaticMesh;
+class UTexture2D;
 
 /** Turns meshes of a place file into Unreal's. Metres east, north, up become centimetres X, -Y, Z here and nowhere else. */
 namespace PlaceMeshes
@@ -23,6 +24,9 @@ namespace PlaceMeshes
 
 	/** Game thread. bSolid: with collision on its own triangles, which is ready a little later. */
 	UStaticMesh* Finish(UObject* Outer, const FMade& Made, bool bSolid);
+
+	/** Game thread. A picture with its smaller copies, the largest first: blue, green, red, alpha, as sRGB. */
+	UTexture2D* Picture(UObject* Outer, const TArray<TArray<uint8>>& Levels, int32 Size);
 
 	/** Game thread. One for each slot, made by Content/Python/ZoomiesWorld_setup.py. */
 	UMaterialInterface* MaterialOf(uint32 Slot);

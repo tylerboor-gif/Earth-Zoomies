@@ -1,9 +1,11 @@
 #include "PlaceMeshes.h"
 
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
 #include "Materials/Material.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "StaticMeshAttributes.h"
+#include "TextureResource.h"
 #include "UObject/Package.h"
 
 using namespace ZoomiesPlace;
@@ -11,7 +13,7 @@ using namespace ZoomiesPlace;
 namespace
 {
 	const TCHAR* const SlotNames[] = { TEXT("Siding"), TEXT("Battens"), TEXT("Shakes"), TEXT("Brick"), TEXT("Stone"), TEXT("Stucco"), TEXT("Concrete"), TEXT("Tile"), TEXT("Metal"), TEXT("Barn"), TEXT("Foundation"),
-		TEXT("Trim"), TEXT("Glass"), TEXT("Door"), TEXT("RoofShingle"), TEXT("RoofTile"), TEXT("RoofMetal"), TEXT("RoofFlat"), TEXT("Facade"), TEXT("Paving"), TEXT("Soil") };
+		TEXT("Trim"), TEXT("Glass"), TEXT("Door"), TEXT("RoofShingle"), TEXT("RoofTile"), TEXT("RoofMetal"), TEXT("RoofFlat"), TEXT("Facade"), TEXT("Paving"), TEXT("Soil"), TEXT("Ground") };
 	static_assert(UE_ARRAY_COUNT(SlotNames) == static_cast<uint32>(ESlot::Count), "Every slot needs a name.");
 }
 
@@ -128,4 +130,34 @@ UStaticMesh* PlaceMeshes::Finish(UObject* Outer, const FMade& Made, bool bSolid)
 		Body->CreatePhysicsMeshes();
 	}
 	return Mesh;
+}
+
+UTexture2D* PlaceMeshes::Picture(UObject* Outer, const TArray<TArray<uint8>>& Levels, int32 Size)
+{
+	check(IsInGameThread());
+	UTexture2D* const Made = NewObject<UTexture2D>(Outer, NAME_None, RF_Transient);
+	FTexturePlatformData* const Data = new FTexturePlatformData();
+	Data->SizeX = Size;
+	Data->SizeY = Size;
+	Data->SetNumSlices(1);
+	Data->PixelFormat = PF_B8G8R8A8;
+	int32 Wide = Size;
+	for (const TArray<uint8>& Level : Levels)
+	{
+		FTexture2DMipMap* const Mip = new FTexture2DMipMap(Wide, Wide);
+		Data->Mips.Add(Mip);
+		Mip->BulkData.Lock(LOCK_READ_WRITE);
+		FMemory::Memcpy(Mip->BulkData.Realloc(Level.Num()), Level.GetData(), Level.Num());
+		Mip->BulkData.Unlock();
+		Wide /= 2;
+	}
+	Made->SetPlatformData(Data);
+	Made->SRGB = true;
+	Made->NeverStream = true;
+	Made->Filter = TF_Trilinear;
+	// Its edge is the edge of the tile.
+	Made->AddressX = TA_Clamp;
+	Made->AddressY = TA_Clamp;
+	Made->UpdateResource();
+	return Made;
 }

@@ -15,7 +15,9 @@ host.done = (id, status, bytes, words) => {
 
 const define = (name, value) => { globalThis[name] ??= value }
 define('self', globalThis)
-define('window', undefined)
+define('location', { href: 'game://' })
+// The laser reader only starts in a worker, and this is how it knows one.
+define('importScripts', () => { throw new Error('Scripts are bundled.') })
 const line = values => values.map(value => value instanceof Error ? `${value.message}\n${value.stack ?? ''}` : typeof value === 'object' ? JSON.stringify(value) : String(value)).join(' ')
 globalThis.console = Object.fromEntries(['log', 'info', 'warn', 'error', 'debug'].map(name => [name, (...values) => host.log(line(values))]))
 define('performance', { now: () => host.now() })
@@ -210,3 +212,12 @@ define('Worker', class extends EventTarget {
     host.end(this.id)
   }
 })
+
+// The engine finishes this in the background, and tells its thread's run loop, which ours doesn't have.
+if (globalThis.WebAssembly) {
+  WebAssembly.instantiateStreaming = undefined
+  WebAssembly.instantiate = async (source, imports) => {
+    const module = source instanceof WebAssembly.Module ? source : new WebAssembly.Module(source), instance = new WebAssembly.Instance(module, imports)
+    return module === source ? instance : { module, instance }
+  }
+}
