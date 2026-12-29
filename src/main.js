@@ -533,11 +533,12 @@ function recoverFlight() {
 function showMenuScreen(name) {
   searchRequest?.abort()
   searchRequest = null
-  const names = { pause: 'Paused', location: 'Set location', scenery: 'Scenery', controls: 'Controls', settings: 'Settings' }
+  const names = { pause: 'Paused', location: 'Set location', scenery: 'Scenery', controls: 'Controls', settings: 'Settings', credits: 'Credits' }
   byId('menu-title').textContent = names[name]
   menu.dataset.screen = name
   byId('menu-back').hidden = name === 'pause'
   for (const screen of Object.keys(names)) byId(`screen-${screen}`).hidden = screen !== name
+  if (name === 'credits') byId('credits-here').innerHTML = byId('cesium-credits').innerHTML
   if (name === 'location') {
     renderLocalResults()
     // On a phone the keyboard would hide the places to choose from.
@@ -1160,6 +1161,14 @@ function resolveBuildingInterior(position) {
 let characterProblem
 try {
   world = new EarthWorld(earth, { creditContainer: byId('cesium-credits'), onGoogleScenery: updateScenery })
+  // Cesium cannot build its globe anew after this, so say so instead of leaving a frozen picture.
+  world.scene.canvas.addEventListener('webglcontextlost', () => {
+    byId('graphics-lost').hidden = false
+    byId('load-note').textContent = 'The graphics chip was reset. Reload the game to go on.'
+    byId('load-note').hidden = false
+    pause()
+  })
+  byId('graphics-reload').addEventListener('click', () => location.reload())
   world.setQuality(settings.quality)
   world.orbit(0)
   try {

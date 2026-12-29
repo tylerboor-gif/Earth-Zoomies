@@ -1416,6 +1416,7 @@ export class AvatarEffects {
   drawAllOnce() {
     const { renderer, scene } = this;
     this.scene.add(this.flyerWater.root);
+    this.skyPortal.mountInChaseScene(scene, FOOT_LEVEL, 0);
     this.splatClones.burst(1);
     this.splatClones.mountInChaseScene(scene, FOOT_LEVEL, 0);
     const before = [];

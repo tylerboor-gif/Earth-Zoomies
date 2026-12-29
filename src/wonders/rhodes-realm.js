@@ -91,9 +91,10 @@ export function createReturnMirage(gate = RHODES_RETURN_GATE) {
   const innerGeo = new THREE.TorusGeometry(gate.radiusX * 0.90, 0.22, 10, 48)
   const outerRing = new THREE.Mesh(outerGeo, ringMat)
   const innerRing = new THREE.Mesh(innerGeo, ringMat)
-  outerRing.scale.set(1, gate.radiusY / gate.radiusX, 1)
-  innerRing.scale.set(1, gate.radiusY / gate.radiusX, 1)
-  group.add(disc, outerRing, innerRing)
+  const oval = new THREE.Group() // the rings turn inside it, so they keep to the edge of the gate
+  oval.scale.set(1, gate.radiusY / gate.radiusX, 1)
+  oval.add(outerRing, innerRing)
+  group.add(disc, oval)
 
   return {
     group,

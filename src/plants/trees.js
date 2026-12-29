@@ -4,6 +4,7 @@ import {
 } from 'cesium'
 import { cellOf, treeRuns } from '../live-ground/recipe.js'
 import { LEAFY } from '../lidar/grid.js'
+import { besideCar, parkedAround } from './beside-cars.js'
 import { grownKind, KIND, packTree, SPECIES, TALLEST, heightOf, kindOf } from './species.js'
 import { meshShaders, pictureShaders } from './tree-shaders.js'
 
@@ -462,6 +463,34 @@ export class TreeLayer {
     const trees = new Uint16Array(packed), size = Math.max(east - west, north - south) + 4
     this.beds = [{ start: 0, count: trees.length / 4, west: west - 2, south: south - 2, size, trees,
       buffer: Buffer.createVertexBuffer({ context: this.context, typedArray: trees, usage: BufferUsage.STATIC_DRAW }), ...this.scene.bounds(west - 2, south - 2, size, size, HEADROOM) }]
+    return true
+  }
+
+  /** Moves trunks out of the cars of one street tile. toPlace turns metres of the tile into metres of the place. */
+  clearCars(cars, toPlace, [west, south, east, north]) {
+    if (!this.nearBuffer) return false
+    const { width, height } = this.scene.place, carAt = parkedAround(cars, toPlace)
+    const clear = (cell, trees, buffer) => {
+      if (cell.west > east || cell.west + cell.size < west || cell.south > north || cell.south + cell.size < south) return
+      let first = Infinity, last = -1
+      for (let i = cell.start * 4, end = i + cell.count * 4; i < end; i += 4) {
+        const spot = besideCar(carAt, (trees[i] / 65535 - .5) * width, (.5 - trees[i + 1] / 65535) * height)
+        if (spot === undefined) continue
+        if (spot) {
+          trees[i] = Math.round((spot[0] / width + .5) * 65535)
+          trees[i + 1] = Math.round((.5 - spot[1] / height) * 65535)
+        } else trees[i + 2] &= ~1023
+        first = Math.min(first, i)
+        last = i + 4
+      }
+      if (last > 0) buffer.copyFromArrayView(trees.subarray(first, last), first * 2)
+    }
+    for (const block of this.blocks) {
+      clear(block, this.farTrees, this.farBuffer)
+      for (const cell of block.cells) clear(cell, this.trees, this.nearBuffer)
+    }
+    for (const cell of this.added) clear(cell, cell.trees, cell.buffer)
+    this.gathered.x = NaN
     return true
   }
 

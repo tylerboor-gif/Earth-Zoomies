@@ -73,9 +73,9 @@ a { color: inherit; }
 body[data-google-engine="maps3d"] #earth .cesium-widget { visibility: hidden; }
 body[data-google-engine="maps3d"] #cesium-credits { display: none; }
 body[data-google-engine="maps3d"] #credits { bottom: 28px; }
-body[data-wonder="babylon"] #earth .cesium-widget { visibility: hidden; }
-body[data-wonder="babylon"] #earth .google-map-3d { visibility: hidden; }
-body[data-wonder="babylon"] #credits { visibility: hidden; }
+body[data-wonder] #earth .cesium-widget { visibility: hidden; }
+body[data-wonder] #earth .google-map-3d { visibility: hidden; }
+body[data-wonder] #credits { visibility: hidden; }
 #vignette { background: linear-gradient(180deg, #070b127a, transparent 19%, transparent 74%, #070b1290); }
 body[data-state="welcome"] #vignette { background: linear-gradient(90deg, #050910f5 0%, #050910d6 22%, #05091075 46%, transparent 72%), linear-gradient(0deg, #050910ba, transparent 20%); }
 body[data-state="welcome"] .masthead { display: none; }
@@ -109,6 +109,14 @@ body[data-hud="hidden"][data-state="playing"] .masthead { display: none; }
 .credits a { text-decoration: none; }
 .credits a:hover { text-decoration: underline; }
 #cesium-credits:empty { display: none; }
+/* In flight one line names the sources, and the menu lists them all. Google wants its own on screen in full. */
+#credit-line { display: none; }
+body:not([data-touch], [data-state="welcome"], [data-scenery="google"]) #credit-line { display: inline; }
+body:not([data-touch], [data-state="welcome"], [data-scenery="google"]) #cesium-credits { display: none; }
+#credits-here * { position: static; }
+#credits-here .cesium-credit-lightbox-overlay, #credits-here .cesium-credit-expand-link { display: none; }
+.credit-list { display: grid; gap: 7px; padding-left: 18px; }
+#screen-credits h3 { margin: 8px 0 0; }
 #cesium-credits img { max-height: 16px; }
 #cesium-credits .google-maps-credit { max-height: 17px; margin: 6px 10px 5px; vertical-align: middle; }
 #collision-credits { border-left: 1px solid var(--line); padding-left: 8px; }
@@ -125,7 +133,7 @@ body[data-scenery="google"] dialog::backdrop { background: linear-gradient(#0509
 #reticle::before, #reticle::after { position: absolute; content: ""; background: #edf6e9; box-shadow: 0 0 2px #000a; }
 #reticle::before { width: 16px; height: 1px; top: 7px; }
 #reticle::after { height: 16px; width: 1px; left: 7px; }
-.callout { position: absolute; top: 15%; left: 50%; width: max-content; max-width: min(620px, 85%); transform: translateX(-50%); background: #071018e0; border: 1px solid var(--line); border-left: 3px solid var(--lime); border-radius: 2px; padding: 11px 16px; color: #f5f9f6; font-weight: 700; font-size: 15px; line-height: 1.4; text-align: center; }
+.callout { position: absolute; top: max(15%, 76px); left: 50%; width: max-content; max-width: min(620px, 85%); transform: translateX(-50%); background: #071018e0; border: 1px solid var(--line); border-left: 3px solid var(--lime); border-radius: 2px; padding: 11px 16px; color: #f5f9f6; font-weight: 700; font-size: 15px; line-height: 1.4; text-align: center; }
 .target { position: absolute; right: 32px; top: 24px; padding: 12px 14px; min-width: 180px; width: max-content; max-width: min(320px, 32vw); }
 .target strong, .target > span { display: block; margin-top: 4px; }
 .target > span { color: #d5e1e3; font-size: 13px; font-variant-numeric: tabular-nums; }
@@ -197,6 +205,7 @@ dialog::backdrop { background: rgba(5, 9, 16, .59); backdrop-filter: blur(6px); 
 .scenery-card[data-tone="error"] { border-left-color: #ffb454; }
 .scenery-card p { margin: 4px 0 0; font-size: 15px; line-height: 1.45; }
 #screen-scenery { gap: 14px; }
+#graphics-lost button { width: 100%; margin-top: 12px; }
 #google-key-form label { font-size: 14px; font-weight: 700; }
 #google-key-remove { justify-self: start; }
 .setting { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 44px; padding: 0 0 8px; border-bottom: 1px solid var(--line); font-size: 14px; }
@@ -208,8 +217,15 @@ dialog::backdrop { background: rgba(5, 9, 16, .59); backdrop-filter: blur(6px); 
 .setting .switch:checked { border-color: var(--lime); background: var(--lime); }
 .setting .switch:checked::before { background: #131a0b; transform: translateX(18px); }
 @media (max-width: 1240px) {
-  .telemetry, .quick-controls { bottom: 58px; }
-  .capture { bottom: 108px; }
+  body[data-scenery="google"] :is(.telemetry, .quick-controls) { bottom: 58px; }
+  .capture { bottom: 96px; }
+  body[data-scenery="google"] .capture { bottom: 108px; }
+}
+@media (max-width: 920px) {
+  #input-hint { display: none; }
+  .capture { right: 32px; bottom: 96px; left: auto; transform: none; }
+  .telemetry { min-width: 270px; }
+  .instruments { font-size: 34px; }
 }
 @media (max-width: 740px) {
   .masthead { inset: 17px 18px auto; }
@@ -217,16 +233,19 @@ dialog::backdrop { background: rgba(5, 9, 16, .59); backdrop-filter: blur(6px); 
   #screen-controls { columns: 1; }
   .welcome { padding-inline: 22px; }
   .compass { top: 58px; }
+  .callout { top: max(15%, 112px); }
   .target { top: 100px; right: 18px; }
-  .telemetry { left: 18px; bottom: 61px; min-width: min(270px, calc(100% - 36px)); }
+  .telemetry { left: 18px; bottom: 40px; min-width: min(270px, calc(100% - 36px)); }
   .instruments { font-size: 34px; }
-  .quick-controls { right: 18px; bottom: 61px; }
-  .capture { bottom: 130px; }
+  .quick-controls { right: 18px; bottom: 40px; }
+  body[data-scenery="google"] :is(.telemetry, .quick-controls) { bottom: 61px; }
+  .capture { right: 18px; bottom: 112px; left: auto; transform: none; }
   #input-hint { display: none; }
   .credits { justify-content: center; }
 }
 @media (max-width: 410px) {
   .quick-controls { bottom: 205px; }
+  .capture { bottom: 255px; }
   .menu-card { padding-inline: 15px; }
   .menu-header { margin-inline: -15px; padding-inline: 15px; }
   .search-form > div, .field-row { flex-wrap: wrap; }
