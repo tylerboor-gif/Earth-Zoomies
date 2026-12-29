@@ -81,8 +81,8 @@ const BUNDLED = [
 ]
 // Two pictures around the player. The wide one shows the neighbourhood, the close one shows each car.
 const LEVELS = {
-  mid: { half: 2300, refresh: 850, below: 7000, slower: 420, interval: 2500, width: { low: 1024, balanced: 2048, high: 2048 } },
-  fine: { half: 420, refresh: 170, below: 2600, slower: 60, interval: 4500, width: { low: 1024, balanced: 1792, high: 2560 } },
+  mid: { half: 2300, refresh: 850, below: 7000, slower: 420, interval: 2500, width: { low: 1024, balanced: 2048, high: 2048, phone: 1536 } },
+  fine: { half: 420, refresh: 170, below: 2600, slower: 60, interval: 4500, width: { low: 1024, balanced: 1792, high: 2560, phone: 1536 } },
 }
 
 // Where no free photograph exists the street map draws the ground around the player. It knows nothing finer than this.

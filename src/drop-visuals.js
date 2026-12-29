@@ -167,7 +167,7 @@ export class DropClouds {
     const { gl, locations, canvas } = this
     const { clientWidth, clientHeight } = canvas.parentElement
     if (!clientWidth || !clientHeight) return
-    const limit = { low: 345, balanced: 560, high: 760 }[quality] ?? 560
+    const limit = { low: 345, balanced: 560, high: 760, phone: 420 }[quality] ?? 560
     const width = Math.min(clientWidth, limit)
     const height = Math.max(1, Math.round(width * clientHeight / clientWidth))
     if (canvas.width !== width || canvas.height !== height) {

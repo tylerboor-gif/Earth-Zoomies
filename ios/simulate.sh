@@ -10,12 +10,17 @@ import json, sys
 phones = [d for runtime, devices in sorted(json.load(sys.stdin)["devices"].items()) if "iOS" in runtime for d in devices if d["name"].startswith("iPhone")]
 pick = [d for d in phones if d["name"].endswith("Pro")] or phones
 print(pick[-1]["udid"], file=sys.stdout); print(pick[-1]["name"], file=sys.stderr)')
+step() { echo "::notice::$(date +%T) $*"; }
+step booting
 xcrun simctl boot "$phone" || true
 xcrun simctl bootstatus "$phone" -b > /dev/null
+step installing
 xcrun simctl install "$phone" "$app"
+step opening
 xcrun simctl launch "$phone" "$bundle"
 for at in 15 45 90 150; do
   sleep $((at - ${last:-0})); last=$at
+  step "picture after $at seconds"
   xcrun simctl io "$phone" screenshot "$shots/after-$at-seconds.png" 2> /dev/null
 done
 xcrun simctl spawn "$phone" log show --last 4m --style compact --predicate 'process == "Earth Zoomies" OR process BEGINSWITH "com.apple.WebKit"' > "$shots/log.txt" 2>&1 || true

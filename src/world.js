@@ -46,7 +46,8 @@ import { Picture } from './picture.js'
 import { levelTile } from './level-ground.js'
 import { frontNear, frontIn, frontUrl, loadFront } from './riverfront/front.js'
 import { RiverfrontScene } from './riverfront/scene.js'
-import { FINEST, PLAINEST, PictureLadder } from './picture-ladder.js'
+import { FINEST, PHONE_STEPS, PLAINEST, PictureLadder } from './picture-ladder.js'
+import { byTouch } from './phone/device.js'
 import { BabylonRealm } from './wonders/babylon-realm.js'
 import { BABYLON, RETURN_GATE, babylonApproach, babylonLocal, babylonPosition, crossGate, gardenFloor, gardenWater, resolveGarden, traceGarden } from './wonders/babylon-layout.js'
 import { PharosRealm } from './wonders/pharos-realm.js'
@@ -100,6 +101,7 @@ const QUALITY = {
   low: { resolution: 0.78, error: 3.6, cache: 130 },
   balanced: { error: 1.9, cache: 200 },
   high: { error: 1.2, cache: 280 },
+  phone: { error: 2.2, cache: 90 },
 }
 
 function mercatorPixel(longitude, latitude, level) {
@@ -384,7 +386,6 @@ class TerrariumTiles {
 const REHEARSAL = [[1300, 4, -1.1], [1300, 3, -.12], [620, 3, -1.1], [260, 3, -.3], [40, 3, -.3], [2, 3, -.3], [3200, 2, -.5], [3200, 2, -.12], [9000, 2, -1.1], [9000, 2, -.4]]
 const REHEARSAL_STREET = 5
 const REHEARSAL_PAUSE = 140
-const RICHEST = 3
 const REHEARSAL_LIMIT = 45000
 // How long to wait for the first streets, and for the ground, once the player has pressed Play, in ms.
 const HURRY = [5000, 14000]
@@ -473,7 +474,7 @@ export class EarthWorld {
     this.framing = new FramingHandoff()
     this.cameraGrip = 13
     this.neutralFov = this.scene.camera.frustum.fov
-    this.setQuality('balanced')
+    this.setQuality(byTouch ? 'phone' : 'balanced')
     this.groundQuery = new Cartographic()
     this.cameraGroundQuery = new Cartographic()
     this.cameraEyeCarto = new Cartographic()
@@ -504,9 +505,9 @@ export class EarthWorld {
     RequestScheduler.requestsByServer['tiles.maps.eox.at:443'] = 6
     RequestScheduler.requestsByServer['basemap.nationalmap.gov:443'] = 4
     this.viewer.imageryLayers.addImageryProvider(new SingleTileImageryProvider({
-      url: `${import.meta.env.BASE_URL}world/blue-marble.jpg`,
-      tileWidth: 4096,
-      tileHeight: 2048,
+      url: `${import.meta.env.BASE_URL}world/blue-marble${byTouch ? '-small' : ''}.jpg`,
+      tileWidth: byTouch ? 2048 : 4096,
+      tileHeight: byTouch ? 1024 : 2048,
       credit: new Credit(NASA_CREDIT, true),
     }))
     const satellite = new UrlTemplateImageryProvider({
@@ -573,10 +574,11 @@ export class EarthWorld {
   setQuality(value) {
     if (this.quality === value) return
     this.quality = value
-    this.realm?.setQuality(value)
+    this.realm?.setQuality(this.realmQuality)
     const quality = QUALITY[value] ?? QUALITY.balanced
-    this.balanceResolution = value === 'balanced'
-    this.ladder ??= new PictureLadder(window.devicePixelRatio)
+    this.balanceResolution = value === 'balanced' || value === 'phone'
+    const steps = value === 'phone' ? PHONE_STEPS : undefined
+    if (!this.ladder || steps && this.ladder.steps !== steps) this.ladder = new PictureLadder(window.devicePixelRatio, steps)
     this.ladder.restart()
     this.applyPicture()
     this.scene.globe.maximumScreenSpaceError = quality.error
@@ -594,6 +596,11 @@ export class EarthWorld {
     this.google.setQuality(value)
     this.addressAerial?.setQuality(value)
     this.scene.requestRender()
+  }
+
+  /** The wonders have a plain version of everything, and that is the one for a phone. */
+  get realmQuality() {
+    return this.quality === 'phone' ? 'low' : this.quality
   }
 
   tuneResolution(dt, height) {
@@ -905,18 +912,18 @@ export class EarthWorld {
     if (this.realm) this.leaveWonder()
     try {
       this.realm = key === 'rhodes'
-        ? new RhodesRealm(this.container, this.quality)
+        ? new RhodesRealm(this.container, this.realmQuality)
         : key === 'giza'
-          ? new GizaRealm(this.container, this.quality)
+          ? new GizaRealm(this.container, this.realmQuality)
           : key === 'pharos'
-            ? new PharosRealm(this.container, this.quality)
+            ? new PharosRealm(this.container, this.realmQuality)
             : key === 'olympia'
-              ? new OlympiaRealm(this.container, this.quality)
+              ? new OlympiaRealm(this.container, this.realmQuality)
               : key === 'mausoleum'
-                ? new MausoleumRealm(this.container, this.quality)
+                ? new MausoleumRealm(this.container, this.realmQuality)
                 : key === 'artemis'
-                  ? new ArtemisRealm(this.container, this.quality)
-                  : new BabylonRealm(this.container, this.quality)
+                  ? new ArtemisRealm(this.container, this.realmQuality)
+                  : new BabylonRealm(this.container, this.realmQuality)
     } catch (error) {
       console.warn(`The ${key} wonder renderer could not start.`, error)
       return { action: 'unavailable', wonder: key }
@@ -1049,7 +1056,7 @@ export class EarthWorld {
       const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
       if (hit) {
         try {
-          this.realm = new BabylonRealm(this.container, this.quality)
+          this.realm = new BabylonRealm(this.container, this.realmQuality)
         } catch (error) {
           console.warn('The Hanging Gardens renderer could not start.', error)
           return { action: 'unavailable', wonder: 'babylon' }
@@ -1077,7 +1084,7 @@ export class EarthWorld {
       const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
       if (hit) {
         try {
-          this.realm = new RhodesRealm(this.container, this.quality)
+          this.realm = new RhodesRealm(this.container, this.realmQuality)
         } catch (error) {
           console.warn('The Colossus of Rhodes renderer could not start.', error)
           return { action: 'unavailable', wonder: 'rhodes' }
@@ -1101,7 +1108,7 @@ export class EarthWorld {
       const hit = crossGate(from, to, skyGate) ?? crossGizaLowGate(from, to, this.gizaGround + GIZA.lowGateHeight - GIZA.base)
       if (hit) {
         try {
-          this.realm = new GizaRealm(this.container, this.quality)
+          this.realm = new GizaRealm(this.container, this.realmQuality)
         } catch (error) {
           console.warn('The Great Pyramid of Giza renderer could not start.', error)
           return { action: 'unavailable', wonder: 'giza' }
@@ -1132,7 +1139,7 @@ export class EarthWorld {
       const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
       if (hit) {
         try {
-          this.realm = new PharosRealm(this.container, this.quality)
+          this.realm = new PharosRealm(this.container, this.realmQuality)
         } catch (error) {
           console.warn('The Lighthouse of Alexandria renderer could not start.', error)
           return { action: 'unavailable', wonder: 'pharos' }
@@ -1166,7 +1173,7 @@ export class EarthWorld {
       const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
       if (hit) {
         try {
-          this.realm = new OlympiaRealm(this.container, this.quality)
+          this.realm = new OlympiaRealm(this.container, this.realmQuality)
         } catch (error) {
           console.warn('The Statue of Zeus renderer could not start.', error)
           return { action: 'unavailable', wonder: 'olympia' }
@@ -1200,7 +1207,7 @@ export class EarthWorld {
       const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
       if (hit) {
         try {
-          this.realm = new MausoleumRealm(this.container, this.quality)
+          this.realm = new MausoleumRealm(this.container, this.realmQuality)
         } catch (error) {
           console.warn('The Mausoleum renderer could not start.', error)
           return { action: 'unavailable', wonder: 'mausoleum' }
@@ -1234,7 +1241,7 @@ export class EarthWorld {
       const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
       if (hit) {
         try {
-          this.realm = new ArtemisRealm(this.container, this.quality)
+          this.realm = new ArtemisRealm(this.container, this.realmQuality)
         } catch (error) {
           console.warn('The Artemis renderer could not start.', error)
           return { action: 'unavailable', wonder: 'artemis' }
@@ -1647,7 +1654,7 @@ export class EarthWorld {
     if (++run.frames < frames) return
     run.frames = 0
     // Down on the street, draw it once with every extra of the picture, or each would stop a later fall when it first comes on.
-    if (run.step === REHEARSAL_STREET && this.balanceResolution && (run.extras = (run.extras ?? 0) + 1) <= RICHEST) {
+    if (run.step === REHEARSAL_STREET && this.balanceResolution && (run.extras = (run.extras ?? 0) + 1) <= this.ladder.richest) {
       this.rich = run.extras
       return
     }
