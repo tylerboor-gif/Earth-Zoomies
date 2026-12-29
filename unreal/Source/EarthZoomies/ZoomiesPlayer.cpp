@@ -19,6 +19,7 @@
 #include "ZoomiesGlobe.h"
 #include "ZoomiesInput.h"
 #include "ZoomiesMenu.h"
+#include "ZoomiesPlaces.h"
 
 #define LOCTEXT_NAMESPACE "ZoomiesPlayer"
 
@@ -136,6 +137,7 @@ void AZoomiesPlayer::DropAt(const FPlace& Place)
 	if (!Hero || !Globe) return;
 
 	Globe->GoTo(Place.Lon, Place.Lat);
+	if (UZoomiesPlaces* Places = UZoomiesPlaces::Get(this)) Places->PrepareFor(Place.Lon, Place.Lat);
 	Hero->WatchFromSpace();
 	bFinding = true;
 

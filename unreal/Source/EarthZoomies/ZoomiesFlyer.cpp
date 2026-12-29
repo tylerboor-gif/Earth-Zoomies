@@ -12,6 +12,7 @@
 #include "ZoomiesEarth.h"
 #include "ZoomiesFlightComponent.h"
 #include "ZoomiesInput.h"
+#include "ZoomiesLaserComponent.h"
 
 namespace
 {
@@ -28,6 +29,8 @@ AZoomiesFlyer::AZoomiesFlyer()
 	SpaceCamera->SetUsingAbsoluteLocation(true);
 	SpaceCamera->SetUsingAbsoluteRotation(true);
 	SpaceCamera->SetFieldOfView(80.0f);
+
+	Laser = CreateDefaultSubobject<UZoomiesLaserComponent>(TEXT("Laser"));
 
 	// A stand-in out of Unreal's basic shapes, 1 m across each, until the character is here.
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Ball(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
@@ -103,6 +106,10 @@ void AZoomiesFlyer::SetupPlayerInputComponent(UInputComponent* Component)
 	{
 		if (!bInSpace && !bFrozen) Flight->PressParachute();
 	});
+	Input->BindActionValueLambda(Actions->Find(ZoomiesActions::Laser), ETriggerEvent::Started, [this](const FInputActionValue&)
+	{
+		if (!bInSpace && !bFrozen) Laser->Toggle();
+	});
 }
 
 void AZoomiesFlyer::ShowFlight(bool bShow)
@@ -126,6 +133,7 @@ void AZoomiesFlyer::WatchFromSpace()
 	if (!Earth) return;
 	bWaiting = false;
 	ShowFlight(false);
+	Laser->SetOn(false);
 	SpaceLon = Earth->GetOrigin().Lon;
 	TurnInSpace(0.0);
 }

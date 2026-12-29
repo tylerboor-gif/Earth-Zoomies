@@ -9,6 +9,7 @@
 class UCameraComponent;
 class UStaticMeshComponent;
 class UZoomiesEarth;
+class UZoomiesLaserComponent;
 
 /** The flyer of ZoomiesFlight on the real Earth, with the player's controls. */
 UCLASS()
@@ -42,6 +43,7 @@ private:
 	void ShowFlight(bool bShow);
 
 	UPROPERTY(VisibleAnywhere, Category = "Zoomies") TObjectPtr<UCameraComponent> SpaceCamera;
+	UPROPERTY(VisibleAnywhere, Category = "Zoomies") TObjectPtr<UZoomiesLaserComponent> Laser;
 	UPROPERTY() TObjectPtr<UZoomiesEarth> Earth;
 
 	bool bInSpace = true;

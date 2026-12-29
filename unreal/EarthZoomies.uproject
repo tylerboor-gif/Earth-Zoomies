@@ -10,8 +10,8 @@
 		{ "Name": "CesiumForUnreal", "Enabled": true, "MarketplaceURL": "https://cesium.com/platform/cesium-for-unreal/" },
 		{ "Name": "ZoomiesCore", "Enabled": true },
 		{ "Name": "ZoomiesFlight", "Enabled": true },
-		{ "Name": "ZoomiesLaser", "Enabled": false },
-		{ "Name": "ZoomiesWorld", "Enabled": false },
+		{ "Name": "ZoomiesLaser", "Enabled": true },
+		{ "Name": "ZoomiesWorld", "Enabled": true },
 		{ "Name": "EnhancedInput", "Enabled": true },
 		{ "Name": "PythonScriptPlugin", "Enabled": true, "TargetAllowList": [ "Editor" ] }
 	],

@@ -112,7 +112,7 @@ void SZoomiesMenu::Construct(const FArguments& Args)
 			]
 		]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 24, 0, 0)
-		[ Words(LOCTEXT("Keys", "Mouse to steer, W to fly, Shift to go faster, Space and C for up and down, X to stop, G for the parachute, P for this menu"), 11, 0.6f) ]
+		[ Words(LOCTEXT("Keys", "Mouse to steer, W to fly, Shift to go faster, Space and C for up and down, X to stop, G for the parachute, F for laser eyes, P for this menu"), 11, 0.6f) ]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 20, 0, 0)
 		[
 			SNew(SHorizontalBox)
