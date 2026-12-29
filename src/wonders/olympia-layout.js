@@ -1,5 +1,8 @@
 import { crossGate } from './babylon-layout.js'
 import { gizaNoise as noise } from './giza-layout.js'
+import LAND from './land/olympia.js'
+import { landHeight } from './land.js'
+import { wildPlants } from './wild-plants.js'
 import { randomFrom } from './masonry.js'
 import { Solids } from './solids.js'
 
@@ -105,6 +108,10 @@ const alpheios = (x, z) => Math.abs(z - 420 - 34 * Math.sin(x / 190) - 16 * Math
 const kladeos = (x, z) => Math.max(Math.abs(x + 338 - 18 * Math.sin(z / 85) - z * .06) - 11 - 3 * Math.sin(z / 47), z - 430, -900 - z)
 export const riverGap = (x, z) => Math.min(alpheios(x, z), kladeos(x, z))
 
+const hills = landHeight(LAND)
+/** How much of the ground is the real hills beyond the valley. */
+export const wildShare = (x, z) => smooth(Math.hypot(x, z * 1.1), 560, 1000) * smooth(riverGap(x, z), 12, 280)
+
 /** Height of the open ground. */
 export function olympiaTerrain(x, z) {
   const inside = Math.max(Math.abs(x + 40) - 235, Math.abs(z + 20) - 190)
@@ -112,9 +119,8 @@ export function olympiaTerrain(x, z) {
   let y = (noise(x / 31, z / 31) - .5) * .5 * (1 - smooth(-inside, 60, 150)) + wild * rolls
   const hill = Math.hypot((x - KRONION.x) * .86, z - KRONION.z), slope = smooth(KRONION.radius - hill, 0, KRONION.radius * .95)
   y += slope * KRONION.height * (.88 + .24 * noise(x / 60, z / 60)) + slope * (1 - slope) * 14 * (noise(x / 21, z / 21) - .3)
-  // the valley's own hills, open to the west where the river runs to the sea
-  const far = Math.hypot(x, z * 1.1), open = 1 - .62 * smooth(-x, 300, 1300) * smooth(700 - Math.abs(z - 300), 0, 500)
-  y += smooth(far, 620, 1700) * 150 * open * (.32 + .95 * noise(x / 330 + 7, z / 330)) + smooth(far, 520, 900) * 16 * noise(x / 90, z / 90)
+  // the valley's own hills
+  const share = wildShare(x, z); if (share) y = y * (1 - .8 * share) + Math.max(1, hills(x, z)) * share
   // the race track and its grass banks
   const track = Math.max(STADIUM.x0 - x, x - STADIUM.x1, STADIUM.z0 - z, z - STADIUM.z1)
   if (track < 46) { const bank = 7.5 * smooth(track, 0, 24) * (1 - smooth(track, 27, 46)) * smooth(Math.hypot((x - STADIUM.x0) / 1, z - STADIUM.z1 + 14), 7, 13); const k = 1 - smooth(track, 24, 46); y = y * (1 - k) + (-.4 + bank) * k + bank * (1 - k) }
@@ -191,12 +197,13 @@ export function grovePlan() {
     if (z < -232 && noise(x / 40, z / 40 + 3) > .3) put(r() < .86 ? pines : cypresses, x, z, .9 + r() * .7)
   }
   // orchards and woods out in the valley
-  for (let i = 0; i < 2600; i++) {
-    const a = r() * 6.283, d = 240 + r() ** 1.5 * 900, x = Math.cos(a) * d, z = Math.sin(a) * d
+  for (let i = 0; i < 5200; i++) {
+    const a = r() * 6.283, d = 240 + r() ** 1.3 * 760, x = Math.cos(a) * d, z = Math.sin(a) * d
     if (noise(x / 85 + 5, z / 85) < .5 || (Math.abs(x + 20) < 235 && Math.abs(z) < 190)) continue
     const k = noise(x / 160, z / 160 + 4); put(k > .55 ? olives : k > .4 ? pines : r() < .3 ? cypresses : planes, x, z, 1 + r() * .6)
   }
-  return plan = { olives, planes, pines, cypresses }
+  const wild = wildPlants({ seed: 777, tries: 46000, from: 500, reach: 1500, height: olympiaTerrain, share: wildShare, clear: (x, z) => riverGap(x, z) > 8, woods: ['oak', 'pine'] })
+  return plan = { olives, planes, pines, cypresses, wild }
 }
 
 function addSanctuary() {

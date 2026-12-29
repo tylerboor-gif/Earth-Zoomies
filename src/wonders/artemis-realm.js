@@ -69,7 +69,7 @@ export class ArtemisRealm {
     const mats = this.mats = createArtemisMaterials({ quality, maxAnisotropy: Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 4) })
     this.group = new THREE.Group(); this.group.name = 'Ephesus'; this.scene.add(this.group)
     this.temple = createArtemision(this.group, mats, { low })
-    this.marsh = createMarsh(this.group, mats, { low, high: quality === 'high', horizon: HAZE })
+    this.marsh = createMarsh(this.group, mats, { low, high: quality === 'high', quality, horizon: HAZE })
     // from the water nobody sees into the garden
     this.marsh.hidden.push(this.temple.court, ...this.temple.notMirrored); this.marsh.mirrorOnly.push(...this.temple.mirrorOnly)
     this.spray = createPilotWaterSpray(low, artemisTerrain, [.86, .88, .90])
@@ -87,7 +87,7 @@ export class ArtemisRealm {
     light()
     const figures = this.temple.ready.then(found => { if (!this.disposed) this.marsh.settle(found) })
       .catch(error => console.warn('The figures of Ephesus could not load.', error))
-    this.ready = Promise.all([figures, this.sky.ready.then(() => { if (!this.disposed && !this.contextLost) light() })])
+    this.ready = Promise.all([figures, this.marsh.trees.ready.catch(error => console.warn('The trees could not load.', error)), this.sky.ready.then(() => { if (!this.disposed && !this.contextLost) light() })])
     this.scene.fog = new THREE.FogExp2(new THREE.Color().setRGB(...HAZE), .0007)
 
     this.inverse = Matrix4.inverseTransformation(Transforms.eastNorthUpToFixedFrame(Cartesian3.fromDegrees(ARTEMIS.lon, ARTEMIS.lat, ARTEMIS.base)), new Matrix4())

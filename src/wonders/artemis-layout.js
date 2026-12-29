@@ -1,5 +1,8 @@
 import { crossGate } from './babylon-layout.js'
 import { gizaNoise as noise } from './giza-layout.js'
+import LAND from './land/ephesus.js'
+import { landHeight } from './land.js'
+import { wildPlants } from './wild-plants.js'
 import { randomFrom } from './masonry.js'
 import { Solids } from './solids.js'
 
@@ -90,6 +93,10 @@ export const ALTAR = Object.freeze({ x: -196, z: 0, halfX: 17, halfZ: 27, y: 2.4
 export const CAUSEWAY = Object.freeze({ half: 7.5, x0: -330, x1: -114, y: 1.4 })
 
 const smooth = (v, a, b) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t) }
+const hills = landHeight(LAND), openness = (x, z) => .04 + .96 * smooth(Math.cos(Math.atan2(-z, x) - .75), -.62, .3)
+/** How much of the ground is the real hills around the marsh; none in the west, where the river finds the sea. */
+export const wildShare = (x, z) => smooth(Math.hypot(x, z), 480, 860) * openness(x, z)
+
 /** Height of the ground: shallow water full of low islands, rising to wooded hills in the north and east. */
 export function artemisTerrain(x, z) {
   const near = Math.max(Math.abs(x) - 114, Math.abs(z) - 62)
@@ -100,8 +107,7 @@ export function artemisTerrain(x, z) {
   y += (-.9 - y) * (1 - smooth(near, 2, 16)) * .9
   // dry meadow in the north, then hills all round but to the west, where the river finds the sea
   const back = smooth(-z, 84, 240); y += back * (3.4 + 2 * noise(x / 80, z / 80))
-  const angle = Math.atan2(-z, x), open = .10 + .90 * smooth(Math.cos(angle - .75), -.62, .42), far = Math.hypot(x, z)
-  y += smooth(far, 420, 1500) * 170 * open * (.30 + noise(x / 340 + 7, z / 340)) + smooth(far, 330, 700) * 18 * open * noise(x / 95, z / 95 + 4)
+  const share = wildShare(x, z); if (share) y = y * (1 - .7 * share) + Math.max(3, hills(x, z)) * share
   // the hill of Ayasoluk
   const hill = smooth(200 - Math.hypot((x - 250) * .9, z + 330), 0, 190); y += hill * 58 * (.8 + .3 * noise(x / 40, z / 40)) + hill * (1 - hill) * 12 * noise(x / 17, z / 17)
   // far to the west the marsh turns into the open bay
@@ -179,7 +185,8 @@ export function woodsPlan() {
     put(y > 24 ? (r() < .82 ? pines : cypresses) : r() < .4 ? almonds : r() < .5 ? cypresses : pines, x, z, 1 + r() * .7)
   }
   for (const [x, s] of [[-40, 1], [-30, -1], [-15, 1], [-2, -1], [12, 1], [25, -1]]) { const z = s * (9.6 + r() * 1.6); court.push([x, gardenHeight(x, z) - .1, z, .8 + r() * .22, r() * 6.283]) }
-  return plan = { almonds, willows, pines, cypresses, court }
+  const wild = wildPlants({ seed: 3561, tries: 46000, from: 430, reach: 1500, height: T, share: wildShare, clear: (x, z) => T(x, z) > 2.5, woods: ['oak', 'pine'] })
+  return plan = { almonds, willows, pines, cypresses, court, wild }
 }
 
 function addWoods() {

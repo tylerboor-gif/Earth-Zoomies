@@ -1,3 +1,5 @@
+import LAND from './land/ephesus.js'
+import { landMaterial, landPictures } from './land-material.js'
 import * as THREE from 'three'
 import { stoneMaterial, stoneSet } from './stone.js'
 import { TEMPLE } from './artemis-layout.js'
@@ -62,6 +64,7 @@ export function createArtemisMaterials({ quality = 'balanced', maxAnisotropy = 8
     hide: new THREE.MeshStandardMaterial({ color: '#a9713f', roughness: .85, vertexColors: true }), feathers: new THREE.MeshStandardMaterial({ color: '#dfe2e2', roughness: .8, vertexColors: true }),
     twigs: new THREE.MeshStandardMaterial({ color: '#7b6448', roughness: 1 }),
   }
+  const pictures = landPictures('ephesus', maxAnisotropy); landMaterial(mats.ground, { land: LAND, ...pictures, rock: crag, share: true, tint: [.34, .37, .19], leaf: [[.030, .046, .014], [.080, .105, .034]] })
   // a fallow deer: pale spots on the back, white belly and rump; dark horn. A crane: grey, with black flight feathers and neck, red crown
   const coat = (m, key, code) => chain(m, key, shader => {
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 cAt;').replace('#include <begin_vertex>', '#include <begin_vertex>\ncAt = position;')
@@ -79,5 +82,5 @@ export function createArtemisMaterials({ quality = 'balanced', maxAnisotropy = 8
     if (cAt.z < -.24 && cAt.y < .74) diffuseColor.rgb *= .12; if (cAt.y < .56 && cAt.z < .2) diffuseColor.rgb = vec3(.05); 
     if (cAt.y > .88 && cAt.z < .345) diffuseColor.rgb *= mix(.14, 1., smoothstep(1.16, 1.22, cAt.y)); if (cAt.y > 1.318) diffuseColor.rgb = vec3(.55, .04, .03);`)
   for (const m of [mats.temple, mats.column, mats.figures, mats.floor, mats.core, mats.blue, mats.red, mats.gilt, mats.giltCarved, mats.ivory, mats.cedar, mats.leaves, mats.timber, mats.bronze]) sheltered(m)
-  return { ...mats, dispose() { for (const s of [lime, stucco, earth, crag, ...Object.values(mats)]) s.dispose() } }
+  return { ...mats, dispose() { for (const s of [pictures, lime, stucco, earth, crag, ...Object.values(mats)]) s.dispose() } }
 }

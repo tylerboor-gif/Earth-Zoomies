@@ -1,3 +1,5 @@
+import LAND from './land/olympia.js'
+import { landMaterial, landPictures } from './land-material.js'
 import * as THREE from 'three'
 import { createRhodesMaterials } from './rhodes-materials.js'
 import { STONE_NOISE, stoneMaterial, stoneSet } from './stone.js'
@@ -169,6 +171,7 @@ export function createOlympiaMaterials({ quality = 'balanced', maxAnisotropy = 8
     oil: wrought(new THREE.MeshStandardMaterial({ color: '#0d0905', roughness: .10, metalness: .2 }), { hammer: .03, key: 'oil' }),
     bowl: wrought(metal('#7a4d26', .38), { key: 'bowl' }),
   }
+  const pictures = landPictures('olympia', maxAnisotropy); landMaterial(mats.ground, { land: LAND, ...pictures, rock: crag, share: true, tint: [.24, .25, .125], leaf: [[.020, .030, .010], [.055, .072, .024]] })
   // the ivory reads the baked shade itself, tinted warm like skin
   mats.ivory.vertexColors = true
   chain(mats.ivory, 'shade', shader => { shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', 'diffuseColor.rgb *= mix(.45, 1., smoothstep(0., .8, vColor.r));') })
@@ -183,7 +186,7 @@ export function createOlympiaMaterials({ quality = 'balanced', maxAnisotropy = 8
       clock.value = time
       flicker.value.set(...[0, 1.7, 3.1, 4.6].map(p => 1 + .10 * Math.sin(time * 8.3 + p * 3) + .08 * Math.sin(time * 14.9 + p * 7) + .05 * Math.sin(time * 23.7 + p)))
     },
-    dispose() { base.dispose(); for (const s of [lime, crag, earth, stucco, enamel.colour, enamel.rough, ...Object.values(mats)]) s.dispose() },
+    dispose() { base.dispose(); for (const s of [pictures, lime, crag, earth, stucco, enamel.colour, enamel.rough, ...Object.values(mats)]) s.dispose() },
   }
 }
 

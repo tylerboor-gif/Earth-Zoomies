@@ -116,7 +116,7 @@ export class MausoleumRealm {
     const mats = this.mats = createMausoleumMaterials({ quality, maxAnisotropy: Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 4) })
     this.group = new THREE.Group(); this.group.name = 'Halicarnassus'; this.scene.add(this.group)
     this.tomb = createTomb(this.group, mats, { quality })
-    this.city = createHalicarnassus(this.group, mats, { low })
+    this.city = createHalicarnassus(this.group, mats, { quality, low, moon: MOON })
     this.lamps = createLamps(this.city.lamps.concat(this.tomb.glow)); this.group.add(this.lamps.mesh)
     this.sea = createPharosSea({ low, sky: this.sky, sun: MOON, site: HARBOR, depth: .30, glint: 2.2 })
     this.spray = createPilotWaterSpray(low, mausoleumTerrain, [.34, .40, .52])
@@ -142,7 +142,7 @@ export class MausoleumRealm {
 
     this.inverse = Matrix4.inverseTransformation(Transforms.eastNorthUpToFixedFrame(Cartesian3.fromDegrees(MAUSOLEUM.lon, MAUSOLEUM.lat, MAUSOLEUM.base)), new Matrix4())
     this.vector = new Cartesian3()
-    this.ready = this.tomb.ready.catch(error => console.warn('The statues of Halicarnassus could not load.', error))
+    this.ready = Promise.all([this.tomb.ready.catch(error => console.warn('The statues of Halicarnassus could not load.', error)), this.city.trees.ready.catch(error => console.warn('The trees of Halicarnassus could not load.', error))])
     this.pipeline = this.isSoftwareGl ? null : new WonderPipeline(this.renderer, this.scene, this.camera, {
       sun: MOON, air: HAZE, sunAir: [.13, .165, .24], density: .00042, falloff: .009,
       mist: .0022, mistTop: 16, shafts: .06, ao: 3.6, bloom: .30, grade: { uContrast: .42, uSaturation: 1.12 }, room: TOMB_AIR,
@@ -189,7 +189,7 @@ export class MausoleumRealm {
     const { camera } = this, pixels = (this.height ?? 900) * (this.ratio ?? 1) / (2 * Math.tan(camera.fov * Math.PI / 360))
     setWind(time)
     this.exit.update(time); this.sky.update(time, camera); this.mats.update(time)
-    this.tomb.update(time, camera); this.lamps.update(time); this.lanterns.update(time)
+    this.tomb.update(time, camera); this.city.update(time, camera); this.lamps.update(time); this.lanterns.update(time)
     for (const u of [this.lamps.uniforms, this.lanterns.uniforms]) u.uScale.value = pixels
     this.sea.update(time, camera, pilot, dt); this.fleet.update(time); this.spray.update(Math.min(.1, dt), pilot)
     this.moon.update(camera, dt)

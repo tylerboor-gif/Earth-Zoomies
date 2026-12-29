@@ -47,6 +47,7 @@ https://www.openstreetmap.org/copyright
 https://overturemaps.org
 
 Wonders
+The hills around the Mausoleum, Olympia and the Temple of Artemis (public/world/wonders/land, src/wonders/land) are shaped from USGS 3DEP elevation and colored from USDA / USGS National Agriculture Imagery Program aerial photographs of California, both public domain, by tools/wonders/bake_land.py.
 The Sphinx, the Colossus and the statues of the Lighthouse of Alexandria, of Olympia, of the Mausoleum, of the Temple of Artemis and of Giza were sculpted for this game with the scripts in tools/wonders. The Colossus, the lighthouse, Olympia, Mausoleum, Artemis and Giza people and the Sphinx's face start from the MakeHuman base mesh and targets, which are CC0.
 http://www.makehumancommunity.org/
 https://github.com/makehumancommunity/makehuman/blob/master/LICENSE.md
