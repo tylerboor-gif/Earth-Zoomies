@@ -676,10 +676,29 @@ std::vector<Chunk> Building::finish(std::vector<Raw>& raws, bool fell) const
 	return made;
 }
 
+// Panes near the blast go whole.
+void Building::shatter(V3 at, float reach, Result& out)
+{
+	for (Block& b : pieces)
+	{
+		if (length(V3{std::clamp(at.x, b.lo.x, b.hi.x), std::clamp(at.y, b.lo.y, b.hi.y), std::clamp(at.z, b.lo.z, b.hi.z)} - at) > reach) continue;
+		const size_t was = b.soup.size();
+		b.soup.erase(std::remove_if(b.soup.begin(), b.soup.end(), [&](const Tri& t) {
+			if (parts[t.section].role != Role::Glass) return false;
+			const V3 m = (t.a.p + t.b.p + t.c.p) * (1 / 3.0f);
+			if (length(m - at) > reach) return false;
+			out.shards.push_back({m, faceNormal(t), areaOf(t)});
+			return true;
+		}), b.soup.end());
+		b.dirty |= b.soup.size() != was;
+	}
+}
+
 Result Building::strike(const Hit& hit)
 {
 	Result out;
 	if (pieces.empty()) return out;
+	if (hit.glassOnly) { shatter(hit.at, hit.radius, out); return out; }
 	struck++;
 	const float r = std::clamp(hit.radius, 0.3f, 8.0f);
 	const V3 n = unit(hit.normal);
@@ -705,20 +724,7 @@ Result Building::strike(const Hit& hit)
 	put(0, 0, r * -2.4f);
 	fracture(s, hit.at, r * 2.6f, out, false);
 
-	// Panes near the blast go whole.
-	for (Block& b : pieces)
-	{
-		if (length(V3{std::clamp(hit.at.x, b.lo.x, b.hi.x), std::clamp(hit.at.y, b.lo.y, b.hi.y), std::clamp(hit.at.z, b.lo.z, b.hi.z)} - hit.at) > r * 2.5f) continue;
-		const size_t was = b.soup.size();
-		b.soup.erase(std::remove_if(b.soup.begin(), b.soup.end(), [&](const Tri& t) {
-			if (parts[t.section].role != Role::Glass) return false;
-			const V3 m = (t.a.p + t.b.p + t.c.p) * (1 / 3.0f);
-			if (length(m - hit.at) > r * 2.5f) return false;
-			out.shards.push_back({m, faceNormal(t), areaOf(t)});
-			return true;
-		}), b.soup.end());
-		b.dirty |= b.soup.size() != was;
-	}
+	shatter(hit.at, r * 2.5f, out);
 	refresh();
 	if (!giveWay(out, hit.seed)) dropLoose(out, hit.seed);
 	return out;

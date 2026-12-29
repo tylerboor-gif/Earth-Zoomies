@@ -1,0 +1,900 @@
+#include "ZoomiesDamage.h"
+
+#include "Async/Async.h"
+#include "Components/BoxComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "Engine/OverlapResult.h"
+#include "HAL/PlatformTime.h"
+#include "Materials/MaterialInterface.h"
+#include "Modules/ModuleManager.h"
+#include "ZoomiesActors.h"
+#include "ZoomiesEarth.h"
+#include "ZoomiesMesh.h"
+
+IMPLEMENT_MODULE(FDefaultModuleImpl, ZoomiesLaser);
+
+namespace ZoomiesDamageLimits
+{
+	constexpr int32 MostRubble = 160;     // pieces that exist at once
+	constexpr int32 MostWhenSlow = 70;    // the same when the frame rate suffers
+	constexpr int32 MostWorkers = 2;      // buildings being cut at once
+	constexpr double UploadSeconds = 0.002; // of each frame, for new meshes
+	constexpr float FetchSeconds = 5.f;   // then a building that never comes is let go
+}
+
+/** What a worker hands back. */
+struct FZoomiesCut
+{
+	struct FBlock
+	{
+		int32 Index = 0;
+		TArray<ZoomiesMesh::FPart> Parts;
+	};
+	struct FPiece
+	{
+		TArray<ZoomiesMesh::FPart> Parts;
+		FTransform Place; // in the building
+		FVector Half = FVector::ZeroVector;
+		float Mass = 1.f;
+		bool bFell = false;
+	};
+	struct FGlass
+	{
+		FVector At = FVector::ZeroVector, Normal = FVector::UpVector;
+		float Area = 0.f;
+	};
+	TArray<FBlock> Blocks;
+	TArray<FPiece> Pieces;
+	TArray<FGlass> Glass;
+	bool bCollapsed = false;
+};
+
+/** A building that has been hit. */
+struct FZoomiesRuinState
+{
+	uint64 Key = 0;
+	TWeakObjectPtr<UObject> Breakable;
+	FTransform Transform;
+	TWeakObjectPtr<AZoomiesRuin> Actor;
+	TSharedPtr<zbreak::Building, ESPMode::ThreadSafe> Building; // only touched by the one job at work
+	TArray<zbreak::Hit> Waiting;
+	TFuture<TSharedPtr<FZoomiesCut, ESPMode::ThreadSafe>> Job;
+	TSharedPtr<FZoomiesCut, ESPMode::ThreadSafe> Cut;
+	int32 NextBlock = 0, NextPiece = 0;
+	TArray<AZoomiesRubble*> Pieces; // made, waiting for the hole; the subsystem keeps them alive
+	FVector LastNormal = FVector::UpVector;
+	float Waited = 0.f;
+	bool bReplay = false, bShown = false;
+};
+
+struct FZoomiesFallen
+{
+	TWeakObjectPtr<AZoomiesRubble> Tree;
+	FTransform Upright;
+	FVector Axis = FVector::RightVector;
+	zbeam::Topple Topple;
+};
+
+struct FZoomiesDamageState
+{
+	zbeam::Book Book;
+	TMap<uint64, TSharedPtr<FZoomiesRuinState>> Ruins;
+	TMap<uint64, TWeakObjectPtr<UObject>> Hidden; // cars and trees that are gone
+	TArray<FZoomiesFallen> Fallen;
+	zbreak::Dice Dice{97};
+	uint32 Seed = 1;
+	float Frame = 1.f / 60.f;
+	float SparksDue = 0.f;
+};
+
+namespace
+{
+	IZoomiesBreakable* AsBreakable(const TWeakObjectPtr<UObject>& Object)
+	{
+		return Cast<IZoomiesBreakable>(Object.Get());
+	}
+
+	TSharedPtr<FZoomiesCut, ESPMode::ThreadSafe> CutOnWorker(FZoomiesBuildingPtr Source, TSharedPtr<zbreak::Building, ESPMode::ThreadSafe> Building, const TArray<zbreak::Hit>& Hits, bool bReplay)
+	{
+		TSharedPtr<FZoomiesCut, ESPMode::ThreadSafe> Out = MakeShared<FZoomiesCut, ESPMode::ThreadSafe>();
+		if (Source)
+		{
+			*Building = zbreak::Building(ZoomiesMesh::ToShape(*Source));
+		}
+		for (const zbreak::Hit& Hit : Hits)
+		{
+			const zbreak::Result Result = Building->strike(Hit);
+			Out->bCollapsed |= Result.collapsed;
+			if (bReplay)
+			{
+				continue;
+			}
+			for (const zbreak::Chunk& Chunk : Result.chunks)
+			{
+				FZoomiesCut::FPiece& Piece = Out->Pieces.AddDefaulted_GetRef();
+				Piece.Parts = ZoomiesMesh::ToParts(Chunk.mesh);
+				// Mirroring north to south also mirrors the piece's own second axis.
+				Piece.Place = FTransform(FMatrix(ZoomiesMesh::FromCoreDirection(Chunk.axis[0]), -ZoomiesMesh::FromCoreDirection(Chunk.axis[1]),
+					ZoomiesMesh::FromCoreDirection(Chunk.axis[2]), ZoomiesMesh::FromCore(Chunk.centre)));
+				Piece.Half = FVector(Chunk.half.x, Chunk.half.y, Chunk.half.z) * 100.0;
+				Piece.Mass = Chunk.mass;
+				Piece.bFell = Chunk.fell;
+			}
+			for (const zbreak::Shard& Shard : Result.shards)
+			{
+				Out->Glass.Add({ZoomiesMesh::FromCore(Shard.at), ZoomiesMesh::FromCoreDirection(Shard.normal), Shard.area});
+			}
+		}
+		for (size_t I = 0; I < Building->blocks().size(); I++)
+		{
+			zbreak::Block& Block = Building->blocks()[I];
+			if (Block.dirty)
+			{
+				Block.dirty = false;
+				Out->Blocks.Add({int32(I), ZoomiesMesh::ToParts(Block.soup)});
+			}
+		}
+		return Out;
+	}
+}
+
+// ---------------------------------------------------------------- life
+
+UZoomiesDamage* UZoomiesDamage::Get(const UObject* WorldContext)
+{
+	const UWorld* World = WorldContext ? WorldContext->GetWorld() : nullptr;
+	return World ? World->GetSubsystem<UZoomiesDamage>() : nullptr;
+}
+
+bool UZoomiesDamage::DoesSupportWorldType(const EWorldType::Type WorldType) const
+{
+	return WorldType == EWorldType::Game || WorldType == EWorldType::PIE;
+}
+
+TStatId UZoomiesDamage::GetStatId() const
+{
+	RETURN_QUICK_DECLARE_CYCLE_STAT(UZoomiesDamage, STATGROUP_Tickables);
+}
+
+void UZoomiesDamage::OnWorldBeginPlay(UWorld& InWorld)
+{
+	Super::OnWorldBeginPlay(InWorld);
+	State = MakePimpl<FZoomiesDamageState>();
+	Effects(); // now, not at the first hit
+	if (UZoomiesBreakEvents* Events = UZoomiesBreakEvents::Get(this))
+	{
+		LoadedHandle = Events->OnLoaded.AddUObject(this, &UZoomiesDamage::HandleLoaded);
+		UnloadedHandle = Events->OnUnloaded.AddUObject(this, &UZoomiesDamage::HandleUnloaded);
+		StruckHandle = Events->OnStruck.AddUObject(this, &UZoomiesDamage::HandleStruck);
+		Events->DamagedQuery.BindUObject(this, &UZoomiesDamage::IsDamaged);
+	}
+	if (UZoomiesEarth* Earth = UZoomiesEarth::Get(this))
+	{
+		OriginHandle = Earth->OnOriginMoved.AddUObject(this, &UZoomiesDamage::HandleOrigin);
+	}
+}
+
+void UZoomiesDamage::Deinitialize()
+{
+	if (State)
+	{
+		// A worker may still be reading; it holds its own references, so letting go is safe.
+		State->Ruins.Empty();
+	}
+	if (UZoomiesBreakEvents* Events = UZoomiesBreakEvents::Get(this))
+	{
+		Events->OnLoaded.Remove(LoadedHandle);
+		Events->OnUnloaded.Remove(UnloadedHandle);
+		Events->OnStruck.Remove(StruckHandle);
+		Events->DamagedQuery.Unbind();
+	}
+	if (UZoomiesEarth* Earth = UZoomiesEarth::Get(this))
+	{
+		Earth->OnOriginMoved.Remove(OriginHandle);
+	}
+	Super::Deinitialize();
+}
+
+AZoomiesEffects* UZoomiesDamage::Effects()
+{
+	if (!EffectsActor)
+	{
+		EffectsActor = GetWorld()->SpawnActor<AZoomiesEffects>();
+	}
+	return EffectsActor;
+}
+
+bool UZoomiesDamage::IsDamaged(uint64 Key) const
+{
+	return State && State->Book.find(Key) != nullptr;
+}
+
+AZoomiesRubble* UZoomiesDamage::TakeRubble()
+{
+	using EPhase = AZoomiesRubble::EPhase;
+	const int32 Most = State->Frame > 1.f / 40.f ? ZoomiesDamageLimits::MostWhenSlow : ZoomiesDamageLimits::MostRubble;
+	AZoomiesRubble* Oldest = nullptr;
+	int32 Used = 0;
+	AZoomiesRubble* Spare = nullptr;
+	for (AZoomiesRubble* Piece : Rubble)
+	{
+		if (Piece->Phase == EPhase::Free)
+		{
+			Spare = Piece;
+			continue;
+		}
+		Used++;
+		// What lies still goes first, then what has been loose the longest. Never one that waits for its hole.
+		const auto Rank = [](const AZoomiesRubble* P) { return P->Age + (P->Phase == EPhase::Loose ? 0.f : 1000.f); };
+		if (Piece->Phase != EPhase::Ready && (!Oldest || Rank(Piece) > Rank(Oldest)))
+		{
+			Oldest = Piece;
+		}
+	}
+	if (Used >= Most)
+	{
+		if (!Oldest)
+		{
+			return nullptr;
+		}
+		Oldest->Free();
+		return Oldest;
+	}
+	if (!Spare)
+	{
+		Spare = GetWorld()->SpawnActor<AZoomiesRubble>();
+		if (Spare)
+		{
+			Spare->SetActorHiddenInGame(true);
+			Rubble.Add(Spare);
+		}
+	}
+	return Spare;
+}
+
+// ---------------------------------------------------------------- what was hit
+
+FZoomiesFound UZoomiesDamage::Identify(const FHitResult& Hit, const FVector& Direction) const
+{
+	static const FName WaterTag(TEXT("ZoomiesWater"));
+	FZoomiesFound Found;
+	Found.Hit = Hit;
+	Found.Direction = Direction;
+	AActor* Actor = Hit.GetActor();
+	UPrimitiveComponent* Component = Hit.GetComponent();
+	if (const AZoomiesRuin* Ruin = Cast<AZoomiesRuin>(Actor))
+	{
+		const TSharedPtr<FZoomiesRuinState>* Known = State ? State->Ruins.Find(Ruin->Key) : nullptr;
+		Found.Target.Key = Ruin->Key;
+		Found.Target.Kind = EZoomiesKind::Building;
+		Found.Target.Transform = Ruin->GetActorTransform();
+		Found.Breakable = Known ? (*Known)->Breakable : nullptr;
+		return Found;
+	}
+	for (UObject* Candidate : {static_cast<UObject*>(Component), static_cast<UObject*>(Actor)})
+	{
+		if (IZoomiesBreakable* Breakable = Cast<IZoomiesBreakable>(Candidate))
+		{
+			if (Breakable->FindTarget(Hit, Found.Target))
+			{
+				Found.Breakable = Candidate;
+				return Found;
+			}
+		}
+	}
+	// Ground gets one name, loose things their own.
+	Found.Target.Key = 1;
+	Found.Target.Kind = EZoomiesKind::Ground;
+	if ((Component && Component->ComponentHasTag(WaterTag)) || (Actor && Actor->ActorHasTag(WaterTag)))
+	{
+		Found.Target.Kind = EZoomiesKind::Water;
+	}
+	else if (Component && Component->IsSimulatingPhysics())
+	{
+		Found.Target.Kind = EZoomiesKind::Prop;
+		Found.Target.Key = uint64(Component->GetUniqueID()) + 2;
+	}
+	return Found;
+}
+
+void UZoomiesDamage::Break(const FZoomiesFound& Found, float Radius)
+{
+	if (!State || Found.Target.Kind != EZoomiesKind::Building || Found.Target.Key == 0)
+	{
+		return;
+	}
+	const FTransform& Place = Found.Target.Transform;
+	zbreak::Hit Hit;
+	Hit.at = ZoomiesMesh::ToCore(Place.InverseTransformPosition(Found.Hit.ImpactPoint));
+	Hit.normal = ZoomiesMesh::ToCoreDirection(Place.InverseTransformVectorNoScale(Found.Hit.ImpactNormal));
+	Hit.radius = Radius * 0.01f;
+	Hit.seed = State->Seed++;
+
+	TSharedPtr<FZoomiesRuinState>& Ruin = State->Ruins.FindOrAdd(Found.Target.Key);
+	if (!Ruin)
+	{
+		if (!Found.Breakable.IsValid())
+		{
+			State->Ruins.Remove(Found.Target.Key);
+			return;
+		}
+		Ruin = MakeShared<FZoomiesRuinState>();
+		Ruin->Key = Found.Target.Key;
+		Ruin->Breakable = Found.Breakable;
+		Ruin->Transform = Place;
+		// Damage from before it unloaded, if it is hit again before that is back.
+		if (const zbeam::Book::Entry* Old = State->Book.find(Ruin->Key))
+		{
+			for (const zbreak::Hit& Before : Old->hits)
+			{
+				Ruin->Waiting.Add(Before);
+			}
+		}
+	}
+	Ruin->Waiting.Add(Hit);
+	Ruin->LastNormal = Found.Hit.ImpactNormal;
+	std::vector<zbreak::Hit>& Hits = State->Book.open(Ruin->Key, zbeam::Kind::Building).hits;
+	// A building gives way long before this; a limit all the same.
+	if (Hits.size() < 256)
+	{
+		Hits.push_back(Hit);
+	}
+}
+
+void UZoomiesDamage::TickRuins()
+{
+	const double Until = FPlatformTime::Seconds() + ZoomiesDamageLimits::UploadSeconds;
+	int32 Working = 0;
+	for (const auto& Pair : State->Ruins)
+	{
+		Working += Pair.Value->Job.IsValid() ? 1 : 0;
+	}
+	for (auto It = State->Ruins.CreateIterator(); It; ++It)
+	{
+		FZoomiesRuinState& Ruin = *It->Value;
+		IZoomiesBreakable* Breakable = AsBreakable(Ruin.Breakable);
+
+		if (Ruin.Job.IsValid() && Ruin.Job.IsReady())
+		{
+			Ruin.Cut = Ruin.Job.Get();
+			Ruin.Job.Reset();
+			Ruin.NextBlock = Ruin.NextPiece = 0;
+		}
+
+		if (!Ruin.Cut && !Ruin.Job.IsValid() && Ruin.Waiting.Num() > 0 && Working < ZoomiesDamageLimits::MostWorkers)
+		{
+			FZoomiesBuildingPtr Source;
+			if (!Ruin.Building)
+			{
+				Source = Breakable ? Breakable->GetBuilding(Ruin.Key) : nullptr;
+				if (!Source)
+				{
+					Ruin.Waited += State->Frame;
+					if (!Breakable || Ruin.Waited > ZoomiesDamageLimits::FetchSeconds)
+					{
+						It.RemoveCurrent();
+					}
+					continue;
+				}
+				FActorSpawnParameters Params;
+				Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+				AZoomiesRuin* Actor = GetWorld()->SpawnActor<AZoomiesRuin>(AZoomiesRuin::StaticClass(), Ruin.Transform, Params);
+				if (!Actor)
+				{
+					continue;
+				}
+				Actor->Key = Ruin.Key;
+				for (const FZoomiesSkinSlot& Slot : Source->Slots)
+				{
+					Actor->Materials.Add(Slot.Material.Get());
+				}
+				// In the order in which zbreak::Building adds its own sections.
+				for (const TCHAR* Name : {TEXT("M_LaserRim"), TEXT("M_LaserRoom"), TEXT("M_LaserFloor"), TEXT("M_LaserRoom")})
+				{
+					Actor->Materials.Add(AZoomiesEffects::Material(Name));
+				}
+				Ruin.Actor = Actor;
+				Ruin.Building = MakeShared<zbreak::Building, ESPMode::ThreadSafe>(zbreak::Shape());
+			}
+			TArray<zbreak::Hit> Hits = MoveTemp(Ruin.Waiting);
+			Ruin.Waiting.Reset();
+			Ruin.Job = Async(EAsyncExecution::ThreadPool, [Source, Building = Ruin.Building, Hits = MoveTemp(Hits), bReplay = Ruin.bReplay]()
+			{
+				return CutOnWorker(Source, Building, Hits, bReplay);
+			});
+			Working++;
+		}
+
+		AZoomiesRuin* Actor = Ruin.Actor.Get();
+		if (!Ruin.Cut || !Actor)
+		{
+			continue;
+		}
+		TArray<UMaterialInterface*> Materials;
+		for (UMaterialInterface* Material : Actor->Materials)
+		{
+			Materials.Add(Material);
+		}
+		FZoomiesCut& Cut = *Ruin.Cut;
+
+		// Everything new is made out of sight, a little each frame, then shown at once.
+		if (!Ruin.bShown)
+		{
+			while (Ruin.NextBlock < Cut.Blocks.Num() && FPlatformTime::Seconds() < Until)
+			{
+				const FZoomiesCut::FBlock& Block = Cut.Blocks[Ruin.NextBlock++];
+				ZoomiesMesh::Draw(*Actor->Block(Block.Index), Block.Parts, Materials, true);
+			}
+			if (Ruin.NextBlock < Cut.Blocks.Num())
+			{
+				continue;
+			}
+		}
+		while (Ruin.NextPiece < Cut.Pieces.Num() && FPlatformTime::Seconds() < Until)
+		{
+			const FZoomiesCut::FPiece& Piece = Cut.Pieces[Ruin.NextPiece++];
+			const FTransform At = Piece.Place * Actor->GetActorTransform();
+			// Crumbs become grit, which costs no physics.
+			AZoomiesRubble* Slab = Piece.Half.GetMax() > 14.0 ? TakeRubble() : nullptr;
+			if (!Slab)
+			{
+				Effects()->Throw(zbeam::Bit::Grit, 4, At.GetLocation(), Ruin.LastNormal, 5.f);
+				continue;
+			}
+			ZoomiesMesh::Draw(*Slab->Slab, Piece.Parts, Materials, false);
+			Slab->SetBody(Piece.Half, Piece.Mass);
+			Slab->SetActorTransform(At, false, nullptr, ETeleportType::TeleportPhysics);
+			// Kept with its reason for flying until the hole opens.
+			Slab->Tags.Reset();
+			if (Piece.bFell)
+			{
+				Slab->Tags.Add(TEXT("Fell"));
+			}
+			Ruin.Pieces.Add(Slab);
+		}
+		if (Ruin.NextPiece < Cut.Pieces.Num())
+		{
+			continue;
+		}
+
+		if (!Ruin.bShown)
+		{
+			if (Breakable)
+			{
+				Breakable->SetTargetHidden(Ruin.Key, true);
+			}
+			Actor->ShowRuin();
+			Ruin.bShown = true;
+		}
+		else
+		{
+			for (const FZoomiesCut::FBlock& Block : Cut.Blocks)
+			{
+				ZoomiesMesh::Draw(*Actor->Block(Block.Index), Block.Parts, Materials, true);
+			}
+		}
+		zbreak::Dice& Dice = State->Dice;
+		FVector Middle = FVector::ZeroVector;
+		for (AZoomiesRubble* Slab : Ruin.Pieces)
+		{
+			const bool bFell = Slab->ActorHasTag(TEXT("Fell"));
+			const FVector Any(Dice.in(-1.f, 1.f), Dice.in(-1.f, 1.f), Dice.in(-1.f, 1.f));
+			const FVector Speed = bFell ? Any * 90.0 : Ruin.LastNormal * Dice.in(250.f, 750.f) + Any * 180.0 + FVector(0.0, 0.0, 160.0);
+			Slab->Let(Speed, Any * (bFell ? 25.0 : 160.0));
+			Middle += Slab->GetActorLocation() / Ruin.Pieces.Num();
+		}
+		if (Ruin.Pieces.Num() > 0 && !Ruin.bReplay)
+		{
+			AZoomiesEffects* Show = Effects();
+			Show->Throw(zbeam::Bit::Grit, 16, Middle, Ruin.LastNormal, 8.f);
+			Show->Throw(zbeam::Bit::Smoke, Cut.bCollapsed ? 40 : 5, Middle, Ruin.LastNormal, Cut.bCollapsed ? 14.f : 4.f);
+			Show->Play(Cut.bCollapsed ? TEXT("Collapse") : TEXT("Break"), Middle);
+		}
+		int32 Panes = 0;
+		for (const FZoomiesCut::FGlass& Glass : Cut.Glass)
+		{
+			if (Panes++ >= 10)
+			{
+				break;
+			}
+			const FTransform& At = Actor->GetActorTransform();
+			Effects()->Throw(zbeam::Bit::Glass, FMath::Clamp(int32(Glass.Area * 12.f), 3, 14), At.TransformPosition(Glass.At), At.TransformVectorNoScale(Glass.Normal), 4.f);
+			if (Panes == 1)
+			{
+				Effects()->Play(TEXT("Glass"), At.TransformPosition(Glass.At), 0.7f);
+			}
+		}
+		Ruin.Pieces.Reset();
+		Ruin.Cut.Reset();
+		Ruin.bReplay = false;
+	}
+}
+
+// ---------------------------------------------------------------- cars, trees, loose things, ground
+
+void UZoomiesDamage::Explode(const FZoomiesFound& Found)
+{
+	IZoomiesBreakable* Breakable = AsBreakable(Found.Breakable);
+	UStaticMesh* Mesh = Found.Target.Mesh.Get();
+	const FVector At = Found.Hit.ImpactPoint;
+	AZoomiesEffects* Show = Effects();
+	Show->Throw(zbeam::Bit::Flame, 45, At, FVector::UpVector, 16.f);
+	Show->Throw(zbeam::Bit::Smoke, 20, At, FVector::UpVector, 9.f);
+	Show->Throw(zbeam::Bit::Spark, 70, At, FVector::UpVector, 18.f);
+	Show->Throw(zbeam::Bit::Glass, 20, At, FVector::UpVector, 7.f);
+	Show->Flash(At, 6.f);
+	Show->Play(TEXT("Blast"), At);
+	Show->Mark(FVector(At.X, At.Y, Found.Target.Transform.GetLocation().Z), FVector::UpVector, nullptr, 350.f, false);
+	if (!State || !Breakable || !Mesh)
+	{
+		return;
+	}
+	Breakable->SetTargetHidden(Found.Target.Key, true);
+	State->Hidden.Add(Found.Target.Key, Found.Breakable);
+	State->Book.open(Found.Target.Key, zbeam::Kind::Car);
+
+	AZoomiesRubble* Wreck = TakeRubble();
+	if (!Wreck)
+	{
+		return;
+	}
+	const FBoxSphereBounds Bounds = Mesh->GetBounds();
+	const FTransform& Place = Found.Target.Transform;
+	const FVector Scale = Place.GetScale3D();
+	Wreck->SetBody(Bounds.BoxExtent * Scale.GetAbs(), 1300.f);
+	Wreck->SetActorTransform(FTransform(Place.GetRotation(), Place.TransformPosition(Bounds.Origin)), false, nullptr, ETeleportType::TeleportPhysics);
+	Wreck->Model->SetStaticMesh(Mesh);
+	Wreck->Model->SetRelativeTransform(FTransform(FQuat::Identity, -Bounds.Origin * Scale, Scale));
+	for (int32 I = 0; I < Found.Target.Materials.Num(); I++)
+	{
+		Wreck->Model->SetMaterial(I, Found.Target.Materials[I].Get());
+	}
+	Wreck->Model->SetOverlayMaterial(AZoomiesEffects::Material(TEXT("M_LaserChar")));
+	Wreck->Tags.Reset();
+	zbreak::Dice& Dice = State->Dice;
+	Wreck->Let(FVector(Dice.in(-150.f, 150.f), Dice.in(-150.f, 150.f), Dice.in(650.f, 950.f)), FVector(Dice.in(-220.f, 220.f), Dice.in(-160.f, 160.f), Dice.in(-60.f, 60.f)));
+	Wreck->Keep = 90.f;
+	Show->Burn(Wreck->GetActorLocation(), Wreck->Body, 1.4f, 25.f);
+
+	// The blast shoves whatever is loose nearby.
+	TArray<FOverlapResult> Near;
+	if (GetWorld()->OverlapMultiByObjectType(Near, At, FQuat::Identity, FCollisionObjectQueryParams(ECC_PhysicsBody), FCollisionShape::MakeSphere(900.f)))
+	{
+		for (const FOverlapResult& One : Near)
+		{
+			UPrimitiveComponent* Loose = One.GetComponent();
+			if (Loose && Loose != Wreck->Body && Loose->IsSimulatingPhysics())
+			{
+				Loose->AddRadialImpulse(At, 900.f, 700.f, ERadialImpulseFalloff::RIF_Linear, true);
+			}
+		}
+	}
+}
+
+void UZoomiesDamage::Ignite(const FZoomiesFound& Found)
+{
+	const FVector At = Found.Hit.ImpactPoint;
+	Effects()->Burn(At, nullptr, 0.8f, 3.f);
+	Effects()->Burn(At + FVector(0.0, 0.0, 220.0), nullptr, 1.2f, 2.5f);
+	Effects()->Play(TEXT("Ignite"), At, 0.8f);
+}
+
+void UZoomiesDamage::Topple(const FZoomiesFound& Found)
+{
+	IZoomiesBreakable* Breakable = AsBreakable(Found.Breakable);
+	UStaticMesh* Mesh = Found.Target.Mesh.Get();
+	AZoomiesRubble* Tree = State && Breakable && Mesh ? TakeRubble() : nullptr;
+	if (!Tree)
+	{
+		return;
+	}
+	Breakable->SetTargetHidden(Found.Target.Key, true);
+	State->Hidden.Add(Found.Target.Key, Found.Breakable);
+	State->Book.open(Found.Target.Key, zbeam::Kind::Tree);
+
+	const FTransform& Place = Found.Target.Transform;
+	Tree->Model->SetStaticMesh(Mesh);
+	Tree->Model->SetRelativeTransform(FTransform(FQuat::Identity, FVector::ZeroVector, Place.GetScale3D()));
+	for (int32 I = 0; I < Found.Target.Materials.Num(); I++)
+	{
+		Tree->Model->SetMaterial(I, Found.Target.Materials[I].Get());
+	}
+	Tree->Model->SetOverlayMaterial(AZoomiesEffects::Material(TEXT("M_LaserChar")));
+	Tree->SetActorTransform(FTransform(Place.GetRotation(), Place.GetLocation()), false, nullptr, ETeleportType::TeleportPhysics);
+	Tree->SetActorHiddenInGame(false);
+	Tree->Phase = AZoomiesRubble::EPhase::Settled;
+	Tree->Age = 0.f;
+	Tree->Keep = 40.f;
+
+	FZoomiesFallen& Fall = State->Fallen.AddDefaulted_GetRef();
+	Fall.Tree = Tree;
+	Fall.Upright = Tree->GetActorTransform();
+	// Over, away from him.
+	const FVector Away = FVector(Found.Direction.X, Found.Direction.Y, 0.0).GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+	Fall.Axis = FVector::CrossProduct(FVector::UpVector, Away);
+	const float Height = float(Mesh->GetBounds().BoxExtent.Z * 2.0 * Place.GetScale3D().Z);
+	Fall.Topple.height = Height * 0.01f;
+	Effects()->Burn(Place.GetLocation() + FVector(0.0, 0.0, Height * 0.45), Tree->Body, 1.6f, 14.f);
+	Effects()->Burn(Place.GetLocation() + FVector(0.0, 0.0, Height * 0.75), Tree->Body, 1.8f, 11.f);
+	Effects()->Play(TEXT("Creak"), Place.GetLocation());
+}
+
+void UZoomiesDamage::TickFallen(float DeltaTime)
+{
+	for (int32 I = State->Fallen.Num() - 1; I >= 0; I--)
+	{
+		FZoomiesFallen& Fall = State->Fallen[I];
+		AZoomiesRubble* Tree = Fall.Tree.Get();
+		// Its place may have been given to another piece.
+		if (!Tree || Tree->Phase != AZoomiesRubble::EPhase::Settled)
+		{
+			State->Fallen.RemoveAt(I);
+			continue;
+		}
+		const float Before = Fall.Topple.speed;
+		Fall.Topple.step(DeltaTime);
+		const FQuat Turn(Fall.Axis, Fall.Topple.angle);
+		Tree->SetActorRotation(Turn * Fall.Upright.GetRotation());
+		if (Before > 0.3f && Fall.Topple.speed < 0.f)
+		{
+			const FVector Top = Fall.Upright.GetLocation() + Turn.RotateVector(FVector::UpVector) * Fall.Topple.height * 60.0;
+			Effects()->Throw(zbeam::Bit::Smoke, 14, Top, FVector::UpVector, 6.f);
+			Effects()->Throw(zbeam::Bit::Spark, 30, Top, FVector::UpVector, 8.f);
+			Effects()->Play(TEXT("Thump"), Top);
+		}
+		if (Fall.Topple.down)
+		{
+			State->Fallen.RemoveAt(I);
+		}
+	}
+}
+
+void UZoomiesDamage::Shove(const FZoomiesFound& Found, float Speed)
+{
+	UPrimitiveComponent* Loose = Found.Hit.GetComponent();
+	if (Loose && Loose->IsSimulatingPhysics())
+	{
+		Loose->AddImpulseAtLocation(Found.Direction * Speed * Loose->GetMass(), Found.Hit.ImpactPoint);
+	}
+	Effects()->Throw(zbeam::Bit::Spark, 8, Found.Hit.ImpactPoint, Found.Hit.ImpactNormal, 6.f);
+}
+
+void UZoomiesDamage::Scorch(const FZoomiesFound& Found, float Size)
+{
+	Effects()->Mark(Found.Hit.ImpactPoint, Found.Hit.ImpactNormal, Found.Hit.GetComponent(), Size, false);
+	Effects()->Mark(Found.Hit.ImpactPoint, Found.Hit.ImpactNormal, Found.Hit.GetComponent(), Size * 0.6f, true);
+}
+
+void UZoomiesDamage::Crater(const FZoomiesFound& Found)
+{
+	const FVector At = Found.Hit.ImpactPoint;
+	Effects()->Throw(zbeam::Bit::Grit, 7, At, Found.Hit.ImpactNormal, 7.f);
+	Effects()->Throw(zbeam::Bit::Smoke, 1, At, Found.Hit.ImpactNormal, 4.f);
+}
+
+void UZoomiesDamage::Steam(const FZoomiesFound& Found)
+{
+	Effects()->Throw(zbeam::Bit::Steam, 3, Found.Hit.ImpactPoint, FVector::UpVector, 9.f);
+}
+
+void UZoomiesDamage::Sparks(const FVector& At, const FVector& Normal, float DeltaTime)
+{
+	if (!State)
+	{
+		return;
+	}
+	State->SparksDue += FMath::Min(DeltaTime, 0.1f) * 70.f;
+	// In handfuls: each looks once for the floor below.
+	if (State->SparksDue >= 4.f)
+	{
+		Effects()->Throw(zbeam::Bit::Spark, int32(State->SparksDue), At, Normal, 9.f);
+		State->SparksDue = 0.f;
+	}
+}
+
+// ---------------------------------------------------------------- news from others
+
+void UZoomiesDamage::HandleStruck(const FZoomiesImpact& Impact)
+{
+	if (!State || Impact.Kilojoules <= 0.f)
+	{
+		return;
+	}
+	const FZoomiesFound Found = Identify(Impact.Hit, Impact.Direction);
+	if (Impact.bRadial)
+	{
+		// A boom over a city reaches hundreds of buildings. Only a few near ones lose their windows.
+		int32 Busy = 0;
+		for (const auto& Pair : State->Ruins)
+		{
+			Busy += Pair.Value->Job.IsValid() || Pair.Value->Waiting.Num() > 0 ? 1 : 0;
+		}
+		if (Busy >= 4 || Found.Target.Kind != EZoomiesKind::Building)
+		{
+			return;
+		}
+		const int32 Before = State->Ruins.Contains(Found.Target.Key) ? State->Ruins[Found.Target.Key]->Waiting.Num() : 0;
+		Break(Found, 800.f);
+		if (const TSharedPtr<FZoomiesRuinState>* Ruin = State->Ruins.Find(Found.Target.Key))
+		{
+			if ((*Ruin)->Waiting.Num() > Before)
+			{
+				(*Ruin)->Waiting.Last().glassOnly = true;
+				State->Book.open(Found.Target.Key, zbeam::Kind::Building).hits.back().glassOnly = true;
+			}
+		}
+		return;
+	}
+	switch (Found.Target.Kind)
+	{
+	case EZoomiesKind::Building:
+		// One metre at 100 kJ, growing with the cube root.
+		Break(Found, FMath::Clamp(100.f * FMath::Pow(Impact.Kilojoules / 100.f, 1.f / 3.f), 40.f, 500.f));
+		break;
+	case EZoomiesKind::Car:
+		if (Impact.Kilojoules > 150.f)
+		{
+			Explode(Found);
+		}
+		break;
+	case EZoomiesKind::Tree:
+		if (Impact.Kilojoules > 60.f)
+		{
+			Topple(Found);
+		}
+		break;
+	default:
+		break;
+	}
+}
+
+void UZoomiesDamage::HandleLoaded(UObject* Breakable, TConstArrayView<uint64> Keys)
+{
+	IZoomiesBreakable* Source = Cast<IZoomiesBreakable>(Breakable);
+	if (!State || !Source || State->Book.size() == 0)
+	{
+		return;
+	}
+	for (const uint64 Key : Keys)
+	{
+		const zbeam::Book::Entry* Entry = State->Book.find(Key);
+		FZoomiesTarget Target;
+		if (!Entry || State->Ruins.Contains(Key) || !Source->FindTarget(Key, Target))
+		{
+			continue;
+		}
+		if (Entry->kind != zbeam::Kind::Building)
+		{
+			Source->SetTargetHidden(Key, true);
+			State->Hidden.Add(Key, Breakable);
+			continue;
+		}
+		TSharedPtr<FZoomiesRuinState> Ruin = MakeShared<FZoomiesRuinState>();
+		Ruin->Key = Key;
+		Ruin->Breakable = Breakable;
+		Ruin->Transform = Target.Transform;
+		Ruin->bReplay = true;
+		for (const zbreak::Hit& Hit : Entry->hits)
+		{
+			Ruin->Waiting.Add(Hit);
+		}
+		State->Ruins.Add(Key, Ruin);
+	}
+}
+
+void UZoomiesDamage::HandleUnloaded(TConstArrayView<uint64> Keys)
+{
+	if (!State)
+	{
+		return;
+	}
+	for (const uint64 Key : Keys)
+	{
+		State->Hidden.Remove(Key);
+		TSharedPtr<FZoomiesRuinState> Ruin;
+		if (State->Ruins.RemoveAndCopyValue(Key, Ruin))
+		{
+			for (AZoomiesRubble* Slab : Ruin->Pieces)
+			{
+				Slab->Free();
+			}
+			if (AZoomiesRuin* Actor = Ruin->Actor.Get())
+			{
+				Actor->Destroy();
+			}
+		}
+	}
+}
+
+void UZoomiesDamage::MendAll()
+{
+	if (!State)
+	{
+		return;
+	}
+	for (const auto& Pair : State->Ruins)
+	{
+		if (IZoomiesBreakable* Breakable = AsBreakable(Pair.Value->Breakable))
+		{
+			Breakable->SetTargetHidden(Pair.Key, false);
+		}
+		if (AZoomiesRuin* Actor = Pair.Value->Actor.Get())
+		{
+			Actor->Destroy();
+		}
+	}
+	for (const auto& Pair : State->Hidden)
+	{
+		if (IZoomiesBreakable* Breakable = AsBreakable(Pair.Value))
+		{
+			Breakable->SetTargetHidden(Pair.Key, false);
+		}
+	}
+	for (AZoomiesRubble* Piece : Rubble)
+	{
+		Piece->Free();
+	}
+	State->Ruins.Empty();
+	State->Hidden.Empty();
+	State->Fallen.Empty();
+	State->Book.clear();
+	Effects()->Clear();
+}
+
+void UZoomiesDamage::HandleOrigin(const FTransform& OldToNew)
+{
+	if (!State)
+	{
+		return;
+	}
+	for (const auto& Pair : State->Ruins)
+	{
+		Pair.Value->Transform = Pair.Value->Transform * OldToNew;
+		if (AZoomiesRuin* Actor = Pair.Value->Actor.Get())
+		{
+			Actor->SetActorTransform(Pair.Value->Transform, false, nullptr, ETeleportType::TeleportPhysics);
+		}
+		// Pieces that wait for their hole would appear in the old place.
+		for (AZoomiesRubble* Slab : Pair.Value->Pieces)
+		{
+			Slab->SetActorTransform(Slab->GetActorTransform() * OldToNew, false, nullptr, ETeleportType::TeleportPhysics);
+		}
+	}
+	// The origin only moves on a new drop or from high up, so loose things are out of sight.
+	for (AZoomiesRubble* Piece : Rubble)
+	{
+		if (Piece->Phase != AZoomiesRubble::EPhase::Ready)
+		{
+			Piece->Free();
+		}
+	}
+	State->Fallen.Empty();
+	if (EffectsActor)
+	{
+		EffectsActor->Clear();
+	}
+}
+
+void UZoomiesDamage::Tick(float DeltaTime)
+{
+	Super::Tick(DeltaTime);
+	if (!State)
+	{
+		return;
+	}
+	State->Frame = FMath::Lerp(State->Frame, FMath::Min(DeltaTime, 0.1f), 0.05f);
+	TickRuins();
+	TickFallen(DeltaTime);
+	for (AZoomiesRubble* Piece : Rubble)
+	{
+		if (Piece->Step(DeltaTime))
+		{
+			const FVector At = Piece->GetActorLocation();
+			Effects()->Throw(zbeam::Bit::Smoke, 1, At, FVector::UpVector, 3.f);
+			Effects()->Throw(zbeam::Bit::Grit, 3, At, FVector::UpVector, 4.f);
+			Effects()->Play(TEXT("Thump"), At, 0.6f);
+		}
+	}
+}

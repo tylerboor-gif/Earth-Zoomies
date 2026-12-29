@@ -1,0 +1,63 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "Templates/PimplPtr.h"
+
+#include "ZoomiesLaserComponent.generated.h"
+
+class UAudioComponent;
+class UPointLightComponent;
+class USkeletalMeshComponent;
+class UStaticMeshComponent;
+
+DECLARE_MULTICAST_DELEGATE_OneParam(FZoomiesLaserSwitched, bool /*bOn*/);
+
+/**
+ * Laser eyes. Add it to the flyer and call Toggle(). The beams leave the head's sockets
+ * eye_l and eye_r and go where the player's camera looks, on foot and in the air.
+ */
+UCLASS(ClassGroup = (Zoomies), meta = (BlueprintSpawnableComponent))
+class ZOOMIESLASER_API UZoomiesLaserComponent : public UActorComponent
+{
+	GENERATED_BODY()
+
+public:
+	UZoomiesLaserComponent();
+
+	UFUNCTION(BlueprintCallable, Category = "Laser")
+	void Toggle() { SetOn(!bOn); }
+	UFUNCTION(BlueprintCallable, Category = "Laser")
+	void SetOn(bool bNowOn);
+	UFUNCTION(BlueprintPure, Category = "Laser")
+	bool IsOn() const { return bOn; }
+
+	FZoomiesLaserSwitched OnSwitched;
+
+	/** How far the beams reach, in centimetres. */
+	UPROPERTY(EditAnywhere, Category = "Laser")
+	float Reach = 300000.f;
+
+	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+
+protected:
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+
+private:
+	void MakeParts();
+	void FindEyes(const FVector& Forward, FVector& Left, FVector& Right) const;
+	void DrawBeam(int32 Eye, const FVector& From, const FVector& To, float Time);
+	USkeletalMeshComponent* FindFace() const;
+
+	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> Cores;
+	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> Halos;
+	UPROPERTY(Transient) TObjectPtr<UPointLightComponent> ImpactLight;
+	UPROPERTY(Transient) TObjectPtr<UPointLightComponent> EyeLight;
+	UPROPERTY(Transient) TObjectPtr<UAudioComponent> Hum;
+	UPROPERTY(Transient) TObjectPtr<UAudioComponent> Sizzle;
+
+	TPimplPtr<struct FZoomiesLaserMind> Mind;
+	bool bOn = false;
+	float Glow = 0.f; // rises and fades, so switching isn't abrupt
+};
