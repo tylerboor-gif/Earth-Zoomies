@@ -18,6 +18,11 @@ step installing
 xcrun simctl install "$phone" "$app"
 step opening
 xcrun simctl launch "$phone" "$bundle"
+# In the simulator the game's processes are ordinary ones, so their memory can be read.
+(while sleep 5; do
+  echo "$(date +%T) $(ps -axo rss=,comm= | awk '/WebKit.*(WebContent|GPU)/ {n = split($2, part, "/"); printf "%s %d MB  ", part[n], $1 / 1024}')"
+done > "$shots/memory.txt") &
+trap 'kill %1' EXIT
 for at in 15 45 90 150; do
   sleep $((at - ${last:-0})); last=$at
   step "picture after $at seconds"
@@ -25,3 +30,4 @@ for at in 15 45 90 150; do
 done
 xcrun simctl spawn "$phone" log show --last 4m --style compact --predicate 'process == "Earth Zoomies" OR process BEGINSWITH "com.apple.WebKit"' > "$shots/log.txt" 2>&1 || true
 grep -iE 'terminat|jetsam|crash|refused|App Transport' "$shots/log.txt" | head -20 | while read -r line; do echo "::notice::$line"; done
+awk 'NR % 5 == 0' "$shots/memory.txt" | while read -r line; do echo "::notice::$line"; done
