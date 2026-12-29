@@ -1015,6 +1015,15 @@ export class AvatarEffects {
     this.sound.volume = clamp(asNumber(value, 0.52), 0, 1);
   }
 
+  setMusic(on, volume) {
+    this.sound.music.setVolume(on, clamp(asNumber(volume, .5), 0, 1));
+  }
+
+  /** Stops the music while the game is out of sight. */
+  restMusic(resting) {
+    this.sound.music.rest(resting);
+  }
+
   /** Prepare the pilot's shaders, and his water's, ahead of the first drop, and every sound he makes. */
   warmUp() {
     this.scene.add(this.flyerWater.root);
