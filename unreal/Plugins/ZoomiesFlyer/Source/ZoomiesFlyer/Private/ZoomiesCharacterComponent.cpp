@@ -9,6 +9,7 @@
 #include "ZoomiesChuteComponent.h"
 #include "ZoomiesFlightComponent.h"
 #include "ZoomiesHairComponent.h"
+#include "ZoomiesPantsComponent.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogZoomiesCharacter, Log, All);
 
@@ -61,11 +62,12 @@ void UZoomiesCharacterComponent::BeginPlay()
 	USkeletalMesh* FigureMesh = FindArt<USkeletalMesh>(TEXT("Meshes"), TEXT("SK_Flyer_Body"));
 	USkeletalMesh* ClothesMesh = FindArt<USkeletalMesh>(TEXT("Meshes"), TEXT("SK_Flyer_Clothes"));
 	USkeletalMesh* HairMesh = FindArt<USkeletalMesh>(TEXT("Meshes"), TEXT("SK_Flyer_Hair"));
+	USkeletalMesh* PantsMesh = FindArt<USkeletalMesh>(TEXT("Meshes"), TEXT("SK_Flyer_Pants"));
 	TArray<TObjectPtr<UAnimSequence>> Sequences;
 	for (const char* Name : flyermodel::ClipNames)
 		if (UAnimSequence* Sequence = FindArt<UAnimSequence>(TEXT("Animations"), FString(TEXT("A_Flyer_")) + ANSI_TO_TCHAR(Name)))
 			Sequences.Add(Sequence);
-	if (!Flight || !FigureMesh || !ClothesMesh || !HairMesh || Sequences.Num() != flyermodel::ClipCount)
+	if (!Flight || !FigureMesh || !ClothesMesh || !HairMesh || !PantsMesh || Sequences.Num() != flyermodel::ClipCount)
 	{
 		UE_LOG(LogZoomiesCharacter, Warning, TEXT("The flyer is not shown: %s. Moves found: %d of %d."),
 			Flight ? TEXT("run zoomiesflyer_setup.py to make his assets") : TEXT("his pawn has no flight component"),
@@ -102,12 +104,19 @@ void UZoomiesCharacterComponent::BeginPlay()
 	NewHair->SetBoundsScale(2.0f);
 	Dress(NewHair);
 	if (!NewHair->Follow(Figure)) UE_LOG(LogZoomiesCharacter, Warning, TEXT("His hair has no bones to swing."));
+
+	UZoomiesPantsComponent* NewPants = NewObject<UZoomiesPantsComponent>(Owner, TEXT("FlyerPants"));
+	NewPants->SetSkinnedAssetAndUpdate(PantsMesh);
+	NewPants->SetBoundsScale(2.0f);
+	Dress(NewPants);
+	if (!NewPants->Follow(Figure)) UE_LOG(LogZoomiesCharacter, Warning, TEXT("His pants do not fit the bones: they will not move."));
+	Pants = NewPants;
 	Hair = NewHair;
 
 	for (int32 Index = 0; Index < Sequences.Num(); Index++) Impl->Moves.length[Index] = Sequences[Index]->GetPlayLength();
 	if (UZoomiesCharacterAnim* Anim = Cast<UZoomiesCharacterAnim>(Figure->GetAnimInstance())) Anim->Sequences = Sequences;
 
-	// Flight first, then the choice of move, then his pose, then his hair.
+	// Flight first, then the choice of move, then his pose, then his hair and pants.
 	AddTickPrerequisiteActor(Owner);
 	AddTickPrerequisiteComponent(Flight);
 	Figure->AddTickPrerequisiteComponent(this);
@@ -153,6 +162,9 @@ void UZoomiesCharacterComponent::TickComponent(float DeltaTime, ELevelTick TickT
 	Hair->Velocity = Velocity;
 	Hair->Up = Up;
 	Hair->bAfoot = State.Move == EZoomiesMove::Ground;
+	Pants->Velocity = Velocity;
+	Pants->Up = Up;
+	Pants->Clearance = State.Clearance;
 	ShowFace(DeltaTime);
 }
 

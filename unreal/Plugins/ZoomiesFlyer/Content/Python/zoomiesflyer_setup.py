@@ -1,4 +1,4 @@
-"""Brings the flyer into Unreal: textures, materials, three skeletal meshes on one skeleton, and his moves.
+"""Brings the flyer into Unreal: textures, materials, four skeletal meshes, and his moves.
 
 Run by zoomies_runner (see ZoomiesCore). The source files are too large for Git: they come in the
 folder Plugins/ZoomiesFlyer/Art, made by tools/flyer/unreal (see the README beside this plugin).
@@ -7,7 +7,7 @@ from pathlib import Path
 
 import unreal
 
-VERSION = 1
+VERSION = 2
 ROOT = "/ZoomiesFlyer/Flyer"
 ART = Path(__file__).resolve().parents[2] / "Art"
 
@@ -147,8 +147,13 @@ def painted(textures, part, usages=(), weave=False, **settings):
 
 def make_materials(textures):
     made = {}
-    for part in ("Jacket", "Jeans", "Collar"):
+    for part in ("Jacket", "Collar"):
         made[part] = painted(textures, part, weave=True, two_sided=True).done()
+    # Soft cloth: a violet bloom where it turns away from you.
+    b = painted(textures, "Pants", two_sided=True, shading_model=unreal.MaterialShadingModel.MSM_CLOTH)
+    b.out(b.color("Fuzz", .32, .12, .48), Property.MP_SUBSURFACE_COLOR)
+    b.out(b.number("Cloth", .5), Property.MP_CUSTOM_DATA0)
+    made["Pants"] = b.done()
     made["Tee"] = painted(textures, "Tee", two_sided=True).done()
     made["Shoes"] = painted(textures, "Shoes").done()
     made["Skin"] = painted(textures, "Skin", (MORPH,), shading_model=unreal.MaterialShadingModel.MSM_SUBSURFACE_PROFILE).done()
@@ -263,9 +268,9 @@ def fbx(kind, skeleton=None):
 
 def bring_meshes(materials):
     skeleton, made = None, {}
-    # The body first: it makes the skeleton that the others share.
-    for part in ("Body", "Clothes", "Hair"):
-        options = fbx(unreal.FBXImportType.FBXIT_SKELETAL_MESH, skeleton)
+    # The body first: it makes the skeleton that clothes and hair share. The pants have their own.
+    for part in ("Body", "Clothes", "Hair", "Pants"):
+        options = fbx(unreal.FBXImportType.FBXIT_SKELETAL_MESH, None if part == "Pants" else skeleton)
         options.set_editor_property("import_mesh", True)
         options.set_editor_property("import_as_skeletal", True)
         options.set_editor_property("import_animations", False)

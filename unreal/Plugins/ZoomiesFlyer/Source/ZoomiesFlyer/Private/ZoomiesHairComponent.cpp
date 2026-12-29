@@ -8,6 +8,8 @@
 namespace
 {
 	using FHairPoint = flyermodel::Point;  // plain Point is taken by macOS
+	/** The browser game's sizes, on which these are based, are for a taller figure. */
+	constexpr double FigureScale = 0.937;
 	constexpr int32 ChainBones = flyermodel::Hair::Joints - 1;
 
 	FHairPoint ToPoint(const FVector& Cm) { return {Cm.X * 0.01, Cm.Y * 0.01, Cm.Z * 0.01}; }
@@ -113,9 +115,9 @@ void UZoomiesHairComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 	// The skull, measured in the mesh's own axes at rest: X to the side, Y ahead, Z up.
 	flyermodel::Skull Skull;
 	const FQuat Turn = Head.GetRotation() * Impl->HeadAtRest.GetRotation().Inverse();
-	Skull.center = ToPoint(Head.GetLocation() + Turn.RotateVector(FVector(0.0, 1.2, 8.2)) - Seat);
+	Skull.center = ToPoint(Head.GetLocation() + Turn.RotateVector(FVector(0.0, 0.56, 6.56)) - Seat);
 	const FVector Axes[3] = {Turn.GetAxisX(), Turn.GetAxisY(), Turn.GetAxisZ()};
-	constexpr double Radius[3] = {.083, .102, .112};
+	constexpr double Radius[3] = {.072, .098, .083};
 	for (int32 Axis = 0; Axis < 3; Axis++)
 	{
 		Skull.axis[Axis] = {Axes[Axis].X, Axes[Axis].Y, Axes[Axis].Z};
@@ -123,7 +125,7 @@ void UZoomiesHairComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 	}
 	std::vector<flyermodel::Limb> Limbs;
 	for (const FHairLimb& Limb : HairLimbs)
-		Limbs.push_back({At(Figure->GetSocketTransform(Limb.From, RTS_World)), At(Figure->GetSocketTransform(Limb.To, RTS_World)), Limb.Thick0, Limb.Thick1});
+		Limbs.push_back({At(Figure->GetSocketTransform(Limb.From, RTS_World)), At(Figure->GetSocketTransform(Limb.To, RTS_World)), Limb.Thick0 * FigureScale, Limb.Thick1 * FigureScale});
 
 	Impl->Hair.update(DeltaTime, Impl->Held, ToPoint(-Velocity), {Up.X, Up.Y, Up.Z}, bAfoot, Skull, MoveTemp(Limbs));
 

@@ -5,6 +5,7 @@
 #include "../Source/ZoomiesFlyer/Core/FlyerChute.h"
 #include "../Source/ZoomiesFlyer/Core/FlyerHair.h"
 #include "../Source/ZoomiesFlyer/Core/FlyerMoves.h"
+#include "../Source/ZoomiesFlyer/Core/FlyerPants.h"
 
 using namespace flyermodel;
 static int failed = 0;
@@ -127,7 +128,64 @@ static void parachute(double dt) {
   box(c, low, high); CHECK(low.y > c.floor - .12); CHECK(high.y < c.floor + 1.2);
 }
 
+// He stands straight, or swings his legs from the hips. Y up, facing Z.
+static void posed(Pants::Body& body, double swing) {
+  for (int i = 0; i < CageBones; i++) {
+    const double turn = i >= 1 && i <= 6 ? (i <= 3 ? swing : -swing) : 0, c = std::cos(turn), s = std::sin(turn);
+    const auto about = [&](Point p) { return Point{p.x, p.y * c - p.z * s, p.y * s + p.z * c}; };
+    const auto stand = [](int n) { return Point{CageStand[n][0], CageStand[n][1], CageStand[n][2]}; };
+    const Point hip = stand(i <= 3 ? 1 : 4);
+    body[i].at = turn == 0 ? stand(i) : hip + about(stand(i) - hip);
+    // The files' rest pose is turned a little: undo it.
+    const double* t = CageTurn[i];
+    for (int k = 0; k < 3; k++) body[i].axis[k] = about({t[k * 3], t[k * 3 + 1], t[k * 3 + 2]});
+  }
+}
+static Point dressed(double fps, double seconds, Point wind, double swing, double floor, double& moved) {
+  Pants pants;
+  Pants::Body body;
+  Point last, mean;
+  for (int frame = 1; frame <= std::lround(seconds * fps); frame++) {
+    posed(body, swing * std::sin(frame / fps * 9));
+    pants.update(1 / fps, body, wind, {0, 1, 0}, floor);
+    const Point now = pants.swatch(0, 12, 10).at;
+    moved = size(now - last);
+    last = now;
+  }
+  int count = 0;
+  for (int leg = 0; leg < 2; leg++)
+    for (int row = 0; row < CageRows; row++)
+      for (int column = 0; column <= CageColumns; column++) {
+        const Swatch s = pants.swatch(leg, row, column);
+        if (!std::isfinite(size(s.at)) || std::fabs(size(s.out) - 1) > 1e-6 || std::fabs(size(s.down) - 1) > 1e-6 || std::fabs(dot(s.out, s.down)) > 1e-6) { CHECK(!"a broken swatch"); return {}; }
+        if (s.at.y < floor - .02 || size(s.at - Pants::resting(leg, row, column).at) > .9) { CHECK(!"cloth out of place"); return {}; }
+        mean = mean + s.at;
+        count++;
+      }
+  return mean * (1.0 / count);
+}
+static void pants() {
+  Pants cloth;
+  Pants::Body body;
+  posed(body, 0);
+  cloth.update(1 / 60.0, body, {}, {0, 1, 0}, 0);
+  // The waistband and cuffs are held exactly where the files have them.
+  for (const int row : {0, 2, 18}) CHECK(size(cloth.swatch(1, row, 5).at - Pants::resting(1, row, 5).at) < .003);
+  CHECK(dot(Pants::resting(0, 10, 10).out, {1, 0, 0}) > .8); CHECK(dot(Pants::resting(1, 10, 10).out, {-1, 0, 0}) > .8);
+  CHECK(cloth.knot(0, 3, 0) == cloth.knot(1, 3, 0)); CHECK(cloth.knot(0, 12, 0) == cloth.knot(0, 12, 20)); CHECK(cloth.knot(0, 12, 0) != cloth.knot(1, 12, 0));
+  double moved;
+  const Point still = dressed(60, 4, {}, 0, 0, moved);
+  CHECK(moved < .001);
+  const Point usual = dressed(60, 4, {0, 0, -14}, .7, -9, moved);
+  const Point blown = dressed(60, 4, {0, 0, -30}, 0, -9, moved);
+  std::printf("pants in the wind: %.3f m back\n", still.z - blown.z);
+  CHECK(blown.z < still.z - .02);
+  for (const double fps : {20.0, 30.0, 144.0}) CHECK(size(dressed(fps, 4, {0, 0, -14}, .7, -9, moved) - usual) < .03);
+  dressed(60, 3, {0, 0, -900}, .1, -1e9, moved);
+}
+
 int main() {
+  pants();
   for (double fps : {13.0, 60.0, 144.0}) parachute(1 / fps);
   for (double fps : {20.0, 60.0, 144.0}) moves(1 / fps);
   for (double fps : {13.0, 30.0, 60.0, 144.0}) {
