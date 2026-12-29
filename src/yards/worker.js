@@ -1,10 +1,13 @@
 import { VectorTile, classifyRings } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
 import { surveyTile } from '../city/overture.js'
+import { SATELLITE_URL, toneSatellite } from '../satellite.js'
 import { findDriveways } from './driveways.js'
+import { ORDER, groundOf, lay, mappedYards, pathWidth } from './mapped.js'
 import { fillShapes } from './outline.js'
 import { findSidewalks } from './sidewalks.js'
 import { calmLawns, layOut } from './plan.js'
+import { blur } from '../live-ground/recipe.js'
 import { GROUND, roofShift, yardMap } from './yard-map.js'
 
 // Turns the aerial photograph of a neighbourhood into its yards, away from the main thread.
@@ -28,23 +31,130 @@ const pixels = async (blob, width, height) => {
   return context.getImageData(0, 0, width, height).data
 }
 
-async function build({ photo, infrared, streets, bounds: [west, south, east, north], width, height }) {
-  const metre = width / ((east - west) * 111195 * Math.cos((north + south) / 2 * Math.PI / 180))
-  const layers = data => data?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(data))).layers : {}
+const tilesOver = ([west, south, east, north]) => {
   const tiles = []
   for (let y = Math.floor(rowOf(north)); y <= Math.floor(rowOf(south)); y++) {
     for (let x = Math.floor(columnOf(west)); x <= Math.floor(columnOf(east)); x++) tiles.push({ x, y })
   }
+  return tiles
+}
+const layers = data => data?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(data))).layers : {}
+const streetTile = (streets, { x, y }) => fetch(streets.replace('{z}', ZOOM).replace('{x}', x).replace('{y}', y), { signal: AbortSignal.timeout(12000) })
+  .then(response => response.ok ? response.arrayBuffer() : undefined).catch(() => undefined)
+/** Turns the points of a tile into pixels of the picture. */
+const placer = ({ x, y }, [west, south, east, north], width, height) => extent => point => [
+  (((x + point.x / extent) / TILES * 360 - 180) - west) / (east - west) * width, (north - latOf(y + point.y / extent)) / (north - south) * height]
+
+/** The broad colour of the satellite picture, as a function of the place in the picture. The live ground has loaded these tiles too. */
+async function satelliteTint([west, south, east, north]) {
+  const size = 64, zoom = 13, span = 180 / 2 ** zoom
+  const context = new OffscreenCanvas(size, size).getContext('2d', { willReadFrequently: true })
+  context.fillStyle = '#6a6c58'
+  context.fillRect(0, 0, size, size)
+  context.imageSmoothingQuality = 'high'
+  const jobs = []
+  for (let y = Math.floor((90 - north) / span); y <= Math.floor((90 - south) / span); y++) {
+    for (let x = Math.floor((west + 180) / span); x <= Math.floor((east + 180) / span); x++) {
+      jobs.push(fetch(SATELLITE_URL.replace('{z}', zoom).replace('{x}', x).replace('{y}', y), { signal: AbortSignal.timeout(12000) }).then(async response => {
+        const image = await createImageBitmap(await response.blob())
+        const across = size / (east - west), down = size / (north - south)
+        context.drawImage(image, (x * span - 180 - west) * across, (north - 90 + y * span) * down, span * across + .1, span * down + .1)
+        image.close()
+      }).catch(() => undefined))
+    }
+  }
+  await Promise.all(jobs)
+  const data = toneSatellite(context.getImageData(0, 0, size, size).data)
+  const parts = [0, 1, 2].map(k => blur(Float32Array.from({ length: size * size }, (_, i) => data[i * 4 + k]), size, 1))
+  return (u, v) => {
+    const x = Math.min(size - 1.001, Math.max(0, u * size - .5)), y = Math.min(size - 1.001, Math.max(0, v * size - .5))
+    const i = (y | 0) * size + (x | 0), fx = x % 1, fy = y % 1
+    return parts.map(part => (part[i] * (1 - fx) + part[i + 1] * fx) * (1 - fy) + (part[i + size] * (1 - fx) + part[i + size + 1] * fx) * fy)
+  }
+}
+
+/** Where no free photograph exists: the same maps, from the street map alone. */
+async function buildMapped({ streets, bounds, width, height }) {
+  const [west, south, east, north] = bounds
+  const metre = width / ((east - west) * 111195 * Math.cos((north + south) / 2 * Math.PI / 180))
+  const [tint, maps] = await Promise.all([satelliteTint(bounds),
+    Promise.all(tilesOver(bounds).map(async tile => ({ ...tile, street: layers(await streetTile(streets, tile)) })))])
+  if (!maps.some(({ street }) => street.transportation || street.building)) return undefined
+  const started = performance.now()
+  const filled = Object.fromEntries(ORDER.map(name => [name, new Path2D()])), stroked = new Map(), lakes = new Path2D()
+  const stroke = (name, wide) => {
+    const key = `${name} ${wide}`
+    if (!stroked.has(key)) stroked.set(key, new Path2D())
+    return stroked.get(key)
+  }
+  for (const tile of maps) {
+    const place = placer(tile, bounds, width, height)
+    const follow = (path, feature, at, closed) => {
+      for (const line of feature.loadGeometry()) {
+        line.forEach((point, k) => path[k ? 'lineTo' : 'moveTo'](...at(point)))
+        if (closed) path.closePath()
+      }
+    }
+    const each = (name, draw) => {
+      const layer = tile.street[name], at = layer && place(layer.extent)
+      for (let i = 0; i < (layer?.length ?? 0); i++) draw(layer.feature(i), at)
+    }
+    for (const name of ['landuse', 'landcover']) {
+      each(name, (feature, at) => {
+        const ground = feature.type === 3 && groundOf(name, feature.properties)
+        if (ground) follow(filled[ground], feature, at, true)
+      })
+    }
+    each('water', (feature, at) => { if (feature.type === 3 && feature.properties.brunnel !== 'tunnel') follow(lakes, feature, at, true) })
+    each('building', (feature, at) => { if (feature.type === 3) follow(filled.roof, feature, at, true) })
+    each('transportation', (feature, at) => {
+      const tags = feature.properties
+      if (tags.brunnel === 'tunnel') return
+      if (feature.type === 3) {
+        const ground = groundOf('transportation', tags)
+        if (ground) follow(filled[ground], feature, at, true)
+      } else if (feature.type === 2) {
+        const road = ROADS[tags.class], path = pathWidth(tags)
+        if (road) follow(stroke('road', road), feature, at)
+        if (road > 5 && road < 11 && !tags.brunnel) follow(stroke('walk', road + 5), feature, at)
+        if (path) follow(stroke('path', path), feature, at)
+      }
+    })
+  }
+  const context = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true })
+  context.lineCap = context.lineJoin = 'round'
+  const read = () => context.getImageData(0, 0, width, height).data
+  const sheets = { ground: new Uint8Array(width * height), edges: new Uint8Array(width * height) }
+  let built
+  for (const name of ORDER) {
+    context.clearRect(0, 0, width, height)
+    // Shapes that overlap at the edge of two tiles must not cancel out, and holes run the other way round.
+    context.fill(filled[name], 'nonzero')
+    for (const [key, path] of stroked) {
+      const [kind, wide] = key.split(' ')
+      if (kind !== name) continue
+      context.lineWidth = Math.max(1, wide * metre)
+      context.stroke(path)
+    }
+    const drawn = read()
+    if (name === 'roof') built = Uint8Array.from({ length: width * height }, (_, i) => drawn[i * 4 + 3] > 127 ? 1 : 0)
+    lay(name, drawn, sheets)
+  }
+  context.clearRect(0, 0, width, height)
+  context.fill(lakes, 'nonzero')
+  const wet = read(), water = Uint8Array.from({ length: width * height }, (_, i) => wet[i * 4 + 3] > 127 ? 1 : 0)
+  return { width, height, ...mappedYards({ ...sheets, built, water, tint, width, height, metre }), homes: [], seconds: (performance.now() - started) / 1000 }
+}
+
+async function build({ photo, infrared, streets, bounds, width, height }) {
+  const [west, south, east, north] = bounds
+  const metre = width / ((east - west) * 111195 * Math.cos((north + south) / 2 * Math.PI / 180))
   const [image, near, maps] = await Promise.all([
     pixels(photo, width, height),
-    fetch(infrared, { signal: AbortSignal.timeout(30000), credentials: 'omit', referrerPolicy: 'no-referrer' })
+    infrared && fetch(infrared, { signal: AbortSignal.timeout(30000), credentials: 'omit', referrerPolicy: 'no-referrer' })
       .then(async response => response.ok ? pixels(await response.blob(), width, height) : undefined).catch(() => undefined),
-    Promise.all(tiles.map(async ({ x, y }) => {
-      const [street, survey] = await Promise.all([
-        fetch(streets.replace('{z}', ZOOM).replace('{x}', x).replace('{y}', y), { signal: AbortSignal.timeout(12000) })
-          .then(response => response.ok ? response.arrayBuffer() : undefined).catch(() => undefined),
-        surveyTile('buildings', ZOOM, x, y),
-      ])
+    Promise.all(tilesOver(bounds).map(async ({ x, y }) => {
+      const [street, survey] = await Promise.all([streetTile(streets, { x, y }), surveyTile('buildings', ZOOM, x, y)])
       return { x, y, street: layers(street), survey: layers(survey) }
     })),
   ])
@@ -57,8 +167,7 @@ async function build({ photo, infrared, streets, bounds: [west, south, east, nor
   const roofSheet = sheet(), roadSheet = sheet()
   const homes = [], rings = [], large = [], avenues = []
   for (const { x, y, street, survey } of maps) {
-    const place = extent => point => [(((x + point.x / extent) / TILES * 360 - 180) - west) / (east - west) * width,
-      (north - latOf(y + point.y / extent)) / (north - south) * height]
+    const place = placer({ x, y }, bounds, width, height)
     const buildings = survey.building ?? street.building
     // Eaves hang over the walls, and footprints are never quite where the photograph has them.
     roofSheet.lineWidth = metre * 1.3
@@ -137,7 +246,8 @@ async function build({ photo, infrared, streets, bounds: [west, south, east, nor
 
 self.onmessage = async ({ data }) => {
   try {
-    const yards = await build(data)
+    const yards = await (data.photo ? build : buildMapped)(data)
+    if (!yards) throw new Error('Nothing is mapped here.')
     self.postMessage({ yards }, [yards.soft.buffer, yards.hard.buffer, yards.paved.buffer])
   } catch (error) {
     self.postMessage({ error: error.message })

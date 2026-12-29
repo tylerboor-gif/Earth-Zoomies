@@ -6,9 +6,9 @@ import { makeRoadClearance, treeSites } from '../vegetation-sites.js'
 import { dress, identify, styleAt, usualHeight } from './identify.js'
 import { addChimney, addDormers, addPipes, addPorch, addSteeple, edgeRoof, roofOver } from './homes-roof.js'
 import { CRAFTSMAN, HOMES, COLONIAL, styleHome, trimOf } from './homes-style.js'
-import { CURVES, eiffelTower, isPyramid, stonePyramid } from './landmarks.js'
+import { CLOCK_TOWER, CURVES, OPERA_HOUSE, PARTHENON, clockTower, eiffelTower, isPyramid, operaHouse, parthenon, stonePyramid } from './landmarks.js'
 import { ROLE } from './facade-shaders.js'
-import { CITY_WALL, cityAt, isUrban, raiseCity, urbanLook } from './urban.js'
+import { CITY_WALL, cityAt, isUrban, raiseCity, urbanLook, weathered } from './urban.js'
 import { addSigns } from './signs.js'
 import { buildElevated, readTracks, takeStations } from './elevated.js'
 import { mainAngle, pitchedRoof } from './roofs.js'
@@ -502,7 +502,7 @@ function readBuildings(street, survey, maximum, toMetres) {
       id, type: tags.class, subtype: tags.subtype, floors: Number(tags.num_floors) || undefined,
       height: Number(survey?.building ? tags.height : tags.render_height) || undefined,
       bottom: Number(survey?.building ? tags.min_height : tags.render_min_height) || 0,
-      paint: colourOf(survey?.building ? tags.facade_color : tags.colour), cap: colourOf(tags.roof_color), roofShape: tags.roof_shape, roofHeight: Number(tags.roof_height) || undefined, name: tags['@name'], material: tags.facade_material,
+      paint: colourOf(survey?.building ? tags.facade_color : tags.colour), cap: aged(colourOf(tags.roof_color)), roofShape: tags.roof_shape, roofHeight: Number(tags.roof_height) || undefined, name: tags['@name'], material: tags.facade_material,
       level: Number(tags.level) || 0,
       hasParts: !part && tags.has_parts === true, parent: tags.building_id,
     }
@@ -704,6 +704,7 @@ function classify(whole, street, places, lat, lon, surveys) {
   }
 }
 
+const aged = paint => paint && weathered(paint)
 const isHome = kind => kind === 'house' || kind === 'rowhouse' || kind === 'garage'
 
 /** Which side is the front: the one that faces the street. */
@@ -738,8 +739,9 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   const look = homely ? styleHome(dress(kind, building.style, seed, building), building, mesh.where) : dress(kind, building.style, seed, building)
   const era = (look.era ?? 0) * 32, trim = homely ? trimOf(look.era, seed) : [226, 223, 214]
   const urban = isUrban(building) ? urbanLook(building, town.city) : undefined
-  const colour = urban?.colour ?? building.paint ?? look.colour
-  const roofColour = building.cap ?? look.roofColour
+  const colour = urban?.colour ?? (isHome(kind) ? building.paint : aged(building.paint)) ?? look.colour
+  // The spires of a great church are stone to the tip.
+  const roofColour = building.cap ?? (kind === 'church' && building.height > 60 ? colour : look.roofColour)
   mesh.seed = seed
   mesh.unseen = Boolean(building.unseen)
   mesh.seed = seed
@@ -1213,6 +1215,8 @@ export function composeTile({ x, y, streets, buildings, places, addresses, grid,
   mesh.downtown = whole.filter(({ height }) => height > 45).length >= 6
   const solid = [], spotted = signSpots(whole)
   const town = { roadNear, near: spotted.near, city: cityAt(lat, lon) }
+  const landmarkAt = ({ lat: north_, lon: east_ }) => Math.hypot(lat - north_, lon - east_) < .03 && [(east_ - lon) * metres.east, (north_ - lat) * metres.north]
+  const opera = landmarkAt(OPERA_HOUSE), temple = landmarkAt(PARTHENON), clock = landmarkAt(CLOCK_TOWER)
   for (const building of whole) {
     // Its own shape is drawn with the riverfront. Here it only stays solid.
     const replaced = front?.replaces(...onFront(...building.centre), building.area)
@@ -1238,6 +1242,47 @@ export function composeTile({ x, y, streets, buildings, places, addresses, grid,
       // Only the slender top is solid. The player can fly between the legs.
       building.rings = [[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => toUnits(centre[0] + i * 9, centre[1] + j * 9))]
       building.bounds = footprintBounds(building.rings[0])
+      solid.push(building)
+      continue
+    }
+    // Big Ben. One of the two maps has no names, and cuts the tower into slices that all stand on this spot.
+    if (clock && Math.hypot(building.centre[0] - clock[0], building.centre[1] - clock[1]) < 7.5 && building.area < 500) {
+      if (clock.drawn) continue
+      clock.drawn = true
+      const [half, c, s] = [6.4, Math.cos(CLOCK_TOWER.angle), Math.sin(CLOCK_TOWER.angle)]
+      mesh.anchor = [0, 0]
+      mesh.sink = 0
+      building.base = building.floor = groundAt(...clock)
+      building.bottom = 0
+      clockTower(mesh, clock, CLOCK_TOWER.angle, building.base)
+      building.roof = building.base + 77
+      building.rings = [[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => toUnits(clock[0] + (i * c - j * s) * half, clock[1] + (i * s + j * c) * half))]
+      building.bounds = footprintBounds(building.rings[0])
+      solid.push(building)
+      continue
+    }
+    if (temple && building.area > 300 && Math.hypot(building.centre[0] - temple[0], building.centre[1] - temple[1]) < 14) {
+      if (temple.drawn) continue
+      temple.drawn = true
+      mesh.anchor = [0, 0]
+      mesh.sink = 0
+      building.base = building.floor = Math.max(...building.metres[0].map(point => groundAt(...point)))
+      building.bottom = 0
+      building.roof = building.base + parthenon(mesh, temple, PARTHENON.angle, building.base)
+      solid.push(building)
+      continue
+    }
+    if (opera && Math.hypot(building.centre[0] - opera[0], building.centre[1] - opera[1]) < 95) {
+      // The other map cuts it up. The largest piece stands for all of them.
+      if (opera.drawn || whole.some(other => other.area > building.area && Math.hypot(other.centre[0] - opera[0], other.centre[1] - opera[1]) < 95)) continue
+      opera.drawn = true
+      mesh.anchor = [0, 0]
+      mesh.sink = 0
+      building.base = building.floor = Math.max(1, groundAt(...building.centre))
+      operaHouse(mesh, opera, building.base)
+      building.bottom = 0
+      // The podium is solid. The player may fly between the sails.
+      building.roof = building.base + 11
       solid.push(building)
       continue
     }

@@ -596,6 +596,17 @@ Look chapel(vec3 base, vec2 uv, int flag, float seed, float aa) {
   if (wood) {
     raised(look, vec2(min(uv.x, width - uv.x), 0.0), vec2(.14, 99.0), .02, trim, aa);
   }
+  if (top > 26.0 && uv.y > 12.0 && uv.y < top - 1.5) {
+    // The towers of a great church are open to the wind and the bells: rows of tall slits, one above the other.
+    float slits = max(2.0, floor(width / 2.3)), step_ = width / slits, tier = 6.4;
+    vec2 q = vec2((fract(uv.x / step_) - .5) * step_, (fract((uv.y - 12.0) / tier) - .5) * tier);
+    float reach = 2.15, open = length(vec2(q.x, max(abs(q.y) - reach, 0.0))) - .36;
+    float fade = 1.0 - smoothstep(.5, 1.6, aa);
+    look.colour = mix(look.colour * mix(.86, 1.0, fade), base * 1.12, covered(open - .16, aa) * fade);
+    look.colour = mix(look.colour, vec3(.035, .032, .03), covered(open, aa) * fade * .9);
+    look.colour *= 1.0 - .35 * covered(abs(q.y - tier * .5) - .1, aa) * fade - .35 * covered(abs(q.y + tier * .5) - .1, aa) * fade;
+    return look;
+  }
   vec2 p;
   float radius, body;
   if (uv.y > top + .02) {
