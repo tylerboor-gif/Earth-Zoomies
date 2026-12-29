@@ -494,7 +494,7 @@ export class CityBuildings {
     return roof
   }
 
-  /** Whether the street map shows a river, lake or sea here. Undefined where no tile is loaded. */
+  /** Whether the street map shows a river, lake or sea here. Undefined where no tile is loaded, or its map (the packaged one of Sydney) leaves water out. */
   isWater(lat, lon) {
     if (!this.inRange) return undefined
     const point = toTile(lat, lon)

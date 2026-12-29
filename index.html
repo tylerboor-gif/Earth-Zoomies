@@ -4,9 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#070b12">
-  <meta name="description" content="A free-flight Superman sandbox with ragdoll crash physics on a Photorealistic 3D globe.">
+  <meta name="description" content="A free-flight Superman sandbox with parachutes and superhero landings on a Photorealistic 3D globe.">
   <meta property="og:title" content="Earth Zoomies">
-  <meta property="og:description" content="A free-flight Superman sandbox with ragdoll crash physics on a Photorealistic 3D globe.">
+  <meta property="og:description" content="A free-flight Superman sandbox with parachutes and superhero landings on a Photorealistic 3D globe.">
   <link rel="icon" href="data:,">
   <title>Earth Zoomies</title>
 </head>
@@ -65,7 +65,7 @@
         <div class="telemetry-footer"><span id="position" class="position"></span><span id="suit-wear" class="position">Suit wear 0%</span></div>
       </div>
       <div class="quick-controls">
-        <span id="input-hint"><kbd>W A S D</kbd> Move <kbd>G</kbd> Ragdoll <kbd>V</kbd> View <kbd>Shift + M</kbd> Cursor</span>
+        <span id="input-hint"><kbd>W A S D</kbd> Move <kbd>G</kbd> Parachute <kbd>V</kbd> View <kbd>Shift + M</kbd> Cursor</span>
         <button id="pause" class="lite-button" type="button"><kbd>Esc</kbd> Pause</button>
       </div>
       <button id="capture" class="capture lite-button" type="button" hidden>Click to look</button>
@@ -166,10 +166,19 @@
             </dl>
           </div>
           <div class="control-group">
-            <h3 class="label">Fun and rescue</h3>
+            <h3 class="label">Parachute</h3>
             <dl class="controls-list">
-              <div><dt>Go limp and tumble</dt><dd><kbd>G</kbd></dd></div>
-              <div><dt>Stuck? Back to a hover</dt><dd><kbd>R</kbd></dd></div>
+              <div><dt>Open it / cut it away</dt><dd><kbd>G</kbd></dd></div>
+              <div><dt>Turn</dt><dd><kbd>A</kbd> <kbd>D</kbd></dd></div>
+              <div><dt>Glide ahead / slow down</dt><dd><kbd>W</kbd> <kbd>S</kbd></dd></div>
+              <div><dt>Back to flying</dt><dd><kbd>Space</kbd></dd></div>
+              <div><dt>Superhero landing</dt><dd>Land without it</dd></div>
+            </dl>
+          </div>
+          <div class="control-group">
+            <h3 class="label">Rescue</h3>
+            <dl class="controls-list">
+                            <div><dt>Stuck? Back to a hover</dt><dd><kbd>R</kbd></dd></div>
             </dl>
           </div>
           <div class="control-group">
@@ -189,7 +198,7 @@
           <label class="setting">Units <select id="units"><option value="imperial">Imperial</option><option value="metric">Metric</option></select></label>
           <label class="setting">Mouse sensitivity <span class="slider"><output id="sensitivity-value"></output><input id="sensitivity" type="range" min="0.4" max="2" step="0.1"></span></label>
           <label class="setting">Sound <span class="slider"><output id="volume-value"></output><input id="volume" type="range" min="0" max="1" step="0.05"></span></label>
-          <label class="setting">Superhero landing mode <input id="superhero-landing" class="switch" type="checkbox"></label>
+          <label class="setting">Parachute opens by itself on a drop <input id="auto-parachute" class="switch" type="checkbox"></label>
           <label class="setting">Camera and speed effects <input id="speed-effects" class="switch" type="checkbox"></label>
           <label class="setting">Show frame rate <input id="frame-rate" class="switch" type="checkbox"></label>
           <button id="save-log" type="button">Save performance log</button>

@@ -61,7 +61,7 @@ const FLYER_DETAIL = { low: .8, balanced: 1.2, high: 1.65, phone: 1.5 }
 const defaults = {
   quality: byTouch ? 'phone' : 'balanced', units: 'imperial', sensitivity: 1, volume: 0.45,
   'ground-over-google': 'off',
-  'superhero-landing': false,
+  'auto-parachute': true,
   'speed-effects': !preferredMotion.matches,
   'frame-rate': false,
 }
@@ -79,6 +79,7 @@ const state = {
   calloutTime: 0,
   bank: 0,
   lookImpulse: 0,
+  levelView: 0,
   cursorFree: false,
   showHUD: true,
   hintTime: 0,
@@ -125,6 +126,7 @@ let orbitTime = 0
 let hudClock = 0
 let lastBoom = 0
 let lastImpact = 0
+let lastChute = 0
 let lastMode
 let lastCrashPhase
 let dropSequence = 0
@@ -141,7 +143,7 @@ function loadSettings() {
       sensitivity: Number.isFinite(saved.sensitivity) ? Math.min(2, Math.max(.4, saved.sensitivity)) : defaults.sensitivity,
       volume: Number.isFinite(saved.volume) ? Math.min(1, Math.max(0, saved.volume)) : defaults.volume,
       'ground-over-google': ['auto', 'on', 'off'].includes(saved['ground-over-google']) ? saved['ground-over-google'] : defaults['ground-over-google'],
-      'superhero-landing': typeof saved['superhero-landing'] === 'boolean' ? saved['superhero-landing'] : defaults['superhero-landing'],
+      'auto-parachute': typeof saved['auto-parachute'] === 'boolean' ? saved['auto-parachute'] : defaults['auto-parachute'],
       'speed-effects': typeof saved['speed-effects'] === 'boolean' ? saved['speed-effects'] : defaults['speed-effects'],
       'frame-rate': typeof saved['frame-rate'] === 'boolean' ? saved['frame-rate'] : defaults['frame-rate'],
     }
@@ -844,11 +846,12 @@ window.addEventListener('keydown', event => {
     world.resetFollowCamera()
   }
   if (event.code === 'KeyG' && !event.repeat) {
-    if (flight.goLimp()) {
-      state.drop = null
+    // What opens is told in the game loop, which also sees it open by itself.
+    if (flight.toggleParachute() === 'cut') {
       state.cruiseSpeed = null
       state.camera = 'chase'
-      announce('Ragdoll dive · Brace for impact', 2.4)
+      tellApp('tap', 'light')
+      announce('Parachute cut · G to open it again · Ride it down for a superhero landing', 3.6)
     }
     return
   }
@@ -915,10 +918,9 @@ function updateHUD() {
   const travel = scale > 1.05 ? ` · ${Number(scale.toFixed(1))}× travel` : ''
   setText('mach', `Mach ${flight.mach.toFixed(2)}${travel}`)
   const crashLabel = flight.impactKind === 'water' ? (flight.submerged > 0 ? 'Underwater' : 'Skipping')
-    : flight.crashStyle === 'superhero'
-    ? (flight.crashPhase === 'recovering' ? 'Rising' : 'Superhero landing')
-    : (flight.crashPhase === 'stunned' ? 'Crumpled' : flight.crashPhase === 'rebound' ? 'Ragdoll' : 'Recovering')
-  const labels = { drop: 'Free fall', crash: crashLabel, ground: 'On foot', jump: 'Jumping', flight: 'In flight' }
+    : flight.crashStyle === 'recoil' ? 'Knocked back'
+    : flight.crashPhase === 'recovering' ? 'Rising' : 'Superhero landing'
+  const labels = { drop: 'Free fall', chute: 'Parachute', crash: crashLabel, ground: 'On foot', jump: 'Jumping', flight: 'In flight' }
   const mode = flight.mode === 'flight' && flight.altitude >= MAX_ALTITUDE - 2 ? 'Flight ceiling' : flight.mode === 'flight' && flight.mach >= 3.2
     ? 'Hypersonic'
     : flight.mode === 'flight' && flight.mach >= 1
@@ -989,7 +991,7 @@ function animate(now) {
   const motion = settings['speed-effects']
   let impact = 0
   if (playing && !state.pendingDrop) {
-    if (flight.mode === 'drop' && drop) {
+    if ((flight.mode === 'drop' || flight.mode === 'chute') && drop) {
       drop.elapsed += dt
       if (!drop.measured) settleDropGround(drop)
     }
@@ -1000,7 +1002,7 @@ function animate(now) {
       forward: state.cruiseSpeed === null ? forwardInput : 0, strafe: strafeInput, run: running,
       brake, jump: pressed('Space'), jumpPressed, ascend: pressed('Space'), descend: pressed('KeyC'),
       cruiseSpeed: state.cruiseSpeed,
-      landingStyle: settings['superhero-landing'] ? 'superhero' : 'ragdoll',
+      autoChute: settings['auto-parachute'],
       isWater: overWater,
     }, sampleLandingSurface, traceBuildings, resolveBuildingInterior)
     const crossing = world.advanceWonder(previous, flight)
@@ -1014,8 +1016,23 @@ function animate(now) {
     const bankTarget = Math.max(-.68, Math.min(.68, bank + state.lookImpulse))
     state.bank += (bankTarget - state.bank) * (1 - Math.exp(-dt * 6))
     // Lift the view off the ground however the fall ends, even rolling off a roof.
-    if ((lastMode === 'crash' && flight.mode !== 'crash') || (lastMode === 'drop' && flight.mode === 'ground')) {
+    if ((lastMode === 'crash' && flight.mode !== 'crash') || ((lastMode === 'drop' || lastMode === 'chute') && flight.mode === 'ground')) {
       flight.pitch = -.09
+    }
+    if (lastChute !== flight.chuteCount) {
+      state.cruiseSpeed = null
+      state.levelView = 2.2
+      // From the opening fall, seen through his own eyes, the view moves out to show the canopy.
+      if (state.openingDrop) state.camera = 'chase'
+      state.openingDrop = false
+      tellApp('tap', 'light')
+      announce('Parachute open · Steer to your spot · G to cut it · Space to fly', 5)
+    }
+    // He was looking straight down. The view comes up until the canopy and the ground are both in it.
+    if (flight.mode !== 'chute') state.levelView = 0
+    else if (state.levelView > 0) {
+      state.levelView -= dt
+      flight.pitch += (-.36 - flight.pitch) * (1 - Math.exp(-dt * 2.6))
     }
     if (flight.mode === 'ground' && lastMode !== 'ground') {
       state.cruiseSpeed = null
@@ -1023,8 +1040,8 @@ function animate(now) {
         state.openingDrop = false
         state.camera = 'chase'
       }
-      if (lastMode === 'drop' || lastMode === 'crash') {
-        announce('W + Shift + Space to launch · G mid-air to ragdoll', 6)
+      if (lastMode === 'drop' || lastMode === 'crash' || lastMode === 'chute') {
+        announce('W + Shift + Space to launch · G in the air for your parachute', 6)
       }
     }
     if (flight.mode === 'crash' && lastMode !== 'crash') {
@@ -1032,13 +1049,13 @@ function animate(now) {
       state.openingDrop = false
       state.cruiseSpeed = null
     }
-    if (flight.mode === 'drop' && drop && !drop.revealed && flight.altitude - drop.ground < 695) {
+    if ((flight.mode === 'drop' || flight.mode === 'chute') && drop && !drop.revealed && flight.altitude - drop.ground < 695) {
       drop.revealed = true
       announce(drop.name, 2.5)
     }
     if (flight.mode === 'flight' && lastMode !== 'flight' && lastMode !== 'crash'
       && state.target?.id !== BABYLON.id && state.target?.id !== RHODES.id && state.target?.id !== GIZA.id && state.target?.id !== PHAROS.id && state.target?.id !== OLYMPIA.id && state.target?.id !== MAUSOLEUM.id && state.target?.id !== ARTEMIS.id) {
-      announce('Hold Shift + W to build speed · G to ragdoll · X to hover', 4)
+      announce('Hold Shift + W to build speed · X to hover · G for your parachute', 4)
     }
     if (lastBoom !== flight.boomCount) {
       tellApp('tap', 'heavy')
@@ -1050,20 +1067,19 @@ function animate(now) {
       const imperial = settings.units === 'imperial'
       const speed = number.format(flight.impactSpeed * (imperial ? 2.236936 : 3.6))
       const unit = imperial ? 'mph' : 'km/h'
-      if (flight.mode === 'crash' && flight.crashStyle === 'superhero' && flight.impactKind !== 'wall') {
+      if (flight.mode === 'crash' && flight.crashStyle === 'hero') {
         announce(`Superhero landing · ${speed} ${unit}`, 2.6)
       } else {
-        const kind = flight.impactKind === 'water' ? (flight.submerged > 0 ? 'Cannonball' : 'Skipping stone') : flight.impactKind === 'wall' ? 'Wall splat' : flight.mode === 'crash' ? 'Ragdoll wipeout' : 'Hard landing'
+        const kind = flight.impactKind === 'water' ? (flight.submerged > 0 ? 'Cannonball' : 'Skipping stone') : flight.impactKind === 'wall' ? 'Into the wall' : 'Hard landing'
         announce(`${kind} · ${speed} ${unit} · Suit wear ${number.format(flight.wear * 100)}%`, 3.2)
       }
     }
-    if (flight.crashPhase !== lastCrashPhase && flight.crashPhase === 'stunned' && flight.crashStyle !== 'superhero' && (flight.impactKind !== 'water' || flight.ragdollBounces)) {
-      const bounces = flight.ragdollBounces
-      if (flight.impactKind === 'water') announce(`${bounces} ${bounces === 1 ? 'skip' : 'skips'}, then under`, 2)
-      else announce(bounces > 0 ? `Crumpled after ${bounces} ${bounces === 1 ? 'bounce' : 'bounces'} · Shaking it off…` : 'Crumpled · Shaking it off…', 1.7)
+    if (flight.crashPhase !== lastCrashPhase && flight.crashPhase === 'stunned' && flight.impactKind === 'water' && flight.waterSkips) {
+      announce(`${flight.waterSkips} ${flight.waterSkips === 1 ? 'skip' : 'skips'}, then under`, 2)
     }
     if (crossing) announceWonderCrossing(crossing)
     lastImpact = flight.impactCount
+    lastChute = flight.chuteCount
     lastBoom = flight.boomCount
     lastMode = flight.mode
     lastCrashPhase = flight.crashPhase
@@ -1077,8 +1093,8 @@ function animate(now) {
     }
   }
 
-  const falling = flight.mode === 'drop' && drop
-  const view = falling ? dropView(drop.elapsed, flight.altitude - drop.ground, motion) : undefined
+  const falling = (flight.mode === 'drop' || flight.mode === 'chute') && drop
+  const view = falling && flight.cinematicDrop ? dropView(drop.elapsed, flight.altitude - drop.ground, motion) : undefined
   if (playing || world.google.active !== world.googleDisplayed) {
     performanceLog.time('world', () => world.follow(flight, { firstPerson: state.camera === 'first', dt, bank: state.bank, speedEffects: motion, dropView: view }))
     if (falling && !world.realm) clouds.draw(world.scene.camera, drop, settings.quality, world.google.elevationOffset(flight.lat, flight.lon))
@@ -1096,7 +1112,8 @@ function animate(now) {
       liftInput: Number(pressed('Space')) - Number(pressed('KeyC')),
       crashProgress: flight.crashProgress, crashStrength: flight.crashStrength,
       crashPhase: flight.crashPhase, crashStyle: flight.crashStyle,
-      ragdollBounces: flight.ragdollBounces, impactKind: flight.impactKind,
+      waterSkips: flight.waterSkips, impactKind: flight.impactKind,
+      chute: flight.chute, chuteCount: flight.chuteCount, brakes: flight.brakes, diving: flight.mode === 'drop' && !flight.cinematicDrop,
       dropTurbulence: view?.turbulence ?? 0,
       pitch: flight.pitch, bank: state.bank, altitude: flight.altitude,
       travelPitch: flight.travelPitch, verticalSpeed: flight.verticalSpeed, launchProgress: flight.launchProgress,

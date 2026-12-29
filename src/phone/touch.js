@@ -7,13 +7,13 @@ const MARKUP = `
   <div class="stick-zone" data-part="stick"><div class="stick"><i></i></div><span class="thumb-hint">Move</span></div>
   <span class="thumb-hint look-hint">Drag to look</span>
   <div class="thumb-buttons">
-    <button type="button" data-tap="KeyG" data-in="air" class="pill limp">Go limp</button>
+    <button type="button" data-tap="KeyG" data-in="air chute fall" class="pill canopy">Parachute</button>
     <button type="button" data-tap="KeyF" data-in="air" class="pill hold">Hold speed</button>
-    <button type="button" data-hold="Space" class="round rise"><b></b><span></span></button>
+    <button type="button" data-hold="Space" data-in="air ground" class="round rise"><b></b><span></span></button>
     <button type="button" data-hold="KeyC" data-in="air" class="round sink"><b></b><span>Down</span></button>
     <button type="button" data-hold="KeyX" data-in="air" class="round brake"><b></b><span>Brake</span></button>
-    <button type="button" data-part="fly" data-in="ground" class="round fly"><b></b><span>Fly</span></button>
-    <div data-part="boost" class="boost" role="button"><i></i><span></span></div>
+    <button type="button" data-part="fly" data-in="ground chute" class="round fly"><b></b><span>Fly</span></button>
+    <div data-part="boost" data-in="air ground" class="boost" role="button"><i></i><span></span></div>
   </div>
   <button type="button" data-tap="KeyV" class="lite-button view-button">View</button>`
 
@@ -25,7 +25,12 @@ const CONTROLS = `
     <div><dt>Look and aim</dt><dd>Drag the right side</dd></div>
     <div><dt>Stop in the air</dt><dd>Brake</dd></div>
     <div><dt>Keep this speed</dt><dd>Hold speed</dd></div>
-    <div><dt>Tumble out of the sky</dt><dd>Go limp</dd></div>
+  </dl></div>
+  <div class="control-group"><h3 class="label">Parachute</h3><dl class="controls-list">
+    <div><dt>Open it in the air</dt><dd>Parachute</dd></div>
+    <div><dt>Steer it</dt><dd>Left thumb</dd></div>
+    <div><dt>Let go of it</dt><dd>Cut loose</dd></div>
+    <div><dt>Back to flying</dt><dd>Fly</dd></div>
   </dl></div>
   <div class="control-group"><h3 class="label">On foot</h3><dl class="controls-list">
     <div><dt>Walk</dt><dd>Left thumb</dd></div>
@@ -39,8 +44,10 @@ const CONTROLS = `
 
 // What the game says about keys, said about thumbs.
 const WORDS = [
-  ['W + Shift + Space to launch · G mid-air to ragdoll', 'Tap Fly to take off'],
-  ['Hold Shift + W to build speed · G to ragdoll · X to hover', 'Hold Boost to build speed · Drag it to steer'],
+  ['W + Shift + Space to launch · G in the air for your parachute', 'Tap Fly to take off'],
+  ['Hold Shift + W to build speed · X to hover · G for your parachute', 'Hold Boost to build speed · Drag it to steer'],
+  ['Steer to your spot · G to cut it · Space to fly', 'Left thumb steers'],
+  ['G to open it again · Ride it down', 'Tap Parachute to open it again · Ride it down'],
   ['W to fly · X to hover', 'Hold Boost to fly'],
 ]
 export const inThumbs = text => WORDS.reduce((said, [keys, thumbs]) => said.replace(keys, thumbs), text)
@@ -186,11 +193,12 @@ export class TouchControls {
 
   /** Which buttons make sense now, and how far the boost has come. */
   show({ mode, speed }, cruising) {
-    const kind = mode === 'flight' ? 'air' : mode === 'ground' || mode === 'jump' ? 'ground' : 'none'
+    const kind = mode === 'flight' ? 'air' : mode === 'ground' || mode === 'jump' ? 'ground' : mode === 'chute' ? 'chute' : mode === 'drop' ? 'fall' : 'none'
     if (kind !== this.mode) {
       this.mode = this.root.dataset.mode = kind
       // Let go of buttons that are about to vanish under the thumb.
-      if (kind === 'none') this.endBoost()
+      if (kind !== 'air' && kind !== 'ground') this.endBoost()
+      this.root.querySelector('.canopy').textContent = kind === 'chute' ? 'Cut loose' : 'Parachute'
       this.boost.lastElementChild.textContent = kind === 'ground' ? 'Run' : 'Boost'
       this.root.querySelector('.rise span').textContent = kind === 'ground' ? 'Jump' : 'Up'
     }

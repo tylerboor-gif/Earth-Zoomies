@@ -42,10 +42,14 @@ body:has(#input-hint[data-shown="false"]) .thumb-hint { opacity: 0; }
 .fly { background: var(--lime); border-color: var(--lime); color: #131a0b; }
 .round[data-held="true"] { background: #f5f7f1; color: #0a121c; }
 .pill { position: absolute; bottom: calc(var(--bottom) + 188px); min-height: 40px; padding: 0 13px; border: 1.5px solid #ffffff40; border-radius: 20px; background: #0a121c99; color: #f5f7f1; font-size: 12px; font-weight: 700; }
-.limp { right: calc(var(--right) + 2px); }
-.hold { right: calc(var(--right) + 80px); }
+.canopy { right: calc(var(--right) + 2px); }
+.hold { right: calc(var(--right) + 100px); }
+/* Falling or hanging from it, the parachute is what the thumb is there for. */
+.thumbs:is([data-mode="fall"], [data-mode="chute"]) .canopy { bottom: calc(var(--bottom) + 8px); min-height: 60px; min-width: 128px; border-radius: 30px; font-size: 15px; font-weight: 800; }
+.thumbs[data-mode="fall"] .canopy { background: var(--lime); border-color: var(--lime); color: #131a0b; }
 .hold[data-on="true"] { background: var(--lime); border-color: var(--lime); color: #131a0b; }
-.thumbs[data-mode="ground"] [data-in="air"], .thumbs[data-mode="air"] [data-in="ground"] { display: none; }
+.thumbs[data-mode="ground"] [data-in]:not([data-in~="ground"]), .thumbs[data-mode="air"] [data-in]:not([data-in~="air"]),
+.thumbs[data-mode="chute"] [data-in]:not([data-in~="chute"]), .thumbs[data-mode="fall"] [data-in]:not([data-in~="fall"]) { display: none; }
 
 .boost { right: calc(var(--right) + 2px); bottom: calc(var(--bottom) + 2px); width: 98px; height: 98px; border: 0; font-size: 15px; font-weight: 800; background: conic-gradient(var(--lime) calc(var(--charge, 0) * 360deg), #ffffff3d 0); }
 .boost i { position: absolute; inset: 6px; border-radius: 50%; background: #0c1722; transition: background .12s; }

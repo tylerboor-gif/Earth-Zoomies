@@ -457,16 +457,8 @@ export function createCape(skin, wear, daylight) {
     geometry.attributes.normal.needsUpdate = true;
   }
 
-  /** A still copy for the replicas, in the model's own space. */
-  function snapshot() {
-    if (!settled) return null;
-    const copy = geometry.clone();
-    copy.applyMatrix4(new THREE.Matrix4().copy(skin.matrixWorld).invert());
-    return new THREE.Mesh(copy, material);
-  }
-
   return {
-    mesh, update, snapshot,
+    mesh, update,
     get tangle() { return tangle(); },
     forget() { settled = false; },
     dispose() { geometry.dispose(); material.dispose(); },

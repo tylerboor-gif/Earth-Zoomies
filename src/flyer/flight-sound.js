@@ -83,15 +83,33 @@ function waterSplash(rate) {
   });
 }
 
-function splatPop(rate) {
-  let squelch = 0;
-  return render(rate, 0.30, t => {
+// Cloth rattling out of the pack, faster and faster, until the canopy fills with a thump.
+function canopyOpening(rate) {
+  let low = 0, body = 0, beat = 0, slap = 0;
+  return render(rate, 1.7, t => {
     const n = Math.random() * 2 - 1;
-    squelch = squelch * 0.78 + n * 0.22;
-    const popFreq = 165 + 480 * Math.exp(-t * 36) + 210 * Math.exp(-Math.max(0, t - 0.045) * 42);
-    const bubble = Math.sin(t * TAU * popFreq) * strikeEnvelope(t, 420, 24);
-    const wet = squelch * (strikeEnvelope(t, 650, 32) + strikeEnvelope(t - 0.055, 520, 28) * 0.75);
-    return Math.tanh((bubble * 0.85 + wet * 1.45) * 1.55) * (1 - ease(0.24, 0.30, t));
+    low += (n - low) * .30;
+    body += (n - body) * .03;
+    beat += (16 + 26 * ease(0, .55, t)) / rate;
+    if (beat >= 1) { beat -= 1; slap = .5 + Math.random() * .5; }
+    slap *= Math.exp(-85 / rate);
+    const rattle = (low * 1.3 + n * .15) * slap * ease(0, .08, t) * (1 - ease(.5, .75, t));
+    const thump = Math.sin(TAU * (52 * t + 3.2 * (1 - Math.exp(-(t - .56) * 14)))) * strikeEnvelope(t - .56, 260, 9) * .95;
+    const gust = body * 5.5 * strikeEnvelope(t - .54, 60, 4.2) + low * .55 * strikeEnvelope(t - .55, 300, 13);
+    const settle = low * .22 * ease(.65, .8, t) * (1 - ease(1.0, 1.7, t)) * (.6 + .4 * Math.sin(t * TAU * 9));
+    return Math.tanh((rattle + (t > .54 ? thump + gust : 0) + settle) * 1.25) * (1 - ease(1.55, 1.7, t));
+  });
+}
+
+// Two buckles let go, and the cloth snaps away.
+function canopyCut(rate) {
+  let low = 0;
+  return render(rate, .7, t => {
+    const n = Math.random() * 2 - 1;
+    low += (n - low) * .35;
+    const click = at => (n * .5 + Math.sin(TAU * 2350 * t) * .5) * strikeEnvelope(t - at, 3000, 170);
+    const whip = low * strikeEnvelope(t - .06, 70, 9) * (.6 + .4 * Math.sin(TAU * 27 * t));
+    return Math.tanh((click(0) * .8 + click(.045) * .6 + whip * 1.1) * 1.3) * (1 - ease(.55, .7, t));
   });
 }
 
@@ -121,7 +139,8 @@ export const RECIPES = {
   windRight: windLoop,
   thud: groundThud,
   oof,
-  splat: splatPop,
+  chuteOpen: canopyOpening,
+  chuteCut: canopyCut,
   splash: waterSplash,
   boom: sonicBoom,
   surge: hypersonicSurge,
@@ -318,12 +337,6 @@ export class FlightSound {
     if (tumble || strength >= .56) this.play('oof', .76 + strength * .22, .045, .99 - strength * .045);
   }
 
-  bounceHit(strength) {
-    if (!this.audible) return;
-    this.play('thud', .24 + strength * .46, 0, .95 + Math.random() * .38);
-    if (strength > .25) this.play('oof', .45 + strength * .35, .02, .92 + Math.random() * .26);
-  }
-
   heroSlam(strength) {
     if (!this.audible) return;
     this.play('thud', .55 + strength * .45, 0, .68);
@@ -339,14 +352,14 @@ export class FlightSound {
     return true;
   }
 
-  splatMultiply(strength = 1) {
+  chuteOpen(strength) {
     if (!this.audible) return;
-    this.play('splat', .56 + strength * .30, 0, .94 + Math.random() * .14);
-    this.play('splat', .38 + strength * .20, .06, 1.18 + Math.random() * .18);
-    // Comedic staggered chorus of mini-oofs as the 7 clones explode outward
-    for (let i = 0; i < 4; i++) {
-      this.play('oof', .26 + strength * .16, .04 + i * .065 + Math.random() * .03, .84 + Math.random() * .42);
-    }
+    this.play('chuteOpen', .42 + strength * .45, 0, .94 + Math.random() * .1);
+  }
+
+  chuteCut() {
+    if (!this.audible) return;
+    this.play('chuteCut', .6);
   }
 
   step(strength) {
@@ -357,11 +370,6 @@ export class FlightSound {
   splash(strength) {
     if (!this.audible) return;
     this.play('splash', .16 + strength * .84, 0, (1.42 - strength * .62) * (.95 + Math.random() * .1));
-  }
-
-  cloneThud(strength = .4) {
-    if (!this.audible) return;
-    this.play('thud', clamp(.14 + strength * .24, .08, .42), 0, 1.05 + Math.random() * .45);
   }
 
   dispose() {
