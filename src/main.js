@@ -6,6 +6,7 @@ import { EarthWorld } from './world.js'
 import { AvatarEffects } from './avatar.js'
 import { Flight, bearingBetween, distanceBetween, MAX_ALTITUDE } from './flight.js'
 import { FrameRate } from './frame-rate.js'
+import { PerformanceLog, describeMachine, saveText } from './performance-log.js'
 import { PLACES, loadLocalPlaces, searchLocalPlaces, searchPlaces } from './places.js'
 import { DROP_HEIGHT, DropClouds, dropView } from './drop-visuals.js'
 import { BABYLON } from './wonders/babylon-layout.js'
@@ -60,6 +61,8 @@ const defaults = {
   'frame-rate': false,
 }
 const storageKey = 'earth-zoomies-settings-v1'
+// The most a player who pressed Play early waits for the first drop to be prepared, in ms.
+const LONGEST_WAIT = 14000
 const state = {
   screen: 'welcome',
   camera: 'chase',
@@ -102,6 +105,8 @@ let effects
 let jumpPressed = false
 let pilotWarmed = false
 let pilotReady = false
+// When the player pressed Play before the first drop was ready.
+let waitingSince = 0
 let sceneryStatus = 'open'
 let dragging = false
 let lockPending = false
@@ -143,6 +148,15 @@ function showSliderValues() {
   byId('sensitivity-value').textContent = `${settings.sensitivity.toFixed(1)}×`
   byId('volume-value').textContent = settings.volume > 0 ? `${Math.round(settings.volume * 100)}%` : 'Off'
 }
+
+const performanceLog = new PerformanceLog()
+performanceLog.watch(globalThis.WebGL2RenderingContext?.prototype)
+byId('save-log').addEventListener('click', () => {
+  const { width, height } = world.pictureState
+  saveText('earth-zoomies-performance.txt', performanceLog.text({
+    ...describeMachine(world.scene.context._gl), graphics: `${settings.quality}, drawn at ${width} x ${height}`, google: world.google.active ? 'on' : 'off',
+  }))
+})
 
 const frameRate = new FrameRate(byId('hud').parentElement)
 frameRate.show(settings['frame-rate'])
@@ -194,10 +208,14 @@ function announce(message, seconds = 3.5) {
   state.calloutTime = seconds
 }
 
-/** Says how far the first drop has loaded. Play works all along; it is only smoother afterwards. */
+function prepared() {
+  return Boolean(world.rehearsal?.done) && (pilotReady || !effects)
+}
+
+/** Says how far the first drop has loaded. Whoever presses Play early waits a little, because a fall that still prepares its pictures stops again and again. */
 function updatePreparation() {
   const { rehearsal } = world
-  const ready = Boolean(rehearsal?.done) && (pilotReady || !effects)
+  const ready = prepared()
   const share = world.rehearsed * .9 + (ready ? .1 : 0)
   if (state.preparation !== share) {
     state.preparation = share
@@ -206,7 +224,8 @@ function updatePreparation() {
   }
   const { name } = openingCity
   setText('load-status', sceneryStatus === 'loading' ? 'Connecting to Google Photorealistic 3D…'
-    : !ready ? `Preparing your first drop: ${name}. You can jump now, but it is smoother once this line fills.`
+    : waitingSince ? `Dropping into ${name} in a moment. Press Play again to go at once.`
+    : !ready ? `Preparing your first drop: ${name}.`
       : sceneryStatus === 'active' ? `Google Photorealistic 3D is on. First drop: ${name}.`
         : rehearsal.late ? `You can drop now. Parts of ${name} are still loading and will fill in as you fall.`
           : `The world is ready. First drop: ${name}.`)
@@ -341,6 +360,7 @@ function setDestination(place, notify = false) {
 async function dropAt(place, opening = false) {
   const sequence = ++dropSequence
   const wonder = place.id === BABYLON.id || place.id === RHODES.id || place.id === GIZA.id || place.id === PHAROS.id || place.id === OLYMPIA.id || place.id === MAUSOLEUM.id || place.id === ARTEMIS.id
+  if (!opening) performanceLog.event(wonder ? 'into a wonder' : 'later drop')
   world.leaveWonder()
   const lat = place.spawnLatitude
   const lon = place.spawnLongitude
@@ -673,12 +693,27 @@ byId('google-key-remove').addEventListener('click', async () => {
 
 play.addEventListener('click', () => {
   if (!world || state.screen !== 'welcome') return
+  if (!waitingSince && !prepared()) {
+    waitingSince = performance.now()
+    world.hurryRehearsal()
+    updatePreparation()
+    effects?.unlockAudio()
+    // Browsers only hand over the mouse right after a click.
+    lockLook()
+    return
+  }
+  launch()
+})
+
+function launch() {
+  performanceLog.event(prepared() ? 'first drop' : 'first drop, before everything was ready')
+  waitingSince = 0
   setScreen('playing')
   showHints(60)
   effects?.unlockAudio()
   lockLook()
   void dropAt(openingCity, true)
-})
+}
 byId('pause').addEventListener('click', pause)
 byId('resume').addEventListener('click', resume)
 byId('return-globe').addEventListener('click', () => {
@@ -713,7 +748,7 @@ for (const type of ['pointerlockchange', 'webkitpointerlockchange']) {
   document.addEventListener(type, () => {
     lockPending = false
     if (pointerLocked()) everLocked = true
-    if (pointerLocked() && (state.cursorFree || state.screen !== 'playing')) unlockLook()
+    if (pointerLocked() && (state.cursorFree || state.screen !== 'playing' && !waitingSince)) unlockLook()
     if (!pointerLocked() && state.screen === 'playing' && !state.cursorFree) pause()
     updateCapture()
   })
@@ -896,10 +931,14 @@ function animate(now) {
     }
     updatePreparation()
     world.orbit(orbitTime)
+    if (waitingSince && (prepared() || performance.now() - waitingSince > LONGEST_WAIT)) launch()
     return
   }
 
-  const playing = state.screen === 'playing'
+  const playing = state.screen === 'playing', started = performance.now()
+  performanceLog.frame(playing ? gap * 1000 : 0, {
+    mode: world.realm ? 'wonder' : flight.mode, height: Math.round((flight.altitude - flight.ground) / 10) * 10, step: world.pictureState.step ?? settings.quality, draws: world.drawCount,
+  })
   if (playing && !state.pendingDrop) world.tuneResolution(dt, flight.altitude - flight.ground)
   // A gap of seconds is a pause or a hidden window, and no frame.
   if (playing && gap < 3) frameRate.frame(gap, world.pictureState)
@@ -1000,7 +1039,7 @@ function animate(now) {
   const falling = flight.mode === 'drop' && drop
   const view = falling ? dropView(drop.elapsed, flight.altitude - drop.ground, motion) : undefined
   if (playing || world.google.active !== world.googleDisplayed) {
-    world.follow(flight, { firstPerson: state.camera === 'first', dt, bank: state.bank, speedEffects: motion, dropView: view })
+    performanceLog.time('world', () => world.follow(flight, { firstPerson: state.camera === 'first', dt, bank: state.bank, speedEffects: motion, dropView: view }))
     if (falling && !world.realm) clouds.draw(world.scene.camera, drop, settings.quality, world.google.elevationOffset(flight.lat, flight.lon))
     else clouds.hide()
   } else {
@@ -1009,7 +1048,7 @@ function animate(now) {
 
   // Paused, he needs drawing only once, unless something wiped him.
   if (playing || state.screen !== effectScreen || effects?.stale) {
-    effects?.update(dt, {
+    performanceLog.time('flyer', () => effects?.update(dt, {
       mode: flight.mode, firstPerson: state.camera === 'first',
       speed: flight.speed, mach: flight.mach, wear: flight.wear,
       impact, acceleration: flight.acceleration, boosting: flight.boosting, braking: flight.braking,
@@ -1035,9 +1074,10 @@ function animate(now) {
       gardenWater: world.gardenWaterLevel(flight), running,
       boom: flight.boom, boomCount: flight.boomCount, boomTier: flight.boomTier,
       paused: !playing, speedEffects: settings['speed-effects'],
-    })
+    }))
     effectScreen = state.screen
   }
+  performanceLog.tally.work = performance.now() - started
   hudClock += dt
   if (hudClock >= .09 || firstPerson !== (state.camera === 'first')) {
     hudClock = 0

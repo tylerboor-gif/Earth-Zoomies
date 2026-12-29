@@ -29,6 +29,8 @@ import { CityBuildings } from './buildings.js'
 import { LaserSurvey } from './lidar/survey.js'
 import { SUNWARD } from './sun.js'
 import { Turns } from './turns.js'
+import { Uploads } from './uploads.js'
+import { pixelsOf } from './pixels.js'
 import { YorkAerial } from './nyc-aerial.js'
 import { AddressAerial, createChicagoAerial } from './address-aerial.js'
 import { CLOUD_GATE, createChicagoLandmark } from './chicago-landmark.js'
@@ -38,6 +40,7 @@ import { RealPlaces } from './real-places.js'
 import { createGroundDetail } from './ground-detail.js'
 import { Daylight } from './daylight.js'
 import { takeTurns } from './shadow-turns.js'
+import { keepShaders, steadyGlobe, steadyShadows } from './steady-shaders.js'
 import { Picture } from './picture.js'
 import { levelTile } from './level-ground.js'
 import { frontNear, frontIn, frontUrl, loadFront } from './riverfront/front.js'
@@ -136,9 +139,6 @@ class TerrariumTiles {
     this.downloadQueue = []
     this.focus = new Cartographic()
     this.hasFocus = false
-    this.canvas = document.createElement('canvas')
-    this.canvas.width = this.canvas.height = TILE_EDGE
-    this.context = this.canvas.getContext('2d', { willReadFrequently: true })
     this.bundledKeys = fetch(`${BUNDLED_TERRAIN}tiles.json`)
       .then(response => response.ok ? response.json() : [])
       .then(keys => new Set(keys)).catch(() => new Set())
@@ -194,11 +194,7 @@ class TerrariumTiles {
     try {
       const blob = await this.requestTile(key, urgent)
       if (!blob) return null
-      const image = await createImageBitmap(blob, { colorSpaceConversion: 'none' })
-      this.context.clearRect(0, 0, TILE_EDGE, TILE_EDGE)
-      this.context.drawImage(image, 0, 0)
-      image.close()
-      const { data } = this.context.getImageData(0, 0, TILE_EDGE, TILE_EDGE)
+      const { arrayBufferView: data } = await pixelsOf(blob)
       const heights = new Float32Array(TILE_EDGE * TILE_EDGE)
       for (let i = 0; i < heights.length; i++) {
         const offset = i * 4
@@ -383,9 +379,14 @@ class TerrariumTiles {
 }
 
 // Heights in metres above the first city, and frames at each, that show the graphics card everything a drop needs.
-const REHEARSAL = [[1300, 4], [620, 3], [260, 3], [40, 3], [2, 3]]
+// Height, frames and how far down to look. A level view also meets the tall and the coarse ground far away, which have shaders of their own.
+const REHEARSAL = [[1300, 4, -1.1], [1300, 3, -.12], [620, 3, -1.1], [260, 3, -.3], [40, 3, -.3], [2, 3, -.3], [3200, 2, -.5], [3200, 2, -.12], [9000, 2, -1.1], [9000, 2, -.4]]
+const REHEARSAL_STREET = 5
 const REHEARSAL_PAUSE = 140
+const RICHEST = 3
 const REHEARSAL_LIMIT = 45000
+// How long to wait for the ground and the first streets once the player has pressed Play, in ms.
+const HURRY = 5000
 const OUT_OF_SIGHT = 1e7
 
 const fadeBetween = (low, high, value) => {
@@ -428,6 +429,12 @@ export class EarthWorld {
     this.scene.light = new DirectionalLight({ direction: new Cartesian3(0, 0, -1) })
     Object.assign(this.scene.shadowMap, { maximumDistance: SHADOW_REACH.at(-1)[1], darkness: .52, fadingEnabled: false, softShadows: true, size: 2048 })
     takeTurns(this.scene.shadowMap)
+    this.groundShaders = steadyGlobe(this.scene.globe)
+    steadyShadows()
+    keepShaders(this.scene.context)
+    this.uploads = new Uploads()
+    // Behind the title screen nobody minds a slow frame.
+    this.scene.preUpdate.addEventListener(() => this.uploads.step(this.rehearsing ? Infinity : undefined))
     // The shaders already know which walls face the sun, and only need the cast shadows.
     Object.assign(this.scene.shadowMap._primitiveBias, { normalShading: false, normalOffsetScale: 1.2, depthBias: .00025 })
     this.scene.highDynamicRange = false
@@ -444,14 +451,14 @@ export class EarthWorld {
     this.scene.moon.show = false
     this.viewer.useBrowserRecommendedResolution = true
     this.turns = new Turns()
-    this.addressAerial = new AddressAerial(this.viewer.imageryLayers, this.turns)
-    this.places = new RealPlaces(this.scene, this.addressAerial, this.daylight)
+    this.addressAerial = new AddressAerial(this.viewer.imageryLayers, this.turns, this.uploads)
+    this.places = new RealPlaces(this.scene, this.addressAerial, this.daylight, this.uploads)
     this.terrainTiles = new TerrariumTiles(this.places)
     this.google = new GoogleScenery(this.scene, container, onGoogleScenery)
     this.googleDisplayed = false
     this.nextCollisionHeight = 0
     this.terrain = this.terrainTiles.provider(() => this.scene.requestRender())
-    this.buildings = new CityBuildings(this.scene, (x, y, level) => this.terrainTiles.samplerForTile(x, y, level), this.addressAerial, this.daylight, this.turns)
+    this.buildings = new CityBuildings(this.scene, (x, y, level) => this.terrainTiles.samplerForTile(x, y, level), this.addressAerial, this.daylight, this.turns, this.uploads)
     this.places.streets = this.buildings.layer
     this.riverfront = new RiverfrontScene(this.scene, { photos: this.addressAerial, daylight: this.daylight, sun: this.buildings.layer.sun, onFront: front => { this.terrainTiles.front = front } })
     this.addressAerial.yards.onHomes = homes => this.buildings.setYards(homes)
@@ -1536,7 +1543,8 @@ export class EarthWorld {
     this.turns.next()
     this.places.setStreets(this.buildings.drawnArea)
     this.buildings.setPaved(this.places.surveyedArea)
-    this.shineSun(lat, lon, height)
+    // Coarse ground in full sunlight has a shader of its own. It is only met while a fall still loads.
+    this.shineSun(lat, lon, this.rehearsing && height < OUT_OF_SIGHT ? Math.min(height, 1000) : height)
     // The ground he stands on is asked for again when its first download failed or it left the cache.
     const now = performance.now()
     if (height < 4200 && now >= this.nextCollisionHeight) {
@@ -1615,24 +1623,44 @@ export class EarthWorld {
     const { spawnLatitude: lat, spawnLongitude: lon } = place
     run.ready ??= this.prepareDrop(lat, lon).catch(() => {}).then(() => { run.placed = true })
     if (!run.placed) return
-    const [height, frames] = REHEARSAL[run.step]
+    const [height, frames, pitch] = REHEARSAL[run.step]
     const ground = this.getGround(lat, lon) ?? 0
-    const flight = { lat, lon, ground, altitude: ground + height, heading: 0, travelHeading: 0, pitch: height > 300 ? -1.1 : -.3,
+    const flight = { lat, lon, ground, altitude: ground + height, heading: 0, travelHeading: 0, pitch,
       mode: 'flight', speed: 0, acceleration: 0, mach: 0 }
-    this.rehearsing = true
+    this.rehearsing = this.daylight.rehearsing = true
+    this.groundShaders.turn = run.frames
     try {
+      // Twice, because shadows are only drawn when the frame before was close to the ground too, and the title globe is not.
+      this.follow(flight, { firstPerson: true, speedEffects: false, dt: 1 })
       this.follow(flight, { firstPerson: true, speedEffects: false, dt: 1 })
       // Far above the city every close-up layer switches itself off, and the title globe is itself again.
       this.updateOutdoorScenery(flight, OUT_OF_SIGHT)
     } finally {
-      this.rehearsing = false
+      this.groundShaders.turn = 0
+      this.rehearsing = this.daylight.rehearsing = false
       this.resetFollowCamera()
     }
     // Wait for the ground and the first streets before going lower.
-    if (run.step === 0 && !(this.places.settled && this.buildings.settled)) return
+    if (run.step === 0 && !(this.places.settled && this.buildings.settled) && !(now - run.hurry > HURRY)) return
     if (++run.frames < frames) return
     run.frames = 0
+    // Down on the street, draw it once with every extra of the picture, or each would stop a later fall when it first comes on.
+    if (run.step === REHEARSAL_STREET && this.balanceResolution && (run.extras = (run.extras ?? 0) + 1) <= RICHEST) {
+      this.rich = run.extras
+      return
+    }
+    this.applyPicture()
     run.done = ++run.step === REHEARSAL.length
+  }
+
+  /** The player has pressed Play and waits: prepare what is there, and do not wait for the rest to load. */
+  hurryRehearsal() {
+    if (this.rehearsal) this.rehearsal.hurry = performance.now()
+  }
+
+  /** How many things the last frame asked the graphics card to draw. */
+  get drawCount() {
+    return this.scene.frameState.commandList.length
   }
 
   /** How much of that first city has loaded and been drawn, 0 to 1. */

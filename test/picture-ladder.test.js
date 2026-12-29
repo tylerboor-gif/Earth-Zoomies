@@ -26,14 +26,14 @@ test('effects go before the picture loses sharpness', () => {
   assert.equal(step.scale, .98)
 })
 
-test('spare power buys clouds, beams and smooth edges, but only once it is proven near the ground', () => {
+test('spare power buys clouds, beams and finer pixels, but only once it is proven near the ground', () => {
   const ladder = new PictureLadder(2)
   assert.equal(play(ladder, 60, 1 / 60, false).rich, 0)
   assert.equal(play(ladder, 6, 1 / 60).rich, 1)
   const best = play(ladder, 60, 1 / 60)
-  assert.deepEqual([best.scale, best.samples, best.rich], [1.5, 4, 3])
+  assert.deepEqual([best.scale, best.samples, best.rich], [1.5, 1, 3])
   const plain = play(new PictureLadder(1), 90, 1 / 60)
-  assert.deepEqual([plain.scale, plain.samples, plain.rich], [.98, 4, 3])
+  assert.deepEqual([plain.scale, plain.samples, plain.rich], [.98, 1, 3])
 })
 
 test('extras that clearly slow the game all go within a second, and stay away for a while', () => {
@@ -42,13 +42,20 @@ test('extras that clearly slow the game all go within a second, and stay away fo
   const after = play(ladder, 1.3, 1 / 30)
   assert.deepEqual([after.scale, after.samples, after.rich], [.98, 1, 0])
   assert.equal(play(ladder, 50, 1 / 60).rich, 0)
-  assert.equal(play(ladder, 60, 1 / 60).samples, 4)
+  assert.equal(play(ladder, 60, 1 / 60).rich, 3)
 })
 
 test('an extra that is only a little too much goes alone', () => {
   const ladder = new PictureLadder(1)
   play(ladder, 90, 1 / 60)
   const after = play(ladder, .7, 1 / 45)
-  assert.deepEqual([after.samples, after.rich], [1, 3])
-  assert.deepEqual([play(ladder, 40, 1 / 60).samples], [1])
+  assert.equal(after.rich, 2)
+  assert.equal(play(ladder, 40, 1 / 60).rich, 2)
+})
+
+test('no step in mid-flight asks for shaders of its own', () => {
+  const ladder = new PictureLadder(2), seen = new Set()
+  for (let i = 0; i < 90; i++) seen.add(play(ladder, 1, 1 / 60).samples)
+  for (let i = 0; i < 30; i++) seen.add(play(ladder, 1, 1 / 20).samples)
+  assert.deepEqual([...seen], [1])
 })

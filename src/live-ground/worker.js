@@ -428,6 +428,11 @@ async function buildFar({ place, urls }) {
     reliefMap(place, heights, calm), lightMap(place, heights, new Float32Array(CELLS * CELLS)), cover, photo, aerial)
 }
 
+function bytesOf(context) {
+  const { width, height } = context.canvas
+  return { size: width, data: new Uint8Array(context.getImageData(0, 0, width, height).data.buffer) }
+}
+
 function finish(place, heights, plants, relief, light, cover, colour, aerial) {
   let low = Infinity, high = -Infinity
   for (const height of heights) {
@@ -445,7 +450,7 @@ function finish(place, heights, plants, relief, light, cover, colour, aerial) {
     place: { ...place, minHeight: low, heightStep }, levels, metres, ...plants,
     treeRuns: treeRuns(plants.trees, place.width, place.height, TREE_CELL), farRuns: treeRuns(plants.farTrees, place.width, place.height, FAR_CELL),
     sheets: { relief: { size: CELLS, data: relief }, light: { size: CELLS, data: light }, cover: { size: COVER, data: cover }, colour: { size: CELLS, data: colour },
-      ...(aerial && { airWide: { image: aerial.canvas.transferToImageBitmap() } }) },
+      ...(aerial && { airWide: bytesOf(aerial) }) },
   }
 }
 
@@ -550,7 +555,6 @@ self.onmessage = async ({ data }) => {
     result.seconds = (performance.now() - started) / 1000
     const transfer = [result.levels, result.metres, result.trees, result.farTrees, result.treeRuns, result.farRuns, ...Object.values(result.sheets).filter(({ data: bytes }) => bytes).map(({ data: bytes }) => bytes),
       ...(result.blocks ? [result.blocks.vertices, result.blocks.indices] : [])].map(array => array.buffer)
-    if (result.sheets.airWide) transfer.push(result.sheets.airWide.image)
     self.postMessage({ id: data.id, result }, transfer)
   } catch (error) {
     self.postMessage({ id: data.id, error: error.message })
