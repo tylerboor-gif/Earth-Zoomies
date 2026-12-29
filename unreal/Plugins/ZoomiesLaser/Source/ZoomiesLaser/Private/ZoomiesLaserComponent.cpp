@@ -1,0 +1,287 @@
+#include "ZoomiesLaserComponent.h"
+
+#include "Components/AudioComponent.h"
+#include "Components/PointLightComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Core/Beam.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
+#include "Kismet/GameplayStatics.h"
+#include "Materials/MaterialInterface.h"
+#include "ZoomiesActors.h"
+#include "ZoomiesDamage.h"
+#include "ZoomiesMesh.h"
+
+struct FZoomiesLaserMind
+{
+	zbeam::Brain Brain;
+	std::vector<zbeam::Event> Events;
+};
+
+UZoomiesLaserComponent::UZoomiesLaserComponent()
+{
+	PrimaryComponentTick.bCanEverTick = true;
+	// After he has moved and the camera has followed.
+	PrimaryComponentTick.TickGroup = TG_PostUpdateWork;
+}
+
+void UZoomiesLaserComponent::BeginPlay()
+{
+	Super::BeginPlay();
+	Mind = MakePimpl<FZoomiesLaserMind>();
+	MakeParts();
+}
+
+void UZoomiesLaserComponent::EndPlay(const EEndPlayReason::Type Reason)
+{
+	if (Hum)
+	{
+		Hum->Stop();
+	}
+	if (Sizzle)
+	{
+		Sizzle->Stop();
+	}
+	Super::EndPlay(Reason);
+}
+
+void UZoomiesLaserComponent::MakeParts()
+{
+	AActor* Owner = GetOwner();
+	USceneComponent* Root = Owner ? Owner->GetRootComponent() : nullptr;
+	if (!Root)
+	{
+		return;
+	}
+	UStaticMesh* Tube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	const auto MakeTube = [&](const TCHAR* Material)
+	{
+		UStaticMeshComponent* Part = NewObject<UStaticMeshComponent>(Owner);
+		Part->SetStaticMesh(Tube);
+		Part->SetMaterial(0, AZoomiesEffects::Material(Material));
+		Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Part->SetCastShadow(false);
+		Part->SetupAttachment(Root);
+		Part->SetAbsolute(true, true, true);
+		Part->RegisterComponent();
+		Part->SetVisibility(false);
+		return Part;
+	};
+	for (int32 Eye = 0; Eye < 2; Eye++)
+	{
+		Cores.Add(MakeTube(TEXT("M_LaserCore")));
+		Halos.Add(MakeTube(TEXT("M_LaserHalo")));
+	}
+	const auto MakeLight = [&](float Radius)
+	{
+		UPointLightComponent* Light = NewObject<UPointLightComponent>(Owner);
+		Light->SetMobility(EComponentMobility::Movable);
+		Light->SetCastShadows(false);
+		Light->SetAttenuationRadius(Radius);
+		Light->SetLightColor(FLinearColor(1.f, 0.12f, 0.05f));
+		Light->SetIntensity(0.f);
+		Light->SetupAttachment(Root);
+		Light->SetAbsolute(true, true, true);
+		Light->RegisterComponent();
+		return Light;
+	};
+	ImpactLight = MakeLight(2500.f);
+	EyeLight = MakeLight(250.f);
+	const auto MakeLoop = [&](const TCHAR* Name)
+	{
+		UAudioComponent* Loop = NewObject<UAudioComponent>(Owner);
+		Loop->bAutoActivate = false;
+		Loop->bAllowSpatialization = false;
+		Loop->SetSound(AZoomiesEffects::Sound(Name));
+		Loop->SetupAttachment(Root);
+		Loop->RegisterComponent();
+		return Loop;
+	};
+	Hum = MakeLoop(TEXT("Hum"));
+	Sizzle = MakeLoop(TEXT("Sizzle"));
+}
+
+USkeletalMeshComponent* UZoomiesLaserComponent::FindFace() const
+{
+	static const FName LeftEye(TEXT("eye_l"));
+	USkeletalMeshComponent* Any = nullptr;
+	TInlineComponentArray<USkeletalMeshComponent*> Meshes(GetOwner());
+	for (USkeletalMeshComponent* Mesh : Meshes)
+	{
+		if (Mesh->DoesSocketExist(LeftEye))
+		{
+			return Mesh;
+		}
+		Any = Any ? Any : Mesh;
+	}
+	return Any;
+}
+
+void UZoomiesLaserComponent::FindEyes(const FVector& Forward, FVector& Left, FVector& Right) const
+{
+	static const FName LeftEye(TEXT("eye_l")), RightEye(TEXT("eye_r")), Head(TEXT("head"));
+	const USkeletalMeshComponent* Face = FindFace();
+	if (Face && Face->DoesSocketExist(LeftEye) && Face->DoesSocketExist(RightEye))
+	{
+		Left = Face->GetSocketLocation(LeftEye);
+		Right = Face->GetSocketLocation(RightEye);
+		return;
+	}
+	// Until the head has eye points: roughly where they would be.
+	const FVector Middle = Face && Face->DoesSocketExist(Head)
+		? Face->GetSocketLocation(Head) + Forward * 10.0 + FVector(0.0, 0.0, 6.0)
+		: GetOwner()->GetActorLocation() + FVector(0.0, 0.0, 70.0) + Forward * 10.0;
+	const FVector Side = FVector::CrossProduct(FVector::UpVector, Forward).GetSafeNormal(UE_SMALL_NUMBER, FVector::RightVector) * 3.2;
+	Left = Middle - Side;
+	Right = Middle + Side;
+}
+
+void UZoomiesLaserComponent::SetOn(bool bNowOn)
+{
+	if (bOn == bNowOn)
+	{
+		return;
+	}
+	bOn = bNowOn;
+	if (USoundBase* Click = AZoomiesEffects::Sound(bOn ? TEXT("On") : TEXT("Off")))
+	{
+		UGameplayStatics::PlaySound2D(this, Click, 0.7f);
+	}
+	if (Hum)
+	{
+		bOn ? Hum->FadeIn(0.15f, 0.55f) : Hum->FadeOut(0.2f, 0.f);
+	}
+	OnSwitched.Broadcast(bOn);
+}
+
+void UZoomiesLaserComponent::DrawBeam(int32 Eye, const FVector& From, const FVector& To, float Time)
+{
+	const FVector Way = To - From;
+	const double Length = Way.Size();
+	const bool bShow = Glow > 0.02f && Length > 1.0;
+	Cores[Eye]->SetVisibility(bShow);
+	Halos[Eye]->SetVisibility(bShow);
+	if (!bShow)
+	{
+		return;
+	}
+	const FQuat Turn = FRotationMatrix::MakeFromZ(Way).ToQuat();
+	const FVector Middle = (From + To) * 0.5;
+	// A quick flutter, different for each eye. Long beams are thicker, or they would vanish.
+	const double Flutter = 1.0 + 0.12 * FMath::Sin(Time * 71.0 + Eye * 2.0) + 0.08 * FMath::Sin(Time * 173.0 + Eye);
+	const double Radius = (1.1 + Length * 0.00025) * Glow * Flutter;
+	// The engine's cylinder is one metre long and one metre wide.
+	Cores[Eye]->SetWorldTransform(FTransform(Turn, Middle, FVector(Radius * 0.02, Radius * 0.02, Length * 0.01)));
+	Halos[Eye]->SetWorldTransform(FTransform(Turn, Middle, FVector(Radius * 0.11, Radius * 0.11, Length * 0.01)));
+}
+
+void UZoomiesLaserComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	UZoomiesDamage* Damage = UZoomiesDamage::Get(this);
+	AActor* Owner = GetOwner();
+	if (!Mind || !Damage || !Owner || Cores.Num() < 2)
+	{
+		return;
+	}
+	const float Before = Glow;
+	Glow = FMath::FInterpConstantTo(Glow, bOn ? 1.f : 0.f, DeltaTime, bOn ? 9.f : 6.f);
+	if (Glow <= 0.f && Before <= 0.f)
+	{
+		return;
+	}
+	if (USkeletalMeshComponent* Face = FindFace(); Face && Glow != Before)
+	{
+		Face->SetScalarParameterValueOnMaterials(TEXT("LaserGlow"), Glow);
+	}
+
+	FVector Eye = Owner->GetActorLocation();
+	FRotator Look = Owner->GetActorRotation();
+	const APawn* Pawn = Cast<APawn>(Owner);
+	if (const APlayerController* Player = Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr)
+	{
+		Player->GetPlayerViewPoint(Eye, Look);
+	}
+	const FVector Forward = Look.Vector();
+	FVector Left, Right;
+	FindEyes(Forward, Left, Right);
+	const FVector Face = (Left + Right) * 0.5;
+
+	// First what the player looks at, starting beside him so that nothing behind him counts;
+	// then whether his eyes can see it.
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(ZoomiesLaser), true, Owner);
+	Params.bReturnFaceIndex = true;
+	const UWorld* World = GetWorld();
+	const FVector Start = Eye + Forward * FMath::Max(0.0, FVector::DotProduct(Face - Eye, Forward));
+	FVector Aim = Start + Forward * Reach;
+	FHitResult Hit;
+	if (World->LineTraceSingleByChannel(Hit, Start, Aim, ECC_Visibility, Params))
+	{
+		Aim = Hit.ImpactPoint;
+	}
+	const FVector Way = (Aim - Face).GetSafeNormal(UE_SMALL_NUMBER, Forward);
+	FVector End = Aim;
+	const bool bHit = World->LineTraceSingleByChannel(Hit, Face, Aim + Way * 50.0, ECC_Visibility, Params);
+	if (bHit)
+	{
+		End = Hit.ImpactPoint;
+	}
+	const float Time = float(World->GetTimeSeconds());
+	DrawBeam(0, Left, End, Time);
+	DrawBeam(1, Right, End, Time);
+	EyeLight->SetWorldLocation(Face + Way * 12.0);
+	EyeLight->SetIntensity(1500.f * Glow);
+	ImpactLight->SetWorldLocation(End - Way * 40.0);
+	ImpactLight->SetIntensity(bHit ? 60000.f * Glow * (0.8f + 0.2f * FMath::Sin(Time * 57.f)) : 0.f);
+
+	const bool bBurning = bOn && bHit;
+	if (Sizzle && bBurning != Sizzle->IsPlaying())
+	{
+		bBurning ? Sizzle->FadeIn(0.05f, 0.5f) : Sizzle->Stop();
+	}
+
+	zbeam::Contact Contact;
+	FZoomiesFound Found;
+	if (bBurning)
+	{
+		Found = Damage->Identify(Hit, Way);
+		Contact.on = true;
+		Contact.key = Found.Target.Key;
+		switch (Found.Target.Kind)
+		{
+		case EZoomiesKind::Ground: Contact.kind = zbeam::Kind::Ground; break;
+		case EZoomiesKind::Building: Contact.kind = zbeam::Kind::Building; break;
+		case EZoomiesKind::Car: Contact.kind = zbeam::Kind::Car; break;
+		case EZoomiesKind::Tree: Contact.kind = zbeam::Kind::Tree; break;
+		case EZoomiesKind::Prop: Contact.kind = zbeam::Kind::Prop; break;
+		case EZoomiesKind::Water: Contact.kind = zbeam::Kind::Water; break;
+		}
+		Contact.at = ZoomiesMesh::ToCore(Hit.ImpactPoint);
+		Contact.normal = ZoomiesMesh::ToCoreDirection(Hit.ImpactNormal);
+		Contact.distance = float((Hit.ImpactPoint - Face).Size() * 0.01);
+	}
+	Mind->Events.clear();
+	Mind->Brain.step(DeltaTime, Contact, Mind->Events);
+	for (const zbeam::Event& Event : Mind->Events)
+	{
+		const float Size = Event.size * 100.f;
+		switch (Event.what)
+		{
+		case zbeam::What::Scorch: Damage->Scorch(Found, Size); break;
+		case zbeam::What::Burst: Damage->Break(Found, Size); break;
+		case zbeam::What::Ignite: Damage->Ignite(Found); break;
+		case zbeam::What::Topple: Damage->Topple(Found); break;
+		case zbeam::What::Explode: Damage->Explode(Found); break;
+		case zbeam::What::Shove: Damage->Shove(Found, 500.f); break;
+		case zbeam::What::Crater: Damage->Crater(Found); break;
+		case zbeam::What::Steam: Damage->Steam(Found); break;
+		}
+	}
+	if (bBurning && Contact.kind != zbeam::Kind::Water)
+	{
+		Damage->Sparks(Hit.ImpactPoint, Hit.ImpactNormal, DeltaTime);
+	}
+}

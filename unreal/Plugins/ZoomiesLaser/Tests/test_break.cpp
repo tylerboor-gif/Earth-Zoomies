@@ -65,6 +65,12 @@ int main()
 		CHECK(dirty > 0 && dirty < int(b.blocks().size()));
 	}
 	{
+		Building w(houses::gabled());
+		const float wall = skinArea(w, Role::Wall), glass = skinArea(w, Role::Glass);
+		const Result boom = w.strike({{6, 4, 3}, {0, 0, 1}, 5, 1, true});
+		CHECK(boom.chunks.empty() && !boom.shards.empty() && skinArea(w, Role::Glass) < glass && std::fabs(skinArea(w, Role::Wall) - wall) < 0.001f);
+	}
+	{
 		// The same hits give the same ruin, so damage can come back.
 		Building a(houses::gabled()), b(houses::gabled());
 		for (uint32_t i = 0; i < 9; i++) { a.strike(front(float(i) * 1.3f + 1, 2, 0.9f, i)); b.strike(front(float(i) * 1.3f + 1, 2, 0.9f, i)); }

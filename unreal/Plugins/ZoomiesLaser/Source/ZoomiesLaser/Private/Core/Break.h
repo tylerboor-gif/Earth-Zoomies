@@ -92,6 +92,7 @@ struct Hit
 	V3 normal;
 	float radius = 1;
 	uint32_t seed = 1;
+	bool glassOnly = false; // a shock wave: windows go, walls stay
 };
 
 struct Chunk
@@ -161,6 +162,7 @@ private:
 	void measure(Block& block) const;
 	void refresh();
 	void fracture(const Sites& sites, V3 middle, float reach, Result& out, bool fell);
+	void shatter(V3 at, float reach, Result& out);
 	bool giveWay(Result& out, uint32_t seed);
 	void dropLoose(Result& out, uint32_t seed);
 	std::vector<Chunk> finish(std::vector<struct Raw>& raws, bool fell) const;
