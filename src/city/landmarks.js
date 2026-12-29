@@ -177,6 +177,126 @@ export function clockTower(mesh, [x, y], angle, ground) {
   return 96
 }
 
+/** The Parthenon. The map knows every single column, but their tops come to nothing without a temple around them. */
+export const PARTHENON = { lat: 37.971503, lon: 23.726613, angle: .226 }
+
+export function parthenon(mesh, [x, y], angle, ground) {
+  const MARBLE = [198, 184, 156], WORN = [180, 164, 134], c = Math.cos(angle), s = Math.sin(angle), HALF = [34.75, 15.45], TOP = 1.6, TALL = 10.4
+  const place = (px, py) => [x + px * c - py * s, y + px * s + py * c]
+  mesh.family = 0
+  const block = (px, py, a, b, low, high, colour) => {
+    const corners = [[-a, -b], [a, -b], [a, b], [-a, b]].map(([i, j]) => place(px + i, py + j)), sides = [[0, -1], [1, 0], [0, 1], [-1, 0]]
+    corners.forEach((corner, i) => {
+      const [nx, ny] = sides[i]
+      mesh.wall(corner, corners[(i + 1) % 4], ground + low, ground + high, ground, high, [nx * c - ny * s, nx * s + ny * c], colour, 0, 4)
+    })
+    mesh.polygon(corners.map(point => [...point, ground + high]), colour, 0, { up: true })
+    // Seen from between the columns, the beams have an underside.
+    if (low > 5) mesh.polygon(corners.map(point => [...point, ground + low]).reverse(), colour, 0)
+  }
+  for (let step = 0; step < 3; step++) block(0, 0, HALF[0] + 1.4 - step * .7, HALF[1] + 1.4 - step * .7, step ? step * .53 : -14, TOP - 1.06 + step * .53, WORN)
+  const column = (px, py, tall) => {
+    const SIDES = 10, at = (k, radius, z) => [...place(px + Math.cos(k / SIDES * 2 * Math.PI) * radius, py + Math.sin(k / SIDES * 2 * Math.PI) * radius), ground + z]
+    for (let k = 0; k < SIDES; k++) mesh.polygon([at(k, .96, TOP), at(k + 1, .96, TOP), at(k + 1, .74, TOP + tall - .8), at(k, .74, TOP + tall - .8)], k % 2 ? MARBLE : WORN, 0, { away: [...place(px, py), 0] })
+    if (tall === TALL) block(px, py, 1.05, 1.05, TOP + TALL - .8, TOP + TALL, MARBLE)
+    else mesh.polygon(Array.from({ length: SIDES }, (_, k) => at(k, .74, TOP + tall - .8)), WORN, 0, { up: true })
+  }
+  const inner = [HALF[0] - 1.1, HALF[1] - 1.1]
+  for (let k = 0; k < 17; k++) for (const side of [-1, 1]) column((k / 8 - 1) * inner[0], side * inner[1], side < 0 && k > 7 && k < 10 ? 5 + k * .4 : TALL)
+  for (let k = 1; k < 7; k++) for (const side of [-1, 1]) {
+    column(side * inner[0], (k / 3.5 - 1) * inner[1], TALL)
+    if (k > 0 && k < 7) column(side * (inner[0] - 5.2), (k / 3.5 - 1) * inner[1] * .8, TALL)
+  }
+  const beam = TOP + TALL
+  for (const side of [-1, 1]) {
+    block(side * inner[0], 0, 1, HALF[1] - .1, beam, beam + 2.7, MARBLE)
+    block(side * inner[0], 0, 1.7, HALF[1] + .6, beam + 2.7, beam + 3.3, WORN)
+    // What is left of the gables: a low slope from the corners, broken in the middle.
+    for (const half of [-1, 1]) {
+      const reach = half * side > 0 ? 5.5 : 10
+      const points = z => [[side * inner[0] + z, half * (HALF[1] + .4), beam + 3.3], [side * inner[0] + z, half * (HALF[1] + .4 - reach), beam + 3.3], [side * inner[0] + z, half * (HALF[1] + .4 - reach), beam + 3.3 + reach * .24]]
+      for (const z of [-.8, .8]) mesh.polygon(points(z).map(([px, py, up]) => [...place(px, py), ground + up]), MARBLE, 0, { away: [...place(side * inner[0], 0), 0] })
+      const [a, b] = [points(-.8), points(.8)]
+      mesh.polygon([a[0], b[0], b[2], a[2]].map(([px, py, up]) => [...place(px, py), ground + up]), WORN, 0, { up: true })
+    }
+  }
+  block(0, inner[1], HALF[0] - .1, 1, beam, beam + 2.7, MARBLE)
+  for (const side of [-1, 1]) block(side * (HALF[0] * .56), -inner[1], HALF[0] * .43, 1, beam, beam + 2.7, MARBLE)
+  // The walls of the room inside, higher in the west.
+  for (const side of [-1, 1]) {
+    block(-12, side * 9.6, 11, .6, TOP, TOP + 7.6, WORN)
+    block(12, side * 9.6, 12, .6, TOP, TOP + 3.4, WORN)
+  }
+  block(-22.5, 6.2, .7, 3.4, TOP, TOP + 9.6, WORN)
+  block(-22.5, -6.2, .7, 3.4, TOP, TOP + 9.6, WORN)
+  return TOP
+}
+
+/** The Sydney Opera House: where it stands, and which way its halls point (clockwise from north). */
+export const OPERA_HOUSE = { lat: -33.8572, lon: 151.2151 }
+
+// Each sail as [east, north] of its foot, bearing it opens to, length, half width, height above the podium.
+// Two halls side by side and the small restaurant behind them. The outlines follow the mapped ones.
+const SAILS = [
+  [-11, 5, 1, 50, 25, 50], [-9, 40, 1, 40, 23, 40], [-9, 67, 1, 30, 20, 27], [-12, 6, 181, 30, 21, 26],
+  [38, 1, 17, 42, 20, 40], [45, 27, 17, 33, 18, 31], [51, 47, 17, 25, 15, 21], [37, 1, 197, 25, 17, 21],
+  [-41, -42, 13, 20, 10, 17], [-41, -43, 193, 15, 9, 12],
+]
+const PODIUM = [[-37.5, 95], [-20, 99.5], [-1, 99.5], [18, 93], [20.5, 75], [18.5, 60], [23, 58], [38, 78], [57, 74], [73, 63], [66, 34], [57, 21], [37, -61], [27.5, -59], [22, -81], [-62.5, -61], [-39, 40], [-41, 57]]
+
+export function operaHouse(mesh, [x, y], ground) {
+  const TILE = [226, 223, 212], RIB = [182, 172, 154], GRANITE = [124, 108, 97], GLASS = [58, 74, 82], base = ground + 11
+  mesh.family = 0
+  PODIUM.forEach((a, i) => {
+    const b = PODIUM[(i + 1) % PODIUM.length], width = Math.hypot(b[0] - a[0], b[1] - a[1])
+    mesh.wall([x + a[0], y + a[1]], [x + b[0], y + b[1]], ground - 6, base, ground, base - ground, [(a[1] - b[1]) / width, (b[0] - a[0]) / width], GRANITE, 0, 4)
+  })
+  // The podium folds inwards between the halls, so it is laid as a fan of two parts.
+  const lid = points => mesh.polygon(points.map(([px, py]) => [x + px, y + py, base]), GRANITE, 0, { up: true })
+  lid([[-20, 40], ...PODIUM.slice(0, 7), [23, 40]])
+  lid([[23, 58], ...PODIUM.slice(7, 12), [23, 21]])
+  lid([PODIUM[15], PODIUM[16], [-20, 40], [23, 40], [23, 21], ...PODIUM.slice(11, 15)])
+  lid([PODIUM[16], PODIUM[17], PODIUM[0], [-20, 40]])
+  // The broad stairs up from the south.
+  for (let k = 0; k < 9; k++) mesh.box([x - 21 - k * .55, y - 73 - k * 2.2], 41, 1.2, [Math.cos(-.23), Math.sin(-.23)], ground - 2, base - (k + 1) * 1.15, GRANITE, 0)
+
+  for (const [east, north, bearing, length, half, tall] of SAILS) {
+    const c = Math.cos(bearing * Math.PI / 180), s = Math.sin(bearing * Math.PI / 180)
+    const at = (across, along, up) => [x + east + across * c + along * s, y + north - across * s + along * c, base + up]
+    // The ridge climbs like a sail and leans out over the glass. The ribs fan out from one foot on either side.
+    const ROWS = 12, COLUMNS = 9
+    const ridge = t => [-length * .30 + length * (1 - Math.cos(t * Math.PI / 2 * 1.02)) * 1.02, tall * Math.sin(t * Math.PI / 2)]
+    const point = (side, t, u) => {
+      const [along, up] = ridge(t), foot = length * (.04 + .16 * t), bulge = Math.sin(u * Math.PI / 2)
+      return at(side * half * bulge * (.30 + .70 * Math.sin(Math.min(1, .18 + t) * Math.PI / 2)), along + (foot - along) * (1 - Math.cos(u * Math.PI / 2)), up * Math.cos(u * Math.PI / 2))
+    }
+    for (const side of [-1, 1]) {
+      const grid = Array.from({ length: ROWS + 1 }, (_, i) => Array.from({ length: COLUMNS + 1 }, (_, j) => point(side, i / ROWS, j / COLUMNS)))
+      const first = mesh.count
+      const lift = (a, b) => a.map((value, k) => value - b[k])
+      grid.forEach((row, i) => row.forEach((p, j) => {
+        const u = lift(grid[Math.min(ROWS, i + 1)][Math.min(j, COLUMNS - 1)], grid[Math.max(0, i - 1)][Math.min(j, COLUMNS - 1)]), v = lift(grid[Math.max(i, 1)][Math.min(COLUMNS, j + 1)], grid[Math.max(i, 1)][Math.max(0, j - 1)])
+        let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+        const size = Math.hypot(...n) || 1, out = n[0] * side * c - n[1] * side * s + n[2] * .6 < 0 ? -1 : 1
+        n = n.map(value => value / size * out)
+        // Every other rib is a shade darker, as the two kinds of tile are.
+        mesh.vertex(p, 0, 0, 0, 0, i % 2 ? TILE : TILE.map(value => value - 9), n, 0)
+      }))
+      for (let i = 0; i < ROWS; i++) for (let j = 0; j < COLUMNS; j++) {
+        const a = first + i * (COLUMNS + 1) + j, b = a + COLUMNS + 1
+        mesh.indices.push(a, a + 1, b + 1, a, b + 1, b)
+      }
+      // The concrete rim, and the glass wall that hangs behind it.
+      const rim = grid[ROWS], back = grid[ROWS].map((p, j) => at(...[side * half * Math.sin(j / COLUMNS * Math.PI / 2) * .9, ridge(1)[0] * .62 + length * .06, tall * Math.cos(j / COLUMNS * Math.PI / 2) * .84]))
+      for (let j = 0; j < COLUMNS; j++) {
+        mesh.polygon([rim[j], rim[j + 1], back[j + 1], back[j]], RIB, 0, { away: at(0, length * 2, tall) })
+        mesh.polygon([back[j], back[j + 1], at(0, ridge(1)[0] * .62 + length * .06, 0)], GLASS, 0, { away: at(0, -length, tall / 3) })
+      }
+    }
+  }
+  return base - ground + 50
+}
+
 /** A building that is all roof, like the pyramids at Giza. */
 export const isPyramid = ({ roofShape, roofHeight, height, area, parent, rings, name }) =>
   !parent && !(rings?.length > 1) && roofShape === 'pyramidal' && (area > 900 && roofHeight >= height * .85 || area > 60 && /pyramid|هرم/i.test(name ?? ''))

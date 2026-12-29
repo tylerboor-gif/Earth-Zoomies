@@ -495,6 +495,7 @@ export class PlaceScene {
       list.push(this.sky)
     }
     frameState.creditDisplay.addCreditToNextFrame(this.credit)
+    if (this.photos?.credit) frameState.creditDisplay.addCreditToNextFrame(this.photos.credit)
   }
 
   isDestroyed() {

@@ -19,6 +19,12 @@ export function pavingOf([r, g, b]) {
   return [tint(r) + 3, tint(g), tint(b) - 4]
 }
 
+/** Ripe or ploughed fields. Drawn large, the satellite's yellow and brown turn to orange. */
+export function fieldOf([r, g, b]) {
+  const light = r * .3 + g * .59 + b * .11, warm = r - b, keep = warm > 26 ? (26 + (warm - 26) * .4) / warm : 1
+  return [r, g, b].map(part => light + (part - light) * keep)
+}
+
 /**
  * Redraws the towns in a square of the satellite picture. photo: RGBA bytes, `cells` wide. cover and kinds: the
  * map's sheets, `wide` pixels wide. Open country keeps the picture as it is.
@@ -44,8 +50,9 @@ export function shapeTowns(photo, { cover, kinds, roofs }, cells, wide) {
   for (let y = 0; y < cells; y++) {
     for (let x = 0; x < cells; x++) {
       const town = smooth(.10, .34, read(near, x, y))
-      if (town < .02) continue
       const cell = (y * cells + x) * 4, spot = (at(y) * wide + at(x)) * 4
+      if (kinds[spot + 2] > 127) fieldOf([photo[cell], photo[cell + 1], photo[cell + 2]]).forEach((part, k) => { photo[cell + k] = part })
+      if (town < .02) continue
       const broad = [read(red, x, y), read(green, x, y), read(blue, x, y)]
       const lawn = lawnOf(broad), paving = pavingOf(broad)
       const homely = 1 - smooth(.45, .75, kinds[spot + 1] / 255)

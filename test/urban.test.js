@@ -18,7 +18,8 @@ test('what the map says about a wall wins over the usual style', () => {
   const tower = { kind: 'tower', style: 'america', height: 180, seed: .3 }
   assert.equal(urbanLook({ ...tower, material: 'glass' }).family, FAMILY.curtain)
   assert.equal(urbanLook({ ...tower, material: 'brick' }).family, FAMILY.sash)
-  assert.deepEqual(urbanLook({ ...tower, paint: [180, 120, 90] }).colour, [180, 120, 90])
+  const [r, g, b] = urbanLook({ ...tower, paint: [180, 120, 90] }).colour
+  assert.ok(r > g && g > b && r - b < 90, 'the colour of the map, a little weathered')
   assert.equal(urbanLook({ ...tower, name: 'Willis Tower' }).family, FAMILY.steel)
 })
 

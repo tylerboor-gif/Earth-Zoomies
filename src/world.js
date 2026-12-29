@@ -66,6 +66,7 @@ import {
 import { RhodesRealm } from './wonders/rhodes-realm.js'
 import { RHODES, RHODES_RETURN_GATE, harborFloor, islandHeight, resolveHarbor, rhodesLocal, rhodesPosition, traceHarbor } from './wonders/rhodes-layout.js'
 import { ride as rhodesWaves } from './wonders/rhodes-sea.js'
+import { inPhotoArea } from './aerial-tiles.js'
 import { SATELLITE_CREDIT, SATELLITE_TONE, SATELLITE_URL } from './satellite.js'
 import { GizaRealm } from './wonders/giza-realm.js'
 import { GIZA, crossGizaLowGate, crossGizaReturnGate, gizaFloor, gizaLocal, gizaPosition, resolveGiza, traceGiza } from './wonders/giza-layout.js'
@@ -1552,7 +1553,7 @@ export class EarthWorld {
       const chicago = this.chicagoAerial.update(lat, lon, height)
       this.addressAerial.update(lat, lon, height, flight.speed)
       // Falling towards a home, the photograph shows it first. Then the model takes over on the same spot.
-      this.addressAerial.look = this.aerialLayer.show && this.places.photographed(this.addressAerial.arrived) ? fadeBetween(320, 780, height) : 0
+      this.addressAerial.look = aerialOpacity > 0 && inPhotoArea(lat, lon) && this.places.photographed(this.addressAerial.arrived) ? fadeBetween(320, 780, height) : 0
       const newYork = this.yorkAerial.atlas.show
       this.aerialLabel = chicago ? 'Chicago aerial photography · 2025' : newYork ? 'New York aerial photography · 2024' : ''
     }

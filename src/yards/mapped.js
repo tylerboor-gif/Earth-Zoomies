@@ -1,5 +1,5 @@
 import { smooth } from '../live-ground/recipe.js'
-import { lawnOf, pavingOf } from '../live-ground/plot-colours.js'
+import { fieldOf, lawnOf, pavingOf } from '../live-ground/plot-colours.js'
 
 // The ground of a neighbourhood that no free photograph shows, drawn from the street map alone:
 // what the photograph reader finds in the US (what grows, what is paved), from parks, squares, paths and plots.
@@ -55,6 +55,8 @@ export function mappedYards({ ground, edges, built, water, tint, width, height, 
   const count = width * height
   // How closely built the block is. Between the walls of a city lie yards of stone, in a suburb gardens.
   const dense = blurRect(built, width, height, Math.max(1, Math.round(22 * metre)))
+  // Far from any house the ground is a field, whatever the map forgot to say.
+  const lived = blurRect(built, width, height, Math.max(1, Math.round(80 * metre)))
   const soft = new Uint8ClampedArray(count * 4), hard = new Uint8ClampedArray(count * 4), paved = new Uint8Array(count)
   const noiseAt = (x, y, size) => {
     const u = x / metre / size, v = y / metre / size, i = Math.floor(u), j = Math.floor(v)
@@ -75,14 +77,15 @@ export function mappedYards({ ground, edges, built, water, tint, width, height, 
       else if (kind === GROUND.gravel) { grow = [150, 142, 128]; bare = .9 }
       else if (kind === GROUND.bed) { grow = [104, 88, 66]; bare = .7 }
       else if (kind === GROUND.open) { grow = seen; bare = .85 }
-      else if (kind === GROUND.field) { grow = seen; bare = .35 }
+      else if (kind === GROUND.field) { grow = fieldOf(seen); bare = .35 }
       else if (kind === GROUND.scrub) { grow = lawn.map((part, k) => part * .6 + seen[k] * .36); bare = .22 }
       else if (kind === GROUND.lawn) bare = .03
       else if (!kind) {
         // Nobody mapped it. The town around it decides.
         if (share < yard) share = yard
         concrete = 34
-        grow = lawn.map((part, k) => part * .8 + seen[k] * .18)
+        const open = 1 - smooth(.008, .05, lived[i]), field = open > 0 ? fieldOf(seen) : seen
+        grow = lawn.map((part, k) => (part * .8 + seen[k] * .18) * (1 - open * .85) + field[k] * open * .85)
         bare = .16
       }
       if (kind === GROUND.square) { slab = [stone[0] * 1.24 + 6, stone[1] * 1.21 + 4, stone[2] * 1.14]; concrete = 104 }

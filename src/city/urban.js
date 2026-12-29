@@ -144,7 +144,7 @@ export const isUrban = building => URBAN.has(building.kind) || building.core && 
 /** Map makers note the colour of fresh paint. Outside, no wall is as pale or as strong as that. */
 export function weathered(paint) {
   const light = bright(paint), dim = light > 178 ? (178 + (light - 178) * .4) / light : 1
-  const strong = Math.max(...paint) - Math.min(...paint), keep = strong > 34 ? (34 + (strong - 34) * .5) / strong : 1
+  const strong = Math.max(...paint) - Math.min(...paint), keep = strong > 34 ? (34 + (strong - 34) * .3) / strong : 1
   return paint.map(value => Math.round((light + (value - light) * keep) * dim))
 }
 

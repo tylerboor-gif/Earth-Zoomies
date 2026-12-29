@@ -151,7 +151,7 @@ async function build({ photo, infrared, streets, bounds, width, height }) {
   const metre = width / ((east - west) * 111195 * Math.cos((north + south) / 2 * Math.PI / 180))
   const [image, near, maps] = await Promise.all([
     pixels(photo, width, height),
-    fetch(infrared, { signal: AbortSignal.timeout(30000), credentials: 'omit', referrerPolicy: 'no-referrer' })
+    infrared && fetch(infrared, { signal: AbortSignal.timeout(30000), credentials: 'omit', referrerPolicy: 'no-referrer' })
       .then(async response => response.ok ? pixels(await response.blob(), width, height) : undefined).catch(() => undefined),
     Promise.all(tilesOver(bounds).map(async ({ x, y }) => {
       const [street, survey] = await Promise.all([streetTile(streets, { x, y }), surveyTile('buildings', ZOOM, x, y)])

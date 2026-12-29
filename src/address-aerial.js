@@ -2,7 +2,7 @@ import {
   Cartesian2, Cartesian4, Credit, ImageryLayer, Rectangle, Sampler, SingleTileImageryProvider, Texture, TextureMagnificationFilter,
   TextureMinificationFilter,
 } from 'cesium'
-import { inPhotoArea } from './aerial-tiles.js'
+import { inPhotoArea, photoSource } from './aerial-tiles.js'
 import { YardMaps, fitTo } from './yards/maps.js'
 
 const DATA = 'https://planetarycomputer.microsoft.com/api/data/v1/item/bbox'
@@ -87,6 +87,8 @@ const LEVELS = {
 // Where no free photograph exists the street map draws the ground around the player. It knows nothing finer than this.
 const MAPPED = { half: 800, refresh: 330, below: 5000, slower: 160, interval: 2500, width: 1280 }
 
+const FINE_ZOOM = 18
+
 const picture = blob => createImageBitmap(blob, { colorSpaceConversion: 'none' })
 
 /** Joins photo tiles in a worker. */
@@ -98,31 +100,32 @@ class Mosaics {
     this.worker.onmessage = ({ data }) => {
       const done = this.waiting.get(data.id)
       this.waiting.delete(data.id)
-      if (done) done(data.image)
+      if (done) done(data)
       else data.image?.close()
     }
     this.worker.onerror = () => {
-      for (const done of this.waiting.values()) done()
+      for (const done of this.waiting.values()) done({})
       this.waiting.clear()
     }
   }
 
-  load(bounds, zoom, width, height, signal) {
+  /** Resolves to { image, blob }. The file is only made when asked for. */
+  load(bounds, zoom, width, height, signal, file = false) {
     const id = this.next++
     return new Promise(resolve => {
       this.waiting.set(id, resolve)
       signal.addEventListener('abort', () => {
         if (!this.waiting.delete(id)) return
         this.worker.postMessage({ id, stop: true })
-        resolve()
+        resolve({})
       }, { once: true })
-      this.worker.postMessage({ id, bounds, zoom, width, height })
+      this.worker.postMessage({ id, bounds, zoom, width, height, file })
     })
   }
 
   destroy() {
     this.worker.terminate()
-    for (const done of this.waiting.values()) done()
+    for (const done of this.waiting.values()) done({})
     this.waiting.clear()
   }
 }
@@ -137,6 +140,7 @@ export class AddressAerial {
     // How strongly the photograph replaces the modelled ground, houses and trees, from 0 to 1.
     this.look = 0
     this.mapped = { nextRequestAt: 0 }
+    this.credits = {}
   }
 
   setQuality(quality) {
@@ -179,7 +183,10 @@ export class AddressAerial {
       slot.current = { lat, lon, born: again ? -Infinity : performance.now(), ...found }
       if (found.yards) this.yards.read(found.yards)
     }).catch(() => {
-      if (slot.pending === request) slot.missed = { lat, lon, until: performance.now() + 15000 }
+      if (slot.pending !== request) return
+      slot.missed = { lat, lon, until: performance.now() + 15000 }
+      // The map can still say what lies where.
+      if (slot.name === 'fine' && !this.yards.current) this.drawMap(lat, lon)
     }).finally(() => {
       clearTimeout(timer)
       if (slot.pending === request) slot.pending = undefined
@@ -194,7 +201,7 @@ export class AddressAerial {
   async loadMid(slot, { lat, lon, controller }) {
     const bounds = neighborhoodBounds(lat, lon, slot.half)
     const [west, south, east, north] = bounds
-    const image = await this.mosaics.load({ west, south, east, north }, 16, ...this.size(slot, bounds), controller.signal)
+    const { image } = await this.mosaics.load({ west, south, east, north }, 16, ...this.size(slot, bounds), controller.signal)
     if (controller.signal.aborted) image?.close()
     controller.signal.throwIfAborted()
     if (!image) throw new Error('No aerial photo here')
@@ -210,6 +217,16 @@ export class AddressAerial {
       return { bounds: bundled.bounds, image: await picture(await response.blob()) }
     }
     const bounds = neighborhoodBounds(lat, lon, slot.half).map(value => Number(value.toFixed(7)))
+    const source = photoSource(lat, lon)
+    if (source?.id !== 'us') {
+      // Other surveys share their photographs as tiles, without the infrared that tells grass from green paint.
+      const [width, height] = this.size(slot, bounds), [west, south, east, north] = bounds
+      const { image, blob } = await this.mosaics.load({ west, south, east, north }, FINE_ZOOM, width, height, signal, true)
+      if (signal.aborted) image?.close()
+      signal.throwIfAborted()
+      if (!image) throw new Error('No aerial photo here')
+      return { bounds, image, source, yards: { photo: blob, bounds, width, height } }
+    }
     const item = await chooseImage(lat, lon, bounds, signal)
     if (!item) throw new Error('No aerial photo for this location')
     const [width, height] = this.size(slot, bounds)
@@ -240,6 +257,13 @@ export class AddressAerial {
   /** True once a photograph of the neighbourhood is here. */
   get arrived() {
     return Boolean(this.slots.mid.current)
+  }
+
+  /** Who has to be named for the photographs on show. The USGS is named by the globe's own layer. */
+  get credit() {
+    const { mid, fine } = this.slots, shown = mid.current ?? fine.current
+    const text = shown && photoSource(shown.lat, shown.lon)?.credit
+    return text && (this.credits[text] ??= new Credit(text, true))
   }
 
   /** The picture in a slot as a texture, or nothing while there is none. */
@@ -299,6 +323,7 @@ export class AddressAerial {
 
   get label() {
     const { current, pending } = this.slots.fine
+    if (current?.source) return current.source.name
     if (current?.layer?.show) return current.year ? `USDA aerial photography · ${current.year}` : 'USDA aerial photography'
     return pending ? 'Loading local aerial detail' : ''
   }
