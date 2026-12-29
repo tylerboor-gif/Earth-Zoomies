@@ -17,21 +17,23 @@ xcrun simctl bootstatus "$phone" -b > /dev/null
 step installing
 xcrun simctl install "$phone" "$app"
 step opening
-SIMCTL_CHILD_PLAY_AFTER=75 xcrun simctl launch "$phone" "$bundle"
-# In the simulator the game's processes are ordinary ones, so their memory can be read.
-(while sleep 5; do
-  echo "$(date +%T) $(ps -axo rss=,comm= | awk '/com.apple.WebKit/ {n = split($0, part, "."); printf "%s %d MB  ", part[n], $1 / 1024}')"
-done > "$shots/memory.txt") &
-trap 'kill %1' EXIT
-for at in 20 70 100 130 180; do
-  sleep $((at - ${last:-0})); last=$at
-  step "picture after $at seconds"
-  xcrun simctl io "$phone" screenshot "$shots/after-$at-seconds.png" 2> /dev/null
+within() { perl -e 'alarm shift; exec @ARGV' "$@"; }  # a Mac has no timeout command
+opened=$SECONDS
+SIMCTL_CHILD_PLAY_AFTER=60 within 90 xcrun simctl launch --stdout="$shots/out.txt" --stderr="$shots/log.txt" "$phone" "$bundle"
+trap 'xcrun simctl shutdown "$phone" & sleep 5' EXIT
+picture=
+while ((SECONDS - opened < 240)); do
+  sleep 10
+  # In the simulator the game's processes are ordinary ones, so their memory can be read.
+  echo "$((SECONDS - opened)) s: $(ps -axo rss=,%cpu=,comm= | awk '/com.apple.WebKit|Earth Zoomies/ {n = split($0, part, /[.\/]/); printf "%s %d MB %d%%  ", part[n], $1 / 1024, $2}')" | tee -a "$shots/memory.txt"
+  if [[ -z $picture ]] && ((SECONDS - opened > 130)); then
+    picture=taken
+    within 40 xcrun simctl io "$phone" screenshot "$shots/drop.png" 2> /dev/null || echo "no picture"
+  fi
 done
-xcrun simctl spawn "$phone" log show --last 5m --style compact --predicate 'process == "Earth Zoomies" OR process BEGINSWITH "com.apple.WebKit"' > "$shots/log.txt" 2>&1 || true
 # One notice for each, because GitHub keeps only ten for a step.
 tell() { echo "::notice::$1:%0A$(awk '{printf "%s%%0A", substr($0, 1, 300)}')"; }
 { grep -F 'GAME ' "$shots/log.txt" || echo none; } | sed 's/.*GAME/GAME/' | tell game
-{ grep -iE 'terminat|jetsam|crash|refused|App Transport' "$shots/log.txt" || echo none; } | head -20 | tell trouble
-awk 'NR % 3 == 0' "$shots/memory.txt" | tell memory
+{ grep -vF 'GAME ' "$shots/log.txt" || echo none; } | tail -20 | tell log
+awk 'NR % 2 == 0' "$shots/memory.txt" | tell memory
 (cd "$shots" && wc -c ./*) | tell files

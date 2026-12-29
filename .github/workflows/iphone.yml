@@ -12,7 +12,7 @@ permissions:
 jobs:
   simulator:
     runs-on: macos-26
-    timeout-minutes: 35
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -26,7 +26,7 @@ jobs:
             -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/build CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log | grep -E 'error|warning|BUILD' | while read -r line; do echo "::notice::$line"; done
           grep -q 'BUILD SUCCEEDED' build.log
       - name: Play in the simulator
-        timeout-minutes: 20
+        timeout-minutes: 14
         run: bash ios/simulate.sh shots
       - uses: actions/upload-artifact@v5
         if: always()
