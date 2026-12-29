@@ -230,16 +230,6 @@ export function addChimney(mesh, { planes, gables, ring, centre, angle, seed, er
   post(mesh.small, spot, .13, .13, dir, top, top + .24, [150, 92, 70], PAINTED)
 }
 
-/** A plumbing vent, on the slope away from the street. */
-export function addPipes(mesh, planes, front, seed) {
-  const slope = slopeTowards(planes, front.map(value => -value))
-  if (!slope) return
-  const { a, b, c, d } = slope
-  const t = .24 + seed * .5
-  const p = between(between(a, b, t), between(d, c, t), .62)
-  post(mesh.small, p, .045, .045, [1, 0], p[2] - .1, p[2] + .34, [196, 194, 188], PAINTED)
-}
-
 /** The roof, posts and beams in front of the door. Its floor and steps are there already. */
 export function addPorch(mesh, { middle, n, dir, half, out, floor, era, seed, trim, roofColour, roofKind, wall, colour, brick, bits }) {
   const { small: fine } = mesh

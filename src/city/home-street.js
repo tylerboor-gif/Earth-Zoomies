@@ -12,7 +12,7 @@ const POLE = { arm: 10.35, neutral: 8.7, cable: 6.62, reach: 1.05 }
 const WIRE = 18
 const SPAN = 37
 // The most in one tile.
-const MOST = { cars: 3600, poles: 1500, small: 4200, beds: 9000 }
+const MOST = { cars: 3600, poles: 1500, small: 4200, coolers: 3000, beds: 16000 }
 
 /** What each home adds while its walls are built. */
 export class HomeYards {
@@ -20,6 +20,7 @@ export class HomeYards {
     this.drives = []
     this.homes = []
     this.beds = []
+    this.coolers = []
   }
 
   /** A drive from the middle of a garage door. normal points away from the wall. rise tells how high a drive of ours lies above the ground. */
@@ -27,9 +28,14 @@ export class HomeYards {
     this.drives.push({ start, normal, road, wide, seed, rise: rise || (() => .03) })
   }
 
-  /** A stretch of front wall with windows in it. */
-  bed(from, to, normal, seed) {
-    this.beds.push({ from, to, normal, seed })
+  /** A stretch of wall with windows in it. side: not the front, where people plant less. */
+  bed(from, to, normal, seed, side = false) {
+    this.beds.push({ from, to, normal, seed, side })
+  }
+
+  /** Where the outdoor part of an air conditioner would stand: beside this spot on a wall. */
+  cooler(at, normal, seed) {
+    this.coolers.push({ at, normal, seed })
   }
 
   home(middle, normal, eave, seed) {
@@ -39,14 +45,15 @@ export class HomeYards {
   /** Shrubs under the windows: metres east and north, height, and a number of their own. */
   shrubs() {
     const found = []
-    for (const { from, to, normal, seed } of this.beds) {
+    // Fronts first, so that a crowded tile loses only what stands behind the houses.
+    for (const { from, to, normal, seed, side } of this.beds.filter(({ side }) => !side).concat(this.beds.filter(({ side }) => side))) {
       const long = Math.hypot(to[0] - from[0], to[1] - from[1])
       const taste = seed * 47.3 % 1
       if (taste > .86 || found.length > MOST.beds * 4) continue
       const step = taste < .4 ? 1.0 : 1.55, tall = taste < .4 ? .95 : 1.15
       for (let at = .7, k = 0; at < long - .5; at += step, k++) {
         const luck = (seed * 911 + k * .618) % 1
-        if (luck > .9) continue
+        if (luck > (side ? .45 : .9)) continue
         const [x, y] = mix2(from, to, at / long), out = .95 + (luck * 7 % 1) * .3
         found.push(x + normal[0] * out, y + normal[1] * out, tall * (.75 + .5 * (luck * 13 % 1)), luck)
       }
@@ -60,7 +67,7 @@ export class HomeYards {
  * order: the edges of furnish(), city streets among them.
  */
 export function furnishHomes(mesh, yards, order, { groundAt, plot, own, clear, chance, stand, block, style, bits, liftOf }) {
-  const { TAKEN, BUILDING, ROAD } = bits, counts = { cars: 0, poles: 0, small: 0 }
+  const { TAKEN, BUILDING, ROAD } = bits, counts = { cars: 0, poles: 0, small: 0, coolers: 0 }
   const american = style.region === 'america'
   const put = (prop, [x, y], [dx, dy], z, colour = [255, 255, 255], seed = .5) => mesh.props.push(prop, x, y, z, Math.atan2(dy, dx), colour[0] * 65536 + colour[1] * 256 + colour[2], seed)
   const park = (spot, dir, luck, heightAt) => {
@@ -118,6 +125,15 @@ export function furnishHomes(mesh, yards, order, { groundAt, plot, own, clear, c
         counts.small++
       }
     }
+  }
+
+  // Nearly every American home is cooled, few in Europe are.
+  if (american) for (const { at, normal, seed } of yards.coolers) {
+    const spot = [at[0] + normal[0] * .72, at[1] + normal[1] * .72]
+    if (seed * 139.3 % 1 > .85 || counts.coolers >= MOST.coolers || !own(spot) || plot.at(...spot) & (BUILDING | ROAD | TAKEN)) continue
+    put(PROP.cooler, spot, normal, groundAt(...spot))
+    stand(spot, normal, groundAt(...spot), .85, .42)
+    counts.coolers++
   }
 
   const wire = (a, b, sag, wide) => {

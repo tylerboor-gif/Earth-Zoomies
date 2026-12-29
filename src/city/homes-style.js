@@ -12,6 +12,9 @@ const SIDING = {
   [CRAFTSMAN]: palette('8b9482 7a8886 9a8c78 6c7b87 8c7a68 c0b8a4 6a7264 85736a b4aea0'),
   [MODERN]: palette('e6e4de 4c4f52 8c8e8d c4c0b6 435059 e9e7e2 70695f'),
 }
+// London stock and northern red, sooty by now, and the colours of painted fronts.
+const STOCK = palette('9c8260 8c7355 a08a6a 7c4f40 875848')
+const PAINTED_FRONTS = palette('e4e0d6 d9d3c4 cfd6d8 e6d9c0')
 const wrap = value => (value % 1 + 1) % 1
 
 /** One number for each patch of a few streets. */
@@ -55,6 +58,17 @@ export function styleHome(look, building, where) {
   const american = era >= RANCH && era <= MODERN && style !== 'australia'
   const southern = style === 'south' || american && where[0] < 37.5
   if (home.wall === 2 && style !== 'britain') home.colour = choose(BRICK, 911.3)
+  if (kind === 'rowhouse' && era === BRITISH) {
+    // One builder put up a whole street, in one brick and under one roof. Since then a few owners have painted theirs.
+    const street = patch(building.centre[0] + where[0] * 7000, building.centre[1] + where[1] * 7000, 170), slate = wrap(street * 17.3) < .8
+    const shade = value => Math.round(value * (.94 + .12 * roll(677.1)))
+    home.roof = 21
+    home.roofColour = (slate ? [92, 91, 92] : [112, 74, 60]).map(shade)
+    const painted = roll(503.9) < .16
+    home.wall = painted ? 3 : 2
+    home.colour = painted ? choose(PAINTED_FRONTS, 911.3) : STOCK[Math.floor(street * STOCK.length)].map(shade)
+    home.terraced = true
+  }
   if (!american) return home
   const brick = roll(503.9)
   if (kind === 'house') {

@@ -286,7 +286,8 @@ float castShade(vec3 p, vec3 n) {
   float edge = smoothstep(reach * .8, reach, depth);
   if (blockers < .5) return 1.0;
   float gap = blocked / blockers / deep;
-  float wide = clamp(gap * .013, texel * 1.1, search);
+  // Wide enough to melt the steps of the map and the holes between leaves into one soft shade.
+  float wide = clamp(gap * .021 + texel * .9, texel * 1.9, search);
   if (blockers > looks - .5 && wide < search * .6) return edge;
 #ifdef SMOOTH_SHADE
   float lit = 0.0, count = max(u_sunState.z, 9.0);
