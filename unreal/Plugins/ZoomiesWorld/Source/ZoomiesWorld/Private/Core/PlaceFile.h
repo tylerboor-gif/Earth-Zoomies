@@ -10,7 +10,7 @@
 namespace ZoomiesPlace
 {
 	/** The order of SLOTS in place/skin.js. */
-	enum class ESlot : uint32_t { Siding, Battens, Shakes, Brick, Stone, Stucco, Concrete, Tile, Metal, Barn, Foundation, Trim, Glass, Door, RoofShingle, RoofTile, RoofMetal, RoofFlat, Facade, Paving, Soil, Ground, Count };
+	enum class ESlot : uint32_t { Siding, Battens, Shakes, Brick, Stone, Stucco, Concrete, Tile, Metal, Barn, Foundation, Trim, Glass, Door, RoofShingle, RoofTile, RoofMetal, RoofFlat, Facade, Paving, Soil, Ground, Bark, Leaves, TreeFar, Count };
 
 	struct FSection { uint32_t Slot, First, Count; };
 	/** Which triangles of a merged mesh belong to a building. */
@@ -54,9 +54,13 @@ namespace ZoomiesPlace
 		const uint32_t* Loops = nullptr;
 		size_t LoopCount = 0;
 		FNumbers Points, Props, Cars, Shrubs, Wires;
+		/** Eight for each: east, north, ground, height, kind, and from 0 to 1 a seed, how light and how warm its leaves are. */
+		FNumbers Trees;
 		uint32_t GroundSize = 0, GroundCells = 0;
 		const float* Ground = nullptr;
 		std::vector<FMeshView> Far, Middle, Near, Roads, Things, Land;
+		/** One metre tall. Id: the kind, and in the upper half the form: full, lighter, pictures for afar. */
+		std::vector<FMeshView> TreeModels;
 
 		/** Metres above the sea, at metres east and north of the middle. */
 		float GroundAt(double East, double North) const
@@ -148,6 +152,7 @@ namespace ZoomiesPlace
 			else if (Name == "CARS") Out.Cars = Numbers();
 			else if (Name == "BUSH") Out.Shrubs = Numbers();
 			else if (Name == "WIRE") Out.Wires = Numbers();
+			else if (Name == "TREE") Out.Trees = Numbers();
 			else if (Name == "GRND" && Size >= 8)
 			{
 				std::memcpy(&Out.GroundSize, Block, 4);
@@ -155,7 +160,7 @@ namespace ZoomiesPlace
 				if (uint64_t(Out.GroundSize) * Out.GroundSize * 4 + 8 != Size) return false;
 				Out.Ground = reinterpret_cast<const float*>(Block + 8);
 			}
-			else if (Name == "FAR_" ? !Mesh(Out.Far) : Name == "MID_" ? !Mesh(Out.Middle) : Name == "NEAR" ? !Mesh(Out.Near) : Name == "ROAD" ? !Mesh(Out.Roads) : Name == "THNG" ? !Mesh(Out.Things) : Name == "LAND" ? !Mesh(Out.Land) : false) return false;
+			else if (Name == "FAR_" ? !Mesh(Out.Far) : Name == "MID_" ? !Mesh(Out.Middle) : Name == "NEAR" ? !Mesh(Out.Near) : Name == "ROAD" ? !Mesh(Out.Roads) : Name == "THNG" ? !Mesh(Out.Things) : Name == "LAND" ? !Mesh(Out.Land) : Name == "TMDL" ? !Mesh(Out.TreeModels) : false) return false;
 			At += 8 + ((size_t(Size) + 7) & ~size_t(7));
 		}
 		Out.File = std::move(File);

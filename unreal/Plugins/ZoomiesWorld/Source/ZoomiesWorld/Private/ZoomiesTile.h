@@ -7,6 +7,8 @@
 
 #include "ZoomiesTile.generated.h"
 
+class UHierarchicalInstancedStaticMeshComponent;
+class UStaticMesh;
 class UStaticMeshComponent;
 class UTexture2D;
 
@@ -29,6 +31,8 @@ public:
 	void Improve(TSharedRef<ZoomiesPlace::FPlace> Better);
 	/** Its aerial photograph: blue, green, red, alpha. Nothing if there is none. */
 	void Wear(std::shared_ptr<const std::vector<uint8_t>> Pixels, int32 Size);
+	/** Its trees, again after a laser scan. The old ones stay until all of the new stand. */
+	void Plant(TSharedRef<ZoomiesPlace::FPlace> Trees);
 	/** The zoom level of the photograph it should ask for now, or 0. */
 	int32 WantsPhoto(const FVector& Player);
 	/** Everything it opened with is drawn and solid, and it wears its photograph unless that takes too long. */
@@ -39,7 +43,7 @@ public:
 	/** Player: world position. Returns what is missing, the nearest first. */
 	void Look(const FVector& Player, TArray<int32>& MiddleBlocks, TArray<FString>& FullKeys);
 	/** Works off waiting meshes until the time is up. */
-	void Work(double Until);
+	void Work(double Until, const TArray<TObjectPtr<UStaticMesh>>& TreeKinds);
 	/** Puts the tile where it belongs, after the origin moved. */
 	void Place();
 
@@ -76,6 +80,14 @@ private:
 		bool bPinned = false;
 	};
 
+	/** All trees of one kind. */
+	struct FGrove
+	{
+		TWeakObjectPtr<UHierarchicalInstancedStaticMeshComponent> Component;
+		int32 Kind = 0;
+		TArray<uint64> Keys;
+	};
+
 	struct FPrepared;
 
 	UStaticMeshComponent* Show(const TSharedRef<FPrepared>& Ready);
@@ -83,6 +95,10 @@ private:
 	void Choose(FBlock& Block);
 	void Report();
 	void Dress();
+	/** Plants one kind. */
+	void PlantNext(const TArray<TObjectPtr<UStaticMesh>>& TreeKinds);
+	void Move(const FGrove& Grove, int32 Index, bool bAway) const;
+	FTransform TreeToTile(uint64 Key) const { return Trees.FindRef(Key); }
 	void Drop(TWeakObjectPtr<UStaticMeshComponent>& Component);
 	uint64 KeyOf(int32 Building) const { return Place_->Buildings[Building].Key; }
 	FTransform BuildingToWorld(int32 Building) const;
@@ -98,6 +114,13 @@ private:
 	TMap<uint64, int32> ByKey;
 	TMap<int32, FNear> Near;
 	TSet<int32> Hidden;
+	TSharedPtr<ZoomiesPlace::FPlace> Seeds;
+	TArray<FGrove> Groves, Growing;
+	int32 NextKind = 0;
+	/** Where each tree stands in the tile. A tree keeps its key when a laser scan corrects its height. */
+	TMap<uint64, FTransform> Trees;
+	TMap<uint64, FTransform> Saplings;
+	TSet<uint64> Felled;
 	TMap<TWeakObjectPtr<const UPrimitiveComponent>, int32> ByComponent;
 	TQueue<TSharedPtr<FPrepared>, EQueueMode::Mpsc> Waiting;
 };

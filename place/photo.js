@@ -4,6 +4,7 @@ import './shims.js'
 import { EMPTY_BYTES, photoSource } from '../src/aerial-tiles.js'
 import { SATELLITE_URL } from '../src/satellite.js'
 import { latOf, load, ZOOM } from './load.js'
+import { models, trees } from './trees.js'
 
 const SATELLITE_ZOOM = 12, PLAIN = [92, 104, 66]
 const NAIP = 'https://planetarycomputer.microsoft.com/api'
@@ -115,11 +116,27 @@ async function archive(x, y) {
   return { size, pixels, share: base.share }
 }
 
-self.onmessage = async ({ data: { id, op, x, y, zoom } }) => {
+// The coarse sheets of the last tiles, since trees are read from them, and again after a laser scan.
+const sheets = new Map()
+function sheetOf(x, y, zoom) {
+  const source = photoSource(latOf(y + .5), lonOf(x + .5)), key = `${x}/${y}`
+  if (!sheets.has(key)) {
+    if (sheets.size > 11) sheets.delete(sheets.keys().next().value)
+    sheets.set(key, survey(source, x, y, source?.id === 'us' ? COARSE_ZOOM : source ? zoom : ZOOM))
+  }
+  return sheets.get(key)
+}
+
+self.onmessage = async ({ data: { id, op, x, y, zoom, ...job } }) => {
   try {
+    if (op === 'models') return self.postMessage({ id, op, ...await models() })
+    if (op === 'trees') {
+      const sheet = await sheetOf(x, y, 17)
+      return self.postMessage({ id, op, x, y, ...await trees({ x, y, ...job }, sheet, sheet.share > .9) })
+    }
     const source = photoSource(latOf(y + .5), lonOf(x + .5)), american = source?.id === 'us'
-    const { size, pixels, share } = american ? zoom > 17 ? await archive(x, y) : await survey(source, x, y, COARSE_ZOOM) : await survey(source, x, y, source ? zoom : ZOOM)
-    self.postMessage({ id, op, x, y, zoom, size, share, pixels }, [pixels.buffer])
+    const { size, pixels, share } = zoom < 18 ? await sheetOf(x, y, zoom) : american ? await archive(x, y) : await survey(source, x, y, source ? zoom : ZOOM)
+    self.postMessage({ id, op, x, y, zoom, size, share, pixels })
   } catch (error) {
     self.postMessage({ id, op, x, y, zoom, error: error.message })
   }

@@ -250,6 +250,9 @@ function measure({ id, lat, lon }) {
       if (data.waiting) scanner.postMessage({ begin: true })
       else if (data.ready) {
         scan.homes = new Map()
+        scan.grid = data.grid
+        // Trees learn their true height. Only those that were planted already.
+        if (painter && data.grid) for (const { x, y } of [...kept.values()]) void landscape({ x, y }).then(job => { if (job.grid) painter.postMessage({ op: 'trees', ...job }) }).catch(() => {})
         const homes = homesNear(scan)
         for (const { id, tile } of homes) scan.homes.set(id, tile)
         scanner.postMessage({ id: scan.id, homes })
@@ -259,6 +262,16 @@ function measure({ id, lat, lon }) {
   }
   const known = [...kept.values()].find(({ made }) => Math.abs(made.lat - lat) * 111195 < made.wide / 2)
   scanner.postMessage({ id: scan.id, lat, lon, expected: known ? known.source.grid[SIZE * SIZE >> 1] : 0, reach: REACH, budget: BUDGET, index: 'game://sources.json' })
+}
+
+/** What the trees of a tile have to know about it. */
+async function landscape({ x, y }) {
+  const known = await keptTile(x, y)
+  if (!known) throw new Error('This tile is not known.')
+  const { source, made } = known, rings = []
+  for (const { rings: [ring], bottom } of made.suburbBuildings) if (ring && !(bottom > 3)) rings.push(ring.length, ...ring.flatMap(point => [point.x / made.extent, point.y / made.extent]))
+  const metres = degreeMetres(made.lat), near = scan?.grid && Math.hypot((made.lat - scan.lat) * metres.north, (made.lon - scan.lon) * metres.east) < made.wide * .71 + REACH * 1.42
+  return { x, y, rings: new Float32Array(rings), streets: source.streets, ground: source.grid, gridSize: SIZE, wide: made.wide, grid: near ? scan.grid : undefined }
 }
 
 async function improve(surveys) {
@@ -281,12 +294,12 @@ async function improve(surveys) {
 
 self.onmessage = async ({ data: { id, op, ...job } }) => {
   try {
-    if (op === 'photo') {
+    if (op === 'photo' || op === 'trees' || op === 'models') {
       if (!painter) {
         painter = new Worker('photo.js')
         painter.addEventListener('message', ({ data }) => self.postMessage(data))
       }
-      return painter.postMessage({ id, op, ...job })
+      return painter.postMessage({ id, op, ...op === 'trees' ? await landscape(job) : job })
     }
     if (op === 'measure') return measure({ id, ...job })
     self.postMessage({ id, op, x: job.x, y: job.y, ...await ({ tile, middle, near })[op](job) })

@@ -5,6 +5,7 @@
 #include "Materials/Material.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshResources.h"
 #include "TextureResource.h"
 #include "UObject/Package.h"
 
@@ -13,7 +14,7 @@ using namespace ZoomiesPlace;
 namespace
 {
 	const TCHAR* const SlotNames[] = { TEXT("Siding"), TEXT("Battens"), TEXT("Shakes"), TEXT("Brick"), TEXT("Stone"), TEXT("Stucco"), TEXT("Concrete"), TEXT("Tile"), TEXT("Metal"), TEXT("Barn"), TEXT("Foundation"),
-		TEXT("Trim"), TEXT("Glass"), TEXT("Door"), TEXT("RoofShingle"), TEXT("RoofTile"), TEXT("RoofMetal"), TEXT("RoofFlat"), TEXT("Facade"), TEXT("Paving"), TEXT("Soil"), TEXT("Ground") };
+		TEXT("Trim"), TEXT("Glass"), TEXT("Door"), TEXT("RoofShingle"), TEXT("RoofTile"), TEXT("RoofMetal"), TEXT("RoofFlat"), TEXT("Facade"), TEXT("Paving"), TEXT("Soil"), TEXT("Ground"), TEXT("Bark"), TEXT("Leaves"), TEXT("TreeFar") };
 	static_assert(UE_ARRAY_COUNT(SlotNames) == static_cast<uint32>(ESlot::Count), "Every slot needs a name.");
 }
 
@@ -126,6 +127,47 @@ UStaticMesh* PlaceMeshes::Finish(UObject* Outer, const FMade& Made, bool bSolid)
 		UBodySetup* const Body = Mesh->GetBodySetup();
 		Body->CollisionTraceFlag = CTF_UseComplexAsSimple;
 		Body->bDoubleSidedGeometry = true;
+		Body->InvalidatePhysicsData();
+		Body->CreatePhysicsMeshes();
+	}
+	return Mesh;
+}
+
+UStaticMesh* PlaceMeshes::FinishTree(UObject* Outer, const TArray<TSharedRef<FMade>>& Forms, bool bSolid)
+{
+	check(IsInGameThread());
+	UStaticMesh* const Mesh = NewObject<UStaticMesh>(Outer, NAME_None, RF_Transient);
+	TArray<const FMeshDescription*> Descriptions;
+	for (const TSharedRef<FMade>& Form : Forms)
+	{
+		Descriptions.Add(&Form->Description);
+		// The names of the slots tie the parts of each form to these.
+		for (const uint32 Slot : Form->Slots)
+		{
+			const FName Name(NameOf(Slot));
+			if (!Mesh->GetStaticMaterials().ContainsByPredicate([&Name](const FStaticMaterial& One) { return One.ImportedMaterialSlotName == Name; })) Mesh->GetStaticMaterials().Add(FStaticMaterial(MaterialOf(Slot), Name, Name));
+		}
+	}
+	UStaticMesh::FBuildMeshDescriptionsParams Params;
+	Params.bFastBuild = true;
+	Params.bBuildSimpleCollision = false;
+	Params.bCommitMeshDescription = false;
+	Params.bMarkPackageDirty = false;
+	if (!Mesh->BuildFromMeshDescriptions(Descriptions, Params)) return nullptr;
+	if (FStaticMeshRenderData* const Drawn = Mesh->GetRenderData())
+	{
+		// Shares of the height of the screen below which the next form takes over.
+		const float Sizes[] = { 1.f, .38f, .11f };
+		for (int32 I = 0; I < Forms.Num() && I < static_cast<int32>(UE_ARRAY_COUNT(Sizes)); I++) Drawn->ScreenSize[I] = Sizes[I];
+	}
+	if (bSolid)
+	{
+		if (!Mesh->GetBodySetup()) Mesh->CreateBodySetup();
+		UBodySetup* const Body = Mesh->GetBodySetup();
+		FKSphylElem Trunk(2.f, 52.f);
+		Trunk.Center = FVector(0.0, 0.0, 27.0);
+		Body->AggGeom.SphylElems.Add(Trunk);
+		Body->CollisionTraceFlag = CTF_UseSimpleAsComplex;
 		Body->InvalidatePhysicsData();
 		Body->CreatePhysicsMeshes();
 	}
