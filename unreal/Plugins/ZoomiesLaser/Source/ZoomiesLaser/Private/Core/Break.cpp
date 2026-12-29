@@ -1,0 +1,850 @@
+#include "Break.h"
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <unordered_map>
+
+namespace zbreak
+{
+float length(V3 a) { return std::sqrt(dot(a, a)); }
+V3 unit(V3 a, V3 fallback)
+{
+	const float l = length(a);
+	return l > 1e-12f ? a * (1 / l) : fallback;
+}
+
+uint64_t Dice::next()
+{
+	uint64_t z = (s += 0x9E3779B97F4A7C15ull);
+	z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+	z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+	return z ^ (z >> 31);
+}
+float Dice::in(float lo, float hi) { return lo + (hi - lo) * float(next() >> 40) * (1.0f / 16777216.0f); }
+
+// One polygon of a triangle being cut. Each edge remembers which point's
+// border made it: -1 for an edge of the triangle itself.
+struct Poly
+{
+	std::vector<Vertex> v;
+	std::vector<int> tag; // edge i runs from v[i] to v[i + 1]
+	V3 n;
+	uint16_t section = 0;
+};
+struct Raw
+{
+	std::vector<Poly> polys;
+};
+
+namespace breakdetail
+{
+constexpr int Uncut = -1;
+constexpr int Rest = -2;  // borders on what stays, so it needs a broken edge
+constexpr int Seam = -3;  // a cut inside one piece
+
+V3 faceNormal(const Tri& t) { return unit(cross(t.b.p - t.a.p, t.c.p - t.a.p)); }
+float areaOf(const Tri& t) { return 0.5f * length(cross(t.b.p - t.a.p, t.c.p - t.a.p)); }
+
+Vertex mix(const Vertex& a, const Vertex& b, float t)
+{
+	Vertex r;
+	r.p = a.p + (b.p - a.p) * t;
+	r.n = unit(a.n + (b.n - a.n) * t, a.n);
+	r.u = a.u + (b.u - a.u) * t;
+	r.v = a.v + (b.v - a.v) * t;
+	for (size_t i = 0; i < 4; i++) r.c[i] = a.c[i] + (b.c[i] - a.c[i]) * t;
+	return r;
+}
+
+float areaOf(const Poly& p)
+{
+	V3 sum;
+	for (size_t i = 1; i + 1 < p.v.size(); i++) sum = sum + cross(p.v[i].p - p.v[0].p, p.v[i + 1].p - p.v[0].p);
+	return 0.5f * length(sum);
+}
+
+// Keeps the side nearer to `mine` than to `other` in `in`, the rest in `out`.
+void split(const Poly& p, V3 mine, V3 other, int tag, Poly& in, Poly& out)
+{
+	const V3 d = other - mine;
+	const float w = dot(d, (mine + other) * 0.5f);
+	const float eps = 1e-4f * length(d);
+	in.v.clear(); in.tag.clear(); out.v.clear(); out.tag.clear();
+	in.n = out.n = p.n;
+	in.section = out.section = p.section;
+	const size_t n = p.v.size();
+	std::vector<float> h(n);
+	bool some = false, others = false;
+	for (size_t i = 0; i < n; i++)
+	{
+		h[i] = dot(d, p.v[i].p) - w;
+		if (std::fabs(h[i]) < eps) h[i] = 0;
+		some |= h[i] < 0;
+		others |= h[i] > 0;
+	}
+	if (!others) { in = p; return; }
+	if (!some) { out = p; return; }
+	for (size_t i = 0; i < n; i++)
+	{
+		const size_t j = (i + 1) % n;
+		const Vertex& a = p.v[i];
+		if (h[i] <= 0)
+		{
+			in.v.push_back(a);
+			// From the border outwards, the edge that follows runs along the border.
+			in.tag.push_back(h[i] == 0 && h[j] > 0 ? tag : p.tag[i]);
+		}
+		if (h[i] >= 0)
+		{
+			out.v.push_back(a);
+			out.tag.push_back(h[i] == 0 && h[j] < 0 ? Seam : p.tag[i]);
+		}
+		if ((h[i] < 0 && h[j] > 0) || (h[i] > 0 && h[j] < 0))
+		{
+			// Always from the same end, so neighbours get the same point.
+			const Vertex cut = h[i] < h[j] ? mix(a, p.v[j], h[i] / (h[i] - h[j])) : mix(p.v[j], a, h[j] / (h[j] - h[i]));
+			in.v.push_back(cut);
+			in.tag.push_back(h[i] < 0 ? tag : p.tag[i]);
+			out.v.push_back(cut);
+			out.tag.push_back(h[i] > 0 ? Seam : p.tag[i]);
+		}
+	}
+}
+
+void emit(const Poly& p, Soup& to)
+{
+	for (size_t i = 1; i + 1 < p.v.size(); i++)
+	{
+		Tri t{p.v[0], p.v[i], p.v[i + 1], p.section};
+		if (areaOf(t) > 1e-6f) to.push_back(t);
+	}
+}
+
+// A flat four-cornered face looking towards `want`.
+void quad(V3 a, V3 b, V3 c, V3 d, V3 want, uint16_t section, Soup& to)
+{
+	if (dot(cross(b - a, c - a), want) < 0) std::swap(b, d);
+	const V3 n = unit(cross(b - a, c - a), want);
+	const V3 along = unit(b - a);
+	const V3 up = cross(n, along);
+	auto corner = [&](V3 p) {
+		Vertex x;
+		x.p = p;
+		x.n = n;
+		x.u = dot(p, along);
+		x.v = dot(p, up);
+		return x;
+	};
+	Tri one{corner(a), corner(b), corner(c), section}, two{corner(a), corner(c), corner(d), section};
+	if (areaOf(one) > 1e-6f) to.push_back(one);
+	if (areaOf(two) > 1e-6f) to.push_back(two);
+}
+
+bool thick(Role r) { return r == Role::Wall || r == Role::Roof || r == Role::Foundation || r == Role::Floor; }
+bool bearing(Role r) { return r == Role::Wall || r == Role::Foundation; }
+
+struct Key3
+{
+	int x, y, z;
+	bool operator==(const Key3& o) const { return x == o.x && y == o.y && z == o.z; }
+	bool operator<(const Key3& o) const { return x != o.x ? x < o.x : y != o.y ? y < o.y : z < o.z; }
+};
+struct HashKey3
+{
+	size_t operator()(const Key3& k) const
+	{
+		return size_t(uint64_t(uint32_t(k.x)) * 73856093u ^ uint64_t(uint32_t(k.y)) * 19349663u ^ uint64_t(uint32_t(k.z)) * 83492791u);
+	}
+};
+Key3 weld(V3 p, float size) { return {int(std::lround(p.x / size)), int(std::lround(p.y / size)), int(std::lround(p.z / size))}; }
+
+void grow(V3& lo, V3& hi, V3 p)
+{
+	lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+	hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+}
+void bounds(const Soup& soup, V3& lo, V3& hi)
+{
+	lo = {1e9f, 1e9f, 1e9f};
+	hi = {-1e9f, -1e9f, -1e9f};
+	for (const Tri& t : soup) { grow(lo, hi, t.a.p); grow(lo, hi, t.b.p); grow(lo, hi, t.c.p); }
+}
+
+float cross2(std::array<float, 2> a, std::array<float, 2> b, std::array<float, 2> c)
+{
+	return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+}
+float signedArea(const std::vector<std::array<float, 2>>& p)
+{
+	float s = 0;
+	for (size_t i = 0; i < p.size(); i++)
+	{
+		const auto& a = p[i];
+		const auto& b = p[(i + 1) % p.size()];
+		s += a[0] * b[1] - b[0] * a[1];
+	}
+	return s / 2;
+}
+
+// Moves an outline inwards (to the left of its edges).
+bool inset(const Loop& from, float by, Loop& to)
+{
+	const size_t n = from.at.size();
+	to.at.clear();
+	for (size_t i = 0; i < n; i++)
+	{
+		const auto &a = from.at[(i + n - 1) % n], &b = from.at[i], &c = from.at[(i + 1) % n];
+		const V3 e = unit({b[0] - a[0], b[1] - a[1], 0}, {1, 0, 0}), f = unit({c[0] - b[0], c[1] - b[1], 0}, {1, 0, 0});
+		const V3 m = V3{-e.y - f.y, e.x + f.x, 0};
+		const float q = 1 + dot(e, f);
+		const V3 d = m * (by / std::max(q, 0.25f));
+		to.at.push_back({{b[0] + d.x, b[1] + d.y}});
+	}
+	const float was = signedArea(from.at), is = signedArea(to.at);
+	return was * is > 0 && std::fabs(is) > 1 && (was > 0 ? is < was : true);
+}
+} // namespace breakdetail
+using namespace breakdetail;
+
+bool triangulate(const std::vector<Loop>& loops, std::vector<std::array<float, 2>>& points, std::vector<int>& indices)
+{
+	points.clear();
+	indices.clear();
+	if (loops.empty() || loops[0].at.size() < 3) return false;
+	std::vector<std::array<float, 2>> ring = loops[0].at;
+	if (signedArea(ring) < 0) std::reverse(ring.begin(), ring.end());
+	// Joins each hole to the outline by a double edge, rightmost hole first.
+	std::vector<std::vector<std::array<float, 2>>> holes;
+	for (size_t i = 1; i < loops.size(); i++)
+	{
+		if (loops[i].at.size() < 3) continue;
+		holes.push_back(loops[i].at);
+		if (signedArea(holes.back()) > 0) std::reverse(holes.back().begin(), holes.back().end());
+	}
+	auto right = [](const std::vector<std::array<float, 2>>& h) {
+		return size_t(std::max_element(h.begin(), h.end(), [](const auto& a, const auto& b) { return a[0] < b[0]; }) - h.begin());
+	};
+	std::sort(holes.begin(), holes.end(), [&](const auto& a, const auto& b) { return a[right(a)][0] > b[right(b)][0]; });
+	auto crosses = [](std::array<float, 2> a, std::array<float, 2> b, std::array<float, 2> c, std::array<float, 2> d) {
+		return cross2(a, b, c) * cross2(a, b, d) < 0 && cross2(c, d, a) * cross2(c, d, b) < 0;
+	};
+	for (const auto& h : holes)
+	{
+		const size_t s = right(h);
+		int best = -1;
+		float near = 1e18f;
+		for (size_t i = 0; i < ring.size(); i++)
+		{
+			const float dx = ring[i][0] - h[s][0], dy = ring[i][1] - h[s][1], q = dx * dx + dy * dy;
+			if (q >= near) continue;
+			bool clear = true;
+			for (size_t k = 0; k < ring.size() && clear; k++) clear = !crosses(h[s], ring[i], ring[k], ring[(k + 1) % ring.size()]);
+			for (size_t k = 0; k < h.size() && clear; k++) clear = !crosses(h[s], ring[i], h[k], h[(k + 1) % h.size()]);
+			if (clear) { best = int(i); near = q; }
+		}
+		if (best < 0) return false;
+		std::vector<std::array<float, 2>> joined(ring.begin(), ring.begin() + best + 1);
+		for (size_t k = 0; k <= h.size(); k++) joined.push_back(h[(s + k) % h.size()]);
+		joined.insert(joined.end(), ring.begin() + best, ring.end());
+		ring.swap(joined);
+	}
+	points = ring;
+	std::vector<int> todo(ring.size());
+	for (size_t i = 0; i < todo.size(); i++) todo[i] = int(i);
+	while (todo.size() > 3)
+	{
+		bool cut = false;
+		const size_t n = todo.size();
+		for (size_t i = 0; i < n && !cut; i++)
+		{
+			const int ia = todo[(i + n - 1) % n], ib = todo[i], ic = todo[(i + 1) % n];
+			const auto &a = ring[size_t(ia)], &b = ring[size_t(ib)], &c = ring[size_t(ic)];
+			const float turn = cross2(a, b, c);
+			if (turn < -1e-6f) continue;
+			bool ear = true;
+			if (turn > 1e-6f)
+				for (int k : todo)
+				{
+					const auto& q = ring[size_t(k)];
+					if (q == a || q == b || q == c) continue;
+					if (cross2(a, b, q) >= 0 && cross2(b, c, q) >= 0 && cross2(c, a, q) >= 0) { ear = false; break; }
+				}
+			if (!ear) continue;
+			if (turn > 1e-6f) indices.insert(indices.end(), {ia, ib, ic});
+			todo.erase(todo.begin() + long(i));
+			cut = true;
+		}
+		if (!cut) return false;
+	}
+	indices.insert(indices.end(), {todo[0], todo[1], todo[2]});
+	return true;
+}
+
+Building::Building(const Shape& shape) : parts(shape.sections), base(shape.base), eave(shape.eave), storey(std::max(2.2f, shape.storey))
+{
+	Soup soup;
+	soup.reserve(shape.skin.size() * 2);
+	for (Tri t : shape.skin)
+	{
+		if (t.section >= parts.size() || areaOf(t) < 1e-7f) continue;
+		// Trust the normals about which side is outside.
+		if (dot(faceNormal(t), t.a.n + t.b.n + t.c.n) < 0) std::swap(t.b, t.c);
+		soup.push_back(t);
+	}
+	auto add = [&](Role role, float thickness, float density) {
+		Section s;
+		s.role = role;
+		s.thickness = thickness;
+		s.density = density;
+		parts.push_back(s);
+		return uint16_t(parts.size() - 1);
+	};
+	rim = add(Role::Rim, 0, 0);
+	lining = add(Role::Lining, 0, 0);
+	floorTop = add(Role::Floor, 0.22f, 500);
+	floorUnder = add(Role::FloorUnder, 0, 0);
+	bounds(soup, lo, hi);
+	if (soup.empty()) { lo = hi = {}; return; }
+	if (eave <= base) eave = hi.z;
+	addLining(soup);
+	addFloors(soup, shape.footprint);
+
+	const V3 size = hi - lo;
+	cell = std::max(0.6f, std::max(size.x, std::max(size.y, size.z)) / 64);
+	// Only the blocks that a hit touches are drawn again, so keep them small,
+	// but not so many that each costs a draw.
+	float edge = 8;
+	std::map<Key3, size_t> where;
+	for (;; edge *= 1.5f)
+	{
+		where.clear();
+		for (const Tri& t : soup)
+		{
+			const V3 m = (t.a.p + t.b.p + t.c.p) * (1 / 3.0f) - lo;
+			where.emplace(Key3{int(m.x / edge), int(m.y / edge), int(m.z / edge)}, 0);
+		}
+		if (where.size() <= 48) break;
+	}
+	size_t count = 0;
+	for (auto& w : where) w.second = count++;
+	pieces.resize(count);
+	for (const Tri& t : soup)
+	{
+		const V3 m = (t.a.p + t.b.p + t.c.p) * (1 / 3.0f) - lo;
+		pieces[where[Key3{int(m.x / edge), int(m.y / edge), int(m.z / edge)}]].soup.push_back(t);
+	}
+	refresh();
+	whole = left;
+}
+
+// Each inner corner lies one wall thickness behind every face that meets there.
+void Building::addLining(Soup& soup) const
+{
+	std::unordered_map<Key3, std::vector<std::pair<V3, float>>, HashKey3> faces;
+	const size_t n = soup.size();
+	auto lined = [&](const Tri& t) { const Role r = parts[t.section].role; return r == Role::Wall || r == Role::Roof; };
+	for (size_t i = 0; i < n; i++)
+	{
+		if (!lined(soup[i])) continue;
+		const V3 f = faceNormal(soup[i]);
+		const float t = parts[soup[i].section].thickness;
+		for (const Vertex* v : {&soup[i].a, &soup[i].b, &soup[i].c})
+		{
+			auto& list = faces[weld(v->p, 0.01f)];
+			bool known = false;
+			for (const auto& k : list) known |= dot(k.first, f) > 0.999f;
+			if (!known && list.size() < 6) list.push_back({f, t});
+		}
+	}
+	auto inside = [&](const Vertex& v, V3 f, float t) {
+		V3 d;
+		const auto& list = faces[weld(v.p, 0.01f)];
+		for (int k = 0; k < 24; k++)
+			for (const auto& p : list) d = d - p.first * (dot(p.first, d) + p.second);
+		const float far = length(d);
+		// Corners that cannot be solved, such as two back-to-back faces.
+		if (far > t * 4 || std::fabs(dot(d, f) + t) > t * 0.3f) d = f * -t;
+		Vertex r = v;
+		r.p = v.p + d;
+		r.n = f * -1;
+		r.c = {{1, 1, 1, 1}};
+		return r;
+	};
+	for (size_t i = 0; i < n; i++)
+	{
+		if (!lined(soup[i])) continue;
+		const Tri t = soup[i];
+		const V3 f = faceNormal(t);
+		const float w = parts[t.section].thickness;
+		Tri in{inside(t.a, f, w), inside(t.c, f, w), inside(t.b, f, w), lining};
+		// Narrow faces turn over when moved in; they have no inside.
+		if (areaOf(in) > 1e-5f && dot(faceNormal(in), f) < -0.9f) soup.push_back(in);
+	}
+}
+
+void Building::addFloors(Soup& soup, const std::vector<Loop>& loops) const
+{
+	if (loops.empty() || loops[0].at.size() < 3) return;
+	float wall = 0.2f;
+	for (const Section& s : parts)
+		if (s.role == Role::Wall) { wall = s.thickness; break; }
+	std::vector<Loop> in;
+	for (size_t i = 0; i < loops.size(); i++)
+	{
+		Loop from = loops[i], to;
+		if (from.at.size() < 3) continue;
+		// Outline counter-clockwise, holes clockwise: inwards is then left for both.
+		if ((signedArea(from.at) > 0) != (i == 0)) std::reverse(from.at.begin(), from.at.end());
+		if (!inset(from, wall + 0.01f, to))
+		{
+			if (i == 0) return;
+			to = from;
+		}
+		in.push_back(to);
+	}
+	std::vector<std::array<float, 2>> p;
+	std::vector<int> k;
+	if (!triangulate(in, p, k)) return;
+	const float slab = parts[floorTop].thickness;
+	const int levels = std::min(200, int((eave - base + 0.3f) / storey));
+	for (int l = 0; l <= levels; l++)
+	{
+		const float z = base + float(l) * storey + (l == 0 ? 0.05f : 0.0f);
+		if (z > eave + 0.05f) break;
+		auto corner = [&](int i, float h, float up) {
+			Vertex v;
+			v.p = {p[size_t(i)][0], p[size_t(i)][1], h};
+			v.n = {0, 0, up};
+			v.u = v.p.x;
+			v.v = v.p.y;
+			return v;
+		};
+		for (size_t i = 0; i + 2 < k.size(); i += 3)
+		{
+			soup.push_back(Tri{corner(k[i], z, 1), corner(k[i + 1], z, 1), corner(k[i + 2], z, 1), floorTop});
+			if (l > 0) soup.push_back(Tri{corner(k[i], z - slab, -1), corner(k[i + 2], z - slab, -1), corner(k[i + 1], z - slab, -1), floorUnder});
+		}
+	}
+}
+
+size_t Building::triangles() const
+{
+	size_t n = 0;
+	for (const Block& b : pieces) n += b.soup.size();
+	return n;
+}
+
+uint64_t Building::cellOf(V3 p) const
+{
+	const V3 q = (p - lo) * (1 / cell);
+	auto part = [](float f) { return uint64_t(std::clamp(int(std::floor(f)) + 2, 0, 1000)); };
+	return part(q.x) | part(q.y) << 20 | part(q.z) << 40;
+}
+
+void Building::measure(Block& b) const
+{
+	const int levels = std::clamp(int(std::ceil((eave - base) / storey - 0.3f)), 1, 200);
+	b.slices.assign(size_t(levels), {{0, 0, 0}});
+	b.cells.clear();
+	bounds(b.soup, b.lo, b.hi);
+	for (const Tri& t : b.soup)
+	{
+		const Role r = parts[t.section].role;
+		if (!thick(r)) continue;
+		if (bearing(r))
+		{
+			const float a = std::min(t.a.p.z, std::min(t.b.p.z, t.c.p.z)), z = std::max(t.a.p.z, std::max(t.b.p.z, t.c.p.z));
+			for (int l = std::max(0, int((a - base) / storey) - 1); l < levels; l++)
+			{
+				const float h = base + (float(l) + 0.5f) * storey;
+				if (h >= z) break;
+				if (h < a) continue;
+				V3 e[3];
+				int found = 0;
+				const V3* q[3] = {&t.a.p, &t.b.p, &t.c.p};
+				for (int i = 0; i < 3; i++)
+				{
+					const V3 &from = *q[i], &to = *q[(i + 1) % 3];
+					if ((from.z > h) != (to.z > h)) e[found++] = from + (to - from) * ((h - from.z) / (to.z - from.z));
+				}
+				if (found != 2) continue;
+				const float len = length(e[1] - e[0]);
+				auto& s = b.slices[size_t(l)];
+				s[0] += len;
+				s[1] += len * (e[0].x + e[1].x) / 2;
+				s[2] += len * (e[0].y + e[1].y) / 2;
+			}
+		}
+		const float longest = std::max(length(t.b.p - t.a.p), std::max(length(t.c.p - t.b.p), length(t.a.p - t.c.p)));
+		const int steps = std::clamp(int(std::ceil(longest / (cell * 0.7f))), 1, 400);
+		uint64_t before = ~0ull;
+		for (int i = 0; i <= steps; i++)
+			for (int j = 0; j + i <= steps; j++)
+			{
+				const float x = float(i) / float(steps), y = float(j) / float(steps);
+				const uint64_t c = cellOf(t.a.p + (t.b.p - t.a.p) * x + (t.c.p - t.a.p) * y);
+				if (c != before) b.cells.push_back(c);
+				before = c;
+			}
+	}
+	std::sort(b.cells.begin(), b.cells.end());
+	b.cells.erase(std::unique(b.cells.begin(), b.cells.end()), b.cells.end());
+}
+
+void Building::refresh()
+{
+	for (Block& b : pieces)
+		if (b.solid) { measure(b); b.solid = false; }
+	left.clear();
+	for (const Block& b : pieces)
+	{
+		if (left.empty()) left.assign(b.slices.size(), {{0, 0, 0}});
+		for (size_t i = 0; i < b.slices.size(); i++)
+			for (size_t k = 0; k < 3; k++) left[i][k] += b.slices[i][k];
+	}
+}
+
+float Building::standing(int s) const
+{
+	if (s < 0 || size_t(s) >= whole.size() || whole[size_t(s)][0] < 0.5f) return 1;
+	return left[size_t(s)][0] / whole[size_t(s)][0];
+}
+
+void Building::fracture(const Sites& sites, V3 middle, float reach, Result& out, bool fell)
+{
+	std::vector<Raw> raws(size_t(sites.inner));
+	const int all = int(sites.at.size());
+	auto nearest = [&](V3 p) {
+		int best = 0;
+		float d = 1e30f;
+		for (int i = 0; i < all; i++)
+		{
+			const V3 q = sites.at[size_t(i)] - p;
+			const float e = dot(q, q);
+			if (e < d) { d = e; best = i; }
+		}
+		return best;
+	};
+	for (Block& block : pieces)
+	{
+		if (block.soup.empty()) continue;
+		const V3 c{std::clamp(middle.x, block.lo.x, block.hi.x), std::clamp(middle.y, block.lo.y, block.hi.y), std::clamp(middle.z, block.lo.z, block.hi.z)};
+		if (length(c - middle) > reach) continue;
+		Soup keep, extra;
+		keep.reserve(block.soup.size());
+		bool changed = false;
+		for (const Tri& t : block.soup)
+		{
+			V3 tl = t.a.p, th = t.a.p;
+			grow(tl, th, t.b.p);
+			grow(tl, th, t.c.p);
+			const V3 q{std::clamp(middle.x, tl.x, th.x), std::clamp(middle.y, tl.y, th.y), std::clamp(middle.z, tl.z, th.z)};
+			if (length(q - middle) > reach) { keep.push_back(t); continue; }
+			const Role role = parts[t.section].role;
+			Poly start;
+			start.v = {t.a, t.b, t.c};
+			start.tag = {Uncut, Uncut, Uncut};
+			start.n = faceNormal(t);
+			start.section = t.section;
+			const int na = nearest(t.a.p), nb = nearest(t.b.p), nc = nearest(t.c.p);
+			// The space nearest a point is convex, so three corners settle it.
+			if (na == nb && nb == nc)
+			{
+				if (na >= sites.inner) { keep.push_back(t); continue; }
+				raws[size_t(na)].polys.push_back(std::move(start));
+				changed = true;
+				continue;
+			}
+			std::vector<Poly> rest{std::move(start)}, next;
+			bool hit = false;
+			for (int i = 0; i < sites.inner && !rest.empty(); i++)
+			{
+				next.clear();
+				for (Poly& p : rest)
+				{
+					Poly mine = p, in, off;
+					std::vector<Poly> cut;
+					for (int k = 0; k < all && !mine.v.empty(); k++)
+					{
+						if (k == i) continue;
+						const V3 d = sites.at[size_t(k)] - sites.at[size_t(i)];
+						const float w = dot(d, (sites.at[size_t(k)] + sites.at[size_t(i)]) * 0.5f);
+						bool inside = true, outside = true;
+						for (const Vertex& v : mine.v)
+						{
+							const float h = dot(d, v.p) - w;
+							inside = inside && h <= 0;
+							outside = outside && h >= 0;
+						}
+						if (inside) continue;
+						if (outside) { mine.v.clear(); break; }
+						split(mine, sites.at[size_t(i)], sites.at[size_t(k)], k < sites.inner ? k : Rest, in, off);
+						if (off.v.size() >= 3) cut.push_back(off);
+						std::swap(mine, in);
+					}
+					if (mine.v.size() < 3 || areaOf(mine) < 1e-6f) { next.push_back(std::move(p)); continue; }
+					hit = true;
+					if (thick(role))
+						for (size_t e = 0; e < mine.v.size(); e++)
+						{
+							if (mine.tag[e] != Rest) continue;
+							const V3 a = mine.v[e].p, b = mine.v[(e + 1) % mine.v.size()].p, d = mine.n * -parts[t.section].thickness;
+							quad(a, b, b + d, a + d, cross(mine.n, b - a), rim, extra);
+						}
+					raws[size_t(i)].polys.push_back(std::move(mine));
+					for (Poly& o : cut) next.push_back(std::move(o));
+				}
+				rest.swap(next);
+			}
+			if (!hit) { keep.push_back(t); continue; }
+			changed = true;
+			for (const Poly& p : rest) emit(p, keep);
+		}
+		if (!changed) continue;
+		keep.insert(keep.end(), extra.begin(), extra.end());
+		block.soup.swap(keep);
+		block.dirty = block.solid = true;
+	}
+	for (Raw& raw : raws)
+		for (const Poly& p : raw.polys)
+			if (parts[p.section].role == Role::Glass) out.shards.push_back({p.v[0].p, p.n, areaOf(p)});
+	for (Chunk& c : finish(raws, fell)) out.chunks.push_back(std::move(c));
+}
+
+// Turns the flat pieces of each chunk into something with a back and sides.
+std::vector<Chunk> Building::finish(std::vector<Raw>& raws, bool fell) const
+{
+	std::vector<Chunk> made;
+	for (const Raw& raw : raws)
+	{
+		std::map<std::pair<Key3, Key3>, int> edges;
+		auto edgeKey = [](const Poly& p, size_t e) {
+			Key3 a = weld(p.v[e].p, 0.005f), b = weld(p.v[(e + 1) % p.v.size()].p, 0.005f);
+			if (b < a) std::swap(a, b);
+			return std::make_pair(a, b);
+		};
+		for (const Poly& p : raw.polys)
+			if (thick(parts[p.section].role))
+				for (size_t e = 0; e < p.v.size(); e++) edges[edgeKey(p, e)]++;
+		Chunk c;
+		c.fell = fell;
+		for (const Poly& p : raw.polys)
+		{
+			const Section& s = parts[p.section];
+			if (s.role == Role::Detail) { emit(p, c.mesh); continue; }
+			if (!thick(s.role)) continue;
+			emit(p, c.mesh);
+			const V3 d = p.n * -s.thickness;
+			Poly back = p;
+			std::reverse(back.v.begin(), back.v.end());
+			for (Vertex& v : back.v) { v.p = v.p + d; v.n = p.n * -1; v.c = {{1, 1, 1, 1}}; }
+			back.section = rim;
+			emit(back, c.mesh);
+			for (size_t e = 0; e < p.v.size(); e++)
+			{
+				if (edges[edgeKey(p, e)] > 1) continue;
+				const V3 a = p.v[e].p, b = p.v[(e + 1) % p.v.size()].p;
+				quad(a, b, b + d, a + d, cross(b - a, p.n), rim, c.mesh);
+			}
+			c.mass += areaOf(p) * s.thickness * s.density;
+		}
+		if (c.mesh.empty() || c.mass < 0.5f) continue;
+		// Its largest face decides how the box lies, so that a slab gets a flat box.
+		V3 facing;
+		float widest = 0;
+		for (const Poly& p : raw.polys)
+		{
+			const float w = thick(parts[p.section].role) ? areaOf(p) : 0;
+			if (w > widest) { widest = w; facing = p.n; }
+		}
+		c.axis[0] = unit(facing);
+		c.axis[1] = unit(cross(std::fabs(facing.z) < 0.9f ? V3{0, 0, 1} : V3{1, 0, 0}, c.axis[0]));
+		c.axis[2] = cross(c.axis[0], c.axis[1]);
+		auto own = [&](V3 p) { return V3{dot(p, c.axis[0]), dot(p, c.axis[1]), dot(p, c.axis[2])}; };
+		const V3 near = c.mesh[0].a.p;
+		for (Tri& t : c.mesh)
+			for (Vertex* v : {&t.a, &t.b, &t.c}) { v->p = own(v->p - near); v->n = own(v->n); }
+		V3 a, b;
+		bounds(c.mesh, a, b);
+		const V3 m = (a + b) * 0.5f;
+		c.half = (b - a) * 0.5f;
+		c.centre = near + c.axis[0] * m.x + c.axis[1] * m.y + c.axis[2] * m.z;
+		for (Tri& t : c.mesh)
+			for (Vertex* v : {&t.a, &t.b, &t.c}) v->p = v->p - m;
+		made.push_back(std::move(c));
+	}
+	return made;
+}
+
+Result Building::strike(const Hit& hit)
+{
+	Result out;
+	if (pieces.empty()) return out;
+	struck++;
+	const float r = std::clamp(hit.radius, 0.3f, 8.0f);
+	const V3 n = unit(hit.normal);
+	const V3 side = unit(cross(std::fabs(n.z) < 0.9f ? V3{0, 0, 1} : V3{1, 0, 0}, n));
+	const V3 up = cross(n, side);
+	Dice dice(uint64_t(hit.seed) * 7919 + 17);
+	Sites s;
+	auto put = [&](float angle, float far, float deep) {
+		s.at.push_back(hit.at + side * (std::cos(angle) * far) + up * (std::sin(angle) * far) + n * deep);
+	};
+	put(0, 0, 0);
+	const int count = std::clamp(int(5 + r * 2), 6, 13);
+	const float turn = dice.in(0, 6.283f);
+	for (int i = 0; i < count; i++)
+	{
+		// The golden angle spreads them evenly; the dice keep it from looking even.
+		const float f = std::sqrt((float(i) + 0.7f) / float(count));
+		put(turn + float(i) * 2.39996f + dice.in(-0.4f, 0.4f), r * f * dice.in(0.75f, 1.0f), r * dice.in(-0.2f, 0.2f));
+	}
+	s.inner = int(s.at.size());
+	for (int i = 0; i < 11; i++) put(turn + (float(i) + dice.in(-0.3f, 0.3f)) * 0.5712f, r * dice.in(1.35f, 1.75f), r * dice.in(-0.25f, 0.25f));
+	put(0, 0, r * 2.4f);
+	put(0, 0, r * -2.4f);
+	fracture(s, hit.at, r * 2.6f, out, false);
+
+	// Panes near the blast go whole.
+	for (Block& b : pieces)
+	{
+		if (length(V3{std::clamp(hit.at.x, b.lo.x, b.hi.x), std::clamp(hit.at.y, b.lo.y, b.hi.y), std::clamp(hit.at.z, b.lo.z, b.hi.z)} - hit.at) > r * 2.5f) continue;
+		const size_t was = b.soup.size();
+		b.soup.erase(std::remove_if(b.soup.begin(), b.soup.end(), [&](const Tri& t) {
+			if (parts[t.section].role != Role::Glass) return false;
+			const V3 m = (t.a.p + t.b.p + t.c.p) * (1 / 3.0f);
+			if (length(m - hit.at) > r * 2.5f) return false;
+			out.shards.push_back({m, faceNormal(t), areaOf(t)});
+			return true;
+		}), b.soup.end());
+		b.dirty |= b.soup.size() != was;
+	}
+	refresh();
+	if (!giveWay(out, hit.seed)) dropLoose(out, hit.seed);
+	return out;
+}
+
+// The lowest storey with too little wall left drops all that is above it.
+bool Building::giveWay(Result& out, uint32_t seed)
+{
+	int weak = -1;
+	const float wide = std::max(1.0f, std::max(hi.x - lo.x, hi.y - lo.y) / 2);
+	for (size_t i = 0; i < whole.size() && weak < 0; i++)
+	{
+		if (whole[i][0] < 1 || left[i][0] < 0.01f) continue;
+		const float share = left[i][0] / whole[i][0];
+		const float dx = left[i][1] / left[i][0] - whole[i][1] / whole[i][0], dy = left[i][2] / left[i][0] - whole[i][2] / whole[i][0];
+		if (share < 0.45f || (share < 0.75f && std::sqrt(dx * dx + dy * dy) > wide * 0.3f)) weak = int(i);
+	}
+	const bool spent = struck >= MaxStrikes || triangles() > MaxTriangles;
+	if (weak < 0 && !spent) return false;
+	if (weak < 0) weak = 0;
+	const float z = base + (float(weak) + 0.3f) * storey;
+	const V3 size = hi - lo;
+	const float tall = std::max(1.0f, hi.z - z);
+	// About forty pieces, whatever the size.
+	const float step = std::max(1.8f, std::cbrt(std::max(1.0f, size.x * size.y * tall) / 40));
+	Dice dice(uint64_t(seed) * 104729 + 5);
+	Sites s;
+	std::vector<V3> below;
+	const int nx = std::max(1, int(std::ceil(size.x / step))), ny = std::max(1, int(std::ceil(size.y / step))), nz = std::max(1, int(std::ceil(tall / step)));
+	for (int k = 0; k < nz; k++)
+		for (int j = 0; j < ny; j++)
+			for (int i = 0; i < nx; i++)
+			{
+				const V3 p{lo.x + size.x * (float(i) + dice.in(0.1f, 0.9f)) / float(nx), lo.y + size.y * (float(j) + dice.in(0.1f, 0.9f)) / float(ny),
+					z + tall * (float(k) + dice.in(0.15f, 0.85f)) / float(nz)};
+				s.at.push_back(p);
+				if (k == 0) below.push_back({p.x, p.y, 2 * z - p.z + dice.in(-0.5f, 0.5f)});
+			}
+	s.inner = int(s.at.size());
+	s.at.insert(s.at.end(), below.begin(), below.end());
+	fracture(s, (lo + hi) * 0.5f, length(size) * 2 + 10, out, true);
+	out.collapsed = true;
+	out.fellFrom = z;
+	refresh();
+	whole = left; // what stands now is the new measure
+	hi.z = std::min(hi.z, z + storey);
+	struck = 0;
+	dropLoose(out, seed + 1);
+	return true;
+}
+
+// Anything that no longer hangs together with the ground comes down.
+void Building::dropLoose(Result& out, uint32_t seed)
+{
+	std::unordered_set<uint64_t> todo;
+	for (const Block& b : pieces) todo.insert(b.cells.begin(), b.cells.end());
+	std::vector<uint64_t> edge;
+	const uint64_t ground = cellOf({lo.x, lo.y, std::max(lo.z, base) + cell * 0.5f}) >> 40;
+	for (uint64_t c : todo)
+		if ((c >> 40) <= ground) edge.push_back(c);
+	for (uint64_t c : edge) todo.erase(c);
+	while (!edge.empty())
+	{
+		const uint64_t c = edge.back();
+		edge.pop_back();
+		for (int x = -1; x <= 1; x++)
+			for (int y = -1; y <= 1; y++)
+				for (int z = -1; z <= 1; z++)
+				{
+					const uint64_t near = c + uint64_t(x) + (uint64_t(y) << 20) + (uint64_t(z) << 40);
+					if (todo.erase(near)) edge.push_back(near);
+				}
+	}
+	if (todo.empty()) return;
+	// Everything loose, and the trim and lining on it, becomes a few pieces.
+	Raw raw;
+	V3 a{1e9f, 1e9f, 1e9f}, z{-1e9f, -1e9f, -1e9f};
+	for (Block& b : pieces)
+	{
+		const size_t was = b.soup.size();
+		b.soup.erase(std::remove_if(b.soup.begin(), b.soup.end(), [&](const Tri& t) {
+			const V3 m = (t.a.p + t.b.p + t.c.p) * (1 / 3.0f);
+			const Role role = parts[t.section].role;
+			bool loose = todo.count(cellOf(m)) > 0;
+			if (!thick(role) && !loose)
+			{
+				// Look around: what does it sit on?
+				bool held = false;
+				for (int k = 0; k < 27 && !held; k++)
+				{
+					const V3 p = m + V3{float(k % 3 - 1), float(k / 3 % 3 - 1), float(k / 9 - 1)} * cell;
+					const uint64_t c = cellOf(p);
+					if (todo.count(c)) loose = true;
+					else for (const Block& o : pieces) held |= std::binary_search(o.cells.begin(), o.cells.end(), c);
+				}
+				loose = loose && !held;
+			}
+			if (!loose) return false;
+			if (role == Role::Glass) out.shards.push_back({m, faceNormal(t), areaOf(t)});
+			Poly p;
+			p.v = {t.a, t.b, t.c};
+			p.tag = {Uncut, Uncut, Uncut};
+			p.n = faceNormal(t);
+			p.section = t.section;
+			grow(a, z, t.a.p); grow(a, z, t.b.p); grow(a, z, t.c.p);
+			raw.polys.push_back(std::move(p));
+			return true;
+		}), b.soup.end());
+		if (b.soup.size() != was) b.dirty = b.solid = true;
+	}
+	if (raw.polys.empty()) return;
+	const V3 size = z - a;
+	const float step = std::max(1.5f, std::cbrt(std::max(1.0f, size.x * size.y * size.z) / 14));
+	std::map<Key3, Raw> parted;
+	Dice dice(uint64_t(seed) * 31337 + 3);
+	const V3 shift{dice.in(0, step), dice.in(0, step), dice.in(0, step)};
+	for (Poly& p : raw.polys)
+	{
+		V3 m;
+		for (const Vertex& v : p.v) m = m + v.p;
+		m = m * (1 / float(p.v.size())) - a + shift;
+		parted[Key3{int(m.x / step), int(m.y / step), int(m.z / step)}].polys.push_back(std::move(p));
+	}
+	std::vector<Raw> raws;
+	for (auto& r : parted) raws.push_back(std::move(r.second));
+	for (Chunk& c : finish(raws, true)) out.chunks.push_back(std::move(c));
+	refresh();
+}
+} // namespace zbreak
