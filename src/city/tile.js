@@ -26,8 +26,10 @@ import { wallOfDrive } from '../yards/driveways.js'
 export const ZOOM = 14
 export const GRID_SIZE = 16
 export const STRIDE = 44
-const SOLID_BLOCKS = 4
-const FLAT_BLOCKS = 2
+const SOLID_BLOCKS = 6
+const FLAT_BLOCKS = 4
+// The small parts of homes lie in this many by this many patches.
+const PATCHES = 8
 // Awnings, lamps and parked cars are drawn only near the player, so their blocks are small.
 const FINE_BLOCKS = 10
 // Things that come in a detailed and a plain version lie in smaller blocks, so that few are drawn in full.
@@ -279,6 +281,8 @@ export class Mesh {
     this.family = 0
     this.top = -Infinity
     this.patches = new Map()
+    // The square of the tile that the home of the moment stands in, for its patch.
+    this.corner = [0, 0]
     // What stands here in many copies, seven numbers each: which one, x, y, z, its turn, its colour and a number of its own.
     this.props = []
     this.cars = []
@@ -289,7 +293,7 @@ export class Mesh {
    * Only the patches around the player ever reach the graphics card.
    */
   get small() {
-    const key = `${this.anchor[0] >> 13}/${this.anchor[1] >> 13}`
+    const key = this.corner.join()
     if (!this.patches.has(key)) this.patches.set(key, new Mesh(512))
     return Object.assign(this.patches.get(key), { anchor: this.anchor, seed: this.seed, sink: this.sink })
   }
@@ -443,7 +447,13 @@ export class Mesh {
             if (value > high[k]) high[k] = value
           }
         }
-        const block = { start, count: list.length, solid: key < 1000 || key >= 2000, low, high }
+        // The longest edge of a triangle, in metres.
+        let long = 0
+        for (let i = 0; i < list.length; i++) {
+          const a = list[i] * size, b = list[i % 3 === 2 ? i - 2 : i + 1] * size
+          long = Math.max(long, Math.hypot(floats[a] - floats[b], floats[a + 1] - floats[b + 1], floats[a + 2] - floats[b + 2]))
+        }
+        const block = { start, count: list.length, solid: key < 1000 || key >= 2000, low, high, long }
         if (key >= 2000) {
           // Both versions of a block measure their distance to the same square.
           const cell = key % 2000, [i, j] = [cell % SWAP_BLOCKS, Math.floor(cell / SWAP_BLOCKS)], edge = value => (value / SWAP_BLOCKS - .5) * wide
@@ -745,6 +755,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   const colour = urban?.colour ?? (isHome(kind) ? building.paint : aged(building.paint)) ?? look.colour
   // The spires of a great church are stone to the tip.
   const roofColour = building.cap ?? (kind === 'church' && building.height > 60 ? colour : look.roofColour)
+  mesh.corner = [building.x, building.y].map(value => Math.floor(clamp(value / EXTENT, 0, .999) * PATCHES))
   mesh.seed = seed
   mesh.unseen = Boolean(building.unseen)
   // Where the roof finds its own colour in the aerial photograph.

@@ -318,6 +318,8 @@ const inside = (ring, x, y) => {
   return odd
 }
 
+// Squares along one side of the ground that hold the plain blocks.
+const BLOCK_SQUARES = 8
 /** Plain blocks for the city beyond the detailed streets, so the skyline does not stop. */
 function buildBlocks(place, maps, detail, heights, front) {
   // A riverfront draws some buildings itself, at any distance.
@@ -342,7 +344,8 @@ function buildBlocks(place, maps, detail, heights, front) {
   }
   const typical = clamp(area ? tall / area : 9, 5, 26)
   const vertices = []
-  const indices = []
+  // By square kilometres, so that only the squares in view need drawing.
+  const squares = Array.from({ length: BLOCK_SQUARES ** 2 }, () => ({ indices: [], low: Infinity, high: -Infinity, reach: 0 }))
   for (const tile of maps) {
     const layer = tile?.layers.building
     if (!layer) continue
@@ -376,6 +379,10 @@ function buildBlocks(place, maps, detail, heights, front) {
   return pack()
 
   function block(rings, ground, height, u, v, seed) {
+    const square = squares[Math.floor(v * BLOCK_SQUARES) * BLOCK_SQUARES + Math.floor(u * BLOCK_SQUARES)], { indices } = square
+    square.low = Math.min(square.low, ground - 3)
+    square.high = Math.max(square.high, ground + height)
+    for (const [x, y] of rings[0]) square.reach = Math.max(square.reach, Math.abs(x - u), Math.abs(y - v))
     const push = (x, y, z, along, kind) => {
       vertices.push((x - .5) * REGION, (.5 - y) * REGION, z, along, kind, u, v, seed)
       return vertices.length / 8 - 1
@@ -406,7 +413,17 @@ function buildBlocks(place, maps, detail, heights, front) {
   }
 
   function pack() {
-    return indices.length ? { vertices: new Float32Array(vertices), indices: new Uint32Array(indices) } : undefined
+    const total = squares.reduce((sum, square) => sum + square.indices.length, 0)
+    if (!total) return undefined
+    const all = new Uint32Array(total), runs = []
+    let offset = 0
+    squares.forEach(({ indices, low, high, reach }, i) => {
+      if (!indices.length) return
+      all.set(indices, offset)
+      runs.push({ column: i % BLOCK_SQUARES, row: Math.floor(i / BLOCK_SQUARES), offset, count: indices.length, low, high, reach: reach * REGION })
+      offset += indices.length
+    })
+    return { vertices: new Float32Array(vertices), indices: all, runs, squares: BLOCK_SQUARES }
   }
 }
 

@@ -33,6 +33,18 @@ function configureTexture(tex, { repeat = [1, 1], srgb = false, maxAnisotropy = 
   return tex
 }
 
+// Many pictures arrive at once, and each takes a moment to work through: one at a time, with room for a frame between.
+const waiting = []
+function inTurn(work) {
+  if (waiting.push(work) > 1) return
+  const next = () => {
+    waiting[0]()
+    waiting.shift()
+    if (waiting.length) setTimeout(next, 0)
+  }
+  setTimeout(next, 0)
+}
+
 /**
  * Synthesizes a complete seamless PBR texture set (Albedo + micro-cavity AO, Tangent-Space Normal Map,
  * and Roughness Map) from a photorealistic albedo image using a wrapped 3x3 Scharr gradient filter
@@ -74,7 +86,7 @@ export function loadPhotorealPbrSet(url, {
     const img = new Image()
     img.crossOrigin = 'anonymous'
     img.decoding = 'async'
-    img.onload = () => {
+    img.onload = () => inTurn(() => {
       if (disposed) return
       try {
         const w = size
@@ -212,7 +224,7 @@ export function loadPhotorealPbrSet(url, {
       } catch {
         // Keep clean fallback textures if canvas readback fails
       }
-    }
+    })
     img.src = url
   }
 

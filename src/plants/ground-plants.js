@@ -11,14 +11,15 @@ const PICTURE = `${import.meta.env?.BASE_URL ?? './'}world/plants/ground-plants.
 const TURF_SPAN = 128, TURF_PIXELS = 512, TURF_STEP = 16
 const TURF_SECONDS = 2.5
 // Metres across which plants repeat, how far they reach, and up to which height above ground they are drawn.
+// A ring is drawn in squares by squares parts, so that those behind the player stay out.
 const RINGS = {
-  blades: { patch: 6.4, reach: 3.15, spread: .07, below: 7, count: 11000, most: 20000 },
-  lawn: { patch: 18, reach: 8.9, spread: .14, below: 18, count: 42000, most: 60000 },
+  blades: { squares: 1, patch: 6.4, reach: 3.15, spread: .07, below: 7, count: 11000, most: 20000 },
+  lawn: { squares: 1, patch: 18, reach: 8.9, spread: .14, below: 18, count: 42000, most: 60000 },
   // Farther out the same lawn needs fewer, wider blades. They wait until the picture can afford all of the grass.
-  sward: { patch: 48, reach: 23.5, spread: .30, below: 16, count: 62000, most: 80000, from: 1 },
+  sward: { squares: 4, patch: 48, reach: 23.5, spread: .30, below: 16, count: 62000, most: 80000, from: 1 },
   // Past that a lawn is still not flat: tufts a hand wide keep its edge and its nap.
-  nap: { patch: 116, reach: 57, spread: .55, below: 14, count: 70000, most: 90000, from: 1 },
-  clumps: { patch: 92, reach: 45, spread: 0, below: 60, count: 11000, most: 22000 },
+  nap: { squares: 4, patch: 116, reach: 57, spread: .55, below: 14, count: 70000, most: 90000, from: 1 },
+  clumps: { squares: 4, patch: 92, reach: 45, spread: 0, below: 60, count: 11000, most: 22000 },
 }
 // The quality settings count tufts; this many is the ordinary amount.
 const ORDINARY = 26000
@@ -60,6 +61,40 @@ function clumpMesh(cards) {
     indices.push(start, start + 1, start + 2, start, start + 2, start + 3)
   }
   return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices), strides: [3] }
+}
+
+/** Random plants, sorted into the squares of a ring. In a square they lie in random order, so any first part of it is evenly spread. */
+export function scatter(most, squares, random = Math.random) {
+  const plants = Array.from({ length: most }, () => [random(), random(), random(), random()]), step = value => Math.min(squares - 1, Math.floor(value * squares))
+  const lists = Array.from({ length: squares ** 2 }, () => [])
+  for (const plant of plants) lists[step(plant[1]) * squares + step(plant[0])].push(plant)
+  const starts = [0]
+  for (const list of lists) starts.push(starts.at(-1) + list.length)
+  return { seeds: new Float32Array(lists.flat(2)), starts }
+}
+
+/**
+ * Where the plants of a square stand, in metres from the camera. A ring wraps around the camera as `wrapped` does in
+ * ground-shaders.js, so its squares can lie in two parts each way. Parts out of reach are left out.
+ */
+export function squareSpans(square, { squares, patch, reach, inner = 0 }, camera) {
+  const spans = (cell, at) => {
+    const from = cell / squares - at / patch, low = from - Math.floor(from), high = low + 1 / squares
+    return (high > 1 ? [[low, 1], [0, high - 1]] : [[low, high]]).map(ends => ends.map(end => (end - .5) * patch))
+  }
+  return spans(square % squares, camera.x).flatMap(([west, east]) => spans(Math.floor(square / squares), camera.y).map(([south, north]) =>
+    ({ west, east, south, north }))).filter(({ west, east, south, north }) => Math.hypot(Math.max(west, 0, -east), Math.max(south, 0, -north)) < reach
+      && Math.hypot(Math.max(-west, east), Math.max(-south, north)) > inner)
+}
+
+/**
+ * True where `outOfView` in ground-shaders.js would drop every plant of a span. view: how much one metre east and one
+ * metre north add to a point's place across the picture and to its distance.
+ */
+export function outOfView({ west, east, south, north }, { aside, ahead }) {
+  const corners = [[west, south], [east, south], [west, north], [east, north]]
+    .map(([x, y]) => [x * aside[0] + y * aside[1], x * ahead[0] + y * ahead[1]])
+  return corners.every(([, w]) => w < -2.5) || [1, -1].some(side => corners.every(([x, w]) => x * side > Math.abs(w) * 1.05 + 4))
 }
 
 export class GroundPlants {
@@ -118,23 +153,22 @@ export class GroundPlants {
   }
 
   ring(name, mesh, shaderProgram, inner = 0) {
-    const { context } = this, { patch, reach, spread, most } = RINGS[name]
+    const { context } = this, { patch, reach, spread, most, squares } = RINGS[name]
     const buffer = typedArray => Buffer.createVertexBuffer({ context, typedArray, usage: BufferUsage.STATIC_DRAW })
-    const seeds = new Float32Array(most * 4)
-    for (let i = 0; i < seeds.length; i++) seeds[i] = Math.random()
+    const { seeds, starts } = scatter(most, squares)
     const corners = buffer(mesh.vertices), stride = mesh.strides.reduce((sum, size) => sum + size * 4, 0)
     const attributes = mesh.strides.map((componentsPerAttribute, index) => ({ index, vertexBuffer: corners, componentsPerAttribute,
       componentDatatype: ComponentDatatype.FLOAT, offsetInBytes: index * 12, strideInBytes: stride }))
-    attributes.push({ index: attributes.length, vertexBuffer: buffer(seeds), componentsPerAttribute: 4, componentDatatype: ComponentDatatype.FLOAT,
-      offsetInBytes: 0, strideInBytes: 16, instanceDivisor: 1 })
-    const vertexArray = this.keep(new VertexArray({ context, attributes, indexBuffer: Buffer.createIndexBuffer({ context, typedArray: mesh.indices,
-      usage: BufferUsage.STATIC_DRAW, indexDatatype: IndexDatatype.UNSIGNED_SHORT }) }))
+    const seedBuffer = buffer(seeds), indexBuffer = Buffer.createIndexBuffer({ context, typedArray: mesh.indices, usage: BufferUsage.STATIC_DRAW, indexDatatype: IndexDatatype.UNSIGNED_SHORT })
+    // Shared by all squares, so they go last and not with the first square.
+    for (const shared of [corners, seedBuffer, indexBuffer]) this.keep(shared).vertexArrayDestroyable = false
     const size = new Cartesian3(patch, reach, spread)
-    const command = new DrawCommand({ vertexArray, count: mesh.indices.length, shaderProgram, modelMatrix: this.frame, owner: this,
-      primitiveType: PrimitiveType.TRIANGLES, pass: Pass.OPAQUE, cull: false, occlude: false, boundingVolume: new BoundingSphere(),
-      renderState: RenderState.fromCache({ depthTest: { enabled: true }, depthMask: true, cull: { enabled: false } }),
-      uniformMap: { ...this.uniforms, u_ring: () => size, u_inner: () => inner } })
-    return { ...RINGS[name], command }
+    const uniformMap = { ...this.uniforms, u_ring: () => size, u_inner: () => inner }
+    const renderState = RenderState.fromCache({ depthTest: { enabled: true }, depthMask: true, cull: { enabled: false } })
+    const commands = starts.slice(0, -1).map(start => new DrawCommand({ vertexArray: this.keep(new VertexArray({ context, indexBuffer, attributes: [...attributes,
+      { index: attributes.length, vertexBuffer: seedBuffer, componentsPerAttribute: 4, componentDatatype: ComponentDatatype.FLOAT, offsetInBytes: start * 16, strideInBytes: 16, instanceDivisor: 1 }] })), count: mesh.indices.length, shaderProgram, modelMatrix: this.frame, owner: this,
+      primitiveType: PrimitiveType.TRIANGLES, pass: Pass.OPAQUE, cull: false, occlude: false, boundingVolume: new BoundingSphere(), renderState, uniformMap }))
+    return { ...RINGS[name], inner, commands, starts }
   }
 
   /** True once all of it is on the graphics card. */
@@ -182,12 +216,21 @@ export class GroundPlants {
     if (!this.rings) this.build()
     if (!this.sent.done) return
     this.paintTurf(camera)
-    for (const { command, below, count, most, reach, from } of this.rings) {
+    const { commandList, camera: { positionWC, rightWC, directionWC, frustum } } = frameState, { frame } = this
+    const along = (way, column) => way.x * frame[column] + way.y * frame[column + 1] + way.z * frame[column + 2], m = frustum.projectionMatrix
+    const ahead = [along(directionWC, 0), along(directionWC, 4)], view = { ahead, aside: [0, 1].map(i => along(rightWC, i * 4) * m[0] - ahead[i] * m[8]) }
+    for (const ring of this.rings) {
+      const { commands, starts, below, count, most, reach, from } = ring
       if (above > below || amount < (from ?? 0) * ORDINARY) continue
-      command.instanceCount = Math.min(most, Math.round(count * amount / ORDINARY))
-      Cartesian3.clone(frameState.camera.positionWC, command.boundingVolume.center)
-      command.boundingVolume.radius = reach + below
-      frameState.commandList.push(command)
+      const share = Math.min(1, count * amount / ORDINARY / most)
+      commands.forEach((command, square) => {
+        if (squareSpans(square, ring, camera).every(span => outOfView(span, view))) return
+        command.instanceCount = Math.round((starts[square + 1] - starts[square]) * share)
+        if (!command.instanceCount) return
+        Cartesian3.clone(positionWC, command.boundingVolume.center)
+        command.boundingVolume.radius = reach + below
+        commandList.push(command)
+      })
     }
   }
 

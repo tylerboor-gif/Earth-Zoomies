@@ -2,7 +2,7 @@ import { frontIn, frontUrl } from './riverfront/front.js'
 import {
   BoundingSphere, Buffer, BufferUsage, Cartesian2, Cartesian3, Cartesian4, ClippingPolygon, ClippingPolygonCollection,
   ComponentDatatype, Credit, DrawCommand, IndexDatatype, Math as CesiumMath, Matrix4, Pass, PixelDatatype,
-  PixelFormat, PrimitiveType, RenderState, Sampler, ShaderProgram, ShaderSource, Texture, TextureMagnificationFilter,
+  PixelFormat, PrimitiveType, Rectangle, RenderState, Sampler, ShaderProgram, ShaderSource, Texture, TextureMagnificationFilter,
   TextureMinificationFilter, TextureWrap, Transforms, VertexArray, BlendingState,
 } from 'cesium'
 import { SATELLITE_URL } from './satellite.js'
@@ -34,6 +34,9 @@ const ROOT_NODE = 1024
 const SMALLEST_NODE = 128
 const HEIGHT_CELL = 4
 const CLIP_INSET = 700
+// More squares of ground than a frame ever shows.
+const MOST_NODES = 1024
+const GROUND_LOCATIONS = { corner: 0, node: 1 }
 const HOLE_LAP = 20
 // From this many metres on, the corners of the ground say well enough how deep it is.
 const CORNER_DEPTH_BEYOND = 70
@@ -229,7 +232,7 @@ export class PlaceScene {
   }
 
   makeNode(west, south, size) {
-    return { west, south, size, children: null, uniform: new Cartesian3(west, south, size),
+    return { west, south, size, children: null,
       ...this.bounds(west, south, size, size, 0) }
   }
 
@@ -314,13 +317,20 @@ export class PlaceScene {
 
     const grid = keep(terrainGrid())
     this.ground = {
-      count: grid.count,
-      array: new VertexArray({ context, attributes: [attribute(0, grid.vertices, 3, 0, 12)], indexBuffer: grid.indices }),
-      program: program(this.place.live ? liveGroundShaders : groundShaders, { corner: 0 }),
+      grid,
+      program: program(this.place.live ? liveGroundShaders : groundShaders, GROUND_LOCATIONS),
       whole: this.place.live ? program([new ShaderSource({ defines: ['CORNER_DEPTH'], sources: [liveGroundShaders[0]] }),
-        new ShaderSource({ defines: ['WHOLE', 'LOG_DEPTH_READ_ONLY'], sources: [liveGroundShaders[1]] })], { corner: 0 }) : undefined,
+        new ShaderSource({ defines: ['WHOLE', 'LOG_DEPTH_READ_ONLY'], sources: [liveGroundShaders[1]] })], GROUND_LOCATIONS) : undefined,
       state: RenderState.fromCache({ depthTest: { enabled: true }, depthMask: true }),
     }
+
+    // One command draws all squares of ground that wear the same shader. `nodes` holds west, south and size of each.
+    this.sweeps = [this.ground.program, this.ground.whole].filter(Boolean).map((shaderProgram, i) => {
+      const nodes = new Float32Array(MOST_NODES * 3), buffer = Buffer.createVertexBuffer({ context, sizeInBytes: nodes.byteLength, usage: BufferUsage.DYNAMIC_DRAW })
+      const array = new VertexArray({ context, indexBuffer: grid.indices, attributes: [attribute(0, grid.vertices, 3, 0, 12), attribute(1, buffer, 3, 0, 12, { instanceDivisor: 1 })] })
+      return { nodes, buffer, array, shaderProgram, count: 0, sent: new Float32Array(MOST_NODES * 3), command: this.command(`ground ${i}`, {
+        vertexArray: array, count: grid.count, shaderProgram, renderState: this.ground.state, boundingVolume: new BoundingSphere(this.origin, 0), cull: false, uniformMap: this.uniforms }) }
+    })
 
     this.treeLayer.build(context, this.uniforms)
     this.plantState = RenderState.fromCache({ depthTest: { enabled: true }, depthMask: true, cull: { enabled: false } })
@@ -332,23 +342,37 @@ export class PlaceScene {
     this.built = true
   }
 
-  /** The city beyond the detailed streets, as one mesh of plain sunlit blocks. */
+  /** The city beyond the detailed streets: plain sunlit blocks in one mesh, with a command for each square of it. */
   buildBlocks(context, attribute, program) {
     if (!this.blocks) return undefined
-    const { vertices, indices } = this.blocks
+    const { vertices, indices, runs, squares } = this.blocks
     this.blocks = undefined
     const buffer = this.sent.vertices(vertices)
-    return this.command('blocks', {
+    const mesh = {
       vertexArray: new VertexArray({ context,
         attributes: [attribute(0, buffer, 3, 0, 32), attribute(1, buffer, 2, 12, 32), attribute(2, buffer, 3, 20, 32)],
         indexBuffer: this.sent.indices(indices, IndexDatatype.UNSIGNED_INT),
       }),
-      count: indices.length,
       shaderProgram: program(blockShaders, { corner: 0, wall: 1, block: 2 }),
-      renderState: this.plantState,
-      boundingVolume: new BoundingSphere(this.origin, this.place.width),
-      uniformMap: this.uniforms,
-    })
+      renderState: this.plantState, uniformMap: this.uniforms,
+    }
+    const { width, height } = this.place, wide = width / squares, deep = height / squares
+    return { ...mesh, squares: runs.map(({ column, row, offset, count, low, high, reach }) => {
+      const west = column * wide - width / 2, south = height / 2 - (row + 1) * deep
+      const sphere = new BoundingSphere(this.world(west + wide / 2, south + deep / 2, (low + high) / 2),
+        Math.hypot(wide + reach * 2, deep + reach * 2, high - low) / 2 + 12)
+      return { west, south, east: west + wide, north: south + deep, low, high, sphere,
+        command: this.command(`blocks ${column} ${row}`, { ...mesh, offset, count, boundingVolume: sphere }) }
+    }) }
+  }
+
+  /** Nearest first. Squares that the detailed streets or a finer place have taken over whole draw nothing, so they stay out. */
+  drawBlocks(list, visible) {
+    const { x, y } = this.camera
+    const taken = ({ west, south, east, north }) => [this.near, this.hole].some(hole => hole.z > hole.x && west > hole.x && south > hole.y && east < hole.z && north < hole.w)
+    const shown = this.blockDraw.squares.filter(square => visible(square.sphere) && !taken(square))
+    for (const square of shown) square.away = Math.hypot(Math.max(square.west - x, 0, x - square.east), Math.max(square.south - y, 0, y - square.north))
+    for (const { command } of shown.sort((a, b) => a.away - b.away)) list.push(command)
   }
 
   /** One soft white ribbon for each real waterfall, along its surveyed drop. */
@@ -451,13 +475,31 @@ export class PlaceScene {
       for (const child of node.children) this.drawGround(child, list, visible)
       return
     }
-    node.command ??= this.command(node, {
-      vertexArray: this.ground.array, count: this.ground.count, shaderProgram: this.ground.program,
-      renderState: this.ground.state, boundingVolume: node.sphere,
-      uniformMap: { ...this.uniforms, u_node: () => node.uniform },
-    })
-    node.command.shaderProgram = this.ground.whole && this.distance(node) > CORNER_DEPTH_BEYOND && this.unbroken(node) ? this.ground.whole : this.ground.program
     this.drawn.push(node)
+  }
+
+  /** Hands the squares of this frame to the graphics card, nearest first. */
+  sweepGround(list) {
+    for (const node of this.drawn) node.away = this.distance(node)
+    this.drawn.sort((a, b) => a.away - b.away)
+    for (const sweep of this.sweeps) sweep.count = 0
+    for (const node of this.drawn) {
+      const sweep = this.sweeps[this.ground.whole && node.away > CORNER_DEPTH_BEYOND && this.unbroken(node) ? 1 : 0]
+      if (sweep.count < MOST_NODES) sweep.nodes.set([node.west, node.south, node.size], sweep.count++ * 3)
+    }
+    for (const { nodes, sent, count, buffer, command } of this.sweeps) {
+      if (!count) continue
+      const used = count * 3
+      let same = true
+      for (let i = 0; i < used && same; i++) same = nodes[i] === sent[i]
+      if (!same) {
+        sent.set(nodes)
+        buffer.copyFromArrayView(nodes.subarray(0, used))
+      }
+      command.instanceCount = count
+      command.boundingVolume.radius = this.place.width
+      list.push(command)
+    }
   }
 
   /** True where no part of this ground dissolves at the border or makes way for a finer place. */
@@ -486,13 +528,11 @@ export class PlaceScene {
     // Nearest first, so that hills and yards in front spare the graphics card the ones behind.
     this.drawn.length = 0
     for (const node of this.nodes) this.drawGround(node, list, visible)
-    for (const node of this.drawn) node.away = this.distance(node)
-    this.drawn.sort((a, b) => a.away - b.away)
-    for (const node of this.drawn) list.push(node.command)
+    this.sweepGround(list)
     const above = this.camera.z - this.heights.at(this.camera.x, this.camera.y)
     this.groundPlants?.update(frameState, this.camera, above, this.quality.grass * (this.daylight.grass ?? 1))
     if (this.falls) list.push(this.falls)
-    if (this.blockDraw) list.push(this.blockDraw)
+    if (this.blockDraw) this.drawBlocks(list, visible)
     this.skyFade = CesiumMath.clamp((SKY_CEILING - z) / 2500, 0, 1)
       * (this.place.live ? 1 : CesiumMath.clamp((LOAD_WITHIN - Math.hypot(x, y)) / 6000, 0, 1))
     if (this.skyFade > 0 && !this.skyOff) {
@@ -518,7 +558,7 @@ export class PlaceScene {
     this.groundPlants?.destroy()
     this.treeLayer.destroy()
     const buffers = new Set()
-    const arrays = [this.ground.array, this.falls?.vertexArray, this.blockDraw?.vertexArray, this.sky.vertexArray].filter(Boolean)
+    const arrays = [...this.sweeps.map(({ array }) => array), this.falls?.vertexArray, this.blockDraw?.vertexArray, this.sky.vertexArray].filter(Boolean)
     for (const array of arrays) {
       for (const { vertexBuffer } of array._attributes) buffers.add(vertexBuffer)
       buffers.add(array.indexBuffer)
@@ -546,6 +586,8 @@ export class RealPlaces {
     this.next = {}
     this.workers = {}
     this.clipKey = ''
+    // Rectangles where the globe is cut away.
+    this.cleared = []
     this.liveRetry = 0
   }
 
@@ -619,11 +661,16 @@ export class RealPlaces {
     const key = views.map(({ place }) => place.id ?? place.name).join()
     if (key === this.clipKey) return
     this.clipKey = key
-    const polygons = views.map(({ place }) => {
-      const { west, south, east, north, width, height } = place
-      const inset = CLIP_INSET * (place.far ? 6 : 1)
+    const inside = ({ west, south, east, north, width, height }, inset) => {
       const x = inset / width * (east - west), y = inset / height * (north - south)
-      const corners = [west + x, south + y, east - x, south + y, east - x, north - y, west + x, north - y]
+      return [west + x, south + y, east - x, north - y]
+    }
+    // Tiles in here need no drawing at all. The clipped edges run along great circles, which bow towards the pole.
+    this.cleared = views.map(({ place }) => Rectangle.fromDegrees(...inside(place, CLIP_INSET * (place.far ? 6 : 1) + 60
+      + place.width ** 2 / (8 * EARTH_RADIUS) * Math.abs(Math.tan(CesiumMath.toRadians(place.lat))))))
+    const polygons = views.map(({ place }) => {
+      const [west, south, east, north] = inside(place, CLIP_INSET * (place.far ? 6 : 1))
+      const corners = [west, south, east, south, east, north, west, north]
       return new ClippingPolygon({ positions: Cartesian3.fromDegreesArray(corners) })
     })
     this.scene.globe.clippingPolygons = polygons.length ? new ClippingPolygonCollection({ polygons }) : undefined
@@ -788,6 +835,11 @@ export class RealPlaces {
   /** True while a prepared or live place is on screen, so the globe can match its light. */
   get visible() {
     return Boolean(this.current?.view?.show || this.live.near?.view.show || this.live.far?.view.show)
+  }
+
+  /** True while our own sky hides everything behind it. */
+  get skyWhole() {
+    return [this.current?.view, this.live.near?.view, this.live.far?.view].some(view => view?.show && view.ready && !view.skyOff && view.skyFade === 1)
   }
 
   /** West, south, east and north in degrees of the prepared place on show. */

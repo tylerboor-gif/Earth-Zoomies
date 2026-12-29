@@ -44,6 +44,9 @@ export function keepShaders({ shaderCache }) {
   shaderCache.destroyReleasedShaderPrograms = () => {}
 }
 
+/** True when all of `inner` lies in `outer`. Both are Cesium rectangles. */
+export const holds = (outer, inner) => inner.west > outer.west && inner.south > outer.south && inner.east < outer.east && inner.north < outer.north
+
 /** The same tile, but with its heights said to be packed the other way. */
 function repacked(tile) {
   const { encoding } = tile.renderedMesh, { NONE, BITS12 } = TerrainQuantization
@@ -58,8 +61,17 @@ function repacked(tile) {
  */
 export function steadyGlobe(globe) {
   const set = globe._surfaceShaderSet, provider = globe._surface?._tileProvider
-  const steady = { turn: 0 }
+  const steady = { turn: 0, cleared: () => [] }
   if (typeof set?.getShaderProgram !== 'function' || !provider?._uniformMaps) return steady
+  // Cesium draws a tile under a hole in the globe like any other, and throws every pixel of it away at the end. That
+  // was a quarter of the work on a street. It still loads them, for the heights and for when the hole closes.
+  const { showTileThisFrame } = provider
+  provider.showTileThisFrame = function (tile, frameState) {
+    showTileThisFrame.call(this, tile, frameState)
+    if (!steady.cleared().some(hole => holds(hole, tile.rectangle))) return
+    const sets = this._tilesToRenderByTextureCount
+    for (const tiles of sets) if (tiles?.at(-1) === tile) tiles.pop()
+  }
   const { getShaderProgram } = set
   let patched
   set.getShaderProgram = function (options) {

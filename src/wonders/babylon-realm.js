@@ -15,6 +15,7 @@ import { setWind } from './flora.js'
 import { createSunLight } from './sun-light.js'
 import { createSky } from './wonder-sky.js'
 import { WonderPipeline } from './wonder-pipeline.js'
+import { Realm } from './realm.js'
 
 // Late afternoon over Babylon. The sun stands low in the south-west: it lights the gate and the gardens from
 // the left, throws palm shadows across the way, and falls through the wells into the hall under the terraces.
@@ -46,8 +47,8 @@ const HALL_AIR = {
     }`,
 }
 
-export class BabylonRealm {
-  constructor(container, quality) {
+export class BabylonRealm extends Realm {
+  * build(container, quality) {
     this.isSoftwareGl = detectSoftwareGl()
     this.contextLost = false
     this.scene = new THREE.Scene()
@@ -85,21 +86,34 @@ export class BabylonRealm {
       zenith: [.10, .22, .46], horizon: HAZE, glow: [1.3, .94, .56], ground: [.36, .30, .22], extra: GOLDEN,
     })
     this.scene.add(this.sky.mesh)
+    yield
     this.disposed = false
     const low = quality === 'low' || quality === 0, clock = this.clock = { value: 0 }, reach = low ? .45 : quality === 'high' ? 1.25 : .7
     const mats = this.mats = createBabylonMaterials(Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 4), clock, { quality })
-    const garden = createBabylonGarden(this.scene, mats, clock, { low }), hall = createBabylonHall(this.scene, mats, clock, { low }), palace = createBabylonPalace(this.scene, mats, { low })
+    yield
+    const garden = createBabylonGarden(this.scene, mats, clock, { low })
+    yield
+    const hall = createBabylonHall(this.scene, mats, clock, { low })
+    yield
+    const palace = createBabylonPalace(this.scene, mats, { low })
+    yield
     Object.assign(this, { garden, hall, palace })
     this.gate = createIshtarGate(this.scene, mats, { low })
+    yield
     this.plants = createBabylonPlants(this.scene, mats, clock, { garden, hall, palace, quality })
+    yield
     this.city = createBabylonCity(this.scene, mats, { low, reach })
+    yield
     this.ziggurat = createZiggurat(this.scene, mats, { low })
+    yield
     this.landscape = createBabylonLandscape(this.scene, mats, { low, reach })
+    yield
     this.sun = createSunLight(BABYLON_SUN, { color: [1, .79, .52], intensity: 8.2, resolution: low ? 1024 : quality === 'high' ? 4096 : 2048, near: 95, far: 240, reach: .5 })
     this.scene.add(this.sun.light, this.sun.light.target)
     this.exit = createReturnMirage(RETURN_GATE); this.scene.add(this.exit.group)
 
     this.envTarget = this.sky.environment(this.renderer); this.scene.environment = this.envTarget.texture
+    yield
     this.scene.environmentIntensity = .85
     this.ready = this.sky.ready.then(loaded => {
       // Relight everything from the photographed sky once it has arrived.
@@ -120,7 +134,6 @@ export class BabylonRealm {
     })
     this.lastTime = 0
     this.setQuality(quality)
-    container.append(this.canvas)
   }
 
   setQuality(quality) {

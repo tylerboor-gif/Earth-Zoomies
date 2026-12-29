@@ -13,6 +13,7 @@ import { setWind } from './flora.js'
 import { createSky } from './wonder-sky.js'
 import { createSunLight } from './sun-light.js'
 import { WonderPipeline } from './wonder-pipeline.js'
+import { Realm } from './realm.js'
 
 // Last light: the sun sits just above the sea to the west, in line with the tower's west window.
 const SUN = new THREE.Vector3(-.955, .118, -.215).normalize()
@@ -73,8 +74,8 @@ function createScenery(scene, sky, { quality, maxAnisotropy }) {
   }
 }
 
-export class PharosRealm {
-  constructor(container, quality) {
+export class PharosRealm extends Realm {
+  * build(container, quality) {
     this.isSoftwareGl = detectSoftwareGl()
     this.contextLost = false
     this.disposed = false
@@ -105,7 +106,9 @@ export class PharosRealm {
       zenith: [.075, .08, .17], horizon: HAZE, glow: [1.5, .62, .26], ground: [.03, .035, .05],
     })
     this.scene.add(this.sky.mesh)
+    yield
     this.scenery = createScenery(this.scene, this.sky, { quality, maxAnisotropy: Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 4) })
+    yield
     const light = () => {
       const old = this.envTarget
       this.envTarget = this.sky.environment(this.renderer)
@@ -114,6 +117,7 @@ export class PharosRealm {
       old?.dispose()
     }
     light()
+    yield
     const skyReady = this.sky.ready.then(loaded => { if (loaded && !this.disposed && !this.contextLost) light() })
     this.scene.environmentIntensity = .85
     this.scene.fog = new THREE.FogExp2(new THREE.Color().setRGB(...HAZE), .0007)
@@ -133,7 +137,6 @@ export class PharosRealm {
     }
     this.lastTime = 0
     this.setQuality(quality)
-    container.append(this.canvas)
   }
 
   setQuality(quality) {

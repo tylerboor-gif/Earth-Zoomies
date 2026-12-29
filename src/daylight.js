@@ -50,6 +50,9 @@ export class Daylight {
     this.state = new Cartesian4()
     this.pilot = new Cartesian4()
     this.pilotAxis = new Cartesian3(0, 0, 1)
+    // The depth of the nearest streets in this frame, see city/front-pass.js.
+    this.front = undefined
+    this.frontState = new Cartesian2()
     this.floor = undefined
     this.wind = [0, 0]
     this.softness = 8
@@ -139,6 +142,12 @@ export class Daylight {
       },
       u_sunMapped: () => on() ? 1 : 0,
       u_spot: () => this.spot,
+      u_front: () => this.front ?? context.defaultTexture,
+      u_frontState: () => {
+        this.frontState.x = this.front ? 1 : 0
+        this.frontState.y = this.scene.msaaSamples > 1 ? 1 : 0
+        return this.frontState
+      },
       u_clouds: () => this.clouds,
       u_pilot: () => this.pilot,
       u_pilotAxis: () => this.pilotAxis,

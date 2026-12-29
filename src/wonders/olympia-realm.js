@@ -11,6 +11,7 @@ import { setWind } from './flora.js'
 import { createSky } from './wonder-sky.js'
 import { createSunLight } from './sun-light.js'
 import { WonderPipeline } from './wonder-pipeline.js'
+import { Realm } from './realm.js'
 
 // Sunrise as a storm moves off to the west. The sun stands low in line with the temple's doors, so
 // its first light runs the length of the hall and climbs the statue.
@@ -61,8 +62,8 @@ const HALL_AIR = {
     }`,
 }
 
-export class OlympiaRealm {
-  constructor(container, quality) {
+export class OlympiaRealm extends Realm {
+  * build(container, quality) {
     this.isSoftwareGl = detectSoftwareGl()
     this.contextLost = false
     this.disposed = false
@@ -94,23 +95,29 @@ export class OlympiaRealm {
       zenith: [.12, .17, .30], horizon: HAZE, glow: [1.7, .92, .45], ground: [.07, .07, .055],
     })
     this.scene.add(this.sky.mesh)
+    yield
 
     const low = quality === 'low' || quality === 0
     const mats = this.mats = createOlympiaMaterials({ quality, maxAnisotropy: Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 4) })
+    yield
     this.group = new THREE.Group(); this.group.name = 'Olympia'; this.scene.add(this.group)
     this.grove = createGrove(this.group, mats, { low, quality })
+    yield
     this.birds = createSoaringBirds(low); this.birds.position?.set(-30, 58, -60); this.group.add(this.birds)
     this.exit = createReturnMirage(OLYMPIA_RETURN_GATE); this.scene.add(this.exit.group)
     this.temple = createTemple(this.group, mats, { low })
+    yield
     // the pool mirrors the hall alone
     const outdoors = () => [this.grovePart, this.temple.outside, this.exit.group]
     this.grovePart = new THREE.Group(); for (const child of [...this.group.children]) if (child !== this.temple.outside && child !== this.temple.hall) this.grovePart.add(child)
     this.group.add(this.grovePart)
     this.statue = createStatue(this.group, mats, { ...this.temple, hidden: outdoors, low })
+    yield
     this.sun = createSunLight(SUN, { color: [1, .64, .36], intensity: 6.6, resolution: low ? 1024 : quality === 'high' ? 4096 : 2048, near: 105, far: 230, reach: .5 })
     this.group.add(this.sun.light, this.sun.light.target)
 
     this.hallLight = hallEnvironment(this.renderer)
+    yield
     mats.setHall(this.hallLight.texture)
     const light = () => {
       const old = this.envTarget
@@ -119,6 +126,7 @@ export class OlympiaRealm {
       old?.dispose()
     }
     light()
+    yield
     const skyReady = this.sky.ready.then(loaded => { if (loaded && !this.disposed && !this.contextLost) light() })
     this.scene.environmentIntensity = 1.5
     this.scene.fog = new THREE.FogExp2(new THREE.Color().setRGB(...HAZE), .0006)
@@ -132,7 +140,6 @@ export class OlympiaRealm {
     })
     this.lastTime = 0
     this.setQuality(quality)
-    container.append(this.canvas)
   }
 
   setQuality(quality) {

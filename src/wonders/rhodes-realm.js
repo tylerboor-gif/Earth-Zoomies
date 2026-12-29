@@ -18,18 +18,21 @@ import { setWind } from './flora.js'
 import { createSky } from './wonder-sky.js'
 import { createSunLight } from './sun-light.js'
 import { WonderPipeline } from './wonder-pipeline.js'
+import { Realm } from './realm.js'
 
 const HAZE = [.50, .58, .68]
 
-export function detectSoftwareGl() {
+let software
+/** Without a graphics chip the wonders leave out their finishing. Asked once: a probe can take a whole second. */
+export function detectSoftwareGl(gl) {
+  if (software !== undefined && !gl) return software
   try {
-    const probe = document.createElement('canvas')
-    const gl = probe.getContext('webgl2') || probe.getContext('webgl')
-    if (!gl) return false
-    const ext = gl.getExtension('WEBGL_debug_renderer_info')
-    const renderer = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '') : ''
-    gl.getExtension('WEBGL_lose_context')?.loseContext()
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(renderer)
+    const probe = gl ?? document.createElement('canvas').getContext('webgl2')
+    if (!probe) return false
+    const ext = probe.getExtension('WEBGL_debug_renderer_info')
+    const renderer = ext ? String(probe.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '') : ''
+    if (!gl) probe.getExtension('WEBGL_lose_context')?.loseContext()
+    return software = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(renderer)
   } catch {
     return false
   }
@@ -115,8 +118,8 @@ export function createReturnMirage(gate = RHODES_RETURN_GATE) {
 }
 
 /** Rhodes a few hours after sunrise: the harbor, the Colossus, the town and the Temple of Helios. */
-export class RhodesRealm {
-  constructor(container, quality) {
+export class RhodesRealm extends Realm {
+  * build(container, quality) {
     this.isSoftwareGl = detectSoftwareGl()
     this.contextLost = false
     this.disposed = false
@@ -143,20 +146,32 @@ export class RhodesRealm {
     this.canvas.addEventListener('webglcontextrestored', this.onContextRestored, false)
 
     this.sky = createSky({ sun: SUN, photo: { name: 'rhodes', sunU: .6372, sunAltitude: 12.9 }, gain: 1.35, cover: 0, zenith: [.10, .22, .48], horizon: HAZE, glow: [1.15, .92, .66], ground: [.26, .28, .26] })
+    yield
     this.scene.add(this.sky.mesh)
+    yield
 
     const low = quality === 'low' || quality === 0, plan = cityPlan()
     const mats = this.mats = createRhodesPalette({ quality, maxAnisotropy: Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 4) })
+    yield
     this.group = new THREE.Group(); this.group.name = 'Rhodes'; this.scene.add(this.group)
     this.colossus = createColossus(this.group, mats, quality)
+    yield
     this.temple = createSunTemple(this.group, mats, quality)
+    yield
     this.hall = createHall(this.group, mats, quality)
+    yield
     this.hills = createHills(this.group, mats, quality, plan)
+    yield
     this.trees = plantTrees(this.group, mats, quality, plan)
+    yield
     this.town = createTown(this.group, mats, quality, plan)
+    yield
     this.quay = createQuay(this.group, mats, quality)
+    yield
     this.fleet = createFleet(this.group, mats, low)
+    yield
     this.sea = createRhodesSea({ low, sky: this.sky, sun: SUN })
+    yield
     this.spray = createPilotWaterSpray(low, islandHeight, [.95, .97, 1], SUN)
     this.gulls = createSeagulls(low)
     this.sun = createSunLight(SUN, { color: [1, .82, .60], intensity: 6.0, resolution: low ? 1024 : quality === 'high' ? 4096 : 2048, near: 105, far: 260, reach: .5 })
@@ -165,6 +180,7 @@ export class RhodesRealm {
 
     this.scene.environmentIntensity = .85
     this.envTarget = this.sky.environment(this.renderer); this.scene.environment = this.envTarget.texture
+    yield
     const relit = this.sky.ready.then(loaded => {
       if (!loaded || this.disposed || this.contextLost) return
       this.envTarget.dispose(); this.envTarget = this.sky.environment(this.renderer); this.scene.environment = this.envTarget.texture
@@ -182,7 +198,6 @@ export class RhodesRealm {
     })
     this.lastTime = 0
     this.setQuality(quality)
-    container.append(this.canvas)
   }
 
   setQuality(quality) {
