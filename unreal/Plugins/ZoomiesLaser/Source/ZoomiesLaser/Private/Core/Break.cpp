@@ -734,13 +734,14 @@ Result Building::strike(const Hit& hit)
 bool Building::giveWay(Result& out, uint32_t seed)
 {
 	int weak = -1;
-	const float wide = std::max(1.0f, std::max(hi.x - lo.x, hi.y - lo.y) / 2);
+	const float wide = std::max(1.0f, (hi.x - lo.x) / 2), deep = std::max(1.0f, (hi.y - lo.y) / 2);
 	for (size_t i = 0; i < whole.size() && weak < 0; i++)
 	{
 		if (whole[i][0] < 1 || left[i][0] < 0.01f) continue;
 		const float share = left[i][0] / whole[i][0];
-		const float dx = left[i][1] / left[i][0] - whole[i][1] / whole[i][0], dy = left[i][2] / left[i][0] - whole[i][2] / whole[i][0];
-		if (share < 0.45f || (share < 0.75f && std::sqrt(dx * dx + dy * dy) > wide * 0.3f)) weak = int(i);
+		// Which way what is left leans, as a share of the building's own size.
+		const float dx = (left[i][1] / left[i][0] - whole[i][1] / whole[i][0]) / wide, dy = (left[i][2] / left[i][0] - whole[i][2] / whole[i][0]) / deep;
+		if (share < 0.45f || (share < 0.75f && dx * dx + dy * dy > 0.2f * 0.2f)) weak = int(i);
 	}
 	const bool spent = struck >= MaxStrikes || triangles() > MaxTriangles;
 	if (weak < 0 && !spent) return false;
