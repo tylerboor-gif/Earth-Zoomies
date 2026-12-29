@@ -1,0 +1,26 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Pawn.h"
+#include "ZoomiesFlyerPawn.generated.h"
+
+class UCapsuleComponent;
+class UZoomiesChaseCameraComponent;
+class UZoomiesFlightComponent;
+
+/** The player. Derive from it to add input, the character and his laser eyes. */
+UCLASS()
+class ZOOMIESFLIGHT_API AZoomiesFlyerPawn : public APawn
+{
+	GENERATED_BODY()
+
+public:
+	AZoomiesFlyerPawn();
+	virtual void Tick(float DeltaSeconds) override;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flyer") TObjectPtr<UCapsuleComponent> Capsule;
+	/** Attach the character here, standing along Z and facing X, with its middle at the origin. It leans, banks and lies flat with him. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flyer") TObjectPtr<USceneComponent> Body;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flyer") TObjectPtr<UZoomiesFlightComponent> Flight;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flyer") TObjectPtr<UZoomiesChaseCameraComponent> Camera;
+};
