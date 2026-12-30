@@ -152,11 +152,36 @@ void UZoomiesLaserComponent::SetOn(bool bNowOn)
 	{
 		UGameplayStatics::PlaySound2D(this, Click, 0.7f);
 	}
-	if (Hum)
+	if (Hum && !bPaused)
 	{
 		bOn ? Hum->FadeIn(0.15f, 0.55f) : Hum->FadeOut(0.2f, 0.f);
 	}
 	OnSwitched.Broadcast(bOn);
+}
+
+void UZoomiesLaserComponent::SetPaused(bool bNowPaused)
+{
+	if (bPaused == bNowPaused)
+	{
+		return;
+	}
+	bPaused = bNowPaused;
+	if (bPaused)
+	{
+		if (Hum)
+		{
+			Hum->Stop();
+		}
+		if (Sizzle)
+		{
+			Sizzle->Stop();
+		}
+	}
+	else if (Hum && bOn)
+	{
+		Hum->FadeIn(0.15f, 0.55f);
+	}
+	// The sizzle comes back by itself as soon as something burns again.
 }
 
 void UZoomiesLaserComponent::DrawBeam(int32 Eye, const FVector& From, const FVector& To, float Time)
@@ -244,10 +269,16 @@ void UZoomiesLaserComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	ImpactLight->SetWorldLocation(End - Way * 40.0);
 	ImpactLight->SetIntensity(bHit ? 100000.f * Glow * (0.8f + 0.2f * FMath::Sin(Time * 57.f)) : 0.f);
 
-	const bool bBurning = bOn && bHit;
+	const bool bBurning = bOn && bHit && !bPaused;
 	if (Sizzle && bBurning != Sizzle->IsPlaying())
 	{
 		bBurning ? Sizzle->FadeIn(0.05f, 0.5f) : Sizzle->Stop();
+	}
+
+	if (bPaused)
+	{
+		// What was heating up keeps its heat.
+		return;
 	}
 
 	zbeam::Contact Contact;
