@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import unreal
+import zoomies_runner
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -254,7 +255,7 @@ class Graph:
         self.out(made, Property.MP_EMISSIVE_COLOR)
 
     def done(self):
-        edit.recompile_material(self.material)
+        zoomies_runner.compile_material(self.material)
         library.save_loaded_asset(self.material)
         return self.material
 

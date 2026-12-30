@@ -7,8 +7,9 @@ Texture coordinates are metres along and up the wall, or along the eave and up t
 from pathlib import Path
 
 import unreal
+import zoomies_runner
 
-VERSION = 3
+VERSION = 4
 HOME = "/ZoomiesWorld/Materials"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -78,7 +79,7 @@ Colour *= lerp(float3(1.0f, 1.0f, 1.0f), float3(0.78f, 0.72f, 0.62f), 0.35f * sa
 # Kinds of ground from skin.js in the corner's fourth number: 32 asphalt, 33 dirt, 36 and 38 concrete, 37 the street.
 PAVING = """
 float Kind = Kinds * 255.0f;
-if (Kind > 35.5f && Kind < 36.5f || Kind > 37.5f)
+if ((Kind > 35.5f && Kind < 36.5f) || Kind > 37.5f)
 {
     float Slab = abs(frac(UV.y / 1.5f) - 0.5f) * 1.5f;
     Colour *= 1.0f - 0.35f * smoothstep(0.735f, 0.747f, Slab) * (1.0f - smoothstep(0.02f, 0.08f, fwidth(UV.y)));
@@ -232,7 +233,7 @@ def finish(made, drawn, metal, specular=0.5):
             raise RuntimeError(f"{made.get_name()}: {out} could not be connected")
     for value, into, y in ((metal, properties.MP_METALLIC, 300), (specular, properties.MP_SPECULAR, 380)):
         EDIT.connect_material_property(node(made, unreal.MaterialExpressionConstant, -300, y, r=value), "", into)
-    EDIT.recompile_material(made)
+    zoomies_runner.compile_material(made)
     unreal.EditorAssetLibrary.save_loaded_asset(made)
 
 

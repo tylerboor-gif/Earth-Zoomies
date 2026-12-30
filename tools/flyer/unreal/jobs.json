@@ -1,0 +1,11 @@
+[
+  { "mesh": "Flyer.jacket", "as": "jacket", "size": 4096, "box": [0.005, 0.025, 0.755, 0.548] },
+  { "mesh": "Flyer.tee", "as": "tee", "size": 2048, "box": [0.138, 0.032, 0.623, 0.568] },
+  { "mesh": "Flyer.collar", "as": "collar", "size": 2048, "box": [-0.18, -0.04, 0.18, 0.09], "attribute": "weave" },
+  { "mesh": "Flyer.skin", "as": "skin", "size": 4096, "box": [0, 0, 1, 1] },
+  { "mesh": "Flyer.hands", "as": "hands", "size": 4096, "box": [0, 0, 1, 1] },
+  { "mesh": "Flyer.boots", "as": "shoes", "size": 2048, "box": [0, 0, 1, 1] },
+  { "mesh": "Flyer.eyes", "as": "eyes", "size": 1024, "box": [0, 0, 1, 1] },
+  { "mesh": "Flyer.brows", "as": "brows", "size": 1024, "box": [0, 0, 1, 1], "passes": ["color", "alpha"] },
+  { "mesh": "Flyer.lashes", "as": "lashes", "size": 1024, "box": [0, 0, 1, 1], "passes": ["color", "alpha"] }
+]

@@ -113,6 +113,7 @@ UStaticMesh* PlaceMeshes::Finish(UObject* Outer, const FMade& Made, bool bSolid)
 	UStaticMesh* const Mesh = NewObject<UStaticMesh>(Outer, NAME_None, RF_Transient);
 	for (const uint32 Slot : Made.Slots) Mesh->GetStaticMaterials().Add(FStaticMaterial(MaterialOf(Slot), FName(NameOf(Slot)), FName(NameOf(Slot))));
 	Mesh->bAllowCPUAccess = bSolid;
+	Mesh->bSupportRayTracing = false;
 
 	UStaticMesh::FBuildMeshDescriptionsParams Params;
 	Params.bFastBuild = true;
@@ -149,6 +150,7 @@ UStaticMesh* PlaceMeshes::FinishTree(UObject* Outer, const TArray<TSharedRef<FMa
 			if (!Mesh->GetStaticMaterials().ContainsByPredicate([&Name](const FStaticMaterial& One) { return One.ImportedMaterialSlotName == Name; })) Mesh->GetStaticMaterials().Add(FStaticMaterial(MaterialOf(Slot), Name, Name));
 		}
 	}
+	Mesh->bSupportRayTracing = false;
 	UStaticMesh::FBuildMeshDescriptionsParams Params;
 	Params.bFastBuild = true;
 	Params.bBuildSimpleCollision = false;
