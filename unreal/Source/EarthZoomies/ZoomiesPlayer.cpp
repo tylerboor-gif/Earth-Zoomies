@@ -272,7 +272,7 @@ FText AZoomiesPlayer::Reading() const
 FText AZoomiesPlayer::Credits() const
 {
 	const UZoomiesMusic* Music = UZoomiesMusic::Get(this);
-	const FText Cars = LOCTEXT("Cars", "Parked cars: Generic passenger car pack by Comrade1280 and the CARLA simulator, both CC BY 4.0, changed for this game");
+	const FText Cars = LOCTEXT("Cars", "Map: OpenStreetMap contributors (ODbL), OpenFreeMap, OpenMapTiles. Parked cars: Generic passenger car pack by Comrade1280 and the CARLA simulator, both CC BY 4.0, changed for this game");
 	const FText Song = Music && !Music->GetCredit().IsEmpty() ? FText::Format(LOCTEXT("Both", "{0}\n{1}"), Music->GetCredit(), Cars) : Cars;
 	// Cesium shows Google's own credits. These are for the photos used without a key.
 	if (!Globe || Globe->HasGoogle()) return Song;
