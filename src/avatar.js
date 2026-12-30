@@ -12,6 +12,9 @@ import { FlightPose } from './flyer/flight-pose.js';
 import { FlightSound } from './flyer/flight-sound.js';
 import { GroundPose, strideLength } from './flyer/ground-pose.js';
 import { Parachute } from './flyer/parachute.js';
+import { createHair } from './flyer/hair.js';
+import { createPants } from './flyer/pants.js';
+import { byTouch } from './phone/device.js';
 import { dressFlyer, setShape } from './flyer/look.js';
 
 const TAU = Math.PI * 2;
@@ -20,6 +23,8 @@ const damp = (value, target, dt, rate = 12) => THREE.MathUtils.damp(value, targe
 const asNumber = (value, fallback = 0) => Number.isFinite(value) ? value : fallback;
 const ease = (start, end, value) => THREE.MathUtils.smoothstep(value, start, end);
 
+// He used to fly in a cape. It still fits: set this to have it back.
+const WEARS_CAPE = false;
 const pilotAsset = new URL('../assets/flyer.glb', import.meta.url).href;
 const FOOT_LEVEL = -1.20;
 const UP = new THREE.Vector3(0, 1, 0);
@@ -414,6 +419,11 @@ function loadPilot(scene, suit, renderer) {
   let dress;
   let viewDress;
   let cape;
+  let hair;
+  let pants;
+  let chest;
+  const bodyWind = new THREE.Vector3();
+  const chestTurn = new THREE.Quaternion();
   let nextBlink = 2;
   let disposed = false;
 
@@ -455,7 +465,7 @@ function loadPilot(scene, suit, renderer) {
     arm.traverse(node => {
       if (!node.isSkinnedMesh) return;
       const material = node.material.name;
-      const geometry = material === 'Flyer.suit' || material === 'Flyer.leather' || material === 'Flyer.skin'
+      const geometry = material === 'Flyer.denim' || material === 'Flyer.skin'
         ? armGeometry(node, side) : null;
       if (geometry) node.geometry = geometry;
       else shed.push(node);
@@ -505,14 +515,20 @@ function loadPilot(scene, suit, renderer) {
         castLightShadow(node, index);
       });
     });
-    dress = dressFlyer(skin, wear, renderer);
+    hair = createHair(skin);
+    pants = createPants(skin);
+    dress = dressFlyer(skin, wear, renderer, hair.uniforms, pants.uniforms, byTouch);
+    chest = skin.getObjectByName('spine_03');
     joints = links.map(({ bone, driver }) => link(bone, driver));
     viewArms = ['l', 'r'].map((side, i) => makeViewArm(skin, side, suit.fpArms[i]));
     viewDress = handShape(viewRig);
     group.add(skin);
-    cape = createCape(skin, wear, dress.daylight);
-    scene.add(cape.mesh);
-    model = skin;
+    if (WEARS_CAPE) {
+      cape = createCape(skin, wear, dress.daylight);
+      scene.add(cape.mesh);
+    }
+    // He counts as loaded only with his denim, so it is sent before play and not during the first drop.
+    dress.ready.then(() => { if (!disposed) model = skin; });
   }, undefined, () => {});
 
   return {
@@ -541,19 +557,24 @@ function loadPilot(scene, suit, renderer) {
         dress.shape('strain', suit.extra.strain * (1 - suit.extra.alarm));
       }
     },
-    /** Move the cape and hair with the air. Wind is in scene space. */
+    /** Move the hair, jacket, pants and cape with the air. Wind is in scene space. */
     blow(dt, time, wind, gust, floor, visible, afoot) {
-      if (!cape) return;
-      cape.mesh.visible = visible;
+      if (!model) return;
+      if (cape) cape.mesh.visible = visible;
       if (!visible) {
-        cape.forget();
+        hair.forget();
+        pants.forget();
+        cape?.forget();
         return;
       }
-      cape.update(dt, wind, gust, floor, afoot);
+      model.updateWorldMatrix(true, true);
+      hair.update(dt, time, wind, gust, floor, afoot);
+      pants.update(dt, time, wind, gust, floor);
+      cape?.update(dt, wind, gust, floor, afoot);
+      dress.flap(time, bodyWind.copy(wind).applyQuaternion(chest.getWorldQuaternion(chestTurn).invert()).multiplyScalar(gust));
       nextBlink -= dt;
       if (nextBlink < -.16) nextBlink = 1.6 + Math.random() * 3.4;
       dress.shape('blink', nextBlink < 0 ? Math.sin(-nextBlink / .16 * Math.PI) : 0);
-      dress.breeze(time, clamp(Math.hypot(wind.x, wind.y, wind.z) / 22, 0, 1.4) * gust);
     },
     dispose() {
       disposed = true;
@@ -561,6 +582,8 @@ function loadPilot(scene, suit, renderer) {
       viewRig.removeFromParent();
       cape?.mesh.removeFromParent();
       cape?.dispose();
+      hair?.dispose();
+      pants?.dispose();
       dress?.dispose();
       if (model) release(model, viewRig);
     },
@@ -1013,6 +1036,15 @@ export class AvatarEffects {
 
   setVolume(value) {
     this.sound.volume = clamp(asNumber(value, 0.52), 0, 1);
+  }
+
+  setMusic(on, volume) {
+    this.sound.music.setVolume(on, clamp(asNumber(volume, .5), 0, 1));
+  }
+
+  /** Stops the music while the game is out of sight. */
+  restMusic(resting) {
+    this.sound.music.rest(resting);
   }
 
   /** Prepare the pilot's shaders, and his water's, ahead of the first drop, and every sound he makes. */

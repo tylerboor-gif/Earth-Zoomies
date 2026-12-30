@@ -180,15 +180,17 @@ void UZoomiesChuteComponent::Draw(int32 Index)
 		return;
 	}
 	const int32 Count = static_cast<int32>(One.Canopy.points.size());
+	// The component turns with the canopy, so that Unreal knows how it moved since the last frame.
+	const auto Local = [](const flyermodel::Point& P) { return FVector(-P.z, P.x, P.y); };
 	TArray<FVector> Points, Normals;
 	Points.Reserve(Count);
 	Normals.Reserve(Count);
 	for (int32 Spot = 0; Spot < Count; Spot++)
 	{
-		Points.Add(One.Frame.Out(One.Canopy.points[Spot]) * 100.0);
-		Normals.Add(One.Frame.Out(One.Canopy.normals[Spot]));
+		Points.Add(Local(One.Canopy.points[Spot]) * 100.0);
+		Normals.Add(Local(One.Canopy.normals[Spot]));
 	}
-	Mesh->SetWorldLocationAndRotation(One.Root, FQuat::Identity);
+	Mesh->SetWorldLocationAndRotation(One.Root, FRotationMatrix::MakeFromXZ(-One.Frame.Back, One.Frame.Up).ToQuat());
 	if (!One.bMade)
 	{
 		TArray<FVector2D> Marks;
