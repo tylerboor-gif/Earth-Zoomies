@@ -8,6 +8,7 @@
 #include "ZoomiesChaseCameraComponent.h"
 #include "ZoomiesCoreLog.h"
 #include "ZoomiesEarth.h"
+#include "ZoomiesFlightSound.h"
 #include "ZoomiesInput.h"
 #include "ZoomiesLaserComponent.h"
 #include "ZoomiesMusic.h"
@@ -30,6 +31,9 @@ AZoomiesFlyer::AZoomiesFlyer()
 	SpaceCamera->SetFieldOfView(80.0f);
 
 	Laser = CreateDefaultSubobject<UZoomiesLaserComponent>(TEXT("Laser"));
+
+	Sound = CreateDefaultSubobject<UZoomiesFlightSound>(TEXT("Sound"));
+	Sound->SetupAttachment(Capsule);
 
 	Character = CreateDefaultSubobject<UZoomiesCharacterComponent>(TEXT("Character"));
 	Character->SetupAttachment(Body);

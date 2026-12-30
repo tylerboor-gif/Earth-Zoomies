@@ -10,6 +10,7 @@
 class UCameraComponent;
 class UZoomiesCharacterComponent;
 class UZoomiesEarth;
+class UZoomiesFlightSound;
 class UZoomiesLaserComponent;
 class UZoomiesPortals;
 struct FZoomiesPassage;
@@ -52,6 +53,7 @@ private:
 	UPROPERTY(VisibleAnywhere, Category = "Zoomies") TObjectPtr<UCameraComponent> SpaceCamera;
 	UPROPERTY(VisibleAnywhere, Category = "Zoomies") TObjectPtr<UZoomiesCharacterComponent> Character;
 	UPROPERTY(VisibleAnywhere, Category = "Zoomies") TObjectPtr<UZoomiesLaserComponent> Laser;
+	UPROPERTY(VisibleAnywhere, Category = "Zoomies") TObjectPtr<UZoomiesFlightSound> Sound;
 	UPROPERTY() TObjectPtr<UZoomiesEarth> Earth;
 	UPROPERTY() TObjectPtr<UZoomiesPortals> Portals;
 
