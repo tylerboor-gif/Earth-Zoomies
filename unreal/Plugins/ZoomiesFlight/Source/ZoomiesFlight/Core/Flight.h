@@ -52,11 +52,11 @@ struct Input {
   bool autoParachute = true;
 };
 
-enum class Mode { Ground, Fall, Flight, Parachute, HeroLanding, Knockback, Skipping, Underwater };
+enum class Mode { Ground, Fall, Flight, Parachute, HeroLanding, Knockback, Skipping, Underwater, Swimming };
 
 enum class What {
   TakeOff, Touchdown, HeroLanding, Scuff, WallHit, Knockback, Smash, Shove,
-  Splash, ParachuteOpen, ParachuteCut, SonicBoom, HypersonicSurge, GroundShock,
+  Splash, ParachuteOpen, ParachuteCut, SonicBoom, HypersonicSurge, GroundShock, ThunderStart,
 };
 
 struct Event {
@@ -94,6 +94,7 @@ struct Pose {
   double load = 1;       // g he feels
   double canopy = 0;     // how far the parachute is open
   double progress = 0;   // through a landing or knockback, 0 to 1
+  double depth = 0;      // metres his body hangs below his capsule, which stays on the water
   /** How far his head tips forward from upright: along his travel in flight, level in a skydive. */
   double tip() const { return lerp(flat * (1.5707963267948966 - climb), 1.5707963267948966, belly); }
 };
@@ -110,6 +111,8 @@ class Flight {
   void startDrop(Vec at, Vec heading);
   /** Puts him somewhere at rest: hovering, or standing if the ground is right there. */
   void place(Vec at, Vec heading);
+  /** Puts him in the air, already flying at this speed. */
+  void launch(Vec at, Vec velocity);
   /** The world's origin or axes moved. Turn is a pure rotation given by the new axes. */
   void rebase(Vec newX, Vec newY, Vec newZ, Vec offset);
 
@@ -124,6 +127,7 @@ class Flight {
   double clearance() const { return clearance_; }  // feet above the ground, if any is below
   bool waiting() const { return waiting_; }  // held up until the ground is there
   bool overWater() const { return water_; }
+  bool inWater() const { return mode_ == Mode::Swimming || mode_ == Mode::Underwater; }
   bool boosting() const { return boosting_; }
   bool openingFall() const { return mode_ == Mode::Fall && opening_; }
   double acceleration() const { return gain_; }
@@ -146,11 +150,14 @@ class Flight {
   void fall(double dt, const Input& in);
   void glide(double dt, const Input& in);
   void walk(double dt, const Input& in, bool jump);
+  void swim(double dt, const Input& in, bool jump);
   void ride(double dt);
   void move(double dt);
   bool strike(const Hit& hit);
   void meetGround(double into, const Hit& hit);
   void meetWater(double into);
+  void goIn(double sinking, bool plunge);
+  void burstOut();
   void takeOff();
   void takeWing();
   void openParachute();
@@ -187,6 +194,13 @@ class Flight {
   bool boostLetGo_ = false;
   double unsure_ = 0;      // seconds on foot with nothing but a wall below
   int skips_ = 0;
+  // In the water his capsule stays on the surface, so shores, boats and piers still stop him. Only his body goes down.
+  double depth_ = 0, sink_ = 0;
+  double wet_ = 0;         // seconds on foot with water below
+  bool plunging_ = false, wantsOut_ = false;
+  bool shiftDown_ = false;
+  double sinceThunder_ = 1e9;
+  bool dipping_ = false;   // hovering, he is lowering himself in
   double sinceScuff_ = 1, sinceProbe_ = 1, sinceTrail_ = 0;
   double practice_ = 0, clock_ = 0, gain_ = 0;
   Vec rushed_;             // acceleration he feels

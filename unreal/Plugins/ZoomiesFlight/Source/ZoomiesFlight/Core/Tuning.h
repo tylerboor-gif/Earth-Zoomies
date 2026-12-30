@@ -1,5 +1,6 @@
 // Written by Tools/tuning.py. Change the numbers there, not here.
 #pragma once
+#include <string_view>
 
 namespace zoomies {
 
@@ -72,6 +73,14 @@ struct Tuning {
   double HoverOverWater = 1.15; // How far his boots stay off the water, in metres
   double SplashSpeed = 14.0; // Falling faster than this breaks the surface, in m/s
   double SkipSpeed = 45.0; // Coming in flat and faster than this skips like a stone, in m/s
+  double Swim = 4.0; // Swimming, in m/s
+  double SwimFast = 14.0; // Swimming with Shift, in m/s
+  double DiveDeepest = 4.0; // How far down he dives, in metres
+  double BurstOut = 11.5; // Speed at which he bursts out of the water, in m/s
+  // Thunder start
+  double ThunderKick = 0.0; // A fresh press of Shift throws him forward by this at once, in m/s. 0 until he has earned it
+  double ThunderBelow = 150.0; // Only when slower than this, in m/s
+  double ThunderEvery = 2.5; // At most once in this many seconds
   // Sonic boom and wake
   double BoomStrength = 60000.0; // Pressure of the shock one metre away, in pascals. Higher shoves harder
   double BoomReach = 160.0; // How far the shock moves things, in metres
@@ -92,5 +101,95 @@ struct Tuning {
   double CameraViewFast = 98.0; // Width of view at speed, in degrees
   double CameraShake = 1.0; // How much the view shakes. 0 for none
 };
+
+/** One of the numbers above by its name, or null. */
+inline double* numberNamed(Tuning& tune, std::string_view name) {
+  if (name == "Walk") return &tune.Walk;
+  if (name == "Sprint") return &tune.Sprint;
+  if (name == "SprintBuild") return &tune.SprintBuild;
+  if (name == "JumpSpeed") return &tune.JumpSpeed;
+  if (name == "Cruise") return &tune.Cruise;
+  if (name == "CruiseClear") return &tune.CruiseClear;
+  if (name == "CruiseThin") return &tune.CruiseThin;
+  if (name == "CruiseBuild") return &tune.CruiseBuild;
+  if (name == "CruiseBuildMoving") return &tune.CruiseBuildMoving;
+  if (name == "BoostTop") return &tune.BoostTop;
+  if (name == "BoostTopThin") return &tune.BoostTopThin;
+  if (name == "BoostDoubling") return &tune.BoostDoubling;
+  if (name == "BoostHeadStart") return &tune.BoostHeadStart;
+  if (name == "BackSpeed") return &tune.BackSpeed;
+  if (name == "TurnRateFast") return &tune.TurnRateFast;
+  if (name == "TurnRateSlow") return &tune.TurnRateSlow;
+  if (name == "TurnRateFade") return &tune.TurnRateFade;
+  if (name == "RollIn") return &tune.RollIn;
+  if (name == "RollInClumsy") return &tune.RollInClumsy;
+  if (name == "GripSlow") return &tune.GripSlow;
+  if (name == "GripFast") return &tune.GripFast;
+  if (name == "ThinAirGrip") return &tune.ThinAirGrip;
+  if (name == "CarryThroughTurns") return &tune.CarryThroughTurns;
+  if (name == "Wobble") return &tune.Wobble;
+  if (name == "SteadyFrom") return &tune.SteadyFrom;
+  if (name == "SteadyAt") return &tune.SteadyAt;
+  if (name == "PracticeSeconds") return &tune.PracticeSeconds;
+  if (name == "ClimbSlow") return &tune.ClimbSlow;
+  if (name == "ClimbMoving") return &tune.ClimbMoving;
+  if (name == "BrakeForce") return &tune.BrakeForce;
+  if (name == "BrakePerSpeed") return &tune.BrakePerSpeed;
+  if (name == "Mass") return &tune.Mass;
+  if (name == "DragAreaSlick") return &tune.DragAreaSlick;
+  if (name == "DragAreaOpen") return &tune.DragAreaOpen;
+  if (name == "DragAreaSkydive") return &tune.DragAreaSkydive;
+  if (name == "MaxDrag") return &tune.MaxDrag;
+  if (name == "DivePull") return &tune.DivePull;
+  if (name == "DropPull") return &tune.DropPull;
+  if (name == "DropDragArea") return &tune.DropDragArea;
+  if (name == "DropStartSpeed") return &tune.DropStartSpeed;
+  if (name == "ChuteOpensAt") return &tune.ChuteOpensAt;
+  if (name == "ChuteLowest") return &tune.ChuteLowest;
+  if (name == "ChuteInflation") return &tune.ChuteInflation;
+  if (name == "ChuteSink") return &tune.ChuteSink;
+  if (name == "ChuteSinkHigh") return &tune.ChuteSinkHigh;
+  if (name == "ChuteDive") return &tune.ChuteDive;
+  if (name == "ChuteFlare") return &tune.ChuteFlare;
+  if (name == "ChuteTouchdown") return &tune.ChuteTouchdown;
+  if (name == "ChuteGlide") return &tune.ChuteGlide;
+  if (name == "ChuteRun") return &tune.ChuteRun;
+  if (name == "ChuteTurn") return &tune.ChuteTurn;
+  if (name == "HardLanding") return &tune.HardLanding;
+  if (name == "HeroSlide") return &tune.HeroSlide;
+  if (name == "WallKnockback") return &tune.WallKnockback;
+  if (name == "WallKnockbackAlways") return &tune.WallKnockbackAlways;
+  if (name == "KnockbackSpeed") return &tune.KnockbackSpeed;
+  if (name == "ImpactMass") return &tune.ImpactMass;
+  if (name == "Bounciness") return &tune.Bounciness;
+  if (name == "HoverOverWater") return &tune.HoverOverWater;
+  if (name == "SplashSpeed") return &tune.SplashSpeed;
+  if (name == "SkipSpeed") return &tune.SkipSpeed;
+  if (name == "Swim") return &tune.Swim;
+  if (name == "SwimFast") return &tune.SwimFast;
+  if (name == "DiveDeepest") return &tune.DiveDeepest;
+  if (name == "BurstOut") return &tune.BurstOut;
+  if (name == "ThunderKick") return &tune.ThunderKick;
+  if (name == "ThunderBelow") return &tune.ThunderBelow;
+  if (name == "ThunderEvery") return &tune.ThunderEvery;
+  if (name == "BoomStrength") return &tune.BoomStrength;
+  if (name == "BoomReach") return &tune.BoomReach;
+  if (name == "BoomPushSeconds") return &tune.BoomPushSeconds;
+  if (name == "TrailSpacing") return &tune.TrailSpacing;
+  if (name == "TrailCeiling") return &tune.TrailCeiling;
+  if (name == "ShocksPerSecond") return &tune.ShocksPerSecond;
+  if (name == "ShockBreaksGlass") return &tune.ShockBreaksGlass;
+  if (name == "WakeReach") return &tune.WakeReach;
+  if (name == "WakeShare") return &tune.WakeShare;
+  if (name == "LandingShock") return &tune.LandingShock;
+  if (name == "CameraDistance") return &tune.CameraDistance;
+  if (name == "CameraDistanceFast") return &tune.CameraDistanceFast;
+  if (name == "CameraHeight") return &tune.CameraHeight;
+  if (name == "CameraHeightFast") return &tune.CameraHeightFast;
+  if (name == "CameraView") return &tune.CameraView;
+  if (name == "CameraViewFast") return &tune.CameraViewFast;
+  if (name == "CameraShake") return &tune.CameraShake;
+  return nullptr;
+}
 
 }  // namespace zoomies
