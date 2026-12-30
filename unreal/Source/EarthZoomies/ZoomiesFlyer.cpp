@@ -12,6 +12,7 @@
 #include "ZoomiesLaserComponent.h"
 #include "ZoomiesMusic.h"
 #include "ZoomiesPortals.h"
+#include "ZoomiesTerrainSubsystem.h"
 
 namespace
 {
@@ -41,6 +42,7 @@ void AZoomiesFlyer::BeginPlay()
 	Earth = UZoomiesEarth::Get(this);
 	Earth->OnOriginMoved.AddUObject(this, &AZoomiesFlyer::FollowOrigin);
 	Portals = UZoomiesPortals::Get(this);
+	Terrain = UZoomiesTerrain::Get(this);
 	Flight->SetPlanet(this);
 	Flight->OnFlightEvent.AddUniqueDynamic(this, &AZoomiesFlyer::HearEvent);
 	WatchFromSpace();
@@ -61,6 +63,30 @@ FVector AZoomiesFlyer::GetUpAt(const FVector& Location) const
 double AZoomiesFlyer::GetSeaHeightAt(const FVector& Location) const
 {
 	return Portals && Portals->IsInside() ? Portals->HeightInside(Location) : Earth->AltitudeAt(Location);
+}
+
+// Google's ground doesn't say what is water. The street map does.
+bool AZoomiesFlyer::GetWaterAt(const FVector& Location, double& OutAbove, double& OutShore) const
+{
+	if (!Terrain || (Portals && Portals->IsInside())) return false;
+	const Zoomies::FGeo Geo = Earth->WorldToGeo(Location);
+	const FZoomiesWater Water = Terrain->FindWater(Geo.Lon, Geo.Lat);
+	if (!Water.bKnown || Water.Kind == EZoomiesWater::Land) return false;
+	// The level of a river is only good to a few metres, and of the sea to the tide.
+	const double Doubt = Water.Kind == EZoomiesWater::River ? 1.5 : 0.0;
+	OutAbove = Water.bSurfaceKnown ? Geo.Height - Water.Surface - Doubt : 0.0;
+	OutShore = Water.Shore;
+	return true;
+}
+
+/** Has the map of the water loaded where he will be in a few seconds, once he is low enough to need it. */
+void AZoomiesFlyer::LookForWater() const
+{
+	if (!Terrain || Flight->GetState().Clearance > 1500.0) return;
+	FVector At, Velocity;
+	Flight->GetTravelForecast(At, Velocity);
+	const Zoomies::FGeo Ahead = Earth->WorldToGeo(At + Velocity * 3.0);
+	Terrain->LookAhead(Ahead.Lon, Ahead.Lat, FMath::Clamp(Velocity.Size() / 100.0 * 3.0, 500.0, 5000.0));
 }
 
 void AZoomiesFlyer::SetupPlayerInputComponent(UInputComponent* Component)
@@ -174,6 +200,7 @@ void AZoomiesFlyer::Tick(float Seconds)
 	if (bFrozen) return;
 	if (Portals && Portals->IsInside()) return;
 	Earth->KeepOriginNear(GetActorLocation());
+	LookForWater();
 }
 
 void AZoomiesFlyer::HearEvent(EZoomiesEvent Event, FVector, FVector, double, double Strength)

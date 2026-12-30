@@ -12,6 +12,7 @@ class UZoomiesCharacterComponent;
 class UZoomiesEarth;
 class UZoomiesLaserComponent;
 class UZoomiesPortals;
+class UZoomiesTerrain;
 struct FZoomiesPassage;
 
 /** The flyer of ZoomiesFlight on the real Earth, with the player's controls. */
@@ -30,6 +31,7 @@ public:
 
 	virtual FVector GetUpAt(const FVector& Location) const override;
 	virtual double GetSeaHeightAt(const FVector& Location) const override;
+	virtual bool GetWaterAt(const FVector& Location, double& OutAbove, double& OutShore) const override;
 
 	/** Shows the Earth from space, turning slowly, behind the title. */
 	void WatchFromSpace();
@@ -47,6 +49,7 @@ private:
 	UFUNCTION() void HearEvent(EZoomiesEvent Event, FVector Location, FVector Direction, double Speed, double Strength);
 	void FollowOrigin(const FTransform& OldToNew);
 	void TurnInSpace(double Seconds);
+	void LookForWater() const;
 	void ShowFlight(bool bShow);
 
 	UPROPERTY(VisibleAnywhere, Category = "Zoomies") TObjectPtr<UCameraComponent> SpaceCamera;
@@ -54,6 +57,7 @@ private:
 	UPROPERTY(VisibleAnywhere, Category = "Zoomies") TObjectPtr<UZoomiesLaserComponent> Laser;
 	UPROPERTY() TObjectPtr<UZoomiesEarth> Earth;
 	UPROPERTY() TObjectPtr<UZoomiesPortals> Portals;
+	UPROPERTY() TObjectPtr<UZoomiesTerrain> Terrain;
 
 	bool bInSpace = true;
 	bool bFrozen = false;
