@@ -1,0 +1,45 @@
+# Earth Zoomies in Unreal
+
+The rebuild of the game in Unreal Engine **5.9**. The browser game in the folders above stays as it is.
+
+Status, 2026-12-29: every part is written and joined here, and all of the game's C++ compiles against Unreal 5.9.0 on Linux. It has never been linked, opened or played: the setup scripts, the materials and the look are untested. The parts that run without Unreal have tests (each plugin's `Tests/`, and `../place/test`).
+
+## Layout
+
+| Folder | What it is |
+| --- | --- |
+| `Source/EarthZoomies` | The game itself: puts the Earth in the world, the opening drop, the menus. It joins the plugins together and is the only code that knows Cesium. |
+| `Plugins/ZoomiesCore` | What every other plugin may use: where things are on Earth, the moving origin, the controls, the setup scripts. Uses neither Cesium nor any other plugin. |
+| `Plugins/ZoomiesFlight` | How the flyer moves, lands and hits things, and the camera behind him. |
+| `Plugins/ZoomiesFlyer` | The character: body, clothes, hair and moves. Its `Art/` folder is not in Git. |
+| `Plugins/ZoomiesLaser` | Laser eyes and everything that breaks. |
+| `Plugins/ZoomiesMusic` | The lofi jazz soundtrack. |
+| `Plugins/ZoomiesWonders` | The seven ancient wonders, a level each. Its `Art/` folder is not in Git. No portals lead there yet. |
+| `Plugins/ZoomiesWorld` | Real homes and streets, built by the scripts in `../place`. Run `../place/build.sh` first. Needs `ZoomiesBreak` from the laser plugin. |
+| `Plugins/Zoomies…` | One per part of the game, each worked on separately. |
+| `Plugins/CesiumForUnreal` | Not in Git. Run `./get-cesium.sh`. It fetches Cesium's own release and leaves it for Unreal to compile, because Cesium has no ready-made build for 5.9 yet. |
+| `first-flight` | The download for a Mac. `package.sh` puts it together; the player runs `start.sh`, which checks the Mac, builds, makes the assets without opening the editor (`zoomies_make_all.py`) and starts the game. Without the wonders. |
+
+## Rules
+
+- **World:** centimetres, X east, Y south, Z up at the origin. Files and plain C++ use metres east, north, up. Convert once, at the edge.
+- **Heights:** "altitude" is above sea level, "height" is above the ellipsoid. `UZoomiesEarth` converts.
+- **Origin:** only `UZoomiesEarth` moves it. Listen to `OnOriginMoved`, and turn velocities as well as positions. Away from the origin, up is `UpAt(position)`, not +Z.
+- **Ground:** Cesium's ground has no simple collision. Trace with complex collision on the Pawn channel.
+- **Controls:** ask `UZoomiesInput` for an action by name (`ZoomiesActions`). Don't bind keys.
+- **Assets:** made by `Plugins/<Name>/Content/Python/<name>_setup.py`, with a number `VERSION` and a function `run()`. See `zoomies_runner.py`.
+- **Materials with custom HLSL:** write `1.0f`, never `1.0`. Doubles stop Mac shaders from compiling.
+- **Git:** this repository is public. No keys, no Epic or Fab files, nothing over 5 MB.
+
+## Test without Unreal
+
+```sh
+cd Plugins/ZoomiesCore/Tests
+g++ -std=c++20 -I ../Source/ZoomiesCore/Public geo_test.cpp -o /tmp/geo_test && /tmp/geo_test ../Content/Data/egm96-degree.bin
+```
+
+After compiling on Linux, `Tools/link_check.py <engine folder> .` finds modules missing from a `Build.cs` and names that aren't exported, which only show when linking. It always lists `ZoomiesPlace::FHost::Send`, because homes and streets need the script engine that macOS brings.
+
+## What happens on Play
+
+The map is empty. `AZoomiesGameMode` makes the player (`AZoomiesPlayer`: menus, drops), the flyer (`AZoomiesFlyer`: controls, joins ZoomiesFlight to the Earth) and the globe (`AZoomiesGlobe`: ground, sun, sky). With the player's Google key the ground is Google's 3D world; without it, aerial photos on a smooth globe with no hills. Where `ZoomiesWorld` has laid a street, the globe cuts its own ground away. The key is kept in `~/Library/Application Support/Earth Zoomies/google-maps-key`, the file the browser game's Mac app uses.

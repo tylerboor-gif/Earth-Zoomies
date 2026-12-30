@@ -25,8 +25,10 @@ const P = {
   granite: palette('9b958b 8b8882 a69a90 7f7b76 a58d80'),
   concrete: palette('a9a59b b6b1a5 989489 c0bbae 8f8b82'),
   white: palette('dcd9d0 e4e1d8 d0ccc1 e0dbcd'),
-  portland: palette('d3cdbd c8c1af dcd6c8 bdb6a4'),
-  stock: palette('a58c66 9a8058 b09a74 8d7550 a9875f'),
+  // London's brick is brown and its Portland stone a weathered grey, never the orange and cream of a new wall.
+  portland: palette('bbb7ac aeaa9f c5c1b6 a29e94 b4ada0'),
+  stock: palette('8f7f68 857660 98866c 776a58 8b775f'),
+  redbrick: palette('7e5347 875e50 734c42 8c6557 6b4a42'),
   paris: palette('d6c9ab cdbf9e ddd2b8 c8ba98 d9cdb2'),
   stucco: palette('e2d3b0 dcc79c e6dcc6 d6b98c e0cda8 d2ad84'),
   bright: palette('d99a6c c96f52 e0c07c 9db5b0 d8b4a0 c7a05c b9c2a4 cf8a70'),
@@ -49,8 +51,8 @@ const REGIONS = {
     high: mix([.30, curtain, P.blue], [.12, curtain, P.silver], [.14, piers, P.limestone], [.14, grid, P.concrete], [.12, ribbon, P.granite], [.10, steel, P.dark], [.08, balcony, P.concrete]),
   },
   britain: {
-    low: mix([.44, georgian, P.stock], [.28, georgian, P.red], [.18, georgian, P.white], [.10, frame, P.portland]),
-    mid: mix([.26, classical, P.portland], [.22, georgian, P.red], [.18, ribbon, P.portland], [.14, panels, P.stock], [.20, curtain, P.green]),
+    low: mix([.44, georgian, P.stock], [.28, georgian, P.redbrick], [.18, georgian, P.white], [.10, frame, P.portland]),
+    mid: mix([.26, classical, P.portland], [.22, georgian, P.redbrick], [.18, ribbon, P.portland], [.14, panels, P.stock], [.20, curtain, P.green]),
     high: mix([.46, curtain, P.blue], [.18, curtain, P.silver], [.16, grid, P.concrete], [.20, balcony, P.stock]),
   },
   europe: {
@@ -103,8 +105,8 @@ const CITIES = [
   { name: 'miami', at: [25.78, -80.17], reach: 22, low: mix([.6, ribbon, P.white], [.4, shutters, P.bright]), mid: mix([.7, balcony, P.white], [.3, ribbon, P.white]), high: mix([.66, balcony, P.white], [.34, curtain, P.blue]) },
   { name: 'losangeles', at: [34.05, -118.25], reach: 30, low: mix([.40, ribbon, P.stucco], [.32, shutters, P.stucco], [.28, sash, P.tan]), mid: mix([.4, frame, P.terracotta], [.3, balcony, P.stucco], [.3, grid, P.concrete]) },
   { name: 'neworleans', at: [29.955, -90.07], reach: 9, low: mix([.6, shutters, P.bright], [.4, sash, P.red]) },
-  { name: 'london', at: [51.51, -.11], reach: 18, low: mix([.50, georgian, P.stock], [.18, georgian, P.red], [.18, georgian, P.white], [.14, classical, P.portland]),
-    mid: mix([.40, classical, P.portland], [.16, frame, P.portland], [.14, georgian, P.red], [.12, panels, P.stock], [.18, curtain, P.green]) },
+  { name: 'london', at: [51.51, -.11], reach: 18, low: mix([.50, georgian, P.stock], [.18, georgian, P.redbrick], [.18, georgian, P.white], [.14, classical, P.portland]),
+    mid: mix([.42, classical, P.portland], [.18, frame, P.portland], [.10, georgian, P.redbrick], [.12, panels, P.stock], [.18, curtain, P.green]) },
   { name: 'paris', at: [48.862, 2.34], reach: 9, mansard: true, low: mix([.72, paris, P.paris], [.28, shutters, P.paris]), mid: mix([.88, paris, P.paris], [.07, balcony, P.white], [.05, curtain, P.green]) },
   { name: 'amsterdam', at: [52.372, 4.895], reach: 9, low: mix([.86, georgian, P.dutch], [.14, frame, P.dutch]) },
   { name: 'berlin', at: [52.52, 13.4], reach: 18, low: mix([.7, frame, P.stucco], [.3, panels, P.white]), mid: mix([.44, frame, P.stucco], [.26, panels, P.white], [.18, grid, P.concrete], [.12, curtain, P.green]) },
@@ -139,6 +141,13 @@ export function cityAt(lat, lon) {
 
 export const isUrban = building => URBAN.has(building.kind) || building.core && building.kind === 'rowhouse'
 
+/** Map makers note the colour of fresh paint. Outside, no wall is as pale or as strong as that. */
+export function weathered(paint) {
+  const light = bright(paint), dim = light > 178 ? (178 + (light - 178) * .4) / light : 1
+  const strong = Math.max(...paint) - Math.min(...paint), keep = strong > 34 ? (34 + (strong - 34) * .3) / strong : 1
+  return paint.map(value => Math.round((light + (value - light) * keep) * dim))
+}
+
 const bright = colour => colour[0] * .3 + colour[1] * .59 + colour[2] * .11
 
 /** Everything about one front that the shader needs. Every choice has its own seed, so it never changes. */
@@ -159,13 +168,13 @@ export function urbanLook(building, city) {
   if (kind === 'pavilion') [family, colours] = seed * 37 % 1 < .5 ? [curtain, P.green] : [grid, P.limestone]
   // What the map says about the walls wins.
   if (material === 'glass') [family, colours] = [curtain, choose([[.6, 0, P.blue], [.2, 0, P.green], [.2, 0, P.silver]], seed * 83)[2]]
-  else if (material === 'brick' && ![sash, georgian].includes(family)) [family, colours] = [style === 'britain' ? georgian : sash, P.red]
+  else if (material === 'brick' && ![sash, georgian].includes(family)) [family, colours] = style === 'britain' ? [georgian, P.redbrick] : [sash, P.red]
   else if (['stone', 'limestone', 'marble', 'granite', 'sandstone'].includes(material) && ![frame, piers, classical, paris, georgian].includes(family)) [family, colours] = [size === 'high' ? piers : frame, P.limestone]
   else if (['concrete', 'cement_block'].includes(material) && ![grid, balcony, ribbon, tiled].includes(family)) [family, colours] = [homes ? balcony : grid, P.concrete]
   else if (material === 'metal' && ![steel, curtain, ribbon].includes(family)) [family, colours] = [size === 'low' ? ribbon : steel, P.dark]
   else if (material === 'plaster' && ![shutters, paris, georgian].includes(family)) [family, colours] = [shutters, P.stucco]
   if (paint) {
-    colour = paint
+    colour = weathered(paint)
     const [r, g, b] = paint, light = bright(paint)
     if (!material && [curtain, steel].includes(family) && light > 150 && r > b) family = size === 'high' ? piers : frame
     if (!material && light < 75 && Math.max(r, g, b) - Math.min(r, g, b) < 40 && size === 'high') family = steel

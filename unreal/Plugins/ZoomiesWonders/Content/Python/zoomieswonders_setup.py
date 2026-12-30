@@ -336,7 +336,7 @@ def bring_shapes(wonder, book, materials):
         mesh.set_material(0, materials[part["material"], part["tinted"]])
         nanite = mesh.get_editor_property("nanite_settings")
         clear = look["mode"] == "BLEND"                                         # Nanite can't draw what one sees through
-        tell(nanite, enabled=not clear, **({"preserve_area": True} if look["leaf"] else {}))
+        tell(nanite, enabled=not clear, **({"shape_preservation": unreal.NaniteShapePreservation.PRESERVE_AREA} if look["leaf"] else {}))
         mesh.set_editor_property("nanite_settings", nanite)
         body = mesh.get_editor_property("body_setup")
         if body and not look["leaf"]:

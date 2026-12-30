@@ -23,7 +23,10 @@ const BALL = { ahead: .139, below: .038, sole: .027 };
 const STAND = .92;
 
 // Speed in m/s, metres in a full cycle of two steps, share of it each foot is down.
-const PACE = [[0, .6, .66], [.6, .86, .64], [1.44, 1.39, .60], [2.1, 1.72, .46], [2.99, 2.18, .32], [3.52, 2.42, .305], [5, 2.95, .26], [7.2, 3.5, .22], [13, 5.2, .18]];
+const PACE = [[0, .6, .66], [.6, .86, .64], [1.44, 1.39, .60], [2.1, 1.72, .46], [2.99, 2.18, .32], [3.52, 2.42, .305], [5, 2.95, .26], [7.2, 3.5, .22], [13, 6, .145], [21.6, 9.6, .096]];
+
+// Above the fastest recording, how much of the hurry falls on the moment a foot is down.
+const HURRY = .7;
 
 function table(rows, at, column) {
   let i = 1;
@@ -35,6 +38,8 @@ function table(rows, at, column) {
 const PARTS = ['pelvis', 'torso', 'chest', 'head', 'place', 'thigh', 'ankle', 'foot', 'clavicle', 'arm', 'elbow'];
 const WHOLE = PARTS.slice(0, 5);
 const LIMB = PARTS.slice(5);
+const LEG = LIMB.slice(0, 3);
+const ARM = LIMB.slice(3);
 const emptyPose = () => Object.fromEntries(PARTS.map(name => [name, new Float64Array(GAITS.walk[name].length)]));
 
 /** Adds a share of one recording to a pose, at a point in its cycle. */
@@ -167,6 +172,7 @@ export class GroundPose {
     const jog = ease(1.7, 2.7, pace);
     const run = ease(3.2, 4.2, pace);
     const sprint = ease(3.6, 7, pace);
+    const bound = ease(8, 21, pace); // faster than people run: he leans in and leaps from step to step
     const weights = [1 - jog, jog * (1 - run), jog * run];
     const blend = (walk, easy, hard) => weights[0] * walk + weights[1] * easy + weights[2] * hard;
     const share = table(PACE, pace, 2);
@@ -191,7 +197,7 @@ export class GroundPose {
       this.dip += this.dipSpeed * dt / steps;
     }
 
-    const leanGoal = sprint * .09 * this.go + clamp(this.push * .026, -.26, .28);
+    const leanGoal = (sprint * .09 + bound * .16) * this.go + clamp(this.push * .026, -.26, .28);
     this.lean += (leanGoal - this.lean) * settle(9);
     const lean = this.lean + (wall ? -.38 : .30) * impact;
     const breath = Math.sin(time * 1.75);
@@ -212,7 +218,7 @@ export class GroundPose {
     this.tilt.setFromEuler(this.euler.set(-lean * .8, 0, -this.bend, 'YXZ'));
     this.euler.order = 'XYZ';
     this.pelvis.slerp(this.tilt.multiply(turnOf(this.turn, pose.pelvis, 1, small)), go);
-    const height = lerp(STAND - .008 + breath * .002, lerp(STAND - .02, pose.place[1], Math.max(small, jog)) - sprint * .012, go);
+    const height = lerp(STAND - .008 + breath * .002, lerp(STAND - .02, pose.place[1], Math.max(small, jog)) - sprint * .012 - bound * .03, go);
     this.place.set(
       pose.place[0] * small * go + shift * .020 * rest,
       this.floor + height + this.dip - impact * .15,
@@ -242,15 +248,22 @@ export class GroundPose {
       const mirror = -side;
       const at = (phase + index * .5) % 1;
       // Past the fastest recording his feet leave the ground sooner and he floats longer.
-      const quick = clamp(blend(.60, .315, .305) / share - 1, 0, .45);
-      const warped = at + quick / TAU * (Math.sin(TAU * (at - share * .5)) + Math.sin(TAU * share * .5));
+      // This hurries the recording's legs through the time on the ground and slows them in the air,
+      // without a jolt. His arms keep an even beat.
+      const stood = Math.max(share, blend(.60, .315, .305));
+      const rush = (stood - share * (1 - HURRY)) / HURRY;
+      const quick = Math.tan(Math.PI * rush / 2) / Math.tan(Math.PI * share / 2);
+      const middle = at - share / 2;
+      const hurried = Math.atan2(quick * Math.sin(Math.PI * middle), Math.cos(Math.PI * middle)) / Math.PI;
+      const beat = middle + stood / 2;
       for (const name of LIMB) pose[name].fill(0);
-      mix(...weights, LIMB, warped);
+      mix(...weights, LEG, beat + (hurried - middle) * HURRY);
+      mix(...weights, ARM, beat);
 
       const leg = this.legs[index];
       const [arm, limb] = [chaseArms[index], legs[index]];
       // The ankle hangs from the hip as recorded, a little further out at a sprint.
-      const reach = lerp(stride / 1.39, 1, ease(1.2, 1.44, pace)) * (1 - march) * lerp(1, 1.12, sprint);
+      const reach = lerp(stride / 1.39, 1, ease(1.2, 1.44, pace)) * (1 - march) * lerp(1, 1.12, sprint) * lerp(1, 1.14, bound);
       this.spot.set(side * HIP.x, HIP.y, HIP.z).applyQuaternion(this.pelvis).add(this.place);
       const ankle = this.down.set(pose.ankle[0] * mirror, pose.ankle[1], pose.ankle[2] * reach);
       if (small < 1) ankle.y = lerp(-(height - ANKLE), ankle.y, lerp(small, 1, .35));

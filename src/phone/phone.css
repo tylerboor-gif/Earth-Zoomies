@@ -1,0 +1,125 @@
+/* Only loaded where the game is played with thumbs. */
+body[data-touch] {
+  --top: max(12px, env(safe-area-inset-top));
+  --left: max(16px, env(safe-area-inset-left));
+  --right: max(16px, env(safe-area-inset-right));
+  --bottom: max(12px, env(safe-area-inset-bottom));
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: none;
+  overscroll-behavior: none;
+}
+body[data-touch] input { -webkit-user-select: text; user-select: text; }
+body[data-touch] :is(#capture, #input-hint, .masthead, .telemetry-footer, #pause kbd) { display: none; }
+
+.thumbs { position: absolute; inset: 0; z-index: 5; pointer-events: none; }
+body:not([data-state="playing"]) .thumbs { display: none; }
+body[data-hud="hidden"] :is(.thumbs, .credits) { opacity: 0; }
+.thumbs button, .boost { pointer-events: auto; touch-action: none; }
+.stick-zone { position: absolute; left: 0; bottom: 0; width: 40%; height: 66%; pointer-events: auto; touch-action: none; }
+.stick { position: absolute; left: calc(var(--left) + 74px); bottom: calc(var(--bottom) + 18px); width: 104px; height: 104px; margin: 0 0 0 -52px; border: 2px solid #ffffff52; border-radius: 50%; background: #070b1230; transition: border-color .12s; }
+.stick[data-held="true"] { margin: -52px 0 0 -52px; border-color: #ffffffa0; }
+.stick[data-run="true"] { border-color: var(--lime); }
+.stick i { position: absolute; inset: 27px; border-radius: 50%; background: #f5f7f1b8; box-shadow: 0 2px 10px #0006; }
+.thumbs[data-mode="none"] :is(.stick, .thumb-buttons, .stick-zone .thumb-hint) { display: none; }
+.thumb-hint { position: absolute; font-size: 12px; font-weight: 700; color: #f5f7f1; text-shadow: 0 1px 5px #000; transition: opacity .6s; }
+.stick-zone .thumb-hint { left: calc(var(--left) + 74px); bottom: calc(var(--bottom) + 128px); transform: translateX(-50%); }
+.look-hint { right: calc(var(--right) + 236px); bottom: calc(var(--bottom) + 128px); }
+body:has(#input-hint[data-shown="false"]) .thumb-hint { opacity: 0; }
+
+.round, .boost { position: absolute; display: grid; place-items: center; align-content: center; gap: 3px; padding: 0; border: 1.5px solid #ffffff59; border-radius: 50%; background: #0a121cb0; color: #f5f7f1; font-size: 11px; font-weight: 750; line-height: 1; }
+.round { width: 60px; height: 60px; }
+.round b { width: 11px; height: 11px; border-top: 3px solid; border-right: 3px solid; }
+.rise b { transform: translateY(3px) rotate(-45deg); }
+.sink b { transform: translateY(-3px) rotate(135deg); }
+.brake b { border: 0; background: currentColor; border-radius: 2px; }
+.fly b { transform: translateY(4px) rotate(-45deg); box-shadow: 5px -5px 0 -2px currentColor; }
+.rise { right: calc(var(--right) + 22px); bottom: calc(var(--bottom) + 114px); }
+.sink { right: calc(var(--right) + 108px); bottom: calc(var(--bottom) + 2px); }
+.brake, .fly { right: calc(var(--right) + 96px); bottom: calc(var(--bottom) + 76px); }
+.fly { background: var(--lime); border-color: var(--lime); color: #131a0b; }
+.round[data-held="true"] { background: #f5f7f1; color: #0a121c; }
+.pill { position: absolute; bottom: calc(var(--bottom) + 188px); min-height: 40px; padding: 0 13px; border: 1.5px solid #ffffff40; border-radius: 20px; background: #0a121c99; color: #f5f7f1; font-size: 12px; font-weight: 700; }
+.canopy { right: calc(var(--right) + 2px); }
+.hold { right: calc(var(--right) + 100px); }
+/* Falling or hanging from it, the parachute is what the thumb is there for. */
+.thumbs:is([data-mode="fall"], [data-mode="chute"]) .canopy { bottom: calc(var(--bottom) + 8px); min-height: 60px; min-width: 128px; border-radius: 30px; font-size: 15px; font-weight: 800; }
+.thumbs[data-mode="fall"] .canopy { background: var(--lime); border-color: var(--lime); color: #131a0b; }
+.hold[data-on="true"] { background: var(--lime); border-color: var(--lime); color: #131a0b; }
+.thumbs[data-mode="ground"] [data-in]:not([data-in~="ground"]), .thumbs[data-mode="air"] [data-in]:not([data-in~="air"]),
+.thumbs[data-mode="chute"] [data-in]:not([data-in~="chute"]), .thumbs[data-mode="fall"] [data-in]:not([data-in~="fall"]) { display: none; }
+
+.boost { right: calc(var(--right) + 2px); bottom: calc(var(--bottom) + 2px); width: 98px; height: 98px; border: 0; font-size: 15px; font-weight: 800; background: conic-gradient(var(--lime) calc(var(--charge, 0) * 360deg), #ffffff3d 0); }
+.boost i { position: absolute; inset: 6px; border-radius: 50%; background: #0c1722; transition: background .12s; }
+.boost span { position: relative; transform: translate(var(--x, 0), var(--y, 0)); }
+.boost[data-held="true"] i { background: #26351a; }
+.boost[data-held="true"] span { color: var(--lime); }
+
+body[data-touch] #pause, .view-button { position: absolute; min-width: 60px; min-height: 40px; border-radius: 20px; font-size: 13px; font-weight: 700; background: #0a121c99; }
+body[data-touch] .quick-controls { inset: 0; display: block; }
+body[data-touch] #pause { top: var(--top); right: var(--right); }
+.view-button { top: var(--top); right: calc(var(--right) + 76px); }
+body[data-touch] .compass { top: var(--top); gap: 6px; }
+body[data-touch] .compass strong { font-size: 14px; min-width: 88px; padding-top: 5px; }
+body[data-touch] .compass span { font-size: 11px; }
+body[data-touch] .telemetry { top: var(--top); left: var(--left); bottom: auto; min-width: 0; width: 214px; padding: 8px 11px; }
+body[data-touch] .mode { font-size: 11px; letter-spacing: .04em; }
+body[data-touch] #camera-mode { display: none; }
+body[data-touch] .instruments { grid-template-columns: 1.15fr 1fr; gap: 9px; margin: 5px 0 0; padding: 5px 0 0; border-bottom: 0; font-size: 30px; }
+body[data-touch] .instruments div + div { padding-left: 9px; }
+body[data-touch] .instruments > div { white-space: nowrap; }
+body[data-touch] .instruments .label { font-size: 9px; letter-spacing: .02em; }
+body[data-touch] .measure { font-size: 10px; }
+body[data-touch] .photo-district { font-size: 10px; margin: 4px 0 0; }
+body[data-touch] .target { top: calc(var(--top) + 96px); left: var(--left); right: auto; min-width: 0; max-width: 214px; padding: 7px 11px; font-size: 13px; }
+body[data-touch] .target > span { font-size: 11px; }
+body[data-touch] .callout { top: calc(var(--top) + 46px); max-width: 44vw; padding: 7px 12px; font-size: 13px; }
+body[data-touch] .frame-rate { top: auto; bottom: calc(var(--bottom) + 16px); left: 50%; transform: translateX(-50%); max-width: 34vw; font-size: 9px; }
+
+body[data-touch] .credits { inset: auto auto calc(var(--bottom) - 6px) 50%; transform: translateX(-50%); display: block; width: max-content; max-width: 34vw; padding: 4px 6px; font-size: 9px; line-height: 1.5; text-align: center; pointer-events: auto; }
+body[data-touch] .cesium-widget-credits { position: static; }
+body[data-touch] .credits[data-open="false"] { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+body[data-touch] .credits[data-open="false"] * { display: inline; white-space: nowrap; }
+body[data-touch] .credits[data-open="false"] a { pointer-events: none; }
+body[data-touch] .credits[data-open="true"] { z-index: 9; max-width: min(620px, 76vw); max-height: 70vh; overflow: auto; touch-action: pan-y; padding: 14px 16px; font-size: 12px; background: #0a1018f5; border: 1px solid var(--line); border-radius: 6px; text-shadow: none; }
+body[data-touch][data-scenery="google"] .credits[data-open="false"] { white-space: normal; max-width: 40vw; }
+body[data-touch][data-state="welcome"] .credits { left: auto; right: var(--right); transform: none; }
+
+body[data-touch] .welcome { padding: var(--top) var(--right) var(--bottom) calc(var(--left) + 12px); }
+body[data-touch] .hero h1 { font-size: clamp(3.4rem, min(14vw, 27vh), 9rem); margin-bottom: 12px; }
+body[data-touch] .tagline { font-size: 15px; margin-bottom: 14px; }
+body[data-touch] .hero .primary { min-width: 200px; min-height: 52px; }
+body[data-touch] .prep { margin-top: 14px; }
+body[data-touch] .prep .status { margin-top: 8px; font-size: 13px; min-height: 2.6em; }
+
+body[data-touch] dialog { width: min(680px, calc(100% - var(--left) - var(--right))); max-height: calc(var(--seen, 100vh) - 16px); margin: 8px auto auto; touch-action: pan-y; }
+body[data-touch] .menu-card { padding: 0 18px 16px; }
+body[data-touch] .menu-header { margin: 0 -18px 4px; padding: 10px 18px 8px; }
+body[data-touch] .menu-card h2 { font-size: 30px; }
+body[data-touch] .icon-button { width: 44px; height: 44px; }
+body[data-touch] #screen-pause { grid-template-columns: 1fr 1fr; }
+body[data-touch] #screen-pause button { min-height: 48px; }
+body[data-touch] :is(.search-form input, .field-row input, .setting select) { font-size: 16px; }
+body[data-touch] :is(.search-form input, .search-form button, .field-row button) { min-height: 44px; }
+body[data-touch] .results { max-height: none; overflow: visible; }
+body[data-touch] .result { padding: 6px 0; }
+body[data-touch] .result strong { font-size: 15px; }
+body[data-touch] .results button { min-height: 44px; padding: 6px 13px; font-size: 13px; }
+body[data-touch] .setting .switch { transform: scale(1.12); }
+body[data-touch] #screen-location { display: flex; flex-direction: column; }
+body[data-touch] #screen-location[hidden] { display: none !important; }
+/* The long note about where addresses come from goes under the results. */
+body[data-touch] #screen-location .fine-print { order: 9; font-size: 10px; }
+
+/* Upright, in a browser. The app always lies on its side. */
+@media (orientation: portrait) {
+  body[data-touch] .callout { top: calc(var(--top) + 150px); max-width: 86vw; }
+  body[data-touch] .compass { top: calc(var(--top) + 52px); left: auto; right: var(--right); transform: none; }
+  body[data-touch] .stick-zone { height: 44%; }
+  body[data-touch] .thumb-hint.look-hint { display: none; }
+  body[data-touch] .credits { max-width: 90vw; }
+  body[data-touch] .stick { bottom: calc(var(--bottom) + 34px); }
+  .thumb-buttons { position: absolute; inset: auto 0 22px 0; height: 0; }
+}

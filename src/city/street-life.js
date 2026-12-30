@@ -2,7 +2,7 @@
 // to the house fronts, and the lamps, signals, cars and benches along them.
 // A street's own coordinates run across it (positive on the right hand side) and along it. Along
 // starts at the stop line zone of its first junction, so the shader knows how far the next one is.
-import { closeCar } from './cars.js'
+import { carSolids, parkedCar, pickCar } from '../cars/parking.js'
 import { bench, bin, highLamp, hydrant, lantern, signalHead, turned } from './ironwork.js'
 import { rectangle } from './elevated.js'
 import { furnishHomes } from './home-street.js'
@@ -10,7 +10,7 @@ import { furnishHomes } from './home-street.js'
 const WIDTHS = { motorway: 17, trunk: 14, primary: 11, secondary: 9, tertiary: 8, minor: 6, service: 4 }
 const CARRIAGE = 37, PAVEMENT = 38, JUNCTION = 39
 const SHINY = 6
-const PAINT = 0, GLASS = 1, WHEEL = 2, METAL = 3
+const GLASS = 1, METAL = 3
 // How the shader tells the upright side of a kerb from other plain walls.
 const KERB_FACE = 4
 const ROAD_LIFT = .12, KERB = .13, SERVICE_LIFT = .09
@@ -572,7 +572,7 @@ export function layStreets(mesh, layer, place) {
       if (!a?.radius || !b?.radius) continue
       const p = mix2(a.p, b.p, .5), centre = [a.q[0] + b.q[0] - p[0], a.q[1] + b.q[1] - p[1]]
       mesh.seed = .5
-      mesh.family = style.code + 16
+      mesh.family = style.code + (arm.edge.city ? 16 : 0)
       const z = point => [...point, groundAt(...point) + ROAD_LIFT]
       const wedge = [p, a.q, b.q].map(point => mesh.vertex(z(point), 0, 0, 0, 0, tone, up, JUNCTION))
       mesh.indices.push(...wedge)
@@ -599,82 +599,6 @@ export function layStreets(mesh, layer, place) {
 }
 
 /* ---------- Things that stand in the street ---------- */
-
-const CAR_COLOURS = [[232, 232, 228], [28, 29, 32], [92, 95, 99], [168, 171, 174], [58, 61, 66], [196, 198, 198], [34, 48, 78], [120, 26, 26], [78, 92, 104], [214, 208, 192], [44, 62, 54], [138, 116, 92]]
-// Metres from the front: hood end, roof start, roof end, tail, then heights of hood, belt, roof.
-export const CARS = [
-  { long: 4.7, wide: 1.82, hood: 1.35, roof: [2.05, 3.35], tail: 4.1, heights: [.92, .98, 1.45], boot: 1.0 },
-  { long: 4.1, wide: 1.76, hood: 1.05, roof: [1.75, 3.45], tail: 3.95, heights: [.94, 1.0, 1.5], boot: 1.02 },
-  { long: 4.75, wide: 1.92, hood: 1.25, roof: [1.95, 4.05], tail: 4.6, heights: [1.08, 1.14, 1.74], boot: 1.16 },
-  { long: 5.4, wide: 2.0, hood: .75, roof: [1.35, 5.2], tail: 5.36, heights: [1.18, 1.26, 2.25], boot: 1.3 },
-]
-
-function frameAt([x, y], [dx, dy], z) {
-  return (along, across, up) => [x + dx * along - dy * across, y + dy * along + dx * across, z + up]
-}
-
-/**
- * A parked car: a hull with rounded corners, a cabin that leans in, and wheels in their arches. The
- * shader draws lamps, seams, trim and hubs on it. panel: 2 the front, 6 the tail, 4 the hood and boot.
- */
-export function car(mesh, spot, dir, z, model, colour, sign) {
-  const at = frameAt(spot, dir, z), { long, wide, hood, roof, tail, heights, boot } = model, w = wide / 2
-  const turned = ([a, b, c]) => [dir[0] * a - dir[1] * b, dir[1] * a + dir[0] * b, c]
-  const face = (points, normal, tint, family, side = 0, panel = 0) => {
-    mesh.family = family
-    const size = Math.hypot(...normal), n = turned(normal.map(value => value / size)), start = mesh.count
-    for (const [along, across, up] of points) mesh.vertex(at(long / 2 - along, across, up), side ? along : across, up, long, side, tint, n, SHINY, panel)
-    for (let i = 2; i < points.length; i++) mesh.indices.push(start, start + i - 1, start + i)
-  }
-  const [bonnet, belt, top] = heights
-  // From the nose to the tail: how far back, half the width, and the height of the shoulder.
-  const hull = [[0, w * .80, bonnet - .20], [.26, w * .955, bonnet - .09], [hood, w, bonnet + .03], [Math.min(tail, long - .42), w, boot], [long - .2, w * .96, boot - .05], [long, w * .84, boot - .15]]
-  for (let i = 1; i < hull.length; i++) {
-    const [a, wa, za] = hull[i - 1], [b, wb, zb] = hull[i], slant = (wa - wb) / (b - a)
-    for (const side of [-1, 1]) {
-      face([[a, (wa - .05) * side, .2], [a, wa * side, .56], [b, wb * side, .56], [b, (wb - .05) * side, .2]], [slant, side, -.14], colour, PAINT, 1)
-      face([[a, wa * side, .56], [a, (wa - .06) * side, za], [b, (wb - .06) * side, zb], [b, wb * side, .56]], [slant, side, .16], colour, PAINT, 1)
-    }
-    if (i !== 3) face([[a, .06 - wa, za], [a, wa - .06, za], [b, wb - .06, zb], [b, .06 - wb, zb]], [zb - za, 0, b - a], colour, PAINT, 0, 4)
-  }
-  for (const [[along, half, high], out, panel] of [[hull[0], 1, 2], [hull[5], -1, 6]]) {
-    face([[along, .05 - half, .2], [along, half - .05, .2], [along, half, .56], [along, -half, .56]], [out, 0, -.1], colour, PAINT, 0, panel)
-    face([[along, -half, .56], [along, half, .56], [along, half - .06, high], [along, .06 - half, high]], [out, 0, .16], colour, PAINT, 0, panel)
-  }
-  const inset = w - .09, crown = w - .27
-  const cabin = [[hood - .04, belt - .08], [roof[0], top], [roof[1], top], [tail, boot - .06]]
-  const span = [inset, crown, crown, inset]
-  for (const side of [-1, 1]) face(cabin.map(([along, up], i) => [along, span[i] * side, up]), [0, side * .93, .36], colour, GLASS, 2)
-  for (const [i, j, family, panel] of [[0, 1, GLASS, 8], [1, 2, PAINT, 4], [2, 3, GLASS, 10]]) {
-    const [a, za] = cabin[i], [b, zb] = cabin[j]
-    face([[a, -span[i], za], [a, span[i], za], [b, span[j], zb], [b, -span[j], zb]], [zb - za, 0, b - a], colour, family, 0, panel)
-  }
-  // Mirrors, as wedges on the front pillars.
-  for (const side of [-1, 1]) {
-    const m = hood + .32, mirror = up => [[m, (w - .1) * side, up], [m + .02, (w + .15) * side, up]]
-    face([...mirror(belt), ...mirror(belt + .15).reverse()], [1, side * .3, .2], colour, METAL)
-    face([[m + .02, (w + .15) * side, belt], [m + .02, (w + .15) * side, belt + .15], [m + .16, (w - .1) * side, belt + .13], [m + .16, (w - .1) * side, belt]], [-.8, side, 0], colour, METAL)
-  }
-  mesh.family = WHEEL
-  for (const along of [.82, long - .86]) {
-    for (const side of [-1, 1]) {
-      const n = turned([0, side, 0]), start = mesh.count
-      for (let k = 0; k < 8; k++) {
-        const angle = k * Math.PI / 4 + .39
-        mesh.vertex(at(long / 2 - along - Math.cos(angle) * .33, (w + .012) * side, .33 + Math.sin(angle) * .33), Math.cos(angle), Math.sin(angle), 0, 0, [30, 30, 31], n, SHINY)
-      }
-      for (let k = 2; k < 8; k++) mesh.indices.push(start, start + k - 1, start + k)
-      // The tread, which shows under the bumpers.
-      for (const out of [-1, 1]) {
-        const tread = mesh.count, normal = turned([out, 0, 0])
-        for (const [across, up] of [[w + .01, .02], [w - .2, .02], [w - .2, .3], [w + .01, .3]]) mesh.vertex(at(long / 2 - along + out * .15, across * side, up), 0, .95, 0, 0, [24, 24, 25], normal, SHINY)
-        mesh.indices.push(tread, tread + 1, tread + 2, tread, tread + 2, tread + 3)
-      }
-    }
-  }
-  mesh.family = 0
-  if (sign) mesh.box(at(long / 2 - (roof[0] + roof[1]) / 2, 0, 0), .14, .32, dir, z + top, z + top + .16, sign)
-}
 
 /** A thin upright with a few sides. */
 function post(mesh, [x, y], radius, low, high, colour, sides = 5, narrow = radius, family) {
@@ -766,7 +690,7 @@ export function furnish(mesh, plan, poi, { groundAt, toMetres, extent, style }) 
   }
   const share = Math.min(.8, LIMITS.cars * 6.2 / Math.max(1, kerbside)), gap = Math.max(34, lit / LIMITS.lamps)
   mesh.upClose(() => {
-    if (mesh.yards) furnishHomes(mesh, mesh.yards, order, { groundAt, plot, own, clear, chance, stand, block, style, bits: { TAKEN, BUILDING, ROAD }, models: CARS, colours: CAR_COLOURS, liftOf: spot => groundAt(...spot) + ROAD_LIFT })
+    if (mesh.yards) furnishHomes(mesh, mesh.yards, order, { groundAt, plot, own, clear, chance, stand, block, style, bits: { TAKEN, BUILDING, ROAD }, liftOf: (x, y) => groundAt(x, y) + ROAD_LIFT })
     for (const edge of order) {
       const { half, length } = edge
       const place = (s, off) => {
@@ -784,18 +708,10 @@ export function furnish(mesh, plan, poi, { groundAt, toMetres, extent, style }) 
           if (roll > share) continue
           const { spot, along } = place(s + (roll * 97 % 1 - .5) * .5, (half - 1.08) * sign)
           if (!own(spot) || plot.at(...spot) & (CROSSING | BUILDING | TAKEN)) continue
-          const hue = roll * 991 % 1, shape = roll * 313 % 1
-          const model = CARS[shape < .36 ? 0 : shape < (style.region === 'america' ? .5 : .74) ? 1 : shape < .92 ? 2 : 3]
-          const taxi = hue < .13 && (style.city === 'york' || style.city === 'london')
-          const colour = taxi ? style.city === 'york' ? [236, 176, 24] : [20, 20, 22] : model === CARS[3] ? [226, 226, 222] : CAR_COLOURS[Math.floor(hue ** 1.35 * CAR_COLOURS.length)]
-          const [x, y] = spot
-          mesh.seed = roll * 57 % 1
-          const dir = along.map(value => forward ? value : -value), z = groundAt(x, y) + ROAD_LIFT, { long, wide, hood, tail, heights } = model
-          const lit = taxi && [250, 232, 170]
-          mesh.swap(() => closeCar(mesh, spot, dir, z, model, colour, lit), () => car(mesh, spot, dir, z, model, colour, lit))
-          block(spot, dir, long / 2, wide / 2, z - .5, z + heights[1])
-          const back = long / 2 - (hood + tail) / 2 - .2
-          block([x + dir[0] * back, y + dir[1] * back], dir, (tail - hood) / 2 - .25, wide / 2 - .15, z - .5, z + heights[2])
+          const { kind, paint } = pickCar(style, roll, true), [x, y] = spot
+          const dir = along.map(value => forward ? value : -value), heightAt = (east, north) => groundAt(east, north) + ROAD_LIFT, z = heightAt(x, y)
+          mesh.cars.push(...parkedCar(kind, spot, dir, z, paint, heightAt))
+          for (const { middle, reach, across, low, high } of carSolids(kind, spot, dir, z)) block(middle, dir, reach, across, low, high)
           counts.cars++
           plot.mark(x, y, TAKEN)
         }

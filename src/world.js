@@ -1,4 +1,4 @@
-import { BodyHeading, ChaseCamera, FramingHandoff } from './flyer/chase-camera.js'
+import { BodyHeading, ChaseCamera, FramingHandoff, parachuteFraming } from './flyer/chase-camera.js'
 import {
   Cartesian2,
   Cartesian3,
@@ -29,6 +29,9 @@ import { CityBuildings } from './buildings.js'
 import { LaserSurvey } from './lidar/survey.js'
 import { SUNWARD } from './sun.js'
 import { Turns } from './turns.js'
+import { Uploads } from './uploads.js'
+import { leanContext } from './lean-context.js'
+import { pixelsOf } from './pixels.js'
 import { YorkAerial } from './nyc-aerial.js'
 import { AddressAerial, createChicagoAerial } from './address-aerial.js'
 import { CLOUD_GATE, createChicagoLandmark } from './chicago-landmark.js'
@@ -38,11 +41,13 @@ import { RealPlaces } from './real-places.js'
 import { createGroundDetail } from './ground-detail.js'
 import { Daylight } from './daylight.js'
 import { takeTurns } from './shadow-turns.js'
+import { keepShaders, steadyGlobe, steadyShadows } from './steady-shaders.js'
 import { Picture } from './picture.js'
 import { levelTile } from './level-ground.js'
 import { frontNear, frontIn, frontUrl, loadFront } from './riverfront/front.js'
 import { RiverfrontScene } from './riverfront/scene.js'
-import { FINEST, PLAINEST, PictureLadder } from './picture-ladder.js'
+import { FINEST, PHONE_STEPS, PLAINEST, PictureLadder } from './picture-ladder.js'
+import { byTouch } from './phone/device.js'
 import { BabylonRealm } from './wonders/babylon-realm.js'
 import { BABYLON, RETURN_GATE, babylonApproach, babylonLocal, babylonPosition, crossGate, gardenFloor, gardenWater, resolveGarden, traceGarden } from './wonders/babylon-layout.js'
 import { PharosRealm } from './wonders/pharos-realm.js'
@@ -63,9 +68,10 @@ import { ArtemisRealm } from './wonders/artemis-realm.js'
 import {
   ARTEMIS, ARTEMIS_ENTRY, WATER, artemisFloor, artemisLocal, artemisPosition, artemisWater, crossArtemisReturnGate, resolveArtemis, traceArtemis,
 } from './wonders/artemis-layout.js'
-import { RhodesRealm } from './wonders/rhodes-realm.js'
+import { RhodesRealm, detectSoftwareGl } from './wonders/rhodes-realm.js'
 import { RHODES, RHODES_RETURN_GATE, harborFloor, islandHeight, resolveHarbor, rhodesLocal, rhodesPosition, traceHarbor } from './wonders/rhodes-layout.js'
 import { ride as rhodesWaves } from './wonders/rhodes-sea.js'
+import { inPhotoArea } from './aerial-tiles.js'
 import { SATELLITE_CREDIT, SATELLITE_TONE, SATELLITE_URL } from './satellite.js'
 import { GizaRealm } from './wonders/giza-realm.js'
 import { GIZA, crossGizaLowGate, crossGizaReturnGate, gizaFloor, gizaLocal, gizaPosition, resolveGiza, traceGiza } from './wonders/giza-layout.js'
@@ -81,6 +87,16 @@ const MESH_EDGE = 33
 const COARSE_MESH = new Float32Array(MESH_EDGE * MESH_EDGE)
 const MAX_TERRAIN_DOWNLOADS = 4
 const MAX_SOURCE_LEVEL = 13
+const REALMS = { rhodes: RhodesRealm, giza: GizaRealm, pharos: PharosRealm, olympia: OlympiaRealm, mausoleum: MausoleumRealm, artemis: ArtemisRealm, babylon: BabylonRealm }
+// Where the player comes in, in metres from the middle of each wonder.
+const ARRIVALS = {
+  rhodes: { x: 0, y: 38, z: -128, heading: Math.PI }, giza: { x: 355, y: 52, z: 24, heading: -Math.PI / 2 }, babylon: { x: 0, y: 40, z: 124, heading: 0 },
+  pharos: PHAROS_ENTRY, olympia: OLYMPIA_ENTRY, mausoleum: MAUSOLEUM_ENTRY, artemis: ARTEMIS_ENTRY,
+}
+const wonderKey = id => Object.entries({ rhodes: RHODES, giza: GIZA, pharos: PHAROS, olympia: OLYMPIA, mausoleum: MAUSOLEUM, artemis: ARTEMIS })
+  .find(([key, place]) => id === key || id === place.id)?.[0] ?? 'babylon'
+// Milliseconds. With a slow connection the statues and trees come after the player.
+const LONGEST_WONDER = 8000
 // Metres per second at most on the way into a wonder.
 const ENTRY_SPEED = 60
 const MAX_MESH_LEVEL = 15
@@ -95,6 +111,7 @@ const QUALITY = {
   low: { resolution: 0.78, error: 3.6, cache: 130 },
   balanced: { error: 1.9, cache: 200 },
   high: { error: 1.2, cache: 280 },
+  phone: { error: 2.2, cache: 90 },
 }
 
 function mercatorPixel(longitude, latitude, level) {
@@ -135,9 +152,6 @@ class TerrariumTiles {
     this.downloadQueue = []
     this.focus = new Cartographic()
     this.hasFocus = false
-    this.canvas = document.createElement('canvas')
-    this.canvas.width = this.canvas.height = TILE_EDGE
-    this.context = this.canvas.getContext('2d', { willReadFrequently: true })
     this.bundledKeys = fetch(`${BUNDLED_TERRAIN}tiles.json`)
       .then(response => response.ok ? response.json() : [])
       .then(keys => new Set(keys)).catch(() => new Set())
@@ -193,11 +207,7 @@ class TerrariumTiles {
     try {
       const blob = await this.requestTile(key, urgent)
       if (!blob) return null
-      const image = await createImageBitmap(blob, { colorSpaceConversion: 'none' })
-      this.context.clearRect(0, 0, TILE_EDGE, TILE_EDGE)
-      this.context.drawImage(image, 0, 0)
-      image.close()
-      const { data } = this.context.getImageData(0, 0, TILE_EDGE, TILE_EDGE)
+      const { arrayBufferView: data } = await pixelsOf(blob)
       const heights = new Float32Array(TILE_EDGE * TILE_EDGE)
       for (let i = 0; i < heights.length; i++) {
         const offset = i * 4
@@ -382,9 +392,13 @@ class TerrariumTiles {
 }
 
 // Heights in metres above the first city, and frames at each, that show the graphics card everything a drop needs.
-const REHEARSAL = [[1300, 4], [620, 3], [260, 3], [40, 3], [2, 3]]
+// Height, frames and how far down to look. A level view also meets the tall and the coarse ground far away, which have shaders of their own.
+const REHEARSAL = [[1300, 4, -1.1], [1300, 3, -.12], [620, 3, -1.1], [260, 3, -.3], [40, 3, -.3], [2, 3, -.3], [3200, 2, -.5], [3200, 2, -.12], [9000, 2, -1.1], [9000, 2, -.4]]
+const REHEARSAL_STREET = 5
 const REHEARSAL_PAUSE = 140
 const REHEARSAL_LIMIT = 45000
+// How long to wait for the first streets, and for the ground, once the player has pressed Play, in ms.
+const HURRY = [5000, 14000]
 const OUT_OF_SIGHT = 1e7
 
 const fadeBetween = (low, high, value) => {
@@ -427,6 +441,13 @@ export class EarthWorld {
     this.scene.light = new DirectionalLight({ direction: new Cartesian3(0, 0, -1) })
     Object.assign(this.scene.shadowMap, { maximumDistance: SHADOW_REACH.at(-1)[1], darkness: .52, fadingEnabled: false, softShadows: true, size: 2048 })
     takeTurns(this.scene.shadowMap)
+    this.groundShaders = steadyGlobe(this.scene.globe)
+    steadyShadows()
+    keepShaders(this.scene.context)
+    leanContext(this.scene.context._gl)
+    this.uploads = new Uploads()
+    // Behind the title screen nobody minds a slow frame.
+    this.scene.preUpdate.addEventListener(() => this.uploads.step(this.rehearsing ? Infinity : undefined))
     // The shaders already know which walls face the sun, and only need the cast shadows.
     Object.assign(this.scene.shadowMap._primitiveBias, { normalShading: false, normalOffsetScale: 1.2, depthBias: .00025 })
     this.scene.highDynamicRange = false
@@ -443,16 +464,19 @@ export class EarthWorld {
     this.scene.moon.show = false
     this.viewer.useBrowserRecommendedResolution = true
     this.turns = new Turns()
-    this.addressAerial = new AddressAerial(this.viewer.imageryLayers, this.turns)
-    this.places = new RealPlaces(this.scene, this.addressAerial, this.daylight)
+    this.addressAerial = new AddressAerial(this.viewer.imageryLayers, this.turns, this.uploads)
+    this.places = new RealPlaces(this.scene, this.addressAerial, this.daylight, this.uploads)
+    // The rehearsal has to draw the tiles under the holes too, for their shader.
+    this.groundShaders.cleared = () => this.rehearsing ? [] : this.places.cleared
     this.terrainTiles = new TerrariumTiles(this.places)
     this.google = new GoogleScenery(this.scene, container, onGoogleScenery)
     this.googleDisplayed = false
     this.nextCollisionHeight = 0
-    this.terrain = this.terrainTiles.provider(() => this.scene.requestRender())
-    this.buildings = new CityBuildings(this.scene, (x, y, level) => this.terrainTiles.samplerForTile(x, y, level), this.addressAerial, this.daylight, this.turns)
+    // From the start: new terrain throws away every tile and picture of the globe, and at the first drop that was a long frame.
+    this.viewer.terrainProvider = this.terrainTiles.provider(() => this.scene.requestRender())
+    this.buildings = new CityBuildings(this.scene, (x, y, level) => this.terrainTiles.samplerForTile(x, y, level), this.addressAerial, this.daylight, this.turns, this.uploads)
     this.places.streets = this.buildings.layer
-    this.riverfront = new RiverfrontScene(this.scene, { photos: this.addressAerial, daylight: this.daylight, sun: this.buildings.layer.sun, onFront: front => { this.terrainTiles.front = front } })
+    this.riverfront = new RiverfrontScene(this.scene, { photos: this.addressAerial, daylight: this.daylight, sun: this.buildings.layer.sun, garage: this.buildings.layer.garage, onFront: front => { this.terrainTiles.front = front } })
     this.addressAerial.yards.onHomes = homes => this.buildings.setYards(homes)
     this.laser = new LaserSurvey({ turns: this.turns, onSurveys: (tile, surveys) => this.buildings.refine(tile, { surveys }), onGrid: grid => this.places.measure(grid) })
     this.photographs = new PhotoDistricts(this.scene, regions => this.buildings.setPhotoCoverage(regions))
@@ -462,8 +486,7 @@ export class EarthWorld {
     this.framing = new FramingHandoff()
     this.cameraGrip = 13
     this.neutralFov = this.scene.camera.frustum.fov
-    this.setQuality('balanced')
-    this.hasTerrain = false
+    this.setQuality(byTouch ? 'phone' : 'balanced')
     this.groundQuery = new Cartographic()
     this.cameraGroundQuery = new Cartographic()
     this.cameraEyeCarto = new Cartographic()
@@ -494,9 +517,9 @@ export class EarthWorld {
     RequestScheduler.requestsByServer['tiles.maps.eox.at:443'] = 6
     RequestScheduler.requestsByServer['basemap.nationalmap.gov:443'] = 4
     this.viewer.imageryLayers.addImageryProvider(new SingleTileImageryProvider({
-      url: `${import.meta.env.BASE_URL}world/blue-marble.jpg`,
-      tileWidth: 4096,
-      tileHeight: 2048,
+      url: `${import.meta.env.BASE_URL}world/blue-marble${byTouch ? '-small' : ''}.jpg`,
+      tileWidth: byTouch ? 2048 : 4096,
+      tileHeight: byTouch ? 1024 : 2048,
       credit: new Credit(NASA_CREDIT, true),
     }))
     const satellite = new UrlTemplateImageryProvider({
@@ -533,6 +556,7 @@ export class EarthWorld {
     this.mausoleumGround = MAUSOLEUM.base
     this.artemisGround = ARTEMIS.base
     this.wonderTime = 0
+    detectSoftwareGl(this.scene.context._gl)
     this.groundRush = 0
   }
 
@@ -563,10 +587,11 @@ export class EarthWorld {
   setQuality(value) {
     if (this.quality === value) return
     this.quality = value
-    this.realm?.setQuality(value)
+    this.realm?.setQuality(this.realmQuality)
     const quality = QUALITY[value] ?? QUALITY.balanced
-    this.balanceResolution = value === 'balanced'
-    this.ladder ??= new PictureLadder(window.devicePixelRatio)
+    this.balanceResolution = value === 'balanced' || value === 'phone'
+    const steps = value === 'phone' ? PHONE_STEPS : undefined
+    if (!this.ladder || steps && this.ladder.steps !== steps) this.ladder = new PictureLadder(window.devicePixelRatio, steps)
     this.ladder.restart()
     this.applyPicture()
     this.scene.globe.maximumScreenSpaceError = quality.error
@@ -584,6 +609,11 @@ export class EarthWorld {
     this.google.setQuality(value)
     this.addressAerial?.setQuality(value)
     this.scene.requestRender()
+  }
+
+  /** The wonders have a plain version of everything, and that is the one for a phone. */
+  get realmQuality() {
+    return this.quality === 'phone' ? 'low' : this.quality
   }
 
   tuneResolution(dt, height) {
@@ -878,35 +908,76 @@ export class EarthWorld {
     return { ...babylonApproach(this.babylonGateAltitude), ground: this.babylonGround, heading: 0 }
   }
 
+  /**
+   * A wonder is far too much for one frame. It is built bit by bit while the player flies near it,
+   * or in the moment after they have picked it.
+   */
+  approachWonder(flight) {
+    if (this.hurrying || performance.now() < (this.nextWonderEntry ?? 0) + 2000) return
+    const near = this.nearWonder(flight)
+    // A phone has no memory to spare for a wonder beside the Earth, and a fall needs every frame.
+    const key = near && this.quality !== 'phone' && flight.mode !== 'drop' ? near : this.coming?.key === near ? near : null
+    if (key && key === this.troubled) return
+    try {
+      this.prepareRealm(key)
+      this.coming?.realm.advance()
+    } catch (error) {
+      console.warn(`The ${key} wonder could not be prepared.`, error)
+      this.coming = undefined
+      this.troubled = key
+    }
+  }
+
+  prepareRealm(key) {
+    const { coming } = this
+    if (coming && (coming.key !== key || coming.quality !== this.realmQuality)) this.dropRealm()
+    if (!key || this.coming) return
+    const realm = new REALMS[key](this.container, this.realmQuality, true)
+    realm.arrival = ARRIVALS[key]
+    this.coming = { key, realm, quality: this.realmQuality }
+  }
+
+  dropRealm() {
+    this.coming?.realm.discard()
+    this.coming = undefined
+  }
+
+  /** Get a wonder ready while the Earth goes on being drawn. `wanted` says whether anyone still waits. */
+  async readyWonder(id, wanted = () => true) {
+    const key = wonderKey(id), until = performance.now() + LONGEST_WONDER
+    this.hurrying = true
+    try {
+      this.prepareRealm(key)
+      const { realm } = this.coming
+      let done = false
+      while (!done && wanted() && performance.now() < until) {
+        const enough = performance.now() + 12
+        do done = realm.advance()
+        while (!done && !realm.waiting && performance.now() < enough)
+        await new Promise(resolve => requestAnimationFrame(resolve))
+      }
+    } catch (error) {
+      console.warn(`The ${key} wonder could not be prepared.`, error)
+      this.coming = undefined
+    } finally {
+      this.hurrying = false
+    }
+  }
+
+  /** The wonder that was prepared, or a new one, now in view. */
+  takeRealm(key) {
+    this.prepareRealm(key)
+    const { realm } = this.coming
+    this.coming = undefined
+    realm.open()
+    return realm
+  }
+
   enterWonderDirect(id, flight) {
-    const key = id === RHODES.id || id === 'rhodes'
-      ? 'rhodes'
-      : id === GIZA.id || id === 'giza'
-        ? 'giza'
-        : id === PHAROS.id || id === 'pharos'
-          ? 'pharos'
-          : id === OLYMPIA.id || id === 'olympia'
-            ? 'olympia'
-            : id === MAUSOLEUM.id || id === 'mausoleum'
-              ? 'mausoleum'
-              : id === ARTEMIS.id || id === 'artemis'
-                ? 'artemis'
-                : 'babylon'
+    const key = wonderKey(id)
     if (this.realm) this.leaveWonder()
     try {
-      this.realm = key === 'rhodes'
-        ? new RhodesRealm(this.container, this.quality)
-        : key === 'giza'
-          ? new GizaRealm(this.container, this.quality)
-          : key === 'pharos'
-            ? new PharosRealm(this.container, this.quality)
-            : key === 'olympia'
-              ? new OlympiaRealm(this.container, this.quality)
-              : key === 'mausoleum'
-                ? new MausoleumRealm(this.container, this.quality)
-                : key === 'artemis'
-                  ? new ArtemisRealm(this.container, this.quality)
-                  : new BabylonRealm(this.container, this.quality)
+      this.realm = this.takeRealm(key)
     } catch (error) {
       console.warn(`The ${key} wonder renderer could not start.`, error)
       return { action: 'unavailable', wonder: key }
@@ -1039,7 +1110,7 @@ export class EarthWorld {
       const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
       if (hit) {
         try {
-          this.realm = new BabylonRealm(this.container, this.quality)
+          this.realm = this.takeRealm('babylon')
         } catch (error) {
           console.warn('The Hanging Gardens renderer could not start.', error)
           return { action: 'unavailable', wonder: 'babylon' }
@@ -1067,7 +1138,7 @@ export class EarthWorld {
       const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
       if (hit) {
         try {
-          this.realm = new RhodesRealm(this.container, this.quality)
+          this.realm = this.takeRealm('rhodes')
         } catch (error) {
           console.warn('The Colossus of Rhodes renderer could not start.', error)
           return { action: 'unavailable', wonder: 'rhodes' }
@@ -1091,7 +1162,7 @@ export class EarthWorld {
       const hit = crossGate(from, to, skyGate) ?? crossGizaLowGate(from, to, this.gizaGround + GIZA.lowGateHeight - GIZA.base)
       if (hit) {
         try {
-          this.realm = new GizaRealm(this.container, this.quality)
+          this.realm = this.takeRealm('giza')
         } catch (error) {
           console.warn('The Great Pyramid of Giza renderer could not start.', error)
           return { action: 'unavailable', wonder: 'giza' }
@@ -1122,7 +1193,7 @@ export class EarthWorld {
       const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
       if (hit) {
         try {
-          this.realm = new PharosRealm(this.container, this.quality)
+          this.realm = this.takeRealm('pharos')
         } catch (error) {
           console.warn('The Lighthouse of Alexandria renderer could not start.', error)
           return { action: 'unavailable', wonder: 'pharos' }
@@ -1156,7 +1227,7 @@ export class EarthWorld {
       const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
       if (hit) {
         try {
-          this.realm = new OlympiaRealm(this.container, this.quality)
+          this.realm = this.takeRealm('olympia')
         } catch (error) {
           console.warn('The Statue of Zeus renderer could not start.', error)
           return { action: 'unavailable', wonder: 'olympia' }
@@ -1190,7 +1261,7 @@ export class EarthWorld {
       const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
       if (hit) {
         try {
-          this.realm = new MausoleumRealm(this.container, this.quality)
+          this.realm = this.takeRealm('mausoleum')
         } catch (error) {
           console.warn('The Mausoleum renderer could not start.', error)
           return { action: 'unavailable', wonder: 'mausoleum' }
@@ -1224,7 +1295,7 @@ export class EarthWorld {
       const hit = crossGate(from, to, skyGate) ?? crossGate(from, to, lowGate)
       if (hit) {
         try {
-          this.realm = new ArtemisRealm(this.container, this.quality)
+          this.realm = this.takeRealm('artemis')
         } catch (error) {
           console.warn('The Artemis renderer could not start.', error)
           return { action: 'unavailable', wonder: 'artemis' }
@@ -1495,6 +1566,8 @@ export class EarthWorld {
     const seen = Cartographic.fromCartesian(this.eye, Ellipsoid.WGS84, this.cameraEyeCarto)
     daylight.upload(scene.context)
     picture.stage.enabled = !this.google.active && height < PICTURE_BELOW
+    // Our own sky covers these two whole.
+    scene.skyAtmosphere.show = scene.skyBox.show = this.rehearsing || !this.places.skyWhole
     daylight.update({
       lat: CesiumMath.toDegrees(seen.latitude), lon: CesiumMath.toDegrees(seen.longitude), ground: flight.ground, height: seen.height,
       dt, reach: this.shadowReach, volume: this.rich >= 2 && picture.stage.enabled,
@@ -1516,11 +1589,7 @@ export class EarthWorld {
   }
 
   updateOutdoorScenery(flight, height) {
-    if (!this.hasTerrain && !this.rehearsing) {
-      this.viewer.terrainProvider = this.terrain
-      this.satelliteLayer.show = true
-      this.hasTerrain = true
-    }
+    if (!this.rehearsing) this.satelliteLayer.show = true
     const { lat, lon, altitude } = flight
     this.terrainTiles.prioritize(lat, lon, height)
     this.places.update(lat, lon, height, !this.google.active, flight.speed)
@@ -1529,13 +1598,18 @@ export class EarthWorld {
     this.scene.screenSpaceCameraController.enableCollisionDetection = !this.places.standsOn(lat, lon)
     this.buildings.update(lat, lon, height)
     this.riverfront.update(lat, lon, height, !this.google.active)
-    if (this.quality !== 'low' && !this.google.active) this.laser.update(lat, lon, height, altitude - height, this.buildings.getReadyTiles())
-    if (height < 700) this.places.plantBeds(this.buildings.getReadyTiles(), lat, lon)
+    // Reading the laser scans takes more memory than a phone has to spare.
+    if (this.quality !== 'low' && !byTouch && !this.google.active) this.laser.update(lat, lon, height, altitude - height, this.buildings.getReadyTiles())
+    if (height < 700) {
+      this.places.plantBeds(this.buildings.getReadyTiles(), lat, lon)
+      this.places.clearCars(this.buildings.getReadyTiles())
+    }
     this.turns.clear = this.buildings.settled && this.places.settled
     this.turns.next()
     this.places.setStreets(this.buildings.drawnArea)
     this.buildings.setPaved(this.places.surveyedArea)
-    this.shineSun(lat, lon, height)
+    // Coarse ground in full sunlight has a shader of its own. It is only met while a fall still loads.
+    this.shineSun(lat, lon, this.rehearsing && height < OUT_OF_SIGHT ? Math.min(height, 1000) : height)
     // The ground he stands on is asked for again when its first download failed or it left the cache.
     const now = performance.now()
     if (height < 4200 && now >= this.nextCollisionHeight) {
@@ -1552,7 +1626,7 @@ export class EarthWorld {
       const chicago = this.chicagoAerial.update(lat, lon, height)
       this.addressAerial.update(lat, lon, height, flight.speed)
       // Falling towards a home, the photograph shows it first. Then the model takes over on the same spot.
-      this.addressAerial.look = this.aerialLayer.show && this.places.photographed(this.addressAerial.arrived) ? fadeBetween(320, 780, height) : 0
+      this.addressAerial.look = aerialOpacity > 0 && inPhotoArea(lat, lon) && this.places.photographed(this.addressAerial.arrived) ? fadeBetween(320, 780, height) : 0
       const newYork = this.yorkAerial.atlas.show
       this.aerialLabel = chicago ? 'Chicago aerial photography · 2025' : newYork ? 'New York aerial photography · 2024' : ''
     }
@@ -1610,28 +1684,52 @@ export class EarthWorld {
       run.done = true
       return
     }
-    run.next = now + REHEARSAL_PAUSE
+    run.next = now + (run.hurry ? 0 : REHEARSAL_PAUSE)
     const { spawnLatitude: lat, spawnLongitude: lon } = place
     run.ready ??= this.prepareDrop(lat, lon).catch(() => {}).then(() => { run.placed = true })
     if (!run.placed) return
-    const [height, frames] = REHEARSAL[run.step]
+    const [height, frames, pitch] = REHEARSAL[run.step]
     const ground = this.getGround(lat, lon) ?? 0
-    const flight = { lat, lon, ground, altitude: ground + height, heading: 0, travelHeading: 0, pitch: height > 300 ? -1.1 : -.3,
+    const flight = { lat, lon, ground, altitude: ground + height, heading: 0, travelHeading: 0, pitch,
       mode: 'flight', speed: 0, acceleration: 0, mach: 0 }
-    this.rehearsing = true
+    this.rehearsing = this.daylight.rehearsing = true
+    this.groundShaders.turn = run.frames
     try {
+      // Twice, because shadows are only drawn when the frame before was close to the ground too, and the title globe is not.
+      this.follow(flight, { firstPerson: true, speedEffects: false, dt: 1 })
       this.follow(flight, { firstPerson: true, speedEffects: false, dt: 1 })
       // Far above the city every close-up layer switches itself off, and the title globe is itself again.
       this.updateOutdoorScenery(flight, OUT_OF_SIGHT)
     } finally {
-      this.rehearsing = false
+      this.groundShaders.turn = 0
+      this.rehearsing = this.daylight.rehearsing = false
       this.resetFollowCamera()
     }
     // Wait for the ground and the first streets before going lower.
-    if (run.step === 0 && !(this.places.settled && this.buildings.settled)) return
+    // A player who waits only waits for the ground, because it brings most shaders, and a moment for the streets.
+    const waited = now - run.hurry
+    if (run.step === 0 && !(waited > HURRY[1] || this.places.settled && (this.buildings.settled || waited > HURRY[0]))) return
+    // Grass takes a few frames to arrive.
+    if (run.step === REHEARSAL_STREET && this.daylight.grass && !this.places.planted && now - (run.sown ??= now) < 2500) return
     if (++run.frames < frames) return
     run.frames = 0
+    // Down on the street, draw it once with every extra of the picture, or each would stop a later fall when it first comes on.
+    if (run.step === REHEARSAL_STREET && this.balanceResolution && (run.extras = (run.extras ?? 0) + 1) <= this.ladder.richest) {
+      this.rich = run.extras
+      return
+    }
+    this.applyPicture()
     run.done = ++run.step === REHEARSAL.length
+  }
+
+  /** The player has pressed Play and waits: prepare what is there, and do not wait for the rest to load. */
+  hurryRehearsal() {
+    if (this.rehearsal) this.rehearsal.hurry = performance.now()
+  }
+
+  /** How many things the last frame asked the graphics card to draw. */
+  get drawCount() {
+    return this.scene.frameState.commandList.length
   }
 
   /** How much of that first city has loaded and been drawn, 0 to 1. */
@@ -1644,17 +1742,20 @@ export class EarthWorld {
   follow(flight, { firstPerson = false, bank = 0, dt = 1 / 60, speedEffects = true, dropView } = {}) {
     const { lat, lon, heading, pitch, mode, altitude, ground } = flight
     const height = Math.max(0, altitude - ground)
-    if (!this.realm) this.updateOutdoorScenery(flight, height)
+    if (!this.realm) {
+      this.updateOutdoorScenery(flight, height)
+      this.approachWonder(flight)
+    }
     const falling = mode === 'drop'
     const crash = mode === 'crash' && !firstPerson ? CesiumMath.clamp(flight.crashProgress || 0, 0, 1) : null
-    const airborne = mode === 'flight' || falling
+    const airborne = mode === 'flight' || falling || mode === 'chute'
     const descent = falling ? dropView : undefined
     const accel = Math.max(0, flight.acceleration || 0)
     const mach = flight.mach || 0
     const speedNorm = CesiumMath.clamp((mach - 0.35) / 5.4, 0, 1)
     const boomKick = (flight.boom || 0) * ((flight.boomTier || 1) >= 2 ? 1.55 : 0.95)
     const widening = speedEffects && mode === 'flight'
-      ? CesiumMath.toRadians(11) * CesiumMath.clamp(accel / 44 + (flight.boosting ? 0.32 : 0), 0, 1)
+      ? CesiumMath.toRadians(11) * CesiumMath.clamp(accel / 44 + (flight.boosting ? 0.32 * fadeBetween(10, 260, flight.speed) : 0), 0, 1)
         + CesiumMath.toRadians(13) * Math.pow(speedNorm, 0.85)
         + CesiumMath.toRadians(4.5) * Math.min(1.4, boomKick)
         + CesiumMath.toRadians(12) * this.groundRush
@@ -1735,7 +1836,7 @@ export class EarthWorld {
     if (firstPerson) {
       Matrix4.multiplyByPoint(this.frame, Cartesian3.fromElements(0, 0, 1.66, this.offset), this.eye)
     } else {
-      const { pivot, distance, shoulder, rise } = this.framing.settle(crash !== null ? 'crash' : airborne ? mode : 'foot', {
+      const { pivot, distance, shoulder, rise } = this.framing.settle(crash !== null ? 'crash' : airborne ? mode : 'foot', mode === 'chute' ? parachuteFraming(flight) : {
         pivot: chase?.pivot ?? (crash !== null ? .56 + .43 * crash : airborne ? 1.06 : 1.24),
         distance: chase?.distance ?? (airborne ? 5.3 + Math.min(4.6, Math.sqrt(flight.speed) * .15) : 4.7),
         shoulder: chase?.shoulder ?? (crash !== null ? .08 : airborne ? .34 : .42),

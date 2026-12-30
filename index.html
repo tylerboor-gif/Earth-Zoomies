@@ -2,11 +2,11 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#070b12">
-  <meta name="description" content="A free-flight Superman sandbox with ragdoll crash physics on a Photorealistic 3D globe.">
+  <meta name="description" content="A free-flight Superman sandbox with parachutes and superhero landings on a Photorealistic 3D globe.">
   <meta property="og:title" content="Earth Zoomies">
-  <meta property="og:description" content="A free-flight Superman sandbox with ragdoll crash physics on a Photorealistic 3D globe.">
+  <meta property="og:description" content="A free-flight Superman sandbox with parachutes and superhero landings on a Photorealistic 3D globe.">
   <link rel="icon" href="data:,">
   <title>Earth Zoomies</title>
 </head>
@@ -65,13 +65,14 @@
         <div class="telemetry-footer"><span id="position" class="position"></span><span id="suit-wear" class="position">Suit wear 0%</span></div>
       </div>
       <div class="quick-controls">
-        <span id="input-hint"><kbd>W A S D</kbd> Move <kbd>G</kbd> Ragdoll <kbd>V</kbd> View <kbd>Shift + M</kbd> Cursor</span>
+        <span id="input-hint"><kbd>W A S D</kbd> Move <kbd>G</kbd> Parachute <kbd>V</kbd> View <kbd>Shift + M</kbd> Cursor</span>
         <button id="pause" class="lite-button" type="button"><kbd>Esc</kbd> Pause</button>
       </div>
       <button id="capture" class="capture lite-button" type="button" hidden>Click to look</button>
     </section>
 
     <footer id="credits" class="credits" aria-label="Map data attribution">
+      <span id="credit-line">Map data © OpenStreetMap contributors, Overture Maps, EOX and others. All credits: Esc, Credits</span>
       <span id="cesium-credits"></span>
       <span id="collision-credits" hidden>Collision data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a> and <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener noreferrer">Mapzen</a></span>
     </footer>
@@ -84,6 +85,10 @@
           <button id="menu-close" class="icon-button" type="button" aria-label="Resume game">×</button>
         </div>
         <section id="screen-pause" class="menu-screen">
+          <div id="graphics-lost" class="scenery-card" data-tone="error" role="alert" hidden>
+            <p>The graphics chip was reset, so the Earth can no longer be drawn.</p>
+            <button id="graphics-reload" class="primary" type="button">Start the game again</button>
+          </div>
           <button class="primary" id="resume" type="button">Resume <span class="arrow-icon" aria-hidden="true"></span></button>
           <button data-screen="location" type="button">Set location <span class="chevron" aria-hidden="true"></span></button>
           <button id="return-globe" type="button" hidden>Return to globe <span class="arrow-icon" aria-hidden="true"></span></button>
@@ -91,6 +96,21 @@
           <button data-screen="scenery" type="button">Scenery <span class="chevron" aria-hidden="true"></span></button>
           <button data-screen="controls" type="button">Controls <span class="chevron" aria-hidden="true"></span></button>
           <button data-screen="settings" type="button">Settings <span class="chevron" aria-hidden="true"></span></button>
+          <button data-screen="credits" type="button">Credits <span class="chevron" aria-hidden="true"></span></button>
+        </section>
+
+        <section id="screen-credits" class="menu-screen" hidden>
+          <h3 class="label">Used where you are now</h3>
+          <p id="credits-here" class="fine-print"></p>
+          <h3 class="label">Used around the world</h3>
+          <ul class="fine-print credit-list">
+            <li>Maps and buildings: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>, Microsoft and others via <a href="https://overturemaps.org" target="_blank" rel="noopener noreferrer">Overture Maps</a>, <a href="https://openfreemap.org/" target="_blank" rel="noopener noreferrer">OpenFreeMap</a>, <a href="https://openmaptiles.org/" target="_blank" rel="noopener noreferrer">© OpenMapTiles</a></li>
+            <li>Satellite: <a href="https://cloudless.eox.at" target="_blank" rel="noopener noreferrer">EOxCloudless</a> by <a href="https://eox.at" target="_blank" rel="noopener noreferrer">EOX IT Services GmbH</a> (contains modified Copernicus Sentinel data 2025), <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-NC-SA 4.0</a>, colors softened; <a href="https://earthdata.nasa.gov/data/tools/gibs" target="_blank" rel="noopener noreferrer">NASA Blue Marble / GIBS</a></li>
+            <li>Heights: <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener noreferrer">Mapzen Terrain Tiles</a>; roofs measured by <a href="https://www.usgs.gov/3d-elevation-program" target="_blank" rel="noopener noreferrer">USGS 3DEP</a> and NOAA</li>
+            <li>Cars: from the <a href="https://carla.org" target="_blank" rel="noopener noreferrer">CARLA</a> simulator, simplified, and based on “<a href="https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5" target="_blank" rel="noopener noreferrer">Generic passenger car pack</a>” by <a href="https://sketchfab.com/comrade1280" target="_blank" rel="noopener noreferrer">Comrade1280</a>, both <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a></li>
+            <li>Globe: <a href="https://cesium.com/platform/cesiumjs/" target="_blank" rel="noopener noreferrer">CesiumJS</a></li>
+          </ul>
+          <p class="fine-print"><a href="./world/credits.txt" target="_blank" rel="noopener noreferrer">Every source and license</a></p>
         </section>
 
         <section id="screen-location" class="menu-screen" hidden>
@@ -146,10 +166,19 @@
             </dl>
           </div>
           <div class="control-group">
-            <h3 class="label">Fun and rescue</h3>
+            <h3 class="label">Parachute</h3>
             <dl class="controls-list">
-              <div><dt>Go limp and tumble</dt><dd><kbd>G</kbd></dd></div>
-              <div><dt>Stuck? Back to a hover</dt><dd><kbd>R</kbd></dd></div>
+              <div><dt>Open it / cut it away</dt><dd><kbd>G</kbd></dd></div>
+              <div><dt>Turn</dt><dd><kbd>A</kbd> <kbd>D</kbd></dd></div>
+              <div><dt>Glide ahead / slow down</dt><dd><kbd>W</kbd> <kbd>S</kbd></dd></div>
+              <div><dt>Back to flying</dt><dd><kbd>Space</kbd></dd></div>
+              <div><dt>Superhero landing</dt><dd>Land without it</dd></div>
+            </dl>
+          </div>
+          <div class="control-group">
+            <h3 class="label">Rescue</h3>
+            <dl class="controls-list">
+                            <div><dt>Stuck? Back to a hover</dt><dd><kbd>R</kbd></dd></div>
             </dl>
           </div>
           <div class="control-group">
@@ -169,9 +198,11 @@
           <label class="setting">Units <select id="units"><option value="imperial">Imperial</option><option value="metric">Metric</option></select></label>
           <label class="setting">Mouse sensitivity <span class="slider"><output id="sensitivity-value"></output><input id="sensitivity" type="range" min="0.4" max="2" step="0.1"></span></label>
           <label class="setting">Sound <span class="slider"><output id="volume-value"></output><input id="volume" type="range" min="0" max="1" step="0.05"></span></label>
-          <label class="setting">Superhero landing mode <input id="superhero-landing" class="switch" type="checkbox"></label>
+          <label class="setting">Parachute opens by itself on a drop <input id="auto-parachute" class="switch" type="checkbox"></label>
           <label class="setting">Camera and speed effects <input id="speed-effects" class="switch" type="checkbox"></label>
           <label class="setting">Show frame rate <input id="frame-rate" class="switch" type="checkbox"></label>
+          <button id="save-log" type="button">Save performance log</button>
+          <p class="fine-print">Did it stutter? Play a few drops, then save this file and send it. It holds speeds and late frames, and no places or addresses.</p>
         </section>
       </div>
     </dialog>

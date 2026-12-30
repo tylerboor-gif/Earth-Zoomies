@@ -4,7 +4,8 @@ import {
 } from 'cesium'
 import { cellOf, treeRuns } from '../live-ground/recipe.js'
 import { LEAFY } from '../lidar/grid.js'
-import { grownKind, KIND, packTree, SPECIES, TALLEST, heightOf, kindOf } from './species.js'
+import { besideCar, parkedAround } from './beside-cars.js'
+import { grownKind, KIND, measuredHeight, packTree, SPECIES, heightOf, kindOf } from './species.js'
 import { meshShaders, pictureShaders } from './tree-shaders.js'
 
 const BASE = `${import.meta.env?.BASE_URL ?? './'}world/plants/`
@@ -24,6 +25,7 @@ const NEAR_STRIDE = 12
 export const TREE_QUALITY = {
   low: { full: 0, fullMost: 0, plain: 3.5, plainMost: 45, thin: 550, reach: 3600, shadows: 0 },
   balanced: { full: 2.4, fullMost: 34, plain: 7.5, plainMost: 105, thin: 750, reach: 7000, shadows: 300 },
+  phone: { full: 1.6, fullMost: 14, plain: 5, plainMost: 60, thin: 550, reach: 5000, shadows: 120 },
   high: { full: 3.4, fullMost: 58, plain: 13, plainMost: 210, thin: 1900, reach: 11000, shadows: 620 },
 }
 
@@ -41,7 +43,7 @@ const picture = async (name, scale = 1) => {
 /** The models and pictures of all kinds, made by tools/plants. They load once and every place shares them. */
 export class TreeModels {
   load(quality) {
-    const scale = quality === 'low' ? .5 : 1
+    const scale = quality === 'low' || quality === 'phone' ? .5 : 1
     return this.loading ??= Promise.all([fetch(`${BASE}trees.json`).then(response => response.json()), fetch(`${BASE}trees.bin`).then(response => response.arrayBuffer()),
       picture('sprays.webp', scale), picture('bark.webp', scale), picture('far-colour.webp', scale), picture('far-shape.webp', scale), picture('far-grain.webp', scale)])
       .then(files => { this.files = files }, error => {
@@ -209,7 +211,7 @@ export class TreeLayer {
       },
       ...Object.fromEntries(Object.entries(models.textures).map(([name, value]) => [`u_${name}`, () => value])) }
     // Open sea and desert can have no trees at all, but a buffer cannot be empty.
-    const upload = typedArray => Buffer.createVertexBuffer({ context, typedArray: typedArray.length ? typedArray : new Uint16Array(4), usage: BufferUsage.STATIC_DRAW })
+    const upload = typedArray => scene.sent.vertices(typedArray.length ? typedArray : new Uint16Array(4))
     this.nearBuffer = upload(this.trees)
     this.farBuffer = upload(this.farTrees)
     if (this.waiting) this.measure(this.waiting)
@@ -253,6 +255,8 @@ export class TreeLayer {
     // Nearest first, so that crowns in front spare the graphics card the ones behind.
     found.sort((a, b) => a.away - b.away)
     this.gather(quality)
+    const { rehearsing } = scene.daylight
+    if (rehearsing) this.rehearse(camera)
     for (const list of this.lists) list.upload(context, visible, scene.camera)
     const near = this.lists.filter(list => list.count)
     for (const { cover } of near) {
@@ -269,6 +273,26 @@ export class TreeLayer {
       commandList.push(command)
     }
     for (const { command } of near) commandList.push(command)
+    if (rehearsing) commandList.push(this.trial(camera))
+  }
+
+  /** Behind the title screen: one tree of each kind right here, so that their shaders are drawn also in a city without any. */
+  rehearse({ positionWC }) {
+    const { x, y, z } = this.scene.camera
+    for (const { found } of this.lists) {
+      found.push({ cell: {}, packed: new Uint16Array(4), stand: z, sphere: new BoundingSphere(positionWC, 1000), east: x, north: y, middle: z, nearest: 0, furthest: Infinity })
+    }
+    // The next look around forgets them again.
+    this.gathered.x = NaN
+  }
+
+  /** And one far tree that throws a shadow. */
+  trial({ positionWC }) {
+    this.trialCell ??= { start: 0, share: 1 }
+    const command = this.trialCell.trial ??= Object.assign(DrawCommand.shallowClone(this.commandOf(this.trialCell, this.nearBuffer)),
+      { castShadows: true, instanceCount: 1, boundingVolume: new BoundingSphere(new Cartesian3(), 1000) })
+    Cartesian3.clone(positionWC, command.boundingVolume.center)
+    return command
   }
 
   /** Find the trees near enough for a model. The shader draws the same line, tree by tree. */
@@ -321,14 +345,19 @@ export class TreeLayer {
     const middleNorth = ((grid.lat - place.south) / (place.north - place.south) - .5) * place.height
     const { size, reach, height, marks } = grid
     const taken = new Uint8Array(size * size)
-    const crownAt = (x, y, radius) => {
+    const crownAt = (x, y, radius, any) => {
       let best = 0
       for (let j = -radius; j <= radius; j++) for (let i = -radius; i <= radius; i++) {
         const u = x + i, v = y + j
-        if (i * i + j * j > radius * radius + 1 || u < 0 || v < 0 || u >= size || v >= size || !(marks[v * size + u] & LEAFY)) continue
+        if (i * i + j * j > radius * radius + 1 || u < 0 || v < 0 || u >= size || v >= size || !any && !(marks[v * size + u] & LEAFY)) continue
         best = Math.max(best, height[v * size + u])
       }
       return best / 10
+    }
+    // Where the scan has a hole, everything is zero for many metres around.
+    const scanned = (x, y) => {
+      for (let v = Math.max(0, y - 9); v <= Math.min(size - 1, y + 9); v += 3) for (let u = Math.max(0, x - 9); u <= Math.min(size - 1, x + 9); u += 3) if (height[v * size + u] || marks[v * size + u]) return true
+      return false
     }
     const square = { west: middleEast - reach, south: middleNorth - reach, size: reach * 2 }
     const touches = ({ west, south, size: wide }) => west < square.west + square.size && west + wide > square.west && south < square.south + square.size && south + wide > square.south
@@ -339,13 +368,12 @@ export class TreeLayer {
         if (x < 0 || y < 0 || x >= size || y >= size) continue
         const top = crownAt(x, y, 3)
         if (marking) {
-          const clear = Math.round(Math.max(3, Math.min(6, top * .26)))
+          const clear = Math.round(Math.max(3, Math.min(7, top * .36)))
           for (let v = Math.max(0, y - clear); v <= Math.min(size - 1, y + clear); v++) for (let u = Math.max(0, x - clear); u <= Math.min(size - 1, x + clear); u++) taken[v * size + u] = 1
         }
-        if (top > 2.5) {
-          trees[i + 3] = trees[i + 3] & ~(15 << 5) | grownKind(kindOf(trees[i + 3]), top) << 5
-          trees[i + 2] = trees[i + 2] & ~1023 | Math.min(1023, Math.round(Math.min(TALLEST, top) * 10))
-        }
+        if (top <= 2.5 && !scanned(x, y)) continue
+        if (top > 2.5) trees[i + 3] = trees[i + 3] & ~(15 << 5) | grownKind(kindOf(trees[i + 3]), top) << 5
+        trees[i + 2] = trees[i + 2] & ~1023 | Math.min(1023, Math.round(measuredHeight((trees[i + 2] & 1023) / 10, top, grid.year, top > 2.5 ? 0 : crownAt(x, y, 3, true)) * 10))
       }
       buffer.copyFromArrayView(trees.subarray(cell.start * 4, (cell.start + cell.count) * 4), cell.start * 8)
     }
@@ -378,7 +406,7 @@ export class TreeLayer {
     const known = this.kindsAround(square), packed = []
     for (const [x, y, top] of tops) {
       if (taken[y * size + x]) continue
-      const clear = Math.round(Math.max(2, Math.min(5, top * .02)))
+      const clear = Math.round(Math.max(3, Math.min(6, top * .032)))
       for (let j = -clear; j <= clear; j++) for (let i = -clear; i <= clear; i++) taken[Math.max(0, Math.min(size - 1, y + j)) * size + Math.max(0, Math.min(size - 1, x + i))] = 1
       const like = known(x, y)
       if (!like) continue
@@ -442,6 +470,34 @@ export class TreeLayer {
     return true
   }
 
+  /** Moves trunks out of the cars of one street tile. toPlace turns metres of the tile into metres of the place. */
+  clearCars(cars, toPlace, [west, south, east, north]) {
+    if (!this.nearBuffer) return false
+    const { width, height } = this.scene.place, carAt = parkedAround(cars, toPlace)
+    const clear = (cell, trees, buffer) => {
+      if (cell.west > east || cell.west + cell.size < west || cell.south > north || cell.south + cell.size < south) return
+      let first = Infinity, last = -1
+      for (let i = cell.start * 4, end = i + cell.count * 4; i < end; i += 4) {
+        const spot = besideCar(carAt, (trees[i] / 65535 - .5) * width, (.5 - trees[i + 1] / 65535) * height)
+        if (spot === undefined) continue
+        if (spot) {
+          trees[i] = Math.round((spot[0] / width + .5) * 65535)
+          trees[i + 1] = Math.round((.5 - spot[1] / height) * 65535)
+        } else trees[i + 2] &= ~1023
+        first = Math.min(first, i)
+        last = i + 4
+      }
+      if (last > 0) buffer.copyFromArrayView(trees.subarray(first, last), first * 2)
+    }
+    for (const block of this.blocks) {
+      clear(block, this.farTrees, this.farBuffer)
+      for (const cell of block.cells) clear(cell, this.trees, this.nearBuffer)
+    }
+    for (const cell of this.added) clear(cell, cell.trees, cell.buffer)
+    this.gathered.x = NaN
+    return true
+  }
+
   dropCells(cells) {
     for (const { array, buffer } of cells) {
       array?._vao?.destroy?.()
@@ -463,6 +519,7 @@ export class TreeLayer {
     this.dropAdded()
     this.beds = this.dropCells(this.beds)
     for (const block of this.blocks) for (const { array } of [block, ...block.cells]) array?._vao?.destroy?.()
+    this.trialCell?.array?._vao?.destroy?.()
     this.nearBuffer?.destroy()
     this.farBuffer?.destroy()
     this.blocks = []

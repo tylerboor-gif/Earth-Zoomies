@@ -1,0 +1,127 @@
+#pragma once
+
+#include "Core/PlaceFile.h"
+#include "Containers/Queue.h"
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "ZoomiesBreakable.h"
+
+#include "ZoomiesTile.generated.h"
+
+class UHierarchicalInstancedStaticMeshComponent;
+class UStaticMesh;
+class UStaticMeshComponent;
+class UTexture2D;
+
+/** One street tile, about two kilometres wide. Eight by eight blocks, each drawn bare from afar, with flat windows closer, and in full nearby. */
+UCLASS(NotBlueprintable, Transient)
+class AZoomiesTile : public AActor, public IZoomiesBreakable
+{
+	GENERATED_BODY()
+
+public:
+	enum class ELevel : uint8 { Bare, Middle, Full };
+
+	AZoomiesTile();
+
+	/** Game thread. The place was read on another. */
+	void Open(TSharedRef<ZoomiesPlace::FPlace> InPlace);
+	/** More of the same tile: blocks with windows, or buildings in full. */
+	void Add(TSharedRef<ZoomiesPlace::FPlace> More);
+	/** The same tile after a laser scan, with only the blocks that have truer roofs now. The old ones stay until the new are ready. */
+	void Improve(TSharedRef<ZoomiesPlace::FPlace> Better);
+	/** Its aerial photograph: blue, green, red, alpha. Nothing if there is none. */
+	void Wear(std::shared_ptr<const std::vector<uint8_t>> Pixels, int32 Size);
+	/** Its trees, again after a laser scan. The old ones stay until all of the new stand. */
+	void Plant(TSharedRef<ZoomiesPlace::FPlace> Trees);
+	/** The zoom level of the photograph it should ask for now, or 0. */
+	int32 WantsPhoto(const FVector& Player);
+	/** Everything it opened with is drawn and solid, and it wears its photograph unless that takes too long. */
+	bool Stands() const;
+	/** A block that was asked for but never came may be asked for again. */
+	void AskAgain();
+
+	/** Player: world position. Returns what is missing, the nearest first. */
+	void Look(const FVector& Player, TArray<int32>& MiddleBlocks, TArray<FString>& FullKeys);
+	/** Works off waiting meshes until the time is up. */
+	void Work(double Until, const TArray<TObjectPtr<UStaticMesh>>& TreeKinds);
+	/** Puts the tile where it belongs, after the origin moved. */
+	void Place();
+
+	// IZoomiesBreakable
+	virtual bool FindTarget(const FHitResult& Hit, FZoomiesTarget& Out) override;
+	virtual bool FindTarget(uint64 Key, FZoomiesTarget& Out) override;
+	virtual FZoomiesBuildingPtr GetBuilding(uint64 Key) override;
+	virtual void SetTargetHidden(uint64 Key, bool bHidden) override;
+
+protected:
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+
+private:
+	struct FNear
+	{
+		TSharedPtr<ZoomiesPlace::FPlace> Place;
+		int32 Mesh = INDEX_NONE;
+		TWeakObjectPtr<UStaticMeshComponent> Component;
+		FZoomiesBuildingPtr Skin;
+		// A truer one can be had, or is on its way. Until it is there the old one stays.
+		bool bStale = false, bComing = false;
+	};
+
+	struct FBlock
+	{
+		TArray<int32> Buildings;
+		FVector2D Middle = FVector2D::ZeroVector;
+		TWeakObjectPtr<UStaticMeshComponent> Bare, Windows;
+		ELevel Wanted = ELevel::Bare;
+		bool bAskedMiddle = false, bAskedFull = false, bStaleWindows = false;
+		// Grows with each improvement, so that late meshes of the old form are dropped.
+		int32 Version = 0;
+		// Something here was broken, so the block stays as single buildings.
+		bool bPinned = false;
+	};
+
+	/** All trees of one kind. */
+	struct FGrove
+	{
+		TWeakObjectPtr<UHierarchicalInstancedStaticMeshComponent> Component;
+		int32 Kind = 0;
+		TArray<uint64> Keys;
+	};
+
+	struct FPrepared;
+
+	UStaticMeshComponent* Show(const TSharedRef<FPrepared>& Ready);
+	void PrepareLater(TSharedRef<ZoomiesPlace::FPlace> From, const ZoomiesPlace::FMeshView& Mesh, int32 Block, int32 Building, ELevel Level, bool bSolid);
+	void Choose(FBlock& Block);
+	void Report();
+	void Dress();
+	/** Plants one kind. */
+	void PlantNext(const TArray<TObjectPtr<UStaticMesh>>& TreeKinds);
+	void Move(const FGrove& Grove, int32 Index, bool bAway) const;
+	FTransform TreeToTile(uint64 Key) const { return Trees.FindRef(Key); }
+	void Drop(TWeakObjectPtr<UStaticMeshComponent>& Component);
+	uint64 KeyOf(int32 Building) const { return Place_->Buildings[Building].Key; }
+	FTransform BuildingToWorld(int32 Building) const;
+
+	TSharedPtr<ZoomiesPlace::FPlace> Place_;
+	TArray<FBlock> Blocks;
+	TWeakObjectPtr<UStaticMeshComponent> Land;
+	/** The photograph, until the ground is there to wear it. */
+	UPROPERTY(Transient)
+	TObjectPtr<UTexture2D> Photo;
+	int32 PhotoSize = 0, AskedPhoto = 0, Left = 0;
+	double Opened = 0.0;
+	TMap<uint64, int32> ByKey;
+	TMap<int32, FNear> Near;
+	TSet<int32> Hidden;
+	TSharedPtr<ZoomiesPlace::FPlace> Seeds;
+	TArray<FGrove> Groves, Growing;
+	int32 NextKind = 0;
+	/** Where each tree stands in the tile. A tree keeps its key when a laser scan corrects its height. */
+	TMap<uint64, FTransform> Trees;
+	TMap<uint64, FTransform> Saplings;
+	TSet<uint64> Felled;
+	TMap<TWeakObjectPtr<const UPrimitiveComponent>, int32> ByComponent;
+	TQueue<TSharedPtr<FPrepared>, EQueueMode::Mpsc> Waiting;
+};

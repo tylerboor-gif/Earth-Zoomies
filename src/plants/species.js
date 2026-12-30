@@ -32,6 +32,18 @@ export function grownKind(kind, height) {
 }
 
 export const TALLEST = 102.3
+
+/**
+ * How tall a tree stands that the photograph shows, guess metres by the width of its crown, where a laser
+ * scan from some year measured leaves top metres up, and anything at all solid metres up. Bare winter crowns
+ * look solid to it. Where the scan met nothing taller than a shrub, a dark patch of
+ * lawn or a hedge was taken for a crown, or a tree was planted since: it has grown no more than a sapling does.
+ */
+export function measuredHeight(guess, top, year, solid = 0, now = 2025) {
+  if (top > 2.5) return Math.min(TALLEST, top)
+  if (solid > 2.5) return Math.min(guess, Math.max(4, solid))
+  return Math.min(guess, 1.8 + .15 * Math.max(0, Math.min(14, now - (year ?? now - 8))))
+}
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value))
 
 /**

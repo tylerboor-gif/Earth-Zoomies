@@ -113,8 +113,18 @@ float courses(vec2 uv, float show) {
 // Asphalt shingles in tabs of all widths, as they are laid today.
 vec3 shingles(vec3 base, vec2 uv, float seed) {
   vec3 wear = worn(SCAN_SHINGLES, uv + seed * 7.0, 1.0, 1.0);
-  float faded = tileGrain(vec2(uv.x * .9, uv.y * .25) + seed * 50.0);
-  return base * mix(vec3(1.0), wear, .85) * (.96 + .08 * faded);
+  // Rain and algae run down it in long dark tongues, some roofs far more than others, and whole patches bleach.
+  float age = fract(seed * 83.0);
+  float runs = tileGrain(vec2(uv.x * 1.7, uv.y * .16) + seed * 50.0) * .6 + tileGrain(vec2(uv.x * 5.3, uv.y * .35) + seed * 90.0) * .4;
+  float tongues = smoothstep(.55, .85, runs) * (.04 + .26 * age * age);
+  float bleach = tileGrain(uv * vec2(.22, .30) + seed * 20.0);
+  // From across the street the single tabs melt into courses and into patches of a few bundles each.
+  float pixel = max(abs(h_dx.y) + abs(h_dy.y), .3 * (abs(h_dx.x) + abs(h_dy.x)));
+  float course = floor(uv.y / .29), shift = surfaceNoise(vec2(course, seed * 31.0));
+  float tab = surfaceNoise(vec2(floor(uv.x / .92 + shift * 7.0), course)) - .5;
+  float far = (1.0 - smoothstep(.12, .34, pixel)) * (1.0 - h_skin.clear * .6);
+  float line = stripe((1.0 - fract(uv.y / .29)) * .29, .022, pixel * .6 + .001);
+  return base * wear * (.90 + .20 * bleach) * (1.0 + (tab * .26 + (shift - .5) * .10) * far) * (1.0 - .45 * line * far) * mix(vec3(1.0), vec3(.60, .61, .62), tongues);
 }
 
 // Barrel tiles: rows of rounded backs, each course over the next.
@@ -124,7 +134,11 @@ vec3 clayTiles(vec3 base, vec2 uv, float seed) {
 
 // Flat clay or concrete tiles and slates.
 vec3 plainTiles(vec3 base, vec2 uv, float seed) {
-  return base * worn(SCAN_SLATE, uv + seed * 7.0, 1.0, .4) * courses(uv, .36) * (.94 + .10 * tileGrain(uv * .8 + seed * 30.0));
+  // The scan has stains that would show again and again across a street of roofs. Its joints are enough.
+  vec3 wear = mix(vec3(1.0), clamp(worn(SCAN_SLATE, uv + seed * 7.0, 1.0, .25), .72, 1.22), .7);
+  float row = floor(uv.y / .24), slip = surfaceNoise(vec2(row, seed * 31.0)), pixel = max(abs(h_dx.y) + abs(h_dy.y), .4 * (abs(h_dx.x) + abs(h_dy.x)));
+  float one = surfaceNoise(vec2(floor(uv.x / .30 + slip), row)) - .5, far = 1.0 - smoothstep(.08, .28, pixel);
+  return base * wear * courses(uv, .24) * (1.0 + one * .30 * far) * (.90 + .20 * tileGrain(uv * .45 + seed * 30.0));
 }
 
 vec3 seams(vec3 base, vec2 uv, float aa) {
@@ -197,11 +211,12 @@ vec3 roomBehind(vec2 p, vec2 half_, float id, float aa) {
     float glow = exp(-dot(lamp, lamp) * 1.3);
     h_lamp = vec3(1.0, .60, .27) * mix(room * (.05 + 1.5 * glow) + vec3(1.6) * exp(-dot(lamp, lamp) * 40.0) * step(3.49, deep), fabric * .16, cloth);
   }
-  h_sun = mix(0.0, .55 * h_sun, cloth);
-  h_open = mix(1.25, .85, cloth);
+  h_sun = mix(0.0, .45 * h_sun, cloth);
+  h_open = mix(1.1, .62, cloth);
   // Under the frame at the top the glass lies in its shade.
   float shade = mix(.72, 1.0, smoothstep(0.0, .22, half_.y - p.y));
-  return mix(room * day, fabric * shade, cloth);
+  // Seen through a pane, cloth is a good deal darker than the trim around it.
+  return mix(room * day, fabric * shade * .62, cloth);
 }
 
 struct Window { vec2 half_; float units; vec2 upper; vec2 lower; float hung; float casing; float depth; vec3 trim; vec3 sash; };
@@ -446,9 +461,18 @@ Look house(vec3 base, vec2 uv, int kind, int bits, float seed, float range, floa
     w.depth = .16;
     w.sash = mix(vec3(.90, .89, .86), vec3(.42, .30, .20), step(.72, fract(seed * 29.0)));
   }
+  // Terraces have tall sashes under a painted lintel.
+  bool terrace = era == 6 && v_extra.y == 1;
+  if (terrace) {
+    w.half_ = vec2(.52, .86);
+    w.units = w.hung = 1.0;
+    w.upper = w.lower = vec2(2.0, 1.0);
+    head = 2.25;
+  }
   if (kind == 2 && w.casing > 0.0) w.casing = .055;
   if (kind == 2) w.depth = max(w.depth, .09);
-  w.half_.x = min(w.half_.x, wide * .5 - .30);
+  // The slanted sides of a bay window are little more than glass.
+  w.half_.x = min(w.half_.x, wide * .5 - (width < 1.3 ? .15 : .30));
   p.y = y - head + w.half_.y;
   bool glazed = !plain && w.half_.x > .20 && (era == 2 ? id > .03 : id > .08) && !(wallId < .30 && flag == 0 && slot > .5 && count < 3.5 && era != 2);
   // No window where a storey does not fit under the eaves.
@@ -472,6 +496,11 @@ Look house(vec3 base, vec2 uv, int kind, int bits, float seed, float range, floa
       if (rowlock) h_open = 1.0, h_slope.y += .5;
     } else look.colour = brickwork(base, lay, seed);
     if (glazed) h_sun *= 1.0 - shadeOf(under, vec2(w.half_.x + .10, .055), .035, aa) * step(under.y, -.055);
+    if (terrace && glazed) {
+      vec3 stone = vec3(.84, .81, .73);
+      raised(look, p - vec2(0.0, w.half_.y + .12), vec2(w.half_.x + .14, .12), .04, stone, aa);
+      raised(look, p + vec2(0.0, w.half_.y + .05), vec2(w.half_.x + .12, .05), .09, stone, aa);
+    }
   } else if (kind == 3) {
     look.colour = rendered(base, lay, seed);
     if (era == 7 && glazed) raised(look, p, w.half_ + .13, .035, base * 1.04, aa);
@@ -489,10 +518,12 @@ Look house(vec3 base, vec2 uv, int kind, int bits, float seed, float range, floa
     float runs = smoothstep(.48, .80, tileGrain(vec2(lay.x * 3.4, uv.y * .22 + seed * 30.0)) * .75 + tileGrain(vec2(lay.x * 11.0, uv.y * .5)) * .25);
     float film = smoothstep(.45, .75, tileGrain(lay * vec2(.5, .9) + seed * 50.0)) * smoothstep(.2, -.3, dot(v_facing.xy, u_sun.xy));
     look.colour *= mix(vec3(1.0), vec3(.70, .64, .54), splash * .30 * h_near);
-    look.colour *= 1.0 - .07 * runs * h_near;
+    look.colour *= 1.0 - .035 * runs * h_near;
     look.colour *= mix(vec3(1.0), vec3(.80, .86, .70), film * .35 * h_near);
   }
 
+  // A band around the house where one floor stands on the other.
+  if (kind == 1 && !gable && top > storey * 1.6 && (era >= 3 || fract(seed * 151.0) < .4) && skirt < storey - .1) raised(look, vec2(0.0, uv.y - storey + .06), vec2(999.0, .11), .035, trim, aa);
   if (kind == 1 && skirt > 0.0) raised(look, vec2(0.0, uv.y - skirt), vec2(999.0, .06), .04, trim, aa);
   if (kind == 1 && !gable) {
     // Corner boards at the true corners only, and a frieze under the eaves.
@@ -538,7 +569,7 @@ Look house(vec3 base, vec2 uv, int kind, int bits, float seed, float range, floa
     float leaf = w.half_.x * .5;
     vec2 at = vec2(abs(p.x) - w.half_.x - w.casing - leaf - .015, p.y);
     float hue = fract(seed * 3.0);
-    vec3 paint = hue < .4 ? vec3(.10, .11, .11) : hue < .6 ? vec3(.12, .20, .16) : hue < .8 ? vec3(.13, .19, .29) : vec3(.36, .13, .11);
+    vec3 paint = hue < .4 ? vec3(.10, .11, .11) : hue < .6 ? vec3(.12, .20, .16) : hue < .85 ? vec3(.15, .19, .25) : vec3(.27, .13, .115);
     raised(look, at, vec2(leaf, w.half_.y + .04), .03, paint, aa);
     float slats = covered(distanceToBox(vec2(at.x, abs(at.y) - w.half_.y * .5), vec2(leaf - .045, w.half_.y * .5 - .05)), aa);
     float slat = fract(at.y / .042), clear = 1.0 - smoothstep(.008, .025, aa);
@@ -595,6 +626,17 @@ Look chapel(vec3 base, vec2 uv, int flag, float seed, float aa) {
   if (uv.y < .55 && !wood) raised(look, vec2(0.0, uv.y), vec2(999.0, .5), .05, trim * .82, aa);
   if (wood) {
     raised(look, vec2(min(uv.x, width - uv.x), 0.0), vec2(.14, 99.0), .02, trim, aa);
+  }
+  if (top > 26.0 && uv.y > 12.0 && uv.y < top - 1.5) {
+    // The towers of a great church are open to the wind and the bells: rows of tall slits, one above the other.
+    float slits = max(2.0, floor(width / 2.3)), step_ = width / slits, tier = 6.4;
+    vec2 q = vec2((fract(uv.x / step_) - .5) * step_, (fract((uv.y - 12.0) / tier) - .5) * tier);
+    float reach = 2.15, open = length(vec2(q.x, max(abs(q.y) - reach, 0.0))) - .36;
+    float fade = 1.0 - smoothstep(.5, 1.6, aa);
+    look.colour = mix(look.colour * mix(.86, 1.0, fade), base * 1.12, covered(open - .16, aa) * fade);
+    look.colour = mix(look.colour, vec3(.035, .032, .03), covered(open, aa) * fade * .9);
+    look.colour *= 1.0 - .35 * covered(abs(q.y - tier * .5) - .1, aa) * fade - .35 * covered(abs(q.y + tier * .5) - .1, aa) * fade;
+    return look;
   }
   vec2 p;
   float radius, body;
@@ -654,6 +696,7 @@ vec3 fitting(vec3 base, vec2 uv, int flag, float seed) {
   base = mix(vec3(dot(base, vec3(.3, .59, .11))), base, .74);
   if (flag == 6) return brickwork(base, uv, seed);
   if (flag == 7) return stonework(base, uv, seed);
+  if (flag == 8) return base * worn(SCAN_LITTER, uv, 1.0, .35) * .72;
   return base;
 }
 
@@ -667,6 +710,7 @@ vec3 soffit(vec2 uv, float seed, float aa) {
 // Trees and roofs across the street, as a window shows them.
 float skyline(vec3 bounce) {
   float way = atan(bounce.y, bounce.x) * 7.0;
-  return .01 + .09 * tileGrain(vec2(way, 3.0)) + .05 * tileGrain(vec2(way * 4.3, 9.0));
+  // Trees on the other side of the street stand high in the glass, with a ragged top.
+  return .02 + .34 * tileGrain(vec2(way * .55, 3.0)) + .13 * tileGrain(vec2(way * 2.3, 9.0)) + .05 * tileGrain(vec2(way * 9.0, bounce.z * 60.0));
 }
 `

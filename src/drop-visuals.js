@@ -143,6 +143,12 @@ export class DropClouds {
     return true
   }
 
+  /** Draws them once, unseen, so that the first drop does not have to wait for them. */
+  warmUp(camera, quality) {
+    this.draw(camera, { lat: 0, lon: 0, ground: 0, elapsed: 0 }, quality)
+    this.hide()
+  }
+
   hide() {
     this.canvas.hidden = true
   }
@@ -161,7 +167,7 @@ export class DropClouds {
     const { gl, locations, canvas } = this
     const { clientWidth, clientHeight } = canvas.parentElement
     if (!clientWidth || !clientHeight) return
-    const limit = { low: 345, balanced: 560, high: 760 }[quality] ?? 560
+    const limit = { low: 345, balanced: 560, high: 760, phone: 420 }[quality] ?? 560
     const width = Math.min(clientWidth, limit)
     const height = Math.max(1, Math.round(width * clientHeight / clientWidth))
     if (canvas.width !== width || canvas.height !== height) {

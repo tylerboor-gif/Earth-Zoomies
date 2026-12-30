@@ -78,7 +78,7 @@ test('the walking controls climb the staircases to the top terrace, and no step 
   flight.drop({ ...babylonPosition({ x: side.x, y: 0, z: side.z1 + 4 }), ground: BABYLON.base, heading: 0 })
   const walk = (done, heading) => {
     flight.heading = flight.steeringHeading = flight.travelHeading = heading
-    for (let i = 0; i < 3000 && !done(babylonLocal(flight)); i++) flight.step(1 / 60, { forward: 1, run: true }, surface, traceGarden, resolveGarden)
+    for (let i = 0; i < 6000 && !done(babylonLocal(flight)); i++) flight.step(1 / 60, { forward: 1 }, surface, traceGarden, resolveGarden)
     assert.ok(done(babylonLocal(flight)), `stuck at ${JSON.stringify(babylonLocal(flight))} heading ${heading}`)
   }
   walk(p => p.z < 2, 0)

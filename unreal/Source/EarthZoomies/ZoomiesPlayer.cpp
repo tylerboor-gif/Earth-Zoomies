@@ -1,0 +1,216 @@
+#include "ZoomiesPlayer.h"
+
+#include "Engine/GameInstance.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/LocalPlayer.h"
+#include "Engine/World.h"
+#include "EnhancedInputComponent.h"
+#include "EnhancedInputSubsystems.h"
+#include "InputMappingContext.h"
+#include "Kismet/KismetSystemLibrary.h"
+#include "Misc/App.h"
+#include "PlaceSearch.h"
+#include "Styling/CoreStyle.h"
+#include "TimerManager.h"
+#include "Widgets/SOverlay.h"
+#include "Widgets/Text/STextBlock.h"
+#include "ZoomiesCoreLog.h"
+#include "ZoomiesEarth.h"
+#include "ZoomiesFlightComponent.h"
+#include "ZoomiesFlyer.h"
+#include "ZoomiesGlobe.h"
+#include "ZoomiesInput.h"
+#include "ZoomiesMenu.h"
+#include "ZoomiesMusic.h"
+#include "ZoomiesPlaces.h"
+
+#define LOCTEXT_NAMESPACE "ZoomiesPlayer"
+
+namespace
+{
+	constexpr double Fall = 1500.0;        // metres; ZoomiesFlight is tuned for 13 seconds of this
+	constexpr double BlindHeight = 5000.0; // metres, where the ground's height is unknown
+	constexpr float LongestWait = 25.0f;   // seconds to find out; homes take 5 to 15 to build
+}
+
+void AZoomiesPlayer::BeginPlay()
+{
+	Super::BeginPlay();
+	if (!IsLocalController()) return;
+
+	if (UEnhancedInputLocalPlayerSubsystem* Input = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetLocalPlayer()))
+	{
+		Input->AddMappingContext(GetGameInstance()->GetSubsystem<UZoomiesInput>()->GetKeys(), 0);
+	}
+
+	Globe = GetWorld()->SpawnActor<AZoomiesGlobe>();
+	Globe->GoTo(-95.0, 20.0);
+	if (AZoomiesFlyer* Hero = Flyer()) Hero->WatchFromSpace();
+
+	const FSlateFontInfo Small = FCoreStyle::GetDefaultFontStyle("Regular", 10);
+	const auto Shown = [this] { return bDropped && !Menu ? EVisibility::HitTestInvisible : EVisibility::Collapsed; };
+	Display = SNew(SOverlay)
+		.Visibility(EVisibility::HitTestInvisible)
+		+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(0, 0, 0, 40)
+		[
+			SNew(STextBlock)
+			.Visibility_Lambda(Shown)
+			.Font(FCoreStyle::GetDefaultFontStyle("Bold", 18))
+			.ShadowOffset(FVector2D(1, 1))
+			.Justification(ETextJustify::Center)
+			.Text_Lambda([this] { return Reading(); })
+		]
+		+ SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Bottom).Padding(0, 0, 12, 8)
+		[
+			SNew(STextBlock).Font(Small).ColorAndOpacity(FLinearColor(1, 1, 1, 0.7f)).ShadowOffset(FVector2D(1, 1)).Justification(ETextJustify::Right)
+			.Text_Lambda([this] { return Credits(); })
+		];
+	GetWorld()->GetGameViewport()->AddViewportWidgetContent(Display.ToSharedRef(), 1);
+	OpenMenu();
+}
+
+void AZoomiesPlayer::EndPlay(const EEndPlayReason::Type Reason)
+{
+	if (UGameViewportClient* View = GetWorld()->GetGameViewport())
+	{
+		if (Menu) View->RemoveViewportWidgetContent(Menu.ToSharedRef());
+		if (Display) View->RemoveViewportWidgetContent(Display.ToSharedRef());
+	}
+	Menu.Reset();
+	Display.Reset();
+	Super::EndPlay(Reason);
+}
+
+void AZoomiesPlayer::SetupInputComponent()
+{
+	Super::SetupInputComponent();
+	const UZoomiesInput* Actions = GetGameInstance()->GetSubsystem<UZoomiesInput>();
+	if (UEnhancedInputComponent* Input = Cast<UEnhancedInputComponent>(InputComponent))
+	{
+		Input->BindActionValueLambda(Actions->Find(ZoomiesActions::Pause), ETriggerEvent::Started,
+			[this](const FInputActionValue&) { if (!Menu) OpenMenu(); });
+	}
+}
+
+void AZoomiesPlayer::PlayerTick(float Seconds)
+{
+	Super::PlayerTick(Seconds);
+	// Every ten seconds of flying, tell the log how smoothly it goes. The log says nothing about where.
+	if (!bDropped || Menu) return;
+	const double Frame = FApp::GetDeltaTime();
+	++Frames;
+	Passed += Frame;
+	Slowest = FMath::Max(Slowest, Frame);
+	if (Passed < 10) return;
+	FVector2D Screen = FVector2D::ZeroVector;
+	if (const UGameViewportClient* View = GetWorld()->GetGameViewport()) View->GetViewportSize(Screen);
+	UE_LOG(LogZoomies, Log, TEXT("Smoothness: %.0f frames a second, slowest frame %.0f ms, window %.0f by %.0f"), Frames / Passed, Slowest * 1000, Screen.X, Screen.Y);
+	Frames = 0;
+	Passed = Slowest = 0;
+}
+
+AZoomiesFlyer* AZoomiesPlayer::Flyer() const
+{
+	return Cast<AZoomiesFlyer>(GetPawn());
+}
+
+void AZoomiesPlayer::OpenMenu()
+{
+	if (Menu) return;
+	// Keys held now would otherwise still count as held when play goes on.
+	FlushPressedKeys();
+	// The game goes on loading ground behind the menu, so only the flyer stops.
+	if (AZoomiesFlyer* Hero = Flyer()) Hero->SetFrozen(true);
+
+	const TWeakObjectPtr<AZoomiesPlayer> Weak(this);
+	Menu = SNew(SZoomiesMenu)
+		.bCanResume(bDropped)
+		.Music(UZoomiesMusic::Get(this))
+		.OnPlace_Lambda([Weak](const FPlace& Place) { if (Weak.IsValid()) Weak->DropAt(Place); })
+		.OnResume_Lambda([Weak] { if (Weak.IsValid() && !Weak->bFinding) Weak->CloseMenu(); })
+		.OnKeyChanged_Lambda([Weak] { if (Weak.IsValid() && Weak->Globe) Weak->Globe->ReloadGround(); })
+		.OnQuit_Lambda([Weak] { if (Weak.IsValid()) UKismetSystemLibrary::QuitGame(Weak.Get(), Weak.Get(), EQuitPreference::Quit, false); })
+		.Trouble_Lambda([Weak] { return Weak.IsValid() && Weak->Globe ? Weak->Globe->GetTrouble() : FText::GetEmpty(); });
+	GetWorld()->GetGameViewport()->AddViewportWidgetContent(Menu.ToSharedRef(), 10);
+
+	SetShowMouseCursor(true);
+	FInputModeUIOnly Mode;
+	Mode.SetWidgetToFocus(Menu);
+	SetInputMode(Mode);
+}
+
+void AZoomiesPlayer::CloseMenu()
+{
+	if (!Menu) return;
+	// Keep it alive until its own click has been dealt with.
+	const TSharedPtr<SZoomiesMenu> Closing = Menu;
+	Menu.Reset();
+	GetWorld()->GetGameViewport()->RemoveViewportWidgetContent(Closing.ToSharedRef());
+
+	SetShowMouseCursor(false);
+	SetInputMode(FInputModeGameOnly());
+	if (AZoomiesFlyer* Hero = Flyer()) Hero->SetFrozen(false);
+}
+
+void AZoomiesPlayer::DropAt(const FPlace& Place)
+{
+	AZoomiesFlyer* Hero = Flyer();
+	if (!Hero || !Globe) return;
+
+	Globe->GoTo(Place.Lon, Place.Lat);
+	if (UZoomiesPlaces* Places = UZoomiesPlaces::Get(this)) Places->PrepareFor(Place.Lon, Place.Lat);
+	Hero->WatchFromSpace();
+	bFinding = true;
+
+	const int32 This = ++Asked;
+	const TWeakObjectPtr<AZoomiesPlayer> Weak(this);
+	const auto Go = [Weak, This, Lon = Place.Lon, Lat = Place.Lat](TOptional<double> Height)
+	{
+		if (Weak.IsValid() && Weak->bFinding && Weak->Asked == This) Weak->StartFall(Lon, Lat, Height);
+	};
+	GetWorldTimerManager().SetTimer(GivingUp, FTimerDelegate::CreateLambda([Go] { Go({}); }), LongestWait, false);
+	Globe->FindHeight(Place.Lon, Place.Lat, Go);
+}
+
+void AZoomiesPlayer::StartFall(double Lon, double Lat, TOptional<double> GroundHeight)
+{
+	bFinding = false;
+	GetWorldTimerManager().ClearTimer(GivingUp);
+	AZoomiesFlyer* Hero = Flyer();
+	if (!Hero) return;
+
+	const UZoomiesEarth* Earth = UZoomiesEarth::Get(this);
+	const double Height = GroundHeight ? *GroundHeight + Fall : BlindHeight;
+	bDropped = true;
+	CloseMenu();
+	Hero->StartDrop(Earth->GeoToWorld(Lon, Lat, Height));
+}
+
+FText AZoomiesPlayer::Reading() const
+{
+	const AZoomiesFlyer* Hero = Flyer();
+	if (!Hero || !Globe) return FText::GetEmpty();
+
+	const FZoomiesFlightState& State = Hero->Flight->GetState();
+	// With nothing below, the flight reports a very large clearance.
+	const double Feet = FMath::Min(State.Clearance, FMath::Max(0.0, State.SeaHeight)) * 3.28084;
+	const FText Speed = FText::Format(LOCTEXT("Reading", "{0} mph     {1} ft"),
+		FText::AsNumber(FMath::RoundToInt(State.Speed * 2.23694)), FText::AsNumber(FMath::RoundToInt(Feet)));
+	const FText Two = LOCTEXT("Two", "{0}\n{1}");
+	if (!Globe->GetTrouble().IsEmpty()) return FText::Format(Two, Globe->GetTrouble(), Speed);
+	if (Hero->IsWaiting()) return LOCTEXT("Waiting", "Waiting for the ground to load");
+	if (State.bOpeningFall) return FText::Format(Two, LOCTEXT("Falling", "G opens the parachute"), Speed);
+	return Speed;
+}
+
+FText AZoomiesPlayer::Credits() const
+{
+	const UZoomiesMusic* Music = UZoomiesMusic::Get(this);
+	const FText Song = Music ? Music->GetCredit() : FText::GetEmpty();
+	// Cesium shows Google's own credits. These are for the photos used without a key.
+	if (!Globe || Globe->HasGoogle()) return Song;
+	const FText Photos = LOCTEXT("Credits", "Imagery: EOxCloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2025, CC BY-NC-SA 4.0); USDA / USGS The National Map");
+	return Song.IsEmpty() ? Photos : FText::Format(LOCTEXT("Both", "{0}\n{1}"), Song, Photos);
+}
+
+#undef LOCTEXT_NAMESPACE

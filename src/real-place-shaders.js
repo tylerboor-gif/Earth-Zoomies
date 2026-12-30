@@ -137,6 +137,11 @@ vec4 project(vec3 p) {
   vec3 local = vec3(p.x * (1.0 - p.y * u_curve.x), p.y + p.x * p.x * u_curve.x * .5, p.z - dot(p.xy, p.xy) * u_curve.y);
   return czm_projection * (czm_modelView * vec4(local, 1.0));
 }
+
+// Cesium's curved depth, worked out for a corner. Between corners the graphics card draws a straight line.
+float cornerDepth(float w) {
+  return (2.0 * log2(max(w - czm_currentFrustum.x + 1.0, 1e-6)) * czm_oneOverLog2FarDepthFromNearPlusOne - 1.0) * w;
+}
 `
 
 // Moving water: a clear edge, a dark body, and a mirror of the sky that breaks up with distance.
@@ -208,7 +213,7 @@ vec3 waterAt(sampler2D grain, vec3 place, vec3 toEye, float range, vec3 picture,
 
 // Places one corner of a square of ground.
 export const groundVertex = `
-  vec2 p = u_node.xy + corner.xy * u_node.z;
+  vec2 p = node.xy + corner.xy * node.z;
   p = clamp(p, -u_place * .5, u_place * .5);
   v_place = vec3(p, heightAt(p));
   // Sit just above the coarser globe where both are drawn.
@@ -217,17 +222,17 @@ export const groundVertex = `
   // Sink below a finer place where the two overlap.
   vec2 outside = max(u_hole.xy - p, p - u_hole.zw);
   if (u_hole.z > u_hole.x) v_place.z -= 70.0 * (1.0 - smoothstep(0.0, 380.0, max(outside.x, outside.y)));
-  gl_Position = project(v_place - vec3(0.0, 0.0, corner.z * (6.0 + u_node.z * .09)));
+  gl_Position = project(v_place - vec3(0.0, 0.0, corner.z * (6.0 + node.z * .09)));
 #ifdef CORNER_DEPTH
   // Cesium works out its curved depth for each pixel, which stops the graphics card from skipping hidden ground.
   // Some way off a square of the mesh is so small in depth that its corners are enough.
-  gl_Position.z = (2.0 * log2(max(gl_Position.w - czm_currentFrustum.x + 1.0, 1e-6)) * czm_oneOverLog2FarDepthFromNearPlusOne - 1.0) * gl_Position.w;
+  gl_Position.z = cornerDepth(gl_Position.w);
 #endif
 `
 
 export const groundShaders = [`${shared}${vertexShared}
 in vec3 corner;
-uniform vec3 u_node;
+in vec3 node;
 out vec3 v_place;
 
 void main() {

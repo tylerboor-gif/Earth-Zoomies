@@ -78,7 +78,16 @@ export function gizaApproach(gateAltitude) {
 }
 
 const smooth = (v, a, b) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t) }
-function hash(i, j) { const n = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return n - Math.floor(n) }
+// Neighbouring points ask for the same corners again and again, and the sine is the slow part.
+const CORNERS = 8192, cornerI = new Float64Array(CORNERS).fill(NaN), cornerJ = new Float64Array(CORNERS), cornerValue = new Float64Array(CORNERS)
+function hash(i, j) {
+  const at = (Math.imul(i, 73856093) ^ Math.imul(j, 19349663)) >>> 7 & CORNERS - 1
+  if (cornerI[at] === i && cornerJ[at] === j) return cornerValue[at]
+  const n = Math.sin(i * 127.1 + j * 311.7) * 43758.5453
+  cornerI[at] = i
+  cornerJ[at] = j
+  return cornerValue[at] = n - Math.floor(n)
+}
 export function gizaNoise(x, z) {
   const i = Math.floor(x), j = Math.floor(z), u = smooth(x - i, 0, 1), v = smooth(z - j, 0, 1)
   const a = hash(i, j), b = hash(i + 1, j), c = hash(i, j + 1), d = hash(i + 1, j + 1)

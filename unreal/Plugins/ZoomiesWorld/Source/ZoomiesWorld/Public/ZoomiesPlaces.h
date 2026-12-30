@@ -1,0 +1,69 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Subsystems/WorldSubsystem.h"
+
+#include "ZoomiesPlaces.generated.h"
+
+class AZoomiesTile;
+class UStaticMesh;
+struct FZoomiesPlacesInner;
+
+/** A tile stands: drawn, solid, with its own ground. Corners as longitude and latitude: north-west, north-east, south-east, south-west. */
+DECLARE_MULTICAST_DELEGATE_TwoParams(FZoomiesTileReady, FIntPoint /*Id*/, const TArray<FVector2D>& /*Corners*/);
+DECLARE_MULTICAST_DELEGATE_OneParam(FZoomiesTileGone, FIntPoint /*Id*/);
+
+/** The real homes and streets around the player, wherever on Earth that is. Works by itself once the game runs. */
+UCLASS()
+class ZOOMIESWORLD_API UZoomiesPlaces : public UTickableWorldSubsystem
+{
+	GENERATED_BODY()
+
+public:
+	static UZoomiesPlaces* Get(const UObject* WorldContext);
+
+	/** The globe's own ground may be cut away below this tile now. */
+	FZoomiesTileReady OnTileReady;
+	/** Just before the tile goes. Only for tiles that were ready. */
+	FZoomiesTileGone OnTileGone;
+	/** For those who start listening late: the tiles that are ready. */
+	TArray<FIntPoint> GetReadyTiles() const;
+	static TArray<FVector2D> CornersOf(const FIntPoint& Tile);
+
+	/** For the opening drop: starts on this place before the player gets there. */
+	void PrepareFor(double Lon, double Lat);
+	/** From 0 to 1: how much of the ground around this place stands ready. */
+	float GetReadiness(double Lon, double Lat) const;
+
+	virtual bool ShouldCreateSubsystem(UObject* Outer) const override;
+	virtual void OnWorldBeginPlay(UWorld& World) override;
+	virtual void Deinitialize() override;
+	virtual void Tick(float Seconds) override;
+	virtual TStatId GetStatId() const override;
+
+private:
+	void LookAround();
+	void Want(const FIntPoint& Tile);
+	void BuildTrees();
+	void Measure(double Lon, double Lat, double Speed);
+
+	TSharedPtr<FZoomiesPlacesInner> Inner;
+
+	UPROPERTY(Transient)
+	TMap<FIntPoint, TObjectPtr<AZoomiesTile>> Tiles;
+
+	/** One for each kind in src/plants/species.js, a metre tall. Empty until they are built. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMesh>> TreeKinds;
+
+	/** Tiles that were asked for, and when to ask again. */
+	TMap<FIntPoint, double> Asked;
+	TSet<FIntPoint> Ready;
+	double NextLook = 0.0;
+	/** The spot of the last laser scan, and when another may start. */
+	FVector2D Measured = FVector2D(1000.0, 1000.0);
+	double NextMeasure = 0.0;
+	double PreparedUntil = 0.0;
+	FVector2D Prepared = FVector2D::ZeroVector;
+	FDelegateHandle Moved;
+};

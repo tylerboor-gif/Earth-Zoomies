@@ -1,4 +1,4 @@
-import { Cartesian4, PixelDatatype, PixelFormat, Sampler, Texture, TextureMagnificationFilter, TextureMinificationFilter } from 'cesium'
+import { Cartesian4, PixelDatatype, PixelFormat, Sampler, TextureMagnificationFilter, TextureMinificationFilter } from 'cesium'
 
 import { Turns } from '../turns.js'
 
@@ -21,8 +21,9 @@ export function fitTo([west, south, east, north], lat, lon, eastDegree, northDeg
 
 /** The yards around the player, read from the aerial photograph in a worker. */
 export class YardMaps {
-  constructor(turns = new Turns()) {
+  constructor(turns = new Turns(), uploads) {
     this.turns = turns
+    this.uploads = uploads
     this.wanted = true
     // Told about the homes whose drives were found: [{ id, lat, lon, driveway? }].
     this.onHomes = undefined
@@ -77,21 +78,23 @@ export class YardMaps {
     this.giveBack()
   }
 
-  /** Hands the maps to the graphics card, one a frame, and shows them once all are there. */
+  /** Hands the maps to the graphics card, a slice a frame, and shows them once all are there. */
   upload(context) {
     const { next } = this
     if (!next) return
-    const [name, pixelFormat, coarse] = SHEETS[next.textures.length]
-    const width = next.width / coarse | 0, height = next.height / coarse | 0, data = next[name]
-    const texture = new Texture({
-      context, width, height, pixelFormat, pixelDatatype: PixelDatatype.UNSIGNED_BYTE, flipY: false,
-      source: { width, height, arrayBufferView: new Uint8Array(data.buffer, data.byteOffset, data.length) },
-      sampler: new Sampler({ minificationFilter: TextureMinificationFilter.LINEAR_MIPMAP_LINEAR, magnificationFilter: TextureMagnificationFilter.LINEAR, maximumAnisotropy: 8 }),
-    })
-    texture.generateMipmap()
-    next.textures.push(texture)
-    next[name] = undefined
-    if (next.textures.length < SHEETS.length) return
+    if (!next.sent) {
+      next.sent = this.uploads.batch(context)
+      for (const [name, pixelFormat, coarse] of SHEETS) {
+        const width = next.width / coarse | 0, height = next.height / coarse | 0, data = next[name]
+        next.textures.push(next.sent.picture({
+          pixelFormat, pixelDatatype: PixelDatatype.UNSIGNED_BYTE,
+          source: { width, height, arrayBufferView: new Uint8Array(data.buffer, data.byteOffset, data.length) },
+          sampler: new Sampler({ minificationFilter: TextureMinificationFilter.LINEAR_MIPMAP_LINEAR, magnificationFilter: TextureMagnificationFilter.LINEAR, maximumAnisotropy: 8 }),
+        }, texture => texture.generateMipmap()))
+        next[name] = undefined
+      }
+    }
+    if (!next.sent.done) return
     const shown = this.current
     next.born = shown ? -Infinity : performance.now()
     this.current = next

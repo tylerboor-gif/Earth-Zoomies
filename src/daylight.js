@@ -50,6 +50,9 @@ export class Daylight {
     this.state = new Cartesian4()
     this.pilot = new Cartesian4()
     this.pilotAxis = new Cartesian3(0, 0, 1)
+    // The depth of the nearest streets in this frame, see city/front-pass.js.
+    this.front = undefined
+    this.frontState = new Cartesian2()
     this.floor = undefined
     this.wind = [0, 0]
     this.softness = 8
@@ -139,6 +142,12 @@ export class Daylight {
       },
       u_sunMapped: () => on() ? 1 : 0,
       u_spot: () => this.spot,
+      u_front: () => this.front ?? context.defaultTexture,
+      u_frontState: () => {
+        this.frontState.x = this.front ? 1 : 0
+        this.frontState.y = this.scene.msaaSamples > 1 ? 1 : 0
+        return this.frontState
+      },
       u_clouds: () => this.clouds,
       u_pilot: () => this.pilot,
       u_pilotAxis: () => this.pilotAxis,
@@ -156,7 +165,7 @@ export class Daylight {
 
 // The colour of the sky along a ray, without clouds. Air, water, glass and the sky itself agree on it.
 export const skyShared = `
-const vec3 SUN_COLOUR = vec3(1.0, .775, .495) * 6.60;
+const vec3 SUN_COLOUR = vec3(1.0, .86, .68) * 6.15;
 // Shade is lit by a blue sky from above and by warm, sunlit ground from below.
 const vec3 SKY_COLOUR = vec3(.585, .650, .755) * .95;
 const vec3 BOUNCE_COLOUR = vec3(.60, .49, .32) * .62;
@@ -266,7 +275,12 @@ float castShade(vec3 p, vec3 n) {
   mat2 spin = mat2(cos(turn), sin(turn), -sin(turn), cos(turn));
   float search = clamp(texel * 4.0, .55, 3.0), blocked = 0.0, blockers = 0.0;
   // With four looks, a spot in the thin shade of leaves often finds no leaf at all and shines out as a white dot.
+  // On smooth car paint even a few of those dots show, so it always takes the full number.
+#ifdef SMOOTH_SHADE
+  float looks = 9.0;
+#else
   float looks = u_sunState.z < 7.5 ? 4.0 : 9.0;
+#endif
   for (int i = 0; i < 9; i++) {
     if (float(i) >= looks) break;
     float r = sqrt((float(i) + .5) / looks), a = float(i) * 2.39996;
@@ -281,9 +295,14 @@ float castShade(vec3 p, vec3 n) {
   float edge = smoothstep(reach * .8, reach, depth);
   if (blockers < .5) return 1.0;
   float gap = blocked / blockers / deep;
-  float wide = clamp(gap * .013, texel * 1.1, search);
+  // Wide enough to melt the steps of the map and the holes between leaves into one soft shade.
+  float wide = clamp(gap * .021 + texel * .9, texel * 1.9, search);
   if (blockers > looks - .5 && wide < search * .6) return edge;
+#ifdef SMOOTH_SHADE
+  float lit = 0.0, count = max(u_sunState.z, 9.0);
+#else
   float lit = 0.0, count = u_sunState.z;
+#endif
   for (int i = 0; i < 12; i++) {
     if (float(i) >= count) break;
     float r = sqrt((float(i) + .5) / count), a = float(i) * 2.39996;

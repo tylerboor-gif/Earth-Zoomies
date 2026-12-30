@@ -103,7 +103,7 @@ test('a pilot can fly in at the temple court, up the Grand Gallery, through the 
     flight.heading = Math.atan2(x - p.x, p.z - z);
     flight.pitch = Math.atan2(y - p.y, Math.hypot(x - p.x, z - p.z));
     const turning = Math.abs(Math.sin((flight.heading - flight.steeringHeading) / 2)) > .12;
-    flight.step(1 / 60, turning ? { brake: true } : { forward: .2 }, surface, traceGiza, resolveGiza);
+    flight.step(1 / 60, turning ? { brake: true } : { forward: .4 }, surface, traceGiza, resolveGiza);
     assert.equal(flight.mode, 'flight', `touched something at ${JSON.stringify(at())}`);
   }
   assert.ok(at().y > faceAbove(at().x, at().z) + 4, `out in the open air above the south face, not at ${JSON.stringify(at())}`);

@@ -6,6 +6,7 @@ import { EarthWorld } from './world.js'
 import { AvatarEffects } from './avatar.js'
 import { Flight, bearingBetween, distanceBetween, MAX_ALTITUDE } from './flight.js'
 import { FrameRate } from './frame-rate.js'
+import { PerformanceLog, describeMachine, saveText } from './performance-log.js'
 import { PLACES, loadLocalPlaces, searchLocalPlaces, searchPlaces } from './places.js'
 import { DROP_HEIGHT, DropClouds, dropView } from './drop-visuals.js'
 import { BABYLON } from './wonders/babylon-layout.js'
@@ -17,6 +18,8 @@ import { MAUSOLEUM } from './wonders/mausoleum-layout.js'
 import { ARTEMIS } from './wonders/artemis-layout.js'
 import { KEY_PATTERN, openKeyStore } from './google-key.js'
 import { needsReload } from './google-scenery.js'
+import { byTouch, shell, strained } from './phone/device.js'
+import { keychain, tellApp } from './phone/app.js'
 
 globalThis.CESIUM_BASE_URL = new URL('./cesium/', document.baseURI).href
 
@@ -52,14 +55,19 @@ const callout = byId('callout')
 const preferredMotion = matchMedia('(prefers-reduced-motion: reduce)')
 const number = new Intl.NumberFormat('en', { maximumFractionDigits: 0 })
 
+// A phone has its own picture, and the plain one for when that is too much.
+const qualities = byTouch ? ['phone', 'low'] : ['low', 'balanced', 'high']
+const FLYER_DETAIL = { low: .8, balanced: 1.2, high: 1.65, phone: 1.5 }
 const defaults = {
-  quality: 'balanced', units: 'imperial', sensitivity: 1, volume: 0.45,
+  quality: byTouch ? 'phone' : 'balanced', units: 'imperial', sensitivity: 1, volume: 0.45,
   'ground-over-google': 'off',
-  'superhero-landing': false,
+  'auto-parachute': true,
   'speed-effects': !preferredMotion.matches,
   'frame-rate': false,
 }
 const storageKey = 'earth-zoomies-settings-v1'
+// The most a player who pressed Play early waits for the first drop to be prepared, in ms.
+const LONGEST_WAIT = 20000
 const state = {
   screen: 'welcome',
   camera: 'chase',
@@ -71,6 +79,7 @@ const state = {
   calloutTime: 0,
   bank: 0,
   lookImpulse: 0,
+  levelView: 0,
   cursorFree: false,
   showHUD: true,
   hintTime: 0,
@@ -99,9 +108,12 @@ let keyStore
 
 let world
 let effects
+let touch
 let jumpPressed = false
 let pilotWarmed = false
 let pilotReady = false
+// When the player pressed Play before the first drop was ready.
+let waitingSince = 0
 let sceneryStatus = 'open'
 let dragging = false
 let lockPending = false
@@ -114,6 +126,7 @@ let orbitTime = 0
 let hudClock = 0
 let lastBoom = 0
 let lastImpact = 0
+let lastChute = 0
 let lastMode
 let lastCrashPhase
 let dropSequence = 0
@@ -125,12 +138,12 @@ function loadSettings() {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey)) ?? {}
     return {
-      quality: ['low', 'balanced', 'high'].includes(saved.quality) ? saved.quality : defaults.quality,
+      quality: strained ? 'low' : qualities.includes(saved.quality) ? saved.quality : defaults.quality,
       units: ['metric', 'imperial'].includes(saved.units) ? saved.units : defaults.units,
       sensitivity: Number.isFinite(saved.sensitivity) ? Math.min(2, Math.max(.4, saved.sensitivity)) : defaults.sensitivity,
       volume: Number.isFinite(saved.volume) ? Math.min(1, Math.max(0, saved.volume)) : defaults.volume,
       'ground-over-google': ['auto', 'on', 'off'].includes(saved['ground-over-google']) ? saved['ground-over-google'] : defaults['ground-over-google'],
-      'superhero-landing': typeof saved['superhero-landing'] === 'boolean' ? saved['superhero-landing'] : defaults['superhero-landing'],
+      'auto-parachute': typeof saved['auto-parachute'] === 'boolean' ? saved['auto-parachute'] : defaults['auto-parachute'],
       'speed-effects': typeof saved['speed-effects'] === 'boolean' ? saved['speed-effects'] : defaults['speed-effects'],
       'frame-rate': typeof saved['frame-rate'] === 'boolean' ? saved['frame-rate'] : defaults['frame-rate'],
     }
@@ -144,6 +157,37 @@ function showSliderValues() {
   byId('volume-value').textContent = settings.volume > 0 ? `${Math.round(settings.volume * 100)}%` : 'Off'
 }
 
+const performanceLog = new PerformanceLog()
+performanceLog.watch(globalThis.WebGL2RenderingContext?.prototype)
+byId('save-log').addEventListener('click', () => {
+  const { width, height } = world.pictureState
+  const text = performanceLog.text({
+    ...describeMachine(world.scene.context._gl), ...shell && { app: `iPhone, ${shell.memory} GB, closed by iOS ${shell.closures} times` }, graphics: `${settings.quality}, drawn at ${width} x ${height}`, google: world.google.active ? 'on' : 'off',
+  })
+  if (shell) tellApp('share', { name: 'earth-zoomies-performance.txt', text })
+  else saveText('earth-zoomies-performance.txt', text)
+})
+
+if (byTouch) {
+  const { TouchControls, inThumbs, phoneMenus } = await import('./phone/touch.js')
+  const key = (code, down) => window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { code }))
+  touch = new TouchControls({
+    parent: byId('game'), surface: earth, key, sensitivity: () => settings.sensitivity,
+    look(yaw, pitch) {
+      if (state.screen !== 'playing') return
+      flight.look(yaw, pitch)
+      state.lookImpulse = Math.max(-.24, Math.min(.24, state.lookImpulse + yaw * .6))
+    },
+    onTap() { if (!state.showHUD) key('KeyH', true) },
+  })
+  touch.wording = inThumbs
+  phoneMenus({
+    qualities: [['phone', 'Standard'], ['low', 'Light']],
+    recover() { resume(); recoverFlight() },
+    hideDisplay() { resume(); key('KeyH', true) },
+  })
+}
+
 const frameRate = new FrameRate(byId('hud').parentElement)
 frameRate.show(settings['frame-rate'])
 
@@ -152,7 +196,7 @@ function updateSettings() {
   frameRate.show(settings['frame-rate'])
   world?.setQuality(settings.quality)
   effects?.setVolume(settings.volume)
-  effects?.setQuality({ low: .8, balanced: 1.2, high: 1.65 }[settings.quality], settings.quality)
+  effects?.setQuality(FLYER_DETAIL[settings.quality], settings.quality)
   effects?.setSuburbFillMode(settings['ground-over-google'])
   try {
     localStorage.setItem(storageKey, JSON.stringify(settings))
@@ -189,15 +233,19 @@ function simPosition(place) {
 }
 
 function announce(message, seconds = 3.5) {
-  callout.textContent = message
+  callout.textContent = touch ? touch.wording(message) : message
   callout.hidden = !message
   state.calloutTime = seconds
 }
 
-/** Says how far the first drop has loaded. Play works all along; it is only smoother afterwards. */
+function prepared() {
+  return Boolean(world.rehearsal?.done) && (pilotReady || !effects)
+}
+
+/** Says how far the first drop has loaded. Whoever presses Play early waits a little, because a fall that still prepares its pictures stops again and again. */
 function updatePreparation() {
   const { rehearsal } = world
-  const ready = Boolean(rehearsal?.done) && (pilotReady || !effects)
+  const ready = prepared()
   const share = world.rehearsed * .9 + (ready ? .1 : 0)
   if (state.preparation !== share) {
     state.preparation = share
@@ -206,7 +254,8 @@ function updatePreparation() {
   }
   const { name } = openingCity
   setText('load-status', sceneryStatus === 'loading' ? 'Connecting to Google Photorealistic 3D…'
-    : !ready ? `Preparing your first drop: ${name}. You can jump now, but it is smoother once this line fills.`
+    : waitingSince ? `Dropping into ${name} in a moment. Press Play again to go at once.`
+    : !ready ? `Preparing your first drop: ${name}.`
       : sceneryStatus === 'active' ? `Google Photorealistic 3D is on. First drop: ${name}.`
         : rehearsal.late ? `You can drop now. Parts of ${name} are still loading and will fill in as you fall.`
           : `The world is ready. First drop: ${name}.`)
@@ -267,10 +316,12 @@ function clearMovement() {
   keys.clear()
   dragging = false
   jumpPressed = false
+  touch?.release()
 }
 
 function setScreen(screen) {
   state.screen = screen
+  tellApp('playing', screen === 'playing')
   document.body.dataset.state = screen
   byId('welcome').hidden = screen !== 'welcome'
   updateHUDVisibility()
@@ -341,6 +392,7 @@ function setDestination(place, notify = false) {
 async function dropAt(place, opening = false) {
   const sequence = ++dropSequence
   const wonder = place.id === BABYLON.id || place.id === RHODES.id || place.id === GIZA.id || place.id === PHAROS.id || place.id === OLYMPIA.id || place.id === MAUSOLEUM.id || place.id === ARTEMIS.id
+  if (!opening) performanceLog.event(wonder ? 'into a wonder' : 'later drop')
   world.leaveWonder()
   const lat = place.spawnLatitude
   const lon = place.spawnLongitude
@@ -358,6 +410,9 @@ async function dropAt(place, opening = false) {
 
   if (wonder) {
     state.drop = null
+    announce(`Opening · ${place.name}`, 8)
+    await world.readyWonder(place.id, () => sequence === dropSequence)
+    if (sequence !== dropSequence) return
     const crossing = world.enterWonderDirect(place.id, flight)
     state.pendingDrop = false
     announceWonderCrossing(crossing)
@@ -483,14 +538,16 @@ function recoverFlight() {
 function showMenuScreen(name) {
   searchRequest?.abort()
   searchRequest = null
-  const names = { pause: 'Paused', location: 'Set location', scenery: 'Scenery', controls: 'Controls', settings: 'Settings' }
+  const names = { pause: 'Paused', location: 'Set location', scenery: 'Scenery', controls: 'Controls', settings: 'Settings', credits: 'Credits' }
   byId('menu-title').textContent = names[name]
   menu.dataset.screen = name
   byId('menu-back').hidden = name === 'pause'
   for (const screen of Object.keys(names)) byId(`screen-${screen}`).hidden = screen !== name
+  if (name === 'credits') byId('credits-here').innerHTML = byId('cesium-credits').innerHTML
   if (name === 'location') {
     renderLocalResults()
-    query.focus()
+    // On a phone the keyboard would hide the places to choose from.
+    if (!byTouch) query.focus()
     if (!world?.google.active) {
       void loadLocalPlaces().then(count => {
         cityCount = count
@@ -554,6 +611,7 @@ query.addEventListener('input', () => {
 })
 byId('search-form').addEventListener('submit', async event => {
   event.preventDefault()
+  if (byTouch) query.blur()
   const text = query.value.trim()
   if (text.length < 2) {
     searchStatus.textContent = 'Enter a city, landmark or street address.'
@@ -628,10 +686,10 @@ function connectGoogle() {
 
 function showKeyState() {
   const saved = Boolean(keyStore?.load())
-  const where = keyStore?.inApp ? 'on this Mac, outside the game' : 'in this browser'
+  const where = shell ? 'in this phone’s keychain' : keyStore?.inApp ? 'on this Mac, outside the game' : 'in this browser'
   byId('google-key-note').textContent = saved
     ? `A key is saved ${where}. Paste another to replace it.`
-    : `Paste it once. It is saved ${keyStore ? where : 'on this computer'}.`
+    : `Paste it once. It is saved ${keyStore ? where : byTouch ? 'on this phone' : 'on this computer'}.`
   byId('google-key-remove').hidden = !saved
   byId('ground-over-google-row').hidden = !googleKey
 }
@@ -673,12 +731,27 @@ byId('google-key-remove').addEventListener('click', async () => {
 
 play.addEventListener('click', () => {
   if (!world || state.screen !== 'welcome') return
+  if (!waitingSince && !prepared()) {
+    waitingSince = performance.now()
+    world.hurryRehearsal()
+    updatePreparation()
+    effects?.unlockAudio()
+    // Browsers only hand over the mouse right after a click.
+    lockLook()
+    return
+  }
+  launch()
+})
+
+function launch() {
+  performanceLog.event(prepared() ? 'first drop' : 'first drop, before everything was ready')
+  waitingSince = 0
   setScreen('playing')
   showHints(60)
   effects?.unlockAudio()
   lockLook()
   void dropAt(openingCity, true)
-})
+}
 byId('pause').addEventListener('click', pause)
 byId('resume').addEventListener('click', resume)
 byId('return-globe').addEventListener('click', () => {
@@ -687,17 +760,20 @@ byId('return-globe').addEventListener('click', () => {
   announceWonderCrossing({ action: 'left', wonder: exited })
   resume()
 })
-byId('enter-babylon').addEventListener('click', () => {
+byId('enter-babylon').addEventListener('click', async () => {
   if (world.realm) return
   const near = world.nearWonder(flight)
   if (!near) return
   // A drop that still waits for its ground must not start inside the wonder.
-  dropSequence++
-  state.pendingDrop = false
+  const sequence = ++dropSequence
+  state.pendingDrop = true
   state.drop = null
-  const crossing = world.enterWonderDirect(near, flight)
-  announceWonderCrossing(crossing)
   resume()
+  await world.readyWonder(near, () => sequence === dropSequence)
+  if (sequence !== dropSequence) return
+  const crossing = world.enterWonderDirect(near, flight)
+  state.pendingDrop = false
+  announceWonderCrossing(crossing)
 })
 byId('menu-close').addEventListener('click', resume)
 byId('clear-target').addEventListener('click', () => setDestination(null))
@@ -713,7 +789,7 @@ for (const type of ['pointerlockchange', 'webkitpointerlockchange']) {
   document.addEventListener(type, () => {
     lockPending = false
     if (pointerLocked()) everLocked = true
-    if (pointerLocked() && (state.cursorFree || state.screen !== 'playing')) unlockLook()
+    if (pointerLocked() && (state.cursorFree || state.screen !== 'playing' && !waitingSince)) unlockLook()
     if (!pointerLocked() && state.screen === 'playing' && !state.cursorFree) pause()
     updateCapture()
   })
@@ -776,11 +852,12 @@ window.addEventListener('keydown', event => {
     world.resetFollowCamera()
   }
   if (event.code === 'KeyG' && !event.repeat) {
-    if (flight.goLimp()) {
-      state.drop = null
+    // What opens is told in the game loop, which also sees it open by itself.
+    if (flight.toggleParachute() === 'cut') {
       state.cruiseSpeed = null
       state.camera = 'chase'
-      announce('Ragdoll dive · Brace for impact', 2.4)
+      tellApp('tap', 'light')
+      announce('Parachute cut · G to open it again · Ride it down for a superhero landing', 3.6)
     }
     return
   }
@@ -847,10 +924,9 @@ function updateHUD() {
   const travel = scale > 1.05 ? ` · ${Number(scale.toFixed(1))}× travel` : ''
   setText('mach', `Mach ${flight.mach.toFixed(2)}${travel}`)
   const crashLabel = flight.impactKind === 'water' ? (flight.submerged > 0 ? 'Underwater' : 'Skipping')
-    : flight.crashStyle === 'superhero'
-    ? (flight.crashPhase === 'recovering' ? 'Rising' : 'Superhero landing')
-    : (flight.crashPhase === 'stunned' ? 'Crumpled' : flight.crashPhase === 'rebound' ? 'Ragdoll' : 'Recovering')
-  const labels = { drop: 'Free fall', crash: crashLabel, ground: 'On foot', jump: 'Jumping', flight: 'In flight' }
+    : flight.crashStyle === 'recoil' ? 'Knocked back'
+    : flight.crashPhase === 'recovering' ? 'Rising' : 'Superhero landing'
+  const labels = { drop: 'Free fall', chute: 'Parachute', crash: crashLabel, ground: 'On foot', jump: 'Jumping', flight: 'In flight' }
   const mode = flight.mode === 'flight' && flight.altitude >= MAX_ALTITUDE - 2 ? 'Flight ceiling' : flight.mode === 'flight' && flight.mach >= 3.2
     ? 'Hypersonic'
     : flight.mode === 'flight' && flight.mach >= 1
@@ -859,6 +935,7 @@ function updateHUD() {
         ? 'Hovering'
         : labels[flight.mode]
   setText('flight-mode', mode)
+  touch?.show(flight, state.cruiseSpeed !== null)
   const view = state.camera === 'first' ? 'First person' : 'Chase camera'
   setText('camera-mode', state.cruiseSpeed === null ? view : `${view} · Cruise hold`)
   setText('position', `${coordinate(flight.lat, 'N', 'S')}  ·  ${coordinate(flight.lon, 'E', 'W')}`)
@@ -888,41 +965,50 @@ function animate(now) {
   lastTick = now
   requestAnimationFrame(animate)
   if (state.screen === 'welcome') {
+    // What is prepared here is nobody's wait.
+    performanceLog.frame(0)
     if (!preferredMotion.matches) orbitTime += dt
     world.rehearse(openingCity)
-    if (world.rehearsal.done && !pilotWarmed) {
+    // The flyer can get ready while the first city is still on its way.
+    if (!pilotWarmed && (world.rehearsal?.done || world.rehearsal?.placed && effects?.pilot.ready)) {
       pilotWarmed = true
+      clouds.warmUp(world.scene.camera, settings.quality)
       void effects?.warmUp().catch(() => {}).then(() => { pilotReady = true })
     }
     updatePreparation()
     world.orbit(orbitTime)
+    if (waitingSince && (prepared() || performance.now() - waitingSince > LONGEST_WAIT)) launch()
     return
   }
 
-  const playing = state.screen === 'playing'
+  const playing = state.screen === 'playing', started = performance.now()
+  performanceLog.frame(playing ? gap * 1000 : 0, {
+    mode: world.realm ? 'wonder' : flight.mode, height: Math.round((flight.altitude - flight.ground) / 10) * 10, step: world.pictureState.step ?? settings.quality, draws: world.drawCount,
+  })
   if (playing && !state.pendingDrop) world.tuneResolution(dt, flight.altitude - flight.ground)
   // A gap of seconds is a pause or a hidden window, and no frame.
   if (playing && gap < 3) frameRate.frame(gap, world.pictureState)
   const firstPerson = state.camera === 'first'
-  const running = pressed('ShiftLeft', 'ShiftRight')
-  const forwardInput = Number(pressed('KeyW', 'ArrowUp')) - Number(pressed('KeyS', 'ArrowDown'))
-  const strafeInput = Number(pressed('KeyD', 'ArrowRight')) - Number(pressed('KeyA', 'ArrowLeft'))
+  if (playing) touch?.frame(dt)
+  const running = pressed('ShiftLeft', 'ShiftRight') || Boolean(touch?.running)
+  const forwardInput = Number(pressed('KeyW', 'ArrowUp')) - Number(pressed('KeyS', 'ArrowDown')) || (touch?.forward ?? 0)
+  const strafeInput = Number(pressed('KeyD', 'ArrowRight')) - Number(pressed('KeyA', 'ArrowLeft')) || (touch?.strafe ?? 0)
   const drop = state.drop
   const motion = settings['speed-effects']
   let impact = 0
   if (playing && !state.pendingDrop) {
-    if (flight.mode === 'drop' && drop) {
+    if ((flight.mode === 'drop' || flight.mode === 'chute') && drop) {
       drop.elapsed += dt
       if (!drop.measured) settleDropGround(drop)
     }
     const brake = pressed('KeyX')
-    if (brake || forwardInput < 0) state.cruiseSpeed = null
+    if (brake || forwardInput < 0 || touch?.running) state.cruiseSpeed = null
     const previous = world.realm || world.nearWonder(flight) ? { lat: flight.lat, lon: flight.lon, altitude: flight.altitude } : undefined
     flight.step(dt, {
       forward: state.cruiseSpeed === null ? forwardInput : 0, strafe: strafeInput, run: running,
       brake, jump: pressed('Space'), jumpPressed, ascend: pressed('Space'), descend: pressed('KeyC'),
       cruiseSpeed: state.cruiseSpeed,
-      landingStyle: settings['superhero-landing'] ? 'superhero' : 'ragdoll',
+      autoChute: settings['auto-parachute'],
       isWater: overWater,
     }, sampleLandingSurface, traceBuildings, resolveBuildingInterior)
     const crossing = world.advanceWonder(previous, flight)
@@ -936,8 +1022,23 @@ function animate(now) {
     const bankTarget = Math.max(-.68, Math.min(.68, bank + state.lookImpulse))
     state.bank += (bankTarget - state.bank) * (1 - Math.exp(-dt * 6))
     // Lift the view off the ground however the fall ends, even rolling off a roof.
-    if ((lastMode === 'crash' && flight.mode !== 'crash') || (lastMode === 'drop' && flight.mode === 'ground')) {
+    if ((lastMode === 'crash' && flight.mode !== 'crash') || ((lastMode === 'drop' || lastMode === 'chute') && flight.mode === 'ground')) {
       flight.pitch = -.09
+    }
+    if (lastChute !== flight.chuteCount) {
+      state.cruiseSpeed = null
+      state.levelView = 2.2
+      // From the opening fall, seen through his own eyes, the view moves out to show the canopy.
+      if (state.openingDrop) state.camera = 'chase'
+      state.openingDrop = false
+      tellApp('tap', 'light')
+      announce('Parachute open · Steer to your spot · G to cut it · Space to fly', 5)
+    }
+    // He was looking straight down. The view comes up until the canopy and the ground are both in it.
+    if (flight.mode !== 'chute') state.levelView = 0
+    else if (state.levelView > 0) {
+      state.levelView -= dt
+      flight.pitch += (-.36 - flight.pitch) * (1 - Math.exp(-dt * 2.6))
     }
     if (flight.mode === 'ground' && lastMode !== 'ground') {
       state.cruiseSpeed = null
@@ -945,8 +1046,8 @@ function animate(now) {
         state.openingDrop = false
         state.camera = 'chase'
       }
-      if (lastMode === 'drop' || lastMode === 'crash') {
-        announce('W + Shift + Space to launch · G mid-air to ragdoll', 6)
+      if (lastMode === 'drop' || lastMode === 'crash' || lastMode === 'chute') {
+        announce('W + Shift + Space to launch · G in the air for your parachute', 6)
       }
     }
     if (flight.mode === 'crash' && lastMode !== 'crash') {
@@ -954,36 +1055,37 @@ function animate(now) {
       state.openingDrop = false
       state.cruiseSpeed = null
     }
-    if (flight.mode === 'drop' && drop && !drop.revealed && flight.altitude - drop.ground < 695) {
+    if ((flight.mode === 'drop' || flight.mode === 'chute') && drop && !drop.revealed && flight.altitude - drop.ground < 695) {
       drop.revealed = true
       announce(drop.name, 2.5)
     }
     if (flight.mode === 'flight' && lastMode !== 'flight' && lastMode !== 'crash'
       && state.target?.id !== BABYLON.id && state.target?.id !== RHODES.id && state.target?.id !== GIZA.id && state.target?.id !== PHAROS.id && state.target?.id !== OLYMPIA.id && state.target?.id !== MAUSOLEUM.id && state.target?.id !== ARTEMIS.id) {
-      announce('Shift + W to boost · G to ragdoll · X to hover', 4)
+      announce('Hold Shift + W to build speed · X to hover · G for your parachute', 4)
     }
     if (lastBoom !== flight.boomCount) {
+      tellApp('tap', 'heavy')
       announce(flight.boomTier >= 2 ? 'Mach 3.2 · Hypersonic' : 'Mach 1 · Sound barrier crossed', 2.4)
     }
     if (lastImpact !== flight.impactCount) {
       impact = flight.impact
+      tellApp('tap', flight.mode === 'crash' ? 'heavy' : 'light')
       const imperial = settings.units === 'imperial'
       const speed = number.format(flight.impactSpeed * (imperial ? 2.236936 : 3.6))
       const unit = imperial ? 'mph' : 'km/h'
-      if (flight.mode === 'crash' && flight.crashStyle === 'superhero' && flight.impactKind !== 'wall') {
+      if (flight.mode === 'crash' && flight.crashStyle === 'hero') {
         announce(`Superhero landing · ${speed} ${unit}`, 2.6)
       } else {
-        const kind = flight.impactKind === 'water' ? (flight.submerged > 0 ? 'Cannonball' : 'Skipping stone') : flight.impactKind === 'wall' ? 'Wall splat' : flight.mode === 'crash' ? 'Ragdoll wipeout' : 'Hard landing'
+        const kind = flight.impactKind === 'water' ? (flight.submerged > 0 ? 'Cannonball' : 'Skipping stone') : flight.impactKind === 'wall' ? 'Into the wall' : 'Hard landing'
         announce(`${kind} · ${speed} ${unit} · Suit wear ${number.format(flight.wear * 100)}%`, 3.2)
       }
     }
-    if (flight.crashPhase !== lastCrashPhase && flight.crashPhase === 'stunned' && flight.crashStyle !== 'superhero' && (flight.impactKind !== 'water' || flight.ragdollBounces)) {
-      const bounces = flight.ragdollBounces
-      if (flight.impactKind === 'water') announce(`${bounces} ${bounces === 1 ? 'skip' : 'skips'}, then under`, 2)
-      else announce(bounces > 0 ? `Crumpled after ${bounces} ${bounces === 1 ? 'bounce' : 'bounces'} · Shaking it off…` : 'Crumpled · Shaking it off…', 1.7)
+    if (flight.crashPhase !== lastCrashPhase && flight.crashPhase === 'stunned' && flight.impactKind === 'water' && flight.waterSkips) {
+      announce(`${flight.waterSkips} ${flight.waterSkips === 1 ? 'skip' : 'skips'}, then under`, 2)
     }
     if (crossing) announceWonderCrossing(crossing)
     lastImpact = flight.impactCount
+    lastChute = flight.chuteCount
     lastBoom = flight.boomCount
     lastMode = flight.mode
     lastCrashPhase = flight.crashPhase
@@ -997,10 +1099,10 @@ function animate(now) {
     }
   }
 
-  const falling = flight.mode === 'drop' && drop
-  const view = falling ? dropView(drop.elapsed, flight.altitude - drop.ground, motion) : undefined
+  const falling = (flight.mode === 'drop' || flight.mode === 'chute') && drop
+  const view = falling && flight.cinematicDrop ? dropView(drop.elapsed, flight.altitude - drop.ground, motion) : undefined
   if (playing || world.google.active !== world.googleDisplayed) {
-    world.follow(flight, { firstPerson: state.camera === 'first', dt, bank: state.bank, speedEffects: motion, dropView: view })
+    performanceLog.time('world', () => world.follow(flight, { firstPerson: state.camera === 'first', dt, bank: state.bank, speedEffects: motion, dropView: view }))
     if (falling && !world.realm) clouds.draw(world.scene.camera, drop, settings.quality, world.google.elevationOffset(flight.lat, flight.lon))
     else clouds.hide()
   } else {
@@ -1009,14 +1111,15 @@ function animate(now) {
 
   // Paused, he needs drawing only once, unless something wiped him.
   if (playing || state.screen !== effectScreen || effects?.stale) {
-    effects?.update(dt, {
+    performanceLog.time('flyer', () => effects?.update(dt, {
       mode: flight.mode, firstPerson: state.camera === 'first',
       speed: flight.speed, mach: flight.mach, wear: flight.wear,
       impact, acceleration: flight.acceleration, boosting: flight.boosting, braking: flight.braking,
       liftInput: Number(pressed('Space')) - Number(pressed('KeyC')),
       crashProgress: flight.crashProgress, crashStrength: flight.crashStrength,
       crashPhase: flight.crashPhase, crashStyle: flight.crashStyle,
-      ragdollBounces: flight.ragdollBounces, impactKind: flight.impactKind,
+      waterSkips: flight.waterSkips, impactKind: flight.impactKind,
+      chute: flight.chute, chuteCount: flight.chuteCount, brakes: flight.brakes, diving: flight.mode === 'drop' && !flight.cinematicDrop,
       dropTurbulence: view?.turbulence ?? 0,
       pitch: flight.pitch, bank: state.bank, altitude: flight.altitude,
       travelPitch: flight.travelPitch, verticalSpeed: flight.verticalSpeed, launchProgress: flight.launchProgress,
@@ -1035,9 +1138,10 @@ function animate(now) {
       gardenWater: world.gardenWaterLevel(flight), running,
       boom: flight.boom, boomCount: flight.boomCount, boomTier: flight.boomTier,
       paused: !playing, speedEffects: settings['speed-effects'],
-    })
+    }))
     effectScreen = state.screen
   }
+  performanceLog.tally.work = performance.now() - started
   hudClock += dt
   if (hudClock >= .09 || firstPerson !== (state.camera === 'first')) {
     hudClock = 0
@@ -1080,23 +1184,32 @@ function resolveBuildingInterior(position) {
 let characterProblem
 try {
   world = new EarthWorld(earth, { creditContainer: byId('cesium-credits'), onGoogleScenery: updateScenery })
+  // Cesium cannot build its globe anew after this, so say so instead of leaving a frozen picture.
+  world.scene.canvas.addEventListener('webglcontextlost', () => {
+    byId('graphics-lost').hidden = false
+    byId('load-note').textContent = 'The graphics chip was reset. Reload the game to go on.'
+    byId('load-note').hidden = false
+    pause()
+  })
+  byId('graphics-reload').addEventListener('click', () => location.reload())
   world.setQuality(settings.quality)
   world.orbit(0)
   try {
     effects = new AvatarEffects(byId('effects'))
     effects.setVolume(settings.volume)
-    effects.setQuality({ low: .8, balanced: 1.2, high: 1.65 }[settings.quality], settings.quality)
+    effects.setQuality(FLYER_DETAIL[settings.quality], settings.quality)
     effects.setSuburbFillMode(settings['ground-over-google'])
   } catch (error) {
     console.warn('Character effects could not start.', error)
     characterProblem = 'The flyer cannot be drawn on this device, but you can still fly.'
   }
   updateScenery('open', 'Open scenery is active.')
-  if (characterProblem) {
-    byId('load-note').textContent = characterProblem
+  const problem = characterProblem ?? (strained ? 'The game ran out of memory, so it started again with the light picture.' : undefined)
+  if (problem) {
+    byId('load-note').textContent = problem
     byId('load-note').hidden = false
   }
-  void openKeyStore().then(store => {
+  void (shell ? keychain() : openKeyStore()).then(store => {
     keyStore = store
     googleKey = store.load() || hostedGoogleKey
     showKeyState()

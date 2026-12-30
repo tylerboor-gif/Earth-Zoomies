@@ -1,6 +1,6 @@
 import { Cartesian3, Credit } from 'cesium'
 import { largestBlock } from './city/blocks.js'
-import { GRID_SIZE, ZOOM, contains, fromTilePosition, gridIndex } from './city/tile.js'
+import { GRID_SIZE, ZOOM, contains, fromTilePosition, gridIndex, withThings } from './city/tile.js'
 import { StreetLayer } from './city/layer.js'
 import { SUNWARD } from './sun.js'
 import { frontIn, frontUrl } from './riverfront/front.js'
@@ -23,10 +23,11 @@ const HEIGHT_GRID = HEIGHT_CELLS + 2
 const QUALITY = {
   low: { radius: 1, tiles: 5, cache: 9, features: 2200, height: 3000, fine: 130 },
   balanced: { radius: 1, tiles: 9, cache: 13, features: 5500, height: 5000, fine: 225 },
+  phone: { radius: 1, tiles: 5, cache: 6, features: 4000, height: 3600, fine: 170 },
   high: { radius: 2, tiles: 21, cache: 28, features: 9000, height: 6500, fine: 300 },
 }
 const SUN = new Cartesian3(...SUNWARD)
-const BUILDING_CREDIT = 'Buildings and streets © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, Microsoft and others via <a href="https://overturemaps.org" target="_blank" rel="noopener">Overture Maps</a> · Roofs measured by <a href="https://www.usgs.gov/3d-elevation-program" target="_blank" rel="noopener">USGS 3DEP</a> and NOAA · <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a>'
+const BUILDING_CREDIT = 'Buildings and streets © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, Microsoft and others via <a href="https://overturemaps.org" target="_blank" rel="noopener">Overture Maps</a> · Roofs measured by <a href="https://www.usgs.gov/3d-elevation-program" target="_blank" rel="noopener">USGS 3DEP</a> and NOAA · Cars from the <a href="https://carla.org" target="_blank" rel="noopener">CARLA</a> simulator, CC BY 4.0, simplified, and based on "<a href="https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5" target="_blank" rel="noopener">Generic passenger car pack</a>" by <a href="https://sketchfab.com/comrade1280" target="_blank" rel="noopener">Comrade1280</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> · <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a>'
 
 const wrapped = x => ((x % TILES) + TILES) % TILES
 const clamp = (value, min, max) => Math.max(min, Math.min(value, max))
@@ -126,11 +127,11 @@ function intersectWall(building, ax, ay, bx, by, z0, z1, best) {
 }
 
 export class CityBuildings {
-  constructor(scene, loadGroundSampler, photos, daylight, turns) {
+  constructor(scene, loadGroundSampler, photos, daylight, turns, uploads) {
     this.turns = turns
     this.scene = scene
     this.loadGroundSampler = loadGroundSampler
-    this.layer = scene.primitives.add(new StreetLayer(SUN, photos, daylight))
+    this.layer = scene.primitives.add(new StreetLayer(SUN, photos, daylight, uploads))
     this.credit = new Credit(BUILDING_CREDIT, true)
     this.coverageKey = ''
     this.config = QUALITY.balanced
@@ -277,8 +278,10 @@ export class CityBuildings {
     this.layer.renew(tile)
     if (built.changes) {
       // The same footprints with better roofs. The grid of the tile holds these very objects.
-      const { changes, ...rest } = built
+      const { changes, things, ...rest } = built
       Object.assign(tile, rest)
+      // Once the drives are known, cars stand on them. They are as solid as those before.
+      tile.cells = withThings(tile.cells, things, tile.extent)
       for (const [index, change] of changes) Object.assign(tile.suburbBuildings[index], change)
       this.layer.add(tile)
       this.scene.requestRender()
@@ -491,7 +494,7 @@ export class CityBuildings {
     return roof
   }
 
-  /** Whether the street map shows a river, lake or sea here. Undefined where no tile is loaded. */
+  /** Whether the street map shows a river, lake or sea here. Undefined where no tile is loaded, or its map (the packaged one of Sydney) leaves water out. */
   isWater(lat, lon) {
     if (!this.inRange) return undefined
     const point = toTile(lat, lon)
@@ -582,7 +585,7 @@ export class CityBuildings {
     const wanted = [...this.wanted].map(key => key.split('/').map(Number))
     const drawn = (x, y) => {
       const tile = this.tiles.get(`${x}/${y}`)
-      return this.wanted.has(`${x}/${y}`) && tile?.ready && !(tile.mesh && !tile.former)
+      return this.wanted.has(`${x}/${y}`) && tile?.ready && (tile.former || !tile.mesh && tile.draw?.sent.done !== false)
     }
     const block = largestBlock(wanted, drawn)
     if (!block) return undefined

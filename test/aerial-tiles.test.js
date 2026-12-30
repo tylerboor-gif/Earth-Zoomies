@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { aerialMosaic, inPhotoArea } from '../src/aerial-tiles.js'
+import { aerialMosaic, inPhotoArea, photoSource } from '../src/aerial-tiles.js'
 
 const HOME = { west: -78.67, south: 35.825, east: -78.65, north: 35.835 }
 
@@ -19,10 +19,19 @@ function browser(t, answer) {
 }
 const photo = size => ({ ok: true, blob: async () => ({ size }) })
 
-test('photos are only looked for over the mainland United States', () => {
-  assert.equal(inPhotoArea(35.83, -78.66), true)
-  assert.equal(inPhotoArea(48.86, 2.29), false)
-  assert.equal(inPhotoArea(-33.86, 151.21), false)
+test('each country is asked for its own photographs, and nobody for anywhere else', () => {
+  const places = { us: [35.83, -78.66], france: [48.86, 2.29], spain: [41.40, 2.17], switzerland: [46.02, 7.75], japan: [35.68, 139.77] }
+  for (const [id, [lat, lon]] of Object.entries(places)) assert.equal(photoSource(lat, lon)?.id, id)
+  for (const [lat, lon] of [[51.50, -.12], [50.85, 4.35], [45.46, 9.19], [38.72, -9.14], [37.57, 126.98], [48.14, 11.58], [-33.86, 151.21]]) assert.equal(inPhotoArea(lat, lon), false)
+})
+
+test('every survey but the one the globe already names is credited, and none needs a key', () => {
+  for (const [lat, lon] of [[48.86, 2.29], [41.40, 2.17], [46.02, 7.75], [35.68, 139.77]]) {
+    const source = photoSource(lat, lon)
+    assert.ok(source.credit && source.name)
+    assert.match(source.url(16, 7, 9), /^https:/)
+    assert.doesNotMatch(source.url(16, 7, 9), /key|token/i)
+  }
 })
 
 test('tiles cover the whole picture without gaps', async t => {

@@ -11,6 +11,7 @@ const TAU = Math.PI * 2
 const QUALITY_RANGE = {
   low: { inner: 195, outer: 285, maxTiles: 4, terrainSegs: 32 },
   balanced: { inner: 265, outer: 380, maxTiles: 5, terrainSegs: 44 },
+  phone: { inner: 195, outer: 285, maxTiles: 4, terrainSegs: 32 },
   high: { inner: 325, outer: 460, maxTiles: 6, terrainSegs: 52 },
 }
 

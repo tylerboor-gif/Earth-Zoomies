@@ -5,8 +5,9 @@ import earcut from 'earcut'
 import { levelTile } from '../level-ground.js'
 import {
   CELL, CELLS, COVER, REGION, blur, clamp, flatten, gridHeights, lightMap, mercatorTiles, mercatorX, mercatorY,
-  degreeMetres, noise, reliefMap, smooth, treeRuns, FAR_CELL, TREE_CELL,
+  degreeMetres, noise, reliefMap, smooth, treeRuns, useCells, FAR_CELL, TREE_CELL,
 } from './recipe.js'
+import { shapeTowns } from './plot-colours.js'
 import { floraAt, loadFlora } from '../plants/climate.js'
 import { plantedOn } from '../riverfront/planted.js'
 import { mappedTrees } from '../plants/mapped-trees.js'
@@ -94,7 +95,7 @@ async function loadHeights(place, template) {
 async function loadPhoto(place, template) {
   // Where aerial photographs lie on top, the satellite only gives the colour behind them. A quarter of the
   // tiles is enough for that, and the ground is there seconds earlier on the first drop.
-  const zoom = place.far ? FAR_PHOTO_ZOOM : inPhotoArea(place.lat, place.lon) ? PHOTO_ZOOM - 1 : PHOTO_ZOOM
+  const zoom = place.far ? FAR_PHOTO_ZOOM : inPhotoArea(place.lat, place.lon) || CELL > 8 ? PHOTO_ZOOM - 1 : PHOTO_ZOOM
   const span = 180 / 2 ** zoom
   const tiles = []
   for (let y = Math.floor((90 - place.north) / span); y <= Math.floor((90 - place.south) / span); y++) {
@@ -317,6 +318,8 @@ const inside = (ring, x, y) => {
   return odd
 }
 
+// Squares along one side of the ground that hold the plain blocks.
+const BLOCK_SQUARES = 8
 /** Plain blocks for the city beyond the detailed streets, so the skyline does not stop. */
 function buildBlocks(place, maps, detail, heights, front) {
   // A riverfront draws some buildings itself, at any distance.
@@ -341,7 +344,8 @@ function buildBlocks(place, maps, detail, heights, front) {
   }
   const typical = clamp(area ? tall / area : 9, 5, 26)
   const vertices = []
-  const indices = []
+  // By square kilometres, so that only the squares in view need drawing.
+  const squares = Array.from({ length: BLOCK_SQUARES ** 2 }, () => ({ indices: [], low: Infinity, high: -Infinity, reach: 0 }))
   for (const tile of maps) {
     const layer = tile?.layers.building
     if (!layer) continue
@@ -362,6 +366,8 @@ function buildBlocks(place, maps, detail, heights, front) {
         if (u <= .02 || v <= .02 || u >= .98 || v >= .98) continue
         if (drawn.some(([x, y]) => Math.hypot(x - u, y - v) < 150 / REGION && inside(first, x, y))) continue
         const size = Math.sqrt(Math.abs(ringArea(first.map(([x, y]) => ({ x, y }))))) * REGION
+        // On a coarse ground, houses too small to make out from here only cost memory.
+        if (CELL > 8 && size < 22 && Math.hypot(u - .5, v - .5) > .12 && !(feature.properties.render_height > 20)) continue
         const seed = noise(Math.round((place.lon + u) * 1e5), Math.round((place.lat + v) * 1e5))
         const outside = 1 - .55 * smooth(.16, .5, Math.hypot(u - .5, v - .5))
         const height = Number(feature.properties.render_height) || typical * outside * (.72 + seed * .56) * (size < 14 ? .75 : 1)
@@ -373,6 +379,10 @@ function buildBlocks(place, maps, detail, heights, front) {
   return pack()
 
   function block(rings, ground, height, u, v, seed) {
+    const square = squares[Math.floor(v * BLOCK_SQUARES) * BLOCK_SQUARES + Math.floor(u * BLOCK_SQUARES)], { indices } = square
+    square.low = Math.min(square.low, ground - 3)
+    square.high = Math.max(square.high, ground + height)
+    for (const [x, y] of rings[0]) square.reach = Math.max(square.reach, Math.abs(x - u), Math.abs(y - v))
     const push = (x, y, z, along, kind) => {
       vertices.push((x - .5) * REGION, (.5 - y) * REGION, z, along, kind, u, v, seed)
       return vertices.length / 8 - 1
@@ -403,7 +413,17 @@ function buildBlocks(place, maps, detail, heights, front) {
   }
 
   function pack() {
-    return indices.length ? { vertices: new Float32Array(vertices), indices: new Uint32Array(indices) } : undefined
+    const total = squares.reduce((sum, square) => sum + square.indices.length, 0)
+    if (!total) return undefined
+    const all = new Uint32Array(total), runs = []
+    let offset = 0
+    squares.forEach(({ indices, low, high, reach }, i) => {
+      if (!indices.length) return
+      all.set(indices, offset)
+      runs.push({ column: i % BLOCK_SQUARES, row: Math.floor(i / BLOCK_SQUARES), offset, count: indices.length, low, high, reach: reach * REGION })
+      offset += indices.length
+    })
+    return { vertices: new Float32Array(vertices), indices: all, runs, squares: BLOCK_SQUARES }
   }
 }
 
@@ -427,6 +447,11 @@ async function buildFar({ place, urls }) {
     reliefMap(place, heights, calm), lightMap(place, heights, new Float32Array(CELLS * CELLS)), cover, photo, aerial)
 }
 
+function bytesOf(context) {
+  const { width, height } = context.canvas
+  return { size: width, data: new Uint8Array(context.getImageData(0, 0, width, height).data.buffer) }
+}
+
 function finish(place, heights, plants, relief, light, cover, colour, aerial) {
   let low = Infinity, high = -Infinity
   for (const height of heights) {
@@ -444,7 +469,7 @@ function finish(place, heights, plants, relief, light, cover, colour, aerial) {
     place: { ...place, minHeight: low, heightStep }, levels, metres, ...plants,
     treeRuns: treeRuns(plants.trees, place.width, place.height, TREE_CELL), farRuns: treeRuns(plants.farTrees, place.width, place.height, FAR_CELL),
     sheets: { relief: { size: CELLS, data: relief }, light: { size: CELLS, data: light }, cover: { size: COVER, data: cover }, colour: { size: CELLS, data: colour },
-      ...(aerial && { airWide: { image: aerial.canvas.transferToImageBitmap() } }) },
+      ...(aerial && { airWide: bytesOf(aerial) }) },
   }
 }
 
@@ -534,6 +559,9 @@ async function build({ place, spot, urls, budget }) {
   const light = lightMap(place, heights, blur(canopy, CELLS, 1))
   const blocks = buildBlocks(place, maps, detail, heights, front)
 
+  // Last, since the trees still ask the real picture what grows where.
+  if (!aerial) shapeTowns(photo, { cover, kinds, roofs }, CELLS, COVER)
+
   // Alpha says how built-up the ground is, so town ground can look paved.
   for (let i = 0; i < cover.length; i += 4) cover[i + 3] = 255 - kinds[i + 1]
   return finish({ ...place, groundCover: floraAt(cells, spot.lat, spot.lon).cover }, heights, { trees, farTrees, blocks }, relief, light, cover, photo, aerial)
@@ -542,11 +570,11 @@ async function build({ place, spot, urls, budget }) {
 self.onmessage = async ({ data }) => {
   try {
     const started = performance.now()
+    if (data.cells) useCells(data.cells)
     const result = await (data.place.far ? buildFar : build)(data)
     result.seconds = (performance.now() - started) / 1000
     const transfer = [result.levels, result.metres, result.trees, result.farTrees, result.treeRuns, result.farRuns, ...Object.values(result.sheets).filter(({ data: bytes }) => bytes).map(({ data: bytes }) => bytes),
       ...(result.blocks ? [result.blocks.vertices, result.blocks.indices] : [])].map(array => array.buffer)
-    if (result.sheets.airWide) transfer.push(result.sheets.airWide.image)
     self.postMessage({ id: data.id, result }, transfer)
   } catch (error) {
     self.postMessage({ id: data.id, error: error.message })

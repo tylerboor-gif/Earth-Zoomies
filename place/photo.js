@@ -1,0 +1,143 @@
+// The aerial photograph of a street tile, in the tile's own grid, so that it lies on the ground without stretching.
+// A context of its own, since a sharp one is a lot of pixels and homes should not wait for it.
+import './shims.js'
+import { EMPTY_BYTES, photoSource } from '../src/aerial-tiles.js'
+import { SATELLITE_URL } from '../src/satellite.js'
+import { latOf, load, ZOOM } from './load.js'
+import { models, trees } from './trees.js'
+
+const SATELLITE_ZOOM = 12, PLAIN = [92, 104, 66]
+const NAIP = 'https://planetarycomputer.microsoft.com/api'
+// The American survey shares its tiles up to this zoom. Finer pictures come from the archive.
+const COARSE_ZOOM = 16
+const lonOf = column => column / 2 ** ZOOM * 360 - 180
+const pool = (count, jobs, one) => {
+  let next = 0
+  return Promise.all(Array.from({ length: Math.min(count, jobs.length) }, async () => { while (next < jobs.length) await one(jobs[next++]) }))
+}
+
+/** Lays a picture into the sheet, red, green, blue to blue, green, red as graphics chips like it. */
+function lay(sheet, size, { width, height, data }, left, top, skipBlack) {
+  for (let row = 0; row < height; row++) for (let from = row * width * 4, to = ((top + row) * size + left) * 4, end = from + width * 4; from < end; from += 4, to += 4) {
+    // Beyond the edge of a photograph the archive draws black.
+    if (skipBlack && data[from] + data[from + 1] + data[from + 2] < 9) continue
+    sheet[to] = data[from + 2]
+    sheet[to + 1] = data[from + 1]
+    sheet[to + 2] = data[from]
+    sheet[to + 3] = 255
+  }
+}
+
+/** The survey's tiles side by side. Says which are missing. */
+async function survey(source, x, y, zoom) {
+  const parts = 2 ** (zoom - ZOOM), size = parts * 256, pixels = new Uint8Array(size * size * 4), missing = []
+  await pool(12, Array.from({ length: parts * parts }, (_, at) => [at % parts, Math.floor(at / parts)]), async ([i, j]) => {
+    try {
+      const blob = source && await (await load(source.url(zoom, x * parts + i, y * parts + j), 9000))?.blob()
+      const image = blob?.size >= EMPTY_BYTES ? await createImageBitmap(blob) : undefined
+      if (image?.width === 256 && image.height === 256) lay(pixels, size, image, i * 256, j * 256)
+      else missing.push([i, j])
+    } catch {
+      missing.push([i, j])
+    }
+  })
+  if (missing.length) await satellite(pixels, size, missing, x, y)
+  return { size, pixels, share: 1 - missing.length / (parts * parts) }
+}
+
+/** Satellite colour in the gaps. Its map has even steps of longitude and latitude. */
+async function satellite(pixels, size, missing, x, y) {
+  const across = 2 ** (SATELLITE_ZOOM + 1), sheets = new Map(), wanted = []
+  const columnOf = px => (lonOf(x + px / size) + 180) / 360 * across * 256, rowOf = py => (90 - latOf(y + py / size)) / 360 * across * 256
+  for (let row = Math.floor(rowOf(-1) / 256); row <= Math.floor(rowOf(size + 1) / 256); row++) {
+    for (let column = Math.floor(columnOf(-1) / 256 - .01); column <= Math.floor(columnOf(size + 1) / 256 + .01); column++) wanted.push([column, row])
+  }
+  await pool(8, wanted, async ([column, row]) => {
+    try {
+      const url = SATELLITE_URL.replace('{z}', SATELLITE_ZOOM).replace('{y}', row).replace('{x}', (column + across) % across)
+      const blob = await (await load(url, 9000))?.blob(), image = blob && await createImageBitmap(blob)
+      if (image?.width === 256) sheets.set(`${column}/${row}`, image.data)
+    } catch { /* The ground keeps a plain colour here. */ }
+  })
+  const pixel = (sx, sy, c) => sheets.get(`${Math.floor(sx / 256)}/${Math.floor(sy / 256)}`)?.[((sy & 255) * 256 + (sx & 255)) * 4 + c] ?? PLAIN[c]
+  for (const [i, j] of missing) for (let row = 0; row < 256; row++) {
+    const py = j * 256 + row, sy = rowOf(py + .5) - .5, y0 = Math.floor(sy), fy = sy - y0
+    for (let column = 0; column < 256; column++) {
+      const px = i * 256 + column, sx = columnOf(px + .5) - .5, x0 = Math.floor(sx), fx = sx - x0, to = (py * size + px) * 4
+      for (let c = 0; c < 3; c++) pixels[to + 2 - c] = (pixel(x0, y0, c) * (1 - fx) + pixel(x0 + 1, y0, c) * fx) * (1 - fy) + (pixel(x0, y0 + 1, c) * (1 - fx) + pixel(x0 + 1, y0 + 1, c) * fx) * fy
+      pixels[to + 3] = 255
+    }
+  }
+}
+
+/** Four times as wide, smoothly. */
+function enlarge({ size, pixels }, times) {
+  const wide = size * times, made = new Uint8Array(wide * wide * 4), steps = Array.from({ length: wide }, (_, i) => {
+    const at = Math.max(0, Math.min(size - 1.001, (i + .5) / times - .5)), low = Math.floor(at)
+    return [low * 4, Math.round((at - low) * 256)]
+  })
+  for (let j = 0, to = 0; j < wide; j++) {
+    const [top, fy] = steps[j], a = top * size, b = a + size * 4
+    for (let i = 0; i < wide; i++, to += 4) {
+      const [left, fx] = steps[i]
+      for (let c = 0; c < 3; c++) {
+        const k = left + c, high = pixels[a + k] * (256 - fx) + pixels[a + k + 4] * fx, low = pixels[b + k] * (256 - fx) + pixels[b + k + 4] * fx
+        made[to + c] = (high * (256 - fy) + low * fy) >> 16
+      }
+      made[to + 3] = 255
+    }
+  }
+  return made
+}
+
+const area = ([west, south, east, north]) => Math.max(0, east - west) * Math.max(0, north - south)
+const overlap = (a, b) => area([Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])])
+
+/** The newest photographs of the archive, some 60 cm to a pixel, over the coarse ones. */
+async function archive(x, y) {
+  const base = await survey(photoSource(latOf(y + .5), lonOf(x + .5)), x, y, COARSE_ZOOM), size = 4096, half = size / 2, pixels = enlarge(base, size / base.size)
+  let found = 0
+  await Promise.all([[0, 0], [1, 0], [0, 1], [1, 1]].map(async ([i, j]) => {
+    const bounds = [lonOf(x + i / 2), latOf(y + (j + 1) / 2), lonOf(x + (i + 1) / 2), latOf(y + j / 2)]
+    const list = await load(`${NAIP}/stac/v1/search?collections=naip&bbox=${bounds.join(',')}&limit=12&sortby=-properties.datetime`, 9000)
+    const items = ((await list?.json())?.features ?? []).filter(({ id, bbox }) => /^[a-z0-9_-]+$/i.test(id) && bbox?.length === 4).map(item => ({ item, share: overlap(item.bbox, bounds) / area(bounds) }))
+    // One picture may end inside this quarter, and the next one goes on from there.
+    const full = items.find(({ share }) => share > .995), year = items[0]?.item.properties?.datetime?.slice(0, 4)
+    const chosen = full ? [full] : items.filter(({ item, share }) => share > .02 && item.properties?.datetime?.slice(0, 4) === year).slice(0, 4)
+    for (const { item } of chosen) {
+      const response = await load(`${NAIP}/data/v1/item/bbox/${bounds.join(',')}/${half}x${half}.jpg?collection=naip&item=${item.id}&assets=image&asset_bidx=image%7C1,2,3&dst_crs=EPSG:3857&reproject=bilinear`, 20000)
+      const blob = await response?.blob(), image = blob && await createImageBitmap(blob)
+      if (image?.width !== half || image.height !== half) continue
+      lay(pixels, size, image, i * half, j * half, true)
+      found++
+    }
+  }))
+  if (!found) throw new Error('The archive has no photograph of this tile.')
+  return { size, pixels, share: base.share }
+}
+
+// The coarse sheets of the last tiles, since trees are read from them, and again after a laser scan.
+const sheets = new Map()
+function sheetOf(x, y, zoom) {
+  const source = photoSource(latOf(y + .5), lonOf(x + .5)), key = `${x}/${y}`
+  if (!sheets.has(key)) {
+    if (sheets.size > 11) sheets.delete(sheets.keys().next().value)
+    sheets.set(key, survey(source, x, y, source?.id === 'us' ? COARSE_ZOOM : source ? zoom : ZOOM))
+  }
+  return sheets.get(key)
+}
+
+self.onmessage = async ({ data: { id, op, x, y, zoom, ...job } }) => {
+  try {
+    if (op === 'models') return self.postMessage({ id, op, ...await models() })
+    if (op === 'trees') {
+      const sheet = await sheetOf(x, y, 17)
+      return self.postMessage({ id, op, x, y, ...await trees({ x, y, ...job }, sheet, sheet.share > .9) })
+    }
+    const source = photoSource(latOf(y + .5), lonOf(x + .5)), american = source?.id === 'us'
+    const { size, pixels, share } = zoom < 18 ? await sheetOf(x, y, zoom) : american ? await archive(x, y) : await survey(source, x, y, source ? zoom : ZOOM)
+    self.postMessage({ id, op, x, y, zoom, size, share, pixels })
+  } catch (error) {
+    self.postMessage({ id, op, x, y, zoom, error: error.message })
+  }
+}

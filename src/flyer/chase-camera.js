@@ -24,11 +24,18 @@ export class BodyHeading {
       const steering = flight.steeringHeading ?? heading;
       const drift = wrap((flight.travelHeading ?? steering) - steering);
       goal = steering + (Math.abs(drift) < 2 ? drift : 0) * ease(6, 30, flight.groundSpeed ?? 0);
-    } else if (mode === 'drop') goal = flight.travelHeading ?? heading;
+    } else if (mode === 'chute') goal = flight.steeringHeading ?? heading;
+    else if (mode === 'drop') goal = flight.travelHeading ?? heading;
     // Landing, taking off and glancing off a wall all change the goal in one frame. He takes a moment.
     this.value = this.value === null ? goal : this.value + wrap(goal - this.value) * (1 - Math.exp(-dt * 11));
     return this.value;
   }
+}
+
+/** Under his parachute the camera falls back to take in the whole canopy, and comes close again for the landing. */
+export function parachuteFraming({ chute, altitude, ground }) {
+  const wide = ease(.1, 1, chute) * lerp(.42, 1, ease(2, 30, altitude - ground));
+  return { pivot: lerp(1.1, 4.1, wide), distance: lerp(5.6, 14.5, wide), shoulder: lerp(.34, 0, wide), rise: .25 };
 }
 
 /** Carries the camera's framing over from one kind of move to the next instead of cutting. */
@@ -84,7 +91,7 @@ export class ChaseCamera {
   frame(flight, dt, verticalFov = 45, motion = true) {
     const { speed } = flight;
     if (this.lastBoom === null) this.lastBoom = flight.boomCount;
-    if (motion && flight.boosting && !this.wasBoosting) this.surge = Math.max(this.surge, .75);
+    if (motion && flight.boosting && !this.wasBoosting) this.surge = Math.max(this.surge, lerp(.12, .75, ease(20, 300, speed)));
     if (motion && flight.boomCount !== this.lastBoom) this.surge = 1.5;
     this.wasBoosting = flight.boosting;
     this.lastBoom = flight.boomCount;

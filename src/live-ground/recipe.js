@@ -3,9 +3,15 @@
 import { SUN_AZIMUTH, SUN_ELEVATION } from '../sun.js'
 
 export const REGION = 16384
-export const CELLS = 2048
-export const CELL = REGION / CELLS
-export const COVER = 3072
+export let CELLS = 2048
+export let CELL = REGION / CELLS
+export let COVER = 3072
+/** Builds the next squares with this many cells across. A phone has no room for the full number. */
+export function useCells(cells) {
+  CELLS = cells
+  CELL = REGION / cells
+  COVER = cells * 1.5
+}
 export const TREE_CELL = 256
 export const FAR_CELL = 1024
 export const REGION_STEP = 3000

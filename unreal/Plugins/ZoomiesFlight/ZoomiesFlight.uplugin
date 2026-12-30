@@ -1,0 +1,12 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1",
+	"FriendlyName": "Zoomies Flight",
+	"Description": "How the flyer flies, falls, lands, runs and hits things.",
+	"Category": "Game",
+	"CanContainContent": false,
+	"Modules": [
+		{ "Name": "ZoomiesFlight", "Type": "Runtime", "LoadingPhase": "Default" }
+	]
+}

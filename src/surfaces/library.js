@@ -3,7 +3,8 @@ import { SURFACES } from './catalog.js'
 
 const BASE = `${import.meta.env?.BASE_URL ?? '/'}world/surfaces/`
 const SIZE = 1024
-const NATURE = SURFACES.map(({ metres, rough, middle, loose }) => new Cartesian4(1 / metres, rough, middle, loose ? 1 : 0))
+// Rounded to what the graphics card keeps, see asSent in shadow-turns.js.
+const NATURE = SURFACES.map(({ metres, rough, middle, loose }) => new Cartesian4(...[1 / metres, rough, middle, loose ? 1 : 0].map(Math.fround)))
 // What a player sees first comes first. The rest follows while they fall.
 const FIRST = ['lawn', 'asphalt', 'concrete', 'broomed', 'shingles', 'soil', 'brick', 'stucco', 'litter']
 

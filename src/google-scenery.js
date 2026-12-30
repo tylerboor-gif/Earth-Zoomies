@@ -8,6 +8,7 @@ const ROOT_TIMEOUT = 25000
 const QUALITY = {
   low: { maximumScreenSpaceError: 12, cacheBytes: 224 * 1024 * 1024, maxMemoryMegabytes: 512, dynamicSse: true },
   balanced: { maximumScreenSpaceError: 4.0, cacheBytes: 448 * 1024 * 1024, maxMemoryMegabytes: 1152, dynamicSse: false },
+  phone: { maximumScreenSpaceError: 8, cacheBytes: 192 * 1024 * 1024, maxMemoryMegabytes: 512, dynamicSse: true },
   high: { maximumScreenSpaceError: 2.0, cacheBytes: 576 * 1024 * 1024, maxMemoryMegabytes: 1536, dynamicSse: false },
 }
 const dataUrl = path => `${import.meta.env.BASE_URL}world/${path}`

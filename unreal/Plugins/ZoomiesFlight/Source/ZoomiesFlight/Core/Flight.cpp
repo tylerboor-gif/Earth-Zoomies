@@ -1,0 +1,719 @@
+#include "Flight.h"
+
+namespace zoomies {
+
+namespace {
+
+constexpr double kEarthRadius = 6371008.8;
+constexpr double kStep = 1.0 / 120;
+constexpr double kSkin = 0.01;          // gap kept from every surface
+constexpr double kWalkable = 0.64;      // steepest slope he stands on, as the cosine: 50 degrees
+constexpr double kStepUp = 0.45;        // curbs and steps he walks straight up
+constexpr double kLaunchSeconds = 0.72;
+constexpr double kLook = 5000;          // how far down he looks for the ground
+constexpr double kSteepest = 1.553;     // 89 degrees
+
+double angleAbout(Vec from, Vec to, Vec axis) { return std::atan2(dot(cross(from, to), axis), dot(from, to)); }
+
+/** Carries a direction round the globe: the smallest turn that takes one up to the next. */
+Vec carry(Vec v, Vec oldUp, Vec newUp) {
+  const Vec axis = cross(oldUp, newUp);
+  const double s = length(axis);
+  return s < 1e-12 ? v : turn(v, axis * (1 / s), std::atan2(s, dot(oldUp, newUp)));
+}
+
+}  // namespace
+
+Air airAt(double seaHeight) {
+  static const double table[][3] = {
+      {0, 288.15, 1.225},       {11000, 216.65, 0.364},     {20000, 216.65, 0.088},   {32000, 228.65, 0.0132},
+      {47000, 270.65, 0.00143}, {51000, 270.65, 0.00086},   {71000, 214.65, 6.4e-5},  {86000, 186.95, 6.96e-6},
+      {100000, 195.08, 5.6e-7}, {120000, 360, 2.2e-8},      {145000, 580, 3e-9},
+  };
+  constexpr int last = sizeof(table) / sizeof(table[0]) - 1;
+  const double h = clamp(seaHeight, 0, table[last][0]);
+  int i = 0;
+  while (i < last - 1 && h > table[i + 1][0]) ++i;
+  const double t = (h - table[i][0]) / (table[i + 1][0] - table[i][0]);
+  const double kelvin = lerp(table[i][1], table[i + 1][1], t);
+  return {table[i][2] * std::pow(table[i + 1][2] / table[i][2], t), std::sqrt(1.4 * 287.05 * kelvin)};
+}
+
+double gravityAt(double seaHeight) {
+  const double r = kEarthRadius / (kEarthRadius + std::max(-1000.0, seaHeight));
+  return 9.80665 * r * r;
+}
+
+double shockPressure(double atOneMetre, double distance) { return atOneMetre / std::pow(std::max(1.0, distance), 0.75); }
+
+Event& Flight::tell(What what, Vec at, Vec direction, double speed, double strength) {
+  Event event{};
+  event.what = what;
+  event.at = at;
+  event.direction = direction;
+  event.speed = speed;
+  event.strength = strength;
+  events_.push_back(event);
+  return events_.back();
+}
+
+void Flight::enter(Mode mode) {
+  mode_ = mode;
+  if (mode != Mode::Parachute) canopy_ = 0;
+  if (mode != Mode::Flight) {
+    launch_ = 0;
+    yawRate_ = pitchRate_ = 0;
+  }
+  if (mode != Mode::Fall) opening_ = false;
+  if (mode == Mode::Fall || mode == Mode::Parachute) boostLetGo_ = false;  // a sprint off a ledge is not a take-off
+}
+
+void Flight::beginHeld(Mode mode, double seconds) {
+  enter(mode);
+  held_ = 0;
+  heldFor_ = seconds;
+  letGo_ = false;
+}
+
+void Flight::place(Vec at, Vec heading) {
+  pos_ = at;
+  vel_ = {};
+  up_ = world_.up(at);
+  ahead_ = nose_ = unit(flatten(heading, up_), anySideways(up_));
+  pitch_ = nosePitch_ = 0;
+  gain_ = 0;
+  rushed_ = {};
+  letGo_ = true;
+  parachuteUsed_ = false;
+  boomReady_ = surgeReady_ = true;
+  pose_ = Pose{};
+  pose_.facing = ahead_;
+  enter(Mode::Flight);
+  height_ = world_.seaHeight(pos_);
+  air_ = airAt(height_);
+  gravity_ = gravityAt(height_);
+  mach_ = 0;
+  feelGround(true);
+  if (clearance_ < 0.3 && !water_) enter(Mode::Ground);
+}
+
+void Flight::startDrop(Vec at, Vec heading) {
+  place(at, heading);
+  enter(Mode::Fall);
+  opening_ = true;
+  pitch_ = -0.32;
+  vel_ = up_ * -tune.DropStartSpeed;
+}
+
+void Flight::rebase(Vec newX, Vec newY, Vec newZ, Vec offset) {
+  const auto turned = [&](Vec v) { return newX * v.x + newY * v.y + newZ * v.z; };
+  pos_ = turned(pos_) + offset;
+  vel_ = turned(vel_);
+  up_ = turned(up_);
+  ahead_ = turned(ahead_);
+  nose_ = turned(nose_);
+  rushed_ = turned(rushed_);
+  pose_.facing = turned(pose_.facing);
+}
+
+void Flight::tick(double dt, const Input& input) {
+  events_.clear();
+  if (!(dt > 0)) return;
+  dt = std::min(dt, 0.25);  // after a freeze, carry on rather than leap
+
+  // Looking about works even while he is picking himself up.
+  ahead_ = unit(turn(ahead_, up_, input.yaw), ahead_);
+  pitch_ = clamp(pitch_ + input.pitch, -kSteepest, kSteepest);
+
+  if (input.parachute) {
+    if (mode_ == Mode::Parachute) {
+      enter(Mode::Fall);
+      tell(What::ParachuteCut, pos_);
+    } else if ((mode_ == Mode::Flight || mode_ == Mode::Fall) && clearance_ > tune.ChuteLowest) {
+      openParachute();
+    }
+  }
+
+  const Vec before = vel_;
+  const int steps = std::max(1, static_cast<int>(std::ceil(dt / kStep - 1e-6)));
+  bool jump = input.jump;
+  sinceProbe_ += dt;
+  for (int i = 0; i < steps; ++i) {
+    step(dt / steps, input, jump);
+    jump = false;
+  }
+  if (sinceProbe_ > 0.1 || clearance_ < 400) feelGround(false);
+  gain_ += (clamp((length(vel_) - length(before)) / dt, -190, 190) - gain_) * closing(7, dt);
+  finishPose(dt, before);
+}
+
+/** Looks straight down for the ground. */
+void Flight::feelGround(bool near) {
+  Hit hit;
+  const double reach = near && clearance_ < 40 ? 60 : kLook;
+  sinceProbe_ = 0;
+  if (world_.sweep(pos_, pos_ - up_ * reach, hit)) {
+    clearance_ = hit.inside ? 0 : hit.time * reach;
+    water_ = hit.water;
+    return;
+  }
+  clearance_ = 1e9;
+  water_ = false;
+  Vec safe;
+  // Nothing below at all, low down: he may have slipped under ground that was still loading.
+  if (reach == kLook && height_ < 9000 && world_.rescue(pos_, safe)) {
+    pos_ = safe;
+    vel_ = flatten(vel_, up_);
+    clearance_ = 0;
+  }
+}
+
+void Flight::step(double dt, const Input& in, bool jump) {
+  const Vec was = up_;
+  up_ = world_.up(pos_);
+  height_ = world_.seaHeight(pos_);
+  gravity_ = gravityAt(height_);
+  air_ = airAt(height_);
+  ahead_ = unit(flatten(carry(ahead_, was, up_), up_), anySideways(up_));
+  nose_ = unit(flatten(carry(nose_, was, up_), up_), anySideways(up_));
+  if (mode_ == Mode::Flight || mode_ == Mode::Ground) vel_ = carry(vel_, was, up_);
+  if (clearance_ < 40) feelGround(true);
+  sinceScuff_ += dt;
+  clock_ += dt;
+
+  Input use = in;
+  if (use.forward <= 0) letGo_ = true;
+  else if (!letGo_) use.forward = 0;
+  if (!in.boost || in.forward <= 0) boostLetGo_ = true;
+  boosting_ = false;
+
+  if (mode_ == Mode::Ground && water_) {
+    enter(Mode::Flight);
+    nosePitch_ = 0;
+  }
+  if ((mode_ == Mode::Fall && !opening_) || mode_ == Mode::Parachute) {
+    // Space takes him back to flying. So does a fresh Shift and forward.
+    if (jump || (boostLetGo_ && use.boost && use.forward > 0)) takeWing();
+  }
+
+  switch (mode_) {
+    case Mode::Ground: walk(dt, use, jump); break;
+    case Mode::Fall: fall(dt, use); break;
+    case Mode::Flight: fly(dt, use); break;
+    case Mode::Parachute: glide(dt, use); break;
+    default: ride(dt);
+  }
+  const Vec from = pos_;
+  move(dt);
+  clearance_ = std::max(0.0, clearance_ + dot(pos_ - from, up_));
+  mach_ = length(vel_) / air_.sound;
+  listenForBoom();
+  trailShocks(from);
+}
+
+double Flight::dragArea(double speed) const { return lerp(tune.DragAreaOpen, tune.DragAreaSlick, ramp(speed, 60, 250)); }
+
+void Flight::fly(double dt, const Input& in) {
+  const double speed = length(vel_);
+  const double thin = 1 - std::exp(-std::max(0.0, height_) / 12500);
+  const double grab = lerp(tune.ThinAirGrip, 1, std::sqrt(clamp(air_.density / 1.225, 0, 1)));
+  const double push = 0.5 * air_.density / tune.Mass;
+  practice_ += speed > 15 ? dt : 0;
+  const double clumsy = (1 - ramp(speed, tune.SteadyFrom, tune.SteadyAt)) *
+                        std::pow(0.5, practice_ / std::max(1.0, tune.PracticeSeconds));
+  pose_.clumsy = clumsy;
+
+  // His body follows the player's look. A turn has to be rolled into before it bites, and while
+  // he is clumsy it swings past and back.
+  const double ahead = dot(vel_, nose_ * std::cos(nosePitch_) + up_ * std::sin(nosePitch_));
+  const double carve = in.brake ? 0 : in.strafe * ramp(ahead, 14, 80) * (0.26 + 0.84 / (1 + speed / 260));
+  ahead_ = turn(ahead_, up_, carve * dt);
+  const double limit = (tune.TurnRateFast + tune.TurnRateSlow / (1 + speed / tune.TurnRateFade)) * grab;
+  const double eager = 2.9 + 4.6 / (1 + speed / 90);
+  const double roll = closing(lerp(tune.RollIn, tune.RollInClumsy, clumsy), dt);
+  yawRate_ += (clamp(angleAbout(nose_, ahead_, up_) * eager, -limit, limit) - yawRate_) * roll;
+  pitchRate_ += (clamp((pitch_ - nosePitch_) * eager, -0.9 * limit, 0.9 * limit) - pitchRate_) * roll;
+  nose_ = unit(turn(nose_, up_, yawRate_ * dt), nose_);
+  nosePitch_ = clamp(nosePitch_ + pitchRate_ * dt, -kSteepest, kSteepest);
+
+  const Vec nose = nose_ * std::cos(nosePitch_) + up_ * std::sin(nosePitch_);
+  const Vec right = cross(up_, nose_);
+  double along = dot(vel_, nose);
+  Vec across = vel_ - nose * along;
+
+  launch_ = std::max(0.0, launch_ - dt);
+  const double launched = 1 - launch_ / kLaunchSeconds;
+  if (in.brake) {
+    along = approach(along, 0, (tune.BrakeForce + tune.BrakePerSpeed * std::fabs(along)) * dt);
+  } else {
+    const double top = in.boost ? tune.BoostTop + (tune.BoostTopThin - tune.BoostTop) * thin
+                                : tune.Cruise + tune.CruiseClear * ramp(clearance_, 90, 2600) + tune.CruiseThin * thin;
+    const double goal = in.forward * top;
+    const double drag = std::min(tune.MaxDrag, push * dragArea(std::fabs(along)) * along * along);
+    if (in.forward > 0 && along <= goal) {
+      // His own power beats the drag. With Shift, the faster he goes the more it adds.
+      const double surge = (std::max(0.0, along) + tune.BoostHeadStart) * 0.693147 / std::max(0.1, tune.BoostDoubling);
+      const double steady = tune.CruiseBuild + tune.CruiseBuildMoving * (1 - std::exp(-speed / 44));
+      along = std::min(goal, along + (in.boost ? surge : steady) * (0.55 + 0.45 * launched) * dt);
+      boosting_ = in.boost && launched > 0.6;
+    } else if (in.forward < 0) {
+      along = approach(along, in.forward * tune.BackSpeed, (16 + 0.85 * std::fabs(along) + drag) * dt);
+    } else {
+      // Only the air slows him: a long glide at speed, gathering into a hover when slow.
+      const double settle = in.forward > 0 || in.rise < 0 ? 0 : 2.4 + 10 * (1 - ramp(speed, 8, 62));
+      // Still pushing forward, he carries the speed of a dive or a boost a good way further.
+      const double share = in.forward > 0 ? lerp(0.3, 1, ramp(along - goal, 100, 600)) : 1;
+      along = approach(along, std::max(0.0, goal), (settle + drag * share) * dt);
+    }
+    along -= gravity_ * tune.DivePull * std::sin(nosePitch_) * ramp(along, 20, 90) * dt;
+  }
+
+  // Straight up and down. A tap nudges, holding builds.
+  const double way = in.rise > 0 ? 1 : in.rise < 0 ? -1 : 0;
+  riseHeld_ = way != 0 && way * riseHeld_ >= 0 ? clamp(riseHeld_ + way * dt, -1, 1) : way * dt;
+  const double build = 0.4 + 0.6 * std::max(ramp(std::fabs(riseHeld_), 0.08, 0.5), ramp(speed, 20, 60));
+  double rise = in.rise * build * (way < 0 ? clamp(2.6 + 0.42 * clearance_, 3.2, 150)
+                                           : tune.ClimbSlow + tune.ClimbMoving * clamp(speed / 100, 0, 1));
+  if (launch_ > 0) rise = std::max(rise, 4 + 8 * std::min(1.0, launch_ / 0.38));
+
+  // Sideways drift dies as the air and his own power catch him, and most of that speed is not lost:
+  // lift pushes across his path, so it bends the path without slowing him.
+  const double grip = (in.brake ? 8 : lerp(tune.GripSlow, tune.GripFast, ramp(speed, 40, 260)) * grab);
+  const Vec wanted = right * (in.brake ? 0 : in.strafe * (9 + 0.16 * std::fabs(along))) + up_ * rise;
+  const double drift = dot(across, across);
+  across += (wanted - across) * closing(grip, dt);
+  const double freed = drift - dot(across, across);
+  if (!in.brake && freed > 0 && along > 15) {
+    along += (std::sqrt(along * along + freed) - along) * tune.CarryThroughTurns * ramp(along, 15, 45);
+  }
+
+  // Finding his balance: a slow, irregular push that fades as he speeds up and as he learns.
+  const double shake = tune.Wobble * clumsy * (in.brake ? 0.2 : 1) * ramp(clearance_, 0.5, 4);
+  across += right * (shake * (std::sin(clock_ * 1.9) + 0.6 * std::sin(clock_ * 3.7 + 1)) * dt);
+  across += up_ * (shake * (std::sin(clock_ * 1.4 + 2) + 0.5 * std::sin(clock_ * 4.3)) * dt);
+  vel_ = nose * along + across;
+
+  // Water pushes back. He skims and hovers on a cushion unless he really dives at it.
+  if (water_ && clearance_ < 7) {
+    const double sinking = dot(vel_, up_);
+    if (sinking > -std::max(tune.SplashSpeed, speed * 0.17) && in.rise <= 0) {
+      const double bob = speed < 8 ? 0.13 * std::sin(clock_ * 1.9) : 0;
+      const double lift = clamp((tune.HoverOverWater + bob - clearance_) * 3.4, -2.6, 8);
+      const bool idle = speed < 8 && in.rise == 0;
+      const double goal = idle ? lift : std::max(sinking, lift);
+      vel_ += up_ * ((goal - sinking) * closing(9, dt));
+      const double floor = (0.5 - clearance_) * 6;
+      if (dot(vel_, up_) < floor && clearance_ < 0.5) vel_ += up_ * (floor - dot(vel_, up_));
+    }
+  }
+}
+
+void Flight::fall(double dt, const Input& in) {
+  pose_.clumsy = 1;
+  const double speed = length(vel_);
+  const double area = opening_ ? tune.DropDragArea : tune.DragAreaSkydive;
+  const double drag = std::min(tune.MaxDrag, 0.5 * air_.density * area * speed * speed / tune.Mass);
+  if (speed > 1e-6) vel_ -= vel_ * (std::min(drag * dt, speed) / speed);
+  vel_ -= up_ * (gravity_ * (opening_ ? tune.DropPull : 1) * dt);
+  // Spread out like a skydiver he can track across the ground, or place a jump.
+  const Vec right = cross(up_, ahead_);
+  const Vec flat = flatten(vel_, up_);
+  const double reach = opening_ ? 12 : clamp(length(flat), 3.2, 24);
+  const Vec wish = ahead_ * in.forward + right * in.strafe;
+  if (length(wish) > 0.05) {
+    const Vec goal = wish * (reach / std::max(1.0, length(wish)));
+    const Vec gap = goal - flat;
+    vel_ += gap * (std::min(1.0, 7 * dt / std::max(1e-6, length(gap))));
+  }
+  nose_ = ahead_;
+  if (opening_ && in.autoParachute && !parachuteUsed_ && clearance_ < tune.ChuteOpensAt) openParachute();
+}
+
+void Flight::openParachute() {
+  const Vec flat = flatten(vel_, up_);
+  nose_ = length(flat) > 4 ? unit(flat) : ahead_;
+  enter(Mode::Parachute);
+  parachuteUsed_ = true;
+  flare_ = 0;
+  tell(What::ParachuteOpen, pos_, up_, length(vel_));
+}
+
+void Flight::glide(double dt, const Input& in) {
+  pose_.clumsy = 0.3;
+  canopy_ = std::min(1.0, canopy_ + dt / std::max(0.05, tune.ChuteInflation));
+  const double full = ramp(canopy_, 0.15, 0.95);
+  // The canopy swings round to where he looks, and left and right pull it round.
+  ahead_ = turn(ahead_, up_, in.strafe * tune.ChuteTurn * full * dt);
+  const double want = clamp(angleAbout(nose_, ahead_, up_) * 2.4, -tune.ChuteTurn, tune.ChuteTurn) * full;
+  yawRate_ += (want - yawRate_) * closing(3.2, dt);
+  nose_ = unit(turn(nose_, up_, yawRate_ * dt), nose_);
+
+  const double low = 1 - ramp(clearance_, 1.5, 11);
+  flare_ += (std::max(-in.forward, low) - flare_) * closing(4, dt);
+  const double lever = in.forward > 0 ? 1 + (tune.ChuteDive - 1) * in.forward : 1 + (1 - tune.ChuteFlare) * in.forward;
+  const double cruising = (tune.ChuteSink + tune.ChuteSinkHigh * ramp(clearance_, 350, 3500)) * lever *
+                          (1 + 0.25 * std::fabs(yawRate_) / std::max(0.1, tune.ChuteTurn));
+  const double sink = lerp(cruising, tune.ChuteTouchdown, low);
+  double down = dot(vel_, up_);
+  Vec flat = flatten(vel_, up_);
+  down -= gravity_ * (1 - full) * dt;
+  down += (-sink - down) * closing(3.2 * full, dt);
+  if (canopy_ > 0.3) down = std::max(down, -std::sqrt(sink * sink + 110 * clearance_));  // opened late, it still catches him
+  const double run = (in.forward > 0 ? lerp(tune.ChuteGlide, tune.ChuteRun, in.forward)
+                                     : tune.ChuteGlide * (1 + 0.85 * in.forward)) * (1 - 0.55 * low);
+  flat += (nose_ * run - flat) * closing((length(flat) > run + 12 ? 2.6 : 1.5) * full, dt);
+  vel_ = flat + up_ * down;
+}
+
+void Flight::walk(double dt, const Input& in, bool jump) {
+  pose_.clumsy = 0;
+  const Vec right = cross(up_, ahead_);
+  const Vec flat = flatten(vel_, up_);
+  Vec wish = ahead_ * in.forward + right * in.strafe;
+  wish = wish * (1 / std::max(1.0, length(wish)));
+  const Vec goal = wish * (in.boost ? tune.Sprint : tune.Walk);
+  const double speed = length(flat);
+  // Quick off the mark, building to a sprint, a few steps to pull up.
+  const bool gaining = length(goal) > speed && dot(goal, flat) >= 0;
+  const double rate = gaining ? tune.SprintBuild + 4 * ramp(tune.Walk - speed, 0, tune.Walk) : 20 + 0.7 * speed;
+  const Vec gap = goal - flat;
+  const double size = length(gap);
+  vel_ = size > 1e-9 ? flat + gap * std::min(1.0, rate * dt / size) : goal;
+  nose_ = ahead_;
+  if (!jump) return;
+  if (in.boost && (length(wish) > 0.25 || speed > 4)) {
+    takeOff();
+  } else {
+    enter(Mode::Fall);
+    vel_ += up_ * tune.JumpSpeed;
+    tell(What::TakeOff, pos_, up_, tune.JumpSpeed, 0.1);
+  }
+}
+
+void Flight::takeOff() {
+  enter(Mode::Flight);
+  // Aim a little above the horizon so he never noses back into the ground.
+  pitch_ = std::max(pitch_, 0.087);
+  nose_ = ahead_;
+  nosePitch_ = std::max(pitch_, 0.052);
+  launch_ = kLaunchSeconds;
+  const double rising = dot(vel_, up_);
+  if (rising < 5.5) vel_ += up_ * (5.5 - rising);
+  tell(What::TakeOff, pos_, up_, length(vel_), clamp(length(vel_) / 40, 0.2, 1));
+}
+
+/** From a fall or a parachute straight into flight. The fall becomes a swoop. */
+void Flight::takeWing() {
+  const double falling = std::min(0.0, dot(vel_, up_));
+  const Vec flat = flatten(vel_, up_);
+  enter(Mode::Flight);
+  pitch_ = std::max(pitch_, 0.087);
+  nose_ = ahead_;
+  nosePitch_ = std::max(pitch_, 0.052);
+  launch_ = kLaunchSeconds;
+  const double forward = std::max({6.0, dot(flat, nose_), -falling * 0.6});
+  vel_ = nose_ * forward + up_ * falling;
+  tell(What::TakeOff, pos_, up_, length(vel_), clamp(length(vel_) / 40, 0.2, 1));
+}
+
+/** Moves the player has no say in: landings, knockbacks, skipping over water and going under. */
+void Flight::ride(double dt) {
+  held_ += dt;
+  pose_.clumsy = mode_ == Mode::HeroLanding ? 0 : 1;
+  const Vec flat = flatten(vel_, up_);
+  const double across = length(flat);
+  const auto slow = [&](double rate) {
+    if (across > 1e-9) vel_ -= flat * (std::min(across, rate * dt) / across);
+  };
+  const bool done = held_ >= heldFor_;
+  if (mode_ == Mode::HeroLanding) {
+    slow(34);
+    vel_ -= up_ * (gravity_ * dt);
+    if (done) enter(clearance_ < 0.3 ? Mode::Ground : Mode::Fall);
+  } else if (mode_ == Mode::Knockback) {
+    slow(12);
+    const double sinking = dot(vel_, up_);
+    vel_ += up_ * ((-2 * (1 - held_ / heldFor_) - sinking) * closing(3, dt));
+    if (done) {
+      enter(Mode::Flight);
+      nose_ = ahead_;
+      nosePitch_ = 0;
+      vel_ = {};
+    }
+  } else if (mode_ == Mode::Skipping) {
+    slow(2.2);
+    vel_ -= up_ * (gravity_ * dt);
+  } else {
+    // Underwater, then up he pops like a cork.
+    vel_ = up_ * (held_ < heldFor_ * 0.4 ? -3 : 2);
+    if (clearance_ <= 0) vel_ = {};
+    if (done) {
+      enter(Mode::Flight);
+      nose_ = ahead_;
+      nosePitch_ = 0;
+      vel_ = up_ * 11.5;
+      tell(What::Splash, pos_, up_, 11.5, 0.42);
+    }
+  }
+}
+
+/** Moves him through the world. Every stretch is swept, so no speed takes him through a wall. */
+void Flight::move(double dt) {
+  double left = dt;
+  if (mode_ == Mode::Underwater) return;  // he is held just at the surface, out of sight in the splash
+  for (int i = 0; i < 6 && left > 1e-9; ++i) {
+    const Vec way = vel_ * left;
+    const double reach = length(way);
+    if (reach < 1e-7) break;
+    Hit hit;
+    if (!world_.sweep(pos_, pos_ + way, hit)) {
+      pos_ += way;
+      left = 0;
+      break;
+    }
+    if (hit.inside) {
+      pos_ += hit.normal * (hit.depth + kSkin);
+      const double into = -dot(vel_ - hit.velocity, hit.normal);
+      if (into > 0) vel_ += hit.normal * into;
+      left *= 0.5;
+      continue;
+    }
+    // Stop a skin's width short, measured straight out from the surface.
+    const double toward = std::max(1e-3, -dot(way, hit.normal) / reach);
+    pos_ += way * std::max(0.0, hit.time - kSkin / toward / reach);
+    left *= 1 - hit.time;
+
+    // On foot, try to walk up a curb or a step before calling it a wall.
+    if (mode_ == Mode::Ground && !hit.water && hit.mass <= 0 && dot(hit.normal, up_) < kWalkable) {
+      const Vec flat = flatten(vel_, up_) * left;
+      const Vec lifted = pos_ + up_ * kStepUp;
+      const Vec over = lifted + unit(flat, ahead_) * std::max(0.06, length(flat));
+      Hit block, tread;
+      if (!world_.sweep(pos_, lifted, block) && !world_.sweep(lifted, over, block) &&
+          world_.sweep(over, over - up_ * (kStepUp + 0.05), tread) && !tread.inside &&
+          dot(tread.normal, up_) > kWalkable) {
+        pos_ = over - up_ * (tread.time * (kStepUp + 0.05) - kSkin);
+        break;
+      }
+    }
+    if (!strike(hit)) break;
+  }
+
+  if (mode_ != Mode::Ground) return;
+  // Keep his boots on the ground down slopes and off curbs. Over an edge, he falls.
+  Hit floor;
+  const double drop = 0.5;
+  if (world_.sweep(pos_, pos_ - up_ * drop, floor) && !floor.inside && dot(floor.normal, up_) > kWalkable) {
+    pos_ -= up_ * std::max(0.0, floor.time * drop - kSkin);
+    vel_ = flatten(vel_, up_);
+  } else if (!floor.inside) {
+    enter(Mode::Fall);
+  }
+}
+
+/** He has touched something. False if the rest of this step is spent. */
+bool Flight::strike(const Hit& hit) {
+  const Vec n = hit.normal;
+  const double into = -dot(vel_ - hit.velocity, n);
+  if (into <= 1e-6) return true;
+  if (hit.water) {
+    meetWater(into);
+    return mode_ != Mode::Underwater;
+  }
+
+  const double level = dot(n, up_);
+  if (hit.mass > 0 && !(level > kWalkable && into < 6)) {
+    // Loose: both of them change speed, by the lighter one's share. He carries on.
+    const double shared = 1 / (1 / std::max(1.0, tune.ImpactMass) + 1 / hit.mass);
+    const double kick = (1 + clamp(tune.Bounciness, 0, 1)) * into * shared;
+    vel_ += n * (kick / std::max(1.0, tune.ImpactMass));
+    Event& e = tell(What::Shove, hit.point, n, into, clamp(into / 60, 0, 1));
+    e.impulse = n * -kick;
+    e.energy = 0.5 * shared * into * into / 1000;
+    e.id = hit.id;
+    world_.ignore(hit.id);
+    return true;
+  }
+
+  const double energy = 0.5 * tune.ImpactMass * into * into / 1000;
+  if (hit.breakEnergy >= 0 && into > 12 && energy > hit.breakEnergy) {
+    // Straight through, slower by what it took.
+    const double after = std::sqrt(into * into - 2000 * hit.breakEnergy / tune.ImpactMass);
+    vel_ += n * (into - after);
+    Event& e = tell(What::Smash, hit.point, n, into, clamp(into / 120, 0.2, 1));
+    e.impulse = n * (-tune.ImpactMass * into * 0.5);
+    e.energy = energy;
+    e.id = hit.id;
+    world_.ignore(hit.id);
+    return true;
+  }
+
+  if (level > kWalkable) {
+    meetGround(into, hit);
+    return mode_ == Mode::Flight || mode_ == Mode::Ground;
+  }
+
+  const double whole = length(vel_);
+  if (mode_ == Mode::Flight &&
+      (into >= tune.WallKnockbackAlways || (into >= tune.WallKnockback && into >= whole * 0.57))) {
+    Event& e = tell(What::Knockback, hit.point, n, into, clamp((into - 4.5) / 32, 0, 1));
+    e.energy = energy;
+    vel_ = unit(flatten(n, up_), n) * clamp(into * tune.KnockbackSpeed, 4.5, 16) +
+           up_ * clamp(dot(vel_, up_) * 0.55, -16, 4);
+    beginHeld(Mode::Knockback, 1.1);
+    return false;
+  }
+  if (into > 4.5) {
+    Event& e = tell(What::WallHit, hit.point, n, into, clamp((into - 4.5) / 32, 0, 1));
+    e.energy = energy;
+  }
+  vel_ += n * into;  // slide along it
+  return true;
+}
+
+void Flight::meetGround(double into, const Hit& hit) {
+  const Vec flat = flatten(vel_, up_);
+  const double across = length(flat);
+  if (mode_ == Mode::Ground) {  // walking up a slope, no slower for it
+    vel_ = flat - up_ * (dot(flat, hit.normal) / dot(hit.normal, up_));
+    return;
+  }
+  if (mode_ == Mode::HeroLanding || mode_ == Mode::Knockback) {
+    vel_ += hit.normal * into;
+    return;
+  }
+  clearance_ = 0;
+  const bool soft = mode_ == Mode::Parachute;
+  // Rising ground met at a shallow angle turns him along it. Only coming down at it stops him.
+  const bool glancing = mode_ == Mode::Flight && into < 0.4 * length(vel_) && across > tune.Sprint;
+  if (!soft && !glancing && (opening_ || into >= tune.HardLanding)) {
+    // Down on one knee and one fist, skidding if he came in fast.
+    const double strength = clamp((into - 7) / 60, 0.35, 1);
+    Event& e = tell(What::HeroLanding, hit.point, hit.normal, into, strength);
+    e.energy = 0.5 * tune.ImpactMass * into * into / 1000;
+    e.pressure = tune.LandingShock * strength;
+    vel_ = across > 1e-6 ? flat * (clamp(across * 0.2, 0, tune.HeroSlide) / across) : Vec{};
+    beginHeld(Mode::HeroLanding, 1.28);
+    return;
+  }
+  if (glancing) {
+    // Too fast to put his feet down: his boots scuff the ground and he skims on.
+    vel_ += hit.normal * (into * 1.3 + 1.4);
+    nosePitch_ = std::max(nosePitch_, std::asin(clamp(dot(unit(vel_), up_), -1, 1)));
+    pitchRate_ = std::max(0.0, pitchRate_);
+    if (sinceScuff_ > 0.12) {
+      vel_ = vel_ * 0.94;
+      tell(What::Scuff, hit.point, hit.normal, into, clamp(across / 200, 0.1, 1));
+    }
+    sinceScuff_ = 0;
+    return;
+  }
+  // Lands running, whichever way he was going.
+  tell(What::Touchdown, hit.point, hit.normal, into, clamp(into / tune.HardLanding, 0, 1));
+  enter(Mode::Ground);
+  vel_ = flat * std::min(1.0, tune.Sprint / std::max(1e-6, across));
+}
+
+void Flight::meetWater(double into) {
+  const Vec flat = flatten(vel_, up_);
+  const double across = length(flat);
+  clearance_ = 0;
+  water_ = true;
+  if (mode_ == Mode::Parachute || into < tune.SplashSpeed) {
+    if (mode_ == Mode::Skipping) {
+      if (across > 17 && skips_ < 8) {
+        ++skips_;
+        vel_ = flat * 0.64 + up_ * clamp(into * 0.74, 2.2, 7);
+        tell(What::Splash, pos_, up_, into, clamp(0.14 + across / 260, 0, 1));
+        return;
+      }
+    } else {
+      // Gentle enough: the water holds him up.
+      if (into > 5) tell(What::Splash, pos_, up_, into, clamp(into / 60, 0.05, 1));
+      if (mode_ != Mode::Flight) {
+        enter(Mode::Flight);
+        nose_ = ahead_;
+        nosePitch_ = 0;
+      }
+      vel_ = flat + up_ * std::max(2.4, into * 0.25);
+      return;
+    }
+  } else if (mode_ != Mode::Skipping && across > tune.SkipSpeed && across > into * 1.7) {
+    // Fast and flat: he skips like a stone.
+    tell(What::Splash, pos_, up_, into, clamp(0.3 + into / 130, 0, 1));
+    skips_ = 0;
+    vel_ = flat * (std::min(across * 0.62, 150.0) / across) + up_ * clamp(into * 0.15 + across * 0.014, 4, 7.5);
+    beginHeld(Mode::Skipping, 1e9);
+    return;
+  }
+  tell(What::Splash, pos_, up_, into, clamp(0.3 + into / 90, 0, 1));
+  vel_ = {};
+  beginHeld(Mode::Underwater, 0.85 + 0.5 * clamp((into - 7) / 105, 0, 1));
+}
+
+/** One boom each time he passes the speed of sound, wherever there is air to carry it. */
+void Flight::listenForBoom() {
+  if (mach_ < 0.92) boomReady_ = true;
+  if (mach_ < 2.9) surgeReady_ = true;
+  if (air_.density < 0.015) return;
+  if (boomReady_ && mach_ >= 1) {
+    boomReady_ = false;
+    Event& e = tell(What::SonicBoom, pos_, unit(vel_), length(vel_), 1);
+    e.pressure = tune.BoomStrength * std::pow(air_.density / 1.225, 0.5);
+  }
+  if (surgeReady_ && mach_ >= 3.2) {
+    surgeReady_ = false;
+    tell(What::HypersonicSurge, pos_, unit(vel_), length(vel_), 1);
+  }
+}
+
+/** The boom is not only the moment he breaks the barrier. While he is supersonic the cone drags
+    along the ground behind him, and each place hears it once, later the higher he is. */
+void Flight::trailShocks(Vec from) {
+  if (mach_ <= 1.02 || clearance_ > tune.TrailCeiling || air_.density < 0.015) {
+    sinceTrail_ = 0;
+    return;
+  }
+  sinceTrail_ += length(pos_ - from);
+  if (sinceTrail_ < tune.TrailSpacing) return;
+  sinceTrail_ = 0;
+  const double lean = std::sqrt(mach_ * mach_ - 1);
+  Event& e = tell(What::GroundShock, pos_ - up_ * clearance_, up_, length(vel_), 1);
+  e.delay = clearance_ * lean / length(vel_);
+  e.pressure = tune.BoomStrength * std::pow(air_.density / 1.225, 0.5) * std::min(1.5, std::pow(lean, 0.25));
+}
+
+void Flight::finishPose(double dt, Vec before) {
+  const double speed = length(vel_);
+  const Vec felt = (vel_ - before) * (1 / dt) + up_ * gravity_;
+  rushed_ += (felt - rushed_) * closing(9, dt);
+  pose_.load = length(rushed_) / 9.80665;
+  const bool flying = mode_ == Mode::Flight;
+
+  // He leans until the push he feels runs straight up through his body, as any flyer in a clean turn does.
+  const Vec right = cross(up_, nose_);
+  const double lean = flying ? std::atan2(dot(rushed_, right), std::max(4.0, dot(rushed_, up_))) * ramp(speed, 6, 40) : 0;
+  pose_.bank += (clamp(lean, -1.4, 1.4) - pose_.bank) * closing(6, dt);
+
+  Vec goal = ahead_;
+  const Vec flat = flatten(vel_, up_);
+  if (flying || mode_ == Mode::Parachute) goal = nose_;
+  if ((flying || mode_ == Mode::Ground || mode_ == Mode::Fall) && length(flat) > 1 && dot(flat, goal) > 0) {
+    goal = unit(goal + (unit(flat) - goal) * ramp(length(flat), 2, 20), goal);
+  }
+  const double off = angleAbout(unit(flatten(pose_.facing, up_), goal), goal, up_);
+  pose_.facing = turn(unit(flatten(pose_.facing, up_), goal), up_, off * closing(11, dt));
+
+  const double slope = speed > 1 ? std::asin(clamp(dot(vel_, up_) / speed, -1, 1)) : 0;
+  pose_.climb += (slope * ramp(speed, 4, 25) - pose_.climb) * closing(8, dt);
+  pose_.flat += ((flying ? ramp(speed, 12, 70) : opening_ ? 1.0 : 0.0) - pose_.flat) * closing(4, dt);
+  // Spread out in a long fall, and feet down again in time for the ground. The animation blends over the same speeds.
+  const double down = -dot(vel_, up_);
+  const bool skydiving = mode_ == Mode::Fall && !opening_ && down > 9;
+  const double belly = skydiving ? ramp(down, 9, 20) * ramp(clearance_ / down, 0.45, 1.1) : 0;
+  pose_.belly += (belly - pose_.belly) * closing(8, dt);
+  pose_.canopy = mode_ == Mode::Parachute ? canopy_ : 0;
+  pose_.progress = mode_ == Mode::HeroLanding || mode_ == Mode::Knockback ? clamp(held_ / heldFor_, 0, 1) : 0;
+}
+
+}  // namespace zoomies

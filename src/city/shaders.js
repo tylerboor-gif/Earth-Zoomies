@@ -5,6 +5,15 @@ import { surfacesShared } from '../surfaces/shader.js'
 import { airShared, shared, vertexShared } from '../real-place-shaders.js'
 import { streetShared } from './street-shaders.js'
 import { homesShader } from './homes-shaders.js'
+import { frontShared } from './front-pass.js'
+
+// The far sides of a building are behind its near sides, and painting them would be half of all the work downtown.
+export const turnedAway = `
+bool turnedAway(vec3 n, vec3 toEye, float range, int kind) {
+  bool solid = kind == 19 || kind > 0 && kind < 19 && kind != 6 && kind != 7 && kind != 14;
+  return solid && dot(n, toEye) < -.012 * range;
+}
+`
 
 // Walls, windows, roofs and roads of the streets around the player, lit by the
 // same sun and seen through the same air as the ground they stand on.
@@ -83,10 +92,16 @@ void main() {
   vec2 spot = u_ground.xy + around * u_ground.zw;
   bool hidden = v_kind.x >= 30 && within(spot, u_paved);
   if (v_kind.x < 30) for (int i = 0; i < 4; i++) hidden = hidden || within(spot, u_photoA[i]) || within(spot, u_photoB[i]) || within(spot, u_photoC[i]);
-  // Homes rise out of the photograph as the player comes down, each in its own moment.
+  // Homes rise out of the photograph as the player comes down.
   // Their roofs wear the same picture, so from above only the shape changes.
   if (v_kind.x < 30) {
-    float view = photoView(vec3(vec2(anchor.x - .5, .5 - anchor.y) * u_place, corner.z));
+#ifdef CROWD
+    vec2 foot = vec2(anchor.x - .5, .5 - anchor.y) * u_place;
+#else
+    // The homes of one tile rise together. anchor only says where a roof finds its colour.
+    vec2 foot = vec2(-.5, .5) * u_place;
+#endif
+    float view = photoView(vec3(foot, corner.z));
     v_place.z -= kind.z * smoothstep(tint.w * .45, tint.w * .45 + .55, view);
     v_view = 0.0;
   } else {
@@ -96,11 +111,13 @@ void main() {
     v_view = max(smoothstep(.15, .75, photoView(corner)), (v_kind.x > 36 ? 0.0 : smoothstep(.40, .70, down.z / height) * smoothstep(110.0, 280.0, height)));
   }
   v_roof = vec4(0.0);
+#ifndef FRONT_PASS
   if (v_kind.x >= 20 && v_kind.x < 30 && (v_kind.y & 16) == 0) {
     vec2 middle = vec2(anchor.x - .5, .5 - anchor.y) * u_place;
     if (u_airReady.y > 0.0) v_roof = roofFrom(u_airFine, u_airFineFit, middle, 1.5);
     if (v_roof.a == 0.0 && u_airReady.x > 0.0) v_roof = roofFrom(u_airMid, u_airMidFit, middle, 0.0);
   }
+#endif
   // Roads lie flat on the ground. Moved a hair towards the eye they stay clear of it from any distance.
   if (v_kind.x >= 30) {
     vec3 ray = u_camera - v_place;
@@ -115,7 +132,10 @@ void main() {
     v_facing = v_body = vec3(0.0, 0.0, 1.0);
   }
   gl_Position = hidden ? vec4(2.0, 2.0, 2.0, 1.0) : project(v_place);
-}`, `${shared}${airShared}${sunShared}${surfacesShared}${signShared}
+#if defined(CORNER_DEPTH) && !defined(SHADOW_MAP)
+  if (!hidden) gl_Position.z = cornerDepth(gl_Position.w);
+#endif
+}`, `${shared}${airShared}${sunShared}${surfacesShared}${signShared}${frontShared}${turnedAway}
 uniform sampler2D u_surfaces;
 in vec3 v_place;
 in vec2 v_spot;
@@ -123,7 +143,7 @@ flat in vec4 v_roof;
 in vec2 v_st;
 flat in vec4 v_tint;
 flat in vec3 v_facing;
-// The same, but blended between the corners, for car bodies.
+// The same, but blended between the corners, for round things.
 in vec3 v_body;
 flat in ivec2 v_kind;
 flat in ivec2 v_extra;
@@ -361,22 +381,16 @@ ${streetShared}
 ${facadeShared}
 vec3 linear(vec3 c) { return pow(max(c, 0.0), vec3(2.2)); }
 
-void main() {
-  vec3 toEye = u_camera - v_place;
-  float range = length(toEye);
-  vec3 n = normalize(v_facing);
+void paint(vec3 toEye, float range, vec3 n) {
   vec3 base = v_tint.rgb;
   float seed = v_tint.a;
-  // The far sides of a building are behind its near sides, and painting them would be half of all the work downtown.
-  bool solid = v_kind.x == 19 || v_kind.x > 0 && v_kind.x < 19 && v_kind.x != 6 && v_kind.x != 7 && v_kind.x != 14;
-  if (solid && dot(n, toEye) < -.012 * range) discard;
   int kind = v_kind.x, flag = v_kind.y & 15;
   h_slope = vec2(0.0);
   h_sun = h_open = 1.0;
   h_lamp = vec3(0.0);
   h_skin = Scan(vec3(1.0), vec2(0.0), .5, .85, 0.0);
   if (kind < 30 && kind != 19 && kind != 7) homeFrame(n, toEye, range);
-  if (kind == 6) n = bodyCurve(normalize(v_body), v_st, v_size, v_kind.y, v_extra.y);
+  if (kind == 6) n = bodyCurve(normalize(v_body), v_st, v_extra.y);
   float aa = clamp(length(fwidth(v_st)) * .6, .006, .5);
   s_dx = dFdx(v_spot);
   s_dy = dFdy(v_spot);
@@ -386,12 +400,8 @@ void main() {
   Look look = Look(base, 0.0, 1.0);
   if (kind == 37) look.colour = carriageway(base, v_st, v_size.x, v_size.y, v_kind.y, v_extra.x, v_extra.y, range);
   else if (kind == 38) look.colour = pavementAt(base, v_st, v_size.x, seed, v_extra.y, range);
-  else if (kind == 39) look.colour = asphaltAt(base, v_spot);
-  else if (kind == 6) {
-    look = streetObject(base, v_st, v_size, v_kind.y, v_extra.y, range, n, toEye);
-    // Little of the sky reaches under a car.
-    if (v_extra.y <= 1 && v_size.x > 1.5) open = mix(.40, 1.0, smoothstep(.12, .75, v_st.y + max(n.z, 0.0)));
-  }
+  else if (kind == 39) look.colour = asphaltAt((v_extra.y & 112) == 0 ? base * 1.12 : base, v_spot);
+  else if (kind == 6) look = streetObject(base, v_st, v_extra.y);
   else if (kind == 36 || kind == 32) look.colour = homeDrive(base, v_st, v_size.x, seed, kind == 36, range);
   else if (kind >= 30) {
     look.colour = shadeRoad(base, v_st, v_size.x, v_size.y, float(kind - 30), range);
@@ -414,10 +424,18 @@ void main() {
     float grey = dot(photo, vec3(.3, .59, .11));
     photo = mix(photo, vec3(grey) * vec3(1.03, 1.0, .96), clamp((photo.b - max(photo.r, photo.g)) / max(grey, .02) * 6.0, 0.0, .9));
     // Shingles are quiet greys and browns. A stronger colour comes from the trees beside them.
-    if (kind == 20) photo = mix(vec3(dot(photo, vec3(.3, .59, .11))) * vec3(1.04, 1.0, .95), photo, mix(.45, 1.0, far));
+    if (kind == 20) {
+      // Taken at noon and exposed for lawns, every shingle comes out pale. The curve gives back the spread
+      // between a charcoal roof, a grey one and a brown one, and keeps which is which.
+      grey = dot(photo, vec3(.3, .59, .11));
+      vec3 hue = clamp(photo / max(grey, .02), .6, 1.5);
+      vec3 true_ = mix(vec3(1.0), hue, .9) * clamp(1.02 * grey * grey + .02, .14, .48);
+      photo = mix(true_ / .70, photo, far);
+    }
     else if (kind == 21 && base.r - base.b > .30) photo = mix(base * (.4 + .9 * dot(photo, vec3(.3, .59, .11))) , photo, mix(.4, 1.0, far));
     photo = max(photo * mix(.70, 1.0, far), base * .35);
-    vec3 roof = mix(base, photo, known);
+    // Until the photograph is there, or where it shows only trees, a shingle of the usual grey.
+    vec3 roof = mix(kind == 20 ? base * 1.3 : base, photo, known);
     // From below, the boards under the eaves.
     if (dot(n, toEye) < 0.0) {
       n = -n;
@@ -465,11 +483,24 @@ void main() {
       look.gloss = smoothstep(wall * .72, wall * .45, lum) * (1.0 - smoothstep(300.0, 900.0, range));
     }
     // Daylight fades under the eaves and close to the ground.
-    open = mix(.62, 1.0, smoothstep(0.0, 2.6, v_st.y)) * mix(.80, 1.0, smoothstep(0.0, .9, abs(v_size.y - v_st.y)));
+    open = mix(.50, 1.0, smoothstep(0.0, 2.6, v_st.y)) * mix(.62, 1.0, smoothstep(0.0, 1.1, abs(v_size.y - v_st.y)));
   }
+  // Shingles are stone chips on tar: the palest give back a third of the light. The photograph, taken
+  // in full sun, calls them near white. Dark ones stay as they are.
+  float tar = (kind == 20 || kind == 21) ? 1.0 - pictured : 0.0;
   // White boards and shingles in the sun are no whiter than concrete.
   bool home = kind <= 5 || kind == 12;
   vec3 albedo = linear(look.colour) * (home ? .72 : kind < 20 ? .80 : kind < 30 ? mix(.76, .88, pictured) : .88) * s_scan.tint;
+  // This sun is golden, and under it grey chips would look like straw.
+  if (kind == 20) albedo *= mix(vec3(1.0), vec3(.95, .99, 1.08), tar);
+  if (tar > 0.0) albedo *= mix(1.0, 1.0 / (1.0 + 1.3 * dot(albedo, vec3(.3, .59, .11))), tar);
+  // House paint and brick fired by the thousand are earth colours. The square of the display curve makes them glow.
+  if (home || tar > 0.0) {
+    // Fired clay is darker than a paint chart makes it.
+    if (kind == 2) albedo *= .78;
+    float grey = dot(albedo, vec3(.3, .59, .11)), strong = (max(albedo.r, max(albedo.g, albedo.b)) - min(albedo.r, min(albedo.g, albedo.b))) / max(grey, .01);
+    albedo = mix(vec3(grey), albedo, mix(1.0, 1.0 / (1.0 + .28 * strong), home ? 1.0 : tar));
+  }
   // The photograph has the sun in it already. Lit again, roofs would jump to near white on the way down.
   albedo *= mix(vec3(1.0), 1.27 / (SUN_COLOUR * max(u_sun.z, .2) + SKY_COLOUR), pictured);
   // Roofs in a tower's shade are photographed blue. Low down they get their shade here instead.
@@ -501,22 +532,22 @@ void main() {
     vec3 bounce = reflect(ray, n);
     float mirror = .05 + .95 * pow(1.0 - max(dot(n, -ray), 0.0), 5.0);
     vec3 sky = skyAt(bounce, u_sun);
-    bool car = kind == 6 && v_extra.y <= 3;
+    // Enamel and glass in the street mirror all of it under a clear layer.
+    bool clear = kind == 6 && v_extra.y <= 3;
     // No pane hangs quite true, so each mirrors another piece of the street.
     if (home) bounce = normalize(bounce + vec3(tileGrain(v_st * .9) - .5, tileGrain(v_st * .9 + 7.0) - .5, 0.0) * .05);
     // Homes look out on trees and other homes, not on an empty horizon.
     float line = home ? skyline(bounce) : 0.0;
-    sky = mix(home ? vec3(.15, .17, .12) : vec3(.12, .12, .11), sky, smoothstep(line - .08 + line * .5, line + .05, bounce.z));
-    if (home && range < 120.0) sky = mix(sky, streetSeen(bounce) * 1.15, .55 * smoothstep(.45, .10, bounce.z));
-    if (car) {
-      // Lacquer over paint: a clear layer that mirrors the whole street.
+    // Leaves let some sky through, and are darker inside than on top.
+    vec3 yonder = home ? vec3(.075, .095, .055) * (.55 + 1.5 * tileGrain(vec2(atan(bounce.y, bounce.x) * 46.0, bounce.z * 34.0))) : vec3(.12, .12, .11);
+    sky = mix(yonder, sky, home ? smoothstep(line - .015, line + .03, bounce.z) : smoothstep(-.08, .05, bounce.z));
+    if (home && range < 120.0) sky = mix(sky, streetSeen(bounce) * 1.15, .55 * smoothstep(.12, .02, bounce.z));
+    if (clear) {
       sky = range < 90.0 ? streetSeen(bounce) : mix(vec3(.16, .15, .14), sky, smoothstep(.2, .7, bounce.z));
-      // Glass that leans back would show little but sky, and hide who sits behind it.
-      if (v_extra.y == 1) sky *= mix(.5, 1.0, mirror);
       mirror += .035;
     }
-    sky += SUN_COLOUR * pow(max(dot(bounce, u_sun), 0.0), 600.0) * (car ? 30.0 : 6.0) * reach;
-    lit = mix(lit, sky, clamp(mirror + (kind == 9 ? .28 : home ? .36 : car ? 0.0 : .08), 0.0, 1.0) * look.gloss);
+    sky += SUN_COLOUR * pow(max(dot(bounce, u_sun), 0.0), 600.0) * (clear ? 30.0 : 6.0) * reach;
+    lit = mix(lit, sky, clamp(mirror + (kind == 9 ? .28 : home ? .42 : clear ? 0.0 : .08), 0.0, 1.0) * look.gloss);
   }
   lit += h_lamp;
   // From high up a road is the road in the photograph.
@@ -527,4 +558,13 @@ void main() {
     lit = mix(lit, air.rgb * 1.12 * mix(1.0, cloudShade(v_place), .55), view);
   }
   out_FragColor = vec4(toDisplay(throughAir(lit, toEye * (1.0 - .65 * view), v_place.z)), mix(skyShare(n, open * 1.15, facing * sunny), 1.0, look.gloss * .7));
+}
+
+void main() {
+  vec3 toEye = u_camera - v_place;
+  float range = length(toEye);
+  vec3 n = normalize(v_facing);
+  // Written as a choice, because the graphics card finishes a pixel that only says discard.
+  if (turnedAway(n, toEye, range, v_kind.x) || behindFront()) discard;
+  else paint(toEye, range, n);
 }`]

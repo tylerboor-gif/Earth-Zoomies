@@ -1,0 +1,380 @@
+"""Makes the materials of homes, streets and roofs. Run by ZoomiesCore, see zoomies_runner.py.
+
+The pictures in Art are the scans of the browser game (public/world/surfaces, tools/surfaces/bake.py): "colour", and "form" with the
+slope to the right and up in red and green and the height in blue. A corner's colour is the paint of its own building, as sRGB bytes.
+Texture coordinates are metres along and up the wall, or along the eave and up the roof.
+"""
+from pathlib import Path
+
+import unreal
+
+VERSION = 3
+HOME = "/ZoomiesWorld/Materials"
+ART = Path(__file__).resolve().parents[2] / "Art"
+EDIT = unreal.MaterialEditingLibrary
+
+# Name in Art: metres that one picture covers, average colour, linear. From src/surfaces/catalog in the browser game.
+SCANS = {
+    "boards": (1.5, (0.0618, 0.0586, 0.0507)), "brick": (1.4, (0.2824, 0.1389, 0.0842)), "ashlar": (2.0, (0.2668, 0.2309, 0.1697)),
+    "rubble": (1.7, (0.178, 0.1532, 0.1325)), "stucco": (1.8, (0.4335, 0.4283, 0.4096)), "cast": (4.0, (0.0911, 0.0847, 0.071)),
+    "concrete": (2.4, (0.1579, 0.1368, 0.1018)), "broomed": (2.0, (0.1513, 0.113, 0.0738)), "asphalt": (2.0, (0.056, 0.0443, 0.0346)),
+    "shingles": (2.0, (0.1095, 0.1028, 0.0951)), "slate": (3.0, (0.3026, 0.2583, 0.1973)), "clay": (2.5, (0.3171, 0.0849, 0.023)),
+    "limestone": (1.23, (0.4992, 0.4806, 0.3497)), "soil": (1.0, (0.1848, 0.1468, 0.0786)),
+}
+
+# Every number has an f: a double stops the Mac's shader compiler.
+START = """
+float3 Paint = pow(max(Tint, 0.0f), 2.2f);
+float3 Wear = lerp(float3(1.0f, 1.0f, 1.0f), clamp(Scan / Average, 0.25f, 2.6f), Share);
+float Grey = dot(Wear, float3(0.3f, 0.59f, 0.11f));
+Wear = lerp(float3(Grey, Grey, Grey), Wear, 0.55f);
+float3 Colour = Paint * Wear;
+float2 Lean = (Form.xy * 2.0f - 1.0f) * Depth;
+float Rough = RoughBase;
+"""
+# The mesh gives its own axes: x along the wall and y up it, as the pictures' slopes are written.
+END = """
+Normal = normalize(float3(Lean, 1.0f));
+Roughness = saturate(Rough);
+return saturate(Colour);
+"""
+SIDING = """
+float Row = UV.y / 0.127f;
+float At = frac(Row);
+float Fine = max(fwidth(Row), 0.0001f);
+float Clear = 1.0f - smoothstep(0.12f, 0.45f, Fine);
+Lean.y += 0.13f * Clear;
+Colour *= 1.0f - 0.62f * smoothstep(0.90f - Fine, 0.985f, At) * Clear;
+float Id = frac(sin(floor(Row) * 12.9f) * 4375.5f);
+float Joint = abs(frac(UV.x / 3.66f + Id * 5.0f) - 0.5f) * 3.66f;
+Colour *= 1.0f - 0.25f * (1.0f - smoothstep(0.0015f, 0.004f, Joint)) * Clear;
+Colour *= 1.0f + (Id - 0.5f) * 0.05f * Clear;
+"""
+BATTENS = """
+float Across = (frac(UV.x / 0.405f) - 0.5f) * 0.405f;
+float Fine = max(fwidth(UV.x), 0.0001f);
+float Clear = 1.0f - smoothstep(0.04f, 0.16f, Fine);
+Lean.x += sign(Across) * 0.9f * (1.0f - smoothstep(0.003f, 0.006f + Fine, abs(abs(Across) - 0.022f))) * Clear;
+Colour *= 1.0f - 0.30f * step(0.022f, Across) * (1.0f - smoothstep(0.022f, 0.040f, Across)) * Clear;
+"""
+SHINGLES = """
+float Course = floor(UV.y / 0.145f);
+float Shift = frac(sin(Course * 78.2f) * 437.5f);
+float Tab = frac(sin(dot(float2(floor(UV.x / 0.31f + Shift * 7.0f), Course), float2(12.98f, 78.23f))) * 4375.5f);
+float Fine = max(fwidth(UV.y), 0.0001f);
+float Clear = 1.0f - smoothstep(0.05f, 0.16f, Fine);
+Colour *= 1.0f + (Tab - 0.5f) * 0.30f * Clear;
+Colour *= 1.0f - 0.40f * smoothstep(0.86f, 0.98f, frac(UV.y / 0.145f)) * Clear;
+"""
+SEAMS = """
+float Across = (frac(UV.x / 0.42f) - 0.5f) * 0.42f;
+float Fine = max(fwidth(UV.x), 0.0001f);
+float Clear = 1.0f - smoothstep(0.05f, 0.2f, Fine);
+Lean.x += sign(Across) * 1.2f * (1.0f - smoothstep(0.010f, 0.016f + Fine, abs(Across))) * Clear;
+"""
+SPLASH = """
+Colour *= lerp(float3(1.0f, 1.0f, 1.0f), float3(0.78f, 0.72f, 0.62f), 0.35f * saturate(1.0f - UV.y / 0.7f) * step(0.0f, UV.y));
+"""
+# Kinds of ground from skin.js in the corner's fourth number: 32 asphalt, 33 dirt, 36 and 38 concrete, 37 the street.
+PAVING = """
+float Kind = Kinds * 255.0f;
+if (Kind > 35.5f && Kind < 36.5f || Kind > 37.5f)
+{
+    float Slab = abs(frac(UV.y / 1.5f) - 0.5f) * 1.5f;
+    Colour *= 1.0f - 0.35f * smoothstep(0.735f, 0.747f, Slab) * (1.0f - smoothstep(0.02f, 0.08f, fwidth(UV.y)));
+}
+else Rough = 0.82f;
+"""
+FACADE = """
+float Pack = floor(Kinds * 255.0f + 0.5f);
+float Family = fmod(Pack, 16.0f), Role = fmod(floor(Pack / 16.0f), 4.0f), Shops = step(64.0f, Pack);
+bool Ground = UV.y < 0.0f;
+float2 Cell = floor(UV), P = frac(UV) - 0.5f;
+float2 Half = float2(0.24f, 0.30f);
+if (Family > 0.5f && Family < 1.5f) Half = float2(0.40f, 0.36f);
+if (Family > 1.5f && Family < 2.5f) Half = float2(0.36f, 0.42f);
+if (Family > 2.5f && Family < 3.5f) Half = float2(0.60f, 0.28f);
+if (Family > 3.5f && Family < 5.5f) Half = float2(0.485f, 0.43f);
+if (Family > 5.5f && Family < 7.5f) Half = float2(0.44f, 0.41f);
+if (Role > 0.5f && !(Family > 3.5f && Family < 5.5f)) Half = float2(0.17f, 0.25f);
+if (Ground) Half = Shops > 0.5f ? float2(0.44f, 0.34f) : float2(0.28f, 0.30f);
+if (Role > 1.5f) Half = float2(0.0f, 0.0f);
+float2 Fine = max(fwidth(UV), 0.0001f);
+float2 Sharp = saturate((Half - abs(P)) / Fine + 0.5f);
+// Where windows get smaller than pixels only their share is left, so far towers don't shimmer.
+float2 Share2 = lerp(Sharp, min(Half * 2.0f, 1.0f), smoothstep(0.25f, 0.70f, Fine));
+float Open = Share2.x * Share2.y;
+float Id = frac(sin(dot(Cell, float2(41.31f, 289.17f))) * 7351.3f);
+float3 Pane = lerp(float3(0.030f, 0.036f, 0.042f), float3(0.16f, 0.15f, 0.13f), step(0.72f, Id) * 0.7f);
+Colour = lerp(Colour, Pane, Open);
+Rough = lerp(Rough, 0.08f, Open);
+Lean *= 1.0f - Open;
+"""
+# A room behind the pane: curtains, walls, a floor and a ceiling, found by following the line of sight.
+GLASS = """
+float2 Half = max(Tint.yz * 255.0f / 80.0f, 0.05f);
+float Id = Tint.x, Kind = Kinds * 255.0f;
+float3 Ray = normalize(-Look);
+float Ahead = max(-Ray.z, 0.05f);
+float2 Into = Ray.xy / Ahead;
+float Pull = frac(Id * 23.7f), Cloth = 0.0f;
+float2 Near = UV + Into * 0.10f;
+float3 Fabric = lerp(float3(0.66f, 0.63f, 0.55f), float3(0.34f, 0.28f, 0.21f), step(0.62f, frac(Id * 3.7f)));
+if (Kind < 0.5f)
+{
+    float Which = frac(Id * 7.31f);
+    if (Which < 0.34f)
+    {
+        Cloth = step(Half.y * (1.0f - 2.0f * smoothstep(0.0f, 0.9f, Pull * 0.8f)), Near.y);
+        Fabric *= 0.60f + 0.40f * lerp(frac(Near.y / 0.05f), 0.5f, smoothstep(0.01f, 0.04f, fwidth(UV.y)));
+    }
+    else if (Which < 0.90f)
+    {
+        Cloth = smoothstep(-0.012f, 0.012f, abs(Near.x) - Half.x * (0.38f + 0.34f * Pull));
+        Fabric *= 0.74f + 0.26f * sin(Near.x * 62.0f) * (1.0f - smoothstep(0.02f, 0.06f, fwidth(UV.x)));
+    }
+}
+float2 Wall = Half + float2(0.9f, Into.y > 0.0f ? 0.4f : 1.0f);
+float2 Reach = (sign(Into) * Wall - UV) / (sign(Into) * max(abs(Into), 0.001f));
+float Deep = min(3.5f, min(Reach.x, Reach.y));
+float3 Room = Reach.y <= Deep + 0.001f ? (Into.y > 0.0f ? float3(0.34f, 0.33f, 0.30f) : float3(0.11f, 0.06f, 0.035f)) : lerp(float3(0.27f, 0.23f, 0.18f), float3(0.15f, 0.19f, 0.20f), step(0.6f, frac(Id * 41.0f)));
+Room *= lerp(0.40f, 0.05f, smoothstep(0.1f, 2.6f, Deep));
+if (Kind > 1.5f && Kind < 2.5f)
+{
+    float2 Lead = frac(UV / float2(0.19f, 0.26f) + 0.5f);
+    float Hue = frac(sin(dot(floor(UV / float2(0.19f, 0.26f) + 0.5f), float2(41.3f, 289.1f))) * 7351.3f);
+    Room = Hue < 0.3f ? float3(0.09f, 0.02f, 0.015f) : Hue < 0.6f ? float3(0.015f, 0.03f, 0.10f) : float3(0.10f, 0.065f, 0.015f);
+    Room *= step(0.06f, min(Lead.x, Lead.y));
+}
+Normal = float3(0.0f, 0.0f, 1.0f);
+Roughness = 0.045f;
+return saturate(lerp(Room, Fabric * 0.42f, Cloth));
+"""
+
+# Material: scan, share of the scan's own colour, depth of its form, roughness, metal, and what is drawn on top.
+SLOTS = {
+    "Siding": ("stucco", 0.25, 0.25, 0.62, 0.0, SIDING + SPLASH), "Battens": ("stucco", 0.25, 0.25, 0.62, 0.0, BATTENS + SPLASH),
+    "Shakes": ("shingles", 0.7, 0.8, 0.85, 0.0, ""), "Brick": ("brick", 0.85, 1.0, 0.86, 0.0, SPLASH), "Stone": ("ashlar", 0.85, 1.0, 0.86, 0.0, SPLASH),
+    "Stucco": ("stucco", 0.8, 0.8, 0.88, 0.0, SPLASH), "Concrete": ("cast", 0.7, 0.8, 0.80, 0.0, ""), "Tile": ("stucco", 0.3, 0.2, 0.35, 0.0, ""),
+    "Metal": ("stucco", 0.15, 0.1, 0.42, 0.6, ""), "Barn": ("boards", 0.8, 1.0, 0.80, 0.0, BATTENS), "Foundation": ("concrete", 0.7, 0.8, 0.88, 0.0, SPLASH),
+    "Trim": ("stucco", 0.12, 0.12, 0.48, 0.0, ""), "Door": ("stucco", 0.10, 0.10, 0.42, 0.0, ""), "RoofShingle": ("shingles", 0.8, 1.0, 0.92, 0.0, SHINGLES),
+    "RoofTile": ("clay", 0.6, 1.0, 0.80, 0.0, ""), "RoofMetal": ("stucco", 0.15, 0.1, 0.40, 0.7, SEAMS), "RoofFlat": ("concrete", 0.8, 0.7, 0.90, 0.0, ""),
+    "Facade": ("limestone", 0.4, 0.4, 0.80, 0.0, FACADE), "Paving": ("asphalt", 0.7, 0.8, 0.86, 0.0, PAVING), "Soil": ("soil", 0.9, 1.0, 0.95, 0.0, ""),
+}
+
+
+def texture(name, colour, kind="jpg"):
+    path = f"{HOME}/Scans/{name}"
+    task = unreal.AssetImportTask()
+    task.set_editor_property("filename", str(ART / f"{name}.{kind}"))
+    task.set_editor_property("destination_path", f"{HOME}/Scans")
+    task.set_editor_property("destination_name", name)
+    task.set_editor_property("automated", True)
+    task.set_editor_property("replace_existing", True)
+    task.set_editor_property("save", False)
+    unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
+    found = unreal.load_asset(path)
+    if not found:
+        raise RuntimeError(f"{name}.{kind} could not be imported")
+    found.set_editor_property("srgb", colour)
+    found.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_DEFAULT if colour else unreal.TextureCompressionSettings.TC_BC7)
+    unreal.EditorAssetLibrary.save_loaded_asset(found)
+    return found
+
+
+def node(material, kind, x, y, **values):
+    made = EDIT.create_material_expression(material, kind, x, y)
+    for name, value in values.items():
+        made.set_editor_property(name, value)
+    return made
+
+
+def join(one, out, other, into):
+    if not EDIT.connect_material_expressions(one, out, other, into):
+        raise RuntimeError(f"{one.get_name()}.{out} does not fit {other.get_name()}.{into}")
+
+
+def custom(material, code, inputs, *more):
+    outputs = []
+    for name, kind in (("Normal", unreal.CustomMaterialOutputType.CMOT_FLOAT3), ("Roughness", unreal.CustomMaterialOutputType.CMOT_FLOAT1), *more):
+        one = unreal.CustomOutput()
+        one.set_editor_property("output_name", name)
+        one.set_editor_property("output_type", kind)
+        outputs.append(one)
+    names = []
+    for name in inputs:
+        one = unreal.CustomInput()
+        one.set_editor_property("input_name", name)
+        names.append(one)
+    made = node(material, unreal.MaterialExpressionCustom, -300, 0, code=code, output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT3, inputs=names, additional_outputs=outputs)
+    for name, (one, out) in inputs.items():
+        join(one, out, made, name)
+    return made
+
+
+def material(name):
+    path = f"{HOME}/M_{name}"
+    if unreal.EditorAssetLibrary.does_asset_exist(path):
+        made = unreal.load_asset(path)
+        EDIT.delete_all_material_expressions(made)
+    else:
+        made = unreal.AssetToolsHelpers.get_asset_tools().create_asset(f"M_{name}", HOME, unreal.Material, unreal.MaterialFactoryNew())
+    if not made:
+        raise RuntimeError(f"M_{name} could not be made")
+    return made
+
+
+def finish(made, drawn, metal, specular=0.5):
+    properties = unreal.MaterialProperty
+    for out, into in (("return", properties.MP_BASE_COLOR), ("Normal", properties.MP_NORMAL), ("Roughness", properties.MP_ROUGHNESS)):
+        # The first output of a custom node has no name of its own in some versions.
+        if not EDIT.connect_material_property(drawn, out, into) and not (out == "return" and EDIT.connect_material_property(drawn, "", into)):
+            raise RuntimeError(f"{made.get_name()}: {out} could not be connected")
+    for value, into, y in ((metal, properties.MP_METALLIC, 300), (specular, properties.MP_SPECULAR, 380)):
+        EDIT.connect_material_property(node(made, unreal.MaterialExpressionConstant, -300, y, r=value), "", into)
+    EDIT.recompile_material(made)
+    unreal.EditorAssetLibrary.save_loaded_asset(made)
+
+
+def solid(name, scan, share, depth, rough, metal, extra, textures):
+    made = material(name)
+    metres, average = SCANS[scan]
+    uv = node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 0)
+    scaled = node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 200, u_tiling=1.0 / metres, v_tiling=-1.0 / metres)
+    tint = node(made, unreal.MaterialExpressionVertexColor, -1100, -200)
+    pictures = []
+    for y, kind, sampler in ((0, "colour", unreal.MaterialSamplerType.SAMPLERTYPE_COLOR), (300, "form", unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)):
+        one = node(made, unreal.MaterialExpressionTextureSample, -800, y, texture=textures[f"T_{scan}_{kind}"], sampler_type=sampler)
+        join(scaled, "", one, "UVs")
+        pictures.append(one)
+    numbers = "".join(f"const float {key} = {value:.4f}f;\n" for key, value in (("Share", share), ("Depth", depth), ("RoughBase", rough)))
+    numbers += "const float3 Average = float3({:.4f}f, {:.4f}f, {:.4f}f);\n".format(*average)
+    drawn = custom(made, numbers + START + extra + END, {"UV": (uv, ""), "Tint": (tint, ""), "Kinds": (tint, "A"), "Scan": (pictures[0], "RGB"), "Form": (pictures[1], "RGB")})
+    finish(made, drawn, metal)
+
+
+def glass():
+    made = material("Glass")
+    uv = node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 0)
+    tint = node(made, unreal.MaterialExpressionVertexColor, -1100, -200)
+    camera = node(made, unreal.MaterialExpressionCameraVectorWS, -1100, 200)
+    turned = node(made, unreal.MaterialExpressionTransform, -800, 200, transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD, transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_TANGENT)
+    join(camera, "", turned, "")
+    finish(made, custom(made, GLASS, {"UV": (uv, ""), "Tint": (tint, ""), "Kinds": (tint, "A"), "Look": (turned, "")}), 0.0, 1.0)
+
+
+# The photograph shows what grows and lies where. Close by, a scan of soil breaks up its large pixels.
+GROUND = """
+float3 Photo = lerp(pow(max(Tint, 0.0f), 2.2f), Picture, HasPhoto);
+float Close = 1.0f - smoothstep(1500.0f, 9000.0f, Away);
+float Grain = dot(clamp(Scan / float3(0.1848f, 0.1468f, 0.0786f), 0.3f, 2.2f), float3(0.3f, 0.59f, 0.11f));
+float Green = saturate((Photo.g - max(Photo.r, Photo.b)) * 12.0f + 0.5f);
+float2 Lean = (Form.xy * 2.0f - 1.0f) * 0.8f * Close;
+Normal = normalize(float3(Lean, 1.0f));
+Roughness = 0.95f;
+return saturate(Photo * lerp(1.0f, lerp(0.75f, 0.55f, Green) + lerp(0.25f, 0.45f, Green) * Grain, Close));
+"""
+
+
+def ground(textures):
+    made = material("Ground")
+    made.set_editor_property("tangent_space_normal", True)
+    uv = node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 0)
+    # A tile is some two kilometres wide, in steps of its own width.
+    scaled = node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 200, u_tiling=1400.0, v_tiling=-1400.0)
+    tint = node(made, unreal.MaterialExpressionVertexColor, -1100, -200)
+    away = node(made, unreal.MaterialExpressionPixelDepth, -800, 600)
+    has = node(made, unreal.MaterialExpressionScalarParameter, -800, 700, parameter_name="HasPhoto", default_value=0.0)
+    photo = node(made, unreal.MaterialExpressionTextureSampleParameter2D, -800, -300, parameter_name="Photo",
+                 texture=unreal.load_asset("/Engine/EngineResources/WhiteSquareTexture"), sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    join(uv, "", photo, "UVs")
+    inputs = {"Picture": (photo, "RGB"), "Tint": (tint, ""), "Away": (away, ""), "HasPhoto": (has, "")}
+    for y, name, kind, sampler in ((0, "Scan", "colour", unreal.MaterialSamplerType.SAMPLERTYPE_COLOR), (300, "Form", "form", unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)):
+        one = node(made, unreal.MaterialExpressionTextureSample, -800, y, texture=textures[f"T_soil_{kind}"], sampler_type=sampler)
+        join(scaled, "", one, "UVs")
+        inputs[name] = (one, "RGB")
+    finish(made, custom(made, GROUND, inputs), 0.0, 0.2)
+
+
+# Tone: how light and how warm the photograph shows this crown, and a number of its own.
+LEAF_TINT = """
+float3 Warm = lerp(float3(0.88f, 1.0f, 1.08f), float3(1.14f, 1.0f, 0.82f), Warmth);
+float3 Tone = lerp(0.70f, 1.30f, Lightness) * Warm * (0.80f + 0.40f * frac(Seed * 31.7f));
+Tone *= lerp(float3(0.84f, 0.97f, 1.12f), float3(1.08f, 1.02f, 0.86f), frac(Seed * 57.3f));
+"""
+# A card shows its twig several times, every other one mirrored. The corners say which twig of the sheet: see modelOf in place/trees.js.
+LEAVES = LEAF_TINT + """
+float Cell = floor(Tint.g * 255.0f / 16.0f + 0.5f);
+float Times = max(1.0f, floor(Tint.b * 255.0f / 60.0f + 0.5f));
+float2 Spot = UV * Times;
+float2 Part = min(floor(Spot), Times - 1.0f);
+float2 In = Spot - Part;
+if (fmod(Part.x + Part.y, 2.0f) > 0.5f) In.x = 1.0f - In.x;
+float2 At = (float2(fmod(Cell, 4.0f), floor(Cell / 4.0f)) + clamp(In, 0.004f, 0.996f)) * 0.25f;
+float4 Leaf = Texture2DSampleGrad(Sheet, SheetSampler, At, ddx(UV) * Times * 0.17f, ddy(UV) * Times * 0.17f);
+Normal = float3(0.0f, 0.0f, 1.0f);
+Roughness = 0.72f;
+Opacity = Leaf.a;
+float3 Colour = saturate(Leaf.rgb * Tone * 1.25f * lerp(0.45f, 1.0f, Tint.r));
+Through = Colour * float3(1.02f, 1.04f, 0.50f) * 0.55f;
+return Colour;
+"""
+FAR_TREE = LEAF_TINT + """
+float4 Leaf = Texture2DSample(Sheet, SheetSampler, UV);
+Normal = float3(0.0f, 0.0f, 1.0f);
+Roughness = 0.85f;
+Opacity = Leaf.a * 1.25f;
+float3 Colour = saturate(Leaf.rgb * Tone * 1.35f);
+Through = Colour * 0.35f;
+return Colour;
+"""
+BARK = """
+float Strip = floor(Tint.g * 255.0f / 32.0f + 0.5f);
+float Across = abs(frac(UV.x * 0.5f) - 0.5f) * 2.0f;
+float2 At = float2((Strip + 0.02f + 0.96f * Across) / 8.0f, -UV.y);
+Normal = float3(0.0f, 0.0f, 1.0f);
+Roughness = 0.92f;
+return Texture2DSampleGrad(Sheet, SheetSampler, At, ddx(UV) / float2(8.0f, 1.0f), ddy(UV) / float2(8.0f, 1.0f)).rgb * lerp(0.45f, 1.0f, Tint.r);
+"""
+
+
+def tree(name, code, sheet, leaves):
+    made = material(name)
+    made.set_editor_property("used_with_instanced_static_meshes", True)
+    uv = node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 0)
+    tint = node(made, unreal.MaterialExpressionVertexColor, -1100, -200)
+    inputs = {"UV": (uv, ""), "Tint": (tint, ""), "Sheet": (node(made, unreal.MaterialExpressionTextureObject, -800, 0, texture=sheet), "")}
+    if not leaves:
+        finish(made, custom(made, code, inputs), 0.0, 0.2)
+        return
+    made.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
+    made.set_editor_property("two_sided", True)
+    made.set_editor_property("opacity_mask_clip_value", 0.42)
+    made.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE)
+    for index, (kind, usual) in enumerate((("Lightness", 0.5), ("Warmth", 0.5), ("Seed", 0.3))):
+        inputs[kind] = (node(made, unreal.MaterialExpressionPerInstanceCustomData, -800, 200 + index * 100, data_index=index, const_default_value=usual), "")
+    drawn = custom(made, code, inputs, ("Opacity", unreal.CustomMaterialOutputType.CMOT_FLOAT1), ("Through", unreal.CustomMaterialOutputType.CMOT_FLOAT3))
+    for out, into in (("Opacity", unreal.MaterialProperty.MP_OPACITY_MASK), ("Through", unreal.MaterialProperty.MP_SUBSURFACE_COLOR)):
+        if not EDIT.connect_material_property(drawn, out, into):
+            raise RuntimeError(f"M_{name}: {out} could not be connected")
+    finish(made, drawn, 0.0, 0.25)
+
+
+def run():
+    textures = {}
+    for scan in sorted({values[0] for values in SLOTS.values()}):
+        for kind in ("colour", "form"):
+            name = f"T_{scan}_{kind}"
+            textures[name] = texture(name, kind == "colour")
+    with unreal.ScopedSlowTask(len(SLOTS) + 3, "Making the materials of homes and streets") as task:
+        for name, values in SLOTS.items():
+            task.enter_progress_frame(1, name)
+            solid(name, *values, textures)
+        task.enter_progress_frame(1, "Trees")
+        tree("Bark", BARK, texture("T_bark", True), False)
+        tree("Leaves", LEAVES, texture("T_sprays", True, "png"), True)
+        tree("TreeFar", FAR_TREE, texture("T_trees_far", True, "png"), True)
+        task.enter_progress_frame(1, "Ground")
+        ground(textures)
+        task.enter_progress_frame(1, "Glass")
+        glass()

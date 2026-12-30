@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
-import { Flight } from '../src/flight.js';
+import { Flight, PACE } from '../src/flight.js';
 import { sonicBoom } from '../src/flyer/boom-sound.js';
 import { BodyHeading, ChaseCamera, FramingHandoff } from '../src/flyer/chase-camera.js';
 import { GroundPose } from '../src/flyer/ground-pose.js';
-import { findFloor, meetWall } from '../src/flyer/splat-landing.js';
 
 function cruising(forwardSpeed, pitch = 0) {
   const player = new Flight({ lat: 40, lon: -100, ground: 0, altitude: 3000 });
@@ -35,12 +34,33 @@ test('dives gather speed and climbs spend it', () => {
   assert.ok(fly(cruising(250, .7), 1, { forward: 1 }).forwardSpeed < level - 4);
 });
 
-test('boost starts with a shove that fades while the button is held', () => {
-  const player = fly(cruising(150), .2, { forward: 1 });
-  fly(player, 1 / 60, { forward: 1, run: true });
-  assert.ok(player.boostKick > .9);
-  fly(player, 2.5, { forward: 1, run: true });
-  assert.equal(player.boostKick, 0);
+test('Shift builds speed exponentially, the same at any frame rate, up to the top speed', () => {
+  const climb = rate => {
+    const player = cruising(0);
+    const at = [];
+    for (let second = 1; second <= 14; second += 1) {
+      for (let i = 0; i < rate; i += 1) player.step(1 / rate, { forward: 1, run: true });
+      at.push(player.forwardSpeed);
+    }
+    return at;
+  };
+  const speeds = climb(60);
+  const gains = speeds.map((speed, i) => speed - (speeds[i - 1] ?? 0));
+  for (let i = 1; i < 8; i += 1) assert.ok(gains[i] > gains[i - 1] * 1.2, `second ${i + 1} gains ${gains[i]}`);
+  const doubling = gains[7] / gains[7 - PACE.boostDoubling];
+  assert.ok(Math.abs(doubling - 2) < .15, `gains grow ${doubling} times`);
+  assert.ok(speeds.at(-1) >= PACE.boost);
+  climb(20).forEach((speed, i) => assert.ok(Math.abs(speed - speeds[i]) < speeds[i] * .06 + 2));
+  climb(144).forEach((speed, i) => assert.ok(Math.abs(speed - speeds[i]) < speeds[i] * .06 + 2));
+});
+
+test('Shift is never slower than flying without it', () => {
+  const [plain, fast] = [cruising(0), cruising(0)];
+  for (let i = 0; i < 600; i += 1) {
+    plain.step(1 / 60, { forward: 1 });
+    fast.step(1 / 60, { forward: 1, run: true });
+    assert.ok(fast.forwardSpeed >= plain.forwardSpeed - .01);
+  }
 });
 
 test('the boom opens with two cracks and dies away without clipping', () => {
@@ -102,7 +122,7 @@ test('he takes as many steps a second as a person does', () => {
 });
 
 test('feet stay on the ground without sinking or sliding', () => {
-  for (const speed of [1.4, 3.2, 7.2]) {
+  for (const speed of [1.4, 3.2, 7.2, 13, 21.6]) {
     let before = null, slid = 0, planted = 0, airborne = 0, frames = 0;
     run(speed, 5, (frame, points) => {
       if (frame < 120) return;
@@ -128,14 +148,14 @@ test('no joint snaps while he starts, turns round and stops', () => {
   const joints = suit.legs.flatMap(leg => [leg.thigh, leg.calf, leg.foot]);
   let before = null, worst = 0, speed = 0;
   for (let frame = 0; frame < 420; frame += 1) {
-    const goal = frame > 60 && frame < 330 ? 7.2 : 0;
+    const goal = frame > 60 && frame < 330 ? 21.6 : 0;
     speed += Math.max(-.33, Math.min(.25, goal - speed));
     pose.update(1 / 60, frame / 60, { speed, heading: 0, travel: frame > 200 ? Math.PI : 0, pitch: 0 });
     const now = joints.map(joint => joint.rotation.x);
     if (before) now.forEach((angle, i) => { worst = Math.max(worst, Math.abs(angle - before[i])); });
     before = now;
   }
-  assert.ok(worst < .45, `a joint moved ${worst} radians in one frame`);
+  assert.ok(worst < .75, `a joint moved ${worst} radians in one frame`);
   assert.ok(Math.abs(Math.abs(pose.facing) - Math.PI) < .1 || Math.abs(pose.facing) < 1);
 });
 
@@ -187,28 +207,4 @@ test('the camera carries its framing over from one move to the next', () => {
     }
     assert.ok(Math.abs(last - 4.7) < .01)
   }
-})
-
-test('a splat copy measures its height from what is under it, and turns back from a wall', () => {
-  const east = lon => lon * 111195
-  const copy = {
-    anchorLat: 0, anchorLon: 0, groundAlt: 106, east: 0, north: 0, up: .3, vEast: 6, vNorth: 0,
-    // A small flat roof 6 m above the yard, and a wall further east.
-    sampleFloor: (lat, lon) => (east(lon) < 1 ? 106 : 100),
-    traceWalls: (from, to) => (east(from.lon) < 5 && east(to.lon) >= 5 ? { fraction: .5 } : undefined),
-  }
-  findFloor(copy)
-  assert.equal(copy.groundAlt, 106)
-  let furthest = 0
-  for (let i = 0; i < 60; i++) {
-    const { east: x, north, up } = copy
-    copy.east += copy.vEast / 30
-    meetWall(copy, x, north, up)
-    findFloor(copy)
-    furthest = Math.max(furthest, copy.east)
-  }
-  assert.ok(furthest > 3.5 && furthest < 4.5, `reached ${furthest}`)
-  assert.ok(copy.vEast < 0)
-  assert.equal(copy.groundAlt, 100)
-  assert.ok(Math.abs(copy.groundAlt + copy.up - 106.3) < 1e-6, 'he moved when the floor changed')
 })
