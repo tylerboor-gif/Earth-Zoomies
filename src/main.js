@@ -1215,7 +1215,7 @@ try {
     characterProblem = 'The flyer cannot be drawn on this device, but you can still fly.'
   }
   updateScenery('open', 'Open scenery is active.')
-  const problem = characterProblem ?? (strained ? 'iOS stopped the game, most likely to save memory, so it started again with the light picture.' : undefined)
+  const problem = characterProblem ?? (strained ? `iOS ${shell.graphicsLost ? 'reset the graphics' : 'stopped the game, most likely to save memory'}, so it started again with the light picture.` : undefined)
   if (problem) {
     byId('load-note').textContent = problem
     byId('load-note').hidden = false

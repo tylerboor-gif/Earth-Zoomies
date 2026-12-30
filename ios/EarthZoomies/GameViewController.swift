@@ -7,6 +7,7 @@ final class GameViewController: UIViewController {
     private lazy var server = GameServer(folder: Bundle.main.bundleURL.appendingPathComponent("game"))
     private var web: WKWebView?
     private var closures = 0
+    private var graphicsLost = false
     private let light = UIImpactFeedbackGenerator(style: .light)
     private let heavy = UIImpactFeedbackGenerator(style: .heavy)
 
@@ -83,6 +84,7 @@ final class GameViewController: UIViewController {
             "platform": "ios",
             "memory": Int((Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824).rounded()),
             "closures": closures,
+            "graphicsLost": graphicsLost,
         ]
         let data = (try? JSONSerialization.data(withJSONObject: about)) ?? Data("{}".utf8)
         return "window.EarthZoomiesApp = \(String(decoding: data, as: UTF8.self))"
@@ -106,6 +108,7 @@ final class GameViewController: UIViewController {
     private func startOver(_ reason: String) {
         guard closures < 3 else { return }
         closures += 1
+        graphicsLost = true
         #if DEBUG
         NSLog("GAME graphics lost: %@", reason)
         #endif
@@ -150,6 +153,7 @@ extension GameViewController: WKNavigationDelegate, WKUIDelegate {
     /// iOS closes a page that uses too much memory, but gives no reason. Start again, and tell the game so that it asks
     /// for less. A page that went while the app was out of sight says nothing about the game.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        graphicsLost = false
         if UIApplication.shared.applicationState != .background { closures += 1 }
         open()
     }
