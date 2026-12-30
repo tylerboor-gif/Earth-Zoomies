@@ -35,13 +35,12 @@ public:
 	void StartDrop(const FVector& From);
 	void SetFrozen(bool bInFrozen);
 	/** True while the fall is held up because no ground has loaded below. */
-	bool IsWaiting() const { return bWaiting; }
+	bool IsWaiting() const { return Flight->GetState().bWaiting; }
 
 private:
 	UFUNCTION() void HearEvent(EZoomiesEvent Event, FVector Location, FVector Direction, double Speed, double Strength);
 	void FollowOrigin(const FTransform& OldToNew);
 	void TurnInSpace(double Seconds);
-	void HoldForGround();
 	void ShowFlight(bool bShow);
 
 	UPROPERTY(VisibleAnywhere, Category = "Zoomies") TObjectPtr<UCameraComponent> SpaceCamera;
@@ -51,6 +50,5 @@ private:
 
 	bool bInSpace = true;
 	bool bFrozen = false;
-	bool bWaiting = false;
 	double SpaceLon = 0.0;
 };

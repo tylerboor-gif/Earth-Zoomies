@@ -3,7 +3,6 @@
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/GameInstance.h"
-#include "Engine/HitResult.h"
 #include "EnhancedInputComponent.h"
 #include "ZoomiesCharacterComponent.h"
 #include "ZoomiesChaseCameraComponent.h"
@@ -18,7 +17,6 @@ namespace
 	constexpr double LookDegrees = 1.2;        // Unreal has already scaled the mouse by 0.07
 	constexpr double SpaceHeight = 9000000.0;  // metres
 	constexpr double SpaceLat = 22.0;
-	constexpr double WaitBelow = 1500.0;       // metres above the sea
 }
 
 AZoomiesFlyer::AZoomiesFlyer()
@@ -108,14 +106,13 @@ void AZoomiesFlyer::ShowFlight(bool bShow)
 void AZoomiesFlyer::SetFrozen(bool bInFrozen)
 {
 	bFrozen = bInFrozen;
-	Flight->SetComponentTickEnabled(!bInSpace && !bFrozen && !bWaiting);
+	Flight->SetComponentTickEnabled(!bInSpace && !bFrozen);
 }
 
 void AZoomiesFlyer::WatchFromSpace()
 {
 	// The player may be ready before the flyer is. BeginPlay asks again.
 	if (!Earth) return;
-	bWaiting = false;
 	ShowFlight(false);
 	Laser->SetOn(false);
 	SpaceLon = Earth->GetOrigin().Lon;
@@ -124,7 +121,6 @@ void AZoomiesFlyer::WatchFromSpace()
 
 void AZoomiesFlyer::StartDrop(const FVector& From)
 {
-	bWaiting = false;
 	ShowFlight(true);
 	Flight->StartDrop(From, -FVector::YAxisVector);
 	Camera->Reset();
@@ -132,8 +128,8 @@ void AZoomiesFlyer::StartDrop(const FVector& From)
 
 void AZoomiesFlyer::FollowOrigin(const FTransform& OldToNew)
 {
+	// The camera turns with him.
 	Flight->RebaseWorld(OldToNew);
-	Camera->Reset();
 }
 
 void AZoomiesFlyer::Tick(float Seconds)
@@ -146,7 +142,6 @@ void AZoomiesFlyer::Tick(float Seconds)
 	}
 	if (UZoomiesMusic* Music = UZoomiesMusic::Get(this)) Music->SetSubmerged(Flight->GetState().Move == EZoomiesMove::Underwater);
 	if (bFrozen) return;
-	HoldForGround();
 	Earth->KeepOriginNear(GetActorLocation());
 }
 
@@ -156,16 +151,6 @@ void AZoomiesFlyer::HearEvent(EZoomiesEvent Event, FVector, FVector, double, dou
 		|| Event == EZoomiesEvent::HeroLanding || Event == EZoomiesEvent::Knockback || Event == EZoomiesEvent::Smash;
 	UZoomiesMusic* Music = bLoud ? UZoomiesMusic::Get(this) : nullptr;
 	if (Music) Music->Duck(static_cast<float>(Strength));
-}
-
-/** Stops in the air while the map below has not arrived, instead of falling through it. */
-void AZoomiesFlyer::HoldForGround()
-{
-	FHitResult Below;
-	const bool bMissing = GetSeaHeightAt(GetActorLocation()) < WaitBelow && !Earth->FindGround(GetActorLocation(), Below, this);
-	if (bMissing == bWaiting) return;
-	bWaiting = bMissing;
-	SetFrozen(bFrozen);
 }
 
 void AZoomiesFlyer::TurnInSpace(double Seconds)
