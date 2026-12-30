@@ -1,11 +1,13 @@
 #include "PlaceMeshes.h"
 
+#include "Async/ParallelFor.h"
+#include "Core/Bc1.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "MaterialDomain.h"
 #include "Materials/Material.h"
 #include "PhysicsEngine/BodySetup.h"
-#include "StaticMeshAttributes.h"
+#include "PixelFormat.h"
 #include "StaticMeshResources.h"
 #include "TextureResource.h"
 #include "UObject/Package.h"
@@ -19,19 +21,106 @@ namespace
 		TEXT("Enamel"), TEXT("CarPaint"), TEXT("CarSkin"), TEXT("CarPanel"), TEXT("CarGlass"), TEXT("Wire"), TEXT("Water") };
 	static_assert(UE_ARRAY_COUNT(SlotNames) == static_cast<uint32>(ESlot::Count), "Every slot needs a name.");
 
-	UStaticMesh::FBuildMeshDescriptionsParams HowToBuild(int32 Forms, bool bCpu)
+	/** Fills one form. Slots: the materials so far, longer afterwards if this form has others. */
+	void Fill(const FMeshView& Mesh, const FVector3f& Shift, FStaticMeshLODResources& Out, TArray<uint32>& Slots, FBox3f& Around, TArray<uint32>& Indices)
 	{
-		UStaticMesh::FBuildMeshDescriptionsParams Params;
-		Params.bFastBuild = true;
-		Params.bBuildSimpleCollision = false;
-		Params.bCommitMeshDescription = false;
-		Params.bMarkPackageDirty = false;
-		Params.bAllowCpuAccess = bCpu;
+		// The way in which a picture runs along each corner, from the first triangle that uses it.
+		TArray<FVector3f> Along;
+		TArray<float> Sign;
+		Along.SetNumZeroed(Mesh.Corners);
+		Sign.Init(1.f, Mesh.Corners);
+		for (uint32 I = 0; I + 2 < Mesh.Indices; I += 3)
+		{
+			const uint32 A = Mesh.Index[I], B = Mesh.Index[I + 1], C = Mesh.Index[I + 2];
+			const FVector3f P = PlaceMeshes::ToUnreal(Mesh.Position + A * 3), E1 = PlaceMeshes::ToUnreal(Mesh.Position + B * 3) - P, E2 = PlaceMeshes::ToUnreal(Mesh.Position + C * 3) - P;
+			const float U1 = Mesh.Uv[B * 2] - Mesh.Uv[A * 2], V1 = Mesh.Uv[B * 2 + 1] - Mesh.Uv[A * 2 + 1], U2 = Mesh.Uv[C * 2] - Mesh.Uv[A * 2], V2 = Mesh.Uv[C * 2 + 1] - Mesh.Uv[A * 2 + 1];
+			const float Area = U1 * V2 - U2 * V1;
+			if (FMath::Abs(Area) < 1e-9f) continue;
+			const FVector3f T = (E1 * V2 - E2 * V1) / Area, S = (E2 * U1 - E1 * U2) / Area;
+			for (const uint32 Corner : { A, B, C })
+			{
+				if (!Along[Corner].IsZero()) continue;
+				const int8* const N = Mesh.Normal + Corner * 4;
+				Along[Corner] = T;
+				Sign[Corner] = FVector3f::DotProduct(FVector3f::CrossProduct(FVector3f(N[0], -N[1], N[2]), T), S) < 0.f ? -1.f : 1.f;
+			}
+		}
+
+		TArray<FStaticMeshBuildVertex> Corners;
+		Corners.SetNum(Mesh.Corners);
+		for (uint32 I = 0; I < Mesh.Corners; I++)
+		{
+			FStaticMeshBuildVertex& One = Corners[I];
+			const int8* const N = Mesh.Normal + I * 4;
+			const uint8* const C = Mesh.Colour + I * 4;
+			const FVector3f Normal = FVector3f(N[0], -N[1], N[2]).GetSafeNormal(UE_SMALL_NUMBER, FVector3f::ZAxisVector);
+			FVector3f Tangent = (Along[I] - Normal * FVector3f::DotProduct(Along[I], Normal)).GetSafeNormal();
+			if (Tangent.IsZero()) Tangent = FVector3f::CrossProduct(FMath::Abs(Normal.Z) > .9f ? FVector3f::YAxisVector : FVector3f::ZAxisVector, Normal).GetSafeNormal();
+			One.Position = PlaceMeshes::ToUnreal(Mesh.Position + I * 3) + Shift;
+			One.TangentX = Tangent;
+			One.TangentY = FVector3f::CrossProduct(Normal, Tangent).GetSafeNormal() * Sign[I];
+			One.TangentZ = Normal;
+			One.UVs[0] = FVector2f(Mesh.Uv[I * 2], Mesh.Uv[I * 2 + 1]);
+			One.Color = FColor(C[0], C[1], C[2], C[3]);
+			Around += One.Position;
+		}
+		Out.VertexBuffers.PositionVertexBuffer.Init(Corners);
 		// Texture coordinates run on for hundreds of metres. At half precision they would jump by half a metre there, and the photograph by a whole one.
-		UStaticMesh::FBuildMeshDescriptionsLODParams Exact;
-		Exact.bUseFullPrecisionUVs = true;
-		Params.PerLODOverrides.Init(Exact, Forms);
-		return Params;
+		Out.VertexBuffers.StaticMeshVertexBuffer.SetUseFullPrecisionUVs(true);
+		Out.VertexBuffers.StaticMeshVertexBuffer.Init(Corners, 1);
+		Out.VertexBuffers.ColorVertexBuffer.Init(Corners);
+		Out.bHasColorVertexData = true;
+
+		Indices.Reserve(Mesh.Indices);
+		for (const FSection& From : Mesh.Sections)
+		{
+			FStaticMeshSection One;
+			One.FirstIndex = Indices.Num();
+			One.MinVertexIndex = MAX_uint32;
+			One.MaxVertexIndex = 0;
+			for (uint32 I = From.First; I + 2 < From.First + From.Count; I += 3)
+			{
+				const uint32 A = Mesh.Index[I], B = Mesh.Index[I + 1], C = Mesh.Index[I + 2];
+				if (A == B || B == C || C == A) continue;
+				// Turning Y round turns the handedness of space as well, so the order stays.
+				Indices.Append({ A, B, C });
+				One.MinVertexIndex = FMath::Min(One.MinVertexIndex, FMath::Min3(A, B, C));
+				One.MaxVertexIndex = FMath::Max(One.MaxVertexIndex, FMath::Max3(A, B, C));
+			}
+			One.NumTriangles = (Indices.Num() - One.FirstIndex) / 3;
+			if (!One.NumTriangles) continue;
+			One.MaterialIndex = Slots.AddUnique(From.Slot);
+			One.bEnableCollision = true;
+			One.bCastShadow = true;
+			Out.Sections.Add(One);
+		}
+		Out.IndexBuffer.SetIndices(Indices, Mesh.Corners > MAX_uint16 ? EIndexBufferStride::Force32Bit : EIndexBufferStride::Force16Bit);
+		// Without these the usual triangles serve for depth and for mirrored copies too, at half the memory.
+		Out.bHasDepthOnlyIndices = false;
+		Out.bHasReversedIndices = false;
+		Out.bHasReversedDepthOnlyIndices = false;
+	}
+
+	/** What the physics hits: the same triangles, without those that have no face. */
+	template <typename TIndex>
+	Chaos::FTriangleMeshImplicitObjectPtr Harden(const FPositionVertexBuffer& Corners, const TArray<uint32>& Indices)
+	{
+		TArray<Chaos::TVec3<TIndex>> Triangles;
+		Triangles.Reserve(Indices.Num() / 3);
+		for (int32 I = 0; I + 2 < Indices.Num(); I += 3)
+		{
+			const FVector3f &A = Corners.VertexPosition(Indices[I]), &B = Corners.VertexPosition(Indices[I + 1]), &C = Corners.VertexPosition(Indices[I + 2]);
+			if (FVector3f::CrossProduct(B - A, C - A).SizeSquared() < 1e-4f) continue;
+			// The physics winds its triangles the other way.
+			Triangles.Add(Chaos::TVec3<TIndex>(static_cast<TIndex>(Indices[I + 1]), static_cast<TIndex>(Indices[I]), static_cast<TIndex>(Indices[I + 2])));
+		}
+		if (Triangles.IsEmpty()) return nullptr;
+		Chaos::FTriangleMeshImplicitObject::ParticlesType Particles;
+		Particles.AddParticles(Corners.GetNumVertices());
+		for (uint32 I = 0; I < Corners.GetNumVertices(); I++) Particles.SetX(I, Corners.VertexPosition(I));
+		TArray<uint16> Materials;
+		Materials.SetNumZeroed(Triangles.Num());
+		return new Chaos::FTriangleMeshImplicitObject(MoveTemp(Particles), MoveTemp(Triangles), MoveTemp(Materials));
 	}
 }
 
@@ -48,158 +137,113 @@ UMaterialInterface* PlaceMeshes::MaterialOf(uint32 Slot, int32 Car)
 	return Found ? Found : UMaterial::GetDefaultMaterial(MD_Surface);
 }
 
-TSharedRef<PlaceMeshes::FMade> PlaceMeshes::Prepare(const FMeshView& Mesh, const FVector3d& Pivot)
+PlaceMeshes::FMade::FMade() = default;
+PlaceMeshes::FMade::~FMade() = default;
+
+TSharedRef<PlaceMeshes::FMade> PlaceMeshes::Prepare(const TArray<const FMeshView*>& Forms, bool bSolid, const FVector3d& Pivot)
 {
 	const TSharedRef<FMade> Made = MakeShared<FMade>();
-	FMeshDescription& Out = Made->Description;
-	FStaticMeshAttributes Attributes(Out);
-	Attributes.Register();
-	const TVertexAttributesRef<FVector3f> Positions = Attributes.GetVertexPositions();
-	const TVertexInstanceAttributesRef<FVector3f> Normals = Attributes.GetVertexInstanceNormals(), Tangents = Attributes.GetVertexInstanceTangents();
-	const TVertexInstanceAttributesRef<float> Signs = Attributes.GetVertexInstanceBinormalSigns();
-	const TVertexInstanceAttributesRef<FVector4f> Colours = Attributes.GetVertexInstanceColors();
-	const TVertexInstanceAttributesRef<FVector2f> Uvs = Attributes.GetVertexInstanceUVs();
-	const TPolygonGroupAttributesRef<FName> Names = Attributes.GetPolygonGroupMaterialSlotNames();
-
-	Out.ReserveNewVertices(Mesh.Corners);
-	Out.ReserveNewVertexInstances(Mesh.Corners);
-	Out.ReserveNewTriangles(Mesh.Indices / 3);
+	for (const FMeshView* const Form : Forms) if (!Form->Corners || Form->Indices < 3) return Made;
+	if (Forms.IsEmpty() || Forms.Num() > MAX_STATIC_MESH_LODS) return Made;
 	const FVector3f Shift(static_cast<float>(Pivot.X * -100.0), static_cast<float>(Pivot.Y * 100.0), static_cast<float>(Pivot.Z * -100.0));
-
-	// The way in which a picture runs along each corner, from the first triangle that uses it.
-	TArray<FVector3f> Along;
-	TArray<float> Sign;
-	Along.SetNumZeroed(Mesh.Corners);
-	Sign.Init(1.f, Mesh.Corners);
-	for (uint32 I = 0; I + 2 < Mesh.Indices; I += 3)
+	TUniquePtr<FStaticMeshRenderData> Drawn = MakeUnique<FStaticMeshRenderData>();
+	Drawn->AllocateLODResources(Forms.Num());
+	for (int32 I = 0; I < Forms.Num(); I++)
 	{
-		const uint32 A = Mesh.Index[I], B = Mesh.Index[I + 1], C = Mesh.Index[I + 2];
-		const FVector3f P = ToUnreal(Mesh.Position + A * 3), E1 = ToUnreal(Mesh.Position + B * 3) - P, E2 = ToUnreal(Mesh.Position + C * 3) - P;
-		const float U1 = Mesh.Uv[B * 2] - Mesh.Uv[A * 2], V1 = Mesh.Uv[B * 2 + 1] - Mesh.Uv[A * 2 + 1], U2 = Mesh.Uv[C * 2] - Mesh.Uv[A * 2], V2 = Mesh.Uv[C * 2 + 1] - Mesh.Uv[A * 2 + 1];
-		const float Area = U1 * V2 - U2 * V1;
-		if (FMath::Abs(Area) < 1e-9f) continue;
-		const FVector3f T = (E1 * V2 - E2 * V1) / Area, S = (E2 * U1 - E1 * U2) / Area;
-		for (const uint32 Corner : { A, B, C })
-		{
-			if (!Along[Corner].IsZero()) continue;
-			const int8* N = Mesh.Normal + Corner * 4;
-			Along[Corner] = T;
-			Sign[Corner] = FVector3f::DotProduct(FVector3f::CrossProduct(FVector3f(N[0], -N[1], N[2]), T), S) < 0.f ? -1.f : 1.f;
-		}
+		FBox3f Around(ForceInit);
+		TArray<uint32> Indices;
+		Fill(*Forms[I], Shift, Drawn->LODResources[I], Made->Slots, Around, Indices);
+		if (Indices.IsEmpty()) return Made;
+		Drawn->ScreenSize[I] = FMath::Pow(.5f, static_cast<float>(I));
+		if (I) continue;
+		Drawn->Bounds = FBoxSphereBounds(FBox(Around));
+		const FPositionVertexBuffer& Corners = Drawn->LODResources[0].VertexBuffers.PositionVertexBuffer;
+		if (bSolid) Made->Solid = Corners.GetNumVertices() > MAX_uint16 ? Harden<int32>(Corners, Indices) : Harden<uint16>(Corners, Indices);
 	}
-
-	for (uint32 I = 0; I < Mesh.Corners; I++)
-	{
-		const FVertexID Vertex = Out.CreateVertex();
-		Positions[Vertex] = ToUnreal(Mesh.Position + I * 3) + Shift;
-		const FVertexInstanceID Corner = Out.CreateVertexInstance(Vertex);
-		const int8* N = Mesh.Normal + I * 4;
-		const uint8* C = Mesh.Colour + I * 4;
-		const FVector3f Normal = FVector3f(N[0], -N[1], N[2]).GetSafeNormal(UE_SMALL_NUMBER, FVector3f::ZAxisVector);
-		FVector3f Tangent = (Along[I] - Normal * FVector3f::DotProduct(Along[I], Normal)).GetSafeNormal();
-		if (Tangent.IsZero()) Tangent = FVector3f::CrossProduct(FMath::Abs(Normal.Z) > .9f ? FVector3f::YAxisVector : FVector3f::ZAxisVector, Normal).GetSafeNormal();
-		Normals[Corner] = Normal;
-		Tangents[Corner] = Tangent;
-		Signs[Corner] = Sign[I];
-		// The mesh builder writes linear colours back as sRGB bytes, so the material finds these very bytes.
-		Colours[Corner] = FVector4f(FLinearColor(FColor(C[0], C[1], C[2], C[3])));
-		Uvs[Corner] = FVector2f(Mesh.Uv[I * 2], Mesh.Uv[I * 2 + 1]);
-	}
-
-	for (const FSection& Section : Mesh.Sections)
-	{
-		const FPolygonGroupID Group = Out.CreatePolygonGroup();
-		Names[Group] = FName(NameOf(Section.Slot));
-		Made->Slots.Add(Section.Slot);
-		for (uint32 I = Section.First; I + 2 < Section.First + Section.Count; I += 3)
-		{
-			const uint32 A = Mesh.Index[I], B = Mesh.Index[I + 1], C = Mesh.Index[I + 2];
-			if (A == B || B == C || C == A) continue;
-			// Turning Y round turns the handedness of space as well, so the order stays.
-			const FVertexInstanceID Three[] = { FVertexInstanceID(A), FVertexInstanceID(B), FVertexInstanceID(C) };
-			Out.CreateTriangle(Group, Three);
-		}
-	}
+	Made->Drawn = MoveTemp(Drawn);
 	return Made;
 }
 
-UStaticMesh* PlaceMeshes::Finish(UObject* Outer, const FMade& Made, bool bSolid)
+UStaticMesh* PlaceMeshes::Finish(UObject* Outer, FMade& Made, const FShape& Shape)
 {
 	check(IsInGameThread());
-	if (Made.Description.Triangles().Num() == 0) return nullptr;
+	if (!Made.Drawn) return nullptr;
 	UStaticMesh* const Mesh = NewObject<UStaticMesh>(Outer, NAME_None, RF_Transient);
-	for (const uint32 Slot : Made.Slots) Mesh->GetStaticMaterials().Add(FStaticMaterial(MaterialOf(Slot), FName(NameOf(Slot)), FName(NameOf(Slot))));
-	Mesh->bAllowCPUAccess = bSolid;
+	for (const uint32 Slot : Made.Slots) Mesh->GetStaticMaterials().Add(FStaticMaterial(MaterialOf(Slot, Shape.Car), FName(NameOf(Slot)), FName(NameOf(Slot))));
 	Mesh->bSupportRayTracing = false;
-
-	if (!Mesh->BuildFromMeshDescriptions({ &Made.Description }, HowToBuild(1, bSolid))) return nullptr;
-
-	if (bSolid)
+	Mesh->NeverStream = true;
+	const int32 Forms = Made.Drawn->LODResources.Num();
+	for (int32 I = 0; I < Forms && I < Shape.Sizes.Num(); I++) Made.Drawn->ScreenSize[I] = Shape.Sizes[I];
+#if WITH_EDITOR
+	for (int32 I = 0; I < Forms; I++) for (int32 K = 0; K < Made.Drawn->LODResources[I].Sections.Num(); K++)
 	{
-		if (!Mesh->GetBodySetup()) Mesh->CreateBodySetup();
-		UBodySetup* const Body = Mesh->GetBodySetup();
-		Body->CollisionTraceFlag = CTF_UseComplexAsSimple;
-		Body->bDoubleSidedGeometry = true;
-		Body->InvalidatePhysicsData();
-		Body->CreatePhysicsMeshes();
+		const FStaticMeshSection& From = Made.Drawn->LODResources[I].Sections[K];
+		FMeshSectionInfo Info(From.MaterialIndex);
+		Info.bEnableCollision = From.bEnableCollision;
+		Info.bCastShadow = From.bCastShadow;
+		Mesh->GetSectionInfoMap().Set(I, K, Info);
 	}
+#endif
+	Mesh->SetRenderData(MoveTemp(Made.Drawn));
+	Mesh->SetLightingGuid();
+	Mesh->InitResources();
+	Mesh->CalculateExtendedBounds();
+
+	Mesh->CreateBodySetup();
+	UBodySetup* const Body = Mesh->GetBodySetup();
+	const bool bSimple = !Shape.Posts.IsEmpty() || !Shape.Boxes.IsEmpty();
+	Body->CollisionTraceFlag = bSimple ? CTF_UseSimpleAsComplex : CTF_UseComplexAsSimple;
+	Body->bDoubleSidedGeometry = true;
+	Body->AggGeom.SphylElems = Shape.Posts;
+	Body->AggGeom.BoxElems = Shape.Boxes;
+	if (Made.Solid) Body->TriMeshGeometries.Add(MoveTemp(Made.Solid));
+	// With or without: Unreal must not start to make one itself.
+	Body->bCreatedPhysicsMeshes = true;
 	return Mesh;
 }
 
-UStaticMesh* PlaceMeshes::FinishForms(UObject* Outer, const TArray<TSharedRef<FMade>>& Forms, const FShape& Shape)
+TUniquePtr<FTexturePlatformData> PlaceMeshes::PreparePicture(const uint8* Pixels, int32 Size)
 {
-	check(IsInGameThread());
-	UStaticMesh* const Mesh = NewObject<UStaticMesh>(Outer, NAME_None, RF_Transient);
-	TArray<const FMeshDescription*> Descriptions;
-	for (const TSharedRef<FMade>& Form : Forms)
-	{
-		Descriptions.Add(&Form->Description);
-		// The names of the slots tie the parts of each form to these.
-		for (const uint32 Slot : Form->Slots)
-		{
-			const FName Name(NameOf(Slot));
-			if (!Mesh->GetStaticMaterials().ContainsByPredicate([&Name](const FStaticMaterial& One) { return One.ImportedMaterialSlotName == Name; })) Mesh->GetStaticMaterials().Add(FStaticMaterial(MaterialOf(Slot, Shape.Car), Name, Name));
-		}
-	}
-	Mesh->bSupportRayTracing = false;
-	if (!Mesh->BuildFromMeshDescriptions(Descriptions, HowToBuild(Forms.Num(), false))) return nullptr;
-	if (FStaticMeshRenderData* const Drawn = Mesh->GetRenderData())
-	{
-		for (int32 I = 0; I < Forms.Num() && I < Shape.Sizes.Num() && I < MAX_STATIC_MESH_LODS; I++) Drawn->ScreenSize[I] = Shape.Sizes[I];
-	}
-	if (!Shape.Posts.IsEmpty() || !Shape.Boxes.IsEmpty())
-	{
-		if (!Mesh->GetBodySetup()) Mesh->CreateBodySetup();
-		UBodySetup* const Body = Mesh->GetBodySetup();
-		Body->AggGeom.SphylElems = Shape.Posts;
-		Body->AggGeom.BoxElems = Shape.Boxes;
-		Body->CollisionTraceFlag = CTF_UseSimpleAsComplex;
-		Body->InvalidatePhysicsData();
-		Body->CreatePhysicsMeshes();
-	}
-	return Mesh;
-}
-
-UTexture2D* PlaceMeshes::Picture(UObject* Outer, const TArray<TArray<uint8>>& Levels, int32 Size)
-{
-	check(IsInGameThread());
-	UTexture2D* const Made = NewObject<UTexture2D>(Outer, NAME_None, RF_Transient);
-	FTexturePlatformData* const Data = new FTexturePlatformData();
+	const bool bPacked = GPixelFormats[PF_DXT1].Supported;
+	TUniquePtr<FTexturePlatformData> Data = MakeUnique<FTexturePlatformData>();
 	Data->SizeX = Size;
 	Data->SizeY = Size;
 	Data->SetNumSlices(1);
-	Data->PixelFormat = PF_B8G8R8A8;
-	int32 Wide = Size;
-	for (const TArray<uint8>& Level : Levels)
+	Data->PixelFormat = bPacked ? PF_DXT1 : PF_B8G8R8A8;
+	TArray<uint8> Smaller;
+	const uint8* From = Pixels;
+	for (int32 Wide = Size; Wide > 0; Wide /= 2)
 	{
 		FTexture2DMipMap* const Mip = new FTexture2DMipMap(Wide, Wide);
 		Data->Mips.Add(Mip);
+		const int32 Rows = (Wide + 3) / 4;
+		const int64 Bytes = bPacked ? int64(Rows) * Rows * 8 : int64(Wide) * Wide * 4;
 		Mip->BulkData.Lock(LOCK_READ_WRITE);
-		FMemory::Memcpy(Mip->BulkData.Realloc(Level.Num()), Level.GetData(), Level.Num());
+		uint8* const To = static_cast<uint8*>(Mip->BulkData.Realloc(Bytes));
+		if (bPacked) ParallelFor(Rows, [From, Wide, Rows, To](int32 Row) { PackRow(From, Wide, Row, To + int64(Row) * Rows * 8); }, Wide < 256 ? EParallelForFlags::ForceSingleThread : EParallelForFlags::BackgroundPriority);
+		else FMemory::Memcpy(To, From, Bytes);
 		Mip->BulkData.Unlock();
-		Wide /= 2;
+		if (Wide == 1) break;
+		// The next one for afar, each pixel the mean of four.
+		const int32 Half = Wide / 2;
+		TArray<uint8> Next;
+		Next.SetNumUninitialized(Half * Half * 4);
+		for (int32 Y = 0; Y < Half; Y++) for (int32 X = 0; X < Half; X++) for (int32 C = 0; C < 4; C++)
+		{
+			const uint8* const P = From + (int64(Y) * Wide * 2 + X * 2) * 4 + C;
+			Next[(Y * Half + X) * 4 + C] = static_cast<uint8>((P[0] + P[4] + P[Wide * 4] + P[Wide * 4 + 4] + 2) / 4);
+		}
+		Smaller = MoveTemp(Next);
+		From = Smaller.GetData();
 	}
-	Made->SetPlatformData(Data);
+	return Data;
+}
+
+UTexture2D* PlaceMeshes::FinishPicture(UObject* Outer, TUniquePtr<FTexturePlatformData> Data)
+{
+	check(IsInGameThread());
+	UTexture2D* const Made = NewObject<UTexture2D>(Outer, NAME_None, RF_Transient);
+	Made->SetPlatformData(Data.Release());
 	Made->SRGB = true;
 	Made->NeverStream = true;
 	Made->Filter = TF_Trilinear;

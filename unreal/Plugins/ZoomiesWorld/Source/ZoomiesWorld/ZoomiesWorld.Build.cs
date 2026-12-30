@@ -7,7 +7,7 @@ public class ZoomiesWorld : ModuleRules
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		bUseUnity = false;
 		PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "ZoomiesCore", "ZoomiesBreak" });
-		PrivateDependencyModuleNames.AddRange(new[] { "HTTP", "ImageWrapper", "Json", "MeshDescription", "PhysicsCore", "Projects", "StaticMeshDescription" });
+		PrivateDependencyModuleNames.AddRange(new[] { "Chaos", "ChaosCore", "HTTP", "ImageWrapper", "Json", "PhysicsCore", "Projects", "RenderCore", "RHI" });
 
 		// The place builder is a script. macOS and iOS bring an engine for it.
 		if (Target.Platform == UnrealTargetPlatform.Mac || Target.Platform == UnrealTargetPlatform.IOS)

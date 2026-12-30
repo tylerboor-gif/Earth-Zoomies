@@ -295,12 +295,53 @@ function pictureOf(kind, reach) {
   return whole(made, [['TreeFar', list]])
 }
 
-/** Every kind: TMDL with the kind and the form, 0 full, 1 lighter, 2 pictures. */
+// Kinds with more triangles than this get a form in between, for the middle distance.
+const HEAVY = 4000, FEWER = 4, WOOD = 450
+/** A model with every fourth of its cards, grown so that the crown stays as dense, and only the stoutest wood. */
+function thinned({ position, uv, normal, colour, indices, sections }) {
+  const old = position.length / 3, parent = Uint32Array.from({ length: old }, (_, i) => i), moved = Float32Array.from(position)
+  const rootOf = i => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i }
+  for (let i = 0; i < indices.length; i += 3) parent[rootOf(indices[i])] = rootOf(indices[i + 1]), parent[rootOf(indices[i])] = rootOf(indices[i + 2])
+  const lists = sections.map(({ slot, first, count }) => {
+    const parts = new Map(), bark = SLOTS[slot] === 'Bark'
+    for (let i = first; i < first + count; i += 3) {
+      const root = rootOf(indices[i])
+      if (!parts.has(root)) parts.set(root, [])
+      parts.get(root).push(indices[i], indices[i + 1], indices[i + 2])
+    }
+    if (bark) {
+      let left = WOOD * 3
+      const stout = [...parts.values()].sort((a, b) => b.length - a.length).filter((list, i) => { if (i && left < list.length) return false; left -= list.length; return true })
+      return [SLOTS[slot], stout.flat()]
+    }
+    const cards = [...parts.values()].filter((_, i) => i % FEWER === 0)
+    for (const card of cards) {
+      const corners = [...new Set(card)], middle = [0, 1, 2].map(k => corners.reduce((sum, i) => sum + position[i * 3 + k], 0) / corners.length)
+      for (const i of corners) for (let k = 0; k < 3; k++) moved[i * 3 + k] = middle[k] + (position[i * 3 + k] - middle[k]) * 1.85
+    }
+    return [SLOTS[slot], cards.flat()]
+  })
+  const next = new Map(), made = { position: [], uv: [], normal: [], colour: [] }
+  const renumbered = lists.map(([slot, list]) => [slot, list.map(i => {
+    if (!next.has(i)) {
+      next.set(i, next.size)
+      made.position.push(...moved.subarray(i * 3, i * 3 + 3))
+      made.normal.push(...normal.subarray(i * 3, i * 3 + 3))
+      made.uv.push(...uv.subarray(i * 2, i * 2 + 2))
+      made.colour.push(...colour.subarray(i * 4, i * 4 + 4))
+    }
+    return next.get(i)
+  })])
+  return whole(made, renumbered)
+}
+
+/** Every kind: TMDL with the kind and the form: full, lighter, for heavy kinds thinned, and last pictures. */
 export async function models() {
   const [about, bytes] = await Promise.all([load('game://trees.json').then(response => response.json()), load('game://trees.bin').then(response => response.arrayBuffer())])
   const view = new DataView(bytes), packer = new Packer()
   about.trees.forEach(({ full, plain, reach }, kind) => {
-    ;[modelOf(view, full, kind), modelOf(view, plain, kind), pictureOf(kind, reach)].forEach((mesh, form) => addMesh(packer, 'TMDL', [kind, form], mesh))
+    const lighter = modelOf(view, plain, kind)
+    ;[modelOf(view, full, kind), lighter, ...lighter.indices.length > HEAVY * 3 ? [thinned(lighter)] : [], pictureOf(kind, reach)].forEach((mesh, form) => addMesh(packer, 'TMDL', [kind, form], mesh))
   })
   await packThings(packer)
   return { bytes: packer.finish() }
