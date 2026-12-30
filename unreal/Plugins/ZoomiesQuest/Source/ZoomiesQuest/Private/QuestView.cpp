@@ -79,8 +79,7 @@ void SZoomiesQuestView::Construct(const FArguments&)
 		// What Hermes says, above the middle.
 		+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Top).Padding(0, 96, 0, 0)
 		[
-			SNew(SBorder).BorderImage(&Panel).Padding(FMargin(24, 12, 24, 14))
-			.RenderOpacity(TAttribute<float>::CreateLambda([this] { return Now.WordsShown; }))
+			SAssignNew(Words, SBorder).BorderImage(&Panel).Padding(FMargin(24, 12, 24, 14))
 			.Visibility_Lambda([this, If] { return If(!Now.Words.IsEmpty()); })
 			[
 				SNew(SVerticalBox)
@@ -97,8 +96,7 @@ void SZoomiesQuestView::Construct(const FArguments&)
 		// What he has won.
 		+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center).Padding(0, 0, 0, 250)
 		[
-			SNew(SVerticalBox)
-			.RenderOpacity(TAttribute<float>::CreateLambda([this] { return Now.GiftShown; }))
+			SAssignNew(Gift, SVerticalBox)
 			.Visibility_Lambda([this, If] { return If(Now.GiftShown > 0); })
 			+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
 			[ Line(TAttribute<FText>::CreateLambda([this] { return Now.GiftTitle; }), "Black", 40, GoldInk) ]
@@ -109,6 +107,13 @@ void SZoomiesQuestView::Construct(const FArguments&)
 			]
 		]
 	];
+}
+
+void SZoomiesQuestView::Tick(const FGeometry& Geometry, const double Time, const float Step)
+{
+	SCompoundWidget::Tick(Geometry, Time, Step);
+	Words->SetRenderOpacity(Now.WordsShown);
+	Gift->SetRenderOpacity(Now.GiftShown);
 }
 
 int32 SZoomiesQuestView::OnPaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& Clip, FSlateWindowElementList& Out, int32 Layer, const FWidgetStyle& Style, bool bEnabled) const

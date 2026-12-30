@@ -345,23 +345,23 @@ void UZoomiesQuest::Hear(const FTransform& Here)
 		{
 		case What::Called:
 			Mind->bCalled = true;
-			PlaySound(TEXT("Call"));
+			MakeSound(TEXT("Call"));
 			break;
 		case What::RingPassed:
 			if (Rings) Rings->Burst(Event.index);
-			PlaySound(TEXT("Ring"), 1, FMath::Pow(2.0f, Event.index * 4 / 12.0f));
+			MakeSound(TEXT("Ring"), 1, FMath::Pow(2.0f, Event.index * 4 / 12.0f));
 			break;
 		case What::Thrown: bThrown = true; break;
 		// A step up the scale for each sign.
-		case What::SignLit: PlaySound(TEXT("Light"), 1, FMath::Pow(2.0f, (Event.index * 2 + (Event.index > 1 ? 1 : 0)) / 12.0f)); break;
+		case What::SignLit: MakeSound(TEXT("Light"), 1, FMath::Pow(2.0f, (Event.index * 2 + (Event.index > 1 ? 1 : 0)) / 12.0f)); break;
 		case What::SignsOut:
 			if (Lock) Lock->Refuse(Event.index);
-			PlaySound(TEXT("Wrong"));
+			MakeSound(TEXT("Wrong"));
 			break;
-		case What::Refused: PlaySound(TEXT("Locked")); break;
-		case What::Unlocked: PlaySound(TEXT("Open")); break;
+		case What::Refused: MakeSound(TEXT("Locked")); break;
+		case What::Unlocked: MakeSound(TEXT("Open")); break;
 		case What::Taken:
-			PlaySound(TEXT("Take"));
+			MakeSound(TEXT("Take"));
 			Saved->Won.AddUnique(FName(ANSI_TO_TCHAR(Quest.id)));
 			Keep();
 			GiveGifts();
@@ -377,7 +377,7 @@ void UZoomiesQuest::Hear(const FTransform& Here)
 			if (AZoomiesQuestStrike* Strike = GetWorld()->SpawnActor<AZoomiesQuestStrike>())
 			{
 				Strike->Build(Sky, bGround ? Hit.ImpactPoint : At - Up * 20000, FMath::Rand());
-				PlaySound(TEXT("Thunder"), FMath::FRandRange(0.6f, 1.0f), FMath::FRandRange(0.85f, 1.15f));
+				MakeSound(TEXT("Thunder"), FMath::FRandRange(0.6f, 1.0f), FMath::FRandRange(0.85f, 1.15f));
 			}
 			break;
 		}
@@ -388,7 +388,7 @@ void UZoomiesQuest::Hear(const FTransform& Here)
 
 	if (bThrown)
 	{
-		PlaySound(TEXT("Throw"));
+		MakeSound(TEXT("Throw"));
 		// From the north, high enough to see the gate below him. A degree of latitude is 111.2 km.
 		FZoomiesThrow Throw;
 		Throw.Lon = Quest.lon;
@@ -464,7 +464,7 @@ void UZoomiesQuest::ShowWords()
 	}
 }
 
-void UZoomiesQuest::PlaySound(const TCHAR* Name, float Volume, float Pitch)
+void UZoomiesQuest::MakeSound(const TCHAR* Name, float Volume, float Pitch)
 {
 	const FName Key(Name);
 	if (!Sounds.Contains(Key)) Sounds.Add(Key, LoadObject<USoundBase>(nullptr, *FString::Printf(TEXT("/ZoomiesQuest/Sounds/%s.%s"), Name, Name)));
@@ -476,7 +476,7 @@ void UZoomiesQuest::HearFlight(EZoomiesEvent Event, FVector, FVector Direction, 
 	if (Event != EZoomiesEvent::ThunderStart || !Mind) return;
 	Mind->Kick = 0.7;
 	if (UZoomiesQuestTrail* Tail = Trail.Get()) Tail->Burst(Direction);
-	PlaySound(TEXT("Kick"), FMath::Lerp(0.6f, 1.0f, static_cast<float>(Strength)));
+	MakeSound(TEXT("Kick"), FMath::Lerp(0.6f, 1.0f, static_cast<float>(Strength)));
 }
 
 #undef LOCTEXT_NAMESPACE

@@ -33,11 +33,14 @@ public:
 	SLATE_END_ARGS()
 
 	void Construct(const FArguments& Args);
+	virtual void Tick(const FGeometry& Geometry, const double Time, const float Step) override;
 	virtual int32 OnPaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& Clip, FSlateWindowElementList& Out, int32 Layer, const FWidgetStyle& Style, bool bEnabled) const override;
 
 	FQuestShown Now;
 
 private:
+	TSharedPtr<SWidget> Words;
+	TSharedPtr<SWidget> Gift;
 	FSlateBrush Panel;
 	FSlateBrush Dot;
 	FSlateBrush Diamond;

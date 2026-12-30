@@ -71,7 +71,7 @@ private:
 	void Hear(const FTransform& Here);
 	void ShowThings(const FTransform& Stage);
 	void ShowWords();
-	void PlaySound(const TCHAR* Name, float Volume = 1, float Pitch = 1);
+	void MakeSound(const TCHAR* Name, float Volume = 1, float Pitch = 1);
 	void Keep();
 	UFUNCTION() void HearFlight(EZoomiesEvent Event, FVector Location, FVector Direction, double Speed, double Strength);
 
