@@ -2,6 +2,9 @@
 // The Linux package has these functions in its library, but no header for them.
 #pragma once
 #include <cstddef>
+// Apple's header brings in all of CoreServices, which has an FVector of its own (CarbonCore/NumberFormatting.h).
+struct FVector { short start; short length; };
+typedef struct FVector FVector;
 extern "C" {
 typedef const struct OpaqueJSContextGroup* JSContextGroupRef;
 typedef const struct OpaqueJSContext* JSContextRef;

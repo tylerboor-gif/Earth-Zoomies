@@ -2,7 +2,12 @@
 
 #include "PlaceHost.h"
 
+// Apple's header drags in all of CoreServices, which has an FVector of its own. Unreal gets past it in the same way.
+#pragma push_macro("FVector")
+#define FVector AppleFVector
 #include <JavaScriptCore/JavaScript.h>
+#undef FVector
+#pragma pop_macro("FVector")
 
 #include <atomic>
 #include <chrono>

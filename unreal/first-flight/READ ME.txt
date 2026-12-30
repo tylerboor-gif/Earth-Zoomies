@@ -1,14 +1,18 @@
-EARTH ZOOMIES IN UNREAL, FIRST FLIGHT
+EARTH ZOOMIES IN UNREAL, NUMBER <number>
 
-1. If this is still a zip, double-click it. You get a folder called Earth-Zoomies-Unreal in Downloads. Leave it there.
+If you have the app "Earth Zoomies Unreal", double-click it. It finds this download by itself.
+If not:
+
+1. If this is still a zip, double-click it. You get a folder called Earth-Zoomies-Unreal-<number> in Downloads. Leave it there.
 2. Open Terminal, paste this line and press Return:
 
-      bash ~/Downloads/Earth-Zoomies-Unreal/start.sh
+      bash ~/Downloads/Earth-Zoomies-Unreal-<number>/start.sh
 
 3. Wait. It checks your Mac, builds the game, and opens it. If macOS asks whether Terminal may use Downloads, allow it.
+   It also puts the app "Earth Zoomies Unreal" in Applications. From then on, double-click that.
 
-If it stops, it says why and what to do. To fly again later, paste the same line.
-It all goes in the folder EarthZoomiesUnreal in your home folder. To remove the game, delete that folder.
+If it stops, it says why and what to do.
+Everything is in the folder EarthZoomiesUnreal in your home folder. To remove the game, delete that folder and the app.
 
 FLYING
    W A S D or arrows   move

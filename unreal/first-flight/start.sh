@@ -1,17 +1,36 @@
 #!/bin/bash
 # Earth Zoomies in Unreal: checks this Mac, builds the game and opens it.
-#   bash ~/Downloads/Earth-Zoomies-Unreal/start.sh
-# Run it again any time to fly again; what is built stays built. It changes nothing outside the folder below.
-# It has to work in the bash that comes with a Mac, version 3.2.
+#   bash ~/Downloads/Earth-Zoomies-Unreal-<number>/start.sh
+# The first time it also makes an app, "Earth Zoomies Unreal". From then on, double-click that: it runs this file
+# with --app, which opens the game without a Terminal window, and offers a newer download if there is one.
+# It writes only that app and the folder below. It has to work in the bash that comes with a Mac, version 3.2.
 
 from=$(cd "$(dirname "$0")" && pwd -P)
 home=$HOME/EarthZoomiesUnreal    # out of Downloads, which macOS guards, and iCloud doesn't copy it
 project=$home/EarthZoomies.uproject
 logs=$home/Saved/Logs
 report=$home/send-this.txt
+window=yes; [ "$1" != --app ] || window=
 
-say() { echo; printf '%s\n' "$@"; }
-stop() { say "STOPPED: $1"; shift; [ $# -eq 0 ] || printf '%s\n' "$@"; exit 1; }
+say() { [ -z "$window" ] || { echo; printf '%s\n' "$@"; }; }
+ask() { # text, buttons... The last one is the answer to Return. Prints the one that was pressed.
+	osascript -e 'on run argv' -e 'set choices to rest of argv' \
+		-e 'return button returned of (display dialog (item 1 of argv) buttons choices default button (count of choices) with title "Earth Zoomies")' \
+		-e 'end run' "$@" 2>/dev/null
+}
+stop() {
+	if [ -n "$window" ]; then say "STOPPED: $1"; shift; [ $# -eq 0 ] || printf '%s\n' "$@"
+	else ask "$(printf '%s\n' "$@")" OK >/dev/null; fi
+	exit 1
+}
+in_terminal() { # opens a Terminal window that runs a start.sh
+	mkdir -p "$home/Saved"
+	printf '#!/bin/bash\nclear\nbash "%s"\n' "$1" > "$home/Saved/Earth Zoomies.command"
+	chmod +x "$home/Saved/Earth Zoomies.command"
+	open -a Terminal "$home/Saved/Earth Zoomies.command"
+	exit
+}
+number() { sed -nE 's/^first flight ([0-9]+).*/\1/p' | head -1; }
 
 # One file to send back. Keys and exact places are taken out.
 write_report() {
@@ -21,17 +40,20 @@ write_report() {
 		sw_vers 2>&1; uname -m; sysctl -n machdep.cpu.brand_string hw.memsize 2>&1
 		xcodebuild -version 2>&1; xcode-select -p 2>&1; xcrun metal --version 2>&1 | head -2
 		echo "Unreal: $engine"; df -h "$HOME" 2>&1 | tail -1
-		for log in build make game; do
-			[ -f "$logs/$log.txt" ] || continue
-			echo; echo "===== $log: what went wrong"
-			grep -aE 'error:|Error:|Warning: (Failed|.*[Ss]hader)|Fatal|Smoothness|[Uu]ndefined symbol|not made:' "$logs/$log.txt" | head -300
-			echo; echo "===== $log: the end of it"
-			tail -n 1500 "$logs/$log.txt"
+		for log in "$logs"/build.txt "$logs"/make*.txt "$logs"/game.txt; do
+			[ -f "$log" ] || continue
+			name=$(basename "$log" .txt)
+			echo; echo "===== $name: what went wrong"
+			grep -aE 'error:|Error:|err0:|Fatal|Ensure condition|Assertion failed|[Uu]ndefined symbol|Warning: (Failed|.*[Ss]hader)|Log(Zoomies[A-Za-z]*|Material|Python|Cesium): (Warning|Error)|Smoothness|not made:' "$log" | sed -E 's/^\[[^]]*\]\[[^]]*\]//' | awk '!seen[$0]++' | head -400
+			echo; echo "===== $name: the end of it"
+			tail -n 1500 "$log"
 		done
-		crash=$(find "$HOME/Library/Logs/DiagnosticReports" -name 'UnrealEditor*' -newer "$home/package.txt" 2>/dev/null | tail -1)
-		[ -z "$crash" ] || { echo; echo "===== crash: $crash"; head -c 200000 "$crash"; }
+		find "$HOME/Library/Logs/DiagnosticReports" -name 'UnrealEditor*' -newer "$home/Saved/began.txt" 2>/dev/null | tail -2 | while IFS= read -r crash; do
+			echo; echo "===== crash: $crash"; head -c 200000 "$crash"
+		done
 	} | sed -E -e 's/AIza[0-9A-Za-z_-]+/[key]/g' -e 's/(-?[0-9]+\.[0-9]{2})[0-9]{2,}/\1/g' -e 's#[Tt]ile [0-9]+/[0-9]+#tile#g' > "$report"
 }
+failed() { write_report "$1"; open -R "$report" 2>/dev/null; stop "$2" "Please send me this file, it says what happened:" "" "   $report"; }
 
 # A long step: shows that it is alive, and keeps everything it says in a log.
 long() { # name, what to look for in the log to show progress, command...
@@ -39,16 +61,37 @@ long() { # name, what to look for in the log to show progress, command...
 	start=$(date +%s)
 	"$@" > "$log" 2>&1 < /dev/null & pid=$!
 	trap 'kill $pid 2>/dev/null; echo; exit 130' INT
-	while kill -0 $pid 2>/dev/null; do
+	while [ -n "$window" ] && kill -0 $pid 2>/dev/null; do
 		line=$(tail -c 4000 "$log" 2>/dev/null | grep -aoE "$show" | tail -1 | cut -c1-60)
 		printf '\r   %3d min  %-60s' $(( ($(date +%s) - start) / 60 )) "$line"
 		sleep 2
 	done
-	printf '\n'
+	say
 	wait $pid
 }
 
 [ "$(uname)" = Darwin ] || stop "this is for a Mac."
+mine=$(number < "$from/package.txt")
+
+# ---- A newer download? Only the app asks, and it installs nothing without a yes.
+if [ -z "$window" ]; then
+	best=${mine:-0} new=
+	for one in "$HOME"/Downloads/Earth-Zoomies-Unreal*; do
+		case $one in
+			*.zip) found=$(unzip -p "$one" '*/package.txt' 2>/dev/null | number) ;;
+			*) found=$(number 2>/dev/null < "$one/package.txt") ;;
+		esac
+		if [ "${found:-0}" -gt "$best" ]; then best=$found new=$one; fi
+	done
+	if [ -n "$new" ] && [ "$(ask "There is a newer Earth Zoomies in Downloads, number $best. You have number $mine. Install it?" "Not now" "Install")" = Install ]; then
+		case $new in
+			*.zip) rm -rf "$home/Saved/new"; mkdir -p "$home/Saved/new"
+				unzip -q "$new" -d "$home/Saved/new" || stop "The download can't be opened. Please download it again."
+				new=$(dirname "$(ls "$home"/Saved/new/*/start.sh)") ;;
+		esac
+		in_terminal "$new/start.sh"
+	fi
+fi
 
 # ---- Unreal 5.9
 engine=
@@ -67,6 +110,20 @@ EOF
 	"beside Launch and choose Show in Finder, and tell me the folder it opens."
 editor=$engine/Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor
 
+running() { ps -axo command 2>/dev/null | grep -v grep | grep -q "MacOS/UnrealEditor.*EarthZoomies.uproject"; }
+! running || stop "Earth Zoomies is open in Unreal already." "Quit it, then try again."
+
+# What was built from which package and with which Unreal, and what the setup scripts were made from.
+built_from() { cat "$home/package.txt" "$engine/Engine/Build/Build.version" | cksum; }
+made_from() { (cd "$home/Plugins" && cat Zoomies*/Content/Python/*_setup.py; find Zoomies*/Art -type f -exec wc -c {} + 2>/dev/null | sort) | cksum; }
+built() { [ "$(built_from)" = "$(cat "$home/Saved/built.txt" 2>/dev/null)" ]; }
+made() { [ "$(made_from)" = "$(cat "$home/Saved/made.txt" 2>/dev/null)" ]; }
+
+if [ -z "$window" ]; then
+	built && made || in_terminal "$home/start.sh"
+	osascript -e 'display notification "Opening. This can take a minute." with title "Earth Zoomies"' 2>/dev/null
+else
+
 # ---- Xcode
 case $(xcode-select -p 2>/dev/null) in
 	*.app/*) ;;
@@ -81,58 +138,83 @@ xcrun metal --version >/dev/null 2>&1 || stop "Xcode's Metal Toolchain is missin
 	"Open Xcode, then Settings, then Components, and press Get beside Metal Toolchain. Then run this again."
 
 # ---- The project
-running() { ps -axo command 2>/dev/null | grep -v grep | grep -q "MacOS/UnrealEditor.*EarthZoomies.uproject"; }
-! running || stop "Earth Zoomies is open in Unreal already." "Quit it, then run this again."
 if [ -d "$home" ] && [ ! -f "$home/package.txt" ]; then
 	stop "there is a folder $home that isn't mine." "Move it or rename it, then run this again."
 fi
 if [ "$from" != "$home" ]; then
+	have=$(number 2>/dev/null < "$home/package.txt")
+	[ "${mine:-0}" -ge "${have:-0}" ] || stop "this is an older download, number $mine. You have number $have already." "Run the newest one, or double-click Earth Zoomies Unreal."
 	free=$(( $(df -Pk "$HOME" | awk 'NR==2 { print $4 }') / 1048576 ))
 	[ "$free" -ge 15 ] || [ -d "$home/Binaries" ] || stop "there are only $free GB free. This needs about 15 GB."
 	say "Copying the game to $home"
 	mkdir -p "$home" && cp "$from/package.txt" "$home/" || stop "I couldn't write to $home."
-	# Code that is gone in a newer package has to go here too. Everything made on this Mac stays.
+	# Code that is gone in a newer package has to go here too. Everything made on this Mac stays, so only what changed is built again.
 	rm -rf "$home/Source"
 	for plugin in "$from"/Plugins/*; do rm -rf "$home/Plugins/$(basename "$plugin")/Source"; done
 	cp -Rp "$from/." "$home/" || stop "the copy didn't work. Is the disk full?"
+	case $from in "$home"/Saved/new/*) rm -rf "$home/Saved/new" ;; esac
 fi
 mkdir -p "$logs"
-rm -f "$logs/build.txt" "$logs/make.txt" "$logs/game.txt"
+rm -f "$logs"/build.txt "$logs"/make*.txt "$logs"/game.txt
+date > "$home/Saved/began.txt"
 caffeinate -i -w $$ 2>/dev/null &
 
-failed() { write_report "$1"; open -R "$report" 2>/dev/null; stop "$2" "Please send me this file, it says what happened:" "" "   $report"; }
-
 # ---- Build
-say "1 of 3  Building the game with Unreal 5.9 and Xcode $xcode." "        The first time is long: the code of the game and of Cesium, about 220 files. Later it takes seconds."
+say "1 of 3  Building the game with Unreal 5.9 and Xcode $xcode." "        The first time takes about 10 minutes. After that it builds only what changed."
 long build '\[[0-9]+/[0-9]+\] .*' "$engine/Engine/Build/BatchFiles/Mac/Build.sh" EarthZoomiesEditor Mac Development "-Project=$project" -WaitMutex -NoHotReload \
 	&& grep -qaE 'Result: Succeeded|Target is up to date' "$logs/build.txt" \
 	|| failed "building" "the build failed."
+built_from > "$home/Saved/built.txt"
 
-# ---- Materials, the flyer, music
-stamp=$(cat "$home"/Plugins/Zoomies*/Content/Python/*_setup.py | cksum)
-if [ "$stamp" != "$(cat "$home/Saved/made.txt" 2>/dev/null)" ]; then
+# ---- An app to double-click from now on. Made here on this Mac, so macOS has nothing to ask.
+app="/Applications/Earth Zoomies Unreal.app"
+[ -w /Applications ] || app="$HOME/Applications/Earth Zoomies Unreal.app"
+if [ ! -d "$app" ]; then
+	mkdir -p "$(dirname "$app")"
+	osacompile -o "$app" -e 'do shell script "/bin/bash \"$HOME/EarthZoomiesUnreal/start.sh\" --app > /dev/null 2>&1 &"' 2>/dev/null \
+		&& cp "$home/icon.icns" "$app/Contents/Resources/applet.icns" \
+		&& { plutil -remove CFBundleIconName "$app/Contents/Info.plist"; rm -f "$app/Contents/Resources/Assets.car"; codesign --force --sign - "$app"; } >/dev/null 2>&1
+	[ ! -d "$app" ] || touch "$app"
+fi
+
+# ---- Materials, the flyer, music. When Unreal stops in one of them, the others are still made.
+if ! made || [ -s "$home/Saved/missing.txt" ]; then
 	say "2 of 3  Making the flyer, the materials and the music."
-	long make 'Earth Zoomies: .*' "$editor" "$project" -run=pythonscript "-script=$home/Plugins/ZoomiesCore/Content/Python/zoomies_make_all.py" \
-		-unattended -nosplash -skipminspeccheck -stdout -FullStdOutLogOutput
-	missing=$(sed -n 's/.*Earth Zoomies: not made: //p' "$logs/make.txt" | tail -1 | tr -d '\r')
-	case $missing in
-		nothing) printf '%s' "$stamp" > "$home/Saved/made.txt" ;;
-		'') failed "making the materials" "Unreal stopped while making the materials." ;;
-		*) say "        Some parts couldn't be made: $missing" "        The game opens without them. $report will say why." ;;
-	esac
+	skip= try=1
+	while :; do
+		ZOOMIES_SKIP=$skip long make$try 'Earth Zoomies: .*' "$editor" "$project" -run=pythonscript "-script=$home/Plugins/ZoomiesCore/Content/Python/zoomies_make_all.py" \
+			-unattended -nosplash -skipminspeccheck -stdout -FullStdOutLogOutput
+		missing=$(sed -n 's/.*Earth Zoomies: not made: //p' "$logs/make$try.txt" | tail -1 | tr -d '\r')
+		[ -z "$missing" ] || break
+		last=$(sed -nE 's/.*Earth Zoomies: running ([A-Za-z_]+), .*/\1/p' "$logs/make$try.txt" | tail -1)
+		missing="$skip $last"
+		[ -n "$last" ] && [ $try -lt 6 ] || { missing="$missing (Unreal stopped)"; break; }
+		say "        Unreal stopped while making $last. Going on without it."
+		skip="$skip $last" try=$((try + 1))
+	done
+	made_from > "$home/Saved/made.txt"
+	if [ "$missing" = nothing ]; then rm -f "$home/Saved/missing.txt"
+	else
+		echo "$missing" > "$home/Saved/missing.txt"
+		say "        Some parts couldn't be made: $missing" "        The game opens without them, and the file for me will say why."
+	fi
 else
 	say "2 of 3  The flyer, the materials and the music are made already."
+fi
 fi
 
 # ---- Fly
 say "3 of 3  Opening the game. The first time, Unreal prepares thousands of shaders: the window can stay black" \
 	"        or look plain for several minutes, and it will stutter. Leave this window open until you have finished flying."
+[ ! -d "$app" ] || say "        Next time, double-click Earth Zoomies Unreal in $(dirname "$app")."
+mkdir -p "$logs"
+[ -n "$window" ] || date > "$home/Saved/began.txt"
 opened=$(date +%s)
 long game 'Smoothness: .*' "$editor" "$project" -game -windowed -ResX=1440 -ResY=900 -nosplash -skipminspeccheck -stdout -FullStdOutLogOutput
 code=$?
 write_report "the end, code $code"
 if [ $code -ne 0 ] || [ $(( $(date +%s) - opened )) -lt 20 ]; then
 	open -R "$report" 2>/dev/null
-	stop "the game closed by itself (code $code)." "Please send me this file, it says what happened:" "" "   $report"
+	stop "The game closed by itself (code $code)." "Please send me this file, it says what happened:" "" "   $report"
 fi
 say "Done flying. Please send me a screenshot and this file, which holds the frame rate:" "" "   $report"
