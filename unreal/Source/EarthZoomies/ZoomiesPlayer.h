@@ -44,9 +44,7 @@ private:
 	TSharedPtr<SWidget> Display;
 	FTimerHandle GivingUp;
 	int32 Asked = 0; // counts drops, so that a late answer to an older one is ignored
-	int32 Frames = 0; // since the log last heard about the frame rate
-	double Passed = 0;
-	double Slowest = 0;
+	double Patience = 0; // until then, in the game's seconds, a drop waits for Unreal's shaders
 	bool bFinding = false;
 	bool bDropped = false;
 };

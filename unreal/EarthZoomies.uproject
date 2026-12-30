@@ -13,6 +13,7 @@
 		{ "Name": "ZoomiesFlyer", "Enabled": true },
 		{ "Name": "ZoomiesLaser", "Enabled": true },
 		{ "Name": "ZoomiesMusic", "Enabled": true },
+		{ "Name": "ZoomiesPace", "Enabled": true },
 		{ "Name": "ZoomiesTerrain", "Enabled": true },
 		{ "Name": "ZoomiesWonders", "Enabled": true },
 		{ "Name": "ZoomiesWorld", "Enabled": true },

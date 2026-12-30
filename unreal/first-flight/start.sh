@@ -32,6 +32,49 @@ in_terminal() { # opens a Terminal window that runs a start.sh
 }
 number() { sed -nE 's/^first flight ([0-9]+).*/\1/p' | head -1; }
 
+# Unreal's own record of a flight has a row for each frame and hundreds of columns. This says where the time went. Nothing
+# but the names and numbers of the columns gets through: the file also knows the player's name and where the camera was.
+sum_up() { # a flight-*.csv
+	awk -F, '
+		FNR == 1 { file++ }
+		/^\[/ { next }
+		file == 1 { if ($1 == "EVENTS") { columns = NF; for (i = 2; i <= NF; i++) name[i] = $i }; next }
+		$1 == "EVENTS" { next }
+		NF > 2 {
+			frames++
+			for (i = 2; i <= NF && i <= columns; i++) { sum[i] += $i; if ($i + 0 > most[i]) most[i] = $i + 0 }
+			if (!whole) for (i = 2; i <= columns; i++) if (name[i] == "FrameTime") whole = i
+			time = $whole + 0; clock += time
+			# Remember the ten longest frames, and what took long in each.
+			if (time > 40 && (kept < 10 || time > long[least])) {
+				at = kept < 10 ? ++kept : least
+				long[at] = time; when[at] = clock / 1000; what[at] = ""
+				for (n = 1; n <= 6; n++) {
+					best = 0
+					for (i = 2; i <= NF && i <= columns; i++) if (name[i] ~ /^(Exclusive|GPU|PSO)\// && name[i] !~ /Total|Wait/ && $i > 2 && !((frames, i) in told) && (!best || $i + 0 > $best + 0)) best = i
+					if (!best) break
+					told[frames, best] = 1
+					what[at] = what[at] sprintf("  %s %.0f", name[best], $best)
+				}
+				least = 1; for (n = 2; n <= kept; n++) if (long[n] < long[least]) least = n
+			}
+		}
+		END {
+			if (!frames) exit
+			printf "0 0 %d frames in %.0f s\n", frames, clock / 1000
+			for (i = 2; i <= columns; i++) {
+				if (name[i] ~ /^View\/|Pos[XYZ]$|^CsvProfiler\// || most[i] == 0) continue
+				kind = name[i] ~ /^(Exclusive|GPU)\// ? 2 : name[i] ~ /\// ? 3 : 1
+				printf "%d %012.3f %10.2f %10.2f  %s\n", kind, sum[i] / frames, sum[i] / frames, most[i], name[i]
+			}
+			for (n = 1; n <= kept; n++) printf "4 %012.3f long frame, %.0f ms, %.0f s in:%s\n", long[n], long[n], when[n], what[n]
+		}' "$1" "$1" | sort -k1,1n -k2,2r | awk '
+		$1 == "4" { if (last != 4) print "  the longest frames, and what took most of each"; last = 4; sub(/^4 [0-9.]+ /, ""); print "  " $0; next }
+		/^[123] / { if (last != $1) { print "   average    largest  " ($1 == 1 ? "in milliseconds or megabytes" : $1 == 2 ? "milliseconds, by kind of work" : "counts and the rest"); shown = 0 } last = $1
+			if (++shown <= ($1 == 2 ? 60 : 45)) { sub(/^[123] [0-9.]+ /, ""); print } next }
+		{ sub(/^0 0 /, ""); print }'
+}
+
 # One file to send back. Keys and exact places are taken out.
 write_report() {
 	{
@@ -46,9 +89,15 @@ write_report() {
 			[ -f "$log" ] || continue
 			name=$(basename "$log" .txt)
 			echo; echo "===== $name: what went wrong"
-			grep -aE 'error:|Error:|err0:|Fatal|Ensure condition|Assertion failed|[Uu]ndefined symbol|Warning: (Failed|.*[Ss]hader)|Log(Zoomies[A-Za-z]*|Material|Python|Cesium): (Warning|Error)|Smoothness|not made:' "$log" | sed -E 's/^\[[^]]*\]\[[^]]*\]//' | awk '!seen[$0]++' | head -400
+			grep -aE 'error:|Error:|err0:|Fatal|Ensure condition|Assertion failed|[Uu]ndefined symbol|Warning: (Failed|.*[Ss]hader)|Log(Zoomies[A-Za-z]*|Material|Python|Cesium): (Warning|Error)|not made:' "$log" | sed -E 's/^\[[^]]*\]\[[^]]*\]//' | awk '!seen[$0]++' | head -400
 			echo; echo "===== $name: the end of it"
 			tail -n 1500 "$log"
+		done
+		echo; echo "===== how smooth it was"
+		grep -aoE '(Smoothness|Freeze|Settings|Compared)[:,] .*' "$logs/game.txt" 2>/dev/null | tail -500
+		for flight in "$home"/Saved/Profiling/Flights/flight-*.csv; do
+			[ -s "$flight" ] || continue
+			echo; echo "===== $(basename "$flight" .csv)"; sum_up "$flight"
 		done
 		find "$HOME/Library/Logs/DiagnosticReports" -name 'UnrealEditor*' -newer "$home/Saved/began.txt" 2>/dev/null | tail -2 | while IFS= read -r crash; do
 			echo; echo "===== crash: $crash"; head -c 200000 "$crash"
@@ -232,6 +281,7 @@ say "3 of 3  Opening the game. The first time, the window can stay black or look
 mkdir -p "$logs"
 [ -n "$window" ] || date > "$home/Saved/began.txt"
 opened=$(date +%s)
+rm -f "$home"/Saved/Profiling/Flights/flight-*.csv
 long game 'Smoothness: .*' "$editor" "$project" -game -windowed -ResX=1440 -ResY=900 -nosplash -skipminspeccheck -stdout -FullStdOutLogOutput
 code=$?
 write_report "the end, code $code"

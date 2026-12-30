@@ -1,7 +1,6 @@
 #include "ZoomiesGlobe.h"
 
 #include "Async/Async.h"
-#include "Cesium3DTileset.h"
 #include "Cesium3DTilesetLoadFailureDetails.h"
 #include "CesiumCartographicPolygon.h"
 #include "CesiumGeoreference.h"
@@ -16,8 +15,10 @@
 #include "TimerManager.h"
 #include "ZoomiesCoreLog.h"
 #include "ZoomiesEarth.h"
+#include "ZoomiesGround.h"
 #include "ZoomiesPlaces.h"
 #include "ZoomiesTerrainSubsystem.h"
+#include "ZoomiesWork.h"
 
 #define LOCTEXT_NAMESPACE "ZoomiesGlobe"
 
@@ -102,9 +103,10 @@ void AZoomiesGlobe::ReloadGround()
 	const FString Key = GoogleKey::Load();
 	bGoogle = !Key.IsEmpty();
 
-	Ground = GetWorld()->SpawnActorDeferred<ACesium3DTileset>(ACesium3DTileset::StaticClass(), FTransform::Identity);
+	Ground = GetWorld()->SpawnActorDeferred<AZoomiesGround>(AZoomiesGround::StaticClass(), FTransform::Identity);
 	Ground->SetGeoreference(Georeference.Get());
-	Ground->SetMaximumScreenSpaceError(bGoogle ? GoogleError : TerrainError);
+	SetCoarseness(Coarseness);
+	SetHurry(bHurrying);
 	Ground->SetCreatePhysicsMeshes(true);
 	Ground->BodyInstance.SetCollisionProfileName(TEXT("BlockAll"));
 	if (bGoogle)
@@ -221,6 +223,7 @@ void AZoomiesGlobe::CutSoon()
 void AZoomiesGlobe::Cut()
 {
 	if (!Ground || (Cuts.IsEmpty() && !Cutter)) return;
+	FZoomiesWork Doing(TEXT("cutting the globe"));
 	const bool bNew = !Cutter;
 	if (bNew) Cutter = NewObject<UCesiumPolygonRasterOverlay>(Ground, TEXT("Cutter"));
 	Cutter->Polygons.Reset();
@@ -256,6 +259,18 @@ void AZoomiesGlobe::SetShown(bool bShow)
 	if (!Ground) return;
 	Ground->SetActorHiddenInGame(!bShow);
 	Ground->SuspendUpdate = !bShow;
+}
+
+void AZoomiesGlobe::SetCoarseness(double Times)
+{
+	Coarseness = Times;
+	if (Ground) Ground->SetMaximumScreenSpaceError((bGoogle ? GoogleError : TerrainError) * Times);
+}
+
+void AZoomiesGlobe::SetHurry(bool bHurry)
+{
+	bHurrying = bHurry;
+	if (Ground) Ground->Allowed = bHurry ? 5.0 : 2.0;
 }
 
 float AZoomiesGlobe::GetLoaded() const

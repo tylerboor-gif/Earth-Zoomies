@@ -9,7 +9,6 @@
 #include "EnhancedInputSubsystems.h"
 #include "InputMappingContext.h"
 #include "Kismet/KismetSystemLibrary.h"
-#include "Misc/App.h"
 #include "PlaceSearch.h"
 #include "Styling/CoreStyle.h"
 #include "TimerManager.h"
@@ -23,6 +22,7 @@
 #include "ZoomiesInput.h"
 #include "ZoomiesMenu.h"
 #include "ZoomiesMusic.h"
+#include "ZoomiesPace.h"
 #include "ZoomiesPlaces.h"
 #include "ZoomiesPortals.h"
 
@@ -33,6 +33,7 @@ namespace
 	constexpr double Fall = 1500.0;        // metres; ZoomiesFlight is tuned for 13 seconds of this
 	constexpr double BlindHeight = 5000.0; // metres, where the ground's height is unknown
 	constexpr float LongestWait = 25.0f;   // seconds to find out; homes take 5 to 15 to build
+	constexpr double ShaderWait = 90.0;    // seconds more, at most, while Unreal prepares shaders for the first time
 }
 
 void AZoomiesPlayer::BeginPlay()
@@ -99,18 +100,18 @@ void AZoomiesPlayer::SetupInputComponent()
 void AZoomiesPlayer::PlayerTick(float Seconds)
 {
 	Super::PlayerTick(Seconds);
-	// Every ten seconds of flying, tell the log how smoothly it goes. The log says nothing about where.
-	if (!bDropped || Menu) return;
-	const double Frame = FApp::GetDeltaTime();
-	++Frames;
-	Passed += Frame;
-	Slowest = FMath::Max(Slowest, Frame);
-	if (Passed < 10) return;
-	FVector2D Screen = FVector2D::ZeroVector;
-	if (const UGameViewportClient* View = GetWorld()->GetGameViewport()) View->GetViewportSize(Screen);
-	UE_LOG(LogZoomies, Log, TEXT("Smoothness: %.0f frames a second, slowest frame %.0f ms, window %.0f by %.0f"), Frames / Passed, Slowest * 1000, Screen.X, Screen.Y);
-	Frames = 0;
-	Passed = Slowest = 0;
+	const bool bFlying = bDropped && !Menu;
+	UZoomiesPace* Pace = UZoomiesPace::Get(this);
+	if (Globe)
+	{
+		Globe->SetHurry(!bFlying);
+		if (Pace) Globe->SetCoarseness(Pace->GetGround());
+	}
+	const AZoomiesFlyer* Hero = Flyer();
+	if (!bFlying || !Pace || !Hero) return;
+	const FZoomiesFlightState& State = Hero->Flight->GetState();
+	// With nothing below, the flight reports a very large clearance.
+	Pace->Fly(FMath::Min(State.Clearance, FMath::Max(0.0, State.SeaHeight)));
 }
 
 AZoomiesFlyer* AZoomiesPlayer::Flyer() const
@@ -179,7 +180,9 @@ void AZoomiesPlayer::DropAt(const FPlace& Place)
 	Globe->GoTo(Place.Lon, Place.Lat);
 	if (UZoomiesPlaces* Places = UZoomiesPlaces::Get(this)) Places->PrepareFor(Place.Lon, Place.Lat);
 	Hero->WatchFromSpace();
+	if (UZoomiesPace* Pace = UZoomiesPace::Get(this)) Pace->Depart();
 	bFinding = true;
+	Patience = GetWorld()->GetRealTimeSeconds() + LongestWait + ShaderWait;
 
 	const int32 This = ++Asked;
 	const TWeakObjectPtr<AZoomiesPlayer> Weak(this);
@@ -193,8 +196,16 @@ void AZoomiesPlayer::DropAt(const FPlace& Place)
 
 void AZoomiesPlayer::StartFall(double Lon, double Lat, TOptional<double> GroundHeight)
 {
-	bFinding = false;
 	GetWorldTimerManager().ClearTimer(GivingUp);
+	// The very first time, the homes have only now told Unreal which shaders they need. Falling would be a slide show.
+	const UZoomiesPace* Pace = UZoomiesPace::Get(this);
+	if (Pace && Pace->IsPreparing() && GetWorld()->GetRealTimeSeconds() < Patience)
+	{
+		const auto Again = [this, This = Asked, Lon, Lat, GroundHeight] { if (bFinding && Asked == This) StartFall(Lon, Lat, GroundHeight); };
+		GetWorldTimerManager().SetTimer(GivingUp, FTimerDelegate::CreateWeakLambda(this, Again), 0.5f, false);
+		return;
+	}
+	bFinding = false;
 	AZoomiesFlyer* Hero = Flyer();
 	if (!Hero) return;
 
@@ -219,6 +230,7 @@ void AZoomiesPlayer::VisitWonder(int32 Visit)
 	GetWorldTimerManager().ClearTimer(GivingUp);
 	FVector From, Heading;
 	if (!Portals->GetStart(Visit, From, Heading)) return;
+	if (UZoomiesPace* Pace = UZoomiesPace::Get(this)) Pace->Depart();
 	bDropped = true;
 	CloseMenu();
 	Hero->HoverAt(From, Heading);
@@ -235,6 +247,7 @@ void AZoomiesPlayer::PassThrough(const FZoomiesPassage& Passage)
 		PlayerCameraManager->SetGameCameraCutThisFrame();
 	}
 	if (Globe) Globe->SetShown(!Passage.bInto);
+	if (UZoomiesPace* Pace = UZoomiesPace::Get(this)) Pace->Enter(Passage.bInto);
 	if (AZoomiesFlyer* Hero = Flyer()) Hero->PassThrough(Passage);
 }
 

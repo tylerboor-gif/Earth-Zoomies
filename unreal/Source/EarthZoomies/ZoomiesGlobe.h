@@ -5,7 +5,7 @@
 
 #include "ZoomiesGlobe.generated.h"
 
-class ACesium3DTileset;
+class AZoomiesGround;
 class ACesiumCartographicPolygon;
 class ACesiumGeoreference;
 class ACesiumSunSky;
@@ -44,6 +44,11 @@ public:
 	/** Hides the Earth and its light and stops loading it, while the player is inside a wonder. */
 	void SetShown(bool bShow);
 
+	/** Times the usual error. ZoomiesPace asks for it when the game is slow. */
+	void SetCoarseness(double Times);
+	/** Flying needs short frames. While the player waits, the ground may take longer in each and come sooner. */
+	void SetHurry(bool bHurry);
+
 	bool HasGoogle() const { return bGoogle; }
 	/** 0 to 100. */
 	float GetLoaded() const;
@@ -64,7 +69,7 @@ private:
 	UPROPERTY() TObjectPtr<UZoomiesEarth> Earth;
 	UPROPERTY() TObjectPtr<ACesiumGeoreference> Georeference;
 	UPROPERTY() TObjectPtr<ACesiumSunSky> Sky;
-	UPROPERTY() TObjectPtr<ACesium3DTileset> Ground;
+	UPROPERTY() TObjectPtr<AZoomiesGround> Ground;
 
 	UPROPERTY() TObjectPtr<UZoomiesPlaces> Places;
 	/** Each tile of ZoomiesWorld that lies ready, with its corners. */
@@ -75,7 +80,9 @@ private:
 	FTimerHandle Cutting;
 	FDelegateHandle FailureHandle;
 	FText Trouble;
+	double Coarseness = 1;
 	bool bGoogle = false;
+	bool bHurrying = true;
 	/** ZoomiesTerrain's ground failed. */
 	bool bSmooth = false;
 };

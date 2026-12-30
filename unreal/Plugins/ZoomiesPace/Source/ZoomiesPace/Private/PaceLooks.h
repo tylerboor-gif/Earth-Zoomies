@@ -1,0 +1,41 @@
+#pragma once
+
+#include "CoreMinimal.h"
+
+/** How rich the picture is, from the richest to the lightest. What disappears first is what nobody misses in a small picture. */
+struct FPaceLook
+{
+	const TCHAR* Name;
+	/** Light that bounces (Lumen). On Earth it finds little to work with: homes and ground are made while flying and have no distance fields. */
+	bool bBouncing;
+	/** The sun's shadows on Earth: how many maps, how sharp, and how far they reach from someone in the street, in metres. */
+	int32 Cascades, Sharpness;
+	float ShadowReach;
+	/** How far off trees and cars keep their finer forms, and how far off small things are drawn. 1 is as they were made. */
+	float Trees, Reach;
+	/** Drawn at least and at most at this share of the window, in percent. Unreal fills in the rest. */
+	float Least, Most;
+	/** How much coarser than usual the ground may be. */
+	double Ground;
+	/** Reflections of what is in the picture, and shade in corners. */
+	bool bReflections, bCorners;
+	/** Inside the wonders: Unreal's level for the light that bounces, 2 is "High", and by how many halvings the shadows are coarser. */
+	int32 WonderLight;
+	float WonderShadows;
+};
+
+namespace PaceLooks
+{
+	TConstArrayView<FPaceLook> All();
+	/** What an M2 Pro begins with. */
+	constexpr int32 First = 1;
+
+	/** Everything that is the same in every look. Once, before the first Apply. */
+	void Prepare();
+	/** bAll: also what makes Unreal rebuild all it draws, which can take a tenth of a second or more. */
+	void Apply(const FPaceLook& Look, bool bInWonder, bool bAll);
+	/** The sun's shadows reach further from high up, where they are seen from afar and there is less to cast them. Metres over the ground. */
+	void SetHeight(const FPaceLook& Look, double Height);
+	/** Sets one of Unreal's console variables. Does nothing if it has that value already. */
+	void Set(const TCHAR* Name, float Value);
+}
