@@ -6,6 +6,7 @@ mkdirSync(at(out), { recursive: true })
 copyFileSync(at('../node_modules/laz-perf/lib/worker/laz-perf.wasm'), at(`${out}laz-perf.wasm`))
 copyFileSync(at('../public/world/lidar/sources.json'), at(`${out}sources.json`))
 // The models are large and come from public/world/plants, so this copy stays out of Git.
+copyFileSync(at('../unreal/Plugins/ZoomiesTerrain/Content/Data/seas.bin'), at(`${out}seas.bin`))
 for (const name of ['ecoregions.bin', 'trees.bin', 'trees.json']) copyFileSync(at(`../public/world/plants/${name}`), at(`${out}${name}`))
 
 // All parked cars in one file: how long the list is, the list of where each begins, then their files as they are.

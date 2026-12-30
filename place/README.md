@@ -13,6 +13,7 @@ The logic that turns public maps into homes and streets lives once, in `src/`. T
 | `trees.js` | Where trees stand, from the map, the photograph and the laser scan by the rules of `src/plants`, and their models from `public/world/plants`. Runs beside `photo.js`. |
 | `things.js` | Models of what stands in many copies: parked cars, poles, mailboxes, bins, from `src/cars` and `src/city/props.js`. |
 | `water.js` | The street map's water as a surface of its own, a hand's breadth over the ground. |
+| `seas.js` | Lifts the sea bed in the elevation tiles to the water, by the same rule as the terrain around (`ZoomiesTerrain`). |
 | `load.js` | Downloads with second tries. |
 | `pack.js` | The binary form, read by `PlaceFile.h`. |
 | `shims.js` | The few browser features the workers use, on top of `PlaceHost.cpp`. |

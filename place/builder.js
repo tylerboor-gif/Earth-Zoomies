@@ -10,6 +10,7 @@ import { levelTile } from '../src/level-ground.js'
 import { PlaceMesh } from './record.js'
 import { BARE, FLAT, FULL, SLOTS, Skin, skinOf } from './skin.js'
 import { Packer, addMesh, keyOf } from './pack.js'
+import { fillSeas, readSeas } from './seas.js'
 import { waterOf } from './water.js'
 
 // Builds street tiles and keeps them, so that a building near the player can be asked for in full.
@@ -18,7 +19,7 @@ const HEIGHTS = 'https://elevation-tiles-prod.s3.amazonaws.com/terrarium'
 const CELLS = 64, SIZE = CELLS + 2, RIM = 256, BLOCKS = 8, MOST = 6000
 const KINDS = ['other', 'house', 'rowhouse', 'garage', 'shed', 'barn', 'church', 'apartments', 'office', 'tower', 'shop', 'civic', 'warehouse', 'canopy', 'kiosk', 'pavilion', 'parking', 'greenhouse', 'silo', 'monument', 'arcade']
 const kept = new Map(), heights = new Map()
-let template
+let template, seas
 
 const streetsOf = async (x, y) => {
   template ??= load(TILEJSON).then(response => response.json()).then(({ tiles }) => tiles[0]).catch(error => { template = undefined; throw error })
@@ -30,10 +31,13 @@ function heightsOf(x, y) {
   const wide = 2 ** ZOOM, key = `${(x % wide + wide) % wide}/${y}`
   if (!heights.has(key)) {
     if (heights.size > 40) heights.delete(heights.keys().next().value)
-    heights.set(key, load(`${HEIGHTS}/${ZOOM}/${key}.png`).then(response => response?.blob()).then(createImageBitmap).then(({ data }) => {
+    heights.set(key, load(`${HEIGHTS}/${ZOOM}/${key}.png`).then(response => response?.blob()).then(createImageBitmap).then(async ({ data }) => {
       const result = new Float32Array(65536)
       for (let i = 0; i < 65536; i++) result[i] = data[i * 4] * 256 + data[i * 4 + 1] + data[i * 4 + 2] / 256 - 32768
       levelTile(result, ZOOM, (x % wide + wide) % wide, y)
+      seas ??= load('game://seas.bin').then(response => response.arrayBuffer()).then(readSeas).catch(error => console.warn('No map of the seas, so their beds show.', String(error)))
+      const floor = await seas
+      if (floor) fillSeas(result, floor, ZOOM, (x % wide + wide) % wide, y)
       return result
     }).catch(error => { heights.delete(key); throw error }))
   }
