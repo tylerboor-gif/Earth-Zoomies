@@ -263,6 +263,9 @@ FText AZoomiesPlayer::Reading() const
 	if (!Globe->GetTrouble().IsEmpty()) return FText::Format(Two, Globe->GetTrouble(), Speed);
 	if (Hero->IsWaiting()) return LOCTEXT("Waiting", "Waiting for the ground to load");
 	if (State.bOpeningFall) return FText::Format(Two, LOCTEXT("Falling", "G opens the parachute"), Speed);
+	if (State.Move == EZoomiesMove::Swimming) return FText::Format(Two, LOCTEXT("Swimming", "C dives, Space bursts out"), Speed);
+	if (State.Move == EZoomiesMove::Underwater) return FText::Format(Two, LOCTEXT("Diving", "Space bursts out"), Speed);
+	if (State.bOverWater && State.Move == EZoomiesMove::Flight && State.Clearance < 15.0) return FText::Format(Two, LOCTEXT("OverWater", "C goes into the water"), Speed);
 	return Speed;
 }
 
