@@ -110,6 +110,23 @@ namespace
 			return true;
 		}
 
+		// A thin line is enough far off, and much lighter than sweeping him through a whole town of triangles.
+		bool below(zoomies::Vec From, zoomies::Vec Down, double Reach, zoomies::Hit& Out) override
+		{
+			Out = {};
+			if (!Owner.IsValid() || !Owner->UpdatedPrimitive) return false;
+			const FVector At = ToCm(From);
+			FHitResult Hit;
+			if (!Owner->GetWorld()->LineTraceSingleByChannel(Hit, At, At + Same(Down) * (Reach * 100), ECC_Pawn, Params(),
+				FCollisionResponseParams(Owner->UpdatedPrimitive->GetCollisionResponseToChannels()))) return false;
+			const double Feet = Owner->UpdatedPrimitive->GetCollisionShape().GetCapsuleHalfHeight() / 100;
+			Out.time = FMath::Max(0.0, FVector::Dist(At, Hit.ImpactPoint) / 100 - Feet) / Reach;
+			Out.point = ToMetres(Hit.ImpactPoint);
+			Out.normal = Same(Hit.ImpactNormal);
+			Out.water = IsWater(Hit);
+			return true;
+		}
+
 		void ignore(int Id) override
 		{
 			if (!Touched.IsValidIndex(Id - 1) || !Owner.IsValid()) return;
@@ -247,6 +264,7 @@ void UZoomiesFlightComponent::TickComponent(float DeltaTime, ELevelTick TickType
 
 	Impl->Flight.tune = GetDefault<UZoomiesFlightSettings>()->ToTuning();
 	Impl->Input.autoParachute = bParachuteOpensByItself;
+	Impl->Flight.waitForGround = bWaitForGround && Impl->World.Planet.IsValid();
 	Impl->Flight.tick(DeltaTime, Impl->Input);
 	Impl->Input.yaw = Impl->Input.pitch = 0;
 	Impl->Input.jump = Impl->Input.parachute = false;
@@ -283,6 +301,7 @@ void UZoomiesFlightComponent::Show()
 	State.TurnRate = FMath::RadiansToDegrees(Flight.yawRate());
 	State.bBoosting = Flight.boosting();
 	State.bOverWater = Flight.overWater();
+	State.bWaiting = Flight.waiting();
 	State.bOpeningFall = Flight.openingFall();
 
 	Velocity = ToCm(Flight.velocity());
@@ -336,7 +355,7 @@ void UZoomiesFlightComponent::Shock(const FVector& Location, double Pascals)
 {
 	const zoomies::Tuning& Tune = Impl->Flight.tune;
 	APawn* Him = GetPawnOwner();
-	const double Radius = FMath::Min(Tune.BoomReach, FMath::Pow(FMath::Max(1.0, Pascals / 100), 4.0 / 3));  // no use under 100 Pa
+	const double Radius = FMath::Min(Tune.BoomReach, FMath::Pow(FMath::Max(1.0, Pascals / 300), 4.0 / 3));  // no use under 300 Pa
 	if (Radius < 1) return;
 	TArray<FOverlapResult> Found;
 	FCollisionObjectQueryParams Kinds;

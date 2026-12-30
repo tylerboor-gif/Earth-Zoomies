@@ -51,6 +51,8 @@ struct FZoomiesFlightState
 	UPROPERTY(BlueprintReadOnly, Category = "Flight") bool bBoosting = false;
 	UPROPERTY(BlueprintReadOnly, Category = "Flight") bool bOverWater = false;
 	UPROPERTY(BlueprintReadOnly, Category = "Flight") bool bOpeningFall = false;
+	/** Held in the air because no ground has loaded below him. */
+	UPROPERTY(BlueprintReadOnly, Category = "Flight") bool bWaiting = false;
 };
 
 /** Location in the world, direction, speed in m/s and strength from 0 to 1. */
@@ -92,6 +94,8 @@ public:
 	/** Opens the parachute or cuts it away. */
 	UFUNCTION(BlueprintCallable, Category = "Flight|Input") void PressParachute();
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flight") bool bParachuteOpensByItself = true;
+	/** On a planet whose ground loads as he goes, wait in the air for it rather than fall through. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flight") bool bWaitForGround = true;
 
 	UFUNCTION(BlueprintPure, Category = "Flight") const FZoomiesFlightState& GetState() const { return State; }
 	/** Where he is (cm) and how fast he is going (cm/s), for loading the world ahead of him. */
