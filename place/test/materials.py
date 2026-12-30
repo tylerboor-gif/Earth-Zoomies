@@ -76,6 +76,7 @@ unreal.EditorAssetLibrary = Thing("Assets", does_asset_exist=lambda _path: False
 unreal.load_asset = lambda path: Thing(path)
 unreal.AssetToolsHelpers = Thing("Tools", get_asset_tools=lambda: Thing("Tools", create_asset=lambda name, *_all: Thing("Material", name=name), import_asset_tasks=lambda _tasks: None))
 sys.modules["unreal"] = unreal
+sys.modules["zoomies_runner"] = Thing("runner")
 space = {"__file__": str(SCRIPT), "__name__": "setup"}
 exec(compile(SCRIPT.read_text(), str(SCRIPT), "exec"), space)
 space["run"]()
