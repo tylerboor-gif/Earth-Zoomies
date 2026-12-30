@@ -2,7 +2,7 @@
 
 Laser eyes, and everything that breaks.
 
-**Status:** the cutting, heat and memory (`Source/ZoomiesLaser/Private/Core`) are tested by `Tests/run.sh`. The Unreal code and the setup script have never been run in Unreal; they were only checked against hand-written stand-ins.
+**Status:** the cutting, heat and memory (`Source/ZoomiesLaser/Private/Core`) are tested by `Tests/run.sh`. The Unreal code compiles on 5.9 and was read against the engine's source. Neither it nor the setup script has run in Unreal yet.
 
 ## Use
 
@@ -19,6 +19,10 @@ Its triangles are copied at the first hit and get an inner lining and floors. Ea
 ## Limits
 
 160 pieces of rubble (70 below 40 frames a second), 700 sparks and puffs, 96 marks, 24 fires, 2 buildings cut at once, 2 ms a frame for making new pieces. The last 400 damaged things are remembered until the game closes.
+
+## Brightness
+
+The sun is a real one, over 100,000 lux. Lights here are in candelas, and glowing materials go through `EyeAdaptationInverse` (`Graph.glow` in the setup script), so that 1 is about white on the screen. A plain emissive value would look black.
 
 ## Sounds
 

@@ -53,6 +53,8 @@ public:
 	void Let(const FVector& Velocity, const FVector& Spin);
 	/** Returns true in the frame in which it lands hard. */
 	bool Step(float DeltaTime);
+	/** Blackens the model wherever it has no holes, leaves being mostly holes. */
+	void Char();
 	void SetBody(const FVector& HalfSize, float Kilograms);
 
 	UPROPERTY(Transient) TObjectPtr<UBoxComponent> Body;

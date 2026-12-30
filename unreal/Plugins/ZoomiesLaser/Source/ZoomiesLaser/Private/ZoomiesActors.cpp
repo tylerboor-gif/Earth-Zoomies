@@ -101,6 +101,20 @@ void AZoomiesRubble::Let(const FVector& Velocity, const FVector& Spin)
 	Phase = EPhase::Loose;
 }
 
+void AZoomiesRubble::Char()
+{
+	UMaterialInterface* Burnt = AZoomiesEffects::Material(TEXT("M_LaserChar"));
+	for (int32 Slot = 0; Slot < Model->GetNumMaterials(); Slot++)
+	{
+		// An overlay knows nothing of the holes in the material below, so on leaves it would show whole dark cards.
+		const UMaterialInterface* Paint = Model->GetMaterial(Slot);
+		if (Burnt && Paint && Paint->GetBlendMode() == BLEND_Opaque)
+		{
+			Model->SetOverlayMaterial(Burnt, true, Slot);
+		}
+	}
+}
+
 bool AZoomiesRubble::Step(float DeltaTime)
 {
 	if (Phase == EPhase::Free || Phase == EPhase::Ready)
@@ -153,7 +167,13 @@ void AZoomiesRubble::Free()
 	SetActorHiddenInGame(true);
 	Slab->ClearAllMeshSections();
 	Model->SetStaticMesh(nullptr);
-	Model->SetOverlayMaterial(nullptr);
+	Model->EmptyMaterialSlotsOverlayMaterial();
+	// Burnt marks go with the piece they were on.
+	TInlineComponentArray<UDecalComponent*> Marks(this);
+	for (UDecalComponent* Mark : Marks)
+	{
+		Mark->DestroyComponent();
+	}
 	Model->SetRelativeTransform(FTransform::Identity);
 	Phase = EPhase::Free;
 }
@@ -241,6 +261,8 @@ void AZoomiesEffects::BeginPlay()
 		Light->SetCastShadows(false);
 		Light->SetAttenuationRadius(4000.f);
 		Light->SetLightColor(FLinearColor(1.f, 0.5f, 0.15f));
+		// Candelas, against a real sun of a hundred thousand lux.
+		Light->SetIntensityUnits(ELightUnits::Candelas);
 		Light->SetIntensity(0.f);
 		Light->SetupAttachment(RootComponent);
 		Light->RegisterComponent();
@@ -294,18 +316,26 @@ void AZoomiesEffects::Mark(const FVector& At, const FVector& Normal, USceneCompo
 		Marks.SetNum(MostMarks);
 	}
 	NextMark = (NextMark + 1) % MostMarks;
-	if (UDecalComponent* Old = Marks[NextMark])
+	// It may have gone with the piece it was on.
+	if (IsValid(Marks[NextMark]))
 	{
-		Old->DestroyComponent();
+		Marks[NextMark]->DestroyComponent();
 	}
 	FRotator Turn = FRotationMatrix::MakeFromX(-Normal).Rotator();
 	Turn.Roll = Dice.in(0.f, 360.f);
 	const FVector Extent(40.0, Size, Size);
-	UDecalComponent* Decal = On
+	// Only what can move takes its marks along. The ground's tiles come and go, and are scaled, which marks would take on.
+	const bool bLoose = On && (On->IsSimulatingPhysics() || Cast<AZoomiesRubble>(On->GetOwner()));
+	UDecalComponent* Decal = bLoose
 		? UGameplayStatics::SpawnDecalAttached(Burnt, Extent, On, NAME_None, At, Turn, EAttachLocation::KeepWorldPosition)
 		: UGameplayStatics::SpawnDecalAtLocation(this, Burnt, Extent, At, Turn);
 	if (Decal)
 	{
+		if (bLoose)
+		{
+			Decal->SetUsingAbsoluteScale(true);
+			Decal->SetWorldLocationAndRotation(At, Turn);
+		}
 		Decal->SetFadeScreenSize(0.002f);
 		if (bHot)
 		{
@@ -344,11 +374,11 @@ void AZoomiesEffects::Clear()
 	Fires.Reset();
 	for (TObjectPtr<UDecalComponent>& Decal : Marks)
 	{
-		if (Decal)
+		if (IsValid(Decal))
 		{
 			Decal->DestroyComponent();
-			Decal = nullptr;
 		}
+		Decal = nullptr;
 	}
 }
 
@@ -383,7 +413,7 @@ void AZoomiesEffects::Tick(float DeltaTime)
 	{
 		if (Light->Intensity > 0.f)
 		{
-			Light->SetIntensity(Light->Intensity < 200.f ? 0.f : Light->Intensity * FMath::Exp(-7.f * DeltaTime));
+			Light->SetIntensity(Light->Intensity < 2000.f ? 0.f : Light->Intensity * FMath::Exp(-7.f * DeltaTime));
 		}
 	}
 	Motes.step(DeltaTime);

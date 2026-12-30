@@ -3,7 +3,7 @@ from pathlib import Path
 
 import unreal
 
-VERSION = 1
+VERSION = 2
 MATERIALS = "/ZoomiesLaser/Materials"
 SOUNDS = "/ZoomiesLaser/Sounds"
 LOOPS = {"Hum", "Sizzle"}
@@ -62,8 +62,13 @@ class Graph:
         dot = self.node("DotProduct", {"A": self.node("PixelNormalWS"), "B": self.node("CameraVectorWS")})
         return self.node("Saturate", {"": dot})
 
-    def noise(self, scale, low=0.0, high=1.0):
-        return self.node("Noise", scale=scale, levels=2, output_min=low, output_max=high, quality=1)
+    def glow(self, light):
+        """Light as bright on the screen by day as by night: 1 is about white. Plain numbers are nothing next to a real sun."""
+        return self.times(light, self.node("EyeAdaptationInverse"))
+
+    def noise(self, scale, low=0.0, high=1.0, stuck=False):
+        """Stuck to the thing it is on, or standing still in the world, through which things then move."""
+        return self.node("Noise", {"": self.node("LocalPosition")} if stuck else None, scale=scale, levels=2, output_min=low, output_max=high, quality=1)
 
     def disc(self):
         """1 in the middle of a decal, 0 at its edge."""
@@ -89,9 +94,9 @@ def glowing(name, rgb, strength, blend, sharp=None, opacity=1.0, instanced=False
     light = g.times(g.color(*rgb), strength)
     if sharp is not None:
         soft = g.power(g.facing(), sharp)
-        light = g.times(light, soft)
+        # Adding light already multiplies it by the opacity.
         g.out(MP.MP_OPACITY, g.times(soft, opacity))
-    g.out(MP.MP_EMISSIVE_COLOR, light)
+    g.out(MP.MP_EMISSIVE_COLOR, g.glow(light))
     g.done()
 
 
@@ -106,17 +111,17 @@ def puff(name, rgb, opacity):
 
 def solid(name, dark, light, scale, roughness=0.95, instanced=False):
     g = Graph(name, **({"used_with_instanced_static_meshes": True} if instanced else {}))
-    g.out(MP.MP_BASE_COLOR, g.mix(g.color(*dark), g.color(*light), g.noise(scale)))
+    g.out(MP.MP_BASE_COLOR, g.mix(g.color(*dark), g.color(*light), g.noise(scale, stuck=True)))
     g.out(MP.MP_ROUGHNESS, g.number(roughness))
     g.done()
 
 
 def materials():
     add, opaque = unreal.BlendMode.BLEND_ADDITIVE, unreal.BlendMode.BLEND_OPAQUE
-    glowing("M_LaserCore", (1.0, 0.42, 0.32), 60.0, opaque)
-    glowing("M_LaserHalo", (1.0, 0.03, 0.015), 14.0, add, sharp=3.0)
-    glowing("M_LaserSpark", (1.0, 0.45, 0.1), 40.0, opaque, instanced=True)
-    glowing("M_LaserFlame", (1.0, 0.28, 0.04), 9.0, add, sharp=1.6, instanced=True)
+    glowing("M_LaserCore", (1.0, 0.42, 0.32), 12.0, opaque)
+    glowing("M_LaserHalo", (1.0, 0.03, 0.015), 2.5, add, sharp=3.0)
+    glowing("M_LaserSpark", (1.0, 0.45, 0.1), 8.0, opaque, instanced=True)
+    glowing("M_LaserFlame", (1.0, 0.28, 0.04), 2.5, add, sharp=1.6, instanced=True)
     puff("M_LaserSmoke", (0.06, 0.055, 0.05), 0.5)
     puff("M_LaserSteam", (0.85, 0.88, 0.9), 0.35)
     solid("M_LaserRim", (0.10, 0.075, 0.055), (0.34, 0.27, 0.21), 0.08, instanced=True)
@@ -136,7 +141,7 @@ def materials():
     # Still hot. The engine's lifetime node fades it out.
     g = Graph("M_LaserGlow", **decal)
     hot = g.times(g.power(g.disc(), 2.5), g.node("DecalLifetimeOpacity"))
-    g.out(MP.MP_EMISSIVE_COLOR, g.times(g.color(1.0, 0.16, 0.02), g.times(hot, 25.0)))
+    g.out(MP.MP_EMISSIVE_COLOR, g.glow(g.times(g.color(1.0, 0.16, 0.02), 5.0)))
     g.out(MP.MP_OPACITY, hot)
     g.done()
 
@@ -144,7 +149,7 @@ def materials():
     g = Graph("M_LaserChar", blend_mode=unreal.BlendMode.BLEND_TRANSLUCENT)
     g.out(MP.MP_BASE_COLOR, g.color(0.012, 0.011, 0.01))
     g.out(MP.MP_ROUGHNESS, g.number(0.9))
-    g.out(MP.MP_OPACITY, g.noise(0.03, 0.6, 0.97))
+    g.out(MP.MP_OPACITY, g.noise(0.03, 0.6, 0.97, stuck=True))
     g.done()
 
 
