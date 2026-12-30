@@ -245,7 +245,7 @@ int main(int Count, char** Args)
 	ZoomiesTerrain::FHelpers Helpers;
 	Helpers.SeaLevel = SeaLevel;
 	Helpers.Work = [&](std::function<void()> Job) { Workers.Add([&, Job = std::move(Job)] { const auto Start = std::chrono::steady_clock::now(); Job(); Micros += long(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Start).count()); }); };
-	Helpers.Fetch = [&](const ZoomiesTerrain::FKey& Key, std::function<void(ZoomiesTerrain::FPixels)> Done)
+	Helpers.Fetch = [&](const ZoomiesTerrain::FPictureKey& Key, std::function<void(ZoomiesTerrain::FPixels)> Done)
 	{
 		++Pictures;
 		Downloads.Add([&, Key, Done]

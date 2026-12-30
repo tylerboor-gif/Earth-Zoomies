@@ -24,7 +24,7 @@ namespace ZoomiesTerrain
 	/** What the game has to do for it. Every function may be called on any thread, and may call back on any other. */
 	struct FHelpers
 	{
-		std::function<void(const FKey&, std::function<void(FPixels)>)> Fetch;
+		std::function<void(const FPictureKey&, std::function<void(FPixels)>)> Fetch;
 		std::function<void(std::function<void()>)> Work;
 		FSeaLevel SeaLevel;
 		/** How long coarse ground may stand in for a picture that did not come, before the next one to ask tries again. */
@@ -46,23 +46,23 @@ namespace ZoomiesTerrain
 		void Stop();
 
 	private:
-		using FSheets = std::map<FKey, FSheetPtr>;
+		using FSheets = std::map<FPictureKey, FSheetPtr>;
 		using FTake = std::function<void(FSheetPtr)>;
 
-		void Gather(std::vector<FKey> Keys, std::function<void(const FSheets&)> Done);
-		void Get(const FKey& Key, FTake Take);
-		void Settle(const FKey& Key, FSheetPtr Sheet, bool bStandIn = false);
+		void Gather(std::vector<FPictureKey> Keys, std::function<void(const FSheets&)> Done);
+		void Get(const FPictureKey& Key, FTake Take);
+		void Settle(const FPictureKey& Key, FSheetPtr Sheet, bool bStandIn = false);
 
 		using FClock = std::chrono::steady_clock;
-		struct FKept { FSheetPtr Sheet; std::list<FKey>::iterator Use; FClock::time_point GoodUntil; };
+		struct FKept { FSheetPtr Sheet; std::list<FPictureKey>::iterator Use; FClock::time_point GoodUntil; };
 
 		const FHelpers Helpers;
 		const FSeas Seas;
 		std::mutex Lock;
-		std::map<FKey, FKept> Kept;
+		std::map<FPictureKey, FKept> Kept;
 		/** The one used last comes first. */
-		std::list<FKey> Uses;
-		std::map<FKey, std::vector<FTake>> Waiting;
+		std::list<FPictureKey> Uses;
+		std::map<FPictureKey, std::vector<FTake>> Waiting;
 		bool bStopped = false;
 	};
 }

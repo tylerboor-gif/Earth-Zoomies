@@ -62,7 +62,7 @@ void UZoomiesTerrain::Initialize(FSubsystemCollectionBase& Collection)
 
 	Pictures = MakeShared<FElevationPictures, ESPMode::ThreadSafe>();
 	ZoomiesTerrain::FHelpers Helpers;
-	Helpers.Fetch = [Pictures = Pictures](const ZoomiesTerrain::FKey& Key, std::function<void(ZoomiesTerrain::FPixels)> Done) { Pictures->Fetch(Key, MoveTemp(Done)); };
+	Helpers.Fetch = [Pictures = Pictures](const ZoomiesTerrain::FPictureKey& Key, std::function<void(ZoomiesTerrain::FPixels)> Done) { Pictures->Fetch(Key, MoveTemp(Done)); };
 	Helpers.Work = [](std::function<void()> Do) { Async(EAsyncExecution::ThreadPool, [Do = MoveTemp(Do)] { Do(); }); };
 	Helpers.SeaLevel = [Geoid, bGeoid](double Lat, double Lon) { return (bGeoid ? Zoomies::SeaLevel(Geoid->GetData(), Lat, Lon) : 0.0) - Sunk; };
 	Service = std::make_shared<ZoomiesTerrain::FTerrainService>(MoveTemp(Helpers), MoveTemp(Seas));

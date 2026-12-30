@@ -7,9 +7,9 @@ namespace ZoomiesTerrain
 		/** A quarter of a megabyte each. */
 		constexpr std::size_t MostKept = 256;
 
-		FFind In(const std::map<FKey, FSheetPtr>& Sheets)
+		FFind In(const std::map<FPictureKey, FSheetPtr>& Sheets)
 		{
-			return [&Sheets](const FKey& Key) -> const FSheet*
+			return [&Sheets](const FPictureKey& Key) -> const FSheet*
 			{
 				const auto Found = Sheets.find(Key);
 				return Found == Sheets.end() ? nullptr : Found->second.get();
@@ -35,7 +35,7 @@ namespace ZoomiesTerrain
 		FSheets Sheets;
 		{
 			std::lock_guard<std::mutex> Hold(Lock);
-			for (const FKey& Key : SheetsAt(Lat, Lon))
+			for (const FPictureKey& Key : SheetsAt(Lat, Lon))
 			{
 				const auto Found = Kept.find(Key);
 				if (Found == Kept.end()) return false;
@@ -48,18 +48,18 @@ namespace ZoomiesTerrain
 
 	void FTerrainService::Stop()
 	{
-		std::map<FKey, std::vector<FTake>> Gone;
+		std::map<FPictureKey, std::vector<FTake>> Gone;
 		std::lock_guard<std::mutex> Hold(Lock);
 		bStopped = true;
 		Gone.swap(Waiting);
 	}
 
-	void FTerrainService::Gather(std::vector<FKey> Keys, std::function<void(const FSheets&)> Done)
+	void FTerrainService::Gather(std::vector<FPictureKey> Keys, std::function<void(const FSheets&)> Done)
 	{
 		struct FGathering { std::mutex Lock; FSheets Sheets; std::size_t Missing; };
 		const auto All = std::make_shared<FGathering>();
 		All->Missing = Keys.size();
-		for (const FKey& Key : Keys)
+		for (const FPictureKey& Key : Keys)
 		{
 			Get(Key, [All, Key, Done](FSheetPtr Sheet)
 			{
@@ -73,7 +73,7 @@ namespace ZoomiesTerrain
 		}
 	}
 
-	void FTerrainService::Get(const FKey& Key, FTake Take)
+	void FTerrainService::Get(const FPictureKey& Key, FTake Take)
 	{
 		FSheetPtr Here;
 		{
@@ -121,7 +121,7 @@ namespace ZoomiesTerrain
 		});
 	}
 
-	void FTerrainService::Settle(const FKey& Key, FSheetPtr Sheet, bool bStandIn)
+	void FTerrainService::Settle(const FPictureKey& Key, FSheetPtr Sheet, bool bStandIn)
 	{
 		std::vector<FTake> Takers;
 		{

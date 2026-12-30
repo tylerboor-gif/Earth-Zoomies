@@ -33,7 +33,7 @@ static void Paint(std::uint8_t* P, double Height)
 /** Smooth hills, the same from every zoom. */
 static double Hills(double Lat, double Lon) { return 1500.0 + 1000.0 * std::sin(Lat * 3.0) * std::cos(Lon * 2.0); }
 
-static FPixels Picture(const FKey& Key, const std::function<double(double, double)>& Height)
+static FPixels Picture(const FPictureKey& Key, const std::function<double(double, double)>& Height)
 {
 	FPixels Out;
 	Out.BytesPerPixel = 3;
@@ -100,8 +100,8 @@ static void TestSeas(const FSeas& Seas)
 
 static void TestMesh(const FSeas& Seas)
 {
-	std::map<FKey, FSheet> Sheets;
-	const FFind Find = [&](const FKey& Key) -> const FSheet*
+	std::map<FPictureKey, FSheet> Sheets;
+	const FFind Find = [&](const FPictureKey& Key) -> const FSheet*
 	{
 		auto& Sheet = Sheets[Key];
 		if (Sheet.empty()) Sheet = ReadSheet(Key, Picture(Key, Hills).Bytes.data(), 3, Seas);
@@ -112,10 +112,10 @@ static void TestMesh(const FSeas& Seas)
 	for (const FTile& Tile : { FTile{ 15, 39000, 23000 }, FTile{ 9, 700, 380 }, FTile{ 2, 5, 2 }, FTile{ 0, 1, 0 }, FTile{ 10, 0, 1023 }, FTile{ 12, 8191, 1500 } })
 	{
 		CHECK(Tile.IsOnEarth());
-		std::set<FKey> Asked;
-		const auto Bytes = MakeMesh(Tile, [&](const FKey& Key) { Asked.insert(Key); return Find(Key); }, Level);
+		std::set<FPictureKey> Asked;
+		const auto Bytes = MakeMesh(Tile, [&](const FPictureKey& Key) { Asked.insert(Key); return Find(Key); }, Level);
 		const auto Listed = SheetsFor(Tile);
-		CHECK(Asked == std::set<FKey>(Listed.begin(), Listed.end()));
+		CHECK(Asked == std::set<FPictureKey>(Listed.begin(), Listed.end()));
 		CHECK(Listed.size() < 40);
 		const FMesh Mesh = Decode(Bytes, Tile);
 		CHECK(Mesh.Used == Bytes.size());
@@ -152,7 +152,7 @@ static void TestService(const FSeas& Seas)
 	std::atomic<int> Fetches = 0, Running = 0;
 	FHelpers Helpers;
 	Helpers.Work = [&](std::function<void()> Job) { ++Running; std::thread([&, Job = std::move(Job)] { Job(); --Running; }).detach(); };
-	Helpers.Fetch = [&](const FKey& Key, std::function<void(FPixels)> Done)
+	Helpers.Fetch = [&](const FPictureKey& Key, std::function<void(FPixels)> Done)
 	{
 		++Fetches;
 		// The finest tiles are missing here.
@@ -182,7 +182,7 @@ static void TestReturn(const FSeas& Seas)
 	std::atomic<bool> bOnline = false;
 	FHelpers Helpers;
 	Helpers.Work = [](std::function<void()> Job) { Job(); };
-	Helpers.Fetch = [&](const FKey& Key, std::function<void(FPixels)> Done) { Done(bOnline ? Picture(Key, Hills) : FPixels()); };
+	Helpers.Fetch = [&](const FPictureKey& Key, std::function<void(FPixels)> Done) { Done(bOnline ? Picture(Key, Hills) : FPixels()); };
 	Helpers.SeaLevel = [](double, double) { return 0.0; };
 	Helpers.StandInTime = std::chrono::milliseconds(50);
 	const auto Service = std::make_shared<FTerrainService>(Helpers, Seas);

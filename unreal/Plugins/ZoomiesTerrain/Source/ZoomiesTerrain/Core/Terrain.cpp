@@ -51,7 +51,7 @@ namespace ZoomiesTerrain
 				Down = Py - Y;
 			}
 
-			FKey KeyOf(int I, int J) const
+			FPictureKey KeyOf(int I, int J) const
 			{
 				const int Last = (1 << Zoom) * Edge - 1;
 				const int Px = X + I, Py = std::min(Y + J, Last);
@@ -65,12 +65,12 @@ namespace ZoomiesTerrain
 			}
 		};
 
-		void AddKeys(const FSpot& Spot, std::vector<FKey>& Out)
+		void AddKeys(const FSpot& Spot, std::vector<FPictureKey>& Out)
 		{
 			for (int J = 0; J < 2; ++J) for (int I = 0; I < 2; ++I) Out.push_back(Spot.KeyOf(I, J));
 		}
 
-		void Unique(std::vector<FKey>& Keys)
+		void Unique(std::vector<FPictureKey>& Keys)
 		{
 			std::sort(Keys.begin(), Keys.end());
 			Keys.erase(std::unique(Keys.begin(), Keys.end()), Keys.end());
@@ -114,7 +114,7 @@ namespace ZoomiesTerrain
 		return Level >= 0 && Level <= DeepestLevel && X >= 0 && Y >= 0 && X < (2 << Level) && Y < (1 << Level);
 	}
 
-	FSheet ReadSheet(const FKey& Key, const std::uint8_t* Pixels, int BytesPerPixel, const FSeas& Seas)
+	FSheet ReadSheet(const FPictureKey& Key, const std::uint8_t* Pixels, int BytesPerPixel, const FSeas& Seas)
 	{
 		FSheet Sheet(Edge * Edge);
 		for (int I = 0; I < Edge * Edge; ++I)
@@ -162,7 +162,7 @@ namespace ZoomiesTerrain
 		return Sheet;
 	}
 
-	FSheet Quarter(const FKey& Key, const FSheet& Parent)
+	FSheet Quarter(const FPictureKey& Key, const FSheet& Parent)
 	{
 		FSheet Sheet(Edge * Edge);
 		const double X0 = (Key.X & 1) * (Edge / 2) - 0.25, Y0 = (Key.Y & 1) * (Edge / 2) - 0.25;
@@ -176,9 +176,9 @@ namespace ZoomiesTerrain
 		return Sheet;
 	}
 
-	std::vector<FKey> SheetsAt(double Lat, double Lon, int Zoom)
+	std::vector<FPictureKey> SheetsAt(double Lat, double Lon, int Zoom)
 	{
-		std::vector<FKey> Keys;
+		std::vector<FPictureKey> Keys;
 		AddKeys(FSpot(Lat, Lon, Zoom), Keys);
 		Unique(Keys);
 		return Keys;
@@ -188,11 +188,11 @@ namespace ZoomiesTerrain
 	{
 		const FSpot Spot(Lat, Lon, Zoom);
 		// Four neighbours, nearly always out of one tile.
-		FKey Last{ -1, 0, 0 };
+		FPictureKey Last{ -1, 0, 0 };
 		const FSheet* Sheet = nullptr;
 		const auto At = [&](int I, int J)
 		{
-			const FKey Key = Spot.KeyOf(I, J);
+			const FPictureKey Key = Spot.KeyOf(I, J);
 			if (!(Key == Last)) { Sheet = Find(Key); Last = Key; }
 			return Sheet ? double((*Sheet)[Spot.IndexOf(I, J)]) : 0.0;
 		};
@@ -204,11 +204,11 @@ namespace ZoomiesTerrain
 		return Altitude + ((Lat < 0 ? SouthPole : 0.0) - Altitude) * Beyond;
 	}
 
-	std::vector<FKey> SheetsFor(const FTile& Tile)
+	std::vector<FPictureKey> SheetsFor(const FTile& Tile)
 	{
 		const FSquare Square = SquareOf(Tile);
 		const double Step = Square.Size / Cells;
-		std::vector<FKey> Keys;
+		std::vector<FPictureKey> Keys;
 		// One point further than the tile on every side, for the slopes at its edge.
 		for (int J = -1; J <= Points; ++J) for (int I = -1; I <= Points; ++I)
 			AddKeys(FSpot(std::clamp(Square.South + J * Step, -90.0, 90.0), Square.West + I * Step, ZoomOf(Tile.Level)), Keys);

@@ -21,18 +21,18 @@ public:
 
 	FElevationPictures();
 
-	void Fetch(const ZoomiesTerrain::FKey& Key, FDone Done);
+	void Fetch(const ZoomiesTerrain::FPictureKey& Key, FDone Done);
 	/** Drops everything under way. On the game thread. */
 	void Stop();
 	/** Deletes the oldest pictures once there are too many. */
 	void Tidy() const;
 
 private:
-	void Download(const ZoomiesTerrain::FKey& Key, int32 Attempt, FDone Done);
+	void Download(const ZoomiesTerrain::FPictureKey& Key, int32 Attempt, FDone Done);
 	/** Takes a finished download apart, on another thread. */
-	void Finish(const ZoomiesTerrain::FKey& Key, TArray<uint8> File, FDone Done);
+	void Finish(const ZoomiesTerrain::FPictureKey& Key, TArray<uint8> File, FDone Done);
 	ZoomiesTerrain::FPixels Decode(const TArray<uint8>& File) const;
-	FString FileOf(const ZoomiesTerrain::FKey& Key) const;
+	FString FileOf(const ZoomiesTerrain::FPictureKey& Key) const;
 
 	IImageWrapperModule& Images;
 	FString Folder;

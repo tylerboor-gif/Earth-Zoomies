@@ -37,12 +37,12 @@ FElevationPictures::FElevationPictures()
 	FHttpModule::Get();
 }
 
-FString FElevationPictures::FileOf(const FKey& Key) const
+FString FElevationPictures::FileOf(const FPictureKey& Key) const
 {
 	return FPaths::Combine(Folder, FString::Printf(TEXT("%d-%d-%d.png"), Key.Zoom, Key.X, Key.Y));
 }
 
-void FElevationPictures::Fetch(const FKey& Key, FDone Done)
+void FElevationPictures::Fetch(const FPictureKey& Key, FDone Done)
 {
 	Async(EAsyncExecution::ThreadPool, [Self = AsShared(), Key, Done = MoveTemp(Done)]
 	{
@@ -57,7 +57,7 @@ void FElevationPictures::Fetch(const FKey& Key, FDone Done)
 	});
 }
 
-void FElevationPictures::Download(const FKey& Key, int32 Attempt, FDone Done)
+void FElevationPictures::Download(const FPictureKey& Key, int32 Attempt, FDone Done)
 {
 	if (bStopped) return;
 	const uint32 Id = ++LastId;
@@ -102,7 +102,7 @@ void FElevationPictures::Download(const FKey& Key, int32 Attempt, FDone Done)
 	Request->ProcessRequest();
 }
 
-void FElevationPictures::Finish(const FKey& Key, TArray<uint8> File, FDone Done)
+void FElevationPictures::Finish(const FPictureKey& Key, TArray<uint8> File, FDone Done)
 {
 	Async(EAsyncExecution::ThreadPool, [Self = AsShared(), Key, File = MoveTemp(File), Done = MoveTemp(Done)]
 	{
