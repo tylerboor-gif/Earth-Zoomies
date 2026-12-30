@@ -1,0 +1,16 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1",
+	"FriendlyName": "Zoomies Terrain",
+	"Description": "Real hills and mountains for the whole Earth, from free elevation pictures.",
+	"Category": "Earth Zoomies",
+	"CreatedBy": "Earth Zoomies",
+	"CanContainContent": true,
+	"Modules": [
+		{ "Name": "ZoomiesTerrain", "Type": "Runtime", "LoadingPhase": "Default" }
+	],
+	"Plugins": [
+		{ "Name": "ZoomiesCore", "Enabled": true }
+	]
+}

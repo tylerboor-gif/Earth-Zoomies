@@ -17,7 +17,7 @@ struct FCesium3DTilesetLoadFailureDetails;
 /**
  * The Earth itself: ground, sun and sky. The only code that talks to Cesium.
  * With the player's Google key the ground is Google's 3D world. Without it, it is
- * aerial photos on a smooth globe, with no hills or buildings.
+ * aerial photos on ZoomiesTerrain's real hills, or on a smooth globe if those can't be had.
  */
 UCLASS()
 class AZoomiesGlobe : public AActor
@@ -33,8 +33,8 @@ public:
 
 	/**
 	 * Finds the ground's height above the ellipsoid, in metres. Calls back once on the game
-	 * thread, with nothing if Google's ground could not say. Without Google it waits for
-	 * ZoomiesWorld's ground, because the globe itself has no hills, and calls back only if that comes.
+	 * thread, with nothing if Google's ground could not say. Without Google it waits a while for
+	 * the homes of ZoomiesWorld, so that they stand before he falls, and then takes the bare ground.
 	 */
 	void FindHeight(double Lon, double Lat, TFunction<void(TOptional<double>)> Done);
 
@@ -52,6 +52,7 @@ public:
 
 private:
 	void FollowOrigin(const FTransform& OldToNew);
+	void WaitForGround(double Lon, double Lat, double Until, TSharedRef<TOptional<double>> Bare, TFunction<void(TOptional<double>)> Done);
 	void AddPhotos();
 	/** Hides this ground where ZoomiesWorld has laid its own, better one. */
 	void CutOut(FIntPoint Tile, const TArray<FVector2D>& Corners);
@@ -66,11 +67,15 @@ private:
 	UPROPERTY() TObjectPtr<ACesium3DTileset> Ground;
 
 	UPROPERTY() TObjectPtr<UZoomiesPlaces> Places;
-	UPROPERTY() TMap<FIntPoint, TObjectPtr<ACesiumCartographicPolygon>> Holes;
+	/** Each tile of ZoomiesWorld that lies ready, with its corners. */
+	TMap<FIntPoint, TArray<FVector2D>> Cuts;
+	UPROPERTY() TArray<TObjectPtr<ACesiumCartographicPolygon>> Holes;
 	UPROPERTY() TObjectPtr<UCesiumPolygonRasterOverlay> Cutter;
 
 	FTimerHandle Cutting;
 	FDelegateHandle FailureHandle;
 	FText Trouble;
 	bool bGoogle = false;
+	/** ZoomiesTerrain's ground failed. */
+	bool bSmooth = false;
 };

@@ -17,8 +17,23 @@
 #include "ZoomiesCoreLog.h"
 #include "ZoomiesEarth.h"
 #include "ZoomiesPlaces.h"
+#include "ZoomiesTerrainSubsystem.h"
 
 #define LOCTEXT_NAMESPACE "ZoomiesGlobe"
+
+namespace
+{
+	/** How far off the ground may be drawn, in pixels. The free ground has light tiles, and needs more of them to look like mountains. */
+	constexpr double GoogleError = 16.0;
+	constexpr double TerrainError = 8.0;
+	/** Seconds to wait for the homes at the landing spot before falling towards the bare ground. ZoomiesPlayer gives up after 25. */
+	constexpr double WaitForHomes = 20.0;
+	/**
+	 * Degrees, about 5 cm, that a hole reaches further. The homes' tiles have edges in common with Cesium's, and Cesium
+	 * only takes a tile away that lies wholly inside. Without this, half of them stay: unseen, but solid.
+	 */
+	constexpr double Margin = 5e-7;
+}
 
 void AZoomiesGlobe::BeginPlay()
 {
@@ -89,7 +104,7 @@ void AZoomiesGlobe::ReloadGround()
 
 	Ground = GetWorld()->SpawnActorDeferred<ACesium3DTileset>(ACesium3DTileset::StaticClass(), FTransform::Identity);
 	Ground->SetGeoreference(Georeference.Get());
-	Ground->SetMaximumScreenSpaceError(16.0);
+	Ground->SetMaximumScreenSpaceError(bGoogle ? GoogleError : TerrainError);
 	Ground->SetCreatePhysicsMeshes(true);
 	Ground->BodyInstance.SetCollisionProfileName(TEXT("BlockAll"));
 	if (bGoogle)
@@ -101,6 +116,11 @@ void AZoomiesGlobe::ReloadGround()
 		// Google asks for its name and its sources to be on screen.
 		Ground->ShowCreditsOnScreen = true;
 		Ground->MaximumCachedBytes = 1024LL * 1024 * 1024;
+	}
+	else if (const UZoomiesTerrain* Terrain = UZoomiesTerrain::Get(this); Terrain && !Terrain->GetUrl().IsEmpty() && !bSmooth)
+	{
+		Ground->SetTilesetSource(ETilesetSource::FromUrl);
+		Ground->SetUrl(Terrain->GetUrl());
 	}
 	else
 	{
@@ -116,20 +136,9 @@ void AZoomiesGlobe::FindHeight(double Lon, double Lat, TFunction<void(TOptional<
 {
 	if (!bGoogle)
 	{
-		const TWeakObjectPtr<AZoomiesGlobe> Weak(this);
-		FTimerHandle Next;
-		GetWorldTimerManager().SetTimer(Next, FTimerDelegate::CreateLambda([Weak, Lon, Lat, Done]
-		{
-			if (!Weak.IsValid() || !Weak->Places) return;
-			FHitResult Hit;
-			const UZoomiesEarth* On = Weak->Earth;
-			if (Weak->Places->GetReadiness(Lon, Lat) >= 1.0f && On->FindGround(On->GeoToWorld(Lon, Lat, 10000.0), Hit))
-			{
-				Done(On->WorldToGeo(Hit.ImpactPoint).Height);
-				return;
-			}
-			Weak->FindHeight(Lon, Lat, Done);
-		}), 0.25f, false);
+		const TSharedRef<TOptional<double>> Bare = MakeShared<TOptional<double>>();
+		if (const UZoomiesTerrain* Terrain = UZoomiesTerrain::Get(this)) Terrain->FindHeight(Lon, Lat, [Bare](double Height) { *Bare = Height; });
+		WaitForGround(Lon, Lat, GetWorld()->GetRealTimeSeconds() + WaitForHomes, Bare, MoveTemp(Done));
 		return;
 	}
 	Ground->SampleHeightMostDetailed({ FVector(Lon, Lat, 0.0) }, FCesiumSampleHeightMostDetailedCallback::CreateLambda(
@@ -140,6 +149,29 @@ void AZoomiesGlobe::FindHeight(double Lon, double Lat, TFunction<void(TOptional<
 			// Cesium does not promise which thread this is.
 			AsyncTask(ENamedThreads::GameThread, [Done, Height] { Done(Height); });
 		}));
+}
+
+void AZoomiesGlobe::WaitForGround(double Lon, double Lat, double Until, TSharedRef<TOptional<double>> Bare, TFunction<void(TOptional<double>)> Done)
+{
+	const TWeakObjectPtr<AZoomiesGlobe> Weak(this);
+	FTimerHandle Next;
+	GetWorldTimerManager().SetTimer(Next, FTimerDelegate::CreateLambda([Weak, Lon, Lat, Until, Bare, Done]
+	{
+		if (!Weak.IsValid()) return;
+		FHitResult Hit;
+		const UZoomiesEarth* On = Weak->Earth;
+		if (Weak->Places && Weak->Places->GetReadiness(Lon, Lat) >= 1.0f && On->FindGround(On->GeoToWorld(Lon, Lat, 10000.0), Hit))
+		{
+			Done(On->WorldToGeo(Hit.ImpactPoint).Height);
+			return;
+		}
+		if (Bare->IsSet() && Weak->GetWorld()->GetRealTimeSeconds() > Until)
+		{
+			Done(*Bare);
+			return;
+		}
+		Weak->WaitForGround(Lon, Lat, Until, Bare, Done);
+	}), 0.25f, false);
 }
 
 void AZoomiesGlobe::AddPhotos()
@@ -169,22 +201,14 @@ void AZoomiesGlobe::AddPhotos()
 
 void AZoomiesGlobe::CutOut(FIntPoint Tile, const TArray<FVector2D>& Corners)
 {
-	if (Holes.Contains(Tile)) return;
-	TArray<FVector> Points;
-	for (const FVector2D& Corner : Corners) Points.Emplace(Corner.X, Corner.Y, 0.0);
-	ACesiumCartographicPolygon* Hole = GetWorld()->SpawnActor<ACesiumCartographicPolygon>();
-	Hole->SetPolygonPoints(ECesiumCoordinateReferenceSystem::LongitudeLatitudeHeight, Points);
-	Holes.Add(Tile, Hole);
+	if (Cuts.Contains(Tile) || Corners.Num() != 4) return;
+	Cuts.Add(Tile, Corners);
 	CutSoon();
 }
 
 void AZoomiesGlobe::FillIn(FIntPoint Tile)
 {
-	TObjectPtr<ACesiumCartographicPolygon> Hole;
-	if (!Holes.RemoveAndCopyValue(Tile, Hole)) return;
-	if (Cutter) Cutter->Polygons.Remove(Hole.Get());
-	Hole->Destroy();
-	CutSoon();
+	if (Cuts.Remove(Tile)) CutSoon();
 }
 
 /** Every cut makes Cesium prepare its ground again, so tiles that come together share one. */
@@ -196,11 +220,28 @@ void AZoomiesGlobe::CutSoon()
 
 void AZoomiesGlobe::Cut()
 {
-	if (!Ground || (Holes.IsEmpty() && !Cutter)) return;
+	if (!Ground || (Cuts.IsEmpty() && !Cutter)) return;
 	const bool bNew = !Cutter;
 	if (bNew) Cutter = NewObject<UCesiumPolygonRasterOverlay>(Ground, TEXT("Cutter"));
 	Cutter->Polygons.Reset();
-	for (const auto& [Tile, Hole] : Holes) Cutter->Polygons.Add(Hole.Get());
+	for (ACesiumCartographicPolygon* Hole : Holes) Hole->Destroy();
+	Holes.Reset();
+
+	// Tiles in a column share one hole, because Cesium's tiles lie across the borders between them. Corners go
+	// north-west, north-east, south-east, south-west.
+	for (const auto& [First, Top] : Cuts)
+	{
+		if (Cuts.Contains(First - FIntPoint(0, 1))) continue;
+		FIntPoint Last = First;
+		while (Cuts.Contains(Last + FIntPoint(0, 1))) ++Last.Y;
+		const TArray<FVector2D>& Bottom = Cuts[Last];
+		const double West = Top[0].X - Margin, East = Top[1].X + Margin, North = Top[0].Y + Margin, South = Bottom[2].Y - Margin;
+		ACesiumCartographicPolygon* Hole = GetWorld()->SpawnActor<ACesiumCartographicPolygon>();
+		Hole->SetPolygonPoints(ECesiumCoordinateReferenceSystem::LongitudeLatitudeHeight,
+			{ FVector(West, North, 0.0), FVector(East, North, 0.0), FVector(East, South, 0.0), FVector(West, South, 0.0) });
+		Holes.Add(Hole);
+		Cutter->Polygons.Add(Hole);
+	}
 	if (bNew)
 	{
 		Cutter->RegisterComponent();
@@ -224,7 +265,16 @@ float AZoomiesGlobe::GetLoaded() const
 
 void AZoomiesGlobe::OnGroundFailed(const FCesium3DTilesetLoadFailureDetails& Details)
 {
-	if (!bGoogle || Details.Tileset.Get() != Ground) return;
+	if (Details.Tileset.Get() != Ground) return;
+	if (!bGoogle)
+	{
+		// Single photos may fail. Without the ground itself, a smooth globe is better than none.
+		if (Details.Type != ECesium3DTilesetLoadType::TilesetJson || bSmooth) return;
+		bSmooth = true;
+		UE_LOG(LogZoomies, Warning, TEXT("The real ground did not load. The globe is smooth."));
+		GetWorldTimerManager().SetTimerForNextTick(this, &AZoomiesGlobe::ReloadGround);
+		return;
+	}
 
 	// The service's own message stays out of the log: it is not ours to vouch for what is in it.
 	UE_LOG(LogZoomies, Warning, TEXT("Google's ground failed to load, HTTP %d"), Details.HttpStatusCode);
