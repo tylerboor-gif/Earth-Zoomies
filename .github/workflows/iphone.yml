@@ -3,6 +3,8 @@ name: iPhone app
 on:
   workflow_dispatch:
   push:
+    # GitHub has few Macs to lend, so other branches wait until their work is joined.
+    branches: [main, claude/project-thread-33w0kn, claude/project-thread-qeysqe]
     paths: ['ios/**', 'src/**', 'package-lock.json', '.github/workflows/iphone.yml']
 concurrency:
   group: iphone-${{ github.ref }}

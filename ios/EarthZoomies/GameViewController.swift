@@ -64,8 +64,8 @@ final class GameViewController: UIViewController {
     /// For simulate.sh, where no thumb can press Play: starts the first drop and tells the log how it goes.
     private func rehearse() {
         guard let wait = ProcessInfo.processInfo.environment["PLAY_AFTER"].flatMap(Double.init) else { return }
-        let errors = "window.oops ??= (addEventListener('error', e => oops.push(e.message)), addEventListener('unhandledrejection', e => oops.push(String(e.reason))), []); "
-        let state = errors + "[document.body.dataset.state, document.querySelector('#load-status').textContent, document.querySelector('#flight-mode').textContent, document.querySelector('#altitude').textContent, document.querySelector('.frame-rate')?.textContent, document.querySelector('.cesium-widget-errorPanel-message')?.innerText.slice(0, 300) ?? '', oops.slice(-3).join('; ')].join(' | ')"
+        let errors = "window.oops ??= (addEventListener('error', e => oops.push(e.message)), addEventListener('unhandledrejection', e => oops.push(String(e.reason))), addEventListener('webglcontextlost', e => oops.unshift('GRAPHICS LOST ' + e.statusMessage + ' ' + (e.target.id || e.target.className) + ' at ' + Math.round(performance.now() / 1000) + ' s ' + document.body.dataset.state), true), addEventListener('visibilitychange', () => oops.push('hidden ' + document.hidden)), []); "
+        let state = errors + "[document.body.dataset.state, document.querySelector('#load-status').textContent, document.querySelector('#flight-mode').textContent, document.querySelector('#altitude').textContent, document.querySelector('.frame-rate')?.textContent, document.querySelector('.cesium-widget-errorPanel-message')?.innerText.slice(0, 300) ?? '', [...oops.slice(0, 3), '#', oops.slice(-2)].join('; ').replaceAll('\\n', ' ').slice(0, 500)].join(' | ')"
         Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
             self?.web?.evaluateJavaScript(state) { found, error in
                 NSLog("GAME %@ closures %d", "\(found ?? error ?? "nothing")", self?.closures ?? -1)
