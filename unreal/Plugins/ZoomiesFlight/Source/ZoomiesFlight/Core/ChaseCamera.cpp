@@ -35,6 +35,7 @@ CameraShot ChaseCamera::frame(const Flight& flight, double dt) {
   fast_ += (ramp(speed, 55, 260) - fast_) * closing(5, dt);
   wide_ += ((chute ? flight.pose().canopy * lerp(0.42, 1, ramp(flight.clearance(), 2, 30)) : 0) - wide_) * closing(3, dt);
   drop_ += ((falling ? 1 : 0) - drop_) * closing(2.5, dt);
+  low_ += (clamp(flight.pose().depth / 1.4, 0, 1) - low_) * closing(5, dt);
   roll_ += (flight.pose().bank * lerp(0.12, 0.28, fast_) - roll_) * closing(4, dt);
 
   // Close to the ground, speed should be frightening.
@@ -52,7 +53,7 @@ CameraShot ChaseCamera::frame(const Flight& flight, double dt) {
   const double distance = lerp((lerp(tune.CameraDistance, tune.CameraDistanceFast, fast_) + 1.35 * lag_) * lerp(1, lens, 0.6) + 1.2 * drop_, 14.5, wide_);
   const double height = lerp(tune.CameraHeight, tune.CameraHeightFast, fast_) - 0.34 * rush - heave_;
   const double shoulder = lerp(0.34, 0.12, fast_) * (1 - wide_) - swing_;
-  shot.pivot = flight.position() + up * lerp(0.35, 3.2, wide_);
+  shot.pivot = flight.position() + up * (lerp(0.35, 3.2, wide_) - 0.5 * low_);  // low over the water with him
   shot.eye = shot.pivot - shot.look * std::max(1.8, distance) + above * height + right * shoulder;
 
   // The shake is a few slow sines, not noise, so it stays smooth at any frame rate.

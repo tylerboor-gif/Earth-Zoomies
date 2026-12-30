@@ -296,14 +296,46 @@ static void landings() {
 }
 
 static void water() {
-  Run r; r.world.water = true; hovering(r, 20); r.in.rise = -1; r.go(6); r.in.rise = 0; double low = 99, high = 0;
+  Run r; r.world.water = true; hovering(r, 20); r.in.rise = -1; r.go(20, [&] { return r.him.clearance() < 2.5; }); r.in.rise = 0; double low = 99, high = 0;
   r.go(8); r.go(6, [&] { const double z = r.him.position().z - kHalf; low = std::min(low, z); high = std::max(high, z); return false; });
   std::printf("  hovers %.2f to %.2f m over water\n", low, high); EXPECT(r.him.mode() == Mode::Flight && low > 0.6 && high < 1.8, "hover");
   Run d; d.world.water = true; d.him.startDrop({0, 0, 600}, {1, 0, 0}); d.in.autoParachute = false; d.go(30, [&] { return d.him.mode() == Mode::Underwater; });
-  EXPECT(d.him.mode() == Mode::Underwater, "goes under"); d.go(3); EXPECT(d.him.mode() == Mode::Flight && d.him.position().z > 1, "pops up");
+  EXPECT(d.him.mode() == Mode::Underwater, "goes under"); 
+  double deep = 0; d.go(4, [&] { deep = std::max(deep, d.him.pose().depth); return false; });
+  std::printf("  falls in: %.1f m deep, then floats at %.2f m\n", deep, d.him.pose().depth);
+  EXPECT(d.him.mode() == Mode::Swimming && deep > 2 && std::fabs(d.him.pose().depth - 1.38) < 0.12, "comes up and floats");
+  d.in.forward = 1; d.go(3); EXPECT(d.him.mode() == Mode::Swimming && std::fabs(d.him.speed() - 4) < 0.3 && d.him.pose().depth < 1.05 && d.him.pose().flat > 0.9, "swims flat, %.2f m/s", d.him.speed());
+  d.in.boost = true; d.go(3); EXPECT(d.him.mode() == Mode::Swimming && std::fabs(d.him.speed() - 14) < 0.5, "swims fast, %.2f m/s", d.him.speed()); d.in.boost = false; d.in.forward = 0;
+  d.in.rise = -1; d.go(6); EXPECT(d.him.mode() == Mode::Underwater && d.him.pose().depth > 3.5 && d.him.pose().depth < 4.01, "holds a dive at %.2f m", d.him.pose().depth);
+  d.in.rise = 0; d.go(5); EXPECT(d.him.mode() == Mode::Swimming, "comes up by itself");
+  const int before = d.heard[What::Splash]; d.in.jump = true; double top = 0; d.go(1, [&] { top = std::max(top, d.him.position().z - kHalf); return false; }); std::printf("  bursts out %.1f m high\n", top); EXPECT(d.him.mode() == Mode::Flight && top > 2 && d.heard[What::Splash] == before + 1, "bursts out");
+  d.go(1); EXPECT(d.him.pose().depth == 0, "dry again");
+  Run g; g.world.water = true; g.him.startDrop({0, 0, 600}, {1, 0, 0}); g.in.autoParachute = false; g.go(30, [&] { return g.him.mode() == Mode::Underwater; });
+  g.in.forward = 1; g.in.boost = true; g.go(3); EXPECT(g.him.mode() == Mode::Flight, "still pushing, he comes out flying");
+  Run e; e.world.water = true; hovering(e, 8); e.in.rise = -1; e.go(5); EXPECT(e.him.inWater(), "lowers himself in"); e.in.rise = 0; e.go(4); EXPECT(e.him.mode() == Mode::Swimming, "and floats");
+  // Land to the left of x = 0, water to the right, and a quay with its edge 0.7 m above the water at x = 60.
+  Run s; s.world.boxes.push_back({{0, -500, -5}, {60, 500, 0.02}}); s.world.boxes.back().water = true; s.world.boxes.push_back({{60, -500, -5}, {200, 500, 0.7}});
+  s.him.place({-5, 0, kHalf + 0.02}, {1, 0, 0}); EXPECT(s.him.mode() == Mode::Ground, "on the beach"); s.in.forward = 1; s.go(4);
+  EXPECT(s.him.mode() == Mode::Swimming && s.heard[What::Splash] == 1, "wades in and swims"); int turns = 0; Mode was = s.him.mode();
+  s.go(25, [&] { turns += s.him.mode() != was; was = s.him.mode(); return false; });
+  EXPECT(s.him.mode() == Mode::Ground && s.him.position().x > 61 && turns == 1, "climbs onto the quay, x %.1f, %d changes", s.him.position().x, turns);
+  Run u; u.world.boxes = s.world.boxes; u.him.place({5, 0, kHalf + 0.1}, {-1, 0, 0}); u.in.rise = -1; u.go(2); u.in.rise = 0; EXPECT(u.him.inWater(), "in by the beach"); u.in.forward = 1; u.go(6);
+  EXPECT(u.him.mode() == Mode::Ground && u.him.position().x < -3, "walks out onto the beach, x %.1f", u.him.position().x);
+  Run w; w.world.water = true; w.him.startDrop({0, 0, 400}, {1, 0, 0}); w.go(90, [&] { return w.him.inWater(); }); w.go(3); EXPECT(w.him.mode() == Mode::Swimming, "parachutes in and floats");
+
   Run k; k.world.water = true; hovering(k, 200); k.him.setPractice(1e6); k.in.forward = 1; k.in.boost = true; k.go(5); k.in.pitch = -0.3; k.go(12, [&] { return k.him.mode() == Mode::Skipping; });
   k.go(20, [&] { return k.him.mode() == Mode::Flight; });
   std::printf("  flat and fast into water: %d splashes, then flying again\n", k.heard[What::Splash]); EXPECT(k.heard[What::Splash] >= 3, "skips");
+}
+
+static void upgrades() {
+  Run r; hovering(r, 300); r.in.boost = true; r.go(0.1); EXPECT(!r.heard[What::ThunderStart], "nobody has it at first");
+  Run t; t.him.tune.ThunderKick = 140; hovering(t, 300); t.in.pitch = 0.3; t.go(0.1); t.in.boost = true; t.go(0.1);
+  std::printf("  thunder start: %.0f m/s at once\n", t.him.speed()); EXPECT(t.heard[What::ThunderStart] == 1 && t.him.speed() > 125, "thunder start");
+  for (int i = 0; i < 20; ++i) { t.in.boost = i % 2; t.in.brake = true; t.go(0.1); } EXPECT(t.heard[What::ThunderStart] == 1, "not again so soon");
+  Run l; l.him.launch({0, 0, 500}, {300, 0, 300}); EXPECT(l.him.mode() == Mode::Flight && std::fabs(l.him.speed() - 424) < 1 && std::fabs(l.him.aimPitch() - 0.785) < 0.01, "thrown");
+  l.go(1); EXPECT(l.him.position().z > 700, "and flies on");
+  Tuning tune; EXPECT(numberNamed(tune, "BoostTop") == &tune.BoostTop && !numberNamed(tune, "Nonsense"), "numbers by name");
 }
 
 static void roundTheGlobe() {
@@ -408,7 +440,7 @@ int main() {
   const std::pair<const char*, void (*)()> tests[] = {
       {"Speeds", speeds}, {"Hover, brake, glide", hoverAndBrake}, {"Turning", turning}, {"Thin air", thinAir}, {"Diving", diving},
       {"Opening fall and parachute", openingDrop}, {"Skydiving", skydiving}, {"Walls", walls}, {"Things that move and break", thingsThatMove}, {"On foot", onFoot},
-      {"Landings", landings}, {"Water", water}, {"Round the globe", roundTheGlobe}, {"Moving the origin", movingTheOrigin},
+      {"Landings", landings}, {"Water", water}, {"Upgrades", upgrades}, {"Round the globe", roundTheGlobe}, {"Moving the origin", movingTheOrigin},
       {"Booms", booms}, {"Frame rate", sameAtAnyFrameRate}, {"Camera", camera}, {"Late ground", lateGround}, {"Abuse", abuse}};
   for (const auto& [name, test] : tests) { std::printf("%s\n", name); test(); }
   std::printf(failures ? "\n%d checks FAILED\n" : "\nAll checks passed\n", failures);

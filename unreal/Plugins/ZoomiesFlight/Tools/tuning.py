@@ -80,6 +80,15 @@ T = [
  ("HoverOverWater", 1.15, "How far his boots stay off the water, in metres"),
  ("SplashSpeed", 14, "Falling faster than this breaks the surface, in m/s"),
  ("SkipSpeed", 45, "Coming in flat and faster than this skips like a stone, in m/s"),
+ ("Swim", 4, "Swimming, in m/s"),
+ ("SwimFast", 14, "Swimming with Shift, in m/s"),
+ ("DiveDeepest", 4, "How far down he dives, in metres"),
+ ("BurstOut", 11.5, "Speed at which he bursts out of the water, in m/s"),
+]),
+("Thunder start", [
+ ("ThunderKick", 0, "A fresh press of Shift throws him forward by this at once, in m/s. 0 until he has earned it"),
+ ("ThunderBelow", 150, "Only when slower than this, in m/s"),
+ ("ThunderEvery", 2.5, "At most once in this many seconds"),
 ]),
 ("Sonic boom and wake", [
  ("BoomStrength", 60000, "Pressure of the shock one metre away, in pascals. Higher shoves harder"),
@@ -106,7 +115,7 @@ T = [
 root = pathlib.Path(__file__).resolve().parent.parent / "Source/ZoomiesFlight"
 note = "// Written by Tools/tuning.py. Change the numbers there, not here.\n"
 n = lambda v: repr(float(v))
-core = note + "#pragma once\n\nnamespace zoomies {\n\nstruct Tuning {\n"
+core = note + "#pragma once\n#include <string_view>\n\nnamespace zoomies {\n\nstruct Tuning {\n"
 ue = note + '''#pragma once
 
 #include "CoreMinimal.h"
@@ -131,7 +140,10 @@ for cat, items in T:
         core += f"  double {name} = {n(v)}; // {tip}\n"
         ue += f'\t/** {tip}. */\n\tUPROPERTY(config, EditAnywhere, BlueprintReadOnly, Category = "{cat}", meta = (ClampMin = "0"))\n\tdouble {name} = {n(v)};\n\n'
         copy += f"\t\tOut.{name} = {name};\n"
-core += "};\n\n}  // namespace zoomies\n"
+core += "};\n\n/** One of the numbers above by its name, or null. */\ninline double* numberNamed(Tuning& tune, std::string_view name) {\n"
+for cat, items in T:
+    for name, v, tip in items: core += f'  if (name == "{name}") return &tune.{name};\n'
+core += "  return nullptr;\n}\n\n}  // namespace zoomies\n"
 ue += "\tzoomies::Tuning ToTuning() const\n\t{\n\t\tzoomies::Tuning Out;\n" + copy + "\t\treturn Out;\n\t}\n};\n"
 bad = 0
 for path, text in ((root/"Core/Tuning.h", core), (root/"Public/ZoomiesFlightSettings.h", ue)):

@@ -3,6 +3,7 @@
 #include "Components/CapsuleComponent.h"
 #include "ZoomiesChaseCameraComponent.h"
 #include "ZoomiesFlightComponent.h"
+#include "ZoomiesWaterFxComponent.h"
 
 AZoomiesFlyerPawn::AZoomiesFlyerPawn()
 {
@@ -27,10 +28,14 @@ AZoomiesFlyerPawn::AZoomiesFlyerPawn()
 	Camera = CreateDefaultSubobject<UZoomiesChaseCameraComponent>(TEXT("Camera"));
 	Camera->SetupAttachment(Capsule);
 	AddTickPrerequisiteComponent(Flight);
+
+	Water = CreateDefaultSubobject<UZoomiesWaterFxComponent>(TEXT("Water"));
+	Water->SetupAttachment(Capsule);
 }
 
 void AZoomiesFlyerPawn::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
-	Body->SetWorldRotation(Flight->GetBodyRotation());
+	// In the water his capsule stays on the surface and only his body goes under.
+	Body->SetWorldLocationAndRotation(Capsule->GetComponentLocation() - Capsule->GetUpVector() * (Flight->GetState().Depth * 100), Flight->GetBodyRotation());
 }
