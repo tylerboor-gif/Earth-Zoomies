@@ -1,0 +1,177 @@
+#include "ZoomiesCharacterComponent.h"
+
+#include "../Core/FlyerMoves.h"
+#include "Animation/AnimSequence.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "GameFramework/Actor.h"
+#include "ZoomiesCharacterAnim.h"
+#include "ZoomiesChuteComponent.h"
+#include "ZoomiesFlightComponent.h"
+#include "ZoomiesHairComponent.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogZoomiesCharacter, Log, All);
+
+namespace
+{
+	template <typename T>
+	T* FindArt(const FString& Folder, const FString& Name)
+	{
+		const FString Path = FString::Printf(TEXT("/ZoomiesFlyer/Flyer/%s/%s.%s"), *Folder, *Name, *Name);
+		return LoadObject<T>(nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_Quiet);
+	}
+
+	flyermodel::Doing ToDoing(EZoomiesMove Move)
+	{
+		switch (Move)
+		{
+		case EZoomiesMove::Ground: return flyermodel::Doing::Ground;
+		case EZoomiesMove::Fall: return flyermodel::Doing::Fall;
+		case EZoomiesMove::Parachute: return flyermodel::Doing::Parachute;
+		case EZoomiesMove::HeroLanding: return flyermodel::Doing::HeroLanding;
+		case EZoomiesMove::Knockback: return flyermodel::Doing::Knockback;
+		case EZoomiesMove::Skipping: return flyermodel::Doing::Skipping;
+		case EZoomiesMove::Underwater: return flyermodel::Doing::Underwater;
+		default: return flyermodel::Doing::Flight;
+		}
+	}
+}
+
+struct UZoomiesCharacterComponent::FImpl
+{
+	flyermodel::Moves Moves;
+	double Clock = 0.0;
+	double NextBlink = 2.0;
+	double Alarm = 0.0;
+	double Strain = 0.0;
+	double Fist = 0.0;
+};
+
+UZoomiesCharacterComponent::UZoomiesCharacterComponent() : Impl(MakePimpl<FImpl>())
+{
+	PrimaryComponentTick.bCanEverTick = true;
+}
+
+void UZoomiesCharacterComponent::BeginPlay()
+{
+	Super::BeginPlay();
+	AActor* Owner = GetOwner();
+	Flight = Owner->FindComponentByClass<UZoomiesFlightComponent>();
+
+	USkeletalMesh* FigureMesh = FindArt<USkeletalMesh>(TEXT("Meshes"), TEXT("SK_Flyer_Body"));
+	USkeletalMesh* ClothesMesh = FindArt<USkeletalMesh>(TEXT("Meshes"), TEXT("SK_Flyer_Clothes"));
+	USkeletalMesh* HairMesh = FindArt<USkeletalMesh>(TEXT("Meshes"), TEXT("SK_Flyer_Hair"));
+	TArray<TObjectPtr<UAnimSequence>> Sequences;
+	for (const char* Name : flyermodel::ClipNames)
+		if (UAnimSequence* Sequence = FindArt<UAnimSequence>(TEXT("Animations"), FString(TEXT("A_Flyer_")) + ANSI_TO_TCHAR(Name)))
+			Sequences.Add(Sequence);
+	if (!Flight || !FigureMesh || !ClothesMesh || !HairMesh || Sequences.Num() != flyermodel::ClipCount)
+	{
+		UE_LOG(LogZoomiesCharacter, Warning, TEXT("The flyer is not shown: %s. Moves found: %d of %d."),
+			Flight ? TEXT("run zoomiesflyer_setup.py to make his assets") : TEXT("his pawn has no flight component"),
+			Sequences.Num(), static_cast<int32>(flyermodel::ClipCount));
+		SetComponentTickEnabled(false);
+		return;
+	}
+
+	const auto Dress = [this, Owner](USkinnedMeshComponent* Part)
+	{
+		Part->SetupAttachment(this);
+		// The files stand on the ground and face Y. The pawn's middle is 92 cm up and it faces X.
+		Part->SetRelativeLocationAndRotation(FVector(0.0, 0.0, -92.0), FRotator(0.0, -90.0, 0.0));
+		Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Part->SetVisibility(IsVisible());
+		Owner->AddInstanceComponent(Part);
+		Part->RegisterComponent();
+	};
+
+	Figure = NewObject<USkeletalMeshComponent>(Owner, TEXT("FlyerFigure"));
+	Figure->SetSkeletalMesh(FigureMesh);
+	Figure->SetAnimInstanceClass(UZoomiesCharacterAnim::StaticClass());
+	// His eyes and hair are needed even when the camera looks away.
+	Figure->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+	Dress(Figure);
+
+	Clothes = NewObject<USkeletalMeshComponent>(Owner, TEXT("FlyerClothes"));
+	Clothes->SetSkeletalMesh(ClothesMesh);
+	Dress(Clothes);
+	Clothes->SetLeaderPoseComponent(Figure);
+
+	UZoomiesHairComponent* NewHair = NewObject<UZoomiesHairComponent>(Owner, TEXT("FlyerHair"));
+	NewHair->SetSkinnedAssetAndUpdate(HairMesh);
+	NewHair->SetBoundsScale(2.0f);
+	Dress(NewHair);
+	if (!NewHair->Follow(Figure)) UE_LOG(LogZoomiesCharacter, Warning, TEXT("His hair has no bones to swing."));
+	Hair = NewHair;
+
+	for (int32 Index = 0; Index < Sequences.Num(); Index++) Impl->Moves.length[Index] = Sequences[Index]->GetPlayLength();
+	if (UZoomiesCharacterAnim* Anim = Cast<UZoomiesCharacterAnim>(Figure->GetAnimInstance())) Anim->Sequences = Sequences;
+
+	// Flight first, then the choice of move, then his pose, then his hair.
+	AddTickPrerequisiteActor(Owner);
+	AddTickPrerequisiteComponent(Flight);
+	Figure->AddTickPrerequisiteComponent(this);
+
+	UZoomiesChuteComponent* Chute = NewObject<UZoomiesChuteComponent>(Owner, TEXT("FlyerParachute"));
+	Chute->SetupAttachment(this);
+	Chute->SetVisibility(IsVisible());
+	Owner->AddInstanceComponent(Chute);
+	Chute->RegisterComponent();
+	Chute->Follow(Figure, Flight);
+}
+
+void UZoomiesCharacterComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	if (!Hair || !IsVisible()) return;
+	UZoomiesCharacterAnim* Anim = Cast<UZoomiesCharacterAnim>(Figure->GetAnimInstance());
+	if (!Anim || Anim->Sequences.Num() != flyermodel::ClipCount) return;
+
+	const FZoomiesFlightState& State = Flight->GetState();
+	FVector Location, Velocity;
+	Flight->GetTravelForecast(Location, Velocity);
+	const FVector Up = GetOwner()->GetActorUpVector();
+
+	flyermodel::Now Now;
+	Now.doing = ToDoing(State.Move);
+	Now.speed = State.Speed;
+	Now.climbing = FVector::DotProduct(Velocity, Up) * 0.01;
+	Now.clearance = State.Clearance;
+	Now.clumsy = State.Clumsy;
+	Now.progress = State.Progress;
+	Now.boosting = State.bBoosting;
+	Now.openingFall = State.bOpeningFall;
+	Impl->Moves.update(DeltaTime, Now);
+
+	Anim->Shares.Reset();
+	for (int32 Index = 0; Index < flyermodel::ClipCount; Index++)
+	{
+		const double Weight = Impl->Moves.weight(Index);
+		if (Weight > 0.0) Anim->Shares.Add({Anim->Sequences[Index], Impl->Moves.time(Index), static_cast<float>(Weight)});
+	}
+
+	Hair->Velocity = Velocity;
+	Hair->Up = Up;
+	Hair->bAfoot = State.Move == EZoomiesMove::Ground;
+	ShowFace(DeltaTime);
+}
+
+/** Blinks, and shows on his face and hands how it is going. */
+void UZoomiesCharacterComponent::ShowFace(double Seconds)
+{
+	const FZoomiesFlightState& State = Flight->GetState();
+	const auto Ease = [Seconds](double& Value, double Goal) { Value += (Goal - Value) * flyermodel::closing(5.0, Seconds); };
+	const bool bFalling = State.Move == EZoomiesMove::Knockback || State.bOpeningFall;
+	Ease(Impl->Alarm, bFalling ? 0.8 : State.Move == EZoomiesMove::Flight ? State.Clumsy * 0.7 : 0.0);
+	Ease(Impl->Strain, State.bBoosting ? 0.8 : FMath::Clamp((State.Load - 2.0) / 5.0, 0.0, 0.8));
+	Ease(Impl->Fist, State.bBoosting || State.Move == EZoomiesMove::HeroLanding ? 1.0 : 0.0);
+
+	Impl->Clock += Seconds;
+	const double Shut = 1.0 - FMath::Abs(Impl->Clock - Impl->NextBlink) / 0.07;
+	if (Impl->Clock > Impl->NextBlink + 0.07) Impl->NextBlink = Impl->Clock + FMath::FRandRange(1.8, 5.5);
+
+	Figure->SetMorphTarget(TEXT("blink"), static_cast<float>(FMath::Clamp(Shut, 0.0, 1.0)));
+	Figure->SetMorphTarget(TEXT("alarm"), static_cast<float>(Impl->Alarm));
+	Figure->SetMorphTarget(TEXT("strain"), static_cast<float>(Impl->Strain));
+	Figure->SetMorphTarget(TEXT("fist"), static_cast<float>(Impl->Fist));
+}

@@ -1,7 +1,7 @@
 import {
   BoundingSphere, Cartesian3, Color, ColorGeometryInstanceAttribute, ComponentDatatype,
   Geometry, GeometryAttribute, GeometryInstance, Material, MaterialAppearance,
-  Matrix4, PerInstanceColorAppearance, Primitive, PrimitiveType, Transforms,
+  Matrix4, PerInstanceColorAppearance, Primitive, PrimitiveType, ShadowMode, Transforms,
 } from 'cesium'
 
 export const CLOUD_GATE = Object.freeze({ latitude: 41.88265, longitude: -87.6233 })
@@ -14,6 +14,11 @@ const width = 42 * 0.3048
 const height = 33 * 0.3048
 const archHeight = 12 * 0.3048
 const plazaHeight = 0.14
+// The steel rests on the stone along two feet, not on two points.
+const settled = 0.55
+const plaza = { west: -21.5, east: 40.5, south: -28, north: 39.5 }
+// The part of the plaza that the sculpture darkens, in metres either side of it.
+const shade = { east: 12, north: 16, cell: 0.4 }
 const tau = Math.PI * 2
 const viewRadius = 2200
 const maximumViewHeight = 1650
@@ -123,9 +128,64 @@ function sculptureMesh() {
   const widthScale = width / (eastMax - eastMin)
   for (let i = 0; i < points.length; i += 3) {
     points[i] = (points[i] - eastCenter) * widthScale
-    points[i + 2] = points[i + 2] * height / upMax + plazaHeight
+    points[i + 2] = points[i + 2] * (height + settled) / upMax - settled + plazaHeight
   }
-  return geometry(points, triangles, { normals: smoothNormals(points, triangles) })
+  const normals = smoothNormals(points, triangles)
+  for (let i = 2; i < points.length; i += 3) points[i] = Math.max(points[i], plazaHeight - 0.02)
+  return { points, triangles, normals }
+}
+
+/** How much open sky each spot of the plaza near the sculpture sees, as a small grey picture. */
+function plazaShade({ points, triangles }) {
+  const { cell } = shade
+  const columns = Math.round(shade.east * 2 / cell), rows = Math.round(shade.north * 2 / cell)
+  const under = new Float32Array(columns * rows).fill(Infinity), over = new Float32Array(columns * rows)
+  const splat = (east, north, up) => {
+    const at = Math.floor((north + shade.north) / cell) * columns + Math.floor((east + shade.east) / cell)
+    under[at] = Math.min(under[at], up)
+    over[at] = Math.max(over[at], up)
+  }
+  for (let i = 0; i < triangles.length; i += 3) {
+    const [a, b, c] = [0, 1, 2].map(k => triangles[i + k] * 3)
+    // Three spots in each triangle are closer together than the cells.
+    for (const [u, v] of [[.6, .2], [.2, .6], [.2, .2]]) {
+      const w = 1 - u - v
+      splat(...[0, 1, 2].map(k => points[a + k] * u + points[b + k] * v + points[c + k] * w - (k === 2 ? plazaHeight : 0)))
+    }
+  }
+  const rays = 28, light = new Float32Array(columns * rows)
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      let open = 0
+      for (let ray = 0; ray < rays; ray++) {
+        // Even steps of the sine squared weigh every ray the same.
+        const sine = Math.sqrt((ray + .5) / rays), rise = Math.sqrt(1 - sine * sine), angle = ray * 2.39996
+        let blocked = false
+        for (let along = .2; along < 13 && !blocked; along += .45) {
+          const x = Math.floor(column + .5 + Math.cos(angle) * sine * along / cell), y = Math.floor(row + .5 + Math.sin(angle) * sine * along / cell)
+          if (x < 0 || y < 0 || x >= columns || y >= rows) break
+          const up = rise * along, at = y * columns + x
+          blocked = up > under[at] - .1 && up < over[at]
+        }
+        if (!blocked) open++
+      }
+      light[row * columns + column] = open / rays
+    }
+  }
+  const canvas = document.createElement('canvas')
+  canvas.width = columns
+  canvas.height = rows
+  const context = canvas.getContext('2d'), picture = context.createImageData(columns, rows)
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      // The first row of a picture is its north edge.
+      const at = ((rows - 1 - row) * columns + column) * 4
+      picture.data[at] = picture.data[at + 1] = picture.data[at + 2] = light[row * columns + column] * 255
+      picture.data[at + 3] = 255
+    }
+  }
+  context.putImageData(picture, 0, 0)
+  return canvas
 }
 
 function seededRandom(seed) {
@@ -215,7 +275,25 @@ function reflectionPanorama() {
   return canvas
 }
 
-const chromeSource = `
+const stoneSource = `
+vec3 plazaStone(vec2 point, vec2 spread) {
+    vec2 scale = point / vec2(1.52, 1.16);
+    vec2 feather = min(spread / vec2(1.52, 1.16), 0.35);
+    scale.x += 0.5 * mod(floor(scale.y), 2.0);
+    vec2 cell = floor(scale);
+    vec2 seams = abs(fract(scale) - 0.5);
+    float grout = max(smoothstep(0.488 - feather.x, 0.50, seams.x), smoothstep(0.486 - feather.y, 0.50, seams.y));
+    float aggregate = fract(sin(dot(cell, vec2(21.81, 98.93))) * 15385.93);
+    vec3 granite = mix(vec3(0.57, 0.57, 0.54), vec3(0.75, 0.73, 0.69), aggregate * 0.56 + 0.22);
+    granite *= 1.0 - grout * (0.23 - max(feather.x, feather.y) * 0.5);
+    vec2 at = point / vec2(${(shade.east * 2).toFixed(1)}, ${(shade.north * 2).toFixed(1)}) + 0.5;
+    vec2 margin = smoothstep(vec2(0.0), vec2(0.08), min(at, 1.0 - at));
+    float sky = mix(1.0, texture(shadeMap, clamp(at, 0.0, 1.0)).r, margin.x * margin.y);
+    return granite * mix(0.16, 1.0, sky);
+}
+`
+
+const chromeSource = `${stoneSource}
 czm_material czm_getMaterial(czm_materialInput inputValue) {
     vec3 viewDirection = normalize(inputValue.positionToEyeEC);
     vec3 normal = normalize(inputValue.normalEC);
@@ -225,6 +303,15 @@ czm_material czm_getMaterial(czm_materialInput inputValue) {
     float altitude = asin(clamp(local.z, -1.0, 1.0));
     vec2 uv = vec2(fract(azimuth / 6.2831853 + 0.5), altitude / 3.14159265 + 0.5);
     vec3 mirror = texture(reflectionMap, uv).rgb;
+    if (local.z < -0.001) {
+        // The lower half mirrors the very stones it stands on, dark where the two meet.
+        vec3 place = (czm_inverseModelView * vec4(-inputValue.positionToEyeEC, 1.0)).xyz;
+        float reach = max(0.0, place.z - ${plazaHeight}) / -local.z;
+        vec2 hit = place.xy + local.xy * reach;
+        vec2 inside = step(vec2(${plaza.west.toFixed(1)}, ${plaza.south.toFixed(1)}), hit) * step(hit, vec2(${plaza.east.toFixed(1)}, ${plaza.north.toFixed(1)}));
+        vec2 spread = min(fwidth(hit), vec2(4.0));
+        mirror = mix(mirror, plazaStone(hit, spread) * 0.92, inside.x * inside.y * (1.0 - smoothstep(18.0, 60.0, reach)));
+    }
     float grazingLight = pow(1.0 - max(0.0, dot(viewDirection, normal)), 5.0) * 0.15;
     czm_material material = czm_getDefaultMaterial(inputValue);
     material.diffuse = vec3(0.0);
@@ -232,27 +319,16 @@ czm_material czm_getMaterial(czm_materialInput inputValue) {
     return material;
 }`
 
-const pavementSource = `
+const pavementSource = `${stoneSource}
 czm_material czm_getMaterial(czm_materialInput inputValue) {
-    vec2 point = inputValue.st;
-    vec2 scale = point / vec2(1.52, 1.16);
-    scale.x += 0.5 * mod(floor(scale.y), 2.0);
-    vec2 cell = floor(scale);
-    vec2 seams = abs(fract(scale) - 0.5);
-    vec2 feather = min(fwidth(scale), 0.35);
-    float grout = max(smoothstep(0.488 - feather.x, 0.50, seams.x), smoothstep(0.486 - feather.y, 0.50, seams.y));
-    float aggregate = fract(sin(dot(cell, vec2(21.81, 98.93))) * 15385.93);
-    vec3 granite = mix(vec3(0.57, 0.57, 0.54), vec3(0.75, 0.73, 0.69), aggregate * 0.56 + 0.22);
-    granite *= 1.0 - grout * (0.23 - max(feather.x, feather.y) * 0.5);
-    vec2 shadowPoint = (point - vec2(1.1, -0.9)) / vec2(5.7, 9.2);
-    granite *= 1.0 - 0.42 * exp(-dot(shadowPoint, shadowPoint) * 1.16);
     czm_material material = czm_getDefaultMaterial(inputValue);
-    material.diffuse = granite;
+    material.diffuse = plazaStone(inputValue.st, fwidth(inputValue.st));
     return material;
 }`
 
 function pavement() {
-  const corners = [[-21.5, -28], [40.5, -28], [40.5, 39.5], [-21.5, 39.5]]
+  const { west, east, south, north } = plaza
+  const corners = [[west, south], [east, south], [east, north], [west, north]]
   const positions = corners.flatMap(([east, north]) => [east, north, plazaHeight])
   return geometry(positions, [0, 1, 2, 0, 2, 3], {
     st: corners.flat(), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]),
@@ -283,37 +359,10 @@ function plazaDetails() {
     mesh.points.push(...points)
     for (const index of triangles) mesh.triangles.push(index + shift)
   }
-  function tree(east, north, size) {
-    box(trunks, east - 0.13, north - 0.13, -0.35, 0.26, 0.26, 3.7 * size)
-    for (let cluster = 0; cluster < 6; cluster++) {
-      const angle = cluster * tau / 5
-      const radial = cluster === 5 ? 0 : 1.32 * size
-      const middleE = east + Math.cos(angle) * radial
-      const middleN = north + Math.sin(angle) * radial
-      const middleZ = (cluster === 5 ? 5.45 : 4.0 + random() * 0.8) * size
-      const radius = (1.45 + random() * 0.30) * size
-      const points = [middleE, middleN, middleZ - radius]
-      for (let ring = 0; ring < 2; ring++) {
-        for (let segment = 0; segment < 7; segment++) {
-          const angle = (segment + ring * 0.45) * tau / 7
-          const varied = radius * (0.78 + random() * 0.26)
-          points.push(middleE + Math.cos(angle) * varied, middleN + Math.sin(angle) * varied, middleZ + radius * (ring - 0.53))
-        }
-      }
-      points.push(middleE, middleN, middleZ + radius)
-      for (let i = 0; i < 7; i++) {
-        const next = (i + 1) % 7
-        add(foliage[Math.floor(random() * foliage.length)], points, [0, next + 1, i + 1,
-          i + 1, next + 1, i + 8, next + 1, next + 8, i + 8, i + 8, next + 8, 15])
-      }
-    }
-  }
-
   box(stone, -22.0, -28.15, -0.80, 0.50, 68, 0.93)
   box(stone, 40.5, -28.15, -0.80, 0.48, 68, 0.93)
   for (const north of [-28.35, 39.52]) {
     box(stone, -21.5, north, -0.68, 62, 0.48, 0.81)
-    for (let east = -16; east < 40; east += 9.2) tree(east + random(), north + (north < 0 ? -4.1 : 4.15), 0.86 + random() * 0.30)
   }
   for (let step = 0; step < 4; step++) {
     const east = -22.7 - step * 0.55
@@ -341,19 +390,20 @@ export function createChicagoLandmark(scene) {
   let lastGround
 
   function create() {
-    const chrome = new Material({ translucent: false, fabric: { uniforms: { reflectionMap: reflectionPanorama() }, source: chromeSource } })
-    const granite = new Material({ translucent: false, fabric: { source: pavementSource } })
+    const sculpture = sculptureMesh(), shadeMap = plazaShade(sculpture)
+    const chrome = new Material({ translucent: false, fabric: { uniforms: { reflectionMap: reflectionPanorama(), shadeMap }, source: chromeSource } })
+    const granite = new Material({ translucent: false, fabric: { uniforms: { shadeMap }, source: pavementSource } })
     materials = [chrome, granite]
-    const solid = (mesh, material, materialSupport) => scene.primitives.add(new Primitive({
+    const solid = (mesh, material, materialSupport, shadows) => scene.primitives.add(new Primitive({
       geometryInstances: new GeometryInstance({ geometry: mesh }), modelMatrix: frame,
       appearance: new MaterialAppearance({ material, materialSupport, flat: true, closed: true, translucent: false }),
-      allowPicking: false, asynchronous: false, compressVertices: false,
+      allowPicking: false, asynchronous: false, compressVertices: false, shadows,
     }))
     primitives = [
-      solid(sculptureMesh(), chrome, MaterialAppearance.MaterialSupport.BASIC),
-      solid(pavement(), granite, MaterialAppearance.MaterialSupport.TEXTURED),
+      solid(geometry(sculpture.points, sculpture.triangles, sculpture), chrome, MaterialAppearance.MaterialSupport.BASIC, ShadowMode.CAST_ONLY),
+      solid(pavement(), granite, MaterialAppearance.MaterialSupport.TEXTURED, ShadowMode.RECEIVE_ONLY),
       scene.primitives.add(new Primitive({
-        geometryInstances: plazaDetails(), modelMatrix: frame, allowPicking: false, asynchronous: false,
+        geometryInstances: plazaDetails(), modelMatrix: frame, allowPicking: false, asynchronous: false, shadows: ShadowMode.ENABLED,
         appearance: new PerInstanceColorAppearance({ flat: true, translucent: false }),
       })),
     ]

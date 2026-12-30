@@ -45,6 +45,7 @@ function serveCesiumDev() {
   const licenseMap = new Map([
     ...notices.map(n => [n.rename.name, path.resolve(n.src)]),
     ['PILOT-LICENSE.md', path.resolve('assets/PILOT-LICENSE.md')],
+    ['LAZ-perf.txt', path.resolve('assets/licenses/LAZ-perf.txt')],
   ])
   return {
     name: 'serve-cesium-dev',
@@ -90,6 +91,7 @@ export default defineConfig(({ command }) => ({
   },
   optimizeDeps: {
     holdUntilCrawlEnd: false,
+    include: ['laz-perf/lib/worker/index.js'],
   },
   preview: {
     host: '0.0.0.0',
@@ -98,7 +100,7 @@ export default defineConfig(({ command }) => ({
     allowedHosts: true,
   },
   plugins: command === 'build'
-    ? [viteStaticCopy({ targets: [...cesiumAssets, ...notices, { src: 'assets/PILOT-LICENSE.md', dest: 'licenses' }] })]
+    ? [viteStaticCopy({ targets: [...cesiumAssets, ...notices, { src: 'assets/PILOT-LICENSE.md', dest: 'licenses' }, { src: 'assets/licenses/LAZ-perf.txt', dest: 'licenses' }] })]
     : [serveCesiumDev()],
   build: {
     // Cesium bundles its WebGL engine and GLSL shaders into one cached file.

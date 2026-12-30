@@ -1,0 +1,37 @@
+EARTH ZOOMIES FOR IPHONE
+
+You need a Mac with Apple silicon, Xcode from the Mac App Store, and a cable.
+Xcode 27 needs macOS 26.6 or later. The iPhone needs iOS 17 or later.
+
+PUT IT ON YOUR IPHONE
+
+1. Open Xcode once and let it install iOS support. Then choose
+   Xcode > Settings > Apple Accounts and sign in with your Apple Account.
+2. Double-click EarthZoomies.xcodeproj. If Xcode asks, choose Trust and Open.
+3. Click the blue EarthZoomies at the top of the left column, then Signing &
+   Capabilities. Click Set Up Signing, or if it is not there, use the Team menu.
+   Choose your name (Personal Team).
+4. Connect the iPhone. Unlock it and tap Trust.
+5. In the bar at the top of the Xcode window, choose your iPhone. If it is not
+   listed, choose Manage Devices and pair it there.
+6. On the iPhone: Settings > Privacy & Security > Developer Mode, turn it on and
+   restart. Developer Mode only shows up after step 5.
+7. Click Run, the triangle at the top. The game is copied and opens.
+8. If the iPhone says Untrusted Developer: Settings > General > VPN & Device
+   Management, tap your Apple Account, then Trust. Click Run again.
+
+With a free Apple Account the app opens for 7 days. After that, connect the
+phone and click Run again. Your settings stay. With the paid Apple Developer
+Program it lasts a year.
+
+If Xcode says the Bundle Identifier is not available, add a few letters to it in
+step 3.
+
+PLAY
+
+Hold Boost to build speed, and drag the same thumb to steer.
+Left thumb: move. Right side of the screen: look around.
+On foot: push the stick past the ring to run, tap Fly to take off.
+Pause has the place search, the settings and the full list of controls.
+
+No sound? Check the silent switch.

@@ -1,0 +1,160 @@
+#pragma once
+// Which of the recorded moves he shows, how much of each, and where in it he is.
+// Plain C++, no Unreal types: this folder compiles and is tested on its own.
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+namespace flyermodel {
+
+enum Clip {
+  Idle, Walk, Jog, Sprint, Hover, SlowClumsy, SlowSteady, Fast, Boost, Fall, Parachute,  // these go round
+  Launch, Brake, Jump, Landing, Knockback,                                               // these play once
+  ClipCount
+};
+constexpr int LoopingClips = Launch;
+
+/** Asset names, in the order above. */
+constexpr const char* ClipNames[ClipCount] = {
+    "Idle", "Walk", "Jog", "Sprint", "Hover", "FlySlowClumsy", "FlySlowSteady", "FlyFast", "Boost", "OpeningFall", "Parachute",
+    "Launch", "Brake", "Jump", "SuperheroLanding", "Knockback"};
+
+enum class Doing { Ground, Fall, Flight, Parachute, HeroLanding, Knockback, Skipping, Underwater };
+
+struct Now {
+  Doing doing = Doing::Flight;
+  double speed = 0;       // m/s
+  double climbing = 0;    // m/s upwards
+  double clearance = 1e6; // metres to whatever is below
+  double clumsy = 0;      // 1 flailing, 0 steady
+  double progress = 0;    // through a landing or knockback
+  bool boosting = false;
+  bool openingFall = false;
+};
+
+inline double clamp01(double v) { return std::clamp(v, 0.0, 1.0); }
+inline double ease(double v, double low, double high) {
+  const double t = clamp01((v - low) / (high - low));
+  return t * t * (3 - 2 * t);
+}
+inline double closing(double rate, double dt) { return 1 - std::exp(-rate * dt); }
+
+class Moves {
+ public:
+  /** Seconds in each move. */
+  std::array<double, ClipCount> length{};
+
+  Moves() { length.fill(1); weights_[Hover] = 1; }
+
+  double weight(int clip) const { return weights_[clip]; }
+  /** Seconds into the move. */
+  double time(int clip) const { return times_[clip]; }
+
+  void update(double dt, const Now& now) {
+    dt = std::clamp(dt, 0.0, 0.1);
+    const bool aloft = now.doing == Doing::Flight || now.doing == Doing::Skipping || now.doing == Doing::Underwater;
+    if (now.doing != before_) begin(now, aloft);
+    before_ = now.doing;
+    if (dt > 0) slowing_ += ((last_ - now.speed) / dt - slowing_) * closing(8, dt);
+    last_ = now.speed;
+    since_ += dt;
+
+    std::array<double, ClipCount> goal{};
+    double quick = 8;  // how fast the blend follows, per second
+    switch (now.doing) {
+      case Doing::Ground: onFoot(goal, now.speed); quick = 11; break;
+      case Doing::Fall: {
+        // A hop keeps its own pose until he is really falling. He gets his feet under him in the last
+        // second. The flight tilts his body by the same two measures.
+        const double down = std::max(0.1, -now.climbing);
+        const double falling = now.openingFall ? 1 : ease(down, 9, 20) * ease(now.clearance / down, 0.45, 1.1);
+        goal[Fall] = falling;
+        goal[Jump] = 1 - falling;
+        quick = jumped_ ? 16 : 6;
+        break;
+      }
+      case Doing::Parachute: goal[Parachute] = 1; quick = 5; break;
+      case Doing::HeroLanding: goal[Landing] = 1; quick = 40; break;
+      case Doing::Knockback: goal[Knockback] = 1; quick = 30; break;
+      default: inFlight(goal, now);
+    }
+    if (launching_ && aloft) {
+      const double left = 1 - ease(since_, length[Launch] * 0.45, length[Launch] * 0.95);
+      for (double& g : goal) g *= 1 - left;
+      goal[Launch] += left;
+      quick = since_ < 0.3 ? 18 : quick;
+      if (left <= 0) launching_ = false;
+    }
+    const double share = closing(quick, dt);
+    double sum = 0;
+    for (int i = 0; i < ClipCount; i++) {
+      weights_[i] += (goal[i] - weights_[i]) * share;
+      if (weights_[i] < 0.002 && goal[i] == 0) weights_[i] = 0;
+      sum += weights_[i];
+    }
+    for (double& w : weights_) w /= sum;
+    advance(dt, now);
+  }
+
+ private:
+  std::array<double, ClipCount> weights_{}, times_{};
+  Doing before_ = Doing::Flight;
+  double since_ = 10, last_ = 0, slowing_ = 0, stride_ = 0;
+  bool jumped_ = false, launching_ = false;
+
+  void begin(const Now& now, bool aloft) {
+    since_ = 0;
+    jumped_ = before_ == Doing::Ground && now.doing == Doing::Fall;
+    launching_ = aloft && (before_ == Doing::Ground || (before_ == Doing::Fall && times_[Jump] < length[Jump] && weights_[Jump] > 0.3));
+    if (jumped_) times_[Jump] = 0;
+    if (launching_) times_[Launch] = 0;
+  }
+
+  static void onFoot(std::array<double, ClipCount>& goal, double speed) {
+    constexpr double pace[4] = {0, 3.2, 5.2, 21.6};
+    for (int i = 0; i < 3; i++) {
+      if (speed > pace[i + 1] && i < 2) continue;
+      const double t = clamp01((speed - pace[i]) / (pace[i + 1] - pace[i]));
+      goal[Idle + i] = 1 - t;
+      goal[Idle + i + 1] = t;
+      return;
+    }
+  }
+
+  void inFlight(std::array<double, ClipCount>& goal, const Now& now) {
+    const double moving = ease(now.speed, 5, 30), fast = ease(now.speed, 60, 170);
+    const double clumsy = clamp01(now.clumsy) * (1 - fast);
+    goal[Hover] = (1 - moving) * (1 - clumsy * 0.8);
+    goal[SlowClumsy] = clumsy * (moving + (1 - moving) * 0.8);
+    goal[SlowSteady] = moving * (1 - fast) * (1 - clumsy);
+    const double pushing = now.boosting ? ease(now.speed, 90, 260) : 0;
+    goal[Fast] = moving * fast * (1 - pushing);
+    goal[Boost] = moving * fast * pushing;
+    // Braking hard: legs forward, arms out.
+    const double brake = now.boosting ? 0 : ease(slowing_, 25, 70) * ease(now.speed, 4, 20);
+    for (double& g : goal) g *= 1 - brake;
+    if (brake > 0.05 && weights_[Brake] < 0.02) times_[Brake] = 0;
+    goal[Brake] = brake;
+  }
+
+  void advance(double dt, const Now& now) {
+    // The three gaits share one stride, so feet land together while they blend.
+    const double w = weights_[Walk], j = weights_[Jog], s = weights_[Sprint], all = w + j + s;
+    if (all > 0.001) {
+      constexpr double pace[3] = {3.2, 5.2, 21.6};
+      const double natural = (w * pace[0] + j * pace[1] + s * pace[2]) / all;
+      const double lasts = (w * length[Walk] + j * length[Jog] + s * length[Sprint]) / all;
+      const double rate = now.doing == Doing::Ground ? std::clamp(now.speed / natural, 0.55, 1.3) : 1;
+      stride_ = std::fmod(stride_ + dt * rate / lasts, 1.0);
+    }
+    for (int i = 0; i < LoopingClips; i++) {
+      times_[i] = i >= Walk && i <= Sprint ? stride_ * length[i] : std::fmod(times_[i] + dt, length[i]);
+    }
+    for (int i : {Launch, Brake, Jump}) times_[i] = std::min(times_[i] + dt, length[i]);
+    // These two follow the flight's own clock.
+    if (now.doing == Doing::HeroLanding) times_[Landing] = std::min(clamp01(now.progress) * 1.28, length[Landing]);
+    if (now.doing == Doing::Knockback) times_[Knockback] = std::min(clamp01(now.progress) * 1.1, length[Knockback]);
+  }
+};
+
+}  // namespace flyermodel

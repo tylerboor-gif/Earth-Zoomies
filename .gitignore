@@ -6,3 +6,6 @@ dist/
 playwright-report/
 test-results/
 __pycache__/
+ios/game/
+ios/build/
+xcuserdata/

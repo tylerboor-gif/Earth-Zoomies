@@ -61,10 +61,11 @@ export function house(seed) {
 }
 
 /** Fluted column on y = 0. style 'doric' or 'corinthian'. */
-export function flutedColumn(radius, height, flutes = 20) {
-  const rows = 26, around = flutes * 4, v = [], index = []
+export function flutedColumn(radius, height, flutes = 20, fine = true) {
+  // the plain one, for far off, keeps the outline: one ridge to a flute, and rings only where the shaft bends
+  const rings = fine ? Array.from({ length: 27 }, (_, i) => i / 26) : [0, .5, .93, .965, 1], rows = rings.length - 1, around = flutes * (fine ? 4 : 2), v = [], index = []
   for (let i = 0; i <= rows; i++) {
-    const t = i / rows
+    const t = rings[i]
     const shaft = 1 - .2 * t + .03 * Math.sin(t * Math.PI)
     const cap = t > .93 ? 1 + 1.0 * ((t - .93) / .07) ** 1.4 : 1
     for (let j = 0; j <= around; j++) {

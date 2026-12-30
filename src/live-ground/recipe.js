@@ -1,18 +1,23 @@
 // Turns open map data into the ground, forests and light of any 16 km square on
 // Earth. Pure arithmetic, so it runs in a worker and in the tests.
+import { SUN_AZIMUTH, SUN_ELEVATION } from '../sun.js'
+
 export const REGION = 16384
-export const CELLS = 2048
-export const CELL = REGION / CELLS
-export const COVER = 3072
+export let CELLS = 2048
+export let CELL = REGION / CELLS
+export let COVER = 3072
+/** Builds the next squares with this many cells across. A phone has no room for the full number. */
+export function useCells(cells) {
+  CELLS = cells
+  CELL = REGION / cells
+  COVER = cells * 1.5
+}
 export const TREE_CELL = 256
 export const FAR_CELL = 1024
 export const REGION_STEP = 3000
 export const FAR_REGION = 98304
 export const FAR_STEP = 18000
 const RADIANS = Math.PI / 180
-const TREE_SPACING = 11.5
-const SUN_AZIMUTH = 248 * RADIANS
-const SUN_ELEVATION = 34 * RADIANS
 
 export const clamp = (value, low = 0, high = 1) => Math.max(low, Math.min(high, value))
 export const smooth = (low, high, value) => {
@@ -240,7 +245,7 @@ export function lightMap(place, heights, canopy) {
   return light
 }
 
-/** Take the morning light of the satellite pass out, so that the game's own sun can replace it. */
+/** Take the morning light left in the satellite picture out, so that the game's own sun can replace it. */
 export function flatten(place, colour, heights) {
   const size = CELLS, cell = place.width / CELLS
   const azimuth = (place.lat >= 0 ? 152 : 42) * RADIANS, elevation = 52 * RADIANS
@@ -252,94 +257,30 @@ export function flatten(place, colour, heights) {
       const east = (heights[j * size + Math.min(size - 1, i + 1)] - heights[j * size + Math.max(0, i - 1)]) / (2 * cell)
       const north = (heights[up + i] - heights[down + i]) / (2 * cell)
       const facing = (sz - east * sx - north * sy) / Math.sqrt(1 + east * east + north * north)
-      const gain = clamp((sz / Math.max(facing, .2)) ** .36, .75, 1.6)
+      const gain = clamp((sz / Math.max(facing, .2)) ** .18, .85, 1.25)
       for (let k = 0; k < 3; k++) colour[at * 4 + k] = Math.min(255, colour[at * 4 + k] * gain)
     }
   }
 }
 
-export function treeLine(lat) {
-  return lat > -30 && lat < 30 ? 3900 : Math.max(200, 3900 - (Math.abs(lat) - 30) * 88)
+/** Which square of the grid a tree stands in. */
+export function cellOf(trees, tree, width, height, size) {
+  const columns = width / size, rows = height / size
+  return Math.min(rows - 1, Math.floor(trees[tree * 4 + 1] / 65535 * rows)) * columns
+    + Math.min(columns - 1, Math.floor(trees[tree * 4] / 65535 * columns))
 }
 
-/** How likely a tree is, and of what kind, from the satellite's colour and the mapped land cover. */
-export function growth({ red, green, blue, wood, grass, urban, farm, height, steep, lat, crown }) {
-  const tone = (red * .3 + green * .5 + blue * .2) / 255
-  const green2 = clamp((green - red * .62 - blue * .38) / 255 * 13)
-  const dark = 1 - smooth(.25, .40, tone)
-  let chance = green2 * dark * .92
-  if (wood > .5) chance = Math.max(chance, .93 * (1 - smooth(.42, .62, tone)))
-  chance = Math.max(chance, grass * .10)
-  chance *= 1 - farm * .93
-  chance = Math.max(chance * (1 - urban * .45), urban * green2 * .30)
-  // An aerial photograph shows the trees themselves, which beats any guess.
-  if (crown !== undefined) chance = crown * .96
-  chance *= 1 - smooth(.9, 1.5, steep)
-  chance *= 1 - smooth(-160, 120, height - treeLine(lat))
-  // Dry country: scattered low shrubs, until it is too bright and bare to hold any.
-  const dry = clamp((red - blue) / 255 * 5) * (1 - green2 * .6) * smooth(.16, .28, tone) * (1 - smooth(.50, .62, tone))
-  const shrub = dry * .30 * (1 - farm) * (1 - urban) * (1 - smooth(.5, .9, steep))
-  const cold = clamp((Math.abs(lat) - 34) / 26 + (height - 900) / 1500)
-  return { chance, shrub, cold }
-}
-
-/**
- * Plant the region. Sites come from one jittered lattice for the whole planet,
- * so a tree keeps its spot when the next region takes over.
- */
-export function plantTrees(place, sample, budget) {
-  const metres = degreeMetres(place.lat)
-  const spacingLat = TREE_SPACING / 111195
-  const perRow = Math.round(360 * degreeMetres(Math.round(place.lat)).east / TREE_SPACING)
-  const spacingLon = 360 / perRow
-  const near = [], far = []
-  const columns = REGION / TREE_CELL
-  const buckets = Array.from({ length: columns * columns }, () => [])
-  const firstRow = Math.ceil(place.south / spacingLat), lastRow = Math.floor(place.north / spacingLat)
-  const firstColumn = Math.ceil(place.west / spacingLon), lastColumn = Math.floor(place.east / spacingLon)
-  let planted = 0
-  for (let row = firstRow; row <= lastRow; row++) {
-    for (let column = firstColumn; column <= lastColumn; column++) {
-      const seed = noise(column, row), other = noise(row + 7919, column)
-      const east = ((column + seed * .84 - .42) * spacingLon - place.lon) * metres.east
-      const north = ((row + other * .84 - .42) * spacingLat - place.lat) * metres.north
-      const u = east / REGION + .5, v = .5 - north / REGION
-      if (u <= 0 || v <= 0 || u >= 1 || v >= 1) continue
-      const spot = sample(u, v)
-      if (!spot) continue
-      const roll = noise(column + 401, row + 77)
-      const { chance, shrub, cold } = growth({ ...spot, lat: place.lat })
-      const tree = roll < chance
-      if (!tree && roll > chance + shrub) continue
-      const age = noise(row, column + 53)
-      const broad = !tree || noise(column + 13, row + 3) > cold * 1.35 - .12
-      const size = !tree ? 1.2 + age * age * 2.6 : (broad ? 7 + age * 10 : 9 + age * 17) * (spot.crown !== undefined ? 1.12 : spot.urban > .4 ? .72 : 1)
-      const x = Math.round(u * 65535), y = Math.round(v * 65535)
-      const bucket = Math.min(columns - 1, Math.floor(y / 65535 * columns)) * columns + Math.min(columns - 1, Math.floor(x / 65535 * columns))
-      buckets[bucket].push(x, y, Math.round(size * 100), Math.floor(spot.sun * 255) + ((broad ? 1 : 0) + Math.floor(seed * 127) * 2) * 256, roll)
-      planted++
-    }
+/** Runs of trees that share a square: its number, the first tree, how many, and the tallest in decimetres. */
+export function treeRuns(trees, width, height, size) {
+  const runs = []
+  const count = trees.length / 4
+  let index = 0
+  while (index < count) {
+    const start = index
+    const cell = cellOf(trees, start, width, height, size)
+    let tallest = 0
+    while (index < count && cellOf(trees, index, width, height, size) === cell) tallest = Math.max(tallest, trees[index++ * 4 + 2] & 1023)
+    runs.push(cell, start, index - start, tallest)
   }
-  // When a region is all forest, thin it evenly instead of dropping one corner.
-  const keep = Math.min(1, budget / Math.max(1, planted))
-  const pack = groups => {
-    const packed = []
-    for (const group of groups) {
-      const order = []
-      for (let i = 0; i < group.length; i += 5) if (keep === 1 || group[i + 4] * 7919 % 1 < keep) order.push(i)
-      // Random order, so any first part of a group is evenly spread.
-      order.sort((a, b) => (group[a + 4] * 104729) % 1 - (group[b + 4] * 104729) % 1)
-      for (const i of order) packed.push(group[i], group[i + 1], group[i + 2], group[i + 3])
-    }
-    return new Uint16Array(packed)
-  }
-  const blocks = REGION / FAR_CELL, inBlock = FAR_CELL / TREE_CELL
-  const merged = Array.from({ length: blocks * blocks }, () => [])
-  buckets.forEach((bucket, index) => {
-    const block = merged[Math.floor(Math.floor(index / columns) / inBlock) * blocks + Math.floor(index % columns / inBlock)]
-    for (let i = 0; i < bucket.length; i++) block.push(bucket[i])
-  })
-  near.push(pack(buckets))
-  far.push(pack(merged))
-  return { trees: near[0], farTrees: far[0] }
+  return new Uint32Array(runs)
 }

@@ -108,16 +108,16 @@ export function createSmoke(centre, count = 46) {
   return { mesh, uniforms, update: time => { uniforms.uClock.value = time } }
 }
 
-/** Oil lamps seen from afar: rows of [x, y, z, size, warmth 0..1]. */
-export function createLamps(rows) {
+/** Oil lamps seen from afar: rows of [x, y, z, size, warmth 0..1]. pull draws them in front of what they sit on. */
+export function createLamps(rows, { pull = .0004 } = {}) {
   const seeds = new Float32Array(rows.length * 4), g = new Float32Array(rows.length * 3)
   rows.forEach(([x, y, z, size, warm = .5], i) => { g.set([x, y, z], i * 3); seeds.set([size, warm, (i * .618) % 1, 0], i * 4) })
-  const uniforms = { uClock: { value: 0 }, uScale: { value: 900 } }
-  const mesh = points(rows.length, seeds, uniforms, `
+  const uniforms = { uClock: { value: 0 }, uScale: { value: 900 }, uPull: { value: pull } }
+  const mesh = points(rows.length, seeds, uniforms, `uniform float uPull;
     void main() {
       vSeed = seed; vec4 v = viewMatrix * vec4(position, 1.);
       vLife = clamp(seed.x * uScale / -v.z / 5., .25, 1.);
-      gl_Position = projectionMatrix * v; gl_Position.z -= .0004 * gl_Position.w; gl_PointSize = clamp(seed.x * uScale / -v.z, 2.4, 90.);
+      gl_Position = projectionMatrix * v; gl_Position.z -= uPull * gl_Position.w; gl_PointSize = clamp(seed.x * uScale / -v.z, 2.4, 90.);
     }`, `float d = length(gl_PointCoord - .5) * 2., flick = .86 + .14 * sin(uClock * (7. + vSeed.z * 6.) + vSeed.z * 60.);
       float glow = exp(-d * d * 7.) * .75 + exp(-d * d * 60.) * 3.4;
       gl_FragColor = vec4(mix(vec3(1.5, .5, .10), vec3(1.6, .86, .34), vSeed.y) * glow * flick * vLife * (1. - smoothstep(.8, 1., d)), 1.);`, 'Oil lamps')

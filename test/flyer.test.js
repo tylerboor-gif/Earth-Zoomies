@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Flight } from '../src/flight.js';
+import * as THREE from 'three';
+import { Flight, PACE } from '../src/flight.js';
 import { sonicBoom } from '../src/flyer/boom-sound.js';
-import { ChaseCamera } from '../src/flyer/chase-camera.js';
+import { BodyHeading, ChaseCamera, FramingHandoff } from '../src/flyer/chase-camera.js';
+import { GroundPose } from '../src/flyer/ground-pose.js';
 
 function cruising(forwardSpeed, pitch = 0) {
   const player = new Flight({ lat: 40, lon: -100, ground: 0, altitude: 3000 });
@@ -32,12 +34,33 @@ test('dives gather speed and climbs spend it', () => {
   assert.ok(fly(cruising(250, .7), 1, { forward: 1 }).forwardSpeed < level - 4);
 });
 
-test('boost starts with a shove that fades while the button is held', () => {
-  const player = fly(cruising(150), .2, { forward: 1 });
-  fly(player, 1 / 60, { forward: 1, run: true });
-  assert.ok(player.boostKick > .9);
-  fly(player, 2.5, { forward: 1, run: true });
-  assert.equal(player.boostKick, 0);
+test('Shift builds speed exponentially, the same at any frame rate, up to the top speed', () => {
+  const climb = rate => {
+    const player = cruising(0);
+    const at = [];
+    for (let second = 1; second <= 14; second += 1) {
+      for (let i = 0; i < rate; i += 1) player.step(1 / rate, { forward: 1, run: true });
+      at.push(player.forwardSpeed);
+    }
+    return at;
+  };
+  const speeds = climb(60);
+  const gains = speeds.map((speed, i) => speed - (speeds[i - 1] ?? 0));
+  for (let i = 1; i < 8; i += 1) assert.ok(gains[i] > gains[i - 1] * 1.2, `second ${i + 1} gains ${gains[i]}`);
+  const doubling = gains[7] / gains[7 - PACE.boostDoubling];
+  assert.ok(Math.abs(doubling - 2) < .15, `gains grow ${doubling} times`);
+  assert.ok(speeds.at(-1) >= PACE.boost);
+  climb(20).forEach((speed, i) => assert.ok(Math.abs(speed - speeds[i]) < speeds[i] * .06 + 2));
+  climb(144).forEach((speed, i) => assert.ok(Math.abs(speed - speeds[i]) < speeds[i] * .06 + 2));
+});
+
+test('Shift is never slower than flying without it', () => {
+  const [plain, fast] = [cruising(0), cruising(0)];
+  for (let i = 0; i < 600; i += 1) {
+    plain.step(1 / 60, { forward: 1 });
+    fast.step(1 / 60, { forward: 1, run: true });
+    assert.ok(fast.forwardSpeed >= plain.forwardSpeed - .01);
+  }
 });
 
 test('the boom opens with two cracks and dies away without clipping', () => {
@@ -60,3 +83,128 @@ test('the camera drops back on a boom and settles to its cruising distance', () 
   for (let i = 0; i < 400; i += 1) camera.frame(flight, 1 / 60);
   assert.ok(Math.abs(camera.frame(flight, 1 / 60).distance - before) < .05);
 });
+
+function standIn() {
+  const node = parent => { const joint = new THREE.Object3D(); parent?.add(joint); return joint; };
+  const pair = () => [node(), node()];
+  const body = node();
+  const torso = node(body);
+  const legs = [-1, 1].map(side => {
+    const thigh = node(body), calf = node(thigh), foot = node(calf), ball = node(foot), heel = node(foot);
+    thigh.position.set(side * .107, -.004, .009);
+    calf.position.y = -.418;
+    foot.position.y = -.433;
+    ball.position.set(0, -.038, -.139); // the joint, which sits .027 above the sole
+    heel.position.set(0, -.065, .055);
+    return { thigh, calf, foot, ball, heel };
+  });
+  const chaseArms = [0, 1].map(() => ({ upper: node(torso), fore: node() }));
+  return { body, torso, head: node(torso), legs, chaseArms, extra: { chest: node(), neck: node(), clavicles: pair(), hands: pair(), toes: pair(), fist: 0, alarm: 0, strain: 0 } };
+}
+
+function run(speed, seconds, watch) {
+  const suit = standIn();
+  const pose = new GroundPose(suit, -1.2);
+  const spot = new THREE.Vector3();
+  let steps = 0;
+  for (let frame = 0; frame < seconds * 60; frame += 1) {
+    if (pose.update(1 / 60, frame / 60, { speed, heading: 0, travel: 0, pitch: 0 })) steps += 1;
+    suit.body.updateMatrixWorld(true);
+    watch?.(frame, suit.legs.flatMap(leg => [[leg.ball, .027], [leg.heel, 0]].map(([point, sole]) => { point.getWorldPosition(spot); spot.y -= sole; return spot.toArray(); })), pose, suit);
+  }
+  return steps;
+}
+
+test('he takes as many steps a second as a person does', () => {
+  assert.ok(Math.abs(run(1.4, 10) / 10 - 2) < .25);
+  assert.ok(Math.abs(run(3.2, 10) / 10 - 2.7) < .3);
+  assert.ok(Math.abs(run(7.2, 10) / 10 - 4.1) < .4);
+});
+
+test('feet stay on the ground without sinking or sliding', () => {
+  for (const speed of [1.4, 3.2, 7.2, 13, 21.6]) {
+    let before = null, slid = 0, planted = 0, airborne = 0, frames = 0;
+    run(speed, 5, (frame, points) => {
+      if (frame < 120) return;
+      frames += 1;
+      assert.ok(Math.min(...points.map(point => point[1])) > -1.2 - .035, `${speed} m/s sinks`);
+      if (points.every(point => point[1] > -1.2 + .02)) airborne += 1;
+      if (before) points.forEach((point, i) => {
+        if (point[1] > -1.2 + .004 || before[i][1] > -1.2 + .004) return;
+        planted += 1;
+        slid += Math.abs(point[2] - before[i][2] - speed / 60) * 60;
+      });
+      before = points;
+    });
+    assert.ok(planted > 20 && slid / planted < speed * .12 + .1, `${speed} m/s slides ${slid / planted}`);
+    if (speed > 3) assert.ok(airborne / frames > .1, `${speed} m/s never leaves the ground`);
+    else assert.equal(airborne, 0);
+  }
+});
+
+test('no joint snaps while he starts, turns round and stops', () => {
+  const suit = standIn();
+  const pose = new GroundPose(suit, -1.2);
+  const joints = suit.legs.flatMap(leg => [leg.thigh, leg.calf, leg.foot]);
+  let before = null, worst = 0, speed = 0;
+  for (let frame = 0; frame < 420; frame += 1) {
+    const goal = frame > 60 && frame < 330 ? 21.6 : 0;
+    speed += Math.max(-.33, Math.min(.25, goal - speed));
+    pose.update(1 / 60, frame / 60, { speed, heading: 0, travel: frame > 200 ? Math.PI : 0, pitch: 0 });
+    const now = joints.map(joint => joint.rotation.x);
+    if (before) now.forEach((angle, i) => { worst = Math.max(worst, Math.abs(angle - before[i])); });
+    before = now;
+  }
+  assert.ok(worst < .75, `a joint moved ${worst} radians in one frame`);
+  assert.ok(Math.abs(Math.abs(pose.facing) - Math.PI) < .1 || Math.abs(pose.facing) < 1);
+});
+
+test('he settles after a landing however slowly the frames come', () => {
+  for (const dt of [1 / 144, 1 / 30, .05, .08]) {
+    const suit = standIn();
+    const pose = new GroundPose(suit, -1.2);
+    for (let time = 0; time < 90; time += dt) {
+      pose.update(dt, time, { speed: 0, heading: 0, travel: 0, pitch: 0, landing: true });
+      assert.ok(Math.abs(suit.body.position.y) < .6, `${dt} s frames put him ${suit.body.position.y} m off`);
+    }
+    assert.ok(Math.abs(pose.dip) < .001);
+  }
+});
+
+test('he never flips round when his drift changes in a hover or on landing', () => {
+  for (const dt of [1 / 60, .05, .08]) {
+    const body = new BodyHeading()
+    const flight = { mode: 'flight', heading: 0, steeringHeading: 0, travelHeading: 0, groundSpeed: 0 }
+    body.follow(flight, dt)
+    let last = body.value
+    const steps = [
+      { groundSpeed: 9, travelHeading: Math.PI / 2 }, { groundSpeed: 9, travelHeading: Math.PI },
+      { groundSpeed: 9, travelHeading: -Math.PI / 2 }, { mode: 'ground', travelHeading: 1.5 },
+    ]
+    for (const change of steps) {
+      Object.assign(flight, change)
+      for (let i = 0; i < 12; i++) {
+        body.follow(flight, dt)
+        assert.ok(Math.abs(body.value - last) < .4, `${body.value} after ${last}`)
+        last = body.value
+      }
+    }
+    assert.ok(Math.abs(last) < .1)
+  }
+})
+
+test('the camera carries its framing over from one move to the next', () => {
+  const flying = { pivot: 1.06, distance: 6, shoulder: .34, rise: .24 }
+  const standing = { pivot: 1.24, distance: 4.7, shoulder: .42, rise: .34 }
+  for (const dt of [1 / 60, .08]) {
+    const handoff = new FramingHandoff()
+    handoff.settle('flight', { ...flying }, dt)
+    let last = 6
+    for (let time = 0; time < 2; time += dt) {
+      const { distance } = handoff.settle('foot', { ...standing }, dt)
+      assert.ok(Math.abs(distance - last) < 5 * dt, `moved ${last - distance}`)
+      last = distance
+    }
+    assert.ok(Math.abs(last - 4.7) < .01)
+  }
+})

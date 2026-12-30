@@ -1,4 +1,5 @@
 import { Cartesian3, Cesium3DTileset, Credit, Math as CesiumMath, Matrix4, RequestScheduler } from 'cesium'
+import { byTouch } from './phone/device.js'
 
 // 2025 Project PLATEAU LOD2 buildings, served through MLIT's public catalog.
 const CATALOG = 'https://api.plateauview.mlit.go.jp/datacatalog/3dtiles'
@@ -17,6 +18,7 @@ const DISTRICTS = [
 const QUALITY = {
   low: { error: 26, cache: 38, range: 1450 },
   balanced: { error: 16, cache: 72, range: 2350 },
+  phone: { error: 22, cache: 38, range: 1800 },
   high: { error: 10, cache: 120, range: 3300 },
 }
 const CC_BY = '<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>'
@@ -87,7 +89,8 @@ export class PhotoDistricts {
     this.visible = false
     this.label = undefined
     this.nextCoverage = 0
-    RequestScheduler.requestsByServer['assets.cms.plateau.reearth.io:443'] = 5
+    // Each of these brings photos of up to 32 MB, unpacked. A phone opens fewer at a time.
+    RequestScheduler.requestsByServer['assets.cms.plateau.reearth.io:443'] = byTouch ? 2 : 5
     RequestScheduler.requestsByServer['kartta.hel.fi:443'] = 6
   }
 

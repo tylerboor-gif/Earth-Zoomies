@@ -1,15 +1,26 @@
+import { frontIn, frontUrl } from './riverfront/front.js'
 import {
   BoundingSphere, Buffer, BufferUsage, Cartesian2, Cartesian3, Cartesian4, ClippingPolygon, ClippingPolygonCollection,
   ComponentDatatype, Credit, DrawCommand, IndexDatatype, Math as CesiumMath, Matrix4, Pass, PixelDatatype,
-  PixelFormat, PrimitiveType, RenderState, Sampler, ShaderProgram, ShaderSource, Texture, TextureMagnificationFilter,
+  PixelFormat, PrimitiveType, Rectangle, RenderState, Sampler, ShaderProgram, ShaderSource, Texture, TextureMagnificationFilter,
   TextureMinificationFilter, TextureWrap, Transforms, VertexArray, BlendingState,
 } from 'cesium'
-import { regionAt } from './live-ground/recipe.js'
-import { blockShaders, fallShaders, grassShaders, groundShaders, skyShaders, treeShaders } from './real-place-shaders.js'
+import { SATELLITE_URL } from './satellite.js'
+import { liveGroundShaders } from './live-ground-shaders.js'
+import { degreeMetres, regionAt } from './live-ground/recipe.js'
+import { GROUND_CELLS } from './phone/device.js'
+import { heavyJob } from './lean-memory.js'
+import { GroundPlants } from './plants/ground-plants.js'
+import { groundCoverAt } from './plants/climate.js'
+import { bakedKind } from './plants/planting.js'
+import { upgradeTrees } from './plants/species.js'
+import { TREE_QUALITY, TreeLayer, TreeModels } from './plants/trees.js'
+import { blockShaders, fallShaders, groundShaders, skyShaders } from './real-place-shaders.js'
 
 // Hand-prepared real places, drawn from public survey data instead of a photo
 // draped over a coarse mesh. tools/places/bake_place.py makes the files.
 const BASE = `${import.meta.env?.BASE_URL ?? './'}world/places/`
+const FLORA = `${BASE}../plants/ecoregions.bin`
 const PLACES = [
   { id: 'yosemite', west: -119.6617, south: 37.7027, east: -119.5223, north: 37.7673 },
   { id: 'canyon', west: -112.1862, south: 36.0465, east: -112.0498, north: 36.1295 },
@@ -19,31 +30,38 @@ const DROP_BEYOND = 45000
 const DRAW_BELOW = 60000
 const METERS_PER_DEGREE = 111195
 const EARTH_RADIUS = 6371000
-const GRID = 64
+const GRID = 32
 const ROOT_NODE = 1024
 const SMALLEST_NODE = 128
 const HEIGHT_CELL = 4
-const FAR_CELL = 1024
 const CLIP_INSET = 700
-const GRASS_PATCH = 72
+// More squares of ground than a frame ever shows.
+const MOST_NODES = 1024
+const GROUND_LOCATIONS = { corner: 0, node: 1 }
+const HOLE_LAP = 20
+// From this many metres on, the corners of the ground say well enough how deep it is.
+const CORNER_DEPTH_BEYOND = 70
 const SKY_REACH = 70000
 const SKY_CEILING = 14000
 const QUALITY = {
-  low: { split: 1.5, nearTrees: 0, fullTrees: 550, treeReach: 3600, grass: 0, texture: 3072 },
-  balanced: { split: 2.1, nearTrees: 110, fullTrees: 1100, treeReach: 7000, grass: 26000, texture: 6144 },
-  high: { split: 2.8, nearTrees: 200, fullTrees: 1900, treeReach: 11000, grass: 60000, texture: 6144 },
+  low: { split: 1.5, trees: TREE_QUALITY.low, grass: 0, texture: 3072 },
+  balanced: { split: 2.1, trees: TREE_QUALITY.balanced, grass: 26000, texture: 6144 },
+  high: { split: 2.8, trees: TREE_QUALITY.high, grass: 60000, texture: 6144 },
+  phone: { split: 1.8, trees: TREE_QUALITY.phone, grass: 12000, texture: 2048 },
 }
 // Any other ground on Earth is built while you fly, one square at a time.
 const LIVE_URLS = {
   heights: 'https://elevation-tiles-prod.s3.amazonaws.com/terrarium/{z}/{x}/{y}.png',
-  photo: 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless/default/WGS84/{z}/{y}/{x}.jpg',
+  photo: SATELLITE_URL,
 }
 const MAP_INDEX = 'https://tiles.openfreemap.org/planet'
 const LIVE_BELOW = 14000
 const LIVE_REACH = 2300
 const FAR_BELOW = 30000
 const FAR_REACH = 14000
-const LIVE_TREES = { low: 260000, balanced: 700000, high: 1100000 }
+const LIVE_TREES = { low: 260000, balanced: 700000, high: 1100000, phone: 260000 }
+// Shrubs beside homes are planted this far around the player, and again after this many metres.
+const BED_REACH = 340, BED_STEP = 90
 const NO_HOLE = new Cartesian4(1, 1, 0, 0)
 const CREDIT = '<a href="https://www.usgs.gov/3d-elevation-program" target="_blank" rel="noopener">USGS 3DEP lidar</a> · '
   + 'contains modified Copernicus Sentinel data 2026 · '
@@ -73,14 +91,14 @@ function readLevels(image) {
   return levels
 }
 
-function makeTexture(context, source, { repeat = false } = {}) {
+function makeTexture(context, source, { repeat = false, batch } = {}) {
   const wrap = repeat ? TextureWrap.REPEAT : TextureWrap.CLAMP_TO_EDGE
-  const result = new Texture({
-    context, source, flipY: false,
-    sampler: new Sampler({ wrapS: wrap, wrapT: wrap,
-      minificationFilter: TextureMinificationFilter.LINEAR_MIPMAP_LINEAR,
-      magnificationFilter: TextureMagnificationFilter.LINEAR, maximumAnisotropy: 8 }),
-  })
+  const options = { source, sampler: new Sampler({ wrapS: wrap, wrapT: wrap,
+    minificationFilter: TextureMinificationFilter.LINEAR_MIPMAP_LINEAR,
+    magnificationFilter: TextureMagnificationFilter.LINEAR, maximumAnisotropy: 8 }) }
+  // Plain bytes can go in slices. A decoded picture cannot.
+  if (batch && source.arrayBufferView) return batch.picture(options, texture => texture.generateMipmap())
+  const result = new Texture({ context, flipY: false, ...options })
   result.generateMipmap()
   source.close?.()
   return result
@@ -89,7 +107,7 @@ function makeTexture(context, source, { repeat = false } = {}) {
 /** Rock, leaf and turf pictures that every place uses. They load once and stay. */
 class SharedPictures {
   load() {
-    return this.loading ??= Promise.all([bitmap(`${BASE}grain.webp`), bitmap(`${BASE}plants.webp`),
+    return this.loading ??= Promise.all([bitmap(`${BASE}grain.webp`),
       bitmap(`${BASE}../ground-photos/grass_ground-Diffuse.webp`), bitmap(`${BASE}../ground-photos/damp_beach_sand_02-Diffuse.webp`)])
       .then(pictures => { this.pictures = pictures }, error => {
         this.loading = undefined
@@ -99,9 +117,9 @@ class SharedPictures {
 
   upload(context) {
     if (this.textures) return
-    const [grain, plants, grass, sand] = this.pictures
+    const [grain, grass, sand] = this.pictures
     this.textures = {
-      grainMap: makeTexture(context, grain, { repeat: true }), plantMap: makeTexture(context, plants),
+      grainMap: makeTexture(context, grain, { repeat: true }),
       grassMap: makeTexture(context, grass, { repeat: true }), sandMap: makeTexture(context, sand, { repeat: true }),
     }
     this.pictures = undefined
@@ -133,158 +151,6 @@ function terrainGrid() {
     const nextTop = edge[next][1] * row + edge[next][0]
     indices.push(top, start + i, nextTop, nextTop, start + i, start + next)
   })
-  return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices) }
-}
-
-/**
- * Tree meshes. Each vertex holds a position in units of tree height, atlas
- * coordinates, and a kind: 0 upright card, 1 card seen from above, 2 solid.
- */
-function treeMesh(detail, oak) {
-  const vertices = []
-  const indices = []
-  const quad = (corners, column, row, kind) => {
-    const start = vertices.length / 6
-    const uv = [[0, 1], [1, 1], [1, 0], [0, 0]]
-    corners.forEach(([x, y, z], i) => vertices.push(x, y, z,
-      (column + .004 + uv[i][0] * .992) / 4, (row + .004 + uv[i][1] * .992) / 2, kind))
-    indices.push(start, start + 1, start + 2, start, start + 2, start + 3)
-  }
-  const upright = (angle, column) => {
-    const c = Math.cos(angle) * .5, s = Math.sin(angle) * .5
-    quad([[-c, -s, 0], [c, s, 0], [c, s, 1], [-c, -s, 1]], column, 0, 0)
-  }
-  const flat = (z, reach, column, turn) => {
-    const at = i => [Math.cos(turn + i * Math.PI / 2) * reach * 1.414, Math.sin(turn + i * Math.PI / 2) * reach * 1.414, z]
-    quad([at(0), at(1), at(2), at(3)], column, 1, 1)
-  }
-  const side = oak ? 2 : 0
-  if (detail === 'near' && !oak) {
-    const trunk = vertices.length / 6
-    for (let i = 0; i < 6; i++) {
-      const a = i * Math.PI / 3
-      for (const [z, r] of [[-.03, .0115], [.9, .003]]) {
-        vertices.push(Math.cos(a) * r, Math.sin(a) * r, z, .126, .47, 2)
-      }
-    }
-    for (let i = 0; i < 6; i++) {
-      const a = trunk + i * 2, b = trunk + (i + 1) % 6 * 2
-      indices.push(a, b, a + 1, a + 1, b, b + 1)
-    }
-    let seed = 11
-    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
-    for (let whorl = 0; whorl < 27; whorl++) {
-      const t = whorl / 26
-      const z = .13 + .85 * t
-      const boughs = t > .85 ? 4 : 6
-      const reach = .010 + .165 * (1 - t) ** .92
-      for (let i = 0; i < boughs; i++) {
-        const angle = whorl * 2.4 + (i + random() * .6) * 2 * Math.PI / boughs
-        const length = reach * (.72 + random() * .5)
-        const droop = -length * (.12 + .42 * (1 - t) + random() * .22) + (t > .8 ? length * .7 : 0)
-        const c = Math.cos(angle), s = Math.sin(angle), w = length * .43
-        const roll = (random() - .5) * .8 * w
-        quad([[-s * w, c * w, z + roll], [c * length - s * w, s * length + c * w, z + droop + roll],
-          [c * length + s * w, s * length - c * w, z + droop - roll], [s * w, -c * w, z - roll]], 2, 1, 3)
-      }
-    }
-  } else if (detail === 'near') {
-    // A trunk with limbs, and leaf sprays over the outside of a round crown.
-    const limb = (from, to, thick, thin) => {
-      const start = vertices.length / 6
-      for (let i = 0; i < 6; i++) {
-        const c = Math.cos(i * Math.PI / 3), s = Math.sin(i * Math.PI / 3)
-        vertices.push(from[0] + c * thick, from[1] + s * thick, from[2], .13, .47, 2, to[0] + c * thin, to[1] + s * thin, to[2], .13, .47, 2)
-      }
-      for (let i = 0; i < 6; i++) {
-        const a = start + i * 2, b = start + (i + 1) % 6 * 2
-        indices.push(a, b, a + 1, a + 1, b, b + 1)
-      }
-    }
-    limb([0, 0, -.03], [0, 0, .34], .026, .018)
-    let seed = 5
-    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
-    for (let i = 0; i < 6; i++) {
-      const angle = i * 2.4, reach = .16 + random() * .12
-      limb([0, 0, .26 + i * .015], [Math.cos(angle) * reach, Math.sin(angle) * reach, .52 + random() * .22], .012, .004)
-    }
-    const sprays = 64
-    for (let i = 0; i < sprays; i++) {
-      // Even spread over a sphere, squashed into a crown and roughened a little.
-      const up = 1 - (i + .5) / sprays * 1.72, round = Math.sqrt(1 - up * up), angle = i * 2.39996
-      const swell = .80 + random() * .26
-      const at = [Math.cos(angle) * round * .37 * swell, Math.sin(angle) * round * .37 * swell, .62 + up * .36 * swell]
-      // Each spray leans with the surface of the crown but never lies quite flat on it.
-      const tilt = Math.atan2(round, up) * .8 + (random() - .5) * .9, spin = random() * 6.28
-      const size = .115 + random() * .05
-      const ca = Math.cos(angle), sa = Math.sin(angle), ct = Math.cos(tilt), st = Math.sin(tilt)
-      const along = [ca * ct, sa * ct, -st], across = [-sa, ca, 0]
-      const corner = (i_, j_) => {
-        const u = (Math.cos(spin) * i_ - Math.sin(spin) * j_) * size, v = (Math.sin(spin) * i_ + Math.cos(spin) * j_) * size
-        return [0, 1, 2].map(k => at[k] + along[k] * u + across[k] * v)
-      }
-      quad([corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)], 1, 1, 3)
-    }
-  } else {
-    const cards = detail === 'middle' ? 3 : 2
-    for (let i = 0; i < cards; i++) upright(i * Math.PI / cards + .3, side + i % 2)
-    if (oak) {
-      flat(.66, .36, 1, .4)
-      if (detail === 'middle') {
-        flat(.84, .27, 1, 1.1)
-        flat(.46, .36, 1, 2.0)
-      }
-    } else if (detail === 'middle') {
-      flat(.26, .185, 0, 0)
-      flat(.46, .140, 0, .5)
-      flat(.66, .090, 0, 1.0)
-      flat(.84, .045, 0, 1.5)
-    } else {
-      flat(.30, .175, 0, 0)
-      flat(.62, .095, 0, .6)
-    }
-  }
-  return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices) }
-}
-
-function cellOf(trees, tree, width, height, size) {
-  const columns = width / size, rows = height / size
-  return Math.min(rows - 1, Math.floor(trees[tree * 4 + 1] / 65535 * rows)) * columns
-    + Math.min(columns - 1, Math.floor(trees[tree * 4] / 65535 * columns))
-}
-
-/** Group trees by key in random order, so that any first part of a group is evenly spread. */
-function shuffleInto(trees, keyOf) {
-  const groups = new Map()
-  for (let tree = 0; tree < trees.length / 4; tree++) {
-    const key = keyOf(tree)
-    if (!groups.has(key)) groups.set(key, [])
-    groups.get(key).push(tree)
-  }
-  const result = new Uint16Array(trees.length)
-  let at = 0
-  let seed = 1864
-  for (const group of groups.values()) {
-    for (let i = group.length - 1; i >= 0; i--) {
-      seed = (seed * 16807) % 2147483647
-      const pick = seed % (i + 1)
-      const tree = group[pick]
-      group[pick] = group[i]
-      for (let k = 0; k < 4; k++) result[at++] = trees[tree * 4 + k]
-    }
-  }
-  return result
-}
-
-function grassMesh() {
-  const vertices = []
-  const indices = []
-  for (let i = 0; i < 3; i++) {
-    const c = Math.cos(i * Math.PI / 3) * .5, s = Math.sin(i * Math.PI / 3) * .5
-    const start = vertices.length / 5
-    vertices.push(-c, -s, 0, 0, 1, c, s, 0, 1, 1, c, s, 1, 1, 0, -c, -s, 1, 0, 0)
-    indices.push(start, start + 1, start + 2, start, start + 2, start + 3)
-  }
   return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices) }
 }
 
@@ -328,7 +194,7 @@ export class PlaceScene {
     this.camera = new Cartesian3()
     this.eye = new Cartesian3()
     this.commands = new Map()
-    this.clock = performance.now()
+    this.drawn = []
     this.hole = NO_HOLE
     this.near = NO_HOLE
     const { sunAzimuth, sunElevation } = this.place
@@ -336,7 +202,7 @@ export class PlaceScene {
       Math.cos(sunAzimuth) * Math.cos(sunElevation), Math.sin(sunElevation))
     this.curve = new Cartesian3(Math.tan(CesiumMath.toRadians(this.place.lat)) / EARTH_RADIUS, .5 / EARTH_RADIUS, 0)
     this.nodes = this.rootNodes()
-    this.treeCells = this.sortTrees()
+    this.treeLayer = new TreeLayer(this)
   }
 
   /** True once this ground wears an aerial photograph. */
@@ -367,7 +233,7 @@ export class PlaceScene {
   }
 
   makeNode(west, south, size) {
-    return { west, south, size, children: null, uniform: new Cartesian3(west, south, size),
+    return { west, south, size, children: null,
       ...this.bounds(west, south, size, size, 0) }
   }
 
@@ -381,48 +247,20 @@ export class PlaceScene {
     return nodes
   }
 
-  /** Trees arrive sorted by cell, so each cell is one run of the shared buffer. */
-  sortTrees() {
-    const { width, height, treeCell } = this.place
-    const near = this.runs(this.trees, treeCell)
-    // Distant forest draws in blocks of a kilometre, to keep the number of draw calls low.
-    this.farTrees ??= shuffleInto(this.trees, tree => cellOf(this.trees, tree, width, height, FAR_CELL))
-    const blocks = this.runs(this.farTrees, FAR_CELL)
-    for (const block of blocks) {
-      block.far = true
-      block.cells = near.filter(({ west, south }) => west >= block.west && west < block.west + FAR_CELL
-        && south >= block.south && south < block.south + FAR_CELL)
-    }
-    return blocks
-  }
-
-  runs(trees, size) {
-    const { width, height } = this.place
-    const cells = []
-    const columns = width / size
-    const count = trees.length / 4
-    let index = 0
-    while (index < count) {
-      const start = index
-      const cell = cellOf(trees, start, width, height, size)
-      let oaks = 0
-      while (index < count && cellOf(trees, index, width, height, size) === cell) oaks += trees[index++ * 4 + 3] >> 8 & 1
-      const west = cell % columns * size - width / 2
-      const south = height / 2 - (Math.floor(cell / columns) + 1) * size
-      cells.push({ start, count: index - start, oaks, west, south, size, arrays: {}, ...this.bounds(west, south, size, size, 45) })
-    }
-    return cells
-  }
-
-  /** Upload the sheets, one each frame when the player is already flying. */
+  /** Upload the sheets, a slice each frame when the player is already flying. */
   uploadSheets(context) {
     const { sheets, heights } = this
     this.textures ??= {}
+    this.sent ??= this.uploads.batch(context)
+    if (this.place.live && this.uploads.busy) return false
     if (!this.textures.heightMap) {
-      const metres = new Float32Array(heights.levels.length)
-      for (let i = 0; i < metres.length; i++) metres[i] = this.place.minHeight + heights.levels[i] * this.place.heightStep
-      this.textures.heightMap = new Texture({
-        context, width: heights.columns, height: heights.rows, flipY: false,
+      let { metres } = this
+      this.metres = undefined
+      if (!metres) {
+        metres = new Float32Array(heights.levels.length)
+        for (let i = 0; i < metres.length; i++) metres[i] = this.place.minHeight + heights.levels[i] * this.place.heightStep
+      }
+      this.textures.heightMap = this.sent.picture({
         pixelFormat: PixelFormat.RED, pixelDatatype: PixelDatatype.FLOAT,
         source: { width: heights.columns, height: heights.rows, arrayBufferView: metres },
         sampler: Sampler.NEAREST,
@@ -430,7 +268,7 @@ export class PlaceScene {
       if (this.place.live) return false
     }
     for (const name of Object.keys(sheets)) {
-      this.textures[`${name}Map`] = makeTexture(context, sheets[name])
+      this.textures[`${name}Map`] = makeTexture(context, sheets[name], { batch: this.sent })
       delete sheets[name]
       if (this.place.live) return false
     }
@@ -438,22 +276,26 @@ export class PlaceScene {
   }
 
   build(context) {
+    if (this.built) {
+      this.ready = this.sent.done
+      return
+    }
     if (!this.uploadSheets(context)) return
     this.shared.upload(context)
 
-    const seconds = () => (performance.now() - this.clock) / 1000
     this.uniforms = {
       u_place: () => this.placeSize,
       u_curve: () => this.curve,
       u_sun: () => this.sun,
       u_camera: () => this.camera,
       u_eye: () => this.eye,
-      u_time: seconds,
+      u_time: () => this.daylight.time,
       u_edge: () => this.place.far ? 6 : 1,
       u_live: () => this.place.live ? 1 : 0,
       u_layered: () => this.place.layered ? 1 : 0,
       u_hole: () => this.hole,
       u_near: () => this.near,
+      ...this.daylight.uniforms(context),
       ...this.photos.uniforms(context, this.place.lat, this.place.lon, this.place.width / (this.place.east - this.place.west),
         this.place.height / (this.place.north - this.place.south)),
       u_look: () => this.photographed ? this.photos.look : 0,
@@ -476,72 +318,62 @@ export class PlaceScene {
 
     const grid = keep(terrainGrid())
     this.ground = {
-      count: grid.count,
-      array: new VertexArray({ context, attributes: [attribute(0, grid.vertices, 3, 0, 12)], indexBuffer: grid.indices }),
-      program: program(groundShaders, { corner: 0 }),
+      grid,
+      program: program(this.place.live ? liveGroundShaders : groundShaders, GROUND_LOCATIONS),
+      whole: this.place.live ? program([new ShaderSource({ defines: ['CORNER_DEPTH'], sources: [liveGroundShaders[0]] }),
+        new ShaderSource({ defines: ['WHOLE', 'LOG_DEPTH_READ_ONLY'], sources: [liveGroundShaders[1]] })], GROUND_LOCATIONS) : undefined,
       state: RenderState.fromCache({ depthTest: { enabled: true }, depthMask: true }),
     }
 
-    // Open sea and desert can have no trees at all, but a buffer cannot be empty.
-    const treeData = trees => vertexBuffer(trees.length ? trees : new Uint16Array(4))
-    this.treeBuffer = treeData(this.trees)
-    this.farBuffer = treeData(this.farTrees)
-    this.trees = this.farTrees = undefined
-    this.treeMeshes = {}
-    for (const detail of ['near', 'middle', 'far']) {
-      for (const oak of [false, true]) this.treeMeshes[detail + oak] = keep(treeMesh(detail, oak))
-    }
-    this.treeArray = (cell, key) => cell.arrays[key] ??= new VertexArray({
-      context,
-      attributes: [
-        attribute(0, this.treeMeshes[key].vertices, 3, 0, 24),
-        attribute(1, this.treeMeshes[key].vertices, 3, 12, 24),
-        attribute(2, cell.far ? this.farBuffer : this.treeBuffer, 4, cell.start * 8, 8,
-          { componentDatatype: ComponentDatatype.UNSIGNED_SHORT, instanceDivisor: 1 }),
-      ],
-      indexBuffer: this.treeMeshes[key].indices,
+    // One command draws all squares of ground that wear the same shader. `nodes` holds west, south and size of each.
+    this.sweeps = [this.ground.program, this.ground.whole].filter(Boolean).map((shaderProgram, i) => {
+      const nodes = new Float32Array(MOST_NODES * 3), buffer = Buffer.createVertexBuffer({ context, sizeInBytes: nodes.byteLength, usage: BufferUsage.DYNAMIC_DRAW })
+      const array = new VertexArray({ context, indexBuffer: grid.indices, attributes: [attribute(0, grid.vertices, 3, 0, 12), attribute(1, buffer, 3, 0, 12, { instanceDivisor: 1 })] })
+      return { nodes, buffer, array, shaderProgram, count: 0, sent: new Float32Array(MOST_NODES * 3), command: this.command(`ground ${i}`, {
+        vertexArray: array, count: grid.count, shaderProgram, renderState: this.ground.state, boundingVolume: new BoundingSphere(this.origin, 0), cull: false, uniformMap: this.uniforms }) }
     })
-    // Cesium only honours holes in a shadow for shaders with this define, and leaves need them.
-    const leaves = new ShaderSource({ defines: ['HAS_CLIPPING_PLANES'], sources: [treeShaders[1]] })
-    this.treeProgram = program([treeShaders[0], leaves], { corner: 0, card: 1, tree: 2 })
+
+    this.treeLayer.build(context, this.uniforms)
     this.plantState = RenderState.fromCache({ depthTest: { enabled: true }, depthMask: true, cull: { enabled: false } })
 
-    const grass = keep(grassMesh())
-    const seeds = new Float32Array(QUALITY.high.grass * 4)
-    for (let i = 0; i < seeds.length; i++) seeds[i] = Math.random()
-    this.grass = {
-      count: grass.count,
-      program: program(grassShaders, { corner: 0, uv: 1, seed: 2 }),
-      array: new VertexArray({
-        context,
-        attributes: [attribute(0, grass.vertices, 3, 0, 20), attribute(1, grass.vertices, 2, 12, 20),
-          attribute(2, vertexBuffer(seeds), 4, 0, 16, { instanceDivisor: 1 })],
-        indexBuffer: grass.indices,
-      }),
-    }
+    if (!this.place.far) this.groundPlants = new GroundPlants({ context, place: this.place, uniforms: this.uniforms, frame: this.frame, streets: this.streets, uploads: this.uploads })
     this.blockDraw = this.buildBlocks(context, attribute, program)
     this.falls = this.buildFalls(context, keep, attribute, program)
     this.sky = this.buildSky(context, keep, attribute, program)
-    this.ready = true
+    this.built = true
   }
 
-  /** The city beyond the detailed streets, as one mesh of plain sunlit blocks. */
+  /** The city beyond the detailed streets: plain sunlit blocks in one mesh, with a command for each square of it. */
   buildBlocks(context, attribute, program) {
     if (!this.blocks) return undefined
-    const { vertices, indices } = this.blocks
+    const { vertices, indices, runs, squares } = this.blocks
     this.blocks = undefined
-    const buffer = Buffer.createVertexBuffer({ context, typedArray: vertices, usage: BufferUsage.STATIC_DRAW })
-    return this.command('blocks', {
+    const buffer = this.sent.vertices(vertices)
+    const mesh = {
       vertexArray: new VertexArray({ context,
         attributes: [attribute(0, buffer, 3, 0, 32), attribute(1, buffer, 2, 12, 32), attribute(2, buffer, 3, 20, 32)],
-        indexBuffer: Buffer.createIndexBuffer({ context, typedArray: indices, usage: BufferUsage.STATIC_DRAW, indexDatatype: IndexDatatype.UNSIGNED_INT }),
+        indexBuffer: this.sent.indices(indices, IndexDatatype.UNSIGNED_INT),
       }),
-      count: indices.length,
       shaderProgram: program(blockShaders, { corner: 0, wall: 1, block: 2 }),
-      renderState: this.plantState,
-      boundingVolume: new BoundingSphere(this.origin, this.place.width),
-      uniformMap: this.uniforms,
-    })
+      renderState: this.plantState, uniformMap: this.uniforms,
+    }
+    const { width, height } = this.place, wide = width / squares, deep = height / squares
+    return { ...mesh, squares: runs.map(({ column, row, offset, count, low, high, reach }) => {
+      const west = column * wide - width / 2, south = height / 2 - (row + 1) * deep
+      const sphere = new BoundingSphere(this.world(west + wide / 2, south + deep / 2, (low + high) / 2),
+        Math.hypot(wide + reach * 2, deep + reach * 2, high - low) / 2 + 12)
+      return { west, south, east: west + wide, north: south + deep, low, high, sphere,
+        command: this.command(`blocks ${column} ${row}`, { ...mesh, offset, count, boundingVolume: sphere }) }
+    }) }
+  }
+
+  /** Nearest first. Squares that the detailed streets or a finer place have taken over whole draw nothing, so they stay out. */
+  drawBlocks(list, visible) {
+    const { x, y } = this.camera
+    const taken = ({ west, south, east, north }) => [this.near, this.hole].some(hole => hole.z > hole.x && west > hole.x && south > hole.y && east < hole.z && north < hole.w)
+    const shown = this.blockDraw.squares.filter(square => visible(square.sphere) && !taken(square))
+    for (const square of shown) square.away = Math.hypot(Math.max(square.west - x, 0, x - square.east), Math.max(square.south - y, 0, y - square.north))
+    for (const { command } of shown.sort((a, b) => a.away - b.away)) list.push(command)
   }
 
   /** One soft white ribbon for each real waterfall, along its surveyed drop. */
@@ -604,10 +436,12 @@ export class PlaceScene {
     return this.command('sky', {
       vertexArray: new VertexArray({ context, indexBuffer: mesh.indices, attributes: [attribute(0, mesh.vertices, 3, 0, 12)] }),
       count: mesh.count,
-      shaderProgram: program(skyShaders, { corner: 0 }),
+      shaderProgram: program([skyShaders[0], new ShaderSource({ defines: ['LOG_DEPTH_READ_ONLY'], sources: [skyShaders[1]] })], { corner: 0 }),
       renderState: RenderState.fromCache({ depthTest: { enabled: true }, depthMask: false,
         cull: { enabled: false }, blending: BlendingState.ALPHA_BLEND }),
       pass: Pass.TRANSLUCENT, modelMatrix: this.skyFrame, cull: false,
+      // Materials read the shadow map themselves. Cesium only aims it when something on show asks for shadows.
+      receiveShadows: true,
       uniformMap: { ...this.uniforms, u_reach: () => SKY_REACH, u_fade: () => this.skyFade },
     })
   }
@@ -628,56 +462,53 @@ export class PlaceScene {
       Math.max(low - z, 0, z - high))
   }
 
+  /** True where a finer place covers all of this ground. */
+  covered({ west, south, size }) {
+    const { x, y, z, w } = this.hole
+    return z > x && west > x + HOLE_LAP && south > y + HOLE_LAP && west + size < z - HOLE_LAP && south + size < w - HOLE_LAP
+  }
+
   drawGround(node, list, visible) {
-    if (visible(node.sphere) === false) return
-    if (node.size > (this.place.smallestNode ?? SMALLEST_NODE) && this.distance(node) < node.size * this.quality.split) {
+    if (visible(node.sphere) === false || this.covered(node)) return
+    if (node.size > (this.place.smallestNode ?? SMALLEST_NODE) && this.distance(node) < node.size * this.quality.split * (this.place.live ? 1 : 1.4)) {
       const half = node.size / 2
       node.children ??= [0, 1, 2, 3].map(i => this.makeNode(node.west + (i & 1) * half, node.south + (i >> 1) * half, half))
       for (const child of node.children) this.drawGround(child, list, visible)
       return
     }
-    node.command ??= this.command(node, {
-      vertexArray: this.ground.array, count: this.ground.count, shaderProgram: this.ground.program,
-      renderState: this.ground.state, boundingVolume: node.sphere, receiveShadows: !this.place.far,
-      uniformMap: { ...this.uniforms, u_node: () => node.uniform },
-    })
-    list.push(node.command)
+    this.drawn.push(node)
   }
 
-  drawTrees(cell, list, visible) {
-    const { nearTrees, fullTrees, treeReach } = this.quality
-    const distance = this.distance(cell)
-    if (distance > treeReach || !visible(cell.sphere)) return
-    if (cell.far && distance < fullTrees * .5) {
-      for (const part of cell.cells) this.drawTrees(part, list, visible)
-      return
+  /** Hands the squares of this frame to the graphics card, nearest first. */
+  sweepGround(list) {
+    for (const node of this.drawn) node.away = this.distance(node)
+    this.drawn.sort((a, b) => a.away - b.away)
+    for (const sweep of this.sweeps) sweep.count = 0
+    for (const node of this.drawn) {
+      const sweep = this.sweeps[this.ground.whole && node.away > CORNER_DEPTH_BEYOND && this.unbroken(node) ? 1 : 0]
+      if (sweep.count < MOST_NODES) sweep.nodes.set([node.west, node.south, node.size], sweep.count++ * 3)
     }
-    // Far away, fewer but slightly wider trees cover the ground just as well.
-    const share = distance <= fullTrees ? 1 : Math.max(.22, fullTrees / distance)
-    const instanceCount = Math.max(1, Math.round(cell.count * share))
-    cell.share = share
-    const details = []
-    if (distance < nearTrees) details.push('near')
-    if (distance < fullTrees * .5) details.push('middle')
-    else details.push('far')
-    for (const detail of details) {
-      for (const oak of cell.oaks ? [false, true] : [false]) {
-        const key = detail + oak
-        const id = `${cell.far ? 'far' : 'near'}/${cell.start}/${key}`
-        const command = this.commands.get(id) ?? this.command(id, {
-          vertexArray: this.treeArray(cell, key), count: this.treeMeshes[key].count, instanceCount,
-          shaderProgram: this.treeProgram, renderState: this.plantState, boundingVolume: cell.sphere,
-          uniformMap: { ...this.uniforms,
-            u_share: () => cell.share,
-            u_kindTone: () => oak ? 1 : 0,
-            u_kind: () => Cartesian3.fromElements(oak ? 1 : 0, detail === 'near' ? 1 : 0, this.quality.nearTrees, this.kind ??= new Cartesian3()),
-          },
-        })
-        command.instanceCount = instanceCount
-        command.castShadows = !cell.far && detail !== 'far' && distance < 420
-        list.push(command)
+    for (const { nodes, sent, count, buffer, command } of this.sweeps) {
+      if (!count) continue
+      const used = count * 3
+      let same = true
+      for (let i = 0; i < used && same; i++) same = nodes[i] === sent[i]
+      if (!same) {
+        sent.set(nodes)
+        buffer.copyFromArrayView(nodes.subarray(0, used))
       }
+      command.instanceCount = count
+      command.boundingVolume.radius = this.place.width
+      list.push(command)
     }
+  }
+
+  /** True where no part of this ground dissolves at the border or makes way for a finer place. */
+  unbroken({ west, south, size }) {
+    const { width, height, far } = this.place
+    const rim = 720 * (far ? 6 : 1), { x, y, z, w } = this.hole
+    if (west < rim - width / 2 || south < rim - height / 2 || west + size > width / 2 - rim || south + size > height / 2 - rim) return false
+    return z <= x || west > z || south > w || west + size < x || south + size < y
   }
 
   update(frameState) {
@@ -693,21 +524,16 @@ export class PlaceScene {
     const volume = frameState.cullingVolume
     const visible = sphere => volume.computeVisibility(sphere) !== -1
     const list = frameState.commandList
+    this.treeLayer.update(frameState, visible)
+    // The ground costs the most for each pixel, so it comes after everything that can hide it.
+    // Nearest first, so that hills and yards in front spare the graphics card the ones behind.
+    this.drawn.length = 0
     for (const node of this.nodes) this.drawGround(node, list, visible)
-    for (const cell of this.treeCells) this.drawTrees(cell, list, visible)
+    this.sweepGround(list)
     const above = this.camera.z - this.heights.at(this.camera.x, this.camera.y)
-    if (this.quality.grass && above < 60 && !this.place.far) {
-      const grass = this.command('grass', {
-        vertexArray: this.grass.array, count: this.grass.count, shaderProgram: this.grass.program,
-        renderState: this.plantState, cull: false, instanceCount: this.quality.grass,
-        boundingVolume: new BoundingSphere(), uniformMap: { ...this.uniforms, u_patch: () => GRASS_PATCH },
-      })
-      grass.instanceCount = this.quality.grass
-      grass.boundingVolume = new BoundingSphere(Cartesian3.clone(frameState.camera.positionWC), GRASS_PATCH + 60)
-      list.push(grass)
-    }
+    this.groundPlants?.update(frameState, this.camera, above, this.quality.grass * (this.daylight.grass ?? 1))
     if (this.falls) list.push(this.falls)
-    if (this.blockDraw) list.push(this.blockDraw)
+    if (this.blockDraw) this.drawBlocks(list, visible)
     this.skyFade = CesiumMath.clamp((SKY_CEILING - z) / 2500, 0, 1)
       * (this.place.live ? 1 : CesiumMath.clamp((LOAD_WITHIN - Math.hypot(x, y)) / 6000, 0, 1))
     if (this.skyFade > 0 && !this.skyOff) {
@@ -717,6 +543,7 @@ export class PlaceScene {
       list.push(this.sky)
     }
     frameState.creditDisplay.addCreditToNextFrame(this.credit)
+    if (this.photos?.credit) frameState.creditDisplay.addCreditToNextFrame(this.photos.credit)
   }
 
   isDestroyed() {
@@ -728,36 +555,40 @@ export class PlaceScene {
     for (const texture of Object.values(this.textures ?? {})) texture.destroy()
     for (const sheet of Object.values(this.sheets)) sheet.close?.()
     this.sheets = {}
-    if (!this.ready) return
-    // Tree cells share their buffers, so only the attribute bindings belong to each one.
-    const buffers = new Set([this.treeBuffer, this.farBuffer])
-    const arrays = [this.ground.array, this.grass.array, this.falls?.vertexArray, this.blockDraw?.vertexArray, this.sky.vertexArray,
-      ...this.treeCells.flatMap(block => [block, ...block.cells]).flatMap(cell => Object.values(cell.arrays))].filter(Boolean)
-    for (const mesh of Object.values(this.treeMeshes)) buffers.add(mesh.vertices).add(mesh.indices)
+    if (!this.built) return
+    this.groundPlants?.destroy()
+    this.treeLayer.destroy()
+    const buffers = new Set()
+    const arrays = [...this.sweeps.map(({ array }) => array), this.falls?.vertexArray, this.blockDraw?.vertexArray, this.sky.vertexArray].filter(Boolean)
     for (const array of arrays) {
       for (const { vertexBuffer } of array._attributes) buffers.add(vertexBuffer)
       buffers.add(array.indexBuffer)
       array._vao?.destroy?.()
     }
     for (const buffer of buffers) if (!buffer.isDestroyed()) buffer.destroy()
-    for (const program of [this.ground.program, this.treeProgram, this.grass.program, this.falls?.shaderProgram, this.blockDraw?.shaderProgram, this.sky.shaderProgram]) program?.destroy()
-    this.ready = false
+    for (const program of [this.ground.program, this.ground.whole, this.falls?.shaderProgram, this.blockDraw?.shaderProgram, this.sky.shaderProgram]) program?.destroy()
+    this.built = this.ready = false
   }
 }
 
 export class RealPlaces {
-  constructor(scene, photos) {
+  constructor(scene, photos, daylight, uploads) {
+    this.uploads = uploads
     this.scene = scene
+    this.daylight = daylight
     this.photos = photos
     this.credit = new Credit(CREDIT, true)
     this.quality = QUALITY.balanced
     this.qualityName = 'balanced'
     this.shared = new SharedPictures()
+    this.models = new TreeModels()
     this.current = undefined
     this.live = {}
     this.next = {}
     this.workers = {}
     this.clipKey = ''
+    // Rectangles where the globe is cut away.
+    this.cleared = []
     this.liveRetry = 0
   }
 
@@ -809,17 +640,18 @@ export class RealPlaces {
       bitmap(`${folder}height.png`),
       fetch(`${folder}trees.bin`).then(response => response.arrayBuffer()),
       bitmap(`${folder}relief.webp`, limit), bitmap(`${folder}light.webp`), bitmap(`${folder}cover.webp`),
-      bitmap(`${folder}colour.webp`), this.shared.load(),
+      bitmap(`${folder}colour.webp`), this.shared.load(), this.models.load(this.qualityName),
     ])
     if (this.current !== record) {
       for (const image of [height, relief, light, cover, colour]) image.close()
       return
     }
+    place.groundCover = await groundCoverAt(place.lat, place.lon).catch(() => undefined)
     const heights = new PlaceHeights(place, readLevels(height), height.width, height.height)
     if (Math.abs(place.width / height.width - HEIGHT_CELL) > .01) throw new Error('Unexpected elevation grid.')
     height.close()
-    record.view = this.scene.primitives.add(new PlaceScene({ place, heights, trees: new Uint16Array(trees),
-      shared: this.shared, photos: this.photos, sheets: { relief, light, cover, colour } }, this.quality, this.credit))
+    record.view = this.scene.primitives.add(new PlaceScene({ place, heights, trees: upgradeTrees(new Uint16Array(trees), bakedKind(record.id)),
+      shared: this.shared, models: this.models, photos: this.photos, streets: () => this.streets, daylight: this.daylight, uploads: this.uploads, sheets: { relief, light, cover, colour } }, this.quality, this.credit))
     this.clipGlobe()
     this.scene.requestRender()
   }
@@ -830,11 +662,16 @@ export class RealPlaces {
     const key = views.map(({ place }) => place.id ?? place.name).join()
     if (key === this.clipKey) return
     this.clipKey = key
-    const polygons = views.map(({ place }) => {
-      const { west, south, east, north, width, height } = place
-      const inset = CLIP_INSET * (place.far ? 6 : 1)
+    const inside = ({ west, south, east, north, width, height }, inset) => {
       const x = inset / width * (east - west), y = inset / height * (north - south)
-      const corners = [west + x, south + y, east - x, south + y, east - x, north - y, west + x, north - y]
+      return [west + x, south + y, east - x, north - y]
+    }
+    // Tiles in here need no drawing at all. The clipped edges run along great circles, which bow towards the pole.
+    this.cleared = views.map(({ place }) => Rectangle.fromDegrees(...inside(place, CLIP_INSET * (place.far ? 6 : 1) + 60
+      + place.width ** 2 / (8 * EARTH_RADIUS) * Math.abs(Math.tan(CesiumMath.toRadians(place.lat))))))
+    const polygons = views.map(({ place }) => {
+      const [west, south, east, north] = inside(place, CLIP_INSET * (place.far ? 6 : 1))
+      const corners = [west, south, east, south, east, north, west, north]
       return new ClippingPolygon({ positions: Cartesian3.fromDegreesArray(corners) })
     })
     this.scene.globe.clippingPolygons = polygons.length ? new ClippingPolygonCollection({ polygons }) : undefined
@@ -849,6 +686,9 @@ export class RealPlaces {
     // Much faster than this, a square would be behind the player before it is ready.
     const near = this.updateLive('near', lat, lon, enabled && height < LIVE_BELOW, speed < 1400, baked)
     this.updateLive('far', lat, lon, enabled && height < FAR_BELOW, speed < 5000, near ?? baked)
+    // The ground is behind the streets and the wide country behind everything, so they are drawn last.
+    const { primitives } = this.scene, last = [this.live.near?.view, this.live.far?.view].filter(Boolean)
+    if (last.some((view, i) => primitives.get(primitives.length - last.length + i) !== view)) for (const view of last) primitives.raiseToTop(view)
     let sky = view?.show && view.skyFade > 0
     for (const { view: live } of [this.live.near, this.live.far].filter(Boolean)) {
       live.skyOff = Boolean(sky)
@@ -864,6 +704,9 @@ export class RealPlaces {
       if (this.live[kind]) this.scene.primitives.remove(this.live[kind].view)
       this.live[kind] = next
       this.next[kind] = undefined
+    } else if (next?.view) {
+      // It is sent to the graphics card a piece each frame, so keep frames coming while the player hangs still.
+      this.scene.requestRender()
     }
     this.dropFarLive(kind, lat, lon)
     const view = this.live[kind]?.view
@@ -932,23 +775,25 @@ export class RealPlaces {
   }
 
   async buildLive(kind, region, next) {
-    this.mapTiles ??= fetch(import.meta.env?.VITE_OPENFREEMAP_TILEJSON || MAP_INDEX).then(response => response.json())
+    this.mapTiles ??= fetch(import.meta.env?.VITE_OPENFREEMAP_TILEJSON || MAP_INDEX, { signal: AbortSignal.timeout(8000) }).then(response => response.json())
       .then(({ tiles }) => tiles[0]).catch(error => {
         this.mapTiles = undefined
         throw error
       })
-    const [maps] = await Promise.all([this.mapTiles, this.shared.load()])
+    const [maps] = await Promise.all([this.mapTiles, this.shared.load(), this.models.load(this.qualityName)])
     if (this.next[kind] !== next) return
-    const { place, levels, sheets, seconds, ...parts } = await this.askWorker(kind,
-      { place: region, spot: next.spot, urls: { ...LIVE_URLS, maps }, budget: LIVE_TREES[this.qualityName] })
+    // The ground under the player goes ahead of everything. The wide country waits its turn between the streets.
+    const { place, levels, sheets, seconds, ...parts } = await heavyJob(kind === 'near' ? 0 : 1, () => this.next[kind] !== next ? {} : this.askWorker(kind,
+      { place: region, spot: next.spot, urls: { ...LIVE_URLS, maps, flora: new URL(FLORA, document.baseURI).href, front: frontUrl(frontIn(region)) }, budget: LIVE_TREES[this.qualityName], cells: GROUND_CELLS }))
     if (this.next[kind] !== next) return
     next.seconds = seconds
     const size = Math.sqrt(levels.length)
     next.view = this.scene.primitives.add(new PlaceScene({
-      place, ...parts, shared: this.shared, photos: this.photos, heights: new PlaceHeights(place, levels, size, size),
-      sheets: Object.fromEntries(Object.entries(sheets).map(([name, sheet]) => [name, sheet.image ?? { width: sheet.size, height: sheet.size, arrayBufferView: sheet.data }])),
+      place, ...parts, shared: this.shared, models: this.models, photos: this.photos, streets: () => this.streets, daylight: this.daylight, uploads: this.uploads, heights: new PlaceHeights(place, levels, size, size),
+      sheets: Object.fromEntries(Object.entries(sheets).map(([name, sheet]) => [name, { width: sheet.size, height: sheet.size, arrayBufferView: sheet.data }])),
     }, this.quality, this.credit))
     next.view.show = false
+    if (kind === 'near' && this.scan) next.view.treeLayer.measure(this.scan)
     this.scene.requestRender()
   }
 
@@ -978,9 +823,25 @@ export class RealPlaces {
     return Boolean(this.live.near?.view.ready && this.live.far?.view.ready)
   }
 
+  /** True once grass can grow around the player. */
+  get planted() {
+    return Boolean(this.live.near?.view.groundPlants?.ready)
+  }
+
+  /** From 0 in the open to 1 deep in the woods. */
+  get gloom() {
+    const crowns = Math.max(0, ...[this.current?.view, this.live.near?.view].map(view => view?.show && view.treeLayer.canopy || 0))
+    return Math.max(0, Math.min(1, (crowns - .7) / 1.1))
+  }
+
   /** True while a prepared or live place is on screen, so the globe can match its light. */
   get visible() {
     return Boolean(this.current?.view?.show || this.live.near?.view.show || this.live.far?.view.show)
+  }
+
+  /** True while our own sky hides everything behind it. */
+  get skyWhole() {
+    return [this.current?.view, this.live.near?.view, this.live.far?.view].some(view => view?.show && view.ready && !view.skyOff && view.skyFade === 1)
   }
 
   /** West, south, east and north in degrees of the prepared place on show. */
@@ -999,6 +860,48 @@ export class RealPlaces {
   /** True where the globe under the player is hidden. */
   standsOn(lat, lon) {
     return this.ground(lat, lon) !== undefined || Boolean(this.live.near?.view.show || this.live.far?.view.show)
+  }
+
+  /** A laser scan of the neighbourhood tells how tall its trees are. */
+  measure(grid) {
+    this.scan = grid
+    this.live.near?.view.treeLayer.measure(grid)
+    this.carsCleared = undefined
+    // Ground that is built but not shown yet must hear of it too, or its trees keep their guessed heights.
+    this.next.near?.view?.treeLayer.measure(grid)
+  }
+
+  /** Shrubs under the windows of the homes around the player. tiles: street tiles, each with a list of them. */
+  plantBeds(tiles, lat, lon) {
+    const view = this.live.near?.view
+    if (!view?.ready) return
+    const { place } = view, metres = degreeMetres(lat), known = this.bedsFor
+    const same = known && known.view === view && known.lists.length === tiles.length && tiles.every((tile, i) => tile.shrubs === known.lists[i])
+    if (same && Math.hypot((lat - known.lat) * metres.north, (lon - known.lon) * metres.east) < BED_STEP) return
+    const middle = { lat: (place.south + place.north) / 2, lon: (place.west + place.east) / 2 }, found = []
+    for (const { shrubs, lat: tileLat, lon: tileLon } of tiles) {
+      if (!shrubs?.length) continue
+      const own = degreeMetres(tileLat)
+      for (let i = 0; i < shrubs.length; i += 4) {
+        const y = tileLat + shrubs[i + 1] / own.north, x = tileLon + shrubs[i] / own.east
+        if (Math.hypot((y - lat) * metres.north, (x - lon) * metres.east) > BED_REACH) continue
+        found.push({ east: (x - middle.lon) / (place.east - place.west) * place.width, north: (y - middle.lat) / (place.north - place.south) * place.height, height: shrubs[i + 2], seed: shrubs[i + 3] })
+      }
+    }
+    if (view.treeLayer.setBeds(found)) this.bedsFor = { view, lat, lon, lists: tiles.map(({ shrubs }) => shrubs) }
+  }
+
+  /** No tree grows through a parked car. One street tile at a time, for each has thousands of trees. */
+  clearCars(tiles) {
+    const view = this.live.near?.view
+    if (!view?.ready) return
+    if (this.carsCleared?.view !== view) this.carsCleared = { view, cars: new WeakSet() }
+    const tile = tiles.find(({ parked }) => parked?.length && !this.carsCleared.cars.has(parked))
+    if (!tile) return
+    const { place } = view, own = degreeMetres(tile.lat), east = place.width / (place.east - place.west), north = place.height / (place.north - place.south)
+    const x = (tile.lon - (place.west + place.east) / 2) * east, y = (tile.lat - (place.south + place.north) / 2) * north
+    const toPlace = (right, up) => [x + right / own.east * east, y + up / own.north * north], half = tile.wide / 2 + 20
+    if (view.treeLayer.clearCars(tile.parked, toPlace, [x - half, y - half, x + half, y + half])) this.carsCleared.cars.add(tile.parked)
   }
 
   /** Tell the plain far city where the detailed streets have taken over. */

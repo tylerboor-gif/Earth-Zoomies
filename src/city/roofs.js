@@ -86,33 +86,69 @@ export function wings(ring) {
 /**
  * Roof planes and gable ends for a footprint in metres. Returns undefined when
  * the shape is too odd for a pitched roof. Heights are above the eaves.
+ * measured: what a laser scan found for each rectangle, as in fitRoof(). The wings of a real house
+ * have eaves of their own, so each ring edge then gets its height from edgeTop().
  */
-export function pitchedRoof(ring, { shape, pitch, eave, limit = 6 }) {
+export function pitchedRoof(ring, { shape, pitch, eave, limit = 6, measured }) {
   const { angle, rectangles, fit } = wings(ring)
   if (fit < .80) return undefined
   const c = Math.cos(angle), s = Math.sin(angle)
   const back = (x, y, z) => [x * c - y * s, x * s + y * c, z]
-  const planes = [], gables = []
+  const planes = [], gables = [], skirts = []
   let rise = 0
-  for (const { x0, x1, y0, y1 } of rectangles) {
-    const alongX = x1 - x0 >= y1 - y0
+  const known = measured?.[0]
+  const parts = rectangles.map((rectangle, index) => {
+    const { x0, x1, y0, y1 } = rectangle, own = measured?.[index]
+    const alongX = own?.alongX ?? x1 - x0 >= y1 - y0
+    const half = (alongX ? y1 - y0 : x1 - x0) / 2
+    if (own) return { rectangle, alongX, half, shape: own.shape, high: own.high, level: clampLevel(own.eave - known.eave), top: own.ridge - own.eave }
+    // A wing that nobody could measure follows the main roof.
+    const slope = known ? (known.ridge - known.eave) / ((known.alongX ? rectangles[0].y1 - rectangles[0].y0 : rectangles[0].x1 - rectangles[0].x0) / 2) : pitch
+    const style = known ? (known.shape === 'shed' ? 'gable' : known.shape) : shape
+    return { rectangle, alongX, half, shape: style, level: 0, top: style === 'flat' ? 0 : Math.min(limit, half * slope, known ? known.ridge - known.eave : Infinity) }
+  })
+  const lowest = Math.min(...parts.map(({ level }) => level))
+  for (const { rectangle: { x0, x1, y0, y1 }, alongX, half, shape: style, level, top, high } of parts) {
     // Work with the ridge along u, then swap back.
     const [u0, u1, v0, v1] = alongX ? [x0, x1, y0, y1] : [y0, y1, x0, x1]
-    const at = (u, v, z) => alongX ? back(u, v, z) : back(v, u, z)
-    const half = (v1 - v0) / 2, middle = (v0 + v1) / 2
-    const top = Math.min(limit, half * pitch)
+    const at = (u, v, z) => alongX ? back(u, v, z + level) : back(v, u, z + level)
+    const middle = (v0 + v1) / 2
+    rise = Math.max(rise, level + top)
+    const flip = !alongX
+    const add = (list, ...corners) => {
+      // Where a hipped roof has no ridge its two ends are one point. Kept twice, the slope would face nowhere and turn black.
+      const points = corners.filter((p, i) => i === 0 || Math.hypot(...p.map((value, k) => value - corners[i - 1][k])) > .02)
+      if (points.length > 2) list.push(flip ? points.reverse() : points)
+    }
+    if (level > lowest + .05) {
+      // The walls of a taller part go on above the roofs that lean against it.
+      const inset = .03, down = lowest - level
+      const corners = [[u0 + inset, v0 + inset], [u1 - inset, v0 + inset], [u1 - inset, v1 - inset], [u0 + inset, v1 - inset]]
+      corners.forEach((p, i) => skirts.push([at(...p, down), at(...corners[(i + 1) % 4], down), at(...corners[(i + 1) % 4], 0), at(...p, 0), at((u0 + u1) / 2, middle, 0)]))
+    }
+    if (style === 'flat') {
+      const out = Math.min(eave, .3)
+      add(planes, at(u0 - out, v0 - out, 0), at(u1 + out, v0 - out, 0), at(u1 + out, v1 + out, 0), at(u0 - out, v1 + out, 0))
+      continue
+    }
+    if (style === 'shed') {
+      const slope = top / (half * 2), up = v => (high > 0 ? v - v0 : v1 - v) * slope
+      add(planes, at(u0 - eave, v0 - eave, up(v0 - eave)), at(u1 + eave, v0 - eave, up(v0 - eave)), at(u1 + eave, v1 + eave, up(v1 + eave)), at(u0 - eave, v1 + eave, up(v1 + eave)))
+      const tall = high > 0 ? v1 : v0
+      for (const u of [u0, u1]) add(gables, at(u, v0, 0), at(u, v1, 0), at(u, tall, top))
+      add(gables, at(u0, tall, 0), at(u1, tall, 0), at(u1, tall, top))
+      add(gables, at(u0, tall, 0), at(u1, tall, top), at(u0, tall, top))
+      continue
+    }
     const slope = top / half
-    rise = Math.max(rise, top)
     const low = -eave * slope
-    const cut = shape === 'hip' ? Math.min(half, (u1 - u0) / 2) : 0
+    const cut = style === 'hip' ? Math.min(half, (u1 - u0) / 2) : 0
     const a = at(u0 - eave, v0 - eave, low), b = at(u1 + eave, v0 - eave, low)
     const d = at(u0 - eave, v1 + eave, low), e = at(u1 + eave, v1 + eave, low)
-    const r0 = at(shape === 'hip' ? u0 + cut : u0 - eave, middle, top), r1 = at(shape === 'hip' ? u1 - cut : u1 + eave, middle, top)
-    const flip = !alongX
-    const add = (list, ...points) => list.push(flip ? points.reverse() : points)
+    const r0 = at(style === 'hip' ? u0 + cut : u0 - eave, middle, top), r1 = at(style === 'hip' ? u1 - cut : u1 + eave, middle, top)
     add(planes, a, b, r1, r0)
     add(planes, e, d, r0, r1)
-    if (shape === 'hip') {
+    if (style === 'hip') {
       add(planes, d, a, r0)
       add(planes, b, e, r1)
     } else {
@@ -120,5 +156,17 @@ export function pitchedRoof(ring, { shape, pitch, eave, limit = 6 }) {
       add(gables, at(u1, v0, 0), at(u1, v1, 0), at(u1, middle, top))
     }
   }
-  return { planes, gables, rise, rectangles: rectangles.length, angle, whole: fit > .985 }
+  /** Where the wall between two corners of the ring ends, above the main eaves. */
+  const edgeTop = (a, b) => {
+    const px = (a[0] + b[0]) / 2, py = (a[1] + b[1]) / 2
+    const x = px * c + py * s, y = py * c - px * s
+    let best
+    for (const { rectangle: { x0, x1, y0, y1 }, level } of parts) {
+      if (x > x0 - .8 && x < x1 + .8 && y > y0 - .8 && y < y1 + .8) best = Math.max(best ?? level, level)
+    }
+    return best ?? lowest
+  }
+  return { planes, gables, skirts, rise, lowest, edgeTop, rectangles: rectangles.length, angle, whole: fit > .985 }
 }
+
+const clampLevel = value => Math.max(-6, Math.min(6, value))

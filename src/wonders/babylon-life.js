@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 
 // River traffic and birds over Babylon.
 const HAZE = new THREE.Color().setRGB(.78, .72, .64)
@@ -24,295 +25,51 @@ export function riverWidth(z) {
   return 54 + 12 * Math.sin(z * 0.0067 + 0.60) + 7 * Math.cos(z * 0.018);
 }
 
-export function createRiverBoats(group, low, mats) {
-  const segZ = 20, segU = 12;
-  const hullPos = [], hullUv = [], hullIdx = [];
-  const beamAt = t => Math.sin(Math.pow(t, 0.90) * Math.PI) * 1.48;
-  const sheerAt = t => Math.pow(Math.abs(t - 0.5) * 2, 2.3) * 1.65;
-  for (let iz = 0; iz <= segZ; iz++) {
-    const t = iz / segZ;
-    const z = THREE.MathUtils.lerp(-5.8, 5.8, t);
-    const beam = beamAt(t);
-    const sheer = sheerAt(t);
-    for (let iu = 0; iu <= segU; iu++) {
-      const u = (iu / segU) * 2 - 1;
-      const ang = u * Math.PI * 0.5;
-      const strake = 1 + Math.sin(Math.abs(u) * Math.PI * 5) * 0.02;
-      const x = Math.sin(ang) * beam * strake;
-      const y = -0.22 + (1 - Math.cos(ang)) * 0.96 + sheer;
-      hullPos.push(x, y, z);
-      hullUv.push(t * 3.5, (iu / segU) * 2.0);
-      if (iz > 0 && iu > 0) {
-        const d = iz * (segU + 1) + iu;
-        const a = d - (segU + 1) - 1;
-        hullIdx.push(a, d - (segU + 1), d - 1, d - 1, d - (segU + 1), d);
-      }
-    }
-  }
-  const hullGeo = new THREE.BufferGeometry();
-  hullGeo.setAttribute('position', new THREE.Float32BufferAttribute(hullPos, 3));
-  hullGeo.setAttribute('uv', new THREE.Float32BufferAttribute(hullUv, 2));
-  hullGeo.setIndex(hullIdx);
-  hullGeo.computeVertexNormals();
-
-  // Recessed interior planked cedar deck
-  const deckPos = [], deckUv = [], deckIdx = [];
-  for (let iz = 0; iz <= segZ; iz++) {
-    const t = iz / segZ;
-    const z = THREE.MathUtils.lerp(-5.3, 5.3, t);
-    const beam = beamAt(t) * 0.90;
-    const y = 0.58 + sheerAt(t) * 0.88;
-    for (let ix = 0; ix <= 4; ix++) {
-      const u = (ix / 4) * 2 - 1;
-      deckPos.push(u * beam, y + (1 - u * u) * 0.05, z);
-      deckUv.push(u * 2.0, t * 6.0);
-      if (iz > 0 && ix > 0) {
-        const d = iz * 5 + ix;
-        const a = d - 6;
-        deckIdx.push(a, d - 5, d - 1, d - 1, d - 5, d);
-      }
-    }
-  }
-  const deckGeo = new THREE.BufferGeometry();
-  deckGeo.setAttribute('position', new THREE.Float32BufferAttribute(deckPos, 3));
-  deckGeo.setAttribute('uv', new THREE.Float32BufferAttribute(deckUv, 2));
-  deckGeo.setIndex(deckIdx);
-  deckGeo.computeVertexNormals();
-
-  // Raised gunwale rails & curved Mesopotamian prow/stern stemposts
-  const makeGunwale = side => {
-    const pts = [];
-    for (let i = 0; i <= 14; i++) {
-      const t = i / 14;
-      pts.push(new THREE.Vector3(side * beamAt(t) * 0.98, 0.76 + sheerAt(t), THREE.MathUtils.lerp(-5.7, 5.7, t)));
-    }
-    return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 18, 0.075, 6, false);
-  };
-  const gunwaleLGeo = makeGunwale(-1);
-  const gunwaleRGeo = makeGunwale(1);
-
-  const makeStem = dir => new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 2.15, dir * 5.65),
-    new THREE.Vector3(0, 2.85, dir * 6.25),
-    new THREE.Vector3(0, 3.32, dir * 5.95),
-    new THREE.Vector3(0, 3.15, dir * 5.55),
-  ]), 12, 0.10, 7, false);
-  const prowStemGeo = makeStem(1);
-  const sternStemGeo = makeStem(-1);
-
-  // Woven arched reed shade canopy over the aft cargo bay
-  const canopyArch = new THREE.Shape();
-  canopyArch.moveTo(-1.05, 0);
-  canopyArch.quadraticCurveTo(-1.12, 1.38, 0, 1.52);
-  canopyArch.quadraticCurveTo(1.12, 1.38, 1.05, 0);
-  canopyArch.lineTo(0.93, 0);
-  canopyArch.quadraticCurveTo(0.98, 1.24, 0, 1.38);
-  canopyArch.quadraticCurveTo(-0.98, 1.24, -0.93, 0);
-  canopyArch.closePath();
-  const canopyGeo = new THREE.ExtrudeGeometry(canopyArch, { depth: 2.35, bevelEnabled: false, curveSegments: 10 });
-  canopyGeo.translate(0, 0, -1.175);
-
-  const thwartGeo = new THREE.BoxGeometry(1, 0.10, 0.28);
-  const oarGeo = new THREE.CylinderGeometry(0.045, 0.055, 4.1, 6);
-  const bladeGeo = new THREE.BoxGeometry(0.32, 1.15, 0.04);
-  const jarGeo = new THREE.LatheGeometry([
-    new THREE.Vector2(0.01, 0), new THREE.Vector2(0.11, 0.10), new THREE.Vector2(0.22, 0.42),
-    new THREE.Vector2(0.19, 0.66), new THREE.Vector2(0.08, 0.82), new THREE.Vector2(0.10, 0.90),
-  ], 8);
-
-  // Curved triangular billowing lateen felucca sail + diagonal spar & mast
-  const sailShape = new THREE.Shape();
-  sailShape.moveTo(0, 0);
-  sailShape.lineTo(0, 6.4);
-  sailShape.quadraticCurveTo(2.7, 3.8, 4.8, 0.45);
-  sailShape.closePath();
-  const sailGeo = new THREE.ShapeGeometry(sailShape, 10);
-  const sPos = sailGeo.getAttribute('position');
-  for (let i = 0; i < sPos.count; i++) {
-    const x = sPos.getX(i), y = sPos.getY(i);
-    sPos.setZ(i, Math.sin((x / 4.8) * Math.PI) * Math.sin((y / 6.4) * Math.PI) * 0.78);
-  }
-  sailGeo.computeVertexNormals();
-
-  const mastGeo = new THREE.CylinderGeometry(0.065, 0.11, 7.2, 7);
-  const yardGeo = new THREE.CylinderGeometry(0.045, 0.055, 7.6, 6);
-  const stayGeo = new THREE.CylinderGeometry(0.018, 0.018, 1, 5);
-
-  const hullMat = new THREE.MeshStandardMaterial({
-    color: '#6e492a',
-    normalMap: mats?.barkPbr ? mats.barkPbr.normalMap : null,
-    normalScale: new THREE.Vector2(0.55, 0.55),
-    roughness: 0.88,
-  });
-  const deckMat = new THREE.MeshStandardMaterial({ color: '#9c7548', roughness: 0.90 });
-  const trimMat = new THREE.MeshStandardMaterial({ color: '#d4a14c', metalness: 0.45, roughness: 0.42 });
-  const reedMat = new THREE.MeshStandardMaterial({ color: '#c4a468', roughness: 0.94, side: THREE.DoubleSide });
-  const ropeMat = new THREE.MeshStandardMaterial({ color: '#baa075', roughness: 0.95 });
-  const jarMat = new THREE.MeshStandardMaterial({ color: '#b5613b', roughness: 0.82 });
-  const sailMat = new THREE.MeshStandardMaterial({
-    color: '#f5ead4',
-    roughness: 0.84,
-    side: THREE.DoubleSide,
-  });
-  const saffronSailMat = new THREE.MeshStandardMaterial({
-    color: '#e5a446',
-    roughness: 0.82,
-    side: THREE.DoubleSide,
-  });
-  const lapisSailMat = new THREE.MeshStandardMaterial({
-    color: '#2d688a',
-    roughness: 0.82,
-    side: THREE.DoubleSide,
-  });
-
-  const makeStay = (a, b) => {
-    const dir = b.clone().sub(a);
-    const mesh = new THREE.Mesh(stayGeo, ropeMat);
-    mesh.scale.set(1, dir.length(), 1);
-    mesh.position.copy(a).add(b).multiplyScalar(0.5);
-    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
-    return mesh;
-  };
-
-  // Translucent foaming V-wake plane behind each river felucca
-  const wakeGeo = new THREE.PlaneGeometry(5.6, 12.5, 1, 1);
-  wakeGeo.rotateX(-Math.PI / 2);
-  const wakeClock = { value: 0 };
-  const wakeMat = new THREE.ShaderMaterial({
-    uniforms: { uClock: wakeClock },
-    transparent: true,
-    depthWrite: false,
-    vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: `
-      uniform float uClock;
-      varying vec2 vUv;
-      void main() {
-        float along = 1.0 - vUv.y;
-        float spread = mix(0.12, 0.46, along);
-        float dx = abs(vUv.x - 0.5);
-        float edge = exp(-pow((dx - spread) * 15.0, 2.0));
-        float ripple = 0.55 + 0.45 * sin(along * 24.0 - uClock * 4.8 + dx * 10.0);
-        float fade = smoothstep(0.0, 0.14, along) * (1.0 - smoothstep(0.30, 1.0, along));
-        float alpha = clamp(edge * 0.54 * ripple * fade, 0.0, 0.46);
-        if (alpha < 0.015) discard;
-        gl_FragColor = vec4(0.92, 0.96, 0.94, alpha);
+/** Boats on the river: sailing boats with cedar hulls, and round coracles of reed and pitch drifting down with the current. */
+export function createRiverBoats(group, low) {
+  const paint = (g, color) => { const n = g.index ? g.toNonIndexed() : g, c = new THREE.Color(color), a = new Float32Array(n.attributes.position.count * 3); for (let i = 0; i < a.length; i += 3) a.set([c.r, c.g, c.b], i); n.deleteAttribute('uv'); n.setAttribute('color', new THREE.BufferAttribute(a, 3)); return n }
+  const beamAt = t => Math.sin(Math.pow(t, .9) * Math.PI) * 1.48, sheerAt = t => Math.pow(Math.abs(t - .5) * 2, 2.3) * 1.65
+  const skin = (rows, cols, at) => { const v = [], index = []; for (let i = 0; i <= rows; i++) for (let k = 0; k <= cols; k++) { v.push(...at(i / rows, k / cols)); if (i && k) { const d = i * (cols + 1) + k, a = d - cols - 2; index.push(a, a + 1, d - 1, d - 1, a + 1, d) } } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(v.length / 3 * 2), 2)); g.setIndex(index); g.computeVertexNormals(); return g }
+  const tube = (points, r, n = 14, sides = 5) => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p))), n, r, sides, false)
+  const rod = (a, b, r) => tube([a, a.map((v, i) => (v + b[i]) / 2), b], r, 1, 5)
+  const parts = [
+    paint(skin(18, 12, (t, u) => { const a = (u * 2 - 1) * Math.PI / 2; return [Math.sin(a) * beamAt(t) * (1 + Math.sin(Math.abs(u * 2 - 1) * 15.7) * .02), -.22 + (1 - Math.cos(a)) * .96 + sheerAt(t), -5.8 + 11.6 * t] }), '#6e492a'),
+    paint(skin(14, 4, (t, u) => [(u * 2 - 1) * beamAt(t) * .9, .58 + sheerAt(t) * .88, -5.3 + 10.6 * t]), '#9c7548'),
+    ...[-1, 1].map(s => paint(tube(Array.from({ length: 11 }, (_, i) => [s * beamAt(i / 10) * .98, .76 + sheerAt(i / 10), -5.7 + 1.14 * i]), .08), '#a06f38')),
+    ...[-1, 1].map(s => paint(tube([[0, 2.15, s * 5.65], [0, 2.85, s * 6.25], [0, 3.32, s * 5.95], [0, 3.15, s * 5.55]], .1, 8), '#5b3c22')),
+    paint(new THREE.CylinderGeometry(1.1, 1.1, 2.5, 14, 1, true, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2).translate(0, .85, -1.9), '#c4a468'),
+    paint(new THREE.CylinderGeometry(.065, .11, 7.2, 7).translate(0, 4.05, .55), '#5b3c22'), paint(rod([.82, 1.6, -4], [1.7, -.7, -5.6], .06), '#8a6238'), paint(new THREE.BoxGeometry(.32, 1.1, .05).rotateX(.6).translate(1.65, -.5, -5.5), '#8a6238'),
+    paint(rod([0, 7.4, .55], [0, 2.4, 5.7], .02), '#baa075'), paint(rod([0, 7.4, .55], [0, 2.3, -5.5], .02), '#baa075'), paint(rod([0, 7.4, .55], [-1.4, .95, .4], .02), '#baa075'), paint(rod([0, 7.4, .55], [1.4, .95, .4], .02), '#baa075'),
+    ...[[-.45, 2.1], [.38, 2.35], [.05, 2.9], [-.3, 3.3]].map(([x, z]) => paint(new THREE.LatheGeometry([[.01, 0], [.11, .1], [.24, .42], [.2, .66], [.08, .82], [.11, .92]].map(p => new THREE.Vector2(...p)), 9).translate(x, .72, z), '#b5613b')),
+  ]
+  // the sail hangs in the boat's own frame, bellied by the wind
+  const shape = new THREE.Shape(); shape.moveTo(0, 0); shape.lineTo(0, 6.4); shape.quadraticCurveTo(2.7, 3.8, 4.8, .45); shape.closePath()
+  const cloth = new THREE.ShapeGeometry(shape, 12), sp = cloth.attributes.position; for (let i = 0; i < sp.count; i++) sp.setZ(i, Math.sin(sp.getX(i) / 4.8 * Math.PI) * Math.sin(sp.getY(i) / 6.4 * Math.PI) * .8)
+  cloth.computeVertexNormals(); cloth.rotateY(Math.PI / 2 + .3).translate(0, 1.15, .55)
+  const wood = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .86, side: THREE.DoubleSide }), canvas = new THREE.MeshStandardMaterial({ color: '#f0e4ca', roughness: .9, side: THREE.DoubleSide })
+  const bowl = mergeGeometries([paint(new THREE.SphereGeometry(1.5, 22, 8, 0, TAU, Math.PI * .5, Math.PI * .36).scale(1, .72, 1).translate(0, .75, 0), '#2e2620'), paint(new THREE.TorusGeometry(1.5, .1, 6, 26).rotateX(Math.PI / 2).translate(0, .76, 0), '#9a7a48'), paint(new THREE.CylinderGeometry(1.3, 1.25, .1, 18).translate(0, .1, 0), '#8a6c44'), paint(rod([.9, .5, 0], [2.5, 1.5, .8], .04), '#8a6238'), paint(new THREE.DodecahedronGeometry(.42).scale(1, .8, 1).translate(-.4, .5, .3), '#b89a62'), paint(new THREE.DodecahedronGeometry(.36).translate(.3, .45, -.5), '#a5603c')])
+  const wakeClock = { value: 0 }, wake = new THREE.ShaderMaterial({
+    uniforms: { uClock: wakeClock }, transparent: true, depthWrite: false,
+    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.); }',
+    fragmentShader: `uniform float uClock; varying vec2 vUv;
+      void main() { float along = 1. - vUv.y, dx = abs(vUv.x - .5), edge = exp(-pow((dx - mix(.12, .46, along)) * 15., 2.)), ripple = .55 + .45 * sin(along * 24. - uClock * 4.8 + dx * 10.);
+        float alpha = clamp(edge * .5 * ripple * smoothstep(0., .14, along) * (1. - smoothstep(.3, 1., along)), 0., .4); if (alpha < .015) discard; gl_FragColor = vec4(.80, .82, .76, alpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
-      }
-    `,
-  });
-
-  const boats = [];
-  const count = low ? 4 : 8;
-  const rand = seededRandom(5192);
-  const sailPalette = [sailMat, saffronSailMat, lapisSailMat];
-  for (let i = 0; i < count; i++) {
-    const boat = new THREE.Group();
-    const hull = new THREE.Mesh(hullGeo, hullMat);
-    hull.castShadow = !low;
-    hull.receiveShadow = true;
-    const deck = new THREE.Mesh(deckGeo, deckMat);
-    deck.receiveShadow = true;
-    const gunL = new THREE.Mesh(gunwaleLGeo, trimMat);
-    const gunR = new THREE.Mesh(gunwaleRGeo, trimMat);
-    const prow = new THREE.Mesh(prowStemGeo, hullMat);
-    const stern = new THREE.Mesh(sternStemGeo, hullMat);
-    boat.add(hull, deck, gunL, gunR, prow, stern);
-
-    for (const tz of [-3.0, 0.2, 2.4]) {
-      const tn = (tz + 5.8) / 11.6;
-      const th = new THREE.Mesh(thwartGeo, hullMat);
-      th.scale.set(Math.max(0.7, beamAt(tn) * 1.75), 1, 1);
-      th.position.set(0, 0.68 + sheerAt(tn) * 0.88, tz);
-      boat.add(th);
-    }
-
-    // Woven arched reed canopy over stern quarter
-    const canopy = new THREE.Mesh(canopyGeo, reedMat);
-    canopy.position.set(0, 0.72, -1.75);
-    canopy.castShadow = !low;
-    boat.add(canopy);
-
-    // Terracotta Euphrates trade amphorae near bow waist
-    for (const [jx, jz] of [[-0.45, 2.1], [0.38, 2.35]]) {
-      const jar = new THREE.Mesh(jarGeo, jarMat);
-      jar.position.set(jx, 0.74, jz);
-      boat.add(jar);
-    }
-
-    // Steering oar angled off starboard stern quarter
-    const oar = new THREE.Group();
-    oar.position.set(0.82, 1.38, -4.1);
-    oar.rotation.set(0.78, -0.12, 0.18);
-    const shaft = new THREE.Mesh(oarGeo, hullMat);
-    shaft.position.y = -1.2;
-    const blade = new THREE.Mesh(bladeGeo, trimMat);
-    blade.position.y = -2.85;
-    oar.add(shaft, blade);
-    boat.add(oar);
-
-    // Tapered mast, lateen yardarm, billowing sail & taut hemp stays
-    const mast = new THREE.Mesh(mastGeo, hullMat);
-    mast.position.set(0, 4.05, 0.55);
-    mast.castShadow = !low;
-    const yawSign = i % 2 ? 1 : -1;
-    const sailPivot = new THREE.Group();
-    sailPivot.position.set(0, 1.15, 0.55);
-    sailPivot.rotation.y = Math.PI / 2 + yawSign * 0.18;
-    const sail = new THREE.Mesh(sailGeo, sailPalette[i % sailPalette.length]);
-    sail.castShadow = !low;
-    const yard = new THREE.Mesh(yardGeo, hullMat);
-    yard.position.set(2.25, 3.45, 0.08);
-    yard.rotation.z = 0.66;
-    sailPivot.add(sail, yard);
-    boat.add(mast, sailPivot);
-
-    const mastTop = new THREE.Vector3(0, 7.45, 0.55);
-    boat.add(
-      makeStay(mastTop, new THREE.Vector3(0, 2.35, 5.75)),
-      makeStay(mastTop, new THREE.Vector3(0, 2.25, -5.55)),
-      makeStay(mastTop, new THREE.Vector3(-1.42, 0.92, 0.35)),
-      makeStay(mastTop, new THREE.Vector3(1.42, 0.92, 0.35)),
-    );
-
-    const wake = new THREE.Mesh(wakeGeo, wakeMat);
-    wake.position.set(0, 0.05, -11.5);
-    wake.userData.skipGtao = true;
-    wake.renderOrder = 2;
-    boat.add(wake);
-
-    const scale = 0.92 + rand() * 0.38;
-    boat.scale.setScalar(scale);
-    group.add(boat);
-    boats.push({
-      mesh: boat,
-      baseZ: -540 + (i / count) * 920 + (rand() - 0.5) * 40,
-      lane: (rand() - 0.5) * 20,
-      speed: (i % 2 === 0 ? 1 : -1) * (2.6 + rand() * 2.0),
-      phase: rand() * TAU,
-    });
-  }
-
+      }` })
+  const boats = low ? 5 : 9, coracles = low ? 6 : 14, rand = seededRandom(5192), make = (g, m, n, name, shadow = !low) => { const mesh = new THREE.InstancedMesh(g, m, n); mesh.name = name; mesh.castShadow = shadow; mesh.receiveShadow = true; mesh.frustumCulled = false; group.add(mesh); return mesh }
+  const hulls = make(mergeGeometries(parts), wood, boats, 'River boats'), sails = make(cloth, canvas, boats, 'Sails'), round = make(bowl, wood, coracles, 'Coracles'), foam = make(new THREE.PlaneGeometry(5.6, 12.5).rotateX(-Math.PI / 2).translate(0, .05, -11.5), wake, boats, 'Wakes', false); foam.renderOrder = 2; foam.userData.skipGtao = true
+  const plan = Array.from({ length: boats }, (_, i) => { sails.setColorAt(i, new THREE.Color(['#ffffff', '#e2a650', '#c86a4a', '#f4ead2'][i % 4])); return { z: -540 + i / boats * 920 + (rand() - .5) * 40, lane: (rand() - .5) * 20, speed: (i % 2 ? -1 : 1) * (2.6 + rand() * 2), phase: rand() * TAU, size: .95 + rand() * .4 } })
+  const drift = Array.from({ length: coracles }, () => ({ z: -560 + rand() * 940, lane: (rand() - .5) * 38, speed: .7 + rand() * .5, phase: rand() * TAU, size: .8 + rand() * .5 }))
+  const o = new THREE.Object3D(), along = (b, clock) => ((b.z + clock * b.speed + 580) % 960 + 960) % 960 - 580
   return {
     update(clock) {
-      wakeClock.value = clock;
-      const span = 960;
-      const minZ = -580;
-      for (const b of boats) {
-        const raw = b.baseZ + clock * b.speed;
-        const z = ((((raw - minZ) % span) + span) % span) + minZ;
-        const x = riverCenter(z) + b.lane;
-        const slope = riverCenterSlope(z);
-        const dir = b.speed >= 0 ? 1 : -1;
-        b.mesh.position.set(x, -0.15 + Math.sin(clock * 1.9 + b.phase) * 0.08, z);
-        b.mesh.rotation.set(
-          Math.sin(clock * 1.4 + b.phase) * 0.026,
-          Math.atan2(slope * dir, dir),
-          Math.cos(clock * 1.7 + b.phase) * 0.036,
-        );
-      }
+      wakeClock.value = clock
+      plan.forEach((b, i) => { const z = along(b, clock), way = b.speed > 0 ? 1 : -1; o.position.set(riverCenter(z) + b.lane, -.45 + Math.sin(clock * 1.9 + b.phase) * .07, z); o.rotation.set(Math.sin(clock * 1.4 + b.phase) * .026, Math.atan2(riverCenterSlope(z) * way, way), Math.cos(clock * 1.7 + b.phase) * .036); o.scale.setScalar(b.size); o.updateMatrix(); for (const m of [hulls, sails, foam]) m.setMatrixAt(i, o.matrix) })
+      drift.forEach((b, i) => { const z = along(b, clock); o.position.set(riverCenter(z) + b.lane, -.85 + Math.sin(clock * 1.6 + b.phase) * .05, z); o.rotation.set(Math.sin(clock + b.phase) * .05, clock * .12 + b.phase, 0); o.scale.setScalar(b.size); o.updateMatrix(); round.setMatrixAt(i, o.matrix) })
+      for (const m of [hulls, sails, foam, round]) m.instanceMatrix.needsUpdate = true
     },
-  };
+  }
 }
 
 export function createSoaringBirds(low) {

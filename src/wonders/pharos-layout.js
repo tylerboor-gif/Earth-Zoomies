@@ -1,5 +1,6 @@
 import { crossGate } from './babylon-layout.js'
 import { gizaNoise as noise } from './giza-layout.js'
+import { Solids } from './solids.js'
 import { house as houseKit } from './town-kit.js'
 
 // The Lighthouse of Alexandria. Local metres: +x east, +y up from sea level, +z south.
@@ -107,10 +108,9 @@ export function pharosTerrain(x, z) {
   return 3.6 * (1 - Math.exp(-d / 5)) + crags + smooth(z, 520, 1100) * 16 * (.6 + .6 * noise(x / 240, z / 240)) + mound
 }
 
-// ---- solids: upright boxes, turned by yaw, with a flat top
-const solids = []
-const add = (x, z, halfX, halfZ, bottom, top, yaw = 0) => solids.push({ x, z, halfX, halfZ, bottom, top, c: Math.cos(yaw), s: Math.sin(yaw) })
-const drum = (x, z, r, bottom, top) => { add(x, z, r * .92, r * .4, bottom, top); add(x, z, r * .4, r * .92, bottom, top); add(x, z, r * .68, r * .68, bottom, top) }
+// ---- solids
+const solids = new Solids({ later: () => addCity() })
+const add = (...box) => solids.add(...box), drum = (...column) => solids.drum(...column)
 
 /** Ring of wall segments between an inner and outer apothem. */
 const ring = (sides, inner, outer, bottom, top) => {
@@ -248,43 +248,23 @@ const ground = (x, z) => x > QUAY.left && x < QUAY.right && z > QUAY.back && z <
 let kits
 export const cityHouses = () => (kits ??= HOUSE_SEEDS.map(houseKit))
 
-const CELL = 32
-let grid
-function near(x, z) {
-  if (!grid) {
-    grid = new Map()
-    const { houses, palms, trees } = cityPlan()
-    for (const h of houses) {
-      const c = Math.cos(h.turn), s = Math.sin(h.turn)
-      for (const wing of cityHouses()[h.kit].wings) {
-        const x = wing.x * h.s, z = wing.z * h.s
-        add(h.x + x * c + z * s, h.z - x * s + z * c, wing.w / 2 * h.s, wing.d / 2 * h.s, h.y - 3, h.y + (wing.h + .6) * h.tall, h.turn)
-      }
-    }
-    for (const [x, y, z, s] of palms) add(x, z, .34, .34, y, y + 9.4 * s)
-    for (const [x, y, z, s] of trees) add(x, z, .4, .4, y, y + 4.6 * s)
-    for (const solid of solids) {
-      const ex = Math.abs(solid.c) * solid.halfX + Math.abs(solid.s) * solid.halfZ, ez = Math.abs(solid.s) * solid.halfX + Math.abs(solid.c) * solid.halfZ
-      for (let i = Math.floor((solid.x - ex - 1) / CELL); i <= Math.floor((solid.x + ex + 1) / CELL); i++)
-        for (let k = Math.floor((solid.z - ez - 1) / CELL); k <= Math.floor((solid.z + ez + 1) / CELL); k++) {
-          const key = i * 4096 + k
-          grid.has(key) ? grid.get(key).push(solid) : grid.set(key, [solid])
-        }
+function addCity() {
+  const { houses, palms, trees } = cityPlan()
+  for (const h of houses) {
+    const c = Math.cos(h.turn), s = Math.sin(h.turn)
+    for (const wing of cityHouses()[h.kit].wings) {
+      const x = wing.x * h.s, z = wing.z * h.s
+      add(h.x + x * c + z * s, h.z - x * s + z * c, wing.w / 2 * h.s, wing.d / 2 * h.s, h.y - 3, h.y + (wing.h + .6) * h.tall, h.turn)
     }
   }
-  return grid.get(Math.floor(x / CELL) * 4096 + Math.floor(z / CELL)) ?? []
+  for (const [x, y, z, s] of palms) add(x, z, .34, .34, y, y + 9.4 * s)
+  for (const [x, y, z, s] of trees) add(x, z, .4, .4, y, y + 4.6 * s)
 }
-const inX = (o, x, z) => (x - o.x) * o.c - (z - o.z) * o.s
-const inZ = (o, x, z) => (x - o.x) * o.s + (z - o.z) * o.c
 
 /** The highest surface at or below height y (or the very top when y is left out). */
 export function pharosFloor(x, z, y = Infinity) {
-  let floor = Math.max(0, pharosTerrain(x, z))
   const reach = y + .36
-  for (const o of near(x, z)) {
-    if (o.top <= floor || o.top > reach) continue
-    if (Math.abs(inX(o, x, z)) <= o.halfX && Math.abs(inZ(o, x, z)) <= o.halfZ) floor = o.top
-  }
+  let floor = solids.top(x, z, Math.max(0, pharosTerrain(x, z)), reach)
   const step = height => { if (height > floor && height <= reach) floor = height }
   const ax = Math.abs(x), az = Math.abs(z), k = Math.max(ax, az)
   // stairs up from the court to the podium, east and west
@@ -293,48 +273,13 @@ export function pharosFloor(x, z, y = Infinity) {
   return floor
 }
 
-export function tracePharos(from, to) {
-  const a = pharosLocal(from), b = pharosLocal(to), seen = new Set()
-  const reach = Math.hypot(b.x - a.x, b.z - a.z), stops = Math.max(1, Math.ceil(reach / (CELL * .5)))
-  let hit
-  for (let i = 0; i <= stops; i++) for (const o of near(a.x + (b.x - a.x) * i / stops, a.z + (b.z - a.z) * i / stops)) {
-    if (seen.has(o)) continue
-    seen.add(o)
-    const ax = inX(o, a.x, a.z), az = inZ(o, a.x, a.z), dx = inX(o, b.x, b.z) - ax, dz = inZ(o, b.x, b.z) - az
-    let enter = -Infinity, leave = Infinity, side = 0
-    for (const [p, d, h, axis] of [[ax, dx, o.halfX, 1], [az, dz, o.halfZ, 2]]) {
-      if (Math.abs(d) < 1e-9) { if (Math.abs(p) > h) leave = -Infinity; continue }
-      const near = ((d > 0 ? -h : h) - p) / d, far = ((d > 0 ? h : -h) - p) / d
-      if (near > enter) { enter = near; side = d > 0 ? -axis : axis }
-      leave = Math.min(leave, far)
-    }
-    if (enter > leave || enter < -1e-6 || enter > 1 || (hit && hit.fraction <= enter)) continue
-    const y = a.y + (b.y - a.y) * enter
-    if (y >= o.top - .3 || y + 1.5 < o.bottom) continue
-    const nx = Math.abs(side) === 1 ? Math.sign(side) : 0, nz = Math.abs(side) === 2 ? Math.sign(side) : 0
-    hit = { fraction: Math.max(0, enter), normalEast: nx * o.c + nz * o.s, normalNorth: nx * o.s - nz * o.c }
-  }
-  return hit
-}
+export const tracePharos = (from, to) => solids.trace(pharosLocal(from), pharosLocal(to))
 
 export function resolvePharos(position) {
-  const { x, y, z } = pharosLocal(position)
-  const holds = (o, px, pz, pad = 0) => Math.abs(inX(o, px, pz)) < o.halfX + pad && Math.abs(inZ(o, px, pz)) < o.halfZ + pad && y < o.top - .3 && y + 1.5 > o.bottom
-  const inside = near(x, z).filter(o => holds(o, x, z))
-  if (!inside.length) return undefined
-  // Rising into a ceiling: stay just below it.
-  const ceiling = Math.min(...inside.map(o => o.bottom))
-  if (y + 1.5 - ceiling < 3 && ceiling - 1.6 > pharosFloor(x, z, y)) return { ...position, altitude: PHAROS.base + ceiling - 1.6 }
-  const ways = inside.flatMap(o => {
-    const u = inX(o, x, z), v = inZ(o, x, z)
-    return [[1, 0, o.halfX - u], [-1, 0, o.halfX + u], [0, 1, o.halfZ - v], [0, -1, o.halfZ + v]].map(([nx, nz, gap]) => {
-      const wx = nx * o.c + nz * o.s, wz = -nx * o.s + nz * o.c, distance = gap + .45
-      return { x: x + wx * distance, z: z + wz * distance, distance, normalEast: wx, normalNorth: -wz }
-    })
-  }).sort((a, b) => a.distance - b.distance)
-  const way = ways.find(p => !near(p.x, p.z).some(o => holds(o, p.x, p.z)) && pharosFloor(p.x, p.z) !== undefined && Math.max(0, pharosTerrain(p.x, p.z)) <= Math.max(0, y) + .4)
-  if (way) return { ...pharosPosition({ x: way.x, y, z: way.z }), normalEast: way.normalEast, normalNorth: way.normalNorth }
-  return { ...position, altitude: PHAROS.base + Math.max(...inside.map(o => o.top)) + .2 }
+  const out = solids.resolve(pharosLocal(position), pharosFloor, (x, z) => Math.max(0, pharosTerrain(x, z)))
+  if (!out) return undefined
+  const { normalEast, normalNorth } = out
+  return { ...position, ...pharosPosition(out), ...(normalEast === undefined ? {} : { normalEast, normalNorth }) }
 }
 
 export { crossGate }

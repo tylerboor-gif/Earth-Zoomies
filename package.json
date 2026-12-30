@@ -19,6 +19,7 @@
     "@mapbox/vector-tile": "3.0.0",
     "cesium": "1.148.1",
     "earcut": "3.2.4",
+    "laz-perf": "^0.0.7",
     "n8ao": "2.1.2",
     "pbf": "5.2.1",
     "pmtiles": "^4.5.0",

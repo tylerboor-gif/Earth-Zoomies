@@ -34,7 +34,7 @@ export function stoneSet(name, anisotropy = 8) {
 export function stoneMaterial(set, {
   tile = 4, tint = '#ffffff', normal = 1, roughness = 1, blocks = false, chip = .07, vertexAo = false,
   dust = .3, dustColor = '#cdb287', macro = .22, lowDust = 0, metalness = 0, moss = 0, detail = null, detailTile = .9, saturation = 1,
-  blend = null, patina = false, plain = false, granite = false, greenColor = '#5d6a2f',
+  blend = null, patina = false, plain = false, granite = false, marble = 0, wet = 0, greenColor = '#5d6a2f', plots = false,
 } = {}) {
   const material = new THREE.MeshStandardMaterial({ color: tint, roughness: 1, metalness })
   const uniforms = {
@@ -42,15 +42,16 @@ export function stoneMaterial(set, {
     sTile: { value: 1 / tile }, sNormalAmount: { value: normal }, sRoughAmount: { value: roughness },
     sDust: { value: new THREE.Vector3(dust, lowDust, macro) }, sDustColor: { value: new THREE.Color(dustColor) },
     sChip: { value: chip }, sMoss: { value: moss }, sSat: { value: saturation },
+    sWet: { value: wet },
     sDetail: { value: detail?.normalMap ?? null }, sDetailTile: { value: 1 / detailTile },
   }
   material.userData.uniforms = uniforms
-  const flags = [blocks && '#define STONE_BLOCKS', vertexAo && '#define STONE_VERTEX_AO', detail && '#define STONE_DETAIL', blend && '#define STONE_BLEND', patina && '#define STONE_PATINA', plain && '#define STONE_PLAIN', granite && '#define STONE_GRANITE'].filter(Boolean).join('\n') + '\n'
+  const flags = [blocks && '#define STONE_BLOCKS', vertexAo && '#define STONE_VERTEX_AO', detail && '#define STONE_DETAIL', blend && '#define STONE_BLEND', patina && '#define STONE_PATINA', plain && '#define STONE_PLAIN', granite && '#define STONE_GRANITE', wet && '#define STONE_WET', marble && `#define STONE_MARBLE ${marble.toFixed(2)}`].filter(Boolean).join('\n') + '\n'
   if (blend) {
     // Vertex colour green mixes in a second ground (rock under sand), blue lays planted earth on top.
     Object.assign(uniforms, {
       sMap2: { value: blend.set.map }, sNormal2: { value: blend.set.normalMap }, sTile2: { value: 1 / (blend.tile ?? tile) },
-      sTint2: { value: new THREE.Color(blend.tint ?? '#ffffff') }, sGreen: { value: new THREE.Color(greenColor) },
+      sTint2: { value: new THREE.Color(blend.tint ?? '#ffffff') }, sGreen: { value: new THREE.Color(greenColor) }, sPlots: { value: plots ? 1 : 0 }, // plots: farmed in squares; otherwise a meadow that changes softly
     })
     material.vertexColors = true
   }
@@ -89,13 +90,13 @@ export function stoneMaterial(set, {
           varying vec3 sLocal, sSize, sAxisN, sAxisX, sAxisY, sAxisZ;
         #endif
         uniform sampler2D sMap, sNormal, sRough, sDetail;
-        uniform float sTile, sNormalAmount, sRoughAmount, sChip, sMoss, sSat, sDetailTile;
+        uniform float sWet, sTile, sNormalAmount, sRoughAmount, sChip, sMoss, sSat, sDetailTile;
         uniform vec3 sDust, sDustColor;
         #ifdef STONE_BLEND
-          uniform sampler2D sMap2, sNormal2; uniform float sTile2; uniform vec3 sTint2, sGreen; float gRock, gField;
+          uniform sampler2D sMap2, sNormal2; uniform float sTile2; uniform float sPlots; uniform vec3 sTint2, sGreen; float gRock, gField;
         #endif
         ${NOISE}
-        vec3 gW, gN, gUvw, gNormal; float gRough, gVerd, gEdge, gDust, gFar, gNear;
+        vec3 gW, gN, gUvw, gNormal; float gPool = 0., gRough, gVerd, gEdge, gDust, gFar, gNear;
         // Most faces look along one axis, so the pictures for the other two are never read.
         vec4 sTri(sampler2D t, vec3 p) {
           vec4 c = vec4(0.);
@@ -148,6 +149,14 @@ export function stoneMaterial(set, {
           alb *= mix(1., clamp(grit, .45, 1.6), gNear * .62);
         }
         alb = mix(vec3(dot(alb, vec3(.2126, .7152, .0722))), alb, sSat);
+        #ifdef STONE_MARBLE
+          // Polished white marble: soft clouds and a few thin grey-gold veins, shifted from block to block.
+          vec2 mp = (gW.x > .5 ? sPos.zy : gW.y > .5 ? sPos.xz : sPos.xy) + sSeed.xy * 23.;
+          float warp = sFbm(mp * .42), vein = 1. - abs(sFbm(mp * .27 + warp * 2.6) * 2. - 1.), fine = 1. - abs(sFbm(mp * .8 + warp * 3.4 + 5.) * 2. - 1.);
+          vec3 white = mix(vec3(.80, .77, .71), vec3(.71, .68, .63), smoothstep(.35, .7, warp));
+          white = mix(white, vec3(.44, .40, .35), .34 * smoothstep(.90, 1., vein) + .22 * smoothstep(.93, 1., fine) * (1. - smoothstep(.01, .06, px)));
+          alb = mix(alb, white, STONE_MARBLE); rgh = mix(rgh, .5, STONE_MARBLE);
+        #endif
         float big = sFbm(sPos.xz * .045 + sPos.y * .061), mid = sFbm(sPos.xy * .31 + sPos.z * .27);
         alb *= 1. + (big - .5) * sDust.z * 2.2 + (mid - .5) * sDust.z * 1.3;
         #ifdef STONE_BLOCKS
@@ -164,7 +173,7 @@ export function stoneMaterial(set, {
           gRock = smoothstep(.32, .68, vColor.g + (mid - .5) * .8 + (dot(alb2, vec3(.33)) - .45) * .35);
           alb = mix(alb, alb2 * (.75 + .5 * big), gRock) ;
           gField = smoothstep(.3, .7, vColor.b + (sFbm(sPos.xz * .12) - .5) * .7);
-          vec3 field = sGreen * (.45 + 1.1 * sFbm(sPos.xz * vec2(.9, .23))) * mix(vec3(1.25, 1.02, .7), vec3(.8, 1.05, .75), step(.5, sHash(floor(sPos.xz / vec2(46., 31.)))));
+          vec3 field = sGreen * (.45 + 1.1 * sFbm(sPos.xz * vec2(.9, .23))) * mix(vec3(1.25, 1.02, .7), vec3(.8, 1.05, .75), mix(smoothstep(.3, .7, big), step(.5, sHash(floor(sPos.xz / vec2(46., 31.)))), sPlots));
           alb = mix(alb, field, gField * .9);
         #endif
         #ifdef STONE_GRANITE
@@ -188,6 +197,15 @@ export function stoneMaterial(set, {
           vec3 verd = mix(vec3(.07, .14, .115), vec3(.24, .36, .29), spots * .6 + speck * .4) * (.75 + .6 * dot(alb, vec3(.33)));
           alb = mix(alb * mix(.55, 1.25, run), verd / max(diffuse, vec3(.05)), gVerd * .88);
         #endif
+        #ifdef STONE_WET
+          // After rain: soaked and darker all over, with standing water in the low places.
+          float level = gN.y * smoothstep(.8, .97, gN.y);
+          gPool = level * smoothstep(1. - sWet, 1.06 - sWet, sFbm(sPos.xz * .11 + 3.) * .72 + sFbm(sPos.xz * .63) * .28 + .12 - gEdge * .2) ;
+          #ifdef STONE_BLEND
+            gPool *= 1. - gField * .8;
+          #endif
+          alb *= mix(vec3(.80), vec3(.42, .40, .38), gPool);
+        #endif
         diffuseColor.rgb *= alb;`)
       .replace('#include <color_fragment>', `
         #if defined(USE_COLOR) && !defined(STONE_VERTEX_AO) && !defined(STONE_BLEND)
@@ -203,10 +221,13 @@ export function stoneMaterial(set, {
           #endif
         #endif`)
       .replace('#include <roughnessmap_fragment>', `
-        float roughnessFactor = clamp(mix(rgh * sRoughAmount, .96, max(max(gDust, green), gVerd * .9)), .05, 1.);`)
+        float roughnessFactor = clamp(mix(rgh * sRoughAmount, .96, max(max(gDust, green), gVerd * .9)), .05, 1.);
+        #ifdef STONE_WET
+          roughnessFactor = mix(roughnessFactor * .82, .045, gPool);
+        #endif`)
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = metalness * (1. - gVerd * .95) * (1. - gDust);')
       .replace('#include <normal_fragment_maps>', `
-        float nk = sNormalAmount * (1. - gDust * .7);
+        float nk = sNormalAmount * (1. - gDust * .7) * (1. - gPool * .97);
         gNormal = sTriN(sNormal, gUvw, gN, nk);
         if (gNear > 0.) gNormal = sTriN(sNormal, gUvw * 5.3 + .37, gNormal, nk * .75 * gNear);
         #ifdef STONE_BLEND

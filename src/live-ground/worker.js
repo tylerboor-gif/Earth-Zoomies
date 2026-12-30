@@ -2,10 +2,21 @@ import { VectorTile, classifyRings } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
 import { aerialMosaic, inPhotoArea } from '../aerial-tiles.js'
 import earcut from 'earcut'
+import { levelTile } from '../level-ground.js'
 import {
   CELL, CELLS, COVER, REGION, blur, clamp, flatten, gridHeights, lightMap, mercatorTiles, mercatorX, mercatorY,
-  noise, plantTrees, reliefMap, smooth,
+  degreeMetres, noise, reliefMap, smooth, treeRuns, useCells, FAR_CELL, TREE_CELL,
 } from './recipe.js'
+import { shapeTowns } from './plot-colours.js'
+import { floraAt, loadFlora } from '../plants/climate.js'
+import { plantedOn } from '../riverfront/planted.js'
+import { mappedTrees } from '../plants/mapped-trees.js'
+import { toneSatellite } from '../satellite.js'
+import { findCrowns } from '../plants/photo-crowns.js'
+import { gatherSites, plantTrees, streetRows } from '../plants/planting.js'
+import { loadFront } from '../riverfront/front.js'
+import { SPECIES, heightOf, kindOf } from '../plants/species.js'
+import { ROAD_RADIUS, makeRoadClearance } from '../vegetation-sites.js'
 
 // Builds one square of the living Earth away from the main thread.
 const HEIGHT_ZOOM = 13
@@ -19,6 +30,10 @@ const AERIAL_ZOOM = 14
 const FAR_AERIAL_ZOOM = 11
 const TREE_ZOOM = 16
 const TREE_REACH = 1400
+// Mapped trees are a bonus, never worth a long wait.
+const MAPPED_LIMIT = 9000
+// How far away water counts as close by, as a share of the square.
+const SHORE = 22 / REGION
 const ROADS = { motorway: 22, trunk: 16, primary: 12, secondary: 10, tertiary: 9, minor: 7.5, service: 6, track: 5 }
 const URBAN = ['commercial', 'retail', 'industrial', 'railway', 'hospital', 'stadium', 'residential', 'university']
 
@@ -70,13 +85,17 @@ async function loadHeights(place, template) {
     const { data } = context.getImageData(0, 0, 256, 256)
     tile.heights = new Float32Array(65536)
     for (let i = 0; i < 65536; i++) tile.heights[i] = data[i * 4] * 256 + data[i * 4 + 1] + data[i * 4 + 2] / 256 - 32768
+    levelTile(tile.heights, zoom, tile.x, tile.y)
   }, 10)
-  if (missing > tiles.length * .1) throw new Error(`${missing} of ${tiles.length} elevation tiles are missing.`)
+  // Even one would be a pit down to sea level. The square is asked for again a little later.
+  if (missing) throw new Error(`${missing} of ${tiles.length} elevation tiles are missing.`)
   return gridHeights(place, tiles, zoom)
 }
 
 async function loadPhoto(place, template) {
-  const zoom = place.far ? FAR_PHOTO_ZOOM : PHOTO_ZOOM
+  // Where aerial photographs lie on top, the satellite only gives the colour behind them. A quarter of the
+  // tiles is enough for that, and the ground is there seconds earlier on the first drop.
+  const zoom = place.far ? FAR_PHOTO_ZOOM : inPhotoArea(place.lat, place.lon) || CELL > 8 ? PHOTO_ZOOM - 1 : PHOTO_ZOOM
   const span = 180 / 2 ** zoom
   const tiles = []
   for (let y = Math.floor((90 - place.north) / span); y <= Math.floor((90 - place.south) / span); y++) {
@@ -99,37 +118,71 @@ async function loadPhoto(place, template) {
     image.close()
   }, 10)
   if (missing > tiles.length * .1) throw new Error(`${missing} of ${tiles.length} satellite tiles are missing.`)
-  return context.getImageData(0, 0, CELLS, CELLS).data
+  return toneSatellite(context.getImageData(0, 0, CELLS, CELLS).data)
 }
 
 const loadAerial = async (place, zoom) => inPhotoArea(place.lat, place.lon)
   ? aerialMosaic(place, zoom, CELLS, CELLS).catch(() => undefined) : undefined
 
-/** Finds the crowns in the photograph: dark, green, and darker than any lawn. */
+/** The trees in the photograph around the player. Its pixels lie on one grid for the whole country. */
 async function loadCrowns(place, spot) {
   if (!inPhotoArea(spot.lat, spot.lon)) return undefined
-  const north = TREE_REACH / 111195, east = north / Math.cos(spot.lat * Math.PI / 180)
-  const box = { west: spot.lon - east, east: spot.lon + east, south: spot.lat - north, north: spot.lat + north }
-  const size = 1400
-  const context = await aerialMosaic(box, TREE_ZOOM, size, size).catch(() => undefined)
+  const size = 1400, scale = 2 * TREE_REACH / size
+  const down = scale / 111195, across = down / Math.cos(Math.round(spot.lat) * Math.PI / 180)
+  const west = (Math.round(spot.lon / across) - size / 2) * across, north = (Math.round(spot.lat / down) + size / 2) * down
+  const context = await aerialMosaic({ west, north, east: west + size * across, south: north - size * down }, TREE_ZOOM, size, size).catch(() => undefined)
   if (!context) return undefined
-  const { data } = context.getImageData(0, 0, size, size)
-  const u0 = (box.west - place.west) / (place.east - place.west), v0 = (place.north - box.north) / (place.north - place.south)
-  const across = size * (place.east - place.west) / (box.east - box.west), down = size * (place.north - place.south) / (box.north - box.south)
-  return (u, v) => {
-    const x = Math.floor((u - u0) * across), y = Math.floor((v - v0) * down)
-    if (x < 1 || y < 1 || x >= size - 1 || y >= size - 1) return undefined
-    let red = 0, green = 0, blue = 0
-    for (let j = -1; j <= 1; j++) {
-      for (let i = -1; i <= 1; i++) {
-        const at = ((y + j) * size + x + i) * 4
-        if (!data[at + 3]) return undefined
-        red += data[at] / 9
-        green += data[at + 1] / 9
-        blue += data[at + 2] / 9
+  const { crowns, leavesAt, colourAt } = findCrowns(context.getImageData(0, 0, size, size).data, size, scale)
+  const { east, north: up } = degreeMetres(place.lat)
+  const toU = x => (west + x * across - place.lon) * east / REGION + .5, toV = y => .5 - (north - y * down - place.lat) * up / REGION
+  const x0 = toU(0), y0 = toV(0), wide = toU(1) - x0, high = toV(1) - y0
+  return {
+    crowns: crowns.map(({ x, y, radius, light, warm }) => ({ u: toU(x), v: toV(y), radius, light, warm })),
+    leavesAt: (u, v) => leavesAt((u - x0) / wide, (v - y0) / high), colourAt: (u, v) => colourAt((u - x0) / wide, (v - y0) / high),
+    photoBox: [x0, y0, toU(size), toV(size)],
+  }
+}
+
+/** Moves trunks off roads and roofs, up to a few metres, and finds the streets that could have trees. */
+function readStreets(place, detail, { cover, roofs, kinds }) {
+  const n = 2 ** DETAIL_ZOOM, tiles = new Map()
+  const west = mercatorX(place.west), wide = mercatorX(place.east) - west
+  const streets = []
+  const pixel = (x, y) => (clamp(Math.floor(y / REGION * COVER), 0, COVER - 1) * COVER + clamp(Math.floor(x / REGION * COVER), 0, COVER - 1)) * 4
+  for (const tile of detail) {
+    const layer = tile?.layers.transportation
+    if (!layer) continue
+    tiles.set(tile.x * n + tile.y, { tile, onRoad: makeRoadClearance(layer, { x: tile.x, y: tile.y, extent: 4096 }, DETAIL_ZOOM) })
+    const at = projector(place, tile, layer.extent)
+    for (let i = 0; i < layer.length; i++) {
+      const feature = layer.feature(i), { class: kind, brunnel } = feature.properties
+      if (feature.type !== 2 || brunnel || !['minor', 'tertiary', 'secondary'].includes(kind)) continue
+      for (const line of feature.loadGeometry()) {
+        const points = line.map(({ x, y }) => [at.x(x) * REGION, at.y(y) * REGION])
+        if (kinds[pixel(...points[0]) + 1] > 80) streets.push({ points, half: ROAD_RADIUS[kind], seed: noise(tile.x * 4096 + line[0].x, tile.y * 4096 + line[0].y) })
       }
     }
-    return smooth(2, 12, green - Math.max(red * .97, blue * .92)) * (1 - smooth(104, 138, green))
+  }
+  const blocked = (u, v, mapped) => {
+    const at = pixel(u * REGION, v * REGION)
+    // The map puts trees in paved squares and close to walls, and is right.
+    if (!mapped && (roofs[at] > 90 || cover[at] > 100)) return true
+    const x = (west + u * wide) * n, y = mercatorY(place.north - v * (place.north - place.south)) * n
+    const found = tiles.get(Math.floor(x) * n + Math.floor(y))
+    return found ? found.onRoad(x % 1 * 4096, y % 1 * 4096) : false
+  }
+  return {
+    streets,
+    settle(site) {
+      if (!blocked(site.u, site.v, site.mapped)) return site
+      for (const step of site.mapped ? [1.5, 3] : [2, 4, 6]) {
+        for (let turn = 0; turn < 8; turn++) {
+          const u = site.u + Math.cos(turn * Math.PI / 4) * step / REGION, v = site.v + Math.sin(turn * Math.PI / 4) * step / REGION
+          if (!blocked(u, v, site.mapped)) return { ...site, u, v }
+        }
+      }
+      return undefined
+    },
   }
 }
 
@@ -243,14 +296,37 @@ function drawMaps(place, maps, detail) {
       const feature = layer.feature(i)
       if (feature.type === 3) follow(roofs, at, feature, true)
     }
+    // Squares and other paving for people on foot, where only mapped trees stand.
+    const paving = tile.layers.transportation
+    const over = paving && projector(place, tile, paving.extent)
+    for (let i = 0; i < (paving?.length ?? 0); i++) {
+      const feature = paving.feature(i)
+      if (feature.type === 3) follow(roofs, over, feature, true)
+    }
     roofs.fill()
   }
   const read = context => context.getImageData(0, 0, COVER, COVER).data
   return { cover: read(cover), kinds: read(kinds), roofs: read(roofs) }
 }
 
+const inside = (ring, x, y) => {
+  let odd = false
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [ax, ay] = ring[i], [bx, by] = ring[j]
+    if (ay > y !== by > y && x < (bx - ax) * (y - ay) / (by - ay) + ax) odd = !odd
+  }
+  return odd
+}
+
+// Squares along one side of the ground that hold the plain blocks.
+const BLOCK_SQUARES = 8
 /** Plain blocks for the city beyond the detailed streets, so the skyline does not stop. */
-function buildBlocks(place, maps, detail, heights) {
+function buildBlocks(place, maps, detail, heights, front) {
+  // A riverfront draws some buildings itself, at any distance.
+  const drawn = (front?.replaced ?? []).map(({ at: [x, y] }) => {
+    const [lat, lon] = front.place(x, y)
+    return [(lon - place.west) / (place.east - place.west), (place.north - lat) / (place.north - place.south)]
+  })
   // Learn how tall this town is from its detailed middle.
   let area = 0, tall = 0
   for (const tile of detail) {
@@ -268,7 +344,8 @@ function buildBlocks(place, maps, detail, heights) {
   }
   const typical = clamp(area ? tall / area : 9, 5, 26)
   const vertices = []
-  const indices = []
+  // By square kilometres, so that only the squares in view need drawing.
+  const squares = Array.from({ length: BLOCK_SQUARES ** 2 }, () => ({ indices: [], low: Infinity, high: -Infinity, reach: 0 }))
   for (const tile of maps) {
     const layer = tile?.layers.building
     if (!layer) continue
@@ -287,7 +364,10 @@ function buildBlocks(place, maps, detail, heights) {
           v += y / first.length
         }
         if (u <= .02 || v <= .02 || u >= .98 || v >= .98) continue
+        if (drawn.some(([x, y]) => Math.hypot(x - u, y - v) < 150 / REGION && inside(first, x, y))) continue
         const size = Math.sqrt(Math.abs(ringArea(first.map(([x, y]) => ({ x, y }))))) * REGION
+        // On a coarse ground, houses too small to make out from here only cost memory.
+        if (CELL > 8 && size < 22 && Math.hypot(u - .5, v - .5) > .12 && !(feature.properties.render_height > 20)) continue
         const seed = noise(Math.round((place.lon + u) * 1e5), Math.round((place.lat + v) * 1e5))
         const outside = 1 - .55 * smooth(.16, .5, Math.hypot(u - .5, v - .5))
         const height = Number(feature.properties.render_height) || typical * outside * (.72 + seed * .56) * (size < 14 ? .75 : 1)
@@ -299,6 +379,10 @@ function buildBlocks(place, maps, detail, heights) {
   return pack()
 
   function block(rings, ground, height, u, v, seed) {
+    const square = squares[Math.floor(v * BLOCK_SQUARES) * BLOCK_SQUARES + Math.floor(u * BLOCK_SQUARES)], { indices } = square
+    square.low = Math.min(square.low, ground - 3)
+    square.high = Math.max(square.high, ground + height)
+    for (const [x, y] of rings[0]) square.reach = Math.max(square.reach, Math.abs(x - u), Math.abs(y - v))
     const push = (x, y, z, along, kind) => {
       vertices.push((x - .5) * REGION, (.5 - y) * REGION, z, along, kind, u, v, seed)
       return vertices.length / 8 - 1
@@ -329,7 +413,17 @@ function buildBlocks(place, maps, detail, heights) {
   }
 
   function pack() {
-    return indices.length ? { vertices: new Float32Array(vertices), indices: new Uint32Array(indices) } : undefined
+    const total = squares.reduce((sum, square) => sum + square.indices.length, 0)
+    if (!total) return undefined
+    const all = new Uint32Array(total), runs = []
+    let offset = 0
+    squares.forEach(({ indices, low, high, reach }, i) => {
+      if (!indices.length) return
+      all.set(indices, offset)
+      runs.push({ column: i % BLOCK_SQUARES, row: Math.floor(i / BLOCK_SQUARES), offset, count: indices.length, low, high, reach: reach * REGION })
+      offset += indices.length
+    })
+    return { vertices: new Float32Array(vertices), indices: all, runs, squares: BLOCK_SQUARES }
   }
 }
 
@@ -353,6 +447,11 @@ async function buildFar({ place, urls }) {
     reliefMap(place, heights, calm), lightMap(place, heights, new Float32Array(CELLS * CELLS)), cover, photo, aerial)
 }
 
+function bytesOf(context) {
+  const { width, height } = context.canvas
+  return { size: width, data: new Uint8Array(context.getImageData(0, 0, width, height).data.buffer) }
+}
+
 function finish(place, heights, plants, relief, light, cover, colour, aerial) {
   let low = Infinity, high = -Infinity
   for (const height of heights) {
@@ -361,12 +460,32 @@ function finish(place, heights, plants, relief, light, cover, colour, aerial) {
   }
   const heightStep = Math.max(.02, (high - low) / 65000)
   const levels = new Uint16Array(heights.length)
-  for (let i = 0; i < levels.length; i++) levels[i] = Math.round((heights[i] - low) / heightStep)
-  return {
-    place: { ...place, minHeight: low, heightStep }, levels, ...plants,
-    sheets: { relief: { size: CELLS, data: relief }, light: { size: CELLS, data: light }, cover: { size: COVER, data: cover }, colour: { size: CELLS, data: colour },
-      ...(aerial && { airWide: { image: aerial.canvas.transferToImageBitmap() } }) },
+  const metres = new Float32Array(heights.length)
+  for (let i = 0; i < levels.length; i++) {
+    levels[i] = Math.round((heights[i] - low) / heightStep)
+    metres[i] = low + levels[i] * heightStep
   }
+  return {
+    place: { ...place, minHeight: low, heightStep }, levels, metres, ...plants,
+    treeRuns: treeRuns(plants.trees, place.width, place.height, TREE_CELL), farRuns: treeRuns(plants.farTrees, place.width, place.height, FAR_CELL),
+    sheets: { relief: { size: CELLS, data: relief }, light: { size: CELLS, data: light }, cover: { size: COVER, data: cover }, colour: { size: CELLS, data: colour },
+      ...(aerial && { airWide: bytesOf(aerial) }) },
+  }
+}
+
+/** Behind river walls the real streets bring their own ground. What lies under them must stay out of sight. */
+function lowerBanks(front, place, heights, cover) {
+  const [x0, y0, wide, high] = front.area
+  const across = (place.east - place.west) * front.metres.east, down = (place.north - place.south) * front.metres.north
+  const west = (place.west - front.lon) * front.metres.east, north = (place.north - front.lat) * front.metres.north
+  const each = (size, visit) => {
+    const row = y => clamp(Math.round((north - y) / down * size), 0, size), column = x => clamp(Math.round((x - west) / across * size), 0, size)
+    for (let j = row(y0 + high); j < row(y0); j++) for (let i = column(x0); i < column(x0 + wide); i++) visit(j * size + i, west + (i + .5) / size * across, north - (j + .5) / size * down)
+  }
+  each(CELLS, (at, x, y) => { heights[at] = front.terrain(x, y, heights[at]) })
+  each(COVER, (at, x, y) => {
+    if (front.wet(x, y)) cover.set([255, 0, 0], at * 4)
+  })
 }
 
 async function build({ place, spot, urls, budget }) {
@@ -374,12 +493,21 @@ async function build({ place, spot, urls, budget }) {
   const n = 2 ** DETAIL_ZOOM
   const cx = Math.floor(mercatorX(place.lon) * n), cy = Math.floor(mercatorY(place.lat) * n)
   for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) middle.tiles.push({ x, y, column: ((x % n) + n) % n, zoom: DETAIL_ZOOM })
-  const [aerial, crownAt, heights, photo, maps, detail] = await Promise.all([
+  const [aerial, photographed, mapped, cells, heights, photo, maps, detail] = await Promise.all([
     loadAerial(place, AERIAL_ZOOM), loadCrowns(place, spot),
+    Promise.race([mappedTrees(spot, TREE_REACH), new Promise(resolve => setTimeout(resolve, MAPPED_LIMIT, []))]), loadFlora(urls.flora),
     loadHeights(place, urls.heights), loadPhoto(place, urls.photo),
     loadMaps(place, urls.maps, MAP_ZOOM), loadMaps(place, urls.maps, DETAIL_ZOOM, middle.tiles),
   ])
   const { cover, kinds, roofs } = drawMaps(place, maps, detail)
+  const front = await loadFront(urls.front)
+  if (front) {
+    lowerBanks(front, place, heights, cover)
+    for (const [x, y, height] of plantedOn(front)) {
+      const [lat, lon] = front.place(x, y)
+      mapped.push({ lat, lon, height })
+    }
+  }
   const coverAt = (u, v) => (Math.min(COVER - 1, Math.floor(v * COVER)) * COVER + Math.min(COVER - 1, Math.floor(u * COVER))) * 4
 
   const calm = new Float32Array(CELLS * CELLS)
@@ -393,47 +521,60 @@ async function build({ place, spot, urls, budget }) {
   const relief = reliefMap(place, heights, calm)
   const bare = lightMap(place, heights, new Float32Array(CELLS * CELLS))
 
-  const sample = (u, v) => {
+  const blocked = (u, v, at) => {
+    if (cover[at] > 60 || cover[at + 1] > 100 || roofs[at] + roofs[at + 4] + roofs[Math.max(0, at - 4)] > 40) return true
+    // Nothing grows on a breakwater or a pier: water on both sides, close by.
+    const wet = (east, south) => cover[coverAt(clamp(u + east * SHORE, 0, 1), clamp(v + south * SHORE, 0, 1))] > 60
+    return wet(-1, 0) && wet(1, 0) || wet(0, -1) && wet(0, 1)
+  }
+  // Trees that are known to stand somewhere do not have to ask whether they may.
+  const sample = (u, v, known) => {
     const at = coverAt(u, v)
-    if (cover[at] > 60 || cover[at + 1] > 100 || roofs[at] + roofs[at + 4] + roofs[Math.max(0, at - 4)] > 40) return undefined
+    if (!known && blocked(u, v, at)) return undefined
     const x = Math.min(CELLS - 1, Math.floor(u * CELLS)), y = Math.min(CELLS - 1, Math.floor(v * CELLS))
     const cell = y * CELLS + x
     const right = Math.min(CELLS - 1, x + 1), below = Math.min(CELLS - 1, y + 1)
     const height = heights[cell]
     return {
-      crown: crownAt?.(u, v),
       red: photo[cell * 4], green: photo[cell * 4 + 1], blue: photo[cell * 4 + 2],
       wood: kinds[at] / 255, urban: kinds[at + 1] / 255, farm: kinds[at + 2] / 255, grass: cover[at + 2] / 255,
       height, steep: Math.hypot(heights[y * CELLS + right] - height, heights[below * CELLS + x] - height) / CELL,
       sun: bare[cell * 4] / 255,
     }
   }
-  const { trees, farTrees } = plantTrees(place, sample, budget)
+  const metres = degreeMetres(place.lat)
+  const { streets, settle } = readStreets(place, detail, { cover, roofs, kinds })
+  const sites = gatherSites({ settle, crowns: photographed?.crowns, rows: photographed ? [] : streetRows(streets),
+    mapped: mapped.map(({ lat, lon, ...tree }) => ({ ...tree, u: (lon - place.lon) * metres.east / REGION + .5, v: .5 - (lat - place.lat) * metres.north / REGION })) })
+  const { trees, farTrees } = plantTrees(place, sample, budget, { ...photographed, sites, cells })
 
   // The shade under the trees, from where they really stand.
   const canopy = new Float32Array(CELLS * CELLS)
   for (let i = 0; i < trees.length; i += 4) {
-    const size = trees[i + 2] / 100
+    const size = heightOf(trees[i + 2]) * Math.min(1.1, SPECIES[kindOf(trees[i + 3])].spread * 1.15)
     const x = clamp(Math.floor((trees[i] / 65535) * CELLS + size * .05), 0, CELLS - 1), y = clamp(Math.floor((trees[i + 1] / 65535) * CELLS - size * .02), 0, CELLS - 1)
     canopy[y * CELLS + x] += size * size * .0042
   }
   for (let i = 0; i < canopy.length; i++) canopy[i] = Math.min(1, canopy[i])
   const light = lightMap(place, heights, blur(canopy, CELLS, 1))
-  const blocks = buildBlocks(place, maps, detail, heights)
+  const blocks = buildBlocks(place, maps, detail, heights, front)
+
+  // Last, since the trees still ask the real picture what grows where.
+  if (!aerial) shapeTowns(photo, { cover, kinds, roofs }, CELLS, COVER)
 
   // Alpha says how built-up the ground is, so town ground can look paved.
   for (let i = 0; i < cover.length; i += 4) cover[i + 3] = 255 - kinds[i + 1]
-  return finish(place, heights, { trees, farTrees, blocks }, relief, light, cover, photo, aerial)
+  return finish({ ...place, groundCover: floraAt(cells, spot.lat, spot.lon).cover }, heights, { trees, farTrees, blocks }, relief, light, cover, photo, aerial)
 }
 
 self.onmessage = async ({ data }) => {
   try {
     const started = performance.now()
+    if (data.cells) useCells(data.cells)
     const result = await (data.place.far ? buildFar : build)(data)
     result.seconds = (performance.now() - started) / 1000
-    const transfer = [result.levels, result.trees, result.farTrees, ...Object.values(result.sheets).filter(({ data: bytes }) => bytes).map(({ data: bytes }) => bytes),
+    const transfer = [result.levels, result.metres, result.trees, result.farTrees, result.treeRuns, result.farRuns, ...Object.values(result.sheets).filter(({ data: bytes }) => bytes).map(({ data: bytes }) => bytes),
       ...(result.blocks ? [result.blocks.vertices, result.blocks.indices] : [])].map(array => array.buffer)
-    if (result.sheets.airWide) transfer.push(result.sheets.airWide.image)
     self.postMessage({ id: data.id, result }, transfer)
   } catch (error) {
     self.postMessage({ id: data.id, error: error.message })

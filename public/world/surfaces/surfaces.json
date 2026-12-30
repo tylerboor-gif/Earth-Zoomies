@@ -1,0 +1,255 @@
+{
+ "lawn": {
+  "metres": 1.5,
+  "rough": 0.78,
+  "loose": true,
+  "colour": [
+   0.1029,
+   0.1503,
+   0.0396
+  ],
+  "middle": 0.671
+ },
+ "straw": {
+  "metres": 2,
+  "rough": 0.86,
+  "loose": true,
+  "colour": [
+   0.437,
+   0.314,
+   0.2082
+  ],
+  "middle": 0.451
+ },
+ "meadow": {
+  "metres": 2,
+  "rough": 0.84,
+  "loose": true,
+  "colour": [
+   0.3294,
+   0.2425,
+   0.1076
+  ],
+  "middle": 0.449
+ },
+ "soil": {
+  "metres": 1,
+  "rough": 0.9,
+  "loose": true,
+  "colour": [
+   0.1848,
+   0.1468,
+   0.0786
+  ],
+  "middle": 0.457
+ },
+ "litter": {
+  "metres": 2.3,
+  "rough": 0.72,
+  "loose": true,
+  "colour": [
+   0.07,
+   0.0442,
+   0.0157
+  ],
+  "middle": 0.5
+ },
+ "gravel": {
+  "metres": 2,
+  "rough": 0.82,
+  "loose": true,
+  "colour": [
+   0.4352,
+   0.4137,
+   0.3576
+  ],
+  "middle": 0.563
+ },
+ "sand": {
+  "metres": 2.48,
+  "rough": 0.9,
+  "loose": true,
+  "colour": [
+   0.299,
+   0.1647,
+   0.0752
+  ],
+  "middle": 0.398
+ },
+ "asphalt": {
+  "metres": 2,
+  "rough": 0.74,
+  "loose": true,
+  "colour": [
+   0.056,
+   0.0443,
+   0.0346
+  ],
+  "middle": 0.583
+ },
+ "oldAsphalt": {
+  "metres": 3,
+  "rough": 0.8,
+  "loose": true,
+  "colour": [
+   0.1155,
+   0.1136,
+   0.1007
+  ],
+  "middle": 0.555
+ },
+ "broomed": {
+  "metres": 2,
+  "rough": 0.84,
+  "loose": true,
+  "colour": [
+   0.1513,
+   0.113,
+   0.0738
+  ],
+  "middle": 0.597
+ },
+ "concrete": {
+  "metres": 2.4,
+  "rough": 0.8,
+  "loose": true,
+  "colour": [
+   0.1579,
+   0.1368,
+   0.1018
+  ],
+  "middle": 0.469
+ },
+ "slabs": {
+  "metres": 1.8,
+  "rough": 0.78,
+  "loose": false,
+  "colour": [
+   0.2205,
+   0.1812,
+   0.1377
+  ],
+  "middle": 0.7
+ },
+ "pavers": {
+  "metres": 1.8,
+  "rough": 0.8,
+  "loose": false,
+  "colour": [
+   0.1291,
+   0.0875,
+   0.0596
+  ],
+  "middle": 0.667
+ },
+ "brick": {
+  "metres": 1.4,
+  "rough": 0.84,
+  "loose": false,
+  "colour": [
+   0.2824,
+   0.1389,
+   0.0842
+  ],
+  "middle": 0.588
+ },
+ "stucco": {
+  "metres": 1.8,
+  "rough": 0.88,
+  "loose": true,
+  "colour": [
+   0.4335,
+   0.4283,
+   0.4096
+  ],
+  "middle": 0.707
+ },
+ "ashlar": {
+  "metres": 2,
+  "rough": 0.88,
+  "loose": false,
+  "colour": [
+   0.2668,
+   0.2309,
+   0.1697
+  ],
+  "middle": 0.667
+ },
+ "rubble": {
+  "metres": 1.7,
+  "rough": 0.86,
+  "loose": false,
+  "colour": [
+   0.178,
+   0.1532,
+   0.1325
+  ],
+  "middle": 0.66
+ },
+ "cast": {
+  "metres": 4,
+  "rough": 0.72,
+  "loose": true,
+  "colour": [
+   0.0911,
+   0.0847,
+   0.071
+  ],
+  "middle": 0.641
+ },
+ "limestone": {
+  "metres": 1.23,
+  "rough": 0.86,
+  "loose": true,
+  "colour": [
+   0.4992,
+   0.4806,
+   0.3497
+  ],
+  "middle": 0.489
+ },
+ "shingles": {
+  "metres": 2,
+  "rough": 0.92,
+  "loose": false,
+  "colour": [
+   0.1095,
+   0.1028,
+   0.0951
+  ],
+  "middle": 0.521
+ },
+ "slate": {
+  "metres": 3,
+  "rough": 0.76,
+  "loose": false,
+  "colour": [
+   0.3026,
+   0.2583,
+   0.1973
+  ],
+  "middle": 0.477
+ },
+ "clay": {
+  "metres": 2.5,
+  "rough": 0.8,
+  "loose": false,
+  "colour": [
+   0.3171,
+   0.0849,
+   0.023
+  ],
+  "middle": 0.662
+ },
+ "boards": {
+  "metres": 1.5,
+  "rough": 0.72,
+  "loose": false,
+  "colour": [
+   0.0618,
+   0.0586,
+   0.0507
+  ],
+  "middle": 0.554
+ }
+}

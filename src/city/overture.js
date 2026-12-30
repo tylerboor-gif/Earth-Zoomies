@@ -17,12 +17,20 @@ async function newest() {
 export async function surveyTile(theme, zoom, x, y) {
   release ??= newest().catch(() => KNOWN_RELEASE)
   const name = `${BUCKET}tiles/${await release}/${theme}.pmtiles`
-  if (!archives.has(name)) archives.set(name, new PMTiles(name))
+  let archive = archives.get(name)
+  if (!archive) archives.set(name, archive = new PMTiles(name))
+  let timer
   try {
-    const tile = await archives.get(name).getZxy(zoom, x, y, AbortSignal.timeout(9000))
+    // The archive's own index is fetched without the time limit, so a stalled server needs one here too.
+    const late = new Promise((_, reject) => { timer = setTimeout(reject, 10000, new Error('The buildings took too long.')) })
+    const tile = await Promise.race([archive.getZxy(zoom, x, y, AbortSignal.timeout(9000)), late])
     // An answer without data means that nothing stands here, which is worth knowing too.
     return tile?.data ?? new ArrayBuffer(0)
   } catch {
+    // An archive remembers a failed index for good. A new one asks again.
+    if (archives.get(name) === archive) archives.delete(name)
     return undefined
+  } finally {
+    clearTimeout(timer)
   }
 }

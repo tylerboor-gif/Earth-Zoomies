@@ -44,7 +44,7 @@ function createSailTexture(primaryHex, stripeHex, maxAnisotropy) {
 }
 
 /** Barrel-tiled roofs: tiles always run down the slope, whichever way the house is turned. */
-export function roofTileMaterial(color = '#8d4a31') {
+export function roofTileMaterial(color = '#80503b') {
   const material = new THREE.MeshStandardMaterial({ color, roughness: .88 })
   material.customProgramCacheKey = () => 'roof-tiles'
   material.onBeforeCompile = shader => {
