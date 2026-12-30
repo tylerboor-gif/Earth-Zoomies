@@ -1193,13 +1193,13 @@ let characterProblem
 try {
   world = new EarthWorld(earth, { creditContainer: byId('cesium-credits'), onGoogleScenery: updateScenery })
   // Cesium cannot build its globe anew after this, so say so instead of leaving a frozen picture.
-  world.scene.canvas.addEventListener('webglcontextlost', () => {
+  world.scene.canvas.addEventListener('webglcontextlost', event => {
     byId('graphics-lost').hidden = false
     byId('load-note').textContent = 'The graphics chip was reset. Reload the game to go on.'
     byId('load-note').hidden = false
     pause()
     // The app can start over by itself, with the light picture. It gives up when that keeps happening.
-    tellApp('graphics-lost')
+    tellApp('graphics-lost', `${event.statusMessage} after ${Math.round(performance.now() / 1000)} s`)
   })
   byId('graphics-reload').addEventListener('click', () => location.reload())
   world.setQuality(settings.quality)
