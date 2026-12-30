@@ -1,0 +1,106 @@
+#pragma once
+// The quests. A new one is a new entry here: its wonder, what Hermes says, the signs of its lock in the order that opens it,
+// the prize, and what the prize does to the flight. Text is plain ASCII. Places are metres east, south and up from the wonder's middle.
+#include <vector>
+
+#include "QuestVec.h"
+
+namespace zquest {
+
+enum class Shape { Sun, Moon, Star, Bolt };
+
+struct Color {
+  float r = 1, g = 1, b = 1;
+};
+
+/** A bowl of fire with a sign over it. */
+struct Sign {
+  Shape shape;
+  Vec foot;           // where the bowl stands
+  double size;        // height of the sign, in metres
+  Color color;
+  const char* lit;    // said when it is lit in its turn
+  const char* hint;   // said when the player is stuck before it
+};
+
+/** One number of ZoomiesFlight's tuning (Core/Tuning.h) by its name. */
+struct Change {
+  const char* number;
+  double by;
+};
+
+struct Quest {
+  const char* id;     // kept in the saved game: never change it
+  const char* wonder; // Id in ZoomiesWonders' WonderList.h
+  const char* title;
+  const char* place;  // "Fly to ...", "needs ..."
+  double lat, lon;
+  double arrive;      // metres above the sea at which the last ring lets go of him
+
+  std::vector<const char*> call;    // somewhere on Earth, out of nowhere
+  std::vector<const char*> rings;   // one for each ring but the last
+  std::vector<const char*> thrown;
+  std::vector<const char*> arrived;
+  std::vector<const char*> inside;
+  const char* note;                 // the riddle, on screen until it is solved
+  std::vector<Sign> signs;          // in the order that opens the lock
+  std::vector<const char*> wrong;
+  const char* open;
+  Vec prize;
+  std::vector<const char*> taken;
+  std::vector<const char*> chase;   // while he flees
+  std::vector<const char*> home;    // back on Earth
+
+  const char* giftTitle;
+  const char* gift;
+  std::vector<Change> times;        // the flight's numbers are multiplied by these
+  std::vector<Change> plus;         // and these are added
+};
+
+inline const std::vector<Quest>& allQuests() {
+  static const std::vector<Quest> list = {
+    {
+      "FlameOfZeus", "Babylon", "The Flame of Zeus", "the Hanging Gardens",
+      32.5421, 44.4210, 900,
+      {
+        "Psst. Flying person. Hermes here, god of thieves.",
+        "Zeus keeps a spare flame in Babylon. Whoever has it flies a lot faster. He won't miss it.",
+        "Follow my gold rings.",
+      },
+      {
+        "You fly like a dropped sandwich. The flame will help with that.",
+        "One more. The big one is a shortcut.",
+      },
+      { "Hold on to your pants!" },
+      { "Babylon! You're only 2,600 years late. Go in through the big ring." },
+      {
+        "There it is, on top of the garden. And he locked it. Of course he locked it.",
+        "He left himself a note. Light the four signs in that order.",
+        "Use your laser eyes (F), or fly straight through a sign.",
+      },
+      "First the one who wakes you.\nThen the one who watches you sleep.\nThen the one you wish upon.\nLast, the one I throw.\n      Zeus",
+      {
+        { Shape::Sun, { 122, -312, 92 }, 20, { 1.0f, .62f, .12f }, "The sun! Rise and shine.", "Who wakes you every morning? Look on top of the great stepped tower." },
+        { Shape::Moon, { -233, -168, 4.6 }, 15, { .55f, .75f, 1.0f }, "The moon. Halfway there.", "Pale, round, up all night. It's on the bridge over the river." },
+        { Shape::Star, { 0, 67, 22 }, 12, { 1.0f, .45f, .75f }, "The star. What did you wish for?", "People wish upon it. It's on top of the blue gate." },
+        { Shape::Bolt, { 136, 4, 14.4 }, 14, { .65f, .5f, 1.0f }, "The bolt! It's open!", "What does Zeus throw at people? It's on the palace roof, east of the garden." },
+      },
+      {
+        "Nope. They all went out. He's very proud of this lock.",
+        "Wrong one. Somewhere up there, Zeus is giggling.",
+        "Not that one. Read the note again. Slowly.",
+      },
+      "Grab it. Quick, before he looks.",
+      { 0, -71, 55 },
+      { "You've got it! He looked! Press Shift and GO!" },
+      { "Zeus can't aim. Don't tell him.", "Missed again!", "That one was close. Don't look back." },
+      { "You stole from Zeus. In those pants. I'm so proud.", "I know a few more wonders. I'll be in touch." },
+      "THUNDER START", "Press Shift in the air and you're off like a bolt. You also build up speed faster and go faster.",
+      { { "BoostTop", 1.5 }, { "BoostTopThin", 1.35 }, { "BoostDoubling", .7 } },
+      { { "ThunderKick", 140 } },
+    },
+  };
+  return list;
+}
+
+}  // namespace zquest
