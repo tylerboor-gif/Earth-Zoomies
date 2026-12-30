@@ -8,7 +8,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 2
+VERSION = 3
 ROOT = "/ZoomiesFlyer/Flyer"
 ART = Path(__file__).resolve().parents[2] / "Art"
 
@@ -46,6 +46,8 @@ def bring_textures():
         texture = bring(source, "Textures")
         kind = source.stem.rsplit("_", 1)[1]
         compression = unreal.TextureCompressionSettings
+        # The plain samplers in the materials do not fit virtual textures.
+        texture.set_editor_property("virtual_texture_streaming", False)
         texture.set_editor_property("compression_settings", {
             "BC": compression.TC_DEFAULT, "N": compression.TC_NORMALMAP}.get(kind, compression.TC_MASKS))
         texture.set_editor_property("srgb", kind == "BC")
@@ -152,17 +154,18 @@ def make_materials(textures):
         made[part] = painted(textures, part, weave=True, two_sided=True).done()
     # Soft cloth: a violet bloom where it turns away from you.
     b = painted(textures, "Pants", two_sided=True, shading_model=unreal.MaterialShadingModel.MSM_CLOTH)
-    b.out(b.color("Fuzz", .32, .12, .48), Property.MP_SUBSURFACE_COLOR)
+    b.out(b.color("Fuzz", .10, .04, .15), Property.MP_SUBSURFACE_COLOR)
     b.out(b.number("Cloth", .5), Property.MP_CUSTOM_DATA0)
     made["Pants"] = b.done()
     made["Tee"] = painted(textures, "Tee", two_sided=True).done()
     made["Shoes"] = painted(textures, "Shoes").done()
     made["Skin"] = painted(textures, "Skin", (MORPH,), shading_model=unreal.MaterialShadingModel.MSM_SUBSURFACE_PROFILE).done()
 
-    # LaserGlow, 0 to 1, lights the irises.
+    # LaserGlow, 0 to 1, lights the irises. Undoing the exposure keeps them as bright at noon as at night.
     b = painted(textures, "Eyes")
     iris = b.picture(textures["Eyes_Glow"], "Iris", Sampler.SAMPLERTYPE_MASKS)
-    glow = b.times(b.times(iris, b.number("LaserGlow", 0.0), "R"), b.number("LaserBrightness", 60.0))
+    glow = b.times(b.times(iris, b.number("LaserGlow", 0.0), "R"), b.number("LaserBrightness", 8.0))
+    glow = b.times(glow, b.node(unreal.MaterialExpressionEyeAdaptationInverse))
     b.out(b.times(glow, b.color("LaserColor", 1.0, .06, .02)), Property.MP_EMISSIVE_COLOR)
     made["Eyes"] = b.done()
 
@@ -196,8 +199,11 @@ def make_materials(textures):
     b.out(b.blend(number(.30), number(1.0), lock, "B"), Property.MP_AMBIENT_OCCLUSION)
     b.out(b.number("Roughness", .42), Property.MP_ROUGHNESS)
     b.out(b.number("Specular", .4), Property.MP_SPECULAR)
-    # For this kind of material the normal is the way the strand runs.
-    b.out(b.node(unreal.MaterialExpressionConstant3Vector, constant=unreal.LinearColor(0, 1, 0, 0)), Property.MP_NORMAL)
+    # Hair reads this pin as the light scattered inside it. At 0 it is almost black.
+    b.out(b.number("Scatter", .35), Property.MP_METALLIC)
+    # And the normal as the way the strand runs, toward the root. The sign undoes the flip on back faces.
+    strand = b.node(unreal.MaterialExpressionConstant3Vector, constant=unreal.LinearColor(0, -1, 0, 0))
+    b.out(b.times(strand, b.node(unreal.MaterialExpressionTwoSidedSign)), Property.MP_NORMAL)
     b.out(locks, Property.MP_OPACITY_MASK, "A")
     made["Hair"] = b.done()
     make_chute()
@@ -303,6 +309,9 @@ def bring_moves(skeleton):
         options.set_editor_property("import_animations", True)
         data = options.get_editor_property("anim_sequence_import_data")
         data.set_editor_property("animation_length", unreal.FBXAnimationLengthImportType.FBXALIT_EXPORTED_TIME)
+        # A length that is not a whole number of frames would stop the import.
+        data.set_editor_property("custom_sample_rate", 30)
+        data.set_editor_property("snap_to_closest_frame_boundary", True)
         bring(source, "Animations", options, unreal.FbxFactory())
 
 
@@ -311,7 +320,10 @@ def run():
         raise RuntimeError(f"The flyer's files are missing. Unzip flyer-art.zip into {ART}")
     # Importing over an asset can open a window that stops the script, so start clean.
     if library.does_directory_exist(ROOT):
-        library.delete_directory(ROOT)
+        library.delete_directory(ROOT)  # its answer is also False when only the empty folder stayed
+        left = library.list_assets(ROOT)
+        if left:
+            raise RuntimeError(f"Could not remove the old {left[0]} and {len(left) - 1} more. Close the game and try again")
     with unreal.ScopedSlowTask(4, "Earth Zoomies: bringing in the flyer") as progress:
         progress.make_dialog(False)
         progress.enter_progress_frame(1, "Textures")

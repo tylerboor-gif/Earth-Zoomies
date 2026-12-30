@@ -39,7 +39,9 @@ write_report() {
 		echo "package $(cat "$home/package.txt" 2>/dev/null), stopped at: $1"
 		sw_vers 2>&1; uname -m; sysctl -n machdep.cpu.brand_string hw.memsize 2>&1
 		xcodebuild -version 2>&1; xcode-select -p 2>&1; xcrun metal --version 2>&1 | head -2
-		echo "Unreal: $engine"; df -h "$HOME" 2>&1 | tail -1
+		echo "Unreal: $engine"
+		echo "it may run the homes' script fast: $(codesign -d --entitlements - "$engine/Engine/Binaries/Mac/UnrealEditor.app" 2>&1 | grep -oE 'allow-jit|allow-unsigned-executable-memory' | sort -u | tr '\n' ' ')"
+		df -h "$HOME" 2>&1 | tail -1
 		for log in "$logs"/build.txt "$logs"/make*.txt "$logs"/game.txt; do
 			[ -f "$log" ] || continue
 			name=$(basename "$log" .txt)

@@ -3,6 +3,7 @@
 #include "../Core/FlyerPants.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkinnedAsset.h"
+#include "GameFramework/Actor.h"
 #include "ReferenceSkeleton.h"
 
 namespace
@@ -116,7 +117,10 @@ void UZoomiesPantsComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 		Body[Index].axis[1] = ToCloth(Turn.GetAxisZ());
 		Body[Index].axis[2] = ToCloth(Turn.GetAxisY());
 	}
-	Impl->Cloth.update(DeltaTime, Body, ToCloth(Velocity * -0.01), ToCloth(Up), -Clearance);
+	// Clearance counts from the soles of the upright pawn. This component tips over with him, so the ground is not
+	// simply that far below it.
+	const double Soles = FVector::DotProduct(GetOwner()->GetActorLocation() - Up * 92.0 - Seat, Up) * 0.01;
+	Impl->Cloth.update(DeltaTime, Body, ToCloth(Velocity * -0.01), ToCloth(Up), Soles - Clearance);
 
 	const FTransform Whole = GetComponentTransform();
 	const FTransform Root = Impl->Root * Whole;

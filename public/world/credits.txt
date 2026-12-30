@@ -46,6 +46,11 @@ Single mapped trees, with their species where known, are from OpenStreetMap cont
 https://www.openstreetmap.org/copyright
 https://overturemaps.org
 
+Flyer
+The denim of the flyer's jacket and jeans is scanned: Denim Fabric 03 from Poly Haven, CC0.
+https://polyhaven.com/a/denim_fabric_03
+https://polyhaven.com/license
+
 Wonders
 The pictures in the portals (public/world/portals) were taken in this game's own wonders.
 The hills around the Mausoleum, Olympia and the Temple of Artemis (public/world/wonders/land, src/wonders/land) are shaped from USGS 3DEP elevation and colored from USDA / USGS National Agriculture Imagery Program aerial photographs of California, both public domain, by tools/wonders/bake_land.py.
@@ -57,3 +62,10 @@ https://github.com/N8python/n8ao
 Scanned stone, plaster, soil and photographed skies in the wonders are from Poly Haven, CC0, baked by tools/wonders/bake_scans.py: Rock Boulder Dry, Marble Cliff 03, Sandstone Blocks 05, Rough Plaster Broken, Dry Ground Rocks, Evening Road 01 (Pure Sky), Belfast Sunset (Pure Sky), Table Mountain 2 (Pure Sky), Qwantani Late Afternoon (Pure Sky).
 The morning sky and house plaster of Rhodes, baked by tools/wonders/build_rhodes_scans.py, are Table Mountain 1 (Pure Sky) and Painted Plaster Wall, also from Poly Haven, CC0.
 https://polyhaven.com/license
+
+Music
+By Purrple Cat (https://purrplecat.com), CC BY 4.0, trimmed, low rumble removed and all set to the same loudness.
+Cardboard Box Adventure, Wispy Whiskers, Ball of Yarn, Purr Box, Cat Nip Daze, The Red Dot, Bird Watching, Treat Time, from "Cat Nap": https://archive.org/details/purrplecat-cat-nap
+Tiny Ballerina, from "A Good Book": https://archive.org/details/purrplecat-a-good-book
+Dancing Shadows, Wish You Were Here, from "City Nights": https://archive.org/details/purrplecat-city-nights
+https://creativecommons.org/licenses/by/4.0/
