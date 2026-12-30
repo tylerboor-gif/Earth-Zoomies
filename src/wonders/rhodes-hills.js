@@ -44,7 +44,7 @@ export function createHills(parent, mats, quality, plan) {
   const steps = low ? [24, 12, 8] : high ? [50, 25, 12] : [42, 21, 11], within = [100 * reach + 50, 330 * reach + 60]
   for (let k = 0; k < ROWS; k++) for (let i = -HALF; i < HALF; i++) {
     const x = i * TILE, z = BACK + k * TILE; let highest = -99; for (let a = 0; a <= 8; a++) for (let b = 0; b <= 8; b++) highest = Math.max(highest, islandHeight(x + a * TILE / 8, z + b * TILE / 8)); if (highest < -2) continue
-    const mesh = new THREE.Mesh(new THREE.BufferGeometry(), mats.ground); mesh.name = 'Ground'; mesh.castShadow = mesh.receiveShadow = true; yard.group.add(mesh); tiles.push({ x: x + TILE / 2, z: z + TILE / 2, x0: x, z0: z, mesh, made: [], level: -1 })
+    const mesh = new THREE.Mesh(new THREE.BufferGeometry(), mats.ground); mesh.name = 'Ground'; mesh.userData.finest = () => groundTile(x, z, TILE, 84); mesh.castShadow = mesh.receiveShadow = true; yard.group.add(mesh); tiles.push({ x: x + TILE / 2, z: z + TILE / 2, x0: x, z0: z, mesh, made: [], level: -1 })
   }
   // far hills in ever larger squares around the chequer
   const far = []; for (let x = -2520; x < 2520; x += 630) for (let z = -60; z < 3000; z += 495) { if (x >= -630 && x < 630 && z < 930) continue; if (Math.max(...[[0, 0], [1, 0], [0, 1], [1, 1], [.5, .5]].map(([a, b]) => islandHeight(x + a * 630, z + b * 495))) < -2) continue; far.push(groundSlab(x, z, 630, 495, low ? 12 : 20)) }

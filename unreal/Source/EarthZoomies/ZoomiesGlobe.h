@@ -41,6 +41,9 @@ public:
 	/** Loads the ground again, with or without Google, after the key has changed. */
 	void ReloadGround();
 
+	/** Hides the Earth and its light and stops loading it, while the player is inside a wonder. */
+	void SetShown(bool bShow);
+
 	bool HasGoogle() const { return bGoogle; }
 	/** 0 to 100. */
 	float GetLoaded() const;

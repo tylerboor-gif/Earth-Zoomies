@@ -1,6 +1,6 @@
 """Posing and dressing kit for the wonder statues, on top of the CC0 MakeHuman base mesh.
 The first command line argument of every script that uses it is the MakeHuman data folder."""
-import json, sys
+import json, os, sys
 import numpy as np
 import bpy
 from scipy.ndimage import gaussian_filter1d
@@ -147,12 +147,16 @@ class Figure:
             p[:, 1] = y + dip * t * np.sin(q + 2.4) + .12 * t * fold; rows.append(p)
         return sheet(rows, True, thick)
 
+def much(tris):
+    """How many triangles to keep of `tris`: DETAIL=12 in the environment keeps up to twelve times as many, for engines that can draw them."""
+    return int(tris * float(os.environ.get('DETAIL', 1)))
+
 def finish(parts, height, tris):
     bpy.ops.object.select_all(action='DESELECT')
     for o in parts: o.select_set(True)
     o = parts[0]; bpy.context.view_layer.objects.active = o
     if len(parts) > 1: bpy.ops.object.join()
-    apply(o, 'TRIANGULATE'); apply(o, 'DECIMATE', ratio=min(1, tris / len(o.data.polygons)))
+    apply(o, 'TRIANGULATE'); apply(o, 'DECIMATE', ratio=min(1, much(tris) / len(o.data.polygons)))
     v, _ = arrays(o); v = v.copy(); v[:, 1] -= v[:, 1].min(); v *= height / v[:, 1].max()
     f = np.empty(len(o.data.polygons) * 3, np.int32); o.data.polygons.foreach_get('vertices', f)
     bpy.data.objects.remove(o); return v, f.reshape(-1, 3)

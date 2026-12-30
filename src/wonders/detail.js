@@ -24,6 +24,7 @@ export function scatterByDistance(group, levels, material, rows, { shadow = true
     geometry.computeBoundingSphere(); mesh.boundingSphere = new THREE.Sphere().makeEmpty(); const s = new THREE.Sphere(); for (const { m } of places) mesh.boundingSphere.union(s.copy(geometry.boundingSphere).applyMatrix4(m))
     mesh.count = 0; group.add(mesh); return mesh
   })
+  meshes.forEach((mesh, level) => { mesh.userData.level = level }); meshes[0].userData.places = places   // for tools/unreal, which wants the finest shape everywhere
   const last = new THREE.Vector3(1e6, 0, 0), limited = levels.some(l => l.most), room = []
   const update = eye => {
     if (last.distanceToSquared(eye) < 9) return

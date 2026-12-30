@@ -11,12 +11,14 @@
 #include "ZoomiesInput.h"
 #include "ZoomiesLaserComponent.h"
 #include "ZoomiesMusic.h"
+#include "ZoomiesPortals.h"
 
 namespace
 {
 	constexpr double LookDegrees = 1.2;        // Unreal has already scaled the mouse by 0.07
 	constexpr double SpaceHeight = 9000000.0;  // metres
 	constexpr double SpaceLat = 22.0;
+	constexpr double GateSpeed = 90.0;         // metres a second; any faster, and he would cross a wonder in a blink
 }
 
 AZoomiesFlyer::AZoomiesFlyer()
@@ -38,6 +40,7 @@ void AZoomiesFlyer::BeginPlay()
 	Super::BeginPlay();
 	Earth = UZoomiesEarth::Get(this);
 	Earth->OnOriginMoved.AddUObject(this, &AZoomiesFlyer::FollowOrigin);
+	Portals = UZoomiesPortals::Get(this);
 	Flight->SetPlanet(this);
 	Flight->OnFlightEvent.AddUniqueDynamic(this, &AZoomiesFlyer::HearEvent);
 	WatchFromSpace();
@@ -49,8 +52,16 @@ void AZoomiesFlyer::EndPlay(const EEndPlayReason::Type Reason)
 	Super::EndPlay(Reason);
 }
 
-FVector AZoomiesFlyer::GetUpAt(const FVector& Location) const { return Earth->UpAt(Location); }
-double AZoomiesFlyer::GetSeaHeightAt(const FVector& Location) const { return Earth->AltitudeAt(Location); }
+// A wonder is a flat world of its own, far from the Earth's surface.
+FVector AZoomiesFlyer::GetUpAt(const FVector& Location) const
+{
+	return Portals && Portals->IsInside() ? FVector::UpVector : Earth->UpAt(Location);
+}
+
+double AZoomiesFlyer::GetSeaHeightAt(const FVector& Location) const
+{
+	return Portals && Portals->IsInside() ? Portals->HeightInside(Location) : Earth->AltitudeAt(Location);
+}
 
 void AZoomiesFlyer::SetupPlayerInputComponent(UInputComponent* Component)
 {
@@ -122,7 +133,26 @@ void AZoomiesFlyer::WatchFromSpace()
 void AZoomiesFlyer::StartDrop(const FVector& From)
 {
 	ShowFlight(true);
+	Flight->bWaitForGround = true;
 	Flight->StartDrop(From, -FVector::YAxisVector);
+	Camera->Reset();
+}
+
+void AZoomiesFlyer::HoverAt(const FVector& From, const FVector& Heading)
+{
+	ShowFlight(true);
+	Flight->bWaitForGround = true;
+	Flight->PlaceAt(From, Heading);
+	Camera->Reset();
+}
+
+void AZoomiesFlyer::PassThrough(const FZoomiesPassage& Passage)
+{
+	// A wonder is loaded before its gate opens, and the Earth below it is hidden.
+	Flight->bWaitForGround = !Passage.bInto;
+	const FZoomiesFlightState& State = Flight->GetState();
+	if (State.Speed > GateSpeed || State.bOpeningFall) Flight->PlaceAt(Passage.To, Passage.Heading);
+	else Flight->RebaseWorld(Passage.OldToNew);
 	Camera->Reset();
 }
 
@@ -142,6 +172,7 @@ void AZoomiesFlyer::Tick(float Seconds)
 	}
 	if (UZoomiesMusic* Music = UZoomiesMusic::Get(this)) Music->SetSubmerged(Flight->GetState().Move == EZoomiesMove::Underwater);
 	if (bFrozen) return;
+	if (Portals && Portals->IsInside()) return;
 	Earth->KeepOriginNear(GetActorLocation());
 }
 

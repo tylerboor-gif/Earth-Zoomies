@@ -121,7 +121,11 @@ made_from() { (cd "$home/Plugins" && cat Zoomies*/Content/Python/*_setup.py; fin
 built() { [ "$(built_from)" = "$(cat "$home/Saved/built.txt" 2>/dev/null)" ]; }
 made() { [ "$(made_from)" = "$(cat "$home/Saved/made.txt" 2>/dev/null)" ]; }
 
+# Wonders are downloads of their own. This says one line for each that it adds.
+add_wonders() { bash "$home/Plugins/ZoomiesWonders/add_packs.sh" "$HOME/Downloads" "$home/Plugins/ZoomiesWonders/Art"; }
+
 if [ -z "$window" ]; then
+	add_wonders
 	built && made || in_terminal "$home/start.sh"
 	osascript -e 'display notification "Opening. This can take a minute." with title "Earth Zoomies"' 2>/dev/null
 else
@@ -156,6 +160,7 @@ if [ "$from" != "$home" ]; then
 	cp -Rp "$from/." "$home/" || stop "the copy didn't work. Is the disk full?"
 	case $from in "$home"/Saved/new/*) rm -rf "$home/Saved/new" ;; esac
 fi
+add_wonders
 mkdir -p "$logs"
 rm -f "$logs"/build.txt "$logs"/make*.txt "$logs"/game.txt
 date > "$home/Saved/began.txt"

@@ -1,8 +1,9 @@
-"""Builds the seven wonders: pictures, materials, shapes, and for each wonder a level with everything in its place.
+"""Makes the assets of the seven wonders: pictures, materials, shapes, and for each wonder a book that says what stands where.
 
-Run by zoomies_runner (see ZoomiesCore). The files are too large for Git: they come in Plugins/ZoomiesWonders/Art,
-made by tools/unreal (see the README beside this plugin). Wonders without files there are left out.
+Run by zoomies_runner (see ZoomiesCore), also without a window or a graphics chip. The files are too large for Git: they come
+in packs that unzip into Plugins/ZoomiesWonders/Art. Wonders without files there are left out, and those already made are skipped.
 """
+import hashlib
 import importlib
 import json
 import sys
@@ -16,18 +17,33 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import wonder_places  # noqa: E402
 
-VERSION = 1
+BUILD = 2                                                                       # raise it, and every wonder is made again
 ROOT = "/ZoomiesWonders"
 ART = HERE.parents[1] / "Art"
 WONDERS = ("giza", "pharos", "olympia", "mausoleum", "babylon", "rhodes", "artemis")
-# Where a visitor starts, and what they look at: metres, x east, y up, z south.
-START = {
-    "giza": ((-420, 60, 520), (0, 60, 0)), "pharos": ((262, 50, -131), (0, 70, 0)), "olympia": ((262, 40, 6), (0, 15, 0)), "mausoleum": ((-150, 92, 262), (0, 30, 0)),
-    "babylon": ((0, 45, 230), (0, 30, 0)), "rhodes": ((40, 50, -190), (0, 40, 20)), "artemis": ((-274, 30, 122), (0, 12, 0)),
-}
 NIGHT = {"mausoleum"}
 # Water that the game draws by formula: name in the files, and its colour.
 WATER = {"Sea": (.0048, .060, .110), "The Nile": (.020, .045, .040), "Marsh water": (.010, .028, .022)}
+
+# What shimmers in each wonder's gate.
+SHINE = {
+    "babylon": ((.28, .92, .86), (1, .78, .32)), "rhodes": ((.22, .78, 1), (1, .82, .34)), "giza": ((1, .80, .28), (.24, .84, .92)), "pharos": ((1, .56, .24), (.50, .44, 1)),
+    "olympia": ((1, .80, .38), (.55, .75, 1)), "mausoleum": ((.62, .76, 1), (1, .70, .36)), "artemis": ((1, .72, .82), (.68, .90, .60)),
+}
+
+
+def ready():
+    return [w for w in WONDERS if (ART / w / f"{w}.json").is_file()]
+
+
+def print_of(wonder):
+    """Changes with the wonder's files and with this script. A half unpacked file has another size, so it counts too."""
+    files = sorted(f for f in (ART / wonder).rglob("*") if f.is_file() and not f.name.startswith("."))
+    return f"{BUILD} " + hashlib.sha1("\n".join(f"{f.relative_to(ART)} {f.stat().st_size}" for f in files).encode()).hexdigest()[:12]
+
+
+# zoomies_runner runs this script again whenever VERSION is another than last time, so also after a new pack.
+VERSION = " ".join([str(BUILD), *(f"{w}:{print_of(w).split()[1]}" for w in ready())])
 
 edit = unreal.MaterialEditingLibrary
 library = unreal.EditorAssetLibrary
@@ -90,7 +106,7 @@ struct Cloth
     float Cloud(float2 P) { return Noise(P) * 0.5f + Noise(P * 2.03f + 7.1f) * 0.27f + Noise(P * 4.1f + 3.7f) * 0.15f + Noise(P * 8.3f) * 0.08f; }
 } N;
 """
-# Corner: the colour painted on the shape. The importer stores it as sRGB, so it is turned back into light first.
+# Corner: the colour painted on the shape. The importer keeps it linear (GLTFMeshFactory.cpp), so CornerGamma is 1.
 # Second: openness to the light, and the share of verdigris on bronze.
 SURFACE = NOISE + """
 float3 Painted = lerp(float3(1.0f, 1.0f, 1.0f), pow(max(Corner, 0.0001f), CornerGamma), HasCorner);
@@ -135,6 +151,43 @@ float Lick = N.Cloud(float2(P.x * 2.6f, P.y * 2.2f - Time * 2.3f));
 float Body = saturate((Wide - abs(P.x)) / 0.22f + (Lick - 0.62f) * 2.4f * saturate(P.y * 2.0f));
 Body *= saturate((1.0f - P.y) * 5.0f) * saturate((1.0f - abs(P.x)) * 6.0f);
 return lerp(float3(1.0f, 0.16f, 0.015f), float3(1.0f, 0.62f, 0.20f), Body * Body) * Body * Body * Glow;
+"""
+
+# The window of a gate. Eye runs from the sheet to the camera; Across, Down and Facing are how the sheet stands.
+# First where to look in the picture, which slides a little against the ring as one moves past, then what one sees.
+WINDOW_LOOK = """
+float2 P = (UV * 2.0f - 1.0f) * 1.18f;
+float R = length(P);
+float3 Way = float3(dot(Eye, Across.rgb), dot(Eye, Down.rgb), dot(Eye, Facing.rgb));
+float Side = Way.z < 0.0f ? -1.0f : 1.0f;
+float2 Slide = clamp(Way.xy / max(abs(Way.z), 0.05f), -1.0f, 1.0f) * -0.10f;
+float2 Look = (P + Slide) * float2(Side, 1.35f / Aspect) * 0.92f;
+Look += 0.006f * float2(sin(P.y * 14.0f + Time * 1.7f), cos(P.x * 12.0f + Time * 1.4f)) * smoothstep(0.35f, 0.95f, R);
+return clamp(Look * 0.5f + 0.5f, 0.004f, 0.996f);
+"""
+WINDOW = """
+float2 P = (UV * 2.0f - 1.0f) * 1.18f;
+float R = length(P);
+float Angle = atan2(P.y, P.x);
+float W = R + 0.015f * sin(Angle * 7.0f + Time * 2.0f) + 0.009f * sin(Angle * 13.0f - Time * 2.6f);
+float Inner = 1.0f - smoothstep(0.86f, 0.96f, W);
+float3 Energy = lerp(Warm.rgb, Cool.rgb, 0.5f + 0.5f * sin(Angle * 4.0f + Time * 1.1f));
+float A = (W - 0.94f) / 0.025f, B = (W - 0.99f) / 0.098f;
+float Rim = exp(-A * A), Halo = exp(-B * B);
+// Until the wonder behind it stands, light turns in the ring. The picture opens from the middle.
+float Swirl = 0.5f + 0.5f * sin(Angle * 3.0f + R * 9.0f - Time * 2.4f);
+float3 Closed = Energy * (0.10f + 0.55f * Swirl * Swirl * R);
+float Seen = Shown * smoothstep(0.0f, 0.25f, Open * 1.25f - R);
+Alpha = saturate(Inner * lerp(0.72f, 0.98f, Seen) + Rim + Halo * 0.5f);
+return lerp(Closed, Picture, Seen) * Inner + Energy * (Rim * 3.0f + Halo * 0.9f);
+"""
+SHAFT = """
+float X = abs(UV.x * 2.0f - 1.0f), Y = 1.0f - UV.y;
+float Soft = pow(saturate(1.0f - X), 1.6f);
+float Ribbons = 0.6f + 0.4f * sin(UV.x * 17.0f + Y * 10.0f - Time * 2.4f);
+float Rise = 0.65f + 0.35f * sin(Y * 18.0f - Time * 3.1f);
+float Ends = smoothstep(0.0f, 0.08f, Y) * (1.0f - smoothstep(0.70f, 1.0f, Y));
+return lerp(Warm.rgb, Cool.rgb, 0.45f + 0.45f * sin(Y * 6.28f - Time * 1.4f)) * Soft * Ribbons * Rise * Ends * Glow;
 """
 
 
@@ -193,6 +246,13 @@ class Graph:
         if not edit.connect_material_property(source, output, into) and not (output == "" and edit.connect_material_property(source, "return", into)):
             raise RuntimeError(f"{self.material.get_name()}: {into} could not be connected")
 
+    def shine(self, source, output=""):
+        """Light as bright on screen as its number says, 1 about white, whether the sun outside has 100,000 lux or ten."""
+        made = self.node(unreal.MaterialExpressionEyeAdaptationInverse)
+        if not edit.connect_material_expressions(source, output, made, ""):
+            raise RuntimeError(f"{self.material.get_name()}: the light could not be connected")
+        self.out(made, Property.MP_EMISSIVE_COLOR)
+
     def done(self):
         zoomies_runner.compile_material(self.material)
         library.save_loaded_asset(self.material)
@@ -213,7 +273,7 @@ def surface(name, plain, leaf=False, **settings):
         "Tone": g.node(unreal.MaterialExpressionPerInstanceCustomData3Vector, data_index=0, const_default_value=unreal.LinearColor(1, 1, 1, 1)),
         "Paint": g.color("Paint", 1, 1, 1), "DustColour": g.color("DustColour", .6, .45, .25),
     }
-    for key, value in dict(HasCorner=0, CornerGamma=2.2, Tile=2, Macro=0, Dust=0, Moss=0, RoughBase=1, MetalBase=0, Steep=1, Bronze=0, Shade=0).items():
+    for key, value in dict(HasCorner=0, CornerGamma=1, Tile=2, Macro=0, Dust=0, Moss=0, RoughBase=1, MetalBase=0, Steep=1, Bronze=0, Shade=0).items():
         inputs[key] = g.number(key, float(value))
     drawn = g.custom(SURFACE, inputs, Rough=Out.CMOT_FLOAT1, Metal=Out.CMOT_FLOAT1, Open=Out.CMOT_FLOAT1, Normal=Out.CMOT_FLOAT3)
     g.out(drawn, Property.MP_BASE_COLOR)
@@ -247,12 +307,54 @@ def make_masters():
     g.out(g.number("Roughness", .06), Property.MP_ROUGHNESS)
     made["water"] = g.done()
     g = Graph("M_WonderFlame", two_sided=True, blend_mode=unreal.BlendMode.BLEND_ADDITIVE, shading_model=unreal.MaterialShadingModel.MSM_UNLIT)
-    g.out(g.custom(FLAME, {"UV": g.node(unreal.MaterialExpressionTextureCoordinate), "Time": g.node(unreal.MaterialExpressionTime), "Glow": g.number("Glow", 45.0)}), Property.MP_EMISSIVE_COLOR)
+    g.shine(g.custom(FLAME, {"UV": g.node(unreal.MaterialExpressionTextureCoordinate), "Time": g.node(unreal.MaterialExpressionTime), "Glow": g.number("Glow", 6.0)}))
     made["flame"] = g.done()
     made["fire"] = bring_meshes(HERE.parent / "Plain" / "flame.gltf", f"{ROOT}/Materials/Flame").get("SM_Flame")
     if not made["fire"]:
         raise RuntimeError("the flame's shape did not import")
+    make_gates(made["solid"], plain)
     return made
+
+
+def find_masters():
+    """The masters that an earlier run made, or nothing if one is missing."""
+    names = dict(solid="M_Wonder", both="M_WonderBothSides", cut="M_WonderCut", leaf="M_WonderLeaf", clear="M_WonderClear", water="M_WonderWater", flame="M_WonderFlame", fire="Flame/SM_Flame")
+    made = {kind: unreal.load_asset(path) for kind, path in ((k, f"{ROOT}/Materials/{n}") for k, n in names.items()) if library.does_asset_exist(path)}
+    return made if len(made) == len(names) and library.does_asset_exist(f"{ROOT}/Portals/MI_PortalGold") else None
+
+
+def make_gates(stone, plain):
+    """What the portals on Earth and the gates back look like. AZoomiesPortal looks for these names."""
+    folder, unlit = f"{ROOT}/Portals", dict(two_sided=True, shading_model=unreal.MaterialShadingModel.MSM_UNLIT)
+    g = Graph("M_Portal", blend_mode=unreal.BlendMode.BLEND_TRANSLUCENT, **unlit)
+    uv, time = g.node(unreal.MaterialExpressionTextureCoordinate), g.node(unreal.MaterialExpressionTime)
+    look = g.custom(WINDOW_LOOK, {
+        "UV": uv, "Time": time, "Eye": g.node(unreal.MaterialExpressionCameraVectorWS), "Aspect": g.number("Aspect", 1.4),
+        "Across": g.color("Across", 1, 0, 0), "Down": g.color("Down", 0, 0, -1), "Facing": g.color("Facing", 0, 1, 0)}, Out.CMOT_FLOAT2)
+    seen = g.map("Picture", plain["color"], Sampler.SAMPLERTYPE_COLOR)
+    if not edit.connect_material_expressions(look, "", seen, "UVs"):
+        raise RuntimeError("M_Portal: the picture could not be connected")
+    window = g.custom(WINDOW, {
+        "UV": uv, "Time": time, "Picture": (seen, "RGB"), "Open": g.number("Open", 0.0), "Shown": g.number("Shown", 1.0),
+        "Warm": g.color("Warm", .28, .92, .86), "Cool": g.color("Cool", 1, .78, .32)}, Alpha=Out.CMOT_FLOAT1)
+    g.shine(window)
+    g.out(window, Property.MP_OPACITY, "Alpha")
+    portal = g.done()
+    g = Graph("M_Shaft", blend_mode=unreal.BlendMode.BLEND_ADDITIVE, **unlit)
+    g.shine(g.custom(SHAFT, {
+        "UV": g.node(unreal.MaterialExpressionTextureCoordinate), "Time": g.node(unreal.MaterialExpressionTime),
+        "Warm": g.color("Warm", .28, .92, .86), "Cool": g.color("Cool", 1, .78, .32), "Glow": g.number("Glow", .5)}))
+    shaft = g.done()
+
+    made = [instance(stone, folder, "MI_PortalGold", {"MetalBase": 1, "RoughBase": .24}, {"Paint": (.96, .66, .22), "Glow": (.05, .03, .006)}),
+            instance(portal, folder, "MI_PortalHome", {"Shown": 0, "Open": 1}, {"Warm": (.25, .62, 1), "Cool": (.80, .95, 1)})]
+    for wonder, (warm, cool) in SHINE.items():
+        view = picture(HERE.parent / "Plain" / f"T_Portal_{wonder.title()}.jpg", folder, "color")
+        colors = {"Warm": warm, "Cool": cool}
+        made += [instance(portal, folder, f"MI_Portal_{wonder.title()}", colors=colors, maps={"Picture": view}),
+                 instance(shaft, folder, f"MI_Shaft_{wonder.title()}", colors=colors)]
+    for one in made:
+        library.save_loaded_asset(one)
 
 
 def instance(parent, folder, name, numbers=(), colors=(), maps=()):
@@ -307,7 +409,7 @@ def bring_meshes(source, folder):
     """All shapes of a glTF file as static meshes, by name, without its materials."""
     pipeline = unreal.InterchangeGenericAssetsPipeline()
     tell(pipeline, use_source_name_for_asset=False, asset_type_sub_folders=False, scene_name_sub_folder=False)
-    tell(pipeline.get_editor_property("mesh_pipeline"), import_static_meshes=True, import_skeletal_meshes=False, combine_static_meshes=False, build_nanite=True, generate_lightmap_u_vs=False, collision=False, import_collision=False)
+    tell(pipeline.get_editor_property("mesh_pipeline"), import_static_meshes=True, import_skeletal_meshes=False, build_nanite=True, generate_lightmap_u_vs=False, collision=False)
     tell(pipeline.get_editor_property("common_meshes_properties"), recompute_normals=False, recompute_tangents=True, use_mikk_t_space=True, use_full_precision_u_vs=True, vertex_color_import_option=unreal.InterchangeVertexColorImportOption.IVCIO_REPLACE)
     looks = pipeline.get_editor_property("material_pipeline")
     tell(looks, import_materials=False)
@@ -335,21 +437,26 @@ def bring_shapes(wonder, book, materials):
     for part in book["parts"]:
         mesh, look = found[part["name"]], book["materials"][part["material"]]
         mesh.set_material(0, materials[part["material"], part["tinted"]])
-        nanite = mesh.get_editor_property("nanite_settings")
+        # Any change here builds the shape again, so only where the importer's choice doesn't fit.
         clear = look["mode"] == "BLEND"                                         # Nanite can't draw what one sees through
-        tell(nanite, enabled=not clear, **({"shape_preservation": unreal.NaniteShapePreservation.PRESERVE_AREA} if look["leaf"] else {}))
-        mesh.set_editor_property("nanite_settings", nanite)
-        body = mesh.get_editor_property("body_setup")
-        if body and not look["leaf"]:
-            body.set_editor_property("collision_trace_flag", unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE)
+        if clear or look["leaf"]:
+            nanite = mesh.get_editor_property("nanite_settings")
+            tell(nanite, **({"enabled": False} if clear else {"shape_preservation": unreal.NaniteShapePreservation.PRESERVE_AREA}))
+            mesh.set_editor_property("nanite_settings", nanite)
+        if not look["leaf"] and not unreal.ZoomiesWonderBook.make_solid(mesh):
+            raise RuntimeError(f"{part['name']} could not be made solid")
         library.save_loaded_asset(mesh)
     return found
 
 
-# --- The level --------------------------------------------------------------------
+# --- The book --------------------------------------------------------------------
 
 def vector(p):
     return unreal.Vector(*wonder_places.point(p))
+
+
+def linear(rgb, times=1.0):
+    return unreal.LinearColor(*(max(0.0, v) * times for v in rgb[:3]), 1)
 
 
 def spot(row):
@@ -357,114 +464,90 @@ def spot(row):
     return unreal.Transform(location=unreal.Vector(*at), rotation=unreal.Quat(*turn).rotator(), scale=unreal.Vector(*size)), tint
 
 
-def build(wonder, book, shapes, masters):
-    levels, actors = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem), unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
-    path = f"{ROOT}/Maps/{wonder.title()}"
-    if library.does_asset_exist(path):
-        library.delete_asset(path)
-    if not levels.new_level(path):
-        raise RuntimeError(f"{path} could not be made")
-
-    def put(kind, at=(0, 0, 0), pitch=0.0, yaw=0.0):
-        made = actors.spawn_actor_from_class(kind, vector(at), unreal.Rotator(roll=0.0, pitch=pitch, yaw=yaw))
-        if not made:
-            raise RuntimeError(f"{kind} could not be placed")
-        return made
-
-    monument = put(unreal.ZoomiesWonder)
-    monument.set_actor_label(wonder.title())
+def write(wonder, book, shapes, masters):
+    """Everything in its place, for AZoomiesWonder to build from while the game runs."""
+    title = wonder.title()
+    made = tools.create_asset(f"DA_{title}", f"{ROOT}/{title}", unreal.ZoomiesWonderBook, unreal.DataAssetFactory())
+    if not made:
+        raise RuntimeError(f"DA_{title} could not be made")
     for part in book["parts"]:
         spots = [spot(row) for row in part["places"]]
-        tints = [unreal.LinearColor(*(tint or (1, 1, 1)), 1) for _, tint in spots] if any(tint for _, tint in spots) else []
-        solid = not book["materials"][part["material"]]["leaf"]
-        if not monument.add_part(part["name"], shapes[part["name"]], [t for t, _ in spots], tints, solid):
-            raise RuntimeError(f"{part['name']} could not be placed")
+        tints = [linear(tint or (1, 1, 1)) for _, tint in spots] if any(tint for _, tint in spots) else []
+        made.add_part(shapes[part["name"]], [t for t, _ in spots], tints, not book["materials"][part["material"]]["leaf"])
 
-    folder, plane = f"{ROOT}/{wonder.title()}/Materials", unreal.load_asset("/Engine/BasicShapes/Plane")
+    folder = f"{ROOT}/{title}/Materials"
     # Water: a flat sheet, one metre across before it is stretched.
     for index, e in enumerate(e for e in book["effects"] if e["name"] in WATER and e["box"]):
         low, high = e["box"]
         width, depth = high[0] - low[0], high[2] - low[2]
-        look = instance(masters["water"], folder, f"MI_{wonder.title()}_Water{index}", colors={"Deep": WATER[e["name"]], "Size": (width, depth, 0)})
-        sheet = put(unreal.StaticMeshActor, ((low[0] + high[0]) / 2, low[1], (low[2] + high[2]) / 2))
-        sheet.set_actor_label(e["name"])
-        sheet.set_actor_scale3d(unreal.Vector(width, depth, 1))
-        body = sheet.get_editor_property("static_mesh_component")
-        body.set_static_mesh(plane)
-        body.set_material(0, look)
-        sheet.set_editor_property("tags", ["ZoomiesWater", "Water"])
+        look = instance(masters["water"], folder, f"MI_{title}_Water{index}", colors={"Deep": WATER[e["name"]], "Size": (width, depth, 0)})
+        made.add_water(vector(((low[0] + high[0]) / 2, low[1], (low[2] + high[2]) / 2)), unreal.Vector2D(width, depth), look)
 
     # Fires: a flame of three crossed sheets, and a light each.
-    flames = [e["values"] for e in book["effects"] if "uFoot" in e["values"] and "uSize" in e["values"]]
-    if flames:
-        look, sheets = instance(masters["flame"], folder, f"MI_{wonder.title()}_Flame"), []
-        for foot, (wide, tall) in ((v["uFoot"], v["uSize"]) for v in flames):
-            x, y, z = foot
-            sheets.append(unreal.Transform(location=vector(foot), rotation=unreal.Rotator(roll=0.0, pitch=0.0, yaw=x * 37.0 % 60.0), scale=unreal.Vector(wide * 2, wide * 2, tall)))
-            lamp = put(unreal.PointLight, (x, y + tall * .45, z)).get_editor_property("point_light_component")
-            tell(lamp, intensity_units=unreal.LightUnits.CANDELAS, intensity=6.0 * wide * tall, attenuation_radius=600.0 * (tall ** .5) + 1200.0, source_radius=wide * 40.0, light_color=unreal.Color(r=255, g=150, b=66, a=255), cast_shadows=tall > 4, mobility=unreal.ComponentMobility.MOVABLE)
-        fires = monument.add_part("Flames", masters["fire"], sheets, [], False)
-        fires.set_material(0, look)
-        fires.set_editor_property("cast_shadow", False)
+    made.set_flame(masters["fire"], masters["flame"])
+    for e in book["effects"]:
+        if "uFoot" in e["values"] and "uSize" in e["values"]:
+            (x, y, z), (wide, tall) = e["values"]["uFoot"], e["values"]["uSize"]
+            made.add_fire(vector((x, y, z)), wide, tall)
+            made.add_lamp(vector((x, y + tall * .45, z)), linear((1, .305, .055)), 6.0 * wide * tall, 600.0 * tall ** .5 + 1200.0, tall > 4, False)
 
-    light(wonder, book, put)
-    at, to = START[wonder]
-    pitch, yaw = wonder_places.aim(at, to)
-    put(unreal.PlayerStart, at, 0.0, yaw)
-    # Play in this level alone flies a plain camera, without the Earth.
-    unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world().get_world_settings().set_editor_property("default_game_mode", unreal.GameModeBase)
-    levels.save_current_level()
-
-
-def light(wonder, book, put):
     night, fog = wonder in NIGHT, book["fog"] or {"color": [.5, .55, .6], "density": .0005}
     for l in book["lights"]:
         if l["type"] == "DirectionalLight":
             pitch, yaw = wonder_places.aim(l["at"], l["target"])
-            sun = put(unreal.DirectionalLight, (0, 100, 0), pitch, yaw).get_editor_property("directional_light_component")
-            r, g, b = (int(255 * min(1, max(0, v)) ** (1 / 2.2)) for v in l["color"])
-            tell(sun, intensity=l["intensity"] * (.12 if night else 1.6), light_color=unreal.Color(r=r, g=g, b=b, a=255), atmosphere_sun_light=not night, light_source_angle=.6, mobility=unreal.ComponentMobility.MOVABLE)
-        elif l["type"] == "PointLight":
-            lamp = put(unreal.PointLight, l["at"]).get_editor_property("point_light_component")
-            r, g, b = (int(255 * min(1, max(0, v)) ** (1 / 2.2)) for v in l["color"])
-            tell(lamp, intensity_units=unreal.LightUnits.CANDELAS, intensity=l["intensity"] * 4, attenuation_radius=l.get("distance", 50) * 100, light_color=unreal.Color(r=r, g=g, b=b, a=255), mobility=unreal.ComponentMobility.MOVABLE)
-    if not night:
-        put(unreal.SkyAtmosphere)
-    sky = put(unreal.SkyLight).get_editor_property("light_component")
-    tell(sky, mobility=unreal.ComponentMobility.MOVABLE, real_time_capture=not night, intensity=.25 if night else 1.0)
-    if night:
-        tell(sky, light_color=unreal.Color(r=90, g=120, b=190, a=255))
-    haze = put(unreal.ExponentialHeightFog).get_editor_property("component")
-    tell(haze, fog_density=fog["density"] * 12, fog_height_falloff=.06, fog_inscattering_luminance=unreal.LinearColor(*(v * (.04 if night else .25) for v in fog["color"]), 1), enable_volumetric_fog=True)
-    finish = put(unreal.PostProcessVolume)
-    finish.set_editor_property("unbound", True)
-    settings = finish.get_editor_property("settings")
-    tell(settings, override_auto_exposure_bias=True, auto_exposure_bias=-2.0 if night else .3, override_bloom_intensity=True, bloom_intensity=.6)
-    finish.set_editor_property("settings", settings)
+            made.set_air(unreal.Rotator(roll=0.0, pitch=pitch, yaw=yaw), linear(l["color"]), l["intensity"] * (.26 if night else 1.6), linear(fog["color"], .04 if night else .25), fog["density"] * 12, night)
+        elif l["type"] in ("PointLight", "SpotLight"):
+            made.add_lamp(vector(l["at"]), linear(l["color"]), l["intensity"] * 4, l.get("distance", 50) * 100.0, False, l["type"] == "SpotLight")
+    made.set_editor_property("made_from", print_of(wonder))
+    return made
+
+
+def clear(*folders):
+    for folder in folders:
+        path = f"{ROOT}/{folder}"
+        if library.does_directory_exist(path) and library.list_assets(path, recursive=True) and not library.delete_directory(path):
+            raise RuntimeError(f"{path} could not be cleared")
+
+
+def is_made(wonder):
+    path = f"{ROOT}/{wonder.title()}/DA_{wonder.title()}"
+    if not library.does_asset_exist(path):
+        return False
+    book = unreal.load_asset(path)
+    return bool(book) and str(book.get_editor_property("made_from")) == print_of(wonder)
 
 
 def run():
     importlib.reload(wonder_places)
-    ready = [w for w in WONDERS if (ART / w / f"{w}.json").is_file()]
-    if not ready:
-        raise RuntimeError(f"The wonders' files are missing. Unzip them into {ART}")
-    levels = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
-    levels.load_level("/Engine/Maps/Entry")                                      # so that no level to be replaced is open
-    for old in ("Materials", *(w.title() for w in ready)):                         # Stone stays: it is the same for all
-        if library.does_directory_exist(f"{ROOT}/{old}"):
-            library.delete_directory(f"{ROOT}/{old}")
-    masters = make_masters()
-    with unreal.ScopedSlowTask(len(ready) * 3, "Earth Zoomies: building the wonders") as progress:
-        progress.make_dialog(False)
-        for wonder in ready:
+    there = ready()
+    due = [w for w in there if not is_made(w)]
+    if not there:
+        unreal.log(f"Earth Zoomies: no wonders in {ART}, so their gates stay away")
+        return
+    masters = find_masters()
+    if not masters or any(library.does_asset_exist(f"{ROOT}/{w.title()}/DA_{w.title()}") and not str(unreal.load_asset(f"{ROOT}/{w.title()}/DA_{w.title()}").get_editor_property("made_from")).startswith(f"{BUILD} ") for w in WONDERS):
+        due = there                                                               # the materials change, so all that wear them do too
+        clear(*(w.title() for w in WONDERS), "Portals", "Materials")
+        masters = make_masters()
+    failed = []
+    for wonder in due:
+        try:
+            clear(wonder.title())
             book = json.loads((ART / wonder / f"{wonder}.json").read_text())
-            progress.enter_progress_frame(1, f"{wonder.title()}: materials")
+            missing = [uri for m in book["materials"].values() for uri in m["maps"].values() if uri and not ((ART if uri.startswith("stone/") else ART / wonder) / uri).is_file()]
+            if missing:
+                raise RuntimeError(f"{len(missing)} pictures are missing, such as {missing[0]}. Unzip the pack again")
+            unreal.log(f"Earth Zoomies: making {wonder}, {len(book['parts'])} shapes. This takes a few minutes")
             materials = dress(wonder, book, masters)
-            progress.enter_progress_frame(1, f"{wonder.title()}: {len(book['parts'])} shapes")
             shapes = bring_shapes(wonder, book, materials)
-            progress.enter_progress_frame(1, f"{wonder.title()}: putting everything in its place")
-            build(wonder, book, shapes, masters)
+            made = write(wonder, book, shapes, masters)
             library.save_directory(f"{ROOT}/{wonder.title()}")
-            unreal.log(f"Earth Zoomies: {wonder} is in, as {ROOT}/Maps/{wonder.title()}")
-            unreal.SystemLibrary.collect_garbage()
-    levels.load_level("/Engine/Maps/Entry")
+            library.save_loaded_asset(made)
+            unreal.log(f"Earth Zoomies: {wonder} is in")
+        except Exception as problem:                                              # the others can still be made
+            failed.append(f"{wonder}: {problem}")
+            unreal.log_error(f"Earth Zoomies: {wonder} was not made: {problem}")
+            clear(wonder.title())
+        unreal.SystemLibrary.collect_garbage()
+    if failed:
+        raise RuntimeError("; ".join(failed))

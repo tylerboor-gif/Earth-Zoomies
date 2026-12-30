@@ -2,12 +2,17 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+
 #include "ZoomiesWonder.generated.h"
 
 class UInstancedStaticMeshComponent;
-class UStaticMesh;
+class ULightComponentBase;
+class USceneComponent;
+class USpotLightComponent;
+class UPostProcessComponent;
+class UZoomiesWonderBook;
 
-/** One wonder: every shape once, with all the places where it stands. Filled in the editor by zoomieswonders_setup.py. */
+/** One wonder, standing. It builds itself from its book a little each frame, so that the flight goes on smoothly meanwhile. */
 UCLASS()
 class ZOOMIESWONDERS_API AZoomiesWonder : public AActor
 {
@@ -16,7 +21,30 @@ class ZOOMIESWONDERS_API AZoomiesWonder : public AActor
 public:
 	AZoomiesWonder();
 
-	/** Places are relative to the wonder's middle. Tints are empty, or one colour for each place; materials read them as custom data 0 to 2. */
-	UFUNCTION(BlueprintCallable, Category = "Zoomies")
-	UInstancedStaticMeshComponent* AddPart(FName PartName, UStaticMesh* Mesh, const TArray<FTransform>& Places, const TArray<FLinearColor>& Tints, bool bSolid);
+	void Build(UZoomiesWonderBook* InBook);
+	/** All of it stands. */
+	bool IsWhole() const { return Book && NextPart >= NumParts; }
+	/** 0 to 1. */
+	float GetProgress() const;
+	/** Its own sun, sky, fog, lamps and picture settings. Off until someone is inside, because they would light the Earth too. */
+	void SetLit(bool bOn);
+
+	virtual void Tick(float Seconds) override;
+
+private:
+	bool AddSome();
+	void AddWaterAndFire();
+	void AddAir();
+
+	UPROPERTY() TObjectPtr<UZoomiesWonderBook> Book;
+	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Part;
+	/** What SetLit shows and hides. */
+	UPROPERTY() TArray<TObjectPtr<USceneComponent>> Air;
+	UPROPERTY() TArray<TObjectPtr<USpotLightComponent>> Beams;
+	UPROPERTY() TObjectPtr<UPostProcessComponent> Picture;
+
+	int32 NumParts = 0;
+	int32 NextPart = 0;
+	int32 NextPlace = 0;
+	bool bLit = false;
 };

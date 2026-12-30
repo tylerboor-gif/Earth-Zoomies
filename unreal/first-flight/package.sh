@@ -8,13 +8,9 @@ work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 [ -z "$(git status --porcelain -- .)" ] || { echo "Commit first: the package takes what Git has."; exit 1; }
 to=$work/$name; mkdir "$to"
 
-# The wonders stay out until something in the game leads to them; they are 0.9 GB.
-git ls-files -z -- . ':!:Tools' ':!:*/Tests/*' ':!:*/Tools/*' ':!:Plugins/ZoomiesWonders' ':!:first-flight' ':!:.gitignore' ':!:*/.gitignore' ':!:get-cesium.sh' ':!:README.md' ':!:*/README.md' \
+# The wonders themselves are downloads of their own, 1.3 GB together. start.sh adds the ones it finds in Downloads.
+git ls-files -z -- . ':!:Tools' ':!:*/Tests/*' ':!:*/Tools/*' ':!:first-flight' ':!:.gitignore' ':!:*/.gitignore' ':!:get-cesium.sh' ':!:README.md' ':!:*/README.md' \
 	| xargs -0 cp --parents -pt "$to"
-sed -i '/"ZoomiesWonders"/d' "$to/EarthZoomies.uproject"
-sed -i '/ZoomiesWonders/d' "$to/Config/DefaultGame.ini"
-# With their old dates, a newer package doesn't make a Mac build everything again.
-touch -r EarthZoomies.uproject "$to/EarthZoomies.uproject"; touch -r Config/DefaultGame.ini "$to/Config/DefaultGame.ini"
 cp -p first-flight/start.sh first-flight/icon.icns "$to/"
 sed "s/<number>/$number/g" "first-flight/READ ME.txt" > "$to/READ ME.txt"
 echo "first flight $number $(git rev-parse --short HEAD)" > "$to/package.txt"
