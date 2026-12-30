@@ -31,6 +31,9 @@ public:
 	void SetOn(bool bNowOn);
 	UFUNCTION(BlueprintPure, Category = "Laser")
 	bool IsOn() const { return bOn; }
+	/** For menus. The beam stays in sight but burns nothing and makes no sound; afterwards it goes on as it was. */
+	UFUNCTION(BlueprintCallable, Category = "Laser")
+	void SetPaused(bool bNowPaused);
 
 	FZoomiesLaserSwitched OnSwitched;
 
@@ -59,5 +62,6 @@ private:
 
 	TPimplPtr<struct FZoomiesLaserMind> Mind;
 	bool bOn = false;
+	bool bPaused = false;
 	float Glow = 0.f; // rises and fades, so switching isn't abrupt
 };
