@@ -1198,6 +1198,8 @@ try {
     byId('load-note').textContent = 'The graphics chip was reset. Reload the game to go on.'
     byId('load-note').hidden = false
     pause()
+    // The app can start over by itself, with the light picture. It gives up when that keeps happening.
+    tellApp('graphics-lost')
   })
   byId('graphics-reload').addEventListener('click', () => location.reload())
   world.setQuality(settings.quality)
@@ -1213,7 +1215,7 @@ try {
     characterProblem = 'The flyer cannot be drawn on this device, but you can still fly.'
   }
   updateScenery('open', 'Open scenery is active.')
-  const problem = characterProblem ?? (strained ? 'iOS closed the game, most likely to save memory, so it started again with the light picture.' : undefined)
+  const problem = characterProblem ?? (strained ? 'iOS stopped the game, most likely to save memory, so it started again with the light picture.' : undefined)
   if (problem) {
     byId('load-note').textContent = problem
     byId('load-note').hidden = false

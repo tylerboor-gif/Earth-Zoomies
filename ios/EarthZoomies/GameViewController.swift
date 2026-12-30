@@ -93,12 +93,23 @@ final class GameViewController: UIViewController {
         case "tap": (value as? String == "heavy" ? heavy : light).impactOccurred()
         case "playing": UIApplication.shared.isIdleTimerDisabled = value as? Bool ?? false
         case "share": share(value as? [String: String] ?? [:])
+        case "graphics-lost": startOver()
         case "key-load": return (KeyVault.load(), nil)
         case "key-save": return KeyVault.save(value as? String ?? "") ? (true, nil) : (nil, "The key could not be saved.")
         case "key-remove": return KeyVault.remove() ? (true, nil) : (nil, "The key could not be removed.")
         default: return (nil, "Unknown request")
         }
         return (true, nil)
+    }
+
+    /// iOS took the graphics away. The game can not go on, but it can start again and ask for less.
+    private func startOver() {
+        guard closures < 3 else { return }
+        closures += 1
+        #if DEBUG
+        NSLog("GAME graphics lost, closures %d", closures)
+        #endif
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.open() }
     }
 
     private func share(_ file: [String: String]) {
