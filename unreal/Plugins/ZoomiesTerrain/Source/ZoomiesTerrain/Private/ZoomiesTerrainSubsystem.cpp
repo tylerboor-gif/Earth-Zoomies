@@ -6,6 +6,7 @@
 #include "Async/Async.h"
 #include "../Core/LoopbackServer.h"
 #include "../Core/TerrainService.h"
+#include "../Core/Water.h"
 #include "ElevationPictures.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -13,6 +14,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Guid.h"
 #include "Misc/Paths.h"
+#include "StreetMap.h"
 #include "ZoomiesEarth.h"
 #include "ZoomiesGeo.h"
 #include "ZoomiesTerrainLog.h"
@@ -60,13 +62,21 @@ void UZoomiesTerrain::Initialize(FSubsystemCollectionBase& Collection)
 	const TSharedRef<const TArray<uint8>, ESPMode::ThreadSafe> Geoid = MakeShared<const TArray<uint8>, ESPMode::ThreadSafe>(ReadData(TEXT("ZoomiesCore"), TEXT("egm96-degree.bin")));
 	const bool bGeoid = Geoid->Num() == static_cast<int32>(Zoomies::GeoidBytes);
 
-	Pictures = MakeShared<FElevationPictures, ESPMode::ThreadSafe>();
+	Downloads = MakeShared<FQuietDownloads, ESPMode::ThreadSafe>();
+	const TSharedRef<FElevationPictures, ESPMode::ThreadSafe> Pictures = MakeShared<FElevationPictures, ESPMode::ThreadSafe>(Downloads.ToSharedRef());
 	ZoomiesTerrain::FHelpers Helpers;
-	Helpers.Fetch = [Pictures = Pictures](const ZoomiesTerrain::FPictureKey& Key, std::function<void(ZoomiesTerrain::FPixels)> Done) { Pictures->Fetch(Key, MoveTemp(Done)); };
-	Helpers.Work = [](std::function<void()> Do) { Async(EAsyncExecution::ThreadPool, [Do = MoveTemp(Do)] { Do(); }); };
+	Helpers.Fetch = [Pictures](const ZoomiesTerrain::FPictureKey& Key, std::function<void(ZoomiesTerrain::FPixels)> Done) { Pictures->Fetch(Key, MoveTemp(Done)); };
+	const auto Work = [](std::function<void()> Do) { Async(EAsyncExecution::ThreadPool, [Do = MoveTemp(Do)] { Do(); }); };
+	Helpers.Work = Work;
 	Helpers.SeaLevel = [Geoid, bGeoid](double Lat, double Lon) { return (bGeoid ? Zoomies::SeaLevel(Geoid->GetData(), Lat, Lon) : 0.0) - Sunk; };
-	Service = std::make_shared<ZoomiesTerrain::FTerrainService>(MoveTemp(Helpers), MoveTemp(Seas));
-	Async(EAsyncExecution::ThreadPool, [Pictures = Pictures] { Pictures->Tidy(); });
+	Service = std::make_shared<ZoomiesTerrain::FTerrainService>(MoveTemp(Helpers), Seas);
+	Async(EAsyncExecution::ThreadPool, [Pictures] { Pictures->Tidy(); });
+
+	ZoomiesTerrain::FWaterHelpers WaterHelpers;
+	WaterHelpers.Fetch = [Streets = MakeShared<FStreetMap, ESPMode::ThreadSafe>(Downloads.ToSharedRef())](int X, int Y, FStreetMap::FDone Done) { Streets->Fetch(X, Y, MoveTemp(Done)); };
+	WaterHelpers.Work = Work;
+	WaterHelpers.Ground = [Service = Service](const ZoomiesTerrain::FPictureKey& Key, std::function<void(ZoomiesTerrain::FSheetPtr)> Done) { Service->FindSheet(Key, MoveTemp(Done)); };
+	Water = std::make_shared<ZoomiesTerrain::FWaterService>(MoveTemp(WaterHelpers), MoveTemp(Seas));
 
 	// Other programs on this computer could ask too, and web pages as well. They don't know this word.
 	const std::string Folder = std::string("/") + TCHAR_TO_UTF8(*FGuid::NewGuid().ToString(EGuidFormats::Digits)) + "/";
@@ -101,10 +111,12 @@ void UZoomiesTerrain::Deinitialize()
 {
 	Url.Empty();
 	Server.Reset();
+	if (Water) Water->Stop();
+	Water.reset();
 	if (Service) Service->Stop();
 	Service.reset();
-	if (Pictures) Pictures->Stop();
-	Pictures.Reset();
+	if (Downloads) Downloads->Stop();
+	Downloads.Reset();
 	Super::Deinitialize();
 }
 
@@ -117,4 +129,27 @@ void UZoomiesTerrain::FindHeight(double Lon, double Lat, TFunction<void(double)>
 	{
 		AsyncTask(ENamedThreads::GameThread, [Height = Altitude + Sea, Done] { Done(Height); });
 	});
+}
+
+FZoomiesWater UZoomiesTerrain::FindWater(double Lon, double Lat) const
+{
+	static_assert(static_cast<int>(EZoomiesWater::River) == static_cast<int>(ZoomiesTerrain::EWaterKind::River));
+	FZoomiesWater Result;
+	if (!Water) return Result;
+	const ZoomiesTerrain::FWaterAnswer Answer = Water->Find(Lat, Lon);
+	Result.bKnown = Answer.bKnown;
+	Result.Kind = static_cast<EZoomiesWater>(Answer.Kind);
+	Result.Shore = Answer.Shore;
+	const UZoomiesEarth* Earth = Answer.bSurfaceKnown ? UZoomiesEarth::Get(this) : nullptr;
+	if (Earth)
+	{
+		Result.bSurfaceKnown = true;
+		Result.Surface = Answer.Altitude + Earth->SeaLevelAt(Lon, Lat);
+	}
+	return Result;
+}
+
+void UZoomiesTerrain::LookAhead(double Lon, double Lat, double Metres) const
+{
+	if (Water) Water->LookAhead(Lat, Lon, Metres);
 }

@@ -49,6 +49,26 @@ namespace ZoomiesTerrain
 			return Upper * (1.0 - Down) + Under * Down;
 		}
 
+		/** Sea, and nothing but sea for at least a cell all around: about 4 km. The map leaves out small islands. */
+		bool IsOpenSea(double Lat, double Lon) const
+		{
+			if (Rows.empty()) return false;
+			const int Column = int(std::floor((Lon + 180.0) / 360.0 * Width)), Row = int(std::floor((90.0 - Lat) / 180.0 * Height));
+			// Cells grow narrow towards the poles.
+			const int Reach = std::min(12, int(std::ceil(1.0 / std::max(0.05, std::cos(Lat * 0.017453292519943295)))));
+			for (int J = -1; J <= 1; ++J) for (int I = -Reach; I <= Reach; ++I) if (At(Column + I, Row + J) != 0.0) return false;
+			return true;
+		}
+
+		/** On the Caspian or its shore, whose water lies far below the oceans. */
+		bool IsCaspian(double Lat, double Lon) const
+		{
+			if (Rows.empty()) return false;
+			const double Level = At(int(std::floor((Lon + 180.0) / 360.0 * Width)), int(std::floor((90.0 - Lat) / 180.0 * Height)));
+			return Level == Caspian || Level == -35.0;
+		}
+		static constexpr double Caspian = -29.0;
+
 		/** Lower than any dry land on Earth. */
 		static constexpr double Lowest = -500.0;
 
@@ -56,7 +76,7 @@ namespace ZoomiesTerrain
 		double At(int Column, int Row) const
 		{
 			// Nothing, sea, a coast's neighbour, the Caspian, its neighbour. The neighbours make a slope instead of a step.
-			static constexpr double Levels[] = { Lowest, 0.0, -6.0, -29.0, -35.0 };
+			static constexpr double Levels[] = { Lowest, 0.0, -6.0, Caspian, -35.0 };
 			Column = (Column % Width + Width) % Width;
 			Row = std::clamp(Row, 0, Height - 1);
 			const auto First = Runs.begin() + Rows[Row], Last = Runs.begin() + Rows[Row + 1];
