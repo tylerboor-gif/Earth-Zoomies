@@ -141,7 +141,7 @@ int main(int Count, char** Words)
 	{
 		Host.Send(Words[3 + i]);
 		std::unique_lock<std::mutex> Lock(Mutex);
-		if (!Wake.wait_for(Lock, std::chrono::seconds(25), [&] { return Answers > i; })) { std::cout << "no answer\n"; return 1; }
+		if (!Wake.wait_for(Lock, std::chrono::seconds(120), [&] { return Answers > i; })) { std::cout << "no answer\n"; return 1; }
 	}
 	return 0;
 }

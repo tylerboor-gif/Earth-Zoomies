@@ -8,7 +8,7 @@ from pathlib import Path
 
 import unreal
 
-VERSION = 3
+VERSION = 4
 HOME = "/ZoomiesWorld/Materials"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -78,7 +78,7 @@ Colour *= lerp(float3(1.0f, 1.0f, 1.0f), float3(0.78f, 0.72f, 0.62f), 0.35f * sa
 # Kinds of ground from skin.js in the corner's fourth number: 32 asphalt, 33 dirt, 36 and 38 concrete, 37 the street.
 PAVING = """
 float Kind = Kinds * 255.0f;
-if (Kind > 35.5f && Kind < 36.5f || Kind > 37.5f)
+if ((Kind > 35.5f && Kind < 36.5f) || Kind > 37.5f)
 {
     float Slab = abs(frac(UV.y / 1.5f) - 0.5f) * 1.5f;
     Colour *= 1.0f - 0.35f * smoothstep(0.735f, 0.747f, Slab) * (1.0f - smoothstep(0.02f, 0.08f, fwidth(UV.y)));

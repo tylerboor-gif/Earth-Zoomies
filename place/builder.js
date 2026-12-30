@@ -14,7 +14,7 @@ import { Packer, addMesh, keyOf } from './pack.js'
 // Builds street tiles and keeps them, so that a building near the player can be asked for in full.
 const TILEJSON = 'https://tiles.openfreemap.org/planet'
 const HEIGHTS = 'https://elevation-tiles-prod.s3.amazonaws.com/terrarium'
-const CELLS = 64, SIZE = CELLS + 2, BLOCKS = 8, MOST = 6000
+const CELLS = 64, SIZE = CELLS + 2, RIM = 256, BLOCKS = 8, MOST = 6000
 const KINDS = ['other', 'house', 'rowhouse', 'garage', 'shed', 'barn', 'church', 'apartments', 'office', 'tower', 'shop', 'civic', 'warehouse', 'canopy', 'kiosk', 'pavilion', 'parking', 'greenhouse', 'silo', 'monument', 'arcade']
 const kept = new Map(), heights = new Map()
 let template
@@ -81,42 +81,58 @@ function merge(skins) {
   return { mesh: all, ranges }
 }
 
-/** The ground of a tile, bent exactly where the houses think it is, with a skirt that hides the step to whatever lies around. */
-function landOf(grid, wide, deep) {
-  const skin = new Skin(5000), at = Array.from({ length: SIZE }, (_, i) => Math.max(0, Math.min(1, (i - .5) / CELLS)))
+/** The heights along the four edges of a tile, 257 to each: north, south, west and east. */
+function rimOf(sample) {
+  const rim = new Float32Array((RIM + 1) * 4)
+  for (let k = 0; k <= RIM; k++) [[k / RIM, 0], [k / RIM, 1], [0, k / RIM], [1, k / RIM]].forEach((at, side) => { rim[side * (RIM + 1) + k] = sample(...at) })
+  return rim
+}
+
+/** The ground of a tile, bent exactly where the houses think it is. Only its last metre and a half runs to the exact heights of the edge,
+ *  where the tile next door and the wide land around meet it. A skirt hides what is left of a step. */
+function landOf(grid, rim, wide, deep) {
+  const skin = new Skin(12000), at = Array.from({ length: SIZE }, (_, i) => Math.max(1.5 / wide, Math.min(1 - 1.5 / wide, (i - .5) / CELLS)))
+  // As the houses read it. The outer samples lie half a cell outside.
   const height = (i, j) => {
-    const x0 = i ? Math.min(i, SIZE - 2) : 0, y0 = j ? Math.min(j, SIZE - 2) : 0
-    // The outer samples lie half a cell outside, so the edge is halfway to them.
-    const mean = (a, b) => (a + b) / 2, row = y => i === 0 || i === SIZE - 1 ? mean(grid[y * SIZE + x0], grid[y * SIZE + x0 + 1]) : grid[y * SIZE + i]
-    return j === 0 || j === SIZE - 1 ? mean(row(y0), row(y0 + 1)) : row(j)
+    const x = at[i] * CELLS + .5, y = at[j] * CELLS + .5, x0 = Math.min(Math.floor(x), SIZE - 2), y0 = Math.min(Math.floor(y), SIZE - 2), row = k => grid[k * SIZE + x0] + (grid[k * SIZE + x0 + 1] - grid[k * SIZE + x0]) * (x - x0)
+    return row(y0) + (row(y0 + 1) - row(y0)) * (y - y0)
   }
-  const point = (i, j) => [(at[i] - .5) * wide, (.5 - at[j]) * deep, height(i, j)]
-  const count = SIZE * SIZE
-  while (skin.room < count + SIZE * 8) skin.make(skin.room * 2)
-  for (let j = 0; j < SIZE; j++) for (let i = 0; i < SIZE; i++) {
-    const k = j * SIZE + i, [west, east] = [point(Math.max(0, i - 1), j), point(Math.min(SIZE - 1, i + 1), j)], [north, south] = [point(i, Math.max(0, j - 1)), point(i, Math.min(SIZE - 1, j + 1))]
-    const n = [-(east[2] - west[2]) / (east[0] - west[0]), -(north[2] - south[2]) / (north[1] - south[1]), 1], size = Math.hypot(...n)
-    skin.position.set(point(i, j), k * 3)
-    skin.normal.set(n.map(value => value / size), k * 3)
-    skin.uv.set([at[i], at[j]], k * 2)
+  const place = (u, v, up) => [(u - .5) * wide, (.5 - v) * deep, up], point = (i, j) => place(at[i], at[j], height(i, j))
+  while (skin.room < SIZE * SIZE + (RIM + 1) * 4 + RIM * 16) skin.make(skin.room * 2)
+  const corner = (position, uv, normal) => {
+    const k = skin.count++
+    skin.position.set(position, k * 3)
+    skin.normal.set(normal, k * 3)
+    skin.uv.set(uv, k * 2)
     skin.colour.set([92, 104, 66, 255], k * 4)
+    return k
   }
-  skin.count = count
+  for (let j = 0; j < SIZE; j++) for (let i = 0; i < SIZE; i++) {
+    const [west, east] = [point(Math.max(0, i - 1), j), point(Math.min(SIZE - 1, i + 1), j)], [north, south] = [point(i, Math.max(0, j - 1)), point(i, Math.min(SIZE - 1, j + 1))]
+    const n = [-(east[2] - west[2]) / (east[0] - west[0]), -(north[2] - south[2]) / (north[1] - south[1]), 1], size = Math.hypot(...n)
+    corner(point(i, j), [at[i], at[j]], n.map(value => value / size))
+  }
   const list = skin.lists[SLOTS.indexOf('Ground')] = []
   for (let j = 0; j < SIZE - 1; j++) for (let i = 0; i < SIZE - 1; i++) {
     const a = j * SIZE + i
     list.push(a, a + SIZE, a + SIZE + 1, a, a + SIZE + 1, a + 1)
   }
-  const edge = (p, q, n) => {
-    const uv = ([i, j]) => [at[i], at[j]], [a, b] = [point(...p), point(...q)]
-    skin.face('Ground', [a, b, [b[0], b[1], b[2] - 20], [a[0], a[1], a[2] - 20]], n, [uv(p), uv(q), uv(q), uv(p)], [92, 104, 66], 255)
-  }
-  for (let k = 0; k < SIZE - 1; k++) {
-    edge([k, 0], [k + 1, 0], [0, 1, 0])
-    edge([k, SIZE - 1], [k + 1, SIZE - 1], [0, -1, 0])
-    edge([0, k], [0, k + 1], [-1, 0, 0])
-    edge([SIZE - 1, k], [SIZE - 1, k + 1], [1, 0, 0])
-  }
+  // Along each edge a strip joins the grid's outer row to the finer row of the edge itself.
+  const last = SIZE - 1, sides = [[k => k, k => [k / RIM, 0], [0, 1, 0]], [k => last * SIZE + k, k => [k / RIM, 1], [0, -1, 0]], [k => k * SIZE, k => [0, k / RIM], [-1, 0, 0]], [k => k * SIZE + last, k => [1, k / RIM], [1, 0, 0]]]
+  sides.forEach(([inner, uvOf, outward], side) => {
+    const ends = Array.from({ length: RIM + 1 }, (_, k) => place(...uvOf(k), rim[side * (RIM + 1) + k])), nearest = k => Math.max(0, Math.min(last, Math.round(k / RIM * CELLS + .5)))
+    const outer = ends.map((end, k) => corner(end, uvOf(k), [...skin.normal.subarray(inner(nearest(k)) * 3, inner(nearest(k)) * 3 + 3)]))
+    // The north and east sides run the other way round than the south and west ones.
+    const face = side === 0 || side === 3 ? (a, b, c) => list.push(a, b, c) : (a, b, c) => list.push(a, c, b)
+    for (let i = 0, k = 0; i < last || k < RIM;) {
+      if (i === last || k < RIM && (k + 1) / RIM <= at[i + 1]) face(outer[k], inner(i), outer[++k])
+      else face(outer[k], inner(i), inner(++i))
+    }
+    for (let k = 0; k < RIM; k++) {
+      const [a, b] = [ends[k], ends[k + 1]]
+      skin.face('Ground', [a, b, [b[0], b[1], b[2] - 20], [a[0], a[1], a[2] - 20]], outward, [uvOf(k), uvOf(k + 1), uvOf(k + 1), uvOf(k)], [92, 104, 66], 255)
+    }
+  })
   return skin.finish()
 }
 
@@ -130,7 +146,7 @@ async function tile({ x, y, refinements, only }) {
     const grid = new Float32Array(SIZE * SIZE)
     for (let j = 0; j < SIZE; j++) for (let i = 0; i < SIZE; i++) grid[j * SIZE + i] = sample((i - .5) / CELLS, (j - .5) / CELLS)
     const busy = streets?.byteLength && (new VectorTile(new PbfReader(new Uint8Array(streets))).layers.poi?.length ?? 0) >= 120
-    return { streets, buildings, addresses, places: busy ? undefined : places, grid, incomplete: !buildings || !addresses }
+    return { streets, buildings, addresses, places: busy ? undefined : places, grid, rim: rimOf(sample), incomplete: !buildings || !addresses }
   })()
   const loaded = performance.now(), mesh = new PlaceMesh()
   const made = composeTile({ x, y, ...source, gridSize: SIZE, maximum: MOST, refinements, mesh })
@@ -184,7 +200,7 @@ async function tile({ x, y, refinements, only }) {
     packer.add('PROP', made.props)
     packer.add('CARS', made.cars)
     packer.add('BUSH', made.shrubs)
-    addMesh(packer, 'LAND', [0, 0], landOf(source.grid, made.wide, north))
+    addMesh(packer, 'LAND', [0, 0], landOf(source.grid, source.rim, made.wide, north))
   }
   while (kept.size > 11) kept.delete(kept.keys().next().value)
   kept.delete(`${x}/${y}`)
@@ -290,6 +306,15 @@ async function improve(surveys) {
     self.postMessage({ op: 'better', x: old.x, y: old.y, measured: Object.keys(found).length, ...await tile({ x: old.x, y: old.y, refinements, only }) })
   }
   self.postMessage({ id: answer, op: 'measure', found: Object.keys(surveys).length })
+}
+
+// Without its own compiler the script engine is some five times slower. The log should say so.
+{
+  const began = performance.now()
+  let sum = 0
+  for (let i = 0; i < 3e6; i++) sum = (sum + i * 7) % 1013
+  const spent = performance.now() - began
+  console.log(`Place builder: the engine test took ${Math.round(spent)} ms${spent > 60 ? ', which means homes will come slowly' : ''}, WebAssembly ${globalThis.WebAssembly ? 'is there' : 'is missing'}${sum < 0 ? '.' : ''}`)
 }
 
 self.onmessage = async ({ data: { id, op, ...job } }) => {
