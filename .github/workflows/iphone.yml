@@ -3,7 +3,7 @@ name: iPhone app
 on:
   workflow_dispatch:
   push:
-    paths: ['ios/**', 'src/phone/**', '.github/workflows/iphone.yml']
+    paths: ['ios/**', 'src/**', 'package-lock.json', '.github/workflows/iphone.yml']
 concurrency:
   group: iphone-${{ github.ref }}
   cancel-in-progress: true

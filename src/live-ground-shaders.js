@@ -123,7 +123,7 @@ void paint() {
     vec2 at = v_place.xy * u_yardFit.zw + u_yardFit.xy, inner = min(at, 1.0 - at);
     yard = u_yardReady * smoothstep(.004, .05, min(inner.x, inner.y));
     if (yard > 0.0) {
-      vec4 soft = texture(u_yardSoft, at), hard = texture(u_yardHard, at);
+      vec4 soft = texture(u_yardLand, vec3(at, 0.0)), hard = texture(u_yardLand, vec3(at, 1.0));
       float field = texture(u_yardPaved, at).r;
       float touch = 1.0 - smoothstep(45.0, 170.0, range);
       vec3 growing = pow(soft.rgb, vec3(2.2)), laid = pow(hard.rgb, vec3(2.2));

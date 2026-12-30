@@ -92,7 +92,7 @@ void main() {
   if (u_yardReady > 0.0 && u_live > .5) {
     vec2 at = p * u_yardFit.zw + u_yardFit.xy, inner = min(at, 1.0 - at);
     float yard = u_yardReady * smoothstep(.004, .05, min(inner.x, inner.y));
-    vec4 soft = textureLod(u_yardSoft, at, 0.0);
+    vec4 soft = textureLod(u_yardLand, vec3(at, 0.0), 0.0);
     vec3 seen = pow(soft.rgb, vec3(2.2));
     float lush = lushness(seen, soft.a);
     vec3 lawn = yardGround(seen, lush, 1.0, 1.0) * season * 1.12 / (SUN_COLOUR * max(u_sun.z, .2) + SKY_COLOUR);
@@ -100,7 +100,7 @@ void main() {
     colour = mix(colour, lawn, yard);
     // Dry grass is grass too. Only where all of it is bare is it desert or a flower bed.
     grows = mix(grows, 1.0 - smoothstep(.40, .75, soft.a), yard) * mix(1.0, smoothstep(.05, .35, lush + .25 * step(seen.r, .16)), yard);
-    float open = (1.0 - smoothstep(.36, .46, textureLod(u_yardPaved, at, 0.0).r)) * (1.0 - smoothstep(.5, .6, textureLod(u_yardHard, at, 0.0).a));
+    float open = (1.0 - smoothstep(.36, .46, textureLod(u_yardPaved, at, 0.0).r)) * (1.0 - smoothstep(.5, .6, textureLod(u_yardLand, vec3(at, 1.0), 0.0).a));
     soil = mix(soil, open, yard);
   }
   soil *= 1.0 - smoothstep(.10, .25, cover.r);

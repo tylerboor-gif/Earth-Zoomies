@@ -11,22 +11,22 @@ phones = [d for runtime, devices in sorted(json.load(sys.stdin)["devices"].items
 pick = [d for d in phones if d["name"].endswith("Pro")] or phones
 print(pick[-1]["udid"], file=sys.stdout); print(pick[-1]["name"], file=sys.stderr)')
 step() { echo "$(date +%T) $*"; }
+within() { perl -e 'alarm shift; exec @ARGV' "$@"; }  # a Mac has no timeout command
 step booting
 xcrun simctl boot "$phone" || true
-xcrun simctl bootstatus "$phone" -b > /dev/null
+within 330 xcrun simctl bootstatus "$phone" -b > /dev/null || echo "::notice::the simulator was slow to start"
 step installing
-xcrun simctl install "$phone" "$app"
+within 120 xcrun simctl install "$phone" "$app"
 step opening
-within() { perl -e 'alarm shift; exec @ARGV' "$@"; }  # a Mac has no timeout command
 opened=$SECONDS
 SIMCTL_CHILD_PLAY_AFTER=60 within 150 xcrun simctl launch --stdout="$shots/out.txt" --stderr="$shots/log.txt" "$phone" "$bundle" 2>&1 | tee "$shots/launch.txt" || echo "::notice::launch: $(tail -3 "$shots/launch.txt" | tr "\n" " ")"
 trap 'xcrun simctl shutdown "$phone" & sleep 5' EXIT
 picture=
-while ((SECONDS - opened < 240)); do
+while ((SECONDS - opened < 180)); do
   sleep 10
   # In the simulator the game's processes are ordinary ones, so their memory can be read.
   echo "$((SECONDS - opened)) s: $(ps -axo rss=,%cpu=,comm= | awk '/com.apple.WebKit|Earth Zoomies/ {n = split($0, part, /[.\/]/); printf "%s %d MB %d%%  ", part[n], $1 / 1024, $2}')" | tee -a "$shots/memory.txt"
-  if [[ -z $picture ]] && ((SECONDS - opened > 130)); then
+  if [[ -z $picture ]] && ((SECONDS - opened > 120)); then
     picture=taken
     within 40 xcrun simctl io "$phone" screenshot "$shots/drop.png" 2> /dev/null || echo "no picture"
   fi
@@ -37,3 +37,6 @@ tell() { echo "::notice::$1:%0A$(awk '{printf "%s%%0A", substr($0, 1, 300)}')"; 
 { grep -vF 'GAME ' "$shots/log.txt" || echo none; } | tail -20 | tell log
 awk 'NR % 2 == 0' "$shots/memory.txt" | tell memory
 (cd "$shots" && wc -c ./*) | tell files
+# This Mac has the limits of a real iPhone, which other test machines do not.
+if grep -qiE 'failed to link|failed to compile|MAX_[A-Z_]+' "$shots/log.txt"; then echo "::error::The graphics card refused a shader"; exit 1; fi
+grep -q 'GAME playing' "$shots/log.txt" || { echo "::error::The drop never started"; exit 1; }

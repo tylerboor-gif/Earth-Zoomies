@@ -3,7 +3,6 @@ import { Cartesian4, PixelDatatype, PixelFormat, Sampler, TextureMagnificationFi
 import { Turns } from '../turns.js'
 
 const TILEJSON = 'https://tiles.openfreemap.org/planet'
-const SHEETS = [['soft', PixelFormat.RGBA, 2], ['hard', PixelFormat.RGBA, 2], ['paved', PixelFormat.RED, 1]]
 const REST = 15000
 const FAR = 3000
 const FADE = 900
@@ -84,15 +83,16 @@ export class YardMaps {
     if (!next) return
     if (!next.sent) {
       next.sent = this.uploads.batch(context)
-      for (const [name, pixelFormat, coarse] of SHEETS) {
-        const width = next.width / coarse | 0, height = next.height / coarse | 0, data = next[name]
-        next.textures.push(next.sent.picture({
-          pixelFormat, pixelDatatype: PixelDatatype.UNSIGNED_BYTE,
-          source: { width, height, arrayBufferView: new Uint8Array(data.buffer, data.byteOffset, data.length) },
+      const { width, height, soft, hard, paved } = next, bytes = data => new Uint8Array(data.buffer, data.byteOffset, data.length)
+      next.textures = [
+        // What grows and what is laid, in one stack, because the ground already reads all the textures an iPhone allows.
+        next.sent.stack([bytes(soft), bytes(hard)], width / 2 | 0, height / 2 | 0),
+        next.sent.picture({
+          pixelFormat: PixelFormat.RED, pixelDatatype: PixelDatatype.UNSIGNED_BYTE, source: { width, height, arrayBufferView: bytes(paved) },
           sampler: new Sampler({ minificationFilter: TextureMinificationFilter.LINEAR_MIPMAP_LINEAR, magnificationFilter: TextureMagnificationFilter.LINEAR, maximumAnisotropy: 8 }),
-        }, texture => texture.generateMipmap()))
-        next[name] = undefined
-      }
+        }, texture => texture.generateMipmap()),
+      ]
+      next.soft = next.hard = next.paved = undefined
     }
     if (!next.sent.done) return
     const shown = this.current
@@ -105,13 +105,12 @@ export class YardMaps {
   uniforms(context, lat, lon, eastDegree, northDegree) {
     this.context = context
     const fit = new Cartesian4()
-    const sheet = index => () => this.current?.textures[index] ?? context.defaultTexture
+    const none = { _target: context._gl.TEXTURE_2D_ARRAY, _texture: null }
     return {
       u_yardReady: () => this.current ? Math.min(1, (performance.now() - this.current.born) / FADE) : 0,
       u_yardFit: () => this.current ? fitTo(this.current.bounds, lat, lon, eastDegree, northDegree, fit) : fit,
-      u_yardSoft: sheet(0),
-      u_yardHard: sheet(1),
-      u_yardPaved: sheet(2),
+      u_yardLand: () => this.current?.textures[0] ?? none,
+      u_yardPaved: () => this.current?.textures[1] ?? context.defaultTexture,
     }
   }
 

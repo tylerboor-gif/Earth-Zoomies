@@ -44,7 +44,7 @@ test('behind the title screen everything goes at once', () => {
 
 test('ground tiles share a shader whatever number of pictures they wear', () => {
   assert.deepEqual([0, 1, 5, 8].map(roomsFor), [8, 8, 8, 8])
-  assert.deepEqual([9, 15].map(roomsFor), [15, 15])
+  assert.deepEqual([9, 12].map(roomsFor), [12, 12])
   assert.equal(roomsFor(16), 16)
   const names = ['Alpha', 'NightAlpha', 'DayAlpha', 'Brightness', 'Contrast', 'Hue', 'Saturation', 'OneOverGamma', 'Split']
   const properties = Object.fromEntries([...names.map(name => `dayTexture${name}`), 'dayTextures', 'dayTextureTranslationAndScale',

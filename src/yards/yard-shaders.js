@@ -2,8 +2,8 @@
 export const yardShared = `
 uniform float u_yardReady;
 uniform vec4 u_yardFit;
-uniform sampler2D u_yardSoft;
-uniform sampler2D u_yardHard;
+// Its first layer is what grows, its second what is laid.
+uniform highp sampler2DArray u_yardLand;
 uniform sampler2D u_yardPaved;
 
 // Where the photograph lies in the shade of a tree it is nearly black, and blue. The trees here throw

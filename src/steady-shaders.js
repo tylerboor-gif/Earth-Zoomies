@@ -6,7 +6,8 @@ import { Cartesian4, ShadowMapShader, TerrainQuantization } from 'cesium'
 // tiles share one shader with room for every picture, and what differs is only numbers.
 
 // Rooms for pictures on one tile. Two sizes, so that common tiles need not carry the empty rooms of rare ones.
-export const ROOMS = [8, 15]
+// An iPhone, and Safari on a Mac, let a shader read 16 textures. The ground needs one for shadows and three for holes.
+export const ROOMS = [8, 12]
 // Haze is worked out for every tile below this height. It comes to nothing close by.
 const HAZE_BELOW = 50000
 
