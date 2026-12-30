@@ -5,8 +5,11 @@
 	"FriendlyName": "Zoomies Flight",
 	"Description": "How the flyer flies, falls, lands, runs and hits things.",
 	"Category": "Game",
-	"CanContainContent": false,
+	"CanContainContent": true,
 	"Modules": [
 		{ "Name": "ZoomiesFlight", "Type": "Runtime", "LoadingPhase": "Default" }
+	],
+	"Plugins": [
+		{ "Name": "ProceduralMeshComponent", "Enabled": true }
 	]
 }

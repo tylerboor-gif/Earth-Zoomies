@@ -63,6 +63,20 @@ namespace
 			return Asked ? Asked->GetSeaHeightAt(ToCm(At)) : At.z;
 		}
 
+		/** Water that says so, or ground that the map knows to be water: Google's sea is one skin with the land. */
+		bool IsWaterHere(const FHitResult& Hit, const FVector& Up) const
+		{
+			if (IsWater(Hit)) return true;
+			const UPrimitiveComponent* Component = Hit.GetComponent();
+			if (!Component || Component->Mobility == EComponentMobility::Movable && Component->IsSimulatingPhysics()) return false;
+			if (FVector::DotProduct(Hit.ImpactNormal, Up) < 0.5) return false;  // a quay or a hull
+			const IZoomiesPlanet* Asked = Cast<IZoomiesPlanet>(Planet.Get());
+			double Above = 0, Shore = 0;
+			if (!Asked || !Asked->GetWaterAt(Hit.ImpactPoint, Above, Shore)) return false;
+			// The two maps differ by a metre or two at the shore, and in height with the tide.
+			return Shore > 1.5 && Above < 2.5 && Above > -6;
+		}
+
 		FCollisionQueryParams Params() const
 		{
 			FCollisionQueryParams Out(SCENE_QUERY_STAT(ZoomiesFlight), false, Owner->GetOwner());
@@ -91,7 +105,7 @@ namespace
 			Out.normal = Same(Hit.Normal.GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector));
 			Out.inside = Hit.bStartPenetrating;
 			Out.depth = Hit.PenetrationDepth / 100;
-			Out.water = IsWater(Hit);
+			Out.water = IsWaterHere(Hit, Same(up(From)));
 			if (Component)
 			{
 				if (Component->IsSimulatingPhysics(Hit.BoneName))
@@ -123,7 +137,7 @@ namespace
 			Out.time = FMath::Max(0.0, FVector::Dist(At, Hit.ImpactPoint) / 100 - Feet) / Reach;
 			Out.point = ToMetres(Hit.ImpactPoint);
 			Out.normal = Same(Hit.ImpactNormal);
-			Out.water = IsWater(Hit);
+			Out.water = IsWaterHere(Hit, -Same(Down));
 			return true;
 		}
 
@@ -155,6 +169,8 @@ struct UZoomiesFlightComponent::FImpl
 	TArray<FPending> Pending;  // booms still on their way to the ground
 	double LastShock = -1;
 	bool bPlaced = false;
+	struct FUpgrade { TMap<FName, double> Times, Plus; };
+	TMap<FName, FUpgrade> Upgrades;
 };
 
 UZoomiesFlightComponent::UZoomiesFlightComponent()
@@ -184,9 +200,55 @@ void UZoomiesFlightComponent::StartDrop(FVector Location, FVector Heading)
 	Impl->bPlaced = true;
 	Impl->Pending.Reset();
 	Impl->LastShock = -1;
-	Impl->Flight.tune = GetDefault<UZoomiesFlightSettings>()->ToTuning();
+	Tune();
 	Impl->Flight.startDrop(ToMetres(Location), Same(Heading));
 	Show();
+}
+
+void UZoomiesFlightComponent::Launch(FVector Location, FVector VelocityCmPerSecond)
+{
+	PlaceAt(Location, VelocityCmPerSecond.IsNearlyZero() ? FVector::ForwardVector : VelocityCmPerSecond);
+	Impl->Flight.launch(ToMetres(Location), ToMetres(VelocityCmPerSecond));
+	Show();
+}
+
+void UZoomiesFlightComponent::SetUpgrade(FName Name, const TMap<FName, double>& Times, const TMap<FName, double>& Plus)
+{
+	zoomies::Tuning Tuning;
+	for (const TMap<FName, double>* Numbers : {&Times, &Plus})
+	{
+		for (const TPair<FName, double>& Entry : *Numbers)
+		{
+			if (!zoomies::numberNamed(Tuning, TCHAR_TO_UTF8(*Entry.Key.ToString())))
+			{
+				UE_LOG(LogTemp, Warning, TEXT("Zoomies Flight: the upgrade %s changes %s, which is no number of the flight."), *Name.ToString(), *Entry.Key.ToString());
+			}
+		}
+	}
+	Impl->Upgrades.Add(Name, {Times, Plus});
+	Tune();
+}
+
+void UZoomiesFlightComponent::ClearUpgrades()
+{
+	Impl->Upgrades.Reset();
+	Tune();
+}
+
+/** The numbers from Project Settings, with his upgrades on top. */
+void UZoomiesFlightComponent::Tune()
+{
+	zoomies::Tuning& Tuning = Impl->Flight.tune;
+	Tuning = GetDefault<UZoomiesFlightSettings>()->ToTuning();
+	const auto Each = [&Tuning](const TMap<FName, double>& Numbers, auto Change)
+	{
+		for (const TPair<FName, double>& Entry : Numbers)
+		{
+			if (double* Number = zoomies::numberNamed(Tuning, TCHAR_TO_UTF8(*Entry.Key.ToString()))) Change(*Number, Entry.Value);
+		}
+	};
+	for (const TPair<FName, FImpl::FUpgrade>& Upgrade : Impl->Upgrades) Each(Upgrade.Value.Times, [](double& Number, double By) { Number *= By; });
+	for (const TPair<FName, FImpl::FUpgrade>& Upgrade : Impl->Upgrades) Each(Upgrade.Value.Plus, [](double& Number, double By) { Number += By; });
 }
 
 void UZoomiesFlightComponent::PlaceAt(FVector Location, FVector Heading)
@@ -194,7 +256,7 @@ void UZoomiesFlightComponent::PlaceAt(FVector Location, FVector Heading)
 	Impl->bPlaced = true;
 	Impl->Pending.Reset();
 	Impl->LastShock = -1;
-	Impl->Flight.tune = GetDefault<UZoomiesFlightSettings>()->ToTuning();
+	Tune();
 	Impl->Flight.place(ToMetres(Location), Same(Heading));
 	Show();
 }
@@ -205,6 +267,7 @@ void UZoomiesFlightComponent::RebaseWorld(const FTransform& OldToNew)
 	Impl->Flight.rebase(Same(Turn.GetAxisX()), Same(Turn.GetAxisY()), Same(Turn.GetAxisZ()), ToMetres(OldToNew.GetTranslation()));
 	for (FImpl::FPending& Entry : Impl->Pending) Entry.Location = OldToNew.TransformPositionNoScale(Entry.Location);
 	Show();
+	OnRebased.Broadcast(OldToNew);
 }
 
 void UZoomiesFlightComponent::AddLook(double YawDegrees, double PitchDegrees)
@@ -262,7 +325,7 @@ void UZoomiesFlightComponent::TickComponent(float DeltaTime, ELevelTick TickType
 	Impl->World.Touched.Reset();
 	Impl->World.Ignored.RemoveAll([Now](const FUnrealWorld::FIgnored& Entry) { return Entry.Until < Now || !Entry.Component.IsValid(); });
 
-	Impl->Flight.tune = GetDefault<UZoomiesFlightSettings>()->ToTuning();
+	Tune();
 	Impl->Input.autoParachute = bParachuteOpensByItself;
 	Impl->Flight.waitForGround = bWaitForGround && Impl->World.Planet.IsValid();
 	Impl->Flight.tick(DeltaTime, Impl->Input);
@@ -298,6 +361,7 @@ void UZoomiesFlightComponent::Show()
 	State.Load = Pose.load;
 	State.Canopy = Pose.canopy;
 	State.Progress = Pose.progress;
+	State.Depth = Pose.depth;
 	State.TurnRate = FMath::RadiansToDegrees(Flight.yawRate());
 	State.bBoosting = Flight.boosting();
 	State.bOverWater = Flight.overWater();

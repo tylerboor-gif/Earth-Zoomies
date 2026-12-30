@@ -4,6 +4,10 @@ set -e
 cd "$(dirname "$0")/.."
 python3 Tools/tuning.py --check
 out="${TMPDIR:-/tmp}/zoomies-flight-test"
-${CXX:-c++} -std=c++20 -O1 -g -Wall -Wextra -Wshadow -Werror -Wno-missing-field-initializers -fsanitize=address,undefined \
-  Source/ZoomiesFlight/Core/Flight.cpp Source/ZoomiesFlight/Core/ChaseCamera.cpp Tests/flight_test.cpp -o "$out"
+flags="-std=c++20 -O1 -g -Wall -Wextra -Wshadow -Werror -Wno-missing-field-initializers -fsanitize=address,undefined"
+# The water's checks run beside the flight's. With a folder as argument they also write scenes for water_look.mjs.
+(${CXX:-c++} $flags Source/ZoomiesFlight/Core/WaterFx.cpp Tests/water_test.cpp -o "$out-water" && "$out-water" "$@") &
+water=$!
+${CXX:-c++} $flags Source/ZoomiesFlight/Core/Flight.cpp Source/ZoomiesFlight/Core/ChaseCamera.cpp Tests/flight_test.cpp -o "$out"
 "$out"
+wait $water

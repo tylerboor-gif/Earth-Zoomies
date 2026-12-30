@@ -850,7 +850,7 @@ void Flight::finishPose(double dt, Vec before) {
 
   const double slope = wet ? (mode_ == Mode::Underwater ? std::atan2(-sink_, std::max(1.5, speed)) : 0.0) : speed > 1 ? std::asin(clamp(dot(vel_, up_) / speed, -1, 1)) : 0;
   pose_.climb += (slope * (wet ? 1.0 : ramp(speed, 4, 25)) - pose_.climb) * closing(8, dt);
-  pose_.flat += ((flying ? ramp(speed, 12, 70) : wet ? std::max(ramp(speed, 0.5, 2.5), mode_ == Mode::Underwater ? 1.0 : 0.0) : opening_ ? 1.0 : 0.0) - pose_.flat) * closing(4, dt);
+  pose_.flat += ((flying ? ramp(speed, 12, 70) : wet ? ramp(std::max(speed, 0.8 * std::fabs(sink_)), 0.5, 2.5) : opening_ ? 1.0 : 0.0) - pose_.flat) * closing(4, dt);
   // Spread out in a long fall, and feet down again in time for the ground. The animation blends over the same speeds.
   const double down = -dot(vel_, up_);
   const bool skydiving = mode_ == Mode::Fall && !opening_ && down > 9;

@@ -16,16 +16,25 @@ How the flyer flies, falls, lands, runs and hits things, for the Unreal version.
 - Input: `AddLook` in degrees, `SetMove`, `SetRise` (also the jump), `SetBoost`, `SetBrake`, `PressParachute`.
 - Attach the character to the pawn's `Body`, standing along Z, facing X, its middle at the origin. `Body` already heads, climbs, banks and lies flat, so animations stay upright and add only the pose. `GetState()` has what they need.
 - With a planet set, he waits in the air wherever no ground has loaded below, and `GetState().bWaiting` says so. In flight he only stops sinking. Turn it off with `bWaitForGround`, for a scene that isn't on the globe.
+- `Launch(Location, Velocity)` throws him. `SetUpgrade(Name, Times, Plus)` changes tuning numbers by name until `ClearUpgrades()`. `ThunderKick` is 0 until an upgrade adds to it.
 - Sounds and effects: `OnFlightEvent`, `OnShock`, `OnSmash`.
 
 ## What the world has to provide
 
 - Solid things block the Pawn channel. Loose things simulate physics, with real masses.
-- Water has a physical material whose name contains `Water`, or the component tag `Water`.
+- Water has a physical material whose name contains `Water`, or the component tag `Water`. For ground that doesn't say so, like Google's, the planet answers `GetWaterAt`: only flat ground close to the water's height counts, so bridges, quays and ships stay solid.
 - `ZoomiesBreakable=40` as a component tag lets him burst through for 40 kilojoules. A building needs a component of its own, because he passes through the whole component for half a second.
 - Ramming and bursting through send point damage in kilojoules. Booms and hero landings send radial damage once per actor, in kilopascals of pressure where it stands.
 
+## Water
+
+- He hovers and skims over it. Flat and fast he skips, hard falls go under, and gentle ones or holding down put him in it. There he floats, swims, dives while down is held, climbs out at a shore or a quay up to 0.9 m high, and bursts out with the jump, or by looking up with Shift.
+- In the water his capsule stays on the surface, so shores still stop him. Only `Body` goes down, by `GetState().Depth`. So nothing needs a sea bed, and water has to be opaque to hide him.
+- `Core/WaterFx` works out the spray, wake, rings and splashes, `ZoomiesWaterFxComponent` draws them, and `Content/Python/zoomiesflight_setup.py` makes their materials. To see them without Unreal: `sh Tests/run.sh <folder> && node Tests/water_look.mjs <folder>`.
+
 ## Not proven yet
+
+- The water's materials pass Unreal's shader compiler, but have never been seen in Unreal.
 
 - It compiles on Unreal 5.9, but nobody has flown it yet.
 - The flight model has walked, sprinted, landed and dived on lumpy triangle ground with Unreal's own collision code, outside the engine. The real map, real buildings, and the cost of booms and slipstream in a full street are untested.
