@@ -49,8 +49,9 @@ class Pants {
   /**
    * @param wind what blows past him, m/s
    * @param floor how high the ground is, measured along `up`
+   * @param wet 1 in the water: the cloth floats, and goes slowly wherever the water goes
    */
-  void update(double dt, const Body& body, Point wind, Point up, double floor) {
+  void update(double dt, const Body& body, Point wind, Point up, double floor, double wet = 0) {
     read(body);
     const Point first = spot_[0].goal;
     if (!settled_ || size(first - spot_[0].before) > 0.9) {
@@ -58,7 +59,7 @@ class Pants {
       // Let it fall into its folds before anyone sees it.
       for (int k = 0; k < 90; k++) {
         if (k % 2 == 0) face(&Knot::at, &Knot::out);
-        step(body[0], wind, up, floor, 1);
+        step(body[0], wind, up, floor, 1, wet);
       }
       for (Knot& k : spot_) k.old = k.at;
       left_ = 0;
@@ -70,7 +71,7 @@ class Pants {
         clock_ += Step;
         for (Knot& knot : spot_) knot.old = knot.at;
         if (k % 2) face(&Knot::at, &Knot::out);
-        step(body[0], wind, up, floor, static_cast<double>(k) / steps);
+        step(body[0], wind, up, floor, static_cast<double>(k) / steps, wet);
       }
       if (steps)
         for (Knot& k : spot_) k.before = k.goal;
@@ -233,10 +234,10 @@ class Pants {
 
   static Point limited(Point p) { return {std::clamp(p.x, -Reach, Reach), std::clamp(p.y, -Reach, Reach), std::clamp(p.z, -Reach, Reach)}; }
 
-  void step(const Bone& hips, Point wind, Point up, double floor, double blend) {
+  void step(const Bone& hips, Point wind, Point up, double floor, double blend, double wet) {
     const double speed = size(wind), flutter = std::clamp(speed / 10, 0.0, 1.0);
     const double puff = .3 + 15 * std::clamp(speed / 20, 0.0, 1.0);  // air caught inside
-    const double drag = 3.4 / (1 + speed / 14), along = .9 / (1 + speed / 14);
+    const double thick = (1 + 2 * wet) / (1 + speed / 14), drag = 3.4 * thick, along = .9 * thick, weight = 9.8 * (1 - .96 * wet);
     for (int i = 0; i < count_; i++) {
       Knot& k = spot_[i];
       const Point goal = mix(k.before, k.goal, blend);
@@ -247,10 +248,10 @@ class Pants {
       const Point past = wind - (k.at - k.was) * (1 / Step);
       // Waves run down the cloth, faster in faster air.
       const Point& r = rest_[i];
-      const double beat = clock_ * (6 + speed * 1.1), far = r.y * 13, round = r.x * 9 + r.z * 11;
+      const double beat = clock_ * (6 + speed * 1.1) * (1 - .6 * wet), far = r.y * 13, round = r.x * 9 + r.z * 11;
       const double wave = flutter * (3 + speed * .95) * (std::sin(beat + far + round) + .6 * std::sin(beat * 1.7 + far * 1.9 - round * 1.6));
       // Cloth catches the air that meets it square on, and lets most of the rest slide by.
-      const Point pull = k.out * (dot(past, k.out) * drag + puff + wave) + past * along - up * 9.8;
+      const Point pull = k.out * (dot(past, k.out) * drag + puff + wave) + past * along - up * weight;
       const Point now = k.at;
       k.at = now + limited((now - k.was) * .985 + pull * (Step * Step));
       k.was = now;

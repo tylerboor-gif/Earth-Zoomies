@@ -1,4 +1,4 @@
-"""python3 tools/flyer/unreal/export.py <clips.json or -> <out folder>
+"""python3 tools/flyer/unreal/export.py <clips.json or -> <out folder> [names of swimming moves]
 Turns assets/flyer.glb into FBX files for Unreal: centimetres, one shared skeleton,
 body, clothes and hair apart, and one file per animation. The harem pants have a skeleton of their own,
 a bone for each crossing of a coarse net of cloth, and come with their pictures and FlyerPantsCage.h. Needs `pip install bpy`.
@@ -19,6 +19,8 @@ from scipy.cluster.vq import kmeans2
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import pants
+sys.path.insert(0, str(Path(__file__).parent))
+import swim
 
 here = Path(__file__).parent
 repo = here.parents[2]
@@ -446,7 +448,8 @@ def closed(frames, shortest, longest):
     return result, miss[end - shortest]
 
 
-for name, clip in clips.items():
+def recorded(name, clip):
+    """A move from the browser game, in the model's own axes."""
     frames = np.array(clip['frames']).reshape(len(clip['frames']), -1, 7)
     # Back to the model's own facing (Z), with his feet at zero.
     frames[..., 0] *= -1
@@ -461,13 +464,22 @@ for name, clip in clips.items():
     if clip.get('loop'):
         frames, miss = closed(frames, *(int(t * 30) for t in clip['loop']))
         print(name, len(frames) - 1, 'frames, seam', round(float(miss), 4))
+    return name, clip['bones'], frames
+
+
+# With - there are no moves at all, unless they are asked for by name after the folder.
+wanted = sys.argv[3:]
+made = [recorded(*c) for c in clips.items()]
+if clips or wanted:
+    made += [m for m in swim.moves(bind, SCALE / 100) if not wanted or m[0] in wanted]
+for name, moved, frames in made:
     action = bpy.data.actions.new(f'A_Flyer_{name}')
     rig.animation_data_create().action = action
     scene.frame_start, scene.frame_end = 0, len(frames) - 1
     last = {}
     for f, frame in enumerate(frames):
         pose = {}
-        for i, n in enumerate(clip['bones']):
+        for i, n in enumerate(moved):
             q = Quaternion((frame[i, 6], *frame[i, 3:6]))
             q = Matrix((TURN @ np.array(q.to_matrix()) @ TURN.T).tolist()).to_quaternion()
             spot = np.array([frame[i, 0], -frame[i, 2], frame[i, 1]]) * 100

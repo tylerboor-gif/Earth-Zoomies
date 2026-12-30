@@ -13,7 +13,7 @@ static int failed = 0;
 
 static Moves fresh() {
   Moves m;
-  m.length = {3.5, .72, .57, .43, 4.6, 3.8, 3.8, 2.5, 2.7, 4.7, 4, 1.6, 1.4, .9, 1.5, 1.1};
+  m.length = {3.5, .72, .57, .43, 4.6, 3.8, 3.8, 2.5, 2.7, 4.7, 4, 3, 1.5, 1, 2, 1, 1.6, 1.4, .9, 1.5, 1.1};
   return m;
 }
 static void run(Moves& m, Now now, double seconds, double dt = 1 / 60.0) {
@@ -54,6 +54,13 @@ static void moves(double dt) {
   hop.climbing = -30; hop.speed = 30; run(m, hop, 1, dt); CHECK(m.weight(Fall) > .95);
   hop.clearance = 10; run(m, hop, .3, dt); CHECK(m.weight(Jump) > .9);
   run(m, doing(Doing::Parachute, 8), 1.5, dt); CHECK(m.weight(Parachute) > .95);
+  // In the water: afloat, crawling, kicking; under it the breaststroke and the dolphin kick.
+  run(m, doing(Doing::Swimming), 2, dt); CHECK(m.weight(Tread) > .98);
+  run(m, doing(Doing::Swimming, 3), 2, dt); CHECK(m.weight(Crawl) > .98);
+  run(m, doing(Doing::Swimming, 14), 2, dt); CHECK(m.weight(Kick) > .98);
+  run(m, doing(Doing::Underwater, 3), 2, dt); CHECK(m.weight(Breast) > .98);
+  run(m, doing(Doing::Underwater, 14), 2, dt); CHECK(m.weight(Dolphin) > .98);
+  run(m, doing(Doing::Flight, 40), .1, dt); CHECK(m.weight(Launch) < .01);
   // Knocked off a wall and back into the air: no launch.
   run(m, doing(Doing::Knockback), .3, dt); CHECK(m.weight(Knockback) > .9);
   run(m, doing(Doing::Flight), .3, dt); CHECK(m.weight(Launch) < .01);
@@ -70,7 +77,7 @@ static std::vector<Hair::Chain> combed(double lift = 0) {
   }
   return all;
 }
-static Point swing(double fps, Point air, bool afoot, double bob, double& worst) {
+static Point swing(double fps, Point air, bool afoot, double bob, double& worst, double wet = 0) {
   Hair hair;
   Skull skull;
   skull.radius[0] = .095; skull.radius[1] = .078; skull.radius[2] = .105;
@@ -81,7 +88,7 @@ static Point swing(double fps, Point air, bool afoot, double bob, double& worst)
   for (int k = 0; k < fps * 4; k++) {
     t += 1 / fps;
     const auto held = combed(bob * std::sin(t * 20));
-    hair.update(1 / fps, held, air, {0, 0, 1}, afoot, skull, limbs);
+    hair.update(1 / fps, held, air, {0, 0, 1}, afoot, skull, limbs, wet);
     tips = {};
     for (size_t c = 0; c < held.size(); c++) {
       const auto& chain = hair.chains()[c];
@@ -200,6 +207,12 @@ int main() {
     CHECK(flying.x < -.15); CHECK(worst < .03);
     const Point falling = swing(fps, {0, 0, 60}, false, 0, worst);
     CHECK(falling.z > 0);
+    // Under water it floats up when he is still, and trails behind him when he swims.
+    const Point afloat = swing(fps, {}, false, 0, worst, 1);
+    CHECK(afloat.z > still.z + .02); CHECK(worst < .03);
+    const Point trailing = swing(fps, {-4, 0, 0}, false, 0, worst, 1);
+    std::printf("          under water: still down %.2f, swimming back %.2f m\n", -afloat.z, -trailing.x);
+    CHECK(trailing.x < -.10); CHECK(worst < .03);
   }
   std::printf(failed ? "%d checks failed\n" : "all passed\n", failed);
   return failed ? EXIT_FAILURE : EXIT_SUCCESS;

@@ -120,7 +120,7 @@ void UZoomiesPantsComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	// Clearance counts from the soles of the upright pawn. This component tips over with him, so the ground is not
 	// simply that far below it.
 	const double Soles = FVector::DotProduct(GetOwner()->GetActorLocation() - Up * 92.0 - Seat, Up) * 0.01;
-	Impl->Cloth.update(DeltaTime, Body, ToCloth(Velocity * -0.01), ToCloth(Up), Soles - Clearance);
+	Impl->Cloth.update(DeltaTime, Body, ToCloth(Velocity * -0.01), ToCloth(Up), Soles - Clearance, Wet);
 
 	const FTransform Whole = GetComponentTransform();
 	const FTransform Root = Impl->Root * Whole;

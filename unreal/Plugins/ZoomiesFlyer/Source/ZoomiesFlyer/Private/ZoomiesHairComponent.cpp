@@ -127,7 +127,7 @@ void UZoomiesHairComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 	for (const FHairLimb& Limb : HairLimbs)
 		Limbs.push_back({At(Figure->GetSocketTransform(Limb.From, RTS_World)), At(Figure->GetSocketTransform(Limb.To, RTS_World)), Limb.Thick0 * FigureScale, Limb.Thick1 * FigureScale});
 
-	Impl->Hair.update(DeltaTime, Impl->Held, ToPoint(-Velocity), {Up.X, Up.Y, Up.Z}, bAfoot, Skull, MoveTemp(Limbs));
+	Impl->Hair.update(DeltaTime, Impl->Held, ToPoint(-Velocity), {Up.X, Up.Y, Up.Z}, bAfoot, Skull, MoveTemp(Limbs), Wet);
 
 	// Bones between the hips and the head carry no hair, so they stay at rest and the head alone makes up for it.
 	const FTransform& Whole = GetComponentTransform();

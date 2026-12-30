@@ -8,7 +8,8 @@
 namespace flyermodel {
 
 enum Clip {
-  Idle, Walk, Jog, Sprint, Hover, SlowClumsy, SlowSteady, Fast, Boost, Fall, Parachute,  // these go round
+  Idle, Walk, Jog, Sprint, Hover, SlowClumsy, SlowSteady, Fast, Boost, Fall, Parachute,
+  Tread, Crawl, Kick, Breast, Dolphin,                                                   // in the water; all of these go round
   Launch, Brake, Jump, Landing, Knockback,                                               // these play once
   ClipCount
 };
@@ -17,9 +18,10 @@ constexpr int LoopingClips = Launch;
 /** Asset names, in the order above. */
 constexpr const char* ClipNames[ClipCount] = {
     "Idle", "Walk", "Jog", "Sprint", "Hover", "FlySlowClumsy", "FlySlowSteady", "FlyFast", "Boost", "OpeningFall", "Parachute",
+    "TreadWater", "SwimCrawl", "SwimSprint", "SwimBreast", "SwimDolphin",
     "Launch", "Brake", "Jump", "SuperheroLanding", "Knockback"};
 
-enum class Doing { Ground, Fall, Flight, Parachute, HeroLanding, Knockback, Skipping, Underwater };
+enum class Doing { Ground, Fall, Flight, Parachute, HeroLanding, Knockback, Skipping, Underwater, Swimming };
 
 struct Now {
   Doing doing = Doing::Flight;
@@ -52,7 +54,7 @@ class Moves {
 
   void update(double dt, const Now& now) {
     dt = std::clamp(dt, 0.0, 0.1);
-    const bool aloft = now.doing == Doing::Flight || now.doing == Doing::Skipping || now.doing == Doing::Underwater;
+    const bool aloft = now.doing == Doing::Flight || now.doing == Doing::Skipping;
     if (now.doing != before_) begin(now, aloft);
     before_ = now.doing;
     if (dt > 0) slowing_ += ((last_ - now.speed) / dt - slowing_) * closing(8, dt);
@@ -76,6 +78,8 @@ class Moves {
       case Doing::Parachute: goal[Parachute] = 1; quick = 5; break;
       case Doing::HeroLanding: goal[Landing] = 1; quick = 40; break;
       case Doing::Knockback: goal[Knockback] = 1; quick = 30; break;
+      case Doing::Swimming:
+      case Doing::Underwater: inWater(goal, now); quick = 5; break;
       default: inFlight(goal, now);
     }
     if (launching_ && aloft) {
@@ -137,6 +141,15 @@ class Moves {
     goal[Brake] = brake;
   }
 
+  /** At the surface he crawls, below it he swims the breaststroke. In a hurry he kicks, above with his arms at his sides. */
+  static void inWater(std::array<double, ClipCount>& goal, const Now& now) {
+    const double moving = ease(now.speed, 0.4, 1.8), hurried = ease(now.speed, 4.5, 9);
+    const bool under = now.doing == Doing::Underwater;
+    goal[Tread] = 1 - moving;
+    goal[under ? Breast : Crawl] = moving * (1 - hurried);
+    goal[under ? Dolphin : Kick] = moving * hurried;
+  }
+
   void advance(double dt, const Now& now) {
     // The three gaits share one stride, so feet land together while they blend.
     const double w = weights_[Walk], j = weights_[Jog], s = weights_[Sprint], all = w + j + s;
@@ -148,7 +161,9 @@ class Moves {
       stride_ = std::fmod(stride_ + dt * rate / lasts, 1.0);
     }
     for (int i = 0; i < LoopingClips; i++) {
-      times_[i] = i >= Walk && i <= Sprint ? stride_ * length[i] : std::fmod(times_[i] + dt, length[i]);
+      // Strokes quicken with his speed.
+      const double rate = i == Crawl || i == Breast ? std::clamp(0.6 + now.speed * 0.13, 0.7, 1.2) : i == Kick || i == Dolphin ? std::clamp(0.5 + now.speed / 28, 0.7, 1.15) : 1;
+      times_[i] = i >= Walk && i <= Sprint ? stride_ * length[i] : std::fmod(times_[i] + dt * rate, length[i]);
     }
     for (int i : {Launch, Brake, Jump}) times_[i] = std::min(times_[i] + dt, length[i]);
     // These two follow the flight's own clock.

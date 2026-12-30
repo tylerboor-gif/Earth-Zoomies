@@ -33,7 +33,8 @@ namespace
 		case EZoomiesMove::Knockback: return flyermodel::Doing::Knockback;
 		case EZoomiesMove::Skipping: return flyermodel::Doing::Skipping;
 		case EZoomiesMove::Underwater: return flyermodel::Doing::Underwater;
-		default: return flyermodel::Doing::Flight;
+		// The flight's ninth move, swimming at the surface.
+		default: return Move > EZoomiesMove::Underwater ? flyermodel::Doing::Swimming : flyermodel::Doing::Flight;
 		}
 	}
 }
@@ -166,6 +167,11 @@ void UZoomiesCharacterComponent::TickComponent(float DeltaTime, ELevelTick TickT
 	Pants->Velocity = Velocity;
 	Pants->Up = Up;
 	Pants->Clearance = State.Clearance;
+	// At the surface his head is out of the water.
+	const double Soaking = 1.0 - FMath::Exp(-4.0 * DeltaTime);
+	const bool bUnder = Now.doing == flyermodel::Doing::Underwater;
+	Hair->Wet += ((bUnder ? 1.0 : 0.0) - Hair->Wet) * Soaking;
+	Pants->Wet += ((bUnder || Now.doing == flyermodel::Doing::Swimming ? 1.0 : 0.0) - Pants->Wet) * Soaking;
 	ShowFace(DeltaTime);
 }
 
