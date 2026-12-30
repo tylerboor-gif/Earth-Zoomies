@@ -10,7 +10,9 @@ constexpr double kSkin = 0.01;          // gap kept from every surface
 constexpr double kWalkable = 0.64;      // steepest slope he stands on, as the cosine: 50 degrees
 constexpr double kStepUp = 0.45;        // curbs and steps he walks straight up
 constexpr double kLaunchSeconds = 0.72;
-constexpr double kLook = 5000;          // how far down he looks for the ground
+constexpr double kClinging = 0.34;      // on foot he keeps his footing on lumps up to 70 degrees
+constexpr double kLook = 15000;         // how far down he looks for the ground
+constexpr double kGroundless = 12000;   // higher than this, no ground below is no surprise
 constexpr double kSteepest = 1.553;     // 89 degrees
 
 double angleAbout(Vec from, Vec to, Vec axis) { return std::atan2(dot(cross(from, to), axis), dot(from, to)); }
@@ -65,6 +67,7 @@ void Flight::enter(Mode mode) {
     yawRate_ = pitchRate_ = 0;
   }
   if (mode != Mode::Fall) opening_ = false;
+  unsure_ = 0;
   if (mode == Mode::Fall || mode == Mode::Parachute) boostLetGo_ = false;  // a sprint off a ledge is not a take-off
 }
 
@@ -86,6 +89,8 @@ void Flight::place(Vec at, Vec heading) {
   letGo_ = true;
   parachuteUsed_ = false;
   boomReady_ = surgeReady_ = true;
+  waiting_ = false;
+  floor_ = kNoFloor;
   pose_ = Pose{};
   pose_.facing = ahead_;
   enter(Mode::Flight);
@@ -134,6 +139,7 @@ void Flight::tick(double dt, const Input& input) {
     }
   }
 
+  if (hold(dt, input)) return;
   const Vec before = vel_;
   const int steps = std::max(1, static_cast<int>(std::ceil(dt / kStep - 1e-6)));
   bool jump = input.jump;
@@ -147,22 +153,46 @@ void Flight::tick(double dt, const Input& input) {
   finishPose(dt, before);
 }
 
+/** Keeps him where he is while the ground below him has not loaded. In flight he only stops sinking. */
+bool Flight::hold(double dt, const Input& in) {
+  waiting_ = false;
+  if (!waitForGround || found_ || height_ > kGroundless || mode_ == Mode::Flight || mode_ == Mode::Knockback) return false;
+  feelGround(false);
+  if (found_) return false;
+  if (in.jump && !opening_) {
+    takeWing();
+    return false;
+  }
+  waiting_ = true;
+  gain_ -= gain_ * closing(7, dt);
+  return true;
+}
+
 /** Looks straight down for the ground. */
 void Flight::feelGround(bool near) {
   Hit hit;
-  const double reach = near && clearance_ < 40 ? 60 : kLook;
   sinceProbe_ = 0;
-  if (world_.sweep(pos_, pos_ - up_ * reach, hit)) {
-    clearance_ = hit.inside ? 0 : hit.time * reach;
+  found_ = true;
+  if (near && clearance_ < 40 && world_.sweep(pos_, pos_ - up_ * 60, hit)) {
+    clearance_ = hit.inside ? 0 : hit.time * 60;
+  } else if (world_.below(pos_, -up_, kLook, hit)) {
+    clearance_ = hit.inside ? 0 : hit.time * kLook;
+  } else {
+    found_ = false;
+  }
+  if (found_) {
     water_ = hit.water;
+    floor_ = height_ - clearance_;
     return;
   }
-  clearance_ = 1e9;
+  // The best guess is the ground he last saw.
+  clearance_ = waitForGround && floor_ > kNoFloor ? std::max(0.0, height_ - floor_) : 1e9;
   water_ = false;
   Vec safe;
   // Nothing below at all, low down: he may have slipped under ground that was still loading.
-  if (reach == kLook && height_ < 9000 && world_.rescue(pos_, safe)) {
+  if (height_ < kGroundless && world_.rescue(pos_, safe)) {
     pos_ = safe;
+    found_ = true;
     vel_ = flatten(vel_, up_);
     clearance_ = 0;
   }
@@ -203,6 +233,7 @@ void Flight::step(double dt, const Input& in, bool jump) {
     case Mode::Parachute: glide(dt, use); break;
     default: ride(dt);
   }
+  if (waitForGround && !found_ && height_ < std::max(floor_ + 500, 0.0) + 500) vel_ -= up_ * std::min(0.0, dot(vel_, up_));
   const Vec from = pos_;
   move(dt);
   clearance_ = std::max(0.0, clearance_ + dot(pos_ - from, up_));
@@ -480,8 +511,10 @@ void Flight::move(double dt) {
     }
     // Stop a skin's width short, measured straight out from the surface.
     const double toward = std::max(1e-3, -dot(way, hit.normal) / reach);
-    pos_ += way * std::max(0.0, hit.time - kSkin / toward / reach);
-    left *= 1 - hit.time;
+    // At a grazing angle that is a long way back, so only the way really gone counts as spent.
+    const double gone = std::max(0.0, hit.time - kSkin / toward / reach);
+    pos_ += way * gone;
+    left *= 1 - gone;
 
     // On foot, try to walk up a curb or a step before calling it a wall.
     if (mode_ == Mode::Ground && !hit.water && hit.mass <= 0 && dot(hit.normal, up_) < kWalkable) {
@@ -501,14 +534,24 @@ void Flight::move(double dt) {
 
   if (mode_ != Mode::Ground) return;
   // Keep his boots on the ground down slopes and off curbs. Over an edge, he falls.
-  Hit floor;
-  const double drop = 0.5;
-  if (world_.sweep(pos_, pos_ - up_ * drop, floor) && !floor.inside && dot(floor.normal, up_) > kWalkable) {
-    pos_ -= up_ * std::max(0.0, floor.time * drop - kSkin);
+  const auto stand = [&](Vec from, Hit& floor) {
+    const double drop = 0.5;
+    if (!world_.sweep(from, from - up_ * drop, floor) || floor.inside || dot(floor.normal, up_) <= kClinging) return false;
+    pos_ = from - up_ * std::max(0.0, floor.time * drop - kSkin);
     vel_ = flatten(vel_, up_);
-  } else if (!floor.inside) {
-    enter(Mode::Fall);
+    unsure_ = 0;
+    return true;
+  };
+  Hit floor, block;
+  if (stand(pos_, floor) || floor.inside) return;
+  if (floor.time < 1) {
+    // He is brushing a wall and that is what the look down found. Step off it and look again.
+    const Vec aside = pos_ + unit(flatten(floor.normal, up_), ahead_) * 0.08;
+    if (!world_.sweep(pos_, aside, block) && stand(aside, block)) return;
+    unsure_ += dt;
+    if (unsure_ < 0.15) return;
   }
+  enter(Mode::Fall);
 }
 
 /** He has touched something. False if the rest of this step is spent. */

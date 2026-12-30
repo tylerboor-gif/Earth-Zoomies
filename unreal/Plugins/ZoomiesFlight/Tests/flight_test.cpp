@@ -279,6 +279,8 @@ static void onFoot() {
   std::printf("  jumps %.2f m\n", high); EXPECT(high > 1.2 && high < 1.8 && j.him.mode() == Mode::Ground, "jump");
   Run h; h.world.slope = unit({-0.35, 0, 1}); h.him.place({0, 0, 1.05}, {1, 0, 0}); h.in.forward = 1; h.go(4);
   EXPECT(h.him.mode() == Mode::Ground && h.him.position().z > 3, "walks up a slope: %.2f", h.him.position().z);
+  Run gentle; gentle.world.slope = unit({-0.03, 0, 1}); gentle.him.place({0, 0, 0.95}, {1, 0, 0}); gentle.in.forward = 1; gentle.in.boost = true; gentle.go(6);
+  EXPECT(gentle.him.position().x > 100, "a gentle rise does not slow him: %.0f m", gentle.him.position().x);
   h.in.yaw = 3.14159; h.go(4); EXPECT(h.him.mode() == Mode::Ground && h.him.position().z < 2.5, "and down: %.2f", h.him.position().z);
 }
 
@@ -362,6 +364,26 @@ static void camera() {
   EXPECT(widest < 20 && jump < 0.6, "camera steady");
 }
 
+static void lateGround() {
+  for (double fps : {20.0, 60.0}) {
+    // The ground is missing at first, comes, goes again under his feet, and comes back a metre higher.
+    Run r; r.fps = fps; r.him.waitForGround = true; r.world.ground = false;
+    r.him.startDrop({0, 0, 1500}, {1, 0, 0}); r.go(5);
+    EXPECT(r.him.waiting() && r.him.position().z > 1490, "waits: %.0f", r.him.position().z);
+    r.in.yaw = 1; r.go(0.1); EXPECT(r.him.aimAhead().y > 0.8, "can look about while he waits");
+    r.world.ground = true; r.go(3); EXPECT(!r.him.waiting() && r.him.position().z < 1400, "falls");
+    r.world.ground = false; r.go(2); const double z = r.him.position().z; r.go(2); EXPECT(r.him.waiting() && r.him.position().z == z, "waits again");
+    r.world.ground = true; r.go(90, [&] { return r.him.mode() == Mode::Ground; }); EXPECT(r.him.mode() == Mode::Ground, "lands");
+    r.world.ground = false; r.go(3); EXPECT(r.him.position().z > -1, "does not drop out of the world: %.2f", r.him.position().z);
+    r.world.boxes.push_back({{-900, -900, -1}, {900, 900, 1}}); r.world.ground = true; r.go(1);
+    EXPECT(r.him.mode() == Mode::Ground && r.him.position().z > 1, "stands on the new ground: %.2f", r.him.position().z);
+    // Flying low, losing the ground stops him sinking and nothing else.
+    Run f; f.fps = fps; f.him.waitForGround = true; hovering(f, 60); f.in.forward = 1; f.go(5); f.world.ground = false; f.in.pitch = -0.8; f.go(6);
+    EXPECT(f.him.position().z > 20 && f.him.speed() > 25, "flies on: %.0f m up at %.0f", f.him.position().z, f.him.speed());
+  }
+  std::printf("  waits for late ground, and keeps flying over gaps\n");
+}
+
 static void abuse() {
   // Random input in a tight street at an uneven frame rate. He must never be inside anything.
   unsigned seed = 7; const auto roll = [&] { seed = seed * 1664525u + 1013904223u; return (seed >> 8) / 16777216.0; };
@@ -387,7 +409,7 @@ int main() {
       {"Speeds", speeds}, {"Hover, brake, glide", hoverAndBrake}, {"Turning", turning}, {"Thin air", thinAir}, {"Diving", diving},
       {"Opening fall and parachute", openingDrop}, {"Skydiving", skydiving}, {"Walls", walls}, {"Things that move and break", thingsThatMove}, {"On foot", onFoot},
       {"Landings", landings}, {"Water", water}, {"Round the globe", roundTheGlobe}, {"Moving the origin", movingTheOrigin},
-      {"Booms", booms}, {"Frame rate", sameAtAnyFrameRate}, {"Camera", camera}, {"Abuse", abuse}};
+      {"Booms", booms}, {"Frame rate", sameAtAnyFrameRate}, {"Camera", camera}, {"Late ground", lateGround}, {"Abuse", abuse}};
   for (const auto& [name, test] : tests) { std::printf("%s\n", name); test(); }
   std::printf(failures ? "\n%d checks FAILED\n" : "\nAll checks passed\n", failures);
   return failures ? 1 : 0;

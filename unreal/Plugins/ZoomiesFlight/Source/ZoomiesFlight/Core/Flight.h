@@ -30,6 +30,8 @@ class World {
   virtual double seaHeight(Vec at) const = 0;
   /** Sweeps his capsule. False if nothing is in the way. */
   virtual bool sweep(Vec from, Vec to, Hit& hit) = 0;
+  /** Looks straight down from the middle of him for the ground. Only has to be exact close by. */
+  virtual bool below(Vec from, Vec down, double reach, Hit& hit) { return sweep(from, from + down * reach, hit); }
   /** Stop colliding with this for a moment: he has just pushed it away or burst through it. */
   virtual void ignore(int id) = 0;
   /** If he has slipped under the ground, a safe place on top of it. */
@@ -101,6 +103,8 @@ class Flight {
   explicit Flight(World& world) : world_(world) {}
 
   Tuning tune;
+  /** For a world that loads as he goes: with no ground known below, he waits in the air instead of falling. */
+  bool waitForGround = false;
 
   /** Puts him in the air, falling towards the ground. The opening of the game. */
   void startDrop(Vec at, Vec heading);
@@ -118,6 +122,7 @@ class Flight {
   double speed() const { return length(vel_); }
   double mach() const { return mach_; }
   double clearance() const { return clearance_; }  // feet above the ground, if any is below
+  bool waiting() const { return waiting_; }  // held up until the ground is there
   bool overWater() const { return water_; }
   bool boosting() const { return boosting_; }
   bool openingFall() const { return mode_ == Mode::Fall && opening_; }
@@ -133,6 +138,8 @@ class Flight {
   const std::vector<Event>& events() const { return events_; }
 
  private:
+  static constexpr double kNoFloor = -1e9;
+  bool hold(double dt, const Input& in);
   void step(double dt, const Input& in, bool jump);
   void feelGround(bool near);
   void fly(double dt, const Input& in);
@@ -168,6 +175,8 @@ class Flight {
   double mach_ = 0;
   double clearance_ = 1e9;
   bool water_ = false;
+  bool found_ = true, waiting_ = false;
+  double floor_ = kNoFloor;  // height above the sea of the last ground seen below
   bool boosting_ = false, opening_ = false, parachuteUsed_ = false;
   bool boomReady_ = true, surgeReady_ = true;
   double launch_ = 0;      // seconds left of a take-off
@@ -176,6 +185,7 @@ class Flight {
   double held_ = 0, heldFor_ = 1;  // a landing, knockback or ducking
   bool letGo_ = true;      // the throttle was released since the last hard knock
   bool boostLetGo_ = false;
+  double unsure_ = 0;      // seconds on foot with nothing but a wall below
   int skips_ = 0;
   double sinceScuff_ = 1, sinceProbe_ = 1, sinceTrail_ = 0;
   double practice_ = 0, clock_ = 0, gain_ = 0;
