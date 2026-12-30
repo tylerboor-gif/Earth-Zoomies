@@ -23,7 +23,8 @@ namespace
 	const TCHAR* const HomeTag = TEXT("ZoomiesBreakable=40");
 	const TCHAR* const LargeTag = TEXT("ZoomiesBreakable=160");
 	const TCHAR* const TreeTag = TEXT("ZoomiesBreakable=60");
-	const TCHAR* const CarTag = TEXT("ZoomiesBreakable=80");
+	// ZoomiesDamage.cpp blows a car up above the same number.
+	const TCHAR* const CarTag = TEXT("ZoomiesBreakable=150");
 	// Metres up to which parked cars are drawn.
 	constexpr float CarReach = 900.f;
 	constexpr int32 TreeKindCount = 16;
