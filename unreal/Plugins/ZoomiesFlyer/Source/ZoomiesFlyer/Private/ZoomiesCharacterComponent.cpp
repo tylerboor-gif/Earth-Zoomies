@@ -84,6 +84,9 @@ void UZoomiesCharacterComponent::BeginPlay()
 		Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Part->SetVisibility(IsVisible());
 		Owner->AddInstanceComponent(Part);
+		// Otherwise shoes and clothes take the box of the body's collision shapes, and vanish when that is off screen.
+		Part->bComponentUseFixedSkelBounds = true;
+		Part->SetBoundsScale(2.0f);
 		Part->RegisterComponent();
 	};
 
@@ -101,13 +104,11 @@ void UZoomiesCharacterComponent::BeginPlay()
 
 	UZoomiesHairComponent* NewHair = NewObject<UZoomiesHairComponent>(Owner, TEXT("FlyerHair"));
 	NewHair->SetSkinnedAssetAndUpdate(HairMesh);
-	NewHair->SetBoundsScale(2.0f);
 	Dress(NewHair);
 	if (!NewHair->Follow(Figure)) UE_LOG(LogZoomiesCharacter, Warning, TEXT("His hair has no bones to swing."));
 
 	UZoomiesPantsComponent* NewPants = NewObject<UZoomiesPantsComponent>(Owner, TEXT("FlyerPants"));
 	NewPants->SetSkinnedAssetAndUpdate(PantsMesh);
-	NewPants->SetBoundsScale(2.0f);
 	Dress(NewPants);
 	if (!NewPants->Follow(Figure)) UE_LOG(LogZoomiesCharacter, Warning, TEXT("His pants do not fit the bones: they will not move."));
 	Pants = NewPants;

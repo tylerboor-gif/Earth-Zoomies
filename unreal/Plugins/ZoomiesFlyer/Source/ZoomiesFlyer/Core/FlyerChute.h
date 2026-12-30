@@ -229,7 +229,7 @@ class Canopy {
       const int a = static_cast<int>(marks.size());
       const double part = line.width > 0.01 ? 20.0 * int(Strap) : 20.0 * int(Cord);
       for (int k = 0; k < 4; k++) marks.push_back({part + (k % 2), k / 2 * 1.0});
-      triangles.insert(triangles.end(), {a, a + 2, a + 1, a + 1, a + 2, a + 3});
+      triangles.insert(triangles.end(), {a, a + 1, a + 2, a + 1, a + 3, a + 2});
     }
     points.resize(marks.size());
     normals.resize(marks.size());

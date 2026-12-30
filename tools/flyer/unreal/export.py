@@ -255,7 +255,8 @@ for m in gltf['materials']:
         view = gltf['bufferViews'][gltf['images'][t['extensions']['EXT_texture_webp']['source']]['bufferView']]
         start = view.get('byteOffset', 0)
         Image.open(io.BytesIO(binary[start:start + view['byteLength']])).save(out / 'Textures' / 'T_Flyer_Hair_Mask.png')
-scan = np.asarray(Image.open(repo / 'assets/denim.jpg').convert('RGB'))
+# The scan is 2048 by 2045: a power of two each way, or Unreal makes no smaller copies for the distance.
+scan = np.asarray(Image.open(repo / 'assets/denim.jpg').convert('RGB').resize((2048, 2048), Image.LANCZOS))
 Image.fromarray(scan[..., 0]).save(out / 'Textures' / 'T_Flyer_Weave_Mask.png')
 tilt = scan[..., 1:] / 127.5 - 1
 up = np.sqrt(np.clip(1 - (tilt ** 2).sum(2), .05, 1))
