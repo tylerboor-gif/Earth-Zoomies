@@ -13,6 +13,7 @@
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Text/STextBlock.h"
 #include "ZoomiesMusic.h"
+#include "ZoomiesQuest.h"
 
 #define LOCTEXT_NAMESPACE "ZoomiesMenu"
 
@@ -69,6 +70,7 @@ void SZoomiesMenu::Construct(const FArguments& Args)
 	{
 		return Music.IsValid() && Music->IsSwitchedOn() ? LOCTEXT("MusicOn", "Music: on") : LOCTEXT("MusicOff", "Music: off");
 	});
+	const TWeakObjectPtr<UZoomiesQuest> Quest = Args._Quest;
 	const FSlateFontInfo Typing = FCoreStyle::GetDefaultFontStyle("Regular", 14);
 
 	const TSharedRef<SVerticalBox> Column = SNew(SVerticalBox)
@@ -146,6 +148,14 @@ void SZoomiesMenu::Construct(const FArguments& Args)
 				Button(MusicLabel, FOnClicked::CreateLambda([Music]
 				{
 					if (Music.IsValid()) Music->SetSwitchedOn(!Music->IsSwitchedOn());
+					return FReply::Handled();
+				}))
+			]
+			+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 8, 0)
+			[
+				Button(TAttribute<FText>::CreateLambda([Quest] { return Quest.IsValid() ? Quest->GetButton() : FText::GetEmpty(); }), FOnClicked::CreateLambda([this, Quest]
+				{
+					if (Quest.IsValid()) Note = Quest->PressButton();
 					return FReply::Handled();
 				}))
 			]

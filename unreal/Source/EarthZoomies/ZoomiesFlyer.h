@@ -37,6 +37,8 @@ public:
 	void StartDrop(const FVector& From);
 	/** Hangs in the air here, looking that way, until the player flies. */
 	void HoverAt(const FVector& From, const FVector& Heading);
+	/** Already flying: thrown here from far away. Centimetres a second. */
+	void FlyFrom(const FVector& From, const FVector& Velocity);
 	/** Through a gate to a wonder, or back. */
 	void PassThrough(const FZoomiesPassage& Passage);
 	void SetFrozen(bool bInFrozen);

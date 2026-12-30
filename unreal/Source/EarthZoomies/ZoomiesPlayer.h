@@ -11,6 +11,7 @@ class SWidget;
 class SZoomiesMenu;
 struct FPlace;
 struct FZoomiesPassage;
+struct FZoomiesThrow;
 
 /** The player: opens and closes the menus and starts each drop. */
 UCLASS()
@@ -33,6 +34,10 @@ private:
 	/** Hovers in front of the gate to a wonder. */
 	void VisitWonder(int32 Visit);
 	void PassThrough(const FZoomiesPassage& Passage);
+	/** The quest's last ring throws him to another place on Earth. */
+	void ThrowTo(const FZoomiesThrow& There);
+	/** The flash that hides a jump from one place to another. */
+	void Flash();
 	/** Back on the Earth, wherever he was. */
 	void ComeHome();
 	FText Reading() const;

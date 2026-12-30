@@ -25,6 +25,7 @@
 #include "ZoomiesMusic.h"
 #include "ZoomiesPlaces.h"
 #include "ZoomiesPortals.h"
+#include "ZoomiesQuest.h"
 
 #define LOCTEXT_NAMESPACE "ZoomiesPlayer"
 
@@ -48,6 +49,7 @@ void AZoomiesPlayer::BeginPlay()
 	Globe = GetWorld()->SpawnActor<AZoomiesGlobe>();
 	Globe->GoTo(-95.0, 20.0);
 	if (UZoomiesPortals* Portals = UZoomiesPortals::Get(this)) Portals->OnPassed.AddUObject(this, &AZoomiesPlayer::PassThrough);
+	if (UZoomiesQuest* Quest = UZoomiesQuest::Get(this)) Quest->OnThrown.AddUObject(this, &AZoomiesPlayer::ThrowTo);
 	if (AZoomiesFlyer* Hero = Flyer()) Hero->WatchFromSpace();
 
 	const FSlateFontInfo Small = FCoreStyle::GetDefaultFontStyle("Regular", 10);
@@ -75,6 +77,7 @@ void AZoomiesPlayer::BeginPlay()
 void AZoomiesPlayer::EndPlay(const EEndPlayReason::Type Reason)
 {
 	if (UZoomiesPortals* Portals = UZoomiesPortals::Get(this)) Portals->OnPassed.RemoveAll(this);
+	if (UZoomiesQuest* Quest = UZoomiesQuest::Get(this)) Quest->OnThrown.RemoveAll(this);
 	if (UGameViewportClient* View = GetWorld()->GetGameViewport())
 	{
 		if (Menu) View->RemoveViewportWidgetContent(Menu.ToSharedRef());
@@ -137,6 +140,7 @@ void AZoomiesPlayer::OpenMenu()
 		.Wonders(Wonders)
 		.OnWonder_Lambda([Weak](int32 Visit) { if (Weak.IsValid()) Weak->VisitWonder(Visit); })
 		.Music(UZoomiesMusic::Get(this))
+		.Quest(UZoomiesQuest::Get(this))
 		.OnPlace_Lambda([Weak](const FPlace& Place) { if (Weak.IsValid()) Weak->DropAt(Place); })
 		.OnResume_Lambda([Weak] { if (Weak.IsValid() && !Weak->bFinding) Weak->CloseMenu(); })
 		.OnKeyChanged_Lambda([Weak]
@@ -228,14 +232,27 @@ void AZoomiesPlayer::VisitWonder(int32 Visit)
 void AZoomiesPlayer::PassThrough(const FZoomiesPassage& Passage)
 {
 	// The light of the gate covers the moment in which one world is swapped for the other.
-	if (PlayerCameraManager)
-	{
-		PlayerCameraManager->StartCameraFade(1, 0, 1.1f, FLinearColor(1, 0.95f, 0.85f), false, false);
-		// The eye would need ten seconds to get used to the other world's light. After a cut it does so at once.
-		PlayerCameraManager->SetGameCameraCutThisFrame();
-	}
+	Flash();
 	if (Globe) Globe->SetShown(!Passage.bInto);
 	if (AZoomiesFlyer* Hero = Flyer()) Hero->PassThrough(Passage);
+}
+
+void AZoomiesPlayer::Flash()
+{
+	if (!PlayerCameraManager) return;
+	PlayerCameraManager->StartCameraFade(1, 0, 1.1f, FLinearColor(1, 0.95f, 0.85f), false, false);
+	// The eye would need ten seconds to get used to the other world's light. After a cut it does so at once.
+	PlayerCameraManager->SetGameCameraCutThisFrame();
+}
+
+void AZoomiesPlayer::ThrowTo(const FZoomiesThrow& There)
+{
+	AZoomiesFlyer* Hero = Flyer();
+	if (!Hero || !Globe) return;
+	Flash();
+	Globe->GoTo(There.Lon, There.Lat);
+	const FTransform Place = UZoomiesEarth::Get(this)->PlaceToWorld(There.Lon, There.Lat, There.Altitude);
+	Hero->FlyFrom(Place.GetLocation(), Place.TransformVectorNoScale(There.Velocity));
 }
 
 void AZoomiesPlayer::ComeHome()
