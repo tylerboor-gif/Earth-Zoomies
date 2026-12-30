@@ -8,6 +8,7 @@
 #include "Engine/Texture2D.h"
 #include "HAL/PlatformTime.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "PhysicsEngine/BodySetup.h"
 #include "PlaceMeshes.h"
 #include "ZoomiesEarth.h"
 
@@ -22,7 +23,10 @@ namespace
 	const TCHAR* const HomeTag = TEXT("ZoomiesBreakable=40");
 	const TCHAR* const LargeTag = TEXT("ZoomiesBreakable=160");
 	const TCHAR* const TreeTag = TEXT("ZoomiesBreakable=60");
-	constexpr int32 Kinds = 16;
+	const TCHAR* const CarTag = TEXT("ZoomiesBreakable=80");
+	// Metres up to which parked cars are drawn.
+	constexpr float CarReach = 900.f;
+	constexpr int32 TreeKindCount = 16;
 	// Shrubs, by their place in src/plants/species.js.
 	bool IsLow(int32 Kind) { return Kind == 13 || Kind == 14; }
 
@@ -66,7 +70,7 @@ struct AZoomiesTile::FPrepared
 	ELevel Level = ELevel::Bare;
 	int32 Version = 0;
 	// bFirst: the tile does not stand before this is shown.
-	bool bSolid = false, bLand = false, bFirst = false;
+	bool bSolid = false, bLand = false, bFirst = false, bWire = false, bWater = false;
 };
 
 AZoomiesTile::AZoomiesTile()
@@ -80,6 +84,7 @@ AZoomiesTile::AZoomiesTile()
 void AZoomiesTile::Open(TSharedRef<FPlace> InPlace)
 {
 	Place_ = InPlace;
+	Street = InPlace;
 	Blocks.SetNum(Across * Across);
 	const double Wide = InPlace->Wide / Across, High = InPlace->High / Across;
 	for (int32 I = 0; I < Blocks.Num(); I++) Blocks[I].Middle = FVector2D((I % Across + .5) * Wide - InPlace->Wide / 2, (I / Across + .5) * High - InPlace->High / 2);
@@ -91,11 +96,13 @@ void AZoomiesTile::Open(TSharedRef<FPlace> InPlace)
 	}
 	Place();
 	Opened = FPlatformTime::Seconds();
-	Left = static_cast<int32>(InPlace->Land.size() + InPlace->Far.size() + InPlace->Roads.size() + InPlace->Things.size());
+	Left = static_cast<int32>(InPlace->Land.size() + InPlace->Far.size() + InPlace->Roads.size() + InPlace->Things.size() + InPlace->Wires.size() + InPlace->Water.size());
 	for (const FMeshView& Mesh : InPlace->Land) PrepareLater(InPlace, Mesh, INDEX_NONE, INDEX_NONE, ELevel::Bare, true);
 	for (const FMeshView& Mesh : InPlace->Far) PrepareLater(InPlace, Mesh, static_cast<int32>(Mesh.Id), INDEX_NONE, ELevel::Bare, true);
 	for (const FMeshView& Mesh : InPlace->Roads) PrepareLater(InPlace, Mesh, INDEX_NONE, INDEX_NONE, ELevel::Bare, true);
 	for (const FMeshView& Mesh : InPlace->Things) PrepareLater(InPlace, Mesh, INDEX_NONE, INDEX_NONE, ELevel::Bare, true);
+	for (const FMeshView& Mesh : InPlace->Wires) PrepareLater(InPlace, Mesh, INDEX_NONE, INDEX_NONE, ELevel::Bare, false);
+	for (const FMeshView& Mesh : InPlace->Water) PrepareLater(InPlace, Mesh, INDEX_NONE, INDEX_NONE, ELevel::Bare, true);
 	Report();
 }
 
@@ -115,6 +122,8 @@ void AZoomiesTile::EndPlay(const EEndPlayReason::Type Reason)
 		TArray<uint64> Keys, Standing;
 		ByKey.GenerateKeyArray(Keys);
 		Trees.GenerateKeyArray(Standing);
+		Keys.Append(Standing);
+		Parked.GenerateKeyArray(Standing);
 		Keys.Append(Standing);
 		Events->TargetsUnloaded(Keys);
 	}
@@ -267,10 +276,10 @@ void AZoomiesTile::PrepareLater(TSharedRef<FPlace> From, const FMeshView& Mesh, 
 		Pivot = FVector3d(One.East, One.North, One.Base);
 	}
 	const int32 Version = Blocks.IsValidIndex(Block) ? Blocks[Block].Version : 0;
-	const bool bLand = !From->Land.empty() && &Mesh == &From->Land[0];
+	const bool bLand = !From->Land.empty() && &Mesh == &From->Land[0], bWire = !From->Wires.empty() && &Mesh == &From->Wires[0], bWater = !From->Water.empty() && &Mesh == &From->Water[0];
 	// What comes after an improvement or on request is not part of the opening.
 	const bool bFirst = Level == ELevel::Bare && Version == 0;
-	Async(EAsyncExecution::ThreadPool, [Weak = TWeakObjectPtr<AZoomiesTile>(this), From, &Mesh, Block, Building, Level, bSolid, Pivot, Version, bLand, bFirst]
+	Async(EAsyncExecution::ThreadPool, [Weak = TWeakObjectPtr<AZoomiesTile>(this), From, &Mesh, Block, Building, Level, bSolid, Pivot, Version, bLand, bFirst, bWire, bWater]
 	{
 		const TSharedRef<FPrepared> Ready = MakeShared<FPrepared>();
 		Ready->From = From;
@@ -282,6 +291,8 @@ void AZoomiesTile::PrepareLater(TSharedRef<FPlace> From, const FMeshView& Mesh, 
 		Ready->Version = Version;
 		Ready->bLand = bLand;
 		Ready->bFirst = bFirst;
+		Ready->bWire = bWire;
+		Ready->bWater = bWater;
 		AsyncTask(ENamedThreads::GameThread, [Weak, Ready]
 		{
 			if (AZoomiesTile* const Self = Weak.Get()) Self->Waiting.Enqueue(Ready);
@@ -289,11 +300,12 @@ void AZoomiesTile::PrepareLater(TSharedRef<FPlace> From, const FMeshView& Mesh, 
 	});
 }
 
-void AZoomiesTile::Work(double Until, const TArray<TObjectPtr<UStaticMesh>>& TreeKinds)
+void AZoomiesTile::Work(double Until, const FZoomiesKinds& Kinds)
 {
 	TSharedPtr<FPrepared> Ready;
 	while (FPlatformTime::Seconds() < Until && Waiting.Dequeue(Ready)) Show(Ready.ToSharedRef());
-	if (Seeds && TreeKinds.Num() == Kinds && FPlatformTime::Seconds() < Until) PlantNext(TreeKinds);
+	if (Street && !Kinds.Cars.IsEmpty() && FPlatformTime::Seconds() < Until) ParkNext(Kinds);
+	if (Seeds && Kinds.Trees.Num() == TreeKindCount && FPlatformTime::Seconds() < Until) PlantNext(Kinds.Trees);
 }
 
 void AZoomiesTile::Plant(TSharedRef<FPlace> InTrees)
@@ -307,13 +319,87 @@ void AZoomiesTile::Plant(TSharedRef<FPlace> InTrees)
 
 void AZoomiesTile::Move(const FGrove& Grove, int32 Index, bool bAway) const
 {
-	FTransform Where = TreeToTile(Grove.Keys[Index]);
+	FTransform Where = StandingToTile(Grove.Keys[Index]);
 	// Taking an instance out would give the others new numbers.
 	if (bAway) Where = FTransform(FQuat::Identity, Where.GetLocation() - FVector(0.0, 0.0, 50000.0), FVector(.01));
 	if (Grove.Component.IsValid()) Grove.Component->UpdateInstanceTransform(Index, Where, false, true, true);
 }
 
-void AZoomiesTile::PlantNext(const TArray<TObjectPtr<UStaticMesh>>& TreeKinds)
+UHierarchicalInstancedStaticMeshComponent* AZoomiesTile::Copies(UStaticMesh* Mesh, const TArray<FTransform>& Places, const TArray<FVector3f>& Numbers, const TCHAR* Tag)
+{
+	UHierarchicalInstancedStaticMeshComponent* const Component = NewObject<UHierarchicalInstancedStaticMeshComponent>(this, NAME_None, RF_Transient);
+	Component->SetMobility(EComponentMobility::Movable);
+	Component->SetStaticMesh(Mesh);
+	Component->SetupAttachment(RootComponent);
+	Component->SetCollisionProfileName(TEXT("BlockAll"));
+	Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Component->SetGenerateOverlapEvents(false);
+	Component->SetVisibility(false);
+	Component->NumCustomDataFloats = 3;
+	if (Tag)
+	{
+		Component->ComponentTags.Add(UZoomiesBreakableComponent::Tag);
+		Component->ComponentTags.Add(FName(Tag));
+	}
+	Component->RegisterComponent();
+	AddInstanceComponent(Component);
+	Component->AddInstances(Places, false, false);
+	for (int32 I = 0; I < Numbers.Num(); I++) Component->SetCustomData(I, MakeArrayView(&Numbers[I].X, 3), false);
+	Component->MarkRenderStateDirty();
+	return Component;
+}
+
+void AZoomiesTile::ParkNext(const FZoomiesKinds& Kinds)
+{
+	const bool bCar = NextThing >= Kinds.Props.Num();
+	const int32 Kind = bCar ? NextThing - Kinds.Props.Num() : NextThing;
+	NextThing++;
+	const FNumbers& From = bCar ? Street->Cars : Street->Props;
+	FGrove Lot;
+	Lot.Kind = Kind;
+	TArray<FTransform> Places;
+	TArray<FVector3f> Paints;
+	for (size_t I = 0; I + 7 <= From.Count; I += 7)
+	{
+		const float* const T = From.Data + I;
+		if (static_cast<int32>(T[0]) != Kind) continue;
+		// Headings turn from east to north, which is the other way round here.
+		const FRotator Way(bCar ? FMath::RadiansToDegrees(T[6]) : 0.f, FMath::RadiansToDegrees(-T[4]), 0.f);
+		const FTransform Where(Way, FVector(T[1] * 100.0, T[2] * -100.0, T[3] * 100.0));
+		if (bCar)
+		{
+			const uint32 Cell = HashCombine(GetTypeHash(FMath::RoundToInt32(T[1] * 2.f)), GetTypeHash(FMath::RoundToInt32(T[2] * 2.f)));
+			// Even, where the keys of trees are odd.
+			const uint64 Key = static_cast<uint64>(HashCombine(GetTypeHash(Place_->X), GetTypeHash(Place_->Y))) << 32 | (Cell & ~3u) | 2ull;
+			if (Parked.Contains(Key)) continue;
+			Parked.Add(Key, Where);
+			Lot.Keys.Add(Key);
+		}
+		const uint32 Paint = static_cast<uint32>(T[5]);
+		Places.Add(Where);
+		Paints.Emplace((Paint >> 16 & 255) / 255.f, (Paint >> 8 & 255) / 255.f, (Paint & 255) / 255.f);
+	}
+	UStaticMesh* const Mesh = bCar ? Kinds.Cars[Kind] : Kinds.Props[Kind];
+	if (Places.IsEmpty() || !Mesh) for (const uint64 Key : Lot.Keys) Parked.Remove(Key);
+	else
+	{
+		UHierarchicalInstancedStaticMeshComponent* const Component = Copies(Mesh, Places, Paints, bCar ? CarTag : nullptr);
+		const int32 Far = FMath::RoundToInt32((bCar ? CarReach : Kinds.PropReach.IsValidIndex(Kind) ? Kinds.PropReach[Kind] : 300.f) * 100.f);
+		Component->SetCullDistances(Far, Far);
+		Component->SetVisibility(true);
+		if (Mesh->GetBodySetup() && Mesh->GetBodySetup()->AggGeom.GetElementCount()) Component->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		if (bCar)
+		{
+			Lot.Component = Component;
+			const TArray<uint64> Keys = Lot.Keys;
+			Fleet.Add(MoveTemp(Lot));
+			if (UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this)) Events->TargetsLoaded(this, Keys);
+		}
+	}
+	if (NextThing >= Kinds.Props.Num() + Kinds.Cars.Num()) Street.Reset();
+}
+
+void AZoomiesTile::PlantNext(const TArray<UStaticMesh*>& TreeKinds)
 {
 	const FNumbers& From = Seeds->Trees;
 	const int32 Kind = NextKind++;
@@ -338,29 +424,10 @@ void AZoomiesTile::PlantNext(const TArray<TObjectPtr<UStaticMesh>>& TreeKinds)
 	}
 	if (!Places.IsEmpty() && TreeKinds[Kind])
 	{
-		UHierarchicalInstancedStaticMeshComponent* const Component = NewObject<UHierarchicalInstancedStaticMeshComponent>(this, NAME_None, RF_Transient);
-		Component->SetMobility(EComponentMobility::Movable);
-		Component->SetStaticMesh(TreeKinds[Kind]);
-		Component->SetupAttachment(RootComponent);
-		Component->SetCollisionProfileName(TEXT("BlockAll"));
-		Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		Component->SetGenerateOverlapEvents(false);
-		Component->SetVisibility(false);
-		Component->NumCustomDataFloats = 3;
-		if (!IsLow(Kind))
-		{
-			Component->ComponentTags.Add(UZoomiesBreakableComponent::Tag);
-			Component->ComponentTags.Add(FName(TreeTag));
-		}
-		Component->RegisterComponent();
-		AddInstanceComponent(Component);
-		Component->AddInstances(Places, false, false);
-		for (int32 I = 0; I < Tones.Num(); I++) Component->SetCustomData(I, MakeArrayView(&Tones[I].X, 3), false);
-		Component->MarkRenderStateDirty();
-		Grove.Component = Component;
+		Grove.Component = Copies(TreeKinds[Kind], Places, Tones, IsLow(Kind) ? nullptr : TreeTag);
 		Growing.Add(MoveTemp(Grove));
 	}
-	if (NextKind < Kinds) return;
+	if (NextKind < TreeKindCount) return;
 
 	UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this);
 	TArray<uint64> Keys;
@@ -441,7 +508,15 @@ UStaticMeshComponent* AZoomiesTile::Show(const TSharedRef<FPrepared>& Ready)
 	else
 	{
 		Component->SetVisibility(true);
-		Component->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		if (Ready->bSolid) Component->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		if (Ready->bWire) Component->SetCastShadow(false);
+		if (Ready->bWater)
+		{
+			// The first for the laser, the second for the flight.
+			Component->ComponentTags.Add(TEXT("ZoomiesWater"));
+			Component->ComponentTags.Add(TEXT("Water"));
+			Component->SetCastShadow(false);
+		}
 		if (Ready->bLand)
 		{
 			Land = Component;
@@ -526,12 +601,13 @@ bool AZoomiesTile::FindTarget(uint64 Key, FZoomiesTarget& Out)
 	const int32* const Building = ByKey.Find(Key);
 	if (!Building)
 	{
-		const FTransform* const Tree = Trees.Find(Key);
-		const FGrove* const Grove = Tree ? Groves.FindByPredicate([Key](const FGrove& One) { return One.Keys.Contains(Key); }) : nullptr;
-		if (!Grove || !Grove->Component.IsValid() || IsLow(Grove->Kind)) return false;
+		const bool bCar = Parked.Contains(Key);
+		if (!bCar && !Trees.Contains(Key)) return false;
+		const FGrove* const Grove = (bCar ? Fleet : Groves).FindByPredicate([Key](const FGrove& One) { return One.Keys.Contains(Key); });
+		if (!Grove || !Grove->Component.IsValid() || (!bCar && IsLow(Grove->Kind))) return false;
 		Out.Key = Key;
-		Out.Kind = EZoomiesKind::Tree;
-		Out.Transform = *Tree * GetActorTransform();
+		Out.Kind = bCar ? EZoomiesKind::Car : EZoomiesKind::Tree;
+		Out.Transform = StandingToTile(Key) * GetActorTransform();
 		Out.Mesh = Grove->Component->GetStaticMesh();
 		for (UMaterialInterface* const Paint : Grove->Component->GetMaterials()) Out.Materials.Add(Paint);
 		return true;
@@ -546,7 +622,7 @@ bool AZoomiesTile::FindTarget(const FHitResult& Hit, FZoomiesTarget& Out)
 {
 	if (!Place_) return false;
 	if (const int32* const Building = ByComponent.Find(Hit.GetComponent())) return FindTarget(KeyOf(*Building), Out);
-	for (const FGrove& Grove : Groves) if (Hit.GetComponent() == Grove.Component.Get()) return Grove.Keys.IsValidIndex(Hit.Item) && FindTarget(Grove.Keys[Hit.Item], Out);
+	for (const TArray<FGrove>* const List : { &Groves, &Fleet }) for (const FGrove& Grove : *List) if (Hit.GetComponent() == Grove.Component.Get()) return Grove.Keys.IsValidIndex(Hit.Item) && FindTarget(Grove.Keys[Hit.Item], Out);
 
 	// A bare block: whose footprint is the hit in? Its walls are the footprint, so go a little way in.
 	const FVector Local = GetActorTransform().InverseTransformPosition(Hit.ImpactPoint - Hit.ImpactNormal * 15.0) / 100.0;
@@ -634,10 +710,10 @@ void AZoomiesTile::SetTargetHidden(uint64 Key, bool bHide)
 	const int32* const Building = ByKey.Find(Key);
 	if (!Building)
 	{
-		if (!Trees.Contains(Key)) return;
+		if (!Trees.Contains(Key) && !Parked.Contains(Key)) return;
 		if (bHide) Felled.Add(Key);
 		else Felled.Remove(Key);
-		for (const FGrove& Grove : Groves)
+		for (const TArray<FGrove>* const List : { &Groves, &Fleet }) for (const FGrove& Grove : *List)
 		{
 			const int32 Index = Grove.Keys.IndexOfByKey(Key);
 			if (Index != INDEX_NONE) Move(Grove, Index, bHide);

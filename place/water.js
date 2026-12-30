@@ -1,0 +1,78 @@
+// The water of a tile as a surface of its own: the shapes of the street map, laid a hand's breadth over the ground they cover.
+import earcut from 'earcut'
+import { classifyRings } from '@mapbox/vector-tile'
+import { SLOTS, Skin } from './skin.js'
+
+const LIFT = .1
+
+/** The part of a convex shape where side(point) is not negative. */
+function cut(points, side) {
+  const result = []
+  points.forEach((a, i) => {
+    const b = points[(i + 1) % points.length], p = side(a), q = side(b)
+    if (p >= 0) result.push(a)
+    if (p >= 0 !== q >= 0) result.push([a[0] + (b[0] - a[0]) * p / (p - q), a[1] + (b[1] - a[1]) * p / (p - q)])
+  })
+  return result
+}
+
+/**
+ * layer: the water of the street map. grid: heights as in builder.js, size to a side with half a cell beyond each edge. The surface bends where
+ * the drawn ground bends, so the ground never comes through. The first number of the colour says how high the waves go.
+ */
+export function waterOf(layer, grid, size, wide, deep) {
+  const cells = size - 2, skin = new Skin(1024), list = [], edge = value => Math.max(.5, Math.min(cells + .5, value))
+  for (let i = 0; i < (layer?.length ?? 0); i++) {
+    const feature = layer.feature(i), { class: kind, brunnel, intermittent } = feature.properties
+    if (feature.type !== 3 || brunnel === 'tunnel' || intermittent) continue
+    for (const rings of classifyRings(feature.loadGeometry())) {
+      const flat = [], holes = []
+      rings.forEach((ring, k) => {
+        if (k) holes.push(flat.length / 2)
+        for (const { x, y } of ring) flat.push(edge(x / layer.extent * cells + .5), edge(y / layer.extent * cells + .5))
+      })
+      const indices = earcut(flat, holes), at = index => [flat[index * 2], flat[index * 2 + 1]]
+      let area = 0
+      for (let k = 0; k < indices.length; k += 3) {
+        const [a, b, c] = [0, 1, 2].map(n => at(indices[k + n]))
+        area += Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2 * (wide / cells) * (deep / cells)
+      }
+      const calm = Math.round(255 * (kind === 'ocean' ? 1 : Math.max(.12, Math.min(.7, Math.sqrt(area) / 700))))
+      for (let k = 0; k < indices.length; k += 3) {
+        const three = [0, 1, 2].map(n => at(indices[k + n])), [west, east] = [Math.min, Math.max].map(pick => pick(...three.map(([x]) => x))), [north, south] = [Math.min, Math.max].map(pick => pick(...three.map(([, y]) => y)))
+        for (let row = Math.floor(north); row < south; row++) {
+          const strip = cut(cut(three, ([, y]) => y - row), ([, y]) => row + 1 - y)
+          if (strip.length < 3) continue
+          for (let column = Math.floor(west); column < east; column++) {
+            const square = cut(cut(strip, ([x]) => x - column), ([x]) => column + 1 - x)
+            if (square.length < 3) continue
+            const [nw, ne, sw, se] = [0, 1, size, size + 1].map(step => grid[row * size + column + step])
+            // The ground's two triangles meet from north-west to south-east.
+            for (const way of [1, -1]) {
+              const part = cut(square, ([x, y]) => (y - row - x + column) * way)
+              if (part.length < 3) continue
+              const first = skin.count
+              while (first + part.length > skin.room) skin.make(skin.room * 2)
+              part.forEach(([x, y], n) => {
+                const fx = x - column, fy = y - row, ground = way > 0 ? nw + (sw - nw) * fy + (se - sw) * fx : nw + (ne - nw) * fx + (se - ne) * fy
+                const place = [((x - .5) / cells - .5) * wide, (.5 - (y - .5) / cells) * deep]
+                skin.position.set([...place, Math.max(ground + LIFT, kind === 'ocean' ? 0 : -500)], (first + n) * 3)
+                skin.normal.set([0, 0, 1], (first + n) * 3)
+                skin.uv.set(place, (first + n) * 2)
+                skin.colour.set([calm, 0, 0, 255], (first + n) * 4)
+              })
+              skin.count += part.length
+              for (let n = 2; n < part.length; n++) {
+                const [a, b, c] = [part[0], part[n - 1], part[n]], turn = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+                // South is down in the map, so what turns right there turns left here.
+                if (Math.abs(turn) > 1e-7) list.push(first, ...turn < 0 ? [first + n - 1, first + n] : [first + n, first + n - 1])
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  if (list.length) skin.lists[SLOTS.indexOf('Water')] = list
+  return skin.finish()
+}

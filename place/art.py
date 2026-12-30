@@ -13,3 +13,10 @@ Image.open(plants / "far-colour.webp").save(OUT / "T_trees_far.png", compress_le
 for name in "boards brick ashlar rubble stucco cast concrete broomed asphalt shingles slate clay limestone soil".split():
     for kind, quality, colours in (("colour", 88, 2), ("form", 91, 0)):
         Image.open(ROOT / f"public/world/surfaces/{name}-{kind}.webp").convert("RGB").save(OUT / f"T_{name}_{kind}.jpg", quality=quality, subsampling=colours)
+# Parked cars. Unreal streams only pictures whose sides are powers of two.
+for path in sorted((ROOT / "public/world/cars").glob("*.webp")):
+    name, kind = path.stem.split("-")
+    picture = Image.open(path).convert("RGB")
+    if picture.size[0] not in (512, 1024):
+        picture = picture.resize((1024, 512) if kind == "shape" else (2048, 1024), Image.LANCZOS)
+    picture.save(OUT / f"T_car_{name}_{kind}.jpg", quality=90, subsampling=2 if kind == "colour" else 0)

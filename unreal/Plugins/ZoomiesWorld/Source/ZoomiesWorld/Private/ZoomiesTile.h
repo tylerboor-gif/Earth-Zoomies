@@ -13,6 +13,14 @@ class UStaticMesh;
 class UStaticMeshComponent;
 class UTexture2D;
 
+/** What stands in many copies, by kind. Each list is empty until all of its kinds are built. */
+struct FZoomiesKinds
+{
+	TArray<UStaticMesh*> Trees, Props, Cars;
+	/** Metres up to which each kind of prop is drawn. */
+	TArray<float> PropReach;
+};
+
 /** One street tile, about two kilometres wide. Eight by eight blocks, each drawn bare from afar, with flat windows closer, and in full nearby. */
 UCLASS(NotBlueprintable, Transient)
 class AZoomiesTile : public AActor, public IZoomiesBreakable
@@ -44,7 +52,7 @@ public:
 	/** Player: world position. Returns what is missing, the nearest first. */
 	void Look(const FVector& Player, TArray<int32>& MiddleBlocks, TArray<FString>& FullKeys);
 	/** Works off waiting meshes until the time is up. */
-	void Work(double Until, const TArray<TObjectPtr<UStaticMesh>>& TreeKinds);
+	void Work(double Until, const FZoomiesKinds& Kinds);
 	/** Puts the tile where it belongs, after the origin moved. */
 	void Place();
 
@@ -81,7 +89,7 @@ private:
 		bool bPinned = false;
 	};
 
-	/** All trees of one kind. */
+	/** All trees of one kind, or all parked cars. */
 	struct FGrove
 	{
 		TWeakObjectPtr<UHierarchicalInstancedStaticMeshComponent> Component;
@@ -97,9 +105,12 @@ private:
 	void Report();
 	void Dress();
 	/** Plants one kind. */
-	void PlantNext(const TArray<TObjectPtr<UStaticMesh>>& TreeKinds);
+	void PlantNext(const TArray<UStaticMesh*>& TreeKinds);
+	/** Puts up one kind of prop, or of parked car once all props stand. */
+	void ParkNext(const FZoomiesKinds& Kinds);
+	UHierarchicalInstancedStaticMeshComponent* Copies(UStaticMesh* Mesh, const TArray<FTransform>& Places, const TArray<FVector3f>& Numbers, const TCHAR* Tag);
 	void Move(const FGrove& Grove, int32 Index, bool bAway) const;
-	FTransform TreeToTile(uint64 Key) const { return Trees.FindRef(Key); }
+	FTransform StandingToTile(uint64 Key) const { const FTransform* const Tree = Trees.Find(Key); return Tree ? *Tree : Parked.FindRef(Key); }
 	void Drop(TWeakObjectPtr<UStaticMeshComponent>& Component);
 	uint64 KeyOf(int32 Building) const { return Place_->Buildings[Building].Key; }
 	FTransform BuildingToWorld(int32 Building) const;
@@ -121,7 +132,13 @@ private:
 	/** Where each tree stands in the tile. A tree keeps its key when a laser scan corrects its height. */
 	TMap<uint64, FTransform> Trees;
 	TMap<uint64, FTransform> Saplings;
+	/** Trees and cars that are gone. */
 	TSet<uint64> Felled;
+	/** The file with what stands in the street, until all of it does. */
+	TSharedPtr<ZoomiesPlace::FPlace> Street;
+	int32 NextThing = 0;
+	TArray<FGrove> Fleet;
+	TMap<uint64, FTransform> Parked;
 	TMap<TWeakObjectPtr<const UPrimitiveComponent>, int32> ByComponent;
 	TQueue<TSharedPtr<FPrepared>, EQueueMode::Mpsc> Waiting;
 };

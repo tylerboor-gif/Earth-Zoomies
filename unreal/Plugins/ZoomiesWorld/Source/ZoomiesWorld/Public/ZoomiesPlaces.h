@@ -44,7 +44,7 @@ public:
 private:
 	void LookAround();
 	void Want(const FIntPoint& Tile);
-	void BuildTrees();
+	void BuildKinds();
 	void Measure(double Lon, double Lat, double Speed);
 
 	TSharedPtr<FZoomiesPlacesInner> Inner;
@@ -52,9 +52,9 @@ private:
 	UPROPERTY(Transient)
 	TMap<FIntPoint, TObjectPtr<AZoomiesTile>> Tiles;
 
-	/** One for each kind in src/plants/species.js, a metre tall. Empty until they are built. */
+	/** What stands in many copies: trees by their kind in src/plants/species.js, a metre tall, then props and cars. Kept here so that they live. */
 	UPROPERTY(Transient)
-	TArray<TObjectPtr<UStaticMesh>> TreeKinds;
+	TArray<TObjectPtr<UStaticMesh>> Models;
 
 	/** Tiles that were asked for, and when to ask again. */
 	TMap<FIntPoint, double> Asked;

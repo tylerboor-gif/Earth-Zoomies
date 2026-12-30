@@ -9,7 +9,7 @@ HERE = Path(__file__).resolve().parent
 ENGINE, OUT = Path(sys.argv[1]) / "Engine", Path(sys.argv[2])
 SCRIPT = HERE.parents[1] / "unreal/Plugins/ZoomiesWorld/Content/Python/ZoomiesWorld_setup.py"
 TYPES = {"TextureCoordinate": "float2", "PixelDepth": "float", "ScalarParameter": "float", "Constant": "float", "TextureObject": "Texture2D",
-         "PerInstanceCustomData": "float", "Time": "float", "WorldPosition": "float3", "CameraVectorWS": "float3", "Transform": "float3", "VertexColor": "float3", "VectorParameter": "float3"}
+         "PerInstanceCustomData": "float", "Time": "float", "WorldPosition": "float3", "CameraVectorWS": "float3", "Transform": "float3", "VertexColor": "float3", "VertexNormalWS": "float3", "VectorParameter": "float3"}
 CUSTOM = {}
 
 
@@ -58,7 +58,19 @@ class Editing:
     def connect_material_property(one, out, _into):
         if one.kind != "Custom":
             return True
-        return out in ["return"] + [each.set["output_name"] for each in one.set.get("additional_outputs", [])]
+        return out in ["", "return"] + [each.set["output_name"] for each in one.set.get("additional_outputs", [])]
+
+    @staticmethod
+    def set_material_instance_parent(_one, _parent):
+        pass
+
+    @staticmethod
+    def set_material_instance_texture_parameter_value(_one, _name, _picture):
+        return True
+
+    @staticmethod
+    def update_material_instance(_one):
+        pass
 
     @staticmethod
     def recompile_material(_material):

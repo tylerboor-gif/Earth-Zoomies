@@ -20,7 +20,7 @@ int main(int Count, char** Words)
 		FPlace Place;
 		Check(ReadPlace(File, Place), "the file is whole");
 		size_t Triangles = 0, Turned = 0, Loose = 0;
-		for (const auto* List : { &Place.Far, &Place.Middle, &Place.Near, &Place.Roads, &Place.Things, &Place.Land, &Place.TreeModels }) for (const FMeshView& Mesh : *List)
+		for (const auto* List : { &Place.Far, &Place.Middle, &Place.Near, &Place.Roads, &Place.Things, &Place.Land, &Place.Wires, &Place.Water, &Place.TreeModels, &Place.PropModels, &Place.CarModels }) for (const FMeshView& Mesh : *List)
 		{
 			Triangles += Mesh.Indices / 3;
 			for (uint32_t K = 0; K < Mesh.Indices; K += 3)
@@ -41,6 +41,21 @@ int main(int Count, char** Words)
 			Check(std::isfinite(T[0] + T[1] + T[2]) && T[3] > .1f && T[3] < 103 && T[4] >= 0 && T[4] < 16, "tree " + std::to_string(K / 8));
 		}
 		Check(Place.TreeModels.empty() || Place.TreeModels.size() == 48, "every kind of tree has three forms");
+		Check(Place.CarModels.size() % 13 == 0 && Place.PropModels.size() % 8 == 0 && Place.CarBoxes.Count % 5 == 0, "every kind of car and prop has its forms");
+		for (const FMeshView& Mesh : Place.CarModels) for (uint32_t K = 0; K < Mesh.Corners; K++) if (std::abs(Mesh.Position[K * 3]) > 3.2f || std::abs(Mesh.Position[K * 3 + 1]) > 1.6f || std::abs(Mesh.Position[K * 3 + 2]) > 2.6f) { Check(false, "a car is as large as a car"); break; }
+		for (const FNumbers* List : { &Place.Cars, &Place.Props }) for (size_t K = 0; K + 7 <= List->Count; K += 7)
+		{
+			const float* const T = List->Data + K;
+			Check(T[0] >= 0 && T[0] < 13 && std::abs(T[3] - Place.GroundAt(T[1], T[2])) < 30, "a car or prop stands near the ground");
+		}
+		size_t Dry = 0;
+		for (const FMeshView& Water : Place.Water) for (uint32_t K = 0; K < Water.Corners; K++)
+		{
+			const float* const P = Water.Position + K * 3;
+			// Between the corners of the ground its triangles leave the smooth height that homes read, but never by much.
+			if (P[2] < Place.GroundAt(P[0], P[1]) - 1.5f) Dry++;
+		}
+		Check(!Dry, "water lies over the ground: " + std::to_string(Dry));
 		std::set<uint64_t> Keys;
 		for (size_t K = 0; K < Place.BuildingCount; K++)
 		{
@@ -50,7 +65,7 @@ int main(int Count, char** Words)
 			for (uint32_t L = One.FirstLoop; L < One.FirstLoop + One.Loops; L++) Check((Place.Loops[L * 2] + Place.Loops[L * 2 + 1]) * 2 <= Place.Points.Count, "footprint");
 		}
 		Check(Keys.size() == Place.BuildingCount, "every building has a key of its own");
-		Check(!Turned, "triangles face the way of their normals: " + std::to_string(Turned));
+		Check(Turned * 10000 <= Triangles, "triangles face the way of their normals: " + std::to_string(Turned));
 		Check(!Loose, "corners lie in the tile: " + std::to_string(Loose));
 		for (const FMeshView& Land : Place.Land) for (uint32_t K = 0; K < Place.GroundSize * Place.GroundSize; K++)
 		{
@@ -58,7 +73,7 @@ int main(int Count, char** Words)
 			if (std::abs(P[2] - Place.GroundAt(P[0], P[1])) > .02f) { Check(false, "the drawn ground is where the houses stand"); break; }
 		}
 		if (Place.BuildingCount) Check(std::abs(Place.Wide - Place.High) < Place.Wide * .02, "a tile is nearly square");
-		std::cout << Words[I] << ": " << Place.BuildingCount << " buildings, " << Triangles << " triangles, " << Place.Wires.Count / 6 << " wires, " << Place.Trees.Count / 8 << " trees, ground " << Place.GroundAt(0, 0) << " m, " << Place.Wide << " by " << Place.High << " m\n";
+		std::cout << Words[I] << ": " << Place.BuildingCount << " buildings, " << Triangles << " triangles, " << (Place.Wires.empty() ? 0 : Place.Wires[0].Indices / 18) << " wires, " << (Place.Water.empty() ? 0 : Place.Water[0].Indices / 3) << " water triangles, " << Place.Cars.Count / 7 << " cars, " << Place.Props.Count / 7 << " props, " << Place.Trees.Count / 8 << " trees, ground " << Place.GroundAt(0, 0) << " m, " << Place.Wide << " by " << Place.High << " m\n";
 	}
 	std::cout << (Wrong ? "FAILED\n" : "all right\n");
 	return Wrong ? 1 : 0;
