@@ -38,6 +38,8 @@ namespace ZoomiesTerrain
 
 		/** The tile's mesh. Always calls back, if need be with coarser ground than asked for. */
 		void MakeTile(const FTile& Tile, std::function<void(std::vector<std::uint8_t>)> Done);
+		/** The heights of one elevation picture. Always calls back, if need be with coarser ones. */
+		void FindSheet(const FPictureKey& Key, std::function<void(FSheetPtr)> Done) { Get(Key, std::move(Done)); }
 		/** Metres above sea level. */
 		void FindAltitude(double Lat, double Lon, std::function<void(double)> Done);
 		/** The altitude, if everything for it is here already. */

@@ -5,8 +5,18 @@ Real hills and mountains for the whole Earth, without any key.
 `UZoomiesTerrain::GetUrl()` is a web address on this computer where Cesium finds its ground (quantized mesh). Behind it a small server on its own thread turns the free [Mapzen Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) into meshes as Cesium asks for them. `FindHeight` tells how high the bare ground is at a spot.
 
 - `Source/ZoomiesTerrain/Core` is plain C++ without Unreal: `Terrain` (pictures to heights to meshes), `Seas`, `TerrainService` (gathers pictures), `LoopbackServer`.
+- `Private/QuietDownloads` fetches files without ever logging their address, `Private/StreetMap` the street map with it.
 - `Private/ElevationPictures` downloads the pictures and keeps up to 600 MB of them in `Saved/Elevation`.
 - `Content/Data/seas.bin` says where the sea is, because the pictures hold the sea bed. Made by `Tools/make_seas.py` from Natural Earth (public domain). `place/seas.js` reads it for the homes.
+
+## Water
+
+`FindWater(Lon, Lat)` says at once whether a spot is land, sea, lake or river, how high the water stands and how far the shore is. `LookAhead(Lon, Lat, Metres)` loads what lies ahead. Both work with Google's ground too, because they read OpenStreetMap (OpenFreeMap tiles, zoom 14), never Google's pictures.
+
+- `Core/Water` draws the map's shapes into a grid of 5 m or finer and measures the shore. Seas lie at 0 m, the Caspian at -29 m, a lake at one level, a river at the low part of the ground around each spot.
+- Streams without banks on the map count as land, and so do rivers that run dry. Levels are as good as the elevation pictures, 2 to 3 m; tidal rivers can be that much too low.
+- Over open sea it answers from `seas.bin` until the tile comes, which may still hold a small island.
+- The game must name OpenStreetMap on screen. `AZoomiesPlayer::Credits` does.
 
 ## Good to know
 
@@ -20,4 +30,5 @@ Real hills and mountains for the whole Earth, without any key.
 ## Tests
 
 - `Tests/run.sh`: offline. `SANITIZE=thread` or `SANITIZE=address,undefined` for more.
+- `Tests/water.sh`: asks about real places, with real tiles.
 - `Tests/cesium.sh`: Cesium's own library, real pictures, known mountains. With places named, it draws what Cesium would show there.
