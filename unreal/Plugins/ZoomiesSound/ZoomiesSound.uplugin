@@ -1,0 +1,16 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1",
+	"FriendlyName": "Zoomies Sound",
+	"Description": "What flying sounds like: wind, booms, landings, water and the parachute, made while it plays.",
+	"Category": "Earth Zoomies",
+	"CreatedBy": "Earth Zoomies",
+	"CanContainContent": false,
+	"Modules": [
+		{ "Name": "ZoomiesSound", "Type": "Runtime", "LoadingPhase": "Default" }
+	],
+	"Plugins": [
+		{ "Name": "ZoomiesFlight", "Enabled": true }
+	]
+}
