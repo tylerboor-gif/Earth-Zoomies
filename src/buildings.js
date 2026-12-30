@@ -2,6 +2,8 @@ import { Cartesian3, Credit } from 'cesium'
 import { largestBlock } from './city/blocks.js'
 import { GRID_SIZE, ZOOM, contains, fromTilePosition, gridIndex, withThings } from './city/tile.js'
 import { StreetLayer } from './city/layer.js'
+import { heavyJob } from './lean-memory.js'
+import { byTouch } from './phone/device.js'
 import { SUNWARD } from './sun.js'
 import { frontIn, frontUrl } from './riverfront/front.js'
 
@@ -12,7 +14,7 @@ const MERCATOR_CIRCUMFERENCE = 40075016.6856
 const STREAM_INTERVAL = 160
 const WORKER_REST = 12000
 const YARD_TILES = 24
-const BUILDERS = globalThis.navigator?.hardwareConcurrency >= 6 ? 2 : 1
+const BUILDERS = !byTouch && globalThis.navigator?.hardwareConcurrency >= 6 ? 2 : 1
 const MAX_REQUESTS = 4
 const BODY_HEIGHT = 1.5
 const WALL_CLEARANCE = 0.46
@@ -273,7 +275,7 @@ export class CityBuildings {
     for (let j = 0; j < HEIGHT_GRID; j++) for (let i = 0; i < HEIGHT_GRID; i++) grid[j * HEIGHT_GRID + i] = sample((i - .5) / HEIGHT_CELLS, (j - .5) / HEIGHT_CELLS)
     const corner = (u, v) => fromTilePosition({ x: tile.x, y: tile.y, extent: 1 }, u, v), first = corner(0, 0), last = corner(1, 1)
     const front = frontUrl(frontIn({ west: first.lon, north: first.lat, east: last.lon, south: last.lat }))
-    const built = await this.compose({ x: tile.x, y: tile.y, front, streets, grid, gridSize: HEIGHT_GRID, maximum: this.config.features, ground: this.groundWanted, refinements: { ...tile.refinements, yards: this.yards[tile.key] }, known: again ? tile.suburbBuildings.length : undefined, surveyed: again && tile.surveyed })
+    const built = await heavyJob(1, () => this.tiles.get(tile.key) === tile && this.compose({ x: tile.x, y: tile.y, front, streets, grid, gridSize: HEIGHT_GRID, maximum: this.config.features, ground: this.groundWanted, refinements: { ...tile.refinements, yards: this.yards[tile.key] }, known: again ? tile.suburbBuildings.length : undefined, surveyed: again && tile.surveyed }))
     if (this.tiles.get(tile.key) !== tile || tile.controller.signal.aborted) return
     this.layer.renew(tile)
     if (built.changes) {
@@ -372,11 +374,15 @@ export class CityBuildings {
       if (job) action(job)
       // An idle worker keeps the scrap of its last tiles until it stops.
       clearTimeout(builder.rest)
-      if (!builder.jobs.size) builder.rest = setTimeout(() => {
+      const stop = () => {
         if (builder.jobs.size) return
         worker.terminate()
         retire()
-      }, WORKER_REST)
+      }
+      if (builder.jobs.size) return
+      // A phone has no room for the scrap. There every tile gets a fresh worker.
+      if (byTouch) stop()
+      else builder.rest = setTimeout(stop, WORKER_REST)
     }
     worker.onmessage = ({ data: { id, tile, error } }) => settle(id, job => error ? job.reject(new Error(error)) : job.resolve(tile))
     worker.onerror = event => {

@@ -9,6 +9,7 @@ import { SATELLITE_URL } from './satellite.js'
 import { liveGroundShaders } from './live-ground-shaders.js'
 import { degreeMetres, regionAt } from './live-ground/recipe.js'
 import { GROUND_CELLS } from './phone/device.js'
+import { heavyJob } from './lean-memory.js'
 import { GroundPlants } from './plants/ground-plants.js'
 import { groundCoverAt } from './plants/climate.js'
 import { bakedKind } from './plants/planting.js'
@@ -781,8 +782,9 @@ export class RealPlaces {
       })
     const [maps] = await Promise.all([this.mapTiles, this.shared.load(), this.models.load(this.qualityName)])
     if (this.next[kind] !== next) return
-    const { place, levels, sheets, seconds, ...parts } = await this.askWorker(kind,
-      { place: region, spot: next.spot, urls: { ...LIVE_URLS, maps, flora: new URL(FLORA, document.baseURI).href, front: frontUrl(frontIn(region)) }, budget: LIVE_TREES[this.qualityName], cells: GROUND_CELLS })
+    // The ground under the player goes ahead of everything. The wide country waits its turn between the streets.
+    const { place, levels, sheets, seconds, ...parts } = await heavyJob(kind === 'near' ? 0 : 1, () => this.next[kind] !== next ? {} : this.askWorker(kind,
+      { place: region, spot: next.spot, urls: { ...LIVE_URLS, maps, flora: new URL(FLORA, document.baseURI).href, front: frontUrl(frontIn(region)) }, budget: LIVE_TREES[this.qualityName], cells: GROUND_CELLS }))
     if (this.next[kind] !== next) return
     next.seconds = seconds
     const size = Math.sqrt(levels.length)

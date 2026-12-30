@@ -12,6 +12,7 @@ import {
   Ellipsoid,
   GeographicTilingScheme,
   HeightReference,
+  GltfImageLoader,
   ImageryLayer,
   LabelStyle,
   Math as CesiumMath,
@@ -19,6 +20,7 @@ import {
   Rectangle,
   RequestScheduler,
   SingleTileImageryProvider,
+  SkyBox,
   Transforms,
   UrlTemplateImageryProvider,
   VerticalOrigin,
@@ -48,6 +50,7 @@ import { frontNear, frontIn, frontUrl, loadFront } from './riverfront/front.js'
 import { RiverfrontScene } from './riverfront/scene.js'
 import { FINEST, PHONE_STEPS, PLAINEST, PictureLadder } from './picture-ladder.js'
 import { byTouch } from './phone/device.js'
+import { shrinkModelPictures } from './lean-memory.js'
 import { BabylonRealm } from './wonders/babylon-realm.js'
 import { BABYLON, RETURN_GATE, babylonApproach, babylonLocal, babylonPosition, crossGate, gardenFloor, gardenWater, resolveGarden, traceGarden } from './wonders/babylon-layout.js'
 import { PharosRealm } from './wonders/pharos-realm.js'
@@ -406,11 +409,19 @@ const fadeBetween = (low, high, value) => {
   return t * t * (3 - 2 * t)
 }
 
+/** Cesium's own stars at half the size, a quarter of the memory. */
+function smallStars() {
+  const side = name => `${import.meta.env.BASE_URL}world/stars/${name}.jpg`
+  return new SkyBox({ sources: { positiveX: side('px'), negativeX: side('mx'), positiveY: side('py'), negativeY: side('my'), positiveZ: side('pz'), negativeZ: side('mz') } })
+}
+
 export class EarthWorld {
   constructor(container, { creditContainer, onGoogleScenery = () => {} } = {}) {
     this.container = container
     CreditDisplay.cesiumCredit = new Credit('<a href="https://cesium.com/platform/cesiumjs/" target="_blank" rel="noopener">CesiumJS</a>', true)
+    if (byTouch) shrinkModelPictures(GltfImageLoader, 1024)
     this.viewer = new Viewer(container, {
+      ...(byTouch && { skyBox: smallStars() }),
       animation: false,
       baseLayer: false,
       baseLayerPicker: false,

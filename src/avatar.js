@@ -15,6 +15,7 @@ import { Parachute } from './flyer/parachute.js';
 import { createHair } from './flyer/hair.js';
 import { createPants } from './flyer/pants.js';
 import { byTouch } from './phone/device.js';
+import { shrinkMaterials } from './lean-memory.js';
 import { dressFlyer, setShape } from './flyer/look.js';
 
 const TAU = Math.PI * 2;
@@ -481,7 +482,8 @@ function loadPilot(scene, suit, renderer) {
   }
 
 
-  new GLTFLoader().load(pilotAsset, ({ scene: skin, parser }) => {
+  new GLTFLoader().load(pilotAsset, async ({ scene: skin, parser }) => {
+    if (byTouch) await shrinkMaterials(skin, 1024);
     const links = [
       ['spine_01', suit.torso],
       ['head', suit.head],
