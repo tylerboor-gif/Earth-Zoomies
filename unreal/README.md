@@ -15,6 +15,7 @@ Status, 2026-12-29: every part is written and joined here, and all of the game's
 | `Plugins/ZoomiesLaser` | Laser eyes and everything that breaks. |
 | `Plugins/ZoomiesMusic` | The lofi jazz soundtrack. |
 | `Plugins/ZoomiesWonders` | The seven ancient wonders, a level each. Its `Art/` folder is not in Git. No portals lead there yet. |
+| `Plugins/ZoomiesTerrain` | The real shape of the Earth without a key, from free elevation pictures. |
 | `Plugins/ZoomiesWorld` | Real homes and streets, built by the scripts in `../place`. Run `../place/build.sh` first. Needs `ZoomiesBreak` from the laser plugin. |
 | `Plugins/Zoomies…` | One per part of the game, each worked on separately. |
 | `Plugins/CesiumForUnreal` | Not in Git. Run `./get-cesium.sh`. It fetches Cesium's own release and leaves it for Unreal to compile, because Cesium has no ready-made build for 5.9 yet. |
@@ -42,4 +43,4 @@ After compiling on Linux, `Tools/link_check.py <engine folder> .` finds modules 
 
 ## What happens on Play
 
-The map is empty. `AZoomiesGameMode` makes the player (`AZoomiesPlayer`: menus, drops), the flyer (`AZoomiesFlyer`: controls, joins ZoomiesFlight to the Earth) and the globe (`AZoomiesGlobe`: ground, sun, sky). With the player's Google key the ground is Google's 3D world; without it, aerial photos on a smooth globe with no hills. Where `ZoomiesWorld` has laid a street, the globe cuts its own ground away. The key is kept in `~/Library/Application Support/Earth Zoomies/google-maps-key`, the file the browser game's Mac app uses.
+The map is empty. `AZoomiesGameMode` makes the player (`AZoomiesPlayer`: menus, drops), the flyer (`AZoomiesFlyer`: controls, joins ZoomiesFlight to the Earth) and the globe (`AZoomiesGlobe`: ground, sun, sky). With the player's Google key the ground is Google's 3D world; without it, aerial photos on the real hills of `ZoomiesTerrain`, or on a smooth globe if that can't start. Where `ZoomiesWorld` has laid a street, the globe cuts its own ground away. The key is kept in `~/Library/Application Support/Earth Zoomies/google-maps-key`, the file the browser game's Mac app uses.
