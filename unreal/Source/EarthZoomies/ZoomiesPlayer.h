@@ -10,6 +10,7 @@ class AZoomiesGlobe;
 class SWidget;
 class SZoomiesMenu;
 struct FPlace;
+struct FZoomiesPassage;
 
 /** The player: opens and closes the menus and starts each drop. */
 UCLASS()
@@ -29,6 +30,11 @@ private:
 	/** Looks up the ground's height first, so that every fall is equally long. */
 	void DropAt(const FPlace& Place);
 	void StartFall(double Lon, double Lat, TOptional<double> GroundHeight);
+	/** Hovers in front of the gate to a wonder. */
+	void VisitWonder(int32 Visit);
+	void PassThrough(const FZoomiesPassage& Passage);
+	/** Back on the Earth, wherever he was. */
+	void ComeHome();
 	FText Reading() const;
 	FText Credits() const;
 	AZoomiesFlyer* Flyer() const;

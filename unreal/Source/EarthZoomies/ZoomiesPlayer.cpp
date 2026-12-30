@@ -3,6 +3,7 @@
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Engine/World.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
@@ -23,6 +24,7 @@
 #include "ZoomiesMenu.h"
 #include "ZoomiesMusic.h"
 #include "ZoomiesPlaces.h"
+#include "ZoomiesPortals.h"
 
 #define LOCTEXT_NAMESPACE "ZoomiesPlayer"
 
@@ -45,6 +47,7 @@ void AZoomiesPlayer::BeginPlay()
 
 	Globe = GetWorld()->SpawnActor<AZoomiesGlobe>();
 	Globe->GoTo(-95.0, 20.0);
+	if (UZoomiesPortals* Portals = UZoomiesPortals::Get(this)) Portals->OnPassed.AddUObject(this, &AZoomiesPlayer::PassThrough);
 	if (AZoomiesFlyer* Hero = Flyer()) Hero->WatchFromSpace();
 
 	const FSlateFontInfo Small = FCoreStyle::GetDefaultFontStyle("Regular", 10);
@@ -71,6 +74,7 @@ void AZoomiesPlayer::BeginPlay()
 
 void AZoomiesPlayer::EndPlay(const EEndPlayReason::Type Reason)
 {
+	if (UZoomiesPortals* Portals = UZoomiesPortals::Get(this)) Portals->OnPassed.RemoveAll(this);
 	if (UGameViewportClient* View = GetWorld()->GetGameViewport())
 	{
 		if (Menu) View->RemoveViewportWidgetContent(Menu.ToSharedRef());
@@ -123,12 +127,26 @@ void AZoomiesPlayer::OpenMenu()
 	if (AZoomiesFlyer* Hero = Flyer()) Hero->SetFrozen(true);
 
 	const TWeakObjectPtr<AZoomiesPlayer> Weak(this);
+	TArray<FText> Wonders;
+	if (const UZoomiesPortals* Portals = UZoomiesPortals::Get(this))
+	{
+		for (const FZoomiesVisit& Visit : Portals->GetVisits()) Wonders.Add(Visit.Title);
+	}
 	Menu = SNew(SZoomiesMenu)
 		.bCanResume(bDropped)
+		.Wonders(Wonders)
+		.OnWonder_Lambda([Weak](int32 Visit) { if (Weak.IsValid()) Weak->VisitWonder(Visit); })
 		.Music(UZoomiesMusic::Get(this))
 		.OnPlace_Lambda([Weak](const FPlace& Place) { if (Weak.IsValid()) Weak->DropAt(Place); })
 		.OnResume_Lambda([Weak] { if (Weak.IsValid() && !Weak->bFinding) Weak->CloseMenu(); })
-		.OnKeyChanged_Lambda([Weak] { if (Weak.IsValid() && Weak->Globe) Weak->Globe->ReloadGround(); })
+		.OnKeyChanged_Lambda([Weak]
+		{
+			if (!Weak.IsValid() || !Weak->Globe) return;
+			Weak->Globe->ReloadGround();
+			// The new ground has to stay hidden while he is inside a wonder.
+			const UZoomiesPortals* Portals = UZoomiesPortals::Get(Weak.Get());
+			if (Portals && Portals->IsInside()) Weak->Globe->SetShown(false);
+		})
 		.OnQuit_Lambda([Weak] { if (Weak.IsValid()) UKismetSystemLibrary::QuitGame(Weak.Get(), Weak.Get(), EQuitPreference::Quit, false); })
 		.Trouble_Lambda([Weak] { return Weak.IsValid() && Weak->Globe ? Weak->Globe->GetTrouble() : FText::GetEmpty(); });
 	GetWorld()->GetGameViewport()->AddViewportWidgetContent(Menu.ToSharedRef(), 10);
@@ -157,6 +175,7 @@ void AZoomiesPlayer::DropAt(const FPlace& Place)
 	AZoomiesFlyer* Hero = Flyer();
 	if (!Hero || !Globe) return;
 
+	ComeHome();
 	Globe->GoTo(Place.Lon, Place.Lat);
 	if (UZoomiesPlaces* Places = UZoomiesPlaces::Get(this)) Places->PrepareFor(Place.Lon, Place.Lat);
 	Hero->WatchFromSpace();
@@ -186,6 +205,47 @@ void AZoomiesPlayer::StartFall(double Lon, double Lat, TOptional<double> GroundH
 	Hero->StartDrop(Earth->GeoToWorld(Lon, Lat, Height));
 }
 
+void AZoomiesPlayer::VisitWonder(int32 Visit)
+{
+	AZoomiesFlyer* Hero = Flyer();
+	const UZoomiesPortals* Portals = UZoomiesPortals::Get(this);
+	if (!Hero || !Globe || !Portals) return;
+	const TArray<FZoomiesVisit> Visits = Portals->GetVisits();
+	if (!Visits.IsValidIndex(Visit)) return;
+
+	ComeHome();
+	Globe->GoTo(Visits[Visit].Lon, Visits[Visit].Lat);
+	bFinding = false; // an earlier drop may still be waiting for its ground
+	GetWorldTimerManager().ClearTimer(GivingUp);
+	FVector From, Heading;
+	if (!Portals->GetStart(Visit, From, Heading)) return;
+	bDropped = true;
+	CloseMenu();
+	Hero->HoverAt(From, Heading);
+	if (PlayerCameraManager) PlayerCameraManager->SetGameCameraCutThisFrame();
+}
+
+void AZoomiesPlayer::PassThrough(const FZoomiesPassage& Passage)
+{
+	// The light of the gate covers the moment in which one world is swapped for the other.
+	if (PlayerCameraManager)
+	{
+		PlayerCameraManager->StartCameraFade(1, 0, 1.1f, FLinearColor(1, 0.95f, 0.85f), false, false);
+		// The eye would need ten seconds to get used to the other world's light. After a cut it does so at once.
+		PlayerCameraManager->SetGameCameraCutThisFrame();
+	}
+	if (Globe) Globe->SetShown(!Passage.bInto);
+	if (AZoomiesFlyer* Hero = Flyer()) Hero->PassThrough(Passage);
+}
+
+void AZoomiesPlayer::ComeHome()
+{
+	UZoomiesPortals* Portals = UZoomiesPortals::Get(this);
+	if (!Portals || !Portals->IsInside()) return;
+	Portals->Leave();
+	Globe->SetShown(true);
+}
+
 FText AZoomiesPlayer::Reading() const
 {
 	const AZoomiesFlyer* Hero = Flyer();
@@ -197,6 +257,9 @@ FText AZoomiesPlayer::Reading() const
 	const FText Speed = FText::Format(LOCTEXT("Reading", "{0} mph     {1} ft"),
 		FText::AsNumber(FMath::RoundToInt(State.Speed * 2.23694)), FText::AsNumber(FMath::RoundToInt(Feet)));
 	const FText Two = LOCTEXT("Two", "{0}\n{1}");
+	const UZoomiesPortals* Portals = UZoomiesPortals::Get(this);
+	if (Portals && !Portals->GetWords().IsEmpty()) return FText::Format(Two, Portals->GetWords(), Speed);
+	if (Portals && Portals->IsInside()) return Speed;
 	if (!Globe->GetTrouble().IsEmpty()) return FText::Format(Two, Globe->GetTrouble(), Speed);
 	if (Hero->IsWaiting()) return LOCTEXT("Waiting", "Waiting for the ground to load");
 	if (State.bOpeningFall) return FText::Format(Two, LOCTEXT("Falling", "G opens the parachute"), Speed);

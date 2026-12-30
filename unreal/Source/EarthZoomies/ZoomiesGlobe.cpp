@@ -209,6 +209,14 @@ void AZoomiesGlobe::Cut()
 	Cutter->Refresh();
 }
 
+void AZoomiesGlobe::SetShown(bool bShow)
+{
+	if (Sky) Sky->SetActorHiddenInGame(!bShow);
+	if (!Ground) return;
+	Ground->SetActorHiddenInGame(!bShow);
+	Ground->SuspendUpdate = !bShow;
+}
+
 float AZoomiesGlobe::GetLoaded() const
 {
 	return Ground ? Ground->GetLoadProgress() : 0.0f;

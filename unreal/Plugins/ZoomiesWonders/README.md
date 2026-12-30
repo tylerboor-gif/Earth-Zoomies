@@ -1,17 +1,24 @@
 # The seven wonders in Unreal
 
-Each wonder is a level of its own: `/ZoomiesWonders/Maps/Giza`, `Pharos`, `Olympia`, `Mausoleum`, `Babylon`, `Rhodes`, `Artemis`.
-Portals and the quest come later. Until then, open a level and press Play to fly a plain camera through it.
+On Earth, two gates stand where each wonder was: a large one high in the sky and a small one near the ground, joined by a shaft of light.
+Fly through either and you are in the wonder. A gate inside it leads back, and so does flying off its edge.
 
-**Status:** the files were loaded again in the browser game's own light and in Blender, and compared with the game. The placing is tested
-(`python Tests/places_test.py`), and the shaders compile outside Unreal. Nothing here has run in Unreal yet.
+**Status:** everything compiles against Unreal 5.9, and the setup script and materials were checked against its source. Nothing here has run in Unreal yet.
+Tested outside it: `python Tests/places_test.py`, `Tests/gate_test.cpp`, and the shaders with glslang.
 
-## How the levels are made
+## The packs
 
-1. Unzip `<wonder>.zip` and `stone.zip` from `/mnt/project-files/unreal/wonders/` into `Art/` here. They are too large for Git.
-2. Open the project. `Content/Python/zoomieswonders_setup.py` imports what it finds in `Art/` and builds the levels. It takes a while.
+A wonder's files are too large for Git. `/mnt/project-files/unreal/wonders/packs/Wonder-<Name>.zip` holds one wonder and the scanned stone it uses.
+Unzip it into `Art/` here. `Content/Python/zoomieswonders_setup.py` then makes the assets, and skips wonders that it has made before.
+A wonder without files has no gates and no button in the menu. `python tools/unreal/make_packs.py <Art> <output>` makes the packs.
 
-A wonder is one `AZoomiesWonder` with an instanced mesh for every shape: some 400 to 800 shapes in 45,000 to 110,000 places.
+## How it works
+
+- `UZoomiesPortals` (one per world) stands the gates near the player, loads a wonder within 12 km and tells the game when he goes through. The game moves him and hides the Earth.
+- `UZoomiesWonderBook` is the asset that says what stands where. `AZoomiesWonder` builds the wonder from it, 3 ms a frame: 200 to 800 shapes in 45,000 to 110,000 places.
+- The wonder stands 100 km below the origin in the same world, so no level is loaded and the music and menu go on. Up is +Z in it, and the origin must not move meanwhile.
+- `Private/WonderList.h` has the places, sizes and colours of all gates, the same as in the browser game.
+
 Shapes have the finest detail the sculpting code can make, for Nanite. There are no plainer ones for far away.
 
 ## Names
@@ -28,7 +35,8 @@ Scanned stone shared by all wonders is in `Stone/`. The scans are from Poly Have
 
 ## Look at these first, once it runs
 
-- Painted shapes too dark or pale: `CornerGamma` in `M_Wonder` (2.2 now; 1.0 if the importer keeps the colours linear).
+- Too bright or dark inside: the picture settings at the end of `AZoomiesWonder::AddAir`. The suns have about 10 lux, not 100,000.
+- A stop on the way to the gate: loading and solid shapes. `Budget` and `Handful` in `ZoomiesWonder.cpp`.
 - Bumps that look like dents: `flip_green_channel` in the setup script.
 - Leaves that thin out far away: their pictures' alpha coverage.
 - Birds, smoke, embers, petals and spray of the browser game aren't here yet. They are listed under `effects` in `Art/<wonder>/<wonder>.json`.

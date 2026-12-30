@@ -56,6 +56,13 @@ void SZoomiesMenu::Construct(const FArguments& Args)
 		Favourites->AddSlot()[ Button(FText::FromString(Place.Name), FOnClicked::CreateLambda([this, Place] { Pick(Place); return FReply::Handled(); })) ];
 	}
 
+	const FOnZoomiesWonder OnWonder = Args._OnWonder;
+	const TSharedRef<SWrapBox> Wonders = SNew(SWrapBox).UseAllottedSize(true).InnerSlotPadding(FVector2D(8, 8));
+	for (int32 Index = 0; Index < Args._Wonders.Num(); ++Index)
+	{
+		Wonders->AddSlot()[ Button(Args._Wonders[Index], FOnClicked::CreateLambda([OnWonder, Index] { OnWonder.ExecuteIfBound(Index); return FReply::Handled(); })) ];
+	}
+
 	const FSimpleDelegate OnQuit = Args._OnQuit;
 	const TWeakObjectPtr<UZoomiesMusic> Music = Args._Music;
 	const TAttribute<FText> MusicLabel = TAttribute<FText>::CreateLambda([Music]
@@ -83,6 +90,13 @@ void SZoomiesMenu::Construct(const FArguments& Args)
 			[ Button(LOCTEXT("Drop", "Drop in"), FOnClicked::CreateLambda([this] { Search(); return FReply::Handled(); }), true) ]
 		]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 14, 0, 0)[ Favourites ]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 18, 0, 0)
+		[
+			SNew(SVerticalBox).Visibility(Args._Wonders.IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible)
+			+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 8)
+			[ Words(LOCTEXT("Wonders", "Or visit an ancient wonder, through its gate."), 12, 0.75f) ]
+			+ SVerticalBox::Slot().AutoHeight()[ Wonders ]
+		]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 12, 0, 0)
 		[
 			SNew(STextBlock).AutoWrapText(true).Font(FCoreStyle::GetDefaultFontStyle("Regular", 12))

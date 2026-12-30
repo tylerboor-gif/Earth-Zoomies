@@ -11,6 +11,8 @@ class UCameraComponent;
 class UZoomiesCharacterComponent;
 class UZoomiesEarth;
 class UZoomiesLaserComponent;
+class UZoomiesPortals;
+struct FZoomiesPassage;
 
 /** The flyer of ZoomiesFlight on the real Earth, with the player's controls. */
 UCLASS()
@@ -33,6 +35,10 @@ public:
 	void WatchFromSpace();
 	/** Falls towards the ground from here. */
 	void StartDrop(const FVector& From);
+	/** Hangs in the air here, looking that way, until the player flies. */
+	void HoverAt(const FVector& From, const FVector& Heading);
+	/** Through a gate to a wonder, or back. */
+	void PassThrough(const FZoomiesPassage& Passage);
 	void SetFrozen(bool bInFrozen);
 	/** True while the fall is held up because no ground has loaded below. */
 	bool IsWaiting() const { return bWaiting; }
@@ -48,6 +54,7 @@ private:
 	UPROPERTY(VisibleAnywhere, Category = "Zoomies") TObjectPtr<UZoomiesCharacterComponent> Character;
 	UPROPERTY(VisibleAnywhere, Category = "Zoomies") TObjectPtr<UZoomiesLaserComponent> Laser;
 	UPROPERTY() TObjectPtr<UZoomiesEarth> Earth;
+	UPROPERTY() TObjectPtr<UZoomiesPortals> Portals;
 
 	bool bInSpace = true;
 	bool bFrozen = false;

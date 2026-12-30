@@ -10,6 +10,7 @@ class UZoomiesMusic;
 struct FPlace;
 
 DECLARE_DELEGATE_OneParam(FOnZoomiesPlace, const FPlace&);
+DECLARE_DELEGATE_OneParam(FOnZoomiesWonder, int32);
 
 /** The title screen, and the same panel again when the player pauses. */
 class SZoomiesMenu : public SCompoundWidget
@@ -18,8 +19,11 @@ public:
 	SLATE_BEGIN_ARGS(SZoomiesMenu) : _bCanResume(false) {}
 		SLATE_ARGUMENT(bool, bCanResume)
 		SLATE_ARGUMENT(TWeakObjectPtr<UZoomiesMusic>, Music)
+		/** One button each. None, and the row is left out. */
+		SLATE_ARGUMENT(TArray<FText>, Wonders)
 		SLATE_ATTRIBUTE(FText, Trouble)
 		SLATE_EVENT(FOnZoomiesPlace, OnPlace)
+		SLATE_EVENT(FOnZoomiesWonder, OnWonder)
 		SLATE_EVENT(FSimpleDelegate, OnResume)
 		SLATE_EVENT(FSimpleDelegate, OnKeyChanged)
 		SLATE_EVENT(FSimpleDelegate, OnQuit)
