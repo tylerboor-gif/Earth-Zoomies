@@ -13,6 +13,7 @@
 #include "PlaceServices.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
+#include "StaticMeshResources.h"
 #include "ZoomiesEarth.h"
 #include "ZoomiesTile.h"
 #include "ZoomiesWorldLog.h"
@@ -57,7 +58,7 @@ struct FZoomiesPlacesInner
 	/** One kind of tree, prop or car, prepared by a thread. */
 	struct FKind
 	{
-		TArray<TSharedRef<PlaceMeshes::FMade>> Forms;
+		TSharedPtr<PlaceMeshes::FMade> Made;
 		PlaceMeshes::FShape Shape;
 		TArray<UStaticMesh*> FZoomiesKinds::* List = nullptr;
 	};
@@ -227,7 +228,7 @@ void UZoomiesPlaces::LookAround()
 		if (Order.ContainsByPredicate([&Tile](const TPair<double, FIntPoint>& One) { return One.Value == Tile; })) continue;
 		if (It->Value && FVector::Dist(It->Value->GetActorLocation(), Eye) < Leave * 100.0) continue;
 		if (Ready.Remove(Tile)) OnTileGone.Broadcast(Tile);
-		if (It->Value) It->Value->Destroy();
+		if (It->Value) Leaving.Add(It->Value);
 		It.RemoveCurrent();
 		Asked.Remove(Tile);
 	}
@@ -264,7 +265,7 @@ void UZoomiesPlaces::BuildKinds()
 	if (!Inner->Prepared) return;
 	const int32 Next = Models.Num();
 	const FZoomiesPlacesInner::FKind& Kind = Inner->Prepared->Kinds[Next];
-	UStaticMesh* const Made = Kind.Forms.IsEmpty() ? nullptr : PlaceMeshes::FinishForms(this, Kind.Forms, Kind.Shape);
+	UStaticMesh* const Made = Kind.Made ? PlaceMeshes::Finish(this, *Kind.Made, Kind.Shape) : nullptr;
 	if (!Made) UE_LOG(LogZoomiesWorld, Warning, TEXT("Tree, prop or car %d could not be built."), Next);
 	Models.Add(Made);
 	(Inner->Building.*Kind.List).Add(Made);
@@ -282,12 +283,15 @@ namespace
 	void Collect(const std::vector<FMeshView>& Meshes, TArray<UStaticMesh*> FZoomiesKinds::* List, TArray<FZoomiesPlacesInner::FKind>& Out)
 	{
 		const int32 First = Out.Num();
+		TArray<TArray<const FMeshView*>> Forms;
 		for (const FMeshView& Mesh : Meshes)
 		{
 			const int32 Kind = First + static_cast<int32>(Mesh.Id & 0xffffffff);
 			while (Out.Num() <= Kind) Out.AddDefaulted_GetRef().List = List;
-			Out[Kind].Forms.Add(PlaceMeshes::Prepare(Mesh));
+			while (Forms.Num() <= Kind) Forms.AddDefaulted();
+			Forms[Kind].Add(&Mesh);
 		}
+		for (int32 Kind = First; Kind < Forms.Num(); Kind++) if (!Forms[Kind].IsEmpty()) Out[Kind].Made = PlaceMeshes::Prepare(Forms[Kind], false);
 	}
 
 	/** How far its corners reach, in metres: half the diagonal of the box around it, and its top. */
@@ -304,7 +308,9 @@ namespace
 		Collect(From.TreeModels, &FZoomiesKinds::Trees, Out->Kinds);
 		for (FZoomiesPlacesInner::FKind& Tree : Out->Kinds)
 		{
-			Tree.Shape.Sizes = { 1.f, .38f, .11f };
+			// About 30, 55 and 100 m from a tree of usual height. Light kinds have no form in between.
+			if (Tree.Made && Tree.Made->Drawn && Tree.Made->Drawn->LODResources.Num() == 4) Tree.Shape.Sizes = { 1.f, .38f, .2f, .11f };
+			else Tree.Shape.Sizes = { 1.f, .38f, .11f };
 			FKSphylElem Trunk(2.f, 52.f);
 			Trunk.Center = FVector(0.0, 0.0, 27.0);
 			Tree.Shape.Posts.Add(Trunk);
@@ -428,6 +434,11 @@ void UZoomiesPlaces::Tick(float Seconds)
 	BuildKinds();
 	const double Until = FPlatformTime::Seconds() + SecondsPerFrame;
 	for (const auto& One : Tiles) if (One.Value) One.Value->Work(Until, Inner->Built);
+	if (!Leaving.IsEmpty() && (!Leaving[0] || Leaving[0]->Leave(FPlatformTime::Seconds() + .001)))
+	{
+		if (Leaving[0]) Leaving[0]->Destroy();
+		Leaving.RemoveAt(0);
+	}
 	TArray<FIntPoint> New;
 	for (const auto& One : Tiles) if (One.Value && !Ready.Contains(One.Key) && One.Value->Stands()) New.Add(One.Key);
 	for (const FIntPoint& Tile : New)

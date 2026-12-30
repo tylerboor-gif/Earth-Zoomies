@@ -52,6 +52,10 @@ private:
 	UPROPERTY(Transient)
 	TMap<FIntPoint, TObjectPtr<AZoomiesTile>> Tiles;
 
+	/** Tiles far behind him that are being taken down, a little in each frame. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<AZoomiesTile>> Leaving;
+
 	/** What stands in many copies: trees by their kind in src/plants/species.js, a metre tall, then props and cars. Kept here so that they live. */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UStaticMesh>> Models;

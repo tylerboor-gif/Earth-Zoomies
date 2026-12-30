@@ -9,6 +9,7 @@
 #include "ZoomiesTile.generated.h"
 
 class UHierarchicalInstancedStaticMeshComponent;
+class UInstancedStaticMeshComponent;
 class UStaticMesh;
 class UStaticMeshComponent;
 class UTexture2D;
@@ -53,6 +54,8 @@ public:
 	void Look(const FVector& Player, TArray<int32>& MiddleBlocks, TArray<FString>& FullKeys);
 	/** Works off waiting meshes until the time is up. */
 	void Work(double Until, const FZoomiesKinds& Kinds);
+	/** Takes it down bit by bit until the time is up. True once nothing is left but the empty tile. */
+	bool Leave(double Until);
 	/** Puts the tile where it belongs, after the origin moved. */
 	void Place();
 
@@ -97,6 +100,14 @@ private:
 		TArray<uint64> Keys;
 	};
 
+	/** The trunks of one block, of all kinds. Only near the player are they there to run into, since each is a body of its own for the physics. */
+	struct FThicket
+	{
+		TWeakObjectPtr<UInstancedStaticMeshComponent> Trunks;
+		TArray<uint64> Keys;
+		bool bWanted = false;
+	};
+
 	struct FPrepared;
 
 	UStaticMeshComponent* Show(const TSharedRef<FPrepared>& Ready);
@@ -109,7 +120,12 @@ private:
 	/** Puts up one kind of prop, or of parked car once all props stand. */
 	void ParkNext(const FZoomiesKinds& Kinds);
 	UHierarchicalInstancedStaticMeshComponent* Copies(UStaticMesh* Mesh, const TArray<FTransform>& Places, const TArray<FVector3f>& Numbers, const TCHAR* Tag);
-	void Move(const FGrove& Grove, int32 Index, bool bAway) const;
+	/** Makes the nearest trunks solid that should be, or lets go of some that needn't be any more. One block at a time. */
+	void Harden(UStaticMesh* AnyTree);
+	/** Tells the laser that nothing here can be hit any more. */
+	void Unreport();
+	FTransform Shown(uint64 Key, bool bAway) const;
+	void Move(UInstancedStaticMeshComponent* Component, int32 Index, uint64 Key, bool bAway) const;
 	FTransform StandingToTile(uint64 Key) const { const FTransform* const Tree = Trees.Find(Key); return Tree ? *Tree : Parked.FindRef(Key); }
 	void Drop(TWeakObjectPtr<UStaticMeshComponent>& Component);
 	uint64 KeyOf(int32 Building) const { return Place_->Buildings[Building].Key; }
@@ -129,6 +145,10 @@ private:
 	TSharedPtr<ZoomiesPlace::FPlace> Seeds;
 	TArray<FGrove> Groves, Growing;
 	int32 NextKind = 0;
+	TArray<FThicket> Thickets;
+	/** Blocks whose trunks should change, the nearest first. */
+	TArray<int32> Hardening;
+	bool bReported = true;
 	/** Where each tree stands in the tile. A tree keeps its key when a laser scan corrects its height. */
 	TMap<uint64, FTransform> Trees;
 	TMap<uint64, FTransform> Saplings;

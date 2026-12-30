@@ -38,6 +38,13 @@ Each tile brings its own ground, solid and with its aerial photograph, so whatev
 - Wires are thin rods. Their material thickens them with distance, or they would flicker.
 - Water has the tags `ZoomiesWater` (laser) and `Water` (flight) and can be hit. Red in its colour says how high the waves go.
 
+## What must not freeze the game
+
+- `PlaceMeshes::Prepare` and `PreparePicture` do the long work in the thread pool. On the game thread `Finish` and `FinishPicture` only hand it over.
+- Trunks to run into belong to an invisible component for each block and exist only near the player. The drawn trees have no bodies.
+- Wires and street furniture come in pieces by where they stand, so that far ones cost nothing.
+- Photographs are packed as BC1 (`Core/Bc1.h`). `test/bc1.cpp` checks that.
+
 ## Test without Unreal
 
 `test/run.sh [x y [lat lon]]` compiles `PlaceHost.cpp` with WebKit's engine for Linux (`apt install libjavascriptcoregtk-6.0-dev libcurl4-openssl-dev libwebp-dev libjpeg-dev libpng-dev`), builds a real street tile and checks the file. The Unreal classes themselves have never been compiled.

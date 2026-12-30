@@ -9,7 +9,7 @@ import { degreeMetres } from '../src/live-ground/recipe.js'
 import { levelTile } from '../src/level-ground.js'
 import { PlaceMesh } from './record.js'
 import { BARE, FLAT, FULL, SLOTS, Skin, skinOf } from './skin.js'
-import { Packer, addMesh, keyOf } from './pack.js'
+import { Packer, addMesh, addPieces, keyOf } from './pack.js'
 import { fillSeas, readSeas } from './seas.js'
 import { waterOf } from './water.js'
 
@@ -224,8 +224,8 @@ async function tile({ x, y, refinements, only }) {
     const wires = [], street = skinOf(mesh, mesh.ranges.at(-1), FULL, wires), drives = merge(drawn.flat().map(({ skin }) => ({ skin: skin.paving, index: 0 })))
     addMesh(packer, 'ROAD', [0, 0], street.paving)
     addMesh(packer, 'ROAD', [1, 0], drives.mesh)
-    addMesh(packer, 'THNG', [0, 0], street)
-    addMesh(packer, 'WIRE', [0, 0], wiresOf(wires))
+    addPieces(packer, 'THNG', street, made.wide, north, BLOCKS / 2)
+    addPieces(packer, 'WIRE', wiresOf(wires), made.wide, north, BLOCKS)
     if (source.streets?.byteLength) addMesh(packer, 'WATR', [0, 0], waterOf(new VectorTile(new PbfReader(new Uint8Array(source.streets))).layers.water, source.grid, SIZE, made.wide, north))
     // What stands here in many copies: seven numbers each, see Mesh.props, and the cars, see parkedCar().
     packer.add('PROP', made.props)

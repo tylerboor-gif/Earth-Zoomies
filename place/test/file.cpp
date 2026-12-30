@@ -4,6 +4,7 @@
 #include <cmath>
 #include <fstream>
 #include <iostream>
+#include <numeric>
 #include <iterator>
 #include <set>
 
@@ -40,7 +41,8 @@ int main(int Count, char** Words)
 			const float* const T = Place.Trees.Data + K;
 			Check(std::isfinite(T[0] + T[1] + T[2]) && T[3] > .1f && T[3] < 103 && T[4] >= 0 && T[4] < 16, "tree " + std::to_string(K / 8));
 		}
-		Check(Place.TreeModels.empty() || Place.TreeModels.size() == 48, "every kind of tree has three forms");
+		Check(Place.TreeModels.empty() || Place.TreeModels.size() == 55, "every kind of tree has three forms, and the seven heavy ones a fourth: " + std::to_string(Place.TreeModels.size()));
+		for (const FMeshView& Mesh : Place.TreeModels) if ((Mesh.Id >> 32) == 2) Check(Mesh.Indices < 2200 * 3, "the thinned tree is light: " + std::to_string(Mesh.Indices / 3));
 		Check(Place.CarModels.size() % 13 == 0 && Place.PropModels.size() % 8 == 0 && Place.CarBoxes.Count % 5 == 0, "every kind of car and prop has its forms");
 		for (const FMeshView& Mesh : Place.CarModels) for (uint32_t K = 0; K < Mesh.Corners; K++) if (std::abs(Mesh.Position[K * 3]) > 3.2f || std::abs(Mesh.Position[K * 3 + 1]) > 1.6f || std::abs(Mesh.Position[K * 3 + 2]) > 2.6f) { Check(false, "a car is as large as a car"); break; }
 		for (const FNumbers* List : { &Place.Cars, &Place.Props }) for (size_t K = 0; K + 7 <= List->Count; K += 7)
@@ -73,7 +75,7 @@ int main(int Count, char** Words)
 			if (std::abs(P[2] - Place.GroundAt(P[0], P[1])) > .02f) { Check(false, "the drawn ground is where the houses stand"); break; }
 		}
 		if (Place.BuildingCount) Check(std::abs(Place.Wide - Place.High) < Place.Wide * .02, "a tile is nearly square");
-		std::cout << Words[I] << ": " << Place.BuildingCount << " buildings, " << Triangles << " triangles, " << (Place.Wires.empty() ? 0 : Place.Wires[0].Indices / 18) << " wires, " << (Place.Water.empty() ? 0 : Place.Water[0].Indices / 3) << " water triangles, " << Place.Cars.Count / 7 << " cars, " << Place.Props.Count / 7 << " props, " << Place.Trees.Count / 8 << " trees, ground " << Place.GroundAt(0, 0) << " m, " << Place.Wide << " by " << Place.High << " m\n";
+		std::cout << Words[I] << ": " << Place.BuildingCount << " buildings, " << Triangles << " triangles, " << std::accumulate(Place.Wires.begin(), Place.Wires.end(), 0u, [](uint32_t Sum, const FMeshView& One) { return Sum + One.Indices / 18; }) << " wires in " << Place.Wires.size() << " pieces, " << (Place.Water.empty() ? 0 : Place.Water[0].Indices / 3) << " water triangles, " << Place.Cars.Count / 7 << " cars, " << Place.Props.Count / 7 << " props, " << Place.Trees.Count / 8 << " trees, ground " << Place.GroundAt(0, 0) << " m, " << Place.Wide << " by " << Place.High << " m\n";
 	}
 	std::cout << (Wrong ? "FAILED\n" : "all right\n");
 	return Wrong ? 1 : 0;
