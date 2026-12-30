@@ -122,7 +122,7 @@ built() { [ "$(built_from)" = "$(cat "$home/Saved/built.txt" 2>/dev/null)" ]; }
 made() { [ "$(made_from)" = "$(cat "$home/Saved/made.txt" 2>/dev/null)" ]; }
 
 # Wonders are downloads of their own. This says one line for each that it adds.
-add_wonders() { bash "$home/Plugins/ZoomiesWonders/add_packs.sh" "$HOME/Downloads" "$home/Plugins/ZoomiesWonders/Art"; }
+add_wonders() { [ ! -d "$home/Plugins/ZoomiesWonders" ] || bash "$home/Plugins/ZoomiesWonders/add_packs.sh" "$HOME/Downloads" "$home/Plugins/ZoomiesWonders/Art"; }
 
 if [ -z "$window" ]; then
 	add_wonders
@@ -156,7 +156,17 @@ if [ "$from" != "$home" ]; then
 	mkdir -p "$home" && cp "$from/package.txt" "$home/" || stop "I couldn't write to $home."
 	# Code that is gone in a newer package has to go here too. Everything made on this Mac stays, so only what changed is built again.
 	rm -rf "$home/Source"
-	for plugin in "$from"/Plugins/*; do rm -rf "$home/Plugins/$(basename "$plugin")/Source"; done
+	# Unreal builds every plugin it finds here. One that this package doesn't have goes aside, with the wonders that were added to it.
+	aside=$home/Saved/unused
+	for plugin in "$home"/Plugins/Zoomies*; do
+		[ -d "$plugin" ] && [ ! -d "$from/Plugins/$(basename "$plugin")" ] || continue
+		rm -rf "$aside/$(basename "$plugin")"; mkdir -p "$aside"; mv "$plugin" "$aside/"
+	done
+	for plugin in "$from"/Plugins/*; do
+		plugin=$(basename "$plugin")
+		[ -d "$home/Plugins/$plugin" ] || [ ! -d "$aside/$plugin" ] || mv "$aside/$plugin" "$home/Plugins/"
+		rm -rf "$home/Plugins/$plugin/Source"
+	done
 	cp -Rp "$from/." "$home/" || stop "the copy didn't work. Is the disk full?"
 	case $from in "$home"/Saved/new/*) rm -rf "$home/Saved/new" ;; esac
 fi
