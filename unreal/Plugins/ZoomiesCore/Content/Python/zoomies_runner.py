@@ -30,6 +30,21 @@ def _record():
         return {}
 
 
+def compile_material(material):
+    """Compiles a material that a setup script has finished, and logs what is wrong with it. Unreal's own
+    recompile_material raises where it can't draw, after it has done all that saving needs, and only returns the errors."""
+    name = material.get_name()
+    try:
+        errors = unreal.MaterialEditingLibrary.recompile_material(material)
+    except RuntimeError as problem:
+        unreal.log_warning(f"Earth Zoomies: {name} was not compiled: {problem}")
+        return
+    for error in errors or ():
+        unreal.log_error(f"Earth Zoomies: {name} is broken: {error}")
+    if not errors:
+        unreal.log(f"Earth Zoomies: {name} compiled")
+
+
 def _state(path, module):
     art = path.parents[2] / "Art"
     files = sorted((str(file.relative_to(art)), file.stat().st_size) for file in art.rglob("*") if file.is_file())

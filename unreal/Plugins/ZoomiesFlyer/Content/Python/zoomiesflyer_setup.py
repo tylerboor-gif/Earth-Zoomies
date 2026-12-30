@@ -6,6 +6,7 @@ folder Plugins/ZoomiesFlyer/Art, made by tools/flyer/unreal (see the README besi
 from pathlib import Path
 
 import unreal
+import zoomies_runner
 
 VERSION = 2
 ROOT = "/ZoomiesFlyer/Flyer"
@@ -113,7 +114,7 @@ class Builder:
 
     def done(self):
         edit.layout_material_expressions(self.material)
-        edit.recompile_material(self.material)
+        zoomies_runner.compile_material(self.material)
         library.save_loaded_asset(self.material)
         return self.material
 

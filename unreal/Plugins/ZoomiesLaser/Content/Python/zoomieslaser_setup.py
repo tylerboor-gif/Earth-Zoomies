@@ -2,6 +2,7 @@
 from pathlib import Path
 
 import unreal
+import zoomies_runner
 
 VERSION = 2
 MATERIALS = "/ZoomiesLaser/Materials"
@@ -81,7 +82,7 @@ class Graph:
             raise RuntimeError(f"{self.path}: could not connect {prop}")
 
     def done(self):
-        lib.recompile_material(self.material)
+        zoomies_runner.compile_material(self.material)
         if not unreal.EditorAssetLibrary.save_asset(self.path, only_if_is_dirty=False):
             raise RuntimeError(f"could not save {self.path}")
 

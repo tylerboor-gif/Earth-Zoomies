@@ -179,15 +179,20 @@ fi
 
 # ---- Materials, the flyer, music. When Unreal stops in one of them, the others are still made.
 if ! made || [ -s "$home/Saved/missing.txt" ]; then
-	say "2 of 3  Making the flyer, the materials and the music."
-	skip= try=1
+	say "2 of 3  Making the flyer, the materials and the music. Unreal compiles thousands of shaders here, so this can take" "        many minutes the first time."
+	# Unreal needs the graphics chip to compile a material. If that is what it can't do, the game compiles them itself later.
+	skip= try=1 draw=-AllowCommandletRendering
 	while :; do
 		ZOOMIES_SKIP=$skip long make$try 'Earth Zoomies: .*' "$editor" "$project" -run=pythonscript "-script=$home/Plugins/ZoomiesCore/Content/Python/zoomies_make_all.py" \
-			-unattended -nosplash -skipminspeccheck -stdout -FullStdOutLogOutput
+			-unattended $draw -nosplash -skipminspeccheck -stdout -FullStdOutLogOutput
 		missing=$(sed -n 's/.*Earth Zoomies: not made: //p' "$logs/make$try.txt" | tail -1 | tr -d '\r')
 		[ -z "$missing" ] || break
 		last=$(sed -nE 's/.*Earth Zoomies: running ([A-Za-z_]+), .*/\1/p' "$logs/make$try.txt" | tail -1)
 		missing="$skip $last"
+		if [ -n "$draw" ]; then
+			say "        Unreal stopped. Trying again without the graphics chip."
+			draw= try=$((try + 1)); continue
+		fi
 		[ -n "$last" ] && [ $try -lt 6 ] || { missing="$missing (Unreal stopped)"; break; }
 		say "        Unreal stopped while making $last. Going on without it."
 		skip="$skip $last" try=$((try + 1))
@@ -204,8 +209,8 @@ fi
 fi
 
 # ---- Fly
-say "3 of 3  Opening the game. The first time, Unreal prepares thousands of shaders: the window can stay black" \
-	"        or look plain for several minutes, and it will stutter. Leave this window open until you have finished flying."
+say "3 of 3  Opening the game. The first time, the window can stay black or look plain for several minutes, and it will stutter." \
+	"        Leave this window open until you have finished flying."
 [ ! -d "$app" ] || say "        Next time, double-click Earth Zoomies Unreal in $(dirname "$app")."
 mkdir -p "$logs"
 [ -n "$window" ] || date > "$home/Saved/began.txt"
