@@ -37,3 +37,6 @@ tell() { echo "::notice::$1:%0A$(awk '{printf "%s%%0A", substr($0, 1, 300)}')"; 
 { grep -vF 'GAME ' "$shots/log.txt" || echo none; } | tail -20 | tell log
 awk 'NR % 2 == 0' "$shots/memory.txt" | tell memory
 (cd "$shots" && wc -c ./*) | tell files
+# This Mac has the limits of a real iPhone, which other test machines do not.
+if grep -qiE 'failed to link|failed to compile|MAX_[A-Z_]+' "$shots/log.txt"; then echo "::error::The graphics card refused a shader"; exit 1; fi
+grep -q 'GAME playing' "$shots/log.txt" || { echo "::error::The drop never started"; exit 1; }

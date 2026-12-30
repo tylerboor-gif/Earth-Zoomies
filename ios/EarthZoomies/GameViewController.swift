@@ -65,7 +65,7 @@ final class GameViewController: UIViewController {
     private func rehearse() {
         guard let wait = ProcessInfo.processInfo.environment["PLAY_AFTER"].flatMap(Double.init) else { return }
         let errors = "window.oops ??= (addEventListener('error', e => oops.push(e.message)), addEventListener('unhandledrejection', e => oops.push(String(e.reason))), []); "
-        let state = errors + "[document.body.dataset.state, document.querySelector('#load-status').textContent, document.querySelector('#flight-mode').textContent, document.querySelector('#altitude').textContent, document.querySelector('.frame-rate')?.textContent, oops.slice(-3).join('; ')].join(' | ')"
+        let state = errors + "[document.body.dataset.state, document.querySelector('#load-status').textContent, document.querySelector('#flight-mode').textContent, document.querySelector('#altitude').textContent, document.querySelector('.frame-rate')?.textContent, document.querySelector('.cesium-widget-errorPanel-message')?.innerText.slice(0, 300) ?? '', oops.slice(-3).join('; ')].join(' | ')"
         Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
             self?.web?.evaluateJavaScript(state) { found, error in
                 NSLog("GAME %@ closures %d", "\(found ?? error ?? "nothing")", self?.closures ?? -1)
@@ -136,9 +136,10 @@ extension GameViewController: WKNavigationDelegate, WKUIDelegate {
         return nil
     }
 
-    /// iOS closes a page that uses too much memory. Start again, and tell the game so that it asks for less.
+    /// iOS closes a page that uses too much memory, but gives no reason. Start again, and tell the game so that it asks
+    /// for less. A page that went while the app was out of sight says nothing about the game.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        closures += 1
+        if UIApplication.shared.applicationState != .background { closures += 1 }
         open()
     }
 
