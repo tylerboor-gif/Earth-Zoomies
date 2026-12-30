@@ -122,6 +122,7 @@ void AZoomiesFlyer::SetFrozen(bool bInFrozen)
 {
 	bFrozen = bInFrozen;
 	Flight->SetComponentTickEnabled(!bInSpace && !bFrozen);
+	Laser->SetPaused(bInSpace || bFrozen);
 }
 
 void AZoomiesFlyer::WatchFromSpace()
