@@ -12,6 +12,7 @@
 #include "PlaceMeshes.h"
 #include "TextureResource.h"
 #include "ZoomiesEarth.h"
+#include "ZoomiesWork.h"
 
 using namespace ZoomiesPlace;
 
@@ -144,6 +145,7 @@ void AZoomiesTile::EndPlay(const EEndPlayReason::Type Reason)
 
 bool AZoomiesTile::Leave(double Until)
 {
+	const FZoomiesWork Doing(TEXT("homes: gone"));
 	Unreport();
 	TInlineComponentArray<UPrimitiveComponent*> Parts;
 	GetComponents(Parts);
@@ -254,6 +256,7 @@ void AZoomiesTile::Wear(std::shared_ptr<const std::vector<uint8_t>> Pixels, int3
 		{
 			AZoomiesTile* const Self = Weak.Get();
 			if (!Self || Size != Self->PhotoSize) return;
+			const FZoomiesWork Doing(TEXT("homes: photo"));
 			Self->Photo = PlaceMeshes::FinishPicture(Self, MoveTemp(Data));
 			Self->Dress();
 		});
@@ -345,6 +348,7 @@ void AZoomiesTile::Move(UInstancedStaticMeshComponent* Component, int32 Index, u
 
 void AZoomiesTile::Harden(UStaticMesh* AnyTree)
 {
+	const FZoomiesWork Doing(TEXT("homes: solid"));
 	const int32 Index = Hardening[0];
 	Hardening.RemoveAt(0);
 	if (!Thickets.IsValidIndex(Index) || !AnyTree) return;
@@ -405,6 +409,7 @@ UHierarchicalInstancedStaticMeshComponent* AZoomiesTile::Copies(UStaticMesh* Mes
 
 void AZoomiesTile::ParkNext(const FZoomiesKinds& Kinds)
 {
+	const FZoomiesWork Doing(TEXT("homes: cars"));
 	const bool bCar = NextThing >= Kinds.Props.Num();
 	const int32 Kind = bCar ? NextThing - Kinds.Props.Num() : NextThing;
 	NextThing++;
@@ -455,6 +460,7 @@ void AZoomiesTile::ParkNext(const FZoomiesKinds& Kinds)
 
 void AZoomiesTile::PlantNext(const TArray<UStaticMesh*>& TreeKinds)
 {
+	const FZoomiesWork Doing(TEXT("homes: trees"));
 	const FNumbers& From = Seeds->Trees;
 	const int32 Kind = NextKind++;
 	FGrove Grove;
@@ -527,6 +533,7 @@ void AZoomiesTile::PlantNext(const TArray<UStaticMesh*>& TreeKinds)
 
 UStaticMeshComponent* AZoomiesTile::Show(const TSharedRef<FPrepared>& Ready)
 {
+	const FZoomiesWork Doing(TEXT("homes: mesh"));
 	if (Ready->bFirst) Left--;
 	if (Blocks.IsValidIndex(Ready->Block) && Blocks[Ready->Block].Version != Ready->Version) return nullptr;
 	UStaticMesh* const Mesh = PlaceMeshes::Finish(this, *Ready->Made);

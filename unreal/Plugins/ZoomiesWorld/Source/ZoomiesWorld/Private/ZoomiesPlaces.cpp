@@ -16,6 +16,7 @@
 #include "StaticMeshResources.h"
 #include "ZoomiesEarth.h"
 #include "ZoomiesTile.h"
+#include "ZoomiesWork.h"
 #include "ZoomiesWorldLog.h"
 
 using namespace ZoomiesPlace;
@@ -263,6 +264,7 @@ void UZoomiesPlaces::LookAround()
 void UZoomiesPlaces::BuildKinds()
 {
 	if (!Inner->Prepared) return;
+	const FZoomiesWork Doing(TEXT("homes: models"));
 	const int32 Next = Models.Num();
 	const FZoomiesPlacesInner::FKind& Kind = Inner->Prepared->Kinds[Next];
 	UStaticMesh* const Made = Kind.Made ? PlaceMeshes::Finish(this, *Kind.Made, Kind.Shape) : nullptr;
