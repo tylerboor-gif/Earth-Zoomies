@@ -100,12 +100,15 @@ inline Mesh flameShape(double wide = .5) {
   constexpr int Steps = 14;
   for (int i = 0; i <= Steps; ++i) {
     const double h = double(i) / Steps;
-    profile.push_back({wide * .5 * std::sin(std::pow(h, .62) * Tau / 2) * (1 - h * .25), h});
+    profile.push_back({wide * .5 * std::sin(std::pow(h, .55) * Tau / 2) * (1 - h * .4), h});
   }
   Mesh mesh = turnedShape(profile, 28);
   for (std::size_t i = 0; i < mesh.at.size(); ++i) mesh.normal[i] = unit(mesh.at[i] - Vec{0, 0, .4});
   return mesh;
 }
+
+/** The prize: flames inside each other, these many metres high. */
+inline constexpr double FlameSizes[3] = {7.4, 5.2, 3.2};
 
 inline Mesh ballShape(double radius, int around = 24) {
   std::vector<std::pair<double, double>> profile;

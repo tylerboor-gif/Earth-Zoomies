@@ -76,7 +76,7 @@ public:
 private:
 	struct FSign
 	{
-		QuestLook::FPart Plate, Fire, Shaft;
+		QuestLook::FPart Plate, Fire, Shaft, Halo;
 		UPointLightComponent* Light = nullptr;
 		FLinearColor Color;
 		double Size = 1;    // metres
@@ -92,7 +92,7 @@ private:
 	TArray<FSign> Signs;
 	TArray<FHoop> Hoops;
 	QuestLook::FPart Flames[3];
-	QuestLook::FPart Heart;
+	QuestLook::FPart Heart, Beam, Halo;
 	UPROPERTY() TObjectPtr<USceneComponent> Prize;
 	UPROPERTY() TObjectPtr<USphereComponent> Wall;
 	UPROPERTY() TObjectPtr<UPointLightComponent> Glow;

@@ -23,6 +23,9 @@ struct Sign {
   const char* hint;   // said when the player is stuck before it
 };
 
+/** How many times larger than bowlShape() its bowl is. */
+inline double bowlOf(const Sign& sign) { return sign.size < 20 ? sign.size / 12 : 1.67; }
+
 /** One number of ZoomiesFlight's tuning (Core/Tuning.h) by its name. */
 struct Change {
   const char* number;
@@ -80,10 +83,10 @@ inline const std::vector<Quest>& allQuests() {
       },
       "First the one who wakes you.\nThen the one who watches you sleep.\nThen the one you wish upon.\nLast, the one I throw.\n      Zeus",
       {
-        { Shape::Sun, { 122, -312, 92 }, 20, { 1.0f, .62f, .12f }, "The sun! Rise and shine.", "Who wakes you every morning? Look on top of the great stepped tower." },
-        { Shape::Moon, { -233, -168, 4.6 }, 15, { .55f, .75f, 1.0f }, "The moon. Halfway there.", "Pale, round, up all night. It's on the bridge over the river." },
-        { Shape::Star, { 0, 67, 22 }, 12, { 1.0f, .45f, .75f }, "The star. What did you wish for?", "People wish upon it. It's on top of the blue gate." },
-        { Shape::Bolt, { 136, 4, 14.4 }, 14, { .65f, .5f, 1.0f }, "The bolt! It's open!", "What does Zeus throw at people? It's on the palace roof, east of the garden." },
+        { Shape::Sun, { 122, -312, 92 }, 28, { 1.0f, .45f, .03f }, "The sun! Rise and shine.", "Who wakes you every morning? Look on top of the great stepped tower." },
+        { Shape::Moon, { -233, -168, 4.6 }, 22, { .22f, .48f, 1.0f }, "The moon. Halfway there.", "Pale, round, up all night. It's on the bridge over the river." },
+        { Shape::Star, { 0, 67, 22 }, 13, { 1.0f, .10f, .38f }, "The star. What did you wish for?", "People wish upon it. It's on top of the blue gate." },
+        { Shape::Bolt, { 136, 4, 14.4 }, 18, { .40f, .16f, 1.0f }, "The bolt! It's open!", "What does Zeus throw at people? It's on the palace roof, east of the garden." },
       },
       {
         "Nope. They all went out. He's very proud of this lock.",

@@ -11,7 +11,7 @@ SOUNDS = "/ZoomiesQuest/Sounds"
 lib = unreal.MaterialEditingLibrary
 MP = unreal.MaterialProperty
 
-# In all of these: 1.0f, never 1.0, or Mac shaders fail. Tests/look.html draws the same code in a browser.
+# In all of these: 1.0f, never 1.0, or Mac shaders fail. Tests/look.mjs draws the same code in a browser.
 NOISE = """
 struct Noises
 {
@@ -28,11 +28,12 @@ Noises N;
 """
 # A turned flame: U goes around, V from the foot (0) to the tip (1). Facing is 1 where the surface looks at the camera.
 FIRE = NOISE + """
-float2 P = float2(UV.x * 7.0f, UV.y * 2.6f - Time * 2.1f);
-float Lick = N.Smooth(P, 7.0f) * 0.62f + N.Smooth(P * 2.0f + float2(0.0f, Time * 0.9f), 14.0f) * 0.38f;
-float Body = saturate(Lick * 1.7f + 0.35f - UV.y * 1.15f) * smoothstep(0.0f, 0.1f, UV.y);
-float Soft = pow(saturate(Facing), 1.4f);
-return lerp(Color.rgb, float3(1.0f, 0.95f, 0.8f), Body * Body * Soft * 0.55f) * Body * Soft * Strength;
+float2 P = float2(UV.x * 9.0f, UV.y * 3.0f - Time * 2.1f);
+float Lick = N.Smooth(P, 9.0f) * 0.62f + N.Smooth(P * 2.0f + float2(0.0f, Time * 0.9f), 18.0f) * 0.38f;
+// Thin towards its edge and its tip, where the noise tears it into tongues.
+float Thick = saturate(Facing) * 1.5f - UV.y * 0.75f;
+float Body = smoothstep(0.35f, 1.15f, Lick * 1.7f + Thick * 0.7f - 0.2f) * smoothstep(0.0f, 0.1f, UV.y);
+return lerp(Color.rgb, float3(1.0f, 0.8f, 0.4f), Body * Body * 0.35f) * Body * Strength;
 """
 # A shaft of light: U across, V from the ground up.
 SHAFT = """
@@ -47,6 +48,11 @@ float Turn = UV.y * 6.28318f;
 float Swirl = 0.5f + 0.5f * sin(Turn * 3.0f + UV.x * 7.0f - Time * 2.6f);
 float Edge = pow(saturate(UV.x), 5.0f);
 return Color.rgb * (Edge * 0.9f + Swirl * 0.16f * UV.x) * Strength;
+"""
+# The glow around something bright: U from the middle to the edge.
+GLOW = """
+float Out = saturate(1.0f - UV.x);
+return Color.rgb * (Out * Out * 0.35f + pow(Out, 5.0f) * 0.65f) * Strength;
 """
 # The fire behind him: U across, V from his boots back. The corners say how much of it burns.
 TAIL = NOISE + """
@@ -135,7 +141,7 @@ def materials():
     g.shine(g.code(FIRE, UV=g.node("TextureCoordinate"), Time=g.node("Time"), Facing=g.node("Abs", {"": facing}), Color=g.color(), Strength=g.number("Strength", 2.0)))
     g.done()
 
-    for name, code in (("M_Quest_Shaft", SHAFT), ("M_Quest_Veil", VEIL)):
+    for name, code in (("M_Quest_Shaft", SHAFT), ("M_Quest_Veil", VEIL), ("M_Quest_Glow", GLOW)):
         g = Graph(name, **air)
         g.shine(g.code(code, UV=g.node("TextureCoordinate"), Time=g.node("Time"), Color=g.color(), Strength=g.number("Strength", 0.5)))
         g.done()

@@ -14,13 +14,19 @@
 
 namespace
 {
-	const FLinearColor Gold(1.0f, 0.62f, 0.14f);
+	const FLinearColor Gold(1.0f, 0.46f, 0.05f);
 	const FLinearColor Bronze(0.72f, 0.42f, 0.16f);
 	const FLinearColor Red(1.0f, 0.06f, 0.02f);
 	const FLinearColor Lightning(0.72f, 0.80f, 1.0f);
 	constexpr double HoopModel = 10;     // metres; the rings are scaled from this radius
 	constexpr double PrizeWall = 7;      // metres
 	constexpr double BurstSeconds = 0.7;
+
+	/** A shaft of light is for finding a place from afar: close by it would only be in the way. */
+	float ShaftFrom(const FVector& Eye, const USceneComponent* Shaft)
+	{
+		return static_cast<float>(FMath::Clamp((FVector::Dist2D(Eye, Shaft->GetComponentLocation()) - 2500) / 8000, 0.0, 1.0));
+	}
 
 	UPointLightComponent* AddLight(AActor* To, USceneComponent* On, const FLinearColor& Color, float Candelas, float Reach)
 	{
@@ -111,7 +117,7 @@ void AZoomiesQuestRings::Show(const std::vector<zquest::Ring>& Rings, int32 InNe
 	while (Hoops.Num() < Count)
 	{
 		FRing Ring;
-		Ring.Hoop = QuestLook::Add(this, zquest::ringShape(HoopModel, 0.42), TEXT("Light"), Gold, 2.2f);
+		Ring.Hoop = QuestLook::Add(this, zquest::ringShape(HoopModel, 0.55), TEXT("Light"), Gold, 1.8f);
 		Ring.Veil = QuestLook::Add(this, zquest::discShape(HoopModel), TEXT("Veil"), Gold, 0.5f);
 		Hoops.Add(Ring);
 	}
@@ -148,7 +154,7 @@ void AZoomiesQuestRings::Tick(float Seconds)
 		const bool bNext = Index == Next;
 		const double Pulse = bNext ? 1 + 0.03 * FMath::Sin(Clock * 5) : 1.0;
 		const FVector Scale(Ring.Size * Pulse * (1 + 1.4 * Leaving));
-		const float Bright = static_cast<float>((bNext ? 3.0 + FMath::Sin(Clock * 5) : 1.2) * (1 - Leaving));
+		const float Bright = static_cast<float>((bNext ? 2.0 + 0.6 * FMath::Sin(Clock * 5) : 0.9) * (1 - Leaving));
 		Ring.Hoop.Mesh->SetVisibility(!bGone);
 		Ring.Veil.Mesh->SetVisibility(!bGone);
 		if (bGone) continue;
@@ -175,15 +181,18 @@ void AZoomiesQuestLock::Build(const zquest::Quest& Quest)
 		Sign.Color = QuestLook::Color(From.color);
 		Sign.Size = From.size;
 		const FVector Foot = QuestLook::Cm(From.foot);
-		const double Bowl = From.size / 12;
+		const double Bowl = zquest::bowlOf(From);
 
 		const QuestLook::FPart Stand = QuestLook::Add(this, zquest::bowlShape(), TEXT("Metal"), Bronze, 0.0f);
 		Stand.Mesh->SetRelativeLocation(Foot);
 		Stand.Mesh->SetRelativeScale3D(FVector(Bowl));
 		Stand.Mesh->SetCastShadow(true);
 
-		Sign.Plate = QuestLook::Add(this, zquest::signShape(From.shape, From.size, From.size * 0.08), TEXT("Light"), Sign.Color, 0.4f);
+		Sign.Plate = QuestLook::Add(this, zquest::signShape(From.shape, From.size, From.size * 0.08), TEXT("Light"), Sign.Color, 0.6f);
 		Sign.Plate.Mesh->SetRelativeLocation(QuestLook::Cm(zquest::middleOf(From)));
+
+		Sign.Halo = QuestLook::Add(this, zquest::discShape(From.size * 1.1), TEXT("Glow"), Sign.Color, 0.0f, Sign.Plate.Mesh);
+		Sign.Halo.Mesh->SetRelativeLocation(FVector(-From.size * 5, 0, 0));
 
 		Sign.Fire = QuestLook::Add(this, zquest::flameShape(), TEXT("Fire"), Sign.Color, 0.0f);
 		Sign.Fire.Mesh->SetRelativeLocation(Foot + FVector(0, 0, 230 * Bowl));
@@ -201,16 +210,18 @@ void AZoomiesQuestLock::Build(const zquest::Quest& Quest)
 	Prize->SetupAttachment(RootComponent);
 	Prize->SetRelativeLocation(QuestLook::Cm(Quest.prize));
 	Prize->RegisterComponent();
-	const FLinearColor Fire[3] = { FLinearColor(1.0f, 0.20f, 0.02f), FLinearColor(1.0f, 0.48f, 0.08f), FLinearColor(1.0f, 0.85f, 0.45f) };
+	const FLinearColor Fire[3] = { FLinearColor(1.0f, 0.13f, 0.005f), FLinearColor(1.0f, 0.32f, 0.02f), FLinearColor(1.0f, 0.60f, 0.12f) };
 	for (int32 Index = 0; Index < 3; ++Index)
 	{
-		const double Size = 6.2 - Index * 1.6;
-		Flames[Index] = QuestLook::Add(this, zquest::flameShape(0.62), TEXT("Fire"), Fire[Index], 2.4f, Prize);
-		Flames[Index].Mesh->SetRelativeLocation(FVector(0, 0, -240 + Index * 20));
+		const double Size = zquest::FlameSizes[Index];
+		Flames[Index] = QuestLook::Add(this, zquest::flameShape(0.62), TEXT("Fire"), Fire[Index], 1.0f, Prize);
+		Flames[Index].Mesh->SetRelativeLocation(FVector(0, 0, -260 + Index * 20));
 		Flames[Index].Mesh->SetRelativeScale3D(FVector(Size));
 	}
-	Heart = QuestLook::Add(this, zquest::ballShape(0.55), TEXT("Light"), FLinearColor(1.0f, 0.93f, 0.75f), 8.0f, Prize);
-	Heart.Mesh->SetRelativeLocation(FVector(0, 0, -120));
+	Heart = QuestLook::Add(this, zquest::ballShape(0.55), TEXT("Light"), FLinearColor(1.0f, 0.8f, 0.45f), 2.5f, Prize);
+	Heart.Mesh->SetRelativeLocation(FVector(0, 0, -140));
+	Beam = QuestLook::Add(this, zquest::shaftShape(7, 320), TEXT("Shaft"), Fire[1], 0.6f, Prize);
+	Halo = QuestLook::Add(this, zquest::discShape(13), TEXT("Glow"), Fire[1], 1.0f, Prize);
 	Glow = AddLight(this, Prize, FLinearColor(1.0f, 0.6f, 0.25f), 4000, 12000);
 
 	// One hoop for each sign, the last one innermost.
@@ -261,10 +272,12 @@ void AZoomiesQuestLock::Tick(float Seconds)
 		const float Flicker = static_cast<float>(1 + 0.12 * FMath::Sin(Clock * 11 + Index * 2) + 0.08 * FMath::Sin(Clock * 23 + Index));
 		const FLinearColor Now = Sign.Wrong > 0 ? Red : Sign.Color;
 		const float Burning = static_cast<float>(Sign.Burning);
-		Sign.Plate.Shine(Sign.Wrong > 0 ? 3.0f : FMath::Lerp(0.45f, 3.0f * Flicker, Burning), &Now);
-		Sign.Shaft.Shine(FMath::Lerp(0.22f, 0.9f, Burning), &Now);
+		Sign.Plate.Shine(Sign.Wrong > 0 ? 2.5f : FMath::Lerp(0.6f, 3.0f * Flicker, Burning), &Now);
+		Sign.Halo.Mesh->SetVisibility(Burning > 0.02f);
+		Sign.Halo.Shine(1.5f * Burning * Flicker);
+		Sign.Shaft.Shine(FMath::Lerp(0.4f, 1.0f, Burning) * ShaftFrom(Eye, Sign.Shaft.Mesh), &Now);
 		Sign.Fire.Mesh->SetVisibility(Burning > 0.02f);
-		Sign.Fire.Shine(2.2f * Burning * Flicker);
+		Sign.Fire.Shine(1.6f * Burning * Flicker);
 		Sign.Fire.Mesh->SetRelativeScale3D(FVector(0.34, 0.34, 0.42 * (0.2 + 0.8 * Burning)) * Sign.Size);
 		Sign.Light->SetIntensity(1500.0f * Burning * Flicker);
 	}
@@ -290,7 +303,11 @@ void AZoomiesQuestLock::Tick(float Seconds)
 	if (bTaken) return;
 	Prize->SetRelativeRotation(FRotator(0, Clock * 14, 0));
 	const float Beat = static_cast<float>(1 + 0.1 * FMath::Sin(Clock * 9) + 0.07 * FMath::Sin(Clock * 17));
-	for (const QuestLook::FPart& Flame : Flames) Flame.Shine((bOpen ? 3.4f : 2.0f) * Beat);
+	for (const QuestLook::FPart& Flame : Flames) Flame.Shine((bOpen ? 1.7f : 1.1f) * Beat);
+	const FVector To = Eye - Prize->GetComponentLocation();
+	Halo.Mesh->SetWorldRotation(FRotationMatrix::MakeFromX(To).ToQuat());
+	Halo.Shine((bOpen ? 1.0f : 0.6f) * Beat);
+	Beam.Shine((bOpen ? 1.2f : 0.6f) * ShaftFrom(Eye, Beam.Mesh));
 	Glow->SetIntensity((bOpen ? 9000.0f : 4000.0f) * Beat);
 }
 
