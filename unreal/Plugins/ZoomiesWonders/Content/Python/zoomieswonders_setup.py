@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import unreal
+import zoomies_runner
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -193,7 +194,7 @@ class Graph:
             raise RuntimeError(f"{self.material.get_name()}: {into} could not be connected")
 
     def done(self):
-        edit.recompile_material(self.material)
+        zoomies_runner.compile_material(self.material)
         library.save_loaded_asset(self.material)
         return self.material
 

@@ -7,6 +7,7 @@ Texture coordinates are metres along and up the wall, or along the eave and up t
 from pathlib import Path
 
 import unreal
+import zoomies_runner
 
 VERSION = 4
 HOME = "/ZoomiesWorld/Materials"
@@ -232,7 +233,7 @@ def finish(made, drawn, metal, specular=0.5):
             raise RuntimeError(f"{made.get_name()}: {out} could not be connected")
     for value, into, y in ((metal, properties.MP_METALLIC, 300), (specular, properties.MP_SPECULAR, 380)):
         EDIT.connect_material_property(node(made, unreal.MaterialExpressionConstant, -300, y, r=value), "", into)
-    EDIT.recompile_material(made)
+    zoomies_runner.compile_material(made)
     unreal.EditorAssetLibrary.save_loaded_asset(made)
 
 
