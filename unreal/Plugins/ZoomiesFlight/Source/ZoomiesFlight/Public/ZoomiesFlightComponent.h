@@ -9,13 +9,13 @@
 namespace zoomies { class Flight; }
 
 UENUM(BlueprintType)
-enum class EZoomiesMove : uint8 { Ground, Fall, Flight, Parachute, HeroLanding, Knockback, Skipping, Underwater };
+enum class EZoomiesMove : uint8 { Ground, Fall, Flight, Parachute, HeroLanding, Knockback, Skipping, Underwater, Swimming };
 
 UENUM(BlueprintType)
 enum class EZoomiesEvent : uint8
 {
 	TakeOff, Touchdown, HeroLanding, Scuff, WallHit, Knockback, Smash, Shove,
-	Splash, ParachuteOpen, ParachuteCut, SonicBoom, HypersonicSurge, GroundShock
+	Splash, ParachuteOpen, ParachuteCut, SonicBoom, HypersonicSurge, GroundShock, ThunderStart
 };
 
 /** What an animation, sound or display needs to know, refreshed every frame. */
@@ -46,6 +46,8 @@ struct FZoomiesFlightState
 	UPROPERTY(BlueprintReadOnly, Category = "Flight") double Canopy = 0;
 	/** Through a hero landing or knockback, 0 to 1. */
 	UPROPERTY(BlueprintReadOnly, Category = "Flight") double Progress = 0;
+	/** Metres his body hangs below his capsule, which stays on the water. 0 when dry. */
+	UPROPERTY(BlueprintReadOnly, Category = "Flight") double Depth = 0;
 	/** Turn rate in degrees a second, right is positive. */
 	UPROPERTY(BlueprintReadOnly, Category = "Flight") double TurnRate = 0;
 	UPROPERTY(BlueprintReadOnly, Category = "Flight") bool bBoosting = false;
@@ -80,6 +82,16 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Flight") void StartDrop(FVector Location, FVector Heading);
 	/** Puts him somewhere at rest. Use this, not SetActorLocation: the flight keeps its own position. */
 	UFUNCTION(BlueprintCallable, Category = "Flight") void PlaceAt(FVector Location, FVector Heading);
+	/** Puts him in the air, already flying at this speed and looking along it. */
+	UFUNCTION(BlueprintCallable, Category = "Flight") void Launch(FVector Location, FVector VelocityCmPerSecond);
+	/**
+	 * An upgrade by its name, until it is cleared: Times multiplies numbers of Project Settings, Zoomies Flight, by their names there,
+	 * and Plus adds to them afterwards. The same name again replaces it.
+	 */
+	void SetUpgrade(FName Name, const TMap<FName, double>& Times, const TMap<FName, double>& Plus = {});
+	UFUNCTION(BlueprintCallable, Category = "Flight") void ClearUpgrades();
+	/** The world was moved by RebaseWorld, for whatever belongs to him but lies about in it. */
+	TMulticastDelegate<void(const FTransform& OldToNew)> OnRebased;
 	/** The world's origin or axes moved. Turns and moves everything he is doing, and the pawn. */
 	void RebaseWorld(const FTransform& OldToNew);
 
@@ -123,6 +135,7 @@ private:
 
 	UPROPERTY(Transient) FZoomiesFlightState State;
 
+	void Tune();
 	void Show();
 	void PassOnEvents();
 	void Shock(const FVector& Location, double Pascals);

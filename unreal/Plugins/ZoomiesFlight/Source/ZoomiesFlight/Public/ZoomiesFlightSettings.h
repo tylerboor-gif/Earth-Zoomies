@@ -259,6 +259,34 @@ public:
 	UPROPERTY(config, EditAnywhere, BlueprintReadOnly, Category = "Water", meta = (ClampMin = "0"))
 	double SkipSpeed = 45.0;
 
+	/** Swimming, in m/s. */
+	UPROPERTY(config, EditAnywhere, BlueprintReadOnly, Category = "Water", meta = (ClampMin = "0"))
+	double Swim = 4.0;
+
+	/** Swimming with Shift, in m/s. */
+	UPROPERTY(config, EditAnywhere, BlueprintReadOnly, Category = "Water", meta = (ClampMin = "0"))
+	double SwimFast = 14.0;
+
+	/** How far down he dives, in metres. */
+	UPROPERTY(config, EditAnywhere, BlueprintReadOnly, Category = "Water", meta = (ClampMin = "0"))
+	double DiveDeepest = 4.0;
+
+	/** Speed at which he bursts out of the water, in m/s. */
+	UPROPERTY(config, EditAnywhere, BlueprintReadOnly, Category = "Water", meta = (ClampMin = "0"))
+	double BurstOut = 11.5;
+
+	/** A fresh press of Shift throws him forward by this at once, in m/s. 0 until he has earned it. */
+	UPROPERTY(config, EditAnywhere, BlueprintReadOnly, Category = "Thunder start", meta = (ClampMin = "0"))
+	double ThunderKick = 0.0;
+
+	/** Only when slower than this, in m/s. */
+	UPROPERTY(config, EditAnywhere, BlueprintReadOnly, Category = "Thunder start", meta = (ClampMin = "0"))
+	double ThunderBelow = 150.0;
+
+	/** At most once in this many seconds. */
+	UPROPERTY(config, EditAnywhere, BlueprintReadOnly, Category = "Thunder start", meta = (ClampMin = "0"))
+	double ThunderEvery = 2.5;
+
 	/** Pressure of the shock one metre away, in pascals. Higher shoves harder. */
 	UPROPERTY(config, EditAnywhere, BlueprintReadOnly, Category = "Sonic boom and wake", meta = (ClampMin = "0"))
 	double BoomStrength = 60000.0;
@@ -391,6 +419,13 @@ public:
 		Out.HoverOverWater = HoverOverWater;
 		Out.SplashSpeed = SplashSpeed;
 		Out.SkipSpeed = SkipSpeed;
+		Out.Swim = Swim;
+		Out.SwimFast = SwimFast;
+		Out.DiveDeepest = DiveDeepest;
+		Out.BurstOut = BurstOut;
+		Out.ThunderKick = ThunderKick;
+		Out.ThunderBelow = ThunderBelow;
+		Out.ThunderEvery = ThunderEvery;
 		Out.BoomStrength = BoomStrength;
 		Out.BoomReach = BoomReach;
 		Out.BoomPushSeconds = BoomPushSeconds;
