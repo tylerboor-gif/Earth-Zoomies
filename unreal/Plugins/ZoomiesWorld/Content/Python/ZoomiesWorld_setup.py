@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 4
+VERSION = 5
 HOME = "/ZoomiesWorld/Materials"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -225,13 +225,23 @@ def material(name):
     return made
 
 
-def finish(made, drawn, metal, specular=0.5):
+def finish(made, drawn, metal, specular=0.5, **more):
+    """metal: a number, or the name of an output. more: other properties of the material and the outputs that fill them."""
     properties = unreal.MaterialProperty
+    for into, out in more.items():
+        if not EDIT.connect_material_property(drawn, out, getattr(properties, into)):
+            raise RuntimeError(f"{made.get_name()}: {out} could not be connected")
+    if isinstance(metal, str):
+        if not EDIT.connect_material_property(drawn, metal, properties.MP_METALLIC):
+            raise RuntimeError(f"{made.get_name()}: {metal} could not be connected")
+        metal = None
     for out, into in (("return", properties.MP_BASE_COLOR), ("Normal", properties.MP_NORMAL), ("Roughness", properties.MP_ROUGHNESS)):
         # The first output of a custom node has no name of its own in some versions.
         if not EDIT.connect_material_property(drawn, out, into) and not (out == "return" and EDIT.connect_material_property(drawn, "", into)):
             raise RuntimeError(f"{made.get_name()}: {out} could not be connected")
     for value, into, y in ((metal, properties.MP_METALLIC, 300), (specular, properties.MP_SPECULAR, 380)):
+        if value is None:
+            continue
         EDIT.connect_material_property(node(made, unreal.MaterialExpressionConstant, -300, y, r=value), "", into)
     zoomies_runner.compile_material(made)
     unreal.EditorAssetLibrary.save_loaded_asset(made)
@@ -361,13 +371,188 @@ def tree(name, code, sheet, leaves):
     finish(made, drawn, 0.0, 0.25)
 
 
+# Things that stand in many copies carry their own paint, as sRGB numbers. Where a corner's fourth number is 0 that paint shows.
+ENAMEL = """
+float3 Colour = pow(max(lerp(float3(Red, Green, Blue), Tint, Kinds), 0.0f), 2.2f);
+Normal = float3(0.0f, 0.0f, 1.0f);
+Roughness = 0.5f;
+return saturate(Colour);
+"""
+# Cars, as src/cars/shaders.js draws them. Paint lies under a clear coat. Share: how much of the copy's paint shows.
+CAR_PAINT = """
+Normal = float3(0.0f, 0.0f, 1.0f);
+Coat = smoothstep(0.12f, 0.45f, Kinds);
+CoatRough = 0.06f;
+Roughness = 0.45f;
+return saturate(pow(max(Tint + float3(Red, Green, Blue) * Kinds, 0.0f), 2.2f) * 0.86f);
+"""
+CAR_SKIN = """
+float2 Lean = (Shape.xy * 2.0f - 1.004f) * (1.0f - smoothstep(1200.0f, 3000.0f, Away));
+Normal = normalize(float3(Lean, 1.0f));
+Roughness = clamp(Shape.z, 0.06f, 1.0f);
+Metal = Sheen;
+Open = Tint.r;
+return saturate(Skin);
+"""
+CAR_PANEL = """
+Normal = float3(0.0f, 0.0f, 1.0f);
+Roughness = clamp(Shape.z, 0.08f, 1.0f);
+Metal = Shape.x;
+Open = Tint.r;
+Coat = smoothstep(0.12f, 0.45f, Sheen);
+CoatRough = 0.06f;
+return saturate(pow(max(pow(max(Skin, 0.0f), 0.4545f) + float3(Red, Green, Blue) * Sheen, 0.0f), 2.2f) * 0.86f);
+"""
+CAR_GLASS = """
+float Rim = pow(1.0f - saturate(abs(dot(normalize(Look), float3(0.0f, 0.0f, 1.0f)))), 5.0f);
+Normal = float3(0.0f, 0.0f, 1.0f);
+Roughness = 0.03f;
+Cover = lerp(0.42f, 1.0f, Rim);
+return float3(0.012f, 0.014f, 0.015f);
+"""
+WIRE = """
+Normal = float3(0.0f, 0.0f, 1.0f);
+Roughness = 0.6f;
+return pow(max(Tint, 0.0f), 2.2f);
+"""
+# A wire is never thinner than about a pixel, and gone where it would only be noise. Centimetres.
+WIDEN = """
+float Away = length(Place);
+return Outward * (Away > 60000.0f ? -1.1f : max(0.0f, Away * 0.0004f - 1.1f));
+"""
+# Waves as the slopes of a few rows that cross each other, from ripples to long ones. Tint.r: how high they go. UV in metres.
+WATER = """
+float Strength = Tint.r;
+float2 Slope = float2(0.0f, 0.0f);
+float Lost = 0.0f;
+float Pixel = max(max(fwidth(UV.x), fwidth(UV.y)), 0.001f);
+float Angle = 0.4f, Long = 0.55f;
+for (int Row = 0; Row < 9; Row++)
+{
+    float2 Way = float2(cos(Angle), sin(Angle));
+    float Turn = 6.2832f / Long;
+    // Deep water: long waves run faster.
+    float Phase = dot(UV, Way) * Turn - sqrt(9.81f * Turn) * Seconds + Row * 1.7f;
+    Phase += 0.8f * sin(dot(UV, float2(-Way.y, Way.x)) * Turn * 0.37f + Row * 2.1f);
+    float Steep = 0.055f * lerp(1.0f, Strength, saturate(Long / 6.0f));
+    float Clear = 1.0f - smoothstep(0.15f, 0.5f, Pixel / Long);
+    Slope += Way * cos(Phase) * Steep * Clear;
+    Lost += Steep * Steep * 0.5f * (1.0f - Clear);
+    Angle += 2.399f;
+    Long *= 1.62f;
+}
+Slope *= lerp(0.45f, 1.0f, Strength);
+// Waves smaller than a pixel spread the light instead.
+Roughness = clamp(0.05f + sqrt(Lost) * 1.6f, 0.05f, 0.34f);
+Normal = normalize(float3(-Slope, 1.0f));
+return lerp(float3(0.020f, 0.034f, 0.030f), float3(0.006f, 0.022f, 0.036f), Strength);
+"""
+
+
+def instance_paint(made):
+    return {name: (node(made, unreal.MaterialExpressionPerInstanceCustomData, -800, 700 + index * 100, data_index=index, const_default_value=0.35), "") for index, name in enumerate(("Red", "Green", "Blue"))}
+
+
+FLOAT = unreal.CustomMaterialOutputType.CMOT_FLOAT1
+CLEAR_COAT = {"MP_CUSTOM_DATA0": "Coat", "MP_CUSTOM_DATA1": "CoatRough"}
+
+
+def copies(name, code, *more, coat=False):
+    """A material without pictures for things that stand in many copies."""
+    made = material(name)
+    made.set_editor_property("used_with_instanced_static_meshes", True)
+    if coat:
+        made.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_CLEAR_COAT)
+    tint = node(made, unreal.MaterialExpressionVertexColor, -1100, -200)
+    drawn = custom(made, code, {"Tint": (tint, ""), "Kinds": (tint, "A"), **instance_paint(made)}, *more)
+    finish(made, drawn, 0.0, 0.5, **(CLEAR_COAT if coat else {}))
+
+
+def car_glass():
+    made = material("CarGlass")
+    made.set_editor_property("used_with_instanced_static_meshes", True)
+    made.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
+    made.set_editor_property("translucency_lighting_mode", unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
+    made.set_editor_property("two_sided", True)
+    camera = node(made, unreal.MaterialExpressionCameraVectorWS, -1100, 200)
+    turned = node(made, unreal.MaterialExpressionTransform, -800, 200, transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD, transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_TANGENT)
+    join(camera, "", turned, "")
+    finish(made, custom(made, CAR_GLASS, {"Look": (turned, "")}, ("Cover", FLOAT)), 0.0, 0.5, MP_OPACITY="Cover")
+
+
+def car_skins(name, code, coat, cars):
+    """One material, and one with its own pictures for each of these cars, given as number and name."""
+    made = material(name)
+    made.set_editor_property("used_with_instanced_static_meshes", True)
+    made.set_editor_property("two_sided", True)
+    if coat:
+        made.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_CLEAR_COAT)
+    pictures = {number: {kind: texture(f"T_car_{car}_{kind}", kind == "colour") for kind in ("colour", "shape", "metal")} for number, car in cars}
+    first = next(iter(pictures.values()))
+    uv = node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 0)
+    tint = node(made, unreal.MaterialExpressionVertexColor, -1100, -200)
+    inputs = {"Tint": (tint, "")}
+    for y, into, kind, out in ((0, "Skin", "colour", "RGB"), (250, "Shape", "shape", "RGB"), (500, "Sheen", "metal", "R")):
+        one = node(made, unreal.MaterialExpressionTextureSampleParameter2D, -800, y, parameter_name=kind, texture=first[kind],
+                   sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_COLOR if kind == "colour" else unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
+        join(uv, "", one, "UVs")
+        inputs[into] = (one, out)
+    if coat:
+        inputs.update(instance_paint(made))
+    else:
+        inputs["Away"] = (node(made, unreal.MaterialExpressionPixelDepth, -800, 700), "")
+    more = [("Metal", FLOAT), ("Open", FLOAT)] + ([("Coat", FLOAT), ("CoatRough", FLOAT)] if coat else [])
+    finish(made, custom(made, code, inputs, *more), "Metal", 0.5, MP_AMBIENT_OCCLUSION="Open", **(CLEAR_COAT if coat else {}))
+    for number, own in pictures.items():
+        path = f"{HOME}/M_{name}_{number}"
+        one = unreal.load_asset(path) if unreal.EditorAssetLibrary.does_asset_exist(path) else unreal.AssetToolsHelpers.get_asset_tools().create_asset(
+            f"M_{name}_{number}", HOME, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+        if not one:
+            raise RuntimeError(f"M_{name}_{number} could not be made")
+        EDIT.set_material_instance_parent(one, made)
+        for kind, picture in own.items():
+            EDIT.set_material_instance_texture_parameter_value(one, kind, picture)
+        EDIT.update_material_instance(one)
+        unreal.EditorAssetLibrary.save_loaded_asset(one)
+
+
+def wire():
+    made = material("Wire")
+    tint = node(made, unreal.MaterialExpressionVertexColor, -1100, -200)
+    place = node(made, unreal.MaterialExpressionWorldPosition, -800, 600, world_position_shader_offset=unreal.WorldPositionIncludedOffsets.WPT_CAMERA_RELATIVE_NO_OFFSETS)
+    outward = node(made, unreal.MaterialExpressionVertexNormalWS, -800, 700)
+    names = []
+    for name in ("Place", "Outward"):
+        one = unreal.CustomInput()
+        one.set_editor_property("input_name", name)
+        names.append(one)
+    wider = node(made, unreal.MaterialExpressionCustom, -300, 600, code=WIDEN, output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT3, inputs=names)
+    join(place, "", wider, "Place")
+    join(outward, "", wider, "Outward")
+    if not EDIT.connect_material_property(wider, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET):
+        raise RuntimeError("M_Wire: the offset could not be connected")
+    finish(made, custom(made, WIRE, {"Tint": (tint, "")}), 0.0)
+
+
+def water():
+    made = material("Water")
+    uv = node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 0)
+    tint = node(made, unreal.MaterialExpressionVertexColor, -1100, -200)
+    time = node(made, unreal.MaterialExpressionTime, -1100, 200)
+    finish(made, custom(made, WATER, {"UV": (uv, ""), "Tint": (tint, ""), "Seconds": (time, "")}), 0.0, 0.3)
+
+
+# In the order of src/cars/catalog.js. The last five are painted with pictures.
+CARS = ("sedan", "muscle", "coupe", "compact", "suv", "electric", "bus", "taxi", "pickup", "minivan", "wagon", "hatchback", "offroad")
+
+
 def run():
     textures = {}
     for scan in sorted({values[0] for values in SLOTS.values()}):
         for kind in ("colour", "form"):
             name = f"T_{scan}_{kind}"
             textures[name] = texture(name, kind == "colour")
-    with unreal.ScopedSlowTask(len(SLOTS) + 3, "Making the materials of homes and streets") as task:
+    with unreal.ScopedSlowTask(len(SLOTS) + 6, "Making the materials of homes and streets") as task:
         for name, values in SLOTS.items():
             task.enter_progress_frame(1, name)
             solid(name, *values, textures)
@@ -379,3 +564,13 @@ def run():
         ground(textures)
         task.enter_progress_frame(1, "Glass")
         glass()
+        task.enter_progress_frame(1, "Wires and water")
+        wire()
+        water()
+        task.enter_progress_frame(1, "Things in the street")
+        copies("Enamel", ENAMEL)
+        task.enter_progress_frame(1, "Cars")
+        copies("CarPaint", CAR_PAINT, ("Coat", FLOAT), ("CoatRough", FLOAT), coat=True)
+        car_glass()
+        car_skins("CarSkin", CAR_SKIN, False, list(enumerate(CARS))[:8])
+        car_skins("CarPanel", CAR_PANEL, True, list(enumerate(CARS))[8:])

@@ -54,9 +54,20 @@ struct FZoomiesPlacesInner
 	};
 
 	TQueue<TSharedPtr<FAnswer>, EQueueMode::Mpsc> Answers;
-	// Three forms for each kind of tree, once a thread has prepared them.
-	using FForms = TArray<TArray<TSharedRef<PlaceMeshes::FMade>>>;
-	TSharedPtr<FForms> Forms;
+	/** One kind of tree, prop or car, prepared by a thread. */
+	struct FKind
+	{
+		TArray<TSharedRef<PlaceMeshes::FMade>> Forms;
+		PlaceMeshes::FShape Shape;
+		TArray<UStaticMesh*> FZoomiesKinds::* List = nullptr;
+	};
+	struct FPrepared
+	{
+		TArray<FKind> Kinds;
+		TArray<float> PropReach;
+	};
+	TSharedPtr<FPrepared> Prepared;
+	FZoomiesKinds Building, Built;
 	// Last, so that its threads end before the rest goes.
 	std::unique_ptr<FHost> Host;
 };
@@ -248,18 +259,95 @@ void UZoomiesPlaces::LookAround()
 }
 
 /** One kind in each frame. */
-void UZoomiesPlaces::BuildTrees()
+void UZoomiesPlaces::BuildKinds()
 {
-	if (!Inner->Forms) return;
-	const int32 Kind = TreeKinds.Num();
-	if (!Inner->Forms->IsValidIndex(Kind))
+	if (!Inner->Prepared) return;
+	const int32 Next = Models.Num();
+	const FZoomiesPlacesInner::FKind& Kind = Inner->Prepared->Kinds[Next];
+	UStaticMesh* const Made = Kind.Forms.IsEmpty() ? nullptr : PlaceMeshes::FinishForms(this, Kind.Forms, Kind.Shape);
+	if (!Made) UE_LOG(LogZoomiesWorld, Warning, TEXT("Tree, prop or car %d could not be built."), Next);
+	Models.Add(Made);
+	(Inner->Building.*Kind.List).Add(Made);
+	const bool bLast = Next + 1 == Inner->Prepared->Kinds.Num();
+	// Each list goes out as a whole.
+	if (bLast || Inner->Prepared->Kinds[Next + 1].List != Kind.List) Inner->Built.*Kind.List = Inner->Building.*Kind.List;
+	if (!bLast) return;
+	Inner->Built.PropReach = Inner->Prepared->PropReach;
+	Inner->Prepared.Reset();
+}
+
+namespace
+{
+	/** Any thread. All kinds of a list of models, whose forms follow each other in the file, the finest first. */
+	void Collect(const std::vector<FMeshView>& Meshes, TArray<UStaticMesh*> FZoomiesKinds::* List, TArray<FZoomiesPlacesInner::FKind>& Out)
 	{
-		Inner->Forms.Reset();
-		return;
+		const int32 First = Out.Num();
+		for (const FMeshView& Mesh : Meshes)
+		{
+			const int32 Kind = First + static_cast<int32>(Mesh.Id & 0xffffffff);
+			while (Out.Num() <= Kind) Out.AddDefaulted_GetRef().List = List;
+			Out[Kind].Forms.Add(PlaceMeshes::Prepare(Mesh));
+		}
 	}
-	UStaticMesh* const Made = PlaceMeshes::FinishTree(this, (*Inner->Forms)[Kind], true);
-	if (!Made) UE_LOG(LogZoomiesWorld, Warning, TEXT("Tree %d could not be built."), Kind);
-	TreeKinds.Add(Made);
+
+	/** How far its corners reach, in metres: half the diagonal of the box around it, and its top. */
+	FVector2f SpanOf(const FMeshView& Mesh)
+	{
+		FBox3f Box(ForceInit);
+		for (uint32 I = 0; I < Mesh.Corners; I++) Box += FVector3f(Mesh.Position[I * 3], Mesh.Position[I * 3 + 1], Mesh.Position[I * 3 + 2]);
+		return FVector2f(Box.GetExtent().Size(), Box.Max.Z);
+	}
+
+	TSharedRef<FZoomiesPlacesInner::FPrepared> PrepareKinds(const FPlace& From)
+	{
+		const TSharedRef<FZoomiesPlacesInner::FPrepared> Out = MakeShared<FZoomiesPlacesInner::FPrepared>();
+		Collect(From.TreeModels, &FZoomiesKinds::Trees, Out->Kinds);
+		for (FZoomiesPlacesInner::FKind& Tree : Out->Kinds)
+		{
+			Tree.Shape.Sizes = { 1.f, .38f, .11f };
+			FKSphylElem Trunk(2.f, 52.f);
+			Trunk.Center = FVector(0.0, 0.0, 27.0);
+			Tree.Shape.Posts.Add(Trunk);
+		}
+		const int32 Props = Out->Kinds.Num();
+		Collect(From.PropModels, &FZoomiesKinds::Props, Out->Kinds);
+		const int32 Cars = Out->Kinds.Num();
+		for (const FMeshView& Mesh : From.PropModels)
+		{
+			// The second half of an id says which form it is.
+			const int32 Kind = static_cast<int32>(Mesh.Id & 0xffffffff);
+			if (Mesh.Id >> 32 || size_t(Kind) * 2 + 1 >= From.PropReach.Count) continue;
+			const FVector2f Span = SpanOf(Mesh);
+			PlaceMeshes::FShape& Shape = Out->Kinds[Props + Kind].Shape;
+			Shape.Sizes = { 1.f, PlaceMeshes::SizeAt(Span.X, From.PropReach.Data[Kind * 2]) };
+			Out->PropReach.SetNumZeroed(FMath::Max(Out->PropReach.Num(), Kind + 1));
+			Out->PropReach[Kind] = From.PropReach.Data[Kind * 2 + 1];
+			// The two power poles. He sweeps mailboxes and bins aside without feeling them.
+			if (Kind > 1) continue;
+			FKSphylElem Post(14.f, Span.Y * 100.f - 28.f);
+			Post.Center = FVector(0.0, 0.0, Span.Y * 50.0);
+			Shape.Posts.Add(Post);
+		}
+		Collect(From.CarModels, &FZoomiesKinds::Cars, Out->Kinds);
+		for (const FMeshView& Mesh : From.CarModels)
+		{
+			if (Mesh.Id >> 32) continue;
+			const int32 Kind = static_cast<int32>(Mesh.Id & 0xffffffff);
+			const float Radius = SpanOf(Mesh).X;
+			PlaceMeshes::FShape& Shape = Out->Kinds[Cars + Kind].Shape;
+			Shape.Car = Kind;
+			Shape.Sizes = { 1.f, PlaceMeshes::SizeAt(Radius, 12.f), PlaceMeshes::SizeAt(Radius, 40.f), PlaceMeshes::SizeAt(Radius, 125.f) };
+			for (size_t I = 0; I + 5 <= From.CarBoxes.Count; I += 5)
+			{
+				const float* const Box = From.CarBoxes.Data + I;
+				if (static_cast<int32>(Box[0]) != Kind) continue;
+				FKBoxElem Solid((Box[2] - Box[1]) * 100.f, Box[3] * 200.f, Box[4] * 100.f);
+				Solid.Center = FVector((Box[1] + Box[2]) * 50.0, 0.0, Box[4] * 50.0);
+				Shape.Boxes.Add(Solid);
+			}
+		}
+		return Out;
+	}
 }
 
 void UZoomiesPlaces::Tick(float Seconds)
@@ -282,20 +370,14 @@ void UZoomiesPlaces::Tick(float Seconds)
 		{
 			if (!Answer->Place)
 			{
-				UE_LOG(LogZoomiesWorld, Warning, TEXT("No trees: %s"), *Answer->Error);
+				UE_LOG(LogZoomiesWorld, Warning, TEXT("No trees, cars or mailboxes: %s"), *Answer->Error);
 				continue;
 			}
 			Async(EAsyncExecution::ThreadPool, [Weak = TWeakObjectPtr<UZoomiesPlaces>(this), From = Answer->Place.ToSharedRef()]
 			{
-				const TSharedRef<FZoomiesPlacesInner::FForms> Forms = MakeShared<FZoomiesPlacesInner::FForms>();
-				// The forms of a kind follow each other in the file, the fullest first.
-				for (const FMeshView& Mesh : From->TreeModels)
-				{
-					const int32 Kind = static_cast<int32>(Mesh.Id & 0xffffffff);
-					while (Forms->Num() <= Kind) Forms->AddDefaulted();
-					(*Forms)[Kind].Add(PlaceMeshes::Prepare(Mesh));
-				}
-				AsyncTask(ENamedThreads::GameThread, [Weak, Forms] { if (UZoomiesPlaces* const Self = Weak.Get(); Self && Self->Inner) Self->Inner->Forms = Forms; });
+				const TSharedRef<FZoomiesPlacesInner::FPrepared> Made = PrepareKinds(*From);
+				if (Made->Kinds.IsEmpty()) return;
+				AsyncTask(ENamedThreads::GameThread, [Weak, Made] { if (UZoomiesPlaces* const Self = Weak.Get(); Self && Self->Inner) Self->Inner->Prepared = Made; });
 			});
 			continue;
 		}
@@ -343,9 +425,9 @@ void UZoomiesPlaces::Tick(float Seconds)
 		NextLook = Now + .25;
 		LookAround();
 	}
-	BuildTrees();
+	BuildKinds();
 	const double Until = FPlatformTime::Seconds() + SecondsPerFrame;
-	for (const auto& One : Tiles) if (One.Value) One.Value->Work(Until, TreeKinds);
+	for (const auto& One : Tiles) if (One.Value) One.Value->Work(Until, Inner->Built);
 	TArray<FIntPoint> New;
 	for (const auto& One : Tiles) if (One.Value && !Ready.Contains(One.Key) && One.Value->Stands()) New.Add(One.Key);
 	for (const FIntPoint& Tile : New)

@@ -15,8 +15,24 @@ using namespace ZoomiesPlace;
 namespace
 {
 	const TCHAR* const SlotNames[] = { TEXT("Siding"), TEXT("Battens"), TEXT("Shakes"), TEXT("Brick"), TEXT("Stone"), TEXT("Stucco"), TEXT("Concrete"), TEXT("Tile"), TEXT("Metal"), TEXT("Barn"), TEXT("Foundation"),
-		TEXT("Trim"), TEXT("Glass"), TEXT("Door"), TEXT("RoofShingle"), TEXT("RoofTile"), TEXT("RoofMetal"), TEXT("RoofFlat"), TEXT("Facade"), TEXT("Paving"), TEXT("Soil"), TEXT("Ground"), TEXT("Bark"), TEXT("Leaves"), TEXT("TreeFar") };
+		TEXT("Trim"), TEXT("Glass"), TEXT("Door"), TEXT("RoofShingle"), TEXT("RoofTile"), TEXT("RoofMetal"), TEXT("RoofFlat"), TEXT("Facade"), TEXT("Paving"), TEXT("Soil"), TEXT("Ground"), TEXT("Bark"), TEXT("Leaves"), TEXT("TreeFar"),
+		TEXT("Enamel"), TEXT("CarPaint"), TEXT("CarSkin"), TEXT("CarPanel"), TEXT("CarGlass"), TEXT("Wire"), TEXT("Water") };
 	static_assert(UE_ARRAY_COUNT(SlotNames) == static_cast<uint32>(ESlot::Count), "Every slot needs a name.");
+
+	UStaticMesh::FBuildMeshDescriptionsParams HowToBuild(int32 Forms, bool bCpu)
+	{
+		UStaticMesh::FBuildMeshDescriptionsParams Params;
+		Params.bFastBuild = true;
+		Params.bBuildSimpleCollision = false;
+		Params.bCommitMeshDescription = false;
+		Params.bMarkPackageDirty = false;
+		Params.bAllowCpuAccess = bCpu;
+		// Texture coordinates run on for hundreds of metres. At half precision they would jump by half a metre there, and the photograph by a whole one.
+		UStaticMesh::FBuildMeshDescriptionsLODParams Exact;
+		Exact.bUseFullPrecisionUVs = true;
+		Params.PerLODOverrides.Init(Exact, Forms);
+		return Params;
+	}
 }
 
 const TCHAR* PlaceMeshes::NameOf(uint32 Slot)
@@ -24,9 +40,10 @@ const TCHAR* PlaceMeshes::NameOf(uint32 Slot)
 	return Slot < UE_ARRAY_COUNT(SlotNames) ? SlotNames[Slot] : TEXT("Trim");
 }
 
-UMaterialInterface* PlaceMeshes::MaterialOf(uint32 Slot)
+UMaterialInterface* PlaceMeshes::MaterialOf(uint32 Slot, int32 Car)
 {
-	const FString Name = FString::Printf(TEXT("M_%s"), NameOf(Slot));
+	FString Name = FString::Printf(TEXT("M_%s"), NameOf(Slot));
+	if (Car != INDEX_NONE && (Slot == static_cast<uint32>(ESlot::CarSkin) || Slot == static_cast<uint32>(ESlot::CarPanel))) Name += FString::Printf(TEXT("_%d"), Car);
 	UMaterialInterface* Found = LoadObject<UMaterialInterface>(nullptr, *FString::Printf(TEXT("/ZoomiesWorld/Materials/%s.%s"), *Name, *Name), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	return Found ? Found : UMaterial::GetDefaultMaterial(MD_Surface);
 }
@@ -115,13 +132,7 @@ UStaticMesh* PlaceMeshes::Finish(UObject* Outer, const FMade& Made, bool bSolid)
 	Mesh->bAllowCPUAccess = bSolid;
 	Mesh->bSupportRayTracing = false;
 
-	UStaticMesh::FBuildMeshDescriptionsParams Params;
-	Params.bFastBuild = true;
-	Params.bBuildSimpleCollision = false;
-	Params.bCommitMeshDescription = false;
-	Params.bMarkPackageDirty = false;
-	Params.bAllowCpuAccess = bSolid;
-	if (!Mesh->BuildFromMeshDescriptions({ &Made.Description }, Params)) return nullptr;
+	if (!Mesh->BuildFromMeshDescriptions({ &Made.Description }, HowToBuild(1, bSolid))) return nullptr;
 
 	if (bSolid)
 	{
@@ -135,7 +146,7 @@ UStaticMesh* PlaceMeshes::Finish(UObject* Outer, const FMade& Made, bool bSolid)
 	return Mesh;
 }
 
-UStaticMesh* PlaceMeshes::FinishTree(UObject* Outer, const TArray<TSharedRef<FMade>>& Forms, bool bSolid)
+UStaticMesh* PlaceMeshes::FinishForms(UObject* Outer, const TArray<TSharedRef<FMade>>& Forms, const FShape& Shape)
 {
 	check(IsInGameThread());
 	UStaticMesh* const Mesh = NewObject<UStaticMesh>(Outer, NAME_None, RF_Transient);
@@ -147,29 +158,21 @@ UStaticMesh* PlaceMeshes::FinishTree(UObject* Outer, const TArray<TSharedRef<FMa
 		for (const uint32 Slot : Form->Slots)
 		{
 			const FName Name(NameOf(Slot));
-			if (!Mesh->GetStaticMaterials().ContainsByPredicate([&Name](const FStaticMaterial& One) { return One.ImportedMaterialSlotName == Name; })) Mesh->GetStaticMaterials().Add(FStaticMaterial(MaterialOf(Slot), Name, Name));
+			if (!Mesh->GetStaticMaterials().ContainsByPredicate([&Name](const FStaticMaterial& One) { return One.ImportedMaterialSlotName == Name; })) Mesh->GetStaticMaterials().Add(FStaticMaterial(MaterialOf(Slot, Shape.Car), Name, Name));
 		}
 	}
 	Mesh->bSupportRayTracing = false;
-	UStaticMesh::FBuildMeshDescriptionsParams Params;
-	Params.bFastBuild = true;
-	Params.bBuildSimpleCollision = false;
-	Params.bCommitMeshDescription = false;
-	Params.bMarkPackageDirty = false;
-	if (!Mesh->BuildFromMeshDescriptions(Descriptions, Params)) return nullptr;
+	if (!Mesh->BuildFromMeshDescriptions(Descriptions, HowToBuild(Forms.Num(), false))) return nullptr;
 	if (FStaticMeshRenderData* const Drawn = Mesh->GetRenderData())
 	{
-		// Shares of the height of the screen below which the next form takes over.
-		const float Sizes[] = { 1.f, .38f, .11f };
-		for (int32 I = 0; I < Forms.Num() && I < static_cast<int32>(UE_ARRAY_COUNT(Sizes)); I++) Drawn->ScreenSize[I] = Sizes[I];
+		for (int32 I = 0; I < Forms.Num() && I < Shape.Sizes.Num() && I < MAX_STATIC_MESH_LODS; I++) Drawn->ScreenSize[I] = Shape.Sizes[I];
 	}
-	if (bSolid)
+	if (!Shape.Posts.IsEmpty() || !Shape.Boxes.IsEmpty())
 	{
 		if (!Mesh->GetBodySetup()) Mesh->CreateBodySetup();
 		UBodySetup* const Body = Mesh->GetBodySetup();
-		FKSphylElem Trunk(2.f, 52.f);
-		Trunk.Center = FVector(0.0, 0.0, 27.0);
-		Body->AggGeom.SphylElems.Add(Trunk);
+		Body->AggGeom.SphylElems = Shape.Posts;
+		Body->AggGeom.BoxElems = Shape.Boxes;
 		Body->CollisionTraceFlag = CTF_UseSimpleAsComplex;
 		Body->InvalidatePhysicsData();
 		Body->CreatePhysicsMeshes();

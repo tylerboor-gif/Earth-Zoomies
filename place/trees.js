@@ -5,6 +5,7 @@ import { PbfReader } from 'pbf'
 import { unzlibSync } from 'fflate'
 import { LEAFY } from '../src/lidar/grid.js'
 import { REGION, clamp, degreeMetres, noise } from '../src/live-ground/recipe.js'
+import { besideCar, parkedAround } from '../src/plants/beside-cars.js'
 import { floraAt } from '../src/plants/climate.js'
 import { mappedTrees } from '../src/plants/mapped-trees.js'
 import { findCrowns, leafColour } from '../src/plants/photo-crowns.js'
@@ -15,6 +16,7 @@ import { fillRings } from '../src/yards/outline.js'
 import { latOf, load, ZOOM } from './load.js'
 import { Packer, addMesh } from './pack.js'
 import { SLOTS } from './skin.js'
+import { packThings } from './things.js'
 
 const EXTENT = 4096, MASK = 1024, MOST = 9000, STEEP = 1.5
 const URBAN = new Set(['commercial', 'industrial', 'retail', 'school', 'university', 'hospital', 'railway', 'garages', 'quarter', 'suburb', 'neighbourhood'])
@@ -116,9 +118,10 @@ function scanned(grid, lat, lon) {
 
 /**
  * The trees of a tile. rings: footprints as numbers from 0 to 1 across the tile, each led by how many points follow.
+ * shrubs and cars: as composeTile() gives them.
  * sheet: its photograph, or the satellite's colours if photographed is false. ground: heights on a grid as in builder.js.
  */
-export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid }, sheet, photographed) {
+export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid, shrubs = [], cars = [] }, sheet, photographed) {
   const lat = latOf(y + .5), lon = (x + .5) / 2 ** ZOOM * 360 - 180, metres = degreeMetres(lat), deep = (latOf(y) - latOf(y + 1)) * metres.north
   const layers = streets?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(streets))).layers : {}
   const limit = new Promise(resolve => setTimeout(resolve, 6000, []))
@@ -202,9 +205,19 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
       list.push([east, north, heightAt(s, t), tall, grownKind(like[4], tall), noise(Math.round(east), Math.round(north)), light, warm])
     }
   }
+  // A trunk that would stand in a parked car moves beside it, or goes.
+  const carAt = parkedAround(cars), kept = list.filter(one => {
+    const spot = besideCar(carAt, one[0], one[1])
+    if (spot) [one[0], one[1]] = spot
+    return spot !== false
+  })
+  for (let i = 0; i < shrubs.length; i += 4) {
+    const [east, north, tall, seed] = shrubs.subarray(i, i + 4), s = east / wide + .5, t = .5 - north / deep
+    if (!outside(s, t)) kept.push([east, north, heightAt(s, t), tall, KIND.shrub, seed, .15 + seed * 5 % 1 * .5, .2 + seed * 11 % 1 * .5])
+  }
   const packer = new Packer()
-  packer.add('TREE', new Float32Array(list.flat()))
-  return { bytes: packer.finish(), trees: list.length, measured: Boolean(scan) }
+  packer.add('TREE', new Float32Array(kept.flat()))
+  return { bytes: packer.finish(), trees: kept.length, measured: Boolean(scan) }
 }
 
 const FRAMES = 6, COLUMNS = 4, BARK = [.6, 1.2], TWIG = .8
@@ -289,5 +302,6 @@ export async function models() {
   about.trees.forEach(({ full, plain, reach }, kind) => {
     ;[modelOf(view, full, kind), modelOf(view, plain, kind), pictureOf(kind, reach)].forEach((mesh, form) => addMesh(packer, 'TMDL', [kind, form], mesh))
   })
+  await packThings(packer)
   return { bytes: packer.finish() }
 }

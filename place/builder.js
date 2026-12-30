@@ -10,6 +10,7 @@ import { levelTile } from '../src/level-ground.js'
 import { PlaceMesh } from './record.js'
 import { BARE, FLAT, FULL, SLOTS, Skin, skinOf } from './skin.js'
 import { Packer, addMesh, keyOf } from './pack.js'
+import { waterOf } from './water.js'
 
 // Builds street tiles and keeps them, so that a building near the player can be asked for in full.
 const TILEJSON = 'https://tiles.openfreemap.org/planet'
@@ -136,6 +137,31 @@ function landOf(grid, rim, wide, deep) {
   return skin.finish()
 }
 
+/** Wires as thin rods of three sides. lines: two ends each. The material thickens them with distance, or they would flicker. */
+function wiresOf(lines) {
+  const skin = new Skin(4096), thick = .011
+  for (let i = 0; i < lines.length; i += 6) {
+    const a = lines.slice(i, i + 3), b = lines.slice(i + 3, i + 6), way = b.map((value, k) => value - a[k]), long = Math.hypot(...way)
+    if (long < .05) continue
+    const flat = Math.hypot(way[0], way[1]), side = flat > 1e-3 * long ? [-way[1] / flat, way[0] / flat, 0] : [1, 0, 0]
+    const up = [way[1] * side[2] - way[2] * side[1], way[2] * side[0] - way[0] * side[2], way[0] * side[1] - way[1] * side[0]].map(value => value / long)
+    const around = [0, 1, 2].map(k => { const angle = k * Math.PI * 2 / 3 + Math.PI / 6; return side.map((value, n) => value * Math.cos(angle) + up[n] * Math.sin(angle)) })
+    const first = skin.count, list = skin.lists[SLOTS.indexOf('Wire')] ??= []
+    if (first + 6 > skin.room) skin.make(skin.room * 2)
+    for (const [end, k] of [[a, 0], [b, 3]]) around.forEach((n, j) => {
+      skin.position.set(end.map((value, m) => value + n[m] * thick), (first + k + j) * 3)
+      skin.normal.set(n, (first + k + j) * 3)
+      skin.colour.set([40, 40, 42, 255], (first + k + j) * 4)
+    })
+    skin.count += 6
+    for (let j = 0; j < 3; j++) {
+      const p = first + j, q = first + (j + 1) % 3
+      list.push(p, q, q + 3, p, q + 3, p + 3)
+    }
+  }
+  return skin.finish()
+}
+
 async function tile({ x, y, refinements, only }) {
   const began = performance.now(), lat = latOf(y + .5), lon = (x + .5) / 2 ** ZOOM * 360 - 180
   const old = kept.get(`${x}/${y}`)
@@ -195,16 +221,16 @@ async function tile({ x, y, refinements, only }) {
     addMesh(packer, 'ROAD', [0, 0], street.paving)
     addMesh(packer, 'ROAD', [1, 0], drives.mesh)
     addMesh(packer, 'THNG', [0, 0], street)
-    packer.add('WIRE', new Float32Array(wires))
+    addMesh(packer, 'WIRE', [0, 0], wiresOf(wires))
+    if (source.streets?.byteLength) addMesh(packer, 'WATR', [0, 0], waterOf(new VectorTile(new PbfReader(new Uint8Array(source.streets))).layers.water, source.grid, SIZE, made.wide, north))
     // What stands here in many copies: seven numbers each, see Mesh.props, and the cars, see parkedCar().
     packer.add('PROP', made.props)
     packer.add('CARS', made.cars)
-    packer.add('BUSH', made.shrubs)
     addMesh(packer, 'LAND', [0, 0], landOf(source.grid, source.rim, made.wide, north))
   }
   while (kept.size > 11) kept.delete(kept.keys().next().value)
   kept.delete(`${x}/${y}`)
-  kept.set(`${x}/${y}`, { x, y, source, mesh, byKey, blocks, made: { lat, lon, wide: made.wide, x, y, extent: made.extent, suburbBuildings: made.suburbBuildings }, refinements })
+  kept.set(`${x}/${y}`, { x, y, source, mesh, byKey, blocks, made: { lat, lon, wide: made.wide, x, y, extent: made.extent, suburbBuildings: made.suburbBuildings, shrubs: made.shrubs, cars: made.cars }, refinements })
   const bytes = packer.finish()
   return { bytes, buildings: rows.length, incomplete: source.incomplete, loading: loaded - began, composing: composed - loaded, packing: performance.now() - composed }
 }
@@ -287,7 +313,7 @@ async function landscape({ x, y }) {
   const { source, made } = known, rings = []
   for (const { rings: [ring], bottom } of made.suburbBuildings) if (ring && !(bottom > 3)) rings.push(ring.length, ...ring.flatMap(point => [point.x / made.extent, point.y / made.extent]))
   const metres = degreeMetres(made.lat), near = scan?.grid && Math.hypot((made.lat - scan.lat) * metres.north, (made.lon - scan.lon) * metres.east) < made.wide * .71 + REACH * 1.42
-  return { x, y, rings: new Float32Array(rings), streets: source.streets, ground: source.grid, gridSize: SIZE, wide: made.wide, grid: near ? scan.grid : undefined }
+  return { x, y, rings: new Float32Array(rings), streets: source.streets, ground: source.grid, gridSize: SIZE, wide: made.wide, grid: near ? scan.grid : undefined, shrubs: made.shrubs, cars: made.cars }
 }
 
 async function improve(surveys) {
