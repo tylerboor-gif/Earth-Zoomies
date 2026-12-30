@@ -336,9 +336,37 @@ TArray<FZoomiesVisit> UZoomiesPortals::GetVisits() const
 	for (const int32 Index : Here)
 	{
 		const FWonderFacts& Facts = AllWonders()[Index];
-		Visits.Add({ FText::FromString(Facts.Title), Facts.Lon, Facts.Lat });
+		Visits.Add({ FName(Facts.Id), FText::FromString(Facts.Title), Facts.Lon, Facts.Lat });
 	}
 	return Visits;
+}
+
+FName UZoomiesPortals::GetInside() const { return IsInside() ? FName(AllWonders()[Inside].Id) : FName(); }
+FTransform UZoomiesPortals::GetStage() const { return FTransform(Stage); }
+
+bool UZoomiesPortals::GetGate(FName Id, const FVector& Close, FVector& Middle) const
+{
+	if (!Earth) return false;
+	for (const int32 Index : Here)
+	{
+		const FWonderFacts& Facts = AllWonders()[Index];
+		if (Id != FName(Facts.Id)) continue;
+		const FTransform Stands = Stand(Facts);
+		// The low gate may have been raised onto real ground, which is known only once it stands.
+		const double Rise = Index == Near ? LowFoot - Facts.Base : 0;
+		const FVector High = Stands.TransformPositionNoScale(FVector(0, 0, Facts.High) * 100);
+		const FVector Low = Stands.TransformPositionNoScale(FVector(Facts.LowEast, 0, Facts.Low + Rise) * 100);
+		Middle = FVector::DistSquared(Close, High) < FVector::DistSquared(Close, Low) ? High : Low;
+		return true;
+	}
+	return false;
+}
+
+bool UZoomiesPortals::GetWayOut(FVector& Middle) const
+{
+	if (!IsInside()) return false;
+	Middle = Stage + WonderSpace::Point(AllWonders()[Inside].Exit);
+	return true;
 }
 
 bool UZoomiesPortals::GetStart(int32 Visit, FVector& Location, FVector& Heading) const
