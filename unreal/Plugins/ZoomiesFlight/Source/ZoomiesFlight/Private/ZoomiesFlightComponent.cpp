@@ -137,7 +137,8 @@ namespace
 			Out.time = FMath::Max(0.0, FVector::Dist(At, Hit.ImpactPoint) / 100 - Feet) / Reach;
 			Out.point = ToMetres(Hit.ImpactPoint);
 			Out.normal = Same(Hit.ImpactNormal);
-			Out.water = IsWaterHere(Hit, -Same(Down));
+			// From high up it doesn't matter yet, and the map would be loaded for every place he passes.
+			Out.water = Out.time * Reach < 600 ? IsWaterHere(Hit, -Same(Down)) : IsWater(Hit);
 			return true;
 		}
 
