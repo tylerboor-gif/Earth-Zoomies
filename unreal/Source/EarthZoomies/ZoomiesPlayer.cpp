@@ -209,7 +209,7 @@ FText AZoomiesPlayer::Credits() const
 	const FText Song = Music ? Music->GetCredit() : FText::GetEmpty();
 	// Cesium shows Google's own credits. These are for the photos used without a key.
 	if (!Globe || Globe->HasGoogle()) return Song;
-	const FText Photos = LOCTEXT("Credits", "Imagery: EOxCloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2025, CC BY-NC-SA 4.0); USDA / USGS The National Map");
+	const FText Photos = LOCTEXT("Credits", "Imagery: EOxCloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2025, CC BY-NC-SA 4.0); USDA / USGS The National Map. Heights: Mapzen Terrain Tiles");
 	return Song.IsEmpty() ? Photos : FText::Format(LOCTEXT("Both", "{0}\n{1}"), Song, Photos);
 }
 
