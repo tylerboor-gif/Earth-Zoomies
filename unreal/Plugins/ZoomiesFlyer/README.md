@@ -14,7 +14,7 @@ The flyer: long dark hair, denim jacket, black T-shirt and purple harem pants, n
 | `Meshes/SK_Flyer_Clothes` | jacket, collar, buttons, T-shirt, shoes |
 | `Meshes/SK_Flyer_Pants` | harem pants, on a skeleton of their own |
 | `Meshes/SK_Flyer_Hair` | about 3,400 hair cards |
-| `Animations/A_Flyer_…` | 16 moves, 30 frames a second, in place |
+| `Animations/A_Flyer_…` | 21 moves, 30 frames a second, in place |
 
 - **Skeleton:** one for body, clothes and hair, so clothes and hair can follow the body with `SetLeaderPoseComponent`. Bones have the names of Unreal's mannequin (three spine bones, one neck bone, no fingers), so moves made for the mannequin can be retargeted.
 - **Size:** centimetres, feet at zero, hips at 92, 174 tall with hair. On the flight pawn's `Body`, put him at Z = -92. The files face Y, like Epic's mannequin: turn the mesh by -90 degrees to face X.
@@ -50,6 +50,6 @@ python3 tools/flyer/unreal/pictures.py /tmp/bake /tmp/art/Textures
 python3 tools/flyer/unreal/export.py clips.json /tmp/art     # pip install bpy; also writes Core/FlyerPantsCage.h
 ```
 
-`clips.json` holds the moves recorded from the browser game. It is in `flyer-art.zip`.
+`clips.json` holds the moves recorded from the browser game. It is in `flyer-art.zip`. The five in the water are written by hand in `tools/flyer/unreal/swim.py`; to make only those, put `-` for `clips.json` and their names after the folder.
 
 Licences: everything is CC0 or made for this game, see `assets/PILOT-LICENSE.md`. Walk, jog and sprint come from Carnegie Mellon's motion capture, free to use (`assets/licenses/CMU-MOCAP.md`).

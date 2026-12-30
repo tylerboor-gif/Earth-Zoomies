@@ -26,6 +26,8 @@ public:
 	FVector Up = FVector::UpVector;
 	/** Metres from his feet to the ground. */
 	double Clearance = 0.0;
+	/** 1 in the water. */
+	double Wet = 0.0;
 
 private:
 	struct FImpl;

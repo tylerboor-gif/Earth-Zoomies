@@ -25,6 +25,8 @@ public:
 	FVector Velocity = FVector::ZeroVector;
 	FVector Up = FVector::UpVector;
 	bool bAfoot = false;
+	/** 1 under water. */
+	double Wet = 0.0;
 
 private:
 	struct FImpl;

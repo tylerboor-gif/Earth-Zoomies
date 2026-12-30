@@ -36,8 +36,9 @@ class Hair {
    * @param held where each joint would be if the hair were combed and stiff
    * @param air what blows past him, m/s
    * @param up away from the ground
+   * @param wet 1 under water: it floats, and goes slowly wherever the water goes
    */
-  void update(double dt, const std::vector<Chain>& held, Point air, Point up, bool afoot, const Skull& skull, std::vector<Limb> limbs) {
+  void update(double dt, const std::vector<Chain>& held, Point air, Point up, bool afoot, const Skull& skull, std::vector<Limb> limbs, double wet = 0) {
     if (now_.size() != held.size() || held.empty() || size(held[0][0] - goal_[0][0]) > 0.9 || !std::isfinite(now_.back().back().x)) {
       now_ = before_ = goal_ = held;
       fit(limbs);
@@ -60,7 +61,7 @@ class Hair {
       const double t = static_cast<double>(k) / steps;
       for (size_t c = 0; c < held.size(); c++)
         for (int j = 0; j < Joints; j++) goal_[c][j] = from[c][j] + (held[c][j] - from[c][j]) * t;
-      step(air, up, skull, limbs);
+      step(air, up, skull, limbs, wet);
     }
   }
 
@@ -93,12 +94,13 @@ class Hair {
     return limb.from + line * t;
   }
 
-  void step(Point air, Point up, const Skull& skull, const std::vector<Limb>& limbs) {
+  void step(Point air, Point up, const Skull& skull, const std::vector<Limb>& limbs, double wet) {
     // On foot the hair streams at a slant; in flight it lies along his back.
     const double blowing = size(air), slowed = top_ / (top_ + blowing);
     const Point wind = air * slowed;
-    const double speed = blowing * slowed, flutter = std::clamp(speed / 12, 0.0, 1.0);
-    const Point force = wind * 2.6 - up * 9.8;
+    const double speed = blowing * slowed, flutter = std::clamp(speed / 12, 0.0, 1.0) + 0.12 * wet;
+    const double weight = 9.8 * (1 - 1.35 * wet), thick = 1 + 3 * wet;  // more lift than real hair has, or nobody would see it
+    const Point force = wind * (2.6 * thick) - up * weight;
     const Point way = force * (1 / (size(force) + 1e-9));
     const double taut = 0.35 * std::clamp(speed / 6, 0.0, 1.0);
 
@@ -115,12 +117,12 @@ class Hair {
       for (int j = 1; j < Joints; j++) {
         const double v = 0.22 + 0.78 * j / (Joints - 1.0);
         const Point pace = (now[j] - before[j]) * (1 / Step);
-        const double drag = 2.6 * (0.25 + 0.75 * std::min(1.0, v * 1.8));
-        const double beat = clock_ * (5 + speed * 0.9) - v * 6.5, swirl = flutter * v * (2.5 + speed * 0.55);
+        const double drag = 2.6 * thick * (0.25 + 0.75 * std::min(1.0, v * 1.8));
+        const double beat = clock_ * (5 + speed * 0.9) * (1 - 0.7 * wet) - v * 6.5, swirl = flutter * v * (2.5 + speed * 0.55);
         const Point eddy{std::sin(beat + own) + 0.5 * std::sin(beat * 1.9 + own * 3.1), 0.8 * std::sin(beat * 1.13 + own * 1.7), 0.8 * std::sin(beat * 0.87 + own * 2.3)};
         // It was combed while it hung, so its own set carries its weight while he holds his head up; the ends hang free.
-        const Point set = skull.axis[2] * (9.8 * (1 - 0.7 * v));
-        const Point pull = (wind - pace) * drag - up * 9.8 + set + eddy * swirl;
+        const Point set = skull.axis[2] * (std::max(weight, 0.0) * (1 - 0.7 * v));
+        const Point pull = (wind - pace) * drag - up * weight + set + eddy * swirl;
         const Point was = now[j];
         Point move = (now[j] - before[j]) * 0.975 + pull * (Step * Step);
         const double far = size(move);
@@ -128,7 +130,7 @@ class Hair {
         now[j] = now[j] + move;
         before[j] = was;
         // It remembers how it was combed, most of all at the roots.
-        now[j] = now[j] + (goal[j] - now[j]) * (0.16 * std::pow(1 - v, 4) + 0.006);
+        now[j] = now[j] + (goal[j] - now[j]) * (0.16 * std::pow(1 - v, 4) + 0.006 * (1 - 0.8 * wet));
         if (taut > 0 && j > 1) {
           const double link = size(goal[j] - goal[j - 1]);
           const Point bend = now[j - 1] - now[j - 2];
