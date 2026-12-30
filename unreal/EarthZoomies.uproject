@@ -1,0 +1,23 @@
+{
+	"FileVersion": 3,
+	"EngineAssociation": "5.9",
+	"Category": "Games",
+	"Description": "Fly around the real Earth.",
+	"Modules": [
+		{ "Name": "EarthZoomies", "Type": "Runtime", "LoadingPhase": "Default" }
+	],
+	"Plugins": [
+		{ "Name": "CesiumForUnreal", "Enabled": true, "MarketplaceURL": "https://cesium.com/platform/cesium-for-unreal/" },
+		{ "Name": "ZoomiesCore", "Enabled": true },
+		{ "Name": "ZoomiesFlight", "Enabled": true },
+		{ "Name": "ZoomiesFlyer", "Enabled": true },
+		{ "Name": "ZoomiesLaser", "Enabled": true },
+		{ "Name": "ZoomiesMusic", "Enabled": true },
+		{ "Name": "ZoomiesWonders", "Enabled": true },
+		{ "Name": "ZoomiesWorld", "Enabled": true },
+		{ "Name": "EnhancedInput", "Enabled": true },
+		{ "Name": "PythonScriptPlugin", "Enabled": true, "TargetAllowList": [ "Editor" ] },
+		{ "Name": "EditorScriptingUtilities", "Enabled": true, "TargetAllowList": [ "Editor" ] }
+	],
+	"TargetPlatforms": [ "Mac" ]
+}

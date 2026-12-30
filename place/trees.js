@@ -1,0 +1,293 @@
+// Where the trees of a street tile stand, and their models. The rules are those of the browser game (src/plants); only
+// what it draws on canvases there is worked out from shapes here.
+import { VectorTile } from '@mapbox/vector-tile'
+import { PbfReader } from 'pbf'
+import { unzlibSync } from 'fflate'
+import { LEAFY } from '../src/lidar/grid.js'
+import { REGION, clamp, degreeMetres, noise } from '../src/live-ground/recipe.js'
+import { floraAt } from '../src/plants/climate.js'
+import { mappedTrees } from '../src/plants/mapped-trees.js'
+import { findCrowns, leafColour } from '../src/plants/photo-crowns.js'
+import { gatherSites, plantTrees, streetRows } from '../src/plants/planting.js'
+import { KIND, SPECIES, grownKind, heightOf, kindOf, measuredHeight, seedOf } from '../src/plants/species.js'
+import { ROAD_RADIUS, makeRoadClearance } from '../src/vegetation-sites.js'
+import { fillRings } from '../src/yards/outline.js'
+import { latOf, load, ZOOM } from './load.js'
+import { Packer, addMesh } from './pack.js'
+import { SLOTS } from './skin.js'
+
+const EXTENT = 4096, MASK = 1024, MOST = 9000, STEEP = 1.5
+const URBAN = new Set(['commercial', 'industrial', 'retail', 'school', 'university', 'hospital', 'railway', 'garages', 'quarter', 'suburb', 'neighbourhood'])
+let flora
+
+/** Ground cover of a tile as masks from 0 to 255, north-west corner first. */
+function covers(layers, footprints) {
+  const rings = { roof: footprints, urban: [], wood: [], farm: [], grass: [], water: [] }
+  const add = (name, feature, layer) => { for (const ring of feature.loadGeometry()) rings[name].push(ring.map(({ x, y }) => [x / layer.extent * MASK, y / layer.extent * MASK])) }
+  const each = (name, choose) => {
+    const layer = layers[name]
+    for (let i = 0; i < (layer?.length ?? 0); i++) {
+      const feature = layer.feature(i), found = feature.type === 3 && choose(feature.properties)
+      if (found) add(found, feature, layer)
+    }
+  }
+  each('landuse', ({ class: kind }) => kind === 'residential' || URBAN.has(kind) ? 'urban' : ['cemetery', 'pitch'].includes(kind) ? 'grass' : undefined)
+  each('landcover', ({ class: kind, subclass }) => kind === 'wood' ? 'wood' : kind === 'farmland' ? 'farm' : kind === 'grass' && !['scrub', 'heath'].includes(subclass) ? 'grass' : undefined)
+  each('water', ({ intermittent, brunnel }) => !intermittent && brunnel !== 'tunnel' ? 'water' : undefined)
+  each('transportation', () => 'roof')
+  return Object.fromEntries(Object.entries(rings).map(([name, list]) => [name, fillRings(list, MASK, MASK)]))
+}
+
+/** The mean colour in small squares, as the satellite would see it. sheet: blue, green, red. */
+function calmed({ size, pixels }, cells = 128) {
+  const wide = size / cells, result = new Float32Array(cells * cells * 3)
+  for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) {
+    const sum = [0, 0, 0]
+    for (let y = 0; y < wide; y++) for (let x = 0; x < wide; x++) for (let c = 0; c < 3; c++) sum[c] += pixels[((j * wide + y) * size + i * wide + x) * 4 + 2 - c]
+    for (let c = 0; c < 3; c++) result[(j * cells + i) * 3 + c] = sum[c] / wide / wide
+  }
+  return (u, v) => {
+    const at = (Math.min(cells - 1, Math.floor(v * cells)) * cells + Math.min(cells - 1, Math.floor(u * cells))) * 3
+    return { red: result[at], green: result[at + 1], blue: result[at + 2] }
+  }
+}
+
+/** Asks a laser scan about a spot in metres from the middle of the tile. */
+function scanned(grid, lat, lon) {
+  if (!grid) return undefined
+  const metres = degreeMetres(lat), east = (grid.lon - lon) * metres.east, north = (grid.lat - lat) * metres.north
+  const { size, reach, height, marks, year } = grid
+  const cell = (x, y) => [Math.floor(x - east + reach), Math.floor(y - north + reach)]
+  const top = (x, y, radius, any) => {
+    const [cx, cy] = cell(x, y)
+    let best = 0
+    for (let j = -radius; j <= radius; j++) for (let i = -radius; i <= radius; i++) {
+      const u = cx + i, v = cy + j
+      if (i * i + j * j > radius * radius + 1 || u < 0 || v < 0 || u >= size || v >= size || !any && !(marks[v * size + u] & LEAFY)) continue
+      best = Math.max(best, height[v * size + u])
+    }
+    return best / 10
+  }
+  // Where the scan has a hole, everything is zero for many metres around.
+  const seen = (x, y) => {
+    const [cx, cy] = cell(x, y)
+    if (cx < 0 || cy < 0 || cx >= size || cy >= size) return false
+    for (let v = Math.max(0, cy - 9); v <= Math.min(size - 1, cy + 9); v += 3) for (let u = Math.max(0, cx - 9); u <= Math.min(size - 1, cx + 9); u += 3) if (height[v * size + u] || marks[v * size + u]) return true
+    return false
+  }
+  return {
+    /** The true height of a tree that was guessed to be so tall. */
+    measure(x, y, guess) {
+      if (!seen(x, y)) return guess
+      const leaves = top(x, y, 3)
+      return measuredHeight(guess, leaves, year, leaves > 2.5 ? 0 : top(x, y, 3, true))
+    },
+    /** Crowns that nobody planted yet. taken: [x, y, height] in metres. */
+    missing(planted) {
+      const taken = new Uint8Array(size * size), found = []
+      const clear = (cx, cy, wide) => { for (let v = Math.max(0, cy - wide); v <= Math.min(size - 1, cy + wide); v++) for (let u = Math.max(0, cx - wide); u <= Math.min(size - 1, cx + wide); u++) taken[v * size + u] = 1 }
+      for (const [x, y, tall] of planted) {
+        const [cx, cy] = cell(x, y)
+        if (cx >= 0 && cy >= 0 && cx < size && cy < size) clear(cx, cy, Math.round(clamp(tall * .36, 3, 7)))
+      }
+      const tops = []
+      for (let y = 3; y < size - 3; y++) for (let x = 3; x < size - 3; x++) {
+        const at = y * size + x, tall = height[at]
+        if (tall < 45 || taken[at] || !(marks[at] & LEAFY)) continue
+        const radius = tall > 160 ? 3 : 2
+        let highest = true, leafy = 0
+        for (let j = -radius; j <= radius && highest; j++) for (let i = -radius; i <= radius; i++) {
+          const other = at + j * size + i
+          if (height[other] > tall || height[other] === tall && other < at) { highest = false; break }
+          if (marks[other] & LEAFY) leafy++
+        }
+        if (highest && leafy > 5) tops.push([x, y, tall])
+      }
+      tops.sort((a, b) => b[2] - a[2])
+      for (const [x, y, tall] of tops) {
+        if (taken[y * size + x]) continue
+        clear(x, y, Math.round(clamp(tall * .032, 3, 6)))
+        found.push([x + .5 - reach + east, y + .5 - reach + north, tall / 10])
+      }
+      return found
+    },
+  }
+}
+
+/**
+ * The trees of a tile. rings: footprints as numbers from 0 to 1 across the tile, each led by how many points follow.
+ * sheet: its photograph, or the satellite's colours if photographed is false. ground: heights on a grid as in builder.js.
+ */
+export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid }, sheet, photographed) {
+  const lat = latOf(y + .5), lon = (x + .5) / 2 ** ZOOM * 360 - 180, metres = degreeMetres(lat), deep = (latOf(y) - latOf(y + 1)) * metres.north
+  const layers = streets?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(streets))).layers : {}
+  const limit = new Promise(resolve => setTimeout(resolve, 6000, []))
+  flora ??= load('game://ecoregions.bin').then(response => response.arrayBuffer()).then(bytes => unzlibSync(new Uint8Array(bytes))).catch(() => undefined)
+  const [mapped, cells] = await Promise.all([Promise.race([mappedTrees({ lat, lon }, wide * .71).catch(() => []), limit]), flora])
+  const footprints = []
+  for (let i = 0; i < rings.length; i += rings[i] * 2 + 1) footprints.push(Array.from({ length: rings[i] }, (_, k) => [rings[i + 1 + k * 2] * MASK, rings[i + 2 + k * 2] * MASK]))
+  const masks = covers(layers, footprints), colours = calmed(sheet), onRoad = makeRoadClearance(layers.transportation, { x, y, extent: EXTENT }, ZOOM)
+
+  // The planting rules work on a larger square around the middle of the tile.
+  const place = { lat, lon }, across = REGION / wide, down = REGION / deep
+  const inTile = (u, v) => [(u - .5) * across + .5, (v - .5) * down + .5]
+  const inPlace = (s, t) => ({ u: (s - .5) / across + .5, v: (t - .5) / down + .5 })
+  const maskAt = (s, t) => Math.min(MASK - 1, Math.floor(t * MASK)) * MASK + Math.min(MASK - 1, Math.floor(s * MASK))
+  const outside = (s, t) => s < 0 || t < 0 || s >= 1 || t >= 1
+  const heightAt = (s, t) => {
+    const fx = clamp(s, 0, .9999) * (gridSize - 2) + .5, fy = clamp(t, 0, .9999) * (gridSize - 2) + .5, x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0, i = y0 * gridSize + x0
+    return (ground[i] * (1 - tx) + ground[i + 1] * tx) * (1 - ty) + (ground[i + gridSize] * (1 - tx) + ground[i + gridSize + 1] * tx) * ty
+  }
+  const blocked = (s, t, known) => {
+    if (outside(s, t)) return true
+    const at = maskAt(s, t)
+    return !known && (masks.roof[at] > 90 || masks.water[at] > 90) || onRoad(s * EXTENT, t * EXTENT)
+  }
+  const settle = site => {
+    const [s, t] = inTile(site.u, site.v)
+    if (!blocked(s, t, site.mapped)) return site
+    for (const step of site.mapped ? [1.5, 3] : [2, 4, 6]) for (let turn = 0; turn < 8; turn++) {
+      const u = site.u + Math.cos(turn * Math.PI / 4) * step / REGION, v = site.v + Math.sin(turn * Math.PI / 4) * step / REGION
+      if (!blocked(...inTile(u, v), site.mapped)) return { ...site, u, v }
+    }
+    return undefined
+  }
+  const sample = (u, v, known) => {
+    const [s, t] = inTile(u, v)
+    if (outside(s, t) || !known && blocked(s, t)) return undefined
+    const at = maskAt(s, t), height = heightAt(s, t), step = 30 / wide
+    return { ...colours(s, t), wood: masks.wood[at] / 255, urban: masks.urban[at] / 255 * .5, farm: masks.farm[at] / 255, grass: masks.grass[at] / 255, height, sun: 1,
+      steep: Math.min(STEEP, Math.hypot(heightAt(s + step, t) - height, heightAt(s, t + step) - height) / 30) }
+  }
+
+  const known = { cells }
+  let crowns
+  if (photographed) {
+    const { size, pixels } = sheet, data = new Uint8ClampedArray(pixels.length)
+    for (let i = 0; i < data.length; i += 4) data[i] = pixels[i + 2], data[i + 1] = pixels[i + 1], data[i + 2] = pixels[i], data[i + 3] = 255
+    const found = findCrowns(data, size, wide / size)
+    crowns = found.crowns.map(({ x: px, y: py, radius, light, warm }) => ({ ...inPlace(px / size, py / size), radius, light, warm }))
+    const [low, high] = [inPlace(0, 0), inPlace(1, 1)]
+    Object.assign(known, { photoBox: [low.u, low.v, high.u, high.v], leavesAt: (u, v) => found.leavesAt(...inTile(u, v)), colourAt: (u, v) => found.colourAt(...inTile(u, v)) })
+  }
+  const rows = []
+  if (!photographed) for (let i = 0, layer = layers.transportation; i < (layer?.length ?? 0); i++) {
+    const feature = layer.feature(i), { class: kind, brunnel } = feature.properties
+    if (feature.type !== 2 || brunnel || !['minor', 'tertiary', 'secondary'].includes(kind)) continue
+    for (const line of feature.loadGeometry()) {
+      const [first] = line
+      if (outside(first.x / layer.extent, first.y / layer.extent) || masks.urban[maskAt(first.x / layer.extent, first.y / layer.extent)] < 80) continue
+      rows.push({ half: ROAD_RADIUS[kind], seed: noise(x * 4096 + first.x, y * 4096 + first.y), points: line.map(point => { const { u, v } = inPlace(point.x / layer.extent, point.y / layer.extent); return [u * REGION, v * REGION] }) })
+    }
+  }
+  const sites = gatherSites({ settle, crowns, rows: streetRows(rows), mapped: mapped.map(({ lat: north, lon: east, ...tree }) => ({ ...tree, u: (east - lon) * metres.east / REGION + .5, v: .5 - (north - lat) * metres.north / REGION })) })
+    .filter(({ u, v }) => !outside(...inTile(u, v)))
+  const { trees: planted } = plantTrees(place, sample, MOST, { ...known, sites })
+
+  const scan = scanned(grid, lat, lon), list = []
+  for (let i = 0; i < planted.length; i += 4) {
+    const [s, t] = inTile(planted[i] / 65535, planted[i + 1] / 65535), last = planted[i + 3], tone = planted[i + 2] >> 10
+    if (outside(s, t)) continue
+    const east = (s - .5) * wide, north = (.5 - t) * deep, kind = kindOf(last), guess = heightOf(planted[i + 2]), tall = scan && !SPECIES[kind].low ? scan.measure(east, north, guess) : guess
+    list.push([east, north, heightAt(s, t), tall, grownKind(kind, tall), seedOf(last), (tone & 7) / 7, (tone >> 3) / 7])
+  }
+  if (scan) {
+    // Trees that hide in closed woods take after a neighbour.
+    const bins = new Map(), key = (east, north) => `${Math.floor(east / 60)}/${Math.floor(north / 60)}`
+    for (const one of list) if (!SPECIES[one[4]].low) bins.set(key(one[0], one[1]), one)
+    for (const [east, north, tall] of scan.missing(list)) {
+      const s = east / wide + .5, t = .5 - north / deep, like = bins.get(key(east, north)) ?? [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([i, j]) => bins.get(key(east + i * 60, north + j * 60))).find(Boolean)
+      if (!like || blocked(s, t)) continue
+      const { red, green, blue } = colours(s, t), { light, warm } = photographed && green > red && green > blue ? leafColour(red, green, blue) : { light: like[6], warm: like[7] }
+      list.push([east, north, heightAt(s, t), tall, grownKind(like[4], tall), noise(Math.round(east), Math.round(north)), light, warm])
+    }
+  }
+  const packer = new Packer()
+  packer.add('TREE', new Float32Array(list.flat()))
+  return { bytes: packer.finish(), trees: list.length, measured: Boolean(scan) }
+}
+
+const FRAMES = 6, COLUMNS = 4, BARK = [.6, 1.2], TWIG = .8
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+const unit = v => { const size = Math.hypot(...v) || 1; return v.map(value => value / size) }
+
+/**
+ * The model of a kind in one of two forms, one metre tall. Leaves: the texture runs from 0 to 1 over a card, red is how open it lies,
+ * green the picture in the sheet times 16, blue how often it repeats times 60. Bark: green is the strip of the picture times 32.
+ */
+function modelOf(view, { vertices: [at, bytes], indices: [from, count] }, kind) {
+  const total = bytes / 24, { height: [low, high] } = SPECIES[kind], usual = (low + high) / 2
+  const source = new Uint16Array(view.buffer, from, count), made = { position: [], uv: [], normal: [], colour: [] }, lists = [[], []], seen = new Map()
+  const small = (offset, i) => view.getInt8(at + i * 24 + offset) / 127
+  const look = i => [view.getUint16(at + i * 24 + 12, true) / 65535, view.getUint16(at + i * 24 + 14, true) / 65535]
+  const corner = (i, cell, bark) => {
+    const key = `${i}/${cell}`
+    if (seen.has(key)) return seen.get(key)
+    const p = [0, 2, 4].map(offset => view.getInt16(at + i * 24 + offset, true) / 32767 * 1.6), n = unit([small(8, i), small(9, i), small(10, i) + 1e-4]), open = Math.max(0, small(11, i)), [u, v] = look(i)
+    if (bark) {
+      const along = Math.abs(n[0]) > Math.abs(n[1]) ? p[1] : p[0]
+      made.uv.push(along * usual / BARK[0], p[2] * usual / BARK[1])
+    } else made.uv.push(clamp(u * 4 - cell % 4, 0, 1), clamp(v * 4 - Math.floor(cell / 4), 0, 1))
+    made.position.push(...p)
+    made.normal.push(...n)
+    const rise = Math.hypot(...[16, 17, 18].map(offset => small(offset, i) ** 2)) * usual * .5
+    const times = !bark && kind <= KIND.birch && rise > 0 ? clamp(Math.floor(2 * rise / TWIG + .5), 1, 4) : 1
+    made.colour.push(Math.round(open * 255), bark ? cell * 32 : cell * 16, times * 60, 255)
+    seen.set(key, made.position.length / 3 - 1)
+    return seen.get(key)
+  }
+  for (let i = 0; i < count; i += 3) {
+    const three = [source[i], source[i + 1], source[i + 2]], bark = view.getInt16(at + three[0] * 24 + 6, true) < 0
+    const [u, v] = [0, 1].map(k => three.reduce((sum, one) => sum + look(one)[k], 0) / 3)
+    const cell = bark ? clamp(Math.floor(u * 8), 0, 7) : clamp(Math.floor(v * 4), 0, 3) * 4 + clamp(Math.floor(u * 4), 0, 3)
+    const [a, b, c] = three.map(one => corner(one, cell, bark)), [p, q, r] = [a, b, c].map(k => made.position.slice(k * 3, k * 3 + 3))
+    const facing = cross(q.map((value, k) => value - p[k]), r.map((value, k) => value - p[k])), n = made.normal.slice(a * 3, a * 3 + 3).map(value => Math.round(value * 127))
+    lists[bark ? 0 : 1].push(...(facing[0] * n[0] + facing[1] * n[1] + facing[2] * n[2] < 0 ? [a, c, b] : [a, b, c]))
+  }
+  if (!total) throw new Error('This model is empty.')
+  return whole(made, [['Bark', lists[0]], ['Leaves', lists[1]]])
+}
+
+const whole = ({ position, uv, normal, colour }, lists) => {
+  const sections = [], indices = []
+  for (const [slot, list] of lists) {
+    if (!list.length) continue
+    sections.push({ slot: SLOTS.indexOf(slot), first: indices.length, count: list.length })
+    for (const one of list) indices.push(one)
+  }
+  return { position: new Float32Array(position), uv: new Float32Array(uv), normal: new Float32Array(normal), colour: new Uint8Array(colour), indices: new Uint32Array(indices), sections }
+}
+
+/** From afar: three upright pictures of the tree through its middle and one seen from above. */
+function pictureOf(kind, reach) {
+  const made = { position: [], uv: [], normal: [], colour: [] }, list = []
+  const sideOf = (i, j) => {
+    const [gx, gy] = [i, j].map(value => value / (FRAMES - 1) * 2 - 1), d = [(gx + gy) / 2, (gx - gy) / 2]
+    return unit([...d, 1 - Math.abs(d[0]) - Math.abs(d[1])])
+  }
+  const all = Array.from({ length: FRAMES * FRAMES }, (_, k) => ({ i: k % FRAMES, j: Math.floor(k / FRAMES) })).map(frame => ({ ...frame, side: sideOf(frame.i, frame.j) }))
+  const nearest = way => all.reduce((best, one) => { const fit = one.side.reduce((sum, value, k) => sum + value * way[k], 0); return fit > best.fit ? { ...one, fit } : best }, { fit: -2 })
+  for (const way of [[-1, 0, 0], [.5, .87, 0], [.5, -.87, 0], [0, 0, 1]]) {
+    const { i, j, side } = nearest(way), right = unit([-side[1], side[0], 1e-9]), up = cross(side, right), first = made.position.length / 3
+    for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      const q = right.map((value, k) => value * a + up[k] * b)
+      made.position.push(q[0] * reach, q[1] * reach, q[2] * reach + .5)
+      made.uv.push((kind % COLUMNS * FRAMES + i + a * .498 + .5) / FRAMES / COLUMNS, (Math.floor(kind / COLUMNS) * FRAMES + j - b * .498 + .5) / FRAMES / COLUMNS)
+      // Round, or the crossed pictures would show in the light.
+      made.normal.push(...unit([q[0] * .8 + side[0] * .3, q[1] * .8 + side[1] * .3, q[2] * .6 + .5]))
+      made.colour.push(200, 0, 60, 255)
+    }
+    list.push(first, first + 1, first + 2, first, first + 2, first + 3)
+  }
+  return whole(made, [['TreeFar', list]])
+}
+
+/** Every kind: TMDL with the kind and the form, 0 full, 1 lighter, 2 pictures. */
+export async function models() {
+  const [about, bytes] = await Promise.all([load('game://trees.json').then(response => response.json()), load('game://trees.bin').then(response => response.arrayBuffer())])
+  const view = new DataView(bytes), packer = new Packer()
+  about.trees.forEach(({ full, plain, reach }, kind) => {
+    ;[modelOf(view, full, kind), modelOf(view, plain, kind), pictureOf(kind, reach)].forEach((mesh, form) => addMesh(packer, 'TMDL', [kind, form], mesh))
+  })
+  return { bytes: packer.finish() }
+}

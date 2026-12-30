@@ -1,0 +1,56 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "ZoomiesFlightComponent.h"
+#include "ZoomiesFlyerPawn.h"
+#include "ZoomiesPlanet.h"
+
+#include "ZoomiesFlyer.generated.h"
+
+class UCameraComponent;
+class UZoomiesCharacterComponent;
+class UZoomiesEarth;
+class UZoomiesLaserComponent;
+
+/** The flyer of ZoomiesFlight on the real Earth, with the player's controls. */
+UCLASS()
+class AZoomiesFlyer : public AZoomiesFlyerPawn, public IZoomiesPlanet
+{
+	GENERATED_BODY()
+
+public:
+	AZoomiesFlyer();
+
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+	virtual void Tick(float Seconds) override;
+	virtual void SetupPlayerInputComponent(UInputComponent* Component) override;
+
+	virtual FVector GetUpAt(const FVector& Location) const override;
+	virtual double GetSeaHeightAt(const FVector& Location) const override;
+
+	/** Shows the Earth from space, turning slowly, behind the title. */
+	void WatchFromSpace();
+	/** Falls towards the ground from here. */
+	void StartDrop(const FVector& From);
+	void SetFrozen(bool bInFrozen);
+	/** True while the fall is held up because no ground has loaded below. */
+	bool IsWaiting() const { return bWaiting; }
+
+private:
+	UFUNCTION() void HearEvent(EZoomiesEvent Event, FVector Location, FVector Direction, double Speed, double Strength);
+	void FollowOrigin(const FTransform& OldToNew);
+	void TurnInSpace(double Seconds);
+	void HoldForGround();
+	void ShowFlight(bool bShow);
+
+	UPROPERTY(VisibleAnywhere, Category = "Zoomies") TObjectPtr<UCameraComponent> SpaceCamera;
+	UPROPERTY(VisibleAnywhere, Category = "Zoomies") TObjectPtr<UZoomiesCharacterComponent> Character;
+	UPROPERTY(VisibleAnywhere, Category = "Zoomies") TObjectPtr<UZoomiesLaserComponent> Laser;
+	UPROPERTY() TObjectPtr<UZoomiesEarth> Earth;
+
+	bool bInSpace = true;
+	bool bFrozen = false;
+	bool bWaiting = false;
+	double SpaceLon = 0.0;
+};

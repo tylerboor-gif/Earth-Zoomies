@@ -1,0 +1,80 @@
+#include "PlaceServices.h"
+
+#include "Async/Async.h"
+#include "HttpModule.h"
+#include "IImageWrapper.h"
+#include "IImageWrapperModule.h"
+#include "Interfaces/IHttpRequest.h"
+#include "Interfaces/IHttpResponse.h"
+#include "Interfaces/IPluginManager.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Modules/ModuleManager.h"
+#include "ZoomiesWorldLog.h"
+
+using namespace ZoomiesPlace;
+
+FPlaceServices::FPlaceServices()
+	: Images(FModuleManager::LoadModuleChecked<IImageWrapperModule>(TEXT("ImageWrapper")))
+{
+	FHttpModule::Get();
+	const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("ZoomiesWorld"));
+	if (Plugin) Folder = FPaths::Combine(Plugin->GetContentDir(), TEXT("Place"));
+}
+
+void FPlaceServices::Fetch(const std::string& Url, const std::string& Range, std::function<void(FWebReply)> Done)
+{
+	AsyncTask(ENamedThreads::GameThread, [Address = FString(UTF8_TO_TCHAR(Url.c_str())), Part = FString(UTF8_TO_TCHAR(Range.c_str())), Done = MoveTemp(Done)]
+	{
+		const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
+		Request->SetURL(Address);
+		Request->SetVerb(TEXT("GET"));
+		Request->SetTimeout(30.f);
+		if (!Part.IsEmpty()) Request->SetHeader(TEXT("Range"), Part);
+		Request->OnProcessRequestComplete().BindLambda([Done](FHttpRequestPtr, FHttpResponsePtr Response, bool bWorked)
+		{
+			FWebReply Reply;
+			if (bWorked && Response.IsValid())
+			{
+				Reply.Status = Response->GetResponseCode();
+				const TArray<uint8>& Content = Response->GetContent();
+				Reply.Body.assign(Content.GetData(), Content.GetData() + Content.Num());
+				Reply.Headers = TCHAR_TO_UTF8(*FString::Join(Response->GetAllHeaders(), TEXT("\n")));
+			}
+			Done(MoveTemp(Reply));
+		});
+		Request->ProcessRequest();
+	});
+}
+
+void FPlaceServices::Decode(FBytes Data, std::function<void(FPicture)> Done)
+{
+	Async(EAsyncExecution::ThreadPool, [this, Data = MoveTemp(Data), Done = MoveTemp(Done)]
+	{
+		FPicture Picture;
+		const int64 Size = static_cast<int64>(Data.size());
+		const EImageFormat Format = Images.DetectImageFormat(Data.data(), Size);
+		const TSharedPtr<IImageWrapper> Wrapper = Format == EImageFormat::Invalid ? nullptr : Images.CreateImageWrapper(Format);
+		TArray64<uint8> Raw;
+		if (Wrapper.IsValid() && Wrapper->SetCompressed(Data.data(), Size) && Wrapper->GetRaw(ERGBFormat::RGBA, 8, Raw))
+		{
+			Picture.Width = static_cast<int>(Wrapper->GetWidth());
+			Picture.Height = static_cast<int>(Wrapper->GetHeight());
+			Picture.Pixels.assign(Raw.GetData(), Raw.GetData() + Raw.Num());
+		}
+		Done(MoveTemp(Picture));
+	});
+}
+
+bool FPlaceServices::Read(const std::string& Name, FBytes& Out)
+{
+	TArray<uint8> Content;
+	if (!FFileHelper::LoadFileToArray(Content, *FPaths::Combine(Folder, UTF8_TO_TCHAR(Name.c_str())))) return false;
+	Out.assign(Content.GetData(), Content.GetData() + Content.Num());
+	return true;
+}
+
+void FPlaceServices::Log(const std::string& Line)
+{
+	UE_LOG(LogZoomiesWorld, Log, TEXT("%s"), UTF8_TO_TCHAR(Line.c_str()));
+}

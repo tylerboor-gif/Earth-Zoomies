@@ -1,0 +1,18 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1",
+	"FriendlyName": "Zoomies Laser",
+	"Description": "Laser eyes, and everything that breaks: buildings, cars, trees, rubble, fire and scorch marks.",
+	"Category": "Earth Zoomies",
+	"CreatedBy": "Earth Zoomies",
+	"CanContainContent": true,
+	"Modules": [
+		{ "Name": "ZoomiesBreak", "Type": "Runtime", "LoadingPhase": "Default" },
+		{ "Name": "ZoomiesLaser", "Type": "Runtime", "LoadingPhase": "Default" }
+	],
+	"Plugins": [
+		{ "Name": "ZoomiesCore", "Enabled": true },
+		{ "Name": "ProceduralMeshComponent", "Enabled": true }
+	]
+}

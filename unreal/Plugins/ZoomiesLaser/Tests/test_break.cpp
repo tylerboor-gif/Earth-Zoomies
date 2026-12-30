@@ -1,0 +1,175 @@
+#include "houses.h"
+#include "test.h"
+#include <chrono>
+#include <cstddef>
+#include <cstring>
+using namespace zbreak;
+
+namespace
+{
+float area(const Tri& t) { return 0.5f * length(cross(t.b.p - t.a.p, t.c.p - t.a.p)); }
+float skinArea(const Building& b, Role role)
+{
+	float a = 0;
+	for (const Block& k : b.blocks())
+		for (const Tri& t : k.soup)
+			if (b.sections()[t.section].role == role) a += area(t);
+	return a;
+}
+double ms(std::chrono::steady_clock::time_point t) { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count(); }
+bool finite(const Soup& s)
+{
+	for (const Tri& t : s)
+		for (const Vertex* v : {&t.a, &t.b, &t.c})
+			if (!std::isfinite(v->p.x + v->p.y + v->p.z + v->n.x + v->n.y + v->n.z + v->u + v->v)) return false;
+	return true;
+}
+Hit front(float x, float z, float r, uint32_t seed) { return {{x, 0, z}, {0, -1, 0}, r, seed}; }
+} // namespace
+
+int main()
+{
+	{
+		Building b(houses::gabled());
+		const float wall = skinArea(b, Role::Wall), roof = skinArea(b, Role::Roof), room = skinArea(b, Role::Lining);
+		CHECK(room > (wall + roof) * 0.85f && room < (wall + roof) * 1.02f);
+		CHECK(b.storeys() == 2);
+		CHECK(skinArea(b, Role::Floor) > 200);
+		const Result r = b.strike(front(6.5f, 3, 1.1f, 7));
+		const float gone = wall - skinArea(b, Role::Wall);
+		CHECK(gone > 1.2f && gone < 9);
+		CHECK(r.chunks.size() >= 4 && r.chunks.size() <= 15);
+		CHECK(!r.collapsed);
+		CHECK(skinArea(b, Role::Rim) > 0.5f);
+		CHECK(std::fabs(roof - skinArea(b, Role::Roof)) < 0.01f);
+		// What came loose is what the wall lost.
+		float loose = 0;
+		for (const Chunk& c : r.chunks)
+		{
+			CHECK(finite(c.mesh) && c.mass > 0 && c.half.x > 0.05f && c.half.x < 1.3f);
+			for (const Tri& t : c.mesh) if (t.section == houses::Siding) loose += area(t);
+		}
+		CHECK(std::fabs(loose - gone) < 0.1f);
+		// Put back in place, every chunk lies where the wall was.
+		for (const Chunk& c : r.chunks)
+			for (const Tri& t : c.mesh)
+			{
+				const V3 p = c.centre + c.axis[0] * t.a.p.x + c.axis[1] * t.a.p.y + c.axis[2] * t.a.p.z;
+				CHECK(p.y > -0.01f && p.y < 3 && p.x > 3 && p.x < 10);
+			}
+		// Nothing far from the blast is redrawn.
+		int dirty = 0;
+		for (Block& k : b.blocks()) k.dirty = false;
+		b.strike(front(1.5f, 1.5f, 0.6f, 3));
+		for (Block& k : b.blocks()) dirty += k.dirty;
+		CHECK(dirty > 0 && dirty < int(b.blocks().size()));
+	}
+	{
+		Building w(houses::gabled());
+		const float wall = skinArea(w, Role::Wall), glass = skinArea(w, Role::Glass);
+		const Result boom = w.strike({{6, 4, 3}, {0, 0, 1}, 5, 1, true});
+		CHECK(boom.chunks.empty() && !boom.shards.empty() && skinArea(w, Role::Glass) < glass && std::fabs(skinArea(w, Role::Wall) - wall) < 0.001f);
+	}
+	{
+		// The same hits give the same ruin, so damage can come back.
+		Building a(houses::gabled()), b(houses::gabled());
+		for (uint32_t i = 0; i < 9; i++) { a.strike(front(float(i) * 1.3f + 1, 2, 0.9f, i)); b.strike(front(float(i) * 1.3f + 1, 2, 0.9f, i)); }
+		bool same = a.triangles() == b.triangles();
+		for (size_t i = 0; same && i < a.blocks().size(); i++)
+		{
+			const Soup &x = a.blocks()[i].soup, &y = b.blocks()[i].soup;
+			same = x.size() == y.size();
+			for (size_t k = 0; same && k < x.size(); k++) same = x[k].section == y[k].section && !std::memcmp(&x[k], &y[k], offsetof(Tri, section));
+		}
+		CHECK(same);
+	}
+	{
+		// Cutting round the ground floor brings the house down.
+		Building b(houses::gabled());
+		bool fell = false;
+		int hits = 0;
+		size_t most = 0;
+		for (uint32_t i = 0; i < 60 && !fell; i++)
+		{
+			const float along = float(i) * 1.5f;
+			const float lap = std::fmod(along, 44.0f);
+			Hit h = lap < 13 ? Hit{{lap, 0, 1.5f}, {0, -1, 0}, 1.1f, i} : lap < 22 ? Hit{{13, lap - 13, 1.5f}, {1, 0, 0}, 1.1f, i}
+				: lap < 35 ? Hit{{35 - lap, 9, 1.5f}, {0, 1, 0}, 1.1f, i} : Hit{{0, 44 - lap, 1.5f}, {-1, 0, 0}, 1.1f, i};
+			const Result r = b.strike(h);
+			most = std::max(most, r.chunks.size());
+			fell = r.collapsed;
+			hits++;
+		}
+		printf("house: fell after %d hits, %zu chunks\n", hits, most);
+		CHECK(fell && hits > 5 && hits < 30);
+		CHECK(most < 90);
+		CHECK(skinArea(b, Role::Roof) < 1);
+	}
+	{
+		// A ring cut out of the top leaves nothing hanging in the air.
+		Shape s = houses::gabled(4, 4, 8.7f, 1);
+		Building b(s);
+		bool fell = false;
+		for (uint32_t i = 0; i < 16; i++)
+		{
+			const V3 n[4] = {{0, -1, 0}, {1, 0, 0}, {0, 1, 0}, {-1, 0, 0}};
+			const V3 at[4] = {{2, 0, 5}, {4, 2, 5}, {2, 4, 5}, {0, 2, 5}};
+			const V3 to = at[i % 4] + cross({0, 0, 1}, n[i % 4]) * (i < 8 ? 1.2f : -1.2f);
+			const Result r = b.strike({to, n[i % 4], 1.5f, i});
+			for (const Chunk& c : r.chunks) fell |= c.fell;
+		}
+		CHECK(fell);
+		CHECK(skinArea(b, Role::Roof) < 0.5f);
+	}
+	{
+		auto t = std::chrono::steady_clock::now();
+		Building b(houses::tower());
+		const double wake = ms(t);
+		double worst = 0, drop = 0;
+		size_t draws = b.blocks().size(), start = b.triangles();
+		bool fell = false;
+		size_t most = 0;
+		for (uint32_t i = 0; i < 200 && !fell; i++)
+		{
+			t = std::chrono::steady_clock::now();
+			const Result r = b.strike(front(std::fmod(float(i) * 3.1f, 40.0f), 90 + float(i / 13) * 1.0f, 3, i));
+			(r.collapsed ? drop : worst) = std::max(r.collapsed ? drop : worst, ms(t));
+			fell = r.collapsed;
+			most = std::max(most, r.chunks.size());
+		}
+		printf("tower: %zu triangles in %zu blocks, wake %.0f ms, worst hit %.1f ms, collapse %.0f ms, %zu chunks\n", start, draws, wake, worst, drop, most);
+		CHECK(fell);
+		CHECK(b.triangles() > start / 3);
+	}
+	{
+		// Odd input: nothing, slivers, unknown sections, holes that overlap.
+		Shape none;
+		Building b(none);
+		CHECK(!b.strike({}).any());
+		Shape s = houses::gabled();
+		s.skin.push_back({s.skin[0].a, s.skin[0].a, s.skin[0].b, 0});
+		s.skin.push_back({s.skin[0].a, s.skin[0].b, s.skin[0].c, 99});
+		Building c(s);
+		for (uint32_t i = 0; i < 300; i++)
+		{
+			Dice d(i);
+			const Result r = c.strike({{d.in(-2, 15), d.in(-2, 11), d.in(-1, 10)}, {d.in(-1, 1), d.in(-1, 1), d.in(-1, 1)}, d.in(0, 3), i});
+			for (const Chunk& k : r.chunks) CHECK(finite(k.mesh));
+		}
+		for (const Block& k : c.blocks()) CHECK(finite(k.soup));
+	}
+	{
+		std::vector<Loop> l = {{{{{0, 0}}, {{10, 0}}, {{10, 10}}, {{0, 10}}}}, {{{{3, 3}}, {{7, 3}}, {{7, 7}}, {{3, 7}}}}};
+		std::vector<std::array<float, 2>> p;
+		std::vector<int> k;
+		CHECK(triangulate(l, p, k));
+		float a = 0;
+		for (size_t i = 0; i + 2 < k.size(); i += 3)
+		{
+			const auto &x = p[size_t(k[i])], &y = p[size_t(k[i + 1])], &z = p[size_t(k[i + 2])];
+			a += ((y[0] - x[0]) * (z[1] - x[1]) - (y[1] - x[1]) * (z[0] - x[0])) / 2;
+		}
+		CHECK(std::fabs(a - 84) < 0.01f);
+	}
+	return done("break");
+}
