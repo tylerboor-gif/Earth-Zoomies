@@ -1,0 +1,16 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1",
+	"FriendlyName": "Zoomies Pace",
+	"Description": "Keeps the game smooth: picks Unreal's settings for this computer, steps down when it gets slow, and tells the log what was slow.",
+	"Category": "Earth Zoomies",
+	"CreatedBy": "Earth Zoomies",
+	"CanContainContent": false,
+	"Modules": [
+		{ "Name": "ZoomiesPace", "Type": "Runtime", "LoadingPhase": "Default" }
+	],
+	"Plugins": [
+		{ "Name": "ZoomiesCore", "Enabled": true }
+	]
+}

@@ -17,6 +17,7 @@ Status, 2026-12-29: every part is written and joined here, and all of the game's
 | `Plugins/ZoomiesQuest` | Quests for the wonders. The first: steal the flame of Zeus from the Hanging Gardens. |
 | `Plugins/ZoomiesSound` | Wind, booms, splashes, steps: the sounds of flying, made as they play. The laser brings its own. |
 | `Plugins/ZoomiesWonders` | The seven ancient wonders and the gates to them. Its `Art/` folder is not in Git: it comes in one pack for each wonder. |
+| `Plugins/ZoomiesPace` | Settings for the player's computer, stepping down when it gets slow, and what the log says about speed. |
 | `Plugins/ZoomiesTerrain` | The real shape of the Earth without a key, from free elevation pictures. |
 | `Plugins/ZoomiesWorld` | Real homes and streets, built by the scripts in `../place`. Run `../place/build.sh` first. Needs `ZoomiesBreak` from the laser plugin. |
 | `Plugins/Zoomies…` | One per part of the game, each worked on separately. |
