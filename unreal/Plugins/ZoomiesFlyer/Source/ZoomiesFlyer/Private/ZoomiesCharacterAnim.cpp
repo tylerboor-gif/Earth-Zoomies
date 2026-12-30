@@ -37,6 +37,9 @@ namespace
 					Output.Pose[Bone] = Mixed;
 				}
 			}
+			// He is moved by the flight, never by his own moves.
+			const FCompactPoseBoneIndex Root(0);
+			Output.Pose[Root] = Output.Pose.GetRefPose(Root);
 			return true;
 		}
 

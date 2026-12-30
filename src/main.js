@@ -60,6 +60,7 @@ const qualities = byTouch ? ['phone', 'low'] : ['low', 'balanced', 'high']
 const FLYER_DETAIL = { low: .8, balanced: 1.2, high: 1.65, phone: 1.5 }
 const defaults = {
   quality: byTouch ? 'phone' : 'balanced', units: 'imperial', sensitivity: 1, volume: 0.45,
+  music: true, 'music-volume': 0.5,
   'ground-over-google': 'off',
   'auto-parachute': true,
   'speed-effects': !preferredMotion.matches,
@@ -142,6 +143,8 @@ function loadSettings() {
       units: ['metric', 'imperial'].includes(saved.units) ? saved.units : defaults.units,
       sensitivity: Number.isFinite(saved.sensitivity) ? Math.min(2, Math.max(.4, saved.sensitivity)) : defaults.sensitivity,
       volume: Number.isFinite(saved.volume) ? Math.min(1, Math.max(0, saved.volume)) : defaults.volume,
+      music: typeof saved.music === 'boolean' ? saved.music : defaults.music,
+      'music-volume': Number.isFinite(saved['music-volume']) ? Math.min(1, Math.max(0, saved['music-volume'])) : defaults['music-volume'],
       'ground-over-google': ['auto', 'on', 'off'].includes(saved['ground-over-google']) ? saved['ground-over-google'] : defaults['ground-over-google'],
       'auto-parachute': typeof saved['auto-parachute'] === 'boolean' ? saved['auto-parachute'] : defaults['auto-parachute'],
       'speed-effects': typeof saved['speed-effects'] === 'boolean' ? saved['speed-effects'] : defaults['speed-effects'],
@@ -155,6 +158,7 @@ function loadSettings() {
 function showSliderValues() {
   byId('sensitivity-value').textContent = `${settings.sensitivity.toFixed(1)}×`
   byId('volume-value').textContent = settings.volume > 0 ? `${Math.round(settings.volume * 100)}%` : 'Off'
+  byId('music-volume-value').textContent = settings['music-volume'] > 0 ? `${Math.round(settings['music-volume'] * 100)}%` : 'Off'
 }
 
 const performanceLog = new PerformanceLog()
@@ -196,6 +200,7 @@ function updateSettings() {
   frameRate.show(settings['frame-rate'])
   world?.setQuality(settings.quality)
   effects?.setVolume(settings.volume)
+  effects?.setMusic(settings.music, settings['music-volume'])
   effects?.setQuality(FLYER_DETAIL[settings.quality], settings.quality)
   effects?.setSuburbFillMode(settings['ground-over-google'])
   try {
@@ -814,7 +819,10 @@ document.addEventListener('mousemove', event => {
   state.lookImpulse = Math.max(-.24, Math.min(.24, state.lookImpulse + event.movementX * .003))
 })
 window.addEventListener('blur', clearMovement)
-document.addEventListener('visibilitychange', () => { if (document.hidden) pause() })
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) pause()
+  effects?.restMusic(document.hidden)
+})
 
 window.addEventListener('keydown', event => {
   if (state.screen === 'welcome' && event.code === 'Enter' && !event.repeat && event.target === document.body) {
@@ -1197,6 +1205,7 @@ try {
   try {
     effects = new AvatarEffects(byId('effects'))
     effects.setVolume(settings.volume)
+    effects.setMusic(settings.music, settings['music-volume'])
     effects.setQuality(FLYER_DETAIL[settings.quality], settings.quality)
     effects.setSuburbFillMode(settings['ground-over-google'])
   } catch (error) {
