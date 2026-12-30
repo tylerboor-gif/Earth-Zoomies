@@ -29,6 +29,8 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FZoomiesPassed, const FZoomiesPassage&);
 /** Where to begin a visit: in the air before a wonder's sky gate, facing it. */
 struct FZoomiesVisit
 {
+	/** The name of the wonder in code, such as "Babylon". */
+	FName Id;
 	FText Title;
 	double Lon = 0;
 	double Lat = 0;
@@ -53,6 +55,14 @@ public:
 	FZoomiesPassed OnPassed;
 
 	bool IsInside() const { return Inside != INDEX_NONE; }
+	/** The Id of the wonder he is in, or None. */
+	FName GetInside() const;
+	/** Where a wonder's middle stands while he is inside: X east, Y south, Z up. */
+	FTransform GetStage() const;
+	/** The middle of the nearer of a wonder's two gates on Earth, also from far away. False if the wonder isn't on this computer. */
+	bool GetGate(FName Id, const FVector& Close, FVector& Middle) const;
+	/** The middle of the gate back. False while he is on the Earth. */
+	bool GetWayOut(FVector& Middle) const;
 	/** Metres above a wonder's sea, for a place inside it. */
 	double HeightInside(const FVector& World) const;
 	/** Back to the Earth without a gate, for a new drop. Tells nobody. */

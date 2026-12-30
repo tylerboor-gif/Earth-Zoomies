@@ -14,6 +14,7 @@ Status, 2026-12-29: every part is written and joined here, and all of the game's
 | `Plugins/ZoomiesFlyer` | The character: body, clothes, hair and moves. Its `Art/` folder is not in Git. |
 | `Plugins/ZoomiesLaser` | Laser eyes and everything that breaks. |
 | `Plugins/ZoomiesMusic` | The lofi jazz soundtrack. |
+| `Plugins/ZoomiesQuest` | Quests for the wonders. The first: steal the flame of Zeus from the Hanging Gardens. |
 | `Plugins/ZoomiesSound` | Wind, booms, splashes, steps: the sounds of flying, made as they play. The laser brings its own. |
 | `Plugins/ZoomiesWonders` | The seven ancient wonders and the gates to them. Its `Art/` folder is not in Git: it comes in one pack for each wonder. |
 | `Plugins/ZoomiesTerrain` | The real shape of the Earth without a key, from free elevation pictures. |
