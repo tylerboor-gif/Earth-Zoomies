@@ -82,6 +82,8 @@ void UZoomiesLaserComponent::MakeParts()
 		Light->SetCastShadows(false);
 		Light->SetAttenuationRadius(Radius);
 		Light->SetLightColor(FLinearColor(1.f, 0.12f, 0.05f));
+		// Candelas, against a real sun of a hundred thousand lux.
+		Light->SetIntensityUnits(ELightUnits::Candelas);
 		Light->SetIntensity(0.f);
 		Light->SetupAttachment(Root);
 		Light->SetAbsolute(true, true, true);
@@ -238,9 +240,9 @@ void UZoomiesLaserComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	DrawBeam(0, Left, End, Time);
 	DrawBeam(1, Right, End, Time);
 	EyeLight->SetWorldLocation(Face + Way * 12.0);
-	EyeLight->SetIntensity(1500.f * Glow);
+	EyeLight->SetIntensity(800.f * Glow);
 	ImpactLight->SetWorldLocation(End - Way * 40.0);
-	ImpactLight->SetIntensity(bHit ? 60000.f * Glow * (0.8f + 0.2f * FMath::Sin(Time * 57.f)) : 0.f);
+	ImpactLight->SetIntensity(bHit ? 100000.f * Glow * (0.8f + 0.2f * FMath::Sin(Time * 57.f)) : 0.f);
 
 	const bool bBurning = bOn && bHit;
 	if (Sizzle && bBurning != Sizzle->IsPlaying())

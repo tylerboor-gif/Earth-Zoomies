@@ -551,7 +551,7 @@ void UZoomiesDamage::Explode(const FZoomiesFound& Found)
 	{
 		Wreck->Model->SetMaterial(I, Found.Target.Materials[I].Get());
 	}
-	Wreck->Model->SetOverlayMaterial(AZoomiesEffects::Material(TEXT("M_LaserChar")));
+	Wreck->Char();
 	Wreck->Tags.Reset();
 	zbreak::Dice& Dice = State->Dice;
 	Wreck->Let(FVector(Dice.in(-150.f, 150.f), Dice.in(-150.f, 150.f), Dice.in(650.f, 950.f)), FVector(Dice.in(-220.f, 220.f), Dice.in(-160.f, 160.f), Dice.in(-60.f, 60.f)));
@@ -601,7 +601,7 @@ void UZoomiesDamage::Topple(const FZoomiesFound& Found)
 	{
 		Tree->Model->SetMaterial(I, Found.Target.Materials[I].Get());
 	}
-	Tree->Model->SetOverlayMaterial(AZoomiesEffects::Material(TEXT("M_LaserChar")));
+	Tree->Char();
 	Tree->SetActorTransform(FTransform(Place.GetRotation(), Place.GetLocation()), false, nullptr, ETeleportType::TeleportPhysics);
 	Tree->SetActorHiddenInGame(false);
 	Tree->Phase = AZoomiesRubble::EPhase::Settled;
