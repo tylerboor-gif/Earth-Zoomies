@@ -51,6 +51,7 @@ import { RiverfrontScene } from './riverfront/scene.js'
 import { FINEST, PHONE_STEPS, PLAINEST, PictureLadder } from './picture-ladder.js'
 import { byTouch } from './phone/device.js'
 import { shrinkModelPictures } from './lean-memory.js'
+import { catchUp, fewShaders, throughWindow } from './short-frames.js'
 import { BabylonRealm } from './wonders/babylon-realm.js'
 import { BABYLON, RETURN_GATE, babylonApproach, babylonLocal, babylonPosition, crossGate, gardenFloor, gardenWater, resolveGarden, traceGarden } from './wonders/babylon-layout.js'
 import { PharosRealm } from './wonders/pharos-realm.js'
@@ -400,6 +401,8 @@ const REHEARSAL = [[1300, 4, -1.1], [1300, 3, -.12], [620, 3, -1.1], [260, 3, -.
 const REHEARSAL_STREET = 5
 const REHEARSAL_PAUSE = 140
 const REHEARSAL_LIMIT = 45000
+// Bytes sent with one unseen picture on a phone.
+const REHEARSAL_UPLOAD = 6 * 2 ** 20
 // How long to wait for the first streets, and for the ground, once the player has pressed Play, in ms.
 const HURRY = [5000, 14000]
 const OUT_OF_SIGHT = 1e7
@@ -458,7 +461,7 @@ export class EarthWorld {
     leanContext(this.scene.context._gl)
     this.uploads = new Uploads()
     // Behind the title screen nobody minds a slow frame.
-    this.scene.preUpdate.addEventListener(() => this.uploads.step(this.rehearsing ? Infinity : undefined))
+    this.scene.preUpdate.addEventListener(() => this.uploads.step(this.rehearsing ? byTouch ? REHEARSAL_UPLOAD : Infinity : undefined))
     // The shaders already know which walls face the sun, and only need the cast shadows.
     Object.assign(this.scene.shadowMap._primitiveBias, { normalShading: false, normalOffsetScale: 1.2, depthBias: .00025 })
     this.scene.highDynamicRange = false
@@ -1705,10 +1708,17 @@ export class EarthWorld {
       mode: 'flight', speed: 0, acceleration: 0, mach: 0 }
     this.rehearsing = this.daylight.rehearsing = true
     this.groundShaders.turn = run.frames
+    let unready = false
     try {
       // Twice, because shadows are only drawn when the frame before was close to the ground too, and the title globe is not.
-      this.follow(flight, { firstPerson: true, speedEffects: false, dt: 1 })
-      this.follow(flight, { firstPerson: true, speedEffects: false, dt: 1 })
+      const draw = () => this.follow(flight, { firstPerson: true, speedEffects: false, dt: 1 })
+      for (let i = 0; i < 2; i++) {
+        if (!byTouch) draw()
+        else {
+          if (fewShaders(this.scene.context, () => throughWindow(this.scene, draw))) unready = true
+          catchUp(this.scene.context._gl)
+        }
+      }
       // Far above the city every close-up layer switches itself off, and the title globe is itself again.
       this.updateOutdoorScenery(flight, OUT_OF_SIGHT)
     } finally {
@@ -1716,6 +1726,8 @@ export class EarthWorld {
       this.rehearsing = this.daylight.rehearsing = false
       this.resetFollowCamera()
     }
+    // The same picture again, until every shader in it is ready.
+    if (unready) return
     // Wait for the ground and the first streets before going lower.
     // A player who waits only waits for the ground, because it brings most shaders, and a moment for the streets.
     const waited = now - run.hurry

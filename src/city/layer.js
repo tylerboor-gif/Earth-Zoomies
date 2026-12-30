@@ -11,6 +11,7 @@ import { PROPS, propMesh } from './props.js'
 import { Fleet, Garage } from '../cars/fleet.js'
 import { cityShaders, turnedAway } from './shaders.js'
 import { FRONT_BELOW, FRONT_REACH, FrontPass } from './front-pass.js'
+import { byTouch } from '../phone/device.js'
 
 const EARTH_RADIUS = 6371000
 // Beyond this many metres, blocks of a tile that lie side by side are drawn together.
@@ -141,7 +142,8 @@ export class StreetLayer {
     const sent = draw.sent = this.uploads.batch(context), vertexArray = cornersOf(context, mesh, undefined, sent)
     this.program ??= ShaderProgram.fromCache({ context, vertexShaderSource: cityShaders[0], fragmentShaderSource: cityShaders[1], attributeLocations: LOCATIONS })
     // The same, with depth from the corners. Then the graphics card itself skips what nearer streets hide.
-    this.farProgram ??= ShaderProgram.fromCache({ context, vertexShaderSource: new ShaderSource({ defines: ['CORNER_DEPTH'], sources: [cityShaders[0]] }),
+    // It is another very large shader, though, and preparing it costs a phone more than it saves.
+    this.farProgram ??= byTouch ? this.program : ShaderProgram.fromCache({ context, vertexShaderSource: new ShaderSource({ defines: ['CORNER_DEPTH'], sources: [cityShaders[0]] }),
       fragmentShaderSource: new ShaderSource({ defines: ['LOG_DEPTH_READ_ONLY'], sources: [cityShaders[1]] }), attributeLocations: LOCATIONS })
     this.state ??= RenderState.fromCache({ depthTest: { enabled: true }, depthMask: true })
     this.front.prepare(context, cityShaders[0], turnedAway, LOCATIONS)
