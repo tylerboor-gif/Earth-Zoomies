@@ -172,15 +172,14 @@ float Angle = atan2(P.y, P.x);
 float W = R + 0.015f * sin(Angle * 7.0f + Time * 2.0f) + 0.009f * sin(Angle * 13.0f - Time * 2.6f);
 float Inner = 1.0f - smoothstep(0.86f, 0.96f, W);
 float3 Energy = lerp(Warm.rgb, Cool.rgb, 0.5f + 0.5f * sin(Angle * 4.0f + Time * 1.1f));
-float A = (W - 0.94f) / 0.025f, B = (W - 0.99f) / 0.098f, C = (R - 1.03f) / 0.030f;
+float A = (W - 0.94f) / 0.025f, B = (W - 0.99f) / 0.098f;
 float Rim = exp(-A * A), Halo = exp(-B * B);
-float Sparks = pow(max(0.0f, cos(Angle * 20.0f - Time * 1.5f)), 16.0f) * exp(-C * C);
 // Until the wonder behind it stands, light turns in the ring. The picture opens from the middle.
 float Swirl = 0.5f + 0.5f * sin(Angle * 3.0f + R * 9.0f - Time * 2.4f);
 float3 Closed = Energy * (0.10f + 0.55f * Swirl * Swirl * R);
 float Seen = Shown * smoothstep(0.0f, 0.25f, Open * 1.25f - R);
-Alpha = saturate(Inner * lerp(0.72f, 0.98f, Seen) + Rim + Halo * 0.5f + Sparks * 0.7f);
-return lerp(Closed, Picture, Seen) * Inner + Energy * (Rim * 5.0f + Halo * 1.2f) + float3(1.0f, 0.96f, 0.80f) * Sparks * 4.0f;
+Alpha = saturate(Inner * lerp(0.72f, 0.98f, Seen) + Rim + Halo * 0.5f);
+return lerp(Closed, Picture, Seen) * Inner + Energy * (Rim * 3.0f + Halo * 0.9f);
 """
 SHAFT = """
 float X = abs(UV.x * 2.0f - 1.0f), Y = 1.0f - UV.y;

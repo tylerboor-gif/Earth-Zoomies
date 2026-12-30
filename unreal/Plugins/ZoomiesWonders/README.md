@@ -10,6 +10,7 @@ Tested outside it: `python Tests/places_test.py`, `Tests/gate_test.cpp`, and the
 
 A wonder's files are too large for Git. `/mnt/project-files/unreal/wonders/packs/Wonder-<Name>.zip` holds one wonder and the scanned stone it uses.
 Unzip it into `Art/` here. `Content/Python/zoomieswonders_setup.py` then makes the assets, and skips wonders that it has made before.
+`add_packs.sh <Downloads> <Art>` does the unzipping on a Mac, for new packs only.
 A wonder without files has no gates and no button in the menu. `python tools/unreal/make_packs.py <Art> <output>` makes the packs.
 
 ## How it works
