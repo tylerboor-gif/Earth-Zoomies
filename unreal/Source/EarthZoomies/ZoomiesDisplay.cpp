@@ -138,8 +138,7 @@ void FZoomiesDisplay::FillHint(float Seconds, const AZoomiesFlyer& Flyer, bool b
 	Now.bWearsParachute = Flyer.Flight->bWearsParachute;
 	Now.bParachuteOpen = State.Move == EZoomiesMove::Parachute;
 	Now.bLaserOn = Laser && Laser->IsOn();
-	// Near enough to things for the beams to do something.
-	Now.bLaserWantsHint = Laser && !Now.bLaserOn && State.Clearance < 120.0;
+	Now.bLaserWantsHint = Laser && Laser->WantsHint();
 	Now.Speed = State.Speed;
 	Now.Altitude = Words.Altitude;
 	Watch(Now);

@@ -44,6 +44,8 @@ def run():
     earth.set_editor_property("virtual_texture_streaming", False)
     earth.set_editor_property("never_stream", True)
     earth.set_editor_property("srgb", True)
+    # Or Antarctica's snow would shine through at the North Pole.
+    earth.set_editor_property("address_y", unreal.TextureAddress.TA_CLAMP)
     library.save_loaded_asset(earth, False)
 
     if library.does_asset_exist(f"{HOME}/M_Globe"):

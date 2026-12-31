@@ -41,7 +41,7 @@ namespace
 		return Info;
 	}
 
-	FButtonStyle Style(const FSlateBrush& Rest, const FSlateBrush& Over, const FSlateBrush& Down, const FMargin& Room)
+	FButtonStyle Dress(const FSlateBrush& Rest, const FSlateBrush& Over, const FSlateBrush& Down, const FMargin& Room)
 	{
 		FButtonStyle Result;
 		Result.SetNormal(Rest).SetHovered(Over).SetPressed(Down).SetDisabled(Rest);
@@ -87,11 +87,11 @@ FZoomiesLook::FZoomiesLook()
 
 	constexpr float Corner = 3.0f;
 	const FLinearColor None = FLinearColor::Transparent;
-	Strong = Style(FSlateRoundedBoxBrush(Lime, Corner), FSlateRoundedBoxBrush(LimeOver, Corner), FSlateRoundedBoxBrush(Lime * 0.85f, Corner), FMargin(28, 0));
-	Quiet = Style(FSlateRoundedBoxBrush(Hex(TEXT("121c27"), 0.80f), Corner, Line, 1.0f), FSlateRoundedBoxBrush(Hex(TEXT("1d2b39"), 0.95f), Corner, Lime, 1.0f),
+	Strong = Dress(FSlateRoundedBoxBrush(Lime, Corner), FSlateRoundedBoxBrush(LimeOver, Corner), FSlateRoundedBoxBrush(Lime * 0.85f, Corner), FMargin(28, 0));
+	Quiet = Dress(FSlateRoundedBoxBrush(Hex(TEXT("121c27"), 0.80f), Corner, Line, 1.0f), FSlateRoundedBoxBrush(Hex(TEXT("1d2b39"), 0.95f), Corner, Lime, 1.0f),
 		FSlateRoundedBoxBrush(Hex(TEXT("0c151e")), Corner, Lime, 1.0f), FMargin(18, 9));
-	Bare = Style(FSlateNoResource(), FSlateNoResource(), FSlateNoResource(), FMargin(0, 4));
-	Card = Style(FSlateRoundedBoxBrush(Hex(TEXT("0c151e"), 0.78f), Corner, Line, 1.0f), FSlateRoundedBoxBrush(Hex(TEXT("16222e"), 0.94f), Corner, Lime, 1.0f),
+	Bare = Dress(FSlateNoResource(), FSlateNoResource(), FSlateNoResource(), FMargin(0, 4));
+	Card = Dress(FSlateRoundedBoxBrush(Hex(TEXT("0c151e"), 0.78f), Corner, Line, 1.0f), FSlateRoundedBoxBrush(Hex(TEXT("16222e"), 0.94f), Corner, Lime, 1.0f),
 		FSlateRoundedBoxBrush(Hex(TEXT("0c151e")), Corner, Lime, 1.0f), FMargin(22, 14));
 
 	FieldStyle = FCoreStyle::Get().GetWidgetStyle<FEditableTextBoxStyle>("NormalEditableTextBox");

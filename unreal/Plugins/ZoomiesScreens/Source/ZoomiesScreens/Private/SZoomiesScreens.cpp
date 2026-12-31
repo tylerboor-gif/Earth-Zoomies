@@ -59,7 +59,7 @@ namespace
 			const FVector2f Middle(Size.X * 0.5f + At.X * Size.Y * 0.5f, Size.Y * 0.5f - At.Y * Size.Y * 0.5f);
 			const float Alpha = Style.GetColorAndOpacityTint().A;
 			const FVector2f Ring(18, 18);
-			FSlateDrawElement::MakeBox(Out, Layer + 1, Geometry.ToPaintGeometry(Ring, FSlateLayoutTransform(Middle - Ring * 0.5f)), &L().Marker, ESlateDrawEffect::None, FLinearColor(1, 1, 1, Alpha));
+			FSlateDrawElement::MakeBox(Out, Layer + 1, Geometry.ToPaintGeometry(Ring, FSlateLayoutTransform(Middle - Ring * 0.5f)), &L().Marker, ESlateDrawEffect::None, L().Marker.GetTint(Style).CopyWithNewOpacity(0.35f * Alpha));
 			const FVector2f Beside = Middle + FVector2f(20, -15);
 			FLinearColor Shade = L().Night, Ink = L().Paper;
 			Shade.A = 0.8f * Alpha;
@@ -159,7 +159,7 @@ void SZoomiesScreens::Construct(const FArguments& Args, TSharedRef<IZoomiesScree
 		// The game stays in sight on the right, so that a change in the settings shows at once.
 		All->AddSlot()
 		[
-			SNew(SZoomiesShade).Share([this] { return GetPage() == EZoomiesPage::Controls ? 1.35f : 0.8f; }).Alphas({ 0.96f, 0.92f, 0.80f, 0.45f, 0.0f }).Strength([this] { return ShadeStrength; })
+			SNew(SZoomiesShade).Share([this] { return ShadeShare; }).Alphas({ 0.96f, 0.92f, 0.80f, 0.45f, 0.0f }).Strength([this] { return ShadeStrength; })
 		];
 	}
 	All->AddSlot()[ SAssignNew(Holder, SBox) ];
@@ -237,8 +237,10 @@ void SZoomiesScreens::Tick(const FGeometry& Geometry, double Time, float Seconds
 	// Pages with long lines need a calmer ground than the welcome page.
 	const bool bHero = GetPage() == EZoomiesPage::Welcome;
 	ShadeStrength = FMath::FInterpTo(ShadeStrength, bDived ? 0.6f : 1.0f, Seconds, 6.0f);
-	ShadeShare = FMath::FInterpTo(ShadeShare, bHero ? 0.62f : GetPage() == EZoomiesPage::Controls ? 1.35f : 1.0f, Seconds, 9.0f);
+	const float Share = bHero ? 0.62f : GetPage() == EZoomiesPage::Pause ? 0.8f : GetPage() == EZoomiesPage::Controls ? 1.4f : 1.1f;
 	const FVector2f Size = Geometry.GetLocalSize();
+	// The words take the same width in a narrow window, and so more of it.
+	ShadeShare = FMath::FInterpTo(ShadeShare, Share * FMath::Clamp(1.6f * Size.Y / FMath::Max(Size.X, 1.0f), 0.7f, 2.0f), Seconds, 9.0f);
 	if (IsWelcome() && Size.Y > 1.0f)
 	{
 		Aspect = Size.X / Size.Y;
@@ -320,7 +322,7 @@ TSharedRef<SWidget> SZoomiesScreens::SpotButton(const FZoomiesScreenSpot& Spot)
 
 TSharedRef<SWidget> SZoomiesScreens::SpotRow()
 {
-	const TSharedRef<SWrapBox> Row = SNew(SWrapBox).UseAllottedSize(true).InnerSlotPadding(FVector2D(22, 6));
+	const TSharedRef<SWrapBox> Row = SNew(SWrapBox).UseAllottedSize(true).InnerSlotPadding(FVector2D(20, 6));
 	for (const FZoomiesScreenSpot& Spot : Host->GetSpots()) Row->AddSlot()[ SpotButton(Spot) ];
 	return Row;
 }
@@ -447,6 +449,9 @@ TSharedRef<SWidget> SZoomiesScreens::MakePause()
 	const auto Entry = [&List](const FText& Name, FSimpleDelegate Do)
 	{
 		const TSharedRef<SWidget> Button = BareButton(Name, L().Big(50), L().Paper, Do);
+		// One line is lit at a time, whether by the mouse or by the arrow keys.
+		const TWeakPtr<SWidget> Weak = Button;
+		StaticCastSharedRef<SZoomiesButton>(Button)->SetOnHovered(FSimpleDelegate::CreateLambda([Weak] { FSlateApplication::Get().SetAllUserFocus(Weak.Pin(), EFocusCause::SetDirectly); }));
 		List->AddSlot().AutoHeight().HAlign(HAlign_Left)[ Button ];
 		return Button;
 	};
@@ -466,7 +471,7 @@ TSharedRef<SWidget> SZoomiesScreens::MakePause()
 			[
 				SNew(SVerticalBox)
 				+ SVerticalBox::Slot().AutoHeight()[ Text(LOCTEXT("Paused", "Paused"), L().Medium(22), L().Muted) ]
-				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 30)[ Text(Where.IsEmpty() ? LOCTEXT("Title", "EARTH ZOOMIES") : Where.ToUpper(), L().Big(96, -10), L().Paper, true) ]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 30)[ Text(Where.IsEmpty() ? LOCTEXT("Title", "EARTH ZOOMIES") : Where.ToUpper(), L().Big(Where.ToString().Len() < 20 ? 96 : Where.ToString().Len() < 40 ? 64 : 46, -10), L().Paper, true) ]
 				+ SVerticalBox::Slot().AutoHeight()[ List ]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 14, 0, 0)[ NoteLine() ]
 			]

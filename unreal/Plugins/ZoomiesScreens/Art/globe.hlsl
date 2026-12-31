@@ -46,6 +46,9 @@ if (Inside > 0.0f)
 	// Across the date line the map starts again, which is no reason to blur it.
 	AlongX.x -= round(AlongX.x);
 	AlongY.x -= round(AlongY.x);
+	// At the poles all of the map's width meets in one point.
+	AlongX.x = clamp(AlongX.x, -0.01f, 0.01f);
+	AlongY.x = clamp(AlongY.x, -0.01f, 0.01f);
 	float3 Land = EARTH(Map, AlongX, AlongY);
 
 	float Sea = smoothstep(0.02f, 0.10f, Land.b - max(Land.r, Land.g * 0.8f));
