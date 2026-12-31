@@ -6,8 +6,16 @@ Real hills and mountains for the whole Earth, without any key.
 
 - `Source/ZoomiesTerrain/Core` is plain C++ without Unreal: `Terrain` (pictures to heights to meshes), `Seas`, `TerrainService` (gathers pictures), `LoopbackServer`.
 - `Private/QuietDownloads` fetches files without ever logging their address, `Private/StreetMap` the street map with it.
-- `Private/ElevationPictures` downloads the pictures and keeps up to 600 MB of them in `Saved/Elevation`.
+- `Private/GroundPictures` gets and decodes elevation pictures and photos, `Private/KeptFiles` keeps files for the next flight: `Saved/Elevation` (600 MB), `Saved/Photos` (800 MB) and `Saved/Streets` (400 MB, 90 days).
 - `Content/Data/seas.bin` says where the sea is, because the pictures hold the sea bed. Made by `Tools/make_seas.py` from Natural Earth (public domain). `place/seas.js` reads it for the homes.
+
+## Photos
+
+`GetPhotoUrl()` has one photo for each tile of the ground, to level 15, made by `Core/Photos`: EOxCloudless for the whole Earth, USGS aerial photos over it in the United States from level 12, brought to the same colours so that no border shows. The haze is taken out, because the game's sky adds its own.
+
+- The fourth number of a pixel says how much of it is water, from the street map. Water gets the colour of `M_Water` from ZoomiesWorld: change `SeaColour` and `InlandColour` in `Photos.h` together with it. Shoals keep their turquoise.
+- `Content/Python/ZoomiesTerrain_setup.py` makes `M_RealGround`, which draws the photo and lets the water move. Any other material would show the water as see-through.
+- `MatchPhoto` gives a photo of the homes the same colours, so that their tiles don't stand out.
 
 ## Water
 
@@ -30,5 +38,6 @@ Real hills and mountains for the whole Earth, without any key.
 ## Tests
 
 - `Tests/run.sh`: offline. `SANITIZE=thread` or `SANITIZE=address,undefined` for more.
+- `Tests/photos.sh`: makes real photos of places you name.
 - `Tests/water.sh`: asks about real places, with real tiles.
 - `Tests/cesium.sh`: Cesium's own library, real pictures, known mountains. With places named, it draws what Cesium would show there.
