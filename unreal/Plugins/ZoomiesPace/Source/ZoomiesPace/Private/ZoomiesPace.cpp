@@ -164,7 +164,7 @@ struct FZoomiesPaceInner
 	TArray<FTrial> Trials;
 	/** The one that runs. -1: the picture as it is, before the first. */
 	int32 Trial = -1;
-	bool bComparing = false;
+	bool bComparing = false, bListed = false;
 	/** What the trial has changed, as it was before. */
 	TArray<TPair<const TCHAR*, float>> Changed;
 	double Since = 0, Rested = 0;
@@ -344,12 +344,14 @@ void UZoomiesPace::Show(bool bAll)
 	FitWindow();
 }
 
-/** The player can drag the window to another size at any time. */
+/** The player can drag the window to another size at any time, or fill the screen with three times the pixels. */
 void UZoomiesPace::FitWindow()
 {
 	FVector2D Now = FVector2D::ZeroVector;
 	if (const UGameViewportClient* View = GetWorld()->GetGameViewport()) View->GetViewportSize(Now);
 	if (Now == Inner->Window && Inner->Least > 0) return;
+	// The first frames at a new size say nothing about the look: everything they draw into is made anew.
+	Inner->Quiet = FMath::Max(Inner->Quiet, Inner->Flown + 2);
 	Inner->Window = Now;
 	Inner->Least = PaceLooks::SetWindow(Look(), Now.X, Now.Y, Inner->Wish == EZoomiesPicture::Sharp);
 }
@@ -555,7 +557,7 @@ bool UZoomiesPace::Measure()
 
 float UZoomiesPace::GetMeasured() const
 {
-	return Inner && Inner->bComparing ? static_cast<float>(Inner->Trial + 1) / static_cast<float>(Inner->Trials.Num() + 1) : -1.f;
+	return Inner && Inner->bComparing ? static_cast<float>(Inner->Trial + 1) / static_cast<float>(Inner->Trials.Num() + 2) : -1.f;
 }
 
 /** Behind the menu nobody flies, and the last place still stands there. A few settings take turns for a second each. */
@@ -564,6 +566,7 @@ void UZoomiesPace::Compare()
 	constexpr double Settle = .8, Slowly = 2.5, Sample = 1;
 	Inner->Rested += FApp::GetDeltaTime();
 	if (!Inner->bComparing) return;
+	if (Inner->Trial >= Inner->Trials.Num()) { ListWork(Settle); return; }
 	const FTrial* const Now = Inner->Trial >= 0 ? &Inner->Trials[Inner->Trial] : nullptr;
 	const double Ready = Inner->Since + (Now && Now->bSlow ? Slowly : Settle);
 	// Shaders for a setting that was never used here. Not for ever: some never arrive.
@@ -578,15 +581,9 @@ void UZoomiesPace::Compare()
 		Graphics, Graphics - Inner->Usual, Seen.Middle(&FPaceFrame::Render), Seen.Middle(&FPaceFrame::Metal), Seen.Middle(&FPaceFrame::Game), Seen.Middle(&FPaceFrame::Whole));
 
 	PutBack();
-	// Unreal's own list of what the graphics chip did in one frame, into the log. Its window would cover the game.
-	if (!Now)
-	{
-		PaceLooks::Set(TEXT("r.ProfileGPU.ShowUI"), 0);
-		PaceLooks::Set(TEXT("r.ProfileGPU.UnicodeOutput"), 0);
-		PaceLooks::Set(TEXT("r.ProfileGPU.ThresholdPercent"), .5f);
-		GEngine->Exec(GetWorld(), TEXT("ProfileGPU"));
-	}
-	if (++Inner->Trial >= Inner->Trials.Num()) { StopComparing(); return; }
+	Inner->Since = Inner->Rested;
+	Inner->Compared.Clear();
+	if (++Inner->Trial >= Inner->Trials.Num()) return;
 	for (const TPair<const TCHAR*, float>& One : Inner->Trials[Inner->Trial].Settings)
 	{
 		// With the priority it has: otherwise the looks could never change it again.
@@ -595,8 +592,32 @@ void UZoomiesPace::Compare()
 		Inner->Changed.Emplace(One.Key, Variable->GetFloat());
 		Variable->SetWithCurrentPriority(One.Value);
 	}
-	Inner->Since = Inner->Rested;
-	Inner->Compared.Clear();
+}
+
+/**
+ * Last of all, Unreal's own list of what the graphics chip did in one frame, into the log. Its window would cover the game.
+ * On a Mac it leaves compute work without a name unless each piece is timed alone, which slows the frame down: so only here.
+ */
+void UZoomiesPace::ListWork(double Settle)
+{
+	const auto Time = [](int32 Each)
+	{
+		PaceLooks::Set(TEXT("rhi.Metal.SampleComputeEncoderTimings"), Each);
+		PaceLooks::Set(TEXT("rhi.Metal.SampleBlitEncoderTimings"), Each);
+	};
+	const double Waited = Inner->Rested - Inner->Since;
+	if (!Inner->bListed)
+	{
+		Time(1);
+		if (Waited < Settle) return;
+		Inner->bListed = true;
+		PaceLooks::Set(TEXT("r.ProfileGPU.ShowUI"), 0);
+		PaceLooks::Set(TEXT("r.ProfileGPU.UnicodeOutput"), 0);
+		PaceLooks::Set(TEXT("r.ProfileGPU.ThresholdPercent"), .5f);
+		GEngine->Exec(GetWorld(), TEXT("ProfileGPU"));
+	}
+	if (Waited < Settle * 2) return;
+	StopComparing();
 }
 
 void UZoomiesPace::PutBack()
@@ -608,8 +629,10 @@ void UZoomiesPace::PutBack()
 void UZoomiesPace::StopComparing()
 {
 	if (!Inner->bComparing) return;
-	Inner->bComparing = false;
+	Inner->bComparing = Inner->bListed = false;
 	PutBack();
+	PaceLooks::Set(TEXT("rhi.Metal.SampleComputeEncoderTimings"), 0);
+	PaceLooks::Set(TEXT("rhi.Metal.SampleBlitEncoderTimings"), 0);
 	PaceLooks::Set(TEXT("r.DynamicRes.TestScreenPercentage"), 0);
 	PaceLooks::Set(TEXT("t.MaxFPS"), 60);
 	Inner->Compared.Clear();

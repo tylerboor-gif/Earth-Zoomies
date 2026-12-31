@@ -20,7 +20,7 @@ All of it ends up in `send-this.txt`, and none of it says where the player was.
 - `Smoothness`: every ten seconds of flying. Which part had the most work: the game's thread, Unreal's drawing thread, the Metal thread or the graphics chip.
 - `Freeze`: each frame over 50 ms and the named work in it. Any plugin can name its work with `FZoomiesWork` from ZoomiesCore.
 - `Settings`: every change of look.
-- `Compared`: only when asked (`Measure`, a button in the settings). A dozen settings take turns behind the menu for a second each, and Unreal lists what the graphics chip did in one frame (`ProfileGPU`, lines of LogRHI).
+- `Compared`: only when asked (`Measure`, a button in the settings). A dozen settings take turns behind the menu for a second each, and at the end Unreal lists what the graphics chip did in one frame (`ProfileGPU`, lines of LogRHI), compute work included: in flight a Mac gives that no name ("Unaccounted").
 - `Saved/Profiling/Flights/flight-N.csv`: Unreal's own record of up to four flights, 40 s each. `start.sh` sums them up. The files themselves know the player's login name: never ask for them, and never print more than their columns.
 
 ## Tests
