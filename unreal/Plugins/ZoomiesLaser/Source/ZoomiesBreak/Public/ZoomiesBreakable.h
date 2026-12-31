@@ -120,6 +120,7 @@ struct FZoomiesImpact
 	bool bRadial = false;
 };
 DECLARE_MULTICAST_DELEGATE_OneParam(FZoomiesStruck, const FZoomiesImpact&);
+DECLARE_MULTICAST_DELEGATE_TwoParams(FZoomiesCrater, const FVector& /*Where*/, float /*Radius, cm*/);
 
 /** Where those who draw the world and those who break it meet. */
 UCLASS()
@@ -140,6 +141,7 @@ public:
 	FZoomiesTargetsLoaded OnLoaded;
 	FZoomiesTargetsUnloaded OnUnloaded;
 	FZoomiesStruck OnStruck;
+	FZoomiesCrater OnCrater; // a landing broke the ground: whoever draws grass takes it away there
 	FZoomiesIsDamaged DamagedQuery;
 };
 

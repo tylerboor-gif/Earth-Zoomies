@@ -6,6 +6,7 @@
 #include "EnhancedInputComponent.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "ZoomiesBreakable.h"
 #include "ZoomiesCharacterComponent.h"
 #include "ZoomiesChaseCameraComponent.h"
 #include "ZoomiesCoreLog.h"
@@ -282,8 +283,12 @@ void AZoomiesFlyer::Tick(float Seconds)
 void AZoomiesFlyer::HearEvent(EZoomiesEvent Event, FVector Location, FVector, double, double Strength)
 {
 	// As far as the outer ring of broken slabs reaches (ImpactFx::slam). Grass would grow through them.
-	UZoomiesPlaces* Places = Event == EZoomiesEvent::HeroLanding ? UZoomiesPlaces::Get(this) : nullptr;
-	if (Places) Places->Flatten(Location, static_cast<float>(FMath::Lerp(210.0, 430.0, FMath::Clamp(Strength, 0.0, 1.0))));
+	if (Event == EZoomiesEvent::HeroLanding)
+	{
+		const float Broken = static_cast<float>(FMath::Lerp(210.0, 430.0, FMath::Clamp(Strength, 0.0, 1.0)));
+		if (UZoomiesPlaces* const Places = UZoomiesPlaces::Get(this)) Places->Flatten(Location, Broken);
+		if (UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this)) Events->OnCrater.Broadcast(Location, Broken);
+	}
 	const bool bLoud = Event == EZoomiesEvent::SonicBoom || Event == EZoomiesEvent::HypersonicSurge
 		|| Event == EZoomiesEvent::HeroLanding || Event == EZoomiesEvent::Knockback || Event == EZoomiesEvent::Smash;
 	UZoomiesMusic* Music = bLoud ? UZoomiesMusic::Get(this) : nullptr;

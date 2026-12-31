@@ -10,7 +10,7 @@ PLUGIN = Path(__file__).resolve().parents[2]
 FILES = [PLUGIN / "Content" / "Place" / f"{name}.zsm" for name in ("Small", "Trees", "Ground", "Homes")]
 WORDS = {"Small": "grass", "Trees": "tree", "Ground": "ground", "Homes": "house"}
 # The files with the models belong to the version: another place, and everything is made again.
-VERSION = "1-" + "-".join(str(file.stat().st_size) if file.exists() else "0" for file in FILES)
+VERSION = "2-" + "-".join(str(file.stat().st_size) if file.exists() else "0" for file in FILES)
 ART = PLUGIN / "Art"
 SCANS = PLUGIN.parent / "ZoomiesWorld" / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -221,6 +221,18 @@ Occlusion = lerp(0.30f, 1.0f, saturate(Tint.g * 1.15f));
 Glow = saturate(Base * float3(1.05f, 1.15f, 0.42f));
 return saturate(Base);
 """
+# Wind, near the player only. Stand: where the corner is in its own model, in centimetres. Gusts run over the lawn: each tuft brings along how far downwind it stands.
+SWAY = """
+float Gust = 0.55f * sin(Gone * 0.7f - Seconds * 1.7f) + 0.3f * sin(Gone * 1.9f - Seconds * 3.1f) + 0.25f * sin(Seconds * 6.3f + Tint.r * 40.0f);
+return float3(0.86f, 0.51f, 0.0f) * (0.35f + Gust) * Kinds * min(max(Stand.z, 0.0f) * 0.16f, 6.0f);
+"""
+RUSTLE = """
+float Own = Red * 40.0f, Far = 0.35f + 0.65f * Tint.g;
+float Gust = 0.6f * sin(Seconds * 0.83f + Own) + 0.4f * sin(Seconds * 1.9f + Own * 1.7f + Stand.z * 0.004f);
+float3 Move = float3(0.86f, 0.51f, 0.0f) * (0.4f + Gust) * lerp(0.6f, 3.4f, saturate(Stand.z / 1100.0f)) * Far;
+float Beat = Seconds * 7.0f + Tint.r * 90.0f;
+return Move + float3(sin(Beat), sin(Beat * 0.83f + 1.0f), sin(Beat * 1.21f + 2.0f)) * 0.55f * Far * (0.6f + 0.4f * Gust);
+"""
 BARK = """
 float Pixel = max(fwidth(UV.x), fwidth(UV.y)), Clear = 1.0f - smoothstep(0.01f, 0.06f, Pixel);
 float2 At = UV * float2(26.0f, 5.0f);
@@ -421,6 +433,24 @@ class Maker:
         self.inputs["Look"] = (turned, "")
         return self
 
+    def moved(self, code, *names):
+        """Shifts the corners. Names: numbers of the copy that the code wants."""
+        inputs = [unreal.CustomInput() for _ in range(4 + len(names))]
+        tint = self.node(unreal.MaterialExpressionVertexColor)
+        given = {"Tint": (tint, ""), "Kinds": (tint, "A"), "Seconds": (self.node(unreal.MaterialExpressionTime), ""), "Stand": (self.node(unreal.MaterialExpressionLocalPosition), "")}
+        for name, index in names:
+            given[name] = (self.node(unreal.MaterialExpressionPerInstanceCustomData, data_index=index, const_default_value=0.0), "")
+        for one, name in zip(inputs, given):
+            one.set_editor_property("input_name", name)
+        drawn = EDIT.create_material_expression(self.made, unreal.MaterialExpressionCustom, -300, 900)
+        for key, value in (("code", code), ("output_type", FLOAT3), ("inputs", inputs)):
+            drawn.set_editor_property(key, value)
+        for name, (one, out) in given.items():
+            self.join(one, out, drawn, name)
+        if not EDIT.connect_material_property(drawn, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET):
+            raise RuntimeError(f"{self.made.get_name()}: the wind could not be connected")
+        return self
+
     def finish(self, code, specular=0.5, metal=0.0, more=(), **into):
         outputs = []
         for name, kind in (("Normal", FLOAT3), ("Roughness", FLOAT), ("Occlusion", FLOAT), *more):
@@ -476,7 +506,7 @@ def materials(task):
     leaves = Maker("leaves", used_with_instanced_static_meshes=True, two_sided=True, shading_model=unreal.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE).corner()
     for index, name in enumerate(("Tone", "Red")):
         leaves.value(name, unreal.MaterialExpressionPerInstanceCustomData, data_index=index, const_default_value=1.0 - index)
-    leaves.finish(LEAVES, 0.4, 0.0, (("Glow", FLOAT3),), MP_SUBSURFACE_COLOR="Glow")
+    leaves.moved(RUSTLE, ("Red", 1)).finish(LEAVES, 0.4, 0.0, (("Glow", FLOAT3),), MP_SUBSURFACE_COLOR="Glow")
     task.enter_progress_frame(1, "The ground")
     Maker("concrete").corner().scan(t, "broomed", 2.0).wear(t).finish(CONCRETE)
     # Steps and slabs that belong to a house: the same concrete, without a place on the photograph.
@@ -488,7 +518,7 @@ def materials(task):
     grass = Maker("grass", used_with_instanced_static_meshes=True, two_sided=True, shading_model=unreal.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE, tangent_space_normal=True).corner()
     for index, name in enumerate(("Red", "Green1", "Blue")):
         grass.value(name, unreal.MaterialExpressionPerInstanceCustomData, data_index=index, const_default_value=1.0)
-    grass.finish(GRASS, 0.35, 0.0, (("Glow", FLOAT3),), MP_SUBSURFACE_COLOR="Glow")
+    grass.moved(SWAY, ("Gone", 3)).finish(GRASS, 0.35, 0.0, (("Glow", FLOAT3),), MP_SUBSURFACE_COLOR="Glow")
     task.enter_progress_frame(1, "Cars")
     coat = {"used_with_instanced_static_meshes": True, "shading_model": unreal.MaterialShadingModel.MSM_CLEAR_COAT}
     lacquer = (("Coat", FLOAT), ("CoatRough", FLOAT))
