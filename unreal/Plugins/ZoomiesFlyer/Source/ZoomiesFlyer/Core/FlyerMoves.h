@@ -9,7 +9,8 @@ namespace flyermodel {
 
 enum Clip {
   Idle, Walk, Jog, Sprint, Hover, SlowClumsy, SlowSteady, Fast, Boost, Fall, Parachute,
-  Tread, Crawl, Kick, Breast, Dolphin,                                                   // in the water; all of these go round
+  Tread, Crawl, Kick, Breast, Dolphin,                                                   // in the water
+  FallEyes, Dive,                                                                         // the first fall through his own eyes; all of these go round
   Launch, Brake, Jump, Landing, Knockback,                                               // these play once
   ClipCount
 };
@@ -18,7 +19,7 @@ constexpr int LoopingClips = Launch;
 /** Asset names, in the order above. */
 constexpr const char* ClipNames[ClipCount] = {
     "Idle", "Walk", "Jog", "Sprint", "Hover", "FlySlowClumsy", "FlySlowSteady", "FlyFast", "Boost", "OpeningFall", "Parachute",
-    "TreadWater", "SwimCrawl", "SwimSprint", "SwimBreast", "SwimDolphin",
+    "TreadWater", "SwimCrawl", "SwimSprint", "SwimBreast", "SwimDolphin", "FirstFallEyes", "Dive",
     "Launch", "Brake", "Jump", "SuperheroLanding", "Knockback"};
 
 enum class Doing { Ground, Fall, Flight, Parachute, HeroLanding, Knockback, Skipping, Underwater, Swimming };
@@ -32,6 +33,9 @@ struct Now {
   double progress = 0;    // through a landing or knockback
   bool boosting = false;
   bool openingFall = false;
+  bool ownEyes = false;   // the camera is at his eyes
+  bool diving = false;    // straight up or down on purpose, headfirst
+  bool feetDown = false;  // the last moment of a dive
 };
 
 inline double clamp01(double v) { return std::clamp(v, 0.0, 1.0); }
@@ -49,6 +53,12 @@ class Moves {
   Moves() { length.fill(1); weights_[Hover] = 1; }
 
   double weight(int clip) const { return weights_[clip]; }
+  /** How far his fists are shut, 0 to 1. */
+  double fist() const {
+    // In the first fall he grabs at the air.
+    const double t = times_[FallEyes], grab = ease(t, 2.1, 2.5) * (1 - ease(t, 3.4, 3.7));
+    return clamp01(weights_[Dive] + weights_[Boost] + weights_[Landing] + weights_[FallEyes] * grab * (0.5 - 0.5 * std::cos(t * 7.85)));
+  }
   /** Seconds into the move. */
   double time(int clip) const { return times_[clip]; }
 
@@ -70,7 +80,7 @@ class Moves {
         // second. The flight tilts his body by the same two measures.
         const double down = std::max(0.1, -now.climbing);
         const double falling = now.openingFall ? 1 : ease(down, 9, 20) * ease(now.clearance / down, 0.45, 1.1);
-        goal[Fall] = falling;
+        goal[now.openingFall && now.ownEyes ? FallEyes : Fall] = falling;
         goal[Jump] = 1 - falling;
         quick = jumped_ ? 16 : 6;
         break;
@@ -80,7 +90,7 @@ class Moves {
       case Doing::Knockback: goal[Knockback] = 1; quick = 30; break;
       case Doing::Swimming:
       case Doing::Underwater: inWater(goal, now); quick = 5; break;
-      default: inFlight(goal, now);
+      default: now.diving ? inDive(goal, now) : inFlight(goal, now);
     }
     if (launching_ && aloft) {
       const double left = 1 - ease(since_, length[Launch] * 0.45, length[Launch] * 0.95);
@@ -141,6 +151,12 @@ class Moves {
     goal[Brake] = brake;
   }
 
+  /** Fists ahead, and at the end feet first, as the landing begins. */
+  void inDive(std::array<double, ClipCount>& goal, const Now& now) {
+    if (now.feetDown && weights_[Landing] < 0.02) times_[Landing] = 0;
+    goal[now.feetDown ? Landing : Dive] = 1;
+  }
+
   /** At the surface he crawls, below it he swims the breaststroke. In a hurry he kicks, above with his arms at his sides. */
   static void inWater(std::array<double, ClipCount>& goal, const Now& now) {
     const double moving = ease(now.speed, 0.4, 1.8), hurried = ease(now.speed, 4.5, 9);
@@ -167,7 +183,7 @@ class Moves {
     }
     for (int i : {Launch, Brake, Jump}) times_[i] = std::min(times_[i] + dt, length[i]);
     // These two follow the flight's own clock.
-    if (now.doing == Doing::HeroLanding) times_[Landing] = std::min(clamp01(now.progress) * 1.28, length[Landing]);
+    if (now.doing == Doing::HeroLanding) times_[Landing] = clamp01(now.progress) * length[Landing];
     if (now.doing == Doing::Knockback) times_[Knockback] = std::min(clamp01(now.progress) * 1.1, length[Knockback]);
   }
 };

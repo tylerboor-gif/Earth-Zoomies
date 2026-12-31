@@ -46,7 +46,9 @@ class Figure:
     def pose(self, hips=(0, 0, 0), pelvis=np.eye(3), waist=np.eye(3), chest=np.eye(3), neck=np.eye(3), head=np.eye(3), legs=None, arms=None):
         """legs: for each side thigh flexed, leg out, leg turned out, knee bent, toes pointed, in degrees.
         arms: for each side the hand seen from the shoulder in arm lengths (out, up, ahead), where the elbow
-        points, where the palm faces, how far the shoulder is raised in degrees; all in the chest's axes."""
+        points, where the palm faces, how far the shoulder is raised in degrees; all in the chest's axes.
+        Either can be a dict instead, seen from the ground he stands on and not from his body. A leg then has the
+        ankle's place, the way the knee points and the foot's turn; an arm the wrist's place, elbow, palm and lift."""
         spot, bind = self.spot, self.spot
         turns, places = {'root': np.eye(3)}, {'root': bind['root']}
 
@@ -61,20 +63,24 @@ class Figure:
         hang('neck_01', 'spine_03', neck)
         hang('head', 'neck_01', head)
         for s, sign in (('l', 1), ('r', -1)):
-            flex, out, twist, knee, toes = legs[s]
-            hang(f'thigh_{s}', 'pelvis', turn('z', sign * out) @ turn('x', -flex) @ turn('y', sign * twist))
-            hang(f'calf_{s}', f'thigh_{s}', turn('x', knee))
-            hang(f'foot_{s}', f'calf_{s}', turn('x', toes))
-            hang(f'ball_{s}', f'foot_{s}', turn('x', toes * .15))
+            if isinstance(legs[s], dict):
+                self.stand(s, places, turns, **legs[s])
+            else:
+                flex, out, twist, knee, toes = legs[s]
+                hang(f'thigh_{s}', 'pelvis', turn('z', sign * out) @ turn('x', -flex) @ turn('y', sign * twist))
+                hang(f'calf_{s}', f'thigh_{s}', turn('x', knee))
+                hang(f'foot_{s}', f'calf_{s}', turn('x', toes))
+                hang(f'ball_{s}', f'foot_{s}', turn('x', toes * .15))
 
-            goal, elbow, palm, lift = arms[s]
-            mirror = np.array([sign, 1, 1])
-            body = turns['spine_03']
+            planted = isinstance(arms[s], dict)
+            goal, elbow, palm, lift = [arms[s][k] for k in ('wrist', 'elbow', 'palm', 'lift')] if planted else arms[s]
+            mirror = np.array([1, 1, 1] if planted else [sign, 1, 1])
+            body = np.eye(3) if planted else turns['spine_03']
             hang(f'clavicle_{s}', 'spine_03', turn('z', sign * lift))
             shoulder = places[f'clavicle_{s}'] + turns[f'clavicle_{s}'] @ (bind[f'upperarm_{s}'] - bind[f'clavicle_{s}'])
             upper, lower = bind[f'lowerarm_{s}'] - bind[f'upperarm_{s}'], bind[f'hand_{s}'] - bind[f'lowerarm_{s}']
             a, b = np.linalg.norm(upper), np.linalg.norm(lower)
-            line = body @ (np.array(goal, float) * mirror) * (a + b)
+            line = np.array(goal, float) - shoulder if planted else body @ (np.array(goal, float) * mirror) * (a + b)
             far = np.clip(np.linalg.norm(line), .35 * (a + b), .995 * (a + b))
             line = unit(line)
             pole = body @ (np.array(elbow, float) * mirror)
@@ -103,6 +109,33 @@ class Figure:
             turns[f'hand_{s}'] = wanted
             places[f'hand_{s}'] = hand
         return {n: np.r_[places[n], Rotation.from_matrix(turns[n] @ self.axes[n]).as_quat()] for n in turns}
+
+    def stand(self, s, places, turns, ankle, knee, foot=np.eye(3), roll=0):
+        """A leg whose foot is where it is told to be. `roll` lifts the heel over the toes, in degrees."""
+        bind = self.spot
+        hip = places['pelvis'] + turns['pelvis'] @ (bind[f'thigh_{s}'] - bind['pelvis'])
+        upper, lower = bind[f'calf_{s}'] - bind[f'thigh_{s}'], bind[f'foot_{s}'] - bind[f'calf_{s}']
+        a, b = np.linalg.norm(upper), np.linalg.norm(lower)
+        turns[f'ball_{s}'] = foot
+        turns[f'foot_{s}'] = foot @ turn('x', roll)
+        # The ankle swings about the ball of the foot, which stays where it was.
+        sole = bind[f'ball_{s}'] - bind[f'foot_{s}']
+        places[f'ball_{s}'] = np.array(ankle, float) + foot @ sole
+        places[f'foot_{s}'] = places[f'ball_{s}'] - turns[f'foot_{s}'] @ sole
+        line = places[f'foot_{s}'] - hip
+        self.short = max(getattr(self, 'short', 0), np.linalg.norm(line) - .999 * (a + b))
+        far = np.clip(np.linalg.norm(line), .3 * (a + b), .999 * (a + b))
+        line = unit(line)
+        pole = np.array(knee, float)
+        pole = unit(pole - line * (pole @ line))
+        along = (a * a - b * b + far * far) / (2 * far)
+        joint = hip + line * along + pole * np.sqrt(max(a * a - along * along, 0))
+        front = np.array([0, 0, 1.])
+        hinge = np.cross(line, pole)
+        for name, at, way, own in ((f'thigh_{s}', hip, joint - hip, upper), (f'calf_{s}', joint, hip + line * far - joint, lower)):
+            ahead = np.cross(hinge, unit(way))
+            turns[name] = frame(way, ahead if ahead @ pole > 0 else -ahead) @ frame(own, front).T
+            places[name] = at
 
 
 def tread(p):
@@ -178,11 +211,11 @@ def dolphin(p):
 MOVES = dict(TreadWater=(tread, 3.0), SwimCrawl=(crawl, 1.5), SwimSprint=(sprint, 1.0), SwimBreast=(breast, 2.0), SwimDolphin=(dolphin, 1.0))
 
 
-def moves(bind, scale):
+def moves(bind, scale, MOVES=MOVES):
     """Name: the bones, and for each frame their places and turns (x, y, z, w). The last frame is the first again."""
     figure = Figure(bind, scale)
     for name, (move, lasts) in MOVES.items():
         count = round(lasts * RATE)
-        frames = [figure.pose(**move(k % count / count)) for k in range(count + 1)]
+        frames = [figure.pose(**move(k / count if getattr(move, 'once', False) else k % count / count)) for k in range(count + 1)]
         order = list(frames[0])
         yield name, order, np.array([[f[n] for n in order] for f in frames])

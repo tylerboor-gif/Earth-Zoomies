@@ -13,7 +13,7 @@ static int failed = 0;
 
 static Moves fresh() {
   Moves m;
-  m.length = {3.5, .72, .57, .43, 4.6, 3.8, 3.8, 2.5, 2.7, 4.7, 4, 3, 1.5, 1, 2, 1, 1.6, 1.4, .9, 1.5, 1.1};
+  m.length = {3.5, .72, .57, .43, 4.6, 3.8, 3.8, 2.5, 2.7, 4.7, 4, 3, 1.5, 1, 2, 1, 8, 1.5, 1.6, 1.4, .9, 2, 1.1};
   return m;
 }
 static void run(Moves& m, Now now, double seconds, double dt = 1 / 60.0) {
@@ -46,7 +46,7 @@ static void moves(double dt) {
   CHECK(m.weight(Brake) > .7);
   run(m, doing(Doing::Flight, 0), 3, dt); CHECK(m.weight(Hover) > .95);
   Now land = doing(Doing::HeroLanding);
-  land.progress = .1; run(m, land, .1, dt); CHECK(m.weight(Landing) > .9); CHECK(std::fabs(m.time(Landing) - .128) < 1e-9);
+  land.progress = .1; run(m, land, .1, dt); CHECK(m.weight(Landing) > .9); CHECK(std::fabs(m.time(Landing) - .2) < 1e-9);
   run(m, doing(Doing::Ground), 1, dt); CHECK(m.weight(Idle) > .95);
   // A hop stays a hop; a long fall turns into falling.
   Now hop = doing(Doing::Fall, 5); hop.climbing = 4;
@@ -54,6 +54,19 @@ static void moves(double dt) {
   hop.climbing = -30; hop.speed = 30; run(m, hop, 1, dt); CHECK(m.weight(Fall) > .95);
   hop.clearance = 10; run(m, hop, .3, dt); CHECK(m.weight(Jump) > .9);
   run(m, doing(Doing::Parachute, 8), 1.5, dt); CHECK(m.weight(Parachute) > .95);
+  // The first fall looks different from outside and through his own eyes.
+  Now drop = doing(Doing::Fall, 60, 1); drop.climbing = -60; drop.openingFall = true;
+  run(m, drop, 1.5, dt); CHECK(m.weight(Fall) > .95); CHECK(m.fist() < .1);
+  drop.ownEyes = true; run(m, drop, 1.5, dt); CHECK(m.weight(FallEyes) > .95);
+  double shut = 0;
+  for (double t = 0; t < 8; t += dt) { m.update(dt, drop); shut = std::max(shut, m.fist()); }
+  CHECK(shut > .8);
+  // A dive: fists ahead, then feet first, and into the landing from its first moment.
+  Now plunge = doing(Doing::Flight, 200); plunge.climbing = -200; plunge.diving = true; 
+  run(m, plunge, 1.5, dt); CHECK(m.weight(Dive) > .95); CHECK(m.fist() > .95);
+  plunge.feetDown = true; run(m, plunge, .35, dt); CHECK(m.weight(Landing) > .85); CHECK(m.time(Landing) == 0);
+  run(m, land, .2, dt); CHECK(m.weight(Landing) > .98);
+  run(m, doing(Doing::Ground), 1, dt); CHECK(m.weight(Idle) > .95);
   // In the water: afloat, crawling, kicking; under it the breaststroke and the dolphin kick.
   run(m, doing(Doing::Swimming), 2, dt); CHECK(m.weight(Tread) > .98);
   run(m, doing(Doing::Swimming, 3), 2, dt); CHECK(m.weight(Crawl) > .98);
