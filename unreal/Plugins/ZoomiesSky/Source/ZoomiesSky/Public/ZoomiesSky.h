@@ -53,7 +53,7 @@ private:
 	struct FLook
 	{
 		// The sun and the light in its shade.
-		float SunRed = 1.0f, SunGreen = 0.93f, SunBlue = 0.82f;
+		float SunRed = 1.0f, SunGreen = 0.9f, SunBlue = 0.76f;
 		float SkyLight = 1.0f, SkyRed = 1.0f, SkyGreen = 0.95f, SkyBlue = 0.88f;
 		/** Candelas a square metre: how bright sunlit ground looks from a wall in the shade. */
 		float Ground = 3300.0f;
@@ -64,9 +64,9 @@ private:
 		// Clouds. Metres, and shares of one.
 		float Share = 0.3f, Base = 1450.0f, Deep = 950.0f, Bite = 1.1f, Edge = 3.0f, Thick = 0.022f, Murk = 2.0f, Frill = 0.28f, Bright = 1.0f, CloudSky = 1.0f, CloudGround = 3000.0f, Shadow = 0.8f;
 		// Exposure, in the steps of a camera.
-		float Darkest = 13.2f, Brightest = 13.9f, Bias = 0.0f;
+		float Darkest = 13.2f, Brightest = 13.9f, Bias = 0.1f;
 		// The finish.
-		float Bloom = 0.5f, Vignette = 0.3f, Warmth = 6500.0f, Colour = 1.08f, Contrast = 1.04f, Shoulder = 0.26f, Toe = 0.55f, Slope = 0.88f, High = 0.8f, Low = 0.8f;
+		float Bloom = 0.5f, Vignette = 0.3f, Warmth = 6800.0f, Colour = 1.12f, Contrast = 1.07f, Shoulder = 0.26f, Toe = 0.55f, Slope = 0.88f, High = 0.8f, Low = 0.8f;
 	};
 	FLook Look;
 

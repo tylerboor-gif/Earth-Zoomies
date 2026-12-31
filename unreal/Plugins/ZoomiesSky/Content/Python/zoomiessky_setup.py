@@ -4,7 +4,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 4
+VERSION = 5
 HOME = "/ZoomiesSky/Clouds"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -18,7 +18,7 @@ const float Weather = 208000.0f, Heap = 26000.0f, Billow = 2600.0f, Fine = 650.0
 # How far inside a heap a point lies, before its billows: a flat floor and a round top. Up: 0 at the floor of the layer, 1 at its top.
 BODY = """
     float2 Spot = At.xy;
-    float3 Broad = Texture2DSampleLevel(Heaps, HeapsSampler, Spot / Heap, 0.0f).rgb;
+    float3 Broad = Texture2DSampleLevel(Heaps, HeapsSampler, Spot / Heap, 0.8f).rgb;
     float Much = Share * lerp(0.35f, 1.65f, Texture2DSampleLevel(Heaps, HeapsSampler, Spot / Weather + 0.37f, 0.0f).g);
     float Inside = (Broad.r - 1.0f + Much) / max(Much, 0.05f);
     float Top = (0.3f + 0.7f * Broad.g) * sqrt(saturate(Inside * 1.5f)) + 0.001f;
@@ -78,7 +78,8 @@ for (int Look = 0; Look <= Looks; Look++)
         Stride *= 1.9f;
     }
 }
-float Thickness = Dense * Thick * There;
+// Close by, one step can be a whole wall. Thinner there, he flies through mist instead of grain.
+float Thickness = Dense * Thick * There * lerp(0.2f, 1.0f, smoothstep(100.0f, 3000.0f, Range));
 #if !SHADER_SHADOW_PS
 float Toward = dot(-Parameters.CameraVector, Sunward);
 float Ahead = 0.0796f * (1.0f - 0.7f * 0.7f) / pow(max(1.0f + 0.7f * 0.7f - 2.0f * 0.7f * Toward, 0.001f), 1.5f);
@@ -165,7 +166,7 @@ def custom(made, y, code, kind, inputs, **more):
 
 def run():
     squeeze = unreal.TextureCompressionSettings
-    heaps = texture("T_Sky_Heaps", squeeze.TC_MASKS)
+    heaps = texture("T_Sky_Heaps", squeeze.TC_VECTOR_DISPLACEMENTMAP)  # squeezed, its blocks would show as pleats in the clouds
     billows = cube("VT_Sky_Billows", texture("T_Sky_Billows", squeeze.TC_VECTOR_DISPLACEMENTMAP), 128)
 
     name = "M_Clouds"
@@ -185,7 +186,7 @@ def run():
     short = node(made, unreal.MaterialExpressionTruncateLWC, -1100, 0)
     join(place, "", short, "")
     flat = node(made, unreal.MaterialExpressionTextureObjectParameter, -1100, 100, parameter_name="Heaps", texture=heaps,
-                sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_MASKS)
+                sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
     solid = node(made, unreal.MaterialExpressionTextureObjectParameter, -1100, 200, parameter_name="Billows", texture=billows,
                  sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_MASKS)
     spot = 300
