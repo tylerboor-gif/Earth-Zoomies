@@ -4,7 +4,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 1
+VERSION = 2
 HOME = "/ZoomiesSky/Clouds"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -88,7 +88,7 @@ float Rise = saturate(From.z / Deep);
 float Straight = lerp(Behind, Ahead, 0.42f) * exp(-Shade);
 float Round1 = 0.11f * exp(-Shade * 0.35f), Round2 = 0.03f * exp(-Shade * 0.08f);
 float3 Sun = ResolvedView.AtmosphereLightIlluminanceOnGroundPostTransmittance[0].rgb * SunTint;
-float3 Sky = GetViewDistanceSkyLightColor() * lerp(0.5f, 1.0f, Rise) * SkyShare;
+float3 Sky = SkyGlow * lerp(0.5f, 1.0f, Rise) * SkyShare;
 float3 Below = GroundGlow * (1.0f - Rise) * 0.5f;
 Glow = Thickness * (Sun * (Straight + Round1 + Round2) * Bright + Sky + Below);
 #endif
@@ -202,7 +202,10 @@ def run():
 
     shift, share, presence = colour("Shift", 0.0, 0.0, 0.0, 0.0), number("Share", 0.4), number("Presence", 1.0)
     cut = custom(made, 0, CUT, FOUR, {"Place": (short, ""), "Heaps": (flat, ""), "Shift": shift, "Share": share, "Presence": presence})
+    # Unreal only lends its function for this to a material that holds the node.
+    above = node(made, unreal.MaterialExpressionSkyAtmosphereDistantLightScatteredLuminance, -1100, 260)
     light = custom(made, 400, LIGHT, ONE, {
+        "SkyGlow": (above, ""),
         "Place": (short, ""), "Heaps": (flat, ""), "Billows": (solid, ""), "Shift": shift, "Share": share, "Presence": presence,
         "Deep": number("Deep", 900.0), "Far": number("Far", 45000.0), "Taps": number("Taps", 3.0), "Bite": number("Bite", 0.8),
         "Edge": number("Edge", 4.0), "Thick": number("Thick", 0.045), "Bright": number("Bright", 1.0), "SkyShare": number("SkyShare", 1.0),
