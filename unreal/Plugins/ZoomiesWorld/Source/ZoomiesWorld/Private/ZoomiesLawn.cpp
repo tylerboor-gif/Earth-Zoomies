@@ -3,6 +3,7 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "GameFramework/Actor.h"
+#include "HAL/IConsoleManager.h"
 #include "ZoomiesWork.h"
 
 namespace
@@ -18,9 +19,9 @@ namespace
 	constexpr int32 PerFrame = 6;
 
 	/** The coarsest form that is still good enough this far away, or none. */
-	int32 FormAt(double Away, int32 Before)
+	int32 FormAt(double Away, int32 Before, double Share)
 	{
-		for (int32 Form = 0; Form < FZoomiesLawn::Forms; Form++) if (Away < Within[Form] + (Before != INDEX_NONE && Before <= Form ? Slack : 0.0)) return Form;
+		for (int32 Form = 0; Form < FZoomiesLawn::Forms; Form++) if (Away < Within[Form] * Share + (Before != INDEX_NONE && Before <= Form ? Slack : 0.0)) return Form;
 		return INDEX_NONE;
 	}
 }
@@ -49,7 +50,10 @@ bool FZoomiesLawn::Grows(double East, double North, const ZoomiesPlace::FPlace& 
 void FZoomiesLawn::Grow(AActor& Tile, const ZoomiesPlace::FPlace& Place, const FVector& Eye, const TArray<UStaticMesh*>& Models, TFunctionRef<void(UStaticMeshComponent*)> Paint)
 {
 	if (!Map) return;
-	const double Up = FMath::Max(0.0, Eye.Z - Place.GroundAt(Eye.X / 100.0, Eye.Y / -100.0) * 100.0), Reach = Within[Forms - 1] + Slack;
+	// Slower looks draw less far, and so grow less grass.
+	static const IConsoleVariable* const Scale = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ViewDistanceScale"));
+	const double Share = Scale ? FMath::Clamp(static_cast<double>(Scale->GetFloat()), .4, 1.2) : 1.0;
+	const double Up = FMath::Max(0.0, Eye.Z - Place.GroundAt(Eye.X / 100.0, Eye.Y / -100.0) * 100.0), Reach = Within[Forms - 1] * Share + Slack;
 	const bool bNear = Up < Reach && FMath::Abs(Eye.X) < Place.Wide * 50.0 + Reach && FMath::Abs(Eye.Y) < Place.High * 50.0 + Reach;
 	if (!bNear && Patches.IsEmpty()) return;
 	const FZoomiesWork Doing(TEXT("homes: grass"));
@@ -74,7 +78,7 @@ void FZoomiesLawn::Grow(AActor& Tile, const ZoomiesPlace::FPlace& Place, const F
 		const FIntPoint At = Here + FIntPoint(I, J);
 		const FPatch* const Known = Patches.Find(At);
 		const double Away = AwayOf(At);
-		const int32 Form = FormAt(Away, Known ? Known->Form : INDEX_NONE);
+		const int32 Form = FormAt(Away, Known ? Known->Form : INDEX_NONE, Share);
 		if (Form != INDEX_NONE && (!Known || Known->bStale || Known->Form != Form)) Due.Emplace(Away, At);
 	}
 	Due.Sort([](const TPair<double, FIntPoint>& A, const TPair<double, FIntPoint>& B) { return A.Key < B.Key; });
@@ -82,7 +86,7 @@ void FZoomiesLawn::Grow(AActor& Tile, const ZoomiesPlace::FPlace& Place, const F
 	{
 		const FIntPoint At = Due[I].Value;
 		FPatch& One = Patches.FindOrAdd(At);
-		const int32 Form = FormAt(Due[I].Key, One.Form);
+		const int32 Form = FormAt(Due[I].Key, One.Form, Share);
 		const bool bSame = One.Form != INDEX_NONE && !One.bStale;
 		One.Form = Form;
 		One.bStale = false;
