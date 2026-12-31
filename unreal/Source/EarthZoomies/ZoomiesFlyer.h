@@ -33,6 +33,7 @@ public:
 	virtual FVector GetUpAt(const FVector& Location) const override;
 	virtual double GetSeaHeightAt(const FVector& Location) const override;
 	virtual bool GetWaterAt(const FVector& Location, double& OutAbove, double& OutShore) const override;
+	virtual bool HasGrassAt(const FVector& Location) const override;
 
 	/** Shows the Earth from space, turning slowly, behind the title. */
 	void WatchFromSpace();

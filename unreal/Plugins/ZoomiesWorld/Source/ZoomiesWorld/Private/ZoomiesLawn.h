@@ -24,6 +24,9 @@ public:
 	/** Nothing grows here any more. In the tile, in centimetres. */
 	void Flatten(const FVector& Where, float Radius);
 
+	/** Does the map have grass here, on the ground and not on a roof or bridge above it? In the tile, in centimetres. Craters don't count. */
+	bool IsGrass(const FVector& Where, const ZoomiesPlace::FPlace& Place) const;
+
 private:
 	struct FPatch
 	{

@@ -67,6 +67,7 @@ public:
 	void Flatten(const FVector& Where, float Radius) { Lawn.Flatten(GetActorTransform().InverseTransformPosition(Where), Radius); }
 	/** He has left it: what the threads still have to make for it is not made. */
 	void GiveUp() { *Gone = true; }
+	bool IsGrass(const FVector& Where) const { return Place_ && Lawn.IsGrass(GetActorTransform().InverseTransformPosition(Where), *Place_); }
 	/** Takes it down bit by bit until the time is up. True once nothing is left but the empty tile. */
 	bool Leave(double Until);
 	/** Puts the tile where it belongs, after the origin moved. */

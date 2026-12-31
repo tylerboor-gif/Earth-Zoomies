@@ -122,6 +122,8 @@ struct FZoomiesImpact
 DECLARE_MULTICAST_DELEGATE_OneParam(FZoomiesStruck, const FZoomiesImpact&);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FZoomiesCrater, const FVector& /*Where*/, float /*Radius, cm*/);
 
+DECLARE_MULTICAST_DELEGATE_TwoParams(FZoomiesAskGrass, const FVector& /*Where*/, bool& /*bGrass*/);
+
 /** Where those who draw the world and those who break it meet. */
 UCLASS()
 class ZOOMIESBREAK_API UZoomiesBreakEvents : public UWorldSubsystem
@@ -142,6 +144,7 @@ public:
 	FZoomiesTargetsUnloaded OnUnloaded;
 	FZoomiesStruck OnStruck;
 	FZoomiesCrater OnCrater; // a landing broke the ground: whoever draws grass takes it away there
+	FZoomiesAskGrass OnAskGrass; // whoever draws grass sets it to true if some grows there, and leaves it alone otherwise
 	FZoomiesIsDamaged DamagedQuery;
 };
 

@@ -348,6 +348,7 @@ Building::Building(const Shape& shape) : parts(shape.sections), base(shape.base)
 	if (!shape.footprint.empty() && shape.footprint[0].at.size() >= 3) outline = shape.footprint[0].at;
 	else outline = {{{lo.x, lo.y}}, {{hi.x, lo.y}}, {{hi.x, hi.y}}, {{lo.x, hi.y}}};
 	if (eave <= base) eave = hi.z;
+	findTops(soup, shape.footprint);
 	addLining(soup);
 	addFloors(soup, shape.footprint);
 
@@ -429,6 +430,122 @@ void Building::addLining(Soup& soup) const
 	}
 }
 
+bool Tops::narrower(float z) const
+{
+	int all = 0, there = 0;
+	for (size_t i = 0; i < high.size(); i++)
+		if (in[i]) { all++; there += high[i] > z - 0.35f; }
+	return there < all * 0.97f;
+}
+
+std::vector<float> Tops::depth(float z) const
+{
+	std::vector<float> far(high.size());
+	const auto at = [&](int i, int j) { return i < 0 || j < 0 || i >= nx || j >= ny ? 0.0f : far[size_t(j * nx + i)]; };
+	for (size_t i = 0; i < far.size(); i++) far[i] = in[i] && high[i] > z + 0.3f ? 1e9f : 0;
+	const float side = step, slant = step * 1.414f;
+	for (int j = 0; j < ny; j++)
+		for (int i = 0; i < nx; i++)
+		{
+			float& f = far[size_t(j * nx + i)];
+			f = std::min({f, at(i - 1, j) + side, at(i, j - 1) + side, at(i - 1, j - 1) + slant, at(i + 1, j - 1) + slant});
+		}
+	for (int j = ny - 1; j >= 0; j--)
+		for (int i = nx - 1; i >= 0; i--)
+		{
+			float& f = far[size_t(j * nx + i)];
+			f = std::min({f, at(i + 1, j) + side, at(i, j + 1) + side, at(i + 1, j + 1) + slant, at(i - 1, j + 1) + slant});
+		}
+	return far;
+}
+
+void Building::findTops(const Soup& soup, const std::vector<Loop>& loops)
+{
+	tops = {};
+	if (loops.empty() || loops[0].at.size() < 3) return;
+	const auto& ring = loops[0].at;
+	float most = 0;
+	for (size_t i = 0; i < ring.size(); i++)
+	{
+		const auto &p = ring[i], &q = ring[(i + 1) % ring.size()];
+		const float x = q[0] - p[0], y = q[1] - p[1], len = std::hypot(x, y);
+		if (len > most) { most = len; tops.dx = x / len; tops.dy = y / len; }
+	}
+	if (most <= 0) return;
+	const auto along = [&](float x, float y) { return std::array<float, 2>{{x * tops.dx + y * tops.dy, y * tops.dx - x * tops.dy}}; };
+	std::array<float, 2> a{{1e9f, 1e9f}}, z{{-1e9f, -1e9f}};
+	for (const auto& p : ring)
+	{
+		const auto q = along(p[0], p[1]);
+		for (size_t k = 0; k < 2; k++) { a[k] = std::min(a[k], q[k]); z[k] = std::max(z[k], q[k]); }
+	}
+	tops.step = std::max(0.3f, std::max(z[0] - a[0], z[1] - a[1]) / 110);
+	tops.ox = a[0] * tops.dx - a[1] * tops.dy;
+	tops.oy = a[0] * tops.dy + a[1] * tops.dx;
+	tops.nx = int((z[0] - a[0]) / tops.step) + 1;
+	tops.ny = int((z[1] - a[1]) / tops.step) + 1;
+	tops.high.assign(size_t(tops.nx * tops.ny), -1e9f);
+	tops.in.assign(tops.high.size(), 0);
+	for (const Tri& t : soup)
+	{
+		const Role role = parts[t.section].role;
+		if ((role != Role::Roof && role != Role::Wall) || std::fabs(faceNormal(t).z) < 0.2f) continue;
+		std::array<float, 2> c[3];
+		const V3 p[3] = {t.a.p, t.b.p, t.c.p};
+		for (size_t k = 0; k < 3; k++) { c[k] = along(p[k].x, p[k].y); c[k][0] = (c[k][0] - a[0]) / tops.step - 0.5f; c[k][1] = (c[k][1] - a[1]) / tops.step - 0.5f; }
+		const float all = cross2(c[0], c[1], c[2]);
+		if (std::fabs(all) < 1e-9f) continue;
+		const int i0 = std::max(0, int(std::ceil(std::min({c[0][0], c[1][0], c[2][0]}) - 0.01f))), i1 = std::min(tops.nx - 1, int(std::floor(std::max({c[0][0], c[1][0], c[2][0]}) + 0.01f)));
+		const int j0 = std::max(0, int(std::ceil(std::min({c[0][1], c[1][1], c[2][1]}) - 0.01f))), j1 = std::min(tops.ny - 1, int(std::floor(std::max({c[0][1], c[1][1], c[2][1]}) + 0.01f)));
+		for (int j = j0; j <= j1; j++)
+			for (int i = i0; i <= i1; i++)
+			{
+				const std::array<float, 2> q{{float(i), float(j)}};
+				const float u = cross2(c[1], c[2], q) / all, v = cross2(c[2], c[0], q) / all, w = 1 - u - v;
+				if (u < -0.001f || v < -0.001f || w < -0.001f) continue;
+				float& h = tops.high[size_t(j * tops.nx + i)];
+				h = std::max(h, p[0].z * u + p[1].z * v + p[2].z * w);
+			}
+	}
+	int all = 0, roofed = 0;
+	for (int j = 0; j < tops.ny; j++)
+		for (int i = 0; i < tops.nx; i++)
+		{
+			const V3 m = tops.middle(i, j);
+			bool in = false;
+			for (const Loop& loop : loops)
+				for (size_t k = 0, l = loop.at.size() - 1; k < loop.at.size(); l = k++)
+				{
+					const auto &p = loop.at[k], &q = loop.at[l];
+					if ((p[1] > m.y) != (q[1] > m.y) && m.x < (q[0] - p[0]) * (m.y - p[1]) / (q[1] - p[1]) + p[0]) in = !in;
+				}
+			const size_t at = size_t(j * tops.nx + i);
+			tops.in[at] = in;
+			all += in;
+			roofed += in && tops.high[at] > base + 1;
+		}
+	// Without a whole roof there is nothing to go by.
+	if (roofed < all * 0.6f) { tops = {}; return; }
+	// Seams take the height of what is on both sides of them.
+	// A wider gap is real: some outlines take in ground on which nothing stands.
+	const std::vector<float> known = tops.high;
+	const auto near = [&](int i, int j, int x, int y) {
+		float h = -1e9f;
+		for (int k = 1; k <= 2; k++)
+		{
+			const int u = i + x * k, v = j + y * k;
+			if (u >= 0 && v >= 0 && u < tops.nx && v < tops.ny) h = std::max(h, known[size_t(v * tops.nx + u)]);
+		}
+		return h;
+	};
+	for (int j = 0; j < tops.ny && roofed < all; j++)
+		for (int i = 0; i < tops.nx; i++)
+		{
+			const size_t at = size_t(j * tops.nx + i);
+			if (tops.in[at] && known[at] <= base + 1) tops.high[at] = std::max(std::min(near(i, j, -1, 0), near(i, j, 1, 0)), std::min(near(i, j, 0, -1), near(i, j, 0, 1)));
+		}
+}
+
 void Building::addFloors(Soup& soup, const std::vector<Loop>& loops) const
 {
 	if (loops.empty() || loops[0].at.size() < 3) return;
@@ -454,10 +571,57 @@ void Building::addFloors(Soup& soup, const std::vector<Loop>& loops) const
 	if (!triangulate(in, p, k)) return;
 	const float slab = parts[floorTop].thickness;
 	const int levels = std::min(200, int((eave - base + 0.3f) / storey));
+	std::vector<std::array<int, 4>> parts2; // of a floor smaller than the outline: rectangles of the grid
+	size_t before = 0;
 	for (int l = 0; l <= levels; l++)
 	{
 		const float z = base + float(l) * storey + (l == 0 ? 0.05f : 0.0f);
 		if (z > eave + 0.05f) break;
+		if (l > 0 && tops.any() && tops.narrower(z))
+		{
+			const std::vector<float> far = tops.depth(z);
+			std::vector<uint8_t> open(far.size());
+			size_t count = 0;
+			for (size_t i = 0; i < far.size(); i++) count += open[i] = far[i] > std::max(wall, tops.step * 1.5f);
+			if (count != before)
+			{
+				before = count;
+				parts2.clear();
+				const auto free = [&](int i, int j) { return open[size_t(j * tops.nx + i)] != 0; };
+				for (int j = 0; j < tops.ny; j++)
+					for (int i = 0; i < tops.nx; i++)
+					{
+						if (!free(i, j)) continue;
+						int i1 = i, j1 = j;
+						while (i1 < tops.nx && free(i1, j)) i1++;
+						for (bool more = true; more && j1 + 1 < tops.ny;)
+						{
+							for (int c = i; c < i1 && more; c++) more = free(c, j1 + 1);
+							j1 += more;
+						}
+						for (int n = j; n <= j1; n++)
+							for (int c = i; c < i1; c++) open[size_t(n * tops.nx + c)] = 0;
+						parts2.push_back({{i, j, i1, j1 + 1}});
+					}
+			}
+			for (const auto& q : parts2)
+				for (const bool top : {true, false})
+				{
+					Vertex v[4];
+					for (int c = 0; c < 4; c++)
+					{
+						v[c].p = tops.corner(float(c == 1 || c == 2 ? q[2] : q[0]) * tops.step, float(c > 1 ? q[3] : q[1]) * tops.step);
+						v[c].p.z = top ? z : z - slab;
+						v[c].n = {0, 0, top ? 1.0f : -1.0f};
+						v[c].u = v[c].p.x;
+						v[c].v = v[c].p.y;
+						v[c].c = top ? std::array<float, 4>{{0.7f, 0.6f, 0.5f, alphaOf(Stuff::Wood)}} : std::array<float, 4>{{0.86f, 0.85f, 0.82f, alphaOf(Stuff::Plaster)}};
+					}
+					const int o[6] = {0, top ? 1 : 2, top ? 2 : 1, 0, top ? 2 : 3, top ? 3 : 2};
+					for (int c = 0; c < 6; c += 3) soup.push_back(Tri{v[o[c]], v[o[c + 1]], v[o[c + 2]], top ? floorTop : floorUnder});
+				}
+			continue;
+		}
 		auto corner = [&](int i, float h, float up) {
 			Vertex v;
 			v.p = {p[size_t(i)][0], p[size_t(i)][1], h};
@@ -1061,6 +1225,8 @@ void Building::pileUp(const Result& out, size_t first, float ground, float falle
 	const float high = std::clamp(fallen * 0.15f, 0.7f, 9.0f), spill = inside ? 0.0f : 1.0f + high * 0.55f;
 	const float slope = std::max(1.0f, std::min(std::min(z.x - a.x, z.y - a.y) * 0.4f, high * 2.0f));
 	const uint32_t kind = uint32_t(dice.next());
+	const bool narrow = inside && tops.any() && tops.narrower(ground);
+	const std::vector<float> within = narrow ? tops.depth(ground) : std::vector<float>();
 	// How far inside the outline, below zero outside.
 	auto depth = [&](float x, float y) {
 		float near = 1e9f;
@@ -1072,6 +1238,12 @@ void Building::pileUp(const Result& out, size_t first, float ground, float falle
 			const float t = std::clamp((wx * ex + wy * ey) / std::max(1e-9f, ex * ex + ey * ey), 0.0f, 1.0f);
 			near = std::min(near, std::hypot(wx - ex * t, wy - ey * t));
 			if ((p[1] > y) != (q[1] > y) && x < ex * (y - p[1]) / ey + p[0]) in = !in;
+		}
+		if (in && narrow)
+		{
+			const float u = (x - tops.ox) * tops.dx + (y - tops.oy) * tops.dy, v = (y - tops.oy) * tops.dx - (x - tops.ox) * tops.dy;
+			const float more = within[size_t(std::clamp(int(v / tops.step), 0, tops.ny - 1) * tops.nx + std::clamp(int(u / tops.step), 0, tops.nx - 1))];
+			near = more > 0 ? std::min(near, more) : -0.5f; // outside, on the terrace
 		}
 		return in ? near : -near;
 	};
