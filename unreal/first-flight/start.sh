@@ -174,7 +174,7 @@ running() { ps -axo command 2>/dev/null | grep -v grep | grep -q "MacOS/UnrealEd
 
 # What was built from which package and with which Unreal, and what the setup scripts were made from.
 built_from() { cat "$home/package.txt" "$engine/Engine/Build/Build.version" | cksum; }
-made_from() { (cd "$home/Plugins" && cat Zoomies*/Content/Python/*_setup.py; find Zoomies*/Art -type f -exec wc -c {} + 2>/dev/null | sort) | cksum; }
+made_from() { (cd "$home/Plugins" && cat Zoomies*/Content/Python/*_setup.py; find Zoomies*/Art Zoomies*/Content/Place/*.zsm -type f -exec wc -c {} + 2>/dev/null | sort) | cksum; }
 built() { [ "$(built_from)" = "$(cat "$home/Saved/built.txt" 2>/dev/null)" ]; }
 made() { [ "$(made_from)" = "$(cat "$home/Saved/made.txt" 2>/dev/null)" ]; }
 
