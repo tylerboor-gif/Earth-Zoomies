@@ -15,10 +15,11 @@ import { Packer, addMesh, addPieces, keyOf } from './pack.js'
 import { namesOf } from './signs.js'
 import { fillSeas, readSeas } from './seas.js'
 import { waterOf } from './water.js'
-import { sandOf, stoneOf } from './cover.js'
+import { lanesOf, sandOf, stoneOf } from './cover.js'
 import { skylineOf } from './skyline.js'
 import { stepBack } from './twins.js'
 import { pathsOf } from './paths.js'
+import { PROPS } from '../src/city/props.js'
 
 // Builds street tiles and keeps them, so that a building near the player can be asked for in full. Several of these run
 // side by side, and builder.js shares the tiles out among them.
@@ -167,6 +168,7 @@ function pavedOf(buildings, wide, deep, sandy) {
     return Math.max(0, Math.min(1, (sums[j * across + i] / 3770 - .10) / .15))
   }
 }
+const OF_HOMES = new Set(['mailbox', 'rollBin', 'hoop', 'cooler', 'flag'])
 const HOMELY = new Set(['house', 'garage', 'shed', 'barn'])
 
 /** Wires as thin rods of three sides. lines: two ends each. The material thickens them with distance, or they would flicker. */
@@ -205,7 +207,7 @@ async function skyline({ x, y }) {
   return { bytes: packer.finish(), found: count }
 }
 
-async function tile({ x, y, refinements, only, walks }) {
+async function tile({ x, y, refinements, only, walks, moved }) {
   const began = performance.now(), lat = latOf(y + .5), lon = (x + .5) / 2 ** ZOOM * 360 - 180
   const old = kept.get(`${x}/${y}`)
   const source = old?.source ?? await (async () => {
@@ -267,11 +269,29 @@ async function tile({ x, y, refinements, only, walks }) {
     const { mesh, ranges } = merge(skins)
     addMesh(packer, 'FAR_', [block, 0], mesh, ranges)
   })
-  if (only && walks?.length) addMesh(packer, 'ROAD', [2, 0], without(pathsOf(walks, source.grid, SIZE, made.wide, north), taken))
-  let stone = old?.stone
+  // Where no tree may stand. Worked out once somebody plants, see landscape().
+  let stone = old?.stone, treads = old?.treads
+  // Drives that the photograph shows elsewhere take their cars, mailboxes and bins with them.
+  const pavings = blocks.map((list, block) => drawn[block].length === list.length ? drawn[block].map(({ skin }) => ({ skin: skin.paving, index: 0 })) : old?.pavings[block] ?? [])
+  if (moved) {
+    const drives = merge(pavings.flat()).mesh
+    treads = [...treads ?? [], drives]
+    addMesh(packer, 'ROAD', [1, 0], without(drives, taken))
+    // The wires hang from the poles that stand already.
+    const rows = (list, homely) => { const some = []; for (let i = 0; i < list.length; i += 7) if (OF_HOMES.has(PROPS[list[i]].name) === homely) some.push(...list.subarray(i, i + 7)); return some }
+    made.props = new Float32Array([...rows(old.made.props, false), ...rows(made.props, true)])
+    packer.add('PROP', rowsWithout(made.props, 7, taken))
+    packer.add('CARS', rowsWithout(made.cars, 7, taken))
+  }
+  if (only && walks?.length) {
+    const paths = pathsOf(walks, source.grid, SIZE, made.wide, north)
+    addMesh(packer, 'ROAD', [2, 0], without(paths, taken))
+    treads = [...treads ?? [], paths]
+  }
   if (!only) {
-    const wires = [], street = skinOf(mesh, mesh.ranges.at(-1), FULL, wires), drives = merge(drawn.flat().map(({ skin }) => ({ skin: skin.paving, index: 0 })))
+    const wires = [], street = skinOf(mesh, mesh.ranges.at(-1), FULL, wires), drives = merge(pavings.flat())
     stone = stoneOf([street.paving, drives.mesh], made.wide, north)
+    treads = [street.paving, drives.mesh]
     addMesh(packer, 'ROAD', [0, 0], without(street.paving, taken))
     addMesh(packer, 'ROAD', [1, 0], without(drives.mesh, taken))
     addPieces(packer, 'THNG', without(street, taken), made.wide, north, BLOCKS / 2)
@@ -284,7 +304,7 @@ async function tile({ x, y, refinements, only, walks }) {
   }
   while (kept.size > 5) kept.delete(kept.keys().next().value)
   kept.delete(`${x}/${y}`)
-  kept.set(`${x}/${y}`, { x, y, source, mesh, byKey, blocks, stone, made: { lat, lon, wide: made.wide, x, y, extent: made.extent, suburbBuildings: made.suburbBuildings, shrubs: made.shrubs, cars: made.cars }, refinements })
+  kept.set(`${x}/${y}`, { x, y, source, mesh, byKey, blocks, stone, treads, pavings, made: { props: made.props, lat, lon, wide: made.wide, x, y, extent: made.extent, suburbBuildings: made.suburbBuildings, shrubs: made.shrubs, cars: made.cars }, refinements })
   const bytes = packer.finish()
   return { bytes, about: { lat, lon, wide: made.wide, middle: source.grid[SIZE * SIZE >> 1] }, buildings: rows.length, incomplete: source.incomplete, loading: loaded - began, composing: composed - loaded, packing: performance.now() - composed }
 }
@@ -338,7 +358,8 @@ async function landscape({ x, y }) {
   if (!known) throw new Error('This tile is not known.')
   const { source, made, stone } = known, rings = [], ids = []
   for (const { id, rings: [ring], bottom } of made.suburbBuildings) if (ring && !(bottom > 3)) ids.push(id), rings.push(ring.length, ...ring.flatMap(point => [point.x / made.extent, point.y / made.extent]))
-  return { land: { rings: new Float32Array(rings), ids, streets: source.streets, ground: source.grid, gridSize: SIZE, wide: made.wide, shrubs: made.shrubs, cars: made.cars, stone } }
+  known.lanes ??= known.treads && lanesOf(known.treads, made.wide, known.mesh.deep)
+  return { land: { rings: new Float32Array(rings), ids, streets: source.streets, ground: source.grid, gridSize: SIZE, wide: made.wide, shrubs: made.shrubs, cars: made.cars, stone, lanes: known.lanes } }
 }
 
 /** A tile again, with the roofs that a laser scan has measured, or the garages where the photograph shows a drive. Only the blocks that they change. */
@@ -347,11 +368,11 @@ async function improve({ x, y, surveys = {}, drives = {}, walks = [] }) {
   if (!old) return { gone: true }
   // Drives come from the aerial photograph, across and down the tile.
   const { lat, lon, wide } = old.made, metres = degreeMetres(lat)
-  const yards = Object.fromEntries(Object.entries(drives).map(([id, [u, v, width]]) => [id, { width, lat: lat + (.5 - v) * old.mesh.deep / metres.north, lon: lon + (u - .5) * wide / metres.east }]))
+  const yards = Object.fromEntries(Object.entries(drives).map(([id, [u, v, width]]) => [id, { width, poured: true, lat: lat + (.5 - v) * old.mesh.deep / metres.north, lon: lon + (u - .5) * wide / metres.east }]))
   for (const [block, list] of old.blocks.entries()) if (list.some(({ range }) => surveys[range.building.key] || drives[range.building.key])) only.add(block)
   if (!only.size && !walks.length) return { gone: true }
   const refinements = { ...old.refinements, surveys: { ...old.refinements?.surveys, ...surveys }, yards: { ...old.refinements?.yards, ...yards } }
-  return { measured: Object.keys(surveys).length, ...await tile({ x, y, refinements, only, walks }) }
+  return { measured: Object.keys(surveys).length, ...await tile({ x, y, refinements, only, walks, moved: Object.keys(drives).length > 0 }) }
 }
 
 const WORK = {

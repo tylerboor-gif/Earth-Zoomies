@@ -337,7 +337,7 @@ void UZoomiesPlaces::LookFar(double Lon, double Lat, bool bMayAsk)
 	{
 		const FIntPoint Tile(FMath::FloorToInt32(Spot.X) + I, FMath::FloorToInt32(Spot.Y) + J);
 		const double Away = AwayOf(Tile);
-		if (Away >= Least || Tile.X < 0 || Tile.X >= Across || Tile.Y < 0 || Tile.Y >= Across || Skyline.Contains(Tile) || Tiles.Contains(Tile)) continue;
+		if (Away >= Least || Tile.X < 0 || Tile.X >= Across || Tile.Y < 0 || Tile.Y >= Across || Skyline.Contains(Tile) || Ready.Contains(Tile)) continue;
 		Best = Tile;
 		Least = Away;
 	}
@@ -397,8 +397,8 @@ void UZoomiesPlaces::LookAround()
 		if (!bAlone && (Coming.Contains(Order[0].Value) || Coming.Num() >= 4)) break;
 		Want(One.Value);
 	}
-	// Homes and streets come first.
-	if (!bLeaving) LookFar(Here.Lon, Here.Lat, bNear && Coming.IsEmpty());
+	// The tile below him comes first. Then every other gets its tall buildings, also those that are being made, or a city would lie flat until they stand.
+	if (!bLeaving) LookFar(Here.Lon, Here.Lat, bNear && (Order.IsEmpty() || !Coming.Contains(Order[0].Value)));
 
 	for (auto It = Tiles.CreateIterator(); It; ++It)
 	{

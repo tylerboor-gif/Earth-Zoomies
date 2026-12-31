@@ -876,7 +876,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   const home = isHome(kind), mainEave = eave, mainWall = wallTop
   // Where the photograph shows the real drive, the garage opens onto it and none is made up.
   // A home newer than the photograph needs its drive and path drawn.
-  const laid = building.drive && !building.unseen
+  const laid = building.drive && !building.unseen, slab = building.drive?.poured && (() => .125)
   const drive = home && building.drive && wallOfDrive(ring, building.drive)
   const garage = drive && (look.garage || building.drive.width > 5)
   const gableEnds = pitched?.gables ?? []
@@ -914,7 +914,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
       if (drive.from > .3) add(0, drive.from, drive.from < 1.7 ? BLANK : WINDOWS)
       add(drive.from, drive.to, GARAGE)
       const rise = road && !laid && driveway(mesh, mix2(a, b, (drive.from + drive.to) / 2 / width), n, road, groundAt, drive.to - drive.from > 4 ? 5.2 : 3.1, building, floor)
-      if (road) mesh.yards?.drive(mix2(a, b, (drive.from + drive.to) / 2 / width), n, road, drive.to - drive.from, seed, rise)
+      if (road) mesh.yards?.drive(mix2(a, b, (drive.from + drive.to) / 2 / width), n, road, drive.to - drive.from, seed, rise || slab)
       if (width - drive.to > .3) add(drive.to, width, width - drive.to < 1.7 ? BLANK : WINDOWS)
       return
     }
@@ -985,7 +985,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
       const middle = mix2(a, b, (at + size / 2) / width)
       add(at, Math.min(width, at + size), flag)
       const rise = flag === GARAGE && road && !(drive && laid) && driveway(mesh, middle, n, road, groundAt, size > 4 ? 5.2 : 3.1, building, floor)
-      if (flag === GARAGE && road) mesh.yards?.drive(middle, n, road, size, seed, rise)
+      if (flag === GARAGE && road) mesh.yards?.drive(middle, n, road, size, seed, rise || slab)
       if (flag === WINDOWS && kind === 'house' && size > 2) {
         const from = mix2(a, b, at / width), to = mix2(a, b, (at + size) / width)
         mesh.yards?.bed(from, to, n, seed)
@@ -1301,7 +1301,7 @@ export function composeTile({ x, y, streets, buildings, places, addresses, grid,
       continue
     }
     const drive = refinements?.yards?.[building.id]
-    if (drive) building.drive = { width: drive.width, point: [(drive.lon - lon) * metres.east, (drive.lat - lat) * metres.north] }
+    if (drive) building.drive = { width: drive.width, poured: drive.poured, point: [(drive.lon - lon) * metres.east, (drive.lat - lat) * metres.north] }
     if (/eiffel/i.test(building.name ?? '') && Math.abs(lat - 48.858) < .03 && Math.abs(lon - 2.294) < .03) {
       // The pillars and pavilions share its name.
       if (building.height < 200) continue

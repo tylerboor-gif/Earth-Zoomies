@@ -16,15 +16,40 @@ function cut(points, side) {
   return result
 }
 
+// Metres from the shore to where nothing of the shallows is left.
+const SHALLOW = 90, BIN = 90
+
+/** How near the shore a spot is: 1 on it, 0 from SHALLOW metres on. Edges along the rim of the map's piece are no shore. */
+function shoreOf(features, wide, deep) {
+  const bins = new Map(), key = (x, y) => Math.floor(x / BIN) * 65536 + Math.floor(y / BIN), extent = features[0]?.extent ?? 4096
+  const beyond = value => value <= 0 || value >= extent
+  for (const feature of features) for (const ring of feature.loadGeometry()) for (let i = 1; i < ring.length; i++) {
+    const [a, b] = [ring[i - 1], ring[i]]
+    if (a.x === b.x && beyond(a.x) || a.y === b.y && beyond(a.y)) continue
+    const [p, q] = [a, b].map(({ x, y }) => [(x / extent - .5) * wide, (.5 - y / extent) * deep]), long = Math.hypot(q[0] - p[0], q[1] - p[1]), steps = Math.ceil(long / BIN) || 1, line = [...p, ...q], seen = new Set()
+    for (let k = 0; k <= steps; k++) for (const j of [-1, 0, 1]) for (const i of [-1, 0, 1]) seen.add(key(p[0] + (q[0] - p[0]) * k / steps + i * BIN, p[1] + (q[1] - p[1]) * k / steps + j * BIN))
+    for (const bin of seen) bins.has(bin) ? bins.get(bin).push(line) : bins.set(bin, [line])
+  }
+  return (x, y) => {
+    let best = SHALLOW ** 2
+    for (const [ax, ay, bx, by] of bins.get(key(x, y)) ?? []) {
+      const dx = bx - ax, dy = by - ay, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)))
+      best = Math.min(best, (ax + dx * t - x) ** 2 + (ay + dy * t - y) ** 2)
+    }
+    return 1 - Math.sqrt(best) / SHALLOW
+  }
+}
+
 /**
  * layer: the water of the street map. grid: heights as in builder.js, size to a side with half a cell beyond each edge. The surface bends where
- * the drawn ground bends, so the ground never comes through. The first number of the colour says how high the waves go.
+ * the drawn ground bends, so the ground never comes through. The first number of the colour says how high the waves go, the third how near the shore is.
  */
 export function waterOf(layer, grid, size, wide, deep) {
   const cells = size - 2, skin = new Skin(1024), list = [], edge = value => Math.max(.5, Math.min(cells + .5, value))
   const features = Array.from({ length: layer?.length ?? 0 }, (_, i) => layer.feature(i)).filter(({ type, properties: { brunnel, intermittent } }) => type === 3 && brunnel !== 'tunnel' && !intermittent)
   // Tidal rivers come twice, once as part of the sea. Two surfaces in one place would flicker.
   const sea = new Set(), isSea = ({ properties }) => properties.class === 'ocean', spot = ({ x, y }) => y * 65536 + x
+  const shoreAt = shoreOf(features.filter(({ properties }) => properties.class !== 'swimming_pool'), wide, deep)
   for (const feature of features) if (isSea(feature)) for (const ring of feature.loadGeometry()) for (const point of ring) sea.add(spot(point))
   for (const feature of features) {
     const { class: kind } = feature.properties, shape = feature.loadGeometry(), lift = isSea(feature) ? LIFT : LIFT + .03
@@ -64,7 +89,7 @@ export function waterOf(layer, grid, size, wide, deep) {
                 skin.position.set([...place, Math.max(ground + lift, kind === 'ocean' ? 0 : -500)], (first + n) * 3)
                 skin.normal.set([0, 0, 1], (first + n) * 3)
                 skin.uv.set(place, (first + n) * 2)
-                skin.colour.set([calm, pool, 0, 255], (first + n) * 4)
+                skin.colour.set([calm, pool, pool ? 0 : Math.round(255 * shoreAt(...place)), 255], (first + n) * 4)
               })
               skin.count += part.length
               for (let n = 2; n < part.length; n++) {
