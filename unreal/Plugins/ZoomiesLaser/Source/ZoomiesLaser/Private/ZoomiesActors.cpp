@@ -93,6 +93,11 @@ void AZoomiesRuin::ShowRuin()
 	}
 }
 
+bool AZoomiesRuin::CanBeDrawn() const
+{
+	return !Blocks.ContainsByPredicate([](const UStaticMeshComponent* Mesh) { return Mesh->IsPSOPrecaching(); });
+}
+
 void AZoomiesRuin::Heat(const FVector& At, float Radius)
 {
 	static const FName Spots[4] = {TEXT("SpotA"), TEXT("SpotB"), TEXT("SpotC"), TEXT("SpotD")};
@@ -334,6 +339,7 @@ void AZoomiesEffects::BeginPlay()
 		Cloud->AddInstances(Nothing, false, true);
 		Clouds.Add(Cloud);
 	}
+	MakeSamples();
 	for (int32 I = 0; I < 2; I++)
 	{
 		UPointLightComponent* Light = NewObject<UPointLightComponent>(this);
@@ -532,6 +538,97 @@ void AZoomiesEffects::Tick(float DeltaTime)
 	}
 	Motes.step(DeltaTime);
 	DrawMotes();
+	ShowSamples(DeltaTime);
+}
+
+// Unreal makes a material ready only once something is drawn with it, and shows a grey grid until then. What has no size is not drawn.
+// So a speck of everything, a tenth of a millimetre wide, floats ahead of the camera for the first while.
+void AZoomiesEffects::MakeSamples()
+{
+	constexpr double Speck = 0.0001;
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	UStaticMesh* Tube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	const auto Add = [this](USceneComponent* Sample)
+	{
+		Sample->SetMobility(EComponentMobility::Movable);
+		Sample->SetupAttachment(RootComponent);
+		Sample->SetAbsolute(true, true, true);
+		if (UPrimitiveComponent* Drawn = Cast<UPrimitiveComponent>(Sample))
+		{
+			Drawn->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Drawn->SetCanEverAffectNavigation(false);
+			Drawn->SetCastShadow(false);
+			Drawn->SetWorldScale3D(FVector(Speck));
+		}
+		Sample->RegisterComponent();
+		Samples.Add(Sample);
+	};
+	// The same meshes as the clouds have, which are copies: Unreal makes other shaders for those.
+	for (const UInstancedStaticMeshComponent* Cloud : Clouds)
+	{
+		UInstancedStaticMeshComponent* Sample = NewObject<UInstancedStaticMeshComponent>(this);
+		Sample->SetStaticMesh(Cloud->GetStaticMesh());
+		Sample->SetMaterial(0, Cloud->GetMaterial(0));
+		Sample->SetNumCustomDataFloats(Cloud->NumCustomDataFloats);
+		Sample->AddInstance(FTransform::Identity);
+		Add(Sample);
+	}
+	const auto AddPlain = [&](UStaticMesh* Mesh, const TCHAR* Name, const TCHAR* Over = nullptr)
+	{
+		UStaticMeshComponent* Sample = NewObject<UStaticMeshComponent>(this);
+		Sample->SetStaticMesh(Mesh);
+		Sample->SetMaterial(0, Material(Name));
+		if (Over)
+		{
+			Sample->SetOverlayMaterial(Material(Over));
+		}
+		Add(Sample);
+	};
+	AddPlain(Tube, TEXT("M_LaserCore"));
+	AddPlain(Tube, TEXT("M_LaserHalo"));
+	AddPlain(Cube, TEXT("M_LaserRim"));
+	AddPlain(Cube, TEXT("M_LaserRoom"));
+	AddPlain(Cube, TEXT("M_LaserFloor"));
+	AddPlain(Cube, TEXT("M_LaserGrit"), TEXT("M_LaserChar"));
+	for (const TCHAR* Name : {TEXT("M_LaserScorch"), TEXT("M_LaserGlow")})
+	{
+		UDecalComponent* Sample = NewObject<UDecalComponent>(this);
+		Sample->SetDecalMaterial(Material(Name));
+		Sample->DecalSize = FVector(0.1);
+		// However small, it is drawn.
+		Sample->SetFadeScreenSize(0.f);
+		Add(Sample);
+	}
+}
+
+void AZoomiesEffects::ShowSamples(float DeltaTime)
+{
+	const APlayerController* Player = GetWorld()->GetFirstPlayerController();
+	if (Samples.IsEmpty() || !Player || !Player->PlayerCameraManager)
+	{
+		return;
+	}
+	if (SampleSeconds > 60.f)
+	{
+		for (USceneComponent* Sample : Samples)
+		{
+			Sample->DestroyComponent();
+		}
+		Samples.Reset();
+		return;
+	}
+	// Where the camera will be when this frame is drawn. After a jump to another place the next frame is right again.
+	const FVector Eye = Player->PlayerCameraManager->GetCameraLocation();
+	const FVector Spot = Eye + (Eye - LastEye).GetClampedToMaxSize(10000.0) + Player->PlayerCameraManager->GetCameraRotation().Vector() * 5000.0;
+	LastEye = Eye;
+	for (USceneComponent* Sample : Samples)
+	{
+		Sample->SetWorldLocation(Spot);
+	}
+	if (const UPrimitiveComponent* First = Cast<UPrimitiveComponent>(Samples[0]); First && First->WasRecentlyRendered())
+	{
+		SampleSeconds += DeltaTime;
+	}
 }
 
 void AZoomiesEffects::DrawMotes()
