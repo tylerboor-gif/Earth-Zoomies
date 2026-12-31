@@ -15,6 +15,7 @@ namespace
 	/** How far to the side of the place he circles, for each metre of height, and how fast. */
 	constexpr double Aside = 0.35;
 	constexpr double Circling = 0.09; // radians a second
+	constexpr double Widest = 2500000.0; // metres up, from where the circle grows no more: he should keep the place in sight
 
 	/** 0 to 1, without a jerk at either end. */
 	double Ease(double X)
@@ -123,7 +124,7 @@ FTripPath::FPoint FTripPath::Where(double Time) const
 
 	// The circle above the place, which opens slowly and closes in the dive.
 	const double Waited = std::max(0.0, Time - (Rise > 0.0 ? Turned - 1.5 : 0.0));
-	const double Off = Aside * std::max(0.0, Point.Above - FallHeight) / Zoomies::EquatorRadius * Ease(Waited / 7.0) * Near;
+	const double Off = Aside * std::clamp(Point.Above - FallHeight, 0.0, Widest) / Zoomies::EquatorRadius * Ease(Waited / 7.0) * Near;
 	FVec3 East, North;
 	Sides(To, East, North);
 	Up = Unit(Add(Add(Up, North, -Off * std::cos(Waited * Circling)), East, Off * std::sin(Waited * Circling)));
