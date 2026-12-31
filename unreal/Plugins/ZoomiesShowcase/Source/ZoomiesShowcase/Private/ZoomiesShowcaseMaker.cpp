@@ -206,11 +206,14 @@ FString UZoomiesShowcaseMaker::MakeModels(const FString& File, const FString& Fo
 		Mesh->SetLightingGuid();
 		Meshes.Add(Mesh);
 	}
-	UStaticMesh::BatchBuild(Meshes, true);
+	// All together. PostEditChange would build each model a second time and throw the distance field of the first away.
+	UStaticMesh::FBuildParameters How;
+	How.bInSilent = true;
+	How.bInRebuildUVChannelData = true;
+	UStaticMesh::BatchBuild(Meshes, How);
 	for (int32 I = 0; I < Meshes.Num(); I++)
 	{
 		UStaticMesh* const Mesh = Meshes[I];
-		Mesh->PostEditChange();
 		UPackage* const Package = Mesh->GetPackage();
 		Package->MarkPackageDirty();
 		FSavePackageArgs Args;
