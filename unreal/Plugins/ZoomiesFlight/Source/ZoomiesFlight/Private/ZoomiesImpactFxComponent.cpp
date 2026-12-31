@@ -38,7 +38,8 @@ struct UZoomiesImpactFxComponent::FImpl
 	TArray<FVector> Points, Normals;
 	TArray<FVector2D> UVs[3];
 	double Ages[ZoomiesImpact::MostMarks] = {};
-	int32 NextMark = 0;
+	int32 NextMark = 0, WarmMark = INDEX_NONE;
+	bool bWarm = false;
 	bool bDustMade = false, bStonesMade = false;
 
 	void Put(UProceduralMeshComponent* Sheet, bool& bMade, const std::vector<int>& Triangles)
@@ -224,20 +225,44 @@ void UZoomiesImpactFxComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 		}
 	}
 
-	const bool bDust = Dust && Fx.puffs() > 0, bStones = Stones && Fx.stonesLeft() > 0;
+	// Unreal only makes a material ready once something is drawn with it, and shows a grey grid until then.
+	// So all of it is drawn during the first fall: the dust and stones as a speck, the cracks without a trace,
+	// 30 m in front of where the camera will be, as it moves on by metres before this frame is drawn.
+	const bool bWarm = Eye && Flight->GetState().bOpeningFall && Fx.puffs() == 0 && Fx.stonesLeft() == 0;
+	const FVector Ahead = Eye ? Eye->GetCameraRotation().Vector() : FVector::ForwardVector;
+	const FVector Spot = Eye ? Eye->GetCameraLocation() + Flight->Velocity * DeltaTime + Ahead * 3000 : FVector::ZeroVector;
+	if (bWarm != Impl->bWarm && CrackPaint)
+	{
+		if (bWarm) Crack(Spot, -Ahead, 0);
+		else if (Marks.IsValidIndex(Impl->WarmMark) && Impl->Ages[Impl->WarmMark] < 0) Marks[Impl->WarmMark]->SetVisibility(false);
+		if (bWarm) Impl->WarmMark = (Impl->NextMark + ZoomiesImpact::MostMarks - 1) % ZoomiesImpact::MostMarks;
+	}
+	Impl->bWarm = bWarm;
+	if (bWarm && Marks.IsValidIndex(Impl->WarmMark))
+	{
+		MarkPaints[Impl->WarmMark]->SetScalarParameterValue(TEXT("Fade"), 0.f);
+		Marks[Impl->WarmMark]->SetWorldLocation(Spot);
+		Impl->Ages[Impl->WarmMark] = -1;
+	}
+
+	const bool bDust = Dust && (bWarm || Fx.puffs() > 0), bStones = Stones && (bWarm || Fx.stonesLeft() > 0);
 	if (Dust && Dust->IsVisible() != bDust) Dust->SetVisibility(bDust);
 	if (Stones && Stones->IsVisible() != bStones) Stones->SetVisibility(bStones);
 	if (!bDust && !bStones) return;
 	SetWorldLocationAndRotation(ZoomiesImpact::Cm(Fx.origin()), FRotationMatrix::MakeFromXZ(ZoomiesImpact::Way(Fx.x()), ZoomiesImpact::Way(Fx.up())).ToQuat());
-	if (bDust)
+	SetWorldScale3D(FVector(bWarm ? 0.00001 : 1));
+	if (bWarm) SetWorldLocation(Spot);
+	if (bDust && !(bWarm && Impl->bDustMade))
 	{
 		Fx.dust(Impl->Corners);
+		if (bWarm) Impl->Corners[0].at = { 1, 1, 0 };  // what has no size at all is never drawn
 		Impl->Facing.clear();
 		Impl->Put(Dust, Impl->bDustMade, zoomies::WaterFx::quads(zoomies::ImpactFx::kPuffs));
 	}
-	if (bStones)
+	if (bStones && !(bWarm && Impl->bStonesMade))
 	{
 		Fx.stones(Impl->Corners, Impl->Facing);
+		if (bWarm) Impl->Corners[0].at = { 1, 1, 0 };
 		Impl->Put(Stones, Impl->bStonesMade, zoomies::ImpactFx::stoneTriangles());
 	}
 }

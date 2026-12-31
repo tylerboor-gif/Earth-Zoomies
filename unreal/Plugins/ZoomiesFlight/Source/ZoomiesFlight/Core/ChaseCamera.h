@@ -21,7 +21,7 @@ class ChaseCamera {
 
  private:
   double surge_ = 0, lag_ = 0, swing_ = 0, heave_ = 0, climb_ = 0, roll_ = 0;
-  double wide_ = 0, fast_ = 0, drop_ = 0, shake_ = 0, clock_ = 0, low_ = 0, hero_ = 0, carry_ = 0, level_ = 0;
+  double wide_ = 0, fast_ = 0, drop_ = 0, shake_ = 0, clock_ = 0, low_ = 0, hero_ = 0, front_ = 0, goal_ = 0, carry_ = 0, level_ = 0;
   bool started_ = false, boosting_ = false;
 };
 
