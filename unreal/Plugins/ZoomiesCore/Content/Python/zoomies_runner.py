@@ -51,6 +51,42 @@ def _state(path, module):
     return f"{module.VERSION}-{zlib.crc32(repr(files).encode()):08x}"
 
 
+def _on_disk(package):
+    plugin, _, rest = package[1:].partition("/")
+    return any((PROJECT / "Plugins" / plugin / "Content" / f"{rest}.{kind}").is_file() for kind in ("uasset", "umap"))
+
+
+def unsaved(plugin):
+    """What the next start of Unreal would not find: an import can make assets on the side and save none of them.
+    Saves what it can, and returns the names of the rest."""
+    library, lost = unreal.EditorAssetLibrary, set()
+    if not library.does_directory_exist(f"/{plugin}"):
+        return []
+    registry = unreal.AssetRegistryHelpers.get_asset_registry()
+    for path in library.list_assets(f"/{plugin}", recursive=True, include_folder=False):
+        package = str(path).split(".")[0]
+        if not _on_disk(package):
+            asset = library.load_asset(package)  # nothing, if it is only a memory of a file that a script has removed
+            if asset and not (library.save_loaded_asset(asset, False) and _on_disk(package)):
+                lost.add(package)
+            continue
+        for other in registry.get_dependencies(package, unreal.AssetRegistryDependencyOptions()) or ():
+            if str(other).startswith("/Zoomies") and not _on_disk(str(other)):
+                lost.add(f"{other} (needed by {package.rsplit('/', 1)[-1]})")
+    return sorted(lost)
+
+
+def _whole(name, plugin):
+    try:
+        lost = unsaved(plugin)
+    except Exception:  # the check itself must not stop a game that is fine
+        unreal.log_warning(f"Earth Zoomies: could not check what {name} made\n{traceback.format_exc()}")
+        return True
+    if lost:
+        unreal.log_error(f"Earth Zoomies: not on the disk after {name}: " + ", ".join(lost))
+    return not lost
+
+
 def run_all(force=False):
     """Returns the names of the scripts that failed."""
     done, failed = _record(), []
@@ -65,10 +101,14 @@ def run_all(force=False):
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
             state = _state(path, module)
-            if not force and done.get(name) == state:
+            plugin = path.parents[2].name
+            if not force and done.get(name) == state and _whole(name, plugin):
                 continue
             unreal.log(f"Earth Zoomies: running {name}, version {module.VERSION}")
             module.run()
+            if not _whole(name, plugin):
+                failed.append(name)
+                continue
         except Exception:
             failed.append(name)
             unreal.log_error(f"Earth Zoomies: {name} failed\n{traceback.format_exc()}")
