@@ -77,4 +77,21 @@ inline Shape tower(float w = 40, float d = 30, float h = 160)
 	s.footprint = {{{{{0, 0}}, {{w, 0}}, {{w, d}}, {{0, d}}}}};
 	return s;
 }
+// Narrower from half its height, off centre, with a terrace.
+inline Shape stepped(float w = 40, float d = 30, float h = 160)
+{
+	Shape s;
+	s.sections = sections();
+	s.eave = h;
+	s.storey = 4;
+	const auto box = [&](float x0, float y0, float x1, float y1, float from, float to) {
+		const V3 p[4] = {{x0, y0, from}, {x1, y0, from}, {x1, y1, from}, {x0, y1, from}};
+		for (int i = 0; i < 4; i++) wall(s.skin, p[i], p[(i + 1) % 4], to - from, 4, 4);
+		face(s.skin, {x0, y0, to}, {x1, y0, to}, {x1, y1, to}, {x0, y1, to}, Shingle);
+	};
+	box(0, 0, w, d, 0, h / 2);
+	box(4, 6, 20, 22, h / 2, h);
+	s.footprint = {{{{{0, 0}}, {{w, 0}}, {{w, d}}, {{0, d}}}}};
+	return s;
+}
 } // namespace houses

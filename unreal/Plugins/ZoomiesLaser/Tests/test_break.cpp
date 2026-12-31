@@ -129,6 +129,30 @@ int main()
 		CHECK(top < 4.5f);
 	}
 	{
+		// Floors end at the walls of their own storey, and so does the heap on them.
+		Building b(houses::stepped());
+		const auto wide = [&] {
+			float out = 0;
+			for (const Block& k : b.blocks())
+				for (const Tri& t : k.soup)
+					for (const Vertex* v : {&t.a, &t.b, &t.c})
+						if (v->p.z > 81.5f) out = std::max({out, 4 - v->p.x, v->p.x - 20, 6 - v->p.y, v->p.y - 22});
+			return out;
+		};
+		size_t floors = 0;
+		for (const Block& k : b.blocks()) for (const Tri& t : k.soup) floors += t.section == b.floorSection() && t.a.p.z > 81.5f;
+		CHECK(wide() < 0.05f && floors >= 2 * 18);
+		bool fell = false;
+		for (uint32_t i = 0; i < 64 && !fell; i++)
+		{
+			const float lap = std::fmod(float(i) * 3.5f, 64.0f);
+			fell = b.strike(lap < 16 ? Hit{{4 + lap, 6, 122}, {0, -1, 0}, 3, i} : lap < 32 ? Hit{{20, lap - 10, 122}, {1, 0, 0}, 3, i}
+				: lap < 48 ? Hit{{52 - lap, 22, 122}, {0, 1, 0}, 3, i} : Hit{{4, 70 - lap, 122}, {-1, 0, 0}, 3, i}).collapsed;
+		}
+		printf("stepped tower: %zu triangles of floor above the terrace, %.1f m beyond its walls after the fall\n", floors, wide());
+		CHECK(fell && wide() < 2.5f);
+	}
+	{
 		// Cutting round the ground floor brings the house down.
 		Building b(houses::gabled());
 		bool fell = false;
