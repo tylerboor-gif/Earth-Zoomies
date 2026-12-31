@@ -72,6 +72,7 @@ private:
 	void Report();
 	void ExplainFreeze(double Milliseconds, double Graphics);
 	void Compare();
+	void ListWork(double Settle);
 	void StopComparing();
 	void PutBack();
 	void StartRecording();
