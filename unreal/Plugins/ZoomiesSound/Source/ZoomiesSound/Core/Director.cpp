@@ -38,6 +38,10 @@ void Director::Pause(Desk& Out) {
 }
 
 void Director::Step(Desk& Out, const Moment& Now, double Seconds, double Volume) {
+	// One bad number would otherwise be remembered in everything that slides.
+	for (const double Each : {Now.Speed, Now.Mach, Now.Clearance, Now.SeaHeight, Now.Load, Now.Canopy, Seconds, Volume}) {
+		if (!std::isfinite(Each)) return;
+	}
 	Clock += Seconds;
 	if (bPaused) {
 		bPaused = false;

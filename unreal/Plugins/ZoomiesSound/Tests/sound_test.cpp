@@ -122,6 +122,23 @@ int main(int Count, char** Words) {
 	const auto Cruise = [&](double Speed) {
 		return Fly(Noises, 4, [Speed](Director&, Desk&, Moment& Now, double) { Now.Speed = Speed; Now.Mach = Speed / 340; Now.SeaHeight = 500; Now.Clearance = 400; return true; });
 	};
+	// A sound that is missing stays silent, and a number gone wrong doesn't stay in the ears.
+	{
+		const auto Bare = std::make_shared<Library>();
+		Bare->Bake();
+		const Tape Nothing = Fly(Bare, 1, [](Director&, Desk& Out, Moment& Now, double) { Now.What = Doing::HeroLanding; Out.Play(Noise::Scream1, 1); return true; });
+		Check(Nothing.Peak(0, 1) < 0.001, "a missing sound is silent");
+		const Tape Odd = Fly(Noises, 6, [](Director& Mind, Desk& Out, Moment& Now, double T) {
+			Now.What = Doing::Flight;
+			Now.Speed = T > 1 && T < 2 ? std::nan("") : 160;
+			Now.SeaHeight = 500;
+			Now.Clearance = T > 1 && T < 2 ? INFINITY : 400;
+			if (T > 1 && T < 1.1) { Mind.Hit(Out, std::nan(""), true); Mind.TakeOff(Out, std::nan(""), std::nan("")); Out.Play(Noise::Thud, 1, INFINITY); }
+			return true;
+		});
+		Check(std::isfinite(Odd.Loud(0, 6)) && std::abs(Odd.Loud(4, 6) - Odd.Loud(0.5, 1)) < 6, "a bad number passes without harm");
+	}
+
 	double Before = -200;
 	for (const double Speed : {0.0, 30.0, 80.0, 160.0, 320.0}) {
 		const Tape Wind = Cruise(Speed);
