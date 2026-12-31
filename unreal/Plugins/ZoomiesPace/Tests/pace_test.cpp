@@ -34,7 +34,31 @@ int main()
 		CHECK(First > 3 && First < 5 && Judge.GetStep() == 2 && Judge.GetReason() == EPacePart::Graphics && Judge.GetLimit() == 2);
 		CHECK(Until(Judge, Heavy, 20) > 0 && Until(Judge, Heavy, 20) > 0 && Judge.GetStep() == 4);
 		CHECK(Until(Judge, Heavy, 60) < 0 && Judge.GetStep() == 4);
-		CHECK(!Judge.Rest());
+	}
+	{
+		// However low one flight had to go, the next begins at most one step lower.
+		FPaceJudge Judge(5);
+		Judge.Remember(1, 1);
+		const FPaceFrame Heavy = Of(40, 6, 8, 38);
+		CHECK(Until(Judge, Heavy, 20) > 0 && Until(Judge, Heavy, 20) > 0 && Until(Judge, Heavy, 20) > 0 && Judge.GetStep() == 4 && Judge.GetBegin() == 1);
+		Judge.Rest(true);
+		CHECK(Judge.GetStep() == 2 && Judge.GetBegin() == 2);
+		// Smooth on that step: it stays, and the one that was too slow isn't tried again.
+		CHECK(Until(Judge, Of(16.7, 4, 5, 7), 70) < 0);
+		Judge.Rest(true);
+		CHECK(Judge.GetStep() == 2);
+	}
+	{
+		// A flight in which shaders compiled proves nothing, neither slow nor smooth.
+		FPaceJudge Judge(5);
+		Judge.Remember(2, 1);
+		CHECK(Until(Judge, Of(40, 6, 8, 38), 20) > 0 && Judge.GetStep() == 3);
+		Judge.Rest(false);
+		CHECK(Judge.GetStep() == 2 && Judge.GetBegin() == 2);
+		Judge.Remember(2, 1);
+		CHECK(Until(Judge, Of(16.7, 4, 5, 7), 70) < 0);
+		Judge.Rest(false);
+		CHECK(Judge.GetStep() == 2);
 	}
 	{
 		// While the sharpness can still give way, the step waits. Smooth frames never change it.
@@ -59,17 +83,22 @@ int main()
 		FPaceJudge Judge(5);
 		Judge.Remember(2, 1);
 		const FPaceFrame Light = Of(16.7, 4, 5, 7);
-		CHECK(Until(Judge, Light, 30) < 0 && !Judge.Rest() && Judge.GetStep() == 2);
-		CHECK(Until(Judge, Light, 70) < 0 && Judge.Rest() && Judge.GetStep() == 1);
-		CHECK(Until(Judge, Light, 70) < 0 && !Judge.Rest() && Judge.GetStep() == 1);
+		const auto After = [&](double Seconds) { const bool bSame = Until(Judge, Light, Seconds) < 0; Judge.Rest(true); return bSame ? Judge.GetStep() : -1; };
+		CHECK(After(30) == 2);
+		CHECK(After(70) == 1 && Judge.GetBegin() == 1);
+		CHECK(After(70) == 1);
 	}
 	{
 		// Too slow a step is not tried again.
 		FPaceJudge Judge(5);
 		Judge.Remember(1, 0);
-		CHECK(Until(Judge, Of(16.7, 4, 5, 7), 70) < 0 && Judge.Rest() && Judge.GetStep() == 0);
+		CHECK(Until(Judge, Of(16.7, 4, 5, 7), 70) < 0);
+		Judge.Rest(true);
+		CHECK(Judge.GetStep() == 0);
 		CHECK(Until(Judge, Of(30, 4, 5, 28), 20) > 0 && Judge.GetStep() == 1);
-		CHECK(Until(Judge, Of(16.7, 4, 5, 7), 70) < 0 && !Judge.Rest() && Judge.GetStep() == 1);
+		CHECK(Until(Judge, Of(16.7, 4, 5, 7), 70) < 0);
+		Judge.Rest(true);
+		CHECK(Judge.GetStep() == 1);
 	}
 	{
 		// Nonsense from the settings file.

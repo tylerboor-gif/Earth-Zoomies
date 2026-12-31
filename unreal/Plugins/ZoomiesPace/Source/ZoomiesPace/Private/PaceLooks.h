@@ -27,7 +27,7 @@ struct FPaceLook
 namespace PaceLooks
 {
 	TConstArrayView<FPaceLook> All();
-	/** What an M2 Pro begins with. */
+	/** What an M2 Pro begins with. Nothing richer is tried by itself until a flight on a real Mac says what that would cost. */
 	constexpr int32 First = 1;
 
 	/** Everything that is the same in every look. Once, before the first Apply. */

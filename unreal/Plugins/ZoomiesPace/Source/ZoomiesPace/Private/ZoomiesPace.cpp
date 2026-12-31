@@ -1,5 +1,6 @@
 #include "ZoomiesPace.h"
 
+#include "AssetCompilingManager.h"
 #include "DynamicResolutionState.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
@@ -35,6 +36,13 @@ namespace
 	/** Seconds for one line in the log, and for one recording. */
 	constexpr double Line = 10, Recording = 40;
 	constexpr int32 Recordings = 4, Freezes = 40;
+	/** Seconds without any compiling before the frame rate says something about the settings again. */
+	constexpr double Calm = 10;
+	/**
+	 * Off until the game has flown on a real Mac. The comparisons switch Lumen and virtual shadow maps on for a moment,
+	 * and a first flight has enough to prove already.
+	 */
+	constexpr bool bComparisons = false;
 
 	const TCHAR* NameOf(EPacePart Part)
 	{
@@ -56,6 +64,9 @@ namespace
 		return 0;
 #endif
 	}
+
+	/** Shaders, textures and models that Unreal still makes ready. All of the computer is busy with them, mostly on the first run. */
+	bool IsCompiling() { return FAssetCompilingManager::Get().GetNumRemainingAssets() > 0; }
 
 	double Sharpness()
 	{
@@ -92,6 +103,9 @@ struct FZoomiesPaceInner
 	double Flown = 0;
 	/** No judging before this, in Flown: the first moments belong to loading. */
 	double Quiet = 0;
+	/** Something compiled during this flight, so it says little about this computer. */
+	bool bCompiled = false;
+	int32 Flights = 0;
 
 	FPaceFrames Seen;
 	double Resolution = 0;
@@ -147,14 +161,10 @@ void UZoomiesPace::OnWorldBeginPlay(UWorld& World)
 	Super::OnWorldBeginPlay(World);
 	Inner = MakeShared<FZoomiesPaceInner>();
 
-	int32 Known = 0, Step = PaceLooks::First, Limit = 0;
+	int32 Known = 0, Step = PaceLooks::First;
 	GConfig->GetInt(Section, TEXT("Version"), Known, GGameUserSettingsIni);
-	if (Known == Version)
-	{
-		GConfig->GetInt(Section, TEXT("Look"), Step, GGameUserSettingsIni);
-		GConfig->GetInt(Section, TEXT("Richest"), Limit, GGameUserSettingsIni);
-	}
-	Inner->Judge.Remember(Step, Limit);
+	if (Known == Version) GConfig->GetInt(Section, TEXT("Look"), Step, GGameUserSettingsIni);
+	Inner->Judge.Remember(Step, PaceLooks::First);
 
 	PaceLooks::Prepare();
 	PaceLooks::Apply(Look(), false, true);
@@ -174,7 +184,10 @@ void UZoomiesPace::OnWorldBeginPlay(UWorld& World)
 	Inner->TicksBegin = FWorldDelegates::OnWorldPreActorTick.AddLambda([Weak, OfThis](UWorld* Ticking, ELevelTick, float)
 	{
 		const TSharedPtr<FZoomiesPaceInner> Mine = Weak.Pin();
-		if (Mine && OfThis(Ticking)) Mine->Ticks = MakeUnique<FZoomiesWork>(TEXT("physics and all that moves"));
+		if (!Mine || !OfThis(Ticking)) return;
+		// The old one first: they must end in the opposite order of their beginning.
+		Mine->Ticks.Reset();
+		Mine->Ticks = MakeUnique<FZoomiesWork>(TEXT("physics and all that moves"));
 	});
 	Inner->TicksEnd = FWorldDelegates::OnWorldPostActorTick.AddLambda([Weak, OfThis](UWorld* Ticking, ELevelTick, float)
 	{
@@ -209,6 +222,7 @@ void UZoomiesPace::Deinitialize()
 	if (Inner)
 	{
 		StopRecording();
+		EndFlight();
 		FCoreUObjectDelegates::GetPreGarbageCollectDelegate().Remove(Inner->CollectBegins);
 		FCoreUObjectDelegates::GetPostGarbageCollect().Remove(Inner->CollectEnds);
 		FWorldDelegates::OnWorldPreActorTick.Remove(Inner->TicksBegin);
@@ -219,11 +233,19 @@ void UZoomiesPace::Deinitialize()
 	Super::Deinitialize();
 }
 
-void UZoomiesPace::Remember()
+/** Decides what the next flight begins with, and remembers it for the next start of the game. */
+void UZoomiesPace::EndFlight()
 {
+	const int32 Before = Inner->Judge.GetBegin();
+	const bool bChanged = Inner->Judge.GetStep() != Before;
+	Inner->Judge.Rest(!Inner->bCompiled);
+	if (bChanged || Inner->Judge.GetBegin() != Before)
+	{
+		UE_LOG(LogZoomies, Log, TEXT("Settings: the next flight begins with the look \"%s\"%s"), Look().Name, Inner->bCompiled ? TEXT(", since shaders were compiling in this one") : TEXT(""));
+	}
+	if (Inner->Judge.GetBegin() == Before) return;
 	GConfig->SetInt(Section, TEXT("Version"), Version, GGameUserSettingsIni);
-	GConfig->SetInt(Section, TEXT("Look"), Inner->Judge.GetStep(), GGameUserSettingsIni);
-	GConfig->SetInt(Section, TEXT("Richest"), Inner->Judge.GetLimit(), GGameUserSettingsIni);
+	GConfig->SetInt(Section, TEXT("Look"), Inner->Judge.GetBegin(), GGameUserSettingsIni);
 	GConfig->Flush(false, GGameUserSettingsIni);
 }
 
@@ -244,11 +266,9 @@ void UZoomiesPace::Depart()
 	StopComparing();
 	StopRecording();
 	Report();
-	if (Inner->Judge.Rest())
-	{
-		UE_LOG(LogZoomies, Log, TEXT("Settings: plenty to spare, going up to the look \"%s\""), Look().Name);
-		Remember();
-	}
+	EndFlight();
+	if (Inner->Flown > 10) ++Inner->Flights;
+	Inner->bCompiled = false;
 	Inner->bWonder = false;
 	Inner->bDeparted = true;
 	PaceLooks::Apply(Look(), false, true);
@@ -298,7 +318,7 @@ void UZoomiesPace::Tick(float Seconds)
 		Inner->Judge.Forget();
 		Inner->Before = FZoomiesWork::Take();
 		Inner->Collected = 0;
-		Inner->Compared.Add(Frame);
+		if (Inner->bComparing) Inner->Compared.Add(Frame);
 		Compare();
 		return;
 	}
@@ -306,8 +326,8 @@ void UZoomiesPace::Tick(float Seconds)
 	if (Inner->bComparing) { StopComparing(); Inner->Quiet = Inner->Flown + 2; }
 
 	if (!Inner->bWonder) PaceLooks::SetHeight(Look(), Inner->Height);
-	// The fall is what counts. If shaders spoil its first seconds, the rest will do.
-	if (Inner->Flown < 10) StartRecording();
+	// The fall is what counts. If shaders spoil its first seconds, the rest will do. The first flight has to be nothing but safe.
+	if (Inner->Flown < 10 && Inner->Flights > 0) StartRecording();
 	Inner->Flown += Frame.Whole / 1000;
 	if (Inner->Flown > Inner->RecordedUntil) StopRecording();
 
@@ -320,14 +340,18 @@ void UZoomiesPace::Tick(float Seconds)
 	Inner->Seen.Add(Frame);
 	if (Inner->Seen.Milliseconds() >= Line * 1000) Report();
 
-	// While shaders compile, all of the computer is busy with them, and the frame rate says nothing about the settings.
-	if (Inner->Flown < Inner->Quiet || IsPreparing()) { Inner->Judge.Forget(); return; }
+	// While anything compiles, the frame rate says nothing about the settings.
+	if (IsCompiling() || IsPreparing())
+	{
+		Inner->bCompiled = true;
+		Inner->Quiet = FMath::Max(Inner->Quiet, Inner->Flown + Calm);
+	}
+	if (Inner->Flown < Inner->Quiet) { Inner->Judge.Forget(); return; }
 	if (Inner->Judge.Fly(Frame, Sharp > Look().Least + 2))
 	{
 		PaceLooks::Apply(Look(), Inner->bWonder, false);
 		Inner->Quiet = Inner->Flown + 2;
 		UE_LOG(LogZoomies, Log, TEXT("Settings: going down to the look \"%s\", because of %s"), Look().Name, NameOf(Inner->Judge.GetReason()));
-		Remember();
 	}
 }
 
@@ -401,7 +425,7 @@ void UZoomiesPace::Compare()
 {
 	constexpr double Settle = .6, Slowly = 2, Sample = .8;
 	Inner->Rested += FApp::GetDeltaTime();
-	if (!Inner->bDeparted || Inner->bWonder || Inner->Trial >= Trials().Num() || Inner->Flown < 5) return;
+	if (!bComparisons || !Inner->bDeparted || Inner->bWonder || Inner->Trial >= Trials().Num() || Inner->Flown < 5) return;
 	if (!Inner->bComparing)
 	{
 		if (Inner->Rested < 3 || IsPreparing()) return;
