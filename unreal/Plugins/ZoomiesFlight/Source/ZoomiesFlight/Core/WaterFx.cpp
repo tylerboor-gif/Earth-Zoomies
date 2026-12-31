@@ -193,18 +193,19 @@ void WaterFx::patch(std::vector<FxCorner>& out, std::vector<int>& triangles) con
   }
 }
 
+// Clockwise from above, or from the camera: Unreal lights the back of a triangle as if it lay upside down, which is black.
 std::vector<int> WaterFx::wakeTriangles() {
   std::vector<int> out;
   for (int i = 1; i < kWake; ++i) for (int j = 1; j < kAcross; ++j) {
     const int a = (i - 1) * kAcross + j - 1;
-    for (const int k : {a, a + 1, a + kAcross, a + 1, a + kAcross + 1, a + kAcross}) out.push_back(k);
+    for (const int k : {a, a + kAcross, a + 1, a + 1, a + kAcross, a + kAcross + 1}) out.push_back(k);
   }
   return out;
 }
 
 std::vector<int> WaterFx::quads(int count) {
   std::vector<int> out;
-  for (int i = 0; i < count; ++i) for (const int k : {0, 1, 2, 0, 2, 3}) out.push_back(i * 4 + k);
+  for (int i = 0; i < count; ++i) for (const int k : {0, 2, 1, 0, 3, 2}) out.push_back(i * 4 + k);
   return out;
 }
 

@@ -26,6 +26,22 @@ struct Scene {
         if (!std::isfinite(c.at.x + c.at.y + c.at.z)) { EXPECT(false, "not a number"); return; }
         most = std::max(most, c.at.z);
       }
+      // Unreal lights the back of a card from below: every sheet must show its front to whoever looks down on it.
+      std::vector<int> three;
+      const auto faces = [&](const char* name) {
+        for (size_t k = 0; k + 2 < three.size(); k += 3) {
+          const Vec a = out[static_cast<size_t>(three[k])].at, b = out[static_cast<size_t>(three[k + 1])].at, c = out[static_cast<size_t>(three[k + 2])].at;
+          if (cross(c - a, b - a).z < -1e-6) { EXPECT(false, name); return; }
+        }
+      };
+      fx.patch(out, three); faces("the water below him shows its back");
+      fx.wake(out); three = WaterFx::wakeTriangles(); faces("the wake shows its back");
+      fx.rings(out); three = WaterFx::quads(WaterFx::kRings); faces("a ring shows its back");
+      fx.spray(out); three = WaterFx::quads(WaterFx::kDrops);
+      for (size_t k = 0; look.up.z > 0.99 && k + 2 < three.size(); k += 3) {  // the camera is given in the first axes
+        const Vec a = out[static_cast<size_t>(three[k])].at, b = out[static_cast<size_t>(three[k + 1])].at, c = out[static_cast<size_t>(three[k + 2])].at;
+        if (dot(cross(c - a, b - a), camera - a) < -1e-6) { EXPECT(false, "a drop shows its back"); break; }
+      }
     }
   }
 };

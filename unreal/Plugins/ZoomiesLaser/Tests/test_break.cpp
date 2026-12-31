@@ -192,6 +192,22 @@ int main()
 		CHECK(b.triangles() > start / 3);
 	}
 	{
+		// A tower tired out by hits high up breaks there, not at the street.
+		Building b(houses::tower());
+		Result last;
+		for (int i = 0; i < 400 && !last.collapsed; i++)
+		{
+			const float along = float(i % 5) * 2 + 1;
+			last = b.strike({{along, 0, 82 + float(i / 5 % 2) * 2}, {0, -1, 0}, 1.5f, uint32_t(i + 1)});
+		}
+		CHECK(last.collapsed);
+		CHECK(last.fellFrom > 70 && last.fellFrom < 95);
+		float top = 0;
+		for (const Block& k : b.blocks())
+			if (!k.heap) top = std::max(top, k.hi.z);
+		CHECK(top > 60 && top < 100);
+	}
+	{
 		// Odd input: nothing, slivers, unknown sections, holes that overlap.
 		Shape none;
 		Building b(none);

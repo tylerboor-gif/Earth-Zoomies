@@ -3,7 +3,7 @@
 The shapes come from WaterFx.cpp and ImpactFx.cpp in Source/ZoomiesFlight/Core, and the look of the water from the browser game's src/flyer/water.js.
 Tests/water_look.mjs draws the same code in a browser, to look at it without Unreal, and Tests/impact_look.mjs the ground.
 """
-VERSION = 2
+VERSION = 3
 HOME = "/ZoomiesFlight/Materials"
 DEFAULTS = {"Size": 4.0, "Reach": 1.0, "Fade": 1.0}  # so that a preview shows something
 
@@ -151,7 +151,7 @@ float Deep(float2 p, float Size, float Reach, float Seed)
     float ends = lerp(0.42f, 0.98f, smoothstep(0.35f, 0.9f, spoke)) * (0.62f + 0.55f * Noise(p * 1.1f + Seed * 9.0f));
     float left = 1.0f - smoothstep(ends * 0.55f, ends, out01);
     float metres = away * (r + Size * 0.05f) * 0.48f;
-    float wide = Size * lerp(0.0110f, 0.0030f, saturate(r / Size)) * left * (0.6f + 0.8f * Noise(p * 3.1f + 5.0f));
+    float wide = Size * lerp(0.0055f, 0.0016f, saturate(r / Size)) * left * (0.6f + 0.8f * Noise(p * 3.1f + 5.0f));
     float soft = max(length(ddx(p)), length(ddy(p))) * 0.8f + 0.002f;
     return left * (1.0f - smoothstep(wide - soft * 0.5f, wide + soft, metres)) * saturate(wide / soft * 2.0f);
 }
@@ -173,15 +173,16 @@ color = lerp(color, float3(0.010f, 0.009f, 0.008f), deep);
 Opacity = saturate(max(max(powder * 0.62f, pit * 0.85f), max(deep * 0.97f, saturate(chip - deep) * 0.6f))) * Fade * (1.0f - smoothstep(0.92f, 1.0f, r));
 Normal = normalize(float3((chip - deep) * 0.7f, (chip - deep) * 0.5f, 1.0f));
 Roughness = 0.95f;
+Specular = 0.5f * (1.0f - deep);
 return color;
 """
 # What flies about: broken paving, paler and rougher where it broke, darker on top where it was the ground.
 STONE = """
-float grain = F.Noise(Spot * 37.0f + More.x * 50.0f) * 0.55f + F.Noise(Spot * 140.0f) * 0.45f;
-float3 broken = lerp(float3(0.17f, 0.15f, 0.13f), float3(0.34f, 0.31f, 0.27f), grain) * (0.75f + 0.5f * More.x);
-float3 top = lerp(float3(0.10f, 0.10f, 0.10f), float3(0.24f, 0.23f, 0.22f), grain);
+float grain = F.Noise(Spot * 5.0f + More.x * 50.0f) * 0.45f + F.Noise(Spot * 23.0f + More.x * 31.0f) * 0.30f + F.Noise(Spot * 90.0f) * 0.25f;
+float3 broken = lerp(float3(0.13f, 0.115f, 0.10f), float3(0.27f, 0.245f, 0.21f), grain) * (0.75f + 0.5f * More.x);
+float3 top = lerp(float3(0.09f, 0.09f, 0.09f), float3(0.17f, 0.165f, 0.16f), grain);
 Opacity = 1.0f;
-Normal = normalize(float3((F.Noise(Spot * 60.0f) - 0.5f) * 0.7f, (F.Noise(Spot * 60.0f + 9.0f) - 0.5f) * 0.7f, 1.0f));
+Normal = normalize(float3((F.Noise(Spot * 26.0f) - 0.5f) * 0.22f, (F.Noise(Spot * 26.0f + 9.0f) - 0.5f) * 0.22f, 1.0f));
 Roughness = 0.95f;
 return lerp(broken, top, More.y);
 """
@@ -276,8 +277,11 @@ def run():
             if not edit.connect_material_property(one, name, into) and not (name == "return" and edit.connect_material_property(one, "", into)):
                 raise RuntimeError(f"{path}: {name} could not be connected")
 
+        shine = "Specular = " in code
         drawn = custom(code, 0, kinds.CMOT_FLOAT3, pins,
-                       (("Opacity", kinds.CMOT_FLOAT1), ("Normal", kinds.CMOT_FLOAT3), ("Roughness", kinds.CMOT_FLOAT1)))
+                       (("Opacity", kinds.CMOT_FLOAT1), ("Normal", kinds.CMOT_FLOAT3), ("Roughness", kinds.CMOT_FLOAT1)) + ((("Specular", kinds.CMOT_FLOAT1),) if shine else ()))
+        if shine:
+            out(drawn, "Specular", props.MP_SPECULAR)
         for name_, into in (("return", props.MP_BASE_COLOR), ("Opacity", props.MP_OPACITY), ("Normal", props.MP_NORMAL), ("Roughness", props.MP_ROUGHNESS)):
             if name_ != "Opacity" or settings["blend_mode"] != unreal.BlendMode.BLEND_OPAQUE:
                 out(drawn, name_, into)
