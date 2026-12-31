@@ -10,7 +10,7 @@ PLUGIN = Path(__file__).resolve().parents[2]
 FILES = [PLUGIN / "Content" / "Place" / f"{name}.zsm" for name in ("Small", "Trees", "Ground", "Homes")]
 WORDS = {"Small": "grass", "Trees": "tree", "Ground": "ground", "Homes": "house"}
 # The files with the models belong to the version: another place, and everything is made again.
-VERSION = "3-" + "-".join(str(file.stat().st_size) if file.exists() else "0" for file in FILES)
+VERSION = "4-" + "-".join(str(file.stat().st_size) if file.exists() else "0" for file in FILES)
 ART = PLUGIN / "Art"
 SCANS = PLUGIN.parent / "ZoomiesWorld" / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -169,7 +169,7 @@ float Pixel = max(fwidth(UV.x), fwidth(UV.y)), Fine = 1.0f - smoothstep(0.01f, 0
 float Big = Bit.Rough(UV * 0.09f), Some = Bit.Rough(UV * 0.8f + 11.0f), Small = Bit.Rough(UV * 7.0f), Hair = Bit.Rough(float2(UV.x * 60.0f, UV.y * 22.0f));
 float3 Photo = clamp(Wear, 0.45f, 1.7f);
 float Light = dot(Photo, float3(0.3f, 0.59f, 0.11f)), Lush = saturate((Photo.g / max(Photo.r, 0.05f) - 0.96f) * 5.0f);
-float3 Lawn = lerp(float3(0.150f, 0.168f, 0.050f), float3(0.058f, 0.112f, 0.024f), saturate(0.35f + 0.65f * Lush + (Big - 0.5f) * 0.6f));
+float3 Lawn = lerp(float3(0.150f, 0.160f, 0.062f), float3(0.064f, 0.106f, 0.034f), saturate(0.35f + 0.65f * Lush + (Big - 0.5f) * 0.6f));
 Lawn *= lerp(1.0f, Light, 0.45f) * (0.80f + 0.40f * Some) * lerp(1.0f, 0.55f + 0.9f * Small, 0.55f * Mid) * lerp(1.0f, 0.5f + Hair, 0.7f * Fine);
 float3 Long = lerp(float3(0.155f, 0.150f, 0.060f), float3(0.085f, 0.110f, 0.032f), Big) * (0.6f + 0.8f * Small) * lerp(1.0f, Light, 0.4f);
 float3 Earth = Scan * float3(0.62f, 0.58f, 0.52f);
@@ -188,13 +188,13 @@ return saturate(Base);
 """
 # A blade: Tint is its own tone, whether it is dry, and its height. The copy brings the tone of the lawn.
 GRASS = """
-float3 Green = lerp(float3(0.052f, 0.108f, 0.020f), float3(0.125f, 0.190f, 0.045f), Tint.b * Tint.b);
+float3 Green = lerp(float3(0.056f, 0.102f, 0.028f), float3(0.128f, 0.180f, 0.058f), Tint.b * Tint.b);
 float3 Dry = float3(0.230f, 0.185f, 0.085f);
 float3 Base = lerp(Green, Dry, Tint.g * 0.8f) * (Tint.r * 1.25f) * clamp(float3(Red, Green1, Blue) * 1.0f, 0.4f, 1.4f);
 Normal = float3(0.0f, 0.0f, 1.0f);
 Roughness = 0.55f;
 Occlusion = 0.25f + 0.75f * Kinds;
-Glow = saturate(Base * float3(0.66f, 0.75f, 0.36f));
+Glow = saturate(Base * float3(0.62f, 0.68f, 0.38f));
 return saturate(Base);
 """
 # Tint: the leaf's own tone, how far out in the crown it hangs, how high. Kinds: which tree, in sixteenths. Each copy brings a tone and a number of its own.
