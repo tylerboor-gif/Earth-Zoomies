@@ -47,6 +47,12 @@ bool FZoomiesLawn::Grows(double East, double North, const ZoomiesPlace::FPlace& 
 	return (*Map)[Dot >> 3] >> (Dot & 7) & 1;
 }
 
+bool FZoomiesLawn::IsGrass(const FVector& Where, const ZoomiesPlace::FPlace& Place) const
+{
+	const double East = Where.X / 100.0, North = Where.Y / -100.0;
+	return Map && Grows(East, North, Place) && FMath::Abs(Where.Z / 100.0 - Place.DrawnAt(East, North)) < 1.5;
+}
+
 void FZoomiesLawn::Grow(AActor& Tile, const ZoomiesPlace::FPlace& Place, const FVector& Eye, const TArray<UStaticMesh*>& Models, TFunctionRef<void(UStaticMeshComponent*)> Paint)
 {
 	if (!Map) return;

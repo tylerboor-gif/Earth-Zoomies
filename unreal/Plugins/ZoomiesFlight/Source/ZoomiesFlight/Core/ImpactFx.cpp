@@ -20,23 +20,26 @@ void ImpactFx::puff(Vec at, Vec velocity, double size, double grow, double life,
   p = {at, velocity, 0, life, size, grow, alpha, earth, chance()};
 }
 
-void ImpactFx::slam(Vec at, Vec out, double strength) {
+void ImpactFx::slam(Vec at, Vec out, double strength, bool soil) {
   frame(at, out);
   const double s = clamp(strength, 0, 1), big = lerp(0.65, 1.35, s);
   // A wall of dust that rolls outwards along the ground, and a cloud that hangs where he is.
+  // Damp soil gives little dust, and that is brown.
+  const double thick = soil ? 0.6 : 1, brown = soil ? 0.85 : 0;
   const int ring = static_cast<int>(lerp(70, 170, s));
   for (int i = 0; i < ring; ++i) {
     const Vec way = round(2 * kPi * (i + chance()) / ring);
     const double fast = between(0.55, 1.0) * lerp(9, 24, s);
     puff(at + way * between(0.8, 1.5) + up_ * between(0.05, 0.3), way * fast + up_ * between(0.2, 2.2) * big,
-         between(0.25, 0.5) * big, between(1.0, 2.1) * big, between(1.6, 3.8), between(0.18, 0.40), between(0.3, 1));
+         between(0.25, 0.5) * big, between(1.0, 2.1) * big, between(1.6, 3.8), between(0.18, 0.40) * thick, std::max(brown, between(0.3, 1)));
   }
   for (int i = 0; i < static_cast<int>(lerp(12, 28, s)); ++i) {
     puff(at + round(between(0, 2 * kPi)) * between(0.2, 1.4) * big, up_ * between(1, 6.5) * big + round(between(0, 2 * kPi)) * between(0.3, 3),
-         between(0.2, 0.45) * big, between(0.5, 1.1) * big, between(1.2, 2.8), between(0.10, 0.24), between(0.5, 1));
+         between(0.2, 0.45) * big, between(0.5, 1.1) * big, between(1.2, 2.8), between(0.10, 0.24) * thick, std::max(brown, between(0.5, 1)));
   }
   // Slabs of the ground, broken and tipped up in two rough rings around him.
-  const int slabs = static_cast<int>(lerp(14, 34, s));
+  // Turf tears into more and smaller pieces than paving, and they are as thick as its roots.
+  const int slabs = static_cast<int>(lerp(14, 34, s) * (soil ? 3.2 : 1));
   for (int i = 0; i < slabs; ++i) {
     const bool outer = i % 3 == 0;
     const double away = (outer ? between(1.9, 2.7) : between(1.05, 1.6)) * big;
@@ -44,7 +47,12 @@ void ImpactFx::slam(Vec at, Vec out, double strength) {
     Stone& b = stones_[static_cast<size_t>(nextStone_)];
     nextStone_ = (nextStone_ + 1) % kStones;
     b = Stone{};
+    b.soil = soil;
     b.size = {between(0.18, 0.42) * big, between(0.22, 0.5) * big, between(0.05, 0.10) * big};
+    if (soil) {
+      const double part = lerp(0.22, 0.75, std::pow(chance(), 1.6));  // a few large ones among many small ones
+      b.size = {b.size.x * part, b.size.y * part * between(0.7, 1), b.size.z * lerp(0.7, 1.1, part)};
+    }
     b.rise = (outer ? between(0.12, 0.35) : between(0.35, 0.85));
     b.out = up_;
     b.floor = at + way * away;
@@ -56,13 +64,14 @@ void ImpactFx::slam(Vec at, Vec out, double strength) {
     b.seed = chance();
   }
   // Stones: most of them low and wide, a few high up.
-  for (int i = 0; i < static_cast<int>(lerp(20, 64, s)); ++i) {
+  for (int i = 0; i < static_cast<int>(lerp(20, 64, s) * (soil ? 2.2 : 1)); ++i) {
     const Vec way = round(between(0, 2 * kPi));
     const double lift = between(0.25, 1.25);
     Stone& b = stones_[static_cast<size_t>(nextStone_)];
     nextStone_ = (nextStone_ + 1) % kStones;
     b = Stone{};
-    const double size = lerp(0.025, 0.15, std::pow(chance(), 3)) * big;
+    const double size = lerp(soil ? 0.012 : 0.025, soil ? 0.085 : 0.15, std::pow(chance(), 3)) * big;
+    b.soil = soil;
     b.size = {size * between(0.8, 1.9), size * between(0.7, 1.2), size * between(0.45, 1.0)};
     b.out = up_;
     b.floor = at;
@@ -198,7 +207,7 @@ void ImpactFx::stones(std::vector<FxCorner>& out, std::vector<Vec>& facing) cons
       const Vec axes[3] = {a, c, n};
       const double half[3] = {b.size.x * size, b.size.y * size, b.size.z * size};
       // What flies is broken off, and no two pieces alike: wedges, shards that run out to a point, flat chips and lumps.
-      const int kind = static_cast<int>(b.seed * 997) % 4;
+      const int kind = b.soil ? 3 : static_cast<int>(b.seed * 997) % 4;
       const auto cornerAt = [&](const double* pick) {
         double by[3] = {pick[0], pick[1], pick[2]};
         const auto chip = [&](int which) {
@@ -209,6 +218,12 @@ void ImpactFx::stones(std::vector<FxCorner>& out, std::vector<Vec>& facing) cons
           const double cut = 0.72 + 0.28 * std::fabs(std::sin((b.seed * 91 + pick[0] * 3.1 + pick[1] * 7.7) * 5.3));
           by[0] *= cut;
           by[1] *= cut;
+          if (b.soil) {  // torn, not cut: narrower below, and no edge straight
+            const double low = pick[2] < 0 ? 0.3 : 0.65;
+            by[0] *= low + 0.5 * chip(0);
+            by[1] *= low + 0.5 * chip(1);
+            by[2] *= 0.45 + 0.7 * chip(2);
+          }
         } else {
           for (int n3 = 0; n3 < 3; ++n3) by[n3] *= 0.62 + 0.38 * chip(n3);
           if (kind == 0 && pick[2] > 0) { by[1] = pick[1] * 0.09 + 0.4 * (b.seed > 0.5 ? 1 : -1); by[2] = 0.75 + 0.2 * pick[0]; }  // a wedge, its edge to one side
@@ -229,11 +244,12 @@ void ImpactFx::stones(std::vector<FxCorner>& out, std::vector<Vec>& facing) cons
           pick[u] = p;
           pick[v] = q;
           out[to].at = local(middle + cornerAt(pick) - origin_);
-          out[to].uv = {static_cast<float>(half[u] * p), static_cast<float>(half[v] * q), static_cast<float>(b.seed), static_cast<float>(k == 2 && sign > 0 ? 1 : 0), 0, 0, 0, 0};
+          out[to].uv = {static_cast<float>(half[u] * p), static_cast<float>(half[v] * q), static_cast<float>(b.seed), static_cast<float>(k == 2 && sign > 0 ? 1 : 0), static_cast<float>(b.soil ? 1 : 0), 0, 0, 0};
         }
         const FxCorner* f = &out[at + static_cast<size_t>(side * 4)];
         const Vec way = unit(cross(f[3].at - f[1].at, f[2].at - f[0].at) * -1, local(axes[k] * sign));
-        for (size_t i = 0; i < 4; ++i) facing[at + static_cast<size_t>(side * 4) + i] = way;
+        // A clod has no sharp edges: it is lit as if it were round.
+        for (size_t i = 0; i < 4; ++i) facing[at + static_cast<size_t>(side * 4) + i] = b.soil ? unit(way + unit(f[i].at - local(middle - origin_), way) * 0.9, way) : way;
       }
     }
     at += 24;

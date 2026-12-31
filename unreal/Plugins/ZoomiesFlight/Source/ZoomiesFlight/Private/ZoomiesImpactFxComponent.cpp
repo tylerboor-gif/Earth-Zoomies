@@ -148,7 +148,7 @@ void UZoomiesImpactFxComponent::Move(const FTransform& OldToNew)
 	}
 }
 
-void UZoomiesImpactFxComponent::Crack(const FVector& Location, const FVector& Out, double Strength)
+void UZoomiesImpactFxComponent::Crack(const FVector& Location, const FVector& Out, double Strength, bool bSoil)
 {
 	if (!CrackPaint) return;
 	// He kneels in the middle of it, and the cracks belong on the ground, not on him.
@@ -179,6 +179,7 @@ void UZoomiesImpactFxComponent::Crack(const FVector& Location, const FVector& Ou
 	Marks[Index]->MarkRenderStateDirty();
 	MarkPaints[Index]->SetScalarParameterValue(TEXT("Size"), static_cast<float>(Size));
 	MarkPaints[Index]->SetScalarParameterValue(TEXT("Seed"), FMath::FRand());
+	MarkPaints[Index]->SetScalarParameterValue(TEXT("Soil"), bSoil ? 1.f : 0.f);
 	MarkPaints[Index]->SetScalarParameterValue(TEXT("Fade"), 1.f);
 	MarkPaints[Index]->SetScalarParameterValue(TEXT("Reach"), 0.f);
 	Impl->Ages[Index] = 0;
@@ -194,8 +195,9 @@ void UZoomiesImpactFxComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 		const zoomies::Vec At = ZoomiesImpact::Metres(Blow.At), Out = ZoomiesImpact::Way(Blow.Out), Along = ZoomiesImpact::Way(Blow.Along);
 		if (Blow.Event == EZoomiesEvent::HeroLanding)
 		{
-			Fx.slam(At, Out, Blow.Strength);
-			Crack(Blow.At, Blow.Out, Blow.Strength);
+			const bool bSoil = Flight->IsGrassAt(Blow.At);
+			Fx.slam(At, Out, Blow.Strength, bSoil);
+			Crack(Blow.At, Blow.Out, Blow.Strength, bSoil);
 		}
 		else if (Blow.Event == EZoomiesEvent::TakeOff)
 		{
@@ -233,7 +235,7 @@ void UZoomiesImpactFxComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 	const FVector Spot = Eye ? Eye->GetCameraLocation() + Flight->Velocity * DeltaTime + Ahead * 3000 : FVector::ZeroVector;
 	if (bWarm != Impl->bWarm && CrackPaint)
 	{
-		if (bWarm) Crack(Spot, -Ahead, 0);
+		if (bWarm) Crack(Spot, -Ahead, 0, false);
 		else if (Marks.IsValidIndex(Impl->WarmMark) && Impl->Ages[Impl->WarmMark] < 0) Marks[Impl->WarmMark]->SetVisibility(false);
 		if (bWarm) Impl->WarmMark = (Impl->NextMark + ZoomiesImpact::MostMarks - 1) % ZoomiesImpact::MostMarks;
 	}

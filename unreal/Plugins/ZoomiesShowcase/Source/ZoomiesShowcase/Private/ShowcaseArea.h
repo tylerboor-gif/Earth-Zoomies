@@ -45,6 +45,7 @@ private:
 	void Grow();
 	void Sow(FPatch& Patch, FIntPoint At);
 	void Flatten(const FVector& Where, float Radius);
+	void TellGrass(const FVector& Where, bool& bGrass);
 	uint64 KeyOf(int32 Group, int32 Copy) const { return (uint64(0x5a53) << 48) | (uint64(Group + 1) << 24) | uint64(Copy + 1); }
 
 	TSharedPtr<const FShowcaseLayout> Layout;

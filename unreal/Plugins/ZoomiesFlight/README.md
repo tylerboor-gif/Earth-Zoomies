@@ -38,7 +38,7 @@ How the flyer flies, falls, lands, runs and hits things, for the Unreal version.
 
 ## Landings
 
-- `Core/ImpactFx` works out the broken slabs, stones and dust, `ZoomiesImpactFxComponent` draws them, with a decal for the cracks. Slabs last half a minute, cracks a minute and a half, six at a time. To see them without Unreal: `sh Tests/run.sh <folder> && node Tests/impact_look.mjs <folder>`.
+- `Core/ImpactFx` works out the broken slabs, stones and dust, `ZoomiesImpactFxComponent` draws them, with a decal for the cracks. Slabs last half a minute, cracks a minute and a half, six at a time. Where the planet answers `HasGrassAt` with yes, turf and soil come up instead of paving; in the game that comes from the homes' lawn map (`UZoomiesPlaces::IsGrass`) and from whoever listens to `UZoomiesBreakEvents::OnAskGrass`, such as the test area. To see them without Unreal: `sh Tests/run.sh <folder> && node Tests/impact_look.mjs <folder>`.
 - Two traps, both found in real pictures. Unreal lights the back of a two-sided card from below, so every card has to show the camera its front (the tests check it). And a material is only made ready once something is drawn with it, with a grey grid until then, so both effect components draw a speck of everything during the first fall. A mesh with no size at all is never drawn.
 
 ## Not proven yet

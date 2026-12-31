@@ -10,7 +10,7 @@ const glsl = code => code.replace(/\bF\./g, '').replace(/\bfloat([234])\b/g, 've
 const head = `#version 300 es
 precision highp float; precision highp int;
 #define saturate(x) clamp(x, 0.0, 1.0)
-uniform mat4 view; uniform float Size, Reach, Seed, Fade; uniform vec3 eye;
+uniform mat4 view; uniform float Size, Reach, Seed, Fade, Soil; uniform vec3 eye;
 const vec3 sun = normalize(vec3(-0.35, 0.65, 0.55));
 `;
 const vertex = `${head}layout(location=0) in vec3 at; layout(location=1) in vec2 a; layout(location=2) in vec2 b; layout(location=3) in vec2 c; layout(location=4) in vec3 n;
@@ -22,7 +22,7 @@ vec3 paint() { ${glsl(code)} }
 void main() { vec3 base = paint(); vec3 n = normalize(faces); vec3 side = normalize(abs(n.z) > 0.9 ? vec3(1.0, 0.0, 0.0) : cross(vec3(0.0, 0.0, 1.0), n));
   n = normalize(side * Normal.x + cross(n, side) * Normal.y + n * Normal.z); if (dot(faces, eye - seen) < 0.0) discard;
   ${ground ? `if (max(abs(Where.x - 0.5), abs(Where.y - 0.5)) > 0.5) Opacity = 0.0;
-  float g = Noise(seen.xy * 40.0) * 0.5 + Noise(seen.xy * 110.0) * 0.3 + Noise(seen.xy * 0.6) * 0.2; vec3 tar = mix(vec3(0.075), vec3(0.17), g); if (seen.x > 3.4) tar = mix(vec3(0.035, 0.075, 0.018), vec3(0.09, 0.16, 0.045), g);
+  float g = Noise(seen.xy * 40.0) * 0.5 + Noise(seen.xy * 110.0) * 0.3 + Noise(seen.xy * 0.6) * 0.2; vec3 tar = mix(vec3(0.075), vec3(0.17), g); if (seen.x > 3.4 || Soil > 0.5) tar = mix(vec3(0.035, 0.075, 0.018), vec3(0.09, 0.16, 0.045), g);
   base = mix(tar, base, Opacity); n = normalize(mix(vec3(0.0, 0.0, 1.0), n, Opacity)); Opacity = 1.0;` : ''}
   vec3 lit = base * ((${soft ? '0.62' : 'max(dot(n, sun), 0.0)'}) * vec3(2.6, 2.45, 2.2) + vec3(0.42, 0.5, 0.62));
   color = vec4(pow(lit / (lit * 0.35 + 1.0), vec3(0.4545)), Opacity); }`;
@@ -46,7 +46,7 @@ for (const file of readdirSync(folder).filter(name => name.startsWith('impact-')
     const draw = (name, sheet) => {
       const p = program(programs[name]); if (errors.length) return; gl.useProgram(p);
       gl.uniformMatrix4fv(gl.getUniformLocation(p, 'view'), false, view); gl.uniform3fv(gl.getUniformLocation(p, 'eye'), eye);
-      for (const one of ['Size', 'Reach', 'Seed', 'Fade']) gl.uniform1f(gl.getUniformLocation(p, one), scene[one]);
+      for (const one of ['Size', 'Reach', 'Seed', 'Fade', 'Soil']) gl.uniform1f(gl.getUniformLocation(p, one), scene[one]);
       gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(sheet.corners), gl.STATIC_DRAW);
       [3, 2, 2, 2, 3].reduce((o, n, i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 48, o * 4); return o + n; }, 0);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(sheet.triangles), gl.STATIC_DRAW);
