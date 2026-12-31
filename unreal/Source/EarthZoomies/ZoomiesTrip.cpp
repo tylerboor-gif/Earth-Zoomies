@@ -24,7 +24,7 @@ namespace
 	constexpr double BlindGround = 2600.0;  // metres, where nobody knows how high the ground is: he falls from 5,000
 	constexpr double LongestWait = 45.0;    // seconds for the ground and the homes
 	constexpr double ShaderWait = 90.0;     // seconds more, at most, while Unreal prepares shaders for the first time
-	constexpr double GroundWait = 12.0;     // seconds at most for the last of the ground on all sides, once the homes stand
+	constexpr double GroundWait = 4.0;      // seconds at most for the last of the ground on all sides, once the homes stand. What is missing then comes during the fall
 	constexpr double ArriveAt = 60000.0;    // metres up, from where the old place can't be seen any more
 	constexpr double StandStill = 3.0;      // seconds at most for the welcome screen's globe to melt away
 	constexpr double OpeningFrom = 15371000.0; // metres from the middle of the Earth. The welcome screen ends in the same picture
@@ -158,7 +158,10 @@ void UZoomiesTrip::Forget()
 {
 	bTravels = bArrived = false;
 	Ground.Reset();
-	Waited = Found = 0.0;
+	Waited = Found = NextLook = 0.0;
+	bNear = bHeightKnown = false;
+	Parts.Empty();
+	Held.Empty();
 	Still = -1.0;
 	APlayerController* Owner = Player();
 	if (Opening && Owner && Owner->GetViewTarget() == Opening) Owner->SetViewTarget(Owner->GetPawn());
@@ -205,7 +208,7 @@ bool UZoomiesTrip::IsReady(double Seconds)
 	if (Waited > LongestWait) return true;
 	if (!Ground || Stage->IsHeld()) return false;
 	Found += Seconds;
-	return Globe->GetLoaded() > 95.0f || Found > GroundWait;
+	return (bNear && Globe->GetLoaded() > 80.0f) || Found > GroundWait;
 }
 
 void UZoomiesTrip::Travel(float Seconds)
@@ -213,7 +216,23 @@ void UZoomiesTrip::Travel(float Seconds)
 	AZoomiesFlyer* Hero = Flyer();
 	const UZoomiesEarth* Earth = UZoomiesEarth::Get(this);
 	if (!Hero || !Earth) return;
-	if (bArrived) Waited += Seconds;
+	if (bArrived)
+	{
+		Waited += Seconds;
+		if (!bNear && Waited >= NextLook)
+		{
+			NextLook = Waited + 0.25;
+			bNear = Globe->IsNearSharp();
+			if (bNear) Parts += FString::Printf(TEXT(", near ground %.1f"), Waited);
+		}
+		if (Ground && !bHeightKnown)
+		{
+			bHeightKnown = true;
+			Parts += FString::Printf(TEXT(", height and homes %.1f"), Waited);
+		}
+		for (const FName Part : Held) if (!Stage->GetHolds().Contains(Part)) Parts += FString::Printf(TEXT(", %s %.1f"), *Part.ToString(), Waited);
+		Held = Stage->GetHolds();
+	}
 
 	if (Still >= 0.0)
 	{
@@ -232,7 +251,7 @@ void UZoomiesTrip::Travel(float Seconds)
 	if (!Path.IsDiving() && Path.GetLeft() < 0.0 && IsReady(Seconds))
 	{
 		for (const FName Part : Stage->GetHolds()) UE_LOG(LogZoomies, Warning, TEXT("%s was not ready when the fall began."), *Part.ToString());
-		UE_LOG(LogZoomies, Log, TEXT("Trip: the place was ready after %.1f s, ground %.0f%% loaded%s"), Waited, Globe->GetLoaded(), Ground ? TEXT("") : TEXT(", but its height is unknown"));
+		UE_LOG(LogZoomies, Log, TEXT("Trip: the place was ready after %.1f s, ground %.0f%% loaded, %.1f s of it for the ground alone%s%s"), Waited, Globe->GetLoaded(), Found, *Parts, Ground ? TEXT("") : TEXT(", but its height is unknown"));
 		Path.Land(Ground ? *Ground : BlindGround);
 	}
 	FTripPath::FPoint Now = Path.Get();

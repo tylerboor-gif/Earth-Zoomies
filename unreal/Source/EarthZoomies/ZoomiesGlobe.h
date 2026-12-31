@@ -40,6 +40,8 @@ public:
 	/** Loads the ground as it will look when he falls towards this place, until StopPreparing. */
 	void PrepareFor(double Lon, double Lat);
 	void StopPreparing();
+	/** While he travels, a few times a second: true once the ground within 2.5 km of that place is sharp. Then the far sides are loaded too. */
+	bool IsNearSharp();
 
 	/**
 	 * Finds the ground's height above the ellipsoid, in metres. Calls back once on the game thread, with nothing if
@@ -127,8 +129,12 @@ private:
 	FTimerHandle Looking;
 
 	TOptional<FVector2D> Preview;
-	/** Straight down, and to all four sides as far as the horizon: he tumbles, and there must be no hole wherever he looks. */
+	/**
+	 * Straight down at first. Once the near ground is sharp, also to all four sides as far as the horizon, because he
+	 * tumbles. All at once would load the far land first: Cesium begins where a camera points.
+	 */
 	TArray<int32> PreviewCameras;
+	bool bNearSharp = false;
 
 	FTimerHandle Cutting;
 	FTimerHandle Telling;
