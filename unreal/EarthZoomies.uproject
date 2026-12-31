@@ -6,6 +6,7 @@
 	"Modules": [
 		{ "Name": "EarthZoomies", "Type": "Runtime", "LoadingPhase": "Default" }
 	],
+	"DisableEnginePluginsByDefault": true,
 	"Plugins": [
 		{ "Name": "CesiumForUnreal", "Enabled": true, "MarketplaceURL": "https://cesium.com/platform/cesium-for-unreal/" },
 		{ "Name": "ZoomiesCore", "Enabled": true },
@@ -19,6 +20,10 @@
 		{ "Name": "ZoomiesWonders", "Enabled": true },
 		{ "Name": "ZoomiesWorld", "Enabled": true },
 		{ "Name": "EnhancedInput", "Enabled": true },
+		{ "Name": "ACLPlugin", "Enabled": true },
+		{ "Name": "Interchange", "Enabled": true },
+		{ "Name": "InterchangeEditor", "Enabled": true, "TargetAllowList": [ "Editor" ] },
+		{ "Name": "TextureFormatOodle", "Enabled": true, "TargetAllowList": [ "Editor" ] },
 		{ "Name": "PythonScriptPlugin", "Enabled": true, "TargetAllowList": [ "Editor" ] },
 		{ "Name": "EditorScriptingUtilities", "Enabled": true, "TargetAllowList": [ "Editor" ] }
 	],

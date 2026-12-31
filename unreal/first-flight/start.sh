@@ -3,6 +3,7 @@
 #   bash ~/Downloads/Earth-Zoomies-Unreal-<number>/start.sh
 # The first time it also makes an app, "Earth Zoomies Unreal". From then on, double-click that: it runs this file
 # with --app, which opens the game without a Terminal window, and offers a newer download if there is one.
+# The game itself runs it with --report, which writes send-this.txt while he flies and shows it in Finder.
 # It writes only that app and the folder below. It has to work in the bash that comes with a Mac, version 3.2.
 
 from=$(cd "$(dirname "$0")" && pwd -P)
@@ -10,7 +11,7 @@ home=$HOME/EarthZoomiesUnreal    # out of Downloads, which macOS guards, and iCl
 project=$home/EarthZoomies.uproject
 logs=$home/Saved/Logs
 report=$home/send-this.txt
-window=yes; [ "$1" != --app ] || window=
+window=yes; case $1 in --app|--report) window= ;; esac
 
 say() { [ -z "$window" ] || { echo; printf '%s\n' "$@"; }; }
 ask() { # text, buttons... The last one is the answer to Return. Prints the one that was pressed.
@@ -76,7 +77,7 @@ sum_up() { # a flight-*.csv
 }
 
 # One file to send back. Keys and exact places are taken out.
-write_report() {
+write_report() { # where it stopped, and "short" to leave out what takes long to add up
 	{
 		echo "Earth Zoomies in Unreal, $(date)"
 		echo "package $(cat "$home/package.txt" 2>/dev/null), stopped at: $1"
@@ -85,7 +86,7 @@ write_report() {
 		echo "Unreal: $engine"
 		echo "it may run the homes' script fast: $(codesign -d --entitlements - "$engine/Engine/Binaries/Mac/UnrealEditor.app" 2>&1 | grep -oE 'allow-jit|allow-unsigned-executable-memory' | sort -u | tr '\n' ' ')"
 		df -h "$HOME" 2>&1 | tail -1
-		for log in "$logs"/build.txt "$logs"/make*.txt "$logs"/game*.txt; do
+		for log in "$logs"/build.txt "$logs"/worker.txt "$logs"/make*.txt "$logs"/game*.txt; do
 			[ -f "$log" ] || continue
 			name=$(basename "$log" .txt)
 			echo; echo "===== $name: what went wrong"
@@ -96,13 +97,14 @@ write_report() {
 		echo; echo "===== how smooth it was"
 		cat "$logs"/game*.txt 2>/dev/null | grep -aoE '(Smoothness|Freeze|Settings|Compared)[:,] .*' | tail -500
 		for flight in "$home"/Saved/Profiling/Flights/flight-*.csv; do
-			[ -s "$flight" ] || continue
+			[ -s "$flight" ] && [ "$2" != short ] || continue
 			echo; echo "===== $(basename "$flight" .csv)"; sum_up "$flight"
 		done
 		find "$HOME/Library/Logs/DiagnosticReports" -name 'UnrealEditor*' -newer "$home/Saved/began.txt" 2>/dev/null | tail -2 | while IFS= read -r crash; do
 			echo; echo "===== crash: $crash"; head -c 200000 "$crash"
 		done
-	} | sed -E -e 's/AIza[0-9A-Za-z_-]+/[key]/g' -e 's/(-?[0-9]+\.[0-9]{2})[0-9]{2,}/\1/g' -e 's#[Tt]ile [0-9]+/[0-9]+#tile#g' > "$report"
+	} | sed -E -e 's/AIza[0-9A-Za-z_-]+/[key]/g' -e 's/(-?[0-9]+\.[0-9]{2})[0-9]{2,}/\1/g' -e 's#[Tt]ile [0-9]+/[0-9]+#tile#g' > "$home/Saved/report-$$$2.txt" \
+		&& mv -f "$home/Saved/report-$$$2.txt" "$report"
 }
 failed() { write_report "$1"; open -R "$report" 2>/dev/null; stop "$2" "Please send me this file, it says what happened:" "" "   $report"; }
 
@@ -125,7 +127,7 @@ long() { # name, what to look for in the log to show progress, command...
 mine=$(number < "$from/package.txt")
 
 # ---- A newer download? Only the app asks, and it installs nothing without a yes.
-if [ -z "$window" ]; then
+if [ "$1" = --app ]; then
 	best=${mine:-0} new=
 	for one in "$HOME"/Downloads/Earth-Zoomies-Unreal*; do
 		case $one in
@@ -160,6 +162,12 @@ EOF
 	"Open the Epic Games Launcher, then Unreal Engine, then Library. If 5.9 is there, press the small arrow" \
 	"beside Launch and choose Show in Finder, and tell me the folder it opens."
 editor=$engine/Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor
+
+if [ "$1" = --report ]; then
+	write_report "still flying"
+	open -R "$report"
+	exit
+fi
 
 running() { ps -axo command 2>/dev/null | grep -v grep | grep -q "MacOS/UnrealEditor.*EarthZoomies.uproject"; }
 ! running || stop "Earth Zoomies is open in Unreal already." "Quit it, then try again."
@@ -222,7 +230,7 @@ if [ "$from" != "$home" ]; then
 fi
 add_wonders
 mkdir -p "$logs"
-rm -f "$logs"/build.txt "$logs"/make*.txt
+rm -f "$logs"/build.txt "$logs"/worker.txt "$logs"/make*.txt
 date > "$home/Saved/began.txt"
 caffeinate -i -w $$ 2>/dev/null &
 
@@ -232,6 +240,11 @@ long build '\[[0-9]+/[0-9]+\] .*' "$engine/Engine/Build/BatchFiles/Mac/Build.sh"
 	&& grep -qaE 'Result: Succeeded|Target is up to date' "$logs/build.txt" \
 	|| failed "building" "the build failed."
 built_from > "$home/Saved/built.txt"
+# The homes are made by a small program beside the game, because Unreal's editor may not run their script at full speed.
+# Without it the game makes them itself, slowly.
+worker=$home/Plugins/ZoomiesWorld/Worker/build.sh
+[ ! -f "$worker" ] || long worker '.*' bash "$worker" "$home/Plugins/ZoomiesWorld/Binaries/Mac/ZoomiesPlaceWorker" \
+	|| say "        The program that makes the homes couldn't be built. The game makes them itself, which takes longer."
 
 # ---- An app to double-click from now on. Made here on this Mac, so macOS has nothing to ask.
 app="/Applications/Earth Zoomies Unreal.app"
@@ -283,6 +296,11 @@ mkdir -p "$logs"
 [ -n "$window" ] || date > "$home/Saved/began.txt"
 rm -f "$home"/Saved/Profiling/Flights/flight-*.csv
 rm -f "$logs"/game*.txt
+# The file is there from the first minute, also if someone closes the window or the Mac goes off in the middle of a flight.
+( trap '' HUP; while sleep 60; do write_report "still flying" short; done ) > /dev/null 2>&1 & keeper=$!
+renice 19 -p $keeper > /dev/null 2>&1 # flying comes first
+trap 'kill $keeper 2>/dev/null' EXIT
+trap 'write_report "the window was closed"; exit 129' HUP
 # When the game stops by itself soon after opening, it opens again without the part it stopped in. If nobody can tell
 # which that was, without all that it can do without: then there is only the ground, the sky and the way he flies.
 part_of() { # a log of the game
@@ -315,6 +333,7 @@ while :; do
 	case " $without " in *" -No$part "*) part= ;; esac
 	echo "Earth Zoomies: closed by itself after $lasted s, code $code, in: ${part:-nobody knows}, left out: ${without:-nothing}" >> "$logs/game$try.txt"
 	if [ -z "$broke" ] || [ $try -ge 5 ] || [ $lasted -ge 180 ] || [ "$part$left" = "everything but the ground and flying" ]; then
+		kill $keeper 2>/dev/null
 		write_report "the game closed by itself, code $code"
 		open -R "$report" 2>/dev/null
 		stop "The game closed by itself (code $code)." "Please send me this file, it says what happened:" "" "   $report"
@@ -325,6 +344,7 @@ while :; do
 	say "        The game stopped. Opening it again without ${left}." "        If macOS or Unreal shows a window about the crash, you can close it."
 	[ -n "$window" ] || osascript -e "display notification \"Opening again without ${left}.\" with title \"Earth Zoomies\"" 2>/dev/null
 done
+kill $keeper 2>/dev/null
 write_report "the end, code $code${left:+, left out: $left}"
 [ -z "$left" ] || say "This flight was without $left, because the game stopped in it."
 say "Done flying. Please send me a screenshot and this file, which holds the frame rate:" "" "   $report"

@@ -8,6 +8,6 @@ flags="-std=c++20 -O1 -g -Wall -Wextra -Wshadow -Werror -Wno-missing-field-initi
 # The water's checks run beside the flight's. With a folder as argument they also write scenes for water_look.mjs.
 (${CXX:-c++} $flags Source/ZoomiesFlight/Core/WaterFx.cpp Tests/water_test.cpp -o "$out-water" && "$out-water" "$@") &
 water=$!
-${CXX:-c++} $flags Source/ZoomiesFlight/Core/Flight.cpp Source/ZoomiesFlight/Core/ChaseCamera.cpp Tests/flight_test.cpp -o "$out"
+${CXX:-c++} $flags Source/ZoomiesFlight/Core/Flight.cpp Source/ZoomiesFlight/Core/ChaseCamera.cpp Source/ZoomiesFlight/Core/EyeCamera.cpp Tests/flight_test.cpp -o "$out"
 "$out"
 wait $water

@@ -196,13 +196,21 @@ void UZoomiesFlightComponent::SetPlanet(UObject* InPlanet)
 	Impl->World.Planet = InPlanet && InPlanet->Implements<UZoomiesPlanet>() ? InPlanet : nullptr;
 }
 
-void UZoomiesFlightComponent::StartDrop(FVector Location, FVector Heading)
+void UZoomiesFlightComponent::StartDrop(FVector Location, FVector Heading, double MetresPerSecond)
 {
 	Impl->bPlaced = true;
 	Impl->Pending.Reset();
 	Impl->LastShock = -1;
 	Tune();
-	Impl->Flight.startDrop(ToMetres(Location), Same(Heading));
+	Impl->Flight.startDrop(ToMetres(Location), Same(Heading), MetresPerSecond);
+	Show();
+}
+
+void UZoomiesFlightComponent::Carry(FVector Location, FVector VelocityCmPerSecond, double Inside)
+{
+	Impl->bPlaced = true;
+	if (!Impl->Flight.carried()) Impl->Pending.Reset();
+	Impl->Flight.carry(ToMetres(Location), ToMetres(VelocityCmPerSecond), Inside);
 	Show();
 }
 
@@ -292,6 +300,7 @@ void UZoomiesFlightComponent::SetRise(double Rise)
 void UZoomiesFlightComponent::SetBoost(bool bOn) { Impl->Input.boost = bOn; }
 void UZoomiesFlightComponent::SetBrake(bool bOn) { Impl->Input.brake = bOn; }
 void UZoomiesFlightComponent::PressParachute() { Impl->Input.parachute = true; }
+void UZoomiesFlightComponent::PressHeroLanding() { Impl->Input.heroLanding = true; }
 
 void UZoomiesFlightComponent::GetTravelForecast(FVector& Location, FVector& OutVelocity) const
 {
@@ -327,11 +336,12 @@ void UZoomiesFlightComponent::TickComponent(float DeltaTime, ELevelTick TickType
 	Impl->World.Ignored.RemoveAll([Now](const FUnrealWorld::FIgnored& Entry) { return Entry.Until < Now || !Entry.Component.IsValid(); });
 
 	Tune();
+	Impl->Input.parachuteWorn = bWearsParachute;
 	Impl->Input.autoParachute = bParachuteOpensByItself;
 	Impl->Flight.waitForGround = bWaitForGround && Impl->World.Planet.IsValid();
 	Impl->Flight.tick(DeltaTime, Impl->Input);
 	Impl->Input.yaw = Impl->Input.pitch = 0;
-	Impl->Input.jump = Impl->Input.parachute = false;
+	Impl->Input.jump = Impl->Input.parachute = Impl->Input.heroLanding = false;
 
 	Show();
 	PassOnEvents();
@@ -342,7 +352,7 @@ void UZoomiesFlightComponent::TickComponent(float DeltaTime, ELevelTick TickType
 		Impl->Pending.RemoveAtSwap(Index);
 		Shock(Entry.Location, Entry.Pascals);
 	}
-	Wake(DeltaTime);
+	if (!Impl->Flight.carried()) Wake(DeltaTime);
 }
 
 /** Puts the pawn where the flight model says he is, and refreshes the state others read. */
@@ -367,6 +377,10 @@ void UZoomiesFlightComponent::Show()
 	State.bBoosting = Flight.boosting();
 	State.bOverWater = Flight.overWater();
 	State.bWaiting = Flight.waiting();
+	State.HeldSeconds = Flight.heldFor();
+	State.bDiving = Flight.diving();
+	State.bFeetDown = Flight.feetDown();
+	State.bCarried = Flight.carried();
 	State.bOpeningFall = Flight.openingFall();
 
 	Velocity = ToCm(Flight.velocity());

@@ -34,6 +34,7 @@ Status, 2026-12-31: number 5 (48ee496) is the first that opened and flew on a Ma
 - **What the game is doing:** `UZoomiesStage`. Welcome screen, travelling, first fall or free; places to go to (`AddSpot`, `Go`); `Hold` and `LetGo` for a part that has to load before he arrives; `Claim` for a piece of the Earth that one part builds alone; `Say` for a line to the player.
 - **Assets:** made by `Plugins/<Name>/Content/Python/<name>_setup.py`, with a number `VERSION` and a function `run()`. See `zoomies_runner.py`.
 - **Materials with custom HLSL:** write `1.0f`, never `1.0`. Doubles stop Mac shaders from compiling.
+- **Unreal's own plugins:** all off, except the ones that `EarthZoomies.uproject` or a plugin of ours names. Unreal turns on about a hundred by itself, among them a server for AI tools, and each costs memory and time at the start.
 - **Git:** this repository is public. No keys, no Epic or Fab files, nothing over 5 MB.
 
 ## Test without Unreal

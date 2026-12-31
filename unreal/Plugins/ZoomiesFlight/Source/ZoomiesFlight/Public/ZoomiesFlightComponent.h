@@ -55,6 +55,14 @@ struct FZoomiesFlightState
 	UPROPERTY(BlueprintReadOnly, Category = "Flight") bool bOpeningFall = false;
 	/** Held in the air because no ground has loaded below him. */
 	UPROPERTY(BlueprintReadOnly, Category = "Flight") bool bWaiting = false;
+	/** How long this hero landing or knockback lasts, in seconds. Progress runs over it. */
+	UPROPERTY(BlueprintReadOnly, Category = "Flight") double HeldSeconds = 1;
+	/** On his way down to a superhero landing he asked for. Move is still Flight. */
+	UPROPERTY(BlueprintReadOnly, Category = "Flight") bool bDiving = false;
+	/** In that dive, the last half second: he turns round, feet to the ground. */
+	UPROPERTY(BlueprintReadOnly, Category = "Flight") bool bFeetDown = false;
+	/** Something else moves him, see Carry. */
+	UPROPERTY(BlueprintReadOnly, Category = "Flight") bool bCarried = false;
 };
 
 /** Location in the world, direction, speed in m/s and strength from 0 to 1. */
@@ -79,7 +87,12 @@ public:
 	/** Any object that implements IZoomiesPlanet. Null for a flat world. */
 	UFUNCTION(BlueprintCallable, Category = "Flight") void SetPlanet(UObject* InPlanet);
 	/** The opening of the game: falling from here. The location is the middle of his body. */
-	UFUNCTION(BlueprintCallable, Category = "Flight") void StartDrop(FVector Location, FVector Heading);
+	UFUNCTION(BlueprintCallable, Category = "Flight") void StartDrop(FVector Location, FVector Heading, double MetresPerSecond = 0);
+	/**
+	 * Takes him on a trip. Call it every frame before this component ticks: nothing else moves him then, until StartDrop
+	 * or PlaceAt. Inside, from 0 to 1, slides the camera into his eyes, which is where StartDrop goes on.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Flight") void Carry(FVector Location, FVector VelocityCmPerSecond, double Inside = 0);
 	/** Puts him somewhere at rest. Use this, not SetActorLocation: the flight keeps its own position. */
 	UFUNCTION(BlueprintCallable, Category = "Flight") void PlaceAt(FVector Location, FVector Heading);
 	/** Puts him in the air, already flying at this speed and looking along it. */
@@ -103,9 +116,13 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Flight|Input") void SetRise(double Rise);
 	UFUNCTION(BlueprintCallable, Category = "Flight|Input") void SetBoost(bool bOn);
 	UFUNCTION(BlueprintCallable, Category = "Flight|Input") void SetBrake(bool bOn);
-	/** Opens the parachute or cuts it away. */
+	/** Opens the parachute or cuts it away. Does nothing without one. */
 	UFUNCTION(BlueprintCallable, Category = "Flight|Input") void PressParachute();
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flight") bool bParachuteOpensByItself = true;
+	/** Comes down hard for a superhero landing, from any height. From the ground he leaps up first. Pressed again, he calls it off. */
+	UFUNCTION(BlueprintCallable, Category = "Flight|Input") void PressHeroLanding();
+	/** The player's choice, at any time. The opening fall can't be ended without one. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flight") bool bWearsParachute = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flight") bool bParachuteOpensByItself = false;
 	/** On a planet whose ground loads as he goes, wait in the air for it rather than fall through. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flight") bool bWaitForGround = true;
 

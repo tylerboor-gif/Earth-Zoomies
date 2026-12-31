@@ -68,7 +68,12 @@ T = [
  ("ChuteTurn", 1.15, "Turn rate, in radians a second"),
 ]),
 ("Landing and hitting things", [
- ("HardLanding", 26, "Meeting the ground faster than this is a superhero landing, in m/s"),
+ ("HardLanding", 26, "Flying into the ground faster than this is a superhero landing, in m/s"),
+ ("FallLanding", 18, "Falling onto it faster than this is one too, in m/s"),
+ ("DiveSpeed", 130, "The dive for a superhero landing, in m/s. Faster from high up"),
+ ("DiveBuild", 95, "Speed gained each second in that dive, in m/s"),
+ ("DiveSlope", 0.96, "How steeply it goes down at least, in radians. Looking down makes it steeper"),
+ ("DiveLeap", 14, "Lower than this he jumps this high first, in metres"),
  ("HeroSlide", 14, "The most speed he skids on with after one, in m/s"),
  ("WallKnockback", 64, "Hitting a wall squarely faster than this throws him back, in m/s"),
  ("WallKnockbackAlways", 150, "Hitting a wall at any angle faster than this throws him back, in m/s"),

@@ -62,7 +62,12 @@ struct Tuning {
   double ChuteRun = 16.0; // Speed ahead with Forward held, in m/s
   double ChuteTurn = 1.15; // Turn rate, in radians a second
   // Landing and hitting things
-  double HardLanding = 26.0; // Meeting the ground faster than this is a superhero landing, in m/s
+  double HardLanding = 26.0; // Flying into the ground faster than this is a superhero landing, in m/s
+  double FallLanding = 18.0; // Falling onto it faster than this is one too, in m/s
+  double DiveSpeed = 130.0; // The dive for a superhero landing, in m/s. Faster from high up
+  double DiveBuild = 95.0; // Speed gained each second in that dive, in m/s
+  double DiveSlope = 0.96; // How steeply it goes down at least, in radians. Looking down makes it steeper
+  double DiveLeap = 14.0; // Lower than this he jumps this high first, in metres
   double HeroSlide = 14.0; // The most speed he skids on with after one, in m/s
   double WallKnockback = 64.0; // Hitting a wall squarely faster than this throws him back, in m/s
   double WallKnockbackAlways = 150.0; // Hitting a wall at any angle faster than this throws him back, in m/s
@@ -156,6 +161,11 @@ inline double* numberNamed(Tuning& tune, std::string_view name) {
   if (name == "ChuteRun") return &tune.ChuteRun;
   if (name == "ChuteTurn") return &tune.ChuteTurn;
   if (name == "HardLanding") return &tune.HardLanding;
+  if (name == "FallLanding") return &tune.FallLanding;
+  if (name == "DiveSpeed") return &tune.DiveSpeed;
+  if (name == "DiveBuild") return &tune.DiveBuild;
+  if (name == "DiveSlope") return &tune.DiveSlope;
+  if (name == "DiveLeap") return &tune.DiveLeap;
   if (name == "HeroSlide") return &tune.HeroSlide;
   if (name == "WallKnockback") return &tune.WallKnockback;
   if (name == "WallKnockbackAlways") return &tune.WallKnockbackAlways;
