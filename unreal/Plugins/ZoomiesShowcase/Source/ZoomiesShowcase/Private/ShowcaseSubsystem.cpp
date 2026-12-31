@@ -18,6 +18,7 @@ namespace
 {
 	const FName Id(TEXT("Showcase"));
 	const double LoadWithin = 4000.0, DropBeyond = 9000.0; // metres from the middle
+	const double Lap = 0.006; // of the way to the middle: three metres
 
 	FString Folder()
 	{
@@ -44,6 +45,12 @@ void UShowcaseSubsystem::OnWorldBeginPlay(UWorld& World)
 	FZoomiesClaim Claim;
 	Claim.Id = Id;
 	Claim.Corners = Layout->Corners;
+	Stage->Claim(Claim);
+	// Nobody else's houses in the whole area, but their ground runs on for some metres below ours: tiles are laid out up to three metres off, and a crack would show.
+	FVector2D Middle = FVector2D::ZeroVector;
+	for (const FVector2D& Corner : Claim.Corners) Middle += Corner / Claim.Corners.Num();
+	for (FVector2D& Corner : Claim.Corners) Corner = Middle + (Corner - Middle) * (1.0 - Lap);
+	Claim.Id = TEXT("ShowcaseGround");
 	Claim.bGround = true;
 	Stage->Claim(Claim);
 
