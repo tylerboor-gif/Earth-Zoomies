@@ -62,7 +62,9 @@ void UZoomiesMusic::Initialize(FSubsystemCollectionBase& Collection)
 	Mind->Box.SetVolume(bSwitchedOn, Volume);
 	for (int32 Track = 0; Track < zmusic::TrackCount; ++Track)
 	{
-		if (!FPackageName::DoesPackageExist(Folder + NameOf(Track))) Mind->Box.Remove(Track);
+		if (FPackageName::DoesPackageExist(Folder + NameOf(Track))) continue;
+		UE_LOG(LogZoomiesMusic, Warning, TEXT("%s is missing. The music goes on without it."), *NameOf(Track));
+		Mind->Box.Remove(Track);
 	}
 	// The core ticker also runs while the game is paused and between levels.
 	Ticker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateUObject(this, &UZoomiesMusic::Tick), 0.0f);
@@ -117,6 +119,7 @@ bool UZoomiesMusic::Tick(float)
 		{
 			Next = Cast<USoundBase>(Mind->Loading->GetLoadedAsset());
 			Mind->Loading.Reset();
+			if (!Next) UE_LOG(LogZoomiesMusic, Warning, TEXT("A track could not be loaded. The music goes on without it."));
 			Box.Loaded(Next ? Next->GetDuration() : 0.0);
 		}
 	}

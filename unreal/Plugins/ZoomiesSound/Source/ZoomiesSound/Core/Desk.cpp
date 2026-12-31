@@ -86,6 +86,7 @@ Desk::Desk(std::shared_ptr<const Library> InNoises, double OutputRate) : Noises(
 }
 
 void Desk::Turn(Dial Which, double Value, double Seconds) {
+	if (!std::isfinite(Value) || !std::isfinite(Seconds)) return; // it would stay in the filters for good
 	const auto Slot = static_cast<std::size_t>(Which);
 	Pace[Slot].store(static_cast<float>(Seconds), std::memory_order_relaxed);
 	Wanted[Slot].store(static_cast<float>(Value), std::memory_order_relaxed);
@@ -99,6 +100,7 @@ void Desk::Send(const Order& New) {
 }
 
 void Desk::Play(Noise Which, double Gain, double Delay, double Speed) {
+	if (!std::isfinite(Gain) || !std::isfinite(Delay) || !std::isfinite(Speed) || Speed <= 0) return;
 	Send({Order::Start, Which, static_cast<float>(Gain), static_cast<float>(Delay), static_cast<float>(Speed)});
 }
 

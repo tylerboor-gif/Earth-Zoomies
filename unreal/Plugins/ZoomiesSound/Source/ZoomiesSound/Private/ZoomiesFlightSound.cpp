@@ -111,6 +111,7 @@ void UZoomiesFlightSound::BeginPlay()
 	Flight->OnFlightEvent.AddUniqueDynamic(this, &UZoomiesFlightSound::HearEvent);
 	AddTickPrerequisiteComponent(Flight);
 	Start();
+	if (!Mind->Desk) UE_LOG(LogZoomiesSound, Warning, TEXT("Unreal has no sound here. The game goes on without the sounds of flying."));
 }
 
 void UZoomiesFlightSound::EndPlay(const EEndPlayReason::Type Reason)
@@ -123,6 +124,7 @@ void UZoomiesFlightSound::EndPlay(const EEndPlayReason::Type Reason)
 bool UZoomiesFlightSound::Init(int32& SampleRate)
 {
 	NumChannels = 2;
+	if (SampleRate <= 0) SampleRate = 48000;
 	auto Desk = std::make_shared<zsound::Desk>(SharedNoises(), static_cast<double>(SampleRate));
 	const FScopeLock Held(&Mind->Lock);
 	Mind->Desk = MoveTemp(Desk);
