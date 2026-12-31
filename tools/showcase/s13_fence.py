@@ -46,6 +46,6 @@ A_=np.load(O+'mosaic.npy',mmap_mode='r'); res=[]
 for a,e in zip(out,E):
     m=np.linspace(e[0],e[1],max(int(np.linalg.norm(e[1]-e[0])*4),2)); col=A_[np.clip(((512-m[:,1])*8).astype(int),0,8191),np.clip(((m[:,0]+512)*8).astype(int),0,8191)].mean(0); res.append(dict(a=e[0],b=e[1],h=float(a[2]),occ=float(a[3]),dens=float(a[4]),off=float(a[5]),col=col))
 pickle.dump(res,open(O+'fences.pkl','wb')); print('heights',np.percentile([f['h'] for f in res],[5,25,50,75,95]).round(2),'dens',np.percentile([f['dens'] for f in res],[5,25,50,75,95]).round(2))
-x0,y0,W=[float(v) for v in (sys.argv[1:4] or (-20,-180,130))]; a=int((x0+512)*8); b=int((512-y0)*8); k=int(W*8); im=cv2.resize(np.array(A_[b:b+k,a:a+k,::-1]),(1300,1300)); f=1300/W
-for r in res: cv2.line(im,(int((r['a'][0]-x0)*f),int((y0-r['a'][1])*f)),(int((r['b'][0]-x0)*f),int((y0-r['b'][1])*f)),(0,255,255) if r['h']>1.55 else (255,120,0),2)
-cv2.imwrite('/tmp/v.jpg',im)
+
+
+

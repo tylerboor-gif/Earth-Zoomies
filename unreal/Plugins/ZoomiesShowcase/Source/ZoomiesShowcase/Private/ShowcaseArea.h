@@ -40,6 +40,7 @@ private:
 		FIntPoint At = FIntPoint(MAX_int32, MAX_int32);
 		TWeakObjectPtr<UInstancedStaticMeshComponent> Blades[2];
 	};
+	bool IsBusy(int32 Index) const;
 	void Stand(int32 Index);
 	void Grow();
 	void Sow(FPatch& Patch, FIntPoint At);

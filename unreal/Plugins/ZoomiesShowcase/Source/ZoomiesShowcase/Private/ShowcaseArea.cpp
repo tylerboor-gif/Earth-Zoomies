@@ -4,8 +4,10 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/AssetManager.h"
+#include "Engine/CollisionProfile.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StreamableManager.h"
+#include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "ShowcaseFile.h"
 #include "ShowcaseLayout.h"
@@ -71,7 +73,7 @@ void AShowcaseArea::Tick(float Seconds)
 		if (Loading && !Loading->HasLoadCompleted()) return;
 		const double Until = FPlatformTime::Seconds() + 0.004;
 		FZoomiesWork Work(TEXT("test area: putting models up"));
-		while (Next < Layout->Groups.Num() && FPlatformTime::Seconds() < Until) Stand(Next++);
+		while (Next < Layout->Groups.Num() && !IsBusy(Next) && FPlatformTime::Seconds() < Until) Stand(Next++);
 		if (Next < Layout->Groups.Num()) return;
 		bReady = true;
 		TArray<uint64> Keys;
@@ -80,6 +82,17 @@ void AShowcaseArea::Tick(float Seconds)
 		UE_LOG(LogShowcase, Display, TEXT("The test area stands."));
 	}
 	Grow();
+}
+
+bool AShowcaseArea::IsBusy(int32 Index) const
+{
+#if WITH_EDITOR
+	// Played from the editor, Unreal finishes each model in the background after loading it, and stops the game for any that is put up sooner.
+	const UStaticMesh* const Mesh = Cast<UStaticMesh>(FSoftObjectPath(PathOf(Layout->Groups[Index].Model)).ResolveObject());
+	return Mesh && Mesh->IsCompiling();
+#else
+	return false;
+#endif
 }
 
 void AShowcaseArea::Stand(int32 Index)
@@ -192,9 +205,11 @@ void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
 		// Lean with the ground.
 		const float East = I + 1 < Side ? Layout->Heights[Cell + 1] - Z : 0.0f, South = J + 1 < Side ? Layout->Heights[Cell + Side] - Z : 0.0f;
 		const FVector Up = FVector(-FMath::Clamp(East, -30.0f, 30.0f), -FMath::Clamp(South, -30.0f, 30.0f), Layout->Cell).GetSafeNormal();
-		const FQuat Turn = FQuat::FindBetweenNormals(FVector::UpVector, Up) * FQuat(FVector::UpVector, (Luck & 3) * HALF_PI);
+		const FQuat Turn = FQuat::FindBetweenNormals(FVector::UpVector, Up) * FQuat(FVector::UpVector, (Luck & 255) / 256.0 * UE_TWO_PI);
+		// Any direction and a little beside its place, or the patches stand in rows.
+		const float Aside = ((Luck >> 16) & 255) / 255.0f - 0.5f, Along = (Luck >> 24) / 255.0f - 0.5f;
 		const int32 Set = Kind - 1;
-		Places[Set].Emplace(Turn, FVector((I + 0.5f) * Layout->Cell - Half, (J + 0.5f) * Layout->Cell - Half, Z), FVector(1.0, 1.0, 0.8 + 0.4 * ((Luck >> 8) & 255) / 255.0));
+		Places[Set].Emplace(Turn, FVector((I + 0.5f + Aside * 0.3f) * Layout->Cell - Half, (J + 0.5f + Along * 0.3f) * Layout->Cell - Half, Z), FVector(1.15, 1.15, 0.8 + 0.4 * ((Luck >> 8) & 255) / 255.0));
 		const FColor Tint = Layout->Tints[Cell];
 		Data[Set].Append({ Tint.R / 255.0f, Tint.G / 255.0f, Tint.B / 255.0f });
 	}

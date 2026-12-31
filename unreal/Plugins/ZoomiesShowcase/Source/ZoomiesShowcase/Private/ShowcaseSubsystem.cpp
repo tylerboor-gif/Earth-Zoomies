@@ -1,8 +1,10 @@
 #include "ShowcaseSubsystem.h"
 
 #include "Engine/World.h"
+#include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "Interfaces/IPluginManager.h"
+#include "Misc/CommandLine.h"
 #include "ShowcaseArea.h"
 #include "ShowcaseLayout.h"
 #include "ZoomiesEarth.h"

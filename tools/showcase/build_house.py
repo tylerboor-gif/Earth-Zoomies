@@ -82,6 +82,16 @@ def slider(m,fr,o,st,rng):
         a,b=x0+i*w,x0+(i+1)*w; dd=dep-.03*(i%2)
         for e in ((a,z0,a+.075,z1),(b-.075,z0,b,z1),(a+.075,z1-.08,b-.075,z1),(a+.075,z0,b-.075,z0+.13)): vbox(m,fr,'trim','detail',*e,dd-.04,dd,tr)
         glass(m,fr,a+.075,z0+.13,b-.075,z1-.08,dd-.02,o.get('seed',.5),o.get('blind',0))
+def balcony(m,fr,o,st,rng):
+    slider(m,fr,o,st,rng); x0,z0,x1,z1=o['r']; tr=W4(st['trim']); a,b,D=x0-.5,x1+.5,1.45; v=lambda *q,d0,d1:vbox(m,fr,'trim','detail',*q,d0,d1,tr,True)
+    v(a,z0-.24,b,z0-.03,d0=0,d1=D); lo=o.get('down',z0-.03)
+    for x in (a,b-.16): v(x,lo,x+.16,z0+2.62,d0=D-.18,d1=D-.02)
+    for z in (z0+.07,z0+1.0):
+        v(a+.16,z,b-.16,z+.05,d0=D-.12,d1=D-.06)
+        for x in (a+.05,b-.11): v(x,z,x+.06,z+.05,d0=0,d1=D-.18)
+    for i in range(1,int((b-a-.32)/.115)): x=a+.16+i*.115; v(x-.01,z0+.12,x+.01,z0+1.0,d0=D-.10,d1=D-.08)
+    for x in (a+.08,b-.08):
+        for i in range(1,int((D-.18)/.115)): v(x-.01,z0+.12,x+.01,z0+1.0,d0=i*.115-.01,d1=i*.115+.01)
 def garage(m,fr,o,st,rng):
     x0,z0,x1,z1=o['r']; tr=W4(st['trim']); c=W4(o.get('color') if o.get('color') is not None else st['trim']); dep=-.16
     for a in ((x0-.10,z0,x0,z1),(x1,z0,x1+.10,z1),(x0-.12,z1,x1+.12,z1+.16)): vbox(m,fr,'trim','detail',*a,0,.03,tr)
@@ -232,7 +242,7 @@ def build(h,spec,seed=0):
         for o in ops:
             lowm=w['mat'].get('low') if (w['mat'].get('low') is not None and st.get('split') and (o['r'][1]+o['r'][3])/2<st['split']) else w['mat']
             o['brick']=lowm['kind']!='siding'; s2=dict(st,wallc=lowm['color'],sill=np.asarray(lowm['color'])*.95)
-            {'window':sash_window,'door':door,'garage':garage,'slider':slider}[o['kind']](m,fr,o,s2,rng)
+            {'window':sash_window,'door':door,'garage':garage,'slider':slider,'balcony':balcony}[o['kind']](m,fr,o,s2,rng)
             if o['kind']=='garage': [lamp(m,fr,x,o['r'][1]+1.75) for x in ((o['r'][0]-.32),(o['r'][2]+.32)) if g_in(fr,w,x,o['r'][1]+1.75)]
     roof_surface(m,h,st); d=eaves(m,h,st); 
     if st['gutter']: downspouts(m,h,d,spec['panels'],st)

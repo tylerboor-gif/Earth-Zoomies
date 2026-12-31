@@ -14,10 +14,15 @@ Everything sits below `SHOWCASE_WORK` (default `/home/user`): `data/ky` (frames,
 |---|---|---|
 | 1 | `s0_crop`, `s1_lidar`, `s1_ground` | cuts the photos, reads the laser points, bare ground |
 | 2 | `s2_roofs`, `s3_blocks`, `s3b_again`, `s3c_missing`, `s3d_big`, `s4_over` | the planes of every roof, then the blocks a house is made of |
-| 3 | `s6_mosaic`, `s6b_intensity`, `s7_feat`, `s8_class` | one picture from above (12.5 cm), then street, concrete, lawn, bed, water, wood for every 25 cm, also in the shade |
-| 4 | `s9_fields`, `s10_ground`, `s11_maps` | kerbs, walks, drives, lawns as models; the ground's tint |
-| 5 | `s12_trees`, `s13_fence`, `s14_cars` | where trees, fences and cars stand |
-| 6 | `assemble.py <folder> [homes,ground,small]` | builds it all and writes the files |
+| 3 | `s5_ortho`, `s6_mosaic`, `s6b_intensity`, `s7_feat`, `s8_class` | one picture from above (12.5 cm), then street, concrete, lawn, bed, water, wood for every 25 cm, also in the shade |
+| 4 | `s9_fields` (runs `s9a_plan`, which uses `walks`), `s10_ground`, `s11_maps <Art>` | streets, walks, drives as they were built; the ground as models; its tint |
+| 5 | `s12_trees`, `s13_fence`, `s13b_learn`, `s13c_lines`, `s14_cars` | where trees, fences and cars stand. The laser finds the sure fences, a small net learns from them what a fence looks like from above and finds the rest |
+| 6 | `s15_roofcolor`; `s16_wallcolor`, `s16b_sort` | the colour of every roof from above; the colours of walls from slanted photos (their shares go into `rules.py`) |
+| 7 | `assemble.py <folder> [homes,ground,small]` | builds it all and writes the files |
+
+`hints.py` reads the plan from above for each house: a drive that ends at a wall means a garage door there, a patio the door to the garden.
+
+**To look at it:** `see.py` draws the finished files with Blender in half a minute; `versus.py` puts a real slanted photo above our scene from the same camera.
 
 The builders: `rules.py` (what a house of this size and time has), `build_house.py` and `facade.py` (walls, windows, doors, roofs, gutters), `trees.py` (trees that grow), `props.py` (fences, mailboxes, lamps), `cars.py` (the game's own cars), `grass.py`. `preview.py` draws a model with Blender, `v_*.py` draw results on the photo.
 

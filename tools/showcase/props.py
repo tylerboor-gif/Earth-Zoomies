@@ -48,4 +48,13 @@ def trampoline():
     P=np.r_[[[0,0,.83]],np.c_[R*np.cos(a),R*np.sin(a),0*a+.85]]; i=np.arange(32); m.add('paint','detail',P,[0,0,1],P[:,:2],k,np.c_[0*i,i+1,i+2]); 
     for j in range(8): c,s=np.cos(j*np.pi/4),np.sin(j*np.pi/4); m.tube('metal','detail',[R*c,R*s,-.05],[R*c,R*s,.85],.03,[.6,.6,.6,1],6,False); m.tube('metal','detail',[(R+.05)*c,(R+.05)*s,.85],[(R+.05)*c,(R+.05)*s,2.65],.025,k,6)
     return m.done()
-ALL=dict(FencePrivacy=(privacy,('nanite','solid')),FenceRails=(rails,('nanite','solid')),FencePickets=(pickets,('nanite','solid')),Mailbox=(mailbox,('nanite','solid')),StreetLamp=(lamp,('nanite','solid')),Cooler=(cooler,('nanite','solid')),RoofVent=(vent,('nanite','nofield')),RoofPipe=(pipe,('nanite','nofield')),Trampoline=(trampoline,('nanite','solid')))
+def mulch():
+    """the ring of bark chips around a planted tree"""
+    r=np.random.default_rng(4); m=Mesh(); R=.78; k=26; f=lambda q:.075*np.clip(1-q**3,0,1)-.02*np.exp(-(q/.22)**2)-.03*(q>=1); V=[];C=[]
+    for q in (.0,.3,.55,.78,.93,1.):
+        t=np.arange(k)/k*2*np.pi; w=q*(1+.05*np.sin(3*t+1)+.03*np.sin(7*t)); V+=list(np.c_[R*w*np.cos(t),R*w*np.sin(t),np.full(k,f(q))]); C+=[[.17,.115,.08,.3]]*k
+    T=[[a*k+i,(a+1)*k+i,(a+1)*k+(i+1)%k] for a in range(5) for i in range(k)]+[[a*k+i,(a+1)*k+(i+1)%k,a*k+(i+1)%k] for a in range(1,5) for i in range(k)]; V=np.array(V); m.add('wood','detail',V,[0,0,1],V[:,:2]*3,np.array(C),np.array(T))
+    n=1500; q=np.sqrt(r.random(n))*1.04; t=r.random(n)*2*np.pi; P=np.c_[R*q*np.cos(t),R*q*np.sin(t),f(np.minimum(q,.99))+.008+r.random(n)*.012]; a=r.random(n)*2*np.pi; l=r.uniform(.02,.055,n)[:,None]; b=r.uniform(.006,.014,n)[:,None]; d=np.c_[np.cos(a),np.sin(a),r.normal(0,.28,n)]; s=np.c_[-np.sin(a),np.cos(a),r.normal(0,.35,n)]
+    V=np.stack([P-d*l-s*b,P+d*l-s*b,P+d*l*.85+s*b,P-d*l*.9+s*b],1).reshape(-1,3); N=np.cross(d,s); N/=np.linalg.norm(N,axis=1)[:,None]; c=np.array([.27,.175,.115])*r.uniform(.5,1.45,n)[:,None]*np.c_[np.ones(n),r.uniform(.9,1.08,n),r.uniform(.85,1.1,n)]; i=np.arange(n)*4
+    m.add('wood','detail',V,np.repeat(N,4,0),V[:,:2]*3,np.repeat(np.c_[np.clip(c,0,1),r.random(n)],4,0),np.r_[np.c_[i,i+1,i+2],np.c_[i,i+2,i+3]]); return m.done()
+ALL=dict(Mulch=(mulch,('nanite',)),FencePrivacy=(privacy,('nanite','solid')),FenceRails=(rails,('nanite','solid')),FencePickets=(pickets,('nanite','solid')),Mailbox=(mailbox,('nanite','solid')),StreetLamp=(lamp,('nanite','solid')),Cooler=(cooler,('nanite','solid')),RoofVent=(vent,('nanite','nofield')),RoofPipe=(pipe,('nanite','nofield')),Trampoline=(trampoline,('nanite','solid')))

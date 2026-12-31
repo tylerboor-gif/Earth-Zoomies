@@ -19,6 +19,7 @@ def flora(G,rng,F,soil,Z):
     z=at(soil,P)-.03
     for k in sorted(set(kind)):
         j=np.flatnonzero(kind==k); sp=SP[k]; sz=np.clip(h[j]*1.04/sp['h'],.32,1.9); sx=np.clip(r[j]/sp['r'],.45*sz,1.35*sz); G.append((k,'tree',0.,rows(P[j],z[j],rng.uniform(0,6.28,len(j)),rng.normal(0,1.2,len(j)),sx,sz),np.c_[rng.uniform(.82,1.15,len(j)),rng.random(len(j))]))
+    j=np.flatnonzero(~wood&(h<15)&(at(F['dR'],P)>.75)&(at(F['dC'],P)>.6)&(T['near'][ok]>1.1)&(rng.random(n)<.82)); G.append(('Mulch','prop',90.,rows(P[j],z[j]+.035,rng.uniform(0,6.28,len(j)),0,np.clip(r[j]/3.,.55,1.25),1.),None)); print('rings of mulch',len(j))
     print('trees',{k:int((kind==k).sum()) for k in sorted(set(kind))}); return P,r,np.c_[x,y][pole],T
 def green(G,rng,F,soil,Z,H,TP):
     """shrubs along the walls: where the laser saw something low, and by habit along the front"""
@@ -93,14 +94,24 @@ def joined(L,Z,F):
         if f['n']>13 or (tie==2 and f['n']>2) or (tie==1 and f['n']>5): keep.append(f)
     return keep
 def fences(G,rng,F,soil,Z):
-    B={}
-    for f in joined(pickle.load(open(O+'fences.pkl','rb')),Z,F):
+    B={}; J=joined([f for f in pickle.load(open(O+'fences2.pkl','rb')) if f['s']>.58 and np.linalg.norm(f['b']-f['a'])>2.8],Z,F)
+    # one yard has one kind of fence: what touches votes together
+    g=[shapely.LineString([f['a'],f['b']]).buffer(.4) for f in J]; t=shapely.STRtree(g); own=list(range(len(J)))
+    def root(i):
+        while own[i]!=i: i=own[i]
+        return i
+    for i in range(len(J)):
+        for j in t.query(g[i],predicate='intersects'): own[root(j)]=root(i)
+    V={}
+    for i,f in enumerate(J): V.setdefault(root(i),{}).setdefault('FencePrivacy' if f['h']>1.58 else 'FenceRails' if f['dens']<1.75 else 'FencePickets',[]).append(np.linalg.norm(f['b']-f['a']))
+    for i,f in enumerate(J): w={k:sum(l) for k,l in V[root(i)].items()}; f['kind']=max(w,key=w.get)
+    for f in J:
         a,b=f['a'],f['b']; L=np.linalg.norm(b-a); m=(a+b)/2
         if L<2 or max(abs(a).max(),abs(b).max())>509: continue
         p=np.linspace(a,b,9)
         if (at(Z['near'],p)<1.2).mean()>.4: continue
-        k='FencePrivacy' if f['h']>1.58 else 'FenceRails' if f['dens']<1.75 else 'FencePickets'; hh=dict(FencePrivacy=1.83,FenceRails=1.34,FencePickets=1.42)[k]; n=max(int(round(L/2.44)),1); t=(np.arange(n)+.5)/n; c=a+(b-a)*t[:,None]; e0,e1=a+(b-a)*(np.arange(n)/n)[:,None],a+(b-a)*((np.arange(n)+1)/n)[:,None]; z0,z1=at(soil,e0),at(soil,e1); lean=np.degrees(np.arctan2(z1-z0,L/n)); ok=(at(F['dR'],c)>.3)
-        B.setdefault(k,[]).append(rows(c,(z0+z1)/2,np.arctan2(*(b-a)[::-1]),lean,L/n/2.44,np.clip(f['h']/hh,.85,1.2))[ok]); B.setdefault(k+'_n',[]).append(n)
+        k=f['kind']; hh=dict(FencePrivacy=1.83,FenceRails=1.34,FencePickets=1.42)[k]; n=max(int(round(L/2.44)),1); t=(np.arange(n)+.5)/n; c=a+(b-a)*t[:,None]; e0,e1=a+(b-a)*(np.arange(n)/n)[:,None],a+(b-a)*((np.arange(n)+1)/n)[:,None]; z0,z1=at(soil,e0),at(soil,e1); lean=np.degrees(np.arctan2(z1-z0,L/n)); ok=(at(F['dR'],c)>.3)
+        B.setdefault(k,[]).append(rows(c,(z0+z1)/2,np.arctan2(*(b-a)[::-1]),lean,L/n/2.44,np.clip(f['h']/hh,.92,1.1))[ok]); B.setdefault(k+'_n',[]).append(n)
     for k in ('FencePrivacy','FenceRails','FencePickets'):
         if k in B: G.append((k,'fence',0.,np.concatenate(B[k]),None)); print(k,sum(B[k+'_n']))
 def small(G,rng,F,soil,Z,H,poles):
@@ -192,8 +203,19 @@ def walls(H):
     for h,_ in H:
         for b in h.blocks: x0,y0,x1,y1=b.r; p=np.array([[x0,y0],[x1,y0],[x1,y1],[x0,y1]])@h.M.T+h.c; cv2.fillPoly(m,[np.round(np.c_[p[:,0]+512,512-p[:,1]]/.25*16-8).astype(np.int32)],0,shift=4)
     return cv2.distanceTransform(m,cv2.DIST_L2,5)*.25
+def shore(G,rng,F,soil,TP):
+    """reeds in the shallows and brush on the bank, in patches, as nobody mows there"""
+    n,l,s_,_=cv2.connectedComponentsWithStats(F['water'].astype(np.uint8)); w=(s_[:,4]>4000)[l]&(l>0)
+    if not w.any(): return
+    out=cv2.distanceTransform((~w).astype(np.uint8),cv2.DIST_L2,5)*.25; inn=cv2.distanceTransform(w.astype(np.uint8),cv2.DIST_L2,5)*.25; patch=cv2.resize(cv2.GaussianBlur(rng.random((512,512)).astype(np.float32),(0,0),1.6),(4096,4096),interpolation=cv2.INTER_CUBIC); patch=(patch-patch.mean())/patch.std()
+    def pick(m,per): j,i=np.nonzero(m); k=rng.random(len(j))<per*.0625; return np.c_[(i[k]+rng.random(k.sum()))*.25-512,512-(j[k]+rng.random(k.sum()))*.25]
+    P=np.concatenate([pick((out<1.)&(out>0)&(patch>-.35),1.6),pick((inn<.8)&(inn>0)&(patch>.1),1.5)]); z=at(soil,P)-.05; G.append(('Reeds','prop',220.,rows(P,z,rng.uniform(0,6.28,len(P)),rng.normal(0,3,len(P)),rng.uniform(.8,1.25,len(P)),rng.uniform(.6,1.15,len(P))),None)); print('reeds',len(P))
+    B=pick((out>1.)&(out<4.2)&(patch>.45)&(F['dR']>2.5)&(F['dC']>1.5),.42)
+    for q,m in (('bush',rng.random(len(B))<.6),('yew',None)):
+        m=~last if m is None else m; last=m; k=B[m]; sz=rng.uniform(.75,1.7,len(k)); G.append((q,'tree',0.,rows(k,at(soil,k)-.05,rng.uniform(0,6.28,len(k)),0,sz*rng.uniform(.9,1.3,len(k)),sz),np.c_[rng.uniform(.75,1.1,len(k)),rng.random(len(k))]))
+    print('brush on the bank',len(B))
 def everything(H):
-    rng=np.random.default_rng(5); G=[]; Z=np.load(O+'layers.npz'); Z={k:Z[k] for k in('veg','near')}; F=dict(np.load(O+'fields.npz')); Z['near']=np.minimum(Z['near'],walls(H)); soil=np.load(O+'soil.npy'); TP,_,poles,_=flora(G,rng,F,soil,Z); green(G,rng,F,soil,Z,H,TP); fences(G,rng,F,soil,Z); small(G,rng,F,soil,Z,H,poles); cars(G,rng,F,soil,H); return G
+    rng=np.random.default_rng(5); G=[]; Z=np.load(O+'layers.npz'); Z={k:Z[k] for k in('veg','near')}; F=dict(np.load(O+'fields.npz')); Z['near']=np.minimum(Z['near'],walls(H)); soil=np.load(O+'soil.npy'); TP,_,poles,_=flora(G,rng,F,soil,Z); green(G,rng,F,soil,Z,H,TP); fences(G,rng,F,soil,Z); small(G,rng,F,soil,Z,H,poles); shore(G,rng,F,soil,TP); cars(G,rng,F,soil,H); return G
 # the leaves' material knows each kind by the fourth number of its corners, in sixteenths
 LEAF=dict(pear_a=0,pear_b=0,maple_a=1,maple_b=1,oak_a=2,locust=3,tall_a=4,tall_b=4,crab=5,spruce_a=6,spruce_b=6,pine=7,box=8,yew=9,bush=10,low=11)
 def grown(k):

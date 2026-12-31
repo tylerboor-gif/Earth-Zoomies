@@ -2,7 +2,7 @@
 # Metres east, north from the middle; heights above the ground there. Materials are plain stand-ins for the ones in Unreal.
 import sys, struct, numpy as np, cv2, math, preview as V, bpy
 from mathutils import Matrix, Euler
-A=sys.argv; DIR,OUT=A[1:3]; E=np.array([float(v) for v in A[3:9]]); FOV,REACH,SPP,WIDE=[float(a) if a else b for a,b in zip((A[9:13]+['']*4)[:4],(62,170,32,1280))]
+A=sys.argv; DIR,OUT=A[1:3]; E=np.array([float(v) for v in A[3:9]]); ABS=bool(__import__('os').environ.get('SEE_ABS')); Q0=E[3:5] if ABS else E[:2]; FOV,REACH,SPP,WIDE=[float(a) if a else b for a,b in zip((A[9:13]+['']*4)[:4],(62,170,32,1280))]
 def cstr(b,o): n,=struct.unpack_from('<i',b,o); return b[o+4:o+3+n].decode(),o+4+n
 def models(f):
     b=np.memmap(f,np.uint8,'r'); n=struct.unpack('<II',b[:8].tobytes())[1]; return b,np.frombuffer(b[8:8+8*n].tobytes(),'<u8')
@@ -45,7 +45,7 @@ def mesh(name,sl,p,uv,uv1,c,t,s):
     me.vertices.add(len(p)); me.vertices.foreach_set('co',p.astype(np.float32).ravel()); me.loops.add(t.size); me.loops.foreach_set('vertex_index',t.ravel().astype(np.int32)); me.polygons.add(len(t)); me.polygons.foreach_set('loop_start',np.arange(0,t.size,3,dtype=np.int32)); me.polygons.foreach_set('material_index',s.astype(np.int32)); ca=me.color_attributes.new('c','FLOAT_COLOR','POINT'); ca.data.foreach_set('color',C.ravel()); l=me.uv_layers.new(name='UVMap'); l.data.foreach_set('uv',uv[t.ravel()].astype(np.float32).ravel()); me.update(); return me
 L=open(DIR+'/layout.bin','rb').read(); o=4+48; nc,=struct.unpack_from('<I',L,o); o+=4+16*nc; ng,=struct.unpack_from('<I',L,o); o+=4; need={}
 for _ in range(ng):
-    nm,o=cstr(L,o); kind,k,reach,n=struct.unpack_from('<BBfI',L,o); o+=10; R=np.frombuffer(L,'<f4',n*7,o).reshape(n,7); o+=28*n+4*k*n; d=np.hypot(R[:,0]/100-E[0],-R[:,1]/100-E[1]); r=dict([(0,REACH+45),(1,REACH+25),(5,REACH+45)]).get(kind,REACH if kind!=2 or R[:,6].size==0 else REACH); i=d<r
+    nm,o=cstr(L,o); kind,k,reach,n=struct.unpack_from('<BBfI',L,o); o+=10; R=np.frombuffer(L,'<f4',n*7,o).reshape(n,7); o+=28*n+4*k*n; d=np.hypot(R[:,0]/100-Q0[0],-R[:,1]/100-Q0[1]); r=dict([(0,REACH+45),(1,REACH+25),(5,REACH+45)]).get(kind,REACH if kind!=2 or R[:,6].size==0 else REACH); i=d<r
     if i.any(): need[nm]=R[i]
 nh,=struct.unpack_from('<I',L,o); o+=4
 for _ in range(nh): o+=8+28; _n,o=cstr(L,o); k,=struct.unpack_from('<I',L,o); o+=4+8*k
@@ -62,9 +62,9 @@ for f in ('Small','Trees','Ground','Homes'):
             me=mesh(*load(b,int(q)))
             for r in need[nm]: put(me,r[0]/100,-r[1]/100,r[2]/100,*r[3:]); n+=1
         elif nm in('Lawn','Rough'): made[nm]=mesh(*load(b,int(q)))
-near=26; c0=int((E[0]+side*cell/200)/(cell/100)); r0=int((side*cell/200-E[1])/(cell/100)); k=int(near/(cell/100)); g=0
+near=26; c0=int((E[0]+side*cell/200)/(cell/100)); r0=int((side*cell/200-E[1])/(cell/100)); k=0 if ABS else int(near/(cell/100)); g=0
 for r in range(max(r0-k,0),min(r0+k,side)):
     for c in range(max(c0-k,0),min(c0+k,side)):
         v=GR[r,c]
-        if v and math.hypot(r-r0,c-c0)<k: put(made['Lawn' if v==1 else 'Rough'],(c+.5)*cell/100-side*cell/200,side*cell/200-(r+.5)*cell/100,HZ[r,c],rng.integers(4)*90,0,1,rng.uniform(.8,1.2)); g+=1
-print(n,'things',g,'patches of grass'); z=ground(E[0],E[1]); z2=ground(E[3],E[4]); V.cam((E[0],E[1],z+E[2]),(E[3],E[4],z2+E[5]),FOV); V.shot(OUT)
+        if v and math.hypot(r-r0,c-c0)<k: put(made['Lawn' if v==1 else 'Rough'],(c+.5+rng.uniform(-.15,.15))*cell/100-side*cell/200,side*cell/200-(r+.5+rng.uniform(-.15,.15))*cell/100,HZ[r,c],rng.uniform(0,360),0,1.15,rng.uniform(.8,1.2)); g+=1
+print(n,'things',g,'patches of grass'); z,z2=(0,0) if ABS else (ground(E[0],E[1]),ground(E[3],E[4])); V.cam((E[0],E[1],z+E[2]),(E[3],E[4],z2+E[5]),FOV); V.shot(OUT)

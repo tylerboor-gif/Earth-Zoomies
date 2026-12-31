@@ -1,14 +1,14 @@
 # Everything into the plugin's files. usage: assemble.py <content folder> [homes,ground,small,layout]; what is not named is taken from the last run
 import os; os.environ['OPENBLAS_NUM_THREADS']=os.environ['OMP_NUM_THREADS']='1'
-from facade import *; import rules, pack, sys, time, multiprocessing as mp, geopandas as gpd, grass
-OUT=sys.argv[1] if len(sys.argv)>1 else '/tmp/place'; DO=(sys.argv[2] if len(sys.argv)>2 else 'homes,ground,small').split(','); ALT=305.; os.makedirs(OUT,exist_ok=True); SPOT=(-52.,52.); HEAD=0.
+from facade import *; import rules, hints, pack, sys, time, multiprocessing as mp, geopandas as gpd, grass
+OUT=sys.argv[1] if len(sys.argv)>1 else '/tmp/place'; DO=(sys.argv[2] if len(sys.argv)>2 else 'homes,ground,small').split(','); ALT=305.; os.makedirs(OUT,exist_ok=True); ROOF=pickle.load(open(O+'roofcolor.pkl','rb')) if os.path.exists(O+'roofcolor.pkl') else {}; SEEN=pickle.load(open(O+'wallcolor.pkl','rb')) if os.environ.get('SEEN') else {}; SPOT=(-52.,52.); HEAD=0.
 sg=gpd.read_parquet(O+'streets.parquet'); LN=[q for g in sg.geometry[sg['class'].isin(['residential','tertiary','unclassified','service','secondary'])] for q in (g.geoms if hasattr(g,'geoms') else [g])]; TR=shapely.STRtree(LN)
 def front(h):
     p=shapely.Point(h.c); l=LN[TR.nearest(p)]; q=l.interpolate(l.project(p)); d=np.array([q.x,q.y])-h.c; f=h.M.T@d; k=np.argmax(abs(f)); o=np.zeros(2); o[k]=np.sign(f[k]); return o
 def house(a):
     i,r=a
     try:
-        h=Home(r); sp=rules.guess(h,front(h),i); g=rules.build(h,sp,i); 
+        h=Home(r); sp=rules.guess(h,front(h),i,ROOF[i]['rgb'] if i in ROOF else None,SEEN.get(i),hints.of(h)); g=rules.build(h,sp,i); 
         for e in g.values(): e['p']=e['p']-np.array([0,0,h.base],np.float32)
         z=max(float(b.H(np.array([[(b.r[0]+b.r[2])/2,(b.r[1]+b.r[3])/2]])).max()) for b in h.blocks)-h.base; lo=[]
         for b in h.blocks:
@@ -39,7 +39,7 @@ if __name__=='__main__':
                 nm=f'{"Ground" if kind=="ground" else "Water"}_{i}_{j}'; M.append(pack.model(nm,q,fl)); gg.append((nm,kind,0.,[[c[0]*100,-c[1]*100,0,0,0,1,1]],None))
         print('ground',pack.write(OUT+'/Ground.zsm',M)>>20,'MB'); pickle.dump(gg,open(keepg,'wb')); del M,G
     groups+=pickle.load(open(keepg,'rb'))
-    if 'small' in DO: pack.write(OUT+'/Small.zsm',[pack.model('Lawn',grass.patch(300,.055,.0045,1),('nanite','nofield')),pack.model('Rough',grass.patch(170,.32,.006,2,.8,dry=.35),('nanite','nofield'))])
+    if 'small' in DO: pack.write(OUT+'/Small.zsm',[pack.model('Lawn',grass.patch(300,.055,.0045,1),('nanite','nofield')),pack.model('Rough',grass.patch(170,.32,.006,2,.8,dry=.35),('nanite','nofield')),pack.model('Reeds',grass.patch(120,1.35,.017,3,.28,.62,dry=.3),('nanite','nofield'))])
     import place; groups+=place.everything([(d['h'],front(d['h'])) for _,d in D])
     if 'small' in DO: print('trees and small things',pack.write(OUT+'/Trees.zsm',place.models())>>20,'MB')
     # where grass grows: half a metre

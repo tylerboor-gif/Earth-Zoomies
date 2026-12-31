@@ -1,3 +1,4 @@
+import os
 # Writes what the plugin reads: .zsm files of models and layout.bin. Unreal: centimetres, X east, Y south, Z up
 from base import *; import struct, pickle, io
 from pyproj import Transformer, Geod
@@ -26,10 +27,10 @@ def model(name,parts,flags,to=None,uv1=None):
 def write(file,models):
     o=16-4+0; head=8+8*len(models); off=[]; q=head
     for m in models: off.append(q); q+=len(m)
-    with open(file,'wb') as f:
+    with open(file+'.new','wb') as f:     # someone may still be reading the old one
         f.write(struct.pack('<II',0x314d535a,len(models))+struct.pack(f'<{len(models)}Q',*off))
         for m in models: f.write(m)
-    return q
+    os.replace(file+'.new',file); return q
 KIND=dict(ground=0,house=1,tree=2,car=3,prop=4,water=5,fence=6)
 def layout(file,alt,groups,houses,lawn,spot,heading,half=512.):
     """groups: name, kind, reach cm, rows (n,7), data (n,k)"""

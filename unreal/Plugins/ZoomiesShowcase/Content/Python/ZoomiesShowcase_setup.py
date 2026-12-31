@@ -8,6 +8,7 @@ HOME = "/ZoomiesShowcase/Materials"
 MODELS = "/ZoomiesShowcase/Models"
 PLUGIN = Path(__file__).resolve().parents[2]
 FILES = [PLUGIN / "Content" / "Place" / f"{name}.zsm" for name in ("Small", "Trees", "Ground", "Homes")]
+WORDS = {"Small": "grass", "Trees": "tree", "Ground": "ground", "Homes": "house"}
 # The files with the models belong to the version: another place, and everything is made again.
 VERSION = "1-" + "-".join(str(file.stat().st_size) if file.exists() else "0" for file in FILES)
 ART = PLUGIN / "Art"
@@ -527,7 +528,10 @@ def run():
         materials(task)
         for file, count in zip(FILES, counts):
             for first in range(0, count, at_once):
-                task.enter_progress_frame(1, f"{file.stem} {first} of {count}")
+                said = f"{WORDS[file.stem]} {first + 1} of {count}"
+                task.enter_progress_frame(1, said)
+                # The window on the Mac shows the last line that begins like this.
+                unreal.log(f"Earth Zoomies: test area, {said}")
                 trouble = unreal.ZoomiesShowcaseMaker.make_models(str(file), MODELS, HOME, first, at_once)
                 if trouble:
                     raise RuntimeError(trouble)

@@ -44,8 +44,14 @@ for c,l in lines:                          # how wide, and how far beside its li
         if ends[k]==1 and abs(pe).max()<EXT-8 and c!='service' and min((o.distance(Point(pe)) for _,o in lines if o is not l),default=99)>9:
             i,j=int((pe[0]+EXT)/r),int((EXT-pe[1])/r); z=int(13/r); sub=dist[max(j-z,0):j+z,max(i-z,0):i+z]; jj,ii=np.unravel_index(np.argmax(sub),sub.shape); R0=sub.max(); cc=np.array([(ii+max(i-z,0)+.5)*r-EXT,EXT-(jj+max(j-z,0)+.5)*r])
             if R0>w/2*1.3: T.append(Point(cc).buffer(R0+.15,quad_segs=24)); T.append(LineString([pe+n[0]*0,cc]).buffer(w/2))
-R=unary_union(T); isl=trace(~road&(cv2.dilate(road.astype(np.uint8),np.ones((3,3)))>=0),1.2); isl=[q for q in polys(isl) if 6<q.area<900]; R=R.buffer(5,quad_segs=8).buffer(-5,quad_segs=8)
-rest=cv2.morphologyEx((road&(fill(R.buffer(1.3))==0)).astype(np.uint8),cv2.MORPH_OPEN,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(13,13)))>0
+R=unary_union(T);  R=R.buffer(5,quad_segs=8).buffer(-5,quad_segs=8)
+# parked cars are street, too: those the laser saw, then small holes full of something else than grass
+rd=road.copy(); near_=cv2.blur(road.astype(np.float32),(25,25))
+for c_ in np.load(O+'cars.npy'):
+    if at(near_,c_[:2])[0]<.3: continue
+    d_=np.array([np.cos(c_[2]),np.sin(c_[2])]); o_=np.array([-d_[1],d_[0]]); u_,v_=max(c_[3],4.4)/2+.5,1.4; rd|=fill(Polygon([c_[:2]+d_*a+o_*b for a,b in ((u_,v_),(-u_,v_),(-u_,-v_),(u_,-v_))]))>0
+rd&=~hm; rd=cv2.morphologyEx(rd.astype(np.uint8),cv2.MORPH_CLOSE,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(7,7)))>0; rd&=~hm; n_,l_,s_c,_=cv2.connectedComponentsWithStats((~rd&~hm).astype(np.uint8),connectivity=4); m_=np.bincount(l_.ravel(),conc.ravel().astype(float),n_)/np.maximum(s_c[:,4],1); g_=(s_c[:,4]*r*r<7)|((s_c[:,4]*r*r<34)&(m_>.22)); g_[0]=False; rd|=g_[l_]&~hm
+rest=cv2.morphologyEx((rd&(fill(R.buffer(1.3))==0)).astype(np.uint8),cv2.MORPH_OPEN,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(13,13)))>0
 def straight(g,axes,tol=.45,turn=16):
     """edges that nearly follow one of the axes follow it; then the corners are where edges meet"""
     g=g.simplify(tol)
@@ -70,39 +76,18 @@ def clean(U,lo,tol=.45):
     for q in polys(U,lo):
         p=np.array(q.representative_point().coords[0]); d,i=HK.query(p); ax=[HT[i]] if d<45 else []; ax=ax+[street_dir(p)]; s=straight(q,ax,tol); out.append(s if s.is_valid and s.intersection(q).area/max(s.union(q).area,1e-6)>.8 else q.simplify(tol*.6))
     return out
-lots=clean(trace(rest,1.5).buffer(1.),110,.8); R=unary_union([R,*[q.buffer(.9) for q in lots]]).buffer(1.5).buffer(-1.5)
-R=unary_union([Polygon(q.exterior,[h for h in q.interiors if Polygon(h).area>2500 or road[fill(Polygon(h))>0].mean()<.2]) for q in polys(R)]); isl=[q.convex_hull if q.area/q.convex_hull.area>.72 else q for q in isl]; R=R.difference(unary_union([q.buffer(2,quad_segs=6).buffer(-2) for q in isl if q.representative_point().within(R) and at(road,np.array(q.representative_point().coords[0]))[0]==0]+[shapely.Polygon()])).intersection(ALL); R=unary_union([Polygon(q.exterior,[h for h in q.interiors if Polygon(h).area>7]) for q in polys(R,30)])
+lots=[q.simplify(.25) for q in polys(trace(rest,1.6).buffer(1.,quad_segs=4),110)]; R=unary_union([R,*[q.buffer(.9) for q in lots]]).buffer(1.5).buffer(-1.5)
+isl=[q for q in polys(trace(~rd&~hm,1.2)) if 6<q.area<900]; R=unary_union([Polygon(q.exterior,[h for h in q.interiors if Polygon(h).area>2500 or rd[fill(Polygon(h))>0].mean()<.2]) for q in polys(R)]); isl=[q.convex_hull if q.area/q.convex_hull.area>.72 else q for q in isl]; R=R.difference(unary_union([q.buffer(2,quad_segs=6).buffer(-2) for q in isl if q.representative_point().within(R) and at(rd,np.array(q.representative_point().coords[0]))[0]==0]+[shapely.Polygon()])).intersection(ALL); R=unary_union([Polygon(q.exterior,[h for h in q.interiors if Polygon(h).area>7]) for q in polys(R,30)])
 mR=fill(R)>0; hit=(mR&road).sum()/max((mR|road).sum(),1); print('streets',len(W),'agree with the photo',round(float(hit),3),round(time.time()-t0)); print({c:np.round(np.percentile([w for k,w in W if k==c],[10,50,90]),1).tolist() for c in set(k for k,_ in W)})
-# walks: the best distance from the kerb for each street, then where along it there is one
+# walks along the kerbs and across the greens
 dR=cv2.distanceTransform((~mR).astype(np.uint8),cv2.DIST_L2,5)*r; pave=(conc|(road&~mR))&~hm; WALK=[]; seg=TR
 P=[];S=[]
 for q in polys(R):
     for ring in [q.exterior]:
         s=np.arange(0,ring.length,1.); P.append(np.array([ring.interpolate(v).coords[0] for v in s])); S.append(len(s))
-P=np.concatenate(P); near=np.array([TR.nearest(Point(p)) for p in P]); cls=[lines[i][0] for i in near]; side=np.array([np.sign(np.cross(*(np.r_[np.array(SL[i].interpolate(min(SL[i].project(Point(p))+1,SL[i].length)).coords[0])-np.array(SL[i].interpolate(max(SL[i].project(Point(p))-1,0)).coords[0]),0],np.r_[p-np.array(SL[i].interpolate(SL[i].project(Point(p))).coords[0]),0]))[2]) for p,i in zip(P,near)]); 
-k0=0; bins=np.arange(.9,6.01,.25)
-def runs(on,lo,hi):
-    """closes gaps under hi samples, then drops runs under lo; the line is a ring"""
-    on=on.copy()
-    for v,k in ((False,hi),(True,lo)):
-        ch=np.flatnonzero(np.diff(np.r_[on[-1],on].astype(int))!=0)
-        if len(ch)<2: continue
-        for a,b in zip(ch,np.r_[ch[1:],ch[0]+len(on)]):
-            if on[a]==v and b-a<k: on[np.arange(a,b)%len(on)]=not v
-    return on
-from scipy.ndimage import gaussian_filter1d, median_filter
-for n_ in S:
-    p=P[k0:k0+n_]; k0+=n_
-    if n_<60: continue
-    t=np.roll(p,-3,0)-np.roll(p,3,0); t/=np.maximum(np.hypot(*t.T),1e-6)[:,None]; o=np.c_[t[:,1],-t[:,0]]; test=p+o*.8; o=np.where((at(mR,test)>0)[:,None],-o,o); occ=np.stack([at(pave,p+o*d) for d in bins],1).astype(float); far=np.stack([at(mR,p+o*d) for d in bins],1); occ=np.where(far>0,0,occ)
-    sm=gaussian_filter1d(occ,11,axis=0,mode='wrap'); K=len(bins)-4; w=np.stack([sm[:,b:b+5].mean(1)-(.5*sm[:,b-2:b].mean(1) if b>1 else 0)-(.35*sm[:,b+5:b+8].mean(1) if b+6<len(bins) else 0) for b in range(K)],1); best=median_filter(w.argmax(1),41,mode='wrap'); sc=w[np.arange(n_),best]; on=runs((sc>.19)&(bins[best]>1.),30,30); d0=gaussian_filter1d(median_filter(bins[best],31,mode='wrap'),4,mode='wrap'); inn=p+o*d0[:,None]; out=p+o*(d0+1.4)[:,None]
-    if not on.any(): continue
-    ch=np.flatnonzero(np.diff(np.r_[on[-1],on].astype(int))!=0); sp=[(a,b) for a,b in zip(ch,np.r_[ch[1:],ch[0]+n_]) if on[a]] if len(ch) else [(0,n_+1)]; sp=[(a,b) for a,b in sp if np.median(d0[np.arange(a,b)%n_])>1.2 and np.median(sc[np.arange(a,b)%n_])>.25]
-    for a,b in sp:
-        j=np.arange(a,b)%n_
-        for q in range(0,len(j)-1,12):
-            e=j[q:q+13]; g=Polygon(np.r_[inn[e],out[e][::-1]]).buffer(0)
-            if g.area<60: WALK.append(g.buffer(.02))
+P=np.concatenate(P)
+import walks; foot=[q for g in sg.geometry[sg['class']=='footway'] for q in (g.geoms if hasattr(g,'geoms') else [g])]
+SW,FP=walks.find(R.simplify(.04),foot,np.load(O+'mosaic.npy'),cv2.GaussianBlur((conc&~hm).astype(np.float32),(0,0),.6)); WALK=[g for g,_,_ in SW+FP]; print('sidewalks',round(sum(g[1] for g in SW)),'m, footpaths',round(sum(g[1] for g in FP)),'m')
 WALK=unary_union(WALK+[shapely.Polygon()]).buffer(.6).buffer(-.6); print('walks',round(WALK.area/1.4),'m',round(time.time()-t0))
 # what is left: drives, patios, front walks
 left=pave&(fill(unary_union([R.buffer(.1),WALK.buffer(.35)]))==0); left=cv2.morphologyEx(left.astype(np.uint8),cv2.MORPH_CLOSE,np.ones((3,3),np.uint8)); wide=cv2.morphologyEx(left,cv2.MORPH_OPEN,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(9,9)))>0; wide=cv2.dilate(wide.astype(np.uint8),np.ones((3,3)))>0; wide&=left>0
@@ -120,6 +105,8 @@ def quad(q,p0,d):
         i,j=np.triu_indices(len(us),4); b=float(np.clip(np.median((v[j]-v[i])/(us[j]-us[i])),-.3,.3)); b=0. if abs(b)<.07 else b; f.append((np.median(v-b*us),b))
     (a0,b0),(a1,b1)=f; w=lambda u:(a1+b1*u)-(a0+b0*u)
     if min(w(0),w(u1))<2.4 or w(u1)>13: return None
+    m=p0+d*u1+o*(a0+b0*u1+a1+b1*u1)/2; t=np.arange(0,7.5,.25); k=np.flatnonzero(at(dH,m+d*t[:,None])<.35); g=np.flatnonzero(at(mR,m+d*t[:,None])>0)   # shade or a parked car hides its end: a drive goes on to the garage
+    if len(k) and not (len(g) and g[0]<k[0]): u1+=t[k[0]]+.25
     return Polygon([p0+d*u+o*(a+b*u) for u,a,b in ((-.3,a0,b0),(u1,a0,b0),(u1,a1,b1),(-.3,a1,b1))]).buffer(0)
 dt=lambda g:cv2.distanceTransform((fill(g)==0).astype(np.uint8),cv2.DIST_L2,5)*r
 dT,dH,dRo=dt(touch),dt(HB),dt(R); mind=lambda d,q:float(at(d,shapely.get_coordinates(q.exterior)).min()); KP=cKDTree(P); keep=[]; low=0; nq=0
@@ -138,7 +125,7 @@ for q in clean(trace(wide,1.2),5):
         if z.intersection(q).area/z.union(q).area>.6: done=z
     keep.append(done if done is not None else q.buffer(-.6).buffer(.6))
 DR=unary_union([k for k in keep if not k.is_empty]+[shapely.Polygon()]); print('drives with straight sides',nq,'of',len(keep))
-thin=(left>0)&(fill(DR.buffer(.45))==0); n,l,s_,_=cv2.connectedComponentsWithStats(thin.astype(np.uint8)); thin=(s_[:,4]*r*r>2.2)[l]&(l>0); sk=skeletonize(thin); FW=[]; nb=cv2.filter2D(sk.astype(np.uint8),-1,np.array([[1,1,1],[1,0,1],[1,1,1]],np.uint8))*sk; js,is_=np.nonzero(sk); idx={(a,b) for a,b in zip(js,is_)}; seen=set()
+thin=(left>0)&(fill(DR.buffer(.45))==0); n,l,s_,_=cv2.connectedComponentsWithStats(thin.astype(np.uint8)); thin=(s_[:,4]*r*r>2.2)[l]&(l>0); sk=skeletonize(thin); FW=[]; FL=[]; nb=cv2.filter2D(sk.astype(np.uint8),-1,np.array([[1,1,1],[1,0,1],[1,1,1]],np.uint8))*sk; js,is_=np.nonzero(sk); idx={(a,b) for a,b in zip(js,is_)}; seen=set()
 def go(a,b):
     path=[a,b]; seen.add((a,b)); seen.add((b,a))
     while nb[b]==2:
@@ -160,11 +147,12 @@ for a in [q for q in idx if nb[q]!=2]:
                 if g.length<2.6 or not all(e) or not pv or hug>.6: continue
                 c=np.array(g.coords)
                 for _ in range(2): c=np.r_[c[:1],np.stack([c[:-1]*.75+c[1:]*.25,c[:-1]*.25+c[1:]*.75],1).reshape(-1,2),c[-1:]]
-                d0,d1=c[0]-c[1],c[-1]-c[-2]; c[0]+=d0/max(np.hypot(*d0),1e-6)*.9; c[-1]+=d1/max(np.hypot(*d1),1e-6)*.9; FW.append(LineString(c).buffer(.56,cap_style='flat'))
-C=unary_union([WALK,DR.buffer(.02),*FW]); C=C.buffer(.35).buffer(-.35)                       # no slits between a drive and the walk it crosses
+                d0,d1=c[0]-c[1],c[-1]-c[-2]; c[0]+=d0/max(np.hypot(*d0),1e-6)*.9; c[-1]+=d1/max(np.hypot(*d1),1e-6)*.9; FW.append(LineString(c).buffer(.56,cap_style='flat')); FL.append(np.array(c))
+far=lambda g:max((float(at(dT,shapely.get_coordinates(shapely.segmentize(q,.5))).max()) for q in polys(g)),default=0.)>1.45
+C=unary_union([WALK,*[q.buffer(.02) for q in polys(DR) if far(q)],*[q for q in FW if far(q)]]); C=C.buffer(.35).buffer(-.35)   # what never leaves the kerb or the walk is the gutter;                       # no slits between a drive and the walk it crosses
 C=unary_union([C,*[q.convex_hull for q in polys(DR.buffer(1.2).intersection(R.buffer(1.4)).difference(R).buffer(-.25),.6)]])
 C=C.difference(R.buffer(.12)).difference(HB.buffer(-.3)).buffer(-.06).buffer(.06); C=unary_union([Polygon(q.exterior,[h for h in q.interiors if Polygon(h).area>.6]) for q in polys(C,2)]); C=C.intersection(ALL); mC=fill(C)>0; mC&=~hm; print('concrete agrees',round(float((mC&conc).sum()/max((mC|conc).sum(),1)),3),'left out',low,'front walks',len(FW),round(time.time()-t0))
-pickle.dump(dict(R=R,C=C),open(O+'plan.pkl','wb')); np.savez_compressed(O+'plan.npz',road=np.packbits(mR),conc=np.packbits(mC&~mR))
+pickle.dump(dict(R=R,C=C,D=[q for q in keep if not q.is_empty and q.is_valid],F=FL),open(O+'plan.pkl','wb')); np.savez_compressed(O+'plan.npz',road=np.packbits(mR),conc=np.packbits(mC&~mR))
 A=np.load(O+'mosaic.npy',mmap_mode='r'); x0,y0,S_=[float(v) for v in (sys.argv[1:4] or (60,-200,200))]; a=int((x0+512)*8); b=int((512-y0)*8); k=int(S_*8); im=cv2.resize(np.array(A[b:b+k,a:a+k,::-1]),(1300,1300)); f=1300/S_
 for g,c in ((R,(0,220,255)),(C,(255,120,40))):
     for q in polys(g.intersection(box(x0-5,y0-S_-5,x0+S_+5,y0+5))):
