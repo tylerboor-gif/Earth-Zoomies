@@ -110,6 +110,25 @@ int main()
 		CHECK(same);
 	}
 	{
+		// With the upper floor down on it, the lower one can't stand on two walls: no heap hangs in the air.
+		Building b(houses::gabled());
+		int upper = 0, lower = 0;
+		uint32_t seed = 0;
+		for (bool fell = false; upper < 60 && !fell; upper++)
+		{
+			const float lap = std::fmod(float(upper) * 1.5f, 44.0f);
+			fell = b.strike(lap < 13 ? Hit{{lap, 0, 4.6f}, {0, -1, 0}, 1.1f, seed++} : lap < 22 ? Hit{{13, lap - 13, 4.6f}, {1, 0, 0}, 1.1f, seed++}
+				: lap < 35 ? Hit{{35 - lap, 9, 4.6f}, {0, 1, 0}, 1.1f, seed++} : Hit{{0, 44 - lap, 4.6f}, {-1, 0, 0}, 1.1f, seed++}).collapsed;
+		}
+		CHECK(upper < 60);
+		for (bool fell = false; lower < 40 && !fell; lower++) fell = b.strike({{std::fmod(float(lower) * 1.5f, 13.0f), 0, 1.4f}, {0, -1, 0}, 1.1f, seed++}).collapsed;
+		printf("upper floor: fell after %d hits, the lower one after %d more\n", upper, lower);
+		CHECK(lower < 12);
+		float top = 0;
+		for (const Block& k : b.blocks()) for (const Tri& t : k.soup) top = std::max(top, t.a.p.z);
+		CHECK(top < 4.5f);
+	}
+	{
 		// Cutting round the ground floor brings the house down.
 		Building b(houses::gabled());
 		bool fell = false;

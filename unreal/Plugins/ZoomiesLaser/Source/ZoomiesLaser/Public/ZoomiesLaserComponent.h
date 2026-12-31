@@ -72,5 +72,7 @@ private:
 	float HintWait = 0.f;
 	float HintSeen = 0.f;
 	float Loud = -1.f;
+	FRotator LastLook = FRotator::ZeroRotator;
+	FVector LastEye = FVector::ZeroVector; // from him
 	float Glow = 0.f; // rises and fades, so switching isn't abrupt
 };

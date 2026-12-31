@@ -886,7 +886,7 @@ bool Building::giveWay(Result& out, uint32_t seed)
 		const float share = left[i][0] / whole[i][0];
 		// Which way what is left leans, as a share of the building's own size.
 		const float dx = (left[i][1] / left[i][0] - whole[i][1] / whole[i][0]) / wide, dy = (left[i][2] / left[i][0] - whole[i][2] / whole[i][0]) / deep;
-		if (share < 0.45f || (share < 0.75f && dx * dx + dy * dy > 0.2f * 0.2f)) weak = int(i);
+		if (share < (loaded ? 0.65f : 0.45f) || (share < (loaded ? 0.85f : 0.75f) && dx * dx + dy * dy > (loaded ? 0.14f * 0.14f : 0.2f * 0.2f))) weak = int(i);
 	}
 	const bool spent = struck >= MaxStrikes || triangles() > limit;
 	if (weak < 0 && !spent) return false;
@@ -974,13 +974,14 @@ bool Building::giveWay(Result& out, uint32_t seed)
 	out.collapsed = true;
 	out.fellFrom = z;
 	refresh();
-	whole = left; // what stands now is the new measure
 	// The stubs of this storey carry nothing, so they can't give way.
-	for (int i = 0; i <= weak && size_t(i) < whole.size(); i++)
-		if (i == weak || float(i) * storey + base > z) whole[size_t(i)] = {{0, 0, 0}};
+	for (size_t i = size_t(weak); i < whole.size(); i++) whole[i] = {{0, 0, 0}};
+	loaded = weak <= 2;
 	hi.z = std::min(hi.z, z + storey);
 	struck = 0;
 	dropLoose(out, seed + 1);
+	// All that came down on the floor below may be too much for what is left of its walls.
+	if (weak > 0 && loaded) giveWay(out, seed + 2);
 	return true;
 }
 

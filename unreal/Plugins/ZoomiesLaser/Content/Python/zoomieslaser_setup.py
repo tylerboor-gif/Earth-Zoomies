@@ -4,7 +4,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 9
+VERSION = 10
 MATERIALS = "/ZoomiesLaser/Materials"
 SOUNDS = "/ZoomiesLaser/Sounds"
 EFFECTS = "/ZoomiesLaser/Effects"
@@ -249,6 +249,23 @@ def beam(name, rgb, strength, blend, near, far):
     g.done()
 
 
+# A small hot point with uneven rays that flicker, not a ball.
+GLARE = """float2 Off = Out.xy;
+float Far = length(Off), Turn = atan2(Off.y, Off.x), Beat = floor(Now * 24.0f);
+float Ray = sin(Turn * 3.0f + Beat * 1.7f) * 0.5f + sin(Turn * 7.0f - Beat * 2.9f) * 0.3f + sin(Turn * 13.0f + Beat * 4.1f) * 0.2f;
+float Edge = 0.62f + 0.38f * Ray;
+return pow(saturate(1.0f - Far / Edge), 2.5f) + exp(-Far * Far * 60.0f);"""
+
+
+def glare(name, rgb, strength):
+    g = Graph(name, shading_model=unreal.MaterialShadingModel.MSM_UNLIT, blend_mode=unreal.BlendMode.BLEND_ADDITIVE)
+    seen = g.node("Transform", {"": g.node("PixelNormalWS")}, transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD,
+                  transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_VIEW)
+    g.out(MP.MP_OPACITY, g.code(GLARE, 1, Out=seen, Now=g.node("Time")))
+    g.out(MP.MP_EMISSIVE_COLOR, g.glow(g.times(g.color(*rgb), strength)))
+    g.done()
+
+
 def glowing(name, rgb, strength, blend, sharp=None, opacity=1.0, instanced=False):
     settings = dict(shading_model=unreal.MaterialShadingModel.MSM_UNLIT, blend_mode=blend)
     if instanced:
@@ -359,7 +376,7 @@ def materials():
     add, opaque = unreal.BlendMode.BLEND_ADDITIVE, unreal.BlendMode.BLEND_OPAQUE
     beam("M_LaserCore", (1.0, 0.42, 0.32), 12.0, opaque, 0.45, 0.0011)
     beam("M_LaserHalo", (1.0, 0.03, 0.015), 2.5, add, 2.5, 0.007)
-    glowing("M_LaserFlare", (1.0, 0.25, 0.08), 6.0, add, sharp=4.0)
+    glare("M_LaserFlare", (1.0, 0.3, 0.1), 5.0)
     glowing("M_LaserSpark", (1.0, 0.45, 0.1), 8.0, opaque, instanced=True)
     sheets = pictures()
     cloud("M_LaserPuff", sheets["Puff"], burns=False)

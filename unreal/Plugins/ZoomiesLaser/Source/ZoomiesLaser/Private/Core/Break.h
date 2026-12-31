@@ -198,6 +198,7 @@ private:
 	float base = 0, eave = 0, storey = 3, cell = 0.6f;
 	V3 lo, hi;
 	int struck = 0;
+	bool loaded = false;   // a heap of what stood above lies on it
 	Land land;
 	std::array<float, 3> wallTint{{0.6f, 0.55f, 0.5f}};
 	bool masonry = false;
