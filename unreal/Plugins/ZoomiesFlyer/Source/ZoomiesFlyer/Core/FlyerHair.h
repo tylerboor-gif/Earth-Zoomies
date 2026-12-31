@@ -178,24 +178,29 @@ class Hair {
 };
 
 /**
- * A lock of hair in a fall, for a camera at his eyes: now and then a gust throws it into the edge of the picture.
- * Metres from the eyes: x to the side it hangs on (side is 1 or -1), y ahead, z up.
+ * A strand of hair in a fall, for a camera at his eyes: now and then a gust whips it into the edge of the picture.
+ * Even numbers hang on his left, odd ones on his right. Metres from the eyes: x to his left, y ahead, z up.
  */
-inline std::array<Point, Hair::Joints> looseLock(double clock, double side) {
+constexpr int LooseLocks = 6;
+
+inline std::array<Point, Hair::Joints> looseLock(double clock, int number) {
   constexpr double Link = 0.078;
-  const double seed = side > 0 ? 0.0 : 31.7;
-  const auto gust = [seed](double t) {
-    const double v = std::sin(t * 2.3 + seed) * 0.6 + std::sin(t * 3.7 + seed * 2) * 0.4;
-    const double s = std::clamp((v - 0.05) / 0.5, 0.0, 1.0);
+  const double side = number % 2 ? -1.0 : 1.0;
+  const int row = number / 2;  // 0 hangs at his temple, the next ones nearer the parting
+  const double seed = number * 13.7, haste = 1.0 + 0.13 * row;
+  // Each lock blows on its own, and most of the time not at all.
+  const auto gust = [seed, haste](double t) {
+    const double v = std::sin(t * 2.3 * haste + seed) * 0.6 + std::sin(t * 3.7 * haste + seed * 2) * 0.4;
+    const double s = std::clamp((v - 0.25) / 0.45, 0.0, 1.0);
     return s * s * (3 - 2 * s);
   };
   std::array<Point, Hair::Joints> lock;
-  lock[0] = {side * 0.15, -0.02, 0.085};
+  lock[0] = {side * (0.15 - 0.035 * row), -0.02, 0.085 + 0.02 * row};
   for (int j = 1; j < Hair::Joints; j++) {
     // The tip follows late, and flutters most.
     const double late = clock - j * 0.07, blown = gust(late);
-    const double turn = (1 - blown) * -1.9 + blown * (0.04 + 0.07 * j);  // 0 is straight ahead, more is inward
-    const double lift = 0.75 * (1 - blown) - 0.12 * blown + 0.09 * j * std::sin(late * 21 + seed);
+    const double turn = (1 - blown) * -1.9 + blown * (0.04 + (0.07 - 0.03 * row) * j);  // 0 is straight ahead, more is inward
+    const double lift = 0.75 * (1 - blown) - (0.12 - 0.06 * row) * blown + 0.09 * j * std::sin(late * (21 + 3 * row) + seed);
     lock[j] = lock[j - 1] + Point{-side * std::sin(turn) * std::cos(lift), std::cos(turn) * std::cos(lift), std::sin(lift)} * Link;
   }
   return lock;
