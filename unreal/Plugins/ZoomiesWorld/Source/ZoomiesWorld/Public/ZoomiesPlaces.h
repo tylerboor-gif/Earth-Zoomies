@@ -33,6 +33,8 @@ public:
 
 	/** For the opening drop: starts on this place before the player gets there. */
 	void PrepareFor(double Lon, double Lat);
+	/** No grass grows here any more, such as in a crater. World position and centimetres. */
+	void Flatten(const FVector& Where, float Radius);
 	/** False takes all homes and streets down and asks for none, true starts again. For a ground that brings its own houses, such as Google's. */
 	void SetWanted(bool bNow);
 	/** From 0 to 1: how far the homes, streets and ground of this place are. 1: he can land there. */

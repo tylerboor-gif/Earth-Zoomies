@@ -5,7 +5,7 @@ import { areaOf, coverByte, furnish, parapet } from './roofs.js'
 import { gableDress, homeWall, otherWall } from './openings.js'
 
 /** What a surface is made of. The Unreal side has one material for each, in this order, so only ever add at the end. */
-export const SLOTS = ['Siding', 'Battens', 'Shakes', 'Brick', 'Stone', 'Stucco', 'Concrete', 'Tile', 'Metal', 'Barn', 'Foundation', 'Trim', 'Glass', 'Door', 'RoofShingle', 'RoofTile', 'RoofMetal', 'RoofFlat', 'Facade', 'Paving', 'Soil', 'Ground', 'Bark', 'Leaves', 'TreeFar', 'Enamel', 'CarPaint', 'CarSkin', 'CarPanel', 'CarGlass', 'Wire', 'Water', 'Sign']
+export const SLOTS = ['Siding', 'Battens', 'Shakes', 'Brick', 'Stone', 'Stucco', 'Concrete', 'Tile', 'Metal', 'Barn', 'Foundation', 'Trim', 'Glass', 'Door', 'RoofShingle', 'RoofTile', 'RoofMetal', 'RoofFlat', 'Facade', 'Paving', 'Soil', 'Ground', 'Bark', 'Leaves', 'TreeFar', 'Enamel', 'CarPaint', 'CarSkin', 'CarPanel', 'CarGlass', 'Wire', 'Water', 'Sign', 'Grass']
 const SLOT = Object.fromEntries(SLOTS.map((name, i) => [name, i]))
 const clamp = (value, min, max) => Math.max(min, Math.min(value, max))
 const byte = value => clamp(Math.round(value), 0, 255)
@@ -313,6 +313,27 @@ function drawWall(skin, wall, detail) {
 }
 const type = hole => hole.type !== 'window'
 
+/** The side of a small stand, a ticket hall or a park kiosk: panels below, glass between posts, and a board that reaches out under the roof. */
+function drawStand(skin, corners, n, colour, seed, detail) {
+  const [a, b] = corners, easel = new Easel(skin, { corners, n }, detail), wide = easel.width, foot = Math.min(a.v, b.v), top = Math.max(...corners.map(({ v }) => v)), head = Math.min(2.45, top - .5), sill = .78, bays = Math.max(1, Math.round(wide / 1.35)), bay = wide / bays
+  const door = wide > 2.4 ? Math.floor(seed * bays) : -1, dark = shade(colour, .8), pale = shade(colour, 1.12)
+  for (let i = 0; i < bays; i++) {
+    const from = i === door ? .06 : sill
+    easel.rect('Trim', i * bay, (i + 1) * bay, foot, from, 0, dark)
+    easel.rect('Glass', i * bay, (i + 1) * bay, from, head, 0, [Math.round((seed * 7.3 + i * .37) % 1 * 255), byte(bay * 40), byte((head - from) * 40)], { extra: 1, uv: [[-bay / 2, -(head - from) / 2], [bay / 2, -(head - from) / 2], [bay / 2, (head - from) / 2], [-bay / 2, (head - from) / 2]] })
+  }
+  easel.rect('Trim', 0, wide, head, top, 0, colour)
+  if (detail <= 0) return
+  for (let i = 0; i <= bays; i++) easel.box('Trim', Math.max(0, i * bay - .045), Math.min(wide, i * bay + .045), 0, head, 0, .05, colour)
+  for (let i = 0; i < bays; i++) if (i !== door) {
+    easel.box('Trim', i * bay + .045, (i + 1) * bay - .045, sill - .04, sill + .03, 0, .07, pale)
+    easel.box('Trim', i * bay + .14, (i + 1) * bay - .14, .16, sill - .14, 0, .02, colour)
+  } else easel.box('Trim', i * bay + bay - .16, i * bay + bay - .12, .85, 1.25, 0, .07, [196, 196, 190])
+  easel.box('Trim', 0, wide, head, head + .07, 0, .07, pale)
+  easel.box('Trim', -.22, wide + .22, top - .26, top - .08, 0, .22, colour)
+  easel.box('Trim', -.27, wide + .27, top - .08, top, 0, .27, pale)
+}
+
 function drawGable(skin, { corners, ...one }, detail) {
   const look = gableDress({ ...one, width: corners[0].width, top: corners[0].top }), points = corners.map(({ p }) => p)
   skin.face(look.slot, points, one.n, corners.map(({ u, v }) => [u, v]), one.colour)
@@ -428,6 +449,13 @@ export function skinOf(mesh, range, detail, wires) {
       : kind === 14 ? 'Glass' : kind === 10 ? 'Metal' : kind === 3 ? 'Stucco' : 'Concrete')
     // Without its photograph the browser game lifts shingles by the same share.
     const paint = kind === 20 ? shade(colour, 1.3) : colour
+    if (kind === 15 && building && detail > BARE && corners.length === 4 && Math.abs(n[2]) < .02) {
+      const [low, high] = [Math.min, Math.max].map(pick => pick(...corners.map(({ v }) => v))), [a, b] = corners
+      if (low < .3 && high > 2.6 && high < 7 && Math.abs(a.p[2] - b.p[2]) < .01 && Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1]) > .9) {
+        drawStand(skin, corners, n, colour, Math.abs(Math.sin(a.p[0] * 3.7 + a.p[1] * 9.1) * 437.5) % 1, detail)
+        continue
+      }
+    }
     // Panels are given in the order of their corners, whichever way they face.
     const points = corners.map(({ p }) => p), uvs = corners.map(({ p, u, v }) => u || v ? [u, v] : [p[0] + p[1], p[2]])
     // Shingles and tiles take the colour of this roof from the photo, which keeps it as one patch under the house.

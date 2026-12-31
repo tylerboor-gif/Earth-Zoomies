@@ -14,6 +14,7 @@
 #include "ZoomiesInput.h"
 #include "ZoomiesLaserComponent.h"
 #include "ZoomiesMusic.h"
+#include "ZoomiesPlaces.h"
 #include "ZoomiesPortals.h"
 #include "ZoomiesSettings.h"
 #include "ZoomiesStage.h"
@@ -278,8 +279,11 @@ void AZoomiesFlyer::Tick(float Seconds)
 	LookForWater();
 }
 
-void AZoomiesFlyer::HearEvent(EZoomiesEvent Event, FVector, FVector, double, double Strength)
+void AZoomiesFlyer::HearEvent(EZoomiesEvent Event, FVector Location, FVector, double, double Strength)
 {
+	// As far as the outer ring of broken slabs reaches (ImpactFx::slam). Grass would grow through them.
+	UZoomiesPlaces* Places = Event == EZoomiesEvent::HeroLanding ? UZoomiesPlaces::Get(this) : nullptr;
+	if (Places) Places->Flatten(Location, static_cast<float>(FMath::Lerp(210.0, 430.0, FMath::Clamp(Strength, 0.0, 1.0))));
 	const bool bLoud = Event == EZoomiesEvent::SonicBoom || Event == EZoomiesEvent::HypersonicSurge
 		|| Event == EZoomiesEvent::HeroLanding || Event == EZoomiesEvent::Knockback || Event == EZoomiesEvent::Smash;
 	UZoomiesMusic* Music = bLoud ? UZoomiesMusic::Get(this) : nullptr;

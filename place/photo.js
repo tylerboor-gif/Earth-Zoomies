@@ -3,7 +3,8 @@
 import './shims.js'
 import { EMPTY_BYTES, photoSource } from '../src/aerial-tiles.js'
 import { SATELLITE_URL } from '../src/satellite.js'
-import { setClaims } from './claims.js'
+import { claimed, setClaims } from './claims.js'
+import { layLawns } from './grass.js'
 import { latOf, load, ZOOM } from './load.js'
 import { models, trees } from './trees.js'
 import { clearYards, grade } from './yards.js'
@@ -170,7 +171,13 @@ self.onmessage = async ({ data: { id, op, x, y, zoom, ...job } }) => {
     }
     const source = photoSource(latOf(y + .5), lonOf(x + .5)), american = source?.id === 'us'
     const { size, pixels, share, drives, walks } = zoom < 18 ? await sheetOf(x, y, zoom) : american ? await archive(x, y, job.land) : await survey(source, x, y, source ? zoom : ZOOM)
-    self.postMessage({ id, op, x, y, zoom, size, share, pixels, drives, walks })
+    let lawn
+    if (job.land) {
+      const began = performance.now(), wide = job.land.wide, deep = wide * (latOf(y) - latOf(y + 1)) / (360 / 2 ** ZOOM) / Math.cos(latOf(y + .5) * Math.PI / 180)
+      lawn = layLawns({ size, pixels }, { ...job.land, deep }, claimed({ x, y, wide, deep }))
+      console.log(`Lawns of ${x}/${y} in ${Math.round(performance.now() - began)} ms.`)
+    }
+    self.postMessage({ id, op, x, y, zoom, size, share, pixels, drives, walks, lawn })
   } catch (error) {
     self.postMessage({ id, op, x, y, zoom, error: error.message })
   }

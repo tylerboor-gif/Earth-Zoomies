@@ -319,7 +319,7 @@ void AZoomiesTile::Dress()
 
 void AZoomiesTile::Paint(UStaticMeshComponent* Component)
 {
-	static const FName Pictured[] = { TEXT("Ground"), TEXT("RoofFlat"), TEXT("RoofShingle"), TEXT("RoofTile"), TEXT("Paving") };
+	static const FName Pictured[] = { TEXT("Ground"), TEXT("RoofFlat"), TEXT("RoofShingle"), TEXT("RoofTile"), TEXT("Paving"), TEXT("Grass") };
 	for (const FName& Slot : Pictured)
 	{
 		const int32 Index = Component->GetMaterialIndex(Slot);
@@ -403,6 +403,13 @@ void AZoomiesTile::Forget(FBlock& Block)
 		Near.Remove(Building);
 	}
 	Block.bAskedFull = false;
+}
+
+void AZoomiesTile::Grow(const FVector& Player, const FZoomiesKinds& Kinds)
+{
+	// Without the photograph it would not have the colour of its lawn.
+	if (!Place_ || !Photo || PhotoSize <= 2048 || Kinds.Grass.Num() != FZoomiesLawn::Forms) return;
+	Lawn.Grow(*this, *Place_, GetActorTransform().InverseTransformPosition(Player), Kinds.Grass, [this](UStaticMeshComponent* Component) { Paint(Component); });
 }
 
 void AZoomiesTile::Work(double Until, const FZoomiesKinds& Kinds)

@@ -28,7 +28,8 @@ namespace ZoomiesSkyParts
 	/** What each step of zoomies.Sky buys. */
 	struct FRich
 	{
-		float Steps;  // along each line of sight, times Unreal's own 96
+		float Steps;  // the most along a line of sight, times Unreal's own 96
+		float Whole;  // kilometres through the clouds that get all of them. Shorter ways get fewer, but as close together
 		float Taps;   // looks towards the sun from each step
 		float Far;    // kilometres
 		float Shadow; // sharpness of the shadows on the land, times 512 pixels
@@ -37,10 +38,10 @@ namespace ZoomiesSkyParts
 	};
 	constexpr FRich Riches[] =
 	{
-		{ 0.4f, 2.0f, 35.0f, 0.5f, false, false },
-		{ 0.45f, 2.0f, 35.0f, 0.75f, false, false },
-		{ 0.8f, 3.0f, 45.0f, 1.0f, true, false },
-		{ 1.5f, 4.0f, 60.0f, 2.0f, true, true },
+		{ 0.6f, 4.5f, 2.0f, 24.0f, 0.5f, false, false },
+		{ 0.65f, 4.5f, 2.0f, 24.0f, 0.75f, false, false },
+		{ 1.15f, 4.0f, 3.0f, 32.0f, 1.0f, true, false },
+		{ 2.3f, 5.0f, 4.0f, 45.0f, 2.0f, true, true },
 	};
 
 	/** Metres after which the clouds' pictures begin again. The same number stands in zoomiessky_setup.py. */
@@ -50,7 +51,7 @@ namespace ZoomiesSkyParts
 	/** Metres a second, east and south. */
 	const FVector2D Wind(7.0, 2.5);
 	/** Where in the clouds' picture he lands, in metres: a wide gap, open to the afternoon sun in the west, with heaps around it. From Tools/gap.py. */
-	const FVector2D Gap(83400.0, 38400.0);
+	const FVector2D Gap(166400.0, 156200.0);
 
 	double Wrapped(double Value) { return Value - Period * FMath::FloorToDouble(Value / Period); }
 
@@ -134,7 +135,6 @@ void AZoomiesSky::Finish()
 	Sun->CloudShadowStrength = Look.Shadow;
 	Sun->CloudShadowOnSurfaceStrength = 1.0f;
 	Sun->CloudShadowOnAtmosphereStrength = 0.0f;
-	Sun->CloudShadowExtent = 16.0f;
 	Sun->CloudShadowRaySampleCountScale = 0.6f;
 	Sun->MarkRenderStateDirty();
 
@@ -151,6 +151,8 @@ void AZoomiesSky::Finish()
 	Air->SetMieScatteringScale(Look.Haze);
 	Air->SetMieAnisotropy(Look.HazeAhead);
 	Air->SetRayleighScatteringScale(Look.Blue);
+	// The sky is blue whatever the sun's colour: what a warm sun would take from it is given back here.
+	Air->SetSkyAndAerialPerspectiveLuminanceFactor(FLinearColor(1.0f / Look.SunRed, 1.0f / Look.SunGreen, 1.0f / Look.SunBlue));
 	// Seen from space the air has too few samples for its thin edge, and shows rings of dots.
 	Air->TraceSampleCountScale = 4.0f;
 	Air->MarkRenderStateDirty();
@@ -181,6 +183,8 @@ void AZoomiesSky::Finish()
 		Stuff->SetScalarParameterValue(TEXT("Bite"), Look.Bite);
 		Stuff->SetScalarParameterValue(TEXT("Edge"), Look.Edge);
 		Stuff->SetScalarParameterValue(TEXT("Thick"), Look.Thick);
+		Stuff->SetScalarParameterValue(TEXT("Murk"), Look.Murk);
+		Stuff->SetScalarParameterValue(TEXT("Frill"), Look.Frill);
 		Stuff->SetScalarParameterValue(TEXT("Bright"), Look.Bright);
 		Stuff->SetScalarParameterValue(TEXT("SkyShare"), Look.CloudSky);
 		Stuff->SetVectorParameterValue(TEXT("GroundGlow"), FLinearColor(Look.CloudGround, Look.CloudGround * 0.90f, Look.CloudGround * 0.74f));
@@ -197,6 +201,7 @@ void AZoomiesSky::SetClouds()
 	const bool bThere = bShown && Stuff && Rich > 0 && Presence > 0.0f;
 	if (Clouds->IsVisible() != bThere) Clouds->SetVisibility(bThere);
 	Clouds->SetViewSampleCountScale(Now.Steps);
+	if (IConsoleVariable* const Whole = IConsoleManager::Get().FindConsoleVariable(TEXT("r.VolumetricCloud.DistanceToSampleMaxCount"))) Whole->Set(Now.Whole, ECVF_SetByCode);
 	Clouds->SetVisibleInRealTimeSkyCaptures(Now.bMirrored);
 	if (Stuff) Stuff->SetScalarParameterValue(TEXT("Taps"), Now.Taps);
 	if (!Sun) return;
@@ -256,7 +261,7 @@ void AZoomiesSky::Try(const FString& Name, float Value)
 #define ZOOMIES_NAME(One) { TEXT(#One), &Look.One }
 		ZOOMIES_NAME(SunRed), ZOOMIES_NAME(SunGreen), ZOOMIES_NAME(SunBlue), ZOOMIES_NAME(SkyLight), ZOOMIES_NAME(SkyRed), ZOOMIES_NAME(SkyGreen), ZOOMIES_NAME(SkyBlue),
 		ZOOMIES_NAME(Ground), ZOOMIES_NAME(Fill), ZOOMIES_NAME(Haze), ZOOMIES_NAME(HazeAhead), ZOOMIES_NAME(Blue),
-		ZOOMIES_NAME(Share), ZOOMIES_NAME(Base), ZOOMIES_NAME(Deep), ZOOMIES_NAME(Bite), ZOOMIES_NAME(Edge), ZOOMIES_NAME(Thick), ZOOMIES_NAME(Bright),
+		ZOOMIES_NAME(Share), ZOOMIES_NAME(Base), ZOOMIES_NAME(Deep), ZOOMIES_NAME(Bite), ZOOMIES_NAME(Edge), ZOOMIES_NAME(Thick), ZOOMIES_NAME(Murk), ZOOMIES_NAME(Frill), ZOOMIES_NAME(Bright),
 		ZOOMIES_NAME(CloudSky), ZOOMIES_NAME(CloudGround), ZOOMIES_NAME(Shadow), ZOOMIES_NAME(Darkest), ZOOMIES_NAME(Brightest), ZOOMIES_NAME(Bias),
 		ZOOMIES_NAME(Bloom), ZOOMIES_NAME(Vignette), ZOOMIES_NAME(Warmth), ZOOMIES_NAME(Colour), ZOOMIES_NAME(Contrast), ZOOMIES_NAME(Shoulder), ZOOMIES_NAME(Toe),
 		ZOOMIES_NAME(Slope), ZOOMIES_NAME(High), ZOOMIES_NAME(Low),
@@ -334,6 +339,9 @@ void AZoomiesSky::Tick(float Seconds)
 			Sees = Far;
 			Clouds->SetTracingMaxDistance(static_cast<float>(Far));
 			Stuff->SetScalarParameterValue(TEXT("Far"), static_cast<float>(Far * 1000.0));
+			// Near the ground the shadows on it are seen from close by, from high up they have to reach further.
+			Sun->CloudShadowExtent = static_cast<float>(FMath::Max(10.0, Far * 0.6 - 9.0));
+			Sun->MarkRenderStateDirty();
 		}
 		const float Bottom = static_cast<float>((Floor + Look.Base) * 0.001);
 		if (!FMath::IsNearlyEqual(Clouds->LayerBottomAltitude, Bottom, 0.004f)) Clouds->SetLayerBottomAltitude(Bottom);

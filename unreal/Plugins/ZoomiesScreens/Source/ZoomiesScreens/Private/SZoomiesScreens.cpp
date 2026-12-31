@@ -524,10 +524,11 @@ TSharedRef<SWidget> SZoomiesScreens::Sheet(const FText& Title, float Width, TSha
 					+ SHorizontalBox::Slot().FillWidth(1.0f)[ Text(Title.ToUpper(), L().Big(92, -10), L().Paper) ]
 					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom).Padding(0, 0, 18, 14)[ Foot ? Foot.ToSharedRef() : SNullWidget::NullWidget ]
 				]
-				+ SVerticalBox::Slot().FillHeight(1.0f)
+				// Room on the left for the light behind a line, which would be cut off.
+				+ SVerticalBox::Slot().FillHeight(1.0f).Padding(-12, 0, 0, 0)
 				[
 					SNew(SScrollBox).ScrollBarStyle(&L().ScrollBar).ScrollBarThickness(FVector2D(6, 6)).ScrollBarPadding(FMargin(12, 0, 0, 0))
-					+ SScrollBox::Slot().Padding(0, 0, 0, 56)[ Body ]
+					+ SScrollBox::Slot().Padding(12, 0, 0, 56)[ Body ]
 				]
 			]
 		];
@@ -728,7 +729,7 @@ TSharedRef<SWidget> SZoomiesScreens::MakeControls()
 			+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0, 0, 28, 0)[ Left ]
 			+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(28, 0, 0, 0)[ Right ]
 		];
-	return Sheet(LOCTEXT("Controls", "Controls"), 1120, Body,
+	return Sheet(LOCTEXT("Controls", "Controls"), 1120, SNew(SBox).Padding(FMargin(-10, 0, 0, 0))[ Body ],
 		BareButton(LOCTEXT("ResetKeys", "Reset keys"), L().Medium(18), L().Muted, FSimpleDelegate::CreateSPLambda(this, [this] { Host->ResetControls(); Fill(); })));
 }
 
