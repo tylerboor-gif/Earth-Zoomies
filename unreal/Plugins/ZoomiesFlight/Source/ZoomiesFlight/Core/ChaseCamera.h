@@ -17,11 +17,11 @@ class ChaseCamera {
  public:
   void reset() { *this = ChaseCamera{}; }
   /** The world's axes turned: only the framing is kept, so there is nothing to carry over. */
-  CameraShot frame(const Flight& flight, double dt);
+  CameraShot frame(const Flight& flight, double dt, double motion = 1);
 
  private:
   double surge_ = 0, lag_ = 0, swing_ = 0, heave_ = 0, climb_ = 0, roll_ = 0;
-  double wide_ = 0, fast_ = 0, drop_ = 0, shake_ = 0, clock_ = 0, low_ = 0;
+  double wide_ = 0, fast_ = 0, drop_ = 0, shake_ = 0, clock_ = 0, low_ = 0, hero_ = 0, carry_ = 0, level_ = 0;
   bool started_ = false, boosting_ = false;
 };
 
