@@ -11,6 +11,7 @@ class ACesiumCartographicPolygon;
 class ACesiumGeoreference;
 class ACesiumSunSky;
 class APostProcessVolume;
+class AStaticMeshActor;
 class UCesiumPolygonRasterOverlay;
 class UZoomiesEarth;
 class UZoomiesPlaces;
@@ -54,6 +55,9 @@ public:
 	/** Hides the Earth and its light and stops loading it, while the player is inside a wonder. */
 	void SetShown(bool bShow);
 
+	/** Around the globe there are stars. Nobody sees them from below, so they are only drawn on a trip. */
+	void ShowStars(bool bShow);
+
 	/** Times the usual error. ZoomiesPace asks for it when the game is slow. */
 	void SetCoarseness(double Times);
 	/** Flying needs short frames. While the player waits, the ground may take longer in each and come sooner. */
@@ -73,6 +77,7 @@ public:
 
 private:
 	void FollowOrigin(const FTransform& OldToNew);
+	void PlaceEarth();
 	void LightPlainly();
 	void LoadGround();
 	void AddPhoto(const FString& Url, int32 Deepest);
@@ -98,6 +103,7 @@ private:
 	/** Only without it. */
 	UPROPERTY() TObjectPtr<APostProcessVolume> Picture;
 
+	UPROPERTY() TObjectPtr<AStaticMeshActor> Stars;
 	UPROPERTY() TObjectPtr<UZoomiesPlaces> Places;
 	/** Each tile of ZoomiesWorld that lies ready, with its corners. */
 	TMap<FIntPoint, TArray<FVector2D>> Cuts;

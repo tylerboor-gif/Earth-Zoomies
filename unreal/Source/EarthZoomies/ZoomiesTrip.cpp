@@ -89,6 +89,7 @@ void UZoomiesTrip::TickComponent(float Seconds, ELevelTick Type, FActorComponent
 	if (!Globe || !Stage) return;
 	const EZoomiesStage Now = Stage->GetStage();
 	Globe->SetHurry(Now == EZoomiesStage::Space || Now == EZoomiesStage::Travel);
+	Globe->ShowStars(bTravels);
 	if (const UZoomiesPace* Pace = UZoomiesPace::Get(this)) Globe->SetCoarseness(Pace->GetGround());
 	if (bTravels) Travel(Seconds);
 }

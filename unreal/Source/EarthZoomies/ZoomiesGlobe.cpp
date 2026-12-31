@@ -13,11 +13,17 @@
 #include "Components/DirectionalLightComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/CollisionProfile.h"
 #include "Engine/HitResult.h"
 #include "Engine/PostProcessVolume.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
 #include "GoogleKey.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialParameterCollectionInstance.h"
 #include "TimerManager.h"
 #include "ZoomiesCoreLog.h"
 #include "ZoomiesEarth.h"
@@ -154,6 +160,47 @@ void AZoomiesGlobe::FollowOrigin(const FTransform&)
 	const Zoomies::FGeo& Origin = Earth->GetOrigin();
 	Georeference->SetOriginLongitudeLatitudeHeight(FVector(Origin.Lon, Origin.Lat, Origin.Height));
 	PlacePreview();
+	PlaceEarth();
+}
+
+void AZoomiesGlobe::PlaceEarth()
+{
+	// The clouds on the globe and the stars around it are found by the Earth's own axes, which turn with every new origin.
+	UMaterialParameterCollection* Space = LoadObject<UMaterialParameterCollection>(nullptr, TEXT("/ZoomiesTerrain/Materials/MPC_Space.MPC_Space"), nullptr, LOAD_Quiet | LOAD_NoWarn);
+	UMaterialParameterCollectionInstance* Numbers = Space ? GetWorld()->GetParameterCollectionInstance(Space) : nullptr;
+	if (!Numbers) return;
+	const Zoomies::FFrame Frame(Earth->GetOrigin());
+	const auto Tell = [Numbers](const TCHAR* Name, const Zoomies::FVec3& Value) { Numbers->SetVectorParameterValue(Name, FLinearColor(float(Value.X), float(Value.Y), float(Value.Z), 0.0f)); };
+	Tell(TEXT("AxisX"), Frame.DirectionToWorld({ 1.0, 0.0, 0.0 }));
+	Tell(TEXT("AxisY"), Frame.DirectionToWorld({ 0.0, 1.0, 0.0 }));
+	Tell(TEXT("AxisZ"), Frame.DirectionToWorld({ 0.0, 0.0, 1.0 }));
+	Tell(TEXT("Middle"), Frame.EcefToWorld({ 0.0, 0.0, 0.0 }));
+}
+
+void AZoomiesGlobe::ShowStars(bool bShow)
+{
+	if (!Stars)
+	{
+		if (!bShow) return;
+		UStaticMesh* Ball = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+		UMaterialInterface* Light = LoadObject<UMaterialInterface>(nullptr, TEXT("/ZoomiesTerrain/Materials/M_Stars.M_Stars"), nullptr, LOAD_Quiet | LOAD_NoWarn);
+		if (!Ball || !Light) return;
+		// A million kilometres wide. How far doesn't matter, as long as the Earth fits in: only the direction counts.
+		Stars = GetWorld()->SpawnActor<AStaticMeshActor>(FVector::ZeroVector, FRotator::ZeroRotator);
+		if (!Stars) return;
+		UStaticMeshComponent* Shape = Stars->GetStaticMeshComponent();
+		Shape->SetMobility(EComponentMobility::Movable);
+		// The mesh brings its own collision along, and the first fall ended on the stars.
+		Shape->bUseDefaultCollision = false;
+		Shape->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
+		Stars->SetActorEnableCollision(false);
+		Shape->SetStaticMesh(Ball);
+		Shape->SetMaterial(0, Light);
+		Shape->SetCastShadow(false);
+		Shape->bVisibleInRayTracing = false;
+		Shape->SetWorldScale3D(FVector(1e9));
+	}
+	Stars->SetActorHiddenInGame(!bShow || !bShown);
 }
 
 void AZoomiesGlobe::ReloadGround()
