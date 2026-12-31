@@ -116,7 +116,8 @@ void AZoomiesPlayer::PlayerTick(float Seconds)
 	Super::PlayerTick(Seconds);
 	TickWelcome(Seconds);
 	// A small panel leaves the flight in sight, and so its display.
-	if (Display) Display->Tick(Seconds, Leaving || (Screens && Screens->GetPage() != EZoomiesPage::Places));
+	const bool bBox = Screens && Screens->GetPage() == EZoomiesPage::Places;
+	if (Display) Display->Tick(Seconds, Leaving || (Screens && !bBox), bBox);
 	const bool bFlying = Stage && (Stage->GetStage() == EZoomiesStage::Fall || Stage->GetStage() == EZoomiesStage::Free) && !Screens;
 	UZoomiesPace* Pace = UZoomiesPace::Get(this);
 	const AZoomiesFlyer* Hero = Flyer();
