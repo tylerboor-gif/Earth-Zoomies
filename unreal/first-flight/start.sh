@@ -309,14 +309,14 @@ part_of() { # a log of the game
 			Break) echo Laser; break ;;
 			Sound) echo FlightSound; break ;;
 			World) echo Homes; break ;;
-			Flyer|Laser|Music|Pace|Terrain) echo $name; break ;;
+			Flyer|Laser|Music|Pace|Terrain|Showcase) echo $name; break ;;
 		esac
 	done
 }
 called() { # a part, in words
 	case $1 in
 		Flyer) echo "the look of the flyer" ;; Laser) echo "the laser" ;; FlightSound) echo "the sound of flying" ;; Music) echo "the music" ;;
-		Homes) echo "the homes" ;; Pace) echo "the settings for speed" ;; Terrain) echo "the hills" ;; *) echo "everything but the ground and flying" ;;
+		Homes) echo "the homes" ;; Pace) echo "the settings for speed" ;; Terrain) echo "the hills" ;; Showcase) echo "the test area" ;; *) echo "everything but the ground and flying" ;;
 	esac
 }
 [ -n "$wonders" ] && without= || without=-NoWonders
@@ -339,7 +339,7 @@ while :; do
 		stop "The game closed by itself (code $code)." "Please send me this file, it says what happened:" "" "   $report"
 	fi
 	if [ -n "$part" ]; then without="$without -No$part" left="${left:+$left, }$(called $part)"
-	else without="-NoWonders -NoFlyer -NoLaser -NoFlightSound -NoMusic -NoHomes -NoPace" left=$(called all); fi
+	else without="-NoWonders -NoFlyer -NoLaser -NoFlightSound -NoMusic -NoHomes -NoPace -NoShowcase" left=$(called all); fi
 	try=$((try + 1))
 	say "        The game stopped. Opening it again without ${left}." "        If macOS or Unreal shows a window about the crash, you can close it."
 	[ -n "$window" ] || osascript -e "display notification \"Opening again without ${left}.\" with title \"Earth Zoomies\"" 2>/dev/null
