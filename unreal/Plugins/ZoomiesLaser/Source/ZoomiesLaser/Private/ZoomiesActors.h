@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Camera/CameraShakeBase.h"
 #include "Core/Beam.h"
 #include "GameFramework/Actor.h"
 
@@ -9,13 +10,37 @@
 class UBoxComponent;
 class UDecalComponent;
 class UInstancedStaticMeshComponent;
+class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class UPointLightComponent;
-class UProceduralMeshComponent;
 class USoundAttenuation;
 class USoundBase;
 class UStaticMesh;
 class UStaticMeshComponent;
+
+/** The view jolts, and calms down again. */
+UCLASS()
+class UZoomiesRumblePattern : public UCameraShakePattern
+{
+	GENERATED_BODY()
+
+private:
+	virtual void GetShakePatternInfoImpl(FCameraShakeInfo& OutInfo) const override;
+	virtual void StartShakePatternImpl(const FCameraShakePatternStartParams& Params) override { Time = 0.f; }
+	virtual void UpdateShakePatternImpl(const FCameraShakePatternUpdateParams& Params, FCameraShakePatternUpdateResult& OutResult) override;
+	virtual bool IsFinishedImpl() const override;
+
+	float Time = 0.f;
+};
+
+UCLASS()
+class UZoomiesRumble : public UCameraShakeBase
+{
+	GENERATED_BODY()
+
+public:
+	UZoomiesRumble(const FObjectInitializer& Init);
+};
 
 /** What is left of a building, in blocks, so that a hit redraws only a few of them. */
 UCLASS(NotPlaceable, Transient)
@@ -25,17 +50,26 @@ class AZoomiesRuin : public AActor
 
 public:
 	AZoomiesRuin();
-	UProceduralMeshComponent* Block(int32 Index);
+	UStaticMeshComponent* Block(int32 Index);
 	void ShowRuin();
+	/** The edges here glow for a while. In the building's own space, centimetres. */
+	void Heat(const FVector& At, float Radius);
+	void Cool(float DeltaTime);
 
 	uint64 Key = 0;
 
 	/** Filled once, the city's slots first; keeps them alive. */
 	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInterface>> Materials;
+	/** Made, waiting to be shown together. */
+	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMesh>> Next;
+	/** The edges' own material, also one of Materials. */
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> Rim;
 
 private:
-	UPROPERTY(Transient) TArray<TObjectPtr<UProceduralMeshComponent>> Blocks;
+	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> Blocks;
 	bool bShown = false;
+	float Hot[4] = {};
+	int32 NextHot = 0;
 };
 
 /** A piece of wall, a burnt-out car or a falling tree. Used again and again. */
@@ -61,7 +95,7 @@ public:
 	void SetBody(const FVector& HalfSize, float Kilograms);
 
 	UPROPERTY(Transient) TObjectPtr<UBoxComponent> Body;
-	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> Slab;
+	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> Slab;
 	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> Model;
 
 	EPhase Phase = EPhase::Free;
@@ -84,8 +118,13 @@ public:
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaTime) override;
 
-	void Throw(zbeam::Bit Bit, int32 Count, const FVector& At, const FVector& Along, float Force);
-	void Burn(const FVector& At, USceneComponent* On, float Size, float Seconds);
+	void Throw(zbeam::Bit Bit, int32 Count, const FVector& At, const FVector& Along, float Force, float Scale = 1.f);
+	/** Key: the building it is on, if any. */
+	void Burn(const FVector& At, USceneComponent* On, float Size, float Seconds, uint64 Key = 0);
+	/** Nothing burns on this building any more. */
+	void Douse(uint64 Key);
+	/** The player feels it, less from afar. 1 is a car that blows up beside him. */
+	void Rumble(const FVector& At, float Strength);
 	void Mark(const FVector& At, const FVector& Normal, USceneComponent* On, float Size, bool bHot);
 	void Flash(const FVector& At, float Strength);
 	void Play(FName Sound, const FVector& At, float Volume = 1.f);
@@ -94,6 +133,8 @@ public:
 	/** From this plugin's own assets, made by zoomieslaser_setup.py. Null before it has run. */
 	static UMaterialInterface* Material(const TCHAR* Name);
 	static USoundBase* Sound(const TCHAR* Name);
+	/** What the player set for the laser and all it breaks: 1 is usual, 2 the most. */
+	static float Loudness(const UObject* WorldContext);
 
 private:
 	struct FFire
@@ -102,10 +143,11 @@ private:
 		bool bAttached = false;
 		FVector At = FVector::ZeroVector; // relative to On, or in the world
 		float Size = 1.f, Left = 0.f, Wait = 0.f;
+		uint64 Key = 0;
 	};
 	void DrawMotes();
 
-	static constexpr int32 Kinds = 6;
+	static constexpr int32 Kinds = 6; // things that are drawn: sparks, grit, glass, puffs, fire, blasts
 	static constexpr int32 MostOfAKind = 220;
 	static constexpr int32 MostMarks = 96;
 	static constexpr int32 MostFires = 24;
@@ -115,6 +157,7 @@ private:
 	UPROPERTY(Transient) TArray<TObjectPtr<UDecalComponent>> Marks;
 	UPROPERTY(Transient) TObjectPtr<USoundAttenuation> Fading;
 	UPROPERTY(Transient) TArray<TObjectPtr<UObject>> Held;
+	UPROPERTY(Transient) TObjectPtr<UStaticMesh> Sheet; // a flat square, one metre wide
 
 	zbeam::Motes Motes{700};
 	zbreak::Dice Dice{20261229};

@@ -14,6 +14,13 @@
 #include "ZoomiesActors.h"
 #include "ZoomiesDamage.h"
 #include "ZoomiesMesh.h"
+#include "ZoomiesSettings.h"
+#include "ZoomiesStage.h"
+
+namespace
+{
+	const FName LaserUsed(TEXT("LaserUsed"));
+}
 
 struct FZoomiesLaserMind
 {
@@ -148,9 +155,17 @@ void UZoomiesLaserComponent::SetOn(bool bNowOn)
 		return;
 	}
 	bOn = bNowOn;
+	if (bOn)
+	{
+		bHint = false;
+		if (UZoomiesSettings* Settings = UZoomiesSettings::Get(this))
+		{
+			Settings->SetSeen(LaserUsed);
+		}
+	}
 	if (USoundBase* Click = AZoomiesEffects::Sound(bOn ? TEXT("On") : TEXT("Off")))
 	{
-		UGameplayStatics::PlaySound2D(this, Click, 0.7f);
+		UGameplayStatics::PlaySound2D(this, Click, 0.7f * AZoomiesEffects::Loudness(this));
 	}
 	if (Hum && !bPaused)
 	{
@@ -184,6 +199,42 @@ void UZoomiesLaserComponent::SetPaused(bool bNowPaused)
 	// The sizzle comes back by itself as soon as something burns again.
 }
 
+void UZoomiesLaserComponent::LookForHint(float DeltaTime)
+{
+	HintWait -= DeltaTime;
+	if (HintWait > 0.f)
+	{
+		return;
+	}
+	HintWait = 0.25f;
+	bHint = false;
+	const UZoomiesSettings* Settings = UZoomiesSettings::Get(this);
+	const UZoomiesStage* Stage = UZoomiesStage::Get(this);
+	const UZoomiesDamage* Damage = UZoomiesDamage::Get(this);
+	const APawn* Pawn = Cast<APawn>(GetOwner());
+	const APlayerController* Player = Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr;
+	if (bOn || bPaused || !Player || !Damage || (Settings && Settings->HasSeen(LaserUsed)) || (Stage && Stage->GetStage() != EZoomiesStage::Free))
+	{
+		HintSeen = 0.f;
+		return;
+	}
+	FVector Eye;
+	FRotator Look;
+	Player->GetPlayerViewPoint(Eye, Look);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(ZoomiesLaserHint), true, Pawn);
+	Params.bReturnFaceIndex = true;
+	FHitResult Hit;
+	bool bSomething = false;
+	if (GetWorld()->LineTraceSingleByChannel(Hit, Eye, Eye + Look.Vector() * 40000.0, ECC_Visibility, Params))
+	{
+		const EZoomiesKind Kind = Damage->Identify(Hit, Look.Vector()).Target.Kind;
+		bSomething = Kind == EZoomiesKind::Building || Kind == EZoomiesKind::Car || Kind == EZoomiesKind::Tree;
+	}
+	// A glance to the side doesn't count, nor does it take the hint away at once.
+	HintSeen = FMath::Clamp(HintSeen + (bSomething ? 0.25f : -0.125f), 0.f, 2.f);
+	bHint = HintSeen >= 1.f;
+}
+
 void UZoomiesLaserComponent::DrawBeam(int32 Eye, const FVector& From, const FVector& To, float Time)
 {
 	const FVector Way = To - From;
@@ -208,6 +259,7 @@ void UZoomiesLaserComponent::DrawBeam(int32 Eye, const FVector& From, const FVec
 void UZoomiesLaserComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	LookForHint(DeltaTime);
 	UZoomiesDamage* Damage = UZoomiesDamage::Get(this);
 	AActor* Owner = GetOwner();
 	if (!Mind || !Damage || !Owner || Cores.Num() < 2)
@@ -270,6 +322,18 @@ void UZoomiesLaserComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	ImpactLight->SetIntensity(bHit ? 100000.f * Glow * (0.8f + 0.2f * FMath::Sin(Time * 57.f)) : 0.f);
 
 	const bool bBurning = bOn && bHit && !bPaused;
+	if (const float Now = AZoomiesEffects::Loudness(this); Now != Loud)
+	{
+		// The setting may change while they sound.
+		Loud = Now;
+		for (UAudioComponent* Loop : {Hum.Get(), Sizzle.Get()})
+		{
+			if (Loop)
+			{
+				Loop->SetVolumeMultiplier(FMath::Max(Loud, 0.001f));
+			}
+		}
+	}
 	if (Sizzle && Sizzle->Sound && bBurning != Sizzle->IsPlaying())
 	{
 		bBurning ? Sizzle->FadeIn(0.05f, 0.5f) : Sizzle->Stop();
@@ -309,7 +373,7 @@ void UZoomiesLaserComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 		switch (Event.what)
 		{
 		case zbeam::What::Scorch: Damage->Scorch(Found, Size); break;
-		case zbeam::What::Burst: Damage->Break(Found, Size); break;
+		case zbeam::What::Burst: Damage->Break(Found, Size, true); break;
 		case zbeam::What::Ignite: Damage->Ignite(Found); break;
 		case zbeam::What::Topple: Damage->Topple(Found); break;
 		case zbeam::What::Explode: Damage->Explode(Found); break;

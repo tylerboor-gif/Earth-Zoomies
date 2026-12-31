@@ -51,7 +51,8 @@ struct FZoomiesBuilding
 {
 	TArray<FVector3f> Positions;
 	TArray<FVector3f> Normals;
-	TArray<FVector2f> UVs;    // metres along and up the wall
+	TArray<FVector2f> UVs;    // metres along and up the wall, or what the material wants
+	TArray<FVector2f> UV1;    // a second set, may be empty; numbers that are the same on all corners survive a cut exactly
 	TArray<FColor> Colors;    // may be empty
 	TArray<uint32> Indices;   // three to a triangle
 	TArray<uint16> TriangleSlots; // one to a triangle, into Slots

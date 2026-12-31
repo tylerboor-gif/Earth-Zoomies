@@ -8,6 +8,6 @@ public class ZoomiesLaser : ModuleRules
 		// The files in Private/Core are plain C++ and also compile without Unreal. Keep them apart.
 		bUseUnity = false;
 		PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "ZoomiesBreak" });
-		PrivateDependencyModuleNames.AddRange(new[] { "PhysicsCore", "ProceduralMeshComponent", "ZoomiesCore" });
+		PrivateDependencyModuleNames.AddRange(new[] { "Chaos", "ChaosCore", "PhysicsCore", "RenderCore", "RHI", "ZoomiesCore" });
 	}
 }
