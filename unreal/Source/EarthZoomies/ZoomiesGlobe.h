@@ -6,6 +6,7 @@
 #include "ZoomiesGlobe.generated.h"
 
 class AZoomiesGround;
+class AZoomiesSky;
 class ACesiumCartographicPolygon;
 class ACesiumGeoreference;
 class ACesiumSunSky;
@@ -72,6 +73,7 @@ public:
 
 private:
 	void FollowOrigin(const FTransform& OldToNew);
+	void LightPlainly();
 	void LoadGround();
 	void AddPhoto(const FString& Url, int32 Deepest);
 	void AskHeight();
@@ -91,6 +93,9 @@ private:
 	UPROPERTY() TObjectPtr<ACesiumGeoreference> Georeference;
 	UPROPERTY() TObjectPtr<ACesiumSunSky> Sky;
 	UPROPERTY() TObjectPtr<AZoomiesGround> Ground;
+	/** Looks after the light, the clouds and the finish of the picture. Null with -NoSky. */
+	UPROPERTY() TObjectPtr<AZoomiesSky> Weather;
+	/** Only without it. */
 	UPROPERTY() TObjectPtr<APostProcessVolume> Picture;
 
 	UPROPERTY() TObjectPtr<UZoomiesPlaces> Places;
