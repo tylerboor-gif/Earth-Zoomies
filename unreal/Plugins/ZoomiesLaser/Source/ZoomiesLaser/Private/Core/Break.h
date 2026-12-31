@@ -192,6 +192,7 @@ private:
 	std::vector<Section> parts;
 	std::vector<Block> pieces;
 	std::vector<std::array<float, 2>> outline;
+	size_t limit = MaxTriangles;
 	std::vector<std::array<float, 3>> whole, left;
 	uint16_t rim = 0, lining = 0, floorTop = 0, floorUnder = 0, grit = 0, debris = 0;
 	float base = 0, eave = 0, storey = 3, cell = 0.6f;

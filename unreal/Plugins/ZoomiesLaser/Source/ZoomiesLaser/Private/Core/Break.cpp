@@ -377,6 +377,7 @@ Building::Building(const Shape& shape) : parts(shape.sections), base(shape.base)
 	}
 	refresh();
 	whole = left;
+	limit = std::max(MaxTriangles, triangles() * 3 / 2); // clapboards of real geometry are many before the first hit
 }
 
 // Each inner corner lies one wall thickness behind every face that meets there.
@@ -887,14 +888,14 @@ bool Building::giveWay(Result& out, uint32_t seed)
 		const float dx = (left[i][1] / left[i][0] - whole[i][1] / whole[i][0]) / wide, dy = (left[i][2] / left[i][0] - whole[i][2] / whole[i][0]) / deep;
 		if (share < 0.45f || (share < 0.75f && dx * dx + dy * dy > 0.2f * 0.2f)) weak = int(i);
 	}
-	const bool spent = struck >= MaxStrikes || triangles() > MaxTriangles;
+	const bool spent = struck >= MaxStrikes || triangles() > limit;
 	if (weak < 0 && !spent) return false;
 	if (weak < 0)
 	{
 		// Tired out: it breaks where it has lost most. Too much to draw: all of it comes down.
 		weak = 0;
 		float least = 1;
-		for (size_t i = 0; i < whole.size() && triangles() <= MaxTriangles; i++)
+		for (size_t i = 0; i < whole.size() && triangles() <= limit; i++)
 			if (whole[i][0] >= 1 && left[i][0] >= 0.01f && left[i][0] / whole[i][0] < least - 0.001f) { least = left[i][0] / whole[i][0]; weak = int(i); }
 	}
 	const float z = base + (float(weak) + 0.3f) * storey;
@@ -1150,7 +1151,7 @@ void Building::pileUp(const Result& out, size_t first, float ground, float falle
 		if (!found) continue;
 		// It leans on what is under it, at any angle; some stand up on end.
 		const V3 lie = slopeAt(at.x, at.y);
-		const float steep = dice.in(0, 1), lean = steep < 0.16f ? dice.in(0.8f, 1.35f) : dice.in(0.05f, 0.5f), yaw = dice.in(0, 6.283f), side = dice.in(0, 1) < (tilt > 0.4f ? 0.12f : 0.4f) ? -1.0f : 1.0f;
+		const float steep = dice.in(0, 1), lean = steep < 0.16f && std::max(c.half.y, c.half.z) < 2.2f ? dice.in(0.8f, 1.35f) : dice.in(0.05f, 0.5f), yaw = dice.in(0, 6.283f), side = dice.in(0, 1) < (tilt > 0.4f ? 0.12f : 0.4f) ? -1.0f : 1.0f;
 		const V3 any = unit(cross(lie, V3{std::cos(yaw), std::sin(yaw), 0.1f}));
 		const V3 x = unit(lie * std::cos(lean) + any * std::sin(lean)) * side;
 		V3 y = unit(cross(std::fabs(x.z) < 0.95f ? V3{0, 0, 1} : V3{std::cos(yaw), std::sin(yaw), 0}, x));
@@ -1186,7 +1187,10 @@ void Building::pileUp(const Result& out, size_t first, float ground, float falle
 		const V3 flat{std::cos(yaw), std::sin(yaw), 0};
 		V3 way = unit(flat - lie * dot(flat, lie));
 		if (!loose) way = unit(way + lie * (dice.in(0, 1) < 0.2f ? dice.in(0.3f, 1.3f) : dice.in(-0.12f, 0.3f)));
-		const float wood = masonry ? 0.42f : 0.52f, brick = masonry ? 0.58f : 0.56f, lumps = masonry ? 0.7f : 0.68f, plaster = 0.85f, shingle = masonry ? 0.92f : 0.95f;
+		// A tower is concrete, in lumps as big as a car.
+		const bool tower = high > 2.2f;
+		const float huge = tower && !loose ? std::min(5.0f, high * 0.7f) * dice.in(0.35f, 1.3f) : 1.0f;
+		const float wood = tower ? 0.1f : masonry ? 0.42f : 0.52f, brick = tower ? 0.16f : masonry ? 0.58f : 0.56f, lumps = tower ? 0.78f : masonry ? 0.7f : 0.68f, plaster = 0.85f, shingle = masonry ? 0.92f : 0.95f;
 		if (pick < wood)
 		{
 			const float len = dice.in(0, 1) < 0.35f ? dice.in(1.2f, 3.0f) : dice.in(0.25f, 1.3f);
@@ -1202,15 +1206,15 @@ void Building::pileUp(const Result& out, size_t first, float ground, float falle
 				bits.brick(lying(on, V3{dice.in(-1, 1), dice.in(-1, 1), dice.in(-0.5f, 0.5f)}, lie, dice.in(-0.5f, 0.5f)), masonry ? wallTint : Tint{{0.55f, 0.52f, 0.48f}});
 			}
 		}
-		else if (pick < lumps) bits.lump(lying(at, way, lie, dice.in(-0.6f, 0.6f)), V3{dice.in(0.06f, 0.3f), dice.in(0.05f, 0.22f), dice.in(0.04f, 0.15f)}, Stuff::Stone, {{0.62f, 0.6f, 0.56f}});
+		else if (pick < lumps) bits.lump(lying(at, way, lie, dice.in(-0.6f, 0.6f)), V3{dice.in(0.06f, 0.3f), dice.in(0.05f, 0.22f), dice.in(0.04f, 0.15f)} * huge, Stuff::Stone, {{0.62f, 0.6f, 0.56f}});
 		else if (pick < plaster) bits.sheet(lying(at + lie * 0.04f, way, lie, dice.in(-0.4f, 0.4f)), dice.in(0.12f, 0.75f), 0.013f, Stuff::Plaster, {{0.86f, 0.85f, 0.82f}}, {{0.6f, 0.55f, 0.47f}});
 		else if (pick < shingle) bits.sheet(lying(at + lie * 0.03f, way, lie, dice.in(-0.4f, 0.4f)), dice.in(0.12f, 0.5f), 0.012f, Stuff::Fines, {{0.3f, 0.29f, 0.29f}}, {{0.12f, 0.12f, 0.12f}});
 		else if (pick < 0.99f) bits.sheet(lying(at + lie * 0.05f, way, lie, dice.in(-0.6f, 0.6f)), dice.in(0.3f, 0.9f), 0.015f, Stuff::Wood, {{0.8f, 0.74f, 0.62f}}, {{0.7f, 0.62f, 0.5f}});
 		else bits.sheet(lying(at + lie * 0.08f, way, lie, dice.in(-0.5f, 0.5f)), dice.in(0.25f, 0.6f), 0.09f, Stuff::Plain, {{0.72f, 0.52f, 0.5f}}, {{0.68f, 0.62f, 0.52f}});
 	};
-	const size_t most = heap.soup.size() + 44000, clean = heap.soup.size();
+	const size_t most = heap.soup.size() + size_t(std::clamp(ground2 * 110.0f, 44000.0f, 95000.0f)), clean = heap.soup.size();
 	// Chips and crumbs everywhere, thinning out towards the lawn.
-	for (int i = 0, n = std::clamp(int(ground2 * 20.0f), 700, 4200); i < n; i++)
+	for (int i = 0, n = std::clamp(int(ground2 * 20.0f), 700, 9000); i < n; i++)
 	{
 		const float x = dice.in(a.x - spill * 1.5f, z.x + spill * 1.5f), y = dice.in(a.y - spill * 1.5f, z.y + spill * 1.5f), h = height(x, y);
 		if (h <= 0 && (inside || dice.in(0, 1) > std::exp((depth(x, y) + spill * 0.6f) * 0.7f))) continue;
@@ -1223,7 +1227,7 @@ void Building::pileUp(const Result& out, size_t first, float ground, float falle
 		else if (what < 0.8f) bits.chip(f, size, Stuff::Stone, masonry ? Tint{{wallTint[0] * light, wallTint[1] * light, wallTint[2] * light}} : Tint{{light * 0.7f, light * 0.68f, light * 0.64f}});
 		else bits.chip(f, size * 1.3f, Stuff::Fines, {{0.3f * light, 0.3f * light, 0.3f * light}});
 	}
-	for (int i = 0, n = std::clamp(int(ground2 * 9.0f), 300, 2400), tries = n * 3; i < n && tries > 0 && heap.soup.size() < most; tries--)
+	for (int i = 0, n = std::clamp(int(ground2 * 9.0f), 300, 5200), tries = n * 3; i < n && tries > 0 && heap.soup.size() < most; tries--)
 	{
 		const float x = dice.in(a.x - spill, z.x + spill), y = dice.in(a.y - spill, z.y + spill), h = height(x, y);
 		if (h <= 0.04f) continue;

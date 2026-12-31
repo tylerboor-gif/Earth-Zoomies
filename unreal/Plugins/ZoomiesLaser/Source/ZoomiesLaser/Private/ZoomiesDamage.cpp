@@ -6,6 +6,9 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "Engine/OverlapResult.h"
+#include "GameFramework/PlayerController.h"
+#include "Camera/PlayerCameraManager.h"
+#include "HAL/IConsoleManager.h"
 #include "HAL/PlatformTime.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
@@ -344,6 +347,41 @@ FZoomiesFound UZoomiesDamage::Identify(const FHitResult& Hit, const FVector& Dir
 	}
 	return Found;
 }
+
+// For test pictures: as if the beam swept over what the camera sees.
+static FAutoConsoleCommandWithWorldAndArgs StrikeCommand(TEXT("zoomies.Strike"), TEXT("Hits what is before the camera. How many times, over how many degrees, how wide each (cm), degrees up."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Words, UWorld* World)
+{
+	UZoomiesDamage* Damage = UZoomiesDamage::Get(World);
+	const APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+	if (!Damage || !Player || !Player->PlayerCameraManager)
+	{
+		return;
+	}
+	const auto Number = [&Words](int32 Index, float Else) { return Words.IsValidIndex(Index) ? FCString::Atof(*Words[Index]) : Else; };
+	const int32 Count = FMath::Clamp(int32(Number(0, 1.f)), 1, 60);
+	const FVector Eye = Player->PlayerCameraManager->GetCameraLocation();
+	const FQuat Look = Player->PlayerCameraManager->GetCameraRotation().Quaternion();
+	for (int32 I = 0; I < Count; I++)
+	{
+		const float Aside = Count > 1 ? (float(I) / float(Count - 1) - 0.5f) * Number(1, 0.f) : 0.f;
+		const FVector Way = (Look * FRotator(Number(3, 0.f), Aside, 0.f).Quaternion()).GetForwardVector();
+		FHitResult Hit;
+		if (!World->LineTraceSingleByChannel(Hit, Eye, Eye + Way * 40000.0, ECC_Visibility, FCollisionQueryParams(SCENE_QUERY_STAT(ZoomiesStrike), true, Player->GetPawn())))
+		{
+			continue;
+		}
+		const FZoomiesFound Found = Damage->Identify(Hit, Way);
+		switch (Found.Target.Kind)
+		{
+		case EZoomiesKind::Building: Damage->Break(Found, Number(2, 180.f), true); break;
+		case EZoomiesKind::Car: Damage->Explode(Found); break;
+		case EZoomiesKind::Tree: Damage->Ignite(Found); Damage->Topple(Found); break;
+		default: Damage->Crater(Found); break;
+		}
+		UE_LOG(LogTemp, Display, TEXT("Strike: %s, kind %d, %.0f m away"), *GetNameSafe(Hit.GetComponent()), int32(Found.Target.Kind), Hit.Distance * 0.01);
+	}
+}));
 
 void UZoomiesDamage::Break(const FZoomiesFound& Found, float Radius, bool bHot)
 {
