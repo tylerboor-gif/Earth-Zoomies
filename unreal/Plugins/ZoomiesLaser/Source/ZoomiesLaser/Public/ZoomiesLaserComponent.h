@@ -59,6 +59,7 @@ private:
 
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> Cores;
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> Halos;
+	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> Flare; // where the beam lands
 	UPROPERTY(Transient) TObjectPtr<UPointLightComponent> ImpactLight;
 	UPROPERTY(Transient) TObjectPtr<UPointLightComponent> EyeLight;
 	UPROPERTY(Transient) TObjectPtr<UAudioComponent> Hum;

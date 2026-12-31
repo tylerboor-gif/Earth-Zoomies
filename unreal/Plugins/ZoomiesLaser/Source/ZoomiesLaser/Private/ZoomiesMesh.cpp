@@ -26,6 +26,8 @@ zbreak::Shape ToShape(const FZoomiesBuilding& Building)
 		}
 		Section.thickness = Slot.Thickness * 0.01f;
 		Section.density = Slot.Density;
+		// City fronts keep other numbers in their colours.
+		Section.painted = !Slot.Material.IsValid() || !Slot.Material->GetName().Contains(TEXT("Facade"));
 		Shape.sections.push_back(Section);
 	}
 	for (const TArray<FVector2f>& Ring : Building.Footprint)
@@ -88,7 +90,7 @@ FMade::~FMade() = default;
 
 // The way in which ZoomiesWorld makes its homes: Unreal's own procedural mesh keeps texture
 // coordinates at half precision, and cooks its collision only after it is asked to show itself.
-FMadePtr Prepare(const zbreak::Soup& Soup, bool bSolid)
+FMadePtr Prepare(const zbreak::Soup& Soup, bool bSolid, int32 Loose)
 {
 	const FMadePtr Made = MakeShared<FMade, ESPMode::ThreadSafe>();
 	TArray<TArray<const zbreak::Tri*>> Groups;
@@ -118,7 +120,7 @@ FMadePtr Prepare(const zbreak::Soup& Soup, bool bSolid)
 	Drawn->AllocateLODResources(1);
 	FStaticMeshLODResources& Out = Drawn->LODResources[0];
 	TArray<FStaticMeshBuildVertex> Corners;
-	TArray<uint32> Indices;
+	TArray<uint32> Indices, Firm;
 	Corners.Reserve(Count * 3);
 	Indices.Reserve(Count * 3);
 	FBox3f Around(ForceInit);
@@ -163,6 +165,10 @@ FMadePtr Prepare(const zbreak::Soup& Soup, bool bSolid)
 			}
 		}
 		Section.MaxVertexIndex = Corners.Num() - 1;
+		if (bSolid && int32(Made->Sections[G]) != Loose)
+		{
+			Firm.Append(Indices.GetData() + Section.FirstIndex, Section.NumTriangles * 3);
+		}
 		Out.Sections.Add(Section);
 	}
 	Out.VertexBuffers.PositionVertexBuffer.Init(Corners);
@@ -178,16 +184,16 @@ FMadePtr Prepare(const zbreak::Soup& Soup, bool bSolid)
 	Drawn->ScreenSize[0] = 1.f;
 	Drawn->Bounds = FBoxSphereBounds(FBox(Around));
 
-	if (bSolid)
+	if (bSolid && Firm.Num() > 0)
 	{
 		const auto Harden = [&]<typename IndexType>(IndexType)
 		{
 			TArray<Chaos::TVec3<IndexType>> Triangles;
-			Triangles.Reserve(Count);
-			for (int32 I = 0; I < Indices.Num(); I += 3)
+			Triangles.Reserve(Firm.Num() / 3);
+			for (int32 I = 0; I < Firm.Num(); I += 3)
 			{
 				// The physics winds its triangles the other way.
-				Triangles.Add(Chaos::TVec3<IndexType>(IndexType(I + 1), IndexType(I), IndexType(I + 2)));
+				Triangles.Add(Chaos::TVec3<IndexType>(IndexType(Firm[I + 1]), IndexType(Firm[I]), IndexType(Firm[I + 2])));
 			}
 			Chaos::FTriangleMeshImplicitObject::ParticlesType Particles;
 			Particles.AddParticles(Corners.Num());

@@ -32,7 +32,7 @@ namespace ZoomiesMesh
 	using FMadePtr = TSharedPtr<FMade, ESPMode::ThreadSafe>;
 
 	/** Any thread. */
-	FMadePtr Prepare(const zbreak::Soup& Soup, bool bSolid);
+	FMadePtr Prepare(const zbreak::Soup& Soup, bool bSolid, int32 Loose = INDEX_NONE);
 
 	/** Game thread, quick. Takes what is in Made; null if there is nothing to draw. */
 	UStaticMesh* Finish(UObject* Outer, FMade& Made, TConstArrayView<UMaterialInterface*> Materials);
