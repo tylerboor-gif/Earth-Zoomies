@@ -13,6 +13,7 @@ import { gatherSites, plantTrees, streetRows } from '../src/plants/planting.js'
 import { KIND, SPECIES, grownKind, heightOf, kindOf, measuredHeight, seedOf } from '../src/plants/species.js'
 import { ROAD_RADIUS, makeRoadClearance } from '../src/vegetation-sites.js'
 import { fillRings } from '../src/yards/outline.js'
+import { claimed } from './claims.js'
 import { latOf, load, ZOOM } from './load.js'
 import { Packer, addMesh } from './pack.js'
 import { SLOTS } from './skin.js'
@@ -215,9 +216,9 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
     const [east, north, tall, seed] = shrubs.subarray(i, i + 4), s = east / wide + .5, t = .5 - north / deep
     if (!outside(s, t)) kept.push([east, north, heightAt(s, t), tall, KIND.shrub, seed, .15 + seed * 5 % 1 * .5, .2 + seed * 11 % 1 * .5])
   }
-  const packer = new Packer()
-  packer.add('TREE', new Float32Array(kept.flat()))
-  return { bytes: packer.finish(), trees: kept.length, measured: Boolean(scan) }
+  const taken = claimed({ x, y, wide, deep }), ours = taken ? kept.filter(([east, north]) => !taken(east, north)) : kept, packer = new Packer()
+  packer.add('TREE', new Float32Array(ours.flat()))
+  return { bytes: packer.finish(), trees: ours.length, measured: Boolean(scan) }
 }
 
 const FRAMES = 6, COLUMNS = 4, BARK = [.6, 1.2], TWIG = .8
