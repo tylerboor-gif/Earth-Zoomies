@@ -5,6 +5,10 @@
 
 #include "ZoomiesPace.generated.h"
 
+/** What the player wants of the picture. Automatic: as good as this computer can keep smooth. The others stay as they are. */
+UENUM()
+enum class EZoomiesPicture : uint8 { Automatic, Smooth, Balanced, Sharp };
+
 struct FPaceLook;
 struct FZoomiesPaceInner;
 
@@ -27,6 +31,20 @@ public:
 	/** Into a wonder, or back out on Earth, while the gate's light hides the change. */
 	void Enter(bool bWonder);
 
+	/** At once, and remembered for the next start. Best behind a menu: everything stands still for a moment. */
+	void SetWish(EZoomiesPicture Wish);
+	EZoomiesPicture GetWish() const;
+	/** A short name for how rich the picture is just now, for the settings. */
+	FText GetLook() const;
+
+	/**
+	 * Tries a dozen settings for about 40 seconds and writes to the log what each of them costs on this computer. The last
+	 * place has to stand behind an open menu, which should stay out of the way. False if it can't begin. Flying on ends it.
+	 */
+	bool Measure();
+	/** From 0 to 1 while that goes on, and less than 0 otherwise. */
+	float GetMeasured() const;
+
 	/** Unreal is still preparing shaders. Whatever begins now will stutter. */
 	bool IsPreparing() const;
 	/** How many times coarser than usual the ground may be. */
@@ -40,10 +58,15 @@ public:
 
 private:
 	const FPaceLook& Look() const;
+	void Hold();
+	void Show(bool bAll);
+	void FitWindow();
+	void Tidy(double Seconds);
 	void Report();
 	void ExplainFreeze(double Milliseconds, double Graphics);
 	void Compare();
 	void StopComparing();
+	void PutBack();
 	void StartRecording();
 	void StopRecording();
 	void EndFlight();
