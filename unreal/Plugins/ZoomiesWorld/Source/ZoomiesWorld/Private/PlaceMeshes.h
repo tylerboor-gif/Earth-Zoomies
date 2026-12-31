@@ -9,6 +9,7 @@
 class FStaticMeshRenderData;
 class UMaterialInterface;
 class UStaticMesh;
+class UStaticMeshComponent;
 class UTexture2D;
 struct FTexturePlatformData;
 
@@ -45,6 +46,11 @@ namespace PlaceMeshes
 
 	/** Game thread. Takes what is in Made. */
 	UStaticMesh* Finish(UObject* Outer, FMade& Made, const FShape& Shape = FShape());
+
+	/** Game thread. Once a mesh is on the graphics chip nobody reads our own copy again. */
+	void Lighten(UStaticMesh* Mesh);
+	/** Game thread. Ends the component, and its mesh with it if that belongs to the same actor. */
+	void LetGo(UStaticMeshComponent* Component);
 
 	/** The share of the screen's height that something of this radius fills from this far, both in the same unit, as seen through a usual lens. */
 	inline float SizeAt(float Radius, float Away) { return 1.7f * Radius / Away; }

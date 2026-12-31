@@ -23,6 +23,6 @@ for (const name of ['ecoregions.bin', 'trees.bin', 'trees.json']) copyFileSync(a
 // What vite calls "?url" is a file beside the scripts here.
 const files = { name: 'files', resolveId: id => id.endsWith('?url') ? `\0${id}` : undefined, load: id => id.startsWith('\0') && id.endsWith('?url') ? `export default 'game://${id.split('/').at(-1).slice(0, -4)}'` : undefined }
 
-export default ['builder', 'lidar', 'photo'].map(name => ({
+export default ['builder', 'tiles', 'lidar', 'photo'].map(name => ({
   input: at(`${name}.js`), plugins: [files], transform: { define: { 'import.meta.env': 'undefined', 'import.meta.env.BASE_URL': '"game://"' } }, output: { file: at(`${out}${name}.js`), format: 'iife', minify: true },
 }))

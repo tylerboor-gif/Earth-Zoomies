@@ -47,6 +47,8 @@ public:
 	int32 WantsPhoto(const FVector& Player);
 	/** Everything it opened with is drawn and solid, and it wears its photograph unless that takes too long. */
 	bool Stands() const;
+	/** 0 to 1: how much of what it opened with is there. */
+	float HowFar() const { return All ? 1.f - static_cast<float>(Left) / static_cast<float>(All) : 0.f; }
 	/** A block that was asked for but never came may be asked for again. */
 	void AskAgain();
 
@@ -90,6 +92,8 @@ private:
 		int32 Version = 0;
 		// Something here was broken, so the block stays as single buildings.
 		bool bPinned = false;
+		/** When he last came closer or went away. */
+		double Changed = 0.0;
 	};
 
 	/** All trees of one kind, or all parked cars. */
@@ -113,6 +117,7 @@ private:
 	UStaticMeshComponent* Show(const TSharedRef<FPrepared>& Ready);
 	void PrepareLater(TSharedRef<ZoomiesPlace::FPlace> From, const ZoomiesPlace::FMeshView& Mesh, int32 Block, int32 Building, ELevel Level, bool bSolid);
 	void Choose(FBlock& Block);
+	void Forget(FBlock& Block);
 	void Report();
 	void Dress();
 	/** Plants one kind. */
@@ -137,7 +142,7 @@ private:
 	/** The photograph, until the ground is there to wear it. */
 	UPROPERTY(Transient)
 	TObjectPtr<UTexture2D> Photo;
-	int32 PhotoSize = 0, AskedPhoto = 0, Left = 0;
+	int32 PhotoSize = 0, AskedPhoto = 0, Left = 0, All = 0;
 	double Opened = 0.0;
 	TMap<uint64, int32> ByKey;
 	TMap<int32, FNear> Near;
@@ -148,7 +153,7 @@ private:
 	TArray<FThicket> Thickets;
 	/** Blocks whose trunks should change, the nearest first. */
 	TArray<int32> Hardening;
-	bool bReported = true;
+	bool bReported = true, bThin = false;
 	/** Where each tree stands in the tile. A tree keeps its key when a laser scan corrects its height. */
 	TMap<uint64, FTransform> Trees;
 	TMap<uint64, FTransform> Saplings;

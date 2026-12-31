@@ -1,289 +1,78 @@
 import './shims.js'
-import { VectorTile } from '@mapbox/vector-tile'
-import { PbfReader } from 'pbf'
-import { composeTile, fromTilePosition, ZOOM } from '../src/city/tile.js'
-import { surveyTile } from '../src/city/overture.js'
-import { listsHomes } from '../src/city/new-homes.js'
-import { latOf, load } from './load.js'
 import { degreeMetres } from '../src/live-ground/recipe.js'
-import { levelTile } from '../src/level-ground.js'
-import { PlaceMesh } from './record.js'
-import { BARE, FLAT, FULL, SLOTS, Skin, skinOf } from './skin.js'
-import { Packer, addMesh, addPieces, keyOf } from './pack.js'
-import { fillSeas, readSeas } from './seas.js'
-import { waterOf } from './water.js'
 
-// Builds street tiles and keeps them, so that a building near the player can be asked for in full.
-const TILEJSON = 'https://tiles.openfreemap.org/planet'
-const HEIGHTS = 'https://elevation-tiles-prod.s3.amazonaws.com/terrarium'
-const CELLS = 64, SIZE = CELLS + 2, RIM = 256, BLOCKS = 8, MOST = 6000
-const KINDS = ['other', 'house', 'rowhouse', 'garage', 'shed', 'barn', 'church', 'apartments', 'office', 'tower', 'shop', 'civic', 'warehouse', 'canopy', 'kiosk', 'pavilion', 'parking', 'greenhouse', 'silo', 'monument', 'arcade']
-const kept = new Map(), heights = new Map()
-let template, seas
+// Shares the work out: tiles among a few workers that build and keep them, photographs and trees between two more,
+// and the laser scan to one. The game asks for the nearest tile first.
+const TILERS = 2, PAINTERS = 2, REACH = 330, BUDGET = 1.4e6
 
-const streetsOf = async (x, y) => {
-  template ??= load(TILEJSON).then(response => response.json()).then(({ tiles }) => tiles[0]).catch(error => { template = undefined; throw error })
-  return (await load((await template).replace('{z}', ZOOM).replace('{x}', x).replace('{y}', y)))?.arrayBuffer()
-}
-
-/** Metres above the sea in one tile of the elevation map, 256 by 256. */
-function heightsOf(x, y) {
-  const wide = 2 ** ZOOM, key = `${(x % wide + wide) % wide}/${y}`
-  if (!heights.has(key)) {
-    if (heights.size > 40) heights.delete(heights.keys().next().value)
-    heights.set(key, load(`${HEIGHTS}/${ZOOM}/${key}.png`).then(response => response?.blob()).then(createImageBitmap).then(async ({ data }) => {
-      const result = new Float32Array(65536)
-      for (let i = 0; i < 65536; i++) result[i] = data[i * 4] * 256 + data[i * 4 + 1] + data[i * 4 + 2] / 256 - 32768
-      levelTile(result, ZOOM, (x % wide + wide) % wide, y)
-      seas ??= load('game://seas.bin').then(response => response.arrayBuffer()).then(readSeas).catch(error => console.warn('No map of the seas, so their beds show.', String(error)))
-      const floor = await seas
-      if (floor) fillSeas(result, floor, ZOOM, (x % wide + wide) % wide, y)
-      return result
-    }).catch(error => { heights.delete(key); throw error }))
-  }
-  return heights.get(key)
-}
-
-/** Heights across a tile and a little beyond its edges, so that neighbours meet. */
-async function groundOf(x, y) {
-  const around = await Promise.all([-1, 0, 1].flatMap(j => [-1, 0, 1].map(i => heightsOf(x + i, y + j).catch(error => { if (!i && !j) throw error }))))
-  const pixel = (px, py) => {
-    const i = px < 0 ? 0 : px > 255 ? 2 : 1, j = py < 0 ? 0 : py > 255 ? 2 : 1, sheet = around[j * 3 + i]
-    return sheet ? sheet[(py - (j - 1) * 256) * 256 + px - (i - 1) * 256] : around[4][Math.max(0, Math.min(255, py)) * 256 + Math.max(0, Math.min(255, px))]
-  }
-  return (u, v) => {
-    const px = u * 256 - .5, py = v * 256 - .5, x0 = Math.floor(px), y0 = Math.floor(py), fx = px - x0, fy = py - y0
-    return (pixel(x0, y0) * (1 - fx) + pixel(x0 + 1, y0) * fx) * (1 - fy) + (pixel(x0, y0 + 1) * (1 - fx) + pixel(x0 + 1, y0 + 1) * fx) * fy
-  }
-}
-
-/** Meshes of many buildings as one, with a note of which triangles belong to whom. */
-function merge(skins) {
-  const corners = skins.reduce((sum, { skin }) => sum + skin.position.length / 3, 0), total = skins.reduce((sum, { skin }) => sum + skin.indices.length, 0)
-  const all = { position: new Float32Array(corners * 3), uv: new Float32Array(corners * 2), normal: new Float32Array(corners * 3), colour: new Uint8Array(corners * 4), indices: new Uint32Array(total), sections: [] }
-  const ranges = [], starts = []
-  let at = 0
-  for (const { skin } of skins) {
-    starts.push(at)
-    all.position.set(skin.position, at * 3)
-    all.uv.set(skin.uv, at * 2)
-    all.normal.set(skin.normal, at * 3)
-    all.colour.set(skin.colour, at * 4)
-    at += skin.position.length / 3
-  }
-  let first = 0
-  SLOTS.forEach((_, slot) => {
-    const start = first
-    skins.forEach(({ skin, index }, i) => {
-      const section = skin.sections.find(one => one.slot === slot)
-      if (!section) return
-      for (let k = 0; k < section.count; k++) all.indices[first + k] = skin.indices[section.first + k] + starts[i]
-      ranges.push([index, all.sections.length, first, section.count])
-      first += section.count
+/** A worker that answers questions. Only what it keeps to itself comes with its tile. */
+class Helper {
+  waiting = new Map()
+  last = 0
+  constructor(script) {
+    this.worker = new Worker(script)
+    this.worker.addEventListener('message', ({ data: { id, error, ...answer } }) => {
+      const { resolve, reject } = this.waiting.get(id)
+      this.waiting.delete(id)
+      error ? reject(new Error(error)) : resolve(answer)
     })
-    if (first > start) all.sections.push({ slot, first: start, count: first - start })
-  })
-  return { mesh: all, ranges }
-}
+  }
 
-/** The heights along the four edges of a tile, 257 to each: north, south, west and east. */
-function rimOf(sample) {
-  const rim = new Float32Array((RIM + 1) * 4)
-  for (let k = 0; k <= RIM; k++) [[k / RIM, 0], [k / RIM, 1], [0, k / RIM], [1, k / RIM]].forEach((at, side) => { rim[side * (RIM + 1) + k] = sample(...at) })
-  return rim
-}
-
-/** The ground of a tile, bent exactly where the houses think it is. Only its last metre and a half runs to the exact heights of the edge,
- *  where the tile next door and the wide land around meet it. A skirt hides what is left of a step. */
-function landOf(grid, rim, wide, deep) {
-  const skin = new Skin(12000), at = Array.from({ length: SIZE }, (_, i) => Math.max(1.5 / wide, Math.min(1 - 1.5 / wide, (i - .5) / CELLS)))
-  // As the houses read it. The outer samples lie half a cell outside.
-  const height = (i, j) => {
-    const x = at[i] * CELLS + .5, y = at[j] * CELLS + .5, x0 = Math.min(Math.floor(x), SIZE - 2), y0 = Math.min(Math.floor(y), SIZE - 2), row = k => grid[k * SIZE + x0] + (grid[k * SIZE + x0 + 1] - grid[k * SIZE + x0]) * (x - x0)
-    return row(y0) + (row(y0 + 1) - row(y0)) * (y - y0)
-  }
-  const place = (u, v, up) => [(u - .5) * wide, (.5 - v) * deep, up], point = (i, j) => place(at[i], at[j], height(i, j))
-  while (skin.room < SIZE * SIZE + (RIM + 1) * 4 + RIM * 16) skin.make(skin.room * 2)
-  const corner = (position, uv, normal) => {
-    const k = skin.count++
-    skin.position.set(position, k * 3)
-    skin.normal.set(normal, k * 3)
-    skin.uv.set(uv, k * 2)
-    skin.colour.set([92, 104, 66, 255], k * 4)
-    return k
-  }
-  for (let j = 0; j < SIZE; j++) for (let i = 0; i < SIZE; i++) {
-    const [west, east] = [point(Math.max(0, i - 1), j), point(Math.min(SIZE - 1, i + 1), j)], [north, south] = [point(i, Math.max(0, j - 1)), point(i, Math.min(SIZE - 1, j + 1))]
-    const n = [-(east[2] - west[2]) / (east[0] - west[0]), -(north[2] - south[2]) / (north[1] - south[1]), 1], size = Math.hypot(...n)
-    corner(point(i, j), [at[i], at[j]], n.map(value => value / size))
-  }
-  const list = skin.lists[SLOTS.indexOf('Ground')] = []
-  for (let j = 0; j < SIZE - 1; j++) for (let i = 0; i < SIZE - 1; i++) {
-    const a = j * SIZE + i
-    list.push(a, a + SIZE, a + SIZE + 1, a, a + SIZE + 1, a + 1)
-  }
-  // Along each edge a strip joins the grid's outer row to the finer row of the edge itself.
-  const last = SIZE - 1, sides = [[k => k, k => [k / RIM, 0], [0, 1, 0]], [k => last * SIZE + k, k => [k / RIM, 1], [0, -1, 0]], [k => k * SIZE, k => [0, k / RIM], [-1, 0, 0]], [k => k * SIZE + last, k => [1, k / RIM], [1, 0, 0]]]
-  sides.forEach(([inner, uvOf, outward], side) => {
-    const ends = Array.from({ length: RIM + 1 }, (_, k) => place(...uvOf(k), rim[side * (RIM + 1) + k])), nearest = k => Math.max(0, Math.min(last, Math.round(k / RIM * CELLS + .5)))
-    const outer = ends.map((end, k) => corner(end, uvOf(k), [...skin.normal.subarray(inner(nearest(k)) * 3, inner(nearest(k)) * 3 + 3)]))
-    // The north and east sides run the other way round than the south and west ones.
-    const face = side === 0 || side === 3 ? (a, b, c) => list.push(a, b, c) : (a, b, c) => list.push(a, c, b)
-    for (let i = 0, k = 0; i < last || k < RIM;) {
-      if (i === last || k < RIM && (k + 1) / RIM <= at[i + 1]) face(outer[k], inner(i), outer[++k])
-      else face(outer[k], inner(i), inner(++i))
-    }
-    for (let k = 0; k < RIM; k++) {
-      const [a, b] = [ends[k], ends[k + 1]]
-      skin.face('Ground', [a, b, [b[0], b[1], b[2] - 20], [a[0], a[1], a[2] - 20]], outward, [uvOf(k), uvOf(k + 1), uvOf(k + 1), uvOf(k)], [92, 104, 66], 255)
-    }
-  })
-  return skin.finish()
-}
-
-/** Wires as thin rods of three sides. lines: two ends each. The material thickens them with distance, or they would flicker. */
-function wiresOf(lines) {
-  const skin = new Skin(4096), thick = .011
-  for (let i = 0; i < lines.length; i += 6) {
-    const a = lines.slice(i, i + 3), b = lines.slice(i + 3, i + 6), way = b.map((value, k) => value - a[k]), long = Math.hypot(...way)
-    if (long < .05) continue
-    const flat = Math.hypot(way[0], way[1]), side = flat > 1e-3 * long ? [-way[1] / flat, way[0] / flat, 0] : [1, 0, 0]
-    const up = [way[1] * side[2] - way[2] * side[1], way[2] * side[0] - way[0] * side[2], way[0] * side[1] - way[1] * side[0]].map(value => value / long)
-    const around = [0, 1, 2].map(k => { const angle = k * Math.PI * 2 / 3 + Math.PI / 6; return side.map((value, n) => value * Math.cos(angle) + up[n] * Math.sin(angle)) })
-    const first = skin.count, list = skin.lists[SLOTS.indexOf('Wire')] ??= []
-    if (first + 6 > skin.room) skin.make(skin.room * 2)
-    for (const [end, k] of [[a, 0], [b, 3]]) around.forEach((n, j) => {
-      skin.position.set(end.map((value, m) => value + n[m] * thick), (first + k + j) * 3)
-      skin.normal.set(n, (first + k + j) * 3)
-      skin.colour.set([40, 40, 42, 255], (first + k + j) * 4)
+  ask(op, job) {
+    const id = ++this.last
+    return new Promise((resolve, reject) => {
+      this.waiting.set(id, { resolve, reject })
+      this.worker.postMessage({ id, op, ...job })
     })
-    skin.count += 6
-    for (let j = 0; j < 3; j++) {
-      const p = first + j, q = first + (j + 1) % 3
-      list.push(p, q, q + 3, p, q + 3, p + 3)
-    }
   }
-  return skin.finish()
 }
+const tilers = Array.from({ length: TILERS }, () => new Helper('tiles.js')), painters = Array.from({ length: PAINTERS }, () => undefined)
+const painterOf = number => painters[number] ??= new Helper('photo.js')
 
-async function tile({ x, y, refinements, only }) {
-  const began = performance.now(), lat = latOf(y + .5), lon = (x + .5) / 2 ** ZOOM * 360 - 180
-  const old = kept.get(`${x}/${y}`)
-  const source = old?.source ?? await (async () => {
-    const wanted = listsHomes(lat, lon)
-    const [streets, sample, buildings, addresses, places] = await Promise.all([streetsOf(x, y), groundOf(x, y), surveyTile('buildings', ZOOM, x, y),
-      wanted ? surveyTile('addresses', ZOOM, x, y) : new ArrayBuffer(0), surveyTile('places', ZOOM, x, y)])
-    const grid = new Float32Array(SIZE * SIZE)
-    for (let j = 0; j < SIZE; j++) for (let i = 0; i < SIZE; i++) grid[j * SIZE + i] = sample((i - .5) / CELLS, (j - .5) / CELLS)
-    const busy = streets?.byteLength && (new VectorTile(new PbfReader(new Uint8Array(streets))).layers.poi?.length ?? 0) >= 120
-    return { streets, buildings, addresses, places: busy ? undefined : places, grid, rim: rimOf(sample), incomplete: !buildings || !addresses }
-  })()
-  const loaded = performance.now(), mesh = new PlaceMesh()
-  const made = composeTile({ x, y, ...source, gridSize: SIZE, maximum: MOST, refinements, mesh })
-  const composed = performance.now(), packer = new Packer(), rows = [], loops = [], points = [], blocks = Array.from({ length: BLOCKS * BLOCKS }, () => []), byKey = new Map()
-  const ranges = mesh.ranges.filter(({ building }) => building)
-  for (const range of ranges) {
-    const { building } = range, { centre } = building, index = rows.length
-    if (building.roof === undefined) continue
-    const [low, high] = keyOf(building.key), cell = value => Math.max(0, Math.min(BLOCKS - 1, Math.floor((value / made.wide + .5) * BLOCKS)))
-    const block = cell(centre[1]) * BLOCKS + cell(centre[0]), first = loops.length
-    let reach = 0
-    for (const ring of building.metres) {
-      loops.push(points.length / 2, ring.length)
-      for (const [east, north] of ring) {
-        points.push(east, north)
-        reach = Math.max(reach, Math.hypot(east - centre[0], north - centre[1]))
-      }
-    }
-    byKey.set(`${high}/${low}`, { range, index })
-    blocks[block].push({ range, index })
-    rows.push({ key: [low, high], numbers: [...centre, building.base ?? building.floor, building.floor, building.roof, building.gable?.eave ?? building.roof, reach], kind: Math.max(0, KINDS.indexOf(building.kind)), block, first: first / 2, loops: building.metres.length })
+// Which worker has a tile, and what the tile is like: its middle, its width, the height of its ground.
+const tiles = new Map(), keyOf = (x, y) => `${x}/${y}`
+function placeOf(x, y) {
+  const key = keyOf(x, y)
+  let place = tiles.get(key)
+  if (!place) {
+    const load = tilers.map((_, i) => [...tiles.values()].filter(one => one.tiler === i && one.busy).length), least = Math.min(...load)
+    // Among equals the one with the fewest tiles, so that each keeps about as many.
+    const count = i => [...tiles.values()].filter(one => one.tiler === i).length
+    place = { x, y, tiler: load.map((busy, i) => [busy, i]).filter(([busy]) => busy === least).sort((a, b) => count(a[1]) - count(b[1]))[0][1], busy: 0 }
+    tiles.set(key, place)
+    while (tiles.size > 40) tiles.delete([...tiles].find(([, one]) => !one.busy)?.[0])
   }
-  // BLDG: 64 bytes each. Key; centre east and north, base, floor, roof, eave, reach; kind, block, first loop, loops; three spare.
-  const table = new ArrayBuffer(rows.length * 64), view = new DataView(table)
-  rows.forEach(({ key, numbers, kind, block, first, loops }, i) => {
-    key.forEach((value, k) => view.setUint32(i * 64 + k * 4, value, true))
-    numbers.forEach((value, k) => view.setFloat32(i * 64 + 8 + k * 4, value, true))
-    ;[kind, block, first, loops].forEach((value, k) => view.setUint32(i * 64 + 36 + k * 4, value, true))
-  })
-  const north = made.wide * (latOf(y) - latOf(y + 1)) / (360 / 2 ** ZOOM) / Math.cos(lat * Math.PI / 180)
-  packer.add('PLAC', new Int32Array([x, y, ZOOM, source.incomplete ? 1 : 0]), new Float64Array([lat, lon, made.wide, north]))
-  packer.add('BLDG', new Uint8Array(table))
-  packer.add('LOOP', new Uint32Array(loops))
-  packer.add('PNTS', new Float32Array(points))
-  // GRND: the heights of the ground on a square grid. The outer ones lie half a cell outside the tile.
-  packer.add('GRND', new Uint32Array([SIZE, CELLS]), source.grid)
-  // After a laser scan only the blocks with a better roof are sent again.
-  const drawn = blocks.map((list, block) => only && !only.has(block) ? [] : list.map(({ range, index }) => ({ skin: skinOf(mesh, range, BARE), index })))
-  drawn.forEach((skins, block) => {
-    if (!skins.length) return
-    const { mesh, ranges } = merge(skins)
-    addMesh(packer, 'FAR_', [block, 0], mesh, ranges)
-  })
-  if (!only) {
-    const wires = [], street = skinOf(mesh, mesh.ranges.at(-1), FULL, wires), drives = merge(drawn.flat().map(({ skin }) => ({ skin: skin.paving, index: 0 })))
-    addMesh(packer, 'ROAD', [0, 0], street.paving)
-    addMesh(packer, 'ROAD', [1, 0], drives.mesh)
-    addPieces(packer, 'THNG', street, made.wide, north, BLOCKS / 2)
-    addPieces(packer, 'WIRE', wiresOf(wires), made.wide, north, BLOCKS)
-    if (source.streets?.byteLength) addMesh(packer, 'WATR', [0, 0], waterOf(new VectorTile(new PbfReader(new Uint8Array(source.streets))).layers.water, source.grid, SIZE, made.wide, north))
-    // What stands here in many copies: seven numbers each, see Mesh.props, and the cars, see parkedCar().
-    packer.add('PROP', made.props)
-    packer.add('CARS', made.cars)
-    addMesh(packer, 'LAND', [0, 0], landOf(source.grid, source.rim, made.wide, north))
-  }
-  while (kept.size > 11) kept.delete(kept.keys().next().value)
-  kept.delete(`${x}/${y}`)
-  kept.set(`${x}/${y}`, { x, y, source, mesh, byKey, blocks, made: { lat, lon, wide: made.wide, x, y, extent: made.extent, suburbBuildings: made.suburbBuildings, shrubs: made.shrubs, cars: made.cars }, refinements })
-  const bytes = packer.finish()
-  return { bytes, buildings: rows.length, incomplete: source.incomplete, loading: loaded - began, composing: composed - loaded, packing: performance.now() - composed }
+  return place
 }
-
-/** After a long flight a tile may be forgotten here while the game still shows it. */
-async function keptTile(x, y) {
-  if (!kept.has(`${x}/${y}`)) await tile({ x, y })
-  return kept.get(`${x}/${y}`)
-}
-
-/** Blocks of buildings with their windows and doors, flat, for the middle distance. */
-async function middle({ x, y, blocks }) {
-  const known = await keptTile(x, y), packer = new Packer()
-  for (const block of known ? blocks : []) {
-    const { mesh, ranges } = merge((known.blocks[block] ?? []).map(({ range, index }) => ({ skin: skinOf(known.mesh, range, FLAT), index })))
-    addMesh(packer, 'MID_', [block, 0], mesh, ranges)
+async function ask(op, { x, y, ...job }) {
+  const place = placeOf(x, y)
+  place.busy++
+  try {
+    const { about, ...answer } = await tilers[place.tiler].ask(op, { x, y, ...job })
+    Object.assign(place, about)
+    return answer
+  } finally {
+    place.busy--
   }
-  return { bytes: packer.finish(), known: Boolean(known) }
-}
-
-/** Buildings in full, for near the player. keys: "high/low". */
-async function near({ x, y, keys }) {
-  const known = await keptTile(x, y), packer = new Packer()
-  for (const key of known ? keys : []) {
-    const found = known.byKey.get(key)
-    if (found) addMesh(packer, 'NEAR', key.split('/').map(Number).reverse(), skinOf(known.mesh, found.range, FULL))
-  }
-  return { bytes: packer.finish(), known: Boolean(known) }
 }
 
 // The laser scan around the player, which gives homes their true roofs. One spot at a time.
-// The limits are those of src/lidar/survey.js.
-const REACH = 330, BUDGET = 1.4e6, UNMEASURED = new Set(['tower', 'deco', 'monument', 'arcade', 'canopy', 'silo', 'office', 'parking'])
-let scanner, painter, scan, order = 0
+let scanner, scan, order = 0
 
-function homesNear({ lat, lon }) {
-  const metres = degreeMetres(lat), homes = []
-  for (const { x, y, made } of kept.values()) {
-    if (Math.hypot((made.lat - lat) * metres.north, (made.lon - lon) * metres.east) > made.wide + REACH) continue
-    for (const { id, rings, area, height, kind } of made.suburbBuildings) {
-      if (!id || rings.length > 1 || area > 1500 || height > 26 || UNMEASURED.has(kind)) continue
-      const ring = rings[0].map(point => {
-        const at = fromTilePosition(made, point.x, point.y)
-        return [(at.lon - lon) * metres.east, (at.lat - lat) * metres.north]
-      })
-      if (Math.max(...ring[0].map(Math.abs)) < REACH - 25) homes.push({ id, ring, tile: `${x}/${y}` })
-    }
-  }
-  return homes
+/** Whether a tile lies within so many metres of the scan. */
+const touches = ({ lat, lon, wide }, more, share) => {
+  const metres = degreeMetres(scan.lat)
+  return wide && Math.hypot((lat - scan.lat) * metres.north, (lon - scan.lon) * metres.east) < wide * share + more
+}
+
+async function trees({ x, y }) {
+  const { land } = await ask('landscape', { x, y }), place = placeOf(x, y)
+  return painterOf((x + y) % PAINTERS).ask('trees', { x, y, ...land, grid: scan?.grid && touches(place, REACH * 1.42, .71) ? scan.grid : undefined })
+}
+
+async function homesNear() {
+  const { lat, lon, id } = scan, found = await Promise.all([...tiles.values()].filter(place => touches(place, REACH, 1)).map(async ({ x, y }) => (await ask('homes', { x, y, lat, lon, reach: REACH })).list.map(home => ({ ...home, tile: keyOf(x, y) }))))
+  return scan.id === id ? found.flat() : undefined
 }
 
 /** Measures the homes around a spot. Answers once for each tile that has better roofs now. */
@@ -291,50 +80,42 @@ function measure({ id, lat, lon }) {
   scan = { id: ++order, lat, lon, answer: id }
   if (!scanner) {
     scanner = new Worker('lidar.js')
-    scanner.addEventListener('message', ({ data }) => {
+    scanner.addEventListener('message', async ({ data }) => {
       if (data.id !== scan?.id) return
       if (data.waiting) scanner.postMessage({ begin: true })
       else if (data.ready) {
         scan.homes = new Map()
         scan.grid = data.grid
-        // Trees learn their true height. Only those that were planted already.
-        if (painter && data.grid) for (const { x, y } of [...kept.values()]) void landscape({ x, y }).then(job => { if (job.grid) painter.postMessage({ op: 'trees', ...job }) }).catch(() => {})
-        const homes = homesNear(scan)
+        // Trees learn their true height.
+        if (data.grid) for (const { x, y, planted } of tiles.values()) if (planted && touches(placeOf(x, y), REACH * 1.42, .71)) void trees({ x, y }).then(answer => self.postMessage({ op: 'trees', x, y, ...answer })).catch(() => {})
+        const homes = await homesNear()
+        if (!homes) return
         for (const { id, tile } of homes) scan.homes.set(id, tile)
         scanner.postMessage({ id: scan.id, homes })
       } else if (data.surveys) void improve(data.surveys)
       else self.postMessage({ id: scan.answer, op: 'measure', found: 0, retry: Boolean(data.retry) })
     })
   }
-  const known = [...kept.values()].find(({ made }) => Math.abs(made.lat - lat) * 111195 < made.wide / 2)
-  scanner.postMessage({ id: scan.id, lat, lon, expected: known ? known.source.grid[SIZE * SIZE >> 1] : 0, reach: REACH, budget: BUDGET, index: 'game://sources.json' })
-}
-
-/** What the trees of a tile have to know about it. */
-async function landscape({ x, y }) {
-  const known = await keptTile(x, y)
-  if (!known) throw new Error('This tile is not known.')
-  const { source, made } = known, rings = []
-  for (const { rings: [ring], bottom } of made.suburbBuildings) if (ring && !(bottom > 3)) rings.push(ring.length, ...ring.flatMap(point => [point.x / made.extent, point.y / made.extent]))
-  const metres = degreeMetres(made.lat), near = scan?.grid && Math.hypot((made.lat - scan.lat) * metres.north, (made.lon - scan.lon) * metres.east) < made.wide * .71 + REACH * 1.42
-  return { x, y, rings: new Float32Array(rings), streets: source.streets, ground: source.grid, gridSize: SIZE, wide: made.wide, grid: near ? scan.grid : undefined, shrubs: made.shrubs, cars: made.cars }
+  const known = [...tiles.values()].find(place => Math.abs(place.lat - lat) * 111195 < place.wide / 2 && touches(place, 0, .71))
+  scanner.postMessage({ id: scan.id, lat, lon, expected: known?.middle ?? 0, reach: REACH, budget: BUDGET, index: 'game://sources.json' })
 }
 
 async function improve(surveys) {
-  const { homes, answer } = scan, tiles = new Map()
+  const { homes, answer } = scan, found = new Map()
   for (const [id, survey] of Object.entries(surveys)) {
     const key = homes.get(id)
-    if (!tiles.has(key)) tiles.set(key, {})
-    tiles.get(key)[id] = survey
+    if (!found.has(key)) found.set(key, {})
+    found.get(key)[id] = survey
   }
-  for (const [key, found] of tiles) {
-    const old = kept.get(key)
-    if (!old) continue
-    const only = new Set()
-    for (const [block, list] of old.blocks.entries()) if (list.some(({ range }) => found[range.building.key])) only.add(block)
-    const refinements = { ...old.refinements, surveys: { ...old.refinements?.surveys, ...found } }
-    self.postMessage({ op: 'better', x: old.x, y: old.y, measured: Object.keys(found).length, ...await tile({ x: old.x, y: old.y, refinements, only }) })
-  }
+  await Promise.all([...found].map(async ([key, surveys]) => {
+    const [x, y] = key.split('/').map(Number)
+    try {
+      const better = await ask('improve', { x, y, surveys })
+      if (!better.gone) self.postMessage({ op: 'better', x, y, ...better })
+    } catch (error) {
+      console.warn(`The measured roofs of ${key}: ${error.message}`)
+    }
+  }))
   self.postMessage({ id: answer, op: 'measure', found: Object.keys(surveys).length })
 }
 
@@ -347,18 +128,23 @@ async function improve(surveys) {
   console.log(`Place builder: the engine test took ${Math.round(spent)} ms${spent > 60 ? ', which means homes will come slowly' : ''}, WebAssembly ${globalThis.WebAssembly ? 'is there' : 'is missing'}${sum < 0 ? '.' : ''}`)
 }
 
+const WORK = {
+  tile: job => ask('tile', job),
+  middle: job => ask('middle', job),
+  near: job => ask('near', job),
+  photo: job => painterOf((job.x + job.y) % PAINTERS).ask('photo', job),
+  models: job => painterOf(0).ask('models', job),
+  trees: job => {
+    placeOf(job.x, job.y).planted = true
+    return trees(job)
+  },
+}
 self.onmessage = async ({ data: { id, op, ...job } }) => {
+  if (op === 'measure') return measure({ id, ...job })
+  const { x, y, zoom } = job
   try {
-    if (op === 'photo' || op === 'trees' || op === 'models') {
-      if (!painter) {
-        painter = new Worker('photo.js')
-        painter.addEventListener('message', ({ data }) => self.postMessage(data))
-      }
-      return painter.postMessage({ id, op, ...op === 'trees' ? await landscape(job) : job })
-    }
-    if (op === 'measure') return measure({ id, ...job })
-    self.postMessage({ id, op, x: job.x, y: job.y, ...await ({ tile, middle, near })[op](job) })
+    self.postMessage({ id, op, x, y, zoom, ...await WORK[op](job) })
   } catch (error) {
-    self.postMessage({ id, op, x: job.x, y: job.y, error: error.message })
+    self.postMessage({ id, op, x, y, zoom, error: error.message })
   }
 }

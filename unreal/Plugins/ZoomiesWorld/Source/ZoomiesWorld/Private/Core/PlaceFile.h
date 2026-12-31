@@ -24,6 +24,8 @@ namespace ZoomiesPlace
 		uint32_t Indices = 0;
 		const float* Position = nullptr;
 		const float* Uv = nullptr;
+		/** A second pair for each corner, for materials that need more numbers. May be missing. */
+		const float* More = nullptr;
 		const int8_t* Normal = nullptr;
 		const uint8_t* Colour = nullptr;
 		const uint32_t* Index = nullptr;
@@ -87,19 +89,24 @@ namespace ZoomiesPlace
 		/** False if the block is shorter than it says. */
 		inline bool ReadMesh(const uint8_t* Data, size_t Size, FMeshView& Out)
 		{
-			uint32_t Head[6];
+			uint32_t Head[8];
 			if (Size < sizeof(Head)) return false;
 			std::memcpy(Head, Data, sizeof(Head));
 			Out.Id = static_cast<uint64_t>(Head[1]) << 32 | Head[0];
 			Out.Corners = Head[2];
 			Out.Indices = Head[3];
-			const uint64_t Needed = 24 + uint64_t(Head[2]) * 28 + uint64_t(Head[3]) * 4 + uint64_t(Head[4]) * 12 + uint64_t(Head[5]) * 16;
+			const uint64_t Needed = 32 + uint64_t(Head[2]) * (Head[6] ? 36 : 28) + uint64_t(Head[3]) * 4 + uint64_t(Head[4]) * 12 + uint64_t(Head[5]) * 16;
 			if (Needed != Size) return false;
-			const uint8_t* At = Data + 24;
+			const uint8_t* At = Data + 32;
 			Out.Position = reinterpret_cast<const float*>(At);
 			At += size_t(Out.Corners) * 12;
 			Out.Uv = reinterpret_cast<const float*>(At);
 			At += size_t(Out.Corners) * 8;
+			if (Head[6])
+			{
+				Out.More = reinterpret_cast<const float*>(At);
+				At += size_t(Out.Corners) * 8;
+			}
 			Out.Normal = reinterpret_cast<const int8_t*>(At);
 			At += size_t(Out.Corners) * 4;
 			Out.Colour = At;
@@ -116,6 +123,22 @@ namespace ZoomiesPlace
 			for (const FRange& One : Out.Ranges) if (One.Section >= Head[4] || uint64_t(One.First) + One.Count > Out.Indices) return false;
 			return true;
 		}
+	}
+
+	/** The same file without its meshes: what the game still asks about once all of them stand, at a hundredth of the size. */
+	inline std::shared_ptr<const std::vector<uint8_t>> WithoutMeshes(const std::vector<uint8_t>& File)
+	{
+		const auto Out = std::make_shared<std::vector<uint8_t>>();
+		for (size_t At = 0; At + 8 <= File.size();)
+		{
+			uint32_t Size;
+			std::memcpy(&Size, File.data() + At + 4, 4);
+			const size_t Next = At + 8 + ((size_t(Size) + 7) & ~size_t(7));
+			if (Next > File.size()) break;
+			for (const char* const Name : { "ZPL1", "PLAC", "BLDG", "LOOP", "PNTS", "GRND" }) if (!std::memcmp(File.data() + At, Name, 4)) Out->insert(Out->end(), File.begin() + static_cast<std::ptrdiff_t>(At), File.begin() + static_cast<std::ptrdiff_t>(Next));
+			At = Next;
+		}
+		return Out;
 	}
 
 	/** Keeps the file alive as long as the place. */
@@ -139,7 +162,7 @@ namespace ZoomiesPlace
 				uint32_t Version;
 				if (Size < 4) return false;
 				std::memcpy(&Version, Block, 4);
-				if (Version != 1) return false;
+				if (Version != 2) return false;
 				bKnown = true;
 			}
 			else if (!bKnown) return false;

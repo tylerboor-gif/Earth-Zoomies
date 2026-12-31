@@ -1,11 +1,9 @@
 import { strokes } from './record.js'
-import { cityWall, gableDress, homeWall, otherWall } from './openings.js'
+import { gableDress, homeWall, otherWall } from './openings.js'
 
 /** What a surface is made of. The Unreal side has one material for each, in this order, so only ever add at the end. */
 export const SLOTS = ['Siding', 'Battens', 'Shakes', 'Brick', 'Stone', 'Stucco', 'Concrete', 'Tile', 'Metal', 'Barn', 'Foundation', 'Trim', 'Glass', 'Door', 'RoofShingle', 'RoofTile', 'RoofMetal', 'RoofFlat', 'Facade', 'Paving', 'Soil', 'Ground', 'Bark', 'Leaves', 'TreeFar', 'Enamel', 'CarPaint', 'CarSkin', 'CarPanel', 'CarGlass', 'Wire', 'Water']
 const SLOT = Object.fromEntries(SLOTS.map((name, i) => [name, i]))
-// Above this height a city front has painted windows, so that no tower costs more than a street of houses.
-const REAL_WINDOWS = 34
 const clamp = (value, min, max) => Math.max(min, Math.min(value, max))
 const byte = value => clamp(Math.round(value), 0, 255)
 /** How much of a building is made: its bare shape for miles away, flat windows and doors, or everything. */
@@ -20,17 +18,19 @@ export class Skin {
   }
 
   make(room) {
-    const { position, normal, uv, colour } = this
+    const { position, normal, uv, more, colour } = this
     this.room = room
-    Object.assign(this, { position: new Float32Array(room * 3), normal: new Float32Array(room * 3), uv: new Float32Array(room * 2), colour: new Uint8Array(room * 4) })
+    Object.assign(this, { position: new Float32Array(room * 3), normal: new Float32Array(room * 3), uv: new Float32Array(room * 2), more: new Float32Array(room * 2), colour: new Uint8Array(room * 4) })
     if (!position) return
     this.position.set(position)
     this.normal.set(normal)
     this.uv.set(uv)
+    this.more.set(more)
     this.colour.set(colour)
   }
 
-  face(slot, points, n, uvs, colour, extra = 0) {
+  /** more: two numbers for the material, the same for all corners, or one pair for each. */
+  face(slot, points, n, uvs, colour, extra = 0, more) {
     const [a] = points, start = this.count, list = this.lists[SLOT[slot]] ??= [], before = list.length
     for (let i = 2; i < points.length; i++) {
       const b = points[i - 1], c = points[i]
@@ -57,6 +57,7 @@ export class Skin {
       this.colour[at * 4 + 1] = byte(colour[1])
       this.colour[at * 4 + 2] = byte(colour[2])
       this.colour[at * 4 + 3] = extra
+      if (more) this.more.set(more[i]?.length ? more[i] : more, at * 2)
     }
     this.count += points.length
     return true
@@ -71,7 +72,7 @@ export class Skin {
       indices.set(list, first)
       first += list.length
     })
-    return { position: this.position.subarray(0, count * 3), normal: this.normal.subarray(0, count * 3), uv: this.uv.subarray(0, count * 2), colour: this.colour.subarray(0, count * 4), indices, sections }
+    return { position: this.position.subarray(0, count * 3), normal: this.normal.subarray(0, count * 3), uv: this.uv.subarray(0, count * 2), more: this.more.subarray(0, count * 2), colour: this.colour.subarray(0, count * 4), indices, sections }
   }
 }
 
@@ -94,8 +95,8 @@ class Easel {
   }
 
   /** corners: x and y of each. */
-  flat(slot, corners, out, colour, { extra, uv } = {}) {
-    this.skin.face(slot, corners.map(([x, y]) => this.at(x, y, out)), this.n, uv ?? corners.map(([x, y]) => [x + this.first, y]), colour, extra)
+  flat(slot, corners, out, colour, { extra, uv, more } = {}) {
+    this.skin.face(slot, corners.map(([x, y]) => this.at(x, y, out)), this.n, uv ?? corners.map(([x, y]) => [x + this.first, y]), colour, extra, more)
   }
 
   rect(slot, x0, x1, y0, y1, out, colour, options) {
@@ -258,33 +259,31 @@ function leaf(easel, slot, x0, x1, y0, y1, out, holes, colour) {
   part.pierced([y0, y0], [y1, y1], holes.map(hole => ({ ...hole, x: hole.x - x0 })), corners => part.flat(slot, corners, out, colour))
 }
 
+/**
+ * The front of a city building stays one flat piece: Facade.hlsl works out its windows. Across a bay is one and up a storey is one, and the
+ * ground floor lies from -1 to 0. The numbers fit exactly into floats. First: the bay's width and the storey's height in centimetres, below
+ * 1024 each. Second: the kind of front, what side it is, shops, attic, variant, floors.
+ */
+function drawFront(easel, wall, from, to) {
+  const bays = Math.floor(wall.width / 2048), floors = Math.floor(wall.top / 2048), run = wall.width - bays * 2048, tall = wall.top - floors * 2048, step = wall.family >> 4, ground = step ? 2.4 + step * .3 : 0
+  const storey = floors ? (tall - ground) / floors : Math.max(tall - ground, 3), bay = run / Math.max(1, bays), first = wall.corners[0].u, { flag } = wall
+  const side = run < 1.3 ? 2 : flag & 3, cm = value => clamp(Math.round(value * 100), 0, 1023), up = y => y < ground ? (y - ground) / Math.max(ground, .1) : (y - ground) / storey
+  const second = (wall.family & 15) + side * 16 + (flag & 8 ? 64 : 0) + (flag & 4 ? 128 : 0) + (flag >> 4) * 256 + Math.min(floors, 127) * 4096
+  // Nothing of the wall shows below the street, so only the ground floor may start lower.
+  for (const [p, q] of from < ground && to > ground ? [[from, ground], [ground, to]] : [[from, to]]) {
+    easel.flat('Facade', [[0, p], [easel.width, p], [easel.width, q], [0, q]], 0, wall.colour, { extra: byte(wall.seed * 255), more: [cm(bay) + cm(q <= ground ? ground : storey) * 1024, second],
+      uv: [[first / bay, up(p)], [(first + easel.width) / bay, up(p)], [(first + easel.width) / bay, q <= ground ? -1e-5 : up(q)], [first / bay, q <= ground ? -1e-5 : up(q)]] })
+  }
+}
+
 function drawWall(skin, wall, detail) {
   const easel = new Easel(skin, wall, detail), [a, b, c, d] = wall.corners, { kind } = wall
   const low = [a.v, b.v], high = [d.v, c.v], width = easel.width
   let look
-  if (detail === BARE && kind !== 19) {
+  if (kind === 19) return drawFront(easel, wall, low[0], high[0])
+  if (detail === BARE) {
     look = kind === 4 || kind === 12 ? otherWall({ ...wall, width: 0 }) : homeWall({ ...wall, flag: wall.flag & 248 | ((wall.flag & 7) === 4 ? 4 : 3), width: 0 })
     look.openings = []
-  } else if (kind === 19) {
-    const bays = Math.floor(wall.width / 2048), floors = Math.floor(wall.top / 2048), run = wall.width - bays * 2048, tall = wall.top - floors * 2048, step = wall.family >> 4, ground = step ? 2.4 + step * .3 : 0
-    const all = { ...wall, width, first: a.u, bays, run, floors, tall, ground, family: wall.family & 15 }
-    look = cityWall(all)
-    const real = detail > 0 ? look.openings.filter(({ y, hy }) => y + hy < REAL_WINDOWS) : [], storey = floors ? (tall - ground) / floors : tall
-    const whole = Math.max(ground, ground + Math.floor((REAL_WINDOWS - ground) / storey) * storey), split = detail > 0 ? Math.min(high[0], whole) : low[0]
-    const painted = (from, to) => {
-      // The material draws the windows: one unit across is a bay, one unit up is a storey, and below zero is the ground floor.
-      const bay = run / Math.max(1, bays), up = y => y < ground ? (y - ground) / Math.max(ground, .1) : (y - ground) / storey
-      const extra = all.family + (wall.flag & 3) * 16 + (wall.flag & 8 ? 64 : 0)
-      for (const [p, q] of from < ground && to > ground ? [[from, ground], [ground, to]] : [[from, to]]) easel.flat('Facade', [[0, p], [width, p], [width, q], [0, q]], 0, wall.colour, { extra, uv: [[a.u / bay, up(p)], [(a.u + width) / bay, up(p)], [(a.u + width) / bay, up(q)], [a.u / bay, up(q)]] })
-    }
-    if (detail <= 0 || !real.length) {
-      if (look.openings.length) return painted(low[0], high[0])
-    } else if (split < high[0] - .01) {
-      painted(split, high[0])
-      high[0] = high[1] = split
-      look.openings = real.filter(({ y, hy }) => y + hy < split)
-      look.boards = look.boards.filter(({ y1 }) => y1 <= split)
-    }
   } else if (kind === 4 || kind === 12) look = otherWall({ ...wall, width })
   else look = homeWall({ ...wall, width: wall.width || width })
   const bottom = Math.max(...low), ceiling = Math.min(...high)
