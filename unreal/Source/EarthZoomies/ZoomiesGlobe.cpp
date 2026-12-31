@@ -137,9 +137,9 @@ void AZoomiesGlobe::PrepareFor(double Lon, double Lat)
 void AZoomiesGlobe::StopPreparing()
 {
 	Preview.Reset();
-	ACesiumCameraManager* Cameras = PreviewCamera >= 0 ? ACesiumCameraManager::GetDefaultCameraManager(this) : nullptr;
-	if (Cameras) Cameras->RemoveCamera(PreviewCamera);
-	PreviewCamera = -1;
+	ACesiumCameraManager* Cameras = PreviewCameras.IsEmpty() ? nullptr : ACesiumCameraManager::GetDefaultCameraManager(this);
+	if (Cameras) for (const int32 One : PreviewCameras) Cameras->RemoveCamera(One);
+	PreviewCameras.Reset();
 }
 
 void AZoomiesGlobe::PlacePreview()
@@ -150,9 +150,18 @@ void AZoomiesGlobe::PlacePreview()
 	const FVector At = Earth->GeoToWorld(Lon, Lat, Height), Up = Earth->UpAt(At);
 	const FVector Ahead = (Earth->GeoToWorld(Lon, Lat + (Lat > 0.0 ? -0.01 : 0.01), Height) - At).GetSafeNormal();
 	// Almost straight down. Quite straight down has no right and left.
-	const FCesiumCamera Eye(FVector2D(1280.0, 800.0), At, FRotationMatrix::MakeFromXZ(Ahead * 0.05 - Up, Ahead).Rotator(), 95.0);
-	if (PreviewCamera < 0) PreviewCamera = Cameras->AddCamera(Eye);
-	else Cameras->UpdateCamera(PreviewCamera, Eye);
+	TArray<FCesiumCamera> Eyes{ FCesiumCamera(FVector2D(1280.0, 800.0), At, FRotationMatrix::MakeFromXZ(Ahead * 0.05 - Up, Ahead).Rotator(), 95.0) };
+	for (int32 Side = 0; Side < 4; ++Side)
+	{
+		const FVector Way = Ahead.RotateAngleAxis(90.0 * Side, Up);
+		Eyes.Emplace(FVector2D(960.0, 600.0), At, FRotationMatrix::MakeFromXZ(Way - Up * 0.45, Up).Rotator(), 95.0);
+	}
+	const bool bNew = PreviewCameras.IsEmpty();
+	for (int32 Index = 0; Index < Eyes.Num(); ++Index)
+	{
+		if (bNew) PreviewCameras.Add(Cameras->AddCamera(Eyes[Index]));
+		else Cameras->UpdateCamera(PreviewCameras[Index], Eyes[Index]);
+	}
 }
 
 void AZoomiesGlobe::FollowOrigin(const FTransform&)
@@ -242,6 +251,8 @@ void AZoomiesGlobe::LoadGround()
 	{
 		// Small tiles from this computer: more at once, and none that nobody looks at.
 		Ground->PreloadSiblings = false;
+		// Where the fine ground has not come yet, or he has just turned round, the coarse one stays. Without this one sees through the Earth.
+		Ground->ForbidHoles = true;
 		Ground->MaximumSimultaneousTileLoads = 40;
 		Ground->MaximumCachedBytes = 512LL * 1024 * 1024;
 		Ground->SetTilesetSource(bReal ? ETilesetSource::FromUrl : ETilesetSource::FromEllipsoid);

@@ -4,6 +4,7 @@
 #include <string>
 
 #include "Async/Async.h"
+#include "GroundThreads.h"
 #include "../Core/LoopbackServer.h"
 #include "../Core/Photos.h"
 #include "../Core/TerrainService.h"
@@ -70,11 +71,11 @@ void UZoomiesTerrain::Initialize(FSubsystemCollectionBase& Collection)
 	const TSharedRef<FStreetMap, ESPMode::ThreadSafe> Streets = MakeShared<FStreetMap, ESPMode::ThreadSafe>(Downloads.ToSharedRef());
 	ZoomiesTerrain::FHelpers Helpers;
 	Helpers.Fetch = [Pictures](const ZoomiesTerrain::FPictureKey& Key, std::function<void(ZoomiesTerrain::FPixels)> Done) { Pictures->FetchHeights(Key, MoveTemp(Done)); };
-	const auto Work = [](std::function<void()> Do) { Async(EAsyncExecution::ThreadPool, [Do = MoveTemp(Do)] { Do(); }); };
+	const auto Work = [](std::function<void()> Do) { GroundThreads::Do([Do = MoveTemp(Do)] { Do(); }); };
 	Helpers.Work = Work;
 	Helpers.SeaLevel = [Geoid, bGeoid](double Lat, double Lon) { return (bGeoid ? Zoomies::SeaLevel(Geoid->GetData(), Lat, Lon) : 0.0) - Sunk; };
 	Service = std::make_shared<ZoomiesTerrain::FTerrainService>(MoveTemp(Helpers), Seas);
-	Async(EAsyncExecution::ThreadPool, [Pictures, Streets] { Pictures->Tidy(); Streets->Tidy(); });
+	GroundThreads::Do([Pictures, Streets] { Pictures->Tidy(); Streets->Tidy(); });
 
 	ZoomiesTerrain::FWaterHelpers WaterHelpers;
 	WaterHelpers.Fetch = [Streets](int X, int Y, FStreetMap::FDone Done) { Streets->Fetch(ZoomiesTerrain::DeepestZoom, X, Y, MoveTemp(Done)); };

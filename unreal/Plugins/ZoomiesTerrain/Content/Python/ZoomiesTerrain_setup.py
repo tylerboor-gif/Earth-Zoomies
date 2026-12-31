@@ -4,7 +4,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 5
+VERSION = 6
 HOME = "/ZoomiesTerrain/Materials"
 NAME = "M_RealGround"
 EDIT = unreal.MaterialEditingLibrary
@@ -84,7 +84,7 @@ return lerp(Land, Photo * (1.0f - 0.3f * Gust), Wet);
 # AxisX to AxisZ are the Earth's own axes in the world's, Middle is its middle. AZoomiesGlobe sets them.
 CLOUDS = """
 float Off = length(Place - Eye) * 0.00001f;
-float Show = smoothstep(45.0f, 180.0f, Off);
+float Show = smoothstep(60.0f, 700.0f, Off);
 // The world's origin is the place he flies to. The clouds are open there, so that he sees it all the way down.
 Show *= lerp(0.12f + 0.88f * smoothstep(80.0f, 500.0f, length(Place) * 0.00001f), 1.0f, smoothstep(1500.0f, 5000.0f, Off));
 Normal = Facing;

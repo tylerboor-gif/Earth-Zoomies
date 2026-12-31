@@ -123,7 +123,8 @@ private:
 	FTimerHandle Looking;
 
 	TOptional<FVector2D> Preview;
-	int32 PreviewCamera = -1;
+	/** Straight down, and to all four sides as far as the horizon: he tumbles, and there must be no hole wherever he looks. */
+	TArray<int32> PreviewCameras;
 
 	FTimerHandle Cutting;
 	FTimerHandle Telling;

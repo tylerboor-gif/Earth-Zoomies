@@ -24,7 +24,7 @@ namespace
 	constexpr double BlindGround = 2600.0;  // metres, where nobody knows how high the ground is: he falls from 5,000
 	constexpr double LongestWait = 45.0;    // seconds for the ground and the homes
 	constexpr double ShaderWait = 90.0;     // seconds more, at most, while Unreal prepares shaders for the first time
-	constexpr double GroundWait = 1.5;      // seconds for the last of the ground, once the homes stand; the dive takes five more
+	constexpr double GroundWait = 12.0;     // seconds at most for the last of the ground on all sides, once the homes stand
 	constexpr double ArriveAt = 60000.0;    // metres up, from where the old place can't be seen any more
 	constexpr double StandStill = 3.0;      // seconds at most for the welcome screen's globe to melt away
 	constexpr double OpeningFrom = 15371000.0; // metres from the middle of the Earth. The welcome screen ends in the same picture
@@ -92,6 +92,8 @@ void UZoomiesTrip::TickComponent(float Seconds, ELevelTick Type, FActorComponent
 	Globe->ShowStars(bTravels);
 	if (const UZoomiesPace* Pace = UZoomiesPace::Get(this)) Globe->SetCoarseness(Pace->GetGround());
 	if (bTravels) Travel(Seconds);
+	// In the first fall he turns over and over, and sees every side of the place.
+	else if (Now != EZoomiesStage::Fall) Globe->StopPreparing();
 }
 
 void UZoomiesTrip::ReloadGround()
@@ -158,7 +160,6 @@ void UZoomiesTrip::Forget()
 	Ground.Reset();
 	Waited = Found = 0.0;
 	Still = -1.0;
-	if (Globe) Globe->StopPreparing();
 	APlayerController* Owner = Player();
 	if (Opening && Owner && Owner->GetViewTarget() == Opening) Owner->SetViewTarget(Owner->GetPawn());
 }
@@ -204,7 +205,7 @@ bool UZoomiesTrip::IsReady(double Seconds)
 	if (Waited > LongestWait) return true;
 	if (!Ground || Stage->IsHeld()) return false;
 	Found += Seconds;
-	return Globe->GetLoaded() > 90.0f || Found > GroundWait;
+	return Globe->GetLoaded() > 95.0f || Found > GroundWait;
 }
 
 void UZoomiesTrip::Travel(float Seconds)
