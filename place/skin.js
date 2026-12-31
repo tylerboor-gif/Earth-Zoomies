@@ -423,8 +423,8 @@ export function skinOf(mesh, range, detail, wires) {
       drawGable(skin, face, detail)
       continue
     }
-    // Boards and gutters are too thin to show from afar.
-    if (detail === BARE && !kind && face.box === undefined) continue
+    // Boards and gutters are too thin to show from afar. What has no walls, such as an iron tower, is made of nothing else.
+    if (detail === BARE && !kind && face.box === undefined && walls.length) continue
     const far = wires && corners.length === 3 && corners.findIndex(({ p }, i) => p.every((value, k) => value === corners[(i + 1) % 3].p[k]))
     if (far !== false && far !== undefined && far >= 0) {
       // A line is given as strips of no width, more than once.
