@@ -476,11 +476,13 @@ static void landsUpright() {
 
 /** At the end of a trip the view slides into his eyes. On the way it must not lead through him. */
 static void roundHim() {
-  double closest = 9; bool in = false;
+  double closest = 9, steepest = 0; bool in = false;
   Run r; Views views; const double dt = 1.0 / 60;
   for (double t = 0; t < 8; t += dt) {
-    const Vec v = unit(Vec{0.25, 0, -1}) * 100;
-    r.him.carry(Vec{0, 0, 4000} + v * t, v, clamp((t - 4) / 2, 0, 1)); r.go(dt);
+    // Fast for his height, so that he dives head first.
+    const double high = 60000 * std::exp(-0.6 * t); const Vec v{0.15 * high, 0, -0.6 * high};
+    steepest = std::max(steepest, r.him.pose().tip());
+    r.him.carry(Vec{0, 0, high}, v, clamp((t - 4) / 2, 0, 1)); r.go(dt);
     const CameraShot s = views.frame(r.him, dt, 1);
     if (t < 4) continue;
     const Pose& p = r.him.pose(); const Vec up = r.him.up();
@@ -490,7 +492,7 @@ static void roundHim() {
     in = r.him.inside() >= 1;
   }
   std::printf("  into his eyes: never nearer to his body than %.2f m\n", closest);
-  EXPECT(in && closest > 0.6, "the view goes through him");
+  EXPECT(in && steepest > 2.3 && closest > 0.6, "the view goes through him");
 }
 
 static void camera() {
