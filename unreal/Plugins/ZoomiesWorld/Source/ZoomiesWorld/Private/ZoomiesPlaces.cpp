@@ -4,6 +4,8 @@
 #include "Core/PlaceHost.h"
 #include "Dom/JsonObject.h"
 #include "Engine/Engine.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
@@ -95,6 +97,12 @@ void UZoomiesPlaces::OnWorldBeginPlay(UWorld& World)
 {
 	Super::OnWorldBeginPlay(World);
 #if PLATFORM_MAC || PLATFORM_IOS
+	// A way to open the game at all, should something in here ever bring it down.
+	if (FParse::Param(FCommandLine::Get(), TEXT("NoHomes")))
+	{
+		UE_LOG(LogZoomiesWorld, Warning, TEXT("Homes and streets are switched off with -NoHomes."));
+		return;
+	}
 	Inner = MakeShared<FZoomiesPlacesInner>();
 	FZoomiesPlacesInner* const Raw = Inner.Get();
 	Inner->Host = std::make_unique<FHost>(std::make_shared<FPlaceServices>(), "builder.js", [Raw](const std::string& Text, std::vector<FShared> Buffers)
@@ -276,6 +284,7 @@ void UZoomiesPlaces::BuildKinds()
 	if (bLast || Inner->Prepared->Kinds[Next + 1].List != Kind.List) Inner->Built.*Kind.List = Inner->Building.*Kind.List;
 	if (!bLast) return;
 	Inner->Built.PropReach = Inner->Prepared->PropReach;
+	UE_LOG(LogZoomiesWorld, Log, TEXT("All %d kinds of trees, props and cars are built."), Models.Num());
 	Inner->Prepared.Reset();
 }
 
@@ -419,6 +428,7 @@ void UZoomiesPlaces::Tick(float Seconds)
 		How.ObjectFlags |= RF_Transient;
 		if (AZoomiesTile* const Tile = GetWorld()->SpawnActor<AZoomiesTile>(How))
 		{
+			UE_LOG(LogZoomiesWorld, Log, TEXT("A tile came with %d buildings."), static_cast<int32>(Answer->Place->BuildingCount));
 			Tile->Open(Answer->Place.ToSharedRef());
 			Tiles.Add(Answer->Tile, Tile);
 			const FTCHARToUTF8 Trees(*FString::Printf(TEXT("{\"op\":\"trees\",\"x\":%d,\"y\":%d}"), Answer->Tile.X, Answer->Tile.Y));
@@ -446,6 +456,7 @@ void UZoomiesPlaces::Tick(float Seconds)
 	for (const FIntPoint& Tile : New)
 	{
 		Ready.Add(Tile);
+		UE_LOG(LogZoomiesWorld, Log, TEXT("A tile stands, %d in all."), Ready.Num());
 		OnTileReady.Broadcast(Tile, CornersOf(Tile));
 	}
 }

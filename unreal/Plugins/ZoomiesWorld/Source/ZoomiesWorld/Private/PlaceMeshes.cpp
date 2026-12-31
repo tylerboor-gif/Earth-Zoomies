@@ -11,6 +11,7 @@
 #include "StaticMeshResources.h"
 #include "TextureResource.h"
 #include "UObject/Package.h"
+#include "ZoomiesWorldLog.h"
 
 using namespace ZoomiesPlace;
 
@@ -57,6 +58,8 @@ namespace
 			FVector3f Tangent = (Along[I] - Normal * FVector3f::DotProduct(Along[I], Normal)).GetSafeNormal();
 			if (Tangent.IsZero()) Tangent = FVector3f::CrossProduct(FMath::Abs(Normal.Z) > .9f ? FVector3f::YAxisVector : FVector3f::ZAxisVector, Normal).GetSafeNormal();
 			One.Position = PlaceMeshes::ToUnreal(Mesh.Position + I * 3) + Shift;
+			// One bad number would spoil the bounds of the whole mesh, and the physics with them.
+			if (One.Position.ContainsNaN()) One.Position = FVector3f::ZeroVector;
 			One.TangentX = Tangent;
 			One.TangentY = FVector3f::CrossProduct(Normal, Tangent).GetSafeNormal() * Sign[I];
 			One.TangentZ = Normal;
@@ -133,8 +136,13 @@ UMaterialInterface* PlaceMeshes::MaterialOf(uint32 Slot, int32 Car)
 {
 	FString Name = FString::Printf(TEXT("M_%s"), NameOf(Slot));
 	if (Car != INDEX_NONE && (Slot == static_cast<uint32>(ESlot::CarSkin) || Slot == static_cast<uint32>(ESlot::CarPanel))) Name += FString::Printf(TEXT("_%d"), Car);
-	UMaterialInterface* Found = LoadObject<UMaterialInterface>(nullptr, *FString::Printf(TEXT("/ZoomiesWorld/Materials/%s.%s"), *Name, *Name), nullptr, LOAD_NoWarn | LOAD_Quiet);
-	return Found ? Found : UMaterial::GetDefaultMaterial(MD_Surface);
+	UMaterialInterface* const Found = LoadObject<UMaterialInterface>(nullptr, *FString::Printf(TEXT("/ZoomiesWorld/Materials/%s.%s"), *Name, *Name), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	if (Found) return Found;
+	static TSet<FString> Told;
+	bool bKnown = false;
+	Told.Add(Name, &bKnown);
+	if (!bKnown) UE_LOG(LogZoomiesWorld, Warning, TEXT("%s is missing, so plain grey stands in for it."), *Name);
+	return UMaterial::GetDefaultMaterial(MD_Surface);
 }
 
 PlaceMeshes::FMade::FMade() = default;
@@ -170,10 +178,11 @@ UStaticMesh* PlaceMeshes::Finish(UObject* Outer, FMade& Made, const FShape& Shap
 	if (!Made.Drawn) return nullptr;
 	UStaticMesh* const Mesh = NewObject<UStaticMesh>(Outer, NAME_None, RF_Transient);
 	for (const uint32 Slot : Made.Slots) Mesh->GetStaticMaterials().Add(FStaticMaterial(MaterialOf(Slot, Shape.Car), FName(NameOf(Slot)), FName(NameOf(Slot))));
+	// How many centimetres a picture's own unit covers: a metre on walls and streets, more on cars and trees. Without it Unreal takes the pictures for unseen and leaves them blurred.
+	for (int32 I = 0; I < Made.Slots.Num(); I++) Mesh->GetStaticMaterials()[I].UVChannelData = FMeshUVChannelInfo(Made.Slots[I] < static_cast<uint32>(ESlot::Ground) ? 100.f : 500.f);
 	Mesh->bSupportRayTracing = false;
 	Mesh->NeverStream = true;
 	const int32 Forms = Made.Drawn->LODResources.Num();
-	for (int32 I = 0; I < Forms && I < Shape.Sizes.Num(); I++) Made.Drawn->ScreenSize[I] = Shape.Sizes[I];
 #if WITH_EDITOR
 	for (int32 I = 0; I < Forms; I++) for (int32 K = 0; K < Made.Drawn->LODResources[I].Sections.Num(); K++)
 	{
@@ -187,6 +196,8 @@ UStaticMesh* PlaceMeshes::Finish(UObject* Outer, FMade& Made, const FShape& Shap
 	Mesh->SetRenderData(MoveTemp(Made.Drawn));
 	Mesh->SetLightingGuid();
 	Mesh->InitResources();
+	// Only now, because the editor's build works out sizes of its own in there.
+	for (int32 I = 0; I < Forms && I < Shape.Sizes.Num(); I++) Mesh->GetRenderData()->ScreenSize[I] = Shape.Sizes[I];
 	Mesh->CalculateExtendedBounds();
 
 	Mesh->CreateBodySetup();
@@ -196,7 +207,12 @@ UStaticMesh* PlaceMeshes::Finish(UObject* Outer, FMade& Made, const FShape& Shap
 	Body->bDoubleSidedGeometry = true;
 	Body->AggGeom.SphylElems = Shape.Posts;
 	Body->AggGeom.BoxElems = Shape.Boxes;
-	if (Made.Solid) Body->TriMeshGeometries.Add(MoveTemp(Made.Solid));
+	if (Made.Solid)
+	{
+		// As Unreal does it: for being run into, not for colliding with others of its kind.
+		Made.Solid->SetDoCollide(false);
+		Body->TriMeshGeometries.Add(MoveTemp(Made.Solid));
+	}
 	// With or without: Unreal must not start to make one itself.
 	Body->bCreatedPhysicsMeshes = true;
 	return Mesh;
