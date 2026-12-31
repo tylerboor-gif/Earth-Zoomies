@@ -409,6 +409,11 @@ static void lateGround() {
     r.world.ground = false; r.go(3); EXPECT(r.him.position().z > -1, "does not drop out of the world: %.2f", r.him.position().z);
     r.world.boxes.push_back({{-900, -900, -1}, {900, 900, 1}}); r.world.ground = true; r.go(1);
     EXPECT(r.him.mode() == Mode::Ground && r.him.position().z > 1, "stands on the new ground: %.2f", r.him.position().z);
+    // Ground that never comes must not hold him for ever: Space lets him fly off, though not in the first moments of a drop.
+    Run s; s.fps = fps; s.him.waitForGround = true; s.world.ground = false; s.him.startDrop({0, 0, 1500}, {1, 0, 0});
+    s.go(2); s.in.jump = true; s.go(0.1); EXPECT(s.him.waiting() && s.him.openingFall(), "an early Space keeps the drop");
+    s.in.jump = false; s.go(5); s.in.jump = true; s.go(0.1); s.in.jump = false; s.in.forward = 1; s.go(4);
+    EXPECT(s.him.mode() == Mode::Flight && s.him.speed() > 20, "Space frees him: %.0f m/s", s.him.speed());
     // Flying low, losing the ground stops him sinking and nothing else.
     Run f; f.fps = fps; f.him.waitForGround = true; hovering(f, 60); f.in.forward = 1; f.go(5); f.world.ground = false; f.in.pitch = -0.8; f.go(6);
     EXPECT(f.him.position().z > 20 && f.him.speed() > 25, "flies on: %.0f m up at %.0f", f.him.position().z, f.him.speed());
