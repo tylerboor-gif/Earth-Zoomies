@@ -30,7 +30,7 @@ export function meshOf(data) {
 const tileOf = (lat, lon) => { const r = lat * Math.PI / 180; return [(lon + 180) / 360 * 16384, (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * 16384] }
 
 /** Everything the game would have around this spot. Kept in a folder of its own until fresh is asked for. */
-export function gather({ lat, lon, name, fresh, full = 260, flat = 850, measured = true }) {
+export function gather({ lat, lon, name, fresh, skyline = 0, full = 260, flat = 850, measured = true }) {
   const folder = join('/tmp/look', name), host = '/tmp/look/host'
   if (fresh) rmSync(folder, { recursive: true, force: true })
   mkdirSync(folder, { recursive: true })
@@ -56,7 +56,20 @@ export function gather({ lat, lon, name, fresh, full = 260, flat = 850, measured
     mkdirSync('/tmp/look/models')
     execFileSync(host, [SCRIPTS, 'builder.js', JSON.stringify({ op: 'models' })], { cwd: '/tmp/look/models', stdio: 'ignore' })
   }
-  const all = [], files = readdirSync(join(folder, 'all'))
+  const horizon = []
+  if (skyline) {
+    const { wide, deep } = JSON.parse(readFileSync(join(folder, 'done'))), jobs = [], n = Math.ceil(skyline / wide), sub = join(folder, `skyline-${skyline}`)
+    for (let j = -n; j <= n; j++) for (let i = -n; i <= n; i++) if ((i || j) && Math.hypot(i * wide, j * deep) < skyline) jobs.push({ op: 'skyline', x: x + i, y: y + j })
+    if (!existsSync(sub)) { mkdirSync(sub); execFileSync(host, [SCRIPTS, 'builder.js', ...jobs.map(job => JSON.stringify(job))], { cwd: sub, maxBuffer: 1e8 }) }
+    for (const file of readdirSync(sub)) {
+      const blocks = blocksOf(readFileSync(join(sub, file))), data = blocks.find(({ name }) => name === 'FAR_')?.data, [tx, ty] = new Int32Array(blocks.find(({ name }) => name === 'PLAC').data, 0, 2)
+      if (!data) continue
+      const { position } = meshOf(data)
+      for (let k = 0; k < position.length; k += 3) position[k] += (tx - x) * wide, position[k + 1] -= (ty - y) * deep
+      horizon.push({ name: 'FARX', data })
+    }
+  }
+  const all = horizon, files = readdirSync(join(folder, 'all'))
   for (const file of files.filter(name => name.endsWith('.bin') && !name.startsWith('photo')).sort((a, b) => a.startsWith('better') - b.startsWith('better'))) all.push(...blocksOf(readFileSync(join(folder, 'all', file))).map(block => ({ ...block, better: file.startsWith('better') })))
   const photo = files.find(name => name.startsWith('photo'))
   return { ...JSON.parse(readFileSync(join(folder, 'done'))), blocks: all, photo: photo && readFileSync(join(folder, 'all', photo)), models: blocksOf(readFileSync('/tmp/look/models/answer-0.bin')), log: readFileSync(join(folder, 'all/log.txt'), 'utf8') }

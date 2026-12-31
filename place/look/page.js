@@ -237,7 +237,7 @@ const set = (program, values) => { gl.useProgram(program); for (const [name, val
 window.draw = ({ eye, heading = 0, pitch = 0, fov = 90, light = {} }) => {
   const L = { ...LIGHT, ...light }, h = heading * Math.PI / 180, p = pitch * Math.PI / 180, forward = [Math.sin(h) * Math.cos(p), Math.cos(h) * Math.cos(p), Math.sin(p)], right = unit(cross(forward, [0, 0, 1.0001])), up = cross(right, forward), sun = unit(L.sun)
   const look = (r, u, f, sx, sy, sz, tz, w) => new Float32Array([r[0] * sx, u[0] * sy, f[0] * sz, w ? f[0] : 0, r[1] * sx, u[1] * sy, f[1] * sz, w ? f[1] : 0, r[2] * sx, u[2] * sy, f[2] * sz, w ? f[2] : 0, 0, 0, tz, w ? 0 : 1])
-  const tan = Math.tan(fov * Math.PI / 360), high = tan * canvas.height / canvas.width, n = .3, f = 9000, view = look(right, up, forward, 1 / tan, 1 / high, (f + n) / (f - n), -2 * f * n / (f - n), true)
+  const tan = Math.tan(fov * Math.PI / 360), high = tan * canvas.height / canvas.width, n = .3, f = 14000, view = look(right, up, forward, 1 / tan, 1 / high, (f + n) / (f - n), -2 * f * n / (f - n), true)
   const sr = unit(cross([0, 0, 1], sun)), su = cross(sun, sr), shadows = new Float32Array(32)
   const common = { u_sun: sun, u_sunColour: L.sunColour, u_sky: L.sky, u_ground: L.ground, u_exposure: L.exposure, u_time: 3, u_eye: eye, u_forward: forward }
   gl.enable(gl.DEPTH_TEST)

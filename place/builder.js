@@ -141,6 +141,8 @@ async function improve(surveys) {
 
 const WORK = {
   tile: job => ask('tile', job),
+  // Any worker can do it, and none has to remember it.
+  skyline: ({ x, y }) => tilers[(x + y) % tilers.length].ask('skyline', { x, y }),
   middle: job => ask('middle', job),
   near: job => ask('near', job),
   photo: async job => {
