@@ -129,10 +129,12 @@ int main(int Count, char** Words)
 		const std::lock_guard<std::mutex> Lock(Mutex);
 		std::cout << std::chrono::duration<double>(std::chrono::steady_clock::now() - Began).count() << " s: " << Text << "\n";
 		const bool bBetter = Text.find("\"op\":\"better\"") != std::string::npos;
+		bool bSecond = false;
 		for (const FShared& Buffer : Buffers)
 		{
 			std::cout << "  " << Buffer->size() << " bytes\n";
-			std::ofstream((bBetter ? "better-" : Text.find("\"op\":\"photo\"") == std::string::npos ? "answer-" : "photo-") + std::to_string(bBetter ? Better : Answers) + ".bin", std::ios::binary).write(reinterpret_cast<const char*>(Buffer->data()), static_cast<std::streamsize>(Buffer->size()));
+			std::ofstream((bBetter ? "better-" : Text.find("\"op\":\"photo\"") == std::string::npos ? "answer-" : bSecond ? "lawn-" : "photo-") + std::to_string(bBetter ? Better : Answers) + ".bin", std::ios::binary).write(reinterpret_cast<const char*>(Buffer->data()), static_cast<std::streamsize>(Buffer->size()));
+			bSecond = true;
 		}
 		// Better roofs come on their own, beside the answers.
 		if (bBetter)

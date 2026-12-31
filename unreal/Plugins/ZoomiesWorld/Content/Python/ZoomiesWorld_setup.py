@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 15
+VERSION = 16
 HOME = "/ZoomiesWorld/Materials"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -421,12 +421,15 @@ float Pixel = max(max(fwidth(Spot.x), fwidth(Spot.y)), 0.0002f);
 if (Green > 0.01f && Pixel < 0.6f)
 {
     float Tuft = Z.Cloud(Spot * 5.3f), Patch = Z.Cloud(Spot * 0.7f + 31.0f), Way = Z.Cloud(Spot * 2.1f + 7.0f);
-    Spot += (float2(Tuft, Z.Cloud(Spot * 5.3f + 19.0f)) - 0.5f) * 0.30f;
+    Spot += (float2(Tuft, Z.Cloud(Spot * 5.3f + 19.0f)) - 0.5f) * 0.05f;
     float2 One = float2(Spot.x * 0.94f + Spot.y * 0.34f, Spot.y * 0.94f - Spot.x * 0.34f), Two = float2(Spot.x * 0.57f - Spot.y * 0.82f, Spot.y * 0.57f + Spot.x * 0.82f);
-    float Blade = lerp(Z.Cloud(One * float2(95.0f, 17.0f)), Z.Cloud(Two * float2(95.0f, 17.0f) + 53.0f), smoothstep(0.35f, 0.65f, Way));
+    // Short strokes in two ways over each other. Long ones would look combed.
+    float Blade = saturate(0.5f + (max(Z.Cloud(One * float2(97.0f, 61.0f)), Z.Cloud(Two * float2(113.0f, 71.0f) + 53.0f)) - 0.62f) * 1.25f + (Way - 0.5f) * 0.25f);
     float Fine = 1.0f - smoothstep(0.006f, 0.03f, Pixel), Mid = 1.0f - smoothstep(0.06f, 0.30f, Pixel), Wide = 1.0f - smoothstep(0.3f, 0.6f, Pixel);
-    float Light = 1.0f + (Blade - 0.5f) * 1.30f * Fine + (Tuft - 0.5f) * 0.55f * Mid + (Patch - 0.5f) * 0.35f * Wide;
+    float Light = 1.0f + (Blade - 0.5f) * 0.85f * Fine + (Tuft - 0.5f) * 0.55f * Mid + (Patch - 0.5f) * 0.35f * Wide;
     float3 Leaf = Photo * max(Light, 0.18f) * lerp(float3(1.0f, 1.0f, 1.0f), lerp(float3(0.90f, 1.02f, 0.80f), float3(1.14f, 1.03f, 0.92f), Blade * Fine * 0.6f + Patch * 0.4f), Mid);
+    // Between blades of grass that stand up it is darker.
+    Leaf *= lerp(0.62f, 1.0f, smoothstep(400.0f, 2200.0f, Away));
     Colour = lerp(Colour, Leaf, Green);
     Lean += (float2(Blade, Tuft) - 0.5f) * float2(0.9f * Fine, 0.5f * Mid) * Green;
 }
@@ -500,6 +503,18 @@ float3 Colour = saturate(Leaf.rgb * Fresh);
 Through = Colour * float3(1.10f, 1.12f, 0.45f) * 0.45f;
 return Colour;
 """
+# Blades of grass take the colour of the lawn they stand on. Tint: the blade's own tone, how dry it is, how high up its root this is.
+GRASS = """
+float2 Here = float2(Spot.x / Wide + 0.5f, Spot.y / Deep + 0.5f);
+float3 Lawn = lerp(float3(0.112f, 0.162f, 0.051f), Texture2DSample(Air, AirSampler, Here).rgb, HasPhoto);
+float Up = Tint.b;
+float3 Colour = Lawn * lerp(0.42f, 1.32f, Up) * (0.45f + Tint.r * 0.95f) * lerp(float3(0.94f, 1.03f, 0.82f), float3(1.12f, 1.05f, 0.92f), Up);
+Colour = lerp(Colour, Lawn * float3(1.75f, 1.30f, 1.25f), Tint.g * Tint.g * 0.7f * Up);
+Normal = float3(0.0f, 0.0f, Side);
+Roughness = 0.80f;
+Through = saturate(Colour * float3(0.50f, 0.58f, 0.22f)) * Up;
+return saturate(Colour);
+"""
 BARK = """
 float Strip = floor(Tint.g * 255.0f / 32.0f + 0.5f);
 float Across = abs(frac(UV.x * 0.5f) - 0.5f) * 2.0f;
@@ -531,6 +546,23 @@ def tree(name, code, sheet, leaves):
         if not EDIT.connect_material_property(drawn, out, into):
             raise RuntimeError(f"M_{name}: {out} could not be connected")
     finish(made, drawn, 0.0, 0.25)
+
+
+def grass():
+    made = material("Grass")
+    made.set_editor_property("used_with_instanced_static_meshes", True)
+    made.set_editor_property("two_sided", True)
+    made.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE)
+    tint = node(made, unreal.MaterialExpressionVertexColor, -1100, -200)
+    inputs = {"Tint": (tint, ""), "Side": (node(made, unreal.MaterialExpressionTwoSidedSign, -800, 500), ""),
+              # Centimetres from the middle of the tile, not of the single copy.
+              "Spot": (node(made, unreal.MaterialExpressionLocalPosition, -800, 600, local_origin=unreal.LocalPositionOrigin.PRIMITIVE), ""),
+              "Air": (node(made, unreal.MaterialExpressionTextureObjectParameter, -800, 1100, parameter_name="Photo", texture=unreal.load_asset("/Engine/EngineResources/WhiteSquareTexture"),
+                           sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_COLOR), "")}
+    for index, (name, usual) in enumerate((("HasPhoto", 0.0), ("Wide", 190000.0), ("Deep", 190000.0))):
+        inputs[name] = (node(made, unreal.MaterialExpressionScalarParameter, -800, 1200 + index * 80, parameter_name=name, default_value=usual), "")
+    drawn = custom(made, GRASS, inputs, ("Through", unreal.CustomMaterialOutputType.CMOT_FLOAT3))
+    finish(made, drawn, 0.0, 0.2, MP_SUBSURFACE_COLOR="Through")
 
 
 # Things that stand in many copies carry their own paint, as sRGB numbers. Where a corner's fourth number is 0 that paint shows.
@@ -776,6 +808,7 @@ def run():
         tree("Leaves", LEAVES, texture("T_sprays", True, "png"), True)
         tree("TreeFar", FAR_TREE, texture("T_trees_far", True, "png"), True)
         task.enter_progress_frame(1, "Ground")
+        grass()
         ground(textures)
         task.enter_progress_frame(1, "Glass")
         glass()
