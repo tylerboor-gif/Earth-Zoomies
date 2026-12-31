@@ -4,7 +4,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 4
+VERSION = 5
 MATERIALS = "/ZoomiesLaser/Materials"
 SOUNDS = "/ZoomiesLaser/Sounds"
 EFFECTS = "/ZoomiesLaser/Effects"
@@ -174,7 +174,7 @@ def cloud(name, sheet, burns):
         g.out(MP.MP_BASE_COLOR, made, "return")
         g.out(MP.MP_NORMAL, made, "Normal")
     g.out(MP.MP_ROUGHNESS, g.number(1.0))
-    g.out(MP.MP_OPACITY, g.node("DepthFade", {"InOpacity": (made, "Opacity")}, fade_distance_default=30.0 if burns else 90.0))
+    g.out(MP.MP_OPACITY, g.node("DepthFade", {"Opacity": (made, "Opacity")}, fade_distance_default=30.0 if burns else 90.0))
     g.done()
 
 
