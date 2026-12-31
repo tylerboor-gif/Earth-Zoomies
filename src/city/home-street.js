@@ -166,14 +166,15 @@ export function furnishHomes(mesh, yards, order, { groundAt, plot, own, clear, c
   // Where the kerbs could take more cars than there may be, every street gives up the same share.
   const alone = edge => edge.half >= 2.9 && edge.length >= 40
   const free = streets.reduce((sum, edge) => sum + (alone(edge) ? Math.max(0, edge.clear - 18) / 3.3 : 0), 0)
-  const kerbside = Math.min(.34, (MOST.cars - counts.cars) / Math.max(1, free))
+  // Homes with drives leave few cars on the street.
+  const kerbside = Math.min(.14, (MOST.cars - counts.cars) / Math.max(1, free))
   const wired = new Set()
   for (const edge of streets) {
     // Cars at the kerb, a few on every block.
     if (alone(edge)) for (const sign of [1, -1]) for (let s = edge.start + 9; s < edge.stop - 9 && counts.cars < MOST.cars; s += 6.6) {
       const luck = chance(s + sign * 3, edge.points[0][0] + edge.points[0][1])
       if (luck > kerbside) continue
-      const { p, normal } = edge.at(s), off = (edge.half - 1.02) * sign, spot = [p[0] + normal[0] * off, p[1] + normal[1] * off]
+      const { p, normal } = edge.at(s + luck / kerbside * 2.4 - 1.2), off = (edge.half - 1.02) * sign, spot = [p[0] + normal[0] * off, p[1] + normal[1] * off]
       if (!own(spot) || plot.at(...spot) & (BUILDING | TAKEN)) continue
       const forward = (sign < 0) !== style.left ? 1 : -1
       // The share at the kerb changes once the drives are known. The car that stands here must not.
