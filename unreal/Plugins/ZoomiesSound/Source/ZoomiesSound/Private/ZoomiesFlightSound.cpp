@@ -11,6 +11,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeLock.h"
+#include "ZoomiesSettings.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogZoomiesSound, Log, All);
 
@@ -170,7 +171,8 @@ void UZoomiesFlightSound::TickComponent(float DeltaTime, ELevelTick TickType, FA
 	Moment.bOverWater = State.bOverWater;
 	Moment.bOpeningFall = State.bOpeningFall;
 	Moment.bWaiting = State.bWaiting;
-	Mind->Director.Step(Desk, Moment, DeltaTime, Volume);
+	const UZoomiesSettings* Settings = UZoomiesSettings::Get(this);
+	Mind->Director.Step(Desk, Moment, DeltaTime, Settings ? Settings->GetValue(ZoomiesSettings::FlightVolume) : 0.5);
 }
 
 void UZoomiesFlightSound::HearEvent(EZoomiesEvent Event, FVector, FVector, double Speed, double Strength)
@@ -196,15 +198,4 @@ void UZoomiesFlightSound::HearEvent(EZoomiesEvent Event, FVector, FVector, doubl
 	case EZoomiesEvent::GroundShock: Director.GroundShock(Desk); break;
 	default: break;
 	}
-}
-
-void UZoomiesFlightSound::SetVolume(float NewVolume)
-{
-	NewVolume = FMath::Clamp(NewVolume, 0.0f, 1.0f);
-	if (NewVolume == Volume) return;
-	Volume = NewVolume;
-	// Saved with the class, so that the next flyer starts with it too.
-	UZoomiesFlightSound* Shared = GetMutableDefault<UZoomiesFlightSound>();
-	Shared->Volume = Volume;
-	Shared->SaveConfig();
 }

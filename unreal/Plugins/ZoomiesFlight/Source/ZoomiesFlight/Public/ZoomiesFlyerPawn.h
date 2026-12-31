@@ -7,6 +7,7 @@
 class UCapsuleComponent;
 class UZoomiesChaseCameraComponent;
 class UZoomiesFlightComponent;
+class UZoomiesImpactFxComponent;
 class UZoomiesWaterFxComponent;
 
 /** The player. Derive from it to add input, the character and his laser eyes. */
@@ -26,4 +27,8 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flyer") TObjectPtr<UZoomiesChaseCameraComponent> Camera;
 	/** Spray, wake and splashes. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flyer") TObjectPtr<UZoomiesWaterFxComponent> Water;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flyer") TObjectPtr<UZoomiesImpactFxComponent> Impact;
+
+private:
+	bool bTumbling = false;  // his body has begun to follow the view of the opening fall
 };

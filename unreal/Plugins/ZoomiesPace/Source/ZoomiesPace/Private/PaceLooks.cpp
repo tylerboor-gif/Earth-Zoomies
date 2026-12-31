@@ -1,5 +1,6 @@
 #include "PaceLooks.h"
 
+#include "../Core/Pace.h"
 #include "HAL/IConsoleManager.h"
 #include "Scalability.h"
 #include "ZoomiesCoreLog.h"
@@ -8,12 +9,12 @@ TConstArrayView<FPaceLook> PaceLooks::All()
 {
 	static const FPaceLook Looks[] =
 	{
-		//                 bouncing  shadows           trees  reach  sharpness  ground  reflections, corners  in the wonders
-		{ TEXT("rich"),      true,   4, 2048, 1200.f,  1.f,   1.f,   60, 80,    1.0,    true,  true,          2, 0.f },
-		{ TEXT("normal"),    false,  4, 2048, 900.f,   .8f,   1.f,   50, 67,    1.0,    true,  true,          2, 0.f },
-		{ TEXT("lighter"),   false,  3, 2048, 700.f,   .65f,  .8f,   50, 60,    1.4,    false, true,          2, 1.f },
-		{ TEXT("light"),     false,  3, 1024, 500.f,   .5f,   .65f,  45, 57,    2.0,    false, true,          1, 1.f },
-		{ TEXT("lightest"),  false,  2, 1024, 350.f,   .35f,  .5f,   40, 50,    2.5,    false, false,         1, 2.f },
+		//                 bouncing  shadows           trees  reach  pixels, smoothing     ground  in the wonders
+		{ TEXT("rich"),      false,  4, 2048, 1200.f,  1.f,   1.2f,  1.3f, 3.2f, 3, 3.2f,  .8,     3, 0.f },
+		{ TEXT("normal"),    false,  4, 2048, 900.f,   .8f,   1.f,   .9f,  1.8f, 2, 2.f,   1.0,    2, 0.f },
+		{ TEXT("lighter"),   false,  3, 2048, 700.f,   .6f,   .8f,   .75f, 1.5f, 2, 1.6f,  1.4,    2, 1.f },
+		{ TEXT("light"),     false,  3, 1024, 500.f,   .45f,  .65f,  .6f,  1.2f, 1, 1.3f,  2.0,    1, 1.f },
+		{ TEXT("lightest"),  false,  2, 1024, 350.f,   .3f,   .5f,   .45f, .9f,  1, 1.3f,  2.5,    1, 2.f },
 	};
 	return Looks;
 }
@@ -39,42 +40,68 @@ void PaceLooks::Prepare()
 	Levels.PostProcessQuality = Levels.EffectsQuality = 2;
 	Scalability::SetQualityLevels(Levels);
 
-	// The sharpness follows the graphics chip's load by itself.
+	// The sharpness follows the graphics chip's load by itself. Aiming at sixty frames a second, it gave up half of the
+	// picture's width for them. Fifty and sharp look better.
 	Set(TEXT("r.DynamicRes.OperationMode"), 2);
-	Set(TEXT("r.DynamicRes.FrameTimeBudget"), 1000.f / 60);
-	// Steady sixty feels better than a rate that jumps, and keeps the Mac cooler.
+	Set(TEXT("r.DynamicRes.FrameTimeBudget"), 1000.f / 50);
+	// Where there is time to spare, not more than sixty: that keeps the Mac cooler.
 	Set(TEXT("t.MaxFPS"), 60);
 	Set(TEXT("csv.BlockOnCaptureEnd"), 0);
+
+	// Where someone moves, the picture has nothing to go by but this frame. Smooth his edges there as well as Unreal can.
+	Set(TEXT("r.TSR.RejectionAntiAliasingQuality"), 2);
+	// It looks for what was hidden a second ago, at a price. In flight nothing comes back.
+	Set(TEXT("r.TSR.Resurrection"), 0);
+	// All smoothing takes a little of the edge off. Not more than this, or hair gets a rim.
+	Set(TEXT("r.Tonemapper.Sharpen"), .35f);
+	// Reflections and shade in corners cost a quarter of a millisecond together, so every look has them. With one ray
+	// for each pixel the windows had dots; now there are four, spread over a few frames.
+	Set(TEXT("r.SSR.Quality"), 3);
+	Set(TEXT("r.SSR.Temporal"), 1);
+	// ZoomiesPace chooses the moments itself: see IsTimeToTidy.
+	Set(TEXT("gc.TimeBetweenPurgingPendingKillObjects"), 1e6f);
+	// From space the air is measured along each line of sight, with a random offset. Too few steps make the globe grainy.
+	// Near the ground Unreal uses a small table instead, so this costs nothing there. ZoomiesGlobe asks for the steps.
+	Set(TEXT("r.SkyAtmosphere.SampleCountMax"), 128);
+	Set(TEXT("r.SkyAtmosphere.DistanceToSampleCountMax"), 30);
 }
 
-void PaceLooks::Apply(const FPaceLook& Look, bool bInWonder, bool bAll)
+void PaceLooks::Apply(const FPaceLook& Look, bool bFinished, bool bAll)
 {
-	// The wonders are finished models with all that Lumen and the virtual shadows need. What stands on Earth is not.
-	const bool bBouncing = bInWonder || Look.bBouncing;
+	// Finished models have all that Lumen and the virtual shadows need. What is made while flying has not.
+	const bool bBouncing = bFinished || Look.bBouncing;
 	Set(TEXT("r.Lumen.DiffuseIndirect.Allow"), bBouncing);
 	Set(TEXT("r.Lumen.Reflections.Allow"), bBouncing);
 	Set(TEXT("r.DistanceFieldAO"), 0);
 	Scalability::FQualityLevels Levels = Scalability::GetQualityLevels();
-	if (Levels.GlobalIlluminationQuality != Look.WonderLight)
+	if (Levels.GlobalIlluminationQuality != Look.WonderLight || Levels.AntiAliasingQuality != Look.Smoothing)
 	{
 		Levels.GlobalIlluminationQuality = Look.WonderLight;
+		Levels.AntiAliasingQuality = Look.Smoothing;
 		Scalability::SetQualityLevels(Levels);
 	}
 	Set(TEXT("r.Shadow.Virtual.ResolutionLodBiasDirectional"), Look.WonderShadows);
 	Set(TEXT("r.Shadow.Virtual.ResolutionLodBiasLocal"), Look.WonderShadows);
 	// Unreal's own choice for a sky whose light nothing holds back.
 	Set(TEXT("r.SkylightIntensityMultiplier"), bBouncing ? 1.f : .8f);
-	Set(TEXT("r.SSR.Quality"), Look.bReflections ? 2 : 0);
-	Set(TEXT("r.AmbientOcclusionLevels"), Look.bCorners ? -1 : 0);
 
 	Set(TEXT("r.Shadow.CSM.MaxCascades"), Look.Cascades);
 	Set(TEXT("r.Shadow.MaxCSMResolution"), Look.Sharpness);
 	Set(TEXT("r.ViewDistanceScale"), Look.Reach);
-	Set(TEXT("r.DynamicRes.MinScreenPercentage"), Look.Least);
-	Set(TEXT("r.DynamicRes.MaxScreenPercentage"), Look.Most);
 	if (!bAll) return;
-	Set(TEXT("r.Shadow.Virtual.Enable"), bInWonder);
+	Set(TEXT("r.Shadow.Virtual.Enable"), bFinished);
 	Set(TEXT("foliage.LODDistanceScale"), Look.Trees);
+}
+
+double PaceLooks::SetWindow(const FPaceLook& Look, double Width, double Height, bool bWhole)
+{
+	// Every pixel of a very big screen would take several frames' time, even for someone who asked for a sharp picture.
+	const float Least = bWhole ? Look.Most : Look.Least;
+	const ZoomiesPace::FPaceShare Share = ZoomiesPace::ShareOf(Least, Look.Most, Look.Work, Width, Height);
+	Set(TEXT("r.SecondaryScreenPercentage.GameViewport"), static_cast<float>(Share.Whole));
+	Set(TEXT("r.DynamicRes.MinScreenPercentage"), static_cast<float>(Share.Least));
+	Set(TEXT("r.DynamicRes.MaxScreenPercentage"), static_cast<float>(Share.Most));
+	return Share.Least;
 }
 
 void PaceLooks::SetHeight(const FPaceLook& Look, double Height)

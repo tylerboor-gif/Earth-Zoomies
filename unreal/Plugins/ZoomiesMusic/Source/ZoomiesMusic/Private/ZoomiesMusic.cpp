@@ -16,6 +16,7 @@
 #include "Misc/PackageName.h"
 #include "Sound/SoundBase.h"
 #include "UObject/SoftObjectPath.h"
+#include "ZoomiesSettings.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogZoomiesMusic, Log, All);
 
@@ -59,7 +60,6 @@ void UZoomiesMusic::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
 	Mind = MakePimpl<FZoomiesMusicMind>(FPlatformTime::Cycles());
-	Mind->Box.SetVolume(bSwitchedOn, Volume);
 	for (int32 Track = 0; Track < zmusic::TrackCount; ++Track)
 	{
 		if (FPackageName::DoesPackageExist(Folder + NameOf(Track))) continue;
@@ -94,6 +94,10 @@ bool UZoomiesMusic::Tick(float)
 	LastTime = Now;
 
 	zmusic::Jukebox& Box = Mind->Box;
+	if (const UZoomiesSettings* Settings = GetGameInstance()->GetSubsystem<UZoomiesSettings>())
+	{
+		Box.SetVolume(Settings->IsOn(ZoomiesSettings::Music), Settings->GetValue(ZoomiesSettings::MusicVolume));
+	}
 	UAudioComponent* Playing = Decks[Box.Front()];
 	if (Box.IsRunning(Box.Front()) && !(Playing && Playing->IsPlaying())) Box.Cut();
 	if (Box.Step(Seconds)) Start(*World);
@@ -162,27 +166,6 @@ void UZoomiesMusic::Duck(float Strength)
 void UZoomiesMusic::SetSubmerged(bool bUnder)
 {
 	Mind->Box.SetSubmerged(bUnder);
-}
-
-void UZoomiesMusic::SetSwitchedOn(bool bOn)
-{
-	if (bOn == bSwitchedOn) return;
-	bSwitchedOn = bOn;
-	Remember();
-}
-
-void UZoomiesMusic::SetVolume(float NewVolume)
-{
-	NewVolume = FMath::Clamp(NewVolume, 0.0f, 1.0f);
-	if (NewVolume == Volume) return;
-	Volume = NewVolume;
-	Remember();
-}
-
-void UZoomiesMusic::Remember()
-{
-	Mind->Box.SetVolume(bSwitchedOn, Volume);
-	SaveConfig();
 }
 
 FText UZoomiesMusic::GetCredit() const

@@ -16,6 +16,8 @@ namespace ZoomiesSettings
 	inline const FName FieldOfView(TEXT("FieldOfView"));   // degrees more or less than the camera's own
 	inline const FName CameraShake(TEXT("CameraShake"));   // times the usual, 0 is none
 	// Screen
+	inline const FName FullScreen(TEXT("FullScreen"));     // switch
+	inline const FName Buildings(TEXT("Buildings"));       // choice: 0 Google's, 1 our own. Only means something with a Google key
 	inline const FName Readings(TEXT("Readings"));         // switch. Speed and height in flight
 	inline const FName Hints(TEXT("Hints"));               // switch. Which key does what, at the moment it helps
 	inline const FName Units(TEXT("Units"));               // choice: 0 mph and feet, 1 km/h and metres

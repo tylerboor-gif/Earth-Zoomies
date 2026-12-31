@@ -2,11 +2,13 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "TripPath.h"
 
 #include "ZoomiesTrip.generated.h"
 
 class AZoomiesFlyer;
 class AZoomiesGlobe;
+class ACameraActor;
 class APlayerController;
 class UZoomiesPortals;
 class UZoomiesStage;
@@ -16,6 +18,9 @@ struct FZoomiesSpot;
 /**
  * Takes the flyer from one place on Earth to another: from the welcome screen, out of a flight, or through the gate of
  * a wonder. Part of AZoomiesPlayer. Starts whenever someone tells UZoomiesStage to Go.
+ *
+ * There is no loading screen. He shoots up out of the air, the globe turns below him, and he plunges into the new place;
+ * while its homes are built he circles high above it. TripPath.h has the way, the flyer has the camera.
  */
 UCLASS()
 class UZoomiesTrip : public UActorComponent
@@ -38,7 +43,17 @@ public:
 
 private:
 	void Begin(const FZoomiesSpot& Spot);
-	void StartFall(double Lon, double Lat, TOptional<double> GroundHeight);
+	/** Ends whatever trip is under way, without a landing. */
+	void Forget();
+	/** The welcome screen's globe melts into a picture of the real one that stands still. */
+	void ShowOpening(double Lon, double Lat);
+	/** Above the air, where nobody sees it: the world's middle moves to the place, and the homes and the ground are asked for. */
+	void Arrive();
+	/** Whether everything that he should see down there is. */
+	bool IsReady(double Seconds);
+	void Travel(float Seconds);
+	void Tell() const;
+	void StartFall();
 	void PassThrough(const FZoomiesPassage& Passage);
 	/** Back on the Earth, wherever he was. */
 	void ComeHome();
@@ -47,8 +62,14 @@ private:
 
 	UPROPERTY() TObjectPtr<AZoomiesGlobe> Globe;
 	UPROPERTY() TObjectPtr<UZoomiesStage> Stage;
-	FTimerHandle GivingUp;
-	int32 Asked = 0; // counts trips, so that a late answer to an older one is ignored
-	double Patience = 0; // until then, in the game's seconds, a trip waits for Unreal's shaders and for whoever holds it
-	bool bFinding = false;
+	UPROPERTY() TObjectPtr<ACameraActor> Opening;
+	FTripPath Path;
+	bool bTravels = false;
+	bool bArrived = false;
+	/** Seconds that the opening picture has stood still, or -1 once he moves. */
+	double Still = -1.0;
+	/** Metres above the ellipsoid, once the ground has been found. */
+	TOptional<double> Ground;
+	double Waited = 0.0; // seconds since he asked for the ground
+	double Found = 0.0; // seconds since it was found
 };

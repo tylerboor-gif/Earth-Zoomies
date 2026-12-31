@@ -65,12 +65,14 @@ struct Topple
 	void step(float dt);
 };
 
-enum class Bit : uint8_t { Spark, Grit, Glass, Smoke, Flame, Steam };
+enum class Bit : uint8_t { Spark, Grit, Glass, Smoke, Flame, Steam, Dust, Blast };
+inline bool soft(Bit bit) { return bit >= Bit::Smoke; } // a cloud, not a thing
 
 struct Mote
 {
 	V3 at, speed;
 	float age = 0, life = 1, size = 0.05f, floor = -1e9f;
+	float turn = 0; // clouds: how their picture is turned, and which one of a loop comes first
 	Bit bit = Bit::Spark;
 };
 
@@ -80,7 +82,7 @@ class Motes
 public:
 	explicit Motes(size_t most = 700) : limit(most) {}
 	void add(const Mote& mote);
-	void burst(Bit bit, int count, V3 at, V3 along, float force, float floor, zbreak::Dice& dice);
+	void burst(Bit bit, int count, V3 at, V3 along, float force, float floor, zbreak::Dice& dice, float scale = 1);
 	void step(float dt);
 	void shift(V3 by);
 	const std::vector<Mote>& all() const { return list; }

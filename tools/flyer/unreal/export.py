@@ -20,6 +20,7 @@ from scipy.cluster.vq import kmeans2
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import pants
 sys.path.insert(0, str(Path(__file__).parent))
+import drama
 import swim
 
 here = Path(__file__).parent
@@ -246,7 +247,8 @@ def export(path, things, animated=False, rig=rig):
     print(path.name, f'{path.stat().st_size / 1e6:.1f} MB')
 
 
-for name, parts in dict(Body=('skin', 'hands', 'eyes', 'brows', 'lashes'), Clothes=('jacket', 'collar', 'metal', 'tee', 'boots'), Hair=('hair',)).items():
+# Body is what he can't see of himself through his own eyes: the game hides all of it there. His hands go with the clothes.
+for name, parts in dict(Body=('skin', 'eyes', 'brows', 'lashes', 'collar'), Clothes=('jacket', 'hands', 'metal', 'tee', 'boots'), Hair=('hair',)).items():
     export(out / 'Meshes' / f'SK_Flyer_{name}.fbx', [build(p) for p in parts])
 
 # --- The hair's own picture, and the denim weave ------------------------------------------
@@ -471,7 +473,9 @@ def recorded(name, clip):
 wanted = sys.argv[3:]
 made = [recorded(*c) for c in clips.items()]
 if clips or wanted:
-    made += [m for m in swim.moves(bind, SCALE / 100) if not wanted or m[0] in wanted]
+    hand_made = {**swim.MOVES, **drama.MOVES}
+    made = [m for m in made if m[0] not in hand_made]
+    made += swim.moves(bind, SCALE / 100, {n: m for n, m in hand_made.items() if not wanted or n in wanted})
 for name, moved, frames in made:
     action = bpy.data.actions.new(f'A_Flyer_{name}')
     rig.animation_data_create().action = action

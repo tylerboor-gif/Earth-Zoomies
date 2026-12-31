@@ -219,9 +219,29 @@ public:
 	UPROPERTY(config, EditAnywhere, BlueprintReadOnly, Category = "Parachute", meta = (ClampMin = "0"))
 	double ChuteTurn = 1.15;
 
-	/** Meeting the ground faster than this is a superhero landing, in m/s. */
+	/** Flying into the ground faster than this is a superhero landing, in m/s. */
 	UPROPERTY(config, EditAnywhere, BlueprintReadOnly, Category = "Landing and hitting things", meta = (ClampMin = "0"))
 	double HardLanding = 26.0;
+
+	/** Falling onto it faster than this is one too, in m/s. */
+	UPROPERTY(config, EditAnywhere, BlueprintReadOnly, Category = "Landing and hitting things", meta = (ClampMin = "0"))
+	double FallLanding = 18.0;
+
+	/** The dive for a superhero landing, in m/s. Faster from high up. */
+	UPROPERTY(config, EditAnywhere, BlueprintReadOnly, Category = "Landing and hitting things", meta = (ClampMin = "0"))
+	double DiveSpeed = 130.0;
+
+	/** Speed gained each second in that dive, in m/s. */
+	UPROPERTY(config, EditAnywhere, BlueprintReadOnly, Category = "Landing and hitting things", meta = (ClampMin = "0"))
+	double DiveBuild = 95.0;
+
+	/** How steeply it goes down at least, in radians. Looking down makes it steeper. */
+	UPROPERTY(config, EditAnywhere, BlueprintReadOnly, Category = "Landing and hitting things", meta = (ClampMin = "0"))
+	double DiveSlope = 0.96;
+
+	/** Lower than this he jumps this high first, in metres. */
+	UPROPERTY(config, EditAnywhere, BlueprintReadOnly, Category = "Landing and hitting things", meta = (ClampMin = "0"))
+	double DiveLeap = 14.0;
 
 	/** The most speed he skids on with after one, in m/s. */
 	UPROPERTY(config, EditAnywhere, BlueprintReadOnly, Category = "Landing and hitting things", meta = (ClampMin = "0"))
@@ -410,6 +430,11 @@ public:
 		Out.ChuteRun = ChuteRun;
 		Out.ChuteTurn = ChuteTurn;
 		Out.HardLanding = HardLanding;
+		Out.FallLanding = FallLanding;
+		Out.DiveSpeed = DiveSpeed;
+		Out.DiveBuild = DiveBuild;
+		Out.DiveSlope = DiveSlope;
+		Out.DiveLeap = DiveLeap;
 		Out.HeroSlide = HeroSlide;
 		Out.WallKnockback = WallKnockback;
 		Out.WallKnockbackAlways = WallKnockbackAlways;

@@ -16,7 +16,7 @@ if (UZoomiesMusic* Music = UZoomiesMusic::Get(this))
 }
 ```
 
-- `SetSwitchedOn` and `SetVolume` (0 to 1) are for the menu. Both are remembered in `GameUserSettings.ini`.
+- On, off and the volume follow `Music` and `MusicVolume` in `UZoomiesSettings`.
 - In Blueprints all of it is on the node **Get ZoomiesMusic**.
 - Sounds are loaded by path. A packaged game needs `+DirectoriesToAlwaysCook=(Path="/ZoomiesMusic")` in `DefaultGame.ini`.
 - When the app loses focus, Unreal itself turns all sound off (`UnfocusedVolumeMultiplier` in `[Audio]`).

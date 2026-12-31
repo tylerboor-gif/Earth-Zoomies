@@ -73,6 +73,9 @@ namespace
 			Slider(CameraShake, Flying, 1.0, 0.0, 1.5, 0.05, 100.0, Percent, LOCTEXT("CameraShake", "Camera shake"),
 				LOCTEXT("CameraShakeHelp", "Turn it down if flying makes you queasy.")),
 
+			Switch(FullScreen, Screen, false, LOCTEXT("FullScreen", "Full screen"), LOCTEXT("FullScreenHelp", "Fills the whole display.")),
+			Choice(Buildings, Screen, 0, { LOCTEXT("GoogleBuildings", "Google's photos"), LOCTEXT("OwnBuildings", "Our own homes") },
+				LOCTEXT("Buildings", "Buildings"), LOCTEXT("BuildingsHelp", "Google's match the real place. Lasers can only break our own.")),
 			Switch(Readings, Screen, true, LOCTEXT("Readings", "Speed and height"),
 				LOCTEXT("ReadingsHelp", "Shows them in flight.")),
 			Switch(Hints, Screen, true, LOCTEXT("Hints", "Key hints"),

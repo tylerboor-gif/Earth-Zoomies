@@ -17,7 +17,7 @@ Status, 2026-12-31: number 5 (48ee496) is the first that opened and flew on a Ma
 | `Plugins/ZoomiesSound` | Wind, booms, splashes, steps: the sounds of flying, made as they play. The laser brings its own. |
 | `Plugins/ZoomiesWonders` | The seven ancient wonders and the gates to them. Its `Art/` folder is not in Git: it comes in one pack for each wonder. |
 | `Plugins/ZoomiesPace` | Settings for the player's computer, stepping down when it gets slow, and what the log says about speed. |
-| `Plugins/ZoomiesTerrain` | The real shape of the Earth without a key, from free elevation pictures. |
+| `Plugins/ZoomiesTerrain` | The real shape and photos of the whole Earth without a key, from free pictures. |
 | `Plugins/ZoomiesWorld` | Real homes and streets, built by the scripts in `../place`. Run `../place/build.sh` first. Needs `ZoomiesBreak` from the laser plugin. |
 | `Plugins/Zoomies…` | One per part of the game, each worked on separately. |
 | `Plugins/CesiumForUnreal` | Not in Git. Run `./get-cesium.sh`. It fetches Cesium's own release and leaves it for Unreal to compile, because Cesium has no ready-made build for 5.9 yet. |
@@ -34,6 +34,7 @@ Status, 2026-12-31: number 5 (48ee496) is the first that opened and flew on a Ma
 - **What the game is doing:** `UZoomiesStage`. Welcome screen, travelling, first fall or free; places to go to (`AddSpot`, `Go`); `Hold` and `LetGo` for a part that has to load before he arrives; `Claim` for a piece of the Earth that one part builds alone; `Say` for a line to the player.
 - **Assets:** made by `Plugins/<Name>/Content/Python/<name>_setup.py`, with a number `VERSION` and a function `run()`. See `zoomies_runner.py`.
 - **Materials with custom HLSL:** write `1.0f`, never `1.0`. Doubles stop Mac shaders from compiling.
+- **Unreal's own plugins:** all off, except the ones that `EarthZoomies.uproject` or a plugin of ours names. Unreal turns on about a hundred by itself, among them a server for AI tools, and each costs memory and time at the start.
 - **Git:** this repository is public. No keys, no Epic or Fab files, nothing over 5 MB.
 
 ## Test without Unreal

@@ -49,7 +49,9 @@ struct Input {
   bool brake = false;
   bool jump = false;      // pressed since the last tick
   bool parachute = false; // pressed since the last tick
-  bool autoParachute = true;
+  bool heroLanding = false; // pressed since the last tick: come down hard, right there
+  bool parachuteWorn = false;  // without one, pressing for it does nothing
+  bool autoParachute = false;  // it opens by itself near the end of the opening fall
 };
 
 enum class Mode { Ground, Fall, Flight, Parachute, HeroLanding, Knockback, Skipping, Underwater, Swimming };
@@ -107,8 +109,10 @@ class Flight {
   /** For a world that loads as he goes: with no ground known below, he waits in the air instead of falling. */
   bool waitForGround = false;
 
-  /** Puts him in the air, falling towards the ground. The opening of the game. */
-  void startDrop(Vec at, Vec heading);
+  /** Puts him in the air, falling towards the ground. The opening of the game. Speed is in m/s, 0 for the usual start. */
+  void startDrop(Vec at, Vec heading, double speed = 0);
+  /** Something else moves him, frame by frame, until the next startDrop or place. Inside slides the view into his eyes. */
+  void carry(Vec at, Vec velocity, double inside);
   /** Puts him somewhere at rest: hovering, or standing if the ground is right there. */
   void place(Vec at, Vec heading);
   /** Puts him in the air, already flying at this speed. */
@@ -132,6 +136,13 @@ class Flight {
   bool openingFall() const { return mode_ == Mode::Fall && opening_; }
   double acceleration() const { return gain_; }
   double yawRate() const { return yawRate_; }
+  bool carried() const { return carried_; }
+  double inside() const { return inside_; }
+  bool diving() const { return diving_; }  // on his way down to a superhero landing he asked for
+  /** In that dive he has begun to turn round, feet to the ground. */
+  bool feetDown() const { return diving_ && !leaping_ && clearance_ < 0.45 * -dot(vel_, up_); }
+  double heldFor() const { return heldFor_; }  // how long this landing or knockback lasts, in seconds
+  double fallen() const { return fallen_; }  // seconds since the opening fall began, waiting left out
   Vec aim() const { return ahead_ * std::cos(pitch_) + up_ * std::sin(pitch_); }
   Vec aimAhead() const { return ahead_; }
   double aimPitch() const { return pitch_; }
@@ -147,6 +158,8 @@ class Flight {
   void step(double dt, const Input& in, bool jump);
   void feelGround(bool near);
   void fly(double dt, const Input& in);
+  void startDive();
+  void dive(double dt, const Input& in, bool jump);
   void fall(double dt, const Input& in);
   void glide(double dt, const Input& in);
   void walk(double dt, const Input& in, bool jump);
@@ -189,9 +202,14 @@ class Flight {
   bool boomReady_ = true, surgeReady_ = true;
   double launch_ = 0;      // seconds left of a take-off
   double riseHeld_ = 0;
+  bool diving_ = false, leaping_ = false;  // leaping: too low to come down hard, so up first
+  bool carried_ = false;
+  double inside_ = 0;
+  double fallen_ = 0;
+  double leveling_ = 0, levelTo_ = 0;  // for so many seconds his view is brought to this pitch
   double canopy_ = 0, flare_ = 0;
   double held_ = 0, heldFor_ = 1;  // a landing, knockback or ducking
-  bool letGo_ = true;      // the throttle was released since the last hard knock
+  double dazed_ = 0;       // seconds after a hard knock in which a throttle still held does nothing
   bool boostLetGo_ = false;
   double unsure_ = 0;      // seconds on foot with nothing but a wall below
   int skips_ = 0;

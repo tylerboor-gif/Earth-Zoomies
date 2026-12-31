@@ -2,7 +2,7 @@
 
 Laser eyes, and everything that breaks.
 
-**Status:** the cutting, heat and memory (`Source/ZoomiesLaser/Private/Core`) are tested by `Tests/run.sh`. The Unreal code compiles on 5.9 and was read against the engine's source. Neither it nor the setup script has run in Unreal yet.
+**Status:** the cutting, heat and memory (`Source/ZoomiesLaser/Private/Core`) are tested by `Tests/run.sh`. The Unreal code compiles on 5.9 and was read against the engine's source. The plugin was in number 5, which ran on a Mac, but nobody has used the laser there yet. What came after it (heap, clouds, glowing edges, shaking) has only been compiled, its shaders with Unreal's own compiler, and looked at in a plain viewer.
 
 ## Use
 
@@ -14,7 +14,7 @@ Laser eyes, and everything that breaks.
 
 ## How a building breaks
 
-Its triangles are copied at the first hit and get an inner lining and floors. Each hit cuts out jagged pieces on a worker thread. A storey falls when under 45% of its wall is left, or under 75% if what is left stands to one side. Whatever no longer hangs together with the ground falls too.
+Its triangles are copied at the first hit and get an inner lining and floors. Each hit cuts out jagged pieces on a worker thread. A storey falls when under 45% of its wall is left, or under 75% if what is left stands to one side. Whatever no longer hangs together with the ground falls too. A house that comes down leaves a heap of its own walls and roof, which stays. What is left is drawn as static meshes made on the worker, with two sets of texture coordinates at full precision, and put in place in one frame.
 
 ## Limits
 
@@ -24,6 +24,14 @@ Its triangles are copied at the first hit and get an inner lining and floors. Ea
 
 The sun is a real one, over 100,000 lux. Lights here are in candelas, and glowing materials go through `EyeAdaptationInverse` (`Graph.glow` in the setup script), so that 1 is about white on the screen. A plain emissive value would look black.
 
+## Smoke, dust, fire
+
+Flat pictures that turn to the camera (`AZoomiesEffects::DrawMotes`). Each plays one of three sheets in `Resources/Effects`, 8 by 8 pictures drawn by a gas simulation, `Tools/smoke.sh`. Smoke, dust and steam are one material, sorted from far to near.
+
+## Hints
+
+`UZoomiesLaserComponent::WantsHint()` is true while the player has never used the laser and has had something that breaks before them, within 400 m, for a second. Whether they used it is kept in `UZoomiesSettings` as `LaserUsed`.
+
 ## Sounds
 
-Made by `Tools/make_sounds.py`; nothing is recorded.
+Made by `Tools/make_sounds.py`; nothing is recorded. All follow the setting `LaserVolume`.

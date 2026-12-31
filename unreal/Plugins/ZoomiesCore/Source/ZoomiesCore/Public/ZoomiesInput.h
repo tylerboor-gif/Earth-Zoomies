@@ -22,6 +22,7 @@ namespace ZoomiesActions
 	inline const FName Recover(TEXT("Recover"));         // R: out of whatever he is stuck in, into a hover
 	inline const FName View(TEXT("View"));               // V: turns ZoomiesSettings::FirstPerson over
 	inline const FName FreeMouse(TEXT("FreeMouse"));     // M, with or without Shift: the pointer may leave the window
+	inline const FName Places(TEXT("Places"));           // T: asks where to go next, over the running flight
 	inline const FName Help(TEXT("Help"));               // H: shows the controls
 	inline const FName Pause(TEXT("Pause"));             // Esc and P
 }

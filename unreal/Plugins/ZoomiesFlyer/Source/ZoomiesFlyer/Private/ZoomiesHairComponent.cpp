@@ -40,6 +40,9 @@ struct UZoomiesHairComponent::FImpl
 	FTransform HeadAtRest, HeadParent;
 	FVector Seat = FVector::ZeroVector;
 	FVector LastUp = FVector::UpVector;
+	double Clock = 0.0;
+	/** The chains nearest his face, one on each side. */
+	int32 Front[2] = {INDEX_NONE, INDEX_NONE};
 };
 
 UZoomiesHairComponent::UZoomiesHairComponent() : Impl(MakePimpl<FImpl>())
@@ -82,6 +85,17 @@ bool UZoomiesHairComponent::Follow(USkeletalMeshComponent* InFigure)
 		Impl->Chains.Add(Chain);
 	}
 	if (Impl->Chains.IsEmpty()) return false;
+	for (int32 Side = 0; Side < 2; Side++)
+	{
+		double Best = -1e9;
+		for (int32 Index = 0; Index < Impl->Chains.Num(); Index++)
+		{
+			const FVector Seat = Whole[Impl->Chains[Index].Bones[0]].GetLocation();  // X to the side, Y ahead
+			if ((Side ? -Seat.X : Seat.X) < 3.0 || Seat.Y < Best) continue;
+			Best = Seat.Y;
+			Impl->Front[Side] = Index;
+		}
+	}
 	Impl->Held.assign(Impl->Chains.Num(), {});
 	Impl->Hair.forget();
 	Figure = InFigure;
@@ -96,6 +110,13 @@ void UZoomiesHairComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 	if (!IsVisible())
 	{
 		Impl->Hair.forget();
+		return;
+	}
+
+	if (bLoose)
+	{
+		Impl->Hair.forget();
+		BlowLocks(DeltaTime);
 		return;
 	}
 
@@ -145,6 +166,38 @@ void UZoomiesHairComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 			FTransform Placed = Chain.Rest[Bone] * Head;
 			Placed.SetRotation((Bend * Placed.GetRotation()).GetNormalized());
 			Placed.SetLocation(ToVector(Now[Bone]) + Seat);
+			BoneSpaceTransforms[Chain.Bones[Bone]] = Placed.GetRelativeTransform(Parent);
+			Parent = Placed;
+		}
+	}
+	RefreshBoneTransforms(nullptr);
+}
+
+void UZoomiesHairComponent::BlowLocks(double DeltaTime)
+{
+	Impl->Clock += DeltaTime;
+	// Everything but the two locks shrinks to a point behind the camera. In the mesh's own space, in cm.
+	const FVector Eyes(0.0, 10.0, 162.0);
+	const FTransform Away(FQuat::Identity, Eyes - FVector(0.0, 25.0, 0.0), FVector(0.001));
+	BoneSpaceTransforms[Impl->Head] = Away.GetRelativeTransform(Impl->HeadParent);
+	for (int32 Index = 0; Index < Impl->Chains.Num(); Index++)
+	{
+		const FImpl::FChain& Chain = Impl->Chains[Index];
+		if (Index != Impl->Front[0] && Index != Impl->Front[1])
+		{
+			BoneSpaceTransforms[Chain.Bones[0]] = FTransform::Identity;
+			continue;
+		}
+		const double Side = Index == Impl->Front[0] ? 1.0 : -1.0;
+		const auto Lock = flyermodel::looseLock(Impl->Clock, Side);
+		FTransform Parent = Away;
+		for (int32 Bone = 0; Bone < ChainBones; Bone++)
+		{
+			const FTransform AtRest = Chain.Rest[Bone] * Impl->HeadAtRest;
+			const FVector Was = Impl->HeadAtRest.TransformPosition(Chain.Joints[Bone + 1]) - Impl->HeadAtRest.TransformPosition(Chain.Joints[Bone]);
+			const FQuat Bend = FQuat::FindBetweenVectors(Was, ToVector(Lock[Bone + 1] - Lock[Bone]));
+			// A little thinner than in life, or they cover too much of the picture.
+			const FTransform Placed((Bend * AtRest.GetRotation()).GetNormalized(), Eyes + ToVector(Lock[Bone]), FVector(0.6));
 			BoneSpaceTransforms[Chain.Bones[Bone]] = Placed.GetRelativeTransform(Parent);
 			Parent = Placed;
 		}

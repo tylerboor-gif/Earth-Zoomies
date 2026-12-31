@@ -99,20 +99,35 @@ void Motes::add(const Mote& m)
 	list[next] = m;
 }
 
-void Motes::burst(Bit bit, int count, V3 at, V3 along, float force, float floor, Dice& d)
+void Motes::burst(Bit bit, int count, V3 at, V3 along, float force, float floor, Dice& d, float scale)
 {
-	const bool soft = bit == Bit::Smoke || bit == Bit::Flame || bit == Bit::Steam;
+	const bool cloud = soft(bit);
 	for (int i = 0; i < count; i++)
 	{
 		Mote m;
 		m.bit = bit;
 		m.floor = floor;
 		const V3 any = unit({d.in(-1, 1), d.in(-1, 1), d.in(-1, 1)});
-		m.at = at + any * (soft ? 0.35f : 0.1f);
-		m.speed = (along + any * (soft ? 0.5f : 0.8f)) * (force * d.in(0.3f, 1));
-		if (soft) m.speed = m.speed * 0.3f;
-		m.life = bit == Bit::Spark ? d.in(0.3f, 1) : bit == Bit::Flame ? d.in(0.35f, 0.8f) : soft ? d.in(1.5f, 3.5f) : d.in(1.5f, 3);
-		m.size = bit == Bit::Spark ? d.in(0.015f, 0.03f) : bit == Bit::Flame ? d.in(0.3f, 0.7f) : soft ? d.in(0.4f, 0.9f) : d.in(0.03f, 0.1f);
+		m.at = at + any * (cloud ? 0.35f * scale : 0.1f);
+		m.speed = (along + any * (cloud ? 0.5f : 0.8f)) * (force * d.in(0.3f, 1));
+		m.turn = d.in(-3.14159f, 3.14159f);
+		switch (bit)
+		{
+		case Bit::Spark: m.life = d.in(0.3f, 1); m.size = d.in(0.015f, 0.03f); break;
+		case Bit::Grit:
+		case Bit::Glass: m.life = d.in(1.5f, 3); m.size = d.in(0.03f, 0.1f); break;
+		// Clouds: the width of the whole picture, which they fill only at the end.
+		case Bit::Smoke: m.life = d.in(2.5f, 4.5f); m.size = d.in(2, 3.4f); break;
+		case Bit::Steam: m.life = d.in(1.4f, 2.6f); m.size = d.in(2, 3.6f); break;
+		case Bit::Flame: m.life = d.in(0.8f, 1.4f); m.size = d.in(2, 3); break;
+		case Bit::Dust: m.life = d.in(4.5f, 9); m.size = d.in(3.6f, 6.4f); break;
+		case Bit::Blast: m.life = d.in(2.2f, 2.8f); m.size = d.in(9, 11); break;
+		}
+		if (cloud)
+		{
+			m.speed = m.speed * (bit == Bit::Dust ? 1 : bit == Bit::Blast ? 0.05f : 0.3f);
+			m.size *= scale;
+		}
 		add(m);
 	}
 }
@@ -123,15 +138,27 @@ void Motes::step(float dt)
 	for (Mote& m : list)
 	{
 		m.age += dt;
-		const bool soft = m.bit == Bit::Smoke || m.bit == Bit::Flame || m.bit == Bit::Steam;
-		const float drag = std::exp(-(soft ? 1.6f : 0.3f) * dt);
+		const bool cloud = soft(m.bit);
+		const float drag = std::exp(-(cloud ? 1.6f : 0.3f) * dt);
 		m.speed = m.speed * drag;
-		m.speed.z += (soft ? (m.bit == Bit::Smoke ? 1.2f : 2.5f) : -9.81f) * dt;
-		m.at = m.at + m.speed * dt;
-		if (m.at.z < m.floor && !soft)
+		float lift = -9.81f;
+		switch (m.bit)
 		{
-			m.at.z = m.floor;
-			m.speed = {m.speed.x * 0.6f, m.speed.y * 0.6f, std::fabs(m.speed.z) * 0.3f};
+		case Bit::Smoke: lift = 1.8f; break;
+		case Bit::Flame: lift = 1.2f; break;
+		case Bit::Steam: lift = 2.5f; break;
+		case Bit::Dust: lift = 0.12f; break;
+		case Bit::Blast: lift = 1; break;
+		default: break;
+		}
+		m.speed.z += lift * dt;
+		m.at = m.at + m.speed * dt;
+		// Dust rolls along the ground instead of into it.
+		const float least = m.floor + (m.bit == Bit::Dust ? m.size * 0.22f : 0);
+		if (m.at.z < least && (!cloud || m.bit == Bit::Dust))
+		{
+			m.at.z = least;
+			m.speed = cloud ? V3{m.speed.x, m.speed.y, 0} : V3{m.speed.x * 0.6f, m.speed.y * 0.6f, std::fabs(m.speed.z) * 0.3f};
 		}
 	}
 	list.erase(std::remove_if(list.begin(), list.end(), [](const Mote& m) { return m.age >= m.life; }), list.end());

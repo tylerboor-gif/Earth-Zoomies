@@ -53,12 +53,13 @@ namespace
 			Control(TEXT("HeroLanding"), Powers, LOCTEXT("HeroLanding", "Superhero landing"), ZoomiesActions::HeroLanding, { EKeys::E }),
 			Control(TEXT("Parachute"), Powers, LOCTEXT("Parachute", "Parachute, if you wear one"), ZoomiesActions::Parachute, { EKeys::G }),
 
+			Control(TEXT("Places"), Game, LOCTEXT("Places", "Go somewhere else"), ZoomiesActions::Places, { EKeys::T }),
 			Control(TEXT("View"), Game, LOCTEXT("View", "Through his eyes, or from behind"), ZoomiesActions::View, { EKeys::V }),
 			Control(TEXT("FreeMouse"), Game, LOCTEXT("FreeMouse", "Free the mouse, catch it again"), ZoomiesActions::FreeMouse, { EKeys::M }),
 			Control(TEXT("Recover"), Game, LOCTEXT("Recover", "Stuck? Back to a hover"), ZoomiesActions::Recover, { EKeys::R }),
 			Control(TEXT("Help"), Game, LOCTEXT("Help", "Show the controls"), ZoomiesActions::Help, { EKeys::H }),
 			// Esc ends play in the editor before the game hears it, so P pauses as well.
-			Control(TEXT("Pause"), Game, LOCTEXT("Pause", "Pause, settings, other places"), ZoomiesActions::Pause, { EKeys::Escape, EKeys::P }),
+			Control(TEXT("Pause"), Game, LOCTEXT("Pause", "Pause and settings"), ZoomiesActions::Pause, { EKeys::Escape, EKeys::P }),
 		};
 		for (FZoomiesControl& One : List) One.bFixed = One.Action == ZoomiesActions::Look || One.Action == ZoomiesActions::Pause;
 		List.FindByPredicate([](const FZoomiesControl& One) { return One.Action == ZoomiesActions::Parachute; })->Needs = ZoomiesSettings::Parachute;
@@ -82,7 +83,7 @@ void UZoomiesInput::Initialize(FSubsystemCollectionBase& Collection)
 	Add(ZoomiesActions::Look, EKind::Plane);
 	Add(ZoomiesActions::Rise, EKind::Line);
 	for (const FName Name : { ZoomiesActions::Boost, ZoomiesActions::Brake, ZoomiesActions::HeroLanding, ZoomiesActions::Laser, ZoomiesActions::Parachute,
-		ZoomiesActions::Recover, ZoomiesActions::View, ZoomiesActions::FreeMouse, ZoomiesActions::Help }) Add(Name, EKind::Button);
+		ZoomiesActions::Recover, ZoomiesActions::View, ZoomiesActions::FreeMouse, ZoomiesActions::Places, ZoomiesActions::Help }) Add(Name, EKind::Button);
 	Add(ZoomiesActions::Pause, EKind::Button)->bTriggerWhenPaused = true;
 
 	Controls = MakeControls();

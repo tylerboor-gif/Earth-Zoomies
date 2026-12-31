@@ -15,7 +15,7 @@ If it stops, it says why and what to do.
 Everything is in the folder EarthZoomiesUnreal in your home folder. To remove the game, delete that folder and the app.
 
 THE FIRST FLIGHT
-The very first drop can wait at the menu for up to two minutes while Unreal prepares the picture. A number in the top left corner counts down.
+The very first trip can circle high above the place for up to two minutes while Unreal gets the picture ready. A line on the screen counts down.
 If a part of the game makes it stop, it opens again by itself without that part. You can close the window about the crash.
 
 FLYING
@@ -24,7 +24,16 @@ FLYING
    Space, C            up, down
    Shift               faster
    X                   brake
-   G                   parachute
    F                   laser eyes on and off
-   V                   view
-   Esc or P            menu: places, Google key, quit
+   E                   superhero landing
+   G                   parachute, once you have put one on in the settings. Without it, nothing stops the first fall
+   T                   go somewhere else, straight from the air
+   V                   through his eyes, or from behind
+   Shift + M           free the mouse, catch it again
+   R                   stuck? Back to a hover
+   H                   all the keys, on the screen
+   Esc or P            pause: settings, keys, places, Google key, quit
+
+WHAT WOULD HELP MOST
+After your first flight: Esc, Settings, "Test this Mac". It takes about 40 seconds and measures what each part of the picture costs on your Mac.
+Then "Show the flight report" beside it. It shows a file, send-this.txt, in Finder. Send me that one, with a picture or two.

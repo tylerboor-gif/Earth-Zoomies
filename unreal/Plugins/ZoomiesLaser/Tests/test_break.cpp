@@ -13,7 +13,7 @@ float skinArea(const Building& b, Role role)
 	float a = 0;
 	for (const Block& k : b.blocks())
 		for (const Tri& t : k.soup)
-			if (b.sections()[t.section].role == role) a += area(t);
+			if (!k.heap && b.sections()[t.section].role == role) a += area(t);
 	return a;
 }
 double ms(std::chrono::steady_clock::time_point t) { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count(); }
@@ -29,6 +29,32 @@ Hit front(float x, float z, float r, uint32_t seed) { return {{x, 0, z}, {0, -1,
 
 int main()
 {
+	{
+		// The second set of numbers: whole ones stay exact, a picture laid over everything stays in place.
+		Shape shape = houses::gabled();
+		for (Tri& t : shape.skin)
+			for (Vertex* v : {&t.a, &t.b, &t.c}) { v->s = 1234567; v->t = v->p.x * 2 + v->p.z * 3; }
+		Building b(shape);
+		const Result r = b.strike(front(6.5f, 3, 1.1f, 7));
+		int seen = 0;
+		bool right = true;
+		auto look = [&](const Soup& soup, V3 centre, const V3* axis)
+		{
+			for (const Tri& t : soup)
+			{
+				if (t.section >= shape.sections.size()) continue;
+				for (const Vertex* v : {&t.a, &t.b, &t.c})
+				{
+					const V3 p = axis ? centre + axis[0] * v->p.x + axis[1] * v->p.y + axis[2] * v->p.z : v->p;
+					right = right && v->s == 1234567 && std::fabs(v->t - (p.x * 2 + p.z * 3)) < 0.01f;
+					seen++;
+				}
+			}
+		};
+		for (const Block& k : b.blocks()) look(k.soup, {}, nullptr);
+		for (const Chunk& c : r.chunks) look(c.mesh, c.centre, &c.axis[0]);
+		CHECK(right && seen > 100 && !r.chunks.empty());
+	}
 	{
 		Building b(houses::gabled());
 		const float wall = skinArea(b, Role::Wall), roof = skinArea(b, Role::Roof), room = skinArea(b, Role::Lining);
@@ -103,7 +129,31 @@ int main()
 		printf("house: fell after %d hits, %zu chunks\n", hits, most);
 		CHECK(fell && hits > 5 && hits < 30);
 		CHECK(most < 90);
-		CHECK(skinArea(b, Role::Roof) < 1);
+		// It leaves a heap that stays, of its own walls and roof, no higher than a man or two, and near where it stood.
+		Soup heap;
+		float loose = 0;
+		for (const Block& k : b.blocks())
+		{
+			if (k.heap) heap = k.soup;
+			else for (const Tri& t : k.soup) loose += t.section == houses::Shingle ? area(t) : 0;
+		}
+		CHECK(loose < 1 && heap.size() > 300 && heap.size() < 18000 && finite(heap));
+		bool roof = false, near = true;
+		float top = 0;
+		for (const Tri& t : heap)
+		{
+			roof |= t.section == houses::Shingle;
+			top = std::max(top, t.a.p.z);
+			near = near && t.a.p.x > -5 && t.a.p.x < 18 && t.a.p.y > -5 && t.a.p.y < 14;
+		}
+		printf("heap: %zu triangles, %.1f m high\n", heap.size(), double(top));
+		CHECK(roof && near && top > 0.8f && top < 5);
+		// It can be blown away too, and never comes down again by itself.
+		const Result again = b.strike({{6, 4, 1}, {0, 0, 1}, 1.5f, 5});
+		CHECK(!again.collapsed);
+		size_t rest = 0;
+		for (const Block& k : b.blocks()) if (k.heap) rest = k.soup.size();
+		CHECK(rest < heap.size() && rest > 0);
 	}
 	{
 		// A ring cut out of the top leaves nothing hanging in the air.

@@ -35,6 +35,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Laser")
 	void SetPaused(bool bNowPaused);
 
+	/** True at a good moment to tell the player about the laser: they have never used it, and something that breaks has been in view for a second. */
+	bool WantsHint() const { return bHint; }
+
 	FZoomiesLaserSwitched OnSwitched;
 
 	/** How far the beams reach, in centimetres. */
@@ -49,6 +52,7 @@ protected:
 
 private:
 	void MakeParts();
+	void LookForHint(float DeltaTime);
 	void FindEyes(const FVector& Forward, FVector& Left, FVector& Right) const;
 	void DrawBeam(int32 Eye, const FVector& From, const FVector& To, float Time);
 	USkeletalMeshComponent* FindFace() const;
@@ -63,5 +67,9 @@ private:
 	TPimplPtr<struct FZoomiesLaserMind> Mind;
 	bool bOn = false;
 	bool bPaused = false;
+	bool bHint = false;
+	float HintWait = 0.f;
+	float HintSeen = 0.f;
+	float Loud = -1.f;
 	float Glow = 0.f; // rises and fades, so switching isn't abrupt
 };
