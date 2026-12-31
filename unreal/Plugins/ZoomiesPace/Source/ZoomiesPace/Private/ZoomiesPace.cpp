@@ -99,6 +99,7 @@ namespace
 			{ TEXT("smoothing without its extras"), { { TEXT("r.TSR.ShadingRejection.Flickering"), 0.f }, { TEXT("r.TSR.ReprojectionField"), 0.f } }, false },
 			{ TEXT("Unreal's older smoothing"), { { TEXT("r.AntiAliasingMethod"), 2.f } }, false },
 			{ TEXT("no shadows from the sun"), { { TEXT("r.ShadowQuality"), 0.f } }, false },
+			{ TEXT("no fine shade where things touch"), { { TEXT("r.ContactShadows"), 0.f } }, false },
 			{ TEXT("no trees, cars or street things"), { { TEXT("ShowFlag.InstancedStaticMeshes"), 0.f } }, false },
 		};
 		if (PaceLooks::HasSky()) All.Append(

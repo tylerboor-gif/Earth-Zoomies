@@ -11,6 +11,8 @@ struct FPaceLook
 	/** The sun's shadows on Earth: how many maps, how sharp, and how far they reach from someone in the street, in metres. */
 	int32 Cascades, Sharpness;
 	float ShadowReach;
+	/** Fine shade where things touch. */
+	bool bTouch;
 	/** How far off trees and cars keep their finer forms, and how far off small things are drawn. 1 is as they were made. */
 	float Trees, Reach;
 	/** Millions of pixels drawn at least and at most. In between, the graphics chip's load decides, frame by frame. */
