@@ -347,6 +347,10 @@ void AZoomiesEffects::Mark(const FVector& At, const FVector& Normal, USceneCompo
 
 void AZoomiesEffects::Flash(const FVector& At, float Strength)
 {
+	if (Lights.IsEmpty())
+	{
+		return;
+	}
 	NextLight = (NextLight + 1) % Lights.Num();
 	Lights[NextLight]->SetWorldLocation(At);
 	Lights[NextLight]->SetIntensity(400000.f * Strength);

@@ -4,7 +4,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 2
+VERSION = 3
 MATERIALS = "/ZoomiesLaser/Materials"
 SOUNDS = "/ZoomiesLaser/Sounds"
 LOOPS = {"Hum", "Sizzle"}
@@ -131,7 +131,8 @@ def materials():
     solid("M_LaserShard", (0.45, 0.55, 0.58), (0.7, 0.8, 0.82), 0.1, 0.08, instanced=True)
 
     # Burnt marks: ragged at the edge, blackest in the middle.
-    decal = dict(material_domain=unreal.MaterialDomain.MD_DEFERRED_DECAL, blend_mode=unreal.BlendMode.BLEND_TRANSLUCENT)
+    # The blend mode first: Unreal compiles after each setting, and a decal that is still opaque is an error.
+    decal = dict(blend_mode=unreal.BlendMode.BLEND_TRANSLUCENT, material_domain=unreal.MaterialDomain.MD_DEFERRED_DECAL)
     g = Graph("M_LaserScorch", **decal)
     g.out(MP.MP_BASE_COLOR, g.color(0.012, 0.01, 0.009))
     g.out(MP.MP_ROUGHNESS, g.number(0.95))
