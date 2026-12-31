@@ -175,6 +175,7 @@ void FZoomiesDisplay::Tick(float Seconds, bool bScreenOpen, bool bBoxOpen)
 		const FZoomiesFlightState& State = Flyer->Flight->GetState();
 		Words.bReadings = !Settings || Settings->IsOn(ZoomiesSettings::Readings);
 		Words.bMetric = Settings && Settings->GetChoice(ZoomiesSettings::Units) == 1;
+		Words.bOnFoot = State.Move == EZoomiesMove::Ground;
 		Words.Speed = State.Speed;
 		// With nothing below, the flight reports a very large clearance.
 		Words.Altitude = FMath::Min(State.Clearance, FMath::Max(0.0, State.SeaHeight));

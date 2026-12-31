@@ -4,7 +4,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 10
+VERSION = 11
 MATERIALS = "/ZoomiesLaser/Materials"
 SOUNDS = "/ZoomiesLaser/Sounds"
 EFFECTS = "/ZoomiesLaser/Effects"
@@ -416,9 +416,10 @@ def materials():
 
     # Laid over a car or tree that has burnt.
     g = Graph("M_LaserChar", blend_mode=unreal.BlendMode.BLEND_TRANSLUCENT)
-    g.out(MP.MP_BASE_COLOR, g.color(0.012, 0.011, 0.01))
+    # Soot nearly everywhere, ash on it here and there.
+    g.out(MP.MP_BASE_COLOR, g.mix(g.color(0.008, 0.007, 0.007), g.color(0.055, 0.05, 0.046), g.noise(0.05, -0.6, 1.0, stuck=True)))
     g.out(MP.MP_ROUGHNESS, g.number(0.9))
-    g.out(MP.MP_OPACITY, g.noise(0.03, 0.6, 0.97, stuck=True))
+    g.out(MP.MP_OPACITY, g.noise(0.12, 0.84, 0.99, stuck=True))
     g.done()
 
 

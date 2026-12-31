@@ -74,7 +74,7 @@ struct Mote
 	float age = 0, life = 1, // below zero: has yet to begin
 		 size = 0.05f, floor = -1e9f;
 	float grow = 1;  // clouds: how many times as wide at the end
-	float trail = -1; // seconds until it leaves the next bit of smoke behind; below zero: none
+	float trail = -1; // metres since it last left a bit of smoke behind; below zero: it leaves none
 	float turn = 0; // clouds: how their picture is turned, and which one of a loop comes first
 	Bit bit = Bit::Spark;
 };

@@ -131,7 +131,7 @@ void SZoomiesFlightView::Construct(const FArguments& Args)
 			[
 				SNew(SHorizontalBox)
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom)
-				[ SNew(SBox).MinDesiredWidth(96.0f)[ OnPicture(TAttribute<FText>::CreateSP(this, &SZoomiesFlightView::SpeedText), L().Big(84), L().Paper) ] ]
+				[ OnPicture(TAttribute<FText>::CreateSP(this, &SZoomiesFlightView::SpeedText), L().Big(84), L().Paper) ]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom).Padding(10, 0, 44, 15)
 				[
 					OnPicture(TAttribute<FText>::CreateLambda([this]
@@ -150,8 +150,8 @@ void SZoomiesFlightView::Construct(const FArguments& Args)
 				[ OnPicture(TAttribute<FText>::CreateSP(this, &SZoomiesFlightView::HeightUnit), L().Medium(22), L().Paper) ]
 			])
 		]
-		// One key at a time, or a line from the game.
-		+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(0, 0, 0, 168)
+		// One key at a time, or a line from the game. Below his feet when he stands; in flight a long speed needs that room.
+		+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(TAttribute<FMargin>::CreateLambda([this] { return FMargin(0, 0, 0, FMath::Lerp(168.0f, 72.0f, FMath::SmoothStep(0.0f, 1.0f, FootStrength))); }))
 		[
 			Fading([this] { return CalloutStrength; }, SAssignNew(Callout, SBox)
 			.RenderTransform_Lambda([this]() -> TOptional<FSlateRenderTransform> { return FSlateRenderTransform(FVector2f(0, (1.0f - CalloutStrength) * 12.0f)); }))
@@ -199,6 +199,7 @@ void SZoomiesFlightView::Tick(const FGeometry& Geometry, double Time, float Seco
 	if (Now.bShow) CreditAge += Seconds;
 	Ease(ReadingStrength, Now.bShow && Now.bReadings && !Now.bTrip, 4.0f);
 	Ease(CompassStrength, Now.bShow && Now.bReadings && !Now.bTrip && !Now.bBoxOpen, 6.0f);
+	Ease(FootStrength, Now.bOnFoot, 4.0f);
 	Ease(TripStrength, Now.bShow && Now.bTrip, 4.0f);
 
 	const bool bSaid = SaidLeft > 0.0f;

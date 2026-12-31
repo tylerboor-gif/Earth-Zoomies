@@ -161,7 +161,7 @@ void Motes::explode(V3 at, float floor, Dice& d, float scale)
 	{
 		const V3 way = unit(dome() + up * 0.35f);
 		Mote m = one(Bit::Grit, at + way, way * (d.in(9, 21) * std::sqrt(scale)), d.in(0.07f, 0.16f), d.in(1.6f, 3), 0);
-		m.trail = 0.02f;
+		if (i < 7) m.trail = 0;
 		add(m);
 	}
 	for (int i = 0; i < 11; i++)
@@ -190,19 +190,23 @@ void Motes::step(float dt)
 	{
 		m.age += dt;
 		if (m.age < 0) continue;
-		if (m.trail >= 0 && m.age < m.life * 0.8f && (m.trail -= dt) <= 0)
+		// A streak of smoke, close enough together at any speed and frame rate not to look like beads.
+		if (m.trail >= 0 && m.age < m.life * 0.6f)
 		{
-			m.trail = 0.035f;
-			Mote s;
-			s.bit = Bit::Smoke;
-			s.at = m.at;
-			s.speed = m.speed * 0.08f;
-			s.life = 1.1f + 1.3f * (1 - m.age / m.life);
-			s.size = 0.5f + m.size * 5;
-			s.grow = 2.4f;
-			s.floor = m.floor;
-			s.turn = m.at.x * 7 + m.at.z * 13;
-			left.push_back(s);
+			const float gap = 0.45f, went = length(m.speed) * dt, young = 1 - m.age / (m.life * 0.6f);
+			for (m.trail += went; m.trail >= gap; m.trail -= gap)
+			{
+				Mote s;
+				s.bit = Bit::Smoke;
+				s.at = m.at - unit(m.speed) * std::min(m.trail - gap, went);
+				s.speed = m.speed * 0.05f;
+				s.life = 0.6f + 0.9f * young;
+				s.size = 0.35f + 0.65f * young;
+				s.grow = 1.8f;
+				s.floor = m.floor;
+				s.turn = s.at.x * 7 + s.at.z * 13;
+				left.push_back(s);
+			}
 		}
 		const bool cloud = soft(m.bit);
 		const float drag = std::exp(-(cloud || m.bit == Bit::Ember ? 1.6f : 0.3f) * dt);
