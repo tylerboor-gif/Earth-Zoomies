@@ -117,7 +117,7 @@ FString UZoomiesShowcaseMaker::MakeModels(const FString& File, const FString& Fo
 	if (!Ar) return FString::Printf(TEXT("%s can't be read"), *FPaths::GetCleanFilename(File));
 	const int32 Last = FMath::Min(First + Num, Places.Num());
 	// A model whose bytes are the same as last time stays as it is. Raise Maker when this function makes something else of them.
-	const TCHAR* const Maker = TEXT("1");
+	const TCHAR* const Maker = TEXT("2");
 	TArray<FShowcaseModel> Models;
 	TArray<FString> Sums;
 	TArray<uint8> Bytes;
@@ -186,6 +186,17 @@ FString UZoomiesShowcaseMaker::MakeModels(const FString& File, const FString& Fo
 		// Leaves grow as they get fewer, or trees turn bald in the distance.
 		if (Model.Flags & FShowcaseModel::TwoSided) Nanite.ShapePreservation = ENaniteShapePreservation::PreserveArea;
 		Mesh->SetNaniteSettings(Nanite);
+		if (Model.Flags & FShowcaseModel::Solid)
+		{
+			// Unreal works out what is solid anew each time a model loads. Window frames, gutters and lamps are half of a house's triangles, and nobody lands on them.
+			for (int32 Slot = 0; Slot < Model.Slots.Num(); Slot++)
+			{
+				FMeshSectionInfo Info(Slot);
+				Info.bEnableCollision = Model.Slots[Slot] != TEXT("trim") && Model.Slots[Slot] != TEXT("metal") && Model.Slots[Slot] != TEXT("frost");
+				Mesh->GetSectionInfoMap().Set(0, Slot, Info);
+			}
+			Mesh->GetOriginalSectionInfoMap().CopyFrom(Mesh->GetSectionInfoMap());
+		}
 		Mesh->CreateMeshDescription(0, MoveTemp(Forms[I]));
 		Mesh->CommitMeshDescription(0);
 		Mesh->CreateBodySetup();
