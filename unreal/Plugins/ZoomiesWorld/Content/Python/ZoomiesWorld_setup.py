@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 5
+VERSION = 6
 HOME = "/ZoomiesWorld/Materials"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -86,31 +86,8 @@ if ((Kind > 35.5f && Kind < 36.5f) || Kind > 37.5f)
 }
 else Rough = 0.82f;
 """
-FACADE = """
-float Pack = floor(Kinds * 255.0f + 0.5f);
-float Family = fmod(Pack, 16.0f), Role = fmod(floor(Pack / 16.0f), 4.0f), Shops = step(64.0f, Pack);
-bool Ground = UV.y < 0.0f;
-float2 Cell = floor(UV), P = frac(UV) - 0.5f;
-float2 Half = float2(0.24f, 0.30f);
-if (Family > 0.5f && Family < 1.5f) Half = float2(0.40f, 0.36f);
-if (Family > 1.5f && Family < 2.5f) Half = float2(0.36f, 0.42f);
-if (Family > 2.5f && Family < 3.5f) Half = float2(0.60f, 0.28f);
-if (Family > 3.5f && Family < 5.5f) Half = float2(0.485f, 0.43f);
-if (Family > 5.5f && Family < 7.5f) Half = float2(0.44f, 0.41f);
-if (Role > 0.5f && !(Family > 3.5f && Family < 5.5f)) Half = float2(0.17f, 0.25f);
-if (Ground) Half = Shops > 0.5f ? float2(0.44f, 0.34f) : float2(0.28f, 0.30f);
-if (Role > 1.5f) Half = float2(0.0f, 0.0f);
-float2 Fine = max(fwidth(UV), 0.0001f);
-float2 Sharp = saturate((Half - abs(P)) / Fine + 0.5f);
-// Where windows get smaller than pixels only their share is left, so far towers don't shimmer.
-float2 Share2 = lerp(Sharp, min(Half * 2.0f, 1.0f), smoothstep(0.25f, 0.70f, Fine));
-float Open = Share2.x * Share2.y;
-float Id = frac(sin(dot(Cell, float2(41.31f, 289.17f))) * 7351.3f);
-float3 Pane = lerp(float3(0.030f, 0.036f, 0.042f), float3(0.16f, 0.15f, 0.13f), step(0.72f, Id) * 0.7f);
-Colour = lerp(Colour, Pane, Open);
-Rough = lerp(Rough, 0.08f, Open);
-Lean *= 1.0f - Open;
-"""
+# Fronts of city buildings are long enough for a file of their own.
+FACADE = (Path(__file__).resolve().parent / "Facade.hlsl").read_text(encoding="utf-8")
 # A room behind the pane: curtains, walls, a floor and a ceiling, found by following the line of sight.
 GLASS = """
 float2 Half = max(Tint.yz * 255.0f / 80.0f, 0.05f);
@@ -160,7 +137,7 @@ SLOTS = {
     "Metal": ("stucco", 0.15, 0.1, 0.42, 0.6, ""), "Barn": ("boards", 0.8, 1.0, 0.80, 0.0, BATTENS), "Foundation": ("concrete", 0.7, 0.8, 0.88, 0.0, SPLASH),
     "Trim": ("stucco", 0.12, 0.12, 0.48, 0.0, ""), "Door": ("stucco", 0.10, 0.10, 0.42, 0.0, ""), "RoofShingle": ("shingles", 0.8, 1.0, 0.92, 0.0, SHINGLES),
     "RoofTile": ("clay", 0.6, 1.0, 0.80, 0.0, ""), "RoofMetal": ("stucco", 0.15, 0.1, 0.40, 0.7, SEAMS), "RoofFlat": ("concrete", 0.8, 0.7, 0.90, 0.0, ""),
-    "Facade": ("limestone", 0.4, 0.4, 0.80, 0.0, FACADE), "Paving": ("asphalt", 0.7, 0.8, 0.86, 0.0, PAVING), "Soil": ("soil", 0.9, 1.0, 0.95, 0.0, ""),
+    "Paving": ("asphalt", 0.7, 0.8, 0.86, 0.0, PAVING), "Soil": ("soil", 0.9, 1.0, 0.95, 0.0, ""),
 }
 
 
@@ -262,6 +239,29 @@ def solid(name, scan, share, depth, rough, metal, extra, textures):
     numbers += "const float3 Average = float3({:.4f}f, {:.4f}f, {:.4f}f);\n".format(*average)
     drawn = custom(made, numbers + START + extra + END, {"UV": (uv, ""), "Tint": (tint, ""), "Kinds": (tint, "A"), "Scan": (pictures[0], "RGB"), "Form": (pictures[1], "RGB")})
     finish(made, drawn, metal)
+
+
+def turned(made, source, y):
+    """A direction in the world, as the surface sees it: along it, up it and out of it."""
+    into = node(made, unreal.MaterialExpressionTransform, -800, y, transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD, transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_TANGENT)
+    join(source, "", into, "")
+    return into
+
+
+def facade(textures):
+    made = material("Facade")
+    tint = node(made, unreal.MaterialExpressionVertexColor, -1100, -200)
+    inputs = {
+        "UV": (node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 0), ""), "More": (node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 100, coordinate_index=1), ""),
+        "Tint": (tint, ""), "Kinds": (tint, "A"), "Away": (node(made, unreal.MaterialExpressionPixelDepth, -800, 600), ""),
+        "Look": (turned(made, node(made, unreal.MaterialExpressionCameraVectorWS, -1100, 200), 200), ""),
+        "Sunward": (turned(made, node(made, unreal.MaterialExpressionSkyAtmosphereLightDirection, -1100, 300, light_index=0), 300), ""),
+    }
+    for index, (name, scan) in enumerate((("Brick", "brick"), ("Stone", "limestone"), ("Cast", "cast"))):
+        for kind, sampler in (("colour", unreal.MaterialSamplerType.SAMPLERTYPE_COLOR), ("form", unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)):
+            inputs[name + kind.title()] = (node(made, unreal.MaterialExpressionTextureObject, -800, 800 + index * 100, texture=textures[f"T_{scan}_{kind}"], sampler_type=sampler), "")
+    one = unreal.CustomMaterialOutputType.CMOT_FLOAT1
+    finish(made, custom(made, FACADE, inputs, ("Metal", one), ("Shine", one), ("Occlusion", one)), "Metal", None, MP_SPECULAR="Shine", MP_AMBIENT_OCCLUSION="Occlusion")
 
 
 def glass():
@@ -432,8 +432,8 @@ for (int Row = 0; Row < 9; Row++)
     float2 Way = float2(cos(Angle), sin(Angle));
     float Turn = 6.2832f / Long;
     // Deep water: long waves run faster.
-    float Phase = dot(UV, Way) * Turn - sqrt(9.81f * Turn) * Seconds + Row * 1.7f;
-    Phase += 0.8f * sin(dot(UV, float2(-Way.y, Way.x)) * Turn * 0.37f + Row * 2.1f);
+    float Phase = dot(UV, Way) * Turn - sqrt(9.81f * Turn) * Seconds + float(Row) * 1.7f;
+    Phase += 0.8f * sin(dot(UV, float2(-Way.y, Way.x)) * Turn * 0.37f + float(Row) * 2.1f);
     float Steep = 0.055f * lerp(1.0f, Strength, saturate(Long / 6.0f));
     float Clear = 1.0f - smoothstep(0.15f, 0.5f, Pixel / Long);
     Slope += Way * cos(Phase) * Steep * Clear;
@@ -548,7 +548,7 @@ CARS = ("sedan", "muscle", "coupe", "compact", "suv", "electric", "bus", "taxi",
 
 def run():
     textures = {}
-    for scan in sorted({values[0] for values in SLOTS.values()}):
+    for scan in sorted({values[0] for values in SLOTS.values()} | {"limestone"}):
         for kind in ("colour", "form"):
             name = f"T_{scan}_{kind}"
             textures[name] = texture(name, kind == "colour")
@@ -564,6 +564,7 @@ def run():
         ground(textures)
         task.enter_progress_frame(1, "Glass")
         glass()
+        facade(textures)
         task.enter_progress_frame(1, "Wires and water")
         wire()
         water()

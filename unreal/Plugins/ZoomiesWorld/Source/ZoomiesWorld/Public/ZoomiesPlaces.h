@@ -32,7 +32,9 @@ public:
 
 	/** For the opening drop: starts on this place before the player gets there. */
 	void PrepareFor(double Lon, double Lat);
-	/** From 0 to 1: how much of the ground around this place stands ready. */
+	/** False takes all homes and streets down and asks for none, true starts again. For a ground that brings its own houses, such as Google's. */
+	void SetWanted(bool bNow);
+	/** From 0 to 1: how far the homes, streets and ground of this place are. 1: he can land there. */
 	float GetReadiness(double Lon, double Lat) const;
 
 	virtual bool ShouldCreateSubsystem(UObject* Outer) const override;
@@ -42,6 +44,7 @@ public:
 	virtual TStatId GetStatId() const override;
 
 private:
+	void StartBuilder(bool bApart);
 	void LookAround();
 	void Want(const FIntPoint& Tile);
 	void BuildKinds();
@@ -63,6 +66,9 @@ private:
 	/** Tiles that were asked for, and when to ask again. */
 	TMap<FIntPoint, double> Asked;
 	TSet<FIntPoint> Ready;
+	/** Asked for and not here yet. */
+	TSet<FIntPoint> Coming;
+	bool bWanted = true;
 	double NextLook = 0.0;
 	/** The spot of the last laser scan, and when another may start. */
 	FVector2D Measured = FVector2D(1000.0, 1000.0);

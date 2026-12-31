@@ -48,6 +48,14 @@ export class PlaceMesh extends Mesh {
   finish() {
     this.start()
     this.ranges.pop()
+    // A tile is kept for as long as he is near, so its lists give up their spare room.
+    for (const mesh of [this, this.tiny]) {
+      for (const name of ['coarse', 'fine', 'detailed']) mesh[name] = Uint32Array.from(mesh[name])
+      mesh.indices = mesh.coarse
+      mesh.floats = mesh.floats.slice(0, mesh.count * SIZE)
+      mesh.bytes = new Uint8Array(mesh.floats.buffer)
+      mesh.room = mesh.count
+    }
     return undefined
   }
 

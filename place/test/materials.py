@@ -1,15 +1,18 @@
 """usage: materials.py <engine> <new folder>. Runs the material script against a stand-in for the editor, then gives the shader code of
-every material to the compiler that comes with Unreal, wrapped as Unreal wraps it. Finds typing errors and wrong names, not wrong looks."""
+every material to the compiler that comes with Unreal, wrapped as Unreal wraps it. Finds typing errors and wrong names, not wrong looks.
+usage: materials.py --dump <file>. Writes the code of every material and what feeds it as JSON, for look/look.mjs."""
+import json
 import subprocess
 import sys
 import types
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+DUMP = sys.argv[1] == "--dump"
 ENGINE, OUT = Path(sys.argv[1]) / "Engine", Path(sys.argv[2])
 SCRIPT = HERE.parents[1] / "unreal/Plugins/ZoomiesWorld/Content/Python/ZoomiesWorld_setup.py"
 TYPES = {"TextureCoordinate": "float2", "PixelDepth": "float", "ScalarParameter": "float", "Constant": "float", "TextureObject": "Texture2D",
-         "PerInstanceCustomData": "float", "Time": "float", "WorldPosition": "float3", "CameraVectorWS": "float3", "Transform": "float3", "VertexColor": "float3", "VertexNormalWS": "float3", "VectorParameter": "float3"}
+         "PerInstanceCustomData": "float", "Time": "float", "WorldPosition": "float3", "CameraVectorWS": "float3", "SkyAtmosphereLightDirection": "float3", "Transform": "float3", "VertexColor": "float3", "VertexNormalWS": "float3", "VectorParameter": "float3"}
 CUSTOM = {}
 
 
@@ -94,6 +97,17 @@ exec(compile(SCRIPT.read_text(), str(SCRIPT), "exec"), space)
 space["run"]()
 
 SIZE = {"CMOT_FLOAT1": "float", "CMOT_FLOAT2": "float2", "CMOT_FLOAT3": "float3", "CMOT_FLOAT4": "float4"}
+if DUMP:
+    def plain(value):
+        return value if isinstance(value, (int, float, str, bool)) else getattr(value, "kind", None) or str(value)
+
+    def source(one, out):
+        return {"kind": one.kind, "out": out, "set": {name: plain(value) for name, value in one.set.items()}, "into": {name: source(*each) for name, each in one.into.items()}}
+    OUT.write_text(json.dumps({material: [{"code": one.set["code"], "type": SIZE[one.set["output_type"].kind],
+                                           "inputs": {each.set["input_name"]: source(*one.into[each.set["input_name"]]) for each in one.set["inputs"]},
+                                           "outputs": {each.set["output_name"]: SIZE[each.set["output_type"].kind] for each in one.set.get("additional_outputs", [])}} for one in nodes]
+                               for material, nodes in CUSTOM.items()}))
+    sys.exit()
 files = []
 for material, nodes in CUSTOM.items():
     for index, one in enumerate(nodes):
