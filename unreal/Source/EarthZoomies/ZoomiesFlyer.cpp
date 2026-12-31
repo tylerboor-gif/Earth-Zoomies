@@ -15,6 +15,7 @@
 #include "ZoomiesLaserComponent.h"
 #include "ZoomiesMusic.h"
 #include "ZoomiesPortals.h"
+#include "ZoomiesStage.h"
 #include "ZoomiesTerrainSubsystem.h"
 
 namespace
@@ -151,7 +152,8 @@ void AZoomiesFlyer::ShowFlight(bool bShow)
 	Body->SetVisibility(bShow, true);
 	Camera->SetActive(bShow);
 	SpaceCamera->SetActive(!bShow);
-	SetFrozen(false);
+	// He may arrive while a screen is open, and waits until it closes.
+	SetFrozen(bFrozen);
 }
 
 void AZoomiesFlyer::SetFrozen(bool bInFrozen)
@@ -171,11 +173,11 @@ void AZoomiesFlyer::WatchFromSpace()
 	TurnInSpace(0.0);
 }
 
-void AZoomiesFlyer::StartDrop(const FVector& From)
+void AZoomiesFlyer::StartDrop(const FVector& From, const FVector& Heading)
 {
 	ShowFlight(true);
 	Flight->bWaitForGround = true;
-	Flight->StartDrop(From, -FVector::YAxisVector);
+	Flight->StartDrop(From, Heading);
 	Camera->Reset();
 }
 
@@ -213,6 +215,10 @@ void AZoomiesFlyer::Tick(float Seconds)
 	}
 	if (UZoomiesMusic* Music = UZoomiesMusic::Get(this)) Music->SetSubmerged(Flight->GetState().Move == EZoomiesMove::Underwater);
 	if (bFrozen) return;
+	if (UZoomiesStage* Stage = UZoomiesStage::Get(this); Stage && Stage->GetStage() == EZoomiesStage::Fall && !Flight->GetState().bOpeningFall)
+	{
+		Stage->Enter(EZoomiesStage::Free);
+	}
 	if (Portals && Portals->IsInside()) return;
 	Earth->KeepOriginNear(GetActorLocation());
 	LookForWater();

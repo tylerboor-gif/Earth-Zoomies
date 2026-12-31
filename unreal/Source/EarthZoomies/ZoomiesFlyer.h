@@ -36,8 +36,8 @@ public:
 
 	/** Shows the Earth from space, turning slowly, behind the title. */
 	void WatchFromSpace();
-	/** Falls towards the ground from here. */
-	void StartDrop(const FVector& From);
+	/** The first fall: towards the ground from here, looking that way. */
+	void StartDrop(const FVector& From, const FVector& Heading);
 	/** Hangs in the air here, looking that way, until the player flies. */
 	void HoverAt(const FVector& From, const FVector& Heading);
 	/** Through a gate to a wonder, or back. */
