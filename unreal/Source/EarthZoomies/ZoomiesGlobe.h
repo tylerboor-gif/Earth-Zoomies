@@ -53,6 +53,7 @@ public:
 private:
 	void FollowOrigin(const FTransform& OldToNew);
 	void WaitForGround(double Lon, double Lat, double Until, TSharedRef<TOptional<double>> Bare, TFunction<void(TOptional<double>)> Done);
+	void LoadGround();
 	void AddPhotos();
 	/** Hides this ground where ZoomiesWorld has laid its own, better one. */
 	void CutOut(FIntPoint Tile, const TArray<FVector2D>& Corners);
@@ -73,9 +74,12 @@ private:
 	UPROPERTY() TObjectPtr<UCesiumPolygonRasterOverlay> Cutter;
 
 	FTimerHandle Cutting;
+	FTimerHandle Telling;
 	FDelegateHandle FailureHandle;
 	FText Trouble;
 	bool bGoogle = false;
+	/** Google did not let us in. The free ground stands in until the key changes or the game starts again. */
+	bool bGoogleFailed = false;
 	/** ZoomiesTerrain's ground failed. */
 	bool bSmooth = false;
 };

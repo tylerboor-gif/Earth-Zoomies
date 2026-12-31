@@ -85,7 +85,7 @@ void AZoomiesGlobe::GoTo(double Lon, double Lat)
 	Earth->MoveOrigin(Lon, Lat);
 	Sky->EstimateTimeZoneForLongitude(Lon);
 	// Photos depend on the country.
-	if (!bGoogle) ReloadGround();
+	if (!bGoogle) LoadGround();
 }
 
 void AZoomiesGlobe::FollowOrigin(const FTransform&)
@@ -96,10 +96,16 @@ void AZoomiesGlobe::FollowOrigin(const FTransform&)
 
 void AZoomiesGlobe::ReloadGround()
 {
-	if (Ground) Ground->Destroy();
 	Trouble = FText::GetEmpty();
+	bGoogleFailed = false;
+	LoadGround();
+}
 
-	const FString Key = GoogleKey::Load();
+void AZoomiesGlobe::LoadGround()
+{
+	if (Ground) Ground->Destroy();
+
+	const FString Key = bGoogleFailed ? FString() : GoogleKey::Load();
 	bGoogle = !Key.IsEmpty();
 
 	Ground = GetWorld()->SpawnActorDeferred<ACesium3DTileset>(ACesium3DTileset::StaticClass(), FTransform::Identity);
@@ -130,6 +136,12 @@ void AZoomiesGlobe::ReloadGround()
 	if (!bGoogle) AddPhotos();
 	Cutter = nullptr;
 	Cut();
+
+	GetWorldTimerManager().SetTimer(Telling, FTimerDelegate::CreateWeakLambda(this, [this]
+	{
+		UE_LOG(LogZoomies, Log, TEXT("The ground after 20 seconds: %s, %.0f%% loaded"),
+			bGoogle ? TEXT("Google") : Ground && Ground->GetTilesetSource() == ETilesetSource::FromUrl ? TEXT("real hills") : TEXT("smooth globe"), GetLoaded());
+	}), 20.0f, false);
 }
 
 void AZoomiesGlobe::FindHeight(double Lon, double Lat, TFunction<void(TOptional<double>)> Done)
@@ -222,10 +234,17 @@ void AZoomiesGlobe::Cut()
 {
 	if (!Ground || (Cuts.IsEmpty() && !Cutter)) return;
 	const bool bNew = !Cutter;
-	if (bNew) Cutter = NewObject<UCesiumPolygonRasterOverlay>(Ground, TEXT("Cutter"));
+	// Without a name: the last one may still be on its way out, and two of the same name stop Unreal.
+	if (bNew) Cutter = NewObject<UCesiumPolygonRasterOverlay>(Ground);
 	Cutter->Polygons.Reset();
-	for (ACesiumCartographicPolygon* Hole : Holes) Hole->Destroy();
+	for (ACesiumCartographicPolygon* Hole : Holes) if (IsValid(Hole)) Hole->Destroy();
 	Holes.Reset();
+	if (Cuts.IsEmpty())
+	{
+		Cutter->DestroyComponent();
+		Cutter = nullptr;
+		return;
+	}
 
 	// Tiles in a column share one hole, because Cesium's tiles lie across the borders between them. Corners go
 	// north-west, north-east, south-east, south-west.
@@ -237,6 +256,7 @@ void AZoomiesGlobe::Cut()
 		const TArray<FVector2D>& Bottom = Cuts[Last];
 		const double West = Top[0].X - Margin, East = Top[1].X + Margin, North = Top[0].Y + Margin, South = Bottom[2].Y - Margin;
 		ACesiumCartographicPolygon* Hole = GetWorld()->SpawnActor<ACesiumCartographicPolygon>();
+		if (!Hole) continue;
 		Hole->SetPolygonPoints(ECesiumCoordinateReferenceSystem::LongitudeLatitudeHeight,
 			{ FVector(West, North, 0.0), FVector(East, North, 0.0), FVector(East, South, 0.0), FVector(West, South, 0.0) });
 		Holes.Add(Hole);
@@ -272,7 +292,7 @@ void AZoomiesGlobe::OnGroundFailed(const FCesium3DTilesetLoadFailureDetails& Det
 		if (Details.Type != ECesium3DTilesetLoadType::TilesetJson || bSmooth) return;
 		bSmooth = true;
 		UE_LOG(LogZoomies, Warning, TEXT("The real ground did not load. The globe is smooth."));
-		GetWorldTimerManager().SetTimerForNextTick(this, &AZoomiesGlobe::ReloadGround);
+		GetWorldTimerManager().SetTimerForNextTick(this, &AZoomiesGlobe::LoadGround);
 		return;
 	}
 
@@ -293,6 +313,10 @@ void AZoomiesGlobe::OnGroundFailed(const FCesium3DTilesetLoadFailureDetails& Det
 	default:
 		Trouble = LOCTEXT("Offline", "Google's 3D world did not load. Check the internet connection.");
 	}
+	// Without its root there is no ground at all. The free ground is better than falling through nothing.
+	if (Details.Type != ECesium3DTilesetLoadType::TilesetJson) return;
+	bGoogleFailed = true;
+	GetWorldTimerManager().SetTimerForNextTick(this, &AZoomiesGlobe::LoadGround);
 }
 
 #undef LOCTEXT_NAMESPACE
