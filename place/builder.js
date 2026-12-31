@@ -140,7 +140,11 @@ async function improve(surveys) {
 }
 
 const WORK = {
-  tile: job => ask('tile', job),
+  tile: job => {
+    // Its photograph is fetched at the same time, since the tile will not show without it.
+    void painterOf((job.x + job.y) % PAINTERS).ask('sheet', { x: job.x, y: job.y }).catch(() => {})
+    return ask('tile', job)
+  },
   // Any worker can do it, and none has to remember it.
   skyline: ({ x, y }) => tilers[(x + y) % tilers.length].ask('skyline', { x, y }),
   middle: job => ask('middle', job),

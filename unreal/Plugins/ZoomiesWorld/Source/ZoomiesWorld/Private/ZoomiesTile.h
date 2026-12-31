@@ -49,6 +49,8 @@ public:
 	int32 WantsPhoto(const FVector& Player);
 	/** Everything it opened with is drawn and solid, and it wears its photograph unless that takes too long. */
 	bool Stands(const FVector& Player) const;
+	/** For the log: what it waited for, in seconds since its file came. */
+	FString Times() const;
 	/** 0 to 1: how much of what it opened with is there. */
 	float HowFar() const { return All ? 1.f - static_cast<float>(Left) / static_cast<float>(All) : 0.f; }
 	/** A block that was asked for but never came may be asked for again. */
@@ -159,6 +161,8 @@ private:
 	TMap<FName, TObjectPtr<UMaterialInstanceDynamic>> Painted;
 	int32 Printed = 0, PhotoSize = 0, AskedPhoto = 0, Left = 0, All = 0;
 	double Opened = 0.0;
+	/** For the log: when its meshes were all there, its first photograph came, and was drawn. */
+	double Built = 0.0, PhotoCame = 0.0, PhotoDrawn = 0.0;
 	TMap<uint64, int32> ByKey;
 	TMap<int32, FNear> Near;
 	TSet<int32> Hidden;

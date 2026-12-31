@@ -106,14 +106,15 @@ void AZoomiesTile::Open(TSharedRef<FPlace> InPlace)
 	}
 	Place();
 	Opened = FPlatformTime::Seconds();
-	Left = static_cast<int32>(InPlace->Land.size() + InPlace->Far.size() + InPlace->Roads.size() + InPlace->Things.size() + InPlace->Wires.size() + InPlace->Water.size());
+	// Poles and wires may come when it stands already.
+	Left = static_cast<int32>(InPlace->Land.size() + InPlace->Far.size() + InPlace->Roads.size() + InPlace->Water.size());
 	All = Left;
 	for (const FMeshView& Mesh : InPlace->Land) PrepareLater(InPlace, Mesh, INDEX_NONE, INDEX_NONE, ELevel::Bare, true);
 	for (const FMeshView& Mesh : InPlace->Far) PrepareLater(InPlace, Mesh, static_cast<int32>(Mesh.Id), INDEX_NONE, ELevel::Bare, true);
 	for (const FMeshView& Mesh : InPlace->Roads) PrepareLater(InPlace, Mesh, INDEX_NONE, INDEX_NONE, ELevel::Bare, true);
+	for (const FMeshView& Mesh : InPlace->Water) PrepareLater(InPlace, Mesh, INDEX_NONE, INDEX_NONE, ELevel::Bare, true);
 	for (const FMeshView& Mesh : InPlace->Things) PrepareLater(InPlace, Mesh, INDEX_NONE, INDEX_NONE, ELevel::Bare, true);
 	for (const FMeshView& Mesh : InPlace->Wires) PrepareLater(InPlace, Mesh, INDEX_NONE, INDEX_NONE, ELevel::Bare, false);
-	for (const FMeshView& Mesh : InPlace->Water) PrepareLater(InPlace, Mesh, INDEX_NONE, INDEX_NONE, ELevel::Bare, true);
 	Report();
 }
 
@@ -259,9 +260,16 @@ bool AZoomiesTile::Stands(const FVector& Player) const
 	return FPlatformTime::Seconds() - Opened > (bClose ? 20.0 : 120.0);
 }
 
+FString AZoomiesTile::Times() const
+{
+	const auto Since = [this](double When) { return When > 0.0 ? FString::Printf(TEXT("%.1f"), When - Opened) : FString(TEXT("not yet")); };
+	return FString::Printf(TEXT("then its buildings and streets drawn after %s, its photograph there after %s and drawn after %s"), *Since(Built), *Since(PhotoCame), *Since(PhotoDrawn));
+}
+
 void AZoomiesTile::Wear(std::shared_ptr<const std::vector<uint8_t>> Pixels, int32 Size)
 {
 	if (!Pixels || Size < 256 || !FMath::IsPowerOfTwo(Size) || Pixels->size() != size_t(Size) * Size * 4 || Size <= PhotoSize) return;
+	if (!PhotoSize) PhotoCame = FPlatformTime::Seconds();
 	PhotoSize = Size;
 	const UZoomiesTerrain* const Terrain = Size > 2048 ? nullptr : UZoomiesTerrain::Get(this);
 	if (!Terrain)
@@ -294,7 +302,7 @@ void AZoomiesTile::Wear(std::shared_ptr<const std::vector<uint8_t>> Pixels, int3
 		});
 	});
 	FTimerHandle Timer;
-	GetWorldTimerManager().SetTimer(Timer, FTimerDelegate::CreateWeakLambda(this, [this, Pixels, Size] { if (!Photo) Print(Pixels, Size); }), 4.f, false);
+	GetWorldTimerManager().SetTimer(Timer, FTimerDelegate::CreateWeakLambda(this, [this, Pixels, Size] { if (!Photo) Print(Pixels, Size); }), 1.5f, false);
 }
 
 void AZoomiesTile::Print(std::shared_ptr<const std::vector<uint8_t>> Pixels, int32 Size)
@@ -309,6 +317,7 @@ void AZoomiesTile::Print(std::shared_ptr<const std::vector<uint8_t>> Pixels, int
 			if (!Self || Size != Self->PhotoSize || Turn != Self->Printed) return;
 			const FZoomiesWork Doing(TEXT("homes: photo"));
 			Self->Photo = PlaceMeshes::FinishPicture(Self, MoveTemp(Data));
+			if (Self->PhotoDrawn == 0.0) Self->PhotoDrawn = FPlatformTime::Seconds();
 			Self->Dress();
 		});
 	});
@@ -369,7 +378,8 @@ void AZoomiesTile::PrepareLater(TSharedRef<FPlace> From, const FMeshView& Mesh, 
 	const int32 Version = Blocks.IsValidIndex(Block) ? Blocks[Block].Version : 0;
 	const bool bLand = !From->Land.empty() && &Mesh == &From->Land[0], bWire = !From->Wires.empty() && &Mesh >= &From->Wires.front() && &Mesh <= &From->Wires.back(), bWater = !From->Water.empty() && &Mesh == &From->Water[0];
 	// What comes after an improvement or on request is not part of the opening.
-	const bool bFirst = Level == ELevel::Bare && Version == 0 && From == Street;
+	const bool bThing = !From->Things.empty() && &Mesh >= &From->Things.front() && &Mesh <= &From->Things.back();
+	const bool bFirst = Level == ELevel::Bare && Version == 0 && From == Street && !bThing && !bWire;
 	Async(EAsyncExecution::ThreadPool, [Weak = TWeakObjectPtr<AZoomiesTile>(this), From, &Mesh, Block, Building, Level, bSolid, Pivot, Version, bLand, bFirst, bWire, bWater]
 	{
 		const TSharedRef<FPrepared> Ready = MakeShared<FPrepared>();
@@ -644,7 +654,7 @@ void AZoomiesTile::PlantNext(const TArray<UStaticMesh*>& TreeKinds)
 UStaticMeshComponent* AZoomiesTile::Show(const TSharedRef<FPrepared>& Ready)
 {
 	const FZoomiesWork Doing(TEXT("homes: mesh"));
-	if (Ready->bFirst) Left--;
+	if (Ready->bFirst && --Left == 0) Built = FPlatformTime::Seconds();
 	if (Blocks.IsValidIndex(Ready->Block) && Blocks[Ready->Block].Version != Ready->Version) return nullptr;
 	UStaticMesh* const Mesh = PlaceMeshes::Finish(this, *Ready->Made);
 	if (!Mesh) return nullptr;

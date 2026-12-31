@@ -74,6 +74,8 @@ private:
 
 	/** Tiles that were asked for, and when to ask again. */
 	TMap<FIntPoint, double> Asked;
+	/** When each tile was asked for, for the log. */
+	TMap<FIntPoint, double> Began;
 	TSet<FIntPoint> Ready;
 	/** Asked for and not here yet. */
 	TSet<FIntPoint> Coming;
