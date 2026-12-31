@@ -63,6 +63,7 @@ def unsaved(plugin):
     if not library.does_directory_exist(f"/{plugin}"):
         return []
     registry = unreal.AssetRegistryHelpers.get_asset_registry()
+    registry.scan_paths_synchronous([f"/{plugin}"], force_rescan=True)  # or it still tells of the files from before
     for path in library.list_assets(f"/{plugin}", recursive=True, include_folder=False):
         package = str(path).split(".")[0]
         if not _on_disk(package):

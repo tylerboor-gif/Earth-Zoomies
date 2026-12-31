@@ -27,8 +27,8 @@ namespace
 	/** How far off the ground may be drawn, in pixels. The free ground has light tiles, and needs more of them to look like mountains. */
 	constexpr double GoogleError = 16.0;
 	constexpr double TerrainError = 8.0;
-	/** Seconds to wait for the homes at the landing spot before falling towards the bare ground. ZoomiesPlayer gives up after 25. */
-	constexpr double WaitForHomes = 20.0;
+	/** Seconds to wait for the homes at the landing spot before falling towards the bare ground. ZoomiesPlayer gives up after 45. */
+	constexpr double WaitForHomes = 40.0;
 	/**
 	 * Degrees, about 5 cm, that a hole reaches further. The homes' tiles have edges in common with Cesium's, and Cesium
 	 * only takes a tile away that lies wholly inside. Without this, half of them stay: unseen, but solid.

@@ -178,7 +178,7 @@ FReply SZoomiesMenu::OnKeyDown(const FGeometry& Geometry, const FKeyEvent& Event
 
 void SZoomiesMenu::Pick(const FPlace& Place)
 {
-	Note = LOCTEXT("Finding", "Finding the ground there…");
+	Note = LOCTEXT("Finding", "Building the streets and homes there. This can take a minute…");
 	// May close this menu.
 	OnPlace.ExecuteIfBound(Place);
 }
