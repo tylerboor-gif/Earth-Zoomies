@@ -1,0 +1,62 @@
+#pragma once
+// What a landing does to the ground: slabs that break and tip up around him, stones that fly and bounce, and dust that
+// rolls outwards. The cracks themselves are a decal, see ZoomiesImpactFxComponent. Plain C++, metres.
+#include <cstdint>
+#include <vector>
+
+#include "WaterFx.h"
+
+namespace zoomies {
+
+class ImpactFx {
+ public:
+  static constexpr int kPuffs = 420, kStones = 150;
+  static constexpr double kSlabLife = 30;
+
+  ImpactFx() : puffs_(kPuffs), stones_(kStones) {}
+
+  void update(double dt, Vec eye);
+  /** He comes down hard: at is on the ground, out points away from it. Strength from 0 to 1. */
+  void slam(Vec at, Vec out, double strength);
+  /** A little dust: a take-off, a touchdown, boots that scuff. Along is the way he goes. */
+  void kick(Vec at, Vec out, Vec along, double strength);
+  void clear();
+  void rebase(Vec newX, Vec newY, Vec newZ, Vec offset);
+
+  // The frame in which the corners are given. It lies where he last touched the ground.
+  Vec origin() const { return origin_; }
+  Vec x() const { return x_; }
+  Vec y() const { return cross(up_, x_); }
+  Vec up() const { return up_; }
+
+  // Drawing. Always the same number of corners: what isn't there has no size.
+  /** uv: place in the puff, then seed and how much of it is left, then how much of it is earth. */
+  void dust(std::vector<FxCorner>& out) const;
+  /** Six sides each, with the way each side faces. uv: place on the side, then seed. */
+  void stones(std::vector<FxCorner>& out, std::vector<Vec>& facing) const;
+  static std::vector<int> stoneTriangles();
+  int puffs() const { return puffsAlive_; }
+  int stonesLeft() const { return stonesAlive_; }
+
+ private:
+  struct Puff { Vec at, velocity; double age = 0, life = 0, size = 0, grow = 0, alpha = 0, earth = 0, seed = 0; };
+  struct Stone {
+    Vec at, velocity, floor, out, size, long_, flat;  // long_ and flat are two of its own axes, floor a spot on the ground below
+    Vec axis;
+    double spin = 0, age = 0, life = 0, seed = 0, rise = 0;  // rise: a slab, which only tips up
+  };
+  double chance() { seed_ ^= seed_ << 13; seed_ ^= seed_ >> 17; seed_ ^= seed_ << 5; return seed_ / 4294967296.0; }
+  double between(double low, double high) { return low + (high - low) * chance(); }
+  void puff(Vec at, Vec velocity, double size, double grow, double life, double alpha, double earth);
+  void frame(Vec at, Vec out);
+  Vec round(double angle) const { return x_ * std::cos(angle) + y() * std::sin(angle); }
+  Vec local(Vec v) const { return {dot(v, x_), dot(v, y()), dot(v, up_)}; }
+
+  std::vector<Puff> puffs_;
+  std::vector<Stone> stones_;
+  Vec origin_, up_{0, 0, 1}, x_{1, 0, 0}, eye_;
+  std::uint32_t seed_ = 88675123u;
+  int nextPuff_ = 0, nextStone_ = 0, puffsAlive_ = 0, stonesAlive_ = 0;
+};
+
+}  // namespace zoomies

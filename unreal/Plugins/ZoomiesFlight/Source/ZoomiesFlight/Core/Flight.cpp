@@ -82,7 +82,7 @@ void Flight::beginHeld(Mode mode, double seconds) {
   enter(mode);
   held_ = 0;
   heldFor_ = seconds;
-  letGo_ = false;
+  dazed_ = 0.35;
 }
 
 void Flight::place(Vec at, Vec heading) {
@@ -93,7 +93,7 @@ void Flight::place(Vec at, Vec heading) {
   pitch_ = nosePitch_ = 0;
   gain_ = 0;
   rushed_ = {};
-  letGo_ = true;
+  dazed_ = 0;
   parachuteUsed_ = false;
   boomReady_ = surgeReady_ = true;
   waiting_ = false;
@@ -283,8 +283,12 @@ void Flight::step(double dt, const Input& in, bool jump) {
   clock_ += dt;
 
   Input use = in;
-  if (use.forward <= 0) letGo_ = true;
-  else if (!letGo_) use.forward = 0;
+  // A knock or a landing takes a moment to get over. After that a key still held counts again, or he would seem stuck.
+  if (use.forward <= 0) dazed_ = 0;
+  else if (dazed_ > 0) {
+    use.forward = 0;
+    if (mode_ != Mode::HeroLanding && mode_ != Mode::Knockback && mode_ != Mode::Skipping) dazed_ -= dt;
+  }
   if (!in.boost || in.forward <= 0) boostLetGo_ = true;
   boosting_ = false;
 

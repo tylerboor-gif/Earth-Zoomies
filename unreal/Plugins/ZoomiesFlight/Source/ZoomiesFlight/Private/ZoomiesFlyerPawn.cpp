@@ -3,6 +3,7 @@
 #include "Components/CapsuleComponent.h"
 #include "ZoomiesChaseCameraComponent.h"
 #include "ZoomiesFlightComponent.h"
+#include "ZoomiesImpactFxComponent.h"
 #include "ZoomiesWaterFxComponent.h"
 
 namespace
@@ -37,6 +38,8 @@ AZoomiesFlyerPawn::AZoomiesFlyerPawn()
 
 	Water = CreateDefaultSubobject<UZoomiesWaterFxComponent>(TEXT("Water"));
 	Water->SetupAttachment(Capsule);
+	Impact = CreateDefaultSubobject<UZoomiesImpactFxComponent>(TEXT("Impact"));
+	Impact->SetupAttachment(Capsule);
 }
 
 void AZoomiesFlyerPawn::Tick(float DeltaSeconds)

@@ -73,6 +73,7 @@ namespace
 			Slider(CameraShake, Flying, 1.0, 0.0, 1.5, 0.05, 100.0, Percent, LOCTEXT("CameraShake", "Camera shake"),
 				LOCTEXT("CameraShakeHelp", "Turn it down if flying makes you queasy.")),
 
+			Switch(FullScreen, Screen, false, LOCTEXT("FullScreen", "Full screen"), LOCTEXT("FullScreenHelp", "Fills the whole display.")),
 			Switch(Readings, Screen, true, LOCTEXT("Readings", "Speed and height"),
 				LOCTEXT("ReadingsHelp", "Shows them in flight.")),
 			Switch(Hints, Screen, true, LOCTEXT("Hints", "Key hints"),
