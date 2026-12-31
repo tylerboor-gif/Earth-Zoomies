@@ -35,6 +35,8 @@ public:
 	void PrepareFor(double Lon, double Lat);
 	/** No grass grows here any more, such as in a crater. World position and centimetres. */
 	void Flatten(const FVector& Where, float Radius);
+	/** Is this spot on the ground a lawn, by the photograph and the map? World position. Craters don't count. */
+	bool IsGrass(const FVector& Where) const;
 	/** False takes all homes and streets down and asks for none, true starts again. For a ground that brings its own houses, such as Google's. */
 	void SetWanted(bool bNow);
 	/** From 0 to 1: how far the homes, streets and ground of this place are. 1: he can land there. */

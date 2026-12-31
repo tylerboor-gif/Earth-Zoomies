@@ -65,6 +65,7 @@ public:
 	/** Lets grass grow around the player. Each frame. */
 	void Grow(const FVector& Player, const FZoomiesKinds& Kinds);
 	void Flatten(const FVector& Where, float Radius) { Lawn.Flatten(GetActorTransform().InverseTransformPosition(Where), Radius); }
+	bool IsGrass(const FVector& Where) const { return Place_ && Lawn.IsGrass(GetActorTransform().InverseTransformPosition(Where), *Place_); }
 	/** Takes it down bit by bit until the time is up. True once nothing is left but the empty tile. */
 	bool Leave(double Until);
 	/** Puts the tile where it belongs, after the origin moved. */

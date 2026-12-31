@@ -59,7 +59,11 @@ void AShowcaseArea::Begin(TSharedRef<const FShowcaseLayout> InLayout, const FStr
 	Waiting.SetNum(Layout->Groups.Num());
 	for (int32 I = 0; I < Waiting.Num(); I++) Waiting[I] = I;
 	Ready->Set(0);
-	if (UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this)) Events->OnCrater.AddUObject(this, &AShowcaseArea::Flatten);
+	if (UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this))
+	{
+		Events->OnCrater.AddUObject(this, &AShowcaseArea::Flatten);
+		Events->OnAskGrass.AddUObject(this, &AShowcaseArea::TellGrass);
+	}
 	TSet<FSoftObjectPath> Paths;
 	for (const FShowcaseLayout::FGroup& Group : Layout->Groups) Paths.Add(FSoftObjectPath(PathOf(Group.Model)));
 	for (const TCHAR* const Blades : { TEXT("Lawn"), TEXT("Rough") }) Paths.Add(FSoftObjectPath(PathOf(Blades)));
@@ -234,6 +238,16 @@ void AShowcaseArea::Flatten(const FVector& Where, float Radius)
 	}
 }
 
+// A landing there throws up turf and soil. On a roof or a deck it doesn't.
+void AShowcaseArea::TellGrass(const FVector& Where, bool& bGrass)
+{
+	const FVector At = GetActorTransform().InverseTransformPosition(Where);
+	const int32 Side = Layout->Side, I = FMath::FloorToInt32(At.X / Layout->Cell + Side * 0.5), J = FMath::FloorToInt32(At.Y / Layout->Cell + Side * 0.5);
+	if (I < 0 || J < 0 || I >= Side || J >= Side) return;
+	const int32 Cell = J * Side + I;
+	if (Layout->Growth[Cell] != 0 && FMath::Abs(At.Z - Layout->Heights[Cell]) < 150.0) bGrass = true;
+}
+
 void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
 {
 	Patch.At = At;
@@ -306,6 +320,7 @@ void AShowcaseArea::EndPlay(const EEndPlayReason::Type Reason)
 	if (UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this); Events)
 	{
 		Events->OnCrater.RemoveAll(this);
+		Events->OnAskGrass.RemoveAll(this);
 		if (bReady) Events->TargetsUnloaded(Keys);
 	}
 	Super::EndPlay(Reason);

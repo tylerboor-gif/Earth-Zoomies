@@ -28,7 +28,7 @@ private:
 
 	UFUNCTION() void HearEvent(EZoomiesEvent Event, FVector Location, FVector Direction, double Speed, double Strength);
 	void Move(const FTransform& OldToNew);
-	void Crack(const FVector& Location, const FVector& Out, double Strength);
+	void Crack(const FVector& Location, const FVector& Out, double Strength, bool bSoil);
 	UProceduralMeshComponent* NewSheet(UMaterialInterface* Paint);
 
 	UPROPERTY(Transient) TObjectPtr<UZoomiesFlightComponent> Flight;

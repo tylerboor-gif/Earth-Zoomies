@@ -86,6 +86,8 @@ public:
 
 	/** Any object that implements IZoomiesPlanet. Null for a flat world. */
 	UFUNCTION(BlueprintCallable, Category = "Flight") void SetPlanet(UObject* InPlanet);
+	/** Does the planet say that grass grows at this spot on the ground? */
+	bool IsGrassAt(const FVector& Location) const;
 	/** The opening of the game: falling from here. The location is the middle of his body. */
 	UFUNCTION(BlueprintCallable, Category = "Flight") void StartDrop(FVector Location, FVector Heading, double MetresPerSecond = 0);
 	/**
