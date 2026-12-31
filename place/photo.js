@@ -44,7 +44,7 @@ function blacken(data, width, height) {
 /** The survey's tiles side by side. Says which are missing. */
 async function survey(source, x, y, zoom) {
   const parts = 2 ** (zoom - ZOOM), size = parts * 256, pixels = new Uint8Array(size * size * 4), missing = []
-  await pool(12, Array.from({ length: parts * parts }, (_, at) => [at % parts, Math.floor(at / parts)]), async ([i, j]) => {
+  await pool(16, Array.from({ length: parts * parts }, (_, at) => [at % parts, Math.floor(at / parts)]), async ([i, j]) => {
     try {
       const blob = source && await (await load(source.url(zoom, x * parts + i, y * parts + j), 9000))?.blob()
       const image = blob?.size >= EMPTY_BYTES ? await createImageBitmap(blob) : undefined
@@ -165,6 +165,10 @@ self.onmessage = async ({ data: { id, op, x, y, zoom, ...job } }) => {
       return self.postMessage({ id, op })
     }
     if (op === 'models') return self.postMessage({ id, op, ...await models() })
+    if (op === 'sheet') {
+      await sheetOf(x, y, 17)
+      return self.postMessage({ id, op })
+    }
     if (op === 'trees') {
       const sheet = await sheetOf(x, y, 17)
       return self.postMessage({ id, op, x, y, ...await trees({ x, y, ...job }, sheet, sheet.share > .9) })
