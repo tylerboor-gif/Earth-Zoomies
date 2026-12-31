@@ -10,7 +10,7 @@ import numpy as np
 from PIL import Image
 from scipy.ndimage import map_coordinates
 
-WEATHER, HEAP, SHARE = 208000.0, 26000.0, 0.42
+WEATHER, HEAP, SHARE = 208000.0, 26000.0, 0.3
 picture = np.asarray(Image.open(Path(__file__).resolve().parents[1] / "Art/T_Sky_Heaps.png"), np.float32) / 255
 
 
@@ -30,17 +30,17 @@ def moved(a, east, south):
 
 
 blocked = np.zeros_like(inside)
-for radius in (0, 400, 700):
+for radius in (0, 400, 800, 1200, 1500):
     for turn in np.arange(8) * np.pi / 4:
         blocked = np.maximum(blocked, moved(inside, np.cos(turn) * radius, np.sin(turn) * radius))
 for west in range(1800, 4800, 200):
-    for aside in (-200, 0, 200):
+    for aside in (-400, 0, 400):
         blocked = np.maximum(blocked, moved(inside, -west, aside))
 least = np.full_like(inside, 9)
 for turn in np.arange(6) * np.pi / 3:
     best = np.zeros_like(inside)
     for off in (-.35, 0, .35):
-        for far in range(1400, 7000, 400):
+        for far in range(1900, 7000, 400):
             best = np.maximum(best, moved(inside, np.cos(turn + off) * far, np.sin(turn + off) * far) * (1 - far / 14000))
     least = np.minimum(least, best) if turn else best
     if turn == 0:

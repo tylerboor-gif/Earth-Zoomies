@@ -1,0 +1,230 @@
+#include "ZoomiesShowcaseMaker.h"
+
+#include "ShowcaseFile.h"
+#include "ZoomiesShowcaseLog.h"
+
+#if WITH_EDITOR
+#include "Async/ParallelFor.h"
+#include "Engine/StaticMesh.h"
+#include "Hash/xxhash.h"
+#include "Materials/MaterialInterface.h"
+#include "MeshDescription.h"
+#include "Misc/PackageName.h"
+#include "PhysicsEngine/BodySetup.h"
+#include "Serialization/MemoryReader.h"
+#include "StaticMeshAttributes.h"
+#include "UObject/Package.h"
+#include "UObject/SavePackage.h"
+#endif
+
+int32 UZoomiesShowcaseMaker::CountModels(const FString& File)
+{
+	TArray<uint64> Places;
+	return OpenShowcase(File, Places) ? Places.Num() : -1;
+}
+
+#if WITH_EDITOR
+namespace
+{
+	/** The model in Unreal's own editable form. Safe off the game thread. */
+	void Describe(const FShowcaseModel& Model, FMeshDescription& Mesh)
+	{
+		FStaticMeshAttributes Attributes(Mesh);
+		Attributes.Register();
+		const int32 Corners = Model.Positions.Num(), Triangles = Model.TriangleSlots.Num(), Sheets = Model.UV1.IsEmpty() ? 1 : 2;
+		Mesh.ReserveNewVertices(Corners);
+		Mesh.ReserveNewVertexInstances(Corners);
+		Mesh.ReserveNewTriangles(Triangles);
+		Mesh.ReserveNewEdges(Triangles * 3);
+		TVertexAttributesRef<FVector3f> Positions = Attributes.GetVertexPositions();
+		TVertexInstanceAttributesRef<FVector3f> Normals = Attributes.GetVertexInstanceNormals();
+		TVertexInstanceAttributesRef<FVector2f> UVs = Attributes.GetVertexInstanceUVs();
+		TVertexInstanceAttributesRef<FVector4f> Colors = Attributes.GetVertexInstanceColors();
+		TPolygonGroupAttributesRef<FName> Slots = Attributes.GetPolygonGroupMaterialSlotNames();
+		UVs.SetNumChannels(Sheets);
+
+		// Corners in the same place become one vertex, or Nanite tears the seams apart when it simplifies.
+		TMap<FIntVector, FVertexID> Welded;
+		Welded.Reserve(Corners);
+		for (int32 I = 0; I < Corners; I++)
+		{
+			const FVector3f& P = Model.Positions[I];
+			const FIntVector Cell(FMath::RoundToInt(P.X * 200.0f), FMath::RoundToInt(P.Y * 200.0f), FMath::RoundToInt(P.Z * 200.0f));
+			FVertexID* Found = Welded.Find(Cell);
+			if (!Found)
+			{
+				const FVertexID New = Mesh.CreateVertex();
+				Positions[New] = P;
+				Found = &Welded.Add(Cell, New);
+			}
+			const FVertexInstanceID Corner = Mesh.CreateVertexInstance(*Found);
+			Normals[Corner] = Model.Normals[I];
+			UVs.Set(Corner, 0, Model.UVs[I]);
+			if (Sheets > 1) UVs.Set(Corner, 1, Model.UV1[I]);
+			// Stored as bytes, and read back as the same bytes.
+			Colors[Corner] = FVector4f(FLinearColor(Model.Colors[I]));
+		}
+		TArray<FPolygonGroupID> Groups;
+		for (const FString& Slot : Model.Slots)
+		{
+			Groups.Add(Mesh.CreatePolygonGroup());
+			Slots[Groups.Last()] = FName(Slot);
+		}
+		for (int32 T = 0; T < Triangles; T++)
+		{
+			FVertexInstanceID Corner[3];
+			for (int32 K = 0; K < 3; K++) Corner[K] = FVertexInstanceID(Model.Indices[T * 3 + K]);
+			const FVertexID A = Mesh.GetVertexInstanceVertex(Corner[0]), B = Mesh.GetVertexInstanceVertex(Corner[1]), C = Mesh.GetVertexInstanceVertex(Corner[2]);
+			if (A == B || B == C || C == A) continue;
+			Mesh.CreateTriangle(Groups[Model.TriangleSlots[T]], Corner);
+		}
+	}
+}
+#endif
+
+#if WITH_EDITOR
+namespace
+{
+	/** A tree is solid at its trunk and in the thick of its crown: nobody bumps into single leaves. */
+	void Trunk(const FShowcaseModel& Model, UBodySetup& Body)
+	{
+		const int32 Bark = Model.Slots.IndexOfByKey(TEXT("bark"));
+		float Wide = 0.0f, High = 0.0f, Reach = 0.0f;
+		for (int32 T = 0; T < Model.TriangleSlots.Num(); T++)
+		{
+			const FVector3f& P = Model.Positions[Model.Indices[T * 3]];
+			High = FMath::Max(High, P.Z);
+			if (Model.TriangleSlots[T] == Bark && P.Z > 40.0f && P.Z < 120.0f) Wide = FMath::Max(Wide, FMath::Sqrt(P.X * P.X + P.Y * P.Y));
+			Reach += FMath::Sqrt(P.X * P.X + P.Y * P.Y) / Model.TriangleSlots.Num();
+		}
+		Wide = FMath::Clamp(Wide, 5.0f, 60.0f);
+		Body.AggGeom.EmptyElements();
+		FKSphylElem Stem(Wide, FMath::Max(High * 0.85f - Wide * 2.0f, 1.0f));
+		Stem.Center = FVector(0.0, 0.0, High * 0.425);
+		Body.AggGeom.SphylElems.Add(Stem);
+		FKSphylElem Crown(Reach * 0.5f, FMath::Max(High * 0.45f - Reach, 1.0f));
+		Crown.Center = FVector(0.0, 0.0, High * 0.65);
+		Body.AggGeom.SphylElems.Add(Crown);
+	}
+}
+#endif
+
+FString UZoomiesShowcaseMaker::MakeModels(const FString& File, const FString& Folder, const FString& Materials, int32 First, int32 Num)
+{
+#if WITH_EDITOR
+	TArray<uint64> Places;
+	const TUniquePtr<FArchive> Ar = OpenShowcase(File, Places);
+	if (!Ar) return FString::Printf(TEXT("%s can't be read"), *FPaths::GetCleanFilename(File));
+	const int32 Last = FMath::Min(First + Num, Places.Num());
+	// A model whose bytes are the same as last time stays as it is. Raise Maker when this function makes something else of them.
+	const TCHAR* const Maker = TEXT("2");
+	TArray<FShowcaseModel> Models;
+	TArray<FString> Sums;
+	TArray<uint8> Bytes;
+	for (int32 I = First; I < Last; I++)
+	{
+		const int64 End = I + 1 < Places.Num() ? int64(Places[I + 1]) : Ar->TotalSize();
+		if (End <= int64(Places[I]) || End > Ar->TotalSize()) return FString::Printf(TEXT("%s breaks off at model %d"), *FPaths::GetCleanFilename(File), I);
+		Bytes.SetNumUninitialized(End - int64(Places[I]));
+		Ar->Seek(Places[I]);
+		Ar->Serialize(Bytes.GetData(), Bytes.Num());
+		FMemoryReader Reader(Bytes);
+		FShowcaseModel Model;
+		if (Ar->IsError() || !Model.Load(Reader)) return FString::Printf(TEXT("%s breaks off at model %d"), *FPaths::GetCleanFilename(File), I);
+		const FString Sum = FString::Printf(TEXT("%s-%016llx"), Maker, FXxHash64::HashBuffer(Bytes.GetData(), Bytes.Num()).Hash);
+		const FString Asset = FPackageName::LongPackageNameToFilename(Folder / Model.Name, FPackageName::GetAssetPackageExtension());
+		FString Before;
+		if (FPaths::FileExists(Asset) && FFileHelper::LoadFileToString(Before, *FPaths::ChangeExtension(Asset, TEXT("sum")), FFileHelper::EHashOptions::None, FILEREAD_Silent) && Before == Sum) continue;
+		Models.Add(MoveTemp(Model));
+		Sums.Add(Sum);
+	}
+	TArray<FMeshDescription> Forms;
+	Forms.SetNum(Models.Num());
+	ParallelFor(Models.Num(), [&](int32 I) { Describe(Models[I], Forms[I]); });
+
+	TArray<UStaticMesh*> Meshes;
+	TMap<FString, UMaterialInterface*> Wear;
+	FString Trouble;
+	for (int32 I = 0; I < Models.Num(); I++)
+	{
+		const FShowcaseModel& Model = Models[I];
+		UPackage* const Package = CreatePackage(*(Folder / Model.Name));
+		Package->FullyLoad();
+		UStaticMesh* Mesh = FindObject<UStaticMesh>(Package, *Model.Name);
+		if (!Mesh) Mesh = NewObject<UStaticMesh>(Package, *Model.Name, RF_Public | RF_Standalone);
+		Mesh->PreEditChange(nullptr);
+		TArray<FStaticMaterial> Slots;
+		for (const FString& Slot : Model.Slots)
+		{
+			UMaterialInterface*& Material = Wear.FindOrAdd(Slot);
+			for (const TCHAR* const Kind : { TEXT("M"), TEXT("MI") })
+			{
+				const FString Path = FString::Printf(TEXT("%s/%s_%s"), *Materials, Kind, *Slot);
+				if (!Material && FPackageName::DoesPackageExist(Path)) Material = LoadObject<UMaterialInterface>(nullptr, *Path);
+			}
+			if (!Material) Trouble = FString::Printf(TEXT("no material for %s"), *Slot);
+			Slots.Emplace(Material, FName(Slot), FName(Slot));
+		}
+		Mesh->SetStaticMaterials(Slots);
+		Mesh->SetNumSourceModels(1);
+		FMeshBuildSettings& Build = Mesh->GetSourceModel(0).BuildSettings;
+		Build.bRecomputeNormals = false;
+		Build.bRecomputeTangents = true;
+		Build.bUseMikkTSpace = true;
+		Build.bGenerateLightmapUVs = false;
+		Build.bUseFullPrecisionUVs = true;
+		Build.bUseHighPrecisionTangentBasis = false;
+		Build.bRemoveDegenerates = true;
+		Build.bGenerateDistanceFieldAsIfTwoSided = (Model.Flags & FShowcaseModel::TwoSided) != 0;
+		Build.DistanceFieldResolutionScale = (Model.Flags & FShowcaseModel::NoField) ? 0.0f : 1.0f;
+		Build.MaxLumenMeshCards = 24;
+		FMeshNaniteSettings Nanite = Mesh->GetNaniteSettings();
+		Nanite.bEnabled = (Model.Flags & FShowcaseModel::Nanite) != 0;
+		Nanite.FallbackTarget = ENaniteFallbackTarget::RelativeError;
+		Nanite.FallbackRelativeError = (Model.Flags & FShowcaseModel::Precise) ? 0.02f : 1.0f;
+		Nanite.bExplicitTangents = false;
+		// Leaves grow as they get fewer, or trees turn bald in the distance.
+		if (Model.Flags & FShowcaseModel::TwoSided) Nanite.ShapePreservation = ENaniteShapePreservation::PreserveArea;
+		Mesh->SetNaniteSettings(Nanite);
+		if (Model.Flags & FShowcaseModel::Solid)
+		{
+			// Unreal works out what is solid anew each time a model loads. Window frames, gutters and lamps are half of a house's triangles, and nobody lands on them.
+			for (int32 Slot = 0; Slot < Model.Slots.Num(); Slot++)
+			{
+				FMeshSectionInfo Info(Slot);
+				Info.bEnableCollision = Model.Slots[Slot] != TEXT("trim") && Model.Slots[Slot] != TEXT("metal") && Model.Slots[Slot] != TEXT("frost");
+				Mesh->GetSectionInfoMap().Set(0, Slot, Info);
+			}
+			Mesh->GetOriginalSectionInfoMap().CopyFrom(Mesh->GetSectionInfoMap());
+		}
+		Mesh->CreateMeshDescription(0, MoveTemp(Forms[I]));
+		Mesh->CommitMeshDescription(0);
+		Mesh->CreateBodySetup();
+		Mesh->GetBodySetup()->CollisionTraceFlag = (Model.Flags & FShowcaseModel::Solid) ? CTF_UseComplexAsSimple : CTF_UseSimpleAsComplex;
+		if (Model.Flags & FShowcaseModel::Trunk) Trunk(Model, *Mesh->GetBodySetup());
+		Mesh->bAllowCPUAccess = false;
+		Mesh->SetLightingGuid();
+		Meshes.Add(Mesh);
+	}
+	// All together. PostEditChange would build each model a second time and throw the distance field of the first away.
+	UStaticMesh::FBuildParameters How;
+	How.bInSilent = true;
+	How.bInRebuildUVChannelData = true;
+	UStaticMesh::BatchBuild(Meshes, How);
+	for (int32 I = 0; I < Meshes.Num(); I++)
+	{
+		UStaticMesh* const Mesh = Meshes[I];
+		UPackage* const Package = Mesh->GetPackage();
+		Package->MarkPackageDirty();
+		FSavePackageArgs Args;
+		Args.TopLevelFlags = RF_Public | RF_Standalone;
+		const FString Path = FPackageName::LongPackageNameToFilename(Package->GetName(), FPackageName::GetAssetPackageExtension());
+		if (!UPackage::SavePackage(Package, Mesh, *Path, Args)) Trouble = FString::Printf(TEXT("%s can't be saved"), *Mesh->GetName());
+		else FFileHelper::SaveStringToFile(Sums[I], *FPaths::ChangeExtension(Path, TEXT("sum")));
+	}
+	UE_LOG(LogShowcase, Display, TEXT("%s: models %d to %d of %d, %d made."), *FPaths::GetBaseFilename(File), First + 1, Last, Places.Num(), Meshes.Num());
+	return Trouble;
+#else
+	return TEXT("only in the editor");
+#endif
+}

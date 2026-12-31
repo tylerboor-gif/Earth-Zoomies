@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 14
+VERSION = 15
 HOME = "/ZoomiesWorld/Materials"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -588,6 +588,20 @@ float Strength = Tint.r;
 float2 Slope = float2(0.0f, 0.0f);
 float Lost = 0.0f;
 float Pixel = max(max(fwidth(UV.x), fwidth(UV.y)), 0.001f);
+// Wind bends the long rows here and there, or the sun's glitter seen from high up is a regular zigzag. The same as in ZoomiesTerrain_setup.py.
+float Gust = 0.0f;
+float2 Drift = float2(UV.x * 0.92f + UV.y * 0.39f, (UV.y * 0.92f - UV.x * 0.39f) * 2.3f) + float2(3.0f, 0.0f) * Seconds;
+float Across = 260.0f;
+for (int Patch = 0; Patch < 4; Patch++)
+{
+    float2 Spot = Drift / Across + float(Patch) * float2(17.3f, 5.9f);
+    float2 Low = floor(Spot);
+    float2 Part = Spot - Low;
+    Part = Part * Part * (3.0f - 2.0f * Part);
+    float4 Four = frac(sin(float4(dot(Low, float2(12.7f, 31.1f)), dot(Low + float2(1.0f, 0.0f), float2(12.7f, 31.1f)), dot(Low + float2(0.0f, 1.0f), float2(12.7f, 31.1f)), dot(Low + 1.0f, float2(12.7f, 31.1f)))) * 4375.85f);
+    Gust += (lerp(lerp(Four.x, Four.y, Part.x), lerp(Four.z, Four.w, Part.x), Part.y) - 0.5f) * (1.0f - smoothstep(0.1f, 0.4f, Pixel / Across));
+    Across *= 2.6f;
+}
 float Angle = 0.4f, Long = 0.55f;
 for (int Row = 0; Row < 9; Row++)
 {
@@ -595,7 +609,7 @@ for (int Row = 0; Row < 9; Row++)
     float Turn = 6.2832f / Long;
     // Deep water: long waves run faster.
     float Phase = dot(UV, Way) * Turn - sqrt(9.81f * Turn) * Seconds + float(Row) * 1.7f;
-    Phase += 0.8f * sin(dot(UV, float2(-Way.y, Way.x)) * Turn * 0.37f + float(Row) * 2.1f);
+    Phase += 0.8f * sin(dot(UV, float2(-Way.y, Way.x)) * Turn * 0.37f + float(Row) * 2.1f) + Gust * 5.0f * saturate(Long / 9.0f);
     float Steep = 0.055f * lerp(1.0f, Strength, saturate(Long / 6.0f));
     float Clear = 1.0f - smoothstep(0.15f, 0.5f, Pixel / Long);
     Slope += Way * cos(Phase) * Steep * Clear;

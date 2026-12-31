@@ -19,6 +19,7 @@
 #include "Serialization/JsonSerializer.h"
 #include "StaticMeshResources.h"
 #include "ZoomiesEarth.h"
+#include "ZoomiesSkyline.h"
 #include "ZoomiesStage.h"
 #include "ZoomiesTile.h"
 #include "ZoomiesWork.h"
@@ -34,6 +35,8 @@ namespace
 	constexpr double TooHigh = 9000.0;
 	// Tiles this many metres from the player are wanted, and those further than the second number are let go.
 	constexpr double Reach = 1500.0, Leave = 4200.0;
+	// The same for tall buildings on the horizon.
+	constexpr double FarReach = 9000.0, FarLeave = 13000.0;
 	constexpr double SecondsPerFrame = .004;
 
 	FVector2D ToTile(double Lon, double Lat)
@@ -165,7 +168,11 @@ void UZoomiesPlaces::OnWorldBeginPlay(UWorld& World)
 #endif
 	if (UZoomiesEarth* const Earth = UZoomiesEarth::Get(this))
 	{
-		Moved = Earth->OnOriginMoved.AddWeakLambda(this, [this](const FTransform&) { for (const auto& One : Tiles) if (One.Value) One.Value->Place(); });
+		Moved = Earth->OnOriginMoved.AddWeakLambda(this, [this](const FTransform&) 
+		{
+			for (const auto& One : Tiles) if (One.Value) One.Value->Place();
+			for (const auto& One : Skyline) if (One.Value) One.Value->Place();
+		});
 	}
 }
 
@@ -255,6 +262,10 @@ void UZoomiesPlaces::LetGoOfAll()
 		if (Ready.Remove(One.Key)) OnTileGone.Broadcast(One.Key);
 		if (One.Value) Leaving.Add(One.Value);
 	}
+	for (const auto& One : Skyline) if (One.Value) One.Value->Destroy();
+	Skyline.Reset();
+	FarAsked = FIntPoint(-1, -1);
+	FarRound++;
 	Tiles.Reset();
 	Ready.Reset();
 	Asked.Reset();
@@ -269,6 +280,42 @@ void UZoomiesPlaces::Want(const FIntPoint& Tile)
 	Asked.Add(Tile, Now + 90.0);
 	Coming.Add(Tile);
 	const FTCHARToUTF8 Text(*FString::Printf(TEXT("{\"op\":\"tile\",\"x\":%d,\"y\":%d}"), Tile.X, Tile.Y));
+	Inner->Host->Send(Text.Get());
+}
+
+void UZoomiesPlaces::LookFar(double Lon, double Lat, bool bMayAsk)
+{
+	const double Now = GetWorld()->GetTimeSeconds(), Metres = TileMetres(Lat);
+	const FVector2D Spot = ToTile(Lon, Lat);
+	const auto AwayOf = [&Spot, Metres](const FIntPoint& Tile) { return FVector2D::Distance(FVector2D(Tile.X + .5, Tile.Y + .5), Spot) * Metres; };
+	for (auto It = Skyline.CreateIterator(); It; ++It)
+	{
+		if (AwayOf(It->Key) > FarLeave)
+		{
+			if (It->Value) It->Value->Destroy();
+			It.RemoveCurrent();
+			continue;
+		}
+		if (!It->Value) continue;
+		const TObjectPtr<AZoomiesTile>* const Near = Tiles.Find(It->Key);
+		It->Value->SetActorHiddenInGame(Near && *Near && (*Near)->HowFar() > .8f);
+	}
+	if (!bMayAsk || Now < FarAgain || (FarAsked.X >= 0 && Now < FarUntil)) return;
+	const int32 Wide = FMath::Min(FMath::CeilToInt32(FarReach / Metres), 12);
+	FIntPoint Best(-1, -1);
+	double Least = FarReach;
+	for (int32 J = -Wide; J <= Wide; J++) for (int32 I = -Wide; I <= Wide; I++)
+	{
+		const FIntPoint Tile(FMath::FloorToInt32(Spot.X) + I, FMath::FloorToInt32(Spot.Y) + J);
+		const double Away = AwayOf(Tile);
+		if (Away >= Least || Tile.X < 0 || Tile.X >= Across || Tile.Y < 0 || Tile.Y >= Across || Skyline.Contains(Tile) || Tiles.Contains(Tile)) continue;
+		Best = Tile;
+		Least = Away;
+	}
+	FarAsked = Best;
+	if (Best.X < 0) return;
+	FarUntil = Now + 60.0;
+	const FTCHARToUTF8 Text(*FString::Printf(TEXT("{\"op\":\"skyline\",\"x\":%d,\"y\":%d}"), Best.X, Best.Y));
 	Inner->Host->Send(Text.Get());
 }
 
@@ -303,7 +350,8 @@ void UZoomiesPlaces::LookAround()
 	// On the way to another place nothing more is fetched for the old one.
 	const double Metres = 111195.0, Along = (Here.Lon - Prepared.X) * Metres * FMath::Cos(FMath::DegreesToRadians(Here.Lat)), Up = (Here.Lat - Prepared.Y) * Metres;
 	const bool bLeaving = bPrepared && FMath::Sqrt(Along * Along + Up * Up) > 20000.0;
-	if (!bLeaving && Earth->FindGround(Eye, Ground, Player->GetPawn(), TooHigh))
+	const bool bNear = !bLeaving && Earth->FindGround(Eye, Ground, Player->GetPawn(), TooHigh);
+	if (bNear)
 	{
 		const Zoomies::FGeo Soon = Earth->WorldToGeo(Eye + Speed * 3.0);
 		Around(Here.Lon, Here.Lat, 0.0);
@@ -320,6 +368,8 @@ void UZoomiesPlaces::LookAround()
 		if (!bAlone && (Coming.Contains(Order[0].Value) || Coming.Num() >= 4)) break;
 		Want(One.Value);
 	}
+	// Homes and streets come first.
+	if (!bLeaving) LookFar(Here.Lon, Here.Lat, bNear && Coming.IsEmpty());
 
 	for (auto It = Tiles.CreateIterator(); It; ++It)
 	{
@@ -478,6 +528,35 @@ void UZoomiesPlaces::Tick(float Seconds)
 			if (!Answer->Error.IsEmpty()) UE_LOG(LogZoomiesWorld, Warning, TEXT("Laser scan: %s"), *Answer->Error);
 			NextMeasure = GetWorld()->GetTimeSeconds() + (Answer->bRetry ? 30.0 : 2.0);
 			if (Answer->bRetry) Measured = FVector2D(1000.0, 1000.0);
+			continue;
+		}
+		if (Answer->Op == TEXT("skyline"))
+		{
+			if (Answer->Tile != FarAsked) continue;
+			FarAsked = FIntPoint(-1, -1);
+			if (!Answer->Place)
+			{
+				UE_LOG(LogZoomiesWorld, Log, TEXT("Tall buildings of tile %d/%d: %s"), Answer->Tile.X, Answer->Tile.Y, *Answer->Error);
+				FarAgain = GetWorld()->GetTimeSeconds() + 20.0;
+				continue;
+			}
+			Skyline.Add(Answer->Tile, nullptr);
+			if (Answer->Place->Far.empty()) continue;
+			Async(EAsyncExecution::ThreadPool, [Weak = TWeakObjectPtr<UZoomiesPlaces>(this), From = Answer->Place.ToSharedRef(), Tile = Answer->Tile, Round = FarRound]
+			{
+				const TSharedRef<PlaceMeshes::FMade> Made = PlaceMeshes::Prepare({ &From->Far[0] }, false);
+				AsyncTask(ENamedThreads::GameThread, [Weak, From, Made, Tile, Round]
+				{
+					UZoomiesPlaces* const Self = Weak.Get();
+					TObjectPtr<AZoomiesSkyline>* const Known = Self && Self->FarRound == Round ? Self->Skyline.Find(Tile) : nullptr;
+					if (!Known || *Known) return;
+					const FZoomiesWork Doing(TEXT("homes: skyline"));
+					FActorSpawnParameters How;
+					How.ObjectFlags |= RF_Transient;
+					*Known = Self->GetWorld()->SpawnActor<AZoomiesSkyline>(How);
+					if (*Known) (*Known)->Open(*From, *Made);
+				});
+			});
 			continue;
 		}
 		if (Answer->Op == TEXT("tile"))

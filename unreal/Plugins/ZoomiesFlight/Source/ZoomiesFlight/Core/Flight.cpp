@@ -970,6 +970,8 @@ void Flight::finishPose(double dt, Vec before) {
   const bool skydiving = mode_ == Mode::Fall && !opening_ && down > 9;
   const double belly = skydiving ? ramp(down, 9, 20) * ramp(clearance_ / down, 0.45, 1.1) : 0;
   pose_.belly += (belly - pose_.belly) * closing(8, dt);
+  // The landing begins upright. Whatever is left of the fall would lay him on his face in the middle of it.
+  if (mode_ == Mode::HeroLanding) pose_.flat = pose_.climb = pose_.bank = pose_.belly = 0;
   pose_.canopy = mode_ == Mode::Parachute ? canopy_ : 0;
   pose_.depth = depth_;
   pose_.progress = mode_ == Mode::HeroLanding || mode_ == Mode::Knockback ? clamp(held_ / heldFor_, 0, 1) : 0;

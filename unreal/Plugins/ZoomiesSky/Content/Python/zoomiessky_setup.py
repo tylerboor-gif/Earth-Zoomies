@@ -4,7 +4,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 2
+VERSION = 4
 HOME = "/ZoomiesSky/Clouds"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -29,7 +29,7 @@ BODY = """
 CUT = SIZES + """
 float2 Moved = Place.xy * 0.01f + Shift.xy;
 float3 At = float3(Moved, 0.0f);
-float Up = Parameters.CloudSampleNormAltitudeInLayer;
+float Up = MaterialExpressionCloudSampleNormAltitudeInLayer(Parameters);
 if (Up <= 0.0f || Up >= 1.0f || Presence <= 0.0f) return float4(0.0f, 0.0f, 0.0f, 0.0f);
 """ + BODY + """
 return float4(Body, Inside, Broad.g, Much);
@@ -38,7 +38,7 @@ return float4(Body, Inside, Broad.g, Much);
 # would trace a big shadow map for the clouds alone. Units: metres, lux, and candelas a square metre.
 LIGHT = SIZES + """
 Glow = float3(0.0f, 0.0f, 0.0f);
-float3 From = float3(Place.xy * 0.01f + Shift.xy, Parameters.CloudSampleAltitudeInLayer * 0.01f);
+float3 From = float3(Place.xy * 0.01f + Shift.xy, MaterialExpressionCloudSampleAltitudeInLayer(Parameters) * 0.01f);
 float Range = length(Parameters.WorldPosition_CamRelative) * 0.01f;
 float There = Presence * (1.0f - smoothstep(Far * 0.55f, Far, Range));
 float Mip = log2(max(Range * 0.004f / (Billow / 128.0f), 1.0f));
@@ -62,7 +62,7 @@ for (int Look = 0; Look <= Looks; Look++)
         float3 Drift = float3(At.xy, At.z * 1.15f - Shift.z);
         float Bubble = Texture3DSampleLevel(Billows, BillowsSampler, Drift / Billow, Mip + (Look > 0 ? 1.0f : 0.0f)).r;
         float Small = Look > 0 ? 0.5f : Texture3DSampleLevel(Billows, BillowsSampler, Drift.yxz / Fine, log2(max(Range * 0.004f / (Fine / 128.0f), 1.0f))).g;
-        float Eaten = (1.0f - Bubble) * 0.62f + (1.0f - Small) * 0.38f;
+        float Eaten = (1.0f - Bubble) * (1.0f - Frill) + (1.0f - Small) * Frill;
         Here = saturate((Body - Eaten * Bite) * Edge);
     }
     if (Look == 0)
@@ -73,7 +73,7 @@ for (int Look = 0; Look <= Looks; Look++)
     }
     else
     {
-        Shade += Here * Thick * Stride;
+        Shade += Here * Thick * Murk * Stride;
         Gone += Stride * 1.4f;
         Stride *= 1.9f;
     }
@@ -208,8 +208,8 @@ def run():
         "SkyGlow": (above, ""),
         "Place": (short, ""), "Heaps": (flat, ""), "Billows": (solid, ""), "Shift": shift, "Share": share, "Presence": presence,
         "Deep": number("Deep", 900.0), "Far": number("Far", 45000.0), "Taps": number("Taps", 3.0), "Bite": number("Bite", 0.8),
-        "Edge": number("Edge", 4.0), "Thick": number("Thick", 0.045), "Bright": number("Bright", 1.0), "SkyShare": number("SkyShare", 1.0),
-        "SunTint": colour("SunTint", 1.0, 0.98, 0.94, 1.0), "GroundGlow": colour("GroundGlow", 3000.0, 2700.0, 2200.0, 1.0)}, Glow=THREE)
+        "Edge": number("Edge", 4.0), "Thick": number("Thick", 0.022), "Bright": number("Bright", 1.0), "Frill": number("Frill", 0.28), "Murk": number("Murk", 2.0), "SkyShare": number("SkyShare", 1.0),
+        "SunTint": colour("SunTint", 1.0, 1.03, 1.10, 1.0), "GroundGlow": colour("GroundGlow", 3000.0, 2700.0, 2200.0, 1.0)}, Glow=THREE)
     if not EDIT.connect_material_property(light, "return", P.MP_SUBSURFACE_COLOR):
         fill(light, "", P.MP_SUBSURFACE_COLOR)
     fill(light, "Glow", P.MP_EMISSIVE_COLOR)
