@@ -27,6 +27,9 @@ public:
 	/** Corners in longitude and latitude, each shape convex. Again whenever the origin has moved. */
 	void Set(const TArray<TArray<FVector2D>>& Shapes, const UZoomiesEarth& Earth);
 
+	/** Whether this spot of the world lies in a hole, so that the homes' ground is there. */
+	bool Covers(const FVector2D& Spot) const { return Holes.ContainsByPredicate([&Spot](const FHole& Hole) { return Holds(Hole, Spot, 0.0); }); }
+
 	virtual bool ShouldExclude_Implementation(const UCesiumTile* Tile) override;
 
 private:

@@ -72,4 +72,10 @@ private:
 	TOptional<double> Ground;
 	double Waited = 0.0; // seconds since he asked for the ground
 	double Found = 0.0; // seconds since it was found
+	double NextLook = 0.0;
+	bool bNear = false; // the ground around the landing place is sharp
+	/** For the log: after how many seconds each thing was there that he waited for. */
+	bool bHeightKnown = false;
+	TSet<FName> Held;
+	FString Parts;
 };
