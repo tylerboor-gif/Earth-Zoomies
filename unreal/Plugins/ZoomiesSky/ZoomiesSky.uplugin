@@ -1,0 +1,16 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1",
+	"FriendlyName": "Zoomies Sky",
+	"Description": "Sun, sky, clouds and their shadows, haze, bounced light, exposure and the finish of the picture.",
+	"Category": "Earth Zoomies",
+	"CreatedBy": "Earth Zoomies",
+	"CanContainContent": true,
+	"Modules": [
+		{ "Name": "ZoomiesSky", "Type": "Runtime", "LoadingPhase": "Default" }
+	],
+	"Plugins": [
+		{ "Name": "ZoomiesCore", "Enabled": true }
+	]
+}
