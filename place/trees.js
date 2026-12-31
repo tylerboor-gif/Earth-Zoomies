@@ -142,7 +142,8 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
   const outside = (s, t) => s < 0 || t < 0 || s >= 1 || t >= 1
   const heightAt = (s, t) => {
     const fx = clamp(s, 0, .9999) * (gridSize - 2) + .5, fy = clamp(t, 0, .9999) * (gridSize - 2) + .5, x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0, i = y0 * gridSize + x0
-    return (ground[i] * (1 - tx) + ground[i + 1] * tx) * (1 - ty) + (ground[i + gridSize] * (1 - tx) + ground[i + gridSize + 1] * tx) * ty
+    // As the ground is folded, see landOf() in place/tiles.js.
+    return ty > tx ? ground[i] + (ground[i + gridSize] - ground[i]) * ty + (ground[i + gridSize + 1] - ground[i + gridSize]) * tx : ground[i] + (ground[i + 1] - ground[i]) * tx + (ground[i + gridSize + 1] - ground[i + 1]) * ty
   }
   const blocked = (s, t, known) => {
     if (outside(s, t)) return true
