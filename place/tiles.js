@@ -15,6 +15,7 @@ import { Packer, addMesh, addPieces, keyOf } from './pack.js'
 import { namesOf } from './signs.js'
 import { fillSeas, readSeas } from './seas.js'
 import { waterOf } from './water.js'
+import { stepBack } from './twins.js'
 
 // Builds street tiles and keeps them, so that a building near the player can be asked for in full. Several of these run
 // side by side, and builder.js shares the tiles out among them.
@@ -207,6 +208,7 @@ async function tile({ x, y, refinements, only }) {
   mesh.wide = made.wide
   mesh.deep = made.wide * (latOf(y) - latOf(y + 1)) / (360 / 2 ** ZOOM) / Math.cos(lat * Math.PI / 180)
   // Land that another part of the game builds by itself.
+  stepBack(ranges.map(({ building }) => building))
   const area = { x, y, wide: made.wide, deep: mesh.deep }, taken = claimed(area), dug = claimed({ ...area, ground: true })
   mesh.parts = new Map()
   mesh.names = namesOf(made.signs)
