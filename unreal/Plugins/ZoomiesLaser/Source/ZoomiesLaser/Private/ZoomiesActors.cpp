@@ -183,12 +183,15 @@ void AZoomiesRubble::SetBody(const FVector& HalfSize, float Kilograms)
 	Body->SetCollisionResponseToChannel(ECC_Pawn, HalfSize.GetMax() > 25.0 ? ECR_Block : ECR_Ignore);
 	Body->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
 	Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	// Neighbours do overlap, as boxes around slanting pieces. Pushed apart at full speed they would shoot into the sky.
+	Body->BodyInstance.SetMaxDepenetrationVelocity(60.f);
 	Body->SetMassOverrideInKg(NAME_None, FMath::Clamp(Kilograms, 2.f, 20000.f), true);
 	Phase = EPhase::Ready;
 	Age = 0.f;
 	Keep = 25.f;
 	FallSpeed = 0.f;
 	bLanded = false;
+	Pushes = 0;
 }
 
 void AZoomiesRubble::Let(const FVector& Velocity, const FVector& Spin)
@@ -215,6 +218,12 @@ void AZoomiesRubble::Char()
 	}
 }
 
+bool AZoomiesRubble::HasSupport() const
+{
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(ZoomiesRubble), false, this);
+	return GetWorld()->OverlapBlockingTestByChannel(Body->GetComponentLocation() - FVector(0.0, 0.0, 15.0), Body->GetComponentQuat(), ECC_PhysicsBody, FCollisionShape::MakeBox(Body->GetScaledBoxExtent()), Params);
+}
+
 bool AZoomiesRubble::Step(float DeltaTime)
 {
 	if (Phase == EPhase::Free || Phase == EPhase::Ready)
@@ -225,13 +234,43 @@ bool AZoomiesRubble::Step(float DeltaTime)
 	bool bThump = false;
 	if (Phase == EPhase::Loose)
 	{
-		const FVector V = Body->GetPhysicsLinearVelocity();
+		FVector V = Body->GetPhysicsLinearVelocity();
+		// Pieces that begin inside one another push each other apart, sometimes as if they had blown up.
+		if (Age < 2.f && (V.Z > 250.0 || V.SizeSquared2D() > FMath::Square(750.0)))
+		{
+			V = V.GetClampedToMaxSize2D(750.0);
+			V.Z = FMath::Min(V.Z, 250.0);
+			Body->SetPhysicsLinearVelocity(V);
+		}
 		if (!bLanded && FallSpeed < -350.f && V.Z > FallSpeed * 0.4f)
 		{
 			bLanded = bThump = true;
 		}
 		FallSpeed = float(V.Z);
-		if (Age > 1.5f && (!Body->IsAnyRigidBodyAwake() || (Age > 6.f && V.SizeSquared() < 900.0) || Age > 20.f))
+		// A sheet that comes to rest on its edge looks stuck in the ground. It gets a push until it lies.
+		if (bLanded && Pushes < 8 && Age > 0.8f + 0.3f * Pushes && V.SizeSquared() < 6400.0)
+		{
+			const FVector Half = Body->GetUnscaledBoxExtent();
+			const int32 Thin = Half.X < Half.Y ? (Half.X < Half.Z ? 0 : 2) : (Half.Y < Half.Z ? 1 : 2);
+			FVector Flat = GetActorTransform().GetUnitAxis(Thin == 0 ? EAxis::X : Thin == 1 ? EAxis::Y : EAxis::Z);
+			Flat *= Flat.Z < 0.0 ? -1.0 : 1.0;
+			if (Flat.Z < 0.6 && Half[Thin] < Half.GetMax() * 0.5)
+			{
+				Body->WakeRigidBody();
+				Body->SetPhysicsAngularVelocityInDegrees(FVector::CrossProduct(Flat, FVector::UpVector).GetSafeNormal(UE_SMALL_NUMBER, FVector::RightVector) * 80.0);
+				Pushes++;
+			}
+		}
+		const bool bAwake = Body->IsAnyRigidBodyAwake();
+		if (Age > 1.5f && Age < 40.f && (!bAwake || (Age > 6.f && V.SizeSquared() < 900.0)) && !HasSupport())
+		{
+			// Physics can doze off when time stands nearly still, and nothing may hang in the air for that.
+			if (!bAwake)
+			{
+				Body->WakeRigidBody();
+			}
+		}
+		else if (Age > 1.5f && (!bAwake || (Age > 6.f && V.SizeSquared() < 900.0) || Age > 20.f))
 		{
 			// Lies still, but can still be stood on and burnt.
 			Body->SetSimulatePhysics(false);
@@ -451,7 +490,7 @@ void AZoomiesEffects::Settle(const FVector& At, const FVector2D& Size)
 		}
 		Dusty.RemoveAt(0);
 	}
-	if (UDecalComponent* Decal = UGameplayStatics::SpawnDecalAtLocation(this, Pale, FVector(250.0, Size.Y, Size.X), At, FRotator(-90.0, 0.0, 0.0)))
+	if (UDecalComponent* Decal = UGameplayStatics::SpawnDecalAtLocation(this, Pale, FVector(170.0, Size.Y, Size.X), At, FRotator(-90.0, 0.0, 0.0)))
 	{
 		Decal->SetFadeScreenSize(0.001f);
 		Decal->SetFadeIn(0.8f, 7.f);

@@ -100,7 +100,8 @@ void UZoomiesLaserComponent::MakeParts()
 		return Light;
 	};
 	ImpactLight = MakeLight(2500.f);
-	EyeLight = MakeLight(250.f);
+	// Reaches his cheeks and brows, but not the back of his head: hair lets light through and would glow like a cap.
+	EyeLight = MakeLight(25.f);
 	const auto MakeLoop = [&](const TCHAR* Name)
 	{
 		UAudioComponent* Loop = NewObject<UAudioComponent>(Owner);
@@ -292,7 +293,18 @@ void UZoomiesLaserComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	const APawn* Pawn = Cast<APawn>(Owner);
 	if (const APlayerController* Player = Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr)
 	{
-		Player->GetPlayerViewPoint(Eye, Look);
+		// While something else is watched, such as a camera beside him, he goes on looking where he looked.
+		if (Player->GetViewTarget() == Owner)
+		{
+			Player->GetPlayerViewPoint(Eye, Look);
+			LastLook = Look;
+			LastEye = Eye - Owner->GetActorLocation();
+		}
+		else if (!LastEye.IsZero())
+		{
+			Look = LastLook;
+			Eye += LastEye;
+		}
 	}
 	const FVector Forward = Look.Vector();
 	FVector Left, Right;

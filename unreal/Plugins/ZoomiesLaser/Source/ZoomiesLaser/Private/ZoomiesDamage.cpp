@@ -30,7 +30,7 @@ namespace ZoomiesDamageLimits
 	constexpr int32 MostWorkers = 2;      // buildings being cut at once
 	constexpr double UploadSeconds = 0.002; // of each frame, for new meshes
 	constexpr float FetchSeconds = 5.f;   // then a building that never comes is let go
-	constexpr float DrawSeconds = 1.f;    // the longest a house stays whole while its ruin can not be drawn yet
+	constexpr float DrawSeconds = 0.4f;   // the longest a house stays whole while its ruin can not be drawn yet
 }
 
 /** What a worker hands back. */
@@ -77,6 +77,8 @@ struct FZoomiesRuinState
 	FVector LastNormal = FVector::UpVector;
 	TArray<FVector4> Hot; // where the beam cut since the last hole, and how wide
 	float Waited = 0.f;
+	double HitAt = 0.0;  // of what the next hole answers
+	uint64 HitFrame = 0;
 	bool bReplay = false, bSet = false, bShown = false;
 };
 
@@ -418,6 +420,11 @@ void UZoomiesDamage::Break(const FZoomiesFound& Found, float Radius, bool bHot)
 			}
 		}
 	}
+	if (Ruin->HitAt == 0.0)
+	{
+		Ruin->HitAt = FPlatformTime::Seconds();
+		Ruin->HitFrame = GFrameCounter;
+	}
 	Ruin->Waiting.Add(Hit);
 	if (bHot)
 	{
@@ -591,6 +598,12 @@ void UZoomiesDamage::TickRuins()
 			Actor->ShowRuin();
 			Ruin.bShown = true;
 		}
+		// A hole should follow its hit within a quarter of a second; send-this.txt tells whether it does.
+		if (const double Late = FPlatformTime::Seconds() - Ruin.HitAt; Ruin.HitAt > 0.0 && Late > 0.25)
+		{
+			UE_LOG(LogTemp, Display, TEXT("Laser: a hole came %.2f s and %d frames after its hit, %d parts and %d pieces%s."), Late, int32(GFrameCounter - Ruin.HitFrame), Cut.Blocks.Num(), Cut.Pieces.Num(), Cut.bCollapsed ? TEXT(", and all fell") : TEXT(""));
+		}
+		Ruin.HitAt = 0.0;
 		zbreak::Dice& Dice = State->Dice;
 		FVector Middle = FVector::ZeroVector;
 		for (AZoomiesRubble* Slab : Ruin.Pieces)
@@ -693,13 +706,15 @@ void UZoomiesDamage::Collapsed(const FZoomiesRuinState& Ruin, const FVector& Fel
 
 	// What burnt in the walls goes on in the heap.
 	Show->Douse(Ruin.Key);
-	for (int32 I = 0; I < 5; I++)
+	for (int32 I = 0, Lit = 0; I < 24 && Lit < 6 && Actor; I++)
 	{
 		const FVector Extent = Around.GetExtent() * 0.5;
 		const FVector Over(Middle.X + Dice.in(-1.f, 1.f) * Extent.X, Middle.Y + Dice.in(-1.f, 1.f) * Extent.Y, Around.Max.Z + 1500.0);
 		FHitResult Hit;
-		if (GetWorld()->LineTraceSingleByChannel(Hit, Over, FVector(Over.X, Over.Y, Around.Min.Z - 500.0), ECC_Visibility) && Hit.GetActor() == Actor)
+		// The heap alone is asked: pieces still falling would be in the way.
+		if (Actor->ActorLineTraceSingle(Hit, Over, FVector(Over.X, Over.Y, Around.Min.Z - 500.0), ECC_Visibility, FCollisionQueryParams()))
 		{
+			Lit++;
 			const float Size = Dice.in(0.55f, 1.35f);
 			Show->Burn(Hit.ImpactPoint, nullptr, Size, Dice.in(35.f, 80.f), Ruin.Key);
 			Actor->Blacken(Actor->GetActorTransform().InverseTransformPosition(Hit.ImpactPoint), 190.f + 130.f * Size);
