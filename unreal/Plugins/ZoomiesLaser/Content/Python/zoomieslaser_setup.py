@@ -4,7 +4,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 6
+VERSION = 7
 MATERIALS = "/ZoomiesLaser/Materials"
 SOUNDS = "/ZoomiesLaser/Sounds"
 EFFECTS = "/ZoomiesLaser/Effects"
@@ -214,6 +214,30 @@ class Graph:
             raise RuntimeError(f"could not save {self.path}")
 
 
+# A beam looks equally thin near and far: each end of the tube is as wide as its distance from the eye asks for.
+WIDE = "return Out * Glow * (Near + Away * Far);"
+
+# Bright along its middle, seen from any side, even along it. The caps at its ends are left out.
+SOFT = """float3 Along = normalize(Axis);
+float3 Seen = View - Along * dot(View, Along);
+float Side = saturate(dot(normalize(Out - Along * dot(Out, Along) + 0.00001f), normalize(Seen + 0.00001f)));
+return pow(Side, 4.0f) * (abs(dot(Out, Along)) < 0.7f ? 1.0f : 0.0f);"""
+
+
+def beam(name, rgb, strength, blend, near, far):
+    g = Graph(name, shading_model=unreal.MaterialShadingModel.MSM_UNLIT, blend_mode=blend)
+    glow = g.node("ScalarParameter", parameter_name="Glow", default_value=0.0, use_custom_primitive_data=True, primitive_data_index=0)
+    away = g.node("Distance", {"A": g.node("WorldPosition"), "B": g.node("CameraPositionWS")})
+    out = g.node("VertexNormalWS")
+    g.out(MP.MP_WORLD_POSITION_OFFSET, g.code(WIDE, 3, Out=out, Glow=glow, Away=away, Near=g.number(near), Far=g.number(far)))
+    if blend == unreal.BlendMode.BLEND_ADDITIVE:
+        axis = g.node("Transform", {"": g.color(0, 0, 1)}, transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_LOCAL,
+                      transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD)
+        g.out(MP.MP_OPACITY, g.code(SOFT, 1, Out=out, Axis=axis, View=g.node("CameraVectorWS")))
+    g.out(MP.MP_EMISSIVE_COLOR, g.glow(g.times(g.color(*rgb), strength)))
+    g.done()
+
+
 def glowing(name, rgb, strength, blend, sharp=None, opacity=1.0, instanced=False):
     settings = dict(shading_model=unreal.MaterialShadingModel.MSM_UNLIT, blend_mode=blend)
     if instanced:
@@ -322,8 +346,9 @@ def scans():
 
 def materials():
     add, opaque = unreal.BlendMode.BLEND_ADDITIVE, unreal.BlendMode.BLEND_OPAQUE
-    glowing("M_LaserCore", (1.0, 0.42, 0.32), 12.0, opaque)
-    glowing("M_LaserHalo", (1.0, 0.03, 0.015), 2.5, add, sharp=3.0)
+    beam("M_LaserCore", (1.0, 0.42, 0.32), 12.0, opaque, 0.45, 0.0011)
+    beam("M_LaserHalo", (1.0, 0.03, 0.015), 2.5, add, 2.5, 0.007)
+    glowing("M_LaserFlare", (1.0, 0.25, 0.08), 6.0, add, sharp=4.0)
     glowing("M_LaserSpark", (1.0, 0.45, 0.1), 8.0, opaque, instanced=True)
     sheets = pictures()
     cloud("M_LaserPuff", sheets["Puff"], burns=False)

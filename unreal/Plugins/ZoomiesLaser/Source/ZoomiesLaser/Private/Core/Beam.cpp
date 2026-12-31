@@ -6,7 +6,7 @@ namespace zbeam
 {
 using namespace zbreak;
 
-float bite(float distance) { return std::clamp(0.9f + distance * 0.005f, 0.9f, 3.0f); }
+float bite(float distance) { return std::clamp(0.9f + distance * 0.006f, 0.9f, 4.2f); }
 
 void Brain::reset()
 {

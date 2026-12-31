@@ -585,16 +585,6 @@ void UZoomiesDamage::TickRuins()
 			Actor->ShowRuin();
 			Ruin.bShown = true;
 		}
-		if (Cut.bCollapsed && !Ruin.bReplay)
-		{
-			for (const FZoomiesCut::FBlock& Block : Cut.Blocks)
-			{
-				if (Block.bHeap)
-				{
-					Actor->Raise(Block.Index, 260.f);
-				}
-			}
-		}
 		zbreak::Dice& Dice = State->Dice;
 		FVector Middle = FVector::ZeroVector;
 		for (AZoomiesRubble* Slab : Ruin.Pieces)
@@ -616,14 +606,31 @@ void UZoomiesDamage::TickRuins()
 			}
 			Show->Play(Cut.bCollapsed ? TEXT("Collapse") : TEXT("Break"), Middle);
 		}
-		// What the beam cut glows, and now and then it burns on.
+		// Only now: what burns has looked for its place on the finished heap.
+		if (Cut.bCollapsed && !Ruin.bReplay)
+		{
+			for (const FZoomiesCut::FBlock& Block : Cut.Blocks)
+			{
+				if (Block.bHeap)
+				{
+					Actor->Raise(Block.Index, 260.f);
+				}
+			}
+		}
+		const APlayerController* Player = GetWorld()->GetFirstPlayerController();
+		const FVector Eye = Player && Player->PlayerCameraManager ? Player->PlayerCameraManager->GetCameraLocation() : Actor->GetActorLocation();
+		// What the beam cut glows, and now and then it burns on. From far away it takes a bigger fire to see that anything happened.
 		for (const FVector4& Spot : Ruin.Hot)
 		{
 			Actor->Heat(FVector(Spot), float(Spot.W));
-			if (!Cut.bCollapsed && Dice.in(0.f, 1.f) < 0.3f)
+			if (!Cut.bCollapsed && !Ruin.bReplay)
 			{
 				const FVector Edge = Actor->GetActorTransform().TransformPosition(FVector(Spot) - FVector(0.0, 0.0, Spot.W * 0.8));
-				Effects()->Burn(Edge, nullptr, Dice.in(0.45f, 0.8f), Dice.in(6.f, 12.f), Ruin.Key);
+				const float Far = float(FMath::Clamp(FVector::Dist(Eye, Edge) / 9000.0, 1.0, 3.5));
+				if (Dice.in(0.f, 1.f) < 0.22f + 0.1f * Far)
+				{
+					Effects()->Burn(Edge, nullptr, Dice.in(0.45f, 0.8f) * Far, Dice.in(9.f, 16.f) * FMath::Sqrt(Far), Ruin.Key);
+				}
 			}
 		}
 		Ruin.Hot.Reset();

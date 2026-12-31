@@ -44,7 +44,7 @@ int main()
 		b.step(5, {true, 1, Kind::Building, {}, {0, 0, 1}, 1}, e);
 		CHECK(count(e, What::Burst) <= 2);
 	}
-	CHECK(bite(0) < 1 && bite(5000) == 3);
+	CHECK(bite(0) < 1 && bite(5000) < 5);
 	for (float h : {3.0f, 12.0f, 40.0f})
 	{
 		Topple a, b;

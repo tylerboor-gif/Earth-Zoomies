@@ -282,7 +282,7 @@ void AZoomiesRubble::Free()
 
 namespace
 {
-	const TCHAR* const MaterialNames[] = {TEXT("M_LaserCore"), TEXT("M_LaserHalo"), TEXT("M_LaserSpark"), TEXT("M_LaserShard"), TEXT("M_LaserPuff"), TEXT("M_LaserFire"), TEXT("M_LaserBlast"),
+	const TCHAR* const MaterialNames[] = {TEXT("M_LaserCore"), TEXT("M_LaserHalo"), TEXT("M_LaserFlare"), TEXT("M_LaserSpark"), TEXT("M_LaserShard"), TEXT("M_LaserPuff"), TEXT("M_LaserFire"), TEXT("M_LaserBlast"),
 		TEXT("M_LaserGrit"), TEXT("M_LaserScorch"), TEXT("M_LaserGlow"), TEXT("M_LaserRim"), TEXT("M_LaserChar"), TEXT("M_LaserSettled")};
 	const TCHAR* const SoundNames[] = {TEXT("On"), TEXT("Off"), TEXT("Hum"), TEXT("Sizzle"), TEXT("Break"), TEXT("Collapse"), TEXT("Glass"), TEXT("Blast"), TEXT("Ignite"), TEXT("Creak"), TEXT("Thump")};
 
@@ -704,6 +704,7 @@ void AZoomiesEffects::MakeSamples()
 	};
 	AddPlain(Tube, TEXT("M_LaserCore"));
 	AddPlain(Tube, TEXT("M_LaserHalo"));
+	AddPlain(Cube, TEXT("M_LaserFlare"));
 	AddPlain(Cube, TEXT("M_LaserRim"));
 	AddPlain(Cube, TEXT("M_LaserGrit"), TEXT("M_LaserChar"));
 	for (const TCHAR* Name : {TEXT("M_LaserScorch"), TEXT("M_LaserGlow"), TEXT("M_LaserSettled")})
