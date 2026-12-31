@@ -4,7 +4,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 7
+VERSION = 8
 HOME = "/ZoomiesTerrain/Materials"
 NAME = "M_RealGround"
 EDIT = unreal.MaterialEditingLibrary
@@ -76,6 +76,13 @@ for (int Row = 0; Row < 9; Row++)
 }
 Slope *= lerp(0.45f, 1.0f, Strength) * (1.0f + 1.1f * Gust);
 Normal = normalize(Up - float3(Slope * Wet, 0.0f));
+// From low over the water, the far side of a steep wave would mirror what lies under the horizon: dark, grainy holes in the sea.
+// Real light bounces on from the next wave up into the sky, so the mirrored ray never points below the sea.
+float3 Seen = normalize(Place - Eye);
+float3 Ray = reflect(Seen, Normal);
+float Rise = dot(Ray, Up);
+Ray = normalize(Ray + Up * (0.5f * (Rise + sqrt(Rise * Rise + 0.004f)) - Rise));
+Normal = normalize(lerp(Normal, normalize(Ray - Seen), Wet));
 Roughness = lerp(0.95f, clamp(0.05f + sqrt(Lost) * 1.6f * (1.0f + 0.9f * Gust), 0.05f, 0.34f) + 0.2f * smoothstep(8.0f, 80.0f, Off), smoothstep(0.3f, 0.7f, Wet));
 Shine = lerp(0.2f, 0.3f, Wet);
 return lerp(Land, Photo * (1.0f - 0.3f * Gust), Wet);
