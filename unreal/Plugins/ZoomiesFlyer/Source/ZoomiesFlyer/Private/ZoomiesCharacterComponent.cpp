@@ -19,7 +19,11 @@ namespace
 	T* FindArt(const FString& Folder, const FString& Name)
 	{
 		const FString Path = FString::Printf(TEXT("/ZoomiesFlyer/Flyer/%s/%s.%s"), *Folder, *Name, *Name);
-		return LoadObject<T>(nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_Quiet);
+		T* Found = LoadObject<T>(nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_Quiet);
+		// Unreal itself stops the whole game when it shows a mesh that has lost its skeleton.
+		const bool bWhole = Found && Found->GetSkeleton();
+		if (!bWhole) UE_LOG(LogZoomiesCharacter, Error, TEXT("%s %s."), *Name, Found ? TEXT("has no skeleton") : TEXT("is missing"));
+		return bWhole ? Found : nullptr;
 	}
 
 	flyermodel::Doing ToDoing(EZoomiesMove Move)
