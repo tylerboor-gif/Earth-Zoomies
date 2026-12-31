@@ -177,14 +177,6 @@ void AZoomiesFlyer::HoverAt(const FVector& From, const FVector& Heading)
 	Camera->Reset();
 }
 
-void AZoomiesFlyer::FlyFrom(const FVector& From, const FVector& Velocity)
-{
-	ShowFlight(true);
-	Flight->bWaitForGround = true;
-	Flight->Launch(From, Velocity);
-	Camera->Reset();
-}
-
 void AZoomiesFlyer::PassThrough(const FZoomiesPassage& Passage)
 {
 	// A wonder is loaded before its gate opens, and the Earth below it is hidden.
@@ -219,7 +211,7 @@ void AZoomiesFlyer::Tick(float Seconds)
 void AZoomiesFlyer::HearEvent(EZoomiesEvent Event, FVector, FVector, double, double Strength)
 {
 	const bool bLoud = Event == EZoomiesEvent::SonicBoom || Event == EZoomiesEvent::HypersonicSurge
-		|| Event == EZoomiesEvent::HeroLanding || Event == EZoomiesEvent::Knockback || Event == EZoomiesEvent::Smash || Event == EZoomiesEvent::ThunderStart;
+		|| Event == EZoomiesEvent::HeroLanding || Event == EZoomiesEvent::Knockback || Event == EZoomiesEvent::Smash;
 	UZoomiesMusic* Music = bLoud ? UZoomiesMusic::Get(this) : nullptr;
 	if (Music) Music->Duck(static_cast<float>(Strength));
 }

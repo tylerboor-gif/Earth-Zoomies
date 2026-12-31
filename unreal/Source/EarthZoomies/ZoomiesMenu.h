@@ -7,7 +7,6 @@
 
 class SEditableTextBox;
 class UZoomiesMusic;
-class UZoomiesQuest;
 struct FPlace;
 
 DECLARE_DELEGATE_OneParam(FOnZoomiesPlace, const FPlace&);
@@ -20,7 +19,6 @@ public:
 	SLATE_BEGIN_ARGS(SZoomiesMenu) : _bCanResume(false) {}
 		SLATE_ARGUMENT(bool, bCanResume)
 		SLATE_ARGUMENT(TWeakObjectPtr<UZoomiesMusic>, Music)
-		SLATE_ARGUMENT(TWeakObjectPtr<UZoomiesQuest>, Quest)
 		/** One button each. None, and the row is left out. */
 		SLATE_ARGUMENT(TArray<FText>, Wonders)
 		SLATE_ATTRIBUTE(FText, Trouble)
