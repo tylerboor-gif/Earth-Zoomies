@@ -68,7 +68,7 @@ const softened = (values, reach) => values.map((_, i) => {
  * walks: middle lines of sidewalks in pixels. Homes that stand far from any street keep the photograph's paving.
  * Returns how many lots were laid out.
  */
-export function layOut({ paved, hard, roads, width, height, metre }, homes, drives, walks, sidewalk) {
+export function layOut({ paved, hard, roads, width, height, metre }, homes, drives, walks, sidewalk, patios) {
   const seen = paved.slice(), lots = new Uint8Array(paved.length), plan = new Float32Array(paved.length)
   // One pour has one colour. In the photograph it is a mix of shade, oil and parked cars.
   const w = width >> 1, h = height >> 1
@@ -153,7 +153,10 @@ export function layOut({ paved, hard, roads, width, height, metre }, homes, driv
     const patio = bestRun(softened(rear, 3), 2.4 / STRIP)
     if (patio) {
       const at = west + (patio.from + patio.to) / 2 * step, size = clamp((patio.to - patio.from) * STRIP, 3, 7)
-      draw(plan, width, height, place(at, back + .5 * metre), place(at, back - clamp(size * .7, 2.6, 4.2) * metre), size / 2 * metre, painter([...CONCRETE, 115]))
+      const near = place(at, back + .5 * metre), far = place(at, back - clamp(size * .7, 2.6, 4.2) * metre)
+      // Who builds patios as slabs wants none in the picture.
+      if (patios) patios.push({ near, far, half: size / 2 })
+      else draw(plan, width, height, near, far, size / 2 * metre, painter([...CONCRETE, 115]))
     }
   }
 
