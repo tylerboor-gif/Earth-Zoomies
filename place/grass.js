@@ -2,7 +2,7 @@
 import { VectorTile } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
 import { blur } from '../src/yards/yard-map.js'
-import { DOTS, fillShapes } from './cover.js'
+import { DOTS, FINE, fillShapes } from './cover.js'
 import { SLOTS } from './skin.js'
 
 // What a mown lawn looks like in a photograph without its tint, as in yards.js.
@@ -32,7 +32,6 @@ function coverOf({ rings, streets, wide, stone }) {
     }
   })
   const cover = fillShapes(hard, DOTS)
-  if (stone) for (let k = 0; k < cover.length; k++) if (stone[k >> 3] >> (k & 7) & 1) cover[k] = 255
   return { mown: mown.length && fillShapes(mown, DOTS), park: park.length && fillShapes(park, DOTS), hard: cover, metre }
 }
 
@@ -42,8 +41,9 @@ function coverOf({ rings, streets, wide, stone }) {
  * Returns where grass grows, one bit a dot.
  */
 export function layLawns({ size, pixels }, land, taken) {
-  const { mown, park, hard, metre } = coverOf(land), count = DOTS * DOTS, step = size / DOTS, grows = new Uint8Array(count), odd = new Uint8Array(count)
+  const { mown, park, hard, metre } = coverOf(land), count = DOTS * DOTS, step = size / DOTS, odd = new Uint8Array(count)
   const at = (x, y) => (Math.floor((y + .5) * step) * size + Math.floor((x + .5) * step)) * 4
+  const paved = k => land.stone ? land.stone[k >> 3] >> (k & 7) & 1 : 0
   const light = new Float32Array(count), living = new Float32Array(count)
   for (let y = 0, k = 0; y < DOTS; y++) for (let x = 0; x < DOTS; x++, k++) {
     const i = at(x, y), b = pixels[i], g = pixels[i + 1], r = pixels[i + 2]
@@ -56,7 +56,8 @@ export function layLawns({ size, pixels }, land, taken) {
     const reach = Math.max(1, Math.round(2.5 * metre)), around = blur(blur(living, DOTS, DOTS, reach), DOTS, DOTS, reach), broad = blur(light, DOTS, DOTS, reach), wider = blur(broad, DOTS, DOTS, reach * 6)
     const sure = new Float32Array(count)
     for (let k = 0; k < count; k++) {
-      if (hard[k] > 127) continue
+      // The middle of the dot.
+      if (hard[k] > 127 || paved(((k / DOTS | 0) * 2 + 1) * FINE + k % DOTS * 2 + 1)) continue
       if (mown && mown[k] > 127) sure[k] = 1
       else if (park && park[k] > 127) sure[k] = living[k] ? 1 : odd[k] ? smooth(.12, .35, around[k]) : smooth(.45, .75, around[k])
     }
@@ -73,19 +74,20 @@ export function layLawns({ size, pixels }, land, taken) {
       for (let c = 0; c < 3; c++) pixels[i + 2 - c] += (LAWN[c] * tone + fine - pixels[i + 2 - c]) * share
     }
   }
-  const bits = new Uint8Array(count / 8), deep = land.deep ?? land.wide
-  for (let y = 0, k = 0; y < DOTS; y++) for (let x = 0; x < DOTS; x++, k++) {
-    if (hard[k] > 60) continue
-    const i = at(x, y)
+  const bits = new Uint8Array(FINE * FINE / 8), deep = land.deep ?? land.wide, share = size / FINE, times = FINE / DOTS
+  for (let y = 0, k = 0; y < FINE; y++) for (let x = 0; x < FINE; x++, k++) {
+    if (hard[Math.floor(y / times) * DOTS + Math.floor(x / times)] > 60 || paved(k)) continue
+    const i = (Math.floor((y + .5) * share) * size + Math.floor((x + .5) * share)) * 4
     // As green as the ground has to be to lose its slabs in M_Ground.
-    if (LINEAR[pixels[i + 1]] < LINEAR[Math.max(pixels[i], pixels[i + 2])] + .021 || taken?.(((x + .5) / DOTS - .5) * land.wide, (.5 - (y + .5) / DOTS) * deep)) continue
+    const green = LINEAR[pixels[i + 1]], lead = green - LINEAR[Math.max(pixels[i], pixels[i + 2])]
+    if (lead < Math.min(.021, .2 * Math.max(green, .02)) || taken?.(((x + .5) / FINE - .5) * land.wide, (.5 - (y + .5) / FINE) * deep)) continue
     bits[k >> 3] |= 1 << (k & 7)
   }
   return bits
 }
 
-// A square of grass, metres to a side. Each stands turned at random, so it is a little larger than its place. Blades of each form: how many, how wide, and in how many pieces they bend.
-export const SQUARE = .5, OVER = 1.14
+// A square of grass, metres to a side. Its edges are soft, so that squares side by side show neither seams nor rows. Blades of each form: how many, how wide, and in how many pieces they bend.
+export const SQUARE = .5, BLUR = .32
 const FORMS = [{ blades: 441, wide: .0075, bends: 2 }, { blades: 121, wide: .016, bends: 1 }, { blades: 36, wide: .045, bends: 1 }]
 /** Blades for close by, further off, and far away. Colour: the blade's own tone, how dry it is, and how high up a corner lies. */
 export function turf(form) {
@@ -93,7 +95,7 @@ export function turf(form) {
   let state = 77 + form
   const roll = () => (state = state * 48271 % 2147483647) / 2147483647
   for (let i = 0; i < blades; i++) {
-    const x = ((i % rows + roll()) / rows - .5) * SQUARE * OVER, y = ((Math.floor(i / rows) + roll()) / Math.ceil(blades / rows) - .5) * SQUARE * OVER, turn = roll() * Math.PI * 2, tall = .040 + roll() * .038, lean = (.25 + roll() * .8) * tall, half = wide * (.75 + roll() * .5) / 2
+    const x = ((i % rows + roll()) / rows - .5 + (roll() + roll() - 1) * BLUR) * SQUARE, y = ((Math.floor(i / rows) + roll()) / Math.ceil(blades / rows) - .5 + (roll() + roll() - 1) * BLUR) * SQUARE, turn = roll() * Math.PI * 2, tall = .040 + roll() * .038, lean = (.25 + roll() * .8) * tall, half = wide * (.75 + roll() * .5) / 2
     const way = [Math.cos(turn), Math.sin(turn)], tone = 105 + roll() * 90, dry = roll() < .07 ? 255 : roll() * 60, first = position.length / 3
     for (let k = 0; k <= bends; k++) for (const side of k < bends ? [-1, 1] : [0]) {
       const up = k / bends, width = half * (k ? .8 : 1) * side

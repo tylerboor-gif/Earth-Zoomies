@@ -1,19 +1,19 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { DOTS, stoneOf } from '../place/cover.js'
+import { FINE, sandOf, stoneOf } from '../place/cover.js'
 import { SQUARE, layLawns, turf } from '../place/grass.js'
 
-const grown = (bits, x, y) => bits[y * DOTS + x >> 3] >> (y * DOTS + x & 7) & 1
+const grown = (bits, x, y) => bits[y * FINE + x >> 3] >> (y * FINE + x & 7) & 1
 
 test('grass grows where the ground is green, not on homes or on land of others', () => {
   const pixels = new Uint8Array(256 * 256 * 4).fill(120)
   for (let i = 0; i < pixels.length / 2; i += 4) pixels.set([64, 112, 94, 255], i)
   const bits = layLawns({ size: 256, pixels }, { rings: new Float32Array([4, .2, .2, .3, .2, .3, .3, .2, .3]), wide: 2000, deep: 2000 }, east => east > 500)
-  assert.equal(bits.length, DOTS * DOTS / 8)
-  assert.equal(grown(bits, 100, 100), 1)
-  assert.equal(grown(bits, 100, 1500), 0)
-  assert.equal(grown(bits, 512, 512), 0)
-  assert.equal(grown(bits, 1700, 100), 0)
+  assert.equal(bits.length, FINE * FINE / 8)
+  assert.equal(grown(bits, 200, 200), 1)
+  assert.equal(grown(bits, 200, 3000), 0)
+  assert.equal(grown(bits, 1024, 1024), 0)
+  assert.equal(grown(bits, 3400, 200), 0)
 })
 
 test('grass has fewer blades the further it is away, and stands on its square', () => {
@@ -27,11 +27,13 @@ test('grass has fewer blades the further it is away, and stands on its square', 
 
 test('no grass grows on a street as it is drawn', () => {
   const road = { position: new Float32Array([-1000, 10, 5, 1000, 10, 5, 1000, -10, 5, -1000, -10, 5]), indices: new Uint32Array([0, 1, 2, 0, 2, 3]) }, bits = stoneOf([road], 2000, 2000)
-  assert.equal(grown(bits, 500, 1024), 1)
-  assert.equal(grown(bits, 500, 1040), 0)
+  assert.equal(grown(bits, 1000, 2048), 1)
+  assert.equal(grown(bits, 1000, 2080), 0)
   const pixels = new Uint8Array(64 * 64 * 4)
   for (let i = 0; i < pixels.length; i += 4) pixels.set([64, 112, 94, 255], i)
   const grass = layLawns({ size: 64, pixels }, { rings: new Float32Array(0), wide: 2000, deep: 2000, stone: bits })
-  assert.equal(grown(grass, 500, 1024), 0)
-  assert.equal(grown(grass, 500, 1040), 1)
+  assert.equal(grown(grass, 1000, 2048), 0)
+  assert.equal(grown(grass, 1000, 2080), 1)
 })
+
+test('a place without a map has no sand', () => assert.equal(sandOf(undefined)(.5, .5), false))

@@ -93,13 +93,13 @@ function sceneOf(place) {
     }
   }
   const grid = new Float32Array(blocks.find(({ name }) => name === 'GRND').data, 8), half = [place.wide, place.deep]
-  const ground = (x, y) => { const u = Math.max(0, Math.min(64.99, (x / half[0] + .5) * 64 + .5)), v = Math.max(0, Math.min(64.99, (.5 - y / half[1]) * 64 + .5)), i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, g = (p, q) => grid[q * 66 + p]; return (g(i, j) * (1 - a) + g(i + 1, j) * a) * (1 - b) + (g(i, j + 1) * (1 - a) + g(i + 1, j + 1) * a) * b }
+  const ground = (x, y) => { const u = Math.max(0, Math.min(64.99, (x / half[0] + .5) * 64 + .5)), v = Math.max(0, Math.min(64.99, (.5 - y / half[1]) * 64 + .5)), i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, g = (p, q) => grid[q * 66 + p]; return a > b ? g(i, j) + (g(i + 1, j) - g(i, j)) * a + (g(i + 1, j + 1) - g(i + 1, j)) * b : g(i, j) + (g(i, j + 1) - g(i, j)) * b + (g(i + 1, j + 1) - g(i, j + 1)) * a }
   // Grass, as ZoomiesLawn.cpp sows it.
   for (let form = 0; form < 3 && place.lawn; form++) {
     const rows = [], from = [0, 5.5, 14][form], to = [5.5, 14, 32][form]
     for (const [ex, ey] of eye) for (let j = Math.floor((ey - to) * 2); j < (ey + to) * 2; j++) for (let i = Math.floor((ex - to) * 2); i < (ex + to) * 2; i++) {
-      const x = i / 2 + .25, y = j / 2 + .25, d = Math.hypot(x - ex, y - ey), k = Math.floor((.5 - y / half[1]) * 2048) * 2048 + Math.floor((x / half[0] + .5) * 2048)
-      if (d >= from && d < to && place.lawn[k >> 3] >> (k & 7) & 1) rows.push([x, y, ground(x, y), 1, Math.abs(Math.sin(i * 12.9 + j * 78.2)) * 43758.5 % 6.283, 0, 0, 0, 1])
+      const luck = k => Math.abs(Math.sin(i * 12.9 + j * 78.2 + k * 3.7)) * 43758.5 % 1, x = i / 2 + .25 + (luck(1) - .5) * .2, y = j / 2 + .25 + (luck(2) - .5) * .2, d = Math.hypot(x - ex, y - ey), k = Math.floor((.5 - y / half[1]) * 4096) * 4096 + Math.floor((x / half[0] + .5) * 4096)
+      if (d >= from && d < to && place.lawn[k >> 3] >> (k & 7) & 1) rows.push([x, y, ground(x, y), (.75 + luck(3) * .5) * Math.max(0, 1 - Math.max(0, (d - 18) / 11) ** 1.5), luck(0) * 6.283, 0, 0, 0, 1 + luck(4) * .25])
     }
     forms(form)('GMDL').forEach(mesh => put(mesh, rows))
   }

@@ -41,6 +41,8 @@ private:
 	TMap<FIntPoint, FPatch> Patches;
 	/** Components that lie idle. */
 	TArray<TWeakObjectPtr<UInstancedStaticMeshComponent>> Idle;
+	/** Where the last blades lie flat, in centimetres from the eye. */
+	float Faded = 0.0f;
 	/** X, Y and radius of bare spots, in centimetres. */
 	TArray<FVector> Bare;
 };

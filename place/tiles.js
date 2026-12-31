@@ -15,7 +15,7 @@ import { Packer, addMesh, addPieces, keyOf } from './pack.js'
 import { namesOf } from './signs.js'
 import { fillSeas, readSeas } from './seas.js'
 import { waterOf } from './water.js'
-import { stoneOf } from './cover.js'
+import { sandOf, stoneOf } from './cover.js'
 import { skylineOf } from './skyline.js'
 import { stepBack } from './twins.js'
 import { pathsOf } from './paths.js'
@@ -151,7 +151,7 @@ function landOf(grid, rim, wide, deep, paved) {
 }
 
 /** How far the land around a spot is the paved ground of a centre, from 0 to 1: by how much of it city buildings cover, less what homes do. */
-function pavedOf(buildings, wide, deep) {
+function pavedOf(buildings, wide, deep, sandy) {
   const step = 24, across = Math.ceil(wide / step) + 1, down = Math.ceil(deep / step) + 1, sums = new Float32Array(across * down)
   for (const building of buildings) {
     if (building.bottom > 3) continue
@@ -161,6 +161,8 @@ function pavedOf(buildings, wide, deep) {
     }
   }
   return (x, y) => {
+    // A beach in front of hotels stays a beach.
+    if (sandy(x / wide + .5, .5 - y / deep)) return 0
     const i = Math.max(0, Math.min(across - 1, Math.round((x + wide / 2) / step))), j = Math.max(0, Math.min(down - 1, Math.round((y + deep / 2) / step)))
     return Math.max(0, Math.min(1, (sums[j * across + i] / 3770 - .10) / .15))
   }
@@ -278,7 +280,7 @@ async function tile({ x, y, refinements, only, walks }) {
     // What stands here in many copies: seven numbers each, see Mesh.props, and the cars, see parkedCar().
     packer.add('PROP', rowsWithout(made.props, 7, taken))
     packer.add('CARS', rowsWithout(made.cars, 7, taken))
-    addMesh(packer, 'LAND', [0, 0], without(landOf(source.grid, source.rim, made.wide, north, pavedOf(ranges.map(({ building }) => building), made.wide, north)), dug))
+    addMesh(packer, 'LAND', [0, 0], without(landOf(source.grid, source.rim, made.wide, north, pavedOf(ranges.map(({ building }) => building), made.wide, north, sandOf(source.streets))), dug))
   }
   while (kept.size > 5) kept.delete(kept.keys().next().value)
   kept.delete(`${x}/${y}`)

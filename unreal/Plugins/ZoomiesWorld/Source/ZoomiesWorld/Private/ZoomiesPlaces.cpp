@@ -309,8 +309,7 @@ void UZoomiesPlaces::LookFar(double Lon, double Lat, bool bMayAsk)
 			continue;
 		}
 		if (!It->Value) continue;
-		const TObjectPtr<AZoomiesTile>* const Near = Tiles.Find(It->Key);
-		It->Value->SetActorHiddenInGame(Near && *Near && (*Near)->HowFar() > .8f);
+		It->Value->SetActorHiddenInGame(Ready.Contains(It->Key));
 	}
 	if (!bMayAsk || Now < FarAgain || (FarAsked.X >= 0 && Now < FarUntil)) return;
 	const int32 Wide = FMath::Min(FMath::CeilToInt32(FarReach / Metres), 12);
@@ -662,6 +661,8 @@ void UZoomiesPlaces::Tick(float Seconds)
 	for (const FIntPoint& Tile : New)
 	{
 		Ready.Add(Tile);
+		Tiles[Tile]->SetActorHiddenInGame(false);
+		if (const TObjectPtr<AZoomiesSkyline>* const Far = Skyline.Find(Tile); Far && *Far) (*Far)->SetActorHiddenInGame(true);
 		UE_LOG(LogZoomiesWorld, Log, TEXT("A tile stands, %d in all."), Ready.Num());
 		OnTileReady.Broadcast(Tile, CornersOf(Tile));
 	}
