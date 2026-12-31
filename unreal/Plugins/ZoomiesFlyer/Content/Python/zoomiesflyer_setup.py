@@ -3,12 +3,13 @@
 Run by zoomies_runner (see ZoomiesCore). The source files are too large for Git: they come in the
 folder Plugins/ZoomiesFlyer/Art, made by tools/flyer/unreal (see the README beside this plugin).
 """
+import shutil
 from pathlib import Path
 
 import unreal
 import zoomies_runner
 
-VERSION = 3
+VERSION = 4
 ROOT = "/ZoomiesFlyer/Flyer"
 ART = Path(__file__).resolve().parents[2] / "Art"
 
@@ -36,6 +37,11 @@ def bring(source, folder, options=None, factory=None):
     if not asset:
         raise RuntimeError(f"{source.name} did not import")
     return asset
+
+
+def keep(asset):
+    if not library.save_loaded_asset(asset, False):
+        raise RuntimeError(f"{asset.get_name()} could not be saved")
 
 
 # --- Textures -----------------------------------------------------------------
@@ -274,7 +280,7 @@ def fbx(kind, skeleton=None):
 
 
 def bring_meshes(materials):
-    skeleton, made = None, {}
+    skeleton, beside = None, []
     # The body first: it makes the skeleton that clothes and hair share. The pants have their own.
     for part in ("Body", "Clothes", "Hair", "Pants"):
         options = fbx(unreal.FBXImportType.FBXIT_SKELETAL_MESH, None if part == "Pants" else skeleton)
@@ -298,8 +304,14 @@ def bring_meshes(materials):
             dressed.append(slot)
         mesh.set_editor_property("materials", dressed)
         library.save_loaded_asset(mesh)
-        made[part] = mesh
-    return skeleton, made
+        # The import makes these beside the mesh, and saves neither.
+        for name in ("skeleton", "physics_asset"):
+            asset = mesh.get_editor_property(name)
+            if asset and asset not in beside:
+                beside.append(asset)
+            elif not asset and name == "skeleton":
+                raise RuntimeError(f"{part} came without a skeleton")
+    return skeleton, beside
 
 
 def bring_moves(skeleton):
@@ -315,15 +327,24 @@ def bring_moves(skeleton):
         bring(source, "Animations", options, unreal.FbxFactory())
 
 
-def run():
-    if not (ART / "Meshes").is_dir():
-        raise RuntimeError(f"The flyer's files are missing. Unzip flyer-art.zip into {ART}")
-    # Importing over an asset can open a window that stops the script, so start clean.
-    if library.does_directory_exist(ROOT):
+def clear():
+    """Importing over an asset can open a window that stops the script, so every run starts clean."""
+    if "-run=" in unreal.SystemLibrary.get_command_line():
+        # Nothing of his is loaded yet. Deleting by way of Unreal would load it all first, and what is broken might stop it.
+        folder = ART.parent / "Content" / "Flyer"
+        if folder.is_dir():
+            shutil.rmtree(folder)
+    elif library.does_directory_exist(ROOT):
         library.delete_directory(ROOT)  # its answer is also False when only the empty folder stayed
         left = library.list_assets(ROOT)
         if left:
             raise RuntimeError(f"Could not remove the old {left[0]} and {len(left) - 1} more. Close the game and try again")
+
+
+def run():
+    if not (ART / "Meshes").is_dir():
+        raise RuntimeError(f"The flyer's files are missing. Unzip flyer-art.zip into {ART}")
+    clear()
     with unreal.ScopedSlowTask(4, "Earth Zoomies: bringing in the flyer") as progress:
         progress.make_dialog(False)
         progress.enter_progress_frame(1, "Textures")
@@ -331,7 +352,10 @@ def run():
         progress.enter_progress_frame(1, "Materials")
         materials = make_materials(textures)
         progress.enter_progress_frame(1, "Body, clothes and hair")
-        skeleton, _ = bring_meshes(materials)
+        skeleton, beside = bring_meshes(materials)
         progress.enter_progress_frame(1, "Moves")
         bring_moves(skeleton)
+        # Last, because clothes, hair and moves can all add to the skeleton.
+        for asset in beside:
+            keep(asset)
     unreal.log("Earth Zoomies: the flyer is in")
