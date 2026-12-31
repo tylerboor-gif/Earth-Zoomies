@@ -10,7 +10,7 @@ PLUGIN = Path(__file__).resolve().parents[2]
 FILES = [PLUGIN / "Content" / "Place" / f"{name}.zsm" for name in ("Small", "Trees", "Ground", "Homes")]
 WORDS = {"Small": "grass", "Trees": "tree", "Ground": "ground", "Homes": "house"}
 # The files with the models belong to the version: another place, and everything is made again.
-VERSION = "2-" + "-".join(str(file.stat().st_size) if file.exists() else "0" for file in FILES)
+VERSION = "3-" + "-".join(str(file.stat().st_size) if file.exists() else "0" for file in FILES)
 ART = PLUGIN / "Art"
 SCANS = PLUGIN.parent / "ZoomiesWorld" / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -374,7 +374,8 @@ class Maker:
             self.made = unreal.AssetToolsHelpers.get_asset_tools().create_asset(f"M_{name}", HOME, unreal.Material, unreal.MaterialFactoryNew())
         if not self.made:
             raise RuntimeError(f"M_{name} could not be made")
-        for key, value in properties.items():
+        # Without these two Unreal draws a stand-in, or makes the material again at every start.
+        for key, value in {"used_with_nanite": True, "used_with_instanced_static_meshes": True, **properties}.items():
             self.made.set_editor_property(key, value)
         self.inputs, self.y = {}, -400
 
