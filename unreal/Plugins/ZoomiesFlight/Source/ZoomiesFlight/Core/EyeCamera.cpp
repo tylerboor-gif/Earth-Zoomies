@@ -3,7 +3,7 @@
 namespace zoomies {
 
 namespace {
-constexpr double kTurn = 6.283185307179586;
+constexpr double kRound = 6.283185307179586;
 }
 
 CameraShot EyeCamera::frame(const Flight& flight, double dt, double motion) {
@@ -26,7 +26,7 @@ CameraShot EyeCamera::frame(const Flight& flight, double dt, double motion) {
     panic_ = (0.62 + 0.38 * std::max(gust, 1 - ramp(t, 3, 6))) * (1 - 0.78 * reveal) * ramp(t, -0.2, 0.7);
     yaw = panic_ * (0.21 * std::sin(t * 2.3) + 0.09 * std::sin(t * 5.7) + 0.30 * gust * std::sin(t * 3.1));
     pitch = -0.40 * reveal + panic_ * (0.24 * std::sin(t * 2.5 + 0.8) + 0.10 * std::sin(t * 6.1));
-    whole = kTurn * ramp(t, 0.35, 5.4);
+    whole = kRound * ramp(t, 0.35, 5.4);
     roll = panic_ * (0.42 * std::sin(t * 3.4) + 0.11 * std::sin(t * 7.9) + 0.55 * gust * std::sin(t * 2.2));
     // The air hammers at him harder the faster he falls.
     const double hammer = wind * (0.55 + 0.45 * std::sin(t * 1.9)) * (0.6 + 0.8 * gust);
