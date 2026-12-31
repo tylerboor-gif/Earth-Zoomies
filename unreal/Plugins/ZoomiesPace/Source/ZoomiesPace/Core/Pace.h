@@ -51,7 +51,8 @@ namespace ZoomiesPace
 
 	/**
 	 * Judges two seconds of flying at a time. Down after two slow judgements in a row; up only between flights, after a
-	 * minute with much to spare, and never back to a step that was too slow before.
+	 * minute with much to spare, and not back to a step that was too slow since the game started. A flight can go down as
+	 * far as it needs, but the next one begins at most one step lower than it did, so that no bad day decides for good.
 	 */
 	class FPaceJudge
 	{
@@ -60,9 +61,10 @@ namespace ZoomiesPace
 
 		explicit FPaceJudge(int InSteps) : Steps(InSteps) {}
 
-		/** From the settings file. Limit is the richest step that may be tried. */
-		void Remember(int InStep, int InLimit) { Step = std::clamp(InStep, 0, Steps - 1); Limit = std::clamp(InLimit, 0, Step); }
+		/** The step that flights begin with, from the settings file, and the richest one that may be tried. */
+		void Remember(int InBegin, int InLimit) { Step = Begin = std::clamp(InBegin, 0, Steps - 1); Limit = std::clamp(InLimit, 0, Step); }
 		int GetStep() const { return Step; }
+		int GetBegin() const { return Begin; }
 		int GetLimit() const { return Limit; }
 		EPacePart GetReason() const { return Reason; }
 
@@ -92,21 +94,21 @@ namespace ZoomiesPace
 			return true;
 		}
 
-		/** Between two flights. True if there is so much to spare that the picture may be richer. */
-		bool Rest()
+		/** Between two flights. bSure: nothing but the game kept the computer busy in the last one. Without that it proves nothing. */
+		void Rest(bool bSure)
 		{
 			Forget();
 			const bool bEasy = Flown >= Proof && Hard < .02 * Flown && Step > Limit;
 			Flown = Hard = 0;
-			if (!bEasy) return false;
-			--Step;
+			if (bSure) Begin = bEasy ? Step - 1 : std::min(Step, Begin + 1);
+			Step = Begin;
+			Limit = std::min(Limit, Step);
 			Reason = EPacePart::None;
-			return true;
 		}
 
 	private:
 		FPaceFrames Seen;
-		int Steps, Step = 0, Limit = 0, InARow = 0;
+		int Steps, Step = 0, Begin = 0, Limit = 0, InARow = 0;
 		double Flown = 0, Hard = 0;
 		EPacePart Reason = EPacePart::None;
 	};

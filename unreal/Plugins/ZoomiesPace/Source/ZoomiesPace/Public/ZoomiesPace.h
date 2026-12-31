@@ -46,7 +46,7 @@ private:
 	void StopComparing();
 	void StartRecording();
 	void StopRecording();
-	void Remember();
+	void EndFlight();
 
 	TSharedPtr<FZoomiesPaceInner> Inner;
 };
