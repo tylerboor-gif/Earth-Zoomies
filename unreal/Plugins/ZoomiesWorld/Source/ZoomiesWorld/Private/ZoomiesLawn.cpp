@@ -3,12 +3,13 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "GameFramework/Actor.h"
+#include "HAL/IConsoleManager.h"
 #include "ZoomiesWork.h"
 
 namespace
 {
 	// As in place/grass.js.
-	constexpr int32 Dots = 2048;
+	constexpr int32 Dots = 4096;
 	constexpr double Square = 50.0;
 	constexpr int32 Squares = 8;
 	constexpr double Patch = Square * Squares;
@@ -18,9 +19,9 @@ namespace
 	constexpr int32 PerFrame = 6;
 
 	/** The coarsest form that is still good enough this far away, or none. */
-	int32 FormAt(double Away, int32 Before)
+	int32 FormAt(double Away, int32 Before, double Share)
 	{
-		for (int32 Form = 0; Form < FZoomiesLawn::Forms; Form++) if (Away < Within[Form] + (Before != INDEX_NONE && Before <= Form ? Slack : 0.0)) return Form;
+		for (int32 Form = 0; Form < FZoomiesLawn::Forms; Form++) if (Away < Within[Form] * Share + (Before != INDEX_NONE && Before <= Form ? Slack : 0.0)) return Form;
 		return INDEX_NONE;
 	}
 }
@@ -49,7 +50,17 @@ bool FZoomiesLawn::Grows(double East, double North, const ZoomiesPlace::FPlace& 
 void FZoomiesLawn::Grow(AActor& Tile, const ZoomiesPlace::FPlace& Place, const FVector& Eye, const TArray<UStaticMesh*>& Models, TFunctionRef<void(UStaticMeshComponent*)> Paint)
 {
 	if (!Map) return;
-	const double Up = FMath::Max(0.0, Eye.Z - Place.GroundAt(Eye.X / 100.0, Eye.Y / -100.0) * 100.0), Reach = Within[Forms - 1] + Slack;
+	// Slower looks draw less far, and so grow less grass.
+	static const IConsoleVariable* const Scale = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ViewDistanceScale"));
+	const double Share = Scale ? FMath::Clamp(static_cast<double>(Scale->GetFloat()), .4, 1.2) : 1.0;
+	const double Up = FMath::Max(0.0, Eye.Z - Place.GroundAt(Eye.X / 100.0, Eye.Y / -100.0) * 100.0), Reach = Within[Forms - 1] * Share + Slack;
+	// The last blades lie flat before the first patch is left out, as measured from its middle.
+	const float Fade = static_cast<float>(Within[Forms - 1] * Share - Patch * .71);
+	if (Fade != Faded)
+	{
+		Faded = Fade;
+		for (const auto& One : Patches) if (UInstancedStaticMeshComponent* const Blades = One.Value.Blades.Get()) Blades->SetCustomPrimitiveDataFloat(0, Faded);
+	}
 	const bool bNear = Up < Reach && FMath::Abs(Eye.X) < Place.Wide * 50.0 + Reach && FMath::Abs(Eye.Y) < Place.High * 50.0 + Reach;
 	if (!bNear && Patches.IsEmpty()) return;
 	const FZoomiesWork Doing(TEXT("homes: grass"));
@@ -74,7 +85,7 @@ void FZoomiesLawn::Grow(AActor& Tile, const ZoomiesPlace::FPlace& Place, const F
 		const FIntPoint At = Here + FIntPoint(I, J);
 		const FPatch* const Known = Patches.Find(At);
 		const double Away = AwayOf(At);
-		const int32 Form = FormAt(Away, Known ? Known->Form : INDEX_NONE);
+		const int32 Form = FormAt(Away, Known ? Known->Form : INDEX_NONE, Share);
 		if (Form != INDEX_NONE && (!Known || Known->bStale || Known->Form != Form)) Due.Emplace(Away, At);
 	}
 	Due.Sort([](const TPair<double, FIntPoint>& A, const TPair<double, FIntPoint>& B) { return A.Key < B.Key; });
@@ -82,7 +93,7 @@ void FZoomiesLawn::Grow(AActor& Tile, const ZoomiesPlace::FPlace& Place, const F
 	{
 		const FIntPoint At = Due[I].Value;
 		FPatch& One = Patches.FindOrAdd(At);
-		const int32 Form = FormAt(Due[I].Key, One.Form);
+		const int32 Form = FormAt(Due[I].Key, One.Form, Share);
 		const bool bSame = One.Form != INDEX_NONE && !One.bStale;
 		One.Form = Form;
 		One.bStale = false;
@@ -98,13 +109,21 @@ void FZoomiesLawn::Fill(FPatch& Patch_, const FIntPoint& At, AActor& Tile, const
 	TArray<FTransform> Places;
 	for (int32 J = 0; J < Squares; J++) for (int32 I = 0; I < Squares; I++)
 	{
-		const double X = At.X * Patch + (I + .5) * Square, Y = At.Y * Patch + (J + .5) * Square, East = X / 100.0, North = Y / -100.0;
+		const uint32 Luck = HashCombineFast(GetTypeHash(At.X * Squares + I), GetTypeHash(At.Y * Squares + J)), More = MurmurFinalize32(Luck);
+		double X = At.X * Patch + (I + .5) * Square, Y = At.Y * Patch + (J + .5) * Square;
+		// Out of line, or the squares would show as rows. Beside paving they stay in place.
+		const double AlongX = ((More & 1023) / 1023.0 - .5) * Square * .4, AlongY = ((More >> 10 & 1023) / 1023.0 - .5) * Square * .4;
+		if (Grows((X + AlongX * 3.0) / 100.0, (Y + AlongY * 3.0) / -100.0, Place))
+		{
+			X += AlongX;
+			Y += AlongY;
+		}
+		const double East = X / 100.0, North = Y / -100.0;
 		if (!Grows(East, North, Place) || Bare.ContainsByPredicate([X, Y](const FVector& One) { return FMath::Square(One.X - X) + FMath::Square(One.Y - Y) < FMath::Square(One.Z); })) continue;
-		const uint32 Luck = HashCombineFast(GetTypeHash(At.X * Squares + I), GetTypeHash(At.Y * Squares + J));
 		const double Z = Place.DrawnAt(East, North), Rise = Place.DrawnAt(East + .25, North) - Z, Fall = Place.DrawnAt(East, North - .25) - Z;
 		// It leans with the ground.
 		const FQuat Lean = FQuat::FindBetweenNormals(FVector::UpVector, FVector(-Rise, -Fall, .25).GetSafeNormal());
-		Places.Emplace(Lean * FQuat(FVector::UpVector, (Luck & 1023) / 1024.0 * UE_DOUBLE_TWO_PI), FVector(X, Y, Z * 100.0), FVector(1.0, 1.0, .85 + .3 * (Luck >> 12 & 255) / 255.0));
+		Places.Emplace(Lean * FQuat(FVector::UpVector, (Luck & 1023) / 1024.0 * UE_DOUBLE_TWO_PI), FVector(X, Y, Z * 100.0), FVector(1.0 + .25 * (More >> 20 & 255) / 255.0, 1.0 + .25 * (More >> 20 & 255) / 255.0, .75 + .5 * (Luck >> 12 & 255) / 255.0));
 	}
 	UInstancedStaticMeshComponent* Blades = Patch_.Blades.Get();
 	if (Places.IsEmpty())
@@ -138,6 +157,7 @@ void FZoomiesLawn::Fill(FPatch& Patch_, const FIntPoint& At, AActor& Tile, const
 		Blades->RegisterComponent();
 		Tile.AddInstanceComponent(Blades);
 	}
+	Blades->SetCustomPrimitiveDataFloat(0, Faded);
 	Blades->AddInstances(Places, false, false);
 	Patch_.Blades = Blades;
 }

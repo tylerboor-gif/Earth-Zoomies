@@ -9,7 +9,7 @@ The light of the whole outdoors: the sun's color, the light in the shade, clouds
 
 ## Light
 
-Units are real: lux and candelas a square metre. The sun has 111,000 lux before the air, and the exposure stays between 13 and 14.5 EV.
+Units are real: lux and candelas a square metre. The sun has 111,000 lux before the air, and the exposure stays between 13.2 and 13.9 EV. The sun is a little golden, as in the browser version; the haze gets the opposite color, so the sky stays blue. More than .1 of exposure bias burns out concrete and lawns.
 
 - **Light from below.** Unreal takes the lower half of the sky's light as an absolute brightness. It was .25, which is black, and that is why shade looked flat and blue. Sunlit ground has about 3,300.
 - **Across the street.** Sunlit walls light the ones in the shade. Without Lumen a weak light without shadows or shine stands in for that, from the side away from the sun.
@@ -21,5 +21,6 @@ Unreal's volumetric clouds, with a material and light of our own (`zoomiessky_se
 
 - Heaps come from one picture of 26 km (`T_Sky_Heaps`), thinned and thickened over 208 km, and are eaten into by a cube of billows (`T_Sky_Billows`). `Tools/bake.py` makes both.
 - The material works out its light itself, with 2 to 4 looks towards the sun, and hands it over as a glow. Unreal's own way needs a sharp shadow map for the clouds alone. The shadow map here is only for the land, so it can be small.
-- They float 1,450 m above the ground of the place, 950 m deep, so the first fall from 2,400 m starts level with their tops. While he is in space they gather so that he falls through a gap with sun in it: `Tools/gap.py` found it.
+- Steps are short (36 m), or the clouds turn to crumbs in a fast fall. Within 3 km they thin out, so that he falls through mist and not through grain.
+- They float 1,450 m above the ground of the place, 950 m deep, so the first fall from 2,400 m starts level with their tops. While he is in space they gather so that he falls through a gap with sun in it: `Tools/gap.py` found it. Wind moves them 7 m a second: in the cloud's slow test pictures many minutes pass, so there the gap has blown away.
 - Above 22 km they fade, and from 50 km there are none. They keep their places when the world's origin moves.

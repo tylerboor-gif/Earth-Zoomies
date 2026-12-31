@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 16
+VERSION = 17
 HOME = "/ZoomiesWorld/Materials"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -194,6 +194,8 @@ else
     Colour *= 1.0f - 0.45f * (1.0f - smoothstep(0.01f, 0.03f + Fine, min(Joint.x, Joint.y) * 0.6f)) * (1.0f - smoothstep(0.02f, 0.15f, Fine));
     Colour *= lerp(1.0f, Wear, 0.5f * Near) * lerp(1.05f, 0.75f, smoothstep(0.55f, 0.9f, Stains));
 }
+// Even a new white roof is dusty.
+Colour = min(Colour, float3(0.56f, 0.55f, 0.53f));
 Normal = normalize(float3(Lean, 1.0f));
 Roughness = Rough;
 return saturate(Colour);
@@ -410,9 +412,12 @@ def glass():
 # The photograph shows what grows and lies where. Close by, a scan of soil breaks up its large pixels.
 GROUND = NOISE + """
 float3 Photo = lerp(pow(max(Tint, 0.0f), 2.2f), Picture, HasPhoto);
-float Close = 1.0f - smoothstep(1500.0f, 9000.0f, Away);
+// Far off the scan would show as a pattern, since it repeats.
+float Close = 1.0f - smoothstep(800.0f, 3500.0f, Away);
 float Grain = dot(clamp(Scan / float3(0.1848f, 0.1468f, 0.0786f), 0.3f, 2.2f), float3(0.3f, 0.59f, 0.11f));
-float Green = saturate((Photo.g - max(Photo.r, Photo.b)) * 16.0f + 0.25f);
+// Grass in deep shade is green too, only by less.
+float Lead = Photo.g - max(Photo.r, Photo.b);
+float Green = saturate(max(Lead * 16.0f, Lead / max(Photo.g, 0.02f) * 2.5f) + 0.25f);
 float2 Lean = (Form.xy * 2.0f - 1.0f) * 0.8f * Close * (1.0f - 0.8f * Green);
 float3 Colour = Photo * lerp(1.0f, 0.75f + 0.25f * Grain, Close * (1.0f - Green));
 // Grass: tufts, blades that lie this way and that, and here and there a paler or thinner spot. Metres, near enough.
@@ -420,8 +425,10 @@ float2 Spot = UV * 1536.0f;
 float Pixel = max(max(fwidth(Spot.x), fwidth(Spot.y)), 0.0002f);
 if (Green > 0.01f && Pixel < 0.6f)
 {
-    float Tuft = Z.Cloud(Spot * 5.3f), Patch = Z.Cloud(Spot * 0.7f + 31.0f), Way = Z.Cloud(Spot * 2.1f + 7.0f);
+    float Tuft = saturate(0.5f + (Z.Cloud(Spot * 5.3f) + Z.Cloud(float2(Spot.x * 0.8f - Spot.y * 0.6f, Spot.y * 0.8f + Spot.x * 0.6f) * 7.9f) - 1.0f) * 0.7f), Patch = Z.Cloud(Spot * 0.7f + 31.0f), Way = Z.Cloud(Spot * 2.1f + 7.0f);
     Spot += (float2(Tuft, Z.Cloud(Spot * 5.3f + 19.0f)) - 0.5f) * 0.05f;
+    // The noise lies on a grid, whose rows would show without this.
+    Spot += (float2(Z.Cloud(Spot * 23.0f + 3.0f), Z.Cloud(Spot * 23.0f + 47.0f)) - 0.5f) * 0.045f;
     float2 One = float2(Spot.x * 0.94f + Spot.y * 0.34f, Spot.y * 0.94f - Spot.x * 0.34f), Two = float2(Spot.x * 0.57f - Spot.y * 0.82f, Spot.y * 0.57f + Spot.x * 0.82f);
     // Short strokes in two ways over each other. Long ones would look combed.
     float Blade = saturate(0.5f + (max(Z.Cloud(One * float2(97.0f, 61.0f)), Z.Cloud(Two * float2(113.0f, 71.0f) + 53.0f)) - 0.62f) * 1.25f + (Way - 0.5f) * 0.25f);
@@ -515,6 +522,9 @@ Roughness = 0.80f;
 Through = saturate(Colour * float3(0.50f, 0.58f, 0.22f)) * Up;
 return saturate(Colour);
 """
+SINK = """
+return float3(0.0f, 0.0f, -9.0f * Tint.b * smoothstep(0.60f, 1.0f, length(Place) / max(Reach, 1.0f)));
+"""
 BARK = """
 float Strip = floor(Tint.g * 255.0f / 32.0f + 0.5f);
 float Across = abs(frac(UV.x * 0.5f) - 0.5f) * 2.0f;
@@ -561,6 +571,19 @@ def grass():
                            sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_COLOR), "")}
     for index, (name, usual) in enumerate((("HasPhoto", 0.0), ("Wide", 190000.0), ("Deep", 190000.0))):
         inputs[name] = (node(made, unreal.MaterialExpressionScalarParameter, -800, 1200 + index * 80, parameter_name=name, default_value=usual), "")
+    # Towards the last blades each one sinks into the ground, so that the lawn does not end in a line.
+    names = {"Tint": tint, "Place": node(made, unreal.MaterialExpressionWorldPosition, -800, 1500, world_position_shader_offset=unreal.WorldPositionIncludedOffsets.WPT_CAMERA_RELATIVE_NO_OFFSETS),
+             "Reach": node(made, unreal.MaterialExpressionScalarParameter, -800, 1600, parameter_name="Reach", default_value=2900.0, use_custom_primitive_data=True, primitive_data_index=0)}
+    taken = []
+    for name in names:
+        one = unreal.CustomInput()
+        one.set_editor_property("input_name", name)
+        taken.append(one)
+    sunk = node(made, unreal.MaterialExpressionCustom, -300, 1500, code=SINK, output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT3, inputs=taken)
+    for name, one in names.items():
+        join(one, "", sunk, name)
+    if not EDIT.connect_material_property(sunk, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET):
+        raise RuntimeError("M_Grass: the offset could not be connected")
     drawn = custom(made, GRASS, inputs, ("Through", unreal.CustomMaterialOutputType.CMOT_FLOAT3))
     finish(made, drawn, 0.0, 0.2, MP_SUBSURFACE_COLOR="Through")
 

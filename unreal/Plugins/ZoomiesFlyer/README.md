@@ -50,6 +50,8 @@ With the game's dev server on port 3000, from the repository's root:
 node tools/flyer/unreal/bake.cjs tools/flyer/unreal/jobs.json /tmp/bake
 python3 tools/flyer/unreal/pictures.py /tmp/bake /tmp/art/Textures
 python3 tools/flyer/unreal/export.py clips.json /tmp/art     # pip install bpy; also writes Core/FlyerPantsCage.h
+python3 tools/flyer/unreal/stitches.py /tmp/art/Textures/T_Flyer_Jacket_BC.png                                  # once each,
+python3 tools/flyer/unreal/leather.py /tmp/art/Textures/T_Flyer_Shoes_BC.png /tmp/art/Textures/T_Flyer_Shoes_N.png  # after pictures.py
 ```
 
 `clips.json` holds the moves recorded from the browser game. It is in `flyer-art.zip`. The five in the water are written by hand in `tools/flyer/unreal/swim.py`, and `FirstFallEyes`, `Dive` and `SuperheroLanding` in `drama.py`; to make only those, put `-` for `clips.json` and their names after the folder.

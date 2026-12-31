@@ -93,6 +93,8 @@ void AZoomiesTile::Open(TSharedRef<FPlace> InPlace)
 {
 	Place_ = InPlace;
 	Street = InPlace;
+	// The ground below shows the same place, until this one is finished.
+	SetActorHiddenInGame(true);
 	Blocks.SetNum(Across * Across);
 	const double Wide = InPlace->Wide / Across, High = InPlace->High / Across;
 	for (int32 I = 0; I < Blocks.Num(); I++) Blocks[I].Middle = FVector2D((I % Across + .5) * Wide - InPlace->Wide / 2, (I / Across + .5) * High - InPlace->High / 2);
@@ -247,9 +249,14 @@ int32 AZoomiesTile::WantsPhoto(const FVector& Player)
 	return Zoom;
 }
 
-bool AZoomiesTile::Stands() const
+bool AZoomiesTile::Stands(const FVector& Player) const
 {
-	return Place_ && Left == 0 && (Photo || FPlatformTime::Seconds() - Opened > 15.0);
+	if (!Place_ || Left > 0) return false;
+	if (Photo) return true;
+	// Without its photograph the ground is one plain green, which shows from above. Whoever is about to land needs the homes more.
+	const FVector Local = GetActorTransform().InverseTransformPosition(Player) / 100.0;
+	const bool bClose = FMath::Abs(Local.X) < Place_->Wide / 2 + 300.0 && FMath::Abs(Local.Y) < Place_->High / 2 + 300.0 && Local.Z - Place_->GroundAt(Local.X, -Local.Y) < 400.0;
+	return FPlatformTime::Seconds() - Opened > (bClose ? 20.0 : 120.0);
 }
 
 void AZoomiesTile::Wear(std::shared_ptr<const std::vector<uint8_t>> Pixels, int32 Size)

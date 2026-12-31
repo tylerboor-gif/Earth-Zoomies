@@ -1,6 +1,7 @@
 #include "KeptFiles.h"
 
 #include "Async/Async.h"
+#include "GroundThreads.h"
 #include "HAL/FileManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Guid.h"
@@ -21,7 +22,7 @@ void FKeptFiles::Get(const FString& Name, const FString& Url, FTake Take)
 
 void FKeptFiles::Get(const FString& Name, TFunction<void(TFunction<void(const FString& Url)>)> Find, FTake Take)
 {
-	Async(EAsyncExecution::ThreadPool, [Self = AsShared(), Path = FPaths::Combine(Folder, Name), Find = MoveTemp(Find), Take = MoveTemp(Take)]
+	GroundThreads::Do([Self = AsShared(), Path = FPaths::Combine(Folder, Name), Find = MoveTemp(Find), Take = MoveTemp(Take)]
 	{
 		if (Self->Downloads->IsStopped()) return;
 		TArray<uint8> File;
@@ -31,12 +32,12 @@ void FKeptFiles::Get(const FString& Name, TFunction<void(TFunction<void(const FS
 		{
 			if (Url.IsEmpty())
 			{
-				Async(EAsyncExecution::ThreadPool, [Take] { Take({}, true); });
+				GroundThreads::Do([Take] { Take({}, true); });
 				return;
 			}
 			Self->Downloads->Get(Url, [Self, Path, Take](int32 Status, const TArray<uint8>& Came)
 			{
-				Async(EAsyncExecution::ThreadPool, [Self, Path, Take, File = Status == 200 ? Came : TArray<uint8>()]
+				GroundThreads::Do([Self, Path, Take, File = Status == 200 ? Came : TArray<uint8>()]
 				{
 					if (Take(File, true) && !File.IsEmpty()) Self->Keep(Path, File);
 				});

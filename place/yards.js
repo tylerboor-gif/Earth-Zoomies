@@ -87,7 +87,27 @@ function partOf({ rings, ids, streets, wide }, side, x0, y0, width, height) {
     const xs = ring.map(([x]) => x), ys = ring.map(([, y]) => y), from = clamp(Math.floor(Math.min(...xs) - around), 0, width), to = clamp(Math.ceil(Math.max(...xs) + around), from, width)
     for (let y = Math.max(0, Math.floor(Math.min(...ys) - around)); y < Math.min(height, Math.max(...ys) + around); y++) homely.fill(0, y * width + from, y * width + to)
   }
-  return { all, homes, avenues, homely, metre, roads: Uint8Array.from(fillShapes(parts, width, height), value => value > .5 ? 1 : 0) }
+  // Sand is neither a lawn nor paving, and a large building keeps its roof: here the photograph shows it best.
+  const kept = new Uint8Array(width * height), layer = new VectorTile(new PbfReader(new Uint8Array(streets))).layers.landcover, sands = []
+  for (let i = 0; i < (layer?.length ?? 0); i++) {
+    const feature = layer.feature(i)
+    if (feature.type === 3 && feature.properties.class === 'sand') sands.push(feature.loadGeometry().map(ring => ring.map(({ x, y }) => place(x / layer.extent, y / layer.extent))))
+  }
+  for (const rings of [...sands, ...large.map(ring => [ring])]) stamp(kept, width, height, rings)
+  for (let i = 0; i < kept.length; i++) if (kept[i] > 127) homely[i] = 0
+  return { kept, all, homes, avenues, homely, metre, roads: Uint8Array.from(fillShapes(parts, width, height), value => value > .5 ? 1 : 0) }
+}
+
+/** Adds one shape with its holes to a mask, 0 to 255. */
+function stamp(mask, width, height, rings) {
+  const xs = rings[0].map(([x]) => x), ys = rings[0].map(([, y]) => y), left = clamp(Math.floor(Math.min(...xs)), 0, width), top = clamp(Math.floor(Math.min(...ys)), 0, height)
+  const wide = clamp(Math.ceil(Math.max(...xs)), left, width) - left, tall = clamp(Math.ceil(Math.max(...ys)), top, height) - top
+  if (!wide || !tall) return
+  const cover = fillRings(rings.map(ring => ring.map(([x, y]) => [x - left, y - top])), wide, tall)
+  for (let y = 0; y < tall; y++) for (let x = 0; x < wide; x++) {
+    const at = (y + top) * width + x + left
+    mask[at] = Math.max(mask[at], cover[y * wide + x])
+  }
 }
 
 /** Eaves hang over the walls, and footprints are never quite where the photograph has the house. */
@@ -151,7 +171,7 @@ export function clearYards({ size, pixels }, near, land) {
   let done = 0
   for (let j = 0; j < parts; j++) for (let i = 0; i < parts; i++) {
     const x0 = Math.max(0, i * share - rim), y0 = Math.max(0, j * share - rim), width = Math.min(side, (i + 1) * share + rim) - x0, height = Math.min(side, (j + 1) * share + rim) - y0
-    const { all, homes, avenues, homely, metre, roads } = partOf(land, side, x0, y0, width, height)
+    const { kept, all, homes, avenues, homely, metre, roads } = partOf(land, side, x0, y0, width, height)
     if (homes.length < 25) continue
     const image = new Uint8Array(width * height * 4), infrared = near && new Uint8Array(width * height)
     for (let y = 0; y < height; y++) {
@@ -189,7 +209,7 @@ export function clearYards({ size, pixels }, near, land) {
         }
       }
     }
-    lay(pixels, size, { ...map, gains, tones: roadTones({ image, roads, kind: map.kind, ...area }) }, { x0, y0, from, to })
+    lay(pixels, size, { ...map, kept, gains, tones: roadTones({ image, roads, kind: map.kind, ...area }) }, { x0, y0, from, to })
     for (const { ring } of homes) roof(pixels, size, ring, shifts.get(ring), { image, infrared, width, height }, { x0, y0 })
     done++
   }
@@ -253,7 +273,7 @@ function roof(pixels, size, ring, shift, { image, infrared, width, height }, { x
 }
 
 /** Puts the cleared ground into the photograph, and leaves alone what the photograph shows well. */
-function lay(pixels, size, { width, height, soft, hard, paved, kind, gains, tones }, { x0, y0, from, to }) {
+function lay(pixels, size, { kept, width, height, soft, hard, paved, kind, gains, tones }, { x0, y0, from, to }) {
   const w = width >> 1, h = height >> 1, colour = [0, 0, 0], own = [0, 0, 0]
   // How much of the photograph itself shows, softly from one kind of ground to the next.
   const grown = blur(Float32Array.from(kind, what => what === GROUND.growing ? .55 : what === GROUND.bare ? .35 : 0), width, height, 1), slabs = blur(Float32Array.from(kind, what => what === GROUND.paved ? .35 : 0), width, height, 1)
@@ -263,7 +283,8 @@ function lay(pixels, size, { width, height, soft, hard, paved, kind, gains, tone
     const u = clamp((x - .5) / 2, 0, w - 1.001), v = clamp((y - .5) / 2, 0, h - 1.001), ui = Math.floor(u), vi = Math.floor(v), gx = u - ui, gy = v - vi, m = (vi * w + ui) * 4
     const mix = (list, c) => (list[m + c] * (1 - gx) + list[m + 4 + c] * gx) * (1 - gy) + (list[m + w * 4 + c] * (1 - gx) + list[m + w * 4 + 4 + c] * gx) * gy
     const at = (Y * size + X) * 4, what = kind[Math.round(y) * width + Math.round(x)], pool = stone > .5 && mix(hard, 3) > 150
-    if (pool || what === GROUND.pool) continue
+    const change = 1 - (kept[k] * (1 - fx) * (1 - fy) + kept[k + 1] * fx * (1 - fy) + kept[k + width] * (1 - fx) * fy + kept[k + width + 1] * fx * fy) / 255
+    if (pool || what === GROUND.pool || change < .01) continue
     if (tones?.[Math.round(y) * width + Math.round(x)] > 0) {
       pixels[at] = pixels[at + 1] = pixels[at + 2] = tones[Math.round(y) * width + Math.round(x)]
       continue
@@ -278,6 +299,6 @@ function lay(pixels, size, { width, height, soft, hard, paved, kind, gains, tone
     // Paving is grey, and grass has to read as grass from close by too.
     for (let c = 0; c < 3; c++) colour[c] += (grey * [1.02, 1, .96][c] - colour[c]) * stone * .6
     const spot = Math.round(y) * width + Math.round(x), open = (1 - stone) * grown[spot] + stone * slabs[spot]
-    for (let c = 0; c < 3; c++) pixels[at + 2 - c] = clamp(colour[c] + (own[c] - colour[c]) * open, 0, 255)
+    for (let c = 0; c < 3; c++) pixels[at + 2 - c] = clamp(pixels[at + 2 - c] + (colour[c] + (own[c] - colour[c]) * open - pixels[at + 2 - c]) * change, 0, 255)
   }
 }

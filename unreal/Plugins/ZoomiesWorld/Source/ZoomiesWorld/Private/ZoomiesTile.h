@@ -48,7 +48,7 @@ public:
 	/** The zoom level of the photograph it should ask for now, or 0. */
 	int32 WantsPhoto(const FVector& Player);
 	/** Everything it opened with is drawn and solid, and it wears its photograph unless that takes too long. */
-	bool Stands() const;
+	bool Stands(const FVector& Player) const;
 	/** 0 to 1: how much of what it opened with is there. */
 	float HowFar() const { return All ? 1.f - static_cast<float>(Left) / static_cast<float>(All) : 0.f; }
 	/** A block that was asked for but never came may be asked for again. */

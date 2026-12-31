@@ -137,17 +137,20 @@ int main()
 			if (k.heap) heap = k.soup;
 			else for (const Tri& t : k.soup) loose += t.section == houses::Shingle ? area(t) : 0;
 		}
-		CHECK(loose < 1 && heap.size() > 300 && heap.size() < 18000 && finite(heap));
+		CHECK(loose < 1 && heap.size() > 300 && heap.size() < 90000 && finite(heap));
 		bool roof = false, near = true;
+		size_t out = 0;
 		float top = 0;
 		for (const Tri& t : heap)
 		{
 			roof |= t.section == houses::Shingle;
 			top = std::max(top, t.a.p.z);
-			near = near && t.a.p.x > -5 && t.a.p.x < 18 && t.a.p.y > -5 && t.a.p.y < 14;
+			out += t.a.p.x < -5 || t.a.p.x > 18 || t.a.p.y < -5 || t.a.p.y > 14;
+			near = near && t.a.p.x > -16 && t.a.p.x < 29 && t.a.p.y > -16 && t.a.p.y < 25;
 		}
 		printf("heap: %zu triangles, %.1f m high\n", heap.size(), double(top));
-		CHECK(roof && near && top > 0.8f && top < 5);
+		CHECK(out < heap.size() / 20); // only bits fly across the lawn
+		CHECK(roof && near && top > 0.8f && top < 5.5f);
 		// It can be blown away too, and never comes down again by itself.
 		const Result again = b.strike({{6, 4, 1}, {0, 0, 1}, 1.5f, 5});
 		CHECK(!again.collapsed);

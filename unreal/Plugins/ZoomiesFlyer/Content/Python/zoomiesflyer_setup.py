@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 7
+VERSION = 10
 ROOT = "/ZoomiesFlyer/Flyer"
 ART = Path(__file__).resolve().parents[2] / "Art"
 
@@ -93,8 +93,11 @@ class Builder:
         if not edit.connect_material_property(source, output, prop):
             raise RuntimeError(f"{self.material.get_name()}: could not set {prop}")
 
-    def picture(self, texture, name, kind, coordinates=None):
+    def picture(self, texture, name, kind, coordinates=None, softer=0):
         made = self.node(unreal.MaterialExpressionTextureSampleParameter2D, parameter_name=name, texture=texture, sampler_type=kind)
+        if softer:
+            made.set_editor_property("mip_value_mode", unreal.TextureMipValueMode.TMVM_MIP_BIAS)
+            made.set_editor_property("const_mip_value", softer)
         if coordinates:
             self.join(coordinates, made, "UVs")
         return made
@@ -133,7 +136,7 @@ class Builder:
 MORPH = Usage.MATUSAGE_MORPH_TARGETS
 
 
-def painted(textures, part, usages=(), weave=False, tint=None, **settings):
+def painted(textures, part, usages=(), weave=False, tint=None, relief=None, **settings):
     """Color, normal, and occlusion, roughness and metal from the painted pictures."""
     b = Builder(part, usages, **settings)
     color = b.picture(textures[f"{part}_BC"], "Color", Sampler.SAMPLERTYPE_COLOR)
@@ -141,14 +144,22 @@ def painted(textures, part, usages=(), weave=False, tint=None, **settings):
     surface = b.picture(textures[f"{part}_ORM"], "Surface", Sampler.SAMPLERTYPE_MASKS)
     if weave:
         # The threads themselves, from the scan. The second UV set runs along the cloth, one tile in 27 cm.
+        # Only for his own eyes: from a step away the threads are finer than the picture and drew rings on his shoulders.
+        away = b.node(unreal.MaterialExpressionSmoothStep, const_min=70, const_max=160)
+        b.join(b.node(unreal.MaterialExpressionPixelDepth), away, "Value")
+        near = b.node(unreal.MaterialExpressionOneMinus)
+        b.join(away, near)
         cloth = b.node(unreal.MaterialExpressionTextureCoordinate, coordinate_index=1)
-        threads = b.picture(textures["Weave_Mask"], "Weave", Sampler.SAMPLERTYPE_MASKS, cloth)
+        threads = b.picture(textures["Weave_Mask"], "Weave", Sampler.SAMPLERTYPE_MASKS, cloth, 1)
         lit = b.times(threads, b.number("WeaveBrightness", 2.5), "R")
         one = b.node(unreal.MaterialExpressionConstant, r=1.0)
-        color = b.times(color, b.blend(one, lit, b.number("WeaveContrast", .62)))
-        tilt = b.picture(textures["Weave_N"], "WeaveNormal", Sampler.SAMPLERTYPE_NORMAL, cloth)
+        color = b.times(color, b.blend(one, lit, b.times(near, b.number("WeaveContrast", .62))))
+        tilt = b.picture(textures["Weave_N"], "WeaveNormal", Sampler.SAMPLERTYPE_NORMAL, cloth, 1)
         flat = b.node(unreal.MaterialExpressionConstant3Vector, constant=unreal.LinearColor(1.5, 1.5, 0, 0))
-        normal = b.plus(normal, b.times(tilt, flat))
+        normal = b.plus(normal, b.times(b.times(tilt, flat), near))
+    if relief is not None:
+        smooth = b.node(unreal.MaterialExpressionConstant3Vector, constant=unreal.LinearColor(0, 0, 1, 0))
+        normal = b.blend(smooth, normal, b.number("Relief", relief))
     if tint:
         color = b.times(color, b.color("Tint", *tint))
     b.out(color, Property.MP_BASE_COLOR)
@@ -159,25 +170,21 @@ def painted(textures, part, usages=(), weave=False, tint=None, **settings):
     return b
 
 
-NEAR_HAIR = """
-float share = saturate((Depth - 8.0f) / 30.0f);
-if (share >= 1.0f) return Cover;
-return InterleavedGradientNoise(Parameters.SvPosition.xy, View.StateFrameIndexMod8) < 0.25f + 0.75f * share ? Cover : 0.0f;
-"""
-
-
 def make_materials(textures):
     made = {}
     for part in ("Jacket", "Collar"):
         made[part] = painted(textures, part, (MORPH,), weave=True, two_sided=True).done()
     # Soft cloth: a violet bloom where it turns away from you.
-    b = painted(textures, "Pants", tint=(.42, .74, .79), two_sided=True, shading_model=unreal.MaterialShadingModel.MSM_CLOTH)
+    b = painted(textures, "Pants", tint=(.37, .66, .72), two_sided=True, shading_model=unreal.MaterialShadingModel.MSM_CLOTH)
     b.out(b.color("Fuzz", .042, .018, .075), Property.MP_SUBSURFACE_COLOR)
     b.out(b.number("Cloth", .5), Property.MP_CUSTOM_DATA0)
     made["Pants"] = b.done()
-    made["Tee"] = painted(textures, "Tee", (MORPH,), two_sided=True).done()
+    # Washed cotton. With all of the picture's relief and a common shine, black cloth looks like latex in the sun.
+    b = painted(textures, "Tee", (MORPH,), tint=(1.7, 1.65, 1.6), relief=.35, two_sided=True)
+    b.out(b.number("Specular", .15), Property.MP_SPECULAR)
+    made["Tee"] = b.done()
     made["Shoes"] = painted(textures, "Shoes", (MORPH,)).done()
-    made["Skin"] = painted(textures, "Skin", (MORPH,), tint=(.90, .92, 1.15), shading_model=unreal.MaterialShadingModel.MSM_SUBSURFACE_PROFILE).done()
+    made["Skin"] = painted(textures, "Skin", (MORPH,), tint=(.85, .91, 1.22), shading_model=unreal.MaterialShadingModel.MSM_SUBSURFACE_PROFILE).done()
 
     # LaserGlow, 0 to 1, lights the irises. Undoing the exposure keeps them as bright at noon as at night.
     b = painted(textures, "Eyes", (MORPH,))
@@ -187,10 +194,11 @@ def make_materials(textures):
     b.out(b.times(glow, b.color("LaserColor", 1.0, .06, .02)), Property.MP_EMISSIVE_COLOR)
     made["Eyes"] = b.done()
 
-    for part in ("Brows", "Lashes"):
-        b = Builder(part, (MORPH,), two_sided=True, blend_mode=unreal.BlendMode.BLEND_MASKED, opacity_mask_clip_value=.3)
+    # Only the thicker hairs of the brows and a lighter brown, or they turn into two black bars.
+    for part, clip, light in (("Brows", .52, 2.2), ("Lashes", .3, 1.0)):
+        b = Builder(part, (MORPH,), two_sided=True, blend_mode=unreal.BlendMode.BLEND_MASKED, opacity_mask_clip_value=clip)
         hairs = b.picture(textures[f"{part}_BC"], "Color", Sampler.SAMPLERTYPE_COLOR)
-        b.out(hairs, Property.MP_BASE_COLOR)
+        b.out(b.times(hairs, b.number("Light", light)), Property.MP_BASE_COLOR)
         b.out(hairs, Property.MP_OPACITY_MASK, "A")
         b.out(b.number("Roughness", .85), Property.MP_ROUGHNESS)
         made[part] = b.done()
@@ -225,16 +233,7 @@ def make_materials(textures):
     # And the normal as the way the strand runs, toward the root. The sign undoes the flip on back faces.
     strand = b.node(unreal.MaterialExpressionConstant3Vector, constant=unreal.LinearColor(0, -1, 0, 0))
     b.out(b.times(strand, b.node(unreal.MaterialExpressionTwoSidedSign)), Property.MP_NORMAL)
-    # Strands blown past his own eyes thin out to a haze within a forearm's length of the camera.
-    inputs = []
-    for name in ("Cover", "Depth"):
-        pin = unreal.CustomInput()
-        pin.set_editor_property("input_name", name)
-        inputs.append(pin)
-    near = b.node(unreal.MaterialExpressionCustom, code=NEAR_HAIR, inputs=inputs, output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT1)
-    b.join(locks, near, "Cover", "A")
-    b.join(b.node(unreal.MaterialExpressionPixelDepth), near, "Depth")
-    b.out(near, Property.MP_OPACITY_MASK)
+    b.out(locks, Property.MP_OPACITY_MASK, "A")
     made["Hair"] = b.done()
     make_chute()
     return made

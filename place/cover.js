@@ -1,14 +1,28 @@
+import { VectorTile } from '@mapbox/vector-tile'
+import { PbfReader } from 'pbf'
 import { fillShapes as fillConvex } from '../src/yards/outline.js'
 
-// The map of where grass grows, so many dots to a side of a tile, one bit each, north-west first.
-export const DOTS = 2048
+// What the street map says about a tile, so many dots to a side, and the finer map of where grass grows, one bit a dot, north-west first.
+export const DOTS = 2048, FINE = 4096
 /** The dots that streets, walks and drives cover, in the same form. meshes: metres from the middle of the tile. */
 export function stoneOf(meshes, wide, deep) {
   const shapes = []
-  for (const { position, indices } of meshes) for (let i = 0; i < indices.length; i += 3) shapes.push([0, 1, 2].map(k => { const at = indices[i + k] * 3; return [(position[at] / wide + .5) * DOTS, (.5 - position[at + 1] / deep) * DOTS] }))
-  const bits = new Uint8Array(DOTS * DOTS / 8)
-  fillConvex(shapes, DOTS, DOTS).forEach((share, k) => { if (share > .12) bits[k >> 3] |= 1 << (k & 7) })
+  for (const { position, indices } of meshes) for (let i = 0; i < indices.length; i += 3) shapes.push([0, 1, 2].map(k => { const at = indices[i + k] * 3; return [(position[at] / wide + .5) * FINE, (.5 - position[at + 1] / deep) * FINE] }))
+  const bits = new Uint8Array(FINE * FINE / 8)
+  fillConvex(shapes, FINE, FINE).forEach((share, k) => { if (share > .3) bits[k >> 3] |= 1 << (k & 7) })
   return bits
+}
+
+/** Tells whether a spot, across and down the tile from 0 to 1, is sand. */
+export function sandOf(streets) {
+  const size = 256, shapes = [], layer = streets?.byteLength ?? streets?.length ? new VectorTile(new PbfReader(new Uint8Array(streets))).layers.landcover : undefined
+  for (let i = 0; i < (layer?.length ?? 0); i++) {
+    const feature = layer.feature(i)
+    if (feature.type === 3 && feature.properties.class === 'sand') shapes.push(feature.loadGeometry().map(ring => ring.map(({ x, y }) => [x / layer.extent * size, y / layer.extent * size])))
+  }
+  if (!shapes.length) return () => false
+  const cover = fillShapes(shapes, size), last = value => Math.max(0, Math.min(size - 1, Math.floor(value * size)))
+  return (u, v) => cover[last(v) * size + last(u)] > 127
 }
 
 /** Fills shapes that may lie over each other, each a list of rings with its holes. Returns how much of each pixel is covered, 0 to 255. */

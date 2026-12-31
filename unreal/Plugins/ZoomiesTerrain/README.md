@@ -17,6 +17,8 @@ Real hills and mountains for the whole Earth, without any key.
 - `Content/Python/ZoomiesTerrain_setup.py` makes `M_RealGround`, which draws the photo and lets the water move. Any other material would show the water as see-through.
 - `MatchPhoto` gives a photo of the homes the same colours, so that their tiles don't stand out.
 
+From space the material also shows clouds (`Art/T_CloudsFromSpace.jpg`: NASA GIBS, VIIRS, one day of 2026, minus how bright the ground there usually is), fading in from 60 to 700 km and open around the landing place. `Art/T_Stars.png` holds the real stars of the Yale Bright Star Catalogue. `Tools/make_space.py` made both. Where our homes have better ground, `MPC_Space` also holds the corners of up to 16 holes (`UZoomiesHoles` in the game's own code writes them), and the material leaves the ground out there. Don't go back to Cesium's polygon overlay: every change of it makes all of the ground wait, and the land blinks out. `MPC_Space` tells the material where the middle of the Earth is; `AZoomiesGlobe::PlaceEarth` sets it whenever the origin moves.
+
 ## Water
 
 `FindWater(Lon, Lat)` says at once whether a spot is land, sea, lake or river, how high the water stands and how far the shore is. `LookAhead(Lon, Lat, Metres)` loads what lies ahead. Both work with Google's ground too, because they read OpenStreetMap (OpenFreeMap tiles, zoom 14), never Google's pictures.
@@ -29,6 +31,7 @@ Real hills and mountains for the whole Earth, without any key.
 ## Good to know
 
 - The server listens on 127.0.0.1 only, on a port that the system picks, under a random name. If it can't start, `GetUrl()` is empty and the globe stays smooth.
+- All work runs on threads of its own (`GroundThreads`). In the line that all of Unreal shares, steps of 20 ms waited up to 1.6 s each behind the homes.
 - Never write a tile's number or a coordinate to the log. Players send it to others. Unreal logs the address of a request that times out, so downloads are called off by our own timer.
 - Where a picture doesn't come, coarser ground stands in for 30 seconds, in the end sea level. Cesium leaves a hole where a tile fails, so the server always answers.
 - Heights come from zoom 14, about 10 m apart, read exactly like `groundOf` in `place/builder.js`. The built terraces in `src/level-ground.js` are repeated in `Terrain.cpp`: change both.

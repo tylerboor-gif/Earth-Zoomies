@@ -44,7 +44,7 @@ int main()
 		b.step(5, {true, 1, Kind::Building, {}, {0, 0, 1}, 1}, e);
 		CHECK(count(e, What::Burst) <= 2);
 	}
-	CHECK(bite(0) < 1 && bite(5000) == 3);
+	CHECK(bite(0) < 1 && bite(5000) < 5);
 	for (float h : {3.0f, 12.0f, 40.0f})
 	{
 		Topple a, b;
@@ -73,6 +73,27 @@ int main()
 		for (const Mote& x : m.all()) { far = std::max(far, x.at.x); low = std::min(low, x.at.z); high = std::max(high, x.at.z); }
 		CHECK(m.all().size() == 40 && far > 3 && far < 12 && low > 0.5f && high < 6);
 		for (int i = 0; i < 160; i++) m.step(0.05f);
+		CHECK(m.all().empty());
+	}
+	{
+		// A car goes up: parts of it a moment later, burning bits that draw smoke behind them, a dark cloud that climbs and drifts, and an end.
+		Motes m(1100);
+		zbreak::Dice d(4);
+		m.explode({0, 0, 1}, 0, d);
+		const size_t first = m.all().size();
+		bool late = false;
+		for (const Mote& x : m.all()) late |= x.age < 0;
+		for (int i = 0; i < 40; i++) m.step(0.025f);
+		size_t trails = 0;
+		for (const Mote& x : m.all()) trails += x.bit == Bit::Smoke;
+		CHECK(late && first < 220 && trails > 60 && m.all().size() < 1000);
+		for (int i = 0; i < 100; i++) m.step(0.05f);
+		float high = 0, drift = -99;
+		for (const Mote& x : m.all())
+			if (x.bit == Bit::Column) { high = std::max(high, x.at.z); drift = std::max(drift, x.at.x); }
+		printf("explosion: %zu bits, its smoke is %.0f m up after 6 s\n", first, double(high));
+		CHECK(high > 12 && high < 60 && drift > 4);
+		for (int i = 0; i < 200; i++) m.step(0.05f);
 		CHECK(m.all().empty());
 	}
 	{

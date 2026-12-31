@@ -6,7 +6,7 @@ namespace zbeam
 {
 using namespace zbreak;
 
-float bite(float distance) { return std::clamp(0.9f + distance * 0.005f, 0.9f, 3.0f); }
+float bite(float distance) { return std::clamp(0.9f + distance * 0.006f, 0.9f, 4.2f); }
 
 void Brain::reset()
 {
@@ -122,24 +122,90 @@ void Motes::burst(Bit bit, int count, V3 at, V3 along, float force, float floor,
 		case Bit::Flame: m.life = d.in(0.8f, 1.4f); m.size = d.in(2, 3); break;
 		case Bit::Dust: m.life = d.in(4.5f, 9); m.size = d.in(3.6f, 6.4f); break;
 		case Bit::Blast: m.life = d.in(2.2f, 2.8f); m.size = d.in(9, 11); break;
+		case Bit::Column: m.life = d.in(9, 14); m.size = d.in(2.2f, 3.2f); m.grow = d.in(3.2f, 4.6f); break;
+		case Bit::Billow: m.life = d.in(9, 17); m.size = d.in(5, 8); m.grow = d.in(1.7f, 2.6f); break;
+		case Bit::Ember: m.life = d.in(1.5f, 4.5f); m.size = d.in(0.012f, 0.03f); break;
 		}
 		if (cloud)
 		{
-			m.speed = m.speed * (bit == Bit::Dust ? 1 : bit == Bit::Blast ? 0.05f : 0.3f);
+			m.speed = m.speed * (bit == Bit::Dust || bit == Bit::Billow ? 1 : bit == Bit::Blast ? 0.05f : 0.3f);
 			m.size *= scale;
 		}
 		add(m);
 	}
 }
 
+void Motes::explode(V3 at, float floor, Dice& d, float scale)
+{
+	const V3 up{0, 0, 1};
+	const auto one = [&](Bit bit, V3 from, V3 speed, float size, float life, float late) -> Mote {
+		Mote m;
+		m.bit = bit;
+		m.at = from;
+		m.speed = speed;
+		m.size = size * scale;
+		m.life = life;
+		m.age = -late;
+		m.floor = floor;
+		m.turn = d.in(-3.14159f, 3.14159f);
+		return m;
+	};
+	const auto dome = [&] { V3 v = unit({d.in(-1, 1), d.in(-1, 1), d.in(-0.1f, 1)}); return v; };
+	add(one(Bit::Blast, at + up * (1.7f * scale), up * 2, d.in(7.5f, 9), d.in(2.1f, 2.6f), 0));
+	for (int i = 0; i < 7; i++)
+	{
+		const V3 way = dome();
+		add(one(Bit::Blast, at + way * (d.in(0.8f, 2.6f) * scale) + up * (0.9f * scale), way * d.in(1, 5), d.in(3, 6.2f), d.in(1.2f, 2.3f), d.in(0, 0.22f)));
+	}
+	for (int i = 0; i < 13; i++)
+	{
+		const V3 way = unit(dome() + up * 0.35f);
+		Mote m = one(Bit::Grit, at + way, way * (d.in(9, 21) * std::sqrt(scale)), d.in(0.07f, 0.16f), d.in(1.6f, 3), 0);
+		m.trail = 0.02f;
+		add(m);
+	}
+	for (int i = 0; i < 11; i++)
+	{
+		Mote m = one(Bit::Column, at + V3{d.in(-1.6f, 1.6f), d.in(-1.6f, 1.6f), d.in(1.5f, 4)} * scale, up * d.in(4, 9), d.in(3, 4.6f), d.in(6, 12), d.in(0.25f, 1.5f));
+		m.grow = d.in(2, 3.4f);
+		add(m);
+	}
+	for (int i = 0; i < 16; i++)
+	{
+		const float a = (float(i) + d.in(0, 1)) * 0.3927f;
+		const V3 way{std::cos(a), std::sin(a), 0.04f};
+		Mote m = one(Bit::Dust, V3{at.x, at.y, std::max(floor, at.z - 2 * scale)} + way * (1.5f * scale), way * d.in(9, 17), d.in(2.6f, 4), d.in(2.5f, 5), 0);
+		m.grow = 1.8f;
+		add(m);
+	}
+	burst(Bit::Spark, 60, at, up, 24, floor, d, scale);
+	burst(Bit::Ember, 40, at + up * scale, up, 9, floor, d, scale);
+}
+
 void Motes::step(float dt)
 {
 	dt = std::clamp(dt, 0.0f, 0.1f);
+	std::vector<Mote> left;
 	for (Mote& m : list)
 	{
 		m.age += dt;
+		if (m.age < 0) continue;
+		if (m.trail >= 0 && m.age < m.life * 0.8f && (m.trail -= dt) <= 0)
+		{
+			m.trail = 0.035f;
+			Mote s;
+			s.bit = Bit::Smoke;
+			s.at = m.at;
+			s.speed = m.speed * 0.08f;
+			s.life = 1.1f + 1.3f * (1 - m.age / m.life);
+			s.size = 0.5f + m.size * 5;
+			s.grow = 2.4f;
+			s.floor = m.floor;
+			s.turn = m.at.x * 7 + m.at.z * 13;
+			left.push_back(s);
+		}
 		const bool cloud = soft(m.bit);
-		const float drag = std::exp(-(cloud ? 1.6f : 0.3f) * dt);
+		const float drag = std::exp(-(cloud || m.bit == Bit::Ember ? 1.6f : 0.3f) * dt);
 		m.speed = m.speed * drag;
 		float lift = -9.81f;
 		switch (m.bit)
@@ -149,19 +215,29 @@ void Motes::step(float dt)
 		case Bit::Steam: lift = 2.5f; break;
 		case Bit::Dust: lift = 0.12f; break;
 		case Bit::Blast: lift = 1; break;
+		case Bit::Column: lift = 4.2f - 1.8f * std::min(1.0f, m.age / m.life); break; // cools as it climbs
+		case Bit::Billow: lift = 0.5f * (1 - 1.6f * m.age / m.life); break; // up, then it settles
+		case Bit::Ember: lift = 2.6f * std::sin(m.age * 3 + m.turn * 5) + 1.9f; break;
 		default: break;
+		}
+		if (cloud || m.bit == Bit::Ember)
+		{
+			const float carried = (1 - std::exp(-1.6f * dt)) * (m.bit == Bit::Dust || m.bit == Bit::Flame || m.bit == Bit::Blast ? 0.35f : 1.0f);
+			m.speed.x += wind.x * carried;
+			m.speed.y += wind.y * carried;
 		}
 		m.speed.z += lift * dt;
 		m.at = m.at + m.speed * dt;
 		// Dust rolls along the ground instead of into it.
-		const float least = m.floor + (m.bit == Bit::Dust ? m.size * 0.22f : 0);
-		if (m.at.z < least && (!cloud || m.bit == Bit::Dust))
+		const float least = m.floor + (m.bit == Bit::Dust || m.bit == Bit::Billow ? m.size * 0.22f : 0);
+		if (m.at.z < least && (!cloud || m.bit == Bit::Dust || m.bit == Bit::Billow))
 		{
 			m.at.z = least;
 			m.speed = cloud ? V3{m.speed.x, m.speed.y, 0} : V3{m.speed.x * 0.6f, m.speed.y * 0.6f, std::fabs(m.speed.z) * 0.3f};
 		}
 	}
 	list.erase(std::remove_if(list.begin(), list.end(), [](const Mote& m) { return m.age >= m.life; }), list.end());
+	for (const Mote& m : left) add(m);
 }
 
 void Motes::shift(V3 by)
