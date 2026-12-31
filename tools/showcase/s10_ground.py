@@ -75,6 +75,9 @@ def one(ij):
     i,j=ij; T=box(-EXT+i*64,EXT-(j+1)*64,-EXT+(i+1)*64,EXT-j*64); m=Mesh(); R,C,W_=_S['R'],_S['C'],_S['W']; Tb=T
     cl=lambda g:shapely.intersection(shapely.set_precision(g.intersection(T.buffer(1)),1e-4),T)
     R1=cl(_S['Ri']); lay(m,'asphalt','foundation',R1,F['zr'],5.,1.6,c=[1,1,1,1.])
+    for k in _S['MT'].query(T):
+        q=_S['M'][k]
+        if T.contains(q.centroid): lay(m,'paint','detail',shapely.intersection(q,_S['Ri']),F['zr'],3.,1.2,c=[*[_S['Mc'][k]]*3,1.],dz=.015)
     S=T.difference(shapely.union_all([cl(_S['Ro']),cl(_S['Ci'])])); lay(m,'soil','foundation',S,_S['soil'],4.,1.6,c=[1,1,1,1.])
     for q in polys(cl(C),.05): 
         lay(m,'concrete','foundation',q,F['zc'],4.,1.2,uv=cuv,c=lambda v:np.c_[np.tile([.95,.94,.90],(len(v),1)),np.clip(at(F['dR'],v)/25.,0,.98)])
@@ -98,6 +101,7 @@ def one(ij):
 def prepare():
     q=pickle.load(open(O+'plan.pkl','rb')); R,C=q['R'].simplify(.03),q['C'].simplify(.05); C=unary_union([Polygon(a.exterior,[h for h in a.interiors if Polygon(h).area>.5]) for a in polys(C,1.5)]); W=areas(F['water'],2.2,.4).difference(R.buffer(.6)).difference(C.buffer(.05))
     Ro=R.buffer(.12); C=C.difference(R.buffer(.13)).buffer(-.05,join_style='mitre').buffer(.05,join_style='mitre').simplify(.04); _S.update(R=R,Ri=R.buffer(-.5),Ro=Ro,C=C,Ci=C.buffer(-.1),W=W.buffer(.35))
+    M=pickle.load(open(O+'marks.pkl','rb')); e=np.c_[np.cos(M[:,4]),np.sin(M[:,4])]; o=np.c_[-e[:,1],e[:,0]]; _S['M']=[Polygon([p[:2]+d*p[2]*a+n*p[3]*b for a,b in ((-1,-1),(1,-1),(1,1),(-1,1))]) for p,d,n in zip(M,e,o)]; _S['MT']=shapely.STRtree(_S['M']); _S['Mc']=np.where(M[:,5]==2,.66,.8)
     lv=F['level']; wd=cv2.distanceTransform(F['water'].astype(np.uint8),cv2.DIST_L2,5)*r; bl=cv2.dilate(np.nan_to_num(lv,nan=-1e4),np.ones((7,7))); s=np.where(bl>-1e3,np.where(wd>0,np.minimum(F['soil'],bl-.1-1.6*np.clip(wd/5,0,1)),F['soil']),F['soil']); _S['soil']=cv2.GaussianBlur(s.astype(np.float32),(0,0),.8); _S['soil'][wd<=0]=F['soil'][wd<=0]
     n,l,st,_=cv2.connectedComponentsWithStats(F['water'].astype(np.uint8)); ar=st[:,4]*r*r
     def lev(q):

@@ -26,6 +26,13 @@ namespace
 	// For the robot player: 0 while the area is being put up.
 	TAutoConsoleVariable<int32> Ready(TEXT("zoomies.TestAreaReady"), 1, TEXT("0 while the test area is still being put up"));
 
+	/** Wind only close to the eye, and the shadows of what moves stay as they are: drawing them again each frame would cost more than the wind. */
+	void Sway(UStaticMeshComponent& Component, int32 Reach)
+	{
+		Component.SetWorldPositionOffsetDisableDistance(Reach);
+		Component.ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Rigid;
+	}
+
 	FString PathOf(const FString& Model) { return FString::Printf(TEXT("%s/%s.%s"), Folder, *Model, *Model); }
 }
 
@@ -52,6 +59,7 @@ void AShowcaseArea::Begin(TSharedRef<const FShowcaseLayout> InLayout, const FStr
 	Waiting.SetNum(Layout->Groups.Num());
 	for (int32 I = 0; I < Waiting.Num(); I++) Waiting[I] = I;
 	Ready->Set(0);
+	if (UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this)) Events->OnCrater.AddUObject(this, &AShowcaseArea::Flatten);
 	TSet<FSoftObjectPath> Paths;
 	for (const FShowcaseLayout::FGroup& Group : Layout->Groups) Paths.Add(FSoftObjectPath(PathOf(Group.Model)));
 	for (const TCHAR* const Blades : { TEXT("Lawn"), TEXT("Rough") }) Paths.Add(FSoftObjectPath(PathOf(Blades)));
@@ -138,6 +146,7 @@ void AShowcaseArea::Stand(int32 Index)
 	Component->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
 	Component->bAffectDistanceFieldLighting = true;
 	if (Group.Reach > 0.0f) Component->SetCullDistance(Group.Reach);
+	if (Group.Kind == EKind::Tree) Sway(*Component, 4000);
 	if (Group.Kind == EKind::House || Group.Kind == EKind::Tree || Group.Kind == EKind::Car)
 	{
 		Component->ComponentTags.Add(UZoomiesBreakableComponent::Tag);
@@ -212,6 +221,19 @@ void AShowcaseArea::Grow()
 	}
 }
 
+void AShowcaseArea::Flatten(const FVector& Where, float Radius)
+{
+	const FVector At = GetActorTransform().InverseTransformPosition(Where);
+	const double Half = Layout->Side * Layout->Cell * 0.5, Size = PatchCells * Layout->Cell;
+	if (FMath::Abs(At.X) > Half || FMath::Abs(At.Y) > Half) return;
+	Craters.Emplace(At.X, At.Y, Radius);
+	const auto On = [&](double V) { return FMath::FloorToInt((V + Half) / Size); };
+	for (int32 Y = On(At.Y - Radius); Y <= On(At.Y + Radius); Y++) for (int32 X = On(At.X - Radius); X <= On(At.X + Radius); X++)
+	{
+		if (const int32* const Patch = Sown.Find(FIntPoint(X, Y))) Sow(Patches[*Patch], FIntPoint(X, Y));
+	}
+}
+
 void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
 {
 	Patch.At = At;
@@ -225,6 +247,8 @@ void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
 		const uint8 Kind = Layout->Growth[Cell];
 		if (Kind != 1 && Kind != 2) continue;
 		const uint32 Luck = HashCombineFast(::GetTypeHash(I), ::GetTypeHash(J));
+		const FVector2D Spot((I + 0.5) * Layout->Cell - Half, (J + 0.5) * Layout->Cell - Half);
+		if (Craters.ContainsByPredicate([&](const FVector& One) { return FVector2D::DistSquared(Spot, FVector2D(One)) < One.Z * One.Z; })) continue;
 		const float Z = Layout->Heights[Cell];
 		// Lean with the ground.
 		const float East = I + 1 < Side ? Layout->Heights[Cell + 1] - Z : 0.0f, South = J + 1 < Side ? Layout->Heights[Cell + Side] - Z : 0.0f;
@@ -235,7 +259,8 @@ void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
 		const int32 Set = Kind - 1;
 		Places[Set].Emplace(Turn, FVector((I + 0.5f + Aside * 0.3f) * Layout->Cell - Half, (J + 0.5f + Along * 0.3f) * Layout->Cell - Half, Z), FVector(1.15, 1.15, 0.8 + 0.4 * ((Luck >> 8) & 255) / 255.0));
 		const FColor Tint = Layout->Tints[Cell];
-		Data[Set].Append({ Tint.R / 255.0f, Tint.G / 255.0f, Tint.B / 255.0f });
+		// The last one: how far downwind it stands, in metres, so that gusts run over the lawn.
+		Data[Set].Append({ Tint.R / 255.0f, Tint.G / 255.0f, Tint.B / 255.0f, float(Spot.X * 0.0086 + Spot.Y * 0.0051) });
 	}
 	static const TCHAR* const Names[2] = { TEXT("Lawn"), TEXT("Rough") };
 	for (int32 Set = 0; Set < 2; Set++)
@@ -259,14 +284,15 @@ void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
 			Blades->SetCanEverAffectNavigation(false);
 			Blades->bAffectDistanceFieldLighting = false;
 			Blades->bAffectDynamicIndirectLighting = false;
-			Blades->SetNumCustomDataFloats(3);
+			Blades->SetNumCustomDataFloats(4);
+			Sway(*Blades, 2500);
 			Blades->SetCullDistance((PatchReach + 0.5f) * PatchCells * Layout->Cell);
 			Blades->RegisterComponent();
 			Patch.Blades[Set] = Blades;
 		}
 		Blades->ClearInstances();
 		Blades->AddInstances(Places[Set], false);
-		for (int32 I = 0; I < Places[Set].Num(); I++) Blades->SetCustomData(I, MakeArrayView(&Data[Set][I * 3], 3));
+		for (int32 I = 0; I < Places[Set].Num(); I++) Blades->SetCustomData(I, MakeArrayView(&Data[Set][I * 4], 4));
 		Blades->MarkRenderInstancesDirty();
 	}
 }
@@ -277,7 +303,11 @@ void AShowcaseArea::EndPlay(const EEndPlayReason::Type Reason)
 	Ready->Set(1);
 	TArray<uint64> Keys;
 	HouseByKey.GetKeys(Keys);
-	if (UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this); Events && bReady) Events->TargetsUnloaded(Keys);
+	if (UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this); Events)
+	{
+		Events->OnCrater.RemoveAll(this);
+		if (bReady) Events->TargetsUnloaded(Keys);
+	}
 	Super::EndPlay(Reason);
 }
 

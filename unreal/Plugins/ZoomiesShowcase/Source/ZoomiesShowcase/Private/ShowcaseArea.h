@@ -44,6 +44,7 @@ private:
 	void Stand(int32 Index);
 	void Grow();
 	void Sow(FPatch& Patch, FIntPoint At);
+	void Flatten(const FVector& Where, float Radius);
 	uint64 KeyOf(int32 Group, int32 Copy) const { return (uint64(0x5a53) << 48) | (uint64(Group + 1) << 24) | uint64(Copy + 1); }
 
 	TSharedPtr<const FShowcaseLayout> Layout;
@@ -58,6 +59,7 @@ private:
 	TSet<uint64> Asked;
 	TArray<FPatch> Patches;
 	TMap<FIntPoint, int32> Sown;
+	TArray<FVector> Craters; // where no grass grows: X, Y, and how far
 	FIntPoint Centre = FIntPoint(MAX_int32, MAX_int32);
 	TArray<int32> Waiting; // groups not put up yet
 	float Told = 10.0f;
