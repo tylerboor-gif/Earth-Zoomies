@@ -4,7 +4,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 7
+VERSION = 9
 MATERIALS = "/ZoomiesLaser/Materials"
 SOUNDS = "/ZoomiesLaser/Sounds"
 EFFECTS = "/ZoomiesLaser/Effects"
@@ -87,14 +87,18 @@ for (int J = 0; J < 4; J++)
 		Middle = max(Middle, saturate(Near * 1.8f - 0.3f));
 	}
 }
-Base = lerp(Base, 0.014f + 0.022f * Shape.z, Burnt * 0.95f);
 float4 Spots[4] = { SpotA, SpotB, SpotC, SpotD };
 float Hot = 0;
 for (int I = 0; I < 4; I++)
 {
-	Hot = max(Hot, Heat[I] * saturate(1.5f - distance(At, Spots[I].xyz) / max(Spots[I].w, 1.0f)));
+	float Reach = distance(At, Spots[I].xyz) / max(Spots[I].w, 1.0f);
+	Hot = max(Hot, Heat[I] * saturate(1.0f - abs(Reach - 0.95f) * 2.2f));
+	// The beam leaves everything around the cut black.
+	Burnt = max(Burnt, Spots[I].w > 1.0f ? saturate((1.55f - Reach) * 1.8f + (Patch - 0.6f) * 1.2f) : 0.0f);
 }
-Hot *= 0.35f + 0.5f * Patch + 0.4f * Shape.z;
+Base = lerp(Base, 0.014f + 0.022f * Shape.z, Burnt * 0.92f);
+// Narrow veins of it, in the splinters and cracks, not a coat of paint.
+Hot *= saturate((1.0f - Shape.z) * 1.5f - 0.25f) * saturate(Patch * 2.4f - 0.7f) * 0.8f;
 // Coals in the cracks, breathing.
 float Breath = 0.6f + 0.4f * sin(Now * 1.9f + Patch * 23.0f + At.x * 0.02f);
 Hot = max(Hot, Middle * Burnt * saturate(1.0f - Shape.z * 1.9f) * Breath * 0.62f);
@@ -215,7 +219,12 @@ class Graph:
 
 
 # A beam looks equally thin near and far: each end of the tube is as wide as its distance from the eye asks for.
-WIDE = "return Out * Glow * (Near + Away * Far);"
+# Its length comes this way too: a mesh stretched to half a kilometre and a hair wide is too much for the way Unreal packs a scale.
+WIDE = """float3 Along = normalize(Axis);
+float Move = (At.z + 50.0f) * 0.01f * (Long - 100.0f);
+float3 Side = Turned - Along * dot(Turned, Along);
+float Away = length(Seen + Along * Move);
+return Along * Move + Side * (Glow * (Near + Away * Far) * 0.02f - 1.0f);"""
 
 # Bright along its middle, seen from any side, even along it. The caps at its ends are left out.
 SOFT = """float3 Along = normalize(Axis);
@@ -227,12 +236,14 @@ return pow(Side, 4.0f) * (abs(dot(Out, Along)) < 0.7f ? 1.0f : 0.0f);"""
 def beam(name, rgb, strength, blend, near, far):
     g = Graph(name, shading_model=unreal.MaterialShadingModel.MSM_UNLIT, blend_mode=blend)
     glow = g.node("ScalarParameter", parameter_name="Glow", default_value=0.0, use_custom_primitive_data=True, primitive_data_index=0)
-    away = g.node("Distance", {"A": g.node("WorldPosition"), "B": g.node("CameraPositionWS")})
-    out = g.node("VertexNormalWS")
-    g.out(MP.MP_WORLD_POSITION_OFFSET, g.code(WIDE, 3, Out=out, Glow=glow, Away=away, Near=g.number(near), Far=g.number(far)))
+    long = g.node("ScalarParameter", parameter_name="Long", default_value=100.0, use_custom_primitive_data=True, primitive_data_index=1)
+    turned = dict(transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_LOCAL, transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD)
+    at, out = g.node("LocalPosition"), g.node("VertexNormalWS")
+    axis = g.node("Transform", {"": g.color(0, 0, 1)}, **turned)
+    seen = g.node("Subtract", {"A": g.node("WorldPosition"), "B": g.node("CameraPositionWS")})
+    g.out(MP.MP_WORLD_POSITION_OFFSET, g.code(WIDE, 3, At=at, Turned=g.node("Transform", {"": at}, **turned), Axis=axis, Seen=seen, Glow=glow, Long=long,
+                                              Near=g.number(near), Far=g.number(far)))
     if blend == unreal.BlendMode.BLEND_ADDITIVE:
-        axis = g.node("Transform", {"": g.color(0, 0, 1)}, transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_LOCAL,
-                      transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD)
         g.out(MP.MP_OPACITY, g.code(SOFT, 1, Out=out, Axis=axis, View=g.node("CameraVectorWS")))
     g.out(MP.MP_EMISSIVE_COLOR, g.glow(g.times(g.color(*rgb), strength)))
     g.done()

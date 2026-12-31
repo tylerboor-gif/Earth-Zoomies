@@ -617,8 +617,9 @@ void AZoomiesEffects::Tick(float DeltaTime)
 		}
 		if (Fire.SmokeWait <= 0.f)
 		{
-			Fire.SmokeWait = Dice.in(0.3f, 0.5f);
-			Throw(zbeam::Bit::Column, 1, At + FVector(Dice.in(-60.f, 60.f), Dice.in(-60.f, 60.f), 120.0 * Size), FVector::UpVector, 6.f, FMath::Max(0.45f, Size));
+			// Close enough together to read as one column.
+			Fire.SmokeWait = Dice.in(0.22f, 0.34f) * FMath::Max(1.f, Fires.Num() / 7.f);
+			Throw(zbeam::Bit::Column, 1, At + FVector(Dice.in(-70.f, 70.f), Dice.in(-70.f, 70.f), 120.0 * Size), FVector::UpVector, 3.5f, FMath::Max(0.45f, Size));
 		}
 	}
 	// The three fires nearest to the camera light what is around them.
@@ -817,12 +818,13 @@ void AZoomiesEffects::DrawMotes()
 			Size *= (0.6f + 0.5f * FMath::Sqrt(Age)) * (1.f + (M.grow - 1.f) * FMath::Pow(Age, 0.7f));
 			Paint.Y = FMath::Min(1.f, M.age * 6.f) * FMath::Min(1.f, (1.f - Age) * 2.5f);
 			// How light, and how brown.
-			Paint.Z = M.bit == zbeam::Bit::Column ? 0.035f + 0.13f * Age : M.bit == zbeam::Bit::Smoke ? 0.07f : M.bit == zbeam::Bit::Steam ? 0.85f : 0.27f;
+			Paint.Z = M.bit == zbeam::Bit::Column ? 0.045f + 0.2f * Age : M.bit == zbeam::Bit::Smoke ? 0.07f : M.bit == zbeam::Bit::Steam ? 0.85f : 0.27f;
 			Paint.W = M.bit == zbeam::Bit::Dust || M.bit == zbeam::Bit::Billow ? 1.f : 0.f;
 			if (M.bit == zbeam::Bit::Column)
 			{
 				Paint.X = 5.f + Age * 57.9f;
-				Paint.Y = FMath::Min(1.f, M.age * 1.6f) * FMath::Min(1.f, (1.f - Age) * 1.8f) * 0.92f;
+				Paint.Y = FMath::Min(1.f, M.age * 1.6f) * FMath::Pow(1.f - Age, 0.8f) * 0.8f;
+				Paint.W = 0.7f * (1.f - Age); // brownish while it is thick
 			}
 			if (M.bit == zbeam::Bit::Billow)
 			{

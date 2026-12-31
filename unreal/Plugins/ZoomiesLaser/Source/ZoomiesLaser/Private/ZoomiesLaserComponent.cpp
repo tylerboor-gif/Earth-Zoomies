@@ -249,14 +249,15 @@ void UZoomiesLaserComponent::DrawBeam(int32 Eye, const FVector& From, const FVec
 		return;
 	}
 	const FQuat Turn = FRotationMatrix::MakeFromZ(Way).ToQuat();
-	const FVector Middle = (From + To) * 0.5;
 	// A quick flutter, different for each eye.
 	const double Flutter = 1.0 + 0.12 * FMath::Sin(Time * 71.0 + Eye * 2.0) + 0.08 * FMath::Sin(Time * 173.0 + Eye);
-	// The engine's cylinder is one metre long. Its material makes it as wide as it has to be to look equally thin near and far.
+	// The engine's cylinder is one metre long and wide. Its material stretches it, and makes it equally thin on the screen near and far.
 	for (UStaticMeshComponent* Part : {Cores[Eye].Get(), Halos[Eye].Get()})
 	{
-		Part->SetWorldTransform(FTransform(Turn, Middle, FVector(0.001, 0.001, Length * 0.01)));
+		Part->SetWorldTransform(FTransform(Turn, From + Way * (50.0 / Length)));
+		Part->SetBoundsScale(float(FMath::Max(1.0, Length * 0.025)));
 		Part->SetCustomPrimitiveDataFloat(0, float(Glow * Flutter));
+		Part->SetCustomPrimitiveDataFloat(1, float(Length));
 	}
 }
 
