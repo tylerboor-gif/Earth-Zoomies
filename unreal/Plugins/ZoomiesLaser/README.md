@@ -35,3 +35,7 @@ Flat pictures that turn to the camera (`AZoomiesEffects::DrawMotes`). Each plays
 ## Sounds
 
 Made by `Tools/make_sounds.py`; nothing is recorded. All follow the setting `LaserVolume`.
+
+## Shaders at the first shot
+
+Unreal makes a material ready only once something is drawn with it (a grey grid until then), and leaves out a new mesh until its pipelines exist. So a speck of everything the laser draws floats ahead of the camera for the first minute (`MakeSamples` in ZoomiesActors.cpp; add new materials there), and a house stays whole, for at most a second, until its ruin can be drawn. Smoke cards show the camera their front: Unreal lights the back of a two-sided card from below, which is black.
