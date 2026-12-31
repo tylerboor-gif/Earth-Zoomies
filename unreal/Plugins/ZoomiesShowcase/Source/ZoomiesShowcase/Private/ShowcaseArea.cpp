@@ -1,0 +1,349 @@
+#include "ShowcaseArea.h"
+
+#include "Async/Async.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/AssetManager.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StreamableManager.h"
+#include "GameFramework/PlayerController.h"
+#include "ShowcaseFile.h"
+#include "ShowcaseLayout.h"
+#include "ZoomiesEarth.h"
+#include "ZoomiesShowcaseLog.h"
+#include "ZoomiesWork.h"
+
+namespace
+{
+	const TCHAR* const Folder = TEXT("/ZoomiesShowcase/Models");
+	const int32 PatchCells = 16;     // cells on a side of one patch of lawn
+	const int32 PatchReach = 7;      // patches drawn on each side of the player's own
+	const int32 SowPerFrame = 3;
+
+	FString PathOf(const FString& Model) { return FString::Printf(TEXT("%s/%s.%s"), Folder, *Model, *Model); }
+}
+
+AShowcaseArea::AShowcaseArea()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
+	RootComponent->SetMobility(EComponentMobility::Movable);
+	CreateDefaultSubobject<UZoomiesBreakableComponent>(TEXT("Breakable"));
+}
+
+void AShowcaseArea::Begin(TSharedRef<const FShowcaseLayout> InLayout, const FString& InHomes)
+{
+	Layout = InLayout;
+	Homes = InHomes;
+	Place();
+	Copies.SetNum(Layout->Groups.Num());
+	HouseParts.SetNum(Layout->Houses.Num());
+	for (int32 I = 0; I < Layout->Houses.Num(); I++)
+	{
+		HouseByKey.Add(Layout->Houses[I].Key, I);
+		HouseByModel.Add(Layout->Houses[I].Model, I);
+	}
+	TSet<FSoftObjectPath> Paths;
+	for (const FShowcaseLayout::FGroup& Group : Layout->Groups) Paths.Add(FSoftObjectPath(PathOf(Group.Model)));
+	for (const TCHAR* const Blades : { TEXT("Lawn"), TEXT("Rough") }) Paths.Add(FSoftObjectPath(PathOf(Blades)));
+	Loading = UAssetManager::GetStreamableManager().RequestAsyncLoad(Paths.Array(), FStreamableDelegate(), FStreamableManager::AsyncLoadHighPriority);
+	UE_LOG(LogShowcase, Display, TEXT("Loading %d models for %d groups and %d buildings."), Paths.Num(), Layout->Groups.Num(), Layout->Houses.Num());
+}
+
+void AShowcaseArea::Place()
+{
+	if (const UZoomiesEarth* const Earth = UZoomiesEarth::Get(this); Earth && Layout) SetActorTransform(Earth->PlaceToWorld(Layout->Lon, Layout->Lat, Layout->Altitude), false, nullptr, ETeleportType::TeleportPhysics);
+}
+
+float AShowcaseArea::GetProgress() const
+{
+	if (bReady) return 1.0f;
+	const float Loaded = Loading ? Loading->GetProgress() : 0.0f;
+	return 0.7f * Loaded + (Layout && !Layout->Groups.IsEmpty() ? 0.3f * Next / Layout->Groups.Num() : 0.0f);
+}
+
+void AShowcaseArea::Tick(float Seconds)
+{
+	Super::Tick(Seconds);
+	if (!Layout) return;
+	if (!bReady)
+	{
+		if (Loading && !Loading->HasLoadCompleted()) return;
+		const double Until = FPlatformTime::Seconds() + 0.004;
+		FZoomiesWork Work(TEXT("test area: putting models up"));
+		while (Next < Layout->Groups.Num() && FPlatformTime::Seconds() < Until) Stand(Next++);
+		if (Next < Layout->Groups.Num()) return;
+		bReady = true;
+		TArray<uint64> Keys;
+		HouseByKey.GetKeys(Keys);
+		if (UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this)) Events->TargetsLoaded(this, Keys);
+		UE_LOG(LogShowcase, Display, TEXT("The test area stands."));
+	}
+	Grow();
+}
+
+void AShowcaseArea::Stand(int32 Index)
+{
+	using EKind = FShowcaseLayout::EKind;
+	const FShowcaseLayout::FGroup& Group = Layout->Groups[Index];
+	UStaticMesh* const Mesh = Cast<UStaticMesh>(FSoftObjectPath(PathOf(Group.Model)).ResolveObject());
+	if (!Mesh)
+	{
+		UE_LOG(LogShowcase, Warning, TEXT("Missing: %s"), *Group.Model);
+		return;
+	}
+	Kept.AddUnique(Mesh);
+	const bool bMany = Group.Copies.Num() > 1 || Group.Kind == EKind::Tree || Group.Kind == EKind::Car || Group.Kind == EKind::Prop || Group.Kind == EKind::Fence;
+	UStaticMeshComponent* const Component = bMany ? NewObject<UInstancedStaticMeshComponent>(this) : NewObject<UStaticMeshComponent>(this);
+	Component->SetMobility(EComponentMobility::Movable);
+	Component->SetStaticMesh(Mesh);
+	Component->SetupAttachment(RootComponent);
+	Component->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+	Component->bAffectDistanceFieldLighting = true;
+	if (Group.Reach > 0.0f) Component->SetCullDistance(Group.Reach);
+	if (Group.Kind == EKind::House || Group.Kind == EKind::Tree || Group.Kind == EKind::Car)
+	{
+		Component->ComponentTags.Add(UZoomiesBreakableComponent::Tag);
+		Component->ComponentTags.Add(Group.Kind == EKind::House ? TEXT("ZoomiesBreakable=40") : Group.Kind == EKind::Tree ? TEXT("ZoomiesBreakable=60") : TEXT("ZoomiesBreakable=150"));
+	}
+	if (Group.Kind == EKind::Water)
+	{
+		Component->ComponentTags.Add(TEXT("ZoomiesWater"));
+		Component->ComponentTags.Add(TEXT("Water"));
+	}
+	if (UInstancedStaticMeshComponent* const Many = Cast<UInstancedStaticMeshComponent>(Component))
+	{
+		Many->SetNumCustomDataFloats(Group.Numbers);
+		TArray<FTransform> Places;
+		Places.Reserve(Group.Copies.Num());
+		for (const FTransform3f& Copy : Group.Copies) Places.Add(FTransform(Copy));
+		Many->AddInstances(Places, false);
+		for (int32 I = 0; I < Places.Num() && Group.Numbers; I++) Many->SetCustomData(I, MakeArrayView(&Group.Data[I * Group.Numbers], Group.Numbers));
+		Copies[Index] = Many;
+	}
+	else
+	{
+		Component->SetRelativeTransform(FTransform(Group.Copies[0]));
+		for (int32 I = 0; I < Group.Numbers; I++) Component->SetCustomPrimitiveDataFloat(I, Group.Data[I]);
+	}
+	Component->RegisterComponent();
+	if (const int32* const House = HouseByModel.Find(Group.Model))
+	{
+		HouseParts[*House] = Component;
+		HouseOf.Add(Component, *House);
+	}
+}
+
+void AShowcaseArea::Grow()
+{
+	if (Layout->Side <= 0) return;
+	const APlayerController* const Player = GetWorld()->GetFirstPlayerController();
+	if (!Player || !Player->PlayerCameraManager) return;
+	const FVector Eye = GetActorTransform().InverseTransformPosition(Player->PlayerCameraManager->GetCameraLocation());
+	const double Half = Layout->Side * Layout->Cell * 0.5, Size = PatchCells * Layout->Cell;
+	const FIntPoint Now(FMath::FloorToInt((Eye.X + Half) / Size), FMath::FloorToInt((Eye.Y + Half) / Size));
+	const int32 Across = Layout->Side / PatchCells;
+	// Blades are too small to see from higher up.
+	const bool bNear = Eye.Z < 12000.0 && Now.X > -PatchReach && Now.Y > -PatchReach && Now.X < Across + PatchReach && Now.Y < Across + PatchReach;
+	if (!bNear) return;
+	if (Now != Centre)
+	{
+		Centre = Now;
+		for (FPatch& Patch : Patches)
+		{
+			if (Patch.At.X == MAX_int32 || (FMath::Abs(Patch.At.X - Now.X) <= PatchReach && FMath::Abs(Patch.At.Y - Now.Y) <= PatchReach)) continue;
+			Sown.Remove(Patch.At);
+			Patch.At = FIntPoint(MAX_int32, MAX_int32);
+		}
+	}
+	// The nearest bare patches first, a few in each frame.
+	FZoomiesWork Work(TEXT("test area: grass"));
+	int32 Left = SowPerFrame;
+	for (int32 Ring = 0; Ring <= PatchReach && Left > 0; Ring++)
+	{
+		for (int32 Y = -Ring; Y <= Ring && Left > 0; Y++) for (int32 X = -Ring; X <= Ring && Left > 0; X++)
+		{
+			if (FMath::Max(FMath::Abs(X), FMath::Abs(Y)) != Ring) continue;
+			const FIntPoint At = Now + FIntPoint(X, Y);
+			if (At.X < 0 || At.Y < 0 || At.X >= Across || At.Y >= Across || Sown.Contains(At)) continue;
+			int32 Free = Patches.IndexOfByPredicate([](const FPatch& One) { return One.At.X == MAX_int32; });
+			if (Free == INDEX_NONE) Free = Patches.AddDefaulted();
+			Sow(Patches[Free], At);
+			Sown.Add(At, Free);
+			Left--;
+		}
+	}
+}
+
+void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
+{
+	Patch.At = At;
+	TArray<FTransform> Places[2];
+	TArray<float> Data[2];
+	const int32 Side = Layout->Side;
+	const float Half = Side * Layout->Cell * 0.5f;
+	for (int32 Y = 0; Y < PatchCells; Y++) for (int32 X = 0; X < PatchCells; X++)
+	{
+		const int32 I = At.X * PatchCells + X, J = At.Y * PatchCells + Y, Cell = J * Side + I;
+		const uint8 Kind = Layout->Growth[Cell];
+		if (Kind != 1 && Kind != 2) continue;
+		const uint32 Luck = HashCombineFast(::GetTypeHash(I), ::GetTypeHash(J));
+		const float Z = Layout->Heights[Cell];
+		// Lean with the ground.
+		const float East = I + 1 < Side ? Layout->Heights[Cell + 1] - Z : 0.0f, South = J + 1 < Side ? Layout->Heights[Cell + Side] - Z : 0.0f;
+		const FVector Up = FVector(-FMath::Clamp(East, -30.0f, 30.0f), -FMath::Clamp(South, -30.0f, 30.0f), Layout->Cell).GetSafeNormal();
+		const FQuat Turn = FQuat::FindBetweenNormals(FVector::UpVector, Up) * FQuat(FVector::UpVector, (Luck & 3) * HALF_PI);
+		const int32 Set = Kind - 1;
+		Places[Set].Emplace(Turn, FVector((I + 0.5f) * Layout->Cell - Half, (J + 0.5f) * Layout->Cell - Half, Z), FVector(1.0, 1.0, 0.8 + 0.4 * ((Luck >> 8) & 255) / 255.0));
+		const FColor Tint = Layout->Tints[Cell];
+		Data[Set].Append({ Tint.R / 255.0f, Tint.G / 255.0f, Tint.B / 255.0f });
+	}
+	static const TCHAR* const Names[2] = { TEXT("Lawn"), TEXT("Rough") };
+	for (int32 Set = 0; Set < 2; Set++)
+	{
+		UInstancedStaticMeshComponent* Blades = Patch.Blades[Set].Get();
+		if (Places[Set].IsEmpty())
+		{
+			if (Blades) Blades->ClearInstances();
+			continue;
+		}
+		if (!Blades)
+		{
+			UStaticMesh* const Mesh = Cast<UStaticMesh>(FSoftObjectPath(PathOf(Names[Set])).ResolveObject());
+			if (!Mesh) return;
+			Kept.AddUnique(Mesh);
+			Blades = NewObject<UInstancedStaticMeshComponent>(this);
+			Blades->SetMobility(EComponentMobility::Movable);
+			Blades->SetStaticMesh(Mesh);
+			Blades->SetupAttachment(RootComponent);
+			Blades->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Blades->SetCanEverAffectNavigation(false);
+			Blades->bAffectDistanceFieldLighting = false;
+			Blades->bAffectDynamicIndirectLighting = false;
+			Blades->SetNumCustomDataFloats(3);
+			Blades->SetCullDistance((PatchReach + 0.5f) * PatchCells * Layout->Cell);
+			Blades->RegisterComponent();
+			Patch.Blades[Set] = Blades;
+		}
+		Blades->ClearInstances();
+		Blades->AddInstances(Places[Set], false);
+		for (int32 I = 0; I < Places[Set].Num(); I++) Blades->SetCustomData(I, MakeArrayView(&Data[Set][I * 3], 3));
+		Blades->MarkRenderInstancesDirty();
+	}
+}
+
+void AShowcaseArea::EndPlay(const EEndPlayReason::Type Reason)
+{
+	if (Loading) Loading->CancelHandle();
+	TArray<uint64> Keys;
+	HouseByKey.GetKeys(Keys);
+	if (UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this); Events && bReady) Events->TargetsUnloaded(Keys);
+	Super::EndPlay(Reason);
+}
+
+bool AShowcaseArea::FindTarget(const FHitResult& Hit, FZoomiesTarget& Out)
+{
+	if (const int32* const House = HouseOf.Find(Hit.GetComponent())) return FindTarget(Layout->Houses[*House].Key, Out);
+	for (int32 G = 0; G < Copies.Num(); G++) if (Hit.GetComponent() == Copies[G].Get()) return FindTarget(KeyOf(G, Hit.Item), Out);
+	return false;
+}
+
+bool AShowcaseArea::FindTarget(uint64 Key, FZoomiesTarget& Out)
+{
+	using EKind = FShowcaseLayout::EKind;
+	Out.Key = Key;
+	if (const int32* const House = HouseByKey.Find(Key))
+	{
+		if (!HouseParts[*House].IsValid()) return false;
+		Out.Kind = EZoomiesKind::Building;
+		Out.Transform = HouseParts[*House]->GetComponentTransform();
+		return true;
+	}
+	const int32 Group = int32((Key >> 24) & 0xffffff) - 1, Copy = int32(Key & 0xffffff) - 1;
+	if (!Copies.IsValidIndex(Group) || !Copies[Group].IsValid() || !Layout->Groups[Group].Copies.IsValidIndex(Copy)) return false;
+	const EKind Kind = Layout->Groups[Group].Kind;
+	if (Kind != EKind::Tree && Kind != EKind::Car) return false;
+	Out.Kind = Kind == EKind::Tree ? EZoomiesKind::Tree : EZoomiesKind::Car;
+	Out.Transform = FTransform(Layout->Groups[Group].Copies[Copy]) * Copies[Group]->GetComponentTransform();
+	Out.Mesh = Copies[Group]->GetStaticMesh();
+	Out.Materials.Reset();
+	for (int32 I = 0; I < Copies[Group]->GetNumMaterials(); I++) Out.Materials.Add(Copies[Group]->GetMaterial(I));
+	return true;
+}
+
+FZoomiesBuildingPtr AShowcaseArea::GetBuilding(uint64 Key)
+{
+	if (const FZoomiesBuildingPtr* const Found = Known.Find(Key)) return *Found;
+	const int32* const Index = HouseByKey.Find(Key);
+	if (!Index || Asked.Contains(Key) || !HouseParts[*Index].IsValid()) return nullptr;
+	Asked.Add(Key);
+	TMap<FString, TWeakObjectPtr<UMaterialInterface>> Wear;
+	const UStaticMeshComponent* const Part = HouseParts[*Index].Get();
+	for (const FName& Slot : Part->GetMaterialSlotNames()) Wear.Add(Slot.ToString(), Part->GetMaterialByName(Slot));
+	Async(EAsyncExecution::ThreadPool, [Self = TWeakObjectPtr<AShowcaseArea>(this), Key, Index = *Index, File = Homes, Wear = MoveTemp(Wear), Layout = Layout]
+	{
+		TArray<uint64> Places;
+		const TUniquePtr<FArchive> Ar = OpenShowcase(File, Places);
+		FShowcaseModel Model;
+		const TSharedRef<FZoomiesBuilding, ESPMode::ThreadSafe> Building = MakeShared<FZoomiesBuilding, ESPMode::ThreadSafe>();
+		bool bGood = Ar && Places.IsValidIndex(Index);
+		if (bGood)
+		{
+			Ar->Seek(Places[Index]);
+			bGood = Model.Load(*Ar);
+		}
+		if (bGood)
+		{
+			// The laser asks what each triangle is made for, so a slot is a material and a part together.
+			TMap<uint32, uint16> Slots;
+			for (int32 T = 0; T < Model.TriangleSlots.Num(); T++)
+			{
+				const uint32 Both = uint32(Model.TriangleSlots[T]) << 8 | Model.Parts[T];
+				uint16* Slot = Slots.Find(Both);
+				if (!Slot)
+				{
+					FZoomiesSkinSlot& New = Building->Slots.AddDefaulted_GetRef();
+					New.Skin = EZoomiesSkin(FMath::Min<uint8>(Model.Parts[T], 4));
+					New.Material = Wear.FindRef(Model.Slots[Model.TriangleSlots[T]]);
+					New.Thickness = New.Skin == EZoomiesSkin::Glass ? 0.6f : New.Skin == EZoomiesSkin::Detail ? 4.0f : 18.0f;
+					Slot = &Slots.Add(Both, uint16(Building->Slots.Num() - 1));
+				}
+				Building->TriangleSlots.Add(*Slot);
+			}
+			const FShowcaseLayout::FHouse& House = Layout->Houses[Index];
+			Building->Positions = MoveTemp(Model.Positions);
+			Building->Normals = MoveTemp(Model.Normals);
+			Building->UVs = MoveTemp(Model.UVs);
+			Building->Colors = MoveTemp(Model.Colors);
+			Building->Indices = MoveTemp(Model.Indices);
+			if (!House.Outline.IsEmpty()) Building->Footprint.Add(House.Outline);
+			Building->BaseHeight = House.Base;
+			Building->EaveHeight = House.Eave;
+			Building->StoreyHeight = House.Storey;
+		}
+		AsyncTask(ENamedThreads::GameThread, [Self, Key, Building, bGood]
+		{
+			if (AShowcaseArea* const Area = Self.Get()) Area->Known.Add(Key, bGood ? FZoomiesBuildingPtr(Building) : nullptr);
+		});
+	});
+	return nullptr;
+}
+
+void AShowcaseArea::SetTargetHidden(uint64 Key, bool bHide)
+{
+	if (const int32* const House = HouseByKey.Find(Key))
+	{
+		if (UStaticMeshComponent* const Part = HouseParts[*House].Get())
+		{
+			Part->SetVisibility(!bHide);
+			Part->SetCollisionEnabled(bHide ? ECollisionEnabled::NoCollision : ECollisionEnabled::QueryAndPhysics);
+		}
+		return;
+	}
+	const int32 Group = int32((Key >> 24) & 0xffffff) - 1, Copy = int32(Key & 0xffffff) - 1;
+	if (!Copies.IsValidIndex(Group) || !Copies[Group].IsValid() || !Layout->Groups[Group].Copies.IsValidIndex(Copy)) return;
+	FTransform At(Layout->Groups[Group].Copies[Copy]);
+	// Out of sight below the ground. Taking it away would give the others new numbers.
+	if (bHide) At.AddToTranslation(FVector(0.0, 0.0, -20000.0));
+	Copies[Group]->UpdateInstanceTransform(Copy, At, false, true, true);
+}

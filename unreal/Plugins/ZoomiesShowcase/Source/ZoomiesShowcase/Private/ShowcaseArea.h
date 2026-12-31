@@ -1,0 +1,65 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "ZoomiesBreakable.h"
+
+#include "ShowcaseArea.generated.h"
+
+class UInstancedStaticMeshComponent;
+class UStaticMeshComponent;
+struct FShowcaseLayout;
+struct FStreamableHandle;
+
+/** The prepared square kilometre: finished models, put where they belong, and grass around the player. */
+UCLASS(NotPlaceable, Transient)
+class AShowcaseArea : public AActor, public IZoomiesBreakable
+{
+	GENERATED_BODY()
+
+public:
+	AShowcaseArea();
+
+	/** Begins to load. The models come a few at a time, so that nothing freezes. */
+	void Begin(TSharedRef<const FShowcaseLayout> InLayout, const FString& InHomes);
+	void Place();
+	bool IsReady() const { return bReady; }
+	float GetProgress() const;
+
+	virtual void Tick(float Seconds) override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+
+	virtual bool FindTarget(const FHitResult& Hit, FZoomiesTarget& Out) override;
+	virtual bool FindTarget(uint64 Key, FZoomiesTarget& Out) override;
+	virtual FZoomiesBuildingPtr GetBuilding(uint64 Key) override;
+	virtual void SetTargetHidden(uint64 Key, bool bHide) override;
+
+private:
+	struct FPatch
+	{
+		FIntPoint At = FIntPoint(MAX_int32, MAX_int32);
+		TWeakObjectPtr<UInstancedStaticMeshComponent> Blades[2];
+	};
+	void Stand(int32 Index);
+	void Grow();
+	void Sow(FPatch& Patch, FIntPoint At);
+	uint64 KeyOf(int32 Group, int32 Copy) const { return (uint64(0x5a53) << 48) | (uint64(Group + 1) << 24) | uint64(Copy + 1); }
+
+	TSharedPtr<const FShowcaseLayout> Layout;
+	FString Homes;
+	TSharedPtr<FStreamableHandle> Loading;
+	TArray<TWeakObjectPtr<UInstancedStaticMeshComponent>> Copies; // one per group; null for a group of single models
+	TMap<TObjectKey<UPrimitiveComponent>, int32> HouseOf;
+	TMap<uint64, int32> HouseByKey;
+	TArray<TWeakObjectPtr<UStaticMeshComponent>> HouseParts;
+	TMap<FString, int32> HouseByModel;
+	TMap<uint64, FZoomiesBuildingPtr> Known;
+	TSet<uint64> Asked;
+	TArray<FPatch> Patches;
+	TMap<FIntPoint, int32> Sown;
+	FIntPoint Centre = FIntPoint(MAX_int32, MAX_int32);
+	int32 Next = 0;
+	bool bReady = false;
+	UPROPERTY()
+	TArray<TObjectPtr<UObject>> Kept;
+};

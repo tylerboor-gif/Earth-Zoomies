@@ -1,0 +1,210 @@
+# Where the copies stand: trees and shrubs, fences, mailboxes, lamps, coolers, vents. Rows for layout.bin, in the plugin's own axes
+from facade import *; import pack, trees, props, geopandas as gpd; from s10_ground import at; from scipy.spatial import cKDTree
+ALT=305.
+def rows(P,z,turn,lean,sx,sz):
+    """P: metres in the photo's grid, turn: radians counter-clockwise from east in that grid"""
+    P=np.asarray(P,float).reshape(-1,2)@pack.TE.T; n=len(P); f=lambda v:np.broadcast_to(np.asarray(v,float),(n,)); return np.c_[P[:,0]*100,-P[:,1]*100,(f(z)-ALT)*100,-np.degrees(f(turn)+pack.TURN),f(lean),f(sx),f(sz)]
+def flora(G,rng,F,soil,Z):
+    T=dict(np.load(O+'peaks.npz')); T['near']=at(Z['near'],np.c_[T['x'],T['y']]); x,y,h,a=T['x'],T['y'],T['h'],T['area']; r=np.sqrt(a/np.pi)*1.18; ever=(T['shut']>.70)&(T['green']>.042)
+    ok=(h>1.9)&(abs(x)<509)&(abs(y)<509)&(T['near']>.7)&~T['water']&(T['hits']>=3)&~(T['paved']&((h<3.2)|(a<3.2)))&~((h>6)&(a<1.6))&~((h>3.)&(a<1.0)); pole=(a<2.6)&(h>6.2)&(h<10.5)&(T['near']>4)&(T['dens']<.25)&~ok
+    fits=T['near']>.42*r; ok&=fits; r=np.minimum(r,T['near']+.5); P=np.c_[x,y][ok]; h,r,ever,wood=h[ok],r[ok],ever[ok],T['dens'][ok]>.42; n=len(P); u=rng.random(n); near=at(F['dR'],P)
+    kind=np.empty(n,object); SP=trees.SPECIES
+    for i in range(n):
+        if ever[i]: k='pine' if (r[i]/h[i]>.34 and h[i]>6) else 'spruce_a' if h[i]<9.5 else 'spruce_b'
+        elif h[i]<3.6: k='crab'
+        elif wood[i] or h[i]>15: k='tall_a' if u[i]<.5 else 'tall_b'
+        elif near[i]<5 : k=('pear_a' if h[i]<9.6 else 'pear_b') if u[i]<.62 else 'maple_a' if h[i]<11 else 'maple_b'
+        else: k='locust' if u[i]<.14 else 'oak_a' if u[i]<.38 else 'pear_a' if u[i]<.55 else 'maple_a' if h[i]<10.5 else 'maple_b'
+        kind[i]=k
+    z=at(soil,P)-.03
+    for k in sorted(set(kind)):
+        j=np.flatnonzero(kind==k); sp=SP[k]; sz=np.clip(h[j]*1.04/sp['h'],.32,1.9); sx=np.clip(r[j]/sp['r'],.45*sz,1.35*sz); G.append((k,'tree',0.,rows(P[j],z[j],rng.uniform(0,6.28,len(j)),rng.normal(0,1.2,len(j)),sx,sz),np.c_[rng.uniform(.82,1.15,len(j)),rng.random(len(j))]))
+    print('trees',{k:int((kind==k).sum()) for k in sorted(set(kind))}); return P,r,np.c_[x,y][pole],T
+def green(G,rng,F,soil,Z,H,TP):
+    """shrubs along the walls: where the laser saw something low, and by habit along the front"""
+    S=[]; low=Z['veg']; tt=cKDTree(TP) if len(TP) else None
+    for h,fr in H:
+        if not h.blocks: continue
+        U=unary_union([b.R for b in h.blocks]); 
+        for q in polys(U,4):
+            c=np.array(q.exterior.coords)
+            for a,b in zip(c[:-1],c[1:]):
+                L=np.linalg.norm(b-a)
+                if L<1.6: continue
+                d=(b-a)/L; nn=np.array([d[1],-d[0]])
+                if q.contains(shapely.Point((a+b)/2+nn*.2)): nn=-nn
+                f=float(nn@fr); s=.7
+                while s<L-.5:
+                    step=rng.uniform(.95,1.5); p=a+d*s+nn*rng.uniform(.75,1.0); w=h.M@p+h.c; v=at(low,w[None])[0]; p2=dict(front=.72,side=.12)['front' if f>.7 else 'side']
+                    if abs(w).max()<509 and at(F['dR'],w[None])[0]>.8 and at(F['dC'],w[None])[0]>.55 and ((.3<v<2.) or (v<=.3 and rng.random()<p2)): S.append((*w,v if v>.3 else rng.uniform(.5,.95),f)); 
+                    s+=step
+    S=np.array(S); i=(S[:,2]<2.2)&((S[:,2]>.25)); S=S[i]; k=np.where(S[:,2]>1.25,'bush',np.where(S[:,2]>.85,'yew',np.where(rng.random(len(S))<.62,'box','low')))
+    T=dict(np.load(O+'peaks.npz')); j=(T['h']>.9)&(T['h']<=1.9)&(T['near']>1.6)&~T['paved']&~T['water']&(T['area']>.6)&(T['hits']>=3)&(abs(T['x'])<509)&(abs(T['y'])<509); S2=np.c_[T['x'][j],T['y'][j],T['h'][j],0*T['h'][j]]; S=np.r_[S,S2]; k=np.r_[k,np.where(S2[:,2]>1.35,'bush','yew')]; z=at(soil,S[:,:2])-.03
+    for q in ('box','yew','bush','low'):
+        m=np.flatnonzero(k==q); sp=trees.SHRUBS[q]; sz=np.clip(S[m,2]/sp['h'],.6,1.5); G.append((q,'tree',0.,rows(S[m,:2],z[m],rng.uniform(0,6.28,len(m)),0,sz*rng.uniform(.85,1.15,len(m)),sz),np.c_[rng.uniform(.8,1.2,len(m)),rng.random(len(m))]))
+    print('shrubs',{q:int((k==q).sum()) for q in set(k)})
+def joined(L,Z,F):
+    """pieces of one line become one, ends run on to the next fence or wall, and what stays short and alone was no fence"""
+    L=[dict(f,a=np.array(f['a'],float),b=np.array(f['b'],float),n=np.linalg.norm(np.array(f['b'])-f['a'])) for f in L]; L=[f for f in L if f['n']>1.2]
+    while True:
+        L.sort(key=lambda f:-f['n']); done=False; used=set(); out=[]
+        T=cKDTree(np.array([(f['a']+f['b'])/2 for f in L]))
+        for i,f in enumerate(L):
+            if i in used: continue
+            d=(f['b']-f['a'])/f['n']; o=np.array([-d[1],d[0]])
+            for j in T.query_ball_point((f['a']+f['b'])/2,45):
+                g=L[j]
+                if j<=i or j in used: continue
+                e=(g['b']-g['a'])/g['n']
+                if abs(e@d)<.985: continue
+                u=sorted([(g['a']-f['a'])@d,(g['b']-f['a'])@d]); gap=max(u[0]-f['n'],-u[1]); v=max(abs((g['a']-f['a'])@o),abs((g['b']-f['a'])@o))
+                if gap>7.5 or v>.75: continue
+                p=f['a']+d*np.linspace(min(f['n'],u[1]) if u[0]>f['n'] else 0,max(u[0],0),9)[:,None] if gap>0 else None
+                if p is not None and (at(F['conc'].astype(np.float32),p).max()>.5 or at(F['road'].astype(np.float32),p).max()>.5): continue
+                w=f['n']+g['n']; lo,hi=min(0,u[0]),max(f['n'],u[1]); f=dict(f,a=f['a']+d*lo,b=f['a']+d*hi,n=hi-lo,h=(f['h']*f['n']+g['h']*g['n'])/w,dens=(f['dens']*f['n']+g['dens']*g['n'])/w); used.add(j); done=True
+            out.append(f)
+        L=out
+        if not done: break
+    G=[shapely.LineString([f['a'],f['b']]) for f in L]; T=shapely.STRtree(G); keep=[]
+    for i,f in enumerate(L):
+        d=(f['b']-f['a'])/f['n']; tie=0
+        for k,s_ in (('a',-1),('b',1)):
+            q=f[k]; ray=shapely.LineString([q-d*s_*1.,q+d*s_*6.5]); best=None
+            for j in T.query(ray):
+                if j==i: continue
+                c=ray.intersection(G[j])
+                if c.is_empty:                      # a corner whose other side stops short, too
+                    e=G[j]; m=np.array(e.coords); 
+                    continue
+                c=np.array(c.representative_point().coords[0]); t=(c-q)@d*s_
+                if best is None or abs(t)<abs(best): best=t
+            if best is None:
+                for t in np.arange(0,5.5,.25):
+                    if at(Z['near'],(q+d*s_*t)[None])[0]<.35: best=t; break
+            if best is None:                        # two lines that would meet beyond both their ends
+                for j in T.query(shapely.Point(q).buffer(5)):
+                    if j==i: continue
+                    m=np.array(G[j].coords); e=m[1]-m[0]; x=d[0]*e[1]-d[1]*e[0]
+                    if abs(x)/np.linalg.norm(e)<.5: continue
+                    w=m[0]-q; t=(w[0]*e[1]-w[1]*e[0])/x; v=(w[0]*d[1]-w[1]*d[0])/x; r_=max(-v,v-1,0)*np.linalg.norm(e)
+                    if 0<=t*s_<5 and r_<5: best=t*s_; break
+            if best is not None: tie+=1; f=dict(f,**{k:q+d*s_*best})
+        f['n']=np.linalg.norm(f['b']-f['a'])
+        if f['n']>13 or (tie==2 and f['n']>2) or (tie==1 and f['n']>5): keep.append(f)
+    return keep
+def fences(G,rng,F,soil,Z):
+    B={}
+    for f in joined(pickle.load(open(O+'fences.pkl','rb')),Z,F):
+        a,b=f['a'],f['b']; L=np.linalg.norm(b-a); m=(a+b)/2
+        if L<2 or max(abs(a).max(),abs(b).max())>509: continue
+        p=np.linspace(a,b,9)
+        if (at(Z['near'],p)<1.2).mean()>.4: continue
+        k='FencePrivacy' if f['h']>1.58 else 'FenceRails' if f['dens']<1.75 else 'FencePickets'; hh=dict(FencePrivacy=1.83,FenceRails=1.34,FencePickets=1.42)[k]; n=max(int(round(L/2.44)),1); t=(np.arange(n)+.5)/n; c=a+(b-a)*t[:,None]; e0,e1=a+(b-a)*(np.arange(n)/n)[:,None],a+(b-a)*((np.arange(n)+1)/n)[:,None]; z0,z1=at(soil,e0),at(soil,e1); lean=np.degrees(np.arctan2(z1-z0,L/n)); ok=(at(F['dR'],c)>.3)
+        B.setdefault(k,[]).append(rows(c,(z0+z1)/2,np.arctan2(*(b-a)[::-1]),lean,L/n/2.44,np.clip(f['h']/hh,.85,1.2))[ok]); B.setdefault(k+'_n',[]).append(n)
+    for k in ('FencePrivacy','FenceRails','FencePickets'):
+        if k in B: G.append((k,'fence',0.,np.concatenate(B[k]),None)); print(k,sum(B[k+'_n']))
+def small(G,rng,F,soil,Z,H,poles):
+    M=[];C=[];V=[];Pp=[]
+    sg=gpd.read_parquet(O+'streets.parquet'); LN=[q for g in sg.geometry[sg['class'].isin(['residential','tertiary','unclassified','secondary'])] for q in (g.geoms if hasattr(g,'geoms') else [g])]; tr=shapely.STRtree(LN)
+    for h,fr in H:
+        b=[b for b in h.blocks if b.kind=='house']; A=sum(np.prod(q.r[2:]-q.r[:2]) for q in b)
+        if not b or A<70: continue
+        big=A>520; front_=h.M@fr; w=h.c.copy()
+        if not big:     # the mailbox stands behind the kerb, beside the drive
+            l=LN[tr.nearest(shapely.Point(w))]; q=l.interpolate(l.project(shapely.Point(w))); q=np.array([q.x,q.y]); d=w-q; D=np.linalg.norm(d); d/=max(D,1e-6); s=np.array([-d[1],d[0]])*rng.uniform(3,7)*rng.choice([-1,1])
+            for t in np.arange(1.,14,.25):
+                p=q+s+d*t
+                if at(F['dR'],p[None])[0]>.62 and at(F['dC'],p[None])[0]>.3: M.append((*p,at(soil,p[None])[0],np.arctan2(d[1],d[0])-np.pi/2+np.pi)); break
+        # a cooler at the side or back
+        U=unary_union([q.R for q in b]); q=max(polys(U,1),key=lambda a:a.area); c=np.array(q.exterior.coords); best=None
+        for a,e in zip(c[:-1],c[1:]):
+            L=np.linalg.norm(e-a)
+            if L<2.5: continue
+            d=(e-a)/L; nn=np.array([d[1],-d[0]]); nn=-nn if q.contains(shapely.Point((a+e)/2+nn*.2)) else nn; sc=-abs(nn@fr)*2-max(nn@fr,0)*5+rng.random()+min(L,8)*.1
+            if best is None or sc>best[0]: best=(sc,a+d*rng.uniform(1.,L-1.)+nn*.85,nn)
+        if best is not None:
+            p=h.M@best[1]+h.c
+            if at(F['dR'],p[None])[0]>1: C.append((*p,at(soil,p[None])[0],rng.random()*0+np.arctan2(*(h.M@best[2])[::-1])))
+        # vents near the ridge, on the slope that turns away from the street; pipes lower down
+        g=max(b,key=lambda q:np.prod(q.r[2:]-q.r[:2])); ps=[(p,-p[:2]/max(np.hypot(p[0],p[1]),1e-6)) for p in g.P if np.hypot(p[0],p[1])>.1]
+        if ps:
+            p,dn=min(ps,key=lambda a:a[1]@fr); ax=int(np.argmax(np.abs(dn))); o=1-ax; mid=(g.r[ax]+g.r[ax+2])/2; n=int(np.clip((g.r[o+2]-g.r[o])/2.6,2,14 if big else 6))
+            for k in range(n):
+                e=np.zeros(2); e[o]=g.r[o]+(g.r[o+2]-g.r[o])*(k+1)/(n+1); e[ax]=mid
+                for off in (.9,1.5,2.2):
+                    e2=e+dn*off; z=g.H(e2[None])[0]
+                    if abs(z-(e2@p[:2]+p[2]))<.02 and max(q.H(e2[None])[0] if (q.R.contains(shapely.Point(e2))) else -1e9 for q in b)<=z+.01: V.append((*(h.M@e2+h.c),z,np.arctan2(*(h.M@dn)[::-1]))); break
+            for k in range(rng.integers(1,4)):
+                e=np.array([rng.uniform(g.r[0]+1,g.r[2]-1),rng.uniform(g.r[1]+1,g.r[3]-1)]); z=max(q.H(e[None])[0] if q.R.contains(shapely.Point(e)) else -1e9 for q in b); Pp.append((*(h.M@e+h.c),z,0.))
+    for nm,l,k in (('Mailbox',M,'prop'),('Cooler',C,'prop'),('RoofVent',V,'prop'),('RoofPipe',Pp,'prop')):
+        l=np.array(l); l=l[np.abs(l[:,:2]).max(1)<509]; G.append((nm,k,0. if 'Roof' not in nm else 40000.,rows(l[:,:2],l[:,2],l[:,3],0,1,1),None)); print(nm,len(l))
+    if len(poles):
+        i=at(F['dR'],poles)<5; q=poles[i]; j=[]
+        for p in q:
+            l=LN[tr.nearest(shapely.Point(p))]; c=l.interpolate(l.project(shapely.Point(p))); d=np.array([c.x,c.y])-p; j.append(np.arctan2(d[1],d[0])+np.pi/2)
+        if len(q): G.append(('StreetLamp','prop',0.,rows(q,at(soil,q),np.array(j),0,1,1),None)); print('lamps',len(q))
+# what stands in the drives of an American suburb, and in which paints
+FLEET=dict(suv=.30,pickup=.14,sedan=.19,minivan=.08,compact=.05,hatchback=.07,wagon=.05,electric=.05,coupe=.03,muscle=.015,offroad=.035); PAINT=[((232,232,228),25),((24,25,28),21),((92,95,99),12),((58,61,66),9),((186,189,190),13),((34,48,78),7),((52,84,122),4),((120,22,24),7),((70,64,56),2),((44,62,54),2),((196,186,164),2)]
+def cars(G,rng,F,soil,H):
+    import cars as K; cat={c['name']:c for c in K.catalog()}; names=list(FLEET); w=np.array([FLEET[n] for n in names]); w/=w.sum(); pc=np.array([c for c,_ in PAINT])/255.; pw=np.array([x for _,x in PAINT],float); pw/=pw.sum(); sg=gpd.read_parquet(O+'streets.parquet'); LN=[q for g in sg.geometry[sg['class'].isin(['residential'])] for q in (g.geoms if hasattr(g,'geoms') else [g])]; tr=shapely.STRtree(LN); used=[]; out=[]
+    solid=F['hm']>0; pave=F['conc']&~solid; road=F['road']&~solid; u,v=np.meshgrid([-.5,-.25,0,.25,.5],[-.5,0,.5]); uv=np.c_[u.ravel(),v.ravel()]
+    def free(c,d,L,W): 
+        for a in used:
+            if np.hypot(*(a[0]-c))>7: continue
+            for s1,s2,(p,q,l1,w1),(p2,q2,l2,w2) in ((0,0,(c,d,L,W),a),(0,0,a,(c,d,L,W))):
+                e=uv*[l2,w2]; P=p2+e[:,:1]*q2+e[:,1:]*[-q2[1],q2[0]]-p
+                if ((abs(P@q)<l1/2+.3)&(abs(P@np.array([-q[1],q[0]]))<w1/2+.45)).any(): return False
+        return True
+    def put(c,d,n,where):
+        k=cat[n]; L,W=k['long'],k['wide']; e=uv*[L+.1,W]; P=c+e[:,:1]*d+e[:,1:]*[-d[1],d[0]]
+        if abs(P).max()>509 or not at(where,P).all() or not free(c,d,L,W): return False
+        a,b=c+d*L*.31,c-d*L*.31; za,zb=at(soil,np.stack([a,b])); used.append((c,d,L,W)); out.append((n,*c,(za+zb)/2+.0,np.arctan2(d[1],d[0]),np.degrees(np.arctan2(za-zb,.62*L)),pc[rng.choice(len(pc),p=pw)])); return True
+    here=0
+    for h,fr in H:
+        b=[b for b in h.blocks if b.kind=='house']; A=sum(np.prod(q.r[2:]-q.r[:2]) for q in b)
+        if not b or A<70 or A>620: continue
+        k=int(np.argmax(abs(fr))); lo=np.min([q.r[:2] for q in b],0); hi=np.max([q.r[2:] for q in b],0); face=hi[k] if fr[k]>0 else lo[k]; n=rng.choice(3,p=[.44,.37,.19]); d=h.M@fr; tries=[]
+        for o in np.arange(lo[1-k],hi[1-k]+.1,.35):
+            for f in np.arange(-3.5,9,.5): e=np.zeros(2); e[k]=face+fr[k]*(3.2+f); e[1-k]=o; tries.append((f+rng.random()*1.5,h.M@e+h.c))
+        tries.sort(key=lambda a:a[0])
+        for _ in range(n):
+            nm=names[rng.choice(len(names),p=w)]; s=-1 if rng.random()<.8 else 1; q=cat[nm]['long']
+            for f,c in tries:
+                if at(F['dR'],c[None])[0]<3.4+q/2: continue
+                if put(c,d*s+rng.normal(0,.02,2),nm,pave): here+=1; break
+        if rng.random()<.14:            # by the kerb
+            l=LN[tr.nearest(shapely.Point(h.c))]; t=l.project(shapely.Point(h.c))+rng.uniform(-6,6); q=np.array(l.interpolate(t).coords[0]); q2=np.array(l.interpolate(t+1.).coords[0]); d=q2-q; m=np.linalg.norm(d)
+            if m<.5: continue
+            d/=m; o=np.array([-d[1],d[0]]); o=o if o@(h.c-q)>0 else -o; r=0.
+            while r<9 and at(F['road'],(q+o*r)[None])[0]: r+=.2
+            nm=names[rng.choice(len(names),p=w)]; c=q+o*(r-.35-cat[nm]['wide']/2)
+            if 3<r<8.8: put(c,d if o@np.array([d[1],-d[0]])>0 else -d,nm,road)
+    a=len(out)
+    for x,y,th,l,wd,hh,_ in np.load(O+'cars.npy'):   # where the laser scan saw one
+        nm=min(names,key=lambda n:abs(cat[n]['long']-max(l,4.))/2+abs(cat[n]['high']-hh)*1.5+rng.random()*.7); put(np.array([x,y]),np.array([np.cos(th),np.sin(th)])*rng.choice([-1,1]),nm,pave|road)
+    for nm in names:
+        r=[o for o in out if o[0]==nm]
+        if r: q=np.array([o[1:6] for o in r]); R=rows(q[:,:2],q[:,2],q[:,3],q[:,4],1,1); G.append(('Car_'+nm,'car',0.,R,np.array([o[6] for o in r])))
+    print('cars',len(out),'in drives',here,'from the scan',len(out)-a); return out
+def walls(H):
+    """how far the nearest house is, from the houses as they were built"""
+    m=np.ones((4096,4096),np.uint8)
+    for h,_ in H:
+        for b in h.blocks: x0,y0,x1,y1=b.r; p=np.array([[x0,y0],[x1,y0],[x1,y1],[x0,y1]])@h.M.T+h.c; cv2.fillPoly(m,[np.round(np.c_[p[:,0]+512,512-p[:,1]]/.25*16-8).astype(np.int32)],0,shift=4)
+    return cv2.distanceTransform(m,cv2.DIST_L2,5)*.25
+def everything(H):
+    rng=np.random.default_rng(5); G=[]; Z=np.load(O+'layers.npz'); Z={k:Z[k] for k in('veg','near')}; F=dict(np.load(O+'fields.npz')); Z['near']=np.minimum(Z['near'],walls(H)); soil=np.load(O+'soil.npy'); TP,_,poles,_=flora(G,rng,F,soil,Z); green(G,rng,F,soil,Z,H,TP); fences(G,rng,F,soil,Z); small(G,rng,F,soil,Z,H,poles); cars(G,rng,F,soil,H); return G
+# the leaves' material knows each kind by the fourth number of its corners, in sixteenths
+LEAF=dict(pear_a=0,pear_b=0,maple_a=1,maple_b=1,oak_a=2,locust=3,tall_a=4,tall_b=4,crab=5,spruce_a=6,spruce_b=6,pine=7,box=8,yew=9,bush=10,low=11)
+def grown(k):
+    g=trees.make(k); g['leaves']['c']=g['leaves']['c'].copy(); g['leaves']['c'][:,3]=(LEAF[k]+.5)/16; return pack.model(k,g,('nanite','twosided','trunk') if k in trees.SPECIES else ('nanite','twosided','nofield'))
+def models():
+    import multiprocessing as mp
+    with mp.Pool(3) as p: M=p.map(grown,[*trees.SPECIES,*trees.SHRUBS],chunksize=1)
+    for k,(f,fl) in props.ALL.items(): M.append(pack.model(k,f(),fl))
+    import cars as K
+    for c in K.catalog():
+        if c['name'] in FLEET: M.append(pack.model('Car_'+c['name'],K.parts(c),('nanite','solid')))
+    return M
+if __name__=='__main__':
+    import time; t=time.time(); from assemble import front; R=pickle.load(open(O+'blocks2.pkl','rb')); H=[(h,front(h)) for r in R.values() if isinstance(r,dict) for h in [Home(r)]]; G=everything(H); print(len(G),sum(len(g[3]) for g in G),round(time.time()-t))
