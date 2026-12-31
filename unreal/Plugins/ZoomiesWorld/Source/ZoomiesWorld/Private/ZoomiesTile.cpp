@@ -421,7 +421,7 @@ void AZoomiesTile::ParkNext(const FZoomiesKinds& Kinds)
 	for (size_t I = 0; I + 7 <= From.Count; I += 7)
 	{
 		const float* const T = From.Data + I;
-		if (static_cast<int32>(T[0]) != Kind) continue;
+		if (static_cast<int32>(T[0]) != Kind || !FMath::IsFinite(T[1] + T[2] + T[3] + T[4] + T[6])) continue;
 		// Headings turn from east to north, which is the other way round here.
 		const FRotator Way(bCar ? FMath::RadiansToDegrees(T[6]) : 0.f, FMath::RadiansToDegrees(-T[4]), 0.f);
 		const FTransform Where(Way, FVector(T[1] * 100.0, T[2] * -100.0, T[3] * 100.0));
@@ -470,7 +470,7 @@ void AZoomiesTile::PlantNext(const TArray<UStaticMesh*>& TreeKinds)
 	for (size_t I = 0; I + 8 <= From.Count; I += 8)
 	{
 		const float* const T = From.Data + I;
-		if (static_cast<int32>(T[4]) != Kind) continue;
+		if (static_cast<int32>(T[4]) != Kind || !FMath::IsFinite(T[0] + T[1] + T[2] + T[3] + T[5]) || T[3] <= 0.f) continue;
 		const uint32 Cell = HashCombine(GetTypeHash(FMath::RoundToInt32(T[0] * 2.f)), GetTypeHash(FMath::RoundToInt32(T[1] * 2.f)));
 		const uint64 Key = static_cast<uint64>(HashCombine(GetTypeHash(Place_->X), GetTypeHash(Place_->Y))) << 32 | Cell | 1ull;
 		if (Saplings.Contains(Key)) continue;

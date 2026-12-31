@@ -49,7 +49,7 @@ void FPlaceServices::Fetch(const std::string& Url, const std::string& Range, std
 
 void FPlaceServices::Decode(FBytes Data, std::function<void(FPicture)> Done)
 {
-	Async(EAsyncExecution::ThreadPool, [this, Data = MoveTemp(Data), Done = MoveTemp(Done)]
+	Async(EAsyncExecution::ThreadPool, [&Images = Images, Data = MoveTemp(Data), Done = MoveTemp(Done)]
 	{
 		FPicture Picture;
 		const int64 Size = static_cast<int64>(Data.size());
