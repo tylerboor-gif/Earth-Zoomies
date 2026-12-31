@@ -1,10 +1,11 @@
-"""Makes the materials of the water he stirs up. Run by ZoomiesCore, see zoomies_runner.py.
+"""Makes the materials of the water he stirs up, and of the ground he breaks. Run by ZoomiesCore, see zoomies_runner.py.
 
-The shapes come from Source/ZoomiesFlight/Core/WaterFx.cpp, and the look from the browser game's src/flyer/water.js.
-Tests/water_look.mjs draws the same code in a browser, to look at it without Unreal.
+The shapes come from WaterFx.cpp and ImpactFx.cpp in Source/ZoomiesFlight/Core, and the look of the water from the browser game's src/flyer/water.js.
+Tests/water_look.mjs draws the same code in a browser, to look at it without Unreal, and Tests/impact_look.mjs the ground.
 """
-VERSION = 1
+VERSION = 2
 HOME = "/ZoomiesFlight/Materials"
+DEFAULTS = {"Size": 4.0, "Reach": 1.0, "Fade": 1.0}  # so that a preview shows something
 
 # Broken foam: clumps, threads between them and fine bubbles, each fading before it can shimmer. Every number has an f for the Mac.
 LACE = """
@@ -106,6 +107,96 @@ Roughness = 0.6f;
 return lerp(float3(0.70f, 0.80f, 0.86f), float3(0.96f, 0.97f, 0.98f), 0.35f + 0.65f * grain);
 """
 
+# Ground cracked by a landing: splinters round the spot, small near it and larger outside, by cells in rings and spokes.
+CRACK = """
+float2 Pick(float2 p) { return float2(Hash(p), Hash(p + 41.7f)); }
+// How deep the crack is at a spot: 0 none, 1 through. Metres.
+float Deep(float2 p, float Size, float Reach, float Seed)
+{
+    float r = length(p);
+    float spokes = 13.0f;
+    float bend = (Noise(p * 1.3f + Seed * 50.0f) - 0.5f) * 0.30f + (Noise(p * 6.0f + Seed * 20.0f) - 0.5f) * 0.07f;
+    float2 at = float2(log2(r / Size * 9.0f + 0.35f) * 1.25f + bend, (atan2(p.y, p.x) / 6.2831853f + 0.5f) * spokes + bend);
+    float2 cell = floor(at);
+    float2 f = at - cell;
+    float2 nearest = float2(0.0f, 0.0f);
+    float best = 9.0f;
+    for (int j = -1; j <= 1; ++j) for (int i = -1; i <= 1; ++i)
+    {
+        float2 g = float2(float(i), float(j));
+        float2 who = cell + g;
+        who.y = who.y - spokes * floor(who.y / spokes);
+        float2 to = g + 0.1f + 0.8f * Pick(who + Seed * 97.0f) - f;
+        float d = dot(to, to);
+        if (d < best) { best = d; nearest = to; }
+    }
+    float away = 9.0f;
+    float spoke = 0.0f;
+    for (int n = -2; n <= 2; ++n) for (int m = -2; m <= 2; ++m)
+    {
+        float2 g = float2(float(m), float(n));
+        float2 who = cell + g;
+        who.y = who.y - spokes * floor(who.y / spokes);
+        float2 to = g + 0.1f + 0.8f * Pick(who + Seed * 97.0f) - f;
+        float2 between = to - nearest;
+        if (dot(between, between) > 0.0001f)
+        {
+            float2 across = normalize(between);
+            float d = dot(0.5f * (nearest + to), across);
+            if (d < away) { away = d; spoke = abs(across.y); }
+        }
+    }
+    // Spokes run furthest, rings only show near the middle, and all of it opens outwards from there.
+    float out01 = r / (Size * Reach + 0.001f);
+    float ends = lerp(0.42f, 0.98f, smoothstep(0.35f, 0.9f, spoke)) * (0.62f + 0.55f * Noise(p * 1.1f + Seed * 9.0f));
+    float left = 1.0f - smoothstep(ends * 0.55f, ends, out01);
+    float metres = away * (r + Size * 0.05f) * 0.48f;
+    float wide = Size * lerp(0.0110f, 0.0030f, saturate(r / Size)) * left * (0.6f + 0.8f * Noise(p * 3.1f + 5.0f));
+    float soft = max(length(ddx(p)), length(ddy(p))) * 0.8f + 0.002f;
+    return left * (1.0f - smoothstep(wide - soft * 0.5f, wide + soft, metres)) * saturate(wide / soft * 2.0f);
+}
+"""
+GROUND = """
+float2 p = (Where - 0.5f) * 2.0f * Size;
+float r = length(p) / Size;
+float deep = F.Deep(p, Size, Reach, Seed);
+// The rim of a crack is chipped and catches the light on one side.
+float chip = F.Deep(p + float2(0.022f, 0.016f), Size, Reach, Seed);
+float grit = F.Noise(p * 9.0f + Seed * 30.0f) * 0.5f + F.Noise(p * 31.0f) * 0.5f;
+float cloud = F.Noise(p * 1.3f + Seed * 11.0f) * 0.6f + F.Noise(p * 3.7f) * 0.4f;
+float powder = (1.0f - smoothstep(0.10f, 0.85f, r + (cloud - 0.5f) * 0.5f)) * (0.35f + 0.65f * grit) * Reach;
+float pit = (1.0f - smoothstep(0.05f, 0.20f, r + (cloud - 0.5f) * 0.12f)) * Reach;
+float3 dust = lerp(float3(0.30f, 0.27f, 0.23f), float3(0.46f, 0.43f, 0.38f), grit);
+float3 color = lerp(dust, float3(0.060f, 0.052f, 0.045f), pit * 0.75f);
+color = lerp(color, float3(0.55f, 0.52f, 0.47f), saturate(chip - deep) * 0.7f);
+color = lerp(color, float3(0.010f, 0.009f, 0.008f), deep);
+Opacity = saturate(max(max(powder * 0.62f, pit * 0.85f), max(deep * 0.97f, saturate(chip - deep) * 0.6f))) * Fade * (1.0f - smoothstep(0.92f, 1.0f, r));
+Normal = normalize(float3((chip - deep) * 0.7f, (chip - deep) * 0.5f, 1.0f));
+Roughness = 0.95f;
+return color;
+"""
+# What flies about: broken paving, paler and rougher where it broke, darker on top where it was the ground.
+STONE = """
+float grain = F.Noise(Spot * 37.0f + More.x * 50.0f) * 0.55f + F.Noise(Spot * 140.0f) * 0.45f;
+float3 broken = lerp(float3(0.17f, 0.15f, 0.13f), float3(0.34f, 0.31f, 0.27f), grain) * (0.75f + 0.5f * More.x);
+float3 top = lerp(float3(0.10f, 0.10f, 0.10f), float3(0.24f, 0.23f, 0.22f), grain);
+Opacity = 1.0f;
+Normal = normalize(float3((F.Noise(Spot * 60.0f) - 0.5f) * 0.7f, (F.Noise(Spot * 60.0f + 9.0f) - 0.5f) * 0.7f, 1.0f));
+Roughness = 0.95f;
+return lerp(broken, top, More.y);
+"""
+DUST = """
+float2 q = Spot * 1.25f + More.x * 57.0f;
+float curl = F.Noise(q * 1.1f + Rest.y * 0.12f);
+float grain = F.Noise(q * 1.7f + curl * 1.6f - Rest.y * 0.10f) * 0.50f + F.Noise(q * 4.1f + curl * 2.0f) * 0.30f + F.Noise(q * 9.7f) * 0.20f;
+float ball = 1.0f - length(Spot);
+Opacity = smoothstep(0.0f, 0.75f, ball - (0.62f - grain) * 0.95f) * More.y;
+// As if each puff were a ball: its upper side is lit, its hollows are not.
+Normal = float3(0.0f, 0.0f, 1.0f);
+Roughness = 1.0f;
+return lerp(float3(0.42f, 0.40f, 0.37f), float3(0.40f, 0.31f, 0.22f), Rest.x) * (0.62f + 0.75f * grain);
+"""
+
 
 def inside(functions, code):
     """A custom node is the inside of a function. A structure is the only place in there for functions of its own."""
@@ -123,7 +214,7 @@ def run():
         if not edit.connect_material_expressions(one, out, other, into):
             raise RuntimeError(f"{one.get_name()} could not be joined to {into!r} of {other.get_name()}")
 
-    def make(name, code, pins, lighting, lift=None, lifted=("More",)):
+    def make(name, code, pins, lighting=None, lift=None, lifted=("More",), **settings):
         path = f"{HOME}/{name}"
         if unreal.EditorAssetLibrary.does_asset_exist(path):
             made = unreal.load_asset(path)
@@ -132,9 +223,11 @@ def run():
             made = unreal.AssetToolsHelpers.get_asset_tools().create_asset(name, HOME, unreal.Material, unreal.MaterialFactoryNew())
         if not made:
             raise RuntimeError(f"{name} could not be made")
-        made.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
-        made.set_editor_property("translucency_lighting_mode", lighting)
-        made.set_editor_property("two_sided", True)
+        # The blend mode first: Unreal compiles after each setting, and a decal that is still opaque is an error.
+        if lighting is not None:
+            settings = dict(blend_mode=unreal.BlendMode.BLEND_TRANSLUCENT, translucency_lighting_mode=lighting, two_sided=True)
+        for key, value in settings.items():
+            made.set_editor_property(key, value)
 
         def node(kind, x, y, **values):
             one = edit.create_material_expression(made, kind, x, y)
@@ -143,12 +236,14 @@ def run():
             return one
 
         def number(pin, y):
-            return node(unreal.MaterialExpressionScalarParameter, -1000, y, parameter_name=pin, default_value=0.0)
+            return node(unreal.MaterialExpressionScalarParameter, -1000, y, parameter_name=pin, default_value=DEFAULTS.get(pin, 0.0))
 
         sources = {}
         for index, pin in enumerate(pins):
             y = index * 150
-            if pin in ("Spot", "More", "Rest"):
+            if pin == "Where":
+                sources[pin] = node(unreal.MaterialExpressionTextureCoordinate, -1000, y)
+            elif pin in ("Spot", "More", "Rest"):
                 sources[pin] = node(unreal.MaterialExpressionTextureCoordinate, -1000, y, coordinate_index=("Spot", "More", "Rest").index(pin))
             elif pin == "Place":
                 sources[pin] = node(unreal.MaterialExpressionLocalPosition, -1000, y)
@@ -184,18 +279,21 @@ def run():
         drawn = custom(code, 0, kinds.CMOT_FLOAT3, pins,
                        (("Opacity", kinds.CMOT_FLOAT1), ("Normal", kinds.CMOT_FLOAT3), ("Roughness", kinds.CMOT_FLOAT1)))
         for name_, into in (("return", props.MP_BASE_COLOR), ("Opacity", props.MP_OPACITY), ("Normal", props.MP_NORMAL), ("Roughness", props.MP_ROUGHNESS)):
-            out(drawn, name_, into)
+            if name_ != "Opacity" or settings["blend_mode"] != unreal.BlendMode.BLEND_OPAQUE:
+                out(drawn, name_, into)
         if lift is not None:
             # Up by the waves, and a little towards the camera, so that the lumps of Google's sea don't show through. Centimetres.
+            # The node with the way to the camera only works for pixels. This is for corners: their place, seen from the camera.
             up = node(unreal.MaterialExpressionVertexNormalWS, -400, 900)
-            eye = node(unreal.MaterialExpressionCameraVectorWS, -400, 1000)
+            eye = node(unreal.MaterialExpressionWorldPosition, -400, 1000,
+                       world_position_shader_offset=unreal.WorldPositionIncludedOffsets.WPT_CAMERA_RELATIVE_NO_OFFSETS)
             high = custom(lift, 700, kinds.CMOT_FLOAT1, lifted)
             names = []
             for pin in ("High", "Up", "Eye"):
                 one = unreal.CustomInput()
                 one.set_editor_property("input_name", pin)
                 names.append(one)
-            offset = node(unreal.MaterialExpressionCustom, -150, 800, code="return Up * (High * 100.0f) + Eye * 8.0f;", output_type=kinds.CMOT_FLOAT3, inputs=names)
+            offset = node(unreal.MaterialExpressionCustom, -150, 800, code="return Up * (High * 100.0f) - Eye * (8.0f / max(length(Eye), 8.0f));", output_type=kinds.CMOT_FLOAT3, inputs=names)
             for one, pin in ((high, "High"), (up, "Up"), (eye, "Eye")):
                 join(one, "", offset, pin)
             out(offset, "", props.MP_WORLD_POSITION_OFFSET)
@@ -209,3 +307,8 @@ def run():
     make("M_Water_Wake", inside(LACE, WAKE), ["Place", "Drift", "More", "Rest"], lit, "return 0.02f;")
     make("M_Water_Ring", inside(LACE, RING), ["Spot", "More", "Rest"], lit, "return 0.02f;")
     make("M_Water_Spray", inside(LACE, SPRAY), ["Spot", "More"], soft)
+    translucent, opaque = unreal.BlendMode.BLEND_TRANSLUCENT, unreal.BlendMode.BLEND_OPAQUE
+    make("M_Impact_Dust", inside(LACE, DUST), ["Spot", "More", "Rest"], soft)
+    make("M_Impact_Stone", inside(LACE, STONE), ["Spot", "More"], blend_mode=opaque)
+    make("M_Impact_Crack", inside(LACE + CRACK, GROUND), ["Where", "Size", "Reach", "Seed", "Fade"],
+         blend_mode=translucent, material_domain=unreal.MaterialDomain.MD_DEFERRED_DECAL)

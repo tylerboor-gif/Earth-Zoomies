@@ -516,10 +516,26 @@ static void abuse() {
   EXPECT(modes[6] + modes[7] == 0, "no water here");
 }
 
+/** Whoever keeps the key down after a crash wants to go on. In number 5 he hung in the air until it was let go. */
+static void goesOnAfterwards() {
+  Run r; hovering(r, 60); r.him.setPractice(1e6);
+  r.world.boxes.push_back({{900, -200, 0}, {940, 200, 200}});
+  r.in.forward = 1; r.in.boost = true;
+  r.go(30, [&] { return r.heard[What::Knockback] > 0; });
+  EXPECT(r.heard[What::Knockback] == 1, "flew into the wall");
+  r.in.boost = false; r.go(1.3); const Vec from = r.him.position(); r.in.yaw = 1.5708; r.go(5);
+  std::printf("  after a crash with W held: %.0f m further in 5 s\n", length(r.him.position() - from));
+  EXPECT(length(r.him.position() - from) > 60, "he hangs there at %.1f m/s", r.him.speed());
+  Run h; h.him.startDrop({0, 0, 1500}, {1, 0, 0}); h.in.forward = 1;
+  h.go(30, [&] { return h.him.mode() == Mode::Ground; });
+  const Vec at = h.him.position(); h.go(3);
+  EXPECT(length(h.him.position() - at) > 8, "he runs on after a landing, went %.1f m", length(h.him.position() - at));
+}
+
 int main() {
   const std::pair<const char*, void (*)()> tests[] = {
       {"Speeds", speeds}, {"Hover, brake, glide", hoverAndBrake}, {"Turning", turning}, {"Thin air", thinAir}, {"Diving", diving},
-      {"Opening fall and parachute", openingDrop}, {"Superhero landings", heroLandings}, {"Through his own eyes", ownEyes}, {"Between two places", travelling}, {"Skydiving", skydiving}, {"Walls", walls}, {"Things that move and break", thingsThatMove}, {"On foot", onFoot},
+      {"Opening fall and parachute", openingDrop}, {"Superhero landings", heroLandings}, {"Through his own eyes", ownEyes}, {"Between two places", travelling}, {"Skydiving", skydiving}, {"Walls", walls}, {"Going on after a crash", goesOnAfterwards}, {"Things that move and break", thingsThatMove}, {"On foot", onFoot},
       {"Landings", landings}, {"Water", water}, {"Upgrades", upgrades}, {"Round the globe", roundTheGlobe}, {"Moving the origin", movingTheOrigin},
       {"Booms", booms}, {"Frame rate", sameAtAnyFrameRate}, {"Camera", camera}, {"Late ground", lateGround}, {"Abuse", abuse}};
   for (const auto& [name, test] : tests) { std::printf("%s\n", name); test(); }

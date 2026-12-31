@@ -404,6 +404,11 @@ void UZoomiesFlightComponent::PassOnEvents()
 		const FVector Impulse = ToCm(Event.impulse);  // kg m/s to Unreal's kg cm/s
 		const FHitResult Hit = Impl->World.Touched.IsValidIndex(Event.id - 1) ? Impl->World.Touched[Event.id - 1] : FHitResult();
 		UPrimitiveComponent* Component = Hit.GetComponent();
+		// So that a log tells what happened to him.
+		if (Event.what != zoomies::What::Scuff && Event.what != zoomies::What::GroundShock && Event.what != zoomies::What::Shove)
+		{
+			UE_LOG(LogTemp, Display, TEXT("Zoomies Flight: %s at %.0f m/s"), *StaticEnum<EZoomiesEvent>()->GetNameStringByValue(static_cast<int64>(Event.what)), Event.speed);
+		}
 		if (Event.what == zoomies::What::Shove && Component && Component->IsSimulatingPhysics(Hit.BoneName))
 		{
 			Component->WakeRigidBody(Hit.BoneName);
