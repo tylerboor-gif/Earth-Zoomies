@@ -180,7 +180,8 @@ void AZoomiesFlyer::ShowFlight(bool bShow)
 	Body->SetVisibility(bShow, true);
 	Camera->SetActive(bShow);
 	SpaceCamera->SetActive(!bShow);
-	SetFrozen(false);
+	// He may arrive while a screen is open, and waits until it closes.
+	SetFrozen(bFrozen);
 }
 
 void AZoomiesFlyer::SetFrozen(bool bInFrozen)
@@ -200,12 +201,12 @@ void AZoomiesFlyer::WatchFromSpace()
 	TurnInSpace(0.0);
 }
 
-void AZoomiesFlyer::StartDrop(const FVector& From, double MetresPerSecond)
+void AZoomiesFlyer::StartDrop(const FVector& From, const FVector& Heading, double MetresPerSecond)
 {
 	const bool bGoesOn = Flight->GetState().bCarried;
 	ShowFlight(true);
 	Flight->bWaitForGround = true;
-	Flight->StartDrop(From, -FVector::YAxisVector, MetresPerSecond);
+	Flight->StartDrop(From, Heading, MetresPerSecond);
 	if (!bGoesOn) Camera->Reset();
 	if (UZoomiesStage* Stage = UZoomiesStage::Get(this)) Stage->Enter(EZoomiesStage::Fall);
 }
@@ -270,8 +271,7 @@ void AZoomiesFlyer::Tick(float Seconds)
 	if (bFrozen) return;
 	const FZoomiesFlightState& State = Flight->GetState();
 	UZoomiesStage* Stage = UZoomiesStage::Get(this);
-	// The first fall is over once he is back on his feet, or under his parachute.
-	if (Stage && Stage->GetStage() == EZoomiesStage::Fall && !State.bOpeningFall && !State.bCarried && State.Move != EZoomiesMove::HeroLanding) Stage->Enter(EZoomiesStage::Free);
+	if (Stage && Stage->GetStage() == EZoomiesStage::Fall && !State.bOpeningFall && !State.bCarried) Stage->Enter(EZoomiesStage::Free);
 	// A trip moves the origin itself.
 	if (State.bCarried || (Portals && Portals->IsInside())) return;
 	Earth->KeepOriginNear(GetActorLocation());

@@ -6,19 +6,20 @@
 #include "ZoomiesPlayer.generated.h"
 
 class AZoomiesFlyer;
-class AZoomiesGlobe;
 class SWidget;
 class SZoomiesMenu;
-struct FPlace;
-struct FZoomiesPassage;
+class UZoomiesStage;
+class UZoomiesTrip;
 
-/** The player: opens and closes the menus and starts each drop. */
+/** The player: opens and closes the screens, and says who has the mouse. Travelling is UZoomiesTrip's part. */
 UCLASS()
 class AZoomiesPlayer : public APlayerController
 {
 	GENERATED_BODY()
 
 public:
+	AZoomiesPlayer();
+
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 	virtual void SetupInputComponent() override;
@@ -27,24 +28,19 @@ public:
 private:
 	void OpenMenu();
 	void CloseMenu();
-	/** Looks up the ground's height first, so that every fall is equally long. */
-	void DropAt(const FPlace& Place);
-	void StartFall(double Lon, double Lat, TOptional<double> GroundHeight);
-	/** Hovers in front of the gate to a wonder. */
-	void VisitWonder(int32 Visit);
-	void PassThrough(const FZoomiesPassage& Passage);
-	/** Back on the Earth, wherever he was. */
-	void ComeHome();
+	/** Shift+M: the pointer may leave the window while he flies on. Holding a mouse button still turns him. */
+	void FreeMouse(bool bFree);
+	/** Gives the mouse and the keys to the flight, or shares the mouse with the rest of the Mac. */
+	void PlayOn();
+	/** True on the welcome screen, before the first trip. */
+	bool IsWelcome() const;
 	FText Reading() const;
 	FText Credits() const;
 	AZoomiesFlyer* Flyer() const;
 
-	UPROPERTY() TObjectPtr<AZoomiesGlobe> Globe;
+	UPROPERTY(VisibleAnywhere, Category = "Zoomies") TObjectPtr<UZoomiesTrip> Trip;
+	UPROPERTY() TObjectPtr<UZoomiesStage> Stage;
 	TSharedPtr<SZoomiesMenu> Menu;
 	TSharedPtr<SWidget> Display;
-	FTimerHandle GivingUp;
-	int32 Asked = 0; // counts drops, so that a late answer to an older one is ignored
-	double Patience = 0; // until then, in the game's seconds, a drop waits for Unreal's shaders
-	bool bFinding = false;
-	bool bDropped = false;
+	bool bMouseFree = false;
 };

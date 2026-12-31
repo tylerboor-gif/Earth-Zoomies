@@ -2,7 +2,7 @@
 
 The rebuild of the game in Unreal Engine **5.9**. The browser game in the folders above stays as it is.
 
-Status, 2026-12-29: every part is written and joined here, and all of the game's C++ compiles against Unreal 5.9.0 on Linux. It has never been linked, opened or played: the setup scripts, the materials and the look are untested. The parts that run without Unreal have tests (each plugin's `Tests/`, and `../place/test`).
+Status, 2026-12-31: number 5 (48ee496) is the first that opened and flew on a Mac. Number 6 is in the making here. Its C++ compiles against Unreal 5.9.0 on Linux.
 
 ## Layout
 
@@ -29,7 +29,9 @@ Status, 2026-12-29: every part is written and joined here, and all of the game's
 - **Heights:** "altitude" is above sea level, "height" is above the ellipsoid. `UZoomiesEarth` converts.
 - **Origin:** only `UZoomiesEarth` moves it. Listen to `OnOriginMoved`, and turn velocities as well as positions. Away from the origin, up is `UpAt(position)`, not +Z.
 - **Ground:** Cesium's ground has no simple collision. Trace with complex collision on the Pawn channel.
-- **Controls:** ask `UZoomiesInput` for an action by name (`ZoomiesActions`). Don't bind keys.
+- **Controls:** ask `UZoomiesInput` for an action by name (`ZoomiesActions`). Don't bind keys. A new one is a line in the table of `ZoomiesInput.cpp`, and the controls screen shows it by itself.
+- **Settings:** ask `UZoomiesSettings` (`IsOn`, `GetValue`, `GetChoice`, `OnChanged`). A new one is a line in the table of `ZoomiesSettings.cpp`, and the settings screen shows it by itself. Don't store settings of your own.
+- **What the game is doing:** `UZoomiesStage`. Welcome screen, travelling, first fall or free; places to go to (`AddSpot`, `Go`); `Hold` and `LetGo` for a part that has to load before he arrives; `Claim` for a piece of the Earth that one part builds alone; `Say` for a line to the player.
 - **Assets:** made by `Plugins/<Name>/Content/Python/<name>_setup.py`, with a number `VERSION` and a function `run()`. See `zoomies_runner.py`.
 - **Materials with custom HLSL:** write `1.0f`, never `1.0`. Doubles stop Mac shaders from compiling.
 - **Git:** this repository is public. No keys, no Epic or Fab files, nothing over 5 MB.
@@ -45,4 +47,4 @@ After compiling on Linux, `Tools/link_check.py <engine folder> .` finds modules 
 
 ## What happens on Play
 
-The map is empty. `AZoomiesGameMode` makes the player (`AZoomiesPlayer`: menus, drops), the flyer (`AZoomiesFlyer`: controls, joins ZoomiesFlight to the Earth) and the globe (`AZoomiesGlobe`: ground, sun, sky). With the player's Google key the ground is Google's 3D world; without it, aerial photos on the real hills of `ZoomiesTerrain`, or on a smooth globe if that can't start. Where `ZoomiesWorld` has laid a street, the globe cuts its own ground away. The key is kept in `~/Library/Application Support/Earth Zoomies/google-maps-key`, the file the browser game's Mac app uses.
+The map is empty. `AZoomiesGameMode` makes the player (`AZoomiesPlayer`: screens, who has the mouse; its `UZoomiesTrip` takes the flyer from place to place), the flyer (`AZoomiesFlyer`: controls, joins ZoomiesFlight to the Earth) and the globe (`AZoomiesGlobe`: ground, sun, sky). With the player's Google key the ground is Google's 3D world; without it, aerial photos on the real hills of `ZoomiesTerrain`, or on a smooth globe if that can't start. Where `ZoomiesWorld` has laid a street, the globe cuts its own ground away. The key is kept in `~/Library/Application Support/Earth Zoomies/google-maps-key`, the file the browser game's Mac app uses.
