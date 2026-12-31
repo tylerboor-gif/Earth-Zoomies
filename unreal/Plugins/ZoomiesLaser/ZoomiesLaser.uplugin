@@ -12,7 +12,6 @@
 		{ "Name": "ZoomiesLaser", "Type": "Runtime", "LoadingPhase": "Default" }
 	],
 	"Plugins": [
-		{ "Name": "ZoomiesCore", "Enabled": true },
-		{ "Name": "ProceduralMeshComponent", "Enabled": true }
+		{ "Name": "ZoomiesCore", "Enabled": true }
 	]
 }

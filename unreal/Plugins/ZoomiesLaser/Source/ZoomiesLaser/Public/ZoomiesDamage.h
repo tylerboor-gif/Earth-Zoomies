@@ -40,8 +40,8 @@ public:
 	/** What did this trace hit? */
 	FZoomiesFound Identify(const FHitResult& Hit, const FVector& Direction) const;
 
-	/** Cuts a hole of this radius (centimetres), whatever made it. */
-	void Break(const FZoomiesFound& Found, float Radius);
+	/** Cuts a hole of this radius (centimetres). bHot: burnt, not struck, so its edges glow and may catch fire. */
+	void Break(const FZoomiesFound& Found, float Radius, bool bHot = false);
 	void Explode(const FZoomiesFound& Found);
 	void Ignite(const FZoomiesFound& Found);
 	void Topple(const FZoomiesFound& Found);
@@ -67,6 +67,7 @@ private:
 	void HandleUnloaded(TConstArrayView<uint64> Keys);
 	void HandleOrigin(const FTransform& OldToNew);
 	void TickRuins();
+	void Collapsed(const struct FZoomiesRuinState& Ruin, const FVector& Fell);
 	void TickFallen(float DeltaTime);
 	AZoomiesEffects* Effects();
 	AZoomiesRubble* TakeRubble();

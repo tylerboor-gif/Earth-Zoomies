@@ -52,6 +52,8 @@ Vertex mix(const Vertex& a, const Vertex& b, float t)
 	r.n = unit(a.n + (b.n - a.n) * t, a.n);
 	r.u = a.u + (b.u - a.u) * t;
 	r.v = a.v + (b.v - a.v) * t;
+	r.s = a.s + (b.s - a.s) * t; // exact where both are the same
+	r.t = a.t + (b.t - a.t) * t;
 	for (size_t i = 0; i < 4; i++) r.c[i] = a.c[i] + (b.c[i] - a.c[i]) * t;
 	return r;
 }
@@ -303,8 +305,11 @@ Building::Building(const Shape& shape) : parts(shape.sections), base(shape.base)
 	lining = add(Role::Lining, 0, 0);
 	floorTop = add(Role::Floor, 0.22f, 500);
 	floorUnder = add(Role::FloorUnder, 0, 0);
+	grit = add(Role::Grit, 0, 0);
 	bounds(soup, lo, hi);
 	if (soup.empty()) { lo = hi = {}; return; }
+	if (!shape.footprint.empty() && shape.footprint[0].at.size() >= 3) outline = shape.footprint[0].at;
+	else outline = {{{lo.x, lo.y}}, {{hi.x, lo.y}}, {{hi.x, hi.y}}, {{lo.x, hi.y}}};
 	if (eave <= base) eave = hi.z;
 	addLining(soup);
 	addFloors(soup, shape.footprint);
@@ -447,6 +452,7 @@ void Building::measure(Block& b) const
 	b.slices.assign(size_t(levels), {{0, 0, 0}});
 	b.cells.clear();
 	bounds(b.soup, b.lo, b.hi);
+	if (b.heap) return;
 	for (const Tri& t : b.soup)
 	{
 		const Role r = parts[t.section].role;
@@ -530,6 +536,16 @@ void Building::fracture(const Sites& sites, V3 middle, float reach, Result& out,
 		if (block.soup.empty()) continue;
 		const V3 c{std::clamp(middle.x, block.lo.x, block.hi.x), std::clamp(middle.y, block.lo.y, block.hi.y), std::clamp(middle.z, block.lo.z, block.hi.z)};
 		if (length(c - middle) > reach) continue;
+		if (block.heap)
+		{
+			// Too fine to come loose in pieces: it is blown away.
+			const size_t was = block.soup.size();
+			block.soup.erase(std::remove_if(block.soup.begin(), block.soup.end(), [&](const Tri& t) {
+				return nearest((t.a.p + t.b.p + t.c.p) * (1 / 3.0f)) < sites.inner;
+			}), block.soup.end());
+			if (block.soup.size() != was) block.dirty = block.solid = true;
+			continue;
+		}
 		Soup keep, extra;
 		keep.reserve(block.soup.size());
 		bool changed = false;
@@ -750,8 +766,10 @@ bool Building::giveWay(Result& out, uint32_t seed)
 	const float z = base + (float(weak) + 0.3f) * storey;
 	const V3 size = hi - lo;
 	const float tall = std::max(1.0f, hi.z - z);
-	// About forty pieces, whatever the size.
-	const float step = std::max(1.8f, std::cbrt(std::max(1.0f, size.x * size.y * tall) / 40));
+	// About forty pieces of a house, seventy of a tower.
+	const float space = std::max(1.0f, size.x * size.y * tall);
+	const float step = std::max(1.8f, std::cbrt(space / std::min(70.0f, 40 + space / 400)));
+	const size_t first = out.chunks.size();
 	Dice dice(uint64_t(seed) * 104729 + 5);
 	Sites s;
 	std::vector<V3> below;
@@ -767,7 +785,10 @@ bool Building::giveWay(Result& out, uint32_t seed)
 			}
 	s.inner = int(s.at.size());
 	s.at.insert(s.at.end(), below.begin(), below.end());
+	for (Block& b : pieces)
+		if (b.heap && !b.soup.empty()) { b.soup.clear(); b.dirty = b.solid = true; }
 	fracture(s, (lo + hi) * 0.5f, length(size) * 2 + 10, out, true);
+	pileUp(out, first, base + float(weak) * storey, tall, weak > 0, seed);
 	out.collapsed = true;
 	out.fellFrom = z;
 	refresh();
@@ -776,6 +797,130 @@ bool Building::giveWay(Result& out, uint32_t seed)
 	struck = 0;
 	dropLoose(out, seed + 1);
 	return true;
+}
+
+// What a collapse leaves behind for good: a mound of grit with slabs of the building lying on it.
+void Building::pileUp(const Result& out, size_t first, float ground, float fallen, bool inside, uint32_t seed)
+{
+	Dice dice(uint64_t(seed) * 6151 + 11);
+	V3 a{1e9f, 1e9f, 0}, z{-1e9f, -1e9f, 0};
+	for (const auto& p : outline) grow(a, z, {p[0], p[1], 0});
+	const float high = std::clamp(fallen * 0.2f, 0.7f, 9.0f), spill = inside ? 0.0f : 0.8f + high * 0.5f;
+	const float slope = std::max(1.0f, std::min(std::min(z.x - a.x, z.y - a.y) * 0.45f, high * 2.2f));
+	// How far inside the outline, below zero outside.
+	auto depth = [&](float x, float y) {
+		float near = 1e9f;
+		bool in = false;
+		for (size_t i = 0, j = outline.size() - 1; i < outline.size(); j = i++)
+		{
+			const auto &p = outline[i], &q = outline[j];
+			const float ex = q[0] - p[0], ey = q[1] - p[1], wx = x - p[0], wy = y - p[1];
+			const float t = std::clamp((wx * ex + wy * ey) / std::max(1e-9f, ex * ex + ey * ey), 0.0f, 1.0f);
+			near = std::min(near, std::hypot(wx - ex * t, wy - ey * t));
+			if ((p[1] > y) != (q[1] > y) && x < ex * (y - p[1]) / ey + p[0]) in = !in;
+		}
+		return in ? near : -near;
+	};
+	const float turn = dice.in(0, 6.283f);
+	auto height = [&](float x, float y) {
+		const float s = std::clamp((depth(x, y) + spill) / (slope + spill), 0.0f, 1.0f);
+		const float u = x * std::cos(turn) + y * std::sin(turn), v = y * std::cos(turn) - x * std::sin(turn);
+		const float lumps = 0.72f + 0.18f * std::sin(u * 0.9f + 1.3f * std::sin(v * 0.6f)) + 0.1f * std::sin(v * 1.9f + u * 0.7f);
+		return high * s * (2 - s) * lumps;
+	};
+
+	Block heap;
+	heap.heap = true;
+	const float grid = std::max(0.7f, std::max(z.x - a.x, z.y - a.y) / 34);
+	const int nx = int((z.x - a.x + 2 * spill) / grid) + 2, ny = int((z.y - a.y + 2 * spill) / grid) + 2;
+	std::vector<Vertex> mesh(size_t(nx * ny));
+	std::vector<uint8_t> there(mesh.size());
+	for (int j = 0; j < ny; j++)
+		for (int i = 0; i < nx; i++)
+		{
+			Vertex& v = mesh[size_t(j * nx + i)];
+			const float x = a.x - spill + (float(i) + dice.in(-0.3f, 0.3f)) * grid, y = a.y - spill + (float(j) + dice.in(-0.3f, 0.3f)) * grid;
+			const float h = height(x, y);
+			there[size_t(j * nx + i)] = h > 0;
+			// The edge goes a little into the ground, so that no gap shows on a slope.
+			v.p = {x, y, ground + (h > 0 ? h + dice.in(-0.12f, 0.12f) * std::min(1.0f, h) : inside ? 0.02f : -0.4f)};
+			v.u = x;
+			v.v = y;
+		}
+	for (int j = 0; j + 1 < ny; j++)
+		for (int i = 0; i + 1 < nx; i++)
+		{
+			const size_t k[4] = {size_t(j * nx + i), size_t(j * nx + i + 1), size_t((j + 1) * nx + i + 1), size_t((j + 1) * nx + i)};
+			for (const auto& c : {std::array<size_t, 3>{k[0], k[1], k[2]}, std::array<size_t, 3>{k[0], k[2], k[3]}})
+			{
+				if (inside ? !(there[c[0]] && there[c[1]] && there[c[2]]) : !(there[c[0]] || there[c[1]] || there[c[2]])) continue;
+				Tri t{mesh[c[0]], mesh[c[1]], mesh[c[2]], grit};
+				// Hard edges: it is broken stone, not a dune.
+				t.a.n = t.b.n = t.c.n = faceNormal(t);
+				heap.soup.push_back(t);
+			}
+		}
+
+	std::vector<size_t> order;
+	for (size_t i = first; i < out.chunks.size(); i++) order.push_back(i);
+	for (size_t i = order.size(); i > 1; i--) std::swap(order[i - 1], order[size_t(dice.next() % i)]);
+	size_t room = 12000;
+	for (const size_t i : order)
+	{
+		const Chunk& c = out.chunks[i];
+		if (c.mesh.size() > std::min<size_t>(room, 1500)) continue;
+		V3 at;
+		bool found = false;
+		for (int tries = 0; tries < 12 && !found; tries++)
+		{
+			at = {dice.in(a.x, z.x), dice.in(a.y, z.y), 0};
+			found = depth(at.x, at.y) > (inside ? std::max(c.half.y, c.half.z) : 0.2f);
+		}
+		if (!found) continue;
+		// Mostly flat on the heap, either side up; one in five sticks out of it.
+		const float yaw = dice.in(0, 6.283f), lean = dice.in(0, 1) < 0.2f ? dice.in(0.7f, 1.2f) : dice.in(0, 0.45f), side = dice.in(0, 1) < 0.3f ? -1.0f : 1.0f;
+		const V3 x = V3{std::cos(yaw) * std::sin(lean), std::sin(yaw) * std::sin(lean), std::cos(lean)} * side;
+		const V3 y = unit(cross(std::fabs(x.z) < 0.99f ? V3{0, 0, 1} : V3{1, 0, 0}, x));
+		const V3 w = cross(x, y);
+		// Half sunk in, or it would float over the hollows.
+		at.z = ground + height(at.x, at.y) + std::min(c.half.x, 0.4f) * 0.5f;
+		room -= c.mesh.size();
+		for (Tri t : c.mesh)
+		{
+			for (Vertex* v : {&t.a, &t.b, &t.c})
+			{
+				v->p = at + x * v->p.x + y * v->p.y + w * v->p.z;
+				v->n = x * v->n.x + y * v->n.y + w * v->n.z;
+				// Nothing hangs through the floor below or into thin air under the ground.
+				v->p.z = std::max(v->p.z, ground - (inside ? 0.0f : 0.6f));
+			}
+			if (areaOf(t) > 1e-6f) heap.soup.push_back(t);
+		}
+	}
+	// Laths, joists and lumps between them, which tell how big it all is.
+	const int bits = std::clamp(int((z.x - a.x) * (z.y - a.y) * 1.2f), 40, 260);
+	for (int i = 0; i < bits; i++)
+	{
+		V3 at{dice.in(a.x - spill, z.x + spill), dice.in(a.y - spill, z.y + spill), 0};
+		const float h = height(at.x, at.y);
+		if (h <= 0.05f) continue;
+		const bool lump = dice.in(0, 1) < 0.45f;
+		const V3 half = lump ? V3{dice.in(0.08f, 0.3f), dice.in(0.08f, 0.25f), dice.in(0.06f, 0.2f)} : V3{dice.in(0.4f, 1.5f), dice.in(0.03f, 0.08f), dice.in(0.02f, 0.05f)};
+		const float yaw = dice.in(0, 6.283f), lean = dice.in(-0.5f, 0.5f);
+		const V3 x{std::cos(yaw) * std::cos(lean), std::sin(yaw) * std::cos(lean), std::sin(lean)};
+		const V3 y = unit(cross({0, 0, 1}, x)), w = cross(x, y);
+		at.z = ground + h + half.z * 0.6f;
+		auto corner = [&](int k) { return at + x * (k & 1 ? half.x : -half.x) + y * (k & 2 ? half.y : -half.y) + w * (k & 4 ? half.z : -half.z); };
+		const uint16_t made = lump ? grit : rim;
+		quad(corner(4), corner(5), corner(7), corner(6), w, made, heap.soup);
+		quad(corner(0), corner(1), corner(5), corner(4), y * -1, made, heap.soup);
+		quad(corner(2), corner(3), corner(7), corner(6), y, made, heap.soup);
+		quad(corner(0), corner(2), corner(6), corner(4), x * -1, made, heap.soup);
+		quad(corner(1), corner(3), corner(7), corner(5), x, made, heap.soup);
+	}
+	for (Block& b : pieces)
+		if (b.heap) { b = std::move(heap); return; }
+	pieces.push_back(std::move(heap));
 }
 
 // Anything that no longer hangs together with the ground comes down.
@@ -806,6 +951,7 @@ void Building::dropLoose(Result& out, uint32_t seed)
 	V3 a{1e9f, 1e9f, 1e9f}, z{-1e9f, -1e9f, -1e9f};
 	for (Block& b : pieces)
 	{
+		if (b.heap) continue;
 		const size_t was = b.soup.size();
 		b.soup.erase(std::remove_if(b.soup.begin(), b.soup.end(), [&](const Tri& t) {
 			const V3 m = (t.a.p + t.b.p + t.c.p) * (1 / 3.0f);

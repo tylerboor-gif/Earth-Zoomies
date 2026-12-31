@@ -46,7 +46,8 @@ enum class Role : uint8_t
 	Floor,      // top of a floor slab, has thickness
 	FloorUnder, // its ceiling side
 	Lining,     // inside of walls and roofs
-	Rim         // broken edges
+	Rim,        // broken edges
+	Grit        // the mound that a collapse leaves
 };
 
 struct Section
@@ -60,6 +61,7 @@ struct Vertex
 {
 	V3 p, n;
 	float u = 0, v = 0;
+	float s = 0, t = 0; // a second set
 	std::array<float, 4> c{{1, 1, 1, 1}};
 };
 
@@ -126,6 +128,7 @@ struct Block
 	V3 lo, hi;
 	bool dirty = true; // must be drawn again
 	bool solid = true; // support below must be measured again
+	bool heap = false; // rubble that lies there: carries nothing, needs no support
 	std::vector<std::array<float, 3>> slices; // per storey: wall length, and its moments
 	std::vector<uint64_t> cells;
 };
@@ -164,14 +167,16 @@ private:
 	void fracture(const Sites& sites, V3 middle, float reach, Result& out, bool fell);
 	void shatter(V3 at, float reach, Result& out);
 	bool giveWay(Result& out, uint32_t seed);
+	void pileUp(const Result& out, size_t first, float ground, float fallen, bool inside, uint32_t seed);
 	void dropLoose(Result& out, uint32_t seed);
 	std::vector<Chunk> finish(std::vector<struct Raw>& raws, bool fell) const;
 	uint64_t cellOf(V3 p) const;
 
 	std::vector<Section> parts;
 	std::vector<Block> pieces;
+	std::vector<std::array<float, 2>> outline;
 	std::vector<std::array<float, 3>> whole, left;
-	uint16_t rim = 0, lining = 0, floorTop = 0, floorUnder = 0;
+	uint16_t rim = 0, lining = 0, floorTop = 0, floorUnder = 0, grit = 0;
 	float base = 0, eave = 0, storey = 3, cell = 0.6f;
 	V3 lo, hi;
 	int struck = 0;
