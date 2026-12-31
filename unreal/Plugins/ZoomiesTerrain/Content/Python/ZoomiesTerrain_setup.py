@@ -2,7 +2,7 @@
 import unreal
 import zoomies_runner
 
-VERSION = 1
+VERSION = 3
 HOME = "/ZoomiesTerrain/Materials"
 NAME = "M_RealGround"
 EDIT = unreal.MaterialEditingLibrary
@@ -17,25 +17,53 @@ return float2(At.x, 1.0f - At.y);
 """
 # The waves are those of M_Water in ZoomiesWorld_setup.py, which lies next to them, laid on the globe instead of a flat tile.
 # Photo.a: how much of the pixel is water. The colours of sea and rivers come from Core/Photos.h.
+# From far off the sea is round by itself: the mesh has too few triangles there, and each showed in the sun's glitter.
+# The Earth's middle lies straight below the origin, nearly enough for that.
 GROUND = """
+float Off = length(Place - Eye) * 0.00001f;
+float Far = smoothstep(4.0f, 40.0f, Off);
 float3 Up = normalize(Upward);
+// Seen from high above, the ice of Greenland showed the mesh's own grid.
+Up = normalize(lerp(Up, normalize(Place + float3(0.0f, 0.0f, 637100000.0f)), smoothstep(600.0f, 3000.0f, Off)));
 Normal = Up;
 Roughness = 0.95f;
 Shine = 0.2f;
 float Wet = Alpha;
-if (Wet < 0.02f) return Photo;
+// Flat along the ground one sees walls, trees and their shade between the bright roofs, which the photo has from straight above.
+float Along = 1.0f - saturate(abs(dot(normalize(Place - Eye), Up)));
+float Town = saturate((min(Photo.r, Photo.b) - 0.07f) / 0.12f) * (1.0f - smoothstep(0.35f, 0.6f, Photo.g));
+float3 Land = Photo * (1.0f - 0.5f * Along * Along * (0.35f + 0.65f * Town) * (1.0f - Far));
+if (Wet < 0.02f) return Land;
+Up = normalize(lerp(Up, normalize(Place + float3(0.0f, 0.0f, 637100000.0f)), Far * Wet));
+Normal = Up;
 float Strength = 0.35f + 0.65f * saturate((0.013f - Photo.r) / 0.006f);
 float2 UV = Place.xy * 0.01f;
 float2 Slope = float2(0.0f, 0.0f);
 float Lost = 0.0f;
 float Pixel = max(max(fwidth(UV.x), fwidth(UV.y)), 0.001f);
+// Wind does not blow evenly: long wandering patches of rougher and smoother water, from smooth noise.
+float Gust = 0.0f;
+float2 Drift = float2(UV.x * 0.92f + UV.y * 0.39f, (UV.y * 0.92f - UV.x * 0.39f) * 2.3f) + float2(3.0f, 0.0f) * Seconds;
+float Across = 260.0f;
+for (int Patch = 0; Patch < 4; Patch++)
+{
+    float2 Spot = Drift / Across + float(Patch) * float2(17.3f, 5.9f);
+    float2 Low = floor(Spot), Part = Spot - Low;
+    Part = Part * Part * (3.0f - 2.0f * Part);
+    float4 Four = frac(sin(float4(dot(Low, float2(12.7f, 31.1f)), dot(Low + float2(1.0f, 0.0f), float2(12.7f, 31.1f)), dot(Low + float2(0.0f, 1.0f), float2(12.7f, 31.1f)), dot(Low + 1.0f, float2(12.7f, 31.1f)))) * 4375.85f);
+    Gust += (lerp(lerp(Four.x, Four.y, Part.x), lerp(Four.z, Four.w, Part.x), Part.y) - 0.5f) * (1.0f - smoothstep(0.1f, 0.4f, Pixel / Across));
+    Across *= 2.6f;
+}
+// The homes' own water, near the player, has none: they come in slowly behind it.
+float Bend = Gust * 5.0f;
+Gust *= 0.8f * (1.0f - Far) * smoothstep(1.0f, 7.0f, Off);
 float Angle = 0.4f, Long = 0.55f;
 for (int Row = 0; Row < 9; Row++)
 {
     float2 Way = float2(cos(Angle), sin(Angle));
     float Turn = 6.2832f / Long;
     float Phase = dot(UV, Way) * Turn - sqrt(9.81f * Turn) * Seconds + float(Row) * 1.7f;
-    Phase += 0.8f * sin(dot(UV, float2(-Way.y, Way.x)) * Turn * 0.37f + float(Row) * 2.1f);
+    Phase += 0.8f * sin(dot(UV, float2(-Way.y, Way.x)) * Turn * 0.37f + float(Row) * 2.1f) + Bend * saturate(Long / 9.0f);
     float Steep = 0.055f * lerp(1.0f, Strength, saturate(Long / 6.0f));
     float Clear = 1.0f - smoothstep(0.15f, 0.5f, Pixel / Long);
     Slope += Way * cos(Phase) * Steep * Clear;
@@ -43,11 +71,11 @@ for (int Row = 0; Row < 9; Row++)
     Angle += 2.399f;
     Long *= 1.62f;
 }
-Slope *= lerp(0.45f, 1.0f, Strength);
+Slope *= lerp(0.45f, 1.0f, Strength) * (1.0f + 1.1f * Gust);
 Normal = normalize(Up - float3(Slope * Wet, 0.0f));
-Roughness = lerp(0.95f, clamp(0.05f + sqrt(Lost) * 1.6f, 0.05f, 0.34f), smoothstep(0.3f, 0.7f, Wet));
+Roughness = lerp(0.95f, clamp(0.05f + sqrt(Lost) * 1.6f * (1.0f + 0.9f * Gust), 0.05f, 0.34f) + 0.2f * smoothstep(1.0f, 60.0f, Off), smoothstep(0.3f, 0.7f, Wet));
 Shine = lerp(0.2f, 0.3f, Wet);
-return Photo;
+return lerp(Land, Photo * (1.0f - 0.3f * Gust), Wet);
 """
 
 
@@ -121,10 +149,13 @@ def run():
     place = node(made, unreal.MaterialExpressionWorldPosition, -1100, 300)
     short = node(made, unreal.MaterialExpressionTruncateLWC, -900, 300)
     join(place, "", short, "")
+    eye = node(made, unreal.MaterialExpressionCameraPositionWS, -1100, 600)
+    seen = node(made, unreal.MaterialExpressionTruncateLWC, -900, 600)
+    join(eye, "", seen, "")
     up = node(made, unreal.MaterialExpressionVertexNormalWS, -900, 400)
     time = node(made, unreal.MaterialExpressionTime, -900, 500)
     three, one = unreal.CustomMaterialOutputType.CMOT_FLOAT3, unreal.CustomMaterialOutputType.CMOT_FLOAT1
-    drawn = custom(made, 200, GROUND, three, {"Photo": (photo, "RGB"), "Alpha": (photo, "A"), "Place": (short, ""), "Upward": (up, ""), "Seconds": (time, "")},
+    drawn = custom(made, 200, GROUND, three, {"Photo": (photo, "RGB"), "Alpha": (photo, "A"), "Place": (short, ""), "Eye": (seen, ""), "Upward": (up, ""), "Seconds": (time, "")},
                    Normal=three, Roughness=one, Shine=one)
     # The first output of a custom node has no name of its own in some versions.
     if not EDIT.connect_material_property(drawn, "return", P.MP_BASE_COLOR):
