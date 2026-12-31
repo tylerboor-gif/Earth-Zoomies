@@ -70,7 +70,7 @@ export function gather({ lat, lon, name, fresh, skyline = 0, full = 260, flat = 
     }
   }
   const all = horizon, files = readdirSync(join(folder, 'all'))
-  for (const file of files.filter(name => name.endsWith('.bin') && !name.startsWith('photo')).sort((a, b) => a.startsWith('better') - b.startsWith('better'))) all.push(...blocksOf(readFileSync(join(folder, 'all', file))).map(block => ({ ...block, better: file.startsWith('better') })))
-  const photo = files.find(name => name.startsWith('photo'))
-  return { ...JSON.parse(readFileSync(join(folder, 'done'))), blocks: all, photo: photo && readFileSync(join(folder, 'all', photo)), models: blocksOf(readFileSync('/tmp/look/models/answer-0.bin')), log: readFileSync(join(folder, 'all/log.txt'), 'utf8') }
+  for (const file of files.filter(name => /^(answer|better)-/.test(name)).sort((a, b) => a.startsWith('better') - b.startsWith('better'))) all.push(...blocksOf(readFileSync(join(folder, 'all', file))).map(block => ({ ...block, better: file.startsWith('better') })))
+  const photo = files.find(name => name.startsWith('photo')), lawn = files.find(name => name.startsWith('lawn'))
+  return { ...JSON.parse(readFileSync(join(folder, 'done'))), blocks: all, photo: photo && readFileSync(join(folder, 'all', photo)), lawn: lawn && readFileSync(join(folder, 'all', lawn)), models: blocksOf(readFileSync('/tmp/look/models/answer-0.bin')), log: readFileSync(join(folder, 'all/log.txt'), 'utf8') }
 }
