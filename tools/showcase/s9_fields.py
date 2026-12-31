@@ -12,7 +12,7 @@ road=drop(B(pr,1.2)>.5,60,9); near_road=cv2.dilate(road.astype(np.uint8),np.ones
 pave=(B(pr+pc,1.)>.5)&~hm; conc=drop(pave&~road,2.5,1.5); conc=cv2.morphologyEx(conc.astype(np.uint8),cv2.MORPH_OPEN,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(3,3)))>0; conc=drop(conc,2.5,1.5)&~road
 water=drop(B(pw,1.2)>.5,8,8)&~hm; road&=~water; conc&=~water
 np.savez(O+'masks.npz',road=road,conc=conc,water=water,hm=hm)
-import subprocess, sys; subprocess.run([sys.executable,HERE+'/s9a_plan.py'],check=True); q=np.load(O+'plan.npz'); road,conc=[np.unpackbits(q[k]).reshape(N,N).astype(bool) for k in ('road','conc')]; water&=~(road|conc)
+import subprocess, sys, os; os.environ.get('PLANNED') or subprocess.run([sys.executable,HERE+'/s9a_plan.py'],check=True); q=np.load(O+'plan.npz'); road,conc=[np.unpackbits(q[k]).reshape(N,N).astype(bool) for k in ('road','conc')]; water&=~(road|conc)
 print('masks',round(time.time()-t0),road.mean(),conc.mean(),water.mean())
 g=Z['g']
 def field(m,s,s2=8):

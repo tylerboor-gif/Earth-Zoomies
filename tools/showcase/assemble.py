@@ -1,14 +1,14 @@
 # Everything into the plugin's files. usage: assemble.py <content folder> [homes,ground,small,layout]; what is not named is taken from the last run
 import os; os.environ['OPENBLAS_NUM_THREADS']=os.environ['OMP_NUM_THREADS']='1'
 from facade import *; import rules, hints, pack, sys, time, multiprocessing as mp, geopandas as gpd, grass
-OUT=sys.argv[1] if len(sys.argv)>1 else '/tmp/place'; DO=(sys.argv[2] if len(sys.argv)>2 else 'homes,ground,small').split(','); ALT=305.; os.makedirs(OUT,exist_ok=True); ROOF=pickle.load(open(O+'roofcolor.pkl','rb')) if os.path.exists(O+'roofcolor.pkl') else {}; SEEN=pickle.load(open(O+'wallcolor.pkl','rb')) if os.environ.get('SEEN') else {}; SPOT=(-52.,52.); HEAD=0.
+OUT=sys.argv[1] if len(sys.argv)>1 else '/tmp/place'; DO=(sys.argv[2] if len(sys.argv)>2 else 'homes,ground,small').split(','); ALT=305.; os.makedirs(OUT,exist_ok=True); ROOF=pickle.load(open(O+'roofcolor.pkl','rb')) if os.path.exists(O+'roofcolor.pkl') else {}; CHIM=pickle.load(open(O+'chimneys.pkl','rb')) if os.path.exists(O+'chimneys.pkl') else {}; SEEN=pickle.load(open(O+'wallcolor.pkl','rb')) if os.environ.get('SEEN') else {}; SPOT=(-52.,52.); HEAD=0.
 sg=gpd.read_parquet(O+'streets.parquet'); LN=[q for g in sg.geometry[sg['class'].isin(['residential','tertiary','unclassified','service','secondary'])] for q in (g.geoms if hasattr(g,'geoms') else [g])]; TR=shapely.STRtree(LN)
 def front(h):
     p=shapely.Point(h.c); l=LN[TR.nearest(p)]; q=l.interpolate(l.project(p)); d=np.array([q.x,q.y])-h.c; f=h.M.T@d; k=np.argmax(abs(f)); o=np.zeros(2); o[k]=np.sign(f[k]); return o
 def house(a):
     i,r=a
     try:
-        h=Home(r); sp=rules.guess(h,front(h),i,ROOF[i]['rgb'] if i in ROOF else None,SEEN.get(i),hints.of(h)); g=rules.build(h,sp,i); 
+        h=Home(r); sp=rules.guess(h,front(h),i,ROOF[i]['rgb'] if i in ROOF else None,SEEN.get(i),hints.of(h),CHIM.get(i,())); g=rules.build(h,sp,i); 
         for e in g.values(): e['p']=e['p']-np.array([0,0,h.base],np.float32)
         z=max(float(b.H(np.array([[(b.r[0]+b.r[2])/2,(b.r[1]+b.r[3])/2]])).max()) for b in h.blocks)-h.base; lo=[]
         for b in h.blocks:
@@ -21,6 +21,7 @@ if __name__=='__main__':
     t=time.time(); keep=OUT+'.homes.pkl'; keepg=OUT+'.ground.pkl'; groups=[]
     if 'homes' in DO:
         R=pickle.load(open(O+'blocks2.pkl','rb')); J=[(i,r) for i,r in R.items() if isinstance(r,dict) and max(np.abs(r['c']))<511]
+        if os.environ.get('NEAR'): X,Y,D_=map(float,os.environ['NEAR'].split(',')); J=[(i,r) for i,r in J if np.hypot(r['c'][0]-X,r['c'][1]-Y)<D_]   # a try-out: only the houses around one spot
         with mp.Pool(3) as p: H=sorted(p.imap_unordered(house,J,chunksize=4),key=lambda a:a[0])
         bad=[h for h in H if h[1] is None]; H=[h for h in H if h[1] is not None]; print('houses',len(H),'bad',len(bad),bad[:1],'triangles',sum(h[3] for h in H),max(h[3] for h in H),round(time.time()-t))
         pack.write(OUT+'/Homes.zsm',[h[1] for h in H]); D=[(i,d) for i,_,d,_ in H]; pickle.dump(D,open(keep,'wb')); del H
@@ -31,7 +32,7 @@ if __name__=='__main__':
         G=pickle.load(open(O+'ground_tiles.pkl','rb')); M=[]; gg=[]
         for (i,j),g in sorted(G.items()):
             c=pack.TE@np.array([-512+64*i+32,512-64*j-32.]); 
-            for kind,names,fl in (('ground',('soil','asphalt','concrete'),('nanite','solid','precise')),('water',('water','pool'),('nofield',))):
+            for kind,names,fl in (('ground',('soil','asphalt','concrete','paint'),('nanite','solid','precise')),('water',('water','pool'),('nofield',))):
                 q={s:dict(e,p=e['p']-np.array([0,0,ALT],np.float32)) for s,e in g.items() if s in names and len(e['t'])}
                 if not q: continue
                 for e in q.values():

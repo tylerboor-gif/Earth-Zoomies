@@ -84,7 +84,7 @@ def slider(m,fr,o,st,rng):
         glass(m,fr,a+.075,z0+.13,b-.075,z1-.08,dd-.02,o.get('seed',.5),o.get('blind',0))
 def balcony(m,fr,o,st,rng):
     slider(m,fr,o,st,rng); x0,z0,x1,z1=o['r']; tr=W4(st['trim']); a,b,D=x0-.5,x1+.5,1.45; v=lambda *q,d0,d1:vbox(m,fr,'trim','detail',*q,d0,d1,tr,True)
-    v(a,z0-.24,b,z0-.03,d0=0,d1=D); lo=o.get('down',z0-.03)
+    vbox(m,fr,'concrete','detail',a,z0-.24,b,z0-.03,0,D,W4((.62,.60,.57)),True); lo=o.get('down',z0-.03)
     for x in (a,b-.16): v(x,lo,x+.16,z0+2.62,d0=D-.18,d1=D-.02)
     for z in (z0+.07,z0+1.0):
         v(a+.16,z,b-.16,z+.05,d0=D-.12,d1=D-.06)
@@ -234,6 +234,21 @@ def corners(m,h,panels,st):
             if abs(a[0]-b[0])<.01 and abs(a[1]-b[1])>1.2:
                 left=g.contains(shapely.Point(a[0]+.05,(a[1]+b[1])/2)); z0,z1=sorted([a[1],b[1]]); z0=max(z0,h.base+st['found']); x=a[0]
                 if z1-z0>.5: vbox(m,fr,'trim','detail',x-(.018 if left else .09),z0,x+(.09 if left else .018),z1,0,.02,tr)
+def chimney(m,h,q,panels,st):
+    """a boxed flue: up along the wall it stands at, or out of the roof"""
+    if q['i'] is not None:
+        w=panels[q['i']]; fr=Frame(w); t=q['x']*fr.f; a=np.zeros(2); b=np.zeros(2); a[fr.o],b[fr.o]=t-q['w']/2,t+q['w']/2; a[fr.ax],b[fr.ax]=sorted((fr.line-fr.sg*.02,fr.line+fr.sg*.62)); z0=h.base-.3
+    else:
+        u=q['w']/2,.42; k=0 if q['s'][0]>=q['s'][1] else 1; d=np.array([u[k],u[1-k]]); a,b=q['m']-d,q['m']+d; z0=min(float(max(c.H(np.array([[x,y]]))[0] for c in h.blocks if c.r[0]<=x<=c.r[2] and c.r[1]<=y<=c.r[3])) if any(c.r[0]<=x<=c.r[2] and c.r[1]<=y<=c.r[3] for c in h.blocks) else h.base+2.5 for x in (a[0],b[0]) for y in (a[1],b[1]))-.15
+    top=q['top']-.12; r=(*a,*b); ps=[]
+    if top-z0<.5: return
+    for k,(ax,sg) in enumerate(SIDE):
+        lo=z0
+        if q['i'] is not None and ax==fr.ax and sg==-fr.sg: lo=max(z0,top-3.5)    # towards the house only what looks over the roof
+        o=1-ax; ps.append(dict(axis=ax,sign=sg,line=float(r[k]),poly=box(r[o],lo,r[o+2],top),mat=q['mat'],openings=[]))
+    for w in ps: wall_surface(m,Frame(w),w['poly'],[],w['mat'],h.base if q['i'] is not None else z0-9,st)
+    corners(m,h,ps,st); c=[.50,.51,.52,1.]; e=.05; f=Frame(ps[1]); x0,x1=sorted((r[0]*f.f,r[2]*f.f)); D=r[3]-r[1]
+    vbox(m,f,'metal','detail',x0-e,top,x1+e,top+.07,-D-e,e,c); mid=np.array([(r[0]+r[2])/2,(r[1]+r[3])/2,top+.05]); m.tube('metal','detail',mid,mid+[0,0,.34],.13,c,14); m.tube('metal','detail',mid+[0,0,.40],mid+[0,0,.45],.21,c,14)
 def build(h,spec,seed=0):
     """h: Home-like with blocks and base (z of the ground there); spec: panels with mat and openings, style"""
     rng=np.random.default_rng(seed); m=Mesh(); st=spec['style']
@@ -247,5 +262,6 @@ def build(h,spec,seed=0):
     roof_surface(m,h,st); d=eaves(m,h,st); 
     if st['gutter']: downspouts(m,h,d,spec['panels'],st)
     corners(m,h,spec['panels'],st)
+    for q in spec.get('stacks',()): chimney(m,h,q,spec['panels'],st)
     return m.done()
 def g_in(fr,w,x,z): return fr.poly(w['poly']).buffer(-.12).contains(shapely.Point(x,z))

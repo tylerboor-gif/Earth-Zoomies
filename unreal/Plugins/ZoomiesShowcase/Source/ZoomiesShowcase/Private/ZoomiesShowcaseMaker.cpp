@@ -117,7 +117,7 @@ FString UZoomiesShowcaseMaker::MakeModels(const FString& File, const FString& Fo
 	if (!Ar) return FString::Printf(TEXT("%s can't be read"), *FPaths::GetCleanFilename(File));
 	const int32 Last = FMath::Min(First + Num, Places.Num());
 	// A model whose bytes are the same as last time stays as it is. Raise Maker when this function makes something else of them.
-	const TCHAR* const Maker = TEXT("1");
+	const TCHAR* const Maker = TEXT("3");
 	TArray<FShowcaseModel> Models;
 	TArray<FString> Sums;
 	TArray<uint8> Bytes;
@@ -176,7 +176,8 @@ FString UZoomiesShowcaseMaker::MakeModels(const FString& File, const FString& Fo
 		Build.bUseHighPrecisionTangentBasis = false;
 		Build.bRemoveDegenerates = true;
 		Build.bGenerateDistanceFieldAsIfTwoSided = (Model.Flags & FShowcaseModel::TwoSided) != 0;
-		Build.DistanceFieldResolutionScale = (Model.Flags & FShowcaseModel::NoField) ? 0.0f : 1.0f;
+		// Lumen follows its light through these. A quarter of a metre does for a house, more than a metre for the ground; finer ones took 40 minutes and gigabytes to make.
+		Build.DistanceFieldResolutionScale = (Model.Flags & FShowcaseModel::NoField) ? 0.0f : (Model.Flags & FShowcaseModel::Precise) ? 0.3f : 0.5f;
 		Build.MaxLumenMeshCards = 24;
 		FMeshNaniteSettings Nanite = Mesh->GetNaniteSettings();
 		Nanite.bEnabled = (Model.Flags & FShowcaseModel::Nanite) != 0;
@@ -186,6 +187,17 @@ FString UZoomiesShowcaseMaker::MakeModels(const FString& File, const FString& Fo
 		// Leaves grow as they get fewer, or trees turn bald in the distance.
 		if (Model.Flags & FShowcaseModel::TwoSided) Nanite.ShapePreservation = ENaniteShapePreservation::PreserveArea;
 		Mesh->SetNaniteSettings(Nanite);
+		if (Model.Flags & FShowcaseModel::Solid)
+		{
+			// Unreal works out what is solid anew each time a model loads. Window frames, gutters and lamps are half of a house's triangles, and nobody lands on them.
+			for (int32 Slot = 0; Slot < Model.Slots.Num(); Slot++)
+			{
+				FMeshSectionInfo Info(Slot);
+				Info.bEnableCollision = Model.Slots[Slot] != TEXT("trim") && Model.Slots[Slot] != TEXT("metal") && Model.Slots[Slot] != TEXT("frost");
+				Mesh->GetSectionInfoMap().Set(0, Slot, Info);
+			}
+			Mesh->GetOriginalSectionInfoMap().CopyFrom(Mesh->GetSectionInfoMap());
+		}
 		Mesh->CreateMeshDescription(0, MoveTemp(Forms[I]));
 		Mesh->CommitMeshDescription(0);
 		Mesh->CreateBodySetup();
@@ -195,11 +207,14 @@ FString UZoomiesShowcaseMaker::MakeModels(const FString& File, const FString& Fo
 		Mesh->SetLightingGuid();
 		Meshes.Add(Mesh);
 	}
-	UStaticMesh::BatchBuild(Meshes, true);
+	// All together. PostEditChange would build each model a second time and throw the distance field of the first away.
+	UStaticMesh::FBuildParameters How;
+	How.bInSilent = true;
+	How.bInRebuildUVChannelData = true;
+	UStaticMesh::BatchBuild(Meshes, How);
 	for (int32 I = 0; I < Meshes.Num(); I++)
 	{
 		UStaticMesh* const Mesh = Meshes[I];
-		Mesh->PostEditChange();
 		UPackage* const Package = Mesh->GetPackage();
 		Package->MarkPackageDirty();
 		FSavePackageArgs Args;

@@ -6,6 +6,10 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "Engine/OverlapResult.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
+#include "Camera/PlayerCameraManager.h"
+#include "HAL/IConsoleManager.h"
 #include "HAL/PlatformTime.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
@@ -36,6 +40,7 @@ struct FZoomiesCut
 	{
 		int32 Index = 0;
 		ZoomiesMesh::FMadePtr Made;
+		bool bHeap = false;
 	};
 	struct FPiece
 	{
@@ -102,12 +107,51 @@ namespace
 		return Cast<IZoomiesBreakable>(Object.Get());
 	}
 
-	TSharedPtr<FZoomiesCut, ESPMode::ThreadSafe> CutOnWorker(FZoomiesBuildingPtr Source, TSharedPtr<zbreak::Building, ESPMode::ThreadSafe> Building, const TArray<zbreak::Hit>& Hits, bool bReplay)
+	/** The lawn, the drive, the slope: rubble that rolls away needs something to lie on. */
+	zbreak::Land GroundAround(const FZoomiesBuilding& Building, const FTransform& Place)
+	{
+		zbreak::Land Land;
+		if (!GWorld || Building.Footprint.IsEmpty())
+		{
+			return Land;
+		}
+		FBox2D Around(ForceInit);
+		for (const FVector2f& P : Building.Footprint[0])
+		{
+			Around += FVector2D(P.X * 0.01, P.Y * -0.01);
+		}
+		Around = Around.ExpandBy(10.0);
+		const FVector2D Size = Around.GetSize();
+		Land.step = float(FMath::Max(1.8, Size.GetMax() / 18.0));
+		Land.x = float(Around.Min.X);
+		Land.y = float(Around.Min.Y);
+		Land.nx = int(Size.X / Land.step) + 2;
+		Land.ny = int(Size.Y / Land.step) + 2;
+		const float Base = Building.BaseHeight * 0.01f;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(ZoomiesFloor), true);
+		for (int J = 0; J < Land.ny; J++)
+		{
+			for (int I = 0; I < Land.nx; I++)
+			{
+				const zbreak::V3 At{Land.x + float(I) * Land.step, Land.y + float(J) * Land.step, Base};
+				const FVector Middle = Place.TransformPosition(ZoomiesMesh::FromCore(At));
+				FHitResult Hit;
+				const bool bGround = GWorld->LineTraceSingleByChannel(Hit, Middle + FVector(0.0, 0.0, 350.0), Middle - FVector(0.0, 0.0, 500.0), ECC_Visibility, Params) && !Hit.bStartPenetrating
+					&& Hit.ImpactNormal.Z > 0.6 && Hit.GetComponent() && !Hit.GetComponent()->ComponentHasTag(UZoomiesBreakableComponent::Tag);
+				Land.z.push_back(bGround ? ZoomiesMesh::ToCore(Place.InverseTransformPosition(Hit.ImpactPoint)).z : Base);
+			}
+		}
+		return Land;
+	}
+
+	TSharedPtr<FZoomiesCut, ESPMode::ThreadSafe> CutOnWorker(FZoomiesBuildingPtr Source, TSharedPtr<zbreak::Building, ESPMode::ThreadSafe> Building, const TArray<zbreak::Hit>& Hits, const zbreak::Land& Land, bool bReplay)
 	{
 		TSharedPtr<FZoomiesCut, ESPMode::ThreadSafe> Out = MakeShared<FZoomiesCut, ESPMode::ThreadSafe>();
 		if (Source)
 		{
-			*Building = zbreak::Building(ZoomiesMesh::ToShape(*Source));
+			zbreak::Shape Shape = ZoomiesMesh::ToShape(*Source);
+			Shape.land = Land;
+			*Building = zbreak::Building(Shape);
 		}
 		for (const zbreak::Hit& Hit : Hits)
 		{
@@ -139,7 +183,7 @@ namespace
 			if (Block.dirty)
 			{
 				Block.dirty = false;
-				Out->Blocks.Add({int32(I), ZoomiesMesh::Prepare(Block.soup, true)});
+				Out->Blocks.Add({int32(I), ZoomiesMesh::Prepare(Block.soup, true, Building->debrisSection()), Block.heap});
 			}
 		}
 		return Out;
@@ -305,6 +349,41 @@ FZoomiesFound UZoomiesDamage::Identify(const FHitResult& Hit, const FVector& Dir
 	return Found;
 }
 
+// For test pictures: as if the beam swept over what the camera sees.
+static FAutoConsoleCommandWithWorldAndArgs StrikeCommand(TEXT("zoomies.Strike"), TEXT("Hits what is before the camera. How many times, over how many degrees, how wide each (cm), degrees up."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Words, UWorld* World)
+{
+	UZoomiesDamage* Damage = UZoomiesDamage::Get(World);
+	const APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+	if (!Damage || !Player || !Player->PlayerCameraManager)
+	{
+		return;
+	}
+	const auto Number = [&Words](int32 Index, float Else) { return Words.IsValidIndex(Index) ? FCString::Atof(*Words[Index]) : Else; };
+	const int32 Count = FMath::Clamp(int32(Number(0, 1.f)), 1, 60);
+	const FVector Eye = Player->PlayerCameraManager->GetCameraLocation();
+	const FQuat Look = Player->PlayerCameraManager->GetCameraRotation().Quaternion();
+	for (int32 I = 0; I < Count; I++)
+	{
+		const float Aside = Count > 1 ? (float(I) / float(Count - 1) - 0.5f) * Number(1, 0.f) : 0.f;
+		const FVector Way = (Look * FRotator(Number(3, 0.f), Aside, 0.f).Quaternion()).GetForwardVector();
+		FHitResult Hit;
+		if (!World->LineTraceSingleByChannel(Hit, Eye, Eye + Way * 40000.0, ECC_Visibility, FCollisionQueryParams(SCENE_QUERY_STAT(ZoomiesStrike), true, Player->GetPawn())))
+		{
+			continue;
+		}
+		const FZoomiesFound Found = Damage->Identify(Hit, Way);
+		switch (Found.Target.Kind)
+		{
+		case EZoomiesKind::Building: Damage->Break(Found, Number(2, 180.f), true); break;
+		case EZoomiesKind::Car: Damage->Explode(Found); break;
+		case EZoomiesKind::Tree: Damage->Ignite(Found); Damage->Topple(Found); break;
+		default: Damage->Crater(Found); break;
+		}
+		UE_LOG(LogTemp, Display, TEXT("Strike: %s, kind %d, %.0f m away"), *GetNameSafe(Hit.GetComponent()), int32(Found.Target.Kind), Hit.Distance * 0.01);
+	}
+}));
+
 void UZoomiesDamage::Break(const FZoomiesFound& Found, float Radius, bool bHot)
 {
 	if (!State || Found.Target.Kind != EZoomiesKind::Building || Found.Target.Key == 0)
@@ -404,24 +483,23 @@ void UZoomiesDamage::TickRuins()
 				{
 					Actor->Materials.Add(Slot.Material.Get());
 				}
-				// In the order in which zbreak::Building adds its own sections.
-				for (const TCHAR* Name : {TEXT("M_LaserRim"), TEXT("M_LaserRoom"), TEXT("M_LaserFloor"), TEXT("M_LaserRoom"), TEXT("M_LaserGrit")})
+				// All that zbreak::Building adds itself has one material, which knows wood from plaster by the vertex colour.
+				if (UMaterialInterface* Wreck = AZoomiesEffects::Material(TEXT("M_LaserRim")))
 				{
-					Actor->Materials.Add(AZoomiesEffects::Material(Name));
+					Actor->Rim = UMaterialInstanceDynamic::Create(Wreck, Actor);
 				}
-				if (UMaterialInterface* Edge = Actor->Materials[Source->Slots.Num()])
+				for (int32 I = 0; I < zbreak::Building::Own; I++)
 				{
-					Actor->Rim = UMaterialInstanceDynamic::Create(Edge, Actor);
-					Actor->Materials[Source->Slots.Num()] = Actor->Rim;
+					Actor->Materials.Add(Actor->Rim);
 				}
 				Ruin.Actor = Actor;
 				Ruin.Building = MakeShared<zbreak::Building, ESPMode::ThreadSafe>(zbreak::Shape());
 			}
 			TArray<zbreak::Hit> Hits = MoveTemp(Ruin.Waiting);
 			Ruin.Waiting.Reset();
-			Ruin.Job = Async(EAsyncExecution::ThreadPool, [Source, Building = Ruin.Building, Hits = MoveTemp(Hits), bReplay = Ruin.bReplay]()
+			Ruin.Job = Async(EAsyncExecution::ThreadPool, [Source, Building = Ruin.Building, Hits = MoveTemp(Hits), Land = Source ? GroundAround(*Source, Ruin.Transform) : zbreak::Land(), bReplay = Ruin.bReplay]()
 			{
-				return CutOnWorker(Source, Building, Hits, bReplay);
+				return CutOnWorker(Source, Building, Hits, Land, bReplay);
 			});
 			Working++;
 		}
@@ -438,7 +516,10 @@ void UZoomiesDamage::TickRuins()
 		}
 		// A piece has a space of its own, where the glowing spots would be in the wrong place.
 		TArray<UMaterialInterface*> Cold = Materials;
-		Cold[Cold.Num() - 5] = AZoomiesEffects::Material(TEXT("M_LaserRim"));
+		for (int32 I = 1; I <= FMath::Min(zbreak::Building::Own, Cold.Num()); I++)
+		{
+			Cold[Cold.Num() - I] = AZoomiesEffects::Material(TEXT("M_LaserRim"));
+		}
 		FZoomiesCut& Cut = *Ruin.Cut;
 
 		// Everything new is made out of sight, a little each frame, then shown at once.
@@ -526,14 +607,31 @@ void UZoomiesDamage::TickRuins()
 			}
 			Show->Play(Cut.bCollapsed ? TEXT("Collapse") : TEXT("Break"), Middle);
 		}
-		// What the beam cut glows, and now and then it burns on.
+		// Only now: what burns has looked for its place on the finished heap.
+		if (Cut.bCollapsed && !Ruin.bReplay)
+		{
+			for (const FZoomiesCut::FBlock& Block : Cut.Blocks)
+			{
+				if (Block.bHeap)
+				{
+					Actor->Raise(Block.Index, 260.f);
+				}
+			}
+		}
+		const APlayerController* Player = GetWorld()->GetFirstPlayerController();
+		const FVector Eye = Player && Player->PlayerCameraManager ? Player->PlayerCameraManager->GetCameraLocation() : Actor->GetActorLocation();
+		// What the beam cut glows, and now and then it burns on. From far away it takes a bigger fire to see that anything happened.
 		for (const FVector4& Spot : Ruin.Hot)
 		{
 			Actor->Heat(FVector(Spot), float(Spot.W));
-			if (!Cut.bCollapsed && Dice.in(0.f, 1.f) < 0.3f)
+			if (!Cut.bCollapsed && !Ruin.bReplay)
 			{
 				const FVector Edge = Actor->GetActorTransform().TransformPosition(FVector(Spot) - FVector(0.0, 0.0, Spot.W * 0.8));
-				Effects()->Burn(Edge, nullptr, Dice.in(0.45f, 0.8f), Dice.in(6.f, 12.f), Ruin.Key);
+				const float Far = float(FMath::Clamp(FVector::Dist(Eye, Edge) / 9000.0, 1.0, 3.5));
+				if (Dice.in(0.f, 1.f) < 0.22f + 0.1f * Far)
+				{
+					Effects()->Burn(Edge, nullptr, Dice.in(0.45f, 0.8f) * Far, Dice.in(9.f, 16.f) * FMath::Sqrt(Far), Ruin.Key);
+				}
 			}
 		}
 		Ruin.Hot.Reset();
@@ -561,7 +659,7 @@ void UZoomiesDamage::Collapsed(const FZoomiesRuinState& Ruin, const FVector& Fel
 {
 	AZoomiesEffects* Show = Effects();
 	zbreak::Dice& Dice = State->Dice;
-	const AZoomiesRuin* Actor = Ruin.Actor.Get();
+	AZoomiesRuin* Actor = Ruin.Actor.Get();
 	const FBox Around = Actor ? Actor->GetComponentsBoundingBox(true) : FBox(Fell, Fell);
 	const FVector Middle = Around.GetCenter();
 	const float Wide = float(FMath::Clamp(Around.GetExtent().Size2D() * 0.01, 5.0, 30.0));
@@ -574,18 +672,29 @@ void UZoomiesDamage::Collapsed(const FZoomiesRuinState& Ruin, const FVector& Fel
 		const FVector At(Middle.X + Out.X * Around.GetExtent().X * Far, Middle.Y + Out.Y * Around.GetExtent().Y * Far, Around.Min.Z + 100.0 + Dice.in(0.f, 350.f) * (1.0 - 0.7 * Far));
 		Show->Throw(zbeam::Bit::Dust, 1, At, Out + FVector(0.0, 0.0, 0.3 * (1.0 - Far)), (4.f + Wide * 0.35f) * Dice.in(0.4f, 1.f), 0.8f + Wide * 0.06f);
 	}
+	// And a great cloud of it goes up and drifts away.
+	for (int32 I = 0; I < 26; I++)
+	{
+		const float Turn = Dice.in(0.f, UE_TWO_PI), Far = Dice.in(0.f, 0.9f);
+		const FVector Out(FMath::Cos(Turn), FMath::Sin(Turn), 0.f);
+		Show->Throw(zbeam::Bit::Billow, 1, FVector(Middle.X + Out.X * Around.GetExtent().X * Far, Middle.Y + Out.Y * Around.GetExtent().Y * Far, Around.Min.Z + Dice.in(150.f, 550.f)),
+			Out * 0.7 + FVector(0.0, 0.0, Dice.in(0.3f, 1.3f)), (3.5f + Wide * 0.3f) * Dice.in(0.5f, 1.f), 0.7f + Wide * 0.05f);
+	}
+	Show->Settle(FVector(Middle.X, Middle.Y, Around.Min.Z + 60.0), FVector2D(Around.GetExtent().X + 450.0, Around.GetExtent().Y + 450.0));
 	Show->Rumble(Middle, 0.5f + Wide * 0.06f);
 
 	// What burnt in the walls goes on in the heap.
 	Show->Douse(Ruin.Key);
-	for (int32 I = 0; I < 4; I++)
+	for (int32 I = 0; I < 5; I++)
 	{
-		const FVector Extent = Around.GetExtent() * 0.55;
+		const FVector Extent = Around.GetExtent() * 0.5;
 		const FVector Over(Middle.X + Dice.in(-1.f, 1.f) * Extent.X, Middle.Y + Dice.in(-1.f, 1.f) * Extent.Y, Around.Max.Z + 1500.0);
 		FHitResult Hit;
 		if (GetWorld()->LineTraceSingleByChannel(Hit, Over, FVector(Over.X, Over.Y, Around.Min.Z - 500.0), ECC_Visibility) && Hit.GetActor() == Actor)
 		{
-			Show->Burn(Hit.ImpactPoint, nullptr, Dice.in(0.8f, 1.6f), Dice.in(18.f, 40.f), Ruin.Key);
+			const float Size = Dice.in(0.55f, 1.35f);
+			Show->Burn(Hit.ImpactPoint, nullptr, Size, Dice.in(35.f, 80.f), Ruin.Key);
+			Actor->Blacken(Actor->GetActorTransform().InverseTransformPosition(Hit.ImpactPoint), 190.f + 130.f * Size);
 		}
 	}
 }
@@ -598,12 +707,8 @@ void UZoomiesDamage::Explode(const FZoomiesFound& Found)
 	UStaticMesh* Mesh = Found.Target.Mesh.Get();
 	const FVector At = Found.Hit.ImpactPoint;
 	AZoomiesEffects* Show = Effects();
-	Show->Throw(zbeam::Bit::Blast, 1, At + FVector(0.0, 0.0, 180.0), FVector::UpVector, 4.f);
-	Show->Throw(zbeam::Bit::Blast, 2, At + FVector(0.0, 0.0, 120.0), FVector::UpVector, 40.f, 0.6f);
-	Show->Throw(zbeam::Bit::Smoke, 9, At + FVector(0.0, 0.0, 250.0), FVector::UpVector, 14.f, 1.6f);
-	Show->Throw(zbeam::Bit::Dust, 8, At, FVector::UpVector * 0.1, 9.f, 0.8f);
+	Show->Explode(At);
 	Show->Rumble(At, 1.f);
-	Show->Throw(zbeam::Bit::Spark, 70, At, FVector::UpVector, 18.f);
 	Show->Throw(zbeam::Bit::Glass, 20, At, FVector::UpVector, 7.f);
 	Show->Flash(At, 6.f);
 	Show->Play(TEXT("Blast"), At);

@@ -11,6 +11,8 @@ namespace
 	/** The browser game's sizes, on which these are based, are for a taller figure. */
 	constexpr double FigureScale = 0.937;
 	constexpr int32 ChainBones = flyermodel::Hair::Joints - 1;
+	/** Of the locks that blow past his eyes, times life: at the root, and lost with each bone. */
+	constexpr double LooseThickness = 0.15, LooseTaper = 0.035;
 
 	FHairPoint ToPoint(const FVector& Cm) { return {Cm.X * 0.01, Cm.Y * 0.01, Cm.Z * 0.01}; }
 	FVector ToVector(const FHairPoint& M) { return FVector(M.x, M.y, M.z) * 100.0; }
@@ -41,8 +43,8 @@ struct UZoomiesHairComponent::FImpl
 	FVector Seat = FVector::ZeroVector;
 	FVector LastUp = FVector::UpVector;
 	double Clock = 0.0;
-	/** The chains nearest his face, one on each side. */
-	int32 Front[2] = {INDEX_NONE, INDEX_NONE};
+	/** The chains nearest his face, on his left and right in turn: the ones that blow past his eyes. */
+	int32 Front[flyermodel::LooseLocks];
 };
 
 UZoomiesHairComponent::UZoomiesHairComponent() : Impl(MakePimpl<FImpl>())
@@ -85,15 +87,17 @@ bool UZoomiesHairComponent::Follow(USkeletalMeshComponent* InFigure)
 		Impl->Chains.Add(Chain);
 	}
 	if (Impl->Chains.IsEmpty()) return false;
-	for (int32 Side = 0; Side < 2; Side++)
+	for (int32& Front : Impl->Front) Front = INDEX_NONE;
+	for (int32 Number = 0; Number < flyermodel::LooseLocks; Number++)
 	{
+		const bool bRight = Number % 2 != 0;
 		double Best = -1e9;
 		for (int32 Index = 0; Index < Impl->Chains.Num(); Index++)
 		{
 			const FVector Seat = Whole[Impl->Chains[Index].Bones[0]].GetLocation();  // X to the side, Y ahead
-			if ((Side ? -Seat.X : Seat.X) < 3.0 || Seat.Y < Best) continue;
+			if ((bRight ? -Seat.X : Seat.X) < 1.0 || Seat.Y < Best || MakeArrayView(Impl->Front, Number).Contains(Index)) continue;
 			Best = Seat.Y;
-			Impl->Front[Side] = Index;
+			Impl->Front[Number] = Index;
 		}
 	}
 	Impl->Held.assign(Impl->Chains.Num(), {});
@@ -176,28 +180,28 @@ void UZoomiesHairComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 void UZoomiesHairComponent::BlowLocks(double DeltaTime)
 {
 	Impl->Clock += DeltaTime;
-	// Everything but the two locks shrinks to a point behind the camera. In the mesh's own space, in cm.
+	// Everything but a few locks shrinks to a point behind the camera. In the mesh's own space, in cm.
 	const FVector Eyes(0.0, 10.0, 162.0);
 	const FTransform Away(FQuat::Identity, Eyes - FVector(0.0, 25.0, 0.0), FVector(0.001));
 	BoneSpaceTransforms[Impl->Head] = Away.GetRelativeTransform(Impl->HeadParent);
 	for (int32 Index = 0; Index < Impl->Chains.Num(); Index++)
 	{
 		const FImpl::FChain& Chain = Impl->Chains[Index];
-		if (Index != Impl->Front[0] && Index != Impl->Front[1])
+		const int32 Number = MakeArrayView(Impl->Front).Find(Index);
+		if (Number == INDEX_NONE)
 		{
 			BoneSpaceTransforms[Chain.Bones[0]] = FTransform::Identity;
 			continue;
 		}
-		const double Side = Index == Impl->Front[0] ? 1.0 : -1.0;
-		const auto Lock = flyermodel::looseLock(Impl->Clock, Side);
+		const auto Lock = flyermodel::looseLock(Impl->Clock, Number);
 		FTransform Parent = Away;
 		for (int32 Bone = 0; Bone < ChainBones; Bone++)
 		{
 			const FTransform AtRest = Chain.Rest[Bone] * Impl->HeadAtRest;
 			const FVector Was = Impl->HeadAtRest.TransformPosition(Chain.Joints[Bone + 1]) - Impl->HeadAtRest.TransformPosition(Chain.Joints[Bone]);
 			const FQuat Bend = FQuat::FindBetweenVectors(Was, ToVector(Lock[Bone + 1] - Lock[Bone]));
-			// A little thinner than in life, or they cover too much of the picture.
-			const FTransform Placed((Bend * AtRest.GetRotation()).GetNormalized(), Eyes + ToVector(Lock[Bone]), FVector(0.6));
+			// Strands, not whole locks: so near to the eye a lock is as wide as an arm.
+			const FTransform Placed((Bend * AtRest.GetRotation()).GetNormalized(), Eyes + ToVector(Lock[Bone]), FVector(LooseThickness - LooseTaper * Bone));
 			BoneSpaceTransforms[Chain.Bones[Bone]] = Placed.GetRelativeTransform(Parent);
 			Parent = Placed;
 		}

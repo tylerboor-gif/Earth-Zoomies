@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 6
+VERSION = 9
 ROOT = "/ZoomiesFlyer/Flyer"
 ART = Path(__file__).resolve().parents[2] / "Art"
 
@@ -57,6 +57,8 @@ def bring_textures():
         texture.set_editor_property("compression_settings", {
             "BC": compression.TC_DEFAULT, "N": compression.TC_NORMALMAP}.get(kind, compression.TC_MASKS))
         texture.set_editor_property("srgb", kind == "BC")
+        # He is always in the picture and at times fills it. Loaded by need, his sleeves came as a blur in the first fall.
+        texture.set_editor_property("never_stream", True)
         library.save_loaded_asset(texture)
         found[source.stem.replace("T_Flyer_", "")] = texture
     return found
@@ -131,7 +133,7 @@ class Builder:
 MORPH = Usage.MATUSAGE_MORPH_TARGETS
 
 
-def painted(textures, part, usages=(), weave=False, tint=None, **settings):
+def painted(textures, part, usages=(), weave=False, tint=None, relief=None, **settings):
     """Color, normal, and occlusion, roughness and metal from the painted pictures."""
     b = Builder(part, usages, **settings)
     color = b.picture(textures[f"{part}_BC"], "Color", Sampler.SAMPLERTYPE_COLOR)
@@ -147,6 +149,9 @@ def painted(textures, part, usages=(), weave=False, tint=None, **settings):
         tilt = b.picture(textures["Weave_N"], "WeaveNormal", Sampler.SAMPLERTYPE_NORMAL, cloth)
         flat = b.node(unreal.MaterialExpressionConstant3Vector, constant=unreal.LinearColor(1.5, 1.5, 0, 0))
         normal = b.plus(normal, b.times(tilt, flat))
+    if relief is not None:
+        smooth = b.node(unreal.MaterialExpressionConstant3Vector, constant=unreal.LinearColor(0, 0, 1, 0))
+        normal = b.blend(smooth, normal, b.number("Relief", relief))
     if tint:
         color = b.times(color, b.color("Tint", *tint))
     b.out(color, Property.MP_BASE_COLOR)
@@ -162,13 +167,16 @@ def make_materials(textures):
     for part in ("Jacket", "Collar"):
         made[part] = painted(textures, part, (MORPH,), weave=True, two_sided=True).done()
     # Soft cloth: a violet bloom where it turns away from you.
-    b = painted(textures, "Pants", tint=(.85, .92, 1.0), two_sided=True, shading_model=unreal.MaterialShadingModel.MSM_CLOTH)
-    b.out(b.color("Fuzz", .070, .028, .110), Property.MP_SUBSURFACE_COLOR)
+    b = painted(textures, "Pants", tint=(.37, .66, .72), two_sided=True, shading_model=unreal.MaterialShadingModel.MSM_CLOTH)
+    b.out(b.color("Fuzz", .042, .018, .075), Property.MP_SUBSURFACE_COLOR)
     b.out(b.number("Cloth", .5), Property.MP_CUSTOM_DATA0)
     made["Pants"] = b.done()
-    made["Tee"] = painted(textures, "Tee", (MORPH,), two_sided=True).done()
+    # Washed cotton. With all of the picture's relief and a common shine, black cloth looks like latex in the sun.
+    b = painted(textures, "Tee", (MORPH,), tint=(1.7, 1.65, 1.6), relief=.35, two_sided=True)
+    b.out(b.number("Specular", .15), Property.MP_SPECULAR)
+    made["Tee"] = b.done()
     made["Shoes"] = painted(textures, "Shoes", (MORPH,)).done()
-    made["Skin"] = painted(textures, "Skin", (MORPH,), shading_model=unreal.MaterialShadingModel.MSM_SUBSURFACE_PROFILE).done()
+    made["Skin"] = painted(textures, "Skin", (MORPH,), tint=(.90, .92, 1.15), shading_model=unreal.MaterialShadingModel.MSM_SUBSURFACE_PROFILE).done()
 
     # LaserGlow, 0 to 1, lights the irises. Undoing the exposure keeps them as bright at noon as at night.
     b = painted(textures, "Eyes", (MORPH,))
@@ -203,14 +211,14 @@ def make_materials(textures):
     tone = b.plus(b.plus(tone, b.times(lock, number(.16), "R")), number(-.10))
     clear = b.node(unreal.MaterialExpressionSaturate)
     b.join(tone, clear)
-    brown = b.blend(b.color("Dark", .0060, .0014, .0004), b.color("Light", .075, .0200, .0050), clear)
-    # Unreal shows hair in about the square root of this color, so it has to be much redder than hair is. Hair also
-    # gives back about five times as much of the sky as of the sun, and turned grey in the shade: occlusion holds only
-    # the sky back, and little specular keeps the sky's white off it.
+    brown = b.blend(b.color("Dark", .0025, .0010, .0004), b.color("Light", .0150, .0055, .0027), clear)
+    # Unreal shows hair in about the square root of this color, so it has to be darker and redder than hair is: set by
+    # pictures of number 6 in its own sun. Hair also gives back about five times as much of the sky as of the sun, and
+    # turned grey in the shade: occlusion holds only the sky back, and little specular keeps the sky's white off it.
     b.out(brown, Property.MP_BASE_COLOR)
     b.out(b.blend(number(.13), number(.56), lock, "B"), Property.MP_AMBIENT_OCCLUSION)
     b.out(b.number("Roughness", .42), Property.MP_ROUGHNESS)
-    b.out(b.number("Specular", .16), Property.MP_SPECULAR)
+    b.out(b.number("Specular", .12), Property.MP_SPECULAR)
     # Hair reads this pin as the light scattered inside it. At 0 it is almost black.
     b.out(b.number("Scatter", .50), Property.MP_METALLIC)
     # And the normal as the way the strand runs, toward the root. The sign undoes the flip on back faces.

@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "ZoomiesBreakable.h"
+#include "ZoomiesLawn.h"
 
 #include "ZoomiesTile.generated.h"
 
@@ -18,7 +19,7 @@ class UTexture2D;
 /** What stands in many copies, by kind. Each list is empty until all of its kinds are built. */
 struct FZoomiesKinds
 {
-	TArray<UStaticMesh*> Trees, Props, Cars;
+	TArray<UStaticMesh*> Trees, Grass, Props, Cars;
 	/** Metres up to which each kind of prop is drawn. */
 	TArray<float> PropReach;
 };
@@ -57,6 +58,11 @@ public:
 	void Look(const FVector& Player, TArray<int32>& MiddleBlocks, TArray<FString>& FullKeys);
 	/** Works off waiting meshes until the time is up. */
 	void Work(double Until, const FZoomiesKinds& Kinds);
+	/** Where grass grows, one bit a dot. */
+	void Sow(std::shared_ptr<const std::vector<uint8_t>> Map) { Lawn.Sow(Map); }
+	/** Lets grass grow around the player. Each frame. */
+	void Grow(const FVector& Player, const FZoomiesKinds& Kinds);
+	void Flatten(const FVector& Where, float Radius) { Lawn.Flatten(GetActorTransform().InverseTransformPosition(Where), Radius); }
 	/** Takes it down bit by bit until the time is up. True once nothing is left but the empty tile. */
 	bool Leave(double Until);
 	/** Puts the tile where it belongs, after the origin moved. */
@@ -160,6 +166,7 @@ private:
 	TArray<FGrove> Groves, Growing;
 	int32 NextKind = 0;
 	TArray<FThicket> Thickets;
+	FZoomiesLawn Lawn;
 	/** Blocks whose trunks should change, the nearest first. */
 	TArray<int32> Hardening;
 	bool bReported = true, bThin = false, bWalked = false;

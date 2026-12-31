@@ -268,7 +268,7 @@ window.draw = ({ eye, heading = 0, pitch = 0, fov = 90, light = {} }) => {
   for (const draw of [...draws].sort((a, b) => (a.slot === 'CarGlass') - (b.slot === 'CarGlass'))) {
     const { program, images } = draw.program
     // The front faces only, as in Unreal, or a wall wound the wrong way would not show.
-    ;['Leaves', 'TreeFar', 'CarSkin', 'CarPanel', 'CarGlass'].includes(draw.slot) ? gl.disable(gl.CULL_FACE) : gl.enable(gl.CULL_FACE)
+    ;['Leaves', 'TreeFar', 'Grass', 'CarSkin', 'CarPanel', 'CarGlass'].includes(draw.slot) ? gl.disable(gl.CULL_FACE) : gl.enable(gl.CULL_FACE)
     set(program, { ...common, u_view: view, u_shadow: shadows, u_thick: draw.slot === 'Wire' ? 1 : 0 })
     ;[maps[0].texture, maps[1].texture].forEach((texture, k) => { gl.activeTexture(gl.TEXTURE0 + k); gl.bindTexture(gl.TEXTURE_2D, texture); gl.uniform1i(gl.getUniformLocation(program, `u_shade${k}`), k) })
     images.forEach(({ name, texture }, k) => { gl.activeTexture(gl.TEXTURE2 + k); gl.bindTexture(gl.TEXTURE_2D, texture); gl.uniform1i(gl.getUniformLocation(program, name), 2 + k) })

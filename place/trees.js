@@ -12,8 +12,9 @@ import { findCrowns, leafColour } from '../src/plants/photo-crowns.js'
 import { gatherSites, plantTrees, streetRows } from '../src/plants/planting.js'
 import { KIND, SPECIES, grownKind, heightOf, kindOf, measuredHeight, seedOf } from '../src/plants/species.js'
 import { ROAD_RADIUS, makeRoadClearance } from '../src/vegetation-sites.js'
-import { fillRings } from '../src/yards/outline.js'
 import { claimed } from './claims.js'
+import { fillShapes } from './cover.js'
+import { turf } from './grass.js'
 import { latOf, load, ZOOM } from './load.js'
 import { Packer, addMesh } from './pack.js'
 import { SLOTS } from './skin.js'
@@ -25,8 +26,9 @@ let flora
 
 /** Ground cover of a tile as masks from 0 to 255, north-west corner first. */
 function covers(layers, footprints) {
-  const rings = { roof: footprints, urban: [], wood: [], farm: [], grass: [], water: [] }
-  const add = (name, feature, layer) => { for (const ring of feature.loadGeometry()) rings[name].push(ring.map(({ x, y }) => [x / layer.extent * MASK, y / layer.extent * MASK])) }
+  // The street map gives some rivers twice, so each shape is filled by itself.
+  const shapes = { roof: footprints.map(ring => [ring]), urban: [], wood: [], farm: [], grass: [], water: [] }
+  const add = (name, feature, layer) => shapes[name].push(feature.loadGeometry().map(ring => ring.map(({ x, y }) => [x / layer.extent * MASK, y / layer.extent * MASK])))
   const each = (name, choose) => {
     const layer = layers[name]
     for (let i = 0; i < (layer?.length ?? 0); i++) {
@@ -38,7 +40,7 @@ function covers(layers, footprints) {
   each('landcover', ({ class: kind, subclass }) => kind === 'wood' ? 'wood' : kind === 'farmland' ? 'farm' : kind === 'grass' && !['scrub', 'heath'].includes(subclass) ? 'grass' : undefined)
   each('water', ({ intermittent, brunnel }) => !intermittent && brunnel !== 'tunnel' ? 'water' : undefined)
   each('transportation', () => 'roof')
-  return Object.fromEntries(Object.entries(rings).map(([name, list]) => [name, fillRings(list, MASK, MASK)]))
+  return Object.fromEntries(Object.entries(shapes).map(([name, list]) => [name, fillShapes(list, MASK)]))
 }
 
 /** The mean colour in small squares, as the satellite would see it. sheet: blue, green, red. */
@@ -344,6 +346,7 @@ export async function models() {
     const lighter = modelOf(view, plain, kind)
     ;[modelOf(view, full, kind), lighter, ...lighter.indices.length > HEAVY * 3 ? [thinned(lighter)] : [], pictureOf(kind, reach)].forEach((mesh, form) => addMesh(packer, 'TMDL', [kind, form], mesh))
   })
+  for (let form = 0; form < 3; form++) addMesh(packer, 'GMDL', [form, 0], turf(form))
   await packThings(packer)
   return { bytes: packer.finish() }
 }

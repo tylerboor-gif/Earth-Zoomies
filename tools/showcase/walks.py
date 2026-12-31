@@ -37,6 +37,17 @@ def band(p,o,start,F,d,wide):
         w=float(np.clip((x-y)*FINE,1.2,3.)); w=1.22 if w<1.4 else 1.52 if w<1.85 else 2.4 if w>2.1 else 1.83; mid=gaussian_filter1d(median_filter(s,15,mode='nearest'),6,mode='nearest')+(-.75+(x+y)/2*FINE); c=LineString(p[a:b]+o[a:b]*mid[:,None]).simplify(.03)
         G.append((c.buffer(w/2,cap_style='flat',join_style='round'),(b-a)*STEP,w))
     return G
+def beside(lots,A,house):
+    """walks between a parking lot and the grass, inside what the photo takes for one paved piece. They are only a little lighter than the lot, so the picture gets four times the contrast"""
+    out=[]
+    for q in lots:
+        for ring in [q.exterior,*q.interiors]:
+            if ring.length<40: continue
+            s=np.arange(0,ring.length,STEP); p=shapely.get_coordinates(shapely.line_interpolate_point(ring,s)); p=smoothline(p,2,True); t=np.roll(p,-4,0)-np.roll(p,4,0); t/=np.maximum(np.hypot(*t.T),1e-6)[:,None]; o=np.c_[t[:,1],-t[:,0]]; k=shapely.contains_xy(q,*(p+o*.8).T); o=np.where(k[:,None],o,-o); o=smoothline(o,3,True); o/=np.maximum(np.hypot(*o.T),1e-6)[:,None]
+            d=np.arange(-1.5,5.,FINE); I,h=unroll(A,house,p,o,d); L=np.maximum(np.median(I[24:].mean(-1),0),60.)[None,:,None]; I=np.clip(I/L,.3,1.25)**4*150; I=median_filter(I,size=(1,7,1)); st,sc,F=follow(I,np.zeros(I.shape[:2],np.float32),d,1.3,.015,TURN,near=.03*np.maximum(np.abs(d-.1)-.4,0)); st[h[:12].max(0)>.3]=np.nan
+            out+=band(p,o,st,F,d,1.3)
+    return out
+TURN=2.5
 def find(R,foot,A,E):
     out=[]; polys=lambda g:[q for q in (g.geoms if hasattr(g,'geoms') else [g]) if q.geom_type=='Polygon']
     for q in polys(R):

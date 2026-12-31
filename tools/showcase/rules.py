@@ -8,7 +8,7 @@ RO=[(.20,.21,.23),(.24,.22,.20),(.27,.28,.29),(.17,.17,.18),(.30,.24,.19)]
 def style(rng):
     return dict(trim=(.86,.86,.84),roof=RO[rng.integers(len(RO))],door=[(.25,.06,.05),(.07,.09,.13),(.05,.05,.05),(.16,.22,.17),(.30,.17,.09)][rng.integers(5)],shutter=[(.07,.08,.10),(.10,.14,.11),(.18,.07,.06)][rng.integers(3)],gutter=True,found=.22,grid=bool(rng.random()<.6),sill=(.5,.4,.35))
 def fits(fr,w,r,g=.18): return fr.poly(w['poly']).buffer(-g+1e-6).contains(box(r[0],r[1]+g if r[1]<w['base']+.4 else r[1],r[2],r[3]))
-def guess(h,front,seed,roof=None,seen=None,hint=()):
+def guess(h,front,seed,roof=None,seen=None,hint=(),stacks=()):
     """front: unit vector (building frame) towards the street"""
     rng=np.random.default_rng(seed); st=style(rng)
     if roof is not None: st['roof']=tuple(np.clip(np.asarray(roof)/.8,.03,.6)**(1/2.2))  # measured from above; the shingles' own pattern takes a fifth of the light
@@ -20,14 +20,14 @@ def guess(h,front,seed,roof=None,seen=None,hint=()):
         for k,m in (('brick',brick),('siding',sid)):
             if seen[k] is not None: m['color']=tuple(np.clip(np.asarray(seen[k]),.03,.8)**(1/2.2))
         for i,w in enumerate(ps): w['mat']=brick if seen['own'].get(i,'brick' if seen['share']>.7 else 'siding')=='brick' else sid
-    for i,w in enumerate(ps): w['hint']=[q for q in hint if q['i']==i]
+    for i,w in enumerate(ps): w['hint']=[q for q in hint if q['i']==i]; w['stack']=[(q['x']-q['w']/2-.15,-1e3,q['x']+q['w']/2+.15,1e3) for q in stacks if q['i']==i]
     known={q['kind'] for q in hint}
     half=facing and not allbrick and rng.random()<.4; blinds=rng.random()<.45   # brick below and boards above; shutters
     if half and seen is None:
         st['split']=h.base+2.9
         for w in ps:
             if w['mat'] is brick: w['mat']=dict(sid,low=brick)
-    big=sum(shapely.box(*q.r).area for q in h.blocks)>420      # flats: brick below, boards above, a balcony in every third bay, garages in a row
+    from hints import flats; big=flats(h,ps)      # flats: brick below, boards above, a balcony in every third bay, garages in a row
     if big:
         done['garage']=True; blinds=False; st['grid']=True
         if seen is None:
@@ -35,7 +35,7 @@ def guess(h,front,seed,roof=None,seen=None,hint=()):
             for w in ps: w['mat']=dict(sid,low=brick)
     order=sorted(ps,key=lambda w:-100.*float(w['face']>.7)-(w['sign']*w['line'] if w['face']>.7 else 0))
     for w in order:
-        fr=Frame(w); x0,z0,x1,z1=fr.poly(w['poly']).bounds; W=x1-x0; b=h.base+.15; taken=[]
+        fr=Frame(w); x0,z0,x1,z1=fr.poly(w['poly']).bounds; W=x1-x0; b=h.base+.15; taken=list(w['stack'])
         def put(r,kind,**k):
             if any(r[0]<q[2]+.25 and r[2]>q[0]-.25 and r[1]<q[3]+.15 and r[3]>q[1]-.15 for q in taken) or not fits(fr,w,r): return False
             taken.append(r); w['openings'].append(dict(r=r,kind=kind,seed=rng.random(),blind=float(np.clip(rng.normal(.25,.35),0,.95)),**k)); return True
@@ -70,4 +70,4 @@ def guess(h,front,seed,roof=None,seen=None,hint=()):
             for i in range(n):
                 c=x0+W*(i+.5)/n; k=2 if (abs(w['face'])>.7 and W/n>2.4 and rng.random()<.5) else 1
                 for j in range(k): put((c+(j-k/2)*(ww+.06)+.03,hz-hh,c+(j-k/2)*(ww+.06)+.03+ww,hz),'window',**(dict(shutters=True) if blinds and k==1 and w['face']>.7 and W/n>2.3 else {}))
-    return dict(panels=ps,style=st)
+    return dict(panels=ps,style=st,stacks=[dict(q,mat=brick if allbrick or (seen is not None and seen['share']>.7) else dict(kind='siding',color=sid['color'])) for q in stacks])

@@ -63,7 +63,7 @@ void ImpactFx::slam(Vec at, Vec out, double strength) {
     nextStone_ = (nextStone_ + 1) % kStones;
     b = Stone{};
     const double size = lerp(0.025, 0.15, std::pow(chance(), 3)) * big;
-    b.size = {size * between(0.8, 1.5), size, size * between(0.5, 0.9)};
+    b.size = {size * between(0.8, 1.9), size * between(0.7, 1.2), size * between(0.45, 1.0)};
     b.out = up_;
     b.floor = at;
     b.at = at + way * between(0.4, 1.2) + up_ * 0.15;
@@ -197,23 +197,43 @@ void ImpactFx::stones(std::vector<FxCorner>& out, std::vector<Vec>& facing) cons
       const Vec n = cross(a, c);
       const Vec axes[3] = {a, c, n};
       const double half[3] = {b.size.x * size, b.size.y * size, b.size.z * size};
+      // What flies is broken off, and no two pieces alike: wedges, shards that run out to a point, flat chips and lumps.
+      const int kind = static_cast<int>(b.seed * 997) % 4;
+      const auto cornerAt = [&](const double* pick) {
+        double by[3] = {pick[0], pick[1], pick[2]};
+        const auto chip = [&](int which) {
+          const double wave = std::sin((b.seed * 191 + which * 17.3 + pick[0] * 3.1 + pick[1] * 7.7 + pick[2] * 13.3) * 5.3) * 437.5;
+          return wave - std::floor(wave);
+        };
+        if (b.rise > 0) {  // the outline of a slab is broken, its thickness is not
+          const double cut = 0.72 + 0.28 * std::fabs(std::sin((b.seed * 91 + pick[0] * 3.1 + pick[1] * 7.7) * 5.3));
+          by[0] *= cut;
+          by[1] *= cut;
+        } else {
+          for (int n3 = 0; n3 < 3; ++n3) by[n3] *= 0.62 + 0.38 * chip(n3);
+          if (kind == 0 && pick[2] > 0) { by[1] = pick[1] * 0.09 + 0.4 * (b.seed > 0.5 ? 1 : -1); by[2] = 0.75 + 0.2 * pick[0]; }  // a wedge, its edge to one side
+          if (kind == 1 && pick[0] > 0) { by[0] = 1.4; by[1] = pick[1] * 0.13; by[2] = pick[2] * 0.15 - 0.3; }  // a shard
+          if (kind == 2) by[2] *= 0.42;
+          if (kind == 3 && pick[0] * pick[1] > 0 && pick[2] > 0) by[2] *= 0.35;  // a lump with two corners knocked off
+        }
+        return axes[0] * (half[0] * by[0]) + axes[1] * (half[1] * by[1]) + axes[2] * (half[2] * by[2]);
+      };
       for (int side = 0; side < 6; ++side) {
         const int k = side / 2, u = (k + 1) % 3, v = (k + 2) % 3;
         const double sign = side % 2 ? -1 : 1;
         for (int i = 0; i < 4; ++i) {
           const size_t to = at + static_cast<size_t>(side * 4 + i);
-          // No two corners of a stone are cut alike, and the outline of a slab is broken.
           const double p = kCorner[i][0] * sign, q = kCorner[i][1];
           double pick[3];
           pick[k] = sign;
           pick[u] = p;
           pick[v] = q;
-          const double cut = 0.72 + 0.28 * std::fabs(std::sin((b.seed * 91 + pick[0] * 3.1 + pick[1] * 7.7 + (b.rise > 0 ? 0 : pick[2] * 13.3)) * 5.3));
-          const Vec corner = axes[0] * (half[0] * pick[0] * cut) + axes[1] * (half[1] * pick[1] * cut) + axes[2] * (half[2] * pick[2]);
-          out[to].at = local(middle + corner - origin_);
+          out[to].at = local(middle + cornerAt(pick) - origin_);
           out[to].uv = {static_cast<float>(half[u] * p), static_cast<float>(half[v] * q), static_cast<float>(b.seed), static_cast<float>(k == 2 && sign > 0 ? 1 : 0), 0, 0, 0, 0};
-          facing[to] = local(axes[k] * sign);
         }
+        const FxCorner* f = &out[at + static_cast<size_t>(side * 4)];
+        const Vec way = unit(cross(f[3].at - f[1].at, f[2].at - f[0].at) * -1, local(axes[k] * sign));
+        for (size_t i = 0; i < 4; ++i) facing[at + static_cast<size_t>(side * 4) + i] = way;
       }
     }
     at += 24;

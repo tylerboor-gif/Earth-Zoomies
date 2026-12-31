@@ -264,11 +264,13 @@ int main(int count, char** words)
 		each([&](int i, float x, float y, float z)
 		{
 			const float X = x - mid, Y = y - 38, Z = z - mid, r = std::sqrt(X * X + Y * Y + Z * Z);
-			const float edge = 14 + 16 * (fbm(x * 0.09f, y * 0.09f, z * 0.09f, 5) - 0.5f);
+			// Ragged from the start: tongues that shoot out ahead of the rest.
+			const float n = 1 / (r + 0.5f), tongue = fbm(X * n * 2.6f + 9, Y * n * 2.6f + 9, Z * n * 2.6f + 9, 61);
+			const float edge = 8 + 30 * std::max(0.f, tongue - 0.32f) + 16 * (fbm(x * 0.16f, y * 0.16f, z * 0.16f, 5) - 0.5f);
 			b.smoke[i] = std::clamp((edge - r) * 0.4f, 0.f, 1.f);
 			b.heat[i] = b.smoke[i] * 1.6f;
 			const float push = r < 40 ? 7.f * std::exp(-r * 0.06f) : 0;
-			const float rough = 0.4f + 1.6f * fbm(x * 0.11f, y * 0.11f, z * 0.11f, 50);
+			const float rough = 0.15f + 3.6f * tongue * tongue + 0.9f * fbm(x * 0.17f, y * 0.17f, z * 0.17f, 50);
 			b.u[i] = X / (r + 1) * push * rough;
 			b.v[i] = std::max(-0.6f, Y / (r + 1)) * push * rough;
 			b.w[i] = Z / (r + 1) * push * rough;
@@ -278,7 +280,7 @@ int main(int count, char** words)
 			draw(b, {mid, 56, 52}, 0.22f, 0.09f, true, 0.045f, cell, out, f);
 			for (int k = 0; k < 2; k++)
 			{
-				each([&](int i, float x, float y, float z) { b.swell[i] = f < 9 ? 0.3f * std::min(1.f, b.heat[i]) * (0.4f + 1.2f * fbm(x * 0.12f, y * 0.12f, z * 0.12f, 70 + f / 2)) * (1 - f / 9.f) : 0; });
+				each([&](int i, float x, float y, float z) { b.swell[i] = f < 9 ? 0.3f * std::min(1.f, b.heat[i]) * 2.6f * std::pow(fbm(x * 0.17f, y * 0.17f, z * 0.17f, 70 + f / 2), 1.7f) * (1 - f / 9.f) : 0; });
 				b.step(0.8f, 0.04f, 0, 0.5f);
 				const float lose = f < 26 ? 0 : 0.001f + 0.00022f * (f - 26);
 				each([&](int i, float x, float y, float z)
