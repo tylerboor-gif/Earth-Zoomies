@@ -474,6 +474,25 @@ static void landsUpright() {
   EXPECT(seen > 100 && worst < 1e-9, "he lies down in the landing");
 }
 
+/** At the end of a trip the view slides into his eyes. On the way it must not lead through him. */
+static void roundHim() {
+  double closest = 9; bool in = false;
+  Run r; Views views; const double dt = 1.0 / 60;
+  for (double t = 0; t < 8; t += dt) {
+    const Vec v = unit(Vec{0.25, 0, -1}) * 100;
+    r.him.carry(Vec{0, 0, 4000} + v * t, v, clamp((t - 4) / 2, 0, 1)); r.go(dt);
+    const CameraShot s = views.frame(r.him, dt, 1);
+    if (t < 4) continue;
+    const Pose& p = r.him.pose(); const Vec up = r.him.up();
+    const Vec axis = up * std::cos(p.tip()) + p.facing * std::sin(p.tip()), from = s.eye - r.him.position();
+    const double along = clamp(dot(from, axis), -0.95, 0.75);  // boots to head
+    if (dot(from, axis) < 0.75 && r.him.inside() < 0.95) closest = std::min(closest, length(from - axis * along));
+    in = r.him.inside() >= 1;
+  }
+  std::printf("  into his eyes: never nearer to his body than %.2f m\n", closest);
+  EXPECT(in && closest > 0.6, "the view goes through him");
+}
+
 static void camera() {
   Run r; r.him.startDrop({0, 0, 1500}, {1, 0, 0}); ChaseCamera cam; Vec was; double widest = 0, jump = 0; bool first = true;
   const auto watch = [&] {
@@ -550,7 +569,7 @@ int main() {
       {"Speeds", speeds}, {"Hover, brake, glide", hoverAndBrake}, {"Turning", turning}, {"Thin air", thinAir}, {"Diving", diving},
       {"Opening fall and parachute", openingDrop}, {"Superhero landings", heroLandings}, {"Through his own eyes", ownEyes}, {"Between two places", travelling}, {"Skydiving", skydiving}, {"Walls", walls}, {"Going on after a crash", goesOnAfterwards}, {"Things that move and break", thingsThatMove}, {"On foot", onFoot},
       {"Landings", landings}, {"Water", water}, {"Upgrades", upgrades}, {"Round the globe", roundTheGlobe}, {"Moving the origin", movingTheOrigin},
-      {"Booms", booms}, {"Frame rate", sameAtAnyFrameRate}, {"Lands upright", landsUpright}, {"Camera", camera}, {"Late ground", lateGround}, {"Abuse", abuse}};
+      {"Booms", booms}, {"Frame rate", sameAtAnyFrameRate}, {"Lands upright", landsUpright}, {"Round him", roundHim}, {"Camera", camera}, {"Late ground", lateGround}, {"Abuse", abuse}};
   for (const auto& [name, test] : tests) { std::printf("%s\n", name); test(); }
   std::printf(failures ? "\n%d checks FAILED\n" : "\nAll checks passed\n", failures);
   return failures ? 1 : 0;

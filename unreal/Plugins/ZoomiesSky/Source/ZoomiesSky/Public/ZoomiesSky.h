@@ -62,11 +62,11 @@ private:
 		// The air.
 		float Haze = 0.004f, HazeAhead = 0.8f, Blue = 0.0331f;
 		// Clouds. Metres, and shares of one.
-		float Share = 0.37f, Base = 1450.0f, Deep = 950.0f, Bite = 1.1f, Edge = 4.0f, Thick = 0.045f, Bright = 1.0f, CloudSky = 1.0f, CloudGround = 3000.0f, Shadow = 0.8f;
+		float Share = 0.3f, Base = 1450.0f, Deep = 950.0f, Bite = 1.1f, Edge = 3.0f, Thick = 0.022f, Murk = 2.0f, Frill = 0.28f, Bright = 1.0f, CloudSky = 1.0f, CloudGround = 3000.0f, Shadow = 0.8f;
 		// Exposure, in the steps of a camera.
-		float Darkest = 13.0f, Brightest = 14.5f, Bias = 0.0f;
+		float Darkest = 13.2f, Brightest = 13.9f, Bias = 0.0f;
 		// The finish.
-		float Bloom = 0.5f, Vignette = 0.3f, Warmth = 6700.0f, Colour = 1.08f, Contrast = 1.04f, Shoulder = 0.26f, Toe = 0.55f, Slope = 0.88f, High = 0.8f, Low = 0.8f;
+		float Bloom = 0.5f, Vignette = 0.3f, Warmth = 6500.0f, Colour = 1.08f, Contrast = 1.04f, Shoulder = 0.26f, Toe = 0.55f, Slope = 0.88f, High = 0.8f, Low = 0.8f;
 	};
 	FLook Look;
 

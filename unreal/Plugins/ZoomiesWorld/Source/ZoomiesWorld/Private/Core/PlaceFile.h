@@ -10,7 +10,7 @@
 namespace ZoomiesPlace
 {
 	/** The order of SLOTS in place/skin.js. */
-	enum class ESlot : uint32_t { Siding, Battens, Shakes, Brick, Stone, Stucco, Concrete, Tile, Metal, Barn, Foundation, Trim, Glass, Door, RoofShingle, RoofTile, RoofMetal, RoofFlat, Facade, Paving, Soil, Ground, Bark, Leaves, TreeFar, Enamel, CarPaint, CarSkin, CarPanel, CarGlass, Wire, Water, Sign, Count };
+	enum class ESlot : uint32_t { Siding, Battens, Shakes, Brick, Stone, Stucco, Concrete, Tile, Metal, Barn, Foundation, Trim, Glass, Door, RoofShingle, RoofTile, RoofMetal, RoofFlat, Facade, Paving, Soil, Ground, Bark, Leaves, TreeFar, Enamel, CarPaint, CarSkin, CarPanel, CarGlass, Wire, Water, Sign, Grass, Count };
 
 	struct FSection { uint32_t Slot, First, Count; };
 	/** Which triangles of a merged mesh belong to a building. */
@@ -64,6 +64,8 @@ namespace ZoomiesPlace
 		std::vector<FMeshView> Far, Middle, Near, Roads, Things, Land, Wires, Water;
 		/** One metre tall. Id: the kind, and in the upper half the form: full, lighter, pictures for afar. */
 		std::vector<FMeshView> TreeModels;
+		// Squares of grass, half a metre to a side: for close by, further off and far away.
+		std::vector<FMeshView> GrassModels;
 		/** Life-size, facing east. Id as for trees, the finest form first. */
 		std::vector<FMeshView> PropModels, CarModels;
 		/** Two for each kind of prop: up to how many metres its first form is drawn, and its second. */
@@ -81,6 +83,17 @@ namespace ZoomiesPlace
 			const float Tx = static_cast<float>(Fx - X0), Ty = static_cast<float>(Fy - Y0);
 			const float Top = Ground[I] + (Ground[I + 1] - Ground[I]) * Tx, Bottom = Ground[I + GroundSize] + (Ground[I + GroundSize + 1] - Ground[I + GroundSize]) * Tx;
 			return Top + (Bottom - Top) * Ty;
+		}
+
+		/** The same on the two triangles of each square that are drawn, which meet from north-west to south-east. For what is only centimetres tall. */
+		float DrawnAt(double East, double North) const
+		{
+			if (!Ground || GroundSize < 2) return 0;
+			const auto Clamp = [](double Value, double Most) { return Value < 0 ? 0.0 : Value > Most ? Most : Value; };
+			const double Fx = Clamp((East / Wide + .5) * GroundCells + .5, GroundSize - 1.0001), Fy = Clamp((.5 - North / High) * GroundCells + .5, GroundSize - 1.0001);
+			const size_t X0 = static_cast<size_t>(Fx), Y0 = static_cast<size_t>(Fy), I = Y0 * GroundSize + X0;
+			const float Tx = static_cast<float>(Fx - X0), Ty = static_cast<float>(Fy - Y0), Nw = Ground[I], Ne = Ground[I + 1], Sw = Ground[I + GroundSize], Se = Ground[I + GroundSize + 1];
+			return Ty > Tx ? Nw + (Sw - Nw) * Ty + (Se - Sw) * Tx : Nw + (Ne - Nw) * Tx + (Se - Ne) * Ty;
 		}
 	};
 
@@ -190,7 +203,7 @@ namespace ZoomiesPlace
 				if (uint64_t(Out.GroundSize) * Out.GroundSize * 4 + 8 != Size) return false;
 				Out.Ground = reinterpret_cast<const float*>(Block + 8);
 			}
-			else if (Name == "FAR_" ? !Mesh(Out.Far) : Name == "MID_" ? !Mesh(Out.Middle) : Name == "NEAR" ? !Mesh(Out.Near) : Name == "ROAD" ? !Mesh(Out.Roads) : Name == "THNG" ? !Mesh(Out.Things) : Name == "LAND" ? !Mesh(Out.Land) : Name == "WIRE" ? !Mesh(Out.Wires) : Name == "WATR" ? !Mesh(Out.Water) : Name == "TMDL" ? !Mesh(Out.TreeModels) : Name == "PMDL" ? !Mesh(Out.PropModels) : Name == "CMDL" ? !Mesh(Out.CarModels) : false) return false;
+			else if (Name == "FAR_" ? !Mesh(Out.Far) : Name == "MID_" ? !Mesh(Out.Middle) : Name == "NEAR" ? !Mesh(Out.Near) : Name == "ROAD" ? !Mesh(Out.Roads) : Name == "THNG" ? !Mesh(Out.Things) : Name == "LAND" ? !Mesh(Out.Land) : Name == "WIRE" ? !Mesh(Out.Wires) : Name == "WATR" ? !Mesh(Out.Water) : Name == "TMDL" ? !Mesh(Out.TreeModels) : Name == "GMDL" ? !Mesh(Out.GrassModels) : Name == "PMDL" ? !Mesh(Out.PropModels) : Name == "CMDL" ? !Mesh(Out.CarModels) : false) return false;
 			At += 8 + ((size_t(Size) + 7) & ~size_t(7));
 		}
 		Out.File = std::move(File);

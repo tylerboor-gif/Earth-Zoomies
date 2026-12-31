@@ -59,6 +59,8 @@ struct FZoomiesPlacesInner
 		TSharedPtr<FPlace> Place;
 		// An aerial photograph, so many pixels wide.
 		FShared Pixels;
+		/** Where grass grows, one bit a dot. */
+		FShared Lawn;
 		int32 Size = 0, Found = 0;
 		bool bRetry = false;
 	};
@@ -119,7 +121,12 @@ void UZoomiesPlaces::StartBuilder(bool bApart)
 		Json->TryGetNumberField(TEXT("size"), Answer->Size);
 		Json->TryGetNumberField(TEXT("found"), Answer->Found);
 		Json->TryGetBoolField(TEXT("retry"), Answer->bRetry);
-		if (!Buffers.empty() && Answer->Op == TEXT("photo")) Answer->Pixels = Buffers[0];
+		if (!Buffers.empty() && Answer->Op == TEXT("photo"))
+		{
+			// In the order in which the answer names them.
+			Answer->Pixels = Buffers[0];
+			if (Buffers.size() > 1) Answer->Lawn = Buffers[1];
+		}
 		else if (!Buffers.empty())
 		{
 			const TSharedRef<FPlace> Place = MakeShared<FPlace>();
@@ -215,6 +222,11 @@ void UZoomiesPlaces::PrepareFor(double Lon, double Lat)
 	Prepared = FVector2D(Lon, Lat);
 	PreparedUntil = GetWorld()->GetTimeSeconds() + 180.0;
 	NextLook = 0.0;
+}
+
+void UZoomiesPlaces::Flatten(const FVector& Where, float Radius)
+{
+	for (const auto& One : Tiles) if (One.Value) One.Value->Flatten(Where, Radius);
 }
 
 float UZoomiesPlaces::GetReadiness(double Lon, double Lat) const
@@ -466,6 +478,7 @@ namespace
 			Trunk.Center = FVector(0.0, 0.0, 27.0);
 			Tree.Shape.Posts.Add(Trunk);
 		}
+		Collect(From.GrassModels, &FZoomiesKinds::Grass, Out->Kinds);
 		const int32 Props = Out->Kinds.Num();
 		Collect(From.PropModels, &FZoomiesKinds::Props, Out->Kinds);
 		const int32 Cars = Out->Kinds.Num();
@@ -588,7 +601,10 @@ void UZoomiesPlaces::Tick(float Seconds)
 		}
 		if (Answer->Op == TEXT("photo"))
 		{
-			if (Known && *Known) (*Known)->Wear(Answer->Pixels, Answer->Size);
+			if (Known && *Known) {
+				(*Known)->Wear(Answer->Pixels, Answer->Size);
+				if (Answer->Lawn) (*Known)->Sow(Answer->Lawn);
+			}
 			continue;
 		}
 		if (!Answer->Place)
@@ -628,7 +644,14 @@ void UZoomiesPlaces::Tick(float Seconds)
 	}
 	BuildKinds();
 	const double Until = FPlatformTime::Seconds() + SecondsPerFrame;
-	for (const auto& One : Tiles) if (One.Value) One.Value->Work(Until, Inner->Built);
+	FVector Eye = FVector::ZeroVector;
+	FRotator Ignored;
+	if (const APlayerController* const Player = GetWorld()->GetFirstPlayerController()) Player->GetPlayerViewPoint(Eye, Ignored);
+	for (const auto& One : Tiles) if (One.Value) 
+	{
+		One.Value->Grow(Eye, Inner->Built);
+		One.Value->Work(Until, Inner->Built);
+	}
 	if (!Leaving.IsEmpty() && (!Leaving[0] || Leaving[0]->Leave(FPlatformTime::Seconds() + .001)))
 	{
 		if (Leaving[0]) Leaving[0]->Destroy();

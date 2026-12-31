@@ -9,6 +9,7 @@
 #include "Engine/StreamableManager.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/IConsoleManager.h"
 #include "ShowcaseFile.h"
 #include "ShowcaseLayout.h"
 #include "ZoomiesEarth.h"
@@ -21,6 +22,9 @@ namespace
 	const int32 PatchCells = 16;     // cells on a side of one patch of lawn
 	const int32 PatchReach = 7;      // patches drawn on each side of the player's own
 	const int32 SowPerFrame = 3;
+
+	// For the robot player: 0 while the area is being put up.
+	TAutoConsoleVariable<int32> Ready(TEXT("zoomies.TestAreaReady"), 1, TEXT("0 while the test area is still being put up"));
 
 	FString PathOf(const FString& Model) { return FString::Printf(TEXT("%s/%s.%s"), Folder, *Model, *Model); }
 }
@@ -45,6 +49,9 @@ void AShowcaseArea::Begin(TSharedRef<const FShowcaseLayout> InLayout, const FStr
 		HouseByKey.Add(Layout->Houses[I].Key, I);
 		HouseByModel.Add(Layout->Houses[I].Model, I);
 	}
+	Waiting.SetNum(Layout->Groups.Num());
+	for (int32 I = 0; I < Waiting.Num(); I++) Waiting[I] = I;
+	Ready->Set(0);
 	TSet<FSoftObjectPath> Paths;
 	for (const FShowcaseLayout::FGroup& Group : Layout->Groups) Paths.Add(FSoftObjectPath(PathOf(Group.Model)));
 	for (const TCHAR* const Blades : { TEXT("Lawn"), TEXT("Rough") }) Paths.Add(FSoftObjectPath(PathOf(Blades)));
@@ -61,7 +68,7 @@ float AShowcaseArea::GetProgress() const
 {
 	if (bReady) return 1.0f;
 	const float Loaded = Loading ? Loading->GetProgress() : 0.0f;
-	return 0.7f * Loaded + (Layout && !Layout->Groups.IsEmpty() ? 0.3f * Next / Layout->Groups.Num() : 0.0f);
+	return 0.7f * Loaded + (Layout && !Layout->Groups.IsEmpty() ? 0.3f * (Layout->Groups.Num() - Waiting.Num()) / Layout->Groups.Num() : 0.0f);
 }
 
 void AShowcaseArea::Tick(float Seconds)
@@ -73,9 +80,26 @@ void AShowcaseArea::Tick(float Seconds)
 		if (Loading && !Loading->HasLoadCompleted()) return;
 		const double Until = FPlatformTime::Seconds() + 0.004;
 		FZoomiesWork Work(TEXT("test area: putting models up"));
-		while (Next < Layout->Groups.Num() && !IsBusy(Next) && FPlatformTime::Seconds() < Until) Stand(Next++);
-		if (Next < Layout->Groups.Num()) return;
+		// In their order, ground first, but nothing waits for a model that Unreal is still working on.
+		int32 Left = 0;
+		for (int32 I = 0; I < Waiting.Num(); I++)
+		{
+			if (FPlatformTime::Seconds() < Until && !IsBusy(Waiting[I])) Stand(Waiting[I]);
+			else Waiting[Left++] = Waiting[I];
+		}
+		Waiting.SetNum(Left);
+		Told -= Seconds;
+		if (Left > 0)
+		{
+			if (Told <= 0.0f)
+			{
+				Told = 10.0f;
+				UE_LOG(LogShowcase, Display, TEXT("%d of %d groups stand."), Layout->Groups.Num() - Left, Layout->Groups.Num());
+			}
+			return;
+		}
 		bReady = true;
+		Ready->Set(1);
 		TArray<uint64> Keys;
 		HouseByKey.GetKeys(Keys);
 		if (UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this)) Events->TargetsLoaded(this, Keys);
@@ -250,6 +274,7 @@ void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
 void AShowcaseArea::EndPlay(const EEndPlayReason::Type Reason)
 {
 	if (Loading) Loading->CancelHandle();
+	Ready->Set(1);
 	TArray<uint64> Keys;
 	HouseByKey.GetKeys(Keys);
 	if (UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this); Events && bReady) Events->TargetsUnloaded(Keys);

@@ -94,6 +94,15 @@ function sceneOf(place) {
   }
   const grid = new Float32Array(blocks.find(({ name }) => name === 'GRND').data, 8), half = [place.wide, place.deep]
   const ground = (x, y) => { const u = Math.max(0, Math.min(64.99, (x / half[0] + .5) * 64 + .5)), v = Math.max(0, Math.min(64.99, (.5 - y / half[1]) * 64 + .5)), i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, g = (p, q) => grid[q * 66 + p]; return (g(i, j) * (1 - a) + g(i + 1, j) * a) * (1 - b) + (g(i, j + 1) * (1 - a) + g(i + 1, j + 1) * a) * b }
+  // Grass, as ZoomiesLawn.cpp sows it.
+  for (let form = 0; form < 3 && place.lawn; form++) {
+    const rows = [], from = [0, 5.5, 14][form], to = [5.5, 14, 32][form]
+    for (const [ex, ey] of eye) for (let j = Math.floor((ey - to) * 2); j < (ey + to) * 2; j++) for (let i = Math.floor((ex - to) * 2); i < (ex + to) * 2; i++) {
+      const x = i / 2 + .25, y = j / 2 + .25, d = Math.hypot(x - ex, y - ey), k = Math.floor((.5 - y / half[1]) * 2048) * 2048 + Math.floor((x / half[0] + .5) * 2048)
+      if (d >= from && d < to && place.lawn[k >> 3] >> (k & 7) & 1) rows.push([x, y, ground(x, y), 1, Math.abs(Math.sin(i * 12.9 + j * 78.2)) * 43758.5 % 6.283, 0, 0, 0, 1])
+    }
+    forms(form)('GMDL').forEach(mesh => put(mesh, rows))
+  }
   console.log(place.name, Object.entries(count).map(([name, n]) => `${name} ${Math.round(n / 100) / 10}k`).join(', '), '| near', near.size, Math.round([...near.values()].reduce((sum, { index }) => sum + index.length / 3, 0) / 1000) + 'k')
   return { pieces, copies, bytes: Buffer.concat(chunks), ground, at, wide: place.wide, deep: place.deep, photo: place.photo }
 }

@@ -15,6 +15,7 @@ import { Packer, addMesh, addPieces, keyOf } from './pack.js'
 import { namesOf } from './signs.js'
 import { fillSeas, readSeas } from './seas.js'
 import { waterOf } from './water.js'
+import { stoneOf } from './cover.js'
 import { skylineOf } from './skyline.js'
 import { stepBack } from './twins.js'
 import { pathsOf } from './paths.js'
@@ -265,8 +266,10 @@ async function tile({ x, y, refinements, only, walks }) {
     addMesh(packer, 'FAR_', [block, 0], mesh, ranges)
   })
   if (only && walks?.length) addMesh(packer, 'ROAD', [2, 0], without(pathsOf(walks, source.grid, SIZE, made.wide, north), taken))
+  let stone = old?.stone
   if (!only) {
     const wires = [], street = skinOf(mesh, mesh.ranges.at(-1), FULL, wires), drives = merge(drawn.flat().map(({ skin }) => ({ skin: skin.paving, index: 0 })))
+    stone = stoneOf([street.paving, drives.mesh], made.wide, north)
     addMesh(packer, 'ROAD', [0, 0], without(street.paving, taken))
     addMesh(packer, 'ROAD', [1, 0], without(drives.mesh, taken))
     addPieces(packer, 'THNG', without(street, taken), made.wide, north, BLOCKS / 2)
@@ -279,7 +282,7 @@ async function tile({ x, y, refinements, only, walks }) {
   }
   while (kept.size > 5) kept.delete(kept.keys().next().value)
   kept.delete(`${x}/${y}`)
-  kept.set(`${x}/${y}`, { x, y, source, mesh, byKey, blocks, made: { lat, lon, wide: made.wide, x, y, extent: made.extent, suburbBuildings: made.suburbBuildings, shrubs: made.shrubs, cars: made.cars }, refinements })
+  kept.set(`${x}/${y}`, { x, y, source, mesh, byKey, blocks, stone, made: { lat, lon, wide: made.wide, x, y, extent: made.extent, suburbBuildings: made.suburbBuildings, shrubs: made.shrubs, cars: made.cars }, refinements })
   const bytes = packer.finish()
   return { bytes, about: { lat, lon, wide: made.wide, middle: source.grid[SIZE * SIZE >> 1] }, buildings: rows.length, incomplete: source.incomplete, loading: loaded - began, composing: composed - loaded, packing: performance.now() - composed }
 }
@@ -331,9 +334,9 @@ function homes({ x, y, lat, lon, reach }) {
 async function landscape({ x, y }) {
   const known = await keptTile(x, y)
   if (!known) throw new Error('This tile is not known.')
-  const { source, made } = known, rings = [], ids = []
+  const { source, made, stone } = known, rings = [], ids = []
   for (const { id, rings: [ring], bottom } of made.suburbBuildings) if (ring && !(bottom > 3)) ids.push(id), rings.push(ring.length, ...ring.flatMap(point => [point.x / made.extent, point.y / made.extent]))
-  return { land: { rings: new Float32Array(rings), ids, streets: source.streets, ground: source.grid, gridSize: SIZE, wide: made.wide, shrubs: made.shrubs, cars: made.cars } }
+  return { land: { rings: new Float32Array(rings), ids, streets: source.streets, ground: source.grid, gridSize: SIZE, wide: made.wide, shrubs: made.shrubs, cars: made.cars, stone } }
 }
 
 /** A tile again, with the roofs that a laser scan has measured, or the garages where the photograph shows a drive. Only the blocks that they change. */

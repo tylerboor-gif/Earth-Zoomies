@@ -59,7 +59,8 @@ private:
 	TArray<FPatch> Patches;
 	TMap<FIntPoint, int32> Sown;
 	FIntPoint Centre = FIntPoint(MAX_int32, MAX_int32);
-	int32 Next = 0;
+	TArray<int32> Waiting; // groups not put up yet
+	float Told = 10.0f;
 	bool bReady = false;
 	UPROPERTY()
 	TArray<TObjectPtr<UObject>> Kept;

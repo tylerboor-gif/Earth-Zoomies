@@ -84,7 +84,7 @@ def slider(m,fr,o,st,rng):
         glass(m,fr,a+.075,z0+.13,b-.075,z1-.08,dd-.02,o.get('seed',.5),o.get('blind',0))
 def balcony(m,fr,o,st,rng):
     slider(m,fr,o,st,rng); x0,z0,x1,z1=o['r']; tr=W4(st['trim']); a,b,D=x0-.5,x1+.5,1.45; v=lambda *q,d0,d1:vbox(m,fr,'trim','detail',*q,d0,d1,tr,True)
-    v(a,z0-.24,b,z0-.03,d0=0,d1=D); lo=o.get('down',z0-.03)
+    vbox(m,fr,'concrete','detail',a,z0-.24,b,z0-.03,0,D,W4((.62,.60,.57)),True); lo=o.get('down',z0-.03)
     for x in (a,b-.16): v(x,lo,x+.16,z0+2.62,d0=D-.18,d1=D-.02)
     for z in (z0+.07,z0+1.0):
         v(a+.16,z,b-.16,z+.05,d0=D-.12,d1=D-.06)

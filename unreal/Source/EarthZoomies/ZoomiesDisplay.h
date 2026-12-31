@@ -18,7 +18,7 @@ public:
 
 	TSharedRef<SZoomiesFlightView> GetWidget() const { return View.ToSharedRef(); }
 	/** Every frame. bScreenOpen: a menu is in front of the picture. */
-	void Tick(float Seconds, bool bScreenOpen);
+	void Tick(float Seconds, bool bScreenOpen, bool bBoxOpen);
 	void ForgetHints();
 
 private:

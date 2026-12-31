@@ -21,7 +21,7 @@ int main(int Count, char** Words)
 		FPlace Place;
 		Check(ReadPlace(File, Place), "the file is whole");
 		size_t Triangles = 0, Turned = 0, Loose = 0;
-		for (const auto* List : { &Place.Far, &Place.Middle, &Place.Near, &Place.Roads, &Place.Things, &Place.Land, &Place.Wires, &Place.Water, &Place.TreeModels, &Place.PropModels, &Place.CarModels }) for (const FMeshView& Mesh : *List)
+		for (const auto* List : { &Place.Far, &Place.Middle, &Place.Near, &Place.Roads, &Place.Things, &Place.Land, &Place.Wires, &Place.Water, &Place.TreeModels, &Place.GrassModels, &Place.PropModels, &Place.CarModels }) for (const FMeshView& Mesh : *List)
 		{
 			Triangles += Mesh.Indices / 3;
 			for (uint32_t K = 0; K < Mesh.Indices; K += 3)

@@ -27,7 +27,7 @@ def guess(h,front,seed,roof=None,seen=None,hint=()):
         st['split']=h.base+2.9
         for w in ps:
             if w['mat'] is brick: w['mat']=dict(sid,low=brick)
-    big=sum(shapely.box(*q.r).area for q in h.blocks)>420      # flats: brick below, boards above, a balcony in every third bay, garages in a row
+    from hints import flats; big=flats(h,ps)      # flats: brick below, boards above, a balcony in every third bay, garages in a row
     if big:
         done['garage']=True; blinds=False; st['grid']=True
         if seen is None:

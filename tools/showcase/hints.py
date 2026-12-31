@@ -6,14 +6,24 @@ def _plan():
     if _P is None:
         q=pickle.load(open(O+'plan.pkl','rb')); R=q['R']; shapely.prepare(R); D=[d for g in q.get('D',[]) for d in (g.geoms if hasattr(g,'geoms') else [g]) if d.geom_type=='Polygon' and d.area>9]; _P=(R,D,shapely.STRtree(D),[R.distance(d) for d in D],np.array([e for l in q.get('F',[]) for e in (l[0],l[-1])]).reshape(-1,2))
     return _P
+def flats(h,ps):
+    """rented homes on several floors, not one family's house"""
+    if shapely.union_all([shapely.box(*q.r) for q in h.blocks]).area<500: return False
+    t=[]
+    for w in ps:            # how high the walls stand at their corners, gables left out
+        q=max(polys(Frame(w).poly(w['poly'])),key=lambda g:g.area); c=np.array(q.exterior.coords); x0,_,x1,_=q.bounds
+        if x1-x0>4: t.append(min(c[c[:,0]<x0+.1,1].max(),c[c[:,0]>x1-.1,1].max())-h.base)
+    return len(t)>0 and np.median(t)>5.9
 def of(h):
     """list of dict(i wall, kind garage door slider, x middle seen from outside, w how wide)"""
-    R,D,T,DR,E=_plan(); ps=walls(h.blocks,h.base); out=[]; best={}
+    R,D,T,DR,E=_plan(); ps=walls(h.blocks,h.base); out=[]; big=flats(h,ps)
     for i,w in enumerate(ps):
         fr=Frame(w); x0,z0,x1,z1=fr.poly(w['poly']).bounds
         if z0>h.base+.6 or x1-x0<2.6 or z1-z0<2.3: continue
         W=lambda x,d:h.world(fr.p(x,h.base,d))[...,:2]; xs=np.arange(x0+.15,x1-.1,.1); n=len(xs)
-        for d in (.5,1.4,2.3): pass
+        if big:       # a row of garages where the lot comes up to the wall
+            if x1-x0>6 and min(np.mean(shapely.contains_xy(R,*W(xs,d).T)) for d in (1.6,3.,5.))>.75: out.append(dict(i=i,kind='garage',x=float((x0+x1)/2),w=float(x1-x0-.8),room=float(x1-x0)))
+            continue
         P=[W(xs,d) for d in (.6,1.5,2.4)]; box_=shapely.box(*np.concatenate(P).min(0),*np.concatenate(P).max(0))
         for k in T.query(box_):
             inn=np.mean([shapely.contains_xy(D[k],*p.T) for p in P],0)>.6
@@ -26,6 +36,7 @@ def of(h):
             if len(q):
                 m=W(np.array([x0,x1]),0.); t=(m[1]-m[0])/np.hypot(*(m[1]-m[0])); o=W(np.array([x0]),1.)[0]-m[0]; u=(q-m[0])@t; v=(q-m[0])@o; g=np.flatnonzero((v>-.8)&(v<2.6)&(u>.2)&(u<x1-x0-.2))
                 for j in g[:1]: out.append(dict(i=i,kind='door',x=float(x0+u[j]),w=1.,room=float(x1-x0)))
+    if big: return out
     G=sorted([s for s in out if s['kind']=='garage'],key=lambda s:-s['w'])[:2]; G=[s for s in G if s['w']>.45*G[0]['w']] if G else []
     return G+sorted([s for s in out if s['kind']=='slider'],key=lambda s:-s['w'])[:1]+[s for s in out if s['kind']=='door'][:1]
 if __name__=='__main__':

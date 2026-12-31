@@ -4,7 +4,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 3
+VERSION = 4
 HOME = "/ZoomiesSky/Clouds"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -62,7 +62,7 @@ for (int Look = 0; Look <= Looks; Look++)
         float3 Drift = float3(At.xy, At.z * 1.15f - Shift.z);
         float Bubble = Texture3DSampleLevel(Billows, BillowsSampler, Drift / Billow, Mip + (Look > 0 ? 1.0f : 0.0f)).r;
         float Small = Look > 0 ? 0.5f : Texture3DSampleLevel(Billows, BillowsSampler, Drift.yxz / Fine, log2(max(Range * 0.004f / (Fine / 128.0f), 1.0f))).g;
-        float Eaten = (1.0f - Bubble) * 0.62f + (1.0f - Small) * 0.38f;
+        float Eaten = (1.0f - Bubble) * (1.0f - Frill) + (1.0f - Small) * Frill;
         Here = saturate((Body - Eaten * Bite) * Edge);
     }
     if (Look == 0)
@@ -73,7 +73,7 @@ for (int Look = 0; Look <= Looks; Look++)
     }
     else
     {
-        Shade += Here * Thick * Stride;
+        Shade += Here * Thick * Murk * Stride;
         Gone += Stride * 1.4f;
         Stride *= 1.9f;
     }
@@ -208,8 +208,8 @@ def run():
         "SkyGlow": (above, ""),
         "Place": (short, ""), "Heaps": (flat, ""), "Billows": (solid, ""), "Shift": shift, "Share": share, "Presence": presence,
         "Deep": number("Deep", 900.0), "Far": number("Far", 45000.0), "Taps": number("Taps", 3.0), "Bite": number("Bite", 0.8),
-        "Edge": number("Edge", 4.0), "Thick": number("Thick", 0.045), "Bright": number("Bright", 1.0), "SkyShare": number("SkyShare", 1.0),
-        "SunTint": colour("SunTint", 1.0, 0.98, 0.94, 1.0), "GroundGlow": colour("GroundGlow", 3000.0, 2700.0, 2200.0, 1.0)}, Glow=THREE)
+        "Edge": number("Edge", 4.0), "Thick": number("Thick", 0.022), "Bright": number("Bright", 1.0), "Frill": number("Frill", 0.28), "Murk": number("Murk", 2.0), "SkyShare": number("SkyShare", 1.0),
+        "SunTint": colour("SunTint", 1.0, 1.03, 1.10, 1.0), "GroundGlow": colour("GroundGlow", 3000.0, 2700.0, 2200.0, 1.0)}, Glow=THREE)
     if not EDIT.connect_material_property(light, "return", P.MP_SUBSURFACE_COLOR):
         fill(light, "", P.MP_SUBSURFACE_COLOR)
     fill(light, "Glow", P.MP_EMISSIVE_COLOR)

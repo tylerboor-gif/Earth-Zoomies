@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { fillShapes } from '../place/trees.js'
+import { fillShapes } from '../place/cover.js'
 import { waterOf } from '../place/water.js'
 
 const square = (x, y, size) => [[x, y], [x + size, y], [x + size, y + size], [x, y + size]]

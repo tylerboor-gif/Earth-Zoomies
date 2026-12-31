@@ -118,7 +118,7 @@ void SZoomiesFlightView::Construct(const FArguments& Args)
 		// Where he looks.
 		+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Top).Padding(0, 26, 0, 0)
 		[
-			Fading(Reading, SNew(SBox)
+			Fading([this] { return CompassStrength; }, SNew(SBox)
 			[ SNew(SZoomiesCompass).Heading_Lambda([this] { return float(Now.Heading); }) ])
 		]
 		// Speed and height.
@@ -198,6 +198,7 @@ void SZoomiesFlightView::Tick(const FGeometry& Geometry, double Time, float Seco
 	SaidLeft = FMath::Max(0.0f, SaidLeft - Seconds);
 	if (Now.bShow) CreditAge += Seconds;
 	Ease(ReadingStrength, Now.bShow && Now.bReadings && !Now.bTrip, 4.0f);
+	Ease(CompassStrength, Now.bShow && Now.bReadings && !Now.bTrip && !Now.bBoxOpen, 6.0f);
 	Ease(TripStrength, Now.bShow && Now.bTrip, 4.0f);
 
 	const bool bSaid = SaidLeft > 0.0f;
