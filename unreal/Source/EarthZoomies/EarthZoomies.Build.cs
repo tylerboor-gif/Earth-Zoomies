@@ -10,7 +10,7 @@ public class EarthZoomies : ModuleRules
 		PrivateDependencyModuleNames.AddRange(new[]
 		{
 			"CesiumRuntime", "EnhancedInput", "HTTP", "InputCore", "Json", "Slate", "SlateCore",
-			"ZoomiesFlyer", "ZoomiesLaser", "ZoomiesMusic", "ZoomiesPace", "ZoomiesSound", "ZoomiesTerrain", "ZoomiesWonders", "ZoomiesWorld"
+			"ZoomiesFlyer", "ZoomiesLaser", "ZoomiesMusic", "ZoomiesPace", "ZoomiesScreens", "ZoomiesSound", "ZoomiesTerrain", "ZoomiesWonders", "ZoomiesWorld"
 		});
 	}
 }

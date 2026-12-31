@@ -19,7 +19,7 @@ Sound = CreateDefaultSubobject<UZoomiesFlightSound>(TEXT("Sound"));
 Sound->SetupAttachment(Capsule);
 ```
 
-`SetVolume` (0 to 1, starts at 0.5) is for the menu and is remembered in `GameUserSettings.ini`. There is nothing to import, set up or cook: the sounds are made in code when the game starts, in the background.
+The volume follows `FlightVolume` in `UZoomiesSettings`. There is nothing to import, set up or cook: the sounds are made in code when the game starts, in the background.
 
 ## How it works
 
