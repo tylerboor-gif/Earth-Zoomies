@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 11
+VERSION = 12
 HOME = "/ZoomiesWorld/Materials"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -33,8 +33,8 @@ float3 Colour = Paint * Wear;
 float2 Lean = (Form.xy * 2.0f - 1.0f) * Depth;
 float Rough = RoughBase;
 """
-# Fired clay and house paint are earth colours, quieter outdoors than their names suggest.
-QUIET = "float3 Quiet = lerp(dot(Tint, float3(0.3f, 0.59f, 0.11f)) * float3(1.0f, 1.0f, 1.0f), Tint, 0.72f);\n"
+# Fired clay and house paint are a little quieter outdoors than their names suggest.
+QUIET = "float3 Quiet = lerp(dot(Tint, float3(0.3f, 0.59f, 0.11f)) * float3(1.0f, 1.0f, 1.0f), Tint, 0.90f);\n"
 # The mesh gives its own axes: x along the wall and y up it, as the pictures' slopes are written.
 END = """
 Normal = normalize(float3(Lean, 1.0f));
@@ -468,8 +468,8 @@ float4 Leaf = Texture2DSampleGrad(Sheet, SheetSampler, At, ddx(UV) * Times * 0.1
 Normal = float3(0.0f, 0.0f, 1.0f);
 Roughness = 0.72f;
 Opacity = Leaf.a;
-float3 Colour = saturate(Leaf.rgb * Tone * 1.25f * lerp(0.45f, 1.0f, Tint.r));
-Through = Colour * float3(1.02f, 1.04f, 0.50f) * 0.55f;
+float3 Colour = saturate(Leaf.rgb * float3(1.02f, 1.16f, 0.80f) * Tone * 1.65f * lerp(0.45f, 1.0f, Tint.r));
+Through = Colour * float3(1.10f, 1.12f, 0.45f) * 0.70f;
 return Colour;
 """
 FAR_TREE = LEAF_TINT + """
@@ -477,8 +477,8 @@ float4 Leaf = Texture2DSample(Sheet, SheetSampler, UV);
 Normal = float3(0.0f, 0.0f, 1.0f);
 Roughness = 0.85f;
 Opacity = Leaf.a * 1.25f;
-float3 Colour = saturate(Leaf.rgb * Tone * 1.35f);
-Through = Colour * 0.35f;
+float3 Colour = saturate(Leaf.rgb * float3(1.02f, 1.16f, 0.80f) * Tone * 1.70f);
+Through = Colour * float3(1.10f, 1.12f, 0.45f) * 0.45f;
 return Colour;
 """
 BARK = """
