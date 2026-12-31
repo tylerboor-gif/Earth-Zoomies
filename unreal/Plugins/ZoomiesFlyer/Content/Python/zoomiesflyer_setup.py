@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 5
+VERSION = 6
 ROOT = "/ZoomiesFlyer/Flyer"
 ART = Path(__file__).resolve().parents[2] / "Art"
 
@@ -162,8 +162,8 @@ def make_materials(textures):
     for part in ("Jacket", "Collar"):
         made[part] = painted(textures, part, (MORPH,), weave=True, two_sided=True).done()
     # Soft cloth: a violet bloom where it turns away from you.
-    b = painted(textures, "Pants", tint=(.60, .68, .84), two_sided=True, shading_model=unreal.MaterialShadingModel.MSM_CLOTH)
-    b.out(b.color("Fuzz", .040, .016, .065), Property.MP_SUBSURFACE_COLOR)
+    b = painted(textures, "Pants", tint=(.85, .92, 1.0), two_sided=True, shading_model=unreal.MaterialShadingModel.MSM_CLOTH)
+    b.out(b.color("Fuzz", .070, .028, .110), Property.MP_SUBSURFACE_COLOR)
     b.out(b.number("Cloth", .5), Property.MP_CUSTOM_DATA0)
     made["Pants"] = b.done()
     made["Tee"] = painted(textures, "Tee", (MORPH,), two_sided=True).done()
@@ -203,16 +203,16 @@ def make_materials(textures):
     tone = b.plus(b.plus(tone, b.times(lock, number(.16), "R")), number(-.10))
     clear = b.node(unreal.MaterialExpressionSaturate)
     b.join(tone, clear)
-    brown = b.blend(b.color("Dark", .0050, .0011, .0003), b.color("Light", .056, .0145, .0036), clear)
+    brown = b.blend(b.color("Dark", .0060, .0014, .0004), b.color("Light", .075, .0200, .0050), clear)
     # Unreal shows hair in about the square root of this color, so it has to be much redder than hair is. Hair also
     # gives back about five times as much of the sky as of the sun, and turned grey in the shade: occlusion holds only
     # the sky back, and little specular keeps the sky's white off it.
     b.out(brown, Property.MP_BASE_COLOR)
-    b.out(b.blend(number(.10), number(.44), lock, "B"), Property.MP_AMBIENT_OCCLUSION)
+    b.out(b.blend(number(.13), number(.56), lock, "B"), Property.MP_AMBIENT_OCCLUSION)
     b.out(b.number("Roughness", .42), Property.MP_ROUGHNESS)
-    b.out(b.number("Specular", .12), Property.MP_SPECULAR)
+    b.out(b.number("Specular", .16), Property.MP_SPECULAR)
     # Hair reads this pin as the light scattered inside it. At 0 it is almost black.
-    b.out(b.number("Scatter", .30), Property.MP_METALLIC)
+    b.out(b.number("Scatter", .50), Property.MP_METALLIC)
     # And the normal as the way the strand runs, toward the root. The sign undoes the flip on back faces.
     strand = b.node(unreal.MaterialExpressionConstant3Vector, constant=unreal.LinearColor(0, -1, 0, 0))
     b.out(b.times(strand, b.node(unreal.MaterialExpressionTwoSidedSign)), Property.MP_NORMAL)
