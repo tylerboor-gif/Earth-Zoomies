@@ -11,12 +11,16 @@ How the flyer flies, falls, lands, runs and hits things, for the Unreal version.
 
 - Use `AZoomiesFlyerPawn`, or put `UZoomiesFlightComponent` and `UZoomiesChaseCameraComponent` on another pawn with a capsule.
 - `Flight->SetPlanet(Object)`: an object with `IZoomiesPlanet` (up, height above the sea). Without it the world is flat.
-- `Flight->StartDrop(Location, Heading)` starts the opening fall. `PlaceAt` puts him somewhere at rest. Don't use `SetActorLocation`: the flight keeps its own position.
+- `Flight->StartDrop(Location, Heading, MetresPerSecond)` starts the opening fall. It ends in a superhero landing, and only a worn parachute ends it sooner. `PlaceAt` puts him somewhere at rest. Don't use `SetActorLocation`: the flight keeps its own position.
 - `Flight->RebaseWorld(OldToNew)` when the origin moves. It moves the pawn too. Pass rotation and translation; scale is ignored.
-- Input: `AddLook` in degrees, `SetMove`, `SetRise` (also the jump), `SetBoost`, `SetBrake`, `PressParachute`.
+- Input: `AddLook` in degrees, `SetMove`, `SetRise` (also the jump), `SetBoost`, `SetBrake`, `PressParachute`, `PressHeroLanding`.
 - Attach the character to the pawn's `Body`, standing along Z, facing X, its middle at the origin. `Body` already heads, climbs, banks and lies flat, so animations stay upright and add only the pose. `GetState()` has what they need.
 - With a planet set, he waits in the air wherever no ground has loaded below, and `GetState().bWaiting` says so. In flight he only stops sinking. Space lets him fly off; in the opening fall only after five seconds of waiting. Turn it off with `bWaitForGround`, for a scene that isn't on the globe.
 - `Launch(Location, Velocity)` throws him. `SetUpgrade(Name, Times, Plus)` changes tuning numbers by name until `ClearUpgrades()`. `ThunderKick` is 0 until an upgrade adds to it.
+- `bWearsParachute` is off, so `PressParachute` does nothing until it is on. Then it can be opened, cut and opened again.
+- `PressHeroLanding` (E in the game): from any height he dives where the player looks, at least 55 degrees down, and comes down on one knee. Near the ground he leaps up first. Pressed again, or with Space or the brake, he goes on flying.
+- `Carry(Location, Velocity, Inside)` every frame moves him on a trip, with a camera of its own; `Inside`, 0 to 1, slides the view into his eyes. End it with `StartDrop` or `PlaceAt`. A fall of about 13 seconds starts 1,500 m up at rest, or 2,400 m up at 100 m/s.
+- The camera is `UZoomiesChaseCameraComponent`. `SetFirstPerson` is the player's choice; the opening fall is always through his eyes (`Core/EyeCamera`). `Motion` scales shaking and tumbling, 0 to 1.5, `WiderBy` widens the view, `GetPanic()` tells how hard he is being thrown about.
 - Sounds and effects: `OnFlightEvent`, `OnShock`, `OnSmash`.
 
 ## What the world has to provide
@@ -31,6 +35,10 @@ How the flyer flies, falls, lands, runs and hits things, for the Unreal version.
 - He hovers and skims over it. Flat and fast he skips, hard falls go under, and gentle ones or holding down put him in it. There he floats, swims, dives while down is held, climbs out at a shore or a quay up to 0.9 m high, and bursts out with the jump, or by looking up with Shift.
 - In the water his capsule stays on the surface, so shores still stop him. Only `Body` goes down, by `GetState().Depth`. So nothing needs a sea bed, and water has to be opaque to hide him.
 - `Core/WaterFx` works out the spray, wake, rings and splashes, `ZoomiesWaterFxComponent` draws them, and `Content/Python/zoomiesflight_setup.py` makes their materials. To see them without Unreal: `sh Tests/run.sh <folder> && node Tests/water_look.mjs <folder>`.
+
+## Landings
+
+- `Core/ImpactFx` works out the broken slabs, stones and dust, `ZoomiesImpactFxComponent` draws them, with a decal for the cracks. Slabs last half a minute, cracks a minute and a half, six at a time. To see them without Unreal: `sh Tests/run.sh <folder> && node Tests/impact_look.mjs <folder>`.
 
 ## Not proven yet
 
