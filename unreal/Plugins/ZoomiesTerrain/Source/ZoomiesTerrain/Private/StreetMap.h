@@ -5,7 +5,7 @@
 #include <vector>
 
 #include "CoreMinimal.h"
-#include "QuietDownloads.h"
+#include "KeptFiles.h"
 
 /** Tiles of OpenStreetMap from OpenFreeMap, the same that the homes are built from. Make it on the game thread. */
 class FStreetMap : public TSharedFromThis<FStreetMap, ESPMode::ThreadSafe>
@@ -14,16 +14,19 @@ public:
 	/** Whether the tile came, and its file. */
 	using FDone = std::function<void(bool, std::vector<std::uint8_t>)>;
 
-	explicit FStreetMap(TSharedRef<FQuietDownloads, ESPMode::ThreadSafe> InDownloads) : Downloads(MoveTemp(InDownloads)) {}
+	explicit FStreetMap(const TSharedRef<FQuietDownloads, ESPMode::ThreadSafe>& InDownloads);
 
-	/** A column and row at zoom 14. On any thread. */
-	void Fetch(int32 X, int32 Y, FDone Done);
+	/** On any thread. */
+	void Fetch(int32 Zoom, int32 X, int32 Y, FDone Done);
+	void Tidy() const { Files->Tidy(); }
 
 private:
-	void FetchNow(int32 X, int32 Y, FDone Done);
+	/** The address with {z}, {x} and {y} in it, or nothing. */
+	void FindPattern(TFunction<void(const FString&)> Found);
 
 	const TSharedRef<FQuietDownloads, ESPMode::ThreadSafe> Downloads;
+	const TSharedRef<FKeptFiles, ESPMode::ThreadSafe> Files;
 	/** Only the game thread touches these. The tiles' address changes every week, so it is asked for first. */
 	FString Pattern;
-	TArray<TFunction<void()>> Waiting;
+	TArray<TFunction<void(const FString&)>> Waiting;
 };

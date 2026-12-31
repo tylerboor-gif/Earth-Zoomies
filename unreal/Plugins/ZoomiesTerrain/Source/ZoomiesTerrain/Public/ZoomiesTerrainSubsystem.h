@@ -7,7 +7,7 @@
 
 #include "ZoomiesTerrainSubsystem.generated.h"
 
-namespace ZoomiesTerrain { class FLoopbackServer; class FTerrainService; class FWaterService; }
+namespace ZoomiesTerrain { class FLoopbackServer; class FPhotoService; class FTerrainService; class FWaterService; }
 class FQuietDownloads;
 
 enum class EZoomiesWater : uint8 { Land, Sea, Lake, River };
@@ -43,6 +43,18 @@ public:
 
 	/** Where Cesium finds the ground. Empty if it could not be set up; use a smooth globe then. */
 	const FString& GetUrl() const { return Url; }
+	/**
+	 * Its photos, one for each of its tiles and down to level 15, with {z}, {x} and {y} in the address. The fourth number of
+	 * a pixel says how much of it is water, which then has the colour of the homes' M_Water.
+	 */
+	const FString& GetPhotoUrl() const { return PhotoUrl; }
+
+	/**
+	 * Gives a photo of a whole tile of the web map at zoom 14, in rows from the north-west, the colours that the ground
+	 * around it has, so that no edge shows. Needs the ground's own photos, which it loads if they aren't here. Done comes
+	 * on any thread, within the time of a few downloads; without internet the photo only loses its haze. Never after the game goes.
+	 */
+	void MatchPhoto(const FIntPoint& Tile, TSharedRef<TArray<uint8>, ESPMode::ThreadSafe> Rgba, int32 Size, TFunction<void()> Done) const;
 
 	/**
 	 * Finds the bare ground's height above the ellipsoid, in metres. Calls back once, later, on the game thread. Without
@@ -68,5 +80,6 @@ private:
 	TSharedPtr<ZoomiesTerrain::FLoopbackServer> Server;
 	std::shared_ptr<ZoomiesTerrain::FWaterService> Water;
 	TSharedPtr<FQuietDownloads, ESPMode::ThreadSafe> Downloads;
-	FString Url;
+	std::shared_ptr<ZoomiesTerrain::FPhotoService> Photos;
+	FString Url, PhotoUrl;
 };

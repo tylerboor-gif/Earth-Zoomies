@@ -5,11 +5,12 @@
 
 #include "Async/Async.h"
 #include "../Core/LoopbackServer.h"
+#include "../Core/Photos.h"
 #include "../Core/TerrainService.h"
 #include "../Core/Water.h"
-#include "ElevationPictures.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "GroundPictures.h"
 #include "Interfaces/IPluginManager.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -65,25 +66,32 @@ void UZoomiesTerrain::Initialize(FSubsystemCollectionBase& Collection)
 	const bool bGeoid = Geoid->Num() == static_cast<int32>(Zoomies::GeoidBytes);
 
 	Downloads = MakeShared<FQuietDownloads, ESPMode::ThreadSafe>();
-	const TSharedRef<FElevationPictures, ESPMode::ThreadSafe> Pictures = MakeShared<FElevationPictures, ESPMode::ThreadSafe>(Downloads.ToSharedRef());
+	const TSharedRef<FGroundPictures, ESPMode::ThreadSafe> Pictures = MakeShared<FGroundPictures, ESPMode::ThreadSafe>(Downloads.ToSharedRef());
+	const TSharedRef<FStreetMap, ESPMode::ThreadSafe> Streets = MakeShared<FStreetMap, ESPMode::ThreadSafe>(Downloads.ToSharedRef());
 	ZoomiesTerrain::FHelpers Helpers;
-	Helpers.Fetch = [Pictures](const ZoomiesTerrain::FPictureKey& Key, std::function<void(ZoomiesTerrain::FPixels)> Done) { Pictures->Fetch(Key, MoveTemp(Done)); };
+	Helpers.Fetch = [Pictures](const ZoomiesTerrain::FPictureKey& Key, std::function<void(ZoomiesTerrain::FPixels)> Done) { Pictures->FetchHeights(Key, MoveTemp(Done)); };
 	const auto Work = [](std::function<void()> Do) { Async(EAsyncExecution::ThreadPool, [Do = MoveTemp(Do)] { Do(); }); };
 	Helpers.Work = Work;
 	Helpers.SeaLevel = [Geoid, bGeoid](double Lat, double Lon) { return (bGeoid ? Zoomies::SeaLevel(Geoid->GetData(), Lat, Lon) : 0.0) - Sunk; };
 	Service = std::make_shared<ZoomiesTerrain::FTerrainService>(MoveTemp(Helpers), Seas);
-	Async(EAsyncExecution::ThreadPool, [Pictures] { Pictures->Tidy(); });
+	Async(EAsyncExecution::ThreadPool, [Pictures, Streets] { Pictures->Tidy(); Streets->Tidy(); });
 
 	ZoomiesTerrain::FWaterHelpers WaterHelpers;
-	WaterHelpers.Fetch = [Streets = MakeShared<FStreetMap, ESPMode::ThreadSafe>(Downloads.ToSharedRef())](int X, int Y, FStreetMap::FDone Done) { Streets->Fetch(X, Y, MoveTemp(Done)); };
+	WaterHelpers.Fetch = [Streets](int X, int Y, FStreetMap::FDone Done) { Streets->Fetch(ZoomiesTerrain::DeepestZoom, X, Y, MoveTemp(Done)); };
 	WaterHelpers.Work = Work;
 	WaterHelpers.Ground = [Service = Service](const ZoomiesTerrain::FPictureKey& Key, std::function<void(ZoomiesTerrain::FSheetPtr)> Done) { Service->FindSheet(Key, MoveTemp(Done)); };
-	Water = std::make_shared<ZoomiesTerrain::FWaterService>(MoveTemp(WaterHelpers), MoveTemp(Seas));
+	Water = std::make_shared<ZoomiesTerrain::FWaterService>(MoveTemp(WaterHelpers), Seas);
+
+	ZoomiesTerrain::FPhotoHelpers PhotoHelpers;
+	PhotoHelpers.Fetch = [Pictures](const ZoomiesTerrain::FPhotoKey& Key, std::function<void(ZoomiesTerrain::FPixels)> Done) { Pictures->FetchPhoto(Key, MoveTemp(Done)); };
+	PhotoHelpers.FetchStreets = [Streets](const ZoomiesTerrain::FPhotoKey& Key, FStreetMap::FDone Done) { Streets->Fetch(Key.Zoom, Key.X, Key.Y, MoveTemp(Done)); };
+	PhotoHelpers.Work = Work;
+	Photos = std::make_shared<ZoomiesTerrain::FPhotoService>(MoveTemp(PhotoHelpers), MoveTemp(Seas));
 
 	// Other programs on this computer could ask too, and web pages as well. They don't know this word.
 	const std::string Folder = std::string("/") + TCHAR_TO_UTF8(*FGuid::NewGuid().ToString(EGuidFormats::Digits)) + "/";
 	Server = MakeShared<ZoomiesTerrain::FLoopbackServer>();
-	const bool bStarted = Server->Start([Service = Service, Folder](const std::string& Path, ZoomiesTerrain::FReply Reply)
+	const bool bStarted = Server->Start([Service = Service, Photos = Photos, Folder](const std::string& Path, ZoomiesTerrain::FReply Reply)
 	{
 		if (Path.compare(0, Folder.size(), Folder) != 0) { Reply({}); return; }
 		const std::string Name = Path.substr(Folder.size());
@@ -94,12 +102,19 @@ void UZoomiesTerrain::Initialize(FSubsystemCollectionBase& Collection)
 			return;
 		}
 		ZoomiesTerrain::FTile Tile;
+		if (std::sscanf(Name.c_str(), "photo/%d/%d/%d.tga", &Tile.Level, &Tile.X, &Tile.Y) == 3 && Tile.IsOnEarth())
+		{
+			Photos->MakePhoto(Tile, [Reply](std::vector<std::uint8_t> File) { Reply(File.empty() ? ZoomiesTerrain::FAnswer() : ZoomiesTerrain::FAnswer{ 200, "image/x-tga", MoveTemp(File) }); });
+			return;
+		}
 		if (std::sscanf(Name.c_str(), "%d/%d/%d.terrain", &Tile.Level, &Tile.X, &Tile.Y) != 3 || !Tile.IsOnEarth()) { Reply({}); return; }
 		Service->MakeTile(Tile, [Reply](std::vector<std::uint8_t> Mesh) { Reply({ 200, "application/vnd.quantized-mesh", MoveTemp(Mesh) }); });
 	});
 	if (bStarted)
 	{
-		Url = FString::Printf(TEXT("http://127.0.0.1:%d%slayer.json"), Server->GetPort(), UTF8_TO_TCHAR(Folder.c_str()));
+		const FString Address = FString::Printf(TEXT("http://127.0.0.1:%d%s"), Server->GetPort(), UTF8_TO_TCHAR(Folder.c_str()));
+		Url = Address + TEXT("layer.json");
+		PhotoUrl = Address + TEXT("photo/{z}/{x}/{y}.tga");
 		UE_LOG(LogZoomiesTerrain, Log, TEXT("The real ground is ready"));
 	}
 	else
@@ -112,9 +127,12 @@ void UZoomiesTerrain::Initialize(FSubsystemCollectionBase& Collection)
 void UZoomiesTerrain::Deinitialize()
 {
 	Url.Empty();
+	PhotoUrl.Empty();
 	Server.Reset();
 	if (Water) Water->Stop();
 	Water.reset();
+	if (Photos) Photos->Stop();
+	Photos.reset();
 	if (Service) Service->Stop();
 	Service.reset();
 	if (Downloads) Downloads->Stop();
@@ -154,4 +172,15 @@ FZoomiesWater UZoomiesTerrain::FindWater(double Lon, double Lat) const
 void UZoomiesTerrain::LookAhead(double Lon, double Lat, double Metres) const
 {
 	if (Water) Water->LookAhead(Lat, Lon, Metres);
+}
+
+void UZoomiesTerrain::MatchPhoto(const FIntPoint& Tile, TSharedRef<TArray<uint8>, ESPMode::ThreadSafe> Rgba, int32 Size, TFunction<void()> Done) const
+{
+	if (!Photos || Size < 32 || Rgba->Num() != Size * Size * 4)
+	{
+		Done();
+		return;
+	}
+	// The pixels live as long as the one who calls back.
+	Photos->Recolour({ Tile.X, Tile.Y, Size, 4, Rgba->GetData() }, [Rgba, Done = MoveTemp(Done)] { Done(); });
 }
