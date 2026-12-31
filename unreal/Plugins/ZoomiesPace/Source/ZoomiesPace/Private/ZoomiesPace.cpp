@@ -101,6 +101,11 @@ namespace
 			{ TEXT("no shadows from the sun"), { { TEXT("r.ShadowQuality"), 0.f } }, false },
 			{ TEXT("no trees, cars or street things"), { { TEXT("ShowFlag.InstancedStaticMeshes"), 0.f } }, false },
 		};
+		if (PaceLooks::HasSky()) All.Append(
+		{
+			{ TEXT("without clouds and shafts of light"), { { PaceLooks::Sky, 0.f } }, false },
+			{ TEXT("the richest sky"), { { PaceLooks::Sky, 3.f } }, false },
+		});
 		if (bFinished) All.Append(
 		{
 			{ TEXT("Nanite coarser by half"), { { TEXT("r.Nanite.MaxPixelsPerEdge"), 2.f } }, false },
