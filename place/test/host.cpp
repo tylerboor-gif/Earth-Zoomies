@@ -1,6 +1,6 @@
 // Runs the bundled place builder in WebKit's own script engine, the one a Mac has, with downloads by curl.
 // usage: host <folder of scripts> <script> <json to send>... ; answers go to answer-N.bin and to the screen.
-#include "../../unreal/Plugins/ZoomiesWorld/Source/ZoomiesWorld/Private/Core/PlaceHost.h"
+#include "../../unreal/Plugins/ZoomiesWorld/Source/ZoomiesWorld/Private/Core/PlaceRemote.h"
 
 #include <curl/curl.h>
 #include <csetjmp>
@@ -121,27 +121,44 @@ int main(int Count, char** Words)
 	curl_global_init(CURL_GLOBAL_ALL);
 	std::mutex Mutex;
 	std::condition_variable Wake;
-	int Answers = 0;
+	int Answers = 0, Better = 0;
 	const int Asked = Count - 3;
 	const auto Began = std::chrono::steady_clock::now();
-	FHost Host(std::make_shared<FCurlServices>(Words[1]), Words[2], [&](const std::string& Text, std::vector<FShared> Buffers)
+	const FAnswer Take = [&](const std::string& Text, std::vector<FShared> Buffers)
 	{
 		const std::lock_guard<std::mutex> Lock(Mutex);
 		std::cout << std::chrono::duration<double>(std::chrono::steady_clock::now() - Began).count() << " s: " << Text << "\n";
+		const bool bBetter = Text.find("\"op\":\"better\"") != std::string::npos;
 		for (const FShared& Buffer : Buffers)
 		{
 			std::cout << "  " << Buffer->size() << " bytes\n";
-			std::ofstream((Text.find("\"op\":\"photo\"") == std::string::npos ? "answer-" : "photo-") + std::to_string(Answers) + ".bin", std::ios::binary).write(reinterpret_cast<const char*>(Buffer->data()), static_cast<std::streamsize>(Buffer->size()));
+			std::ofstream((bBetter ? "better-" : Text.find("\"op\":\"photo\"") == std::string::npos ? "answer-" : "photo-") + std::to_string(bBetter ? Better : Answers) + ".bin", std::ios::binary).write(reinterpret_cast<const char*>(Buffer->data()), static_cast<std::streamsize>(Buffer->size()));
+		}
+		// Better roofs come on their own, beside the answers.
+		if (bBetter)
+		{
+			Better++;
+			return;
 		}
 		Answers++;
 		Wake.notify_all();
-	});
-	// One after the other, as the game does it.
+	};
+	const auto Services = std::make_shared<FCurlServices>(Words[1]);
+	std::unique_ptr<IBuilder> Host;
+	// In a program of its own, as on a Mac, if there is one.
+	if (const char* const Program = std::getenv("PLACE_WORKER")) Host = FRemote::Start(Program, Words[1], Services, Words[2], Take, [] { std::cerr << "the worker is gone\n"; });
+	else Host = std::make_unique<FHost>(Services, Words[2], Take);
+	if (!Host) { std::cout << "the worker didn't start\n"; return 1; }
+	const bool bTogether = std::getenv("PLACE_TOGETHER");
+	// One after the other, or all at once.
 	for (int i = 0; i < Asked; i++)
 	{
-		Host.Send(Words[3 + i]);
+		Host->Send(Words[3 + i]);
+		if (bTogether && i + 1 < Asked) continue;
 		std::unique_lock<std::mutex> Lock(Mutex);
 		if (!Wake.wait_for(Lock, std::chrono::seconds(120), [&] { return Answers > i; })) { std::cout << "no answer\n"; return 1; }
 	}
+	// To see what it keeps when it rests.
+	if (const char* const Rest = std::getenv("PLACE_REST")) std::this_thread::sleep_for(std::chrono::seconds(std::atoi(Rest)));
 	return 0;
 }

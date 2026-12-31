@@ -1,11 +1,13 @@
 #include "ZoomiesPlaces.h"
 
 #include "Core/PlaceFile.h"
-#include "Core/PlaceHost.h"
+#include "Core/PlaceRemote.h"
 #include "Dom/JsonObject.h"
 #include "Engine/Engine.h"
 #include "Misc/CommandLine.h"
+#include "Interfaces/IPluginManager.h"
 #include "Misc/Parse.h"
+#include "Misc/Paths.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
@@ -72,8 +74,10 @@ struct FZoomiesPlacesInner
 	};
 	TSharedPtr<FPrepared> Prepared;
 	FZoomiesKinds Building, Built;
+	/** The program stopped by itself. */
+	std::atomic<bool> bLost = false;
 	// Last, so that its threads end before the rest goes.
-	std::unique_ptr<FHost> Host;
+	std::unique_ptr<IBuilder> Host;
 };
 
 UZoomiesPlaces* UZoomiesPlaces::Get(const UObject* WorldContext)
@@ -93,19 +97,13 @@ TStatId UZoomiesPlaces::GetStatId() const
 	RETURN_QUICK_DECLARE_CYCLE_STAT(UZoomiesPlaces, STATGROUP_Tickables);
 }
 
-void UZoomiesPlaces::OnWorldBeginPlay(UWorld& World)
+/** Starts the program that puts places together, or does the same inside the game. */
+void UZoomiesPlaces::StartBuilder(bool bApart)
 {
-	Super::OnWorldBeginPlay(World);
 #if PLATFORM_MAC || PLATFORM_IOS
-	// A way to open the game at all, should something in here ever bring it down.
-	if (FParse::Param(FCommandLine::Get(), TEXT("NoHomes")))
-	{
-		UE_LOG(LogZoomiesWorld, Warning, TEXT("Homes and streets are switched off with -NoHomes."));
-		return;
-	}
-	Inner = MakeShared<FZoomiesPlacesInner>();
 	FZoomiesPlacesInner* const Raw = Inner.Get();
-	Inner->Host = std::make_unique<FHost>(std::make_shared<FPlaceServices>(), "builder.js", [Raw](const std::string& Text, std::vector<FShared> Buffers)
+	const std::shared_ptr<FPlaceServices> Services = std::make_shared<FPlaceServices>();
+	const ZoomiesPlace::FAnswer Take = [Raw](const std::string& Text, std::vector<FShared> Buffers)
 	{
 		const TSharedPtr<FZoomiesPlacesInner::FAnswer> Answer = MakeShared<FZoomiesPlacesInner::FAnswer>();
 		TSharedPtr<FJsonObject> Json;
@@ -125,8 +123,40 @@ void UZoomiesPlaces::OnWorldBeginPlay(UWorld& World)
 			else Answer->Error = TEXT("The answer is not a place file.");
 		}
 		Raw->Answers.Enqueue(Answer);
-	});
-	Inner->Host->Send("{\"op\":\"models\"}");
+	};
+	Inner->Host.reset();
+	Inner->bLost = false;
+#if PLATFORM_MAC
+	if (bApart)
+	{
+		const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("ZoomiesWorld"));
+		const FString Folder = Plugin ? FPaths::ConvertRelativePathToFull(Plugin->GetBaseDir()) : FString();
+		const FTCHARToUTF8 Program(*FPaths::Combine(Folder, TEXT("Binaries/Mac/ZoomiesPlaceWorker"))), Scripts(*FPaths::Combine(Folder, TEXT("Content/Place")));
+		Inner->Host = FRemote::Start(Program.Get(), Scripts.Get(), Services, "builder.js", Take, [Raw] { Raw->bLost = true; });
+		if (Inner->Host) UE_LOG(LogZoomiesWorld, Log, TEXT("Place builder: in a program of its own."));
+	}
+#endif
+	if (!Inner->Host)
+	{
+		UE_LOG(LogZoomiesWorld, Log, TEXT("Place builder: inside the game, without the program of its own."));
+		Inner->Host = std::make_unique<FHost>(Services, "builder.js", Take);
+	}
+	if (!Models.Num() && !Inner->Prepared) Inner->Host->Send("{\"op\":\"models\"}");
+#endif
+}
+
+void UZoomiesPlaces::OnWorldBeginPlay(UWorld& World)
+{
+	Super::OnWorldBeginPlay(World);
+#if PLATFORM_MAC || PLATFORM_IOS
+	// A way to open the game at all, should something in here ever bring it down.
+	if (FParse::Param(FCommandLine::Get(), TEXT("NoHomes")))
+	{
+		UE_LOG(LogZoomiesWorld, Warning, TEXT("Homes and streets are switched off with -NoHomes."));
+		return;
+	}
+	Inner = MakeShared<FZoomiesPlacesInner>();
+	StartBuilder(!FParse::Param(FCommandLine::Get(), TEXT("NoPlaceWorker")));
 #else
 	UE_LOG(LogZoomiesWorld, Warning, TEXT("Homes and streets need macOS or iOS, which bring a script engine."));
 #endif
@@ -179,7 +209,27 @@ void UZoomiesPlaces::PrepareFor(double Lon, double Lat)
 float UZoomiesPlaces::GetReadiness(double Lon, double Lat) const
 {
 	const FVector2D Spot = ToTile(Lon, Lat);
-	return Ready.Contains(FIntPoint(FMath::FloorToInt32(Spot.X), FMath::FloorToInt32(Spot.Y))) ? 1.f : 0.f;
+	const FIntPoint Tile(FMath::FloorToInt32(Spot.X), FMath::FloorToInt32(Spot.Y));
+	if (Ready.Contains(Tile)) return 1.f;
+	const TObjectPtr<AZoomiesTile>* const Known = Tiles.Find(Tile);
+	return Known && *Known ? FMath::Lerp(.5f, .95f, (*Known)->HowFar()) : 0.f;
+}
+
+void UZoomiesPlaces::SetWanted(bool bNow)
+{
+	if (bWanted == bNow) return;
+	bWanted = bNow;
+	NextLook = 0.0;
+	if (bNow) return;
+	for (const auto& One : Tiles)
+	{
+		if (Ready.Remove(One.Key)) OnTileGone.Broadcast(One.Key);
+		if (One.Value) Leaving.Add(One.Value);
+	}
+	Tiles.Reset();
+	Ready.Reset();
+	Asked.Reset();
+	Coming.Reset();
 }
 
 void UZoomiesPlaces::Want(const FIntPoint& Tile)
@@ -188,6 +238,7 @@ void UZoomiesPlaces::Want(const FIntPoint& Tile)
 	const double* const Again = Asked.Find(Tile);
 	if (Tiles.Contains(Tile) || (Again && *Again > Now)) return;
 	Asked.Add(Tile, Now + 90.0);
+	Coming.Add(Tile);
 	const FTCHARToUTF8 Text(*FString::Printf(TEXT("{\"op\":\"tile\",\"x\":%d,\"y\":%d}"), Tile.X, Tile.Y));
 	Inner->Host->Send(Text.Get());
 }
@@ -196,7 +247,7 @@ void UZoomiesPlaces::LookAround()
 {
 	const UZoomiesEarth* const Earth = UZoomiesEarth::Get(this);
 	const APlayerController* const Player = GetWorld()->GetFirstPlayerController();
-	if (!Earth || !Player) return;
+	if (!Earth || !Player || !bWanted) return;
 	FVector Eye;
 	FRotator Ignored;
 	Player->GetPlayerViewPoint(Eye, Ignored);
@@ -219,17 +270,27 @@ void UZoomiesPlaces::LookAround()
 	};
 	const Zoomies::FGeo Here = Earth->WorldToGeo(Eye);
 	FHitResult Ground;
-	const bool bLow = Earth->FindGround(Eye, Ground, Player->GetPawn(), TooHigh);
-	if (bLow)
+	const bool bPrepared = PreparedUntil > GetWorld()->GetTimeSeconds();
+	// On the way to another place nothing more is fetched for the old one.
+	const double Metres = 111195.0, Along = (Here.Lon - Prepared.X) * Metres * FMath::Cos(FMath::DegreesToRadians(Here.Lat)), Up = (Here.Lat - Prepared.Y) * Metres;
+	const bool bLeaving = bPrepared && FMath::Sqrt(Along * Along + Up * Up) > 20000.0;
+	if (!bLeaving && Earth->FindGround(Eye, Ground, Player->GetPawn(), TooHigh))
 	{
 		const Zoomies::FGeo Soon = Earth->WorldToGeo(Eye + Speed * 3.0);
 		Around(Here.Lon, Here.Lat, 0.0);
 		Measure(Here.Lon, Here.Lat, Speed.Size() / 100.0);
 		Around(Soon.Lon, Soon.Lat, 400.0);
 	}
-	if (PreparedUntil > GetWorld()->GetTimeSeconds()) Around(Prepared.X, Prepared.Y, 0.0);
+	if (bPrepared) Around(Prepared.X, Prepared.Y, 0.0);
 	Order.Sort([](const TPair<double, FIntPoint>& A, const TPair<double, FIntPoint>& B) { return A.Key < B.Key; });
-	for (const TPair<double, FIntPoint>& One : Order) Want(One.Value);
+	// The tile below him has the line and the builder for itself. Its neighbours come after it, two at work and two on their way.
+	for (auto It = Coming.CreateIterator(); It; ++It) if (Asked.FindRef(*It) < GetWorld()->GetTimeSeconds()) It.RemoveCurrent();
+	for (const TPair<double, FIntPoint>& One : Order)
+	{
+		const bool bAlone = One.Value == Order[0].Value;
+		if (!bAlone && (Coming.Contains(Order[0].Value) || Coming.Num() >= 4)) break;
+		Want(One.Value);
+	}
 
 	for (auto It = Tiles.CreateIterator(); It; ++It)
 	{
@@ -372,6 +433,14 @@ void UZoomiesPlaces::Tick(float Seconds)
 	Super::Tick(Seconds);
 	if (!Inner || !Inner->Host) return;
 
+	if (Inner->bLost)
+	{
+		UE_LOG(LogZoomiesWorld, Warning, TEXT("The program that puts places together has stopped, so the game does it from here on."));
+		StartBuilder(false);
+		Coming.Reset();
+		for (auto It = Asked.CreateIterator(); It; ++It) if (!Tiles.Contains(It->Key)) It.RemoveCurrent();
+	}
+
 	TSharedPtr<FZoomiesPlacesInner::FAnswer> Answer;
 	while (Inner->Answers.Dequeue(Answer))
 	{
@@ -381,6 +450,11 @@ void UZoomiesPlaces::Tick(float Seconds)
 			NextMeasure = GetWorld()->GetTimeSeconds() + (Answer->bRetry ? 30.0 : 2.0);
 			if (Answer->bRetry) Measured = FVector2D(1000.0, 1000.0);
 			continue;
+		}
+		if (Answer->Op == TEXT("tile"))
+		{
+			Coming.Remove(Answer->Tile);
+			NextLook = 0.0;
 		}
 		TObjectPtr<AZoomiesTile>* const Known = Tiles.Find(Answer->Tile);
 		if (Answer->Op == TEXT("models"))
@@ -423,7 +497,8 @@ void UZoomiesPlaces::Tick(float Seconds)
 			else (*Known)->Add(Answer->Place.ToSharedRef());
 			continue;
 		}
-		if (Known) continue;
+		// One that nobody waits for any more, since he went elsewhere, would only take up memory.
+		if (Known || !bWanted) continue;
 		FActorSpawnParameters How;
 		How.ObjectFlags |= RF_Transient;
 		if (AZoomiesTile* const Tile = GetWorld()->SpawnActor<AZoomiesTile>(How))

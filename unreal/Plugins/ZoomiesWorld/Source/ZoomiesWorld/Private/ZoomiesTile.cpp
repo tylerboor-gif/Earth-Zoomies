@@ -103,6 +103,7 @@ void AZoomiesTile::Open(TSharedRef<FPlace> InPlace)
 	Place();
 	Opened = FPlatformTime::Seconds();
 	Left = static_cast<int32>(InPlace->Land.size() + InPlace->Far.size() + InPlace->Roads.size() + InPlace->Things.size() + InPlace->Wires.size() + InPlace->Water.size());
+	All = Left;
 	for (const FMeshView& Mesh : InPlace->Land) PrepareLater(InPlace, Mesh, INDEX_NONE, INDEX_NONE, ELevel::Bare, true);
 	for (const FMeshView& Mesh : InPlace->Far) PrepareLater(InPlace, Mesh, static_cast<int32>(Mesh.Id), INDEX_NONE, ELevel::Bare, true);
 	for (const FMeshView& Mesh : InPlace->Roads) PrepareLater(InPlace, Mesh, INDEX_NONE, INDEX_NONE, ELevel::Bare, true);
@@ -153,7 +154,8 @@ bool AZoomiesTile::Leave(double Until)
 	for (int32 I = Parts.Num() - 1; I >= 0; I--)
 	{
 		RemoveInstanceComponent(Parts[I]);
-		Parts[I]->DestroyComponent();
+		if (UStaticMeshComponent* const Part = Cast<UStaticMeshComponent>(Parts[I])) PlaceMeshes::LetGo(Part);
+		else Parts[I]->DestroyComponent();
 		if (FPlatformTime::Seconds() > Until) return I == 0;
 	}
 	return true;
@@ -213,6 +215,7 @@ void AZoomiesTile::Improve(TSharedRef<FPlace> Better)
 	UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this);
 	if (Events) Events->TargetsUnloaded(Changed);
 	Place_ = Better;
+	bThin = false;
 	if (Events) Events->TargetsLoaded(this, Changed);
 	for (const FMeshView* const Mesh : Meshes) PrepareLater(Better, *Mesh, static_cast<int32>(Mesh->Id), INDEX_NONE, ELevel::Bare, true);
 }
@@ -223,7 +226,7 @@ void AZoomiesTile::Drop(TWeakObjectPtr<UStaticMeshComponent>& Component)
 	{
 		ByComponent.Remove(Old);
 		RemoveInstanceComponent(Old);
-		Old->DestroyComponent();
+		PlaceMeshes::LetGo(Old);
 	}
 	Component.Reset();
 }
@@ -316,12 +319,40 @@ void AZoomiesTile::PrepareLater(TSharedRef<FPlace> From, const FMeshView& Mesh, 
 	});
 }
 
+/** Meshes of a level that he has left far behind go, and are asked for again when he comes back. */
+void AZoomiesTile::Forget(FBlock& Block)
+{
+	if (Block.Wanted == ELevel::Bare && Block.Windows.IsValid())
+	{
+		Drop(Block.Windows);
+		Block.bAskedMiddle = false;
+	}
+	if (Block.Wanted == ELevel::Full || Block.bPinned || !Block.bAskedFull) return;
+	// Not while some are on their way.
+	for (const int32 Building : Block.Buildings) if (const FNear* const One = Near.Find(Building); One && One->bComing) return;
+	for (const int32 Building : Block.Buildings)
+	{
+		FNear* const One = Near.Find(Building);
+		if (!One) continue;
+		Drop(One->Component);
+		Near.Remove(Building);
+	}
+	Block.bAskedFull = false;
+}
+
 void AZoomiesTile::Work(double Until, const FZoomiesKinds& Kinds)
 {
 	TSharedPtr<FPrepared> Ready;
 	while (FPlatformTime::Seconds() < Until && Waiting.Dequeue(Ready)) Show(Ready.ToSharedRef());
 	if (Street && !Kinds.Cars.IsEmpty() && FPlatformTime::Seconds() < Until) ParkNext(Kinds);
 	if (Seeds && Kinds.Trees.Num() == TreeKindCount && FPlatformTime::Seconds() < Until) PlantNext(Kinds.Trees);
+	// Everything of the first file stands, so only its lists are still needed.
+	if (Place_ && !bThin && !Street && Left == 0 && FPlatformTime::Seconds() < Until)
+	{
+		const TSharedRef<FPlace> Thin = MakeShared<FPlace>();
+		if (ReadPlace(WithoutMeshes(*Place_->File), *Thin)) Place_ = Thin;
+		bThin = true;
+	}
 	if (!Hardening.IsEmpty() && Kinds.Trees.Num() == TreeKindCount && FPlatformTime::Seconds() < Until) Harden(Kinds.Trees[0]);
 }
 
@@ -538,6 +569,7 @@ UStaticMeshComponent* AZoomiesTile::Show(const TSharedRef<FPrepared>& Ready)
 	if (Blocks.IsValidIndex(Ready->Block) && Blocks[Ready->Block].Version != Ready->Version) return nullptr;
 	UStaticMesh* const Mesh = PlaceMeshes::Finish(this, *Ready->Made);
 	if (!Mesh) return nullptr;
+	PlaceMeshes::Lighten(Mesh);
 	UStaticMeshComponent* const Component = NewObject<UStaticMeshComponent>(this, NAME_None, RF_Transient);
 	Component->SetMobility(EComponentMobility::Movable);
 	Component->SetStaticMesh(Mesh);
@@ -660,6 +692,9 @@ void AZoomiesTile::Look(const FVector& Player, TArray<int32>& MiddleBlocks, TArr
 		// A little further out than in, or a block at the edge would keep changing.
 		Block.Wanted = Away < FullWithin + (Before == ELevel::Full ? Slack : 0.0) ? ELevel::Full : Away < MiddleWithin + (Before != ELevel::Bare ? Slack : 0.0) ? ELevel::Middle : ELevel::Bare;
 		if (Block.Wanted != Before) Choose(Block);
+		// A while later, or a turn at the edge would fetch them again and again.
+		if (Block.Wanted != Before) Block.Changed = FPlatformTime::Seconds();
+		else if (FPlatformTime::Seconds() - Block.Changed > 20.0) Forget(Block);
 		if (Block.Wanted != ELevel::Bare || Block.bPinned) Order.Emplace(Away, I);
 	}
 	Order.Sort([](const TPair<double, int32>& A, const TPair<double, int32>& B) { return A.Key < B.Key; });

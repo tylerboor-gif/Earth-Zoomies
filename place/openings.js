@@ -1,11 +1,8 @@
-import { FAMILY, ROLE, ATTIC, SHOPS } from '../src/city/facade-shaders.js'
-
 // Where windows, doors and vents sit in a wall, and how each is built. The browser game works this out for every
-// pixel in homes-shaders.js and facade-shaders.js. The numbers here are the same, so a home has the same windows in both.
+// pixel in homes-shaders.js. The numbers here are the same, so a home has the same windows in both.
 const EUROPEAN = 0, RANCH = 1, COLONIAL = 2, SPLIT = 3, CRAFTSMAN = 4, MODERN = 5, BRITISH = 6, SPANISH = 7
 const fract = value => value - Math.floor(value)
 export const noise = (x, y) => fract(52.9829189 * fract(x * .06711056 + y * .00583715))
-const roomHash = (x, y) => fract(Math.sin(x * 41.31 + y * 289.17) * 7351.317)
 const rgb = (...values) => values.map(value => Math.round(Math.max(0, Math.min(1, value)) * 255))
 const mix = (a, b, t) => a.map((value, i) => value + (b[i] - value) * t)
 
@@ -119,66 +116,6 @@ export function gableDress({ kind, flag: bits, seed, colour, width, top, n, fami
   if (era >= 1 && era < MODERN) look.vent = { x: width / 2, y, round: era === COLONIAL }
   else if (era !== MODERN && width > 6) look.window = { type: 'window', ...homeWindow({ era, id: .5, wide: 9, level: 1, seed, trim: wall.trim }), hx: .45, hy: .52, units: 1, x: width / 2, y: y + .15, id: .5 }
   return look
-}
-
-/** The front of a city building. u runs on around corners that are not sharp; first is where this piece starts. */
-export function cityWall({ flag, seed, colour, width, first, n, bays, run, floors, tall, ground, family }) {
-  const role = flag & 3, attic = Boolean(flag & ATTIC), shops = Boolean(flag & SHOPS), variant = flag >> 4, vary = fract(seed * 13.7 + variant * .21)
-  const bay = run / Math.max(1, bays), storey = floors ? (tall - ground) / floors : 0, F = FAMILY
-  const base = colour.map(value => value / 255)
-  const stone = rgb(...mix(base, [.80, .77, .70], .5))
-  const wall = { openings: [], boards: [], trim: stone, storey: storey || tall, slot: 'Stucco' }
-  const glass = [F.curtain, F.steel].includes(family)
-  wall.slot = glass ? 'Metal' : family === F.sash || family === F.georgian ? 'Brick' : [F.piers, F.paris, F.classical].includes(family) || family === F.frame && vary >= .35 ? 'Stone' : family === F.frame ? 'Brick'
-    : [F.ribbon, F.grid, F.balcony, F.panels].includes(family) ? 'Concrete' : family === F.tiled ? 'Tile' : 'Stucco'
-  if (role === ROLE.party || run < 1.3) return wall
-  const back = role === ROLE.back && ![F.curtain, F.steel, F.balcony].includes(family)
-  const put = (column, low, high, one) => {
-    const x = (column + .5) * bay - first
-    const hx = Math.min(one.hx, bay / 2 - .035), hy = Math.min(one.hy, (high - low) / 2 - .03)
-    if (hx < .2 || hy < .2 || x - hx < -.01 || x + hx > width + .01) return
-    wall.openings.push({ type: 'window', units: 1, upper: [1, 1], lower: [1, 1], hung: false, casing: 0, colour: stone, sash: rgb(.17, .17, .16), id: roomHash(column, low), ...one, x, y: (low + high) / 2 + (one.lift ?? 0), hx, hy })
-  }
-  const upper = {
-    [F.sash]: { hx: Math.min(.58 + .18 * vary, bay / 2 - .3), hy: Math.min(.92, storey / 2 - .45), depth: .20, hung: true, dress: 'lintel', sash: vary < .4 ? rgb(.12, .13, .13) : vary < .7 ? rgb(.70, .69, .65) : rgb(.20, .25, .22) },
-    [F.frame]: { hx: bay / 2 - .38, hy: storey / 2 - .52, depth: .38, lift: .06, units: 3, dress: 'sill' },
-    [F.piers]: { hx: bay / 2 - .42, hy: storey * .33, depth: .45, lift: storey * .15 },
-    [F.ribbon]: { hx: bay / 2 - .035, hy: storey * (.24 + .06 * vary), depth: .28, lift: .1 },
-    [F.curtain]: { hx: bay / 2 - .035, hy: storey / 2 - .06, depth: .09, sash: vary >= .4 ? rgb(.13, .14, .15) : rgb(.50, .53, .55) },
-    [F.steel]: { hx: bay / 2 - .07, hy: storey * .35, depth: .22, lift: storey * .13 },
-    [F.grid]: { hx: bay / 2 - .26, hy: storey / 2 - .34, depth: .62 },
-    [F.balcony]: { hx: bay / 2 - .11, hy: storey / 2 - .12, depth: 1.35, units: 2, rail: true, sash: rgb(.30, .31, .31) },
-    [F.paris]: { hx: Math.min(.62, bay / 2 - .4), hy: storey / 2 - .32, depth: .30, lift: -.12, units: 2, rail: true, dress: 'surround', sash: rgb(.80, .79, .74) },
-    [F.georgian]: { hx: Math.min(.55, bay / 2 - .4), hy: storey / 2 - .62, depth: .13, hung: true, upper: [3, 2], lower: [3, 2], sash: rgb(.88, .87, .83) },
-    [F.shutters]: { hx: Math.min(.56, bay / 2 - .75), hy: Math.min(1.05, storey / 2 - .38), depth: .24, lift: -.05, units: 2, rail: vary > .45, sash: rgb(.62, .55, .44),
-      shutters: vary < .3 ? rgb(.20, .30, .24) : vary < .6 ? rgb(.36, .26, .19) : vary < .8 ? rgb(.30, .38, .44) : rgb(.58, .54, .46) },
-    [F.tiled]: { hx: bay / 2 - .34, hy: Math.min(.86, storey / 2 - .5), depth: .15, units: 2, sash: rgb(.62, .64, .65) },
-    [F.classical]: { hx: Math.min(.95, bay / 2 - .7), hy: storey / 2 - .72, depth: .48, lift: -.08, units: 2, dress: 'surround', sash: rgb(.22, .22, .20) },
-    [F.panels]: { hx: bay * .32, hy: storey / 2 - .20, depth: .22, sash: rgb(.14, .15, .16) },
-  }[family] ?? { hx: bay * .3, hy: storey * .3, depth: .2 }
-  const plain = { hx: Math.min(.52, bay / 2 - .3), hy: Math.min(.80, storey / 2 - .5), depth: .17, hung: true, dress: 'sill' }
-  for (let column = Math.floor(first / bay); column < Math.ceil((first + width) / bay); column++) {
-    if (ground > 0) {
-      const id = roomHash(column, seed * 77), g = ground, dark = rgb(.12, .13, .13)
-      if (role === ROLE.back) id >= .62 ? put(column, 0, g, { type: 'door', plain: true, hx: Math.min(1.35, bay / 2 - .25), hy: Math.min(1.45, g / 2 - .3), depth: .25, lift: Math.min(1.45, g / 2 - .3) - g / 2, colour: rgb(.30, .32, .33) })
-        : put(column, 0, g, { hx: Math.min(.6, bay / 2 - .3), hy: .5, depth: .25, lift: g / 2 - 1.3 })
-      else if ([F.curtain, F.steel, F.balcony].includes(family)) put(column, 0, g, { hx: bay / 2 - .16, hy: g / 2 - .3, lift: -.28, depth: family === F.balcony ? .9 : .24 })
-      else if (shops) {
-        const door = id >= .62, foot = door ? .06 : .48, head = g - 1.02, owner = roomHash(Math.floor((column + Math.floor(seed * 31)) / (2 + (fract(seed * 7) >= .5 ? 1 : 0))), seed * 45)
-        const paint = fract(owner * 3) < .5 ? dark : fract(owner * 7) >= .5 ? rgb(.27, .15, .12) : rgb(.17, .22, .20)
-        put(column, 0, g, { hx: bay / 2 - .24, hy: (head - foot) / 2, lift: (head + foot) / 2 - g / 2, depth: door ? .75 : .26, units: door ? 2 : 1, sash: paint, shop: true })
-        wall.boards.push({ x0: Math.max(0, column * bay - first), x1: Math.min(width, (column + 1) * bay - first), y0: g - 1, y1: g - .2, out: .05, colour: paint, slot: 'Trim' })
-      } else id >= .86 ? put(column, 0, g, { type: 'door', plain: true, hx: Math.min(1.1, bay / 2 - .3), hy: Math.min(1.55, g / 2 - .3), lift: Math.min(1.55, g / 2 - .3) - g / 2 + .05, depth: .32, colour: rgb(.22, .17, .13) })
-        : put(column, 0, g, { hx: Math.min(.75, bay / 2 - .35), hy: g / 2 - .95, lift: .12, depth: .32, units: 2 })
-    }
-    if (back && roomHash(column, seed * 90) >= .72) continue
-    for (let level = 0; level < floors; level++) {
-      const low = ground + level * storey, high = low + storey
-      if (attic && level === floors - 1) put(column, low, high, { hx: Math.min(.52, bay / 2 - .4), hy: storey / 2 - .45, lift: -.1, depth: .12, units: 2, casing: .17 })
-      else put(column, low, high, back ? plain : upper)
-    }
-  }
-  return wall
 }
 
 /** A barn has sliding doors with a brace across. A church has tall windows. */

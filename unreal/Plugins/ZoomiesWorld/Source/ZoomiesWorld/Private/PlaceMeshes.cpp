@@ -2,12 +2,14 @@
 
 #include "Async/ParallelFor.h"
 #include "Core/Bc1.h"
+#include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "MaterialDomain.h"
 #include "Materials/Material.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "PixelFormat.h"
+#include "RenderingThread.h"
 #include "StaticMeshResources.h"
 #include "TextureResource.h"
 #include "UObject/Package.h"
@@ -64,13 +66,14 @@ namespace
 			One.TangentY = FVector3f::CrossProduct(Normal, Tangent).GetSafeNormal() * Sign[I];
 			One.TangentZ = Normal;
 			One.UVs[0] = FVector2f(Mesh.Uv[I * 2], Mesh.Uv[I * 2 + 1]);
+			if (Mesh.More) One.UVs[1] = FVector2f(Mesh.More[I * 2], Mesh.More[I * 2 + 1]);
 			One.Color = FColor(C[0], C[1], C[2], C[3]);
 			Around += One.Position;
 		}
 		Out.VertexBuffers.PositionVertexBuffer.Init(Corners);
 		// Texture coordinates run on for hundreds of metres. At half precision they would jump by half a metre there, and the photograph by a whole one.
 		Out.VertexBuffers.StaticMeshVertexBuffer.SetUseFullPrecisionUVs(true);
-		Out.VertexBuffers.StaticMeshVertexBuffer.Init(Corners, 1);
+		Out.VertexBuffers.StaticMeshVertexBuffer.Init(Corners, Mesh.More ? 2 : 1);
 		Out.VertexBuffers.ColorVertexBuffer.Init(Corners);
 		Out.bHasColorVertexData = true;
 
@@ -216,6 +219,33 @@ UStaticMesh* PlaceMeshes::Finish(UObject* Outer, FMade& Made, const FShape& Shap
 	// With or without: Unreal must not start to make one itself.
 	Body->bCreatedPhysicsMeshes = true;
 	return Mesh;
+}
+
+void PlaceMeshes::Lighten(UStaticMesh* Mesh)
+{
+	FStaticMeshRenderData* const Data = Mesh ? Mesh->GetRenderData() : nullptr;
+	if (!Data) return;
+	// InitResources has queued the upload before this. The editor's program would keep its own copy for good.
+	ENQUEUE_RENDER_COMMAND(ZoomiesLighten)([Data](FRHICommandListImmediate&)
+	{
+		for (FStaticMeshLODResources& One : Data->LODResources)
+		{
+			One.VertexBuffers.PositionVertexBuffer.CleanUp();
+			One.VertexBuffers.StaticMeshVertexBuffer.CleanUp();
+			One.VertexBuffers.ColorVertexBuffer.CleanUp();
+		}
+	});
+}
+
+void PlaceMeshes::LetGo(UStaticMeshComponent* Component)
+{
+	UStaticMesh* const Mesh = Component ? Component->GetStaticMesh() : nullptr;
+	const bool bOwn = Mesh && Mesh->GetOuter() == Component->GetOwner();
+	if (Component) Component->DestroyComponent();
+	if (!bOwn) return;
+	// In the order in which Unreal's own clean-up would do it, only not some minutes later.
+	Mesh->ReleaseResources();
+	if (UBodySetup* const Body = Mesh->GetBodySetup()) Body->TriMeshGeometries.Empty();
 }
 
 TUniquePtr<FTexturePlatformData> PlaceMeshes::PreparePicture(const uint8* Pixels, int32 Size)
