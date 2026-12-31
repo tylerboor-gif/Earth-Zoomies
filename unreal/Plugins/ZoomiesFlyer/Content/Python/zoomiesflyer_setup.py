@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 8
+VERSION = 9
 ROOT = "/ZoomiesFlyer/Flyer"
 ART = Path(__file__).resolve().parents[2] / "Art"
 
@@ -133,7 +133,7 @@ class Builder:
 MORPH = Usage.MATUSAGE_MORPH_TARGETS
 
 
-def painted(textures, part, usages=(), weave=False, tint=None, **settings):
+def painted(textures, part, usages=(), weave=False, tint=None, relief=None, **settings):
     """Color, normal, and occlusion, roughness and metal from the painted pictures."""
     b = Builder(part, usages, **settings)
     color = b.picture(textures[f"{part}_BC"], "Color", Sampler.SAMPLERTYPE_COLOR)
@@ -149,6 +149,9 @@ def painted(textures, part, usages=(), weave=False, tint=None, **settings):
         tilt = b.picture(textures["Weave_N"], "WeaveNormal", Sampler.SAMPLERTYPE_NORMAL, cloth)
         flat = b.node(unreal.MaterialExpressionConstant3Vector, constant=unreal.LinearColor(1.5, 1.5, 0, 0))
         normal = b.plus(normal, b.times(tilt, flat))
+    if relief is not None:
+        smooth = b.node(unreal.MaterialExpressionConstant3Vector, constant=unreal.LinearColor(0, 0, 1, 0))
+        normal = b.blend(smooth, normal, b.number("Relief", relief))
     if tint:
         color = b.times(color, b.color("Tint", *tint))
     b.out(color, Property.MP_BASE_COLOR)
@@ -164,11 +167,14 @@ def make_materials(textures):
     for part in ("Jacket", "Collar"):
         made[part] = painted(textures, part, (MORPH,), weave=True, two_sided=True).done()
     # Soft cloth: a violet bloom where it turns away from you.
-    b = painted(textures, "Pants", tint=(.42, .74, .79), two_sided=True, shading_model=unreal.MaterialShadingModel.MSM_CLOTH)
+    b = painted(textures, "Pants", tint=(.37, .66, .72), two_sided=True, shading_model=unreal.MaterialShadingModel.MSM_CLOTH)
     b.out(b.color("Fuzz", .042, .018, .075), Property.MP_SUBSURFACE_COLOR)
     b.out(b.number("Cloth", .5), Property.MP_CUSTOM_DATA0)
     made["Pants"] = b.done()
-    made["Tee"] = painted(textures, "Tee", (MORPH,), two_sided=True).done()
+    # Washed cotton. With all of the picture's relief and a common shine, black cloth looks like latex in the sun.
+    b = painted(textures, "Tee", (MORPH,), tint=(1.7, 1.65, 1.6), relief=.35, two_sided=True)
+    b.out(b.number("Specular", .15), Property.MP_SPECULAR)
+    made["Tee"] = b.done()
     made["Shoes"] = painted(textures, "Shoes", (MORPH,)).done()
     made["Skin"] = painted(textures, "Skin", (MORPH,), tint=(.90, .92, 1.15), shading_model=unreal.MaterialShadingModel.MSM_SUBSURFACE_PROFILE).done()
 
