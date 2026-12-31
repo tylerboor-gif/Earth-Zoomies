@@ -48,9 +48,9 @@ CameraShot ChaseCamera::frame(const Flight& flight, double dt, double motion) {
   Vec ahead = flight.aimAhead();
   shot.look = flight.aim();
   if (hero_ > 0.001) {
-    // Low beside him while he is down on one knee, swinging out and round, then back behind him as he gets up.
+    // Round to the front while he is down, so that the fist and then his face are in the picture, and back behind him as he gets up.
     const double through = hero ? flight.pose().progress : 1;
-    const double round = (0.30 + 0.75 * std::sin(3.14159265 * std::min(1.0, through * 1.05))) * lerp(0.4, 1, motion);
+    const double round = (0.25 + 2.10 * ramp(through, 0, 0.32) * (1 - ramp(through, 0.56, 1))) * lerp(0.4, 1, motion);
     const double tilt = lerp(-0.20, -0.05, through);
     ahead = turn(ahead, up, round * hero_);
     const double pitch = lerp(flight.aimPitch(), tilt, hero_);

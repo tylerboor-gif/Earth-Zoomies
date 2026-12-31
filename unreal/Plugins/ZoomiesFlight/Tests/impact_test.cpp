@@ -64,6 +64,12 @@ int main(int count, char** words) {
           if (c.at.z < -0.75) { EXPECT(false, "a stone fell through the ground"); break; }
         }
         fx.dust(out);
+        // Unreal lights the back of a card from below: every puff must show the camera its front.
+        const std::vector<int> cards = WaterFx::quads(static_cast<int>(out.size() / 4));
+        for (size_t k = 0; k + 2 < cards.size(); k += 3) {
+          const Vec a = out[static_cast<size_t>(cards[k])].at, b = out[static_cast<size_t>(cards[k + 1])].at, c = out[static_cast<size_t>(cards[k + 2])].at;
+          if (dot(cross(c - a, b - a), eye - a) < -1e-9) { EXPECT(false, "a puff shows its back"); break; }
+        }
         for (const FxCorner& c : out) wide = std::max(wide, std::hypot(c.at.x, c.at.y));
       }
       if (shot < 5 && t >= shots[shot]) {
