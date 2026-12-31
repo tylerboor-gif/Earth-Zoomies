@@ -26,4 +26,7 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flyer") TObjectPtr<UZoomiesChaseCameraComponent> Camera;
 	/** Spray, wake and splashes. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flyer") TObjectPtr<UZoomiesWaterFxComponent> Water;
+
+private:
+	bool bTumbling = false;  // his body has begun to follow the view of the opening fall
 };

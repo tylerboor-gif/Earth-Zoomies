@@ -5,6 +5,11 @@
 #include "ZoomiesFlightComponent.h"
 #include "ZoomiesWaterFxComponent.h"
 
+namespace
+{
+	const FVector EyesInBody(10, 0, 70);  // cm from his middle, standing
+}
+
 AZoomiesFlyerPawn::AZoomiesFlyerPawn()
 {
 	PrimaryActorTick.bCanEverTick = true;
@@ -28,6 +33,7 @@ AZoomiesFlyerPawn::AZoomiesFlyerPawn()
 	Camera = CreateDefaultSubobject<UZoomiesChaseCameraComponent>(TEXT("Camera"));
 	Camera->SetupAttachment(Capsule);
 	AddTickPrerequisiteComponent(Flight);
+	AddTickPrerequisiteComponent(Camera);
 
 	Water = CreateDefaultSubobject<UZoomiesWaterFxComponent>(TEXT("Water"));
 	Water->SetupAttachment(Capsule);
@@ -36,6 +42,16 @@ AZoomiesFlyerPawn::AZoomiesFlyerPawn()
 void AZoomiesFlyerPawn::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (Flight->GetState().bOpeningFall && Camera->IsFirstPerson())
+	{
+		// The view does the tumbling, and his body goes with it, a little behind: what he sees of himself is his own arms and legs.
+		const FQuat Seen = Camera->GetComponentQuat();
+		const FQuat Now = bTumbling || Body->GetComponentQuat().AngularDistance(Seen) < 1.6 ? FQuat::Slerp(Body->GetComponentQuat(), Seen, 1 - FMath::Exp(-10 * DeltaSeconds)) : Seen;
+		bTumbling = true;
+		Body->SetWorldLocationAndRotation(Camera->GetComponentLocation() - Now.RotateVector(EyesInBody), Now.GetNormalized());
+		return;
+	}
+	bTumbling = false;
 	// In the water his capsule stays on the surface and only his body goes under.
 	Body->SetWorldLocationAndRotation(Capsule->GetComponentLocation() - Capsule->GetUpVector() * (Flight->GetState().Depth * 100), Flight->GetBodyRotation());
 }

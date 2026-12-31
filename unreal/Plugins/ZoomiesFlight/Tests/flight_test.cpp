@@ -4,7 +4,7 @@
 #include <map>
 #include <string>
 
-#include "../Source/ZoomiesFlight/Core/ChaseCamera.h"
+#include "../Source/ZoomiesFlight/Core/EyeCamera.h"
 
 using namespace zoomies;
 
@@ -96,7 +96,7 @@ struct Run {
     const int frames = static_cast<int>(std::lround(seconds * fps));
     for (int i = 0; i < frames; ++i) {
       him.tick(1 / fps, in);
-      in.jump = in.parachute = false; in.yaw = in.pitch = 0;
+      in.jump = in.parachute = in.heroLanding = false; in.yaw = in.pitch = 0;
       time += 1 / fps;
       for (const Event& e : him.events()) { ++heard[e.what]; all.push_back(e); }
       const Vec p = him.position(), v = him.velocity();
@@ -197,29 +197,104 @@ static void diving() {
 
 static void openingDrop() {
   for (double fps : {20.0, 60.0}) {
-    Run r; r.fps = fps; r.him.startDrop({0, 0, 1500}, {1, 0, 0}); r.in.autoParachute = false;
+    Run r; r.fps = fps; r.him.startDrop({0, 0, 1500}, {1, 0, 0});
     double fastest = 0, at3 = 0;
     r.go(40, [&] { fastest = std::max(fastest, r.him.speed()); if (!at3 && r.time > 3) at3 = r.him.speed(); return r.him.mode() == Mode::HeroLanding; });
     std::printf("  no parachute, %2.0f fps: %.1f s, %.0f m/s after 3 s, %.0f at the ground, lands %.2f m from the mark\n", fps, r.time, at3, fastest, length(flatten(r.him.position(), {0, 0, 1})));
     EXPECT(r.him.mode() == Mode::HeroLanding, "superhero landing"); EXPECT(r.time > 10 && r.time < 16, "%.1f s", r.time);
     r.go(3); EXPECT(r.him.mode() == Mode::Ground, "on his feet"); EXPECT(r.heard[What::HeroLanding] == 1, "one landing");
   }
-  Run c; c.him.startDrop({0, 0, 1500}, {1, 0, 0});
+  // Nothing the player does ends it, unless he wears a parachute.
+  Run n; n.him.startDrop({0, 0, 1500}, {1, 0, 0}); int left = 0;
+  n.go(40, [&] {
+    const int beat = static_cast<int>(n.time * 60) % 20;
+    n.in.jump = beat == 0; n.in.parachute = beat == 5; n.in.heroLanding = beat == 10; n.in.boost = beat > 10; n.in.brake = beat == 15; n.in.forward = beat > 8; n.in.rise = beat % 3 - 1;
+    left += !n.him.openingFall() && n.him.mode() != Mode::HeroLanding; return n.him.mode() == Mode::HeroLanding;
+  });
+  EXPECT(left == 0 && n.him.mode() == Mode::HeroLanding && n.heard[What::ParachuteOpen] == 0, "cannot be cancelled: %d", left);
+
+  Run c; c.him.startDrop({0, 0, 1500}, {1, 0, 0}); c.in.parachuteWorn = c.in.autoParachute = true;
   double opened = 0;
   c.go(120, [&] { if (!opened && c.him.mode() == Mode::Parachute) opened = c.him.clearance(); return c.him.mode() == Mode::Ground; });
   std::printf("  parachute opens at %.0f m, down after %.1f s, touching at %.1f m/s\n", opened, c.time, c.last(What::Touchdown) ? c.last(What::Touchdown)->speed : -1);
   EXPECT(c.him.mode() == Mode::Ground && c.heard[What::HeroLanding] == 0, "soft landing");
   EXPECT(c.last(What::Touchdown) && c.last(What::Touchdown)->speed < 4, "gentle");
 
-  Run k; k.him.startDrop({0, 0, 1500}, {1, 0, 0});
+  Run k; k.him.startDrop({0, 0, 1500}, {1, 0, 0}); k.in.parachuteWorn = k.in.autoParachute = true;
   k.go(60, [&] { return k.him.mode() == Mode::Parachute; }); k.go(2);
   k.in.parachute = true; k.go(1); EXPECT(k.him.mode() == Mode::Fall, "cut away");
   k.in.parachute = true; k.go(1); EXPECT(k.him.mode() == Mode::Parachute, "open again");
   k.in.parachute = true; k.go(0.1); k.go(20, [&] { return k.him.mode() == Mode::HeroLanding; });
   EXPECT(k.heard[What::HeroLanding] == 1, "cut low: superhero landing"); EXPECT(k.heard[What::ParachuteOpen] == 2 && k.heard[What::ParachuteCut] == 2, "counts");
 
-  Run f; f.him.startDrop({0, 0, 1500}, {1, 0, 0}); f.go(60, [&] { return f.him.mode() == Mode::Parachute; }); f.go(1);
+  Run f; f.him.startDrop({0, 0, 1500}, {1, 0, 0}); f.in.parachuteWorn = f.in.autoParachute = true; f.go(60, [&] { return f.him.mode() == Mode::Parachute; }); f.go(1);
   f.in.jump = true; f.go(3); EXPECT(f.him.mode() == Mode::Flight && f.him.position().z > 20, "flies out of the parachute");
+}
+
+static void heroLandings() {
+  for (double fps : {20.0, 60.0, 120.0}) for (double height : {0.0, 3.0, 40.0, 400.0, 8000.0}) {
+    Run r; r.fps = fps; r.him.place({0, 0, height ? height : kHalf + 0.01}, {1, 0, 0}); r.go(0.5);
+    r.in.heroLanding = true; double highest = 0, headFirst = 0, feet = 9;
+    r.go(60, [&] { highest = std::max(highest, r.him.position().z); if (r.him.diving()) { headFirst = std::max(headFirst, r.him.pose().tip()); feet = r.him.pose().tip(); } return r.him.mode() == Mode::HeroLanding; });
+    const double took = r.time - 0.5;
+    if (fps == 60) std::printf("  from %4.0f m: %4.1f s, up to %4.0f m, meets the ground at %3.0f m/s, stays down %.2f s\n", height, took, highest, r.last(What::HeroLanding) ? r.last(What::HeroLanding)->speed : -1, r.him.heldFor());
+    EXPECT(r.him.mode() == Mode::HeroLanding && r.last(What::HeroLanding)->speed > 26, "from %.0f m at %.0f fps", height, fps);
+    EXPECT(took < 22 && r.him.position().z >= kHalf - 0.001, "%.1f s", took);
+    EXPECT(headFirst > 1.4 || height < 20, "head first: %.2f", headFirst); EXPECT(feet < 0.8, "feet down: %.2f from %.0f m at %.0f fps", feet, height, fps);
+    r.go(3); EXPECT(r.him.mode() == Mode::Ground && r.heard[What::HeroLanding] == 1, "gets up");
+  }
+  // On a pitched roof, out of a dive he thinks better of, out of fast flight, and into water.
+  Run roof; roof.world.slope = unit({0.7, 0, 1}); hovering(roof, 200); roof.in.heroLanding = true; roof.go(20, [&] { return roof.him.mode() == Mode::HeroLanding; });
+  EXPECT(roof.him.mode() == Mode::HeroLanding, "on a slope");
+  Run off; hovering(off, 600); off.in.heroLanding = true; off.go(1.5); off.in.jump = true; off.go(6);
+  EXPECT(off.him.mode() == Mode::Flight && !off.him.diving() && off.him.position().z > 50, "called off");
+  Run fast; hovering(fast, 500); fast.in.forward = 1; fast.in.boost = true; fast.go(5); fast.in.heroLanding = true; fast.go(30, [&] { return fast.him.mode() == Mode::HeroLanding; });
+  EXPECT(fast.him.mode() == Mode::HeroLanding, "out of fast flight");
+  Run sea; sea.world.water = true; hovering(sea, 200); sea.in.heroLanding = true; sea.go(20, [&] { return sea.him.inWater(); });
+  EXPECT(sea.him.mode() == Mode::Underwater, "into water: a cannonball");
+}
+
+static void ownEyes() {
+  // The view through the first fall: goes right over once, never jumps, and has the ground in the middle at the end.
+  for (double motion : {1.0, 0.0}) for (double fps : {30.0, 120.0}) {
+    Run r; r.fps = fps; r.him.startDrop({0, 0, 1500}, {1, 0, 0}); EyeCamera eyes; Vec last; double most = 0, upside = 1, sky = -1, end = 0; bool first = true;
+    r.go(40, [&] {
+      if (r.him.mode() == Mode::HeroLanding) return true;
+      const CameraShot s = eyes.frame(r.him, 1 / r.fps, motion);
+      if (!first) most = std::max(most, std::acos(clamp(dot(last, s.look), -1, 1)) * r.fps);
+      first = false; last = s.look; upside = std::min(upside, s.up.z); sky = std::max(sky, s.look.z); end = s.look.z;
+      EXPECT(std::fabs(length(s.look) - 1) < 1e-6 && std::fabs(dot(s.look, s.up)) < 1e-6 && s.view < 115, "a proper view"); return false;
+    });
+    if (fps == 120) std::printf("  own eyes, motion %.0f: turns at most %.0f degrees a second, up points %.2f at the least, looks %.2f to %.2f\n", motion, most * 57.3, upside, sky, end);
+    EXPECT(motion ? upside < -0.8 && most < 6 : upside > 0.6 && most < 0.5, "tumbling"); EXPECT(end < -0.55, "sees the ground coming: %.2f", end);
+  }
+}
+
+static void travelling() {
+  // Up from the ground, round, and down again into the first fall. The picture must never jump, and nothing but the trip may move him.
+  Run r; r.him.place({0, 0, kHalf + 0.01}, {1, 0, 0}); r.go(0.5); Views views; CameraShot was = views.frame(r.him, 1.0 / 60); Vec from = r.him.position();
+  double turnsMost = 0, away = 0, t = 0; int events = 0, cuts = 0; bool seen = false; Vec at = from, v;
+  const auto look = [&] {
+    const CameraShot s = views.frame(r.him, 1.0 / 60); cuts += views.cut();
+    if (seen) turnsMost = std::max(turnsMost, std::acos(clamp(dot(was.look, s.look), -1, 1)) * 60);
+    seen = true; was = s; away = std::max(away, length(s.eye - r.him.position()));
+  };
+  for (; t < 11; t += 1.0 / 60) {
+    const double high = 1.5e6;
+    if (t < 3.5) v = {0, 0, 40 * std::exp(t * 2.9)}; else if (t < 7) v = {3e6, 0, 0}; else v = {0, 0, -(100 + (at.z - 1500) * 2.2)};
+    at = at + v * (1.0 / 60); at.z = std::min(at.z, high);
+    r.in.forward = 1; r.in.jump = true; r.in.boost = true;
+    r.him.carry(at, v, t < 10 ? 0 : t - 10); r.go(1.0 / 60); events += static_cast<int>(r.him.events().size()); look();
+    EXPECT(length(r.him.position() - at) < 1e-6 && r.him.carried(), "only the trip moves him");
+  }
+  const double arrived = at.z; r.in = Input{}; r.him.startDrop(at, {0, 1, 0}, 100); const double began = r.time;
+  r.go(30, [&] { if (r.him.mode() != Mode::HeroLanding) look(); return r.him.mode() == Mode::HeroLanding; });
+  std::printf("  a trip: camera at most %.0f m away and turning %.0f degrees a second; %.1f s of falling from %.0f m at 100 m/s\n", away, turnsMost * 57.3, r.time - began, arrived);
+  EXPECT(events == 0 && cuts == 0 && views.firstPerson() && turnsMost < 7, "%d events, %d cuts, %.1f", events, cuts, turnsMost);
+  for (double height : {1500.0, 2000.0, 2500.0}) for (double speed : {14.0, 60.0, 100.0}) {
+    Run d; d.him.startDrop({0, 0, height}, {1, 0, 0}, speed); d.go(40, [&] { return d.him.mode() == Mode::HeroLanding; });
+    std::printf("  %.0f m at %.0f m/s: %.1f s%s", height, speed, d.time, speed == 100 ? "\n" : ";");
+  }
 }
 
 static void skydiving() {
@@ -299,7 +374,7 @@ static void water() {
   Run r; r.world.water = true; hovering(r, 20); r.in.rise = -1; r.go(20, [&] { return r.him.clearance() < 2.5; }); r.in.rise = 0; double low = 99, high = 0;
   r.go(8); r.go(6, [&] { const double z = r.him.position().z - kHalf; low = std::min(low, z); high = std::max(high, z); return false; });
   std::printf("  hovers %.2f to %.2f m over water\n", low, high); EXPECT(r.him.mode() == Mode::Flight && low > 0.6 && high < 1.8, "hover");
-  Run d; d.world.water = true; d.him.startDrop({0, 0, 600}, {1, 0, 0}); d.in.autoParachute = false; d.go(30, [&] { return d.him.mode() == Mode::Underwater; });
+  Run d; d.world.water = true; d.him.startDrop({0, 0, 600}, {1, 0, 0}); d.go(30, [&] { return d.him.mode() == Mode::Underwater; });
   EXPECT(d.him.mode() == Mode::Underwater, "goes under"); 
   double deep = 0; d.go(4, [&] { deep = std::max(deep, d.him.pose().depth); return false; });
   std::printf("  falls in: %.1f m deep, then floats at %.2f m\n", deep, d.him.pose().depth);
@@ -310,7 +385,7 @@ static void water() {
   d.in.rise = 0; d.go(5); EXPECT(d.him.mode() == Mode::Swimming, "comes up by itself");
   const int before = d.heard[What::Splash]; d.in.jump = true; double top = 0; d.go(1, [&] { top = std::max(top, d.him.position().z - kHalf); return false; }); std::printf("  bursts out %.1f m high\n", top); EXPECT(d.him.mode() == Mode::Flight && top > 2 && d.heard[What::Splash] == before + 1, "bursts out");
   d.go(1); EXPECT(d.him.pose().depth == 0, "dry again");
-  Run g; g.world.water = true; g.him.startDrop({0, 0, 600}, {1, 0, 0}); g.in.autoParachute = false; g.go(30, [&] { return g.him.mode() == Mode::Underwater; });
+  Run g; g.world.water = true; g.him.startDrop({0, 0, 600}, {1, 0, 0}); g.go(30, [&] { return g.him.mode() == Mode::Underwater; });
   g.in.forward = 1; g.in.boost = true; g.go(3); EXPECT(g.him.mode() == Mode::Flight, "still pushing, he comes out flying");
   Run e; e.world.water = true; hovering(e, 8); e.in.rise = -1; e.go(5); EXPECT(e.him.inWater(), "lowers himself in"); e.in.rise = 0; e.go(4); EXPECT(e.him.mode() == Mode::Swimming, "and floats");
   // Land to the left of x = 0, water to the right, and a quay with its edge 0.7 m above the water at x = 60.
@@ -353,7 +428,7 @@ static void roundTheGlobe() {
   const Vec start{kEarth + 12000, 0, 0};
   std::printf("  right round the globe over the pole in %.0f min: height %.0f to %.0f m, back within %.1f km\n", r.time / 60, low, high, length(r.him.position() - start) / 1000);
   EXPECT(low > 11000 && high < 13000, "holds his height"); EXPECT(!flipped, "never spins"); EXPECT(length(r.him.position() - start) < 60000, "a great circle");
-  Run d; d.world.globe = true; const Vec south = unit({0.3, -0.2, -0.9}); d.him.startDrop(south * (kEarth + 1500), {1, 0, 0}); d.in.autoParachute = false;
+  Run d; d.world.globe = true; const Vec south = unit({0.3, -0.2, -0.9}); d.him.startDrop(south * (kEarth + 1500), {1, 0, 0});
   d.go(30, [&] { return d.him.mode() == Mode::HeroLanding; }); const double off = length(unit(d.him.position()) - south) * kEarth;
   std::printf("  drops in the far south: lands %.2f m from the mark after %.1f s\n", off, d.time); EXPECT(d.him.mode() == Mode::HeroLanding && off < 1, "straight down");
 }
@@ -444,7 +519,7 @@ static void abuse() {
 int main() {
   const std::pair<const char*, void (*)()> tests[] = {
       {"Speeds", speeds}, {"Hover, brake, glide", hoverAndBrake}, {"Turning", turning}, {"Thin air", thinAir}, {"Diving", diving},
-      {"Opening fall and parachute", openingDrop}, {"Skydiving", skydiving}, {"Walls", walls}, {"Things that move and break", thingsThatMove}, {"On foot", onFoot},
+      {"Opening fall and parachute", openingDrop}, {"Superhero landings", heroLandings}, {"Through his own eyes", ownEyes}, {"Between two places", travelling}, {"Skydiving", skydiving}, {"Walls", walls}, {"Things that move and break", thingsThatMove}, {"On foot", onFoot},
       {"Landings", landings}, {"Water", water}, {"Upgrades", upgrades}, {"Round the globe", roundTheGlobe}, {"Moving the origin", movingTheOrigin},
       {"Booms", booms}, {"Frame rate", sameAtAnyFrameRate}, {"Camera", camera}, {"Late ground", lateGround}, {"Abuse", abuse}};
   for (const auto& [name, test] : tests) { std::printf("%s\n", name); test(); }
