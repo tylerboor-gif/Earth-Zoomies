@@ -55,6 +55,7 @@ private:
 	void Want(const FIntPoint& Tile);
 	void BuildKinds();
 	/** Asks for tall buildings further off, one tile at a time, and hides those whose own tile stands. */
+	void AskPhoto(const FIntPoint& Tile, AZoomiesTile& Of);
 	void LookFar(double Lon, double Lat, bool bMayAsk);
 	void Measure(double Lon, double Lat, double Speed);
 

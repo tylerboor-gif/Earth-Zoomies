@@ -295,6 +295,18 @@ void UZoomiesPlaces::Want(const FIntPoint& Tile)
 	Inner->Host->Send(Text.Get());
 }
 
+/** Asks for the photograph of a tile, or for a sharper one, if it needs one. */
+void UZoomiesPlaces::AskPhoto(const FIntPoint& Tile, AZoomiesTile& Of)
+{
+	FVector Eye = Of.GetActorLocation();
+	FRotator Ignored;
+	if (const APlayerController* const Player = GetWorld()->GetFirstPlayerController()) Player->GetPlayerViewPoint(Eye, Ignored);
+	const int32 Finer = Of.WantsPhoto(Eye);
+	if (!Finer) return;
+	const FTCHARToUTF8 Text(*FString::Printf(TEXT("{\"op\":\"photo\",\"x\":%d,\"y\":%d,\"zoom\":%d}"), Tile.X, Tile.Y, Finer));
+	Inner->Host->Send(Text.Get());
+}
+
 void UZoomiesPlaces::LookFar(double Lon, double Lat, bool bMayAsk)
 {
 	const double Now = GetWorld()->GetTimeSeconds(), Metres = TileMetres(Lat);
@@ -396,11 +408,7 @@ void UZoomiesPlaces::LookAround()
 	for (const auto& One : Tiles)
 	{
 		if (!One.Value) continue;
-		if (const int32 Finer = One.Value->WantsPhoto(Eye))
-		{
-			const FTCHARToUTF8 Text(*FString::Printf(TEXT("{\"op\":\"photo\",\"x\":%d,\"y\":%d,\"zoom\":%d}"), One.Key.X, One.Key.Y, Finer));
-			Inner->Host->Send(Text.Get());
-		}
+		AskPhoto(One.Key, *One.Value);
 		TArray<int32> Blocks;
 		TArray<FString> Keys;
 		One.Value->Look(Eye, Blocks, Keys);
@@ -600,7 +608,9 @@ void UZoomiesPlaces::Tick(float Seconds)
 		}
 		if (Answer->Op == TEXT("photo"))
 		{
-			if (Known && *Known) {
+			if (!Answer->Error.IsEmpty()) UE_LOG(LogZoomiesWorld, Warning, TEXT("Photograph of tile %d/%d: %s"), Answer->Tile.X, Answer->Tile.Y, *Answer->Error);
+			if (Known && *Known)
+			{
 				(*Known)->Wear(Answer->Pixels, Answer->Size);
 				if (Answer->Lawn) (*Known)->Sow(Answer->Lawn);
 			}
@@ -629,6 +639,8 @@ void UZoomiesPlaces::Tick(float Seconds)
 			UE_LOG(LogZoomiesWorld, Log, TEXT("A tile came with %d buildings."), static_cast<int32>(Answer->Place->BuildingCount));
 			Tile->Open(Answer->Place.ToSharedRef());
 			Tiles.Add(Answer->Tile, Tile);
+			// The photograph before the trees, which take longer: the tile does not show without it.
+			AskPhoto(Answer->Tile, *Tile);
 			const FTCHARToUTF8 Trees(*FString::Printf(TEXT("{\"op\":\"trees\",\"x\":%d,\"y\":%d}"), Answer->Tile.X, Answer->Tile.Y));
 			Inner->Host->Send(Trees.Get());
 			NextLook = 0.0;
@@ -657,7 +669,7 @@ void UZoomiesPlaces::Tick(float Seconds)
 		Leaving.RemoveAt(0);
 	}
 	TArray<FIntPoint> New;
-	for (const auto& One : Tiles) if (One.Value && !Ready.Contains(One.Key) && One.Value->Stands()) New.Add(One.Key);
+	for (const auto& One : Tiles) if (One.Value && !Ready.Contains(One.Key) && One.Value->Stands(Eye)) New.Add(One.Key);
 	for (const FIntPoint& Tile : New)
 	{
 		Ready.Add(Tile);
