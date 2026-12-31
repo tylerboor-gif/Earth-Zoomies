@@ -2,6 +2,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace ZoomiesPace
@@ -11,6 +12,26 @@ namespace ZoomiesPace
 
 	/** Which part the others wait for. */
 	enum class EPacePart { None, Game, Render, Metal, Graphics };
+
+	/** In percent of the width: how much of the window the smoothing works on, and how much of that is drawn at least and at most. */
+	struct FPaceShare { double Whole = 100, Least = 100, Most = 100; };
+
+	/**
+	 * A look says how many millions of pixels it draws, because those are what the graphics chip pays for. In a small
+	 * window that is nearly all of them; a fixed share would leave so few there that a person is made of blocks. Smoothing
+	 * has the best price below Work million pixels. A bigger window is stretched to its size at the very end.
+	 */
+	inline FPaceShare ShareOf(double Least, double Most, double Work, double Width, double Height)
+	{
+		if (Width < 1 || Height < 1) return {};
+		const double Window = Width * Height / 1e6;
+		const auto Share = [](double Part, double Of) { return std::clamp(100 * std::sqrt(Part / Of), 50.0, 100.0); };
+		const double Whole = Share(Work, Window), Worked = Window * Whole * Whole / 1e4;
+		return { Whole, Share(Least, Worked), Share(std::max(Least, Most), Worked) };
+	}
+
+	/** Seconds since memory was cleared last. bStill: nothing moves on the screen, so a short stop goes unseen. */
+	inline bool IsTimeToTidy(double Since, bool bStill) { return Since > (bStill ? 45 : 300); }
 
 	/** The frame in the middle, and at the edge of the slowest tenth. */
 	class FPaceFrames
@@ -57,7 +78,7 @@ namespace ZoomiesPace
 	class FPaceJudge
 	{
 	public:
-		static constexpr double Window = 2000, Slow = 20, Easy = 10, Proof = 60000;
+		static constexpr double Window = 2000, Slow = 23, Easy = 10, Proof = 60000;
 
 		explicit FPaceJudge(int InSteps) : Steps(InSteps) {}
 
@@ -68,12 +89,19 @@ namespace ZoomiesPace
 		int GetLimit() const { return Limit; }
 		EPacePart GetReason() const { return Reason; }
 
+		/** The player chose this step: it stays, however slow. What the game would choose waits. */
+		void Hold(int At) { Forget(); Flown = Hard = 0; bHeld = true; Step = std::clamp(At, 0, Steps - 1); }
+		/** The game may choose again. */
+		void Release() { Forget(); Flown = Hard = 0; bHeld = false; Step = Begin; Reason = EPacePart::None; }
+		bool IsHeld() const { return bHeld; }
+
 		/** What was seen so far says nothing any more: new settings, another place, a pause. */
 		void Forget() { Seen.Clear(); InARow = 0; }
 
 		/** bRoom: the picture's sharpness can still give way by itself, so wait for that. True if the step changed. */
 		bool Fly(const FPaceFrame& Frame, bool bRoom)
 		{
+			if (bHeld) return false;
 			Seen.Add(Frame);
 			if (Seen.Milliseconds() < Window || Seen.Count() < 10) return false;
 			const double Whole = Seen.Middle(&FPaceFrame::Whole);
@@ -98,6 +126,7 @@ namespace ZoomiesPace
 		void Rest(bool bSure)
 		{
 			Forget();
+			if (bHeld) return;
 			const bool bEasy = Flown >= Proof && Hard < .02 * Flown && Step > Limit;
 			Flown = Hard = 0;
 			if (bSure) Begin = bEasy ? Step - 1 : std::min(Step, Begin + 1);
@@ -111,5 +140,6 @@ namespace ZoomiesPace
 		int Steps, Step = 0, Begin = 0, Limit = 0, InARow = 0;
 		double Flown = 0, Hard = 0;
 		EPacePart Reason = EPacePart::None;
+		bool bHeld = false;
 	};
 }
