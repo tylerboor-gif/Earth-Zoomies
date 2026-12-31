@@ -421,6 +421,11 @@ void UZoomiesDamage::Break(const FZoomiesFound& Found, float Radius, bool bHot)
 	Ruin->Waiting.Add(Hit);
 	if (bHot)
 	{
+		// The hole takes some frames to cut. The hit itself must not wait for it.
+		AZoomiesEffects* Show = Effects();
+		Show->Flash(Found.Hit.ImpactPoint, 1.5f);
+		Show->Throw(zbeam::Bit::Spark, 14, Found.Hit.ImpactPoint, Found.Hit.ImpactNormal, 11.f);
+		Show->Throw(zbeam::Bit::Dust, 2, Found.Hit.ImpactPoint, Found.Hit.ImpactNormal, 3.5f, 0.4f + Radius * 0.002f);
 		Ruin->Hot.Add(FVector4(Place.InverseTransformPosition(Found.Hit.ImpactPoint), Radius));
 	}
 	Ruin->LastNormal = Found.Hit.ImpactNormal;
@@ -592,8 +597,11 @@ void UZoomiesDamage::TickRuins()
 		{
 			const bool bFell = Slab->ActorHasTag(TEXT("Fell"));
 			const FVector Any(Dice.in(-1.f, 1.f), Dice.in(-1.f, 1.f), Dice.in(-1.f, 1.f));
-			const FVector Speed = bFell ? Any * 90.0 : Ruin.LastNormal * Dice.in(250.f, 750.f) + Any * 180.0 + FVector(0.0, 0.0, 160.0);
-			Slab->Let(Speed, Any * (bFell ? 25.0 : 160.0));
+			// What is cut loose drops out of its place. Only small pieces are flung, and a roof doesn't take off.
+			const float Light = FMath::GetMappedRangeValueClamped(FVector2f(30.f, 150.f), FVector2f(1.f, 0.25f), float(Slab->Body->GetUnscaledBoxExtent().GetMax()));
+			const FVector Out = FVector(Ruin.LastNormal.X, Ruin.LastNormal.Y, 0.0) * Dice.in(200.f, 600.f) + FVector(0.0, 0.0, Dice.in(-50.f, 200.f));
+			const FVector Speed = bFell ? Any * 90.0 : (Out + Any * 180.0) * Light;
+			Slab->Let(Speed, Any * (bFell ? 25.0 : 40.0 + 120.0 * Light));
 			Middle += Slab->GetActorLocation() / Ruin.Pieces.Num();
 		}
 		if (Ruin.Pieces.Num() > 0 && !Ruin.bReplay)
@@ -628,9 +636,9 @@ void UZoomiesDamage::TickRuins()
 			{
 				const FVector Edge = Actor->GetActorTransform().TransformPosition(FVector(Spot) - FVector(0.0, 0.0, Spot.W * 0.8));
 				const float Far = float(FMath::Clamp(FVector::Dist(Eye, Edge) / 9000.0, 1.0, 3.5));
-				if (Dice.in(0.f, 1.f) < 0.22f + 0.1f * Far)
+				if (Dice.in(0.f, 1.f) < 0.4f + 0.1f * Far)
 				{
-					Effects()->Burn(Edge, nullptr, Dice.in(0.45f, 0.8f) * Far, Dice.in(9.f, 16.f) * FMath::Sqrt(Far), Ruin.Key);
+					Effects()->Burn(Edge, nullptr, Dice.in(0.6f, 1.1f) * Far, Dice.in(25.f, 50.f), Ruin.Key);
 				}
 			}
 		}

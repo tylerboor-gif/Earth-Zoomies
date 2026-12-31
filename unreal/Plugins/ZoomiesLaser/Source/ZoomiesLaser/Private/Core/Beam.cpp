@@ -122,7 +122,7 @@ void Motes::burst(Bit bit, int count, V3 at, V3 along, float force, float floor,
 		case Bit::Flame: m.life = d.in(0.8f, 1.4f); m.size = d.in(2, 3); break;
 		case Bit::Dust: m.life = d.in(4.5f, 9); m.size = d.in(3.6f, 6.4f); break;
 		case Bit::Blast: m.life = d.in(2.2f, 2.8f); m.size = d.in(9, 11); break;
-		case Bit::Column: m.life = d.in(9, 15); m.size = d.in(1.8f, 3); m.grow = d.in(3.4f, 5.2f); break;
+		case Bit::Column: m.life = d.in(9, 14); m.size = d.in(2.2f, 3.2f); m.grow = d.in(3.2f, 4.6f); break;
 		case Bit::Billow: m.life = d.in(9, 17); m.size = d.in(5, 8); m.grow = d.in(1.7f, 2.6f); break;
 		case Bit::Ember: m.life = d.in(1.5f, 4.5f); m.size = d.in(0.012f, 0.03f); break;
 		}
@@ -215,7 +215,7 @@ void Motes::step(float dt)
 		case Bit::Steam: lift = 2.5f; break;
 		case Bit::Dust: lift = 0.12f; break;
 		case Bit::Blast: lift = 1; break;
-		case Bit::Column: lift = 6.4f - 3.4f * std::min(1.0f, m.age / m.life); break; // cools as it climbs
+		case Bit::Column: lift = 4.2f - 1.8f * std::min(1.0f, m.age / m.life); break; // cools as it climbs
 		case Bit::Billow: lift = 0.5f * (1 - 1.6f * m.age / m.life); break; // up, then it settles
 		case Bit::Ember: lift = 2.6f * std::sin(m.age * 3 + m.turn * 5) + 1.9f; break;
 		default: break;
