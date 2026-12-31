@@ -1,5 +1,6 @@
 #include "ZoomiesPlayer.h"
 
+#include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
@@ -7,23 +8,32 @@
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "InputMappingContext.h"
-#include "Kismet/KismetSystemLibrary.h"
-#include "PlaceSearch.h"
-#include "Styling/CoreStyle.h"
-#include "Widgets/SOverlay.h"
-#include "Widgets/Text/STextBlock.h"
+#include "GameFramework/GameUserSettings.h"
+#include "SZoomiesFlightView.h"
+#include "SZoomiesScreens.h"
+#include "ZoomiesDisplay.h"
 #include "ZoomiesFlightComponent.h"
 #include "ZoomiesFlyer.h"
-#include "ZoomiesGlobe.h"
 #include "ZoomiesInput.h"
-#include "ZoomiesMenu.h"
-#include "ZoomiesMusic.h"
 #include "ZoomiesPace.h"
-#include "ZoomiesPortals.h"
+#include "ZoomiesScreensLink.h"
+#include "ZoomiesSettings.h"
 #include "ZoomiesStage.h"
 #include "ZoomiesTrip.h"
 
 #define LOCTEXT_NAMESPACE "ZoomiesPlayer"
+
+namespace
+{
+	const FName FullScreen(TEXT("FullScreen"));
+	constexpr float MeltSeconds = 0.35f;
+
+	FKey KeyOf(const UZoomiesInput& Input, FName Action)
+	{
+		const FZoomiesControl* Control = Input.GetControls().FindByPredicate([Action](const FZoomiesControl& One) { return One.Action == Action; });
+		return Control && !Control->Keys.IsEmpty() ? Control->Keys[0] : FKey();
+	}
+}
 
 AZoomiesPlayer::AZoomiesPlayer()
 {
@@ -41,41 +51,43 @@ void AZoomiesPlayer::BeginPlay()
 	}
 
 	Stage = UZoomiesStage::Get(this);
+	Link = MakeShared<FZoomiesScreensLink>(*this);
+	Display = MakeShared<FZoomiesDisplay>(*this);
 	// He is on his way, so no screen stays in front of it.
-	Stage->OnTrip.AddWeakLambda(this, [this](const FZoomiesSpot&) { CloseMenu(); });
-
-	const FSlateFontInfo Small = FCoreStyle::GetDefaultFontStyle("Regular", 10);
-	const auto Shown = [this] { return !IsWelcome() && !Menu ? EVisibility::HitTestInvisible : EVisibility::Collapsed; };
-	Display = SNew(SOverlay)
-		.Visibility(EVisibility::HitTestInvisible)
-		+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(0, 0, 0, 40)
-		[
-			SNew(STextBlock)
-			.Visibility_Lambda(Shown)
-			.Font(FCoreStyle::GetDefaultFontStyle("Bold", 18))
-			.ShadowOffset(FVector2D(1, 1))
-			.Justification(ETextJustify::Center)
-			.Text_Lambda([this] { return Reading(); })
-		]
-		+ SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Bottom).Padding(0, 0, 12, 8)
-		[
-			SNew(STextBlock).Font(Small).ColorAndOpacity(FLinearColor(1, 1, 1, 0.7f)).ShadowOffset(FVector2D(1, 1)).Justification(ETextJustify::Right)
-			.Text_Lambda([this] { return Credits(); })
-		];
-	GetWorld()->GetGameViewport()->AddViewportWidgetContent(Display.ToSharedRef(), 1);
-	OpenMenu();
+	Stage->OnTrip.AddWeakLambda(this, [this](const FZoomiesSpot& Spot)
+	{
+		if (Screens && Screens->IsWelcome()) Leave(Spot.Lat, Spot.Lon);
+		else CloseScreens();
+	});
+	Stage->OnSaid.AddWeakLambda(this, [this](const FText& Words, float Seconds) { Display->GetWidget()->Say(Words, Seconds); });
+	if (UZoomiesSettings* Settings = UZoomiesSettings::Get(this))
+	{
+		Settings->OnChanged.AddUObject(this, &AZoomiesPlayer::Follow);
+		if (Settings->Find(FullScreen) && Settings->IsOn(FullScreen)) Follow(FullScreen);
+	}
+	GetWorld()->GetGameViewport()->AddViewportWidgetContent(Display->GetWidget(), 1);
+	Open(EZoomiesPage::Welcome);
 }
 
 void AZoomiesPlayer::EndPlay(const EEndPlayReason::Type Reason)
 {
-	if (Stage) Stage->OnTrip.RemoveAll(this);
+	if (Stage)
+	{
+		Stage->OnTrip.RemoveAll(this);
+		Stage->OnSaid.RemoveAll(this);
+	}
+	if (UZoomiesSettings* Settings = UZoomiesSettings::Get(this)) Settings->OnChanged.RemoveAll(this);
 	if (UGameViewportClient* View = GetWorld()->GetGameViewport())
 	{
-		if (Menu) View->RemoveViewportWidgetContent(Menu.ToSharedRef());
-		if (Display) View->RemoveViewportWidgetContent(Display.ToSharedRef());
+		if (Screens) View->RemoveViewportWidgetContent(Screens.ToSharedRef());
+		if (Leaving) View->RemoveViewportWidgetContent(Leaving.ToSharedRef());
+		if (Display) View->RemoveViewportWidgetContent(Display->GetWidget());
+		View->bDisableWorldRendering = false;
 	}
-	Menu.Reset();
+	Screens.Reset();
+	Leaving.Reset();
 	Display.Reset();
+	Link.Reset();
 	Super::EndPlay(Reason);
 }
 
@@ -86,16 +98,23 @@ void AZoomiesPlayer::SetupInputComponent()
 	if (UEnhancedInputComponent* Input = Cast<UEnhancedInputComponent>(InputComponent))
 	{
 		Input->BindActionValueLambda(Actions->Find(ZoomiesActions::Pause), ETriggerEvent::Started,
-			[this](const FInputActionValue&) { if (!Menu) OpenMenu(); });
+			[this](const FInputActionValue&) { Open(EZoomiesPage::Pause, EKeys::P); });
+		Input->BindActionValueLambda(Actions->Find(ZoomiesActions::Help), ETriggerEvent::Started,
+			[this, Actions](const FInputActionValue&) { Open(EZoomiesPage::Controls, KeyOf(*Actions, ZoomiesActions::Help)); });
+		Input->BindActionValueLambda(Actions->Find(ZoomiesActions::Places), ETriggerEvent::Started,
+			[this](const FInputActionValue&) { Open(EZoomiesPage::Places); });
 		Input->BindActionValueLambda(Actions->Find(ZoomiesActions::FreeMouse), ETriggerEvent::Started,
-			[this](const FInputActionValue&) { if (!Menu) FreeMouse(!bMouseFree); });
+			[this](const FInputActionValue&) { if (!Screens) FreeMouse(!bMouseFree); });
 	}
 }
 
 void AZoomiesPlayer::PlayerTick(float Seconds)
 {
 	Super::PlayerTick(Seconds);
-	const bool bFlying = Stage && (Stage->GetStage() == EZoomiesStage::Fall || Stage->GetStage() == EZoomiesStage::Free) && !Menu;
+	TickWelcome(Seconds);
+	// A small panel leaves the flight in sight, and so its display.
+	if (Display) Display->Tick(Seconds, Leaving || (Screens && Screens->GetPage() != EZoomiesPage::Places));
+	const bool bFlying = Stage && (Stage->GetStage() == EZoomiesStage::Fall || Stage->GetStage() == EZoomiesStage::Free) && !Screens;
 	UZoomiesPace* Pace = UZoomiesPace::Get(this);
 	const AZoomiesFlyer* Hero = Flyer();
 	if (!bFlying || !Pace || !Hero) return;
@@ -136,97 +155,91 @@ void AZoomiesPlayer::PlayOn()
 	SetInputMode(Mode);
 }
 
-void AZoomiesPlayer::OpenMenu()
+void AZoomiesPlayer::Open(EZoomiesPage Page, const FKey& CloseKey)
 {
-	if (Menu) return;
+	if (Screens || Leaving) return;
 	// Keys held now would otherwise still count as held when play goes on.
 	FlushPressedKeys();
-	// The game goes on loading ground behind the menu, so only the flyer stops.
-	if (AZoomiesFlyer* Hero = Flyer()) Hero->SetFrozen(true);
+	// The game goes on loading ground behind a menu, so only the flyer stops. The small panel for places lets him fly on.
+	AZoomiesFlyer* Hero = Flyer();
+	if (Hero && Page != EZoomiesPage::Places) Hero->SetFrozen(true);
 
-	const TWeakObjectPtr<AZoomiesPlayer> Weak(this);
-	TArray<FText> Wonders;
-	if (const UZoomiesPortals* Portals = UZoomiesPortals::Get(this))
-	{
-		for (const FZoomiesVisit& Visit : Portals->GetVisits()) Wonders.Add(Visit.Title);
-	}
-	Menu = SNew(SZoomiesMenu)
-		.bCanResume(!IsWelcome())
-		.Wonders(Wonders)
-		.OnWonder_Lambda([Weak](int32 Visit) 
-		{
-			if (!Weak.IsValid()) return;
-			Weak->Trip->VisitWonder(Visit);
-			Weak->CloseMenu();
-		})
-		.Music(UZoomiesMusic::Get(this))
-		.OnPlace_Lambda([Weak](const FPlace& Place)
-		{
-			if (!Weak.IsValid()) return;
-			FZoomiesSpot Spot;
-			Spot.Title = FText::FromString(Place.Name);
-			Spot.Lon = Place.Lon;
-			Spot.Lat = Place.Lat;
-			Weak->Stage->Go(Spot);
-		})
-		.OnResume_Lambda([Weak] { if (Weak.IsValid()) Weak->CloseMenu(); })
-		.OnKeyChanged_Lambda([Weak] { if (Weak.IsValid()) Weak->Trip->ReloadGround(); })
-		.OnQuit_Lambda([Weak] { if (Weak.IsValid()) UKismetSystemLibrary::QuitGame(Weak.Get(), Weak.Get(), EQuitPreference::Quit, false); })
-		.Trouble_Lambda([Weak] { return Weak.IsValid() && Weak->Trip->GetGlobe() ? Weak->Trip->GetGlobe()->GetTrouble() : FText::GetEmpty(); });
-	GetWorld()->GetGameViewport()->AddViewportWidgetContent(Menu.ToSharedRef(), 10);
-
+	Screens = SNew(SZoomiesScreens, Link.ToSharedRef()).Start(Page).CloseKey(CloseKey);
+	GetWorld()->GetGameViewport()->AddViewportWidgetContent(Screens.ToSharedRef(), 10);
 	SetShowMouseCursor(true);
 	FInputModeUIOnly Mode;
-	Mode.SetWidgetToFocus(Menu);
+	Mode.SetWidgetToFocus(Screens);
 	SetInputMode(Mode);
 }
 
-void AZoomiesPlayer::CloseMenu()
+void AZoomiesPlayer::CloseScreens()
 {
-	if (!Menu) return;
+	if (!Screens) return;
 	// Keep it alive until its own click has been dealt with.
-	const TSharedPtr<SZoomiesMenu> Closing = Menu;
-	Menu.Reset();
-	GetWorld()->GetGameViewport()->RemoveViewportWidgetContent(Closing.ToSharedRef());
+	const TSharedPtr<SZoomiesScreens> Closing = Screens;
+	Screens.Reset();
+	UGameViewportClient* View = GetWorld()->GetGameViewport();
+	View->RemoveViewportWidgetContent(Closing.ToSharedRef());
+	View->bDisableWorldRendering = false;
+	if (Closing->IsWelcome()) Stage->bGlobeGone = true;
 
 	PlayOn();
 	if (AZoomiesFlyer* Hero = Flyer()) Hero->SetFrozen(false);
 }
 
-FText AZoomiesPlayer::Reading() const
+void AZoomiesPlayer::Leave(double Lat, double Lon)
 {
-	const AZoomiesFlyer* Hero = Flyer();
-	const AZoomiesGlobe* Globe = Trip->GetGlobe();
-	if (!Hero || !Globe || !Stage) return FText::GetEmpty();
-	if (Stage->GetStage() == EZoomiesStage::Travel) return Stage->GetWords();
-
-	const FZoomiesFlightState& State = Hero->Flight->GetState();
-	// With nothing below, the flight reports a very large clearance.
-	const double Feet = FMath::Min(State.Clearance, FMath::Max(0.0, State.SeaHeight)) * 3.28084;
-	const FText Speed = FText::Format(LOCTEXT("Reading", "{0} mph     {1} ft"),
-		FText::AsNumber(FMath::RoundToInt(State.Speed * 2.23694)), FText::AsNumber(FMath::RoundToInt(Feet)));
-	const FText Two = LOCTEXT("Two", "{0}\n{1}");
-	const UZoomiesPortals* Portals = UZoomiesPortals::Get(this);
-	if (Portals && !Portals->GetWords().IsEmpty()) return FText::Format(Two, Portals->GetWords(), Speed);
-	if (Portals && Portals->IsInside()) return Speed;
-	if (!Globe->GetTrouble().IsEmpty()) return FText::Format(Two, Globe->GetTrouble(), Speed);
-	if (Hero->IsWaiting()) return LOCTEXT("Waiting", "Waiting for the ground to load. Space flies on");
-	if (State.Move == EZoomiesMove::Swimming) return FText::Format(Two, LOCTEXT("Swimming", "C dives, Space bursts out"), Speed);
-	if (State.Move == EZoomiesMove::Underwater) return FText::Format(Two, LOCTEXT("Diving", "Space bursts out"), Speed);
-	if (State.bOverWater && State.Move == EZoomiesMove::Flight && State.Clearance < 15.0) return FText::Format(Two, LOCTEXT("OverWater", "C goes into the water"), Speed);
-	return Speed;
+	Leaving = MoveTemp(Screens);
+	Screens.Reset();
+	Melt = 1.0f;
+	Stage->bGlobeGone = false;
+	Leaving->Dive(Lat, Lon);
+	Leaving->SetVisibility(EVisibility::HitTestInvisible);
+	// From now on, so that its first frames, which are slow, stay behind the globe.
+	GetWorld()->GetGameViewport()->bDisableWorldRendering = false;
+	PlayOn();
+	if (AZoomiesFlyer* Hero = Flyer()) Hero->SetFrozen(false);
 }
 
-FText AZoomiesPlayer::Credits() const
+void AZoomiesPlayer::TickWelcome(float Seconds)
 {
-	const UZoomiesMusic* Music = UZoomiesMusic::Get(this);
-	const FText Cars = LOCTEXT("Cars", "Map: OpenStreetMap contributors (ODbL), OpenFreeMap, OpenMapTiles. Parked cars: Generic passenger car pack by Comrade1280 and the CARLA simulator, both CC BY 4.0, changed for this game");
-	const FText Song = Music && !Music->GetCredit().IsEmpty() ? FText::Format(LOCTEXT("Both", "{0}\n{1}"), Music->GetCredit(), Cars) : Cars;
-	// Cesium shows Google's own credits. These are for the photos used without a key.
-	const AZoomiesGlobe* Globe = Trip->GetGlobe();
-	if (!Globe || Globe->HasGoogle()) return Song;
-	const FText Photos = LOCTEXT("Credits", "Imagery: EOxCloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2025, CC BY-NC-SA 4.0); USDA / USGS The National Map. Heights: Mapzen Terrain Tiles");
-	return FText::Format(LOCTEXT("Both", "{0}\n{1}"), Song, Photos);
+	UGameViewportClient* View = GetWorld()->GetGameViewport();
+	if (Screens && Screens->IsWelcome())
+	{
+		// The drawn globe hides the world completely, so the graphics chip may rest.
+		View->bDisableWorldRendering = Link->GetGlobe() != nullptr;
+		return;
+	}
+	if (!Leaving) return;
+	// Without a drawn globe there is nothing to watch going down.
+	if (Link->GetGlobe() && !Leaving->IsDiveDone()) return;
+	Melt -= FMath::Min(Seconds, 0.05f) / MeltSeconds;
+	Leaving->SetMelt(FMath::Max(0.0f, Melt));
+	if (Melt > 0.0f) return;
+	View->RemoveViewportWidgetContent(Leaving.ToSharedRef());
+	Leaving.Reset();
+	Stage->bGlobeGone = true;
+}
+
+void AZoomiesPlayer::VisitWonder(int32 Visit)
+{
+	Trip->VisitWonder(Visit);
+	CloseScreens();
+}
+
+void AZoomiesPlayer::ForgetHints()
+{
+	Display->ForgetHints();
+}
+
+void AZoomiesPlayer::Follow(FName Setting)
+{
+	UGameUserSettings* Window = GEngine ? GEngine->GetGameUserSettings() : nullptr;
+	if (Setting != FullScreen || !Window) return;
+	const bool bFull = UZoomiesSettings::Get(this)->IsOn(FullScreen);
+	Window->SetFullscreenMode(bFull ? EWindowMode::WindowedFullscreen : EWindowMode::Windowed);
+	Window->SetScreenResolution(bFull ? Window->GetDesktopResolution() : FIntPoint(1440, 900));
+	Window->ApplyResolutionSettings(false);
 }
 
 #undef LOCTEXT_NAMESPACE

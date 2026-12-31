@@ -11,6 +11,7 @@
 		{ "Name": "ZoomiesSound", "Type": "Runtime", "LoadingPhase": "Default" }
 	],
 	"Plugins": [
+		{ "Name": "ZoomiesCore", "Enabled": true },
 		{ "Name": "ZoomiesFlight", "Enabled": true }
 	]
 }

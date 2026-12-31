@@ -18,12 +18,15 @@ class ZOOMIESSCREENS_API SZoomiesScreens : public SCompoundWidget
 public:
 	SLATE_BEGIN_ARGS(SZoomiesScreens) : _Start(EZoomiesPage::Welcome) {}
 		SLATE_ARGUMENT(EZoomiesPage, Start)
+		/** The key that opened it closes it too, like Esc, except where somebody types. */
+		SLATE_ARGUMENT(FKey, CloseKey)
 	SLATE_END_ARGS()
 
 	void Construct(const FArguments& Args, TSharedRef<IZoomiesScreensHost> InHost);
 	/** Opens a page. With bOnTop, Back leads to the page before it. */
 	void Show(EZoomiesPage Page, bool bOnTop = true);
 	EZoomiesPage GetPage() const { return Pages.Last(); }
+	bool IsWelcome() const { return Pages[0] == EZoomiesPage::Welcome; }
 
 	/** On the welcome screen: down to a place on the globe. The screen shows the trip from then on. */
 	void Dive(double Lat, double Lon);
@@ -42,7 +45,6 @@ public:
 private:
 	void Fill();
 	void Back();
-	bool IsWelcome() const { return Pages[0] == EZoomiesPage::Welcome; }
 
 	TSharedRef<SWidget> MakeWelcome();
 	TSharedRef<SWidget> MakePause();
@@ -89,6 +91,7 @@ private:
 	float ShadeShare = 0.62f;
 
 	FCurveSequence Opening;
+	FKey CloseKey;
 	FText Note;
 	FString Remembered;
 	int32 Listening = INDEX_NONE;

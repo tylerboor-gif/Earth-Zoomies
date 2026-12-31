@@ -12,11 +12,11 @@ class USoundBase;
 
 /**
  * The soundtrack. Starts by itself and belongs to the running game, not to a level, so it plays on
- * behind menus, through a pause and into the next level. Nothing has to be placed.
+ * behind menus, through a pause and into the next level. Nothing has to be placed. On, off and how loud: UZoomiesSettings.
  *
  *   if (UZoomiesMusic* Music = UZoomiesMusic::Get(this)) Music->Duck(Strength);
  */
-UCLASS(Config = GameUserSettings)
+UCLASS()
 class ZOOMIESMUSIC_API UZoomiesMusic : public UGameInstanceSubsystem
 {
 	GENERATED_BODY()
@@ -36,17 +36,6 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Music")
 	void SetSubmerged(bool bUnder);
 
-	// Both are remembered between sessions.
-	UFUNCTION(BlueprintCallable, Category = "Music")
-	void SetSwitchedOn(bool bOn);
-	UFUNCTION(BlueprintPure, Category = "Music")
-	bool IsSwitchedOn() const { return bSwitchedOn; }
-	/** From 0 to 1. */
-	UFUNCTION(BlueprintCallable, Category = "Music")
-	void SetVolume(float NewVolume);
-	UFUNCTION(BlueprintPure, Category = "Music")
-	float GetVolume() const { return Volume; }
-
 	/** The credit that the license asks for, naming the track that plays now. Empty when none does. */
 	UFUNCTION(BlueprintPure, Category = "Music")
 	FText GetCredit() const;
@@ -54,10 +43,6 @@ public:
 private:
 	bool Tick(float);
 	void Start(const UWorld& World);
-	void Remember();
-
-	UPROPERTY(Config) bool bSwitchedOn = true;
-	UPROPERTY(Config) float Volume = 0.5f;
 
 	UPROPERTY(Transient) TObjectPtr<UAudioComponent> Decks[2];
 	UPROPERTY(Transient) TObjectPtr<USoundBase> Next;

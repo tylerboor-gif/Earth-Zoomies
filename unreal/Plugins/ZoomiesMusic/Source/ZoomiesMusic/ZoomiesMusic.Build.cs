@@ -8,5 +8,6 @@ public class ZoomiesMusic : ModuleRules
 		// The files in Core are plain C++ and also compile without Unreal. Keep them apart.
 		bUseUnity = false;
 		PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine" });
+		PrivateDependencyModuleNames.Add("ZoomiesCore");
 	}
 }

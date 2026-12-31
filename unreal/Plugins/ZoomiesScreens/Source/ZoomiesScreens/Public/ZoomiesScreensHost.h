@@ -20,13 +20,15 @@ struct FZoomiesScreenSpot
 	double Lon = 0.0;
 };
 
-/** One line of the settings page. Switches use 0 and 1, choices the number of the choice. */
+/** One line of the settings page. Switches use 0 and 1, choices the number of the choice. A button says Say(0) and calls Set(1). */
 struct FZoomiesSettingRow
 {
-	enum class EKind : uint8 { Switch, Slider, Choice };
+	enum class EKind : uint8 { Switch, Slider, Choice, Button };
 	FText Group;
 	FText Title;
 	FText Help;
+	/** Instead of Help, for words that change while the page is open. */
+	TFunction<FText()> HelpNow;
 	EKind Kind = EKind::Switch;
 	float Min = 0.0f;
 	float Max = 1.0f;
@@ -103,10 +105,6 @@ public:
 	virtual bool IsMusicOn() const = 0;
 	virtual void SetMusicOn(bool bOn) = 0;
 	virtual void OpenLink(const FString& Link) = 0;
-
-	/** A file about how smoothly the game ran, for whoever builds it. */
-	virtual bool CanReport() const { return false; }
-	virtual void Report() {}
 
 	/** Back to the game. */
 	virtual void Resume() = 0;

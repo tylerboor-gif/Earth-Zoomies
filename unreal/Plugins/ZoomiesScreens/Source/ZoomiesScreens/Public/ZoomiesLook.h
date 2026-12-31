@@ -32,11 +32,11 @@ private:
 	TSharedPtr<FCompositeFont> Words;
 };
 
-/** A button that shows a lime outline when the keyboard is on it. */
+/** A button that shows when the keyboard is on it: a lime ring, or for words alone the colour of the words. */
 class ZOOMIESSCREENS_API SZoomiesButton : public SButton
 {
 public:
-	virtual const FSlateBrush* GetFocusBrush() const override { return &FZoomiesLook::Get().Focus; }
+	virtual const FSlateBrush* GetFocusBrush() const override { return GetBorderImage() && GetBorderImage()->DrawAs == ESlateBrushDrawType::NoDrawType ? nullptr : &FZoomiesLook::Get().Focus; }
 	bool IsLit() const { return IsHovered() || HasKeyboardFocus(); }
 };
 

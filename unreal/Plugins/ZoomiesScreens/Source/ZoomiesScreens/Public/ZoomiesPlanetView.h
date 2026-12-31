@@ -40,7 +40,7 @@ public:
 	/** What the real Earth's camera shows when the trip begins, so that one can melt into the other. */
 	static constexpr double ArrivalDistance = (6371.0 + 9000.0) / 6371.0;
 	static constexpr double ArrivalHalfWidth = 0.83909963117728; // tan(80 / 2 degrees)
-	static constexpr double DiveSeconds = 1.6;
+	static constexpr double DiveSeconds = 1.15;
 
 	void PointAt(double Lat, double Lon) { bPointing = true; ToLat = Lat; ToLon = Lon; }
 	void PointAway() { bPointing = false; }

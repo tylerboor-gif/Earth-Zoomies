@@ -1,12 +1,12 @@
 #include "SZoomiesScreens.h"
 
-#include "Brushes/SlateColorBrush.h"
 #include "Brushes/SlateDynamicImageBrush.h"
 #include "Brushes/SlateNoResource.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
 #include "Framework/Application/SlateApplication.h"
 #include "InputCoreTypes.h"
 #include "Misc/Paths.h"
+#include "Styling/CoreStyle.h"
 #include "Widgets/Images/SImage.h"
 #include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Input/SEditableTextBox.h"
@@ -129,13 +129,14 @@ void SZoomiesScreens::Construct(const FArguments& Args, TSharedRef<IZoomiesScree
 {
 	Host = InHost;
 	Pages = { Args._Start };
+	CloseKey = Args._CloseKey;
 	Opening = FCurveSequence(0.0f, 0.18f, ECurveEaseFunction::QuadOut);
 
 	const TSharedRef<SOverlay> All = SNew(SOverlay);
 	if (Args._Start == EZoomiesPage::Welcome)
 	{
-		All->AddSlot()[ SNew(SImage).Image_Lambda([] { static const FSlateColorBrush Dark(FLinearColor::Black); return &Dark; }).ColorAndOpacity(L().Night) ];
-		All->AddSlot()[ SNew(SImage).Image_Lambda([this] { return Host->GetGlobe(); }) ];
+		All->AddSlot()[ SNew(SImage).Image(FCoreStyle::Get().GetBrush("WhiteBrush")).ColorAndOpacity(L().Night).Visibility_Lambda([this] { return Host->GetGlobe() ? EVisibility::HitTestInvisible : EVisibility::Hidden; }) ];
+		All->AddSlot()[ SNew(SImage).Visibility(EVisibility::HitTestInvisible).Image_Lambda([this] { return Host->GetGlobe(); }) ];
 		All->AddSlot()
 		[
 			SNew(SZoomiesShade).Share([this] { return ShadeShare; }).Alphas({ 0.92f, 0.80f, 0.52f, 0.20f, 0.0f }).Strength([this] { return ShadeStrength; })
@@ -144,7 +145,7 @@ void SZoomiesScreens::Construct(const FArguments& Args, TSharedRef<IZoomiesScree
 		[
 			SNew(SZoomiesGlobeMark).Where([this](FText& Name, FVector2f& At)
 			{
-				if (!Marked) return false;
+				if (!Marked || !Host->GetGlobe()) return false;
 				double X, Y;
 				if (!Planet.Get().Project(Marked->Lat, Marked->Lon, X, Y)) return false;
 				Name = Marked->Name;
@@ -153,12 +154,12 @@ void SZoomiesScreens::Construct(const FArguments& Args, TSharedRef<IZoomiesScree
 			})
 		];
 	}
-	else if (Args._Start == EZoomiesPage::Pause)
+	else if (Args._Start != EZoomiesPage::Places)
 	{
 		// The game stays in sight on the right, so that a change in the settings shows at once.
 		All->AddSlot()
 		[
-			SNew(SZoomiesShade).Share([] { return 0.8f; }).Alphas({ 0.96f, 0.92f, 0.80f, 0.45f, 0.0f }).Strength([this] { return ShadeStrength; })
+			SNew(SZoomiesShade).Share([this] { return GetPage() == EZoomiesPage::Controls ? 1.35f : 0.8f; }).Alphas({ 0.96f, 0.92f, 0.80f, 0.45f, 0.0f }).Strength([this] { return ShadeStrength; })
 		];
 	}
 	All->AddSlot()[ SAssignNew(Holder, SBox) ];
@@ -580,6 +581,11 @@ TSharedRef<SWidget> SZoomiesScreens::SettingRow(int32 Index)
 				]
 			];
 	}
+	else if (Row.Kind == FZoomiesSettingRow::EKind::Button)
+	{
+		const auto Say = Row.Say;
+		Control = QuietButton(TAttribute<FText>::CreateLambda([Say] { return Say(0.0f); }), FSimpleDelegate::CreateLambda([Set] { Set(1.0f); }));
+	}
 	else
 	{
 		// All choices in sight, instead of a list that opens.
@@ -601,7 +607,8 @@ TSharedRef<SWidget> SZoomiesScreens::SettingRow(int32 Index)
 	const auto Works = Row.Works;
 	const TSharedRef<SVerticalBox> Title = SNew(SVerticalBox)
 		+ SVerticalBox::Slot().AutoHeight()[ Text(Row.Title, L().Medium(21), L().Paper) ];
-	if (!Row.Help.IsEmpty()) Title->AddSlot().AutoHeight().Padding(0, 2, 0, 0)[ Words(Row.Help, 17, L().Muted) ];
+	if (Row.HelpNow) Title->AddSlot().AutoHeight().Padding(0, 2, 0, 0)[ Text(TAttribute<FText>::CreateLambda(Row.HelpNow), L().Body(17), L().Muted, true) ];
+	else if (!Row.Help.IsEmpty()) Title->AddSlot().AutoHeight().Padding(0, 2, 0, 0)[ Words(Row.Help, 17, L().Muted) ];
 	return SNew(SBox).Padding(FMargin(0, 11))
 		.IsEnabled_Lambda([Works] { return !Works || Works(); })
 		[
@@ -625,17 +632,6 @@ TSharedRef<SWidget> SZoomiesScreens::MakeSettings()
 		}
 		else List->AddSlot().AutoHeight()[ SNew(SBox).HeightOverride(1.5f)[ SNew(SImage).Image(&L().LineBar) ] ];
 		List->AddSlot().AutoHeight()[ SettingRow(Index) ];
-	}
-	if (Host->CanReport())
-	{
-		List->AddSlot().AutoHeight().Padding(0, 34, 0, 0)
-		[
-			SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center).Padding(0, 0, 32, 0)
-			[ Words(LOCTEXT("ReportHelp", "How smoothly the game ran, for whoever builds it. Makes send-this.txt and shows it in Finder. Takes a few seconds."), 17, L().Muted) ]
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-			[ QuietButton(LOCTEXT("Report", "Show the flight report"), FSimpleDelegate::CreateLambda([this] { Host->Report(); })) ]
-		];
 	}
 	return Sheet(LOCTEXT("Settings", "Settings"), 800, List,
 		BareButton(LOCTEXT("ResetSettings", "Reset all"), L().Medium(18), L().Muted, FSimpleDelegate::CreateLambda([this] { Host->ResetSettings(); })));
@@ -841,7 +837,7 @@ FReply SZoomiesScreens::OnPreviewKeyDown(const FGeometry& Geometry, const FKeyEv
 
 FReply SZoomiesScreens::OnKeyDown(const FGeometry& Geometry, const FKeyEvent& Event)
 {
-	if (Event.GetKey() == EKeys::P && GetPage() == EZoomiesPage::Pause && !Event.IsRepeat())
+	if (Event.GetKey() == CloseKey && Pages.Num() == 1 && !IsWelcome() && !Event.IsRepeat())
 	{
 		Host->Resume();
 		return FReply::Handled();
