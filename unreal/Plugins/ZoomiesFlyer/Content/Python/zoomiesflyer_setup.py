@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 6
+VERSION = 7
 ROOT = "/ZoomiesFlyer/Flyer"
 ART = Path(__file__).resolve().parents[2] / "Art"
 
@@ -57,6 +57,8 @@ def bring_textures():
         texture.set_editor_property("compression_settings", {
             "BC": compression.TC_DEFAULT, "N": compression.TC_NORMALMAP}.get(kind, compression.TC_MASKS))
         texture.set_editor_property("srgb", kind == "BC")
+        # He is always in the picture and at times fills it. Loaded by need, his sleeves came as a blur in the first fall.
+        texture.set_editor_property("never_stream", True)
         library.save_loaded_asset(texture)
         found[source.stem.replace("T_Flyer_", "")] = texture
     return found
@@ -157,18 +159,25 @@ def painted(textures, part, usages=(), weave=False, tint=None, **settings):
     return b
 
 
+NEAR_HAIR = """
+float share = saturate((Depth - 8.0f) / 30.0f);
+if (share >= 1.0f) return Cover;
+return InterleavedGradientNoise(Parameters.SvPosition.xy, View.StateFrameIndexMod8) < 0.25f + 0.75f * share ? Cover : 0.0f;
+"""
+
+
 def make_materials(textures):
     made = {}
     for part in ("Jacket", "Collar"):
         made[part] = painted(textures, part, (MORPH,), weave=True, two_sided=True).done()
     # Soft cloth: a violet bloom where it turns away from you.
-    b = painted(textures, "Pants", tint=(.85, .92, 1.0), two_sided=True, shading_model=unreal.MaterialShadingModel.MSM_CLOTH)
-    b.out(b.color("Fuzz", .070, .028, .110), Property.MP_SUBSURFACE_COLOR)
+    b = painted(textures, "Pants", tint=(.42, .74, .79), two_sided=True, shading_model=unreal.MaterialShadingModel.MSM_CLOTH)
+    b.out(b.color("Fuzz", .042, .018, .075), Property.MP_SUBSURFACE_COLOR)
     b.out(b.number("Cloth", .5), Property.MP_CUSTOM_DATA0)
     made["Pants"] = b.done()
     made["Tee"] = painted(textures, "Tee", (MORPH,), two_sided=True).done()
     made["Shoes"] = painted(textures, "Shoes", (MORPH,)).done()
-    made["Skin"] = painted(textures, "Skin", (MORPH,), shading_model=unreal.MaterialShadingModel.MSM_SUBSURFACE_PROFILE).done()
+    made["Skin"] = painted(textures, "Skin", (MORPH,), tint=(.90, .92, 1.15), shading_model=unreal.MaterialShadingModel.MSM_SUBSURFACE_PROFILE).done()
 
     # LaserGlow, 0 to 1, lights the irises. Undoing the exposure keeps them as bright at noon as at night.
     b = painted(textures, "Eyes", (MORPH,))
@@ -203,20 +212,29 @@ def make_materials(textures):
     tone = b.plus(b.plus(tone, b.times(lock, number(.16), "R")), number(-.10))
     clear = b.node(unreal.MaterialExpressionSaturate)
     b.join(tone, clear)
-    brown = b.blend(b.color("Dark", .0060, .0014, .0004), b.color("Light", .075, .0200, .0050), clear)
-    # Unreal shows hair in about the square root of this color, so it has to be much redder than hair is. Hair also
-    # gives back about five times as much of the sky as of the sun, and turned grey in the shade: occlusion holds only
-    # the sky back, and little specular keeps the sky's white off it.
+    brown = b.blend(b.color("Dark", .0025, .0010, .0004), b.color("Light", .0150, .0055, .0027), clear)
+    # Unreal shows hair in about the square root of this color, so it has to be darker and redder than hair is: set by
+    # pictures of number 6 in its own sun. Hair also gives back about five times as much of the sky as of the sun, and
+    # turned grey in the shade: occlusion holds only the sky back, and little specular keeps the sky's white off it.
     b.out(brown, Property.MP_BASE_COLOR)
     b.out(b.blend(number(.13), number(.56), lock, "B"), Property.MP_AMBIENT_OCCLUSION)
     b.out(b.number("Roughness", .42), Property.MP_ROUGHNESS)
-    b.out(b.number("Specular", .16), Property.MP_SPECULAR)
+    b.out(b.number("Specular", .12), Property.MP_SPECULAR)
     # Hair reads this pin as the light scattered inside it. At 0 it is almost black.
     b.out(b.number("Scatter", .50), Property.MP_METALLIC)
     # And the normal as the way the strand runs, toward the root. The sign undoes the flip on back faces.
     strand = b.node(unreal.MaterialExpressionConstant3Vector, constant=unreal.LinearColor(0, -1, 0, 0))
     b.out(b.times(strand, b.node(unreal.MaterialExpressionTwoSidedSign)), Property.MP_NORMAL)
-    b.out(locks, Property.MP_OPACITY_MASK, "A")
+    # Strands blown past his own eyes thin out to a haze within a forearm's length of the camera.
+    inputs = []
+    for name in ("Cover", "Depth"):
+        pin = unreal.CustomInput()
+        pin.set_editor_property("input_name", name)
+        inputs.append(pin)
+    near = b.node(unreal.MaterialExpressionCustom, code=NEAR_HAIR, inputs=inputs, output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+    b.join(locks, near, "Cover", "A")
+    b.join(b.node(unreal.MaterialExpressionPixelDepth), near, "Depth")
+    b.out(near, Property.MP_OPACITY_MASK)
     made["Hair"] = b.done()
     make_chute()
     return made

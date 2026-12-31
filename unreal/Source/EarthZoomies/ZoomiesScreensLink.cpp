@@ -327,6 +327,7 @@ TArray<FZoomiesCredit> FZoomiesScreensLink::GetCredits()
 		{ Earth, LOCTEXT("Eox", "Satellite photos: EOxCloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2025), CC BY-NC-SA 4.0."), TEXT("https://cloudless.eox.at") },
 		{ Earth, LOCTEXT("Usgs", "Aerial photos of the United States: USDA and USGS, The National Map."), TEXT("https://www.usgs.gov/programs/national-geospatial-program/national-map") },
 		{ Earth, LOCTEXT("Heights", "Heights: Mapzen Terrain Tiles (USGS 3DEP, SRTM, GMTED2010, ETOPO1 and others). Seas: Natural Earth."), TEXT("https://github.com/tilezen/joerd/blob/master/docs/attribution.md") },
+		{ Earth, LOCTEXT("Kentucky", "The test area in Kentucky: aerial photos and laser scan by KyFromAbove, Commonwealth of Kentucky. Buildings and streets: Overture Maps Foundation, © OpenStreetMap contributors."), TEXT("https://kyfromabove.ky.gov") },
 		{ Earth, LOCTEXT("Marble", "The Earth on the welcome screen: NASA Blue Marble, from NASA EOSDIS GIBS."), TEXT("https://earthdata.nasa.gov/gibs") },
 		{ Earth, LOCTEXT("GoogleCredit", "With a Google Maps key: Google and its data providers, named on the picture while it shows."), FString() },
 		{ Things, LOCTEXT("Cars", "Parked cars: Generic passenger car pack by Comrade1280 and the CARLA simulator, both CC BY 4.0, changed for this game."), TEXT("https://creativecommons.org/licenses/by/4.0/") },

@@ -12,7 +12,6 @@ import { findCrowns, leafColour } from '../src/plants/photo-crowns.js'
 import { gatherSites, plantTrees, streetRows } from '../src/plants/planting.js'
 import { KIND, SPECIES, grownKind, heightOf, kindOf, measuredHeight, seedOf } from '../src/plants/species.js'
 import { ROAD_RADIUS, makeRoadClearance } from '../src/vegetation-sites.js'
-import { fillRings } from '../src/yards/outline.js'
 import { claimed } from './claims.js'
 import { latOf, load, ZOOM } from './load.js'
 import { Packer, addMesh } from './pack.js'
@@ -23,10 +22,37 @@ const EXTENT = 4096, MASK = 1024, MOST = 9000, STEEP = 1.5
 const URBAN = new Set(['commercial', 'industrial', 'retail', 'school', 'university', 'hospital', 'railway', 'garages', 'quarter', 'suburb', 'neighbourhood'])
 let flora
 
+/** Fills shapes that may lie over each other, each a list of rings with its holes. Returns how much of each pixel is covered, 0 to 255. */
+export function fillShapes(shapes, size) {
+  const ROWS = 4, cover = new Float32Array(size * size)
+  for (const rings of shapes) {
+    const crossings = new Map()
+    for (const ring of rings) for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      let [ax, ay] = ring[j], [bx, by] = ring[i]
+      if (ay > by) [ax, ay, bx, by] = [bx, by, ax, ay]
+      const last = Math.min(size * ROWS - 1, Math.ceil(by * ROWS - .5) - 1)
+      for (let row = Math.max(0, Math.ceil(ay * ROWS - .5)); row <= last; row++) {
+        const cut = ax + (bx - ax) * ((row + .5) / ROWS - ay) / (by - ay)
+        crossings.has(row) ? crossings.get(row).push(cut) : crossings.set(row, [cut])
+      }
+    }
+    for (const [row, cuts] of crossings) {
+      cuts.sort((a, b) => a - b)
+      const line = Math.floor(row / ROWS) * size
+      for (let k = 0; k + 1 < cuts.length; k += 2) {
+        const from = Math.max(0, cuts[k]), to = Math.min(size, cuts[k + 1])
+        for (let x = Math.floor(from); x < to; x++) cover[line + x] = Math.min(1, cover[line + x] + (Math.min(to, x + 1) - Math.max(from, x)) / ROWS)
+      }
+    }
+  }
+  return Uint8Array.from(cover, value => Math.round(value * 255))
+}
+
 /** Ground cover of a tile as masks from 0 to 255, north-west corner first. */
 function covers(layers, footprints) {
-  const rings = { roof: footprints, urban: [], wood: [], farm: [], grass: [], water: [] }
-  const add = (name, feature, layer) => { for (const ring of feature.loadGeometry()) rings[name].push(ring.map(({ x, y }) => [x / layer.extent * MASK, y / layer.extent * MASK])) }
+  // The street map gives some rivers twice, so each shape is filled by itself.
+  const shapes = { roof: footprints.map(ring => [ring]), urban: [], wood: [], farm: [], grass: [], water: [] }
+  const add = (name, feature, layer) => shapes[name].push(feature.loadGeometry().map(ring => ring.map(({ x, y }) => [x / layer.extent * MASK, y / layer.extent * MASK])))
   const each = (name, choose) => {
     const layer = layers[name]
     for (let i = 0; i < (layer?.length ?? 0); i++) {
@@ -38,7 +64,7 @@ function covers(layers, footprints) {
   each('landcover', ({ class: kind, subclass }) => kind === 'wood' ? 'wood' : kind === 'farmland' ? 'farm' : kind === 'grass' && !['scrub', 'heath'].includes(subclass) ? 'grass' : undefined)
   each('water', ({ intermittent, brunnel }) => !intermittent && brunnel !== 'tunnel' ? 'water' : undefined)
   each('transportation', () => 'roof')
-  return Object.fromEntries(Object.entries(rings).map(([name, list]) => [name, fillRings(list, MASK, MASK)]))
+  return Object.fromEntries(Object.entries(shapes).map(([name, list]) => [name, fillShapes(list, MASK)]))
 }
 
 /** The mean colour in small squares, as the satellite would see it. sheet: blue, green, red. */

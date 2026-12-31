@@ -1,0 +1,25 @@
+# ZoomiesSky
+
+The light of the whole outdoors: the sun's color, the light in the shade, clouds and their shadows, haze, exposure, and the finish of the picture.
+
+- `AZoomiesSky::Make` takes the sun, the sky's light and the air from `ZoomiesGlobe`, which places them. This plugin never talks to Cesium. It makes the clouds, a weak second light and the one post process volume of the outdoors. **Don't add another one, and don't set exposure elsewhere.**
+- `-NoSky` leaves all of it out. `ZoomiesGlobe::LightPlainly` then gives a plain sun, sky and exposure.
+- `zoomies.Sky` says how rich it may be: 0 no clouds, 1 plain, 2 normal, 3 rich. ZoomiesPace sets it with every look. It changes in flight and compiles nothing.
+- `zoomies.SkyTry Name Value [Name Value]` tries another number while the game runs. A wrong name lists them all. `Again` puts everything back. The numbers are `FLook` in `ZoomiesSky.h`.
+
+## Light
+
+Units are real: lux and candelas a square metre. The sun has 111,000 lux before the air, and the exposure stays between 13 and 14.5 EV.
+
+- **Light from below.** Unreal takes the lower half of the sky's light as an absolute brightness. It was .25, which is black, and that is why shade looked flat and blue. Sunlit ground has about 3,300.
+- **Across the street.** Sunlit walls light the ones in the shade. Without Lumen a weak light without shadows or shine stands in for that, from the side away from the sun.
+- Where Lumen runs (land made of finished models), both are off or turned down, or light would bounce twice.
+
+## Clouds
+
+Unreal's volumetric clouds, with a material and light of our own (`zoomiessky_setup.py`).
+
+- Heaps come from one picture of 26 km (`T_Sky_Heaps`), thinned and thickened over 208 km, and are eaten into by a cube of billows (`T_Sky_Billows`). `Tools/bake.py` makes both.
+- The material works out its light itself, with 2 to 4 looks towards the sun, and hands it over as a glow. Unreal's own way needs a sharp shadow map for the clouds alone. The shadow map here is only for the land, so it can be small.
+- They float 1,450 m above the ground of the place, 950 m deep, so the first fall from 2,400 m starts level with their tops. While he is in space they gather so that he falls through a gap with sun in it: `Tools/gap.py` found it.
+- Above 22 km they fade, and from 50 km there are none. They keep their places when the world's origin moves.

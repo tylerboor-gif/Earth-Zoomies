@@ -174,7 +174,7 @@ running() { ps -axo command 2>/dev/null | grep -v grep | grep -q "MacOS/UnrealEd
 
 # What was built from which package and with which Unreal, and what the setup scripts were made from.
 built_from() { cat "$home/package.txt" "$engine/Engine/Build/Build.version" | cksum; }
-made_from() { (cd "$home/Plugins" && cat Zoomies*/Content/Python/*_setup.py; find Zoomies*/Art -type f -exec wc -c {} + 2>/dev/null | sort) | cksum; }
+made_from() { (cd "$home/Plugins" && cat Zoomies*/Content/Python/*_setup.py; find Zoomies*/Art Zoomies*/Content/Place/*.zsm -type f -exec wc -c {} + 2>/dev/null | sort) | cksum; }
 built() { [ "$(built_from)" = "$(cat "$home/Saved/built.txt" 2>/dev/null)" ]; }
 made() { [ "$(made_from)" = "$(cat "$home/Saved/made.txt" 2>/dev/null)" ]; }
 
@@ -259,7 +259,7 @@ fi
 
 # ---- Materials, the flyer, music. When Unreal stops in one of them, the others are still made.
 if ! made || [ -s "$home/Saved/missing.txt" ]; then
-	say "2 of 3  Making the flyer, the materials and the music. Unreal compiles thousands of shaders here, so this can take" "        many minutes the first time."
+	say "2 of 3  Making the flyer, the materials, the music and the test area. Unreal compiles thousands of shaders here, so this can take" "        many minutes the first time."
 	# Unreal needs the graphics chip to compile a material. If that is what it can't do, the game compiles them itself later.
 	skip= try=1 draw=-AllowCommandletRendering
 	while :; do
@@ -284,7 +284,7 @@ if ! made || [ -s "$home/Saved/missing.txt" ]; then
 		say "        Some parts couldn't be made: $missing" "        The game opens without them, and the file for me will say why."
 	fi
 else
-	say "2 of 3  The flyer, the materials and the music are made already."
+	say "2 of 3  The flyer, the materials, the music and the test area are made already."
 fi
 fi
 
@@ -310,14 +310,14 @@ part_of() { # a log of the game
 			Break) echo Laser; break ;;
 			Sound) echo FlightSound; break ;;
 			World) echo Homes; break ;;
-			Flyer|Laser|Music|Pace|Terrain|Showcase) echo $name; break ;;
+			Flyer|Laser|Music|Pace|Terrain|Showcase|Sky) echo $name; break ;;
 		esac
 	done
 }
 called() { # a part, in words
 	case $1 in
 		Flyer) echo "the look of the flyer" ;; Laser) echo "the laser" ;; FlightSound) echo "the sound of flying" ;; Music) echo "the music" ;;
-		Homes) echo "the homes" ;; Pace) echo "the settings for speed" ;; Terrain) echo "the hills" ;; Showcase) echo "the test area" ;; *) echo "everything but the ground and flying" ;;
+		Homes) echo "the homes" ;; Pace) echo "the settings for speed" ;; Terrain) echo "the hills" ;; Showcase) echo "the test area" ;; Sky) echo "the clouds" ;; *) echo "everything but the ground and flying" ;;
 	esac
 }
 [ -n "$wonders" ] && without= || without=-NoWonders
@@ -340,7 +340,7 @@ while :; do
 		stop "The game closed by itself (code $code)." "Please send me this file, it says what happened:" "" "   $report"
 	fi
 	if [ -n "$part" ]; then without="$without -No$part" left="${left:+$left, }$(called $part)"
-	else without="-NoWonders -NoFlyer -NoLaser -NoFlightSound -NoMusic -NoHomes -NoPace -NoShowcase" left=$(called all); fi
+	else without="-NoWonders -NoFlyer -NoLaser -NoFlightSound -NoMusic -NoHomes -NoPace -NoShowcase -NoSky" left=$(called all); fi
 	try=$((try + 1))
 	say "        The game stopped. Opening it again without ${left}." "        If macOS or Unreal shows a window about the crash, you can close it."
 	[ -n "$window" ] || osascript -e "display notification \"Opening again without ${left}.\" with title \"Earth Zoomies\"" 2>/dev/null

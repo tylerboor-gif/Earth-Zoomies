@@ -14,6 +14,7 @@ Status, 2026-12-31: number 5 (48ee496) is the first that opened and flew on a Ma
 | `Plugins/ZoomiesFlyer` | The character: body, clothes, hair and moves. Its `Art/` folder is not in Git. |
 | `Plugins/ZoomiesLaser` | Laser eyes and everything that breaks. |
 | `Plugins/ZoomiesMusic` | The lofi jazz soundtrack. |
+| `Plugins/ZoomiesSky` | Sun, shade, clouds with their shadows, haze, exposure and the finish of the picture. |
 | `Plugins/ZoomiesSound` | Wind, booms, splashes, steps: the sounds of flying, made as they play. The laser brings its own. |
 | `Plugins/ZoomiesWonders` | The seven ancient wonders and the gates to them. Its `Art/` folder is not in Git: it comes in one pack for each wonder. |
 | `Plugins/ZoomiesPace` | Settings for the player's computer, stepping down when it gets slow, and what the log says about speed. |
