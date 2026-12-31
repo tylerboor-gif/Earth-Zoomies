@@ -2,21 +2,28 @@
 
 #include "Async/Async.h"
 #include "Cesium3DTilesetLoadFailureDetails.h"
+#include "CesiumCamera.h"
+#include "CesiumCameraManager.h"
 #include "CesiumCartographicPolygon.h"
 #include "CesiumGeoreference.h"
 #include "CesiumPolygonRasterOverlay.h"
 #include "CesiumSampleHeightResult.h"
 #include "CesiumSunSky.h"
 #include "CesiumUrlTemplateRasterOverlay.h"
-#include "Engine/PostProcessVolume.h"
+#include "Components/DirectionalLightComponent.h"
+#include "Components/SkyAtmosphereComponent.h"
+#include "Components/SkyLightComponent.h"
 #include "Engine/HitResult.h"
+#include "Engine/PostProcessVolume.h"
 #include "Engine/World.h"
 #include "GoogleKey.h"
+#include "Materials/MaterialInterface.h"
 #include "TimerManager.h"
 #include "ZoomiesCoreLog.h"
 #include "ZoomiesEarth.h"
 #include "ZoomiesGround.h"
 #include "ZoomiesPlaces.h"
+#include "ZoomiesStage.h"
 #include "ZoomiesTerrainSubsystem.h"
 #include "ZoomiesWork.h"
 
@@ -24,11 +31,12 @@
 
 namespace
 {
-	/** How far off the ground may be drawn, in pixels. The free ground has light tiles, and needs more of them to look like mountains. */
-	constexpr double GoogleError = 16.0;
-	constexpr double TerrainError = 8.0;
-	/** Seconds to wait for the homes at the landing spot before falling towards the bare ground. ZoomiesPlayer gives up after 45. */
+	/** How far off the ground may be drawn, in pixels. 8 would draw three times as many tiles, and looks nearly the same. */
+	constexpr double GroundError = 16.0;
+	/** Seconds to wait for the homes at the landing spot before falling towards the bare ground. ZoomiesTrip gives up after 45. */
 	constexpr double WaitForHomes = 40.0;
+	/** Metres above the ground from where the next place is loaded ahead: where the first fall begins. */
+	constexpr double PreviewHeight = 2400.0;
 	/**
 	 * Degrees, about 5 cm, that a hole reaches further. The homes' tiles have edges in common with Cesium's, and Cesium
 	 * only takes a tile away that lies wholly inside. Without this, half of them stay: unseen, but solid.
@@ -47,22 +55,38 @@ void AZoomiesGlobe::BeginPlay()
 
 	Sky = GetWorld()->SpawnActor<ACesiumSunSky>();
 	Sky->UseDaylightSavingTime = false;
-	Sky->Month = 6;
 	Sky->SolarTime = 16.5;
+	// The sky alone lights everything in the shade far too blue, and from below as if the ground were black.
+	Sky->SkyLight->SetLightColor(FLinearColor(1.0f, 0.93f, 0.84f));
+	Sky->SkyLight->bLowerHemisphereIsBlack = true;
+	Sky->SkyLight->SetLowerHemisphereColor(FLinearColor(0.25f, 0.22f, 0.19f));
+	// Seen from space the air has too few samples for its thin edge, and shows rings of dots.
+	Sky->SkyAtmosphere->TraceSampleCountScale = 4.0f;
+	Sky->SkyAtmosphere->MarkRenderStateDirty();
+	Sky->DirectionalLight->SetCascadeDistributionExponent(3.0f);
+	Sky->DirectionalLight->ContactShadowLength = 0.02f;
+	Sky->DirectionalLight->MarkRenderStateDirty();
+	LightUp(Earth->GetOrigin().Lon, Earth->GetOrigin().Lat);
 
-	APostProcessVolume* Picture = GetWorld()->SpawnActor<APostProcessVolume>();
+	Picture = GetWorld()->SpawnActor<APostProcessVolume>();
 	Picture->bUnbound = true;
 	FPostProcessSettings& Look = Picture->Settings;
-	// The sky's sun is as bright as the real one. Let the eye adapt within daylight only.
+	// The sky's sun is as bright as the real one. Grass and asphalt in it want about 14; less, and land turns white.
 	Look.bOverride_AutoExposureMinBrightness = true;
-	Look.AutoExposureMinBrightness = 10.0f;
+	Look.AutoExposureMinBrightness = 13.0f;
 	Look.bOverride_AutoExposureMaxBrightness = true;
-	Look.AutoExposureMaxBrightness = 15.0f;
+	Look.AutoExposureMaxBrightness = 14.5f;
+	Look.bOverride_AutoExposureBias = true;
+	Look.AutoExposureBias = 0.0f; // Unreal adds one stop of its own
+	Look.bOverride_LocalExposureHighlightContrastScale = true;
+	Look.LocalExposureHighlightContrastScale = 0.8f;
+	Look.bOverride_LocalExposureShadowContrastScale = true;
+	Look.LocalExposureShadowContrastScale = 0.8f;
 
 	FailureHandle = OnCesium3DTilesetLoadFailure.AddUObject(this, &AZoomiesGlobe::OnGroundFailed);
-	ReloadGround();
-
 	Places = UZoomiesPlaces::Get(this);
+	ReloadGround();
+	if (UZoomiesStage* Stage = UZoomiesStage::Get(this)) Stage->OnClaims.AddUObject(this, &AZoomiesGlobe::CutSoon);
 	if (!Places) return;
 	Places->OnTileReady.AddUObject(this, &AZoomiesGlobe::CutOut);
 	Places->OnTileGone.AddUObject(this, &AZoomiesGlobe::FillIn);
@@ -73,6 +97,7 @@ void AZoomiesGlobe::EndPlay(const EEndPlayReason::Type Reason)
 {
 	OnCesium3DTilesetLoadFailure.Remove(FailureHandle);
 	if (Earth) Earth->OnOriginMoved.RemoveAll(this);
+	if (UZoomiesStage* Stage = UZoomiesStage::Get(this)) Stage->OnClaims.RemoveAll(this);
 	if (Places)
 	{
 		Places->OnTileReady.RemoveAll(this);
@@ -84,15 +109,51 @@ void AZoomiesGlobe::EndPlay(const EEndPlayReason::Type Reason)
 void AZoomiesGlobe::GoTo(double Lon, double Lat)
 {
 	Earth->MoveOrigin(Lon, Lat);
+	LightUp(Lon, Lat);
+}
+
+void AZoomiesGlobe::LightUp(double Lon, double Lat)
+{
+	if (!Sky) return;
+	// Midsummer on either side of the equator, and in between the days between.
+	const FDateTime Day = FDateTime(2025, 6, 21) + FTimespan::FromDays(FMath::RoundToDouble(183.0 * FMath::SmoothStep(-8.0, 8.0, -Lat)));
+	Sky->Month = Day.GetMonth();
+	Sky->Day = Day.GetDay();
 	Sky->EstimateTimeZoneForLongitude(Lon);
-	// Photos depend on the country.
-	if (!bGoogle) LoadGround();
+}
+
+void AZoomiesGlobe::PrepareFor(double Lon, double Lat)
+{
+	Preview = FVector2D(Lon, Lat);
+	PlacePreview();
+}
+
+void AZoomiesGlobe::StopPreparing()
+{
+	Preview.Reset();
+	ACesiumCameraManager* Cameras = PreviewCamera >= 0 ? ACesiumCameraManager::GetDefaultCameraManager(this) : nullptr;
+	if (Cameras) Cameras->RemoveCamera(PreviewCamera);
+	PreviewCamera = -1;
+}
+
+void AZoomiesGlobe::PlacePreview()
+{
+	ACesiumCameraManager* Cameras = Preview ? ACesiumCameraManager::GetDefaultCameraManager(this) : nullptr;
+	if (!Cameras) return;
+	const double Lon = Preview->X, Lat = Preview->Y, Height = PreviewHeight + (Question.Bare ? *Question.Bare : 0.0);
+	const FVector At = Earth->GeoToWorld(Lon, Lat, Height), Up = Earth->UpAt(At);
+	const FVector Ahead = (Earth->GeoToWorld(Lon, Lat + (Lat > 0.0 ? -0.01 : 0.01), Height) - At).GetSafeNormal();
+	// Almost straight down. Quite straight down has no right and left.
+	const FCesiumCamera Eye(FVector2D(1280.0, 800.0), At, FRotationMatrix::MakeFromXZ(Ahead * 0.05 - Up, Ahead).Rotator(), 95.0);
+	if (PreviewCamera < 0) PreviewCamera = Cameras->AddCamera(Eye);
+	else Cameras->UpdateCamera(PreviewCamera, Eye);
 }
 
 void AZoomiesGlobe::FollowOrigin(const FTransform&)
 {
 	const Zoomies::FGeo& Origin = Earth->GetOrigin();
 	Georeference->SetOriginLongitudeLatitudeHeight(FVector(Origin.Lon, Origin.Lat, Origin.Height));
+	PlacePreview();
 }
 
 void AZoomiesGlobe::ReloadGround()
@@ -105,6 +166,7 @@ void AZoomiesGlobe::ReloadGround()
 void AZoomiesGlobe::LoadGround()
 {
 	if (Ground) Ground->Destroy();
+	Cutter = nullptr; // it went with the ground
 
 	const FString Key = bGoogleFailed ? FString() : GoogleKey::Load();
 	bGoogle = !Key.IsEmpty();
@@ -115,6 +177,10 @@ void AZoomiesGlobe::LoadGround()
 	SetHurry(bHurrying);
 	Ground->SetCreatePhysicsMeshes(true);
 	Ground->BodyInstance.SetCollisionProfileName(TEXT("BlockAll"));
+	const UZoomiesTerrain* Terrain = UZoomiesTerrain::Get(this);
+	const bool bReal = !bGoogle && !bSmooth && Terrain && !Terrain->GetUrl().IsEmpty();
+	// Its photos carry the water in a fourth channel, which only this material understands.
+	UMaterialInterface* Skin = bReal ? LoadObject<UMaterialInterface>(nullptr, TEXT("/ZoomiesTerrain/Materials/M_RealGround.M_RealGround"), nullptr, LOAD_Quiet | LOAD_NoWarn) : nullptr;
 	if (bGoogle)
 	{
 		Ground->SetTilesetSource(ETilesetSource::FromUrl);
@@ -125,19 +191,25 @@ void AZoomiesGlobe::LoadGround()
 		Ground->ShowCreditsOnScreen = true;
 		Ground->MaximumCachedBytes = 1024LL * 1024 * 1024;
 	}
-	else if (const UZoomiesTerrain* Terrain = UZoomiesTerrain::Get(this); Terrain && !Terrain->GetUrl().IsEmpty() && !bSmooth)
-	{
-		Ground->SetTilesetSource(ETilesetSource::FromUrl);
-		Ground->SetUrl(Terrain->GetUrl());
-	}
 	else
 	{
-		Ground->SetTilesetSource(ETilesetSource::FromEllipsoid);
+		// Small tiles from this computer: more at once, and none that nobody looks at.
+		Ground->PreloadSiblings = false;
+		Ground->MaximumSimultaneousTileLoads = 40;
+		Ground->MaximumCachedBytes = 512LL * 1024 * 1024;
+		Ground->SetTilesetSource(bReal ? ETilesetSource::FromUrl : ETilesetSource::FromEllipsoid);
+		if (bReal) Ground->SetUrl(Terrain->GetUrl());
+		if (Skin) Ground->SetMaterial(Skin);
 	}
 	Ground->FinishSpawning(FTransform::Identity);
-	if (!bGoogle) AddPhotos();
-	Cutter = nullptr;
+	if (Skin) AddPhoto(Terrain->GetPhotoUrl(), 15);
+	// Cesium counts rows from the south, this service from the north.
+	else if (!bGoogle) AddPhoto(TEXT("https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2025/default/WGS84/{z}/{reverseY}/{x}.jpg"), 13);
+	SetShown(bShown);
+	ChooseHomes();
 	Cut();
+	// Whoever waits for a height asked the ground that has just gone.
+	if (Question.Done) AskHeight();
 
 	GetWorldTimerManager().SetTimer(Telling, FTimerDelegate::CreateWeakLambda(this, [this]
 	{
@@ -146,71 +218,97 @@ void AZoomiesGlobe::LoadGround()
 	}), 20.0f, false);
 }
 
+void AZoomiesGlobe::SetOwnHomes(bool bOwn)
+{
+	if (bOwnHomes == bOwn) return;
+	bOwnHomes = bOwn;
+	ChooseHomes();
+}
+
+void AZoomiesGlobe::ChooseHomes()
+{
+	if (Places) Places->SetWanted(HasOwnHomes());
+}
+
 void AZoomiesGlobe::FindHeight(double Lon, double Lat, TFunction<void(TOptional<double>)> Done)
 {
-	if (!bGoogle)
+	Question = { Lon, Lat, MoveTemp(Done) };
+	AskHeight();
+}
+
+void AZoomiesGlobe::AskHeight()
+{
+	const int32 This = ++Asked;
+	Question.Bare.Reset();
+	Question.Until = GetWorld()->GetRealTimeSeconds() + (HasOwnHomes() ? WaitForHomes : 15.0);
+	const TWeakObjectPtr<AZoomiesGlobe> Weak(this);
+	if (const UZoomiesTerrain* Terrain = UZoomiesTerrain::Get(this))
 	{
-		const TSharedRef<TOptional<double>> Bare = MakeShared<TOptional<double>>();
-		if (const UZoomiesTerrain* Terrain = UZoomiesTerrain::Get(this)) Terrain->FindHeight(Lon, Lat, [Bare](double Height) { *Bare = Height; });
-		WaitForGround(Lon, Lat, GetWorld()->GetRealTimeSeconds() + WaitForHomes, Bare, MoveTemp(Done));
-		return;
-	}
-	Ground->SampleHeightMostDetailed({ FVector(Lon, Lat, 0.0) }, FCesiumSampleHeightMostDetailedCallback::CreateLambda(
-		[Done](ACesium3DTileset*, const TArray<FCesiumSampleHeightResult>& Results, const TArray<FString>&)
+		Terrain->FindHeight(Question.Lon, Question.Lat, [Weak, This](double Height)
 		{
-			TOptional<double> Height;
-			if (!Results.IsEmpty() && Results[0].SampleSuccess) Height = Results[0].LongitudeLatitudeHeight.Z;
+			if (!Weak.IsValid() || Weak->Asked != This) return;
+			Weak->Question.Bare = Height;
+			Weak->PlacePreview();
+		});
+	}
+	if (!HasOwnHomes()) AskGoogle();
+	GetWorldTimerManager().SetTimer(Looking, this, &AZoomiesGlobe::LookForHomes, 0.25f, true);
+}
+
+void AZoomiesGlobe::AskGoogle()
+{
+	Ground->SampleHeightMostDetailed({ FVector(Question.Lon, Question.Lat, 0.0) }, FCesiumSampleHeightMostDetailedCallback::CreateLambda(
+		[Weak = TWeakObjectPtr<AZoomiesGlobe>(this), This = Asked](ACesium3DTileset*, const TArray<FCesiumSampleHeightResult>& Results, const TArray<FString>&)
+		{
+			if (Results.IsEmpty() || !Results[0].SampleSuccess) return;
 			// Cesium does not promise which thread this is.
-			AsyncTask(ENamedThreads::GameThread, [Done, Height] { Done(Height); });
+			AsyncTask(ENamedThreads::GameThread, [Weak, This, Height = Results[0].LongitudeLatitudeHeight.Z]
+			{
+				if (Weak.IsValid() && Weak->Asked == This) Weak->AnswerHeight(Height);
+			});
 		}));
 }
 
-void AZoomiesGlobe::WaitForGround(double Lon, double Lat, double Until, TSharedRef<TOptional<double>> Bare, TFunction<void(TOptional<double>)> Done)
+void AZoomiesGlobe::LookForHomes()
 {
-	const TWeakObjectPtr<AZoomiesGlobe> Weak(this);
-	FTimerHandle Next;
-	GetWorldTimerManager().SetTimer(Next, FTimerDelegate::CreateLambda([Weak, Lon, Lat, Until, Bare, Done]
+	FHitResult Hit;
+	if (HasOwnHomes() && Places && Places->GetReadiness(Question.Lon, Question.Lat) >= 1.0f && Earth->FindGround(Earth->GeoToWorld(Question.Lon, Question.Lat, 10000.0), Hit))
 	{
-		if (!Weak.IsValid()) return;
-		FHitResult Hit;
-		const UZoomiesEarth* On = Weak->Earth;
-		if (Weak->Places && Weak->Places->GetReadiness(Lon, Lat) >= 1.0f && On->FindGround(On->GeoToWorld(Lon, Lat, 10000.0), Hit))
-		{
-			Done(On->WorldToGeo(Hit.ImpactPoint).Height);
-			return;
-		}
-		if (Bare->IsSet() && Weak->GetWorld()->GetRealTimeSeconds() > Until)
-		{
-			Done(*Bare);
-			return;
-		}
-		Weak->WaitForGround(Lon, Lat, Until, Bare, Done);
-	}), 0.25f, false);
+		AnswerHeight(Earth->WorldToGeo(Hit.ImpactPoint).Height);
+	}
+	else if (Question.Bare && GetWorld()->GetRealTimeSeconds() > Question.Until)
+	{
+		AnswerHeight(Question.Bare);
+	}
 }
 
-void AZoomiesGlobe::AddPhotos()
+void AZoomiesGlobe::AnswerHeight(TOptional<double> Height)
 {
-	const auto Add = [this](const TCHAR* Name, const TCHAR* Layer, const TCHAR* Url, ECesiumUrlTemplateRasterOverlayProjection Projection, int32 Deepest)
-	{
-		UCesiumUrlTemplateRasterOverlay* Photos = NewObject<UCesiumUrlTemplateRasterOverlay>(Ground, Name);
-		Photos->MaterialLayerKey = Layer;
-		Photos->TemplateUrl = Url;
-		Photos->Projection = Projection;
-		Photos->MaximumLevel = Deepest;
-		Photos->RegisterComponent();
-		Photos->Activate(false);
-		Photos->AddToTileset();
-	};
-	// Cesium counts rows from the south; both services count from the north, hence reverseY.
-	Add(TEXT("World"), TEXT("Overlay0"), TEXT("https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2025/default/WGS84/{z}/{reverseY}/{x}.jpg"),
-		ECesiumUrlTemplateRasterOverlayProjection::Geographic, 13);
+	++Asked;
+	GetWorldTimerManager().ClearTimer(Looking);
+	const TFunction<void(TOptional<double>)> Done = MoveTemp(Question.Done);
+	Question.Done = nullptr;
+	if (Done) Done(Height);
+}
 
-	const Zoomies::FGeo& At = Earth->GetOrigin();
-	if (At.Lat > 24.5 && At.Lat < 49.0 && At.Lon > -124.8 && At.Lon < -66.9)
-	{
-		Add(TEXT("America"), TEXT("Overlay1"), TEXT("https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{reverseY}/{x}"),
-			ECesiumUrlTemplateRasterOverlayProjection::WebMercator, 16);
-	}
+double AZoomiesGlobe::GuessHeight(const FVector& World) const
+{
+	FHitResult Hit;
+	if (Earth->FindGround(World, Hit)) return Earth->WorldToGeo(Hit.ImpactPoint).Height;
+	const Zoomies::FGeo At = Earth->WorldToGeo(World);
+	return Earth->SeaLevelAt(At.Lon, At.Lat);
+}
+
+void AZoomiesGlobe::AddPhoto(const FString& Url, int32 Deepest)
+{
+	UCesiumUrlTemplateRasterOverlay* Photos = NewObject<UCesiumUrlTemplateRasterOverlay>(Ground, TEXT("World"));
+	Photos->MaterialLayerKey = TEXT("Overlay0");
+	Photos->TemplateUrl = Url;
+	Photos->Projection = ECesiumUrlTemplateRasterOverlayProjection::Geographic;
+	Photos->MaximumLevel = Deepest;
+	Photos->RegisterComponent();
+	Photos->Activate(false);
+	Photos->AddToTileset();
 }
 
 void AZoomiesGlobe::CutOut(FIntPoint Tile, const TArray<FVector2D>& Corners)
@@ -234,7 +332,12 @@ void AZoomiesGlobe::CutSoon()
 
 void AZoomiesGlobe::Cut()
 {
-	if (!Ground || (Cuts.IsEmpty() && !Cutter)) return;
+	TArray<TArray<FVector2D>> Wanted;
+	if (const UZoomiesStage* Stage = UZoomiesStage::Get(this))
+	{
+		for (const FZoomiesClaim& Claim : Stage->GetClaims()) if (Claim.bGround && Claim.Corners.Num() > 2) Wanted.Add(Claim.Corners);
+	}
+	if (!Ground || (Cuts.IsEmpty() && Wanted.IsEmpty() && !Cutter)) return;
 	FZoomiesWork Doing(TEXT("cutting the globe"));
 	const bool bNew = !Cutter;
 	// Without a name: the last one may still be on its way out, and two of the same name stop Unreal.
@@ -242,7 +345,7 @@ void AZoomiesGlobe::Cut()
 	Cutter->Polygons.Reset();
 	for (ACesiumCartographicPolygon* Hole : Holes) if (IsValid(Hole)) Hole->Destroy();
 	Holes.Reset();
-	if (Cuts.IsEmpty())
+	if (Cuts.IsEmpty() && Wanted.IsEmpty())
 	{
 		Cutter->DestroyComponent();
 		Cutter = nullptr;
@@ -258,10 +361,15 @@ void AZoomiesGlobe::Cut()
 		while (Cuts.Contains(Last + FIntPoint(0, 1))) ++Last.Y;
 		const TArray<FVector2D>& Bottom = Cuts[Last];
 		const double West = Top[0].X - Margin, East = Top[1].X + Margin, North = Top[0].Y + Margin, South = Bottom[2].Y - Margin;
+		Wanted.Add({ { West, North }, { East, North }, { East, South }, { West, South } });
+	}
+	for (const TArray<FVector2D>& Corners : Wanted)
+	{
 		ACesiumCartographicPolygon* Hole = GetWorld()->SpawnActor<ACesiumCartographicPolygon>();
 		if (!Hole) continue;
-		Hole->SetPolygonPoints(ECesiumCoordinateReferenceSystem::LongitudeLatitudeHeight,
-			{ FVector(West, North, 0.0), FVector(East, North, 0.0), FVector(East, South, 0.0), FVector(West, South, 0.0) });
+		TArray<FVector> Points;
+		for (const FVector2D& Corner : Corners) Points.Emplace(Corner, 0.0);
+		Hole->SetPolygonPoints(ECesiumCoordinateReferenceSystem::LongitudeLatitudeHeight, Points);
 		Holes.Add(Hole);
 		Cutter->Polygons.Add(Hole);
 	}
@@ -275,7 +383,10 @@ void AZoomiesGlobe::Cut()
 
 void AZoomiesGlobe::SetShown(bool bShow)
 {
+	bShown = bShow;
 	if (Sky) Sky->SetActorHiddenInGame(!bShow);
+	// A wonder brings its own picture.
+	if (Picture) Picture->bEnabled = bShow;
 	if (!Ground) return;
 	Ground->SetActorHiddenInGame(!bShow);
 	Ground->SuspendUpdate = !bShow;
@@ -284,7 +395,7 @@ void AZoomiesGlobe::SetShown(bool bShow)
 void AZoomiesGlobe::SetCoarseness(double Times)
 {
 	Coarseness = Times;
-	if (Ground) Ground->SetMaximumScreenSpaceError((bGoogle ? GoogleError : TerrainError) * Times);
+	if (Ground) Ground->SetMaximumScreenSpaceError(GroundError * Times);
 }
 
 void AZoomiesGlobe::SetHurry(bool bHurry)

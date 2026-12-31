@@ -321,7 +321,7 @@ namespace ZoomiesTerrain
 	std::string LayerJson()
 	{
 		std::string Json = R"({"tilejson":"2.1.0","name":"Earth Zoomies terrain","version":"1.0.0","format":"quantized-mesh-1.0","scheme":"tms","projection":"EPSG:4326","bounds":[-180,-90,180,90],)"
-			R"("extensions":["octvertexnormals"],"attribution":"Terrain: Mapzen, USGS 3DEP, SRTM, GMTED2010, ETOPO1 and others","tiles":["{z}/{x}/{y}.terrain"],"available":[)";
+			R"("extensions":["octvertexnormals"],"tiles":["{z}/{x}/{y}.terrain"],"available":[)";
 		for (int Level = 0; Level <= DeepestLevel; ++Level)
 		{
 			if (Level) Json += ',';
