@@ -31,7 +31,7 @@ if __name__=='__main__':
         G=pickle.load(open(O+'ground_tiles.pkl','rb')); M=[]; gg=[]
         for (i,j),g in sorted(G.items()):
             c=pack.TE@np.array([-512+64*i+32,512-64*j-32.]); 
-            for kind,names,fl in (('ground',('soil','asphalt','concrete'),('nanite','solid','precise')),('water',('water','pool'),('nofield',))):
+            for kind,names,fl in (('ground',('soil','asphalt','concrete','paint'),('nanite','solid','precise')),('water',('water','pool'),('nofield',))):
                 q={s:dict(e,p=e['p']-np.array([0,0,ALT],np.float32)) for s,e in g.items() if s in names and len(e['t'])}
                 if not q: continue
                 for e in q.values():
