@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url)), ROOT = join(HERE, '../..')
-export const SCRIPTS = join(ROOT, 'unreal/Plugins/ZoomiesWorld/Content/Place')
+export const SCRIPTS = process.env.SCRIPTS ?? join(ROOT, 'unreal/Plugins/ZoomiesWorld/Content/Place')
 
 export function blocksOf(bytes) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), blocks = []

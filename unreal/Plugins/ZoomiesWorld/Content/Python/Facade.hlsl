@@ -490,6 +490,8 @@ if (Inside > 0.003f)
 	// Each pane hangs a little differently, so a tower never mirrors one smooth picture.
 	float2 Tilt = (float2(Z.Dice(Cell + 5.0f), Z.Dice(Cell + 11.0f)) - 0.5f) * (Coated2 || Wide ? 0.009f : 0.03f) + (Z.Cloud(Spot * 0.8f + Seed * 9.0f) - 0.5f) * 0.012f * Near;
 	float3 Mirror = normalize(float3(Tilt, 1.0f)), Bounce = reflect(-Eye, Mirror);
+	// The glass of offices is coated.
+	if (Coated > 0.16f) Coated += 0.20f;
 	float Glance = pow(1.0f - saturate(dot(Mirror, Eye)), 5.0f), Share = lerp(Coated, 1.0f, Glance * 0.92f);
 	// What stands across the street hides the sky from the glass: a row of buildings with windows of their own.
 	float Ahead = 26.0f / max(Bounce.z, 0.04f), Up2 = (Ground ? Height : UV.y * High + 5.0f) + Bounce.y * Ahead, Along = Spot.x + Bounce.x * Ahead, Plot = floor(Along / 23.0f);
@@ -504,16 +506,19 @@ if (Inside > 0.003f)
 	float3 OtherLight = Sunlight * (max(-Facing, 0.0f) * lerp(0.25f, 1.0f, smoothstep(0.15f, 0.7f, Up2 / Roof + (Z.Dice(float2(Plot, 21.0f)) - 0.5f) * 0.5f)) * 0.9f + float3(0.27f, 0.33f, 0.43f)) * 0.3183f;
 	Other = lerp(Other, float3(0.10f, 0.105f, 0.11f), 1.0f - smoothstep(-1.0f, 1.0f, Up2));
 	float3 Mirrored = Other * OtherLight;
-	// From high up a pane shows the town below, over the roofs across the street, and paler with distance.
-	if (Bounce.y < -0.01f && Up2 > Roof - Blur)
+	// From high up a pane shows the town below, over the roofs across the street, and paler with distance. Unreal's own reflection
+	// has nothing below the horizon, so this fades into it a little above.
+	if (Bounce.y < 0.10f && Up2 > Roof - Blur)
 	{
-		float Far = max(Up2 - Roof * 0.4f + 26.0f, 5.0f) / -Bounce.y;
+		float Far = max(Up2 - Roof * 0.4f + 26.0f, 5.0f) / max(-Bounce.y, 0.004f), Under = 1.0f - smoothstep(0.03f, 0.10f, Bounce.y);
 		float2 Land = float2(Along + Bounce.x * Far, Far) / 31.0f;
 		float Spread = clamp(Fine * Far * 0.02f + 0.02f, 0.02f, 0.9f);
 		float Lot = lerp(Z.Dice(floor(Land)), 0.5f, saturate(Spread * 1.4f)), Alley = smoothstep(0.42f, 0.42f + Spread * 0.3f + 0.05f, max(abs(frac(Land.x) - 0.5f), abs(frac(Land.y) - 0.5f)));
 		float3 Town = Sunlight * 0.3183f * lerp(lerp(float3(0.10f, 0.10f, 0.105f), float3(0.50f, 0.47f, 0.43f), Lot), float3(0.08f, 0.09f, 0.11f), Alley * 0.8f) * 0.85f;
-		Mirrored = lerp(Mirrored, lerp(Town, Sunlight * float3(0.135f, 0.195f, 0.285f), 1.0f - exp(-Far / 420.0f)), 1.0f - Built);
-		Built = 1.0f;
+		float3 Haze = dot(Horizon, float3(1.0f, 1.0f, 1.0f)) > 0.0f ? Horizon : Sunlight * float3(0.057f, 0.078f, 0.095f);
+		float Whole = Built + (1.0f - Built) * Under;
+		Mirrored = lerp(Mirrored, lerp(Town, Haze, 1.0f - exp(-Far / 420.0f)), 1.0f - Built / max(Whole, 0.001f));
+		Built = Whole;
 	}
 
 	float3 BackPaint = Z.Linear(lerp(Frame, Spandrel, Panel * step(0.01f, Infill)));
@@ -524,7 +529,7 @@ if (Inside > 0.003f)
 	float3 PaneColour = Through;
 	Glow = Mirrored * Coat * Share * Built * Gloss * (1.0f - Reveal) * Inside;
 	// The sky itself comes from Unreal's own reflection. Coated glass gives it back like a dull metal.
-	float Metallic2 = saturate((Coated - 0.07f) * 3.4f) * (1.0f - Built);
+	float Metallic2 = saturate((Coated - 0.07f) * 4.0f) * (1.0f - Built);
 	PaneColour = lerp(PaneColour, Coat * max(Coated * 1.25f, 0.16f), Metallic2);
 
 	float3 InColour = lerp(BackPaint * Dim, PaneColour * lerp(1.0f, Dim, 0.35f), Gloss);
