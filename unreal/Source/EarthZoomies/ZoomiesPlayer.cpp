@@ -14,6 +14,7 @@
 #include "ZoomiesDisplay.h"
 #include "ZoomiesFlightComponent.h"
 #include "ZoomiesFlyer.h"
+#include "ZoomiesGlobe.h"
 #include "ZoomiesInput.h"
 #include "ZoomiesPace.h"
 #include "ZoomiesScreensLink.h"
@@ -26,6 +27,7 @@
 namespace
 {
 	const FName FullScreen(TEXT("FullScreen"));
+	const FName Buildings(TEXT("Buildings")); // choice: 0 Google's, 1 our own
 	constexpr float MeltSeconds = 0.35f;
 
 	FKey KeyOf(const UZoomiesInput& Input, FName Action)
@@ -64,6 +66,7 @@ void AZoomiesPlayer::BeginPlay()
 	{
 		Settings->OnChanged.AddUObject(this, &AZoomiesPlayer::Follow);
 		if (Settings->Find(FullScreen) && Settings->IsOn(FullScreen)) Follow(FullScreen);
+		if (Settings->Find(Buildings)) Follow(Buildings);
 	}
 	GetWorld()->GetGameViewport()->AddViewportWidgetContent(Display->GetWidget(), 1);
 	Open(EZoomiesPage::Welcome);
@@ -234,6 +237,7 @@ void AZoomiesPlayer::ForgetHints()
 
 void AZoomiesPlayer::Follow(FName Setting)
 {
+	if (Setting == Buildings && Trip->GetGlobe()) Trip->GetGlobe()->SetOwnHomes(UZoomiesSettings::Get(this)->GetChoice(Buildings) == 1);
 	UGameUserSettings* Window = GEngine ? GEngine->GetGameUserSettings() : nullptr;
 	if (Setting != FullScreen || !Window) return;
 	const bool bFull = UZoomiesSettings::Get(this)->IsOn(FullScreen);

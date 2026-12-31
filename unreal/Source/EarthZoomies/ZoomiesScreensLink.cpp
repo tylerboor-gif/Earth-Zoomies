@@ -187,8 +187,11 @@ TArray<FZoomiesSettingRow> FZoomiesScreensLink::GetSettings()
 	if (!All) return Rows;
 	const TWeakObjectPtr<UZoomiesSettings> Weak(All);
 	FText PictureGroup;
+	const AZoomiesGlobe* Earth = Player.IsValid() ? Player->GetTravel()->GetGlobe() : nullptr;
 	for (const FZoomiesSetting& Setting : All->GetAll())
 	{
+		// Without Google's there is nothing to choose.
+		if (Setting.Name == TEXT("Buildings") && !(Earth && Earth->HasGoogle())) continue;
 		FZoomiesSettingRow& Row = Rows.AddDefaulted_GetRef();
 		const FName Name = Setting.Name;
 		Row.Group = Setting.Group;
