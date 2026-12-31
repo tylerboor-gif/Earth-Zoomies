@@ -50,6 +50,9 @@ public:
 	enum class EPhase : uint8 { Free, Ready, Loose, Settled, Sinking };
 
 	void Free();
+	// It belongs to a pool that keeps using it, so the engine must not destroy it when it falls out of the world.
+	virtual void FellOutOfWorld(const UDamageType& DamageType) override { Free(); }
+	virtual void OutsideWorldBounds() override { Free(); }
 	void Let(const FVector& Velocity, const FVector& Spin);
 	/** Returns true in the frame in which it lands hard. */
 	bool Step(float DeltaTime);

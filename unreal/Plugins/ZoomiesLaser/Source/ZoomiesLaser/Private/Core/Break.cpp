@@ -681,6 +681,7 @@ void Building::shatter(V3 at, float reach, Result& out)
 {
 	for (Block& b : pieces)
 	{
+		if (b.soup.empty()) continue;
 		if (length(V3{std::clamp(at.x, b.lo.x, b.hi.x), std::clamp(at.y, b.lo.y, b.hi.y), std::clamp(at.z, b.lo.z, b.hi.z)} - at) > reach) continue;
 		const size_t was = b.soup.size();
 		b.soup.erase(std::remove_if(b.soup.begin(), b.soup.end(), [&](const Tri& t) {

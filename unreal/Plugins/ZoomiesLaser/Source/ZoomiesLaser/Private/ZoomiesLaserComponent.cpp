@@ -270,7 +270,7 @@ void UZoomiesLaserComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	ImpactLight->SetIntensity(bHit ? 100000.f * Glow * (0.8f + 0.2f * FMath::Sin(Time * 57.f)) : 0.f);
 
 	const bool bBurning = bOn && bHit && !bPaused;
-	if (Sizzle && bBurning != Sizzle->IsPlaying())
+	if (Sizzle && Sizzle->Sound && bBurning != Sizzle->IsPlaying())
 	{
 		bBurning ? Sizzle->FadeIn(0.05f, 0.5f) : Sizzle->Stop();
 	}
