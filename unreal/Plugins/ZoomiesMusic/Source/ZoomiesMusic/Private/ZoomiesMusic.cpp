@@ -11,6 +11,8 @@
 #include "HAL/PlatformTime.h"
 #include "Kismet/GameplayStatics.h"
 #include "Logging/LogMacros.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Misc/PackageName.h"
 #include "Sound/SoundBase.h"
 #include "UObject/SoftObjectPath.h"
@@ -46,6 +48,11 @@ UZoomiesMusic* UZoomiesMusic::Get(const UObject* WorldContext)
 	const UWorld* World = GEngine ? GEngine->GetWorldFromContextObject(WorldContext, EGetWorldErrorMode::ReturnNull) : nullptr;
 	const UGameInstance* Game = World ? World->GetGameInstance() : nullptr;
 	return Game ? Game->GetSubsystem<UZoomiesMusic>() : nullptr;
+}
+
+bool UZoomiesMusic::ShouldCreateSubsystem(UObject* Outer) const
+{
+	return Super::ShouldCreateSubsystem(Outer) && !FParse::Param(FCommandLine::Get(), TEXT("NoMusic"));
 }
 
 void UZoomiesMusic::Initialize(FSubsystemCollectionBase& Collection)

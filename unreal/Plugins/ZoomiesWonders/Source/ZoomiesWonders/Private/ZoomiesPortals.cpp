@@ -7,6 +7,8 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "Materials/MaterialInterface.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Misc/PackageName.h"
 #include "WonderGate.h"
 #include "WonderList.h"
@@ -69,7 +71,7 @@ UZoomiesPortals* UZoomiesPortals::Get(const UObject* WorldContext)
 bool UZoomiesPortals::ShouldCreateSubsystem(UObject* Outer) const
 {
 	const UWorld* World = Cast<UWorld>(Outer);
-	return Super::ShouldCreateSubsystem(Outer) && World && World->IsGameWorld();
+	return Super::ShouldCreateSubsystem(Outer) && World && World->IsGameWorld() && !FParse::Param(FCommandLine::Get(), TEXT("NoWonders"));
 }
 
 TStatId UZoomiesPortals::GetStatId() const { RETURN_QUICK_DECLARE_CYCLE_STAT(UZoomiesPortals, STATGROUP_Tickables); }

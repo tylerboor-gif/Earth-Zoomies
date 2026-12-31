@@ -11,6 +11,8 @@
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Interfaces/IPluginManager.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Guid.h"
 #include "Misc/Paths.h"
@@ -44,7 +46,7 @@ UZoomiesTerrain* UZoomiesTerrain::Get(const UObject* WorldContext)
 
 bool UZoomiesTerrain::DoesSupportWorldType(const EWorldType::Type Type) const
 {
-	return Type == EWorldType::Game || Type == EWorldType::PIE;
+	return (Type == EWorldType::Game || Type == EWorldType::PIE) && !FParse::Param(FCommandLine::Get(), TEXT("NoTerrain"));
 }
 
 void UZoomiesTerrain::Initialize(FSubsystemCollectionBase& Collection)

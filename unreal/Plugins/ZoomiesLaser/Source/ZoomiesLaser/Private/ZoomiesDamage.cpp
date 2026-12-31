@@ -8,6 +8,8 @@
 #include "Engine/OverlapResult.h"
 #include "HAL/PlatformTime.h"
 #include "Materials/MaterialInterface.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Modules/ModuleManager.h"
 #include "ZoomiesActors.h"
 #include "ZoomiesEarth.h"
@@ -150,7 +152,7 @@ UZoomiesDamage* UZoomiesDamage::Get(const UObject* WorldContext)
 
 bool UZoomiesDamage::DoesSupportWorldType(const EWorldType::Type WorldType) const
 {
-	return WorldType == EWorldType::Game || WorldType == EWorldType::PIE;
+	return (WorldType == EWorldType::Game || WorldType == EWorldType::PIE) && !FParse::Param(FCommandLine::Get(), TEXT("NoLaser"));
 }
 
 TStatId UZoomiesDamage::GetStatId() const

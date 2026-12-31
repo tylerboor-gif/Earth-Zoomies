@@ -25,6 +25,7 @@ public:
 	/** Null where no game is running. */
 	static UZoomiesMusic* Get(const UObject* WorldContext);
 
+	virtual bool ShouldCreateSubsystem(UObject* Outer) const override;
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 	virtual void Deinitialize() override;
 

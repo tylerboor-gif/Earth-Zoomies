@@ -4,6 +4,8 @@
 #include "Components/CapsuleComponent.h"
 #include "Engine/GameInstance.h"
 #include "EnhancedInputComponent.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "ZoomiesCharacterComponent.h"
 #include "ZoomiesChaseCameraComponent.h"
 #include "ZoomiesCoreLog.h"
@@ -42,6 +44,14 @@ AZoomiesFlyer::AZoomiesFlyer()
 
 void AZoomiesFlyer::BeginPlay()
 {
+	// start.sh leaves a part out when the game stopped in it before. One that isn't registered never begins, and does nothing.
+	const TPair<const TCHAR*, UActorComponent*> Parts[] = { { TEXT("NoFlyer"), Character }, { TEXT("NoLaser"), Laser }, { TEXT("NoFlightSound"), Sound } };
+	for (const auto& [Switch, Part] : Parts)
+	{
+		if (!FParse::Param(FCommandLine::Get(), Switch)) continue;
+		UE_LOG(LogZoomies, Warning, TEXT("%s is left out."), *Part->GetName());
+		Part->UnregisterComponent();
+	}
 	Super::BeginPlay();
 	Earth = UZoomiesEarth::Get(this);
 	Earth->OnOriginMoved.AddUObject(this, &AZoomiesFlyer::FollowOrigin);

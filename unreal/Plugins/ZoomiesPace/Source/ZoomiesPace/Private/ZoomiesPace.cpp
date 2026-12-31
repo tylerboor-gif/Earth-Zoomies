@@ -6,6 +6,8 @@
 #include "Engine/World.h"
 #include "HAL/PlatformMemory.h"
 #include "Misc/App.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/Paths.h"
 #include "../Core/Pace.h"
@@ -129,7 +131,7 @@ UZoomiesPace* UZoomiesPace::Get(const UObject* WorldContext)
 bool UZoomiesPace::ShouldCreateSubsystem(UObject* Outer) const
 {
 	const UWorld* World = Cast<UWorld>(Outer);
-	return World && World->IsGameWorld() && !IsRunningCommandlet() && !IsRunningDedicatedServer() && Super::ShouldCreateSubsystem(Outer);
+	return World && World->IsGameWorld() && !FParse::Param(FCommandLine::Get(), TEXT("NoPace")) && !IsRunningCommandlet() && !IsRunningDedicatedServer() && Super::ShouldCreateSubsystem(Outer);
 }
 
 TStatId UZoomiesPace::GetStatId() const
