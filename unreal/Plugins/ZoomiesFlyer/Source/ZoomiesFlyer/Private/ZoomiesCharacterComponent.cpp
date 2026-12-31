@@ -197,12 +197,13 @@ void UZoomiesCharacterComponent::TickComponent(float DeltaTime, ELevelTick TickT
 	Hair->bAfoot = State.Move == EZoomiesMove::Ground;
 	Pants->Velocity = Velocity;
 	Pants->Up = Up;
-	Pants->Clearance = State.Clearance;
 	// At the surface his head is out of the water.
 	const double Soaking = 1.0 - FMath::Exp(-4.0 * DeltaTime);
-	const bool bUnder = Now.doing == flyermodel::Doing::Underwater;
+	const bool bUnder = Now.doing == flyermodel::Doing::Underwater, bInWater = bUnder || Now.doing == flyermodel::Doing::Swimming;
+	// The clearance ends at the water, and he hangs through it: as a floor it pushed his pants up to the surface.
+	Pants->Clearance = bInWater ? 1000.0 : State.Clearance;
 	Hair->Wet += ((bUnder ? 1.0 : 0.0) - Hair->Wet) * Soaking;
-	Pants->Wet += ((bUnder || Now.doing == flyermodel::Doing::Swimming ? 1.0 : 0.0) - Pants->Wet) * Soaking;
+	Pants->Wet += ((bInWater ? 1.0 : 0.0) - Pants->Wet) * Soaking;
 	ShowFace(DeltaTime);
 }
 
