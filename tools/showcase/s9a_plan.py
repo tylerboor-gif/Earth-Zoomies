@@ -1,6 +1,6 @@
 # Draws streets, walks and drives the way they were built: streets of one width along their line, round heads of dead ends, walks at one distance from the kerb, drives with straight edges.
 # The photo says where each of them is; the rules say what shape such things have. usage: s9a_plan.py [x y size] draws it on the photo
-from base import *; import cv2, pickle, shapely, geopandas as gpd, sys, time
+from base import *; import cv2, os, pickle, shapely, geopandas as gpd, sys, time
 from shapely.geometry import Polygon, LineString, Point, box; from shapely.ops import unary_union, linemerge; from skimage import measure; from skimage.morphology import skeletonize
 N=4096; r=.25; EXT=512; t0=time.time(); F=np.load(O+'masks.npz'); road,conc=F['road'],F['conc']; hm=F['hm']; ALL=box(-EXT,-EXT,EXT,EXT)
 def at(m,p): p=np.atleast_2d(p); i=np.floor((p[:,0]+EXT)/r).astype(int); j=np.floor((EXT-p[:,1])/r).astype(int); ok=(i>=0)&(j>=0)&(i<N)&(j<N); return np.where(ok,m[np.clip(j,0,N-1),np.clip(i,0,N-1)],0)
@@ -52,14 +52,20 @@ for c_ in np.load(O+'cars.npy'):
     d_=np.array([np.cos(c_[2]),np.sin(c_[2])]); o_=np.array([-d_[1],d_[0]]); u_,v_=max(c_[3],4.4)/2+.5,1.4; rd|=fill(Polygon([c_[:2]+d_*a+o_*b for a,b in ((u_,v_),(-u_,v_),(-u_,-v_),(u_,-v_))]))>0
 rd&=~hm; rd=cv2.morphologyEx(rd.astype(np.uint8),cv2.MORPH_CLOSE,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(7,7)))>0; rd&=~hm; n_,l_,s_c,_=cv2.connectedComponentsWithStats((~rd&~hm).astype(np.uint8),connectivity=4); m_=np.bincount(l_.ravel(),conc.ravel().astype(float),n_)/np.maximum(s_c[:,4],1); g_=(s_c[:,4]*r*r<7)|((s_c[:,4]*r*r<34)&(m_>.22)); g_[0]=False; rd|=g_[l_]&~hm
 rest=cv2.morphologyEx((rd&(fill(R.buffer(1.3))==0)).astype(np.uint8),cv2.MORPH_OPEN,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(13,13)))>0
-def straight(g,axes,tol=.45,turn=16):
+def straight(g,axes,tol=.45,turn=16,line=0.):
     """edges that nearly follow one of the axes follow it; then the corners are where edges meet"""
     g=g.simplify(tol)
     out=[]
     for ring in [g.exterior,*g.interiors]:
         c=np.array(ring.coords)[:-1,:2]
         if len(c)<3 or Polygon(c).area<1.: continue
-        d=np.roll(c,-1,0)-c; L=np.hypot(*d.T); a=np.arctan2(d[:,1],d[:,0]); mid=(c+np.roll(c,-1,0))/2; A=np.array([x+k*np.pi/2 for x in axes for k in range(4)]); df=np.abs((a[:,None]-A[None]+np.pi)%(2*np.pi)-np.pi); k=df.argmin(1); a=np.where((df.min(1)<np.radians(turn))&(L>.9),A[k],a); n=len(c); P=[]
+        d=np.roll(c,-1,0)-c; L=np.hypot(*d.T); a=np.arctan2(d[:,1],d[:,0]); mid=(c+np.roll(c,-1,0))/2; A=np.array([x+k*np.pi/2 for x in axes for k in range(4)]); df=np.abs((a[:,None]-A[None]+np.pi)%(2*np.pi)-np.pi); k=df.argmin(1); on=(df.min(1)<np.radians(turn))&(L>.9); a=np.where(on,A[k],a); n=len(c); P=[]
+        if line:              # pieces of one kerb, broken by a walk or a car, lie on one line
+            for ax_ in np.unique(k[on]//2*0+k[on]%2+k[on]//4*2):
+                e=np.flatnonzero(on&(k%2+k//4*2==ax_)); no=A[ax_%2+ax_//2*4]+np.pi/2; no=np.array([np.cos(no),np.sin(no)]); v=mid[e]@no; left=np.ones(len(e),bool)
+                for j in np.argsort(-L[e]):
+                    if not left[j]: continue
+                    g_=left&(np.abs(v-v[j])<line); m_=np.average(v[g_],weights=L[e][g_]**2); mid[e[g_]]+=np.outer(m_-v[g_],no); left&=~g_
         for i in range(n):
             j=(i-1)%n; u,v=np.array([np.cos(a[j]),np.sin(a[j])]),np.array([np.cos(a[i]),np.sin(a[i])]); x=u[0]*v[1]-u[1]*v[0]
             if abs(x)<.26: e=mid[i]-mid[j]; s=(c[i]-mid[j])@u; P+= [mid[j]+u*s,mid[i]+v*((c[i]-mid[i])@v)]; continue
@@ -78,6 +84,23 @@ def clean(U,lo,tol=.45):
     return out
 lots=[q.simplify(.25) for q in polys(trace(rest,1.6).buffer(1.,quad_segs=4),110)]; R=unary_union([R,*[q.buffer(.9) for q in lots]]).buffer(1.5).buffer(-1.5)
 isl=[q for q in polys(trace(~rd&~hm,1.2)) if 6<q.area<900]; R=unary_union([Polygon(q.exterior,[h for h in q.interiors if Polygon(h).area>2500 or rd[fill(Polygon(h))>0].mean()<.2]) for q in polys(R)]); isl=[q.convex_hull if q.area/q.convex_hull.area>.72 else q for q in isl]; R=R.difference(unary_union([q.buffer(2,quad_segs=6).buffer(-2) for q in isl if q.representative_point().within(R) and at(rd,np.array(q.representative_point().coords[0]))[0]==0]+[shapely.Polygon()])).intersection(ALL); R=unary_union([Polygon(q.exterior,[h for h in q.interiors if Polygon(h).area>7]) for q in polys(R,30)])
+# parking lots and the lanes between them have no one width: there the photo draws the kerb. Its gutter of light concrete is part of them, cars and their shade too
+cls=np.load(O+'class.npy'); K=np.isin(cls,(1,2,7))|rd; K&=~hm; K=cv2.morphologyEx(cv2.morphologyEx(K.astype(np.uint8),cv2.MORPH_CLOSE,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(11,11))),cv2.MORPH_OPEN,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(14,14)))>0; K&=~hm
+fast=unary_union([l.buffer(5.5) for c,l in lines if c!='service']+[shapely.Polygon()]); Z=unary_union([q.buffer(9) for q in lots]+[l.buffer(13) for c,l in lines if c=='service']).difference(fast)
+KP_=[]; BW=[]; MO=np.load(O+'mosaic.npy',mmap_mode='r')
+for q in polys(trace(K,1.1),40):
+    if q.intersection(Z).area<30: continue
+    for w in polys(q.intersection(Z.buffer(.5)),6):
+        p=np.array(w.representative_point().coords[0]); _,i=HK.query(p); s_=straight(w,[HT[i],street_dir(p)],.45,9,.8); s_=s_ if s_.is_valid and s_.intersection(w).area/max(s_.union(w).area,1e-6)>.9 else w.simplify(.4)
+        for v in polys(s_,6): KP_.append(v)
+import walks; BW=walks.beside(KP_,MO,hm.astype(np.float32)); print('walks beside lots',len(BW),round(sum(g[1] for g in BW)),'m, wide',np.bincount([int(g[2]*100) for g in BW]).nonzero()[0]/100); BW=polys(unary_union([g[0].buffer(.3) for g in BW]).buffer(-.3),4); done=unary_union(BW); KP_=[g.difference(done.buffer(.02)) for g in KP_]
+old=R; R=unary_union([R.difference(Z),*KP_]).buffer(.35).buffer(-1.2).buffer(.85,quad_segs=5); R=unary_union([Polygon(q.exterior,[h for h in q.interiors if Polygon(h).area>5]) for q in polys(R,30)]).intersection(ALL)
+if os.environ.get('LOTS'):
+    pickle.dump((R,BW),open('/tmp/lots.pkl','wb')); A=MO; x0,y0,S_=[float(v) for v in sys.argv[1:4]]; a=int((x0+512)*8); b=int((512-y0)*8); k=int(S_*8); im=cv2.resize(np.array(A[b:b+k,a:a+k,::-1]),(1300,1300)); f=1300/S_
+    for g,c in ((R,(0,220,255)),(unary_union(BW),(255,120,40))):
+        for q in polys(g):
+            for h in [q.exterior,*q.interiors]: cv2.polylines(im,[np.round((np.array(h.coords)-[x0,y0])*[f,-f]).astype(np.int32)],True,c,2,cv2.LINE_AA)
+    cv2.imwrite('/tmp/v.jpg',im); sys.exit()
 mR=fill(R)>0; hit=(mR&road).sum()/max((mR|road).sum(),1); print('streets',len(W),'agree with the photo',round(float(hit),3),round(time.time()-t0)); print({c:np.round(np.percentile([w for k,w in W if k==c],[10,50,90]),1).tolist() for c in set(k for k,_ in W)})
 # walks along the kerbs and across the greens
 dR=cv2.distanceTransform((~mR).astype(np.uint8),cv2.DIST_L2,5)*r; pave=(conc|(road&~mR))&~hm; WALK=[]; seg=TR
@@ -88,7 +111,7 @@ for q in polys(R):
 P=np.concatenate(P)
 import walks; foot=[q for g in sg.geometry[sg['class']=='footway'] for q in (g.geoms if hasattr(g,'geoms') else [g])]
 SW,FP=walks.find(R.simplify(.04),foot,np.load(O+'mosaic.npy'),cv2.GaussianBlur((conc&~hm).astype(np.float32),(0,0),.6)); WALK=[g for g,_,_ in SW+FP]; print('sidewalks',round(sum(g[1] for g in SW)),'m, footpaths',round(sum(g[1] for g in FP)),'m')
-WALK=unary_union(WALK+[shapely.Polygon()]).buffer(.6).buffer(-.6); print('walks',round(WALK.area/1.4),'m',round(time.time()-t0))
+WALK=unary_union(WALK+BW+[shapely.Polygon()]).buffer(.6).buffer(-.6); print('walks',round(WALK.area/1.4),'m',round(time.time()-t0))
 # what is left: drives, patios, front walks
 left=pave&(fill(unary_union([R.buffer(.1),WALK.buffer(.35)]))==0); left=cv2.morphologyEx(left.astype(np.uint8),cv2.MORPH_CLOSE,np.ones((3,3),np.uint8)); wide=cv2.morphologyEx(left,cv2.MORPH_OPEN,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(9,9)))>0; wide=cv2.dilate(wide.astype(np.uint8),np.ones((3,3)))>0; wide&=left>0
 HB=unary_union([shapely.Polygon((np.array([[b['r'][0],b['r'][1]],[b['r'][2],b['r'][1]],[b['r'][2],b['r'][3]],[b['r'][0],b['r'][3]]])@np.array([[np.cos(h['th']),np.sin(h['th'])],[-np.sin(h['th']),np.cos(h['th'])]]))+h['c']) for h in B2 for b in h['blocks']]); touch=unary_union([R,WALK,*lots])
