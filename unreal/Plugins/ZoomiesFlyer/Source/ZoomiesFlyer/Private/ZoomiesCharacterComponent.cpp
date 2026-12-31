@@ -128,6 +128,8 @@ void UZoomiesCharacterComponent::BeginPlay()
 
 	UZoomiesHairComponent* NewHair = NewObject<UZoomiesHairComponent>(Owner, TEXT("FlyerHair"));
 	NewHair->SetSkinnedAssetAndUpdate(HairMesh);
+	// The sun's short shadows, found in the picture, took each lock for a step and drew black grooves and specks.
+	NewHair->bCastContactShadow = false;
 	Dress(NewHair);
 	if (!NewHair->Follow(Figure)) UE_LOG(LogZoomiesCharacter, Warning, TEXT("His hair has no bones to swing."));
 
