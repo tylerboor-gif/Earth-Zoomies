@@ -15,7 +15,7 @@ How the flyer flies, falls, lands, runs and hits things, for the Unreal version.
 - `Flight->RebaseWorld(OldToNew)` when the origin moves. It moves the pawn too. Pass rotation and translation; scale is ignored.
 - Input: `AddLook` in degrees, `SetMove`, `SetRise` (also the jump), `SetBoost`, `SetBrake`, `PressParachute`.
 - Attach the character to the pawn's `Body`, standing along Z, facing X, its middle at the origin. `Body` already heads, climbs, banks and lies flat, so animations stay upright and add only the pose. `GetState()` has what they need.
-- With a planet set, he waits in the air wherever no ground has loaded below, and `GetState().bWaiting` says so. In flight he only stops sinking. Turn it off with `bWaitForGround`, for a scene that isn't on the globe.
+- With a planet set, he waits in the air wherever no ground has loaded below, and `GetState().bWaiting` says so. In flight he only stops sinking. Space lets him fly off; in the opening fall only after five seconds of waiting. Turn it off with `bWaitForGround`, for a scene that isn't on the globe.
 - `Launch(Location, Velocity)` throws him. `SetUpgrade(Name, Times, Plus)` changes tuning numbers by name until `ClearUpgrades()`. `ThunderKick` is 0 until an upgrade adds to it.
 - Sounds and effects: `OnFlightEvent`, `OnShock`, `OnSmash`.
 

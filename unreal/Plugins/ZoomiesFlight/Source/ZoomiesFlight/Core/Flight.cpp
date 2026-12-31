@@ -16,6 +16,7 @@ constexpr double kAfloat = 1.38;        // upright in the water: up to his chest
 constexpr double kStretched = 0.95;     // swimming flat: just awash
 constexpr double kUnder = 1.95;         // nothing of him shows any more
 constexpr double kLook = 15000;         // how far down he looks for the ground
+constexpr double kPatience = 5;           // seconds a drop waits for the ground before Space ends it
 constexpr double kGroundless = 12000;   // higher than this, no ground below is no surprise
 constexpr double kSteepest = 1.553;     // 89 degrees
 
@@ -167,13 +168,19 @@ void Flight::tick(double dt, const Input& input) {
   finishPose(dt, before);
 }
 
-/** Keeps him where he is while the ground below him has not loaded. In flight he only stops sinking. */
+/**
+ * Keeps him where he is while the ground below him has not loaded. In flight he only stops sinking. Space sets him free;
+ * in the opening fall only after a while, because the ground nearly always comes, and an early Space would end the drop.
+ */
 bool Flight::hold(double dt, const Input& in) {
+  const bool waited = waiting_;
   waiting_ = false;
+  if (!waited) waitedFor_ = 0;
   if (!waitForGround || found_ || height_ > kGroundless || mode_ == Mode::Flight || mode_ == Mode::Knockback) return false;
   feelGround(false);
   if (found_) return false;
-  if (in.jump && !opening_) {
+  waitedFor_ += dt;
+  if (in.jump && (!opening_ || waitedFor_ > kPatience)) {
     takeWing();
     return false;
   }

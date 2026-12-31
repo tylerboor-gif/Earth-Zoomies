@@ -183,6 +183,7 @@ class Flight {
   double clearance_ = 1e9;
   bool water_ = false;
   bool found_ = true, waiting_ = false;
+  double waitedFor_ = 0;    // seconds, this time
   double floor_ = kNoFloor;  // height above the sea of the last ground seen below
   bool boosting_ = false, opening_ = false, parachuteUsed_ = false;
   bool boomReady_ = true, surgeReady_ = true;
