@@ -24,7 +24,7 @@ namespace
 	constexpr double BlindGround = 2600.0;  // metres, where nobody knows how high the ground is: he falls from 5,000
 	constexpr double LongestWait = 45.0;    // seconds for the ground and the homes
 	constexpr double ShaderWait = 90.0;     // seconds more, at most, while Unreal prepares shaders for the first time
-	constexpr double GroundWait = 6.0;      // seconds for the last of the ground, once the homes stand
+	constexpr double GroundWait = 1.5;      // seconds for the last of the ground, once the homes stand; the dive takes five more
 	constexpr double ArriveAt = 60000.0;    // metres up, from where the old place can't be seen any more
 	constexpr double StandStill = 3.0;      // seconds at most for the welcome screen's globe to melt away
 	constexpr double OpeningFrom = 15371000.0; // metres from the middle of the Earth. The welcome screen ends in the same picture
