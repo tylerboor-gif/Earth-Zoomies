@@ -26,7 +26,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Camera") bool IsFirstPerson() const;
 	/** 0 calm, 1 thrown about: how the opening fall looks from inside just now. 0 from outside. */
 	UFUNCTION(BlueprintPure, Category = "Camera") double GetPanic() const;
-	/** How much the view may tumble, shake and widen, from 0 to 1. */
+	/** How much the view may tumble, shake and widen: 1 as meant, 0 not at all, 1.5 at most. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera") double Motion = 1;
 	/** Degrees added to the width of the view. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera") double WiderBy = 0;

@@ -43,7 +43,7 @@ void UZoomiesChaseCameraComponent::TickComponent(float DeltaTime, ELevelTick Tic
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 	if (!Flight) return;
-	const zoomies::CameraShot Shot = Impl->Views.frame(Flight->GetFlight(), DeltaTime, FMath::Clamp(Motion, 0.0, 1.0));
+	const zoomies::CameraShot Shot = Impl->Views.frame(Flight->GetFlight(), DeltaTime, FMath::Clamp(Motion, 0.0, 1.5));
 	const FVector Pivot = FVector(Shot.pivot.x, Shot.pivot.y, Shot.pivot.z) * 100;
 	const FVector Eye = FVector(Shot.eye.x, Shot.eye.y, Shot.eye.z) * 100;
 

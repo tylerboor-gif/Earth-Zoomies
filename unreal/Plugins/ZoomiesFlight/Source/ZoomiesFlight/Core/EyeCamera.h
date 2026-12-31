@@ -11,7 +11,7 @@ class EyeCamera {
   static constexpr double kAhead = 0.10;  // and in front of it
 
   void reset() { *this = EyeCamera{}; }
-  /** Motion from 0 to 1 is how much the view may tumble and shake. The eye is where it wants to be, the pivot is safe. */
+  /** Motion is how much the view may tumble and shake: 1 as meant, 0 not at all. The eye is where it wants to be, the pivot is safe. */
   CameraShot frame(const Flight& flight, double dt, double motion);
   /** 0 calm, 1 thrown about, for arms, hair and sound. */
   double panic() const { return panic_; }

@@ -15,6 +15,8 @@
 #include "ZoomiesLaserComponent.h"
 #include "ZoomiesMusic.h"
 #include "ZoomiesPortals.h"
+#include "ZoomiesSettings.h"
+#include "ZoomiesStage.h"
 #include "ZoomiesTerrainSubsystem.h"
 
 namespace
@@ -59,12 +61,28 @@ void AZoomiesFlyer::BeginPlay()
 	Terrain = UZoomiesTerrain::Get(this);
 	Flight->SetPlanet(this);
 	Flight->OnFlightEvent.AddUniqueDynamic(this, &AZoomiesFlyer::HearEvent);
+	if (UZoomiesSettings* Settings = UZoomiesSettings::Get(this))
+	{
+		Settings->OnChanged.AddUObject(this, &AZoomiesFlyer::Follow);
+		for (const FName Name : { ZoomiesSettings::Parachute, ZoomiesSettings::FirstPerson, ZoomiesSettings::FieldOfView, ZoomiesSettings::CameraShake }) Follow(Name);
+	}
 	WatchFromSpace();
+}
+
+void AZoomiesFlyer::Follow(FName Setting)
+{
+	const UZoomiesSettings* Settings = UZoomiesSettings::Get(this);
+	if (!Settings) return;
+	if (Setting == ZoomiesSettings::Parachute) Flight->bWearsParachute = Settings->IsOn(Setting);
+	else if (Setting == ZoomiesSettings::FirstPerson) Camera->SetFirstPerson(Settings->IsOn(Setting));
+	else if (Setting == ZoomiesSettings::FieldOfView) Camera->WiderBy = Settings->GetValue(Setting);
+	else if (Setting == ZoomiesSettings::CameraShake) Camera->Motion = Settings->GetValue(Setting);
 }
 
 void AZoomiesFlyer::EndPlay(const EEndPlayReason::Type Reason)
 {
 	if (Earth) Earth->OnOriginMoved.RemoveAll(this);
+	if (UZoomiesSettings* Settings = UZoomiesSettings::Get(this)) Settings->OnChanged.RemoveAll(this);
 	Super::EndPlay(Reason);
 }
 
@@ -132,13 +150,24 @@ void AZoomiesFlyer::SetupPlayerInputComponent(UInputComponent* Component)
 	Input->BindActionValueLambda(Actions->Find(ZoomiesActions::Look), ETriggerEvent::Triggered, [this](const FInputActionValue& Value)
 	{
 		if (bInSpace || bFrozen) return;
-		const FVector2D Turn = Value.Get<FVector2D>() * LookDegrees;
-		Flight->AddLook(Turn.X, Turn.Y);
+		const UZoomiesSettings* Settings = UZoomiesSettings::Get(this);
+		const FVector2D Turn = Value.Get<FVector2D>() * LookDegrees * (Settings ? Settings->GetValue(ZoomiesSettings::MouseSpeed) : 1.0);
+		Flight->AddLook(Turn.X, Settings && Settings->IsOn(ZoomiesSettings::InvertLook) ? -Turn.Y : Turn.Y);
 	});
 	Input->BindActionValueLambda(Actions->Find(ZoomiesActions::Parachute), ETriggerEvent::Started, [this](const FInputActionValue&)
 	{
 		if (!bInSpace && !bFrozen) Flight->PressParachute();
 	});
+	Input->BindActionValueLambda(Actions->Find(ZoomiesActions::HeroLanding), ETriggerEvent::Started, [this](const FInputActionValue&)
+	{
+		if (!bInSpace && !bFrozen) Flight->PressHeroLanding();
+	});
+	Input->BindActionValueLambda(Actions->Find(ZoomiesActions::View), ETriggerEvent::Started, [this](const FInputActionValue&)
+	{
+		UZoomiesSettings* Settings = UZoomiesSettings::Get(this);
+		if (Settings && !bInSpace && !bFrozen && !Flight->GetState().bOpeningFall && !Flight->GetState().bCarried) Settings->Toggle(ZoomiesSettings::FirstPerson);
+	});
+	Input->BindActionValueLambda(Actions->Find(ZoomiesActions::Recover), ETriggerEvent::Started, [this](const FInputActionValue&) { Recover(); });
 	Input->BindActionValueLambda(Actions->Find(ZoomiesActions::Laser), ETriggerEvent::Started, [this](const FInputActionValue&)
 	{
 		if (!bInSpace && !bFrozen) Laser->Toggle();
@@ -171,11 +200,37 @@ void AZoomiesFlyer::WatchFromSpace()
 	TurnInSpace(0.0);
 }
 
-void AZoomiesFlyer::StartDrop(const FVector& From)
+void AZoomiesFlyer::StartDrop(const FVector& From, double MetresPerSecond)
 {
+	const bool bGoesOn = Flight->GetState().bCarried;
 	ShowFlight(true);
 	Flight->bWaitForGround = true;
-	Flight->StartDrop(From, -FVector::YAxisVector);
+	Flight->StartDrop(From, -FVector::YAxisVector, MetresPerSecond);
+	if (!bGoesOn) Camera->Reset();
+	if (UZoomiesStage* Stage = UZoomiesStage::Get(this)) Stage->Enter(EZoomiesStage::Fall);
+}
+
+void AZoomiesFlyer::Carry(const FVector& Location, const FVector& Velocity, double Inside)
+{
+	const bool bFromSpace = bInSpace;
+	if (bFromSpace) ShowFlight(true);
+	Flight->Carry(Location, Velocity, Inside);
+	if (bFromSpace) Camera->Reset();
+}
+
+void AZoomiesFlyer::Recover()
+{
+	const FZoomiesFlightState& State = Flight->GetState();
+	if (bInSpace || bFrozen || State.bOpeningFall || State.bCarried || (Portals && Portals->IsInside())) return;
+	const FVector Up = GetUpAt(GetActorLocation());
+	FVector To = GetActorLocation() + Up * 300.0;
+	FHitResult Roof;
+	// From above, because walls and ground have only one side: from inside they aren't there.
+	if (State.Clearance < 100.0 && Earth->FindGround(To + Up * 60000.0, Roof, this, 1000.0))
+	{
+		To += Up * FMath::Max(0.0, FVector::DotProduct(Roof.ImpactPoint - To, Up) + 300.0);
+	}
+	Flight->PlaceAt(To, Flight->GetAim());
 	Camera->Reset();
 }
 
@@ -213,7 +268,12 @@ void AZoomiesFlyer::Tick(float Seconds)
 	}
 	if (UZoomiesMusic* Music = UZoomiesMusic::Get(this)) Music->SetSubmerged(Flight->GetState().Move == EZoomiesMove::Underwater);
 	if (bFrozen) return;
-	if (Portals && Portals->IsInside()) return;
+	const FZoomiesFlightState& State = Flight->GetState();
+	UZoomiesStage* Stage = UZoomiesStage::Get(this);
+	// The first fall is over once he is back on his feet, or under his parachute.
+	if (Stage && Stage->GetStage() == EZoomiesStage::Fall && !State.bOpeningFall && !State.bCarried && State.Move != EZoomiesMove::HeroLanding) Stage->Enter(EZoomiesStage::Free);
+	// A trip moves the origin itself.
+	if (State.bCarried || (Portals && Portals->IsInside())) return;
 	Earth->KeepOriginNear(GetActorLocation());
 	LookForWater();
 }

@@ -36,8 +36,10 @@ public:
 
 	/** Shows the Earth from space, turning slowly, behind the title. */
 	void WatchFromSpace();
-	/** Falls towards the ground from here. */
-	void StartDrop(const FVector& From);
+	/** Falls towards the ground from here. Out of a trip that ended in his own eyes, the picture goes on without a cut. */
+	void StartDrop(const FVector& From, double MetresPerSecond = 0.0);
+	/** Moves him on a trip, every frame, until StartDrop or HoverAt. In cm and cm a second. Inside, 0 to 1, slides the view into his eyes. */
+	void Carry(const FVector& Location, const FVector& Velocity, double Inside);
 	/** Hangs in the air here, looking that way, until the player flies. */
 	void HoverAt(const FVector& From, const FVector& Heading);
 	/** Through a gate to a wonder, or back. */
@@ -51,6 +53,9 @@ private:
 	void FollowOrigin(const FTransform& OldToNew);
 	void TurnInSpace(double Seconds);
 	void LookForWater() const;
+	void Follow(FName Setting);
+	/** Out of whatever he is stuck in, into a hover above it. */
+	void Recover();
 	void ShowFlight(bool bShow);
 
 	UPROPERTY(VisibleAnywhere, Category = "Zoomies") TObjectPtr<UCameraComponent> SpaceCamera;
