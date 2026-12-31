@@ -15,6 +15,7 @@
 #include "Misc/Paths.h"
 #include "../Core/Pace.h"
 #include "PaceLooks.h"
+#include "PaceMemory.h"
 #include "PipelineStateCache.h"
 #include "ProfilingDebugging/CsvProfiler.h"
 #include "RenderTimer.h"
@@ -492,12 +493,12 @@ void UZoomiesPace::Report()
 		// start.sh looks for "Smoothness: " and "Freeze: " and "Settings: " and "Compared: ".
 		UE_LOG(LogZoomies, Log, TEXT("Smoothness: %.0f frames a second, slowest frame %.0f ms, window %.0f by %.0f, drawn at %.0f%%"),
 			Count * 1000 / Seen.Milliseconds(), Seen.Slowest(), Screen.X, Screen.Y, Inner->Resolution / Count);
-		UE_LOG(LogZoomies, Log, TEXT("Smoothness, milliseconds in the middle frame (slowest tenth): whole %.1f (%.1f), game %.1f (%.1f), drawing %.1f (%.1f), Metal %.1f (%.1f), graphics chip %.1f (%.1f). Most work: %s. %d of %d frames over 33 ms. Look %s, %s, %.0f m up, memory %.1f GB used and %.1f GB free, %d shaders to go"),
+		UE_LOG(LogZoomies, Log, TEXT("Smoothness, milliseconds in the middle frame (slowest tenth): whole %.1f (%.1f), game %.1f (%.1f), drawing %.1f (%.1f), Metal %.1f (%.1f), graphics chip %.1f (%.1f). Most work: %s. %d of %d frames over 33 ms. Look %s, %s, %.0f m up, memory %.1f GB used, %.1f GB by its helpers and %.1f GB free, %d shaders to go"),
 			Seen.Middle(&FPaceFrame::Whole), Seen.At(&FPaceFrame::Whole, .9), Seen.Middle(&FPaceFrame::Game), Seen.At(&FPaceFrame::Game, .9),
 			Seen.Middle(&FPaceFrame::Render), Seen.At(&FPaceFrame::Render, .9), Seen.Middle(&FPaceFrame::Metal), Seen.At(&FPaceFrame::Metal, .9),
 			Seen.Middle(&FPaceFrame::Graphics), Seen.At(&FPaceFrame::Graphics, .9), NameOf(Busiest), Seen.LongerThan(33.4), static_cast<int32>(Seen.Count()),
 			Look().Name, Inner->bWonder ? TEXT("in a wonder") : Inner->bFinished ? TEXT("on finished ground") : TEXT("on Earth"), Inner->Height,
-			static_cast<double>(Memory.UsedPhysical) / (1 << 30), static_cast<double>(Memory.AvailablePhysical) / (1 << 30), ShadersLeft());
+			static_cast<double>(Memory.UsedPhysical) / (1 << 30), PaceMemory::Helpers(), static_cast<double>(Memory.AvailablePhysical) / (1 << 30), ShadersLeft());
 	}
 	if (Inner->Untold > 0) UE_LOG(LogZoomies, Log, TEXT("Freeze: and %d more"), Inner->Untold);
 	Inner->Untold = 0;
