@@ -15,11 +15,24 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <dlfcn.h>
 #include <thread>
 
 namespace ZoomiesPlace
 {
 	using FClock = std::chrono::steady_clock;
+
+	/**
+	 * Throws away what a script has left behind. The engine does that by itself only in the middle of work, or from the
+	 * run loop of its thread, which ours doesn't have: without this a thread at rest keeps up to a gigabyte.
+	 */
+	static void Tidy(JSContextRef Js)
+	{
+		// Apple exports this one without declaring it.
+		using FCollect = void (*)(JSContextRef);
+		static const FCollect Collect = reinterpret_cast<FCollect>(dlsym(RTLD_DEFAULT, "JSSynchronousGarbageCollectForDebugging"));
+		(Collect ? Collect : &JSGarbageCollect)(Js);
+	}
 
 	static double Seconds(FClock::time_point From) { return std::chrono::duration<double>(FClock::now() - From).count(); }
 
@@ -88,7 +101,7 @@ namespace ZoomiesPlace
 	class FContext : public std::enable_shared_from_this<FContext>
 	{
 	public:
-		FContext(std::shared_ptr<IServices> InServices, std::string InScript, FHost::FAnswer InAnswer)
+		FContext(std::shared_ptr<IServices> InServices, std::string InScript, FAnswer InAnswer)
 			: Services(std::move(InServices)), Script(std::move(InScript)), Answer(std::move(InAnswer)) {}
 
 		void Start() { Thread = std::thread([this] { Run(); }); }
@@ -227,9 +240,20 @@ namespace ZoomiesPlace
 			else Services->Log("The script " + Script + " is missing.");
 
 			std::unique_lock<std::mutex> Lock(Mutex);
+			bool bUntidy = false;
+			const auto Rested = [this] { return bStopping || (!Due.empty() && Due.begin()->first <= FClock::now()); };
 			while (!bStopping)
 			{
-				if (Due.empty()) Wake.wait(Lock);
+				if (bUntidy && !Rested())
+				{
+					// A moment of rest. Timers that are far away don't count as work.
+					if (Wake.wait_for(Lock, std::chrono::milliseconds(700), Rested)) continue;
+					bUntidy = false;
+					Lock.unlock();
+					Tidy(Js);
+					Lock.lock();
+				}
+				else if (Due.empty()) Wake.wait(Lock);
 				else if (Due.begin()->first > FClock::now()) Wake.wait_until(Lock, Due.begin()->first);
 				else
 				{
@@ -237,6 +261,7 @@ namespace ZoomiesPlace
 					Due.erase(Due.begin());
 					Lock.unlock();
 					Work();
+					bUntidy = true;
 					Lock.lock();
 				}
 			}
@@ -317,7 +342,7 @@ namespace ZoomiesPlace
 
 		std::shared_ptr<IServices> Services;
 		std::string Script;
-		FHost::FAnswer Answer;
+		FAnswer Answer;
 		std::thread Thread;
 		std::mutex Mutex;
 		std::condition_variable Wake;

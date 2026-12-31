@@ -1,0 +1,243 @@
+#include "ZoomiesImpactFxComponent.h"
+
+#include "Camera/PlayerCameraManager.h"
+#include "Components/DecalComponent.h"
+#include "GameFramework/Actor.h"
+#include "Kismet/GameplayStatics.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "ProceduralMeshComponent.h"
+
+#include "../Core/Flight.h"
+#include "../Core/ImpactFx.h"
+
+namespace ZoomiesImpact
+{
+	constexpr int32 MostMarks = 6;
+	constexpr double MarkLife = 90, MarkFade = 8, MarkOpens = 0.16;  // seconds
+
+	FVector Cm(zoomies::Vec V) { return FVector(V.x * 100, V.y * 100, V.z * 100); }
+	zoomies::Vec Metres(const FVector& V) { return {V.X / 100, V.Y / 100, V.Z / 100}; }
+	FVector Way(zoomies::Vec V) { return FVector(V.x, V.y, V.z); }
+	zoomies::Vec Way(const FVector& V) { return {V.X, V.Y, V.Z}; }
+
+	UMaterialInterface* Load(const TCHAR* Name)
+	{
+		UMaterialInterface* Paint = LoadObject<UMaterialInterface>(nullptr, *FString::Printf(TEXT("/ZoomiesFlight/Materials/%s.%s"), Name, Name), nullptr, LOAD_NoWarn | LOAD_Quiet);
+		if (!Paint) UE_LOG(LogTemp, Warning, TEXT("Zoomies Flight: %s is missing, so that part of a landing isn't drawn."), Name);
+		return Paint;
+	}
+}
+
+struct UZoomiesImpactFxComponent::FImpl
+{
+	struct FBlow { EZoomiesEvent Event; FVector At, Out, Along; double Speed, Strength; };
+	zoomies::ImpactFx Fx;
+	TArray<FBlow> Blows;  // since the last frame
+	std::vector<zoomies::FxCorner> Corners;
+	std::vector<zoomies::Vec> Facing;
+	TArray<FVector> Points, Normals;
+	TArray<FVector2D> UVs[3];
+	double Ages[ZoomiesImpact::MostMarks] = {};
+	int32 NextMark = 0;
+	bool bDustMade = false, bStonesMade = false;
+
+	void Put(UProceduralMeshComponent* Sheet, bool& bMade, const std::vector<int>& Triangles)
+	{
+		const int32 Many = static_cast<int32>(Corners.size());
+		Points.SetNumUninitialized(Many);
+		Normals.SetNumUninitialized(Many);
+		for (TArray<FVector2D>& UV : UVs) UV.SetNumUninitialized(Many);
+		for (int32 At = 0; At < Many; ++At)
+		{
+			Points[At] = ZoomiesImpact::Cm(Corners[At].at);
+			Normals[At] = Facing.empty() ? FVector::UpVector : ZoomiesImpact::Way(Facing[At]);
+			for (int32 Pair = 0; Pair < 3; ++Pair) UVs[Pair][At] = FVector2D(Corners[At].uv[Pair * 2], Corners[At].uv[Pair * 2 + 1]);
+		}
+		TArray<FProcMeshTangent> Tangents;
+		if (!Facing.empty() || !bMade)
+		{
+			Tangents.SetNumUninitialized(Many);
+			for (int32 At = 0; At < Many; ++At)
+			{
+				FVector Side, Other;
+				Normals[At].FindBestAxisVectors(Side, Other);
+				Tangents[At] = FProcMeshTangent(Side, false);
+			}
+		}
+		const TArray<FVector2D> None;
+		if (bMade)
+		{
+			Sheet->UpdateMeshSection_LinearColor(0, Points, Normals, UVs[0], UVs[1], UVs[2], None, TArray<FLinearColor>(), Tangents, false);
+			return;
+		}
+		Sheet->CreateMeshSection_LinearColor(0, Points, TArray<int32>(Triangles.data(), static_cast<int32>(Triangles.size())), Normals,
+			UVs[0], UVs[1], UVs[2], None, TArray<FLinearColor>(), Tangents, false, false);
+		bMade = true;
+	}
+};
+
+UZoomiesImpactFxComponent::UZoomiesImpactFxComponent()
+{
+	PrimaryComponentTick.bCanEverTick = true;
+	PrimaryComponentTick.TickGroup = TG_PrePhysics;
+	SetUsingAbsoluteLocation(true);
+	SetUsingAbsoluteRotation(true);
+	Impl = MakePimpl<FImpl>();
+}
+
+UProceduralMeshComponent* UZoomiesImpactFxComponent::NewSheet(UMaterialInterface* Paint)
+{
+	if (!Paint) return nullptr;
+	UProceduralMeshComponent* Sheet = NewObject<UProceduralMeshComponent>(GetOwner(), NAME_None, RF_Transient);
+	Sheet->SetupAttachment(this);
+	Sheet->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Sheet->SetGenerateOverlapEvents(false);
+	Sheet->SetCanEverAffectNavigation(false);
+	Sheet->SetCastShadow(false);
+	Sheet->SetReceivesDecals(false);
+	Sheet->bUseAsyncCooking = false;
+	Sheet->SetVisibility(false);
+	Sheet->RegisterComponent();
+	Sheet->SetMaterial(0, Paint);
+	return Sheet;
+}
+
+void UZoomiesImpactFxComponent::BeginPlay()
+{
+	Super::BeginPlay();
+	Flight = GetOwner()->FindComponentByClass<UZoomiesFlightComponent>();
+	if (!Flight) return;
+	AddTickPrerequisiteComponent(Flight);
+	Flight->OnFlightEvent.AddUniqueDynamic(this, &UZoomiesImpactFxComponent::HearEvent);
+	Flight->OnRebased.AddUObject(this, &UZoomiesImpactFxComponent::Move);
+	Dust = NewSheet(ZoomiesImpact::Load(TEXT("M_Impact_Dust")));
+	Stones = NewSheet(ZoomiesImpact::Load(TEXT("M_Impact_Stone")));
+	if (Stones) Stones->SetCastShadow(true);
+	CrackPaint = ZoomiesImpact::Load(TEXT("M_Impact_Crack"));
+}
+
+void UZoomiesImpactFxComponent::OnComponentDestroyed(bool bDestroyingHierarchy)
+{
+	for (UDecalComponent* Mark : Marks) if (IsValid(Mark)) Mark->DestroyComponent();
+	Marks.Reset();
+	Super::OnComponentDestroyed(bDestroyingHierarchy);
+}
+
+void UZoomiesImpactFxComponent::HearEvent(EZoomiesEvent Event, FVector Location, FVector Direction, double Speed, double Strength)
+{
+	if (Event == EZoomiesEvent::HeroLanding || Event == EZoomiesEvent::TakeOff || Event == EZoomiesEvent::Touchdown || Event == EZoomiesEvent::Scuff)
+	{
+		Impl->Blows.Add({ Event, Location, Direction, Flight->Velocity / 100, Speed, Strength });
+	}
+}
+
+void UZoomiesImpactFxComponent::Move(const FTransform& OldToNew)
+{
+	const FQuat Turn = OldToNew.GetRotation();
+	Impl->Fx.rebase(ZoomiesImpact::Way(Turn.GetAxisX()), ZoomiesImpact::Way(Turn.GetAxisY()), ZoomiesImpact::Way(Turn.GetAxisZ()), ZoomiesImpact::Metres(OldToNew.GetTranslation()));
+	for (FImpl::FBlow& Blow : Impl->Blows)
+	{
+		Blow.At = OldToNew.TransformPosition(Blow.At);
+		Blow.Out = Turn.RotateVector(Blow.Out);
+		Blow.Along = Turn.RotateVector(Blow.Along);
+	}
+	for (UDecalComponent* Mark : Marks)
+	{
+		if (Mark) Mark->SetWorldLocationAndRotation(OldToNew.TransformPosition(Mark->GetComponentLocation()), Turn * Mark->GetComponentQuat());
+	}
+}
+
+void UZoomiesImpactFxComponent::Crack(const FVector& Location, const FVector& Out, double Strength)
+{
+	if (!CrackPaint) return;
+	// He kneels in the middle of it, and the cracks belong on the ground, not on him.
+	TInlineComponentArray<UPrimitiveComponent*> His(GetOwner());
+	for (UPrimitiveComponent* One : His) if (One->bReceivesDecals) One->SetReceivesDecals(false);
+	const int32 Index = Impl->NextMark;
+	Impl->NextMark = (Index + 1) % ZoomiesImpact::MostMarks;
+	if (!Marks.IsValidIndex(Index))
+	{
+		UDecalComponent* Mark = NewObject<UDecalComponent>(GetOwner(), NAME_None, RF_Transient);
+		Mark->SetupAttachment(this);
+		Mark->SetUsingAbsoluteLocation(true);
+		Mark->SetUsingAbsoluteRotation(true);
+		Mark->SetUsingAbsoluteScale(true);
+		Mark->SetFadeScreenSize(0.004f);
+		Mark->RegisterComponent();
+		Marks.Add(Mark);
+		MarkPaints.Add(UMaterialInstanceDynamic::Create(CrackPaint, this));
+		Mark->SetDecalMaterial(MarkPaints[Index]);
+	}
+	const double Size = FMath::Lerp(3.2, 8.5, FMath::Clamp(Strength, 0.0, 1.0));  // metres from the middle to the edge
+	// Not deep: what is below a roof or a bridge must stay whole. Deep enough for a bumpy lawn.
+	Marks[Index]->DecalSize = FVector(110, Size * 100, Size * 100);
+	FRotator Turn = FRotationMatrix::MakeFromX(-Out).Rotator();
+	Turn.Roll = FMath::FRandRange(0.f, 360.f);
+	Marks[Index]->SetWorldLocationAndRotation(Location, Turn);
+	Marks[Index]->SetVisibility(true);
+	Marks[Index]->MarkRenderStateDirty();
+	MarkPaints[Index]->SetScalarParameterValue(TEXT("Size"), static_cast<float>(Size));
+	MarkPaints[Index]->SetScalarParameterValue(TEXT("Seed"), FMath::FRand());
+	MarkPaints[Index]->SetScalarParameterValue(TEXT("Fade"), 1.f);
+	MarkPaints[Index]->SetScalarParameterValue(TEXT("Reach"), 0.f);
+	Impl->Ages[Index] = 0;
+}
+
+void UZoomiesImpactFxComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	if (!Flight) return;
+	zoomies::ImpactFx& Fx = Impl->Fx;
+	for (const FImpl::FBlow& Blow : Impl->Blows)
+	{
+		const zoomies::Vec At = ZoomiesImpact::Metres(Blow.At), Out = ZoomiesImpact::Way(Blow.Out), Along = ZoomiesImpact::Way(Blow.Along);
+		if (Blow.Event == EZoomiesEvent::HeroLanding)
+		{
+			Fx.slam(At, Out, Blow.Strength);
+			Crack(Blow.At, Blow.Out, Blow.Strength);
+		}
+		else if (Blow.Event == EZoomiesEvent::TakeOff)
+		{
+			// The event is at the middle of him, and he leaves from his boots. A hop raises none.
+			const double Feet = Flight->UpdatedPrimitive ? Flight->UpdatedPrimitive->GetCollisionShape().GetCapsuleHalfHeight() / 100 : 0.9;
+			if (Blow.Strength > 0.15 && !Flight->GetFlight().overWater()) Fx.kick(At - Out * Feet, Out, Along, Blow.Strength);
+		}
+		else if (Blow.Strength > 0.12) Fx.kick(At, Out, Along, Blow.Strength * 0.8);
+	}
+	Impl->Blows.Reset();
+	const APlayerCameraManager* Eye = UGameplayStatics::GetPlayerCameraManager(this, 0);
+	Fx.update(FMath::Min(DeltaTime, 0.1f), Eye ? ZoomiesImpact::Metres(Eye->GetCameraLocation()) : Flight->GetFlight().position());
+
+	for (int32 Index = 0; Index < Marks.Num(); ++Index)
+	{
+		if (!Marks[Index]->IsVisible()) continue;
+		const double Was = Impl->Ages[Index], Age = Impl->Ages[Index] += DeltaTime;
+		if (Was < ZoomiesImpact::MarkOpens)
+		{
+			const double Open = FMath::Clamp(Age / ZoomiesImpact::MarkOpens, 0.0, 1.0);
+			MarkPaints[Index]->SetScalarParameterValue(TEXT("Reach"), static_cast<float>(1 - FMath::Square(1 - Open)));
+		}
+		if (Age > ZoomiesImpact::MarkLife - ZoomiesImpact::MarkFade)
+		{
+			MarkPaints[Index]->SetScalarParameterValue(TEXT("Fade"), static_cast<float>(FMath::Clamp((ZoomiesImpact::MarkLife - Age) / ZoomiesImpact::MarkFade, 0.0, 1.0)));
+			if (Age > ZoomiesImpact::MarkLife) Marks[Index]->SetVisibility(false);
+		}
+	}
+
+	const bool bDust = Dust && Fx.puffs() > 0, bStones = Stones && Fx.stonesLeft() > 0;
+	if (Dust && Dust->IsVisible() != bDust) Dust->SetVisibility(bDust);
+	if (Stones && Stones->IsVisible() != bStones) Stones->SetVisibility(bStones);
+	if (!bDust && !bStones) return;
+	SetWorldLocationAndRotation(ZoomiesImpact::Cm(Fx.origin()), FRotationMatrix::MakeFromXZ(ZoomiesImpact::Way(Fx.x()), ZoomiesImpact::Way(Fx.up())).ToQuat());
+	if (bDust)
+	{
+		Fx.dust(Impl->Corners);
+		Impl->Facing.clear();
+		Impl->Put(Dust, Impl->bDustMade, zoomies::WaterFx::quads(zoomies::ImpactFx::kPuffs));
+	}
+	if (bStones)
+	{
+		Fx.stones(Impl->Corners, Impl->Facing);
+		Impl->Put(Stones, Impl->bStonesMade, zoomies::ImpactFx::stoneTriangles());
+	}
+}

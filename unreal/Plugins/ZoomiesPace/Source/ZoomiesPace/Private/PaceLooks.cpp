@@ -10,7 +10,7 @@ TConstArrayView<FPaceLook> PaceLooks::All()
 	static const FPaceLook Looks[] =
 	{
 		//                 bouncing  shadows           trees  reach  pixels, smoothing     ground  in the wonders
-		{ TEXT("rich"),      false,  4, 2048, 1200.f,  1.f,   1.2f,  1.3f, 3.2f, 3, 3.2f,  .8,     2, 0.f },
+		{ TEXT("rich"),      false,  4, 2048, 1200.f,  1.f,   1.2f,  1.3f, 3.2f, 3, 3.2f,  .8,     3, 0.f },
 		{ TEXT("normal"),    false,  4, 2048, 900.f,   .8f,   1.f,   .9f,  1.8f, 2, 2.f,   1.0,    2, 0.f },
 		{ TEXT("lighter"),   false,  3, 2048, 700.f,   .6f,   .8f,   .75f, 1.5f, 2, 1.6f,  1.4,    2, 1.f },
 		{ TEXT("light"),     false,  3, 1024, 500.f,   .45f,  .65f,  .6f,  1.2f, 1, 1.3f,  2.0,    1, 1.f },
@@ -66,10 +66,10 @@ void PaceLooks::Prepare()
 	Set(TEXT("r.SkyAtmosphere.DistanceToSampleCountMax"), 30);
 }
 
-void PaceLooks::Apply(const FPaceLook& Look, bool bInWonder, bool bAll)
+void PaceLooks::Apply(const FPaceLook& Look, bool bFinished, bool bAll)
 {
-	// The wonders are finished models with all that Lumen and the virtual shadows need. What stands on Earth is not.
-	const bool bBouncing = bInWonder || Look.bBouncing;
+	// Finished models have all that Lumen and the virtual shadows need. What is made while flying has not.
+	const bool bBouncing = bFinished || Look.bBouncing;
 	Set(TEXT("r.Lumen.DiffuseIndirect.Allow"), bBouncing);
 	Set(TEXT("r.Lumen.Reflections.Allow"), bBouncing);
 	Set(TEXT("r.DistanceFieldAO"), 0);
@@ -89,7 +89,7 @@ void PaceLooks::Apply(const FPaceLook& Look, bool bInWonder, bool bAll)
 	Set(TEXT("r.Shadow.MaxCSMResolution"), Look.Sharpness);
 	Set(TEXT("r.ViewDistanceScale"), Look.Reach);
 	if (!bAll) return;
-	Set(TEXT("r.Shadow.Virtual.Enable"), bInWonder);
+	Set(TEXT("r.Shadow.Virtual.Enable"), bFinished);
 	Set(TEXT("foliage.LODDistanceScale"), Look.Trees);
 }
 

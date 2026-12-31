@@ -28,6 +28,11 @@ public:
 	void Depart();
 	/** Every frame of flying, with the metres to the ground. Without it the game counts as resting, like behind the menu. */
 	void Fly(double Height);
+	/**
+	 * Everything on this piece of the Earth (FZoomiesClaim in ZoomiesStage.h) is a finished model with Nanite and a
+	 * distance field. Trips that end there get the light that bounces and the fine shadows, as inside a wonder.
+	 */
+	void AddFinished(FName Claim);
 	/** Into a wonder, or back out on Earth, while the gate's light hides the change. */
 	void Enter(bool bWonder);
 
@@ -58,6 +63,8 @@ public:
 
 private:
 	const FPaceLook& Look() const;
+	/** Whether what surrounds him was made in advance, so that Lumen and virtual shadow maps have something to work with. */
+	bool IsFinished() const;
 	void Hold();
 	void Show(bool bAll);
 	void FitWindow();
@@ -65,6 +72,7 @@ private:
 	void Report();
 	void ExplainFreeze(double Milliseconds, double Graphics);
 	void Compare();
+	void ListWork(double Settle);
 	void StopComparing();
 	void PutBack();
 	void StartRecording();

@@ -45,21 +45,28 @@ namespace ZoomiesPlace
 		virtual void Log(const std::string& Line) = 0;
 	};
 
+	/** Called on a thread of the builder. */
+	using FAnswer = std::function<void(const std::string& Text, std::vector<FShared> Buffers)>;
+
+	/** The builder, wherever it runs: in this program (below), or in one of its own (PlaceRemote.h). */
+	class IBuilder
+	{
+	public:
+		/** Waits until every thread has stopped. */
+		virtual ~IBuilder() = default;
+		/** Plain JSON for the script's onmessage. */
+		virtual void Send(const std::string& Json) = 0;
+	};
+
 	class FContext;
 
 	/** The builder with its workers, each on a thread of its own. */
-	class FHost
+	class FHost : public IBuilder
 	{
 	public:
-		using FAnswer = std::function<void(const std::string& Text, std::vector<FShared> Buffers)>;
-
-		/** Answer is called on a thread of the builder. */
 		FHost(std::shared_ptr<IServices> Services, const std::string& Script, FAnswer Answer);
-		/** Waits until every thread has stopped. */
-		~FHost();
-
-		/** Plain JSON for the script's onmessage. */
-		void Send(const std::string& Json);
+		virtual ~FHost() override;
+		virtual void Send(const std::string& Json) override;
 
 	private:
 		std::shared_ptr<FContext> Root;

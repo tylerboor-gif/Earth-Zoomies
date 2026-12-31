@@ -21,7 +21,7 @@ struct FPaceLook
 	float Work;
 	/** How much coarser than usual the ground may be. */
 	double Ground;
-	/** Inside the wonders: Unreal's level for the light that bounces, 2 is "High", and by how many halvings the shadows are coarser. */
+	/** Where everything is a finished model: Unreal's level for the light that bounces, 2 is "High", and by how many halvings the shadows are coarser. */
 	int32 WonderLight;
 	float WonderShadows;
 };
@@ -34,8 +34,8 @@ namespace PaceLooks
 
 	/** Everything that is the same in every look. Once, before the first Apply. */
 	void Prepare();
-	/** bAll: also what makes Unreal rebuild all it draws, which can take a tenth of a second or more. */
-	void Apply(const FPaceLook& Look, bool bInWonder, bool bAll);
+	/** bFinished: all around was made in advance, as in the wonders. bAll: also what makes Unreal rebuild all it draws, which can take a tenth of a second or more. */
+	void Apply(const FPaceLook& Look, bool bFinished, bool bAll);
 	/** Fits the sharpness to the window. bWhole: always as sharp as this look can be. Returns the least share in percent. */
 	double SetWindow(const FPaceLook& Look, double Width, double Height, bool bWhole);
 	/** The sun's shadows reach further from high up, where they are seen from afar and there is less to cast them. Metres over the ground. */

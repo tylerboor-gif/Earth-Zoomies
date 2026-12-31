@@ -209,7 +209,7 @@ class Flight {
   double leveling_ = 0, levelTo_ = 0;  // for so many seconds his view is brought to this pitch
   double canopy_ = 0, flare_ = 0;
   double held_ = 0, heldFor_ = 1;  // a landing, knockback or ducking
-  bool letGo_ = true;      // the throttle was released since the last hard knock
+  double dazed_ = 0;       // seconds after a hard knock in which a throttle still held does nothing
   bool boostLetGo_ = false;
   double unsure_ = 0;      // seconds on foot with nothing but a wall below
   int skips_ = 0;
