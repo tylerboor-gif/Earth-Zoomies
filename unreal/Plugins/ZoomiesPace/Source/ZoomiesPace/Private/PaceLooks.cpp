@@ -9,12 +9,12 @@ TConstArrayView<FPaceLook> PaceLooks::All()
 {
 	static const FPaceLook Looks[] =
 	{
-		//                 bouncing  shadows           trees  reach  pixels, smoothing     ground  in the wonders
-		{ TEXT("rich"),      false,  4, 2048, 1200.f,  1.f,   1.2f,  1.3f, 3.2f, 3, 3.2f,  .8,     3, 0.f },
-		{ TEXT("normal"),    false,  4, 2048, 900.f,   .8f,   1.f,   .9f,  1.8f, 2, 2.f,   1.0,    2, 0.f },
-		{ TEXT("lighter"),   false,  3, 2048, 700.f,   .6f,   .8f,   .75f, 1.5f, 2, 1.6f,  1.4,    2, 1.f },
-		{ TEXT("light"),     false,  3, 1024, 500.f,   .45f,  .65f,  .6f,  1.2f, 1, 1.3f,  2.0,    1, 1.f },
-		{ TEXT("lightest"),  false,  2, 1024, 350.f,   .3f,   .5f,   .45f, .9f,  1, 1.3f,  2.5,    1, 2.f },
+		//                 bouncing  shadows                  trees  reach  pixels, smoothing     ground  in the wonders  sky
+		{ TEXT("rich"),      false,  4, 2048, 1200.f, true,  1.f,   1.2f,  1.3f, 3.2f, 3, 3.2f,  .8,     3, 0.f,         3 },
+		{ TEXT("normal"),    false,  4, 2048, 900.f,  true,  .8f,   1.f,   .9f,  1.8f, 2, 2.f,   1.0,    2, 0.f,         2 },
+		{ TEXT("lighter"),   false,  3, 2048, 700.f,  true,  .6f,   .8f,   .75f, 1.5f, 2, 1.6f,  1.4,    2, 1.f,         1 },
+		{ TEXT("light"),     false,  3, 1024, 500.f,  false, .45f,  .65f,  .6f,  1.2f, 1, 1.3f,  2.0,    1, 1.f,         1 },
+		{ TEXT("lightest"),  false,  2, 1024, 350.f,  false, .3f,   .5f,   .45f, .9f,  1, 1.3f,  2.5,    1, 2.f,         0 },
 	};
 	return Looks;
 }
@@ -29,6 +29,11 @@ void PaceLooks::Set(const TCHAR* Name, float Value)
 	}
 	// Some of them rebuild everything even if nothing changes. SetByCode, because the project's own settings outrank anything less.
 	if (!FMath::IsNearlyEqual(Variable->GetFloat(), Value, 1e-4f)) Variable->Set(Value, ECVF_SetByCode);
+}
+
+bool PaceLooks::HasSky()
+{
+	return IConsoleManager::Get().FindConsoleVariable(Sky) != nullptr;
 }
 
 void PaceLooks::Prepare()
@@ -82,10 +87,13 @@ void PaceLooks::Apply(const FPaceLook& Look, bool bFinished, bool bAll)
 	}
 	Set(TEXT("r.Shadow.Virtual.ResolutionLodBiasDirectional"), Look.WonderShadows);
 	Set(TEXT("r.Shadow.Virtual.ResolutionLodBiasLocal"), Look.WonderShadows);
-	// Unreal's own choice for a sky whose light nothing holds back.
-	Set(TEXT("r.SkylightIntensityMultiplier"), bBouncing ? 1.f : .8f);
+	// Clouds and all other light belong to ZoomiesSky, if it is there. Else Unreal's own choice for a sky whose light nothing holds back.
+	if (HasSky()) Set(Sky, Look.Sky);
+	else Set(TEXT("r.SkylightIntensityMultiplier"), bBouncing ? 1.f : .8f);
 
 	Set(TEXT("r.Shadow.CSM.MaxCascades"), Look.Cascades);
+	// The fine shade right where things touch, which ZoomiesSky asks for. It is looked for at every pixel.
+	Set(TEXT("r.ContactShadows"), Look.bTouch);
 	Set(TEXT("r.Shadow.MaxCSMResolution"), Look.Sharpness);
 	Set(TEXT("r.ViewDistanceScale"), Look.Reach);
 	if (!bAll) return;

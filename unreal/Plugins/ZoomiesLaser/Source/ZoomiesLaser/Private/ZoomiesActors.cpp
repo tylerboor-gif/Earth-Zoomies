@@ -93,6 +93,11 @@ void AZoomiesRuin::ShowRuin()
 	}
 }
 
+bool AZoomiesRuin::CanBeDrawn() const
+{
+	return !Blocks.ContainsByPredicate([](const UStaticMeshComponent* Mesh) { return Mesh->IsPSOPrecaching(); });
+}
+
 void AZoomiesRuin::Heat(const FVector& At, float Radius)
 {
 	static const FName Spots[4] = {TEXT("SpotA"), TEXT("SpotB"), TEXT("SpotC"), TEXT("SpotD")};
@@ -104,8 +109,41 @@ void AZoomiesRuin::Heat(const FVector& At, float Radius)
 	}
 }
 
+void AZoomiesRuin::Blacken(const FVector& At, float Radius)
+{
+	Burnt[NextBurnt] = FVector4(At, Radius);
+	BurntBy[NextBurnt] = 0.15f;
+	NextBurnt = (NextBurnt + 1) % 4;
+}
+
+void AZoomiesRuin::Raise(int32 Index, float Height)
+{
+	Rising = Block(Index);
+	Risen = 0.f;
+	RiseFrom = -Height;
+	Rising->SetRelativeLocation(FVector(0.0, 0.0, RiseFrom));
+}
+
 void AZoomiesRuin::Cool(float DeltaTime)
 {
+	if (Rising)
+	{
+		Risen = FMath::Min(1.f, Risen + DeltaTime / 0.9f);
+		Rising->SetRelativeLocation(FVector(0.0, 0.0, RiseFrom * FMath::Square(1.f - Risen)));
+		if (Risen >= 1.f)
+		{
+			Rising = nullptr;
+		}
+	}
+	static const FName Chars[4] = {TEXT("CharA"), TEXT("CharB"), TEXT("CharC"), TEXT("CharD")};
+	for (int32 I = 0; I < 4 && Rim; I++)
+	{
+		if (Burnt[I].W > 0.0 && BurntBy[I] < 1.f)
+		{
+			BurntBy[I] = FMath::Min(1.f, BurntBy[I] + DeltaTime / 14.f);
+			Rim->SetVectorParameterValue(Chars[I], FLinearColor(float(Burnt[I].X), float(Burnt[I].Y), float(Burnt[I].Z), float(Burnt[I].W) * FMath::Sqrt(BurntBy[I])));
+		}
+	}
 	static const FName Heat(TEXT("Heat"));
 	if (!Rim || FMath::Max(FMath::Max(Hot[0], Hot[1]), FMath::Max(Hot[2], Hot[3])) <= 0.f)
 	{
@@ -145,12 +183,15 @@ void AZoomiesRubble::SetBody(const FVector& HalfSize, float Kilograms)
 	Body->SetCollisionResponseToChannel(ECC_Pawn, HalfSize.GetMax() > 25.0 ? ECR_Block : ECR_Ignore);
 	Body->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
 	Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	// Neighbours do overlap, as boxes around slanting pieces. Pushed apart at full speed they would shoot into the sky.
+	Body->BodyInstance.SetMaxDepenetrationVelocity(60.f);
 	Body->SetMassOverrideInKg(NAME_None, FMath::Clamp(Kilograms, 2.f, 20000.f), true);
 	Phase = EPhase::Ready;
 	Age = 0.f;
 	Keep = 25.f;
 	FallSpeed = 0.f;
 	bLanded = false;
+	Pushes = 0;
 }
 
 void AZoomiesRubble::Let(const FVector& Velocity, const FVector& Spin)
@@ -177,6 +218,12 @@ void AZoomiesRubble::Char()
 	}
 }
 
+bool AZoomiesRubble::HasSupport() const
+{
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(ZoomiesRubble), false, this);
+	return GetWorld()->OverlapBlockingTestByChannel(Body->GetComponentLocation() - FVector(0.0, 0.0, 15.0), Body->GetComponentQuat(), ECC_PhysicsBody, FCollisionShape::MakeBox(Body->GetScaledBoxExtent()), Params);
+}
+
 bool AZoomiesRubble::Step(float DeltaTime)
 {
 	if (Phase == EPhase::Free || Phase == EPhase::Ready)
@@ -187,13 +234,43 @@ bool AZoomiesRubble::Step(float DeltaTime)
 	bool bThump = false;
 	if (Phase == EPhase::Loose)
 	{
-		const FVector V = Body->GetPhysicsLinearVelocity();
+		FVector V = Body->GetPhysicsLinearVelocity();
+		// Pieces that begin inside one another push each other apart, sometimes as if they had blown up.
+		if (Age < 2.f && (V.Z > 250.0 || V.SizeSquared2D() > FMath::Square(750.0)))
+		{
+			V = V.GetClampedToMaxSize2D(750.0);
+			V.Z = FMath::Min(V.Z, 250.0);
+			Body->SetPhysicsLinearVelocity(V);
+		}
 		if (!bLanded && FallSpeed < -350.f && V.Z > FallSpeed * 0.4f)
 		{
 			bLanded = bThump = true;
 		}
 		FallSpeed = float(V.Z);
-		if (Age > 1.5f && (!Body->IsAnyRigidBodyAwake() || (Age > 6.f && V.SizeSquared() < 900.0) || Age > 20.f))
+		// A sheet that comes to rest on its edge looks stuck in the ground. It gets a push until it lies.
+		if (bLanded && Pushes < 8 && Age > 0.8f + 0.3f * Pushes && V.SizeSquared() < 6400.0)
+		{
+			const FVector Half = Body->GetUnscaledBoxExtent();
+			const int32 Thin = Half.X < Half.Y ? (Half.X < Half.Z ? 0 : 2) : (Half.Y < Half.Z ? 1 : 2);
+			FVector Flat = GetActorTransform().GetUnitAxis(Thin == 0 ? EAxis::X : Thin == 1 ? EAxis::Y : EAxis::Z);
+			Flat *= Flat.Z < 0.0 ? -1.0 : 1.0;
+			if (Flat.Z < 0.6 && Half[Thin] < Half.GetMax() * 0.5)
+			{
+				Body->WakeRigidBody();
+				Body->SetPhysicsAngularVelocityInDegrees(FVector::CrossProduct(Flat, FVector::UpVector).GetSafeNormal(UE_SMALL_NUMBER, FVector::RightVector) * 80.0);
+				Pushes++;
+			}
+		}
+		const bool bAwake = Body->IsAnyRigidBodyAwake();
+		if (Age > 1.5f && Age < 40.f && (!bAwake || (Age > 6.f && V.SizeSquared() < 900.0)) && !HasSupport())
+		{
+			// Physics can doze off when time stands nearly still, and nothing may hang in the air for that.
+			if (!bAwake)
+			{
+				Body->WakeRigidBody();
+			}
+		}
+		else if (Age > 1.5f && (!bAwake || (Age > 6.f && V.SizeSquared() < 900.0) || Age > 20.f))
 		{
 			// Lies still, but can still be stood on and burnt.
 			Body->SetSimulatePhysics(false);
@@ -244,8 +321,8 @@ void AZoomiesRubble::Free()
 
 namespace
 {
-	const TCHAR* const MaterialNames[] = {TEXT("M_LaserCore"), TEXT("M_LaserHalo"), TEXT("M_LaserSpark"), TEXT("M_LaserShard"), TEXT("M_LaserPuff"), TEXT("M_LaserFire"), TEXT("M_LaserBlast"),
-		TEXT("M_LaserGrit"), TEXT("M_LaserScorch"), TEXT("M_LaserGlow"), TEXT("M_LaserRim"), TEXT("M_LaserRoom"), TEXT("M_LaserFloor"), TEXT("M_LaserChar")};
+	const TCHAR* const MaterialNames[] = {TEXT("M_LaserCore"), TEXT("M_LaserHalo"), TEXT("M_LaserFlare"), TEXT("M_LaserSpark"), TEXT("M_LaserShard"), TEXT("M_LaserPuff"), TEXT("M_LaserFire"), TEXT("M_LaserBlast"),
+		TEXT("M_LaserGrit"), TEXT("M_LaserScorch"), TEXT("M_LaserGlow"), TEXT("M_LaserRim"), TEXT("M_LaserChar"), TEXT("M_LaserSettled")};
 	const TCHAR* const SoundNames[] = {TEXT("On"), TEXT("Off"), TEXT("Hum"), TEXT("Sizzle"), TEXT("Break"), TEXT("Collapse"), TEXT("Glass"), TEXT("Blast"), TEXT("Ignite"), TEXT("Creak"), TEXT("Thump")};
 
 	// Asked for many times a second, so ask only now and then for what isn't there.
@@ -334,6 +411,7 @@ void AZoomiesEffects::BeginPlay()
 		Cloud->AddInstances(Nothing, false, true);
 		Clouds.Add(Cloud);
 	}
+	MakeSamples();
 	for (int32 I = 0; I < 2; I++)
 	{
 		UPointLightComponent* Light = NewObject<UPointLightComponent>(this);
@@ -348,6 +426,21 @@ void AZoomiesEffects::BeginPlay()
 		Light->RegisterComponent();
 		Light->SetAbsolute(true, true, true);
 		Lights.Add(Light);
+	}
+	for (int32 I = 0; I < 3; I++)
+	{
+		UPointLightComponent* Light = NewObject<UPointLightComponent>(this);
+		Light->SetMobility(EComponentMobility::Movable);
+		Light->SetCastShadows(false);
+		Light->SetAttenuationRadius(2200.f);
+		Light->SetSourceRadius(60.f);
+		Light->SetLightColor(FLinearColor(1.f, 0.36f, 0.09f));
+		Light->SetIntensityUnits(ELightUnits::Candelas);
+		Light->SetIntensity(0.f);
+		Light->SetupAttachment(RootComponent);
+		Light->RegisterComponent();
+		Light->SetAbsolute(true, true, true);
+		FireLights.Add(Light);
 	}
 	Fading = NewObject<USoundAttenuation>(this);
 	Fading->Attenuation.AttenuationShapeExtents = FVector(1000.f, 0.f, 0.f);
@@ -368,6 +461,41 @@ void AZoomiesEffects::Throw(zbeam::Bit Bit, int32 Count, const FVector& At, cons
 		}
 	}
 	Motes.burst(Bit, Count, ZoomiesMesh::ToCore(At), ZoomiesMesh::ToCoreDirection(Along), Force, Floor, Dice, Scale);
+}
+
+void AZoomiesEffects::Explode(const FVector& At, float Scale)
+{
+	float Floor = float(At.Z * 0.01) - 3.f;
+	FHitResult Hit;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(ZoomiesFloor), true);
+	if (GetWorld()->LineTraceSingleByChannel(Hit, At + FVector(0.0, 0.0, 60.0), At - FVector(0.0, 0.0, 6000.0), ECC_Visibility, Params))
+	{
+		Floor = float(Hit.ImpactPoint.Z * 0.01) + 0.02f;
+	}
+	Motes.explode(ZoomiesMesh::ToCore(At), Floor, Dice, Scale);
+}
+
+void AZoomiesEffects::Settle(const FVector& At, const FVector2D& Size)
+{
+	UMaterialInterface* Pale = Material(TEXT("M_LaserSettled"));
+	if (!Pale)
+	{
+		return;
+	}
+	if (Dusty.Num() >= 12)
+	{
+		if (IsValid(Dusty[0]))
+		{
+			Dusty[0]->DestroyComponent();
+		}
+		Dusty.RemoveAt(0);
+	}
+	if (UDecalComponent* Decal = UGameplayStatics::SpawnDecalAtLocation(this, Pale, FVector(170.0, Size.Y, Size.X), At, FRotator(-90.0, 0.0, 0.0)))
+	{
+		Decal->SetFadeScreenSize(0.001f);
+		Decal->SetFadeIn(0.8f, 7.f);
+		Dusty.Add(Decal);
+	}
 }
 
 void AZoomiesEffects::Burn(const FVector& At, USceneComponent* On, float Size, float Seconds, uint64 Key)
@@ -508,19 +636,55 @@ void AZoomiesEffects::Tick(float DeltaTime)
 			Fires.RemoveAt(I);
 			continue;
 		}
+		Fire.Age += DeltaTime;
 		Fire.Wait -= DeltaTime;
-		if (Fire.Wait > 0.f)
-		{
-			continue;
-		}
-		Fire.Wait = 0.24f;
+		Fire.SmokeWait -= DeltaTime;
 		const FVector At = Fire.bAttached ? Fire.On->GetComponentTransform().TransformPosition(Fire.At) : Fire.At;
-		// Dies down towards the end.
-		const float Size = Fire.Size * FMath::Clamp(Fire.Left * 0.4f, 0.35f, 1.f);
-		Throw(zbeam::Bit::Flame, 1, At, FVector::UpVector, 1.5f, Size);
-		if (Dice.in(0.f, 1.f) < 0.45f)
+		// Catches, burns, and dies down towards the end.
+		const float Size = Fire.Size * FMath::Clamp(Fire.Left * 0.12f, 0.3f, 1.f) * FMath::Clamp(0.45f + Fire.Age * 0.3f, 0.f, 1.f);
+		if (Fire.Wait <= 0.f)
 		{
-			Throw(zbeam::Bit::Smoke, 1, At + FVector(0.0, 0.0, 110.0 * Size), FVector::UpVector, 5.f, Size);
+			// Many tongues of all sizes, deep between the rubble, instead of one torch on top.
+			Fire.Wait = Dice.in(0.06f, 0.15f);
+			const float Turn = Dice.in(0.f, UE_TWO_PI), Far = Dice.in(0.f, 1.f);
+			const FVector Spot = At + FVector(FMath::Cos(Turn), FMath::Sin(Turn), 0.0) * Far * 115.0 * Size - FVector(0.0, 0.0, 35.0 * Size);
+			Throw(zbeam::Bit::Flame, 1, Spot, FVector::UpVector, 1.5f, Size * Dice.in(0.35f, 1.05f) * (1.f - 0.45f * Far));
+			if (Dice.in(0.f, 1.f) < 0.3f)
+			{
+				Throw(zbeam::Bit::Ember, 1, Spot + FVector(0.0, 0.0, 80.0 * Size), FVector::UpVector, 5.f);
+			}
+		}
+		if (Fire.SmokeWait <= 0.f)
+		{
+			// Close enough together to read as one column.
+			Fire.SmokeWait = Dice.in(0.22f, 0.34f) * FMath::Max(1.f, Fires.Num() / 7.f);
+			Throw(zbeam::Bit::Column, 1, At + FVector(Dice.in(-70.f, 70.f), Dice.in(-70.f, 70.f), 120.0 * Size), FVector::UpVector, 3.5f, FMath::Max(0.45f, Size));
+		}
+	}
+	// The three fires nearest to the camera light what is around them.
+	{
+		const APlayerController* Player = GetWorld()->GetFirstPlayerController();
+		const FVector Eye = Player && Player->PlayerCameraManager ? Player->PlayerCameraManager->GetCameraLocation() : FVector::ZeroVector;
+		TArray<TPair<double, const FFire*>> Near;
+		for (const FFire& Fire : Fires)
+		{
+			const FVector At = Fire.bAttached && Fire.On.IsValid() ? Fire.On->GetComponentTransform().TransformPosition(Fire.At) : Fire.At;
+			Near.Emplace(FVector::DistSquared(At, Eye), &Fire);
+		}
+		Near.Sort([](const TPair<double, const FFire*>& A, const TPair<double, const FFire*>& B) { return A.Key < B.Key; });
+		const double Now = GetWorld()->GetTimeSeconds();
+		for (int32 I = 0; I < FireLights.Num(); I++)
+		{
+			if (I >= Near.Num() || Near[I].Key > FMath::Square(25000.0))
+			{
+				FireLights[I]->SetIntensity(0.f);
+				continue;
+			}
+			const FFire& Fire = *Near[I].Value;
+			const FVector At = Fire.bAttached && Fire.On.IsValid() ? Fire.On->GetComponentTransform().TransformPosition(Fire.At) : Fire.At;
+			const float Flicker = 0.75f + 0.25f * float(FMath::PerlinNoise1D(float(Now * 7.0) + I * 31.f)) + 0.15f * float(FMath::PerlinNoise1D(float(Now * 19.0) + I * 17.f));
+			FireLights[I]->SetWorldLocation(At + FVector(0.0, 0.0, 130.0 * Fire.Size));
+			FireLights[I]->SetIntensity(42000.f * Fire.Size * Flicker * FMath::Clamp(Fire.Left * 0.3f, 0.f, 1.f));
 		}
 	}
 	for (UPointLightComponent* Light : Lights)
@@ -532,6 +696,96 @@ void AZoomiesEffects::Tick(float DeltaTime)
 	}
 	Motes.step(DeltaTime);
 	DrawMotes();
+	ShowSamples(DeltaTime);
+}
+
+// Unreal makes a material ready only once something is drawn with it, and shows a grey grid until then. What has no size is not drawn.
+// So a speck of everything, a tenth of a millimetre wide, floats ahead of the camera for the first while.
+void AZoomiesEffects::MakeSamples()
+{
+	constexpr double Speck = 0.0001;
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	UStaticMesh* Tube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	const auto Add = [this](USceneComponent* Sample)
+	{
+		Sample->SetMobility(EComponentMobility::Movable);
+		Sample->SetupAttachment(RootComponent);
+		Sample->SetAbsolute(true, true, true);
+		if (UPrimitiveComponent* Drawn = Cast<UPrimitiveComponent>(Sample))
+		{
+			Drawn->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Drawn->SetCanEverAffectNavigation(false);
+			Drawn->SetCastShadow(false);
+			Drawn->SetWorldScale3D(FVector(Speck));
+		}
+		Sample->RegisterComponent();
+		Samples.Add(Sample);
+	};
+	// The same meshes as the clouds have, which are copies: Unreal makes other shaders for those.
+	for (const UInstancedStaticMeshComponent* Cloud : Clouds)
+	{
+		UInstancedStaticMeshComponent* Sample = NewObject<UInstancedStaticMeshComponent>(this);
+		Sample->SetStaticMesh(Cloud->GetStaticMesh());
+		Sample->SetMaterial(0, Cloud->GetMaterial(0));
+		Sample->SetNumCustomDataFloats(Cloud->NumCustomDataFloats);
+		Sample->AddInstance(FTransform::Identity);
+		Add(Sample);
+	}
+	const auto AddPlain = [&](UStaticMesh* Mesh, const TCHAR* Name, const TCHAR* Over = nullptr)
+	{
+		UStaticMeshComponent* Sample = NewObject<UStaticMeshComponent>(this);
+		Sample->SetStaticMesh(Mesh);
+		Sample->SetMaterial(0, Material(Name));
+		if (Over)
+		{
+			Sample->SetOverlayMaterial(Material(Over));
+		}
+		Add(Sample);
+	};
+	AddPlain(Tube, TEXT("M_LaserCore"));
+	AddPlain(Tube, TEXT("M_LaserHalo"));
+	AddPlain(Cube, TEXT("M_LaserFlare"));
+	AddPlain(Cube, TEXT("M_LaserRim"));
+	AddPlain(Cube, TEXT("M_LaserGrit"), TEXT("M_LaserChar"));
+	for (const TCHAR* Name : {TEXT("M_LaserScorch"), TEXT("M_LaserGlow"), TEXT("M_LaserSettled")})
+	{
+		UDecalComponent* Sample = NewObject<UDecalComponent>(this);
+		Sample->SetDecalMaterial(Material(Name));
+		Sample->DecalSize = FVector(0.1);
+		// However small, it is drawn.
+		Sample->SetFadeScreenSize(0.f);
+		Add(Sample);
+	}
+}
+
+void AZoomiesEffects::ShowSamples(float DeltaTime)
+{
+	const APlayerController* Player = GetWorld()->GetFirstPlayerController();
+	if (Samples.IsEmpty() || !Player || !Player->PlayerCameraManager)
+	{
+		return;
+	}
+	if (SampleSeconds > 60.f)
+	{
+		for (USceneComponent* Sample : Samples)
+		{
+			Sample->DestroyComponent();
+		}
+		Samples.Reset();
+		return;
+	}
+	// Where the camera will be when this frame is drawn. After a jump to another place the next frame is right again.
+	const FVector Eye = Player->PlayerCameraManager->GetCameraLocation();
+	const FVector Spot = Eye + (Eye - LastEye).GetClampedToMaxSize(10000.0) + Player->PlayerCameraManager->GetCameraRotation().Vector() * 5000.0;
+	LastEye = Eye;
+	for (USceneComponent* Sample : Samples)
+	{
+		Sample->SetWorldLocation(Spot);
+	}
+	if (const UPrimitiveComponent* First = Cast<UPrimitiveComponent>(Samples[0]); First && First->WasRecentlyRendered())
+	{
+		SampleSeconds += DeltaTime;
+	}
 }
 
 void AZoomiesEffects::DrawMotes()
@@ -553,7 +807,11 @@ void AZoomiesEffects::DrawMotes()
 	TArray<FOne> Lists[Kinds];
 	for (const zbeam::Mote& M : Motes.all())
 	{
-		const int32 Kind = M.bit == zbeam::Bit::Flame ? 4 : M.bit == zbeam::Bit::Blast ? 5 : FMath::Min(int32(M.bit), 3);
+		if (M.age < 0.f)
+		{
+			continue;
+		}
+		const int32 Kind = M.bit == zbeam::Bit::Flame ? 4 : M.bit == zbeam::Bit::Blast ? 5 : M.bit == zbeam::Bit::Ember ? 0 : FMath::Min(int32(M.bit), 3);
 		TArray<FOne>& List = Lists[Kind];
 		const float Age = M.age / M.life;
 		FVector At = ZoomiesMesh::FromCore(M.at);
@@ -562,6 +820,11 @@ void AZoomiesEffects::DrawMotes()
 			const FVector Speed = ZoomiesMesh::FromCoreDirection(M.speed);
 			FQuat Turn(FVector(0.57735, 0.57735, 0.57735), M.age * 9.0 + M.life * 40.0);
 			FVector Size = FVector(M.size, M.size, M.bit == zbeam::Bit::Glass ? M.size * 0.1 : M.size * 0.7) * FMath::Min(1.f, (1.f - Age) * 5.f);
+			if (M.bit == zbeam::Bit::Ember)
+			{
+				// Glows up and down.
+				Size *= 0.6 + 0.4 * FMath::Sin(M.age * 23.0 + M.turn * 9.0);
+			}
 			if (M.bit == zbeam::Bit::Spark)
 			{
 				Turn = FRotationMatrix::MakeFromX(Speed).ToQuat();
@@ -591,11 +854,22 @@ void AZoomiesEffects::DrawMotes()
 			Roll *= 0.08f;
 			break;
 		default:
-			Size *= 0.6f + 0.5f * FMath::Sqrt(Age);
+			Size *= (0.6f + 0.5f * FMath::Sqrt(Age)) * (1.f + (M.grow - 1.f) * FMath::Pow(Age, 0.7f));
 			Paint.Y = FMath::Min(1.f, M.age * 6.f) * FMath::Min(1.f, (1.f - Age) * 2.5f);
 			// How light, and how brown.
-			Paint.Z = M.bit == zbeam::Bit::Smoke ? 0.07f : M.bit == zbeam::Bit::Steam ? 0.85f : 0.27f;
-			Paint.W = M.bit == zbeam::Bit::Dust ? 1.f : 0.f;
+			Paint.Z = M.bit == zbeam::Bit::Column ? 0.045f + 0.2f * Age : M.bit == zbeam::Bit::Smoke ? 0.07f : M.bit == zbeam::Bit::Steam ? 0.85f : 0.27f;
+			Paint.W = M.bit == zbeam::Bit::Dust || M.bit == zbeam::Bit::Billow ? 1.f : 0.f;
+			if (M.bit == zbeam::Bit::Column)
+			{
+				Paint.X = 5.f + Age * 57.9f;
+				Paint.Y = FMath::Min(1.f, M.age * 1.6f) * FMath::Pow(1.f - Age, 0.8f) * 0.8f;
+				Paint.W = 0.7f * (1.f - Age); // brownish while it is thick
+			}
+			if (M.bit == zbeam::Bit::Billow)
+			{
+				Paint.X = 7.f + Age * 55.9f;
+				Paint.Y = FMath::Min(1.f, M.age * 2.2f) * FMath::Min(1.f, (1.f - Age) * 1.5f) * 0.9f;
+			}
 			if (M.bit == zbeam::Bit::Dust)
 			{
 				// Spread out from the start.

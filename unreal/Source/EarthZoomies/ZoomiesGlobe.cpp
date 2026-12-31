@@ -13,16 +13,24 @@
 #include "Components/DirectionalLightComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/CollisionProfile.h"
 #include "Engine/HitResult.h"
 #include "Engine/PostProcessVolume.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
 #include "GoogleKey.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialParameterCollectionInstance.h"
 #include "TimerManager.h"
 #include "ZoomiesCoreLog.h"
 #include "ZoomiesEarth.h"
 #include "ZoomiesGround.h"
+#include "ZoomiesHoles.h"
 #include "ZoomiesPlaces.h"
+#include "ZoomiesSky.h"
 #include "ZoomiesStage.h"
 #include "ZoomiesTerrainSubsystem.h"
 #include "ZoomiesWork.h"
@@ -37,6 +45,8 @@ namespace
 	constexpr double WaitForHomes = 40.0;
 	/** Metres above the ground from where the next place is loaded ahead: where the first fall begins. */
 	constexpr double PreviewHeight = 2400.0;
+	/** Metres from the middle of a sharp tile to its north edge. Cesium's level 13 has 1,220, the next coarser one twice that. */
+	constexpr double SharpTile = 1500.0;
 	/**
 	 * Degrees, about 5 cm, that a hole reaches further. The homes' tiles have edges in common with Cesium's, and Cesium
 	 * only takes a tile away that lies wholly inside. Without this, half of them stay: unseen, but solid.
@@ -56,32 +66,9 @@ void AZoomiesGlobe::BeginPlay()
 	Sky = GetWorld()->SpawnActor<ACesiumSunSky>();
 	Sky->UseDaylightSavingTime = false;
 	Sky->SolarTime = 16.5;
-	// The sky alone lights everything in the shade far too blue, and from below as if the ground were black.
-	Sky->SkyLight->SetLightColor(FLinearColor(1.0f, 0.93f, 0.84f));
-	Sky->SkyLight->bLowerHemisphereIsBlack = true;
-	Sky->SkyLight->SetLowerHemisphereColor(FLinearColor(0.25f, 0.22f, 0.19f));
-	// Seen from space the air has too few samples for its thin edge, and shows rings of dots.
-	Sky->SkyAtmosphere->TraceSampleCountScale = 4.0f;
-	Sky->SkyAtmosphere->MarkRenderStateDirty();
-	Sky->DirectionalLight->SetCascadeDistributionExponent(3.0f);
-	Sky->DirectionalLight->ContactShadowLength = 0.02f;
-	Sky->DirectionalLight->MarkRenderStateDirty();
+	Weather = AZoomiesSky::Make(GetWorld(), Sky->DirectionalLight, Sky->SkyLight, Sky->SkyAtmosphere);
+	if (!Weather) LightPlainly();
 	LightUp(Earth->GetOrigin().Lon, Earth->GetOrigin().Lat);
-
-	Picture = GetWorld()->SpawnActor<APostProcessVolume>();
-	Picture->bUnbound = true;
-	FPostProcessSettings& Look = Picture->Settings;
-	// The sky's sun is as bright as the real one. Grass and asphalt in it want about 14; less, and land turns white.
-	Look.bOverride_AutoExposureMinBrightness = true;
-	Look.AutoExposureMinBrightness = 13.0f;
-	Look.bOverride_AutoExposureMaxBrightness = true;
-	Look.AutoExposureMaxBrightness = 14.5f;
-	Look.bOverride_AutoExposureBias = true;
-	Look.AutoExposureBias = 0.0f; // Unreal adds one stop of its own
-	Look.bOverride_LocalExposureHighlightContrastScale = true;
-	Look.LocalExposureHighlightContrastScale = 0.8f;
-	Look.bOverride_LocalExposureShadowContrastScale = true;
-	Look.LocalExposureShadowContrastScale = 0.8f;
 
 	FailureHandle = OnCesium3DTilesetLoadFailure.AddUObject(this, &AZoomiesGlobe::OnGroundFailed);
 	Places = UZoomiesPlaces::Get(this);
@@ -112,9 +99,31 @@ void AZoomiesGlobe::GoTo(double Lon, double Lat)
 	LightUp(Lon, Lat);
 }
 
+void AZoomiesGlobe::LightPlainly()
+{
+	// Only for a start without ZoomiesSky: a sun, a sky and a picture that is neither black nor white.
+	Sky->SkyLight->SetLightColor(FLinearColor(1.0f, 0.93f, 0.84f));
+	Sky->SkyLight->bLowerHemisphereIsBlack = true;
+	Sky->SkyLight->SetLowerHemisphereColor(FLinearColor(3300.0f, 2970.0f, 2440.0f)); // candelas a square metre
+	Sky->SkyAtmosphere->TraceSampleCountScale = 4.0f;
+	Sky->SkyAtmosphere->MarkRenderStateDirty();
+	Sky->DirectionalLight->SetCascadeDistributionExponent(3.0f);
+
+	Picture = GetWorld()->SpawnActor<APostProcessVolume>();
+	Picture->bUnbound = true;
+	FPostProcessSettings& Look = Picture->Settings;
+	Look.bOverride_AutoExposureMinBrightness = true;
+	Look.AutoExposureMinBrightness = 13.0f;
+	Look.bOverride_AutoExposureMaxBrightness = true;
+	Look.AutoExposureMaxBrightness = 14.5f;
+	Look.bOverride_AutoExposureBias = true;
+	Look.AutoExposureBias = 0.0f; // Unreal adds one stop of its own
+}
+
 void AZoomiesGlobe::LightUp(double Lon, double Lat)
 {
 	if (!Sky) return;
+	if (Weather) Weather->Gather(Lon, Lat);
 	// Midsummer on either side of the equator, and in between the days between.
 	const FDateTime Day = FDateTime(2025, 6, 21) + FTimespan::FromDays(FMath::RoundToDouble(183.0 * FMath::SmoothStep(-8.0, 8.0, -Lat)));
 	Sky->Month = Day.GetMonth();
@@ -124,16 +133,41 @@ void AZoomiesGlobe::LightUp(double Lon, double Lat)
 
 void AZoomiesGlobe::PrepareFor(double Lon, double Lat)
 {
+	StopPreparing();
 	Preview = FVector2D(Lon, Lat);
 	PlacePreview();
+}
+
+bool AZoomiesGlobe::IsNearSharp()
+{
+	if (bNearSharp || !Preview || !Ground) return bNearSharp;
+	// Before the origin has moved there, the boxes around the tiles stand askew and say little.
+	const Zoomies::FGeo& Origin = Earth->GetOrigin();
+	const FVector2D Middle(Earth->GeoToWorld(Preview->X, Preview->Y, Origin.Height));
+	if (Middle.Size() > 1000000.0) return false;
+	TArray<FVector2D> Spots{ Middle };
+	for (int32 Way = 0; Way < 8; ++Way) Spots.Add(Middle + FVector2D(FMath::Cos(Way * UE_DOUBLE_PI / 4.0), FMath::Sin(Way * UE_DOUBLE_PI / 4.0)) * 250000.0);
+	if (OwnHoles) Spots.RemoveAll([this](const FVector2D& Spot) { return OwnHoles->Covers(Spot); });
+	const double Fine = SharpTile * 100.0 * FMath::Max(1.0, Coarseness);
+	Ground->ForEachComponent<UStaticMeshComponent>(false, [&Spots, Fine](const UStaticMeshComponent* Tile)
+	{
+		const FBox Box = Tile->Bounds.GetBox();
+		if (!Tile->IsVisible() || Box.GetExtent().Y > Fine || FMath::Abs(Box.GetCenter().Z) > 2000000.0) return;
+		Spots.RemoveAll([&Box](const FVector2D& Spot) { return Spot.X >= Box.Min.X && Spot.X <= Box.Max.X && Spot.Y >= Box.Min.Y && Spot.Y <= Box.Max.Y; });
+	});
+	if (!Spots.IsEmpty()) return false;
+	bNearSharp = true;
+	PlacePreview();
+	return true;
 }
 
 void AZoomiesGlobe::StopPreparing()
 {
 	Preview.Reset();
-	ACesiumCameraManager* Cameras = PreviewCamera >= 0 ? ACesiumCameraManager::GetDefaultCameraManager(this) : nullptr;
-	if (Cameras) Cameras->RemoveCamera(PreviewCamera);
-	PreviewCamera = -1;
+	bNearSharp = false;
+	ACesiumCameraManager* Cameras = PreviewCameras.IsEmpty() ? nullptr : ACesiumCameraManager::GetDefaultCameraManager(this);
+	if (Cameras) for (const int32 One : PreviewCameras) Cameras->RemoveCamera(One);
+	PreviewCameras.Reset();
 }
 
 void AZoomiesGlobe::PlacePreview()
@@ -144,9 +178,17 @@ void AZoomiesGlobe::PlacePreview()
 	const FVector At = Earth->GeoToWorld(Lon, Lat, Height), Up = Earth->UpAt(At);
 	const FVector Ahead = (Earth->GeoToWorld(Lon, Lat + (Lat > 0.0 ? -0.01 : 0.01), Height) - At).GetSafeNormal();
 	// Almost straight down. Quite straight down has no right and left.
-	const FCesiumCamera Eye(FVector2D(1280.0, 800.0), At, FRotationMatrix::MakeFromXZ(Ahead * 0.05 - Up, Ahead).Rotator(), 95.0);
-	if (PreviewCamera < 0) PreviewCamera = Cameras->AddCamera(Eye);
-	else Cameras->UpdateCamera(PreviewCamera, Eye);
+	TArray<FCesiumCamera> Eyes{ FCesiumCamera(FVector2D(1700.0, 1700.0), At, FRotationMatrix::MakeFromXZ(Ahead * 0.05 - Up, Ahead).Rotator(), 110.0) };
+	for (int32 Side = 0; bNearSharp && Side < 4; ++Side)
+	{
+		const FVector Way = Ahead.RotateAngleAxis(90.0 * Side, Up);
+		Eyes.Emplace(FVector2D(960.0, 600.0), At, FRotationMatrix::MakeFromXZ(Way - Up * 0.45, Up).Rotator(), 95.0);
+	}
+	for (int32 Index = 0; Index < Eyes.Num(); ++Index)
+	{
+		if (Index >= PreviewCameras.Num()) PreviewCameras.Add(Cameras->AddCamera(Eyes[Index]));
+		else Cameras->UpdateCamera(PreviewCameras[Index], Eyes[Index]);
+	}
 }
 
 void AZoomiesGlobe::FollowOrigin(const FTransform&)
@@ -154,6 +196,48 @@ void AZoomiesGlobe::FollowOrigin(const FTransform&)
 	const Zoomies::FGeo& Origin = Earth->GetOrigin();
 	Georeference->SetOriginLongitudeLatitudeHeight(FVector(Origin.Lon, Origin.Lat, Origin.Height));
 	PlacePreview();
+	PlaceEarth();
+	if (OwnHoles) Cut();
+}
+
+void AZoomiesGlobe::PlaceEarth()
+{
+	// The clouds on the globe and the stars around it are found by the Earth's own axes, which turn with every new origin.
+	UMaterialParameterCollection* Space = LoadObject<UMaterialParameterCollection>(nullptr, TEXT("/ZoomiesTerrain/Materials/MPC_Space.MPC_Space"), nullptr, LOAD_Quiet | LOAD_NoWarn);
+	UMaterialParameterCollectionInstance* Numbers = Space ? GetWorld()->GetParameterCollectionInstance(Space) : nullptr;
+	if (!Numbers) return;
+	const Zoomies::FFrame Frame(Earth->GetOrigin());
+	const auto Tell = [Numbers](const TCHAR* Name, const Zoomies::FVec3& Value) { Numbers->SetVectorParameterValue(Name, FLinearColor(float(Value.X), float(Value.Y), float(Value.Z), 0.0f)); };
+	Tell(TEXT("AxisX"), Frame.DirectionToWorld({ 1.0, 0.0, 0.0 }));
+	Tell(TEXT("AxisY"), Frame.DirectionToWorld({ 0.0, 1.0, 0.0 }));
+	Tell(TEXT("AxisZ"), Frame.DirectionToWorld({ 0.0, 0.0, 1.0 }));
+	Tell(TEXT("Middle"), Frame.EcefToWorld({ 0.0, 0.0, 0.0 }));
+}
+
+void AZoomiesGlobe::ShowStars(bool bShow)
+{
+	if (!Stars)
+	{
+		if (!bShow) return;
+		UStaticMesh* Ball = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+		UMaterialInterface* Light = LoadObject<UMaterialInterface>(nullptr, TEXT("/ZoomiesTerrain/Materials/M_Stars.M_Stars"), nullptr, LOAD_Quiet | LOAD_NoWarn);
+		if (!Ball || !Light) return;
+		// A million kilometres wide. How far doesn't matter, as long as the Earth fits in: only the direction counts.
+		Stars = GetWorld()->SpawnActor<AStaticMeshActor>(FVector::ZeroVector, FRotator::ZeroRotator);
+		if (!Stars) return;
+		UStaticMeshComponent* Shape = Stars->GetStaticMeshComponent();
+		Shape->SetMobility(EComponentMobility::Movable);
+		// The mesh brings its own collision along, and the first fall ended on the stars.
+		Shape->bUseDefaultCollision = false;
+		Shape->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
+		Stars->SetActorEnableCollision(false);
+		Shape->SetStaticMesh(Ball);
+		Shape->SetMaterial(0, Light);
+		Shape->SetCastShadow(false);
+		Shape->bVisibleInRayTracing = false;
+		Shape->SetWorldScale3D(FVector(1e9));
+	}
+	Stars->SetActorHiddenInGame(!bShow || !bShown);
 }
 
 void AZoomiesGlobe::ReloadGround()
@@ -166,7 +250,9 @@ void AZoomiesGlobe::ReloadGround()
 void AZoomiesGlobe::LoadGround()
 {
 	if (Ground) Ground->Destroy();
-	Cutter = nullptr; // it went with the ground
+	// They went with the ground.
+	Cutter = nullptr;
+	OwnHoles = nullptr;
 
 	const FString Key = bGoogleFailed ? FString() : GoogleKey::Load();
 	bGoogle = !Key.IsEmpty();
@@ -195,11 +281,18 @@ void AZoomiesGlobe::LoadGround()
 	{
 		// Small tiles from this computer: more at once, and none that nobody looks at.
 		Ground->PreloadSiblings = false;
+		// Where the fine ground has not come yet, or he has just turned round, the coarse one stays. Without this one sees through the Earth.
+		Ground->ForbidHoles = true;
 		Ground->MaximumSimultaneousTileLoads = 40;
 		Ground->MaximumCachedBytes = 512LL * 1024 * 1024;
 		Ground->SetTilesetSource(bReal ? ETilesetSource::FromUrl : ETilesetSource::FromEllipsoid);
 		if (bReal) Ground->SetUrl(Terrain->GetUrl());
-		if (Skin) Ground->SetMaterial(Skin);
+		if (Skin)
+		{
+			Ground->SetMaterial(Skin);
+			OwnHoles = NewObject<UZoomiesHoles>(Ground);
+			OwnHoles->RegisterComponent();
+		}
 	}
 	Ground->FinishSpawning(FTransform::Identity);
 	if (Skin) AddPhoto(Terrain->GetPhotoUrl(), 15);
@@ -288,6 +381,7 @@ void AZoomiesGlobe::AnswerHeight(TOptional<double> Height)
 	GetWorldTimerManager().ClearTimer(Looking);
 	const TFunction<void(TOptional<double>)> Done = MoveTemp(Question.Done);
 	Question.Done = nullptr;
+	if (Weather && Height) Weather->SetGround(*Height);
 	if (Done) Done(Height);
 }
 
@@ -323,9 +417,10 @@ void AZoomiesGlobe::FillIn(FIntPoint Tile)
 	if (Cuts.Remove(Tile)) CutSoon();
 }
 
-/** Every cut makes Cesium prepare its ground again, so tiles that come together share one. */
+/** In Cesium's way every cut makes it prepare its ground again, so tiles that come together share one. */
 void AZoomiesGlobe::CutSoon()
 {
+	if (OwnHoles) { Cut(); return; }
 	FTimerManager& Timers = GetWorldTimerManager();
 	if (!Timers.IsTimerActive(Cutting)) Timers.SetTimer(Cutting, this, &AZoomiesGlobe::Cut, 0.5f, false);
 }
@@ -337,20 +432,8 @@ void AZoomiesGlobe::Cut()
 	{
 		for (const FZoomiesClaim& Claim : Stage->GetClaims()) if (Claim.bGround && Claim.Corners.Num() > 2) Wanted.Add(Claim.Corners);
 	}
-	if (!Ground || (Cuts.IsEmpty() && Wanted.IsEmpty() && !Cutter)) return;
+	if (!Ground || (Cuts.IsEmpty() && Wanted.IsEmpty() && !Cutter && !OwnHoles)) return;
 	FZoomiesWork Doing(TEXT("cutting the globe"));
-	const bool bNew = !Cutter;
-	// Without a name: the last one may still be on its way out, and two of the same name stop Unreal.
-	if (bNew) Cutter = NewObject<UCesiumPolygonRasterOverlay>(Ground);
-	Cutter->Polygons.Reset();
-	for (ACesiumCartographicPolygon* Hole : Holes) if (IsValid(Hole)) Hole->Destroy();
-	Holes.Reset();
-	if (Cuts.IsEmpty() && Wanted.IsEmpty())
-	{
-		Cutter->DestroyComponent();
-		Cutter = nullptr;
-		return;
-	}
 
 	// Tiles in a column share one hole, because Cesium's tiles lie across the borders between them. Corners go
 	// north-west, north-east, south-east, south-west.
@@ -362,6 +445,24 @@ void AZoomiesGlobe::Cut()
 		const TArray<FVector2D>& Bottom = Cuts[Last];
 		const double West = Top[0].X - Margin, East = Top[1].X + Margin, North = Top[0].Y + Margin, South = Bottom[2].Y - Margin;
 		Wanted.Add({ { West, North }, { East, North }, { East, South }, { West, South } });
+	}
+	if (OwnHoles)
+	{
+		OwnHoles->Set(Wanted, *Earth);
+		return;
+	}
+
+	const bool bNew = !Cutter;
+	// Without a name: the last one may still be on its way out, and two of the same name stop Unreal.
+	if (bNew) Cutter = NewObject<UCesiumPolygonRasterOverlay>(Ground);
+	Cutter->Polygons.Reset();
+	for (ACesiumCartographicPolygon* Hole : Holes) if (IsValid(Hole)) Hole->Destroy();
+	Holes.Reset();
+	if (Wanted.IsEmpty())
+	{
+		Cutter->DestroyComponent();
+		Cutter = nullptr;
+		return;
 	}
 	for (const TArray<FVector2D>& Corners : Wanted)
 	{
@@ -386,6 +487,7 @@ void AZoomiesGlobe::SetShown(bool bShow)
 	bShown = bShow;
 	if (Sky) Sky->SetActorHiddenInGame(!bShow);
 	// A wonder brings its own picture.
+	if (Weather) Weather->SetShown(bShow);
 	if (Picture) Picture->bEnabled = bShow;
 	if (!Ground) return;
 	Ground->SetActorHiddenInGame(!bShow);

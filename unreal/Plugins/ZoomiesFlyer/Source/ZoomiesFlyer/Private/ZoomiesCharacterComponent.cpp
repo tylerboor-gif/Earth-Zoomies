@@ -128,6 +128,8 @@ void UZoomiesCharacterComponent::BeginPlay()
 
 	UZoomiesHairComponent* NewHair = NewObject<UZoomiesHairComponent>(Owner, TEXT("FlyerHair"));
 	NewHair->SetSkinnedAssetAndUpdate(HairMesh);
+	// The sun's short shadows, found in the picture, took each lock for a step and drew black grooves and specks.
+	NewHair->bCastContactShadow = false;
 	Dress(NewHair);
 	if (!NewHair->Follow(Figure)) UE_LOG(LogZoomiesCharacter, Warning, TEXT("His hair has no bones to swing."));
 
@@ -176,8 +178,9 @@ void UZoomiesCharacterComponent::TickComponent(float DeltaTime, ELevelTick TickT
 	Now.boosting = State.bBoosting;
 	Now.openingFall = State.bOpeningFall;
 	Now.ownEyes = Camera && Camera->IsFirstPerson();
-	// Carried to another place he goes straight up and straight down: headfirst both ways.
-	Now.diving = State.bDiving || (State.bCarried && FMath::Abs(Now.climbing) > 0.7 * Now.speed);
+	// Carried to another place he goes straight up and straight down: headfirst both ways. In between, high above the
+	// Earth, his height hardly changes for its size, and he flies flat, seen whole from above.
+	Now.diving = State.bDiving || (State.bCarried && FMath::Abs(Now.climbing) > FMath::Max(0.7 * Now.speed, 0.35 * State.Clearance));
 	Now.feetDown = State.bFeetDown;
 	Impl->Moves.update(DeltaTime, Now);
 	SeeThroughHisEyes(Now.ownEyes, State.bOpeningFall);
@@ -194,12 +197,13 @@ void UZoomiesCharacterComponent::TickComponent(float DeltaTime, ELevelTick TickT
 	Hair->bAfoot = State.Move == EZoomiesMove::Ground;
 	Pants->Velocity = Velocity;
 	Pants->Up = Up;
-	Pants->Clearance = State.Clearance;
 	// At the surface his head is out of the water.
 	const double Soaking = 1.0 - FMath::Exp(-4.0 * DeltaTime);
-	const bool bUnder = Now.doing == flyermodel::Doing::Underwater;
+	const bool bUnder = Now.doing == flyermodel::Doing::Underwater, bInWater = bUnder || Now.doing == flyermodel::Doing::Swimming;
+	// The clearance ends at the water, and he hangs through it: as a floor it pushed his pants up to the surface.
+	Pants->Clearance = bInWater ? 1000.0 : State.Clearance;
 	Hair->Wet += ((bUnder ? 1.0 : 0.0) - Hair->Wet) * Soaking;
-	Pants->Wet += ((bUnder || Now.doing == flyermodel::Doing::Swimming ? 1.0 : 0.0) - Pants->Wet) * Soaking;
+	Pants->Wet += ((bInWater ? 1.0 : 0.0) - Pants->Wet) * Soaking;
 	ShowFace(DeltaTime);
 }
 

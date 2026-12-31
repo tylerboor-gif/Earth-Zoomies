@@ -29,7 +29,7 @@ The flyer: long dark hair, denim jacket, black T-shirt and purple harem pants, n
 - `Core/FlyerMoves.h`: which moves, how much of each. `Core/FlyerHair.h`: the hair, after `src/flyer/hair.js`. `Core/FlyerPants.h`: the cloth of the pants, after `src/flyer/pants.js`, on the cage in `FlyerPantsCage.h` (written by `export.py`). All are plain C++: `sh Tests/run.sh`.
 - `ZoomiesChuteComponent`: the parachute, drawn from `Canopy`: it opens, hangs, folds up and drifts off when cut, and settles on the ground after a landing. The shape is `Core/FlyerChute.h`.
 - `ZoomiesCharacterAnim`: mixes the moves without an animation blueprint.
-- **Through his own eyes** (`IsFirstPerson()` of the camera): body and hair are hidden and keep their shadow. In the first fall he plays `FirstFallEyes`, made for a camera 162 cm up and 10 cm ahead, and two locks blow into the picture (`looseLock`).
+- **Through his own eyes** (`IsFirstPerson()` of the camera): body and hair are hidden and keep their shadow. In the first fall he plays `FirstFallEyes`, made for a camera 162 cm up and 10 cm ahead, and a few thin strands whip through the picture (`looseLock`).
 - **Shadow:** every part hangs from the clothes, so that he casts one sharp shadow of his own.
 - `ZoomiesHairComponent`, `ZoomiesPantsComponent`: worked out around him, so that his speed comes in only as wind; the world's moving origin does not disturb it.
 
@@ -50,6 +50,8 @@ With the game's dev server on port 3000, from the repository's root:
 node tools/flyer/unreal/bake.cjs tools/flyer/unreal/jobs.json /tmp/bake
 python3 tools/flyer/unreal/pictures.py /tmp/bake /tmp/art/Textures
 python3 tools/flyer/unreal/export.py clips.json /tmp/art     # pip install bpy; also writes Core/FlyerPantsCage.h
+python3 tools/flyer/unreal/stitches.py /tmp/art/Textures/T_Flyer_Jacket_BC.png                                  # once each,
+python3 tools/flyer/unreal/leather.py /tmp/art/Textures/T_Flyer_Shoes_BC.png /tmp/art/Textures/T_Flyer_Shoes_N.png  # after pictures.py
 ```
 
 `clips.json` holds the moves recorded from the browser game. It is in `flyer-art.zip`. The five in the water are written by hand in `tools/flyer/unreal/swim.py`, and `FirstFallEyes`, `Dive` and `SuperheroLanding` in `drama.py`; to make only those, put `-` for `clips.json` and their names after the folder.

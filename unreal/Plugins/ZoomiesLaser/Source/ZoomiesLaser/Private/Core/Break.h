@@ -47,7 +47,8 @@ enum class Role : uint8_t
 	FloorUnder, // its ceiling side
 	Lining,     // inside of walls and roofs
 	Rim,        // broken edges
-	Grit        // the mound that a collapse leaves
+	Grit,       // the mound that a collapse leaves
+	Debris      // splinters, bricks, scraps: too small to stand on
 };
 
 struct Section
@@ -55,6 +56,7 @@ struct Section
 	Role role = Role::Wall;
 	float thickness = 0.2f; // metres
 	float density = 700;    // kilograms per cubic metre, hollow parts included
+	bool painted = true;    // its vertex colours are colours, and nothing else
 };
 
 struct Vertex
@@ -77,6 +79,15 @@ struct Loop
 	std::vector<std::array<float, 2>> at; // east, north
 };
 
+// How the ground lies around a building: heights on a grid, metres. Empty: flat, at its base.
+struct Land
+{
+	float x = 0, y = 0, step = 1;
+	int nx = 0, ny = 0;
+	std::vector<float> z;
+	float at(float px, float py, float otherwise) const;
+};
+
 // What the city hands over for one building.
 struct Shape
 {
@@ -86,6 +97,7 @@ struct Shape
 	float base = 0;              // ground, metres
 	float eave = 0;              // where the walls end
 	float storey = 3;
+	Land land;
 };
 
 struct Hit
@@ -133,6 +145,21 @@ struct Block
 	std::vector<uint64_t> cells;
 };
 
+// How high a building is at each spot, on a grid that lies along its longest side. Towers get narrower towards the top.
+struct Tops
+{
+	float ox = 0, oy = 0, dx = 1, dy = 0, step = 1;
+	int nx = 0, ny = 0;
+	std::vector<float> high; // of the roof there; far below where there is none
+	std::vector<uint8_t> in; // within the outline
+	V3 middle(int i, int j) const { const float u = (float(i) + 0.5f) * step, v = (float(j) + 0.5f) * step; return corner(u, v); }
+	V3 corner(float u, float v) const { return {ox + u * dx - v * dy, oy + u * dy + v * dx, 0}; }
+	bool any() const { return nx > 0; }
+	// Whether the building goes on above this height, and how far each spot is from where it doesn't.
+	bool narrower(float z) const;
+	std::vector<float> depth(float z) const;
+};
+
 class Building
 {
 public:
@@ -145,6 +172,8 @@ public:
 	const std::vector<Block>& blocks() const { return pieces; }
 	uint16_t rimSection() const { return rim; }
 	uint16_t liningSection() const { return lining; }
+	static constexpr int Own = 6; // sections it adds after the building's
+	uint16_t debrisSection() const { return debris; }
 	uint16_t floorSection() const { return floorTop; }
 	size_t triangles() const;
 	int storeys() const { return int(whole.size()); }
@@ -161,25 +190,35 @@ private:
 		int inner = 0; // the first ones come loose, the others stay
 	};
 	void addLining(Soup& soup) const;
+	void findTops(const Soup& soup, const std::vector<Loop>& loops);
 	void addFloors(Soup& soup, const std::vector<Loop>& loops) const;
 	void measure(Block& block) const;
 	void refresh();
 	void fracture(const Sites& sites, V3 middle, float reach, Result& out, bool fell);
 	void shatter(V3 at, float reach, Result& out);
 	bool giveWay(Result& out, uint32_t seed);
+	std::array<float, 3> broken(const Section& section) const; // the colour of its breaks
+	void fringe(V3 a, V3 b, V3 deep, V3 out, float density, Dice& dice, Soup& to) const;
 	void pileUp(const Result& out, size_t first, float ground, float fallen, bool inside, uint32_t seed);
 	void dropLoose(Result& out, uint32_t seed);
+	void studs(const struct Raw& raw, bool plastered, Dice& d, Soup& to) const;
 	std::vector<Chunk> finish(std::vector<struct Raw>& raws, bool fell) const;
 	uint64_t cellOf(V3 p) const;
 
 	std::vector<Section> parts;
 	std::vector<Block> pieces;
 	std::vector<std::array<float, 2>> outline;
+	Tops tops;
+	size_t limit = MaxTriangles;
 	std::vector<std::array<float, 3>> whole, left;
-	uint16_t rim = 0, lining = 0, floorTop = 0, floorUnder = 0, grit = 0;
+	uint16_t rim = 0, lining = 0, floorTop = 0, floorUnder = 0, grit = 0, debris = 0;
 	float base = 0, eave = 0, storey = 3, cell = 0.6f;
 	V3 lo, hi;
 	int struck = 0;
+	bool loaded = false;   // a heap of what stood above lies on it
+	Land land;
+	std::array<float, 3> wallTint{{0.6f, 0.55f, 0.5f}};
+	bool masonry = false;
 };
 
 // Ear clipping with holes; indices into the points it returns.

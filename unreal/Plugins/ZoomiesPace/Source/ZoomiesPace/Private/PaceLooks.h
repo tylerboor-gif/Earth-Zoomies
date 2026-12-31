@@ -11,6 +11,8 @@ struct FPaceLook
 	/** The sun's shadows on Earth: how many maps, how sharp, and how far they reach from someone in the street, in metres. */
 	int32 Cascades, Sharpness;
 	float ShadowReach;
+	/** Fine shade where things touch. */
+	bool bTouch;
 	/** How far off trees and cars keep their finer forms, and how far off small things are drawn. 1 is as they were made. */
 	float Trees, Reach;
 	/** Millions of pixels drawn at least and at most. In between, the graphics chip's load decides, frame by frame. */
@@ -24,6 +26,8 @@ struct FPaceLook
 	/** Where everything is a finished model: Unreal's level for the light that bounces, 2 is "High", and by how many halvings the shadows are coarser. */
 	int32 WonderLight;
 	float WonderShadows;
+	/** How much ZoomiesSky may do: 0 without clouds that have depth, 3 everything. */
+	int32 Sky;
 };
 
 namespace PaceLooks
@@ -31,6 +35,10 @@ namespace PaceLooks
 	TConstArrayView<FPaceLook> All();
 	/** What an M2 Pro begins with. Nothing richer is tried by itself until a flight on a real Mac says what that would cost. */
 	constexpr int32 First = 1;
+
+	/** ZoomiesSky's own console variable. The two plugins need nothing else of each other. */
+	inline const TCHAR* const Sky = TEXT("zoomies.Sky");
+	bool HasSky();
 
 	/** Everything that is the same in every look. Once, before the first Apply. */
 	void Prepare();

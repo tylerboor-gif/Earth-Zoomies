@@ -110,6 +110,49 @@ int main()
 		CHECK(same);
 	}
 	{
+		// With the upper floor down on it, the lower one can't stand on two walls: no heap hangs in the air.
+		Building b(houses::gabled());
+		int upper = 0, lower = 0;
+		uint32_t seed = 0;
+		for (bool fell = false; upper < 60 && !fell; upper++)
+		{
+			const float lap = std::fmod(float(upper) * 1.5f, 44.0f);
+			fell = b.strike(lap < 13 ? Hit{{lap, 0, 4.6f}, {0, -1, 0}, 1.1f, seed++} : lap < 22 ? Hit{{13, lap - 13, 4.6f}, {1, 0, 0}, 1.1f, seed++}
+				: lap < 35 ? Hit{{35 - lap, 9, 4.6f}, {0, 1, 0}, 1.1f, seed++} : Hit{{0, 44 - lap, 4.6f}, {-1, 0, 0}, 1.1f, seed++}).collapsed;
+		}
+		CHECK(upper < 60);
+		for (bool fell = false; lower < 40 && !fell; lower++) fell = b.strike({{std::fmod(float(lower) * 1.5f, 13.0f), 0, 1.4f}, {0, -1, 0}, 1.1f, seed++}).collapsed;
+		printf("upper floor: fell after %d hits, the lower one after %d more\n", upper, lower);
+		CHECK(lower < 12);
+		float top = 0;
+		for (const Block& k : b.blocks()) for (const Tri& t : k.soup) top = std::max(top, t.a.p.z);
+		CHECK(top < 4.5f);
+	}
+	{
+		// Floors end at the walls of their own storey, and so does the heap on them.
+		Building b(houses::stepped());
+		const auto wide = [&] {
+			float out = 0;
+			for (const Block& k : b.blocks())
+				for (const Tri& t : k.soup)
+					for (const Vertex* v : {&t.a, &t.b, &t.c})
+						if (v->p.z > 81.5f) out = std::max({out, 4 - v->p.x, v->p.x - 20, 6 - v->p.y, v->p.y - 22});
+			return out;
+		};
+		size_t floors = 0;
+		for (const Block& k : b.blocks()) for (const Tri& t : k.soup) floors += t.section == b.floorSection() && t.a.p.z > 81.5f;
+		CHECK(wide() < 0.05f && floors >= 2 * 18);
+		bool fell = false;
+		for (uint32_t i = 0; i < 64 && !fell; i++)
+		{
+			const float lap = std::fmod(float(i) * 3.5f, 64.0f);
+			fell = b.strike(lap < 16 ? Hit{{4 + lap, 6, 122}, {0, -1, 0}, 3, i} : lap < 32 ? Hit{{20, lap - 10, 122}, {1, 0, 0}, 3, i}
+				: lap < 48 ? Hit{{52 - lap, 22, 122}, {0, 1, 0}, 3, i} : Hit{{4, 70 - lap, 122}, {-1, 0, 0}, 3, i}).collapsed;
+		}
+		printf("stepped tower: %zu triangles of floor above the terrace, %.1f m beyond its walls after the fall\n", floors, wide());
+		CHECK(fell && wide() < 2.5f);
+	}
+	{
 		// Cutting round the ground floor brings the house down.
 		Building b(houses::gabled());
 		bool fell = false;
@@ -137,17 +180,20 @@ int main()
 			if (k.heap) heap = k.soup;
 			else for (const Tri& t : k.soup) loose += t.section == houses::Shingle ? area(t) : 0;
 		}
-		CHECK(loose < 1 && heap.size() > 300 && heap.size() < 18000 && finite(heap));
+		CHECK(loose < 1 && heap.size() > 300 && heap.size() < 90000 && finite(heap));
 		bool roof = false, near = true;
+		size_t out = 0;
 		float top = 0;
 		for (const Tri& t : heap)
 		{
 			roof |= t.section == houses::Shingle;
 			top = std::max(top, t.a.p.z);
-			near = near && t.a.p.x > -5 && t.a.p.x < 18 && t.a.p.y > -5 && t.a.p.y < 14;
+			out += t.a.p.x < -5 || t.a.p.x > 18 || t.a.p.y < -5 || t.a.p.y > 14;
+			near = near && t.a.p.x > -16 && t.a.p.x < 29 && t.a.p.y > -16 && t.a.p.y < 25;
 		}
 		printf("heap: %zu triangles, %.1f m high\n", heap.size(), double(top));
-		CHECK(roof && near && top > 0.8f && top < 5);
+		CHECK(out < heap.size() / 20); // only bits fly across the lawn
+		CHECK(roof && near && top > 0.8f && top < 5.5f);
 		// It can be blown away too, and never comes down again by itself.
 		const Result again = b.strike({{6, 4, 1}, {0, 0, 1}, 1.5f, 5});
 		CHECK(!again.collapsed);
@@ -190,6 +236,22 @@ int main()
 		printf("tower: %zu triangles in %zu blocks, wake %.0f ms, worst hit %.1f ms, collapse %.0f ms, %zu chunks\n", start, draws, wake, worst, drop, most);
 		CHECK(fell);
 		CHECK(b.triangles() > start / 3);
+	}
+	{
+		// A tower tired out by hits high up breaks there, not at the street.
+		Building b(houses::tower());
+		Result last;
+		for (int i = 0; i < 400 && !last.collapsed; i++)
+		{
+			const float along = float(i % 5) * 2 + 1;
+			last = b.strike({{along, 0, 82 + float(i / 5 % 2) * 2}, {0, -1, 0}, 1.5f, uint32_t(i + 1)});
+		}
+		CHECK(last.collapsed);
+		CHECK(last.fellFrom > 70 && last.fellFrom < 95);
+		float top = 0;
+		for (const Block& k : b.blocks())
+			if (!k.heap) top = std::max(top, k.hi.z);
+		CHECK(top > 60 && top < 100);
 	}
 	{
 		// Odd input: nothing, slivers, unknown sections, holes that overlap.

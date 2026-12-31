@@ -65,6 +65,9 @@ public:
 	/** Lets grass grow around the player. Each frame. */
 	void Grow(const FVector& Player, const FZoomiesKinds& Kinds);
 	void Flatten(const FVector& Where, float Radius) { Lawn.Flatten(GetActorTransform().InverseTransformPosition(Where), Radius); }
+	/** He has left it: what the threads still have to make for it is not made. */
+	void GiveUp() { *Gone = true; }
+	bool IsGrass(const FVector& Where) const { return Place_ && Lawn.IsGrass(GetActorTransform().InverseTransformPosition(Where), *Place_); }
 	/** Takes it down bit by bit until the time is up. True once nothing is left but the empty tile. */
 	bool Leave(double Until);
 	/** Puts the tile where it belongs, after the origin moved. */
@@ -163,6 +166,7 @@ private:
 	TObjectPtr<UTexture2D> Photo;
 	UPROPERTY(Transient)
 	TMap<FName, TObjectPtr<UMaterialInstanceDynamic>> Painted;
+	TSharedRef<TAtomic<bool>, ESPMode::ThreadSafe> Gone = MakeShared<TAtomic<bool>, ESPMode::ThreadSafe>(false);
 	int32 Printed = 0, PhotoSize = 0, AskedPhoto = 0, Left = 0, All = 0;
 	double Opened = 0.0;
 	/** For the log: when its meshes were all there, its first photograph came, and was drawn. */

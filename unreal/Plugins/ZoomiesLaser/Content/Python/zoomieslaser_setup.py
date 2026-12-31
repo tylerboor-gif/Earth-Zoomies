@@ -4,10 +4,11 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 5
+VERSION = 11
 MATERIALS = "/ZoomiesLaser/Materials"
 SOUNDS = "/ZoomiesLaser/Sounds"
 EFFECTS = "/ZoomiesLaser/Effects"
+WRECKS = "/ZoomiesLaser/Wreck"
 LOOPS = {"Hum", "Sizzle"}
 
 lib = unreal.MaterialEditingLibrary
@@ -40,15 +41,87 @@ FIRE = FRAME + """float Hot = Got.r * Got.r;
 Soot = 0.05f * (0.35f + Got.g);
 return Light * Bright;"""
 
-# Where the beam has just cut. Each spot: its middle in the building, and how far it reaches; Heat has one number for each.
-EDGE = """float4 Spots[4] = { SpotA, SpotB, SpotC, SpotD };
+# All that shows when a building breaks: splintered wood, plaster, brick, and the crushed stuff between. Kind is what Debris.h calls Stuff.
+# Spots: where the beam has just cut, in the building, and how far each reaches; Heat has one number for each. Chars: where fire has been.
+WRECK = """float What = floor(Kind * 4.0f + 0.5f);
+float2 At2 = What > 0.5f && What < 1.5f ? UV / 1.87f : UV / 2.0f;
+float2 X = ddx(At2), Y = ddy(At2);
+float3 Scan, Shape;
+Base = pow(max(Tint, 0.0f), 2.2f);
+if (What < 0.5f)
+{
+	Scan = Texture2DSampleGrad(Rubble, RubbleSampler, At2, X, Y).rgb;
+	Shape = Texture2DSampleGrad(RubbleForm, RubbleFormSampler, At2, X, Y).rgb;
+	// Laid over itself at another size, so that it does not repeat.
+	Scan *= 0.55f + 0.9f * Texture2DSampleGrad(Rubble, RubbleSampler, At2.yx * 0.27f, X.yx * 0.27f, Y.yx * 0.27f).g * 1.6f;
+	Base *= Scan * 1.1f;
+}
+else if (What < 1.5f)
+{
+	Scan = Texture2DSampleGrad(Wood, WoodSampler, At2, X, Y).rgb;
+	Shape = Texture2DSampleGrad(WoodForm, WoodFormSampler, At2, X, Y).rgb;
+	Base *= lerp(dot(Scan, float3(0.3f, 0.6f, 0.1f)), Scan, 0.5f);
+}
+else
+{
+	Scan = Texture2DSampleGrad(Stone, StoneSampler, At2, X, Y).rgb;
+	Shape = Texture2DSampleGrad(StoneForm, StoneFormSampler, At2, X, Y).rgb;
+	Base *= What < 2.5f ? 0.72f + 0.55f * Scan.r : What < 3.5f ? 0.45f + 1.5f * Scan.g : 1.0f;
+	Shape.xy = lerp(0.5f, Shape.xy, What < 2.5f ? 0.3f : 0.9f);
+}
+float2 Lean = Shape.xy * 2.0f - 1.0f;
+Normal = normalize(float3(Lean * 1.2f, sqrt(saturate(1.0f - dot(Lean, Lean))) + 0.02f));
+// Dust lies on whatever looks up.
+float Dust = saturate(Up * 1.4f - 0.35f) * saturate(0.15f + Patch * 0.8f) * (What < 0.5f ? 0.3f : 0.6f);
+Base = lerp(Base, float3(0.36f, 0.33f, 0.29f) * (0.65f + 0.6f * Shape.z), Dust);
+Roughness = lerp(0.88f, 0.97f, Dust);
+Occlusion = 0.45f + 0.55f * saturate(Shape.z * 1.6f);
+float4 Chars[4] = { CharA, CharB, CharC, CharD };
+float Burnt = 0, Middle = 0;
+for (int J = 0; J < 4; J++)
+{
+	float Near = 1.0f - distance(At, Chars[J].xyz) / max(Chars[J].w, 1.0f);
+	if (Chars[J].w > 1.0f)
+	{
+		Burnt = max(Burnt, saturate(Near * 2.2f + (Patch - 0.35f) * 1.1f + (Shape.z - 0.5f) * 0.5f));
+		Middle = max(Middle, saturate(Near * 1.8f - 0.3f));
+	}
+}
+float4 Spots[4] = { SpotA, SpotB, SpotC, SpotD };
 float Hot = 0;
 for (int I = 0; I < 4; I++)
 {
-	Hot = max(Hot, Heat[I] * saturate(1.5f - distance(At, Spots[I].xyz) / max(Spots[I].w, 1.0f)));
+	float Reach = distance(At, Spots[I].xyz) / max(Spots[I].w, 1.0f);
+	Hot = max(Hot, Heat[I] * saturate(1.0f - abs(Reach - 0.95f) * 2.2f));
+	// The beam leaves everything around the cut black.
+	Burnt = max(Burnt, Spots[I].w > 1.0f ? saturate((1.55f - Reach) * 1.8f + (Patch - 0.6f) * 1.2f) : 0.0f);
 }
-Hot *= Rough;
+Base = lerp(Base, 0.014f + 0.022f * Shape.z, Burnt * 0.92f);
+// Narrow veins of it, in the splinters and cracks, not a coat of paint.
+Hot *= saturate((1.0f - Shape.z) * 1.5f - 0.25f) * saturate(Patch * 2.4f - 0.7f) * 0.8f;
+// Coals in the cracks, breathing.
+float Breath = 0.6f + 0.4f * sin(Now * 1.9f + Patch * 23.0f + At.x * 0.02f);
+Hot = max(Hot, Middle * Burnt * saturate(1.0f - Shape.z * 1.9f) * Breath * 0.62f);
 """ + HEAT + "return Light * 2.0f;"
+
+# Lumps that fly about: a corner of the rubble scan, another for each.
+LUMP = """float2 At = UV * 0.22f + float2(Own, frac(Own * 7.31f));
+return Texture2DSample(Rubble, RubbleSampler, At).rgb * (0.7f + 0.9f * frac(Own * 13.7f));"""
+
+# Burnt ground, thrown outward in rays.
+SCORCH = """float2 Off = UV * 2.0f - 1.0f;
+float Turn = atan2(Off.y, Off.x), Far = length(Off);
+float Rays = sin(Turn * 7.0f + Patch * 4.0f) * 0.5f + sin(Turn * 17.0f - Patch * 6.0f) * 0.5f;
+float Deep = (1.0f - Far) * 2.1f + (Patch - 0.5f) * 1.3f + Rays * 0.22f * saturate(Far * 1.6f);
+Opacity = saturate(Deep) * saturate((1.0f - Far) * 6.0f) * 0.95f;
+float3 Scan = Texture2DSample(Burnt, BurntSampler, UV * 1.7f).rgb;
+return Scan * lerp(0.5f, 0.09f, saturate(Deep * 0.8f));"""
+
+# What the cloud of a fallen house leaves on lawns, streets and cars.
+SETTLED = """float2 Off = abs(UV * 2.0f - 1.0f);
+float Far = length(max(Off - 0.45f, 0.0f)) / 0.55f;
+Opacity = saturate((1.0f - Far) * 1.5f + (Patch - 0.6f) * 1.2f) * saturate((1.0f - Far) * 4.0f) * 0.62f * (0.55f + 0.45f * Fine) * Fade;
+return float3(0.40f, 0.37f, 0.32f) * (0.8f + 0.35f * Fine);"""
 
 
 class Graph:
@@ -145,6 +218,54 @@ class Graph:
             raise RuntimeError(f"could not save {self.path}")
 
 
+# A beam looks equally thin near and far: each end of the tube is as wide as its distance from the eye asks for.
+# Its length comes this way too: a mesh stretched to half a kilometre and a hair wide is too much for the way Unreal packs a scale.
+WIDE = """float3 Along = normalize(Axis);
+float Move = (At.z + 50.0f) * 0.01f * (Long - 100.0f);
+float3 Side = Turned - Along * dot(Turned, Along);
+float Away = length(Seen + Along * Move);
+return Along * Move + Side * (Glow * (Near + Away * Far) * 0.02f - 1.0f);"""
+
+# Bright along its middle, seen from any side, even along it. The caps at its ends are left out.
+SOFT = """float3 Along = normalize(Axis);
+float3 Seen = View - Along * dot(View, Along);
+float Side = saturate(dot(normalize(Out - Along * dot(Out, Along) + 0.00001f), normalize(Seen + 0.00001f)));
+return pow(Side, 4.0f) * (abs(dot(Out, Along)) < 0.7f ? 1.0f : 0.0f);"""
+
+
+def beam(name, rgb, strength, blend, near, far):
+    g = Graph(name, shading_model=unreal.MaterialShadingModel.MSM_UNLIT, blend_mode=blend)
+    glow = g.node("ScalarParameter", parameter_name="Glow", default_value=0.0, use_custom_primitive_data=True, primitive_data_index=0)
+    long = g.node("ScalarParameter", parameter_name="Long", default_value=100.0, use_custom_primitive_data=True, primitive_data_index=1)
+    turned = dict(transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_LOCAL, transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD)
+    at, out = g.node("LocalPosition"), g.node("VertexNormalWS")
+    axis = g.node("Transform", {"": g.color(0, 0, 1)}, **turned)
+    seen = g.node("Subtract", {"A": g.node("WorldPosition"), "B": g.node("CameraPositionWS")})
+    g.out(MP.MP_WORLD_POSITION_OFFSET, g.code(WIDE, 3, At=at, Turned=g.node("Transform", {"": at}, **turned), Axis=axis, Seen=seen, Glow=glow, Long=long,
+                                              Near=g.number(near), Far=g.number(far)))
+    if blend == unreal.BlendMode.BLEND_ADDITIVE:
+        g.out(MP.MP_OPACITY, g.code(SOFT, 1, Out=out, Axis=axis, View=g.node("CameraVectorWS")))
+    g.out(MP.MP_EMISSIVE_COLOR, g.glow(g.times(g.color(*rgb), strength)))
+    g.done()
+
+
+# A small hot point with uneven rays that flicker, not a ball.
+GLARE = """float2 Off = Out.xy;
+float Far = length(Off), Turn = atan2(Off.y, Off.x), Beat = floor(Now * 24.0f);
+float Ray = sin(Turn * 3.0f + Beat * 1.7f) * 0.5f + sin(Turn * 7.0f - Beat * 2.9f) * 0.3f + sin(Turn * 13.0f + Beat * 4.1f) * 0.2f;
+float Edge = 0.62f + 0.38f * Ray;
+return pow(saturate(1.0f - Far / Edge), 2.5f) + exp(-Far * Far * 60.0f);"""
+
+
+def glare(name, rgb, strength):
+    g = Graph(name, shading_model=unreal.MaterialShadingModel.MSM_UNLIT, blend_mode=unreal.BlendMode.BLEND_ADDITIVE)
+    seen = g.node("Transform", {"": g.node("PixelNormalWS")}, transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD,
+                  transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_VIEW)
+    g.out(MP.MP_OPACITY, g.code(GLARE, 1, Out=seen, Now=g.node("Time")))
+    g.out(MP.MP_EMISSIVE_COLOR, g.glow(g.times(g.color(*rgb), strength)))
+    g.done()
+
+
 def glowing(name, rgb, strength, blend, sharp=None, opacity=1.0, instanced=False):
     settings = dict(shading_model=unreal.MaterialShadingModel.MSM_UNLIT, blend_mode=blend)
     if instanced:
@@ -178,15 +299,26 @@ def cloud(name, sheet, burns):
     g.done()
 
 
-def rim():
-    """Broken edges, which glow for some seconds where the beam cut them."""
+def scan(g, picture):
+    """One of the scanned pictures, for shader code to read."""
+    kinds = unreal.MaterialSamplerType
+    return g.node("TextureObject", texture=picture, sampler_type=kinds.SAMPLERTYPE_LINEAR_COLOR if picture.get_name().endswith("Form") else kinds.SAMPLERTYPE_COLOR)
+
+
+def rim(scans):
     g = Graph("M_LaserRim")
-    g.out(MP.MP_BASE_COLOR, g.mix(g.color(0.10, 0.075, 0.055), g.color(0.34, 0.27, 0.21), g.noise(0.08, stuck=True)))
-    g.out(MP.MP_ROUGHNESS, g.number(0.95))
     spots = {pin: (g.node("VectorParameter", parameter_name=pin, default_value=unreal.LinearColor(0, 0, 0, 0)), "RGBA")
-             for pin in ("SpotA", "SpotB", "SpotC", "SpotD", "Heat")}
-    made = g.code(EDGE, 3, At=g.node("LocalPosition"), Rough=g.noise(0.05, 0.35, 1.25, stuck=True), **spots)
-    g.out(MP.MP_EMISSIVE_COLOR, g.glow(made))
+             for pin in ("SpotA", "SpotB", "SpotC", "SpotD", "Heat", "CharA", "CharB", "CharC", "CharD")}
+    color = g.node("VertexColor")
+    read = {pin: scan(g, scans[pin]) for pin in ("Rubble", "RubbleForm", "Wood", "WoodForm", "Stone", "StoneForm")}
+    up = g.node("DotProduct", {"A": g.node("VertexNormalWS"), "B": g.color(0, 0, 1)})
+    made = g.code(WRECK, 3, {"Base": 3, "Normal": 3, "Roughness": 1, "Occlusion": 1}, UV=g.node("TextureCoordinate"), Tint=color, Kind=(color, "A"),
+                  At=g.node("LocalPosition"), Up=up, Patch=g.noise(0.012, stuck=True), Now=g.node("Time"), **read, **spots)
+    g.out(MP.MP_BASE_COLOR, made, "Base")
+    g.out(MP.MP_NORMAL, made, "Normal")
+    g.out(MP.MP_ROUGHNESS, made, "Roughness")
+    g.out(MP.MP_AMBIENT_OCCLUSION, made, "Occlusion")
+    g.out(MP.MP_EMISSIVE_COLOR, g.glow((made, "return")))
     g.done()
 
 
@@ -227,30 +359,52 @@ def pictures():
     return made
 
 
+def scans():
+    """Wood, plaster and rubble from Poly Haven (CC0). Form: which way it leans in red and green, how high it is in blue."""
+    folder = Path(__file__).resolve().parents[2] / "Resources" / "Wreck"
+    made = {}
+    for name, picture in bring(sorted(folder.glob("*.jpg")), WRECKS).items():
+        if name.endswith("Form"):
+            picture.set_editor_property("srgb", False)
+            picture.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_BC7)
+            unreal.EditorAssetLibrary.save_asset(f"{WRECKS}/{name}", only_if_is_dirty=False)
+        made[name.removeprefix("T_Wreck")] = picture
+    return made
+
+
 def materials():
     add, opaque = unreal.BlendMode.BLEND_ADDITIVE, unreal.BlendMode.BLEND_OPAQUE
-    glowing("M_LaserCore", (1.0, 0.42, 0.32), 12.0, opaque)
-    glowing("M_LaserHalo", (1.0, 0.03, 0.015), 2.5, add, sharp=3.0)
+    beam("M_LaserCore", (1.0, 0.42, 0.32), 12.0, opaque, 0.45, 0.0011)
+    beam("M_LaserHalo", (1.0, 0.03, 0.015), 2.5, add, 2.5, 0.007)
+    glare("M_LaserFlare", (1.0, 0.3, 0.1), 5.0)
     glowing("M_LaserSpark", (1.0, 0.45, 0.1), 8.0, opaque, instanced=True)
     sheets = pictures()
     cloud("M_LaserPuff", sheets["Puff"], burns=False)
     cloud("M_LaserFire", sheets["Fire"], burns=True)
     cloud("M_LaserBlast", sheets["Blast"], burns=True)
-    rim()
-    # Plaster, mortar, splinters: the mound under a fallen house, and what flies about.
-    solid("M_LaserGrit", (0.17, 0.15, 0.13), (0.43, 0.4, 0.36), 0.03, instanced=True)
-    solid("M_LaserRoom", (0.42, 0.39, 0.35), (0.55, 0.52, 0.47), 0.01)
-    solid("M_LaserFloor", (0.13, 0.08, 0.045), (0.24, 0.15, 0.09), 0.02, 0.6)
+    found = scans()
+    rim(found)
+    g = Graph("M_LaserGrit", used_with_instanced_static_meshes=True)
+    g.out(MP.MP_BASE_COLOR, g.code(LUMP, 3, UV=g.node("TextureCoordinate"), Rubble=scan(g, found["Rubble"]), Own=g.node("PerInstanceRandom")))
+    g.out(MP.MP_ROUGHNESS, g.number(0.95))
+    g.done()
     solid("M_LaserShard", (0.45, 0.55, 0.58), (0.7, 0.8, 0.82), 0.1, 0.08, instanced=True)
 
     # Burnt marks: ragged at the edge, blackest in the middle.
     # The blend mode first: Unreal compiles after each setting, and a decal that is still opaque is an error.
     decal = dict(blend_mode=unreal.BlendMode.BLEND_TRANSLUCENT, material_domain=unreal.MaterialDomain.MD_DEFERRED_DECAL)
     g = Graph("M_LaserScorch", **decal)
-    g.out(MP.MP_BASE_COLOR, g.color(0.012, 0.01, 0.009))
+    made = g.code(SCORCH, 3, {"Opacity": 1}, UV=g.node("TextureCoordinate"), Patch=g.noise(0.02), Burnt=scan(g, found["Burnt"]))
+    g.out(MP.MP_BASE_COLOR, made, "return")
     g.out(MP.MP_ROUGHNESS, g.number(0.95))
-    edge = g.times(g.disc(), g.noise(0.06, 0.8, 2.6))
-    g.out(MP.MP_OPACITY, g.times(g.node("Saturate", {"": edge}), 0.92))
+    g.out(MP.MP_OPACITY, made, "Opacity")
+    g.done()
+
+    g = Graph("M_LaserSettled", **decal)
+    made = g.code(SETTLED, 3, {"Opacity": 1}, UV=g.node("TextureCoordinate"), Patch=g.noise(0.004), Fine=g.noise(0.05), Fade=g.node("DecalLifetimeOpacity"))
+    g.out(MP.MP_BASE_COLOR, made, "return")
+    g.out(MP.MP_ROUGHNESS, g.number(0.95))
+    g.out(MP.MP_OPACITY, made, "Opacity")
     g.done()
 
     # Still hot. The engine's lifetime node fades it out.
@@ -262,9 +416,10 @@ def materials():
 
     # Laid over a car or tree that has burnt.
     g = Graph("M_LaserChar", blend_mode=unreal.BlendMode.BLEND_TRANSLUCENT)
-    g.out(MP.MP_BASE_COLOR, g.color(0.012, 0.011, 0.01))
+    # Soot nearly everywhere, ash on it here and there.
+    g.out(MP.MP_BASE_COLOR, g.mix(g.color(0.008, 0.007, 0.007), g.color(0.055, 0.05, 0.046), g.noise(0.05, -0.6, 1.0, stuck=True)))
     g.out(MP.MP_ROUGHNESS, g.number(0.9))
-    g.out(MP.MP_OPACITY, g.noise(0.03, 0.6, 0.97, stuck=True))
+    g.out(MP.MP_OPACITY, g.noise(0.12, 0.84, 0.99, stuck=True))
     g.done()
 
 

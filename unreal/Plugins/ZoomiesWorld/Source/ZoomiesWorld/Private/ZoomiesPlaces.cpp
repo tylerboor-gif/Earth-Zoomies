@@ -13,6 +13,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Async/Async.h"
 #include "Engine/StaticMesh.h"
+#include "HomeThreads.h"
 #include "PlaceMeshes.h"
 #include "PlaceServices.h"
 #include "Serialization/JsonReader.h"
@@ -234,6 +235,12 @@ void UZoomiesPlaces::Flatten(const FVector& Where, float Radius)
 	for (const auto& One : Tiles) if (One.Value) One.Value->Flatten(Where, Radius);
 }
 
+bool UZoomiesPlaces::IsGrass(const FVector& Where) const
+{
+	for (const auto& One : Tiles) if (One.Value && One.Value->IsGrass(Where)) return true;
+	return false;
+}
+
 float UZoomiesPlaces::GetReadiness(double Lon, double Lat) const
 {
 	const FVector2D Spot = ToTile(Lon, Lat);
@@ -277,7 +284,9 @@ void UZoomiesPlaces::LetGoOfAll()
 	for (const auto& One : Tiles)
 	{
 		if (Ready.Remove(One.Key)) OnTileGone.Broadcast(One.Key);
-		if (One.Value) Leaving.Add(One.Value);
+		if (!One.Value) continue;
+		One.Value->GiveUp();
+		Leaving.Add(One.Value);
 	}
 	for (const auto& One : Skyline) if (One.Value) One.Value->Destroy();
 	Skyline.Reset();
@@ -406,7 +415,11 @@ void UZoomiesPlaces::LookAround()
 		if (Order.ContainsByPredicate([&Tile](const TPair<double, FIntPoint>& One) { return One.Value == Tile; })) continue;
 		if (It->Value && FVector::Dist(It->Value->GetActorLocation(), Eye) < Leave * 100.0) continue;
 		if (Ready.Remove(Tile)) OnTileGone.Broadcast(Tile);
-		if (It->Value) Leaving.Add(It->Value);
+		if (It->Value)
+		{
+			It->Value->GiveUp();
+			Leaving.Add(It->Value);
+		}
 		It.RemoveCurrent();
 		Asked.Remove(Tile);
 	}
@@ -568,7 +581,7 @@ void UZoomiesPlaces::Tick(float Seconds)
 			}
 			Skyline.Add(Answer->Tile, nullptr);
 			if (Answer->Place->Far.empty()) continue;
-			Async(EAsyncExecution::ThreadPool, [Weak = TWeakObjectPtr<UZoomiesPlaces>(this), From = Answer->Place.ToSharedRef(), Tile = Answer->Tile, Round = FarRound]
+			HomeThreads::Do(EQueuedWorkPriority::Normal, [Weak = TWeakObjectPtr<UZoomiesPlaces>(this), From = Answer->Place.ToSharedRef(), Tile = Answer->Tile, Round = FarRound]
 			{
 				const TSharedRef<PlaceMeshes::FMade> Made = PlaceMeshes::Prepare({ &From->Far[0] }, false);
 				AsyncTask(ENamedThreads::GameThread, [Weak, From, Made, Tile, Round]
@@ -598,7 +611,7 @@ void UZoomiesPlaces::Tick(float Seconds)
 				UE_LOG(LogZoomiesWorld, Warning, TEXT("No trees, cars or mailboxes: %s"), *Answer->Error);
 				continue;
 			}
-			Async(EAsyncExecution::ThreadPool, [Weak = TWeakObjectPtr<UZoomiesPlaces>(this), From = Answer->Place.ToSharedRef()]
+			HomeThreads::Do(EQueuedWorkPriority::Normal, [Weak = TWeakObjectPtr<UZoomiesPlaces>(this), From = Answer->Place.ToSharedRef()]
 			{
 				const TSharedRef<FZoomiesPlacesInner::FPrepared> Made = PrepareKinds(*From);
 				if (Made->Kinds.IsEmpty()) return;

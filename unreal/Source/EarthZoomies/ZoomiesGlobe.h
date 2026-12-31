@@ -6,12 +6,15 @@
 #include "ZoomiesGlobe.generated.h"
 
 class AZoomiesGround;
+class AZoomiesSky;
 class ACesiumCartographicPolygon;
 class ACesiumGeoreference;
 class ACesiumSunSky;
 class APostProcessVolume;
+class AStaticMeshActor;
 class UCesiumPolygonRasterOverlay;
 class UZoomiesEarth;
+class UZoomiesHoles;
 class UZoomiesPlaces;
 struct FCesium3DTilesetLoadFailureDetails;
 
@@ -37,6 +40,8 @@ public:
 	/** Loads the ground as it will look when he falls towards this place, until StopPreparing. */
 	void PrepareFor(double Lon, double Lat);
 	void StopPreparing();
+	/** While he travels, a few times a second: true once the ground within 2.5 km of that place is sharp. Then the far sides are loaded too. */
+	bool IsNearSharp();
 
 	/**
 	 * Finds the ground's height above the ellipsoid, in metres. Calls back once on the game thread, with nothing if
@@ -52,6 +57,9 @@ public:
 
 	/** Hides the Earth and its light and stops loading it, while the player is inside a wonder. */
 	void SetShown(bool bShow);
+
+	/** Around the globe there are stars. Nobody sees them from below, so they are only drawn on a trip. */
+	void ShowStars(bool bShow);
 
 	/** Times the usual error. ZoomiesPace asks for it when the game is slow. */
 	void SetCoarseness(double Times);
@@ -72,6 +80,8 @@ public:
 
 private:
 	void FollowOrigin(const FTransform& OldToNew);
+	void PlaceEarth();
+	void LightPlainly();
 	void LoadGround();
 	void AddPhoto(const FString& Url, int32 Deepest);
 	void AskHeight();
@@ -91,11 +101,18 @@ private:
 	UPROPERTY() TObjectPtr<ACesiumGeoreference> Georeference;
 	UPROPERTY() TObjectPtr<ACesiumSunSky> Sky;
 	UPROPERTY() TObjectPtr<AZoomiesGround> Ground;
+	/** Looks after the light, the clouds and the finish of the picture. Null with -NoSky. */
+	UPROPERTY() TObjectPtr<AZoomiesSky> Weather;
+	/** Only without it. */
 	UPROPERTY() TObjectPtr<APostProcessVolume> Picture;
 
+	UPROPERTY() TObjectPtr<AStaticMeshActor> Stars;
 	UPROPERTY() TObjectPtr<UZoomiesPlaces> Places;
 	/** Each tile of ZoomiesWorld that lies ready, with its corners. */
 	TMap<FIntPoint, TArray<FVector2D>> Cuts;
+	/** For ZoomiesTerrain's ground. */
+	UPROPERTY() TObjectPtr<UZoomiesHoles> OwnHoles;
+	/** For any other, Cesium's way. */
 	UPROPERTY() TArray<TObjectPtr<ACesiumCartographicPolygon>> Holes;
 	UPROPERTY() TObjectPtr<UCesiumPolygonRasterOverlay> Cutter;
 
@@ -112,7 +129,12 @@ private:
 	FTimerHandle Looking;
 
 	TOptional<FVector2D> Preview;
-	int32 PreviewCamera = -1;
+	/**
+	 * Straight down at first. Once the near ground is sharp, also to all four sides as far as the horizon, because he
+	 * tumbles. All at once would load the far land first: Cesium begins where a camera points.
+	 */
+	TArray<int32> PreviewCameras;
+	bool bNearSharp = false;
 
 	FTimerHandle Cutting;
 	FTimerHandle Telling;

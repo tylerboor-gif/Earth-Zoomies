@@ -7,6 +7,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "HAL/PlatformTime.h"
+#include "HomeThreads.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "PlaceMeshes.h"
@@ -292,7 +293,7 @@ void AZoomiesTile::Wear(std::shared_ptr<const std::vector<uint8_t>> Pixels, int3
 	const TSharedRef<TArray<uint8>, ESPMode::ThreadSafe> Rgba = MakeShared<TArray<uint8>, ESPMode::ThreadSafe>(Pixels->data(), static_cast<int32>(Pixels->size()));
 	const auto Swap = [](TArray<uint8>& Bytes) { for (int32 I = 0; I + 3 < Bytes.Num(); I += 4) ::Swap(Bytes[I], Bytes[I + 2]); };
 	const TWeakObjectPtr<AZoomiesTile> Weak(this);
-	Async(EAsyncExecution::ThreadPool, [Weak, Rgba, Size, Swap]
+	HomeThreads::Do(EQueuedWorkPriority::High, [Weak, Rgba, Size, Swap]
 	{
 		Swap(*Rgba);
 		AsyncTask(ENamedThreads::GameThread, [Weak, Rgba, Size, Swap]
@@ -302,7 +303,7 @@ void AZoomiesTile::Wear(std::shared_ptr<const std::vector<uint8_t>> Pixels, int3
 			if (!Land || !Self->Place_) return;
 			Land->MatchPhoto(FIntPoint(Self->Place_->X, Self->Place_->Y), Rgba, Size, [Weak, Rgba, Size, Swap]
 			{
-				Async(EAsyncExecution::ThreadPool, [Weak, Rgba, Size, Swap]
+				HomeThreads::Do(EQueuedWorkPriority::High, [Weak, Rgba, Size, Swap]
 				{
 					Swap(*Rgba);
 					const std::shared_ptr<const std::vector<uint8_t>> Matched = std::make_shared<const std::vector<uint8_t>>(Rgba->GetData(), Rgba->GetData() + Rgba->Num());
@@ -318,7 +319,7 @@ void AZoomiesTile::Wear(std::shared_ptr<const std::vector<uint8_t>> Pixels, int3
 void AZoomiesTile::Print(std::shared_ptr<const std::vector<uint8_t>> Pixels, int32 Size)
 {
 	const int32 Turn = ++Printed;
-	Async(EAsyncExecution::ThreadPool, [Weak = TWeakObjectPtr<AZoomiesTile>(this), Pixels, Size, Turn]
+	HomeThreads::Do(EQueuedWorkPriority::High, [Weak = TWeakObjectPtr<AZoomiesTile>(this), Pixels, Size, Turn]
 	{
 		TUniquePtr<FTexturePlatformData> Data = PlaceMeshes::PreparePicture(Pixels->data(), Size);
 		AsyncTask(ENamedThreads::GameThread, [Weak, Size, Turn, Data = MoveTemp(Data)]() mutable
@@ -391,8 +392,10 @@ void AZoomiesTile::PrepareLater(TSharedRef<FPlace> From, const FMeshView& Mesh, 
 	// What comes after an improvement or on request is not part of the opening.
 	const bool bThing = !From->Things.empty() && &Mesh >= &From->Things.front() && &Mesh <= &From->Things.back();
 	const bool bFirst = Level == ELevel::Bare && Version == 0 && From == Street && !bThing && !bWire;
-	Async(EAsyncExecution::ThreadPool, [Weak = TWeakObjectPtr<AZoomiesTile>(this), From, &Mesh, Block, Building, Level, bSolid, Pivot, Version, bLand, bFirst, bWire, bWater, bDrives]
+	// What must stand before the fall goes first.
+	HomeThreads::Do(bFirst ? EQueuedWorkPriority::Normal : EQueuedWorkPriority::Low, [Gone = Gone, Weak = TWeakObjectPtr<AZoomiesTile>(this), From, &Mesh, Block, Building, Level, bSolid, Pivot, Version, bLand, bFirst, bWire, bWater, bDrives]
 	{
+		if (*Gone) return;
 		const TSharedRef<FPrepared> Ready = MakeShared<FPrepared>();
 		Ready->From = From;
 		Ready->Made = PlaceMeshes::Prepare({ &Mesh }, bSolid, Pivot);

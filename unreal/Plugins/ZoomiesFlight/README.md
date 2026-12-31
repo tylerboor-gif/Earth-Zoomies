@@ -38,12 +38,11 @@ How the flyer flies, falls, lands, runs and hits things, for the Unreal version.
 
 ## Landings
 
-- `Core/ImpactFx` works out the broken slabs, stones and dust, `ZoomiesImpactFxComponent` draws them, with a decal for the cracks. Slabs last half a minute, cracks a minute and a half, six at a time. To see them without Unreal: `sh Tests/run.sh <folder> && node Tests/impact_look.mjs <folder>`.
+- `Core/ImpactFx` works out the broken slabs, stones and dust, `ZoomiesImpactFxComponent` draws them, with a decal for the cracks. Slabs last half a minute, cracks a minute and a half, six at a time. Where the planet answers `HasGrassAt` with yes, turf and soil come up instead of paving; in the game that comes from the homes' lawn map (`UZoomiesPlaces::IsGrass`) and from whoever listens to `UZoomiesBreakEvents::OnAskGrass`, such as the test area. To see them without Unreal: `sh Tests/run.sh <folder> && node Tests/impact_look.mjs <folder>`.
+- Two traps, both found in real pictures. Unreal lights the back of a two-sided card from below, so every card has to show the camera its front (the tests check it). And a material is only made ready once something is drawn with it, with a grey grid until then, so both effect components draw a speck of everything during the first fall. A mesh with no size at all is never drawn.
 
 ## Not proven yet
 
-- The water's materials pass Unreal's shader compiler, but have never been seen in Unreal.
-
-- It compiles on Unreal 5.9, but nobody has flown it yet.
+- Seen in real Unreal on a plain test stage only: the fall, the landing, E, hovering, skimming and a splash. Not yet judged on a Mac's own graphics.
 - The flight model has walked, sprinted, landed and dived on lumpy triangle ground with Unreal's own collision code, outside the engine. The real map, real buildings, and the cost of booms and slipstream in a full street are untested.
 - He is moved by this model, not simulated as a Chaos body. Other things are Chaos bodies, and he trades momentum with them. A thing thrown at him does not push him.

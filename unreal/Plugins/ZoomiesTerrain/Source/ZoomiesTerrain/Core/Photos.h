@@ -67,7 +67,7 @@ namespace ZoomiesTerrain
 	FTones MatchTones(const std::function<bool(double U, double V, float (&Have)[3], float (&Want)[3])>& Colours);
 
 	/** Open water as the homes' M_Water has it, linear. */
-	constexpr float SeaColour[3] = { 0.006f, 0.022f, 0.036f }, InlandColour[3] = { 0.014f, 0.029f, 0.032f };
+	constexpr float SeaColour[3] = { 0.006f, 0.022f, 0.036f }, InlandColour[3] = { 0.0102f, 0.0256f, 0.0342f };
 
 	class FPhotoService : public std::enable_shared_from_this<FPhotoService>
 	{

@@ -161,19 +161,21 @@ void FZoomiesDisplay::FillHint(float Seconds, const AZoomiesFlyer& Flyer, bool b
 	if (Hint == EZoomiesHint::LaserBurn) if (UZoomiesSettings* Memory = UZoomiesSettings::Get(&Player)) Memory->SetSeen(SeenName(Hint));
 }
 
-void FZoomiesDisplay::Tick(float Seconds, bool bScreenOpen)
+void FZoomiesDisplay::Tick(float Seconds, bool bScreenOpen, bool bBoxOpen)
 {
 	FZoomiesFlightWords Words;
 	const UZoomiesStage* Stage = UZoomiesStage::Get(&Player);
 	const UZoomiesSettings* Settings = UZoomiesSettings::Get(&Player);
 	const AZoomiesFlyer* Flyer = Cast<AZoomiesFlyer>(Player.GetPawn());
 	const EZoomiesStage Now = Stage ? Stage->GetStage() : EZoomiesStage::Space;
+	Words.bBoxOpen = bBoxOpen;
 	Words.bShow = !bScreenOpen && Now != EZoomiesStage::Space;
 	if (Words.bShow && Flyer)
 	{
 		const FZoomiesFlightState& State = Flyer->Flight->GetState();
 		Words.bReadings = !Settings || Settings->IsOn(ZoomiesSettings::Readings);
 		Words.bMetric = Settings && Settings->GetChoice(ZoomiesSettings::Units) == 1;
+		Words.bOnFoot = State.Move == EZoomiesMove::Ground;
 		Words.Speed = State.Speed;
 		// With nothing below, the flight reports a very large clearance.
 		Words.Altitude = FMath::Min(State.Clearance, FMath::Max(0.0, State.SeaHeight));
@@ -200,7 +202,7 @@ void FZoomiesDisplay::Tick(float Seconds, bool bScreenOpen)
 		else if (Words.bLeaveCorner) Words.Credit = LOCTEXT("CreditGoogle", "© OpenMapTiles © OpenStreetMap contributors. All credits: Esc");
 		else Words.Credit = LOCTEXT("Credit", "© OpenMapTiles © OpenStreetMap contributors. Photos: EOX, USGS. All credits: Esc");
 
-		if (!Words.bTrip) FillHint(Seconds, *Flyer, Now == EZoomiesStage::Free, Words);
+		if (!Words.bTrip) FillHint(Seconds, *Flyer, Now == EZoomiesStage::Free && !bBoxOpen, Words);
 	}
 	View->Set(Words);
 }

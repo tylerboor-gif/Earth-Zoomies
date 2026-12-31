@@ -1,12 +1,15 @@
-"""Makes the material of the free ground: its photo, with moving water wherever the photo says water. Run by ZoomiesCore, see zoomies_runner.py."""
+"""Makes the material of the free ground: its photo, moving water wherever the photo says water, and clouds as seen from space. And the stars. Run by ZoomiesCore, see zoomies_runner.py."""
+from pathlib import Path
+
 import unreal
 import zoomies_runner
 
-VERSION = 1
+VERSION = 8
 HOME = "/ZoomiesTerrain/Materials"
 NAME = "M_RealGround"
 EDIT = unreal.MaterialEditingLibrary
 P = unreal.MaterialProperty
+ART = Path(__file__).resolve().parents[2] / "Art"
 
 # Cesium hands over a picture for each tile, as Overlay0_Texture and so on, and says which of the mesh's coordinates
 # belong to it. They count from the south, pictures from the north.
@@ -17,25 +20,53 @@ return float2(At.x, 1.0f - At.y);
 """
 # The waves are those of M_Water in ZoomiesWorld_setup.py, which lies next to them, laid on the globe instead of a flat tile.
 # Photo.a: how much of the pixel is water. The colours of sea and rivers come from Core/Photos.h.
+# From far off the sea is round by itself: the mesh has too few triangles there, and each showed in the sun's glitter.
+# The Earth's middle lies straight below the origin, nearly enough for that.
 GROUND = """
+float Off = length(Place - Eye) * 0.00001f;
+float Far = smoothstep(4.0f, 40.0f, Off);
 float3 Up = normalize(Upward);
+// Seen from high above, the ice of Greenland showed the mesh's own grid.
+Up = normalize(lerp(Up, normalize(Place + float3(0.0f, 0.0f, 637100000.0f)), smoothstep(600.0f, 3000.0f, Off)));
 Normal = Up;
 Roughness = 0.95f;
 Shine = 0.2f;
 float Wet = Alpha;
-if (Wet < 0.02f) return Photo;
+// Flat along the ground one sees walls, trees and their shade between the bright roofs, which the photo has from straight above.
+float Along = 1.0f - saturate(abs(dot(normalize(Place - Eye), Up)));
+float Town = saturate((min(Photo.r, Photo.b) - 0.07f) / 0.12f) * (1.0f - smoothstep(0.35f, 0.6f, Photo.g));
+float3 Land = Photo * (1.0f - 0.5f * Along * Along * (0.35f + 0.65f * Town) * (1.0f - Far));
+if (Wet < 0.02f) return Land;
+Up = normalize(lerp(Up, normalize(Place + float3(0.0f, 0.0f, 637100000.0f)), Far * Wet));
+Normal = Up;
 float Strength = 0.35f + 0.65f * saturate((0.013f - Photo.r) / 0.006f);
 float2 UV = Place.xy * 0.01f;
 float2 Slope = float2(0.0f, 0.0f);
 float Lost = 0.0f;
 float Pixel = max(max(fwidth(UV.x), fwidth(UV.y)), 0.001f);
+// Wind does not blow evenly: long wandering patches of rougher and smoother water, from smooth noise.
+float Gust = 0.0f;
+float2 Drift = float2(UV.x * 0.92f + UV.y * 0.39f, (UV.y * 0.92f - UV.x * 0.39f) * 2.3f) + float2(3.0f, 0.0f) * Seconds;
+float Across = 260.0f;
+for (int Patch = 0; Patch < 4; Patch++)
+{
+    float2 Spot = Drift / Across + float(Patch) * float2(17.3f, 5.9f);
+    float2 Low = floor(Spot), Part = Spot - Low;
+    Part = Part * Part * (3.0f - 2.0f * Part);
+    float4 Four = frac(sin(float4(dot(Low, float2(12.7f, 31.1f)), dot(Low + float2(1.0f, 0.0f), float2(12.7f, 31.1f)), dot(Low + float2(0.0f, 1.0f), float2(12.7f, 31.1f)), dot(Low + 1.0f, float2(12.7f, 31.1f)))) * 4375.85f);
+    Gust += (lerp(lerp(Four.x, Four.y, Part.x), lerp(Four.z, Four.w, Part.x), Part.y) - 0.5f) * (1.0f - smoothstep(0.1f, 0.4f, Pixel / Across));
+    Across *= 2.6f;
+}
+// The homes' own water, near the player, has none: they come in slowly behind it.
+float Bend = Gust * 5.0f;
+Gust *= 0.8f * (1.0f - Far) * smoothstep(3.0f, 10.0f, Off);
 float Angle = 0.4f, Long = 0.55f;
 for (int Row = 0; Row < 9; Row++)
 {
     float2 Way = float2(cos(Angle), sin(Angle));
     float Turn = 6.2832f / Long;
     float Phase = dot(UV, Way) * Turn - sqrt(9.81f * Turn) * Seconds + float(Row) * 1.7f;
-    Phase += 0.8f * sin(dot(UV, float2(-Way.y, Way.x)) * Turn * 0.37f + float(Row) * 2.1f);
+    Phase += 0.8f * sin(dot(UV, float2(-Way.y, Way.x)) * Turn * 0.37f + float(Row) * 2.1f) + Bend * saturate(Long / 9.0f);
     float Steep = 0.055f * lerp(1.0f, Strength, saturate(Long / 6.0f));
     float Clear = 1.0f - smoothstep(0.15f, 0.5f, Pixel / Long);
     Slope += Way * cos(Phase) * Steep * Clear;
@@ -43,12 +74,151 @@ for (int Row = 0; Row < 9; Row++)
     Angle += 2.399f;
     Long *= 1.62f;
 }
-Slope *= lerp(0.45f, 1.0f, Strength);
+Slope *= lerp(0.45f, 1.0f, Strength) * (1.0f + 1.1f * Gust);
 Normal = normalize(Up - float3(Slope * Wet, 0.0f));
-Roughness = lerp(0.95f, clamp(0.05f + sqrt(Lost) * 1.6f, 0.05f, 0.34f), smoothstep(0.3f, 0.7f, Wet));
+// From low over the water, the far side of a steep wave would mirror what lies under the horizon: dark, grainy holes in the sea.
+// Real light bounces on from the next wave up into the sky, so the mirrored ray never points below the sea.
+float3 Seen = normalize(Place - Eye);
+float3 Ray = reflect(Seen, Normal);
+float Rise = dot(Ray, Up);
+Ray = normalize(Ray + Up * (0.5f * (Rise + sqrt(Rise * Rise + 0.004f)) - Rise));
+Normal = normalize(lerp(Normal, normalize(Ray - Seen), Wet));
+Roughness = lerp(0.95f, clamp(0.05f + sqrt(Lost) * 1.6f * (1.0f + 0.9f * Gust), 0.05f, 0.34f) + 0.2f * smoothstep(8.0f, 80.0f, Off), smoothstep(0.3f, 0.7f, Wet));
 Shine = lerp(0.2f, 0.3f, Wet);
-return Photo;
+return lerp(Land, Photo * (1.0f - 0.3f * Gust), Wet);
 """
+# Clouds as a satellite saw them, painted on the ground: only from far off, near by ZoomiesSky has real ones.
+# AxisX to AxisZ are the Earth's own axes in the world's, Middle is its middle. AZoomiesGlobe sets them.
+CLOUDS = """
+float Off = length(Place - Eye) * 0.00001f;
+float Show = smoothstep(60.0f, 700.0f, Off);
+// The world's origin is the place he flies to. The clouds are open there, so that he sees it all the way down.
+Show *= lerp(0.12f + 0.88f * smoothstep(80.0f, 500.0f, length(Place) * 0.00001f), 1.0f, smoothstep(1500.0f, 5000.0f, Off));
+Normal = Facing;
+Roughness = Rough;
+Shine = Gloss;
+if (Show < 0.005f) return Colour;
+float3 Up = normalize(Place - Middle);
+float Slant = saturate(abs(dot(normalize(Place - Eye), Up)));
+float Mip = max(0.0f, log2(Off * 0.00017f / max(Slant, 0.2f)));
+float3 Sun = ResolvedView.AtmosphereLightDirection[0].xyz;
+float High = dot(Sun, Up);
+float3 Side = Sun - Up * High;
+// A cloud's shadow falls away from the sun, the further the lower it stands.
+float3 Two[2] = { Up, normalize(Up + Side * 0.0025f / max(High, 0.25f)) };
+float Seen[2];
+for (int Look = 0; Look < 2; Look++)
+{
+    float3 Own = float3(dot(Two[Look], AxisX), dot(Two[Look], AxisY), dot(Two[Look], AxisZ));
+    Seen[Look] = Texture2DSampleLevel(Map, MapSampler, float2(atan2(Own.y, Own.x) / 6.2832f + 0.5f, acos(clamp(Own.z, -1.0f, 1.0f)) / 3.14159f), Mip).r * Show;
+}
+float Cover = Seen[0];
+// The side towards the sun is the brighter one.
+Normal = normalize(lerp(Facing, Up, Cover) + Side * (Cover - Seen[1]) * 0.7f);
+Roughness = lerp(Rough, 1.0f, Cover);
+Shine = Gloss * (1.0f - Cover);
+return lerp(Colour * (1.0f - 0.5f * Seen[1]), float3(0.80f, 0.81f, 0.82f), Cover);
+"""
+# From inside a sphere far behind the Earth. The sky is as bright as day wherever there is air, so they fade in above it.
+STARS = """
+float3 Way = normalize(Place - Eye);
+float Clear = smoothstep(80.0f, 400.0f, length(Eye - Middle) * 0.00001f - 6371.0f);
+float3 Own = float3(dot(Way, AxisX), dot(Way, AxisY), dot(Way, AxisZ));
+float2 UV = float2(atan2(Own.y, Own.x) / 6.2832f + 0.5f, acos(clamp(Own.z, -1.0f, 1.0f)) / 3.14159f);
+return float3(0.92f, 0.95f, 1.0f) * Texture2DSampleLevel(Map, MapSampler, UV, 0.0f).r * Clear * 3200.0f;
+"""
+
+
+def texture(name, kind, squeeze):
+    task = unreal.AssetImportTask()
+    for key, value in (("filename", str(ART / f"{name}.{kind}")), ("destination_path", HOME), ("destination_name", name),
+                       ("automated", True), ("replace_existing", True), ("save", False)):
+        task.set_editor_property(key, value)
+    unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
+    found = unreal.load_asset(f"{HOME}/{name}")
+    if not found:
+        raise RuntimeError(f"{name}.{kind} could not be imported")
+    found.set_editor_property("srgb", False)
+    found.set_editor_property("compression_settings", squeeze)
+    # Its size is chosen in the material, which Unreal doesn't see.
+    found.set_editor_property("never_stream", True)
+    unreal.EditorAssetLibrary.save_loaded_asset(found)
+    return found
+
+
+# Where our homes have ground of their own, this one has holes. AZoomiesGlobe's UZoomiesHoles writes their corners, clockwise.
+HOLES = 16
+HOLE = """
+if (Place.x < All.x || Place.y < All.y || Place.x > All.z || Place.y > All.w || abs(Place.z) > 3000000.0f) return 1.0f;
+float4 First[%d] = { %s };
+float4 Second[%d] = { %s };
+[loop] for (int I = 0; I < int(Count.x + 0.5f); I++)
+{
+    float2 C[4] = { First[I].xy, First[I].zw, Second[I].xy, Second[I].zw };
+    bool Inside = true;
+    for (int K = 0; K < 4; K++)
+    {
+        float2 Way = C[(K + 1) %% 4] - C[K], To = Place.xy - C[K];
+        Inside = Inside && Way.x * To.y - Way.y * To.x >= 0.0f;
+    }
+    if (Inside) return 0.0f;
+}
+return 1.0f;
+""" % (HOLES, ", ".join(f"A{i}" for i in range(HOLES)), HOLES, ", ".join(f"B{i}" for i in range(HOLES)))
+
+
+def space():
+    """Where the Earth lies in the world and where it has holes, for the materials. AZoomiesGlobe writes it."""
+    path = f"{HOME}/MPC_Space"
+    if unreal.EditorAssetLibrary.does_asset_exist(path):
+        made = unreal.load_asset(path)
+    else:
+        made = unreal.AssetToolsHelpers.get_asset_tools().create_asset("MPC_Space", HOME, unreal.MaterialParameterCollection, unreal.MaterialParameterCollectionFactoryNew())
+    if not made:
+        raise RuntimeError("MPC_Space could not be made")
+    # For a place at latitude and longitude 0, until the globe knows better.
+    wanted = [("AxisX", (0, 0, 1)), ("AxisY", (1, 0, 0)), ("AxisZ", (0, -1, 0)), ("Middle", (0, 0, -637100000)), ("HoleCount", (0, 0, 0)), ("HoleAll", (0, 0, 0))]
+    wanted += [(f"Hole{side}{index}", (0, 0, 0)) for side in "AB" for index in range(HOLES)]
+    if len(made.get_editor_property("vector_parameters")) == len(wanted):
+        return made
+    numbers = []
+    for name, value in wanted:
+        one = unreal.CollectionVectorParameter()
+        one.set_editor_property("parameter_name", name)
+        one.set_editor_property("default_value", unreal.LinearColor(*value, 0))
+        numbers.append(one)
+    made.set_editor_property("vector_parameters", numbers)
+    unreal.EditorAssetLibrary.save_loaded_asset(made)
+    return made
+
+
+def axes(made, collection, y):
+    drawn = {}
+    for index, name in enumerate(("AxisX", "AxisY", "AxisZ", "Middle")):
+        one = node(made, unreal.MaterialExpressionCollectionParameter, -900, y + index * 100, collection=collection, parameter_name=name)
+        three = node(made, unreal.MaterialExpressionComponentMask, -700, y + index * 100, r=True, g=True, b=True, a=False)
+        join(one, "", three, "")
+        drawn[name] = (three, "")
+    return drawn
+
+
+def material(name):
+    path = f"{HOME}/{name}"
+    if unreal.EditorAssetLibrary.does_asset_exist(path):
+        made = unreal.load_asset(path)
+        EDIT.delete_all_material_expressions(made)
+    else:
+        made = unreal.AssetToolsHelpers.get_asset_tools().create_asset(name, HOME, unreal.Material, unreal.MaterialFactoryNew())
+    if not made:
+        raise RuntimeError(f"{name} could not be made")
+    return made
+
+
+def near(made, kind, y):
+    """A place in the world as plain numbers. Exact near the origin, and good enough from space."""
+    one, short = node(made, kind, -1100, y), node(made, unreal.MaterialExpressionTruncateLWC, -900, y)
+    join(one, "", short, "")
+    return short
 
 
 def node(made, kind, x, y, **values):
@@ -102,38 +272,57 @@ def picture(made, y, overlay, corners):
     return drawn
 
 
-def run():
-    path = f"{HOME}/{NAME}"
-    if unreal.EditorAssetLibrary.does_asset_exist(path):
-        made = unreal.load_asset(path)
-        EDIT.delete_all_material_expressions(made)
-    else:
-        made = unreal.AssetToolsHelpers.get_asset_tools().create_asset(NAME, HOME, unreal.Material, unreal.MaterialFactoryNew())
-    if not made:
-        raise RuntimeError(f"{NAME} could not be made")
+def ground(collection, clouds):
+    made = material(NAME)
     made.set_editor_property("tangent_space_normal", False)
     made.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
 
     corners = [node(made, unreal.MaterialExpressionTextureCoordinate, -1500, -400 + index * 100, coordinate_index=index) for index in range(3)]
     photo = picture(made, 0, "Overlay0", corners)
-    hole = picture(made, 700, "Clipping", corners)
-    # Near enough to the origin that nothing is lost: far from it there are no waves to see.
-    place = node(made, unreal.MaterialExpressionWorldPosition, -1100, 300)
-    short = node(made, unreal.MaterialExpressionTruncateLWC, -900, 300)
-    join(place, "", short, "")
+    short = near(made, unreal.MaterialExpressionWorldPosition, 300)
+    seen = near(made, unreal.MaterialExpressionCameraPositionWS, 600)
     up = node(made, unreal.MaterialExpressionVertexNormalWS, -900, 400)
     time = node(made, unreal.MaterialExpressionTime, -900, 500)
     three, one = unreal.CustomMaterialOutputType.CMOT_FLOAT3, unreal.CustomMaterialOutputType.CMOT_FLOAT1
-    drawn = custom(made, 200, GROUND, three, {"Photo": (photo, "RGB"), "Alpha": (photo, "A"), "Place": (short, ""), "Upward": (up, ""), "Seconds": (time, "")},
+    drawn = custom(made, 200, GROUND, three, {"Photo": (photo, "RGB"), "Alpha": (photo, "A"), "Place": (short, ""), "Eye": (seen, ""), "Upward": (up, ""), "Seconds": (time, "")},
                    Normal=three, Roughness=one, Shine=one)
     # The first output of a custom node has no name of its own in some versions.
-    if not EDIT.connect_material_property(drawn, "return", P.MP_BASE_COLOR):
-        fill(drawn, "", P.MP_BASE_COLOR)
-    fill(drawn, "Normal", P.MP_NORMAL)
-    fill(drawn, "Roughness", P.MP_ROUGHNESS)
-    fill(drawn, "Shine", P.MP_SPECULAR)
-    left = node(made, unreal.MaterialExpressionOneMinus, -400, 700)
-    join(hole, "R", left, "")
+    first = "return" if EDIT.connect_material_property(drawn, "return", P.MP_BASE_COLOR) else ""
+    veiled = custom(made, 900, CLOUDS, three, {"Colour": (drawn, first), "Facing": (drawn, "Normal"), "Rough": (drawn, "Roughness"), "Gloss": (drawn, "Shine"),
+                                               "Place": (short, ""), "Eye": (seen, ""), "Map": (clouds(made), ""), **axes(made, collection, 1100)},
+                    Normal=three, Roughness=one, Shine=one)
+    fill(veiled, first, P.MP_BASE_COLOR)
+    fill(veiled, "Normal", P.MP_NORMAL)
+    fill(veiled, "Roughness", P.MP_ROUGHNESS)
+    fill(veiled, "Shine", P.MP_SPECULAR)
+    def number(name, y):
+        return node(made, unreal.MaterialExpressionCollectionParameter, -900, y, collection=collection, parameter_name=name), ""
+    corner = {f"{side}{index}": number(f"Hole{side}{index}", 2000 + 100 * index + (1700 if side == "B" else 0)) for side in "AB" for index in range(HOLES)}
+    left = custom(made, 700, HOLE, one, {"Place": (short, ""), "Count": number("HoleCount", 1800), "All": number("HoleAll", 1900), **corner})
     fill(left, "", P.MP_OPACITY_MASK)
     zoomies_runner.compile_material(made)
     unreal.EditorAssetLibrary.save_loaded_asset(made)
+
+
+def stars(collection, sky):
+    made = material("M_Stars")
+    made.set_editor_property("blend_mode", unreal.BlendMode.BLEND_ADDITIVE)
+    made.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    made.set_editor_property("two_sided", True)
+    drawn = custom(made, 200, STARS, unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+                   {"Place": (near(made, unreal.MaterialExpressionWorldPosition, 0), ""), "Eye": (near(made, unreal.MaterialExpressionCameraPositionWS, 100), ""),
+                    "Map": (sky(made), ""), **axes(made, collection, 300)})
+    fill(drawn, "", P.MP_EMISSIVE_COLOR)
+    zoomies_runner.compile_material(made)
+    unreal.EditorAssetLibrary.save_loaded_asset(made)
+
+
+def run():
+    squeeze, kinds = unreal.TextureCompressionSettings, unreal.MaterialSamplerType
+    clouds, sky = texture("T_CloudsFromSpace", "jpg", squeeze.TC_ALPHA), texture("T_Stars", "png", squeeze.TC_GRAYSCALE)
+    collection = space()
+
+    def map_of(which, kind):
+        return lambda made: node(made, unreal.MaterialExpressionTextureObject, -900, 1600, texture=which, sampler_type=kind)
+    ground(collection, map_of(clouds, kinds.SAMPLERTYPE_ALPHA))
+    stars(collection, map_of(sky, kinds.SAMPLERTYPE_LINEAR_GRAYSCALE))

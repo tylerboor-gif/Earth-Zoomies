@@ -1,0 +1,18 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1",
+	"FriendlyName": "Zoomies Showcase",
+	"Description": "One square kilometre of the Earth, prepared in advance and as fine as the engine allows.",
+	"Category": "Earth Zoomies",
+	"CreatedBy": "Earth Zoomies",
+	"CanContainContent": true,
+	"Modules": [
+		{ "Name": "ZoomiesShowcase", "Type": "Runtime", "LoadingPhase": "Default" }
+	],
+	"Plugins": [
+		{ "Name": "ZoomiesCore", "Enabled": true },
+		{ "Name": "ZoomiesLaser", "Enabled": true },
+		{ "Name": "ZoomiesPace", "Enabled": true }
+	]
+}

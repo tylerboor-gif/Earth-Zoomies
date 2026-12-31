@@ -182,7 +182,9 @@ void Flight::tick(double dt, const Input& input) {
   pitch_ = clamp(pitch_ + input.pitch, -kSteepest, kSteepest);
   if (carried_) {
     const double speed = length(vel_), down = speed > 1 ? -dot(vel_, up_) / speed : 0;
-    pitch_ += (-1.25 * std::max(0.0, down) - pitch_) * closing(3, dt);
+    // Headfirst in the dive. High above the Earth he only sinks a little for his height, and lies flat over it.
+    const double steep = std::max(0.0, down) * ramp(speed / std::max(clearance_, 1.0), 0.15, 0.5);
+    pitch_ += (-1.25 * steep - pitch_) * closing(3, dt);
     pose_.clumsy = 0;
     gain_ = 0;
     finishPose(dt, vel_);
@@ -960,8 +962,10 @@ void Flight::finishPose(double dt, Vec before) {
   const double off = angleAbout(unit(flatten(pose_.facing, up_), goal), goal, up_);
   pose_.facing = turn(unit(flatten(pose_.facing, up_), goal), up_, off * closing(11, dt));
 
+  // Carried high above the Earth he lies flat over it, see tick.
+  const double hurry = carried_ ? ramp(speed / std::max(clearance_, 1.0), 0.15, 0.5) : 1;
   const double slope = wet ? (mode_ == Mode::Underwater ? std::atan2(-sink_, std::max(1.5, speed)) : 0.0) : speed > 1 ? std::asin(clamp(dot(vel_, up_) / speed, -1, 1)) : 0;
-  pose_.climb += (slope * (wet ? 1.0 : ramp(speed, 4, 25)) - pose_.climb) * closing(8, dt);
+  pose_.climb += (slope * hurry * (wet ? 1.0 : ramp(speed, 4, 25)) - pose_.climb) * closing(8, dt);
   // Head first in a dive, and round onto his feet just in time.
   if (diving_) pose_.flat += ((!leaping_ && !feetDown() ? 1.0 : 0.0) - pose_.flat) * closing(leaping_ ? 5 : 9, dt);
   else pose_.flat += ((flying ? ramp(speed, 12, 70) : wet ? ramp(std::max(speed, 0.8 * std::fabs(sink_)), 0.5, 2.5) : opening_ ? 1.0 : 0.0) - pose_.flat) * closing(4, dt);
@@ -970,6 +974,8 @@ void Flight::finishPose(double dt, Vec before) {
   const bool skydiving = mode_ == Mode::Fall && !opening_ && down > 9;
   const double belly = skydiving ? ramp(down, 9, 20) * ramp(clearance_ / down, 0.45, 1.1) : 0;
   pose_.belly += (belly - pose_.belly) * closing(8, dt);
+  // The landing begins upright. Whatever is left of the fall would lay him on his face in the middle of it.
+  if (mode_ == Mode::HeroLanding) pose_.flat = pose_.climb = pose_.bank = pose_.belly = 0;
   pose_.canopy = mode_ == Mode::Parachute ? canopy_ : 0;
   pose_.depth = depth_;
   pose_.progress = mode_ == Mode::HeroLanding || mode_ == Mode::Knockback ? clamp(held_ / heldFor_, 0, 1) : 0;

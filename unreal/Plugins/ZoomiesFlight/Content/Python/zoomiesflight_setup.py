@@ -3,7 +3,7 @@
 The shapes come from WaterFx.cpp and ImpactFx.cpp in Source/ZoomiesFlight/Core, and the look of the water from the browser game's src/flyer/water.js.
 Tests/water_look.mjs draws the same code in a browser, to look at it without Unreal, and Tests/impact_look.mjs the ground.
 """
-VERSION = 2
+VERSION = 6
 HOME = "/ZoomiesFlight/Materials"
 DEFAULTS = {"Size": 4.0, "Reach": 1.0, "Fade": 1.0}  # so that a preview shows something
 
@@ -110,50 +110,65 @@ return lerp(float3(0.70f, 0.80f, 0.86f), float3(0.96f, 0.97f, 0.98f), 0.35f + 0.
 # Ground cracked by a landing: splinters round the spot, small near it and larger outside, by cells in rings and spokes.
 CRACK = """
 float2 Pick(float2 p) { return float2(Hash(p), Hash(p + 41.7f)); }
-// How deep the crack is at a spot: 0 none, 1 through. Metres.
-float Deep(float2 p, float Size, float Reach, float Seed)
+// Straight between its corners, so that what follows it has kinks and no bends.
+float Kink(float2 p)
 {
+    float2 i = floor(p);
+    float2 f = frac(p);
+    float a = Hash(i + float2(1.0f, 0.0f));
+    float b = Hash(i + float2(0.0f, 1.0f));
+    return f.x + f.y < 1.0f ? lerp(Hash(i), a, f.x) + (b - Hash(i)) * f.y : Hash(i + float2(1.0f, 1.0f)) + (b - Hash(i + float2(1.0f, 1.0f))) * (1.0f - f.x) + (a - Hash(i + float2(1.0f, 1.0f))) * (1.0f - f.y);
+}
+float Line(float away, float wide, float soft) { return (1.0f - smoothstep(wide - soft * 0.5f, wide + soft, away)) * saturate(wide / soft * 2.0f); }
+// How deep the crack is at a spot: 0 none, 1 through. Metres. A few long cracks run outwards, each as far as it likes and never
+// straight, and split on the way. Pieces of rings join some of them near the middle.
+float Deep(float2 q, float Size, float Reach, float Seed)
+{
+    float soft = max(length(ddx(q)), length(ddy(q))) * 0.8f + 0.0008f;
+    float far = length(q);
+    float2 slow = float2(Noise(q * 0.9f + Seed * 50.0f), Noise(q * 0.9f + Seed * 50.0f + 19.0f)) - 0.5f;
+    float2 quick = float2(Kink(q * 3.1f + Seed * 20.0f), Kink(q * 3.1f + Seed * 20.0f + 7.0f)) - 0.5f;
+    float2 fine = float2(Kink(q * 13.0f), Kink(q * 13.0f + 11.0f)) - 0.5f;
+    float2 p = q + slow * far * 0.55f + quick * min(far, 1.0f) * 0.30f + fine * min(far, 1.0f) * 0.085f;
     float r = length(p);
-    float spokes = 13.0f;
-    float bend = (Noise(p * 1.3f + Seed * 50.0f) - 0.5f) * 0.30f + (Noise(p * 6.0f + Seed * 20.0f) - 0.5f) * 0.07f;
-    float2 at = float2(log2(r / Size * 9.0f + 0.35f) * 1.25f + bend, (atan2(p.y, p.x) / 6.2831853f + 0.5f) * spokes + bend);
-    float2 cell = floor(at);
-    float2 f = at - cell;
-    float2 nearest = float2(0.0f, 0.0f);
-    float best = 9.0f;
-    for (int j = -1; j <= 1; ++j) for (int i = -1; i <= 1; ++i)
+    float many = 9.0f;
+    float turned = atan2(p.y, p.x) / 6.2831853f + 0.5f;
+    float cell = floor(turned * many);
+    float rough = 0.25f + 1.0f * Noise(q * 6.0f + 5.0f) + 0.9f * Noise(q * 27.0f);
+    float deep = 0.0f;
+    float before = 0.0f;
+    float after = 1.0f;
+    float id = 0.0f;
+    for (int i = -1; i <= 1; ++i)
     {
-        float2 g = float2(float(i), float(j));
-        float2 who = cell + g;
-        who.y = who.y - spokes * floor(who.y / spokes);
-        float2 to = g + 0.1f + 0.8f * Pick(who + Seed * 97.0f) - f;
-        float d = dot(to, to);
-        if (d < best) { best = d; nearest = to; }
-    }
-    float away = 9.0f;
-    float spoke = 0.0f;
-    for (int n = -2; n <= 2; ++n) for (int m = -2; m <= 2; ++m)
-    {
-        float2 g = float2(float(m), float(n));
-        float2 who = cell + g;
-        who.y = who.y - spokes * floor(who.y / spokes);
-        float2 to = g + 0.1f + 0.8f * Pick(who + Seed * 97.0f) - f;
-        float2 between = to - nearest;
-        if (dot(between, between) > 0.0001f)
+        float who = cell + float(i);
+        float name = who - many * floor(who / many);
+        float2 h = Pick(float2(name + 3.0f, Seed * 97.0f));
+        float at = (who + 0.08f + 0.84f * h.x) / many;
+        if (at <= turned) { before = at; id = name; }
+        float side = (turned - at) * 6.2831853f * r;
+        float runs = Size * Reach * lerp(0.26f, 0.97f, h.y * h.y);
+        float left = saturate(1.0f - r / (runs + 0.001f));
+        deep = max(deep, Line(abs(side), Size * 0.0023f * pow(left, 1.5f) * rough, soft) * step(0.001f, left));
+        for (int k = 0; k < 2; ++k)
         {
-            float2 across = normalize(between);
-            float d = dot(0.5f * (nearest + to), across);
-            if (d < away) { away = d; spoke = abs(across.y); }
+            float2 b = Pick(float2(name * 5.0f + float(k) + 11.0f, Seed * 61.0f + 2.0f));
+            float from = runs * lerp(0.12f, 0.75f, b.x);
+            float on = r - from;
+            float lean = (b.y > 0.5f ? 1.0f : -1.0f) * lerp(0.35f, 0.9f, frac(b.y * 7.3f));
+            float rest = saturate(1.0f - on / (runs * lerp(0.15f, 0.42f, frac(b.x * 9.1f)) + 0.001f)) * step(0.0f, on);
+            deep = max(deep, Line(abs(side - lean * on) / sqrt(1.0f + lean * lean), Size * 0.0011f * pow(rest, 0.8f) * rough, soft) * step(0.001f, rest));
         }
     }
-    // Spokes run furthest, rings only show near the middle, and all of it opens outwards from there.
-    float out01 = r / (Size * Reach + 0.001f);
-    float ends = lerp(0.42f, 0.98f, smoothstep(0.35f, 0.9f, spoke)) * (0.62f + 0.55f * Noise(p * 1.1f + Seed * 9.0f));
-    float left = 1.0f - smoothstep(ends * 0.55f, ends, out01);
-    float metres = away * (r + Size * 0.05f) * 0.48f;
-    float wide = Size * lerp(0.0110f, 0.0030f, saturate(r / Size)) * left * (0.6f + 0.8f * Noise(p * 3.1f + 5.0f));
-    float soft = max(length(ddx(p)), length(ddy(p))) * 0.8f + 0.002f;
-    return left * (1.0f - smoothstep(wide - soft * 0.5f, wide + soft, metres)) * saturate(wide / soft * 2.0f);
+    for (int m = 0; m < 3; ++m)
+    {
+        float2 c = Pick(float2(id * 7.0f + float(m) + 31.0f, Seed * 43.0f + 5.0f));
+        float share = (turned - before) * many;
+        float ring = Size * (0.05f + 0.085f * float(m)) * lerp(0.75f, 1.35f, c.y) * (1.0f + (share - 0.5f) * (c.x - 0.4f) * 0.9f);
+        float there = step(c.x, 0.72f - 0.2f * float(m)) * step(share, 0.35f + 1.4f * c.y) * step(ring, Size * Reach * 0.6f);
+        deep = max(deep, there * Line(abs(r - ring), Size * 0.0009f * rough, soft));
+    }
+    return deep * lerp(1.0f, 0.55f, saturate(far / (Size * 0.8f)));
 }
 """
 GROUND = """
@@ -161,29 +176,54 @@ float2 p = (Where - 0.5f) * 2.0f * Size;
 float r = length(p) / Size;
 float deep = F.Deep(p, Size, Reach, Seed);
 // The rim of a crack is chipped and catches the light on one side.
-float chip = F.Deep(p + float2(0.022f, 0.016f), Size, Reach, Seed);
+float chip = F.Deep(p + float2(0.011f, 0.008f), Size, Reach, Seed);
 float grit = F.Noise(p * 9.0f + Seed * 30.0f) * 0.5f + F.Noise(p * 31.0f) * 0.5f;
 float cloud = F.Noise(p * 1.3f + Seed * 11.0f) * 0.6f + F.Noise(p * 3.7f) * 0.4f;
 float powder = (1.0f - smoothstep(0.10f, 0.85f, r + (cloud - 0.5f) * 0.5f)) * (0.35f + 0.65f * grit) * Reach;
 float pit = (1.0f - smoothstep(0.05f, 0.20f, r + (cloud - 0.5f) * 0.12f)) * Reach;
 float3 dust = lerp(float3(0.30f, 0.27f, 0.23f), float3(0.46f, 0.43f, 0.38f), grit);
 float3 color = lerp(dust, float3(0.060f, 0.052f, 0.045f), pit * 0.75f);
-color = lerp(color, float3(0.55f, 0.52f, 0.47f), saturate(chip - deep) * 0.7f);
-color = lerp(color, float3(0.010f, 0.009f, 0.008f), deep);
-Opacity = saturate(max(max(powder * 0.62f, pit * 0.85f), max(deep * 0.97f, saturate(chip - deep) * 0.6f))) * Fade * (1.0f - smoothstep(0.92f, 1.0f, r));
-Normal = normalize(float3((chip - deep) * 0.7f, (chip - deep) * 0.5f, 1.0f));
+color = lerp(color, float3(0.42f, 0.39f, 0.35f), saturate(chip - deep) * 0.45f);
+float cover = max(powder * 0.62f, max(pit * 0.85f, saturate(chip - deep) * 0.4f));
+// In a lawn the turf is torn off around him, and crumbs of soil lie on the grass beyond.
+float crumbs = F.Noise(p * 6.0f + 3.0f) * 0.36f + F.Noise(p * 17.0f) * 0.32f + F.Noise(p * 45.0f) * 0.32f;
+float pebbles = F.Noise(p * 38.0f + 8.0f) * 0.6f + F.Noise(p * 85.0f) * 0.4f;
+float bare = (1.0f - smoothstep(0.24f, 0.42f, r + (cloud - 0.5f) * 0.30f + (grit - 0.5f) * 0.10f)) * Reach;
+float thrown = smoothstep(0.50f, 0.60f, crumbs + 0.09f - r * 0.32f + (cloud - 0.5f) * 0.55f) * (1.0f - smoothstep(0.55f, 0.95f, r)) * Reach;
+float3 soil = lerp(float3(0.030f, 0.019f, 0.011f), float3(0.120f, 0.078f, 0.046f), saturate(crumbs * 1.0f + (pebbles - 0.5f) * 1.5f - 0.05f));
+soil *= 0.55f + 0.45f * smoothstep(0.32f, 0.50f, pebbles);
+color = lerp(color, soil, Soil);
+cover = lerp(cover, saturate(max(bare * 0.97f, thrown * 0.9f)), Soil);
+color = lerp(color, float3(0.010f, 0.009f, 0.008f), deep * lerp(1.0f, 0.45f * smoothstep(0.25f, 0.55f, crumbs), Soil));
+Opacity = saturate(max(cover, deep * lerp(0.97f, 0.6f, Soil))) * Fade * (1.0f - smoothstep(0.92f, 1.0f, r));
+float2 lump = float2(F.Noise(p * 17.0f + 0.3f) - F.Noise(p * 17.0f - 0.3f), F.Noise(p * 17.0f + 5.3f) - F.Noise(p * 17.0f + 4.7f)) * 1.3f;
+lump = (lump + float2(F.Noise(p * 42.0f + 0.3f) - F.Noise(p * 42.0f - 0.3f), F.Noise(p * 42.0f + 5.3f) - F.Noise(p * 42.0f + 4.7f)) * 1.1f) * Soil;
+Normal = normalize(float3((chip - deep) * 0.5f + lump.x, (chip - deep) * 0.35f + lump.y, 1.0f));
 Roughness = 0.95f;
+Specular = 0.5f * (1.0f - deep) * (1.0f - 0.7f * Soil);
 return color;
 """
-# What flies about: broken paving, paler and rougher where it broke, darker on top where it was the ground.
+# What flies about: broken paving, paler and rougher where it broke, darker on top where it was the ground. Or a clod of soil with
+# grass on it: dark where the roots are, paler and stonier below.
 STONE = """
-float grain = F.Noise(Spot * 37.0f + More.x * 50.0f) * 0.55f + F.Noise(Spot * 140.0f) * 0.45f;
-float3 broken = lerp(float3(0.17f, 0.15f, 0.13f), float3(0.34f, 0.31f, 0.27f), grain) * (0.75f + 0.5f * More.x);
-float3 top = lerp(float3(0.10f, 0.10f, 0.10f), float3(0.24f, 0.23f, 0.22f), grain);
+float grain = F.Noise(Spot * 5.0f + More.x * 50.0f) * 0.45f + F.Noise(Spot * 23.0f + More.x * 31.0f) * 0.30f + F.Noise(Spot * 90.0f) * 0.25f;
+float3 broken = lerp(float3(0.13f, 0.115f, 0.10f), float3(0.27f, 0.245f, 0.21f), grain) * (0.75f + 0.5f * More.x);
+float3 top = lerp(float3(0.09f, 0.09f, 0.09f), float3(0.17f, 0.165f, 0.16f), grain);
+float3 paving = lerp(broken, top, More.y);
+float clods = F.Noise(Spot * 13.0f + More.x * 40.0f) * 0.20f + F.Noise(Spot * 52.0f + More.x * 13.0f) * 0.42f + F.Noise(Spot * 125.0f) * 0.38f;
+float3 earth = lerp(float3(0.026f, 0.016f, 0.009f), float3(0.125f, 0.082f, 0.048f), saturate(clods * 2.0f - 0.5f));
+float hair = smoothstep(0.80f, 0.92f, F.Noise(float2(Spot.x * 95.0f + F.Noise(Spot * 11.0f) * 9.0f, Spot.y * 9.0f + More.x * 70.0f)));
+earth = lerp(earth, float3(0.20f, 0.155f, 0.10f), hair * 0.55f);
+float blades = F.Noise(Spot * float2(150.0f, 60.0f) + More.x * 90.0f) * 0.6f + F.Noise(Spot * 28.0f) * 0.4f;
+float3 turf = lerp(float3(0.018f, 0.036f, 0.007f), float3(0.105f, 0.165f, 0.035f), blades);
+turf = lerp(earth, turf, smoothstep(0.30f, 0.45f, F.Noise(Spot * 9.0f + More.x * 25.0f) + 0.12f));
 Opacity = 1.0f;
-Normal = normalize(float3((F.Noise(Spot * 60.0f) - 0.5f) * 0.7f, (F.Noise(Spot * 60.0f + 9.0f) - 0.5f) * 0.7f, 1.0f));
+float rough = lerp(0.22f, 1.1f, Rest.x);
+Normal = normalize(float3((F.Noise(Spot * 26.0f) - 0.5f) * rough, (F.Noise(Spot * 26.0f + 9.0f) - 0.5f) * rough, 1.0f));
 Roughness = 0.95f;
-return lerp(broken, top, More.y);
+// Lumps of its own: pebbles and holes.
+Normal = normalize(Normal + float3(F.Noise(Spot * 60.0f + 3.0f) - 0.5f, F.Noise(Spot * 60.0f + 17.0f) - 0.5f, 0.0f) * 1.1f * Rest.x);
+return lerp(paving, lerp(earth, turf, More.y), Rest.x);
 """
 DUST = """
 float2 q = Spot * 1.25f + More.x * 57.0f;
@@ -276,8 +316,11 @@ def run():
             if not edit.connect_material_property(one, name, into) and not (name == "return" and edit.connect_material_property(one, "", into)):
                 raise RuntimeError(f"{path}: {name} could not be connected")
 
+        shine = "Specular = " in code
         drawn = custom(code, 0, kinds.CMOT_FLOAT3, pins,
-                       (("Opacity", kinds.CMOT_FLOAT1), ("Normal", kinds.CMOT_FLOAT3), ("Roughness", kinds.CMOT_FLOAT1)))
+                       (("Opacity", kinds.CMOT_FLOAT1), ("Normal", kinds.CMOT_FLOAT3), ("Roughness", kinds.CMOT_FLOAT1)) + ((("Specular", kinds.CMOT_FLOAT1),) if shine else ()))
+        if shine:
+            out(drawn, "Specular", props.MP_SPECULAR)
         for name_, into in (("return", props.MP_BASE_COLOR), ("Opacity", props.MP_OPACITY), ("Normal", props.MP_NORMAL), ("Roughness", props.MP_ROUGHNESS)):
             if name_ != "Opacity" or settings["blend_mode"] != unreal.BlendMode.BLEND_OPAQUE:
                 out(drawn, name_, into)
@@ -309,6 +352,6 @@ def run():
     make("M_Water_Spray", inside(LACE, SPRAY), ["Spot", "More"], soft)
     translucent, opaque = unreal.BlendMode.BLEND_TRANSLUCENT, unreal.BlendMode.BLEND_OPAQUE
     make("M_Impact_Dust", inside(LACE, DUST), ["Spot", "More", "Rest"], soft)
-    make("M_Impact_Stone", inside(LACE, STONE), ["Spot", "More"], blend_mode=opaque)
-    make("M_Impact_Crack", inside(LACE + CRACK, GROUND), ["Where", "Size", "Reach", "Seed", "Fade"],
+    make("M_Impact_Stone", inside(LACE, STONE), ["Spot", "More", "Rest"], blend_mode=opaque)
+    make("M_Impact_Crack", inside(LACE + CRACK, GROUND), ["Where", "Size", "Reach", "Seed", "Fade", "Soil"],
          blend_mode=translucent, material_domain=unreal.MaterialDomain.MD_DEFERRED_DECAL)

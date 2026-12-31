@@ -59,6 +59,7 @@ private:
 
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> Cores;
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> Halos;
+	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> Flare; // where the beam lands
 	UPROPERTY(Transient) TObjectPtr<UPointLightComponent> ImpactLight;
 	UPROPERTY(Transient) TObjectPtr<UPointLightComponent> EyeLight;
 	UPROPERTY(Transient) TObjectPtr<UAudioComponent> Hum;
@@ -71,5 +72,7 @@ private:
 	float HintWait = 0.f;
 	float HintSeen = 0.f;
 	float Loud = -1.f;
+	FRotator LastLook = FRotator::ZeroRotator;
+	FVector LastEye = FVector::ZeroVector; // from him
 	float Glow = 0.f; // rises and fades, so switching isn't abrupt
 };

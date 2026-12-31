@@ -10,14 +10,14 @@ namespace zoomies {
 
 class ImpactFx {
  public:
-  static constexpr int kPuffs = 420, kStones = 150;
+  static constexpr int kPuffs = 420, kStones = 260;
   static constexpr double kSlabLife = 30;
 
   ImpactFx() : puffs_(kPuffs), stones_(kStones) {}
 
   void update(double dt, Vec eye);
-  /** He comes down hard: at is on the ground, out points away from it. Strength from 0 to 1. */
-  void slam(Vec at, Vec out, double strength);
+  /** He comes down hard: at is on the ground, out points away from it. Strength from 0 to 1. Soil: into a lawn, not a street. */
+  void slam(Vec at, Vec out, double strength, bool soil = false);
   /** A little dust: a take-off, a touchdown, boots that scuff. Along is the way he goes. */
   void kick(Vec at, Vec out, Vec along, double strength);
   void clear();
@@ -32,7 +32,7 @@ class ImpactFx {
   // Drawing. Always the same number of corners: what isn't there has no size.
   /** uv: place in the puff, then seed and how much of it is left, then how much of it is earth. */
   void dust(std::vector<FxCorner>& out) const;
-  /** Six sides each, with the way each side faces. uv: place on the side, then seed. */
+  /** Six sides each, with the way each side faces. uv: place on the side, then seed and whether it was the top, then whether it is soil. */
   void stones(std::vector<FxCorner>& out, std::vector<Vec>& facing) const;
   static std::vector<int> stoneTriangles();
   int puffs() const { return puffsAlive_; }
@@ -44,6 +44,7 @@ class ImpactFx {
     Vec at, velocity, floor, out, size, long_, flat;  // long_ and flat are two of its own axes, floor a spot on the ground below
     Vec axis;
     double spin = 0, age = 0, life = 0, seed = 0, rise = 0;  // rise: a slab, which only tips up
+    bool soil = false;
   };
   double chance() { seed_ ^= seed_ << 13; seed_ ^= seed_ >> 17; seed_ ^= seed_ << 5; return seed_ / 4294967296.0; }
   double between(double low, double high) { return low + (high - low) * chance(); }

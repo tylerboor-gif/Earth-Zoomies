@@ -10,6 +10,10 @@ struct FZoomiesFlightWords
 {
 	/** Everything off, for example while a menu is open. */
 	bool bShow = false;
+	/** The small box for places is open, where the compass is. */
+	bool bBoxOpen = false;
+	/** Standing, he fills the lower middle of the picture. */
+	bool bOnFoot = false;
 	/** Speed and height. */
 	bool bReadings = true;
 	double Speed = 0.0;    // metres a second
@@ -65,6 +69,8 @@ private:
 	float CalloutStrength = 0.0f;
 	float TripStrength = 0.0f;
 	float ReadingStrength = 0.0f;
+	float CompassStrength = 0.0f;
+	float FootStrength = 0.0f;
 	/** The credit is bright for a moment after it changed, then quiet. */
 	float CreditAge = 0.0f;
 };

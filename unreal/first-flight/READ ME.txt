@@ -34,6 +34,10 @@ FLYING
    H                   all the keys, on the screen
    Esc or P            pause: settings, keys, places, Google key, quit
 
+THE TEST AREA
+About 0.4 square miles of a real suburb in Kentucky, as fine as we can make it today. Choose "Chilesburg, Kentucky" on the first screen, or press T
+in flight. It shows what the rest of the planet could look like. Your Mac makes its 727 houses once, before the first start, and that takes a while.
+
 WHAT WOULD HELP MOST
 After your first flight: Esc, Settings, "Test this Mac". It takes about 40 seconds and measures what each part of the picture costs on your Mac.
 Then "Show the flight report" beside it. It shows a file, send-this.txt, in Finder. Send me that one, with a picture or two.

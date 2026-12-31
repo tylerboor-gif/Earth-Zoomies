@@ -22,7 +22,7 @@ static void sheet(FILE* f, const char* name, const std::vector<FxCorner>& corner
   std::fprintf(f, "]},");
 }
 
-static void save(const char* folder, const std::string& name, const ImpactFx& fx, Vec eye, double age, double strength, bool cracked) {
+static void save(const char* folder, const std::string& name, const ImpactFx& fx, Vec eye, double age, double strength, bool cracked, bool soil = false) {
   if (!folder) return;
   FILE* f = std::fopen((std::string(folder) + "/impact-" + name + ".json").c_str(), "w");
   if (!f) { EXPECT(false, "could not write"); return; }
@@ -32,16 +32,16 @@ static void save(const char* folder, const std::string& name, const ImpactFx& fx
   fx.stones(corners, facing); sheet(f, "stones", corners, facing, ImpactFx::stoneTriangles());
   // As in ZoomiesImpactFxComponent.
   const double open = clamp(age / 0.16, 0, 1);
-  std::fprintf(f, "\"Size\":%f,\"Reach\":%f,\"Seed\":0.37,\"Fade\":%d,\"eye\":[%f,%f,%f]}\n", lerp(3.2, 8.5, strength), 1 - (1 - open) * (1 - open), cracked, eye.x, eye.y, eye.z);
+  std::fprintf(f, "\"Size\":%f,\"Reach\":%f,\"Seed\":0.37,\"Soil\":%d,\"Fade\":%d,\"eye\":[%f,%f,%f]}\n", lerp(3.2, 8.5, strength), 1 - (1 - open) * (1 - open), soil, cracked, eye.x, eye.y, eye.z);
   std::fclose(f);
 }
 
 int main(int count, char** words) {
   const char* folder = count > 1 ? words[1] : nullptr;
   const Vec eye{-6.5, 2.2, 1.7}, up{0, 0, 1};
-  for (const double strength : {0.35, 1.0}) {
+  for (const bool soil : {false, true}) for (const double strength : {0.35, 1.0}) {
     ImpactFx fx;
-    fx.slam({}, up, strength);
+    fx.slam({}, up, strength, soil);
     double t = 0, high = 0, wide = 0;
     size_t shot = 0;
     const double shots[] = {0.05, 0.2, 0.6, 1.5, 5};
@@ -64,10 +64,16 @@ int main(int count, char** words) {
           if (c.at.z < -0.75) { EXPECT(false, "a stone fell through the ground"); break; }
         }
         fx.dust(out);
+        // Unreal lights the back of a card from below: every puff must show the camera its front.
+        const std::vector<int> cards = WaterFx::quads(static_cast<int>(out.size() / 4));
+        for (size_t k = 0; k + 2 < cards.size(); k += 3) {
+          const Vec a = out[static_cast<size_t>(cards[k])].at, b = out[static_cast<size_t>(cards[k + 1])].at, c = out[static_cast<size_t>(cards[k + 2])].at;
+          if (dot(cross(c - a, b - a), eye - a) < -1e-9) { EXPECT(false, "a puff shows its back"); break; }
+        }
         for (const FxCorner& c : out) wide = std::max(wide, std::hypot(c.at.x, c.at.y));
       }
       if (shot < 5 && t >= shots[shot]) {
-        save(folder, (strength < 0.5 ? "small-" : "hard-") + std::to_string(shot), fx, eye, t, strength, true);
+        save(folder, std::string(soil ? "lawn-" : "") + (strength < 0.5 ? "small-" : "hard-") + std::to_string(shot), fx, eye, t, strength, true, soil);
         ++shot;
       }
     }

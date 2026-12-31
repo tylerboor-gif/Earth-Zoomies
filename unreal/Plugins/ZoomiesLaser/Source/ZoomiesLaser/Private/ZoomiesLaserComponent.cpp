@@ -64,10 +64,11 @@ void UZoomiesLaserComponent::MakeParts()
 		return;
 	}
 	UStaticMesh* Tube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
-	const auto MakeTube = [&](const TCHAR* Material)
+	UStaticMesh* Ball = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+	const auto MakePart = [&](UStaticMesh* Shape, const TCHAR* Material)
 	{
 		UStaticMeshComponent* Part = NewObject<UStaticMeshComponent>(Owner);
-		Part->SetStaticMesh(Tube);
+		Part->SetStaticMesh(Shape);
 		Part->SetMaterial(0, AZoomiesEffects::Material(Material));
 		Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Part->SetCastShadow(false);
@@ -79,9 +80,10 @@ void UZoomiesLaserComponent::MakeParts()
 	};
 	for (int32 Eye = 0; Eye < 2; Eye++)
 	{
-		Cores.Add(MakeTube(TEXT("M_LaserCore")));
-		Halos.Add(MakeTube(TEXT("M_LaserHalo")));
+		Cores.Add(MakePart(Tube, TEXT("M_LaserCore")));
+		Halos.Add(MakePart(Tube, TEXT("M_LaserHalo")));
 	}
+	Flare = MakePart(Ball, TEXT("M_LaserFlare"));
 	const auto MakeLight = [&](float Radius)
 	{
 		UPointLightComponent* Light = NewObject<UPointLightComponent>(Owner);
@@ -98,7 +100,8 @@ void UZoomiesLaserComponent::MakeParts()
 		return Light;
 	};
 	ImpactLight = MakeLight(2500.f);
-	EyeLight = MakeLight(250.f);
+	// Reaches his cheeks and brows, but not the back of his head: hair lets light through and would glow like a cap.
+	EyeLight = MakeLight(25.f);
 	const auto MakeLoop = [&](const TCHAR* Name)
 	{
 		UAudioComponent* Loop = NewObject<UAudioComponent>(Owner);
@@ -247,13 +250,16 @@ void UZoomiesLaserComponent::DrawBeam(int32 Eye, const FVector& From, const FVec
 		return;
 	}
 	const FQuat Turn = FRotationMatrix::MakeFromZ(Way).ToQuat();
-	const FVector Middle = (From + To) * 0.5;
-	// A quick flutter, different for each eye. Long beams are thicker, or they would vanish.
+	// A quick flutter, different for each eye.
 	const double Flutter = 1.0 + 0.12 * FMath::Sin(Time * 71.0 + Eye * 2.0) + 0.08 * FMath::Sin(Time * 173.0 + Eye);
-	const double Radius = (1.1 + Length * 0.00025) * Glow * Flutter;
-	// The engine's cylinder is one metre long and one metre wide.
-	Cores[Eye]->SetWorldTransform(FTransform(Turn, Middle, FVector(Radius * 0.02, Radius * 0.02, Length * 0.01)));
-	Halos[Eye]->SetWorldTransform(FTransform(Turn, Middle, FVector(Radius * 0.11, Radius * 0.11, Length * 0.01)));
+	// The engine's cylinder is one metre long and wide. Its material stretches it, and makes it equally thin on the screen near and far.
+	for (UStaticMeshComponent* Part : {Cores[Eye].Get(), Halos[Eye].Get()})
+	{
+		Part->SetWorldTransform(FTransform(Turn, From + Way * (50.0 / Length)));
+		Part->SetBoundsScale(float(FMath::Max(1.0, Length * 0.025)));
+		Part->SetCustomPrimitiveDataFloat(0, float(Glow * Flutter));
+		Part->SetCustomPrimitiveDataFloat(1, float(Length));
+	}
 }
 
 void UZoomiesLaserComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
@@ -287,7 +293,18 @@ void UZoomiesLaserComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	const APawn* Pawn = Cast<APawn>(Owner);
 	if (const APlayerController* Player = Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr)
 	{
-		Player->GetPlayerViewPoint(Eye, Look);
+		// While something else is watched, such as a camera beside him, he goes on looking where he looked.
+		if (Player->GetViewTarget() == Owner)
+		{
+			Player->GetPlayerViewPoint(Eye, Look);
+			LastLook = Look;
+			LastEye = Eye - Owner->GetActorLocation();
+		}
+		else if (!LastEye.IsZero())
+		{
+			Look = LastLook;
+			Eye += LastEye;
+		}
 	}
 	const FVector Forward = Look.Vector();
 	FVector Left, Right;
@@ -316,6 +333,14 @@ void UZoomiesLaserComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	const float Time = float(World->GetTimeSeconds());
 	DrawBeam(0, Left, End, Time);
 	DrawBeam(1, Right, End, Time);
+	const bool bFlare = bHit && Glow > 0.02f;
+	Flare->SetVisibility(bFlare);
+	if (bFlare)
+	{
+		// As big on the screen from half a kilometre as from across the street.
+		const double Wide = (18.0 + FVector::Dist(Eye, End) * 0.02) * Glow * (1.0 + 0.15 * FMath::Sin(Time * 61.0) + 0.1 * FMath::Sin(Time * 147.0));
+		Flare->SetWorldTransform(FTransform(FQuat::Identity, End - Way * 10.0, FVector(Wide * 0.02)));
+	}
 	EyeLight->SetWorldLocation(Face + Way * 12.0);
 	EyeLight->SetIntensity(800.f * Glow);
 	ImpactLight->SetWorldLocation(End - Way * 40.0);

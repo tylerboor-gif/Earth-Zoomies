@@ -1,0 +1,569 @@
+"""Makes the test area's materials, then its models from Content/Place/*.zsm (written by tools/showcase)."""
+from pathlib import Path
+
+import unreal
+import zoomies_runner
+
+HOME = "/ZoomiesShowcase/Materials"
+MODELS = "/ZoomiesShowcase/Models"
+PLUGIN = Path(__file__).resolve().parents[2]
+FILES = [PLUGIN / "Content" / "Place" / f"{name}.zsm" for name in ("Small", "Trees", "Ground", "Homes")]
+WORDS = {"Small": "grass", "Trees": "tree", "Ground": "ground", "Homes": "house"}
+# The files with the models belong to the version: another place, and everything is made again.
+VERSION = "3-" + "-".join(str(file.stat().st_size) if file.exists() else "0" for file in FILES)
+ART = PLUGIN / "Art"
+SCANS = PLUGIN.parent / "ZoomiesWorld" / "Art"
+EDIT = unreal.MaterialEditingLibrary
+FLOAT = unreal.CustomMaterialOutputType.CMOT_FLOAT1
+FLOAT3 = unreal.CustomMaterialOutputType.CMOT_FLOAT3
+COLOUR = unreal.MaterialSamplerType.SAMPLERTYPE_COLOR
+LINEAR = unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR
+
+# Every number has an f: a double stops the Mac's shader compiler.
+# Corner colours are written as people see them, so they are bent back to amounts of light here.
+HASH = """
+struct FBit
+{
+    float One(float2 P) { float3 Q = frac(P.xyx * float3(0.1031f, 0.1030f, 0.0973f)); Q += dot(Q, Q.yzx + 33.33f); return frac((Q.x + Q.y) * Q.z); }
+    float Soft(float2 P) { float2 I = floor(P), F = frac(P); F = F * F * (3.0f - 2.0f * F); return lerp(lerp(One(I), One(I + float2(1.0f, 0.0f)), F.x), lerp(One(I + float2(0.0f, 1.0f)), One(I + 1.0f), F.x), F.y); }
+    float Rough(float2 P) { return Soft(P) * 0.5f + Soft(P * 2.03f + 7.1f) * 0.3f + Soft(P * 4.1f + 3.7f) * 0.2f; }
+};
+FBit Bit;
+"""
+# Bricks one by one: 203 by 68 millimetres with their joint, each with a tone of its own, some burnt dark.
+BRICK = """
+float2 Size = float2(0.2032f, 0.0677f);
+float Row = floor(UV.y / Size.y);
+float2 At = float2(UV.x / Size.x + 0.5f * fmod(abs(Row), 2.0f), UV.y / Size.y);
+float2 In = frac(At);
+float Id = Bit.One(float2(floor(At.x), Row) + 0.5f), Id2 = Bit.One(float2(floor(At.x) + 91.0f, Row));
+float Pixel = max(fwidth(UV.x), fwidth(UV.y));
+float Clear = 1.0f - smoothstep(0.012f, 0.05f, Pixel);
+float2 Edge = (0.5f - abs(In - 0.5f)) * Size;
+float Wob = (Scan.g - 0.35f) * 0.004f;
+float Joint = 1.0f - smoothstep(0.0035f - Pixel * 0.5f, 0.0065f + Pixel * 0.5f, min(Edge.x, Edge.y) + Wob);
+float3 Paint = pow(max(Tint, 0.0f), 2.2f);
+float Grain = dot(Scan, float3(0.3f, 0.59f, 0.11f)) / 0.17f;
+float Far = Bit.Rough(UV * 0.35f);
+float3 Clay = Paint * lerp(1.0f, 0.62f + 0.70f * Id, Clear) * lerp(1.0f, clamp(Grain, 0.55f, 1.7f), 0.45f);
+Clay = lerp(Clay, Clay * float3(0.42f, 0.40f, 0.45f), step(0.88f, Id2) * Clear);
+Clay = lerp(Clay, Clay * float3(1.22f, 1.10f, 0.92f), step(Id2, 0.14f) * Clear);
+float3 Mortar = lerp(float3(0.36f, 0.33f, 0.28f), Paint, 0.18f) * (0.8f + 0.35f * Scan.r);
+float3 Base = lerp(Clay, Mortar, lerp(0.17f, Joint, Clear)) * (0.90f + 0.2f * Far);
+Base *= lerp(float3(1.0f, 1.0f, 1.0f), float3(0.80f, 0.75f, 0.66f), 0.5f * (1.0f - smoothstep(0.0f, 0.5f, UV.y)));
+float2 Lean = (Form.xy * 2.0f - 1.0f) * 0.7f;
+float2 Slope = (In - 0.5f) * 2.0f;
+Lean += float2(sign(Slope.x) * smoothstep(0.93f, 0.985f, abs(Slope.x)), sign(Slope.y) * smoothstep(0.80f, 0.95f, abs(Slope.y))) * 0.75f * Clear;
+Lean += (float2(Id, Id2) - 0.5f) * 0.05f * Clear;
+Normal = normalize(float3(Lean, 1.0f));
+Roughness = lerp(0.82f, 0.95f, Joint);
+Occlusion = 1.0f - 0.55f * Joint * Clear;
+return saturate(Base);
+"""
+# The boards are real. Their grain, joints and the dirt that rain leaves are drawn.
+SIDING = """
+float3 Paint = pow(max(Tint, 0.0f), 2.2f);
+float Board = floor(UV.y / 0.108f + 0.02f), Id = Bit.One(float2(Board, 3.0f));
+float Pixel = max(fwidth(UV.x), fwidth(UV.y)), Clear = 1.0f - smoothstep(0.004f, 0.02f, Pixel);
+float Grain = Bit.Rough(float2(UV.x * 5.0f, UV.y * 160.0f) + Id * 17.0f);
+float Seam = abs(frac(UV.x / 3.66f + Id * 5.0f) - 0.5f) * 3.66f;
+Seam = (1.0f - smoothstep(0.001f, 0.003f + Pixel, Seam)) * (1.0f - smoothstep(0.01f, 0.04f, Pixel));
+float Rain = Bit.Rough(float2(UV.x * 1.7f, UV.y * 0.22f)), Low = 1.0f - smoothstep(0.0f, 0.7f, UV.y);
+Paint *= 1.0f + (Id - 0.5f) * 0.05f + (Grain - 0.5f) * 0.10f * Clear;
+Paint *= lerp(float3(1.0f, 1.0f, 1.0f), float3(0.82f, 0.79f, 0.71f), saturate(0.28f * Rain + 0.45f * Low * Rain));
+Paint *= 1.0f - 0.45f * Seam;
+Normal = normalize(float3(0.0f, (Grain - 0.5f) * 0.35f * Clear, 1.0f));
+Roughness = 0.52f + 0.18f * Rain;
+Occlusion = 1.0f;
+return saturate(Paint);
+"""
+# Laminated shingles: courses of 14 centimetres, tabs of uneven width that throw a shadow, coarse grains.
+SHINGLE = """
+float Course = floor(UV.y / 0.143f), Up = frac(UV.y / 0.143f);
+float Shift = Bit.One(float2(Course, 11.0f)) * 9.0f;
+float X = UV.x + Shift, Cell = floor(X / 0.19f), Cut = (Bit.One(float2(Cell, Course)) - 0.5f) * 0.10f, Cut2 = (Bit.One(float2(Cell + 1.0f, Course)) - 0.5f) * 0.10f;
+float InX = frac(X / 0.19f) * 0.19f;
+if (InX < Cut) { Cell -= 1.0f; } else if (InX > 0.19f + Cut2) { Cell += 1.0f; }
+float Tab = Bit.One(float2(Cell, Course) + 0.37f), High = step(0.45f, Bit.One(float2(Cell + 5.0f, Course + 2.0f)));
+float Pixel = max(fwidth(UV.x), fwidth(UV.y)), Clear = 1.0f - smoothstep(0.02f, 0.075f, Pixel), Fine = 1.0f - smoothstep(0.002f, 0.010f, Pixel);
+float3 Paint = pow(max(Tint, 0.0f), 2.2f);
+float Grain = Bit.One(floor(UV / 0.0024f));
+float Butt = smoothstep(0.90f - Pixel * 3.0f, 0.985f, Up) * lerp(0.45f, 1.0f, High), Lap = (1.0f - High) * smoothstep(0.55f, 0.9f, Up);
+float Streak = Bit.Rough(float2(UV.x * 0.9f, UV.y * 0.13f)), Patch = Bit.Rough(UV * 0.45f + 31.0f);
+Paint *= lerp(1.0f, 0.66f + 0.62f * Tab, Clear) * lerp(1.0f, 0.70f + 0.60f * Grain, Fine) * (0.86f + 0.28f * Patch);
+Paint = lerp(Paint, Paint * float3(1.18f, 1.05f, 0.90f), step(0.72f, frac(Tab * 7.3f)) * 0.55f * Clear);
+Paint *= 1.0f - 0.72f * Butt * Clear - 0.22f * Lap * Clear;
+Paint *= 1.0f - 0.22f * smoothstep(0.55f, 0.8f, Streak);
+float Side = (smoothstep(0.0f, 0.006f, abs(InX - Cut)) - 1.0f) * Clear;
+Normal = normalize(float3(Side * 0.5f + (Grain - 0.5f) * 0.55f * Fine, -0.16f * Clear - Butt * 0.9f * Clear + (Bit.One(floor(UV / 0.0024f) + 9.0f) - 0.5f) * 0.55f * Fine, 1.0f));
+Roughness = 0.93f;
+Occlusion = 1.0f - 0.5f * Butt * Clear;
+return saturate(Paint);
+"""
+SMOOTH = """
+float3 Paint = pow(max(Tint, 0.0f), 2.2f);
+float Dirt = Bit.Rough(UV * 1.3f), Pixel = max(fwidth(UV.x), fwidth(UV.y));
+Paint *= 0.93f + 0.10f * Dirt;
+Normal = normalize(float3((Form.xy * 2.0f - 1.0f) * 0.10f, 1.0f));
+Roughness = 0.42f + 0.14f * Dirt;
+Occlusion = 1.0f;
+return saturate(Paint);
+"""
+STONY = """
+float3 Paint = pow(max(Tint, 0.0f), 2.2f) * lerp(1.0f, clamp(dot(Scan, float3(0.3f, 0.59f, 0.11f)) / 0.14f, 0.5f, 1.8f), 0.55f);
+float Dirt = Bit.Rough(UV * 0.8f);
+Paint *= 0.80f + 0.35f * Dirt;
+Normal = normalize(float3((Form.xy * 2.0f - 1.0f) * 0.8f, 1.0f));
+Roughness = 0.88f;
+Occlusion = 1.0f;
+return saturate(Paint);
+"""
+# Kerbs, walks, drives and patios. The fourth number says how far the street is, 25 metres to the whole.
+CONCRETE = """
+float Pixel = max(fwidth(UV.x), fwidth(UV.y)), Clear = 1.0f - smoothstep(0.02f, 0.10f, Pixel), Off = Kinds * 25.0f;
+float Kerb = step(24.8f, Off), Walk = step(1.0f, Off) * step(Off, 4.4f);
+float Step = lerp(lerp(3.05f, 1.52f, Walk), 3.05f, Kerb);
+float2 At = float2(abs(frac(UV.x / Step) - 0.5f) * Step, abs(frac(UV.y / 3.05f) - 0.5f) * 3.05f);
+float2 Far = float2(Step, 3.05f) * 0.5f - float2(At.x, lerp(At.y, 0.0f, max(Walk, Kerb)));
+float Line = 1.0f - smoothstep(0.004f, 0.009f + Pixel, min(Far.x, Far.y));
+float Slab = Bit.One(floor(UV / Step) + 0.5f);
+float3 Paint = float3(0.47f, 0.435f, 0.37f) * pow(max(Tint, 0.0f), 2.2f) * lerp(float3(1.0f, 1.0f, 1.0f), clamp(Wear, 0.45f, 1.5f), 0.65f);
+float Spots = Bit.Rough(UV * 1.1f), Big = Bit.Rough(UV * 0.28f + 5.0f), Grain = dot(Scan, float3(0.3f, 0.59f, 0.11f)) / 0.12f;
+Paint *= (0.93f + 0.12f * Slab * Clear) * (0.80f + 0.30f * Spots) * (0.85f + 0.25f * Big) * lerp(1.0f, clamp(Grain, 0.5f, 1.6f), 0.30f);
+float Broom = Bit.Soft(float2(UV.x * 6.0f, UV.y * 420.0f)) * (1.0f - smoothstep(0.0008f, 0.004f, Pixel));
+Paint *= 1.0f - 0.10f * Broom;
+Paint *= 1.0f - 0.62f * Line * Clear;
+Normal = normalize(float3((Form.xy * 2.0f - 1.0f) * 0.45f + float2(0.0f, (Broom - 0.5f) * 0.25f), 1.0f));
+Roughness = 0.86f;
+Occlusion = 1.0f - 0.5f * Line * Clear;
+return saturate(Paint);
+"""
+ASPHALT = """
+float Pixel = max(fwidth(UV.x), fwidth(UV.y)), Fine = 1.0f - smoothstep(0.003f, 0.02f, Pixel), Mid = 1.0f - smoothstep(0.02f, 0.15f, Pixel);
+float Grain = dot(Scan, float3(0.3f, 0.59f, 0.11f)) / 0.046f;
+float Tone = clamp(dot(Wear, float3(0.3f, 0.59f, 0.11f)), 0.2f, 1.4f);
+float3 Paint = float3(0.185f, 0.182f, 0.172f) * Tone * lerp(float3(1.0f, 1.0f, 1.0f), Wear / max(Tone, 0.1f), 0.4f);
+Paint *= lerp(1.0f, clamp(Grain, 0.35f, 2.2f), 0.55f * Fine + 0.12f);
+Paint *= 0.86f + 0.26f * Bit.Rough(UV * 0.42f);
+// Cracks wander along the edges of large cells; older ones are filled with tar.
+float2 W = UV + (float2(Bit.Rough(UV * 1.3f), Bit.Rough(UV * 1.3f + 40.0f)) - 0.5f) * 1.1f;
+float2 Cell = floor(W / 4.7f), In = frac(W / 4.7f);
+float Near = 9.0f, Next = 9.0f;
+for (int Y = -1; Y <= 1; Y++) for (int X = -1; X <= 1; X++)
+{
+    float2 C = float2(X, Y), P = C + float2(Bit.One(Cell + C), Bit.One(Cell + C + 57.0f)) - In;
+    float D = dot(P, P);
+    if (D < Near) { Next = Near; Near = D; } else if (D < Next) { Next = D; }
+}
+float Gap = (sqrt(Next) - sqrt(Near)) * 4.7f, Some = smoothstep(0.42f, 0.62f, Bit.Rough(UV * 0.11f + 90.0f));
+float Crack = (1.0f - smoothstep(0.004f, 0.012f + Pixel, Gap)) * Some * Mid, Tar = (1.0f - smoothstep(0.03f, 0.05f + Pixel, Gap)) * Some * step(0.55f, Bit.Soft(UV * 0.09f)) * Mid;
+Paint = lerp(Paint, float3(0.022f, 0.022f, 0.024f), max(Crack * 0.75f, Tar * 0.7f));
+Normal = normalize(float3((Form.xy * 2.0f - 1.0f) * 0.75f * Fine * (1.0f - Tar), 1.0f));
+Roughness = lerp(0.88f, 0.55f, Tar);
+Occlusion = 1.0f;
+return saturate(Paint);
+"""
+# Lawn, long grass, flower beds with bark, the floor of a wood. Blades of grass stand on it close to the player.
+SOIL = """
+float Pixel = max(fwidth(UV.x), fwidth(UV.y)), Fine = 1.0f - smoothstep(0.01f, 0.06f, Pixel), Mid = 1.0f - smoothstep(0.08f, 0.6f, Pixel);
+float Big = Bit.Rough(UV * 0.09f), Some = Bit.Rough(UV * 0.8f + 11.0f), Small = Bit.Rough(UV * 7.0f), Hair = Bit.Rough(float2(UV.x * 60.0f, UV.y * 22.0f));
+float3 Photo = clamp(Wear, 0.45f, 1.7f);
+float Light = dot(Photo, float3(0.3f, 0.59f, 0.11f)), Lush = saturate((Photo.g / max(Photo.r, 0.05f) - 0.96f) * 5.0f);
+float3 Lawn = lerp(float3(0.150f, 0.168f, 0.050f), float3(0.058f, 0.112f, 0.024f), saturate(0.35f + 0.65f * Lush + (Big - 0.5f) * 0.6f));
+Lawn *= lerp(1.0f, Light, 0.45f) * (0.80f + 0.40f * Some) * lerp(1.0f, 0.55f + 0.9f * Small, 0.55f * Mid) * lerp(1.0f, 0.5f + Hair, 0.7f * Fine);
+float3 Long = lerp(float3(0.155f, 0.150f, 0.060f), float3(0.085f, 0.110f, 0.032f), Big) * (0.6f + 0.8f * Small) * lerp(1.0f, Light, 0.4f);
+float3 Earth = Scan * float3(0.62f, 0.58f, 0.52f);
+float3 Bark = float3(0.060f, 0.034f, 0.020f) * (0.45f + 1.3f * Bit.Rough(float2(UV.x * 34.0f, UV.y * 13.0f))) * (0.8f + 0.4f * Some);
+float3 Litter = lerp(float3(0.095f, 0.062f, 0.034f), float3(0.050f, 0.060f, 0.022f), saturate(Some * 1.6f - 0.4f)) * (0.5f + 1.0f * Small);
+float Edge = (Small - 0.5f) * 0.35f;
+float3 Mask = smoothstep(0.38f, 0.62f, Kind + Edge);
+float3 Base = lerp(Lawn, Long, Mask.g);
+Base = lerp(Base, Litter, Mask.b);
+Base = lerp(Base, Bark, Mask.r);
+Base = lerp(Base, Earth, saturate((Light - 1.25f) * 2.5f) * 0.5f * (1.0f - Mask.r) * (1.0f - Mask.b));
+Normal = normalize(float3((Form.xy * 2.0f - 1.0f) * lerp(0.35f, 1.0f, Mask.r) * Mid, 1.0f));
+Roughness = 0.95f;
+Occlusion = lerp(1.0f, 0.70f + 0.5f * Small, 0.6f * Fine);
+return saturate(Base);
+"""
+# A blade: Tint is its own tone, whether it is dry, and its height. The copy brings the tone of the lawn.
+GRASS = """
+float3 Green = lerp(float3(0.052f, 0.108f, 0.020f), float3(0.125f, 0.190f, 0.045f), Tint.b * Tint.b);
+float3 Dry = float3(0.230f, 0.185f, 0.085f);
+float3 Base = lerp(Green, Dry, Tint.g * 0.8f) * (Tint.r * 1.25f) * clamp(float3(Red, Green1, Blue) * 1.0f, 0.4f, 1.4f);
+Normal = float3(0.0f, 0.0f, 1.0f);
+Roughness = 0.55f;
+Occlusion = 0.25f + 0.75f * Kinds;
+Glow = saturate(Base * float3(0.66f, 0.75f, 0.36f));
+return saturate(Base);
+"""
+# Tint: the leaf's own tone, how far out in the crown it hangs, how high. Kinds: which tree, in sixteenths. Each copy brings a tone and a number of its own.
+LEAVES = """
+float Which = floor(Kinds * 16.0f);
+float3 Dark = float3(0.034f, 0.072f, 0.016f), Pale = float3(0.095f, 0.165f, 0.034f);
+if (Which < 0.5f) { Dark = float3(0.030f, 0.070f, 0.015f); Pale = float3(0.085f, 0.155f, 0.030f); }
+else if (Which < 1.5f) { Dark = float3(0.036f, 0.074f, 0.016f); Pale = float3(0.110f, 0.172f, 0.036f); }
+else if (Which < 2.5f) { Dark = float3(0.032f, 0.064f, 0.017f); Pale = float3(0.088f, 0.142f, 0.034f); }
+else if (Which < 3.5f) { Dark = float3(0.055f, 0.095f, 0.018f); Pale = float3(0.150f, 0.210f, 0.040f); }
+else if (Which < 4.5f) { Dark = float3(0.026f, 0.056f, 0.014f); Pale = float3(0.080f, 0.135f, 0.030f); }
+else if (Which < 5.5f) { Dark = lerp(Dark, float3(0.040f, 0.014f, 0.018f), step(0.6f, Red)); Pale = lerp(Pale, float3(0.105f, 0.035f, 0.040f), step(0.6f, Red)); }
+else if (Which < 6.5f) { Dark = lerp(float3(0.017f, 0.040f, 0.018f), float3(0.030f, 0.050f, 0.042f), step(0.65f, Red)); Pale = lerp(float3(0.045f, 0.085f, 0.032f), float3(0.095f, 0.135f, 0.115f), step(0.65f, Red)); }
+else if (Which < 7.5f) { Dark = float3(0.026f, 0.050f, 0.020f); Pale = float3(0.070f, 0.110f, 0.042f); }
+else if (Which < 9.5f) { Dark = float3(0.020f, 0.046f, 0.012f); Pale = float3(0.060f, 0.115f, 0.026f); }
+float Turn = frac(Red * 7.7f) - 0.5f;
+float3 Base = lerp(Dark, Pale, saturate(Tint.r * 0.55f + Tint.g * Tint.g * 0.5f)) * clamp(Tone, 0.5f, 1.5f);
+Base *= float3(1.0f + 0.28f * Turn, 1.0f, 1.0f - 0.2f * Turn);
+float Rib = 1.0f - smoothstep(0.0f, 0.07f, abs(UV.x - 0.5f));
+Base *= 1.0f + 0.25f * Rib;
+Normal = float3(0.0f, 0.0f, 1.0f);
+Roughness = lerp(0.42f, 0.62f, Tint.r);
+Occlusion = lerp(0.30f, 1.0f, saturate(Tint.g * 1.15f));
+Glow = saturate(Base * float3(1.05f, 1.15f, 0.42f));
+return saturate(Base);
+"""
+# Wind, near the player only. Stand: where the corner is in its own model, in centimetres. Gusts run over the lawn: each tuft brings along how far downwind it stands.
+SWAY = """
+float Gust = 0.55f * sin(Gone * 0.7f - Seconds * 1.7f) + 0.3f * sin(Gone * 1.9f - Seconds * 3.1f) + 0.25f * sin(Seconds * 6.3f + Tint.r * 40.0f);
+return float3(0.86f, 0.51f, 0.0f) * (0.35f + Gust) * Kinds * min(max(Stand.z, 0.0f) * 0.16f, 6.0f);
+"""
+RUSTLE = """
+float Own = Red * 40.0f, Far = 0.35f + 0.65f * Tint.g;
+float Gust = 0.6f * sin(Seconds * 0.83f + Own) + 0.4f * sin(Seconds * 1.9f + Own * 1.7f + Stand.z * 0.004f);
+float3 Move = float3(0.86f, 0.51f, 0.0f) * (0.4f + Gust) * lerp(0.6f, 3.4f, saturate(Stand.z / 1100.0f)) * Far;
+float Beat = Seconds * 7.0f + Tint.r * 90.0f;
+return Move + float3(sin(Beat), sin(Beat * 0.83f + 1.0f), sin(Beat * 1.21f + 2.0f)) * 0.55f * Far * (0.6f + 0.4f * Gust);
+"""
+BARK = """
+float Pixel = max(fwidth(UV.x), fwidth(UV.y)), Clear = 1.0f - smoothstep(0.01f, 0.06f, Pixel);
+float2 At = UV * float2(26.0f, 5.0f);
+float Ridge = Bit.Rough(At + Bit.Soft(UV * 9.0f) * 1.7f), Fine = Bit.Rough(UV * float2(150.0f, 60.0f)), Moss = Bit.Rough(UV * 1.6f);
+float3 Paint = pow(max(Tint, 0.0f), 2.2f);
+float Deep = smoothstep(0.32f, 0.62f, Ridge);
+Paint *= lerp(1.0f, lerp(0.38f, 1.25f, Deep), Clear) * lerp(1.0f, 0.75f + 0.5f * Fine, Clear);
+Paint = lerp(Paint, Paint * float3(0.80f, 1.05f, 0.62f), smoothstep(0.5f, 0.75f, Moss) * 0.6f);
+Normal = normalize(float3((Bit.Rough(At + float2(0.35f, 0.0f) + Bit.Soft(UV * 9.0f) * 1.7f) - Ridge) * -3.0f * Clear, 0.0f, 1.0f));
+Roughness = 0.92f;
+Occlusion = lerp(1.0f, 0.45f + 0.55f * Deep, Clear);
+return saturate(Paint);
+"""
+# Boards of a fence: the grain runs up, rain greys them from the top, the foot stays damp.
+WOOD = """
+float Pixel = max(fwidth(UV.x), fwidth(UV.y)), Clear = 1.0f - smoothstep(0.004f, 0.02f, Pixel);
+float Grain = Bit.Rough(float2(UV.x * 95.0f + Bit.Soft(UV * float2(9.0f, 1.3f)) * 6.0f, UV.y * 3.1f) + Kinds * 90.0f), Age = Bit.Rough(float2(UV.x * 2.3f, UV.y * 0.7f) + Kinds * 31.0f);
+float3 Paint = pow(max(Tint, 0.0f), 2.2f);
+float Grey = dot(Paint, float3(0.3f, 0.59f, 0.11f));
+Paint = lerp(Paint, Grey * float3(1.25f, 1.22f, 1.16f), saturate(0.25f + 0.75f * Age));
+Paint *= lerp(1.0f, 0.62f + 0.75f * Grain, Clear) * (0.80f + 0.4f * Age);
+Paint *= lerp(0.62f, 1.0f, smoothstep(0.0f, 0.35f, UV.y));
+Normal = normalize(float3((Grain - 0.5f) * 0.55f * Clear, 0.0f, 1.0f));
+Roughness = 0.84f;
+Occlusion = 1.0f;
+return saturate(Paint);
+"""
+# A room behind each pane, found by following the line of sight. Tint: a number for the room, how far the blind is down, and the pane's size by four metres.
+GLASS = """
+float Id = Tint.r, Blind = Tint.g;
+float2 Size = max(float2(Tint.b, Kinds) * 4.0f, 0.15f), P = UV - Size * 0.5f;
+float3 Ray = normalize(-Look);
+float Ahead = max(-Ray.z, 0.06f);
+float2 Into = Ray.xy / Ahead, Near = P + Into * 0.09f;
+float Pixel = max(fwidth(UV.x), fwidth(UV.y));
+float Cloth = 0.0f, Kind = frac(Id * 7.31f), Pull = frac(Id * 23.7f);
+float3 Fabric = lerp(float3(0.62f, 0.60f, 0.54f), float3(0.40f, 0.34f, 0.27f), step(0.72f, frac(Id * 3.7f)));
+if (Blind > 0.01f && Kind < 0.62f)
+{
+    Cloth = step(Size.y * (0.5f - Blind), Near.y);
+    Fabric *= 0.62f + 0.38f * lerp(frac(Near.y / 0.05f), 0.5f, smoothstep(0.008f, 0.03f, Pixel));
+}
+else if (Kind < 0.92f)
+{
+    Cloth = smoothstep(-0.012f, 0.012f, abs(Near.x) - Size.x * (0.24f + 0.22f * Pull));
+    Fabric *= 0.72f + 0.28f * sin(Near.x * 70.0f + sin(Near.y * 3.0f)) * (1.0f - smoothstep(0.015f, 0.05f, Pixel));
+}
+float2 Wall = float2(1.9f, Into.y > 0.0f ? 0.7f : 1.1f) + Size * 0.5f;
+float2 Reach = (sign(Into) * Wall - P) / (sign(Into) * max(abs(Into), 0.001f));
+float Deep = min(3.6f, min(Reach.x, Reach.y));
+float3 Room = Reach.y <= Deep + 0.001f ? (Into.y > 0.0f ? float3(0.40f, 0.39f, 0.36f) : float3(0.16f, 0.095f, 0.055f)) : lerp(float3(0.36f, 0.32f, 0.25f), float3(0.24f, 0.28f, 0.29f), step(0.6f, frac(Id * 41.0f)));
+float2 There = P + Into * Deep;
+Room *= 1.0f - 0.55f * step(abs(There.x - (Pull - 0.5f) * 1.6f), 0.55f) * step(There.y, -0.1f) * step(3.5f, Deep);
+Room *= lerp(0.34f, 0.045f, smoothstep(0.1f, 2.8f, Deep));
+// Old panes are never quite flat.
+Normal = normalize(float3((float2(Bit.Soft(UV * 1.7f + Id * 50.0f), Bit.Soft(UV * 1.7f + 20.0f + Id * 50.0f)) - 0.5f) * 0.012f, 1.0f));
+Roughness = 0.03f;
+Occlusion = 1.0f;
+return saturate(lerp(Room, Fabric * 0.42f, Cloth));
+"""
+WATER = """
+float2 Slope = float2(0.0f, 0.0f);
+float Lost = 0.0f, Pixel = max(max(fwidth(UV.x), fwidth(UV.y)), 0.001f), Angle = 0.4f, Long = 0.28f, Calm = 0.35f + 0.65f * Bit.Rough(UV * 0.03f + Seconds * 0.01f);
+for (int Row = 0; Row < 8; Row++)
+{
+    float2 Way = float2(cos(Angle), sin(Angle));
+    float Turn = 6.2832f / Long, Phase = dot(UV, Way) * Turn - sqrt(9.81f * Turn) * Seconds + float(Row) * 1.7f;
+    Phase += 0.9f * sin(dot(UV, float2(-Way.y, Way.x)) * Turn * 0.37f + float(Row) * 2.1f);
+    float Steep = 0.030f * Calm * Size, Clear = 1.0f - smoothstep(0.15f, 0.5f, Pixel / Long);
+    Slope += Way * cos(Phase) * Steep * Clear;
+    Lost += Steep * Steep * 0.5f * (1.0f - Clear);
+    Angle += 2.399f;
+    Long *= 1.45f;
+}
+Roughness = clamp(0.03f + sqrt(Lost) * 1.6f, 0.03f, 0.30f);
+Normal = normalize(float3(-Slope, 1.0f));
+Occlusion = 1.0f;
+return Deep;
+"""
+# Cars. The copy brings its paint. The first eight are models whose details have pictures; the rest are painted with pictures all over.
+CARPAINT = """
+Normal = float3(0.0f, 0.0f, 1.0f);
+Roughness = 0.42f;
+Occlusion = 1.0f;
+Coat = smoothstep(0.12f, 0.45f, Kinds);
+CoatRough = 0.05f;
+return saturate(pow(max(Tint + float3(Red, Green1, Blue) * Kinds, 0.0f), 2.2f) * 0.86f);
+"""
+CARSKIN = """
+Normal = normalize(float3(Shape.xy * 2.0f - 1.004f, 1.0f));
+Roughness = clamp(Shape.z, 0.08f, 1.0f);
+Occlusion = Tint.r;
+Metal = Sheen.r;
+return saturate(Skin);
+"""
+CARPANEL = """
+Normal = float3(0.0f, 0.0f, 1.0f);
+Roughness = clamp(Shape.z, 0.10f, 1.0f);
+Occlusion = Tint.r;
+Metal = Shape.x;
+Coat = smoothstep(0.12f, 0.45f, Sheen.r);
+CoatRough = 0.05f;
+return saturate(pow(max(pow(max(Skin, 0.0f), 0.4545f) + float3(Red, Green1, Blue) * Sheen.r, 0.0f), 2.2f) * 0.86f);
+"""
+# Nanite draws nothing that can be looked through, and by day a car's windows show the sky more than the seats.
+CARGLASS = """
+Normal = float3(0.0f, 0.0f, 1.0f);
+Roughness = 0.03f;
+Occlusion = 1.0f;
+return float3(0.010f, 0.012f, 0.013f);
+"""
+CARS = (("sedan", "muscle", "coupe", "compact", "suv", "electric"), ("pickup", "minivan", "wagon", "hatchback", "offroad"))
+
+
+def texture(folder, name, kind, colour):
+    path = f"{HOME}/Pictures/{name}"
+    task = unreal.AssetImportTask()
+    for key, value in (("filename", str(folder / f"{name}.{kind}")), ("destination_path", f"{HOME}/Pictures"), ("destination_name", name), ("automated", True), ("replace_existing", True), ("save", False)):
+        task.set_editor_property(key, value)
+    unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
+    found = unreal.load_asset(path)
+    if not found:
+        raise RuntimeError(f"{name}.{kind} could not be imported")
+    found.set_editor_property("srgb", colour)
+    found.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_DEFAULT if colour else unreal.TextureCompressionSettings.TC_BC7)
+    unreal.EditorAssetLibrary.save_loaded_asset(found)
+    return found
+
+
+class Maker:
+    """One material around one piece of HLSL."""
+
+    def __init__(self, name, **properties):
+        path = f"{HOME}/M_{name}"
+        if unreal.EditorAssetLibrary.does_asset_exist(path):
+            self.made = unreal.load_asset(path)
+            EDIT.delete_all_material_expressions(self.made)
+        else:
+            self.made = unreal.AssetToolsHelpers.get_asset_tools().create_asset(f"M_{name}", HOME, unreal.Material, unreal.MaterialFactoryNew())
+        if not self.made:
+            raise RuntimeError(f"M_{name} could not be made")
+        # Without these two Unreal draws a stand-in, or makes the material again at every start.
+        for key, value in {"used_with_nanite": True, "used_with_instanced_static_meshes": True, **properties}.items():
+            self.made.set_editor_property(key, value)
+        self.inputs, self.y = {}, -400
+
+    def node(self, kind, **values):
+        self.y += 100
+        made = EDIT.create_material_expression(self.made, kind, -1000, self.y)
+        for name, value in values.items():
+            made.set_editor_property(name, value)
+        return made
+
+    def join(self, one, out, other, into):
+        if not EDIT.connect_material_expressions(one, out, other, into):
+            raise RuntimeError(f"{self.made.get_name()}: {one.get_name()}.{out} does not fit {other.get_name()}.{into}")
+
+    def corner(self):
+        tint = self.node(unreal.MaterialExpressionVertexColor)
+        self.inputs.update(UV=(self.node(unreal.MaterialExpressionTextureCoordinate), ""), Tint=(tint, ""), Kinds=(tint, "A"))
+        return self
+
+    def picture(self, name, found, sampler, tiling=1.0, index=0, up=-1.0):
+        at = self.node(unreal.MaterialExpressionTextureCoordinate, coordinate_index=index, u_tiling=tiling, v_tiling=tiling * up)
+        one = self.node(unreal.MaterialExpressionTextureSample, texture=found, sampler_type=sampler)
+        self.join(at, "", one, "UVs")
+        self.inputs[name] = (one, "RGB")
+        return self
+
+    def own(self, name, found, sampler):
+        """A picture that each instance of this material can change."""
+        at = self.node(unreal.MaterialExpressionTextureCoordinate)
+        one = self.node(unreal.MaterialExpressionTextureSampleParameter2D, parameter_name=name, texture=found, sampler_type=sampler)
+        self.join(at, "", one, "UVs")
+        self.inputs[name] = (one, "RGB")
+        return self
+
+    def copies(self, *names):
+        """Numbers that each copy brings along."""
+        for index, name in enumerate(names):
+            self.value(name, unreal.MaterialExpressionPerInstanceCustomData, data_index=index, const_default_value=0.8)
+        return self
+
+    def scan(self, textures, name, metres):
+        return self.picture("Scan", textures[f"T_{name}_colour"], COLOUR, 1.0 / metres).picture("Form", textures[f"T_{name}_form"], LINEAR, 1.0 / metres)
+
+    def wear(self, textures):
+        """Lighter, darker or browner than usual, from the aerial photograph. One half stands for as usual."""
+        self.picture("Worn", textures["T_ground_tint"], LINEAR, 1.0, 1, 1.0)
+        return self
+
+    def value(self, name, kind, out="", **values):
+        self.inputs[name] = (self.node(kind, **values), out)
+        return self
+
+    def look(self):
+        turned = self.node(unreal.MaterialExpressionTransform, transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD, transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_TANGENT)
+        self.join(self.node(unreal.MaterialExpressionCameraVectorWS), "", turned, "")
+        self.inputs["Look"] = (turned, "")
+        return self
+
+    def moved(self, code, *names):
+        """Shifts the corners. Names: numbers of the copy that the code wants."""
+        inputs = [unreal.CustomInput() for _ in range(4 + len(names))]
+        tint = self.node(unreal.MaterialExpressionVertexColor)
+        given = {"Tint": (tint, ""), "Kinds": (tint, "A"), "Seconds": (self.node(unreal.MaterialExpressionTime), ""), "Stand": (self.node(unreal.MaterialExpressionLocalPosition), "")}
+        for name, index in names:
+            given[name] = (self.node(unreal.MaterialExpressionPerInstanceCustomData, data_index=index, const_default_value=0.0), "")
+        for one, name in zip(inputs, given):
+            one.set_editor_property("input_name", name)
+        drawn = EDIT.create_material_expression(self.made, unreal.MaterialExpressionCustom, -300, 900)
+        for key, value in (("code", code), ("output_type", FLOAT3), ("inputs", inputs)):
+            drawn.set_editor_property(key, value)
+        for name, (one, out) in given.items():
+            self.join(one, out, drawn, name)
+        if not EDIT.connect_material_property(drawn, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET):
+            raise RuntimeError(f"{self.made.get_name()}: the wind could not be connected")
+        return self
+
+    def finish(self, code, specular=0.5, metal=0.0, more=(), **into):
+        outputs = []
+        for name, kind in (("Normal", FLOAT3), ("Roughness", FLOAT), ("Occlusion", FLOAT), *more):
+            one = unreal.CustomOutput()
+            one.set_editor_property("output_name", name)
+            one.set_editor_property("output_type", kind)
+            outputs.append(one)
+        names = []
+        for name in self.inputs:
+            one = unreal.CustomInput()
+            one.set_editor_property("input_name", name)
+            names.append(one)
+        if "Worn" in self.inputs:
+            code = "float3 Wear = Worn * 2.0f;\n" + code
+        drawn = EDIT.create_material_expression(self.made, unreal.MaterialExpressionCustom, -300, 0)
+        for key, value in (("code", HASH + code), ("output_type", FLOAT3), ("inputs", names), ("additional_outputs", outputs)):
+            drawn.set_editor_property(key, value)
+        for name, (one, out) in self.inputs.items():
+            self.join(one, out, drawn, name)
+        to = unreal.MaterialProperty
+        for out, where in (("return", to.MP_BASE_COLOR), ("Normal", to.MP_NORMAL), ("Roughness", to.MP_ROUGHNESS), ("Occlusion", to.MP_AMBIENT_OCCLUSION), *((out, getattr(to, where)) for where, out in into.items())):
+            # The first output of a custom node has no name of its own in some versions.
+            if not EDIT.connect_material_property(drawn, out, where) and not (out == "return" and EDIT.connect_material_property(drawn, "", where)):
+                raise RuntimeError(f"{self.made.get_name()}: {out} could not be connected")
+        for value, where in ((metal, to.MP_METALLIC), (specular, to.MP_SPECULAR)):
+            if value is None:
+                continue
+            EDIT.connect_material_property(self.node(unreal.MaterialExpressionConstant, r=value), "", where)
+        zoomies_runner.compile_material(self.made)
+        unreal.EditorAssetLibrary.save_loaded_asset(self.made)
+
+
+def materials(task):
+    t = {}
+    for name in ("brick", "stucco", "concrete", "broomed", "asphalt", "soil"):
+        for kind in ("colour", "form"):
+            t[f"T_{name}_{kind}"] = texture(SCANS, f"T_{name}_{kind}", "jpg", kind == "colour")
+    t["T_ground_kind"] = texture(ART, "T_ground_kind", "png", False)
+    t["T_ground_tint"] = texture(ART, "T_ground_tint", "jpg", False)
+    task.enter_progress_frame(1, "Walls and roofs")
+    Maker("brick").corner().scan(t, "brick", 1.4).finish(BRICK)
+    Maker("siding").corner().finish(SIDING)
+    Maker("shingle").corner().finish(SHINGLE, 0.3)
+    for name in ("trim", "paint"):
+        Maker(name).corner().scan(t, "stucco", 1.8).finish(SMOOTH)
+    Maker("metal").corner().scan(t, "stucco", 1.8).finish(SMOOTH, 0.5, 0.6)
+    Maker("foundation").corner().scan(t, "concrete", 2.4).finish(STONY)
+    Maker("roofflat").corner().scan(t, "concrete", 2.4).finish(STONY)
+    Maker("frost").corner().scan(t, "stucco", 1.8).finish(SMOOTH)
+    Maker("glass").corner().look().finish(GLASS, 1.0)
+    Maker("wood").corner().finish(WOOD, 0.3)
+    Maker("bark").corner().finish(BARK, 0.25)
+    leaves = Maker("leaves", used_with_instanced_static_meshes=True, two_sided=True, shading_model=unreal.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE).corner()
+    for index, name in enumerate(("Tone", "Red")):
+        leaves.value(name, unreal.MaterialExpressionPerInstanceCustomData, data_index=index, const_default_value=1.0 - index)
+    leaves.moved(RUSTLE, ("Red", 1)).finish(LEAVES, 0.4, 0.0, (("Glow", FLOAT3),), MP_SUBSURFACE_COLOR="Glow")
+    task.enter_progress_frame(1, "The ground")
+    Maker("concrete").corner().scan(t, "broomed", 2.0).wear(t).finish(CONCRETE)
+    # Steps and slabs that belong to a house: the same concrete, without a place on the photograph.
+    Maker("slab").corner().scan(t, "broomed", 2.0).value("Worn", unreal.MaterialExpressionConstant3Vector, constant=unreal.LinearColor(0.5, 0.5, 0.5, 1.0)).finish(CONCRETE)
+    Maker("asphalt").corner().scan(t, "asphalt", 2.0).wear(t).finish(ASPHALT)
+    Maker("soil").corner().scan(t, "soil", 1.0).wear(t).picture("Kind", t["T_ground_kind"], LINEAR, 1.0, 1, 1.0).finish(SOIL, 0.25)
+    for name, deep, size in (("water", (0.012, 0.020, 0.014), 1.0), ("pool", (0.10, 0.36, 0.42), 0.5)):
+        Maker(name).corner().value("Seconds", unreal.MaterialExpressionTime).value("Deep", unreal.MaterialExpressionConstant3Vector, constant=unreal.LinearColor(*deep, 1.0)).value("Size", unreal.MaterialExpressionConstant, r=size).finish(WATER, 0.3)
+    grass = Maker("grass", used_with_instanced_static_meshes=True, two_sided=True, shading_model=unreal.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE, tangent_space_normal=True).corner()
+    for index, name in enumerate(("Red", "Green1", "Blue")):
+        grass.value(name, unreal.MaterialExpressionPerInstanceCustomData, data_index=index, const_default_value=1.0)
+    grass.moved(SWAY, ("Gone", 3)).finish(GRASS, 0.35, 0.0, (("Glow", FLOAT3),), MP_SUBSURFACE_COLOR="Glow")
+    task.enter_progress_frame(1, "Cars")
+    coat = {"used_with_instanced_static_meshes": True, "shading_model": unreal.MaterialShadingModel.MSM_CLEAR_COAT}
+    lacquer = (("Coat", FLOAT), ("CoatRough", FLOAT))
+    under = {"MP_CUSTOM_DATA0": "Coat", "MP_CUSTOM_DATA1": "CoatRough"}
+    Maker("carpaint", **coat).corner().copies("Red", "Green1", "Blue").finish(CARPAINT, 0.5, 0.0, lacquer, **under)
+    Maker("carglass", used_with_instanced_static_meshes=True).corner().finish(CARGLASS, 1.0)
+    for number, names in enumerate(CARS):
+        skins = {name: {word: texture(SCANS, f"T_car_{name}_{kind}", "jpg", kind == "colour") for word, kind in (("Skin", "colour"), ("Shape", "shape"), ("Sheen", "metal"))} for name in names}
+        kind = ("car1", "car4")[number]
+        made = Maker(kind, two_sided=True, **(coat if number else {"used_with_instanced_static_meshes": True})).corner()
+        for word, sampler in (("Skin", COLOUR), ("Shape", LINEAR), ("Sheen", LINEAR)):
+            made.own(word, skins[names[0]][word], sampler)
+        if number:
+            made.copies("Red", "Green1", "Blue").finish(CARPANEL, 0.5, None, (("Metal", FLOAT), *lacquer), MP_METALLIC="Metal", **under)
+        else:
+            made.finish(CARSKIN, 0.5, None, (("Metal", FLOAT),), MP_METALLIC="Metal")
+        for name, own in skins.items():
+            path = f"{HOME}/MI_{kind}_{name}"
+            one = unreal.load_asset(path) if unreal.EditorAssetLibrary.does_asset_exist(path) else unreal.AssetToolsHelpers.get_asset_tools().create_asset(
+                f"MI_{kind}_{name}", HOME, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+            if not one:
+                raise RuntimeError(f"MI_{kind}_{name} could not be made")
+            EDIT.set_material_instance_parent(one, made.made)
+            for word, picture in own.items():
+                EDIT.set_material_instance_texture_parameter_value(one, word, picture)
+            EDIT.update_material_instance(one)
+            unreal.EditorAssetLibrary.save_loaded_asset(one)
+
+
+def run():
+    counts = [unreal.ZoomiesShowcaseMaker.count_models(str(file)) if file.exists() else 0 for file in FILES]
+    if not sum(counts):
+        unreal.log("Earth Zoomies: no test area in this package")
+        return
+    at_once = 24
+    with unreal.ScopedSlowTask(4 + sum(-(-count // at_once) for count in counts), "Building the test area") as task:
+        materials(task)
+        for file, count in zip(FILES, counts):
+            for first in range(0, count, at_once):
+                said = f"{WORDS[file.stem]} {first + 1} of {count}"
+                task.enter_progress_frame(1, said)
+                # The window on the Mac shows the last line that begins like this.
+                unreal.log(f"Earth Zoomies: test area, {said}")
+                trouble = unreal.ZoomiesShowcaseMaker.make_models(str(file), MODELS, HOME, first, at_once)
+                if trouble:
+                    raise RuntimeError(trouble)
+                unreal.SystemLibrary.collect_garbage()
