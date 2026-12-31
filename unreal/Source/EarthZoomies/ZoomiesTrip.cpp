@@ -1,11 +1,15 @@
 #include "ZoomiesTrip.h"
 
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
-#include "TimerManager.h"
+#include "GameFramework/WorldSettings.h"
+#include "ShaderCompiler.h"
 #include "ZoomiesCoreLog.h"
 #include "ZoomiesEarth.h"
+#include "ZoomiesFlightComponent.h"
 #include "ZoomiesFlyer.h"
 #include "ZoomiesGlobe.h"
 #include "ZoomiesPace.h"
@@ -17,10 +21,24 @@
 
 namespace
 {
-	constexpr double Fall = 1500.0;        // metres; ZoomiesFlight is tuned for 13 seconds of this
-	constexpr double BlindHeight = 5000.0; // metres, where the ground's height is unknown
-	constexpr float LongestWait = 45.0f;   // seconds to find out; homes take 5 to 30 to build
-	constexpr double ShaderWait = 90.0;    // seconds more, at most, while Unreal prepares shaders for the first time
+	constexpr double BlindGround = 2600.0;  // metres, where nobody knows how high the ground is: he falls from 5,000
+	constexpr double LongestWait = 45.0;    // seconds for the ground and the homes
+	constexpr double ShaderWait = 90.0;     // seconds more, at most, while Unreal prepares shaders for the first time
+	constexpr double GroundWait = 6.0;      // seconds for the last of the ground, once the homes stand
+	constexpr double ArriveAt = 60000.0;    // metres up, from where the old place can't be seen any more
+	constexpr double StandStill = 3.0;      // seconds at most for the welcome screen's globe to melt away
+	constexpr double OpeningFrom = 15371000.0; // metres from the middle of the Earth. The welcome screen ends in the same picture
+	constexpr float OpeningView = 80.0f;
+
+	/** What Unreal still has to make before the picture can be drawn without stops, as far as it says. */
+	int32 ShadersLeft()
+	{
+#if WITH_EDITOR
+		return GShaderCompilingManager ? GShaderCompilingManager->GetNumRemainingJobs() + GShaderCompilingManager->GetNumPendingJobs() : 0;
+#else
+		return 0;
+#endif
+	}
 }
 
 UZoomiesTrip::UZoomiesTrip()
@@ -37,6 +55,8 @@ void UZoomiesTrip::BeginPlay()
 		SetComponentTickEnabled(false);
 		return;
 	}
+	// On the other side of the Earth he is far below Unreal's world, which would take him away.
+	if (AWorldSettings* World = GetWorld()->GetWorldSettings()) World->bEnableWorldBoundsChecks = false;
 	Globe = GetWorld()->SpawnActor<AZoomiesGlobe>();
 	Globe->GoTo(-95.0, 20.0);
 	Stage = UZoomiesStage::Get(this);
@@ -70,7 +90,7 @@ void UZoomiesTrip::TickComponent(float Seconds, ELevelTick Type, FActorComponent
 	const EZoomiesStage Now = Stage->GetStage();
 	Globe->SetHurry(Now == EZoomiesStage::Space || Now == EZoomiesStage::Travel);
 	if (const UZoomiesPace* Pace = UZoomiesPace::Get(this)) Globe->SetCoarseness(Pace->GetGround());
-	if (Now == EZoomiesStage::Travel) Stage->SetProgress(Globe->GetLoaded() / 100.0, FText::Format(LOCTEXT("OnTheWay", "On the way to {0}"), Stage->GetTrip().Title));
+	if (bTravels) Travel(Seconds);
 }
 
 void UZoomiesTrip::ReloadGround()
@@ -85,49 +105,187 @@ void UZoomiesTrip::ReloadGround()
 void UZoomiesTrip::Begin(const FZoomiesSpot& Spot)
 {
 	AZoomiesFlyer* Hero = Flyer();
-	if (!Hero || !Globe) return;
+	const UZoomiesEarth* Earth = UZoomiesEarth::Get(this);
+	if (!Hero || !Globe || !Earth) return;
 
+	const bool bFirst = Stage->GetStage() == EZoomiesStage::Space;
+	const UZoomiesPortals* Portals = UZoomiesPortals::Get(this);
+	const bool bInWonder = Portals && Portals->IsInside();
+	Forget();
 	ComeHome();
-	Globe->GoTo(Spot.Lon, Spot.Lat);
-	if (UZoomiesPlaces* Places = UZoomiesPlaces::Get(this)) Places->PrepareFor(Spot.Lon, Spot.Lat);
-	Hero->WatchFromSpace();
-	if (UZoomiesPace* Pace = UZoomiesPace::Get(this)) Pace->Depart();
-	Stage->Enter(EZoomiesStage::Travel);
-	bFinding = true;
-	Patience = GetWorld()->GetRealTimeSeconds() + LongestWait + ShaderWait;
 
-	const int32 This = ++Asked;
-	const TWeakObjectPtr<UZoomiesTrip> Weak(this);
-	const auto Go = [Weak, This, Lon = Spot.Lon, Lat = Spot.Lat](TOptional<double> Height)
+	// The path has to be known to the flight before it moves him, or he would be a frame late.
+	Hero->Flight->AddTickPrerequisiteComponent(this);
+	if (bFirst)
 	{
-		if (Weak.IsValid() && Weak->bFinding && Weak->Asked == This) Weak->StartFall(Lon, Lat, Height);
-	};
-	GetWorld()->GetTimerManager().SetTimer(GivingUp, FTimerDelegate::CreateLambda([Go] { Go({}); }), LongestWait, false);
-	Globe->FindHeight(Spot.Lon, Spot.Lat, Go);
+		Path.FromSpace(Spot.Lon, Spot.Lat);
+		Globe->GoTo(Spot.Lon, Spot.Lat);
+		const double Way = FMath::DegreesToRadians(Spot.Heading);
+		Hero->HoverAt(Earth->GeoToWorld(Spot.Lon, Spot.Lat, FTripPath::SpaceHeight), FVector(FMath::Sin(Way), -FMath::Cos(Way), 0.0));
+		ShowOpening(Spot.Lon, Spot.Lat);
+	}
+	else
+	{
+		if (bInWonder)
+		{
+			// Out of a world of its own into the sky above its gate, behind a flash of the gate's light.
+			const Zoomies::FGeo& Gate = Earth->GetOrigin();
+			Hero->HoverAt(Earth->GeoToWorld(Gate.Lon, Gate.Lat, 6000.0), FVector(0.0, -1.0, 0.0));
+			if (APlayerCameraManager* Eye = Player()->PlayerCameraManager) Eye->StartCameraFade(1, 0, 1.1f, FLinearColor(1, 0.95f, 0.85f), false, false);
+		}
+		FVector At, Speed;
+		Hero->Flight->GetTravelForecast(At, Speed);
+		const Zoomies::FGeo Start = Earth->WorldToGeo(At);
+		const FVector Up = Earth->UpAt(At);
+		const FVector East = FVector::CrossProduct(Earth->GeoToWorld(Start.Lon, FMath::Min(Start.Lat + 0.01, 90.0), Start.Height) - At, Up).GetSafeNormal();
+		const FVector North = FVector::CrossProduct(Up, East);
+		Path.FromFlight(Start, FMath::Min(Globe->GuessHeight(At), Start.Height), { FVector::DotProduct(Speed, East) / 100.0, FVector::DotProduct(Speed, North) / 100.0, FVector::DotProduct(Speed, Up) / 100.0 }, Spot.Lon, Spot.Lat);
+	}
+
+	if (UZoomiesPlaces* Places = UZoomiesPlaces::Get(this)) Places->PrepareFor(Spot.Lon, Spot.Lat);
+	Globe->PrepareFor(Spot.Lon, Spot.Lat);
+	if (UZoomiesPace* Pace = UZoomiesPace::Get(this)) Pace->Depart();
+	bTravels = true;
+	Stage->Enter(EZoomiesStage::Travel);
+	if (bFirst) Arrive();
+	Tell();
 }
 
-void UZoomiesTrip::StartFall(double Lon, double Lat, TOptional<double> GroundHeight)
+void UZoomiesTrip::Forget()
 {
-	FTimerManager& Timers = GetWorld()->GetTimerManager();
-	Timers.ClearTimer(GivingUp);
-	// The very first time, the homes have only now told Unreal which shaders they need. Falling would be a slide show.
-	const UZoomiesPace* Pace = UZoomiesPace::Get(this);
-	if (((Pace && Pace->IsPreparing()) || Stage->IsHeld()) && GetWorld()->GetRealTimeSeconds() < Patience)
+	bTravels = bArrived = false;
+	Ground.Reset();
+	Waited = Found = 0.0;
+	Still = -1.0;
+	if (Globe) Globe->StopPreparing();
+	APlayerController* Owner = Player();
+	if (Opening && Owner && Owner->GetViewTarget() == Opening) Owner->SetViewTarget(Owner->GetPawn());
+}
+
+void UZoomiesTrip::ShowOpening(double Lon, double Lat)
+{
+	const UZoomiesEarth* Earth = UZoomiesEarth::Get(this);
+	const Zoomies::FFrame Frame(Earth->GetOrigin());
+	const Zoomies::FVec3 Middle = Frame.EcefToWorld({ 0.0, 0.0, 0.0 });
+	const FVector Centre(Middle.X, Middle.Y, Middle.Z), Out = (Earth->GeoToWorld(Lon, Lat, 0.0) - Centre).GetSafeNormal();
+	const FVector North = Earth->GeoToWorld(Lon, 90.0, 0.0) - Centre;
+	if (!Opening) Opening = GetWorld()->SpawnActor<ACameraActor>();
+	if (!Opening) return;
+	// Straight above a pole no way is north.
+	const FVector Top = FMath::Abs(Lat) > 89.9 ? FVector(0.0, -1.0, 0.0) : North;
+	Opening->SetActorLocationAndRotation(Centre + Out * OpeningFrom * 100.0, FRotationMatrix::MakeFromXZ(-Out, Top).ToQuat());
+	Opening->GetCameraComponent()->SetFieldOfView(OpeningView);
+	Opening->GetCameraComponent()->bConstrainAspectRatio = false;
+	Player()->SetViewTarget(Opening);
+	Still = 0.0;
+}
+
+void UZoomiesTrip::Arrive()
+{
+	bArrived = true;
+	const FZoomiesSpot& Spot = Stage->GetTrip();
+	const Zoomies::FGeo& Origin = UZoomiesEarth::Get(this)->GetOrigin();
+	if (Origin.Lon != Spot.Lon || Origin.Lat != Spot.Lat) Globe->GoTo(Spot.Lon, Spot.Lat);
+	Globe->FindHeight(Spot.Lon, Spot.Lat, [Weak = TWeakObjectPtr<UZoomiesTrip>(this)](TOptional<double> Height)
 	{
-		const auto Again = [this, This = Asked, Lon, Lat, GroundHeight] { if (bFinding && Asked == This) StartFall(Lon, Lat, GroundHeight); };
-		Timers.SetTimer(GivingUp, FTimerDelegate::CreateWeakLambda(this, Again), 0.5f, false);
+		if (Weak.IsValid() && Weak->bTravels && Weak->bArrived) Weak->Ground = Height;
+	});
+}
+
+bool UZoomiesTrip::IsReady(double Seconds)
+{
+	if (!bArrived || !Path.IsThere()) return false;
+	const UZoomiesPace* Pace = UZoomiesPace::Get(this);
+	const bool bPreparing = Pace && Pace->IsPreparing();
+	if (Waited > LongestWait + ShaderWait) return true;
+	// The very first time, the homes have only now told Unreal which shaders they need. Falling would be a slide show.
+	if (bPreparing) return false;
+	if (Waited > LongestWait) return true;
+	if (!Ground || Stage->IsHeld()) return false;
+	Found += Seconds;
+	return Globe->GetLoaded() > 90.0f || Found > GroundWait;
+}
+
+void UZoomiesTrip::Travel(float Seconds)
+{
+	AZoomiesFlyer* Hero = Flyer();
+	const UZoomiesEarth* Earth = UZoomiesEarth::Get(this);
+	if (!Hero || !Earth) return;
+	if (bArrived) Waited += Seconds;
+
+	if (Still >= 0.0)
+	{
+		Still += Seconds;
+		if (Stage->bGlobeGone || Still > StandStill)
+		{
+			Still = -1.0;
+			Player()->SetViewTargetWithBlend(Hero, 1.6f, VTBlend_EaseInOut, 2.0f, true);
+		}
+	}
+	else
+	{
+		Path.Step(Seconds);
+	}
+
+	if (!Path.IsDiving() && Path.GetLeft() < 0.0 && IsReady(Seconds))
+	{
+		for (const FName Part : Stage->GetHolds()) UE_LOG(LogZoomies, Warning, TEXT("%s was not ready when the fall began."), *Part.ToString());
+		UE_LOG(LogZoomies, Log, TEXT("Trip: the place was ready after %.1f s, ground %.0f%% loaded%s"), Waited, Globe->GetLoaded(), Ground ? TEXT("") : TEXT(", but its height is unknown"));
+		Path.Land(Ground ? *Ground : BlindGround);
+	}
+	FTripPath::FPoint Now = Path.Get();
+	if (!bArrived && Now.Above > ArriveAt) Arrive();
+	Globe->LightUp(Now.At.Lon, Now.At.Lat);
+	if (Path.IsOver())
+	{
+		StartFall();
 		return;
 	}
-	for (const FName Part : Stage->GetHolds()) UE_LOG(LogZoomies, Warning, TEXT("%s was not ready when the fall began."), *Part.ToString());
-	bFinding = false;
-	AZoomiesFlyer* Hero = Flyer();
-	if (!Hero) return;
 
-	const UZoomiesEarth* Earth = UZoomiesEarth::Get(this);
-	const double Height = GroundHeight ? *GroundHeight + Fall : BlindHeight;
-	// The origin lies at the place, so north is -Y.
+	constexpr double Moment = 0.02;
+	const Zoomies::FGeo Soon = Path.GetNext(Moment).At;
+	const FVector At = Earth->GeoToWorld(Now.At.Lon, Now.At.Lat, Now.At.Height);
+	const FVector Speed = Still >= 0.0 ? FVector::ZeroVector : (Earth->GeoToWorld(Soon.Lon, Soon.Lat, Soon.Height) - At) / Moment;
+	const double Left = Path.GetLeft();
+	Hero->Carry(At, Speed, Left >= 0.0 ? FMath::Clamp(1.0 - Left, 0.0, 1.0) : 0.0);
+
+	// He arrives looking the way that the place wants to be seen.
+	if (Path.IsThere())
+	{
+		const double Way = FMath::DegreesToRadians(Stage->GetTrip().Heading);
+		const FVector Aim = Hero->Flight->GetAim().GetSafeNormal2D();
+		const double Off = FMath::RadiansToDegrees(FMath::Atan2(Aim.X * -FMath::Cos(Way) - Aim.Y * FMath::Sin(Way), Aim.X * FMath::Sin(Way) - Aim.Y * FMath::Cos(Way)));
+		Hero->Flight->AddLook(Off * FMath::Min(1.0, 1.2 * Seconds), 0.0);
+	}
+	Tell();
+}
+
+void UZoomiesTrip::Tell() const
+{
+	const FText& Title = Stage->GetTrip().Title;
+	const UZoomiesPace* Pace = UZoomiesPace::Get(this);
+	FText Words;
+	if (Path.IsDiving()) Words = FText::Format(LOCTEXT("HereItComes", "Here comes {0}"), Title);
+	else if (!Path.IsThere()) Words = FText::Format(LOCTEXT("OnTheWay", "On the way to {0}"), Title);
+	else if (Pace && Pace->IsPreparing())
+	{
+		const int32 Left = ShadersLeft();
+		Words = Left > 0 ? FText::Format(LOCTEXT("Shaders", "Unreal is getting the picture ready, {0} to go. Only the first time"), Left)
+			: LOCTEXT("LastShaders", "Unreal is getting the picture ready. Only the first time");
+	}
+	else if (Globe->HasOwnHomes()) Words = FText::Format(LOCTEXT("Building", "Building the streets of {0}"), Title);
+	else Words = FText::Format(LOCTEXT("Looking", "Looking for a spot above {0}"), Title);
+	Stage->SetProgress(Path.GetProgress(), Words);
+}
+
+void UZoomiesTrip::StartFall()
+{
+	AZoomiesFlyer* Hero = Flyer();
+	const Zoomies::FGeo At = Path.Get().At;
 	const double Way = FMath::DegreesToRadians(Stage->GetTrip().Heading);
-	Hero->StartDrop(Earth->GeoToWorld(Lon, Lat, Height), FVector(FMath::Sin(Way), -FMath::Cos(Way), 0.0));
+	Forget();
+	// The origin lies at the place, so north is -Y.
+	Hero->StartDrop(UZoomiesEarth::Get(this)->GeoToWorld(At.Lon, At.Lat, At.Height), FVector(FMath::Sin(Way), -FMath::Cos(Way), 0.0), FTripPath::FallSpeed);
 	Stage->Enter(EZoomiesStage::Fall);
 }
 
@@ -139,10 +297,9 @@ void UZoomiesTrip::VisitWonder(int32 Visit)
 	const TArray<FZoomiesVisit> Visits = Portals->GetVisits();
 	if (!Visits.IsValidIndex(Visit)) return;
 
+	Forget();
 	ComeHome();
 	Globe->GoTo(Visits[Visit].Lon, Visits[Visit].Lat);
-	bFinding = false; // an earlier trip may still be waiting for its ground
-	GetWorld()->GetTimerManager().ClearTimer(GivingUp);
 	FVector From, Heading;
 	if (!Portals->GetStart(Visit, From, Heading)) return;
 	if (UZoomiesPace* Pace = UZoomiesPace::Get(this)) Pace->Depart();

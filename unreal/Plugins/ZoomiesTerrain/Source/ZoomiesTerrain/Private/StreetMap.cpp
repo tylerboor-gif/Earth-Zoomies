@@ -25,46 +25,53 @@ namespace
 	}
 }
 
-void FStreetMap::Fetch(int32 X, int32 Y, FDone Done)
+FStreetMap::FStreetMap(const TSharedRef<FQuietDownloads, ESPMode::ThreadSafe>& InDownloads)
+	: Downloads(InDownloads)
+	, Files(MakeShared<FKeptFiles, ESPMode::ThreadSafe>(InDownloads, TEXT("Streets"), 400, 90))
 {
-	AsyncTask(ENamedThreads::GameThread, [Self = AsShared(), X, Y, Done = MoveTemp(Done)] { Self->FetchNow(X, Y, Done); });
 }
 
-void FStreetMap::FetchNow(int32 X, int32 Y, FDone Done)
+void FStreetMap::Fetch(int32 Zoom, int32 X, int32 Y, FDone Done)
+{
+	const auto Find = [Self = AsShared(), Zoom, X, Y](TFunction<void(const FString&)> Found)
+	{
+		AsyncTask(ENamedThreads::GameThread, [Self, Zoom, X, Y, Found = MoveTemp(Found)]
+		{
+			Self->FindPattern([Zoom, X, Y, Found](const FString& Address)
+			{
+				Found(Address.Replace(TEXT("{z}"), *FString::FromInt(Zoom)).Replace(TEXT("{x}"), *FString::FromInt(X)).Replace(TEXT("{y}"), *FString::FromInt(Y)));
+			});
+		});
+	};
+	Files->Get(FString::Printf(TEXT("%d-%d-%d.pbf"), Zoom, X, Y), Find, [Self = AsShared(), Done = MoveTemp(Done)](const TArray<uint8>& File, bool bLast)
+	{
+		std::vector<std::uint8_t> Bytes;
+		const bool bCame = !File.IsEmpty() && Unpack(File, Bytes);
+		if (bCame || bLast) Done(bCame, MoveTemp(Bytes));
+		// The map may have moved on to a new week.
+		if (bLast && File.IsEmpty()) AsyncTask(ENamedThreads::GameThread, [Self] { Self->Pattern.Empty(); });
+		return bCame;
+	});
+}
+
+void FStreetMap::FindPattern(TFunction<void(const FString&)> Found)
 {
 	if (Downloads->IsStopped()) return;
-	if (Pattern.IsEmpty())
+	if (!Pattern.IsEmpty()) { Found(Pattern); return; }
+	Waiting.Add(MoveTemp(Found));
+	if (Waiting.Num() > 1) return;
+	Downloads->Get(TEXT("https://tiles.openfreemap.org/planet"), [Self = AsShared()](int32, const TArray<uint8>& File)
 	{
-		Waiting.Add([Self = AsShared(), X, Y, Done]
+		const FUTF8ToTCHAR Text(reinterpret_cast<const ANSICHAR*>(File.GetData()), File.Num());
+		TSharedPtr<FJsonObject> About;
+		const TArray<TSharedPtr<FJsonValue>>* Tiles = nullptr;
+		if (FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(FString::ConstructFromPtrSize(Text.Get(), Text.Length())), About) && About.IsValid()
+			&& About->TryGetArrayField(TEXT("tiles"), Tiles) && !Tiles->IsEmpty())
 		{
-			if (Self->Pattern.IsEmpty()) Done(false, {});
-			else Self->FetchNow(X, Y, Done);
-		});
-		if (Waiting.Num() > 1) return;
-		Downloads->Get(TEXT("https://tiles.openfreemap.org/planet"), [Self = AsShared()](int32, const TArray<uint8>& File)
-		{
-			const FUTF8ToTCHAR Text(reinterpret_cast<const ANSICHAR*>(File.GetData()), File.Num());
-			TSharedPtr<FJsonObject> About;
-			const TArray<TSharedPtr<FJsonValue>>* Tiles = nullptr;
-			if (FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(FString::ConstructFromPtrSize(Text.Get(), Text.Length())), About) && About.IsValid()
-				&& About->TryGetArrayField(TEXT("tiles"), Tiles) && !Tiles->IsEmpty())
-			{
-				(*Tiles)[0]->TryGetString(Self->Pattern);
-			}
-			const TArray<TFunction<void()>> Ready = MoveTemp(Self->Waiting);
-			Self->Waiting.Reset();
-			for (const TFunction<void()>& Go : Ready) Go();
-		});
-		return;
-	}
-
-	const FString Url = Pattern.Replace(TEXT("{z}"), TEXT("14")).Replace(TEXT("{x}"), *FString::FromInt(X)).Replace(TEXT("{y}"), *FString::FromInt(Y));
-	Downloads->Get(Url, [Self = AsShared(), Done](int32 Status, const TArray<uint8>& File)
-	{
-		// The map may have moved on to a new week.
-		if (Status == 404 || Status == 410) Self->Pattern.Empty();
-		std::vector<std::uint8_t> Bytes;
-		const bool bCame = Status == 200 && Unpack(File, Bytes);
-		Done(bCame, MoveTemp(Bytes));
+			(*Tiles)[0]->TryGetString(Self->Pattern);
+		}
+		const TArray<TFunction<void(const FString&)>> Ready = MoveTemp(Self->Waiting);
+		Self->Waiting.Reset();
+		for (const TFunction<void(const FString&)>& Go : Ready) Go(Self->Pattern);
 	});
 }

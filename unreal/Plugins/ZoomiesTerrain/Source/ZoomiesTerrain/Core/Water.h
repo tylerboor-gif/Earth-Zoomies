@@ -1,4 +1,4 @@
-// Where the water is, from the street map's vector tiles (OpenMapTiles schema, zoom 14). Plain C++ without Unreal.
+// Where the water is, from the street map's vector tiles (OpenMapTiles schema). Plain C++ without Unreal.
 #pragma once
 
 #include <chrono>
@@ -29,6 +29,10 @@ namespace ZoomiesTerrain
 	};
 
 	constexpr double FarFromShore = 2000.0;
+
+	constexpr int WaterEdge = 1024;
+	/** Draws the water of a street map's tile, of any zoom, into a grid of WaterEdge by WaterEdge from the north-west. False if the file is broken. */
+	bool DrawWater(const std::uint8_t* Bytes, std::size_t Size, std::vector<EWaterKind>& Grid);
 
 	/** One tile of the street map as a grid. */
 	class FWaterTile

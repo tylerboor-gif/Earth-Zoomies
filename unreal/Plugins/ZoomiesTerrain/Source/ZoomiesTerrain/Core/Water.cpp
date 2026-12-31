@@ -197,9 +197,10 @@ namespace ZoomiesTerrain
 		}
 	}
 
-	FWaterTilePtr FWaterTile::Read(int Row, const std::uint8_t* Bytes, std::size_t Size)
+	bool DrawWater(const std::uint8_t* Bytes, std::size_t Size, std::vector<EWaterKind>& Grid)
 	{
-		std::vector<EWaterKind> Grid(std::size_t(Fine) * Fine, EWaterKind::Land);
+		static_assert(Fine == WaterEdge);
+		Grid.assign(std::size_t(Fine) * Fine, EWaterKind::Land);
 		FReader File{ Bytes, Bytes + Size };
 		int Type = 0;
 		while (const int Id = File.Field(Type))
@@ -231,9 +232,9 @@ namespace ZoomiesTerrain
 				}
 				else Layer.Skip(Type);
 			}
-			if (Layer.bBroken) return nullptr;
+			if (Layer.bBroken) return false;
 			if (Name != "water") continue;
-			if (!(Extent >= 1)) return nullptr;
+			if (!(Extent >= 1)) return false;
 			while (const int Part = Again.Field(Type))
 			{
 				if (Part != 2 || Type != 2) { Again.Skip(Type); continue; }
@@ -251,7 +252,7 @@ namespace ZoomiesTerrain
 						while (Tags.At < Tags.End)
 						{
 							const std::uint64_t Key = Tags.Number(), Value = Tags.Number();
-							if (Tags.bBroken || Key >= Words.size() || Value >= Values.size()) return nullptr;
+							if (Tags.bBroken || Key >= Words.size() || Value >= Values.size()) return false;
 							const auto& [Text, bTrue] = Values[Value];
 							if (Words[Key] == "class") Kind = Text == "ocean" ? EWaterKind::Sea : Text == "river" ? EWaterKind::River : EWaterKind::Lake;
 							else if (Words[Key] == "brunnel" && Text == "tunnel") bWet = false;
@@ -261,15 +262,22 @@ namespace ZoomiesTerrain
 					}
 					else Feature.Skip(Type);
 				}
-				if (Feature.bBroken) return nullptr;
+				if (Feature.bBroken) return false;
 				std::vector<FEdge> Edges;
 				if (Sort != 3 || !bWet) continue;
-				if (!ReadShape(Shape, Edges)) return nullptr;
+				if (!ReadShape(Shape, Edges)) return false;
 				Fill(Edges, Extent, Kind, Grid);
 			}
-			if (Again.bBroken) return nullptr;
+			if (Again.bBroken) return false;
 		}
-		if (File.bBroken) return nullptr;
+		if (File.bBroken) return false;
+		return true;
+	}
+
+	FWaterTilePtr FWaterTile::Read(int Row, const std::uint8_t* Bytes, std::size_t Size)
+	{
+		std::vector<EWaterKind> Grid;
+		if (!DrawWater(Bytes, Size, Grid)) return nullptr;
 
 		const auto Tile = std::make_shared<FWaterTile>();
 		Tile->bNeedsLevels = std::any_of(Grid.begin(), Grid.end(), [](EWaterKind Kind) { return Kind == EWaterKind::Lake || Kind == EWaterKind::River; });
