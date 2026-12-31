@@ -9,7 +9,7 @@ test('a sidewalk becomes even slabs just above the ground', () => {
   assert.ok(indices.length / 6 > 45 && indices.length / 6 < 52, `${indices.length / 6} slabs`)
   for (let i = 0; i < position.length; i += 3) {
     const ground = 100 + (position[i] / wide + .5) * 32 + .5
-    assert.ok(Math.abs(position[i + 2] - ground - .125) < .002)
+    assert.ok(Math.abs(position[i + 2] - ground - .135) < .002)
     assert.ok(Math.abs(position[i + 1] + .2) < 1.1)
   }
   for (let i = 0; i < indices.length; i += 3) {

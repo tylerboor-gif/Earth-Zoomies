@@ -31,7 +31,7 @@ function sceneOf(place) {
   for (const { name, data, better } of blocks) {
     if (name === 'FAR_') { const mesh = meshOf(data); if (mesh.index.length) far.set(mesh.low, mesh) }
     else if (name === 'MID_') { const mesh = meshOf(data); middle.set(mesh.low, mesh) }
-    else if (['ROAD', 'THNG', 'WIRE', 'WATR', 'LAND', 'FARX'].includes(name) && (!better || name === 'ROAD')) rest.push(meshOf(data))
+    else if (['ROAD', 'THNG', 'WIRE', 'WATR', 'LAND', 'FARX'].includes(name) && (!better || name === 'ROAD') && !(name === 'ROAD' && !better && meshOf(data).low === 1 && blocks.some(one => one.better && one.name === 'CARS'))) rest.push(meshOf(data))
   }
   for (const mesh of near.values()) add(mesh)
   for (const [block, mesh] of far) add(middle.get(block) ?? mesh, full)
@@ -73,7 +73,7 @@ function sceneOf(place) {
     }
   }
   const forms = kind => name => place.models.filter(block => block.name === name).map(({ data }) => meshOf(data)).filter(({ low }) => low === kind).sort((a, b) => a.high - b.high)
-  const rowsOf = (name, size) => { const block = blocks.find(one => one.name === name && !one.better), all = block ? new Float32Array(block.data) : [], rows = []; for (let i = 0; i < all.length; i += size) rows.push(Array.from(all.subarray(i, i + size))); return rows }
+  const rowsOf = (name, size) => { const block = blocks.findLast(one => one.name === name && (!one.better || name === 'CARS' || name === 'PROP')), all = block ? new Float32Array(block.data) : [], rows = []; for (let i = 0; i < all.length; i += size) rows.push(Array.from(all.subarray(i, i + size))); return rows }
   const eye = views.filter(({ place: name }) => name === place.name).map(({ east = 0, north = 0 }) => [at[0] + east, at[1] + north]), away = row => Math.min(...eye.map(([x, y]) => Math.hypot(row[0] - x, row[1] - y)))
   // As the game shows them: tall, turned by their seed, tinted.
   const trees = rowsOf('TREE', 8)
