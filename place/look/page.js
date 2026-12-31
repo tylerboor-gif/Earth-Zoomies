@@ -134,7 +134,7 @@ function link(vertex, fragment, name) {
 }
 const lastOf = (source, kind) => source.kind === kind ? source : Object.values(source.into ?? {}).map(one => lastOf(one, kind)).find(Boolean)
 async function programOf(slot, stand, carKind) {
-  const [main] = materials[`M_${slot}`].filter(({ inputs }) => !inputs.Outward && !inputs.Out), images = []
+  const [main] = materials[`M_${slot}`].filter(({ inputs }) => !inputs.Outward && !inputs.Out && !inputs.Reach), images = []
   let { code } = main, helpers = ''
   // Unreal has functions only inside a struct. Here they stand on their own.
   code = code.replace(/struct (\w+)\s*\{([\s\S]*?)\n\};\s*\1 (\w+);/g, (_, __, body, name) => { helpers += body; return `/*${name}*/` })

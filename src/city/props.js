@@ -77,7 +77,14 @@ function rollBin(mesh, sides) {
 function hoop(mesh, sides) {
   turned(mesh, [-.95, 0, -.1], [[.06, 0], [.055, 2.9]], DARK, { sides })
   turned(mesh, [-.95, 0, 2.75], [[.045, 0], [.045, .95]], DARK, { axis: [.87, 0, .49], sides })
-  slab(mesh, [-.13, -.68, 2.9], [-.09, .68, 3.92], WHITE)
+  slab(mesh, [-.13, -.61, 2.95], [-.09, .61, 3.77], [196, 200, 202])
+  // A frame around the board, its two arms behind, and the square to aim at.
+  for (const [low, high] of [[2.92, 2.98], [3.74, 3.80]]) slab(mesh, [-.145, -.64, low], [-.080, .64, high], DARK)
+  for (const side of [-1, 1]) {
+    slab(mesh, [-.145, side * .64 - .03, 2.95], [-.080, side * .64 + .03, 3.77], DARK)
+    slab(mesh, [-.55, side * .22 - .02, 3.18], [-.13, side * .22 + .02, 3.24], DARK)
+    slab(mesh, [-.088, side * .29 - .02, 3.1], [-.084, side * .29 + .02, 3.52], [170, 40, 34])
+  }
   slab(mesh, [-.088, -.3, 3.1], [-.084, .3, 3.12], [170, 40, 34])
   slab(mesh, [-.088, -.3, 3.5], [-.084, .3, 3.52], [170, 40, 34])
   const around = sides * 2

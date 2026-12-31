@@ -93,6 +93,8 @@ void AZoomiesTile::Open(TSharedRef<FPlace> InPlace)
 {
 	Place_ = InPlace;
 	Street = InPlace;
+	// The ground below shows the same place, until this one is finished.
+	SetActorHiddenInGame(true);
 	Blocks.SetNum(Across * Across);
 	const double Wide = InPlace->Wide / Across, High = InPlace->High / Across;
 	for (int32 I = 0; I < Blocks.Num(); I++) Blocks[I].Middle = FVector2D((I % Across + .5) * Wide - InPlace->Wide / 2, (I / Across + .5) * High - InPlace->High / 2);
@@ -249,7 +251,7 @@ int32 AZoomiesTile::WantsPhoto(const FVector& Player)
 
 bool AZoomiesTile::Stands() const
 {
-	return Place_ && Left == 0 && (Photo || FPlatformTime::Seconds() - Opened > 15.0);
+	return Place_ && Left == 0 && (Photo || FPlatformTime::Seconds() - Opened > 30.0);
 }
 
 void AZoomiesTile::Wear(std::shared_ptr<const std::vector<uint8_t>> Pixels, int32 Size)
