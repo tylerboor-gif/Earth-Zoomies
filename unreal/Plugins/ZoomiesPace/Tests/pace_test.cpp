@@ -1,5 +1,6 @@
 #include "Pace.h"
 
+#include <cmath>
 #include <cstdio>
 
 using namespace ZoomiesPace;
@@ -99,6 +100,58 @@ int main()
 		CHECK(Until(Judge, Of(16.7, 4, 5, 7), 70) < 0);
 		Judge.Rest(true);
 		CHECK(Judge.GetStep() == 1);
+	}
+	{
+		// The player picked one: nothing moves it, however slow, and the rest between flights neither.
+		FPaceJudge Judge(5);
+		Judge.Remember(1, 1);
+		Judge.Hold(0);
+		CHECK(Judge.GetStep() == 0 && Judge.IsHeld());
+		CHECK(Until(Judge, Of(40, 6, 8, 38), 30) < 0);
+		Judge.Rest(true);
+		CHECK(Judge.GetStep() == 0);
+		// Another pick at once, and then the game may choose again: from where it was before, as if nothing had been flown.
+		Judge.Hold(3);
+		CHECK(Judge.GetStep() == 3);
+		CHECK(Until(Judge, Of(16.7, 4, 5, 7), 70) < 0);
+		Judge.Release();
+		CHECK(Judge.GetStep() == 1 && Judge.GetBegin() == 1 && !Judge.IsHeld());
+		Judge.Rest(true);
+		CHECK(Judge.GetStep() == 1);
+		CHECK(Until(Judge, Of(40, 6, 8, 38), 20) > 0 && Judge.GetStep() == 2);
+		Judge.Hold(99);
+		CHECK(Judge.GetStep() == 4);
+	}
+	{
+		// The first window on a real Mac. "Normal" stays near its full sharpness there: at half of it a person was made of blocks.
+		const FPaceShare Small = ShareOf(.9, 1.8, 2, 1440, 900);
+		CHECK(Small.Whole == 100 && Small.Least > 83 && Small.Least < 84 && Small.Most == 100);
+		// On a big screen the best smoothing alone would take most of a frame. It works on fewer pixels, and those are stretched.
+		const FPaceShare Wide = ShareOf(.9, 1.8, 2, 3440, 1440);
+		CHECK(Wide.Whole > 63 && Wide.Whole < 64);
+		// The shares are of what the smoothing works on, so the same number of pixels is drawn as in the small window.
+		const auto Drawn = [](double Share, double Whole, double Width, double Height) { return Share * Share * Whole * Whole * Width * Height / 1e14; };
+		CHECK(std::abs(Drawn(Wide.Least, Wide.Whole, 3440, 1440) - .9) < 1e-6 && std::abs(Drawn(Wide.Most, Wide.Whole, 3440, 1440) - 1.8) < 1e-6);
+		// Never under half, never over the whole, and never the wrong way round.
+		const FPaceShare Tiny = ShareOf(.9, 1.8, 2, 640, 360), Huge = ShareOf(.3, .2, 2, 7680, 4320);
+		CHECK(Tiny.Least == 100 && Tiny.Most == 100 && Tiny.Whole == 100 && Huge.Whole == 50 && Huge.Least == 50 && Huge.Most == 50);
+		// Before there is a window.
+		const FPaceShare None = ShareOf(.9, 1.8, 2, 0, 0);
+		CHECK(None.Least == 100 && None.Most == 100 && None.Whole == 100);
+	}
+	{
+		// A sharp picture may cost a few frames: 45 a second are not slow yet, 40 are.
+		FPaceJudge Judge(5);
+		Judge.Remember(1, 1);
+		CHECK(Until(Judge, Of(22.2, 5, 8, 21), 60) < 0);
+		CHECK(Until(Judge, Of(25, 5, 8, 24), 20) > 0);
+	}
+	{
+		// Clearing memory stops everything for a tenth of a second: when nobody moves, or behind a menu, but not all the time.
+		CHECK(!IsTimeToTidy(20, true) && IsTimeToTidy(50, true));
+		CHECK(!IsTimeToTidy(200, false));
+		// It can't wait for ever.
+		CHECK(IsTimeToTidy(301, false));
 	}
 	{
 		// Nonsense from the settings file.
