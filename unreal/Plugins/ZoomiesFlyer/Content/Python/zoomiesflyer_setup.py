@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 7
+VERSION = 8
 ROOT = "/ZoomiesFlyer/Flyer"
 ART = Path(__file__).resolve().parents[2] / "Art"
 
@@ -159,13 +159,6 @@ def painted(textures, part, usages=(), weave=False, tint=None, **settings):
     return b
 
 
-NEAR_HAIR = """
-float share = saturate((Depth - 8.0f) / 30.0f);
-if (share >= 1.0f) return Cover;
-return InterleavedGradientNoise(Parameters.SvPosition.xy, View.StateFrameIndexMod8) < 0.25f + 0.75f * share ? Cover : 0.0f;
-"""
-
-
 def make_materials(textures):
     made = {}
     for part in ("Jacket", "Collar"):
@@ -225,16 +218,7 @@ def make_materials(textures):
     # And the normal as the way the strand runs, toward the root. The sign undoes the flip on back faces.
     strand = b.node(unreal.MaterialExpressionConstant3Vector, constant=unreal.LinearColor(0, -1, 0, 0))
     b.out(b.times(strand, b.node(unreal.MaterialExpressionTwoSidedSign)), Property.MP_NORMAL)
-    # Strands blown past his own eyes thin out to a haze within a forearm's length of the camera.
-    inputs = []
-    for name in ("Cover", "Depth"):
-        pin = unreal.CustomInput()
-        pin.set_editor_property("input_name", name)
-        inputs.append(pin)
-    near = b.node(unreal.MaterialExpressionCustom, code=NEAR_HAIR, inputs=inputs, output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT1)
-    b.join(locks, near, "Cover", "A")
-    b.join(b.node(unreal.MaterialExpressionPixelDepth), near, "Depth")
-    b.out(near, Property.MP_OPACITY_MASK)
+    b.out(locks, Property.MP_OPACITY_MASK, "A")
     made["Hair"] = b.done()
     make_chute()
     return made

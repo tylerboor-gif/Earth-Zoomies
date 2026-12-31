@@ -11,8 +11,8 @@ namespace
 	/** The browser game's sizes, on which these are based, are for a taller figure. */
 	constexpr double FigureScale = 0.937;
 	constexpr int32 ChainBones = flyermodel::Hair::Joints - 1;
-	/** Of the locks that blow past his eyes, times life. */
-	constexpr double LooseThickness = 0.16;
+	/** Of the locks that blow past his eyes, times life: at the root, and lost with each bone. */
+	constexpr double LooseThickness = 0.15, LooseTaper = 0.035;
 
 	FHairPoint ToPoint(const FVector& Cm) { return {Cm.X * 0.01, Cm.Y * 0.01, Cm.Z * 0.01}; }
 	FVector ToVector(const FHairPoint& M) { return FVector(M.x, M.y, M.z) * 100.0; }
@@ -201,7 +201,7 @@ void UZoomiesHairComponent::BlowLocks(double DeltaTime)
 			const FVector Was = Impl->HeadAtRest.TransformPosition(Chain.Joints[Bone + 1]) - Impl->HeadAtRest.TransformPosition(Chain.Joints[Bone]);
 			const FQuat Bend = FQuat::FindBetweenVectors(Was, ToVector(Lock[Bone + 1] - Lock[Bone]));
 			// Strands, not whole locks: so near to the eye a lock is as wide as an arm.
-			const FTransform Placed((Bend * AtRest.GetRotation()).GetNormalized(), Eyes + ToVector(Lock[Bone]), FVector(LooseThickness));
+			const FTransform Placed((Bend * AtRest.GetRotation()).GetNormalized(), Eyes + ToVector(Lock[Bone]), FVector(LooseThickness - LooseTaper * Bone));
 			BoneSpaceTransforms[Chain.Bones[Bone]] = Placed.GetRelativeTransform(Parent);
 			Parent = Placed;
 		}
