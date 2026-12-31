@@ -105,11 +105,13 @@ else
 {
 	// Tarmac: grit, age, tyres, repairs and paint. How pale it has become is seen from the air, below the middle of the street.
 	float2 Over = Spot.xy / float2(Wide, Deep) + 0.5f, Reach = float2(200.0f / Wide, 0.0f);
-	float Old = lerp(1.0f, clamp(pow(max(dot(Texture2DSampleGrad(Air, AirSampler, Over, Reach.xy, Reach.yx).rgb, float3(0.3f, 0.59f, 0.11f)), 0.0f), 0.4545f) / 0.50f, 0.88f, 1.7f), HasPhoto);
+	float Old = lerp(1.0f, clamp(pow(max(dot(Texture2DSampleGrad(Air, AirSampler, Over, Reach.xy, Reach.yx).rgb, float3(0.3f, 0.59f, 0.11f)), 0.0f), 0.4545f) / 0.60f, 0.84f, 1.25f), HasPhoto);
 	if (Sharp > 0.0f)
 	{
 		float2 Fit = float2(0.5f, -0.5f);
-		Colour *= lerp(float3(1.0f, 1.0f, 1.0f), Z.Even(Texture2DSampleGrad(RoadColour, RoadColourSampler, P * Fit, DX * Fit, DY * Fit).rgb, float3(0.056f, 0.0443f, 0.0346f), 0.4f), Sharp * 0.75f);
+		Colour *= lerp(float3(1.0f, 1.0f, 1.0f), Z.Even(Texture2DSampleGrad(RoadColour, RoadColourSampler, P * Fit, DX * Fit, DY * Fit).rgb, float3(0.056f, 0.0443f, 0.0346f), 0.4f), Sharp * 1.25f);
+		// Stones in the tar, pale and dark.
+		Colour *= 1.0f + ((Z.Cloud(P * 110.0f) - 0.5f) * 0.42f * (1.0f - smoothstep(0.003f, 0.012f, Pixel)) + (Z.Cloud(P * 31.0f) - 0.5f) * 0.20f * (1.0f - smoothstep(0.012f, 0.045f, Pixel)));
 		Form2 = (Texture2DSampleGrad(RoadForm, RoadFormSampler, P * Fit, DX * Fit, DY * Fit).rg * 2.0f - 1.0f) * Sharp;
 	}
 	if (Dirt)
@@ -122,7 +124,7 @@ else
 	else
 	{
 		// More.x: half width in centimetres, lanes * 1024, flags * 16384. More.y: free length in decimetres, family * 32768.
-		float PackX = floor(More.x + 0.5f), PackY = floor(More.y + 0.5f), Flags = floor(PackX / 16384.0f), Family = floor(PackY / 32768.0f), Seed = Tint.r;
+		float PackX = floor(More.x + 0.5f), PackY = floor(More.y + 0.5f), Flags = floor(PackX / 16384.0f), Family = floor(PackY / 32768.0f), Seed = (floor(Tint.r * 255.0f + 0.5f) + 0.3f) / 255.6f; // a whole step: the least difference between pixels would pick other dice
 		float Half = fmod(PackX, 1024.0f) * 0.01f, Lanes = max(fmod(floor(PackX / 1024.0f), 16.0f), 1.0f), Clear = fmod(PackY, 32768.0f) * 0.1f, Region = fmod(Family, 8.0f);
 		bool LeftHand = fmod(floor(Family / 8.0f), 2.0f) > 0.5f, City = fmod(floor(Family / 16.0f), 2.0f) > 0.5f, Service = fmod(floor(Family / 32.0f), 2.0f) > 0.5f, Fast = fmod(floor(Family / 64.0f), 2.0f) > 0.5f;
 		bool StartCross = fmod(Flags, 2.0f) > 0.5f, EndCross = fmod(floor(Flags / 2.0f), 2.0f) > 0.5f, StartHalt = fmod(floor(Flags / 4.0f), 2.0f) > 0.5f, EndHalt = fmod(floor(Flags / 8.0f), 2.0f) > 0.5f, OneWay = fmod(floor(Flags / 16.0f), 2.0f) > 0.5f;
@@ -130,7 +132,7 @@ else
 		float3 Base = float3(0.337f, 0.334f, 0.330f);
 		bool Home = !City && !Service && !Fast;
 		Colour = Base * Old * Colour * (0.93f + 0.16f * Z.Cloud(P * 0.09f)) * (Service ? 0.93f : 1.0f);
-		if (Home) Colour *= 1.12f * lerp(0.86f, 1.12f, smoothstep(0.25f, 0.75f, Z.Cloud(float2(P.x * 0.30f, P.y * 0.055f) + Seed * 60.0f) * 0.65f + Z.Cloud(P * float2(0.9f, 0.22f)) * 0.35f));
+		if (Home) Colour *= 1.03f * lerp(0.88f, 1.10f, smoothstep(0.25f, 0.75f, Z.Cloud(float2(P.x * 0.30f, P.y * 0.055f) + Seed * 60.0f) * 0.65f + Z.Cloud(P * float2(0.9f, 0.22f)) * 0.35f));
 		float Lateral = abs(P.x);
 		if (Lateral > Half && !Service)
 		{
@@ -168,7 +170,7 @@ else
 				float Step = floor(P.y / 23.0f), Pick = Z.Dice(float2(Step, floor(Seed * 255.0f)));
 				float2 Lid = float2(P.x - (Pick - 0.5f) * Half * 0.9f, P.y - (Step + 0.3f + 0.4f * frac(Pick * 17.0f)) * 23.0f), Drain = float2(Half - 0.24f - Lateral, (frac(P.y / 29.0f + Seed) - 0.5f) * 29.0f);
 				float R = length(Lid);
-				if (R < 1.0f && Zone > 6.0f && (City || Pick < 0.55f)) Colour = lerp(Colour * (1.0f - 0.3f * Z.In(abs(R - 0.38f) - 0.05f, Pixel)), float3(0.21f, 0.20f, 0.19f) * (0.8f + 0.5f * step(abs(frac(Lid.x * 7.0f) - 0.5f), 0.22f) * step(abs(frac(Lid.y * 7.0f) - 0.5f), 0.22f)), Z.In(R - 0.33f, Pixel) * Close);
+				if (R < 1.0f && Zone > 6.0f && (City || Pick < 0.55f)) Colour = lerp(Colour * (1.0f - 0.3f * Z.In(abs(R - 0.38f) - 0.05f, Pixel)), float3(0.21f, 0.20f, 0.19f) * (0.8f + 0.5f * lerp(0.19f, step(abs(frac(Lid.x * 7.0f) - 0.5f), 0.22f) * step(abs(frac(Lid.y * 7.0f) - 0.5f), 0.22f), 1.0f - smoothstep(0.02f, 0.07f, Pixel))), Z.In(R - 0.33f, Pixel) * Close);
 				if (Zone > 3.0f) Colour = lerp(Colour, lerp(float3(0.05f, 0.05f, 0.05f), float3(0.27f, 0.26f, 0.25f), Z.Stripes(Drain.y, 0.11f, 0.05f, Pixel)), Z.In(Z.Box(Drain, float2(0.2f, 0.34f)), Pixel) * Close);
 				if (!City)
 				{

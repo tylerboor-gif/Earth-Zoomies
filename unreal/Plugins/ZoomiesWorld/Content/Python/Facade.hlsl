@@ -48,12 +48,15 @@ struct FZoomiesFront
 	}
 };
 FZoomiesFront Z;
+// Fired clay and house paint are earth colours, quieter outdoors than their names suggest.
+float3 Named = Tint;
+Tint = lerp(dot(Named, float3(0.3f, 0.59f, 0.11f)) * float3(1.0f, 1.0f, 1.0f), Named, 0.90f);
 
 float PackX = floor(More.x + 0.5f), PackY = floor(More.y + 0.5f);
 float Bay = max(fmod(PackX, 1024.0f) * 0.01f, 0.5f), High = max(floor(PackX / 1024.0f) * 0.01f, 1.5f);
 float Family = fmod(PackY, 16.0f), Role = fmod(floor(PackY / 16.0f), 4.0f);
 bool Shops = fmod(floor(PackY / 64.0f), 2.0f) > 0.5f, Attic = fmod(floor(PackY / 128.0f), 2.0f) > 0.5f;
-float Variant = fmod(floor(PackY / 256.0f), 16.0f), Vary = Variant / 15.0f, Floors = floor(PackY / 4096.0f), Seed = Kinds;
+float Variant = fmod(floor(PackY / 256.0f), 16.0f), Vary = Variant / 15.0f, Floors = floor(PackY / 4096.0f), Seed = (floor(Kinds * 255.0f + 0.5f) + 0.3f) / 255.6f;
 bool Ground = UV.y < 0.0f, Crown = UV.y >= Floors && !Ground;
 float2 Size = float2(Bay, High), Spot = UV * Size;
 float2 DX = ddx(UV) * Size, DY = ddy(UV) * Size;
@@ -185,7 +188,7 @@ if (Ground)
 	Leaf = Rail = Tall = Wide = false;
 	if (Back)
 	{
-		Door = step(0.62f, Id);
+		Door = fmod(Column + floor(Seed * 97.0f) + 300.0f, 3.0f) < 0.5f ? 1.0f : 0.0f;
 		Hole = Door > 0.5f ? float2(min(1.35f, Bay * 0.5f - 0.25f), min(1.45f, High * 0.5f - 0.3f)) : float2(min(0.6f, Bay * 0.5f - 0.3f), 0.5f);
 		Lift = Door > 0.5f ? Hole.y - High * 0.5f : High * 0.5f - 1.3f;
 		Deep = 0.25f;
@@ -201,7 +204,7 @@ if (Ground)
 	{
 		// One bay in three has the door, and its glass reaches the pavement.
 		Street = 1.0f;
-		Door = step(0.62f, Id);
+		Door = fmod(Column + floor(Seed * 97.0f) + 300.0f, 3.0f) < 0.5f ? 1.0f : 0.0f;
 		float Foot = Door > 0.5f ? 0.06f : 0.48f, Head = High - 1.02f;
 		Hole = float2(Bay * 0.5f - 0.24f, (Head - Foot) * 0.5f);
 		Lift = (Head + Foot) * 0.5f - High * 0.5f;

@@ -1,9 +1,10 @@
+import { drawSign } from './signs.js'
 import { strokes } from './record.js'
 import { areaOf, coverByte, furnish, parapet } from './roofs.js'
 import { gableDress, homeWall, otherWall } from './openings.js'
 
 /** What a surface is made of. The Unreal side has one material for each, in this order, so only ever add at the end. */
-export const SLOTS = ['Siding', 'Battens', 'Shakes', 'Brick', 'Stone', 'Stucco', 'Concrete', 'Tile', 'Metal', 'Barn', 'Foundation', 'Trim', 'Glass', 'Door', 'RoofShingle', 'RoofTile', 'RoofMetal', 'RoofFlat', 'Facade', 'Paving', 'Soil', 'Ground', 'Bark', 'Leaves', 'TreeFar', 'Enamel', 'CarPaint', 'CarSkin', 'CarPanel', 'CarGlass', 'Wire', 'Water']
+export const SLOTS = ['Siding', 'Battens', 'Shakes', 'Brick', 'Stone', 'Stucco', 'Concrete', 'Tile', 'Metal', 'Barn', 'Foundation', 'Trim', 'Glass', 'Door', 'RoofShingle', 'RoofTile', 'RoofMetal', 'RoofFlat', 'Facade', 'Paving', 'Soil', 'Ground', 'Bark', 'Leaves', 'TreeFar', 'Enamel', 'CarPaint', 'CarSkin', 'CarPanel', 'CarGlass', 'Wire', 'Water', 'Sign']
 const SLOT = Object.fromEntries(SLOTS.map((name, i) => [name, i]))
 const clamp = (value, min, max) => Math.max(min, Math.min(value, max))
 const byte = value => clamp(Math.round(value), 0, 255)
@@ -390,6 +391,10 @@ export function skinOf(mesh, range, detail, wires) {
     const { corners, kind, flag, n, colour } = face
     if (kind >= 30) {
       pave(paving, face)
+      continue
+    }
+    if (kind === 7) {
+      drawSign(skin, face, mesh.names)
       continue
     }
     if ([1, 2, 3, 5].includes(kind) && Math.abs(n[2]) < .02 && face.box === undefined) {

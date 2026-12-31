@@ -145,7 +145,7 @@ async function programOf(slot, stand, carKind) {
       const own = carKind !== undefined && ({ colour: 'colour', shape: 'shape', metal: 'metal' })[source.set.parameter_name]
       const file = own ? `T_car_${CARS[carKind]}_${own}` : name === 'Picture' || name === 'Air' ? 'photo.bin' : String(source.set.texture).split('/').pop(), coordinate = lastOf(source, 'TextureCoordinate')
       before.push(`uniform sampler2D i_${name};`)
-      images.push({ name: `i_${name}`, file, colour: source.kind.startsWith('TextureObject') || String(source.set.sampler_type).endsWith('SAMPLERTYPE_COLOR') })
+      images.push({ name: `i_${name}`, file, colour: !String(source.set.sampler_type).endsWith('LINEAR_COLOR') })
       if (source.kind.startsWith('TextureObject')) {
         before.push(`#define ${name} i_${name}`)
         continue

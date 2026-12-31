@@ -103,7 +103,7 @@ function roofsOf(rings, picture) {
 }
 
 // What the lawns of a tended street look like in the photograph once its tint is gone.
-const LAWN = [100, 116, 66]
+const LAWN = [98, 124, 58]
 /** Among homes grass runs on under trees and shade, and two pictures of one street agree on its green. Dry lawns stay dry. */
 function evenLawns({ soft, kind, width, height, metre }, homely) {
   const w = width >> 1, h = height >> 1, size = w * h, open = new Float32Array(size), planes = [0, 1, 2].map(() => new Float32Array(size)), sums = [0, 0, 0]
