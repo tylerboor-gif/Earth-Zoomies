@@ -114,8 +114,11 @@ public:
 	float Keep = 25.f; // seconds it lies there
 
 private:
+	/** Whether something is right under it. */
+	bool HasSupport() const;
 	float FallSpeed = 0.f;
 	bool bLanded = false;
+	int32 Pushes = 0;
 };
 
 /** Sparks, smoke, fire, scorch marks, light and sound, each with a fixed limit. */

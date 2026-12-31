@@ -151,8 +151,8 @@ int main(int Count, char** Words)
 	if (const char* const Program = std::getenv("PLACE_WORKER")) Host = FRemote::Start(Program, Words[1], Services, Words[2], Take, [] { std::cerr << "the worker is gone\n"; });
 	else Host = std::make_unique<FHost>(Services, Words[2], Take);
 	if (!Host) { std::cout << "the worker didn't start\n"; return 1; }
-	const bool bTogether = std::getenv("PLACE_TOGETHER");
-	// One after the other, or all at once.
+	// One after the other, or all at once from the so-manieth on.
+	const char* const Together = std::getenv("PLACE_TOGETHER");
 	int Due = 0;
 	for (int i = 0; i < Asked; i++)
 	{
@@ -160,7 +160,7 @@ int main(int Count, char** Words)
 		// Claims have no answer.
 		if (std::string(Words[3 + i]).find("\"op\":\"claims\"") != std::string::npos) continue;
 		Due++;
-		if (bTogether && i + 1 < Asked) continue;
+		if (Together && i + 1 >= std::atoi(Together) && i + 1 < Asked) continue;
 		std::unique_lock<std::mutex> Lock(Mutex);
 		if (!Wake.wait_for(Lock, std::chrono::seconds(120), [&] { return Answers >= Due; })) { std::cout << "no answer\n"; return 1; }
 	}

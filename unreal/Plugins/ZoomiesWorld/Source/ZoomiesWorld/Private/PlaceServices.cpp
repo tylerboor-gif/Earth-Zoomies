@@ -24,27 +24,26 @@ FPlaceServices::FPlaceServices()
 
 void FPlaceServices::Fetch(const std::string& Url, const std::string& Range, std::function<void(FWebReply)> Done)
 {
-	AsyncTask(ENamedThreads::GameThread, [Address = FString(UTF8_TO_TCHAR(Url.c_str())), Part = FString(UTF8_TO_TCHAR(Range.c_str())), Done = MoveTemp(Done)]
+	// Never by way of the game's own thread: every answer would wait for the next frame, and frames are slow while a place loads.
+	const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
+	Request->SetDelegateThreadPolicy(EHttpRequestDelegateThreadPolicy::CompleteOnHttpThread);
+	Request->SetURL(UTF8_TO_TCHAR(Url.c_str()));
+	Request->SetVerb(TEXT("GET"));
+	Request->SetTimeout(30.f);
+	if (!Range.empty()) Request->SetHeader(TEXT("Range"), UTF8_TO_TCHAR(Range.c_str()));
+	Request->OnProcessRequestComplete().BindLambda([Done = MoveTemp(Done)](FHttpRequestPtr, FHttpResponsePtr Response, bool bWorked)
 	{
-		const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
-		Request->SetURL(Address);
-		Request->SetVerb(TEXT("GET"));
-		Request->SetTimeout(30.f);
-		if (!Part.IsEmpty()) Request->SetHeader(TEXT("Range"), Part);
-		Request->OnProcessRequestComplete().BindLambda([Done](FHttpRequestPtr, FHttpResponsePtr Response, bool bWorked)
+		FWebReply Reply;
+		if (bWorked && Response.IsValid())
 		{
-			FWebReply Reply;
-			if (bWorked && Response.IsValid())
-			{
-				Reply.Status = Response->GetResponseCode();
-				const TArray<uint8>& Content = Response->GetContent();
-				Reply.Body.assign(Content.GetData(), Content.GetData() + Content.Num());
-				Reply.Headers = TCHAR_TO_UTF8(*FString::Join(Response->GetAllHeaders(), TEXT("\n")));
-			}
-			Done(MoveTemp(Reply));
-		});
-		Request->ProcessRequest();
+			Reply.Status = Response->GetResponseCode();
+			const TArray<uint8>& Content = Response->GetContent();
+			Reply.Body.assign(Content.GetData(), Content.GetData() + Content.Num());
+			Reply.Headers = TCHAR_TO_UTF8(*FString::Join(Response->GetAllHeaders(), TEXT("\n")));
+		}
+		Done(MoveTemp(Reply));
 	});
+	Request->ProcessRequest();
 }
 
 void FPlaceServices::Decode(FBytes Data, std::function<void(FPicture)> Done)

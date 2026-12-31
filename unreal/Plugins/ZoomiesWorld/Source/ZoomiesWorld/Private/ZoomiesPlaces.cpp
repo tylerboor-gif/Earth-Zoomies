@@ -62,6 +62,8 @@ struct FZoomiesPlacesInner
 		/** Where grass grows, one bit a dot. */
 		FShared Lawn;
 		int32 Size = 0, Found = 0;
+		/** Milliseconds the builder took for a tile: map data, shapes, file. */
+		double Loading = 0.0, Composing = 0.0, Packing = 0.0;
 		bool bRetry = false;
 	};
 
@@ -120,6 +122,9 @@ void UZoomiesPlaces::StartBuilder(bool bApart)
 		Json->TryGetNumberField(TEXT("y"), Answer->Tile.Y);
 		Json->TryGetNumberField(TEXT("size"), Answer->Size);
 		Json->TryGetNumberField(TEXT("found"), Answer->Found);
+		Json->TryGetNumberField(TEXT("loading"), Answer->Loading);
+		Json->TryGetNumberField(TEXT("composing"), Answer->Composing);
+		Json->TryGetNumberField(TEXT("packing"), Answer->Packing);
 		Json->TryGetBoolField(TEXT("retry"), Answer->bRetry);
 		if (!Buffers.empty() && Answer->Op == TEXT("photo"))
 		{
@@ -290,6 +295,7 @@ void UZoomiesPlaces::Want(const FIntPoint& Tile)
 	const double* const Again = Asked.Find(Tile);
 	if (Tiles.Contains(Tile) || (Again && *Again > Now)) return;
 	Asked.Add(Tile, Now + 90.0);
+	Began.Add(Tile, FPlatformTime::Seconds());
 	Coming.Add(Tile);
 	const FTCHARToUTF8 Text(*FString::Printf(TEXT("{\"op\":\"tile\",\"x\":%d,\"y\":%d}"), Tile.X, Tile.Y));
 	Inner->Host->Send(Text.Get());
@@ -636,7 +642,8 @@ void UZoomiesPlaces::Tick(float Seconds)
 		How.ObjectFlags |= RF_Transient;
 		if (AZoomiesTile* const Tile = GetWorld()->SpawnActor<AZoomiesTile>(How))
 		{
-			UE_LOG(LogZoomiesWorld, Log, TEXT("A tile came with %d buildings."), static_cast<int32>(Answer->Place->BuildingCount));
+			UE_LOG(LogZoomiesWorld, Log, TEXT("A tile came with %d buildings, %.1f s after it was asked for: map data %.1f, shapes %.1f, file %.1f."), static_cast<int32>(Answer->Place->BuildingCount),
+				FPlatformTime::Seconds() - Began.FindRef(Answer->Tile), Answer->Loading / 1000.0, Answer->Composing / 1000.0, Answer->Packing / 1000.0);
 			Tile->Open(Answer->Place.ToSharedRef());
 			Tiles.Add(Answer->Tile, Tile);
 			// The photograph before the trees, which take longer: the tile does not show without it.
@@ -654,7 +661,10 @@ void UZoomiesPlaces::Tick(float Seconds)
 		LookAround();
 	}
 	BuildKinds();
-	const double Until = FPlatformTime::Seconds() + SecondsPerFrame;
+	// On the way to a place nobody steers yet, so more of each frame goes into building it. In slow frames a fixed share would take forever.
+	const FVector2D Goal = ToTile(Prepared.X, Prepared.Y);
+	const bool bAwaited = PreparedUntil > Now && !Ready.Contains(FIntPoint(FMath::FloorToInt32(Goal.X), FMath::FloorToInt32(Goal.Y)));
+	const double Until = FPlatformTime::Seconds() + (bAwaited ? FMath::Clamp(Seconds * .3, .010, .150) : SecondsPerFrame);
 	FVector Eye = FVector::ZeroVector;
 	FRotator Ignored;
 	if (const APlayerController* const Player = GetWorld()->GetFirstPlayerController()) Player->GetPlayerViewPoint(Eye, Ignored);
@@ -675,7 +685,8 @@ void UZoomiesPlaces::Tick(float Seconds)
 		Ready.Add(Tile);
 		Tiles[Tile]->SetActorHiddenInGame(false);
 		if (const TObjectPtr<AZoomiesSkyline>* const Far = Skyline.Find(Tile); Far && *Far) (*Far)->SetActorHiddenInGame(true);
-		UE_LOG(LogZoomiesWorld, Log, TEXT("A tile stands, %d in all."), Ready.Num());
+		UE_LOG(LogZoomiesWorld, Log, TEXT("A tile stands, %d in all, %.1f s after it was asked for; its file came, %s."), Ready.Num(), FPlatformTime::Seconds() - Began.FindRef(Tile), *Tiles[Tile]->Times());
+		Began.Remove(Tile);
 		OnTileReady.Broadcast(Tile, CornersOf(Tile));
 	}
 }

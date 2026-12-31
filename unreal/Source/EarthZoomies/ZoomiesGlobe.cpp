@@ -45,6 +45,8 @@ namespace
 	constexpr double WaitForHomes = 40.0;
 	/** Metres above the ground from where the next place is loaded ahead: where the first fall begins. */
 	constexpr double PreviewHeight = 2400.0;
+	/** Metres from the middle of a sharp tile to its north edge. Cesium's level 13 has 1,220, the next coarser one twice that. */
+	constexpr double SharpTile = 1500.0;
 	/**
 	 * Degrees, about 5 cm, that a hole reaches further. The homes' tiles have edges in common with Cesium's, and Cesium
 	 * only takes a tile away that lies wholly inside. Without this, half of them stay: unseen, but solid.
@@ -131,13 +133,38 @@ void AZoomiesGlobe::LightUp(double Lon, double Lat)
 
 void AZoomiesGlobe::PrepareFor(double Lon, double Lat)
 {
+	StopPreparing();
 	Preview = FVector2D(Lon, Lat);
 	PlacePreview();
+}
+
+bool AZoomiesGlobe::IsNearSharp()
+{
+	if (bNearSharp || !Preview || !Ground) return bNearSharp;
+	// Before the origin has moved there, the boxes around the tiles stand askew and say little.
+	const Zoomies::FGeo& Origin = Earth->GetOrigin();
+	const FVector2D Middle(Earth->GeoToWorld(Preview->X, Preview->Y, Origin.Height));
+	if (Middle.Size() > 1000000.0) return false;
+	TArray<FVector2D> Spots{ Middle };
+	for (int32 Way = 0; Way < 8; ++Way) Spots.Add(Middle + FVector2D(FMath::Cos(Way * UE_DOUBLE_PI / 4.0), FMath::Sin(Way * UE_DOUBLE_PI / 4.0)) * 250000.0);
+	if (OwnHoles) Spots.RemoveAll([this](const FVector2D& Spot) { return OwnHoles->Covers(Spot); });
+	const double Fine = SharpTile * 100.0 * FMath::Max(1.0, Coarseness);
+	Ground->ForEachComponent<UStaticMeshComponent>(false, [&Spots, Fine](const UStaticMeshComponent* Tile)
+	{
+		const FBox Box = Tile->Bounds.GetBox();
+		if (!Tile->IsVisible() || Box.GetExtent().Y > Fine || FMath::Abs(Box.GetCenter().Z) > 2000000.0) return;
+		Spots.RemoveAll([&Box](const FVector2D& Spot) { return Spot.X >= Box.Min.X && Spot.X <= Box.Max.X && Spot.Y >= Box.Min.Y && Spot.Y <= Box.Max.Y; });
+	});
+	if (!Spots.IsEmpty()) return false;
+	bNearSharp = true;
+	PlacePreview();
+	return true;
 }
 
 void AZoomiesGlobe::StopPreparing()
 {
 	Preview.Reset();
+	bNearSharp = false;
 	ACesiumCameraManager* Cameras = PreviewCameras.IsEmpty() ? nullptr : ACesiumCameraManager::GetDefaultCameraManager(this);
 	if (Cameras) for (const int32 One : PreviewCameras) Cameras->RemoveCamera(One);
 	PreviewCameras.Reset();
@@ -151,16 +178,15 @@ void AZoomiesGlobe::PlacePreview()
 	const FVector At = Earth->GeoToWorld(Lon, Lat, Height), Up = Earth->UpAt(At);
 	const FVector Ahead = (Earth->GeoToWorld(Lon, Lat + (Lat > 0.0 ? -0.01 : 0.01), Height) - At).GetSafeNormal();
 	// Almost straight down. Quite straight down has no right and left.
-	TArray<FCesiumCamera> Eyes{ FCesiumCamera(FVector2D(1280.0, 800.0), At, FRotationMatrix::MakeFromXZ(Ahead * 0.05 - Up, Ahead).Rotator(), 95.0) };
-	for (int32 Side = 0; Side < 4; ++Side)
+	TArray<FCesiumCamera> Eyes{ FCesiumCamera(FVector2D(1700.0, 1700.0), At, FRotationMatrix::MakeFromXZ(Ahead * 0.05 - Up, Ahead).Rotator(), 110.0) };
+	for (int32 Side = 0; bNearSharp && Side < 4; ++Side)
 	{
 		const FVector Way = Ahead.RotateAngleAxis(90.0 * Side, Up);
 		Eyes.Emplace(FVector2D(960.0, 600.0), At, FRotationMatrix::MakeFromXZ(Way - Up * 0.45, Up).Rotator(), 95.0);
 	}
-	const bool bNew = PreviewCameras.IsEmpty();
 	for (int32 Index = 0; Index < Eyes.Num(); ++Index)
 	{
-		if (bNew) PreviewCameras.Add(Cameras->AddCamera(Eyes[Index]));
+		if (Index >= PreviewCameras.Num()) PreviewCameras.Add(Cameras->AddCamera(Eyes[Index]));
 		else Cameras->UpdateCamera(PreviewCameras[Index], Eyes[Index]);
 	}
 }
