@@ -10,7 +10,7 @@ PLUGIN = Path(__file__).resolve().parents[2]
 FILES = [PLUGIN / "Content" / "Place" / f"{name}.zsm" for name in ("Small", "Trees", "Ground", "Homes")]
 WORDS = {"Small": "grass", "Trees": "tree", "Ground": "ground", "Homes": "house"}
 # The files with the models belong to the version: another place, and everything is made again.
-VERSION = "4-" + "-".join(str(file.stat().st_size) if file.exists() else "0" for file in FILES)
+VERSION = "5-" + "-".join(str(file.stat().st_size) if file.exists() else "0" for file in FILES)
 ART = PLUGIN / "Art"
 SCANS = PLUGIN.parent / "ZoomiesWorld" / "Art"
 EDIT = unreal.MaterialEditingLibrary
