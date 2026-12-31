@@ -13,11 +13,11 @@ Real hills and mountains for the whole Earth, without any key.
 
 `GetPhotoUrl()` has one photo for each tile of the ground, to level 15, made by `Core/Photos`: EOxCloudless for the whole Earth, USGS aerial photos over it in the United States from level 12, brought to the same colours so that no border shows. The haze is taken out, because the game's sky adds its own.
 
-From space the material also shows clouds (`Art/T_CloudsFromSpace.jpg`: NASA GIBS, VIIRS, one day of 2026, minus how bright the ground there usually is), fading in from 60 to 700 km and open around the landing place. `Art/T_Stars.png` holds the real stars of the Yale Bright Star Catalogue. `Tools/make_space.py` made both. `MPC_Space` tells the material where the middle of the Earth is; `AZoomiesGlobe::PlaceEarth` sets it whenever the origin moves.
-
 - The fourth number of a pixel says how much of it is water, from the street map. Water gets the colour of `M_Water` from ZoomiesWorld: change `SeaColour` and `InlandColour` in `Photos.h` together with it. Shoals keep their turquoise.
 - `Content/Python/ZoomiesTerrain_setup.py` makes `M_RealGround`, which draws the photo and lets the water move. Any other material would show the water as see-through.
 - `MatchPhoto` gives a photo of the homes the same colours, so that their tiles don't stand out.
+
+From space the material also shows clouds (`Art/T_CloudsFromSpace.jpg`: NASA GIBS, VIIRS, one day of 2026, minus how bright the ground there usually is), fading in from 60 to 700 km and open around the landing place. `Art/T_Stars.png` holds the real stars of the Yale Bright Star Catalogue. `Tools/make_space.py` made both. Where our homes have better ground, `MPC_Space` also holds the corners of up to 16 holes (`UZoomiesHoles` in the game's own code writes them), and the material leaves the ground out there. Don't go back to Cesium's polygon overlay: every change of it makes all of the ground wait, and the land blinks out. `MPC_Space` tells the material where the middle of the Earth is; `AZoomiesGlobe::PlaceEarth` sets it whenever the origin moves.
 
 ## Water
 

@@ -28,6 +28,7 @@
 #include "ZoomiesCoreLog.h"
 #include "ZoomiesEarth.h"
 #include "ZoomiesGround.h"
+#include "ZoomiesHoles.h"
 #include "ZoomiesPlaces.h"
 #include "ZoomiesSky.h"
 #include "ZoomiesStage.h"
@@ -170,6 +171,7 @@ void AZoomiesGlobe::FollowOrigin(const FTransform&)
 	Georeference->SetOriginLongitudeLatitudeHeight(FVector(Origin.Lon, Origin.Lat, Origin.Height));
 	PlacePreview();
 	PlaceEarth();
+	if (OwnHoles) Cut();
 }
 
 void AZoomiesGlobe::PlaceEarth()
@@ -222,7 +224,9 @@ void AZoomiesGlobe::ReloadGround()
 void AZoomiesGlobe::LoadGround()
 {
 	if (Ground) Ground->Destroy();
-	Cutter = nullptr; // it went with the ground
+	// They went with the ground.
+	Cutter = nullptr;
+	OwnHoles = nullptr;
 
 	const FString Key = bGoogleFailed ? FString() : GoogleKey::Load();
 	bGoogle = !Key.IsEmpty();
@@ -257,7 +261,12 @@ void AZoomiesGlobe::LoadGround()
 		Ground->MaximumCachedBytes = 512LL * 1024 * 1024;
 		Ground->SetTilesetSource(bReal ? ETilesetSource::FromUrl : ETilesetSource::FromEllipsoid);
 		if (bReal) Ground->SetUrl(Terrain->GetUrl());
-		if (Skin) Ground->SetMaterial(Skin);
+		if (Skin)
+		{
+			Ground->SetMaterial(Skin);
+			OwnHoles = NewObject<UZoomiesHoles>(Ground);
+			OwnHoles->RegisterComponent();
+		}
 	}
 	Ground->FinishSpawning(FTransform::Identity);
 	if (Skin) AddPhoto(Terrain->GetPhotoUrl(), 15);
@@ -382,9 +391,10 @@ void AZoomiesGlobe::FillIn(FIntPoint Tile)
 	if (Cuts.Remove(Tile)) CutSoon();
 }
 
-/** Every cut makes Cesium prepare its ground again, so tiles that come together share one. */
+/** In Cesium's way every cut makes it prepare its ground again, so tiles that come together share one. */
 void AZoomiesGlobe::CutSoon()
 {
+	if (OwnHoles) { Cut(); return; }
 	FTimerManager& Timers = GetWorldTimerManager();
 	if (!Timers.IsTimerActive(Cutting)) Timers.SetTimer(Cutting, this, &AZoomiesGlobe::Cut, 0.5f, false);
 }
@@ -396,20 +406,8 @@ void AZoomiesGlobe::Cut()
 	{
 		for (const FZoomiesClaim& Claim : Stage->GetClaims()) if (Claim.bGround && Claim.Corners.Num() > 2) Wanted.Add(Claim.Corners);
 	}
-	if (!Ground || (Cuts.IsEmpty() && Wanted.IsEmpty() && !Cutter)) return;
+	if (!Ground || (Cuts.IsEmpty() && Wanted.IsEmpty() && !Cutter && !OwnHoles)) return;
 	FZoomiesWork Doing(TEXT("cutting the globe"));
-	const bool bNew = !Cutter;
-	// Without a name: the last one may still be on its way out, and two of the same name stop Unreal.
-	if (bNew) Cutter = NewObject<UCesiumPolygonRasterOverlay>(Ground);
-	Cutter->Polygons.Reset();
-	for (ACesiumCartographicPolygon* Hole : Holes) if (IsValid(Hole)) Hole->Destroy();
-	Holes.Reset();
-	if (Cuts.IsEmpty() && Wanted.IsEmpty())
-	{
-		Cutter->DestroyComponent();
-		Cutter = nullptr;
-		return;
-	}
 
 	// Tiles in a column share one hole, because Cesium's tiles lie across the borders between them. Corners go
 	// north-west, north-east, south-east, south-west.
@@ -421,6 +419,24 @@ void AZoomiesGlobe::Cut()
 		const TArray<FVector2D>& Bottom = Cuts[Last];
 		const double West = Top[0].X - Margin, East = Top[1].X + Margin, North = Top[0].Y + Margin, South = Bottom[2].Y - Margin;
 		Wanted.Add({ { West, North }, { East, North }, { East, South }, { West, South } });
+	}
+	if (OwnHoles)
+	{
+		OwnHoles->Set(Wanted, *Earth);
+		return;
+	}
+
+	const bool bNew = !Cutter;
+	// Without a name: the last one may still be on its way out, and two of the same name stop Unreal.
+	if (bNew) Cutter = NewObject<UCesiumPolygonRasterOverlay>(Ground);
+	Cutter->Polygons.Reset();
+	for (ACesiumCartographicPolygon* Hole : Holes) if (IsValid(Hole)) Hole->Destroy();
+	Holes.Reset();
+	if (Wanted.IsEmpty())
+	{
+		Cutter->DestroyComponent();
+		Cutter = nullptr;
+		return;
 	}
 	for (const TArray<FVector2D>& Corners : Wanted)
 	{

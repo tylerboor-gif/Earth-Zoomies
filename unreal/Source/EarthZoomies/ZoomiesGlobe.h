@@ -14,6 +14,7 @@ class APostProcessVolume;
 class AStaticMeshActor;
 class UCesiumPolygonRasterOverlay;
 class UZoomiesEarth;
+class UZoomiesHoles;
 class UZoomiesPlaces;
 struct FCesium3DTilesetLoadFailureDetails;
 
@@ -107,6 +108,9 @@ private:
 	UPROPERTY() TObjectPtr<UZoomiesPlaces> Places;
 	/** Each tile of ZoomiesWorld that lies ready, with its corners. */
 	TMap<FIntPoint, TArray<FVector2D>> Cuts;
+	/** For ZoomiesTerrain's ground. */
+	UPROPERTY() TObjectPtr<UZoomiesHoles> OwnHoles;
+	/** For any other, Cesium's way. */
 	UPROPERTY() TArray<TObjectPtr<ACesiumCartographicPolygon>> Holes;
 	UPROPERTY() TObjectPtr<UCesiumPolygonRasterOverlay> Cutter;
 

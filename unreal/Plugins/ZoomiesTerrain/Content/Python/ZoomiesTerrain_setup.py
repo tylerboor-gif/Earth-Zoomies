@@ -4,7 +4,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 6
+VERSION = 7
 HOME = "/ZoomiesTerrain/Materials"
 NAME = "M_RealGround"
 EDIT = unreal.MaterialEditingLibrary
@@ -139,17 +139,43 @@ def texture(name, kind, squeeze):
     return found
 
 
+# Where our homes have ground of their own, this one has holes. AZoomiesGlobe's UZoomiesHoles writes their corners, clockwise.
+HOLES = 16
+HOLE = """
+if (Place.x < All.x || Place.y < All.y || Place.x > All.z || Place.y > All.w || abs(Place.z) > 3000000.0f) return 1.0f;
+float4 First[%d] = { %s };
+float4 Second[%d] = { %s };
+[loop] for (int I = 0; I < int(Count.x + 0.5f); I++)
+{
+    float2 C[4] = { First[I].xy, First[I].zw, Second[I].xy, Second[I].zw };
+    bool Inside = true;
+    for (int K = 0; K < 4; K++)
+    {
+        float2 Way = C[(K + 1) %% 4] - C[K], To = Place.xy - C[K];
+        Inside = Inside && Way.x * To.y - Way.y * To.x >= 0.0f;
+    }
+    if (Inside) return 0.0f;
+}
+return 1.0f;
+""" % (HOLES, ", ".join(f"A{i}" for i in range(HOLES)), HOLES, ", ".join(f"B{i}" for i in range(HOLES)))
+
+
 def space():
-    """Where the Earth lies in the world, for the materials. AZoomiesGlobe writes it."""
+    """Where the Earth lies in the world and where it has holes, for the materials. AZoomiesGlobe writes it."""
     path = f"{HOME}/MPC_Space"
     if unreal.EditorAssetLibrary.does_asset_exist(path):
-        return unreal.load_asset(path)
-    made = unreal.AssetToolsHelpers.get_asset_tools().create_asset("MPC_Space", HOME, unreal.MaterialParameterCollection, unreal.MaterialParameterCollectionFactoryNew())
+        made = unreal.load_asset(path)
+    else:
+        made = unreal.AssetToolsHelpers.get_asset_tools().create_asset("MPC_Space", HOME, unreal.MaterialParameterCollection, unreal.MaterialParameterCollectionFactoryNew())
     if not made:
         raise RuntimeError("MPC_Space could not be made")
     # For a place at latitude and longitude 0, until the globe knows better.
+    wanted = [("AxisX", (0, 0, 1)), ("AxisY", (1, 0, 0)), ("AxisZ", (0, -1, 0)), ("Middle", (0, 0, -637100000)), ("HoleCount", (0, 0, 0)), ("HoleAll", (0, 0, 0))]
+    wanted += [(f"Hole{side}{index}", (0, 0, 0)) for side in "AB" for index in range(HOLES)]
+    if len(made.get_editor_property("vector_parameters")) == len(wanted):
+        return made
     numbers = []
-    for name, value in (("AxisX", (0, 0, 1)), ("AxisY", (1, 0, 0)), ("AxisZ", (0, -1, 0)), ("Middle", (0, 0, -637100000))):
+    for name, value in wanted:
         one = unreal.CollectionVectorParameter()
         one.set_editor_property("parameter_name", name)
         one.set_editor_property("default_value", unreal.LinearColor(*value, 0))
@@ -246,7 +272,6 @@ def ground(collection, clouds):
 
     corners = [node(made, unreal.MaterialExpressionTextureCoordinate, -1500, -400 + index * 100, coordinate_index=index) for index in range(3)]
     photo = picture(made, 0, "Overlay0", corners)
-    hole = picture(made, 700, "Clipping", corners)
     short = near(made, unreal.MaterialExpressionWorldPosition, 300)
     seen = near(made, unreal.MaterialExpressionCameraPositionWS, 600)
     up = node(made, unreal.MaterialExpressionVertexNormalWS, -900, 400)
@@ -263,8 +288,10 @@ def ground(collection, clouds):
     fill(veiled, "Normal", P.MP_NORMAL)
     fill(veiled, "Roughness", P.MP_ROUGHNESS)
     fill(veiled, "Shine", P.MP_SPECULAR)
-    left = node(made, unreal.MaterialExpressionOneMinus, -400, 700)
-    join(hole, "R", left, "")
+    def number(name, y):
+        return node(made, unreal.MaterialExpressionCollectionParameter, -900, y, collection=collection, parameter_name=name), ""
+    corner = {f"{side}{index}": number(f"Hole{side}{index}", 2000 + 100 * index + (1700 if side == "B" else 0)) for side in "AB" for index in range(HOLES)}
+    left = custom(made, 700, HOLE, one, {"Place": (short, ""), "Count": number("HoleCount", 1800), "All": number("HoleAll", 1900), **corner})
     fill(left, "", P.MP_OPACITY_MASK)
     zoomies_runner.compile_material(made)
     unreal.EditorAssetLibrary.save_loaded_asset(made)
