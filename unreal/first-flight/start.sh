@@ -86,7 +86,7 @@ write_report() { # where it stopped, and "short" to leave out what takes long to
 		echo "Unreal: $engine"
 		echo "it may run the homes' script fast: $(codesign -d --entitlements - "$engine/Engine/Binaries/Mac/UnrealEditor.app" 2>&1 | grep -oE 'allow-jit|allow-unsigned-executable-memory' | sort -u | tr '\n' ' ')"
 		df -h "$HOME" 2>&1 | tail -1
-		for log in "$logs"/build.txt "$logs"/make*.txt "$logs"/game*.txt; do
+		for log in "$logs"/build.txt "$logs"/worker.txt "$logs"/make*.txt "$logs"/game*.txt; do
 			[ -f "$log" ] || continue
 			name=$(basename "$log" .txt)
 			echo; echo "===== $name: what went wrong"
@@ -230,7 +230,7 @@ if [ "$from" != "$home" ]; then
 fi
 add_wonders
 mkdir -p "$logs"
-rm -f "$logs"/build.txt "$logs"/make*.txt
+rm -f "$logs"/build.txt "$logs"/worker.txt "$logs"/make*.txt
 date > "$home/Saved/began.txt"
 caffeinate -i -w $$ 2>/dev/null &
 
@@ -240,6 +240,11 @@ long build '\[[0-9]+/[0-9]+\] .*' "$engine/Engine/Build/BatchFiles/Mac/Build.sh"
 	&& grep -qaE 'Result: Succeeded|Target is up to date' "$logs/build.txt" \
 	|| failed "building" "the build failed."
 built_from > "$home/Saved/built.txt"
+# The homes are made by a small program beside the game, because Unreal's editor may not run their script at full speed.
+# Without it the game makes them itself, slowly.
+worker=$home/Plugins/ZoomiesWorld/Worker/build.sh
+[ ! -f "$worker" ] || long worker '.*' bash "$worker" "$home/Plugins/ZoomiesWorld/Binaries/Mac/ZoomiesPlaceWorker" \
+	|| say "        The program that makes the homes couldn't be built. The game makes them itself, which takes longer."
 
 # ---- An app to double-click from now on. Made here on this Mac, so macOS has nothing to ask.
 app="/Applications/Earth Zoomies Unreal.app"
