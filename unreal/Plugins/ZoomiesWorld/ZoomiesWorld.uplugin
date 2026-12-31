@@ -12,6 +12,7 @@
 	],
 	"Plugins": [
 		{ "Name": "ZoomiesCore", "Enabled": true },
-		{ "Name": "ZoomiesLaser", "Enabled": true }
+		{ "Name": "ZoomiesLaser", "Enabled": true },
+		{ "Name": "ZoomiesTerrain", "Enabled": true }
 	]
 }

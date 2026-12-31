@@ -115,6 +115,9 @@ private:
 
 	struct FPrepared;
 
+	/** Makes a texture of a photograph and hands it out. */
+	void Print(std::shared_ptr<const std::vector<uint8_t>> Pixels, int32 Size);
+
 	UStaticMeshComponent* Show(const TSharedRef<FPrepared>& Ready);
 	void PrepareLater(TSharedRef<ZoomiesPlace::FPlace> From, const ZoomiesPlace::FMeshView& Mesh, int32 Block, int32 Building, ELevel Level, bool bSolid);
 	void Choose(FBlock& Block);
@@ -148,7 +151,7 @@ private:
 	TObjectPtr<UTexture2D> Photo;
 	UPROPERTY(Transient)
 	TMap<FName, TObjectPtr<UMaterialInstanceDynamic>> Painted;
-	int32 PhotoSize = 0, AskedPhoto = 0, Left = 0, All = 0;
+	int32 Printed = 0, PhotoSize = 0, AskedPhoto = 0, Left = 0, All = 0;
 	double Opened = 0.0;
 	TMap<uint64, int32> ByKey;
 	TMap<int32, FNear> Near;

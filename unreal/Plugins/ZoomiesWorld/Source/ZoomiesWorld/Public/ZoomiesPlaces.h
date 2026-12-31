@@ -45,6 +45,9 @@ public:
 
 private:
 	void StartBuilder(bool bApart);
+	void SendClaims();
+	void OnClaims();
+	void LetGoOfAll();
 	void LookAround();
 	void Want(const FIntPoint& Tile);
 	void BuildKinds();
@@ -75,5 +78,6 @@ private:
 	double NextMeasure = 0.0;
 	double PreparedUntil = 0.0;
 	FVector2D Prepared = FVector2D::ZeroVector;
-	FDelegateHandle Moved;
+	FDelegateHandle Moved, Claimed;
+	bool bToldClaims = false;
 };
