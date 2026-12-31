@@ -314,6 +314,9 @@ part_of() { # a log of the game
 		esac
 	done
 }
+was_leaving() { # a log of the game: the player had quit already, and only then something broke. Nothing to open again for
+	LC_ALL=C awk '/=== Critical error|appError called|Earth Zoomies: stopped in/ { exit } /Engine exit requested/ { quit = 1; exit } END { exit !quit }' "$1"
+}
 called() { # a part, in words
 	case $1 in
 		Flyer) echo "the look of the flyer" ;; Laser) echo "the laser" ;; FlightSound) echo "the sound of flying" ;; Music) echo "the music" ;;
@@ -329,6 +332,7 @@ while :; do
 	lasted=$(( $(date +%s) - opened ))
 	broke=; ! grep -aqE '=== Critical error|appError called|Earth Zoomies: stopped in' "$logs/game$try.txt" || broke=yes
 	case $code in 132|133|134|138|139) broke=yes ;; esac
+	if [ -n "$broke" ] && was_leaving "$logs/game$try.txt"; then echo "Earth Zoomies: broke on the way out, code $code" >> "$logs/game$try.txt"; broke= code=0; fi
 	if [ -z "$broke" ] && [ $code -eq 0 ] && [ $lasted -ge 20 ]; then break; fi
 	part=$(part_of "$logs/game$try.txt")
 	case " $without " in *" -No$part "*) part= ;; esac

@@ -1,6 +1,11 @@
 #include "ZoomiesCoreLog.h"
 
+#include "Async/Async.h"
+#include "AudioDevice.h"
+#include "AudioThread.h"
+#include "Engine/Engine.h"
 #include "Misc/CoreDelegates.h"
+#include "Misc/QueuedThreadPool.h"
 #include "Modules/ModuleManager.h"
 
 #if PLATFORM_MAC
@@ -49,10 +54,28 @@ static void NameWhereItStopped()
 }
 #endif
 
+/**
+ * Unreal 5.9 stops with an error on leaving when a piece of music still waits for a thread to read it: it takes the piece
+ * out of the queue and goes on counting it (FAudioChunkCache, NumberOfLoadsInFlight). So here all sound ends, and the queue
+ * moves on until those pieces have begun, which Unreal waits for correctly.
+ */
+static void LetSoundFinish()
+{
+	FAudioDeviceHandle Device = GEngine ? GEngine->GetMainAudioDevice() : FAudioDeviceHandle();
+	if (!Device || !GThreadPool) return;
+	Device->StopAllSounds(true);
+	FAudioCommandFence Said;
+	Said.BeginFence();
+	Said.Wait();
+	// The least urgent work begins last.
+	AsyncPool(*GThreadPool, [] {}, nullptr, EQueuedWorkPriority::Lowest).WaitFor(FTimespan::FromSeconds(2.0));
+}
+
 class FZoomiesCoreModule : public FDefaultModuleImpl
 {
 	virtual void StartupModule() override
 	{
+		FCoreDelegates::OnEnginePreExit.AddStatic(&LetSoundFinish);
 #if PLATFORM_MAC
 		FCoreDelegates::OnHandleSystemError.AddStatic(&NameWhereItStopped);
 #endif

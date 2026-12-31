@@ -35,7 +35,7 @@ FLYING
    Esc or P            pause: settings, keys, places, Google key, quit
 
 THE TEST AREA
-One square kilometre of a real suburb in Kentucky, as fine as we can make it today. Choose "Chilesburg, Kentucky" on the first screen, or press T
+About 0.4 square miles of a real suburb in Kentucky, as fine as we can make it today. Choose "Chilesburg, Kentucky" on the first screen, or press T
 in flight. It shows what the rest of the planet could look like. Your Mac makes its 727 houses once, before the first start, and that takes a while.
 
 WHAT WOULD HELP MOST
