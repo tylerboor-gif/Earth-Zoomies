@@ -4,7 +4,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 2
+VERSION = 3
 HOME = "/ZoomiesSky/Clouds"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -29,7 +29,7 @@ BODY = """
 CUT = SIZES + """
 float2 Moved = Place.xy * 0.01f + Shift.xy;
 float3 At = float3(Moved, 0.0f);
-float Up = Parameters.CloudSampleNormAltitudeInLayer;
+float Up = MaterialExpressionCloudSampleNormAltitudeInLayer(Parameters);
 if (Up <= 0.0f || Up >= 1.0f || Presence <= 0.0f) return float4(0.0f, 0.0f, 0.0f, 0.0f);
 """ + BODY + """
 return float4(Body, Inside, Broad.g, Much);
@@ -38,7 +38,7 @@ return float4(Body, Inside, Broad.g, Much);
 # would trace a big shadow map for the clouds alone. Units: metres, lux, and candelas a square metre.
 LIGHT = SIZES + """
 Glow = float3(0.0f, 0.0f, 0.0f);
-float3 From = float3(Place.xy * 0.01f + Shift.xy, Parameters.CloudSampleAltitudeInLayer * 0.01f);
+float3 From = float3(Place.xy * 0.01f + Shift.xy, MaterialExpressionCloudSampleAltitudeInLayer(Parameters) * 0.01f);
 float Range = length(Parameters.WorldPosition_CamRelative) * 0.01f;
 float There = Presence * (1.0f - smoothstep(Far * 0.55f, Far, Range));
 float Mip = log2(max(Range * 0.004f / (Billow / 128.0f), 1.0f));

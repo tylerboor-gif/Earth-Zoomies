@@ -174,7 +174,7 @@ running() { ps -axo command 2>/dev/null | grep -v grep | grep -q "MacOS/UnrealEd
 
 # What was built from which package and with which Unreal, and what the setup scripts were made from.
 built_from() { cat "$home/package.txt" "$engine/Engine/Build/Build.version" | cksum; }
-made_from() { (cd "$home/Plugins" && cat Zoomies*/Content/Python/*_setup.py; find Zoomies*/Art -type f -exec wc -c {} + 2>/dev/null | sort) | cksum; }
+made_from() { (cd "$home/Plugins" && cat Zoomies*/Content/Python/*_setup.py; find Zoomies*/Art Zoomies*/Content/Place/*.zsm -type f -exec wc -c {} + 2>/dev/null | sort) | cksum; }
 built() { [ "$(built_from)" = "$(cat "$home/Saved/built.txt" 2>/dev/null)" ]; }
 made() { [ "$(made_from)" = "$(cat "$home/Saved/made.txt" 2>/dev/null)" ]; }
 
@@ -259,7 +259,7 @@ fi
 
 # ---- Materials, the flyer, music. When Unreal stops in one of them, the others are still made.
 if ! made || [ -s "$home/Saved/missing.txt" ]; then
-	say "2 of 3  Making the flyer, the materials and the music. Unreal compiles thousands of shaders here, so this can take" "        many minutes the first time."
+	say "2 of 3  Making the flyer, the materials, the music and the test area. Unreal compiles thousands of shaders here, so this can take" "        many minutes the first time."
 	# Unreal needs the graphics chip to compile a material. If that is what it can't do, the game compiles them itself later.
 	skip= try=1 draw=-AllowCommandletRendering
 	while :; do
@@ -284,7 +284,7 @@ if ! made || [ -s "$home/Saved/missing.txt" ]; then
 		say "        Some parts couldn't be made: $missing" "        The game opens without them, and the file for me will say why."
 	fi
 else
-	say "2 of 3  The flyer, the materials and the music are made already."
+	say "2 of 3  The flyer, the materials, the music and the test area are made already."
 fi
 fi
 

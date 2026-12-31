@@ -15,7 +15,9 @@ import { Packer, addMesh, addPieces, keyOf } from './pack.js'
 import { namesOf } from './signs.js'
 import { fillSeas, readSeas } from './seas.js'
 import { waterOf } from './water.js'
+import { skylineOf } from './skyline.js'
 import { stepBack } from './twins.js'
+import { pathsOf } from './paths.js'
 
 // Builds street tiles and keeps them, so that a building near the player can be asked for in full. Several of these run
 // side by side, and builder.js shares the tiles out among them.
@@ -32,17 +34,17 @@ const streetsOf = async (x, y) => {
 }
 
 /** Metres above the sea in one tile of the elevation map, 256 by 256. */
-function heightsOf(x, y) {
-  const wide = 2 ** ZOOM, key = `${(x % wide + wide) % wide}/${y}`
+function heightsOf(x, y, zoom = ZOOM) {
+  const wide = 2 ** zoom, key = `${zoom}/${(x % wide + wide) % wide}/${y}`
   if (!heights.has(key)) {
     if (heights.size > 40) heights.delete(heights.keys().next().value)
-    heights.set(key, load(`${HEIGHTS}/${ZOOM}/${key}.png`).then(response => response?.blob()).then(createImageBitmap).then(async ({ data }) => {
+    heights.set(key, load(`${HEIGHTS}/${key}.png`).then(response => response?.blob()).then(createImageBitmap).then(async ({ data }) => {
       const result = new Float32Array(65536)
       for (let i = 0; i < 65536; i++) result[i] = data[i * 4] * 256 + data[i * 4 + 1] + data[i * 4 + 2] / 256 - 32768
-      levelTile(result, ZOOM, (x % wide + wide) % wide, y)
+      levelTile(result, zoom, (x % wide + wide) % wide, y)
       seas ??= load('game://seas.bin').then(response => response.arrayBuffer()).then(readSeas).catch(error => console.warn('No map of the seas, so their beds show.', String(error)))
       const floor = await seas
-      if (floor) fillSeas(result, floor, ZOOM, (x % wide + wide) % wide, y)
+      if (floor) fillSeas(result, floor, zoom, (x % wide + wide) % wide, y)
       return result
     }).catch(error => { heights.delete(key); throw error }))
   }
@@ -189,7 +191,18 @@ function wiresOf(lines) {
   return skin.finish()
 }
 
-async function tile({ x, y, refinements, only }) {
+/** Only the tall buildings of a tile, for the horizon. Their ground may be coarse, so that a whole city needs few downloads. */
+async function skyline({ x, y }) {
+  const lat = latOf(y + .5), lon = (x + .5) / 2 ** ZOOM * 360 - 180, wide = 40075016.686 * Math.cos(lat * Math.PI / 180) / 2 ** ZOOM, deep = wide * (latOf(y) - latOf(y + 1)) / (360 / 2 ** ZOOM) / Math.cos(lat * Math.PI / 180)
+  const less = 3, [streets, heights] = await Promise.all([streetsOf(x, y), heightsOf(x >> less, y >> less, ZOOM - less)])
+  const at = (value, tile) => Math.max(0, Math.min(255, Math.floor((value + (tile & (1 << less) - 1)) * 256 / (1 << less))))
+  const { count, mesh } = skylineOf(streets, (u, v) => heights[at(v, y) * 256 + at(u, x)], wide, deep, claimed({ x, y, wide, deep })), packer = new Packer()
+  packer.add('PLAC', new Int32Array([x, y, ZOOM, 0]), new Float64Array([lat, lon, wide, deep]))
+  if (count) addMesh(packer, 'FAR_', [0, 0], mesh)
+  return { bytes: packer.finish(), found: count }
+}
+
+async function tile({ x, y, refinements, only, walks }) {
   const began = performance.now(), lat = latOf(y + .5), lon = (x + .5) / 2 ** ZOOM * 360 - 180
   const old = kept.get(`${x}/${y}`)
   const source = old?.source ?? await (async () => {
@@ -251,6 +264,7 @@ async function tile({ x, y, refinements, only }) {
     const { mesh, ranges } = merge(skins)
     addMesh(packer, 'FAR_', [block, 0], mesh, ranges)
   })
+  if (only && walks?.length) addMesh(packer, 'ROAD', [2, 0], without(pathsOf(walks, source.grid, SIZE, made.wide, north), taken))
   if (!only) {
     const wires = [], street = skinOf(mesh, mesh.ranges.at(-1), FULL, wires), drives = merge(drawn.flat().map(({ skin }) => ({ skin: skin.paving, index: 0 })))
     addMesh(packer, 'ROAD', [0, 0], without(street.paving, taken))
@@ -323,20 +337,20 @@ async function landscape({ x, y }) {
 }
 
 /** A tile again, with the roofs that a laser scan has measured, or the garages where the photograph shows a drive. Only the blocks that they change. */
-async function improve({ x, y, surveys = {}, drives = {} }) {
+async function improve({ x, y, surveys = {}, drives = {}, walks = [] }) {
   const old = await keptTile(x, y), only = new Set()
   if (!old) return { gone: true }
   // Drives come from the aerial photograph, across and down the tile.
   const { lat, lon, wide } = old.made, metres = degreeMetres(lat)
   const yards = Object.fromEntries(Object.entries(drives).map(([id, [u, v, width]]) => [id, { width, lat: lat + (.5 - v) * old.mesh.deep / metres.north, lon: lon + (u - .5) * wide / metres.east }]))
   for (const [block, list] of old.blocks.entries()) if (list.some(({ range }) => surveys[range.building.key] || drives[range.building.key])) only.add(block)
-  if (!only.size) return { gone: true }
+  if (!only.size && !walks.length) return { gone: true }
   const refinements = { ...old.refinements, surveys: { ...old.refinements?.surveys, ...surveys }, yards: { ...old.refinements?.yards, ...yards } }
-  return { measured: Object.keys(surveys).length, ...await tile({ x, y, refinements, only }) }
+  return { measured: Object.keys(surveys).length, ...await tile({ x, y, refinements, only, walks }) }
 }
 
 const WORK = {
-  tile, middle, near, homes, landscape, improve,
+  tile, skyline, middle, near, homes, landscape, improve,
   claims: ({ list }) => {
     setClaims(list)
     kept.clear()

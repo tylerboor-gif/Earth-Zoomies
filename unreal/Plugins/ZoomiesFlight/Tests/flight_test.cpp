@@ -461,6 +461,19 @@ static void sameAtAnyFrameRate() {
   for (i = 0; i < 3; ++i) { const double off = length(end[i] - end[3]); std::printf("  12 s of flying ends %.2f m from the 120 fps run\n", off); EXPECT(off < 8, "frame rate changes the flight"); }
 }
 
+/** The landing is played by somebody who stands upright, so nothing of the fall may be left in how he lies. */
+static void landsUpright() {
+  double worst = 0; int seen = 0;
+  const auto watch = [&](Run& r) { return [&] {
+    const Pose& p = r.him.pose();
+    if (r.him.mode() == Mode::HeroLanding) { ++seen; worst = std::max({worst, std::fabs(p.flat), std::fabs(p.climb), std::fabs(p.bank), std::fabs(p.belly)}); }
+    return false; }; };
+  Run a; a.him.startDrop({0, 0, 1500}, {1, 0, 0}); a.go(16, watch(a));
+  Run b; hovering(b, 120); b.in.heroLanding = true; b.go(8, watch(b));
+  std::printf("  lands upright: %d frames of landing, at most %.2f off\n", seen, worst);
+  EXPECT(seen > 100 && worst < 1e-9, "he lies down in the landing");
+}
+
 static void camera() {
   Run r; r.him.startDrop({0, 0, 1500}, {1, 0, 0}); ChaseCamera cam; Vec was; double widest = 0, jump = 0; bool first = true;
   const auto watch = [&] {
@@ -537,7 +550,7 @@ int main() {
       {"Speeds", speeds}, {"Hover, brake, glide", hoverAndBrake}, {"Turning", turning}, {"Thin air", thinAir}, {"Diving", diving},
       {"Opening fall and parachute", openingDrop}, {"Superhero landings", heroLandings}, {"Through his own eyes", ownEyes}, {"Between two places", travelling}, {"Skydiving", skydiving}, {"Walls", walls}, {"Going on after a crash", goesOnAfterwards}, {"Things that move and break", thingsThatMove}, {"On foot", onFoot},
       {"Landings", landings}, {"Water", water}, {"Upgrades", upgrades}, {"Round the globe", roundTheGlobe}, {"Moving the origin", movingTheOrigin},
-      {"Booms", booms}, {"Frame rate", sameAtAnyFrameRate}, {"Camera", camera}, {"Late ground", lateGround}, {"Abuse", abuse}};
+      {"Booms", booms}, {"Frame rate", sameAtAnyFrameRate}, {"Lands upright", landsUpright}, {"Camera", camera}, {"Late ground", lateGround}, {"Abuse", abuse}};
   for (const auto& [name, test] : tests) { std::printf("%s\n", name); test(); }
   std::printf(failures ? "\n%d checks FAILED\n" : "\nAll checks passed\n", failures);
   return failures ? 1 : 0;

@@ -162,7 +162,7 @@ private:
 	TArray<FThicket> Thickets;
 	/** Blocks whose trunks should change, the nearest first. */
 	TArray<int32> Hardening;
-	bool bReported = true, bThin = false;
+	bool bReported = true, bThin = false, bWalked = false;
 	/** Where each tree stands in the tile. A tree keeps its key when a laser scan corrects its height. */
 	TMap<uint64, FTransform> Trees;
 	TMap<uint64, FTransform> Saplings;

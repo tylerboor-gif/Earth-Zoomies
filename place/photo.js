@@ -141,9 +141,9 @@ async function archive(x, y, land) {
     }
   }))
   if (!found) throw new Error('The archive has no photograph of this tile.')
-  const began = performance.now(), { done, drives } = land ? clearYards({ size, pixels }, alive >= found ? near : undefined, land) : {}
+  const began = performance.now(), { done, drives, walks } = land ? clearYards({ size, pixels }, alive >= found ? near : undefined, land) : {}
   if (land) console.log(`Yards of ${x}/${y}: ${done} of 4 parts and ${Object.keys(drives).length} drives in ${Math.round(performance.now() - began)} ms, ${alive} of ${found} pictures with infrared.`)
-  return { size, pixels, share: base.share, drives }
+  return { size, pixels, share: base.share, drives, walks }
 }
 
 // The coarse sheets of the last tiles, since trees are read from them, and again after a laser scan.
@@ -169,8 +169,8 @@ self.onmessage = async ({ data: { id, op, x, y, zoom, ...job } }) => {
       return self.postMessage({ id, op, x, y, ...await trees({ x, y, ...job }, sheet, sheet.share > .9) })
     }
     const source = photoSource(latOf(y + .5), lonOf(x + .5)), american = source?.id === 'us'
-    const { size, pixels, share, drives } = zoom < 18 ? await sheetOf(x, y, zoom) : american ? await archive(x, y, job.land) : await survey(source, x, y, source ? zoom : ZOOM)
-    self.postMessage({ id, op, x, y, zoom, size, share, pixels, drives })
+    const { size, pixels, share, drives, walks } = zoom < 18 ? await sheetOf(x, y, zoom) : american ? await archive(x, y, job.land) : await survey(source, x, y, source ? zoom : ZOOM)
+    self.postMessage({ id, op, x, y, zoom, size, share, pixels, drives, walks })
   } catch (error) {
     self.postMessage({ id, op, x, y, zoom, error: error.message })
   }
