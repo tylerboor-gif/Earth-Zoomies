@@ -58,7 +58,7 @@ CameraShot EyeCamera::frame(const Flight& flight, double dt, double motion) {
   roll_ += (0.6 * pose.bank * motion - roll_) * closing(5, dt);
 
   // Where his head is, however he lies in the air. Bent back a little, or lying flat he would look into his own chest.
-  const double tip = flight.openingFall() ? 0 : pose.tip() * (1 - flight.inside());
+  const double tip = flight.openingFall() ? 0 : pose.tip();
   const Vec head = up * std::cos(tip) + pose.facing * std::sin(tip);
 
   CameraShot shot;
@@ -96,7 +96,11 @@ CameraShot Views::frame(const Flight& flight, double dt, double motion) {
   const double share = ramp(inside, 0, 1);
   CameraShot shot;
   shot.pivot = out.pivot + (in.pivot - out.pivot) * share;
-  shot.eye = out.eye + (in.eye - out.eye) * share;
+  // The straight way into his eyes leads through his boots and his back. So it goes over him, past his head, and
+  // comes back into his eyes from the front, with all of him behind the camera.
+  const Vec before = in.eye + in.look * 0.8;
+  shot.eye = out.eye + (before - out.eye) * ramp(share, 0, 0.8) + (in.eye - before) * ramp(share, 0.8, 1);
+  shot.eye += unit(flatten(out.up, in.look), out.up) * (1.4 * ramp(share, 0, 0.3) * (1 - ramp(dot(shot.eye - in.eye, in.look), 0.05, 0.75)) * (1 - ramp(share, 0.8, 0.85)));
   shot.look = unit(out.look + (in.look - out.look) * share, in.look);
   shot.up = unit(flatten(out.up + (in.up - out.up) * share, shot.look), in.up);
   shot.view = lerp(out.view, in.view, share);
