@@ -24,6 +24,7 @@
 #include "UObject/UObjectGlobals.h"
 #include "Widgets/Text/STextBlock.h"
 #include "ZoomiesCoreLog.h"
+#include "ZoomiesStage.h"
 #include "ZoomiesWork.h"
 
 #define LOCTEXT_NAMESPACE "ZoomiesPace"
@@ -87,9 +88,10 @@ namespace
 
 	/** Something else to try behind the menu, to learn what it costs on this computer. bSlow: Unreal has to rebuild things for it. */
 	struct FTrial { const TCHAR* Name; TArray<TPair<const TCHAR*, float>> Settings; bool bSlow; };
-	const TArray<FTrial>& Trials()
+	/** bFinished: where Lumen and virtual shadow maps are on, the question is what they cost, and not what they would. */
+	TArray<FTrial> Trials(bool bFinished)
 	{
-		static const TArray<FTrial> All =
+		TArray<FTrial> All =
 		{
 			{ TEXT("half as wide"), { { TEXT("r.DynamicRes.TestScreenPercentage"), 50.f } }, false },
 			{ TEXT("best smoothing"), { { TEXT("r.TSR.History.ScreenPercentage"), 200.f }, { TEXT("r.TSR.History.UpdateQuality"), 3.f } }, false },
@@ -97,10 +99,20 @@ namespace
 			{ TEXT("Unreal's older smoothing"), { { TEXT("r.AntiAliasingMethod"), 2.f } }, false },
 			{ TEXT("no shadows from the sun"), { { TEXT("r.ShadowQuality"), 0.f } }, false },
 			{ TEXT("no trees, cars or street things"), { { TEXT("ShowFlag.InstancedStaticMeshes"), 0.f } }, false },
+		};
+		if (bFinished) All.Append(
+		{
+			{ TEXT("Nanite coarser by half"), { { TEXT("r.Nanite.MaxPixelsPerEdge"), 2.f } }, false },
+			{ TEXT("without Lumen"), { { TEXT("r.Lumen.DiffuseIndirect.Allow"), 0.f }, { TEXT("r.Lumen.Reflections.Allow"), 0.f } }, true },
+			{ TEXT("with a simpler Lumen"), { { TEXT("r.Lumen.FinalGatherMethod"), 0.f } }, true },
+			{ TEXT("with ordinary shadow maps"), { { TEXT("r.Shadow.Virtual.Enable"), 0.f } }, true },
+		});
+		else All.Append(
+		{
 			{ TEXT("trees lighter by half"), { { TEXT("foliage.LODDistanceScale"), .4f } }, true },
 			{ TEXT("with Lumen"), { { TEXT("r.Lumen.DiffuseIndirect.Allow"), 1.f }, { TEXT("r.Lumen.Reflections.Allow"), 1.f } }, true },
 			{ TEXT("with virtual shadow maps"), { { TEXT("r.Shadow.Virtual.Enable"), 1.f } }, true },
-		};
+		});
 		return All;
 	}
 }
@@ -109,6 +121,9 @@ struct FZoomiesPaceInner
 {
 	FPaceJudge Judge{ PaceLooks::All().Num() };
 	bool bWonder = false;
+	/** Claims whose land is made of finished models, and whether he set off for one of them. */
+	TSet<FName> Finished;
+	bool bFinished = false;
 	bool bDeparted = false;
 
 	EZoomiesPicture Wish = EZoomiesPicture::Automatic;
@@ -146,7 +161,8 @@ struct FZoomiesPaceInner
 	/** In Flown. */
 	double RecordedUntil = 0;
 
-	/** The trial that runs. -1: the picture as it is, before the first. */
+	TArray<FTrial> Trials;
+	/** The one that runs. -1: the picture as it is, before the first. */
 	int32 Trial = -1;
 	bool bComparing = false;
 	/** What the trial has changed, as it was before. */
@@ -280,6 +296,16 @@ void UZoomiesPace::EndFlight()
 	GConfig->Flush(false, GGameUserSettingsIni);
 }
 
+void UZoomiesPace::AddFinished(FName Claim)
+{
+	if (Inner) Inner->Finished.Add(Claim);
+}
+
+bool UZoomiesPace::IsFinished() const
+{
+	return Inner->bWonder || Inner->bFinished;
+}
+
 void UZoomiesPace::Hold()
 {
 	if (Inner->Wish == EZoomiesPicture::Automatic) Inner->Judge.Release();
@@ -312,8 +338,8 @@ FText UZoomiesPace::GetLook() const
 /** Makes the picture what the look says. bAll: also what stops everything for a moment. */
 void UZoomiesPace::Show(bool bAll)
 {
-	PaceLooks::Apply(Look(), Inner->bWonder, bAll);
-	if (Inner->bWonder) PaceLooks::Set(TEXT("r.Shadow.DistanceScale"), 1);
+	PaceLooks::Apply(Look(), IsFinished(), bAll);
+	if (IsFinished()) PaceLooks::Set(TEXT("r.Shadow.DistanceScale"), 1);
 	Inner->Least = 0;
 	FitWindow();
 }
@@ -349,6 +375,9 @@ void UZoomiesPace::Depart()
 	Inner->bCompiled = false;
 	Inner->bWonder = false;
 	Inner->bDeparted = true;
+	const UZoomiesStage* const Stage = UZoomiesStage::Get(this);
+	const FZoomiesClaim* const Claim = Stage ? Stage->FindClaim(Stage->GetTrip().Lon, Stage->GetTrip().Lat) : nullptr;
+	Inner->bFinished = Claim && Inner->Finished.Contains(Claim->Id);
 	Show(true);
 	// Unreal clears its memory about once a minute, and everything stands still for it. Now nobody sees it.
 	GEngine->ForceGarbageCollection(true);
@@ -404,7 +433,7 @@ void UZoomiesPace::Tick(float Seconds)
 	Inner->Rested = 0;
 	if (Inner->bComparing) { StopComparing(); Inner->Quiet = Inner->Flown + 2; }
 
-	if (!Inner->bWonder) PaceLooks::SetHeight(Look(), Inner->Height);
+	if (!IsFinished()) PaceLooks::SetHeight(Look(), Inner->Height);
 	// The fall is what counts. If shaders spoil its first seconds, the rest will do.
 	if (Inner->Flown < 10) StartRecording();
 	Inner->Flown += Frame.Whole / 1000;
@@ -465,7 +494,7 @@ void UZoomiesPace::Report()
 			Seen.Middle(&FPaceFrame::Whole), Seen.At(&FPaceFrame::Whole, .9), Seen.Middle(&FPaceFrame::Game), Seen.At(&FPaceFrame::Game, .9),
 			Seen.Middle(&FPaceFrame::Render), Seen.At(&FPaceFrame::Render, .9), Seen.Middle(&FPaceFrame::Metal), Seen.At(&FPaceFrame::Metal, .9),
 			Seen.Middle(&FPaceFrame::Graphics), Seen.At(&FPaceFrame::Graphics, .9), NameOf(Busiest), Seen.LongerThan(33.4), static_cast<int32>(Seen.Count()),
-			Look().Name, Inner->bWonder ? TEXT("in a wonder") : TEXT("on Earth"), Inner->Height,
+			Look().Name, Inner->bWonder ? TEXT("in a wonder") : Inner->bFinished ? TEXT("on finished ground") : TEXT("on Earth"), Inner->Height,
 			static_cast<double>(Memory.UsedPhysical) / (1 << 30), static_cast<double>(Memory.AvailablePhysical) / (1 << 30), ShadersLeft());
 	}
 	if (Inner->Untold > 0) UE_LOG(LogZoomies, Log, TEXT("Freeze: and %d more"), Inner->Untold);
@@ -511,8 +540,9 @@ void UZoomiesPace::ExplainFreeze(double Milliseconds, double Graphics)
 
 bool UZoomiesPace::Measure()
 {
-	if (!Inner || Inner->bComparing || !Inner->bDeparted || Inner->bWonder || Inner->Rested <= 0 || IsPreparing()) return false;
+	if (!Inner || Inner->bComparing || !Inner->bDeparted || Inner->Rested <= 0 || IsPreparing()) return false;
 	Inner->bComparing = true;
+	Inner->Trials = Trials(IsFinished());
 	Inner->Trial = -1;
 	Inner->Usual = 0;
 	Inner->Since = Inner->Rested;
@@ -525,7 +555,7 @@ bool UZoomiesPace::Measure()
 
 float UZoomiesPace::GetMeasured() const
 {
-	return Inner && Inner->bComparing ? static_cast<float>(Inner->Trial + 1) / static_cast<float>(Trials().Num() + 1) : -1.f;
+	return Inner && Inner->bComparing ? static_cast<float>(Inner->Trial + 1) / static_cast<float>(Inner->Trials.Num() + 1) : -1.f;
 }
 
 /** Behind the menu nobody flies, and the last place still stands there. A few settings take turns for a second each. */
@@ -534,7 +564,7 @@ void UZoomiesPace::Compare()
 	constexpr double Settle = .8, Slowly = 2.5, Sample = 1;
 	Inner->Rested += FApp::GetDeltaTime();
 	if (!Inner->bComparing) return;
-	const FTrial* const Now = Inner->Trial >= 0 ? &Trials()[Inner->Trial] : nullptr;
+	const FTrial* const Now = Inner->Trial >= 0 ? &Inner->Trials[Inner->Trial] : nullptr;
 	const double Ready = Inner->Since + (Now && Now->bSlow ? Slowly : Settle);
 	// Shaders for a setting that was never used here. Not for ever: some never arrive.
 	if (IsPreparing() && Inner->Rested < Inner->Since + 20) { Inner->Compared.Clear(); return; }
@@ -556,11 +586,14 @@ void UZoomiesPace::Compare()
 		PaceLooks::Set(TEXT("r.ProfileGPU.ThresholdPercent"), .5f);
 		GEngine->Exec(GetWorld(), TEXT("ProfileGPU"));
 	}
-	if (++Inner->Trial >= Trials().Num()) { StopComparing(); return; }
-	for (const TPair<const TCHAR*, float>& One : Trials()[Inner->Trial].Settings)
+	if (++Inner->Trial >= Inner->Trials.Num()) { StopComparing(); return; }
+	for (const TPair<const TCHAR*, float>& One : Inner->Trials[Inner->Trial].Settings)
 	{
-		if (const IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(One.Key)) Inner->Changed.Emplace(One.Key, Variable->GetFloat());
-		PaceLooks::Set(One.Key, One.Value);
+		// With the priority it has: otherwise the looks could never change it again.
+		IConsoleVariable* const Variable = IConsoleManager::Get().FindConsoleVariable(One.Key);
+		if (!Variable) continue;
+		Inner->Changed.Emplace(One.Key, Variable->GetFloat());
+		Variable->SetWithCurrentPriority(One.Value);
 	}
 	Inner->Since = Inner->Rested;
 	Inner->Compared.Clear();
@@ -568,7 +601,7 @@ void UZoomiesPace::Compare()
 
 void UZoomiesPace::PutBack()
 {
-	for (const TPair<const TCHAR*, float>& One : Inner->Changed) PaceLooks::Set(One.Key, One.Value);
+	for (const TPair<const TCHAR*, float>& One : Inner->Changed) IConsoleManager::Get().FindConsoleVariable(One.Key)->SetWithCurrentPriority(One.Value);
 	Inner->Changed.Reset();
 }
 
