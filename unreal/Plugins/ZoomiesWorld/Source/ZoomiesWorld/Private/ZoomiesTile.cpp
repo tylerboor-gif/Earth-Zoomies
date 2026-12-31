@@ -268,13 +268,37 @@ void AZoomiesTile::Wear(std::shared_ptr<const std::vector<uint8_t>> Pixels, int3
 
 void AZoomiesTile::Dress()
 {
-	UStaticMeshComponent* const Ground = Land.Get();
-	if (!Ground || !Photo) return;
-	UMaterialInstanceDynamic* Paint = Cast<UMaterialInstanceDynamic>(Ground->GetMaterial(0));
-	if (!Paint) Paint = Ground->CreateDynamicMaterialInstance(0);
-	if (!Paint) return;
-	Paint->SetTextureParameterValue(TEXT("Photo"), Photo);
-	Paint->SetScalarParameterValue(TEXT("HasPhoto"), 1.f);
+	if (!Photo) return;
+	for (const TPair<FName, TObjectPtr<UMaterialInstanceDynamic>>& One : Painted) if (One.Value)
+	{
+		One.Value->SetTextureParameterValue(TEXT("Photo"), Photo);
+		One.Value->SetScalarParameterValue(TEXT("HasPhoto"), 1.f);
+	}
+}
+
+void AZoomiesTile::Paint(UStaticMeshComponent* Component)
+{
+	static const FName Pictured[] = { TEXT("Ground"), TEXT("RoofFlat"), TEXT("RoofShingle"), TEXT("RoofTile"), TEXT("Paving") };
+	for (const FName& Slot : Pictured)
+	{
+		const int32 Index = Component->GetMaterialIndex(Slot);
+		if (Index == INDEX_NONE) continue;
+		TObjectPtr<UMaterialInstanceDynamic>& Own = Painted.FindOrAdd(Slot);
+		if (!Own)
+		{
+			Own = UMaterialInstanceDynamic::Create(Component->GetMaterial(Index), this);
+			if (!Own) continue;
+			// Streets find their place in the photograph by themselves.
+			Own->SetScalarParameterValue(TEXT("Wide"), Place_->Wide * 100.f);
+			Own->SetScalarParameterValue(TEXT("Deep"), Place_->High * 100.f);
+			if (Photo)
+			{
+				Own->SetTextureParameterValue(TEXT("Photo"), Photo);
+				Own->SetScalarParameterValue(TEXT("HasPhoto"), 1.f);
+			}
+		}
+		Component->SetMaterial(Index, Own);
+	}
 }
 
 void AZoomiesTile::AskAgain()
@@ -573,6 +597,7 @@ UStaticMeshComponent* AZoomiesTile::Show(const TSharedRef<FPrepared>& Ready)
 	UStaticMeshComponent* const Component = NewObject<UStaticMeshComponent>(this, NAME_None, RF_Transient);
 	Component->SetMobility(EComponentMobility::Movable);
 	Component->SetStaticMesh(Mesh);
+	Paint(Component);
 	Component->SetupAttachment(RootComponent);
 	Component->SetCollisionProfileName(Ready->bSolid ? FName(TEXT("BlockAll")) : FName(TEXT("NoCollision")));
 	Component->SetGenerateOverlapEvents(false);

@@ -1,0 +1,263 @@
+// Turns the aerial photograph into the ground as it is without what stands on it: lawns run on under trees, shade and roofs, and drives,
+// walks and patios keep straight edges. The trees and houses of the game stand there instead, and throw their own shade.
+import { VectorTile } from '@mapbox/vector-tile'
+import { PbfReader } from 'pbf'
+import { fillRings, fillShapes } from '../src/yards/outline.js'
+import { findDriveways } from '../src/yards/driveways.js'
+import { calmLawns, layOut } from '../src/yards/plan.js'
+import { findSidewalks } from '../src/yards/sidewalks.js'
+import { GROUND, blur, roofShift, yardMap } from '../src/yards/yard-map.js'
+
+const ROADS = { motorway: 11, trunk: 10, primary: 10, secondary: 9, tertiary: 8, minor: 6.5, service: 4 }
+// Streets that may have a sidewalk, and how wide it is.
+const WALKED = ['secondary', 'tertiary', 'minor'], SIDEWALK = 1.4
+// Square metres of what counts as a home. Anything larger keeps its roof as the photograph shows it.
+const SMALLEST = 55, LARGEST = 900
+const clamp = (value, low, high) => Math.max(low, Math.min(high, value))
+const smooth = (low, high, value) => { const t = clamp((value - low) / (high - low), 0, 1); return t * t * (3 - 2 * t) }
+
+/**
+ * Takes the haze and the tint of one camera out of its picture: the darkest spots become dark, and grey things grey, so that pictures of
+ * two years or two states fit together. data: RGBA bytes, changed in place.
+ */
+export function grade({ width, height, data }) {
+  const count = width * height, bins = [0, 1, 2].map(() => new Uint32Array(256)), step = Math.max(1, Math.round(count / 2e5))
+  let total = 0
+  for (let i = 0; i < count; i += step) {
+    const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2]
+    if (r + g + b < 9) continue
+    bins[0][r]++
+    bins[1][g]++
+    bins[2][b]++
+    total++
+  }
+  if (total < 1000) return
+  const at = (list, share) => { let seen = 0; for (let v = 0; v < 256; v++) if ((seen += list[v]) >= total * share) return v; return 255 }
+  const black = bins.map(list => Math.min(at(list, .006), 95)), half = bins.reduce((sum, list, c) => sum + at(list, .5) - black[c], 0)
+  const sums = [0, 0, 0]
+  let grey = 0
+  for (let i = 0; i < count; i += step) {
+    const p = [0, 1, 2].map(c => data[i * 4 + c] - black[c]), most = Math.max(...p), least = Math.min(...p)
+    // Paving and roofs. What is green is alive, and what is very blue is a pool.
+    if (p[0] + p[1] + p[2] < half * 1.15 || most - least > most * .32 || p[1] > Math.max(p[0], p[2]) * 1.10) continue
+    for (let c = 0; c < 3; c++) sums[c] += p[c]
+    grey++
+  }
+  // Paving is a little warm, not dead grey.
+  const middle = (sums[0] + sums[1] + sums[2]) / 3, gains = grey > total * .01 ? [1.025, 1, .965].map((want, c) => clamp(want * middle / sums[c], .72, 1.38)) : [1, 1, 1]
+  const top = Math.max(60, bins.reduce((sum, list, c) => sum + (at(list, .95) - black[c]) * gains[c], 0) / 3), lift = clamp(196 / top, .8, 1.5)
+  const tables = black.map((low, c) => Uint8Array.from({ length: 256 }, (_, v) => { const x = Math.max(0, v - low) * gains[c] * lift + 9; return x < 205 ? x : 205 + 50 * (1 - Math.exp((205 - x) / 50)) }))
+  for (let i = 0; i < count * 4; i += 4) {
+    if (data[i] + data[i + 1] + data[i + 2] < 9) continue
+    data[i] = tables[0][data[i]]
+    data[i + 1] = tables[1][data[i + 1]]
+    data[i + 2] = tables[2][data[i + 2]]
+  }
+}
+
+/** What stands and runs in one part of the tile: its homes, and where roofs and streets lie, one byte a pixel. */
+function partOf({ rings, ids, streets, wide }, side, x0, y0, width, height) {
+  const place = (u, v) => [u * side - x0, v * side - y0], all = [], homes = [], large = [], avenues = [], metre = side / wide
+  for (let at = 0, index = 0; at < rings.length; index++) {
+    const count = rings[at++], ring = []
+    let area = 0
+    for (let k = 0; k < count; k++, at += 2) ring.push(place(rings[at], rings[at + 1]))
+    ring.forEach(([x, y], k) => { const [p, q] = ring[(k + 1) % count]; area += x * q - p * y })
+    area = Math.abs(area) / 2 / metre ** 2
+    if (ring.every(([x, y]) => x < -90 || y < -90 || x > width + 90 || y > height + 90)) continue
+    if (area > LARGEST) large.push(ring)
+    if (ring.every(([x, y]) => x < 0 || y < 0 || x > width || y > height)) continue
+    all.push(ring)
+    if (area > SMALLEST && area < LARGEST) homes.push({ id: ids?.[index] ?? `unnamed ${index}`, ring, middle: ring.reduce(([x, y], [p, q]) => [x + p / count, y + q / count], [0, 0]) })
+  }
+  const parts = [], roads = new VectorTile(new PbfReader(new Uint8Array(streets))).layers.transportation
+  for (let i = 0; i < (roads?.length ?? 0); i++) {
+    const feature = roads.feature(i), size = ROADS[feature.properties.class], half = size / 2 * metre
+    if (feature.type !== 2 || !half || feature.properties.brunnel === 'tunnel' || /driveway|parking/.test(feature.properties.service ?? '')) continue
+    for (const line of feature.loadGeometry()) {
+      const points = line.map(({ x, y }) => place(x / roads.extent, y / roads.extent))
+      if (points.every(([x, y]) => x < -20 || y < -20 || x > width + 20 || y > height + 20)) continue
+      if (WALKED.includes(feature.properties.class)) avenues.push({ points, width: size })
+      for (let k = 1; k < points.length; k++) parts.push(strip(points[k - 1], points[k], half))
+    }
+  }
+  const homely = new Uint8Array(width * height).fill(1), around = 45 * metre
+  // Beside a school or a shop a wide paved block is a car park.
+  for (const ring of large) {
+    const xs = ring.map(([x]) => x), ys = ring.map(([, y]) => y), from = clamp(Math.floor(Math.min(...xs) - around), 0, width), to = clamp(Math.ceil(Math.max(...xs) + around), from, width)
+    for (let y = Math.max(0, Math.floor(Math.min(...ys) - around)); y < Math.min(height, Math.max(...ys) + around); y++) homely.fill(0, y * width + from, y * width + to)
+  }
+  return { all, homes, avenues, homely, metre, roads: Uint8Array.from(fillShapes(parts, width, height), value => value > .5 ? 1 : 0) }
+}
+
+/** Eaves hang over the walls, and footprints are never quite where the photograph has the house. */
+function roofsOf(rings, picture) {
+  const { width, height, metre } = picture, shifts = new Map(rings.map(ring => [ring, roofShift(ring, picture)]))
+  const moved = rings.flatMap(ring => {
+    const [x, y] = shifts.get(ring)
+    return x || y ? [ring, ring.map(([p, q]) => [p + x, q + y])] : [ring]
+  })
+  const roofs = Uint8Array.from(fillShapes(moved.flatMap(ring => ring.map((a, k) => strip(a, ring[(k + 1) % ring.length], .65 * metre))), width, height), value => value > .5 ? 1 : 0)
+  fillRings(moved, width, height).forEach((value, i) => { if (value > 127) roofs[i] = 1 })
+  return { roofs, shifts }
+}
+
+// What the lawns of a tended street look like in the photograph once its tint is gone.
+const LAWN = [100, 116, 66]
+/** Among homes grass runs on under trees and shade, and two pictures of one street agree on its green. Dry lawns stay dry. */
+function evenLawns({ soft, kind, width, height, metre }, homely) {
+  const w = width >> 1, h = height >> 1, size = w * h, open = new Float32Array(size), planes = [0, 1, 2].map(() => new Float32Array(size)), sums = [0, 0, 0]
+  let count = 0
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const at = y * w + x, spot = y * 2 * width + x * 2
+    if (kind[spot] !== GROUND.growing || !homely[spot]) continue
+    open[at] = 1
+    count++
+    for (let c = 0; c < 3; c++) sums[c] += planes[c][at] = soft[at * 4 + c]
+  }
+  if (count < size * .01) return
+  const mean = sums.map(sum => sum / count), green = smooth(-6, 10, mean[1] - mean[0]), gains = mean.map((value, c) => clamp((LAWN[c] / value) ** (.25 + .5 * green), .7, 1.4))
+  const reach = Math.max(2, Math.round(metre * 6)), twice = plane => blur(blur(plane, w, h, reach), w, h, reach), known = twice(open), around = planes.map(twice)
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const at = y * w + x, spot = y * 2 * width + x * 2, what = kind[spot]
+    const hidden = (what === GROUND.canopy || what === GROUND.shade || what === GROUND.roof ? .8 : what === GROUND.bare ? .45 : 0) * (homely[spot] ? 1 : .8), near = clamp(known[at] / .08, 0, 1)
+    for (let c = 0; c < 3; c++) {
+      const usual = mean[c] + ((known[at] > .001 ? around[c][at] / known[at] : mean[c]) - mean[c]) * near
+      soft[at * 4 + c] = clamp((soft[at * 4 + c] + (usual - soft[at * 4 + c]) * hidden) * gains[c], 0, 255)
+    }
+  }
+  return gains
+}
+function strip(a, b, half) {
+  const x = b[0] - a[0], y = b[1] - a[1], size = Math.hypot(x, y) || 1, p = x / size * half, q = y / size * half
+  return [[a[0] - p - q, a[1] - q + p], [b[0] + p - q, b[1] + q + p], [b[0] + p + q, b[1] + q - p], [a[0] - p + q, a[1] - q - p]]
+}
+
+/**
+ * photo: { size, pixels: blue, green, red, 255 }, changed in place. near: infrared, half as fine. land: rings, ids, streets and wide of the tile.
+ * Returns how many parts were cleared, and the drives of the homes: { id: [u, v, width in metres] }, across and down the tile from 0 to 1.
+ */
+export function clearYards({ size, pixels }, near, land) {
+  const side = size >> 1, parts = 2, rim = 48, share = side / parts, drives = {}
+  if (!(land?.streets?.byteLength ?? land?.streets?.length)) return { done: 0, drives }
+  // Every part reads the photograph as it was, also where the one before has changed it.
+  const seen = new Uint8Array(side * side * 4)
+  for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) {
+    const to = (y * side + x) * 4, a = (y * 2 * size + x * 2) * 4, b = a + size * 4
+    for (let c = 0; c < 3; c++) seen[to + 2 - c] = pixels[a + c] + pixels[a + 4 + c] + pixels[b + c] + pixels[b + 4 + c] >> 2
+    seen[to + 3] = 255
+  }
+  let done = 0
+  for (let j = 0; j < parts; j++) for (let i = 0; i < parts; i++) {
+    const x0 = Math.max(0, i * share - rim), y0 = Math.max(0, j * share - rim), width = Math.min(side, (i + 1) * share + rim) - x0, height = Math.min(side, (j + 1) * share + rim) - y0
+    const { all, homes, avenues, homely, metre, roads } = partOf(land, side, x0, y0, width, height)
+    if (homes.length < 25) continue
+    const image = new Uint8Array(width * height * 4), infrared = near && new Uint8Array(width * height)
+    for (let y = 0; y < height; y++) {
+      image.set(seen.subarray(((y + y0) * side + x0) * 4, ((y + y0) * side + x0 + width) * 4), y * width * 4)
+      infrared?.set(near.subarray((y + y0) * side + x0, (y + y0) * side + x0 + width), y * width)
+    }
+    const area = { width, height, metre }, { roofs, shifts } = roofsOf(all, { image, infrared, ...area }), map = yardMap({ image, infrared, roofs, roads, homely, ...area })
+    trimStreets({ ...map, roads, ...area })
+    const found = findDriveways({ ...map, roads, metre }, homes), { walks, verges } = findSidewalks({ image, paved: map.paved, streets: avenues, roads, roofs, ...area })
+    fillShapes(verges, width, height).forEach((sure, k) => { if (sure && !roofs[k]) map.paved[k] *= 1 - sure })
+    const { lots } = layOut({ paved: map.paved, hard: map.hard, roads, ...area }, homes, found, walks, SIDEWALK)
+    calmLawns({ ...map, metre }, lots, GROUND)
+    const gains = evenLawns({ ...map, metre }, homely) ?? [1, 1, 1]
+    const from = [i * share, j * share], to = [(i + 1) * share, (j + 1) * share]
+    for (const { id, middle: [x, y] } of homes) {
+      const drive = found.get(id)
+      if (drive && x + x0 >= from[0] && y + y0 >= from[1] && x + x0 < to[0] && y + y0 < to[1]) drives[id] = [(drive.point[0] + x0) / side, (drive.point[1] + y0) / side, drive.width]
+    }
+    lay(pixels, size, { ...map, gains, tones: roadTones({ image, roads, kind: map.kind, ...area }) }, { x0, y0, from, to })
+    for (const { ring } of homes) roof(pixels, size, ring, shifts.get(ring), { image, infrared, width, height }, { x0, y0 })
+    done++
+  }
+  return { done, drives }
+}
+
+/**
+ * The streets of the photograph are often wider than the drawn ones, and off by a metre or two. What is left of them beside the drawn street is a
+ * ragged pale strip, and becomes grass. Paving that goes on, such as a drive, a car park or a sidewalk, stays.
+ */
+function trimStreets({ paved, roads, width, height, metre }) {
+  const reach = Math.max(1, Math.round(1.5 * metre)), grown = (mask, times) => {
+    // Three narrow means come close to a round spread.
+    let plane = Float32Array.from(mask)
+    for (let i = 0; i < times; i++) plane = Float32Array.from(blur(plane, width, height, reach), value => value > .004 ? 1 : 0)
+    return plane
+  }
+  const near = grown(roads, 3), wide = grown(roads, 5), beyond = grown(Uint8Array.from(paved, (value, i) => value > 140 && !near[i] && wide[i] ? 1 : 0), 3)
+  for (let i = 0; i < paved.length; i++) if (near[i] && !beyond[i]) paved[i] = 0
+}
+
+/** The photograph keeps the usual shade of every street below the drawn one, without its cars and shadows: old tarmac is pale and new tarmac black. */
+function roadTones({ image, roads, kind, width, height, metre }) {
+  const greys = [], grey = new Float32Array(width * height), sure = new Float32Array(width * height), reach = Math.max(2, Math.round(metre * 7))
+  for (let i = 0; i < grey.length; i++) if (roads[i] && kind[i] !== GROUND.canopy && kind[i] !== GROUND.shade) {
+    const r = image[i * 4], g = image[i * 4 + 1], b = image[i * 4 + 2]
+    if (g > Math.max(r, b) + 5) continue
+    greys.push(grey[i] = r * .3 + g * .59 + b * .11)
+    sure[i] = 1
+  }
+  if (greys.length < 200) return
+  const usual = greys.sort((a, b) => a - b)[Math.floor(greys.length * .6)]
+  for (let i = 0; i < grey.length; i++) if (!sure[i] || Math.abs(grey[i] - usual) > usual * .4) grey[i] = sure[i] = 0
+  const twice = plane => blur(blur(plane, width, height, reach), width, height, reach), sums = twice(grey), known = twice(sure)
+  // Only along the middle: a drawn street may be narrower than its map says.
+  const inner = blur(Float32Array.from(roads), width, height, Math.max(1, Math.round(metre * 1.6)))
+  return sums.map((value, i) => inner[i] > .985 ? (value + usual * .02) / (known[i] + .02) : 0)
+}
+
+/** Nobody sees the ground under a home, so the photograph keeps the colour of its roof there, as one flat patch. */
+function roof(pixels, size, ring, shift, { image, infrared, width, height }, { x0, y0 }) {
+  const xs = ring.map(([x]) => x), ys = ring.map(([, y]) => y), left = Math.floor(Math.min(...xs)), top = Math.floor(Math.min(...ys)), wide = Math.ceil(Math.max(...xs)) - left + 1, tall = Math.ceil(Math.max(...ys)) - top + 1
+  const inside = fillRings([ring.map(([x, y]) => [x - left, y - top])], wide, tall), spots = []
+  for (let y = 0; y < tall; y++) for (let x = 0; x < wide; x++) {
+    const px = x + left + Math.round(shift[0]), py = y + top + Math.round(shift[1])
+    if (inside[y * wide + x] < 250 || px < 0 || py < 0 || px >= width || py >= height) continue
+    const at = (py * width + px) * 4, r = image[at], g = image[at + 1], b = image[at + 2]
+    // Trees reach over many a roof.
+    if (g > Math.max(r, b) + 6 || infrared && infrared[at / 4] > 1.35 * r + 25) continue
+    spots.push([r * .3 + g * .59 + b * .11, r, g, b])
+  }
+  if (spots.length < 12) return
+  // The sunny side, without the glare of vents and skylights.
+  spots.sort((p, q) => p[0] - q[0])
+  const some = spots.slice(Math.floor(spots.length * .45), Math.ceil(spots.length * .85)), colour = [3, 2, 1].map(c => some.reduce((sum, spot) => sum + spot[c], 0) / some.length)
+  const X = (left + x0) * 2, Y = (top + y0) * 2, whole = fillRings([ring.map(([x, y]) => [(x - left) * 2, (y - top) * 2])], wide * 2, tall * 2)
+  for (let y = 0; y < tall * 2; y++) for (let x = 0; x < wide * 2; x++) {
+    if (whole[y * wide * 2 + x] < 128 || x + X < 0 || y + Y < 0 || x + X >= size || y + Y >= size) continue
+    for (let c = 0; c < 3; c++) pixels[((y + Y) * size + x + X) * 4 + c] = colour[c]
+  }
+}
+
+/** Puts the cleared ground into the photograph, and leaves alone what the photograph shows well. */
+function lay(pixels, size, { width, height, soft, hard, paved, kind, gains, tones }, { x0, y0, from, to }) {
+  const w = width >> 1, h = height >> 1, colour = [0, 0, 0], own = [0, 0, 0]
+  // How much of the photograph itself shows, softly from one kind of ground to the next.
+  const grown = blur(Float32Array.from(kind, what => what === GROUND.growing ? .55 : what === GROUND.bare ? .35 : 0), width, height, 1), slabs = blur(Float32Array.from(kind, what => what === GROUND.paved ? .35 : 0), width, height, 1)
+  for (let Y = from[1] * 2; Y < to[1] * 2; Y++) for (let X = from[0] * 2; X < to[0] * 2; X++) {
+    const x = (X + .5) / 2 - x0 - .5, y = (Y + .5) / 2 - y0 - .5, xi = clamp(Math.floor(x), 0, width - 2), yi = clamp(Math.floor(y), 0, height - 2), fx = clamp(x - xi, 0, 1), fy = clamp(y - yi, 0, 1), k = yi * width + xi
+    const edge = (paved[k] * (1 - fx) + paved[k + 1] * fx) * (1 - fy) + (paved[k + width] * (1 - fx) + paved[k + width + 1] * fx) * fy, stone = smooth(104, 152, edge)
+    const u = clamp((x - .5) / 2, 0, w - 1.001), v = clamp((y - .5) / 2, 0, h - 1.001), ui = Math.floor(u), vi = Math.floor(v), gx = u - ui, gy = v - vi, m = (vi * w + ui) * 4
+    const mix = (list, c) => (list[m + c] * (1 - gx) + list[m + 4 + c] * gx) * (1 - gy) + (list[m + w * 4 + c] * (1 - gx) + list[m + w * 4 + 4 + c] * gx) * gy
+    const at = (Y * size + X) * 4, what = kind[Math.round(y) * width + Math.round(x)], pool = stone > .5 && mix(hard, 3) > 150
+    if (pool || what === GROUND.pool) continue
+    if (tones?.[Math.round(y) * width + Math.round(x)] > 0) {
+      pixels[at] = pixels[at + 1] = pixels[at + 2] = tones[Math.round(y) * width + Math.round(x)]
+      continue
+    }
+    let grey = 0
+    for (let c = 0; c < 3; c++) {
+      own[c] = pixels[at + 2 - c] * (1 + (gains[c] - 1) * (1 - stone))
+      const lawn = mix(soft, c), slab = mix(hard, c)
+      colour[c] = lawn + (slab - lawn) * stone
+      grey += slab / 3
+    }
+    // Paving is grey, and grass has to read as grass from close by too.
+    for (let c = 0; c < 3; c++) colour[c] += (grey * [1.02, 1, .96][c] - colour[c]) * stone * .6
+    const spot = Math.round(y) * width + Math.round(x), open = (1 - stone) * grown[spot] + stone * slabs[spot]
+    for (let c = 0; c < 3; c++) pixels[at + 2 - c] = clamp(colour[c] + (own[c] - colour[c]) * open, 0, 255)
+  }
+}

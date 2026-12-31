@@ -12,6 +12,7 @@ class UHierarchicalInstancedStaticMeshComponent;
 class UInstancedStaticMeshComponent;
 class UStaticMesh;
 class UStaticMeshComponent;
+class UMaterialInstanceDynamic;
 class UTexture2D;
 
 /** What stands in many copies, by kind. Each list is empty until all of its kinds are built. */
@@ -119,7 +120,10 @@ private:
 	void Choose(FBlock& Block);
 	void Forget(FBlock& Block);
 	void Report();
+	/** Hands the photograph to everything of this tile that shows it. */
 	void Dress();
+	/** Gives a mesh this tile's own copies of the materials that show the photograph: its ground, and roofs, which take their colour from it. */
+	void Paint(UStaticMeshComponent* Component);
 	/** Plants one kind. */
 	void PlantNext(const TArray<UStaticMesh*>& TreeKinds);
 	/** Puts up one kind of prop, or of parked car once all props stand. */
@@ -142,6 +146,8 @@ private:
 	/** The photograph, until the ground is there to wear it. */
 	UPROPERTY(Transient)
 	TObjectPtr<UTexture2D> Photo;
+	UPROPERTY(Transient)
+	TMap<FName, TObjectPtr<UMaterialInstanceDynamic>> Painted;
 	int32 PhotoSize = 0, AskedPhoto = 0, Left = 0, All = 0;
 	double Opened = 0.0;
 	TMap<uint64, int32> ByKey;

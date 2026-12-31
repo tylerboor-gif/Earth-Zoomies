@@ -7,7 +7,7 @@ const aniso = gl.getExtension('EXT_texture_filter_anisotropic')
 const { pieces, copies, materials } = await (await fetch('scene.json')).json(), scene = await (await fetch('scene.bin')).arrayBuffer()
 
 // Hour 16:30 in June, as ZoomiesGlobe sets it. Light in units where a white wall in full sun gives back 1.
-const LIGHT = { sun: [-.80, .10, .59], sunColour: [1.00, .91, .78], sky: [.19, .235, .30], ground: [.14, .13, .115], exposure: 1.15, ...window.LIGHT }
+const LIGHT = { sun: [-.80, .10, .59], sunColour: [1.00, .91, .78], sky: [.21, .235, .265], ground: [.17, .15, .13], exposure: 1.8, ...window.LIGHT }
 
 const HLSL = `
 #define float2 vec2
@@ -85,7 +85,7 @@ vec3 tone(vec3 c) {
   c = a * c; c = (c * (c + .0245786) - .000090537) / (c * (.983729 * c + .4329510) + .238081); return clamp(b * c, 0.0, 1.0);
 }
 vec3 air(vec3 colour, vec3 ray, float away) { float k = 1.0 - exp(-away / 14000.0); return mix(colour, vec3(.60, .70, .82) * .8, k); }
-void light(vec3 base, vec3 n, float rough, float metal, float specular, float open, vec3 through) {
+void light(vec3 base, vec3 n, float rough, float metal, float specular, float open, vec3 through, vec3 glow) {
   float away = length(v_place); vec3 ray = v_place / away, h = normalize(u_sun - ray);
   float facing = dot(n, u_sun), ndl = max(facing, 0.0), ndv = max(dot(n, -ray), .001), ndh = max(dot(n, h), 0.0), vdh = max(dot(-ray, h), 0.0);
   float reach = shade(v_place + u_eye, normalize(v_normal));
@@ -100,11 +100,12 @@ void light(vec3 base, vec3 n, float rough, float metal, float specular, float op
   colour += diffuse * around * open;
   vec3 env = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - ndv, 5.0);
   colour += env * skyAt(reflect(ray, n), rough) * mix(open, 1.0, .3);
+  colour += glow;
   result = vec4(pow(tone(air(colour, ray, away)), vec3(1.0 / 2.2)), 1);
 }
 `
 // Which HLSL input is what here.
-const FEEDS = { Tint: 'v_colour.rgb', Kinds: 'v_colour.a', Away: 'dot(v_place, u_forward) * 100.0', Lightness: 'v_more.y', Warmth: 'v_more.z', Seed: 'v_more.w', Red: 'v_more.y', Green: 'v_more.z', Blue: 'v_more.w', Seconds: 'u_time', Look: 'normalize(-v_place) * turn', Sunward: 'u_sun * turn', HasPhoto: '1.0', Place: 'v_place' }
+const FEEDS = { Tint: 'v_colour.rgb', Kinds: 'v_colour.a', Away: 'dot(v_place, u_forward) * 100.0', Lightness: 'v_more.y', Warmth: 'v_more.z', Seed: 'v_more.w', Red: 'v_more.y', Green: 'v_more.z', Blue: 'v_more.w', Seconds: 'u_time', Look: 'normalize(-v_place) * turn', Sunward: 'u_sun * turn', Sunlight: 'u_sunColour * 3.1416', HasPhoto: '1.0', Place: 'v_place', Spot: '(v_place + u_eye) * vec3(100, -100, 100)', Wide: 'WIDE', Deep: 'DEEP' }
 const textures = new Map()
 function textureOf(name, colour) {
   const key = `${name}/${colour}`
@@ -140,24 +141,24 @@ async function programOf(slot, stand, carKind) {
   for (const [, name] of main.code.matchAll(/\}\;\s*\w+ (\w+);/g)) code = code.replaceAll(`${name}.`, '')
   const taken = [], given = [], before = []
   for (const [name, source] of Object.entries(main.inputs)) {
-    if (source.kind.startsWith('TextureSample') || source.kind === 'TextureObject') {
+    if (source.kind.startsWith('TextureSample') || source.kind.startsWith('TextureObject')) {
       const own = carKind !== undefined && ({ colour: 'colour', shape: 'shape', metal: 'metal' })[source.set.parameter_name]
-      const file = own ? `T_car_${CARS[carKind]}_${own}` : name === 'Picture' ? 'photo.bin' : String(source.set.texture).split('/').pop(), coordinate = lastOf(source, 'TextureCoordinate')
+      const file = own ? `T_car_${CARS[carKind]}_${own}` : name === 'Picture' || name === 'Air' ? 'photo.bin' : String(source.set.texture).split('/').pop(), coordinate = lastOf(source, 'TextureCoordinate')
       before.push(`uniform sampler2D i_${name};`)
-      images.push({ name: `i_${name}`, file, colour: source.kind === 'TextureObject' || String(source.set.sampler_type).endsWith('SAMPLERTYPE_COLOR') })
-      if (source.kind === 'TextureObject') {
+      images.push({ name: `i_${name}`, file, colour: source.kind.startsWith('TextureObject') || String(source.set.sampler_type).endsWith('SAMPLERTYPE_COLOR') })
+      if (source.kind.startsWith('TextureObject')) {
         before.push(`#define ${name} i_${name}`)
         continue
       }
       const { u_tiling: u = 1, v_tiling: v = 1 } = coordinate?.set ?? {}
       taken.push(`${source.out === 'R' ? 'float' : 'vec3'} ${name}`)
-      given.push(`texture(i_${name}, v_st.xy * vec2(${u.toFixed(6)}, ${v.toFixed(6)})).${source.out === 'R' ? 'r' : 'rgb'}`)
+      given.push(`texture(i_${name}, v_st.${coordinate?.set?.coordinate_index ? 'zw' : 'xy'} * vec2(${u.toFixed(6)}, ${v.toFixed(6)})).${source.out === 'R' ? 'r' : 'rgb'}`)
       continue
     }
     const feed = name === 'UV' ? 'v_st.xy' : name === 'More' ? 'v_st.zw' : FEEDS[name]
     if (!feed) console.log(slot, 'does not know', name)
-    taken.push(`${['UV', 'More'].includes(name) ? 'vec2' : ['Tint', 'Look', 'Sunward', 'Place'].includes(name) ? 'vec3' : 'float'} ${name}`)
-    given.push(feed)
+    taken.push(`${['UV', 'More'].includes(name) ? 'vec2' : ['Tint', 'Look', 'Sunward', 'Sunlight', 'Place', 'Spot'].includes(name) ? 'vec3' : 'float'} ${name}`)
+    given.push(feed.replace('WIDE', (window.place.wide * 100).toFixed(1)).replace('DEEP', (window.place.deep * 100).toFixed(1)))
   }
   for (const [name, kind] of Object.entries(main.outputs)) { taken.push(`inout ${kind.replace('float3', 'vec3')} ${name}`); given.push(`o_${name}`) }
   const has = name => name in main.outputs, usual = { Metal: ({ Metal: .6, RoofMetal: .7 })[slot] ?? 0, Specular: slot === 'Glass' ? 1 : .5 }
@@ -175,7 +176,7 @@ void main() {
   ${has('Opacity') ? 'if (o_Opacity < .42) discard;' : ''}
   vec3 lean = turn * o_Normal;
   ${slot === 'Leaves' || slot === 'TreeFar' ? 'if (dot(lean, v_place) > 0.0) lean = -lean;' : ''}
-  light(max(base, 0.0), normalize(lean), clamp(o_Roughness, .03, 1.0), ${has('Metal') ? 'o_Metal' : usual.Metal.toFixed(2)}, ${has('Shine') ? 'o_Shine' : usual.Specular.toFixed(2)}, ${has('Occlusion') ? 'o_Occlusion' : has('Open') ? 'o_Open' : '1.0'}, ${has('Through') ? 'o_Through' : 'vec3(0)'});
+  light(max(base, 0.0), normalize(lean), clamp(o_Roughness, .03, 1.0), ${has('Metal') ? 'o_Metal' : usual.Metal.toFixed(2)}, ${has('Shine') ? 'o_Shine' : usual.Specular.toFixed(2)}, ${has('Occlusion') ? 'o_Occlusion' : has('Open') ? 'o_Open' : '1.0'}, ${has('Through') ? 'o_Through' : 'vec3(0)'}, ${has('Glow') ? 'o_Glow' : 'vec3(0)'});
 }`
   const program = link(VERTEX(stand), fragment, slot)
   return { program, images: await Promise.all(images.map(async image => ({ ...image, texture: image.file === 'photo.bin' ? await photo() : await textureOf(image.file, image.colour) }))) }
