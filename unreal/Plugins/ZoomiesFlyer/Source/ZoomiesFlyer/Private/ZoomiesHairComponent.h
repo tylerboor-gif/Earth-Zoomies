@@ -27,8 +27,12 @@ public:
 	bool bAfoot = false;
 	/** 1 under water. */
 	double Wet = 0.0;
+	/** Only two loose locks at the edges of the picture, for a camera at his eyes. */
+	bool bLoose = false;
 
 private:
+	void BlowLocks(double DeltaTime);
+
 	struct FImpl;
 	TPimplPtr<FImpl> Impl;
 	UPROPERTY(Transient) TObjectPtr<USkeletalMeshComponent> Figure;

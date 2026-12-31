@@ -8,6 +8,7 @@
 
 class USkeletalMeshComponent;
 class UZoomiesCharacterAnim;
+class UZoomiesChaseCameraComponent;
 class UZoomiesFlightComponent;
 class UZoomiesHairComponent;
 class UZoomiesPantsComponent;
@@ -40,5 +41,10 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UZoomiesPantsComponent> Pants;
 	UPROPERTY(Transient) TObjectPtr<UZoomiesFlightComponent> Flight;
 
+	UPROPERTY(Transient) TObjectPtr<UZoomiesChaseCameraComponent> Camera;
+	/** Whether his head is out of the picture, because the camera is in it. */
+	bool bOwnEyes = false;
+
 	void ShowFace(double Seconds);
+	void SeeThroughHisEyes(bool bOn, bool bLocks);
 };

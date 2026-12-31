@@ -6,6 +6,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "GameFramework/Actor.h"
 #include "ZoomiesCharacterAnim.h"
+#include "ZoomiesChaseCameraComponent.h"
 #include "ZoomiesChuteComponent.h"
 #include "ZoomiesFlightComponent.h"
 #include "ZoomiesHairComponent.h"
@@ -81,19 +82,38 @@ void UZoomiesCharacterComponent::BeginPlay()
 		return;
 	}
 
+	Camera = Owner->FindComponentByClass<UZoomiesChaseCameraComponent>();
+
+	// The clothes come first and the rest hangs from them: he then casts one sharp shadow of his own, not one for each
+	// part. They are also the part that is always in the picture.
 	const auto Dress = [this, Owner](USkinnedMeshComponent* Part)
 	{
-		Part->SetupAttachment(this);
-		// The files stand on the ground and face Y. The pawn's middle is 92 cm up and it faces X.
-		Part->SetRelativeLocationAndRotation(FVector(0.0, 0.0, -92.0), FRotator(0.0, -90.0, 0.0));
 		Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Part->SetVisibility(IsVisible());
 		Owner->AddInstanceComponent(Part);
-		// Otherwise shoes and clothes take the box of the body's collision shapes, and vanish when that is off screen.
+		// His head and hair leave their shadow behind when the camera is at his eyes.
+		Part->bCastHiddenShadow = true;
+		if (Clothes != Part)
+		{
+			Part->SetupAttachment(Clothes);
+			Part->bUseAttachParentBound = true;
+			Part->RegisterComponent();
+			return;
+		}
+		Part->SetupAttachment(this);
+		// The files stand on the ground and face Y. The pawn's middle is 92 cm up and it faces X.
+		Part->SetRelativeLocationAndRotation(FVector(0.0, 0.0, -92.0), FRotator(0.0, -90.0, 0.0));
+		Part->bLightAttachmentsAsGroup = true;
+		Part->bCastInsetShadow = true;
+		// Otherwise they take the box of the body's collision shapes, and vanish when that is off screen.
 		Part->bComponentUseFixedSkelBounds = true;
-		Part->SetBoundsScale(2.0f);
+		Part->SetBoundsScale(2.4f);
 		Part->RegisterComponent();
 	};
+
+	Clothes = NewObject<USkeletalMeshComponent>(Owner, TEXT("FlyerClothes"));
+	Clothes->SetSkeletalMesh(ClothesMesh);
+	Dress(Clothes);
 
 	Figure = NewObject<USkeletalMeshComponent>(Owner, TEXT("FlyerFigure"));
 	Figure->SetSkeletalMesh(FigureMesh);
@@ -101,10 +121,6 @@ void UZoomiesCharacterComponent::BeginPlay()
 	// His eyes and hair are needed even when the camera looks away.
 	Figure->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 	Dress(Figure);
-
-	Clothes = NewObject<USkeletalMeshComponent>(Owner, TEXT("FlyerClothes"));
-	Clothes->SetSkeletalMesh(ClothesMesh);
-	Dress(Clothes);
 	Clothes->SetLeaderPoseComponent(Figure);
 
 	UZoomiesHairComponent* NewHair = NewObject<UZoomiesHairComponent>(Owner, TEXT("FlyerHair"));
@@ -156,7 +172,12 @@ void UZoomiesCharacterComponent::TickComponent(float DeltaTime, ELevelTick TickT
 	Now.progress = State.Progress;
 	Now.boosting = State.bBoosting;
 	Now.openingFall = State.bOpeningFall;
+	Now.ownEyes = Camera && Camera->IsFirstPerson();
+	// Carried to another place he goes straight up and straight down: headfirst both ways.
+	Now.diving = State.bDiving || (State.bCarried && FMath::Abs(Now.climbing) > 0.7 * Now.speed);
+	Now.feetDown = State.bFeetDown;
 	Impl->Moves.update(DeltaTime, Now);
+	SeeThroughHisEyes(Now.ownEyes, State.bOpeningFall);
 
 	Anim->Shares.Reset();
 	for (int32 Index = 0; Index < flyermodel::ClipCount; Index++)
@@ -179,6 +200,20 @@ void UZoomiesCharacterComponent::TickComponent(float DeltaTime, ELevelTick TickT
 	ShowFace(DeltaTime);
 }
 
+/** Hides his head and hair and keeps their shadow. In the first fall two locks still blow into the picture. */
+void UZoomiesCharacterComponent::SeeThroughHisEyes(bool bOn, bool bLocks)
+{
+	bLocks = bLocks && bOn;
+	if (bOn != bOwnEyes) Figure->SetHiddenInGame(bOn);
+	if (Hair->bHiddenInGame != (bOn && !bLocks)) Hair->SetHiddenInGame(bOn && !bLocks);
+	if (Hair->bLoose != bLocks)
+	{
+		Hair->bLoose = bLocks;
+		Hair->SetCastShadow(!bLocks);
+	}
+	bOwnEyes = bOn;
+}
+
 /** Blinks, and shows on his face and hands how it is going. */
 void UZoomiesCharacterComponent::ShowFace(double Seconds)
 {
@@ -187,7 +222,7 @@ void UZoomiesCharacterComponent::ShowFace(double Seconds)
 	const bool bFalling = State.Move == EZoomiesMove::Knockback || State.bOpeningFall;
 	Ease(Impl->Alarm, bFalling ? 0.8 : State.Move == EZoomiesMove::Flight ? State.Clumsy * 0.7 : 0.0);
 	Ease(Impl->Strain, State.bBoosting ? 0.8 : FMath::Clamp((State.Load - 2.0) / 5.0, 0.0, 0.8));
-	Ease(Impl->Fist, State.bBoosting || State.Move == EZoomiesMove::HeroLanding ? 1.0 : 0.0);
+	Impl->Fist = Impl->Moves.fist();
 
 	Impl->Clock += Seconds;
 	const double Shut = 1.0 - FMath::Abs(Impl->Clock - Impl->NextBlink) / 0.07;
