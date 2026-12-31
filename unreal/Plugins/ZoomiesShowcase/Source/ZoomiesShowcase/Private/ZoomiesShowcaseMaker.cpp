@@ -117,7 +117,7 @@ FString UZoomiesShowcaseMaker::MakeModels(const FString& File, const FString& Fo
 	if (!Ar) return FString::Printf(TEXT("%s can't be read"), *FPaths::GetCleanFilename(File));
 	const int32 Last = FMath::Min(First + Num, Places.Num());
 	// A model whose bytes are the same as last time stays as it is. Raise Maker when this function makes something else of them.
-	const TCHAR* const Maker = TEXT("3");
+	const TCHAR* const Maker = TEXT("4");
 	TArray<FShowcaseModel> Models;
 	TArray<FString> Sums;
 	TArray<uint8> Bytes;
@@ -176,8 +176,8 @@ FString UZoomiesShowcaseMaker::MakeModels(const FString& File, const FString& Fo
 		Build.bUseHighPrecisionTangentBasis = false;
 		Build.bRemoveDegenerates = true;
 		Build.bGenerateDistanceFieldAsIfTwoSided = (Model.Flags & FShowcaseModel::TwoSided) != 0;
-		// Lumen follows its light through these. A quarter of a metre does for a house, more than a metre for the ground; finer ones took 40 minutes and gigabytes to make.
-		Build.DistanceFieldResolutionScale = (Model.Flags & FShowcaseModel::NoField) ? 0.0f : (Model.Flags & FShowcaseModel::Precise) ? 0.3f : 0.5f;
+		// Lumen follows its light through these. A third of a metre does for a house, half a metre for the ground; finer ones took over an hour and gigabytes to make.
+		Build.DistanceFieldResolutionScale = (Model.Flags & FShowcaseModel::NoField) ? 0.0f : 0.3f;
 		Build.MaxLumenMeshCards = 24;
 		FMeshNaniteSettings Nanite = Mesh->GetNaniteSettings();
 		Nanite.bEnabled = (Model.Flags & FShowcaseModel::Nanite) != 0;
