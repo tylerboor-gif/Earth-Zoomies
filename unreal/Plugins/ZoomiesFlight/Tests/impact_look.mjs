@@ -17,7 +17,7 @@ const vertex = `${head}layout(location=0) in vec3 at; layout(location=1) in vec2
 out vec2 Spot, More, Rest; out vec3 seen, faces; void main() { Spot = a; More = b; Rest = c; faces = n; seen = at; gl_Position = view * vec4(at, 1.0); }`;
 const pixel = (code, ground, soft) => `${head}in vec2 Spot, More, Rest; in vec3 seen, faces; out vec4 color;
 #define Where (seen.xy / Size * 0.5 + 0.5)
-float Opacity, Roughness; vec3 Normal; ${glsl(part('LACE') + part('CRACK'))}
+float Opacity, Roughness, Specular; vec3 Normal; ${glsl(part('LACE') + part('CRACK'))}
 vec3 paint() { ${glsl(code)} }
 void main() { vec3 base = paint(); vec3 n = normalize(faces); vec3 side = normalize(abs(n.z) > 0.9 ? vec3(1.0, 0.0, 0.0) : cross(vec3(0.0, 0.0, 1.0), n));
   n = normalize(side * Normal.x + cross(n, side) * Normal.y + n * Normal.z); if (dot(faces, eye - seen) < 0.0) discard;

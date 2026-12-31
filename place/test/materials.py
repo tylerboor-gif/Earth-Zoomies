@@ -12,7 +12,7 @@ DUMP = sys.argv[1] == "--dump"
 ENGINE, OUT = Path(sys.argv[1]) / "Engine", Path(sys.argv[2])
 SCRIPT = HERE.parents[1] / "unreal/Plugins/ZoomiesWorld/Content/Python/ZoomiesWorld_setup.py"
 TYPES = {"TextureCoordinate": "float2", "PixelDepth": "float", "ScalarParameter": "float", "Constant": "float", "TextureObject": "Texture2D", "TextureObjectParameter": "Texture2D", "LocalPosition": "float3",
-         "PerInstanceCustomData": "float", "Time": "float", "WorldPosition": "float3", "CameraVectorWS": "float3", "SkyAtmosphereLightDirection": "float3", "SkyAtmosphereLightIlluminanceOnGround": "float3", "Transform": "float3", "VertexColor": "float3", "VertexNormalWS": "float3", "VectorParameter": "float3"}
+         "PerInstanceCustomData": "float", "Time": "float", "WorldPosition": "float3", "CameraVectorWS": "float3", "SkyAtmosphereLightDirection": "float3", "SkyAtmosphereLightIlluminanceOnGround": "float3", "SkyAtmosphereViewLuminance": "float3", "Transform": "float3", "TwoSidedSign": "float", "VertexColor": "float3", "VertexNormalWS": "float3", "VectorParameter": "float3"}
 CUSTOM = {}
 
 

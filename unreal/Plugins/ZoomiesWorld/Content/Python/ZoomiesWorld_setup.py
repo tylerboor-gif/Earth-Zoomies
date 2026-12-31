@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 13
+VERSION = 15
 HOME = "/ZoomiesWorld/Materials"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -365,6 +365,21 @@ def turned(made, source, y):
     return into
 
 
+def horizon(made):
+    """The sky just above the horizon, on the side that a wall mirrors."""
+    names = []
+    for name in ("Look", "Out"):
+        one = unreal.CustomInput()
+        one.set_editor_property("input_name", name)
+        names.append(one)
+    way = node(made, unreal.MaterialExpressionCustom, -1000, 500, code="float3 Way = reflect(-Look, Out);\nWay.z = max(Way.z, 0.03f);\nreturn normalize(Way);", output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT3, inputs=names)
+    join(node(made, unreal.MaterialExpressionCameraVectorWS, -1200, 500), "", way, "Look")
+    join(node(made, unreal.MaterialExpressionVertexNormalWS, -1200, 600), "", way, "Out")
+    sky = node(made, unreal.MaterialExpressionSkyAtmosphereViewLuminance, -800, 500)
+    join(way, "", sky, "")
+    return sky
+
+
 def facade(textures):
     made = material("Facade")
     tint = node(made, unreal.MaterialExpressionVertexColor, -1100, -200)
@@ -373,7 +388,7 @@ def facade(textures):
         "Tint": (tint, ""), "Kinds": (tint, "A"), "Away": (node(made, unreal.MaterialExpressionPixelDepth, -800, 600), ""),
         "Look": (turned(made, node(made, unreal.MaterialExpressionCameraVectorWS, -1100, 200), 200), ""),
         "Sunward": (turned(made, node(made, unreal.MaterialExpressionSkyAtmosphereLightDirection, -1100, 300, light_index=0), 300), ""),
-        "Sunlight": (node(made, unreal.MaterialExpressionSkyAtmosphereLightIlluminanceOnGround, -1100, 400, light_index=0), ""),
+        "Sunlight": (node(made, unreal.MaterialExpressionSkyAtmosphereLightIlluminanceOnGround, -1100, 400, light_index=0), ""), "Horizon": (horizon(made), ""),
     }
     for index, (name, scan) in enumerate((("Brick", "brick"), ("Stone", "limestone"), ("Cast", "cast"))):
         for kind, sampler in (("colour", unreal.MaterialSamplerType.SAMPLERTYPE_COLOR), ("form", unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)):
@@ -465,19 +480,23 @@ float2 In = Spot - Part;
 if (fmod(Part.x + Part.y, 2.0f) > 0.5f) In.x = 1.0f - In.x;
 float2 At = (float2(fmod(Cell, 4.0f), floor(Cell / 4.0f)) + clamp(In, 0.004f, 0.996f)) * 0.25f;
 float4 Leaf = Texture2DSampleGrad(Sheet, SheetSampler, At, ddx(UV) * Times * 0.17f, ddy(UV) * Times * 0.17f);
-Normal = float3(0.0f, 0.0f, 1.0f);
+// Unreal turns the backs of cards around. A crown is lit as one round thing, so they keep the side they were given.
+Normal = float3(0.0f, 0.0f, Side);
 Roughness = 0.72f;
 Opacity = Leaf.a;
-float3 Colour = saturate(Leaf.rgb * float3(1.02f, 1.16f, 0.80f) * Tone * 1.65f * lerp(0.45f, 1.0f, Tint.r));
+// Blossom keeps its own colour.
+float3 Fresh = lerp(float3(1.02f, 1.16f, 0.80f) * Tone * 1.65f, float3(2.2f, 2.9f, 2.9f), saturate((min(Leaf.r, Leaf.b) - Leaf.g) * 80.0f));
+float3 Colour = saturate(Leaf.rgb * Fresh * lerp(0.45f, 1.0f, Tint.r));
 Through = Colour * float3(1.10f, 1.12f, 0.45f) * 0.70f;
 return Colour;
 """
 FAR_TREE = LEAF_TINT + """
 float4 Leaf = Texture2DSample(Sheet, SheetSampler, UV);
-Normal = float3(0.0f, 0.0f, 1.0f);
+Normal = float3(0.0f, 0.0f, Side);
 Roughness = 0.85f;
 Opacity = Leaf.a * 1.25f;
-float3 Colour = saturate(Leaf.rgb * float3(1.02f, 1.16f, 0.80f) * Tone * 1.70f);
+float3 Fresh = lerp(float3(1.02f, 1.16f, 0.80f) * Tone * 1.70f, float3(2.2f, 2.9f, 2.9f), saturate((min(Leaf.r, Leaf.b) - Leaf.g) * 80.0f));
+float3 Colour = saturate(Leaf.rgb * Fresh);
 Through = Colour * float3(1.10f, 1.12f, 0.45f) * 0.45f;
 return Colour;
 """
@@ -506,6 +525,7 @@ def tree(name, code, sheet, leaves):
     made.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE)
     for index, (kind, usual) in enumerate((("Lightness", 0.5), ("Warmth", 0.5), ("Seed", 0.3))):
         inputs[kind] = (node(made, unreal.MaterialExpressionPerInstanceCustomData, -800, 200 + index * 100, data_index=index, const_default_value=usual), "")
+    inputs["Side"] = (node(made, unreal.MaterialExpressionTwoSidedSign, -800, 500), "")
     drawn = custom(made, code, inputs, ("Opacity", unreal.CustomMaterialOutputType.CMOT_FLOAT1), ("Through", unreal.CustomMaterialOutputType.CMOT_FLOAT3))
     for out, into in (("Opacity", unreal.MaterialProperty.MP_OPACITY_MASK), ("Through", unreal.MaterialProperty.MP_SUBSURFACE_COLOR)):
         if not EDIT.connect_material_property(drawn, out, into):
@@ -568,6 +588,20 @@ float Strength = Tint.r;
 float2 Slope = float2(0.0f, 0.0f);
 float Lost = 0.0f;
 float Pixel = max(max(fwidth(UV.x), fwidth(UV.y)), 0.001f);
+// Wind bends the long rows here and there, or the sun's glitter seen from high up is a regular zigzag. The same as in ZoomiesTerrain_setup.py.
+float Gust = 0.0f;
+float2 Drift = float2(UV.x * 0.92f + UV.y * 0.39f, (UV.y * 0.92f - UV.x * 0.39f) * 2.3f) + float2(3.0f, 0.0f) * Seconds;
+float Across = 260.0f;
+for (int Patch = 0; Patch < 4; Patch++)
+{
+    float2 Spot = Drift / Across + float(Patch) * float2(17.3f, 5.9f);
+    float2 Low = floor(Spot);
+    float2 Part = Spot - Low;
+    Part = Part * Part * (3.0f - 2.0f * Part);
+    float4 Four = frac(sin(float4(dot(Low, float2(12.7f, 31.1f)), dot(Low + float2(1.0f, 0.0f), float2(12.7f, 31.1f)), dot(Low + float2(0.0f, 1.0f), float2(12.7f, 31.1f)), dot(Low + 1.0f, float2(12.7f, 31.1f)))) * 4375.85f);
+    Gust += (lerp(lerp(Four.x, Four.y, Part.x), lerp(Four.z, Four.w, Part.x), Part.y) - 0.5f) * (1.0f - smoothstep(0.1f, 0.4f, Pixel / Across));
+    Across *= 2.6f;
+}
 float Angle = 0.4f, Long = 0.55f;
 for (int Row = 0; Row < 9; Row++)
 {
@@ -575,7 +609,7 @@ for (int Row = 0; Row < 9; Row++)
     float Turn = 6.2832f / Long;
     // Deep water: long waves run faster.
     float Phase = dot(UV, Way) * Turn - sqrt(9.81f * Turn) * Seconds + float(Row) * 1.7f;
-    Phase += 0.8f * sin(dot(UV, float2(-Way.y, Way.x)) * Turn * 0.37f + float(Row) * 2.1f);
+    Phase += 0.8f * sin(dot(UV, float2(-Way.y, Way.x)) * Turn * 0.37f + float(Row) * 2.1f) + Gust * 5.0f * saturate(Long / 9.0f);
     float Steep = 0.055f * lerp(1.0f, Strength, saturate(Long / 6.0f));
     float Clear = 1.0f - smoothstep(0.15f, 0.5f, Pixel / Long);
     Slope += Way * cos(Phase) * Steep * Clear;

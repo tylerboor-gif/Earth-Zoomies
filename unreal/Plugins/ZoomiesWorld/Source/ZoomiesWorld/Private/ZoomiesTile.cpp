@@ -195,6 +195,8 @@ void AZoomiesTile::Improve(TSharedRef<FPlace> Better)
 	if (!Place_ || Better->BuildingCount != Place_->BuildingCount) return;
 	for (size_t I = 0; I < Better->BuildingCount; I++) if (Better->Buildings[I].Key != Place_->Buildings[I].Key) return;
 
+	// Sidewalks, which only the photograph shows.
+	if (!bWalked) for (const FMeshView& Mesh : Better->Roads) bWalked = true, PrepareLater(Better, Mesh, INDEX_NONE, INDEX_NONE, ELevel::Bare, false);
 	TArray<uint64> Changed;
 	TArray<const FMeshView*> Meshes;
 	for (const FMeshView& Mesh : Better->Far)
@@ -360,7 +362,7 @@ void AZoomiesTile::PrepareLater(TSharedRef<FPlace> From, const FMeshView& Mesh, 
 	const int32 Version = Blocks.IsValidIndex(Block) ? Blocks[Block].Version : 0;
 	const bool bLand = !From->Land.empty() && &Mesh == &From->Land[0], bWire = !From->Wires.empty() && &Mesh >= &From->Wires.front() && &Mesh <= &From->Wires.back(), bWater = !From->Water.empty() && &Mesh == &From->Water[0];
 	// What comes after an improvement or on request is not part of the opening.
-	const bool bFirst = Level == ELevel::Bare && Version == 0;
+	const bool bFirst = Level == ELevel::Bare && Version == 0 && From == Street;
 	Async(EAsyncExecution::ThreadPool, [Weak = TWeakObjectPtr<AZoomiesTile>(this), From, &Mesh, Block, Building, Level, bSolid, Pivot, Version, bLand, bFirst, bWire, bWater]
 	{
 		const TSharedRef<FPrepared> Ready = MakeShared<FPrepared>();

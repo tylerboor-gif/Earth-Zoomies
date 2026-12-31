@@ -21,4 +21,5 @@ private:
 	TStrongObjectPtr<UMaterialInterface> Material;
 	TStrongObjectPtr<UMaterialInstanceDynamic> Drawn;
 	FSlateBrush Brush;
+	int32 Tries = 0;
 };

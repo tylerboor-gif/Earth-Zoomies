@@ -103,7 +103,7 @@ function roofsOf(rings, picture) {
 }
 
 // What the lawns of a tended street look like in the photograph once its tint is gone.
-const LAWN = [98, 124, 58]
+const LAWN = [94, 112, 64]
 /** Among homes grass runs on under trees and shade, and two pictures of one street agree on its green. Dry lawns stay dry. */
 function evenLawns({ soft, kind, width, height, metre }, homely) {
   const w = width >> 1, h = height >> 1, size = w * h, open = new Float32Array(size), planes = [0, 1, 2].map(() => new Float32Array(size)), sums = [0, 0, 0]
@@ -135,11 +135,12 @@ function strip(a, b, half) {
 
 /**
  * photo: { size, pixels: blue, green, red, 255 }, changed in place. near: infrared, half as fine. land: rings, ids, streets and wide of the tile.
- * Returns how many parts were cleared, and the drives of the homes: { id: [u, v, width in metres] }, across and down the tile from 0 to 1.
+ * Returns how many parts were cleared, the drives of the homes: { id: [u, v, width in metres] }, and the middles of the sidewalks and patios:
+ * { points, half: half as wide, in metres }, all across and down the tile from 0 to 1. A sidewalk is too fine for the photograph, so the ground below it is grass.
  */
 export function clearYards({ size, pixels }, near, land) {
-  const side = size >> 1, parts = 2, rim = 48, share = side / parts, drives = {}
-  if (!(land?.streets?.byteLength ?? land?.streets?.length)) return { done: 0, drives }
+  const side = size >> 1, parts = 2, rim = 48, share = side / parts, drives = {}, paths = []
+  if (!(land?.streets?.byteLength ?? land?.streets?.length)) return { done: 0, drives, walks: paths }
   // Every part reads the photograph as it was, also where the one before has changed it.
   const seen = new Uint8Array(side * side * 4)
   for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) {
@@ -161,7 +162,15 @@ export function clearYards({ size, pixels }, near, land) {
     trimStreets({ ...map, roads, ...area })
     const found = findDriveways({ ...map, roads, metre }, homes), { walks, verges } = findSidewalks({ image, paved: map.paved, streets: avenues, roads, roofs, ...area })
     fillShapes(verges, width, height).forEach((sure, k) => { if (sure && !roofs[k]) map.paved[k] *= 1 - sure })
-    const { lots } = layOut({ paved: map.paved, hard: map.hard, roads, ...area }, homes, found, walks, SIDEWALK)
+    // Along a sidewalk the photograph has shade, cars and dry grass, which would fray its edges. Drives are laid out again next.
+    const beside = walks.flatMap(walk => walk.slice(1).map((point, k) => strip(walk[k], point, 2.6 * metre)))
+    fillShapes(beside, width, height).forEach((sure, k) => {
+      if (!sure || !homely[k] || roofs[k]) return
+      map.paved[k] *= 1 - sure
+      if (sure > .5 && (map.kind[k] === GROUND.paved || map.kind[k] === GROUND.bare)) map.kind[k] = GROUND.shade
+    })
+    const patios = []
+    const { lots } = layOut({ paved: map.paved, hard: map.hard, roads, ...area }, homes, found, [], SIDEWALK, patios)
     calmLawns({ ...map, metre }, lots, GROUND)
     const gains = evenLawns({ ...map, metre }, homely) ?? [1, 1, 1]
     const from = [i * share, j * share], to = [(i + 1) * share, (j + 1) * share]
@@ -169,11 +178,22 @@ export function clearYards({ size, pixels }, near, land) {
       const drive = found.get(id)
       if (drive && x + x0 >= from[0] && y + y0 >= from[1] && x + x0 < to[0] && y + y0 < to[1]) drives[id] = [(drive.point[0] + x0) / side, (drive.point[1] + y0) / side, drive.width]
     }
+    for (const { near: [x, y], far, half } of patios) if (x + x0 >= from[0] && y + y0 >= from[1] && x + x0 < to[0] && y + y0 < to[1]) paths.push({ half, points: [[x, y], far].map(([p, q]) => [(p + x0) / side, (q + y0) / side]) })
+    for (const walk of walks) {
+      let path = []
+      for (const [x, y] of [...walk, [-1e6, 0]]) {
+        if (x + x0 >= from[0] && y + y0 >= from[1] && x + x0 < to[0] && y + y0 < to[1]) path.push([(x + x0) / side, (y + y0) / side])
+        else {
+          if (path.length > 6) paths.push({ points: path })
+          path = []
+        }
+      }
+    }
     lay(pixels, size, { ...map, gains, tones: roadTones({ image, roads, kind: map.kind, ...area }) }, { x0, y0, from, to })
     for (const { ring } of homes) roof(pixels, size, ring, shifts.get(ring), { image, infrared, width, height }, { x0, y0 })
     done++
   }
-  return { done, drives }
+  return { done, drives, walks: paths }
 }
 
 /**
@@ -250,8 +270,8 @@ function lay(pixels, size, { width, height, soft, hard, paved, kind, gains, tone
     }
     let grey = 0
     for (let c = 0; c < 3; c++) {
-      own[c] = pixels[at + 2 - c] * (1 + (gains[c] - 1) * (1 - stone))
-      const lawn = mix(soft, c), slab = mix(hard, c)
+      own[c] = pixels[at + 2 - c] * (1 + (gains[c] - 1) * (1 - stone)) * (1 - .12 * stone)
+      const lawn = mix(soft, c), slab = mix(hard, c) * .88
       colour[c] = lawn + (slab - lawn) * stone
       grey += slab / 3
     }

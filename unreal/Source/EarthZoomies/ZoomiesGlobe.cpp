@@ -23,6 +23,7 @@
 #include "ZoomiesEarth.h"
 #include "ZoomiesGround.h"
 #include "ZoomiesPlaces.h"
+#include "ZoomiesSky.h"
 #include "ZoomiesStage.h"
 #include "ZoomiesTerrainSubsystem.h"
 #include "ZoomiesWork.h"
@@ -56,32 +57,9 @@ void AZoomiesGlobe::BeginPlay()
 	Sky = GetWorld()->SpawnActor<ACesiumSunSky>();
 	Sky->UseDaylightSavingTime = false;
 	Sky->SolarTime = 16.5;
-	// The sky alone lights everything in the shade far too blue, and from below as if the ground were black.
-	Sky->SkyLight->SetLightColor(FLinearColor(1.0f, 0.93f, 0.84f));
-	Sky->SkyLight->bLowerHemisphereIsBlack = true;
-	Sky->SkyLight->SetLowerHemisphereColor(FLinearColor(0.25f, 0.22f, 0.19f));
-	// Seen from space the air has too few samples for its thin edge, and shows rings of dots.
-	Sky->SkyAtmosphere->TraceSampleCountScale = 4.0f;
-	Sky->SkyAtmosphere->MarkRenderStateDirty();
-	Sky->DirectionalLight->SetCascadeDistributionExponent(3.0f);
-	Sky->DirectionalLight->ContactShadowLength = 0.02f;
-	Sky->DirectionalLight->MarkRenderStateDirty();
+	Weather = AZoomiesSky::Make(GetWorld(), Sky->DirectionalLight, Sky->SkyLight, Sky->SkyAtmosphere);
+	if (!Weather) LightPlainly();
 	LightUp(Earth->GetOrigin().Lon, Earth->GetOrigin().Lat);
-
-	Picture = GetWorld()->SpawnActor<APostProcessVolume>();
-	Picture->bUnbound = true;
-	FPostProcessSettings& Look = Picture->Settings;
-	// The sky's sun is as bright as the real one. Grass and asphalt in it want about 14; less, and land turns white.
-	Look.bOverride_AutoExposureMinBrightness = true;
-	Look.AutoExposureMinBrightness = 13.0f;
-	Look.bOverride_AutoExposureMaxBrightness = true;
-	Look.AutoExposureMaxBrightness = 14.5f;
-	Look.bOverride_AutoExposureBias = true;
-	Look.AutoExposureBias = 0.0f; // Unreal adds one stop of its own
-	Look.bOverride_LocalExposureHighlightContrastScale = true;
-	Look.LocalExposureHighlightContrastScale = 0.8f;
-	Look.bOverride_LocalExposureShadowContrastScale = true;
-	Look.LocalExposureShadowContrastScale = 0.8f;
 
 	FailureHandle = OnCesium3DTilesetLoadFailure.AddUObject(this, &AZoomiesGlobe::OnGroundFailed);
 	Places = UZoomiesPlaces::Get(this);
@@ -112,9 +90,31 @@ void AZoomiesGlobe::GoTo(double Lon, double Lat)
 	LightUp(Lon, Lat);
 }
 
+void AZoomiesGlobe::LightPlainly()
+{
+	// Only for a start without ZoomiesSky: a sun, a sky and a picture that is neither black nor white.
+	Sky->SkyLight->SetLightColor(FLinearColor(1.0f, 0.93f, 0.84f));
+	Sky->SkyLight->bLowerHemisphereIsBlack = true;
+	Sky->SkyLight->SetLowerHemisphereColor(FLinearColor(3300.0f, 2970.0f, 2440.0f)); // candelas a square metre
+	Sky->SkyAtmosphere->TraceSampleCountScale = 4.0f;
+	Sky->SkyAtmosphere->MarkRenderStateDirty();
+	Sky->DirectionalLight->SetCascadeDistributionExponent(3.0f);
+
+	Picture = GetWorld()->SpawnActor<APostProcessVolume>();
+	Picture->bUnbound = true;
+	FPostProcessSettings& Look = Picture->Settings;
+	Look.bOverride_AutoExposureMinBrightness = true;
+	Look.AutoExposureMinBrightness = 13.0f;
+	Look.bOverride_AutoExposureMaxBrightness = true;
+	Look.AutoExposureMaxBrightness = 14.5f;
+	Look.bOverride_AutoExposureBias = true;
+	Look.AutoExposureBias = 0.0f; // Unreal adds one stop of its own
+}
+
 void AZoomiesGlobe::LightUp(double Lon, double Lat)
 {
 	if (!Sky) return;
+	if (Weather) Weather->Gather(Lon, Lat);
 	// Midsummer on either side of the equator, and in between the days between.
 	const FDateTime Day = FDateTime(2025, 6, 21) + FTimespan::FromDays(FMath::RoundToDouble(183.0 * FMath::SmoothStep(-8.0, 8.0, -Lat)));
 	Sky->Month = Day.GetMonth();
@@ -288,6 +288,7 @@ void AZoomiesGlobe::AnswerHeight(TOptional<double> Height)
 	GetWorldTimerManager().ClearTimer(Looking);
 	const TFunction<void(TOptional<double>)> Done = MoveTemp(Question.Done);
 	Question.Done = nullptr;
+	if (Weather && Height) Weather->SetGround(*Height);
 	if (Done) Done(Height);
 }
 
@@ -386,6 +387,7 @@ void AZoomiesGlobe::SetShown(bool bShow)
 	bShown = bShow;
 	if (Sky) Sky->SetActorHiddenInGame(!bShow);
 	// A wonder brings its own picture.
+	if (Weather) Weather->SetShown(bShow);
 	if (Picture) Picture->bEnabled = bShow;
 	if (!Ground) return;
 	Ground->SetActorHiddenInGame(!bShow);

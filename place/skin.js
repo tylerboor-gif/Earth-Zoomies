@@ -1,5 +1,6 @@
 import { drawSign } from './signs.js'
 import { strokes } from './record.js'
+import { apart, stepped } from './twins.js'
 import { areaOf, coverByte, furnish, parapet } from './roofs.js'
 import { gableDress, homeWall, otherWall } from './openings.js'
 
@@ -383,7 +384,7 @@ function pave(paving, { corners, kind, flag, family, seed, colour }) {
 
 /** Everything of a building that shows from outside. detail: BARE, FLAT or FULL. wires: takes the lines that hang over streets, two ends each. */
 export function skinOf(mesh, range, detail, wires) {
-  const skin = new Skin(), paving = new Skin(), { walls, faces } = strokes(mesh, range, detail > 0)
+  const skin = new Skin(), paving = new Skin(), { walls: asMapped, faces } = strokes(mesh, range, detail > 0), walls = apart(asMapped).map(wall => stepped(wall, range.building))
   for (const wall of walls) drawWall(skin, wall, detail)
   const { building } = range, front = walls.find(({ kind }) => kind === 19), family = front ? front.family & 15 : -1, cover = building && coverByte(building, family), standing = new Map(), levels = new Map()
   let spot

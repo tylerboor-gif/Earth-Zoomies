@@ -105,7 +105,7 @@ void light(vec3 base, vec3 n, float rough, float metal, float specular, float op
 }
 `
 // Which HLSL input is what here.
-const FEEDS = { Tint: 'v_colour.rgb', Kinds: 'v_colour.a', Away: 'dot(v_place, u_forward) * 100.0', Lightness: 'v_more.y', Warmth: 'v_more.z', Seed: 'v_more.w', Red: 'v_more.y', Green: 'v_more.z', Blue: 'v_more.w', Seconds: 'u_time', Look: 'normalize(-v_place) * turn', Sunward: 'u_sun * turn', Sunlight: 'u_sunColour * 3.1416', HasPhoto: '1.0', Place: 'v_place', Spot: '(v_place + u_eye) * vec3(100, -100, 100)', Wide: 'WIDE', Deep: 'DEEP' }
+const FEEDS = { Side: '1.0', Tint: 'v_colour.rgb', Kinds: 'v_colour.a', Away: 'dot(v_place, u_forward) * 100.0', Lightness: 'v_more.y', Warmth: 'v_more.z', Seed: 'v_more.w', Red: 'v_more.y', Green: 'v_more.z', Blue: 'v_more.w', Seconds: 'u_time', Look: 'normalize(-v_place) * turn', Sunward: 'u_sun * turn', Sunlight: 'u_sunColour * 3.1416', Horizon: 'skyAt(normalize(vec3(reflect(v_place, v_normal).xy, length(v_place) * .03)), 0.0)', HasPhoto: '1.0', Place: 'v_place', Spot: '(v_place + u_eye) * vec3(100, -100, 100)', Wide: 'WIDE', Deep: 'DEEP' }
 const textures = new Map()
 function textureOf(name, colour) {
   const key = `${name}/${colour}`
@@ -134,7 +134,7 @@ function link(vertex, fragment, name) {
 }
 const lastOf = (source, kind) => source.kind === kind ? source : Object.values(source.into ?? {}).map(one => lastOf(one, kind)).find(Boolean)
 async function programOf(slot, stand, carKind) {
-  const [main] = materials[`M_${slot}`].filter(({ inputs }) => !inputs.Outward), images = []
+  const [main] = materials[`M_${slot}`].filter(({ inputs }) => !inputs.Outward && !inputs.Out), images = []
   let { code } = main, helpers = ''
   // Unreal has functions only inside a struct. Here they stand on their own.
   code = code.replace(/struct (\w+)\s*\{([\s\S]*?)\n\};\s*\1 (\w+);/g, (_, __, body, name) => { helpers += body; return `/*${name}*/` })
@@ -157,7 +157,7 @@ async function programOf(slot, stand, carKind) {
     }
     const feed = name === 'UV' ? 'v_st.xy' : name === 'More' ? 'v_st.zw' : FEEDS[name]
     if (!feed) console.log(slot, 'does not know', name)
-    taken.push(`${['UV', 'More'].includes(name) ? 'vec2' : ['Tint', 'Look', 'Sunward', 'Sunlight', 'Place', 'Spot'].includes(name) ? 'vec3' : 'float'} ${name}`)
+    taken.push(`${['UV', 'More'].includes(name) ? 'vec2' : ['Tint', 'Look', 'Sunward', 'Sunlight', 'Horizon', 'Place', 'Spot'].includes(name) ? 'vec3' : 'float'} ${name}`)
     given.push(feed.replace('WIDE', (window.place.wide * 100).toFixed(1)).replace('DEEP', (window.place.deep * 100).toFixed(1)))
   }
   for (const [name, kind] of Object.entries(main.outputs)) { taken.push(`inout ${kind.replace('float3', 'vec3')} ${name}`); given.push(`o_${name}`) }
@@ -237,7 +237,7 @@ const set = (program, values) => { gl.useProgram(program); for (const [name, val
 window.draw = ({ eye, heading = 0, pitch = 0, fov = 90, light = {} }) => {
   const L = { ...LIGHT, ...light }, h = heading * Math.PI / 180, p = pitch * Math.PI / 180, forward = [Math.sin(h) * Math.cos(p), Math.cos(h) * Math.cos(p), Math.sin(p)], right = unit(cross(forward, [0, 0, 1.0001])), up = cross(right, forward), sun = unit(L.sun)
   const look = (r, u, f, sx, sy, sz, tz, w) => new Float32Array([r[0] * sx, u[0] * sy, f[0] * sz, w ? f[0] : 0, r[1] * sx, u[1] * sy, f[1] * sz, w ? f[1] : 0, r[2] * sx, u[2] * sy, f[2] * sz, w ? f[2] : 0, 0, 0, tz, w ? 0 : 1])
-  const tan = Math.tan(fov * Math.PI / 360), high = tan * canvas.height / canvas.width, n = .3, f = 9000, view = look(right, up, forward, 1 / tan, 1 / high, (f + n) / (f - n), -2 * f * n / (f - n), true)
+  const tan = Math.tan(fov * Math.PI / 360), high = tan * canvas.height / canvas.width, n = .3, f = 14000, view = look(right, up, forward, 1 / tan, 1 / high, (f + n) / (f - n), -2 * f * n / (f - n), true)
   const sr = unit(cross([0, 0, 1], sun)), su = cross(sun, sr), shadows = new Float32Array(32)
   const common = { u_sun: sun, u_sunColour: L.sunColour, u_sky: L.sky, u_ground: L.ground, u_exposure: L.exposure, u_time: 3, u_eye: eye, u_forward: forward }
   gl.enable(gl.DEPTH_TEST)
