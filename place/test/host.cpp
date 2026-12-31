@@ -151,12 +151,16 @@ int main(int Count, char** Words)
 	if (!Host) { std::cout << "the worker didn't start\n"; return 1; }
 	const bool bTogether = std::getenv("PLACE_TOGETHER");
 	// One after the other, or all at once.
+	int Due = 0;
 	for (int i = 0; i < Asked; i++)
 	{
 		Host->Send(Words[3 + i]);
+		// Claims have no answer.
+		if (std::string(Words[3 + i]).find("\"op\":\"claims\"") != std::string::npos) continue;
+		Due++;
 		if (bTogether && i + 1 < Asked) continue;
 		std::unique_lock<std::mutex> Lock(Mutex);
-		if (!Wake.wait_for(Lock, std::chrono::seconds(120), [&] { return Answers > i; })) { std::cout << "no answer\n"; return 1; }
+		if (!Wake.wait_for(Lock, std::chrono::seconds(120), [&] { return Answers >= Due; })) { std::cout << "no answer\n"; return 1; }
 	}
 	// To see what it keeps when it rests.
 	if (const char* const Rest = std::getenv("PLACE_REST")) std::this_thread::sleep_for(std::chrono::seconds(std::atoi(Rest)));

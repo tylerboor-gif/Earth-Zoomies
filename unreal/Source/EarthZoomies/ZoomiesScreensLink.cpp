@@ -337,7 +337,7 @@ TArray<FZoomiesCredit> FZoomiesScreensLink::GetCredits()
 	if (Music && !Music->GetCredit().IsEmpty()) List.Add({ Sound, FText::Format(LOCTEXT("Playing", "Playing now. {0}"), Music->GetCredit()), FString() });
 	List.Add({ Made, LOCTEXT("Unreal", "Earth Zoomies uses Unreal® Engine. Unreal® is a trademark or registered trademark of Epic Games, Inc. in the United States of America and elsewhere. Unreal® Engine, Copyright 1998 – 2026, Epic Games, Inc. All rights reserved."), FString() });
 	List.Add({ Made, LOCTEXT("Cesium", "The globe streams through Cesium for Unreal, Apache License 2.0."), TEXT("https://cesium.com") });
-	List.Add({ Made, LOCTEXT("Fonts", "Letters: Barlow Condensed and DM Sans, SIL Open Font License."), TEXT("https://openfontlicense.org") });
+	List.Add({ Made, LOCTEXT("Fonts", "Letters: Barlow Condensed and DM Sans. On shop signs: Inter, Playfair Display, Oswald, Josefin Sans, Lobster and Noto Sans. All under the SIL Open Font License."), TEXT("https://openfontlicense.org") });
 	return List;
 }
 

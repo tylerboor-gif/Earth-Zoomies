@@ -19,6 +19,7 @@
 #include "Serialization/JsonSerializer.h"
 #include "StaticMeshResources.h"
 #include "ZoomiesEarth.h"
+#include "ZoomiesStage.h"
 #include "ZoomiesTile.h"
 #include "ZoomiesWork.h"
 #include "ZoomiesWorldLog.h"
@@ -141,6 +142,7 @@ void UZoomiesPlaces::StartBuilder(bool bApart)
 		UE_LOG(LogZoomiesWorld, Log, TEXT("Place builder: inside the game, without the program of its own."));
 		Inner->Host = std::make_unique<FHost>(Services, "builder.js", Take);
 	}
+	SendClaims();
 	if (!Models.Num() && !Inner->Prepared) Inner->Host->Send("{\"op\":\"models\"}");
 #endif
 }
@@ -157,6 +159,7 @@ void UZoomiesPlaces::OnWorldBeginPlay(UWorld& World)
 	}
 	Inner = MakeShared<FZoomiesPlacesInner>();
 	StartBuilder(!FParse::Param(FCommandLine::Get(), TEXT("NoPlaceWorker")));
+	if (UZoomiesStage* const Stage = UZoomiesStage::Get(this)) Claimed = Stage->OnClaims.AddUObject(this, &UZoomiesPlaces::OnClaims);
 #else
 	UE_LOG(LogZoomiesWorld, Warning, TEXT("Homes and streets need macOS or iOS, which bring a script engine."));
 #endif
@@ -169,6 +172,7 @@ void UZoomiesPlaces::OnWorldBeginPlay(UWorld& World)
 void UZoomiesPlaces::Deinitialize()
 {
 	if (UZoomiesEarth* const Earth = GetWorld() ? GetWorld()->GetSubsystem<UZoomiesEarth>() : nullptr) Earth->OnOriginMoved.Remove(Moved);
+	if (UZoomiesStage* const Stage = UZoomiesStage::Get(this)) Stage->OnClaims.Remove(Claimed);
 	Inner.Reset();
 	Super::Deinitialize();
 }
@@ -215,12 +219,37 @@ float UZoomiesPlaces::GetReadiness(double Lon, double Lat) const
 	return Known && *Known ? FMath::Lerp(.5f, .95f, (*Known)->HowFar()) : 0.f;
 }
 
+/** Tells the builder which land others build by themselves. */
+void UZoomiesPlaces::SendClaims()
+{
+	const UZoomiesStage* const Stage = UZoomiesStage::Get(this);
+	if (!Stage || !Inner || !Inner->Host || (Stage->GetClaims().IsEmpty() && !bToldClaims)) return;
+	bToldClaims = true;
+	const FString List = FString::JoinBy(Stage->GetClaims(), TEXT(","), [](const FZoomiesClaim& One)
+	{
+		return FString::Printf(TEXT("{\"ground\":%s,\"corners\":[%s]}"), One.bGround ? TEXT("true") : TEXT("false"), *FString::JoinBy(One.Corners, TEXT(","), [](const FVector2D& Corner) { return FString::Printf(TEXT("[%.8f,%.8f]"), Corner.X, Corner.Y); }));
+	});
+	const FTCHARToUTF8 Text(*FString::Printf(TEXT("{\"op\":\"claims\",\"list\":[%s]}"), *List));
+	Inner->Host->Send(Text.Get());
+}
+
+void UZoomiesPlaces::OnClaims()
+{
+	SendClaims();
+	// Claims should come before any place. What stands already is made again without the claimed land.
+	LetGoOfAll();
+}
+
 void UZoomiesPlaces::SetWanted(bool bNow)
 {
 	if (bWanted == bNow) return;
 	bWanted = bNow;
 	NextLook = 0.0;
-	if (bNow) return;
+	if (!bNow) LetGoOfAll();
+}
+
+void UZoomiesPlaces::LetGoOfAll()
+{
 	for (const auto& One : Tiles)
 	{
 		if (Ready.Remove(One.Key)) OnTileGone.Broadcast(One.Key);

@@ -3,6 +3,7 @@
 import './shims.js'
 import { EMPTY_BYTES, photoSource } from '../src/aerial-tiles.js'
 import { SATELLITE_URL } from '../src/satellite.js'
+import { setClaims } from './claims.js'
 import { latOf, load, ZOOM } from './load.js'
 import { models, trees } from './trees.js'
 import { clearYards, grade } from './yards.js'
@@ -158,6 +159,10 @@ function sheetOf(x, y, zoom) {
 
 self.onmessage = async ({ data: { id, op, x, y, zoom, ...job } }) => {
   try {
+    if (op === 'claims') {
+      setClaims(job.list)
+      return self.postMessage({ id, op })
+    }
     if (op === 'models') return self.postMessage({ id, op, ...await models() })
     if (op === 'trees') {
       const sheet = await sheetOf(x, y, 17)

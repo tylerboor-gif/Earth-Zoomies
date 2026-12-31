@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 10
+VERSION = 14
 HOME = "/ZoomiesWorld/Materials"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -33,6 +33,8 @@ float3 Colour = Paint * Wear;
 float2 Lean = (Form.xy * 2.0f - 1.0f) * Depth;
 float Rough = RoughBase;
 """
+# Fired clay and house paint are a little quieter outdoors than their names suggest.
+QUIET = "float3 Quiet = lerp(dot(Tint, float3(0.3f, 0.59f, 0.11f)) * float3(1.0f, 1.0f, 1.0f), Tint, 0.90f);\n"
 # The mesh gives its own axes: x along the wall and y up it, as the pictures' slopes are written.
 END = """
 Normal = normalize(float3(Lean, 1.0f));
@@ -312,6 +314,8 @@ def solid(name, scan, share, depth, rough, metal, extra, textures):
     if name in SEEN:
         inputs.update(photograph(made, node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 100, coordinate_index=1)))
         start = SEEN[name] + START.replace("Tint", "Coat")
+    if name in ("Siding", "Battens", "Shakes", "Brick", "Stone", "Stucco", "Barn"):
+        start = START.replace("Tint", "Quiet").replace("float3 Paint", QUIET + "float3 Paint", 1)
     drawn = custom(made, numbers + start + extra + END, inputs)
     finish(made, drawn, metal)
 
@@ -361,6 +365,21 @@ def turned(made, source, y):
     return into
 
 
+def horizon(made):
+    """The sky just above the horizon, on the side that a wall mirrors."""
+    names = []
+    for name in ("Look", "Out"):
+        one = unreal.CustomInput()
+        one.set_editor_property("input_name", name)
+        names.append(one)
+    way = node(made, unreal.MaterialExpressionCustom, -1000, 500, code="float3 Way = reflect(-Look, Out);\nWay.z = max(Way.z, 0.03f);\nreturn normalize(Way);", output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT3, inputs=names)
+    join(node(made, unreal.MaterialExpressionCameraVectorWS, -1200, 500), "", way, "Look")
+    join(node(made, unreal.MaterialExpressionVertexNormalWS, -1200, 600), "", way, "Out")
+    sky = node(made, unreal.MaterialExpressionSkyAtmosphereViewLuminance, -800, 500)
+    join(way, "", sky, "")
+    return sky
+
+
 def facade(textures):
     made = material("Facade")
     tint = node(made, unreal.MaterialExpressionVertexColor, -1100, -200)
@@ -369,7 +388,7 @@ def facade(textures):
         "Tint": (tint, ""), "Kinds": (tint, "A"), "Away": (node(made, unreal.MaterialExpressionPixelDepth, -800, 600), ""),
         "Look": (turned(made, node(made, unreal.MaterialExpressionCameraVectorWS, -1100, 200), 200), ""),
         "Sunward": (turned(made, node(made, unreal.MaterialExpressionSkyAtmosphereLightDirection, -1100, 300, light_index=0), 300), ""),
-        "Sunlight": (node(made, unreal.MaterialExpressionSkyAtmosphereLightIlluminanceOnGround, -1100, 400, light_index=0), ""),
+        "Sunlight": (node(made, unreal.MaterialExpressionSkyAtmosphereLightIlluminanceOnGround, -1100, 400, light_index=0), ""), "Horizon": (horizon(made), ""),
     }
     for index, (name, scan) in enumerate((("Brick", "brick"), ("Stone", "limestone"), ("Cast", "cast"))):
         for kind, sampler in (("colour", unreal.MaterialSamplerType.SAMPLERTYPE_COLOR), ("form", unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)):
@@ -461,20 +480,24 @@ float2 In = Spot - Part;
 if (fmod(Part.x + Part.y, 2.0f) > 0.5f) In.x = 1.0f - In.x;
 float2 At = (float2(fmod(Cell, 4.0f), floor(Cell / 4.0f)) + clamp(In, 0.004f, 0.996f)) * 0.25f;
 float4 Leaf = Texture2DSampleGrad(Sheet, SheetSampler, At, ddx(UV) * Times * 0.17f, ddy(UV) * Times * 0.17f);
-Normal = float3(0.0f, 0.0f, 1.0f);
+// Unreal turns the backs of cards around. A crown is lit as one round thing, so they keep the side they were given.
+Normal = float3(0.0f, 0.0f, Side);
 Roughness = 0.72f;
 Opacity = Leaf.a;
-float3 Colour = saturate(Leaf.rgb * Tone * 1.25f * lerp(0.45f, 1.0f, Tint.r));
-Through = Colour * float3(1.02f, 1.04f, 0.50f) * 0.55f;
+// Blossom keeps its own colour.
+float3 Fresh = lerp(float3(1.02f, 1.16f, 0.80f) * Tone * 1.65f, float3(2.2f, 2.9f, 2.9f), saturate((min(Leaf.r, Leaf.b) - Leaf.g) * 80.0f));
+float3 Colour = saturate(Leaf.rgb * Fresh * lerp(0.45f, 1.0f, Tint.r));
+Through = Colour * float3(1.10f, 1.12f, 0.45f) * 0.70f;
 return Colour;
 """
 FAR_TREE = LEAF_TINT + """
 float4 Leaf = Texture2DSample(Sheet, SheetSampler, UV);
-Normal = float3(0.0f, 0.0f, 1.0f);
+Normal = float3(0.0f, 0.0f, Side);
 Roughness = 0.85f;
 Opacity = Leaf.a * 1.25f;
-float3 Colour = saturate(Leaf.rgb * Tone * 1.35f);
-Through = Colour * 0.35f;
+float3 Fresh = lerp(float3(1.02f, 1.16f, 0.80f) * Tone * 1.70f, float3(2.2f, 2.9f, 2.9f), saturate((min(Leaf.r, Leaf.b) - Leaf.g) * 80.0f));
+float3 Colour = saturate(Leaf.rgb * Fresh);
+Through = Colour * float3(1.10f, 1.12f, 0.45f) * 0.45f;
 return Colour;
 """
 BARK = """
@@ -502,6 +525,7 @@ def tree(name, code, sheet, leaves):
     made.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE)
     for index, (kind, usual) in enumerate((("Lightness", 0.5), ("Warmth", 0.5), ("Seed", 0.3))):
         inputs[kind] = (node(made, unreal.MaterialExpressionPerInstanceCustomData, -800, 200 + index * 100, data_index=index, const_default_value=usual), "")
+    inputs["Side"] = (node(made, unreal.MaterialExpressionTwoSidedSign, -800, 500), "")
     drawn = custom(made, code, inputs, ("Opacity", unreal.CustomMaterialOutputType.CMOT_FLOAT1), ("Through", unreal.CustomMaterialOutputType.CMOT_FLOAT3))
     for out, into in (("Opacity", unreal.MaterialProperty.MP_OPACITY_MASK), ("Through", unreal.MaterialProperty.MP_SUBSURFACE_COLOR)):
         if not EDIT.connect_material_property(drawn, out, into):
@@ -676,6 +700,41 @@ def wire():
     finish(made, custom(made, WIRE, {"Tint": (tint, "")}), 0.0)
 
 
+# Boards, canvas and lettering of shops. Kinds: 0 plain, 1 a letter, 2 stripes. More.x: which ink. The sheet says how far a spot lies from the edge
+# of its letter.
+SIGN = NOISE + """
+float Kind = floor(Kinds * 255.0f + 0.5f), Which = floor(More.x + 0.5f);
+float3 Ink = Which < 0.5f ? float3(0.93f, 0.92f, 0.88f) : Which < 1.5f ? float3(0.10f, 0.10f, 0.11f) : Which < 2.5f ? float3(0.88f, 0.82f, 0.66f) : Which < 3.5f ? float3(0.80f, 0.62f, 0.28f) : Which < 4.5f ? float3(0.70f, 0.12f, 0.10f) : Which < 5.5f ? float3(0.09f, 0.27f, 0.18f) : Which < 6.5f ? float3(0.10f, 0.17f, 0.36f) : float3(0.94f, 0.76f, 0.20f);
+float3 Colour = Tint;
+float Pixel = max(length(fwidth(UV)), 0.0001f);
+Normal = float3(0.0f, 0.0f, 1.0f);
+Roughness = 0.42f;
+if (Kind > 0.5f && Kind < 1.5f)
+{
+    // One em is some 48 of the sheet's 4096 pixels, and the edge spreads over a tenth of it to both sides.
+    float Edge = Texture2DSample(Sheet, SheetSampler, UV).r - 0.5f, Soft = max(Pixel * 4096.0f / 48.0f / 0.2f * 0.5f, 0.02f);
+    float Letter = lerp(smoothstep(-Soft, Soft, Edge), 0.38f, smoothstep(1.0f, 2.5f, Soft));
+    Colour = lerp(Colour, Ink, Letter);
+    Roughness = lerp(0.42f, Which > 2.5f && Which < 3.5f ? 0.25f : 0.35f, Letter);
+}
+else if (Kind > 1.5f)
+{
+    float Wide = max(fwidth(UV.x), 0.001f), At = abs(frac(UV.x * 0.5f) - 0.5f) * 2.0f - 0.5f;
+    Colour = lerp(Colour, Ink, lerp(saturate(At / Wide + 0.5f), 0.5f, smoothstep(0.6f, 1.5f, Wide)));
+    Roughness = 0.85f;
+}
+else Colour *= 0.96f + 0.08f * Z.Cloud(UV * 3.0f);
+return saturate(pow(max(Colour, 0.0f), 2.2f));
+"""
+
+
+def sign(sheet):
+    made = material("Sign")
+    tint = node(made, unreal.MaterialExpressionVertexColor, -1100, -200)
+    finish(made, custom(made, SIGN, {"UV": (node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 0), ""), "More": (node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 100, coordinate_index=1), ""),
+                                     "Tint": (tint, ""), "Kinds": (tint, "A"), "Sheet": (node(made, unreal.MaterialExpressionTextureObject, -800, 0, texture=sheet, sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR), "")}), 0.0, 0.5)
+
+
 def water():
     made = material("Water")
     uv = node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 0)
@@ -712,6 +771,7 @@ def run():
         task.enter_progress_frame(1, "Wires and water")
         wire()
         water()
+        sign(texture("T_letters", False, "png"))
         task.enter_progress_frame(1, "Things in the street")
         copies("Enamel", ENAMEL)
         task.enter_progress_frame(1, "Cars")

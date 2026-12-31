@@ -21,7 +21,7 @@ namespace
 {
 	const TCHAR* const SlotNames[] = { TEXT("Siding"), TEXT("Battens"), TEXT("Shakes"), TEXT("Brick"), TEXT("Stone"), TEXT("Stucco"), TEXT("Concrete"), TEXT("Tile"), TEXT("Metal"), TEXT("Barn"), TEXT("Foundation"),
 		TEXT("Trim"), TEXT("Glass"), TEXT("Door"), TEXT("RoofShingle"), TEXT("RoofTile"), TEXT("RoofMetal"), TEXT("RoofFlat"), TEXT("Facade"), TEXT("Paving"), TEXT("Soil"), TEXT("Ground"), TEXT("Bark"), TEXT("Leaves"), TEXT("TreeFar"),
-		TEXT("Enamel"), TEXT("CarPaint"), TEXT("CarSkin"), TEXT("CarPanel"), TEXT("CarGlass"), TEXT("Wire"), TEXT("Water") };
+		TEXT("Enamel"), TEXT("CarPaint"), TEXT("CarSkin"), TEXT("CarPanel"), TEXT("CarGlass"), TEXT("Wire"), TEXT("Water"), TEXT("Sign") };
 	static_assert(UE_ARRAY_COUNT(SlotNames) == static_cast<uint32>(ESlot::Count), "Every slot needs a name.");
 
 	/** Fills one form. Slots: the materials so far, longer afterwards if this form has others. */

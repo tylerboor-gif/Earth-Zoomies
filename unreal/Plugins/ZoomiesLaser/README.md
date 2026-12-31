@@ -14,7 +14,7 @@ Laser eyes, and everything that breaks.
 
 ## How a building breaks
 
-Its triangles are copied at the first hit and get an inner lining and floors. Each hit cuts out jagged pieces on a worker thread. A storey falls when under 45% of its wall is left, or under 75% if what is left stands to one side. Whatever no longer hangs together with the ground falls too. A house that comes down leaves a heap of its own walls and roof, which stays. What is left is drawn as static meshes made on the worker, with two sets of texture coordinates at full precision, and put in place in one frame.
+Its triangles are copied at the first hit and get an inner lining and floors. Each hit cuts out jagged pieces on a worker thread. A storey falls when under 45% of its wall is left, or under 75% if what is left stands to one side. A building hit 64 times gives way at the storey that has lost most. Whatever no longer hangs together with the ground falls too. A house that comes down leaves a heap of its own walls and roof, which stays. What is left is drawn as static meshes made on the worker, with two sets of texture coordinates at full precision, and put in place in one frame.
 
 ## Limits
 

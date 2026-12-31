@@ -11,7 +11,9 @@
 #include "PhysicsEngine/BodySetup.h"
 #include "PlaceMeshes.h"
 #include "TextureResource.h"
+#include "TimerManager.h"
 #include "ZoomiesEarth.h"
+#include "ZoomiesTerrainSubsystem.h"
 #include "ZoomiesWork.h"
 
 using namespace ZoomiesPlace;
@@ -252,13 +254,50 @@ void AZoomiesTile::Wear(std::shared_ptr<const std::vector<uint8_t>> Pixels, int3
 {
 	if (!Pixels || Size < 256 || !FMath::IsPowerOfTwo(Size) || Pixels->size() != size_t(Size) * Size * 4 || Size <= PhotoSize) return;
 	PhotoSize = Size;
-	Async(EAsyncExecution::ThreadPool, [Weak = TWeakObjectPtr<AZoomiesTile>(this), Pixels, Size]
+	const UZoomiesTerrain* const Terrain = Size > 2048 ? nullptr : UZoomiesTerrain::Get(this);
+	if (!Terrain)
+	{
+		// The sharp one, for up close, keeps the colours that its yards and streets were given.
+		Print(Pixels, Size);
+		return;
+	}
+	// Seen from afar the tile takes the tones of the land around it. That may need a few downloads, and he should not wait long for them.
+	const TSharedRef<TArray<uint8>, ESPMode::ThreadSafe> Rgba = MakeShared<TArray<uint8>, ESPMode::ThreadSafe>(Pixels->data(), static_cast<int32>(Pixels->size()));
+	const auto Swap = [](TArray<uint8>& Bytes) { for (int32 I = 0; I + 3 < Bytes.Num(); I += 4) ::Swap(Bytes[I], Bytes[I + 2]); };
+	const TWeakObjectPtr<AZoomiesTile> Weak(this);
+	Async(EAsyncExecution::ThreadPool, [Weak, Rgba, Size, Swap]
+	{
+		Swap(*Rgba);
+		AsyncTask(ENamedThreads::GameThread, [Weak, Rgba, Size, Swap]
+		{
+			const AZoomiesTile* const Self = Weak.Get();
+			const UZoomiesTerrain* const Land = Self ? UZoomiesTerrain::Get(Self) : nullptr;
+			if (!Land || !Self->Place_) return;
+			Land->MatchPhoto(FIntPoint(Self->Place_->X, Self->Place_->Y), Rgba, Size, [Weak, Rgba, Size, Swap]
+			{
+				Async(EAsyncExecution::ThreadPool, [Weak, Rgba, Size, Swap]
+				{
+					Swap(*Rgba);
+					const std::shared_ptr<const std::vector<uint8_t>> Matched = std::make_shared<const std::vector<uint8_t>>(Rgba->GetData(), Rgba->GetData() + Rgba->Num());
+					AsyncTask(ENamedThreads::GameThread, [Weak, Matched, Size] { if (AZoomiesTile* const Mine = Weak.Get()) Mine->Print(Matched, Size); });
+				});
+			});
+		});
+	});
+	FTimerHandle Timer;
+	GetWorldTimerManager().SetTimer(Timer, FTimerDelegate::CreateWeakLambda(this, [this, Pixels, Size] { if (!Photo) Print(Pixels, Size); }), 4.f, false);
+}
+
+void AZoomiesTile::Print(std::shared_ptr<const std::vector<uint8_t>> Pixels, int32 Size)
+{
+	const int32 Turn = ++Printed;
+	Async(EAsyncExecution::ThreadPool, [Weak = TWeakObjectPtr<AZoomiesTile>(this), Pixels, Size, Turn]
 	{
 		TUniquePtr<FTexturePlatformData> Data = PlaceMeshes::PreparePicture(Pixels->data(), Size);
-		AsyncTask(ENamedThreads::GameThread, [Weak, Size, Data = MoveTemp(Data)]() mutable
+		AsyncTask(ENamedThreads::GameThread, [Weak, Size, Turn, Data = MoveTemp(Data)]() mutable
 		{
 			AZoomiesTile* const Self = Weak.Get();
-			if (!Self || Size != Self->PhotoSize) return;
+			if (!Self || Size != Self->PhotoSize || Turn != Self->Printed) return;
 			const FZoomiesWork Doing(TEXT("homes: photo"));
 			Self->Photo = PlaceMeshes::FinishPicture(Self, MoveTemp(Data));
 			Self->Dress();
@@ -830,6 +869,7 @@ FZoomiesBuildingPtr AZoomiesTile::GetBuilding(uint64 Key)
 	Skin->Normals.Reserve(Mesh.Corners);
 	Skin->UVs.Reserve(Mesh.Corners);
 	Skin->Colors.Reserve(Mesh.Corners);
+	if (Mesh.More) Skin->UV1.Reserve(Mesh.Corners);
 	for (uint32 I = 0; I < Mesh.Corners; I++)
 	{
 		const int8* const N = Mesh.Normal + I * 4;
@@ -837,6 +877,7 @@ FZoomiesBuildingPtr AZoomiesTile::GetBuilding(uint64 Key)
 		Skin->Positions.Add(PlaceMeshes::ToUnreal(Mesh.Position + I * 3) - Pivot);
 		Skin->Normals.Add(FVector3f(N[0], -N[1], N[2]).GetSafeNormal());
 		Skin->UVs.Add(FVector2f(Mesh.Uv[I * 2], Mesh.Uv[I * 2 + 1]));
+		if (Mesh.More) Skin->UV1.Add(FVector2f(Mesh.More[I * 2], Mesh.More[I * 2 + 1]));
 		Skin->Colors.Add(FColor(C[0], C[1], C[2], C[3]));
 	}
 	Skin->Indices.Append(Mesh.Index, Mesh.Indices);
@@ -844,6 +885,8 @@ FZoomiesBuildingPtr AZoomiesTile::GetBuilding(uint64 Key)
 	for (const FSection& Section : Mesh.Sections)
 	{
 		const uint16 Slot = static_cast<uint16>(Skin->Slots.Add(SkinOf(Section.Slot)));
+		// Roofs have their colour from this tile's photograph, in ruins as well.
+		if (Section.Slot != static_cast<uint32>(ESlot::Paving)) if (const TObjectPtr<UMaterialInstanceDynamic>* const Own = Painted.Find(PlaceMeshes::NameOf(Section.Slot)); Own && *Own) Skin->Slots[Slot].Material = Own->Get();
 		for (uint32 I = Section.First / 3; I < (Section.First + Section.Count) / 3; I++) Skin->TriangleSlots[I] = Slot;
 	}
 	for (uint32 L = One.FirstLoop; L < One.FirstLoop + One.Loops; L++)

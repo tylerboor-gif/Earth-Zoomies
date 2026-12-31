@@ -5,14 +5,17 @@ import { composeTile, fromTilePosition, ZOOM } from '../src/city/tile.js'
 import { surveyTile } from '../src/city/overture.js'
 import { isUrban } from '../src/city/urban.js'
 import { listsHomes } from '../src/city/new-homes.js'
+import { claimed, rowsWithout, setClaims, without } from './claims.js'
 import { latOf, load } from './load.js'
 import { degreeMetres } from '../src/live-ground/recipe.js'
 import { levelTile } from '../src/level-ground.js'
 import { PlaceMesh } from './record.js'
 import { BARE, FLAT, FULL, SLOTS, Skin, skinOf } from './skin.js'
 import { Packer, addMesh, addPieces, keyOf } from './pack.js'
+import { namesOf } from './signs.js'
 import { fillSeas, readSeas } from './seas.js'
 import { waterOf } from './water.js'
+import { stepBack } from './twins.js'
 
 // Builds street tiles and keeps them, so that a building near the player can be asked for in full. Several of these run
 // side by side, and builder.js shares the tiles out among them.
@@ -204,11 +207,15 @@ async function tile({ x, y, refinements, only }) {
   const ranges = mesh.ranges.filter(({ building }) => building)
   mesh.wide = made.wide
   mesh.deep = made.wide * (latOf(y) - latOf(y + 1)) / (360 / 2 ** ZOOM) / Math.cos(lat * Math.PI / 180)
+  // Land that another part of the game builds by itself.
+  stepBack(ranges.map(({ building }) => building))
+  const area = { x, y, wide: made.wide, deep: mesh.deep }, taken = claimed(area), dug = claimed({ ...area, ground: true })
   mesh.parts = new Map()
+  mesh.names = namesOf(made.signs)
   for (const { building } of ranges) if (building.parent) mesh.parts.has(building.parent) ? mesh.parts.get(building.parent).push(building) : mesh.parts.set(building.parent, [building])
   for (const range of ranges) {
     const { building } = range, { centre } = building, index = rows.length
-    if (building.roof === undefined) continue
+    if (building.roof === undefined || taken?.(...centre)) continue
     const [low, high] = keyOf(building.key), cell = value => Math.max(0, Math.min(BLOCKS - 1, Math.floor((value / made.wide + .5) * BLOCKS)))
     const block = cell(centre[1]) * BLOCKS + cell(centre[0]), first = loops.length
     let reach = 0
@@ -246,15 +253,15 @@ async function tile({ x, y, refinements, only }) {
   })
   if (!only) {
     const wires = [], street = skinOf(mesh, mesh.ranges.at(-1), FULL, wires), drives = merge(drawn.flat().map(({ skin }) => ({ skin: skin.paving, index: 0 })))
-    addMesh(packer, 'ROAD', [0, 0], street.paving)
-    addMesh(packer, 'ROAD', [1, 0], drives.mesh)
-    addPieces(packer, 'THNG', street, made.wide, north, BLOCKS / 2)
-    addPieces(packer, 'WIRE', wiresOf(wires), made.wide, north, BLOCKS)
-    if (source.streets?.byteLength) addMesh(packer, 'WATR', [0, 0], waterOf(new VectorTile(new PbfReader(new Uint8Array(source.streets))).layers.water, source.grid, SIZE, made.wide, north))
+    addMesh(packer, 'ROAD', [0, 0], without(street.paving, taken))
+    addMesh(packer, 'ROAD', [1, 0], without(drives.mesh, taken))
+    addPieces(packer, 'THNG', without(street, taken), made.wide, north, BLOCKS / 2)
+    addPieces(packer, 'WIRE', without(wiresOf(wires), taken), made.wide, north, BLOCKS)
+    if (source.streets?.byteLength) addMesh(packer, 'WATR', [0, 0], without(waterOf(new VectorTile(new PbfReader(new Uint8Array(source.streets))).layers.water, source.grid, SIZE, made.wide, north), taken))
     // What stands here in many copies: seven numbers each, see Mesh.props, and the cars, see parkedCar().
-    packer.add('PROP', made.props)
-    packer.add('CARS', made.cars)
-    addMesh(packer, 'LAND', [0, 0], landOf(source.grid, source.rim, made.wide, north, pavedOf(ranges.map(({ building }) => building), made.wide, north)))
+    packer.add('PROP', rowsWithout(made.props, 7, taken))
+    packer.add('CARS', rowsWithout(made.cars, 7, taken))
+    addMesh(packer, 'LAND', [0, 0], without(landOf(source.grid, source.rim, made.wide, north, pavedOf(ranges.map(({ building }) => building), made.wide, north)), dug))
   }
   while (kept.size > 5) kept.delete(kept.keys().next().value)
   kept.delete(`${x}/${y}`)
@@ -328,7 +335,13 @@ async function improve({ x, y, surveys = {}, drives = {} }) {
   return { measured: Object.keys(surveys).length, ...await tile({ x, y, refinements, only }) }
 }
 
-const WORK = { tile, middle, near, homes, landscape, improve }
+const WORK = {
+  tile, middle, near, homes, landscape, improve,
+  claims: ({ list }) => {
+    setClaims(list)
+    kept.clear()
+  },
+}
 self.onmessage = async ({ data: { id, op, ...job } }) => {
   try {
     self.postMessage({ id, ...await WORK[op](job) })

@@ -762,7 +762,14 @@ bool Building::giveWay(Result& out, uint32_t seed)
 	}
 	const bool spent = struck >= MaxStrikes || triangles() > MaxTriangles;
 	if (weak < 0 && !spent) return false;
-	if (weak < 0) weak = 0;
+	if (weak < 0)
+	{
+		// Tired out: it breaks where it has lost most. Too much to draw: all of it comes down.
+		weak = 0;
+		float least = 1;
+		for (size_t i = 0; i < whole.size() && triangles() <= MaxTriangles; i++)
+			if (whole[i][0] >= 1 && left[i][0] >= 0.01f && left[i][0] / whole[i][0] < least - 0.001f) { least = left[i][0] / whole[i][0]; weak = int(i); }
+	}
 	const float z = base + (float(weak) + 0.3f) * storey;
 	const V3 size = hi - lo;
 	const float tall = std::max(1.0f, hi.z - z);

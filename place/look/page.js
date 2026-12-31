@@ -105,7 +105,7 @@ void light(vec3 base, vec3 n, float rough, float metal, float specular, float op
 }
 `
 // Which HLSL input is what here.
-const FEEDS = { Tint: 'v_colour.rgb', Kinds: 'v_colour.a', Away: 'dot(v_place, u_forward) * 100.0', Lightness: 'v_more.y', Warmth: 'v_more.z', Seed: 'v_more.w', Red: 'v_more.y', Green: 'v_more.z', Blue: 'v_more.w', Seconds: 'u_time', Look: 'normalize(-v_place) * turn', Sunward: 'u_sun * turn', Sunlight: 'u_sunColour * 3.1416', HasPhoto: '1.0', Place: 'v_place', Spot: '(v_place + u_eye) * vec3(100, -100, 100)', Wide: 'WIDE', Deep: 'DEEP' }
+const FEEDS = { Side: '1.0', Tint: 'v_colour.rgb', Kinds: 'v_colour.a', Away: 'dot(v_place, u_forward) * 100.0', Lightness: 'v_more.y', Warmth: 'v_more.z', Seed: 'v_more.w', Red: 'v_more.y', Green: 'v_more.z', Blue: 'v_more.w', Seconds: 'u_time', Look: 'normalize(-v_place) * turn', Sunward: 'u_sun * turn', Sunlight: 'u_sunColour * 3.1416', Horizon: 'skyAt(normalize(vec3(reflect(v_place, v_normal).xy, length(v_place) * .03)), 0.0)', HasPhoto: '1.0', Place: 'v_place', Spot: '(v_place + u_eye) * vec3(100, -100, 100)', Wide: 'WIDE', Deep: 'DEEP' }
 const textures = new Map()
 function textureOf(name, colour) {
   const key = `${name}/${colour}`
@@ -134,7 +134,7 @@ function link(vertex, fragment, name) {
 }
 const lastOf = (source, kind) => source.kind === kind ? source : Object.values(source.into ?? {}).map(one => lastOf(one, kind)).find(Boolean)
 async function programOf(slot, stand, carKind) {
-  const [main] = materials[`M_${slot}`].filter(({ inputs }) => !inputs.Outward), images = []
+  const [main] = materials[`M_${slot}`].filter(({ inputs }) => !inputs.Outward && !inputs.Out), images = []
   let { code } = main, helpers = ''
   // Unreal has functions only inside a struct. Here they stand on their own.
   code = code.replace(/struct (\w+)\s*\{([\s\S]*?)\n\};\s*\1 (\w+);/g, (_, __, body, name) => { helpers += body; return `/*${name}*/` })
@@ -145,7 +145,7 @@ async function programOf(slot, stand, carKind) {
       const own = carKind !== undefined && ({ colour: 'colour', shape: 'shape', metal: 'metal' })[source.set.parameter_name]
       const file = own ? `T_car_${CARS[carKind]}_${own}` : name === 'Picture' || name === 'Air' ? 'photo.bin' : String(source.set.texture).split('/').pop(), coordinate = lastOf(source, 'TextureCoordinate')
       before.push(`uniform sampler2D i_${name};`)
-      images.push({ name: `i_${name}`, file, colour: source.kind.startsWith('TextureObject') || String(source.set.sampler_type).endsWith('SAMPLERTYPE_COLOR') })
+      images.push({ name: `i_${name}`, file, colour: !String(source.set.sampler_type).endsWith('LINEAR_COLOR') })
       if (source.kind.startsWith('TextureObject')) {
         before.push(`#define ${name} i_${name}`)
         continue
@@ -157,7 +157,7 @@ async function programOf(slot, stand, carKind) {
     }
     const feed = name === 'UV' ? 'v_st.xy' : name === 'More' ? 'v_st.zw' : FEEDS[name]
     if (!feed) console.log(slot, 'does not know', name)
-    taken.push(`${['UV', 'More'].includes(name) ? 'vec2' : ['Tint', 'Look', 'Sunward', 'Sunlight', 'Place', 'Spot'].includes(name) ? 'vec3' : 'float'} ${name}`)
+    taken.push(`${['UV', 'More'].includes(name) ? 'vec2' : ['Tint', 'Look', 'Sunward', 'Sunlight', 'Horizon', 'Place', 'Spot'].includes(name) ? 'vec3' : 'float'} ${name}`)
     given.push(feed.replace('WIDE', (window.place.wide * 100).toFixed(1)).replace('DEEP', (window.place.deep * 100).toFixed(1)))
   }
   for (const [name, kind] of Object.entries(main.outputs)) { taken.push(`inout ${kind.replace('float3', 'vec3')} ${name}`); given.push(`o_${name}`) }

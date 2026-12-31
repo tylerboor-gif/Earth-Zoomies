@@ -48,12 +48,15 @@ struct FZoomiesFront
 	}
 };
 FZoomiesFront Z;
+// Fired clay and house paint are earth colours, quieter outdoors than their names suggest.
+float3 Named = Tint;
+Tint = lerp(dot(Named, float3(0.3f, 0.59f, 0.11f)) * float3(1.0f, 1.0f, 1.0f), Named, 0.90f);
 
 float PackX = floor(More.x + 0.5f), PackY = floor(More.y + 0.5f);
 float Bay = max(fmod(PackX, 1024.0f) * 0.01f, 0.5f), High = max(floor(PackX / 1024.0f) * 0.01f, 1.5f);
 float Family = fmod(PackY, 16.0f), Role = fmod(floor(PackY / 16.0f), 4.0f);
 bool Shops = fmod(floor(PackY / 64.0f), 2.0f) > 0.5f, Attic = fmod(floor(PackY / 128.0f), 2.0f) > 0.5f;
-float Variant = fmod(floor(PackY / 256.0f), 16.0f), Vary = Variant / 15.0f, Floors = floor(PackY / 4096.0f), Seed = Kinds;
+float Variant = fmod(floor(PackY / 256.0f), 16.0f), Vary = Variant / 15.0f, Floors = floor(PackY / 4096.0f), Seed = (floor(Kinds * 255.0f + 0.5f) + 0.3f) / 255.6f;
 bool Ground = UV.y < 0.0f, Crown = UV.y >= Floors && !Ground;
 float2 Size = float2(Bay, High), Spot = UV * Size;
 float2 DX = ddx(UV) * Size, DY = ddy(UV) * Size;
@@ -85,37 +88,37 @@ else if (Family < 1.5f)
 {
 	Skin = Vary < 0.35f ? 0.0f : 1.0f;
 	Hole = float2(Bay * 0.5f - 0.38f, High * 0.5f - 0.52f);
-	Lift = 0.06f; Deep = 0.38f; Bars = 2.0f;
+	Lift = 0.06f; Deep = 0.38f; Bars = 2.0f; Coated = 0.13f; Coat = float3(0.84f, 0.92f, 1.0f);
 }
 else if (Family < 2.5f)
 {
-	Skin = 1.0f; Tall = true; Deep = 0.45f; Infill = 0.34f; Bars = 3.0f;
+	Skin = 1.0f; Tall = true; Deep = 0.45f; Infill = 0.34f; Bars = 3.0f; Coated = 0.17f; Coat = float3(0.80f, 0.90f, 1.0f);
 	Hole = float2(Bay * 0.5f - 0.42f, 900.0f);
 	Spandrel = lerp(Tint * 0.52f, float3(0.20f, 0.21f, 0.20f), Vary);
 }
 else if (Family < 3.5f)
 {
-	Skin = 2.0f; Wide = true; Lift = 0.1f; Deep = 0.28f; Coated = 0.16f;
+	Skin = 2.0f; Wide = true; Lift = 0.1f; Deep = 0.28f; Coated = 0.28f;
 	Hole = float2(900.0f, High * (0.24f + 0.06f * Vary));
 	Frame = float3(0.18f, 0.19f, 0.20f); Coat = float3(0.72f, 0.84f, 0.90f);
 }
 else if (Family < 4.5f)
 {
-	Skin = 3.0f; Tall = true; Deep = 0.09f; Infill = 0.26f; Coated = 0.44f;
+	Skin = 3.0f; Tall = true; Deep = 0.09f; Infill = 0.26f; Coated = 0.50f;
 	Hole = float2(Bay * 0.5f - 0.035f, 900.0f);
 	Coat = saturate(Tint * 1.6f); Spandrel = Tint * 0.55f;
 	Frame = Vary < 0.4f ? float3(0.50f, 0.53f, 0.55f) : float3(0.13f, 0.14f, 0.15f);
 }
 else if (Family < 5.5f)
 {
-	Skin = 3.0f; Tall = true; Deep = 0.22f; Infill = 0.30f; Coated = 0.28f;
+	Skin = 3.0f; Tall = true; Deep = 0.22f; Infill = 0.30f; Coated = 0.36f;
 	Hole = float2(Bay * 0.5f - 0.07f, 900.0f);
 	Spandrel = Tint * 0.9f; Frame = Tint * 1.1f;
 	Coat = Vary < 0.25f ? float3(0.86f, 0.74f, 0.58f) : float3(0.62f, 0.74f, 0.84f);
 }
 else if (Family < 6.5f)
 {
-	Skin = 2.0f; Deep = 0.62f; Coated = 0.12f;
+	Skin = 2.0f; Deep = 0.62f; Coated = 0.20f; Coat = float3(0.80f, 0.90f, 1.0f);
 	Hole = float2(Bay * 0.5f - 0.26f, High * 0.5f - 0.34f);
 }
 else if (Family < 7.5f)
@@ -185,7 +188,7 @@ if (Ground)
 	Leaf = Rail = Tall = Wide = false;
 	if (Back)
 	{
-		Door = step(0.62f, Id);
+		Door = fmod(Column + floor(Seed * 97.0f) + 300.0f, 3.0f) < 0.5f ? 1.0f : 0.0f;
 		Hole = Door > 0.5f ? float2(min(1.35f, Bay * 0.5f - 0.25f), min(1.45f, High * 0.5f - 0.3f)) : float2(min(0.6f, Bay * 0.5f - 0.3f), 0.5f);
 		Lift = Door > 0.5f ? Hole.y - High * 0.5f : High * 0.5f - 1.3f;
 		Deep = 0.25f;
@@ -201,7 +204,7 @@ if (Ground)
 	{
 		// One bay in three has the door, and its glass reaches the pavement.
 		Street = 1.0f;
-		Door = step(0.62f, Id);
+		Door = fmod(Column + floor(Seed * 97.0f) + 300.0f, 3.0f) < 0.5f ? 1.0f : 0.0f;
 		float Foot = Door > 0.5f ? 0.06f : 0.48f, Head = High - 1.02f;
 		Hole = float2(Bay * 0.5f - 0.24f, (Head - Foot) * 0.5f);
 		Lift = (Head + Foot) * 0.5f - High * 0.5f;
@@ -441,7 +444,7 @@ if (Inside > 0.003f)
 
 	// Behind the glass: a dark room with blinds or curtains, and close by a real one.
 	float ShopLight = max(Street, Lobby);
-	float3 Behind = ShopLight > 0.5f ? float3(0.15f, 0.13f, 0.10f) : float3(0.040f, 0.045f, 0.050f) * (0.6f + 0.9f * Id) + float3(0.10f, 0.075f, 0.040f) * step(0.86f, Id);
+	float3 Behind = ShopLight > 0.5f ? float3(0.15f, 0.13f, 0.10f) : float3(0.060f, 0.068f, 0.078f) * (0.6f + 0.9f * Id) + float3(0.10f, 0.075f, 0.040f) * step(0.86f, Id);
 	float Close = (1.0f - smoothstep(60.0f, 110.0f, Range)) * (1.0f - smoothstep(0.05f, 0.2f, Fine));
 	if (Close > 0.0f && (ShopLight > 0.5f || Id > 0.25f))
 	{
@@ -487,30 +490,35 @@ if (Inside > 0.003f)
 	// Each pane hangs a little differently, so a tower never mirrors one smooth picture.
 	float2 Tilt = (float2(Z.Dice(Cell + 5.0f), Z.Dice(Cell + 11.0f)) - 0.5f) * (Coated2 || Wide ? 0.009f : 0.03f) + (Z.Cloud(Spot * 0.8f + Seed * 9.0f) - 0.5f) * 0.012f * Near;
 	float3 Mirror = normalize(float3(Tilt, 1.0f)), Bounce = reflect(-Eye, Mirror);
+	// The glass of offices is coated.
+	if (Coated > 0.16f) Coated += 0.20f;
 	float Glance = pow(1.0f - saturate(dot(Mirror, Eye)), 5.0f), Share = lerp(Coated, 1.0f, Glance * 0.92f);
 	// What stands across the street hides the sky from the glass: a row of buildings with windows of their own.
 	float Ahead = 26.0f / max(Bounce.z, 0.04f), Up2 = (Ground ? Height : UV.y * High + 5.0f) + Bounce.y * Ahead, Along = Spot.x + Bounce.x * Ahead, Plot = floor(Along / 23.0f);
 	float Roof = (0.25f + 0.85f * Z.Dice(float2(Plot, 3.0f))) * clamp(Floors * High * 0.55f, 9.0f, 80.0f), Blur = clamp(Fine * 3.0f + Ahead * 0.01f, 0.2f, 4.0f);
 	float Built = 1.0f - smoothstep(Roof - Blur, Roof + Blur, Up2);
-	float3 Other = lerp(float3(0.20f, 0.18f, 0.155f), float3(0.50f, 0.45f, 0.37f), Z.Dice(float2(Plot, 9.0f)));
+	float3 Other = lerp(float3(0.15f, 0.15f, 0.155f), float3(0.40f, 0.385f, 0.37f), Z.Dice(float2(Plot, 9.0f)));
 	if (Z.Dice(float2(Plot, 17.0f)) > 0.7f) Other = float3(0.30f, 0.36f, 0.40f);
 	float2 Their = abs(frac(float2(Along, Up2) / float2(3.1f, 3.6f)) - 0.5f);
 	Other *= (1.0f - 0.32f * smoothstep(0.33f, 0.27f, Their.x) * smoothstep(0.36f, 0.30f, Their.y) * (1.0f - smoothstep(90.0f, 260.0f, Ahead))) * lerp(0.55f, 1.0f, smoothstep(0.0f, 14.0f, Up2));
 	// It stands opposite, so it has the sun when this wall has none, but for the shade of the street in its lower half. The mirror shines with that
 	// light and not with what falls on this wall.
-	float3 OtherLight = Sunlight * (max(-Facing, 0.0f) * lerp(0.25f, 1.0f, smoothstep(0.15f, 0.7f, Up2 / Roof + (Z.Dice(float2(Plot, 21.0f)) - 0.5f) * 0.5f)) * 0.9f + float3(0.17f, 0.20f, 0.25f)) * 0.3183f;
+	float3 OtherLight = Sunlight * (max(-Facing, 0.0f) * lerp(0.25f, 1.0f, smoothstep(0.15f, 0.7f, Up2 / Roof + (Z.Dice(float2(Plot, 21.0f)) - 0.5f) * 0.5f)) * 0.9f + float3(0.27f, 0.33f, 0.43f)) * 0.3183f;
 	Other = lerp(Other, float3(0.10f, 0.105f, 0.11f), 1.0f - smoothstep(-1.0f, 1.0f, Up2));
 	float3 Mirrored = Other * OtherLight;
-	// From high up a pane shows the town below, over the roofs across the street, and paler with distance.
-	if (Bounce.y < -0.01f && Up2 > Roof - Blur)
+	// From high up a pane shows the town below, over the roofs across the street, and paler with distance. Unreal's own reflection
+	// has nothing below the horizon, so this fades into it a little above.
+	if (Bounce.y < 0.10f && Up2 > Roof - Blur)
 	{
-		float Far = max(Up2 - Roof * 0.4f + 26.0f, 5.0f) / -Bounce.y;
+		float Far = max(Up2 - Roof * 0.4f + 26.0f, 5.0f) / max(-Bounce.y, 0.004f), Under = 1.0f - smoothstep(0.03f, 0.10f, Bounce.y);
 		float2 Land = float2(Along + Bounce.x * Far, Far) / 31.0f;
 		float Spread = clamp(Fine * Far * 0.02f + 0.02f, 0.02f, 0.9f);
 		float Lot = lerp(Z.Dice(floor(Land)), 0.5f, saturate(Spread * 1.4f)), Alley = smoothstep(0.42f, 0.42f + Spread * 0.3f + 0.05f, max(abs(frac(Land.x) - 0.5f), abs(frac(Land.y) - 0.5f)));
-		float3 Town = Sunlight * 0.3183f * lerp(lerp(float3(0.10f, 0.10f, 0.105f), float3(0.44f, 0.40f, 0.35f), Lot), float3(0.07f, 0.075f, 0.085f), Alley * 0.8f) * 0.75f;
-		Mirrored = lerp(Mirrored, lerp(Town, Sunlight * float3(0.095f, 0.125f, 0.165f), 1.0f - exp(-Far / 1300.0f)), 1.0f - Built);
-		Built = 1.0f;
+		float3 Town = Sunlight * 0.3183f * lerp(lerp(float3(0.10f, 0.10f, 0.105f), float3(0.50f, 0.47f, 0.43f), Lot), float3(0.08f, 0.09f, 0.11f), Alley * 0.8f) * 0.85f;
+		float3 Haze = dot(Horizon, float3(1.0f, 1.0f, 1.0f)) > 0.0f ? Horizon : Sunlight * float3(0.057f, 0.078f, 0.095f);
+		float Whole = Built + (1.0f - Built) * Under;
+		Mirrored = lerp(Mirrored, lerp(Town, Haze, 1.0f - exp(-Far / 420.0f)), 1.0f - Built / max(Whole, 0.001f));
+		Built = Whole;
 	}
 
 	float3 BackPaint = Z.Linear(lerp(Frame, Spandrel, Panel * step(0.01f, Infill)));
@@ -521,7 +529,7 @@ if (Inside > 0.003f)
 	float3 PaneColour = Through;
 	Glow = Mirrored * Coat * Share * Built * Gloss * (1.0f - Reveal) * Inside;
 	// The sky itself comes from Unreal's own reflection. Coated glass gives it back like a dull metal.
-	float Metallic2 = saturate((Coated - 0.07f) * 3.4f) * (1.0f - Built);
+	float Metallic2 = saturate((Coated - 0.07f) * 4.0f) * (1.0f - Built);
 	PaneColour = lerp(PaneColour, Coat * max(Coated * 1.25f, 0.16f), Metallic2);
 
 	float3 InColour = lerp(BackPaint * Dim, PaneColour * lerp(1.0f, Dim, 0.35f), Gloss);

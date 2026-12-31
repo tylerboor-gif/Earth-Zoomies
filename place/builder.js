@@ -27,7 +27,16 @@ class Helper {
   }
 }
 const tilers = Array.from({ length: TILERS }, () => new Helper('tiles.js')), painters = Array.from({ length: PAINTERS }, () => undefined)
-const painterOf = number => painters[number] ??= new Helper('photo.js')
+// Pieces of the Earth that others build. Every worker knows them, also one that starts later.
+let claims = []
+const tell = helper => void helper.ask('claims', { list: claims }).catch(error => console.warn(`Claimed land: ${error.message}`))
+const painterOf = number => {
+  if (!painters[number]) {
+    painters[number] = new Helper('photo.js')
+    if (claims.length) tell(painters[number])
+  }
+  return painters[number]
+}
 
 // Which worker has a tile, and what the tile is like: its middle, its width, the height of its ground.
 const tiles = new Map(), keyOf = (x, y) => `${x}/${y}`
@@ -150,6 +159,10 @@ const WORK = {
 }
 self.onmessage = async ({ data: { id, op, ...job } }) => {
   if (op === 'measure') return measure({ id, ...job })
+  if (op === 'claims') {
+    claims = job.list
+    return [...tilers, ...painters.filter(Boolean)].forEach(tell)
+  }
   const { x, y, zoom } = job
   try {
     self.postMessage({ id, op, x, y, zoom, ...await WORK[op](job) })

@@ -103,7 +103,7 @@ function roofsOf(rings, picture) {
 }
 
 // What the lawns of a tended street look like in the photograph once its tint is gone.
-const LAWN = [100, 116, 66]
+const LAWN = [94, 112, 64]
 /** Among homes grass runs on under trees and shade, and two pictures of one street agree on its green. Dry lawns stay dry. */
 function evenLawns({ soft, kind, width, height, metre }, homely) {
   const w = width >> 1, h = height >> 1, size = w * h, open = new Float32Array(size), planes = [0, 1, 2].map(() => new Float32Array(size)), sums = [0, 0, 0]
@@ -161,6 +161,9 @@ export function clearYards({ size, pixels }, near, land) {
     trimStreets({ ...map, roads, ...area })
     const found = findDriveways({ ...map, roads, metre }, homes), { walks, verges } = findSidewalks({ image, paved: map.paved, streets: avenues, roads, roofs, ...area })
     fillShapes(verges, width, height).forEach((sure, k) => { if (sure && !roofs[k]) map.paved[k] *= 1 - sure })
+    // Along a sidewalk the photograph has shade, cars and dry grass, which would fray its edges. What is laid out next draws walks and drives again.
+    const beside = walks.flatMap(walk => walk.slice(1).map((point, k) => strip(walk[k], point, 2.6 * metre)))
+    fillShapes(beside, width, height).forEach((sure, k) => { if (sure && homely[k] && !roofs[k]) map.paved[k] *= 1 - sure })
     const { lots } = layOut({ paved: map.paved, hard: map.hard, roads, ...area }, homes, found, walks, SIDEWALK)
     calmLawns({ ...map, metre }, lots, GROUND)
     const gains = evenLawns({ ...map, metre }, homely) ?? [1, 1, 1]
@@ -250,8 +253,8 @@ function lay(pixels, size, { width, height, soft, hard, paved, kind, gains, tone
     }
     let grey = 0
     for (let c = 0; c < 3; c++) {
-      own[c] = pixels[at + 2 - c] * (1 + (gains[c] - 1) * (1 - stone))
-      const lawn = mix(soft, c), slab = mix(hard, c)
+      own[c] = pixels[at + 2 - c] * (1 + (gains[c] - 1) * (1 - stone)) * (1 - .12 * stone)
+      const lawn = mix(soft, c), slab = mix(hard, c) * .88
       colour[c] = lawn + (slab - lawn) * stone
       grey += slab / 3
     }
