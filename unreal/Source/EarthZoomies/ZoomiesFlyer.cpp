@@ -99,6 +99,15 @@ double AZoomiesFlyer::GetSeaHeightAt(const FVector& Location) const
 	return Portals && Portals->IsInside() ? Portals->HeightInside(Location) : Earth->AltitudeAt(Location);
 }
 
+bool AZoomiesFlyer::HasGrassAt(const FVector& Location) const
+{
+	if (Portals && Portals->IsInside()) return false;
+	if (const UZoomiesPlaces* const Places = UZoomiesPlaces::Get(this); Places && Places->IsGrass(Location)) return true;
+	bool bGrass = false;
+	if (const UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this)) Events->OnAskGrass.Broadcast(Location, bGrass);
+	return bGrass;
+}
+
 // Google's ground doesn't say what is water. The street map does.
 bool AZoomiesFlyer::GetWaterAt(const FVector& Location, double& OutAbove, double& OutShore) const
 {

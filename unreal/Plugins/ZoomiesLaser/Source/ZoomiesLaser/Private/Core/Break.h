@@ -145,6 +145,21 @@ struct Block
 	std::vector<uint64_t> cells;
 };
 
+// How high a building is at each spot, on a grid that lies along its longest side. Towers get narrower towards the top.
+struct Tops
+{
+	float ox = 0, oy = 0, dx = 1, dy = 0, step = 1;
+	int nx = 0, ny = 0;
+	std::vector<float> high; // of the roof there; far below where there is none
+	std::vector<uint8_t> in; // within the outline
+	V3 middle(int i, int j) const { const float u = (float(i) + 0.5f) * step, v = (float(j) + 0.5f) * step; return corner(u, v); }
+	V3 corner(float u, float v) const { return {ox + u * dx - v * dy, oy + u * dy + v * dx, 0}; }
+	bool any() const { return nx > 0; }
+	// Whether the building goes on above this height, and how far each spot is from where it doesn't.
+	bool narrower(float z) const;
+	std::vector<float> depth(float z) const;
+};
+
 class Building
 {
 public:
@@ -175,6 +190,7 @@ private:
 		int inner = 0; // the first ones come loose, the others stay
 	};
 	void addLining(Soup& soup) const;
+	void findTops(const Soup& soup, const std::vector<Loop>& loops);
 	void addFloors(Soup& soup, const std::vector<Loop>& loops) const;
 	void measure(Block& block) const;
 	void refresh();
@@ -192,6 +208,7 @@ private:
 	std::vector<Section> parts;
 	std::vector<Block> pieces;
 	std::vector<std::array<float, 2>> outline;
+	Tops tops;
 	size_t limit = MaxTriangles;
 	std::vector<std::array<float, 3>> whole, left;
 	uint16_t rim = 0, lining = 0, floorTop = 0, floorUnder = 0, grit = 0, debris = 0;

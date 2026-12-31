@@ -234,6 +234,12 @@ void UZoomiesPlaces::Flatten(const FVector& Where, float Radius)
 	for (const auto& One : Tiles) if (One.Value) One.Value->Flatten(Where, Radius);
 }
 
+bool UZoomiesPlaces::IsGrass(const FVector& Where) const
+{
+	for (const auto& One : Tiles) if (One.Value && One.Value->IsGrass(Where)) return true;
+	return false;
+}
+
 float UZoomiesPlaces::GetReadiness(double Lon, double Lat) const
 {
 	const FVector2D Spot = ToTile(Lon, Lat);

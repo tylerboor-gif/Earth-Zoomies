@@ -191,6 +191,12 @@ void UZoomiesFlightComponent::BeginPlay()
 
 const zoomies::Flight& UZoomiesFlightComponent::GetFlight() const { return Impl->Flight; }
 
+bool UZoomiesFlightComponent::IsGrassAt(const FVector& Location) const
+{
+	const IZoomiesPlanet* Asked = Cast<IZoomiesPlanet>(Impl->World.Planet.Get());
+	return Asked && Asked->HasGrassAt(Location);
+}
+
 void UZoomiesFlightComponent::SetPlanet(UObject* InPlanet)
 {
 	Impl->World.Planet = InPlanet && InPlanet->Implements<UZoomiesPlanet>() ? InPlanet : nullptr;
