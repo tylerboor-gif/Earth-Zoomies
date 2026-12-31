@@ -16,6 +16,7 @@ import { namesOf } from './signs.js'
 import { fillSeas, readSeas } from './seas.js'
 import { waterOf } from './water.js'
 import { stepBack } from './twins.js'
+import { pathsOf } from './paths.js'
 
 // Builds street tiles and keeps them, so that a building near the player can be asked for in full. Several of these run
 // side by side, and builder.js shares the tiles out among them.
@@ -189,7 +190,7 @@ function wiresOf(lines) {
   return skin.finish()
 }
 
-async function tile({ x, y, refinements, only }) {
+async function tile({ x, y, refinements, only, walks }) {
   const began = performance.now(), lat = latOf(y + .5), lon = (x + .5) / 2 ** ZOOM * 360 - 180
   const old = kept.get(`${x}/${y}`)
   const source = old?.source ?? await (async () => {
@@ -251,6 +252,7 @@ async function tile({ x, y, refinements, only }) {
     const { mesh, ranges } = merge(skins)
     addMesh(packer, 'FAR_', [block, 0], mesh, ranges)
   })
+  if (only && walks?.length) addMesh(packer, 'ROAD', [2, 0], without(pathsOf(walks, source.grid, SIZE, made.wide, north), taken))
   if (!only) {
     const wires = [], street = skinOf(mesh, mesh.ranges.at(-1), FULL, wires), drives = merge(drawn.flat().map(({ skin }) => ({ skin: skin.paving, index: 0 })))
     addMesh(packer, 'ROAD', [0, 0], without(street.paving, taken))
@@ -323,16 +325,16 @@ async function landscape({ x, y }) {
 }
 
 /** A tile again, with the roofs that a laser scan has measured, or the garages where the photograph shows a drive. Only the blocks that they change. */
-async function improve({ x, y, surveys = {}, drives = {} }) {
+async function improve({ x, y, surveys = {}, drives = {}, walks = [] }) {
   const old = await keptTile(x, y), only = new Set()
   if (!old) return { gone: true }
   // Drives come from the aerial photograph, across and down the tile.
   const { lat, lon, wide } = old.made, metres = degreeMetres(lat)
   const yards = Object.fromEntries(Object.entries(drives).map(([id, [u, v, width]]) => [id, { width, lat: lat + (.5 - v) * old.mesh.deep / metres.north, lon: lon + (u - .5) * wide / metres.east }]))
   for (const [block, list] of old.blocks.entries()) if (list.some(({ range }) => surveys[range.building.key] || drives[range.building.key])) only.add(block)
-  if (!only.size) return { gone: true }
+  if (!only.size && !walks.length) return { gone: true }
   const refinements = { ...old.refinements, surveys: { ...old.refinements?.surveys, ...surveys }, yards: { ...old.refinements?.yards, ...yards } }
-  return { measured: Object.keys(surveys).length, ...await tile({ x, y, refinements, only }) }
+  return { measured: Object.keys(surveys).length, ...await tile({ x, y, refinements, only, walks }) }
 }
 
 const WORK = {

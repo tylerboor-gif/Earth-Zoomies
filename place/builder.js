@@ -146,9 +146,9 @@ const WORK = {
   photo: async job => {
     // The sharp photograph shows the ground without its trees and houses, and has to know where they are.
     const land = job.zoom > 17 ? (await ask('landscape', job).catch(() => undefined))?.land : undefined
-    const { drives, ...picture } = await painterOf((job.x + job.y) % PAINTERS).ask('photo', { ...job, land: land && { rings: land.rings, ids: land.ids, streets: land.streets, wide: land.wide } })
+    const { drives, walks, ...picture } = await painterOf((job.x + job.y) % PAINTERS).ask('photo', { ...job, land: land && { rings: land.rings, ids: land.ids, streets: land.streets, wide: land.wide } })
     // Garages move to where the real drives end, so that the drive of the house and the one in the photograph are one.
-    if (drives && Object.keys(drives).length) void ask('improve', { ...placed(job), drives }).then(better => { if (!better.gone) self.postMessage({ op: 'better', ...placed(job), ...better }) }).catch(error => console.warn(`The drives of ${keyOf(job.x, job.y)}: ${error.message}`))
+    if (drives && Object.keys(drives).length || walks?.length) void ask('improve', { ...placed(job), drives, walks }).then(better => { if (!better.gone) self.postMessage({ op: 'better', ...placed(job), ...better }) }).catch(error => console.warn(`The drives of ${keyOf(job.x, job.y)}: ${error.message}`))
     return picture
   },
   models: job => painterOf(0).ask('models', job),

@@ -491,7 +491,7 @@ if (Inside > 0.003f)
 	float2 Tilt = (float2(Z.Dice(Cell + 5.0f), Z.Dice(Cell + 11.0f)) - 0.5f) * (Coated2 || Wide ? 0.009f : 0.03f) + (Z.Cloud(Spot * 0.8f + Seed * 9.0f) - 0.5f) * 0.012f * Near;
 	float3 Mirror = normalize(float3(Tilt, 1.0f)), Bounce = reflect(-Eye, Mirror);
 	// The glass of offices is coated.
-	if (Coated > 0.16f) Coated += 0.20f;
+	if (Coated > 0.16f) Coated += 0.08f + 0.20f * Vary;
 	float Glance = pow(1.0f - saturate(dot(Mirror, Eye)), 5.0f), Share = lerp(Coated, 1.0f, Glance * 0.92f);
 	// What stands across the street hides the sky from the glass: a row of buildings with windows of their own.
 	float Ahead = 26.0f / max(Bounce.z, 0.04f), Up2 = (Ground ? Height : UV.y * High + 5.0f) + Bounce.y * Ahead, Along = Spot.x + Bounce.x * Ahead, Plot = floor(Along / 23.0f);
@@ -514,10 +514,13 @@ if (Inside > 0.003f)
 		float2 Land = float2(Along + Bounce.x * Far, Far) / 31.0f;
 		float Spread = clamp(Fine * Far * 0.02f + 0.02f, 0.02f, 0.9f);
 		float Lot = lerp(Z.Dice(floor(Land)), 0.5f, saturate(Spread * 1.4f)), Alley = smoothstep(0.42f, 0.42f + Spread * 0.3f + 0.05f, max(abs(frac(Land.x) - 0.5f), abs(frac(Land.y) - 0.5f)));
-		float3 Town = Sunlight * 0.3183f * lerp(lerp(float3(0.10f, 0.10f, 0.105f), float3(0.50f, 0.47f, 0.43f), Lot), float3(0.08f, 0.09f, 0.11f), Alley * 0.8f) * 0.85f;
-		float3 Haze = dot(Horizon, float3(1.0f, 1.0f, 1.0f)) > 0.0f ? Horizon : Sunlight * float3(0.057f, 0.078f, 0.095f);
+		float3 Town = Sunlight * 0.3183f * lerp(lerp(float3(0.10f, 0.10f, 0.105f), float3(0.50f, 0.47f, 0.43f), Lot), float3(0.08f, 0.09f, 0.11f), Alley * 0.8f) * float3(0.56f, 0.62f, 0.70f);
+		// The horizon itself is the palest part of the sky. Glass that gives only that back looks like milk.
+		float3 Low = dot(Horizon, float3(1.0f, 1.0f, 1.0f)) > 0.0f ? Horizon : Sunlight * float3(0.057f, 0.078f, 0.080f);
+		float Pale = dot(Low, float3(0.30f, 0.59f, 0.11f));
+		float3 Haze = lerp(float3(Pale, Pale, Pale), Low, 0.35f) * float3(0.50f, 0.70f, 1.02f);
 		float Whole = Built + (1.0f - Built) * Under;
-		Mirrored = lerp(Mirrored, lerp(Town, Haze, 1.0f - exp(-Far / 420.0f)), 1.0f - Built / max(Whole, 0.001f));
+		Mirrored = lerp(Mirrored, lerp(Town, Haze, 1.0f - exp(-Far / 900.0f)), 1.0f - Built / max(Whole, 0.001f));
 		Built = Whole;
 	}
 

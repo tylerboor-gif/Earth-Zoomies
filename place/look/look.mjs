@@ -31,7 +31,7 @@ function sceneOf(place) {
   for (const { name, data, better } of blocks) {
     if (name === 'FAR_') { const mesh = meshOf(data); if (mesh.index.length) far.set(mesh.low, mesh) }
     else if (name === 'MID_') { const mesh = meshOf(data); middle.set(mesh.low, mesh) }
-    else if (['ROAD', 'THNG', 'WIRE', 'WATR', 'LAND'].includes(name) && !better) rest.push(meshOf(data))
+    else if (['ROAD', 'THNG', 'WIRE', 'WATR', 'LAND'].includes(name) && (!better || name === 'ROAD')) rest.push(meshOf(data))
   }
   for (const mesh of near.values()) add(mesh)
   for (const [block, mesh] of far) add(middle.get(block) ?? mesh, full)
