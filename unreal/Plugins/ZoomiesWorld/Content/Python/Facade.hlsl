@@ -48,6 +48,9 @@ struct FZoomiesFront
 	}
 };
 FZoomiesFront Z;
+// Fired clay and house paint are earth colours, quieter outdoors than their names suggest.
+float3 Named = Tint;
+Tint = lerp(dot(Named, float3(0.3f, 0.59f, 0.11f)) * float3(1.0f, 1.0f, 1.0f), Named, 0.72f);
 
 float PackX = floor(More.x + 0.5f), PackY = floor(More.y + 0.5f);
 float Bay = max(fmod(PackX, 1024.0f) * 0.01f, 0.5f), High = max(floor(PackX / 1024.0f) * 0.01f, 1.5f);

@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 10
+VERSION = 11
 HOME = "/ZoomiesWorld/Materials"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -33,6 +33,8 @@ float3 Colour = Paint * Wear;
 float2 Lean = (Form.xy * 2.0f - 1.0f) * Depth;
 float Rough = RoughBase;
 """
+# Fired clay and house paint are earth colours, quieter outdoors than their names suggest.
+QUIET = "float3 Quiet = lerp(dot(Tint, float3(0.3f, 0.59f, 0.11f)) * float3(1.0f, 1.0f, 1.0f), Tint, 0.72f);\n"
 # The mesh gives its own axes: x along the wall and y up it, as the pictures' slopes are written.
 END = """
 Normal = normalize(float3(Lean, 1.0f));
@@ -312,6 +314,8 @@ def solid(name, scan, share, depth, rough, metal, extra, textures):
     if name in SEEN:
         inputs.update(photograph(made, node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 100, coordinate_index=1)))
         start = SEEN[name] + START.replace("Tint", "Coat")
+    if name in ("Siding", "Battens", "Shakes", "Brick", "Stone", "Stucco", "Barn"):
+        start = START.replace("Tint", "Quiet").replace("float3 Paint", QUIET + "float3 Paint", 1)
     drawn = custom(made, numbers + start + extra + END, inputs)
     finish(made, drawn, metal)
 
@@ -676,6 +680,41 @@ def wire():
     finish(made, custom(made, WIRE, {"Tint": (tint, "")}), 0.0)
 
 
+# Boards, canvas and lettering of shops. Kinds: 0 plain, 1 a letter, 2 stripes. More.x: which ink. The sheet says how far a spot lies from the edge
+# of its letter.
+SIGN = NOISE + """
+float Kind = floor(Kinds * 255.0f + 0.5f), Which = floor(More.x + 0.5f);
+float3 Ink = Which < 0.5f ? float3(0.93f, 0.92f, 0.88f) : Which < 1.5f ? float3(0.10f, 0.10f, 0.11f) : Which < 2.5f ? float3(0.88f, 0.82f, 0.66f) : Which < 3.5f ? float3(0.80f, 0.62f, 0.28f) : Which < 4.5f ? float3(0.70f, 0.12f, 0.10f) : Which < 5.5f ? float3(0.09f, 0.27f, 0.18f) : Which < 6.5f ? float3(0.10f, 0.17f, 0.36f) : float3(0.94f, 0.76f, 0.20f);
+float3 Colour = Tint;
+float Pixel = max(length(fwidth(UV)), 0.0001f);
+Normal = float3(0.0f, 0.0f, 1.0f);
+Roughness = 0.42f;
+if (Kind > 0.5f && Kind < 1.5f)
+{
+    // One em is some 48 of the sheet's 4096 pixels, and the edge spreads over a tenth of it to both sides.
+    float Edge = Texture2DSample(Sheet, SheetSampler, UV).r - 0.5f, Soft = max(Pixel * 4096.0f / 48.0f / 0.2f * 0.5f, 0.02f);
+    float Letter = lerp(smoothstep(-Soft, Soft, Edge), 0.38f, smoothstep(1.0f, 2.5f, Soft));
+    Colour = lerp(Colour, Ink, Letter);
+    Roughness = lerp(0.42f, Which > 2.5f && Which < 3.5f ? 0.25f : 0.35f, Letter);
+}
+else if (Kind > 1.5f)
+{
+    float Wide = max(fwidth(UV.x), 0.001f), At = abs(frac(UV.x * 0.5f) - 0.5f) * 2.0f - 0.5f;
+    Colour = lerp(Colour, Ink, lerp(saturate(At / Wide + 0.5f), 0.5f, smoothstep(0.6f, 1.5f, Wide)));
+    Roughness = 0.85f;
+}
+else Colour *= 0.96f + 0.08f * Z.Cloud(UV * 3.0f);
+return saturate(pow(max(Colour, 0.0f), 2.2f));
+"""
+
+
+def sign(sheet):
+    made = material("Sign")
+    tint = node(made, unreal.MaterialExpressionVertexColor, -1100, -200)
+    finish(made, custom(made, SIGN, {"UV": (node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 0), ""), "More": (node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 100, coordinate_index=1), ""),
+                                     "Tint": (tint, ""), "Kinds": (tint, "A"), "Sheet": (node(made, unreal.MaterialExpressionTextureObject, -800, 0, texture=sheet, sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR), "")}), 0.0, 0.5)
+
+
 def water():
     made = material("Water")
     uv = node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 0)
@@ -712,6 +751,7 @@ def run():
         task.enter_progress_frame(1, "Wires and water")
         wire()
         water()
+        sign(texture("T_letters", False, "png"))
         task.enter_progress_frame(1, "Things in the street")
         copies("Enamel", ENAMEL)
         task.enter_progress_frame(1, "Cars")

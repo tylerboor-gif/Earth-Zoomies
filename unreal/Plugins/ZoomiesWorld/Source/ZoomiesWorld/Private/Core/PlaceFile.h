@@ -10,7 +10,7 @@
 namespace ZoomiesPlace
 {
 	/** The order of SLOTS in place/skin.js. */
-	enum class ESlot : uint32_t { Siding, Battens, Shakes, Brick, Stone, Stucco, Concrete, Tile, Metal, Barn, Foundation, Trim, Glass, Door, RoofShingle, RoofTile, RoofMetal, RoofFlat, Facade, Paving, Soil, Ground, Bark, Leaves, TreeFar, Enamel, CarPaint, CarSkin, CarPanel, CarGlass, Wire, Water, Count };
+	enum class ESlot : uint32_t { Siding, Battens, Shakes, Brick, Stone, Stucco, Concrete, Tile, Metal, Barn, Foundation, Trim, Glass, Door, RoofShingle, RoofTile, RoofMetal, RoofFlat, Facade, Paving, Soil, Ground, Bark, Leaves, TreeFar, Enamel, CarPaint, CarSkin, CarPanel, CarGlass, Wire, Water, Sign, Count };
 
 	struct FSection { uint32_t Slot, First, Count; };
 	/** Which triangles of a merged mesh belong to a building. */

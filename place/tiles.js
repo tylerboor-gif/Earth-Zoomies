@@ -11,6 +11,7 @@ import { levelTile } from '../src/level-ground.js'
 import { PlaceMesh } from './record.js'
 import { BARE, FLAT, FULL, SLOTS, Skin, skinOf } from './skin.js'
 import { Packer, addMesh, addPieces, keyOf } from './pack.js'
+import { namesOf } from './signs.js'
 import { fillSeas, readSeas } from './seas.js'
 import { waterOf } from './water.js'
 
@@ -205,6 +206,7 @@ async function tile({ x, y, refinements, only }) {
   mesh.wide = made.wide
   mesh.deep = made.wide * (latOf(y) - latOf(y + 1)) / (360 / 2 ** ZOOM) / Math.cos(lat * Math.PI / 180)
   mesh.parts = new Map()
+  mesh.names = namesOf(made.signs)
   for (const { building } of ranges) if (building.parent) mesh.parts.has(building.parent) ? mesh.parts.get(building.parent).push(building) : mesh.parts.set(building.parent, [building])
   for (const range of ranges) {
     const { building } = range, { centre } = building, index = rows.length
