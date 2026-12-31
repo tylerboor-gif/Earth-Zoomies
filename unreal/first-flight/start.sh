@@ -298,6 +298,7 @@ rm -f "$home"/Saved/Profiling/Flights/flight-*.csv
 rm -f "$logs"/game*.txt
 # The file is there from the first minute, also if someone closes the window or the Mac goes off in the middle of a flight.
 ( trap '' HUP; while sleep 60; do write_report "still flying" short; done ) > /dev/null 2>&1 & keeper=$!
+disown $keeper # or bash writes "Terminated" into the window when it ends
 renice 19 -p $keeper > /dev/null 2>&1 # flying comes first
 trap 'kill $keeper 2>/dev/null' EXIT
 trap 'write_report "the window was closed"; exit 129' HUP

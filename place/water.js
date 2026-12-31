@@ -37,7 +37,8 @@ export function waterOf(layer, grid, size, wide, deep) {
         const [a, b, c] = [0, 1, 2].map(n => at(indices[k + n]))
         area += Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2 * (wide / cells) * (deep / cells)
       }
-      const calm = Math.round(255 * (kind === 'ocean' ? 1 : Math.max(.12, Math.min(.7, Math.sqrt(area) / 700))))
+      // The second number is for pools.
+      const pool = kind === 'swimming_pool' ? 255 : 0, calm = Math.round(255 * (kind === 'ocean' ? 1 : Math.max(.12, Math.min(.7, Math.sqrt(area) / 700))))
       for (let k = 0; k < indices.length; k += 3) {
         const three = [0, 1, 2].map(n => at(indices[k + n])), [west, east] = [Math.min, Math.max].map(pick => pick(...three.map(([x]) => x))), [north, south] = [Math.min, Math.max].map(pick => pick(...three.map(([, y]) => y)))
         for (let row = Math.floor(north); row < south; row++) {
@@ -59,7 +60,7 @@ export function waterOf(layer, grid, size, wide, deep) {
                 skin.position.set([...place, Math.max(ground + LIFT, kind === 'ocean' ? 0 : -500)], (first + n) * 3)
                 skin.normal.set([0, 0, 1], (first + n) * 3)
                 skin.uv.set(place, (first + n) * 2)
-                skin.colour.set([calm, 0, 0, 255], (first + n) * 4)
+                skin.colour.set([calm, pool, 0, 255], (first + n) * 4)
               })
               skin.count += part.length
               for (let n = 2; n < part.length; n++) {

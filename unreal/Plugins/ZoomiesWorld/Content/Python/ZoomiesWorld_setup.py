@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 6
+VERSION = 10
 HOME = "/ZoomiesWorld/Materials"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -67,6 +67,24 @@ float Clear = 1.0f - smoothstep(0.05f, 0.16f, Fine);
 Colour *= 1.0f + (Tab - 0.5f) * 0.30f * Clear;
 Colour *= 1.0f - 0.40f * smoothstep(0.86f, 0.98f, frac(UV.y / 0.145f)) * Clear;
 """
+# The photo keeps the colour of every home's roof as one patch below the house. Taken at noon and exposed for lawns, every shingle comes out
+# pale there. The curve gives back the spread between a charcoal roof, a grey one and a brown one. Green is a tree over the roof.
+ROOF_SEEN = """
+float3 Seen = pow(max(Picture, 0.0f), 0.4545f);
+float SeenGrey = max(dot(Seen, float3(0.3f, 0.59f, 0.11f)), 0.02f);
+float Known = HasPhoto * (1.0f - smoothstep(0.0f, 0.05f, Seen.g - max(Seen.r, Seen.b))) * smoothstep(0.10f, 0.18f, SeenGrey);
+Seen = lerp(Seen, float3(1.03f, 1.0f, 0.96f) * SeenGrey, saturate((Seen.b - max(Seen.r, Seen.g)) / SeenGrey * 6.0f) * 0.9f);
+float3 Hue = clamp(Seen / SeenGrey, 0.6f, 1.5f);
+"""
+SEEN_SHINGLES = ROOF_SEEN + """
+float3 Real = lerp(float3(1.0f, 1.0f, 1.0f), Hue, 0.9f) * clamp(1.02f * SeenGrey * SeenGrey + 0.02f, 0.14f, 0.48f);
+float3 Coat = lerp(Tint, Real, Known * 0.85f);
+"""
+# Barrels are red clay. Brown and grey tiles are flat.
+SEEN_TILES = ROOF_SEEN + """
+float3 Real = lerp(Seen, Tint * (0.4f + 0.9f * SeenGrey), 0.6f * step(0.30f, Tint.r - Tint.b));
+float3 Coat = lerp(Tint, Real, Known * 0.85f);
+"""
 SEAMS = """
 float Across = (frac(UV.x / 0.42f) - 0.5f) * 0.42f;
 float Fine = max(fwidth(UV.x), 0.0001f);
@@ -76,17 +94,8 @@ Lean.x += sign(Across) * 1.2f * (1.0f - smoothstep(0.010f, 0.016f + Fine, abs(Ac
 SPLASH = """
 Colour *= lerp(float3(1.0f, 1.0f, 1.0f), float3(0.78f, 0.72f, 0.62f), 0.35f * saturate(1.0f - UV.y / 0.7f) * step(0.0f, UV.y));
 """
-# Kinds of ground from skin.js in the corner's fourth number: 32 asphalt, 33 dirt, 36 and 38 concrete, 37 the street.
-PAVING = """
-float Kind = Kinds * 255.0f;
-if ((Kind > 35.5f && Kind < 36.5f) || Kind > 37.5f)
-{
-    float Slab = abs(frac(UV.y / 1.5f) - 0.5f) * 1.5f;
-    Colour *= 1.0f - 0.35f * smoothstep(0.735f, 0.747f, Slab) * (1.0f - smoothstep(0.02f, 0.08f, fwidth(UV.y)));
-}
-else Rough = 0.82f;
-"""
-# Fronts of city buildings are long enough for a file of their own.
+# Streets and sidewalks, and the fronts of city buildings, are long enough for files of their own.
+PAVING = (Path(__file__).resolve().parent / "Paving.hlsl").read_text(encoding="utf-8")
 FACADE = (Path(__file__).resolve().parent / "Facade.hlsl").read_text(encoding="utf-8")
 # A room behind the pane: curtains, walls, a floor and a ceiling, found by following the line of sight.
 GLASS = """
@@ -129,6 +138,65 @@ Roughness = 0.045f;
 return saturate(lerp(Room, Fabric * 0.42f, Cloth));
 """
 
+# Luck and clouds for the materials below.
+NOISE = """
+struct FZoomiesNoise
+{
+    float Dice(float2 P) { return frac(sin(dot(P, float2(41.31f, 289.17f))) * 7351.317f); }
+    float Cloud(float2 P)
+    {
+        float2 C = floor(P), F = frac(P);
+        F = F * F * (3.0f - 2.0f * F);
+        return lerp(lerp(Dice(C), Dice(C + float2(1.0f, 0.0f)), F.x), lerp(Dice(C + float2(0.0f, 1.0f)), Dice(C + float2(1.0f, 1.0f)), F.x), F.y);
+    }
+};
+FZoomiesNoise Z;
+"""
+# Flat roofs. Kinds: covering * 64 + trust in the photo: gravel, white sheet, black felt, slabs. More: where the photo shows this spot.
+ROOF_FLAT = NOISE + """
+float Byte = floor(Kinds * 255.0f + 0.5f), Cover = floor(Byte / 64.0f), Trust = frac(Byte / 64.0f) * HasPhoto;
+float Fine = max(length(fwidth(UV)), 0.0005f), Near = 1.0f - smoothstep(0.02f, 0.12f, Fine);
+float3 Base = pow(max(Tint, 0.0f), 2.2f);
+// The photo's own light and dark, but not its trees, and nothing darker than old tar.
+float Grey = dot(Picture, float3(0.3f, 0.59f, 0.11f));
+Trust *= 1.0f - smoothstep(0.0f, 0.05f, Picture.g - max(Picture.r, Picture.b));
+float3 Seen = clamp(lerp(float3(Grey, Grey, Grey) * float3(1.02f, 1.0f, 0.97f), Picture, 0.65f) * 1.15f, 0.035f, 0.72f);
+float3 Colour = lerp(Base, Seen, Trust * 0.85f);
+float Wear = dot(clamp(Scan / float3(0.1579f, 0.1368f, 0.1018f), 0.3f, 2.2f), float3(0.3f, 0.59f, 0.11f));
+float2 Lean = (Form.xy * 2.0f - 1.0f) * 0.7f * Near;
+float Rough = 0.93f, Stains = Z.Cloud(UV * 0.16f) * 0.6f + Z.Cloud(UV * 0.55f + 9.0f) * 0.4f;
+if (Cover < 0.5f)
+{
+    // Gravel in tar, blown thin in places.
+    float Stone = Z.Dice(floor(UV / 0.035f));
+    Colour *= lerp(1.0f, 0.55f + 0.9f * Stone, 1.0f - smoothstep(0.008f, 0.04f, Fine)) * lerp(1.0f, Wear, 0.5f * Near);
+    Colour *= lerp(1.08f, 0.62f, smoothstep(0.55f, 0.85f, Stains));
+}
+else if (Cover < 2.5f)
+{
+    // Sheets from the roll, laid side by side: white ones two metres wide, black felt one, patched where it leaked.
+    float Wide = Cover < 1.5f ? 1.9f : 1.0f, Row = floor(UV.x / Wide), Seam = (0.5f - abs(frac(UV.x / Wide) - 0.5f)) * Wide, End = (0.5f - abs(frac(UV.y / 11.0f + Z.Dice(float2(Row, 3.0f))) - 0.5f)) * 11.0f;
+    float Clear = 1.0f - smoothstep(0.04f, 0.30f, Fine);
+    Colour *= 1.0f + (Z.Dice(float2(Row, floor(UV.y / 11.0f + Z.Dice(float2(Row, 3.0f))))) - 0.5f) * (Cover < 1.5f ? 0.07f : 0.30f) * Clear;
+    Colour *= 1.0f - (Cover < 1.5f ? 0.30f : 0.45f) * (1.0f - smoothstep(0.02f, 0.05f + Fine, min(Seam, End))) * Clear * min(1.0f, 0.06f / Fine);
+    Lean += float2(0.5f, 0.0f) * (1.0f - smoothstep(0.02f, 0.05f, Seam)) * Near;
+    float Patch = step(0.90f, Z.Dice(floor(UV / float2(2.3f, 1.7f)) + 4.0f));
+    Colour = lerp(Colour, Cover < 1.5f ? Colour * 1.10f : Colour * 0.62f, Patch * 0.7f);
+    Colour *= lerp(1.0f, Wear, 0.25f * Near) * lerp(1.05f, Cover < 1.5f ? 0.60f : 0.72f, smoothstep(0.52f, 0.88f, Stains));
+    Rough = Cover < 1.5f ? 0.55f : 0.80f;
+}
+else
+{
+    float2 Joint = 0.5f - abs(frac(UV / 0.6f) - 0.5f);
+    Colour *= 1.0f + (Z.Dice(floor(UV / 0.6f)) - 0.5f) * 0.18f * (1.0f - smoothstep(0.1f, 0.5f, Fine));
+    Colour *= 1.0f - 0.45f * (1.0f - smoothstep(0.01f, 0.03f + Fine, min(Joint.x, Joint.y) * 0.6f)) * (1.0f - smoothstep(0.02f, 0.15f, Fine));
+    Colour *= lerp(1.0f, Wear, 0.5f * Near) * lerp(1.05f, 0.75f, smoothstep(0.55f, 0.9f, Stains));
+}
+Normal = normalize(float3(Lean, 1.0f));
+Roughness = Rough;
+return saturate(Colour);
+"""
+
 # Material: scan, share of the scan's own colour, depth of its form, roughness, metal, and what is drawn on top.
 SLOTS = {
     "Siding": ("stucco", 0.25, 0.25, 0.62, 0.0, SIDING + SPLASH), "Battens": ("stucco", 0.25, 0.25, 0.62, 0.0, BATTENS + SPLASH),
@@ -136,9 +204,11 @@ SLOTS = {
     "Stucco": ("stucco", 0.8, 0.8, 0.88, 0.0, SPLASH), "Concrete": ("cast", 0.7, 0.8, 0.80, 0.0, ""), "Tile": ("stucco", 0.3, 0.2, 0.35, 0.0, ""),
     "Metal": ("stucco", 0.15, 0.1, 0.42, 0.6, ""), "Barn": ("boards", 0.8, 1.0, 0.80, 0.0, BATTENS), "Foundation": ("concrete", 0.7, 0.8, 0.88, 0.0, SPLASH),
     "Trim": ("stucco", 0.12, 0.12, 0.48, 0.0, ""), "Door": ("stucco", 0.10, 0.10, 0.42, 0.0, ""), "RoofShingle": ("shingles", 0.8, 1.0, 0.92, 0.0, SHINGLES),
-    "RoofTile": ("clay", 0.6, 1.0, 0.80, 0.0, ""), "RoofMetal": ("stucco", 0.15, 0.1, 0.40, 0.7, SEAMS), "RoofFlat": ("concrete", 0.8, 0.7, 0.90, 0.0, ""),
-    "Paving": ("asphalt", 0.7, 0.8, 0.86, 0.0, PAVING), "Soil": ("soil", 0.9, 1.0, 0.95, 0.0, ""),
+    "RoofTile": ("clay", 0.6, 1.0, 0.80, 0.0, ""), "RoofMetal": ("stucco", 0.15, 0.1, 0.40, 0.7, SEAMS),
+    "Soil": ("soil", 0.9, 1.0, 0.95, 0.0, ""),
 }
+
+SEEN = {"RoofShingle": SEEN_SHINGLES, "RoofTile": SEEN_TILES}
 
 
 def texture(name, colour, kind="jpg"):
@@ -237,8 +307,51 @@ def solid(name, scan, share, depth, rough, metal, extra, textures):
         pictures.append(one)
     numbers = "".join(f"const float {key} = {value:.4f}f;\n" for key, value in (("Share", share), ("Depth", depth), ("RoughBase", rough)))
     numbers += "const float3 Average = float3({:.4f}f, {:.4f}f, {:.4f}f);\n".format(*average)
-    drawn = custom(made, numbers + START + extra + END, {"UV": (uv, ""), "Tint": (tint, ""), "Kinds": (tint, "A"), "Scan": (pictures[0], "RGB"), "Form": (pictures[1], "RGB")})
+    inputs = {"UV": (uv, ""), "Tint": (tint, ""), "Kinds": (tint, "A"), "Scan": (pictures[0], "RGB"), "Form": (pictures[1], "RGB")}
+    start = START
+    if name in SEEN:
+        inputs.update(photograph(made, node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 100, coordinate_index=1)))
+        start = SEEN[name] + START.replace("Tint", "Coat")
+    drawn = custom(made, numbers + start + extra + END, inputs)
     finish(made, drawn, metal)
+
+
+def photograph(made, coordinates):
+    """The tile's aerial photo, which the game hands to every tile's own copy of the material."""
+    photo = node(made, unreal.MaterialExpressionTextureSampleParameter2D, -800, -300, parameter_name="Photo",
+                 texture=unreal.load_asset("/Engine/EngineResources/WhiteSquareTexture"), sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    join(coordinates, "", photo, "UVs")
+    return {"Picture": (photo, "RGB"), "HasPhoto": (node(made, unreal.MaterialExpressionScalarParameter, -800, 700, parameter_name="HasPhoto", default_value=0.0), "")}
+
+
+def flat_roof(textures):
+    made = material("RoofFlat")
+    uv = node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 0)
+    scaled = node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 200, u_tiling=1.0 / 2.4, v_tiling=-1.0 / 2.4)
+    tint = node(made, unreal.MaterialExpressionVertexColor, -1100, -200)
+    inputs = {"UV": (uv, ""), "Tint": (tint, ""), "Kinds": (tint, "A"), **photograph(made, node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 100, coordinate_index=1))}
+    for y, name, kind, sampler in ((0, "Scan", "colour", unreal.MaterialSamplerType.SAMPLERTYPE_COLOR), (300, "Form", "form", unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)):
+        one = node(made, unreal.MaterialExpressionTextureSample, -800, y, texture=textures[f"T_concrete_{kind}"], sampler_type=sampler)
+        join(scaled, "", one, "UVs")
+        inputs[name] = (one, "RGB")
+    finish(made, custom(made, ROOF_FLAT, inputs), 0.0, 0.35)
+
+
+def paving(textures):
+    made = material("Paving")
+    tint = node(made, unreal.MaterialExpressionVertexColor, -1100, -200)
+    inputs = {"UV": (node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 0), ""), "More": (node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 100, coordinate_index=1), ""),
+              "Tint": (tint, ""), "Kinds": (tint, "A"), "Away": (node(made, unreal.MaterialExpressionPixelDepth, -800, 600), ""),
+              # Centimetres from the middle of the tile, whose photo shows how pale the street is.
+              "Spot": (node(made, unreal.MaterialExpressionLocalPosition, -800, 500), ""),
+              "Air": (node(made, unreal.MaterialExpressionTextureObjectParameter, -800, 1100, parameter_name="Photo", texture=unreal.load_asset("/Engine/EngineResources/WhiteSquareTexture"),
+                           sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_COLOR), "")}
+    for index, (name, usual) in enumerate((("HasPhoto", 0.0), ("Wide", 190000.0), ("Deep", 190000.0))):
+        inputs[name] = (node(made, unreal.MaterialExpressionScalarParameter, -800, 1200 + index * 80, parameter_name=name, default_value=usual), "")
+    for index, (name, scan) in enumerate((("Road", "asphalt"), ("Slab", "broomed"))):
+        for kind, sampler in (("colour", unreal.MaterialSamplerType.SAMPLERTYPE_COLOR), ("form", unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)):
+            inputs[name + kind.title()] = (node(made, unreal.MaterialExpressionTextureObject, -800, 800 + index * 100, texture=textures[f"T_{scan}_{kind}"], sampler_type=sampler), "")
+    finish(made, custom(made, PAVING, inputs), 0.0, 0.35)
 
 
 def turned(made, source, y):
@@ -256,12 +369,13 @@ def facade(textures):
         "Tint": (tint, ""), "Kinds": (tint, "A"), "Away": (node(made, unreal.MaterialExpressionPixelDepth, -800, 600), ""),
         "Look": (turned(made, node(made, unreal.MaterialExpressionCameraVectorWS, -1100, 200), 200), ""),
         "Sunward": (turned(made, node(made, unreal.MaterialExpressionSkyAtmosphereLightDirection, -1100, 300, light_index=0), 300), ""),
+        "Sunlight": (node(made, unreal.MaterialExpressionSkyAtmosphereLightIlluminanceOnGround, -1100, 400, light_index=0), ""),
     }
     for index, (name, scan) in enumerate((("Brick", "brick"), ("Stone", "limestone"), ("Cast", "cast"))):
         for kind, sampler in (("colour", unreal.MaterialSamplerType.SAMPLERTYPE_COLOR), ("form", unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)):
             inputs[name + kind.title()] = (node(made, unreal.MaterialExpressionTextureObject, -800, 800 + index * 100, texture=textures[f"T_{scan}_{kind}"], sampler_type=sampler), "")
     one = unreal.CustomMaterialOutputType.CMOT_FLOAT1
-    finish(made, custom(made, FACADE, inputs, ("Metal", one), ("Shine", one), ("Occlusion", one)), "Metal", None, MP_SPECULAR="Shine", MP_AMBIENT_OCCLUSION="Occlusion")
+    finish(made, custom(made, FACADE, inputs, ("Metal", one), ("Shine", one), ("Occlusion", one), ("Glow", unreal.CustomMaterialOutputType.CMOT_FLOAT3)), "Metal", None, MP_EMISSIVE_COLOR="Glow", MP_SPECULAR="Shine", MP_AMBIENT_OCCLUSION="Occlusion")
 
 
 def glass():
@@ -275,15 +389,43 @@ def glass():
 
 
 # The photograph shows what grows and lies where. Close by, a scan of soil breaks up its large pixels.
-GROUND = """
+GROUND = NOISE + """
 float3 Photo = lerp(pow(max(Tint, 0.0f), 2.2f), Picture, HasPhoto);
 float Close = 1.0f - smoothstep(1500.0f, 9000.0f, Away);
 float Grain = dot(clamp(Scan / float3(0.1848f, 0.1468f, 0.0786f), 0.3f, 2.2f), float3(0.3f, 0.59f, 0.11f));
-float Green = saturate((Photo.g - max(Photo.r, Photo.b)) * 12.0f + 0.5f);
-float2 Lean = (Form.xy * 2.0f - 1.0f) * 0.8f * Close;
+float Green = saturate((Photo.g - max(Photo.r, Photo.b)) * 16.0f + 0.25f);
+float2 Lean = (Form.xy * 2.0f - 1.0f) * 0.8f * Close * (1.0f - 0.8f * Green);
+float3 Colour = Photo * lerp(1.0f, 0.75f + 0.25f * Grain, Close * (1.0f - Green));
+// Grass: tufts, blades that lie this way and that, and here and there a paler or thinner spot. Metres, near enough.
+float2 Spot = UV * 1536.0f;
+float Pixel = max(max(fwidth(Spot.x), fwidth(Spot.y)), 0.0002f);
+if (Green > 0.01f && Pixel < 0.6f)
+{
+    float Tuft = Z.Cloud(Spot * 5.3f), Patch = Z.Cloud(Spot * 0.7f + 31.0f), Way = Z.Cloud(Spot * 2.1f + 7.0f);
+    Spot += (float2(Tuft, Z.Cloud(Spot * 5.3f + 19.0f)) - 0.5f) * 0.30f;
+    float2 One = float2(Spot.x * 0.94f + Spot.y * 0.34f, Spot.y * 0.94f - Spot.x * 0.34f), Two = float2(Spot.x * 0.57f - Spot.y * 0.82f, Spot.y * 0.57f + Spot.x * 0.82f);
+    float Blade = lerp(Z.Cloud(One * float2(95.0f, 17.0f)), Z.Cloud(Two * float2(95.0f, 17.0f) + 53.0f), smoothstep(0.35f, 0.65f, Way));
+    float Fine = 1.0f - smoothstep(0.006f, 0.03f, Pixel), Mid = 1.0f - smoothstep(0.06f, 0.30f, Pixel), Wide = 1.0f - smoothstep(0.3f, 0.6f, Pixel);
+    float Light = 1.0f + (Blade - 0.5f) * 1.30f * Fine + (Tuft - 0.5f) * 0.55f * Mid + (Patch - 0.5f) * 0.35f * Wide;
+    float3 Leaf = Photo * max(Light, 0.18f) * lerp(float3(1.0f, 1.0f, 1.0f), lerp(float3(0.90f, 1.02f, 0.80f), float3(1.14f, 1.03f, 0.92f), Blade * Fine * 0.6f + Patch * 0.4f), Mid);
+    Colour = lerp(Colour, Leaf, Green);
+    Lean += (float2(Blade, Tuft) - 0.5f) * float2(0.9f * Fine, 0.5f * Mid) * Green;
+}
+// Between the buildings of a centre lie paved yards and squares. The photo shows them in the shade of towers, or the towers themselves.
+float Paved = smoothstep(0.25f, 0.6f, Kinds) * (1.0f - smoothstep(0.45f, 0.75f, Green));
+if (Paved > 0.0f)
+{
+    float2 Slab = UV * 1024.0f, Part = abs(frac(Slab) - 0.5f), Cell = floor(Slab);
+    float Fine = max(max(fwidth(Slab.x), fwidth(Slab.y)), 0.0005f), Luck = frac(sin(dot(Cell, float2(41.31f, 289.17f))) * 7351.317f), Clear = 1.0f - smoothstep(0.1f, 0.6f, Fine);
+    float3 Stone = float3(0.300f, 0.285f, 0.255f) * lerp(1.0f, 0.80f + 0.30f * Luck, Clear) * lerp(1.0f, 0.6f + 0.4f * Grain, Close);
+    Stone *= 1.0f - 0.55f * saturate(0.5f + (max(Part.x, Part.y) - 0.494f) / Fine) * min(1.0f, 0.02f / Fine) * Clear;
+    Stone *= clamp(0.75f + dot(Photo, float3(0.3f, 0.59f, 0.11f)) * 1.1f, 0.75f, 1.35f);
+    Colour = lerp(Colour, Stone, Paved);
+    Lean *= 1.0f - 0.8f * Paved;
+}
 Normal = normalize(float3(Lean, 1.0f));
 Roughness = 0.95f;
-return saturate(Photo * lerp(1.0f, lerp(0.75f, 0.55f, Green) + lerp(0.25f, 0.45f, Green) * Grain, Close));
+return saturate(Colour);
 """
 
 
@@ -295,11 +437,7 @@ def ground(textures):
     scaled = node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 200, u_tiling=1400.0, v_tiling=-1400.0)
     tint = node(made, unreal.MaterialExpressionVertexColor, -1100, -200)
     away = node(made, unreal.MaterialExpressionPixelDepth, -800, 600)
-    has = node(made, unreal.MaterialExpressionScalarParameter, -800, 700, parameter_name="HasPhoto", default_value=0.0)
-    photo = node(made, unreal.MaterialExpressionTextureSampleParameter2D, -800, -300, parameter_name="Photo",
-                 texture=unreal.load_asset("/Engine/EngineResources/WhiteSquareTexture"), sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
-    join(uv, "", photo, "UVs")
-    inputs = {"Picture": (photo, "RGB"), "Tint": (tint, ""), "Away": (away, ""), "HasPhoto": (has, "")}
+    inputs = {"UV": (uv, ""), "Tint": (tint, ""), "Kinds": (tint, "A"), "Away": (away, ""), **photograph(made, uv)}
     for y, name, kind, sampler in ((0, "Scan", "colour", unreal.MaterialSamplerType.SAMPLERTYPE_COLOR), (300, "Form", "form", unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)):
         one = node(made, unreal.MaterialExpressionTextureSample, -800, y, texture=textures[f"T_soil_{kind}"], sampler_type=sampler)
         join(scaled, "", one, "UVs")
@@ -445,7 +583,11 @@ Slope *= lerp(0.45f, 1.0f, Strength);
 // Waves smaller than a pixel spread the light instead.
 Roughness = clamp(0.05f + sqrt(Lost) * 1.6f, 0.05f, 0.34f);
 Normal = normalize(float3(-Slope, 1.0f));
-return lerp(float3(0.020f, 0.034f, 0.030f), float3(0.006f, 0.022f, 0.036f), Strength);
+// A pool shows its painted floor, with the bright net that ripples cast on it.
+float2 Net = UV * 2.6f + Slope * 6.0f;
+float Bright = abs(sin(Net.x + 1.7f * sin(Net.y * 0.8f + Seconds * 0.9f)) + sin(Net.y * 1.1f + 1.3f * sin(Net.x * 0.7f - Seconds * 0.7f)));
+float3 Pool = float3(0.075f, 0.36f, 0.42f) * (1.0f + 0.55f * pow(saturate(1.0f - Bright), 3.0f) * (1.0f - smoothstep(0.05f, 0.3f, Pixel)));
+return lerp(lerp(float3(0.020f, 0.034f, 0.030f), float3(0.006f, 0.022f, 0.036f), Strength), Pool, Tint.g);
 """
 
 
@@ -548,7 +690,7 @@ CARS = ("sedan", "muscle", "coupe", "compact", "suv", "electric", "bus", "taxi",
 
 def run():
     textures = {}
-    for scan in sorted({values[0] for values in SLOTS.values()} | {"limestone"}):
+    for scan in sorted({values[0] for values in SLOTS.values()} | {"limestone", "asphalt", "broomed"}):
         for kind in ("colour", "form"):
             name = f"T_{scan}_{kind}"
             textures[name] = texture(name, kind == "colour")
@@ -565,6 +707,8 @@ def run():
         task.enter_progress_frame(1, "Glass")
         glass()
         facade(textures)
+        flat_roof(textures)
+        paving(textures)
         task.enter_progress_frame(1, "Wires and water")
         wire()
         water()

@@ -122,6 +122,9 @@ void UZoomiesCharacterComponent::BeginPlay()
 	Figure->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 	Dress(Figure);
 	Clothes->SetLeaderPoseComponent(Figure);
+	// The clothes take his pose, so they move after him. Hanging from them had asked for the opposite as well, and Unreal
+	// said so in the log in every frame.
+	Figure->RemoveTickPrerequisiteComponent(Clothes);
 
 	UZoomiesHairComponent* NewHair = NewObject<UZoomiesHairComponent>(Owner, TEXT("FlyerHair"));
 	NewHair->SetSkinnedAssetAndUpdate(HairMesh);

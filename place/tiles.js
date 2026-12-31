@@ -3,6 +3,7 @@ import { VectorTile } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
 import { composeTile, fromTilePosition, ZOOM } from '../src/city/tile.js'
 import { surveyTile } from '../src/city/overture.js'
+import { isUrban } from '../src/city/urban.js'
 import { listsHomes } from '../src/city/new-homes.js'
 import { latOf, load } from './load.js'
 import { degreeMetres } from '../src/live-ground/recipe.js'
@@ -97,7 +98,7 @@ function rimOf(sample) {
 
 /** The ground of a tile, bent exactly where the houses think it is. Only its last metre and a half runs to the exact heights of the edge,
  *  where the tile next door and the wide land around meet it. A skirt hides what is left of a step. */
-function landOf(grid, rim, wide, deep) {
+function landOf(grid, rim, wide, deep, paved) {
   const skin = new Skin(12000), at = Array.from({ length: SIZE }, (_, i) => Math.max(1.5 / wide, Math.min(1 - 1.5 / wide, (i - .5) / CELLS)))
   // As the houses read it. The outer samples lie half a cell outside.
   const height = (i, j) => {
@@ -111,7 +112,7 @@ function landOf(grid, rim, wide, deep) {
     skin.position.set(position, k * 3)
     skin.normal.set(normal, k * 3)
     skin.uv.set(uv, k * 2)
-    skin.colour.set([92, 104, 66, 255], k * 4)
+    skin.colour.set([92, 104, 66, 255 * paved(position[0], position[1])], k * 4)
     return k
   }
   for (let j = 0; j < SIZE; j++) for (let i = 0; i < SIZE; i++) {
@@ -137,11 +138,28 @@ function landOf(grid, rim, wide, deep) {
     }
     for (let k = 0; k < RIM; k++) {
       const [a, b] = [ends[k], ends[k + 1]]
-      skin.face('Ground', [a, b, [b[0], b[1], b[2] - 20], [a[0], a[1], a[2] - 20]], outward, [uvOf(k), uvOf(k + 1), uvOf(k + 1), uvOf(k)], [92, 104, 66], 255)
+      skin.face('Ground', [a, b, [b[0], b[1], b[2] - 20], [a[0], a[1], a[2] - 20]], outward, [uvOf(k), uvOf(k + 1), uvOf(k + 1), uvOf(k)], [92, 104, 66], 0)
     }
   })
   return skin.finish()
 }
+
+/** How far the land around a spot is the paved ground of a centre, from 0 to 1: by how much of it city buildings cover, less what homes do. */
+function pavedOf(buildings, wide, deep) {
+  const step = 24, across = Math.ceil(wide / step) + 1, down = Math.ceil(deep / step) + 1, sums = new Float32Array(across * down)
+  for (const building of buildings) {
+    if (building.bottom > 3) continue
+    const [x, y] = building.centre, reach = 55 + Math.sqrt(building.area) / 2, i0 = (x + wide / 2) / step, j0 = (y + deep / 2) / step, r = Math.ceil(reach / step), worth = building.area * (isUrban(building) ? 1 : HOMELY.has(building.kind) ? -2 : 0)
+    if (worth) for (let j = Math.max(0, Math.floor(j0 - r)); j <= Math.min(down - 1, j0 + r); j++) for (let i = Math.max(0, Math.floor(i0 - r)); i <= Math.min(across - 1, i0 + r); i++) {
+      sums[j * across + i] += Math.min(worth, 5000) * Math.max(0, 1 - Math.hypot(i - i0, j - j0) * step / reach)
+    }
+  }
+  return (x, y) => {
+    const i = Math.max(0, Math.min(across - 1, Math.round((x + wide / 2) / step))), j = Math.max(0, Math.min(down - 1, Math.round((y + deep / 2) / step)))
+    return Math.max(0, Math.min(1, (sums[j * across + i] / 3770 - .10) / .15))
+  }
+}
+const HOMELY = new Set(['house', 'garage', 'shed', 'barn'])
 
 /** Wires as thin rods of three sides. lines: two ends each. The material thickens them with distance, or they would flicker. */
 function wiresOf(lines) {
@@ -184,6 +202,10 @@ async function tile({ x, y, refinements, only }) {
   const made = composeTile({ x, y, ...source, gridSize: SIZE, maximum: MOST, refinements, mesh })
   const composed = performance.now(), packer = new Packer(), rows = [], loops = [], points = [], blocks = Array.from({ length: BLOCKS * BLOCKS }, () => []), byKey = new Map()
   const ranges = mesh.ranges.filter(({ building }) => building)
+  mesh.wide = made.wide
+  mesh.deep = made.wide * (latOf(y) - latOf(y + 1)) / (360 / 2 ** ZOOM) / Math.cos(lat * Math.PI / 180)
+  mesh.parts = new Map()
+  for (const { building } of ranges) if (building.parent) mesh.parts.has(building.parent) ? mesh.parts.get(building.parent).push(building) : mesh.parts.set(building.parent, [building])
   for (const range of ranges) {
     const { building } = range, { centre } = building, index = rows.length
     if (building.roof === undefined) continue
@@ -208,7 +230,7 @@ async function tile({ x, y, refinements, only }) {
     numbers.forEach((value, k) => view.setFloat32(i * 64 + 8 + k * 4, value, true))
     ;[kind, block, first, loops].forEach((value, k) => view.setUint32(i * 64 + 36 + k * 4, value, true))
   })
-  const north = made.wide * (latOf(y) - latOf(y + 1)) / (360 / 2 ** ZOOM) / Math.cos(lat * Math.PI / 180)
+  const north = mesh.deep
   packer.add('PLAC', new Int32Array([x, y, ZOOM, source.incomplete ? 1 : 0]), new Float64Array([lat, lon, made.wide, north]))
   packer.add('BLDG', new Uint8Array(table))
   packer.add('LOOP', new Uint32Array(loops))
@@ -232,7 +254,7 @@ async function tile({ x, y, refinements, only }) {
     // What stands here in many copies: seven numbers each, see Mesh.props, and the cars, see parkedCar().
     packer.add('PROP', made.props)
     packer.add('CARS', made.cars)
-    addMesh(packer, 'LAND', [0, 0], landOf(source.grid, source.rim, made.wide, north))
+    addMesh(packer, 'LAND', [0, 0], landOf(source.grid, source.rim, made.wide, north, pavedOf(ranges.map(({ building }) => building), made.wide, north)))
   }
   while (kept.size > 5) kept.delete(kept.keys().next().value)
   kept.delete(`${x}/${y}`)
@@ -288,17 +310,21 @@ function homes({ x, y, lat, lon, reach }) {
 async function landscape({ x, y }) {
   const known = await keptTile(x, y)
   if (!known) throw new Error('This tile is not known.')
-  const { source, made } = known, rings = []
-  for (const { rings: [ring], bottom } of made.suburbBuildings) if (ring && !(bottom > 3)) rings.push(ring.length, ...ring.flatMap(point => [point.x / made.extent, point.y / made.extent]))
-  return { land: { rings: new Float32Array(rings), streets: source.streets, ground: source.grid, gridSize: SIZE, wide: made.wide, shrubs: made.shrubs, cars: made.cars } }
+  const { source, made } = known, rings = [], ids = []
+  for (const { id, rings: [ring], bottom } of made.suburbBuildings) if (ring && !(bottom > 3)) ids.push(id), rings.push(ring.length, ...ring.flatMap(point => [point.x / made.extent, point.y / made.extent]))
+  return { land: { rings: new Float32Array(rings), ids, streets: source.streets, ground: source.grid, gridSize: SIZE, wide: made.wide, shrubs: made.shrubs, cars: made.cars } }
 }
 
-/** A tile again, with the roofs that a laser scan has measured. Only the blocks that they change. */
-async function improve({ x, y, surveys }) {
-  const old = kept.get(`${x}/${y}`), only = new Set()
+/** A tile again, with the roofs that a laser scan has measured, or the garages where the photograph shows a drive. Only the blocks that they change. */
+async function improve({ x, y, surveys = {}, drives = {} }) {
+  const old = await keptTile(x, y), only = new Set()
   if (!old) return { gone: true }
-  for (const [block, list] of old.blocks.entries()) if (list.some(({ range }) => surveys[range.building.key])) only.add(block)
-  const refinements = { ...old.refinements, surveys: { ...old.refinements?.surveys, ...surveys } }
+  // Drives come from the aerial photograph, across and down the tile.
+  const { lat, lon, wide } = old.made, metres = degreeMetres(lat)
+  const yards = Object.fromEntries(Object.entries(drives).map(([id, [u, v, width]]) => [id, { width, lat: lat + (.5 - v) * old.mesh.deep / metres.north, lon: lon + (u - .5) * wide / metres.east }]))
+  for (const [block, list] of old.blocks.entries()) if (list.some(({ range }) => surveys[range.building.key] || drives[range.building.key])) only.add(block)
+  if (!only.size) return { gone: true }
+  const refinements = { ...old.refinements, surveys: { ...old.refinements?.surveys, ...surveys }, yards: { ...old.refinements?.yards, ...yards } }
   return { measured: Object.keys(surveys).length, ...await tile({ x, y, refinements, only }) }
 }
 

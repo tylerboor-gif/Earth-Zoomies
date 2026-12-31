@@ -69,7 +69,7 @@ export function corner({ floats, bytes }, index) {
   const at = index * SIZE, b = index * STRIDE + 28
   return { p: [floats[at], floats[at + 1], floats[at + 2]], u: floats[at + 3], v: floats[at + 4], width: floats[at + 5], top: floats[at + 6],
     colour: [bytes[b], bytes[b + 1], bytes[b + 2]], seed: bytes[b + 3] / 255, n: [0, 1, 2].map(i => (bytes[b + 4 + i] - 128) / 127),
-    kind: bytes[b + 8], flag: bytes[b + 9], family: bytes[b + 11] }
+    kind: bytes[b + 8], flag: bytes[b + 9], sink: bytes[b + 10], family: bytes[b + 11] }
 }
 
 /** The strokes of one range: walls as rectangles, gables, and all other triangles. close: with the small parts. */

@@ -95,7 +95,7 @@ function sceneOf(place) {
   const grid = new Float32Array(blocks.find(({ name }) => name === 'GRND').data, 8), half = [place.wide, place.deep]
   const ground = (x, y) => { const u = Math.max(0, Math.min(64.99, (x / half[0] + .5) * 64 + .5)), v = Math.max(0, Math.min(64.99, (.5 - y / half[1]) * 64 + .5)), i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, g = (p, q) => grid[q * 66 + p]; return (g(i, j) * (1 - a) + g(i + 1, j) * a) * (1 - b) + (g(i, j + 1) * (1 - a) + g(i + 1, j + 1) * a) * b }
   console.log(place.name, Object.entries(count).map(([name, n]) => `${name} ${Math.round(n / 100) / 10}k`).join(', '), '| near', near.size, Math.round([...near.values()].reduce((sum, { index }) => sum + index.length / 3, 0) / 1000) + 'k')
-  return { pieces, copies, bytes: Buffer.concat(chunks), ground, at, photo: place.photo }
+  return { pieces, copies, bytes: Buffer.concat(chunks), ground, at, wide: place.wide, deep: place.deep, photo: place.photo }
 }
 const paintOf = c => [(c >> 16 & 255) / 255, (c >> 8 & 255) / 255, (c & 255) / 255]
 
@@ -107,7 +107,7 @@ for (const name of names) {
   page.on('pageerror', error => console.log('page error:', error.message))
   const server = createServer(({ url }, answer) => {
     const path = url.slice(1), send = (type, body) => answer.writeHead(200, { 'content-type': type }).end(body)
-    if (path === '') return send('text/html', '<!doctype html><body style="margin:0"><canvas></canvas><script type="module" src="page.js"></script>')
+    if (path === '') return send('text/html', `<!doctype html><body style="margin:0"><canvas></canvas><script>window.place = ${JSON.stringify({ wide: scene.wide, deep: scene.deep })}</script><script type="module" src="page.js"></script>`)
     if (path === 'page.js') return send('text/javascript', readFileSync(join(HERE, 'page.js')))
     if (path === 'scene.bin') return send('application/octet-stream', scene.bytes)
     if (path === 'photo.bin' && scene.photo) return send('application/octet-stream', scene.photo)
