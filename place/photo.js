@@ -5,6 +5,7 @@ import { EMPTY_BYTES, photoSource } from '../src/aerial-tiles.js'
 import { SATELLITE_URL } from '../src/satellite.js'
 import { latOf, load, ZOOM } from './load.js'
 import { models, trees } from './trees.js'
+import { clearYards, grade } from './yards.js'
 
 const SATELLITE_ZOOM = 12, PLAIN = [92, 104, 66]
 const NAIP = 'https://planetarycomputer.microsoft.com/api'
@@ -18,6 +19,7 @@ const pool = (count, jobs, one) => {
 
 /** Lays a picture into the sheet, red, green, blue to blue, green, red as graphics chips like it. */
 function lay(sheet, size, { width, height, data }, left, top, skipBlack) {
+  if (skipBlack) blacken(data, width, height)
   for (let row = 0; row < height; row++) for (let from = row * width * 4, to = ((top + row) * size + left) * 4, end = from + width * 4; from < end; from += 4, to += 4) {
     // Beyond the edge of a photograph the archive draws black.
     if (skipBlack && data[from] + data[from + 1] + data[from + 2] < 9) continue
@@ -25,6 +27,15 @@ function lay(sheet, size, { width, height, data }, left, top, skipBlack) {
     sheet[to + 1] = data[from + 1]
     sheet[to + 2] = data[from]
     sheet[to + 3] = 255
+  }
+}
+
+/** Beyond its edge a picture is black, and its last blocks are smeared. They go black as a whole. */
+function blacken(data, width, height) {
+  for (let y = 0; y < height; y += 8) for (let x = 0; x < width; x += 8) {
+    let black = 0
+    for (let j = y; j < y + 8; j++) for (let i = (j * width + x) * 4, end = i + 32; i < end; i += 4) if (data[i] + data[i + 1] + data[i + 2] < 9) black++
+    if (black > 5 && black < 64) for (let j = y; j < y + 8; j++) data.fill(0, (j * width + x) * 4, (j * width + x + 8) * 4)
   }
 }
 
@@ -94,26 +105,44 @@ const area = ([west, south, east, north]) => Math.max(0, east - west) * Math.max
 const overlap = (a, b) => area([Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])])
 
 /** The newest photographs of the archive, some 60 cm to a pixel, over the coarse ones. */
-async function archive(x, y) {
+async function archive(x, y, land) {
   const base = await survey(photoSource(latOf(y + .5), lonOf(x + .5)), x, y, COARSE_ZOOM), size = 4096, half = size / 2, pixels = enlarge(base, size / base.size)
-  let found = 0
+  const near = new Uint8Array(half * half)
+  let found = 0, alive = 0
   await Promise.all([[0, 0], [1, 0], [0, 1], [1, 1]].map(async ([i, j]) => {
     const bounds = [lonOf(x + i / 2), latOf(y + (j + 1) / 2), lonOf(x + (i + 1) / 2), latOf(y + j / 2)]
     const list = await load(`${NAIP}/stac/v1/search?collections=naip&bbox=${bounds.join(',')}&limit=12&sortby=-properties.datetime`, 9000)
     const items = ((await list?.json())?.features ?? []).filter(({ id, bbox }) => /^[a-z0-9_-]+$/i.test(id) && bbox?.length === 4).map(item => ({ item, share: overlap(item.bbox, bounds) / area(bounds) }))
     // One picture may end inside this quarter, and the next one goes on from there.
     const full = items.find(({ share }) => share > .995), year = items[0]?.item.properties?.datetime?.slice(0, 4)
-    const chosen = full ? [full] : items.filter(({ item, share }) => share > .02 && item.properties?.datetime?.slice(0, 4) === year).slice(0, 4)
+    const older = ({ item }) => item.properties?.datetime?.slice(0, 4) !== year, under = items.filter(older).sort((a, b) => b.share - a.share)[0]
+    // What the year's pictures leave open is filled from another year, laid first.
+    const chosen = full ? [full] : [...under ? [under] : [], ...items.filter(one => one.share > .02 && !older(one)).slice(0, 4)]
     for (const { item } of chosen) {
-      const response = await load(`${NAIP}/data/v1/item/bbox/${bounds.join(',')}/${half}x${half}.jpg?collection=naip&item=${item.id}&assets=image&asset_bidx=image%7C1,2,3&dst_crs=EPSG:3857&reproject=bilinear`, 20000)
-      const blob = await response?.blob(), image = blob && await createImageBitmap(blob)
-      if (image?.width !== half || image.height !== half) continue
+      const picture = async (bands, wide) => {
+        const response = await load(`${NAIP}/data/v1/item/bbox/${bounds.join(',')}/${wide}x${wide}.jpg?collection=naip&item=${item.id}&assets=image&asset_bidx=image%7C${bands}&dst_crs=EPSG:3857&reproject=bilinear`, 20000)
+        const blob = await response?.blob(), image = blob && await createImageBitmap(blob)
+        return image?.width === wide && image.height === wide ? image : undefined
+      }
+      // The infrared band tells what is alive.
+      const [image, warm] = await Promise.all([picture('1,2,3', half), land ? picture('4', half / 2).catch(() => undefined) : undefined])
+      if (!image) continue
+      grade(image)
+      if (warm) {
+        for (let row = 0, wide = half / 2; row < wide; row++) for (let k = 0; k < wide; k++) {
+          const value = warm.data[(row * wide + k) * 4], to = (j * wide + row) * half + i * wide + k
+          if (value > 3) near[to] = value
+        }
+        alive++
+      }
       lay(pixels, size, image, i * half, j * half, true)
       found++
     }
   }))
   if (!found) throw new Error('The archive has no photograph of this tile.')
-  return { size, pixels, share: base.share }
+  const began = performance.now(), { done, drives } = land ? clearYards({ size, pixels }, alive >= found ? near : undefined, land) : {}
+  if (land) console.log(`Yards of ${x}/${y}: ${done} of 4 parts and ${Object.keys(drives).length} drives in ${Math.round(performance.now() - began)} ms, ${alive} of ${found} pictures with infrared.`)
+  return { size, pixels, share: base.share, drives }
 }
 
 // The coarse sheets of the last tiles, since trees are read from them, and again after a laser scan.
@@ -135,8 +164,8 @@ self.onmessage = async ({ data: { id, op, x, y, zoom, ...job } }) => {
       return self.postMessage({ id, op, x, y, ...await trees({ x, y, ...job }, sheet, sheet.share > .9) })
     }
     const source = photoSource(latOf(y + .5), lonOf(x + .5)), american = source?.id === 'us'
-    const { size, pixels, share } = zoom < 18 ? await sheetOf(x, y, zoom) : american ? await archive(x, y) : await survey(source, x, y, source ? zoom : ZOOM)
-    self.postMessage({ id, op, x, y, zoom, size, share, pixels })
+    const { size, pixels, share, drives } = zoom < 18 ? await sheetOf(x, y, zoom) : american ? await archive(x, y, job.land) : await survey(source, x, y, source ? zoom : ZOOM)
+    self.postMessage({ id, op, x, y, zoom, size, share, pixels, drives })
   } catch (error) {
     self.postMessage({ id, op, x, y, zoom, error: error.message })
   }

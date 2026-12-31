@@ -1,4 +1,5 @@
 import { strokes } from './record.js'
+import { areaOf, coverByte, furnish, parapet } from './roofs.js'
 import { gableDress, homeWall, otherWall } from './openings.js'
 
 /** What a surface is made of. The Unreal side has one material for each, in this order, so only ever add at the end. */
@@ -326,16 +327,69 @@ function drawGable(skin, { corners, ...one }, detail) {
   }
 }
 
+const within = (ring, x, y) => ring.reduce((hit, [bx, by], i) => { const [ax, ay] = ring[(i + ring.length - 1) % ring.length]; return (ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax ? !hit : hit }, false)
+/** The rings around a flat cover of triangles, the outer one first, counter-clockwise. Holes run the other way. */
+function outlines(list) {
+  const name = ([x, y]) => `${Math.round(x * 20)}/${Math.round(y * 20)}`, edges = new Map(), points = new Map(), rings = []
+  for (const each of list) for (let i = 2; i < each.length; i++) {
+    let [a, b, c] = [each[0], each[i - 1], each[i]]
+    if ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) < 0) [b, c] = [c, b]
+    for (const [p, q] of [[a, b], [b, c], [c, a]]) {
+      const from = name(p), to = name(q)
+      points.set(from, [p[0], p[1]])
+      if (from === to || edges.get(to)?.delete(from)) continue
+      edges.has(from) ? edges.get(from).add(to) : edges.set(from, new Set([to]))
+    }
+  }
+  for (const [start, next] of edges) while (next.size) {
+    const ring = []
+    let at = start
+    do {
+      const [to] = edges.get(at) ?? []
+      if (!to) break
+      ring.push(points.get(at))
+      edges.get(at).delete(to)
+      at = to
+    } while (at !== start && ring.length < 5000)
+    if (at === start && ring.length > 2) rings.push(ring)
+  }
+  return rings.sort((a, b) => Math.abs(areaOf(b)) - Math.abs(areaOf(a)))
+}
+/** A place well inside a building, in the photograph of its tile. */
+function spotOf({ metres: [ring], centre }, { wide = 1, deep = 1 }) {
+  let best = centre, most = 0
+  const ys = ring.map(([, y]) => y), low = Math.min(...ys), high = Math.max(...ys)
+  for (const share of [.5, .35, .65, .2, .8]) {
+    const y = low + (high - low) * share, cuts = ring.flatMap(([ax, ay], i) => { const [bx, by] = ring[(i + 1) % ring.length]; return ay > y === by > y ? [] : [ax + (bx - ax) * (y - ay) / (by - ay)] }).sort((a, b) => a - b)
+    for (let i = 1; i < cuts.length; i += 2) if (cuts[i] - cuts[i - 1] > most * 1.2) { most = cuts[i] - cuts[i - 1]; best = [(cuts[i] + cuts[i - 1]) / 2, y] }
+  }
+  return [best[0] / wide + .5, .5 - best[1] / deep]
+}
 const ROOFS = { 20: 'RoofShingle', 21: 'RoofTile', 22: 'RoofMetal', 23: 'RoofFlat', 24: 'Glass' }
+
+/** One piece of street, sidewalk, drive or path, with the numbers that Paving.hlsl unpacks. */
+function pave(paving, { corners, kind, flag, family, seed, colour }) {
+  const points = corners.map(({ p }) => p), [one] = corners, up = [0, 0, 1], st = corners.map(({ u, v }) => [u, v])
+  if (kind === 37) {
+    const cross = clamp(Math.round(one.width * 100), 0, 1023) + clamp(one.sink, 0, 15) * 1024 + (flag & 127) * 16384, along = clamp(Math.round(one.top * 10), 0, 32767) + (family & 127) * 32768
+    paving.face('Paving', points, up, st, [seed * 255, 0, 0], 37, [cross, along])
+  } else if (kind === 38) {
+    // Slabs lie along the street, and run on from piece to piece and around corners.
+    const angle = seed * Math.PI / 2, c = Math.cos(angle), s = Math.sin(angle)
+    paving.face('Paving', points, up, points.map(([x, y]) => [x * c + y * s, y * c - x * s]), colour, 200 + (family & 31), corners.map(({ u, width }) => [u, width]))
+  } else paving.face('Paving', points, up, kind === 39 ? points.map(([x, y]) => [x, y]) : st, colour, kind, [one.width, seed])
+}
 
 /** Everything of a building that shows from outside. detail: BARE, FLAT or FULL. wires: takes the lines that hang over streets, two ends each. */
 export function skinOf(mesh, range, detail, wires) {
   const skin = new Skin(), paving = new Skin(), { walls, faces } = strokes(mesh, range, detail > 0)
   for (const wall of walls) drawWall(skin, wall, detail)
+  const { building } = range, front = walls.find(({ kind }) => kind === 19), family = front ? front.family & 15 : -1, cover = building && coverByte(building, family), standing = new Map(), levels = new Map()
+  let spot
   for (const face of faces) {
     const { corners, kind, flag, n, colour } = face
     if (kind >= 30) {
-      paving.face('Paving', corners.map(({ p }) => p), [0, 0, 1], corners.map(({ u, v }) => [u, v]), colour, kind)
+      pave(paving, face)
       continue
     }
     if ([1, 2, 3, 5].includes(kind) && Math.abs(n[2]) < .02 && face.box === undefined) {
@@ -353,17 +407,40 @@ export function skinOf(mesh, range, detail, wires) {
       if (!known) wires.push(...line)
       continue
     }
+    if (kind === 23 && face.box === undefined && building) {
+      // Flat roofs wear their aerial photo, so they carry their place in it.
+      const points = corners.map(({ p }) => p), wide = mesh.wide || 1, deep = mesh.deep || 1
+      skin.face('RoofFlat', points, n, points.map(([x, y]) => [x, y]), front ? cover.colour : colour, cover.extra, points.map(([x, y]) => [x / wide + .5, .5 - y / deep]))
+      if (n[2] > .9) { const z = Math.round(points[0][2] * 10); levels.has(z) ? levels.get(z).push(points) : levels.set(z, [points]) }
+      continue
+    }
+    if (face.box !== undefined && building) for (const { p: [x, y, z] } of corners) {
+      const known = standing.get(face.box) ?? [Infinity, Infinity, -Infinity, -Infinity, -Infinity]
+      standing.set(face.box, [Math.min(known[0], x), Math.min(known[1], y), Math.max(known[2], x), Math.max(known[3], y), Math.max(known[4], z)])
+    }
     const use = flag & 15, slot = ROOFS[kind] ?? ([1, 5].includes(kind) ? 'Siding' : kind === 2 || kind === 0 && use === 6 ? 'Brick' : kind === 0 && use === 7 || kind === 12 || kind === 17 ? 'Stone' : kind === 0 && use === 8 ? 'Soil' : kind === 0 ? 'Trim'
       : kind === 14 ? 'Glass' : kind === 10 ? 'Metal' : kind === 3 ? 'Stucco' : 'Concrete')
     // Without its photograph the browser game lifts shingles by the same share.
     const paint = kind === 20 ? shade(colour, 1.3) : colour
     // Panels are given in the order of their corners, whichever way they face.
     const points = corners.map(({ p }) => p), uvs = corners.map(({ p, u, v }) => u || v ? [u, v] : [p[0] + p[1], p[2]])
-    skin.face(slot, points, n, uvs, paint)
+    // Shingles and tiles take the colour of this roof from the photo, which keeps it as one patch under the house.
+    skin.face(slot, points, n, uvs, paint, 0, building && (kind === 20 || kind === 21) ? spot ??= spotOf(building, mesh) : undefined)
     if (detail < FULL || face.box !== undefined) continue
     // The boards under an eave, and the backs of gutters and trim, which are single sheets.
     if (kind >= 20 && kind <= 22 && n[2] > .1 && n[2] < .999 && !face.small) skin.face('Trim', points.map(([x, y, z]) => [x, y, z - .16]), n.map(value => -value), uvs, [218, 215, 205])
     else if (!kind) skin.face(slot, points, n.map(value => -value), uvs, shade(paint, .9))
+  }
+  if (building && !building.gable) {
+    // A tower may stand on a wider foot of its own, so every height has its own outline.
+    const wall = (front ?? walls[0])?.colour ?? [150, 146, 138], parts = mesh.parts?.get(building.parent), decks = [...levels].map(([z, list]) => ({ z: z / 10, rings: outlines(list) })).filter(({ rings }) => rings.length)
+    for (const { z, rings } of decks) {
+      const rim = walls.reduce((high, { corners }) => corners[2].p[2] > z + .05 && corners[2].p[2] < z + 1.6 ? Math.max(high, corners[2].p[2]) : high, z)
+      const above = [...decks.filter(other => other.z > z + 1).flatMap(({ rings }) => rings), ...(parts ?? []).filter(other => other !== building && other.roof > z + 1).map(({ metres }) => metres[0])]
+      if (detail > BARE && rim > z) parapet(skin, rings, z, rim, detail > 0 ? .3 : .05, shade(wall, .8))
+      if (detail > BARE || building.height > 12) furnish(skin, building, { rings, top: z, tall: z - building.floor, family, wall, covered: (x, y) => above.some(ring => within(ring, x, y)), level: detail + 1,
+        standing: [...standing.values()].filter(one => one[4] > z + .3).map(([a, b, c, d]) => [(a + c) / 2, (b + d) / 2, Math.hypot(c - a, d - b) / 2]) })
+    }
   }
   return { ...skin.finish(), paving: paving.finish() }
 }
