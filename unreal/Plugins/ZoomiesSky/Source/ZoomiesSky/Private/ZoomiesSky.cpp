@@ -156,23 +156,22 @@ void AZoomiesSky::Finish()
 	Air->MarkRenderStateDirty();
 
 	FPostProcessSettings& Set = Picture->Settings;
-	const auto Give = [](auto& Value, auto& bOverride, const auto& To) { bOverride = true; Value = To; };
-#define ZOOMIES_GIVE(Name, To) Give(Set.Name, Set.bOverride_##Name, To)
+#define ZOOMIES_GIVE(Name, To) { Set.bOverride_##Name = true; Set.Name = To; }
 	// The sun is as bright as the real one. Grass and asphalt in it want about 14; less, and land turns white.
-	ZOOMIES_GIVE(AutoExposureMinBrightness, Look.Darkest);
-	ZOOMIES_GIVE(AutoExposureMaxBrightness, Look.Brightest);
-	ZOOMIES_GIVE(AutoExposureBias, Look.Bias);
-	ZOOMIES_GIVE(LocalExposureHighlightContrastScale, Look.High);
-	ZOOMIES_GIVE(LocalExposureShadowContrastScale, Look.Low);
-	ZOOMIES_GIVE(BloomIntensity, Look.Bloom);
-	ZOOMIES_GIVE(LensFlareIntensity, 0.0f);
-	ZOOMIES_GIVE(VignetteIntensity, Look.Vignette);
-	ZOOMIES_GIVE(WhiteTemp, Look.Warmth);
-	ZOOMIES_GIVE(ColorSaturation, FVector4(1.0, 1.0, 1.0, Look.Colour));
-	ZOOMIES_GIVE(ColorContrast, FVector4(1.0, 1.0, 1.0, Look.Contrast));
-	ZOOMIES_GIVE(FilmSlope, Look.Slope);
-	ZOOMIES_GIVE(FilmToe, Look.Toe);
-	ZOOMIES_GIVE(FilmShoulder, Look.Shoulder);
+	ZOOMIES_GIVE(AutoExposureMinBrightness, Look.Darkest)
+	ZOOMIES_GIVE(AutoExposureMaxBrightness, Look.Brightest)
+	ZOOMIES_GIVE(AutoExposureBias, Look.Bias)
+	ZOOMIES_GIVE(LocalExposureHighlightContrastScale, Look.High)
+	ZOOMIES_GIVE(LocalExposureShadowContrastScale, Look.Low)
+	ZOOMIES_GIVE(BloomIntensity, Look.Bloom)
+	ZOOMIES_GIVE(LensFlareIntensity, 0.0f)
+	ZOOMIES_GIVE(VignetteIntensity, Look.Vignette)
+	ZOOMIES_GIVE(WhiteTemp, Look.Warmth)
+	ZOOMIES_GIVE(ColorSaturation, FVector4(1.0, 1.0, 1.0, Look.Colour))
+	ZOOMIES_GIVE(ColorContrast, FVector4(1.0, 1.0, 1.0, Look.Contrast))
+	ZOOMIES_GIVE(FilmSlope, Look.Slope)
+	ZOOMIES_GIVE(FilmToe, Look.Toe)
+	ZOOMIES_GIVE(FilmShoulder, Look.Shoulder)
 #undef ZOOMIES_GIVE
 
 	if (Stuff)
