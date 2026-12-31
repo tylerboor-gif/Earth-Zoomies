@@ -14,9 +14,9 @@ If not:
 If it stops, it says why and what to do.
 Everything is in the folder EarthZoomiesUnreal in your home folder. To remove the game, delete that folder and the app.
 
-THE SEVEN WONDERS
-Each is a download of its own, called Wonder-<Name>. Leave it in Downloads, unzipped or not, and open the game: it is added by itself,
-and that takes some minutes. Then the menu has a button that takes you to the wonder's gate in the sky.
+THE FIRST FLIGHT
+The very first drop can wait at the menu for up to two minutes while Unreal prepares the picture. A number in the top left corner counts down.
+If a part of the game makes it stop, it opens again by itself without that part. You can close the window about the crash.
 
 FLYING
    W A S D or arrows   move

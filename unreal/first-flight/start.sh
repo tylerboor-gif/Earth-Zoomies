@@ -85,16 +85,16 @@ write_report() {
 		echo "Unreal: $engine"
 		echo "it may run the homes' script fast: $(codesign -d --entitlements - "$engine/Engine/Binaries/Mac/UnrealEditor.app" 2>&1 | grep -oE 'allow-jit|allow-unsigned-executable-memory' | sort -u | tr '\n' ' ')"
 		df -h "$HOME" 2>&1 | tail -1
-		for log in "$logs"/build.txt "$logs"/make*.txt "$logs"/game.txt; do
+		for log in "$logs"/build.txt "$logs"/make*.txt "$logs"/game*.txt; do
 			[ -f "$log" ] || continue
 			name=$(basename "$log" .txt)
 			echo; echo "===== $name: what went wrong"
-			grep -aE 'error:|Error:|err0:|Fatal|Ensure condition|Assertion failed|[Uu]ndefined symbol|Warning: (Failed|.*[Ss]hader)|Log(Zoomies[A-Za-z]*|Material|Python|Cesium): (Warning|Error)|not made:' "$log" | sed -E 's/^\[[^]]*\]\[[^]]*\]//' | awk '!seen[$0]++' | head -400
+			grep -aE 'error:|Error:|err[0-9]+:|Fatal|Earth Zoomies: (stopped in|not on the disk)|Ensure condition|Assertion failed|[Uu]ndefined symbol|Warning: (Failed|.*[Ss]hader)|Log(Zoomies[A-Za-z]*|Material|Python|Cesium): (Warning|Error)|not made:' "$log" | sed -E 's/^\[[^]]*\]\[[^]]*\]//' | awk '!seen[$0]++' | head -400
 			echo; echo "===== $name: the end of it"
 			tail -n 1500 "$log"
 		done
 		echo; echo "===== how smooth it was"
-		grep -aoE '(Smoothness|Freeze|Settings|Compared)[:,] .*' "$logs/game.txt" 2>/dev/null | tail -500
+		cat "$logs"/game*.txt 2>/dev/null | grep -aoE '(Smoothness|Freeze|Settings|Compared)[:,] .*' | tail -500
 		for flight in "$home"/Saved/Profiling/Flights/flight-*.csv; do
 			[ -s "$flight" ] || continue
 			echo; echo "===== $(basename "$flight" .csv)"; sum_up "$flight"
@@ -170,8 +170,9 @@ made_from() { (cd "$home/Plugins" && cat Zoomies*/Content/Python/*_setup.py; fin
 built() { [ "$(built_from)" = "$(cat "$home/Saved/built.txt" 2>/dev/null)" ]; }
 made() { [ "$(made_from)" = "$(cat "$home/Saved/made.txt" 2>/dev/null)" ]; }
 
-# Wonders are downloads of their own. This says one line for each that it adds.
-add_wonders() { [ ! -d "$home/Plugins/ZoomiesWonders" ] || bash "$home/Plugins/ZoomiesWonders/add_packs.sh" "$HOME/Downloads" "$home/Plugins/ZoomiesWonders/Art"; }
+# Wonders are downloads of their own. This says one line for each that it adds. They wait for a first flight that works.
+wonders=
+add_wonders() { [ -z "$wonders" ] || [ ! -d "$home/Plugins/ZoomiesWonders" ] || bash "$home/Plugins/ZoomiesWonders/add_packs.sh" "$HOME/Downloads" "$home/Plugins/ZoomiesWonders/Art"; }
 
 if [ -z "$window" ]; then
 	add_wonders
@@ -221,7 +222,7 @@ if [ "$from" != "$home" ]; then
 fi
 add_wonders
 mkdir -p "$logs"
-rm -f "$logs"/build.txt "$logs"/make*.txt "$logs"/game.txt
+rm -f "$logs"/build.txt "$logs"/make*.txt
 date > "$home/Saved/began.txt"
 caffeinate -i -w $$ 2>/dev/null &
 
@@ -280,13 +281,50 @@ say "3 of 3  Opening the game. The first time, the window can stay black or look
 [ ! -d "$app" ] || say "        Next time, double-click Earth Zoomies Unreal in $(dirname "$app")."
 mkdir -p "$logs"
 [ -n "$window" ] || date > "$home/Saved/began.txt"
-opened=$(date +%s)
 rm -f "$home"/Saved/Profiling/Flights/flight-*.csv
-long game 'Smoothness: .*' "$editor" "$project" -game -windowed -ResX=1440 -ResY=900 -nosplash -skipminspeccheck -stdout -FullStdOutLogOutput
-code=$?
-write_report "the end, code $code"
-if [ $code -ne 0 ] || [ $(( $(date +%s) - opened )) -lt 20 ]; then
-	open -R "$report" 2>/dev/null
-	stop "The game closed by itself (code $code)." "Please send me this file, it says what happened:" "" "   $report"
-fi
+rm -f "$logs"/game*.txt
+# When the game stops by itself soon after opening, it opens again without the part it stopped in. If nobody can tell
+# which that was, without all that it can do without: then there is only the ground, the sky and the way he flies.
+part_of() { # a log of the game
+	grep -aoE 'Earth Zoomies: stopped in [^ ]*-Zoomies[A-Za-z]+' "$1" | sed 's/.*-Zoomies//' | while read -r name; do
+		case $name in
+			Break) echo Laser; break ;;
+			Sound) echo FlightSound; break ;;
+			World) echo Homes; break ;;
+			Flyer|Laser|Music|Pace|Terrain) echo $name; break ;;
+		esac
+	done
+}
+called() { # a part, in words
+	case $1 in
+		Flyer) echo "the look of the flyer" ;; Laser) echo "the laser" ;; FlightSound) echo "the sound of flying" ;; Music) echo "the music" ;;
+		Homes) echo "the homes" ;; Pace) echo "the settings for speed" ;; Terrain) echo "the hills" ;; *) echo "everything but the ground and flying" ;;
+	esac
+}
+[ -n "$wonders" ] && without= || without=-NoWonders
+left= try=1
+while :; do
+	opened=$(date +%s)
+	long game$try 'Smoothness: .*' "$editor" "$project" -game -windowed -ResX=1440 -ResY=900 -nosplash -skipminspeccheck -stdout -FullStdOutLogOutput $without
+	code=$?
+	lasted=$(( $(date +%s) - opened ))
+	broke=; ! grep -aqE '=== Critical error|appError called|Earth Zoomies: stopped in' "$logs/game$try.txt" || broke=yes
+	case $code in 132|133|134|138|139) broke=yes ;; esac
+	if [ -z "$broke" ] && [ $code -eq 0 ] && [ $lasted -ge 20 ]; then break; fi
+	part=$(part_of "$logs/game$try.txt")
+	case " $without " in *" -No$part "*) part= ;; esac
+	echo "Earth Zoomies: closed by itself after $lasted s, code $code, in: ${part:-nobody knows}, left out: ${without:-nothing}" >> "$logs/game$try.txt"
+	if [ -z "$broke" ] || [ $try -ge 5 ] || [ $lasted -ge 180 ] || [ "$part$left" = "everything but the ground and flying" ]; then
+		write_report "the game closed by itself, code $code"
+		open -R "$report" 2>/dev/null
+		stop "The game closed by itself (code $code)." "Please send me this file, it says what happened:" "" "   $report"
+	fi
+	if [ -n "$part" ]; then without="$without -No$part" left="${left:+$left, }$(called $part)"
+	else without="-NoWonders -NoFlyer -NoLaser -NoFlightSound -NoMusic -NoHomes -NoPace" left=$(called all); fi
+	try=$((try + 1))
+	say "        The game stopped. Opening it again without ${left}." "        If macOS or Unreal shows a window about the crash, you can close it."
+	[ -n "$window" ] || osascript -e "display notification \"Opening again without ${left}.\" with title \"Earth Zoomies\"" 2>/dev/null
+done
+write_report "the end, code $code${left:+, left out: $left}"
+[ -z "$left" ] || say "This flight was without $left, because the game stopped in it."
 say "Done flying. Please send me a screenshot and this file, which holds the frame rate:" "" "   $report"
