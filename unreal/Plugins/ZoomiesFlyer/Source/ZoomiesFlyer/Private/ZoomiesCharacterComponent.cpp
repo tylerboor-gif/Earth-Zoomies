@@ -178,8 +178,9 @@ void UZoomiesCharacterComponent::TickComponent(float DeltaTime, ELevelTick TickT
 	Now.boosting = State.bBoosting;
 	Now.openingFall = State.bOpeningFall;
 	Now.ownEyes = Camera && Camera->IsFirstPerson();
-	// Carried to another place he goes straight up and straight down: headfirst both ways.
-	Now.diving = State.bDiving || (State.bCarried && FMath::Abs(Now.climbing) > 0.7 * Now.speed);
+	// Carried to another place he goes straight up and straight down: headfirst both ways. In between, high above the
+	// Earth, his height hardly changes for its size, and he flies flat, seen whole from above.
+	Now.diving = State.bDiving || (State.bCarried && FMath::Abs(Now.climbing) > FMath::Max(0.7 * Now.speed, 0.35 * State.Clearance));
 	Now.feetDown = State.bFeetDown;
 	Impl->Moves.update(DeltaTime, Now);
 	SeeThroughHisEyes(Now.ownEyes, State.bOpeningFall);

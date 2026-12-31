@@ -75,9 +75,9 @@ CameraShot ChaseCamera::frame(const Flight& flight, double dt, double motion) {
 
   carry_ += ((flight.carried() ? 1 : 0) - carry_) * closing(flight.carried() ? 2.4 : 3, dt);
   if (carry_ > 0.001) {
-    // Between two places: from the side of the sky, so that the ground falls away below him, and later comes up.
+    // Between two places, close enough that he is a person above the Earth and not a dot: from the side of the sky, so that the ground falls away below him, and later comes up.
     const double high = std::max(0.0, flight.clearance());
-    const double away = lerp(5.5, 60, ramp(std::log10(high + 10), 3.3, 5.6));
+    const double away = lerp(5.5, 4.6, ramp(std::log10(high + 10), 3.3, 5.6));
     const double level = speed > 1 ? length(flatten(flight.velocity(), up)) / speed : 0;
     level_ += (level - level_) * closing(1.8, dt);
     const double lean = lerp(0.30, 0.95, level_);
