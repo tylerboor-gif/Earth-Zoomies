@@ -28,12 +28,12 @@ void ImpactFx::slam(Vec at, Vec out, double strength) {
   for (int i = 0; i < ring; ++i) {
     const Vec way = round(2 * kPi * (i + chance()) / ring);
     const double fast = between(0.55, 1.0) * lerp(9, 24, s);
-    puff(at + way * between(0.3, 0.9) + up_ * between(0.05, 0.3), way * fast + up_ * between(0.2, 2.2) * big,
-         between(0.25, 0.5) * big, between(1.0, 2.1) * big, between(1.6, 3.8), between(0.26, 0.52), between(0.3, 1));
+    puff(at + way * between(0.8, 1.5) + up_ * between(0.05, 0.3), way * fast + up_ * between(0.2, 2.2) * big,
+         between(0.25, 0.5) * big, between(1.0, 2.1) * big, between(1.6, 3.8), between(0.18, 0.40), between(0.3, 1));
   }
   for (int i = 0; i < static_cast<int>(lerp(12, 28, s)); ++i) {
     puff(at + round(between(0, 2 * kPi)) * between(0.2, 1.4) * big, up_ * between(1, 6.5) * big + round(between(0, 2 * kPi)) * between(0.3, 3),
-         between(0.2, 0.45) * big, between(0.5, 1.1) * big, between(1.2, 2.8), between(0.18, 0.40), between(0.5, 1));
+         between(0.2, 0.45) * big, between(0.5, 1.1) * big, between(1.2, 2.8), between(0.10, 0.24), between(0.5, 1));
   }
   // Slabs of the ground, broken and tipped up in two rough rings around him.
   const int slabs = static_cast<int>(lerp(14, 34, s));

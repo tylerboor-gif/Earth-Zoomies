@@ -119,19 +119,26 @@ void UZoomiesWaterFxComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 
 	SetWorldLocationAndRotation(Cm(Fx.origin()), FRotationMatrix::MakeFromXZ(Way(Fx.x()), Way(Fx.up())).ToQuat());
 
-	const bool bShown[Count] = { Fx.showsWake(), Fx.showsPatch(), Fx.showsRings(), Fx.drops() > 0 };
+	// Unreal only makes a material ready once something is drawn with it, and shows a grey grid until then.
+	// So during the first fall every sheet is drawn, as a speck 30 m in front of where the camera will be:
+	// it moves on by metres before this frame is drawn.
+	const bool bWarm = Eye && Flight->GetState().bOpeningFall && Him.clearance() > 200;
+	SetWorldScale3D(FVector(bWarm ? 0.00001 : 1));
+	if (bWarm) SetWorldLocation(Eye->GetCameraLocation() + Flight->Velocity * DeltaTime + Eye->GetCameraRotation().Vector() * 3000);
+	const bool bShown[Count] = { bWarm || Fx.showsWake(), bWarm || Fx.showsPatch(), bWarm || Fx.showsRings(), bWarm || Fx.drops() > 0 };
 	for (int32 Index = 0; Index < Count; ++Index)
 	{
 		UProceduralMeshComponent* Sheet = Sheets[Index];
 		if (!Sheet) continue;
 		if (Sheet->IsVisible() != bShown[Index]) Sheet->SetVisibility(bShown[Index]);
-		if (!bShown[Index] || (Index == Patch && Impl->bMade[Patch])) continue;
+		if (!bShown[Index] || ((Index == Patch || bWarm) && Impl->bMade[Index])) continue;
 
 		std::vector<int> Triangles;
 		if (Index == Wake) Fx.wake(Impl->Corners);
 		else if (Index == Patch) Fx.patch(Impl->Corners, Triangles);
 		else if (Index == Rings) Fx.rings(Impl->Corners);
 		else Fx.spray(Impl->Corners);
+		if (bWarm) Impl->Corners[0].at = { 1, 1, 0 };  // what has no size at all is never drawn
 
 		const int32 Many = static_cast<int32>(Impl->Corners.size());
 		Impl->Points.SetNumUninitialized(Many);
