@@ -1,6 +1,9 @@
 #include "ZoomiesMesh.h"
 
+#include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
+#include "PhysicsEngine/BodySetup.h"
+#include "StaticMeshResources.h"
 
 namespace ZoomiesMesh
 {
@@ -37,6 +40,7 @@ zbreak::Shape ToShape(const FZoomiesBuilding& Building)
 	const int32 Count = Building.Positions.Num();
 	const bool bColors = Building.Colors.Num() == Count;
 	const bool bUVs = Building.UVs.Num() == Count;
+	const bool bUV1 = Building.UV1.Num() == Count;
 	if (Building.Normals.Num() != Count)
 	{
 		return Shape;
@@ -52,9 +56,14 @@ zbreak::Shape ToShape(const FZoomiesBuilding& Building)
 			V.u = Building.UVs[I].X;
 			V.v = Building.UVs[I].Y;
 		}
+		if (bUV1)
+		{
+			V.s = Building.UV1[I].X;
+			V.t = Building.UV1[I].Y;
+		}
 		if (bColors)
 		{
-			// As stored, without turning it into light: Draw gives it back unchanged.
+			// As stored, without turning it into light: Prepare gives it back unchanged.
 			const FColor C = Building.Colors[I];
 			V.c = {{C.R / 255.f, C.G / 255.f, C.B / 255.f, C.A / 255.f}};
 		}
@@ -74,46 +83,168 @@ zbreak::Shape ToShape(const FZoomiesBuilding& Building)
 	return Shape;
 }
 
-TArray<FPart> ToParts(const zbreak::Soup& Soup)
+FMade::FMade() = default;
+FMade::~FMade() = default;
+
+// The way in which ZoomiesWorld makes its homes: Unreal's own procedural mesh keeps texture
+// coordinates at half precision, and cooks its collision only after it is asked to show itself.
+FMadePtr Prepare(const zbreak::Soup& Soup, bool bSolid)
 {
-	TArray<FPart> Parts;
+	const FMadePtr Made = MakeShared<FMade, ESPMode::ThreadSafe>();
+	TArray<TArray<const zbreak::Tri*>> Groups;
+	int32 Count = 0;
 	for (const zbreak::Tri& T : Soup)
 	{
-		FPart* Part = Parts.FindByPredicate([&](const FPart& P) { return P.Section == int32(T.section); });
-		if (!Part)
+		const FVector3f A(FromCore(T.a.p)), B(FromCore(T.b.p)), C(FromCore(T.c.p));
+		// One bad number would spoil the bounds of the whole mesh, and the physics with them.
+		if (A.ContainsNaN() || B.ContainsNaN() || C.ContainsNaN() || FVector3f::CrossProduct(B - A, C - A).SizeSquared() < 1e-4f)
 		{
-			Part = &Parts.AddDefaulted_GetRef();
-			Part->Section = int32(T.section);
+			continue;
 		}
-		const FVector A = FromCore(T.a.p), B = FromCore(T.b.p), C = FromCore(T.c.p);
-		const FVector2D Ab(T.b.u - T.a.u, T.b.v - T.a.v), Ac(T.c.u - T.a.u, T.c.v - T.a.v);
-		const double Det = Ab.X * Ac.Y - Ab.Y * Ac.X;
-		// Which way the texture runs across this triangle.
-		const FVector Along = FMath::Abs(Det) > 1e-9
-			? (((B - A) * Ac.Y - (C - A) * Ab.Y) / Det).GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector)
-			: (B - A).GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
-		for (const zbreak::Vertex* V : {&T.a, &T.b, &T.c})
+		const int32 Group = Made->Sections.AddUnique(T.section);
+		if (Group == Groups.Num())
 		{
-			Part->Indices.Add(Part->Positions.Num());
-			Part->Positions.Add(FromCore(V->p));
-			Part->Normals.Add(FromCoreDirection(V->n));
-			Part->UVs.Add(FVector2D(V->u, V->v));
-			Part->Colors.Add(FLinearColor(V->c[0], V->c[1], V->c[2], V->c[3]));
-			Part->Tangents.Add(FProcMeshTangent(Along, Det < 0.0));
+			Groups.AddDefaulted();
 		}
+		Groups[Group].Add(&T);
+		Count++;
 	}
-	return Parts;
+	if (Count == 0)
+	{
+		return Made;
+	}
+
+	TUniquePtr<FStaticMeshRenderData> Drawn = MakeUnique<FStaticMeshRenderData>();
+	Drawn->AllocateLODResources(1);
+	FStaticMeshLODResources& Out = Drawn->LODResources[0];
+	TArray<FStaticMeshBuildVertex> Corners;
+	TArray<uint32> Indices;
+	Corners.Reserve(Count * 3);
+	Indices.Reserve(Count * 3);
+	FBox3f Around(ForceInit);
+	for (int32 G = 0; G < Groups.Num(); G++)
+	{
+		FStaticMeshSection Section;
+		Section.MaterialIndex = G;
+		Section.FirstIndex = Indices.Num();
+		Section.NumTriangles = Groups[G].Num();
+		Section.MinVertexIndex = Corners.Num();
+		Section.bEnableCollision = true;
+		Section.bCastShadow = true;
+		for (const zbreak::Tri* T : Groups[G])
+		{
+			const FVector3f A(FromCore(T->a.p)), E1 = FVector3f(FromCore(T->b.p)) - A, E2 = FVector3f(FromCore(T->c.p)) - A;
+			const float U1 = T->b.u - T->a.u, V1 = T->b.v - T->a.v, U2 = T->c.u - T->a.u, V2 = T->c.v - T->a.v;
+			const float Area = U1 * V2 - U2 * V1;
+			// Which way the texture runs across this triangle.
+			const bool bRuns = FMath::Abs(Area) > 1e-9f;
+			const FVector3f Along = bRuns ? (E1 * V2 - E2 * V1) / Area : E1;
+			const FVector3f Across = bRuns ? (E2 * U1 - E1 * U2) / Area : E2;
+			for (const zbreak::Vertex* V : {&T->a, &T->b, &T->c})
+			{
+				const FVector3f Normal = FVector3f(FromCoreDirection(V->n)).GetSafeNormal(UE_SMALL_NUMBER, FVector3f::ZAxisVector);
+				FVector3f Tangent = (Along - Normal * FVector3f::DotProduct(Along, Normal)).GetSafeNormal();
+				if (Tangent.IsZero())
+				{
+					Tangent = FVector3f::CrossProduct(FMath::Abs(Normal.Z) > 0.9f ? FVector3f::YAxisVector : FVector3f::ZAxisVector, Normal).GetSafeNormal();
+				}
+				const FVector3f Side = FVector3f::CrossProduct(Normal, Tangent);
+				FStaticMeshBuildVertex& Corner = Corners.AddDefaulted_GetRef();
+				Corner.Position = FVector3f(FromCore(V->p));
+				Corner.TangentX = Tangent;
+				Corner.TangentY = FVector3f::DotProduct(Side, Across) < 0.f ? -Side : Side;
+				Corner.TangentZ = Normal;
+				Corner.UVs[0] = FVector2f(V->u, V->v);
+				Corner.UVs[1] = FVector2f(V->s, V->t);
+				const auto Byte = [](float C) { return uint8(FMath::Clamp(FMath::RoundToInt(C * 255.f), 0, 255)); };
+				Corner.Color = FColor(Byte(V->c[0]), Byte(V->c[1]), Byte(V->c[2]), Byte(V->c[3]));
+				Around += Corner.Position;
+				Indices.Add(Indices.Num());
+			}
+		}
+		Section.MaxVertexIndex = Corners.Num() - 1;
+		Out.Sections.Add(Section);
+	}
+	Out.VertexBuffers.PositionVertexBuffer.Init(Corners);
+	Out.VertexBuffers.StaticMeshVertexBuffer.SetUseFullPrecisionUVs(true);
+	Out.VertexBuffers.StaticMeshVertexBuffer.Init(Corners, 2);
+	Out.VertexBuffers.ColorVertexBuffer.Init(Corners);
+	Out.bHasColorVertexData = true;
+	const bool bWide = Corners.Num() > MAX_uint16;
+	Out.IndexBuffer.SetIndices(Indices, bWide ? EIndexBufferStride::Force32Bit : EIndexBufferStride::Force16Bit);
+	Out.bHasDepthOnlyIndices = false;
+	Out.bHasReversedIndices = false;
+	Out.bHasReversedDepthOnlyIndices = false;
+	Drawn->ScreenSize[0] = 1.f;
+	Drawn->Bounds = FBoxSphereBounds(FBox(Around));
+
+	if (bSolid)
+	{
+		const auto Harden = [&]<typename IndexType>(IndexType)
+		{
+			TArray<Chaos::TVec3<IndexType>> Triangles;
+			Triangles.Reserve(Count);
+			for (int32 I = 0; I < Indices.Num(); I += 3)
+			{
+				// The physics winds its triangles the other way.
+				Triangles.Add(Chaos::TVec3<IndexType>(IndexType(I + 1), IndexType(I), IndexType(I + 2)));
+			}
+			Chaos::FTriangleMeshImplicitObject::ParticlesType Particles;
+			Particles.AddParticles(Corners.Num());
+			for (int32 I = 0; I < Corners.Num(); I++)
+			{
+				Particles.SetX(I, Corners[I].Position);
+			}
+			TArray<uint16> Kinds;
+			Kinds.SetNumZeroed(Triangles.Num());
+			Made->Solid = new Chaos::FTriangleMeshImplicitObject(MoveTemp(Particles), MoveTemp(Triangles), MoveTemp(Kinds));
+		};
+		bWide ? Harden(int32()) : Harden(uint16());
+	}
+	Made->Drawn = MoveTemp(Drawn);
+	return Made;
 }
 
-void Draw(UProceduralMeshComponent& Mesh, const TArray<FPart>& Parts, TConstArrayView<UMaterialInterface*> Materials, bool bCollision)
+UStaticMesh* Finish(UObject* Outer, FMade& Made, TConstArrayView<UMaterialInterface*> Materials)
 {
-	Mesh.ClearAllMeshSections();
-	const TArray<FVector2D> NoUVs;
-	for (int32 I = 0; I < Parts.Num(); I++)
+	check(IsInGameThread());
+	if (!Made.Drawn)
 	{
-		const FPart& P = Parts[I];
-		Mesh.CreateMeshSection_LinearColor(I, P.Positions, P.Indices, P.Normals, P.UVs, NoUVs, NoUVs, NoUVs, P.Colors, P.Tangents, bCollision, false);
-		Mesh.SetMaterial(I, Materials.IsValidIndex(P.Section) ? Materials[P.Section] : nullptr);
+		return nullptr;
 	}
+	UStaticMesh* Mesh = NewObject<UStaticMesh>(Outer, NAME_None, RF_Transient);
+	for (const uint16 Section : Made.Sections)
+	{
+		FStaticMaterial& Slot = Mesh->GetStaticMaterials().Emplace_GetRef(Materials.IsValidIndex(Section) ? Materials[Section] : nullptr);
+		// Centimetres to one unit of the texture. Without it Unreal takes the pictures for unseen and leaves them blurred.
+		Slot.UVChannelData = FMeshUVChannelInfo(100.f);
+	}
+	Mesh->bSupportRayTracing = false;
+	Mesh->NeverStream = true;
+#if WITH_EDITOR
+	for (int32 I = 0; I < Made.Sections.Num(); I++)
+	{
+		FMeshSectionInfo Info(I);
+		Info.bEnableCollision = true;
+		Info.bCastShadow = true;
+		Mesh->GetSectionInfoMap().Set(0, I, Info);
+	}
+#endif
+	Mesh->SetRenderData(MoveTemp(Made.Drawn));
+	Mesh->SetLightingGuid();
+	Mesh->InitResources();
+	Mesh->CalculateExtendedBounds();
+	Mesh->CreateBodySetup();
+	UBodySetup* Body = Mesh->GetBodySetup();
+	Body->CollisionTraceFlag = CTF_UseComplexAsSimple;
+	Body->bDoubleSidedGeometry = true;
+	if (Made.Solid)
+	{
+		Made.Solid->SetDoCollide(false);
+		Body->TriMeshGeometries.Add(MoveTemp(Made.Solid));
+	}
+	// With or without: Unreal must not start to make one itself.
+	Body->bCreatedPhysicsMeshes = true;
+	return Mesh;
 }
 }

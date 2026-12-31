@@ -8,15 +8,52 @@
 #include "Engine/CollisionProfile.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
+#include "Camera/PlayerCameraManager.h"
 #include "HAL/PlatformTime.h"
 #include "Kismet/GameplayStatics.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
-#include "ProceduralMeshComponent.h"
 #include "Sound/SoundAttenuation.h"
 #include "Sound/SoundBase.h"
 #include "UObject/ConstructorHelpers.h"
 #include "ZoomiesBreakable.h"
 #include "ZoomiesMesh.h"
+#include "ZoomiesSettings.h"
+
+// ---------------------------------------------------------------- shaking
+
+namespace
+{
+	constexpr float RumbleSeconds = 1.4f;
+}
+
+void UZoomiesRumblePattern::GetShakePatternInfoImpl(FCameraShakeInfo& OutInfo) const
+{
+	OutInfo.Duration = FCameraShakeDuration::Custom(RumbleSeconds);
+}
+
+bool UZoomiesRumblePattern::IsFinishedImpl() const
+{
+	return Time >= RumbleSeconds;
+}
+
+void UZoomiesRumblePattern::UpdateShakePatternImpl(const FCameraShakePatternUpdateParams& Params, FCameraShakePatternUpdateResult& OutResult)
+{
+	Time += Params.DeltaTime;
+	// Slow sines, not noise, so it looks the same at any frame rate.
+	const float Left = FMath::Square(FMath::Max(0.f, 1.f - Time / RumbleSeconds)) * FMath::Min(1.f, Time * 20.f);
+	OutResult.Location = FVector(0.0, 5.0 * FMath::Sin(Time * 41.f), 9.0 * FMath::Sin(Time * 53.f + 0.6f)) * Left;
+	OutResult.Rotation = FRotator(0.9 * FMath::Sin(Time * 47.f + 1.f), 0.6 * FMath::Sin(Time * 37.f), 0.8 * FMath::Sin(Time * 29.f + 2.f)) * Left;
+	OutResult.ApplyScale(Params.GetTotalScale());
+}
+
+UZoomiesRumble::UZoomiesRumble(const FObjectInitializer& Init)
+	: Super(Init)
+{
+	bSingleInstance = false;
+	SetRootShakePattern(CreateDefaultSubobject<UZoomiesRumblePattern>(TEXT("RootShakePattern")));
+}
 
 // ---------------------------------------------------------------- ruin
 
@@ -28,13 +65,13 @@ AZoomiesRuin::AZoomiesRuin()
 	CreateDefaultSubobject<UZoomiesBreakableComponent>(TEXT("Breakable"));
 }
 
-UProceduralMeshComponent* AZoomiesRuin::Block(int32 Index)
+UStaticMeshComponent* AZoomiesRuin::Block(int32 Index)
 {
 	while (Blocks.Num() <= Index)
 	{
-		UProceduralMeshComponent* Mesh = NewObject<UProceduralMeshComponent>(this);
-		Mesh->bUseAsyncCooking = true;
-		Mesh->bUseComplexAsSimpleCollision = true;
+		UStaticMeshComponent* Mesh = NewObject<UStaticMeshComponent>(this);
+		Mesh->SetMobility(EComponentMobility::Movable);
+		Mesh->SetCanEverAffectNavigation(false);
 		Mesh->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
 		Mesh->SetCollisionEnabled(bShown ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
 		Mesh->SetVisibility(bShown);
@@ -49,11 +86,36 @@ UProceduralMeshComponent* AZoomiesRuin::Block(int32 Index)
 void AZoomiesRuin::ShowRuin()
 {
 	bShown = true;
-	for (UProceduralMeshComponent* Mesh : Blocks)
+	for (UStaticMeshComponent* Mesh : Blocks)
 	{
 		Mesh->SetVisibility(true);
 		Mesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	}
+}
+
+void AZoomiesRuin::Heat(const FVector& At, float Radius)
+{
+	static const FName Spots[4] = {TEXT("SpotA"), TEXT("SpotB"), TEXT("SpotC"), TEXT("SpotD")};
+	if (Rim)
+	{
+		NextHot = (NextHot + 1) % 4;
+		Hot[NextHot] = 1.2f;
+		Rim->SetVectorParameterValue(Spots[NextHot], FLinearColor(float(At.X), float(At.Y), float(At.Z), Radius));
+	}
+}
+
+void AZoomiesRuin::Cool(float DeltaTime)
+{
+	static const FName Heat(TEXT("Heat"));
+	if (!Rim || FMath::Max(FMath::Max(Hot[0], Hot[1]), FMath::Max(Hot[2], Hot[3])) <= 0.f)
+	{
+		return;
+	}
+	for (float& One : Hot)
+	{
+		One = FMath::Max(0.f, One * FMath::Exp(-0.55f * DeltaTime) - 0.05f * DeltaTime);
+	}
+	Rim->SetVectorParameterValue(Heat, FLinearColor(Hot[0], Hot[1], Hot[2], Hot[3]));
 }
 
 // ---------------------------------------------------------------- rubble
@@ -66,7 +128,7 @@ AZoomiesRubble::AZoomiesRubble()
 	Body->SetMobility(EComponentMobility::Movable);
 	Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Body->SetCanEverAffectNavigation(false);
-	Slab = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("Slab"));
+	Slab = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Slab"));
 	Slab->SetupAttachment(Body);
 	Slab->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Model = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Model"));
@@ -165,7 +227,7 @@ void AZoomiesRubble::Free()
 	Body->SetSimulatePhysics(false);
 	Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	SetActorHiddenInGame(true);
-	Slab->ClearAllMeshSections();
+	Slab->SetStaticMesh(nullptr);
 	Model->SetStaticMesh(nullptr);
 	Model->EmptyMaterialSlotsOverlayMaterial();
 	// Burnt marks go with the piece they were on.
@@ -182,8 +244,8 @@ void AZoomiesRubble::Free()
 
 namespace
 {
-	const TCHAR* const MaterialNames[] = {TEXT("M_LaserCore"), TEXT("M_LaserHalo"), TEXT("M_LaserSpark"), TEXT("M_LaserShard"), TEXT("M_LaserSmoke"), TEXT("M_LaserFlame"), TEXT("M_LaserSteam"),
-		TEXT("M_LaserScorch"), TEXT("M_LaserGlow"), TEXT("M_LaserRim"), TEXT("M_LaserRoom"), TEXT("M_LaserFloor"), TEXT("M_LaserChar")};
+	const TCHAR* const MaterialNames[] = {TEXT("M_LaserCore"), TEXT("M_LaserHalo"), TEXT("M_LaserSpark"), TEXT("M_LaserShard"), TEXT("M_LaserPuff"), TEXT("M_LaserFire"), TEXT("M_LaserBlast"),
+		TEXT("M_LaserGrit"), TEXT("M_LaserScorch"), TEXT("M_LaserGlow"), TEXT("M_LaserRim"), TEXT("M_LaserRoom"), TEXT("M_LaserFloor"), TEXT("M_LaserChar")};
 	const TCHAR* const SoundNames[] = {TEXT("On"), TEXT("Off"), TEXT("Hum"), TEXT("Sizzle"), TEXT("Break"), TEXT("Collapse"), TEXT("Glass"), TEXT("Blast"), TEXT("Ignite"), TEXT("Creak"), TEXT("Thump")};
 
 	// Asked for many times a second, so ask only now and then for what isn't there.
@@ -236,19 +298,37 @@ void AZoomiesEffects::BeginPlay()
 		Held.Add(Sound(Name));
 	}
 	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
-	UStaticMesh* Ball = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
-	// In the order of zbeam::Bit.
-	const TCHAR* Names[Kinds] = {TEXT("M_LaserSpark"), TEXT("M_LaserRim"), TEXT("M_LaserShard"), TEXT("M_LaserSmoke"), TEXT("M_LaserFlame"), TEXT("M_LaserSteam")};
+	// For the clouds: its picture is upright where X points right and Y down, and it faces along Z.
+	zbreak::Soup Square;
+	const auto Corner = [](float X, float Y)
+	{
+		zbreak::Vertex V;
+		V.p = {X - 0.5f, 0.5f - Y, 0.f};
+		V.n = {0.f, 0.f, 1.f};
+		V.u = X;
+		V.v = Y;
+		return V;
+	};
+	Square.push_back({Corner(0.f, 1.f), Corner(1.f, 1.f), Corner(1.f, 0.f), 0});
+	Square.push_back({Corner(0.f, 1.f), Corner(1.f, 0.f), Corner(0.f, 0.f), 0});
+	Sheet = ZoomiesMesh::Finish(this, *ZoomiesMesh::Prepare(Square, false), {});
+	const TCHAR* Names[Kinds] = {TEXT("M_LaserSpark"), TEXT("M_LaserGrit"), TEXT("M_LaserShard"), TEXT("M_LaserPuff"), TEXT("M_LaserFire"), TEXT("M_LaserBlast")};
 	TArray<FTransform> Nothing;
 	Nothing.Init(FTransform(FQuat::Identity, FVector::ZeroVector, FVector::ZeroVector), MostOfAKind);
 	for (int32 I = 0; I < Kinds; I++)
 	{
 		UInstancedStaticMeshComponent* Cloud = NewObject<UInstancedStaticMeshComponent>(this);
-		Cloud->SetStaticMesh(I < 3 ? Cube : Ball);
+		Cloud->SetStaticMesh(I < 3 ? Cube : Sheet.Get());
 		Cloud->SetMaterial(0, Material(Names[I]));
 		Cloud->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Cloud->SetCastShadow(false);
 		Cloud->SetCanEverAffectNavigation(false);
+		if (I >= 3)
+		{
+			Cloud->SetNumCustomDataFloats(4);
+			// Fire shines through its own smoke.
+			Cloud->SetTranslucentSortPriority(I - 3);
+		}
 		Cloud->SetupAttachment(RootComponent);
 		Cloud->RegisterComponent();
 		Cloud->AddInstances(Nothing, false, true);
@@ -274,11 +354,11 @@ void AZoomiesEffects::BeginPlay()
 	Fading->Attenuation.FalloffDistance = 60000.f;
 }
 
-void AZoomiesEffects::Throw(zbeam::Bit Bit, int32 Count, const FVector& At, const FVector& Along, float Force)
+void AZoomiesEffects::Throw(zbeam::Bit Bit, int32 Count, const FVector& At, const FVector& Along, float Force, float Scale)
 {
-	// The ground below decides where grit bounces. One trace a burst is enough.
+	// The ground below decides where grit bounces and dust rolls. One trace a burst is enough.
 	float Floor = -1e9f;
-	if (Bit == zbeam::Bit::Grit || Bit == zbeam::Bit::Glass || Bit == zbeam::Bit::Spark)
+	if (!zbeam::soft(Bit) || Bit == zbeam::Bit::Dust)
 	{
 		FHitResult Hit;
 		FCollisionQueryParams Params(SCENE_QUERY_STAT(ZoomiesFloor), true);
@@ -287,10 +367,10 @@ void AZoomiesEffects::Throw(zbeam::Bit Bit, int32 Count, const FVector& At, cons
 			Floor = float(Hit.ImpactPoint.Z * 0.01) + 0.02f;
 		}
 	}
-	Motes.burst(Bit, Count, ZoomiesMesh::ToCore(At), ZoomiesMesh::ToCoreDirection(Along), Force, Floor, Dice);
+	Motes.burst(Bit, Count, ZoomiesMesh::ToCore(At), ZoomiesMesh::ToCoreDirection(Along), Force, Floor, Dice, Scale);
 }
 
-void AZoomiesEffects::Burn(const FVector& At, USceneComponent* On, float Size, float Seconds)
+void AZoomiesEffects::Burn(const FVector& At, USceneComponent* On, float Size, float Seconds, uint64 Key)
 {
 	if (Fires.Num() >= MostFires)
 	{
@@ -302,6 +382,34 @@ void AZoomiesEffects::Burn(const FVector& At, USceneComponent* On, float Size, f
 	Fire.At = On ? On->GetComponentTransform().InverseTransformPosition(At) : At;
 	Fire.Size = Size;
 	Fire.Left = Seconds;
+	Fire.Key = Key;
+}
+
+void AZoomiesEffects::Douse(uint64 Key)
+{
+	Fires.RemoveAll([Key](const FFire& Fire) { return Fire.Key == Key; });
+}
+
+void AZoomiesEffects::Rumble(const FVector& At, float Strength)
+{
+	APlayerController* Player = GetWorld()->GetFirstPlayerController();
+	const UZoomiesSettings* Settings = UZoomiesSettings::Get(this);
+	if (!Player || !Player->PlayerCameraManager)
+	{
+		return;
+	}
+	const float Away = float(FVector::Dist(At, Player->PlayerCameraManager->GetCameraLocation()));
+	const float Felt = Strength / (1.f + FMath::Square(Away / 3500.f)) * float(Settings ? Settings->GetValue(ZoomiesSettings::CameraShake) : 1.0);
+	if (Felt > 0.04f)
+	{
+		Player->PlayerCameraManager->StartCameraShake(UZoomiesRumble::StaticClass(), FMath::Min(Felt, 2.5f));
+	}
+}
+
+float AZoomiesEffects::Loudness(const UObject* WorldContext)
+{
+	const UZoomiesSettings* Settings = UZoomiesSettings::Get(WorldContext);
+	return Settings ? float(Settings->GetValue(ZoomiesSettings::LaserVolume) * 2.0) : 1.f;
 }
 
 void AZoomiesEffects::Mark(const FVector& At, const FVector& Normal, USceneComponent* On, float Size, bool bHot)
@@ -366,7 +474,9 @@ void AZoomiesEffects::Play(FName Name, const FVector& At, float Volume)
 		return;
 	}
 	Last = Now;
-	if (USoundBase* Noise = Sound(*Name.ToString()))
+	Volume *= Loudness(this);
+	USoundBase* Noise = Volume > 0.f ? Sound(*Name.ToString()) : nullptr;
+	if (Noise)
 	{
 		UGameplayStatics::PlaySoundAtLocation(this, Noise, At, Volume, Dice.in(0.88f, 1.12f), 0.f, Fading);
 	}
@@ -403,14 +513,14 @@ void AZoomiesEffects::Tick(float DeltaTime)
 		{
 			continue;
 		}
-		Fire.Wait = 0.09f;
+		Fire.Wait = 0.24f;
 		const FVector At = Fire.bAttached ? Fire.On->GetComponentTransform().TransformPosition(Fire.At) : Fire.At;
 		// Dies down towards the end.
-		const float Force = 2.f * Fire.Size * FMath::Min(1.f, Fire.Left * 0.4f);
-		Throw(zbeam::Bit::Flame, 1, At, FVector::UpVector, Force);
-		if (Dice.in(0.f, 1.f) < 0.35f)
+		const float Size = Fire.Size * FMath::Clamp(Fire.Left * 0.4f, 0.35f, 1.f);
+		Throw(zbeam::Bit::Flame, 1, At, FVector::UpVector, 1.5f, Size);
+		if (Dice.in(0.f, 1.f) < 0.45f)
 		{
-			Throw(zbeam::Bit::Smoke, 1, At + FVector(0.0, 0.0, 80.0 * Fire.Size), FVector::UpVector, 3.f);
+			Throw(zbeam::Bit::Smoke, 1, At + FVector(0.0, 0.0, 110.0 * Size), FVector::UpVector, 5.f, Size);
 		}
 	}
 	for (UPointLightComponent* Light : Lights)
@@ -426,50 +536,126 @@ void AZoomiesEffects::Tick(float DeltaTime)
 
 void AZoomiesEffects::DrawMotes()
 {
+	struct FOne
+	{
+		FTransform Place;
+		double Away = 0.0;
+		FVector4f Paint = FVector4f(0.f, 0.f, 0.f, 0.f); // picture, strength, and what else the material asks for
+	};
 	const FTransform Gone(FQuat::Identity, GetActorLocation(), FVector::ZeroVector);
-	TArray<FTransform> Places[Kinds];
+	FVector Eye = GetActorLocation();
+	FVector Up = FVector::UpVector;
+	if (const APlayerController* Player = GetWorld()->GetFirstPlayerController(); Player && Player->PlayerCameraManager)
+	{
+		Eye = Player->PlayerCameraManager->GetCameraLocation();
+		Up = Player->PlayerCameraManager->GetCameraRotation().RotateVector(FVector::UpVector);
+	}
+	TArray<FOne> Lists[Kinds];
 	for (const zbeam::Mote& M : Motes.all())
 	{
-		TArray<FTransform>& List = Places[int32(M.bit)];
-		if (List.Num() >= MostOfAKind)
+		const int32 Kind = M.bit == zbeam::Bit::Flame ? 4 : M.bit == zbeam::Bit::Blast ? 5 : FMath::Min(int32(M.bit), 3);
+		TArray<FOne>& List = Lists[Kind];
+		const float Age = M.age / M.life;
+		FVector At = ZoomiesMesh::FromCore(M.at);
+		if (!zbeam::soft(M.bit))
+		{
+			const FVector Speed = ZoomiesMesh::FromCoreDirection(M.speed);
+			FQuat Turn(FVector(0.57735, 0.57735, 0.57735), M.age * 9.0 + M.life * 40.0);
+			FVector Size = FVector(M.size, M.size, M.bit == zbeam::Bit::Glass ? M.size * 0.1 : M.size * 0.7) * FMath::Min(1.f, (1.f - Age) * 5.f);
+			if (M.bit == zbeam::Bit::Spark)
+			{
+				Turn = FRotationMatrix::MakeFromX(Speed).ToQuat();
+				Size = FVector(M.size * 0.5 + Speed.Size() * 0.03, M.size * 0.5, M.size * 0.5) * (1.0 - Age);
+			}
+			// The engine's basic shapes are one metre wide.
+			List.Add({FTransform(Turn, At, Size)});
+			continue;
+		}
+
+		float Size = M.size, Roll = M.turn;
+		FVector4f Paint(FMath::Min(Age * 63.f, 62.99f), 1.f, 0.f, 0.f);
+		switch (M.bit)
+		{
+		case zbeam::Bit::Flame:
+			// One picture after another out of an endless fire, beginning anywhere.
+			Paint.X = FMath::Fmod((M.turn + UE_PI) * 10.f + M.age * 26.f, 63.99f);
+			Paint.Y = FMath::Min(1.f, FMath::Min(M.age * 6.f, (M.life - M.age) * 3.f));
+			Paint.Z = 1.6f;
+			Roll *= 0.05f;
+			At.Z += Size * 32.0;
+			break;
+		case zbeam::Bit::Blast:
+			// Fast at first.
+			Paint.X = FMath::Min(FMath::Pow(Age, 0.75f) * 63.f, 62.99f);
+			Paint.Z = 2.6f;
+			Roll *= 0.08f;
+			break;
+		default:
+			Size *= 0.6f + 0.5f * FMath::Sqrt(Age);
+			Paint.Y = FMath::Min(1.f, M.age * 6.f) * FMath::Min(1.f, (1.f - Age) * 2.5f);
+			// How light, and how brown.
+			Paint.Z = M.bit == zbeam::Bit::Smoke ? 0.07f : M.bit == zbeam::Bit::Steam ? 0.85f : 0.27f;
+			Paint.W = M.bit == zbeam::Bit::Dust ? 1.f : 0.f;
+			if (M.bit == zbeam::Bit::Dust)
+			{
+				// Spread out from the start.
+				Paint.X = 9.f + Age * 53.9f;
+				Paint.Y *= 0.85f;
+			}
+			if (M.bit == zbeam::Bit::Steam)
+			{
+				Paint.Y *= 0.6f;
+			}
+			break;
+		}
+		const FVector Way = Eye - At;
+		const double Away = Way.Size();
+		// A cloud he flies through would be a grey wall right before his eyes.
+		Paint.Y *= float(FMath::Clamp((Away - Size * 20.0) / (Size * 45.0), 0.0, 1.0));
+		if (Paint.Y < 0.01f || Away < 1.0)
 		{
 			continue;
 		}
-		const float Age = M.age / M.life;
-		const FVector Speed = ZoomiesMesh::FromCoreDirection(M.speed);
-		FVector Size(M.size);
-		FQuat Turn = FQuat::Identity;
-		switch (M.bit)
-		{
-		case zbeam::Bit::Spark:
-			Turn = FRotationMatrix::MakeFromX(Speed).ToQuat();
-			Size = FVector(M.size * 0.5 + Speed.Size() * 0.03, M.size * 0.5, M.size * 0.5) * (1.0 - Age);
-			break;
-		case zbeam::Bit::Grit:
-		case zbeam::Bit::Glass:
-			Turn = FQuat(FVector(0.57735, 0.57735, 0.57735), M.age * 9.0 + M.life * 40.0);
-			Size = FVector(M.size, M.size, M.bit == zbeam::Bit::Glass ? M.size * 0.1 : M.size * 0.7) * FMath::Min(1.f, (1.f - Age) * 5.f);
-			break;
-		default:
-			// Puffs swell, then thin out by shrinking: there is no fading per piece.
-			Size *= M.bit == zbeam::Bit::Flame ? (1.f - Age) * 1.2f : FMath::Sin(FMath::Sqrt(Age) * UE_PI) * 2.6f;
-			break;
-		}
-		// The engine's basic shapes are one metre wide.
-		List.Emplace(Turn, ZoomiesMesh::FromCore(M.at), Size);
+		const FVector Face = Way / Away;
+		const FVector Right = FVector::CrossProduct(Face, Up).GetSafeNormal(UE_SMALL_NUMBER, FVector::RightVector);
+		const FVector Down = FVector::CrossProduct(Face, Right);
+		const double C = FMath::Cos(Roll), S = FMath::Sin(Roll);
+		const FQuat Turn(FMatrix(Right * C + Down * S, Down * C - Right * S, Face, FVector::ZeroVector));
+		List.Add({FTransform(Turn, At, FVector(Size)), Away, Paint});
 	}
 	for (int32 I = 0; I < Kinds; I++)
 	{
-		const int32 Now = Places[I].Num(), Before = Shown[I];
-		if (Now == 0 && Before == 0)
+		TArray<FOne>& List = Lists[I];
+		if (I >= 3)
+		{
+			// Unreal keeps the order of copies that let light through, so the farthest come first.
+			List.Sort([](const FOne& A, const FOne& B) { return A.Away > B.Away; });
+			if (List.Num() > MostOfAKind)
+			{
+				List.RemoveAt(0, List.Num() - MostOfAKind);
+			}
+		}
+		const int32 Now = FMath::Min(List.Num(), MostOfAKind), All = FMath::Max(Now, Shown[I]);
+		if (All == 0)
 		{
 			continue;
 		}
-		while (Places[I].Num() < Before)
+		TArray<FTransform> Places;
+		TArray<float> Paints;
+		for (int32 K = 0; K < All; K++)
 		{
-			Places[I].Add(Gone);
+			Places.Add(K < Now ? List[K].Place : Gone);
+			if (I >= 3)
+			{
+				const FVector4f Paint = K < Now ? List[K].Paint : FVector4f(0.f, 0.f, 0.f, 0.f);
+				Paints.Append({Paint.X, Paint.Y, Paint.Z, Paint.W});
+			}
 		}
-		Clouds[I]->BatchUpdateInstancesTransforms(0, Places[I], true, true, true);
+		if (I >= 3)
+		{
+			Clouds[I]->SetCustomData(0, All - 1, Paints, false);
+		}
+		Clouds[I]->BatchUpdateInstancesTransforms(0, Places, true, true, true);
 		Shown[I] = Now;
 	}
 }

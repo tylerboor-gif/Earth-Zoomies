@@ -66,6 +66,14 @@ int main()
 		CHECK(above);
 		for (int i = 0; i < 60; i++) m.step(0.05f);
 		CHECK(m.all().empty());
+		// Dust from a collapse rolls out over the ground and is gone after some seconds.
+		m.burst(Bit::Dust, 40, {0, 0, 1}, {1, 0, -0.2f}, 9, 0, d, 2);
+		for (int i = 0; i < 40; i++) m.step(0.05f);
+		float far = 0, low = 9, high = 0;
+		for (const Mote& x : m.all()) { far = std::max(far, x.at.x); low = std::min(low, x.at.z); high = std::max(high, x.at.z); }
+		CHECK(m.all().size() == 40 && far > 3 && far < 12 && low > 0.5f && high < 6);
+		for (int i = 0; i < 160; i++) m.step(0.05f);
+		CHECK(m.all().empty());
 	}
 	{
 		Book b(3);
