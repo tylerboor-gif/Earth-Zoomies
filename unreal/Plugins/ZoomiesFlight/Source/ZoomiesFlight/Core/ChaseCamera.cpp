@@ -38,6 +38,11 @@ CameraShot ChaseCamera::frame(const Flight& flight, double dt, double motion) {
   wide_ += ((chute ? flight.pose().canopy * lerp(0.42, 1, ramp(flight.clearance(), 2, 30)) : 0) - wide_) * closing(3, dt);
   drop_ += ((falling ? 1 : 0) - drop_) * closing(2.5, dt);
   hero_ += ((hero ? 1 : 0) - hero_) * closing(hero ? 9 : 2.6, dt);
+  // Round to his face while he is down and looks up, and back again while he gets up.
+  const double front = hero && flight.pose().progress < 0.64 ? 2.9 : 0.15;
+  // In two steps, so that it neither starts nor stops with a jerk.
+  goal_ += (front - goal_) * closing(front > 1 ? 7 : 5, dt);
+  front_ += (goal_ - front_) * closing(front > 1 ? 7 : 5, dt);
   low_ += (clamp(flight.pose().depth / 1.4, 0, 1) - low_) * closing(5, dt);
   roll_ += (flight.pose().bank * lerp(0.12, 0.28, fast_) - roll_) * closing(4, dt);
 
@@ -48,9 +53,9 @@ CameraShot ChaseCamera::frame(const Flight& flight, double dt, double motion) {
   Vec ahead = flight.aimAhead();
   shot.look = flight.aim();
   if (hero_ > 0.001) {
-    // Round to the front while he is down, so that the fist and then his face are in the picture, and back behind him as he gets up.
+    // Low, so that the fist and then his face are in the picture.
     const double through = hero ? flight.pose().progress : 1;
-    const double round = (0.25 + 2.10 * ramp(through, 0, 0.32) * (1 - ramp(through, 0.56, 1))) * lerp(0.4, 1, motion);
+    const double round = front_ * lerp(0.4, 1, motion);
     const double tilt = lerp(-0.20, -0.05, through);
     ahead = turn(ahead, up, round * hero_);
     const double pitch = lerp(flight.aimPitch(), tilt, hero_);

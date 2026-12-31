@@ -1,0 +1,50 @@
+# Everything into the plugin's files. usage: assemble.py <content folder> [homes,ground,small,layout]; what is not named is taken from the last run
+import os; os.environ['OPENBLAS_NUM_THREADS']=os.environ['OMP_NUM_THREADS']='1'
+from facade import *; import rules, hints, pack, sys, time, multiprocessing as mp, geopandas as gpd, grass
+OUT=sys.argv[1] if len(sys.argv)>1 else '/tmp/place'; DO=(sys.argv[2] if len(sys.argv)>2 else 'homes,ground,small').split(','); ALT=305.; os.makedirs(OUT,exist_ok=True); ROOF=pickle.load(open(O+'roofcolor.pkl','rb')) if os.path.exists(O+'roofcolor.pkl') else {}; SEEN=pickle.load(open(O+'wallcolor.pkl','rb')) if os.environ.get('SEEN') else {}; SPOT=(-52.,52.); HEAD=0.
+sg=gpd.read_parquet(O+'streets.parquet'); LN=[q for g in sg.geometry[sg['class'].isin(['residential','tertiary','unclassified','service','secondary'])] for q in (g.geoms if hasattr(g,'geoms') else [g])]; TR=shapely.STRtree(LN)
+def front(h):
+    p=shapely.Point(h.c); l=LN[TR.nearest(p)]; q=l.interpolate(l.project(p)); d=np.array([q.x,q.y])-h.c; f=h.M.T@d; k=np.argmax(abs(f)); o=np.zeros(2); o[k]=np.sign(f[k]); return o
+def house(a):
+    i,r=a
+    try:
+        h=Home(r); sp=rules.guess(h,front(h),i,ROOF[i]['rgb'] if i in ROOF else None,SEEN.get(i),hints.of(h)); g=rules.build(h,sp,i); 
+        for e in g.values(): e['p']=e['p']-np.array([0,0,h.base],np.float32)
+        z=max(float(b.H(np.array([[(b.r[0]+b.r[2])/2,(b.r[1]+b.r[3])/2]])).max()) for b in h.blocks)-h.base; lo=[]
+        for b in h.blocks:
+            if b.kind=='house': c=np.array([[b.r[0],b.r[1]],[b.r[2],b.r[1]],[b.r[2],b.r[3]],[b.r[0],b.r[3]]]); lo.append(float(b.H(c).min())-h.base)
+        eave=max(lo) if lo else z*.7; f=unary_union([b.R for b in h.blocks if b.kind=='house'] or [b.R for b in h.blocks]); f=max(polys(f),key=lambda q:q.area); o=np.array(f.exterior.coords)[:-1]*[100,-100]
+        return i,pack.model(f'House_{i}',g,('nanite','solid')),dict(name=f'House_{i}',h=h,eave=eave*100,storey=280. if eave<9 else 300.,outline=o),sum(len(e['t']) for e in g.values())
+    except Exception as e:
+        import traceback; return i,None,traceback.format_exc()[-400:],0
+if __name__=='__main__':
+    t=time.time(); keep=OUT+'.homes.pkl'; keepg=OUT+'.ground.pkl'; groups=[]
+    if 'homes' in DO:
+        R=pickle.load(open(O+'blocks2.pkl','rb')); J=[(i,r) for i,r in R.items() if isinstance(r,dict) and max(np.abs(r['c']))<511]
+        with mp.Pool(3) as p: H=sorted(p.imap_unordered(house,J,chunksize=4),key=lambda a:a[0])
+        bad=[h for h in H if h[1] is None]; H=[h for h in H if h[1] is not None]; print('houses',len(H),'bad',len(bad),bad[:1],'triangles',sum(h[3] for h in H),max(h[3] for h in H),round(time.time()-t))
+        pack.write(OUT+'/Homes.zsm',[h[1] for h in H]); D=[(i,d) for i,_,d,_ in H]; pickle.dump(D,open(keep,'wb')); del H
+    D=pickle.load(open(keep,'rb')); houses=[]
+    for i,d in D:
+        c=pack.TE@d['h'].c*100; at=(c[0],-c[1],(d['h'].base-ALT)*100); yaw=-np.degrees(np.arctan2(d['h'].M[1,0],d['h'].M[0,0])+pack.TURN); houses.append(dict(key=(0x5a53<<48)|(0xffffff<<24)|(i+1),at=at,yaw=yaw,base=0.,eave=d['eave'],storey=d['storey'],name=d['name'],outline=d['outline'])); groups.append((d['name'],'house',0.,[[*at,yaw,0,1,1]],None))
+    if 'ground' in DO:
+        G=pickle.load(open(O+'ground_tiles.pkl','rb')); M=[]; gg=[]
+        for (i,j),g in sorted(G.items()):
+            c=pack.TE@np.array([-512+64*i+32,512-64*j-32.]); 
+            for kind,names,fl in (('ground',('soil','asphalt','concrete'),('nanite','solid','precise')),('water',('water','pool'),('nofield',))):
+                q={s:dict(e,p=e['p']-np.array([0,0,ALT],np.float32)) for s,e in g.items() if s in names and len(e['t'])}
+                if not q: continue
+                for e in q.values():
+                    xy=e['p'][:,:2]; e['uv1']=np.c_[(xy[:,0]+512)/1024,(512-xy[:,1])/1024].astype(np.float32); p=e['p'].astype(np.float64); p[:,:2]=p[:,:2]@pack.TE.T-c; e['p']=p; n=e['n'].astype(np.float64); n[:,:2]=n[:,:2]@pack.TE.T; e['n']=n
+                nm=f'{"Ground" if kind=="ground" else "Water"}_{i}_{j}'; M.append(pack.model(nm,q,fl)); gg.append((nm,kind,0.,[[c[0]*100,-c[1]*100,0,0,0,1,1]],None))
+        print('ground',pack.write(OUT+'/Ground.zsm',M)>>20,'MB'); pickle.dump(gg,open(keepg,'wb')); del M,G
+    groups+=pickle.load(open(keepg,'rb'))
+    if 'small' in DO: pack.write(OUT+'/Small.zsm',[pack.model('Lawn',grass.patch(300,.055,.0045,1),('nanite','nofield')),pack.model('Rough',grass.patch(170,.32,.006,2,.8,dry=.35),('nanite','nofield')),pack.model('Reeds',grass.patch(120,1.35,.017,3,.28,.62,dry=.3),('nanite','nofield'))])
+    import place; groups+=place.everything([(d['h'],front(d['h'])) for _,d in D])
+    if 'small' in DO: print('trees and small things',pack.write(OUT+'/Trees.zsm',place.models())>>20,'MB')
+    # where grass grows: half a metre
+    F=dict(np.load(O+'fields.npz')); cl=np.load(O+'class.npy'); soil=np.load(O+'soil.npy') if os.path.exists(O+'soil.npy') else F['soil']; n=2048; ok=~(F['road']|F['conc']|F['water'])&(F['hm']==0)&(F['dR']>.35)&(F['dC']>.2); red=lambda a:a.reshape(n,2,n,2).transpose(0,2,1,3).reshape(n,n,4); full=red(ok).all(-1); k=red(cl); kind=np.where(full,np.where(np.isin(k,[5]).mean(-1)>.5,2,np.where(np.isin(k,[0,1,2,7]).mean(-1)>.5,1,0)),0).astype(np.uint8)
+    z=red(soil).mean(-1); z=np.clip((z-ALT)*100,-32000,32000).astype(np.int16); tint=np.full((n,n,4),255,np.uint8)
+    # the map lies along the grid, not along true north: turn it
+    X=(np.arange(n)+.5)/2-512; x,y=np.meshgrid(X,-X); iv=np.linalg.inv(pack.TE); u=((iv[0,0]*x+iv[0,1]*y)+512)*2-.5; v=(512-(iv[1,0]*x+iv[1,1]*y))*2-.5; u=u.astype(np.float32); v=v.astype(np.float32); kind=cv2.remap(kind,u,v,cv2.INTER_NEAREST,borderValue=0); z=cv2.remap(z.astype(np.float32),u,v,cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE).astype(np.int16)
+    print('layout',pack.layout(OUT+'/layout.bin',ALT,groups,houses,(kind,z,tint),SPOT,HEAD)>>10,'KB',np.bincount(kind.ravel()),round(time.time()-t))

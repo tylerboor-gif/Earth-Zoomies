@@ -16,6 +16,7 @@
 		{ "Name": "ZoomiesMusic", "Enabled": true },
 		{ "Name": "ZoomiesPace", "Enabled": true },
 		{ "Name": "ZoomiesScreens", "Enabled": true },
+		{ "Name": "ZoomiesShowcase", "Enabled": true },
 		{ "Name": "ZoomiesSky", "Enabled": true },
 		{ "Name": "ZoomiesSound", "Enabled": true },
 		{ "Name": "ZoomiesTerrain", "Enabled": true },

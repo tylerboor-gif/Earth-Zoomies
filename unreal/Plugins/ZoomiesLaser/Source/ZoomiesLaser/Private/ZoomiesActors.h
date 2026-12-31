@@ -52,6 +52,8 @@ public:
 	AZoomiesRuin();
 	UStaticMeshComponent* Block(int32 Index);
 	void ShowRuin();
+	/** Whether Unreal would draw all of it at once, or still leave parts out while it makes their shaders ready. */
+	bool CanBeDrawn() const;
 	/** The edges here glow for a while. In the building's own space, centimetres. */
 	void Heat(const FVector& At, float Radius);
 	void Cool(float DeltaTime);
@@ -146,6 +148,8 @@ private:
 		uint64 Key = 0;
 	};
 	void DrawMotes();
+	void MakeSamples();
+	void ShowSamples(float DeltaTime);
 
 	static constexpr int32 Kinds = 6; // things that are drawn: sparks, grit, glass, puffs, fire, blasts
 	static constexpr int32 MostOfAKind = 220;
@@ -158,11 +162,14 @@ private:
 	UPROPERTY(Transient) TObjectPtr<USoundAttenuation> Fading;
 	UPROPERTY(Transient) TArray<TObjectPtr<UObject>> Held;
 	UPROPERTY(Transient) TObjectPtr<UStaticMesh> Sheet; // a flat square, one metre wide
+	UPROPERTY(Transient) TArray<TObjectPtr<USceneComponent>> Samples; // a speck of everything, see MakeSamples
 
 	zbeam::Motes Motes{700};
 	zbreak::Dice Dice{20261229};
 	TArray<FFire> Fires;
 	int32 Shown[Kinds] = {};
 	int32 NextMark = 0, NextLight = 0;
+	FVector LastEye = FVector::ZeroVector;
+	float SampleSeconds = 0.f; // for how long they have been drawn
 	TMap<FName, double> LastPlayed;
 };

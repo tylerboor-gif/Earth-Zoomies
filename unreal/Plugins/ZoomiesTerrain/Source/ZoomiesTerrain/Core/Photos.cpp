@@ -116,7 +116,13 @@ namespace ZoomiesTerrain
 			static const std::array<float, 1026> Table = []
 			{
 				std::array<float, 1026> T;
-				for (int I = 0; I < 1026; ++I) T[std::size_t(I)] = float(0.66 * std::pow(std::max(I / 1024.0 * (I / 1024.0), 0.0005), -0.30));
+				const auto Step = [](double From, double To, double At) { At = std::clamp((At - From) / (To - From), 0.0, 1.0); return At * At * (3.0 - 2.0 * At); };
+				for (int I = 0; I < 1026; ++I)
+				{
+					// Roofs and dry fields burn out in full sun, so they lose a quarter. Snow and salt stay white.
+					const double L = std::max(I / 1024.0 * (I / 1024.0), 0.0005);
+					T[std::size_t(I)] = float(0.66 * std::pow(L, -0.30) * (1.0 - 0.27 * Step(0.06, 0.30, L) * (1.0 - Step(0.4, 1.0, L))));
+				}
 				return T;
 			}();
 			const float At = std::sqrt(std::min(Light, 1.0f)) * 1024.0f;
@@ -131,7 +137,7 @@ namespace ZoomiesTerrain
 		constexpr float Haze[3] = { 0.040f, 0.050f, 0.046f };
 		for (int C = 0; C < 3; ++C) Colour[C] = std::max(Colour[C] - Haze[C], 0.0f);
 		const float Light = LightOf(Colour);
-		for (float& C : Colour) C = std::max(0.0f, Light + (C - Light) * 1.12f) * 0.95f + 0.004f;
+		for (float& C : Colour) C = std::max(0.0f, Light + (C - Light) * 0.9f) * 0.95f + 0.004f;
 	}
 
 	void ClearSpacePhoto(float (&Colour)[3])
@@ -139,6 +145,13 @@ namespace ZoomiesTerrain
 		// Its makers deepened the shade and the colours. A forest is not black, nor a desert orange.
 		const float Light = std::max(LightOf(Colour), 0.0005f), Lift = LiftOf(Light);
 		for (float& C : Colour) C = std::max(0.0f, Light + (C - Light) * 0.62f) * Lift;
+		// Dry grass and soil are tan. With the blue of the air on top, a brown any redder than this turns pink.
+		if (const float Red = Colour[0] - Colour[1]; Red > 0.0f)
+		{
+			Colour[0] -= 0.15f * Red;
+			Colour[1] += 0.12f * Red;
+			Colour[2] -= std::min(0.5f * Red, 0.3f * Colour[2]);
+		}
 	}
 
 	FTones MatchTones(const std::function<bool(double U, double V, float (&Have)[3], float (&Want)[3])>& Colours)

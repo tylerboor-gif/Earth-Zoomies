@@ -26,6 +26,7 @@ namespace ZoomiesDamageLimits
 	constexpr int32 MostWorkers = 2;      // buildings being cut at once
 	constexpr double UploadSeconds = 0.002; // of each frame, for new meshes
 	constexpr float FetchSeconds = 5.f;   // then a building that never comes is let go
+	constexpr float DrawSeconds = 1.f;    // the longest a house stays whole while its ruin can not be drawn yet
 }
 
 /** What a worker hands back. */
@@ -71,7 +72,7 @@ struct FZoomiesRuinState
 	FVector LastNormal = FVector::UpVector;
 	TArray<FVector4> Hot; // where the beam cut since the last hole, and how wide
 	float Waited = 0.f;
-	bool bReplay = false, bShown = false;
+	bool bReplay = false, bSet = false, bShown = false;
 };
 
 struct FZoomiesFallen
@@ -478,11 +479,23 @@ void UZoomiesDamage::TickRuins()
 		}
 
 		FZoomiesWork Doing(TEXT("opening a ruin"));
-		for (int32 I = 0; I < Cut.Blocks.Num(); I++)
+		if (!Ruin.bSet)
 		{
-			Actor->Block(Cut.Blocks[I].Index)->SetStaticMesh(Actor->Next[I]);
+			for (int32 I = 0; I < Cut.Blocks.Num(); I++)
+			{
+				Actor->Block(Cut.Blocks[I].Index)->SetStaticMesh(Actor->Next[I]);
+			}
+			Actor->Next.Reset();
+			Ruin.bSet = true;
+			Ruin.Waited = 0.f;
 		}
-		Actor->Next.Reset();
+		// Unreal leaves out what it has no shaders for yet. The whole house stays until its ruin can take its place.
+		if (!Ruin.bShown && !Actor->CanBeDrawn() && Ruin.Waited < ZoomiesDamageLimits::DrawSeconds)
+		{
+			Ruin.Waited += State->Frame;
+			continue;
+		}
+		Ruin.bSet = false;
 		if (!Ruin.bShown)
 		{
 			if (Breakable)

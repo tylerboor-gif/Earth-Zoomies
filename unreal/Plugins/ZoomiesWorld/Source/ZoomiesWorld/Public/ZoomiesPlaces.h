@@ -5,6 +5,7 @@
 
 #include "ZoomiesPlaces.generated.h"
 
+class AZoomiesSkyline;
 class AZoomiesTile;
 class UStaticMesh;
 struct FZoomiesPlacesInner;
@@ -51,6 +52,8 @@ private:
 	void LookAround();
 	void Want(const FIntPoint& Tile);
 	void BuildKinds();
+	/** Asks for tall buildings further off, one tile at a time, and hides those whose own tile stands. */
+	void LookFar(double Lon, double Lat, bool bMayAsk);
 	void Measure(double Lon, double Lat, double Speed);
 
 	TSharedPtr<FZoomiesPlacesInner> Inner;
@@ -72,6 +75,15 @@ private:
 	/** Asked for and not here yet. */
 	TSet<FIntPoint> Coming;
 	bool bWanted = true;
+
+	/** Tall buildings seen from afar, by street tile. Nothing where there are none. */
+	UPROPERTY(Transient)
+	TMap<FIntPoint, TObjectPtr<AZoomiesSkyline>> Skyline;
+	/** The one asked for, until when to wait for it, and when to try again after a failure. */
+	FIntPoint FarAsked = FIntPoint(-1, -1);
+	double FarUntil = 0.0, FarAgain = 0.0;
+	/** Grows when all is let go, so that what comes late is dropped. */
+	int32 FarRound = 0;
 	double NextLook = 0.0;
 	/** The spot of the last laser scan, and when another may start. */
 	FVector2D Measured = FVector2D(1000.0, 1000.0);
