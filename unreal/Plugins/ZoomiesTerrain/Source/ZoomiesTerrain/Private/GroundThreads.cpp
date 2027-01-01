@@ -27,8 +27,9 @@ void GroundThreads::Start()
 	FScopeLock Hold(&Lock);
 	if (Pool) return;
 	Pool.Reset(FQueuedThreadPool::Allocate());
+	// Before the homes, whose threads run slightly below normal: the town floats in the air until the land around it is there.
 	const uint32 Threads = FMath::Clamp(FPlatformMisc::NumberOfCores() / 2, 2, 6);
-	if (!Pool->Create(Threads, 256 * 1024, TPri_SlightlyBelowNormal, TEXT("ZoomiesGround"))) Pool.Reset();
+	if (!Pool->Create(Threads, 256 * 1024, TPri_Normal, TEXT("ZoomiesGround"))) Pool.Reset();
 }
 
 void GroundThreads::Stop()
