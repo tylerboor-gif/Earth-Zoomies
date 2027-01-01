@@ -167,9 +167,9 @@ FString UZoomiesShowcaseMaker::MakeModels(const FString& File, const FString& Fo
 		Build.bUseHighPrecisionTangentBasis = false;
 		Build.bRemoveDegenerates = true;
 		Build.bGenerateDistanceFieldAsIfTwoSided = (Model.Flags & FShowcaseModel::TwoSided) != 0;
-		// Lumen follows its light through these. A third of a metre does for a house, 80 cm for the ground: it is nearly flat, and there is a lot of it;
+		// Lumen follows its light through these. Half a metre does for a house, 80 cm for the ground: it is nearly flat, and there is a lot of it;
 		// finer ones took over an hour and gigabytes to make.
-		Build.DistanceFieldResolutionScale = (Model.Flags & FShowcaseModel::NoField) ? 0.0f : bLand ? 0.06f : bHomes ? 0.15f : 0.3f;
+		Build.DistanceFieldResolutionScale = (Model.Flags & FShowcaseModel::NoField) ? 0.0f : bLand ? 0.06f : bHomes ? 0.1f : 0.3f;
 		Build.MaxLumenMeshCards = 24;
 		FMeshNaniteSettings Nanite = Mesh->GetNaniteSettings();
 		Nanite.bEnabled = (Model.Flags & FShowcaseModel::Nanite) != 0;
