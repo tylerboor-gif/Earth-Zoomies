@@ -27,7 +27,7 @@ for (i,j),A in P.items():
         print(f'{i},{j} to {i+di},{j+dj}: height median {np.nanmedian(dh):+.3f} m, off by 90% < {np.nanquantile(q,.9):.3f}, worst {np.nanmax(q):.2f} at {int(np.nanargmax(q))}; colour {dt.mean():.1f} of 255, 95% {np.quantile(dt,.95):.0f}; kind differs on {(dk>60).mean():.1%}')
 I=[k[0] for k in P]; J=[k[1] for k in P]; s=700; M=np.full(((max(J)-min(J)+1)*s,(max(I)-min(I)+1)*s,3),40,np.uint8)
 for (i,j),A in P.items():
-    t=cv2.resize(A[2],(s,s),interpolation=cv2.INTER_AREA).astype(float)/128; k=cv2.resize(A[3],(s,s),interpolation=cv2.INTER_AREA).astype(float)[...,::-1]/255; g=cv2.resize(A[0],(s,s),interpolation=cv2.INTER_NEAREST)
+    t=cv2.resize(A[2],(s,s),interpolation=cv2.INTER_AREA).astype(float)/128; k=cv2.resize(A[3],(s,s),interpolation=cv2.INTER_AREA).astype(float)[...,::-1]/255; m=(len(A[0])-2048)//2; g=cv2.resize(A[0][m:m+2048,m:m+2048],(s,s),interpolation=cv2.INTER_NEAREST)
     col=np.array([70,120,80.])*t; crop=np.minimum(k[...,0],k[...,1])[...,None]
     for q,cc in ((1,(110,170,175)),(2,(60,80,90)),(0,(40,60,85))): col+=(np.array(cc)*t-col)*np.maximum(k[...,q:q+1]-crop*(q<2),0)
     col+=(np.array([40,80,50])*t-col)*crop; r=(max(J)-j)*s; c=(i-min(I))*s; col=np.where((g==0)[...,None],col,col*.5+np.array([[0,0,0],[90,90,90],[130,140,145],[120,60,30],[100,100,160],[140,140,140],[60,60,60],[90,90,90]])[g%8]*.5+20); M[r:r+s,c:c+s]=col.clip(0,255)

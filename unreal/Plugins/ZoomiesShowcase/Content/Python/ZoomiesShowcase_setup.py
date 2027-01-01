@@ -17,7 +17,7 @@ HOME = "/ZoomiesShowcase/Materials"
 MODELS = "/ZoomiesShowcase/Models"
 PLUGIN = Path(__file__).resolve().parents[2]
 PLACE = PLUGIN / "Content" / "Place"
-MAKER = 11  # one more when what is made from the same files changes
+MAKER = 12  # one more when what is made from the same files changes
 MADE = PLUGIN / "Content" / "Models"
 WORDS = {"Small": "grass", "Trees": "tree", "Ground": "ground", "Homes": "house"}
 

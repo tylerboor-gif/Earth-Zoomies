@@ -10,8 +10,10 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
+#include "PhysicsEngine/BodySetup.h"
 #include "ShowcaseFile.h"
 #include "ShowcaseLayout.h"
+#include "StaticMeshResources.h"
 #include "ZoomiesEarth.h"
 #include "ZoomiesShowcaseLog.h"
 #include "ZoomiesWork.h"
@@ -28,6 +30,26 @@ namespace
 	{
 		Component.SetWorldPositionOffsetDisableDistance(Reach);
 		Component.ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Rigid;
+	}
+
+	TAutoConsoleVariable<bool> Lean(TEXT("zoomies.TestAreaLean"), true, TEXT("Lets go of second copies of the models in memory once they stand"));
+
+	/** Played from the editor, Unreal keeps a second copy of what the graphics card and the physics have already, for people who edit. A packaged game doesn't. */
+	void Slim(UStaticMesh& Mesh)
+	{
+#if WITH_EDITOR
+		if (Mesh.IsCompiling()) return;
+		if (FStaticMeshRenderData* const Data = Mesh.GetRenderData(); Data && Data->IsInitialized())
+		{
+			for (FStaticMeshLODResources& Level : Data->LODResources)
+			{
+				Level.VertexBuffers.StaticMeshVertexBuffer.CleanUp();
+				Level.VertexBuffers.PositionVertexBuffer.CleanUp();
+				Level.VertexBuffers.ColorVertexBuffer.CleanUp();
+			}
+		}
+		if (UBodySetup* const Body = Mesh.GetBodySetup(); Body && Body->bCreatedPhysicsMeshes) Body->CookedFormatData.FlushData();
+#endif
 	}
 
 	/** All pieces together get this many seconds of a frame. */
@@ -171,6 +193,18 @@ void AShowcaseArea::Tick(float Seconds)
 		HouseByKey.GetKeys(Keys);
 		if (UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this)) Events->TargetsLoaded(this, Keys);
 		UE_LOG(LogShowcase, Display, TEXT("%s stands."), *Piece);
+		// Not before the graphics card has its copy.
+		Drawn.BeginFence();
+	}
+	if (Slimmed < Kept.Num() && Lean.GetValueOnGameThread() && Drawn.IsFenceComplete())
+	{
+		FZoomiesWork Work(TEXT("test area: second copies"));
+		const FString Own = FString::Printf(TEXT("%s/%s/"), Folder, *Piece);
+		for (; Slimmed < Kept.Num() && FPlatformTime::Seconds() < Until; Slimmed++)
+		{
+			if (UStaticMesh* const Mesh = Cast<UStaticMesh>(Kept[Slimmed]); Mesh && Mesh->GetPathName().StartsWith(Own)) Slim(*Mesh);
+		}
+		if (Slimmed == Kept.Num()) UE_LOG(LogShowcase, Display, TEXT("%s: second copies let go."), *Piece);
 	}
 	Grow();
 }

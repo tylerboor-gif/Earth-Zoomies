@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "RenderCommandFence.h"
 #include "ZoomiesBreakable.h"
 
 #include "ShowcaseArea.generated.h"
@@ -74,6 +75,8 @@ private:
 	TArray<int32> Waiting; // groups not put up yet
 	float Told = 10.0f;
 	bool bReady = false, bLeaving = false;
+	FRenderCommandFence Drawn;
+	int32 Slimmed = 0; // so many of Kept have let go of their second copy
 	UPROPERTY()
 	TArray<TObjectPtr<UObject>> Kept;
 };
