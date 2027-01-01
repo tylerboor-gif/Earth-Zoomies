@@ -178,7 +178,9 @@ void AZoomiesGlobe::PlacePreview()
 	const FVector At = Earth->GeoToWorld(Lon, Lat, Height), Up = Earth->UpAt(At);
 	const FVector Ahead = (Earth->GeoToWorld(Lon, Lat + (Lat > 0.0 ? -0.01 : 0.01), Height) - At).GetSafeNormal();
 	// Almost straight down. Quite straight down has no right and left.
-	TArray<FCesiumCamera> Eyes{ FCesiumCamera(FVector2D(1700.0, 1700.0), At, FRotationMatrix::MakeFromXZ(Ahead * 0.05 - Up, Ahead).Rotator(), 110.0) };
+	// Just fine enough to pass IsNearSharp at first. As fine as he will see it is three times as many tiles.
+	const double Pixels = bNearSharp ? 1700.0 : 900.0;
+	TArray<FCesiumCamera> Eyes{ FCesiumCamera(FVector2D(Pixels, Pixels), At, FRotationMatrix::MakeFromXZ(Ahead * 0.05 - Up, Ahead).Rotator(), 110.0) };
 	for (int32 Side = 0; bNearSharp && Side < 4; ++Side)
 	{
 		const FVector Way = Ahead.RotateAngleAxis(90.0 * Side, Up);
@@ -503,7 +505,13 @@ void AZoomiesGlobe::SetCoarseness(double Times)
 void AZoomiesGlobe::SetHurry(bool bHurry)
 {
 	bHurrying = bHurry;
-	if (Ground) Ground->Allowed = bHurry ? 5.0 : 2.0;
+	if (!Ground) return;
+	Ground->Allowed = bHurry ? 5.0 : 2.0;
+	Ground->Share = bHurry ? 0.35 : 0.0;
+	// Until the near land is sharp: straight to its fine tiles, where Cesium would first finish every coarser step around
+	// them, and few at once, because new tiles stand in line behind all that are on their way already.
+	Ground->MaximumSimultaneousTileLoads = Preview && !bNearSharp ? 10 : 40;
+	Ground->LoadingDescendantLimit = Preview && !bNearSharp ? 10000 : 20;
 }
 
 float AZoomiesGlobe::GetLoaded() const
