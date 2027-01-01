@@ -6,13 +6,22 @@ for c,s in ((3,1.),(5,3.),(6,4.)): p=P[...,c]*w; k.append(np.clip((B(p,s)/np.max
 under=np.clip((B(Z['dens'],3)-.25)*3,0,1)*(Z['near']>3)*(Z['veg']>2.5)*np.clip((k[1]+k[2]),0,1); k[2]=np.maximum(k[2],under)
 # a bed runs along most walls, as wide as a shrub
 kind=np.stack(k,-1)
-# open country: a large field far from any house was cut for hay if the photo shows it pale all over, otherwise cattle and horses keep it short and green
-op=cv2.morphologyEx((((k[1]>.5)|(P[...,0]>.5))&(k[2]<.5)&~hm&(Z['near']>25)&~F['road']&~F['conc']&~F['water']).astype(np.uint8),cv2.MORPH_OPEN,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(61,61))); n_,l_,s_,_=cv2.connectedComponentsWithStats(op); op=((s_[:,4]*.0625>6000)[l_]&(l_>0)); small=lambda a:cv2.resize(a.astype(np.float32),(N//8,N//8),interpolation=cv2.INTER_AREA); g_=small(op); q_=small((Z['M'].astype(np.float32).mean(-1)/255)**2.2*op)
-PASTURE,HAY,CROP,MEADOW=1,2,3,4; op=op&(B(op,14)>.5); lin=(Z['M'].astype(np.float32)/255)**2.2; n_,l_=cv2.connectedComponents(op.astype(np.uint8)); ar=np.bincount(l_.ravel(),minlength=n_); what=np.zeros(n_,np.uint8); mean=np.stack([np.bincount(l_.ravel(),lin[...,i].ravel(),n_)/np.maximum(ar,1) for i in range(3)],1)
 # neighbours have to agree on a field that lies in both: who came first has named it
 def strip(a,i,j):
     """the part that a piece shares with the one i east and j north of it"""
     w=int((EXT-CUT)*8); x=slice(N-w,N) if i>0 else slice(0,w) if i<0 else slice(0,N); y=slice(0,w) if j>0 else slice(N-w,N) if j<0 else slice(0,N); return a[y,x]
+PASTURE,HAY,CROP,MEADOW=1,2,3,4
+def beside(l,n):
+    """Open land that is part of a neighbour's field, however small its corner here; and where the neighbour has none, so that ours ends before the edge as if fenced."""
+    t=np.zeros(n); bare=np.zeros((N,N),np.uint8)
+    for i in (-1,0,1):
+        for j in (-1,0,1):
+            f=SH+f'country_{PI+i}_{PJ+j}.npz'
+            if (i or j) and os.path.exists(f): a=strip(np.load(f)['c'],-i,-j); b=strip(l,i,j); t+=np.bincount(b[a>0],minlength=n); q=cv2.morphologyEx(((a==0)&(b>0)).astype(np.uint8),cv2.MORPH_OPEN,np.ones((33,33),np.uint8)); strip(bare,i,j)[:]|=q
+    t[0]=0; return t>1600,cv2.dilate(bare,np.ones((49,49),np.uint8))>0
+# open country: a large field far from any house was cut for hay if the photo shows it pale all over, otherwise cattle and horses keep it short and green
+op=cv2.morphologyEx((((k[1]>.5)|(P[...,0]>.5))&(k[2]<.5)&~hm&(Z['near']>25)&~F['road']&~F['conc']&~F['water']).astype(np.uint8),cv2.MORPH_OPEN,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(61,61))); n_,l_,s_,_=cv2.connectedComponentsWithStats(op); ours,bare=beside(l_,n_); op=((s_[:,4]*.0625>6000)|ours)[l_]&(l_>0)&~bare; small=lambda a:cv2.resize(a.astype(np.float32),(N//8,N//8),interpolation=cv2.INTER_AREA); g_=small(op); q_=small((Z['M'].astype(np.float32).mean(-1)/255)**2.2*op)
+op=op&(B(op,14)>.5); lin=(Z['M'].astype(np.float32)/255)**2.2; n_,l_=cv2.connectedComponents(op.astype(np.uint8)); ar=np.bincount(l_.ravel(),minlength=n_); what=np.zeros(n_,np.uint8); mean=np.stack([np.bincount(l_.ravel(),lin[...,i].ravel(),n_)/np.maximum(ar,1) for i in range(3)],1)
 told=np.zeros((n_,5))
 for i in (-1,0,1):
     for j in (-1,0,1):
