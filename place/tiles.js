@@ -294,7 +294,7 @@ async function tile({ x, y, refinements, only, walks, moved }) {
     stone = stoneOf([street.paving, drives.mesh], made.wide, north)
     treads = [street.paving, drives.mesh]
     // In pieces, so that several threads get them ready. Drives are ROAD 1 and walks ROAD 2.
-    addPieces(packer, 'ROAD', without(laid(street.paving, .04, .01), taken), made.wide, north, 3, square => [0, square])
+    addPieces(packer, 'ROAD', without(laid(street.paving, .04, .01), taken, .3), made.wide, north, 3, square => [0, square])
     addMesh(packer, 'ROAD', [1, 0], without(laid(drives.mesh, .005, .03), taken))
     addPieces(packer, 'THNG', without(street, taken), made.wide, north, BLOCKS / 2)
     addPieces(packer, 'WIRE', without(wiresOf(wires), taken), made.wide, north, BLOCKS)
@@ -302,7 +302,7 @@ async function tile({ x, y, refinements, only, walks, moved }) {
     // What stands here in many copies: seven numbers each, see Mesh.props, and the cars, see parkedCar().
     packer.add('PROP', rowsWithout(made.props, 7, taken))
     packer.add('CARS', rowsWithout(made.cars, 7, taken))
-    addMesh(packer, 'LAND', [0, 0], without(landOf(source.grid, source.rim, made.wide, north, pavedOf(ranges.map(({ building }) => building), made.wide, north, sandOf(source.streets))), dug))
+    addMesh(packer, 'LAND', [0, 0], without(landOf(source.grid, source.rim, made.wide, north, pavedOf(ranges.map(({ building }) => building), made.wide, north, sandOf(source.streets))), dug, 4))
   }
   while (kept.size > 5) kept.delete(kept.keys().next().value)
   kept.delete(`${x}/${y}`)
