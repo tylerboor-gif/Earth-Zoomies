@@ -55,6 +55,8 @@ private:
 		// The sun and the light in its shade.
 		float SunRed = 1.0f, SunGreen = 0.9f, SunBlue = 0.76f;
 		float SkyLight = 1.0f, SkyRed = 1.0f, SkyGreen = 0.95f, SkyBlue = 0.88f;
+		/** In place of SkyLight and Low where Lumen bounces the light: it leaves shade darker than our stand-ins do. */
+		float LumenSkyLight = 1.25f, LumenLow = 0.55f;
 		/** Candelas a square metre: how bright sunlit ground looks from a wall in the shade. */
 		float Ground = 3300.0f;
 		/** Lux: what sunlit walls throw across a street onto those in the shade. */

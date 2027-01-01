@@ -256,7 +256,7 @@ async function tile({ x, y, refinements, only, walks, moved }) {
     numbers.forEach((value, k) => view.setFloat32(i * 64 + 8 + k * 4, value, true))
     ;[kind, block, first, loops].forEach((value, k) => view.setUint32(i * 64 + 36 + k * 4, value, true))
   })
-  const north = mesh.deep, laid = skin => drape(skin, source.grid, SIZE, made.wide, north)
+  const north = mesh.deep, laid = (skin, above, below) => drape(skin, source.grid, SIZE, made.wide, north, above, below)
   packer.add('PLAC', new Int32Array([x, y, ZOOM, source.incomplete ? 1 : 0]), new Float64Array([lat, lon, made.wide, north]))
   packer.add('BLDG', new Uint8Array(table))
   packer.add('LOOP', new Uint32Array(loops))
@@ -277,7 +277,7 @@ async function tile({ x, y, refinements, only, walks, moved }) {
   if (moved) {
     const drives = merge(pavings.flat()).mesh
     treads = [...treads ?? [], drives]
-    addMesh(packer, 'ROAD', [1, 0], without(laid(drives), taken))
+    addMesh(packer, 'ROAD', [1, 0], without(laid(drives, .005, .03), taken))
     // The wires hang from the poles that stand already.
     const rows = (list, homely) => { const some = []; for (let i = 0; i < list.length; i += 7) if (OF_HOMES.has(PROPS[list[i]].name) === homely) some.push(...list.subarray(i, i + 7)); return some }
     made.props = new Float32Array([...rows(old.made.props, false), ...rows(made.props, true)])
@@ -293,8 +293,9 @@ async function tile({ x, y, refinements, only, walks, moved }) {
     const wires = [], street = skinOf(mesh, mesh.ranges.at(-1), FULL, wires), drives = merge(pavings.flat())
     stone = stoneOf([street.paving, drives.mesh], made.wide, north)
     treads = [street.paving, drives.mesh]
-    addMesh(packer, 'ROAD', [0, 0], without(laid(street.paving), taken))
-    addMesh(packer, 'ROAD', [1, 0], without(laid(drives.mesh), taken))
+    // In pieces, so that several threads get them ready. Drives are ROAD 1 and walks ROAD 2.
+    addPieces(packer, 'ROAD', without(laid(street.paving, .04, .01), taken), made.wide, north, 3, square => [0, square])
+    addMesh(packer, 'ROAD', [1, 0], without(laid(drives.mesh, .005, .03), taken))
     addPieces(packer, 'THNG', without(street, taken), made.wide, north, BLOCKS / 2)
     addPieces(packer, 'WIRE', without(wiresOf(wires), taken), made.wide, north, BLOCKS)
     if (source.streets?.byteLength) addMesh(packer, 'WATR', [0, 0], without(waterOf(new VectorTile(new PbfReader(new Uint8Array(source.streets))).layers.water, source.grid, SIZE, made.wide, north), taken))
