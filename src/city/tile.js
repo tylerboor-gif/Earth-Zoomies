@@ -707,6 +707,7 @@ function classify(whole, street, places, lat, lon, surveys) {
     // Many blocks of flats are on no map but as a shape. What tells them from barns and shops is the homes around them.
     let homes = 0
     if (building.area > 430 && building.area < 2600) for (const other of near.around(x, y, 300)) if (other.area > 90 && other.area < 430 && Math.hypot(other.centre[0] - x, other.centre[1] - y) < 300) homes++
+    const blocks = areas.filter(area => area > 430).length
     // A measured height beats every guess. A steep roof is not another storey, though.
     const survey = building.hasParts || building.rings.length > 1 ? undefined : surveys?.[building.key]
     if (survey) {
@@ -715,7 +716,7 @@ function classify(whole, street, places, lat, lon, surveys) {
       building.floors = undefined
     }
     building.kind = identify({ ...building, ...(survey ? { height: Math.min(survey.ridge, survey.eave + 2) } : {}), long, wide, place: placeIn(building) },
-      { land: landAt(building.x, building.y), neighbours: city ? Math.max(7, areas.length) : areas.length, typical: areas[areas.length >> 1] ?? 0, touching: building.touching, bigger, core: building.core, suburb: american && homes >= 20 && areas.filter(area => area > 430).length > 1 })
+      { land: landAt(building.x, building.y), neighbours: city ? Math.max(7, areas.length) : areas.length, typical: areas[areas.length >> 1] ?? 0, touching: building.touching, bigger, core: building.core, suburb: american && homes >= 20 && blocks > 1, blocks })
     building.style = style
     // Flats in an American suburb stand on their own among lawns, under shingles like the houses. In the old towns they have flat roofs.
     building.garden = building.kind === 'apartments' && american && !building.core && !building.touching && wide < 34 && areas.length < 40 && (building.height ?? 0) < 15

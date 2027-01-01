@@ -35,7 +35,7 @@ function fromPlace(name = '') {
  * setting: { land, homes, neighbours, touching, bigger, typical }
  *   land: mapped land use, neighbours: buildings of house size or more within 120 m,
  *   touching: shares walls, bigger: metres to the nearest larger building, typical: median area nearby,
- *   core: among the towers of a city centre, suburb: many American houses within 300 m, and more buildings of its size next to it.
+ *   core: among the towers of a city centre, suburb: many American houses within 300 m, and more buildings of its size next to it, blocks: how many of those.
  */
 export function identify(building, setting) {
   const { area, long, wide, floors } = building
@@ -73,7 +73,8 @@ export function identify(building, setting) {
   if (setting.core && !(setting.touching && residential)) return setting.touching || business || area > 260 ? 'shop' : 'pavilion'
   if (setting.touching && area < 420) return area < 160 || residential ? 'rowhouse' : 'apartments'
   // A long ranch house or one with wings is still a house.
-  // Long blocks among homes, on no map but as a shape: flats or rows of town houses.
+  // Blocks among homes, on no map but as a shape: two or four homes under one roof with drives of their own, flats, or rows of town houses.
+  if (setting.suburb && setting.blocks > 3 && !business && setting.land !== 'industrial' && area > 430 && area < 1000 && wide > 15 && long < 46) return 'house'
   if (setting.suburb && !business && setting.land !== 'industrial' && area > 430 && area < 2600 && wide > 9 && wide < 34 && long > wide * 1.6 && long > 34) return 'apartments'
   if (rural && !business) {
     if (area <= 430 && long < 42 && wide > 3.6) return 'house'
