@@ -7,6 +7,34 @@
 #include "Materials/MaterialParameterCollectionInstance.h"
 #include "ZoomiesEarth.h"
 
+void UZoomiesHoles::Merge(TArray<FHole>& Found)
+{
+	constexpr double Near = 300.0; // pieces end a little before or behind their common line
+	const auto Joined = [Near](const FHole& A, const FHole& B, FHole& One)
+	{
+		for (int32 I = 0; I < 4; ++I) for (int32 J = 0; J < 4; ++J)
+		{
+			// All go round the same way, so the other one has the common side the other way about.
+			const FVector2D Left = A.Corner[I], Right = A.Corner[(I + 1) % 4];
+			if (FVector2D::Distance(Left, B.Corner[(J + 1) % 4]) > Near || FVector2D::Distance(Right, B.Corner[J]) > Near) continue;
+			One = { { A.Corner[(I + 2) % 4], A.Corner[(I + 3) % 4], B.Corner[(J + 2) % 4], B.Corner[(J + 3) % 4] } };
+			return FMath::PointDistToSegment(FVector(Left, 0.0), FVector(One.Corner[1], 0.0), FVector(One.Corner[2], 0.0)) < Near
+				&& FMath::PointDistToSegment(FVector(Right, 0.0), FVector(One.Corner[3], 0.0), FVector(One.Corner[0], 0.0)) < Near;
+		}
+		return false;
+	};
+	for (int32 First = 0; First < Found.Num(); ++First) for (int32 Second = First + 1; Second < Found.Num(); ++Second)
+	{
+		FHole One;
+		if (!Joined(Found[First], Found[Second], One)) continue;
+		Found[First] = One;
+		Found.RemoveAt(Second);
+		// The larger one may fit others that the smaller ones didn't.
+		First = -1;
+		break;
+	}
+}
+
 void UZoomiesHoles::Add(const TArray<TArray<FVector2D>>& Shapes, const UZoomiesEarth& Earth, int32 UpTo)
 {
 	TArray<FHole> Found;
@@ -23,6 +51,7 @@ void UZoomiesHoles::Add(const TArray<TArray<FVector2D>>& Shapes, const UZoomiesE
 			Found.Add({ { Flat[0], Flat[First], Flat[First + 1], Flat[FMath::Min(First + 2, Flat.Num() - 1)] } });
 		}
 	}
+	Merge(Found);
 	// He is near the origin. Further away a hole matters less: our ground lies a little higher there and covers this one.
 	Found.Sort([](const FHole& A, const FHole& B) { return (A.Corner[0] + A.Corner[2]).SizeSquared() < (B.Corner[0] + B.Corner[2]).SizeSquared(); });
 	Found.SetNum(FMath::Min(Found.Num(), UpTo - Holes.Num()));
