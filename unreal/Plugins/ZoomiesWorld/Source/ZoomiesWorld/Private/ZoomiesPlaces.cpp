@@ -144,6 +144,7 @@ void UZoomiesPlaces::StartBuilder(bool bApart)
 		Raw->Answers.Enqueue(Answer);
 	};
 	Inner->Host.reset();
+	ToldHere = FVector2D::ZeroVector;
 	Inner->bLost = false;
 #if PLATFORM_MAC
 	if (bApart)
@@ -411,6 +412,17 @@ void UZoomiesPlaces::LookAround()
 	}
 	if (bPrepared) Around(Prepared.X, Prepared.Y, 0.0);
 	Order.Sort([](const TPair<double, FIntPoint>& A, const TPair<double, FIntPoint>& B) { return A.Key < B.Key; });
+	// The builder keeps every detail of the tiles nearest to him only.
+	if (bNear || bPrepared)
+	{
+		const FVector2D Spot = bPrepared ? ToTile(Prepared.X, Prepared.Y) : ToTile(Here.Lon, Here.Lat);
+		if (FVector2D::Distance(Spot, ToldHere) > 0.2)
+		{
+			ToldHere = Spot;
+			const FTCHARToUTF8 Text(*FString::Printf(TEXT("{\"op\":\"here\",\"x\":%.2f,\"y\":%.2f}"), Spot.X, Spot.Y));
+			Inner->Host->Send(Text.Get());
+		}
+	}
 	// The tile below him has the line and the builder for itself. Its neighbours come after it, two at work and two on their way.
 	for (auto It = Coming.CreateIterator(); It; ++It) if (Asked.FindRef(*It) < GetWorld()->GetTimeSeconds()) It.RemoveCurrent();
 	for (const TPair<double, FIntPoint>& One : Order)
