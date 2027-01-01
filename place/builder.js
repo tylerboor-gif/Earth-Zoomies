@@ -110,7 +110,7 @@ const placed = ({ x, y }) => ({ x, y })
 
 async function trees({ x, y }) {
   const { land } = await ask('landscape', { x, y }), place = placeOf(x, y)
-  return painterOf((x + y) % PAINTERS).ask('trees', { x, y, ...land, grid: scan?.grid && touches(place, REACH * 1.42, .71) ? scan.grid : undefined })
+  return painterOf((x + y) % PAINTERS).ask('trees', { x, y, ...land, sharp: place.sharp, grid: scan?.grid && touches(place, REACH * 1.42, .71) ? scan.grid : undefined })
 }
 
 async function homesNear() {
@@ -185,12 +185,14 @@ const WORK = {
   photo: async job => {
     // The sharp photograph shows the ground without its trees and houses, and has to know where they are.
     const land = job.zoom > 17 ? (await ask('landscape', job).catch(() => undefined))?.land : undefined
-    const { drives, walks, bays, ...picture } = await painterOf((job.x + job.y) % PAINTERS).ask('photo', { ...job, land: land && { rings: land.rings, ids: land.ids, streets: land.streets, wide: land.wide, stone: land.stone } })
+    const { drives, walks, bays, crowns, ...picture } = await painterOf((job.x + job.y) % PAINTERS).ask('photo', { ...job, land: land && { rings: land.rings, ids: land.ids, streets: land.streets, wide: land.wide, stone: land.stone } })
     // Garages move to where the real drives end, so that the drive of the house and the one in the photograph are one.
-    if (drives && Object.keys(drives).length || walks?.length || bays?.length) void ask('improve', { ...placed(job), drives, walks, bays }).then(async better => {
-      if (better.gone) return
-      self.postMessage({ op: 'better', ...placed(job), ...better })
-      // Trees that stood where the drives and walks are now move aside.
+    if (crowns?.length) placeOf(job.x, job.y).sharp = crowns
+    const more = drives && Object.keys(drives).length || walks?.length || bays?.length
+    if (more || crowns?.length) void (more ? ask('improve', { ...placed(job), drives, walks, bays }) : Promise.resolve()).then(async better => {
+      if (better?.gone) return
+      if (better) self.postMessage({ op: 'better', ...placed(job), ...better })
+      // Trees that stood where the drives and walks are now move aside, and the sharp photograph knows more of them.
       if (placeOf(job.x, job.y).planted) self.postMessage({ op: 'trees', ...placed(job), ...await trees(job) })
     }).catch(error => console.warn(`The drives of ${keyOf(job.x, job.y)}: ${error.message}`))
     return picture

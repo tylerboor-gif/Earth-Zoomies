@@ -37,7 +37,9 @@ export function gradeOf({ width, height, data }, [red, green, blue] = [0, 1, 2])
   }
   if (total < 1000) return undefined
   const at = (list, share) => { let seen = 0; for (let v = 0; v < 256; v++) if ((seen += list[v]) >= total * share) return v; return 255 }
-  const black = bins.map(list => Math.min(at(list, .006), 95)), half = bins.reduce((sum, list, c) => sum + at(list, .5) - black[c], 0)
+  const darkest = bins.map(list => Math.min(at(list, .006), 95))
+  // Haze is blue rather than green. Where the darkest spots are greener than that, they are leaves, and without that green all shade would turn purple.
+  const black = [darkest[0], Math.min(darkest[1], Math.max(darkest[0], darkest[2])), darkest[2]], half = bins.reduce((sum, list, c) => sum + at(list, .5) - black[c], 0)
   const sums = [0, 0, 0]
   let grey = 0
   for (let i = 0; i < count; i += step) {
@@ -80,6 +82,9 @@ export function grade({ width, height, data }, order = [0, 1, 2], tables = grade
     data[i + red] = tables[0][data[i + red]]
     data[i + green] = tables[1][data[i + green]]
     data[i + blue] = tables[2][data[i + blue]]
+    // Next to nothing on the ground is purple. Where a picture is, a camera saw the sky in it.
+    const least = Math.min(data[i + red], data[i + blue])
+    if (data[i + green] < least) data[i + green] = least
   }
 }
 
@@ -319,6 +324,14 @@ function roadTones({ image, roads, kind, width, height, metre }) {
   return sums.map((value, i) => inner[i] > .985 ? (value + usual * .02) / (known[i] + .02) : 0)
 }
 
+/** Roofs are grey or brown, red at most: no purple, and a faint tint is the sky's rather than theirs. colour: blue, green, red, changed in place. */
+function plain(colour) {
+  colour[1] = Math.max(colour[1], Math.min(colour[0], colour[2]))
+  if (colour[0] > colour[1] * .97 && colour[2] > colour[1] * 1.04) colour[0] = colour[1] * .97
+  const most = Math.max(...colour), keep = .35 + .65 * smooth(.08, .34, (most - Math.min(...colour)) / Math.max(1, most)), grey = colour[2] * .3 + colour[1] * .59 + colour[0] * .11
+  for (let c = 0; c < 3; c++) colour[c] = grey + (colour[c] - grey) * keep
+}
+
 /** Nobody sees the ground under a home, so the photograph keeps the colour of its roof there, as one flat patch. */
 function roof(pixels, size, ring, shift, { image, infrared, width, height }, { x0, y0 }) {
   const xs = ring.map(([x]) => x), ys = ring.map(([, y]) => y), left = Math.floor(Math.min(...xs)), top = Math.floor(Math.min(...ys)), wide = Math.ceil(Math.max(...xs)) - left + 1, tall = Math.ceil(Math.max(...ys)) - top + 1
@@ -335,6 +348,7 @@ function roof(pixels, size, ring, shift, { image, infrared, width, height }, { x
   // The sunny side, without the glare of vents and skylights.
   spots.sort((p, q) => p[0] - q[0])
   const some = spots.slice(Math.floor(spots.length * .45), Math.ceil(spots.length * .85)), colour = [3, 2, 1].map(c => some.reduce((sum, spot) => sum + spot[c], 0) / some.length)
+  plain(colour)
   const X = (left + x0) * 2, Y = (top + y0) * 2, whole = fillRings([ring.map(([x, y]) => [(x - left) * 2, (y - top) * 2])], wide * 2, tall * 2)
   for (let y = 0; y < tall * 2; y++) for (let x = 0; x < wide * 2; x++) {
     if (whole[y * wide * 2 + x] < 128 || x + X < 0 || y + Y < 0 || x + X >= size || y + Y >= size) continue

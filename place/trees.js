@@ -121,10 +121,10 @@ function scanned(grid, lat, lon) {
 
 /**
  * The trees of a tile. rings: footprints as numbers from 0 to 1 across the tile, each led by how many points follow.
- * shrubs and cars: as composeTile() gives them.
+ * shrubs and cars: as composeTile() gives them. sharp: crowns out of the sharp photograph, five numbers each, see archive() in photo.js.
  * sheet: its photograph, or the satellite's colours if photographed is false. ground: heights on a grid as in builder.js.
  */
-export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid, shrubs = [], cars = [], poles = [], lanes }, sheet, photographed) {
+export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid, shrubs = [], cars = [], poles = [], lanes, sharp }, sheet, photographed) {
   const lat = latOf(y + .5), lon = (x + .5) / 2 ** ZOOM * 360 - 180, metres = degreeMetres(lat), deep = (latOf(y) - latOf(y + 1)) * metres.north
   const layers = streets?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(streets))).layers : {}
   const limit = new Promise(resolve => setTimeout(resolve, 6000, []))
@@ -178,7 +178,8 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
     const { size, pixels } = sheet, data = new Uint8ClampedArray(pixels.length)
     for (let i = 0; i < data.length; i += 4) data[i] = pixels[i + 2], data[i + 1] = pixels[i + 1], data[i + 2] = pixels[i], data[i + 3] = 255
     const found = findCrowns(data, size, wide / size)
-    crowns = found.crowns.map(({ x: px, y: py, radius, light, warm }) => ({ ...inPlace(px / size, py / size), radius, light, warm }))
+    // The sharp photograph comes later, and knows every young tree.
+    crowns = sharp?.length ? Array.from({ length: sharp.length / 5 }, (_, i) => { const [s, t, radius, light, warm] = sharp.subarray(i * 5, i * 5 + 5); return { ...inPlace(s, t), radius, light, warm } }) : found.crowns.map(({ x: px, y: py, radius, light, warm }) => ({ ...inPlace(px / size, py / size), radius, light, warm }))
     const [low, high] = [inPlace(0, 0), inPlace(1, 1)]
     Object.assign(known, { photoBox: [low.u, low.v, high.u, high.v], leavesAt: (u, v) => found.leavesAt(...inTile(u, v).map(at => at * size)), colourAt: (u, v) => found.colourAt(...inTile(u, v).map(at => at * size)) })
   }
@@ -200,7 +201,9 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
   for (let i = 0; i < planted.length; i += 4) {
     const [s, t] = inTile(planted[i] / 65535, planted[i + 1] / 65535), last = planted[i + 3], tone = planted[i + 2] >> 10
     if (outside(s, t)) continue
-    const east = (s - .5) * wide, north = (.5 - t) * deep, kind = kindOf(last), guess = heightOf(planted[i + 2]), tall = scan && !SPECIES[kind].low ? scan.measure(east, north, guess) : guess
+    const east = (s - .5) * wide, north = (.5 - t) * deep, kind = kindOf(last), guess = heightOf(planted[i + 2]), measured = scan && !SPECIES[kind].low ? scan.measure(east, north, guess) : guess
+    // The scan may be older than the tree. A crown that the sharp photograph shows has the height that belongs to it, or nearly.
+    const tall = sharp?.length ? Math.max(measured, guess * .8) : measured
     list.push([east, north, heightAt(s, t), tall, grownKind(kind, tall), seedOf(last), (tone & 7) / 7, (tone >> 3) / 7])
   }
   if (scan) {

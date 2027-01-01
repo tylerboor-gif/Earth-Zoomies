@@ -5,6 +5,7 @@ import { choosePictures } from './archive.js'
 import { EMPTY_BYTES, photoSource } from '../src/aerial-tiles.js'
 import { SATELLITE_URL } from '../src/satellite.js'
 import { claimed, setClaims } from './claims.js'
+import { sharpCrowns } from './crowns.js'
 import { degreeMetres } from '../src/live-ground/recipe.js'
 import { evenGrass } from './even.js'
 import { layLawns } from './grass.js'
@@ -155,13 +156,24 @@ async function archive(x, y, land) {
   }))
   if (!found) throw new Error('The archive has no photograph of this tile.')
   const infrared = alive >= found ? near : undefined, bays = land ? findBays({ size, pixels }, infrared, land) : undefined
+  let crowns
+  if (infrared) {
+    const began = performance.now(), image = new Uint8Array(half * half * 4)
+    for (let row = 0, to = 0; row < half; row++) for (let k = 0; k < half; k++, to += 4) {
+      const a = (row * 2 * size + k * 2) * 4, b = a + size * 4
+      for (let c = 0; c < 3; c++) image[to + 2 - c] = pixels[a + c] + pixels[a + 4 + c] + pixels[b + c] + pixels[b + 4 + c] >> 2
+      image[to + 3] = 255
+    }
+    crowns = new Float32Array(sharpCrowns(image, infrared, half, half / land.wide).flatMap(({ x: px, y: py, radius, light, warm }) => [px / half, py / half, radius, light, warm]))
+    console.log(`Trees of ${x}/${y}: ${crowns.length / 5} crowns in the sharp photograph in ${Math.round(performance.now() - began)} ms.`)
+  }
   const began = performance.now(), { done, drives, walks } = land ? await clearYards({ size, pixels }, infrared, land, () => rest(x, y)) : {}
   if (land) console.log(`Yards of ${x}/${y}: ${done} of 4 parts and ${Object.keys(drives).length} drives in ${Math.round(performance.now() - began)} ms, ${alive} of ${found} pictures with infrared.`)
   if (bays?.length) {
     clearBays({ size, pixels }, bays, land.wide)
     console.log(`Car parks of ${x}/${y}: ${bays.filter((_, i) => i % 6 === 4 && bays[i]).length} cars in ${bays.length / 6} bays.`)
   }
-  return { size, pixels, share: base.share, drives, walks, bays }
+  return { size, pixels, share: base.share, drives, walks, bays, crowns }
 }
 
 // The newest tile that somebody waits for.
@@ -200,7 +212,7 @@ self.onmessage = async ({ data: { id, op, x, y, zoom, ...job } }) => {
       return self.postMessage({ id, op, x, y, ...await trees({ x, y, ...job }, sheet, sheet.share > .9) })
     }
     const source = photoSource(latOf(y + .5), lonOf(x + .5)), american = source?.id === 'us'
-    const picture = zoom < 18 ? await sheetOf(x, y, zoom) : american ? await archive(x, y, job.land) : await survey(source, x, y, source ? zoom : ZOOM), { size, share, drives, walks, bays } = picture
+    const picture = zoom < 18 ? await sheetOf(x, y, zoom) : american ? await archive(x, y, job.land) : await survey(source, x, y, source ? zoom : ZOOM), { size, share, drives, walks, bays, crowns } = picture
     // Trees are read from the coarse one as it came.
     const pixels = zoom < 18 ? picture.pixels.slice() : picture.pixels
     if (zoom < 18 && american && share > .9) grade({ width: size, height: size, data: pixels }, [2, 1, 0])
@@ -215,7 +227,7 @@ self.onmessage = async ({ data: { id, op, x, y, zoom, ...job } }) => {
       lawn = layLawns({ size, pixels }, { ...job.land, deep }, claimed({ x, y, wide, deep }))
       console.log(`Lawns of ${x}/${y} in ${Math.round(performance.now() - began)} ms.`)
     }
-    self.postMessage({ id, op, x, y, zoom, size, share, pixels, drives, walks, bays, lawn })
+    self.postMessage({ id, op, x, y, zoom, size, share, pixels, drives, walks, bays, crowns, lawn })
   } catch (error) {
     self.postMessage({ id, op, x, y, zoom, error: error.message })
   }

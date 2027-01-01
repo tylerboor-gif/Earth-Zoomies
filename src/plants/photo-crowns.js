@@ -64,13 +64,16 @@ function sums(source, size) {
 /**
  * data: RGBA, size: pixels on a side, scale: metres in a pixel.
  * Returns crowns as { x, y, radius, light, warm } with x and y in pixels, and leavesAt(x, y) from 0 to 1.
+ * known: for a fine picture whose leaves were told apart by infrared: { leaves, dark, radii }, where dark is the tone that a tree's shady side has at most.
  */
-export function findCrowns(data, size, scale) {
-  const leaves = new Float32Array(size * size)
-  for (let i = 0; i < leaves.length; i++) if (data[i * 4 + 3]) leaves[i] = leafiness(data[i * 4], data[i * 4 + 1], data[i * 4 + 2])
-  // A lawn can be as dark as a crown, but never as rough.
-  const rough = roughness(data, leaves, size)
-  for (let i = 0; i < leaves.length; i++) leaves[i] *= smooth(1.4, 3.6, rough[i])
+export function findCrowns(data, size, scale, known) {
+  const leaves = known?.leaves ?? new Float32Array(size * size), sizes = known?.radii ?? RADII
+  if (!known) {
+    for (let i = 0; i < leaves.length; i++) if (data[i * 4 + 3]) leaves[i] = leafiness(data[i * 4], data[i * 4 + 1], data[i * 4 + 2])
+    // A lawn can be as dark as a crown, but never as rough.
+    const rough = roughness(data, leaves, size)
+    for (let i = 0; i < leaves.length; i++) leaves[i] *= smooth(1.4, 3.6, rough[i])
+  }
   const total = sums(leaves, size), row = size + 1
   // Crops are as green and as rough as trees, but a tree is dark on its shady side, against what the grass of this picture is like.
   const tone = new Float32Array(size * size), greens = new Uint32Array(256)
@@ -82,7 +85,7 @@ export function findCrowns(data, size, scale) {
   }
   let usual = 0
   for (let seen = 0; usual < 255 && seen < many * .7;) seen += greens[usual++]
-  const dark = clamp(usual * .72, 78, 112)
+  const dark = known?.dark ?? clamp(usual * .72, 78, 112)
   const shady = (cx, cy, radius) => {
     const reach = Math.max(2, Math.round(radius * 1.3)), around = []
     for (let y = Math.max(0, cy - reach); y <= Math.min(size - 1, cy + reach); y++) for (let x = Math.max(0, cx - reach); x <= Math.min(size - 1, cx + reach); x++) around.push(tone[y * size + x])
@@ -97,7 +100,7 @@ export function findCrowns(data, size, scale) {
   }
   const score = new Float32Array(size * size), widest = new Uint8Array(size * size)
   // A square as large as a circle has .89 of its radius for half a side.
-  const halves = RADII.map(radius => radius * .886 / scale)
+  const halves = sizes.map(radius => radius * .886 / scale)
   const edge = Math.ceil(halves.at(-1) * 1.7) + 1
   for (let y = edge; y < size - edge; y++) {
     for (let x = edge; x < size - edge; x++) {
@@ -130,9 +133,9 @@ export function findCrowns(data, size, scale) {
   }
   peaks.sort((a, b) => score[b] - score[a])
   const crowns = [], cell = 8, columns = Math.ceil(size / cell), grid = new Map()
-  const reach = Math.ceil(RADII.at(-1) * 1.8 / scale / cell)
+  const reach = Math.ceil(sizes.at(-1) * 1.8 / scale / cell)
   for (const at of peaks) {
-    const x = at % size, y = Math.floor(at / size), radius = RADII[widest[at]] / scale
+    const x = at % size, y = Math.floor(at / size), radius = sizes[widest[at]] / scale
     const cx = Math.floor(x / cell), cy = Math.floor(y / cell)
     let free = true
     for (let j = -reach; free && j <= reach; j++) {
