@@ -17,7 +17,7 @@ HOME = "/ZoomiesShowcase/Materials"
 MODELS = "/ZoomiesShowcase/Models"
 PLUGIN = Path(__file__).resolve().parents[2]
 PLACE = PLUGIN / "Content" / "Place"
-MAKER = 9  # one more when what is made from the same files changes
+MAKER = 10  # one more when what is made from the same files changes
 MADE = PLUGIN / "Content" / "Models"
 WORDS = {"Small": "grass", "Trees": "tree", "Ground": "ground", "Homes": "house"}
 
@@ -204,10 +204,14 @@ float3 Bark = float3(0.054f, 0.039f, 0.027f) * (0.45f + 1.3f * Bit.Rough(float2(
 float3 Litter = lerp(float3(0.095f, 0.062f, 0.034f), float3(0.050f, 0.060f, 0.022f), saturate(Some * 1.6f - 0.4f)) * (0.5f + 1.0f * Small);
 float Edge = (Small - 0.5f) * 0.35f;
 float3 Mask = smoothstep(0.38f, 0.62f, Kind + Edge);
+float Crop = min(Mask.r, Mask.g); // long grass and bark at once stands for a crop, in rows
+Mask.rg -= Crop;
+float3 Leaf = lerp(float3(0.026f, 0.056f, 0.012f), float3(0.070f, 0.122f, 0.028f), saturate(0.5f + (Light - 1.0f) * 1.25f)) * (0.84f + 0.32f * Some) * lerp(1.0f, 0.45f + 1.1f * Small, 0.7f * Mid);
 float3 Base = lerp(Lawn, Long, Mask.g);
 Base = lerp(Base, Litter, Mask.b);
 Base = lerp(Base, Bark, Mask.r);
-Base = lerp(Base, Earth, saturate((Light - 1.25f) * 2.5f) * 0.5f * (1.0f - Mask.r) * (1.0f - Mask.b));
+Base = lerp(Base, Earth, saturate((Light - 1.25f) * 2.5f) * 0.5f * (1.0f - Mask.r) * (1.0f - Mask.b) * (1.0f - Crop) * (1.0f - Mask.g));
+Base = lerp(Base, Leaf, Crop);
 Normal = normalize(float3((Form.xy * 2.0f - 1.0f) * lerp(0.35f, 1.0f, Mask.r) * Mid, 1.0f));
 Roughness = 0.95f;
 Occlusion = lerp(1.0f, 0.70f + 0.5f * Small, 0.6f * Fine);
@@ -237,9 +241,11 @@ else if (Which < 5.5f) { Dark = lerp(Dark, float3(0.040f, 0.014f, 0.018f), step(
 else if (Which < 6.5f) { Dark = lerp(float3(0.017f, 0.040f, 0.018f), float3(0.030f, 0.050f, 0.042f), step(0.65f, Red)); Pale = lerp(float3(0.045f, 0.085f, 0.032f), float3(0.095f, 0.135f, 0.115f), step(0.65f, Red)); }
 else if (Which < 7.5f) { Dark = float3(0.026f, 0.050f, 0.020f); Pale = float3(0.070f, 0.110f, 0.042f); }
 else if (Which < 9.5f) { Dark = float3(0.020f, 0.046f, 0.012f); Pale = float3(0.060f, 0.115f, 0.026f); }
+else if (Which > 11.5f && Which < 12.5f) { Dark = float3(0.034f, 0.011f, 0.016f); Pale = float3(0.098f, 0.032f, 0.036f); }
+else if (Which > 12.5f) { Dark = float3(0.026f, 0.066f, 0.020f); Pale = float3(0.090f, 0.165f, 0.050f); }
 float Turn = frac(Red * 7.7f) - 0.5f;
 float3 Base = lerp(Dark, Pale, saturate(Tint.r * 0.55f + Tint.g * Tint.g * 0.5f)) * clamp(Tone, 0.5f, 1.5f);
-Base *= float3(1.0f + 0.28f * Turn, 1.0f, 1.0f - 0.2f * Turn);
+Base *= float3(1.0f + 0.5f * Turn, 1.0f + 0.06f * Turn, 1.0f - 0.45f * Turn);
 Base *= float3(0.84f, 0.95f, 1.12f);
 // Up close a leaf has a rib, veins that leave it at a slant, a fine net between them, and a few marks of the summer.
 float Broad = 1.0f - step(5.5f, Which) * step(Which, 6.5f), Pixel = max(fwidth(UV.x), fwidth(UV.y)), Clear = (1.0f - smoothstep(0.015f, 0.10f, Pixel)) * Broad;
@@ -613,9 +619,26 @@ def tidy():
             (one / "whole.txt").unlink(missing_ok=True)
 
 
+def settle(folder):
+    """Unreal still works on the models in the background, mostly on what their shade needs. Waits for it and notes how far everything is done."""
+    unreal.ZoomiesMaking.finish_all()
+    (MADE / folder / "settled.txt").write_text("All models older than this file are finished.")
+
+
+def forget_unfinished(folder):
+    """A run that was cut short leaves models that look finished but aren't: the game would finish them while he flies, for minutes."""
+    note = MADE / folder / "settled.txt"
+    settled = note.stat().st_mtime if note.exists() else 0
+    for one in (MADE / folder).glob("*.sum"):
+        if one.stat().st_mtime > settled:
+            one.unlink()
+
+
 def models(folder, where, *names):
     """A few at a time. Those that are made already stay."""
     at_once = 24
+    if not whole(folder):
+        forget_unfinished(folder)
     for name in names:
         file = str(PLACE / folder / f"{name}.zsm")
         count = unreal.ZoomiesShowcaseMaker.count_models(file)
@@ -628,8 +651,10 @@ def models(folder, where, *names):
             if trouble:
                 raise RuntimeError(trouble)
             unreal.SystemLibrary.collect_garbage()
-    # Unreal still works on them in the background. With the next piece on top, that would take more memory than a Mac has.
-    unreal.ZoomiesMaking.finish_all()
+            if (first // at_once) % 5 == 4:
+                settle(folder)
+    # With the next piece on top, the work in the background would take more memory than a Mac has.
+    settle(folder)
     (MADE / folder / "whole.txt").write_text(state(folder))
 
 

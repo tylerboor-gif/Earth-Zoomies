@@ -11,7 +11,7 @@ def ground(p):
     """how high the finished ground is at places in metres east and north"""
     global _G
     if _G is None: f=np.load(O+'fields.npz'); z=np.load(O+'soil.npy'); c=f['conc']; z[c]=f['zc'][c]; _G=z
-    n=len(_G); return _G[np.clip(((512-p[:,1])*n/1024).astype(int),0,n-1),np.clip(((p[:,0]+512)*n/1024).astype(int),0,n-1)]
+    n=len(_G); return _G[np.clip(((EXT-p[:,1])*n/(2*EXT)).astype(int),0,n-1),np.clip(((p[:,0]+EXT)*n/(2*EXT)).astype(int),0,n-1)]
 def level(h,w,x=None):
     """the ground in front of a wall, or of one spot on it. A house on a slope has its lowest floor open on one side and under the ground on the other"""
     fr=Frame(w); x0,_,x1,_=fr.poly(w['poly']).bounds; xs=np.linspace(x0+.2,x1-.2,7) if x is None else np.array([x-.8,x,x+.8]); return float(np.median(ground(h.world(fr.p(xs,h.base,.9))[...,:2])))

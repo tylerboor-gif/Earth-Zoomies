@@ -24,7 +24,7 @@ def big(a):
     except Exception as e:
         import traceback; return i,[r],traceback.format_exc()[-300:]
 if __name__=='__main__':
-    R=pickle.load(open(O+'blocks.pkl','rb')); b=gpd.read_parquet(O+'foot.parquet'); g=[p if p.geom_type=='Polygon' else max(p.geoms,key=lambda q:q.area) for p in b.geometry]; J=[(i,g[i],r) for i,r in R.items() if isinstance(r,dict) and i<723 and r['area']>900 and (r['ok']<.88)]; J.sort(key=lambda a:-a[1].area); print(len(J)); R={i:r for i,r in R.items() if i<2000}; k=2000
+    R=pickle.load(open(O+'blocks.pkl','rb')); b=gpd.read_parquet(O+'foot.parquet'); g=[p if p.geom_type=='Polygon' else max(p.geoms,key=lambda q:q.area) for p in b.geometry]; J=[(i,g[i],r) for i,r in R.items() if isinstance(r,dict) and i<len(g) and r['area']>900 and (r['ok']<.88)]; J.sort(key=lambda a:-a[1].area); print(len(J)); R={i:r for i,r in R.items() if i<200000}; k=200000
     with mp.Pool(3,init) as P:
         for i,o,m in P.imap_unordered(big,J):
             R[i]=o[0]; print(i,m)

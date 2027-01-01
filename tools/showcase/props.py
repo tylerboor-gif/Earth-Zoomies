@@ -48,6 +48,55 @@ def trampoline():
     P=np.r_[[[0,0,.83]],np.c_[R*np.cos(a),R*np.sin(a),0*a+.85]]; i=np.arange(32); m.add('paint','detail',P,[0,0,1],P[:,:2],k,np.c_[0*i,i+1,i+2]); 
     for j in range(8): c,s=np.cos(j*np.pi/4),np.sin(j*np.pi/4); m.tube('metal','detail',[R*c,R*s,-.05],[R*c,R*s,.85],.03,[.6,.6,.6,1],6,False); m.tube('metal','detail',[(R+.05)*c,(R+.05)*s,.85],[(R+.05)*c,(R+.05)*s,2.65],.025,k,6)
     return m.done()
+def bale():
+    """hay, rolled: a metre and a half high"""
+    r=np.random.default_rng(4); m=Mesh(); R,W=.74,.62; n=40; a=np.linspace(0,2*np.pi,n+1); P=np.c_[np.cos(a)*R,np.sin(a)*R+R-.05]; c=lambda t,h=.5:[t,1.,h,.02]
+    for i in range(n): m.quad('grass','detail',[[P[i,0],-W,P[i,1]],[P[i+1,0],-W,P[i+1,1]],[P[i+1,0],W,P[i+1,1]],[P[i,0],W,P[i,1]]][::-1],c(r.uniform(.42,.6)))
+    for s in (-1,1):
+        for k in range(9):      # the roll shows as rings at both ends
+            r0,r1=R*k/9,R*(k+1)/9
+            for i in range(n): q=[[np.cos(a[i])*r0,s*(W-.012*(k%2)),np.sin(a[i])*r0+R-.05],[np.cos(a[i])*r1,s*(W-.012*(k%2)),np.sin(a[i])*r1+R-.05],[np.cos(a[i+1])*r1,s*(W-.012*(k%2)),np.sin(a[i+1])*r1+R-.05],[np.cos(a[i+1])*r0,s*(W-.012*(k%2)),np.sin(a[i+1])*r0+R-.05]]; m.quad('grass','detail',q if s<0 else q[::-1],c(.36+.2*(k%2)+r.uniform(-.04,.04)))
+    for _ in range(5200):       # loose straws along the roll
+        t=r.uniform(0,2*np.pi); y=r.uniform(-W,W); l=r.uniform(.06,.22); o=np.array([np.cos(t),0,np.sin(t)]); d=np.array([-np.sin(t),r.normal(0,.35),np.cos(t)]); d/=np.linalg.norm(d); e=np.cross(o,d)*r.uniform(.003,.006); p=o*(R+.004)+[0,y,R-.05]; q=p+d*l+o*r.uniform(0,.035); V=np.array([p-e,p+e,q]); m.add('grass','detail',V,o,V[:,:2],c(r.uniform(.45,1.)),[[0,1,2]])
+    return m.done()
+def semi():
+    """an American truck with its trailer, x to the nose, y left. The cab wears the paint that each copy brings"""
+    m=Mesh(); W=np.array([.93,.93,.92,1.]); D=[.06,.06,.065,1.]; K=[.16,.16,.17,1.]; CH=[.78,.78,.80,1.]; P0=[1.,1.,1.,1.]
+    def skin(slot,S,c,end=(True,True)):
+        """a hull through cross sections: x, half width, bottom, top, how far the upper corners are cut"""
+        R=[np.array([[x,-w,z0],[x,-w,z1-k],[x,-w+k,z1],[x,w-k,z1],[x,w,z1-k],[x,w,z0]]) for x,w,z0,z1,k in S]
+        for A,B in zip(R,R[1:]):
+            for i in range(5): m.quad(slot,'detail',[A[i],A[i+1],B[i+1],B[i]],c)
+        for r,on,turn in ((R[0],end[0],False),(R[-1],end[1],True)):
+            if on: f=[r[0],r[5],r[4],r[3],r[2],r[1]]; f=f[::-1] if turn else f; V=np.array(f); m.add(slot,'detail',V,[1. if turn else -1.,0,0],V[:,1:],c,[[0,i,i+1] for i in range(1,5)])
+    def wheel(x,y,out,wide=.28):
+        a=np.array([x,y-wide/2,.51]); b=np.array([x,y+wide/2,.51]); m.tube('metal','detail',a,b,.51,D,20); m.tube('metal','detail',b,a,.51,D,20); s=1 if out>0 else -1; e=np.array([x,y+s*(wide/2+.004),.51]); m.tube('metal','detail',e-[0,s*.02,0],e+[0,s*.012,0],.30,CH,16); m.tube('metal','detail',e,e+[0,s*.10,0],.11,CH,10)
+    # the box: 16.2 m, rails along its edges, two doors, low skirts
+    x0,x1=-10.9,5.3; bx(m,'paint',x0,-1.28,1.18,x1,1.28,4.08,W)
+    for y in (-1.285,1.285):
+        bx(m,'metal',x0,y-.012,1.10,x1,y+.012,1.26,CH); bx(m,'metal',x0,y-.012,4.0,x1,y+.012,4.10,CH)
+        for x in np.arange(x0+.6,x1,.61): bx(m,'paint',x-.02,y-.008,1.27,x+.02,y+.008,4.0,W*[.9,.9,.9,1])
+        bx(m,'paint',-5.6,y*.97-.01,.42,3.2,y*.97+.01,1.12,W)
+        for x in np.arange(x0+.5,x1,2.6): bx(m,'paint',x,y-.016,1.14,x+.55,y+.016,1.19,[.75,.08,.06,1])
+    for y in (-1.,-.45,.45,1.): bx(m,'metal',x0-.05,y-.02,1.25,x0-.01,y+.02,4.0,CH)
+    bx(m,'metal',x0-.02,-.012,1.2,x0-.008,.012,4.05,D); bx(m,'metal',x0,-1.2,.50,x0+.1,1.2,.62,W)
+    for y in (-1.08,1.08): bx(m,'paint',x0-.03,y-.14,1.02,x0-.005,y+.14,1.12,[.7,.04,.03,1])
+    bx(m,'metal',x0,-.55,.85,x1+.2,.55,1.12,K); bx(m,'metal',2.6,-.9,.28,2.75,-.75,1.1,K); bx(m,'metal',2.6,.75,.28,2.75,.9,1.1,K)
+    # the tractor
+    bx(m,'metal',3.2,-.48,.72,10.0,.48,.98,K); skin('carpaint',[(5.75,1.22,.95,3.72,.16),(7.05,1.22,.95,3.80,.16),(7.55,1.20,.95,3.35,.16),(8.15,1.16,.95,2.35,.10)],P0); skin('carpaint',[(8.15,1.02,.95,2.12,.20),(9.3,.95,.95,1.96,.24),(10.05,.80,.95,1.78,.26)],P0)
+    g=.012; A=np.array([[7.60,-1.02,3.22],[7.60,1.02,3.22],[8.16,1.02,2.38],[8.16,-1.02,2.38]])+[g,0,g]; m.quad('carglass','glass',[A[0],A[3],A[2],A[1]],[0,0,0,1.])
+    for s in (-1,1):
+        y=s*(1.2+.016); q=[[6.95,y,2.2],[7.95,y*.975,2.2],[7.55,y*.99,3.05],[6.95,y,3.1]]; m.quad('carglass','glass',q if s<0 else q[::-1],[0,0,0,1.]); bx(m,'metal',7.9,s*1.42-.09,2.1,8.02,s*1.42+.09,2.85,D); bx(m,'metal',7.93,min(s*1.15,s*1.4),2.45,7.97,max(s*1.15,s*1.4),2.5,D)
+        m.tube('metal','detail',[5.62,s*1.05,1.],[5.62,s*1.05,3.95],.075,CH,10); m.tube('metal','detail',[5.0,s*.95,.72],[7.6,s*.95,.72],.31,CH,16); m.tube('metal','detail',[7.6,s*.95,.72],[5.0,s*.95,.72],.31,CH,16)
+        skin('carpaint',[(8.35,.0,.9,.95,.0),(8.36,.20,.72,1.18,.08),(9.0,.22,1.05,1.32,.10),(9.75,.20,.72,1.16,.08)],P0) if False else None
+        bx(m,'carpaint',8.35,min(s*.84,s*1.22),1.04,9.72,max(s*.84,s*1.22),1.22,P0); bx(m,'paint',9.80,min(s*.62,s*.98),1.0,9.98,max(s*.62,s*.98),1.24,[.95,.95,.9,1])
+        for x in (-9.9,-8.65,3.75,5.05):
+            for o in (.84,1.14): wheel(x,s*o,s)
+        wheel(9.05,s*1.03,s,.30)
+    bx(m,'metal',9.95,-1.2,.42,10.25,1.2,.86,CH); bx(m,'metal',10.03,-.55,.95,10.10,.55,1.68,CH)
+    for z in np.arange(1.,1.65,.09): bx(m,'metal',10.09,-.52,z,10.12,.52,z+.03,D)
+    for y in (-.7,-.35,0,.35,.7): bx(m,'paint',7.2,y-.05,3.80,7.3,y+.05,3.86,[.9,.45,.05,1])
+    return m.done()
 def mulch():
     """the ring of bark chips around a planted tree"""
     r=np.random.default_rng(4); m=Mesh(); R=.78; k=26; f=lambda q:.075*np.clip(1-q**3,0,1)-.02*np.exp(-(q/.22)**2)-.03*(q>=1); V=[];C=[]
@@ -57,4 +106,4 @@ def mulch():
     n=1500; q=np.sqrt(r.random(n))*1.04; t=r.random(n)*2*np.pi; P=np.c_[R*q*np.cos(t),R*q*np.sin(t),f(np.minimum(q,.99))+.008+r.random(n)*.012]; a=r.random(n)*2*np.pi; l=r.uniform(.02,.055,n)[:,None]; b=r.uniform(.006,.014,n)[:,None]; d=np.c_[np.cos(a),np.sin(a),r.normal(0,.28,n)]; s=np.c_[-np.sin(a),np.cos(a),r.normal(0,.35,n)]
     V=np.stack([P-d*l-s*b,P+d*l-s*b,P+d*l*.85+s*b,P-d*l*.9+s*b],1).reshape(-1,3); N=np.cross(d,s); N/=np.linalg.norm(N,axis=1)[:,None]; c=np.array([.27,.175,.115])*r.uniform(.5,1.45,n)[:,None]*np.c_[np.ones(n),r.uniform(.9,1.08,n),r.uniform(.85,1.1,n)]; i=np.arange(n)*4
     m.add('wood','detail',V,np.repeat(N,4,0),V[:,:2]*3,np.repeat(np.c_[np.clip(c,0,1),r.random(n)],4,0),np.r_[np.c_[i,i+1,i+2],np.c_[i,i+2,i+3]]); return m.done()
-ALL=dict(Mulch=(mulch,('nanite',)),FencePrivacy=(privacy,('nanite','solid')),FenceGrey=(lambda:privacy(3,col=(.53,.495,.445)),('nanite','solid')),FenceRails=(rails,('nanite','solid')),FencePickets=(pickets,('nanite','solid')),Mailbox=(mailbox,('nanite','solid')),StreetLamp=(lamp,('nanite','solid')),Cooler=(cooler,('nanite','solid')),RoofVent=(vent,('nanite','nofield')),RoofPipe=(pipe,('nanite','nofield')),Trampoline=(trampoline,('nanite','solid')))
+ALL=dict(Mulch=(mulch,('nanite',)),HayBale=(bale,('nanite','solid')),Car_semi=(semi,('nanite','solid')),FencePrivacy=(privacy,('nanite','solid')),FenceGrey=(lambda:privacy(3,col=(.53,.495,.445)),('nanite','solid')),FenceRails=(rails,('nanite','solid')),FencePickets=(pickets,('nanite','solid')),Mailbox=(mailbox,('nanite','solid')),StreetLamp=(lamp,('nanite','solid')),Cooler=(cooler,('nanite','solid')),RoofVent=(vent,('nanite','nofield')),RoofPipe=(pipe,('nanite','nofield')),Trampoline=(trampoline,('nanite','solid')))

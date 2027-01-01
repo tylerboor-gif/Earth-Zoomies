@@ -23,9 +23,6 @@ namespace
 	const int32 PatchReach = 7;      // patches drawn on each side of the player's own
 	const int32 SowPerFrame = 3;
 
-	// For the robot player: 0 while the area is being put up.
-	TAutoConsoleVariable<int32> Ready(TEXT("zoomies.TestAreaReady"), 1, TEXT("0 while the test area is still being put up"));
-
 	/** Wind only close to the eye, and the shadows of what moves stay as they are: drawing them again each frame would cost more than the wind. */
 	void Sway(UStaticMeshComponent& Component, int32 Reach)
 	{
@@ -33,8 +30,28 @@ namespace
 		Component.ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Rigid;
 	}
 
-	/** Homes and ground belong to one piece of land. Trees, cars and small things stand in every one. */
-	FString PathOf(const FString& Model, const FString& Piece = TEXT("Shared")) { return FString::Printf(TEXT("%s/%s/%s.%s"), Folder, *Piece, *Model, *Model); }
+	/** All pieces together get this many seconds of a frame. */
+	const double PerFrame = 0.004;
+}
+
+// Buildings, ground and ponds belong to one piece. Trees, cars and everything small are the same models everywhere.
+FString AShowcaseArea::PathOf(const FString& Model, bool bOwn) const
+{
+	return FString::Printf(TEXT("%s/%s/%s.%s"), Folder, bOwn ? *Piece : TEXT("Shared"), *Model, *Model);
+}
+
+FString AShowcaseArea::PathOf(int32 Index) const
+{
+	using EKind = FShowcaseLayout::EKind;
+	const FShowcaseLayout::FGroup& Group = Layout->Groups[Index];
+	return PathOf(Group.Model, Group.Kind == EKind::Ground || Group.Kind == EKind::House || Group.Kind == EKind::Water);
+}
+
+bool AShowcaseArea::FromKey(uint64 Key, int32& Group, int32& Copy) const
+{
+	Group = int32((Key >> 24) & 0xffff) - 1;
+	Copy = int32(Key & 0xffffff) - 1;
+	return (Key >> 40) == ((uint64(0x5a) << 16) | Number) && Copies.IsValidIndex(Group) && Copies[Group].IsValid() && Layout->Groups[Group].Copies.IsValidIndex(Copy);
 }
 
 AShowcaseArea::AShowcaseArea()
@@ -45,12 +62,36 @@ AShowcaseArea::AShowcaseArea()
 	CreateDefaultSubobject<UZoomiesBreakableComponent>(TEXT("Breakable"));
 }
 
-void AShowcaseArea::Begin(TSharedRef<const FShowcaseLayout> InLayout, const FString& InFolder)
+void AShowcaseArea::Begin(TSharedRef<const FShowcaseLayout> InHead, const FString& InFiles, const FString& InPiece)
 {
-	Layout = InLayout;
-	Piece = FPaths::GetCleanFilename(InFolder);
-	Homes = InFolder / TEXT("Homes.zsm");
+	Layout = InHead;
+	Files = InFiles;
+	Piece = InPiece;
+	TArray<FString> Steps;
+	Piece.ParseIntoArray(Steps, TEXT("_"));
+	if (Steps.Num() == 3) Number = uint16(((FCString::Atoi(*Steps[1]) + 128) & 255) << 8 | ((FCString::Atoi(*Steps[2]) + 128) & 255));
 	Place();
+	// The lawn map alone is 28 MB: read it beside the game.
+	Async(EAsyncExecution::Thread, [Self = TWeakObjectPtr<AShowcaseArea>(this), File = Files / TEXT("layout.bin")]
+	{
+		const TSharedRef<FShowcaseLayout> Read = MakeShared<FShowcaseLayout>();
+		const bool bGood = Read->Load(File);
+		AsyncTask(ENamedThreads::GameThread, [Self, Read, bGood, File]
+		{
+			if (!bGood) UE_LOG(LogShowcase, Warning, TEXT("Can't read %s"), *File);
+			if (AShowcaseArea* const Area = Self.Get(); Area && !Area->bLeaving) Area->LoadModels(bGood ? TSharedPtr<const FShowcaseLayout>(Read) : nullptr);
+		});
+	});
+}
+
+void AShowcaseArea::LoadModels(TSharedPtr<const FShowcaseLayout> Whole)
+{
+	if (!Whole)
+	{
+		bReady = true; // nothing will stand here, but nobody waits for it either
+		return;
+	}
+	Layout = Whole;
 	Copies.SetNum(Layout->Groups.Num());
 	HouseParts.SetNum(Layout->Houses.Num());
 	for (int32 I = 0; I < Layout->Houses.Num(); I++)
@@ -60,7 +101,6 @@ void AShowcaseArea::Begin(TSharedRef<const FShowcaseLayout> InLayout, const FStr
 	}
 	Waiting.SetNum(Layout->Groups.Num());
 	for (int32 I = 0; I < Waiting.Num(); I++) Waiting[I] = I;
-	Ready->Set(0);
 	if (UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this))
 	{
 		Events->OnCrater.AddUObject(this, &AShowcaseArea::Flatten);
@@ -68,16 +108,9 @@ void AShowcaseArea::Begin(TSharedRef<const FShowcaseLayout> InLayout, const FStr
 	}
 	TSet<FSoftObjectPath> Paths;
 	for (int32 I = 0; I < Layout->Groups.Num(); I++) Paths.Add(FSoftObjectPath(PathOf(I)));
-	for (const TCHAR* const Blades : { TEXT("Lawn"), TEXT("Rough") }) Paths.Add(FSoftObjectPath(::PathOf(Blades)));
+	for (const TCHAR* const Blades : { TEXT("Lawn"), TEXT("Rough") }) Paths.Add(FSoftObjectPath(PathOf(Blades, false)));
 	Loading = UAssetManager::GetStreamableManager().RequestAsyncLoad(Paths.Array(), FStreamableDelegate(), FStreamableManager::AsyncLoadHighPriority);
-	UE_LOG(LogShowcase, Display, TEXT("Loading %d models for %d groups and %d buildings."), Paths.Num(), Layout->Groups.Num(), Layout->Houses.Num());
-}
-
-FString AShowcaseArea::PathOf(int32 Index) const
-{
-	using EKind = FShowcaseLayout::EKind;
-	const FShowcaseLayout::FGroup& Group = Layout->Groups[Index];
-	return ::PathOf(Group.Model, Group.Kind == EKind::House || Group.Kind == EKind::Ground || Group.Kind == EKind::Water ? Piece : TEXT("Shared"));
+	UE_LOG(LogShowcase, Display, TEXT("%s: loading %d models for %d groups and %d buildings."), *Piece, Paths.Num(), Layout->Groups.Num(), Layout->Houses.Num());
 }
 
 void AShowcaseArea::Place()
@@ -95,11 +128,25 @@ float AShowcaseArea::GetProgress() const
 void AShowcaseArea::Tick(float Seconds)
 {
 	Super::Tick(Seconds);
-	if (!Layout) return;
+	// Shared by the pieces, as two may be at work in the same frame.
+	static uint64 Frame = 0;
+	static double Until = 0.0;
+	if (Frame != GFrameCounter)
+	{
+		Frame = GFrameCounter;
+		Until = FPlatformTime::Seconds() + PerFrame;
+	}
+	if (bLeaving)
+	{
+		FZoomiesWork Work(TEXT("test area: taking models down"));
+		TArray<TObjectPtr<USceneComponent>> Parts = RootComponent->GetAttachChildren();
+		while (!Parts.IsEmpty() && FPlatformTime::Seconds() < Until) Parts.Pop()->DestroyComponent();
+		if (Parts.IsEmpty()) Destroy();
+		return;
+	}
 	if (!bReady)
 	{
-		if (Loading && !Loading->HasLoadCompleted()) return;
-		const double Until = FPlatformTime::Seconds() + 0.004;
+		if (!Loading || !Loading->HasLoadCompleted()) return;
 		FZoomiesWork Work(TEXT("test area: putting models up"));
 		// In their order, ground first, but nothing waits for a model that Unreal is still working on.
 		int32 Left = 0;
@@ -115,16 +162,15 @@ void AShowcaseArea::Tick(float Seconds)
 			if (Told <= 0.0f)
 			{
 				Told = 10.0f;
-				UE_LOG(LogShowcase, Display, TEXT("%d of %d groups stand."), Layout->Groups.Num() - Left, Layout->Groups.Num());
+				UE_LOG(LogShowcase, Display, TEXT("%s: %d of %d groups stand."), *Piece, Layout->Groups.Num() - Left, Layout->Groups.Num());
 			}
 			return;
 		}
 		bReady = true;
-		Ready->Set(1);
-		TArray<uint64> Keys;
+			TArray<uint64> Keys;
 		HouseByKey.GetKeys(Keys);
 		if (UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this)) Events->TargetsLoaded(this, Keys);
-		UE_LOG(LogShowcase, Display, TEXT("The test area stands."));
+		UE_LOG(LogShowcase, Display, TEXT("%s stands."), *Piece);
 	}
 	Grow();
 }
@@ -147,7 +193,7 @@ void AShowcaseArea::Stand(int32 Index)
 	UStaticMesh* const Mesh = Cast<UStaticMesh>(FSoftObjectPath(PathOf(Index)).ResolveObject());
 	if (!Mesh)
 	{
-		UE_LOG(LogShowcase, Warning, TEXT("Missing: %s"), *Group.Model);
+		UE_LOG(LogShowcase, Warning, TEXT("Missing: %s"), *PathOf(Index));
 		return;
 	}
 	Kept.AddUnique(Mesh);
@@ -296,7 +342,7 @@ void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
 		}
 		if (!Blades)
 		{
-			UStaticMesh* const Mesh = Cast<UStaticMesh>(FSoftObjectPath(::PathOf(Names[Set])).ResolveObject());
+			UStaticMesh* const Mesh = Cast<UStaticMesh>(FSoftObjectPath(PathOf(Names[Set], false)).ResolveObject());
 			if (!Mesh) return;
 			Kept.AddUnique(Mesh);
 			Blades = NewObject<UInstancedStaticMeshComponent>(this);
@@ -320,10 +366,22 @@ void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
 	}
 }
 
+void AShowcaseArea::Leave()
+{
+	Forget();
+	bLeaving = true;
+}
+
 void AShowcaseArea::EndPlay(const EEndPlayReason::Type Reason)
 {
+	Forget();
+	Super::EndPlay(Reason);
+}
+
+void AShowcaseArea::Forget()
+{
+	if (bLeaving) return;
 	if (Loading) Loading->CancelHandle();
-	Ready->Set(1);
 	TArray<uint64> Keys;
 	HouseByKey.GetKeys(Keys);
 	if (UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this); Events)
@@ -332,7 +390,6 @@ void AShowcaseArea::EndPlay(const EEndPlayReason::Type Reason)
 		Events->OnAskGrass.RemoveAll(this);
 		if (bReady) Events->TargetsUnloaded(Keys);
 	}
-	Super::EndPlay(Reason);
 }
 
 bool AShowcaseArea::FindTarget(const FHitResult& Hit, FZoomiesTarget& Out)
@@ -353,8 +410,8 @@ bool AShowcaseArea::FindTarget(uint64 Key, FZoomiesTarget& Out)
 		Out.Transform = HouseParts[*House]->GetComponentTransform();
 		return true;
 	}
-	const int32 Group = int32((Key >> 24) & 0xffffff) - 1, Copy = int32(Key & 0xffffff) - 1;
-	if (!Copies.IsValidIndex(Group) || !Copies[Group].IsValid() || !Layout->Groups[Group].Copies.IsValidIndex(Copy)) return false;
+	int32 Group, Copy;
+	if (!FromKey(Key, Group, Copy)) return false;
 	const EKind Kind = Layout->Groups[Group].Kind;
 	if (Kind != EKind::Tree && Kind != EKind::Car) return false;
 	Out.Kind = Kind == EKind::Tree ? EZoomiesKind::Tree : EZoomiesKind::Car;
@@ -374,7 +431,7 @@ FZoomiesBuildingPtr AShowcaseArea::GetBuilding(uint64 Key)
 	TMap<FString, TWeakObjectPtr<UMaterialInterface>> Wear;
 	const UStaticMeshComponent* const Part = HouseParts[*Index].Get();
 	for (const FName& Slot : Part->GetMaterialSlotNames()) Wear.Add(Slot.ToString(), Part->GetMaterialByName(Slot));
-	Async(EAsyncExecution::ThreadPool, [Self = TWeakObjectPtr<AShowcaseArea>(this), Key, Index = *Index, File = Homes, Wear = MoveTemp(Wear), Layout = Layout]
+	Async(EAsyncExecution::ThreadPool, [Self = TWeakObjectPtr<AShowcaseArea>(this), Key, Index = *Index, File = Files / TEXT("Homes.zsm"), Wear = MoveTemp(Wear), Layout = Layout]
 	{
 		FShowcaseFile From(File);
 		FShowcaseModel Model;
@@ -429,8 +486,8 @@ void AShowcaseArea::SetTargetHidden(uint64 Key, bool bHide)
 		}
 		return;
 	}
-	const int32 Group = int32((Key >> 24) & 0xffffff) - 1, Copy = int32(Key & 0xffffff) - 1;
-	if (!Copies.IsValidIndex(Group) || !Copies[Group].IsValid() || !Layout->Groups[Group].Copies.IsValidIndex(Copy)) return;
+	int32 Group, Copy;
+	if (!FromKey(Key, Group, Copy)) return;
 	FTransform At(Layout->Groups[Group].Copies[Copy]);
 	// Out of sight below the ground. Taking it away would give the others new numbers.
 	if (bHide) At.AddToTranslation(FVector(0.0, 0.0, -20000.0));

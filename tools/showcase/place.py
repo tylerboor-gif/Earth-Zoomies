@@ -1,24 +1,34 @@
 # Where the copies stand: trees and shrubs, fences, mailboxes, lamps, coolers, vents. Rows for layout.bin, in the plugin's own axes
 from facade import *; import pack, trees, props, geopandas as gpd; from s10_ground import at; from scipy.spatial import cKDTree
-ALT=305.; ART=os.path.join(os.path.dirname(os.path.abspath(__file__)),'../../unreal/Plugins/ZoomiesShowcase/Art/')
+ALT=305.
 def rows(P,z,turn,lean,sx,sz):
     """P: metres in the photo's grid, turn: radians counter-clockwise from east in that grid"""
     P=np.asarray(P,float).reshape(-1,2)@pack.TE.T; n=len(P); f=lambda v:np.broadcast_to(np.asarray(v,float),(n,)); return np.c_[P[:,0]*100,-P[:,1]*100,(f(z)-ALT)*100,-np.degrees(f(turn)+pack.TURN),f(lean),f(sx),f(sz)]
+def pick(u,**share):
+    """u from 0 to 1: one of the names, by their shares"""
+    w=np.cumsum(list(share.values())); return list(share)[int(np.searchsorted(w,u*w[-1],'right').clip(0,len(w)-1))]
 def flora(G,rng,F,soil,Z):
     T=dict(np.load(O+'peaks.npz')); T['near']=at(Z['near'],np.c_[T['x'],T['y']]); x,y,h,a=T['x'],T['y'],T['h'],T['area']; r=np.sqrt(a/np.pi)*1.18; ever=(T['shut']>.70)&(T['green']>.042)
-    ok=(h>1.9)&(abs(x)<509)&(abs(y)<509)&(T['near']>.7)&~T['water']&(T['hits']>=3)&~(T['paved']&((h<3.2)|(a<3.2)))&~((h>6)&(a<1.6))&~((h>3.)&(a<1.0)); pole=(a<2.6)&(h>6.2)&(h<10.5)&(T['near']>4)&(T['dens']<.25)&~ok
-    fits=T['near']>.42*r; ok&=fits; r=np.minimum(r,T['near']+.5); P=np.c_[x,y][ok]; h,r,ever,wood=h[ok],r[ok],ever[ok],T['dens'][ok]>.42; n=len(P); u=rng.random(n); near=at(F['dR'],P)
+    ok=(h>1.9)&inside(x,y)&(T['near']>.7)&~T['water']&(T['hits']>=3)&~(T['paved']&((h<3.2)|(a<3.2)))&~((h>6)&(a<1.6))&~((h>3.)&(a<1.0)); pole=(a<2.6)&(h>6.2)&(h<10.5)&(T['near']>4)&(T['dens']<.25)&~ok
+    fits=T['near']>.42*r; ok&=fits; r=np.minimum(r,T['near']+.5); P=np.c_[x,y]; i,j=((P[:,0]+EXT)*4).astype(int).clip(0,N25-1),((EXT-P[:,1])*4).astype(int).clip(0,N25-1); street=(F['road']|F['deck'] if 'deck' in F else F['road'])
+    # a crown over the street belongs to a trunk beside it; one right in the middle was a truck
+    dt,lb=cv2.distanceTransformWithLabels(street.astype(np.uint8),cv2.DIST_L2,5,labelType=cv2.DIST_LABEL_PIXEL); q=np.zeros((lb.max()+1,2)); b_,a_=np.nonzero(~street); q[lb[b_,a_]]=np.c_[(a_+.5)*.25-EXT,EXT-(b_+.5)*.25]; on=street[j,i]; ok&=~(on&(dt[j,i]*.25>np.clip(r*.8,.6,3.))); e=q[lb[j,i]]-P; P[on]=(P+e*(1+.6/np.maximum(np.hypot(*e.T),.25))[:,None])[on]; ok&=at(Z['near'],P)>.7
+    P=P[ok]; h,r,ever,wood=h[ok],r[ok],ever[ok],T['dens'][ok]>.42; n=len(P); u=rng.random(n); near=at(F['dR'],P); close=T['near'][ok]
     kind=np.empty(n,object); SP=trees.SPECIES
     for i in range(n):
-        if ever[i]: k='pine' if (r[i]/h[i]>.34 and h[i]>6) else 'spruce_a' if h[i]<9.5 else 'spruce_b'
-        elif h[i]<3.6: k='crab'
-        elif wood[i] or h[i]>15: k='tall_a' if u[i]<.5 else 'tall_b'
-        elif near[i]<5 : k=('pear_a' if h[i]<9.6 else 'pear_b') if u[i]<.62 else 'maple_a' if h[i]<11 else 'maple_b'
-        else: k='locust' if u[i]<.14 else 'oak_a' if u[i]<.38 else 'pear_a' if u[i]<.55 else 'maple_a' if h[i]<10.5 else 'maple_b'
+        home=close[i]<40                       # garden trees stand in gardens
+        wide=r[i]/h[i]                          # the scan tells a spreading crown from a slim one, and that says most about the kind
+        if ever[i]: k='pine' if (wide>.34 and h[i]>6) else 'spruce_a' if h[i]<9.5 else 'spruce_b'
+        elif h[i]<4.2: k='plum' if u[i]<.24 and home else 'crab'
+        elif wood[i] or h[i]>15: k=pick(u[i],tall_a=3,tall_b=3,tall_c=3,oak_b=1,maple_b=2)
+        elif wide<.24: k=pick(u[i],column=5,linden=3,pear_a=2)
+        elif wide>.47: k=pick(u[i],oak_b=5,maple_b=2,locust=3)
+        elif near[i]<5: k=pick(u[i],pear_a=3,pear_b=2,maple_a=2,maple_c=2,linden=2,locust=1,crimson=1.3*home)
+        else: k=pick(u[i],maple_a=2.5,maple_b=2,maple_c=2.5,oak_a=2.5,oak_b=1.5,linden=1.5,locust=1.5,pear_b=1,crimson=1.5*home)
         kind[i]=k
     z=at(soil,P)-.03
     for k in sorted(set(kind)):
-        j=np.flatnonzero(kind==k); sp=SP[k]; sz=np.clip(h[j]*1.04/sp['h'],.32,1.9); sx=np.clip(r[j]/sp['r'],.45*sz,1.35*sz); G.append((k,'tree',0.,rows(P[j],z[j],rng.uniform(0,6.28,len(j)),rng.normal(0,1.2,len(j)),sx,sz),np.c_[rng.uniform(.82,1.15,len(j)),rng.random(len(j))]))
+        j=np.flatnonzero(kind==k); sp=SP[k]; sz=np.clip(h[j]*1.04/sp['h'],.32,1.9); sx=np.clip(r[j]/sp['r'],.45*sz,1.35*sz); G.append((k,'tree',0.,rows(P[j],z[j],rng.uniform(0,6.28,len(j)),rng.normal(0,1.2,len(j)),sx,sz),np.c_[rng.uniform(.72,1.22,len(j)),rng.random(len(j))]))
     j=np.flatnonzero(~wood&(h<15)&(at(F['dR'],P)>.75)&(at(F['dC'],P)>.6)&(T['near'][ok]>1.1)&(rng.random(n)<.82)); G.append(('Mulch','prop',90.,rows(P[j],z[j]+.035,rng.uniform(0,6.28,len(j)),0,np.clip(r[j]/3.,.55,1.25),1.),None)); print('rings of mulch',len(j))
     print('trees',{k:int((kind==k).sum()) for k in sorted(set(kind))}); return P,r,np.c_[x,y][pole],T
 def green(G,rng,F,soil,Z,H,TP):
@@ -37,10 +47,10 @@ def green(G,rng,F,soil,Z,H,TP):
                 f=float(nn@fr); s=.7
                 while s<L-.5:
                     step=rng.uniform(.95,1.5); p=a+d*s+nn*rng.uniform(.75,1.0); w=h.M@p+h.c; v=at(low,w[None])[0]; p2=dict(front=.72,side=.12)['front' if f>.7 else 'side']
-                    if abs(w).max()<509 and at(F['dR'],w[None])[0]>.8 and at(F['dC'],w[None])[0]>.55 and ((.3<v<2.) or (v<=.3 and rng.random()<p2)): S.append((*w,v if v>.3 else rng.uniform(.5,.95),f)); 
+                    if abs(w).max()<EXT-2 and at(F['dR'],w[None])[0]>.8 and at(F['dC'],w[None])[0]>.55 and ((.3<v<2.) or (v<=.3 and rng.random()<p2)): S.append((*w,v if v>.3 else rng.uniform(.5,.95),f)); 
                     s+=step
     S=np.array(S); i=(S[:,2]<2.2)&((S[:,2]>.25)); S=S[i]; k=np.where(S[:,2]>1.25,'bush',np.where(S[:,2]>.85,'yew',np.where(rng.random(len(S))<.62,'box','low')))
-    T=dict(np.load(O+'peaks.npz')); j=(T['h']>.9)&(T['h']<=1.9)&(T['near']>1.6)&~T['paved']&~T['water']&(T['area']>.6)&(T['hits']>=3)&(abs(T['x'])<509)&(abs(T['y'])<509); S2=np.c_[T['x'][j],T['y'][j],T['h'][j],0*T['h'][j]]; S=np.r_[S,S2]; k=np.r_[k,np.where(S2[:,2]>1.35,'bush','yew')]; z=at(soil,S[:,:2])-.03
+    T=dict(np.load(O+'peaks.npz')); j=(T['h']>.9)&(T['h']<=1.9)&(T['near']>1.6)&~T['paved']&~T['water']&(T['area']>.6)&(T['hits']>=3)&inside(T['x'],T['y']); S2=np.c_[T['x'][j],T['y'][j],T['h'][j],0*T['h'][j]]; S=np.r_[S,S2]; k=np.r_[k,np.where(S2[:,2]>1.35,'bush','yew')]; z=at(soil,S[:,:2])-.03
     for q in ('box','yew','bush','low'):
         m=np.flatnonzero(k==q); sp=trees.SHRUBS[q]; sz=np.clip(S[m,2]/sp['h'],.6,1.5); G.append((q,'tree',0.,rows(S[m,:2],z[m],rng.uniform(0,6.28,len(m)),0,sz*rng.uniform(.85,1.15,len(m)),sz),np.c_[rng.uniform(.8,1.2,len(m)),rng.random(len(m))]))
     print('shrubs',{q:int((k==q).sum()) for q in set(k)})
@@ -110,10 +120,10 @@ def fences(G,rng,F,soil,Z):
     for i,f in enumerate(J): f['kind']='FenceGrey' if f['kind']=='FencePrivacy' and age[root(i)]<.55 else f['kind']
     for f in J:
         a,b=f['a'],f['b']; L=np.linalg.norm(b-a); m=(a+b)/2
-        if L<2 or max(abs(a).max(),abs(b).max())>509: continue
+        if L<2: continue
         p=np.linspace(a,b,9)
         if (at(Z['near'],p)<1.2).mean()>.4: continue
-        k=f['kind']; hh=dict(FencePrivacy=1.83,FenceGrey=1.83,FenceRails=1.34,FencePickets=1.42)[k]; n=max(int(round(L/2.44)),1); t=(np.arange(n)+.5)/n; c=a+(b-a)*t[:,None]; e0,e1=a+(b-a)*(np.arange(n)/n)[:,None],a+(b-a)*((np.arange(n)+1)/n)[:,None]; z0,z1=at(soil,e0),at(soil,e1); lean=np.degrees(np.arctan2(z1-z0,L/n)); ok=(at(F['dR'],c)>.3)
+        k=f['kind']; hh=dict(FencePrivacy=1.83,FenceGrey=1.83,FenceRails=1.34,FencePickets=1.42)[k]; n=max(int(round(L/2.44)),1); t=(np.arange(n)+.5)/n; c=a+(b-a)*t[:,None]; e0,e1=a+(b-a)*(np.arange(n)/n)[:,None],a+(b-a)*((np.arange(n)+1)/n)[:,None]; z0,z1=at(soil,e0),at(soil,e1); lean=np.degrees(np.arctan2(z1-z0,L/n)); ok=(at(F['dR'],c)>.3)&inside(*c.T)
         B.setdefault(k,[]).append(rows(c,(z0+z1)/2,np.arctan2(*(b-a)[::-1]),lean,L/n/2.44,np.clip(f['h']/hh,.92,1.1))[ok]); B.setdefault(k+'_n',[]).append(n)
     for k in ('FencePrivacy','FenceGrey','FenceRails','FencePickets'):
         if k in B: G.append((k,'fence',0.,np.concatenate(B[k]),None)); print(k,sum(B[k+'_n']))
@@ -151,7 +161,7 @@ def small(G,rng,F,soil,Z,H,poles):
             for k in range(rng.integers(1,4)):
                 e=np.array([rng.uniform(g.r[0]+1,g.r[2]-1),rng.uniform(g.r[1]+1,g.r[3]-1)]); z=max(q.H(e[None])[0] if q.R.contains(shapely.Point(e)) else -1e9 for q in b); Pp.append((*(h.M@e+h.c),z,0.))
     for nm,l,k in (('Mailbox',M,'prop'),('Cooler',C,'prop'),('RoofVent',V,'prop'),('RoofPipe',Pp,'prop')):
-        l=np.array(l); l=l[np.abs(l[:,:2]).max(1)<509]; G.append((nm,k,0. if 'Roof' not in nm else 40000.,rows(l[:,:2],l[:,2],l[:,3],0,1,1),None)); print(nm,len(l))
+        l=np.array(l).reshape(-1,4); G.append((nm,k,0. if 'Roof' not in nm else 40000.,rows(l[:,:2],l[:,2],l[:,3],0,1,1),None)); print(nm,len(l))
     if len(poles):
         i=at(F['dR'],poles)<5; q=poles[i]; j=[]
         for p in q:
@@ -160,7 +170,7 @@ def small(G,rng,F,soil,Z,H,poles):
 # what stands in the drives of an American suburb, and in which paints
 FLEET=dict(suv=.30,pickup=.14,sedan=.19,minivan=.08,compact=.05,hatchback=.07,wagon=.05,electric=.05,coupe=.03,muscle=.015,offroad=.035); PAINT=[((232,232,228),25),((24,25,28),21),((92,95,99),12),((58,61,66),9),((186,189,190),13),((34,48,78),7),((52,84,122),4),((120,22,24),7),((70,64,56),2),((44,62,54),2),((196,186,164),2)]
 def cars(G,rng,F,soil,H):
-    import cars as K; cat={c['name']:c for c in K.catalog()}; names=list(FLEET); w=np.array([FLEET[n] for n in names]); w/=w.sum(); pc=np.array([c for c,_ in PAINT])/255.; pw=np.array([x for _,x in PAINT],float); pw/=pw.sum(); sg=gpd.read_parquet(O+'streets.parquet'); LN=[q for g in sg.geometry[sg['class'].isin(['residential'])] for q in (g.geoms if hasattr(g,'geoms') else [g])]; tr=shapely.STRtree(LN); used=[]; out=[]
+    import cars as K; cat={c['name']:c for c in K.catalog()}; cat['semi']=dict(name='semi',long=21.2,wide=2.6,high=4.1); names=list(FLEET); w=np.array([FLEET[n] for n in names]); w/=w.sum(); pc=np.array([c for c,_ in PAINT])/255.; pw=np.array([x for _,x in PAINT],float); pw/=pw.sum(); sg=gpd.read_parquet(O+'streets.parquet'); LN=[q for g in sg.geometry[sg['class'].isin(['residential'])] for q in (g.geoms if hasattr(g,'geoms') else [g])]; tr=shapely.STRtree(LN); used=[]; out=[]
     solid=F['hm']>0; pave=F['conc']&~solid; road=F['road']&~solid; u,v=np.meshgrid([-.5,-.25,0,.25,.5],[-.5,0,.5]); uv=np.c_[u.ravel(),v.ravel()]
     def free(c,d,L,W): 
         for a in used:
@@ -169,10 +179,21 @@ def cars(G,rng,F,soil,H):
                 e=uv*[l2,w2]; P=p2+e[:,:1]*q2+e[:,1:]*[-q2[1],q2[0]]-p
                 if ((abs(P@q)<l1/2+.3)&(abs(P@np.array([-q[1],q[0]]))<w1/2+.45)).any(): return False
         return True
+    DK=pickle.load(open(O+'bridges.pkl','rb')) if os.path.exists(O+'bridges.pkl') else []; LT=[e['p'] for e in pickle.load(open(O+'lanes.pkl','rb'))] if os.path.exists(O+'lanes.pkl') else []; LL=[shapely.LineString(p) for p in LT]; TT=shapely.STRtree(LL); LK=[e['kind'] for e in pickle.load(open(O+'lanes.pkl','rb'))] if LT else []
+    def deck(c,d):
+        """the bridge that a car stands on, if it goes the bridge's way"""
+        return next((b for b in DK if 'patch' in b and abs(d@b['deck'].e)>.82 and shapely.contains_xy(b['road'],*c)),None)
+    def on_deck(b,P): j0,i0,a=b['patch']; x=np.clip((P[:,0]+EXT)*4-.5-i0,0,a.shape[1]-1.01); y=np.clip((EXT-P[:,1])*4-.5-j0,0,a.shape[0]-1.01); i,j=x.astype(int),y.astype(int); f,g=x-i,y-j; return (a[j,i]*(1-f)+a[j,i+1]*f)*(1-g)+(a[j+1,i]*(1-f)+a[j+1,i+1]*f)*g
+    def lanes(q,o,d,reach=15.):
+        """the middles of the painted lanes, metres to the right of the street's line on the map, and where its yellow line runs"""
+        s=shapely.LineString([q-o*reach,q+o*reach]); x=[]
+        for i in TT.query(s,predicate='intersects'):
+            g=s.intersection(LL[i]); g=g if g.geom_type=='Point' else g.centroid; x.append((float((np.array([g.x,g.y])-q)@o),LK[i]))
+        x.sort(); return [(a[0]+b[0])/2 for a,b in zip(x,x[1:]) if 2.8<b[0]-a[0]<4.9],[a for a,k in x if k==4]
     def put(c,d,n,where):
         k=cat[n]; L,W=k['long'],k['wide']; e=uv*[L+.1,W]; P=c+e[:,:1]*d+e[:,1:]*[-d[1],d[0]]
-        if abs(P).max()>509 or not at(where,P).all() or not free(c,d,L,W): return False
-        a,b=c+d*L*.31,c-d*L*.31; za,zb=at(soil,np.stack([a,b])); used.append((c,d,L,W)); out.append((n,*c,(za+zb)/2+.0,np.arctan2(d[1],d[0]),np.degrees(np.arctan2(za-zb,.62*L)),pc[rng.choice(len(pc),p=pw)])); return True
+        if abs(P).max()>EXT-2 or not (B_:=deck(c,d)) and not at(where,P).all() or not free(c,d,L,W): return False
+        a,b=c+d*L*.31,c-d*L*.31; za,zb=on_deck(B_,np.stack([a,b])) if B_ else at(soil,np.stack([a,b])); used.append((c,d,L,W)); out.append((n,*c,(za+zb)/2+.0,np.arctan2(d[1],d[0]),np.degrees(np.arctan2(za-zb,.62*L)),pc[rng.choice(len(pc),p=pw)])); return True
     here=0
     for h,fr in H:
         b=[b for b in h.blocks if b.kind=='house']; A=sum(np.prod(q.r[2:]-q.r[:2]) for q in b)
@@ -186,32 +207,49 @@ def cars(G,rng,F,soil,H):
             for f,c in tries:
                 if at(F['dR'],c[None])[0]<3.4+q/2: continue
                 if put(c,d*s+rng.normal(0,.02,2),nm,pave): here+=1; break
-        if rng.random()<.14:            # by the kerb
+        if rng.random()<.32:            # by the kerb
             l=LN[tr.nearest(shapely.Point(h.c))]; t=l.project(shapely.Point(h.c))+rng.uniform(-6,6); q=np.array(l.interpolate(t).coords[0]); q2=np.array(l.interpolate(t+1.).coords[0]); d=q2-q; m=np.linalg.norm(d)
             if m<.5: continue
             d/=m; o=np.array([-d[1],d[0]]); o=o if o@(h.c-q)>0 else -o; r=0.
             while r<9 and at(F['road'],(q+o*r)[None])[0]: r+=.2
             nm=names[rng.choice(len(names),p=w)]; c=q+o*(r-.35-cat[nm]['wide']/2)
             if 3<r<8.8: put(c,d if o@np.array([d[1],-d[0]])>0 else -d,nm,road)
-    a=len(out)
+    b=len(out); once=lambda a:a is not None and any((r.get('when') or {}).get('heading')=='backward' and r.get('access_type')=='denied' for r in a); edge=lambda q,o:next((t for t in np.arange(0,16,.25) if not at(road,(q+o*t)[None])[0]),16.)
+    for c_,ln,acc in zip(sg['class'],sg.geometry,sg['access_restrictions']):       # on their way: so many metres between two cars of one direction
+        gap=dict(motorway=48,trunk=42,primary=42,secondary=65,tertiary=95,unclassified=190,residential=210).get(c_)
+        for l in (ln.geoms if hasattr(ln,'geoms') else [ln]) if gap else ():
+            for way in ((1,) if once(acc) else (1,-1)):
+                t=rng.exponential(gap)*.6
+                while t<l.length:
+                    q=np.array(l.interpolate(t).coords[0]); d=(np.array(l.interpolate(min(t+1.,l.length)).coords[0])-np.array(l.interpolate(max(t-1.,0)).coords[0]))*way; d/=max(np.hypot(*d),1e-6); o=np.array([d[1],-d[0]]); R_=edge(q,o)
+                    if once(acc): L_=edge(q,-o); k=max(int((L_+R_-2.)/3.6),1); s=(L_+R_)/2-L_; f=R_-s-(rng.integers(k)+.5)*3.6-(1. if k>1 else 0); off=s+f if k>1 else s
+                    else: off=R_*.5 if R_>4.6 else R_*.46
+                    Q_,yel=lanes(q,o,d)
+                    if once(acc): Q_=[v for v in Q_ if all((v-y)*(0-y)>0 for y in yel)] if yel else Q_
+                    else: lim=min(yel,key=abs) if yel else 0.; Q_=[v for v in Q_ if v>lim]
+                    if Q_ and c_ in ('motorway','trunk','primary','secondary','tertiary'): off=Q_[rng.integers(len(Q_))]; R_=9.
+                    nm='semi' if rng.random()<dict(motorway=.3,trunk=.12,primary=.08).get(c_,0) else names[rng.choice(len(names),p=w)]
+                    if R_>1.2: put(q+o*off,d,nm,road)
+                    t+=(24 if nm=='semi' else 7)+rng.exponential(gap)
+    on=len(out)-b; a=len(out)
     for x,y,th,l,wd,hh,_ in np.load(O+'cars.npy'):   # where the laser scan saw one
-        nm=min(names,key=lambda n:abs(cat[n]['long']-max(l,4.))/2+abs(cat[n]['high']-hh)*1.5+rng.random()*.7); put(np.array([x,y]),np.array([np.cos(th),np.sin(th)])*rng.choice([-1,1]),nm,pave|road)
-    for nm in names:
+        nm=min(names,key=lambda n:abs(cat[n]['long']-max(l,4.))/2+abs(cat[n]['high']-hh)*1.5+rng.random()*.7); inside(x,y) and put(np.array([x,y]),np.array([np.cos(th),np.sin(th)])*rng.choice([-1,1]),nm,pave|road)
+    for nm in names+['semi']:
         r=[o for o in out if o[0]==nm]
         if r: q=np.array([o[1:6] for o in r]); R=rows(q[:,:2],q[:,2],q[:,3],q[:,4],1,1); G.append(('Car_'+nm,'car',0.,R,np.array([o[6] for o in r])))
-    print('cars',len(out),'in drives',here,'from the scan',len(out)-a); return out
+    print('cars',len(out),'in drives',here,'on their way',on,'from the scan',len(out)-a); return out
 def walls(H):
     """how far the nearest house is, from the houses as they were built"""
-    m=np.ones((4096,4096),np.uint8)
+    m=np.ones((N25,N25),np.uint8)
     for h,_ in H:
-        for b in h.blocks: x0,y0,x1,y1=b.r; p=np.array([[x0,y0],[x1,y0],[x1,y1],[x0,y1]])@h.M.T+h.c; cv2.fillPoly(m,[np.round(np.c_[p[:,0]+512,512-p[:,1]]/.25*16-8).astype(np.int32)],0,shift=4)
+        for b in h.blocks: x0,y0,x1,y1=b.r; p=np.array([[x0,y0],[x1,y0],[x1,y1],[x0,y1]])@h.M.T+h.c; cv2.fillPoly(m,[np.round(np.c_[p[:,0]+EXT,EXT-p[:,1]]/.25*16-8).astype(np.int32)],0,shift=4)
     return cv2.distanceTransform(m,cv2.DIST_L2,5)*.25
 def shore(G,rng,F,soil,TP):
     """reeds in the shallows and brush on the bank, in patches, as nobody mows there"""
     n,l,s_,_=cv2.connectedComponentsWithStats(F['water'].astype(np.uint8)); w=(s_[:,4]>4000)[l]&(l>0)
     if not w.any(): return
-    out=cv2.distanceTransform((~w).astype(np.uint8),cv2.DIST_L2,5)*.25; inn=cv2.distanceTransform(w.astype(np.uint8),cv2.DIST_L2,5)*.25; patch=cv2.resize(cv2.GaussianBlur(rng.random((512,512)).astype(np.float32),(0,0),1.6),(4096,4096),interpolation=cv2.INTER_CUBIC); patch=(patch-patch.mean())/patch.std()
-    def pick(m,per): j,i=np.nonzero(m); k=rng.random(len(j))<per*.0625; return np.c_[(i[k]+rng.random(k.sum()))*.25-512,512-(j[k]+rng.random(k.sum()))*.25]
+    out=cv2.distanceTransform((~w).astype(np.uint8),cv2.DIST_L2,5)*.25; inn=cv2.distanceTransform(w.astype(np.uint8),cv2.DIST_L2,5)*.25; patch=cv2.resize(cv2.GaussianBlur(rng.random((512,512)).astype(np.float32),(0,0),1.6),(N25,N25),interpolation=cv2.INTER_CUBIC); patch=(patch-patch.mean())/patch.std()
+    def pick(m,per): j,i=np.nonzero(m); k=rng.random(len(j))<per*.0625; p=np.c_[(i[k]+rng.random(k.sum()))*.25-EXT,EXT-(j[k]+rng.random(k.sum()))*.25]; return p[inside(*p.T)]
     P=np.concatenate([pick((out<1.)&(out>0)&(patch>-.35),1.6),pick((inn<.8)&(inn>0)&(patch>.1),1.5)]); z=at(soil,P)-.05; G.append(('Reeds','prop',220.,rows(P,z,rng.uniform(0,6.28,len(P)),rng.normal(0,3,len(P)),rng.uniform(.8,1.25,len(P)),rng.uniform(.6,1.15,len(P))),None)); print('reeds',len(P))
     B=pick((out>1.)&(out<4.2)&(patch>.45)&(F['dR']>2.5)&(F['dC']>1.5),.42)
     for q,m in (('wild_b',rng.random(len(B))<.7),('wild_a',None)):
@@ -219,17 +257,26 @@ def shore(G,rng,F,soil,TP):
     print('brush on the bank',len(B))
 def thicket(G,rng,F,soil,Z,TP):
     """young growth under and between the trees wherever the photo shows a wood's floor: dense along its edge, thin inside, as high as the laser says"""
-    w=(cv2.imread(ART+'T_ground_kind.png')[...,0]>128); inn=cv2.distanceTransform(w.astype(np.uint8),cv2.DIST_L2,5)*.25; tall=cv2.GaussianBlur(cv2.dilate(Z['veg'].astype(np.float32),np.ones((5,5))),(0,0),2.); ok=w&(F['dR']>1.8)&(F['dC']>1.1)&(Z['near']>1.4)&~F['water']; P=[]
+    w=(np.load(O+'kind.npy')[...,2]>128); inn=cv2.distanceTransform(w.astype(np.uint8),cv2.DIST_L2,5)*.25; tall=cv2.GaussianBlur(cv2.dilate(Z['veg'].astype(np.float32),np.ones((5,5))),(0,0),2.); ok=w&(F['dR']>1.8)&(F['dC']>1.1)&(Z['near']>1.4)&~F['water']; P=[]
     for step,lo,hi in ((1.9,.3,6.),(3.6,6.,999.)):
-        g=np.arange(-508,508,step); x,y=np.meshgrid(g,g); p=np.c_[x.ravel(),y.ravel()]; p+=rng.uniform(-.42,.42,p.shape)*step; i=np.clip(((p[:,0]+512)*4).astype(int),0,4095); j=np.clip(((512-p[:,1])*4).astype(int),0,4095); P.append(p[ok[j,i]&(inn[j,i]>lo)&(inn[j,i]<=hi)])
+        g=np.arange(-CUT+step/2,CUT,step); x,y=np.meshgrid(g,g); p=np.c_[x.ravel(),y.ravel()]; p+=rng.uniform(-.42,.42,p.shape)*step; i=np.clip(((p[:,0]+EXT)*4).astype(int),0,N25-1); j=np.clip(((EXT-p[:,1])*4).astype(int),0,N25-1); P.append(p[ok[j,i]&(inn[j,i]>lo)&(inn[j,i]<=hi)])
     P=np.concatenate(P); h=at(tall,P); t=np.where(h>5,rng.uniform(1.1,2.9,len(P)),np.clip(h*rng.uniform(.65,1.,len(P)),1.,4.2)); keep=(cKDTree(TP).query(P)[0]>.7)&((h>.8)|(rng.random(len(P))<.4)); P,t=P[keep],t[keep]; k=np.where(t*rng.uniform(.85,1.15,len(t))>2.2,'wild_a','wild_b')
     for q in ('wild_a','wild_b'):
         m=k==q; sz=t[m]/trees.WILD[q]['h']; G.append((q,'tree',0.,rows(P[m],at(soil,P[m])-.05,rng.uniform(0,6.28,m.sum()),rng.normal(0,3,m.sum()),np.clip(sz*rng.uniform(.9,1.35,m.sum()),.5,1.6),sz),np.c_[rng.uniform(.72,1.12,m.sum()),rng.random(m.sum())]))
     print('young growth',len(P))
+def bales(G,rng,F,soil,TP):
+    if not os.path.exists(O+'hay.npy'): return
+    hay=np.unpackbits(np.load(O+'hay.npy'))[:N25*N25].reshape(N25,N25)>0; inn=cv2.distanceTransform(hay.astype(np.uint8),cv2.DIST_L2,5)*.25; s=23.; P=[]
+    for a in range(int((PI-.6)*1024/s),int((PI+.6)*1024/s)+1):        # a grid over the whole country, so that pieces agree
+        for b in range(int((PJ-.6)*1024/s),int((PJ+.6)*1024/s)+1):
+            r=np.random.default_rng([a+9000,b+9000]); p=np.array([a+r.uniform(.1,.9),b+r.uniform(.1,.9)])*s-np.array([PI,PJ])*1024.
+            if r.random()<.5 and inside(*p) and at(inn,p[None])[0]>7: P.append((*p,r.uniform(0,6.28)))
+    if not P: return
+    P=np.array(P); P=P[cKDTree(TP).query(P[:,:2])[0]>4] if len(TP) else P; G.append(('HayBale','prop',0.,rows(P[:,:2],at(soil,P[:,:2])-.02,P[:,2],0,1,1),None)); print('hay bales',len(P))
 def everything(H):
-    rng=np.random.default_rng(5); G=[]; Z=np.load(O+'layers.npz'); Z={k:Z[k] for k in('veg','near')}; F=dict(np.load(O+'fields.npz')); Z['near']=np.minimum(Z['near'],walls(H)); soil=np.load(O+'soil.npy'); TP,_,poles,_=flora(G,rng,F,soil,Z); green(G,rng,F,soil,Z,H,TP); fences(G,rng,F,soil,Z); small(G,rng,F,soil,Z,H,poles); shore(G,rng,F,soil,TP); thicket(G,rng,F,soil,Z,TP); cars(G,rng,F,soil,H); return G
+    rng=np.random.default_rng([5,PI+500,PJ+500]); G=[]; Z=np.load(O+'layers.npz'); Z={k:Z[k] for k in('veg','near')}; F=dict(np.load(O+'fields.npz')); Z['near']=np.minimum(Z['near'],walls(H)); soil=np.load(O+'soil.npy'); TP,_,poles,_=flora(G,rng,F,soil,Z); green(G,rng,F,soil,Z,H,TP); fences(G,rng,F,soil,Z); small(G,rng,F,soil,Z,H,poles); shore(G,rng,F,soil,TP); thicket(G,rng,F,soil,Z,TP); bales(G,rng,F,soil,TP); cars(G,rng,F,soil,H); return G
 # the leaves' material knows each kind by the fourth number of its corners, in sixteenths
-LEAF=dict(pear_a=0,pear_b=0,maple_a=1,maple_b=1,oak_a=2,locust=3,tall_a=4,tall_b=4,crab=5,spruce_a=6,spruce_b=6,pine=7,box=8,yew=9,bush=10,low=11,wild_a=10,wild_b=10)
+LEAF=dict(pear_a=0,pear_b=0,column=0,maple_a=1,maple_b=1,maple_c=1,oak_a=2,oak_b=2,locust=3,tall_a=4,tall_b=4,tall_c=4,crimson=12,plum=12,linden=13,crab=5,spruce_a=6,spruce_b=6,pine=7,box=8,yew=9,bush=10,low=11,wild_a=10,wild_b=10)
 def grown(k):
     g=trees.make(k); g['leaves']['c']=g['leaves']['c'].copy(); g['leaves']['c'][:,3]=(LEAF[k]+.5)/16; return pack.model(k,g,('nanite','twosided','trunk') if k in trees.SPECIES else ('nanite','twosided','nofield'))
 def models():

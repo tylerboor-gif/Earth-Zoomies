@@ -11,6 +11,6 @@ np.save(O+'ground.npy',g); print(g.shape,g.min(),g.max(), 'gap max',d[:,0].max()
 b=gpd.read_parquet(OV+'lex_building.parquet').to_crs(3089)
 from shapely.affinity import affine_transform
 b['geometry']=b.geometry.map(lambda p:affine_transform(p,[F,0,0,F,-E0*F,-N0*F]))
-c=b.geometry.centroid; b=b[(abs(c.x)<HALF)&(abs(c.y)<HALF)]; b=b.set_crs(None,allow_override=True)
+from shapely.geometry import box; b=b[b.intersects(box(-HALF,-HALF,HALF,HALF))].sort_values('id').reset_index(drop=True); b=b.set_crs(None,allow_override=True)
 b['src']=b['sources'].map(lambda s:s[0]['dataset']); print(len(b),b.src.value_counts().to_dict(), b['class'].value_counts().to_dict()); 
 b[['id','class','height','num_floors','src','geometry']].to_parquet(O+'foot.parquet'); print(b.area.describe())

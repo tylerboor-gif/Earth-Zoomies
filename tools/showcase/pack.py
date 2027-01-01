@@ -21,9 +21,12 @@ def model(name,parts,flags,to=None,uv1=None):
     sheet=(uv1(p) if uv1 is not None else cat('uv1')) if has else None
     return zsm.pack(name,sum(FL[f] for f in flags),tell,p,n,cat('uv'),sheet,c,np.concatenate(T),np.concatenate(S),cat('a'))
 KIND=dict(ground=0,house=1,tree=2,car=3,prop=4,water=5,fence=6)
-def layout(file,alt,groups,houses,lawn,spot,heading,half=512.):
-    """groups: name, kind, reach cm, rows (n,7), data (n,k)"""
-    f=io.BytesIO(); w=f.write; sl=lonlat(*spot); w(struct.pack('<I6d',0x314c535a,LON,LAT,alt,heading,*sl)); c=[lonlat(*q) for q in ((-half+1.5,-half+1.5),(half-1.5,-half+1.5),(half-1.5,half-1.5),(-half+1.5,half-1.5))]; w(struct.pack('<I',4)); [w(struct.pack('<2d',*q)) for q in c]
+def layout(file,alt,groups,houses,lawn,spot,heading,height):
+    """groups: name, kind, reach cm, rows (n,7), data (n,k); height: metres above the sea at points of the photo's grid"""
+    half=CUT
+    f=io.BytesIO(); w=f.write; sl=lonlat(*spot); w(struct.pack('<I6d',0x324c535a,LON,LAT,alt,heading,*sl)); c=[lonlat(*q) for q in ((-half,-half),(half,-half),(half,half),(-half,half))]; [w(struct.pack('<2d',*q)) for q in c]
+    i=half-1.5; t=np.linspace(-i,i,129)       # our ground along the south, east, north and west side, a metre and a half inside: where ordinary land begins if nobody lies beside us
+    for P in (np.c_[t,0*t-i],np.c_[0*t+i,t],np.c_[-t,0*t+i],np.c_[0*t-i,-t]): w(struct.pack('<I',len(P))+np.c_[np.stack(lonlat(*P.T),1),height(P)].astype('<f8').tobytes())
     w(struct.pack('<I',len(groups)))
     for name,kind,reach,rows,data in groups: rows=np.asarray(rows,'<f4').reshape(-1,7); data=np.zeros((len(rows),0)) if data is None else np.asarray(data).reshape(len(rows),-1); w(fstr(name)+struct.pack('<BBfI',KIND[kind],data.shape[1],reach,len(rows))+rows.tobytes()+data.astype('<f4').tobytes())
     w(struct.pack('<I',len(houses)))

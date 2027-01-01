@@ -10,7 +10,7 @@ ART=DIR+'/'; TI=cv2.imread(ART+'T_ground_tint.jpg')[...,::-1]/255.; KI=cv2.imrea
 def tint(a,uv): h,w=a.shape[:2]; return a[np.clip((uv[:,1]*h).astype(int),0,h-1),np.clip((uv[:,0]*w).astype(int),0,w-1),:3]
 def shade(slot,c,uv,uv1):
     lin=np.clip(c[:,:3],0,1)**2.2
-    if slot=='leaves': k=np.clip((c[:,3]*16).astype(int),0,11); L=np.array(LEAF); t=np.clip(c[:,0]*.55+c[:,1]**2*.5,0,1)[:,None]; lin=L[k,0]+(L[k,1]-L[k,0])*t
+    if slot=='leaves': k=np.clip((c[:,3]*16).astype(int),0,13); L=np.array(LEAF+[((.034,.011,.016),(.098,.032,.036)),((.026,.066,.020),(.090,.165,.050))]); t=np.clip(c[:,0]*.55+c[:,1]**2*.5,0,1)[:,None]; lin=L[k,0]+(L[k,1]-L[k,0])*t
     elif slot=='grass': lin=np.array([.052,.108,.020])+(np.array([.125,.190,.045])-[.052,.108,.020])*c[:,2:3]**2; lin=(lin+(np.array([.23,.185,.085])-lin)*c[:,1:2]*.8)*c[:,:1]*1.25
     elif slot in('soil','concrete','asphalt'):
         w=tint(TI,uv1)*2; li=w@[.3,.59,.11]
@@ -18,7 +18,9 @@ def shade(slot,c,uv,uv1):
         elif slot=='concrete': lin=np.array([.47,.435,.37])*lin*(1+.65*(np.clip(w,.45,1.5)-1))
         else:
             lush=np.clip((w[:,1]/np.maximum(w[:,0],.05)-.96)*5,0,1)[:,None]; lin=np.array([.15,.168,.05])+(np.array([.058,.112,.024])-[.15,.168,.05])*np.clip(.35+.65*lush,0,1); lin=lin*(1+.45*(np.clip(li,.45,1.7)-1))[:,None]; m=tint(KI,uv1); S=lambda v:np.clip((v-.38)/.24,0,1)[:,None]
-            for q,col in ((m[:,1],(.12,.13,.046)),(m[:,2],(.07,.061,.028)),(m[:,0],(.06,.034,.02))): lin=lin+(np.array(col)-lin)*S(q)
+            crop=S(np.minimum(m[:,0],m[:,1])); leaf=np.array([.026,.056,.012])+(np.array([.070,.122,.028])-[.026,.056,.012])*np.clip(.5+(li-1)*1.25,0,1)[:,None]; m=m-np.minimum(m[:,:1],m[:,1:2])*[1,1,0]
+            for q,col in ((m[:,1],(.12,.13,.046)),(m[:,2],(.07,.061,.028)),(m[:,0],(.06,.034,.02))): lin=lin+(np.array(col)*(1+.4*(np.clip(li,.45,1.7)-1))[:,None]-lin)*S(q)
+            lin=lin+(leaf-lin)*crop
     elif slot=='slab': lin=np.array([.47,.435,.37])*lin
     elif slot in('water','pool'): lin=lin*0+(np.array([.012,.02,.014]) if slot=='water' else [.10,.36,.42])
     elif slot=='carpaint': lin=lin*.86
@@ -35,7 +37,9 @@ def mesh(name,sl,p,uv,uv1,c,t,s):
             m['t']=1; b=m.node_tree.nodes['Principled BSDF']; tr=m.node_tree.nodes.new('ShaderNodeBsdfTranslucent'); mx=m.node_tree.nodes.new('ShaderNodeMixShader'); mx.inputs[0].default_value=.4; a=[n for n in m.node_tree.nodes if n.type=='VERTEX_COLOR'][0]; L=m.node_tree.links; L.new(a.outputs[0],tr.inputs[0]); L.new(b.outputs[0],mx.inputs[1]); L.new(tr.outputs[0],mx.inputs[2]); L.new(mx.outputs[0],m.node_tree.nodes['Material Output'].inputs[0])
         if q=='carpaint' and not m.get('t'): m['t']=1; m.node_tree.nodes['Principled BSDF'].inputs['Coat Weight'].default_value=1
     me.vertices.add(len(p)); me.vertices.foreach_set('co',p.astype(np.float32).ravel()); me.loops.add(t.size); me.loops.foreach_set('vertex_index',t.ravel().astype(np.int32)); me.polygons.add(len(t)); me.polygons.foreach_set('loop_start',np.arange(0,t.size,3,dtype=np.int32)); me.polygons.foreach_set('material_index',s.astype(np.int32)); ca=me.color_attributes.new('c','FLOAT_COLOR','POINT'); ca.data.foreach_set('color',C.ravel()); l=me.uv_layers.new(name='UVMap'); l.data.foreach_set('uv',uv[t.ravel()].astype(np.float32).ravel()); me.update(); return me
-L=open(DIR+'/layout.bin','rb').read(); o=4+48; nc,=struct.unpack_from('<I',L,o); o+=4+16*nc; ng,=struct.unpack_from('<I',L,o); o+=4; need={}
+L=open(DIR+'/layout.bin','rb').read(); o=4+48+64
+for _ in range(4): nc,=struct.unpack_from('<I',L,o); o+=4+24*nc
+ng,=struct.unpack_from('<I',L,o); o+=4; need={}
 for _ in range(ng):
     nm,o=cstr(L,o); kind,k,reach,n=struct.unpack_from('<BBfI',L,o); o+=10; R=np.frombuffer(L,'<f4',n*7,o).reshape(n,7); o+=28*n+4*k*n; d=np.hypot(R[:,0]/100-Q0[0],-R[:,1]/100-Q0[1]); r=dict([(0,REACH+45),(1,REACH+25),(5,REACH+45)]).get(kind,REACH if kind!=2 or R[:,6].size==0 else REACH); i=d<r
     if i.any(): need[nm]=R[i]

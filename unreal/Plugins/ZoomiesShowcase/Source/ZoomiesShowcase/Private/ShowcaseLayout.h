@@ -28,7 +28,8 @@ struct FShowcaseLayout
 	};
 
 	double Lon = 0.0, Lat = 0.0, Altitude = 0.0, Heading = 0.0, SpotLon = 0.0, SpotLat = 0.0;
-	TArray<FVector2D> Corners;       // of the claim: longitude, latitude
+	FVector2D Corners[4];            // south-west, south-east, north-east, north-west: longitude, latitude
+	TArray<FVector> Edges[4];        // south, east, north, west: points of the ground a metre and a half inside, longitude, latitude, metres above the sea
 	TArray<FGroup> Groups;
 	TArray<FHouse> Houses;
 
@@ -39,5 +40,6 @@ struct FShowcaseLayout
 	TArray<int16> Heights;           // centimetres
 	TArray<FColor> Tints;
 
-	bool Load(const FString& File);
+	/** Only where it lies and where to land, if bHead. */
+	bool Load(const FString& File, bool bHead = false);
 };
