@@ -31,7 +31,7 @@ if __name__=='__main__':
     if 'ground' in DO:
         G=pickle.load(open(O+'ground_tiles.pkl','rb')); M=[]; gg=[]
         for (i,j),g in sorted(G.items()):
-            c=pack.TE@np.array([-CUT+64*i+32,CUT-64*j-32.]); 
+            c=pack.TE@np.array([-CUT+64*i+32,CUT-64*j-32.]); c=np.round(c*2000)/2000; 
             for kind,names,fl in (('ground',('soil','asphalt','concrete','paint'),('nanite','solid','precise')),('water',('water','pool'),('nofield',))):
                 q={s:dict(e,p=e['p']-np.array([0,0,ALT],np.float32)) for s,e in g.items() if s in names and len(e['t'])}
                 if not q: continue
@@ -48,4 +48,4 @@ if __name__=='__main__':
     z=red(soil).mean(-1); z=np.clip((z-ALT)*100,-32000,32000).astype(np.int16); tint=np.full((n,n,4),255,np.uint8)
     # the map lies along the grid, not along true north: turn it
     n=int(CUT*4); X=(np.arange(n)+.5)/2-CUT; tint=tint[:n,:n]; x,y=np.meshgrid(X,-X); iv=np.linalg.inv(pack.TE); u=((iv[0,0]*x+iv[0,1]*y)+EXT)*2-.5; v=(EXT-(iv[1,0]*x+iv[1,1]*y))*2-.5; u=u.astype(np.float32); v=v.astype(np.float32); kind=cv2.remap(kind,u,v,cv2.INTER_NEAREST,borderValue=0); z=cv2.remap(z.astype(np.float32),u,v,cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE).astype(np.int16)
-    print('layout',pack.layout(OUT+'/layout.bin',ALT,groups,houses,(kind,z,tint),SPOT,HEAD)>>10,'KB',np.bincount(kind.ravel()),round(time.time()-t))
+    print('layout',pack.layout(OUT+'/layout.bin',ALT,groups,houses,(kind,z,tint),SPOT,HEAD,lambda P:at(soil,P))>>10,'KB',np.bincount(kind.ravel()),round(time.time()-t))

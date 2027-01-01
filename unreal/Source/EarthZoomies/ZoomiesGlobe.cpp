@@ -73,7 +73,11 @@ void AZoomiesGlobe::BeginPlay()
 	FailureHandle = OnCesium3DTilesetLoadFailure.AddUObject(this, &AZoomiesGlobe::OnGroundFailed);
 	Places = UZoomiesPlaces::Get(this);
 	ReloadGround();
-	if (UZoomiesStage* Stage = UZoomiesStage::Get(this)) Stage->OnClaims.AddUObject(this, &AZoomiesGlobe::CutSoon);
+	if (UZoomiesStage* Stage = UZoomiesStage::Get(this))
+	{
+		Stage->OnClaims.AddUObject(this, &AZoomiesGlobe::CutSoon);
+		Stage->OnStanding.AddUObject(this, &AZoomiesGlobe::CutSoon);
+	}
 	if (!Places) return;
 	Places->OnTileReady.AddUObject(this, &AZoomiesGlobe::CutOut);
 	Places->OnTileGone.AddUObject(this, &AZoomiesGlobe::FillIn);
@@ -84,7 +88,11 @@ void AZoomiesGlobe::EndPlay(const EEndPlayReason::Type Reason)
 {
 	OnCesium3DTilesetLoadFailure.Remove(FailureHandle);
 	if (Earth) Earth->OnOriginMoved.RemoveAll(this);
-	if (UZoomiesStage* Stage = UZoomiesStage::Get(this)) Stage->OnClaims.RemoveAll(this);
+	if (UZoomiesStage* Stage = UZoomiesStage::Get(this))
+	{
+		Stage->OnClaims.RemoveAll(this);
+		Stage->OnStanding.RemoveAll(this);
+	}
 	if (Places)
 	{
 		Places->OnTileReady.RemoveAll(this);
@@ -429,10 +437,10 @@ void AZoomiesGlobe::CutSoon()
 
 void AZoomiesGlobe::Cut()
 {
-	TArray<TArray<FVector2D>> Wanted;
+	TArray<TArray<FVector2D>> Wanted, Kept;
 	if (const UZoomiesStage* Stage = UZoomiesStage::Get(this))
 	{
-		for (const FZoomiesClaim& Claim : Stage->GetClaims()) if (Claim.bGround && Claim.Corners.Num() > 2) Wanted.Add(Claim.Corners);
+		for (const FZoomiesClaim& Claim : Stage->GetClaims()) if (Claim.bGround && Claim.Corners.Num() > 2) (Claim.bStands ? Wanted : Kept).Add(Claim.Corners);
 	}
 	if (!Ground || (Cuts.IsEmpty() && Wanted.IsEmpty() && !Cutter && !OwnHoles)) return;
 	FZoomiesWork Doing(TEXT("cutting the globe"));
@@ -450,7 +458,7 @@ void AZoomiesGlobe::Cut()
 	}
 	if (OwnHoles)
 	{
-		OwnHoles->Set(Wanted, *Earth);
+		OwnHoles->Set(Wanted, Kept, *Earth);
 		return;
 	}
 

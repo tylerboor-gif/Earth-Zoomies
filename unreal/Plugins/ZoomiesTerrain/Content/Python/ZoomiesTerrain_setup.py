@@ -4,7 +4,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 8
+VERSION = 9
 HOME = "/ZoomiesTerrain/Materials"
 NAME = "M_RealGround"
 EDIT = unreal.MaterialEditingLibrary
@@ -147,6 +147,7 @@ def texture(name, kind, squeeze):
 
 
 # Where our homes have ground of their own, this one has holes. AZoomiesGlobe's UZoomiesHoles writes their corners, clockwise.
+# The first Count.y of them are none: there the land stays, because what is to stand there hasn't come.
 HOLES = 16
 HOLE = """
 if (Place.x < All.x || Place.y < All.y || Place.x > All.z || Place.y > All.w || abs(Place.z) > 3000000.0f) return 1.0f;
@@ -161,7 +162,7 @@ float4 Second[%d] = { %s };
         float2 Way = C[(K + 1) %% 4] - C[K], To = Place.xy - C[K];
         Inside = Inside && Way.x * To.y - Way.y * To.x >= 0.0f;
     }
-    if (Inside) return 0.0f;
+    if (Inside) return I < int(Count.y + 0.5f) ? 1.0f : 0.0f;
 }
 return 1.0f;
 """ % (HOLES, ", ".join(f"A{i}" for i in range(HOLES)), HOLES, ", ".join(f"B{i}" for i in range(HOLES)))

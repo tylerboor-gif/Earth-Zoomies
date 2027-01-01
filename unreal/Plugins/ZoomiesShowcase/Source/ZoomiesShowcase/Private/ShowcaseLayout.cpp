@@ -8,10 +8,14 @@ bool FShowcaseLayout::Load(const FString& File, bool bHead)
 	if (!Ar) return false;
 	uint32 Magic = 0, Num = 0;
 	*Ar << Magic << Lon << Lat << Altitude << Heading << SpotLon << SpotLat;
-	if (Magic != 0x314c535au) return false;
+	if (Magic != 0x324c535au) return false;
 	const auto Fill = [&Ar](auto& Array, int64 Count) { if (Count < 0 || Count > 100'000'000 || Ar->IsError()) { Ar->SetError(); return; } Array.SetNumUninitialized(Count); Ar->Serialize(Array.GetData(), Count * Array.GetTypeSize()); };
-	*Ar << Num;
-	Fill(Corners, Num);
+	for (FVector2D& Corner : Corners) *Ar << Corner;
+	for (TArray<FVector>& Edge : Edges)
+	{
+		*Ar << Num;
+		Fill(Edge, Num);
+	}
 	if (bHead) return !Ar->IsError();
 	*Ar << Num;
 	if (Num > 10'000u) return false;

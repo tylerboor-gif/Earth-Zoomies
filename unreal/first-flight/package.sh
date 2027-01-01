@@ -1,8 +1,9 @@
 #!/bin/bash
-# Makes the download that opens on a Mac.   package.sh <flyer-art.zip> <number> <folder for the zip> <test-area.zip>
+# Makes the download that opens on a Mac.   package.sh <flyer-art.zip> <number> <folder for the zip> <folder with the finely built land>
+# That folder holds Shared.zip and one zip for each piece, such as p_0_0.zip, written by tools/showcase.
 # Needs get-cesium.sh and place/build.sh to have run. Takes only files that Git knows, plus the parts named here.
 set -euo pipefail
-art=$(realpath "$1") number=$2 name=Earth-Zoomies-Unreal-$2 out=$(realpath "$3")/Earth-Zoomies-Unreal-$2.zip area=$(realpath "$4")
+art=$(realpath "$1") number=$2 name=Earth-Zoomies-Unreal-$2 out=$(realpath "$3")/Earth-Zoomies-Unreal-$2.zip land=$(realpath "$4")
 cd "$(dirname "$0")/.."
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 [ -z "$(git status --porcelain -- .)" ] || { echo "Commit first: the package takes what Git has."; exit 1; }
@@ -21,7 +22,10 @@ for part in Plugins/ZoomiesWorld/Art Plugins/ZoomiesWorld/Content/Place; do
 	mkdir -p "$to/$part" && cp -Rp "$part/." "$to/$part/"
 done
 unzip -q "$art" -d "$to/Plugins/ZoomiesFlyer"
-unzip -q "$area" -d "$to/Plugins/ZoomiesShowcase"
+fine=$to/Plugins/ZoomiesShowcase/Content/Place
+for piece in "$land"/*.zip; do unzip -q "$piece" -d "$fine"; done
+for piece in Shared/{Trees.zsm,Small.zsm,card.jpg} p_0_0/layout.bin; do [ -s "$fine/$piece" ] || { echo "$piece is missing in $land"; exit 1; }; done
+for piece in "$fine"/p_*; do for part in layout.bin Homes.zsm Ground.zsm T_ground_tint.jpg T_ground_kind.png; do [ -s "$piece/$part" ] || { echo "$piece has no $part"; exit 1; }; done; done
 (cd Plugins && find CesiumForUnreal \( -name Intermediate -o -name Binaries -o -name 'Linux-*' \) -prune -o -type f -print0 | xargs -0 cp --parents -pt "$to/Plugins")
 find "$to" \( -name '.DS_Store' -o -name '__pycache__' -o -name '__MACOSX' \) -prune -exec rm -rf {} +
 

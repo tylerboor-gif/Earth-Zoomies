@@ -41,8 +41,15 @@ struct FZoomiesClaim
 	FName Id;
 	/** X longitude, Y latitude, in degrees. Goes round once; the last corner isn't the first again. */
 	TArray<FVector2D> Corners;
-	/** The globe's own ground is cut away as well. Only for a part that lays ground of its own. */
+	/** Homes and streets lay no ground there either. Only for a part that lays ground of its own. */
 	bool bGround = false;
+	/** With bGround: the part's ground is there, and the globe's is cut away for it. Until then the globe's stays. See SetStanding. */
+	bool bStands = false;
+	/**
+	 * With bGround: points along the border where ordinary land begins, with the height of the part's ground there. X longitude, Y latitude,
+	 * Z metres above the sea. The ordinary land bends to them, so that nobody has to know what lies beside it.
+	 */
+	TArray<FVector> Edge;
 
 	bool Holds(double Lon, double Lat) const;
 };
@@ -105,6 +112,9 @@ public:
 	/** Null where nobody has claimed anything. */
 	const FZoomiesClaim* FindClaim(double Lon, double Lat) const;
 	FSimpleMulticastDelegate OnClaims;
+	/** What was claimed with bGround has come, or is about to go. */
+	void SetStanding(FName Id, bool bStands);
+	FSimpleMulticastDelegate OnStanding;
 
 	/** Shows the player a line for a while. The screens draw it. */
 	void Say(const FText& Words, float Seconds = 3.0f) { OnSaid.Broadcast(Words, Seconds); }

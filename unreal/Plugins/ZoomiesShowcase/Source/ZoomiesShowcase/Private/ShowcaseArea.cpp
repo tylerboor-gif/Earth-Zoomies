@@ -433,16 +433,11 @@ FZoomiesBuildingPtr AShowcaseArea::GetBuilding(uint64 Key)
 	for (const FName& Slot : Part->GetMaterialSlotNames()) Wear.Add(Slot.ToString(), Part->GetMaterialByName(Slot));
 	Async(EAsyncExecution::ThreadPool, [Self = TWeakObjectPtr<AShowcaseArea>(this), Key, Index = *Index, File = Files / TEXT("Homes.zsm"), Wear = MoveTemp(Wear), Layout = Layout]
 	{
-		TArray<uint64> Places;
-		const TUniquePtr<FArchive> Ar = OpenShowcase(File, Places);
+		FShowcaseFile From(File);
 		FShowcaseModel Model;
+		TArray<uint8> Packed;
 		const TSharedRef<FZoomiesBuilding, ESPMode::ThreadSafe> Building = MakeShared<FZoomiesBuilding, ESPMode::ThreadSafe>();
-		bool bGood = Ar && Places.IsValidIndex(Index);
-		if (bGood)
-		{
-			Ar->Seek(Places[Index]);
-			bGood = Model.Load(*Ar);
-		}
+		const bool bGood = From.Read(Index, Packed) && Model.Load(Packed);
 		if (bGood)
 		{
 			// The laser asks what each triangle is made for, so a slot is a material and a part together.

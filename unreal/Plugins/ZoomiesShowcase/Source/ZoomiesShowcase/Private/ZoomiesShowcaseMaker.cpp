@@ -6,12 +6,10 @@
 #if WITH_EDITOR
 #include "Async/ParallelFor.h"
 #include "Engine/StaticMesh.h"
-#include "Hash/xxhash.h"
 #include "Materials/MaterialInterface.h"
 #include "MeshDescription.h"
 #include "Misc/PackageName.h"
 #include "PhysicsEngine/BodySetup.h"
-#include "Serialization/MemoryReader.h"
 #include "StaticMeshAttributes.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
@@ -19,8 +17,7 @@
 
 int32 UZoomiesShowcaseMaker::CountModels(const FString& File)
 {
-	TArray<uint64> Places;
-	return OpenShowcase(File, Places) ? Places.Num() : -1;
+	return FShowcaseFile(File).Num();
 }
 
 #if WITH_EDITOR
@@ -112,27 +109,20 @@ namespace
 FString UZoomiesShowcaseMaker::MakeModels(const FString& File, const FString& Folder, const FString& Materials, int32 First, int32 Num)
 {
 #if WITH_EDITOR
-	TArray<uint64> Places;
-	const TUniquePtr<FArchive> Ar = OpenShowcase(File, Places);
-	if (!Ar) return FString::Printf(TEXT("%s can't be read"), *FPaths::GetCleanFilename(File));
-	const int32 Last = FMath::Min(First + Num, Places.Num());
+	FShowcaseFile From(File);
+	if (!From.Num()) return FString::Printf(TEXT("%s can't be read"), *FPaths::GetCleanFilename(File));
+	const int32 Last = FMath::Min(First + Num, From.Num());
 	// A model whose bytes are the same as last time stays as it is. Raise Maker when this function makes something else of them.
 	const bool bHomes = FPaths::GetBaseFilename(File) == TEXT("Homes");
-	const TCHAR* const Maker = bHomes ? TEXT("5") : TEXT("4");
+	const TCHAR* const Maker = bHomes ? TEXT("7") : TEXT("6");
 	TArray<FShowcaseModel> Models;
 	TArray<FString> Sums;
 	TArray<uint8> Bytes;
 	for (int32 I = First; I < Last; I++)
 	{
-		const int64 End = I + 1 < Places.Num() ? int64(Places[I + 1]) : Ar->TotalSize();
-		if (End <= int64(Places[I]) || End > Ar->TotalSize()) return FString::Printf(TEXT("%s breaks off at model %d"), *FPaths::GetCleanFilename(File), I);
-		Bytes.SetNumUninitialized(End - int64(Places[I]));
-		Ar->Seek(Places[I]);
-		Ar->Serialize(Bytes.GetData(), Bytes.Num());
-		FMemoryReader Reader(Bytes);
 		FShowcaseModel Model;
-		if (Ar->IsError() || !Model.Load(Reader)) return FString::Printf(TEXT("%s breaks off at model %d"), *FPaths::GetCleanFilename(File), I);
-		const FString Sum = FString::Printf(TEXT("%s-%016llx"), Maker, FXxHash64::HashBuffer(Bytes.GetData(), Bytes.Num()).Hash);
+		if (!From.Read(I, Bytes) || !Model.Load(Bytes)) return FString::Printf(TEXT("%s breaks off at model %d"), *FPaths::GetCleanFilename(File), I);
+		const FString Sum = FString::Printf(TEXT("%s-%s"), Maker, *BytesToHexLower(Bytes.GetData(), 8)); // its size and its checksum, as the file has them
 		const FString Asset = FPackageName::LongPackageNameToFilename(Folder / Model.Name, FPackageName::GetAssetPackageExtension());
 		FString Before;
 		if (FPaths::FileExists(Asset) && FFileHelper::LoadFileToString(Before, *FPaths::ChangeExtension(Asset, TEXT("sum")), FFileHelper::EHashOptions::None, FILEREAD_Silent) && Before == Sum) continue;
@@ -158,9 +148,8 @@ FString UZoomiesShowcaseMaker::MakeModels(const FString& File, const FString& Fo
 		for (const FString& Slot : Model.Slots)
 		{
 			UMaterialInterface*& Material = Wear.FindOrAdd(Slot);
-			for (const TCHAR* const Kind : { TEXT("M"), TEXT("MI") })
+			for (const FString& Path : { Folder / TEXT("MI_") + Slot, Materials / TEXT("M_") + Slot, Materials / TEXT("MI_") + Slot })
 			{
-				const FString Path = FString::Printf(TEXT("%s/%s_%s"), *Materials, Kind, *Slot);
 				if (!Material && FPackageName::DoesPackageExist(Path)) Material = LoadObject<UMaterialInterface>(nullptr, *Path);
 			}
 			if (!Material) Trouble = FString::Printf(TEXT("no material for %s"), *Slot);
@@ -225,7 +214,7 @@ FString UZoomiesShowcaseMaker::MakeModels(const FString& File, const FString& Fo
 		if (!UPackage::SavePackage(Package, Mesh, *Path, Args)) Trouble = FString::Printf(TEXT("%s can't be saved"), *Mesh->GetName());
 		else FFileHelper::SaveStringToFile(Sums[I], *FPaths::ChangeExtension(Path, TEXT("sum")));
 	}
-	UE_LOG(LogShowcase, Display, TEXT("%s: models %d to %d of %d, %d made."), *FPaths::GetBaseFilename(File), First + 1, Last, Places.Num(), Meshes.Num());
+	UE_LOG(LogShowcase, Display, TEXT("%s: models %d to %d of %d, %d made."), *FPaths::GetBaseFilename(File), First + 1, Last, From.Num(), Meshes.Num());
 	return Trouble;
 #else
 	return TEXT("only in the editor");

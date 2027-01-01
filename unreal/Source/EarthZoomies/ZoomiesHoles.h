@@ -24,11 +24,15 @@ public:
 
 	explicit UZoomiesHoles(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-	/** Corners in longitude and latitude, each shape convex. Again whenever the origin has moved. */
-	void Set(const TArray<TArray<FVector2D>>& Shapes, const UZoomiesEarth& Earth);
+	/** Corners in longitude and latitude, each shape convex. Kept: where the land stays, whatever the holes say. Again whenever the origin has moved. */
+	void Set(const TArray<TArray<FVector2D>>& Shapes, const TArray<TArray<FVector2D>>& KeptShapes, const UZoomiesEarth& Earth);
 
-	/** Whether this spot of the world lies in a hole, so that the homes' ground is there. */
-	bool Covers(const FVector2D& Spot) const { return Holes.ContainsByPredicate([&Spot](const FHole& Hole) { return Holds(Hole, Spot, 0.0); }); }
+	/** Whether this spot of the world lies in a hole, so that other ground is there. */
+	bool Covers(const FVector2D& Spot) const
+	{
+		const int32 First = Holes.IndexOfByPredicate([&Spot](const FHole& Hole) { return Holds(Hole, Spot, 0.0); });
+		return First >= Kept;
+	}
 
 	virtual bool ShouldExclude_Implementation(const UCesiumTile* Tile) override;
 
@@ -36,5 +40,8 @@ private:
 	/** Clockwise seen from above, in the world's centimetres. */
 	struct FHole { FVector2D Corner[4]; };
 	static bool Holds(const FHole& Hole, const FVector2D& Spot, double Slack);
+	void Add(const TArray<TArray<FVector2D>>& Shapes, const UZoomiesEarth& Earth, int32 UpTo);
+	/** The first that holds a spot decides. In the first Kept of them the land stays. */
 	TArray<FHole> Holes;
+	int32 Kept = 0;
 };

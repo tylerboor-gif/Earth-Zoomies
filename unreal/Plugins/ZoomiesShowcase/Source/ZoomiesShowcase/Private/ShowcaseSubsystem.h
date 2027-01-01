@@ -17,6 +17,7 @@ struct FShowcasePiece
 
 	FName Id;       // of its claim
 	FString Name;   // of its folder: p_<steps east>_<steps north>
+	FIntPoint Step = FIntPoint::ZeroValue;
 	TSharedPtr<const FShowcaseLayout> Head;
 	UPROPERTY()
 	TObjectPtr<AShowcaseArea> Area;
@@ -37,6 +38,8 @@ public:
 	virtual TStatId GetStatId() const override;
 
 private:
+	/** Its square, and the heights of our ground wherever nobody lies beside it. */
+	void Claim(const FShowcasePiece& Piece) const;
 	void SetOff(const FZoomiesSpot& To);
 	void Show(FShowcasePiece& Piece, bool bShow);
 	/** Where he is and where he will be in a few seconds, or where his trip leads. False while there is neither. */

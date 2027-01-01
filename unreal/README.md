@@ -32,11 +32,19 @@ Status, 2026-12-31: number 5 (48ee496) is the first that opened and flew on a Ma
 - **Ground:** Cesium's ground has no simple collision. Trace with complex collision on the Pawn channel.
 - **Controls:** ask `UZoomiesInput` for an action by name (`ZoomiesActions`). Don't bind keys. A new one is a line in the table of `ZoomiesInput.cpp`, and the controls screen shows it by itself.
 - **Settings:** ask `UZoomiesSettings` (`IsOn`, `GetValue`, `GetChoice`, `OnChanged`). A new one is a line in the table of `ZoomiesSettings.cpp`, and the settings screen shows it by itself. Don't store settings of your own.
-- **What the game is doing:** `UZoomiesStage`. Welcome screen, travelling, first fall or free; places to go to (`AddSpot`, `Go`); `Hold` and `LetGo` for a part that has to load before he arrives; `Claim` for a piece of the Earth that one part builds alone; `Say` for a line to the player.
+- **What the game is doing:** `UZoomiesStage`. Welcome screen, travelling, first fall or free; places to go to (`AddSpot`, `Go`); `Hold` and `LetGo` for a part that has to load before he arrives; `Claim` for a piece of the Earth that one part builds alone (see below); `Say` for a line to the player.
 - **Assets:** made by `Plugins/<Name>/Content/Python/<name>_setup.py`, with a number `VERSION` and a function `run()`. See `zoomies_runner.py`.
 - **Materials with custom HLSL:** write `1.0f`, never `1.0`. Doubles stop Mac shaders from compiling.
 - **Unreal's own plugins:** all off, except the ones that `EarthZoomies.uproject` or a plugin of ours names. Unreal turns on about a hundred by itself, among them a server for AI tools, and each costs memory and time at the start.
 - **Git:** this repository is public. No keys, no Epic or Fab files, nothing over 5 MB.
+
+## Finely built land
+
+`Plugins/ZoomiesShowcase` shows land that `../tools/showcase` has made ready: one piece is a square of 1,024 m. Any number of pieces can lie side by side.
+
+- **Files**, not in Git: `Content/Place/p_<east>_<north>/` has `layout.bin`, `Homes.zsm`, `Ground.zsm` and two pictures of the ground, 42 MB in all. `Content/Place/Shared/` has the trees, cars and small things that stand in every piece, 34 MB. `p_0_0` is Chilesburg. A piece knows nothing of its neighbours, so a new one changes no other.
+- **Setup**: `ZoomiesShowcase_setup.py` makes each piece's models in `Content/Models/<piece>/`, nearest to `p_0_0` first, and writes `whole.txt` there when all are made. The game only shows such a piece. Models whose bytes haven't changed are kept. On a Mac the pieces that take too long before a flight are made after it (`start.sh`, `ZOOMIES_MINUTES`).
+- **Claims**: each piece claims its square when play begins, so homes and streets never build there. `SetStanding` says when its models are there; only then is the globe's ground cut away. A claim's `Edge` holds the heights of its ground along the border, and the ordinary land bends to them.
 
 ## Test without Unreal
 

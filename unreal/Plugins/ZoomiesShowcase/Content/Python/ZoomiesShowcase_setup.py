@@ -1,4 +1,13 @@
-"""Makes the test area's materials, then its models from Content/Place/*.zsm (written by tools/showcase)."""
+"""Makes the materials of the finely built pieces of land, then their models from Content/Place (written by tools/showcase).
+
+Content/Place/Shared has what stands in every piece. Each other folder there is one piece: its homes, its ground and two pictures of that.
+The game shows a piece only when whole.txt says that all of its models are made, so the ones further out can wait: after
+ZOOMIES_MINUTES of them, if start.sh gives a number, run() begins no other piece and comes back to the rest the next time.
+"""
+import os
+import shutil
+import time
+import zlib
 from pathlib import Path
 
 import unreal
@@ -7,11 +16,25 @@ import zoomies_runner
 HOME = "/ZoomiesShowcase/Materials"
 MODELS = "/ZoomiesShowcase/Models"
 PLUGIN = Path(__file__).resolve().parents[2]
-FILES = [PLUGIN / "Content" / "Place" / f"{name}.zsm" for name in ("Small", "Trees", "Ground", "Homes")]
+PLACE = PLUGIN / "Content" / "Place"
+MAKER = 9  # one more when what is made from the same files changes
+MADE = PLUGIN / "Content" / "Models"
 WORDS = {"Small": "grass", "Trees": "tree", "Ground": "ground", "Homes": "house"}
-# The files with the models belong to the version: another place, and everything is made again.
-VERSION = "7-" + "-".join(str(file.stat().st_size) if file.exists() else "0" for file in FILES)
-ART = PLUGIN / "Art"
+
+
+def far(piece):
+    """How many pieces away from the first one, p_0_0. Their names count east and north."""
+    _, east, north = piece.split("_")
+    return max(abs(int(east)), abs(int(north))), abs(int(east)) + abs(int(north)), piece
+
+
+def state(folder):
+    files = sorted((file.name, file.stat().st_size) for file in (PLACE / folder).iterdir() if file.name != "layout.bin") if (PLACE / folder).is_dir() else []
+    return f"{MAKER}-{zlib.crc32(repr(files).encode()):08x}"
+
+
+PIECES = sorted((file.parent.name for file in PLACE.glob("p_*/layout.bin")), key=far)
+VERSION = f"{MAKER}-{zlib.crc32(' '.join(state(folder) for folder in ('Shared', *PIECES)).encode()):08x}"
 SCANS = PLUGIN.parent / "ZoomiesWorld" / "Art"
 EDIT = unreal.MaterialEditingLibrary
 FLOAT = unreal.CustomMaterialOutputType.CMOT_FLOAT1
@@ -361,19 +384,31 @@ return float3(0.010f, 0.012f, 0.013f);
 CARS = (("sedan", "muscle", "coupe", "compact", "suv", "electric"), ("pickup", "minivan", "wagon", "hatchback", "offroad"))
 
 
-def texture(folder, name, kind, colour):
-    path = f"{HOME}/Pictures/{name}"
+def texture(folder, name, kind, colour, to=f"{HOME}/Pictures"):
     task = unreal.AssetImportTask()
-    for key, value in (("filename", str(folder / f"{name}.{kind}")), ("destination_path", f"{HOME}/Pictures"), ("destination_name", name), ("automated", True), ("replace_existing", True), ("save", False)):
+    for key, value in (("filename", str(folder / f"{name}.{kind}")), ("destination_path", to), ("destination_name", name), ("automated", True), ("replace_existing", True), ("save", False)):
         task.set_editor_property(key, value)
     unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
-    found = unreal.load_asset(path)
+    found = unreal.load_asset(f"{to}/{name}")
     if not found:
         raise RuntimeError(f"{name}.{kind} could not be imported")
     found.set_editor_property("srgb", colour)
     found.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_DEFAULT if colour else unreal.TextureCompressionSettings.TC_BC7)
     unreal.EditorAssetLibrary.save_loaded_asset(found)
     return found
+
+
+def instance(folder, name, of, pictures):
+    path = f"{folder}/{name}"
+    one = unreal.load_asset(path) if unreal.EditorAssetLibrary.does_asset_exist(path) else unreal.AssetToolsHelpers.get_asset_tools().create_asset(
+        name, folder, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+    if not one:
+        raise RuntimeError(f"{name} could not be made")
+    EDIT.set_material_instance_parent(one, of)
+    for word, picture in pictures.items():
+        EDIT.set_material_instance_texture_parameter_value(one, word, picture)
+    EDIT.update_material_instance(one)
+    unreal.EditorAssetLibrary.save_loaded_asset(one)
 
 
 class Maker:
@@ -416,9 +451,9 @@ class Maker:
         self.inputs[name] = (one, "RGB")
         return self
 
-    def own(self, name, found, sampler):
+    def own(self, name, found, sampler, index=0):
         """A picture that each instance of this material can change."""
-        at = self.node(unreal.MaterialExpressionTextureCoordinate)
+        at = self.node(unreal.MaterialExpressionTextureCoordinate, coordinate_index=index)
         one = self.node(unreal.MaterialExpressionTextureSampleParameter2D, parameter_name=name, texture=found, sampler_type=sampler)
         self.join(at, "", one, "UVs")
         self.inputs[name] = (one, "RGB")
@@ -433,9 +468,11 @@ class Maker:
     def scan(self, textures, name, metres):
         return self.picture("Scan", textures[f"T_{name}_colour"], COLOUR, 1.0 / metres).picture("Form", textures[f"T_{name}_form"], LINEAR, 1.0 / metres)
 
-    def wear(self, textures):
-        """Lighter, darker or browner than usual, from the aerial photograph. One half stands for as usual."""
-        self.picture("Worn", textures["T_ground_tint"], LINEAR, 1.0, 1, 1.0)
+    def piece(self, textures, *names):
+        """Pictures that lie over a whole piece of land, each piece with its own. Worn: lighter, darker or browner than usual, from
+        the aerial photograph, where one half stands for as usual."""
+        for name in names:
+            self.own(name, textures["T_soil_form"], LINEAR, 1)
         return self
 
     def value(self, name, kind, out="", **values):
@@ -503,8 +540,6 @@ def materials(task):
     for name in ("brick", "stucco", "concrete", "broomed", "asphalt", "soil"):
         for kind in ("colour", "form"):
             t[f"T_{name}_{kind}"] = texture(SCANS, f"T_{name}_{kind}", "jpg", kind == "colour")
-    t["T_ground_kind"] = texture(ART, "T_ground_kind", "png", False)
-    t["T_ground_tint"] = texture(ART, "T_ground_tint", "jpg", False)
     task.enter_progress_frame(1, "Walls and roofs")
     Maker("brick").corner().scan(t, "brick", 1.4).finish(BRICK)
     Maker("siding").corner().finish(SIDING)
@@ -523,11 +558,11 @@ def materials(task):
         leaves.value(name, unreal.MaterialExpressionPerInstanceCustomData, data_index=index, const_default_value=1.0 - index)
     leaves.moved(RUSTLE, ("Red", 1)).finish(LEAVES, 0.4, 0.0, (("Glow", FLOAT3),), MP_SUBSURFACE_COLOR="Glow")
     task.enter_progress_frame(1, "The ground")
-    Maker("concrete").corner().scan(t, "broomed", 2.0).wear(t).finish(CONCRETE)
+    Maker("concrete").corner().scan(t, "broomed", 2.0).piece(t, "Worn").finish(CONCRETE)
     # Steps and slabs that belong to a house: the same concrete, without a place on the photograph.
     Maker("slab").corner().scan(t, "broomed", 2.0).value("Worn", unreal.MaterialExpressionConstant3Vector, constant=unreal.LinearColor(0.5, 0.5, 0.5, 1.0)).finish(CONCRETE)
-    Maker("asphalt").corner().scan(t, "asphalt", 2.0).wear(t).finish(ASPHALT)
-    Maker("soil").corner().scan(t, "soil", 1.0).wear(t).picture("Kind", t["T_ground_kind"], LINEAR, 1.0, 1, 1.0).finish(SOIL, 0.25)
+    Maker("asphalt").corner().scan(t, "asphalt", 2.0).piece(t, "Worn").finish(ASPHALT)
+    Maker("soil").corner().scan(t, "soil", 1.0).piece(t, "Worn", "Kind").finish(SOIL, 0.25)
     for name, deep, size in (("water", (0.012, 0.020, 0.014), 1.0), ("pool", (0.10, 0.36, 0.42), 0.5)):
         Maker(name).corner().value("Seconds", unreal.MaterialExpressionTime).value("Deep", unreal.MaterialExpressionConstant3Vector, constant=unreal.LinearColor(*deep, 1.0)).value("Size", unreal.MaterialExpressionConstant, r=size).finish(WATER, 0.3)
     grass = Maker("grass", used_with_instanced_static_meshes=True, two_sided=True, shading_model=unreal.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE, tangent_space_normal=True).corner()
@@ -551,33 +586,72 @@ def materials(task):
         else:
             made.finish(CARSKIN, 0.5, None, (("Metal", FLOAT),), MP_METALLIC="Metal")
         for name, own in skins.items():
-            path = f"{HOME}/MI_{kind}_{name}"
-            one = unreal.load_asset(path) if unreal.EditorAssetLibrary.does_asset_exist(path) else unreal.AssetToolsHelpers.get_asset_tools().create_asset(
-                f"MI_{kind}_{name}", HOME, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
-            if not one:
-                raise RuntimeError(f"MI_{kind}_{name} could not be made")
-            EDIT.set_material_instance_parent(one, made.made)
-            for word, picture in own.items():
-                EDIT.set_material_instance_texture_parameter_value(one, word, picture)
-            EDIT.update_material_instance(one)
-            unreal.EditorAssetLibrary.save_loaded_asset(one)
+            instance(HOME, f"MI_{kind}_{name}", made.made, own)
+
+
+def ground(piece):
+    """The ground's materials, with the pictures of this piece."""
+    folder = f"{MODELS}/{piece}"
+    worn, kind = (texture(PLACE / piece, name, ending, False, folder) for name, ending in (("T_ground_tint", "jpg"), ("T_ground_kind", "png")))
+    for name, pictures in (("concrete", {"Worn": worn}), ("asphalt", {"Worn": worn}), ("soil", {"Worn": worn, "Kind": kind})):
+        instance(folder, f"MI_{name}", unreal.load_asset(f"{HOME}/M_{name}"), pictures)
+
+
+def whole(folder):
+    note = MADE / folder / "whole.txt"
+    return note.exists() and note.read_text() == state(folder)
+
+
+def tidy():
+    """Takes away what was made for pieces that are not in this package any more, and the notes of those that are made again."""
+    for one in MADE.iterdir() if MADE.is_dir() else ():
+        if one.is_file():
+            one.unlink()
+        elif one.name not in ("Shared", *PIECES):
+            shutil.rmtree(one)
+        elif not whole(one.name):
+            (one / "whole.txt").unlink(missing_ok=True)
+
+
+def models(folder, where, *names):
+    """A few at a time. Those that are made already stay."""
+    at_once = 24
+    for name in names:
+        file = str(PLACE / folder / f"{name}.zsm")
+        count = unreal.ZoomiesShowcaseMaker.count_models(file)
+        if not count:
+            raise RuntimeError(f"{folder}/{name}.zsm can't be read")
+        for first in range(0, count, at_once):
+            # The window on the Mac shows the last line that begins like this.
+            unreal.log(f"Earth Zoomies: {where}{WORDS[name]} {first + 1} of {count}")
+            trouble = unreal.ZoomiesShowcaseMaker.make_models(file, f"{MODELS}/{folder}", HOME, first, at_once)
+            if trouble:
+                raise RuntimeError(trouble)
+            unreal.SystemLibrary.collect_garbage()
+    # Unreal still works on them in the background. With the next piece on top, that would take more memory than a Mac has.
+    unreal.ZoomiesMaking.finish_all()
+    (MADE / folder / "whole.txt").write_text(state(folder))
 
 
 def run():
-    counts = [unreal.ZoomiesShowcaseMaker.count_models(str(file)) if file.exists() else 0 for file in FILES]
-    if not sum(counts):
-        unreal.log("Earth Zoomies: no test area in this package")
-        return
-    at_once = 24
-    with unreal.ScopedSlowTask(4 + sum(-(-count // at_once) for count in counts), "Building the test area") as task:
+    """Returns how many pieces are left for the next time."""
+    tidy()
+    if not PIECES:
+        unreal.log("Earth Zoomies: no finely built land in this package")
+        return 0
+    until = time.monotonic() + 60 * float(os.environ.get("ZOOMIES_MINUTES") or "inf")
+    with unreal.ScopedSlowTask(5 + len(PIECES), "Building the finely built land") as task:
         materials(task)
-        for file, count in zip(FILES, counts):
-            for first in range(0, count, at_once):
-                said = f"{WORDS[file.stem]} {first + 1} of {count}"
-                task.enter_progress_frame(1, said)
-                # The window on the Mac shows the last line that begins like this.
-                unreal.log(f"Earth Zoomies: test area, {said}")
-                trouble = unreal.ZoomiesShowcaseMaker.make_models(str(file), MODELS, HOME, first, at_once)
-                if trouble:
-                    raise RuntimeError(trouble)
-                unreal.SystemLibrary.collect_garbage()
+        task.enter_progress_frame(1, "Trees and cars")
+        models("Shared", "", "Small", "Trees")
+        for index, piece in enumerate(PIECES):
+            task.enter_progress_frame(1, piece)
+            if whole(piece):
+                continue
+            if index and time.monotonic() > until:
+                left = sum(not whole(piece) for piece in PIECES)
+                unreal.log(f"Earth Zoomies: land left to make: {left}")
+                return left
+            ground(piece)
+            models(piece, f"square kilometer {index + 1} of {len(PIECES)}, ", "Ground", "Homes")
+    return 0

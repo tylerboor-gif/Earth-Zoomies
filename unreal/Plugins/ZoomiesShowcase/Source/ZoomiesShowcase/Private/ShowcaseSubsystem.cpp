@@ -48,18 +48,17 @@ void UShowcaseSubsystem::OnWorldBeginPlay(UWorld& World)
 	for (const FString& Name : Names)
 	{
 		const TSharedRef<FShowcaseLayout> Head = MakeShared<FShowcaseLayout>();
-		if (!Head->Load(Folder() / Name / TEXT("layout.bin"), true)) continue;
+		// The setup script notes when all models of a piece are made.
+		if (!FPaths::FileExists(FPaths::GetPath(Folder()) / TEXT("Models") / Name / TEXT("whole.txt")) || !Head->Load(Folder() / Name / TEXT("layout.bin"), true)) continue;
 		FShowcasePiece& Piece = Pieces.AddDefaulted_GetRef();
 		const bool bFirst = Name == TEXT("p_0_0");
 		Piece.Name = Name;
+		TArray<FString> Steps;
+		Name.ParseIntoArray(Steps, TEXT("_"));
+		if (Steps.Num() == 3) Piece.Step = FIntPoint(FCString::Atoi(*Steps[1]), FCString::Atoi(*Steps[2]));
 		Piece.Id = bFirst ? First : FName(First.ToString() + Name.RightChop(1));
 		Piece.Head = Head;
 
-		FZoomiesClaim Claim;
-		Claim.Id = Piece.Id;
-		Claim.Corners = Head->Corners;
-		Claim.bGround = true;
-		Stage->Claim(Claim);
 		if (UZoomiesPace* const Pace = UZoomiesPace::Get(this)) Pace->AddFinished(Piece.Id);
 		if (!bFirst) continue;
 
@@ -75,10 +74,32 @@ void UShowcaseSubsystem::OnWorldBeginPlay(UWorld& World)
 		if (FPaths::FileExists(Picture)) Spot.Picture = FPaths::ConvertRelativePathToFull(Picture);
 		Stage->AddSpot(Spot);
 	}
+	for (const FShowcasePiece& Piece : Pieces) Claim(Piece);
 	UE_LOG(LogShowcase, Display, TEXT("%d prepared pieces in this package."), Pieces.Num());
 	if (Pieces.IsEmpty()) return;
 	Trip = Stage->OnTrip.AddUObject(this, &UShowcaseSubsystem::SetOff);
 	Moved = Earth->OnOriginMoved.AddWeakLambda(this, [this](const FTransform&) { for (const FShowcasePiece& Piece : Pieces) if (Piece.Area) Piece.Area->Place(); });
+}
+
+void UShowcaseSubsystem::Claim(const FShowcasePiece& Piece) const
+{
+	const FShowcaseLayout& Head = *Piece.Head;
+	FZoomiesClaim New;
+	New.Id = Piece.Id;
+	New.bGround = true;
+	const auto Beside = [&](int32 East, int32 North) { return Pieces.ContainsByPredicate([&](const FShowcasePiece& One) { return One.Step == Piece.Step + FIntPoint(East, North); }); };
+	const bool Near[4] = { Beside(0, -1), Beside(1, 0), Beside(0, 1), Beside(-1, 0) };
+	// Our ground ends a little beyond its square. Ordinary land begins a metre and a half inside it, so that no slit shows between them,
+	// and squares side by side overlap by half a metre, or a strip of ordinary land would stay there.
+	const auto Reach = [&](int32 Side) { return (Near[Side] ? HalfSide + 0.5 : HalfSide - 1.5) / HalfSide; };
+	const double West = -Reach(3), East = Reach(1), South = -Reach(0), North = Reach(2);
+	for (const FVector2D& At : { FVector2D(West, South), FVector2D(East, South), FVector2D(East, North), FVector2D(West, North) })
+	{
+		const double X = At.X * 0.5 + 0.5, Y = At.Y * 0.5 + 0.5;
+		New.Corners.Add(Head.Corners[0] * ((1.0 - X) * (1.0 - Y)) + Head.Corners[1] * (X * (1.0 - Y)) + Head.Corners[2] * (X * Y) + Head.Corners[3] * ((1.0 - X) * Y));
+	}
+	for (int32 Side = 0; Side < 4; Side++) if (!Near[Side]) New.Edge.Append(Head.Edges[Side]);
+	UZoomiesStage::Get(this)->Claim(New);
 }
 
 void UShowcaseSubsystem::Deinitialize()
@@ -109,6 +130,7 @@ void UShowcaseSubsystem::Show(FShowcasePiece& Piece, bool bShow)
 	if (!bShow)
 	{
 		UE_LOG(LogShowcase, Display, TEXT("%s goes."), *Piece.Name);
+		if (UZoomiesStage* const Stage = UZoomiesStage::Get(this)) Stage->SetStanding(Piece.Id, false);
 		Piece.Area->Leave();
 		Piece.Area = nullptr;
 		return;
@@ -155,7 +177,11 @@ void UShowcaseSubsystem::Tick(float Seconds)
 	UZoomiesStage* const Stage = UZoomiesStage::Get(this);
 	UZoomiesEarth* const Earth = UZoomiesEarth::Get(this);
 	const FShowcasePiece* Coming = nullptr; // one at a time, or the nearest would wait for the farthest
-	for (const FShowcasePiece& Piece : Pieces) if (Piece.Area && !Piece.Area->IsReady()) Coming = &Piece;
+	for (const FShowcasePiece& Piece : Pieces)
+	{
+		if (Piece.Area && !Piece.Area->IsReady()) Coming = &Piece;
+		else if (Piece.Area && Stage) Stage->SetStanding(Piece.Id, true); // the globe's own ground stays until ours is there
+	}
 	Ready->Set(Coming ? 0 : 1);
 	if (!Landing.IsNone())
 	{
