@@ -13,6 +13,7 @@ def layout(f):
     return G,H,cell/100,base
 for d in sorted(glob.glob(TOP+'/p_*/layout.bin')):
     i,j=map(int,re.search(r'p_(-?\d+)_(-?\d+)/',d).groups()); G,H,c,b=layout(d); f=d[:-10]; P[i,j]=(G,H,cv2.imread(f+'T_ground_tint.jpg'),cv2.imread(f+'T_ground_kind.png'),b)
+    assert c==.5, f'{f}: cells of {c} m'
     if len(P)==1: print('grid',G.shape,c,'m; tint',P[i,j][2].shape,'; numbers in front',np.round(b,3))
 import pack; iv=np.linalg.inv(pack.TE)          # the height map lies along true north, the pieces along the state's grid
 def edge(A,di,dj):

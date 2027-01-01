@@ -32,7 +32,7 @@ def layout(file,alt,groups,houses,lawn,spot,heading,height):
     w(struct.pack('<I',len(houses)))
     for h in houses: o=np.asarray(h['outline'],'<f4').reshape(-1,2); w(struct.pack('<Q3f4f',h['key'],*h['at'],h['yaw'],h['base'],h['eave'],h['storey'])+fstr(h['name'])+struct.pack('<I',len(o))+o.tobytes())
     if lawn is None: w(struct.pack('<if',0,50.))
-    else: g,z,t=lawn; w(struct.pack('<if',g.shape[0],half*200/g.shape[0])); w(g.astype(np.uint8).tobytes()+z.astype('<i2').tobytes()+t.astype(np.uint8).tobytes())
+    else: g,z,t=lawn; w(struct.pack('<if',g.shape[0],50.)); w(g.astype(np.uint8).tobytes()+z.astype('<i2').tobytes()+t.astype(np.uint8).tobytes())
     open(file,'wb').write(f.getvalue()); return f.tell()
 if __name__=='__main__':
     print(LON,LAT,TE,np.degrees(TURN)); t=Transformer.from_crs(3089,4978,always_xy=True)

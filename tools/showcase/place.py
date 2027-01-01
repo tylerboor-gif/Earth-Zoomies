@@ -7,12 +7,17 @@ def rows(P,z,turn,lean,sx,sz):
 def pick(u,**share):
     """u from 0 to 1: one of the names, by their shares"""
     w=np.cumsum(list(share.values())); return list(share)[int(np.searchsorted(w,u*w[-1],'right').clip(0,len(w)-1))]
+def aside(F,P,m):
+    """What the scan saw over a street stands beside it: the nearest spot off the street, m metres from its edge, and how far in it was."""
+    street=F['road']|F['deck'] if 'deck' in F else F['road']; i,j=((P[:,0]+EXT)*4).astype(int).clip(0,N25-1),((EXT-P[:,1])*4).astype(int).clip(0,N25-1)
+    dt,lb=cv2.distanceTransformWithLabels(street.astype(np.uint8),cv2.DIST_L2,5,labelType=cv2.DIST_LABEL_PIXEL); q=np.zeros((lb.max()+1,2)); b,a=np.nonzero(~street); q[lb[b,a]]=np.c_[(a+.5)*.25-EXT,EXT-(b+.5)*.25]; on=street[j,i]; e=q[lb[j,i]]-P
+    return np.where(on[:,None],P+e*(1+m/np.maximum(np.hypot(*e.T),.25))[:,None],P),np.where(on,dt[j,i]*.25,0.)
 def flora(G,rng,F,soil,Z):
     T=dict(np.load(O+'peaks.npz')); T['near']=at(Z['near'],np.c_[T['x'],T['y']]); x,y,h,a=T['x'],T['y'],T['h'],T['area']; r=np.sqrt(a/np.pi)*1.18; ever=(T['shut']>.70)&(T['green']>.042)
     ok=(h>1.9)&inside(x,y)&(T['near']>.7)&~T['water']&(T['hits']>=3)&~(T['paved']&((h<3.2)|(a<3.2)))&~((h>6)&(a<1.6))&~((h>3.)&(a<1.0)); pole=(a<2.6)&(h>6.2)&(h<10.5)&(T['near']>4)&(T['dens']<.25)&~ok
-    fits=T['near']>.42*r; ok&=fits; r=np.minimum(r,T['near']+.5); P=np.c_[x,y]; i,j=((P[:,0]+EXT)*4).astype(int).clip(0,N25-1),((EXT-P[:,1])*4).astype(int).clip(0,N25-1); street=(F['road']|F['deck'] if 'deck' in F else F['road'])
+    fits=T['near']>.42*r; ok&=fits; r=np.minimum(r,T['near']+.5); P=np.c_[x,y]; P,deep=aside(F,P,.6)
     # a crown over the street belongs to a trunk beside it; one right in the middle was a truck
-    dt,lb=cv2.distanceTransformWithLabels(street.astype(np.uint8),cv2.DIST_L2,5,labelType=cv2.DIST_LABEL_PIXEL); q=np.zeros((lb.max()+1,2)); b_,a_=np.nonzero(~street); q[lb[b_,a_]]=np.c_[(a_+.5)*.25-EXT,EXT-(b_+.5)*.25]; on=street[j,i]; ok&=~(on&(dt[j,i]*.25>np.clip(r*.8,.6,3.))); e=q[lb[j,i]]-P; P[on]=(P+e*(1+.6/np.maximum(np.hypot(*e.T),.25))[:,None])[on]; ok&=at(Z['near'],P)>.7
+    ok&=~(deep>np.clip(r*.8,.6,3.)); ok&=at(Z['near'],P)>.7
     P=P[ok]; h,r,ever,wood=h[ok],r[ok],ever[ok],T['dens'][ok]>.42; n=len(P); u=rng.random(n); near=at(F['dR'],P); close=T['near'][ok]
     kind=np.empty(n,object); SP=trees.SPECIES
     for i in range(n):
@@ -163,7 +168,7 @@ def small(G,rng,F,soil,Z,H,poles):
     for nm,l,k in (('Mailbox',M,'prop'),('Cooler',C,'prop'),('RoofVent',V,'prop'),('RoofPipe',Pp,'prop')):
         l=np.array(l).reshape(-1,4); G.append((nm,k,0. if 'Roof' not in nm else 40000.,rows(l[:,:2],l[:,2],l[:,3],0,1,1),None)); print(nm,len(l))
     if len(poles):
-        i=at(F['dR'],poles)<5; q=poles[i]; j=[]
+        i=at(F['dR'],poles)<5; q,deep=aside(F,poles[i],.7); q=q[np.argsort(deep)]; q=q[[k for k in range(len(q)) if k==0 or np.hypot(*(q[:k]-q[k]).T).min()>9]]; j=[]        # the scan sees the post and the lamp over the lanes
         for p in q:
             l=LN[tr.nearest(shapely.Point(p))]; c=l.interpolate(l.project(shapely.Point(p))); d=np.array([c.x,c.y])-p; j.append(np.arctan2(d[1],d[0])+np.pi/2)
         if len(q): G.append(('StreetLamp','prop',0.,rows(q,at(soil,q),np.array(j),0,1,1),None)); print('lamps',len(q))
