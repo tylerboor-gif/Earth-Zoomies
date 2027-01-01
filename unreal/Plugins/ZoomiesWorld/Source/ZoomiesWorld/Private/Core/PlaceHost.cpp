@@ -241,6 +241,7 @@ namespace ZoomiesPlace
 
 			std::unique_lock<std::mutex> Lock(Mutex);
 			bool bUntidy = false;
+			double Worked = 0; // seconds since it was last tidy
 			const auto Rested = [this] { return bStopping || (!Due.empty() && Due.begin()->first <= FClock::now()); };
 			while (!bStopping)
 			{
@@ -260,8 +261,17 @@ namespace ZoomiesPlace
 					const std::function<void()> Work = std::move(Due.begin()->second);
 					Due.erase(Due.begin());
 					Lock.unlock();
+					const FClock::time_point Before = FClock::now();
 					Work();
 					bUntidy = true;
+					// On a trip no thread rests for long, and each would pile up as much again as it needs. A tile leaves half a gigabyte.
+					Worked += Seconds(Before);
+					if (Worked > 1.0)
+					{
+						Tidy(Js);
+						Worked = 0;
+						bUntidy = false;
+					}
 					Lock.lock();
 				}
 			}
