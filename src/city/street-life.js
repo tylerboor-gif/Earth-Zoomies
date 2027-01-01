@@ -292,9 +292,9 @@ export function layStreets(mesh, layer, place) {
   const web = network(layer, extent, toMetres, carried, style.widths)
   const plot = new Plot(wide)
   const settled = new Map()
-  for (const { metres, kind, bottom, centre } of buildings) {
+  for (const { metres, kind, bottom, centre, garden } of buildings) {
     if (!(bottom > 3)) plot.fill(metres, BUILDING)
-    const weight = CITY_KINDS.has(kind) ? 1 : HOME_KINDS.has(kind) ? -1 : 0
+    const weight = garden ? -1 : CITY_KINDS.has(kind) ? 1 : HOME_KINDS.has(kind) ? -1 : 0
     if (!weight) continue
     const key = `${Math.floor(centre[0] / 50)}/${Math.floor(centre[1] / 50)}`
     const count = settled.get(key) ?? [0, 0]
