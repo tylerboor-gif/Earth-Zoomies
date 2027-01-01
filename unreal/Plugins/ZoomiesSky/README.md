@@ -23,5 +23,6 @@ Unreal's volumetric clouds, with a material and light of our own (`zoomiessky_se
 - Heaps come from one picture of 26 km (`T_Sky_Heaps`), thinned and thickened over 208 km, and are eaten into by a cube of billows (`T_Sky_Billows`). `Tools/bake.py` makes both.
 - The material works out its light itself, with 2 to 4 looks towards the sun, and hands it over as a glow. Unreal's own way needs a sharp shadow map for the clouds alone. The shadow map here is only for the land, so it can be small.
 - Steps are short (36 m), or the clouds turn to crumbs in a fast fall. Within 3 km they thin out, so that he falls through mist and not through grain.
+- Turning fast, as in the first fall, showed the clouds in squares until `r.VolumetricRenderTarget.MinimumDistanceKmToDisableDisoclusion` went to 0. `r.VolumetricRenderTarget.Mode 1` is a little cleaner still at the rims of near clouds, but draws four times as many points.
 - They float 1,450 m above the ground of the place, 950 m deep, so the first fall from 2,400 m starts level with their tops. While he is in space they gather so that he falls through a gap with sun in it: `Tools/gap.py` found it. Wind moves them 7 m a second: in the cloud's slow test pictures many minutes pass, so there the gap has blown away.
 - Above 22 km they fade, and from 50 km there are none. They keep their places when the world's origin moves.

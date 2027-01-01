@@ -202,6 +202,9 @@ void AZoomiesSky::SetClouds()
 	if (Clouds->IsVisible() != bThere) Clouds->SetVisibility(bThere);
 	Clouds->SetViewSampleCountScale(Now.Steps);
 	if (IConsoleVariable* const Whole = IConsoleManager::Get().FindConsoleVariable(TEXT("r.VolumetricCloud.DistanceToSampleMaxCount"))) Whole->Set(Now.Whole, ECVF_SetByCode);
+	// Unreal draws every fourth point of the clouds in a frame. Where something near stands or stood in front of them it takes that one for all four,
+	// so that whatever turned into view in a tumbling fall came in squares. Without this check it blends them.
+	if (IConsoleVariable* const Squares = IConsoleManager::Get().FindConsoleVariable(TEXT("r.VolumetricRenderTarget.MinimumDistanceKmToDisableDisoclusion"))) Squares->Set(0.0f, ECVF_SetByCode);
 	Clouds->SetVisibleInRealTimeSkyCaptures(Now.bMirrored);
 	if (Stuff) Stuff->SetScalarParameterValue(TEXT("Taps"), Now.Taps);
 	if (!Sun) return;
