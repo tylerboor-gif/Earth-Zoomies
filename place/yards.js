@@ -20,10 +20,10 @@ const clamp = (value, low, high) => Math.max(low, Math.min(high, value))
 const smooth = (low, high, value) => { const t = clamp((value - low) / (high - low), 0, 1); return t * t * (3 - 2 * t) }
 
 /**
- * Takes the haze and the tint of one camera out of its picture: the darkest spots become dark, and grey things grey, so that pictures of
- * two years or two states fit together. data: RGBA bytes, changed in place. order: where red, green and blue are.
+ * How to take the haze and the tint of one camera out of its picture: the darkest spots become dark, and grey things grey, so that pictures of
+ * two years or two states fit together. data: RGBA bytes. order: where red, green and blue are. Gives a table for each, or nothing.
  */
-export function grade({ width, height, data }, [red, green, blue] = [0, 1, 2]) {
+export function gradeOf({ width, height, data }, [red, green, blue] = [0, 1, 2]) {
   const places = [red, green, blue]
   const count = width * height, bins = [0, 1, 2].map(() => new Uint32Array(256)), step = Math.max(1, Math.round(count / 2e5))
   let total = 0
@@ -35,7 +35,7 @@ export function grade({ width, height, data }, [red, green, blue] = [0, 1, 2]) {
     bins[2][b]++
     total++
   }
-  if (total < 1000) return
+  if (total < 1000) return undefined
   const at = (list, share) => { let seen = 0; for (let v = 0; v < 256; v++) if ((seen += list[v]) >= total * share) return v; return 255 }
   const black = bins.map(list => Math.min(at(list, .006), 95)), half = bins.reduce((sum, list, c) => sum + at(list, .5) - black[c], 0)
   const sums = [0, 0, 0]
@@ -50,8 +50,32 @@ export function grade({ width, height, data }, [red, green, blue] = [0, 1, 2]) {
   // Paving is a little warm, not dead grey.
   const middle = (sums[0] + sums[1] + sums[2]) / 3, gains = grey > total * .01 ? [1.025, 1, .965].map((want, c) => clamp(want * middle / sums[c], .72, 1.38)) : [1, 1, 1]
   const top = Math.max(60, bins.reduce((sum, list, c) => sum + (at(list, .95) - black[c]) * gains[c], 0) / 3), lift = clamp(196 / top, .8, 1.5)
-  const tables = black.map((low, c) => Uint8Array.from({ length: 256 }, (_, v) => { const x = Math.max(0, v - low) * gains[c] * lift + 9; return x < 205 ? x : 205 + 50 * (1 - Math.exp((205 - x) / 50)) }))
-  for (let i = 0; i < count * 4; i += 4) {
+  return black.map((low, c) => Uint8Array.from({ length: 256 }, (_, v) => { const x = Math.max(0, v - low) * gains[c] * lift + 9; return x < 205 ? x : 205 + 50 * (1 - Math.exp((205 - x) / 50)) }))
+}
+
+/**
+ * The same for its infrared band, by what every camera sees alike: paving and roofs throw back about as much infrared as red, and shade next to
+ * none. image: the picture before it is developed, warm: RGBA bytes of its infrared, just as large, tables: from gradeOf().
+ */
+export function warmthOf({ width, height, data }, warm, [reds, greens, blues]) {
+  const count = width * height, step = Math.max(1, Math.round(count / 2e5)), bins = new Uint32Array(256), shares = []
+  let total = 0
+  for (let i = 0; i < count; i += step) if (data[i * 4] + data[i * 4 + 1] + data[i * 4 + 2] > 8) bins[warm.data[i * 4]]++, total++
+  let low = 0
+  for (let seen = bins[0]; low < 95 && seen < total * .006;) seen += bins[++low]
+  for (let i = 0; i < count; i += step) {
+    const r = reds[data[i * 4]], g = greens[data[i * 4 + 1]], b = blues[data[i * 4 + 2]], most = Math.max(r, g, b)
+    if (data[i * 4] + data[i * 4 + 1] + data[i * 4 + 2] > 8 && most > 110 && most < 235 && most - Math.min(r, g, b) < most * .2 && g <= Math.max(r, b) * 1.06) shares.push((r - 9) / Math.max(1, warm.data[i * 4] - low))
+  }
+  const gain = shares.length > total * .002 ? clamp(shares.sort((a, b) => a - b)[shares.length >> 1] * .93, .6, 2.2) : 1
+  return Uint8Array.from({ length: 256 }, (_, v) => Math.min(255, Math.max(0, v - low) * gain + 9))
+}
+
+/** Develops a picture in place, as its own colours ask for or as gradeOf() said about a larger one. */
+export function grade({ width, height, data }, order = [0, 1, 2], tables = gradeOf({ width, height, data }, order)) {
+  if (!tables) return
+  const [red, green, blue] = order
+  for (let i = 0; i < width * height * 4; i += 4) {
     if (data[i] + data[i + 1] + data[i + 2] < 9) continue
     data[i + red] = tables[0][data[i + red]]
     data[i + green] = tables[1][data[i + green]]
@@ -160,7 +184,7 @@ function evenLawns({ soft, kind, width, height, metre }, homely) {
     if (homely[spot] && kind[spot] === GROUND.growing) count++
   }
   // In dry country yards are gravel, and gravel runs on under trees and shade there.
-  const dry = smooth(.45, .7, dead / (dead + count + 1))
+  const dry = smooth(.18, .42, dead / (dead + count + 1))
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const at = y * w + x, spot = y * 2 * width + x * 2, grows = kind[spot] === GROUND.growing
     if (!grows && !(kind[spot] === GROUND.bare && dry > 0) || !homely[spot]) continue
@@ -322,7 +346,9 @@ function roof(pixels, size, ring, shift, { image, infrared, width, height }, { x
 function woodland({ kind, width, height, metre }) {
   const w = width >> 1, h = height >> 1, leaves = new Float32Array(w * h), reach = Math.round(metre * 2.5)
   for (let i = 0; i < leaves.length; i++) { const what = kind[(i / w | 0) * 2 * width + i % w * 2]; leaves[i] = what === GROUND.canopy || what === GROUND.shade ? 1 : 0 }
-  return blur(blur(leaves, w, h, reach), w, h, reach).map(value => smooth(.62, .9, value))
+  // Around a house somebody rakes, and grass grows between the trees.
+  const roofs = Float32Array.from(leaves, (_, i) => kind[(i / w | 0) * 2 * width + i % w * 2] === GROUND.roof ? 1 : 0), far = Math.round(metre * 5), near = blur(blur(roofs, w, h, far), w, h, far)
+  return blur(blur(leaves, w, h, reach), w, h, reach).map((value, i) => smooth(.62, .9, value) * smooth(.06, .005, near[i]))
 }
 
 /** Puts the cleared ground into the photograph, and leaves alone what the photograph shows well. */

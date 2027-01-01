@@ -186,7 +186,8 @@ export function classifyGround({ image, infrared, roofs, roads, width, height, m
     else pool[i] = b > r * 1.4 && g > r * 1.22 ? 1 : 0
     if (roofs[i]) kind[i] = GROUND.roof
     else if (softGreen[i] > line) {
-      const dark = broadTone[i] < lawnTone * .80, lively = spread > 13 + lawnTone * .05
+      // A crown is a lump of light and dark leaves, and a dark field is even.
+      const dark = broadTone[i] < lawnTone * .80 && spread > 7, lively = spread > 13 + lawnTone * .05
       kind[i] = tone[i] < shadeTone * .9 ? GROUND.shade : dark || lively && softTone[i] < lawnTone * .97 || spread > 17 + lawnTone * .05 ? GROUND.canopy : GROUND.growing
     } else if (tone[i] < shadeTone) kind[i] = GROUND.shade
     else {
@@ -313,6 +314,13 @@ export function yardMap(input) {
   }
   grassBlue = clamp(grassCount > 200 ? grassBlue / grassCount : .72, .5, .84)
   grassGreen = clamp(grassCount > 200 ? grassGreen / grassCount : 1.15, .95, 1.22)
+  // Gravel is greyer than grass. Where there is more of it, it says itself how blue it is in the sun.
+  let bareBlue = 0, bareCount = 0
+  for (let i = 0; i < count; i += 5) if (kind[i] === GROUND.bare && shaded[i] < .05) bareBlue += image[i * 4 + 2] / (image[i * 4 + 1] + 1), bareCount++
+  bareBlue = bareCount > grassCount ? clamp(bareBlue / bareCount, grassBlue, .95) : grassBlue
+  // There a bit of green is a bush or the crown of a tree, and the ground around it is still gravel.
+  const lawns = bareCount > grassCount ? kind.map(k => k === GROUND.growing ? 1 : 0) : undefined
+  if (lawns) dropSpecks(lawns, width, height, 90 * metre * metre)
   const leafy = clamp(lawnTone, 96, 128)
   const planes = () => [0, 1, 2].map(() => new Float32Array(size))
   const softly = planes(), softKnown = new Float32Array(size), bare = new Float32Array(size)
@@ -327,7 +335,7 @@ export function yardMap(input) {
         if (k === GROUND.pool) water[at] += .25
         if (k === GROUND.canopy || k === GROUND.shade) woods[at] += .25
         // Roof tiles that stick out past their outline are redder than any earth, and autumn leaves than any lawn.
-        const strange = stain[i] > .02 || b > g * (grassBlue + .10) + 6 || tone[i] < lawnTone * .70 || k === GROUND.growing && r > g * 1.18 || k === GROUND.bare && (eaves[i] > .02 || r - b > (r + g + b) * .17)
+        const strange = stain[i] > .02 || b > g * ((k === GROUND.bare ? bareBlue : grassBlue) + .10) + 6 || tone[i] < lawnTone * .70 || k === GROUND.growing && (r > g * 1.18 || lawns && !lawns[i]) || k === GROUND.bare && (eaves[i] > .02 || r - b > (r + g + b) * .17)
         if ((k === GROUND.growing || k === GROUND.bare) && share < 105 && shaded[i] < .22 && !strange) {
           grown++
           softly[0][at] += r
@@ -384,7 +392,7 @@ export function yardMap(input) {
     const floor = smooth(.6, .95, deep[i]), inner = smooth(.6, .9, forest[(i / w | 0) * 2 * width + i % w * 2]) * .75
     // Leaves at the rim of a wood are greener than any lawn here.
     const lush = softR[i] * (grassGreen + .10), green = Math.min(softG[i], lush + Math.max(0, softG[i] - lush) * .3)
-    const blue = Math.min(softB[i], green * (grassBlue + .04))
+    const blue = Math.min(softB[i], green * (grassBlue + (bareBlue - grassBlue) * softBare[i] + .04))
     soft[i * 4] = (softR[i] + (leafy * .92 - softR[i]) * inner) * (1 - floor * .16)
     soft[i * 4 + 1] = (green + (leafy * .90 - green) * inner) * (1 - floor * .24)
     soft[i * 4 + 2] = (blue + (leafy * .64 - blue) * inner) * (1 - floor * .26)
