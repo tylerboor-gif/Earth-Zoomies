@@ -10,7 +10,7 @@ PLUGIN = Path(__file__).resolve().parents[2]
 FILES = [PLUGIN / "Content" / "Place" / f"{name}.zsm" for name in ("Small", "Trees", "Ground", "Homes")]
 WORDS = {"Small": "grass", "Trees": "tree", "Ground": "ground", "Homes": "house"}
 # The files with the models belong to the version: another place, and everything is made again.
-VERSION = "5-" + "-".join(str(file.stat().st_size) if file.exists() else "0" for file in FILES)
+VERSION = "6-" + "-".join(str(file.stat().st_size) if file.exists() else "0" for file in FILES)
 ART = PLUGIN / "Art"
 SCANS = PLUGIN.parent / "ZoomiesWorld" / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -165,11 +165,12 @@ return saturate(Paint);
 """
 # Lawn, long grass, flower beds with bark, the floor of a wood. Blades of grass stand on it close to the player.
 SOIL = """
-float Pixel = max(fwidth(UV.x), fwidth(UV.y)), Fine = 1.0f - smoothstep(0.01f, 0.06f, Pixel), Mid = 1.0f - smoothstep(0.08f, 0.6f, Pixel);
-float Big = Bit.Rough(UV * 0.09f), Some = Bit.Rough(UV * 0.8f + 11.0f), Small = Bit.Rough(UV * 7.0f), Hair = Bit.Rough(float2(UV.x * 60.0f, UV.y * 22.0f));
+float Pixel = max(fwidth(UV.x), fwidth(UV.y)), Fine = 1.0f - smoothstep(0.01f, 0.06f, Pixel), Mid = 1.0f - smoothstep(0.08f, 0.6f, Pixel), Near = 1.0f - smoothstep(0.02f, 0.14f, Pixel);
+float2 Turned = float2(UV.x * 0.80f + UV.y * 0.60f, UV.y * 0.80f - UV.x * 0.60f);
+float Big = Bit.Rough(UV * 0.09f), Some = Bit.Rough(Turned * 0.8f + 11.0f), Small = lerp(0.5f, Bit.Rough(Turned * 7.0f), Near), Hair = Bit.Rough(float2(UV.x * 60.0f, UV.y * 22.0f));
 float3 Photo = clamp(Wear, 0.45f, 1.7f);
 float Light = dot(Photo, float3(0.3f, 0.59f, 0.11f)), Lush = saturate((Photo.g / max(Photo.r, 0.05f) - 0.96f) * 5.0f);
-float3 Lawn = lerp(float3(0.150f, 0.160f, 0.062f), float3(0.064f, 0.106f, 0.034f), saturate(0.35f + 0.65f * Lush + (Big - 0.5f) * 0.6f));
+float3 Lawn = lerp(float3(0.122f, 0.150f, 0.054f), float3(0.050f, 0.104f, 0.030f), saturate(0.50f + 0.60f * Lush + (Big - 0.5f) * 0.6f));
 Lawn *= lerp(1.0f, Light, 0.45f) * (0.80f + 0.40f * Some) * lerp(1.0f, 0.55f + 0.9f * Small, 0.55f * Mid) * lerp(1.0f, 0.5f + Hair, 0.7f * Fine);
 float3 Long = lerp(float3(0.155f, 0.150f, 0.060f), float3(0.085f, 0.110f, 0.032f), Big) * (0.6f + 0.8f * Small) * lerp(1.0f, Light, 0.4f);
 float3 Earth = Scan * float3(0.62f, 0.58f, 0.52f);
