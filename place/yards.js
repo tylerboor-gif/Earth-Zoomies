@@ -37,9 +37,7 @@ export function gradeOf({ width, height, data }, [red, green, blue] = [0, 1, 2])
   }
   if (total < 1000) return undefined
   const at = (list, share) => { let seen = 0; for (let v = 0; v < 256; v++) if ((seen += list[v]) >= total * share) return v; return 255 }
-  const darkest = bins.map(list => Math.min(at(list, .006), 95))
-  // Haze is blue rather than green. Where the darkest spots are greener than that, they are leaves, and without that green all shade would turn purple.
-  const black = [darkest[0], Math.min(darkest[1], Math.max(darkest[0], darkest[2])), darkest[2]], half = bins.reduce((sum, list, c) => sum + at(list, .5) - black[c], 0)
+  const black = bins.map(list => Math.min(at(list, .006), 95)), half = bins.reduce((sum, list, c) => sum + at(list, .5) - black[c], 0)
   const sums = [0, 0, 0]
   let grey = 0
   for (let i = 0; i < count; i += step) {

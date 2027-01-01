@@ -173,15 +173,22 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
   }
 
   const known = { cells }
-  let crowns
+  let crowns, wooded
   if (photographed) {
     const { size, pixels } = sheet, data = new Uint8ClampedArray(pixels.length)
     for (let i = 0; i < data.length; i += 4) data[i] = pixels[i + 2], data[i + 1] = pixels[i + 1], data[i + 2] = pixels[i], data[i + 3] = 255
     const found = findCrowns(data, size, wide / size)
+    // Away from homes the smallest ones are weeds and the shady edges of crops.
+    const around = new Set(footprints.map(([[px, py]]) => `${px >> 5}/${py >> 5}`)), lived = (s, t) => [-1, 0, 1].some(i => [-1, 0, 1].some(j => around.has(`${(s * MASK >> 5) + i}/${(t * MASK >> 5) + j}`)))
+    // What was a wood in the coarse picture may be last year's corn.
+    if (sharp?.length) {
+      const step = 24 / wide, full = new Set(Array.from({ length: sharp.length / 5 }, (_, i) => `${Math.floor(sharp[i * 5] / step)}/${Math.floor(sharp[i * 5 + 1] / step)}`))
+      wooded = (s, t) => full.has(`${Math.floor(s / step)}/${Math.floor(t / step)}`)
+    }
     // The sharp photograph comes later, and knows every young tree.
-    crowns = sharp?.length ? Array.from({ length: sharp.length / 5 }, (_, i) => { const [s, t, radius, light, warm] = sharp.subarray(i * 5, i * 5 + 5); return { ...inPlace(s, t), radius, light, warm } }) : found.crowns.map(({ x: px, y: py, radius, light, warm }) => ({ ...inPlace(px / size, py / size), radius, light, warm }))
+    crowns = sharp?.length ? Array.from({ length: sharp.length / 5 }, (_, i) => { const [s, t, radius, light, warm] = sharp.subarray(i * 5, i * 5 + 5); return { s, t, ...inPlace(s, t), radius, light, warm } }).filter(({ s, t, radius }) => radius > 2 || lived(s, t)) : found.crowns.map(({ x: px, y: py, radius, light, warm }) => ({ ...inPlace(px / size, py / size), radius, light, warm }))
     const [low, high] = [inPlace(0, 0), inPlace(1, 1)]
-    Object.assign(known, { photoBox: [low.u, low.v, high.u, high.v], leavesAt: (u, v) => found.leavesAt(...inTile(u, v).map(at => at * size)), colourAt: (u, v) => found.colourAt(...inTile(u, v).map(at => at * size)) })
+    Object.assign(known, { photoBox: [low.u, low.v, high.u, high.v], leavesAt: (u, v) => { const [s, t] = inTile(u, v), leaves = found.leavesAt(s * size, t * size); return leaves > .4 && wooded && !wooded(s, t) ? .4 : leaves }, colourAt: (u, v) => found.colourAt(...inTile(u, v).map(at => at * size)) })
   }
   const rows = []
   if (!photographed) for (let i = 0, layer = layers.transportation; i < (layer?.length ?? 0); i++) {

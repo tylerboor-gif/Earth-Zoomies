@@ -48,6 +48,8 @@ export function findBays({ size, pixels }, near, { rings, streets, wide }) {
     return warm ? (warm - r) / (warm + r + 24) > .13 : g > Math.max(r, b) * 1.07 + 2
   }
   const toneAt = (x, y) => { const i = (Math.floor(y) * size + Math.floor(x)) * 4; return [pixels[i + 2], pixels[i + 1], pixels[i]] }
+  // A lane through a field has crops beside it, which look like one long row of cars. In a car park some bays are empty, and look like the lane.
+  const lot = row => { const full = row.filter(bay => bay.full).length / row.length; return full >= BUSY && full <= 1 - BUSY }
   const middle = list => list.sort((a, b) => a - b)[list.length >> 1]
   for (const { points, aisle } of lanes) for (let k = 1; k < points.length; k++) {
     const [a, b] = [points[k - 1], points[k]], long = Math.hypot(b[0] - a[0], b[1] - a[1]), dx = (b[0] - a[0]) / long, dy = (b[1] - a[1]) / long
@@ -63,7 +65,7 @@ export function findBays({ size, pixels }, near, { rings, streets, wide }) {
       const nx = -dy * way, ny = dx * way
       let row = []
       const finish = () => {
-        if (row.length >= ROW && (aisle || row.filter(bay => bay.full).length >= row.length * BUSY)) {
+        if (row.length >= ROW && (aisle || lot(row))) {
           for (const { x, y, full } of row) {
             found.push(x / size, y / size, nx, -ny, full ? 1 : 0, (x * 12.9898 + y * 78.233) % 1)
             for (let s = -WIDE / 2; s <= WIDE / 2; s += .5) for (let t = -DEEP / 2; t <= DEEP / 2; t += .5) taken[Math.floor((y + (dy * s + ny * t) * metre) / 2) * side + Math.floor((x + (dx * s + nx * t) * metre) / 2)] = 1
