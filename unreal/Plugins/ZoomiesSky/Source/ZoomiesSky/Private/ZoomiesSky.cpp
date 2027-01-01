@@ -133,7 +133,7 @@ void AZoomiesSky::Finish()
 	Sun->ContactShadowLength = 0.02f;
 	Sun->ForwardShadingPriority = 1;
 	Sun->CloudShadowStrength = Look.Shadow;
-	Sun->CloudShadowOnSurfaceStrength = 1.0f;
+	Sun->CloudShadowOnSurfaceStrength = Look.Shade;
 	Sun->CloudShadowOnAtmosphereStrength = 0.0f;
 	Sun->CloudShadowRaySampleCountScale = 0.6f;
 	Sun->MarkRenderStateDirty();
@@ -262,7 +262,7 @@ void AZoomiesSky::Try(const FString& Name, float Value)
 		ZOOMIES_NAME(SunRed), ZOOMIES_NAME(SunGreen), ZOOMIES_NAME(SunBlue), ZOOMIES_NAME(SkyLight), ZOOMIES_NAME(LumenSkyLight), ZOOMIES_NAME(LumenLow), ZOOMIES_NAME(SkyRed), ZOOMIES_NAME(SkyGreen), ZOOMIES_NAME(SkyBlue),
 		ZOOMIES_NAME(Ground), ZOOMIES_NAME(Fill), ZOOMIES_NAME(Haze), ZOOMIES_NAME(HazeAhead), ZOOMIES_NAME(Blue),
 		ZOOMIES_NAME(Share), ZOOMIES_NAME(Base), ZOOMIES_NAME(Deep), ZOOMIES_NAME(Bite), ZOOMIES_NAME(Edge), ZOOMIES_NAME(Thick), ZOOMIES_NAME(Murk), ZOOMIES_NAME(Frill), ZOOMIES_NAME(Bright),
-		ZOOMIES_NAME(CloudSky), ZOOMIES_NAME(CloudGround), ZOOMIES_NAME(Shadow), ZOOMIES_NAME(Darkest), ZOOMIES_NAME(Brightest), ZOOMIES_NAME(Bias),
+		ZOOMIES_NAME(CloudSky), ZOOMIES_NAME(CloudGround), ZOOMIES_NAME(Shadow), ZOOMIES_NAME(Shade), ZOOMIES_NAME(Darkest), ZOOMIES_NAME(Brightest), ZOOMIES_NAME(Bias),
 		ZOOMIES_NAME(Bloom), ZOOMIES_NAME(Vignette), ZOOMIES_NAME(Warmth), ZOOMIES_NAME(Colour), ZOOMIES_NAME(Contrast), ZOOMIES_NAME(Shoulder), ZOOMIES_NAME(Toe),
 		ZOOMIES_NAME(Slope), ZOOMIES_NAME(High), ZOOMIES_NAME(Low),
 #undef ZOOMIES_NAME
