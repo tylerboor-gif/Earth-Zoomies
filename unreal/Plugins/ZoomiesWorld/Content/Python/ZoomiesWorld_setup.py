@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 22
+VERSION = 24
 HOME = "/ZoomiesWorld/Materials"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -547,8 +547,9 @@ float Shady = lerp(0.45f, 1.0f, Shape.b) * lerp(0.30f, 1.0f, exp(-1.4f * Path));
 Roughness = 0.85f;
 Opacity = Leaf.a * 1.25f;
 float3 Fresh = lerp(float3(1.02f, 1.16f, 0.80f) * Tone * 1.50f, float3(2.2f, 2.9f, 2.9f), saturate((min(Leaf.r, Leaf.b) - Leaf.g) * 80.0f));
-float3 Colour = saturate(Leaf.rgb * Fresh * clamp(Shady * lerp(1.15f, 2.1f, Bounce), 0.5f * Bounce, 1.3f));
-Through = Colour * float3(1.10f, 1.12f, 0.45f) * 0.45f;
+float3 Colour = saturate(Leaf.rgb * Fresh * clamp(Shady * lerp(1.7f, 2.1f, Bounce), 0.5f, 1.3f));
+// Toward the sun a wood glows, since light comes through its uppermost leaves.
+Through = Colour * float3(1.10f, 1.12f, 0.45f) * 0.85f;
 return Colour;
 """
 # Blades of grass take the colour of the lawn they stand on. Tint: the blade's own tone, how dry it is, how high up its root this is.

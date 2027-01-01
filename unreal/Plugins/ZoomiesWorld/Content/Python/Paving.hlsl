@@ -118,6 +118,8 @@ else
 	float2 Over = Below / float2(Wide, Deep) + 0.5f, Reach = float2(400.0f / Wide, 0.0f);
 	for (int Along2 = -2; Along2 < 3; Along2++) Aged += Texture2DSampleGrad(Air, AirSampler, Over + Onward * float(Along2), Reach.xy, Reach.yx).rgb * 0.2f;
 	float Old = lerp(1.0f, clamp(pow(max(dot(Aged, float3(0.3f, 0.59f, 0.11f)), 0.0f), 0.4545f) / 0.60f, 0.84f, 1.25f), HasPhoto);
+	float3 Paler = min(pow(max(dot(Aged, float3(0.3f, 0.59f, 0.11f)), 0.0f), 0.4545f), 0.82f) * float3(0.92f, 0.88f, 0.80f);
+	float Lot = HasPhoto * smoothstep(0.46f, 0.55f, Paler.g) * 0.95f;
 	if (Sharp > 0.0f)
 	{
 		float2 Fit = float2(0.5f, -0.5f);
@@ -137,7 +139,7 @@ else
 		Colour *= lerp(0.86f, 1.12f, Z.Cloud(P * float2(1.6f, 0.4f))) * lerp(float3(1.0f, 1.0f, 1.0f), float3(1.17f, 1.08f, 0.92f), Rut * 0.8f);
 		Rough = 0.95f;
 	}
-	else if (!Street) Colour *= (Junction ? Old : 1.0f) * (Junction ? float3(0.337f, 0.334f, 0.330f) * (0.92f + 0.13f * Z.Cloud(P * 0.09f)) : float3(0.84f, 0.84f, 0.85f) * (0.90f + 0.20f * Z.Cloud(P * 0.35f))) * (Junction ? 1.0f : 1.0f - 0.3f * Z.Cracks(P, More.y, Pixel, 0.004f) * Close);
+	else if (!Street) Colour *= (Junction ? lerp(float3(0.337f, 0.334f, 0.330f) * Old, Paler, More.x > 0.5f ? Lot : 0.0f) * (0.92f + 0.13f * Z.Cloud(P * 0.09f)) : float3(0.84f, 0.84f, 0.85f) * (0.90f + 0.20f * Z.Cloud(P * 0.35f))) * (Junction ? 1.0f : 1.0f - 0.3f * Z.Cracks(P, More.y, Pixel, 0.004f) * Close);
 	else
 	{
 		// More.x: half width in centimetres, lanes * 1024, flags * 16384. More.y: free length in decimetres, family * 32768.
@@ -148,7 +150,8 @@ else
 		float ParkLeft = fmod(floor(Flags / 32.0f), 2.0f) * 2.2f, ParkRight = fmod(floor(Flags / 64.0f), 2.0f) * 2.2f;
 		float3 Base = float3(0.337f, 0.334f, 0.330f);
 		bool Home = !City && !Service && !Fast;
-		Colour = Base * Old * Colour * (0.93f + 0.16f * Z.Cloud(P * 0.09f)) * (Service ? 0.93f : 1.0f);
+		// The lanes of a car park are one pour with the bays beside them, which show the photograph.
+		Colour = lerp(Base * Old * (Service ? 0.93f : 1.0f), Paler, Service ? Lot : 0.0f) * Colour * (0.93f + 0.16f * Z.Cloud(P * 0.09f));
 		if (Home) Colour *= 1.02f * lerp(0.955f, 1.045f, smoothstep(0.25f, 0.75f, Z.Cloud(float2(P.x * 0.30f, P.y * 0.055f) + Seed * 60.0f) * 0.65f + Z.Cloud(P * float2(0.9f, 0.22f)) * 0.35f));
 		float Lateral = abs(P.x);
 		if (Lateral > Half && !Service)

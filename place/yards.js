@@ -9,7 +9,7 @@ import { calmLawns, layOut } from '../src/yards/plan.js'
 import { findSidewalks } from '../src/yards/sidewalks.js'
 import { GROUND, blur, dropSpecks, roofShift, yardMap } from '../src/yards/yard-map.js'
 
-const ROADS = { motorway: 11, trunk: 10, primary: 10, secondary: 9, tertiary: 8, minor: 6.5, service: 4 }
+const ROADS = { motorway: 11, trunk: 10, primary: 10, secondary: 10, tertiary: 9, minor: 7.3, service: 4 }
 // Streets that may have a sidewalk, and how wide it is.
 const WALKED = ['secondary', 'tertiary', 'minor'], SIDEWALK = 1.4
 // Square metres of what counts as a home. Anything larger keeps its roof as the photograph shows it.
@@ -77,12 +77,15 @@ export function grade({ width, height, data }, order = [0, 1, 2], tables = grade
   const [red, green, blue] = order
   for (let i = 0; i < width * height * 4; i += 4) {
     if (data[i] + data[i + 1] + data[i + 2] < 9) continue
+    const ruddy = data[i + red] / Math.max(1, data[i + green])
     data[i + red] = tables[0][data[i + red]]
     data[i + green] = tables[1][data[i + green]]
     data[i + blue] = tables[2][data[i + blue]]
     // Next to nothing on the ground is purple. Where a picture is, a camera saw the sky in it.
     const least = Math.min(data[i + red], data[i + blue])
     if (data[i + green] < least) data[i + green] = least
+    // Bare fields are brown. Without the haze they would come out as red as brick.
+    data[i + red] = Math.min(data[i + red], data[i + green] * Math.max(1.12, ruddy * 1.03))
   }
 }
 
@@ -325,8 +328,10 @@ function roadTones({ image, roads, kind, width, height, metre }) {
 /** Roofs are grey or brown, red at most: no purple, and a faint tint is the sky's rather than theirs. colour: blue, green, red, changed in place. */
 function plain(colour) {
   colour[1] = Math.max(colour[1], Math.min(colour[0], colour[2]))
-  if (colour[0] > colour[1] * .97 && colour[2] > colour[1] * 1.04) colour[0] = colour[1] * .97
-  const most = Math.max(...colour), keep = .35 + .65 * smooth(.08, .34, (most - Math.min(...colour)) / Math.max(1, most)), grey = colour[2] * .3 + colour[1] * .59 + colour[0] * .11
+  // What is warm at all is clay or brown shingle, and those are never pink.
+  const warm = colour[2] - colour[1]
+  if (warm > colour[1] * .03) colour[0] = Math.min(colour[0], colour[1] - warm * .75)
+  const most = Math.max(...colour), keep = .35 + .65 * smooth(.06, .22, (most - Math.min(...colour)) / Math.max(1, most)), grey = colour[2] * .3 + colour[1] * .59 + colour[0] * .11
   for (let c = 0; c < 3; c++) colour[c] = grey + (colour[c] - grey) * keep
 }
 

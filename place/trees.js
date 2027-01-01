@@ -23,6 +23,13 @@ import { packThings } from './things.js'
 const EXTENT = 4096, MASK = 1024, MOST = 20000, STEEP = 1.5
 const URBAN = new Set(['commercial', 'industrial', 'retail', 'school', 'university', 'hospital', 'railway', 'garages', 'quarter', 'suburb', 'neighbourhood'])
 let flora
+const floras = () => flora ??= load('game://ecoregions.bin').then(response => response.arrayBuffer()).then(bytes => unzlibSync(new Uint8Array(bytes))).catch(() => undefined)
+/** How far a place is desert, from 0 to 1, without a step where one cell of the map meets the next. */
+export async function desertAt(lat, lon) {
+  const cells = await floras(), x = lon * 10 - .5, y = lat * 10 - .5, i = Math.floor(x), j = Math.floor(y), of = (i, j) => floraAt(cells, (j + .5) / 10, (i + .5) / 10).cover[3]
+  const row = j => of(i, j) * (1 - x + i) + of(i + 1, j) * (x - i)
+  return row(j) * (1 - y + j) + row(j + 1) * (y - j)
+}
 
 /** Ground cover of a tile as masks from 0 to 255, north-west corner first. */
 function covers(layers, footprints) {
@@ -128,8 +135,7 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
   const lat = latOf(y + .5), lon = (x + .5) / 2 ** ZOOM * 360 - 180, metres = degreeMetres(lat), deep = (latOf(y) - latOf(y + 1)) * metres.north
   const layers = streets?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(streets))).layers : {}
   const limit = new Promise(resolve => setTimeout(resolve, 6000, []))
-  flora ??= load('game://ecoregions.bin').then(response => response.arrayBuffer()).then(bytes => unzlibSync(new Uint8Array(bytes))).catch(() => undefined)
-  const [mapped, cells] = await Promise.all([Promise.race([mappedTrees({ lat, lon }, wide * .71).catch(() => []), limit]), flora])
+  const [mapped, cells] = await Promise.all([Promise.race([mappedTrees({ lat, lon }, wide * .71).catch(() => []), limit]), floras()])
   const footprints = []
   for (let i = 0; i < rings.length; i += rings[i] * 2 + 1) footprints.push(Array.from({ length: rings[i] }, (_, k) => [rings[i + 1 + k * 2] * MASK, rings[i + 2 + k * 2] * MASK]))
   const masks = covers(layers, footprints), colours = calmed(sheet), onRoad = makeRoadClearance(layers.transportation, { x, y, extent: EXTENT }, ZOOM)

@@ -19,6 +19,7 @@ import { furnish, layStreets, streetStyle } from './street-life.js'
 import { packPatch } from './patches.js'
 import { BRIDGE } from '../riverfront/front.js'
 import { missingHomes, readDoors } from './new-homes.js'
+import { roadWidths } from './road-widths.js'
 import { wallOfDrive } from '../yards/driveways.js'
 
 // One street tile: what every building is, its walls and roof, the roads and
@@ -38,7 +39,7 @@ const TILES = 2 ** ZOOM
 const EXTENT = 4096
 const MERCATOR_CIRCUMFERENCE = 40075016.6856
 const GROUND_GRID_SIZE = 33
-const ROAD_WIDTHS = { motorway: 17, trunk: 14, primary: 11, secondary: 9, tertiary: 8, minor: 6, service: 4, track: 3 }
+const ROAD_WIDTHS = roadWidths(0, 0)
 const FOOTPATH_WIDTHS = { pedestrian: 4.2, footway: 1.55, cycleway: 2.45, path: 1.20, steps: 1.30 }
 const WINDOWS = 0, DOOR = 1, GARAGE = 2, BLANK = 3, FOOTING = 4
 const PLAIN = 0
@@ -618,12 +619,12 @@ function readPlaces(street, places) {
   }
 }
 
-function readRoads(layer, toMetres) {
+function readRoads(layer, toMetres, widths) {
   const cells = new Cells(60)
   for (let i = 0; i < (layer?.length ?? 0); i++) {
     const feature = layer.feature(i)
     const tags = feature.properties
-    if (feature.type !== 2 || !ROAD_WIDTHS[tags.class] || ['motorway', 'trunk'].includes(tags.class) || tags.brunnel) continue
+    if (feature.type !== 2 || !widths[tags.class] || ['motorway', 'trunk'].includes(tags.class) || tags.brunnel) continue
     for (const line of feature.loadGeometry()) {
       for (let k = 1; k < line.length; k++) {
         const a = toMetres(line[k - 1].x * EXTENT / layer.extent, line[k - 1].y * EXTENT / layer.extent)
@@ -632,7 +633,7 @@ function readRoads(layer, toMetres) {
         for (let n = 0; n < pieces; n++) {
           const p = [a[0] + (b[0] - a[0]) * n / pieces, a[1] + (b[1] - a[1]) * n / pieces]
           const q = [a[0] + (b[0] - a[0]) * (n + 1) / pieces, a[1] + (b[1] - a[1]) * (n + 1) / pieces]
-          cells.put((p[0] + q[0]) / 2, (p[1] + q[1]) / 2, { p, q, half: ROAD_WIDTHS[tags.class] / 2, dirt: tags.class === 'track' || tags.surface === 'unpaved' })
+          cells.put((p[0] + q[0]) / 2, (p[1] + q[1]) / 2, { p, q, half: widths[tags.class] / 2, dirt: tags.class === 'track' || tags.surface === 'unpaved' })
         }
       }
     }
@@ -1270,7 +1271,7 @@ export function composeTile({ x, y, streets, buildings, places, addresses, grid,
 
   const tile = { x, y, extent: EXTENT }
   const { whole, parts } = readBuildings(street, survey, maximum, toMetres)
-  const roadNear = readRoads(street.transportation, toMetres)
+  const roadNear = readRoads(street.transportation, toMetres, roadWidths(lat, lon))
   // Without the survey far more than the new homes would seem to be missing.
   const doors = buildings ? readDoors(open(addresses)?.address, EXTENT, toMetres) : []
   if (doors.length) {
