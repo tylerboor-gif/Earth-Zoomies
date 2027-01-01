@@ -5,6 +5,8 @@
 #include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
+#include "HAL/PlatformMemory.h"
+#include "HAL/PlatformTime.h"
 #include "Interfaces/IPluginManager.h"
 #include "Misc/CommandLine.h"
 #include "ShowcaseArea.h"
@@ -21,6 +23,7 @@ namespace
 	const FName First(TEXT("Showcase")); // the piece with the spot to land on; the others add their name to this
 	const double HalfSide = 512.0;       // metres
 	const double LoadWithin = 2500.0, DropBeyond = 4000.0; // metres from a piece's edge
+	const uint64 Plenty = 2ull << 30, Short = 3ull << 28; // bytes: a further piece comes only with that much free, and one goes below the other
 	const double Ahead = 5.0;            // seconds: pieces he flies towards come first
 
 	TAutoConsoleVariable<int32> Most(TEXT("zoomies.TestAreaPieces"), 9, TEXT("So many prepared pieces stand at the same time, the nearest"));
@@ -171,6 +174,26 @@ double UShowcaseSubsystem::AwayFrom(const FShowcasePiece& Piece, const FTransfor
 	return Best;
 }
 
+int32 UShowcaseSubsystem::CountRoom(int32 Standing)
+{
+	const double Now = FPlatformTime::Seconds();
+	if (Now >= Counted)
+	{
+		Counted = Now + 1.0;
+		const FPlatformMemoryStats Memory = FPlatformMemory::GetStats();
+		const bool bPressed = Memory.GetMemoryPressureStatus() == FPlatformMemoryStats::EMemoryPressureStatus::Critical;
+		if (bPressed || Memory.AvailablePhysical < Short)
+		{
+			const int32 Before = Fits;
+			Fits = FMath::Max(FMath::Min(Fits, Standing) - 2, 1); // one more than fits is left alone, see Tick
+			Counted = Now + 10.0; // what goes takes a while to give its memory back
+			if (Fits < Before) UE_LOG(LogShowcase, Display, TEXT("Memory is short, %llu MB free: %d pieces may stand."), Memory.AvailablePhysical >> 20, Fits);
+		}
+		else if (Memory.AvailablePhysical > Plenty) Fits = FMath::Max(Fits, Standing + 1);
+	}
+	return FMath::Clamp(Most->GetInt(), 1, Fits);
+}
+
 void UShowcaseSubsystem::Tick(float Seconds)
 {
 	if (Pieces.IsEmpty()) return;
@@ -201,10 +224,12 @@ void UShowcaseSubsystem::Tick(float Seconds)
 		Order.Add(&Piece);
 	}
 	Order.Sort([](const FShowcasePiece& A, const FShowcasePiece& B) { return A.Away < B.Away; });
-	const int32 Room = FMath::Max(Most->GetInt(), 1);
+	int32 Standing = 0;
+	for (const FShowcasePiece& Piece : Pieces) Standing += Piece.Area != nullptr;
+	const int32 Room = CountRoom(Standing);
 	for (int32 I = 0; I < Order.Num(); I++) if (Order[I]->Away > DropBeyond || I >= Room + 1) Show(*Order[I], false); // one to spare, or two at the same distance take turns
 	if (Coming && Coming->Area) return;
-	int32 Standing = 0;
+	Standing = 0;
 	for (const FShowcasePiece& Piece : Pieces) Standing += Piece.Area != nullptr;
 	for (int32 I = 0; I < FMath::Min(Room, Order.Num()); I++)
 	{

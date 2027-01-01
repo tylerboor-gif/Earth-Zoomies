@@ -44,6 +44,8 @@ private:
 	void Show(FShowcasePiece& Piece, bool bShow);
 	/** Where he is and where he will be in a few seconds, or where his trip leads. False while there is neither. */
 	bool FindPlayer(FVector& Now, FVector& Soon) const;
+	/** So many pieces may stand with the memory this computer has left. */
+	int32 CountRoom(int32 Standing);
 	static double AwayFrom(const FShowcasePiece& Piece, const FTransform& Place, const FVector& Now, const FVector& Soon);
 
 	UPROPERTY()
@@ -51,4 +53,6 @@ private:
 	FName Landing; // the piece that a trip waits for
 	FDelegateHandle Trip, Moved;
 	double Look = 0.0;
+	int32 Fits = 1;
+	double Counted = 0.0; // when it may be counted again
 };

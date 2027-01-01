@@ -70,6 +70,7 @@ def stalls(D,ok,R):
                     for e in (0,-1,1,-2,2): p=I@[x[i]+e*step[y[i],x[i]],y[i],1.]; found.append((best[y[i],x[i]]-.4*abs(e),(p[0]+.5)/8-EXT,EXT-(p[1]+.5)/8,2.45,.05,np.radians(90+t),2.))
     if os.environ.get('KEPT'): found=found or pickle.load(open('/tmp/found.pkl','rb')); pickle.dump(found,open('/tmp/found.pkl','wb'))
     # a place to park begins at a kerb, unless it stands back to back with another row; and nobody parks across garage doors
+    if not found: return [],[0.]
     F=np.array(found); F=F[np.argsort(-F[:,0])]; F=F[np.unique(np.round(np.c_[F[:,1:3]*2,np.degrees(F[:,5])%180/4]),axis=0,return_index=True)[1]]; print('found',len(F)); u=np.c_[np.cos(F[:,5]),np.sin(F[:,5])]; B_=R.boundary; sg_=[shapely.LineString(c[i:i+9]) for g in polys(R) for ri in [g.exterior,*g.interiors] for c in [np.array(ri.coords)] for i in range(0,len(c)-1,8)]; tr=shapely.STRtree(sg_); near_=lambda p:tr.query_nearest(shapely.points(p),return_distance=True,all_matches=False)[1]; hm=np.load(O+'masks.npz')['hm']; dh=cv2.distanceTransform((~hm).astype(np.uint8),cv2.DIST_L2,5)*.25; at=lambda p:dh[np.clip(((EXT-p[:,1])*4).astype(int),0,N25-1),np.clip(((p[:,0]+EXT)*4).astype(int),0,N25-1)]
     e=[near_(F[:,1:3]+k*2.5*u) for k in (-1,1)]; side=np.where(e[0]<e[1],-1,1); free=np.minimum(*e); F=np.c_[F,free]; keep=((free<1.5)|(F[:,0]>6.2))&(np.minimum(at(F[:,1:3]+2.5*u),at(F[:,1:3]-2.5*u))>1.6)
     out=[]; X=np.zeros((0,3)); al=lambda a,b:abs((a-b+np.pi/2)%np.pi-np.pi/2)
@@ -94,7 +95,7 @@ def stalls(D,ok,R):
     return out,[r[0] for r in found]
 if __name__=='__main__':
     import time; t0=time.time()
-    L,bg,D,ok,R=pickle.load(open('/tmp/paint.pkl','rb')) if os.environ.get('KEPT') else paint(); B=blobs(D,ok); print('road pixels',ok.mean(),'blobs',len(B),np.percentile(B[:,5],[10,50,90]).round()); Z=zebra(B,R); S,info=stalls(D,ok,R); print('crossings and stop lines',len(Z),sum(z[5]==1 for z in Z),'parking lines',len(S),'kerbs',len(info),np.percentile(info,[10,30,50,70,80,90,95]).round(1)); B=np.array(Z+S); pickle.dump(B,open(O+'marks.pkl','wb'))
+    L,bg,D,ok,R=pickle.load(open('/tmp/paint.pkl','rb')) if os.environ.get('KEPT') else paint(); B=blobs(D,ok); print('road pixels',ok.mean(),'blobs',len(B),np.percentile(B[:,5],[10,50,90]).round()); Z=zebra(B,R); S,info=stalls(D,ok,R); print('crossings and stop lines',len(Z),sum(z[5]==1 for z in Z),'parking lines',len(S),'kerbs',len(info),np.percentile(info,[10,30,50,70,80,90,95]).round(1)); B=np.array(Z+S).reshape(-1,6); pickle.dump(B,open(O+'marks.pkl','wb'))
     print(round(time.time()-t0),'s')
     x0,y0,S=[float(v) for v in sys.argv[1:4]] if len(sys.argv)>3 else (-70,-5,70); a=int((x0+EXT)*8); b=int((EXT-y0)*8); k=int(S*8); im=cv2.cvtColor(L[b:b+k,a:a+k],cv2.COLOR_GRAY2BGR); im=cv2.resize(im,None,fx=2,fy=2)
     for x,y,p,q,t,s in B:
