@@ -228,17 +228,19 @@ export function wallRuns(ring, hole) {
 /** Mouldings that run around the building: strips between points given as distance out and height. */
 function moulding(mesh, runs, profile, colour) {
   const sides = runs.flatMap(run => run.sides)
+  // Only fronts that people see from the street are dressed.
+  const dressed = side => !side.party && !side.plain && side.width >= .3
   const corner = (side, end, out) => {
     const i = sides.indexOf(side), other = sides[(i + (end ? 1 : sides.length - 1)) % sides.length]
     const point = end ? side.b : side.a
-    const joined = other && !other.party && Math.hypot((end ? other.a : other.b)[0] - point[0], (end ? other.a : other.b)[1] - point[1]) < .1
+    const joined = other && dressed(other) && Math.hypot((end ? other.a : other.b)[0] - point[0], (end ? other.a : other.b)[1] - point[1]) < .1
+    if (!out) return point
     if (!joined) return [point[0] + side.n[0] * out, point[1] + side.n[1] * out]
     const x = side.n[0] + other.n[0], y = side.n[1] + other.n[1], along = Math.max(.55, (x * side.n[0] + y * side.n[1]))
     return [point[0] + x / along * out, point[1] + y / along * out]
   }
   sides.forEach(side => {
-    // Only fronts that people see from the street are dressed.
-    if (side.party || side.plain || side.width < 1) return
+    if (!dressed(side)) return
     for (let k = 1; k < profile.length; k++) {
       const [o0, z0] = profile[k - 1], [o1, z1] = profile[k]
       const rise = z1 - z0, out = o1 - o0, size = Math.hypot(rise, out) || 1
@@ -249,6 +251,15 @@ function moulding(mesh, runs, profile, colour) {
       mesh.vertex([...r, z1], side.width, k * .3 + .3, 0, 0, colour, normal, PLAIN, BLANK)
       mesh.vertex([...s, z1], 0, k * .3 + .3, 0, 0, colour, normal, PLAIN, BLANK)
       mesh.indices.push(start, start + 1, start + 2, start, start + 2, start + 3)
+    }
+    // Where it stops at a bare wall its end is closed, or one would look into a thin sheet.
+    for (const end of [false, true]) {
+      const i = sides.indexOf(side), other = sides[(i + (end ? 1 : sides.length - 1)) % sides.length], at = end ? side.b : side.a, next = end ? other.a : other.b
+      if (dressed(other) && Math.hypot(next[0] - at[0], next[1] - at[1]) < .1) continue
+      const way = end ? 1 : -1, normal = [-side.n[1] * way, side.n[0] * way, 0]
+      const first = mesh.count
+      for (const [o, z] of profile) mesh.vertex([at[0] + side.n[0] * o, at[1] + side.n[1] * o, z], o, z - profile[0][1], 0, 0, colour, normal, PLAIN, BLANK)
+      for (let k = 2; k < profile.length; k++) mesh.indices.push(first, ...(end ? [first + k, first + k - 1] : [first + k - 1, first + k]))
     }
   })
 }

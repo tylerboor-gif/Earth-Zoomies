@@ -115,6 +115,8 @@ export function furnish(skin, building, { rings, top, tall: height, family, wall
     const brick = old && wall[0] - wall[2] > 34
     box(brick ? 'Brick' : 'Stucco', u, v, 1.6, 2.3, top, top + 2.7, dull)
     box('Metal', u, v, 1.75, 2.45, top + 2.7, top + 2.84, [120, 122, 122])
+    // From below one sees the lid's underside.
+    if (level) face('Metal', [[-1, -1], [-1, 1], [1, 1], [1, -1]].map(([s, t]) => [...at(u + 1.75 * s, v + 2.45 * t), top + 2.7]), [0, 0, -1], [120, 122, 122], [[0, 0], [0, 4.9], [3.5, 4.9], [3.5, 0]])
     if (level) box('Door', u, v - 2.33, .48, .03, top + .12, top + 2.15, [92, 60, 48])
   })
   const chimney = () => place(.75, .4, .1, (u, v) => {
