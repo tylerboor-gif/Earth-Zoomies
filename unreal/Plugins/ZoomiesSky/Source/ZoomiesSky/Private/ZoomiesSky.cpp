@@ -138,7 +138,7 @@ void AZoomiesSky::Finish()
 	Sun->CloudShadowRaySampleCountScale = 0.6f;
 	Sun->MarkRenderStateDirty();
 
-	Dome->SetIntensity(Look.SkyLight);
+	Dome->SetIntensity(bBounces ? Look.LumenSkyLight : Look.SkyLight);
 	Dome->SetLightColor(FLinearColor(Look.SkyRed, Look.SkyGreen, Look.SkyBlue));
 	// Not a share of the sky, but as bright as the real thing. A quarter, as it was once, is as good as black.
 	const float Below = Look.Ground * (bBounces ? 0.35f : 1.0f);
@@ -164,7 +164,7 @@ void AZoomiesSky::Finish()
 	ZOOMIES_GIVE(AutoExposureMaxBrightness, Look.Brightest)
 	ZOOMIES_GIVE(AutoExposureBias, Look.Bias)
 	ZOOMIES_GIVE(LocalExposureHighlightContrastScale, Look.High)
-	ZOOMIES_GIVE(LocalExposureShadowContrastScale, Look.Low)
+	ZOOMIES_GIVE(LocalExposureShadowContrastScale, bBounces ? Look.LumenLow : Look.Low)
 	ZOOMIES_GIVE(BloomIntensity, Look.Bloom)
 	ZOOMIES_GIVE(LensFlareIntensity, 0.0f)
 	ZOOMIES_GIVE(VignetteIntensity, Look.Vignette)
@@ -259,7 +259,7 @@ void AZoomiesSky::Try(const FString& Name, float Value)
 {
 	const TPair<const TCHAR*, float*> Names[] = {
 #define ZOOMIES_NAME(One) { TEXT(#One), &Look.One }
-		ZOOMIES_NAME(SunRed), ZOOMIES_NAME(SunGreen), ZOOMIES_NAME(SunBlue), ZOOMIES_NAME(SkyLight), ZOOMIES_NAME(SkyRed), ZOOMIES_NAME(SkyGreen), ZOOMIES_NAME(SkyBlue),
+		ZOOMIES_NAME(SunRed), ZOOMIES_NAME(SunGreen), ZOOMIES_NAME(SunBlue), ZOOMIES_NAME(SkyLight), ZOOMIES_NAME(LumenSkyLight), ZOOMIES_NAME(LumenLow), ZOOMIES_NAME(SkyRed), ZOOMIES_NAME(SkyGreen), ZOOMIES_NAME(SkyBlue),
 		ZOOMIES_NAME(Ground), ZOOMIES_NAME(Fill), ZOOMIES_NAME(Haze), ZOOMIES_NAME(HazeAhead), ZOOMIES_NAME(Blue),
 		ZOOMIES_NAME(Share), ZOOMIES_NAME(Base), ZOOMIES_NAME(Deep), ZOOMIES_NAME(Bite), ZOOMIES_NAME(Edge), ZOOMIES_NAME(Thick), ZOOMIES_NAME(Murk), ZOOMIES_NAME(Frill), ZOOMIES_NAME(Bright),
 		ZOOMIES_NAME(CloudSky), ZOOMIES_NAME(CloudGround), ZOOMIES_NAME(Shadow), ZOOMIES_NAME(Darkest), ZOOMIES_NAME(Brightest), ZOOMIES_NAME(Bias),
