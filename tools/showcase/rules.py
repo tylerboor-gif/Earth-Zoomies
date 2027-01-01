@@ -27,7 +27,7 @@ def guess(h,front,seed,roof=None,seen=None,hint=(),stacks=()):
         st['split']=h.base+2.9
         for w in ps:
             if w['mat'] is brick: w['mat']=dict(sid,low=brick)
-    from hints import flats; big=flats(h,ps)      # flats: brick below, boards above, a balcony in every third bay, garages in a row
+    from hints import flats,level; big=flats(h,ps)      # flats: brick below, boards above, a balcony in every third bay, garages in a row
     if big:
         done['garage']=True; blinds=False; st['grid']=True
         if seen is None:
@@ -35,7 +35,7 @@ def guess(h,front,seed,roof=None,seen=None,hint=(),stacks=()):
             for w in ps: w['mat']=dict(sid,low=brick)
     order=sorted(ps,key=lambda w:-100.*float(w['face']>.7)-(w['sign']*w['line'] if w['face']>.7 else 0))
     for w in order:
-        fr=Frame(w); x0,z0,x1,z1=fr.poly(w['poly']).bounds; W=x1-x0; b=h.base+.15; taken=list(w['stack'])
+        fr=Frame(w); x0,z0,x1,z1=fr.poly(w['poly']).bounds; W=x1-x0; up=level(h,w)-h.base; w['level']=h.base+(up if up>.3 and not big else 0.); b=w['level']+.15; taken=list(w['stack'])
         def put(r,kind,**k):
             if any(r[0]<q[2]+.25 and r[2]>q[0]-.25 and r[1]<q[3]+.15 and r[3]>q[1]-.15 for q in taken) or not fits(fr,w,r): return False
             taken.append(r); w['openings'].append(dict(r=r,kind=kind,seed=rng.random(),blind=float(np.clip(rng.normal(.25,.35),0,.95)),**k)); return True
@@ -45,11 +45,12 @@ def guess(h,front,seed,roof=None,seen=None,hint=(),stacks=()):
                 if big: big_,many=2.62,max(int(min(q['w'],W-.8)/3.2),1)
                 else: big_=big_one
                 c=np.clip(c if not (big and q['w']>.8*W) else mid,x0+big_*many/2+.28*many,x1-big_*many/2-.28*many)
-                for j in range(many): done['garage']=put((c+(j-(many-1)/2)*(big_+.55)-big_/2,h.base+.05,c+(j-(many-1)/2)*(big_+.55)+big_/2,h.base+2.2),'garage') or done['garage']
+                g=h.base if big else max(level(h,w,c),h.base-.9); w['level']=max(w['level'],g); b=max(b,g+.15)
+                for j in range(many): done['garage']=put((c+(j-(many-1)/2)*(big_+.55)-big_/2,g+.05,c+(j-(many-1)/2)*(big_+.55)+big_/2,g+2.2),'garage') or done['garage']
             elif q['kind']=='slider': c=np.clip(q['x'],x0+1.3,x1-1.3); done['slider']=put((c-.92,b+.05,c+.92,b+2.1),'slider') or done['slider']
             elif q['kind']=='door': c=np.clip(q['x'],x0+.8,x1-.8); done['door']=put((c-.48,b+.05,c+.48,b+2.12),'door') or done['door']
         if z0<h.base+.5:
-            if w['face']>.7 and not done['garage'] and 'garage' not in known and W>5.6: c=(x0+x1)/2; done['garage']=put((c-2.44,h.base+.05,c+2.44,h.base+2.2),'garage')
+            if w['face']>.7 and not done['garage'] and 'garage' not in known and W>5.6: c=(x0+x1)/2; g=max(level(h,w,c),h.base-.9); done['garage']=put((c-2.44,g+.05,c+2.44,g+2.2),'garage')
             if w['face']>.7 and not done['door'] and 'door' not in known and W>1.6:
                 for c in (x0+W*.25,x0+W*.5,x0+W*.75):
                     if put((c-.48,b+.05,c+.48,b+2.12),'door'): done['door']=True; break
