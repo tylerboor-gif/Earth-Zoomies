@@ -48,13 +48,14 @@ private:
 	void SetClouds();
 	void FollowOrigin(const FTransform& OldToNew);
 	FVector Eye() const;
+	void Whirl(float Seconds);
 
 	/** Every number of the look. Zoomies.SkyTry knows them by these names. */
 	struct FLook
 	{
 		// The sun and the light in its shade.
 		float SunRed = 1.0f, SunGreen = 0.9f, SunBlue = 0.76f;
-		float SkyLight = 1.25f, SkyRed = 1.0f, SkyGreen = 0.95f, SkyBlue = 0.88f;
+		float SkyLight = 1.15f, SkyRed = 1.0f, SkyGreen = 0.95f, SkyBlue = 0.88f;
 		/** In place of SkyLight and Low where Lumen bounces the light: it leaves shade darker than our stand-ins do. */
 		float LumenSkyLight = 1.25f, LumenLow = 0.55f;
 		/** Candelas a square metre: how bright sunlit ground looks from a wall in the shade. */
@@ -70,7 +71,7 @@ private:
 		// Exposure, in the steps of a camera.
 		float Darkest = 13.2f, Brightest = 13.9f, Bias = 0.1f;
 		// The finish.
-		float Bloom = 0.5f, Vignette = 0.3f, Warmth = 6800.0f, Colour = 1.12f, Contrast = 1.07f, Shoulder = 0.26f, Toe = 0.55f, Slope = 0.88f, High = 0.8f, Low = 0.6f;
+		float Bloom = 0.5f, Vignette = 0.3f, Warmth = 6800.0f, Colour = 1.12f, Contrast = 1.07f, Shoulder = 0.26f, Toe = 0.55f, Slope = 0.88f, High = 0.8f, Low = 0.7f;
 	};
 	FLook Look;
 
@@ -91,6 +92,8 @@ private:
 	double Ground = 0.0, Floor = 0.0; // metres above the ellipsoid, wanted and as it is
 	double Sees = 0.0;
 	double Looked = 0.0;
+	FQuat Looks = FQuat::Identity; // where the view pointed a frame ago
+	float Whirls = 0.0f; // seconds for which it still counts as turning fast
 	float Presence = 0.0f;
 	int32 Rich = -1;
 	bool bBounces = false; // Lumen does it
