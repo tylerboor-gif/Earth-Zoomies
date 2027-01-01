@@ -77,12 +77,15 @@ export function grade({ width, height, data }, order = [0, 1, 2], tables = grade
   const [red, green, blue] = order
   for (let i = 0; i < width * height * 4; i += 4) {
     if (data[i] + data[i + 1] + data[i + 2] < 9) continue
+    const ruddy = data[i + red] / Math.max(1, data[i + green])
     data[i + red] = tables[0][data[i + red]]
     data[i + green] = tables[1][data[i + green]]
     data[i + blue] = tables[2][data[i + blue]]
     // Next to nothing on the ground is purple. Where a picture is, a camera saw the sky in it.
     const least = Math.min(data[i + red], data[i + blue])
     if (data[i + green] < least) data[i + green] = least
+    // Bare fields are brown. Without the haze they would come out as red as brick.
+    data[i + red] = Math.min(data[i + red], data[i + green] * Math.max(1.12, ruddy * 1.03))
   }
 }
 

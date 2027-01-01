@@ -253,7 +253,7 @@ void AZoomiesTile::Drop(TWeakObjectPtr<UStaticMeshComponent>& Component)
 
 int32 AZoomiesTile::WantsPhoto(const FVector& Player)
 {
-	if (!Place_) return 0;
+	if (!Place_ || FPlatformTime::Seconds() < PhotoAgain) return 0;
 	const FVector Local = GetActorTransform().InverseTransformPosition(Player) / 100.0;
 	const double East = FMath::Max(FMath::Abs(Local.X) - Place_->Wide / 2, 0.0), North = FMath::Max(FMath::Abs(Local.Y) - Place_->High / 2, 0.0), Up = Local.Z - Place_->GroundAt(Local.X, -Local.Y);
 	// 18 is about half a metre for each pixel and takes 85 MB, so only what lies close gets it.
@@ -261,6 +261,13 @@ int32 AZoomiesTile::WantsPhoto(const FVector& Player)
 	if (Zoom <= AskedPhoto) return 0;
 	AskedPhoto = Zoom;
 	return Zoom;
+}
+
+void AZoomiesTile::MissPhoto()
+{
+	// A few times more, and each time later. The coarse one stays until then.
+	AskedPhoto = PhotoSize > 0 ? 17 : 0;
+	PhotoAgain = FPlatformTime::Seconds() + (++Missed < 6 ? 3.0 * Missed : 600.0);
 }
 
 bool AZoomiesTile::Stands(const FVector& Player) const

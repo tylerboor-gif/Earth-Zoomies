@@ -59,6 +59,7 @@ private:
 	void BuildKinds();
 	/** Asks for tall buildings further off, one tile at a time, and hides those whose own tile stands. */
 	void AskPhoto(const FIntPoint& Tile, AZoomiesTile& Of);
+	void AskTrees(const FIntPoint& Tile);
 	void LookFar(double Lon, double Lat, bool bMayAsk);
 	void Measure(double Lon, double Lat, double Speed);
 
@@ -84,6 +85,8 @@ private:
 	bool bSidesChanged = false;
 	/** Tiles that were asked for, and when to ask again. */
 	TMap<FIntPoint, double> Asked;
+	/** Tiles whose trees did not come, and when to ask again. */
+	TMap<FIntPoint, double> Treeless;
 	/** When each tile was asked for, for the log. */
 	TMap<FIntPoint, double> Began;
 	TSet<FIntPoint> Ready;

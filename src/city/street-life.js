@@ -476,8 +476,10 @@ export function layStreets(mesh, layer, place) {
     mesh.seed = .5
     mesh.family = style.code + (edge.city ? 16 : 0)
     const height = (x, y) => edge.height(x, y, edge.from === node ? 0 : edge.length)
-    const middle = mesh.vertex([...node.p, height(...node.p)], 0, 0, 0, 0, tone, up, JUNCTION)
-    const around = ring.map(p => mesh.vertex([...p, height(...p)], 0, 0, 0, 0, tone, up, JUNCTION))
+    // Whether only the lanes of a car park meet here, for Unreal's paving.
+    const lot = Number(node.main.every(arm => arm.edge.cls === 'service'))
+    const middle = mesh.vertex([...node.p, height(...node.p)], 0, 0, lot, 0, tone, up, JUNCTION)
+    const around = ring.map(p => mesh.vertex([...p, height(...p)], 0, 0, lot, 0, tone, up, JUNCTION))
     around.forEach((index, i) => {
       const a = ring[i], b = ring[(i + 1) % ring.length]
       if ((a[0] - node.p[0]) * (b[1] - node.p[1]) - (a[1] - node.p[1]) * (b[0] - node.p[0]) > .02) mesh.indices.push(middle, index, around[(i + 1) % ring.length])
@@ -502,7 +504,7 @@ export function layStreets(mesh, layer, place) {
       const z = ([x, y], up) => [x, y, height(x, y) + up]
       mesh.seed = .5
       mesh.sink = 0
-      const start = mesh.vertex(z(inner, .012), 0, 0, 0, 0, tone, up, JUNCTION), line = outline.map(p => mesh.vertex(z(p, .012), 0, 0, 0, 0, tone, up, JUNCTION))
+      const start = mesh.vertex(z(inner, .012), 0, 0, lot, 0, tone, up, JUNCTION), line = outline.map(p => mesh.vertex(z(p, .012), 0, 0, lot, 0, tone, up, JUNCTION))
       for (let k = 1; k < line.length; k++) mesh.indices.push(start, ...swing < 0 ? [line[k - 1], line[k]] : [line[k], line[k - 1]])
       if (!gutter) continue
       const { look, half: wideHalf } = one.edge, inside = ringAt(r), outside = ringAt(r + gutter)
