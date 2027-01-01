@@ -178,7 +178,12 @@ void UZoomiesPlaces::OnWorldBeginPlay(UWorld& World)
 	}
 	Inner = MakeShared<FZoomiesPlacesInner>();
 	StartBuilder(!FParse::Param(FCommandLine::Get(), TEXT("NoPlaceWorker")));
-	if (UZoomiesStage* const Stage = UZoomiesStage::Get(this)) Claimed = Stage->OnClaims.AddUObject(this, &UZoomiesPlaces::OnClaims);
+	if (UZoomiesStage* const Stage = UZoomiesStage::Get(this))
+	{
+		Claimed = Stage->OnClaims.AddUObject(this, &UZoomiesPlaces::OnClaims);
+		// Once he has landed, only where he is counts. Or else the place would hold the builder while he flies on, and 20 km away from it nothing would be asked for.
+		Landed = Stage->OnStage.AddWeakLambda(this, [this](EZoomiesStage, EZoomiesStage New) { if (New == EZoomiesStage::Free) PreparedUntil = 0.0; });
+	}
 #else
 	UE_LOG(LogZoomiesWorld, Warning, TEXT("Homes and streets need macOS or iOS, which bring a script engine."));
 #endif
@@ -195,7 +200,11 @@ void UZoomiesPlaces::OnWorldBeginPlay(UWorld& World)
 void UZoomiesPlaces::Deinitialize()
 {
 	if (UZoomiesEarth* const Earth = GetWorld() ? GetWorld()->GetSubsystem<UZoomiesEarth>() : nullptr) Earth->OnOriginMoved.Remove(Moved);
-	if (UZoomiesStage* const Stage = UZoomiesStage::Get(this)) Stage->OnClaims.Remove(Claimed);
+	if (UZoomiesStage* const Stage = UZoomiesStage::Get(this))
+	{
+		Stage->OnClaims.Remove(Claimed);
+		Stage->OnStage.Remove(Landed);
+	}
 	Inner.Reset();
 	Super::Deinitialize();
 }

@@ -110,6 +110,6 @@ private:
 	FVector2D Prepared = FVector2D::ZeroVector;
 	/** The spot that the builder knows he is at, in tiles. */
 	FVector2D ToldHere = FVector2D::ZeroVector;
-	FDelegateHandle Moved, Claimed;
+	FDelegateHandle Moved, Claimed, Landed;
 	bool bToldClaims = false;
 };
