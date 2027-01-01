@@ -16,4 +16,6 @@ unzip -q "$zip" -d "$work" -x '*/Binaries/*' '*/Intermediate/*' '*/lib/Windows*'
 grep -v -e '"EngineVersion"' -e '"Installed"' "$work/CesiumForUnreal/CesiumForUnreal.uplugin" > "$work/uplugin"
 mv "$work/uplugin" "$work/CesiumForUnreal/CesiumForUnreal.uplugin"
 mv "$work/CesiumForUnreal" .
+# What we changed in it, the same folders again.
+cp -R ../cesium-changes/. CesiumForUnreal/
 echo "Cesium $version is in place."

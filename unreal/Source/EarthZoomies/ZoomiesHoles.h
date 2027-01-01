@@ -40,6 +40,8 @@ private:
 	/** Clockwise seen from above, in the world's centimetres. */
 	struct FHole { FVector2D Corner[4]; };
 	static bool Holds(const FHole& Hole, const FVector2D& Spot, double Slack);
+	/** Two that share a whole side become one, so that a field of squares side by side needs few. */
+	static void Merge(TArray<FHole>& Found);
 	void Add(const TArray<TArray<FVector2D>>& Shapes, const UZoomiesEarth& Earth, int32 UpTo);
 	/** The first that holds a spot decides. In the first Kept of them the land stays. */
 	TArray<FHole> Holes;
