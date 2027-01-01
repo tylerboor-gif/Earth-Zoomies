@@ -7,6 +7,7 @@
 
 class AZoomiesSkyline;
 class AZoomiesTile;
+class UMaterialInstanceDynamic;
 class UStaticMesh;
 struct FZoomiesPlacesInner;
 
@@ -74,6 +75,11 @@ private:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UStaticMesh>> Models;
 
+	/** The pictures of far trees have to know whether Lumen carries the light. */
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> FarTrees;
+	float Bounce = -1.f;
+	void TuneFarTrees();
 	/** A tile has come or gone, so others must know on which sides they stand alone. */
 	bool bSidesChanged = false;
 	/** Tiles that were asked for, and when to ask again. */
