@@ -2,7 +2,7 @@
 # The photo says where each of them is; the rules say what shape such things have. usage: s9a_plan.py [x y size] draws it on the photo
 from base import *; import cv2, os, pickle, shapely, geopandas as gpd, sys, time
 from shapely.geometry import Polygon, LineString, Point, box; from shapely.ops import unary_union, linemerge; from skimage import measure; from skimage.morphology import skeletonize
-N=4096; r=.25; EXT=512; t0=time.time(); F=np.load(O+'masks.npz'); road,conc=F['road'],F['conc']; hm=F['hm']; ALL=box(-EXT,-EXT,EXT,EXT)
+N=N25; r=.25; t0=time.time(); F=np.load(O+'masks.npz'); road,conc=F['road'],F['conc']; hm=F['hm']; ALL=box(-EXT,-EXT,EXT,EXT)
 def at(m,p): p=np.atleast_2d(p); i=np.floor((p[:,0]+EXT)/r).astype(int); j=np.floor((EXT-p[:,1])/r).astype(int); ok=(i>=0)&(j>=0)&(i<N)&(j<N); return np.where(ok,m[np.clip(j,0,N-1),np.clip(i,0,N-1)],0)
 def polys(g,a=0): return [q for q in (g.geoms if hasattr(g,'geoms') else [g]) if q.geom_type=='Polygon' and q.area>a] if not g.is_empty else []
 def fill(g,v=1,m=None):
@@ -18,12 +18,12 @@ def trace(m,s=1.):
     return U
 def smooth(v,ok,s):
     k=np.exp(-.5*(np.arange(-int(3*s),int(3*s)+1)/s)**2); pad=len(k)//2; w=np.convolve(np.pad(ok.astype(float),pad,'reflect'),k,'valid'); return np.convolve(np.pad(np.where(ok,v,0),pad,'reflect'),k,'valid')/np.maximum(w,1e-6)
-sg=gpd.read_parquet(O+'streets.parquet'); ST=sg[sg['class'].isin(['residential','tertiary','secondary','unclassified','service','unknown'])]; lines=[(c,q) for c,g in zip(ST['class'],ST.geometry) for q in (g.geoms if hasattr(g,'geoms') else [g])]; lines=[(c,q.intersection(ALL.buffer(12))) for c,q in lines]; lines=[(c,q) for c,g in lines for q in (g.geoms if hasattr(g,'geoms') else [g]) if q.length>6]
+sg=gpd.read_parquet(O+'streets.parquet'); ST=sg[sg['class'].isin(['residential','tertiary','secondary','unclassified','service','unknown'])]; named=[(c,i,q) for c,i,g in zip(ST['class'],ST['id'],ST.geometry) for q in (g.geoms if hasattr(g,'geoms') else [g])]; named=[(c,i,q.intersection(ALL.buffer(12))) for c,i,q in named]; named=[(c,i,q) for c,i,g in named for q in (g.geoms if hasattr(g,'geoms') else [g]) if q.length>6]; lines=[(c,q) for c,_,q in named]; import agree; KNOWN=agree.told('widths'); MINE={}; ORD=agree.order()
 ends={}
 for c,l in lines:
     for p in (l.coords[0],l.coords[-1]): k=(round(p[0],1),round(p[1],1)); ends[k]=ends.get(k,0)+1
 T=[shapely.Polygon()]; W=[]; dist=cv2.distanceTransform(road.astype(np.uint8),cv2.DIST_L2,5)*r
-for c,l in lines:                          # how wide, and how far beside its line on the map
+for (c,l),(_,ID,_) in zip(lines,named):    # how wide, and how far beside its line on the map
     s=np.arange(0,l.length,1.); p=np.array([l.interpolate(v).coords[0] for v in s]); q=np.array([l.interpolate(min(v+.5,l.length)).coords[0] for v in s]); q0=np.array([l.interpolate(max(v-.5,0)).coords[0] for v in s]); t=(q-q0)/np.maximum(np.hypot(*(q-q0).T),1e-6)[:,None]; n=np.c_[-t[:,1],t[:,0]]; d=np.arange(-11,11.01,.25); m=np.stack([at(road,p+n*k) for k in d],1)>0; mid=len(d)//2; L=np.full(len(s),np.nan); R=L.copy()
     for i in range(len(s)):
         o=[k for k in range(mid-12,mid+13) if m[i,k]]
@@ -37,14 +37,14 @@ for c,l in lines:                          # how wide, and how far beside its li
     if ok.mean()<.35 or ok.sum()<5: continue
     w=np.median((R-L)[ok]); keep=ok&(abs(R-L-w)<1.3)
     if keep.sum()<4: continue
-    w=np.median((R-L)[keep]); off=smooth((L+R)/2,keep,9.); e=p+n*off[:,None]; e=np.r_[e,[np.array(l.coords[-1])+n[-1]*off[-1]]]; g=LineString(e).simplify(.05).buffer(w/2,cap_style='flat',join_style='round'); T.append(g); W.append((c,round(w,1)))
+    w=float(np.median((R-L)[keep])); w=KNOWN[ID][0] if ID in KNOWN and abs(KNOWN[ID][0]-w)<1.5 else w; MINE[ID]=KNOWN.get(ID,[w,ORD]) if ID in KNOWN and KNOWN[ID][0]==w else [w,ORD]; off=smooth((L+R)/2,keep,9.); e=p+n*off[:,None]; e=np.r_[e,[np.array(l.coords[-1])+n[-1]*off[-1]]]; g=LineString(e).simplify(.05).buffer(w/2,cap_style='flat',join_style='round'); T.append(g); W.append((c,round(w,1)))
     for end,u in ((l.coords[0],off[0]),(l.coords[-1],off[-1])):
         k=(round(end[0],1),round(end[1],1)); pe=np.array(end)
         T.append(Point(pe+(n[0]*off[0] if u==off[0] else n[-1]*off[-1])).buffer(w/2*.98))
         if ends[k]==1 and abs(pe).max()<EXT-8 and c!='service' and min((o.distance(Point(pe)) for _,o in lines if o is not l),default=99)>9:
             i,j=int((pe[0]+EXT)/r),int((EXT-pe[1])/r); z=int(13/r); sub=dist[max(j-z,0):j+z,max(i-z,0):i+z]; jj,ii=np.unravel_index(np.argmax(sub),sub.shape); R0=sub.max(); cc=np.array([(ii+max(i-z,0)+.5)*r-EXT,EXT-(jj+max(j-z,0)+.5)*r])
             if R0>w/2*1.3: T.append(Point(cc).buffer(R0+.15,quad_segs=24)); T.append(LineString([pe+n[0]*0,cc]).buffer(w/2))
-R=unary_union(T);  R=R.buffer(5,quad_segs=8).buffer(-5,quad_segs=8)
+agree.tell('widths',MINE); R=unary_union(T);  R=R.buffer(5,quad_segs=8).buffer(-5,quad_segs=8)
 # parked cars are street, too: those the laser saw, then small holes full of something else than grass
 rd=road.copy(); near_=cv2.blur(road.astype(np.float32),(25,25))
 for c_ in np.load(O+'cars.npy'):
@@ -96,7 +96,7 @@ for q in polys(trace(K,1.1),40):
 import walks; BW=walks.beside(KP_,MO,hm.astype(np.float32)); print('walks beside lots',len(BW),round(sum(g[1] for g in BW)),'m, wide',np.bincount([int(g[2]*100) for g in BW]).nonzero()[0]/100); BW=polys(unary_union([g[0].buffer(.3) for g in BW]).buffer(-.3),4); done=unary_union(BW); KP_=[g.difference(done.buffer(.02)) for g in KP_]
 old=R; R=unary_union([R.difference(Z),*KP_]).buffer(.35).buffer(-1.2).buffer(.85,quad_segs=5); R=unary_union([Polygon(q.exterior,[h for h in q.interiors if Polygon(h).area>5]) for q in polys(R,30)]).intersection(ALL)
 if os.environ.get('LOTS'):
-    pickle.dump((R,BW),open('/tmp/lots.pkl','wb')); A=MO; x0,y0,S_=[float(v) for v in sys.argv[1:4]]; a=int((x0+512)*8); b=int((512-y0)*8); k=int(S_*8); im=cv2.resize(np.array(A[b:b+k,a:a+k,::-1]),(1300,1300)); f=1300/S_
+    pickle.dump((R,BW),open('/tmp/lots.pkl','wb')); A=MO; x0,y0,S_=[float(v) for v in sys.argv[1:4]]; a=int((x0+EXT)*8); b=int((EXT-y0)*8); k=int(S_*8); im=cv2.resize(np.array(A[b:b+k,a:a+k,::-1]),(1300,1300)); f=1300/S_
     for g,c in ((R,(0,220,255)),(unary_union(BW),(255,120,40))):
         for q in polys(g):
             for h in [q.exterior,*q.interiors]: cv2.polylines(im,[np.round((np.array(h.coords)-[x0,y0])*[f,-f]).astype(np.int32)],True,c,2,cv2.LINE_AA)
@@ -133,7 +133,7 @@ def quad(q,p0,d):
     return Polygon([p0+d*u+o*(a+b*u) for u,a,b in ((-.3,a0,b0),(u1,a0,b0),(u1,a1,b1),(-.3,a1,b1))]).buffer(0)
 dt=lambda g:cv2.distanceTransform((fill(g)==0).astype(np.uint8),cv2.DIST_L2,5)*r
 dT,dH,dRo=dt(touch),dt(HB),dt(R); mind=lambda d,q:float(at(d,shapely.get_coordinates(q.exterior)).min()); KP=cKDTree(P); keep=[]; low=0; nq=0
-for q in clean(trace(wide,1.2),5):
+for q in [p for m in clean(trace(wide,1.2),5) for p in polys(m,5)]:
     a=mind(dT,q)<.9; b=mind(dH,q)<1.3; dr=mind(dRo,q)
     if not (a or b) and q.area<120: low+=1; continue
     if not a and (q.area<8 or q.area/q.convex_hull.area<.62) : low+=1; continue
@@ -176,7 +176,7 @@ C=unary_union([WALK,*[q.buffer(.02) for q in polys(DR) if far(q)],*[q for q in F
 C=unary_union([C,*[q.convex_hull for q in polys(DR.buffer(1.2).intersection(R.buffer(1.4)).difference(R).buffer(-.25),.6)]])
 C=C.difference(R.buffer(.12)).difference(HB.buffer(-.3)).buffer(-.06).buffer(.06); C=unary_union([Polygon(q.exterior,[h for h in q.interiors if Polygon(h).area>.6]) for q in polys(C,2)]); C=C.intersection(ALL); mC=fill(C)>0; mC&=~hm; print('concrete agrees',round(float((mC&conc).sum()/max((mC|conc).sum(),1)),3),'left out',low,'front walks',len(FW),round(time.time()-t0))
 pickle.dump(dict(R=R,C=C,D=[q for q in keep if not q.is_empty and q.is_valid],F=FL),open(O+'plan.pkl','wb')); np.savez_compressed(O+'plan.npz',road=np.packbits(mR),conc=np.packbits(mC&~mR))
-A=np.load(O+'mosaic.npy',mmap_mode='r'); x0,y0,S_=[float(v) for v in (sys.argv[1:4] or (60,-200,200))]; a=int((x0+512)*8); b=int((512-y0)*8); k=int(S_*8); im=cv2.resize(np.array(A[b:b+k,a:a+k,::-1]),(1300,1300)); f=1300/S_
+A=np.load(O+'mosaic.npy',mmap_mode='r'); x0,y0,S_=[float(v) for v in (sys.argv[1:4] or (60,-200,200))]; a=int((x0+EXT)*8); b=int((EXT-y0)*8); k=int(S_*8); im=cv2.resize(np.array(A[b:b+k,a:a+k,::-1]),(1300,1300)); f=1300/S_
 for g,c in ((R,(0,220,255)),(C,(255,120,40))):
     for q in polys(g.intersection(box(x0-5,y0-S_-5,x0+S_+5,y0+5))):
         for h in [q.exterior,*q.interiors]: cv2.polylines(im,[np.round((np.array(h.coords)-[x0,y0])*[f,-f]).astype(np.int32)],True,c,2,cv2.LINE_AA)

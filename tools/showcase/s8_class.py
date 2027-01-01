@@ -2,7 +2,7 @@
 from base import *
 import numpy as np, cv2, sys, json, os, time
 import torch; torch.set_num_threads(2)
-N=4096; t0=time.time(); Z=dict(np.load(O+'layers.npz')); B=lambda a,s:cv2.GaussianBlur(a.astype(np.float32),(0,0),s)
+N=N25; t0=time.time(); Z=dict(np.load(O+'layers.npz')); B=lambda a,s:cv2.GaussianBlur(a.astype(np.float32),(0,0),s)
 NAMES=['lawn','street','concrete','bed','water','rough','woods','lot']
 def feats():
     F=[]; C=Z['C'].astype(np.float32); M=Z['M'].astype(np.float32); sh=Z['S']; 
@@ -25,7 +25,7 @@ def weak(rng,k=4000):
 PAL=np.array([[90,170,70],[120,120,130],[230,220,200],[140,90,50],[40,90,200],[190,190,80],[30,90,40],[60,60,70]],np.uint8)
 def view(cl,x,y,s,f,side=1100,grid=10):
     """x,y: metres of the north-west corner, s: metres across"""
-    A=np.load(O+'mosaic.npy',mmap_mode='r'); a=int((x+512)*8); b=int((512-y)*8); q=int(s*8); im=cv2.resize(np.array(A[b:b+q,a:a+q]),(side,side),interpolation=cv2.INTER_AREA)
+    A=np.load(O+'mosaic.npy',mmap_mode='r'); a=int((x+EXT)*8); b=int((EXT-y)*8); q=int(s*8); im=cv2.resize(np.array(A[b:b+q,a:a+q]),(side,side),interpolation=cv2.INTER_AREA)
     c=cv2.resize(PAL[cl[b//2:(b+q)//2,a//2:(a+q)//2]],(side,side),interpolation=cv2.INTER_NEAREST); hm=cv2.resize(Z['hm'][b//2:(b+q)//2,a//2:(a+q)//2],(side,side),interpolation=cv2.INTER_NEAREST); c[hm>0]=(255,120,120)
     for k in range(int(np.ceil(x/grid))*grid,int(x+s)+1,grid):
         p=int((k-x)/s*side)
@@ -35,15 +35,16 @@ def view(cl,x,y,s,f,side=1100,grid=10):
         for m in (im,c): cv2.line(m,(0,p),(6,p),(255,255,0),1); cv2.putText(m,str(k),(2,p-2),0,.35,(255,255,0),1)
     cv2.imwrite(f,np.hstack([im,c])[...,::-1])
 if __name__=='__main__':
-    rng=np.random.default_rng(0); F=feats(); print('features',F.shape,round(time.time()-t0)); X,y=weak(rng); F2=F.reshape(-1,F.shape[-1]); w=np.full(len(X),.2)
-    L=json.load(open(HERE+'/labels.json')) if os.path.exists(HERE+'/labels.json') else []
-    for c,x0,y0,rad in L:
-        a=(x0+512)/.25; b=(512-y0)/.25; R=rad/.25; q=np.mgrid[int(b-R):int(b+R)+1,int(a-R):int(a+R)+1].reshape(2,-1).T; q=q[(np.hypot(q[:,0]+.5-b,q[:,1]+.5-a)<=max(R,.7))&(q>=0).all(1)&(q<N).all(1)]; X=np.r_[X,q[:,0]*N+q[:,1]]; y=np.r_[y,np.full(len(q),NAMES.index(c))]; w=np.r_[w,np.full(len(q),20./len(q))]
-    cnt=np.bincount(y,w,minlength=8); w=w/np.maximum(cnt[y],1)*100; mu=F2[X].mean(0); sd=F2[X].std(0)+1e-3; torch.manual_seed(0)
-    T=lambda a:torch.from_numpy(np.clip((a-mu)/sd,-4,4).astype(np.float32)); net=torch.nn.Sequential(torch.nn.Linear(F2.shape[1],64),torch.nn.SiLU(),torch.nn.Linear(64,48),torch.nn.SiLU(),torch.nn.Linear(48,8)); op=torch.optim.AdamW(net.parameters(),3e-3,weight_decay=.05); xt=T(F2[X]); yt=torch.from_numpy(y.astype(np.int64)); pw=torch.from_numpy(w/w.sum()).float(); S=900
-    for k in range(S):
-        i=torch.multinomial(pw,2048,True); q=xt[i]; q=q+.08*torch.randn_like(q); op.param_groups[0]['lr']=3e-3*(1-k/S)+1e-4; l=torch.nn.functional.cross_entropy(net(q),yt[i],label_smoothing=.03); op.zero_grad(); l.backward(); op.step()
-    print('learnt',round(time.time()-t0),float(l)); absent=torch.tensor([n==0 for n in cnt]); P=np.zeros((N*N,8),np.float16)
+    F=feats(); F2=F.reshape(-1,F.shape[-1]); print('features',F.shape,round(time.time()-t0)); mk=lambda n:torch.nn.Sequential(torch.nn.Linear(n,64),torch.nn.SiLU(),torch.nn.Linear(64,48),torch.nn.SiLU(),torch.nn.Linear(48,8)); KNOWN=SH+'eye.pt'
+    if PIECE=='0_0' and not (os.path.exists(KNOWN) and os.environ.get('KEEP_EYE')):      # its points were looked at by eye; every other piece uses what was learnt there
+        rng=np.random.default_rng(0); X,y=weak(rng); w=np.full(len(X),.2); L=json.load(open(HERE+'/labels.json'))
+        for c,x0,y0,rad in L:
+            a=(x0+EXT)/.25; b=(EXT-y0)/.25; R=rad/.25; q=np.mgrid[int(b-R):int(b+R)+1,int(a-R):int(a+R)+1].reshape(2,-1).T; q=q[(np.hypot(q[:,0]+.5-b,q[:,1]+.5-a)<=max(R,.7))&(q>=0).all(1)&(q<N).all(1)]; X=np.r_[X,q[:,0]*N+q[:,1]]; y=np.r_[y,np.full(len(q),NAMES.index(c))]; w=np.r_[w,np.full(len(q),20./len(q))]
+        cnt=np.bincount(y,w,minlength=8); w=w/np.maximum(cnt[y],1)*100; mu=F2[X].mean(0); sd=F2[X].std(0)+1e-3; torch.manual_seed(0); net=mk(F2.shape[1]); op=torch.optim.AdamW(net.parameters(),3e-3,weight_decay=.05); xt=torch.from_numpy(np.clip((F2[X]-mu)/sd,-4,4).astype(np.float32)); yt=torch.from_numpy(y.astype(np.int64)); pw=torch.from_numpy(w/w.sum()).float(); S=900
+        for k in range(S):
+            i=torch.multinomial(pw,2048,True); q=xt[i]; q=q+.08*torch.randn_like(q); op.param_groups[0]['lr']=3e-3*(1-k/S)+1e-4; l=torch.nn.functional.cross_entropy(net(q),yt[i],label_smoothing=.03); op.zero_grad(); l.backward(); op.step()
+        print('learnt',round(time.time()-t0),float(l)); torch.save(dict(net=net.state_dict(),mu=mu,sd=sd,absent=[bool(n==0) for n in cnt]),KNOWN)
+    K=torch.load(KNOWN,weights_only=False); net=mk(len(K['mu'])); net.load_state_dict(K['net']); mu,sd=K['mu'],K['sd']; T=lambda a:torch.from_numpy(np.clip((a-mu)/sd,-4,4).astype(np.float32)); absent=torch.tensor(K['absent']); P=np.zeros((N*N,8),np.float16)
     with torch.inference_mode():
         for k in range(0,N*N,N*64): P[k:k+N*64]=net(T(F2[k:k+N*64])).masked_fill(absent,-1e9).softmax(-1).numpy()
     P=P.reshape(N,N,8); np.save(O+'prob.npy',P); wd=(B(Z['dens'],12)>.33)&(Z['near']>9); P[...,6]*=wd; cl=P.argmax(-1).astype(np.uint8); np.save(O+'class.npy',cl); print('done',round(time.time()-t0),np.bincount(cl.ravel(),minlength=8)/N/N)

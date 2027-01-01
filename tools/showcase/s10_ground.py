@@ -2,7 +2,7 @@
 from base import *; import cv2, shapely, triangle, pickle, time, sys, geopandas as gpd
 from skimage import measure; from shapely.geometry import Polygon, box, MultiPolygon; from shapely.ops import unary_union
 from mesh import Mesh; from house import polys
-N=4096; r=.25; F=dict(np.load(O+'fields.npz')); EXT=512
+N=N25; r=.25; F=dict(np.load(O+'fields.npz'))
 def at(a,p):
     """bilinear, p in metres"""
     x=np.clip((p[:,0]+EXT)/r-.5,0,N-1.001); y=np.clip((EXT-p[:,1])/r-.5,0,N-1.001); i=x.astype(int); j=y.astype(int); f=x-i; g=y-j
@@ -62,28 +62,27 @@ def kerbs(M,R):
             p,s=resample(np.array(ring.coords)[:,:2],.7)
             if len(p)<5: continue
             t=np.roll(p[:-1],-1,0)-np.roll(p[:-1],1,0); t/=np.maximum(np.hypot(*t.T),1e-9)[:,None]; n=np.c_[t[:,1],-t[:,0]]; n=np.r_[n,n[:1]]
-            inside=(abs(p)<EXT-.05).all(1); z=at(F['zr'],p-n*.3); k=at(F['kerb'],p+n*.35); k=np.convolve(np.r_[k[-3:-1],k,k[1:3]],[.1,.2,.4,.2,.1],'same')[2:-2]
+            inn=(abs(p)<CUT).all(1); inn[:-1]|=inn[1:]; inn[1:]|=inn[:-1]; z=at(F['zr'],p-n*.3); k=at(F['kerb'],p+n*.35); k=np.convolve(np.r_[k[-3:-1],k,k[1:3]],[.1,.2,.4,.2,.1],'same')[2:-2]
             pr=[(-.52,0*k+.004),(-.03,0*k-.012),(0*k,k-.022),(.022+0*k,k-.004),(.05+0*k,k),(.155+0*k,k),(.155+0*k,k-.3)]; pr=[(np.broadcast_to(a,k.shape),b) for a,b in pr]
             for a in range(0,len(p)-1,40):
-                b=min(a+40,len(p)-1); q=p[(a+b)//2]; ti=(int(np.clip((q[0]+EXT)//64,0,15)),int(np.clip((EXT-q[1])//64,0,15))); m=M[ti]; u=0.
-                if not inside[a:b+1].all(): 
-                    if not inside[a:b+1].any(): continue
+                b=min(a+40,len(p)-1); q=p[(a+b)//2]; ti=(int(np.clip((q[0]+CUT)//64,0,15)),int(np.clip((CUT-q[1])//64,0,15))); m=M[ti]; u=0.
+                if not inn[a:b+1].any(): continue
                 for (d0,z0),(d1,z1) in zip(pr,pr[1:]):
                     e=slice(a,b+1); A=np.c_[p[e]+n[e]*d0[e,None],z[e]+z0[e]]; C=np.c_[p[e]+n[e]*d1[e,None],z[e]+z1[e]]; w=np.hypot(d1[e]-d0[e],z1[e]-z0[e]); K=b-a+1; nn=np.c_[-n[e]*(z1-z0)[e,None],(d1-d0)[e]]; nn/=np.maximum(np.linalg.norm(nn,axis=1,keepdims=True),1e-9)
-                    i=np.arange(K-1); j=i[inside[a:b]&inside[a+1:b+1]]; m.add('concrete','detail',np.r_[A,C],np.r_[nn,nn],np.r_[np.c_[s[e],0*w+u],np.c_[s[e],w+u]],[.92,.91,.88,1.],np.r_[np.c_[j,j+K+1,j+1],np.c_[j,j+K,j+K+1]]); u+=float(np.median(w))
-_S={}
+                    i=np.arange(K-1); j=i[inn[a:b]&inn[a+1:b+1]]; m.add('concrete','detail',np.r_[A,C],np.r_[nn,nn],np.r_[np.c_[s[e],0*w+u],np.c_[s[e],w+u]],[.92,.91,.88,1.],np.r_[np.c_[j,j+K+1,j+1],np.c_[j,j+K,j+K+1]]); u+=float(np.median(w))
+_S={}; LAP=.25      # m, that much a piece reaches over its edge, so that no slit shows between neighbours
 def frame(sg):
     """directions of the nearest street, for joints in walks and drives"""
     L=[q for g in sg.geometry[~sg['class'].isin(['footway','path'])] for q in (g.geoms if hasattr(g,'geoms') else [g])]; t=shapely.STRtree(L); return L,t
 def cuv(v):
     L,t=_S['fr']; P=shapely.points(v); i=t.nearest(P); l=np.array(L,object)[i]; s=shapely.line_locate_point(l,P); d=shapely.distance(P,shapely.line_interpolate_point(l,s)); return np.c_[s,d]
 def one(ij):
-    i,j=ij; T=box(-EXT+i*64,EXT-(j+1)*64,-EXT+(i+1)*64,EXT-j*64); m=Mesh(); R,C,W_=_S['R'],_S['C'],_S['W']; Tb=T
+    i,j=ij; x0,y1=-CUT+i*64,CUT-j*64; T=box(x0-LAP*(i==0),y1-64-LAP*(j==15),x0+64+LAP*(i==15),y1+LAP*(j==0)); m=Mesh(); R,C,W_=_S['R'],_S['C'],_S['W']; Tb=T
     cl=lambda g:shapely.intersection(shapely.set_precision(g.intersection(T.buffer(1)),1e-4),T)
     R1=cl(_S['Ri']); lay(m,'asphalt','foundation',R1,F['zr'],5.,1.6,c=[1,1,1,1.])
     for k in _S['MT'].query(T):
         q=_S['M'][k]
-        if T.contains(q.centroid): lay(m,'paint','detail',shapely.intersection(q,_S['Ri']),F['zr'],3.,1.2,c=[*[_S['Mc'][k]]*3,1.],dz=.015)
+        if x0<=q.centroid.x<x0+64 and y1-64<=q.centroid.y<y1: lay(m,'paint','detail',shapely.intersection(q,_S['Ri']),F['zr'],3.,1.2,c=[*[_S['Mc'][k]]*3,1.],dz=.015)
     S=T.difference(shapely.union_all([cl(_S['Ro']),cl(_S['Ci'])])); lay(m,'soil','foundation',S,_S['soil'],4.,1.6,c=[1,1,1,1.],fine=_S['fine'])
     for q in polys(cl(C),.05): 
         lay(m,'concrete','foundation',q,F['zc'],4.,1.2,uv=cuv,c=lambda v:np.c_[np.tile([.95,.94,.90],(len(v),1)),np.clip(at(F['dR'],v)/25.,0,.98)])
@@ -92,13 +91,13 @@ def one(ij):
         c=q.representative_point(); z=at(np.nan_to_num(F['level'],nan=0),np.array([[c.x,c.y]]))[0]; k=_S['lev'](q)
         v,t=tri(q,30.,4.); a=c2(v[t[:,1]]-v[t[:,0]],v[t[:,2]]-v[t[:,0]]); t=np.where((a<0)[:,None],t[:,::-1],t); m.add('water' if k[1]>150 else 'pool','glass',np.c_[v,np.full(len(v),k[0])],[0,0,1.],v,[1,1,1,1.],t)
     # the edge of the whole area goes down a little, so that no crack shows
-    edge=T.boundary.intersection(box(-EXT,-EXT,EXT,EXT).boundary)
+    E_=CUT+LAP; edge=T.boundary.intersection(box(-E_,-E_,E_,E_).boundary)
     if edge.length>1:
         for l in (edge.geoms if hasattr(edge,'geoms') else [edge]):
             if l.length<1: continue
             p=shapely.get_coordinates(shapely.segmentize(l,1.)); ce=(p[0]+p[-1])/2; d=np.diff(p,axis=0); 
 
-            z=at(_S['soil'],p); o=np.sign(ce)*(abs(ce)>EXT-1); 
+            z=at(_S['soil'],p); o=np.sign(ce)*(abs(ce)>CUT-1); 
             for a in range(len(p)-1):
                 A,B_=(p[a],z[a]),(p[a+1],z[a+1]); q=[np.r_[A[0],A[1]-4],np.r_[B_[0],B_[1]-4],np.r_[B_[0],B_[1]],np.r_[A[0],A[1]]]; nn=np.cross(q[1]-q[0],q[2]-q[0])
                 if nn[:2]@o<0: q=q[::-1]

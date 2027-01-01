@@ -21,7 +21,9 @@ public:
 	AShowcaseArea();
 
 	/** Begins to load. The models come a few at a time, so that nothing freezes. */
-	void Begin(TSharedRef<const FShowcaseLayout> InLayout, const FString& InHomes);
+	void Begin(TSharedRef<const FShowcaseLayout> InHead, const FString& InFiles, const FString& InPiece);
+	/** Is gone for everyone at once, and takes its models down a few at a time. */
+	void Leave();
 	void Place();
 	bool IsReady() const { return bReady; }
 	float GetProgress() const;
@@ -40,16 +42,23 @@ private:
 		FIntPoint At = FIntPoint(MAX_int32, MAX_int32);
 		TWeakObjectPtr<UInstancedStaticMeshComponent> Blades[2];
 	};
+	void LoadModels(TSharedPtr<const FShowcaseLayout> Whole);
+	void Forget();
+	FString PathOf(const FString& Model, bool bOwn) const;
+	FString PathOf(int32 Index) const;
 	bool IsBusy(int32 Index) const;
 	void Stand(int32 Index);
 	void Grow();
 	void Sow(FPatch& Patch, FIntPoint At);
 	void Flatten(const FVector& Where, float Radius);
 	void TellGrass(const FVector& Where, bool& bGrass);
-	uint64 KeyOf(int32 Group, int32 Copy) const { return (uint64(0x5a53) << 48) | (uint64(Group + 1) << 24) | uint64(Copy + 1); }
+	// 0x5a, two bytes for the piece, two for the group, three for the copy. Houses have keys of their own with 0xffff for the group: tools/showcase/assemble.py.
+	uint64 KeyOf(int32 Group, int32 Copy) const { return (uint64(0x5a) << 56) | (uint64(Number) << 40) | (uint64(Group + 1) << 24) | uint64(Copy + 1); }
+	bool FromKey(uint64 Key, int32& Group, int32& Copy) const;
 
 	TSharedPtr<const FShowcaseLayout> Layout;
-	FString Homes;
+	FString Files, Piece;
+	uint16 Number = 0;
 	TSharedPtr<FStreamableHandle> Loading;
 	TArray<TWeakObjectPtr<UInstancedStaticMeshComponent>> Copies; // one per group; null for a group of single models
 	TMap<TObjectKey<UPrimitiveComponent>, int32> HouseOf;
@@ -64,7 +73,7 @@ private:
 	FIntPoint Centre = FIntPoint(MAX_int32, MAX_int32);
 	TArray<int32> Waiting; // groups not put up yet
 	float Told = 10.0f;
-	bool bReady = false;
+	bool bReady = false, bLeaving = false;
 	UPROPERTY()
 	TArray<TObjectPtr<UObject>> Kept;
 };

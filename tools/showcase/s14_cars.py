@@ -1,8 +1,8 @@
 # Parked cars that the laser scan saw: something as big as a car, standing on a street, a drive or a lot. usage: s14_cars.py [x y size] draws them on the photo
 from base import *; import cv2, pickle, sys, time
 from scipy.ndimage import label, find_objects
-N=4096; r=.25; t0=time.time(); Z=np.load(O+'layers.npz'); F=np.load(O+'fields.npz'); g=Z['g']; paved=(F['road']|F['conc']).astype(np.uint8); hm=cv2.dilate(F['hm'].astype(np.uint8),np.ones((3,3),np.uint8))>0; near=cv2.dilate(paved,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(5,5)))>0
-L=np.load(O+'lidar.npy',mmap_mode='r'); x=np.array(L[:,0]); y=np.array(L[:,1]); c=((x+512)/r).astype(int); q=((512-y)/r).astype(int); cl=np.array(L[:,3]); ok=(c>=0)&(c<N)&(q>=0)&(q<N)&(cl!=7)&(cl!=18); x,y,c,q=x[ok],y[ok],c[ok],q[ok]; z=np.array(L[:,2])[ok]-g[q,c]; ok=near[q,c]&~hm[q,c]; x,y,z,c,q=x[ok],y[ok],z[ok],c[ok],q[ok]
+N=N25; r=.25; t0=time.time(); Z=np.load(O+'layers.npz'); F=np.load(O+'fields.npz'); g=Z['g']; paved=(F['road']|F['conc']).astype(np.uint8); hm=cv2.dilate(F['hm'].astype(np.uint8),np.ones((3,3),np.uint8))>0; near=cv2.dilate(paved,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(5,5)))>0
+L=np.load(O+'lidar.npy',mmap_mode='r'); x=np.array(L[:,0]); y=np.array(L[:,1]); c=((x+EXT)/r).astype(int); q=((EXT-y)/r).astype(int); cl=np.array(L[:,3]); ok=(c>=0)&(c<N)&(q>=0)&(q<N)&(cl!=7)&(cl!=18); x,y,c,q=x[ok],y[ok],c[ok],q[ok]; z=np.array(L[:,2])[ok]-g[q,c]; ok=near[q,c]&~hm[q,c]; x,y,z,c,q=x[ok],y[ok],z[ok],c[ok],q[ok]
 top=np.zeros((N,N),np.float32); np.maximum.at(top,(q,c),z); tall=(top>2.6); k=(z>.45)&(z<2.35); a=np.zeros((N,N),np.uint8); a[q[k],c[k]]=1; a[cv2.dilate(tall.astype(np.uint8),np.ones((5,5),np.uint8))>0]=0
 b=cv2.morphologyEx(a,cv2.MORPH_CLOSE,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(5,5))); b=cv2.morphologyEx(b,cv2.MORPH_OPEN,np.ones((3,3),np.uint8)); lab,n=label(b); cars=[]; ob=find_objects(lab); key=lab[q,c]; o=np.argsort(key); ks=np.searchsorted(key[o],np.arange(n+2))
 def box(P,th):
@@ -31,8 +31,8 @@ for i in range(1,n+1):
     j=o[ks[i]:ks[i+1]]; j=j[(z[j]>.45)&(z[j]<2.35)]
     if len(j)<9 or len(j)>6000: continue
     take(P[j],z[j])
-C=np.array(cars); C=C[(C[:,5]>1.1)&(C[:,6]/(C[:,3]*C[:,4])>1.6)]; pa=paved[((512-C[:,1])/r).astype(int),((C[:,0]+512)/r).astype(int)]>0; C=C[pa]; np.save(O+'cars.npy',C); print(len(C),'cars',n,'pieces',round(time.time()-t0),'length',np.percentile(C[:,3],[10,50,90]).round(2),'width',np.percentile(C[:,4],[10,50,90]).round(2),'high',np.percentile(C[:,5],[10,50,90]).round(2))
-A=np.load(O+'mosaic.npy',mmap_mode='r'); x0,y0,W=[float(v) for v in (sys.argv[1:4] or (-20,-180,130))]; a=int((x0+512)*8); b=int((512-y0)*8); k=int(W*8); im=cv2.resize(np.array(A[b:b+k,a:a+k,::-1]),(1300,1300)); f=1300/W
+C=np.array(cars); C=C[(C[:,5]>1.1)&(C[:,6]/(C[:,3]*C[:,4])>1.6)]; pa=paved[((EXT-C[:,1])/r).astype(int),((C[:,0]+EXT)/r).astype(int)]>0; C=C[pa]; np.save(O+'cars.npy',C); print(len(C),'cars',n,'pieces',round(time.time()-t0),'length',np.percentile(C[:,3],[10,50,90]).round(2),'width',np.percentile(C[:,4],[10,50,90]).round(2),'high',np.percentile(C[:,5],[10,50,90]).round(2))
+A=np.load(O+'mosaic.npy',mmap_mode='r'); x0,y0,W=[float(v) for v in (sys.argv[1:4] or (-20,-180,130))]; a=int((x0+EXT)*8); b=int((EXT-y0)*8); k=int(W*8); im=cv2.resize(np.array(A[b:b+k,a:a+k,::-1]),(1300,1300)); f=1300/W
 for e in C:
     if x0<e[0]<x0+W and y0-W<e[1]<y0: cv2.polylines(im,[cv2.boxPoints((((e[0]-x0)*f,(y0-e[1])*f),(e[3]*f,e[4]*f),-np.degrees(e[2]))).astype(int)],True,(0,220,255),2)
 cv2.imwrite('/tmp/v.jpg',im)

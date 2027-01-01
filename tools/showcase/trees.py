@@ -6,12 +6,17 @@ def envelope(kind,h):
     """radius of the crown at height share t (0 at the crown's foot, 1 at the top)"""
     return dict(oval=lambda t:np.sin(np.pi*np.clip(t*.93+.07,0,1)**.75)**.8, round=lambda t:np.sqrt(np.clip(1-(2*t-.86)**2/1.32,0,1)), cone=lambda t:np.clip(1.04-t,0,1)**.85*np.clip(t*9+.55,0,1), vase=lambda t:np.clip(.35+t*1.25,0,1)*np.sqrt(np.clip(1-np.clip((t-.62)/.38,0,1)**2,0,1)), tall=lambda t:np.sqrt(np.clip(1-(2*t-1.02)**2/1.06,0,1)))[kind]
 def crown_points(rng,sp,n):
-    H=sp['h'];z0=sp['bole'];R=sp['r']; f=envelope(sp['shape'],H); P=[]
-    lob=rng.normal(size=(7,3)); lob/=np.linalg.norm(lob,axis=1)[:,None]
-    while len(P)<n:
-        t=rng.random(n*3); a=rng.uniform(0,2*np.pi,n*3); q=np.sqrt(rng.random(n*3)); d=np.c_[np.cos(a),np.sin(a),(t-.5)*1.4]; d/=np.linalg.norm(d,axis=1)[:,None]; w=1+sp.get('lump',.22)*np.max(np.maximum((d@lob.T)-.72,0)/.28,axis=1)-sp.get('lump',.22)*.5
-        r=f(t)*R*w; k=rng.random(len(t))<(r/R)**2; P+=np.c_[np.cos(a)*q*r,np.sin(a)*q*r,z0+t*(H-z0)][k].tolist()
-    P=np.array(P[:n]); keep=(np.hypot(P[:,0],P[:,1])>sp.get('hollow',.35)*np.interp((P[:,2]-z0)/(H-z0),[0,.2,1],[R*.6,R,R*.0])*rng.random(n)); return P[keep]
+    """where leaves want to be: in clumps, one at the end of every large bough, with sky between them, and never the same on all sides"""
+    H=sp['h'];z0=sp['bole'];R=sp['r']; f=envelope(sp['shape'],H); a1,a2=rng.uniform(0,6.283,2); lean=sp.get('uneven',.16)
+    side=lambda a,t:1+lean*np.cos(a-a1+t*1.8)+lean*.6*np.cos(2*a-a2-t)
+    def some(m,inner=.5):
+        t=rng.random(m*4); a=rng.uniform(0,6.283,m*4); r=f(t)*R*side(a,t); k=rng.random(len(t))<(r/(R*1.3))**2; t,a,r=t[k][:m],a[k][:m],r[k][:m]; q=r*rng.random(len(r))**inner; return np.c_[np.cos(a)*q,np.sin(a)*q,z0+t*(H-z0)],q/np.maximum(r,1e-6)
+    K=int(sp.get('clumps',18)*2); C,_=some(4000,.33); got=[int(rng.integers(len(C)))]; d=np.linalg.norm((C-C[got[0]])*[1,1,1.25],axis=1)
+    while len(got)<K: i=int(np.argmax(d*rng.uniform(.75,1,len(d)))); got.append(i); d=np.minimum(d,np.linalg.norm((C-C[i])*[1,1,1.25],axis=1))
+    C=C[got]; size=sp.get('clump',.86)*np.sort(np.linalg.norm((C[:,None]-C[None])*[1,1,1.25],axis=2),axis=1)[:,1]*rng.uniform(.72,1.25,K)
+    # a clump is rounder above than below: twigs turn up to the light
+    m=max(int(n*1.25/K),30); g=rng.normal(size=(K,m,3)); g/=np.linalg.norm(g,axis=2)[:,:,None]; g[...,2]=np.where(g[...,2]<-.35,-g[...,2],g[...,2]); P=(C[:,None]+g*(size[:,None]*rng.random((K,m))**.42)[...,None]*[1.12,1.12,.74]).reshape(-1,3)
+    core,_=some(int(n*.22),.42); P=np.r_[P,core]; P=P[(P[:,2]>z0*.96)&(P[:,2]<H*1.02)]; return P[rng.permutation(len(P))[:n]]
 def grow(rng,sp):
     """space colonisation: nodes, parents"""
     H=sp['h']; st=sp.get('step',H/42); A=crown_points(rng,sp,sp.get('points',1500)); N=[np.zeros(3)]; par=[-1]; bend=rng.normal(0,.018,2)
@@ -104,6 +109,13 @@ SPECIES=dict(
  locust=dict(shape='vase',h=11.,bole=2.5,r=4.8,trunk=.16,leaf=.11,wide=.5,leaves=76000,spray=.38,bark=(.34,.30,.26),points=2200,hang=-.5),
  tall_a=dict(shape='tall',h=18.,bole=5.5,r=4.2,trunk=.25,leaf=.135,wide=.9,leaves=62000,spray=.32,bark=(.46,.43,.38),points=2600,lump=.36),
  tall_b=dict(shape='tall',h=21.,bole=6.5,r=5.2,trunk=.31,leaf=.14,wide=.85,leaves=78000,spray=.36,bark=(.40,.37,.33),points=3000,lump=.4),
+ maple_c=dict(shape='oval',h=11.5,bole=2.,r=4.4,trunk=.19,leaf=.125,wide=.95,leaves=62000,spray=.25,bark=(.41,.38,.35),up=.2,points=2600,clumps=22),
+ oak_b=dict(shape='round',h=11.,bole=2.1,r=6.2,trunk=.27,leaf=.13,wide=.7,leaves=78000,spray=.27,bark=(.31,.28,.25),up=.0,points=3200,clumps=24,uneven=.2),
+ linden=dict(shape='cone',h=10.5,bole=1.6,r=3.5,trunk=.16,leaf=.115,wide=.85,leaves=60000,spray=.23,bark=(.35,.32,.29),up=.22,points=2400,clumps=20,uneven=.10),
+ column=dict(shape='oval',h=10.,bole=1.2,r=1.75,trunk=.13,leaf=.10,wide=.7,leaves=40000,spray=.2,bark=(.40,.38,.35),up=.8,points=1900,clumps=16,uneven=.08),
+ crimson=dict(shape='round',h=9.,bole=2.,r=3.7,trunk=.15,leaf=.125,wide=.95,leaves=54000,spray=.24,bark=(.34,.31,.29),up=.12,points=2300,clumps=18),
+ plum=dict(shape='round',h=4.8,bole=1.1,r=2.2,trunk=.075,leaf=.07,wide=.6,leaves=26000,spray=.15,bark=(.27,.22,.21),points=1400,tip=.004,leafy=.008,clumps=13),
+ tall_c=dict(shape='tall',h=19.,bole=4.5,r=3.6,trunk=.26,leaf=.13,wide=.8,leaves=62000,spray=.32,bark=(.38,.35,.31),points=2600,clumps=20,uneven=.24),
  crab=dict(shape='round',h=4.6,bole=1.1,r=2.3,trunk=.07,leaf=.065,wide=.6,leaves=24000,spray=.15,bark=(.35,.29,.26),points=1300,tip=.004,leafy=.008),
  spruce_a=dict(conifer=1,shape='cone',h=9.,bole=.25,r=2.5,trunk=.13,leaf=.05,leaves=62000,spray=.17,bark=(.33,.27,.23),gap=.34),
  spruce_b=dict(conifer=1,shape='cone',h=12.,bole=.5,r=3.0,trunk=.17,leaf=.055,leaves=80000,spray=.19,bark=(.33,.27,.23),gap=.42),
@@ -137,4 +149,6 @@ def make(name,seed=0):
     rng=np.random.default_rng(seed+sum(map(ord,name)))
     if name in SHRUBS: return shrub(rng,**SHRUBS[name])
     if name in WILD: return wild(rng,**WILD[name])
-    sp=SPECIES[name]; N,par=(whorls if sp.get('conifer') else grow)(rng,sp); r,k=thick(N,par,sp); m=Mesh(); limbs(m,N,par,r,k,sp,rng); (needles if sp.get('conifer') else leaves)(m,N,par,r,k,sp,rng); return m.done()
+    sp=SPECIES[name]
+    if not sp.get('conifer'): sp=dict(sp,spray=sp['spray']*1.5,leaf=sp['leaf']*1.12,points=int(sp['points']*1.7))
+    N,par=(whorls if sp.get('conifer') else grow)(rng,sp); r,k=thick(N,par,sp); m=Mesh(); limbs(m,N,par,r,k,sp,rng); (needles if sp.get('conifer') else leaves)(m,N,par,r,k,sp,rng); return m.done()

@@ -39,5 +39,6 @@ struct FShowcaseLayout
 	TArray<int16> Heights;           // centimetres
 	TArray<FColor> Tints;
 
-	bool Load(const FString& File);
+	/** Only where it lies and where to land, if bHead. */
+	bool Load(const FString& File, bool bHead = false);
 };

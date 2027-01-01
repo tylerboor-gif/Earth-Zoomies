@@ -7,7 +7,7 @@ def smoothline(p,s,ring):
     return np.stack([gaussian_filter1d(p[:,i],s,mode='wrap' if ring else 'nearest') for i in range(2)],1)
 def unroll(A,E,p,o,d):
     """picture and evidence at p + o*d: rows d, columns along"""
-    X=p[None]+o[None]*d[:,None,None]; f=lambda im,k:np.concatenate([cv2.remap(im,((X[:,a:a+8000,0]+512)*k-.5).astype(np.float32),((512-X[:,a:a+8000,1])*k-.5).astype(np.float32),cv2.INTER_LINEAR,borderValue=0) for a in range(0,len(p),8000)],1)
+    X=p[None]+o[None]*d[:,None,None]; f=lambda im,k:np.concatenate([cv2.remap(im,((X[:,a:a+8000,0]+EXT)*k-.5).astype(np.float32),((EXT-X[:,a:a+8000,1])*k-.5).astype(np.float32),cv2.INTER_LINEAR,borderValue=0) for a in range(0,len(p),8000)],1)
     return f(A,8).astype(np.float32),f(E,4)
 def follow(I,E,d,wide,tau,switch,bend=.12,near=None):
     """I picture, E share of concrete, d distances. The best band, or none, for each step; returns start of the band (nan: none) and its strength"""

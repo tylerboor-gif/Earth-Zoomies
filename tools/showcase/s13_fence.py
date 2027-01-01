@@ -1,6 +1,6 @@
 # Fences: laser hits at fence height that stand in a line with nothing on either side of it
 from base import *; import cv2,sys,time,pickle; from scipy.spatial import cKDTree
-N=4096; Z=dict(np.load(O+'layers.npz')); F=dict(np.load(O+'fields.npz')); t0=time.time(); L=np.load(O+'lidar.npy',mmap_mode='r'); c=((np.array(L[:,0])+512)*4).astype(int); q=((512-np.array(L[:,1]))*4).astype(int); cl=np.array(L[:,3]); ok=(c>=0)&(c<N)&(q>=0)&(q<N)&(cl!=7)&(cl!=18); X=np.array(L[ok][:,:3]); c,q=c[ok],q[ok]; h=X[:,2]-Z['g'][q,c]; k=(h>.5)&(h<2.35)&(Z['near'][q,c]>.45)&~F['road'][q,c]&~F['water'][q,c]; P=X[k,:2].astype(float); h=h[k]; print(len(P))
+N=N25; Z=dict(np.load(O+'layers.npz')); F=dict(np.load(O+'fields.npz')); t0=time.time(); L=np.load(O+'lidar.npy',mmap_mode='r'); c=((np.array(L[:,0])+EXT)*4).astype(int); q=((EXT-np.array(L[:,1]))*4).astype(int); cl=np.array(L[:,3]); ok=(c>=0)&(c<N)&(q>=0)&(q<N)&(cl!=7)&(cl!=18); X=np.array(L[ok][:,:3]); c,q=c[ok],q[ok]; h=X[:,2]-Z['g'][q,c]; k=(h>.5)&(h<2.35)&(Z['near'][q,c]>.45)&~F['road'][q,c]&~F['water'][q,c]; P=X[k,:2].astype(float); h=h[k]; print(len(P))
 t=cKDTree(P); A=np.radians(np.arange(0,180,5)); best=np.zeros(len(P)); ang=np.zeros(len(P))
 nb=t.query_ball_point(P,3.4,workers=3); ln=np.array([len(b) for b in nb]); src=np.repeat(np.arange(len(P)),ln); dst=np.concatenate([np.array(b) for b in nb]); D=P[dst]-P[src]; bins=9
 for a in A:
@@ -44,7 +44,7 @@ for i in range(n):
         if bestm is not None: E[i][s]=bestm[1]
 A_=np.load(O+'mosaic.npy',mmap_mode='r'); res=[]
 for a,e in zip(out,E):
-    m=np.linspace(e[0],e[1],max(int(np.linalg.norm(e[1]-e[0])*4),2)); col=A_[np.clip(((512-m[:,1])*8).astype(int),0,8191),np.clip(((m[:,0]+512)*8).astype(int),0,8191)].mean(0); res.append(dict(a=e[0],b=e[1],h=float(a[2]),occ=float(a[3]),dens=float(a[4]),off=float(a[5]),col=col))
+    m=np.linspace(e[0],e[1],max(int(np.linalg.norm(e[1]-e[0])*4),2)); col=A_[np.clip(((EXT-m[:,1])*8).astype(int),0,N125-1),np.clip(((m[:,0]+EXT)*8).astype(int),0,N125-1)].mean(0); res.append(dict(a=e[0],b=e[1],h=float(a[2]),occ=float(a[3]),dens=float(a[4]),off=float(a[5]),col=col))
 pickle.dump(res,open(O+'fences.pkl','wb')); print('heights',np.percentile([f['h'] for f in res],[5,25,50,75,95]).round(2),'dens',np.percentile([f['dens'] for f in res],[5,25,50,75,95]).round(2))
 
 

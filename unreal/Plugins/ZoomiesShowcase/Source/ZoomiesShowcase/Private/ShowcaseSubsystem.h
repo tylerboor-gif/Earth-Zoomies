@@ -9,7 +9,21 @@ class AShowcaseArea;
 struct FShowcaseLayout;
 struct FZoomiesSpot;
 
-/** Tells the game that the test area exists, and loads it when the player sets off for it or comes near. */
+/** One prepared square kilometre. Only where it lies is known from the start; the rest is read when it is wanted. */
+USTRUCT()
+struct FShowcasePiece
+{
+	GENERATED_BODY()
+
+	FName Id;       // of its claim
+	FString Name;   // of its folder: p_<steps east>_<steps north>
+	TSharedPtr<const FShowcaseLayout> Head;
+	UPROPERTY()
+	TObjectPtr<AShowcaseArea> Area;
+	double Away = 0.0; // metres from its edge to the player, as he would be in a few seconds
+};
+
+/** Tells the game which pieces of the Earth are prepared, puts up those around the player, and takes down what he left behind. */
 UCLASS()
 class UShowcaseSubsystem : public UTickableWorldSubsystem
 {
@@ -23,12 +37,15 @@ public:
 	virtual TStatId GetStatId() const override;
 
 private:
-	void Show(bool bShow);
+	void SetOff(const FZoomiesSpot& To);
+	void Show(FShowcasePiece& Piece, bool bShow);
+	/** Where he is and where he will be in a few seconds, or where his trip leads. False while there is neither. */
+	bool FindPlayer(FVector& Now, FVector& Soon) const;
+	static double AwayFrom(const FShowcasePiece& Piece, const FTransform& Place, const FVector& Now, const FVector& Soon);
 
-	TSharedPtr<FShowcaseLayout> Layout;
 	UPROPERTY()
-	TObjectPtr<AShowcaseArea> Area;
+	TArray<FShowcasePiece> Pieces;
+	FName Landing; // the piece that a trip waits for
 	FDelegateHandle Trip, Moved;
-	bool bHolding = false;
 	double Look = 0.0;
 };

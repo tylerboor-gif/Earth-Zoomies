@@ -2,7 +2,7 @@
 
 #include "HAL/FileManager.h"
 
-bool FShowcaseLayout::Load(const FString& File)
+bool FShowcaseLayout::Load(const FString& File, bool bHead)
 {
 	const TUniquePtr<FArchive> Ar(IFileManager::Get().CreateFileReader(*File));
 	if (!Ar) return false;
@@ -12,6 +12,7 @@ bool FShowcaseLayout::Load(const FString& File)
 	const auto Fill = [&Ar](auto& Array, int64 Count) { if (Count < 0 || Count > 100'000'000 || Ar->IsError()) { Ar->SetError(); return; } Array.SetNumUninitialized(Count); Ar->Serialize(Array.GetData(), Count * Array.GetTypeSize()); };
 	*Ar << Num;
 	Fill(Corners, Num);
+	if (bHead) return !Ar->IsError();
 	*Ar << Num;
 	if (Num > 10'000u) return false;
 	Groups.SetNum(Num);
