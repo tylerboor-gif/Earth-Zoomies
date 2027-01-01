@@ -1,0 +1,90 @@
+// Where land that another part of the game built ends, its ground stands a little higher or lower than ours, since both were measured by others.
+// That part tells how high its ground is along the line (`edge` of a claim), and ours bends to meet it: gently over two cells of the grid, so that
+// houses, trees and streets go along, and by what is then left over the last metres.
+import { edgesOf } from './claims.js'
+
+// Metres: our ground goes along fully as far as FULL and not at all beyond NONE, and the rest fades over NEAR. STEP: how fine the ground is there.
+const FULL = 34, NONE = 80, NEAR = 10, STEP = 4, CELL = 16
+const PARTS = [['position', 3], ['uv', 2], ['more', 2], ['normal', 3], ['colour', 4]]
+
+/** area: { x, y, wide, deep } of a tile. Nothing if no line runs near it. */
+export function edgeNear(area) {
+  const { wide, deep } = area, lines = edgesOf(area, NONE)
+  if (!lines.length) return undefined
+  // Segments in metres from the middle of the tile, and for each square which of them are close.
+  const cells = new Map(), key = (i, j) => i * 65536 + j
+  lines.forEach((line, index) => {
+    const [a, b] = line, low = [0, 1].map(k => Math.floor((Math.min(a[k], b[k]) - NEAR - STEP) / CELL)), high = [0, 1].map(k => Math.floor((Math.max(a[k], b[k]) + NEAR + STEP) / CELL))
+    for (let i = low[0]; i <= high[0]; i++) for (let j = low[1]; j <= high[1]; j++) cells.has(key(i, j)) ? cells.get(key(i, j)).push(index) : cells.set(key(i, j), [index])
+  })
+  const nearest = (x, y, list) => {
+    let best
+    for (const index of list) {
+      const [a, b] = lines[index], p = b[0] - a[0], q = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * p + (y - a[1]) * q) / (p * p + q * q || 1))), at = [a[0] + p * t, a[1] + q * t], away = Math.hypot(x - at[0], y - at[1])
+      if (!best || away < best.away) best = { away, at, up: a[2] + (b[2] - a[2]) * t }
+    }
+    return best
+  }
+  const all = lines.map((_, index) => index), close = (x, y) => nearest(x, y, cells.get(key(Math.floor(x / CELL), Math.floor(y / CELL))) ?? [])
+  return {
+    /** The ground as sample(u, v) gives it, across and down the tile, bent toward the line. The same for both tiles that share a spot. */
+    bend: sample => (u, v) => {
+      const own = sample(u, v), { away, at, up } = nearest((u - .5) * wide, (.5 - v) * deep, all)
+      if (away >= NONE) return own
+      const t = Math.min(1, (NONE - away) / (NONE - FULL))
+      return own + (up - sample(at[0] / wide + .5, .5 - at[1] / deep)) * t * t * (3 - 2 * t)
+    },
+    /** Finer triangles along the line, in a mesh that lies on the ground. Neighbours split the edge they share alike. */
+    refine(mesh) {
+      if (!mesh.indices.length) return mesh
+      const { position } = mesh, from = position.length / 3, lists = Object.fromEntries(PARTS.filter(([name]) => mesh[name]).map(([name]) => [name, []])), middles = new Map(), kept = [], sections = []
+      const at = (i, k) => i < from ? position[i * 3 + k] : lists.position[(i - from) * 3 + k]
+      let next = from
+      const middle = (a, b) => {
+        if (a > b) [a, b] = [b, a]
+        const pair = a * 0x4000000 + b
+        if (middles.has(pair)) return middles.get(pair)
+        const p = [at(a, 0), at(a, 1)], q = [at(b, 0), at(b, 1)], long = Math.hypot(q[0] - p[0], q[1] - p[1])
+        let split = false
+        if (long > STEP) for (let n = Math.ceil(long / STEP), i = 0; i <= n && !split; i++) split = (close(p[0] + (q[0] - p[0]) * i / n, p[1] + (q[1] - p[1]) * i / n)?.away ?? Infinity) < NEAR + STEP / 2
+        if (split) for (const [name, size] of PARTS) if (mesh[name]) for (let k = 0; k < size; k++) {
+          const value = i => i < from ? mesh[name][i * size + k] : lists[name][(i - from) * size + k]
+          lists[name].push((value(a) + value(b)) / 2)
+        }
+        middles.set(pair, split ? next++ : -1)
+        return middles.get(pair)
+      }
+      const cut = (a, b, c) => {
+        const [p, q, r] = [middle(a, b), middle(b, c), middle(c, a)], count = (p >= 0) + (q >= 0) + (r >= 0)
+        if (!count) kept.push(a, b, c)
+        else if (count === 3) cut(a, p, r), cut(p, b, q), cut(r, q, c), cut(p, q, r)
+        else if (count === 1) p >= 0 ? (cut(a, p, c), cut(p, b, c)) : q >= 0 ? (cut(a, b, q), cut(a, q, c)) : (cut(a, b, r), cut(r, b, c))
+        else if (p < 0) cut(r, q, c), cut(a, b, q), cut(a, q, r)
+        else if (q < 0) cut(a, p, r), cut(p, b, c), cut(p, c, r)
+        else cut(p, b, q), cut(a, p, q), cut(a, q, c)
+      }
+      for (const { slot, first, count } of mesh.sections) {
+        const start = kept.length
+        for (let i = first; i < first + count; i += 3) cut(mesh.indices[i], mesh.indices[i + 1], mesh.indices[i + 2])
+        sections.push({ slot, first: start, count: kept.length - start })
+      }
+      if (next === from) return mesh
+      const grown = { ...mesh, indices: new Uint32Array(kept), sections }
+      for (const name of Object.keys(lists)) {
+        grown[name] = new mesh[name].constructor(mesh[name].length + lists[name].length)
+        grown[name].set(mesh[name])
+        grown[name].set(lists[name], mesh[name].length)
+      }
+      return grown
+    },
+    /** What is left between the two grounds at the line. heightAt: our ground as it is drawn, in metres from the middle of the tile. */
+    join(mesh, heightAt) {
+      const { position } = mesh
+      for (let i = 0; i < position.length; i += 3) {
+        const found = close(position[i], position[i + 1])
+        if (found && found.away < NEAR) position[i + 2] += (found.up - heightAt(...found.at)) * (1 - found.away / NEAR)
+      }
+      return mesh
+    },
+  }
+}
