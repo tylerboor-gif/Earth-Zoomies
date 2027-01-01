@@ -11,7 +11,7 @@ import { evenGrass } from './even.js'
 import { layLawns } from './grass.js'
 import { latOf, load, ZOOM } from './load.js'
 import { clearBays, findBays } from './parking.js'
-import { models, trees } from './trees.js'
+import { desertAt, models, trees } from './trees.js'
 import { clearYards, grade, gradeOf, warmthOf } from './yards.js'
 
 const SATELLITE_ZOOM = 12, PLAIN = [92, 104, 66]
@@ -218,7 +218,7 @@ self.onmessage = async ({ data: { id, op, x, y, zoom, ...job } }) => {
     if (zoom < 18 && american && share > .9) grade({ width: size, height: size, data: pixels }, [2, 1, 0])
     if (share > .5) {
       const began = performance.now()
-      evenGrass({ size, pixels })
+      evenGrass({ size, pixels }, american ? await desertAt(latOf(y + .5), lonOf(x + .5)) : 0)
       if (size > 2048) console.log(`Grass of ${x}/${y} evened in ${Math.round(performance.now() - began)} ms.`)
     }
     let lawn

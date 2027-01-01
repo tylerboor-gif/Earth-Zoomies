@@ -6,8 +6,9 @@ import { carSolids, parkedCar, pickCar } from '../cars/parking.js'
 import { bench, bin, highLamp, hydrant, lantern, signalHead, turned } from './ironwork.js'
 import { rectangle } from './elevated.js'
 import { furnishHomes } from './home-street.js'
+import { roadWidths } from './road-widths.js'
 
-const WIDTHS = { motorway: 17, trunk: 14, primary: 11, secondary: 9, tertiary: 8, minor: 6, service: 4 }
+const DRIVEN = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service'])
 const CARRIAGE = 37, PAVEMENT = 38, JUNCTION = 39
 const SHINY = 6
 const GLASS = 1, METAL = 3
@@ -31,7 +32,7 @@ export function streetStyle(lat, lon, style) {
     : style === 'europe' || style === 'nordic' ? 'europe' : 'other'
   const within = (y, x, reach) => Math.hypot(lat - y, (lon - x) * Math.cos(lat * Math.PI / 180)) < reach
   const city = within(40.75, -73.97, .2) ? 'york' : within(51.51, -.1, .25) ? 'london' : within(48.86, 2.34, .12) ? 'paris' : undefined
-  return { left, region, code: REGIONS[region], city }
+  return { left, region, code: REGIONS[region], city, widths: roadWidths(lat, lon) }
 }
 
 const clamp = (value, min, max) => Math.max(min, Math.min(value, max))
@@ -97,10 +98,10 @@ class Plot {
 
 /** Roads as edges between junctions. Lines are cut wherever another road starts, ends or crosses. */
 /** carried: whether the ground here is a street or bridge with a height of its own, so that nothing on it needs raising. */
-export function network(layer, extent, toMetres, carried) {
+export function network(layer, extent, toMetres, carried, widths = roadWidths(0, 0)) {
   const lines = []
   for (let i = 0; i < (layer?.length ?? 0); i++) {
-    const feature = layer.feature(i), tags = feature.properties, width = WIDTHS[tags.class]
+    const feature = layer.feature(i), tags = feature.properties, width = DRIVEN.has(tags.class) && widths[tags.class]
     if (feature.type !== 2 || !width || tags.brunnel === 'tunnel' || tags.indoor || tags.layer < 0) continue
     if (['dirt', 'gravel', 'ground', 'unpaved', 'grass'].includes(tags.surface)) continue
     const bridge = tags.brunnel === 'bridge'
@@ -288,7 +289,7 @@ function stops(edge, from, to, step = PIECE) {
  */
 export function layStreets(mesh, layer, place) {
   const { groundAt, toMetres, extent, wide, buildings, crowded, style, carried, overWater, rounded } = place
-  const web = network(layer, extent, toMetres, carried)
+  const web = network(layer, extent, toMetres, carried, style.widths)
   const plot = new Plot(wide)
   const settled = new Map()
   for (const { metres, kind, bottom, centre } of buildings) {
