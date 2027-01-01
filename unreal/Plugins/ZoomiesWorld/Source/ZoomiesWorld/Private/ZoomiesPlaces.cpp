@@ -144,6 +144,7 @@ void UZoomiesPlaces::StartBuilder(bool bApart)
 		Raw->Answers.Enqueue(Answer);
 	};
 	Inner->Host.reset();
+	ToldHere = FVector2D::ZeroVector;
 	Inner->bLost = false;
 #if PLATFORM_MAC
 	if (bApart)
@@ -177,7 +178,12 @@ void UZoomiesPlaces::OnWorldBeginPlay(UWorld& World)
 	}
 	Inner = MakeShared<FZoomiesPlacesInner>();
 	StartBuilder(!FParse::Param(FCommandLine::Get(), TEXT("NoPlaceWorker")));
-	if (UZoomiesStage* const Stage = UZoomiesStage::Get(this)) Claimed = Stage->OnClaims.AddUObject(this, &UZoomiesPlaces::OnClaims);
+	if (UZoomiesStage* const Stage = UZoomiesStage::Get(this))
+	{
+		Claimed = Stage->OnClaims.AddUObject(this, &UZoomiesPlaces::OnClaims);
+		// Once he has landed, only where he is counts. Or else the place would hold the builder while he flies on, and 20 km away from it nothing would be asked for.
+		Landed = Stage->OnStage.AddWeakLambda(this, [this](EZoomiesStage, EZoomiesStage New) { if (New == EZoomiesStage::Free) PreparedUntil = 0.0; });
+	}
 #else
 	UE_LOG(LogZoomiesWorld, Warning, TEXT("Homes and streets need macOS or iOS, which bring a script engine."));
 #endif
@@ -194,7 +200,11 @@ void UZoomiesPlaces::OnWorldBeginPlay(UWorld& World)
 void UZoomiesPlaces::Deinitialize()
 {
 	if (UZoomiesEarth* const Earth = GetWorld() ? GetWorld()->GetSubsystem<UZoomiesEarth>() : nullptr) Earth->OnOriginMoved.Remove(Moved);
-	if (UZoomiesStage* const Stage = UZoomiesStage::Get(this)) Stage->OnClaims.Remove(Claimed);
+	if (UZoomiesStage* const Stage = UZoomiesStage::Get(this))
+	{
+		Stage->OnClaims.Remove(Claimed);
+		Stage->OnStage.Remove(Landed);
+	}
 	Inner.Reset();
 	Super::Deinitialize();
 }
@@ -299,6 +309,7 @@ void UZoomiesPlaces::LetGoOfAll()
 	Tiles.Reset();
 	Ready.Reset();
 	Asked.Reset();
+	Treeless.Reset();
 	Coming.Reset();
 }
 
@@ -323,6 +334,12 @@ void UZoomiesPlaces::AskPhoto(const FIntPoint& Tile, AZoomiesTile& Of)
 	const int32 Finer = Of.WantsPhoto(Eye);
 	if (!Finer) return;
 	const FTCHARToUTF8 Text(*FString::Printf(TEXT("{\"op\":\"photo\",\"x\":%d,\"y\":%d,\"zoom\":%d}"), Tile.X, Tile.Y, Finer));
+	Inner->Host->Send(Text.Get());
+}
+
+void UZoomiesPlaces::AskTrees(const FIntPoint& Tile)
+{
+	const FTCHARToUTF8 Text(*FString::Printf(TEXT("{\"op\":\"trees\",\"x\":%d,\"y\":%d}"), Tile.X, Tile.Y));
 	Inner->Host->Send(Text.Get());
 }
 
@@ -395,13 +412,28 @@ void UZoomiesPlaces::LookAround()
 	const bool bNear = !bLeaving && Earth->FindGround(Eye, Ground, Player->GetPawn(), TooHigh);
 	if (bNear)
 	{
-		const Zoomies::FGeo Soon = Earth->WorldToGeo(Eye + Speed * 3.0);
 		Around(Here.Lon, Here.Lat, 0.0);
 		Measure(Here.Lon, Here.Lat, Speed.Size() / 100.0);
-		Around(Soon.Lon, Soon.Lat, 400.0);
+		// On a trip across the continent three seconds are hundreds of kilometres, and asking there would drop the work for the place he goes to.
+		if (Speed.Size() * 3.0 < 500000.0)
+		{
+			const Zoomies::FGeo Soon = Earth->WorldToGeo(Eye + Speed * 3.0);
+			Around(Soon.Lon, Soon.Lat, 400.0);
+		}
 	}
 	if (bPrepared) Around(Prepared.X, Prepared.Y, 0.0);
 	Order.Sort([](const TPair<double, FIntPoint>& A, const TPair<double, FIntPoint>& B) { return A.Key < B.Key; });
+	// The builder keeps every detail of the tiles nearest to him only.
+	if (bNear || bPrepared)
+	{
+		const FVector2D Spot = bPrepared ? ToTile(Prepared.X, Prepared.Y) : ToTile(Here.Lon, Here.Lat);
+		if (FVector2D::Distance(Spot, ToldHere) > 0.2)
+		{
+			ToldHere = Spot;
+			const FTCHARToUTF8 Text(*FString::Printf(TEXT("{\"op\":\"here\",\"x\":%.2f,\"y\":%.2f}"), Spot.X, Spot.Y));
+			Inner->Host->Send(Text.Get());
+		}
+	}
 	// The tile below him has the line and the builder for itself. Its neighbours come after it, two at work and two on their way.
 	for (auto It = Coming.CreateIterator(); It; ++It) if (Asked.FindRef(*It) < GetWorld()->GetTimeSeconds()) It.RemoveCurrent();
 	for (const TPair<double, FIntPoint>& One : Order)
@@ -430,12 +462,18 @@ void UZoomiesPlaces::LookAround()
 		}
 		It.RemoveCurrent();
 		Asked.Remove(Tile);
+		Treeless.Remove(Tile);
 	}
 
 	for (const auto& One : Tiles)
 	{
 		if (!One.Value) continue;
 		AskPhoto(One.Key, *One.Value);
+		if (const double* const When = Treeless.Find(One.Key); When && *When < GetWorld()->GetTimeSeconds())
+		{
+			Treeless.Remove(One.Key);
+			AskTrees(One.Key);
+		}
 		TArray<int32> Blocks;
 		TArray<FString> Keys;
 		One.Value->Look(Eye, Blocks, Keys);
@@ -645,7 +683,11 @@ void UZoomiesPlaces::Tick(float Seconds)
 		if (Answer->Op == TEXT("trees"))
 		{
 			if (Known && *Known && Answer->Place) (*Known)->Plant(Answer->Place.ToSharedRef());
-			else if (!Answer->Error.IsEmpty()) UE_LOG(LogZoomiesWorld, Warning, TEXT("Trees of tile %d/%d: %s"), Answer->Tile.X, Answer->Tile.Y, *Answer->Error);
+			else if (!Answer->Error.IsEmpty())
+			{
+				UE_LOG(LogZoomiesWorld, Warning, TEXT("Trees of tile %d/%d: %s"), Answer->Tile.X, Answer->Tile.Y, *Answer->Error);
+				if (Known && *Known) Treeless.Add(Answer->Tile, GetWorld()->GetTimeSeconds() + 3.0);
+			}
 			continue;
 		}
 		if (Answer->Op == TEXT("photo"))
@@ -653,6 +695,7 @@ void UZoomiesPlaces::Tick(float Seconds)
 			if (!Answer->Error.IsEmpty()) UE_LOG(LogZoomiesWorld, Warning, TEXT("Photograph of tile %d/%d: %s"), Answer->Tile.X, Answer->Tile.Y, *Answer->Error);
 			if (Known && *Known)
 			{
+				if (!Answer->Error.IsEmpty()) (*Known)->MissPhoto();
 				(*Known)->Wear(Answer->Pixels, Answer->Size);
 				if (Answer->Lawn) (*Known)->Sow(Answer->Lawn);
 			}
@@ -684,8 +727,7 @@ void UZoomiesPlaces::Tick(float Seconds)
 			Tiles.Add(Answer->Tile, Tile);
 			// The photograph before the trees, which take longer: the tile does not show without it.
 			AskPhoto(Answer->Tile, *Tile);
-			const FTCHARToUTF8 Trees(*FString::Printf(TEXT("{\"op\":\"trees\",\"x\":%d,\"y\":%d}"), Answer->Tile.X, Answer->Tile.Y));
-			Inner->Host->Send(Trees.Get());
+			AskTrees(Answer->Tile);
 			NextLook = 0.0;
 		}
 	}

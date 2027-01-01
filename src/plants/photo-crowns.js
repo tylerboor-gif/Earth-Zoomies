@@ -165,6 +165,8 @@ export function findCrowns(data, size, scale, known) {
   }
   return {
     crowns,
+    /** The share of leaves within so many metres of a spot. */
+    shareAt: (x, y, reach) => mean(Math.floor(x), Math.floor(y), reach / scale),
     /** How leafy the photograph is around a spot. Nothing outside it or where it has a gap. */
     leavesAt(x, y) {
       if (x < 2 || y < 2 || x >= size - 2 || y >= size - 2 || !data[(Math.floor(y) * size + Math.floor(x)) * 4 + 3]) return undefined

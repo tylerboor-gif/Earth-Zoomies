@@ -315,8 +315,12 @@ export function yardMap(input) {
   grassBlue = clamp(grassCount > 200 ? grassBlue / grassCount : .72, .5, .84)
   grassGreen = clamp(grassCount > 200 ? grassGreen / grassCount : 1.15, .95, 1.22)
   // Gravel is greyer than grass. Where there is more of it, it says itself how blue it is in the sun.
+  // In a desert town most of what looks like paving among the homes is gravel too, as grey as concrete.
+  const tally = { [GROUND.growing]: 0, [GROUND.bare]: 0, [GROUND.paved]: 0 }
+  if (homely) for (let i = 0; i < count; i += 5) if (homely[i] && !roads[i] && kind[i] in tally) tally[kind[i]]++
+  const desert = tally[GROUND.bare] > tally[GROUND.growing] * 1.2 && tally[GROUND.paved] > tally[GROUND.growing], gravel = i => desert && kind[i] === GROUND.paved && homely[i] && !roads[i] && !lots?.[i]
   let bareBlue = 0, bareCount = 0
-  for (let i = 0; i < count; i += 5) if (kind[i] === GROUND.bare && shaded[i] < .05) bareBlue += image[i * 4 + 2] / (image[i * 4 + 1] + 1), bareCount++
+  for (let i = 0; i < count; i += 5) if ((kind[i] === GROUND.bare || gravel(i)) && shaded[i] < .05) bareBlue += image[i * 4 + 2] / (image[i * 4 + 1] + 1), bareCount++
   bareBlue = bareCount > grassCount ? clamp(bareBlue / bareCount, grassBlue, .95) : grassBlue
   // There a bit of green is a bush or the crown of a tree, and the ground around it is still gravel.
   const lawns = bareCount > grassCount ? kind.map(k => k === GROUND.growing ? 1 : 0) : undefined
@@ -335,14 +339,16 @@ export function yardMap(input) {
         if (k === GROUND.pool) water[at] += .25
         if (k === GROUND.canopy || k === GROUND.shade) woods[at] += .25
         // Roof tiles that stick out past their outline are redder than any earth, and autumn leaves than any lawn.
-        const strange = stain[i] > .02 || b > g * ((k === GROUND.bare ? bareBlue : grassBlue) + .10) + 6 || tone[i] < lawnTone * .70 || k === GROUND.growing && (r > g * 1.18 || lawns && !lawns[i]) || k === GROUND.bare && (eaves[i] > .02 || r - b > (r + g + b) * .17)
-        if ((k === GROUND.growing || k === GROUND.bare) && share < 105 && shaded[i] < .22 && !strange) {
+        const stony = gravel(i), bald = k === GROUND.bare || stony
+        const strange = stain[i] > .02 || b > g * ((bald ? bareBlue : grassBlue) + .10) + 6 || tone[i] < lawnTone * .70 || k === GROUND.growing && (r > g * 1.18 || lawns && !lawns[i]) || bald && (eaves[i] > .02 || r - b > (r + g + b) * .17)
+        if ((k === GROUND.growing && share < 105 || k === GROUND.bare && share < 105 || stony) && shaded[i] < .22 && !strange) {
           grown++
           softly[0][at] += r
           softly[1][at] += g
           softly[2][at] += b
-          if (k === GROUND.bare) bare[at] += lifeless(i)
-        } else if (k === GROUND.paved && share > 150 && tone[i] > roadTone * .72 && stain[i] < .02 && b - r < roadBlue + 14 && g - (r + b) / 2 < roadGreen + 6 && (eaves[i] < .02 || r - b < 30)) {
+          if (bald) bare[at] += stony ? 1 : lifeless(i)
+        }
+        if (k === GROUND.paved && share > 150 && tone[i] > roadTone * .72 && stain[i] < .02 && b - r < roadBlue + 14 && g - (r + b) / 2 < roadGreen + 6 && (eaves[i] < .02 || r - b < 30)) {
           laid++
           firmly[0][at] += r
           firmly[1][at] += g
@@ -391,8 +397,10 @@ export function yardMap(input) {
     // Under closed woods the grass thins out into leaves and earth, whatever lies around the woods.
     const floor = smooth(.6, .95, deep[i]), inner = smooth(.6, .9, forest[(i / w | 0) * 2 * width + i % w * 2]) * .75
     // Leaves at the rim of a wood are greener than any lawn here.
-    const lush = softR[i] * (grassGreen + .10), green = Math.min(softG[i], lush + Math.max(0, softG[i] - lush) * .3)
-    const blue = Math.min(softB[i], green * (grassBlue + (bareBlue - grassBlue) * softBare[i] + .04))
+    const lush = softR[i] * (grassGreen + .10), leaf = Math.min(softG[i], lush + Math.max(0, softG[i] - lush) * .3)
+    const blue = Math.min(softB[i], leaf * (grassBlue + (bareBlue - grassBlue) * softBare[i] + .04))
+    // Gravel is sand or stone, and what green it shows comes from the weeds and bushes around.
+    const green = desert ? leaf + Math.min(0, (softR[i] * .6 + blue * .4) * 1.02 - leaf) * softBare[i] : leaf
     soft[i * 4] = (softR[i] + (leafy * .92 - softR[i]) * inner) * (1 - floor * .16)
     soft[i * 4 + 1] = (green + (leafy * .90 - green) * inner) * (1 - floor * .24)
     soft[i * 4 + 2] = (blue + (leafy * .64 - blue) * inner) * (1 - floor * .26)
@@ -406,6 +414,7 @@ export function yardMap(input) {
     }
     hard[i * 4 + 3] = pools[i] > .12 ? 128 + smooth(.12, .88, pools[i]) * 127 : smooth(roadTone * 1.05, roadTone * 1.28, bright) * 115
   }
+  for (let i = 0; i < count; i++) if (gravel(i)) kind[i] = GROUND.bare
   return { width, height, soft, hard, paved, kind, lots }
 }
 

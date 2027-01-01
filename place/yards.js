@@ -9,7 +9,7 @@ import { calmLawns, layOut } from '../src/yards/plan.js'
 import { findSidewalks } from '../src/yards/sidewalks.js'
 import { GROUND, blur, dropSpecks, roofShift, yardMap } from '../src/yards/yard-map.js'
 
-const ROADS = { motorway: 11, trunk: 10, primary: 10, secondary: 9, tertiary: 8, minor: 6.5, service: 4 }
+const ROADS = { motorway: 11, trunk: 10, primary: 10, secondary: 10, tertiary: 9, minor: 7.3, service: 4 }
 // Streets that may have a sidewalk, and how wide it is.
 const WALKED = ['secondary', 'tertiary', 'minor'], SIDEWALK = 1.4
 // Square metres of what counts as a home. Anything larger keeps its roof as the photograph shows it.
@@ -77,12 +77,15 @@ export function grade({ width, height, data }, order = [0, 1, 2], tables = grade
   const [red, green, blue] = order
   for (let i = 0; i < width * height * 4; i += 4) {
     if (data[i] + data[i + 1] + data[i + 2] < 9) continue
+    const ruddy = data[i + red] / Math.max(1, data[i + green])
     data[i + red] = tables[0][data[i + red]]
     data[i + green] = tables[1][data[i + green]]
     data[i + blue] = tables[2][data[i + blue]]
     // Next to nothing on the ground is purple. Where a picture is, a camera saw the sky in it.
     const least = Math.min(data[i + red], data[i + blue])
     if (data[i + green] < least) data[i + green] = least
+    // Bare fields are brown. Without the haze they would come out as red as brick.
+    data[i + red] = Math.min(data[i + red], data[i + green] * Math.max(1.12, ruddy * 1.03))
   }
 }
 
@@ -101,7 +104,7 @@ function partOf({ rings, ids, streets, wide }, side, x0, y0, width, height) {
     all.push(ring)
     if (area > SMALLEST && area < LARGEST) homes.push({ id: ids?.[index] ?? `unnamed ${index}`, ring, middle: ring.reduce(([x, y], [p, q]) => [x + p / count, y + q / count], [0, 0]) })
   }
-  const parts = [], roads = new VectorTile(new PbfReader(new Uint8Array(streets))).layers.transportation
+  const parts = [], lanes = [], roads = new VectorTile(new PbfReader(new Uint8Array(streets))).layers.transportation
   for (let i = 0; i < (roads?.length ?? 0); i++) {
     const feature = roads.feature(i), size = ROADS[feature.properties.class], half = size / 2 * metre
     if (feature.type !== 2 || !half || feature.properties.brunnel === 'tunnel' || /driveway|parking/.test(feature.properties.service ?? '')) continue
@@ -109,7 +112,7 @@ function partOf({ rings, ids, streets, wide }, side, x0, y0, width, height) {
       const points = line.map(({ x, y }) => place(x / roads.extent, y / roads.extent))
       if (points.every(([x, y]) => x < -20 || y < -20 || x > width + 20 || y > height + 20)) continue
       if (WALKED.includes(feature.properties.class)) avenues.push({ points, width: size })
-      for (let k = 1; k < points.length; k++) parts.push(strip(points[k - 1], points[k], half))
+      for (let k = 1; k < points.length; k++) (feature.properties.class === 'service' ? lanes : parts).push(strip(points[k - 1], points[k], half))
     }
   }
   const homely = new Uint8Array(width * height).fill(1), around = 45 * metre
@@ -138,7 +141,9 @@ function partOf({ rings, ids, streets, wide }, side, x0, y0, width, height) {
   }
   for (const rings of [...sands, ...large.map(ring => [ring])]) stamp(kept, width, height, rings)
   for (let i = 0; i < kept.length; i++) if (kept[i] > 127) homely[i] = 0
-  return { kept, all, homes, avenues, homely, metre, roads: Uint8Array.from(fillShapes(parts, width, height), value => value > .5 ? 1 : 0) }
+  const roadsOf = parts => Uint8Array.from(fillShapes(parts, width, height), value => value > .5 ? 1 : 0), streetsOnly = roadsOf(parts), narrow = roadsOf(lanes)
+  // The lanes between the cars of a car park are one pour with the bays.
+  return { kept, all, homes, avenues, homely, metre, roads: streetsOnly.map((value, i) => value || narrow[i]), trimmed: streetsOnly.map((value, i) => value || narrow[i] && homely[i]) }
 }
 
 /** Bare earth, running tracks and painted courts: too strong a colour for paving or dry grass, and large. The photograph shows them best. */
@@ -234,7 +239,7 @@ export async function clearYards({ size, pixels }, near, land, rest) {
   let done = 0
   for (let j = 0; j < parts; j++) for (let i = 0; i < parts; i++) {
     const x0 = Math.max(0, i * share - rim), y0 = Math.max(0, j * share - rim), width = Math.min(side, (i + 1) * share + rim) - x0, height = Math.min(side, (j + 1) * share + rim) - y0
-    const { kept, all, homes, avenues, homely, metre, roads } = partOf(land, side, x0, y0, width, height)
+    const { kept, all, homes, avenues, homely, metre, roads, trimmed } = partOf(land, side, x0, y0, width, height)
     if (homes.length < 25) continue
     const image = new Uint8Array(width * height * 4), infrared = near && new Uint8Array(width * height)
     for (let y = 0; y < height; y++) {
@@ -248,7 +253,7 @@ export async function clearYards({ size, pixels }, near, land, rest) {
     const { lots: parks } = map, whole = parks && map.paved.slice()
     // Nothing of a garden is looked for in a car park.
     if (parks) for (let k = 0; k < parks.length; k++) if (parks[k]) homely[k] = 0
-    trimStreets({ ...map, roads, ...area })
+    trimStreets({ ...map, roads: trimmed, ...area })
     const found = findDriveways({ ...map, roads, metre }, homes), { walks, verges } = findSidewalks({ image, paved: map.paved, streets: avenues, roads, roofs, ...area })
     fillShapes(verges, width, height).forEach((sure, k) => { if (sure && !roofs[k]) map.paved[k] *= 1 - sure })
     // Along a sidewalk the photograph has shade, cars and dry grass, which would fray its edges. Drives are laid out again next.
@@ -325,8 +330,10 @@ function roadTones({ image, roads, kind, width, height, metre }) {
 /** Roofs are grey or brown, red at most: no purple, and a faint tint is the sky's rather than theirs. colour: blue, green, red, changed in place. */
 function plain(colour) {
   colour[1] = Math.max(colour[1], Math.min(colour[0], colour[2]))
-  if (colour[0] > colour[1] * .97 && colour[2] > colour[1] * 1.04) colour[0] = colour[1] * .97
-  const most = Math.max(...colour), keep = .35 + .65 * smooth(.08, .34, (most - Math.min(...colour)) / Math.max(1, most)), grey = colour[2] * .3 + colour[1] * .59 + colour[0] * .11
+  // What is warm at all is clay or brown shingle, and those are never pink.
+  const warm = colour[2] - colour[1]
+  if (warm > colour[1] * .03) colour[0] = Math.min(colour[0], colour[1] - warm * .75)
+  const most = Math.max(...colour), keep = .35 + .65 * smooth(.06, .22, (most - Math.min(...colour)) / Math.max(1, most)), grey = colour[2] * .3 + colour[1] * .59 + colour[0] * .11
   for (let c = 0; c < 3; c++) colour[c] = grey + (colour[c] - grey) * keep
 }
 

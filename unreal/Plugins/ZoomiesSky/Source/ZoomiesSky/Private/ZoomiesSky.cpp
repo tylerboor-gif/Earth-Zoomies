@@ -17,6 +17,7 @@
 #include "Modules/ModuleManager.h"
 #include "ZoomiesCoreLog.h"
 #include "ZoomiesEarth.h"
+#include "ZoomiesStage.h"
 
 IMPLEMENT_MODULE(FDefaultModuleImpl, ZoomiesSky)
 
@@ -202,6 +203,8 @@ void AZoomiesSky::SetClouds()
 	if (Clouds->IsVisible() != bThere) Clouds->SetVisibility(bThere);
 	Clouds->SetViewSampleCountScale(Now.Steps);
 	if (IConsoleVariable* const Whole = IConsoleManager::Get().FindConsoleVariable(TEXT("r.VolumetricCloud.DistanceToSampleMaxCount"))) Whole->Set(Now.Whole, ECVF_SetByCode);
+	// Where something near stands or stood in front of the clouds, Unreal takes one of its points for four, which shows as squares. Without this it blends.
+	if (IConsoleVariable* const Squares = IConsoleManager::Get().FindConsoleVariable(TEXT("r.VolumetricRenderTarget.MinimumDistanceKmToDisableDisoclusion"))) Squares->Set(0.0f, ECVF_SetByCode);
 	Clouds->SetVisibleInRealTimeSkyCaptures(Now.bMirrored);
 	if (Stuff) Stuff->SetScalarParameterValue(TEXT("Taps"), Now.Taps);
 	if (!Sun) return;
@@ -220,6 +223,33 @@ void AZoomiesSky::EndPlay(const EEndPlayReason::Type Reason)
 {
 	if (Earth) Earth->OnOriginMoved.RemoveAll(this);
 	Super::EndPlay(Reason);
+}
+
+/**
+ * Unreal draws every fourth point of the clouds in a frame and fills in the rest from the frames before. In a tumbling fall those don't fit:
+ * whatever turns into view, or comes out from behind his arms, is in squares. While the view turns fast it does without them, and the clouds are soft.
+ */
+void AZoomiesSky::Whirl(float Seconds)
+{
+	const APlayerController* const Player = GetWorld()->GetFirstPlayerController();
+	if (!Player || !Player->PlayerCameraManager || Seconds <= 0.0f) return;
+	const FQuat Now = Player->PlayerCameraManager->GetCameraRotation().Quaternion();
+	const double Turn = Now.AngularDistance(Looks) / Seconds; // radians a second
+	Looks = Now;
+	const UZoomiesStage* const Stage = UZoomiesStage::Get(this);
+	const bool bFall = Stage && Stage->GetStage() == EZoomiesStage::Fall;
+	// His hands right before the eye would get dark dashes from the fine shade where things touch.
+	const float Touch = bFall ? 0.0f : 0.02f;
+	if (Sun->ContactShadowLength != Touch)
+	{
+		Sun->ContactShadowLength = Touch;
+		Sun->MarkRenderStateDirty();
+	}
+	// And each move of his arms would leave squares in the clouds behind them.
+	Whirls = bFall || Turn > 0.6 ? 0.25f : Whirls - Seconds;
+	const float Least = Whirls > 0.0f ? 100000.0f : 0.0f;
+	static IConsoleVariable* const Before = IConsoleManager::Get().FindConsoleVariable(TEXT("r.VolumetricRenderTarget.MinimumDistanceKmToEnableReprojection"));
+	if (Before && Before->GetFloat() != Least) Before->Set(Least, ECVF_SetByCode);
 }
 
 FVector AZoomiesSky::Eye() const
@@ -302,6 +332,7 @@ void AZoomiesSky::Tick(float Seconds)
 		Finish();
 	}
 
+	Whirl(Seconds);
 	const FVector At = Eye();
 	const double Height = Earth->WorldToGeo(At).Height;
 	const float Before = Presence;

@@ -5,7 +5,7 @@ import { degreeMetres } from '../src/live-ground/recipe.js'
 // and the laser scan to one. The game asks for the nearest tile first.
 const TILERS = 2, PAINTERS = 2, REACH = 330, BUDGET = 1.4e6
 
-const URGENT = new Set(['tile', 'sheet', 'claims', 'skyline', 'models']), SOON = new Set(['near', 'middle'])
+const URGENT = new Set(['tile', 'sheet', 'claims', 'here', 'skyline', 'models']), SOON = new Set(['near', 'middle'])
 // Work for a place that he has left is dropped. The newest tile asked for tells where he is, or will be.
 const FAR = 8
 let centre
@@ -110,7 +110,7 @@ const placed = ({ x, y }) => ({ x, y })
 
 async function trees({ x, y }) {
   const { land } = await ask('landscape', { x, y }), place = placeOf(x, y)
-  return painterOf((x + y) % PAINTERS).ask('trees', { x, y, ...land, sharp: place.sharp, grid: scan?.grid && touches(place, REACH * 1.42, .71) ? scan.grid : undefined })
+  return painterOf((x + y) % PAINTERS).ask('trees', { x, y, ...land, sharp: place.sharp, closed: place.closed, grid: scan?.grid && touches(place, REACH * 1.42, .71) ? scan.grid : undefined })
 }
 
 async function homesNear() {
@@ -185,9 +185,9 @@ const WORK = {
   photo: async job => {
     // The sharp photograph shows the ground without its trees and houses, and has to know where they are.
     const land = job.zoom > 17 ? (await ask('landscape', job).catch(() => undefined))?.land : undefined
-    const { drives, walks, bays, crowns, ...picture } = await painterOf((job.x + job.y) % PAINTERS).ask('photo', { ...job, land: land && { rings: land.rings, ids: land.ids, streets: land.streets, wide: land.wide, stone: land.stone } })
+    const { drives, walks, bays, crowns, closed, ...picture } = await painterOf((job.x + job.y) % PAINTERS).ask('photo', { ...job, land: land && { rings: land.rings, ids: land.ids, streets: land.streets, wide: land.wide, stone: land.stone } })
     // Garages move to where the real drives end, so that the drive of the house and the one in the photograph are one.
-    if (crowns?.length) placeOf(job.x, job.y).sharp = crowns
+    if (crowns?.length) Object.assign(placeOf(job.x, job.y), { sharp: crowns, closed })
     const more = drives && Object.keys(drives).length || walks?.length || bays?.length
     if (more || crowns?.length) void (more ? ask('improve', { ...placed(job), drives, walks, bays }) : Promise.resolve()).then(async better => {
       if (better?.gone) return
@@ -209,6 +209,8 @@ self.onmessage = async ({ data: { id, op, ...job } }) => {
     claims = job.list
     return [...tilers, ...painters.filter(Boolean)].forEach(tell)
   }
+  // Where he is or will land, in tiles. No answer.
+  if (op === 'here') return tilers.forEach(helper => void helper.ask('here', job).catch(() => {}))
   const { x, y, zoom } = job
   try {
     self.postMessage({ id, op, x, y, zoom, ...await WORK[op](job) })
