@@ -10,7 +10,7 @@ PLUGIN = Path(__file__).resolve().parents[2]
 FILES = [PLUGIN / "Content" / "Place" / f"{name}.zsm" for name in ("Small", "Trees", "Ground", "Homes")]
 WORDS = {"Small": "grass", "Trees": "tree", "Ground": "ground", "Homes": "house"}
 # The files with the models belong to the version: another place, and everything is made again.
-VERSION = "6-" + "-".join(str(file.stat().st_size) if file.exists() else "0" for file in FILES)
+VERSION = "7-" + "-".join(str(file.stat().st_size) if file.exists() else "0" for file in FILES)
 ART = PLUGIN / "Art"
 SCANS = PLUGIN.parent / "ZoomiesWorld" / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -127,7 +127,7 @@ float2 At = float2(abs(frac(UV.x / Step) - 0.5f) * Step, abs(frac(UV.y / 3.05f) 
 float2 Far = float2(Step, 3.05f) * 0.5f - float2(At.x, lerp(At.y, 0.0f, max(Walk, Kerb)));
 float Line = 1.0f - smoothstep(0.004f, 0.009f + Pixel, min(Far.x, Far.y));
 float Slab = Bit.One(floor(UV / Step) + 0.5f);
-float3 Paint = float3(0.47f, 0.435f, 0.37f) * pow(max(Tint, 0.0f), 2.2f) * lerp(float3(1.0f, 1.0f, 1.0f), clamp(Wear, 0.45f, 1.5f), 0.65f);
+float3 Paint = float3(0.43f, 0.415f, 0.375f) * pow(max(Tint, 0.0f), 2.2f) * lerp(float3(1.0f, 1.0f, 1.0f), clamp(Wear, 0.45f, 1.5f), 0.65f);
 float Spots = Bit.Rough(UV * 1.1f), Big = Bit.Rough(UV * 0.28f + 5.0f), Grain = dot(Scan, float3(0.3f, 0.59f, 0.11f)) / 0.12f;
 Paint *= (0.93f + 0.12f * Slab * Clear) * (0.80f + 0.30f * Spots) * (0.85f + 0.25f * Big) * lerp(1.0f, clamp(Grain, 0.5f, 1.6f), 0.30f);
 float Broom = Bit.Soft(float2(UV.x * 6.0f, UV.y * 420.0f)) * (1.0f - smoothstep(0.0008f, 0.004f, Pixel));
@@ -142,9 +142,12 @@ ASPHALT = """
 float Pixel = max(fwidth(UV.x), fwidth(UV.y)), Fine = 1.0f - smoothstep(0.003f, 0.02f, Pixel), Mid = 1.0f - smoothstep(0.02f, 0.15f, Pixel);
 float Grain = dot(Scan, float3(0.3f, 0.59f, 0.11f)) / 0.046f;
 float Tone = clamp(dot(Wear, float3(0.3f, 0.59f, 0.11f)), 0.2f, 1.4f);
-float3 Paint = float3(0.185f, 0.182f, 0.172f) * Tone * lerp(float3(1.0f, 1.0f, 1.0f), Wear / max(Tone, 0.1f), 0.4f);
+Tone = lerp(1.0f, Tone, 0.65f);
+float3 Paint = float3(0.112f, 0.115f, 0.120f) * Tone * lerp(float3(1.0f, 1.0f, 1.0f), Wear / max(Tone, 0.1f), 0.4f);
 Paint *= lerp(1.0f, clamp(Grain, 0.35f, 2.2f), 0.55f * Fine + 0.12f);
-Paint *= 0.86f + 0.26f * Bit.Rough(UV * 0.42f);
+// Years of sun, oil and wear: broad clouds, blotches as large as a car's shadow, and the stones that show between the tar.
+Paint *= (0.80f + 0.40f * Bit.Rough(UV * 0.42f)) * lerp(1.0f, 0.82f + 0.36f * Bit.Rough(UV * 3.1f + 17.0f), Mid) * lerp(1.0f, 0.70f + 0.60f * Bit.Rough(UV * 46.0f), 0.8f * Fine);
+Paint *= 1.0f - 0.35f * smoothstep(0.66f, 0.80f, Bit.Rough(UV * 0.9f + 63.0f));
 // Cracks wander along the edges of large cells; older ones are filled with tar.
 float2 W = UV + (float2(Bit.Rough(UV * 1.3f), Bit.Rough(UV * 1.3f + 40.0f)) - 0.5f) * 1.1f;
 float2 Cell = floor(W / 4.7f), In = frac(W / 4.7f);
@@ -170,8 +173,8 @@ float2 Turned = float2(UV.x * 0.80f + UV.y * 0.60f, UV.y * 0.80f - UV.x * 0.60f)
 float Big = Bit.Rough(UV * 0.09f), Some = Bit.Rough(Turned * 0.8f + 11.0f), Small = lerp(0.5f, Bit.Rough(Turned * 7.0f), Near), Hair = Bit.Rough(float2(UV.x * 60.0f, UV.y * 22.0f));
 float3 Photo = clamp(Wear, 0.45f, 1.7f);
 float Light = dot(Photo, float3(0.3f, 0.59f, 0.11f)), Lush = saturate((Photo.g / max(Photo.r, 0.05f) - 0.96f) * 5.0f);
-float3 Lawn = lerp(float3(0.122f, 0.150f, 0.054f), float3(0.057f, 0.104f, 0.030f), saturate(0.50f + 0.60f * Lush + (Big - 0.5f) * 0.6f));
-Lawn *= lerp(1.0f, Light, 0.45f) * (0.80f + 0.40f * Some) * lerp(1.0f, 0.55f + 0.9f * Small, 0.55f * Mid) * lerp(1.0f, 0.5f + Hair, 0.7f * Fine);
+float3 Lawn = lerp(float3(0.086f, 0.118f, 0.040f), float3(0.040f, 0.079f, 0.023f), saturate(0.50f + 0.60f * Lush + (Big - 0.5f) * 0.6f));
+Lawn *= lerp(1.0f, Light, 0.45f) * (0.80f + 0.40f * Some) * lerp(1.0f, 0.55f + 0.9f * Small, 0.55f * Mid) * lerp(1.0f, 0.35f + 1.3f * Hair, 0.8f * Fine);
 float3 Long = lerp(float3(0.155f, 0.150f, 0.060f), float3(0.085f, 0.110f, 0.032f), Big) * (0.6f + 0.8f * Small) * lerp(1.0f, Light, 0.4f);
 float3 Earth = Scan * float3(0.62f, 0.58f, 0.52f);
 float3 Bark = float3(0.054f, 0.039f, 0.027f) * (0.45f + 1.3f * Bit.Rough(float2(UV.x * 34.0f, UV.y * 13.0f))) * (0.8f + 0.4f * Some);
@@ -189,7 +192,7 @@ return saturate(Base);
 """
 # A blade: Tint is its own tone, whether it is dry, and its height. The copy brings the tone of the lawn.
 GRASS = """
-float3 Green = lerp(float3(0.056f, 0.102f, 0.028f), float3(0.128f, 0.180f, 0.058f), Tint.b * Tint.b);
+float3 Green = lerp(float3(0.040f, 0.080f, 0.022f), float3(0.104f, 0.160f, 0.050f), Tint.b * Tint.b);
 float3 Dry = float3(0.230f, 0.185f, 0.085f);
 float3 Base = lerp(Green, Dry, Tint.g * 0.8f) * (Tint.r * 1.25f) * clamp(float3(Red, Green1, Blue) * 1.0f, 0.4f, 1.4f);
 Normal = float3(0.0f, 0.0f, 1.0f);
@@ -214,12 +217,19 @@ else if (Which < 9.5f) { Dark = float3(0.020f, 0.046f, 0.012f); Pale = float3(0.
 float Turn = frac(Red * 7.7f) - 0.5f;
 float3 Base = lerp(Dark, Pale, saturate(Tint.r * 0.55f + Tint.g * Tint.g * 0.5f)) * clamp(Tone, 0.5f, 1.5f);
 Base *= float3(1.0f + 0.28f * Turn, 1.0f, 1.0f - 0.2f * Turn);
-float Rib = 1.0f - smoothstep(0.0f, 0.07f, abs(UV.x - 0.5f));
-Base *= 1.0f + 0.25f * Rib;
+Base *= float3(0.84f, 0.95f, 1.12f);
+// Up close a leaf has a rib, veins that leave it at a slant, a fine net between them, and a few marks of the summer.
+float Broad = 1.0f - step(5.5f, Which) * step(Which, 6.5f), Pixel = max(fwidth(UV.x), fwidth(UV.y)), Clear = (1.0f - smoothstep(0.015f, 0.10f, Pixel)) * Broad;
+float Out = abs(UV.x - 0.5f), Rib = 1.0f - smoothstep(0.004f, 0.030f, Out);
+float Side = abs(frac(UV.y * 6.0f - Out * 5.0f + Tint.r * 3.0f) - 0.5f), Vein = (1.0f - smoothstep(0.02f, 0.12f, Side)) * (1.0f - smoothstep(0.25f, 0.5f, Out));
+float Net = Bit.Rough(UV * 30.0f + Tint.r * 70.0f), Mark = smoothstep(0.70f, 0.80f, Bit.Rough(UV * 5.0f + Tint.r * 130.0f));
+Base *= lerp(1.0f, (0.62f + 0.34f * Net + 0.55f * smoothstep(0.05f, 0.45f, Side)) * (1.0f - 0.25f * smoothstep(0.30f, 0.5f, Out)), Clear);
+Base = lerp(Base, Base * float3(1.9f, 1.55f, 1.5f) + 0.006f, max(Rib, 0.6f * Vein) * Clear);
+Base = lerp(Base, float3(0.110f, 0.085f, 0.030f), Mark * 0.45f * Clear * step(0.72f, Tint.r));
 Normal = float3(0.0f, 0.0f, 1.0f);
 Roughness = lerp(0.42f, 0.62f, Tint.r);
 Occlusion = lerp(0.30f, 1.0f, saturate(Tint.g * 1.15f));
-Glow = saturate(Base * float3(1.05f, 1.15f, 0.42f));
+Glow = saturate(Base * float3(0.86f, 1.10f, 0.40f));
 return saturate(Base);
 """
 # Wind, near the player only. Stand: where the corner is in its own model, in centimetres. Gusts run over the lawn: each tuft brings along how far downwind it stands.
