@@ -35,7 +35,7 @@ function fromPlace(name = '') {
  * setting: { land, homes, neighbours, touching, bigger, typical }
  *   land: mapped land use, neighbours: buildings of house size or more within 120 m,
  *   touching: shares walls, bigger: metres to the nearest larger building, typical: median area nearby,
- *   core: among the towers of a city centre.
+ *   core: among the towers of a city centre, suburb: many American houses within 300 m, and more buildings of its size next to it.
  */
 export function identify(building, setting) {
   const { area, long, wide, floors } = building
@@ -73,6 +73,8 @@ export function identify(building, setting) {
   if (setting.core && !(setting.touching && residential)) return setting.touching || business || area > 260 ? 'shop' : 'pavilion'
   if (setting.touching && area < 420) return area < 160 || residential ? 'rowhouse' : 'apartments'
   // A long ranch house or one with wings is still a house.
+  // Long blocks among homes, on no map but as a shape: flats or rows of town houses.
+  if (setting.suburb && !business && setting.land !== 'industrial' && area > 430 && area < 2600 && wide > 9 && wide < 34 && long > wide * 1.6 && long > 34) return 'apartments'
   if (rural && !business) {
     if (area <= 430 && long < 42 && wide > 3.6) return 'house'
     if (area > 2600) return 'warehouse'
@@ -173,6 +175,7 @@ export function dress(kind, style, seed, building = {}) {
   }
   if (building.core && kind === 'rowhouse') return { ...made.rowhouse, wall: 2, colour: pick(BRICK, seed), shape: 'flat', roof: 23, roofColour: plain.roofColour }
   if (old && (kind === 'tower' || kind === 'office' && building.height > 45)) return made.deco
+  if (kind === 'apartments' && building.garden) return { ...made.apartments, shape: seed * 23 % 1 < .5 ? 'hip' : 'gable', pitch: .42, eave: .5, roof: style === 'southwest' ? 21 : 20, roofColour: pick(style === 'southwest' ? palette('a08a72 9a8068 8f7a66 a48c74') : SHINGLE, seed) }
   if (kind === 'apartments' && building.height > 32) return { ...made.apartments, colour: lofty, shape: 'flat', roof: 23, roofColour: plain.roofColour }
   return made[kind] ?? home
 }

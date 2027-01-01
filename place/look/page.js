@@ -27,6 +27,7 @@ vec3 Pow(vec3 a, vec3 b) { return pow(a, b); }
 #define pow Pow
 #define Texture2DSample(T, S, UV) texture(T, UV)
 #define Texture2DSampleGrad(T, S, UV, X, Y) textureGrad(T, UV, X, Y)
+#define Texture2DSampleLevel(T, S, UV, L) textureLod(T, UV, L)
 `
 const COMMON = `#version 300 es
 precision highp float;
