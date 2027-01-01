@@ -3,10 +3,9 @@ import { VectorTile } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
 import { blur } from '../src/yards/yard-map.js'
 import { DOTS, FINE, fillShapes } from './cover.js'
+import { LAWN } from './even.js'
 import { SLOTS } from './skin.js'
 
-// What a mown lawn looks like in a photograph without its tint, as in yards.js.
-const LAWN = [94, 112, 64]
 // Kinds of the street map that are grass from edge to edge. The rest of a park also has squares and gravel.
 const MOWN = new Set(['grass', 'recreation_ground', 'village_green', 'meadow', 'grassland']), PARK = new Set(['park', 'garden', 'golf_course', 'allotments', 'flowerbed'])
 const ROADS = { motorway: 13, trunk: 11, primary: 12, secondary: 10, tertiary: 9, minor: 7.5, service: 4.6, track: 3, path: 2.4, rail: 3, transit: 3 }

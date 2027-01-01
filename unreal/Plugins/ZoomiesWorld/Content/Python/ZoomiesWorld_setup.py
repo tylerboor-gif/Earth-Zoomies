@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 21
+VERSION = 22
 HOME = "/ZoomiesWorld/Materials"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -507,6 +507,7 @@ float3 Colour = saturate(Leaf.rgb * Fresh * lerp(0.45f, 1.0f, Tint.r));
 Through = Colour * float3(1.10f, 1.12f, 0.45f) * 0.70f;
 return Colour;
 """
+# Bounce: 1 where Lumen carries the light. Our stand-ins for bounced light, which brighten shade, are off there, so the card's own shade would be too deep.
 # Runs for each corner of a far tree's card. The sheet holds 36 pictures of each tree, taken from all around and from above, which lie on an
 # octahedron. Gaze: where the eye is, seen from the tree, and for its shadow where the sun is. North is -y in Unreal and y on the sheet.
 TURN = """
@@ -546,7 +547,7 @@ float Shady = lerp(0.45f, 1.0f, Shape.b) * lerp(0.30f, 1.0f, exp(-1.4f * Path));
 Roughness = 0.85f;
 Opacity = Leaf.a * 1.25f;
 float3 Fresh = lerp(float3(1.02f, 1.16f, 0.80f) * Tone * 1.50f, float3(2.2f, 2.9f, 2.9f), saturate((min(Leaf.r, Leaf.b) - Leaf.g) * 80.0f));
-float3 Colour = saturate(Leaf.rgb * Fresh * Shady);
+float3 Colour = saturate(Leaf.rgb * Fresh * clamp(Shady * lerp(1.15f, 2.1f, Bounce), 0.5f * Bounce, 1.3f));
 Through = Colour * float3(1.10f, 1.12f, 0.45f) * 0.45f;
 return Colour;
 """
@@ -643,6 +644,7 @@ def tree(name, code, sheet, leaves, form=None):
         made.set_editor_property("tangent_space_normal", False)
         inputs["UV"], inputs["Along"], inputs["Upward"], inputs["Toward"] = turn_to_viewer(made, uv, tint)
         inputs["Sun"] = (node(made, unreal.MaterialExpressionSkyAtmosphereLightDirection, -800, 700, light_index=0), "")
+        inputs["Bounce"] = (node(made, unreal.MaterialExpressionScalarParameter, -800, 900, parameter_name="Bounce", default_value=0.0), "")
         inputs["Form"] = (node(made, unreal.MaterialExpressionTextureObject, -800, 800, texture=form, sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR), "")
         del inputs["Tint"]
     else:

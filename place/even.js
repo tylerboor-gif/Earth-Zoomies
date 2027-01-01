@@ -2,7 +2,7 @@
 // itself, so all of them go for the same green, each spot by what lies within some fifty metres of it.
 
 // A tended lawn on a bright day, red, green and blue.
-export const LAWN = [88, 111, 62]
+export const LAWN = [77, 97, 57]
 const CELLS = 256, REACH = 3
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value))
 const smooth = (low, high, value) => { const t = clamp((value - low) / (high - low), 0, 1); return t * t * (3 - 2 * t) }
@@ -45,7 +45,7 @@ export function evenGrass({ size, pixels }) {
     if (known[at] < enough * .01) continue
     const mean = sums.map(plane => plane[at] / known[at]), light = (mean[0] + mean[1] + mean[2]) / 3
     // Where it rains little the grass is straw, and stays so. Woods stay darker than lawns.
-    const sure = smooth(1.09, 1.03, mean[0] / mean[1]) * known[at] / (known[at] + enough), lift = (wanted / light) ** (.6 * smooth(45, 72, light))
+    const sure = smooth(1.09, 1.03, mean[0] / mean[1]) * known[at] / (known[at] + enough), lift = (wanted / light) ** (.8 * smooth(45, 72, light))
     for (let c = 0; c < 3; c++) gains[at * 3 + c] = 1 + (clamp(((LAWN[c] / wanted) / (mean[c] / light)) ** .85 * lift, .6, 1.6) - 1) * sure
   }
   const row = new Float32Array((side + 1) * 3)
