@@ -1,9 +1,11 @@
 #include "ZoomiesTile.h"
 
 #include "Async/Async.h"
+#include "CollisionQueryParams.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/HitResult.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "HAL/PlatformTime.h"
@@ -849,6 +851,16 @@ UStaticMeshComponent* AZoomiesTile::Show(const TSharedRef<FPrepared>& Ready)
 		}
 	}
 	return Component;
+}
+
+bool AZoomiesTile::IsGrass(const FVector& Where) const
+{
+	if (!Place_) return false;
+	if (Lawn.IsSown()) return Lawn.IsGrass(GetActorTransform().InverseTransformPosition(Where), *Place_);
+	const UStaticMeshComponent* const Bare = Land.Get();
+	FHitResult Hit;
+	const FCollisionQueryParams Exact(SCENE_QUERY_STAT(ZoomiesIsGrass), true);
+	return Bare && ActorLineTraceSingle(Hit, Where + FVector(0.0, 0.0, 100.0), Where - FVector(0.0, 0.0, 150.0), ECC_Visibility, Exact) && Hit.GetComponent() == Bare;
 }
 
 /** Shows the best form that is ready. A block changes over only when all of its buildings are there, so that nothing blinks. */
