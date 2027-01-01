@@ -4,7 +4,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 10
+VERSION = 12
 HOME = "/ZoomiesTerrain/Materials"
 NAME = "M_RealGround"
 EDIT = unreal.MaterialEditingLibrary
@@ -36,6 +36,31 @@ float Wet = Alpha;
 float Along = 1.0f - saturate(abs(dot(normalize(Place - Eye), Up)));
 float Town = saturate((min(Photo.r, Photo.b) - 0.07f) / 0.12f) * (1.0f - smoothstep(0.35f, 0.6f, Photo.g));
 float3 Land = Photo * (1.0f - 0.5f * Along * Along * (0.35f + 0.65f * Town) * (1.0f - Far));
+// In a leafy suburb the trees hide roofs and streets the more, the flatter one looks. Without this a hard line showed where the
+// homes' own trees begin. Leafy is what is greenish but not as green as a meadow, over some 40 metres; fields of corn and
+// woods are as dark as treetops already, and bare land and city blocks have no green.
+float Texels = length(ddx(PhotoUV)) * 256.0f / max(length(ddx(Place)) * 0.01f, 0.0001f);
+float3 Mean = Texture2DSampleLevel(Whole, WholeSampler, PhotoUV, clamp(log2(max(40.0f * Texels, 0.0001f)), 0.0f, 3.5f)).rgb;
+float Green = (Mean.g - max(Mean.r, Mean.b)) / (Mean.r + Mean.g + Mean.b + 0.02f);
+float Leafy = smoothstep(-0.03f, 0.008f, Green) * (1.0f - 0.7f * smoothstep(0.06f, 0.14f, Green));
+float Hidden = Leafy * (1.0f - exp(-1.0f * (1.0f / max(1.0f - Along, 0.06f) - 1.0f))) * (1.0f - smoothstep(40.0f, 200.0f, Off));
+if (Hidden > 0.01f)
+{
+    // Single crowns some 10 metres wide, from smooth noise, as long as they are wider than a pixel.
+    float2 Spot = Place.xy * 0.0011f;
+    float Fine = 1.0f - smoothstep(0.25f, 0.8f, max(length(ddx(Spot)), length(ddy(Spot))));
+    float Crown = 0.5f;
+    if (Fine > 0.0f)
+    {
+        float2 Low = floor(Spot), Part = Spot - Low;
+        Part = Part * Part * (3.0f - 2.0f * Part);
+        Low = Low - 289.0f * floor(Low / 289.0f);
+        float4 Four = frac(sin(float4(dot(Low, float2(12.7f, 31.1f)), dot(Low + float2(1.0f, 0.0f), float2(12.7f, 31.1f)), dot(Low + float2(0.0f, 1.0f), float2(12.7f, 31.1f)), dot(Low + 1.0f, float2(12.7f, 31.1f)))) * 4375.85f);
+        Crown = lerp(0.5f, lerp(lerp(Four.x, Four.y, Part.x), lerp(Four.z, Four.w, Part.x), Part.y), Fine);
+    }
+    float3 Tops = (float3(0.029f, 0.045f, 0.019f) + 0.1f * Photo) * (0.5f + Crown);
+    Land = lerp(Land, min(Land, Tops), saturate(lerp(Hidden, (Hidden - 1.0f + Crown) * 3.0f + 0.5f, 0.6f * Fine)) * step(0.02f, Hidden));
+}
 if (Wet < 0.02f) return Land;
 Up = normalize(lerp(Up, normalize(Place + float3(0.0f, 0.0f, 637100000.0f)), Far * Wet));
 Normal = Up;
@@ -288,7 +313,10 @@ def picture(made, y, overlay, corners):
                  texture=unreal.load_asset("/Engine/EngineResources/Black"), sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_COLOR,
                  sampler_source=unreal.SamplerSourceMode.SSM_CLAMP_WORLD_GROUP_SETTINGS)
     join(place, "", drawn, "UVs")
-    return drawn
+    # The same picture once more, for code that looks at it at another sharpness.
+    whole = node(made, unreal.MaterialExpressionTextureObjectParameter, -800, y + 250, parameter_name=f"{overlay}_Texture",
+                 texture=unreal.load_asset("/Engine/EngineResources/Black"), sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    return drawn, whole, place
 
 
 def ground(collection, clouds):
@@ -297,13 +325,13 @@ def ground(collection, clouds):
     made.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
 
     corners = [node(made, unreal.MaterialExpressionTextureCoordinate, -1500, -400 + index * 100, coordinate_index=index) for index in range(3)]
-    photo = picture(made, 0, "Overlay0", corners)
+    photo, whole, where = picture(made, 0, "Overlay0", corners)
     short = near(made, unreal.MaterialExpressionWorldPosition, 300)
     seen = near(made, unreal.MaterialExpressionCameraPositionWS, 600)
     up = node(made, unreal.MaterialExpressionVertexNormalWS, -900, 400)
     time = node(made, unreal.MaterialExpressionTime, -900, 500)
     three, one = unreal.CustomMaterialOutputType.CMOT_FLOAT3, unreal.CustomMaterialOutputType.CMOT_FLOAT1
-    drawn = custom(made, 200, GROUND, three, {"Photo": (photo, "RGB"), "Alpha": (photo, "A"), "Place": (short, ""), "Eye": (seen, ""), "Upward": (up, ""), "Seconds": (time, "")},
+    drawn = custom(made, 200, GROUND, three, {"Photo": (photo, "RGB"), "Alpha": (photo, "A"), "Whole": (whole, ""), "PhotoUV": (where, ""), "Place": (short, ""), "Eye": (seen, ""), "Upward": (up, ""), "Seconds": (time, "")},
                    Normal=three, Roughness=one, Shine=one)
     # The first output of a custom node has no name of its own in some versions.
     first = "return" if EDIT.connect_material_property(drawn, "return", P.MP_BASE_COLOR) else ""
