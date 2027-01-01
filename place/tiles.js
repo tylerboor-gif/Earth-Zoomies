@@ -282,7 +282,7 @@ async function tile({ x, y, refinements, only, walks, bays, moved }) {
   })
   const north = mesh.deep, laid = (skin, above, below) => fine(drape(skin, source.grid, SIZE, made.wide, north, above, below))
   // Along finely built land of another part both grounds end at one height.
-  const { edge } = source, fine = mesh => edge ? edge.refine(mesh) : mesh, heightAt = edge && groundAt(source.grid, SIZE, made.wide, north), met = (mesh, laid = false) => edge ? edge.join(mesh, heightAt, laid) : mesh
+  const { edge } = source, fine = mesh => edge ? edge.refine(mesh) : mesh, heightAt = edge && groundAt(source.grid, SIZE, made.wide, north), met = (mesh, laid = false) => edge ? edge.join(mesh, heightAt, laid) : mesh, stood = rows => { const left = rowsWithout(rows, 7, taken); return edge ? edge.stand(left, 7, heightAt) : left }
   packer.add('PLAC', new Int32Array([x, y, ZOOM, source.incomplete ? 1 : 0]), new Float64Array([lat, lon, made.wide, north]))
   packer.add('BLDG', new Uint8Array(table))
   packer.add('LOOP', new Uint32Array(loops))
@@ -309,8 +309,8 @@ async function tile({ x, y, refinements, only, walks, bays, moved }) {
     // The wires hang from the poles that stand already.
     const rows = (list, homely) => { const some = []; for (let i = 0; i < list.length; i += 7) if (OF_HOMES.has(PROPS[list[i]].name) === homely) some.push(...list.subarray(i, i + 7)); return some }
     made.props = new Float32Array([...rows(old.made.props, false), ...rows(made.props, true)])
-    packer.add('PROP', rowsWithout(made.props, 7, taken))
-    packer.add('CARS', rowsWithout(made.cars, 7, taken))
+    packer.add('PROP', stood(made.props))
+    packer.add('CARS', stood(made.cars))
   }
   if (only && (walks?.length || parking)) {
     const paths = pathsOf(walks ?? [], source.grid, SIZE, made.wide, north)
@@ -328,8 +328,8 @@ async function tile({ x, y, refinements, only, walks, bays, moved }) {
     addPieces(packer, 'WIRE', without(wiresOf(wires), taken), made.wide, north, BLOCKS)
     if (source.streets?.byteLength) addMesh(packer, 'WATR', [0, 0], without(waterOf(new VectorTile(new PbfReader(new Uint8Array(source.streets))).layers.water, source.grid, SIZE, made.wide, north), taken))
     // What stands here in many copies: seven numbers each, see Mesh.props, and the cars, see parkedCar().
-    packer.add('PROP', rowsWithout(made.props, 7, taken))
-    packer.add('CARS', rowsWithout(made.cars, 7, taken))
+    packer.add('PROP', stood(made.props))
+    packer.add('CARS', stood(made.cars))
     addMesh(packer, 'LAND', [0, 0], met(without(fine(landOf(source.grid, source.rim, made.wide, north, pavedOf(ranges.map(({ building }) => building), made.wide, north, sandOf(source.streets)))), dug, 4)))
   }
   latest = `${x}/${y}`
