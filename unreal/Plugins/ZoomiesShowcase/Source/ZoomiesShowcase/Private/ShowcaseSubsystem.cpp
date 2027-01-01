@@ -181,15 +181,15 @@ int32 UShowcaseSubsystem::CountRoom(int32 Standing)
 	{
 		Counted = Now + 1.0;
 		const FPlatformMemoryStats Memory = FPlatformMemory::GetStats();
-		const bool bPressed = Memory.GetMemoryPressureStatus() == FPlatformMemoryStats::EMemoryPressureStatus::Critical;
-		if (bPressed || Memory.AvailablePhysical < Short)
+		const FPlatformMemoryStats::EMemoryPressureStatus Pressure = Memory.GetMemoryPressureStatus(); // a Mac says so itself
+		if (Pressure == FPlatformMemoryStats::EMemoryPressureStatus::Critical || Memory.AvailablePhysical < Short)
 		{
 			const int32 Before = Fits;
 			Fits = FMath::Max(FMath::Min(Fits, Standing) - 2, 1); // one more than fits is left alone, see Tick
 			Counted = Now + 10.0; // what goes takes a while to give its memory back
 			if (Fits < Before) UE_LOG(LogShowcase, Display, TEXT("Memory is short, %llu MB free: %d pieces may stand."), Memory.AvailablePhysical >> 20, Fits);
 		}
-		else if (Memory.AvailablePhysical > Plenty) Fits = FMath::Max(Fits, Standing + 1);
+		else if (Memory.AvailablePhysical > Plenty && Pressure != FPlatformMemoryStats::EMemoryPressureStatus::Warning) Fits = FMath::Max(Fits, Standing + 1);
 	}
 	return FMath::Clamp(Most->GetInt(), 1, Fits);
 }
