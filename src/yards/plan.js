@@ -139,9 +139,13 @@ export function layOut({ paved, hard, roads, width, height, metre }, homes, driv
         if (hard[at + 3] < 128) tones.push(hard[at] * .3 + hard[at + 1] * .59 + hard[at + 2] * .11)
       }
       const tone = tones.sort((a, b) => a - b)[tones.length >> 1] ?? 130, luck = Math.abs(Math.sin(middle * 12.9 + wall * 78.2)) * 14
+      // Whoever builds drives of their own has to know about this one.
+      if (patios && !drive && !past) drives.set(id, { point: place(middle, wall), width: wide })
       const paint = painter(tone > CONCRETE_FROM ? [CONCRETE[0] - luck, CONCRETE[1] - luck, CONCRETE[2] - luck, 115] : [84 + luck, 84 + luck, 86 + luck, 0])
       const end = street[clamp(Math.floor((middle - left) / step), 0, count - 1)] || depth
-      draw(plan, width, height, place(middle, past ? Math.max(back, wall - 9 * metre) : wall - 1.5 * metre), place(middle, end + metre), size / 2 * metre, paint)
+      // Whoever pours slabs needs their ends.
+      if (patios) patios.push({ near: place(middle, past ? Math.max(back, wall - 9 * metre) : wall - .1 * metre), far: place(middle, end + .4 * metre), half: size / 2, pale: tone > CONCRETE_FROM })
+      draw(plan, width, height, place(middle, past ? Math.max(back, wall - 9 * metre) : wall - 1.5 * metre), place(middle, end + metre), (size / 2 - (patios ? .5 : 0)) * metre, paint)
     }
 
     // Behind the house: where most of the first metres is paved, there is a patio.

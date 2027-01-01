@@ -30,9 +30,9 @@ struct FZoomiesPaving
 		}
 		return Line;
 	}
-	float3 Even(float3 Scan, float3 Mean, float Keep)
+	float3 Even(float3 Scan, float Keep)
 	{
-		float3 Wear = clamp(Scan / Mean, 0.25f, 2.6f);
+		float3 Wear = clamp(Scan / 0.216f, 0.25f, 2.6f);
 		float Grey = dot(Wear, float3(0.3f, 0.59f, 0.11f));
 		return pow(lerp(float3(Grey, Grey, Grey), Wear, Keep), 0.4545f);
 	}
@@ -43,7 +43,7 @@ float2 P = UV, DX = ddx(UV), DY = ddy(UV), Wide2 = max(abs(DX) + abs(DY), 0.002f
 float Pixel = max(Wide2.x, Wide2.y), Close = 1.0f - smoothstep(45.0f, 130.0f, Range), Sharp = 1.0f - smoothstep(0.03f, 0.14f, sqrt(length(DX) * length(DY)));
 float2 Lean = float2(0.0f, 0.0f);
 float3 Colour = Tint;
-if (Kinds * 255.0f > 36.5f && Kinds * 255.0f < 37.5f) Colour = float3(1.0f, 1.0f, 1.0f);
+if (Kinds * 255.0f > 36.5f && Kinds * 255.0f < 39.5f) Colour = float3(1.0f, 1.0f, 1.0f);
 float Rough = 0.88f;
 bool Street = Kind > 36.5f && Kind < 37.5f, Junction = Kind > 38.5f && Kind < 39.5f, Walk = Kind > 199.5f, Dirt = Kind > 32.5f && Kind < 33.5f;
 bool Slab = Walk || Kind > 33.5f && Kind < 34.5f || Kind > 35.5f && Kind < 36.5f;
@@ -61,7 +61,7 @@ if (Slab)
 	if (Sharp > 0.0f)
 	{
 		float2 Fit = float2(0.5f, -0.5f), Spot = (P + float2(Luck, Other) * 9.0f) * Fit;
-		Colour *= lerp(float3(1.0f, 1.0f, 1.0f), Z.Even(Texture2DSampleGrad(SlabColour, SlabColourSampler, Spot, DX * Fit, DY * Fit).rgb, float3(0.1513f, 0.113f, 0.0738f), 0.35f), Sharp * 0.8f);
+		Colour *= lerp(float3(1.0f, 1.0f, 1.0f), Z.Even(Texture2DSampleGrad(SlabColour, SlabColourSampler, Spot, DX * Fit, DY * Fit).rgb, 0.35f), Sharp * 0.8f);
 		Form2 = (Texture2DSampleGrad(SlabForm, SlabFormSampler, Spot, DX * Fit, DY * Fit).rg * 2.0f - 1.0f) * Sharp;
 	}
 	Colour *= 0.93f + 0.14f * Z.Cloud(P * 0.3f);
@@ -104,14 +104,31 @@ if (Slab)
 else
 {
 	// Tarmac: grit, age, tyres, repairs and paint. How pale it has become is seen from the air, below the middle of the street.
-	float2 Over = Spot.xy / float2(Wide, Deep) + 0.5f, Reach = float2(200.0f / Wide, 0.0f);
-	float Old = lerp(1.0f, clamp(pow(max(dot(Texture2DSampleGrad(Air, AirSampler, Over, Reach.xy, Reach.yx).rgb, float3(0.3f, 0.59f, 0.11f)), 0.0f), 0.4545f) / 0.60f, 0.84f, 1.25f), HasPhoto);
+	float2 Below = Spot.xy, Onward = float2(0.0f, 0.0f);
+	if (Street)
+	{
+		// Which way across the street is, by how both change from pixel to pixel.
+		float2 Aside = ddx(Spot.xy) * DY.y - ddy(Spot.xy) * DX.y;
+		Aside *= sign(DX.x * DY.y - DY.x * DX.y) / max(length(Aside), 0.0000001f);
+		Below -= Aside * 100.0f * P.x;
+		// Over a good length, or every shadow and patch in the photograph would lie across the street as a band.
+		Onward = float2(Aside.y, -Aside.x) * 900.0f / float2(Wide, Deep);
+	}
+	float3 Aged = float3(0.0f, 0.0f, 0.0f);
+	float2 Over = Below / float2(Wide, Deep) + 0.5f, Reach = float2(400.0f / Wide, 0.0f);
+	for (int Along2 = -2; Along2 < 3; Along2++) Aged += Texture2DSampleGrad(Air, AirSampler, Over + Onward * float(Along2), Reach.xy, Reach.yx).rgb * 0.2f;
+	float Old = lerp(1.0f, clamp(pow(max(dot(Aged, float3(0.3f, 0.59f, 0.11f)), 0.0f), 0.4545f) / 0.60f, 0.84f, 1.25f), HasPhoto);
 	if (Sharp > 0.0f)
 	{
 		float2 Fit = float2(0.5f, -0.5f);
-		Colour *= lerp(float3(1.0f, 1.0f, 1.0f), Z.Even(Texture2DSampleGrad(RoadColour, RoadColourSampler, P * Fit, DX * Fit, DY * Fit).rgb, float3(0.056f, 0.0443f, 0.0346f), 0.4f), Sharp * 1.25f);
-		// Stones in the tar, pale and dark.
-		Colour *= 1.0f + ((Z.Cloud(P * 110.0f) - 0.5f) * 0.42f * (1.0f - smoothstep(0.003f, 0.012f, Pixel)) + (Z.Cloud(P * 31.0f) - 0.5f) * 0.20f * (1.0f - smoothstep(0.012f, 0.045f, Pixel)));
+		Colour *= lerp(float3(1.0f, 1.0f, 1.0f), Z.Even(Texture2DSampleGrad(RoadColour, RoadColourSampler, P * Fit, DX * Fit, DY * Fit).rgb, 0.4f), Sharp * 1.25f);
+		// Close by the scan once more, turned and finer, for the stones in the tar. A flat view stretches a pixel, which must not blur them all away.
+		float Stony = 1.0f - smoothstep(0.004f, 0.016f, sqrt(length(DX) * length(DY)));
+		if (Stony > 0.0f)
+		{
+			float2 Turn = float2(P.x * 0.78f - P.y * 0.63f, P.y * 0.78f + P.x * 0.63f) * 1.13f, TX = float2(DX.x * 0.78f - DX.y * 0.63f, DX.y * 0.78f + DX.x * 0.63f) * 0.75f, TY = float2(DY.x * 0.78f - DY.y * 0.63f, DY.y * 0.78f + DY.x * 0.63f) * 0.75f;
+			Colour *= lerp(float3(1.0f, 1.0f, 1.0f), clamp(Z.Even(Texture2DSampleGrad(RoadColour, RoadColourSampler, Turn, TX, TY).rgb, 0.5f) * 1.7f - 0.7f, 0.35f, 2.0f), Stony * 0.8f);
+		}
 		Form2 = (Texture2DSampleGrad(RoadForm, RoadFormSampler, P * Fit, DX * Fit, DY * Fit).rg * 2.0f - 1.0f) * Sharp;
 	}
 	if (Dirt)
@@ -120,7 +137,7 @@ else
 		Colour *= lerp(0.86f, 1.12f, Z.Cloud(P * float2(1.6f, 0.4f))) * lerp(float3(1.0f, 1.0f, 1.0f), float3(1.17f, 1.08f, 0.92f), Rut * 0.8f);
 		Rough = 0.95f;
 	}
-	else if (!Street) Colour *= (Junction ? Old : 1.0f) * (Junction ? float3(0.98f, 0.97f, 0.95f) : float3(0.84f, 0.84f, 0.85f)) * (0.90f + 0.20f * Z.Cloud(P * 0.35f)) * (Junction ? 1.0f : 1.0f - 0.3f * Z.Cracks(P, More.y, Pixel, 0.004f) * Close);
+	else if (!Street) Colour *= (Junction ? Old : 1.0f) * (Junction ? float3(0.337f, 0.334f, 0.330f) * (0.92f + 0.13f * Z.Cloud(P * 0.09f)) : float3(0.84f, 0.84f, 0.85f) * (0.90f + 0.20f * Z.Cloud(P * 0.35f))) * (Junction ? 1.0f : 1.0f - 0.3f * Z.Cracks(P, More.y, Pixel, 0.004f) * Close);
 	else
 	{
 		// More.x: half width in centimetres, lanes * 1024, flags * 16384. More.y: free length in decimetres, family * 32768.
@@ -132,7 +149,7 @@ else
 		float3 Base = float3(0.337f, 0.334f, 0.330f);
 		bool Home = !City && !Service && !Fast;
 		Colour = Base * Old * Colour * (0.93f + 0.16f * Z.Cloud(P * 0.09f)) * (Service ? 0.93f : 1.0f);
-		if (Home) Colour *= 1.03f * lerp(0.88f, 1.10f, smoothstep(0.25f, 0.75f, Z.Cloud(float2(P.x * 0.30f, P.y * 0.055f) + Seed * 60.0f) * 0.65f + Z.Cloud(P * float2(0.9f, 0.22f)) * 0.35f));
+		if (Home) Colour *= 1.02f * lerp(0.955f, 1.045f, smoothstep(0.25f, 0.75f, Z.Cloud(float2(P.x * 0.30f, P.y * 0.055f) + Seed * 60.0f) * 0.65f + Z.Cloud(P * float2(0.9f, 0.22f)) * 0.35f));
 		float Lateral = abs(P.x);
 		if (Lateral > Half && !Service)
 		{
@@ -149,11 +166,11 @@ else
 			if (Driven && !Service)
 			{
 				// Tyres polish two paths in every lane, and engines drip between them.
-				Colour *= 0.93f + 0.14f * Z.Dice(float2(floor((P.x - Left) / Lane), floor(Seed * 255.0f)));
-				Colour *= 1.0f + (0.13f * exp(-7.0f * pow(abs(abs(InLane) - 0.82f), 2.0f)) - 0.12f * exp(-5.0f * InLane * InLane) * (0.6f + 0.8f * Z.Cloud(float2(P.x * 2.0f, P.y * 0.09f)))) * Along;
+				Colour *= 0.965f + 0.07f * Z.Dice(float2(floor((P.x - Left) / Lane), floor(Seed * 255.0f)));
+				Colour *= 1.0f + (0.055f * exp(-7.0f * pow(abs(abs(InLane) - 0.82f), 2.0f)) - 0.075f * exp(-5.0f * InLane * InLane) * (0.6f + 0.8f * Z.Cloud(float2(P.x * 2.0f, P.y * 0.09f)))) * Along;
 			}
 			if (!Driven) Colour *= 0.90f + 0.10f * Z.Cloud(P * 0.8f);
-			if (!Service) Colour *= 1.0f - (City ? 0.26f : 0.32f) * smoothstep(Half - 0.55f, Half, Lateral);
+			if (!Service) Colour *= 1.0f - (City ? 0.22f : 0.17f) * smoothstep(Half - 0.55f, Half, Lateral);
 			float Luck = Z.Dice(float2(floor(P.y / 19.0f), floor(Seed * 251.0f)));
 			if (Luck > (City ? 0.42f : 0.70f) && !Service && Zone > 5.0f)
 			{
@@ -176,7 +193,7 @@ else
 				{
 					float Spot = floor(P.y / 6.6f), Oily = Z.Dice(float2(Spot + sign(P.x) * 40.0f, floor(Seed * 255.0f)));
 					float2 Drip = float2(Lateral - Half + 1.1f + (Oily - 0.5f) * 0.5f, (frac(P.y / 6.6f) - 0.5f) * 6.6f + (Oily - 0.5f) * 3.0f);
-					Colour *= 1.0f - 0.45f * saturate(exp(-dot(Drip, Drip) * (5.0f + 9.0f * Oily)) * step(Oily, 0.55f)) * Close;
+					Colour *= 1.0f - 0.26f * saturate(exp(-dot(Drip, Drip) * (5.0f + 40.0f * Oily)) * step(Oily, 0.22f)) * Close;
 				}
 				bool Filled = frac(Seed * 5.7f) > (City ? 0.55f : 0.30f);
 				if (Zone > 0.0f && Pixel < 0.22f)

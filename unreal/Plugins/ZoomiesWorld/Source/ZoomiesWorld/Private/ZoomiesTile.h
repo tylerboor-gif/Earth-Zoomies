@@ -65,6 +65,8 @@ public:
 	/** Lets grass grow around the player. Each frame. */
 	void Grow(const FVector& Player, const FZoomiesKinds& Kinds);
 	void Flatten(const FVector& Where, float Radius) { Lawn.Flatten(GetActorTransform().InverseTransformPosition(Where), Radius); }
+	/** He has left it: what the threads still have to make for it is not made. */
+	void GiveUp() { *Gone = true; }
 	bool IsGrass(const FVector& Where) const { return Place_ && Lawn.IsGrass(GetActorTransform().InverseTransformPosition(Where), *Place_); }
 	/** Takes it down bit by bit until the time is up. True once nothing is left but the empty tile. */
 	bool Leave(double Until);
@@ -140,6 +142,10 @@ private:
 	void PlantNext(const TArray<UStaticMesh*>& TreeKinds);
 	/** Puts up one kind of prop, or of parked car once all props stand. */
 	void ParkNext(const FZoomiesKinds& Kinds);
+	/** All of them are there: they take the place of the old ones. */
+	void Swap();
+	/** Starts over with what stands in the street. */
+	void Refurnish(TSharedRef<ZoomiesPlace::FPlace> From);
 	UHierarchicalInstancedStaticMeshComponent* Copies(UStaticMesh* Mesh, const TArray<FTransform>& Places, const TArray<FVector3f>& Numbers, const TCHAR* Tag);
 	/** Makes the nearest trunks solid that should be, or lets go of some that needn't be any more. One block at a time. */
 	void Harden(UStaticMesh* AnyTree);
@@ -160,6 +166,7 @@ private:
 	TObjectPtr<UTexture2D> Photo;
 	UPROPERTY(Transient)
 	TMap<FName, TObjectPtr<UMaterialInstanceDynamic>> Painted;
+	TSharedRef<TAtomic<bool>, ESPMode::ThreadSafe> Gone = MakeShared<TAtomic<bool>, ESPMode::ThreadSafe>(false);
 	int32 Printed = 0, PhotoSize = 0, AskedPhoto = 0, Left = 0, All = 0;
 	double Opened = 0.0;
 	/** For the log: when its meshes were all there, its first photograph came, and was drawn. */
@@ -185,6 +192,12 @@ private:
 	int32 NextThing = 0;
 	TArray<FGrove> Fleet;
 	TMap<uint64, FTransform> Parked;
+	/** Mailboxes, poles and the like, one for each kind. What arrives stays out of sight until all of it is there, and then takes the place of the old. */
+	TArray<TWeakObjectPtr<UHierarchicalInstancedStaticMeshComponent>> Furniture, NewFurniture;
+	TArray<FGrove> NewFleet;
+	TMap<uint64, FTransform> NewParked;
+	/** Drives, which move to where the photograph shows them. */
+	TWeakObjectPtr<UStaticMeshComponent> Drives;
 	TMap<TWeakObjectPtr<const UPrimitiveComponent>, int32> ByComponent;
 	TQueue<TSharedPtr<FPrepared>, EQueueMode::Mpsc> Waiting;
 };

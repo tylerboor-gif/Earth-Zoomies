@@ -9,24 +9,19 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 17
+VERSION = 19
 HOME = "/ZoomiesWorld/Materials"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
 
-# Name in Art: metres that one picture covers, average colour, linear. From src/surfaces/catalog in the browser game.
-SCANS = {
-    "boards": (1.5, (0.0618, 0.0586, 0.0507)), "brick": (1.4, (0.2824, 0.1389, 0.0842)), "ashlar": (2.0, (0.2668, 0.2309, 0.1697)),
-    "rubble": (1.7, (0.178, 0.1532, 0.1325)), "stucco": (1.8, (0.4335, 0.4283, 0.4096)), "cast": (4.0, (0.0911, 0.0847, 0.071)),
-    "concrete": (2.4, (0.1579, 0.1368, 0.1018)), "broomed": (2.0, (0.1513, 0.113, 0.0738)), "asphalt": (2.0, (0.056, 0.0443, 0.0346)),
-    "shingles": (2.0, (0.1095, 0.1028, 0.0951)), "slate": (3.0, (0.3026, 0.2583, 0.1973)), "clay": (2.5, (0.3171, 0.0849, 0.023)),
-    "limestone": (1.23, (0.4992, 0.4806, 0.3497)), "soil": (1.0, (0.1848, 0.1468, 0.0786)),
-}
+# Name in Art: metres that one picture covers, from src/surfaces/catalog in the browser game. There every channel of every scan was brought to
+# an average of .216, so what a scan says is how much lighter or darker, redder or bluer than usual a spot is.
+SCANS = {"boards": 1.5, "brick": 1.4, "ashlar": 2.0, "rubble": 1.7, "stucco": 1.8, "cast": 4.0, "concrete": 2.4, "broomed": 2.0, "asphalt": 2.0, "shingles": 2.0, "slate": 3.0, "clay": 2.5, "limestone": 1.23, "soil": 1.0}
 
 # Every number has an f: a double stops the Mac's shader compiler.
 START = """
 float3 Paint = pow(max(Tint, 0.0f), 2.2f);
-float3 Wear = lerp(float3(1.0f, 1.0f, 1.0f), clamp(Scan / Average, 0.25f, 2.6f), Share);
+float3 Wear = lerp(float3(1.0f, 1.0f, 1.0f), clamp(Scan / 0.216f, 0.25f, 2.6f), Share);
 float Grey = dot(Wear, float3(0.3f, 0.59f, 0.11f));
 Wear = lerp(float3(Grey, Grey, Grey), Wear, 0.55f);
 float3 Colour = Paint * Wear;
@@ -70,7 +65,8 @@ Colour *= 1.0f + (Tab - 0.5f) * 0.30f * Clear;
 Colour *= 1.0f - 0.40f * smoothstep(0.86f, 0.98f, frac(UV.y / 0.145f)) * Clear;
 """
 # The photo keeps the colour of every home's roof as one patch below the house. Taken at noon and exposed for lawns, every shingle comes out
-# pale there. The curve gives back the spread between a charcoal roof, a grey one and a brown one. Green is a tree over the roof.
+# pale there. The curve gives back what 727 real roofs measured: 8, 12 and 20 hundredths of the light for dark, usual and pale ones. Green is a tree
+# over the roof.
 ROOF_SEEN = """
 float3 Seen = pow(max(Picture, 0.0f), 0.4545f);
 float SeenGrey = max(dot(Seen, float3(0.3f, 0.59f, 0.11f)), 0.02f);
@@ -79,7 +75,7 @@ Seen = lerp(Seen, float3(1.03f, 1.0f, 0.96f) * SeenGrey, saturate((Seen.b - max(
 float3 Hue = clamp(Seen / SeenGrey, 0.6f, 1.5f);
 """
 SEEN_SHINGLES = ROOF_SEEN + """
-float3 Real = lerp(float3(1.0f, 1.0f, 1.0f), Hue, 0.9f) * clamp(1.02f * SeenGrey * SeenGrey + 0.02f, 0.14f, 0.48f);
+float3 Real = lerp(float3(1.0f, 1.0f, 1.0f), Hue, 0.9f) * clamp(0.12f + 0.48f * SeenGrey, 0.27f, 0.52f);
 float3 Coat = lerp(Tint, Real, Known * 0.85f);
 """
 # Barrels are red clay. Brown and grey tiles are flat.
@@ -164,7 +160,7 @@ float Grey = dot(Picture, float3(0.3f, 0.59f, 0.11f));
 Trust *= 1.0f - smoothstep(0.0f, 0.05f, Picture.g - max(Picture.r, Picture.b));
 float3 Seen = clamp(lerp(float3(Grey, Grey, Grey) * float3(1.02f, 1.0f, 0.97f), Picture, 0.65f) * 1.15f, 0.035f, 0.72f);
 float3 Colour = lerp(Base, Seen, Trust * 0.85f);
-float Wear = dot(clamp(Scan / float3(0.1579f, 0.1368f, 0.1018f), 0.3f, 2.2f), float3(0.3f, 0.59f, 0.11f));
+float Wear = dot(clamp(Scan / 0.216f, 0.3f, 2.2f), float3(0.3f, 0.59f, 0.11f));
 float2 Lean = (Form.xy * 2.0f - 1.0f) * 0.7f * Near;
 float Rough = 0.93f, Stains = Z.Cloud(UV * 0.16f) * 0.6f + Z.Cloud(UV * 0.55f + 9.0f) * 0.4f;
 if (Cover < 0.5f)
@@ -300,7 +296,7 @@ def finish(made, drawn, metal, specular=0.5, **more):
 
 def solid(name, scan, share, depth, rough, metal, extra, textures):
     made = material(name)
-    metres, average = SCANS[scan]
+    metres = SCANS[scan]
     uv = node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 0)
     scaled = node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 200, u_tiling=1.0 / metres, v_tiling=-1.0 / metres)
     tint = node(made, unreal.MaterialExpressionVertexColor, -1100, -200)
@@ -310,7 +306,6 @@ def solid(name, scan, share, depth, rough, metal, extra, textures):
         join(scaled, "", one, "UVs")
         pictures.append(one)
     numbers = "".join(f"const float {key} = {value:.4f}f;\n" for key, value in (("Share", share), ("Depth", depth), ("RoughBase", rough)))
-    numbers += "const float3 Average = float3({:.4f}f, {:.4f}f, {:.4f}f);\n".format(*average)
     inputs = {"UV": (uv, ""), "Tint": (tint, ""), "Kinds": (tint, "A"), "Scan": (pictures[0], "RGB"), "Form": (pictures[1], "RGB")}
     start = START
     if name in SEEN:
@@ -414,7 +409,7 @@ GROUND = NOISE + """
 float3 Photo = lerp(pow(max(Tint, 0.0f), 2.2f), Picture, HasPhoto);
 // Far off the scan would show as a pattern, since it repeats.
 float Close = 1.0f - smoothstep(800.0f, 3500.0f, Away);
-float Grain = dot(clamp(Scan / float3(0.1848f, 0.1468f, 0.0786f), 0.3f, 2.2f), float3(0.3f, 0.59f, 0.11f));
+float Grain = dot(clamp(Scan / 0.216f, 0.3f, 2.2f), float3(0.3f, 0.59f, 0.11f));
 // Grass in deep shade is green too, only by less.
 float Lead = Photo.g - max(Photo.r, Photo.b);
 float Green = saturate(max(Lead * 16.0f, Lead / max(Photo.g, 0.02f) * 2.5f) + 0.25f);
@@ -676,11 +671,24 @@ Slope *= lerp(0.45f, 1.0f, Strength);
 // Waves smaller than a pixel spread the light instead.
 Roughness = clamp(0.05f + sqrt(Lost) * 1.6f, 0.05f, 0.34f);
 Normal = normalize(float3(-Slope, 1.0f));
+// From low over the water, the far side of a steep wave would mirror what lies under the horizon: dark, grainy holes in the sea.
+// Real light bounces on from the next wave up into the sky, so the mirrored ray never points below the water. The same as in ZoomiesTerrain_setup.py.
+float3 Seen = -normalize(Look);
+float3 Ray = reflect(Seen, Normal);
+Ray = normalize(float3(Ray.xy, 0.5f * (Ray.z + sqrt(Ray.z * Ray.z + 0.004f))));
+Normal = normalize(Ray - Seen);
 // A pool shows its painted floor, with the bright net that ripples cast on it.
 float2 Net = UV * 2.6f + Slope * 6.0f;
 float Bright = abs(sin(Net.x + 1.7f * sin(Net.y * 0.8f + Seconds * 0.9f)) + sin(Net.y * 1.1f + 1.3f * sin(Net.x * 0.7f - Seconds * 0.7f)));
 float3 Pool = float3(0.075f, 0.36f, 0.42f) * (1.0f + 0.55f * pow(saturate(1.0f - Bright), 3.0f) * (1.0f - smoothstep(0.05f, 0.3f, Pixel)));
-return lerp(lerp(float3(0.020f, 0.034f, 0.030f), float3(0.006f, 0.022f, 0.036f), Strength), Pool, Tint.g);
+float3 Deep2 = lerp(float3(0.020f, 0.034f, 0.030f), float3(0.006f, 0.022f, 0.036f), Strength);
+// Over pale sand the photograph shows the sea green and blue. That goes out from the shore and fades, or the shallows would end in a hard line.
+float3 Under = Texture2DSample(Air, AirSampler, float2(UV.x * 100.0f / Wide + 0.5f, 0.5f - UV.y * 100.0f / Deep)).rgb;
+float Shoal = smoothstep(0.0f, 0.75f, Tint.b) * smoothstep(0.03f, 0.12f, min(Under.g, Under.b) - Under.r) * HasPhoto;
+// The map's sea often reaches a little up the beach.
+Shoal = max(Shoal, smoothstep(0.55f, 0.85f, Tint.b) * step(0.9f, Strength) * smoothstep(0.08f, 0.20f, Under.g) * HasPhoto);
+Roughness = lerp(Roughness, max(Roughness, 0.5f), Shoal * saturate((Under.r - Under.b) * 12.0f));
+return lerp(lerp(Deep2, Under, Shoal), Pool, Tint.g);
 """
 
 
@@ -809,7 +817,12 @@ def water():
     uv = node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 0)
     tint = node(made, unreal.MaterialExpressionVertexColor, -1100, -200)
     time = node(made, unreal.MaterialExpressionTime, -1100, 200)
-    finish(made, custom(made, WATER, {"UV": (uv, ""), "Tint": (tint, ""), "Seconds": (time, "")}), 0.0, 0.3)
+    inputs = {"UV": (uv, ""), "Tint": (tint, ""), "Seconds": (time, ""), "Look": (turned(made, node(made, unreal.MaterialExpressionCameraVectorWS, -1100, 300), 300), ""),
+              "Air": (node(made, unreal.MaterialExpressionTextureObjectParameter, -800, 1100, parameter_name="Photo", texture=unreal.load_asset("/Engine/EngineResources/WhiteSquareTexture"),
+                           sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_COLOR), "")}
+    for index, (name, usual) in enumerate((("HasPhoto", 0.0), ("Wide", 190000.0), ("Deep", 190000.0))):
+        inputs[name] = (node(made, unreal.MaterialExpressionScalarParameter, -800, 1200 + index * 80, parameter_name=name, default_value=usual), "")
+    finish(made, custom(made, WATER, inputs), 0.0, 0.3)
 
 
 # In the order of src/cars/catalog.js. The last five are painted with pictures.

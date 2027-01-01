@@ -142,9 +142,17 @@ async function archive(x, y, land) {
     }
   }))
   if (!found) throw new Error('The archive has no photograph of this tile.')
-  const began = performance.now(), { done, drives, walks } = land ? clearYards({ size, pixels }, alive >= found ? near : undefined, land) : {}
+  const began = performance.now(), { done, drives, walks } = land ? await clearYards({ size, pixels }, alive >= found ? near : undefined, land, () => rest(x, y)) : {}
   if (land) console.log(`Yards of ${x}/${y}: ${done} of 4 parts and ${Object.keys(drives).length} drives in ${Math.round(performance.now() - began)} ms, ${alive} of ${found} pictures with infrared.`)
   return { size, pixels, share: base.share, drives, walks }
+}
+
+// The newest tile that somebody waits for.
+let centre
+/** Lets quick work in between, and gives up on a place that he has left. */
+async function rest(x, y) {
+  await new Promise(resolve => setTimeout(resolve, 0))
+  if (centre && Math.hypot(x - centre.x, y - centre.y) > 8) throw new Error('He has left this place.')
 }
 
 // The coarse sheets of the last tiles, since trees are read from them, and again after a laser scan.
@@ -166,6 +174,7 @@ self.onmessage = async ({ data: { id, op, x, y, zoom, ...job } }) => {
     }
     if (op === 'models') return self.postMessage({ id, op, ...await models() })
     if (op === 'sheet') {
+      centre = { x, y }
       await sheetOf(x, y, 17)
       return self.postMessage({ id, op })
     }

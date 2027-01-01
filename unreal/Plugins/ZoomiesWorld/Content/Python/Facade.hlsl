@@ -249,14 +249,13 @@ if ((Inside < 0.997f || Cheek) && (Skin < 2.5f || Skin > 3.5f) && Clear > 0.0f)
 {
 	float2 At = Spot + Seed * float2(37.0f, 0.0f), GX = DX, GY = DY;
 	if (Cheek) { At.x += Turned; GX.x = GX.y; GY.x = GY.y; }
-	float3 Scan, Form, Mean;
+	float3 Scan, Form;
 	float Share = 1.0f, Slope = 1.0f;
 	if (Skin < 0.5f)
 	{
 		float2 Fit = float2(1.0f, -1.0f) / 1.4f;
 		Scan = Texture2DSampleGrad(BrickColour, BrickColourSampler, At * Fit, GX * Fit, GY * Fit).rgb;
 		Form = Texture2DSampleGrad(BrickForm, BrickFormSampler, At * Fit, GX * Fit, GY * Fit).rgb;
-		Mean = float3(0.2824f, 0.1389f, 0.0842f);
 	}
 	else if (Skin < 1.5f)
 	{
@@ -266,7 +265,6 @@ if ((Inside < 0.997f || Cheek) && (Skin < 2.5f || Skin > 3.5f) && Clear > 0.0f)
 		float2 Fit = float2(1.0f, -1.0f) / 1.23f;
 		Scan = Texture2DSampleGrad(StoneColour, StoneColourSampler, At * Fit, GX * Fit, GY * Fit).rgb;
 		Form = Texture2DSampleGrad(StoneForm, StoneFormSampler, At * Fit, GX * Fit, GY * Fit).rgb;
-		Mean = float3(0.4992f, 0.4806f, 0.3497f);
 		Share = Slope = 0.5f;
 	}
 	else
@@ -274,10 +272,9 @@ if ((Inside < 0.997f || Cheek) && (Skin < 2.5f || Skin > 3.5f) && Clear > 0.0f)
 		float2 Fit = float2(1.0f, -1.0f) / 4.0f;
 		Scan = Texture2DSampleGrad(CastColour, CastColourSampler, At * Fit, GX * Fit, GY * Fit).rgb;
 		Form = Texture2DSampleGrad(CastForm, CastFormSampler, At * Fit, GX * Fit, GY * Fit).rgb;
-		Mean = float3(0.0911f, 0.0847f, 0.071f);
 		Share = 0.6f; Slope = 0.7f;
 	}
-	float3 Wear = clamp(Scan / Mean, 0.25f, 2.4f);
+	float3 Wear = clamp(Scan / 0.216f, 0.25f, 2.4f);
 	// The scan's red bricks lie in grey mortar. On pale brick only light and dark count.
 	float Keep = Skin < 0.5f ? clamp((Base.r - Base.b) * 2.6f - 0.1f, 0.0f, 0.9f) : 0.35f;
 	float Grey = dot(Wear, float3(0.3f, 0.59f, 0.11f));

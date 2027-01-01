@@ -5,9 +5,16 @@ import { degreeMetres } from '../src/live-ground/recipe.js'
 // and the laser scan to one. The game asks for the nearest tile first.
 const TILERS = 2, PAINTERS = 2, REACH = 330, BUDGET = 1.4e6
 
+const URGENT = new Set(['tile', 'sheet', 'claims', 'skyline', 'models']), SOON = new Set(['near', 'middle'])
+// Work for a place that he has left is dropped. The newest tile asked for tells where he is, or will be.
+const FAR = 8
+let centre
+const gone = ({ x, y }) => centre && x !== undefined && Math.hypot(x - centre.x, y - centre.y) > FAR
+
 /** A worker that answers questions. Only what it keeps to itself comes with its tile. */
 class Helper {
   waiting = new Map()
+  line = []
   last = 0
   constructor(script) {
     this.worker = new Worker(script)
@@ -18,12 +25,37 @@ class Helper {
     })
   }
 
+  /** What the player waits for goes to the worker at once. Everything else stands in line here, one at a time, so that it never waits behind that. */
   ask(op, job) {
-    const id = ++this.last
     return new Promise((resolve, reject) => {
-      this.waiting.set(id, { resolve, reject })
-      this.worker.postMessage({ id, op, ...job })
+      if (URGENT.has(op) || op === 'photo' && job.zoom < 18) return this.send(op, job, resolve, reject)
+      const place = SOON.has(op) ? this.line.findIndex(one => !SOON.has(one.op)) : -1
+      this.line.splice(place < 0 ? this.line.length : place, 0, { op, job, resolve, reject })
+      this.next()
     })
+  }
+
+  send(op, job, resolve, reject) {
+    const id = ++this.last
+    this.waiting.set(id, { resolve, reject })
+    this.worker.postMessage({ id, op, ...job })
+  }
+
+  next() {
+    while (!this.busy && this.line.length) {
+      const { op, job, resolve, reject } = this.line.shift()
+      if (gone(job)) {
+        reject(new Error('He has left this place.'))
+        continue
+      }
+      this.busy = true
+      const done = use => value => {
+        this.busy = false
+        use(value)
+        this.next()
+      }
+      this.send(op, job, done(resolve), done(reject))
+    }
   }
 }
 const tilers = Array.from({ length: TILERS }, () => new Helper('tiles.js')), painters = Array.from({ length: PAINTERS }, () => undefined)
@@ -141,6 +173,7 @@ async function improve(surveys) {
 
 const WORK = {
   tile: job => {
+    centre = placed(job)
     // Its photograph is fetched at the same time, since the tile will not show without it.
     void painterOf((job.x + job.y) % PAINTERS).ask('sheet', { x: job.x, y: job.y }).catch(() => {})
     return ask('tile', job)
@@ -154,7 +187,12 @@ const WORK = {
     const land = job.zoom > 17 ? (await ask('landscape', job).catch(() => undefined))?.land : undefined
     const { drives, walks, ...picture } = await painterOf((job.x + job.y) % PAINTERS).ask('photo', { ...job, land: land && { rings: land.rings, ids: land.ids, streets: land.streets, wide: land.wide, stone: land.stone } })
     // Garages move to where the real drives end, so that the drive of the house and the one in the photograph are one.
-    if (drives && Object.keys(drives).length || walks?.length) void ask('improve', { ...placed(job), drives, walks }).then(better => { if (!better.gone) self.postMessage({ op: 'better', ...placed(job), ...better }) }).catch(error => console.warn(`The drives of ${keyOf(job.x, job.y)}: ${error.message}`))
+    if (drives && Object.keys(drives).length || walks?.length) void ask('improve', { ...placed(job), drives, walks }).then(async better => {
+      if (better.gone) return
+      self.postMessage({ op: 'better', ...placed(job), ...better })
+      // Trees that stood where the drives and walks are now move aside.
+      if (placeOf(job.x, job.y).planted) self.postMessage({ op: 'trees', ...placed(job), ...await trees(job) })
+    }).catch(error => console.warn(`The drives of ${keyOf(job.x, job.y)}: ${error.message}`))
     return picture
   },
   models: job => painterOf(0).ask('models', job),

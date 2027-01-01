@@ -5,13 +5,16 @@ import { fillShapes as fillConvex } from '../src/yards/outline.js'
 // What the street map says about a tile, so many dots to a side, and the finer map of where grass grows, one bit a dot, north-west first.
 export const DOTS = 2048, FINE = 4096
 /** The dots that streets, walks and drives cover, in the same form. meshes: metres from the middle of the tile. */
-export function stoneOf(meshes, wide, deep) {
+export function stoneOf(meshes, wide, deep, counts) {
   const shapes = []
-  for (const { position, indices } of meshes) for (let i = 0; i < indices.length; i += 3) shapes.push([0, 1, 2].map(k => { const at = indices[i + k] * 3; return [(position[at] / wide + .5) * FINE, (.5 - position[at + 1] / deep) * FINE] }))
+  for (const { position, colour, indices } of meshes) for (let i = 0; i < indices.length; i += 3) if (!counts || counts(colour[indices[i] * 4 + 3])) shapes.push([0, 1, 2].map(k => { const at = indices[i + k] * 3; return [(position[at] / wide + .5) * FINE, (.5 - position[at + 1] / deep) * FINE] }))
   const bits = new Uint8Array(FINE * FINE / 8)
   fillConvex(shapes, FINE, FINE).forEach((share, k) => { if (share > .3) bits[k >> 3] |= 1 << (k & 7) })
   return bits
 }
+
+/** Where nobody plants a tree: streets, drives and garden walks. City sidewalks have their trees, and their kinds start at 200. */
+export const lanesOf = (meshes, wide, deep) => stoneOf(meshes, wide, deep, kind => kind < 200)
 
 /** Tells whether a spot, across and down the tile from 0 to 1, is sand. */
 export function sandOf(streets) {
