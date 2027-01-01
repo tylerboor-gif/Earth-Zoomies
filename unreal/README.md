@@ -22,6 +22,7 @@ Status, 2026-12-31: number 5 (48ee496) is the first that opened and flew on a Ma
 | `Plugins/ZoomiesWorld` | Real homes and streets, built by the scripts in `../place`. Run `../place/build.sh` first. Needs `ZoomiesBreak` from the laser plugin. |
 | `Plugins/Zoomies…` | One per part of the game, each worked on separately. |
 | `Plugins/CesiumForUnreal` | Not in Git. Run `./get-cesium.sh`. It fetches Cesium's own release and leaves it for Unreal to compile, because Cesium has no ready-made build for 5.9 yet. |
+| `cesium-changes` | The files of Cesium that we changed; `get-cesium.sh` puts them over its own. One so far: the tiles are worked on by threads of their own, because Unreal let them wait behind the homes for up to 20 seconds. |
 | `first-flight` | The download for a Mac. `package.sh` puts it together; the player runs `start.sh`, which checks the Mac, builds, makes the assets without opening the editor (`zoomies_make_all.py`) and starts the game. Without the wonders. |
 
 ## Rules
