@@ -180,7 +180,7 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
     const found = findCrowns(data, size, wide / size)
     crowns = found.crowns.map(({ x: px, y: py, radius, light, warm }) => ({ ...inPlace(px / size, py / size), radius, light, warm }))
     const [low, high] = [inPlace(0, 0), inPlace(1, 1)]
-    Object.assign(known, { photoBox: [low.u, low.v, high.u, high.v], leavesAt: (u, v) => found.leavesAt(...inTile(u, v)), colourAt: (u, v) => found.colourAt(...inTile(u, v)) })
+    Object.assign(known, { photoBox: [low.u, low.v, high.u, high.v], leavesAt: (u, v) => found.leavesAt(...inTile(u, v).map(at => at * size)), colourAt: (u, v) => found.colourAt(...inTile(u, v).map(at => at * size)) })
   }
   const rows = []
   if (!photographed) for (let i = 0, layer = layers.transportation; i < (layer?.length ?? 0); i++) {

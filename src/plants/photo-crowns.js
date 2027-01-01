@@ -72,6 +72,23 @@ export function findCrowns(data, size, scale) {
   const rough = roughness(data, leaves, size)
   for (let i = 0; i < leaves.length; i++) leaves[i] *= smooth(1.4, 3.6, rough[i])
   const total = sums(leaves, size), row = size + 1
+  // Crops are as green and as rough as trees, but a tree is dark on its shady side, against what the grass of this picture is like.
+  const tone = new Float32Array(size * size), greens = new Uint32Array(256)
+  let many = 0
+  for (let i = 0; i < tone.length; i++) {
+    const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2]
+    tone[i] = r * .3 + g * .59 + b * .11
+    if (data[i * 4 + 3] && g > Math.max(r * .97, b)) greens[tone[i] | 0]++, many++
+  }
+  let usual = 0
+  for (let seen = 0; usual < 255 && seen < many * .7;) seen += greens[usual++]
+  const dark = clamp(usual * .72, 78, 112)
+  const shady = (cx, cy, radius) => {
+    const reach = Math.max(2, Math.round(radius * 1.3)), around = []
+    for (let y = Math.max(0, cy - reach); y <= Math.min(size - 1, cy + reach); y++) for (let x = Math.max(0, cx - reach); x <= Math.min(size - 1, cx + reach); x++) around.push(tone[y * size + x])
+    const quarter = around.sort((a, b) => a - b).slice(0, around.length >> 2)
+    return quarter.reduce((sum, value) => sum + value, 0) / quarter.length < dark
+  }
   // The mean over a square whose half side need not be a whole number of pixels.
   const mean = (x, y, half) => {
     const x0 = Math.max(0, Math.round(x + .5 - half)), y0 = Math.max(0, Math.round(y + .5 - half))
@@ -125,7 +142,7 @@ export function findCrowns(data, size, scale) {
         }
       }
     }
-    if (!free) continue
+    if (!free || !shady(x, y, radius)) continue
     let red = 0, green = 0, blue = 0, seen = 0
     const near = Math.max(1, Math.round(radius * .6))
     for (let j = -near; j <= near; j++) {
@@ -148,7 +165,11 @@ export function findCrowns(data, size, scale) {
     /** How leafy the photograph is around a spot. Nothing outside it or where it has a gap. */
     leavesAt(x, y) {
       if (x < 2 || y < 2 || x >= size - 2 || y >= size - 2 || !data[(Math.floor(y) * size + Math.floor(x)) * 4 + 3]) return undefined
-      return mean(Math.floor(x), Math.floor(y), 1.5)
+      const leafy = mean(Math.floor(x), Math.floor(y), 1.5)
+      if (leafy < .1) return leafy
+      let light = 0, seen = 0
+      for (let j = Math.max(0, Math.floor(y) - 3); j <= Math.min(size - 1, Math.floor(y) + 3); j++) for (let i = Math.max(0, Math.floor(x) - 3); i <= Math.min(size - 1, Math.floor(x) + 3); i++) light += tone[j * size + i], seen++
+      return leafy * (1 - smooth(dark * 1.05, dark * 1.3, light / seen))
     },
     colourAt(x, y) {
       const at = (Math.floor(y) * size + Math.floor(x)) * 4
