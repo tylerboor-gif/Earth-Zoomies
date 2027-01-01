@@ -34,7 +34,7 @@ def state(folder):
 
 
 PIECES = sorted((file.parent.name for file in PLACE.glob("p_*/layout.bin")), key=far)
-LOOK = 2  # one more when only the materials change: no model is made again
+LOOK = 3  # one more when only the materials change: no model is made again
 VERSION = f"{MAKER}.{LOOK}-{zlib.crc32(' '.join(state(folder) for folder in ('Shared', *PIECES)).encode()):08x}"
 SCANS = PLUGIN.parent / "ZoomiesWorld" / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -168,7 +168,7 @@ float Grain = dot(Scan, float3(0.3f, 0.59f, 0.11f)) / 0.046f;
 float Tone = clamp(dot(Wear, float3(0.3f, 0.59f, 0.11f)), 0.2f, 1.4f);
 Tone = lerp(1.0f, Tone, 0.80f);
 // Pale with age, as the photo from above shows the streets between the homes; a motorway and a car park come out half as bright from their own tone.
-float3 Paint = float3(0.205f, 0.205f, 0.204f) * Tone * lerp(float3(1.0f, 1.0f, 1.0f), Wear / max(Tone, 0.1f), 0.4f);
+float3 Paint = float3(0.178f, 0.181f, 0.186f) * Tone * lerp(float3(1.0f, 1.0f, 1.0f), Wear / max(Tone, 0.1f), 0.4f);
 Paint *= lerp(1.0f, clamp(Grain, 0.35f, 2.2f), 0.55f * Fine + 0.12f);
 // Years of sun, oil and wear: broad clouds, blotches as large as a car's shadow, and the stones that show between the tar.
 Paint *= (0.80f + 0.40f * Bit.Rough(UV * 0.42f)) * lerp(1.0f, 0.82f + 0.36f * Bit.Rough(UV * 3.1f + 17.0f), Mid) * lerp(1.0f, 0.70f + 0.60f * Bit.Rough(UV * 46.0f), 0.8f * Fine);
@@ -215,10 +215,11 @@ if (Mask.b > 0.01f && Near > 0.01f)
 		float Luck = Bit.One(C), Luck2 = Bit.One(C + float2(31.0f, 7.0f)), Turn = Luck2 * 6.283f;
 		float2 In = frac(Q) - 0.5f - (float2(Luck, Luck2) - 0.5f) * 0.36f;
 		In = float2(In.x * cos(Turn) + In.y * sin(Turn), In.y * cos(Turn) - In.x * sin(Turn));
-		float Vein = 1.0f - 0.35f * (1.0f - smoothstep(0.01f, 0.05f, abs(In.y)));
-		float3 Dead = lerp(float3(0.056f, 0.036f, 0.020f), float3(0.128f, 0.080f, 0.038f), Luck) * Vein;
-		Dead = lerp(Dead, float3(0.170f, 0.128f, 0.068f), step(0.86f, Luck2));
-		Litter = lerp(Litter, Dead * (0.75f + 0.5f * Some), (1.0f - smoothstep(0.8f, 1.0f, length(In / float2(0.38f, 0.19f + 0.05f * Luck)))) * Near * 0.9f);
+		// Pointed at both ends, curled a little, half in the soil.
+		float Along = In.x / 0.42f, Wide = (0.11f + 0.06f * Luck) * (1.0f - Along * Along), Off = In.y + 0.10f * (Luck - 0.5f) * (1.0f - Along * Along);
+		float3 Dead = lerp(float3(0.046f, 0.030f, 0.017f), float3(0.098f, 0.058f, 0.027f), frac(Luck * 7.0f));
+		Dead = lerp(Dead, float3(0.120f, 0.086f, 0.044f), step(0.90f, frac(Luck2 * 5.0f))) * (0.80f + 0.35f * saturate(Off / max(Wide, 0.01f) + 0.5f));
+		Litter = lerp(Litter, Dead * (0.6f + 0.8f * Small), step(abs(Along), 1.0f) * (1.0f - smoothstep(0.7f, 1.0f, abs(Off) / max(Wide, 0.001f))) * step(0.22f, frac(Luck * 13.0f)) * Near * 0.85f);
 	}
 }
 float Crop = min(Mask.r, Mask.g); // long grass and bark at once stands for a crop, in rows

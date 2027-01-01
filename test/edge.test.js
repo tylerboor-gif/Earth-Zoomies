@@ -72,3 +72,12 @@ test('a street that lies deeper beyond the line: ours sinks to it there, and the
   assert.ok(Math.abs(middle - beside) < .1, `a valley of ${beside - middle} m`)
   setClaims([])
 })
+
+test('three corners in a row end too', () => {
+  const at = m => [lonOf(x + .5 + m / wide), latOf(y + .5)]
+  setClaims([{ corners: [at(-240), at(240), [at(240)[0], latOf(y + .7)], [at(-240)[0], latOf(y + .7)]], ground: true, edge: Array.from({ length: 61 }, (_, i) => [...at(-240 + i * 8), 300]) }])
+  const row = [[-3, .7], [2.0255, -.55], [4.5383, -1.18]], thin = [[-100, 3], [90, 3], [88, 3.01]]
+  const made = edgeNear(area).refine({ position: new Float32Array([...row, ...thin].flatMap(([a, b]) => [a, b, 300])), indices: new Uint32Array([0, 1, 2, 3, 4, 5]), sections: [{ slot: 1, first: 0, count: 6 }] })
+  assert.ok(made.indices.length / 3 > 50 && made.indices.length / 3 < 1000, `${made.indices.length / 3} triangles`)
+  setClaims([])
+})

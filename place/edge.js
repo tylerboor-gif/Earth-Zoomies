@@ -55,14 +55,14 @@ export function edgeNear(area) {
         middles.set(pair, split ? next++ : -1)
         return middles.get(pair)
       }
+      // Across the longest of the sides that are split. Three corners in a row, as some streets have them, would go on for ever otherwise.
+      const long = (a, b) => Math.hypot(at(a, 0) - at(b, 0), at(a, 1) - at(b, 1))
       const cut = (a, b, c) => {
-        const [p, q, r] = [middle(a, b), middle(b, c), middle(c, a)], count = (p >= 0) + (q >= 0) + (r >= 0)
-        if (!count) kept.push(a, b, c)
-        else if (count === 3) cut(a, p, r), cut(p, b, q), cut(r, q, c), cut(p, q, r)
-        else if (count === 1) p >= 0 ? (cut(a, p, c), cut(p, b, c)) : q >= 0 ? (cut(a, b, q), cut(a, q, c)) : (cut(a, b, r), cut(r, b, c))
-        else if (p < 0) cut(r, q, c), cut(a, b, q), cut(a, q, r)
-        else if (q < 0) cut(a, p, r), cut(p, b, c), cut(p, c, r)
-        else cut(p, b, q), cut(a, p, q), cut(a, q, c)
+        const p = middle(a, b), q = middle(b, c), r = middle(c, a), x = p < 0 ? -1 : long(a, b), y = q < 0 ? -1 : long(b, c), z = r < 0 ? -1 : long(c, a), most = Math.max(x, y, z)
+        if (most < 0) kept.push(a, b, c)
+        else if (most === x) cut(a, p, c), cut(p, b, c)
+        else if (most === y) cut(a, b, q), cut(a, q, c)
+        else cut(a, b, r), cut(r, b, c)
       }
       for (const { slot, first, count } of mesh.sections) {
         const start = kept.length
