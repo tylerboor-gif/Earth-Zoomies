@@ -7,21 +7,23 @@ import { fillRings, fillShapes } from '../src/yards/outline.js'
 import { findDriveways } from '../src/yards/driveways.js'
 import { calmLawns, layOut } from '../src/yards/plan.js'
 import { findSidewalks } from '../src/yards/sidewalks.js'
-import { GROUND, blur, roofShift, yardMap } from '../src/yards/yard-map.js'
+import { GROUND, blur, dropSpecks, roofShift, yardMap } from '../src/yards/yard-map.js'
 
 const ROADS = { motorway: 11, trunk: 10, primary: 10, secondary: 9, tertiary: 8, minor: 6.5, service: 4 }
 // Streets that may have a sidewalk, and how wide it is.
 const WALKED = ['secondary', 'tertiary', 'minor'], SIDEWALK = 1.4
 // Square metres of what counts as a home. Anything larger keeps its roof as the photograph shows it.
 const SMALLEST = 55, LARGEST = 900
+// Old leaves and needles, as they look from above.
+const LITTER = [80, 73, 47]
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value))
 const smooth = (low, high, value) => { const t = clamp((value - low) / (high - low), 0, 1); return t * t * (3 - 2 * t) }
 
 /**
- * Takes the haze and the tint of one camera out of its picture: the darkest spots become dark, and grey things grey, so that pictures of
- * two years or two states fit together. data: RGBA bytes, changed in place. order: where red, green and blue are.
+ * How to take the haze and the tint of one camera out of its picture: the darkest spots become dark, and grey things grey, so that pictures of
+ * two years or two states fit together. data: RGBA bytes. order: where red, green and blue are. Gives a table for each, or nothing.
  */
-export function grade({ width, height, data }, [red, green, blue] = [0, 1, 2]) {
+export function gradeOf({ width, height, data }, [red, green, blue] = [0, 1, 2]) {
   const places = [red, green, blue]
   const count = width * height, bins = [0, 1, 2].map(() => new Uint32Array(256)), step = Math.max(1, Math.round(count / 2e5))
   let total = 0
@@ -33,7 +35,7 @@ export function grade({ width, height, data }, [red, green, blue] = [0, 1, 2]) {
     bins[2][b]++
     total++
   }
-  if (total < 1000) return
+  if (total < 1000) return undefined
   const at = (list, share) => { let seen = 0; for (let v = 0; v < 256; v++) if ((seen += list[v]) >= total * share) return v; return 255 }
   const black = bins.map(list => Math.min(at(list, .006), 95)), half = bins.reduce((sum, list, c) => sum + at(list, .5) - black[c], 0)
   const sums = [0, 0, 0]
@@ -48,12 +50,39 @@ export function grade({ width, height, data }, [red, green, blue] = [0, 1, 2]) {
   // Paving is a little warm, not dead grey.
   const middle = (sums[0] + sums[1] + sums[2]) / 3, gains = grey > total * .01 ? [1.025, 1, .965].map((want, c) => clamp(want * middle / sums[c], .72, 1.38)) : [1, 1, 1]
   const top = Math.max(60, bins.reduce((sum, list, c) => sum + (at(list, .95) - black[c]) * gains[c], 0) / 3), lift = clamp(196 / top, .8, 1.5)
-  const tables = black.map((low, c) => Uint8Array.from({ length: 256 }, (_, v) => { const x = Math.max(0, v - low) * gains[c] * lift + 9; return x < 205 ? x : 205 + 50 * (1 - Math.exp((205 - x) / 50)) }))
-  for (let i = 0; i < count * 4; i += 4) {
+  return black.map((low, c) => Uint8Array.from({ length: 256 }, (_, v) => { const x = Math.max(0, v - low) * gains[c] * lift + 9; return x < 205 ? x : 205 + 50 * (1 - Math.exp((205 - x) / 50)) }))
+}
+
+/**
+ * The same for its infrared band, by what every camera sees alike: paving and roofs throw back about as much infrared as red, and shade next to
+ * none. image: the picture before it is developed, warm: RGBA bytes of its infrared, just as large, tables: from gradeOf().
+ */
+export function warmthOf({ width, height, data }, warm, [reds, greens, blues]) {
+  const count = width * height, step = Math.max(1, Math.round(count / 2e5)), bins = new Uint32Array(256), shares = []
+  let total = 0
+  for (let i = 0; i < count; i += step) if (data[i * 4] + data[i * 4 + 1] + data[i * 4 + 2] > 8) bins[warm.data[i * 4]]++, total++
+  let low = 0
+  for (let seen = bins[0]; low < 95 && seen < total * .006;) seen += bins[++low]
+  for (let i = 0; i < count; i += step) {
+    const r = reds[data[i * 4]], g = greens[data[i * 4 + 1]], b = blues[data[i * 4 + 2]], most = Math.max(r, g, b)
+    if (data[i * 4] + data[i * 4 + 1] + data[i * 4 + 2] > 8 && most > 110 && most < 235 && most - Math.min(r, g, b) < most * .2 && g <= Math.max(r, b) * 1.06) shares.push((r - 9) / Math.max(1, warm.data[i * 4] - low))
+  }
+  const gain = shares.length > total * .002 ? clamp(shares.sort((a, b) => a - b)[shares.length >> 1] * .93, .6, 2.2) : 1
+  return Uint8Array.from({ length: 256 }, (_, v) => Math.min(255, Math.max(0, v - low) * gain + 9))
+}
+
+/** Develops a picture in place, as its own colours ask for or as gradeOf() said about a larger one. */
+export function grade({ width, height, data }, order = [0, 1, 2], tables = gradeOf({ width, height, data }, order)) {
+  if (!tables) return
+  const [red, green, blue] = order
+  for (let i = 0; i < width * height * 4; i += 4) {
     if (data[i] + data[i + 1] + data[i + 2] < 9) continue
     data[i + red] = tables[0][data[i + red]]
     data[i + green] = tables[1][data[i + green]]
     data[i + blue] = tables[2][data[i + blue]]
+    // Next to nothing on the ground is purple. Where a picture is, a camera saw the sky in it.
+    const least = Math.min(data[i + red], data[i + blue])
+    if (data[i + green] < least) data[i + green] = least
   }
 }
 
@@ -112,6 +141,18 @@ function partOf({ rings, ids, streets, wide }, side, x0, y0, width, height) {
   return { kept, all, homes, avenues, homely, metre, roads: Uint8Array.from(fillShapes(parts, width, height), value => value > .5 ? 1 : 0) }
 }
 
+/** Bare earth, running tracks and painted courts: too strong a colour for paving or dry grass, and large. The photograph shows them best. */
+function vivid({ image, infrared, roofs, roads, width, height, metre }) {
+  const spots = Uint8Array.from(roofs, (roof, i) => {
+    const r = image[i * 4], g = image[i * 4 + 1], b = image[i * 4 + 2]
+    if (roof || roads[i] || r + g + b < 200 || infrared && infrared[i] > r * 1.3 + 12) return 0
+    return r > g * 1.15 && r > b * 1.32 || b > r * 1.35 && b > g * 1.08 ? 1 : 0
+  })
+  const reach = Math.max(1, Math.round(metre * 1.5)), dense = blur(blur(spots, width, height, reach), width, height, reach), large = Uint8Array.from(dense, value => value > .45 ? 1 : 0)
+  dropSpecks(large, width, height, 260 * metre * metre)
+  return blur(large, width, height, Math.max(1, Math.round(metre)))
+}
+
 /** Adds one shape with its holes to a mask, 0 to 255. */
 function stamp(mask, width, height, rings) {
   const xs = rings[0].map(([x]) => x), ys = rings[0].map(([, y]) => y), left = clamp(Math.floor(Math.min(...xs)), 0, width), top = clamp(Math.floor(Math.min(...ys)), 0, height)
@@ -139,26 +180,36 @@ function roofsOf(rings, picture) {
 /** Among homes grass runs on under trees and shade, and two pictures of one street agree on its green. Dry lawns stay dry. */
 function evenLawns({ soft, kind, width, height, metre }, homely) {
   const w = width >> 1, h = height >> 1, size = w * h, open = new Float32Array(size), planes = [0, 1, 2].map(() => new Float32Array(size)), sums = [0, 0, 0]
-  let count = 0
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const at = y * w + x, spot = y * 2 * width + x * 2
-    if (kind[spot] !== GROUND.growing || !homely[spot]) continue
-    open[at] = 1
-    count++
-    for (let c = 0; c < 3; c++) sums[c] += planes[c][at] = soft[at * 4 + c]
+  let count = 0, dead = 0
+  for (let at = 0; at < size; at++) {
+    const spot = (at / w | 0) * 2 * width + at % w * 2
+    if (homely[spot] && kind[spot] === GROUND.bare && soft[at * 4 + 3] > 128) dead++
+    if (homely[spot] && kind[spot] === GROUND.growing) count++
   }
-  if (count < size * .01) return
-  const mean = sums.map(sum => sum / count), green = smooth(-6, 10, mean[1] - mean[0]), gains = mean.map((value, c) => clamp((LAWN[c] / value) ** (.25 + .5 * green), .7, 1.4))
-  const reach = Math.max(2, Math.round(metre * 6)), twice = plane => blur(blur(plane, w, h, reach), w, h, reach), known = twice(open), around = planes.map(twice)
+  // In dry country yards are gravel, and gravel runs on under trees and shade there.
+  const dry = smooth(.18, .42, dead / (dead + count + 1))
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const at = y * w + x, spot = y * 2 * width + x * 2, what = kind[spot]
-    const hidden = (what === GROUND.canopy || what === GROUND.shade || what === GROUND.roof ? .8 : what === GROUND.bare ? .45 : 0) * (homely[spot] ? 1 : .8), near = clamp(known[at] / .08, 0, 1)
+    const at = y * w + x, spot = y * 2 * width + x * 2, grows = kind[spot] === GROUND.growing
+    if (!grows && !(kind[spot] === GROUND.bare && dry > 0) || !homely[spot]) continue
+    open[at] = grows ? 1 : dry
     for (let c = 0; c < 3; c++) {
-      const usual = mean[c] + ((known[at] > .001 ? around[c][at] / known[at] : mean[c]) - mean[c]) * near
-      soft[at * 4 + c] = clamp((soft[at * 4 + c] + (usual - soft[at * 4 + c]) * hidden) * gains[c], 0, 255)
+      planes[c][at] = soft[at * 4 + c] * open[at]
+      if (grows) sums[c] += soft[at * 4 + c]
     }
   }
-  return gains
+  if (count + dead < size * .01) return
+  const mean = count > size * .003 ? sums.map(sum => sum / count) : LAWN, green = smooth(-6, 10, mean[1] - mean[0]), gains = mean.map((value, c) => clamp((LAWN[c] / value) ** (.25 + .5 * green), .7, 1.4))
+  const reach = Math.max(2, Math.round(metre * 6)), twice = plane => blur(blur(plane, w, h, reach), w, h, reach), known = twice(open), around = planes.map(twice)
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const at = y * w + x, spot = y * 2 * width + x * 2, what = kind[spot], alive = 1 - soft[at * 4 + 3] / 255 * dry
+    const hidden = (what === GROUND.canopy || what === GROUND.shade || what === GROUND.roof ? .8 : what === GROUND.bare ? .45 * (1 - dry) : 0) * (homely[spot] ? 1 : .8), near = clamp(known[at] / .08, 0, 1)
+    for (let c = 0; c < 3; c++) {
+      const usual = mean[c] + ((known[at] > .001 ? around[c][at] / known[at] : mean[c]) - mean[c]) * near
+      soft[at * 4 + c] = clamp((soft[at * 4 + c] + (usual - soft[at * 4 + c]) * hidden) * (1 + (gains[c] - 1) * alive), 0, 255)
+    }
+  }
+  // What lies open shows the photograph itself as well, which is lifted in the same way.
+  return Object.assign(gains, { dry })
 }
 function strip(a, b, half) {
   const x = b[0] - a[0], y = b[1] - a[1], size = Math.hypot(x, y) || 1, p = x / size * half, q = y / size * half
@@ -192,7 +243,11 @@ export async function clearYards({ size, pixels }, near, land, rest) {
     }
     await rest()
     const area = { width, height, metre }, { roofs, shifts } = roofsOf(all, { image, infrared, ...area }), map = yardMap({ image, infrared, roofs, roads, homely, ...area })
+    vivid({ image, infrared, roofs, roads, ...area }).forEach((share, k) => { if (share > .05) { kept[k] = Math.max(kept[k], share * 255); if (share > .5) homely[k] = 0 } })
     await rest()
+    const { lots: parks } = map, whole = parks && map.paved.slice()
+    // Nothing of a garden is looked for in a car park.
+    if (parks) for (let k = 0; k < parks.length; k++) if (parks[k]) homely[k] = 0
     trimStreets({ ...map, roads, ...area })
     const found = findDriveways({ ...map, roads, metre }, homes), { walks, verges } = findSidewalks({ image, paved: map.paved, streets: avenues, roads, roofs, ...area })
     fillShapes(verges, width, height).forEach((sure, k) => { if (sure && !roofs[k]) map.paved[k] *= 1 - sure })
@@ -206,9 +261,10 @@ export async function clearYards({ size, pixels }, near, land, rest) {
     await rest()
     const patios = []
     const { lots } = layOut({ paved: map.paved, hard: map.hard, roads, ...area }, homes, found, [], SIDEWALK, patios)
+    if (parks) for (let k = 0; k < parks.length; k++) if (parks[k]) map.paved[k] = whole[k]
     calmLawns({ ...map, metre }, lots, GROUND)
     await rest()
-    const gains = evenLawns({ ...map, metre }, homely) ?? [1, 1, 1]
+    const gains = evenLawns({ ...map, metre }, homely) ?? [1, 1, 1], floor = woodland({ ...map, metre })
     const from = [i * share, j * share], to = [(i + 1) * share, (j + 1) * share]
     for (const { id, middle: [x, y] } of homes) {
       const drive = found.get(id)
@@ -226,7 +282,7 @@ export async function clearYards({ size, pixels }, near, land, rest) {
       }
     }
     await rest()
-    lay(pixels, size, { ...map, kept, gains, tones: roadTones({ image, roads, kind: map.kind, ...area }) }, { x0, y0, from, to })
+    lay(pixels, size, { ...map, kept, floor, gains, tones: roadTones({ image, roads, kind: map.kind, ...area }) }, { x0, y0, from, to })
     for (const { ring } of homes) roof(pixels, size, ring, shifts.get(ring), { image, infrared, width, height }, { x0, y0 })
     done++
   }
@@ -266,6 +322,14 @@ function roadTones({ image, roads, kind, width, height, metre }) {
   return sums.map((value, i) => inner[i] > .985 ? (value + usual * .02) / (known[i] + .02) : 0)
 }
 
+/** Roofs are grey or brown, red at most: no purple, and a faint tint is the sky's rather than theirs. colour: blue, green, red, changed in place. */
+function plain(colour) {
+  colour[1] = Math.max(colour[1], Math.min(colour[0], colour[2]))
+  if (colour[0] > colour[1] * .97 && colour[2] > colour[1] * 1.04) colour[0] = colour[1] * .97
+  const most = Math.max(...colour), keep = .35 + .65 * smooth(.08, .34, (most - Math.min(...colour)) / Math.max(1, most)), grey = colour[2] * .3 + colour[1] * .59 + colour[0] * .11
+  for (let c = 0; c < 3; c++) colour[c] = grey + (colour[c] - grey) * keep
+}
+
 /** Nobody sees the ground under a home, so the photograph keeps the colour of its roof there, as one flat patch. */
 function roof(pixels, size, ring, shift, { image, infrared, width, height }, { x0, y0 }) {
   const xs = ring.map(([x]) => x), ys = ring.map(([, y]) => y), left = Math.floor(Math.min(...xs)), top = Math.floor(Math.min(...ys)), wide = Math.ceil(Math.max(...xs)) - left + 1, tall = Math.ceil(Math.max(...ys)) - top + 1
@@ -282,6 +346,7 @@ function roof(pixels, size, ring, shift, { image, infrared, width, height }, { x
   // The sunny side, without the glare of vents and skylights.
   spots.sort((p, q) => p[0] - q[0])
   const some = spots.slice(Math.floor(spots.length * .45), Math.ceil(spots.length * .85)), colour = [3, 2, 1].map(c => some.reduce((sum, spot) => sum + spot[c], 0) / some.length)
+  plain(colour)
   const X = (left + x0) * 2, Y = (top + y0) * 2, whole = fillRings([ring.map(([x, y]) => [(x - left) * 2, (y - top) * 2])], wide * 2, tall * 2)
   for (let y = 0; y < tall * 2; y++) for (let x = 0; x < wide * 2; x++) {
     if (whole[y * wide * 2 + x] < 128 || x + X < 0 || y + Y < 0 || x + X >= size || y + Y >= size) continue
@@ -289,11 +354,20 @@ function roof(pixels, size, ring, shift, { image, infrared, width, height }, { x
   }
 }
 
+/** Under closed woods lie old leaves and not a lawn. How closed, half as fine, 0 to 1. */
+function woodland({ kind, width, height, metre }) {
+  const w = width >> 1, h = height >> 1, leaves = new Float32Array(w * h), reach = Math.round(metre * 2.5)
+  for (let i = 0; i < leaves.length; i++) { const what = kind[(i / w | 0) * 2 * width + i % w * 2]; leaves[i] = what === GROUND.canopy || what === GROUND.shade ? 1 : 0 }
+  // Around a house somebody rakes, and grass grows between the trees.
+  const roofs = Float32Array.from(leaves, (_, i) => kind[(i / w | 0) * 2 * width + i % w * 2] === GROUND.roof ? 1 : 0), far = Math.round(metre * 5), near = blur(blur(roofs, w, h, far), w, h, far)
+  return blur(blur(leaves, w, h, reach), w, h, reach).map((value, i) => smooth(.62, .9, value) * smooth(.06, .005, near[i]))
+}
+
 /** Puts the cleared ground into the photograph, and leaves alone what the photograph shows well. */
-function lay(pixels, size, { kept, width, height, soft, hard, paved, kind, gains, tones }, { x0, y0, from, to }) {
+function lay(pixels, size, { kept, floor, width, height, soft, hard, paved, kind, lots, gains, tones }, { x0, y0, from, to }) {
   const w = width >> 1, h = height >> 1, colour = [0, 0, 0], own = [0, 0, 0]
   // How much of the photograph itself shows, softly from one kind of ground to the next.
-  const grown = blur(Float32Array.from(kind, what => what === GROUND.growing ? .55 : what === GROUND.bare ? .35 : 0), width, height, 1), slabs = blur(Float32Array.from(kind, what => what === GROUND.paved ? .35 : 0), width, height, 1)
+  const grown = blur(Float32Array.from(kind, what => what === GROUND.growing ? .55 : what === GROUND.bare ? .35 : 0), width, height, 1), slabs = blur(Float32Array.from(kind, (what, k) => lots?.[k] ? .8 : what === GROUND.paved ? .35 : 0), width, height, 1)
   for (let Y = from[1] * 2; Y < to[1] * 2; Y++) for (let X = from[0] * 2; X < to[0] * 2; X++) {
     const x = (X + .5) / 2 - x0 - .5, y = (Y + .5) / 2 - y0 - .5, xi = clamp(Math.floor(x), 0, width - 2), yi = clamp(Math.floor(y), 0, height - 2), fx = clamp(x - xi, 0, 1), fy = clamp(y - yi, 0, 1), k = yi * width + xi
     const edge = (paved[k] * (1 - fx) + paved[k + 1] * fx) * (1 - fy) + (paved[k + width] * (1 - fx) + paved[k + width + 1] * fx) * fy, stone = smooth(104, 152, edge)
@@ -306,10 +380,12 @@ function lay(pixels, size, { kept, width, height, soft, hard, paved, kind, gains
       pixels[at] = pixels[at + 1] = pixels[at + 2] = tones[Math.round(y) * width + Math.round(x)]
       continue
     }
+    const alive = 1 - mix(soft, 3) / 255 * (gains.dry ?? 0)
+    const n = vi * w + ui, litter = (floor[n] * (1 - gx) + floor[n + 1] * gx) * (1 - gy) + (floor[n + w] * (1 - gx) + floor[n + w + 1] * gx) * gy
     let grey = 0
     for (let c = 0; c < 3; c++) {
-      own[c] = pixels[at + 2 - c] * (1 + (gains[c] - 1) * (1 - stone)) * (1 - .12 * stone)
-      const lawn = mix(soft, c), slab = mix(hard, c) * .88
+      own[c] = pixels[at + 2 - c] * (1 + (gains[c] - 1) * (1 - stone) * alive) * (1 - .12 * stone)
+      const lawn = mix(soft, c) + (LITTER[c] - mix(soft, c)) * litter * .65, slab = mix(hard, c) * .88
       colour[c] = lawn + (slab - lawn) * stone
       grey += slab / 3
     }

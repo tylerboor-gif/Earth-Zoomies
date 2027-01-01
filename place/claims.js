@@ -4,12 +4,12 @@ import { ZOOM } from './load.js'
 // its own, ours is cut away too. See UZoomiesStage::Claim.
 let claims = []
 
-/** list: { corners: [[lon, lat], ...], ground } */
+/** list: { corners: [[lon, lat], ...], ground, edge } with edge: [[lon, lat, metres above the sea], ...] along the sides where its ground ends, if it tells. */
 export function setClaims(list) {
   const across = 2 ** ZOOM
-  claims = list.filter(({ corners }) => corners?.length > 2).map(({ corners, ground }) => {
-    const ring = corners.map(([lon, lat]) => [(lon + 180) / 360 * across, (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * across]), xs = ring.map(([x]) => x), ys = ring.map(([, y]) => y)
-    return { ring, ground: Boolean(ground), box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] }
+  claims = list.filter(({ corners }) => corners?.length > 2).map(({ corners, ground, edge }) => {
+    const inTiles = ([lon, lat]) => [(lon + 180) / 360 * across, (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * across], ring = corners.map(inTiles), xs = ring.map(([x]) => x), ys = ring.map(([, y]) => y)
+    return { ring, edge: ground && edge?.length > 1 ? edge.map(point => [...inTiles(point), point[2]]) : undefined, ground: Boolean(ground), box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] }
   })
 }
 
@@ -29,6 +29,19 @@ export function claimed({ x, y, wide, deep, ground = false }) {
       return inside
     })
   }
+}
+
+// Points of an edge that are further apart than this, in metres, belong to two different sides.
+const GAP = 24
+/** The pieces of the edges around a tile, each as its two ends: metres east and north of the middle of the tile, and above the sea. */
+export function edgesOf({ x, y, wide, deep }, margin) {
+  const lines = []
+  for (const { edge } of claims) for (let i = 1, before; i < (edge?.length ?? 0); i++) {
+    const place = ([u, v, up]) => [(u - x - .5) * wide, (y + .5 - v) * deep, up], a = before ?? place(edge[i - 1]), b = before = place(edge[i])
+    if (Math.max(Math.min(Math.abs(a[0]), Math.abs(b[0])) - wide / 2, Math.min(Math.abs(a[1]), Math.abs(b[1])) - deep / 2) > margin || Math.hypot(a[0] - b[0], a[1] - b[1]) > GAP) continue
+    lines.push([a, b])
+  }
+  return lines
 }
 
 const FINEST = 1.5, PARTS = [['position', 3], ['uv', 2], ['more', 2], ['normal', 3], ['colour', 4]]

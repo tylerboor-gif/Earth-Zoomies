@@ -219,8 +219,10 @@ export function plantTrees(place, sample, budget, { sites = [], leavesAt, colour
         const inPhoto = photoBox && u > photoBox[0] && u < photoBox[2] && v > photoBox[1] && v < photoBox[3]
         const leaves = inPhoto ? leavesAt(u, v) : undefined
         // Each spot belongs to one of the two lattices: the photograph's, or the wide one.
-        if (close ? leaves === undefined : leaves !== undefined) continue
-        if (close && leaves < .5) continue
+        if (close && !(leaves >= .5)) continue
+        // Low desert shrubs are too small for the photograph to tell, so there the climate says how many there are.
+        const desert = leaves === undefined ? 1 : Math.min(1, floraOf(u, v).cover[3] * 1.3)
+        if (!close && (!desert || leaves >= .5)) continue
         const x = u * REGION, y = v * REGION
         if (sites.length && (known.taken(x, y) || known.wellMapped(x, y))) continue
         const spot = sample(u, v)
@@ -232,8 +234,8 @@ export function plantTrees(place, sample, budget, { sites = [], leavesAt, colour
           continue
         }
         const { chance, shrub } = growth({ ...spot, lat: place.lat })
-        if (roll < chance) put(u, v, spot, column, row, roll)
-        else if (roll <= chance + shrub) put(u, v, spot, column, row, roll, undefined, true)
+        if (leaves === undefined && roll < chance) put(u, v, spot, column, row, roll)
+        else if (roll <= (leaves === undefined ? chance + shrub : shrub * desert)) put(u, v, spot, column, row, roll, undefined, true)
       }
     }
   }

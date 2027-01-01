@@ -1,15 +1,18 @@
 // The aerial photograph of a street tile, in the tile's own grid, so that it lies on the ground without stretching.
 // A context of its own, since a sharp one is a lot of pixels and homes should not wait for it.
 import './shims.js'
+import { choosePictures } from './archive.js'
 import { EMPTY_BYTES, photoSource } from '../src/aerial-tiles.js'
 import { SATELLITE_URL } from '../src/satellite.js'
 import { claimed, setClaims } from './claims.js'
+import { sharpCrowns } from './crowns.js'
 import { degreeMetres } from '../src/live-ground/recipe.js'
 import { evenGrass } from './even.js'
 import { layLawns } from './grass.js'
 import { latOf, load, ZOOM } from './load.js'
+import { clearBays, findBays } from './parking.js'
 import { models, trees } from './trees.js'
-import { clearYards, grade } from './yards.js'
+import { clearYards, grade, gradeOf, warmthOf } from './yards.js'
 
 const SATELLITE_ZOOM = 12, PLAIN = [92, 104, 66]
 const NAIP = 'https://planetarycomputer.microsoft.com/api'
@@ -105,37 +108,45 @@ function enlarge({ size, pixels }, times) {
   return made
 }
 
-const area = ([west, south, east, north]) => Math.max(0, east - west) * Math.max(0, north - south)
-const overlap = (a, b) => area([Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])])
+const PICTURE = item => `collection=naip&item=${item}&assets=image&asset_bidx=image%7C`
+// How each picture of the archive is developed. Read from the whole of it, since tiles that each went by their own part fell apart into squares.
+const developed = new Map()
+function developing(item) {
+  if (!developed.has(item)) {
+    if (developed.size > 23) developed.delete(developed.keys().next().value)
+    const preview = async bands => createImageBitmap(await (await load(`${NAIP}/data/v1/item/preview.jpg?${PICTURE(item)}${bands}&max_size=2048`, 20000)).blob())
+    developed.set(item, Promise.all([preview('1,2,3'), preview('4').catch(() => undefined)]).then(([image, warm]) => {
+      const tables = gradeOf(image)
+      return { tables, warmth: tables && warm?.width === image.width ? warmthOf(image, warm, tables) : undefined }
+    }).catch(() => { developed.delete(item) }))
+  }
+  return developed.get(item)
+}
 
 /** The newest photographs of the archive, some 60 cm to a pixel, over the coarse ones. */
 async function archive(x, y, land) {
   const base = await survey(photoSource(latOf(y + .5), lonOf(x + .5)), x, y, COARSE_ZOOM), size = 4096, half = size / 2, pixels = enlarge(base, size / base.size)
   const near = new Uint8Array(half * half)
   let found = 0, alive = 0
-  await Promise.all([[0, 0], [1, 0], [0, 1], [1, 1]].map(async ([i, j]) => {
-    const bounds = [lonOf(x + i / 2), latOf(y + (j + 1) / 2), lonOf(x + (i + 1) / 2), latOf(y + j / 2)]
-    const list = await load(`${NAIP}/stac/v1/search?collections=naip&bbox=${bounds.join(',')}&limit=12&sortby=-properties.datetime`, 9000)
-    const items = ((await list?.json())?.features ?? []).filter(({ id, bbox }) => /^[a-z0-9_-]+$/i.test(id) && bbox?.length === 4).map(item => ({ item, share: overlap(item.bbox, bounds) / area(bounds) }))
-    // One picture may end inside this quarter, and the next one goes on from there.
-    const full = items.find(({ share }) => share > .995), year = items[0]?.item.properties?.datetime?.slice(0, 4)
-    const older = ({ item }) => item.properties?.datetime?.slice(0, 4) !== year, under = items.filter(older).sort((a, b) => b.share - a.share)[0]
-    // What the year's pictures leave open is filled from another year, laid first.
-    const chosen = full ? [full] : [...under ? [under] : [], ...items.filter(one => one.share > .02 && !older(one)).slice(0, 4)]
-    for (const { item } of chosen) {
+  const parts = [[0, 0], [1, 0], [0, 1], [1, 1]], quarters = parts.map(([i, j]) => [lonOf(x + i / 2), latOf(y + (j + 1) / 2), lonOf(x + (i + 1) / 2), latOf(y + j / 2)])
+  const list = await load(`${NAIP}/stac/v1/search?collections=naip&bbox=${[lonOf(x), latOf(y + 1), lonOf(x + 1), latOf(y)].join(',')}&limit=60&sortby=-properties.datetime`, 9000)
+  const choice = choosePictures((await list?.json())?.features ?? [], quarters)
+  await Promise.all(parts.map(async ([i, j], at) => {
+    const bounds = quarters[at]
+    for (const item of choice[at]) {
       const picture = async (bands, wide) => {
-        const response = await load(`${NAIP}/data/v1/item/bbox/${bounds.join(',')}/${wide}x${wide}.jpg?collection=naip&item=${item.id}&assets=image&asset_bidx=image%7C${bands}&dst_crs=EPSG:3857&reproject=bilinear`, 20000)
+        const response = await load(`${NAIP}/data/v1/item/bbox/${bounds.join(',')}/${wide}x${wide}.jpg?${PICTURE(item)}${bands}&dst_crs=EPSG:3857&reproject=bilinear`, 20000)
         const blob = await response?.blob(), image = blob && await createImageBitmap(blob)
         return image?.width === wide && image.height === wide ? image : undefined
       }
       // The infrared band tells what is alive.
-      const [image, warm] = await Promise.all([picture('1,2,3', half), land ? picture('4', half / 2).catch(() => undefined) : undefined])
+      const [image, warm, look] = await Promise.all([picture('1,2,3', half), land ? picture('4', half / 2).catch(() => undefined) : undefined, developing(item)])
       if (!image) continue
-      grade(image)
+      grade(image, undefined, look?.tables)
       if (warm) {
         for (let row = 0, wide = half / 2; row < wide; row++) for (let k = 0; k < wide; k++) {
           const value = warm.data[(row * wide + k) * 4], to = (j * wide + row) * half + i * wide + k
-          if (value > 3) near[to] = value
+          if (value > 3) near[to] = look?.warmth?.[value] ?? value
         }
         alive++
       }
@@ -144,9 +155,25 @@ async function archive(x, y, land) {
     }
   }))
   if (!found) throw new Error('The archive has no photograph of this tile.')
-  const began = performance.now(), { done, drives, walks } = land ? await clearYards({ size, pixels }, alive >= found ? near : undefined, land, () => rest(x, y)) : {}
+  const infrared = alive >= found ? near : undefined, bays = land ? findBays({ size, pixels }, infrared, land) : undefined
+  let crowns
+  if (infrared) {
+    const began = performance.now(), image = new Uint8Array(half * half * 4)
+    for (let row = 0, to = 0; row < half; row++) for (let k = 0; k < half; k++, to += 4) {
+      const a = (row * 2 * size + k * 2) * 4, b = a + size * 4
+      for (let c = 0; c < 3; c++) image[to + 2 - c] = pixels[a + c] + pixels[a + 4 + c] + pixels[b + c] + pixels[b + 4 + c] >> 2
+      image[to + 3] = 255
+    }
+    crowns = new Float32Array(sharpCrowns(image, infrared, half, half / land.wide).flatMap(({ x: px, y: py, radius, light, warm }) => [px / half, py / half, radius, light, warm]))
+    console.log(`Trees of ${x}/${y}: ${crowns.length / 5} crowns in the sharp photograph in ${Math.round(performance.now() - began)} ms.`)
+  }
+  const began = performance.now(), { done, drives, walks } = land ? await clearYards({ size, pixels }, infrared, land, () => rest(x, y)) : {}
   if (land) console.log(`Yards of ${x}/${y}: ${done} of 4 parts and ${Object.keys(drives).length} drives in ${Math.round(performance.now() - began)} ms, ${alive} of ${found} pictures with infrared.`)
-  return { size, pixels, share: base.share, drives, walks }
+  if (bays?.length) {
+    clearBays({ size, pixels }, bays, land.wide)
+    console.log(`Car parks of ${x}/${y}: ${bays.filter((_, i) => i % 6 === 4 && bays[i]).length} cars in ${bays.length / 6} bays.`)
+  }
+  return { size, pixels, share: base.share, drives, walks, bays, crowns }
 }
 
 // The newest tile that somebody waits for.
@@ -185,7 +212,7 @@ self.onmessage = async ({ data: { id, op, x, y, zoom, ...job } }) => {
       return self.postMessage({ id, op, x, y, ...await trees({ x, y, ...job }, sheet, sheet.share > .9) })
     }
     const source = photoSource(latOf(y + .5), lonOf(x + .5)), american = source?.id === 'us'
-    const picture = zoom < 18 ? await sheetOf(x, y, zoom) : american ? await archive(x, y, job.land) : await survey(source, x, y, source ? zoom : ZOOM), { size, share, drives, walks } = picture
+    const picture = zoom < 18 ? await sheetOf(x, y, zoom) : american ? await archive(x, y, job.land) : await survey(source, x, y, source ? zoom : ZOOM), { size, share, drives, walks, bays, crowns } = picture
     // Trees are read from the coarse one as it came.
     const pixels = zoom < 18 ? picture.pixels.slice() : picture.pixels
     if (zoom < 18 && american && share > .9) grade({ width: size, height: size, data: pixels }, [2, 1, 0])
@@ -200,7 +227,7 @@ self.onmessage = async ({ data: { id, op, x, y, zoom, ...job } }) => {
       lawn = layLawns({ size, pixels }, { ...job.land, deep }, claimed({ x, y, wide, deep }))
       console.log(`Lawns of ${x}/${y} in ${Math.round(performance.now() - began)} ms.`)
     }
-    self.postMessage({ id, op, x, y, zoom, size, share, pixels, drives, walks, lawn })
+    self.postMessage({ id, op, x, y, zoom, size, share, pixels, drives, walks, bays, crowns, lawn })
   } catch (error) {
     self.postMessage({ id, op, x, y, zoom, error: error.message })
   }

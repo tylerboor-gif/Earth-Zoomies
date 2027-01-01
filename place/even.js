@@ -3,7 +3,8 @@
 
 // A tended lawn on a bright day, red, green and blue.
 export const LAWN = [77, 97, 57]
-const CELLS = 256, REACH = 3
+// OWN: how much a field keeps of what sets it apart from the rest of its tile.
+const CELLS = 256, REACH = 3, OWN = .55
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value))
 const smooth = (low, high, value) => { const t = clamp((value - low) / (high - low), 0, 1); return t * t * (3 - 2 * t) }
 /** How much a colour is that of grass: no roof, no paving, no sand, no water. */
@@ -41,12 +42,17 @@ export function evenGrass({ size, pixels }) {
   }
   for (const plane of [known, ...sums]) soften(plane, side)
   const wanted = (LAWN[0] + LAWN[1] + LAWN[2]) / 3, enough = (cell / step) ** 2 * .01, gains = new Float32Array(side * side * 3).fill(1)
+  const gainOf = mean => {
+    const light = (mean[0] + mean[1] + mean[2]) / 3, lift = (wanted / light) ** (.8 * smooth(45, 72, light))
+    return mean.map((value, c) => clamp(((LAWN[c] / wanted) / (value / light)) ** .85 * lift, .6, 1.6))
+  }
+  const all = known.reduce((sum, value) => sum + value, 0), usual = all ? gainOf(sums.map(plane => plane.reduce((sum, value) => sum + value, 0) / all)) : [1, 1, 1]
   for (let at = 0; at < side * side; at++) {
     if (known[at] < enough * .01) continue
-    const mean = sums.map(plane => plane[at] / known[at]), light = (mean[0] + mean[1] + mean[2]) / 3
+    const mean = sums.map(plane => plane[at] / known[at]), gain = gainOf(mean)
     // Where it rains little the grass is straw, and stays so. Woods stay darker than lawns.
-    const sure = smooth(1.09, 1.03, mean[0] / mean[1]) * known[at] / (known[at] + enough), lift = (wanted / light) ** (.8 * smooth(45, 72, light))
-    for (let c = 0; c < 3; c++) gains[at * 3 + c] = 1 + (clamp(((LAWN[c] / wanted) / (mean[c] / light)) ** .85 * lift, .6, 1.6) - 1) * sure
+    const sure = smooth(1.09, 1.03, mean[0] / mean[1]) * known[at] / (known[at] + enough)
+    for (let c = 0; c < 3; c++) gains[at * 3 + c] = 1 + (gain[c] ** (1 - OWN) * usual[c] ** OWN - 1) * sure
   }
   const row = new Float32Array((side + 1) * 3)
   for (let y = 0; y < size; y++) {

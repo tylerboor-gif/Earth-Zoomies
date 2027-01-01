@@ -58,15 +58,17 @@ function joined(lines) {
   return done
 }
 
+/** The height of the ground as it is drawn: heights on a grid as in tiles.js, and metres from the middle of the tile. */
+export const groundAt = (grid, size, wide, deep) => (x, y) => {
+  const cells = size - 2, u = Math.max(0, Math.min(size - 1.001, (x / wide + .5) * cells + .5)), v = Math.max(0, Math.min(size - 1.001, (.5 - y / deep) * cells + .5)), i = Math.floor(u), j = Math.floor(v), fx = u - i, fy = v - j
+  const [nw, ne, sw, se] = [0, 1, size, size + 1].map(step => grid[j * size + i + step])
+  // As the ground is folded, see waterOf().
+  return fy > fx ? nw + (sw - nw) * fy + (se - sw) * fx : nw + (ne - nw) * fx + (se - ne) * fy
+}
+
 /** walks: { points, half, pale } with points across and down the tile from 0 to 1. grid: heights as in tiles.js. */
 export function pathsOf(walks, grid, size, wide, deep) {
-  const skin = new Skin(4096), cells = size - 2
-  const heightAt = (x, y) => {
-    const u = Math.max(0, Math.min(size - 1.001, (x / wide + .5) * cells + .5)), v = Math.max(0, Math.min(size - 1.001, (.5 - y / deep) * cells + .5)), i = Math.floor(u), j = Math.floor(v), fx = u - i, fy = v - j
-    const [nw, ne, sw, se] = [0, 1, size, size + 1].map(step => grid[j * size + i + step])
-    // As the ground is folded, see waterOf().
-    return fy > fx ? nw + (sw - nw) * fy + (se - sw) * fx : nw + (ne - nw) * fx + (se - ne) * fy
-  }
+  const skin = new Skin(4096), heightAt = groundAt(grid, size, wide, deep)
   const inMetres = ({ points }) => points.map(([u, v]) => [(u - .5) * wide, (.5 - v) * deep])
   const all = [...joined(walks.filter(({ half }) => !half).map(inMetres)).map(line => ({ line: smoothed(line), half: HALF })), ...walks.filter(({ half }) => half).map(walk => ({ line: smoothed(inMetres(walk), true), half: walk.half, pale: walk.pale }))]
   all.forEach(({ line, half, pale }, index) => {

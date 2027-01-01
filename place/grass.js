@@ -69,8 +69,8 @@ export function layLawns({ size, pixels }, land, taken) {
       if (!soft[near]) continue
       const share = mix(soft, x, y)
       if (share < .01) continue
-      const i = (y * size + x) * 4, tone = Math.max(.86, Math.min(1.12, 1 + (mix(broad, x, y) / Math.max(20, mix(wider, x, y)) - 1) * .4)), own = pixels[i] * .11 + pixels[i + 1] * .59 + pixels[i + 2] * .3, fine = Math.max(-5, Math.min(5, (own - mix(broad, x, y)) * .2))
-      for (let c = 0; c < 3; c++) pixels[i + 2 - c] += (LAWN[c] * tone + fine - pixels[i + 2 - c]) * share
+      const i = (y * size + x) * 4, tone = Math.max(.78, Math.min(1.2, 1 + (mix(broad, x, y) / Math.max(20, mix(wider, x, y)) - 1) * .7)), own = pixels[i] * .11 + pixels[i + 1] * .59 + pixels[i + 2] * .3, fine = Math.max(-5, Math.min(5, (own - mix(broad, x, y)) * .2))
+      for (let c = 0; c < 3; c++) pixels[i + 2 - c] += (LAWN[c] * tone + fine - pixels[i + 2 - c]) * share * .7
     }
   }
   const bits = new Uint8Array(FINE * FINE / 8), deep = land.deep ?? land.wide, share = size / FINE, times = FINE / DOTS
