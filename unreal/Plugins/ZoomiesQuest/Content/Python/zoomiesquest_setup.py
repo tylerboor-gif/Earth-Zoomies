@@ -79,7 +79,7 @@ class Graph:
             self.material.set_editor_property(key, value)
         self.count = 0
 
-    def node(self, kind, inputs=None, **settings):
+    def node(self, kind, inputs=None, /, **settings):
         self.count += 1
         made = lib.create_material_expression(self.material, getattr(unreal, "MaterialExpression" + kind), -220 * (self.count % 6) - 220, 150 * (self.count // 6))
         for key, value in settings.items():
