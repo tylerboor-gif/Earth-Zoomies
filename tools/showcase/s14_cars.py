@@ -31,7 +31,7 @@ for i in range(1,n+1):
     j=o[ks[i]:ks[i+1]]; j=j[(z[j]>.45)&(z[j]<2.35)]
     if len(j)<9 or len(j)>6000: continue
     take(P[j],z[j])
-C=np.array(cars); C=C[(C[:,5]>1.1)&(C[:,6]/(C[:,3]*C[:,4])>1.6)]; pa=paved[((EXT-C[:,1])/r).astype(int),((C[:,0]+EXT)/r).astype(int)]>0; C=C[pa]; np.save(O+'cars.npy',C); print(len(C),'cars',n,'pieces',round(time.time()-t0),'length',np.percentile(C[:,3],[10,50,90]).round(2),'width',np.percentile(C[:,4],[10,50,90]).round(2),'high',np.percentile(C[:,5],[10,50,90]).round(2))
+C=np.array(cars,float).reshape(-1,7); C=C[(C[:,5]>1.1)&(C[:,6]/(C[:,3]*C[:,4])>1.6)]; pa=paved[((EXT-C[:,1])/r).astype(int),((C[:,0]+EXT)/r).astype(int)]>0; C=C[pa]; np.save(O+'cars.npy',C); print(len(C),'cars',n,'pieces',round(time.time()-t0)); len(C) and print('length',np.percentile(C[:,3],[10,50,90]).round(2),'width',np.percentile(C[:,4],[10,50,90]).round(2),'high',np.percentile(C[:,5],[10,50,90]).round(2))
 A=np.load(O+'mosaic.npy',mmap_mode='r'); x0,y0,W=[float(v) for v in (sys.argv[1:4] or (-20,-180,130))]; a=int((x0+EXT)*8); b=int((EXT-y0)*8); k=int(W*8); im=cv2.resize(np.array(A[b:b+k,a:a+k,::-1]),(1300,1300)); f=1300/W
 for e in C:
     if x0<e[0]<x0+W and y0-W<e[1]<y0: cv2.polylines(im,[cv2.boxPoints((((e[0]-x0)*f,(y0-e[1])*f),(e[3]*f,e[4]*f),-np.degrees(e[2]))).astype(int)],True,(0,220,255),2)
