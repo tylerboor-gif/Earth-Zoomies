@@ -8,7 +8,7 @@ def tones(kind):
     import cv2; half=lambda a:cv2.resize(a,(int(CUT*4),int(CUT*4)),interpolation=cv2.INTER_AREA)[...,::-1].astype(np.float32); K=half(cv2.imread(OUT+'/T_ground_kind.png'))/255; W=np.clip(cv2.GaussianBlur(half(cv2.imread(OUT+'/T_ground_tint.jpg')),(0,0),1.)/128,.45,1.7)
     li=W@np.array([.3,.59,.11],np.float32); lush=np.clip((W[...,1]/np.maximum(W[...,0],.05)-.96)*5,0,1); mix=lambda a,b,t:np.array(a,np.float32)+(np.array(b,np.float32)-np.array(a,np.float32))*t[...,None]; G=mix((.086,.118,.040),(.040,.079,.023),np.clip(.5+.6*lush,0,1))*(1+.45*(li-1))[...,None]
     K=np.clip((K-.38)/.24,0,1); crop=np.minimum(K[...,0],K[...,1]); long=K[...,1]-crop; G=G+(np.array([.12,.13,.046],np.float32)*(1+.4*(li-1))[...,None]-G)*long[...,None]; G=G+(mix((.026,.056,.012),(.070,.122,.028),np.clip(.5+(li-1)*1.25,0,1))-G)*crop[...,None]
-    m=(len(kind)-len(G))//2; G=np.pad(G,((m,m),(m,m),(0,0)),mode='edge'); blade=np.where((kind==2)[...,None],np.array([.131,.158,.056],np.float32),np.array([.088,.138,.043],np.float32)); return np.dstack([np.clip(G*1.4/blade*128,40,250)[...,::-1],np.full(kind.shape,255.)]).astype(np.uint8)
+    m=(len(kind)-len(G))//2; G=np.pad(G,((m,m),(m,m),(0,0)),mode='edge'); blade=np.where((kind==2)[...,None],np.array([.131,.158,.056],np.float32),np.array([.088,.138,.043],np.float32)); T=np.clip(G*1.4/blade*128,40,250)[...,::-1].astype(np.uint8)//8*8+4; T[kind==0]=128; return np.dstack([T,np.full(kind.shape,255,np.uint8)])      # in steps of 8, a third of the size when packed
 def front(h):
     p=shapely.Point(h.c); l=LN[TR.nearest(p)]; q=l.interpolate(l.project(p)); d=np.array([q.x,q.y])-h.c; f=h.M.T@d; k=np.argmax(abs(f)); o=np.zeros(2); o[k]=np.sign(f[k]); return o
 def house(a):

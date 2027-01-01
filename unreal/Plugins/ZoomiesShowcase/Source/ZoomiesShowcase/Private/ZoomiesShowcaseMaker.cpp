@@ -115,7 +115,7 @@ FString UZoomiesShowcaseMaker::MakeModels(const FString& File, const FString& Fo
 	// A model whose bytes are the same as last time stays as it is. Raise Maker when this function makes something else of them.
 	const bool bHomes = FPaths::GetBaseFilename(File) == TEXT("Homes");
 	const bool bLand = FPaths::GetBaseFilename(File) == TEXT("Ground");
-	const TCHAR* const Maker = bLand ? TEXT("8") : bHomes ? TEXT("7") : TEXT("6");
+	const TCHAR* const Maker = bLand ? TEXT("9") : bHomes ? TEXT("8") : TEXT("7");
 	TArray<FShowcaseModel> Models;
 	TArray<FString> Sums;
 	TArray<uint8> Bytes;
@@ -174,7 +174,8 @@ FString UZoomiesShowcaseMaker::MakeModels(const FString& File, const FString& Fo
 		FMeshNaniteSettings Nanite = Mesh->GetNaniteSettings();
 		Nanite.bEnabled = (Model.Flags & FShowcaseModel::Nanite) != 0;
 		Nanite.FallbackTarget = ENaniteFallbackTarget::RelativeError;
-		Nanite.FallbackRelativeError = (Model.Flags & FShowcaseModel::Precise) ? 0.02f : 1.0f;
+		// What one lands on is the coarse form below Nanite's: the ground may be 3 cm off.
+		Nanite.FallbackRelativeError = (Model.Flags & FShowcaseModel::Precise) ? (bLand ? 0.05f : 0.02f) : 1.0f;
 		Nanite.bExplicitTangents = false;
 		// Leaves grow as they get fewer, or trees turn bald in the distance.
 		if (Model.Flags & FShowcaseModel::TwoSided) Nanite.ShapePreservation = ENaniteShapePreservation::PreserveArea;
@@ -196,6 +197,9 @@ FString UZoomiesShowcaseMaker::MakeModels(const FString& File, const FString& Fo
 		Mesh->GetBodySetup()->CollisionTraceFlag = (Model.Flags & FShowcaseModel::Solid) ? CTF_UseComplexAsSimple : CTF_UseSimpleAsComplex;
 		if (Model.Flags & FShowcaseModel::Trunk) Trunk(Model, *Mesh->GetBodySetup());
 		Mesh->bAllowCPUAccess = false;
+		// Ways for computer players, who don't exist here. They took 330 MB for each square kilometre.
+		Mesh->bHasNavigationData = false;
+		Mesh->SetNavCollision(nullptr);
 		Mesh->SetLightingGuid();
 		Meshes.Add(Mesh);
 	}
