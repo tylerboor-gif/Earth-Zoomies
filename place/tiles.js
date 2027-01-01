@@ -19,6 +19,7 @@ import { lanesOf, sandOf, stoneOf } from './cover.js'
 import { drape } from './drape.js'
 import { skylineOf } from './skyline.js'
 import { stepBack } from './twins.js'
+import { parkingOf } from './parking.js'
 import { pathsOf } from './paths.js'
 import { PROP } from '../src/city/home-street.js'
 import { PROPS } from '../src/city/props.js'
@@ -212,7 +213,7 @@ async function skyline({ x, y }) {
   return { bytes: packer.finish(), found: count }
 }
 
-async function tile({ x, y, refinements, only, walks, moved }) {
+async function tile({ x, y, refinements, only, walks, bays, moved }) {
   const began = performance.now(), lat = latOf(y + .5), lon = (x + .5) / 2 ** ZOOM * 360 - 180
   const old = kept.get(`${x}/${y}`)
   const source = old?.source ?? await (async () => {
@@ -278,6 +279,8 @@ async function tile({ x, y, refinements, only, walks, moved }) {
   let stone = old?.stone, treads = old?.treads
   // Drives that the photograph shows elsewhere take their cars, mailboxes and bins with them.
   const pavings = blocks.map((list, block) => drawn[block].length === list.length ? drawn[block].map(({ skin }) => ({ skin: skin.paving, index: 0 })) : old?.pavings[block] ?? [])
+  const parking = bays?.length ? parkingOf(bays, source.grid, SIZE, made.wide, north, { region: 'america' }) : undefined
+  if (parking) made.cars = new Float32Array([...made.cars, ...parking.cars])
   if (moved) {
     const drives = merge(pavings.flat()).mesh
     treads = [...treads ?? [], drives]
@@ -288,9 +291,9 @@ async function tile({ x, y, refinements, only, walks, moved }) {
     packer.add('PROP', rowsWithout(made.props, 7, taken))
     packer.add('CARS', rowsWithout(made.cars, 7, taken))
   }
-  if (only && walks?.length) {
-    const paths = pathsOf(walks, source.grid, SIZE, made.wide, north)
-    addMesh(packer, 'ROAD', [2, 0], without(laid(paths), taken))
+  if (only && (walks?.length || parking)) {
+    const paths = pathsOf(walks ?? [], source.grid, SIZE, made.wide, north)
+    addMesh(packer, 'ROAD', [2, 0], without(laid(parking ? merge([paths, parking.lines].map(skin => ({ skin, index: 0 }))).mesh : paths), taken))
     treads = [...treads ?? [], paths]
   }
   if (!only) {
@@ -376,16 +379,16 @@ async function landscape({ x, y }) {
 }
 
 /** A tile again, with the roofs that a laser scan has measured, or the garages where the photograph shows a drive. Only the blocks that they change. */
-async function improve({ x, y, surveys = {}, drives = {}, walks = [] }) {
+async function improve({ x, y, surveys = {}, drives = {}, walks = [], bays }) {
   const old = await keptTile(x, y), only = new Set()
   if (!old) return { gone: true }
   // Drives come from the aerial photograph, across and down the tile.
   const { lat, lon, wide } = old.made, metres = degreeMetres(lat)
   const yards = Object.fromEntries(Object.entries(drives).map(([id, [u, v, width]]) => [id, { width, poured: true, lat: lat + (.5 - v) * old.mesh.deep / metres.north, lon: lon + (u - .5) * wide / metres.east }]))
   for (const [block, list] of old.blocks.entries()) if (list.some(({ range }) => surveys[range.building.key] || drives[range.building.key])) only.add(block)
-  if (!only.size && !walks.length) return { gone: true }
+  if (!only.size && !walks.length && !bays?.length) return { gone: true }
   const refinements = { ...old.refinements, surveys: { ...old.refinements?.surveys, ...surveys }, yards: { ...old.refinements?.yards, ...yards } }
-  return { measured: Object.keys(surveys).length, ...await tile({ x, y, refinements, only, walks, moved: Object.keys(drives).length > 0 }) }
+  return { measured: Object.keys(surveys).length, ...await tile({ x, y, refinements, only, walks, bays, moved: Object.keys(drives).length > 0 || bays?.length > 0 }) }
 }
 
 const WORK = {

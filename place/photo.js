@@ -9,6 +9,7 @@ import { degreeMetres } from '../src/live-ground/recipe.js'
 import { evenGrass } from './even.js'
 import { layLawns } from './grass.js'
 import { latOf, load, ZOOM } from './load.js'
+import { clearBays, findBays } from './parking.js'
 import { models, trees } from './trees.js'
 import { clearYards, grade, gradeOf, warmthOf } from './yards.js'
 
@@ -153,9 +154,14 @@ async function archive(x, y, land) {
     }
   }))
   if (!found) throw new Error('The archive has no photograph of this tile.')
-  const began = performance.now(), { done, drives, walks } = land ? await clearYards({ size, pixels }, alive >= found ? near : undefined, land, () => rest(x, y)) : {}
+  const infrared = alive >= found ? near : undefined, bays = land ? findBays({ size, pixels }, infrared, land) : undefined
+  const began = performance.now(), { done, drives, walks } = land ? await clearYards({ size, pixels }, infrared, land, () => rest(x, y)) : {}
   if (land) console.log(`Yards of ${x}/${y}: ${done} of 4 parts and ${Object.keys(drives).length} drives in ${Math.round(performance.now() - began)} ms, ${alive} of ${found} pictures with infrared.`)
-  return { size, pixels, share: base.share, drives, walks }
+  if (bays?.length) {
+    clearBays({ size, pixels }, bays, land.wide)
+    console.log(`Car parks of ${x}/${y}: ${bays.filter((_, i) => i % 6 === 4 && bays[i]).length} cars in ${bays.length / 6} bays.`)
+  }
+  return { size, pixels, share: base.share, drives, walks, bays }
 }
 
 // The newest tile that somebody waits for.
@@ -194,7 +200,7 @@ self.onmessage = async ({ data: { id, op, x, y, zoom, ...job } }) => {
       return self.postMessage({ id, op, x, y, ...await trees({ x, y, ...job }, sheet, sheet.share > .9) })
     }
     const source = photoSource(latOf(y + .5), lonOf(x + .5)), american = source?.id === 'us'
-    const picture = zoom < 18 ? await sheetOf(x, y, zoom) : american ? await archive(x, y, job.land) : await survey(source, x, y, source ? zoom : ZOOM), { size, share, drives, walks } = picture
+    const picture = zoom < 18 ? await sheetOf(x, y, zoom) : american ? await archive(x, y, job.land) : await survey(source, x, y, source ? zoom : ZOOM), { size, share, drives, walks, bays } = picture
     // Trees are read from the coarse one as it came.
     const pixels = zoom < 18 ? picture.pixels.slice() : picture.pixels
     if (zoom < 18 && american && share > .9) grade({ width: size, height: size, data: pixels }, [2, 1, 0])
@@ -209,7 +215,7 @@ self.onmessage = async ({ data: { id, op, x, y, zoom, ...job } }) => {
       lawn = layLawns({ size, pixels }, { ...job.land, deep }, claimed({ x, y, wide, deep }))
       console.log(`Lawns of ${x}/${y} in ${Math.round(performance.now() - began)} ms.`)
     }
-    self.postMessage({ id, op, x, y, zoom, size, share, pixels, drives, walks, lawn })
+    self.postMessage({ id, op, x, y, zoom, size, share, pixels, drives, walks, bays, lawn })
   } catch (error) {
     self.postMessage({ id, op, x, y, zoom, error: error.message })
   }

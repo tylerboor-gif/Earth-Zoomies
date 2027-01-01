@@ -185,9 +185,9 @@ const WORK = {
   photo: async job => {
     // The sharp photograph shows the ground without its trees and houses, and has to know where they are.
     const land = job.zoom > 17 ? (await ask('landscape', job).catch(() => undefined))?.land : undefined
-    const { drives, walks, ...picture } = await painterOf((job.x + job.y) % PAINTERS).ask('photo', { ...job, land: land && { rings: land.rings, ids: land.ids, streets: land.streets, wide: land.wide, stone: land.stone } })
+    const { drives, walks, bays, ...picture } = await painterOf((job.x + job.y) % PAINTERS).ask('photo', { ...job, land: land && { rings: land.rings, ids: land.ids, streets: land.streets, wide: land.wide, stone: land.stone } })
     // Garages move to where the real drives end, so that the drive of the house and the one in the photograph are one.
-    if (drives && Object.keys(drives).length || walks?.length) void ask('improve', { ...placed(job), drives, walks }).then(async better => {
+    if (drives && Object.keys(drives).length || walks?.length || bays?.length) void ask('improve', { ...placed(job), drives, walks, bays }).then(async better => {
       if (better.gone) return
       self.postMessage({ op: 'better', ...placed(job), ...better })
       // Trees that stood where the drives and walks are now move aside.
