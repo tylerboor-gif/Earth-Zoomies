@@ -10,7 +10,8 @@ pr=P[...,1]+P[...,7]; pc=P[...,2].copy(); pw=np.maximum(P[...,4],0)
 road=drop(B(pr,1.2)>.5,60,9); near_road=cv2.dilate(road.astype(np.uint8),np.ones((9,9)))>0
 # asphalt that isn't tied to a street is a patio, a trampoline or a shadow
 pave=(B(pr+pc,1.)>.5)&~hm; conc=drop(pave&~road,2.5,1.5); conc=cv2.morphologyEx(conc.astype(np.uint8),cv2.MORPH_OPEN,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(3,3)))>0; conc=drop(conc,2.5,1.5)&~road
-water=drop(B(pw,1.2)>.5,8,8)&~hm; road&=~water; conc&=~water
+water=drop(B(pw,1.2)>.5,8,8)&~hm; n_,l_,s_,_=cv2.connectedComponentsWithStats(water.astype(np.uint8)); far_=np.full(n_,1e9); np.minimum.at(far_,l_.ravel(),Z['near'].ravel()); water&=((s_[:,4]*.0625>150)|(far_<35))[l_]      # nobody has a swimming pool out in the fields
+road&=~water; conc&=~water
 np.savez(O+'masks.npz',road=road,conc=conc,water=water,hm=hm)
 import subprocess, sys, os
 if os.environ.get('RAW'): np.savez(O+'fields.npz',road=road,conc=conc,water=water,hm=hm); print('as the photo shows them'); sys.exit()      # enough to look for cars
