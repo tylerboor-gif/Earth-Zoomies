@@ -105,6 +105,8 @@ void AZoomiesGlobe::GoTo(double Lon, double Lat)
 {
 	Earth->MoveOrigin(Lon, Lat);
 	LightUp(Lon, Lat);
+	// Over the place, not over him: he circles kilometres beside it when the clouds come into sight, and would fall outside their gap.
+	if (Weather) Weather->Gather(Lon, Lat);
 }
 
 void AZoomiesGlobe::LightPlainly()
@@ -131,7 +133,6 @@ void AZoomiesGlobe::LightPlainly()
 void AZoomiesGlobe::LightUp(double Lon, double Lat)
 {
 	if (!Sky) return;
-	if (Weather) Weather->Gather(Lon, Lat);
 	// Midsummer on either side of the equator, and in between the days between.
 	const FDateTime Day = FDateTime(2025, 6, 21) + FTimespan::FromDays(FMath::RoundToDouble(183.0 * FMath::SmoothStep(-8.0, 8.0, -Lat)));
 	Sky->Month = Day.GetMonth();

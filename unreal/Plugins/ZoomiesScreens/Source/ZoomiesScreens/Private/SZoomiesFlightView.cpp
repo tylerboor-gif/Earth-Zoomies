@@ -166,8 +166,13 @@ void SZoomiesFlightView::Construct(const FArguments& Args)
 				[ OnPicture(TAttribute<FText>::CreateLambda([this] { return Now.TripPlace; }), L().Big(54), L().Paper) ]
 				+ SVerticalBox::Slot().AutoHeight().Padding(60, 8, 60, 10)
 				[ Progress(TAttribute<float>::CreateLambda([this] { return Now.TripProgress; })) ]
+				// On a plate like the key hints: white clouds pass behind it.
 				+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
-				[ OnPicture(TAttribute<FText>::CreateLambda([this] { return Now.TripLine; }), L().Medium(19), L().Paper) ]
+				[
+					SNew(SBorder).BorderImage(&L().HudBrush).Padding(FMargin(16, 6, 16, 7))
+					.Visibility_Lambda([this] { return Now.TripLine.IsEmpty() ? EVisibility::Hidden : EVisibility::HitTestInvisible; })
+					[ OnPicture(TAttribute<FText>::CreateLambda([this] { return Now.TripLine; }), L().Medium(20), L().Paper) ]
+				]
 			])
 		]
 		+ SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Bottom).Padding(0, 0, 24, 14)
