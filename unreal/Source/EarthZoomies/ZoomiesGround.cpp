@@ -9,7 +9,8 @@ void AZoomiesGround::Tick(float Seconds)
 	// Cesium makes its inner ground anew whenever a setting changes, always with 5 ms, so say it every time.
 	if (Cesium3DTilesSelection::Tileset* Tiles = GetTileset())
 	{
-		Tiles->getOptions().mainThreadLoadingTimeLimit = Allowed;
+		const double Limit = FMath::Max(Allowed, FMath::Min(Seconds, 0.1f) * 1000.0 * Share);
+		Tiles->getOptions().mainThreadLoadingTimeLimit = Limit;
 		Tiles->getOptions().tileCacheUnloadTimeLimit = Allowed;
 	}
 	Super::Tick(Seconds);
