@@ -65,7 +65,7 @@ private:
 		float Haze = 0.004f, HazeAhead = 0.8f, Blue = 0.0331f;
 		// Clouds. Metres, and shares of one.
 		float Share = 0.3f, Base = 1450.0f, Deep = 950.0f, Bite = 1.1f, Edge = 3.0f, Thick = 0.022f, Murk = 2.0f, Frill = 0.28f, Bright = 1.0f, CloudSky = 1.0f, CloudGround = 3000.0f, Shadow = 0.8f;
-		/** How much of the sun a thick cloud takes from the land below it. All of it looks like dusk, because the exposure hardly follows. */
+		/** How much of the sun a thick cloud takes from the land, seen from the ground: all of it looks like dusk there, because the exposure hardly follows. From 1,200 m up it is always all of it. */
 		float Shade = 0.55f;
 		// Exposure, in the steps of a camera.
 		float Darkest = 13.2f, Brightest = 13.9f, Bias = 0.1f;
@@ -87,6 +87,7 @@ private:
 	FVector2D Shift = FVector2D::ZeroVector;
 	FVector2D Middle = FVector2D::ZeroVector; // longitude and latitude
 	double Rising = 0.0;
+	float Shading = 1.0f; // how much of the sun a cloud takes from the land at this height, see FLook::Shade
 	double Ground = 0.0, Floor = 0.0; // metres above the ellipsoid, wanted and as it is
 	double Sees = 0.0;
 	double Looked = 0.0;

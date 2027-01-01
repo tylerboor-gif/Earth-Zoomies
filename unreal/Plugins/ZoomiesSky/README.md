@@ -13,6 +13,7 @@ Units are real: lux and candelas a square metre. The sun has 111,000 lux before 
 
 - **Light from below.** Unreal takes the lower half of the sky's light as an absolute brightness. It was .25, which is black, and that is why shade looked flat and blue. Sunlit ground has about 3,300.
 - **Across the street.** Sunlit walls light the ones in the shade. Without Lumen a weak light without shadows or shine stands in for that, from the side away from the sun.
+- **Under a cloud.** Seen from the ground a cloud takes only `Shade` of the sun, or the lawn turns as dark as dusk. From 1,200 m up it takes all of it, or the clouds' shadows no longer read on the land. In between it changes in steps.
 - Where Lumen runs (land made of finished models), both are off or turned down, or light would bounce twice. Shade still came out darker there than in the browser version, so `LumenSkyLight` and `LumenLow` take the place of `SkyLight` and `Low`. Both were tried in the test area; look at a wonder before they return.
 
 ## Clouds

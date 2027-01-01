@@ -133,7 +133,7 @@ void AZoomiesSky::Finish()
 	Sun->ContactShadowLength = 0.02f;
 	Sun->ForwardShadingPriority = 1;
 	Sun->CloudShadowStrength = Look.Shadow;
-	Sun->CloudShadowOnSurfaceStrength = Look.Shade;
+	Sun->CloudShadowOnSurfaceStrength = Shading;
 	Sun->CloudShadowOnAtmosphereStrength = 0.0f;
 	Sun->CloudShadowRaySampleCountScale = 0.6f;
 	Sun->MarkRenderStateDirty();
@@ -328,6 +328,19 @@ void AZoomiesSky::Tick(float Seconds)
 		}
 	}
 	if ((Before > 0.0f) != (Presence > 0.0f)) SetClouds();
+
+	// Under a cloud it would look like dusk, but from high up only the full shade still draws the clouds on the land.
+	// In steps, because Unreal makes the sun's object anew each time.
+	const float Aloft = static_cast<float>(FMath::SmoothStep(200.0, 1200.0, Height - Ground));
+	const float Full = FMath::Lerp(Look.Shade, 1.0f, Aloft);
+	Shading = FMath::FInterpConstantTo(Shading, Full, static_cast<float>(Seconds), 0.25f);
+	const float Off = FMath::Abs(Shading - Sun->CloudShadowOnSurfaceStrength);
+	const bool bSettled = Shading == Full && (Aloft <= 0.0f || Aloft >= 1.0f);
+	if (Off >= 0.05f || (bSettled && Off > 0.0f))
+	{
+		Sun->CloudShadowOnSurfaceStrength = Shading;
+		Sun->MarkRenderStateDirty();
+	}
 	if (Rich > 0 && Stuff && Presence > 0.0f)
 	{
 		Stuff->SetVectorParameterValue(TEXT("Shift"), FLinearColor(static_cast<float>(Shift.X), static_cast<float>(Shift.Y), static_cast<float>(Rising), 0.0f));
