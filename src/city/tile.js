@@ -1239,7 +1239,7 @@ function signSpots(buildings) {
  *   surveys: { id in suburbBuildings: { eave, ridge, shape, turn, wings } }, see fitRoof() in lidar/fit.js.
  *   yards: { id of the footprint on the map: { lat, lon, width } }, the spot where its real drive meets it.
  */
-export function composeTile({ x, y, streets, buildings, places, addresses, grid, gridSize, maximum, ground = true, refinements, front, mesh = new Mesh() }) {
+export function composeTile({ x, y, streets, buildings, places, addresses, grid, gridSize, folded, maximum, ground = true, refinements, front, mesh = new Mesh() }) {
   const open = data => data?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(data))).layers : undefined
   const street = open(streets) ?? {}, survey = open(buildings), spots = open(places)
   const latOf = v => Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + v) / TILES))) * 180 / Math.PI
@@ -1255,6 +1255,8 @@ export function composeTile({ x, y, streets, buildings, places, addresses, grid,
     const fx = clamp(u, 0, 1) * (gridSize - 2) + .5, fy = clamp(v, 0, 1) * (gridSize - 2) + .5
     const x0 = Math.min(gridSize - 2, Math.floor(fx)), y0 = Math.min(gridSize - 2, Math.floor(fy))
     const tx = fx - x0, ty = fy - y0, i = y0 * gridSize + x0
+    // Ground of two triangles for each square, which meet from north-west to south-east.
+    if (folded) return ty > tx ? grid[i] + (grid[i + gridSize] - grid[i]) * ty + (grid[i + gridSize + 1] - grid[i + gridSize]) * tx : grid[i] + (grid[i + 1] - grid[i]) * tx + (grid[i + gridSize + 1] - grid[i + 1]) * ty
     const top = grid[i] + (grid[i + 1] - grid[i]) * tx, bottom = grid[i + gridSize] + (grid[i + gridSize + 1] - grid[i + gridSize]) * tx
     return top + (bottom - top) * ty
   }

@@ -425,6 +425,7 @@ export function layStreets(mesh, layer, place) {
     if (high > low) {
       // A suburban street has a narrow concrete gutter instead of a pavement.
       const rim = half + (edge.paved || edge.raised || edge.cls === 'service' || !crowded ? 0 : .32)
+      edge.rim = rim
       const list = stops(edge, low, high)
       let last
       list.forEach((s, i) => {
@@ -464,7 +465,7 @@ export function layStreets(mesh, layer, place) {
       const { edge, end } = arm, sign = end ? -1 : 1
       for (const side of [1, 0]) {
         const at = end ? edge.length - arm.trim[side] : arm.trim[side]
-        const { p, across } = edge.at(at), out = (side ? -1 : 1) * sign * edge.half
+        const { p, across } = edge.at(at), out = (side ? -1 : 1) * sign * (edge.rim ?? edge.half)
         ring.push([p[0] + across[0] * out, p[1] + across[1] * out])
       }
     }

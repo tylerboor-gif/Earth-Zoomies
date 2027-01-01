@@ -16,6 +16,7 @@ import { namesOf } from './signs.js'
 import { fillSeas, readSeas } from './seas.js'
 import { waterOf } from './water.js'
 import { lanesOf, sandOf, stoneOf } from './cover.js'
+import { drape } from './drape.js'
 import { skylineOf } from './skyline.js'
 import { stepBack } from './twins.js'
 import { pathsOf } from './paths.js'
@@ -109,8 +110,8 @@ function landOf(grid, rim, wide, deep, paved) {
   const skin = new Skin(12000), at = Array.from({ length: SIZE }, (_, i) => Math.max(1.5 / wide, Math.min(1 - 1.5 / wide, (i - .5) / CELLS)))
   // As the houses read it. The outer samples lie half a cell outside.
   const height = (i, j) => {
-    const x = at[i] * CELLS + .5, y = at[j] * CELLS + .5, x0 = Math.min(Math.floor(x), SIZE - 2), y0 = Math.min(Math.floor(y), SIZE - 2), row = k => grid[k * SIZE + x0] + (grid[k * SIZE + x0 + 1] - grid[k * SIZE + x0]) * (x - x0)
-    return row(y0) + (row(y0 + 1) - row(y0)) * (y - y0)
+    const x = at[i] * CELLS + .5, y = at[j] * CELLS + .5, x0 = Math.min(Math.floor(x), SIZE - 2), y0 = Math.min(Math.floor(y), SIZE - 2), tx = x - x0, ty = y - y0, [nw, ne, sw, se] = [0, 1, SIZE, SIZE + 1].map(step => grid[y0 * SIZE + x0 + step])
+    return ty > tx ? nw + (sw - nw) * ty + (se - sw) * tx : nw + (ne - nw) * tx + (se - ne) * ty
   }
   const place = (u, v, up) => [(u - .5) * wide, (.5 - v) * deep, up], point = (i, j) => place(at[i], at[j], height(i, j))
   while (skin.room < SIZE * SIZE + (RIM + 1) * 4 + RIM * 16) skin.make(skin.room * 2)
@@ -198,7 +199,7 @@ function wiresOf(lines) {
 
 /** Only the tall buildings of a tile, for the horizon. Their ground may be coarse, so that a whole city needs few downloads. */
 async function skyline({ x, y }) {
-  const lat = latOf(y + .5), lon = (x + .5) / 2 ** ZOOM * 360 - 180, wide = 40075016.686 * Math.cos(lat * Math.PI / 180) / 2 ** ZOOM, deep = wide * (latOf(y) - latOf(y + 1)) / (360 / 2 ** ZOOM) / Math.cos(lat * Math.PI / 180)
+  const lat = latOf(y + .5), lon = (x + .5) / 2 ** ZOOM * 360 - 180, metres = degreeMetres(lat), wide = 360 / 2 ** ZOOM * metres.east, deep = (latOf(y) - latOf(y + 1)) * metres.north
   const less = 3, [streets, heights] = await Promise.all([streetsOf(x, y), heightsOf(x >> less, y >> less, ZOOM - less)])
   const at = (value, tile) => Math.max(0, Math.min(255, Math.floor((value + (tile & (1 << less) - 1)) * 256 / (1 << less))))
   const { count, mesh } = skylineOf(streets, (u, v) => heights[at(v, y) * 256 + at(u, x)], wide, deep, claimed({ x, y, wide, deep })), packer = new Packer()
@@ -220,11 +221,11 @@ async function tile({ x, y, refinements, only, walks, moved }) {
     return { streets, buildings, addresses, places: busy ? undefined : places, grid, rim: rimOf(sample), incomplete: !buildings || !addresses }
   })()
   const loaded = performance.now(), mesh = new PlaceMesh()
-  const made = composeTile({ x, y, ...source, gridSize: SIZE, maximum: MOST, refinements, mesh })
+  const made = composeTile({ x, y, ...source, gridSize: SIZE, folded: true, maximum: MOST, refinements, mesh })
   const composed = performance.now(), packer = new Packer(), rows = [], loops = [], points = [], blocks = Array.from({ length: BLOCKS * BLOCKS }, () => []), byKey = new Map()
   const ranges = mesh.ranges.filter(({ building }) => building)
   mesh.wide = made.wide
-  mesh.deep = made.wide * (latOf(y) - latOf(y + 1)) / (360 / 2 ** ZOOM) / Math.cos(lat * Math.PI / 180)
+  mesh.deep = (latOf(y) - latOf(y + 1)) * degreeMetres(lat).north
   // Land that another part of the game builds by itself.
   stepBack(ranges.map(({ building }) => building))
   const area = { x, y, wide: made.wide, deep: mesh.deep }, taken = claimed(area), dug = claimed({ ...area, ground: true })
@@ -255,7 +256,7 @@ async function tile({ x, y, refinements, only, walks, moved }) {
     numbers.forEach((value, k) => view.setFloat32(i * 64 + 8 + k * 4, value, true))
     ;[kind, block, first, loops].forEach((value, k) => view.setUint32(i * 64 + 36 + k * 4, value, true))
   })
-  const north = mesh.deep
+  const north = mesh.deep, laid = (skin, above, below) => drape(skin, source.grid, SIZE, made.wide, north, above, below)
   packer.add('PLAC', new Int32Array([x, y, ZOOM, source.incomplete ? 1 : 0]), new Float64Array([lat, lon, made.wide, north]))
   packer.add('BLDG', new Uint8Array(table))
   packer.add('LOOP', new Uint32Array(loops))
@@ -276,7 +277,7 @@ async function tile({ x, y, refinements, only, walks, moved }) {
   if (moved) {
     const drives = merge(pavings.flat()).mesh
     treads = [...treads ?? [], drives]
-    addMesh(packer, 'ROAD', [1, 0], without(drives, taken))
+    addMesh(packer, 'ROAD', [1, 0], without(laid(drives, .005, .03), taken))
     // The wires hang from the poles that stand already.
     const rows = (list, homely) => { const some = []; for (let i = 0; i < list.length; i += 7) if (OF_HOMES.has(PROPS[list[i]].name) === homely) some.push(...list.subarray(i, i + 7)); return some }
     made.props = new Float32Array([...rows(old.made.props, false), ...rows(made.props, true)])
@@ -285,15 +286,16 @@ async function tile({ x, y, refinements, only, walks, moved }) {
   }
   if (only && walks?.length) {
     const paths = pathsOf(walks, source.grid, SIZE, made.wide, north)
-    addMesh(packer, 'ROAD', [2, 0], without(paths, taken))
+    addMesh(packer, 'ROAD', [2, 0], without(laid(paths), taken))
     treads = [...treads ?? [], paths]
   }
   if (!only) {
     const wires = [], street = skinOf(mesh, mesh.ranges.at(-1), FULL, wires), drives = merge(pavings.flat())
     stone = stoneOf([street.paving, drives.mesh], made.wide, north)
     treads = [street.paving, drives.mesh]
-    addMesh(packer, 'ROAD', [0, 0], without(street.paving, taken))
-    addMesh(packer, 'ROAD', [1, 0], without(drives.mesh, taken))
+    // In pieces, so that several threads get them ready. Drives are ROAD 1 and walks ROAD 2.
+    addPieces(packer, 'ROAD', without(laid(street.paving, .04, .01), taken), made.wide, north, 3, square => [0, square])
+    addMesh(packer, 'ROAD', [1, 0], without(laid(drives.mesh, .005, .03), taken))
     addPieces(packer, 'THNG', without(street, taken), made.wide, north, BLOCKS / 2)
     addPieces(packer, 'WIRE', without(wiresOf(wires), taken), made.wide, north, BLOCKS)
     if (source.streets?.byteLength) addMesh(packer, 'WATR', [0, 0], without(waterOf(new VectorTile(new PbfReader(new Uint8Array(source.streets))).layers.water, source.grid, SIZE, made.wide, north), taken))

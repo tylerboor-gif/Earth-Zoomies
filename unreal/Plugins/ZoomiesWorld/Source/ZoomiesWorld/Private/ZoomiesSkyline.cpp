@@ -2,7 +2,6 @@
 
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
-#include "OnEarth.h"
 #include "ZoomiesEarth.h"
 
 AZoomiesSkyline::AZoomiesSkyline()
@@ -36,5 +35,5 @@ void AZoomiesSkyline::Place()
 {
 	const UZoomiesEarth* const Earth = UZoomiesEarth::Get(this);
 	// Heights in the file are metres above the sea.
-	if (Earth) SetActorTransform(OnEarth(Earth->PlaceToWorld(Lon, Lat, 0.0), Lat));
+	if (Earth) SetActorTransform(Earth->PlaceToWorld(Lon, Lat, 0.0));
 }

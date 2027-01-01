@@ -43,7 +43,7 @@ float2 P = UV, DX = ddx(UV), DY = ddy(UV), Wide2 = max(abs(DX) + abs(DY), 0.002f
 float Pixel = max(Wide2.x, Wide2.y), Close = 1.0f - smoothstep(45.0f, 130.0f, Range), Sharp = 1.0f - smoothstep(0.03f, 0.14f, sqrt(length(DX) * length(DY)));
 float2 Lean = float2(0.0f, 0.0f);
 float3 Colour = Tint;
-if (Kinds * 255.0f > 36.5f && Kinds * 255.0f < 37.5f) Colour = float3(1.0f, 1.0f, 1.0f);
+if (Kinds * 255.0f > 36.5f && Kinds * 255.0f < 39.5f) Colour = float3(1.0f, 1.0f, 1.0f);
 float Rough = 0.88f;
 bool Street = Kind > 36.5f && Kind < 37.5f, Junction = Kind > 38.5f && Kind < 39.5f, Walk = Kind > 199.5f, Dirt = Kind > 32.5f && Kind < 33.5f;
 bool Slab = Walk || Kind > 33.5f && Kind < 34.5f || Kind > 35.5f && Kind < 36.5f;
@@ -137,7 +137,7 @@ else
 		Colour *= lerp(0.86f, 1.12f, Z.Cloud(P * float2(1.6f, 0.4f))) * lerp(float3(1.0f, 1.0f, 1.0f), float3(1.17f, 1.08f, 0.92f), Rut * 0.8f);
 		Rough = 0.95f;
 	}
-	else if (!Street) Colour *= (Junction ? Old : 1.0f) * (Junction ? float3(0.98f, 0.97f, 0.95f) : float3(0.84f, 0.84f, 0.85f)) * (0.90f + 0.20f * Z.Cloud(P * 0.35f)) * (Junction ? 1.0f : 1.0f - 0.3f * Z.Cracks(P, More.y, Pixel, 0.004f) * Close);
+	else if (!Street) Colour *= (Junction ? Old : 1.0f) * (Junction ? float3(0.337f, 0.334f, 0.330f) * (0.92f + 0.13f * Z.Cloud(P * 0.09f)) : float3(0.84f, 0.84f, 0.85f) * (0.90f + 0.20f * Z.Cloud(P * 0.35f))) * (Junction ? 1.0f : 1.0f - 0.3f * Z.Cracks(P, More.y, Pixel, 0.004f) * Close);
 	else
 	{
 		// More.x: half width in centimetres, lanes * 1024, flags * 16384. More.y: free length in decimetres, family * 32768.

@@ -9,7 +9,6 @@
 #include "HAL/PlatformTime.h"
 #include "HomeThreads.h"
 #include "Materials/MaterialInstanceDynamic.h"
-#include "OnEarth.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "PlaceMeshes.h"
 #include "TextureResource.h"
@@ -172,7 +171,7 @@ void AZoomiesTile::Place()
 {
 	const UZoomiesEarth* const Earth = UZoomiesEarth::Get(this);
 	// Heights in the file are metres above the sea, so the tile itself stands at sea level.
-	if (Earth && Place_) SetActorTransform(OnEarth(Earth->PlaceToWorld(Place_->Lon, Place_->Lat, 0.0), Place_->Lat));
+	if (Earth && Place_) SetActorTransform(Earth->PlaceToWorld(Place_->Lon, Place_->Lat, 0.0));
 }
 
 void AZoomiesTile::Add(TSharedRef<FPlace> More)
