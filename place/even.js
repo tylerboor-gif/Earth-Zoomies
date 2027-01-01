@@ -7,7 +7,7 @@ const CELLS = 256, REACH = 3
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value))
 const smooth = (low, high, value) => { const t = clamp((value - low) / (high - low), 0, 1); return t * t * (3 - 2 * t) }
 /** How much a colour is that of grass: no roof, no paving, no sand, no water. */
-const grassy = (r, g, b) => g * 100 <= b * 106 || r * 100 >= g * 120 ? 0 : smooth(1.06, 1.22, g / Math.max(1, b)) * smooth(1.20, 1.08, r / g)
+const grassy = (r, g, b) => g * 100 <= b * 106 || r * 100 >= g * 110 ? 0 : smooth(1.06, 1.22, g / Math.max(1, b)) * smooth(1.10, 1.01, r / g)
 
 /** The mean of each cell with its neighbours, three times over, which is as good as round. */
 function soften(plane, side) {
@@ -45,7 +45,7 @@ export function evenGrass({ size, pixels }) {
     if (known[at] < enough * .01) continue
     const mean = sums.map(plane => plane[at] / known[at]), light = (mean[0] + mean[1] + mean[2]) / 3
     // Where it rains little the grass is straw, and stays so. Woods stay darker than lawns.
-    const sure = smooth(1.16, 1.04, mean[0] / mean[1]) * known[at] / (known[at] + enough), lift = (wanted / light) ** (.6 * smooth(45, 72, light))
+    const sure = smooth(1.09, 1.03, mean[0] / mean[1]) * known[at] / (known[at] + enough), lift = (wanted / light) ** (.6 * smooth(45, 72, light))
     for (let c = 0; c < 3; c++) gains[at * 3 + c] = 1 + (clamp(((LAWN[c] / wanted) / (mean[c] / light)) ** .85 * lift, .6, 1.6) - 1) * sure
   }
   const row = new Float32Array((side + 1) * 3)
