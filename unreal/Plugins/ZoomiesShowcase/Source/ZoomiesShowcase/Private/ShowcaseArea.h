@@ -9,6 +9,7 @@
 
 class UInstancedStaticMeshComponent;
 class UStaticMeshComponent;
+struct FShowcaseLawn;
 struct FShowcaseLayout;
 struct FStreamableHandle;
 
@@ -26,6 +27,8 @@ public:
 	/** Is gone for everyone at once, and takes its models down a few at a time. */
 	void Leave();
 	void Place();
+	/** Close to him everything is solid and grass grows. The rest is only there to be seen, which takes half the memory. */
+	void SetClose(bool bNear, const FVector& Around);
 	bool IsReady() const { return bReady; }
 	float GetProgress() const;
 
@@ -49,6 +52,8 @@ private:
 	FString PathOf(int32 Index) const;
 	bool IsBusy(int32 Index) const;
 	void Stand(int32 Index);
+	void ReadLawn();
+	void Turn(double Until);
 	void Grow();
 	void Sow(FPatch& Patch, FIntPoint At);
 	void Flatten(const FVector& Where, float Radius);
@@ -58,6 +63,8 @@ private:
 	bool FromKey(uint64 Key, int32& Group, int32& Copy) const;
 
 	TSharedPtr<const FShowcaseLayout> Layout;
+	TSharedPtr<const FShowcaseLawn> Lawn; // only while he is close
+	TArray<TWeakObjectPtr<UStaticMeshComponent>> Solids, Turning; // all but ground and water; those that still have to become solid, or stop being it
 	FString Files, Piece;
 	uint16 Number = 0;
 	TSharedPtr<FStreamableHandle> Loading;
@@ -74,7 +81,8 @@ private:
 	FIntPoint Centre = FIntPoint(MAX_int32, MAX_int32);
 	TArray<int32> Waiting; // groups not put up yet
 	float Told = 10.0f;
-	bool bReady = false, bLeaving = false;
+	double Began = 0.0, TurnedFrom = 0.0, Turned = 0.0; // when it began to load, when it began to turn solid or back, and the work that took
+	bool bReady = false, bLeaving = false, bClose = false;
 	FRenderCommandFence Drawn;
 	int32 Slimmed = 0; // so many of Kept have let go of their second copy
 	UPROPERTY()

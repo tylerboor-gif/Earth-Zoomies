@@ -108,6 +108,8 @@ public:
 
 	/** A piece of the Earth of its own. Claim it before the place is loaded, best as soon as play begins. */
 	void Claim(const FZoomiesClaim& New);
+	/** Many changes with a single OnClaims: New is claimed, or claimed with other borders, and Gone is given back to homes and streets. What stands goes on standing. */
+	void Reclaim(const TArray<FZoomiesClaim>& New, const TArray<FName>& Gone);
 	const TArray<FZoomiesClaim>& GetClaims() const { return Claims; }
 	/** Null where nobody has claimed anything. */
 	const FZoomiesClaim* FindClaim(double Lon, double Lat) const;

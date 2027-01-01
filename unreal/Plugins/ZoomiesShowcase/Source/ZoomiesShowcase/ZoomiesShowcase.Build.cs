@@ -7,7 +7,7 @@ public class ZoomiesShowcase : ModuleRules
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		bUseUnity = false;
 		PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "ZoomiesCore", "ZoomiesBreak" });
-		PrivateDependencyModuleNames.AddRange(new[] { "PhysicsCore", "Projects", "RenderCore", "RHI", "ZoomiesPace" });
+		PrivateDependencyModuleNames.AddRange(new[] { "PhysicsCore", "Projects", "RenderCore", "RHI", "ZoomiesLaser", "ZoomiesPace" });
 		// The models are made in the editor, once per computer.
 		if (Target.bBuildEditor)
 		{

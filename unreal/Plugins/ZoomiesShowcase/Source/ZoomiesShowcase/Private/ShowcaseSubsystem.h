@@ -7,6 +7,7 @@
 
 class AShowcaseArea;
 struct FShowcaseLayout;
+struct FZoomiesClaim;
 struct FZoomiesSpot;
 
 /** One prepared square kilometre. Only where it lies is known from the start; the rest is read when it is wanted. */
@@ -21,6 +22,8 @@ struct FShowcasePiece
 	TSharedPtr<const FShowcaseLayout> Head;
 	UPROPERTY()
 	TObjectPtr<AShowcaseArea> Area;
+	bool bOwned = false; // claimed: no ordinary house is built there
+	double Wanted = 0.0; // when he was last close, or pointed his laser there
 	double Away = 0.0; // metres from its edge to the player, as he would be in a few seconds
 };
 
@@ -38,12 +41,19 @@ public:
 	virtual TStatId GetStatId() const override;
 
 private:
-	/** Its square, and the heights of our ground wherever nobody lies beside it. */
-	void Claim(const FShowcasePiece& Piece) const;
+	/** Its claim: the square, and the heights of our ground wherever no other owned piece lies beside it. */
+	FZoomiesClaim Describe(const FShowcasePiece& Piece) const;
+	/** Claims exactly these, and gives the others back to the ordinary homes. */
+	void Own(const TArray<FShowcasePiece*>& Wanted);
+	/** All pieces, the nearest first. */
+	TArray<FShowcasePiece*> Sort(const FVector& Now, const FVector& Soon);
 	void SetOff(const FZoomiesSpot& To);
 	void Show(FShowcasePiece& Piece, bool bShow);
 	/** Where he is and where he will be in a few seconds, or where his trip leads. False while there is neither. */
 	bool FindPlayer(FVector& Now, FVector& Soon) const;
+	/** So many pieces are worth claiming for a trip that begins now. */
+	int32 Choose() const;
+	void Touch(const FVector& Now);
 	/** So many pieces may stand with the memory this computer has left. */
 	int32 CountRoom(int32 Standing);
 	static double AwayFrom(const FShowcasePiece& Piece, const FTransform& Place, const FVector& Now, const FVector& Soon);
@@ -55,4 +65,6 @@ private:
 	double Look = 0.0;
 	int32 Fits = 1;
 	double Counted = 0.0; // when it may be counted again
+	int32 Learnt = 0;     // so many were left when memory ran short, 0 if it never did
+	bool bFlown = false;
 };

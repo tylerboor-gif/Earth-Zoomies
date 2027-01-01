@@ -33,13 +33,20 @@ struct FShowcaseLayout
 	TArray<FGroup> Groups;
 	TArray<FHouse> Houses;
 
-	/** The lawn map: Side by Side cells of Cell centimetres, north-west first. */
+	int64 LawnAt = 0;                // where the lawn map begins in the file
+
+	/** Only where it lies and where to land, if bHead. */
+	bool Load(const FString& File, bool bHead = false);
+};
+
+/** What grows where: Side by Side cells of Cell centimetres, north-west first. 28 MB, so only pieces close to him keep it. */
+struct FShowcaseLawn
+{
 	int32 Side = 0;
 	float Cell = 50.0f;
 	TArray<uint8> Growth;            // 0 nothing, 1 mown lawn, 2 rough grass, 3 forest floor
 	TArray<int16> Heights;           // centimetres
 	TArray<FColor> Tints;
 
-	/** Only where it lies and where to land, if bHead. */
-	bool Load(const FString& File, bool bHead = false);
+	bool Load(const FString& File, int64 At);
 };

@@ -2,6 +2,16 @@
 
 #include "HAL/FileManager.h"
 
+namespace
+{
+	template <typename T> void Fill(FArchive& Ar, TArray<T>& Array, int64 Count)
+	{
+		if (Count < 0 || Count > 100'000'000 || Ar.IsError()) { Ar.SetError(); return; }
+		Array.SetNumUninitialized(Count);
+		Ar.Serialize(Array.GetData(), Count * sizeof(T));
+	}
+}
+
 bool FShowcaseLayout::Load(const FString& File, bool bHead)
 {
 	const TUniquePtr<FArchive> Ar(IFileManager::Get().CreateFileReader(*File));
@@ -9,7 +19,7 @@ bool FShowcaseLayout::Load(const FString& File, bool bHead)
 	uint32 Magic = 0, Num = 0;
 	*Ar << Magic << Lon << Lat << Altitude << Heading << SpotLon << SpotLat;
 	if (Magic != 0x324c535au) return false;
-	const auto Fill = [&Ar](auto& Array, int64 Count) { if (Count < 0 || Count > 100'000'000 || Ar->IsError()) { Ar->SetError(); return; } Array.SetNumUninitialized(Count); Ar->Serialize(Array.GetData(), Count * Array.GetTypeSize()); };
+	const auto Fill = [&Ar](auto& Array, int64 Count) { ::Fill(*Ar, Array, Count); };
 	for (FVector2D& Corner : Corners) *Ar << Corner;
 	for (TArray<FVector>& Edge : Edges)
 	{
@@ -46,13 +56,20 @@ bool FShowcaseLayout::Load(const FString& File, bool bHead)
 		*Ar << House.Key << House.At << House.Yaw << House.Base << House.Eave << House.Storey << House.Model << Points;
 		Fill(House.Outline, Points);
 	}
+	LawnAt = Ar->Tell();
+	return !Ar->IsError();
+}
+
+bool FShowcaseLawn::Load(const FString& File, int64 At)
+{
+	const TUniquePtr<FArchive> Ar(IFileManager::Get().CreateFileReader(*File));
+	if (!Ar) return false;
+	Ar->Seek(At);
 	*Ar << Side << Cell;
-	if (Side > 0 && Side <= 8192)
-	{
-		const int64 Cells = int64(Side) * Side;
-		Fill(Growth, Cells);
-		Fill(Heights, Cells);
-		Fill(Tints, Cells);
-	}
+	if (Ar->IsError() || Side <= 0 || Side > 8192) return false;
+	const int64 Cells = int64(Side) * Side;
+	Fill(*Ar, Growth, Cells);
+	Fill(*Ar, Heights, Cells);
+	Fill(*Ar, Tints, Cells);
 	return !Ar->IsError();
 }

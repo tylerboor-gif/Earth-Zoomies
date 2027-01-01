@@ -61,6 +61,19 @@ void UZoomiesStage::Claim(const FZoomiesClaim& New)
 	OnClaims.Broadcast();
 }
 
+void UZoomiesStage::Reclaim(const TArray<FZoomiesClaim>& New, const TArray<FName>& Gone)
+{
+	for (FZoomiesClaim One : New)
+	{
+		FZoomiesClaim* const Old = Claims.FindByPredicate([&One](const FZoomiesClaim& Other) { return Other.Id == One.Id; });
+		if (!Old) { Claims.Add(MoveTemp(One)); continue; }
+		One.bStands = Old->bStands;
+		*Old = MoveTemp(One);
+	}
+	Claims.RemoveAll([&Gone](const FZoomiesClaim& One) { return Gone.Contains(One.Id); });
+	OnClaims.Broadcast();
+}
+
 void UZoomiesStage::SetStanding(FName Id, bool bStands)
 {
 	FZoomiesClaim* const Claim = Claims.FindByPredicate([Id](const FZoomiesClaim& One) { return One.Id == Id; });

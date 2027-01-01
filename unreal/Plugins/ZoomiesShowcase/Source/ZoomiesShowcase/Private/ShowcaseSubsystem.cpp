@@ -1,5 +1,6 @@
 #include "ShowcaseSubsystem.h"
 
+#include "Algo/Sort.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
@@ -12,6 +13,7 @@
 #include "ShowcaseArea.h"
 #include "ShowcaseLayout.h"
 #include "ZoomiesEarth.h"
+#include "ZoomiesLaserComponent.h"
 #include "ZoomiesPace.h"
 #include "ZoomiesShowcaseLog.h"
 #include "ZoomiesStage.h"
@@ -22,8 +24,14 @@ namespace
 {
 	const FName First(TEXT("Showcase")); // the piece with the spot to land on; the others add their name to this
 	const double HalfSide = 512.0;       // metres
-	const double LoadWithin = 2500.0, DropBeyond = 4000.0; // metres from a piece's edge
-	const uint64 Plenty = 2ull << 30, Short = 3ull << 28; // bytes: a further piece comes only with that much free, and one goes below the other
+	const double LoadWithin = 3500.0, DropBeyond = 4500.0; // metres from a piece's edge: from any of nine the other eight
+	const double CloseWithin = 400.0, CloseBeyond = 700.0; // metres: solid, with a lawn
+	const double LaserReach = 3000.0;    // metres
+	const uint64 Plenty = 3ull << 29, Short = 3ull << 28; // bytes: a further piece comes only with that much free, and one goes below the other
+	// Megabytes, measured with the nine around Chilesburg: a piece only to be seen, what a close one takes on top, and what the globe, the ordinary homes and the
+	// pictures of a place still take after a trip has begun, the first time and later.
+	const double Light = 300.0, Close = 250.0, FirstRest = 4500.0, LaterRest = 1000.0;
+	const double Share = 5000.0;         // megabytes that all pieces together may take
 	const double Ahead = 5.0;            // seconds: pieces he flies towards come first
 
 	TAutoConsoleVariable<int32> Most(TEXT("zoomies.TestAreaPieces"), 9, TEXT("So many prepared pieces stand at the same time, the nearest"));
@@ -77,20 +85,22 @@ void UShowcaseSubsystem::OnWorldBeginPlay(UWorld& World)
 		if (FPaths::FileExists(Picture)) Spot.Picture = FPaths::ConvertRelativePathToFull(Picture);
 		Stage->AddSpot(Spot);
 	}
-	for (const FShowcasePiece& Piece : Pieces) Claim(Piece);
+	TArray<FShowcasePiece*> All;
+	for (FShowcasePiece& Piece : Pieces) All.Add(&Piece);
+	Own(All);
 	UE_LOG(LogShowcase, Display, TEXT("%d prepared pieces in this package."), Pieces.Num());
 	if (Pieces.IsEmpty()) return;
 	Trip = Stage->OnTrip.AddUObject(this, &UShowcaseSubsystem::SetOff);
 	Moved = Earth->OnOriginMoved.AddWeakLambda(this, [this](const FTransform&) { for (const FShowcasePiece& Piece : Pieces) if (Piece.Area) Piece.Area->Place(); });
 }
 
-void UShowcaseSubsystem::Claim(const FShowcasePiece& Piece) const
+FZoomiesClaim UShowcaseSubsystem::Describe(const FShowcasePiece& Piece) const
 {
 	const FShowcaseLayout& Head = *Piece.Head;
 	FZoomiesClaim New;
 	New.Id = Piece.Id;
 	New.bGround = true;
-	const auto Beside = [&](int32 East, int32 North) { return Pieces.ContainsByPredicate([&](const FShowcasePiece& One) { return One.Step == Piece.Step + FIntPoint(East, North); }); };
+	const auto Beside = [&](int32 East, int32 North) { return Pieces.ContainsByPredicate([&](const FShowcasePiece& One) { return One.bOwned && One.Step == Piece.Step + FIntPoint(East, North); }); };
 	const bool Near[4] = { Beside(0, -1), Beside(1, 0), Beside(0, 1), Beside(-1, 0) };
 	// Our ground ends a little beyond its square. Ordinary land begins a metre and a half inside it, so that no slit shows between them,
 	// and squares side by side overlap by half a metre, or a strip of ordinary land would stay there.
@@ -102,7 +112,44 @@ void UShowcaseSubsystem::Claim(const FShowcasePiece& Piece) const
 		New.Corners.Add(Head.Corners[0] * ((1.0 - X) * (1.0 - Y)) + Head.Corners[1] * (X * (1.0 - Y)) + Head.Corners[2] * (X * Y) + Head.Corners[3] * ((1.0 - X) * Y));
 	}
 	for (int32 Side = 0; Side < 4; Side++) if (!Near[Side]) New.Edge.Append(Head.Edges[Side]);
-	UZoomiesStage::Get(this)->Claim(New);
+	return New;
+}
+
+void UShowcaseSubsystem::Own(const TArray<FShowcasePiece*>& Wanted)
+{
+	bool bChanged = false;
+	TArray<FName> Gone;
+	for (FShowcasePiece& Piece : Pieces)
+	{
+		const bool bOwn = Wanted.Contains(&Piece);
+		if (bOwn == Piece.bOwned) continue;
+		bChanged = true;
+		if (!bOwn)
+		{
+			Show(Piece, false);
+			Gone.Add(Piece.Id);
+		}
+		Piece.bOwned = bOwn;
+	}
+	if (!bChanged) return;
+	// Those that stay have other neighbours now, so their borders change too.
+	TArray<FZoomiesClaim> New;
+	for (const FShowcasePiece& Piece : Pieces) if (Piece.bOwned) New.Add(Describe(Piece));
+	UZoomiesStage::Get(this)->Reclaim(New, Gone);
+	UE_LOG(LogShowcase, Display, TEXT("%d of %d prepared pieces are claimed."), New.Num(), Pieces.Num());
+}
+
+TArray<FShowcasePiece*> UShowcaseSubsystem::Sort(const FVector& Now, const FVector& Soon)
+{
+	const UZoomiesEarth* const Earth = UZoomiesEarth::Get(this);
+	TArray<FShowcasePiece*> Order;
+	for (FShowcasePiece& Piece : Pieces)
+	{
+		Piece.Away = AwayFrom(Piece, Earth->PlaceToWorld(Piece.Head->Lon, Piece.Head->Lat, Piece.Head->Altitude), Now, Soon);
+		Order.Add(&Piece);
+	}
+	Algo::SortBy(Order, [](const FShowcasePiece* Piece) { return Piece->Away; });
+	return Order;
 }
 
 void UShowcaseSubsystem::Deinitialize()
@@ -116,12 +163,22 @@ void UShowcaseSubsystem::Deinitialize()
 void UShowcaseSubsystem::SetOff(const FZoomiesSpot& To)
 {
 	UZoomiesStage* const Stage = UZoomiesStage::Get(this);
+	// Once for each trip, before any ordinary home is asked for: in flight a change would take them all down for a while. What isn't claimed gets ordinary homes.
+	const FVector At = UZoomiesEarth::Get(this)->PlaceToWorld(To.Lon, To.Lat, Pieces[0].Head->Altitude).GetLocation();
+	TArray<FShowcasePiece*> Order = Sort(At, At);
+	if (Order[0]->Away < LoadWithin)
+	{
+		Order.SetNum(FMath::Min(Order.Num(), Choose()));
+		Own(Order);
+	}
+	bFlown = true;
 	const FZoomiesClaim* const Claim = Stage->FindClaim(To.Lon, To.Lat);
 	FShowcasePiece* const Into = Claim ? Pieces.FindByPredicate([&](const FShowcasePiece& Piece) { return Piece.Id == Claim->Id; }) : nullptr;
 	Landing = NAME_None;
 	Look = 0.0;
 	if (!Into) return;
 	Show(*Into, true);
+	if (Into->Area) Into->Area->SetClose(true, At);
 	if (!Into->Area || Into->Area->IsReady()) return;
 	Landing = Into->Id;
 	Stage->Hold(First);
@@ -166,12 +223,57 @@ double UShowcaseSubsystem::AwayFrom(const FShowcasePiece& Piece, const FTransfor
 {
 	// The nearest he gets to the square on his way: a few points on it are enough for a square this large.
 	double Best = UE_DOUBLE_BIG_NUMBER;
-	for (int32 I = 0; I <= 4; I++)
+	for (int32 I = 0; I <= 8; I++)
 	{
-		const FVector At = Place.InverseTransformPosition(FMath::Lerp(Now, Soon, I / 4.0)) / 100.0;
-		Best = FMath::Min(Best, FVector(FMath::Max(FMath::Abs(At.X) - HalfSide, 0.0), FMath::Max(FMath::Abs(At.Y) - HalfSide, 0.0), At.Z).Size());
+		const FVector At = Place.InverseTransformPosition(FMath::Lerp(Now, Soon, I / 8.0)) / 100.0;
+		Best = FMath::Min(Best, FVector(FMath::Max(FMath::Abs(At.X) - HalfSide, 0.0), FMath::Max(FMath::Abs(At.Y) - HalfSide, 0.0), FMath::Max(At.Z, 0.0)).Size());
 	}
 	return Best;
+}
+
+int32 UShowcaseSubsystem::Choose() const
+{
+	const FPlatformMemoryStats Memory = FPlatformMemory::GetStats();
+	int32 Standing = 0;
+	for (const FShowcasePiece& Piece : Pieces) Standing += Piece.Area != nullptr;
+	const double Free = double(Memory.AvailablePhysical >> 20) + Standing * Light;
+	const double Room = FMath::Min(Free - (bFlown ? LaterRest : FirstRest), Share);
+	int32 Number = FMath::Clamp(FMath::FloorToInt32((Room - 2.0 * Close) / Light), 1, Most->GetInt());
+	if (Learnt > 0) Number = FMath::Min(Number, Learnt);
+	UE_LOG(LogShowcase, Display, TEXT("%.0f MB free of %llu, %d pieces stand: room for %d."), double(Memory.AvailablePhysical >> 20), Memory.TotalPhysical >> 20, Standing, Number);
+	return Number;
+}
+
+/** What he is close to, what he reaches in the next seconds, and what his laser points at. */
+void UShowcaseSubsystem::Touch(const FVector& Now)
+{
+	const APlayerController* const Player = GetWorld()->GetFirstPlayerController();
+	const APawn* const Pawn = Player ? Player->GetPawn() : nullptr;
+	const UZoomiesLaserComponent* const Laser = Pawn ? Pawn->FindComponentByClass<UZoomiesLaserComponent>() : nullptr;
+	const double Clock = FPlatformTime::Seconds();
+	for (FShowcasePiece& Piece : Pieces)
+	{
+		if (!Piece.Area) continue;
+		FVector Around = Now;
+		bool bNear = Piece.Away < CloseWithin;
+		if (Laser && Laser->IsOn())
+		{
+			const FTransform Place = Piece.Area->GetActorTransform();
+			const FVector Eye = Place.InverseTransformPosition(Player->PlayerCameraManager->GetCameraLocation()), Way = Place.InverseTransformVector(Player->GetControlRotation().Vector());
+			// Where the beam comes down to the height of the roofs, or its end.
+			const double Far = FMath::Min(Way.Z < -0.01 ? FMath::Max(Eye.Z / -Way.Z, 0.0) : UE_DOUBLE_BIG_NUMBER, LaserReach * 100.0);
+			for (double Part = 0.25; Part <= 1.0 && !bNear; Part += 0.25)
+			{
+				const FVector At = Eye + Way * (Far * Part);
+				if (At.Z > 6000.0 || FMath::Max(FMath::Abs(At.X), FMath::Abs(At.Y)) > HalfSide * 100.0) continue;
+				bNear = true;
+				Around = Place.TransformPosition(At);
+			}
+		}
+		if (bNear) Piece.Wanted = Clock;
+		// Not at once, or a piece at the edge of his way would turn again and again.
+		if (bNear || (Piece.Away > CloseBeyond && Clock - Piece.Wanted > 15.0)) Piece.Area->SetClose(bNear, Around);
+	}
 }
 
 int32 UShowcaseSubsystem::CountRoom(int32 Standing)
@@ -187,7 +289,11 @@ int32 UShowcaseSubsystem::CountRoom(int32 Standing)
 			const int32 Before = Fits;
 			Fits = FMath::Max(FMath::Min(Fits, Standing) - 2, 1); // one more than fits is left alone, see Tick
 			Counted = Now + 10.0; // what goes takes a while to give its memory back
-			if (Fits < Before) UE_LOG(LogShowcase, Display, TEXT("Memory is short, %llu MB free: %d pieces may stand."), Memory.AvailablePhysical >> 20, Fits);
+			if (Fits < Before)
+			{
+				Learnt = Fits;
+				UE_LOG(LogShowcase, Display, TEXT("Memory is short, %llu MB free: %d pieces may stand."), Memory.AvailablePhysical >> 20, Fits);
+			}
 		}
 		else if (Memory.AvailablePhysical > Plenty && Pressure != FPlatformMemoryStats::EMemoryPressureStatus::Warning) Fits = FMath::Max(Fits, Standing + 1);
 	}
@@ -217,13 +323,8 @@ void UShowcaseSubsystem::Tick(float Seconds)
 	Look = 0.25;
 	FVector Now, Soon;
 	if (!FindPlayer(Now, Soon)) return;
-	TArray<FShowcasePiece*, TInlineAllocator<32>> Order;
-	for (FShowcasePiece& Piece : Pieces)
-	{
-		Piece.Away = AwayFrom(Piece, Earth->PlaceToWorld(Piece.Head->Lon, Piece.Head->Lat, Piece.Head->Altitude), Now, Soon);
-		Order.Add(&Piece);
-	}
-	Order.Sort([](const FShowcasePiece& A, const FShowcasePiece& B) { return A.Away < B.Away; });
+	const TArray<FShowcasePiece*> Order = Sort(Now, Soon).FilterByPredicate([](const FShowcasePiece* Piece) { return Piece->bOwned; });
+	Touch(Now);
 	int32 Standing = 0;
 	for (const FShowcasePiece& Piece : Pieces) Standing += Piece.Area != nullptr;
 	const int32 Room = CountRoom(Standing);
@@ -237,7 +338,7 @@ void UShowcaseSubsystem::Tick(float Seconds)
 		if (Order[I]->Area) continue;
 		if (Standing > Room) Show(*Order[Room], false);
 		Show(*Order[I], true);
-		break;
+		return;
 	}
 }
 

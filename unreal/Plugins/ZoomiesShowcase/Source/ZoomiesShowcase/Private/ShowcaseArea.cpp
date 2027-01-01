@@ -1,5 +1,6 @@
 #include "ShowcaseArea.h"
 
+#include "Algo/Sort.h"
 #include "Async/Async.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -10,7 +11,9 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
+#include "HAL/PlatformMemory.h"
 #include "PhysicsEngine/BodySetup.h"
+#include "RenderUtils.h"
 #include "ShowcaseFile.h"
 #include "ShowcaseLayout.h"
 #include "StaticMeshResources.h"
@@ -32,7 +35,13 @@ namespace
 		Component.ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Rigid;
 	}
 
-	TAutoConsoleVariable<bool> Lean(TEXT("zoomies.TestAreaLean"), true, TEXT("Lets go of second copies of the models in memory once they stand"));
+	TAutoConsoleVariable<int32> Lean(TEXT("zoomies.TestAreaLean"), 2, TEXT("1 lets go of second copies of the models in memory once they stand, 2 also of the coarse form that Nanite never draws"));
+
+	/** Lets go of the shape that one can touch. Unreal makes one for every model it loads, and makes it again when something solid needs it. */
+	void Soften(const UStaticMesh* Mesh)
+	{
+		if (UBodySetup* const Body = Mesh ? Mesh->GetBodySetup() : nullptr; Body && Body->bCreatedPhysicsMeshes) Body->ClearPhysicsMeshes();
+	}
 
 	/** Played from the editor, Unreal keeps a second copy of what the graphics card and the physics have already, for people who edit. A packaged game doesn't. */
 	void Slim(UStaticMesh& Mesh)
@@ -50,10 +59,31 @@ namespace
 		}
 		if (UBodySetup* const Body = Mesh.GetBodySetup(); Body && Body->bCreatedPhysicsMeshes) Body->CookedFormatData.FlushData();
 #endif
+		// Nanite draws from pages of its own. What lies beside them on the graphics card is for computers without Nanite, and the physics has made its own from it.
+		if (Lean.GetValueOnGameThread() < 2 || !Mesh.HasValidNaniteData() || !UseNanite(GMaxRHIShaderPlatform)) return;
+		if (FStaticMeshRenderData* const Data = Mesh.GetRenderData(); Data && Data->IsInitialized())
+		{
+			for (int32 I = 0; I < Data->LODResources.Num(); I++)
+			{
+				Data->LODVertexFactories[I].ReleaseResources();
+				FStaticMeshLODResources& Level = Data->LODResources[I];
+				BeginReleaseResource(&Level.IndexBuffer);
+				BeginReleaseResource(&Level.DepthOnlyIndexBuffer);
+				BeginReleaseResource(&Level.VertexBuffers.StaticMeshVertexBuffer);
+				BeginReleaseResource(&Level.VertexBuffers.PositionVertexBuffer);
+				BeginReleaseResource(&Level.VertexBuffers.ColorVertexBuffer);
+				if (Level.AdditionalIndexBuffers)
+				{
+					BeginReleaseResource(&Level.AdditionalIndexBuffers->ReversedIndexBuffer);
+					BeginReleaseResource(&Level.AdditionalIndexBuffers->WireframeIndexBuffer);
+					BeginReleaseResource(&Level.AdditionalIndexBuffers->ReversedDepthOnlyIndexBuffer);
+				}
+			}
+		}
 	}
 
-	/** All pieces together get this many seconds of a frame. */
-	const double PerFrame = 0.004;
+	/** All pieces together get this many seconds of a frame, or this part of a slow one. */
+	const double PerFrame = 0.004, PerSecond = 0.15;
 }
 
 // Buildings, ground and ponds belong to one piece. Trees, cars and everything small are the same models everywhere.
@@ -89,11 +119,12 @@ void AShowcaseArea::Begin(TSharedRef<const FShowcaseLayout> InHead, const FStrin
 	Layout = InHead;
 	Files = InFiles;
 	Piece = InPiece;
+	Began = FPlatformTime::Seconds();
 	TArray<FString> Steps;
 	Piece.ParseIntoArray(Steps, TEXT("_"));
 	if (Steps.Num() == 3) Number = uint16(((FCString::Atoi(*Steps[1]) + 128) & 255) << 8 | ((FCString::Atoi(*Steps[2]) + 128) & 255));
 	Place();
-	// The lawn map alone is 28 MB: read it beside the game.
+	// Beside the game: a piece has some 50,000 things standing on it.
 	Async(EAsyncExecution::Thread, [Self = TWeakObjectPtr<AShowcaseArea>(this), File = Files / TEXT("layout.bin")]
 	{
 		const TSharedRef<FShowcaseLayout> Read = MakeShared<FShowcaseLayout>();
@@ -131,8 +162,67 @@ void AShowcaseArea::LoadModels(TSharedPtr<const FShowcaseLayout> Whole)
 	TSet<FSoftObjectPath> Paths;
 	for (int32 I = 0; I < Layout->Groups.Num(); I++) Paths.Add(FSoftObjectPath(PathOf(I)));
 	for (const TCHAR* const Blades : { TEXT("Lawn"), TEXT("Rough") }) Paths.Add(FSoftObjectPath(PathOf(Blades, false)));
+	if (bClose) ReadLawn();
 	Loading = UAssetManager::GetStreamableManager().RequestAsyncLoad(Paths.Array(), FStreamableDelegate(), FStreamableManager::AsyncLoadHighPriority);
 	UE_LOG(LogShowcase, Display, TEXT("%s: loading %d models for %d groups and %d buildings."), *Piece, Paths.Num(), Layout->Groups.Num(), Layout->Houses.Num());
+}
+
+void AShowcaseArea::SetClose(bool bNear, const FVector& Around)
+{
+	if (bNear == bClose || bLeaving) return;
+	bClose = bNear;
+	Turning = Solids;
+	Turned = 0.0;
+	TurnedFrom = FPlatformTime::Seconds();
+	if (bClose)
+	{
+		// What is next to him first: it is taken from the end.
+		const auto Away = [&](const TWeakObjectPtr<UStaticMeshComponent>& One) { return One.IsValid() && !One->IsA<UInstancedStaticMeshComponent>() ? FVector::DistSquared2D(One->GetComponentLocation(), Around) : 0.0; };
+		Algo::SortBy(Turning, Away, TGreater<>());
+		ReadLawn();
+		return;
+	}
+	Lawn.Reset();
+	for (const FPatch& Patch : Patches) for (const TWeakObjectPtr<UInstancedStaticMeshComponent>& Blades : Patch.Blades) if (Blades.IsValid()) Blades->DestroyComponent();
+	Patches.Reset();
+	Sown.Reset();
+	Centre = FIntPoint(MAX_int32, MAX_int32);
+}
+
+void AShowcaseArea::ReadLawn()
+{
+	if (Layout->LawnAt == 0) return; // comes with the rest
+	Async(EAsyncExecution::Thread, [Self = TWeakObjectPtr<AShowcaseArea>(this), File = Files / TEXT("layout.bin"), At = Layout->LawnAt]
+	{
+		const TSharedRef<FShowcaseLawn> Read = MakeShared<FShowcaseLawn>();
+		const bool bGood = Read->Load(File, At);
+		AsyncTask(ENamedThreads::GameThread, [Self, Read, bGood]
+		{
+			if (AShowcaseArea* const Area = Self.Get(); Area && bGood && Area->bClose && !Area->bLeaving) Area->Lawn = Read;
+		});
+	});
+}
+
+void AShowcaseArea::Turn(double Until)
+{
+	if (Turning.IsEmpty()) return;
+	FZoomiesWork Work(TEXT("test area: solid or not"));
+	const double From = FPlatformTime::Seconds();
+	while (!Turning.IsEmpty() && FPlatformTime::Seconds() < Until)
+	{
+		UStaticMeshComponent* const Part = Turning.Pop(EAllowShrinking::No).Get();
+		if (!Part) continue;
+		const bool bSolid = bClose && Part->GetVisibleFlag(); // a broken house is hidden, and its rubble lies there instead
+		Part->SetCollisionEnabled(bSolid ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
+		UStaticMesh* const Mesh = Part->GetStaticMesh();
+		if (!Mesh || !HouseOf.Contains(Part)) continue; // trees, cars and the like belong to all pieces together
+		if (!bClose) Soften(Mesh);
+#if WITH_EDITOR
+		else if (UBodySetup* const Body = Mesh->GetBodySetup()) Body->CookedFormatData.FlushData();
+#endif
+	}
+	Turned += FPlatformTime::Seconds() - From;
+	if (Turning.IsEmpty()) UE_LOG(LogShowcase, Display, TEXT("%s: %s, %.0f ms of work in %.1f s."), *Piece, bClose ? TEXT("solid") : TEXT("only to be seen"), Turned * 1000.0, FPlatformTime::Seconds() - TurnedFrom);
 }
 
 void AShowcaseArea::Place()
@@ -156,7 +246,7 @@ void AShowcaseArea::Tick(float Seconds)
 	if (Frame != GFrameCounter)
 	{
 		Frame = GFrameCounter;
-		Until = FPlatformTime::Seconds() + PerFrame;
+		Until = FPlatformTime::Seconds() + FMath::Max(PerFrame, Seconds * PerSecond);
 	}
 	if (bLeaving)
 	{
@@ -189,23 +279,27 @@ void AShowcaseArea::Tick(float Seconds)
 			return;
 		}
 		bReady = true;
-			TArray<uint64> Keys;
+		TArray<uint64> Keys;
 		HouseByKey.GetKeys(Keys);
 		if (UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this)) Events->TargetsLoaded(this, Keys);
-		UE_LOG(LogShowcase, Display, TEXT("%s stands."), *Piece);
+		UE_LOG(LogShowcase, Display, TEXT("%s stands after %.1f s, %llu MB free."), *Piece, FPlatformTime::Seconds() - Began, FPlatformMemory::GetStats().AvailablePhysical >> 20);
 		// Not before the graphics card has its copy.
 		Drawn.BeginFence();
 	}
-	if (Slimmed < Kept.Num() && Lean.GetValueOnGameThread() && Drawn.IsFenceComplete())
+	if (Slimmed < Kept.Num() && Lean.GetValueOnGameThread() > 0 && Drawn.IsFenceComplete())
 	{
 		FZoomiesWork Work(TEXT("test area: second copies"));
 		const FString Own = FString::Printf(TEXT("%s/%s/"), Folder, *Piece);
 		for (; Slimmed < Kept.Num() && FPlatformTime::Seconds() < Until; Slimmed++)
 		{
-			if (UStaticMesh* const Mesh = Cast<UStaticMesh>(Kept[Slimmed]); Mesh && Mesh->GetPathName().StartsWith(Own)) Slim(*Mesh);
+			UStaticMesh* const Mesh = Cast<UStaticMesh>(Kept[Slimmed]);
+			if (!Mesh || !Mesh->GetPathName().StartsWith(Own)) continue;
+			Slim(*Mesh);
+			if (!bClose && HouseByModel.Contains(Mesh->GetName())) Soften(Mesh);
 		}
 		if (Slimmed == Kept.Num()) UE_LOG(LogShowcase, Display, TEXT("%s: second copies let go."), *Piece);
 	}
+	Turn(Until);
 	Grow();
 }
 
@@ -250,6 +344,11 @@ void AShowcaseArea::Stand(int32 Index)
 		Component->ComponentTags.Add(TEXT("ZoomiesWater"));
 		Component->ComponentTags.Add(TEXT("Water"));
 	}
+	if (Group.Kind != EKind::Ground && Group.Kind != EKind::Water)
+	{
+		Solids.Add(Component);
+		if (!bClose) Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
 	if (UInstancedStaticMeshComponent* const Many = Cast<UInstancedStaticMeshComponent>(Component))
 	{
 		Many->SetNumCustomDataFloats(Group.Numbers);
@@ -275,13 +374,13 @@ void AShowcaseArea::Stand(int32 Index)
 
 void AShowcaseArea::Grow()
 {
-	if (Layout->Side <= 0) return;
+	if (!Lawn) return;
 	const APlayerController* const Player = GetWorld()->GetFirstPlayerController();
 	if (!Player || !Player->PlayerCameraManager) return;
 	const FVector Eye = GetActorTransform().InverseTransformPosition(Player->PlayerCameraManager->GetCameraLocation());
-	const double Half = Layout->Side * Layout->Cell * 0.5, Size = PatchCells * Layout->Cell;
+	const double Half = Lawn->Side * Lawn->Cell * 0.5, Size = PatchCells * Lawn->Cell;
 	const FIntPoint Now(FMath::FloorToInt((Eye.X + Half) / Size), FMath::FloorToInt((Eye.Y + Half) / Size));
-	const int32 Across = Layout->Side / PatchCells;
+	const int32 Across = Lawn->Side / PatchCells;
 	// Blades are too small to see from higher up.
 	const bool bNear = Eye.Z < 12000.0 && Now.X > -PatchReach && Now.Y > -PatchReach && Now.X < Across + PatchReach && Now.Y < Across + PatchReach;
 	if (!bNear) return;
@@ -316,8 +415,9 @@ void AShowcaseArea::Grow()
 
 void AShowcaseArea::Flatten(const FVector& Where, float Radius)
 {
+	if (!Lawn) return;
 	const FVector At = GetActorTransform().InverseTransformPosition(Where);
-	const double Half = Layout->Side * Layout->Cell * 0.5, Size = PatchCells * Layout->Cell;
+	const double Half = Lawn->Side * Lawn->Cell * 0.5, Size = PatchCells * Lawn->Cell;
 	if (FMath::Abs(At.X) > Half || FMath::Abs(At.Y) > Half) return;
 	Craters.Emplace(At.X, At.Y, Radius);
 	const auto On = [&](double V) { return FMath::FloorToInt((V + Half) / Size); };
@@ -330,11 +430,12 @@ void AShowcaseArea::Flatten(const FVector& Where, float Radius)
 // A landing there throws up turf and soil. On a roof or a deck it doesn't.
 void AShowcaseArea::TellGrass(const FVector& Where, bool& bGrass)
 {
+	if (!Lawn) return;
 	const FVector At = GetActorTransform().InverseTransformPosition(Where);
-	const int32 Side = Layout->Side, I = FMath::FloorToInt32(At.X / Layout->Cell + Side * 0.5), J = FMath::FloorToInt32(At.Y / Layout->Cell + Side * 0.5);
+	const int32 Side = Lawn->Side, I = FMath::FloorToInt32(At.X / Lawn->Cell + Side * 0.5), J = FMath::FloorToInt32(At.Y / Lawn->Cell + Side * 0.5);
 	if (I < 0 || J < 0 || I >= Side || J >= Side) return;
 	const int32 Cell = J * Side + I;
-	if (Layout->Growth[Cell] != 0 && FMath::Abs(At.Z - Layout->Heights[Cell]) < 150.0) bGrass = true;
+	if (Lawn->Growth[Cell] != 0 && FMath::Abs(At.Z - Lawn->Heights[Cell]) < 150.0) bGrass = true;
 }
 
 void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
@@ -342,29 +443,29 @@ void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
 	Patch.At = At;
 	TArray<FTransform> Places[2];
 	TArray<float> Data[2];
-	const int32 Side = Layout->Side;
-	const float Half = Side * Layout->Cell * 0.5f;
+	const int32 Side = Lawn->Side;
+	const float Half = Side * Lawn->Cell * 0.5f;
 	for (int32 Y = 0; Y < PatchCells; Y++) for (int32 X = 0; X < PatchCells; X++)
 	{
 		const int32 I = At.X * PatchCells + X, J = At.Y * PatchCells + Y, Cell = J * Side + I;
-		const uint8 Kind = Layout->Growth[Cell];
+		const uint8 Kind = Lawn->Growth[Cell];
 		// 1 lawn, 2 long grass, 3 the leaves below trees with a tuft here and there. Long grass has gaps, a lawn hasn't.
 		if (Kind < 1 || Kind > 3) continue;
 		const uint32 Luck = HashCombineFast(::GetTypeHash(I), ::GetTypeHash(J)), Chance = MurmurFinalize32(Luck) % 100;
 		if (Kind == 3 ? Chance > 22 : Kind == 2 && Chance > 91) continue;
-		const FVector2D Spot((I + 0.5) * Layout->Cell - Half, (J + 0.5) * Layout->Cell - Half);
+		const FVector2D Spot((I + 0.5) * Lawn->Cell - Half, (J + 0.5) * Lawn->Cell - Half);
 		if (Craters.ContainsByPredicate([&](const FVector& One) { return FVector2D::DistSquared(Spot, FVector2D(One)) < One.Z * One.Z; })) continue;
-		const float Z = Layout->Heights[Cell];
+		const float Z = Lawn->Heights[Cell];
 		// Lean with the ground.
-		const float East = I + 1 < Side ? Layout->Heights[Cell + 1] - Z : 0.0f, South = J + 1 < Side ? Layout->Heights[Cell + Side] - Z : 0.0f;
-		const FVector Up = FVector(-FMath::Clamp(East, -30.0f, 30.0f), -FMath::Clamp(South, -30.0f, 30.0f), Layout->Cell).GetSafeNormal();
+		const float East = I + 1 < Side ? Lawn->Heights[Cell + 1] - Z : 0.0f, South = J + 1 < Side ? Lawn->Heights[Cell + Side] - Z : 0.0f;
+		const FVector Up = FVector(-FMath::Clamp(East, -30.0f, 30.0f), -FMath::Clamp(South, -30.0f, 30.0f), Lawn->Cell).GetSafeNormal();
 		const FQuat Turn = FQuat::FindBetweenNormals(FVector::UpVector, Up) * FQuat(FVector::UpVector, (Luck & 255) / 256.0 * UE_TWO_PI);
 		// Any direction and beside its place, or the patches stand in rows: a lawn closes only if it stays near, long grass shows every row.
 		const float Aside = ((Luck >> 16) & 255) / 255.0f - 0.5f, Along = (Luck >> 24) / 255.0f - 0.5f;
 		const int32 Set = Kind == 1 ? 0 : 1;
 		const float Stray = Set ? 0.95f : 0.3f;
-		Places[Set].Emplace(Turn, FVector((I + 0.5f + Aside * Stray) * Layout->Cell - Half, (J + 0.5f + Along * Stray) * Layout->Cell - Half, Z), FVector(1.15, 1.15, (Kind == 1 ? 0.8 : Kind == 2 ? 0.65 : 0.35) + (Kind == 2 ? 0.7 : 0.4) * ((Luck >> 8) & 255) / 255.0));
-		const FColor Tint = Layout->Tints[Cell];
+		Places[Set].Emplace(Turn, FVector((I + 0.5f + Aside * Stray) * Lawn->Cell - Half, (J + 0.5f + Along * Stray) * Lawn->Cell - Half, Z), FVector(1.15, 1.15, (Kind == 1 ? 0.8 : Kind == 2 ? 0.65 : 0.35) + (Kind == 2 ? 0.7 : 0.4) * ((Luck >> 8) & 255) / 255.0));
+		const FColor Tint = Lawn->Tints[Cell];
 		// The last one: how far downwind it stands, in metres, so that gusts run over the lawn.
 		Data[Set].Append({ Tint.R / 128.0f, Tint.G / 128.0f, Tint.B / 128.0f, float(Spot.X * 0.0086 + Spot.Y * 0.0051) });
 	}
@@ -392,7 +493,7 @@ void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
 			Blades->bAffectDynamicIndirectLighting = false;
 			Blades->SetNumCustomDataFloats(4);
 			Sway(*Blades, 2500);
-			Blades->SetCullDistance((PatchReach + 0.5f) * PatchCells * Layout->Cell);
+			Blades->SetCullDistance((PatchReach + 0.5f) * PatchCells * Lawn->Cell);
 			Blades->RegisterComponent();
 			Patch.Blades[Set] = Blades;
 		}
@@ -519,7 +620,7 @@ void AShowcaseArea::SetTargetHidden(uint64 Key, bool bHide)
 		if (UStaticMeshComponent* const Part = HouseParts[*House].Get())
 		{
 			Part->SetVisibility(!bHide);
-			Part->SetCollisionEnabled(bHide ? ECollisionEnabled::NoCollision : ECollisionEnabled::QueryAndPhysics);
+			Part->SetCollisionEnabled(bHide || !bClose ? ECollisionEnabled::NoCollision : ECollisionEnabled::QueryAndPhysics);
 		}
 		return;
 	}
