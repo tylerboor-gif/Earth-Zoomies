@@ -115,7 +115,7 @@ FString UZoomiesShowcaseMaker::MakeModels(const FString& File, const FString& Fo
 	// A model whose bytes are the same as last time stays as it is. Raise Maker when this function makes something else of them.
 	const bool bHomes = FPaths::GetBaseFilename(File) == TEXT("Homes");
 	const bool bLand = FPaths::GetBaseFilename(File) == TEXT("Ground");
-	const TCHAR* const Maker = bHomes || bLand ? TEXT("7") : TEXT("6");
+	const TCHAR* const Maker = bLand ? TEXT("8") : bHomes ? TEXT("7") : TEXT("6");
 	TArray<FShowcaseModel> Models;
 	TArray<FString> Sums;
 	TArray<uint8> Bytes;
@@ -167,9 +167,9 @@ FString UZoomiesShowcaseMaker::MakeModels(const FString& File, const FString& Fo
 		Build.bUseHighPrecisionTangentBasis = false;
 		Build.bRemoveDegenerates = true;
 		Build.bGenerateDistanceFieldAsIfTwoSided = (Model.Flags & FShowcaseModel::TwoSided) != 0;
-		// Lumen follows its light through these. A third of a metre does for a house, a metre for the ground: it is nearly flat, and there is a lot of it;
+		// Lumen follows its light through these. A third of a metre does for a house, 80 cm for the ground: it is nearly flat, and there is a lot of it;
 		// finer ones took over an hour and gigabytes to make.
-		Build.DistanceFieldResolutionScale = (Model.Flags & FShowcaseModel::NoField) ? 0.0f : bHomes || bLand ? 0.15f : 0.3f;
+		Build.DistanceFieldResolutionScale = (Model.Flags & FShowcaseModel::NoField) ? 0.0f : bLand ? 0.06f : bHomes ? 0.15f : 0.3f;
 		Build.MaxLumenMeshCards = 24;
 		FMeshNaniteSettings Nanite = Mesh->GetNaniteSettings();
 		Nanite.bEnabled = (Model.Flags & FShowcaseModel::Nanite) != 0;
@@ -214,10 +214,19 @@ FString UZoomiesShowcaseMaker::MakeModels(const FString& File, const FString& Fo
 		const FString Path = FPackageName::LongPackageNameToFilename(Package->GetName(), FPackageName::GetAssetPackageExtension());
 		if (!UPackage::SavePackage(Package, Mesh, *Path, Args)) Trouble = FString::Printf(TEXT("%s can't be saved"), *Mesh->GetName());
 		else FFileHelper::SaveStringToFile(Sums[I], *FPaths::ChangeExtension(Path, TEXT("sum")));
+		// The editor would hold every model it ever made in memory: 9 GB for 700 houses. Forget lets those go that are saved and finished.
+		Mesh->ClearFlags(RF_Standalone);
 	}
 	UE_LOG(LogShowcase, Display, TEXT("%s: models %d to %d of %d, %d made."), *FPaths::GetBaseFilename(File), First + 1, Last, From.Num(), Meshes.Num());
 	return Trouble;
 #else
 	return TEXT("only in the editor");
+#endif
+}
+
+void UZoomiesShowcaseMaker::Forget()
+{
+#if WITH_EDITOR
+	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS, true);
 #endif
 }

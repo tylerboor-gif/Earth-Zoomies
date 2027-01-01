@@ -22,4 +22,8 @@ public:
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Zoomies")
 	static FString MakeModels(const FString& File, const FString& Folder, const FString& Materials, int32 First, int32 Num);
+
+	/** Takes the models that are saved out of memory. First wait until the work on them in the background is done (ZoomiesMaking.finish_all). */
+	UFUNCTION(BlueprintCallable, Category = "Zoomies")
+	static void Forget();
 };

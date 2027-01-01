@@ -622,6 +622,7 @@ def tidy():
 def settle(folder):
     """Unreal still works on the models in the background, mostly on what their shade needs. Waits for it and notes how far everything is done."""
     unreal.ZoomiesMaking.finish_all()
+    unreal.ZoomiesShowcaseMaker.forget()
     (MADE / folder / "settled.txt").write_text("All models older than this file are finished.")
 
 
@@ -650,7 +651,6 @@ def models(folder, where, *names):
             trouble = unreal.ZoomiesShowcaseMaker.make_models(file, f"{MODELS}/{folder}", HOME, first, at_once)
             if trouble:
                 raise RuntimeError(trouble)
-            unreal.SystemLibrary.collect_garbage()
             if (first // at_once) % 5 == 4:
                 settle(folder)
     # With the next piece on top, the work in the background would take more memory than a Mac has.
