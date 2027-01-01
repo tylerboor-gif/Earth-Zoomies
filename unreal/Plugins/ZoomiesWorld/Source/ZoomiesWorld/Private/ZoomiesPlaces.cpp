@@ -13,7 +13,9 @@
 #include "GameFramework/PlayerController.h"
 #include "Async/Async.h"
 #include "Engine/StaticMesh.h"
+#include "HAL/IConsoleManager.h"
 #include "HomeThreads.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "PlaceMeshes.h"
 #include "PlaceServices.h"
 #include "Serialization/JsonReader.h"
@@ -450,6 +452,15 @@ void UZoomiesPlaces::LookAround()
 	}
 }
 
+void UZoomiesPlaces::TuneFarTrees()
+{
+	static const IConsoleVariable* const Lumen = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Lumen.DiffuseIndirect.Allow"));
+	const float Now = Lumen && Lumen->GetInt() != 0 ? 1.f : 0.f;
+	if (!FarTrees || Now == Bounce) return;
+	Bounce = Now;
+	FarTrees->SetScalarParameterValue(TEXT("Bounce"), Bounce);
+}
+
 /** One kind in each frame. */
 void UZoomiesPlaces::BuildKinds()
 {
@@ -459,6 +470,12 @@ void UZoomiesPlaces::BuildKinds()
 	const FZoomiesPlacesInner::FKind& Kind = Inner->Prepared->Kinds[Next];
 	UStaticMesh* const Made = Kind.Made ? PlaceMeshes::Finish(this, *Kind.Made, Kind.Shape) : nullptr;
 	if (!Made) UE_LOG(LogZoomiesWorld, Warning, TEXT("Tree, prop or car %d could not be built."), Next);
+	if (Made) for (FStaticMaterial& One : Made->GetStaticMaterials())
+	{
+		if (One.MaterialSlotName != TEXT("TreeFar") || !One.MaterialInterface) continue;
+		if (!FarTrees) FarTrees = UMaterialInstanceDynamic::Create(One.MaterialInterface, this);
+		if (FarTrees) One.MaterialInterface = FarTrees;
+	}
 	Models.Add(Made);
 	(Inner->Building.*Kind.List).Add(Made);
 	const bool bLast = Next + 1 == Inner->Prepared->Kinds.Num();
@@ -678,6 +695,7 @@ void UZoomiesPlaces::Tick(float Seconds)
 		LookAround();
 	}
 	BuildKinds();
+	TuneFarTrees();
 	// On the way to a place nobody steers yet, so more of each frame goes into building it. In slow frames a fixed share would take forever.
 	const FVector2D Goal = ToTile(Prepared.X, Prepared.Y);
 	const bool bAwaited = PreparedUntil > Now && !Ready.Contains(FIntPoint(FMath::FloorToInt32(Goal.X), FMath::FloorToInt32(Goal.Y)));

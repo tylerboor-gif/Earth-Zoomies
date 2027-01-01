@@ -6,6 +6,15 @@ def _plan():
     if _P is None:
         q=pickle.load(open(O+'plan.pkl','rb')); R=q['R']; shapely.prepare(R); D=[d for g in q.get('D',[]) for d in (g.geoms if hasattr(g,'geoms') else [g]) if d.geom_type=='Polygon' and d.area>9]; _P=(R,D,shapely.STRtree(D),[R.distance(d) for d in D],np.array([e for l in q.get('F',[]) for e in (l[0],l[-1])]).reshape(-1,2))
     return _P
+_G=None
+def ground(p):
+    """how high the finished ground is at places in metres east and north"""
+    global _G
+    if _G is None: f=np.load(O+'fields.npz'); z=np.load(O+'soil.npy'); c=f['conc']; z[c]=f['zc'][c]; _G=z
+    n=len(_G); return _G[np.clip(((512-p[:,1])*n/1024).astype(int),0,n-1),np.clip(((p[:,0]+512)*n/1024).astype(int),0,n-1)]
+def level(h,w,x=None):
+    """the ground in front of a wall, or of one spot on it. A house on a slope has its lowest floor open on one side and under the ground on the other"""
+    fr=Frame(w); x0,_,x1,_=fr.poly(w['poly']).bounds; xs=np.linspace(x0+.2,x1-.2,7) if x is None else np.array([x-.8,x,x+.8]); return float(np.median(ground(h.world(fr.p(xs,h.base,.9))[...,:2])))
 def flats(h,ps):
     """rented homes on several floors, not one family's house"""
     if shapely.union_all([shapely.box(*q.r) for q in h.blocks]).area<500: return False

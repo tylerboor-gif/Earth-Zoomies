@@ -113,7 +113,7 @@ void light(vec3 base, vec3 n, float rough, float metal, float specular, float op
 }
 `
 // Which HLSL input is what here.
-const FEEDS = { Side: '1.0', Along: 'v_along', Upward: 'v_upward', Toward: 'v_toward', Sun: 'u_sun', Tint: 'v_colour.rgb', Kinds: 'v_colour.a', Away: 'dot(v_place, u_forward) * 100.0', Lightness: 'v_more.y', Warmth: 'v_more.z', Seed: 'v_more.w', Red: 'v_more.y', Green: 'v_more.z', Blue: 'v_more.w', Seconds: 'u_time', Look: 'normalize(-v_place) * turn', Sunward: 'u_sun * turn', Sunlight: 'u_sunColour * 3.1416', Horizon: 'skyAt(normalize(vec3(reflect(v_place, v_normal).xy, length(v_place) * .03)), 0.0)', HasPhoto: '1.0', HasTones: '0.0', OpenWest: '0.0', OpenEast: '0.0', OpenNorth: '0.0', OpenSouth: '0.0', Place: 'v_place', Spot: '(v_place + u_eye) * vec3(100, -100, 100)', Wide: 'WIDE', Deep: 'DEEP' }
+const FEEDS = { Side: '1.0', Along: 'v_along', Upward: 'v_upward', Toward: 'v_toward', Sun: 'u_sun', Bounce: '0.0', Tint: 'v_colour.rgb', Kinds: 'v_colour.a', Away: 'dot(v_place, u_forward) * 100.0', Lightness: 'v_more.y', Warmth: 'v_more.z', Seed: 'v_more.w', Red: 'v_more.y', Green: 'v_more.z', Blue: 'v_more.w', Seconds: 'u_time', Look: 'normalize(-v_place) * turn', Sunward: 'u_sun * turn', Sunlight: 'u_sunColour * 3.1416', Horizon: 'skyAt(normalize(vec3(reflect(v_place, v_normal).xy, length(v_place) * .03)), 0.0)', HasPhoto: '1.0', HasTones: '0.0', OpenWest: '0.0', OpenEast: '0.0', OpenNorth: '0.0', OpenSouth: '0.0', Place: 'v_place', Spot: '(v_place + u_eye) * vec3(100, -100, 100)', Wide: 'WIDE', Deep: 'DEEP' }
 const textures = new Map()
 function textureOf(name, colour) {
   const key = `${name}/${colour}`
