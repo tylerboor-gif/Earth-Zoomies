@@ -118,7 +118,7 @@ else
 	float2 Over = Below / float2(Wide, Deep) + 0.5f, Reach = float2(400.0f / Wide, 0.0f);
 	for (int Along2 = -2; Along2 < 3; Along2++) Aged += Texture2DSampleGrad(Air, AirSampler, Over + Onward * float(Along2), Reach.xy, Reach.yx).rgb * 0.2f;
 	float Old = lerp(1.0f, clamp(pow(max(dot(Aged, float3(0.3f, 0.59f, 0.11f)), 0.00001f), 0.68f) / 0.32f, 0.85f, 1.75f), HasPhoto);
-	float3 Paler = min(pow(max(dot(Aged, float3(0.3f, 0.59f, 0.11f)), 0.0f), 0.4545f), 0.82f) * float3(0.92f, 0.88f, 0.80f);
+	float3 Paler = min(pow(max(dot(Aged, float3(0.3f, 0.59f, 0.11f)), 0.0f), 0.4545f), 0.82f) * float3(0.87f, 0.86f, 0.83f);
 	float Lot = HasPhoto * smoothstep(0.32f, 0.42f, Paler.g) * 0.95f;
 	if (Sharp > 0.0f)
 	{

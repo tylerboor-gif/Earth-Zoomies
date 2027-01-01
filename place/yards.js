@@ -104,7 +104,7 @@ function partOf({ rings, ids, streets, wide }, side, x0, y0, width, height) {
     all.push(ring)
     if (area > SMALLEST && area < LARGEST) homes.push({ id: ids?.[index] ?? `unnamed ${index}`, ring, middle: ring.reduce(([x, y], [p, q]) => [x + p / count, y + q / count], [0, 0]) })
   }
-  const parts = [], roads = new VectorTile(new PbfReader(new Uint8Array(streets))).layers.transportation
+  const parts = [], lanes = [], roads = new VectorTile(new PbfReader(new Uint8Array(streets))).layers.transportation
   for (let i = 0; i < (roads?.length ?? 0); i++) {
     const feature = roads.feature(i), size = ROADS[feature.properties.class], half = size / 2 * metre
     if (feature.type !== 2 || !half || feature.properties.brunnel === 'tunnel' || /driveway|parking/.test(feature.properties.service ?? '')) continue
@@ -112,7 +112,7 @@ function partOf({ rings, ids, streets, wide }, side, x0, y0, width, height) {
       const points = line.map(({ x, y }) => place(x / roads.extent, y / roads.extent))
       if (points.every(([x, y]) => x < -20 || y < -20 || x > width + 20 || y > height + 20)) continue
       if (WALKED.includes(feature.properties.class)) avenues.push({ points, width: size })
-      for (let k = 1; k < points.length; k++) parts.push(strip(points[k - 1], points[k], half))
+      for (let k = 1; k < points.length; k++) (feature.properties.class === 'service' ? lanes : parts).push(strip(points[k - 1], points[k], half))
     }
   }
   const homely = new Uint8Array(width * height).fill(1), around = 45 * metre
@@ -141,7 +141,9 @@ function partOf({ rings, ids, streets, wide }, side, x0, y0, width, height) {
   }
   for (const rings of [...sands, ...large.map(ring => [ring])]) stamp(kept, width, height, rings)
   for (let i = 0; i < kept.length; i++) if (kept[i] > 127) homely[i] = 0
-  return { kept, all, homes, avenues, homely, metre, roads: Uint8Array.from(fillShapes(parts, width, height), value => value > .5 ? 1 : 0) }
+  const roadsOf = parts => Uint8Array.from(fillShapes(parts, width, height), value => value > .5 ? 1 : 0), streetsOnly = roadsOf(parts), narrow = roadsOf(lanes)
+  // The lanes between the cars of a car park are one pour with the bays.
+  return { kept, all, homes, avenues, homely, metre, roads: streetsOnly.map((value, i) => value || narrow[i]), trimmed: streetsOnly.map((value, i) => value || narrow[i] && homely[i]) }
 }
 
 /** Bare earth, running tracks and painted courts: too strong a colour for paving or dry grass, and large. The photograph shows them best. */
@@ -237,7 +239,7 @@ export async function clearYards({ size, pixels }, near, land, rest) {
   let done = 0
   for (let j = 0; j < parts; j++) for (let i = 0; i < parts; i++) {
     const x0 = Math.max(0, i * share - rim), y0 = Math.max(0, j * share - rim), width = Math.min(side, (i + 1) * share + rim) - x0, height = Math.min(side, (j + 1) * share + rim) - y0
-    const { kept, all, homes, avenues, homely, metre, roads } = partOf(land, side, x0, y0, width, height)
+    const { kept, all, homes, avenues, homely, metre, roads, trimmed } = partOf(land, side, x0, y0, width, height)
     if (homes.length < 25) continue
     const image = new Uint8Array(width * height * 4), infrared = near && new Uint8Array(width * height)
     for (let y = 0; y < height; y++) {
@@ -251,7 +253,7 @@ export async function clearYards({ size, pixels }, near, land, rest) {
     const { lots: parks } = map, whole = parks && map.paved.slice()
     // Nothing of a garden is looked for in a car park.
     if (parks) for (let k = 0; k < parks.length; k++) if (parks[k]) homely[k] = 0
-    trimStreets({ ...map, roads, ...area })
+    trimStreets({ ...map, roads: trimmed, ...area })
     const found = findDriveways({ ...map, roads, metre }, homes), { walks, verges } = findSidewalks({ image, paved: map.paved, streets: avenues, roads, roofs, ...area })
     fillShapes(verges, width, height).forEach((sure, k) => { if (sure && !roofs[k]) map.paved[k] *= 1 - sure })
     // Along a sidewalk the photograph has shade, cars and dry grass, which would fray its edges. Drives are laid out again next.
