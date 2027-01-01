@@ -57,6 +57,8 @@ namespace PlaceMeshes
 
 	/** Any thread. A square picture with its smaller copies, packed if the chip can read that: blue, green, red, alpha, as sRGB. */
 	TUniquePtr<FTexturePlatformData> PreparePicture(const uint8* Pixels, int32 Size);
+	/** How a picture was changed, in squares. Both are red, green, blue, 255. Holds a quarter of each factor. */
+	TUniquePtr<FTexturePlatformData> PrepareTones(const TArray<uint8>& Before, const TArray<uint8>& After, int32 Size, int32 Cells);
 	/** Game thread. */
 	UTexture2D* FinishPicture(UObject* Outer, TUniquePtr<FTexturePlatformData> Data);
 

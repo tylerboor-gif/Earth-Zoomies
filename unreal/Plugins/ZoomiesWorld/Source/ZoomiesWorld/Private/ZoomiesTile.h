@@ -43,6 +43,8 @@ public:
 	void Improve(TSharedRef<ZoomiesPlace::FPlace> Better);
 	/** Its aerial photograph: blue, green, red, alpha. Nothing if there is none. */
 	void Wear(std::shared_ptr<const std::vector<uint8_t>> Pixels, int32 Size);
+	/** On which sides no tile of ours stands: west, east, north, south. */
+	void SetOpen(const TStaticArray<bool, 4>& Sides);
 	/** Its trees, again after a laser scan. The old ones stay until all of the new stand. */
 	void Plant(TSharedRef<ZoomiesPlace::FPlace> Trees);
 	/** The zoom level of the photograph it should ask for now, or 0. */
@@ -136,6 +138,7 @@ private:
 	void Report();
 	/** Hands the photograph to everything of this tile that shows it. */
 	void Dress();
+	void TuneTo(std::shared_ptr<const std::vector<uint8_t>> Pixels, int32 Size);
 	/** Gives a mesh this tile's own copies of the materials that show the photograph: its ground, and roofs, which take their colour from it. */
 	void Paint(UStaticMeshComponent* Component);
 	/** Plants one kind. */
@@ -164,9 +167,13 @@ private:
 	/** The photograph, until the ground is there to wear it. */
 	UPROPERTY(Transient)
 	TObjectPtr<UTexture2D> Photo;
+	/** What brings the photograph to the tones of the land around, for when it is seen from afar. */
+	UPROPERTY(Transient)
+	TObjectPtr<UTexture2D> Tones;
 	UPROPERTY(Transient)
 	TMap<FName, TObjectPtr<UMaterialInstanceDynamic>> Painted;
 	TSharedRef<TAtomic<bool>, ESPMode::ThreadSafe> Gone = MakeShared<TAtomic<bool>, ESPMode::ThreadSafe>(false);
+	TStaticArray<bool, 4> Open_{ InPlace, false };
 	int32 Printed = 0, PhotoSize = 0, AskedPhoto = 0, Left = 0, All = 0;
 	double Opened = 0.0;
 	/** For the log: when its meshes were all there, its first photograph came, and was drawn. */

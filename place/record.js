@@ -1,6 +1,8 @@
 import { Mesh, STRIDE } from '../src/city/tile.js'
 
 export const SIZE = STRIDE / 4
+/** The kind of stroke for ground that the map knows nothing of. */
+export const BANK = 35
 
 /**
  * Takes down the same strokes that the browser game draws, but remembers which building each belongs to.
@@ -30,6 +32,16 @@ export class PlaceMesh extends Mesh {
     if (this.open) this.open.to = now
     this.open = { building, from: now }
     this.ranges.push(this.open)
+  }
+
+  /** Beside a raised drive the lawn rises to its edge, p to q. outs: which way is off the drive at each end. */
+  bank(p, q, outs, groundAt) {
+    const [a, b] = [p, q].map((top, k) => {
+      const reach = .25 + Math.max(0, top[2] - groundAt(top[0], top[1])) * 2.6, x = top[0] + outs[k][0] * reach, y = top[1] + outs[k][1] * reach
+      return [x, y, groundAt(x, y) - .03]
+    })
+    const n = [outs[0][0] * .35, outs[0][1] * .35, .94], [i, j, k, l] = [p, q, b, a].map(([x, y, z], at) => this.vertex([x, y, at < 2 ? z - .02 : z], 0, 0, 0, 0, [92, 104, 66], n, BANK))
+    this.indices.push(i, j, k, i, k, l)
   }
 
   /** The triangles are counted, so a dropped one stays as three times the same corner. */

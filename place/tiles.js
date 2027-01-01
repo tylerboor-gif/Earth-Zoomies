@@ -20,6 +20,7 @@ import { drape } from './drape.js'
 import { skylineOf } from './skyline.js'
 import { stepBack } from './twins.js'
 import { pathsOf } from './paths.js'
+import { PROP } from '../src/city/home-street.js'
 import { PROPS } from '../src/city/props.js'
 
 // Builds street tiles and keeps them, so that a building near the player can be asked for in full. Several of these run
@@ -106,6 +107,7 @@ function rimOf(sample) {
 
 /** The ground of a tile, bent exactly where the houses think it is. Only its last metre and a half runs to the exact heights of the edge,
  *  where the tile next door and the wide land around meet it. A skirt hides what is left of a step. */
+const FLAP = .35
 function landOf(grid, rim, wide, deep, paved) {
   const skin = new Skin(12000), at = Array.from({ length: SIZE }, (_, i) => Math.max(1.5 / wide, Math.min(1 - 1.5 / wide, (i - .5) / CELLS)))
   // As the houses read it. The outer samples lie half a cell outside.
@@ -114,7 +116,7 @@ function landOf(grid, rim, wide, deep, paved) {
     return ty > tx ? nw + (sw - nw) * ty + (se - sw) * tx : nw + (ne - nw) * tx + (se - ne) * ty
   }
   const place = (u, v, up) => [(u - .5) * wide, (.5 - v) * deep, up], point = (i, j) => place(at[i], at[j], height(i, j))
-  while (skin.room < SIZE * SIZE + (RIM + 1) * 4 + RIM * 16) skin.make(skin.room * 2)
+  while (skin.room < SIZE * SIZE + (RIM + 1) * 4 + RIM * 32) skin.make(skin.room * 2)
   const corner = (position, uv, normal) => {
     const k = skin.count++
     skin.position.set(position, k * 3)
@@ -145,7 +147,9 @@ function landOf(grid, rim, wide, deep, paved) {
       else face(outer[k], inner(i), inner(++i))
     }
     for (let k = 0; k < RIM; k++) {
-      const [a, b] = [ends[k], ends[k + 1]]
+      const [a, b] = [ends[k], ends[k + 1]].map(([x, y, up]) => [x + outward[0] * FLAP, y + outward[1] * FLAP, up - .04])
+      // Tiles are a little narrower toward the pole and drawn square, so a hair stays open between two. A flap just below the lawn closes it.
+      skin.face('Ground', [ends[k], ends[k + 1], b, a], [0, 0, 1], [uvOf(k), uvOf(k + 1), uvOf(k + 1), uvOf(k)], [92, 104, 66], 0)
       skin.face('Ground', [a, b, [b[0], b[1], b[2] - 20], [a[0], a[1], a[2] - 20]], outward, [uvOf(k), uvOf(k + 1), uvOf(k + 1), uvOf(k)], [92, 104, 66], 0)
     }
   })
@@ -354,6 +358,13 @@ function homes({ x, y, lat, lon, reach }) {
   return { list }
 }
 
+/** Where poles stand: metres east and north, one after the other. */
+function polesOf(props) {
+  const list = []
+  for (let i = 0; i < props.length; i += 7) if (props[i] === PROP.pole || props[i] === PROP.transformer) list.push(props[i + 1], props[i + 2])
+  return new Float32Array(list)
+}
+
 /** What the trees of a tile have to know about it. */
 async function landscape({ x, y }) {
   const known = await keptTile(x, y)
@@ -361,7 +372,7 @@ async function landscape({ x, y }) {
   const { source, made, stone } = known, rings = [], ids = []
   for (const { id, rings: [ring], bottom } of made.suburbBuildings) if (ring && !(bottom > 3)) ids.push(id), rings.push(ring.length, ...ring.flatMap(point => [point.x / made.extent, point.y / made.extent]))
   known.lanes ??= known.treads && lanesOf(known.treads, made.wide, known.mesh.deep)
-  return { land: { rings: new Float32Array(rings), ids, streets: source.streets, ground: source.grid, gridSize: SIZE, wide: made.wide, shrubs: made.shrubs, cars: made.cars, stone, lanes: known.lanes } }
+  return { land: { rings: new Float32Array(rings), ids, streets: source.streets, ground: source.grid, gridSize: SIZE, wide: made.wide, shrubs: made.shrubs, cars: made.cars, poles: polesOf(made.props), stone, lanes: known.lanes } }
 }
 
 /** A tile again, with the roofs that a laser scan has measured, or the garages where the photograph shows a drive. Only the blocks that they change. */

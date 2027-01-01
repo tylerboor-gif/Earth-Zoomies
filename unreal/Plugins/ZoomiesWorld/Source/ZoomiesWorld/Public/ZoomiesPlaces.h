@@ -74,6 +74,8 @@ private:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UStaticMesh>> Models;
 
+	/** A tile has come or gone, so others must know on which sides they stand alone. */
+	bool bSidesChanged = false;
 	/** Tiles that were asked for, and when to ask again. */
 	TMap<FIntPoint, double> Asked;
 	/** When each tile was asked for, for the log. */

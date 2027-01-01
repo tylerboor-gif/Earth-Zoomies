@@ -1105,7 +1105,7 @@ function driveway(mesh, start, normal, nearRoad, groundAt, width, building, sill
     const row = Math.floor(away / slab) * slab
     return rise(row) + (rise(row + slab) - rise(row)) * (away - row) / slab
   }
-  let last, travel = 0
+  let last, before, travel = 0
   for (let i = 0; i <= steps; i++) {
     const p = point(i / steps), q = point(Math.min(1, i / steps + .02)), r = point(Math.max(0, i / steps - .02))
     const dx = q[0] - r[0], dy = q[1] - r[1], size = Math.hypot(dx, dy) || 1
@@ -1117,11 +1117,13 @@ function driveway(mesh, start, normal, nearRoad, groundAt, width, building, sill
       // The raised start has solid sides.
       row.forEach((index, k) => {
         const p = mesh.point(last[k]), q = mesh.point(index), out = [-dy / size * (k ? 1 : -1), dx / size * (k ? 1 : -1)]
+        if (mesh.bank) return mesh.bank(p, q, [before.map(value => value * (k ? 1 : -1)), out], groundAt)
         mesh.wall(p, q, [groundAt(p[0], p[1]) - .4, groundAt(q[0], q[1]) - .4], [p[2], q[2]], p[2], 1, out, [140, 136, 128], PLAIN, BLANK)
       })
     }
     if (last) mesh.indices.push(last[0], last[1], row[1], last[0], row[1], row[0])
     last = row
+    before = [-dy / size, dx / size]
     travel += length / steps
   }
   return surface
@@ -1403,7 +1405,7 @@ export function composeTile({ x, y, streets, buildings, places, addresses, grid,
     region: { eastern: lon > 100 && lon < 146 && lat > 18 && lat < 46, british: styleAt(lat, lon) === 'britain' } })
   const american = lon > -135 && lon < -54 && lat > 14 && lat < 70
   const crowded = whole.length > 190, paving = streetStyle(lat, lon, styleAt(lat, lon))
-  const laid = layStreets(mesh, street.transportation, { groundAt, toMetres, extent: EXTENT, wide, buildings: solid, crowded, style: paving, carried, overWater })
+  const laid = layStreets(mesh, street.transportation, { groundAt, toMetres, extent: EXTENT, wide, buildings: solid, crowded, style: paving, carried, overWater, rounded: folded })
   addStreets(street.transportation, mesh, groundAt, toMetres, crowded, american, laid, stations, carried)
   const things = tracks.length ? buildElevated(mesh, tracks, stations, { groundAt: carried ? (east, up) => carried(east, up) ? front.street(...onFront(east, up)) : groundAt(east, up) : groundAt, own: laid.own, steel: american,
     blocked(east, up) {

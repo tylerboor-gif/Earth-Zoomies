@@ -79,7 +79,7 @@ struct AZoomiesTile::FPrepared
 	ELevel Level = ELevel::Bare;
 	int32 Version = 0;
 	// bFirst: the tile does not stand before this is shown.
-	bool bSolid = false, bLand = false, bFirst = false, bWire = false, bWater = false, bDrives = false;
+	bool bSolid = false, bLand = false, bFirst = false, bWire = false, bWater = false, bDrives = false, bFlat = false;
 };
 
 AZoomiesTile::AZoomiesTile()
@@ -282,38 +282,67 @@ void AZoomiesTile::Wear(std::shared_ptr<const std::vector<uint8_t>> Pixels, int3
 	if (!Pixels || Size < 256 || !FMath::IsPowerOfTwo(Size) || Pixels->size() != size_t(Size) * Size * 4 || Size <= PhotoSize) return;
 	if (!PhotoSize) PhotoCame = FPlatformTime::Seconds();
 	PhotoSize = Size;
-	const UZoomiesTerrain* const Terrain = Size > 2048 ? nullptr : UZoomiesTerrain::Get(this);
-	if (!Terrain)
+	// The ground keeps the colours that its yards and lawns were given, which fit those of the tile next to it.
+	const bool bTuned = UZoomiesTerrain::Get(this) != nullptr;
+	if (bTuned) TuneTo(Pixels, Size);
+	if (!bTuned || Photo)
 	{
-		// The sharp one, for up close, keeps the colours that its yards and streets were given.
 		Print(Pixels, Size);
 		return;
 	}
-	// Seen from afar the tile takes the tones of the land around it. That may need a few downloads, and he should not wait long for them.
-	const TSharedRef<TArray<uint8>, ESPMode::ThreadSafe> Rgba = MakeShared<TArray<uint8>, ESPMode::ThreadSafe>(Pixels->data(), static_cast<int32>(Pixels->size()));
-	const auto Swap = [](TArray<uint8>& Bytes) { for (int32 I = 0; I + 3 < Bytes.Num(); I += 4) ::Swap(Bytes[I], Bytes[I + 2]); };
+	// The tones of the land around may need a few downloads, and he should not wait long for them.
+	FTimerHandle Timer;
+	GetWorldTimerManager().SetTimer(Timer, FTimerDelegate::CreateWeakLambda(this, [this, Pixels, Size] { if (!Printed) Print(Pixels, Size); }), 1.5f, false);
+}
+
+/** Has the terrain match a small copy of the photograph to the land around it, and keeps the ratio of the two for M_Ground. */
+void AZoomiesTile::TuneTo(std::shared_ptr<const std::vector<uint8_t>> Pixels, int32 Size)
+{
+	constexpr int32 Small = 512, Cells = 32;
+	if (Size < Small) return;
+	struct FCopies { TArray<uint8> Before; };
+	const TSharedRef<FCopies, ESPMode::ThreadSafe> Copies = MakeShared<FCopies, ESPMode::ThreadSafe>();
+	const TSharedRef<TArray<uint8>, ESPMode::ThreadSafe> Rgba = MakeShared<TArray<uint8>, ESPMode::ThreadSafe>();
 	const TWeakObjectPtr<AZoomiesTile> Weak(this);
-	HomeThreads::Do(EQueuedWorkPriority::High, [Weak, Rgba, Size, Swap]
+	HomeThreads::Do(EQueuedWorkPriority::High, [Weak, Pixels, Size, Copies, Rgba]
 	{
-		Swap(*Rgba);
-		AsyncTask(ENamedThreads::GameThread, [Weak, Rgba, Size, Swap]
+		const int32 Step = Size / Small;
+		Rgba->SetNumUninitialized(Small * Small * 4);
+		for (int32 Y = 0; Y < Small; Y++) for (int32 X = 0; X < Small; X++)
+		{
+			uint32 Sum[3] = {};
+			for (int32 V = 0; V < Step; V++) for (int32 U = 0; U < Step; U++)
+			{
+				const uint8* const P = Pixels->data() + (size_t(Y * Step + V) * Size + X * Step + U) * 4;
+				for (int32 C = 0; C < 3; C++) Sum[C] += P[C];
+			}
+			uint8* const To = Rgba->GetData() + (Y * Small + X) * 4;
+			for (int32 C = 0; C < 3; C++) To[2 - C] = static_cast<uint8>(Sum[C] / (Step * Step));
+			To[3] = 255;
+		}
+		Copies->Before = *Rgba;
+		AsyncTask(ENamedThreads::GameThread, [Weak, Pixels, Size, Copies, Rgba]
 		{
 			const AZoomiesTile* const Self = Weak.Get();
 			const UZoomiesTerrain* const Land = Self ? UZoomiesTerrain::Get(Self) : nullptr;
 			if (!Land || !Self->Place_) return;
-			Land->MatchPhoto(FIntPoint(Self->Place_->X, Self->Place_->Y), Rgba, Size, [Weak, Rgba, Size, Swap]
+			Land->MatchPhoto(FIntPoint(Self->Place_->X, Self->Place_->Y), Rgba, Small, [Weak, Pixels, Size, Copies, Rgba]
 			{
-				HomeThreads::Do(EQueuedWorkPriority::High, [Weak, Rgba, Size, Swap]
+				HomeThreads::Do(EQueuedWorkPriority::High, [Weak, Pixels, Size, Copies, Rgba]
 				{
-					Swap(*Rgba);
-					const std::shared_ptr<const std::vector<uint8_t>> Matched = std::make_shared<const std::vector<uint8_t>>(Rgba->GetData(), Rgba->GetData() + Rgba->Num());
-					AsyncTask(ENamedThreads::GameThread, [Weak, Matched, Size] { if (AZoomiesTile* const Mine = Weak.Get()) Mine->Print(Matched, Size); });
+					TUniquePtr<FTexturePlatformData> Data = PlaceMeshes::PrepareTones(Copies->Before, *Rgba, Small, Cells);
+					AsyncTask(ENamedThreads::GameThread, [Weak, Pixels, Size, Data = MoveTemp(Data)]() mutable
+					{
+						AZoomiesTile* const Mine = Weak.Get();
+						if (!Mine || Size != Mine->PhotoSize) return;
+						Mine->Tones = PlaceMeshes::FinishPicture(Mine, MoveTemp(Data));
+						if (Mine->Printed) Mine->Dress();
+						else Mine->Print(Pixels, Size);
+					});
 				});
 			});
 		});
 	});
-	FTimerHandle Timer;
-	GetWorldTimerManager().SetTimer(Timer, FTimerDelegate::CreateWeakLambda(this, [this, Pixels, Size] { if (!Photo) Print(Pixels, Size); }), 1.5f, false);
 }
 
 void AZoomiesTile::Print(std::shared_ptr<const std::vector<uint8_t>> Pixels, int32 Size)
@@ -334,6 +363,16 @@ void AZoomiesTile::Print(std::shared_ptr<const std::vector<uint8_t>> Pixels, int
 	});
 }
 
+void AZoomiesTile::SetOpen(const TStaticArray<bool, 4>& Sides)
+{
+	static const FName Names[] = { TEXT("OpenWest"), TEXT("OpenEast"), TEXT("OpenNorth"), TEXT("OpenSouth") };
+	Open_ = Sides;
+	if (const TObjectPtr<UMaterialInstanceDynamic>* const Sea = Painted.Find(TEXT("Water")); Sea && *Sea)
+	{
+		for (int32 I = 0; I < 4; I++) (*Sea)->SetScalarParameterValue(Names[I], Open_[I] ? 1.f : 0.f);
+	}
+}
+
 void AZoomiesTile::Dress()
 {
 	if (!Photo) return;
@@ -341,6 +380,9 @@ void AZoomiesTile::Dress()
 	{
 		One.Value->SetTextureParameterValue(TEXT("Photo"), Photo);
 		One.Value->SetScalarParameterValue(TEXT("HasPhoto"), 1.f);
+		if (!Tones) continue;
+		One.Value->SetTextureParameterValue(TEXT("Tones"), Tones);
+		One.Value->SetScalarParameterValue(TEXT("HasTones"), 1.f);
 	}
 }
 
@@ -363,10 +405,16 @@ void AZoomiesTile::Paint(UStaticMeshComponent* Component)
 			{
 				Own->SetTextureParameterValue(TEXT("Photo"), Photo);
 				Own->SetScalarParameterValue(TEXT("HasPhoto"), 1.f);
+				if (Tones)
+				{
+					Own->SetTextureParameterValue(TEXT("Tones"), Tones);
+					Own->SetScalarParameterValue(TEXT("HasTones"), 1.f);
+				}
 			}
 		}
 		Component->SetMaterial(Index, Own);
 	}
+	SetOpen(TStaticArray<bool, 4>(Open_));
 }
 
 void AZoomiesTile::AskAgain()
@@ -389,11 +437,12 @@ void AZoomiesTile::PrepareLater(TSharedRef<FPlace> From, const FMeshView& Mesh, 
 	const int32 Version = Blocks.IsValidIndex(Block) ? Blocks[Block].Version : 0;
 	const bool bLand = !From->Land.empty() && &Mesh == &From->Land[0], bWire = !From->Wires.empty() && &Mesh >= &From->Wires.front() && &Mesh <= &From->Wires.back(), bWater = !From->Water.empty() && &Mesh == &From->Water[0];
 	const bool bDrives = !From->Roads.empty() && &Mesh >= &From->Roads.front() && &Mesh <= &From->Roads.back() && Mesh.Id == 1;
+	const bool bRoad = !From->Roads.empty() && &Mesh >= &From->Roads.front() && &Mesh <= &From->Roads.back();
 	// What comes after an improvement or on request is not part of the opening.
 	const bool bThing = !From->Things.empty() && &Mesh >= &From->Things.front() && &Mesh <= &From->Things.back();
 	const bool bFirst = Level == ELevel::Bare && Version == 0 && From == Street && !bThing && !bWire;
 	// What must stand before the fall goes first.
-	HomeThreads::Do(bFirst ? EQueuedWorkPriority::Normal : EQueuedWorkPriority::Low, [Gone = Gone, Weak = TWeakObjectPtr<AZoomiesTile>(this), From, &Mesh, Block, Building, Level, bSolid, Pivot, Version, bLand, bFirst, bWire, bWater, bDrives]
+	HomeThreads::Do(bFirst ? EQueuedWorkPriority::Normal : EQueuedWorkPriority::Low, [Gone = Gone, Weak = TWeakObjectPtr<AZoomiesTile>(this), From, &Mesh, Block, Building, Level, bSolid, Pivot, Version, bLand, bFirst, bWire, bWater, bDrives, bRoad]
 	{
 		if (*Gone) return;
 		const TSharedRef<FPrepared> Ready = MakeShared<FPrepared>();
@@ -409,6 +458,13 @@ void AZoomiesTile::PrepareLater(TSharedRef<FPlace> From, const FMeshView& Mesh, 
 		Ready->bWire = bWire;
 		Ready->bWater = bWater;
 		Ready->bDrives = bDrives;
+		// A street lies flat unless it runs over a bridge.
+		Ready->bFlat = bRoad;
+		for (uint32 I = 0; I < Mesh.Corners && Ready->bFlat; I++)
+		{
+			const float* const P = Mesh.Position + I * 3;
+			if (P[2] - From->GroundAt(P[0], P[1]) > 4.5f) Ready->bFlat = false;
+		}
 		AsyncTask(ENamedThreads::GameThread, [Weak, Ready]
 		{
 			if (AZoomiesTile* const Self = Weak.Get()) Self->Waiting.Enqueue(Ready);
@@ -779,6 +835,8 @@ UStaticMeshComponent* AZoomiesTile::Show(const TSharedRef<FPrepared>& Ready)
 			Component->ComponentTags.Add(TEXT("Water"));
 			Component->SetCastShadow(false);
 		}
+		// Slabs a hand high would only draw a dotted band of shade along every walk and curb.
+		if (Ready->bFlat) Component->SetCastShadow(false);
 		if (Ready->bDrives)
 		{
 			Drop(Drives);

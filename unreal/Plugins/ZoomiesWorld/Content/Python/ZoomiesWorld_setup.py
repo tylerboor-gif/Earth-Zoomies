@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 19
+VERSION = 20
 HOME = "/ZoomiesWorld/Materials"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -407,6 +407,13 @@ def glass():
 # The photograph shows what grows and lies where. Close by, a scan of soil breaks up its large pixels.
 GROUND = NOISE + """
 float3 Photo = lerp(pow(max(Tint, 0.0f), 2.2f), Picture, HasPhoto);
+// Roofs are painted into the photo a little wider than their walls, and paving in the shade is blue. Beside a house that is bare soil. Pools are bright and more green.
+float Bath = saturate((Photo.g - 0.20f) * 8.0f) * saturate((0.72f - Photo.r / max(Photo.g, 0.01f)) * 6.0f);
+float Blue = saturate((Photo.b / max(max(Photo.r, Photo.g), 0.01f) - 0.95f) * 3.0f) * (1.0f - Bath) * HasPhoto;
+Photo.b = lerp(Photo.b, min(Photo.b, Photo.g * 0.85f), (1.0f - Bath) * HasPhoto);
+Photo = lerp(Photo, min(dot(Photo, float3(0.3f, 0.59f, 0.11f)), 0.16f) * float3(1.12f, 0.96f, 0.72f), Blue);
+// Seen from afar a tile takes the tones of the satellite's land around it. Tones holds a quarter of the factor.
+Photo *= lerp(float3(1.0f, 1.0f, 1.0f), Tones * 4.0f, HasTones * smoothstep(40000.0f, 180000.0f, Away));
 // Far off the scan would show as a pattern, since it repeats.
 float Close = 1.0f - smoothstep(800.0f, 3500.0f, Away);
 float Grain = dot(clamp(Scan / 0.216f, 0.3f, 2.2f), float3(0.3f, 0.59f, 0.11f));
@@ -466,6 +473,11 @@ def ground(textures):
         one = node(made, unreal.MaterialExpressionTextureSample, -800, y, texture=textures[f"T_soil_{kind}"], sampler_type=sampler)
         join(scaled, "", one, "UVs")
         inputs[name] = (one, "RGB")
+    tones = node(made, unreal.MaterialExpressionTextureSampleParameter2D, -800, -600, parameter_name="Tones",
+                 texture=unreal.load_asset("/Engine/EngineResources/WhiteSquareTexture"), sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    join(uv, "", tones, "UVs")
+    inputs["Tones"] = (tones, "RGB")
+    inputs["HasTones"] = (node(made, unreal.MaterialExpressionScalarParameter, -800, 800, parameter_name="HasTones", default_value=0.0), "")
     finish(made, custom(made, GROUND, inputs), 0.0, 0.2)
 
 
@@ -495,9 +507,32 @@ float3 Colour = saturate(Leaf.rgb * Fresh * lerp(0.45f, 1.0f, Tint.r));
 Through = Colour * float3(1.10f, 1.12f, 0.45f) * 0.70f;
 return Colour;
 """
+# Runs for each corner of a far tree's card. The sheet holds 36 pictures of each tree, taken from all around and from above, which lie on an
+# octahedron. Gaze: where the eye is, seen from the tree, and for its shadow where the sun is. North is -y in Unreal and y on the sheet.
+TURN = """
+float3 Way = normalize(float3(Gaze.x, -Gaze.y, max(Gaze.z, 0.02f * length(Gaze))));
+float3 Oct = Way / (abs(Way.x) + abs(Way.y) + abs(Way.z));
+float2 Frame = clamp(floor((float2(Oct.x + Oct.y, Oct.x - Oct.y) * 0.5f + 0.5f) * 5.0f + 0.5f), 0.0f, 5.0f);
+float2 Grid = Frame / 5.0f * 2.0f - 1.0f;
+float2 Flat = float2(Grid.x + Grid.y, Grid.x - Grid.y) * 0.5f;
+float3 Front = normalize(float3(Flat.x, Flat.y, 1.0f - abs(Flat.x) - abs(Flat.y)));
+float3 Right = normalize(float3(-Front.y, Front.x, 0.0f));
+float3 Above = cross(Front, Right);
+float2 Edge = Corner * 2.0f - 1.0f;
+float3 Out = Right * Edge.x + Above * Edge.y;
+float Kind = floor(Tint.r * 255.0f + 0.5f);
+Leaf = (float2(fmod(Kind, 4.0f), floor(Kind / 4.0f)) * 6.0f + Frame + float2(Edge.x, -Edge.y) * 0.498f + 0.5f) / 24.0f;
+// Round, or the card would show in the light.
+float3 Ball = normalize(float3(Out.x * 0.8f + Front.x * 0.3f, Out.y * 0.8f + Front.y * 0.3f, Out.z * 0.6f + 0.5f));
+Round = float3(Ball.x, -Ball.y, Ball.z);
+float Reach = abs(Raw.x);
+// The card that throws the shadow stands behind the one that is seen, along the light, or half of every tree would lie in its own shade.
+float3 Spot = Out * Reach - Way * (Shade * 0.65f * Reach);
+return float3(Spot.x, -Spot.y, Spot.z + 50.0f) - Raw;
+"""
 FAR_TREE = LEAF_TINT + """
 float4 Leaf = Texture2DSample(Sheet, SheetSampler, UV);
-Normal = float3(0.0f, 0.0f, Side);
+Normal = normalize(Round);
 Roughness = 0.85f;
 Opacity = Leaf.a * 1.25f;
 float3 Fresh = lerp(float3(1.02f, 1.16f, 0.80f) * Tone * 1.70f, float3(2.2f, 2.9f, 2.9f), saturate((min(Leaf.r, Leaf.b) - Leaf.g) * 80.0f));
@@ -509,6 +544,7 @@ return Colour;
 GRASS = """
 float2 Here = float2(Spot.x / Wide + 0.5f, Spot.y / Deep + 0.5f);
 float3 Lawn = lerp(float3(0.112f, 0.162f, 0.051f), Texture2DSample(Air, AirSampler, Here).rgb, HasPhoto);
+Lawn.b = min(Lawn.b, Lawn.g * 0.6f);
 float Up = Tint.b;
 float3 Colour = Lawn * lerp(0.42f, 1.32f, Up) * (0.45f + Tint.r * 0.95f) * lerp(float3(0.94f, 1.03f, 0.82f), float3(1.12f, 1.05f, 0.92f), Up);
 Colour = lerp(Colour, Lawn * float3(1.75f, 1.30f, 1.25f), Tint.g * Tint.g * 0.7f * Up);
@@ -530,6 +566,54 @@ return Texture2DSampleGrad(Sheet, SheetSampler, At, ddx(UV) / float2(8.0f, 1.0f)
 """
 
 
+def turn_to_viewer(made, uv, tint):
+    """Has the one card of a far tree face whoever looks. Returns where on the sheet a pixel lies, and how the crown is rounded there, in the world."""
+    world, single = unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD, unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_INSTANCE
+
+    def into(source, out, start, end, y):
+        one = node(made, unreal.MaterialExpressionTransform, -1500, y, transform_source_type=start, transform_type=end)
+        join(source, out, one, "")
+        return one
+
+    to_world, to_single = unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD, unreal.MaterialVectorCoordTransform.TRANSFORM_INSTANCE
+    raw = node(made, unreal.MaterialExpressionLocalPosition, -2300, 900, local_origin=unreal.LocalPositionOrigin.INSTANCE_PRE_SKINNING)
+    place = node(made, unreal.MaterialExpressionWorldPosition, -2300, 1100, world_position_shader_offset=unreal.WorldPositionIncludedOffsets.WPT_CAMERA_RELATIVE_NO_OFFSETS)
+    # The corner seen from the tree's foot, less the corner seen from the eye: the eye seen from the tree.
+    gaze = node(made, unreal.MaterialExpressionSubtract, -1900, 1000)
+    join(into(raw, "", single, to_world, 900), "", gaze, "A")
+    join(place, "", gaze, "B")
+    which = node(made, unreal.MaterialExpressionShadowReplace, -1700, 1000)
+    join(gaze, "", which, "Default")
+    join(node(made, unreal.MaterialExpressionSkyAtmosphereLightDirection, -1900, 1200, light_index=0), "", which, "Shadow")
+    shade = node(made, unreal.MaterialExpressionShadowReplace, -1700, 1300)
+    for value, name in ((0.0, "Default"), (1.0, "Shadow")):
+        join(node(made, unreal.MaterialExpressionConstant, -1900, 1300 + value * 80, r=value), "", shade, name)
+    given = {"Raw": raw, "Tint": tint, "Corner": uv, "Gaze": into(which, "", world, to_single, 1000), "Shade": shade}
+    taken = []
+    for name in given:
+        one = unreal.CustomInput()
+        one.set_editor_property("input_name", name)
+        taken.append(one)
+    made_too = []
+    for name, kind in (("Leaf", unreal.CustomMaterialOutputType.CMOT_FLOAT2), ("Round", unreal.CustomMaterialOutputType.CMOT_FLOAT3)):
+        one = unreal.CustomOutput()
+        one.set_editor_property("output_name", name)
+        one.set_editor_property("output_type", kind)
+        made_too.append(one)
+    turned_card = node(made, unreal.MaterialExpressionCustom, -1200, 1000, code=TURN, output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT3, inputs=taken, additional_outputs=made_too)
+    for name, one in given.items():
+        join(one, "", turned_card, name)
+    moved = into(turned_card, "", single, to_world, 1400)
+    if not EDIT.connect_material_property(moved, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET):
+        raise RuntimeError("M_TreeFar: the offset could not be connected")
+    across = []
+    for source, out, y in ((turned_card, "Leaf", 1000), (into(turned_card, "Round", single, to_world, 1500), "", 1500)):
+        one = node(made, unreal.MaterialExpressionVertexInterpolator, -900, y)
+        join(source, out, one, "VS")
+        across.append((one, ""))
+    return across
+
+
 def tree(name, code, sheet, leaves):
     made = material(name)
     made.set_editor_property("used_with_instanced_static_meshes", True)
@@ -545,7 +629,12 @@ def tree(name, code, sheet, leaves):
     made.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE)
     for index, (kind, usual) in enumerate((("Lightness", 0.5), ("Warmth", 0.5), ("Seed", 0.3))):
         inputs[kind] = (node(made, unreal.MaterialExpressionPerInstanceCustomData, -800, 200 + index * 100, data_index=index, const_default_value=usual), "")
-    inputs["Side"] = (node(made, unreal.MaterialExpressionTwoSidedSign, -800, 500), "")
+    if code is FAR_TREE:
+        made.set_editor_property("tangent_space_normal", False)
+        inputs["UV"], inputs["Round"] = turn_to_viewer(made, uv, tint)
+        del inputs["Tint"]
+    else:
+        inputs["Side"] = (node(made, unreal.MaterialExpressionTwoSidedSign, -800, 500), "")
     drawn = custom(made, code, inputs, ("Opacity", unreal.CustomMaterialOutputType.CMOT_FLOAT1), ("Through", unreal.CustomMaterialOutputType.CMOT_FLOAT3))
     for out, into in (("Opacity", unreal.MaterialProperty.MP_OPACITY_MASK), ("Through", unreal.MaterialProperty.MP_SUBSURFACE_COLOR)):
         if not EDIT.connect_material_property(drawn, out, into):
@@ -687,6 +776,9 @@ float3 Under = Texture2DSample(Air, AirSampler, float2(UV.x * 100.0f / Wide + 0.
 float Shoal = smoothstep(0.0f, 0.75f, Tint.b) * smoothstep(0.03f, 0.12f, min(Under.g, Under.b) - Under.r) * HasPhoto;
 // The map's sea often reaches a little up the beach.
 Shoal = max(Shoal, smoothstep(0.55f, 0.85f, Tint.b) * step(0.9f, Strength) * smoothstep(0.08f, 0.20f, Under.g) * HasPhoto);
+// Where nothing of ours follows, the globe's dark sea goes on, and the pale shallows fade out towards it.
+float2 Side = float2(UV.x * 100.0f / Wide, UV.y * 100.0f / Deep), Left = (0.5f - abs(Side)) * float2(Wide, Deep) / 16000.0f;
+Shoal *= lerp(1.0f, smoothstep(0.0f, 1.0f, Left.x), Side.x > 0.0f ? OpenEast : OpenWest) * lerp(1.0f, smoothstep(0.0f, 1.0f, Left.y), Side.y > 0.0f ? OpenNorth : OpenSouth);
 Roughness = lerp(Roughness, max(Roughness, 0.5f), Shoal * saturate((Under.r - Under.b) * 12.0f));
 return lerp(lerp(Deep2, Under, Shoal), Pool, Tint.g);
 """
@@ -820,7 +912,7 @@ def water():
     inputs = {"UV": (uv, ""), "Tint": (tint, ""), "Seconds": (time, ""), "Look": (turned(made, node(made, unreal.MaterialExpressionCameraVectorWS, -1100, 300), 300), ""),
               "Air": (node(made, unreal.MaterialExpressionTextureObjectParameter, -800, 1100, parameter_name="Photo", texture=unreal.load_asset("/Engine/EngineResources/WhiteSquareTexture"),
                            sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_COLOR), "")}
-    for index, (name, usual) in enumerate((("HasPhoto", 0.0), ("Wide", 190000.0), ("Deep", 190000.0))):
+    for index, (name, usual) in enumerate((("HasPhoto", 0.0), ("Wide", 190000.0), ("Deep", 190000.0), ("OpenWest", 0.0), ("OpenEast", 0.0), ("OpenNorth", 0.0), ("OpenSouth", 0.0))):
         inputs[name] = (node(made, unreal.MaterialExpressionScalarParameter, -800, 1200 + index * 80, parameter_name=name, default_value=usual), "")
     finish(made, custom(made, WATER, inputs), 0.0, 0.3)
 

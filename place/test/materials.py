@@ -12,7 +12,8 @@ DUMP = sys.argv[1] == "--dump"
 ENGINE, OUT = Path(sys.argv[1]) / "Engine", Path(sys.argv[2])
 SCRIPT = HERE.parents[1] / "unreal/Plugins/ZoomiesWorld/Content/Python/ZoomiesWorld_setup.py"
 TYPES = {"TextureCoordinate": "float2", "PixelDepth": "float", "ScalarParameter": "float", "Constant": "float", "TextureObject": "Texture2D", "TextureObjectParameter": "Texture2D", "LocalPosition": "float3",
-         "PerInstanceCustomData": "float", "Time": "float", "WorldPosition": "float3", "CameraVectorWS": "float3", "SkyAtmosphereLightDirection": "float3", "SkyAtmosphereLightIlluminanceOnGround": "float3", "SkyAtmosphereViewLuminance": "float3", "Transform": "float3", "TwoSidedSign": "float", "VertexColor": "float3", "VertexNormalWS": "float3", "VectorParameter": "float3"}
+         "PerInstanceCustomData": "float", "Time": "float", "WorldPosition": "float3", "CameraVectorWS": "float3", "SkyAtmosphereLightDirection": "float3", "SkyAtmosphereLightIlluminanceOnGround": "float3", "SkyAtmosphereViewLuminance": "float3", "Transform": "float3", "TwoSidedSign": "float", "VertexColor": "float3", "VertexNormalWS": "float3", "VectorParameter": "float3",
+         "ShadowReplace": "float3", "Subtract": "float3"}
 CUSTOM = {}
 
 
@@ -108,6 +109,18 @@ if DUMP:
                                            "outputs": {each.set["output_name"]: SIZE[each.set["output_type"].kind] for each in one.set.get("additional_outputs", [])}} for one in nodes]
                                for material, nodes in CUSTOM.items()}))
     sys.exit()
+
+
+def typed(source):
+    """What a switch or an interpolator hands on is what it was given."""
+    if source.kind == "ShadowReplace":
+        return typed(source.into["Default"][0])
+    if source.kind == "VertexInterpolator":
+        inner, out = source.into["VS"]
+        return next((SIZE[each.set["output_type"].kind] for each in inner.set.get("additional_outputs", []) if each.set["output_name"] == out), None) or typed(inner)
+    return TYPES[source.kind]
+
+
 files = []
 for material, nodes in CUSTOM.items():
     for index, one in enumerate(nodes):
@@ -115,7 +128,7 @@ for material, nodes in CUSTOM.items():
         for each in one.set["inputs"]:
             name = each.set["input_name"]
             source, out = one.into[name]
-            kind = "float" if out in ("R", "G", "B", "A") else "float3" if out == "RGB" else "float4" if out == "RGBA" else TYPES[source.kind]
+            kind = "float" if out in ("R", "G", "B", "A") else "float3" if out == "RGB" else "float4" if out == "RGBA" else typed(source)
             if kind == "Texture2D":
                 before.append(f"Texture2D {name}In; SamplerState {name}SamplerIn;")
                 taken.append(f"Texture2D {name}, SamplerState {name}Sampler")
