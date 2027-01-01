@@ -259,7 +259,7 @@ fi
 
 # ---- Materials, the flyer, music. When Unreal stops in one of them, the others are still made.
 if ! made || [ -s "$home/Saved/missing.txt" ]; then
-	say "2 of 3  Making the flyer, the materials, the music and the test area. Unreal compiles thousands of shaders here, so this can take" "        many minutes the first time."
+	say "2 of 3  Making the flyer, the materials, the music and the 727 houses of the test area. This happens once and can take 10 to 20 minutes." "        Your Mac works hard meanwhile. Leave it plugged in and this window open."
 	# Unreal needs the graphics chip to compile a material. If that is what it can't do, the game compiles them itself later.
 	skip= try=1 draw=-AllowCommandletRendering
 	while :; do
