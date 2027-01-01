@@ -49,6 +49,8 @@ public:
 	void Plant(TSharedRef<ZoomiesPlace::FPlace> Trees);
 	/** The zoom level of the photograph it should ask for now, or 0. */
 	int32 WantsPhoto(const FVector& Player);
+	/** The one it asked for did not come. */
+	void MissPhoto();
 	/** Everything it opened with is drawn and solid, and it wears its photograph unless that takes too long. */
 	bool Stands(const FVector& Player) const;
 	/** For the log: what it waited for, in seconds since its file came. */
@@ -175,8 +177,8 @@ private:
 	TMap<FName, TObjectPtr<UMaterialInstanceDynamic>> Painted;
 	TSharedRef<TAtomic<bool>, ESPMode::ThreadSafe> Gone = MakeShared<TAtomic<bool>, ESPMode::ThreadSafe>(false);
 	TStaticArray<bool, 4> Open_{ InPlace, false };
-	int32 Printed = 0, PhotoSize = 0, AskedPhoto = 0, Left = 0, All = 0;
-	double Opened = 0.0;
+	int32 Printed = 0, PhotoSize = 0, AskedPhoto = 0, Missed = 0, Left = 0, All = 0;
+	double Opened = 0.0, PhotoAgain = 0.0;
 	/** For the log: when its meshes were all there, its first photograph came, and was drawn. */
 	double Built = 0.0, PhotoCame = 0.0, PhotoDrawn = 0.0;
 	TMap<uint64, int32> ByKey;
