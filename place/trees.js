@@ -20,7 +20,7 @@ import { Packer, addMesh } from './pack.js'
 import { SLOTS } from './skin.js'
 import { packThings } from './things.js'
 
-const EXTENT = 4096, MASK = 1024, MOST = 9000, STEEP = 1.5
+const EXTENT = 4096, MASK = 1024, MOST = 20000, STEEP = 1.5
 const URBAN = new Set(['commercial', 'industrial', 'retail', 'school', 'university', 'hospital', 'railway', 'garages', 'quarter', 'suburb', 'neighbourhood'])
 let flora
 

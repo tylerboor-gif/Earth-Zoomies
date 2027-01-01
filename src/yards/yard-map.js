@@ -102,7 +102,7 @@ export function fillGaps(planes, known, width, height) {
 }
 
 /** Drops patches of set pixels that are smaller than this many. */
-const dropSpecks = (mask, width, height, least) => dropPatches(mask, width, height, pixels => pixels.length < least)
+export const dropSpecks = (mask, width, height, least) => dropPatches(mask, width, height, pixels => pixels.length < least)
 
 /** Drops patches of set pixels that nowhere touch a pixel for which this holds. */
 const dropApart = (mask, width, height, joins) => dropPatches(mask, width, height, pixels => !pixels.some(joins))
@@ -125,6 +125,9 @@ function dropPatches(mask, width, height, unwanted) {
     if (unwanted(queue.subarray(0, tail))) for (let k = 0; k < tail; k++) mask[queue[k]] = 0
   }
 }
+
+// Square metres that are left of a car park once four metres are taken off all around.
+const LOT = 420
 
 export const GROUND = { growing: 1, bare: 2, paved: 3, pool: 4, canopy: 5, shade: 6, roof: 7 }
 
@@ -151,11 +154,13 @@ export function classifyGround({ image, infrared, roofs, roads, width, height, m
   const rough = blur(squares, width, height, near * 2), roughMean = blur(tone, width, height, near * 2)
   const softGreen = blur(green, width, height, 1)
 
+  // New tarmac in dry country is as dark as shade is elsewhere.
+  const usual = percentile(tone, .6, i => roads[i] && !roofs[i]) ?? 130, least = usual < 78 ? 24 : 60
   // Every state flies its own cameras. Roads are the one thing whose look is known everywhere.
   const roadGreens = new Uint32Array(64)
   let roadWarm = 0, roadCount = 0
   for (let i = 0; i < count; i += 5) {
-    if (!roads[i] || roofs[i] || tone[i] < 60) continue
+    if (!roads[i] || roofs[i] || tone[i] < least) continue
     roadGreens[clamp((green[i] + .5) * 64 | 0, 0, 63)]++
     roadWarm += clamp(warmth(image, i), -.05, .10)
     roadCount++
@@ -166,9 +171,9 @@ export function classifyGround({ image, infrared, roofs, roads, width, height, m
   const line = clamp((roadCount > 200 ? (bin + .5) / 64 - .5 : -.05) + .13, -.04, .16)
   // Dry grass is hardly greener than a street, but it is warmer.
   const grey = roadCount > 200 ? clamp(roadWarm / roadCount + .055, .045, .085) : .085
-  const roadTone = roadCount > 200 ? percentile(tone, .5, i => roads[i] && !roofs[i] && tone[i] > 60) : 130
+  const roadTone = roadCount > 200 ? percentile(tone, .5, i => roads[i] && !roofs[i] && tone[i] > least) : 130
   const lawnTone = percentile(softTone, .7, i => softGreen[i] > line + .08 && !roofs[i]) ?? 110
-  const shadeTone = clamp(Math.min(roadTone * .55, lawnTone * .62), 38, 84)
+  const shadeTone = clamp(Math.min(roadTone * .55, lawnTone * .62), usual < 78 ? 20 : 38, 84)
 
   const kind = new Uint8Array(count)
   const pool = new Uint8Array(count)
@@ -265,13 +270,16 @@ export function yardMap(input) {
     votes[i] = 0
     if (kind[i] === GROUND.paved) kind[i] = GROUND.bare
   }
-  // Among homes nobody paves a block as wide as a house. It is a roof that no map has yet.
+  // Among homes nobody paves a block as wide as a house. It is a roof that no map has yet. Far wider ones are car parks, wherever they lie.
+  let lots
   if (homely) {
     const kerbs = blur(roads, width, height, Math.round(metre * 4.5))
-    const inner = blur(mask.map((value, i) => value && !roofs[i] && kerbs[i] < .002 ? 1 : 0), width, height, Math.round(metre * 4))
-    const block = blur(inner.map(value => value > .985 ? 1 : 0), width, height, Math.round(metre * 5.2))
+    const inner = blur(mask.map((value, i) => value && !roofs[i] && kerbs[i] < .002 ? 1 : 0), width, height, Math.round(metre * 4)).map(value => value > .985 ? 1 : 0)
+    const block = blur(inner, width, height, Math.round(metre * 5.2)), large = Uint8Array.from(inner)
+    dropSpecks(large, width, height, LOT * metre * metre)
+    lots = blur(large, width, height, Math.round(metre * 6)).map((value, i) => value > .002 && mask[i] && !roads[i] ? 1 : 0)
     for (let i = 0; i < count; i++) {
-      if (block[i] < .002 || !homely[i] || roads[i] || !mask[i]) continue
+      if (block[i] < .002 || !homely[i] || lots[i] || roads[i] || !mask[i]) continue
       mask[i] = 0
       kind[i] = GROUND.roof
     }
@@ -390,7 +398,7 @@ export function yardMap(input) {
     }
     hard[i * 4 + 3] = pools[i] > .12 ? 128 + smooth(.12, .88, pools[i]) * 127 : smooth(roadTone * 1.05, roadTone * 1.28, bright) * 115
   }
-  return { width, height, soft, hard, paved, kind }
+  return { width, height, soft, hard, paved, kind, lots }
 }
 
 /**
