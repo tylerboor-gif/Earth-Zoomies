@@ -3,7 +3,7 @@ import numpy as np, shapely
 from shapely.geometry import Polygon, box, LineString, MultiPolygon
 from shapely.ops import unary_union
 from shapely.affinity import scale
-BIG=200.
+BIG=200.; CLEAR=.3   # metres: with less between two roofs the lower one would stick in the eaves of the higher
 def polys(g,a=1e-4):
     if g.is_empty: return []
     return [p for p in (g.geoms if hasattr(g,'geoms') else [g]) if p.geom_type=='Polygon' and p.area>a]
@@ -72,6 +72,8 @@ def roofs(blocks):
                     if h.is_empty or not g.intersects(h): continue
                     d=b.P[i]-c.P[j]; d=d-np.array([0,0,1e-6 if ci<bi else -1e-6])
                     x=h.intersection(half(d))
+                    # Out beyond its walls the higher roof only hangs over: what lies well below it there can be seen, or one looks into the house.
+                    if not x.is_empty and c.kind not in('porch','chimney'): x=x.difference(half(d+[0,0,CLEAR]).difference(c.W))
                     if not x.is_empty: g=g.difference(x)
                 if g.is_empty: break
             for q in polys(g,.01): out.append(dict(block=bi,plane=i,poly=q))
