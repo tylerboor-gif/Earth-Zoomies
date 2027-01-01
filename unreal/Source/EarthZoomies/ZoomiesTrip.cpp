@@ -40,7 +40,7 @@ namespace
 	constexpr double OpeningFrom = 15371000.0; // metres from the middle of the Earth. The welcome screen ends in the same picture
 	constexpr float OpeningView = 80.0f;
 
-	TAutoConsoleVariable<float> LeastWait(TEXT("zoomies.TripWait"), 0.0f, TEXT("For tests: seconds that a trip waits above its place at least."));
+	TAutoConsoleVariable<float> HoldTrips(TEXT("zoomies.TripHold"), 0.0f, TEXT("For tests: for how many seconds a trip is held above its place, as the test area does."));
 
 	/** Models that Unreal still works on. */
 	int32 ModelsLeft()
@@ -228,7 +228,11 @@ bool UZoomiesTrip::IsReady(double Seconds)
 	if (!bArrived || !Path.IsThere()) return false;
 	const UZoomiesPace* Pace = UZoomiesPace::Get(this);
 	const bool bPreparing = Pace && Pace->IsPreparing();
-	if (Waited < LeastWait.GetValueOnGameThread()) return false;
+	if (const float For = HoldTrips.GetValueOnGameThread(); For > 0.0f)
+	{
+		if (Waited < For) Stage->Hold(TEXT("Test"));
+		else Stage->LetGo(TEXT("Test"));
+	}
 	if (Waited > HoldWait) return true;
 	// The very first time, the homes have only now told Unreal which shaders they need. Falling would be a slide show.
 	if (bPreparing && Waited < ShaderWait) return false;
