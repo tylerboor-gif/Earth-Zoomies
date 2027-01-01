@@ -1,7 +1,7 @@
-# One piece into the plugin's files. usage: PIECE=i_j assemble.py <Content/Place> [homes,ground,shared]; what is not named is taken from the last run
+# One piece into the plugin's files. usage: PIECE=i_j assemble.py <Content/Place> [homes,ground]; what is not named is taken from the last run
 import os; os.environ['OPENBLAS_NUM_THREADS']=os.environ['OMP_NUM_THREADS']='1'
-from facade import *; import rules, hints, pack, sys, time, multiprocessing as mp, geopandas as gpd, grass
-TOP=sys.argv[1] if len(sys.argv)>1 else '/tmp/place'; OUT=f'{TOP}/p_{PIECE}'; SHARED=TOP+'/Shared'; DO=(sys.argv[2] if len(sys.argv)>2 else 'homes,ground').split(','); ALT=305.; os.makedirs(OUT,exist_ok=True); os.makedirs(SHARED,exist_ok=True); ROOF=pickle.load(open(O+'roofcolor.pkl','rb')) if os.path.exists(O+'roofcolor.pkl') else {}; CHIM=pickle.load(open(O+'chimneys.pkl','rb')) if os.path.exists(O+'chimneys.pkl') else {}; SEEN=pickle.load(open(O+'wallcolor.pkl','rb')) if os.environ.get('SEEN') else {}; SPOT,HEAD=((-67.0,54.8),60.) if PIECE=='0_0' else ((0.,0.),0.)   # open lawn beside the pond, no tree within 15 m; nobody is sent to the other pieces
+from facade import *; import rules, hints, pack, sys, time, multiprocessing as mp, geopandas as gpd
+OUT=f"{sys.argv[1] if len(sys.argv)>1 else '/tmp/place'}/p_{PIECE}"; DO=(sys.argv[2] if len(sys.argv)>2 else 'homes,ground').split(','); ALT=305.; os.makedirs(OUT,exist_ok=True); ROOF=pickle.load(open(O+'roofcolor.pkl','rb')) if os.path.exists(O+'roofcolor.pkl') else {}; CHIM=pickle.load(open(O+'chimneys.pkl','rb')) if os.path.exists(O+'chimneys.pkl') else {}; SEEN=pickle.load(open(O+'wallcolor.pkl','rb')) if os.environ.get('SEEN') else {}; SPOT,HEAD=((-67.0,54.8),60.) if PIECE=='0_0' else ((0.,0.),0.)   # open lawn beside the pond, no tree within 15 m; nobody is sent to the other pieces
 sg=gpd.read_parquet(O+'streets.parquet'); LN=[q for g in sg.geometry[sg['class'].isin(['residential','tertiary','unclassified','service','secondary'])] for q in (g.geoms if hasattr(g,'geoms') else [g])]; TR=shapely.STRtree(LN)
 def front(h):
     p=shapely.Point(h.c); l=LN[TR.nearest(p)]; q=l.interpolate(l.project(p)); d=np.array([q.x,q.y])-h.c; f=h.M.T@d; k=np.argmax(abs(f)); o=np.zeros(2); o[k]=np.sign(f[k]); return o
@@ -40,9 +40,7 @@ if __name__=='__main__':
                 nm=f'{"Ground" if kind=="ground" else "Water"}_{i}_{j}'; M.append(pack.model(nm,q,fl)); gg.append((nm,kind,0.,[[c[0]*100,-c[1]*100,0,0,0,1,1]],None))
         print('ground',pack.write(OUT+'/Ground.zsm',M)>>20,'MB'); pickle.dump(gg,open(keepg,'wb')); del M,G
     groups+=pickle.load(open(keepg,'rb'))
-    if 'shared' in DO: pack.write(SHARED+'/Small.zsm',[pack.model('Lawn',grass.patch(900,.050,.0055,1),('nanite','nofield')),pack.model('Rough',grass.patch(170,.32,.006,2,.8,dry=.35),('nanite','nofield')),pack.model('Reeds',grass.patch(120,1.35,.017,3,.28,.62,dry=.3),('nanite','nofield'))])
     import place; groups+=place.everything([(d['h'],front(d['h'])) for _,d in D])
-    if 'shared' in DO: print('trees and small things',pack.write(SHARED+'/Trees.zsm',place.models())>>20,'MB')
     # where grass grows: half a metre
     F=dict(np.load(O+'fields.npz')); cl=np.load(O+'class.npy'); soil=np.load(O+'soil.npy') if os.path.exists(O+'soil.npy') else F['soil']; n=N25//2; _,lab,st,_=cv2.connectedComponentsWithStats(F['conc'].astype(np.uint8)); small=(st[:,4]/16<8)[lab]&(cv2.dilate((F['hm']!=0).astype(np.uint8),np.ones((11,11)))==0); ok=~(F['road']|(F['conc']&~small)|F['water'])&(F['hm']==0)&(F['dR']>.35)&((F['dC']>.2)|small); red=lambda a:a.reshape(n,2,n,2).transpose(0,2,1,3).reshape(n,n,4); full=red(ok).all(-1); k=red(cl); kind=np.where(full,np.where(np.isin(k,[5]).mean(-1)>.5,2,np.where(np.isin(k,[0,1,2,7]).mean(-1)>.5,1,0)),0).astype(np.uint8)
     z=red(soil).mean(-1); z=np.clip((z-ALT)*100,-32000,32000).astype(np.int16); tint=np.full((n,n,4),255,np.uint8)

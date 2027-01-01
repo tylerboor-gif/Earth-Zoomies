@@ -4,21 +4,27 @@ ALT=305.
 def rows(P,z,turn,lean,sx,sz):
     """P: metres in the photo's grid, turn: radians counter-clockwise from east in that grid"""
     P=np.asarray(P,float).reshape(-1,2)@pack.TE.T; n=len(P); f=lambda v:np.broadcast_to(np.asarray(v,float),(n,)); return np.c_[P[:,0]*100,-P[:,1]*100,(f(z)-ALT)*100,-np.degrees(f(turn)+pack.TURN),f(lean),f(sx),f(sz)]
+def pick(u,**share):
+    """u from 0 to 1: one of the names, by their shares"""
+    w=np.cumsum(list(share.values())); return list(share)[int(np.searchsorted(w,u*w[-1],'right').clip(0,len(w)-1))]
 def flora(G,rng,F,soil,Z):
     T=dict(np.load(O+'peaks.npz')); T['near']=at(Z['near'],np.c_[T['x'],T['y']]); x,y,h,a=T['x'],T['y'],T['h'],T['area']; r=np.sqrt(a/np.pi)*1.18; ever=(T['shut']>.70)&(T['green']>.042)
     ok=(h>1.9)&inside(x,y)&(T['near']>.7)&~T['water']&(T['hits']>=3)&~(T['paved']&((h<3.2)|(a<3.2)))&~((h>6)&(a<1.6))&~((h>3.)&(a<1.0)); pole=(a<2.6)&(h>6.2)&(h<10.5)&(T['near']>4)&(T['dens']<.25)&~ok
     fits=T['near']>.42*r; ok&=fits; r=np.minimum(r,T['near']+.5); P=np.c_[x,y][ok]; h,r,ever,wood=h[ok],r[ok],ever[ok],T['dens'][ok]>.42; n=len(P); u=rng.random(n); near=at(F['dR'],P)
     kind=np.empty(n,object); SP=trees.SPECIES
     for i in range(n):
-        if ever[i]: k='pine' if (r[i]/h[i]>.34 and h[i]>6) else 'spruce_a' if h[i]<9.5 else 'spruce_b'
-        elif h[i]<3.6: k='crab'
-        elif wood[i] or h[i]>15: k='tall_a' if u[i]<.5 else 'tall_b'
-        elif near[i]<5 : k=('pear_a' if h[i]<9.6 else 'pear_b') if u[i]<.62 else 'maple_a' if h[i]<11 else 'maple_b'
-        else: k='locust' if u[i]<.14 else 'oak_a' if u[i]<.38 else 'pear_a' if u[i]<.55 else 'maple_a' if h[i]<10.5 else 'maple_b'
+        wide=r[i]/h[i]                          # the scan tells a spreading crown from a slim one, and that says most about the kind
+        if ever[i]: k='pine' if (wide>.34 and h[i]>6) else 'spruce_a' if h[i]<9.5 else 'spruce_b'
+        elif h[i]<4.2: k='plum' if u[i]<.24 else 'crab'
+        elif wood[i] or h[i]>15: k=pick(u[i],tall_a=3,tall_b=3,tall_c=3,oak_b=1,maple_b=2)
+        elif wide<.24: k=pick(u[i],column=5,linden=3,pear_a=2)
+        elif wide>.47: k=pick(u[i],oak_b=5,maple_b=2,locust=3)
+        elif near[i]<5: k=pick(u[i],pear_a=3,pear_b=2,maple_a=2,maple_c=2,linden=2,locust=1,crimson=1.3)
+        else: k=pick(u[i],maple_a=2.5,maple_b=2,maple_c=2.5,oak_a=2.5,oak_b=1.5,linden=1.5,locust=1.5,pear_b=1,crimson=1.5)
         kind[i]=k
     z=at(soil,P)-.03
     for k in sorted(set(kind)):
-        j=np.flatnonzero(kind==k); sp=SP[k]; sz=np.clip(h[j]*1.04/sp['h'],.32,1.9); sx=np.clip(r[j]/sp['r'],.45*sz,1.35*sz); G.append((k,'tree',0.,rows(P[j],z[j],rng.uniform(0,6.28,len(j)),rng.normal(0,1.2,len(j)),sx,sz),np.c_[rng.uniform(.82,1.15,len(j)),rng.random(len(j))]))
+        j=np.flatnonzero(kind==k); sp=SP[k]; sz=np.clip(h[j]*1.04/sp['h'],.32,1.9); sx=np.clip(r[j]/sp['r'],.45*sz,1.35*sz); G.append((k,'tree',0.,rows(P[j],z[j],rng.uniform(0,6.28,len(j)),rng.normal(0,1.2,len(j)),sx,sz),np.c_[rng.uniform(.72,1.22,len(j)),rng.random(len(j))]))
     j=np.flatnonzero(~wood&(h<15)&(at(F['dR'],P)>.75)&(at(F['dC'],P)>.6)&(T['near'][ok]>1.1)&(rng.random(n)<.82)); G.append(('Mulch','prop',90.,rows(P[j],z[j]+.035,rng.uniform(0,6.28,len(j)),0,np.clip(r[j]/3.,.55,1.25),1.),None)); print('rings of mulch',len(j))
     print('trees',{k:int((kind==k).sum()) for k in sorted(set(kind))}); return P,r,np.c_[x,y][pole],T
 def green(G,rng,F,soil,Z,H,TP):
@@ -186,20 +192,32 @@ def cars(G,rng,F,soil,H):
             for f,c in tries:
                 if at(F['dR'],c[None])[0]<3.4+q/2: continue
                 if put(c,d*s+rng.normal(0,.02,2),nm,pave): here+=1; break
-        if rng.random()<.14:            # by the kerb
+        if rng.random()<.32:            # by the kerb
             l=LN[tr.nearest(shapely.Point(h.c))]; t=l.project(shapely.Point(h.c))+rng.uniform(-6,6); q=np.array(l.interpolate(t).coords[0]); q2=np.array(l.interpolate(t+1.).coords[0]); d=q2-q; m=np.linalg.norm(d)
             if m<.5: continue
             d/=m; o=np.array([-d[1],d[0]]); o=o if o@(h.c-q)>0 else -o; r=0.
             while r<9 and at(F['road'],(q+o*r)[None])[0]: r+=.2
             nm=names[rng.choice(len(names),p=w)]; c=q+o*(r-.35-cat[nm]['wide']/2)
             if 3<r<8.8: put(c,d if o@np.array([d[1],-d[0]])>0 else -d,nm,road)
-    a=len(out)
+    b=len(out); once=lambda a:a is not None and any((r.get('when') or {}).get('heading')=='backward' and r.get('access_type')=='denied' for r in a); edge=lambda q,o:next((t for t in np.arange(0,16,.25) if not at(road,(q+o*t)[None])[0]),16.)
+    for c_,ln,acc in zip(sg['class'],sg.geometry,sg['access_restrictions']):       # on their way: so many metres between two cars of one direction
+        gap=dict(motorway=48,trunk=42,primary=42,secondary=65,tertiary=95,unclassified=190,residential=210).get(c_)
+        for l in (ln.geoms if hasattr(ln,'geoms') else [ln]) if gap else ():
+            for way in ((1,) if once(acc) else (1,-1)):
+                t=rng.exponential(gap)*.6
+                while t<l.length:
+                    q=np.array(l.interpolate(t).coords[0]); d=(np.array(l.interpolate(min(t+1.,l.length)).coords[0])-np.array(l.interpolate(max(t-1.,0)).coords[0]))*way; d/=max(np.hypot(*d),1e-6); o=np.array([d[1],-d[0]]); R_=edge(q,o)
+                    if once(acc): L_=edge(q,-o); k=max(int((L_+R_-2.)/3.6),1); s=(L_+R_)/2-L_; f=R_-s-(rng.integers(k)+.5)*3.6-(1. if k>1 else 0); off=s+f if k>1 else s
+                    else: off=R_*.5 if R_>4.6 else R_*.46
+                    if R_>1.2: put(q+o*off,d,names[rng.choice(len(names),p=w)],road)
+                    t+=6+rng.exponential(gap)
+    on=len(out)-b; a=len(out)
     for x,y,th,l,wd,hh,_ in np.load(O+'cars.npy'):   # where the laser scan saw one
         nm=min(names,key=lambda n:abs(cat[n]['long']-max(l,4.))/2+abs(cat[n]['high']-hh)*1.5+rng.random()*.7); inside(x,y) and put(np.array([x,y]),np.array([np.cos(th),np.sin(th)])*rng.choice([-1,1]),nm,pave|road)
     for nm in names:
         r=[o for o in out if o[0]==nm]
         if r: q=np.array([o[1:6] for o in r]); R=rows(q[:,:2],q[:,2],q[:,3],q[:,4],1,1); G.append(('Car_'+nm,'car',0.,R,np.array([o[6] for o in r])))
-    print('cars',len(out),'in drives',here,'from the scan',len(out)-a); return out
+    print('cars',len(out),'in drives',here,'on their way',on,'from the scan',len(out)-a); return out
 def walls(H):
     """how far the nearest house is, from the houses as they were built"""
     m=np.ones((N25,N25),np.uint8)
@@ -229,7 +247,7 @@ def thicket(G,rng,F,soil,Z,TP):
 def everything(H):
     rng=np.random.default_rng([5,PI+500,PJ+500]); G=[]; Z=np.load(O+'layers.npz'); Z={k:Z[k] for k in('veg','near')}; F=dict(np.load(O+'fields.npz')); Z['near']=np.minimum(Z['near'],walls(H)); soil=np.load(O+'soil.npy'); TP,_,poles,_=flora(G,rng,F,soil,Z); green(G,rng,F,soil,Z,H,TP); fences(G,rng,F,soil,Z); small(G,rng,F,soil,Z,H,poles); shore(G,rng,F,soil,TP); thicket(G,rng,F,soil,Z,TP); cars(G,rng,F,soil,H); return G
 # the leaves' material knows each kind by the fourth number of its corners, in sixteenths
-LEAF=dict(pear_a=0,pear_b=0,maple_a=1,maple_b=1,oak_a=2,locust=3,tall_a=4,tall_b=4,crab=5,spruce_a=6,spruce_b=6,pine=7,box=8,yew=9,bush=10,low=11,wild_a=10,wild_b=10)
+LEAF=dict(pear_a=0,pear_b=0,column=0,maple_a=1,maple_b=1,maple_c=1,oak_a=2,oak_b=2,locust=3,tall_a=4,tall_b=4,tall_c=4,crimson=12,plum=12,linden=13,crab=5,spruce_a=6,spruce_b=6,pine=7,box=8,yew=9,bush=10,low=11,wild_a=10,wild_b=10)
 def grown(k):
     g=trees.make(k); g['leaves']['c']=g['leaves']['c'].copy(); g['leaves']['c'][:,3]=(LEAF[k]+.5)/16; return pack.model(k,g,('nanite','twosided','trunk') if k in trees.SPECIES else ('nanite','twosided','nofield'))
 def models():

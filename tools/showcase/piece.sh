@@ -2,8 +2,11 @@
 # One square kilometre from nothing to finished files. usage: piece.sh <steps east of Chilesburg> <steps north> <Content/Place folder>
 # FROM=s9_fields.py goes on from that step with what an earlier run left.
 # Nothing in here is made by hand: everything follows from the laser scan, the photo from above and the map. KEEP=1 keeps the big files in between.
+main() {   # read whole before it begins, so that this file may change while a piece is being made
 cd "$(dirname "$0")"; export PIECE=$1_$2 OPENBLAS_NUM_THREADS=2; TOP=${3:-/tmp/place}; W=${SHOWCASE_WORK:-/home/user}/work/out/$PIECE; mkdir -p "$W"; LOG=$W/steps.log; : > "$LOG"; T0=$SECONDS
-step() { [[ -n "$FROM" && "$*" != *"$FROM"* ]] && return; FROM=; local t=$SECONDS; if "$@" >> "$LOG" 2>&1; then echo "$PIECE $((SECONDS-t)) s  $*" | sed "s/python3 //" | tee -a "$W/times.txt"; else echo "$PIECE FAILED at: $*"; tail -5 "$LOG"; exit 1; fi; }
+# the steps that hold whole pictures in memory (up to 6 GB) wait for each other when several pieces are made at the same time
+step() { [[ -n "$FROM" && "$*" != *"$FROM"* ]] && return; FROM=; local t lock=; [[ "$*" =~ s7_|s8_|s9_|s9a_|s10_|s11_|s12_|s13|s17_ ]] && lock="flock ${SHOWCASE_WORK:-/home/user}/work/out/heavy.lock"
+  t=$SECONDS; if $lock "$@" >> "$LOG" 2>&1; then echo "$PIECE $((SECONDS-t)) s  $*" | sed "s/python3 //" | tee -a "$W/times.txt"; else echo "$PIECE FAILED at: $*"; tail -5 "$LOG"; exit 1; fi; }
 [ -n "$FROM" ] || : > "$W/times.txt"
 step python3 s0_get.py
 step python3 s1_lidar.py
@@ -33,3 +36,5 @@ step python3 s15_roofcolor.py
 step python3 assemble.py "$TOP"
 [ -n "$KEEP" ] || rm -f "$W"/{mosaic,prob,intensity,lidar}.npy "$W"/{layers,masks,fence_seen}.npz
 echo "$PIECE done in $(((SECONDS-T0)/60)) min $(((SECONDS-T0)%60)) s"
+}
+main "$@"; exit

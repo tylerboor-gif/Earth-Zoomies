@@ -1,6 +1,14 @@
-# The test area: a real suburb from public data
+# Finely built land from public data
 
-Chilesburg, Lexington, Kentucky: one square kilometre with 727 buildings, made by rules from things that exist for most of the United States. The result goes into the Unreal plugin `ZoomiesShowcase`.
+Real suburbs, house by house, made by rules from things that exist for most of the United States. The result goes into the Unreal plugin `ZoomiesShowcase`.
+
+**One command makes one piece**, a square of 1,024 m, with nothing done by hand:
+
+    ./piece.sh <steps east> <steps north> <folder Content/Place>      # 0 0 is Chilesburg, Lexington, Kentucky
+
+It fetches the laser scan and the aerial photo it needs, runs every step below in order, writes how long each took to `work/out/<piece>/times.txt`, and deletes its big files at the end (2.3 GB while it works, about 3 GB of memory). `FROM=<script>` goes on after a failure. `shared.py <folder>` makes the trees, cars and small things once for all pieces.
+
+**Neighbours meet exactly** because every step works 32 m beyond the edge, and because what can't be seen from one side alone, how wide a street is and how high a pond stands, is decided by the piece that is made first and kept in `work/out/shared` (`agree.py`). The same folder holds what was learnt once at Chilesburg and is used everywhere: how surfaces and fences look from above, and the usual colour of the ground. So make `0 0` first. Pieces that don't touch can be made at the same time.
 
 **What goes in**
 - Aerial photos and laser scan of KyFromAbove, Commonwealth of Kentucky (public domain; the credit is shown in the game).
@@ -12,14 +20,14 @@ Everything sits below `SHOWCASE_WORK` (default `/home/user`): `data/ky` (frames,
 
 | Step | Script | What it does |
 |---|---|---|
-| 1 | `s0_crop`, `s1_lidar`, `s1_ground` | cuts the photos, reads the laser points, bare ground |
-| 2 | `s2_roofs`, `s3_blocks`, `s3b_again`, `s3c_missing`, `s3d_big`, `s4_over` | the planes of every roof, then the blocks a house is made of |
-| 3 | `s5_ortho`, `s6_mosaic`, `s6b_intensity`, `s7_feat`, `s8_class` | one picture from above (12.5 cm), then street, concrete, lawn, bed, water, wood for every 25 cm, also in the shade |
+| 1 | `s0_get` (uses `flight`), `s1_lidar`, `s1_ground` | fetches the state's finished photo (12.5 cm) and the laser scan, reads the laser points, bare ground |
+| 2 | `s3_blocks`, `s3b_again`, `s3c_missing`, `s3d_big`, `s4_over` | the planes of every roof, then the blocks a house is made of |
+| 3 | `s6b_intensity`, `s7_feat`, `s8_class`, `RAW=1 s9_fields`, `s14_cars` | where the sun was and what lies in the shade, then street, concrete, lawn, bed, water, wood for every 25 cm, also in the shade |
 | 4 | `s9a_plan` (uses `walks`), `s17_marks`, `PLANNED=1 s9_fields`, `s10_ground`, `s11_maps <Art>` | streets, walks, drives as they were built, parking lots along their real kerbs; zebra crossings, stop lines and parking lines; the ground as models; its tint |
-| 5 | `s12_trees`, `s13_fence`, `s13b_learn`, `s13c_lines`, `s14_cars` | where trees, fences and cars stand. The laser finds the sure fences, a small net learns from them what a fence looks like from above and finds the rest |
+| 5 | `s12_trees`, `s13_fence`, `s13b_learn`, `s13c_lines` | where trees and fences stand. The laser finds the sure fences, a small net learns from them what a fence looks like from above and finds the rest |
 | 6 | `s18_chimneys` | what stands alone above a roof in the laser scan: 232 chimneys, beside a wall or through the roof |
-| 7 | `s15_roofcolor`; `s16_wallcolor`, `s16b_sort` | the colour of every roof from above; the colours of walls from slanted photos (their shares go into `rules.py`) |
-| 8 | `assemble.py <folder> [homes,ground,small]` | builds it all and writes the files |
+| 7 | `s15_roofcolor` | the colour of every roof from above. Once, at Chilesburg: `s16_wallcolor`, `s16b_sort`, the colours of walls from slanted photos; their shares stand in `rules.py` |
+| 8 | `assemble.py <folder> [homes,ground]`, `shared.py <folder>` | builds it all and writes the files |
 
 `hints.py` reads the plan from above for each house: a drive that ends at a wall means a garage door there, a patio the door to the garden.
 

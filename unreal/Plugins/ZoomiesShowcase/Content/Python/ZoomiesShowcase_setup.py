@@ -237,9 +237,11 @@ else if (Which < 5.5f) { Dark = lerp(Dark, float3(0.040f, 0.014f, 0.018f), step(
 else if (Which < 6.5f) { Dark = lerp(float3(0.017f, 0.040f, 0.018f), float3(0.030f, 0.050f, 0.042f), step(0.65f, Red)); Pale = lerp(float3(0.045f, 0.085f, 0.032f), float3(0.095f, 0.135f, 0.115f), step(0.65f, Red)); }
 else if (Which < 7.5f) { Dark = float3(0.026f, 0.050f, 0.020f); Pale = float3(0.070f, 0.110f, 0.042f); }
 else if (Which < 9.5f) { Dark = float3(0.020f, 0.046f, 0.012f); Pale = float3(0.060f, 0.115f, 0.026f); }
+else if (Which > 11.5f && Which < 12.5f) { Dark = float3(0.034f, 0.011f, 0.016f); Pale = float3(0.098f, 0.032f, 0.036f); }
+else if (Which > 12.5f) { Dark = float3(0.026f, 0.066f, 0.020f); Pale = float3(0.090f, 0.165f, 0.050f); }
 float Turn = frac(Red * 7.7f) - 0.5f;
 float3 Base = lerp(Dark, Pale, saturate(Tint.r * 0.55f + Tint.g * Tint.g * 0.5f)) * clamp(Tone, 0.5f, 1.5f);
-Base *= float3(1.0f + 0.28f * Turn, 1.0f, 1.0f - 0.2f * Turn);
+Base *= float3(1.0f + 0.5f * Turn, 1.0f + 0.06f * Turn, 1.0f - 0.45f * Turn);
 Base *= float3(0.84f, 0.95f, 1.12f);
 // Up close a leaf has a rib, veins that leave it at a slant, a fine net between them, and a few marks of the summer.
 float Broad = 1.0f - step(5.5f, Which) * step(Which, 6.5f), Pixel = max(fwidth(UV.x), fwidth(UV.y)), Clear = (1.0f - smoothstep(0.015f, 0.10f, Pixel)) * Broad;
