@@ -81,6 +81,7 @@ void AZoomiesGlobe::BeginPlay()
 	if (!Places) return;
 	Places->OnTileReady.AddUObject(this, &AZoomiesGlobe::CutOut);
 	Places->OnTileGone.AddUObject(this, &AZoomiesGlobe::FillIn);
+	Places->OnBare.AddUObject(this, &AZoomiesGlobe::CutSoon);
 	for (const FIntPoint& Tile : Places->GetReadyTiles()) CutOut(Tile, UZoomiesPlaces::CornersOf(Tile));
 }
 
@@ -97,6 +98,7 @@ void AZoomiesGlobe::EndPlay(const EEndPlayReason::Type Reason)
 	{
 		Places->OnTileReady.RemoveAll(this);
 		Places->OnTileGone.RemoveAll(this);
+		Places->OnBare.RemoveAll(this);
 	}
 	Super::EndPlay(Reason);
 }
@@ -443,6 +445,7 @@ void AZoomiesGlobe::Cut()
 	{
 		for (const FZoomiesClaim& Claim : Stage->GetClaims()) if (Claim.bGround && Claim.Corners.Num() > 2) (Claim.bStands ? Wanted : Kept).Add(Claim.Corners);
 	}
+	if (Places) Kept.Append(Places->GetBare());
 	if (!Ground || (Cuts.IsEmpty() && Wanted.IsEmpty() && !Cutter && !OwnHoles)) return;
 	FZoomiesWork Doing(TEXT("cutting the globe"));
 
