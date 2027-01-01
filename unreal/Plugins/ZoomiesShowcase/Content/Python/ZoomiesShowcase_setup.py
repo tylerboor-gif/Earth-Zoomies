@@ -127,7 +127,7 @@ float2 At = float2(abs(frac(UV.x / Step) - 0.5f) * Step, abs(frac(UV.y / 3.05f) 
 float2 Far = float2(Step, 3.05f) * 0.5f - float2(At.x, lerp(At.y, 0.0f, max(Walk, Kerb)));
 float Line = 1.0f - smoothstep(0.004f, 0.009f + Pixel, min(Far.x, Far.y));
 float Slab = Bit.One(floor(UV / Step) + 0.5f);
-float3 Paint = float3(0.47f, 0.435f, 0.37f) * pow(max(Tint, 0.0f), 2.2f) * lerp(float3(1.0f, 1.0f, 1.0f), clamp(Wear, 0.45f, 1.5f), 0.65f);
+float3 Paint = float3(0.43f, 0.415f, 0.375f) * pow(max(Tint, 0.0f), 2.2f) * lerp(float3(1.0f, 1.0f, 1.0f), clamp(Wear, 0.45f, 1.5f), 0.65f);
 float Spots = Bit.Rough(UV * 1.1f), Big = Bit.Rough(UV * 0.28f + 5.0f), Grain = dot(Scan, float3(0.3f, 0.59f, 0.11f)) / 0.12f;
 Paint *= (0.93f + 0.12f * Slab * Clear) * (0.80f + 0.30f * Spots) * (0.85f + 0.25f * Big) * lerp(1.0f, clamp(Grain, 0.5f, 1.6f), 0.30f);
 float Broom = Bit.Soft(float2(UV.x * 6.0f, UV.y * 420.0f)) * (1.0f - smoothstep(0.0008f, 0.004f, Pixel));
@@ -142,9 +142,12 @@ ASPHALT = """
 float Pixel = max(fwidth(UV.x), fwidth(UV.y)), Fine = 1.0f - smoothstep(0.003f, 0.02f, Pixel), Mid = 1.0f - smoothstep(0.02f, 0.15f, Pixel);
 float Grain = dot(Scan, float3(0.3f, 0.59f, 0.11f)) / 0.046f;
 float Tone = clamp(dot(Wear, float3(0.3f, 0.59f, 0.11f)), 0.2f, 1.4f);
-float3 Paint = float3(0.185f, 0.182f, 0.172f) * Tone * lerp(float3(1.0f, 1.0f, 1.0f), Wear / max(Tone, 0.1f), 0.4f);
+Tone = lerp(1.0f, Tone, 0.65f);
+float3 Paint = float3(0.112f, 0.115f, 0.120f) * Tone * lerp(float3(1.0f, 1.0f, 1.0f), Wear / max(Tone, 0.1f), 0.4f);
 Paint *= lerp(1.0f, clamp(Grain, 0.35f, 2.2f), 0.55f * Fine + 0.12f);
-Paint *= 0.86f + 0.26f * Bit.Rough(UV * 0.42f);
+// Years of sun, oil and wear: broad clouds, blotches as large as a car's shadow, and the stones that show between the tar.
+Paint *= (0.80f + 0.40f * Bit.Rough(UV * 0.42f)) * lerp(1.0f, 0.82f + 0.36f * Bit.Rough(UV * 3.1f + 17.0f), Mid) * lerp(1.0f, 0.70f + 0.60f * Bit.Rough(UV * 46.0f), 0.8f * Fine);
+Paint *= 1.0f - 0.35f * smoothstep(0.66f, 0.80f, Bit.Rough(UV * 0.9f + 63.0f));
 // Cracks wander along the edges of large cells; older ones are filled with tar.
 float2 W = UV + (float2(Bit.Rough(UV * 1.3f), Bit.Rough(UV * 1.3f + 40.0f)) - 0.5f) * 1.1f;
 float2 Cell = floor(W / 4.7f), In = frac(W / 4.7f);
