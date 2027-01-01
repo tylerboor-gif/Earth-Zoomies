@@ -4,9 +4,11 @@
 #include "AudioDevice.h"
 #include "AudioThread.h"
 #include "Engine/Engine.h"
+#include "HAL/Event.h"
 #include "Misc/CoreDelegates.h"
 #include "Misc/QueuedThreadPool.h"
 #include "Modules/ModuleManager.h"
+#include <atomic>
 
 #if PLATFORM_MAC
 #include "HAL/PlatformStackWalk.h"
@@ -55,6 +57,32 @@ static void NameWhereItStopped()
 #endif
 
 /**
+ * Waits until every job that stands in Unreal's line for threads has begun, 5 seconds at most. One job sent after them
+ * proves nothing: they get a place at the same time, and any thread may be first to begin. So as many jobs as there are
+ * places hold all of them at the same moment: then nobody before them waits any longer.
+ */
+static bool LetLineMove()
+{
+	struct FGate
+	{
+		std::atomic<int32> Inside{ 0 };
+		FEventRef Full{ EEventMode::ManualReset };
+	};
+	const TSharedRef<FGate, ESPMode::ThreadSafe> Gate = MakeShared<FGate, ESPMode::ThreadSafe>();
+	const FTimespan Longest = FTimespan::FromSeconds(5.0);
+	const int32 Places = FMath::Max(1, GThreadPool->GetNumThreads());
+	for (int32 Place = 0; Place < Places; ++Place)
+	{
+		AsyncPool(*GThreadPool, [Gate, Places, Longest]
+		{
+			if (++Gate->Inside == Places) Gate->Full->Trigger();
+			else Gate->Full->Wait(Longest);
+		}, nullptr, EQueuedWorkPriority::Normal);
+	}
+	return Gate->Full->Wait(Longest);
+}
+
+/**
  * Unreal 5.9 stops with an error on leaving when a piece of music still waits for a thread to read it: it takes the piece
  * out of the queue and goes on counting it (FAudioChunkCache, NumberOfLoadsInFlight). So here all sound ends, and the queue
  * moves on until those pieces have begun, which Unreal waits for correctly.
@@ -67,8 +95,7 @@ static void LetSoundFinish()
 	FAudioCommandFence Said;
 	Said.BeginFence();
 	Said.Wait();
-	// It begins after the sounds that wait now. The homes keep their long work in a line of their own.
-	AsyncPool(*GThreadPool, [] {}, nullptr, EQueuedWorkPriority::Normal).WaitFor(FTimespan::FromSeconds(5.0));
+	LetLineMove();
 }
 
 class FZoomiesCoreModule : public FDefaultModuleImpl
