@@ -700,7 +700,7 @@ void AZoomiesTile::PlantNext(const TArray<UStaticMesh*>& TreeKinds)
 	FGrove Grove;
 	Grove.Kind = Kind;
 	TArray<FTransform> Places;
-	TArray<FVector3f> Tones;
+	TArray<FVector3f> Hues;
 	for (size_t I = 0; I + 8 <= From.Count; I += 8)
 	{
 		const float* const T = From.Data + I;
@@ -714,11 +714,11 @@ void AZoomiesTile::PlantNext(const TArray<UStaticMesh*>& TreeKinds)
 		Saplings.Add(Key, Where);
 		Grove.Keys.Add(Key);
 		Places.Add(Where);
-		Tones.Emplace(T[6], T[7], T[5]);
+		Hues.Emplace(T[6], T[7], T[5]);
 	}
 	if (!Places.IsEmpty() && TreeKinds[Kind])
 	{
-		Grove.Component = Copies(TreeKinds[Kind], Places, Tones, nullptr);
+		Grove.Component = Copies(TreeKinds[Kind], Places, Hues, nullptr);
 		Growing.Add(MoveTemp(Grove));
 	}
 	if (NextKind < TreeKindCount) return;
