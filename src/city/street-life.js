@@ -474,23 +474,11 @@ export function layStreets(mesh, layer, place) {
     mesh.seed = .5
     mesh.family = style.code + (edge.city ? 16 : 0)
     const height = (x, y) => edge.height(x, y, edge.from === node ? 0 : edge.length)
-    ring.forEach((a, i) => {
-      const b = ring[(i + 1) % ring.length], size = (a[0] - node.p[0]) * (b[1] - node.p[1]) - (a[1] - node.p[1]) * (b[0] - node.p[0])
-      if (size <= .02) return
-      // In small pieces, or the brow of a hill comes through the asphalt.
-      const cuts = edge.raised ? 1 : clamp(Math.ceil(Math.max(Math.hypot(a[0] - node.p[0], a[1] - node.p[1]), Math.hypot(a[0] - b[0], a[1] - b[1])) / 1.6), 1, 8)
-      let before = []
-      for (let k = 0; k <= cuts; k++) {
-        const row = Array.from({ length: k + 1 }, (_, j) => {
-          const p = [0, 1].map(axis => node.p[axis] + (a[axis] - node.p[axis]) * (k - j) / cuts + (b[axis] - node.p[axis]) * j / cuts)
-          return mesh.vertex([...p, height(...p)], 0, 0, 0, 0, tone, up, JUNCTION)
-        })
-        before.forEach((top, j) => {
-          mesh.indices.push(top, row[j], row[j + 1])
-          if (j) mesh.indices.push(top, before[j - 1], row[j])
-        })
-        before = row
-      }
+    const middle = mesh.vertex([...node.p, height(...node.p)], 0, 0, 0, 0, tone, up, JUNCTION)
+    const around = ring.map(p => mesh.vertex([...p, height(...p)], 0, 0, 0, 0, tone, up, JUNCTION))
+    around.forEach((index, i) => {
+      const a = ring[i], b = ring[(i + 1) % ring.length]
+      if ((a[0] - node.p[0]) * (b[1] - node.p[1]) - (a[1] - node.p[1]) * (b[0] - node.p[0]) > .02) mesh.indices.push(middle, index, around[(i + 1) % ring.length])
     })
     if (!edge.raised) for (const arm of node.main) plot.strip(node.p, arm.edge.at(arm.end ? arm.edge.length - Math.max(.1, ...arm.trim) : Math.max(.1, ...arm.trim)).p, arm.edge.half + .5, ROAD | CROSSING)
   }

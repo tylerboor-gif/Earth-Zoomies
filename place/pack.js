@@ -43,7 +43,7 @@ export function keyOf(text) {
 }
 
 /** The same mesh in pieces, by where each triangle begins: across by across squares of a tile this wide and deep. Adds those that hold any. */
-export function addPieces(packer, name, mesh, wide, deep, across) {
+export function addPieces(packer, name, mesh, wide, deep, across, nameOf = square => [square, 0]) {
   const { position, uv, more, normal, colour, indices, sections } = mesh, total = indices.length / 3
   const at = (value, whole) => Math.max(0, Math.min(across - 1, Math.floor((value / whole + .5) * across)))
   // Triangles sorted by their square. Within one they keep their order, and so stay sorted by what they are made of.
@@ -82,7 +82,7 @@ export function addPieces(packer, name, mesh, wide, deep, across) {
       for (let i = 0; i < corners; i++) for (let j = 0; j < size; j++) part[i * size + j] = source[old[i] * size + j]
       return part
     }
-    addMesh(packer, name, [square, 0], { position: taken(position, 3), uv: taken(uv, 2), more: more && taken(more, 2), normal: taken(normal, 3), colour: taken(colour, 4), indices: list, sections: parts })
+    addMesh(packer, name, nameOf(square), { position: taken(position, 3), uv: taken(uv, 2), more: more && taken(more, 2), normal: taken(normal, 3), colour: taken(colour, 4), indices: list, sections: parts })
   }
 }
 

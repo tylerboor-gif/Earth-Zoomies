@@ -5,9 +5,10 @@ const LOW = -.35, HIGH = .8
 
 /**
  * mesh: as Skin.finish() makes it. grid: heights as in tiles.js, size to a side with half a cell beyond each edge. Triangles are cut where the
- * ground bends, and each corner keeps the height over the ground that the surface has there.
+ * ground bends, and each corner keeps the height over the ground that the surface has there. above, below: metres that
+ * a triangle may lie beside its true height before it is cut. Cities are nearly even, and with every cut their streets took seconds to get ready.
  */
-export function drape(mesh, grid, size, wide, deep) {
+export function drape(mesh, grid, size, wide, deep, above = .01, below = .01) {
   const { position, uv, more, normal, colour, indices, sections } = mesh, cells = size - 2, count = position.length / 3
   // Corners as [across, down, lift, weight of each of the triangle's three corners].
   const across = new Float64Array(count), down = new Float64Array(count), lift = new Float64Array(count)
@@ -41,6 +42,8 @@ export function drape(mesh, grid, size, wide, deep) {
         list.push(...three)
         continue
       }
+      const heightsOf = three.map(n => position[n * 3 + 2]), pieces = []
+      let off = false
       const shape = three.map((n, at) => [xs[at], ys[at], lift[n], at === 0 ? 1 : 0, at === 1 ? 1 : 0, at === 2 ? 1 : 0])
       for (let j = j0; j < j1; j++) {
         const strip = cut(cut(shape, ([, y]) => y - j), ([, y]) => j + 1 - y)
@@ -50,18 +53,26 @@ export function drape(mesh, grid, size, wide, deep) {
             const part = cut(square, ([x, y]) => (y - j - x + i) * way)
             if (part.length < 3) continue
             const heights = part.map(([x, y, over]) => inCell(x, y, i, j, way) + over)
-            part.forEach(([x, y, , ...share], n) => {
-              added.position.push(((x - .5) / cells - .5) * wide, (.5 - (y - .5) / cells) * deep, heights[n])
-              const blend = (from, wideness, to, tidy = value => value) => { for (let c = 0; c < wideness; c++) to.push(tidy(from[three[0] * wideness + c] * share[0] + from[three[1] * wideness + c] * share[1] + from[three[2] * wideness + c] * share[2])) }
-              blend(uv, 2, added.uv)
-              if (more) blend(more, 2, added.more)
-              blend(normal, 3, added.normal)
-              blend(colour, 4, added.colour, Math.round)
-            })
-            for (let n = 2; n < part.length; n++) list.push(total, total + n - 1, total + n)
-            total += part.length
+            part.forEach(([, , , ...share], n) => { const over = share[0] * heightsOf[0] + share[1] * heightsOf[1] + share[2] * heightsOf[2] - heights[n]; off ||= over > above || over < -below })
+            pieces.push({ part, heights })
           }
         }
+      }
+      if (!off) {
+        list.push(...three)
+        continue
+      }
+      for (const { part, heights } of pieces) {
+        part.forEach(([x, y, , ...share], n) => {
+          added.position.push(((x - .5) / cells - .5) * wide, (.5 - (y - .5) / cells) * deep, heights[n])
+          const blend = (from, wideness, to, tidy = value => value) => { for (let c = 0; c < wideness; c++) to.push(tidy(from[three[0] * wideness + c] * share[0] + from[three[1] * wideness + c] * share[1] + from[three[2] * wideness + c] * share[2])) }
+          blend(uv, 2, added.uv)
+          if (more) blend(more, 2, added.more)
+          blend(normal, 3, added.normal)
+          blend(colour, 4, added.colour, Math.round)
+        })
+        for (let n = 2; n < part.length; n++) list.push(total, total + n - 1, total + n)
+        total += part.length
       }
     }
     return { slot, first: start, count: list.length - start }
