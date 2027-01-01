@@ -34,7 +34,8 @@ def state(folder):
 
 
 PIECES = sorted((file.parent.name for file in PLACE.glob("p_*/layout.bin")), key=far)
-VERSION = f"{MAKER}-{zlib.crc32(' '.join(state(folder) for folder in ('Shared', *PIECES)).encode()):08x}"
+LOOK = 2  # one more when only the materials change: no model is made again
+VERSION = f"{MAKER}.{LOOK}-{zlib.crc32(' '.join(state(folder) for folder in ('Shared', *PIECES)).encode()):08x}"
 SCANS = PLUGIN.parent / "ZoomiesWorld" / "Art"
 EDIT = unreal.MaterialEditingLibrary
 FLOAT = unreal.CustomMaterialOutputType.CMOT_FLOAT1
@@ -165,8 +166,9 @@ ASPHALT = """
 float Pixel = max(fwidth(UV.x), fwidth(UV.y)), Fine = 1.0f - smoothstep(0.003f, 0.02f, Pixel), Mid = 1.0f - smoothstep(0.02f, 0.15f, Pixel);
 float Grain = dot(Scan, float3(0.3f, 0.59f, 0.11f)) / 0.046f;
 float Tone = clamp(dot(Wear, float3(0.3f, 0.59f, 0.11f)), 0.2f, 1.4f);
-Tone = lerp(1.0f, Tone, 0.65f);
-float3 Paint = float3(0.112f, 0.115f, 0.120f) * Tone * lerp(float3(1.0f, 1.0f, 1.0f), Wear / max(Tone, 0.1f), 0.4f);
+Tone = lerp(1.0f, Tone, 0.80f);
+// Pale with age, as the photo from above shows the streets between the homes; a motorway and a car park come out half as bright from their own tone.
+float3 Paint = float3(0.205f, 0.205f, 0.204f) * Tone * lerp(float3(1.0f, 1.0f, 1.0f), Wear / max(Tone, 0.1f), 0.4f);
 Paint *= lerp(1.0f, clamp(Grain, 0.35f, 2.2f), 0.55f * Fine + 0.12f);
 // Years of sun, oil and wear: broad clouds, blotches as large as a car's shadow, and the stones that show between the tar.
 Paint *= (0.80f + 0.40f * Bit.Rough(UV * 0.42f)) * lerp(1.0f, 0.82f + 0.36f * Bit.Rough(UV * 3.1f + 17.0f), Mid) * lerp(1.0f, 0.70f + 0.60f * Bit.Rough(UV * 46.0f), 0.8f * Fine);
@@ -198,12 +200,27 @@ float3 Photo = clamp(Wear, 0.45f, 1.7f);
 float Light = dot(Photo, float3(0.3f, 0.59f, 0.11f)), Lush = saturate((Photo.g / max(Photo.r, 0.05f) - 0.96f) * 5.0f);
 float3 Lawn = lerp(float3(0.086f, 0.118f, 0.040f), float3(0.040f, 0.079f, 0.023f), saturate(0.50f + 0.60f * Lush + (Big - 0.5f) * 0.6f));
 Lawn *= lerp(1.0f, Light, 0.45f) * (0.80f + 0.40f * Some) * lerp(1.0f, 0.55f + 0.9f * Small, 0.55f * Mid) * lerp(1.0f, 0.35f + 1.3f * Hair, 0.8f * Fine);
-float3 Long = lerp(float3(0.155f, 0.150f, 0.060f), float3(0.085f, 0.110f, 0.032f), Big) * (0.6f + 0.8f * Small) * lerp(1.0f, Light, 0.4f);
+float3 Long = lerp(float3(0.112f, 0.116f, 0.044f), float3(0.066f, 0.092f, 0.027f), Big) * (0.6f + 0.8f * Small) * lerp(1.0f, Light, 0.4f);
 float3 Earth = Scan * float3(0.62f, 0.58f, 0.52f);
 float3 Bark = float3(0.054f, 0.039f, 0.027f) * (0.45f + 1.3f * Bit.Rough(float2(UV.x * 34.0f, UV.y * 13.0f))) * (0.8f + 0.4f * Some);
-float3 Litter = lerp(float3(0.095f, 0.062f, 0.034f), float3(0.050f, 0.060f, 0.022f), saturate(Some * 1.6f - 0.4f)) * (0.5f + 1.0f * Small);
 float Edge = (Small - 0.5f) * 0.35f;
 float3 Mask = smoothstep(0.38f, 0.62f, Kind + Edge);
+// Damp soil under trees, moss where it is light, and last year's leaves, three layers of them.
+float3 Litter = lerp(float3(0.052f, 0.037f, 0.021f), float3(0.030f, 0.046f, 0.015f), saturate(Some * 2.2f - 1.0f) * 0.75f) * (0.45f + 1.1f * Small) * (0.75f + 0.5f * Big);
+if (Mask.b > 0.01f && Near > 0.01f)
+{
+	for (int Layer = 0; Layer < 3; Layer++)
+	{
+		float2 Q = (Layer == 1 ? Turned : Layer == 2 ? float2(-Turned.y, Turned.x) : UV) * (9.0f - 1.7f * Layer) + 17.3f * Layer, C = floor(Q) + 0.5f;
+		float Luck = Bit.One(C), Luck2 = Bit.One(C + float2(31.0f, 7.0f)), Turn = Luck2 * 6.283f;
+		float2 In = frac(Q) - 0.5f - (float2(Luck, Luck2) - 0.5f) * 0.36f;
+		In = float2(In.x * cos(Turn) + In.y * sin(Turn), In.y * cos(Turn) - In.x * sin(Turn));
+		float Vein = 1.0f - 0.35f * (1.0f - smoothstep(0.01f, 0.05f, abs(In.y)));
+		float3 Dead = lerp(float3(0.056f, 0.036f, 0.020f), float3(0.128f, 0.080f, 0.038f), Luck) * Vein;
+		Dead = lerp(Dead, float3(0.170f, 0.128f, 0.068f), step(0.86f, Luck2));
+		Litter = lerp(Litter, Dead * (0.75f + 0.5f * Some), (1.0f - smoothstep(0.8f, 1.0f, length(In / float2(0.38f, 0.19f + 0.05f * Luck)))) * Near * 0.9f);
+	}
+}
 float Crop = min(Mask.r, Mask.g); // long grass and bark at once stands for a crop, in rows
 Mask.rg -= Crop;
 float3 Leaf = lerp(float3(0.026f, 0.056f, 0.012f), float3(0.070f, 0.122f, 0.028f), saturate(0.5f + (Light - 1.0f) * 1.25f)) * (0.84f + 0.32f * Some) * lerp(1.0f, 0.45f + 1.1f * Small, 0.7f * Mid);

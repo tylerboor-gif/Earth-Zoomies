@@ -282,7 +282,7 @@ async function tile({ x, y, refinements, only, walks, bays, moved }) {
   })
   const north = mesh.deep, laid = (skin, above, below) => fine(drape(skin, source.grid, SIZE, made.wide, north, above, below))
   // Along finely built land of another part both grounds end at one height.
-  const { edge } = source, fine = mesh => edge ? edge.refine(mesh) : mesh, heightAt = edge && groundAt(source.grid, SIZE, made.wide, north), met = mesh => edge ? edge.join(mesh, heightAt) : mesh
+  const { edge } = source, fine = mesh => edge ? edge.refine(mesh) : mesh, heightAt = edge && groundAt(source.grid, SIZE, made.wide, north), met = (mesh, laid = false) => edge ? edge.join(mesh, heightAt, laid) : mesh
   packer.add('PLAC', new Int32Array([x, y, ZOOM, source.incomplete ? 1 : 0]), new Float64Array([lat, lon, made.wide, north]))
   packer.add('BLDG', new Uint8Array(table))
   packer.add('LOOP', new Uint32Array(loops))
@@ -305,7 +305,7 @@ async function tile({ x, y, refinements, only, walks, bays, moved }) {
   if (moved) {
     const drives = merge(pavings.flat()).mesh
     treads = [...treads ?? [], drives]
-    addMesh(packer, 'ROAD', [1, 0], met(without(laid(drives, .005, .03), taken)))
+    addMesh(packer, 'ROAD', [1, 0], met(without(laid(drives, .005, .03), taken), true))
     // The wires hang from the poles that stand already.
     const rows = (list, homely) => { const some = []; for (let i = 0; i < list.length; i += 7) if (OF_HOMES.has(PROPS[list[i]].name) === homely) some.push(...list.subarray(i, i + 7)); return some }
     made.props = new Float32Array([...rows(old.made.props, false), ...rows(made.props, true)])
@@ -314,7 +314,7 @@ async function tile({ x, y, refinements, only, walks, bays, moved }) {
   }
   if (only && (walks?.length || parking)) {
     const paths = pathsOf(walks ?? [], source.grid, SIZE, made.wide, north)
-    addMesh(packer, 'ROAD', [2, 0], met(without(laid(parking ? merge([paths, parking.lines].map(skin => ({ skin, index: 0 }))).mesh : paths), taken)))
+    addMesh(packer, 'ROAD', [2, 0], met(without(laid(parking ? merge([paths, parking.lines].map(skin => ({ skin, index: 0 }))).mesh : paths), taken), true))
     treads = [...treads ?? [], paths]
   }
   if (!only) {
@@ -322,8 +322,8 @@ async function tile({ x, y, refinements, only, walks, bays, moved }) {
     stone = stoneOf([street.paving, drives.mesh], made.wide, north)
     treads = [street.paving, drives.mesh]
     // In pieces, so that several threads get them ready. Drives are ROAD 1 and walks ROAD 2.
-    addPieces(packer, 'ROAD', met(without(laid(street.paving, .04, .01), taken, .3)), made.wide, north, 3, square => [0, square])
-    addMesh(packer, 'ROAD', [1, 0], met(without(laid(drives.mesh, .005, .03), taken)))
+    addPieces(packer, 'ROAD', met(without(laid(street.paving, .04, .01), taken, .3), true), made.wide, north, 3, square => [0, square])
+    addMesh(packer, 'ROAD', [1, 0], met(without(laid(drives.mesh, .005, .03), taken), true))
     addPieces(packer, 'THNG', without(street, taken), made.wide, north, BLOCKS / 2)
     addPieces(packer, 'WIRE', without(wiresOf(wires), taken), made.wide, north, BLOCKS)
     if (source.streets?.byteLength) addMesh(packer, 'WATR', [0, 0], without(waterOf(new VectorTile(new PbfReader(new Uint8Array(source.streets))).layers.water, source.grid, SIZE, made.wide, north), taken))

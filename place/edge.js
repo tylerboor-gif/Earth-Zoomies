@@ -1,10 +1,11 @@
 // Where land that another part of the game built ends, its ground stands a little higher or lower than ours, since both were measured by others.
 // That part tells how high its ground is along the line (`edge` of a claim), and ours bends to meet it: gently over two cells of the grid, so that
-// houses, trees and streets go along, and by what is then left over the last metres.
+// houses, trees and streets go along, and by what is then left over the last metres. There the line has the kerbs of their streets, and ours,
+// which lie a hand above our ground, go down to theirs.
 import { edgesOf } from './claims.js'
 
 // Metres: our ground goes along fully as far as FULL and not at all beyond NONE, and the rest fades over NEAR. STEP: how fine the ground is there.
-const FULL = 34, NONE = 80, NEAR = 10, STEP = 4, CELL = 16
+const FULL = 34, NONE = 80, NEAR = 10, STEP = 4, CELL = 16, LOW = .02, LAID = .4
 const PARTS = [['position', 3], ['uv', 2], ['more', 2], ['normal', 3], ['colour', 4]]
 
 /** area: { x, y, wide, deep } of a tile. Nothing if no line runs near it. */
@@ -17,19 +18,19 @@ export function edgeNear(area) {
     const [a, b] = line, low = [0, 1].map(k => Math.floor((Math.min(a[k], b[k]) - NEAR - STEP) / CELL)), high = [0, 1].map(k => Math.floor((Math.max(a[k], b[k]) + NEAR + STEP) / CELL))
     for (let i = low[0]; i <= high[0]; i++) for (let j = low[1]; j <= high[1]; j++) cells.has(key(i, j)) ? cells.get(key(i, j)).push(index) : cells.set(key(i, j), [index])
   })
-  const nearest = (x, y, list) => {
+  const nearest = (x, y, list, from = lines) => {
     let best
     for (const index of list) {
-      const [a, b] = lines[index], p = b[0] - a[0], q = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * p + (y - a[1]) * q) / (p * p + q * q || 1))), at = [a[0] + p * t, a[1] + q * t], away = Math.hypot(x - at[0], y - at[1])
+      const [a, b] = from[index], p = b[0] - a[0], q = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * p + (y - a[1]) * q) / (p * p + q * q || 1))), at = [a[0] + p * t, a[1] + q * t], away = Math.hypot(x - at[0], y - at[1])
       if (!best || away < best.away) best = { away, at, up: a[2] + (b[2] - a[2]) * t }
     }
     return best
   }
-  const all = lines.map((_, index) => index), close = (x, y) => nearest(x, y, cells.get(key(Math.floor(x / CELL), Math.floor(y / CELL))) ?? [])
+  const gentle = edgesOf(area, NONE, true), all = gentle.map((_, index) => index), close = (x, y) => nearest(x, y, cells.get(key(Math.floor(x / CELL), Math.floor(y / CELL))) ?? [])
   return {
     /** The ground as sample(u, v) gives it, across and down the tile, bent toward the line. The same for both tiles that share a spot. */
     bend: sample => (u, v) => {
-      const own = sample(u, v), { away, at, up } = nearest((u - .5) * wide, (.5 - v) * deep, all)
+      const own = sample(u, v), { away, at, up } = nearest((u - .5) * wide, (.5 - v) * deep, all, gentle) ?? { away: NONE }
       if (away >= NONE) return own
       const t = Math.min(1, (NONE - away) / (NONE - FULL))
       return own + (up - sample(at[0] / wide + .5, .5 - at[1] / deep)) * t * t * (3 - 2 * t)
@@ -77,12 +78,14 @@ export function edgeNear(area) {
       }
       return grown
     },
-    /** What is left between the two grounds at the line. heightAt: our ground as it is drawn, in metres from the middle of the tile. */
-    join(mesh, heightAt) {
+    /** What is left between the two grounds at the line. heightAt: our ground as it is drawn, in metres from the middle of the tile. laid: a street or a path, which lies on it. */
+    join(mesh, heightAt, laid = false) {
       const { position } = mesh
       for (let i = 0; i < position.length; i += 3) {
         const found = close(position[i], position[i + 1])
-        if (found && found.away < NEAR) position[i + 2] += (found.up - heightAt(...found.at)) * (1 - found.away / NEAR)
+        if (!found || found.away >= NEAR) continue
+        const over = laid ? position[i + 2] - heightAt(position[i], position[i + 1]) : 0
+        position[i + 2] += (found.up - heightAt(...found.at) - (over > LOW && over < LAID ? over - LOW : 0)) * (1 - found.away / NEAR)
       }
       return mesh
     },

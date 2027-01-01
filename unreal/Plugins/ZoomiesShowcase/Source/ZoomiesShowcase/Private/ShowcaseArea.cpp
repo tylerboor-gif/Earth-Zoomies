@@ -348,8 +348,10 @@ void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
 	{
 		const int32 I = At.X * PatchCells + X, J = At.Y * PatchCells + Y, Cell = J * Side + I;
 		const uint8 Kind = Layout->Growth[Cell];
-		if (Kind != 1 && Kind != 2) continue;
-		const uint32 Luck = HashCombineFast(::GetTypeHash(I), ::GetTypeHash(J));
+		// 1 lawn, 2 long grass, 3 the leaves below trees with a tuft here and there. Long grass has gaps, a lawn hasn't.
+		if (Kind < 1 || Kind > 3) continue;
+		const uint32 Luck = HashCombineFast(::GetTypeHash(I), ::GetTypeHash(J)), Chance = MurmurFinalize32(Luck) % 100;
+		if (Kind == 3 ? Chance > 22 : Kind == 2 && Chance > 91) continue;
 		const FVector2D Spot((I + 0.5) * Layout->Cell - Half, (J + 0.5) * Layout->Cell - Half);
 		if (Craters.ContainsByPredicate([&](const FVector& One) { return FVector2D::DistSquared(Spot, FVector2D(One)) < One.Z * One.Z; })) continue;
 		const float Z = Layout->Heights[Cell];
@@ -357,10 +359,11 @@ void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
 		const float East = I + 1 < Side ? Layout->Heights[Cell + 1] - Z : 0.0f, South = J + 1 < Side ? Layout->Heights[Cell + Side] - Z : 0.0f;
 		const FVector Up = FVector(-FMath::Clamp(East, -30.0f, 30.0f), -FMath::Clamp(South, -30.0f, 30.0f), Layout->Cell).GetSafeNormal();
 		const FQuat Turn = FQuat::FindBetweenNormals(FVector::UpVector, Up) * FQuat(FVector::UpVector, (Luck & 255) / 256.0 * UE_TWO_PI);
-		// Any direction and a little beside its place, or the patches stand in rows.
+		// Any direction and beside its place, or the patches stand in rows: a lawn closes only if it stays near, long grass shows every row.
 		const float Aside = ((Luck >> 16) & 255) / 255.0f - 0.5f, Along = (Luck >> 24) / 255.0f - 0.5f;
-		const int32 Set = Kind - 1;
-		Places[Set].Emplace(Turn, FVector((I + 0.5f + Aside * 0.3f) * Layout->Cell - Half, (J + 0.5f + Along * 0.3f) * Layout->Cell - Half, Z), FVector(1.15, 1.15, 0.8 + 0.4 * ((Luck >> 8) & 255) / 255.0));
+		const int32 Set = Kind == 1 ? 0 : 1;
+		const float Stray = Set ? 0.95f : 0.3f;
+		Places[Set].Emplace(Turn, FVector((I + 0.5f + Aside * Stray) * Layout->Cell - Half, (J + 0.5f + Along * Stray) * Layout->Cell - Half, Z), FVector(1.15, 1.15, (Kind == 1 ? 0.8 : Kind == 2 ? 0.65 : 0.35) + (Kind == 2 ? 0.7 : 0.4) * ((Luck >> 8) & 255) / 255.0));
 		const FColor Tint = Layout->Tints[Cell];
 		// The last one: how far downwind it stands, in metres, so that gusts run over the lawn.
 		Data[Set].Append({ Tint.R / 128.0f, Tint.G / 128.0f, Tint.B / 128.0f, float(Spot.X * 0.0086 + Spot.Y * 0.0051) });

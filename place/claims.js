@@ -9,7 +9,8 @@ export function setClaims(list) {
   const across = 2 ** ZOOM
   claims = list.filter(({ corners }) => corners?.length > 2).map(({ corners, ground, edge }) => {
     const inTiles = ([lon, lat]) => [(lon + 180) / 360 * across, (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * across], ring = corners.map(inTiles), xs = ring.map(([x]) => x), ys = ring.map(([, y]) => y)
-    return { ring, edge: ground && edge?.length > 1 ? edge.map(point => [...inTiles(point), point[2]]) : undefined, ground: Boolean(ground), box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] }
+    const line = ground && edge?.length > 1 ? edge.map(point => [...inTiles(point), point[2]]) : undefined
+    return { ring, edge: line, gentle: line && gentle(line, 40075017 / across * Math.cos(edge[0][1] * Math.PI / 180)), ground: Boolean(ground), box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] }
   })
 }
 
@@ -33,10 +34,38 @@ export function claimed({ x, y, wide, deep, ground = false }) {
 
 // Points of an edge that are further apart than this, in metres, belong to two different sides.
 const GAP = 24
-/** The pieces of the edges around a tile, each as its two ends: metres east and north of the middle of the tile, and above the sea. */
-export function edgesOf({ x, y, wide, deep }, margin) {
+// The line without its kerbs and ditches, which are no wider than this to both sides, in metres, and how far apart its points are then.
+const SOFT = 14, STRIDE = 8
+/** The same line for what reaches far into our land: a street that lies a hand deeper shall not become a valley. line: in tiles, metre: how many make one tile. */
+function gentle(line, metre) {
+  const runs = [[line[0]]], made = [], long = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) * metre
+  for (let i = 1; i < line.length; i++) long(line[i - 1], line[i]) > GAP ? runs.push([line[i]]) : runs.at(-1).push(line[i])
+  for (const run of runs) {
+    const along = [0]
+    for (let i = 1; i < run.length; i++) along.push(along[i - 1] + long(run[i - 1], run[i]))
+    const all = along.at(-1), turns = (i, [px, py], [qx, qy], [rx, ry]) => Math.abs((qx - px) * (ry - qy) - (qy - py) * (rx - qx)) > .05 * Math.hypot(qx - px, qy - py) * Math.hypot(rx - qx, ry - qy)
+    const at = spot => {
+      let low = 0, high = along.length - 1
+      while (high - low > 1) { const middle = low + high >> 1; along[middle] > spot ? high = middle : low = middle }
+      const t = high > low ? Math.max(0, Math.min(1, (spot - along[low]) / (along[high] - along[low] || 1))) : 0
+      return run[low].map((value, k) => value + (run[high][k] - value) * t)
+    }
+    const spots = Array.from({ length: Math.ceil(all / STRIDE) + 1 }, (_, i) => Math.min(all, i * STRIDE))
+    for (let i = 1; i < run.length - 1; i++) if (turns(i, run[i - 1], run[i], run[i + 1])) spots.push(along[i])
+    for (const spot of spots.sort((a, b) => a - b)) {
+      // As far to one side as to the other, or the ends would hang.
+      const reach = Math.min(SOFT, spot, all - spot)
+      let sum = 0, count = 0
+      for (let o = -Math.floor(reach); o <= reach; o++) sum += at(spot + o)[2], count++
+      made.push([...at(spot).slice(0, 2), sum / count])
+    }
+  }
+  return made
+}
+/** The pieces of the edges around a tile, each as its two ends: metres east and north of the middle of the tile, and above the sea. softly: without kerbs and ditches. */
+export function edgesOf({ x, y, wide, deep }, margin, softly = false) {
   const lines = []
-  for (const { edge } of claims) for (let i = 1, before; i < (edge?.length ?? 0); i++) {
+  for (const { edge: exact, gentle } of claims) for (const edge of [softly ? gentle : exact]) for (let i = 1, before; i < (edge?.length ?? 0); i++) {
     const place = ([u, v, up]) => [(u - x - .5) * wide, (y + .5 - v) * deep, up], a = before ?? place(edge[i - 1]), b = before = place(edge[i])
     if (Math.max(Math.min(Math.abs(a[0]), Math.abs(b[0])) - wide / 2, Math.min(Math.abs(a[1]), Math.abs(b[1])) - deep / 2) > margin || Math.hypot(a[0] - b[0], a[1] - b[1]) > GAP) continue
     lines.push([a, b])

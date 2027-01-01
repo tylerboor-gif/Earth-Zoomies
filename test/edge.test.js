@@ -55,3 +55,20 @@ test('two tiles agree at the border they share, and a claim without an edge chan
   assert.equal(edgeNear(area), undefined)
   setClaims([])
 })
+
+test('a street that lies deeper beyond the line: ours sinks to it there, and the land further away does not', () => {
+  // The line runs east, with a street of 8 m in its middle, 12 cm below the lawns beside it. Points stand close at its kerbs only, as they come.
+  const metres = [...Array.from({ length: 30 }, (_, i) => -240 + i * 8), -4.25, -4, 4, 4.25, ...Array.from({ length: 30 }, (_, i) => 8 + i * 8)], up = m => 300 + (Math.abs(m) <= 4 ? 0 : .12), at = (m, north = 0) => [lonOf(x + .5 + m / wide), latOf(y + .5 - north / deep)]
+  const corners = [at(-240), at(240), at(240, -240), at(-240, -240)], tell = list => setClaims([{ corners, ground: true, edge: list }])
+  tell(metres.map(m => [...at(m), up(m)]))
+  const near = edgeNear(area), bent = near.bend(() => 299), heightAt = groundAt(gridOf(bent), SIZE, wide, deep), lift = .15
+  const road = (east, north) => near.join({ position: new Float32Array([east, north, heightAt(east, north) + lift]) }, heightAt, true).position[2]
+  const land = (east, north) => near.join({ position: new Float32Array([east, north, heightAt(east, north)]) }, heightAt).position[2]
+  assert.ok(Math.abs(land(0, 0) - 300) < .01 && Math.abs(land(30, 0) - 300.12) < .01, `${land(0, 0)} ${land(30, 0)}`)
+  assert.ok(Math.abs(road(0, 0) - 300.02) < .01, `the street ends at ${road(0, 0)}`)
+  assert.ok(Math.abs(road(0, 12) - heightAt(0, 12) - lift) < .001, 'and keeps its height further away')
+  for (let north = 0; north < 12; north++) assert.ok(road(0, north) > land(0, north) + .015, `the ground stays below it, ${north} m away`)
+  const middle = bent(.5, .5 - 25 / deep), beside = bent(.5 + 60 / wide, .5 - 25 / deep)
+  assert.ok(Math.abs(middle - beside) < .1, `a valley of ${beside - middle} m`)
+  setClaims([])
+})

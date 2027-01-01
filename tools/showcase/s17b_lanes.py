@@ -22,6 +22,12 @@ def tracks(E,least,near,turn=.45,most=12):
         path=np.array(path[::-1]); out.append((path,float(V.max())))
         for a,b in path: E[a,max(b-near,0):b+near+1]=-3.
     return out
+def unpainted(T):
+    """A neighbourhood's through street of concrete slabs has pale joints and gutters that run as straight as paint. Nobody paints white edges there without a middle line or lanes: a white line
+    on such a street needs dashes or yellow beside it, else it goes"""
+    from scipy.spatial import cKDTree
+    P=[e['p'] for e in T if e['kind'] in (4,5)]; t=cKDTree(np.concatenate(P)) if P else None; alone=lambda e:t is None or (t.query(e['p'])[0]<13.).mean()<.5
+    return [e for e in T if not(e['kind']==3 and e['street']=='tertiary' and alone(e))]
 def n8_(a,m): return a.reshape(-1,8,m)
 def main():
     sg=gpd.read_parquet(O+'streets.parquet'); q=pickle.load(open(O+'plan.pkl','rb')); R=q['R']; old=pickle.load(open(O+'marks.pkl','rb')); old=old[old[:,5]<3]
@@ -77,6 +83,7 @@ def main():
                 if sure<.45: continue
                 a=np.unwrap(np.angle(z))/(2*np.pi)*PERIOD; m=np.round((x-a)/PERIOD); mid=[x[m==o][np.abs((x-a-m*PERIOD)[m==o]).argmin()] for o in np.unique(m) if np.abs((x-a-m*PERIOD)[m==o]).min()<.3]; q_=p[i]+n[i]*d[j][:,None]; ii=np.arange(len(i))+i[0]; c_=[np.array([np.interp(o,ii+.0,q_[:,0]),np.interp(o,ii+.0,q_[:,1])]) for o in mid]; T.append(dict(p=q_,kind=5,street=c,link=link,score=sure,mid=np.array(c_)))
             wd=np.zeros_like(taken); cv2.polylines(taken,[np.round((p*[1,-1]+EXT)*8).astype(np.int32)],False,255,int(8*(5. if c=='motorway' else 9.)))
+    T=unpainted(T)
     for e in T:
         c=e['p']
         if e['kind']==5:
