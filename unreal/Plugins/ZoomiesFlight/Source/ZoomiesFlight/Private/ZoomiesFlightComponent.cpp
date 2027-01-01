@@ -68,7 +68,7 @@ namespace
 		{
 			if (IsWater(Hit)) return true;
 			const UPrimitiveComponent* Component = Hit.GetComponent();
-			if (!Component || Component->Mobility == EComponentMobility::Movable && Component->IsSimulatingPhysics()) return false;
+			if (!Component || (Component->Mobility == EComponentMobility::Movable && Component->IsSimulatingPhysics())) return false;
 			if (FVector::DotProduct(Hit.ImpactNormal, Up) < 0.5) return false;  // a quay or a hull
 			const IZoomiesPlanet* Asked = Cast<IZoomiesPlanet>(Planet.Get());
 			double Above = 0, Shore = 0;
