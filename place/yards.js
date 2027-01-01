@@ -2,6 +2,7 @@
 // walks and patios keep straight edges. The trees and houses of the game stand there instead, and throw their own shade.
 import { VectorTile, classifyRings } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
+import { LAWN } from './even.js'
 import { fillRings, fillShapes } from '../src/yards/outline.js'
 import { findDriveways } from '../src/yards/driveways.js'
 import { calmLawns, layOut } from '../src/yards/plan.js'
@@ -18,13 +19,14 @@ const smooth = (low, high, value) => { const t = clamp((value - low) / (high - l
 
 /**
  * Takes the haze and the tint of one camera out of its picture: the darkest spots become dark, and grey things grey, so that pictures of
- * two years or two states fit together. data: RGBA bytes, changed in place.
+ * two years or two states fit together. data: RGBA bytes, changed in place. order: where red, green and blue are.
  */
-export function grade({ width, height, data }) {
+export function grade({ width, height, data }, [red, green, blue] = [0, 1, 2]) {
+  const places = [red, green, blue]
   const count = width * height, bins = [0, 1, 2].map(() => new Uint32Array(256)), step = Math.max(1, Math.round(count / 2e5))
   let total = 0
   for (let i = 0; i < count; i += step) {
-    const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2]
+    const r = data[i * 4 + red], g = data[i * 4 + green], b = data[i * 4 + blue]
     if (r + g + b < 9) continue
     bins[0][r]++
     bins[1][g]++
@@ -37,7 +39,7 @@ export function grade({ width, height, data }) {
   const sums = [0, 0, 0]
   let grey = 0
   for (let i = 0; i < count; i += step) {
-    const p = [0, 1, 2].map(c => data[i * 4 + c] - black[c]), most = Math.max(...p), least = Math.min(...p)
+    const p = [0, 1, 2].map(c => data[i * 4 + places[c]] - black[c]), most = Math.max(...p), least = Math.min(...p)
     // Paving and roofs. What is green is alive, and what is very blue is a pool.
     if (p[0] + p[1] + p[2] < half * 1.15 || most - least > most * .32 || p[1] > Math.max(p[0], p[2]) * 1.10) continue
     for (let c = 0; c < 3; c++) sums[c] += p[c]
@@ -49,9 +51,9 @@ export function grade({ width, height, data }) {
   const tables = black.map((low, c) => Uint8Array.from({ length: 256 }, (_, v) => { const x = Math.max(0, v - low) * gains[c] * lift + 9; return x < 205 ? x : 205 + 50 * (1 - Math.exp((205 - x) / 50)) }))
   for (let i = 0; i < count * 4; i += 4) {
     if (data[i] + data[i + 1] + data[i + 2] < 9) continue
-    data[i] = tables[0][data[i]]
-    data[i + 1] = tables[1][data[i + 1]]
-    data[i + 2] = tables[2][data[i + 2]]
+    data[i + red] = tables[0][data[i + red]]
+    data[i + green] = tables[1][data[i + green]]
+    data[i + blue] = tables[2][data[i + blue]]
   }
 }
 
@@ -134,8 +136,6 @@ function roofsOf(rings, picture) {
   return { roofs, shifts }
 }
 
-// What the lawns of a tended street look like in the photograph once its tint is gone.
-const LAWN = [94, 112, 64]
 /** Among homes grass runs on under trees and shade, and two pictures of one street agree on its green. Dry lawns stay dry. */
 function evenLawns({ soft, kind, width, height, metre }, homely) {
   const w = width >> 1, h = height >> 1, size = w * h, open = new Float32Array(size), planes = [0, 1, 2].map(() => new Float32Array(size)), sums = [0, 0, 0]

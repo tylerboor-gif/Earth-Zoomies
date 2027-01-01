@@ -414,7 +414,11 @@ void UZoomiesPlaces::LookAround()
 		const FIntPoint Tile = It->Key;
 		if (Order.ContainsByPredicate([&Tile](const TPair<double, FIntPoint>& One) { return One.Value == Tile; })) continue;
 		if (It->Value && FVector::Dist(It->Value->GetActorLocation(), Eye) < Leave * 100.0) continue;
-		if (Ready.Remove(Tile)) OnTileGone.Broadcast(Tile);
+		if (Ready.Remove(Tile))
+		{
+			bSidesChanged = true;
+			OnTileGone.Broadcast(Tile);
+		}
 		if (It->Value)
 		{
 			It->Value->GiveUp();
@@ -696,10 +700,23 @@ void UZoomiesPlaces::Tick(float Seconds)
 	for (const FIntPoint& Tile : New)
 	{
 		Ready.Add(Tile);
+		bSidesChanged = true;
 		Tiles[Tile]->SetActorHiddenInGame(false);
 		if (const TObjectPtr<AZoomiesSkyline>* const Far = Skyline.Find(Tile); Far && *Far) (*Far)->SetActorHiddenInGame(true);
 		UE_LOG(LogZoomiesWorld, Log, TEXT("A tile stands, %d in all, %.1f s after it was asked for; its file came, %s."), Ready.Num(), FPlatformTime::Seconds() - Began.FindRef(Tile), *Tiles[Tile]->Times());
 		Began.Remove(Tile);
 		OnTileReady.Broadcast(Tile, CornersOf(Tile));
+	}
+	if (bSidesChanged)
+	{
+		bSidesChanged = false;
+		for (const auto& One : Tiles)
+		{
+			if (!One.Value) continue;
+			TStaticArray<bool, 4> Open(InPlace, false);
+			const FIntPoint Sides[] = { FIntPoint(-1, 0), FIntPoint(1, 0), FIntPoint(0, -1), FIntPoint(0, 1) };
+			for (int32 I = 0; I < 4; I++) Open[I] = !Ready.Contains(One.Key + Sides[I]);
+			One.Value->SetOpen(Open);
+		}
 	}
 }

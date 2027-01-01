@@ -33,21 +33,29 @@ precision highp float;
 precision highp int;
 precision highp sampler2DShadow;
 `
-const VERTEX = stand => `${COMMON}
+// The card of a far tree turns to the eye, and for its shadow to the sun, as TURN in the setup script has it.
+const turning = () => {
+  const found = (materials.M_TreeFar ?? []).find(({ inputs }) => inputs.Gaze)
+  return found ? `#define lerp mix\n#define float2 vec2\n#define float3 vec3\n#define fmod mod\nuniform vec3 u_light; uniform float u_cast;\nvec3 turnTo(vec3 Raw, vec3 Tint, vec2 Corner, vec3 Gaze, float Shade, inout vec2 Leaf, inout vec3 Round) {\n${found.code}\n}\n` : ''
+}
+const VERTEX = (stand, far) => `${COMMON}
+${far ? turning() : ''}
 layout(location=0) in vec3 place; layout(location=1) in vec4 st; layout(location=2) in vec4 normal; layout(location=3) in vec4 colour;
 ${stand ? 'layout(location=4) in vec4 where; layout(location=5) in vec4 more; layout(location=6) in float girth;' : ''}
 uniform mat4 u_view; uniform vec3 u_eye; uniform float u_thick;
 out vec3 v_place, v_normal; out vec4 v_st, v_colour, v_more;
 void main() {
-  vec3 p = place, n = normal.xyz;
+  vec3 p = place, n = normal.xyz; vec2 leaf = st.xy;
   v_more = vec4(0);
   ${stand ? `float c = cos(more.x), s = sin(more.x);
+  ${far ? `vec3 gaze = u_cast > .5 ? u_light : u_eye - where.xyz; gaze = vec3(gaze.x * c + gaze.y * s, gaze.y * c - gaze.x * s, gaze.z);
+  vec3 raw = vec3(p.x, -p.y, p.z) * 100.0, off = turnTo(raw, colour.rgb, st.xy, vec3(gaze.x, -gaze.y, gaze.z), u_cast, leaf, n) + raw; p = vec3(off.x, -off.y, off.z) / 100.0; n.y = -n.y;` : ''}
   p *= vec3(girth, girth, where.w);
   p = vec3(p.x * c - p.y * s, p.x * s + p.y * c, p.z) + where.xyz;
   n = vec3(n.x * c - n.y * s, n.x * s + n.y * c, n.z);
   v_more = more;` : ''}
   p += n * u_thick * max(0.0, length(p - u_eye) * .0004 - .011);
-  v_place = p - u_eye; v_normal = n; v_st = st; v_colour = colour;
+  v_place = p - u_eye; v_normal = n; v_st = vec4(leaf, st.zw); v_colour = colour;
   gl_Position = u_view * vec4(v_place, 1);
 }`
 const DEPTH = `${COMMON} in vec4 v_st, v_colour, v_more; in vec3 v_place, v_normal; uniform sampler2D u_cut; uniform int u_masked; void main() {
@@ -105,7 +113,7 @@ void light(vec3 base, vec3 n, float rough, float metal, float specular, float op
 }
 `
 // Which HLSL input is what here.
-const FEEDS = { Side: '1.0', Tint: 'v_colour.rgb', Kinds: 'v_colour.a', Away: 'dot(v_place, u_forward) * 100.0', Lightness: 'v_more.y', Warmth: 'v_more.z', Seed: 'v_more.w', Red: 'v_more.y', Green: 'v_more.z', Blue: 'v_more.w', Seconds: 'u_time', Look: 'normalize(-v_place) * turn', Sunward: 'u_sun * turn', Sunlight: 'u_sunColour * 3.1416', Horizon: 'skyAt(normalize(vec3(reflect(v_place, v_normal).xy, length(v_place) * .03)), 0.0)', HasPhoto: '1.0', Place: 'v_place', Spot: '(v_place + u_eye) * vec3(100, -100, 100)', Wide: 'WIDE', Deep: 'DEEP' }
+const FEEDS = { Side: '1.0', Round: 'v_normal', Tint: 'v_colour.rgb', Kinds: 'v_colour.a', Away: 'dot(v_place, u_forward) * 100.0', Lightness: 'v_more.y', Warmth: 'v_more.z', Seed: 'v_more.w', Red: 'v_more.y', Green: 'v_more.z', Blue: 'v_more.w', Seconds: 'u_time', Look: 'normalize(-v_place) * turn', Sunward: 'u_sun * turn', Sunlight: 'u_sunColour * 3.1416', Horizon: 'skyAt(normalize(vec3(reflect(v_place, v_normal).xy, length(v_place) * .03)), 0.0)', HasPhoto: '1.0', HasTones: '0.0', OpenWest: '0.0', OpenEast: '0.0', OpenNorth: '0.0', OpenSouth: '0.0', Place: 'v_place', Spot: '(v_place + u_eye) * vec3(100, -100, 100)', Wide: 'WIDE', Deep: 'DEEP' }
 const textures = new Map()
 function textureOf(name, colour) {
   const key = `${name}/${colour}`
@@ -134,7 +142,7 @@ function link(vertex, fragment, name) {
 }
 const lastOf = (source, kind) => source.kind === kind ? source : Object.values(source.into ?? {}).map(one => lastOf(one, kind)).find(Boolean)
 async function programOf(slot, stand, carKind) {
-  const [main] = materials[`M_${slot}`].filter(({ inputs }) => !inputs.Outward && !inputs.Out && !inputs.Reach), images = []
+  const [main] = materials[`M_${slot}`].filter(({ inputs }) => !inputs.Gaze && !inputs.Outward && !inputs.Out && !inputs.Reach), images = []
   let { code } = main, helpers = ''
   // Unreal has functions only inside a struct. Here they stand on their own.
   code = code.replace(/struct (\w+)\s*\{([\s\S]*?)\n\};\s*\1 (\w+);/g, (_, __, body, name) => { helpers += body; return `/*${name}*/` })
@@ -143,7 +151,7 @@ async function programOf(slot, stand, carKind) {
   for (const [name, source] of Object.entries(main.inputs)) {
     if (source.kind.startsWith('TextureSample') || source.kind.startsWith('TextureObject')) {
       const own = carKind !== undefined && ({ colour: 'colour', shape: 'shape', metal: 'metal' })[source.set.parameter_name]
-      const file = own ? `T_car_${CARS[carKind]}_${own}` : name === 'Picture' || name === 'Air' ? 'photo.bin' : String(source.set.texture).split('/').pop(), coordinate = lastOf(source, 'TextureCoordinate')
+      const file = own ? `T_car_${CARS[carKind]}_${own}` : name === 'Picture' || name === 'Tones' || name === 'Air' ? 'photo.bin' : String(source.set.texture).split('/').pop(), coordinate = lastOf(source, 'TextureCoordinate')
       before.push(`uniform sampler2D i_${name};`)
       images.push({ name: `i_${name}`, file, colour: !String(source.set.sampler_type).endsWith('LINEAR_COLOR') })
       if (source.kind.startsWith('TextureObject')) {
@@ -157,7 +165,7 @@ async function programOf(slot, stand, carKind) {
     }
     const feed = name === 'UV' ? 'v_st.xy' : name === 'More' ? 'v_st.zw' : FEEDS[name]
     if (!feed) console.log(slot, 'does not know', name)
-    taken.push(`${['UV', 'More'].includes(name) ? 'vec2' : ['Tint', 'Look', 'Sunward', 'Sunlight', 'Horizon', 'Place', 'Spot'].includes(name) ? 'vec3' : 'float'} ${name}`)
+    taken.push(`${['UV', 'More'].includes(name) ? 'vec2' : ['Tint', 'Look', 'Sunward', 'Sunlight', 'Horizon', 'Place', 'Spot', 'Round'].includes(name) ? 'vec3' : 'float'} ${name}`)
     given.push(feed.replace('WIDE', (window.place.wide * 100).toFixed(1)).replace('DEEP', (window.place.deep * 100).toFixed(1)))
   }
   for (const [name, kind] of Object.entries(main.outputs)) { taken.push(`inout ${kind.replace('float3', 'vec3')} ${name}`); given.push(`o_${name}`) }
@@ -174,11 +182,11 @@ void main() {
   ${Object.entries(main.outputs).map(([name, kind]) => `${kind.replace('float3', 'vec3')} o_${name} = ${kind.replace('float3', 'vec3')}(${name === 'Occlusion' ? 1 : 0});`).join(' ')}
   vec3 base = paint(${given.join(', ')});
   ${has('Opacity') ? 'if (o_Opacity < .42) discard;' : ''}
-  vec3 lean = turn * o_Normal;
-  ${slot === 'Leaves' || slot === 'TreeFar' ? 'if (dot(lean, v_place) > 0.0) lean = -lean;' : ''}
+  vec3 lean = ${slot === 'TreeFar' ? 'o_Normal' : 'turn * o_Normal'};
+  ${slot === 'Leaves' ? 'if (dot(lean, v_place) > 0.0) lean = -lean;' : ''}
   light(max(base, 0.0), normalize(lean), clamp(o_Roughness, .03, 1.0), ${has('Metal') ? 'o_Metal' : usual.Metal.toFixed(2)}, ${has('Shine') ? 'o_Shine' : usual.Specular.toFixed(2)}, ${has('Occlusion') ? 'o_Occlusion' : has('Open') ? 'o_Open' : '1.0'}, ${has('Through') ? 'o_Through' : 'vec3(0)'}, ${has('Glow') ? 'o_Glow' : 'vec3(0)'});
 }`
-  const program = link(VERTEX(stand), fragment, slot)
+  const program = link(VERTEX(stand, slot === 'TreeFar'), fragment, slot)
   return { program, images: await Promise.all(images.map(async image => ({ ...image, texture: image.file === 'photo.bin' ? await photo() : await textureOf(image.file, image.colour) }))) }
 }
 const CARS = ['sedan', 'muscle', 'coupe', 'compact', 'suv', 'electric', 'bus', 'taxi', 'pickup', 'minivan', 'wagon', 'hatchback', 'offroad']
@@ -218,7 +226,7 @@ for (const draw of draws) {
   if (!programs.has(key)) programs.set(key, programOf(draw.slot, draw.stand, car))
   draw.program = await programs.get(key)
 }
-const depths = [false, true].map(stand => link(VERTEX(stand), DEPTH, 'depth')), sprays = await textureOf('T_sprays', true), farTrees = await textureOf('T_trees_far', true)
+const depths = [[false], [true], [true, true]].map(one => link(VERTEX(...one), DEPTH, 'depth')), sprays = await textureOf('T_sprays', true), farTrees = await textureOf('T_trees_far', true)
 const maps = [0, 1].map(() => {
   const texture = gl.createTexture(), frame = gl.createFramebuffer()
   gl.bindTexture(gl.TEXTURE_2D, texture)
@@ -252,8 +260,8 @@ window.draw = ({ eye, heading = 0, pitch = 0, fov = 90, light = {} }) => {
     gl.clear(gl.DEPTH_BUFFER_BIT)
     for (const draw of draws) {
       if (['LAND', 'Water', 'Wire', 'CarGlass', 'Paving'].includes(draw.slot)) continue
-      const program = depths[+draw.stand]
-      set(program, { u_view: (() => { const c = m.slice(); for (let i = 0; i < 3; i++) c[12 + i] += m[i] * eye[0] + m[4 + i] * eye[1] + m[8 + i] * eye[2]; return c })(), u_eye: eye, u_thick: 0 })
+      const program = depths[draw.slot === 'TreeFar' ? 2 : +draw.stand]
+      set(program, { u_view: (() => { const c = m.slice(); for (let i = 0; i < 3; i++) c[12 + i] += m[i] * eye[0] + m[4 + i] * eye[1] + m[8 + i] * eye[2]; return c })(), u_eye: eye, u_thick: 0, u_cast: 1, u_light: sun })
       gl.uniform1i(gl.getUniformLocation(program, 'u_masked'), draw.slot === 'Leaves' ? 1 : draw.slot === 'TreeFar' ? 2 : 0)
       gl.activeTexture(gl.TEXTURE0)
       gl.bindTexture(gl.TEXTURE_2D, draw.slot === 'TreeFar' ? farTrees : sprays)

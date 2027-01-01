@@ -4,6 +4,8 @@ import './shims.js'
 import { EMPTY_BYTES, photoSource } from '../src/aerial-tiles.js'
 import { SATELLITE_URL } from '../src/satellite.js'
 import { claimed, setClaims } from './claims.js'
+import { degreeMetres } from '../src/live-ground/recipe.js'
+import { evenGrass } from './even.js'
 import { layLawns } from './grass.js'
 import { latOf, load, ZOOM } from './load.js'
 import { models, trees } from './trees.js'
@@ -183,10 +185,18 @@ self.onmessage = async ({ data: { id, op, x, y, zoom, ...job } }) => {
       return self.postMessage({ id, op, x, y, ...await trees({ x, y, ...job }, sheet, sheet.share > .9) })
     }
     const source = photoSource(latOf(y + .5), lonOf(x + .5)), american = source?.id === 'us'
-    const { size, pixels, share, drives, walks } = zoom < 18 ? await sheetOf(x, y, zoom) : american ? await archive(x, y, job.land) : await survey(source, x, y, source ? zoom : ZOOM)
+    const picture = zoom < 18 ? await sheetOf(x, y, zoom) : american ? await archive(x, y, job.land) : await survey(source, x, y, source ? zoom : ZOOM), { size, share, drives, walks } = picture
+    // Trees are read from the coarse one as it came.
+    const pixels = zoom < 18 ? picture.pixels.slice() : picture.pixels
+    if (zoom < 18 && american && share > .9) grade({ width: size, height: size, data: pixels }, [2, 1, 0])
+    if (share > .5) {
+      const began = performance.now()
+      evenGrass({ size, pixels })
+      if (size > 2048) console.log(`Grass of ${x}/${y} evened in ${Math.round(performance.now() - began)} ms.`)
+    }
     let lawn
     if (job.land) {
-      const began = performance.now(), wide = job.land.wide, deep = wide * (latOf(y) - latOf(y + 1)) / (360 / 2 ** ZOOM) / Math.cos(latOf(y + .5) * Math.PI / 180)
+      const began = performance.now(), wide = job.land.wide, deep = (latOf(y) - latOf(y + 1)) * degreeMetres(latOf(y + .5)).north
       lawn = layLawns({ size, pixels }, { ...job.land, deep }, claimed({ x, y, wide, deep }))
       console.log(`Lawns of ${x}/${y} in ${Math.round(performance.now() - began)} ms.`)
     }
