@@ -287,7 +287,7 @@ function stops(edge, from, to, step = PIECE) {
  * place: { groundAt, toMetres, extent, wide, style, buildings, crowded }
  */
 export function layStreets(mesh, layer, place) {
-  const { groundAt, toMetres, extent, wide, buildings, crowded, style, carried, overWater } = place
+  const { groundAt, toMetres, extent, wide, buildings, crowded, style, carried, overWater, rounded } = place
   const web = network(layer, extent, toMetres, carried)
   const plot = new Plot(wide)
   const settled = new Map()
@@ -426,6 +426,7 @@ export function layStreets(mesh, layer, place) {
       // A suburban street has a narrow concrete gutter instead of a pavement.
       const rim = half + (edge.paved || edge.raised || edge.cls === 'service' || !crowded ? 0 : .32)
       edge.rim = rim
+      edge.look = { seed: mesh.seed, sink: lanes, family: mesh.family, flags }
       const list = stops(edge, low, high)
       let last
       list.forEach((s, i) => {
@@ -480,6 +481,41 @@ export function layStreets(mesh, layer, place) {
       const a = ring[i], b = ring[(i + 1) % ring.length]
       if ((a[0] - node.p[0]) * (b[1] - node.p[1]) - (a[1] - node.p[1]) * (b[0] - node.p[0]) > .02) mesh.indices.push(middle, index, around[(i + 1) % ring.length])
     })
+    if (rounded) for (const arm of node.main) {
+      const other = arm.next, turn = arm.turn?.[0]
+      if (!other || [arm, other].some(({ edge }) => edge.paved || edge.raised || !edge.rim) || !(turn > .45 && turn < 2.75)) continue
+      // The lines of both curbs meet here, and the lawn begins between them.
+      const [one, two] = [arm, other].map(({ edge, end, trim }, k) => {
+        const sign = end ? -1 : 1, { p, normal } = edge.at(end ? edge.length - trim[k] : trim[k]), left = normal.map(value => value * sign)
+        return { edge, way: [left[1], -left[0]], foot: [0, 1].map(axis => p[axis] + left[axis] * edge.rim * (k ? -1 : 1)) }
+      })
+      const corner = mix2(one.foot, two.foot, .5), half = turn / 2, t = Math.min(5.5 / Math.tan(half), 8, one.edge.length * .4, two.edge.length * .4), r = t * Math.tan(half)
+      if (Math.hypot(one.foot[0] - two.foot[0], one.foot[1] - two.foot[1]) > 1.5 || r < .8) continue
+      const along = ({ way }, far) => [0, 1].map(axis => corner[axis] + way[axis] * far), [from, to] = [along(one, t), along(two, t)]
+      const middle = mix2(from, to, .5), lean = Math.hypot(middle[0] - corner[0], middle[1] - corner[1]) || 1, hub = [0, 1].map(axis => corner[axis] + (middle[axis] - corner[axis]) / lean * r / Math.sin(half))
+      const begin = Math.atan2(from[1] - hub[1], from[0] - hub[0]), sweep = Math.atan2(to[1] - hub[1], to[0] - hub[0]) - begin, swing = sweep > Math.PI ? sweep - 2 * Math.PI : sweep < -Math.PI ? sweep + 2 * Math.PI : sweep, parts = Math.max(3, Math.ceil(r * Math.abs(swing) / .9))
+      const gutter = one.edge.rim > one.edge.half && two.edge.rim > two.edge.half ? .32 : 0, arc = Array.from({ length: parts + 1 }, (_, k) => [Math.cos(begin + swing * k / parts), Math.sin(begin + swing * k / parts)])
+      const ringAt = far => arc.map(([x, y]) => [hub[0] + x * far, hub[1] + y * far]), into = (p, { way }, sign) => [p[0] + way[1] * .4 * sign, p[1] - way[0] * .4 * sign]
+      // The fill covers the sharp corner and its gutters.
+      const inner = [0, 1].map(axis => corner[axis] - (middle[axis] - corner[axis]) / lean * .4 / Math.sin(half)), outline = [into(from, one, 1), ...ringAt(r + gutter), into(to, two, -1)]
+      const z = ([x, y], up) => [x, y, height(x, y) + up]
+      mesh.seed = .5
+      mesh.sink = 0
+      const start = mesh.vertex(z(inner, .012), 0, 0, 0, 0, tone, up, JUNCTION), line = outline.map(p => mesh.vertex(z(p, .012), 0, 0, 0, 0, tone, up, JUNCTION))
+      for (let k = 1; k < line.length; k++) mesh.indices.push(start, ...swing < 0 ? [line[k - 1], line[k]] : [line[k], line[k - 1]])
+      if (!gutter) continue
+      const { look, half: wideHalf } = one.edge, inside = ringAt(r), outside = ringAt(r + gutter)
+      Object.assign(mesh, { seed: look.seed, sink: look.sink, family: look.family })
+      let last
+      inside.forEach((p, k) => {
+        const far = k / parts * r * Math.abs(swing), row = [[outside[k], wideHalf], [p, one.edge.rim]].map(([q, across]) => mesh.vertex(z(q, .014), across, 20 + far, wideHalf, 400, tone, up, CARRIAGE, 0))
+        if (last) mesh.indices.push(...swing < 0 ? [last[1], row[1], row[0], last[1], row[0], last[0]] : [last[0], row[0], row[1], last[0], row[1], last[1]])
+        last = row
+      })
+      mesh.sink = 0
+      mesh.seed = .5
+      mesh.family = style.code + (edge.city ? 16 : 0)
+    }
     if (!edge.raised) for (const arm of node.main) plot.strip(node.p, arm.edge.at(arm.end ? arm.edge.length - Math.max(.1, ...arm.trim) : Math.max(.1, ...arm.trim)).p, arm.edge.half + .5, ROAD | CROSSING)
   }
 

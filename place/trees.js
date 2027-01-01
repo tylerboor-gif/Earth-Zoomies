@@ -124,7 +124,7 @@ function scanned(grid, lat, lon) {
  * shrubs and cars: as composeTile() gives them.
  * sheet: its photograph, or the satellite's colours if photographed is false. ground: heights on a grid as in builder.js.
  */
-export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid, shrubs = [], cars = [], lanes }, sheet, photographed) {
+export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid, shrubs = [], cars = [], poles = [], lanes }, sheet, photographed) {
   const lat = latOf(y + .5), lon = (x + .5) / 2 ** ZOOM * 360 - 180, metres = degreeMetres(lat), deep = (latOf(y) - latOf(y + 1)) * metres.north
   const layers = streets?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(streets))).layers : {}
   const limit = new Promise(resolve => setTimeout(resolve, 6000, []))
@@ -214,11 +214,15 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
     const column = Math.floor((east / wide + .5) * FINE), row = Math.floor((.5 - north / deep) * FINE), k = row * FINE + column
     return column >= 0 && row >= 0 && column < FINE && row < FINE && lanes[k >> 3] >> (k & 7) & 1
   }
-  const trodden = (east, north, trunk) => onLane(east, north) || [[1, 0], [.7, .7], [0, 1], [-.7, .7], [-1, 0], [-.7, -.7], [0, -1], [.7, -.7]].some(([x, y]) => onLane(east + x * trunk, north + y * trunk))
+  // Branches would grow through a pole.
+  const posts = new Map(), POST = 3.5, postKey = (east, north) => `${Math.floor(east / POST)}/${Math.floor(north / POST)}`
+  for (let i = 0; i < poles.length; i += 2) { const at = postKey(poles[i], poles[i + 1]); posts.set(at, [...posts.get(at) ?? [], [poles[i], poles[i + 1]]]) }
+  const byPost = (east, north) => posts.size && [-1, 0, 1].some(i => [-1, 0, 1].some(j => posts.get(postKey(east + i * POST, north + j * POST))?.some(([x, y]) => Math.hypot(x - east, y - north) < POST)))
+  const trodden = (east, north, trunk) => byPost(east, north) || lanes && onLane(east, north) || lanes && [[1, 0], [.7, .7], [0, 1], [-.7, .7], [-1, 0], [-.7, -.7], [0, -1], [.7, -.7]].some(([x, y]) => onLane(east + x * trunk, north + y * trunk))
   const besideLane = ([east, north, , tall]) => {
     const trunk = clamp(tall * .05, .35, .9)
-    if (!lanes || !trodden(east, north, trunk)) return undefined
-    for (const step of [.6, 1.2, 1.8, 2.6, 3.6]) for (let turn = 0; turn < 12; turn++) {
+    if (!trodden(east, north, trunk)) return undefined
+    for (const step of [.6, 1.2, 1.8, 2.6, 3.6, 4.6]) for (let turn = 0; turn < 12; turn++) {
       const spot = [east + Math.cos(turn * Math.PI / 6) * step, north + Math.sin(turn * Math.PI / 6) * step]
       if (!trodden(...spot, trunk) && !blocked(spot[0] / wide + .5, .5 - spot[1] / deep)) return spot
     }
@@ -292,28 +296,14 @@ const whole = ({ position, uv, normal, colour }, lists) => {
   return { position: new Float32Array(position), uv: new Float32Array(uv), normal: new Float32Array(normal), colour: new Uint8Array(colour), indices: new Uint32Array(indices), sections }
 }
 
-/** From afar: three upright pictures of the tree through its middle and one seen from above. */
+/**
+ * From afar: one card, which M_TreeFar turns to whoever looks, with the picture taken from nearest to there. Its corners lie as far apart as they ever
+ * get, so that the engine knows how much room it needs. Colour: which tree. TURN in ZoomiesWorld_setup.py does the rest.
+ */
 function pictureOf(kind, reach) {
-  const made = { position: [], uv: [], normal: [], colour: [] }, list = []
-  const sideOf = (i, j) => {
-    const [gx, gy] = [i, j].map(value => value / (FRAMES - 1) * 2 - 1), d = [(gx + gy) / 2, (gx - gy) / 2]
-    return unit([...d, 1 - Math.abs(d[0]) - Math.abs(d[1])])
-  }
-  const all = Array.from({ length: FRAMES * FRAMES }, (_, k) => ({ i: k % FRAMES, j: Math.floor(k / FRAMES) })).map(frame => ({ ...frame, side: sideOf(frame.i, frame.j) }))
-  const nearest = way => all.reduce((best, one) => { const fit = one.side.reduce((sum, value, k) => sum + value * way[k], 0); return fit > best.fit ? { ...one, fit } : best }, { fit: -2 })
-  for (const way of [[-1, 0, 0], [.5, .87, 0], [.5, -.87, 0], [0, 0, 1]]) {
-    const { i, j, side } = nearest(way), right = unit([-side[1], side[0], 1e-9]), up = cross(side, right), first = made.position.length / 3
-    for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-      const q = right.map((value, k) => value * a + up[k] * b)
-      made.position.push(q[0] * reach, q[1] * reach, q[2] * reach + .5)
-      made.uv.push((kind % COLUMNS * FRAMES + i + a * .498 + .5) / FRAMES / COLUMNS, (Math.floor(kind / COLUMNS) * FRAMES + j - b * .498 + .5) / FRAMES / COLUMNS)
-      // Round, or the crossed pictures would show in the light.
-      made.normal.push(...unit([q[0] * .8 + side[0] * .3, q[1] * .8 + side[1] * .3, q[2] * .6 + .5]))
-      made.colour.push(200, 0, 60, 255)
-    }
-    list.push(first, first + 1, first + 2, first, first + 2, first + 3)
-  }
-  return whole(made, [['TreeFar', list]])
+  const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+  return whole({ position: corners.flatMap(([a, b]) => [a * reach, a * reach, b * reach + .5]), uv: corners.flatMap(([a, b]) => [a * .5 + .5, b * .5 + .5]), normal: corners.flatMap(() => [0, 0, 1]), colour: corners.flatMap(() => [kind, 0, 0, 255]) },
+    [['TreeFar', [0, 1, 2, 0, 2, 3]]])
 }
 
 // Kinds with more triangles than this get a form in between, for the middle distance.
