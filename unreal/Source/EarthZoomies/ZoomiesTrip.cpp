@@ -1,20 +1,25 @@
 #include "ZoomiesTrip.h"
 
+#include "AssetCompilingManager.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Engine/World.h"
+#include "EnhancedPlayerInput.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/WorldSettings.h"
+#include "HAL/IConsoleManager.h"
 #include "ShaderCompiler.h"
 #include "ZoomiesCoreLog.h"
 #include "ZoomiesEarth.h"
 #include "ZoomiesFlightComponent.h"
 #include "ZoomiesFlyer.h"
 #include "ZoomiesGlobe.h"
+#include "ZoomiesInput.h"
 #include "ZoomiesPace.h"
 #include "ZoomiesPlaces.h"
 #include "ZoomiesPortals.h"
+#include "ZoomiesShootingStars.h"
 #include "ZoomiesStage.h"
 
 #define LOCTEXT_NAMESPACE "ZoomiesTrip"
@@ -22,14 +27,30 @@
 namespace
 {
 	constexpr double BlindGround = 2600.0;  // metres, where nobody knows how high the ground is: he falls from 5,000
-	constexpr double LongestWait = 45.0;    // seconds for the ground and the homes
-	constexpr double ShaderWait = 90.0;     // seconds more, at most, while Unreal prepares shaders for the first time
+	constexpr double LongestWait = 45.0;    // seconds until he falls without knowing how high the ground is
+	constexpr double ShaderWait = 135.0;    // seconds at most while Unreal prepares shaders for the first time
+	constexpr double HoldWait = 300.0;      // seconds at most for a part that holds the trip. It may be the only one with ground there, and without ground he would stop in midair
 	constexpr double GroundWait = 4.0;      // seconds at most for the last of the ground on all sides, once the homes stand. What is missing then comes during the fall
-	constexpr double NearWait = 20.0;       // the same for the ground close by. Without it the town floats above a globe that is still coarse, and lies up to 200 metres too low
+	constexpr double NearWait = 60.0;       // the same for the ground close by. Without it the town floats above a globe that is still coarse, and lies up to 200 metres too low
+	constexpr double NothingLeft = 3.0;     // seconds in which nothing more was on its way: then it gets no sharper, as without the internet
+	constexpr double PlayAfter = 5.0;       // seconds of waiting until the shooting stars come
+	constexpr double LeaveAfter = 60.0;     // seconds of waiting until he is told that he can go elsewhere
 	constexpr double ArriveAt = 60000.0;    // metres up, from where the old place can't be seen any more
 	constexpr double StandStill = 3.0;      // seconds at most for the welcome screen's globe to melt away
 	constexpr double OpeningFrom = 15371000.0; // metres from the middle of the Earth. The welcome screen ends in the same picture
 	constexpr float OpeningView = 80.0f;
+
+	TAutoConsoleVariable<float> LeastWait(TEXT("zoomies.TripWait"), 0.0f, TEXT("For tests: seconds that a trip waits above its place at least."));
+
+	/** Models that Unreal still works on. */
+	int32 ModelsLeft()
+	{
+#if WITH_EDITOR
+		return FAssetCompilingManager::Get().GetNumRemainingAssets();
+#else
+		return 0;
+#endif
+	}
 
 	/** What Unreal still has to make before the picture can be drawn without stops, as far as it says. */
 	int32 ShadersLeft()
@@ -159,10 +180,14 @@ void UZoomiesTrip::Forget()
 {
 	bTravels = bArrived = false;
 	Ground.Reset();
-	Waited = Found = NextLook = 0.0;
+	Waited = Found = Settled = NextLook = 0.0;
 	bNear = bHeightKnown = false;
 	Parts.Empty();
 	Held.Empty();
+	Aside = AsideSpeed = FVector2D::ZeroVector;
+	Caught = 0;
+	bToldToSteer = bToldToLeave = false;
+	if (Stars) Stars->Clear();
 	Still = -1.0;
 	APlayerController* Owner = Player();
 	if (Opening && Owner && Owner->GetViewTarget() == Opening) Owner->SetViewTarget(Owner->GetPawn());
@@ -203,13 +228,15 @@ bool UZoomiesTrip::IsReady(double Seconds)
 	if (!bArrived || !Path.IsThere()) return false;
 	const UZoomiesPace* Pace = UZoomiesPace::Get(this);
 	const bool bPreparing = Pace && Pace->IsPreparing();
-	if (Waited > LongestWait + ShaderWait) return true;
+	if (Waited < LeastWait.GetValueOnGameThread()) return false;
+	if (Waited > HoldWait) return true;
 	// The very first time, the homes have only now told Unreal which shaders they need. Falling would be a slide show.
-	if (bPreparing) return false;
-	if (Waited > LongestWait) return true;
-	if (!Ground || Stage->IsHeld()) return false;
+	if (bPreparing && Waited < ShaderWait) return false;
+	if (Stage->IsHeld()) return false;
+	if (!Ground) return Waited > LongestWait;
 	Found += Seconds;
-	return (bNear && (Globe->GetLoaded() > 80.0f || Found > GroundWait)) || Found > NearWait;
+	Settled = Globe->GetLoaded() > 99.5f ? Settled + Seconds : 0.0;
+	return (bNear && (Globe->GetLoaded() > 80.0f || Found > GroundWait)) || Settled > NothingLeft || Found > NearWait;
 }
 
 void UZoomiesTrip::Travel(float Seconds)
@@ -252,7 +279,7 @@ void UZoomiesTrip::Travel(float Seconds)
 	if (!Path.IsDiving() && Path.GetLeft() < 0.0 && IsReady(Seconds))
 	{
 		for (const FName Part : Stage->GetHolds()) UE_LOG(LogZoomies, Warning, TEXT("%s was not ready when the fall began."), *Part.ToString());
-		UE_LOG(LogZoomies, Log, TEXT("Trip: the place was ready after %.1f s, ground %.0f%% loaded, %.1f s of it for the ground alone%s%s"), Waited, Globe->GetLoaded(), Found, *Parts, Ground ? TEXT("") : TEXT(", but its height is unknown"));
+		UE_LOG(LogZoomies, Log, TEXT("Trip: the place was ready after %.1f s, ground %.0f%% loaded, %.1f s of it for the ground alone%s%s, %d shooting stars caught"), Waited, Globe->GetLoaded(), Found, *Parts, Ground ? TEXT("") : TEXT(", but its height is unknown"), Caught);
 		Path.Land(Ground ? *Ground : BlindGround);
 	}
 	FTripPath::FPoint Now = Path.Get();
@@ -269,7 +296,7 @@ void UZoomiesTrip::Travel(float Seconds)
 	const FVector At = Earth->GeoToWorld(Now.At.Lon, Now.At.Lat, Now.At.Height);
 	const FVector Speed = Still >= 0.0 ? FVector::ZeroVector : (Earth->GeoToWorld(Soon.Lon, Soon.Lat, Soon.Height) - At) / Moment;
 	const double Left = Path.GetLeft();
-	Hero->Carry(At, Speed, Left >= 0.0 ? FMath::Clamp(1.0 - Left, 0.0, 1.0) : 0.0);
+	Hero->Carry(At + Play(Seconds, At), Speed, Left >= 0.0 ? FMath::Clamp(1.0 - Left, 0.0, 1.0) : 0.0);
 
 	// He arrives looking the way that the place wants to be seen.
 	if (Path.IsThere())
@@ -280,6 +307,58 @@ void UZoomiesTrip::Travel(float Seconds)
 		Hero->Flight->AddLook(Off * FMath::Min(1.0, 1.2 * Seconds), 0.0);
 	}
 	Tell();
+}
+
+FVector UZoomiesTrip::Play(float Seconds, const FVector& At)
+{
+	const bool bWaiting = Path.IsThere() && !Path.IsDiving() && Still < 0.0 && Waited > PlayAfter;
+	if (!bWaiting && !Stars) return FVector::ZeroVector;
+	if (!Stars) Stars = GetWorld()->SpawnActor<AZoomiesShootingStars>();
+	const UZoomiesInput* Input = UZoomiesInput::Get(this);
+	if (bWaiting && !bToldToSteer && Input)
+	{
+		bToldToSteer = true;
+		Stage->Say(FText::Format(LOCTEXT("Steer", "Shooting stars! Catch them: {0}"), Input->GetKeyText(ZoomiesActions::Move)), 7.0f);
+	}
+	if (bWaiting && !bToldToLeave && Waited > LeaveAfter && Input)
+	{
+		bToldToLeave = true;
+		Stage->Say(FText::Format(LOCTEXT("Leave", "The first visit takes longest. {0} takes you somewhere else"), Input->GetKeyText(ZoomiesActions::Places)), 9.0f);
+	}
+
+	FVector2D Wish = FVector2D::ZeroVector;
+	if (const UEnhancedPlayerInput* Keys = bWaiting && Input ? Cast<UEnhancedPlayerInput>(Player()->PlayerInput) : nullptr)
+	{
+		Wish = Keys->GetActionValue(Input->Find(ZoomiesActions::Move)).Get<FVector2D>();
+		Wish.Y += Keys->GetActionValue(Input->Find(ZoomiesActions::Rise)).Get<float>();
+		Wish = Wish.ClampAxes(-1.0, 1.0);
+	}
+	constexpr double Fastest = 3200.0;
+	const FVector2D Most(3000.0, 1400.0);
+	const double Turning = 1.0 - FMath::Exp(-5.0 * Seconds);
+	// Near the edge he slows down by himself. In the dive he comes back to his way, for the fall begins just there.
+	for (int32 Axis = 0; Axis < 2; ++Axis)
+	{
+		const double Room = bWaiting ? Most[Axis] * (Wish[Axis] >= 0.0 ? 1.0 : -1.0) - Aside[Axis] : -Aside[Axis];
+		const double Want = bWaiting ? Wish[Axis] * FMath::Min(Fastest, 3.0 * FMath::Abs(Room)) : 2.5 * Room;
+		AsideSpeed[Axis] += (Want - AsideSpeed[Axis]) * Turning;
+		Aside[Axis] += AsideSpeed[Axis] * Seconds;
+	}
+
+	// Everything goes by the picture: ahead is where the camera looks, which is down at the Earth rather than level. It is
+	// a few metres behind him. Its own place is no use here, for he goes kilometres in a frame.
+	const FTransform Frame(Player()->PlayerCameraManager->GetCameraRotation().Quaternion(), At);
+	const FVector Off(0.0, Aside.X, Aside.Y), Eye = Off - FVector(600.0, 0.0, 0.0);
+	if (const int32 More = Path.IsOver() ? 0 : Stars->Fly(Seconds, Frame, Off, Eye, bWaiting))
+	{
+		Caught += More;
+		// Not before he has read how to steer.
+		if (Waited > PlayAfter + 6.0 && (Waited < LeaveAfter || Waited > LeaveAfter + 9.0))
+		{
+			Stage->Say(FText::Format(LOCTEXT("Caught", "{0} {0}|plural(one=shooting star,other=shooting stars) caught"), Caught), 2.5f);
+		}
+	}
+	return Frame.TransformVectorNoScale(Off);
 }
 
 void UZoomiesTrip::Tell() const
@@ -295,6 +374,13 @@ void UZoomiesTrip::Tell() const
 		Words = Left > 0 ? FText::Format(LOCTEXT("Shaders", "Unreal is getting the picture ready, {0} to go. Only the first time"), Left)
 			: LOCTEXT("LastShaders", "Unreal is getting the picture ready. Only the first time");
 	}
+	else if (Stage->IsHeld())
+	{
+		const int32 Left = ModelsLeft();
+		Words = Left > 0 ? FText::Format(LOCTEXT("Models", "Putting up {0}, {1} {1}|plural(one=model,other=models) to go"), Title, Left)
+			: FText::Format(LOCTEXT("PuttingUp", "Putting up {0}"), Title);
+	}
+	else if (Ground && !bNear) Words = FText::Format(LOCTEXT("Land", "Laying out the land around {0}"), Title);
 	else if (Globe->HasOwnHomes()) Words = FText::Format(LOCTEXT("Building", "Building the streets of {0}"), Title);
 	else Words = FText::Format(LOCTEXT("Looking", "Looking for a spot above {0}"), Title);
 	Stage->SetProgress(Path.GetProgress(), Words);

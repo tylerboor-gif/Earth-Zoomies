@@ -8,6 +8,7 @@
 
 class AZoomiesFlyer;
 class AZoomiesGlobe;
+class AZoomiesShootingStars;
 class ACameraActor;
 class APlayerController;
 class UZoomiesPortals;
@@ -20,7 +21,7 @@ struct FZoomiesSpot;
  * a wonder. Part of AZoomiesPlayer. Starts whenever someone tells UZoomiesStage to Go.
  *
  * There is no loading screen. He shoots up out of the air, the globe turns below him, and he plunges into the new place;
- * while its homes are built he circles high above it. TripPath.h has the way, the flyer has the camera.
+ * while its homes are built he circles high above it, and can steer to catch shooting stars. TripPath.h has the way, the flyer has the camera.
  */
 UCLASS()
 class UZoomiesTrip : public UActorComponent
@@ -53,6 +54,8 @@ private:
 	bool IsReady(double Seconds);
 	void Travel(float Seconds);
 	void Tell() const;
+	/** While the place takes long, he can steer aside and catch shooting stars. Gives how far he has steered, in the world. */
+	FVector Play(float Seconds, const FVector& At);
 	void StartFall();
 	void PassThrough(const FZoomiesPassage& Passage);
 	/** Back on the Earth, wherever he was. */
@@ -63,6 +66,7 @@ private:
 	UPROPERTY() TObjectPtr<AZoomiesGlobe> Globe;
 	UPROPERTY() TObjectPtr<UZoomiesStage> Stage;
 	UPROPERTY() TObjectPtr<ACameraActor> Opening;
+	UPROPERTY() TObjectPtr<AZoomiesShootingStars> Stars;
 	FTripPath Path;
 	bool bTravels = false;
 	bool bArrived = false;
@@ -72,10 +76,15 @@ private:
 	TOptional<double> Ground;
 	double Waited = 0.0; // seconds since he asked for the ground
 	double Found = 0.0; // seconds since it was found
+	double Settled = 0.0; // seconds since there has been nothing left to load
 	double NextLook = 0.0;
 	bool bNear = false; // the ground around the landing place is sharp
 	/** For the log: after how many seconds each thing was there that he waited for. */
 	bool bHeightKnown = false;
 	TSet<FName> Held;
 	FString Parts;
+	FVector2D Aside = FVector2D::ZeroVector, AsideSpeed = FVector2D::ZeroVector; // right and up, cm
+	int32 Caught = 0;
+	bool bToldToSteer = false;
+	bool bToldToLeave = false;
 };

@@ -1,10 +1,10 @@
-"""Makes the material of the free ground: its photo, moving water wherever the photo says water, and clouds as seen from space. And the stars. Run by ZoomiesCore, see zoomies_runner.py."""
+"""Makes the material of the free ground: its photo, moving water wherever the photo says water, and clouds as seen from space. And the stars, shooting ones too. Run by ZoomiesCore, see zoomies_runner.py."""
 from pathlib import Path
 
 import unreal
 import zoomies_runner
 
-VERSION = 8
+VERSION = 10
 HOME = "/ZoomiesTerrain/Materials"
 NAME = "M_RealGround"
 EDIT = unreal.MaterialEditingLibrary
@@ -126,6 +126,25 @@ float Clear = smoothstep(80.0f, 400.0f, length(Eye - Middle) * 0.00001f - 6371.0
 float3 Own = float3(dot(Way, AxisX), dot(Way, AxisY), dot(Way, AxisZ));
 float2 UV = float2(atan2(Own.y, Own.x) / 6.2832f + 0.5f, acos(clamp(Own.z, -1.0f, 1.0f)) / 3.14159f);
 return float3(0.92f, 0.95f, 1.0f) * Texture2DSampleLevel(Map, MapSampler, UV, 0.0f).r * Clear * 3200.0f;
+"""
+
+
+# A flat picture that faces him. U runs to the head, Shape is its length in widths. Burst: 0 to 1 once he has caught it.
+SHOOTING_STAR = """
+float2 At = float2((UV.x - 1.0f) * Shape + 0.5f, UV.y - 0.5f) * 2.0f;
+float Edge = smoothstep(0.0f, 0.15f, min(UV.y, 1.0f - UV.y)) * smoothstep(0.0f, 0.15f, min(UV.x, 1.0f - UV.x) * Shape);
+if (Burst > 0.0f)
+{
+    float Far = length(At), Turn = atan2(At.y, At.x);
+    float Rays = pow(abs(cos(Turn * 4.0f + 0.4f)), 24.0f) * exp(-3.5f * Far / sqrt(Burst)) * smoothstep(0.1f, 0.3f, Far);
+    float Ring = exp(-pow((Far - 0.85f * sqrt(Burst)) * 14.0f, 2.0f)) * 0.25f;
+    return (float3(1.0f, 0.75f, 0.4f) * (Rays * 1.5f + Ring)) * (Edge * Shown * 60000.0f);
+}
+float Back = saturate(-At.x / max(2.0f * Shape - 1.0f, 0.1f));
+float Head = exp(-dot(At, At) * 60.0f) * 3.0f + exp(-dot(At, At) * 9.0f) * 0.35f;
+float Thin = lerp(0.12f, 0.03f, Back);
+float Tail = exp(-At.y * At.y / (Thin * Thin)) * pow(1.0f - Back, 2.0f) * step(At.x, 0.0f);
+return (float3(1.0f, 0.88f, 0.7f) * Head + lerp(float3(1.0f, 0.75f, 0.45f), float3(1.0f, 0.3f, 0.08f), sqrt(Back)) * Tail) * (Edge * Shown * 60000.0f);
 """
 
 
@@ -317,6 +336,19 @@ def stars(collection, sky):
     unreal.EditorAssetLibrary.save_loaded_asset(made)
 
 
+def shooting_star():
+    made = material("M_ShootingStar")
+    made.set_editor_property("blend_mode", unreal.BlendMode.BLEND_ADDITIVE)
+    made.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    made.set_editor_property("two_sided", True)
+    told = {name: (node(made, unreal.MaterialExpressionScalarParameter, -900, 300 + 100 * index, parameter_name=name, default_value=0.0, use_custom_primitive_data=True, primitive_data_index=index), "")
+            for index, name in enumerate(("Shown", "Burst", "Shape"))}
+    drawn = custom(made, 200, SHOOTING_STAR, unreal.CustomMaterialOutputType.CMOT_FLOAT3, {"UV": (node(made, unreal.MaterialExpressionTextureCoordinate, -900, 200), ""), **told})
+    fill(drawn, "", P.MP_EMISSIVE_COLOR)
+    zoomies_runner.compile_material(made)
+    unreal.EditorAssetLibrary.save_loaded_asset(made)
+
+
 def run():
     squeeze, kinds = unreal.TextureCompressionSettings, unreal.MaterialSamplerType
     clouds, sky = texture("T_CloudsFromSpace", "jpg", squeeze.TC_ALPHA), texture("T_Stars", "png", squeeze.TC_GRAYSCALE)
@@ -326,3 +358,4 @@ def run():
         return lambda made: node(made, unreal.MaterialExpressionTextureObject, -900, 1600, texture=which, sampler_type=kind)
     ground(collection, map_of(clouds, kinds.SAMPLERTYPE_ALPHA))
     stars(collection, map_of(sky, kinds.SAMPLERTYPE_LINEAR_GRAYSCALE))
+    shooting_star()
