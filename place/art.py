@@ -10,6 +10,7 @@ plants = ROOT / "public/world/plants"
 Image.open(plants / "bark.webp").convert("RGB").save(OUT / "T_bark.jpg", quality=90)
 Image.open(plants / "sprays.webp").save(OUT / "T_sprays.png", compress_level=4)
 Image.open(plants / "far-colour.webp").save(OUT / "T_trees_far.png", compress_level=4)
+Image.open(plants / "far-shape.webp").save(OUT / "T_trees_far_form.png", compress_level=4)
 Image.open(ROOT / "place/letters/T_letters.png").save(OUT / "T_letters.png", compress_level=4)
 for name in "boards brick ashlar rubble stucco cast concrete broomed asphalt shingles slate clay limestone soil".split():
     for kind, quality, colours in (("colour", 88, 2), ("form", 91, 0)):

@@ -36,10 +36,10 @@ precision highp sampler2DShadow;
 // The card of a far tree turns to the eye, and for its shadow to the sun, as TURN in the setup script has it.
 const turning = () => {
   const found = (materials.M_TreeFar ?? []).find(({ inputs }) => inputs.Gaze)
-  return found ? `#define lerp mix\n#define float2 vec2\n#define float3 vec3\n#define fmod mod\nuniform vec3 u_light; uniform float u_cast;\nvec3 turnTo(vec3 Raw, vec3 Tint, vec2 Corner, vec3 Gaze, float Shade, inout vec2 Leaf, inout vec3 Round) {\n${found.code}\n}\n` : ''
+  return found ? `#define lerp mix\n#define float2 vec2\n#define float3 vec3\n#define fmod mod\nuniform vec3 u_light; uniform float u_cast;\nvec3 turnTo(vec3 Raw, vec3 Tint, vec2 Corner, vec3 Gaze, float Shade, inout vec2 Leaf, inout vec3 Along, inout vec3 Upward, inout vec3 Toward) {\n${found.code}\n}\n` : ''
 }
 const VERTEX = (stand, far) => `${COMMON}
-${far ? turning() : ''}
+${far ? `${turning()}out vec3 v_along, v_upward, v_toward;` : ''}
 layout(location=0) in vec3 place; layout(location=1) in vec4 st; layout(location=2) in vec4 normal; layout(location=3) in vec4 colour;
 ${stand ? 'layout(location=4) in vec4 where; layout(location=5) in vec4 more; layout(location=6) in float girth;' : ''}
 uniform mat4 u_view; uniform vec3 u_eye; uniform float u_thick;
@@ -49,7 +49,7 @@ void main() {
   v_more = vec4(0);
   ${stand ? `float c = cos(more.x), s = sin(more.x);
   ${far ? `vec3 gaze = u_cast > .5 ? u_light : u_eye - where.xyz; gaze = vec3(gaze.x * c + gaze.y * s, gaze.y * c - gaze.x * s, gaze.z);
-  vec3 raw = vec3(p.x, -p.y, p.z) * 100.0, off = turnTo(raw, colour.rgb, st.xy, vec3(gaze.x, -gaze.y, gaze.z), u_cast, leaf, n) + raw; p = vec3(off.x, -off.y, off.z) / 100.0; n.y = -n.y;` : ''}
+  vec3 raw = vec3(p.x, -p.y, p.z) * 100.0, off = turnTo(raw, colour.rgb, st.xy, vec3(gaze.x, -gaze.y, gaze.z), u_cast, leaf, v_along, v_upward, v_toward) + raw; p = vec3(off.x, -off.y, off.z) / 100.0; mat3 back = mat3(c, s, 0, -s, c, 0, 0, 0, 1) * mat3(1, 0, 0, 0, -1, 0, 0, 0, 1) * where.w; v_along = back * v_along; v_upward = back * v_upward; v_toward = back * v_toward;` : ''}
   p *= vec3(girth, girth, where.w);
   p = vec3(p.x * c - p.y * s, p.x * s + p.y * c, p.z) + where.xyz;
   n = vec3(n.x * c - n.y * s, n.x * s + n.y * c, n.z);
@@ -113,7 +113,7 @@ void light(vec3 base, vec3 n, float rough, float metal, float specular, float op
 }
 `
 // Which HLSL input is what here.
-const FEEDS = { Side: '1.0', Round: 'v_normal', Tint: 'v_colour.rgb', Kinds: 'v_colour.a', Away: 'dot(v_place, u_forward) * 100.0', Lightness: 'v_more.y', Warmth: 'v_more.z', Seed: 'v_more.w', Red: 'v_more.y', Green: 'v_more.z', Blue: 'v_more.w', Seconds: 'u_time', Look: 'normalize(-v_place) * turn', Sunward: 'u_sun * turn', Sunlight: 'u_sunColour * 3.1416', Horizon: 'skyAt(normalize(vec3(reflect(v_place, v_normal).xy, length(v_place) * .03)), 0.0)', HasPhoto: '1.0', HasTones: '0.0', OpenWest: '0.0', OpenEast: '0.0', OpenNorth: '0.0', OpenSouth: '0.0', Place: 'v_place', Spot: '(v_place + u_eye) * vec3(100, -100, 100)', Wide: 'WIDE', Deep: 'DEEP' }
+const FEEDS = { Side: '1.0', Along: 'v_along', Upward: 'v_upward', Toward: 'v_toward', Sun: 'u_sun', Tint: 'v_colour.rgb', Kinds: 'v_colour.a', Away: 'dot(v_place, u_forward) * 100.0', Lightness: 'v_more.y', Warmth: 'v_more.z', Seed: 'v_more.w', Red: 'v_more.y', Green: 'v_more.z', Blue: 'v_more.w', Seconds: 'u_time', Look: 'normalize(-v_place) * turn', Sunward: 'u_sun * turn', Sunlight: 'u_sunColour * 3.1416', Horizon: 'skyAt(normalize(vec3(reflect(v_place, v_normal).xy, length(v_place) * .03)), 0.0)', HasPhoto: '1.0', HasTones: '0.0', OpenWest: '0.0', OpenEast: '0.0', OpenNorth: '0.0', OpenSouth: '0.0', Place: 'v_place', Spot: '(v_place + u_eye) * vec3(100, -100, 100)', Wide: 'WIDE', Deep: 'DEEP' }
 const textures = new Map()
 function textureOf(name, colour) {
   const key = `${name}/${colour}`
@@ -165,12 +165,12 @@ async function programOf(slot, stand, carKind) {
     }
     const feed = name === 'UV' ? 'v_st.xy' : name === 'More' ? 'v_st.zw' : FEEDS[name]
     if (!feed) console.log(slot, 'does not know', name)
-    taken.push(`${['UV', 'More'].includes(name) ? 'vec2' : ['Tint', 'Look', 'Sunward', 'Sunlight', 'Horizon', 'Place', 'Spot', 'Round'].includes(name) ? 'vec3' : 'float'} ${name}`)
+    taken.push(`${['UV', 'More'].includes(name) ? 'vec2' : ['Tint', 'Look', 'Sunward', 'Sunlight', 'Horizon', 'Place', 'Spot', 'Along', 'Upward', 'Toward', 'Sun'].includes(name) ? 'vec3' : 'float'} ${name}`)
     given.push(feed.replace('WIDE', (window.place.wide * 100).toFixed(1)).replace('DEEP', (window.place.deep * 100).toFixed(1)))
   }
   for (const [name, kind] of Object.entries(main.outputs)) { taken.push(`inout ${kind.replace('float3', 'vec3')} ${name}`); given.push(`o_${name}`) }
   const has = name => name in main.outputs, usual = { Metal: ({ Metal: .6, RoofMetal: .7 })[slot] ?? 0, Specular: slot === 'Glass' ? 1 : .5 }
-  const fragment = `${COMMON}${LIT}uniform vec3 u_forward;\n${HLSL}${before.join('\n')}\n${helpers}\nvec3 paint(${taken.join(', ')}) {\n${code}\n}
+  const fragment = `${COMMON}${LIT}uniform vec3 u_forward;\n${HLSL}${slot === 'TreeFar' ? 'in vec3 v_along, v_upward, v_toward;\n' : ''}${before.join('\n')}\n${helpers}\nvec3 paint(${taken.join(', ')}) {\n${code}\n}
 void main() {
   vec3 n = normalize(v_normal) ${['Leaves', 'TreeFar', 'CarSkin', 'CarPanel'].includes(slot) ? '' : '* (dot(v_normal, v_place) > 0.0 && false ? -1.0 : 1.0)'};
   vec3 dx = dFdx(v_place), dy = dFdy(v_place); vec2 sx = dFdx(v_st.xy), sy = dFdy(v_st.xy);

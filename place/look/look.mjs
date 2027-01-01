@@ -79,7 +79,7 @@ function sceneOf(place) {
   const trees = rowsOf('TREE', 8)
   for (let kind = 0; kind < 16; kind++) {
     const list = forms(kind)('TMDL'), mine = trees.filter(row => row[4] === kind), bins = list.map(() => [])
-    for (const row of mine) { const d = away(row), form = d < 70 && list.length > 2 ? 0 : d < 180 ? Math.min(1, list.length - 1) : d < 420 && list.length > 3 ? 2 : list.length - 1; bins[form].push([row[0], row[1], row[2], row[3], -row[5] * 6.283, row[6], row[7], row[5], row[3] * (.86 + .30 * (row[5] * 11.3 % 1))]) }
+    for (const row of mine) { const d = process.env.FAR ? 900 : away(row), form = d < 70 && list.length > 2 ? 0 : d < 180 ? Math.min(1, list.length - 1) : d < 420 && list.length > 3 ? 2 : list.length - 1; bins[form].push([row[0], row[1], row[2], row[3], -row[5] * 6.283, row[6], row[7], row[5], row[3] * (.86 + .30 * (row[5] * 11.3 % 1))]) }
     list.forEach((mesh, form) => put(mesh, bins[form]))
   }
   for (const [name, model, pick] of [['PROP', 'PMDL', d => d < 40 ? 0 : 1], ['CARS', 'CMDL', d => d < 25 ? 0 : d < 60 ? 1 : 2]]) {
