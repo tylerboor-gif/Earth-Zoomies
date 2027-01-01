@@ -170,11 +170,11 @@ float2 Turned = float2(UV.x * 0.80f + UV.y * 0.60f, UV.y * 0.80f - UV.x * 0.60f)
 float Big = Bit.Rough(UV * 0.09f), Some = Bit.Rough(Turned * 0.8f + 11.0f), Small = lerp(0.5f, Bit.Rough(Turned * 7.0f), Near), Hair = Bit.Rough(float2(UV.x * 60.0f, UV.y * 22.0f));
 float3 Photo = clamp(Wear, 0.45f, 1.7f);
 float Light = dot(Photo, float3(0.3f, 0.59f, 0.11f)), Lush = saturate((Photo.g / max(Photo.r, 0.05f) - 0.96f) * 5.0f);
-float3 Lawn = lerp(float3(0.122f, 0.150f, 0.054f), float3(0.050f, 0.104f, 0.030f), saturate(0.50f + 0.60f * Lush + (Big - 0.5f) * 0.6f));
+float3 Lawn = lerp(float3(0.122f, 0.150f, 0.054f), float3(0.057f, 0.104f, 0.030f), saturate(0.50f + 0.60f * Lush + (Big - 0.5f) * 0.6f));
 Lawn *= lerp(1.0f, Light, 0.45f) * (0.80f + 0.40f * Some) * lerp(1.0f, 0.55f + 0.9f * Small, 0.55f * Mid) * lerp(1.0f, 0.5f + Hair, 0.7f * Fine);
 float3 Long = lerp(float3(0.155f, 0.150f, 0.060f), float3(0.085f, 0.110f, 0.032f), Big) * (0.6f + 0.8f * Small) * lerp(1.0f, Light, 0.4f);
 float3 Earth = Scan * float3(0.62f, 0.58f, 0.52f);
-float3 Bark = float3(0.060f, 0.034f, 0.020f) * (0.45f + 1.3f * Bit.Rough(float2(UV.x * 34.0f, UV.y * 13.0f))) * (0.8f + 0.4f * Some);
+float3 Bark = float3(0.054f, 0.039f, 0.027f) * (0.45f + 1.3f * Bit.Rough(float2(UV.x * 34.0f, UV.y * 13.0f))) * (0.8f + 0.4f * Some);
 float3 Litter = lerp(float3(0.095f, 0.062f, 0.034f), float3(0.050f, 0.060f, 0.022f), saturate(Some * 1.6f - 0.4f)) * (0.5f + 1.0f * Small);
 float Edge = (Small - 0.5f) * 0.35f;
 float3 Mask = smoothstep(0.38f, 0.62f, Kind + Edge);
@@ -235,16 +235,19 @@ float Beat = Seconds * 7.0f + Tint.r * 90.0f;
 return Move + float3(sin(Beat), sin(Beat * 0.83f + 1.0f), sin(Beat * 1.21f + 2.0f)) * 0.55f * Far * (0.6f + 0.4f * Gust);
 """
 BARK = """
-float Pixel = max(fwidth(UV.x), fwidth(UV.y)), Clear = 1.0f - smoothstep(0.01f, 0.06f, Pixel);
-float2 At = UV * float2(26.0f, 5.0f);
-float Ridge = Bit.Rough(At + Bit.Soft(UV * 9.0f) * 1.7f), Fine = Bit.Rough(UV * float2(150.0f, 60.0f)), Moss = Bit.Rough(UV * 1.6f);
-float3 Paint = pow(max(Tint, 0.0f), 2.2f);
-float Deep = smoothstep(0.32f, 0.62f, Ridge);
-Paint *= lerp(1.0f, lerp(0.38f, 1.25f, Deep), Clear) * lerp(1.0f, 0.75f + 0.5f * Fine, Clear);
+float Pixel = max(fwidth(UV.x), fwidth(UV.y)), Clear = 1.0f - smoothstep(0.006f, 0.05f, Pixel), Close = 1.0f - smoothstep(0.0015f, 0.008f, Pixel);
+// Plates with cracks between them: the cracks follow where a stretched noise passes its middle.
+float2 W = UV + (float2(Bit.Soft(UV * float2(9.0f, 4.0f)), Bit.Soft(UV * float2(8.0f, 3.0f) + 20.0f)) - 0.5f) * float2(0.022f, 0.10f);
+float2 At = W * float2(52.0f, 6.5f), Step = float2(0.14f, 0.06f);
+float Here = abs(Bit.Rough(At) - 0.5f), Right = abs(Bit.Rough(At + float2(Step.x, 0.0f)) - 0.5f), Up = abs(Bit.Rough(At + float2(0.0f, Step.y)) - 0.5f);
+float Plate = smoothstep(0.0f, 0.11f, Here), PlateR = smoothstep(0.0f, 0.11f, Right), PlateU = smoothstep(0.0f, 0.11f, Up);
+float Flakes = Bit.Rough(UV * float2(120.0f, 34.0f)), Dust = Bit.Rough(UV * float2(330.0f, 210.0f)), Moss = Bit.Rough(UV * 1.6f), Old = Bit.Rough(UV * float2(3.0f, 0.9f) + 9.0f);
+float3 Paint = pow(max(Tint, 0.0f), 2.2f) * float3(0.80f, 0.79f, 0.82f) * (0.78f + 0.44f * Old);
+Paint *= lerp(0.80f, lerp(0.26f, 1.16f, Plate), Clear) * lerp(1.0f, 0.62f + 0.76f * Flakes, Clear) * lerp(1.0f, 0.75f + 0.5f * Dust, Close);
 Paint = lerp(Paint, Paint * float3(0.80f, 1.05f, 0.62f), smoothstep(0.5f, 0.75f, Moss) * 0.6f);
-Normal = normalize(float3((Bit.Rough(At + float2(0.35f, 0.0f) + Bit.Soft(UV * 9.0f) * 1.7f) - Ridge) * -3.0f * Clear, 0.0f, 1.0f));
-Roughness = 0.92f;
-Occlusion = lerp(1.0f, 0.45f + 0.55f * Deep, Clear);
+Normal = normalize(float3(float2(Plate - PlateR, PlateU - Plate) * 1.5f * Clear + (Flakes - 0.5f) * float2(0.5f, 0.2f) * Clear, 1.0f));
+Roughness = 0.94f;
+Occlusion = lerp(0.9f, 0.40f + 0.60f * Plate, Clear);
 return saturate(Paint);
 """
 # Boards of a fence: the grain runs up, rain greys them from the top, the foot stays damp.
