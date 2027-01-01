@@ -15,7 +15,7 @@ road&=~water; conc&=~water
 np.savez(O+'masks.npz',road=road,conc=conc,water=water,hm=hm)
 import subprocess, sys, os
 if os.environ.get('RAW'): np.savez(O+'fields.npz',road=road,conc=conc,water=water,hm=hm); print('as the photo shows them'); sys.exit()      # enough to look for cars
-os.environ.get('PLANNED') or subprocess.run([sys.executable,HERE+'/s9a_plan.py'],check=True); q=np.load(O+'plan.npz'); road,conc=[np.unpackbits(q[k]).reshape(N,N).astype(bool) for k in ('road','conc')]; water&=~(road|conc)
+os.environ.get('PLANNED') or subprocess.run([sys.executable,HERE+'/s9a_plan.py'],check=True); q=np.load(O+'plan.npz'); road,conc=[np.unpackbits(q[k]).reshape(N,N).astype(bool) for k in ('road','conc')]; deck=np.unpackbits(q['deck']).reshape(N,N).astype(bool) if 'deck' in q else np.zeros((N,N),bool); water&=~(road|conc)
 print('masks',round(time.time()-t0),road.mean(),conc.mean(),water.mean())
 g=Z['g']
 def field(m,s,s2=8):
@@ -42,4 +42,4 @@ for i in range(1,n):
     level[b0:b1,a0:a1][here]=z; wl.append((i,round(s[i,4]*r*r),round(z,2),big))
 agree.tell('ponds',MINE)
 print(wl[:12],len(wl),round(time.time()-t0))
-np.savez(O+'fields.npz',road=road,conc=conc,water=water,zr=zr,zc=zc,soil=soil.astype(np.float32),kerb=kerb,level=level,dR=dR,dC=dC,hm=hm)
+np.savez(O+'fields.npz',road=road,conc=conc,water=water,zr=zr,zc=zc,soil=soil.astype(np.float32),kerb=kerb,level=level,dR=np.minimum(dR,cv2.distanceTransform((~deck).astype(np.uint8),cv2.DIST_L2,5)*r).astype(np.float32) if deck.any() else dR,dC=dC,hm=hm,deck=deck)

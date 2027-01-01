@@ -23,11 +23,17 @@ Everything sits below `SHOWCASE_WORK` (default `/home/user`): `data/ky` (frames,
 | 1 | `s0_get` (uses `flight`), `s1_lidar`, `s1_ground` | fetches the state's finished photo (12.5 cm) and the laser scan, reads the laser points, bare ground |
 | 2 | `s3_blocks`, `s3b_again`, `s3c_missing`, `s3d_big`, `s4_over` | the planes of every roof, then the blocks a house is made of |
 | 3 | `s6b_intensity`, `s7_feat`, `s8_class`, `RAW=1 s9_fields`, `s14_cars` | where the sun was and what lies in the shade, then street, concrete, lawn, bed, water, wood for every 25 cm, also in the shade |
-| 4 | `s9a_plan` (uses `walks`), `s17_marks`, `PLANNED=1 s9_fields`, `s10_ground`, `s11_maps <Art>` | streets, walks, drives as they were built, parking lots along their real kerbs; zebra crossings, stop lines and parking lines; the ground as models; its tint |
+| 4 | `s9a_plan` (uses `walks`), `s17_marks`, `s17b_lanes`, `s9b_bridge`, `PLANNED=1 s9_fields`, `s10_ground`, `s11_maps <Art>` | streets, walks, drives as they were built, parking lots along their real kerbs; zebra crossings, stop lines and parking lines; the ground as models; its tint |
 | 5 | `s12_trees`, `s13_fence`, `s13b_learn`, `s13c_lines` | where trees and fences stand. The laser finds the sure fences, a small net learns from them what a fence looks like from above and finds the rest |
 | 6 | `s18_chimneys` | what stands alone above a roof in the laser scan: 232 chimneys, beside a wall or through the roof |
 | 7 | `s15_roofcolor` | the colour of every roof from above. Once, at Chilesburg: `s16_wallcolor`, `s16b_sort`, the colours of walls from slanted photos; their shares stand in `rules.py` |
 | 8 | `assemble.py <folder> [homes,ground]`, `shared.py <folder>` | builds it all and writes the files |
+
+Large streets and open country:
+
+- `s17b_lanes.py`: the long lines on larger streets. Each street is unrolled along its line on the map, so its paint runs straight down the picture, and the best tracks through it become lines again: white, yellow, or dashes in step. The median wall comes from the laser scan the same way.
+- `s9b_bridge.py`, `deck.py`: bridges. The scan marks the points on a deck (class 17), which gives outline, slope and crown to 2 cm. The street on top leaves the ground's plan and comes back on the deck, the streets below go on underneath. Motorways get one width over a long way. `s10_ground.py` builds walls, girders, columns (beside the streets below, in the slant of the deck's ends) and abutments.
+- `s11_maps.py` also names every open field by its colour in the photo: pale is hay (gets bales), grey is a crop, green is pasture, tan is meadow. Its rows are the photo's own, smoothed along their direction. Names are kept in `shared/country_*.npz`, so that neighbours agree on a field that lies in both.
 
 `hints.py` reads the plan from above for each house: a drive that ends at a wall means a garage door there, a patio the door to the garden.
 

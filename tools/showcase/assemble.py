@@ -44,6 +44,8 @@ if __name__=='__main__':
     # where grass grows: half a metre
     F=dict(np.load(O+'fields.npz')); cl=np.load(O+'class.npy'); soil=np.load(O+'soil.npy') if os.path.exists(O+'soil.npy') else F['soil']; n=N25//2; _,lab,st,_=cv2.connectedComponentsWithStats(F['conc'].astype(np.uint8)); small=(st[:,4]/16<8)[lab]&(cv2.dilate((F['hm']!=0).astype(np.uint8),np.ones((11,11)))==0); ok=~(F['road']|(F['conc']&~small)|F['water'])&(F['hm']==0)&(F['dR']>.35)&((F['dC']>.2)|small); red=lambda a:a.reshape(n,2,n,2).transpose(0,2,1,3).reshape(n,n,4); full=red(ok).all(-1); k=red(cl); kind=np.where(full,np.where(np.isin(k,[5]).mean(-1)>.5,2,np.where(np.isin(k,[0,1,2,7]).mean(-1)>.5,1,0)),0).astype(np.uint8)
     z=red(soil).mean(-1); z=np.clip((z-ALT)*100,-32000,32000).astype(np.int16); tint=np.full((n,n,4),255,np.uint8)
+    if os.path.exists(O+'country.npy'):        # crops stand knee-high and dark, a mown field is short and dry
+        c=np.load(O+'country.npy')[::2,::2][:n,:n]; kind[(c==3)&(kind>0)]=2; kind[(c==2)&(kind>0)]=1; kind[(c==4)&(kind>0)]=2; tint[c==3]=(130,205,150,255); tint[c==2]=(255,205,120,255)
     # the map lies along the grid, not along true north: turn it
     n=int(CUT*4); X=(np.arange(n)+.5)/2-CUT; tint=tint[:n,:n]; x,y=np.meshgrid(X,-X); iv=np.linalg.inv(pack.TE); u=((iv[0,0]*x+iv[0,1]*y)+EXT)*2-.5; v=(EXT-(iv[1,0]*x+iv[1,1]*y))*2-.5; u=u.astype(np.float32); v=v.astype(np.float32); kind=cv2.remap(kind,u,v,cv2.INTER_NEAREST,borderValue=0); z=cv2.remap(z.astype(np.float32),u,v,cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE).astype(np.int16)
     print('layout',pack.layout(OUT+'/layout.bin',ALT,groups,houses,(kind,z,tint),SPOT,HEAD,lambda P:place.at(soil,P))>>10,'KB',np.bincount(kind.ravel()),round(time.time()-t))

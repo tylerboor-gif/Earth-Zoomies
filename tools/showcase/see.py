@@ -18,7 +18,9 @@ def shade(slot,c,uv,uv1):
         elif slot=='concrete': lin=np.array([.47,.435,.37])*lin*(1+.65*(np.clip(w,.45,1.5)-1))
         else:
             lush=np.clip((w[:,1]/np.maximum(w[:,0],.05)-.96)*5,0,1)[:,None]; lin=np.array([.15,.168,.05])+(np.array([.058,.112,.024])-[.15,.168,.05])*np.clip(.35+.65*lush,0,1); lin=lin*(1+.45*(np.clip(li,.45,1.7)-1))[:,None]; m=tint(KI,uv1); S=lambda v:np.clip((v-.38)/.24,0,1)[:,None]
-            for q,col in ((m[:,1],(.12,.13,.046)),(m[:,2],(.07,.061,.028)),(m[:,0],(.06,.034,.02))): lin=lin+(np.array(col)-lin)*S(q)
+            crop=S(np.minimum(m[:,0],m[:,1])); leaf=np.array([.026,.056,.012])+(np.array([.070,.122,.028])-[.026,.056,.012])*np.clip(.5+(li-1)*1.25,0,1)[:,None]; m=m-np.minimum(m[:,:1],m[:,1:2])*[1,1,0]
+            for q,col in ((m[:,1],(.12,.13,.046)),(m[:,2],(.07,.061,.028)),(m[:,0],(.06,.034,.02))): lin=lin+(np.array(col)*(1+.4*(np.clip(li,.45,1.7)-1))[:,None]-lin)*S(q)
+            lin=lin+(leaf-lin)*crop
     elif slot=='slab': lin=np.array([.47,.435,.37])*lin
     elif slot in('water','pool'): lin=lin*0+(np.array([.012,.02,.014]) if slot=='water' else [.10,.36,.42])
     elif slot=='carpaint': lin=lin*.86

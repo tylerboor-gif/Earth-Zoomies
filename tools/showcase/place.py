@@ -176,10 +176,21 @@ def cars(G,rng,F,soil,H):
                 e=uv*[l2,w2]; P=p2+e[:,:1]*q2+e[:,1:]*[-q2[1],q2[0]]-p
                 if ((abs(P@q)<l1/2+.3)&(abs(P@np.array([-q[1],q[0]]))<w1/2+.45)).any(): return False
         return True
+    DK=pickle.load(open(O+'bridges.pkl','rb')) if os.path.exists(O+'bridges.pkl') else []; LT=[e['p'] for e in pickle.load(open(O+'lanes.pkl','rb'))] if os.path.exists(O+'lanes.pkl') else []; LL=[shapely.LineString(p) for p in LT]; TT=shapely.STRtree(LL); LK=[e['kind'] for e in pickle.load(open(O+'lanes.pkl','rb'))] if LT else []
+    def deck(c,d):
+        """the bridge that a car stands on, if it goes the bridge's way"""
+        return next((b for b in DK if 'patch' in b and abs(d@b['deck'].e)>.82 and shapely.contains_xy(b['road'],*c)),None)
+    def on_deck(b,P): j0,i0,a=b['patch']; x=np.clip((P[:,0]+EXT)*4-.5-i0,0,a.shape[1]-1.01); y=np.clip((EXT-P[:,1])*4-.5-j0,0,a.shape[0]-1.01); i,j=x.astype(int),y.astype(int); f,g=x-i,y-j; return (a[j,i]*(1-f)+a[j,i+1]*f)*(1-g)+(a[j+1,i]*(1-f)+a[j+1,i+1]*f)*g
+    def lanes(q,o,d,reach=15.):
+        """the middles of the painted lanes, metres to the right of the street's line on the map, and where its yellow line runs"""
+        s=shapely.LineString([q-o*reach,q+o*reach]); x=[]
+        for i in TT.query(s,predicate='intersects'):
+            g=s.intersection(LL[i]); g=g if g.geom_type=='Point' else g.centroid; x.append((float((np.array([g.x,g.y])-q)@o),LK[i]))
+        x.sort(); return [(a[0]+b[0])/2 for a,b in zip(x,x[1:]) if 2.8<b[0]-a[0]<4.9],[a for a,k in x if k==4]
     def put(c,d,n,where):
         k=cat[n]; L,W=k['long'],k['wide']; e=uv*[L+.1,W]; P=c+e[:,:1]*d+e[:,1:]*[-d[1],d[0]]
-        if abs(P).max()>EXT-2 or not at(where,P).all() or not free(c,d,L,W): return False
-        a,b=c+d*L*.31,c-d*L*.31; za,zb=at(soil,np.stack([a,b])); used.append((c,d,L,W)); out.append((n,*c,(za+zb)/2+.0,np.arctan2(d[1],d[0]),np.degrees(np.arctan2(za-zb,.62*L)),pc[rng.choice(len(pc),p=pw)])); return True
+        if abs(P).max()>EXT-2 or not (B_:=deck(c,d)) and not at(where,P).all() or not free(c,d,L,W): return False
+        a,b=c+d*L*.31,c-d*L*.31; za,zb=on_deck(B_,np.stack([a,b])) if B_ else at(soil,np.stack([a,b])); used.append((c,d,L,W)); out.append((n,*c,(za+zb)/2+.0,np.arctan2(d[1],d[0]),np.degrees(np.arctan2(za-zb,.62*L)),pc[rng.choice(len(pc),p=pw)])); return True
     here=0
     for h,fr in H:
         b=[b for b in h.blocks if b.kind=='house']; A=sum(np.prod(q.r[2:]-q.r[:2]) for q in b)
@@ -210,6 +221,10 @@ def cars(G,rng,F,soil,H):
                     q=np.array(l.interpolate(t).coords[0]); d=(np.array(l.interpolate(min(t+1.,l.length)).coords[0])-np.array(l.interpolate(max(t-1.,0)).coords[0]))*way; d/=max(np.hypot(*d),1e-6); o=np.array([d[1],-d[0]]); R_=edge(q,o)
                     if once(acc): L_=edge(q,-o); k=max(int((L_+R_-2.)/3.6),1); s=(L_+R_)/2-L_; f=R_-s-(rng.integers(k)+.5)*3.6-(1. if k>1 else 0); off=s+f if k>1 else s
                     else: off=R_*.5 if R_>4.6 else R_*.46
+                    Q_,yel=lanes(q,o,d)
+                    if once(acc): Q_=[v for v in Q_ if all((v-y)*(0-y)>0 for y in yel)] if yel else Q_
+                    else: lim=min(yel,key=abs) if yel else 0.; Q_=[v for v in Q_ if v>lim]
+                    if Q_ and c_ in ('motorway','trunk','primary','secondary','tertiary'): off=Q_[rng.integers(len(Q_))]; R_=9.
                     nm='semi' if rng.random()<dict(motorway=.3,trunk=.12,primary=.08).get(c_,0) else names[rng.choice(len(names),p=w)]
                     if R_>1.2: put(q+o*off,d,nm,road)
                     t+=(24 if nm=='semi' else 7)+rng.exponential(gap)
