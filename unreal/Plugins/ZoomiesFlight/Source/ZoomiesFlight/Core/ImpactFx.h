@@ -10,10 +10,11 @@ namespace zoomies {
 
 class ImpactFx {
  public:
-  static constexpr int kPuffs = 420, kStones = 260;
+  static constexpr int kPuffs = 420, kStones = 300;
+  static constexpr int kCuts = 3, kSideCorners = (kCuts + 1) * (kCuts + 1), kStoneCorners = 6 * kSideCorners;
   static constexpr double kSlabLife = 30;
 
-  ImpactFx() : puffs_(kPuffs), stones_(kStones) {}
+  ImpactFx() : puffs_(kPuffs), stones_(kStones), shape_(static_cast<size_t>(kStones) * kStoneCorners), turned_(shape_.size()) {}
 
   void update(double dt, Vec eye);
   /** He comes down hard: at is on the ground, out points away from it. Strength from 0 to 1. Soil: into a lawn, not a street. */
@@ -32,9 +33,11 @@ class ImpactFx {
   // Drawing. Always the same number of corners: what isn't there has no size.
   /** uv: place in the puff, then seed and how much of it is left, then how much of it is earth. */
   void dust(std::vector<FxCorner>& out) const;
-  /** Six sides each, with the way each side faces. uv: place on the side, then seed and whether it was the top, then whether it is soil. */
+  /** Six sides each, cut into small squares, with the way each corner faces. uv: place on the side, then seed and whether it was the top, then whether it is soil. */
   void stones(std::vector<FxCorner>& out, std::vector<Vec>& facing) const;
   static std::vector<int> stoneTriangles();
+  /** Did any stone move since the last call? If not, what was drawn is still right. */
+  bool takeStonesMoved() { const bool was = stonesMoved_; stonesMoved_ = false; return was; }
   int puffs() const { return puffsAlive_; }
   int stonesLeft() const { return stonesAlive_; }
 
@@ -44,17 +47,22 @@ class ImpactFx {
     Vec at, velocity, floor, out, size, long_, flat;  // long_ and flat are two of its own axes, floor a spot on the ground below
     Vec axis;
     double spin = 0, age = 0, life = 0, seed = 0, rise = 0;  // rise: a slab, which only tips up
-    bool soil = false;
+    bool soil = false, turf = false;  // turf: soil with grass on its top
   };
   double chance() { seed_ ^= seed_ << 13; seed_ ^= seed_ >> 17; seed_ ^= seed_ << 5; return seed_ / 4294967296.0; }
   double between(double low, double high) { return low + (high - low) * chance(); }
   void puff(Vec at, Vec velocity, double size, double grow, double life, double alpha, double earth);
   void frame(Vec at, Vec out);
+  void form(size_t index);
+  static Vec shaped(const Stone& b, Vec pick);
+  static const std::vector<int>& oneStone();
   Vec round(double angle) const { return x_ * std::cos(angle) + y() * std::sin(angle); }
   Vec local(Vec v) const { return {dot(v, x_), dot(v, y()), dot(v, up_)}; }
 
   std::vector<Puff> puffs_;
   std::vector<Stone> stones_;
+  std::vector<Vec> shape_, turned_;  // of every corner of every stone, in its own axes: where it is, and which way it faces
+  bool stonesMoved_ = true;
   Vec origin_, up_{0, 0, 1}, x_{1, 0, 0}, eye_;
   std::uint32_t seed_ = 88675123u;
   int nextPuff_ = 0, nextStone_ = 0, puffsAlive_ = 0, stonesAlive_ = 0;

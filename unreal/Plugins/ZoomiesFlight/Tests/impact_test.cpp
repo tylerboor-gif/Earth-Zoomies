@@ -42,7 +42,7 @@ int main(int count, char** words) {
   for (const bool soil : {false, true}) for (const double strength : {0.35, 1.0}) {
     ImpactFx fx;
     fx.slam({}, up, strength, soil);
-    double t = 0, high = 0, wide = 0;
+    double t = 0, high = 0, wide = 0, foldest = 0;
     size_t shot = 0;
     const double shots[] = {0.05, 0.2, 0.6, 1.5, 5};
     std::vector<FxCorner> out; std::vector<Vec> facing;
@@ -53,11 +53,22 @@ int main(int count, char** words) {
       if (i == 3) { EXPECT(fx.puffs() > 80 && fx.stonesLeft() > 30, "dust and stones"); }
       if (i % 10 == 0) {
         fx.stones(out, facing);
-        for (size_t k = 0; k < three.size(); k += 3) {
-          const size_t a = static_cast<size_t>(three[k]), b = static_cast<size_t>(three[k + 1]), c = static_cast<size_t>(three[k + 2]);
-          const Vec face = cross(out[c].at - out[a].at, out[b].at - out[a].at);
-          if (dot(face, facing[a]) < 0) { EXPECT(false, "a side of a stone is turned inwards"); break; }
+        // Every stone shows its outside. A fold in a clod may turn a small square or two away from its light.
+        const size_t each = three.size() / ImpactFx::kStones;
+        size_t folds = 0, sides = 0;
+        for (size_t k = 0; k < three.size(); k += each) {
+          const Vec heart = out[static_cast<size_t>(three[k])].at;
+          double volume = 0, skin = 0;
+          for (size_t m = k; m < k + each; m += 3) {
+            const size_t a = static_cast<size_t>(three[m]), b = static_cast<size_t>(three[m + 1]), c = static_cast<size_t>(three[m + 2]);
+            const Vec face = cross(out[c].at - out[a].at, out[b].at - out[a].at);
+            volume += dot(face, out[a].at - heart);
+            skin += length(face);
+            if (length(face) > 1e-12) { ++sides; folds += dot(face, facing[a] + facing[b] + facing[c]) < 0; }
+          }
+          if (skin > 0 && volume <= 0) { EXPECT(false, "a stone is inside out"); break; }
         }
+        if (sides) foldest = std::max(foldest, static_cast<double>(folds) / static_cast<double>(sides));
         for (const FxCorner& c : out) {
           if (!std::isfinite(c.at.x + c.at.y + c.at.z)) { EXPECT(false, "not a number"); break; }
           high = std::max(high, c.at.z);
@@ -77,7 +88,8 @@ int main(int count, char** words) {
         ++shot;
       }
     }
-    std::printf("  landing of strength %.2f: stones %.1f m high, dust %.1f m wide\n", strength, high, wide);
+    std::printf("  landing of strength %.2f: stones %.1f m high, dust %.1f m wide, %.1f%% folds\n", strength, high, wide, foldest * 100);
+    EXPECT(foldest < 0.03, "stones are folded");
     EXPECT(fx.puffs() == 0 && fx.stonesLeft() == 0, "in the end it is all gone");
   }
   {

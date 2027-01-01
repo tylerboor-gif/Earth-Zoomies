@@ -3,7 +3,7 @@
 The shapes come from WaterFx.cpp and ImpactFx.cpp in Source/ZoomiesFlight/Core, and the look of the water from the browser game's src/flyer/water.js.
 Tests/water_look.mjs draws the same code in a browser, to look at it without Unreal, and Tests/impact_look.mjs the ground.
 """
-VERSION = 6
+VERSION = 7
 HOME = "/ZoomiesFlight/Materials"
 DEFAULTS = {"Size": 4.0, "Reach": 1.0, "Fade": 1.0}  # so that a preview shows something
 
@@ -190,7 +190,7 @@ float crumbs = F.Noise(p * 6.0f + 3.0f) * 0.36f + F.Noise(p * 17.0f) * 0.32f + F
 float pebbles = F.Noise(p * 38.0f + 8.0f) * 0.6f + F.Noise(p * 85.0f) * 0.4f;
 float bare = (1.0f - smoothstep(0.24f, 0.42f, r + (cloud - 0.5f) * 0.30f + (grit - 0.5f) * 0.10f)) * Reach;
 float thrown = smoothstep(0.50f, 0.60f, crumbs + 0.09f - r * 0.32f + (cloud - 0.5f) * 0.55f) * (1.0f - smoothstep(0.55f, 0.95f, r)) * Reach;
-float3 soil = lerp(float3(0.030f, 0.019f, 0.011f), float3(0.120f, 0.078f, 0.046f), saturate(crumbs * 1.0f + (pebbles - 0.5f) * 1.5f - 0.05f));
+float3 soil = lerp(float3(0.017f, 0.011f, 0.0065f), float3(0.074f, 0.047f, 0.028f), saturate(crumbs * 1.0f + (pebbles - 0.5f) * 1.5f - 0.05f));
 soil *= 0.55f + 0.45f * smoothstep(0.32f, 0.50f, pebbles);
 color = lerp(color, soil, Soil);
 cover = lerp(cover, saturate(max(bare * 0.97f, thrown * 0.9f)), Soil);
@@ -211,19 +211,19 @@ float3 broken = lerp(float3(0.13f, 0.115f, 0.10f), float3(0.27f, 0.245f, 0.21f),
 float3 top = lerp(float3(0.09f, 0.09f, 0.09f), float3(0.17f, 0.165f, 0.16f), grain);
 float3 paving = lerp(broken, top, More.y);
 float clods = F.Noise(Spot * 13.0f + More.x * 40.0f) * 0.20f + F.Noise(Spot * 52.0f + More.x * 13.0f) * 0.42f + F.Noise(Spot * 125.0f) * 0.38f;
-float3 earth = lerp(float3(0.026f, 0.016f, 0.009f), float3(0.125f, 0.082f, 0.048f), saturate(clods * 2.0f - 0.5f));
+float3 earth = lerp(float3(0.015f, 0.0095f, 0.0055f), float3(0.072f, 0.046f, 0.027f), saturate(clods * 2.0f - 0.5f));
 float hair = smoothstep(0.80f, 0.92f, F.Noise(float2(Spot.x * 95.0f + F.Noise(Spot * 11.0f) * 9.0f, Spot.y * 9.0f + More.x * 70.0f)));
-earth = lerp(earth, float3(0.20f, 0.155f, 0.10f), hair * 0.55f);
+earth = lerp(earth, float3(0.16f, 0.12f, 0.078f), hair * 0.5f);
 float blades = F.Noise(Spot * float2(150.0f, 60.0f) + More.x * 90.0f) * 0.6f + F.Noise(Spot * 28.0f) * 0.4f;
 float3 turf = lerp(float3(0.018f, 0.036f, 0.007f), float3(0.105f, 0.165f, 0.035f), blades);
 turf = lerp(earth, turf, smoothstep(0.30f, 0.45f, F.Noise(Spot * 9.0f + More.x * 25.0f) + 0.12f));
 Opacity = 1.0f;
 float rough = lerp(0.22f, 1.1f, Rest.x);
 Normal = normalize(float3((F.Noise(Spot * 26.0f) - 0.5f) * rough, (F.Noise(Spot * 26.0f + 9.0f) - 0.5f) * rough, 1.0f));
-Roughness = 0.95f;
+Roughness = lerp(0.95f, 0.72f + 0.25f * clods, Rest.x * (1.0f - More.y));  // damp
 // Lumps of its own: pebbles and holes.
 Normal = normalize(Normal + float3(F.Noise(Spot * 60.0f + 3.0f) - 0.5f, F.Noise(Spot * 60.0f + 17.0f) - 0.5f, 0.0f) * 1.1f * Rest.x);
-return lerp(paving, lerp(earth, turf, More.y), Rest.x);
+return lerp(paving, lerp(earth, turf, smoothstep(0.42f, 0.62f, More.y + (F.Noise(Spot * 22.0f + More.x * 60.0f) - 0.5f) * 0.9f) * step(0.02f, More.y)), Rest.x);
 """
 DUST = """
 float2 q = Spot * 1.25f + More.x * 57.0f;

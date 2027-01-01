@@ -261,7 +261,8 @@ void UZoomiesImpactFxComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 		Impl->Facing.clear();
 		Impl->Put(Dust, Impl->bDustMade, zoomies::WaterFx::quads(zoomies::ImpactFx::kPuffs));
 	}
-	if (bStones && !(bWarm && Impl->bStonesMade))
+	// Most of the time they only lie there.
+	if (bStones && !(bWarm && Impl->bStonesMade) && (Fx.takeStonesMoved() || bWarm || !Impl->bStonesMade))
 	{
 		Fx.stones(Impl->Corners, Impl->Facing);
 		if (bWarm) Impl->Corners[0].at = { 1, 1, 0 };
