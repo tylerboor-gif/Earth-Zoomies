@@ -41,6 +41,8 @@ namespace
 	// The same for tall buildings on the horizon.
 	constexpr double FarReach = 9000.0, FarLeave = 13000.0;
 	constexpr double SecondsPerFrame = .004;
+	// How far the border of claimed land reaches into the tiles beside it, in tiles. The same as in place/claims.js.
+	constexpr double NearClaim = .08;
 
 	FVector2D ToTile(double Lon, double Lat)
 	{
@@ -48,6 +50,37 @@ namespace
 	}
 
 	double LatOf(double Row) { return FMath::RadiansToDegrees(FMath::Atan(FMath::Sinh(UE_DOUBLE_PI * (1.0 - 2.0 * Row / Across)))); }
+
+	bool IsSame(const FZoomiesClaim& A, const FZoomiesClaim& B) { return A.bGround == B.bGround && A.Corners == B.Corners && A.Edge == B.Edge; }
+
+	/** Does this claim change anything about the tile? */
+	bool Touches(const FZoomiesClaim& Claim, const FIntPoint& Tile)
+	{
+		FBox2D Box(ForceInit);
+		for (const FVector2D& Corner : Claim.Corners) Box += ToTile(Corner.X, Corner.Y);
+		return Claim.Corners.Num() > 2 && Box.Min.X - NearClaim < Tile.X + 1 && Box.Max.X + NearClaim > Tile.X && Box.Min.Y - NearClaim < Tile.Y + 1 && Box.Max.Y + NearClaim > Tile.Y;
+	}
+
+	/** The part of a shape without dents that lies in a box. */
+	TArray<FVector2D> Within(TArray<FVector2D> Shape, const FBox2D& Box)
+	{
+		for (int32 Side = 0; Side < 4; Side++)
+		{
+			// Above zero: inside.
+			const auto Depth = [&Box, Side](const FVector2D& At) { return Side == 0 ? At.X - Box.Min.X : Side == 1 ? Box.Max.X - At.X : Side == 2 ? At.Y - Box.Min.Y : Box.Max.Y - At.Y; };
+			TArray<FVector2D> Cut;
+			for (int32 I = 0; I < Shape.Num(); I++)
+			{
+				const FVector2D& A = Shape[I];
+				const FVector2D& B = Shape[(I + 1) % Shape.Num()];
+				const double From = Depth(A), To = Depth(B);
+				if (From >= 0.0) Cut.Add(A);
+				if ((From > 0.0 && To < 0.0) || (From < 0.0 && To > 0.0)) Cut.Add(A + (B - A) * (From / (From - To)));
+			}
+			Shape = MoveTemp(Cut);
+		}
+		return Shape;
+	}
 
 	double TileMetres(double Lat) { return 40075016.7 / Across * FMath::Cos(FMath::DegreesToRadians(Lat)); }
 }
@@ -65,6 +98,8 @@ struct FZoomiesPlacesInner
 		/** Where grass grows, one bit a dot. */
 		FShared Lawn;
 		int32 Size = 0, Found = 0;
+		/** The version of the tile that was asked for. Below zero for what the builder sends by itself. */
+		int32 Version = -1;
 		/** Milliseconds the builder took for a tile: map data, shapes, file. */
 		double Loading = 0.0, Composing = 0.0, Packing = 0.0;
 		bool bRetry = false;
@@ -124,6 +159,7 @@ void UZoomiesPlaces::StartBuilder(bool bApart)
 		Json->TryGetNumberField(TEXT("x"), Answer->Tile.X);
 		Json->TryGetNumberField(TEXT("y"), Answer->Tile.Y);
 		Json->TryGetNumberField(TEXT("size"), Answer->Size);
+		Json->TryGetNumberField(TEXT("id"), Answer->Version);
 		Json->TryGetNumberField(TEXT("found"), Answer->Found);
 		Json->TryGetNumberField(TEXT("loading"), Answer->Loading);
 		Json->TryGetNumberField(TEXT("composing"), Answer->Composing);
@@ -192,6 +228,7 @@ void UZoomiesPlaces::OnWorldBeginPlay(UWorld& World)
 		Moved = Earth->OnOriginMoved.AddWeakLambda(this, [this](const FTransform&) 
 		{
 			for (const auto& One : Tiles) if (One.Value) One.Value->Place();
+			for (const auto& One : Replaced) if (One.Value) One.Value->Place();
 			for (const auto& One : Skyline) if (One.Value) One.Value->Place();
 		});
 	}
@@ -245,11 +282,13 @@ void UZoomiesPlaces::PrepareFor(double Lon, double Lat)
 void UZoomiesPlaces::Flatten(const FVector& Where, float Radius)
 {
 	for (const auto& One : Tiles) if (One.Value) One.Value->Flatten(Where, Radius);
+	for (const auto& One : Replaced) if (One.Value) One.Value->Flatten(Where, Radius);
 }
 
 bool UZoomiesPlaces::IsGrass(const FVector& Where) const
 {
-	for (const auto& One : Tiles) if (One.Value && One.Value->IsGrass(Where)) return true;
+	for (const auto& One : Replaced) if (One.Value && One.Value->IsGrass(Where)) return true;
+	for (const auto& One : Tiles) if (One.Value && !Replaced.Contains(One.Key) && One.Value->IsGrass(Where)) return true;
 	return false;
 }
 
@@ -268,6 +307,7 @@ void UZoomiesPlaces::SendClaims()
 	const UZoomiesStage* const Stage = UZoomiesStage::Get(this);
 	if (!Stage || !Inner || !Inner->Host || (Stage->GetClaims().IsEmpty() && !bToldClaims)) return;
 	bToldClaims = true;
+	Told = Stage->GetClaims();
 	const FString List = FString::JoinBy(Stage->GetClaims(), TEXT(","), [](const FZoomiesClaim& One)
 	{
 		return FString::Printf(TEXT("{\"ground\":%s,\"corners\":[%s],\"edge\":[%s]}"), One.bGround ? TEXT("true") : TEXT("false"),
@@ -278,11 +318,70 @@ void UZoomiesPlaces::SendClaims()
 	Inner->Host->Send(Text.Get());
 }
 
+/** Claims should come before any place. When they change later, such as where land finds no room in memory, only the tiles at the change are made again. */
 void UZoomiesPlaces::OnClaims()
 {
+	const UZoomiesStage* const Stage = UZoomiesStage::Get(this);
+	if (!Stage) return;
+	const TArray<FZoomiesClaim>& Now = Stage->GetClaims();
+	const auto Lacks = [](const TArray<FZoomiesClaim>& All, const FZoomiesClaim& One) { return !All.ContainsByPredicate([&One](const FZoomiesClaim& Other) { return IsSame(One, Other); }); };
+	TArray<FZoomiesClaim> Changed;
+	for (const FZoomiesClaim& One : Now) if (Lacks(Told, One)) Changed.Add(One);
+	for (const FZoomiesClaim& One : Told)
+	{
+		if (!Lacks(Now, One)) continue;
+		Changed.Add(One);
+		if (One.bGround) GivenBack.Add(One.Corners);
+	}
+	GivenBack.RemoveAll([&Now](const TArray<FVector2D>& Corners) { return Now.ContainsByPredicate([&Corners](const FZoomiesClaim& One) { return One.bGround && One.Corners == Corners; }); });
+	if (Changed.IsEmpty()) return;
 	SendClaims();
-	// Claims should come before any place. What stands already is made again without the claimed land.
-	LetGoOfAll();
+
+	TSet<FIntPoint> Hit;
+	const auto Look = [&Changed, &Hit](const FIntPoint& Tile) { if (Changed.ContainsByPredicate([&Tile](const FZoomiesClaim& One) { return Touches(One, Tile); })) Hit.Add(Tile); };
+	for (const auto& One : Tiles) Look(One.Key);
+	for (const auto& One : Asked) Look(One.Key);
+	for (const auto& One : Skyline) Look(One.Key);
+	if (FarAsked.X >= 0) Look(FarAsked);
+	for (const FIntPoint& Tile : Hit)
+	{
+		Versions.FindOrAdd(Tile)++;
+		Asked.Remove(Tile);
+		Coming.Remove(Tile);
+		Treeless.Remove(Tile);
+		if (FarAsked == Tile) FarAsked = FIntPoint(-1, -1);
+		TObjectPtr<AZoomiesSkyline> Far;
+		if (Skyline.RemoveAndCopyValue(Tile, Far) && Far) Far->Destroy();
+		TObjectPtr<AZoomiesTile> Was;
+		if (!Tiles.RemoveAndCopyValue(Tile, Was) || !Was) continue;
+		if (Ready.Contains(Tile) && !Replaced.Contains(Tile))
+		{
+			Replaced.Add(Tile, Was);
+			continue;
+		}
+		// Nobody has seen it yet.
+		Was->GiveUp();
+		Leaving.Add(Was);
+	}
+	if (Replaced.IsEmpty()) GivenBack.Reset();
+	if (!Tiles.IsEmpty() || !Replaced.IsEmpty()) UE_LOG(LogZoomiesWorld, Log, TEXT("Claimed land has changed: %d tiles stay as they are, %d stay until their new versions stand."), Tiles.Num(), Replaced.Num());
+	NextLook = 0.0;
+	OnBare.Broadcast();
+}
+
+TArray<TArray<FVector2D>> UZoomiesPlaces::GetBare() const
+{
+	TArray<TArray<FVector2D>> Bare;
+	for (const auto& One : Replaced)
+	{
+		const FBox2D Box(CornersOf(One.Key));
+		for (const TArray<FVector2D>& Corners : GivenBack)
+		{
+			TArray<FVector2D> Part = Within(Corners, Box);
+			if (Part.Num() > 2) Bare.Add(MoveTemp(Part));
+		}
+	}
+	return Bare;
 }
 
 void UZoomiesPlaces::SetWanted(bool bNow)
@@ -293,20 +392,40 @@ void UZoomiesPlaces::SetWanted(bool bNow)
 	if (!bNow) LetGoOfAll();
 }
 
+void UZoomiesPlaces::LetGoOf(const FIntPoint& Tile)
+{
+	if (Ready.Remove(Tile))
+	{
+		bSidesChanged = true;
+		OnTileGone.Broadcast(Tile);
+	}
+	bool bBare = false;
+	for (TMap<FIntPoint, TObjectPtr<AZoomiesTile>>* const Those : { &Tiles, &Replaced })
+	{
+		TObjectPtr<AZoomiesTile> Was;
+		if (!Those->RemoveAndCopyValue(Tile, Was)) continue;
+		bBare |= Those == &Replaced;
+		if (!Was) continue;
+		Was->GiveUp();
+		Leaving.Add(Was);
+	}
+	Asked.Remove(Tile);
+	Treeless.Remove(Tile);
+	if (!bBare) return;
+	if (Replaced.IsEmpty()) GivenBack.Reset();
+	OnBare.Broadcast();
+}
+
 void UZoomiesPlaces::LetGoOfAll()
 {
-	for (const auto& One : Tiles)
-	{
-		if (Ready.Remove(One.Key)) OnTileGone.Broadcast(One.Key);
-		if (!One.Value) continue;
-		One.Value->GiveUp();
-		Leaving.Add(One.Value);
-	}
+	TSet<FIntPoint> All;
+	for (const auto& One : Tiles) All.Add(One.Key);
+	for (const auto& One : Replaced) All.Add(One.Key);
+	for (const FIntPoint& Tile : All) LetGoOf(Tile);
 	for (const auto& One : Skyline) if (One.Value) One.Value->Destroy();
 	Skyline.Reset();
 	FarAsked = FIntPoint(-1, -1);
 	FarRound++;
-	Tiles.Reset();
 	Ready.Reset();
 	Asked.Reset();
 	Treeless.Reset();
@@ -321,7 +440,7 @@ void UZoomiesPlaces::Want(const FIntPoint& Tile)
 	Asked.Add(Tile, Now + 90.0);
 	Began.Add(Tile, FPlatformTime::Seconds());
 	Coming.Add(Tile);
-	const FTCHARToUTF8 Text(*FString::Printf(TEXT("{\"op\":\"tile\",\"x\":%d,\"y\":%d}"), Tile.X, Tile.Y));
+	const FTCHARToUTF8 Text(*FString::Printf(TEXT("{\"op\":\"tile\",\"id\":%d,\"x\":%d,\"y\":%d}"), Versions.FindRef(Tile), Tile.X, Tile.Y));
 	Inner->Host->Send(Text.Get());
 }
 
@@ -333,13 +452,13 @@ void UZoomiesPlaces::AskPhoto(const FIntPoint& Tile, AZoomiesTile& Of)
 	if (const APlayerController* const Player = GetWorld()->GetFirstPlayerController()) Player->GetPlayerViewPoint(Eye, Ignored);
 	const int32 Finer = Of.WantsPhoto(Eye);
 	if (!Finer) return;
-	const FTCHARToUTF8 Text(*FString::Printf(TEXT("{\"op\":\"photo\",\"x\":%d,\"y\":%d,\"zoom\":%d}"), Tile.X, Tile.Y, Finer));
+	const FTCHARToUTF8 Text(*FString::Printf(TEXT("{\"op\":\"photo\",\"id\":%d,\"x\":%d,\"y\":%d,\"zoom\":%d}"), Versions.FindRef(Tile), Tile.X, Tile.Y, Finer));
 	Inner->Host->Send(Text.Get());
 }
 
 void UZoomiesPlaces::AskTrees(const FIntPoint& Tile)
 {
-	const FTCHARToUTF8 Text(*FString::Printf(TEXT("{\"op\":\"trees\",\"x\":%d,\"y\":%d}"), Tile.X, Tile.Y));
+	const FTCHARToUTF8 Text(*FString::Printf(TEXT("{\"op\":\"trees\",\"id\":%d,\"x\":%d,\"y\":%d}"), Versions.FindRef(Tile), Tile.X, Tile.Y));
 	Inner->Host->Send(Text.Get());
 }
 
@@ -374,7 +493,7 @@ void UZoomiesPlaces::LookFar(double Lon, double Lat, bool bMayAsk)
 	FarAsked = Best;
 	if (Best.X < 0) return;
 	FarUntil = Now + 60.0;
-	const FTCHARToUTF8 Text(*FString::Printf(TEXT("{\"op\":\"skyline\",\"x\":%d,\"y\":%d}"), Best.X, Best.Y));
+	const FTCHARToUTF8 Text(*FString::Printf(TEXT("{\"op\":\"skyline\",\"id\":%d,\"x\":%d,\"y\":%d}"), Versions.FindRef(Best), Best.X, Best.Y));
 	Inner->Host->Send(Text.Get());
 }
 
@@ -422,6 +541,12 @@ void UZoomiesPlaces::LookAround()
 		}
 	}
 	if (bPrepared) Around(Prepared.X, Prepared.Y, 0.0);
+	// Those that leave out land that is no longer claimed, also where he would not ask for a new tile.
+	if (bNear || bPrepared) for (const auto& One : Replaced)
+	{
+		const double Away = One.Value ? FVector::Dist(One.Value->GetActorLocation(), Eye) / 100.0 : Leave;
+		if (Away < Leave && !Tiles.Contains(One.Key)) Order.Emplace(Away, One.Key);
+	}
 	Order.Sort([](const TPair<double, FIntPoint>& A, const TPair<double, FIntPoint>& B) { return A.Key < B.Key; });
 	// The builder keeps every detail of the tiles nearest to him only.
 	if (bNear || bPrepared)
@@ -445,25 +570,13 @@ void UZoomiesPlaces::LookAround()
 	// The tile below him comes first. Then every other gets its tall buildings, also those that are being made, or a city would lie flat until they stand.
 	if (!bLeaving) LookFar(Here.Lon, Here.Lat, bNear && (Order.IsEmpty() || !Coming.Contains(Order[0].Value)));
 
-	for (auto It = Tiles.CreateIterator(); It; ++It)
+	TArray<FIntPoint> Behind;
+	for (const TMap<FIntPoint, TObjectPtr<AZoomiesTile>>* const Those : { &Tiles, &Replaced }) for (const auto& One : *Those)
 	{
-		const FIntPoint Tile = It->Key;
-		if (Order.ContainsByPredicate([&Tile](const TPair<double, FIntPoint>& One) { return One.Value == Tile; })) continue;
-		if (It->Value && FVector::Dist(It->Value->GetActorLocation(), Eye) < Leave * 100.0) continue;
-		if (Ready.Remove(Tile))
-		{
-			bSidesChanged = true;
-			OnTileGone.Broadcast(Tile);
-		}
-		if (It->Value)
-		{
-			It->Value->GiveUp();
-			Leaving.Add(It->Value);
-		}
-		It.RemoveCurrent();
-		Asked.Remove(Tile);
-		Treeless.Remove(Tile);
+		if (Order.ContainsByPredicate([&One](const TPair<double, FIntPoint>& Other) { return Other.Value == One.Key; })) continue;
+		if (!One.Value || FVector::Dist(One.Value->GetActorLocation(), Eye) >= Leave * 100.0) Behind.AddUnique(One.Key);
 	}
+	for (const FIntPoint& Tile : Behind) LetGoOf(Tile);
 
 	for (const auto& One : Tiles)
 	{
@@ -479,7 +592,7 @@ void UZoomiesPlaces::LookAround()
 		One.Value->Look(Eye, Blocks, Keys);
 		const auto Send = [this, &One](const TCHAR* Op, const TCHAR* Name, const FString& List)
 		{
-			const FTCHARToUTF8 Text(*FString::Printf(TEXT("{\"op\":\"%s\",\"x\":%d,\"y\":%d,\"%s\":[%s]}"), Op, One.Key.X, One.Key.Y, Name, *List));
+			const FTCHARToUTF8 Text(*FString::Printf(TEXT("{\"op\":\"%s\",\"id\":%d,\"x\":%d,\"y\":%d,\"%s\":[%s]}"), Op, Versions.FindRef(One.Key), One.Key.X, One.Key.Y, Name, *List));
 			Inner->Host->Send(Text.Get());
 		};
 		if (!Blocks.IsEmpty()) Send(TEXT("middle"), TEXT("blocks"), FString::JoinBy(Blocks, TEXT(","), [](int32 Block) { return FString::FromInt(Block); }));
@@ -630,6 +743,8 @@ void UZoomiesPlaces::Tick(float Seconds)
 			if (Answer->bRetry) Measured = FVector2D(1000.0, 1000.0);
 			continue;
 		}
+		// It was asked for before the land there changed.
+		if (Answer->Version >= 0 && Answer->Op != TEXT("models") && Answer->Version != Versions.FindRef(Answer->Tile)) continue;
 		if (Answer->Op == TEXT("skyline"))
 		{
 			if (Answer->Tile != FarAsked) continue;
@@ -642,13 +757,13 @@ void UZoomiesPlaces::Tick(float Seconds)
 			}
 			Skyline.Add(Answer->Tile, nullptr);
 			if (Answer->Place->Far.empty()) continue;
-			HomeThreads::Do(EQueuedWorkPriority::Normal, [Weak = TWeakObjectPtr<UZoomiesPlaces>(this), From = Answer->Place.ToSharedRef(), Tile = Answer->Tile, Round = FarRound]
+			HomeThreads::Do(EQueuedWorkPriority::Normal, [Weak = TWeakObjectPtr<UZoomiesPlaces>(this), From = Answer->Place.ToSharedRef(), Tile = Answer->Tile, Round = FarRound, Version = Versions.FindRef(Answer->Tile)]
 			{
 				const TSharedRef<PlaceMeshes::FMade> Made = PlaceMeshes::Prepare({ &From->Far[0] }, false);
-				AsyncTask(ENamedThreads::GameThread, [Weak, From, Made, Tile, Round]
+				AsyncTask(ENamedThreads::GameThread, [Weak, From, Made, Tile, Round, Version]
 				{
 					UZoomiesPlaces* const Self = Weak.Get();
-					TObjectPtr<AZoomiesSkyline>* const Known = Self && Self->FarRound == Round ? Self->Skyline.Find(Tile) : nullptr;
+					TObjectPtr<AZoomiesSkyline>* const Known = Self && Self->FarRound == Round && Self->Versions.FindRef(Tile) == Version ? Self->Skyline.Find(Tile) : nullptr;
 					if (!Known || *Known) return;
 					const FZoomiesWork Doing(TEXT("homes: skyline"));
 					FActorSpawnParameters How;
@@ -723,7 +838,7 @@ void UZoomiesPlaces::Tick(float Seconds)
 		{
 			UE_LOG(LogZoomiesWorld, Log, TEXT("A tile came with %d buildings, %.1f s after it was asked for: map data %.1f, shapes %.1f, file %.1f."), static_cast<int32>(Answer->Place->BuildingCount),
 				FPlatformTime::Seconds() - Began.FindRef(Answer->Tile), Answer->Loading / 1000.0, Answer->Composing / 1000.0, Answer->Packing / 1000.0);
-			Tile->Open(Answer->Place.ToSharedRef());
+			Tile->Open(Answer->Place.ToSharedRef(), Replaced.Contains(Answer->Tile));
 			Tiles.Add(Answer->Tile, Tile);
 			// The photograph before the trees, which take longer: the tile does not show without it.
 			AskPhoto(Answer->Tile, *Tile);
@@ -752,6 +867,11 @@ void UZoomiesPlaces::Tick(float Seconds)
 		One.Value->Grow(Eye, Inner->Built);
 		One.Value->Work(Until, Inner->Built);
 	}
+	for (const auto& One : Replaced) if (One.Value)
+	{
+		One.Value->Grow(Eye, Inner->Built);
+		One.Value->Work(Until, Inner->Built);
+	}
 	if (!Leaving.IsEmpty() && (!Leaving[0] || Leaving[0]->Leave(FPlatformTime::Seconds() + .001)))
 	{
 		if (Leaving[0]) Leaving[0]->Destroy();
@@ -769,10 +889,30 @@ void UZoomiesPlaces::Tick(float Seconds)
 		Began.Remove(Tile);
 		OnTileReady.Broadcast(Tile, CornersOf(Tile));
 	}
+	TArray<FIntPoint> Renewed;
+	for (const auto& One : Replaced)
+	{
+		const TObjectPtr<AZoomiesTile>* const Next = Tiles.Find(One.Key);
+		if (Next && *Next && (!One.Value || (*Next)->CanReplace(*One.Value, Eye))) Renewed.Add(One.Key);
+	}
+	for (const FIntPoint& Tile : Renewed)
+	{
+		const TObjectPtr<AZoomiesTile> Was = Replaced.FindAndRemoveChecked(Tile);
+		Tiles[Tile]->Replace(Was);
+		if (Was) Leaving.Add(Was);
+		bSidesChanged = true;
+		UE_LOG(LogZoomiesWorld, Log, TEXT("A tile stands in its new version, %.1f s after it was asked for."), FPlatformTime::Seconds() - Began.FindRef(Tile));
+		Began.Remove(Tile);
+	}
+	if (!Renewed.IsEmpty())
+	{
+		if (Replaced.IsEmpty()) GivenBack.Reset();
+		OnBare.Broadcast();
+	}
 	if (bSidesChanged)
 	{
 		bSidesChanged = false;
-		for (const auto& One : Tiles)
+		for (const TMap<FIntPoint, TObjectPtr<AZoomiesTile>>* const Those : { &Tiles, &Replaced }) for (const auto& One : *Those)
 		{
 			if (!One.Value) continue;
 			TStaticArray<bool, 4> Open(InPlace, false);

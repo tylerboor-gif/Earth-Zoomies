@@ -29,6 +29,21 @@ test('claimed land is found by its corners, and only where it lies', () => {
   assert.equal(claimed({ x, y, wide, deep, ground: true }), undefined, 'its ground stays ours')
 })
 
+test('only tiles at a claim that has changed are touched', () => {
+  setClaims([])
+  const left = box(.1, .1, .4, .4, true), right = box(.6, .1, .97, .4, true), at = (i, j) => ({ x: x + i, y: y + j })
+  const first = setClaims([left, right])
+  assert.equal(first(at(0, 0)), true)
+  assert.equal(first(at(1, 0)), true, 'the ground bends beyond the border')
+  assert.equal(first(at(-1, 0)), false)
+  assert.equal(first(at(0, 1)), false)
+  assert.equal(setClaims([right, left].map(one => structuredClone(one)))(at(0, 0)), false, 'the same claims change nothing')
+  const second = setClaims([left])
+  assert.equal(second(at(1, 0)), true)
+  assert.equal(setClaims([{ ...left, edge: [[...left.corners[0], 300], [...left.corners[1], 301]] }])(at(0, 0)), true, 'another edge bends the ground another way')
+  assert.equal(setClaims([])(at(1, 0)), false)
+})
+
 test('a mesh loses what lies on claimed land, and nothing else', () => {
   setClaims([box(.4, .4, .6, .6, true)])
   const holds = claimed({ x, y, wide, deep, ground: true }), whole = square(400), left = without(whole, holds), hole = .2 * wide * .2 * deep

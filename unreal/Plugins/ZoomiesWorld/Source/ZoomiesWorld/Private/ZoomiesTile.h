@@ -15,6 +15,7 @@ class UStaticMesh;
 class UStaticMeshComponent;
 class UMaterialInstanceDynamic;
 class UTexture2D;
+class UZoomiesBreakEvents;
 
 /** What stands in many copies, by kind. Each list is empty until all of its kinds are built. */
 struct FZoomiesKinds
@@ -36,7 +37,12 @@ public:
 	AZoomiesTile();
 
 	/** Game thread. The place was read on another. */
-	void Open(TSharedRef<ZoomiesPlace::FPlace> InPlace);
+	/** bQuietly: an older version of it still stands, and the laser hits that one. */
+	void Open(TSharedRef<ZoomiesPlace::FPlace> InPlace, bool bQuietly = false);
+	/** Shows as much as the older version: with its trees, its cars and a photograph as sharp. */
+	bool CanReplace(const AZoomiesTile& Old, const FVector& Player) const;
+	/** Shows itself in place of the older version, which is out of sight then and may be taken down. */
+	void Replace(AZoomiesTile* Old);
 	/** More of the same tile: blocks with windows, or buildings in full. */
 	void Add(TSharedRef<ZoomiesPlace::FPlace> More);
 	/** The same tile after a laser scan, with only the blocks that have truer roofs now. The old ones stay until the new are ready. */
@@ -139,6 +145,8 @@ private:
 	void Choose(FBlock& Block);
 	void Forget(FBlock& Block);
 	void Report();
+	/** Whom to tell of homes and trees that come and go. Nobody while it is quiet. */
+	UZoomiesBreakEvents* Listeners() const;
 	/** Hands the photograph to everything of this tile that shows it. */
 	void Dress();
 	void TuneTo(std::shared_ptr<const std::vector<uint8_t>> Pixels, int32 Size);
@@ -179,6 +187,8 @@ private:
 	TStaticArray<bool, 4> Open_{ InPlace, false };
 	int32 Printed = 0, PhotoSize = 0, AskedPhoto = 0, Missed = 0, Left = 0, All = 0;
 	double Opened = 0.0, PhotoAgain = 0.0;
+	/** The same moment by the clock of the game. */
+	double Came = 0.0;
 	/** For the log: when its meshes were all there, its first photograph came, and was drawn. */
 	double Built = 0.0, PhotoCame = 0.0, PhotoDrawn = 0.0;
 	TMap<uint64, int32> ByKey;

@@ -3,15 +3,20 @@ import { ZOOM } from './load.js'
 // Pieces of the Earth that another part of the game builds by itself. Nothing of ours stands there, and where that part lays ground of
 // its own, ours is cut away too. See UZoomiesStage::Claim.
 let claims = []
+// How far a border reaches into the tiles beside it, in tiles: about 150 m, and edge.js bends the ground for 80. ZoomiesPlaces.cpp counts with the same number.
+const NEAR = .08
 
-/** list: { corners: [[lon, lat], ...], ground, edge } with edge: [[lon, lat, metres above the sea], ...] along the sides where its ground ends, if it tells. */
+/** list: { corners: [[lon, lat], ...], ground, edge } with edge: [[lon, lat, metres above the sea], ...] along the sides where its ground ends, if it tells.
+ * Answers with a question: does any claim that has come, gone or changed touch this tile? */
 export function setClaims(list) {
-  const across = 2 ** ZOOM
+  const across = 2 ** ZOOM, old = claims
   claims = list.filter(({ corners }) => corners?.length > 2).map(({ corners, ground, edge }) => {
     const inTiles = ([lon, lat]) => [(lon + 180) / 360 * across, (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * across], ring = corners.map(inTiles), xs = ring.map(([x]) => x), ys = ring.map(([, y]) => y)
     const line = ground && edge?.length > 1 ? edge.map(point => [...inTiles(point), point[2]]) : undefined
-    return { ring, edge: line, gentle: line && gentle(line, 40075017 / across * Math.cos(edge[0][1] * Math.PI / 180)), ground: Boolean(ground), box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] }
+    return { text: JSON.stringify([corners, Boolean(ground), edge ?? []]), ring, edge: line, gentle: line && gentle(line, 40075017 / across * Math.cos(edge[0][1] * Math.PI / 180)), ground: Boolean(ground), box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] }
   })
+  const lacks = (all, { text }) => !all.some(one => one.text === text), changed = [...old.filter(one => lacks(claims, one)), ...claims.filter(one => lacks(old, one))]
+  return ({ x, y }) => changed.some(({ box }) => box[0] - NEAR < x + 1 && box[2] + NEAR > x && box[1] - NEAR < y + 1 && box[3] + NEAR > y)
 }
 
 /** Whether a spot of this tile, in metres east and north of its middle, belongs to someone else. Nothing if none of it does. */

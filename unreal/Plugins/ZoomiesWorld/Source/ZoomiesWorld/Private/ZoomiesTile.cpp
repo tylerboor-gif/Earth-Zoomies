@@ -92,8 +92,9 @@ AZoomiesTile::AZoomiesTile()
 	CreateDefaultSubobject<UZoomiesBreakableComponent>(TEXT("Breakable"));
 }
 
-void AZoomiesTile::Open(TSharedRef<FPlace> InPlace)
+void AZoomiesTile::Open(TSharedRef<FPlace> InPlace, bool bQuietly)
 {
+	bReported = !bQuietly;
 	Place_ = InPlace;
 	Street = InPlace;
 	// The ground below shows the same place, until this one is finished.
@@ -109,6 +110,7 @@ void AZoomiesTile::Open(TSharedRef<FPlace> InPlace)
 	}
 	Place();
 	Opened = FPlatformTime::Seconds();
+	Came = GetWorld()->GetTimeSeconds();
 	// Poles and wires may come when it stands already.
 	Left = static_cast<int32>(InPlace->Land.size() + InPlace->Far.size() + InPlace->Roads.size() + InPlace->Water.size());
 	All = Left;
@@ -123,11 +125,46 @@ void AZoomiesTile::Open(TSharedRef<FPlace> InPlace)
 
 void AZoomiesTile::Report()
 {
-	UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this);
+	UZoomiesBreakEvents* const Events = Listeners();
 	if (!Events) return;
-	TArray<uint64> Keys;
+	TArray<uint64> Keys, Standing;
 	ByKey.GenerateKeyArray(Keys);
+	Trees.GenerateKeyArray(Standing);
+	Keys.Append(Standing);
+	Parked.GenerateKeyArray(Standing);
+	Keys.Append(Standing);
 	Events->TargetsLoaded(this, Keys);
+}
+
+UZoomiesBreakEvents* AZoomiesTile::Listeners() const
+{
+	return bReported ? UZoomiesBreakEvents::Get(this) : nullptr;
+}
+
+bool AZoomiesTile::CanReplace(const AZoomiesTile& Old, const FVector& Player) const
+{
+	if (!Stands(Player)) return false;
+	// Something may never come, such as the trees. By the clock of the game: when frames are slow, all of it takes longer.
+	if (GetWorld()->GetTimeSeconds() - Came > 90.0) return true;
+	if (PhotoSize < Old.PhotoSize || Street || Seeds || (Groves.IsEmpty() && !Old.Groves.IsEmpty()) || !Waiting.IsEmpty()) return false;
+	for (const TPair<int32, FNear>& One : Near) if (One.Value.bComing) return false;
+	return true;
+}
+
+void AZoomiesTile::Replace(AZoomiesTile* Old)
+{
+	if (Old)
+	{
+		Old->GiveUp();
+		// First, since both know their homes and trees by the same numbers.
+		Old->Unreport();
+		Old->SetActorHiddenInGame(true);
+		Old->SetActorEnableCollision(false);
+	}
+	SetActorHiddenInGame(false);
+	if (bReported) return;
+	bReported = true;
+	Report();
 }
 
 void AZoomiesTile::Unreport()
@@ -232,7 +269,7 @@ void AZoomiesTile::Improve(TSharedRef<FPlace> Better)
 		Meshes.Add(&Mesh);
 	}
 	if (Meshes.IsEmpty()) return;
-	UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this);
+	UZoomiesBreakEvents* const Events = Listeners();
 	if (Events) Events->TargetsUnloaded(Changed);
 	Place_ = Better;
 	bThin = false;
@@ -657,7 +694,7 @@ void AZoomiesTile::ParkNext(const FZoomiesKinds& Kinds)
 
 void AZoomiesTile::Swap()
 {
-	UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this);
+	UZoomiesBreakEvents* const Events = Listeners();
 	TArray<uint64> Keys;
 	Parked.GenerateKeyArray(Keys);
 	if (Events && !Keys.IsEmpty()) Events->TargetsUnloaded(Keys);
@@ -732,7 +769,7 @@ void AZoomiesTile::PlantNext(const TArray<UStaticMesh*>& TreeKinds)
 	}
 	if (NextKind < TreeKindCount) return;
 
-	UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this);
+	UZoomiesBreakEvents* const Events = Listeners();
 	TArray<uint64> Keys;
 	Trees.GenerateKeyArray(Keys);
 	if (Events && !Keys.IsEmpty()) Events->TargetsUnloaded(Keys);
