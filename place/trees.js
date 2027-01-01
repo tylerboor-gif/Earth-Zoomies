@@ -49,6 +49,10 @@ function widths(sharp, wide) {
   }
 }
 
+/** The share of leaves in the coarse photograph that makes a wood around homes. */
+const THICK = .6
+/** How wide a crown in a yard really is against what the coarse photograph shows, where its shade and the dark lawn beside it count too: measured where both are known. */
+const NARROWER = .72
 const ROUND = [KIND.birch, KIND.linden, KIND.maple, KIND.locust, KIND.oak]
 /** A tree as tall as it is known to be and as wide as the photograph shows it: of a kind that grows so, or else a little taller or lower. */
 export function fitted(kind, tall, width, seed) {
@@ -210,12 +214,14 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
       steep: Math.min(STEEP, Math.hypot(heightAt(s + step, t) - height, heightAt(s, t + step) - height) / 30) }
   }
 
-  const known = { cells }, inWood = (s, t) => closed?.[Math.floor(t * GRID) * GRID + Math.floor(s * GRID)] > CLOSED
-  let crowns, wooded
+  // In the coarse photograph lawns in the shade look like leaves too.
+  let crowns, wooded, thick = () => false
+  const known = { cells }, inWood = (s, t) => closed ? closed[Math.floor(t * GRID) * GRID + Math.floor(s * GRID)] > CLOSED : thick(s, t)
   if (photographed) {
     const { size, pixels } = sheet, data = new Uint8ClampedArray(pixels.length)
     for (let i = 0; i < data.length; i += 4) data[i] = pixels[i + 2], data[i + 1] = pixels[i + 1], data[i + 2] = pixels[i], data[i + 3] = 255
     const found = findCrowns(data, size, wide / size)
+    thick = (s, t) => found.shareAt(s * size, t * size, 15) > THICK
     // Away from homes the smallest ones are weeds and the shady edges of crops.
     const around = new Set(footprints.map(([[px, py]]) => `${px >> 5}/${py >> 5}`)), lived = (s, t) => [-1, 0, 1].some(i => [-1, 0, 1].some(j => around.has(`${(s * MASK >> 5) + i}/${(t * MASK >> 5) + j}`)))
     // Leaves without a single crown are a closed wood. Around a home they are so only where the sharp
@@ -228,9 +234,9 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
       wooded = (s, t) => full.has(`${Math.floor(s / step)}/${Math.floor(t / step)}`)
     }
     // The sharp photograph comes later, and knows every young tree.
-    crowns = sharp?.length ? Array.from({ length: sharp.length / 5 }, (_, i) => { const [s, t, radius, light, warm] = sharp.subarray(i * 5, i * 5 + 5); return { s, t, ...inPlace(s, t), radius, light, warm } }).filter(({ s, t, radius }) => radius > 2 || lived(s, t)) : found.crowns.map(({ x: px, y: py, radius, light, warm }) => ({ ...inPlace(px / size, py / size), radius, light, warm }))
+    crowns = sharp?.length ? Array.from({ length: sharp.length / 5 }, (_, i) => { const [s, t, radius, light, warm] = sharp.subarray(i * 5, i * 5 + 5); return { s, t, ...inPlace(s, t), radius, light, warm } }).filter(({ s, t, radius }) => radius > 2 || lived(s, t)) : found.crowns.map(({ x: px, y: py, radius, light, warm }) => ({ ...inPlace(px / size, py / size), radius: yard(px / size, py / size) && !thick(px / size, py / size) ? radius * NARROWER : radius, light, warm }))
     const [low, high] = [inPlace(0, 0), inPlace(1, 1)]
-    Object.assign(known, { photoBox: [low.u, low.v, high.u, high.v], leavesAt: (u, v) => { const [s, t] = inTile(u, v), leaves = found.leavesAt(s * size, t * size); return leaves > .4 && wooded && (!wooded(s, t) || yard(s, t) && !inWood(s, t)) ? .4 : leaves }, colourAt: (u, v) => found.colourAt(...inTile(u, v).map(at => at * size)) })
+    Object.assign(known, { photoBox: [low.u, low.v, high.u, high.v], leavesAt: (u, v) => { const [s, t] = inTile(u, v), leaves = found.leavesAt(s * size, t * size); return leaves > .4 && (wooded && !wooded(s, t) || yard(s, t) && !inWood(s, t)) ? .4 : leaves }, colourAt: (u, v) => found.colourAt(...inTile(u, v).map(at => at * size)) })
   }
   const rows = []
   if (!photographed) for (let i = 0, layer = layers.transportation; i < (layer?.length ?? 0); i++) {
