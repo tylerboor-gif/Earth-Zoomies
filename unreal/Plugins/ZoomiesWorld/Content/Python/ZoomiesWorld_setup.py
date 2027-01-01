@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 25
+VERSION = 26
 HOME = "/ZoomiesWorld/Materials"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -788,6 +788,11 @@ float3 Pool = float3(0.075f, 0.36f, 0.42f) * (1.0f + 0.55f * pow(saturate(1.0f -
 float3 Deep2 = lerp(float3(0.020f, 0.034f, 0.030f), float3(0.006f, 0.022f, 0.036f), Strength);
 // Over pale sand the photograph shows the sea green and blue. That goes out from the shore and fades, or the shallows would end in a hard line.
 float3 Under = Texture2DSample(Air, AirSampler, float2(UV.x * 100.0f / Wide + 0.5f, 0.5f - UV.y * 100.0f / Deep)).rgb;
+// A pond or a river is as green or brown as its photograph, seen soft, and darker, since half of its light there is the sky.
+float3 Still = Texture2DSampleLevel(Air, AirSampler, float2(UV.x * 100.0f / Wide + 0.5f, 0.5f - UV.y * 100.0f / Deep), 5.0f).rgb;
+Still.r = min(Still.r, Still.g * 1.06f);
+Still.b = min(Still.b, Still.g);
+Deep2 = lerp(Deep2, Still * min(0.55f, 0.085f / max(dot(Still, float3(0.3f, 0.59f, 0.11f)), 0.001f)), HasPhoto * step(Strength, 0.9f));
 float Shoal = smoothstep(0.0f, 0.75f, Tint.b) * smoothstep(0.03f, 0.12f, min(Under.g, Under.b) - Under.r) * HasPhoto;
 // The map's sea often reaches a little up the beach.
 Shoal = max(Shoal, smoothstep(0.55f, 0.85f, Tint.b) * step(0.9f, Strength) * smoothstep(0.08f, 0.20f, Under.g) * HasPhoto);

@@ -666,7 +666,7 @@ function classify(whole, street, places, lat, lon, surveys) {
       corners.set(key, index)
     }
   })
-  const style = styleAt(lat, lon)
+  const style = styleAt(lat, lon), american = ['america', 'south', 'southwest'].includes(style)
   const towers = new Cells(200)
   let count = 0
   for (const building of whole) {
@@ -704,6 +704,9 @@ function classify(whole, street, places, lat, lon, surveys) {
     let tall = 0
     for (const other of towers.around(x, y, 350)) if (other !== building && Math.hypot(other.centre[0] - x, other.centre[1] - y) < 350) tall++
     building.core = tall >= 6
+    // Many blocks of flats are on no map but as a shape. What tells them from barns and shops is the homes around them.
+    let homes = 0
+    if (building.area > 430 && building.area < 2600) for (const other of near.around(x, y, 300)) if (other.area > 90 && other.area < 430 && Math.hypot(other.centre[0] - x, other.centre[1] - y) < 300) homes++
     // A measured height beats every guess. A steep roof is not another storey, though.
     const survey = building.hasParts || building.rings.length > 1 ? undefined : surveys?.[building.key]
     if (survey) {
@@ -712,8 +715,12 @@ function classify(whole, street, places, lat, lon, surveys) {
       building.floors = undefined
     }
     building.kind = identify({ ...building, ...(survey ? { height: Math.min(survey.ridge, survey.eave + 2) } : {}), long, wide, place: placeIn(building) },
-      { land: landAt(building.x, building.y), neighbours: city ? Math.max(7, areas.length) : areas.length, typical: areas[areas.length >> 1] ?? 0, touching: building.touching, bigger, core: building.core })
+      { land: landAt(building.x, building.y), neighbours: city ? Math.max(7, areas.length) : areas.length, typical: areas[areas.length >> 1] ?? 0, touching: building.touching, bigger, core: building.core, suburb: american && homes >= 20 && areas.filter(area => area > 430).length > 1 })
     building.style = style
+    // Flats in an American suburb stand on their own among lawns, under shingles like the houses. In the old towns they have flat roofs.
+    building.garden = building.kind === 'apartments' && american && !building.core && !building.touching && wide < 34 && areas.length < 40 && (building.height ?? 0) < 15
+    // Maps of roofs often know no heights, or that of a porch.
+    if (building.garden) building.height = Math.max(building.height ?? (building.seed < .45 ? 8.4 : 11.3), 6.4)
     // Most of the smaller pyramids have no height on the map. Their sides usually rise at about 50 degrees.
     if (isPyramid(building)) building.height ??= wide * .6
     building.height ??= building.floors ? building.floors * 3.1 + 1 : usualHeight(building.kind, building.area, building.seed)
