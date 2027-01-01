@@ -117,9 +117,9 @@ else
 	float3 Aged = float3(0.0f, 0.0f, 0.0f);
 	float2 Over = Below / float2(Wide, Deep) + 0.5f, Reach = float2(400.0f / Wide, 0.0f);
 	for (int Along2 = -2; Along2 < 3; Along2++) Aged += Texture2DSampleGrad(Air, AirSampler, Over + Onward * float(Along2), Reach.xy, Reach.yx).rgb * 0.2f;
-	float Old = lerp(1.0f, clamp(pow(max(dot(Aged, float3(0.3f, 0.59f, 0.11f)), 0.0f), 0.4545f) / 0.60f, 0.84f, 1.25f), HasPhoto);
+	float Old = lerp(1.0f, clamp(pow(max(dot(Aged, float3(0.3f, 0.59f, 0.11f)), 0.00001f), 0.68f) / 0.465f, 0.80f, 1.50f), HasPhoto);
 	float3 Paler = min(pow(max(dot(Aged, float3(0.3f, 0.59f, 0.11f)), 0.0f), 0.4545f), 0.82f) * float3(0.92f, 0.88f, 0.80f);
-	float Lot = HasPhoto * smoothstep(0.46f, 0.55f, Paler.g) * 0.95f;
+	float Lot = HasPhoto * smoothstep(0.32f, 0.42f, Paler.g) * 0.95f;
 	if (Sharp > 0.0f)
 	{
 		float2 Fit = float2(0.5f, -0.5f);
@@ -215,7 +215,7 @@ else
 			{
 				// A line thinner than a pixel leaves its share, so streets keep their lines from high up.
 				float Thin = min(1.0f, 0.14f / Wide2.x);
-				if (Middle < 90.0f && Half > (American && !City ? 3.9f : 2.7f))
+				if (Middle < 90.0f && Half > (American && !City ? 4.3f : 2.7f))
 				{
 					float Off = abs(P.x - Middle);
 					if (American) Yellow = lerp(Z.In(abs(Off - 0.13f) - 0.055f, Wide2.x), Z.In(Off - 0.19f, Wide2.x) * 0.6f, smoothstep(0.08f, 0.2f, Wide2.x)) * ClearOf * min(1.0f, 0.4f / Wide2.x);

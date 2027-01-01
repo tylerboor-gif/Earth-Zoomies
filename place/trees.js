@@ -1,5 +1,6 @@
 // Where the trees of a street tile stand, and their models. The rules are those of the browser game (src/plants); only
 // what it draws on canvases there is worked out from shapes here.
+import { GRID, CLOSED } from './crowns.js'
 import { VectorTile } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
 import { unzlibSync } from 'fflate'
@@ -29,6 +30,37 @@ export async function desertAt(lat, lon) {
   const cells = await floras(), x = lon * 10 - .5, y = lat * 10 - .5, i = Math.floor(x), j = Math.floor(y), of = (i, j) => floraAt(cells, (j + .5) / 10, (i + .5) / 10).cover[3]
   const row = j => of(i, j) * (1 - x + i) + of(i + 1, j) * (x - i)
   return row(j) * (1 - y + j) + row(j + 1) * (y - j)
+}
+
+/** How wide the crown is that the sharp photograph shows at a spot, in metres. sharp: see crowns.js. */
+function widths(sharp, wide) {
+  const cells = new Map(), side = 8 / wide, key = (i, j) => i * 4096 + j
+  for (let i = 0; i < sharp.length; i += 5) {
+    const at = key(Math.floor(sharp[i] / side), Math.floor(sharp[i + 1] / side))
+    cells.has(at) ? cells.get(at).push(i) : cells.set(at, [i])
+  }
+  return (s, t) => {
+    let best, least = 3
+    for (let i = Math.floor(s / side) - 1; i <= Math.floor(s / side) + 1; i++) for (let j = Math.floor(t / side) - 1; j <= Math.floor(t / side) + 1; j++) for (const k of cells.get(key(i, j)) ?? []) {
+      const away = Math.hypot(sharp[k] - s, sharp[k + 1] - t) * wide
+      if (away < least) least = away, best = sharp[k + 2] * 2
+    }
+    return best
+  }
+}
+
+const ROUND = [KIND.birch, KIND.linden, KIND.maple, KIND.locust, KIND.oak]
+/** A tree as tall as it is known to be and as wide as the photograph shows it: of a kind that grows so, or else a little taller or lower. */
+export function fitted(kind, tall, width, seed) {
+  if (!width) return { kind: grownKind(kind, tall), tall }
+  const off = one => Math.abs(Math.log(tall * SPECIES[one].spread / width))
+  // Among those that fit about as well, its own kind or chance decides, or a street would be one kind.
+  if (ROUND.includes(kind) && off(kind) > .22) {
+    const least = Math.min(...ROUND.map(off)), close = ROUND.filter(one => off(one) < least + .18)
+    kind = close[Math.floor(seed * close.length) % close.length]
+  }
+  const usual = width / SPECIES[kind].spread
+  return { kind, tall: clamp(tall, usual * .85, usual * 1.2) }
 }
 
 /** Ground cover of a tile as masks from 0 to 255, north-west corner first. */
@@ -128,10 +160,10 @@ function scanned(grid, lat, lon) {
 
 /**
  * The trees of a tile. rings: footprints as numbers from 0 to 1 across the tile, each led by how many points follow.
- * shrubs and cars: as composeTile() gives them. sharp: crowns out of the sharp photograph, five numbers each, see archive() in photo.js.
+ * shrubs and cars: as composeTile() gives them. sharp: crowns out of the sharp photograph, five numbers each, see archive() in photo.js. closed: where its leaves close, see crowns.js.
  * sheet: its photograph, or the satellite's colours if photographed is false. ground: heights on a grid as in builder.js.
  */
-export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid, shrubs = [], cars = [], poles = [], lanes, sharp }, sheet, photographed) {
+export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid, shrubs = [], cars = [], poles = [], lanes, sharp, closed }, sheet, photographed) {
   const lat = latOf(y + .5), lon = (x + .5) / 2 ** ZOOM * 360 - 180, metres = degreeMetres(lat), deep = (latOf(y) - latOf(y + 1)) * metres.north
   const layers = streets?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(streets))).layers : {}
   const limit = new Promise(resolve => setTimeout(resolve, 6000, []))
@@ -178,7 +210,7 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
       steep: Math.min(STEEP, Math.hypot(heightAt(s + step, t) - height, heightAt(s, t + step) - height) / 30) }
   }
 
-  const known = { cells }
+  const known = { cells }, inWood = (s, t) => closed?.[Math.floor(t * GRID) * GRID + Math.floor(s * GRID)] > CLOSED
   let crowns, wooded
   if (photographed) {
     const { size, pixels } = sheet, data = new Uint8ClampedArray(pixels.length)
@@ -186,6 +218,10 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
     const found = findCrowns(data, size, wide / size)
     // Away from homes the smallest ones are weeds and the shady edges of crops.
     const around = new Set(footprints.map(([[px, py]]) => `${px >> 5}/${py >> 5}`)), lived = (s, t) => [-1, 0, 1].some(i => [-1, 0, 1].some(j => around.has(`${(s * MASK >> 5) + i}/${(t * MASK >> 5) + j}`)))
+    // Leaves without a single crown are a closed wood. Around a home they are so only where the sharp
+    // photograph is full of leaves too. Else they are shade, hedges or dark lawn.
+    const YARD = 24 / wide, yards = new Set(footprints.flatMap(ring => ring.map(([px, py]) => `${Math.floor(px / MASK / YARD)}/${Math.floor(py / MASK / YARD)}`)))
+    const yard = (s, t) => [-1, 0, 1].some(i => [-1, 0, 1].some(j => yards.has(`${Math.floor(s / YARD) + i}/${Math.floor(t / YARD) + j}`)))
     // What was a wood in the coarse picture may be last year's corn.
     if (sharp?.length) {
       const step = 24 / wide, full = new Set(Array.from({ length: sharp.length / 5 }, (_, i) => `${Math.floor(sharp[i * 5] / step)}/${Math.floor(sharp[i * 5 + 1] / step)}`))
@@ -194,7 +230,7 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
     // The sharp photograph comes later, and knows every young tree.
     crowns = sharp?.length ? Array.from({ length: sharp.length / 5 }, (_, i) => { const [s, t, radius, light, warm] = sharp.subarray(i * 5, i * 5 + 5); return { s, t, ...inPlace(s, t), radius, light, warm } }).filter(({ s, t, radius }) => radius > 2 || lived(s, t)) : found.crowns.map(({ x: px, y: py, radius, light, warm }) => ({ ...inPlace(px / size, py / size), radius, light, warm }))
     const [low, high] = [inPlace(0, 0), inPlace(1, 1)]
-    Object.assign(known, { photoBox: [low.u, low.v, high.u, high.v], leavesAt: (u, v) => { const [s, t] = inTile(u, v), leaves = found.leavesAt(s * size, t * size); return leaves > .4 && wooded && !wooded(s, t) ? .4 : leaves }, colourAt: (u, v) => found.colourAt(...inTile(u, v).map(at => at * size)) })
+    Object.assign(known, { photoBox: [low.u, low.v, high.u, high.v], leavesAt: (u, v) => { const [s, t] = inTile(u, v), leaves = found.leavesAt(s * size, t * size); return leaves > .4 && wooded && (!wooded(s, t) || yard(s, t) && !inWood(s, t)) ? .4 : leaves }, colourAt: (u, v) => found.colourAt(...inTile(u, v).map(at => at * size)) })
   }
   const rows = []
   if (!photographed) for (let i = 0, layer = layers.transportation; i < (layer?.length ?? 0); i++) {
@@ -210,14 +246,15 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
     .filter(({ u, v }) => !outside(...inTile(u, v)))
   const { trees: planted } = plantTrees(place, sample, MOST, { ...known, sites })
 
-  const scan = scanned(grid, lat, lon), list = []
+  const scan = scanned(grid, lat, lon), list = [], widthAt = sharp?.length ? widths(sharp, wide) : undefined
   for (let i = 0; i < planted.length; i += 4) {
     const [s, t] = inTile(planted[i] / 65535, planted[i + 1] / 65535), last = planted[i + 3], tone = planted[i + 2] >> 10
     if (outside(s, t)) continue
     const east = (s - .5) * wide, north = (.5 - t) * deep, kind = kindOf(last), guess = heightOf(planted[i + 2]), measured = scan && !SPECIES[kind].low ? scan.measure(east, north, guess) : guess
     // The scan may be older than the tree. A crown that the sharp photograph shows has the height that belongs to it, or nearly.
     const tall = sharp?.length ? Math.max(measured, guess * .8) : measured
-    list.push([east, north, heightAt(s, t), tall, grownKind(kind, tall), seedOf(last), (tone & 7) / 7, (tone >> 3) / 7])
+    const fit = widthAt && !SPECIES[kind].low && !inWood(s, t) ? fitted(kind, tall, widthAt(s, t), seedOf(last)) : { kind: grownKind(kind, tall), tall }
+    list.push([east, north, heightAt(s, t), fit.tall, fit.kind, seedOf(last), (tone & 7) / 7, (tone >> 3) / 7])
   }
   if (scan) {
     // Trees that hide in closed woods take after a neighbour.
