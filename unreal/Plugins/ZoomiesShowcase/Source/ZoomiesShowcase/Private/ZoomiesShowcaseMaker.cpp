@@ -192,7 +192,10 @@ FString UZoomiesShowcaseMaker::MakeModels(const FString& File, const FString& Fo
 			Mesh->GetOriginalSectionInfoMap().CopyFrom(Mesh->GetSectionInfoMap());
 		}
 		Mesh->CreateMeshDescription(0, MoveTemp(Forms[I]));
-		Mesh->CommitMeshDescription(0);
+		// The same model gets the same key, and with it what was worked out for it the last time.
+		UStaticMesh::FCommitMeshDescriptionParams How;
+		How.bUseHashAsGuid = true;
+		Mesh->CommitMeshDescription(0, How);
 		Mesh->CreateBodySetup();
 		Mesh->GetBodySetup()->CollisionTraceFlag = (Model.Flags & FShowcaseModel::Solid) ? CTF_UseComplexAsSimple : CTF_UseSimpleAsComplex;
 		if (Model.Flags & FShowcaseModel::Trunk) Trunk(Model, *Mesh->GetBodySetup());

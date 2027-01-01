@@ -39,6 +39,8 @@ Large streets and open country:
 
 **To look at it:** `see.py` draws the finished files with Blender in half a minute; `versus.py` puts a real slanted photo above our scene from the same camera.
 
+**To check it:** `seams.py <Content/Place> <map.jpg>` lays all finished pieces side by side, compares heights, surfaces and colours along every shared edge (neighbours agree to 1 cm) and draws one map. `lookout.py` and `border.py` print camera lines for the robot player: clear of trees and walls on a lawn or a street, or along the streets that cross an edge.
+
 The builders: `rules.py` (what a house of this size and time has), `build_house.py` and `facade.py` (walls, windows, doors, roofs, gutters), `trees.py` (trees that grow), `props.py` (fences, mailboxes, lamps), `cars.py` (the game's own cars), `grass.py`. `preview.py` draws a model with Blender, `v_*.py` draw results on the photo.
 
 **Slanted photos.** Kentucky also has them, most states don't. `synth.py` and `net.py` learn to find windows and doors in them. They serve as the truth to check the rules against; the rules alone make the neighbourhood that is shipped.
