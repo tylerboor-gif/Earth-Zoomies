@@ -87,7 +87,7 @@ def one(ij):
     S=T.difference(shapely.union_all([cl(_S['Ro']),cl(_S['Ci'])])); lay(m,'soil','foundation',S,_S['soil'],4.,1.6,c=[1,1,1,1.],fine=_S['fine'])
     for q in polys(cl(C),.05): 
         lay(m,'concrete','foundation',q,F['zc'],4.,1.2,uv=cuv,c=lambda v:np.c_[np.tile([.95,.94,.90],(len(v),1)),np.clip(at(F['dR'],v)/25.,0,.98)])
-    skirt(m,'concrete','foundation',cl(C),F['zc'],.16,[.9,.89,.85,1.])
+    skirt(m,'concrete','foundation',cl(C),F['zc'],.5,[.9,.89,.85,1.])
     for q in polys(cl(W_),.05):
         c=q.representative_point(); z=at(np.nan_to_num(F['level'],nan=0),np.array([[c.x,c.y]]))[0]; k=_S['lev'](q)
         v,t=tri(q,30.,4.); a=c2(v[t[:,1]]-v[t[:,0]],v[t[:,2]]-v[t[:,0]]); t=np.where((a<0)[:,None],t[:,::-1],t); m.add('water' if k[1]>150 else 'pool','glass',np.c_[v,np.full(len(v),k[0])],[0,0,1.],v,[1,1,1,1.],t)
@@ -104,11 +104,17 @@ def one(ij):
                 if nn[:2]@o<0: q=q[::-1]
                 m.quad('soil','foundation',q,[1,1,1,1.])
     return ij,m
+def _near(a):
+    """a small slab is real beside a house; alone on a lawn it is something else that looked grey"""
+    if 'hm' not in _S: _S['hm']=cv2.dilate((F['hm']!=0).astype(np.uint8),np.ones((11,11)))
+    return at(_S['hm'],shapely.get_coordinates(a)).max()>0
 def prepare():
-    q=pickle.load(open(O+'plan.pkl','rb')); R,C=q['R'].simplify(.03),q['C'].simplify(.05); C=unary_union([Polygon(a.exterior,[h for h in a.interiors if Polygon(h).area>.5]) for a in polys(C,1.5)]); W=areas(F['water'],2.2,.4).difference(R.buffer(.6)).difference(C.buffer(.05))
+    q=pickle.load(open(O+'plan.pkl','rb')); R,C=q['R'].simplify(.03),q['C'].simplify(.05); C=unary_union([Polygon(a.exterior,[h for h in a.interiors if Polygon(h).area>2.5]) for a in polys(C,1.5) if a.area>8 or _near(a)]); W=areas(F['water'],2.2,.4).difference(R.buffer(.6)).difference(C.buffer(.05))
     Ro=R.buffer(.12); C=C.difference(R.buffer(.13)).buffer(-.05,join_style='mitre').buffer(.05,join_style='mitre').simplify(.04); _S.update(R=R,Ri=R.buffer(-.5),Ro=Ro,C=C,Ci=C.buffer(-.1),W=W.buffer(.35))
     M=pickle.load(open(O+'marks.pkl','rb')); e=np.c_[np.cos(M[:,4]),np.sin(M[:,4])]; o=np.c_[-e[:,1],e[:,0]]; _S['M']=[Polygon([p[:2]+d*p[2]*a+n*p[3]*b for a,b in ((-1,-1),(1,-1),(1,1),(-1,1))]) for p,d,n in zip(M,e,o)]; _S['MT']=shapely.STRtree(_S['M']); _S['Mc']=np.where(M[:,5]==2,.66,.8)
     lv=F['level']; wd=cv2.distanceTransform(F['water'].astype(np.uint8),cv2.DIST_L2,5)*r; bl=cv2.dilate(np.nan_to_num(lv,nan=-1e4),np.ones((7,7))); s=np.where(bl>-1e3,np.where(wd>0,np.minimum(F['soil'],bl-.1-1.6*np.clip(wd/5,0,1)),F['soil']),F['soil']); _S['soil']=cv2.GaussianBlur(s.astype(np.float32),(0,0),.8); _S['soil'][wd<=0]=F['soil'][wd<=0]
+    # open lawn without the small waves of the laser scan, which a low sun draws as rows of ripples
+    far=np.minimum(np.minimum(F['dR'],F['dC'])-.4,(cv2.distanceTransform((~F['water']).astype(np.uint8),cv2.DIST_L2,5)*r-1.)); w=np.clip(far/1.6,0,1).astype(np.float32); _S['soil']+=(cv2.GaussianBlur(_S['soil'],(0,0),4.)-_S['soil'])*w
     # how large a triangle may be: two centimetres off the true ground at most, a third of a square metre along the shore, so that low sun draws no edges on a bank
     q=cv2.GaussianBlur(_S['soil'].astype(np.float32),(0,0),2.4); d2=lambda y,x:abs(np.roll(q,(y,x),(0,1))-2*q+np.roll(q,(-y,-x),(0,1)))/((y*y+x*x)*r*r); bend=cv2.dilate(np.max([d2(0,2),d2(2,0),d2(2,2),d2(2,-2)],0),np.ones((5,5)))
     slope=np.hypot(cv2.Sobel(q,cv2.CV_32F,1,0,ksize=3),cv2.Sobel(q,cv2.CV_32F,0,1,ksize=3))/8/r; shore=cv2.distanceTransform((~F['water']).astype(np.uint8),cv2.DIST_L2,5)*r; fine=np.clip(.43*8*.02/np.maximum(bend,1e-3),.3,4.); fine=np.where(slope>.22,np.minimum(fine,.8),fine); _S['fine']=np.where((shore<3.5)&(wd<1.5),np.minimum(fine,.3),fine).astype(np.float32); print('fine ground',[round(float(x),2) for x in np.percentile(_S['fine'],[1,5,25,50])])

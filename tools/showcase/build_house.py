@@ -253,7 +253,7 @@ def build(h,spec,seed=0):
     """h: Home-like with blocks and base (z of the ground there); spec: panels with mat and openings, style"""
     rng=np.random.default_rng(seed); m=Mesh(); st=spec['style']
     for w in spec['panels']:
-        fr=Frame(w); ops=w['openings']; wall_surface(m,fr,w['poly'],ops,w['mat'],h.base,st)
+        fr=Frame(w); ops=w['openings']; wall_surface(m,fr,w['poly'],ops,w['mat'],w.get('level',h.base),st)
         for o in ops:
             lowm=w['mat'].get('low') if (w['mat'].get('low') is not None and st.get('split') and (o['r'][1]+o['r'][3])/2<st['split']) else w['mat']
             o['brick']=lowm['kind']!='siding'; s2=dict(st,wallc=lowm['color'],sill=np.asarray(lowm['color'])*.95)
