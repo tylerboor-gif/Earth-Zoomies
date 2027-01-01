@@ -508,7 +508,8 @@ void AZoomiesGlobe::SetHurry(bool bHurry)
 	if (!Ground) return;
 	Ground->Allowed = bHurry ? 5.0 : 2.0;
 	Ground->Share = bHurry ? 0.35 : 0.0;
-	// Each finer step has to wait for the one before it, thirteen times. With few others on their way, each wait is short.
+	// Until the near land is sharp: straight to its fine tiles, where Cesium would first finish every coarser step around
+	// them, and few at once, because new tiles stand in line behind all that are on their way already.
 	Ground->MaximumSimultaneousTileLoads = Preview && !bNearSharp ? 10 : 40;
 	Ground->LoadingDescendantLimit = Preview && !bNearSharp ? 10000 : 20;
 }
