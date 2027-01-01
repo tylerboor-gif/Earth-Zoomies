@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Misc/QueuedThreadPool.h"
 #include "Misc/IQueuedWork.h"
 
 /**
