@@ -12,12 +12,12 @@ class ZOOMIESSHOWCASE_API UZoomiesShowcaseMaker : public UBlueprintFunctionLibra
 	GENERATED_BODY()
 
 public:
-	/** How many models a file holds, or -1 if it can't be read. */
+	/** How many models a file holds. */
 	UFUNCTION(BlueprintCallable, Category = "Zoomies")
 	static int32 CountModels(const FString& File);
 
 	/**
-	 * Makes and saves Num models from First on, in Folder. A slot called "Siding" wears the material M_Siding or MI_Siding in Materials.
+	 * Makes and saves Num models from First on, in Folder. A slot called "soil" wears MI_soil in the same folder, or else M_soil or MI_soil in Materials.
 	 * Returns what went wrong, or nothing.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Zoomies")

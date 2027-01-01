@@ -17,6 +17,7 @@
 namespace
 {
 	const FName Id(TEXT("Showcase"));
+	const TCHAR* const Piece = TEXT("p_0_0");
 	const double LoadWithin = 4000.0, DropBeyond = 9000.0; // metres from the middle
 
 	FString Folder()
@@ -31,9 +32,10 @@ void UShowcaseSubsystem::OnWorldBeginPlay(UWorld& World)
 	Super::OnWorldBeginPlay(World);
 	if (FParse::Param(FCommandLine::Get(), TEXT("NoShowcase"))) return;
 	const TSharedRef<FShowcaseLayout> Read = MakeShared<FShowcaseLayout>();
-	if (!Read->Load(Folder() / TEXT("layout.bin")))
+	// The setup script notes when all models of a piece are made.
+	if (!FPaths::FileExists(FPaths::GetPath(Folder()) / TEXT("Models") / Piece / TEXT("whole.txt")) || !Read->Load(Folder() / Piece / TEXT("layout.bin")))
 	{
-		UE_LOG(LogShowcase, Display, TEXT("No test area in this package."));
+		UE_LOG(LogShowcase, Display, TEXT("No finely built land here, or it isn't made yet."));
 		return;
 	}
 	UZoomiesStage* const Stage = UZoomiesStage::Get(this);
@@ -55,7 +57,7 @@ void UShowcaseSubsystem::OnWorldBeginPlay(UWorld& World)
 	Spot.Lat = Layout->SpotLat;
 	Spot.Heading = Layout->Heading;
 	Spot.bFeatured = true;
-	const FString Picture = Folder() / TEXT("card.jpg");
+	const FString Picture = Folder() / TEXT("Shared") / TEXT("card.jpg");
 	if (FPaths::FileExists(Picture)) Spot.Picture = FPaths::ConvertRelativePathToFull(Picture);
 	Stage->AddSpot(Spot);
 	if (UZoomiesPace* const Pace = UZoomiesPace::Get(this)) Pace->AddFinished(Id);
@@ -84,6 +86,7 @@ void UShowcaseSubsystem::Show(bool bShow)
 	if (bShow == (Area != nullptr)) return;
 	if (!bShow)
 	{
+		if (UZoomiesStage* const Stage = UZoomiesStage::Get(this)) Stage->SetStanding(Id, false);
 		Area->Destroy();
 		Area = nullptr;
 		return;
@@ -91,12 +94,14 @@ void UShowcaseSubsystem::Show(bool bShow)
 	FActorSpawnParameters How;
 	How.ObjectFlags |= RF_Transient;
 	Area = GetWorld()->SpawnActor<AShowcaseArea>(How);
-	if (Area) Area->Begin(Layout.ToSharedRef(), Folder() / TEXT("Homes.zsm"));
+	if (Area) Area->Begin(Layout.ToSharedRef(), Folder() / Piece);
 }
 
 void UShowcaseSubsystem::Tick(float Seconds)
 {
 	if (!Layout) return;
+	// The globe's own ground stays until ours is there.
+	if (UZoomiesStage* const Stage = UZoomiesStage::Get(this); Stage && Area && Area->IsReady()) Stage->SetStanding(Id, true);
 	if (bHolding && (!Area || Area->IsReady()))
 	{
 		bHolding = false;

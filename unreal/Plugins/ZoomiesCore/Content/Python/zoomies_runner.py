@@ -3,6 +3,7 @@
 A setup script makes the assets that only the editor can make (materials, imported models).
 It has a number VERSION and a function run(). It runs once per computer, and again whenever
 VERSION or the files in its plugin's Art folder change. run() must cope with assets it made before, and raise if it fails.
+If it returns a number, that much is left for the next time, and it runs then again.
 
 By hand, in the editor's Python console:  import zoomies_runner; zoomies_runner.run_all(force=True)
 """
@@ -106,9 +107,11 @@ def run_all(force=False):
             if not force and done.get(name) == state and _whole(name, plugin):
                 continue
             unreal.log(f"Earth Zoomies: running {name}, version {module.VERSION}")
-            module.run()
+            left = module.run()
             if not _whole(name, plugin):
                 failed.append(name)
+                continue
+            if left:
                 continue
         except Exception:
             failed.append(name)

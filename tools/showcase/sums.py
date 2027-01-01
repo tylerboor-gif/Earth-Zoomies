@@ -1,8 +1,17 @@
-# Notes for the setup script which models are made already: <name>.sum beside each .uasset. usage: sums.py <folder with *.zsm> <Models folder>; only for models that were really made from these files
-import sys, struct, os, numpy as np, xxhash
-for f in ('Small','Trees','Ground','Homes'):
-    b=np.memmap(f'{sys.argv[1]}/{f}.zsm',np.uint8,'r'); n=struct.unpack('<II',b[:8].tobytes())[1]; o=[*np.frombuffer(b[8:8+8*n].tobytes(),'<u8').tolist(),len(b)]; k=0
-    for i in range(n):
-        m=b[o[i]:o[i+1]].tobytes(); l,=struct.unpack_from('<i',m,0); name=m[4:3+l].decode()
-        if os.path.exists(f'{sys.argv[2]}/{name}.uasset'): open(f'{sys.argv[2]}/{name}.sum','w').write('3-%016x'%xxhash.xxh3_64_intdigest(m)); k+=1
-    print(f,n,'noted',k)
+"""Notes for the setup script which models are made already: <name>.sum beside each .uasset. Only for models that were really made from these files.
+
+usage: sums.py <file.zsm> <folder of its .uasset files> <number of the maker, see MakeModels>
+"""
+import struct
+import sys
+from pathlib import Path
+
+from zsm import Models
+
+models, folder, noted = Models(sys.argv[1]), Path(sys.argv[2]), 0
+for index, model in enumerate(models):
+    if (folder / f"{model['name']}.uasset").exists():
+        size, check = struct.unpack("<II", models.bytes[models.places[index]:models.places[index] + 8].tobytes())
+        (folder / f"{model['name']}.sum").write_text(f"{sys.argv[3]}-{size:08x}{check:08x}")
+        noted += 1
+print(len(models), "models,", noted, "noted")

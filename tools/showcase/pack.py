@@ -1,6 +1,6 @@
 import os
 # Writes what the plugin reads: .zsm files of models and layout.bin. Unreal: centimetres, X east, Y south, Z up
-from base import *; import struct, pickle, io
+from base import *; import struct, pickle, io, zsm; from zsm import write
 from pyproj import Transformer, Geod
 FL=dict(nanite=1,solid=2,twosided=4,nofield=8,precise=16,trunk=32)
 def true_east():
@@ -11,8 +11,6 @@ LON,LAT,TE=true_east(); TURN=np.arctan2(TE[1,0],TE[0,0])
 def lonlat(e,n):
     t=Transformer.from_crs(3089,4326,always_xy=True); return t.transform(*to_sp(e,n))
 def fstr(s): b=s.encode('ascii')+b'\0'; return struct.pack('<i',len(b))+b
-def octa(n):
-    n=n/np.maximum(np.abs(n).sum(1,keepdims=True),1e-9); x,y,z=n.T; s=lambda v:np.where(v>=0,1.,-1.); a=np.where(z<0,(1-abs(y))*s(x),x); b=np.where(z<0,(1-abs(x))*s(y),y); q=lambda v:np.clip(np.round((v*.5+.5)*65535),0,65535).astype(np.uint32); return q(a)|(q(b)<<16)
 def model(name,parts,flags,to=None,uv1=None):
     """parts: slot -> p,n,uv,c,t,a in metres with y north; to: 2x2 applied to east,north first"""
     sl=[s for s in parts if len(parts[s]['t'])]; cat=lambda k:np.concatenate([parts[s][k] for s in sl]); p=cat('p').astype(np.float64).copy(); n=cat('n').astype(np.float64).copy(); k=0; T=[];S=[]
@@ -20,17 +18,8 @@ def model(name,parts,flags,to=None,uv1=None):
     if to is not None: p[:,:2]=p[:,:2]@np.asarray(to).T; n[:,:2]=n[:,:2]@np.asarray(to).T
     p=p*[100,-100,100]; n=n*[1,-1,1]; n/=np.maximum(np.linalg.norm(n,axis=1,keepdims=True),1e-9); c=np.clip(np.round(cat('c')*255),0,255).astype(np.uint8)[:,[2,1,0,3]]; has=uv1 is not None or all('uv1' in parts[s] for s in sl)
     tell=[q if has or q!='concrete' else 'slab' for q in sl]        # only the ground knows where it lies on the photo
-    b=fstr(name)+struct.pack('<I',sum(FL[f] for f in flags))+struct.pack('<i',len(sl))+b''.join(map(fstr,tell))+struct.pack('<IIB',len(p),sum(len(t) for t in T),int(has))
-    b+=p.astype('<f4').tobytes()+octa(n).astype('<u4').tobytes()+cat('uv').astype('<f4').tobytes()
-    if has: b+=(uv1(p) if uv1 is not None else cat('uv1')).astype('<f4').tobytes()
-    return b+c.tobytes()+np.concatenate(T).astype('<u4').tobytes()+np.concatenate(S).astype('<u2').tobytes()+cat('a').astype(np.uint8).tobytes()
-def write(file,models):
-    o=16-4+0; head=8+8*len(models); off=[]; q=head
-    for m in models: off.append(q); q+=len(m)
-    with open(file+'.new','wb') as f:     # someone may still be reading the old one
-        f.write(struct.pack('<II',0x314d535a,len(models))+struct.pack(f'<{len(models)}Q',*off))
-        for m in models: f.write(m)
-    os.replace(file+'.new',file); return q
+    sheet=(uv1(p) if uv1 is not None else cat('uv1')) if has else None
+    return zsm.pack(name,sum(FL[f] for f in flags),tell,p,n,cat('uv'),sheet,c,np.concatenate(T),np.concatenate(S),cat('a'))
 KIND=dict(ground=0,house=1,tree=2,car=3,prop=4,water=5,fence=6)
 def layout(file,alt,groups,houses,lawn,spot,heading,half=512.):
     """groups: name, kind, reach cm, rows (n,7), data (n,k)"""

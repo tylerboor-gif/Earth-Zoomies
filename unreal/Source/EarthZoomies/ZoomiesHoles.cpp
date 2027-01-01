@@ -7,9 +7,9 @@
 #include "Materials/MaterialParameterCollectionInstance.h"
 #include "ZoomiesEarth.h"
 
-void UZoomiesHoles::Set(const TArray<TArray<FVector2D>>& Shapes, const UZoomiesEarth& Earth)
+void UZoomiesHoles::Add(const TArray<TArray<FVector2D>>& Shapes, const UZoomiesEarth& Earth, int32 UpTo)
 {
-	Holes.Reset();
+	TArray<FHole> Found;
 	for (const TArray<FVector2D>& Shape : Shapes)
 	{
 		TArray<FVector2D> Flat;
@@ -20,12 +20,21 @@ void UZoomiesHoles::Set(const TArray<TArray<FVector2D>>& Shapes, const UZoomiesE
 		// A shape with more than four corners becomes several with four.
 		for (int32 First = 1; First + 1 < Flat.Num(); First += 2)
 		{
-			Holes.Add({ { Flat[0], Flat[First], Flat[First + 1], Flat[FMath::Min(First + 2, Flat.Num() - 1)] } });
+			Found.Add({ { Flat[0], Flat[First], Flat[First + 1], Flat[FMath::Min(First + 2, Flat.Num() - 1)] } });
 		}
 	}
 	// He is near the origin. Further away a hole matters less: our ground lies a little higher there and covers this one.
-	Holes.Sort([](const FHole& A, const FHole& B) { return (A.Corner[0] + A.Corner[2]).SizeSquared() < (B.Corner[0] + B.Corner[2]).SizeSquared(); });
-	if (Holes.Num() > Most) Holes.SetNum(Most);
+	Found.Sort([](const FHole& A, const FHole& B) { return (A.Corner[0] + A.Corner[2]).SizeSquared() < (B.Corner[0] + B.Corner[2]).SizeSquared(); });
+	Found.SetNum(FMath::Min(Found.Num(), UpTo - Holes.Num()));
+	Holes.Append(Found);
+}
+
+void UZoomiesHoles::Set(const TArray<TArray<FVector2D>>& Shapes, const TArray<TArray<FVector2D>>& KeptShapes, const UZoomiesEarth& Earth)
+{
+	Holes.Reset();
+	Add(KeptShapes, Earth, Most - 6);
+	Kept = Holes.Num();
+	Add(Shapes, Earth, Most);
 
 	UMaterialParameterCollection* Space = LoadObject<UMaterialParameterCollection>(nullptr, TEXT("/ZoomiesTerrain/Materials/MPC_Space.MPC_Space"), nullptr, LOAD_Quiet | LOAD_NoWarn);
 	UMaterialParameterCollectionInstance* Numbers = Space && GetWorld() ? GetWorld()->GetParameterCollectionInstance(Space) : nullptr;
@@ -39,7 +48,7 @@ void UZoomiesHoles::Set(const TArray<TArray<FVector2D>>& Shapes, const UZoomiesE
 		Tell(FString::Printf(TEXT("HoleA%d"), Index), Hole.Corner[0], Hole.Corner[1]);
 		Tell(FString::Printf(TEXT("HoleB%d"), Index), Hole.Corner[2], Hole.Corner[3]);
 	}
-	Tell(TEXT("HoleCount"), FVector2D(Holes.Num(), 0.0), FVector2D::ZeroVector);
+	Tell(TEXT("HoleCount"), FVector2D(Holes.Num(), Kept), FVector2D::ZeroVector);
 	Tell(TEXT("HoleAll"), All.bIsValid ? All.Min : FVector2D::ZeroVector, All.bIsValid ? All.Max : FVector2D::ZeroVector);
 }
 
@@ -59,8 +68,15 @@ bool UZoomiesHoles::ShouldExclude_Implementation(const UCesiumTile* Tile)
 	const FVector2D Middle(Bounds.Origin), Half(Bounds.BoxExtent);
 	// The other side of the Earth is under the holes too.
 	if (FMath::Abs(Bounds.Origin.Z) > 2000000.0) return false;
-	for (const FHole& Hole : Holes)
+	const FBox2D Box(Middle - Half, Middle + Half);
+	for (int32 Index = 0; Index < Holes.Num(); ++Index)
 	{
+		const FHole& Hole = Holes[Index];
+		if (Index < Kept)
+		{
+			if (FBox2D(Hole.Corner, 4).Intersect(Box)) return false;
+			continue;
+		}
 		if (!Holds(Hole, Middle, 0.0)) continue;
 		// Away from the origin north turns a little, and the box around a tile is larger than the tile. Its edges run
 		// along the hole's.

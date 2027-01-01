@@ -6,7 +6,7 @@ Chilesburg, Lexington, Kentucky: one square kilometre with 727 buildings, made b
 - Aerial photos and laser scan of KyFromAbove, Commonwealth of Kentucky (public domain; the credit is shown in the game).
 - Buildings, streets, paths and water of Overture Maps (© OpenStreetMap contributors, Overture Maps Foundation).
 
-**What comes out:** `Homes.zsm`, `Ground.zsm`, `Trees.zsm`, `Small.zsm` (models) and `layout.bin` (what stands where). They are too big for Git and live in the project's folder as a zip that unpacks into `unreal/Plugins/ZoomiesShowcase`.
+**What comes out:** for each square kilometre a folder with `Homes.zsm`, `Ground.zsm` (models), `layout.bin` (what stands where), `T_ground_tint.jpg` and `T_ground_kind.png`, and once for all of them a folder `Shared` with `Trees.zsm`, `Small.zsm` and `card.jpg`. They are too big for Git. Each folder lives in the project's folder as a zip of its own, such as `p_0_0.zip`, and unpacks into `unreal/Plugins/ZoomiesShowcase/Content/Place`. `zsm.py` writes and reads the packed models; `zsm.py <file>` says what is in one.
 
 Everything sits below `SHOWCASE_WORK` (default `/home/user`): `data/ky` (frames, laser tiles), `data/ov` (map), `work/out` (results of each step). East and north are metres in the state's grid; `pack.py` turns them to true north and to Unreal's axes.
 

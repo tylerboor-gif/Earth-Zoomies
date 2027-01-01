@@ -260,7 +260,9 @@ void UZoomiesPlaces::SendClaims()
 	bToldClaims = true;
 	const FString List = FString::JoinBy(Stage->GetClaims(), TEXT(","), [](const FZoomiesClaim& One)
 	{
-		return FString::Printf(TEXT("{\"ground\":%s,\"corners\":[%s]}"), One.bGround ? TEXT("true") : TEXT("false"), *FString::JoinBy(One.Corners, TEXT(","), [](const FVector2D& Corner) { return FString::Printf(TEXT("[%.8f,%.8f]"), Corner.X, Corner.Y); }));
+		return FString::Printf(TEXT("{\"ground\":%s,\"corners\":[%s],\"edge\":[%s]}"), One.bGround ? TEXT("true") : TEXT("false"),
+			*FString::JoinBy(One.Corners, TEXT(","), [](const FVector2D& Corner) { return FString::Printf(TEXT("[%.8f,%.8f]"), Corner.X, Corner.Y); }),
+			*FString::JoinBy(One.Edge, TEXT(","), [](const FVector& Spot) { return FString::Printf(TEXT("[%.8f,%.8f,%.3f]"), Spot.X, Spot.Y, Spot.Z); }));
 	});
 	const FTCHARToUTF8 Text(*FString::Printf(TEXT("{\"op\":\"claims\",\"list\":[%s]}"), *List));
 	Inner->Host->Send(Text.Get());

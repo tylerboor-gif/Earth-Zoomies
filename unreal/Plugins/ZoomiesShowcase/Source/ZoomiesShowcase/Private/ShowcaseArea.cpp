@@ -33,7 +33,8 @@ namespace
 		Component.ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Rigid;
 	}
 
-	FString PathOf(const FString& Model) { return FString::Printf(TEXT("%s/%s.%s"), Folder, *Model, *Model); }
+	/** Homes and ground belong to one piece of land. Trees, cars and small things stand in every one. */
+	FString PathOf(const FString& Model, const FString& Piece = TEXT("Shared")) { return FString::Printf(TEXT("%s/%s/%s.%s"), Folder, *Piece, *Model, *Model); }
 }
 
 AShowcaseArea::AShowcaseArea()
@@ -44,10 +45,11 @@ AShowcaseArea::AShowcaseArea()
 	CreateDefaultSubobject<UZoomiesBreakableComponent>(TEXT("Breakable"));
 }
 
-void AShowcaseArea::Begin(TSharedRef<const FShowcaseLayout> InLayout, const FString& InHomes)
+void AShowcaseArea::Begin(TSharedRef<const FShowcaseLayout> InLayout, const FString& InFolder)
 {
 	Layout = InLayout;
-	Homes = InHomes;
+	Piece = FPaths::GetCleanFilename(InFolder);
+	Homes = InFolder / TEXT("Homes.zsm");
 	Place();
 	Copies.SetNum(Layout->Groups.Num());
 	HouseParts.SetNum(Layout->Houses.Num());
@@ -65,10 +67,17 @@ void AShowcaseArea::Begin(TSharedRef<const FShowcaseLayout> InLayout, const FStr
 		Events->OnAskGrass.AddUObject(this, &AShowcaseArea::TellGrass);
 	}
 	TSet<FSoftObjectPath> Paths;
-	for (const FShowcaseLayout::FGroup& Group : Layout->Groups) Paths.Add(FSoftObjectPath(PathOf(Group.Model)));
-	for (const TCHAR* const Blades : { TEXT("Lawn"), TEXT("Rough") }) Paths.Add(FSoftObjectPath(PathOf(Blades)));
+	for (int32 I = 0; I < Layout->Groups.Num(); I++) Paths.Add(FSoftObjectPath(PathOf(I)));
+	for (const TCHAR* const Blades : { TEXT("Lawn"), TEXT("Rough") }) Paths.Add(FSoftObjectPath(::PathOf(Blades)));
 	Loading = UAssetManager::GetStreamableManager().RequestAsyncLoad(Paths.Array(), FStreamableDelegate(), FStreamableManager::AsyncLoadHighPriority);
 	UE_LOG(LogShowcase, Display, TEXT("Loading %d models for %d groups and %d buildings."), Paths.Num(), Layout->Groups.Num(), Layout->Houses.Num());
+}
+
+FString AShowcaseArea::PathOf(int32 Index) const
+{
+	using EKind = FShowcaseLayout::EKind;
+	const FShowcaseLayout::FGroup& Group = Layout->Groups[Index];
+	return ::PathOf(Group.Model, Group.Kind == EKind::House || Group.Kind == EKind::Ground || Group.Kind == EKind::Water ? Piece : TEXT("Shared"));
 }
 
 void AShowcaseArea::Place()
@@ -124,7 +133,7 @@ bool AShowcaseArea::IsBusy(int32 Index) const
 {
 #if WITH_EDITOR
 	// Played from the editor, Unreal finishes each model in the background after loading it, and stops the game for any that is put up sooner.
-	const UStaticMesh* const Mesh = Cast<UStaticMesh>(FSoftObjectPath(PathOf(Layout->Groups[Index].Model)).ResolveObject());
+	const UStaticMesh* const Mesh = Cast<UStaticMesh>(FSoftObjectPath(PathOf(Index)).ResolveObject());
 	return Mesh && Mesh->IsCompiling();
 #else
 	return false;
@@ -135,7 +144,7 @@ void AShowcaseArea::Stand(int32 Index)
 {
 	using EKind = FShowcaseLayout::EKind;
 	const FShowcaseLayout::FGroup& Group = Layout->Groups[Index];
-	UStaticMesh* const Mesh = Cast<UStaticMesh>(FSoftObjectPath(PathOf(Group.Model)).ResolveObject());
+	UStaticMesh* const Mesh = Cast<UStaticMesh>(FSoftObjectPath(PathOf(Index)).ResolveObject());
 	if (!Mesh)
 	{
 		UE_LOG(LogShowcase, Warning, TEXT("Missing: %s"), *Group.Model);
@@ -287,7 +296,7 @@ void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
 		}
 		if (!Blades)
 		{
-			UStaticMesh* const Mesh = Cast<UStaticMesh>(FSoftObjectPath(PathOf(Names[Set])).ResolveObject());
+			UStaticMesh* const Mesh = Cast<UStaticMesh>(FSoftObjectPath(::PathOf(Names[Set])).ResolveObject());
 			if (!Mesh) return;
 			Kept.AddUnique(Mesh);
 			Blades = NewObject<UInstancedStaticMeshComponent>(this);
@@ -367,16 +376,11 @@ FZoomiesBuildingPtr AShowcaseArea::GetBuilding(uint64 Key)
 	for (const FName& Slot : Part->GetMaterialSlotNames()) Wear.Add(Slot.ToString(), Part->GetMaterialByName(Slot));
 	Async(EAsyncExecution::ThreadPool, [Self = TWeakObjectPtr<AShowcaseArea>(this), Key, Index = *Index, File = Homes, Wear = MoveTemp(Wear), Layout = Layout]
 	{
-		TArray<uint64> Places;
-		const TUniquePtr<FArchive> Ar = OpenShowcase(File, Places);
+		FShowcaseFile From(File);
 		FShowcaseModel Model;
+		TArray<uint8> Packed;
 		const TSharedRef<FZoomiesBuilding, ESPMode::ThreadSafe> Building = MakeShared<FZoomiesBuilding, ESPMode::ThreadSafe>();
-		bool bGood = Ar && Places.IsValidIndex(Index);
-		if (bGood)
-		{
-			Ar->Seek(Places[Index]);
-			bGood = Model.Load(*Ar);
-		}
+		const bool bGood = From.Read(Index, Packed) && Model.Load(Packed);
 		if (bGood)
 		{
 			// The laser asks what each triangle is made for, so a slot is a material and a part together.

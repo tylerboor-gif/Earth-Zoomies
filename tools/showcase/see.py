@@ -1,20 +1,12 @@
-# Looks at the finished files the way the game reads them, with Blender. usage: see.py <folder> <out.jpg> ex ey ez tx ty tz [fov] [reach m] [samples] [width]
+# Looks at one finished piece the way the game reads it, with Blender. usage: see.py <folder of the piece, Shared beside it> <out.jpg> ex ey ez tx ty tz [fov] [reach m] [samples] [width]
 # Metres east, north from the middle; heights above the ground there. Materials are plain stand-ins for the ones in Unreal.
 import sys, struct, numpy as np, cv2, math, preview as V, bpy
-from mathutils import Matrix, Euler
+from mathutils import Matrix, Euler; from zsm import Models
 A=sys.argv; DIR,OUT=A[1:3]; E=np.array([float(v) for v in A[3:9]]); ABS=bool(__import__('os').environ.get('SEE_ABS')); Q0=E[3:5] if ABS else E[:2]; FOV,REACH,SPP,WIDE=[float(a) if a else b for a,b in zip((A[9:13]+['']*4)[:4],(62,170,32,1280))]
 def cstr(b,o): n,=struct.unpack_from('<i',b,o); return b[o+4:o+3+n].decode(),o+4+n
-def models(f):
-    b=np.memmap(f,np.uint8,'r'); n=struct.unpack('<II',b[:8].tobytes())[1]; return b,np.frombuffer(b[8:8+8*n].tobytes(),'<u8')
-def load(b,o):
-    # models
-    h=b[o:o+4000].tobytes(); name,q=cstr(h,0); fl,ns=struct.unpack_from('<Ii',h,q); q+=8; sl=[]
-    for _ in range(ns): s,q=cstr(h,q); sl.append(s)
-    nv,nt,has=struct.unpack_from('<IIB',h,q); q=o+q+9; take=lambda k,t,w:None; out=[]
-    for t,w,k in (('<f4',3,nv),('<u4',1,nv),('<f4',2,nv),*((('<f4',2,nv),) if has else ()),('u1',4,nv),('<u4',3,nt),('<u2',1,nt),('u1',1,nt)): z=np.dtype(t).itemsize*w*k; out.append(np.frombuffer(b[q:q+z].tobytes(),t).reshape(k,w)); q+=z
-    p,n,uv=out[:3]; uv1=out[3] if has else None; c,t,s,_=out[-4:]; return name,['slab' if q=='concrete' and uv1 is None else q for q in sl],p*[.01,-.01,.01],uv,uv1,c[:,[2,1,0,3]]/255.,t,s[:,0]
+def load(m): return m['name'],m['slots'],m['place']*[.01,-.01,.01],m['uv'],m['uv1'],m['colour'][:,[2,1,0,3]]/255.,m['triangles'],m['wears']
 KINDS=['soil','asphalt']; LEAF=[((.030,.070,.015),(.085,.155,.030)),((.036,.074,.016),(.110,.172,.036)),((.032,.064,.017),(.088,.142,.034)),((.055,.095,.018),(.150,.210,.040)),((.026,.056,.014),(.080,.135,.030)),((.034,.072,.016),(.095,.165,.034)),((.017,.040,.018),(.045,.085,.032)),((.026,.050,.020),(.070,.110,.042)),((.020,.046,.012),(.060,.115,.026)),((.020,.046,.012),(.060,.115,.026)),((.034,.072,.016),(.095,.165,.034)),((.034,.072,.016),(.095,.165,.034))]
-ART=__import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)),'../../unreal/Plugins/ZoomiesShowcase/Art/'); TI=cv2.imread(ART+'T_ground_tint.jpg')[...,::-1]/255.; KI=cv2.imread(ART+'T_ground_kind.png')[...,::-1]/255.
+ART=DIR+'/'; TI=cv2.imread(ART+'T_ground_tint.jpg')[...,::-1]/255.; KI=cv2.imread(ART+'T_ground_kind.png')[...,::-1]/255.
 def tint(a,uv): h,w=a.shape[:2]; return a[np.clip((uv[:,1]*h).astype(int),0,h-1),np.clip((uv[:,0]*w).astype(int),0,w-1),:3]
 def shade(slot,c,uv,uv1):
     lin=np.clip(c[:,:3],0,1)**2.2
@@ -54,14 +46,13 @@ def ground(x,y): c=int((x+side*cell/200)/(cell/100)); r=int((side*cell/200-y)/(c
 S=V.reset((205,42),(int(WIDE),int(WIDE*9/16)),int(SPP)); S.render.threads=2; S.cycles.max_bounces=4; S.view_settings.look='AgX - Medium High Contrast'; col=S.collection; n=0; rng=np.random.default_rng(1)
 def put(me,x,y,z,yaw=0,pitch=0,sx=1,sz=1): 
     ob=bpy.data.objects.new(me.name,me); ob.matrix_world=Matrix.Translation((x,y,z))@Euler((0,math.radians(-pitch),math.radians(-yaw)),'XYZ').to_matrix().to_4x4()@Matrix.Diagonal((sx,sx,sz,1)); col.objects.link(ob)
-for f in ('Small','Trees','Ground','Homes'):
-    b,off=models(f'{DIR}/{f}.zsm')
-    for q in off:
-        nm=cstr(b[int(q):int(q)+80].tobytes(),0)[0]
+for f in ('../Shared/Small','../Shared/Trees','Ground','Homes'):
+    for m in Models(f'{DIR}/{f}.zsm'):
+        nm=m['name']
         if nm in need:
-            me=mesh(*load(b,int(q)))
+            me=mesh(*load(m))
             for r in need[nm]: put(me,r[0]/100,-r[1]/100,r[2]/100,*r[3:]); n+=1
-        elif nm in('Lawn','Rough'): made[nm]=mesh(*load(b,int(q)))
+        elif nm in('Lawn','Rough'): made[nm]=mesh(*load(m))
 near=26; c0=int((E[0]+side*cell/200)/(cell/100)); r0=int((side*cell/200-E[1])/(cell/100)); k=0 if ABS else int(near/(cell/100)); g=0
 for r in range(max(r0-k,0),min(r0+k,side)):
     for c in range(max(c0-k,0),min(c0+k,side)):

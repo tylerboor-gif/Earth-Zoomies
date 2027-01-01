@@ -20,8 +20,8 @@ class AShowcaseArea : public AActor, public IZoomiesBreakable
 public:
 	AShowcaseArea();
 
-	/** Begins to load. The models come a few at a time, so that nothing freezes. */
-	void Begin(TSharedRef<const FShowcaseLayout> InLayout, const FString& InHomes);
+	/** Begins to load the piece of land that lies in this folder. The models come a few at a time, so that nothing freezes. */
+	void Begin(TSharedRef<const FShowcaseLayout> InLayout, const FString& InFolder);
 	void Place();
 	bool IsReady() const { return bReady; }
 	float GetProgress() const;
@@ -40,6 +40,7 @@ private:
 		FIntPoint At = FIntPoint(MAX_int32, MAX_int32);
 		TWeakObjectPtr<UInstancedStaticMeshComponent> Blades[2];
 	};
+	FString PathOf(int32 Index) const;
 	bool IsBusy(int32 Index) const;
 	void Stand(int32 Index);
 	void Grow();
@@ -49,7 +50,7 @@ private:
 	uint64 KeyOf(int32 Group, int32 Copy) const { return (uint64(0x5a53) << 48) | (uint64(Group + 1) << 24) | uint64(Copy + 1); }
 
 	TSharedPtr<const FShowcaseLayout> Layout;
-	FString Homes;
+	FString Piece, Homes;
 	TSharedPtr<FStreamableHandle> Loading;
 	TArray<TWeakObjectPtr<UInstancedStaticMeshComponent>> Copies; // one per group; null for a group of single models
 	TMap<TObjectKey<UPrimitiveComponent>, int32> HouseOf;

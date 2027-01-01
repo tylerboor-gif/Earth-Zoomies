@@ -61,6 +61,14 @@ void UZoomiesStage::Claim(const FZoomiesClaim& New)
 	OnClaims.Broadcast();
 }
 
+void UZoomiesStage::SetStanding(FName Id, bool bStands)
+{
+	FZoomiesClaim* const Claim = Claims.FindByPredicate([Id](const FZoomiesClaim& One) { return One.Id == Id; });
+	if (!Claim || Claim->bStands == bStands) return;
+	Claim->bStands = bStands;
+	OnStanding.Broadcast();
+}
+
 const FZoomiesClaim* UZoomiesStage::FindClaim(double Lon, double Lat) const
 {
 	return Claims.FindByPredicate([Lon, Lat](const FZoomiesClaim& One) { return One.Holds(Lon, Lat); });
