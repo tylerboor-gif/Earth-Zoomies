@@ -76,13 +76,19 @@ def limbs(m,N,par,r,kids,sp,rng,big=.045):
         for k in range(len(P)):
             x=x-T[k]*(x@T[k]); x/=np.linalg.norm(x); y=np.cross(T[k],x); q=np.cos(w)[:,None]*x+np.sin(w)[:,None]*y; s+=0 if k==0 else np.linalg.norm(P[k]-P[k-1]); rr=R[k]*(1+ (.35*np.exp(-P[k][2]/.28)*(1+.35*np.cos(w*5+1)) if p<0 else 0)); V.append(P[k]+q*(rr[:,None] if np.ndim(rr) else rr)); NN.append(q); U.append(np.c_[w*R[0],np.full(K+1,s)])
         i=np.arange(K); F=np.concatenate([np.r_[np.c_[i,i+1,i+K+2],np.c_[i,i+K+2,i+K+1]]+k*(K+1) for k in range(len(P)-1)]); m.add('bark','detail',np.concatenate(V),np.concatenate(NN),np.concatenate(U),bark,F)
+# outlines as (along the rib, across), from the stalk around the tip and back; the fold runs from the stalk to the tip
+EDGE=dict(oval=[(0,0),(.26,.40),(.62,.42),(1,0),(.62,-.42),(.26,-.40)],maple=[(0,0),(.34,.52),(.50,.30),(1,0),(.50,-.30),(.34,-.52)])
+def fans(n,K):
+    i=(np.arange(n)*K)[:,None]; h=K//2; return np.concatenate([i+np.array([[0,k,k+1]]) for k in range(1,K-1)])
 def leaves(m,N,par,r,kids,sp,rng):
     """sprays of leaves near the ends of the twigs, turned to the light; each leaf is two or four folded triangles"""
     tips=np.flatnonzero(r<sp.get('leafy',.011)); n=sp['leaves']; j=rng.choice(tips,n); D=N[j]-N[np.maximum(par[j],0)]; D/=np.maximum(np.linalg.norm(D,axis=1),1e-6)[:,None]; c=N.mean(0); s=sp['leaf']; L=s*rng.uniform(.7,1.25,n)
     off=rng.normal(size=(n,3)); off/=np.linalg.norm(off,axis=1)[:,None]; P=N[j]-D*rng.random(n)[:,None]*sp.get('along',.12)+off*rng.random(n)[:,None]**.6*sp['spray']; out=P-[c[0],c[1],sp['bole']+(sp['h']-sp['bole'])*.42]; out/=np.maximum(np.linalg.norm(out,axis=1),1e-6)[:,None]
     up=out*.45+np.array([0,0,.75])+rng.normal(0,.42,(n,3)); up/=np.linalg.norm(up,axis=1)[:,None]; d=off*.7+D*.5+np.array([0,0,sp.get('hang',-.25)]); d-=up*(d*up).sum(1)[:,None]; d/=np.maximum(np.linalg.norm(d,axis=1),1e-6)[:,None]; x=np.cross(d,up); W=L*sp.get('wide',.62)
-    a=P; b=P+d*(L*.45)[:,None]+x*(W*.5)[:,None]+up*(L*.06)[:,None]; e=P+d*(L*.45)[:,None]-x*(W*.5)[:,None]+up*(L*.06)[:,None]; t=P+d*L[:,None]-up*(L*.10)[:,None]; V=np.stack([a,b,t,e],1).reshape(-1,3); nn=out*.62+up*.5; nn/=np.linalg.norm(nn,axis=1)[:,None]; NN=np.repeat(nn,4,0); NN[1::4]+=x*.25; NN[3::4]-=x*.25; NN/=np.linalg.norm(NN,axis=1)[:,None]
-    rad=np.hypot(P[:,0],P[:,1])/sp['r']; dep=np.clip(np.linalg.norm((P-[0,0,(sp['h']+sp['bole'])/2])/[sp['r'],sp['r'],(sp['h']-sp['bole'])/2],axis=1),0,1.15)/1.15; tone=rng.random(n); C=np.repeat(np.c_[tone,dep,np.clip((P[:,2]-sp['bole'])/(sp['h']-sp['bole']),0,1),np.ones(n)],4,0); i=np.arange(n)*4; m.add('leaves','detail',V,NN,np.tile([[.5,0],[1,.45],[.5,1],[0,.45]],(n,1)),C,np.r_[np.c_[i,i+1,i+2],np.c_[i,i+2,i+3]])
+    e=EDGE['maple' if sp.get('wide',.62)>=.85 else 'oval']; V=np.stack([P+d*(L*u)[:,None]+x*(W*v)[:,None]+up*(L*(.13*abs(v)-.10*u*u))[:,None] for u,v in e],1).reshape(-1,3); K=len(e); nn=out*.62+up*.5; nn/=np.linalg.norm(nn,axis=1)[:,None]; NN=np.repeat(nn,K,0)
+    for i,(u,v) in enumerate(e): NN[i::K]+=x*(.5*v)
+    NN/=np.linalg.norm(NN,axis=1)[:,None]
+    rad=np.hypot(P[:,0],P[:,1])/sp['r']; dep=np.clip(np.linalg.norm((P-[0,0,(sp['h']+sp['bole'])/2])/[sp['r'],sp['r'],(sp['h']-sp['bole'])/2],axis=1),0,1.15)/1.15; tone=rng.random(n); C=np.repeat(np.c_[tone,dep,np.clip((P[:,2]-sp['bole'])/(sp['h']-sp['bole']),0,1),np.ones(n)],K,0); m.add('leaves','detail',V,NN,np.tile([[.5+v,u] for u,v in e],(n,1)),C,fans(n,K))
 def needles(m,N,par,r,kids,sp,rng):
     """conifer boughs: side twigs both ways with flat brushes of needles"""
     b=np.flatnonzero((r<sp.get('leafy',.03))&(par>=0)); b=b[np.hypot(N[b,0],N[b,1])>.10]; T=[];n=sp['leaves']; j=rng.choice(b,n); D=N[j]-N[par[j]]; D/=np.maximum(np.linalg.norm(D,axis=1),1e-6)[:,None]; sd=np.cross(D,[0,0,1.]); sd/=np.maximum(np.linalg.norm(sd,axis=1),1e-6)[:,None]; g=rng.choice([-1.,1.],n); rad=np.hypot(N[j,0],N[j,1]); fr=np.clip(1.15-rad/np.maximum(sp['r']*envelope('cone',1)(np.clip((N[j,2]-sp['bole'])/(sp['h']-sp['bole']),0,1)),.2),.25,1)
@@ -102,15 +108,33 @@ SPECIES=dict(
  spruce_a=dict(conifer=1,shape='cone',h=9.,bole=.25,r=2.5,trunk=.13,leaf=.05,leaves=62000,spray=.17,bark=(.33,.27,.23),gap=.34),
  spruce_b=dict(conifer=1,shape='cone',h=12.,bole=.5,r=3.0,trunk=.17,leaf=.055,leaves=80000,spray=.19,bark=(.33,.27,.23),gap=.42),
  pine=dict(conifer=1,shape='cone',h=11.,bole=1.4,r=3.4,trunk=.18,leaf=.075,leaves=56000,spray=.26,bark=(.36,.30,.26),gap=.62))
+def foliage(m,P,d,x,up,L,W,nn,C,edge='oval'):
+    e=EDGE[edge]; n,K=len(P),len(e); m.add('leaves','detail',np.stack([P+d*(L*u)[:,None]+x*(W*v)[:,None]+up*(L*(.13*abs(v)-.10*u*u))[:,None] for u,v in e],1).reshape(-1,3),np.repeat(nn,K,0),np.tile([[.5+v,u] for u,v in e],(n,1)),np.repeat(C,K,0),fans(n,K))
+def wild(rng,h,r,leaf,n,stems=12):
+    """what grows where nobody cuts: long stems that arch outwards, shoots along them, leaves in loose sprays with gaps between"""
+    m=Mesh(); S=[]
+    for i in range(stems):
+        a=6.283*(i+rng.uniform(-.4,.4))/stems; k=rng.uniform(.62,1.05); o=np.array([np.cos(a),np.sin(a),0]); w=np.array([-o[1],o[0],0])*rng.uniform(-.25,.25); T=np.linspace(0,1,6)[:,None]; reach=r*rng.uniform(.25,.95); p=o*rng.uniform(.05,.35)+(o+w)*reach*T**1.5+np.array([0,0,1.])*h*k*(1.25*T-.25*T**2.4); S.append((p,1.))
+        for x,y,q in zip(p[:-1],p[1:],np.linspace(.024,.008,5)): m.tube('bark','detail',x,y,q,[.30,.25,.20,1],5,False,q*.8)
+        for _ in range(7):
+            t=rng.uniform(.25,.95); j=min(int(t*5),4); f=t*5-j; b=p[j]*(1-f)+p[j+1]*f; g=rng.normal(size=3)*[1,1,.45]+[0,0,.35]; g/=np.linalg.norm(g); l=rng.uniform(.35,.8)*r*.75; S.append((b+g*np.linspace(0,1,4)[:,None]*l-np.array([0,0,.18])*l*np.linspace(0,1,4)[:,None]**2,.45)); m.tube('bark','detail',b,b+g*l*.8,.006,[.30,.25,.20,1],3,False,.003)
+    w=np.array([q*np.linalg.norm(np.diff(p,axis=0),axis=1).sum() for p,q in S]); j=rng.choice(len(S),n,p=w/w.sum()); t=rng.random(n)**.75; P=np.empty((n,3)); D=np.empty((n,3))
+    for i,(p,q) in enumerate(S):
+        k=np.flatnonzero(j==i); a=(.12+.88*t[k])*(len(p)-1); b=np.minimum(a.astype(int),len(p)-2); P[k]=p[b]+(p[b+1]-p[b])*(a-b)[:,None]; D[k]=(p[b+1]-p[b])/np.linalg.norm(p[b+1]-p[b],axis=1)[:,None]
+    off=rng.normal(size=(n,3)); off/=np.linalg.norm(off,axis=1)[:,None]; P+=off*(rng.random(n)**.6*.17*r/1.7)[:,None]; ok=P[:,2]>.05; P,D,off=P[ok],D[ok],off[ok]; n=len(P); out=P-[0,0,h*.35]; out/=np.maximum(np.linalg.norm(out,axis=1),1e-6)[:,None]
+    up=out*.4+np.array([0,0,.8])+rng.normal(0,.4,(n,3)); up/=np.linalg.norm(up,axis=1)[:,None]; d=off*.7+D*.6+np.array([0,0,-.2]); d-=up*(d*up).sum(1)[:,None]; d/=np.maximum(np.linalg.norm(d,axis=1),1e-6)[:,None]; L=leaf*rng.uniform(.65,1.25,n); nn=out*.6+up*.5; nn/=np.linalg.norm(nn,axis=1)[:,None]
+    foliage(m,P,d,np.cross(d,up),up,L,L*.6,nn,np.c_[rng.random(n),np.clip(np.hypot(P[:,0],P[:,1])/r*.6+P[:,2]/h*.45,0,1),np.clip(P[:,2]/h,0,1),np.ones(n)]); return m.done()
 def shrub(rng,h,r,leaf,n,flat=0.,box=False):
     """a shrub as a shell of leaves around short stems"""
-    m=Mesh(); d=rng.normal(size=(n,3)); d/=np.linalg.norm(d,axis=1)[:,None]; d[:,2]=np.abs(d[:,2]); lob=rng.normal(size=(9,3)); lob[:,2]=np.abs(lob[:,2]); lob/=np.linalg.norm(lob,axis=1)[:,None]; w=1+(.06 if box else .20)*(np.max(np.maximum(d@lob.T-.8,0)/.2,axis=1)-.4); q=(1-.45*rng.random(n)**2.2)*w
+    m=Mesh(); d=rng.normal(size=(n,3)); d/=np.linalg.norm(d,axis=1)[:,None]; d[:,2]=np.abs(d[:,2]); lob=rng.normal(size=(9,3)); lob[:,2]=np.abs(lob[:,2]); lob/=np.linalg.norm(lob,axis=1)[:,None]; w=1+(.06 if box else .32)*(np.max(np.maximum(d@lob.T-.8,0)/.2,axis=1)-.4); q=(1-.45*rng.random(n)**2.2)*w
     P=d*q[:,None]*[r,r,h]; P[:,2]=np.maximum(P[:,2],.02+.12*h*rng.random(n)); L=leaf*rng.uniform(.7,1.3,n); up=d*.8+np.array([0,0,.4])+rng.normal(0,.35,(n,3)); up/=np.linalg.norm(up,axis=1)[:,None]; t=rng.normal(size=(n,3)); t-=up*(t*up).sum(1)[:,None]; t/=np.linalg.norm(t,axis=1)[:,None]; x=np.cross(t,up); W=L*.55
-    V=np.stack([P,P+t*(L*.45)[:,None]+x*(W*.5)[:,None],P+t*L[:,None],P+t*(L*.45)[:,None]-x*(W*.5)[:,None]],1).reshape(-1,3); nn=d*.7+up*.4; nn/=np.linalg.norm(nn,axis=1)[:,None]; C=np.repeat(np.c_[rng.random(n),np.clip(q,0,1),np.clip(P[:,2]/h,0,1),np.ones(n)],4,0); i=np.arange(n)*4; m.add('leaves','detail',V,np.repeat(nn,4,0),np.tile([[.5,0],[1,.45],[.5,1],[0,.45]],(n,1)),C,np.r_[np.c_[i,i+1,i+2],np.c_[i,i+2,i+3]])
+    nn=d*.7+up*.4; nn/=np.linalg.norm(nn,axis=1)[:,None]; foliage(m,P,t,x,up,L,W,nn,np.c_[rng.random(n),np.clip(q,0,1),np.clip(P[:,2]/h,0,1),np.ones(n)])
     for _ in range(7): a=rng.uniform(0,6.3); m.tube('bark','detail',[0,0,0],[np.cos(a)*r*.55,np.sin(a)*r*.55,h*.7],.012,[.3,.25,.2,1],5,False,.004)
     return m.done()
 SHRUBS=dict(box=dict(h=.75,r=.52,leaf=.035,n=9000,box=True),yew=dict(h=1.15,r=.8,leaf=.055,n=9000),bush=dict(h=1.35,r=.95,leaf=.075,n=8000),low=dict(h=.45,r=.55,leaf=.05,n=4500))
+WILD=dict(wild_a=dict(h=3.,r=1.7,leaf=.075,n=17000),wild_b=dict(h=2.1,r=1.5,leaf=.06,n=13000,stems=16))
 def make(name,seed=0):
     rng=np.random.default_rng(seed+sum(map(ord,name)))
     if name in SHRUBS: return shrub(rng,**SHRUBS[name])
+    if name in WILD: return wild(rng,**WILD[name])
     sp=SPECIES[name]; N,par=(whorls if sp.get('conifer') else grow)(rng,sp); r,k=thick(N,par,sp); m=Mesh(); limbs(m,N,par,r,k,sp,rng); (needles if sp.get('conifer') else leaves)(m,N,par,r,k,sp,rng); return m.done()

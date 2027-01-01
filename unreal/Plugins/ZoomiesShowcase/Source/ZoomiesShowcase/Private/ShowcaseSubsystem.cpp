@@ -44,7 +44,7 @@ void UShowcaseSubsystem::OnWorldBeginPlay(UWorld& World)
 	FZoomiesClaim Claim;
 	Claim.Id = Id;
 	Claim.Corners = Layout->Corners;
-	Claim.bGround = true;
+	Claim.bGround = true; // ours reaches a metre and a half beyond these corners, so no crack shows
 	Stage->Claim(Claim);
 
 	FZoomiesSpot Spot;

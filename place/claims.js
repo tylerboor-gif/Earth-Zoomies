@@ -32,30 +32,64 @@ export function claimed({ x, y, wide, deep, ground = false }) {
 }
 
 const FINEST = 1.5, PARTS = [['position', 3], ['uv', 2], ['more', 2], ['normal', 3], ['colour', 4]]
-/** A mesh without what lies on claimed land. Triangles across the border are split until the rest of the step is about a metre. */
-export function without(mesh, holds) {
+/**
+ * A mesh without what lies on claimed land. Triangles across the border are split until they are about a metre long, and those end right
+ * on it. With a depth, the mesh goes down that far there: the other side's ground may lie lower, and nobody should look below ours.
+ */
+export function without(mesh, holds, depth = 0) {
   if (!holds || !mesh.indices.length) return mesh
-  const { position, indices } = mesh, from = position.length / 3, lists = Object.fromEntries(PARTS.filter(([name]) => mesh[name]).map(([name]) => [name, []])), middles = new Map(), kept = [], sections = []
+  const { position, indices } = mesh, from = position.length / 3, lists = Object.fromEntries(PARTS.filter(([name]) => mesh[name]).map(([name]) => [name, []])), middles = new Map(), crossings = new Map(), lowered = new Map(), kept = [], sections = []
   let next = from
   const at = i => i < from ? [position[i * 3], position[i * 3 + 1]] : [lists.position[(i - from) * 3], lists.position[(i - from) * 3 + 1]]
-  const middle = (a, b) => {
-    const key = a < b ? a * 0x4000000 + b : b * 0x4000000 + a
-    let i = middles.get(key)
+  const between = (known, a, b, share) => {
+    if (a > b) [a, b] = [b, a]
+    const key = a * 0x4000000 + b
+    let i = known.get(key)
     if (i === undefined) {
-      middles.set(key, i = next++)
+      known.set(key, i = next++)
+      const t = share(a, b)
       for (const [name, size] of PARTS) if (mesh[name]) for (let k = 0; k < size; k++) {
         const value = one => one < from ? mesh[name][one * size + k] : lists[name][(one - from) * size + k]
-        lists[name].push((value(a) + value(b)) / 2)
+        lists[name].push(value(a) + (value(b) - value(a)) * t)
       }
     }
     return i
+  }
+  const middle = (a, b) => between(middles, a, b, () => .5)
+  // Where an edge with one end on claimed land crosses the border, to the millimetre.
+  const crossing = (a, b) => between(crossings, a, b, (a, b) => {
+    const p = at(a), q = at(b), own = holds(...p)
+    let low = 0, high = 1
+    for (let i = 0; i < 12; i++) {
+      const t = (low + high) / 2
+      if (holds(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t) === own) low = t
+      else high = t
+    }
+    return (low + high) / 2
+  })
+  const below = i => between(lowered, i, i, () => 0)
+  const wall = (a, b) => {
+    if (!depth) return
+    const [c, d] = [a, b].map(i => {
+      const known = lowered.size, low = below(i)
+      if (lowered.size > known) lists.position[(low - from) * 3 + 2] -= depth
+      return low
+    })
+    kept.push(c, d, b, c, b, a)
+  }
+  const trim = (a, b, c) => {
+    const states = [a, b, c].map(i => holds(...at(i))), odd = states.findIndex((state, i) => state !== states[(i + 1) % 3] && state !== states[(i + 2) % 3])
+    if (odd < 0) return holds(...[0, 1].map(k => (at(a)[k] + at(b)[k] + at(c)[k]) / 3)) || kept.push(a, b, c)
+    const [one, two, three] = [a, b, c, a, b].slice(odd), p = crossing(one, two), q = crossing(one, three)
+    if (states[odd]) kept.push(p, two, three, p, three, q), wall(q, p)
+    else kept.push(one, p, q), wall(p, q)
   }
   const cut = (a, b, c) => {
     const p = at(a), q = at(b), r = at(c), ab = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], bc = [(q[0] + r[0]) / 2, (q[1] + r[1]) / 2], ca = [(r[0] + p[0]) / 2, (r[1] + p[1]) / 2], centre = [(p[0] + q[0] + r[0]) / 3, (p[1] + q[1] + r[1]) / 3]
     const own = holds(...centre)
     if ([p, q, r, ab, bc, ca].every(spot => holds(...spot) === own)) return own || kept.push(a, b, c)
     const [x, y, z] = [Math.hypot(p[0] - q[0], p[1] - q[1]), Math.hypot(q[0] - r[0], q[1] - r[1]), Math.hypot(r[0] - p[0], r[1] - p[1])], most = Math.max(x, y, z)
-    if (most < FINEST) return own || kept.push(a, b, c)
+    if (most < FINEST) return trim(a, b, c)
     // Always across the longest side, so that slivers stay few.
     if (most === x) { const m = middle(a, b); cut(a, m, c); cut(m, b, c) }
     else if (most === y) { const m = middle(b, c); cut(a, b, m); cut(a, m, c) }
