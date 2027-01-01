@@ -7,6 +7,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "HAL/PlatformTime.h"
+#include "HomeThreads.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "PlaceMeshes.h"
@@ -78,7 +79,7 @@ struct AZoomiesTile::FPrepared
 	ELevel Level = ELevel::Bare;
 	int32 Version = 0;
 	// bFirst: the tile does not stand before this is shown.
-	bool bSolid = false, bLand = false, bFirst = false, bWire = false, bWater = false;
+	bool bSolid = false, bLand = false, bFirst = false, bWire = false, bWater = false, bDrives = false;
 };
 
 AZoomiesTile::AZoomiesTile()
@@ -199,7 +200,17 @@ void AZoomiesTile::Improve(TSharedRef<FPlace> Better)
 	for (size_t I = 0; I < Better->BuildingCount; I++) if (Better->Buildings[I].Key != Place_->Buildings[I].Key) return;
 
 	// Sidewalks, which only the photograph shows.
-	if (!bWalked) for (const FMeshView& Mesh : Better->Roads) bWalked = true, PrepareLater(Better, Mesh, INDEX_NONE, INDEX_NONE, ELevel::Bare, false);
+	if (!bWalked) for (const FMeshView& Mesh : Better->Roads) if (Mesh.Id != 1) bWalked = true, PrepareLater(Better, Mesh, INDEX_NONE, INDEX_NONE, ELevel::Bare, false);
+	// Drives where the photograph shows them, with their cars. Once he has wrecked one of the old cars, they stay.
+	bool bHit = false;
+	for (const TPair<uint64, FTransform>& One : Parked) bHit |= Felled.Contains(One.Key);
+	if ((Better->Cars.Count || Better->Props.Count) && !bHit)
+	{
+		bool bAny = false;
+		for (const FMeshView& Mesh : Better->Roads) if (Mesh.Id == 1) bAny = true, PrepareLater(Better, Mesh, INDEX_NONE, INDEX_NONE, ELevel::Bare, true);
+		if (!bAny) Drop(Drives);
+		Refurnish(Better);
+	}
 	TArray<uint64> Changed;
 	TArray<const FMeshView*> Meshes;
 	for (const FMeshView& Mesh : Better->Far)
@@ -282,7 +293,7 @@ void AZoomiesTile::Wear(std::shared_ptr<const std::vector<uint8_t>> Pixels, int3
 	const TSharedRef<TArray<uint8>, ESPMode::ThreadSafe> Rgba = MakeShared<TArray<uint8>, ESPMode::ThreadSafe>(Pixels->data(), static_cast<int32>(Pixels->size()));
 	const auto Swap = [](TArray<uint8>& Bytes) { for (int32 I = 0; I + 3 < Bytes.Num(); I += 4) ::Swap(Bytes[I], Bytes[I + 2]); };
 	const TWeakObjectPtr<AZoomiesTile> Weak(this);
-	Async(EAsyncExecution::ThreadPool, [Weak, Rgba, Size, Swap]
+	HomeThreads::Do(EQueuedWorkPriority::High, [Weak, Rgba, Size, Swap]
 	{
 		Swap(*Rgba);
 		AsyncTask(ENamedThreads::GameThread, [Weak, Rgba, Size, Swap]
@@ -292,7 +303,7 @@ void AZoomiesTile::Wear(std::shared_ptr<const std::vector<uint8_t>> Pixels, int3
 			if (!Land || !Self->Place_) return;
 			Land->MatchPhoto(FIntPoint(Self->Place_->X, Self->Place_->Y), Rgba, Size, [Weak, Rgba, Size, Swap]
 			{
-				Async(EAsyncExecution::ThreadPool, [Weak, Rgba, Size, Swap]
+				HomeThreads::Do(EQueuedWorkPriority::High, [Weak, Rgba, Size, Swap]
 				{
 					Swap(*Rgba);
 					const std::shared_ptr<const std::vector<uint8_t>> Matched = std::make_shared<const std::vector<uint8_t>>(Rgba->GetData(), Rgba->GetData() + Rgba->Num());
@@ -308,7 +319,7 @@ void AZoomiesTile::Wear(std::shared_ptr<const std::vector<uint8_t>> Pixels, int3
 void AZoomiesTile::Print(std::shared_ptr<const std::vector<uint8_t>> Pixels, int32 Size)
 {
 	const int32 Turn = ++Printed;
-	Async(EAsyncExecution::ThreadPool, [Weak = TWeakObjectPtr<AZoomiesTile>(this), Pixels, Size, Turn]
+	HomeThreads::Do(EQueuedWorkPriority::High, [Weak = TWeakObjectPtr<AZoomiesTile>(this), Pixels, Size, Turn]
 	{
 		TUniquePtr<FTexturePlatformData> Data = PlaceMeshes::PreparePicture(Pixels->data(), Size);
 		AsyncTask(ENamedThreads::GameThread, [Weak, Size, Turn, Data = MoveTemp(Data)]() mutable
@@ -335,7 +346,7 @@ void AZoomiesTile::Dress()
 
 void AZoomiesTile::Paint(UStaticMeshComponent* Component)
 {
-	static const FName Pictured[] = { TEXT("Ground"), TEXT("RoofFlat"), TEXT("RoofShingle"), TEXT("RoofTile"), TEXT("Paving"), TEXT("Grass") };
+	static const FName Pictured[] = { TEXT("Ground"), TEXT("RoofFlat"), TEXT("RoofShingle"), TEXT("RoofTile"), TEXT("Paving"), TEXT("Grass"), TEXT("Water") };
 	for (const FName& Slot : Pictured)
 	{
 		const int32 Index = Component->GetMaterialIndex(Slot);
@@ -377,11 +388,14 @@ void AZoomiesTile::PrepareLater(TSharedRef<FPlace> From, const FMeshView& Mesh, 
 	}
 	const int32 Version = Blocks.IsValidIndex(Block) ? Blocks[Block].Version : 0;
 	const bool bLand = !From->Land.empty() && &Mesh == &From->Land[0], bWire = !From->Wires.empty() && &Mesh >= &From->Wires.front() && &Mesh <= &From->Wires.back(), bWater = !From->Water.empty() && &Mesh == &From->Water[0];
+	const bool bDrives = !From->Roads.empty() && &Mesh >= &From->Roads.front() && &Mesh <= &From->Roads.back() && Mesh.Id == 1;
 	// What comes after an improvement or on request is not part of the opening.
 	const bool bThing = !From->Things.empty() && &Mesh >= &From->Things.front() && &Mesh <= &From->Things.back();
 	const bool bFirst = Level == ELevel::Bare && Version == 0 && From == Street && !bThing && !bWire;
-	Async(EAsyncExecution::ThreadPool, [Weak = TWeakObjectPtr<AZoomiesTile>(this), From, &Mesh, Block, Building, Level, bSolid, Pivot, Version, bLand, bFirst, bWire, bWater]
+	// What must stand before the fall goes first.
+	HomeThreads::Do(bFirst ? EQueuedWorkPriority::Normal : EQueuedWorkPriority::Low, [Gone = Gone, Weak = TWeakObjectPtr<AZoomiesTile>(this), From, &Mesh, Block, Building, Level, bSolid, Pivot, Version, bLand, bFirst, bWire, bWater, bDrives]
 	{
+		if (*Gone) return;
 		const TSharedRef<FPrepared> Ready = MakeShared<FPrepared>();
 		Ready->From = From;
 		Ready->Made = PlaceMeshes::Prepare({ &Mesh }, bSolid, Pivot);
@@ -394,6 +408,7 @@ void AZoomiesTile::PrepareLater(TSharedRef<FPlace> From, const FMeshView& Mesh, 
 		Ready->bFirst = bFirst;
 		Ready->bWire = bWire;
 		Ready->bWater = bWater;
+		Ready->bDrives = bDrives;
 		AsyncTask(ENamedThreads::GameThread, [Weak, Ready]
 		{
 			if (AZoomiesTile* const Self = Weak.Get()) Self->Waiting.Enqueue(Ready);
@@ -550,8 +565,8 @@ void AZoomiesTile::ParkNext(const FZoomiesKinds& Kinds)
 			const uint32 Cell = HashCombine(GetTypeHash(FMath::RoundToInt32(T[1] * 2.f)), GetTypeHash(FMath::RoundToInt32(T[2] * 2.f)));
 			// Even, where the keys of trees are odd.
 			const uint64 Key = static_cast<uint64>(HashCombine(GetTypeHash(Place_->X), GetTypeHash(Place_->Y))) << 32 | (Cell & ~3u) | 2ull;
-			if (Parked.Contains(Key)) continue;
-			Parked.Add(Key, Where);
+			if (NewParked.Contains(Key)) continue;
+			NewParked.Add(Key, Where);
 			Lot.Keys.Add(Key);
 		}
 		const uint32 Paint = static_cast<uint32>(T[5]);
@@ -559,23 +574,66 @@ void AZoomiesTile::ParkNext(const FZoomiesKinds& Kinds)
 		Paints.Emplace((Paint >> 16 & 255) / 255.f, (Paint >> 8 & 255) / 255.f, (Paint & 255) / 255.f);
 	}
 	UStaticMesh* const Mesh = bCar ? Kinds.Cars[Kind] : Kinds.Props[Kind];
-	if (Places.IsEmpty() || !Mesh) for (const uint64 Key : Lot.Keys) Parked.Remove(Key);
+	if (Places.IsEmpty() || !Mesh) for (const uint64 Key : Lot.Keys) NewParked.Remove(Key);
 	else
 	{
 		UHierarchicalInstancedStaticMeshComponent* const Component = Copies(Mesh, Places, Paints, bCar ? CarTag : nullptr);
 		const int32 Far = FMath::RoundToInt32((bCar ? CarReach : Kinds.PropReach.IsValidIndex(Kind) ? Kinds.PropReach[Kind] : 300.f) * 100.f);
 		Component->SetCullDistances(Far, Far);
-		Component->SetVisibility(true);
-		if (Mesh->GetBodySetup() && Mesh->GetBodySetup()->AggGeom.GetElementCount()) Component->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 		if (bCar)
 		{
 			Lot.Component = Component;
-			const TArray<uint64> Keys = Lot.Keys;
-			Fleet.Add(MoveTemp(Lot));
-			if (UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this)) Events->TargetsLoaded(this, Keys);
+			NewFleet.Add(MoveTemp(Lot));
 		}
+		else NewFurniture.Add(Component);
 	}
-	if (NextThing >= Kinds.Props.Num() + Kinds.Cars.Num()) Street.Reset();
+	if (NextThing >= Kinds.Props.Num() + Kinds.Cars.Num()) Swap();
+}
+
+void AZoomiesTile::Swap()
+{
+	UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this);
+	TArray<uint64> Keys;
+	Parked.GenerateKeyArray(Keys);
+	if (Events && !Keys.IsEmpty()) Events->TargetsUnloaded(Keys);
+	const auto Clear = [this](UHierarchicalInstancedStaticMeshComponent* Old)
+	{
+		if (!Old) return;
+		RemoveInstanceComponent(Old);
+		Old->DestroyComponent();
+	};
+	for (const FGrove& Old : Fleet) Clear(Old.Component.Get());
+	for (const TWeakObjectPtr<UHierarchicalInstancedStaticMeshComponent>& Old : Furniture) Clear(Old.Get());
+	Fleet = MoveTemp(NewFleet);
+	Furniture = MoveTemp(NewFurniture);
+	Parked = MoveTemp(NewParked);
+	NewFleet.Reset();
+	NewFurniture.Reset();
+	NewParked.Reset();
+	const auto Stand = [](UHierarchicalInstancedStaticMeshComponent* One)
+	{
+		if (!One) return;
+		const UStaticMesh* const Mesh = One->GetStaticMesh();
+		if (Mesh && Mesh->GetBodySetup() && Mesh->GetBodySetup()->AggGeom.GetElementCount()) One->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		One->SetVisibility(true);
+	};
+	for (const FGrove& One : Fleet) Stand(One.Component.Get());
+	for (const TWeakObjectPtr<UHierarchicalInstancedStaticMeshComponent>& One : Furniture) Stand(One.Get());
+	Parked.GenerateKeyArray(Keys);
+	if (Events && !Keys.IsEmpty()) Events->TargetsLoaded(this, Keys);
+	Street.Reset();
+}
+
+void AZoomiesTile::Refurnish(TSharedRef<FPlace> From)
+{
+	// Some of an earlier list may have been put up already, out of sight.
+	for (const FGrove& One : NewFleet) if (UHierarchicalInstancedStaticMeshComponent* const Old = One.Component.Get()) RemoveInstanceComponent(Old), Old->DestroyComponent();
+	for (const TWeakObjectPtr<UHierarchicalInstancedStaticMeshComponent>& One : NewFurniture) if (One.IsValid()) RemoveInstanceComponent(One.Get()), One->DestroyComponent();
+	NewFleet.Reset();
+	NewFurniture.Reset();
+	NewParked.Reset();
+	NextThing = 0;
+	Street = From;
 }
 
 void AZoomiesTile::PlantNext(const TArray<UStaticMesh*>& TreeKinds)
@@ -720,6 +778,11 @@ UStaticMeshComponent* AZoomiesTile::Show(const TSharedRef<FPrepared>& Ready)
 			Component->ComponentTags.Add(TEXT("ZoomiesWater"));
 			Component->ComponentTags.Add(TEXT("Water"));
 			Component->SetCastShadow(false);
+		}
+		if (Ready->bDrives)
+		{
+			Drop(Drives);
+			Drives = Component;
 		}
 		if (Ready->bLand)
 		{

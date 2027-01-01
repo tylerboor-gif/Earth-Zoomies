@@ -13,6 +13,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Async/Async.h"
 #include "Engine/StaticMesh.h"
+#include "HomeThreads.h"
 #include "PlaceMeshes.h"
 #include "PlaceServices.h"
 #include "Serialization/JsonReader.h"
@@ -283,7 +284,9 @@ void UZoomiesPlaces::LetGoOfAll()
 	for (const auto& One : Tiles)
 	{
 		if (Ready.Remove(One.Key)) OnTileGone.Broadcast(One.Key);
-		if (One.Value) Leaving.Add(One.Value);
+		if (!One.Value) continue;
+		One.Value->GiveUp();
+		Leaving.Add(One.Value);
 	}
 	for (const auto& One : Skyline) if (One.Value) One.Value->Destroy();
 	Skyline.Reset();
@@ -343,7 +346,7 @@ void UZoomiesPlaces::LookFar(double Lon, double Lat, bool bMayAsk)
 	{
 		const FIntPoint Tile(FMath::FloorToInt32(Spot.X) + I, FMath::FloorToInt32(Spot.Y) + J);
 		const double Away = AwayOf(Tile);
-		if (Away >= Least || Tile.X < 0 || Tile.X >= Across || Tile.Y < 0 || Tile.Y >= Across || Skyline.Contains(Tile) || Tiles.Contains(Tile)) continue;
+		if (Away >= Least || Tile.X < 0 || Tile.X >= Across || Tile.Y < 0 || Tile.Y >= Across || Skyline.Contains(Tile) || Ready.Contains(Tile)) continue;
 		Best = Tile;
 		Least = Away;
 	}
@@ -403,8 +406,8 @@ void UZoomiesPlaces::LookAround()
 		if (!bAlone && (Coming.Contains(Order[0].Value) || Coming.Num() >= 4)) break;
 		Want(One.Value);
 	}
-	// Homes and streets come first.
-	if (!bLeaving) LookFar(Here.Lon, Here.Lat, bNear && Coming.IsEmpty());
+	// The tile below him comes first. Then every other gets its tall buildings, also those that are being made, or a city would lie flat until they stand.
+	if (!bLeaving) LookFar(Here.Lon, Here.Lat, bNear && (Order.IsEmpty() || !Coming.Contains(Order[0].Value)));
 
 	for (auto It = Tiles.CreateIterator(); It; ++It)
 	{
@@ -412,7 +415,11 @@ void UZoomiesPlaces::LookAround()
 		if (Order.ContainsByPredicate([&Tile](const TPair<double, FIntPoint>& One) { return One.Value == Tile; })) continue;
 		if (It->Value && FVector::Dist(It->Value->GetActorLocation(), Eye) < Leave * 100.0) continue;
 		if (Ready.Remove(Tile)) OnTileGone.Broadcast(Tile);
-		if (It->Value) Leaving.Add(It->Value);
+		if (It->Value)
+		{
+			It->Value->GiveUp();
+			Leaving.Add(It->Value);
+		}
 		It.RemoveCurrent();
 		Asked.Remove(Tile);
 	}
@@ -574,7 +581,7 @@ void UZoomiesPlaces::Tick(float Seconds)
 			}
 			Skyline.Add(Answer->Tile, nullptr);
 			if (Answer->Place->Far.empty()) continue;
-			Async(EAsyncExecution::ThreadPool, [Weak = TWeakObjectPtr<UZoomiesPlaces>(this), From = Answer->Place.ToSharedRef(), Tile = Answer->Tile, Round = FarRound]
+			HomeThreads::Do(EQueuedWorkPriority::Normal, [Weak = TWeakObjectPtr<UZoomiesPlaces>(this), From = Answer->Place.ToSharedRef(), Tile = Answer->Tile, Round = FarRound]
 			{
 				const TSharedRef<PlaceMeshes::FMade> Made = PlaceMeshes::Prepare({ &From->Far[0] }, false);
 				AsyncTask(ENamedThreads::GameThread, [Weak, From, Made, Tile, Round]
@@ -604,7 +611,7 @@ void UZoomiesPlaces::Tick(float Seconds)
 				UE_LOG(LogZoomiesWorld, Warning, TEXT("No trees, cars or mailboxes: %s"), *Answer->Error);
 				continue;
 			}
-			Async(EAsyncExecution::ThreadPool, [Weak = TWeakObjectPtr<UZoomiesPlaces>(this), From = Answer->Place.ToSharedRef()]
+			HomeThreads::Do(EQueuedWorkPriority::Normal, [Weak = TWeakObjectPtr<UZoomiesPlaces>(this), From = Answer->Place.ToSharedRef()]
 			{
 				const TSharedRef<FZoomiesPlacesInner::FPrepared> Made = PrepareKinds(*From);
 				if (Made->Kinds.IsEmpty()) return;

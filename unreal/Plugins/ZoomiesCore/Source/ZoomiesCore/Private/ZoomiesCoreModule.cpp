@@ -67,8 +67,8 @@ static void LetSoundFinish()
 	FAudioCommandFence Said;
 	Said.BeginFence();
 	Said.Wait();
-	// The least urgent work begins last.
-	AsyncPool(*GThreadPool, [] {}, nullptr, EQueuedWorkPriority::Lowest).WaitFor(FTimespan::FromSeconds(2.0));
+	// It begins after the sounds that wait now. The homes keep their long work in a line of their own.
+	AsyncPool(*GThreadPool, [] {}, nullptr, EQueuedWorkPriority::Normal).WaitFor(FTimespan::FromSeconds(5.0));
 }
 
 class FZoomiesCoreModule : public FDefaultModuleImpl

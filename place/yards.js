@@ -1,6 +1,6 @@
 // Turns the aerial photograph into the ground as it is without what stands on it: lawns run on under trees, shade and roofs, and drives,
 // walks and patios keep straight edges. The trees and houses of the game stand there instead, and throw their own shade.
-import { VectorTile } from '@mapbox/vector-tile'
+import { VectorTile, classifyRings } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
 import { fillRings, fillShapes } from '../src/yards/outline.js'
 import { findDriveways } from '../src/yards/driveways.js'
@@ -93,6 +93,18 @@ function partOf({ rings, ids, streets, wide }, side, x0, y0, width, height) {
     const feature = layer.feature(i)
     if (feature.type === 3 && feature.properties.class === 'sand') sands.push(feature.loadGeometry().map(ring => ring.map(({ x, y }) => place(x / layer.extent, y / layer.extent))))
   }
+  // So is water, and the wet sand along the sea, which would turn into dry lawns.
+  const water = new VectorTile(new PbfReader(new Uint8Array(streets))).layers.water, shore = 14 * metre
+  for (let i = 0; i < (water?.length ?? 0); i++) {
+    const feature = water.feature(i), { class: kind, brunnel, intermittent } = feature.properties
+    if (feature.type !== 3 || kind === 'swimming_pool' || brunnel === 'tunnel' || intermittent) continue
+    const shape = feature.loadGeometry(), placed = ring => ring.map(({ x, y }) => place(x / water.extent, y / water.extent))
+    for (const rings of classifyRings(shape)) sands.push(rings.map(placed))
+    if (kind === 'ocean') for (const ring of shape.map(placed)) for (let k = 1; k < ring.length; k++) {
+      const [a, b] = [ring[k - 1], ring[k]]
+      if (Math.max(a[0], b[0]) > -shore && Math.max(a[1], b[1]) > -shore && Math.min(a[0], b[0]) < width + shore && Math.min(a[1], b[1]) < height + shore) stamp(kept, width, height, [strip(a, b, shore)])
+    }
+  }
   for (const rings of [...sands, ...large.map(ring => [ring])]) stamp(kept, width, height, rings)
   for (let i = 0; i < kept.length; i++) if (kept[i] > 127) homely[i] = 0
   return { kept, all, homes, avenues, homely, metre, roads: Uint8Array.from(fillShapes(parts, width, height), value => value > .5 ? 1 : 0) }
@@ -155,10 +167,10 @@ function strip(a, b, half) {
 
 /**
  * photo: { size, pixels: blue, green, red, 255 }, changed in place. near: infrared, half as fine. land: rings, ids, streets and wide of the tile.
- * Returns how many parts were cleared, the drives of the homes: { id: [u, v, width in metres] }, and the middles of the sidewalks and patios:
+ * rest: awaited between the steps, so that others get their turn; it throws once nobody needs this any more. Returns how many parts were cleared, the drives of the homes: { id: [u, v, width in metres] }, and the middles of the sidewalks and patios:
  * { points, half: half as wide, in metres }, all across and down the tile from 0 to 1. A sidewalk is too fine for the photograph, so the ground below it is grass.
  */
-export function clearYards({ size, pixels }, near, land) {
+export async function clearYards({ size, pixels }, near, land, rest) {
   const side = size >> 1, parts = 2, rim = 48, share = side / parts, drives = {}, paths = []
   if (!(land?.streets?.byteLength ?? land?.streets?.length)) return { done: 0, drives, walks: paths }
   // Every part reads the photograph as it was, also where the one before has changed it.
@@ -178,7 +190,9 @@ export function clearYards({ size, pixels }, near, land) {
       image.set(seen.subarray(((y + y0) * side + x0) * 4, ((y + y0) * side + x0 + width) * 4), y * width * 4)
       infrared?.set(near.subarray((y + y0) * side + x0, (y + y0) * side + x0 + width), y * width)
     }
+    await rest()
     const area = { width, height, metre }, { roofs, shifts } = roofsOf(all, { image, infrared, ...area }), map = yardMap({ image, infrared, roofs, roads, homely, ...area })
+    await rest()
     trimStreets({ ...map, roads, ...area })
     const found = findDriveways({ ...map, roads, metre }, homes), { walks, verges } = findSidewalks({ image, paved: map.paved, streets: avenues, roads, roofs, ...area })
     fillShapes(verges, width, height).forEach((sure, k) => { if (sure && !roofs[k]) map.paved[k] *= 1 - sure })
@@ -189,16 +203,18 @@ export function clearYards({ size, pixels }, near, land) {
       map.paved[k] *= 1 - sure
       if (sure > .5 && (map.kind[k] === GROUND.paved || map.kind[k] === GROUND.bare)) map.kind[k] = GROUND.shade
     })
+    await rest()
     const patios = []
     const { lots } = layOut({ paved: map.paved, hard: map.hard, roads, ...area }, homes, found, [], SIDEWALK, patios)
     calmLawns({ ...map, metre }, lots, GROUND)
+    await rest()
     const gains = evenLawns({ ...map, metre }, homely) ?? [1, 1, 1]
     const from = [i * share, j * share], to = [(i + 1) * share, (j + 1) * share]
     for (const { id, middle: [x, y] } of homes) {
       const drive = found.get(id)
       if (drive && x + x0 >= from[0] && y + y0 >= from[1] && x + x0 < to[0] && y + y0 < to[1]) drives[id] = [(drive.point[0] + x0) / side, (drive.point[1] + y0) / side, drive.width]
     }
-    for (const { near: [x, y], far, half } of patios) if (x + x0 >= from[0] && y + y0 >= from[1] && x + x0 < to[0] && y + y0 < to[1]) paths.push({ half, points: [[x, y], far].map(([p, q]) => [(p + x0) / side, (q + y0) / side]) })
+    for (const { near: [x, y], far, ...slab } of patios) if (x + x0 >= from[0] && y + y0 >= from[1] && x + x0 < to[0] && y + y0 < to[1]) paths.push({ ...slab, points: [[x, y], far].map(([p, q]) => [(p + x0) / side, (q + y0) / side]) })
     for (const walk of walks) {
       let path = []
       for (const [x, y] of [...walk, [-1e6, 0]]) {
@@ -209,6 +225,7 @@ export function clearYards({ size, pixels }, near, land) {
         }
       }
     }
+    await rest()
     lay(pixels, size, { ...map, kept, gains, tones: roadTones({ image, roads, kind: map.kind, ...area }) }, { x0, y0, from, to })
     for (const { ring } of homes) roof(pixels, size, ring, shifts.get(ring), { image, infrared, width, height }, { x0, y0 })
     done++

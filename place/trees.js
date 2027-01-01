@@ -13,7 +13,7 @@ import { gatherSites, plantTrees, streetRows } from '../src/plants/planting.js'
 import { KIND, SPECIES, grownKind, heightOf, kindOf, measuredHeight, seedOf } from '../src/plants/species.js'
 import { ROAD_RADIUS, makeRoadClearance } from '../src/vegetation-sites.js'
 import { claimed } from './claims.js'
-import { fillShapes } from './cover.js'
+import { FINE, fillShapes } from './cover.js'
 import { turf } from './grass.js'
 import { latOf, load, ZOOM } from './load.js'
 import { Packer, addMesh } from './pack.js'
@@ -124,7 +124,7 @@ function scanned(grid, lat, lon) {
  * shrubs and cars: as composeTile() gives them.
  * sheet: its photograph, or the satellite's colours if photographed is false. ground: heights on a grid as in builder.js.
  */
-export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid, shrubs = [], cars = [] }, sheet, photographed) {
+export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid, shrubs = [], cars = [], lanes }, sheet, photographed) {
   const lat = latOf(y + .5), lon = (x + .5) / 2 ** ZOOM * 360 - 180, metres = degreeMetres(lat), deep = (latOf(y) - latOf(y + 1)) * metres.north
   const layers = streets?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(streets))).layers : {}
   const limit = new Promise(resolve => setTimeout(resolve, 6000, []))
@@ -142,7 +142,8 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
   const outside = (s, t) => s < 0 || t < 0 || s >= 1 || t >= 1
   const heightAt = (s, t) => {
     const fx = clamp(s, 0, .9999) * (gridSize - 2) + .5, fy = clamp(t, 0, .9999) * (gridSize - 2) + .5, x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0, i = y0 * gridSize + x0
-    return (ground[i] * (1 - tx) + ground[i + 1] * tx) * (1 - ty) + (ground[i + gridSize] * (1 - tx) + ground[i + gridSize + 1] * tx) * ty
+    // As the ground is folded, see landOf() in place/tiles.js.
+    return ty > tx ? ground[i] + (ground[i + gridSize] - ground[i]) * ty + (ground[i + gridSize + 1] - ground[i + gridSize]) * tx : ground[i] + (ground[i + 1] - ground[i]) * tx + (ground[i + gridSize + 1] - ground[i + 1]) * ty
   }
   const blocked = (s, t, known) => {
     if (outside(s, t)) return true
@@ -208,11 +209,28 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
       list.push([east, north, heightAt(s, t), tall, grownKind(like[4], tall), noise(Math.round(east), Math.round(north)), light, warm])
     }
   }
-  // A trunk that would stand in a parked car moves beside it, or goes.
+  // A trunk that would stand in a parked car or on a walk moves beside it, or goes.
+  const onLane = (east, north) => {
+    const column = Math.floor((east / wide + .5) * FINE), row = Math.floor((.5 - north / deep) * FINE), k = row * FINE + column
+    return column >= 0 && row >= 0 && column < FINE && row < FINE && lanes[k >> 3] >> (k & 7) & 1
+  }
+  const trodden = (east, north, trunk) => onLane(east, north) || [[1, 0], [.7, .7], [0, 1], [-.7, .7], [-1, 0], [-.7, -.7], [0, -1], [.7, -.7]].some(([x, y]) => onLane(east + x * trunk, north + y * trunk))
+  const besideLane = ([east, north, , tall]) => {
+    const trunk = clamp(tall * .05, .35, .9)
+    if (!lanes || !trodden(east, north, trunk)) return undefined
+    for (const step of [.6, 1.2, 1.8, 2.6, 3.6]) for (let turn = 0; turn < 12; turn++) {
+      const spot = [east + Math.cos(turn * Math.PI / 6) * step, north + Math.sin(turn * Math.PI / 6) * step]
+      if (!trodden(...spot, trunk) && !blocked(spot[0] / wide + .5, .5 - spot[1] / deep)) return spot
+    }
+    return false
+  }
   const carAt = parkedAround(cars), kept = list.filter(one => {
-    const spot = besideCar(carAt, one[0], one[1])
-    if (spot) [one[0], one[1]] = spot
-    return spot !== false
+    for (const spot of [besideLane(one), besideCar(carAt, one[0], one[1])]) {
+      if (spot === false) return false
+      if (spot) [one[0], one[1]] = spot
+    }
+    one[2] = heightAt(one[0] / wide + .5, .5 - one[1] / deep)
+    return true
   })
   for (let i = 0; i < shrubs.length; i += 4) {
     const [east, north, tall, seed] = shrubs.subarray(i, i + 4), s = east / wide + .5, t = .5 - north / deep
