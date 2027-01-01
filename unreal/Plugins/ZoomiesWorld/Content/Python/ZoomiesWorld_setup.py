@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 20
+VERSION = 21
 HOME = "/ZoomiesWorld/Materials"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -522,21 +522,31 @@ float2 Edge = Corner * 2.0f - 1.0f;
 float3 Out = Right * Edge.x + Above * Edge.y;
 float Kind = floor(Tint.r * 255.0f + 0.5f);
 Leaf = (float2(fmod(Kind, 4.0f), floor(Kind / 4.0f)) * 6.0f + Frame + float2(Edge.x, -Edge.y) * 0.498f + 0.5f) / 24.0f;
-// Round, or the card would show in the light.
-float3 Ball = normalize(float3(Out.x * 0.8f + Front.x * 0.3f, Out.y * 0.8f + Front.y * 0.3f, Out.z * 0.6f + 0.5f));
-Round = float3(Ball.x, -Ball.y, Ball.z);
 float Reach = abs(Raw.x);
+// The picture's own axes, for the light. One is as long as the tree is tall, one as half the picture is.
+Along = float3(Right.x, -Right.y, Right.z);
+Upward = float3(Above.x, -Above.y, Above.z) * Reach * 0.01f;
+Toward = float3(Front.x, -Front.y, Front.z);
 // The card that throws the shadow stands behind the one that is seen, along the light, or half of every tree would lie in its own shade.
 float3 Spot = Out * Reach - Way * (Shade * 0.65f * Reach);
 return float3(Spot.x, -Spot.y, Spot.z + 50.0f) - Raw;
 """
 FAR_TREE = LEAF_TINT + """
 float4 Leaf = Texture2DSample(Sheet, SheetSampler, UV);
-Normal = normalize(Round);
+// How each leaf lies, how open it is to the sky, and how far it stands out of the picture.
+float4 Shape = Texture2DSample(Form, FormSampler, UV);
+float Tall = length(Along), Half = length(Upward);
+float3 East = Along / Tall, Above = Upward / Half, Front = normalize(Toward);
+float2 Slant = Shape.xy * 2.0f - 1.0f, Edge = (frac(UV * 24.0f) - 0.5f) / 0.498f;
+Normal = normalize(East * Slant.x + Above * Slant.y + Front * sqrt(saturate(1.0f - dot(Slant, Slant))));
+// A card has no crown to throw shade into itself, so the way of the sun through the leaves is worked out, in a ball as large as the crown.
+float3 Spot = (East * Edge.x - Above * Edge.y) * Half / Tall + Front * (Shape.a * 2.0f - 1.0f) - float3(0.0f, 0.0f, 0.1f);
+float Size = Half / Tall * 0.72f, Mid = dot(Spot, Sun), Path = max(0.0f, sqrt(max(Mid * Mid - dot(Spot, Spot) + Size * Size, 0.0f)) - Mid) / Size;
+float Shady = lerp(0.45f, 1.0f, Shape.b) * lerp(0.30f, 1.0f, exp(-1.4f * Path));
 Roughness = 0.85f;
 Opacity = Leaf.a * 1.25f;
-float3 Fresh = lerp(float3(1.02f, 1.16f, 0.80f) * Tone * 1.70f, float3(2.2f, 2.9f, 2.9f), saturate((min(Leaf.r, Leaf.b) - Leaf.g) * 80.0f));
-float3 Colour = saturate(Leaf.rgb * Fresh);
+float3 Fresh = lerp(float3(1.02f, 1.16f, 0.80f) * Tone * 1.50f, float3(2.2f, 2.9f, 2.9f), saturate((min(Leaf.r, Leaf.b) - Leaf.g) * 80.0f));
+float3 Colour = saturate(Leaf.rgb * Fresh * Shady);
 Through = Colour * float3(1.10f, 1.12f, 0.45f) * 0.45f;
 return Colour;
 """
@@ -567,7 +577,7 @@ return Texture2DSampleGrad(Sheet, SheetSampler, At, ddx(UV) / float2(8.0f, 1.0f)
 
 
 def turn_to_viewer(made, uv, tint):
-    """Has the one card of a far tree face whoever looks. Returns where on the sheet a pixel lies, and how the crown is rounded there, in the world."""
+    """Has the one card of a far tree face whoever looks. Returns where on the sheet a pixel lies, and the picture's axes in the world."""
     world, single = unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD, unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_INSTANCE
 
     def into(source, out, start, end, y):
@@ -595,7 +605,7 @@ def turn_to_viewer(made, uv, tint):
         one.set_editor_property("input_name", name)
         taken.append(one)
     made_too = []
-    for name, kind in (("Leaf", unreal.CustomMaterialOutputType.CMOT_FLOAT2), ("Round", unreal.CustomMaterialOutputType.CMOT_FLOAT3)):
+    for name, kind in (("Leaf", unreal.CustomMaterialOutputType.CMOT_FLOAT2), *((name, unreal.CustomMaterialOutputType.CMOT_FLOAT3) for name in ("Along", "Upward", "Toward"))):
         one = unreal.CustomOutput()
         one.set_editor_property("output_name", name)
         one.set_editor_property("output_type", kind)
@@ -607,14 +617,14 @@ def turn_to_viewer(made, uv, tint):
     if not EDIT.connect_material_property(moved, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET):
         raise RuntimeError("M_TreeFar: the offset could not be connected")
     across = []
-    for source, out, y in ((turned_card, "Leaf", 1000), (into(turned_card, "Round", single, to_world, 1500), "", 1500)):
+    for source, out, y in ((turned_card, "Leaf", 1000), *((into(turned_card, name, single, to_world, 1500 + 100 * index), "", 1500 + 100 * index) for index, name in enumerate(("Along", "Upward", "Toward")))):
         one = node(made, unreal.MaterialExpressionVertexInterpolator, -900, y)
         join(source, out, one, "VS")
         across.append((one, ""))
     return across
 
 
-def tree(name, code, sheet, leaves):
+def tree(name, code, sheet, leaves, form=None):
     made = material(name)
     made.set_editor_property("used_with_instanced_static_meshes", True)
     uv = node(made, unreal.MaterialExpressionTextureCoordinate, -1100, 0)
@@ -631,7 +641,9 @@ def tree(name, code, sheet, leaves):
         inputs[kind] = (node(made, unreal.MaterialExpressionPerInstanceCustomData, -800, 200 + index * 100, data_index=index, const_default_value=usual), "")
     if code is FAR_TREE:
         made.set_editor_property("tangent_space_normal", False)
-        inputs["UV"], inputs["Round"] = turn_to_viewer(made, uv, tint)
+        inputs["UV"], inputs["Along"], inputs["Upward"], inputs["Toward"] = turn_to_viewer(made, uv, tint)
+        inputs["Sun"] = (node(made, unreal.MaterialExpressionSkyAtmosphereLightDirection, -800, 700, light_index=0), "")
+        inputs["Form"] = (node(made, unreal.MaterialExpressionTextureObject, -800, 800, texture=form, sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR), "")
         del inputs["Tint"]
     else:
         inputs["Side"] = (node(made, unreal.MaterialExpressionTwoSidedSign, -800, 500), "")
@@ -934,7 +946,7 @@ def run():
         task.enter_progress_frame(1, "Trees")
         tree("Bark", BARK, texture("T_bark", True), False)
         tree("Leaves", LEAVES, texture("T_sprays", True, "png"), True)
-        tree("TreeFar", FAR_TREE, texture("T_trees_far", True, "png"), True)
+        tree("TreeFar", FAR_TREE, texture("T_trees_far", True, "png"), True, texture("T_trees_far_form", False, "png"))
         task.enter_progress_frame(1, "Ground")
         grass()
         ground(textures)

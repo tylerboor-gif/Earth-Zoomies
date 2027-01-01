@@ -36,7 +36,8 @@ FLYING
 
 THE TEST AREA
 About 0.4 square miles of a real suburb in Kentucky, as fine as we can make it today. Choose "Chilesburg, Kentucky" on the first screen, or press T
-in flight. It shows what the rest of the planet could look like. Your Mac makes its 727 houses once, before the first start, and that takes a while.
+in flight. It shows what the rest of the planet could look like. Your Mac makes its 727 houses once, before
+the first start. Together with everything else that can take 10 to 20 minutes. After that it starts quickly.
 
 WHAT WOULD HELP MOST
 After your first flight: Esc, Settings, "Test this Mac". It takes about 40 seconds and measures what each part of the picture costs on your Mac.

@@ -12,12 +12,135 @@ void ImpactFx::frame(Vec at, Vec out) {
   origin_ = at;
   up_ = unit(out, up_);
   x_ = unit(flatten(x_, up_), anySideways(up_));
+  stonesMoved_ = true;
 }
 
 void ImpactFx::puff(Vec at, Vec velocity, double size, double grow, double life, double alpha, double earth) {
   Puff& p = puffs_[static_cast<size_t>(nextPuff_)];
   nextPuff_ = (nextPuff_ + 1) % kPuffs;
   p = {at, velocity, 0, life, size, grow, alpha, earth, chance()};
+}
+
+// Smooth noise in space, from -1 to 1.
+static double clodNoise(Vec p) {
+  const Vec i{std::floor(p.x), std::floor(p.y), std::floor(p.z)}, f = p - i;
+  const auto at = [&](double x, double y, double z) {
+    const auto whole = [](double v) { return static_cast<std::uint32_t>(static_cast<std::int32_t>(v)); };
+    std::uint32_t h = whole(i.x + x) * 73856093u ^ whole(i.y + y) * 19349663u ^ whole(i.z + z) * 83492791u;
+    h = (h ^ h >> 15) * 2246822519u;
+    h = (h ^ h >> 13) * 3266489917u;
+    return static_cast<double>(h ^ h >> 16) / 2147483647.5 - 1;
+  };
+  const auto soft = [](double t) { return t * t * (3 - 2 * t); };
+  const double u = soft(f.x), v = soft(f.y), w = soft(f.z);
+  const auto row = [&](double y, double z) { return lerp(at(0, y, z), at(1, y, z), u); };
+  return lerp(lerp(row(0, 0), row(1, 0), v), lerp(row(0, 1), row(1, 1), v), w);
+}
+
+// Where a spot on the side of a cube ends up, as a share of the stone's own size.
+Vec ImpactFx::shaped(const Stone& b, Vec pick) {
+  const Vec own{b.seed * 91, b.seed * 57 + 7, b.seed * 173};
+  const int kind = static_cast<int>(b.seed * 997) % 4;
+  if (b.soil && b.rise > 0) {  // torn turf: no edge straight, level where the grass is, hanging roots and crumbs below
+    const double wide = std::max(std::fabs(pick.x), std::fabs(pick.y)), far = std::hypot(pick.x, pick.y);
+    const Vec way = far > 0 ? Vec{pick.x / far, pick.y / far, 0} : Vec{};
+    const double low = (1 - pick.z) / 2;
+    double reach = lerp(far, wide, 0.45) * (0.9 + 0.34 * clodNoise(way * 1.5 + own) + 0.16 * clodNoise(way * 3.7 + own));
+    reach *= 1 - low * (0.38 + 0.25 * clodNoise(way * 2.3 + own + Vec{0, 0, 5}));
+    const double hang = 0.95 + 0.6 * clodNoise(pick * 1.6 + own);
+    const double z = pick.z > 0 ? pick.z * (0.85 + 0.22 * clodNoise(pick * 1.9 + own) - 0.4 * std::pow(wide, 4)) : pick.z * hang;
+    return {way.x * reach, way.y * reach, z};
+  }
+  if (b.soil) {  // a clod: round at heart, corners pushed in and out, broken through on one side
+    const Vec way = unit(pick, {0, 0, 1});
+    double far = lerp(length(pick), 1.15, 0.7) * (0.82 + 0.33 * clodNoise(way * 1.4 + own) + 0.2 * clodNoise(way * 3.3 + own));
+    const Vec broken = unit({std::sin(b.seed * 400), std::cos(b.seed * 400), kind == 1 ? 0.2 : -0.7}, {0, 0, 1});
+    const double over = dot(way, broken) * far;
+    Vec p = way * far;
+    if (over > 0.42) p -= broken * ((over - 0.42) * 0.85);
+    if (b.turf) p.z = std::min(p.z, 0.42 + 0.1 * clodNoise(pick * 2.1 + own));  // here it was the lawn
+    if (kind == 1) p.z *= 0.5;
+    if (kind == 2) { p.x *= 1.3; p.y *= 0.72; }
+    if (kind == 3) p.x *= 1 - 0.45 * ramp(p.y, -0.6, 0.9);
+    return p;
+  }
+  // Paving breaks flat: eight corners, and what lies between them is straight.
+  const auto cornerAt = [&](double px, double py, double pz) {
+    const auto chip = [&](int which) {
+      const double wave = std::sin((b.seed * 191 + which * 17.3 + px * 3.1 + py * 7.7 + pz * 13.3) * 5.3) * 437.5;
+      return wave - std::floor(wave);
+    };
+    Vec by{px, py, pz};
+    if (b.rise > 0) {  // the outline of a slab is broken, its thickness is not
+      const double cut = 0.72 + 0.28 * std::fabs(std::sin((b.seed * 91 + px * 3.1 + py * 7.7) * 5.3));
+      by.x *= cut;
+      by.y *= cut;
+      return by;
+    }
+    by = {px * (0.62 + 0.38 * chip(0)), py * (0.62 + 0.38 * chip(1)), pz * (0.62 + 0.38 * chip(2))};
+    if (kind == 0 && pz > 0) { by.y = py * 0.09 + 0.4 * (b.seed > 0.5 ? 1 : -1); by.z = 0.75 + 0.2 * px; }  // a wedge, its edge to one side
+    if (kind == 1 && px > 0) by = {1.4, py * 0.13, pz * 0.15 - 0.3};  // a shard
+    if (kind == 2) by.z *= 0.42;
+    if (kind == 3 && px * py > 0 && pz > 0) by.z *= 0.35;  // a lump with two corners knocked off
+    return by;
+  };
+  const double u = (pick.x + 1) / 2, v = (pick.y + 1) / 2, w = (pick.z + 1) / 2;
+  const auto row = [&](double y, double z) { return cornerAt(-1, y, z) * (1 - u) + cornerAt(1, y, z) * u; };
+  Vec p = (row(-1, -1) * (1 - v) + row(1, -1) * v) * (1 - w) + (row(-1, 1) * (1 - v) + row(1, 1) * v) * w;
+  // Small bites out of its outline.
+  const double rim = std::max(std::fabs(pick.x), std::fabs(pick.y));
+  if (rim > 0.99) {
+    const double bite = 1 - 0.07 * (1 + clodNoise(Vec{pick.x, pick.y, 0} * 3.3 + own));
+    p.x *= bite;
+    p.y *= bite;
+  }
+  return p;
+}
+
+// Works out the form of a stone once, when it breaks off. Later it only moves and turns.
+void ImpactFx::form(size_t index) {
+  const Stone& b = stones_[index];
+  const size_t first = index * kStoneCorners;
+  // Corners of different sides at the same spot of the cube, found once.
+  static const std::vector<Vec> cube = [] {
+    std::vector<Vec> out;
+    for (int side = 0; side < 6; ++side) for (int j = 0; j <= kCuts; ++j) for (int i = 0; i <= kCuts; ++i) {
+      const int k = side / 2;
+      const double sign = side % 2 ? -1 : 1;
+      double pick[3];
+      pick[k] = sign;
+      pick[(k + 1) % 3] = (2.0 * i / kCuts - 1) * sign;
+      pick[(k + 2) % 3] = 2.0 * j / kCuts - 1;
+      out.push_back({pick[0], pick[1], pick[2]});
+    }
+    return out;
+  }();
+  static const std::vector<int> twin = [] {  // the first corner at the same spot
+    std::vector<int> out;
+    for (size_t i = 0; i < cube.size(); ++i) {
+      size_t j = 0;
+      while (length(cube[i] - cube[j]) > 1e-6) ++j;
+      out.push_back(static_cast<int>(j));
+    }
+    return out;
+  }();
+  for (size_t i = 0; i < cube.size(); ++i) {
+    const size_t same = static_cast<size_t>(twin[i]);
+    const Vec p = same < i ? Vec{} : shaped(b, cube[i]);
+    shape_[first + i] = same < i ? shape_[first + same] : Vec{p.x * b.size.x, p.y * b.size.y, p.z * b.size.z};
+    turned_[first + i] = {};
+  }
+  const std::vector<int>& three = oneStone();
+  for (size_t t = 0; t < three.size(); t += 3) {
+    const size_t a = first + static_cast<size_t>(three[t]), c = first + static_cast<size_t>(three[t + 1]), d = first + static_cast<size_t>(three[t + 2]);
+    const Vec way = cross(shape_[d] - shape_[a], shape_[c] - shape_[a]);
+    for (const size_t one : {a, c, d}) turned_[one] += way;
+  }
+  // Paving has sharp edges and even sides. Soil is soft all round, but for the rim of its grass.
+  Vec sum[2][kStoneCorners];  // [1]: the top of soil, by spot; paving: by side
+  const auto shared = [&](int i) -> Vec& { const int side = i / kSideCorners; return b.soil ? sum[side == 4][twin[static_cast<size_t>(i)]] : sum[0][side]; };
+  for (int i = 0; i < kStoneCorners; ++i) shared(i) += turned_[first + static_cast<size_t>(i)];
+  for (int i = 0; i < kStoneCorners; ++i) turned_[first + static_cast<size_t>(i)] = unit(shared(i), cube[static_cast<size_t>(i)]);
 }
 
 void ImpactFx::slam(Vec at, Vec out, double strength, bool soil) {
@@ -39,15 +162,16 @@ void ImpactFx::slam(Vec at, Vec out, double strength, bool soil) {
   }
   // Slabs of the ground, broken and tipped up in two rough rings around him.
   // Turf tears into more and smaller pieces than paving, and they are as thick as its roots.
-  const int slabs = static_cast<int>(lerp(14, 34, s) * (soil ? 3.2 : 1));
+  const int slabs = static_cast<int>(lerp(14, 34, s) * (soil ? 2.7 : 1));
   for (int i = 0; i < slabs; ++i) {
     const bool outer = i % 3 == 0;
     const double away = (outer ? between(1.9, 2.7) : between(1.05, 1.6)) * big;
     const Vec way = round(2 * kPi * (i + between(0.1, 0.9)) / slabs);
-    Stone& b = stones_[static_cast<size_t>(nextStone_)];
+    const size_t index = static_cast<size_t>(nextStone_);
+    Stone& b = stones_[index];
     nextStone_ = (nextStone_ + 1) % kStones;
     b = Stone{};
-    b.soil = soil;
+    b.soil = b.turf = soil;
     b.size = {between(0.18, 0.42) * big, between(0.22, 0.5) * big, between(0.05, 0.10) * big};
     if (soil) {
       const double part = lerp(0.22, 0.75, std::pow(chance(), 1.6));  // a few large ones among many small ones
@@ -62,16 +186,19 @@ void ImpactFx::slam(Vec at, Vec out, double strength, bool soil) {
     b.axis = b.flat;
     b.life = kSlabLife * between(0.8, 1);
     b.seed = chance();
+    form(index);
   }
   // Stones: most of them low and wide, a few high up.
-  for (int i = 0; i < static_cast<int>(lerp(20, 64, s) * (soil ? 2.2 : 1)); ++i) {
+  for (int i = 0; i < static_cast<int>(lerp(20, 64, s) * (soil ? 3.2 : 1)); ++i) {
     const Vec way = round(between(0, 2 * kPi));
     const double lift = between(0.25, 1.25);
-    Stone& b = stones_[static_cast<size_t>(nextStone_)];
+    const size_t index = static_cast<size_t>(nextStone_);
+    Stone& b = stones_[index];
     nextStone_ = (nextStone_ + 1) % kStones;
     b = Stone{};
-    const double size = lerp(soil ? 0.012 : 0.025, soil ? 0.085 : 0.15, std::pow(chance(), 3)) * big;
+    const double size = lerp(soil ? 0.01 : 0.025, soil ? 0.095 : 0.15, std::pow(chance(), soil ? 5 : 3)) * big;
     b.soil = soil;
+    b.turf = soil && size > 0.03 && chance() < 0.45;
     b.size = {size * between(0.8, 1.9), size * between(0.7, 1.2), size * between(0.45, 1.0)};
     b.out = up_;
     b.floor = at;
@@ -83,6 +210,7 @@ void ImpactFx::slam(Vec at, Vec out, double strength, bool soil) {
     b.spin = between(4, 16);
     b.life = between(4, 9);
     b.seed = chance();
+    form(index);
   }
 }
 
@@ -114,6 +242,7 @@ void ImpactFx::update(double dt, Vec eye) {
   for (Stone& b : stones_) {
     if (b.life <= 0) continue;
     b.age += dt;
+    if (b.rise > 0 ? b.age < 1 || b.age > b.life - 3.1 : b.spin != 0 || b.age > b.life - 0.9) stonesMoved_ = true;
     if (b.age >= b.life) {
       b = Stone{};
       continue;
@@ -146,6 +275,7 @@ void ImpactFx::clear() {
   puffs_.assign(kPuffs, Puff{});
   stones_.assign(kStones, Stone{});
   puffsAlive_ = stonesAlive_ = 0;
+  stonesMoved_ = true;
 }
 
 void ImpactFx::rebase(Vec newX, Vec newY, Vec newZ, Vec offset) {
@@ -189,77 +319,53 @@ void ImpactFx::dust(std::vector<FxCorner>& out) const {
 }
 
 void ImpactFx::stones(std::vector<FxCorner>& out, std::vector<Vec>& facing) const {
-  out.assign(static_cast<size_t>(kStones) * 24, FxCorner{});
+  out.assign(static_cast<size_t>(kStones) * kStoneCorners, FxCorner{});
   facing.assign(out.size(), Vec{0, 0, 1});
-  size_t at = 0;
-  for (const Stone& b : stones_) {
-    if (b.life > 0) {
-      Vec a = b.long_, c = b.flat, middle = b.at;
-      double size = 1 - ramp(b.age, b.life - 0.8, b.life);
-      if (b.rise > 0) {  // up at once, with a little too much swing, and in the end back into the ground
-        const double swing = 1 - std::exp(-22 * b.age) * std::cos(30 * b.age), sink = ramp(b.age, b.life - 3, b.life);
-        const double tilt = b.rise * swing * (1 - sink);
-        a = turn(a, c, -tilt);
-        middle = b.floor + b.out * (std::sin(tilt) * b.size.x * 0.75 - b.size.z * (0.6 + 1.6 * sink));
-        size = 1;
-      }
-      const Vec n = cross(a, c);
-      const Vec axes[3] = {a, c, n};
-      const double half[3] = {b.size.x * size, b.size.y * size, b.size.z * size};
-      // What flies is broken off, and no two pieces alike: wedges, shards that run out to a point, flat chips and lumps.
-      const int kind = b.soil ? 3 : static_cast<int>(b.seed * 997) % 4;
-      const auto cornerAt = [&](const double* pick) {
-        double by[3] = {pick[0], pick[1], pick[2]};
-        const auto chip = [&](int which) {
-          const double wave = std::sin((b.seed * 191 + which * 17.3 + pick[0] * 3.1 + pick[1] * 7.7 + pick[2] * 13.3) * 5.3) * 437.5;
-          return wave - std::floor(wave);
-        };
-        if (b.rise > 0) {  // the outline of a slab is broken, its thickness is not
-          const double cut = 0.72 + 0.28 * std::fabs(std::sin((b.seed * 91 + pick[0] * 3.1 + pick[1] * 7.7) * 5.3));
-          by[0] *= cut;
-          by[1] *= cut;
-          if (b.soil) {  // torn, not cut: narrower below, and no edge straight
-            const double low = pick[2] < 0 ? 0.3 : 0.65;
-            by[0] *= low + 0.5 * chip(0);
-            by[1] *= low + 0.5 * chip(1);
-            by[2] *= 0.45 + 0.7 * chip(2);
-          }
-        } else {
-          for (int n3 = 0; n3 < 3; ++n3) by[n3] *= 0.62 + 0.38 * chip(n3);
-          if (kind == 0 && pick[2] > 0) { by[1] = pick[1] * 0.09 + 0.4 * (b.seed > 0.5 ? 1 : -1); by[2] = 0.75 + 0.2 * pick[0]; }  // a wedge, its edge to one side
-          if (kind == 1 && pick[0] > 0) { by[0] = 1.4; by[1] = pick[1] * 0.13; by[2] = pick[2] * 0.15 - 0.3; }  // a shard
-          if (kind == 2) by[2] *= 0.42;
-          if (kind == 3 && pick[0] * pick[1] > 0 && pick[2] > 0) by[2] *= 0.35;  // a lump with two corners knocked off
-        }
-        return axes[0] * (half[0] * by[0]) + axes[1] * (half[1] * by[1]) + axes[2] * (half[2] * by[2]);
-      };
-      for (int side = 0; side < 6; ++side) {
-        const int k = side / 2, u = (k + 1) % 3, v = (k + 2) % 3;
-        const double sign = side % 2 ? -1 : 1;
-        for (int i = 0; i < 4; ++i) {
-          const size_t to = at + static_cast<size_t>(side * 4 + i);
-          const double p = kCorner[i][0] * sign, q = kCorner[i][1];
-          double pick[3];
-          pick[k] = sign;
-          pick[u] = p;
-          pick[v] = q;
-          out[to].at = local(middle + cornerAt(pick) - origin_);
-          out[to].uv = {static_cast<float>(half[u] * p), static_cast<float>(half[v] * q), static_cast<float>(b.seed), static_cast<float>(k == 2 && sign > 0 ? 1 : 0), static_cast<float>(b.soil ? 1 : 0), 0, 0, 0};
-        }
-        const FxCorner* f = &out[at + static_cast<size_t>(side * 4)];
-        const Vec way = unit(cross(f[3].at - f[1].at, f[2].at - f[0].at) * -1, local(axes[k] * sign));
-        // A clod has no sharp edges: it is lit as if it were round.
-        for (size_t i = 0; i < 4; ++i) facing[at + static_cast<size_t>(side * 4) + i] = b.soil ? unit(way + unit(f[i].at - local(middle - origin_), way) * 0.9, way) : way;
-      }
+  for (size_t index = 0; index < stones_.size(); ++index) {
+    const Stone& b = stones_[index];
+    if (b.life <= 0) continue;
+    Vec a = b.long_, middle = b.at;
+    double size = 1 - ramp(b.age, b.life - 0.8, b.life);
+    if (b.rise > 0) {  // up at once, with a little too much swing, and in the end back into the ground
+      const double swing = 1 - std::exp(-22 * b.age) * std::cos(30 * b.age), sink = ramp(b.age, b.life - 3, b.life);
+      const double tilt = b.rise * swing * (1 - sink);
+      a = turn(a, b.flat, -tilt);
+      middle = b.floor + b.out * (std::sin(tilt) * b.size.x * 0.75 - b.size.z * (0.6 + 1.6 * sink));
+      size = 1;
     }
-    at += 24;
+    const Vec centre = local(middle - origin_), ax = local(a), ay = local(b.flat), az = cross(ax, ay);
+    const double half[3] = {b.size.x * size, b.size.y * size, b.size.z * size};
+    const auto placed = [&](Vec v) { return ax * v.x + ay * v.y + az * v.z; };
+    for (int i = 0; i < kStoneCorners; ++i) {
+      const size_t to = index * kStoneCorners + static_cast<size_t>(i);
+      const int side = i / kSideCorners, k = side / 2, across = i % (kCuts + 1), up = i % kSideCorners / (kCuts + 1);
+      const double p = (2.0 * across / kCuts - 1) * (side % 2 ? -1 : 1), q = 2.0 * up / kCuts - 1;
+      out[to].at = centre + placed(shape_[to]) * size;
+      facing[to] = placed(turned_[to]);
+      // Grass ends a little before the rim of the top.
+      const double top = side != 4 || (b.soil && !b.turf) ? 0 : b.soil && std::max(std::fabs(p), std::fabs(q)) > 0.99 ? 0.45 : 1;
+      out[to].uv = {static_cast<float>(half[(k + 1) % 3] * p), static_cast<float>(half[(k + 2) % 3] * q), static_cast<float>(b.seed), static_cast<float>(top), static_cast<float>(b.soil ? 1 : 0), 0, 0, 0};
+    }
   }
+}
+
+const std::vector<int>& ImpactFx::oneStone() {
+  static const std::vector<int> made = [] {
+    std::vector<int> out;
+    for (int side = 0; side < 6; ++side) for (int j = 0; j < kCuts; ++j) for (int i = 0; i < kCuts; ++i) {
+      const int at = (side * (kCuts + 1) + j) * (kCuts + 1) + i;
+      const int corner[4] = {at, at + 1, at + kCuts + 2, at + kCuts + 1};
+      for (const int k : {0, 2, 1, 0, 3, 2}) out.push_back(corner[k]);
+    }
+    return out;
+  }();
+  return made;
 }
 
 // Unreal shows a triangle from the side it runs clockwise on.
 std::vector<int> ImpactFx::stoneTriangles() {
   std::vector<int> out;
-  for (int i = 0; i < kStones * 6; ++i) for (const int k : {0, 2, 1, 0, 3, 2}) out.push_back(i * 4 + k);
+  for (int i = 0; i < kStones; ++i) for (const int k : oneStone()) out.push_back(i * kStoneCorners + k);
   return out;
 }
 
