@@ -285,6 +285,35 @@ TUniquePtr<FTexturePlatformData> PlaceMeshes::PreparePicture(const uint8* Pixels
 	return Data;
 }
 
+TUniquePtr<FTexturePlatformData> PlaceMeshes::PrepareTones(const TArray<uint8>& Before, const TArray<uint8>& After, int32 Size, int32 Cells)
+{
+	TUniquePtr<FTexturePlatformData> Data = MakeUnique<FTexturePlatformData>();
+	Data->SizeX = Cells;
+	Data->SizeY = Cells;
+	Data->SetNumSlices(1);
+	Data->PixelFormat = PF_B8G8R8A8;
+	FTexture2DMipMap* const Mip = new FTexture2DMipMap(Cells, Cells);
+	Data->Mips.Add(Mip);
+	Mip->BulkData.Lock(LOCK_READ_WRITE);
+	FColor* const To = reinterpret_cast<FColor*>(Mip->BulkData.Realloc(int64(Cells) * Cells * sizeof(FColor)));
+	const int32 Step = Size / Cells;
+	for (int32 Row = 0; Row < Cells; Row++) for (int32 Column = 0; Column < Cells; Column++)
+	{
+		FLinearColor Was(0, 0, 0), Is(0, 0, 0);
+		for (int32 Y = Row * Step; Y < (Row + 1) * Step; Y++) for (int32 X = Column * Step; X < (Column + 1) * Step; X++)
+		{
+			const int32 I = (Y * Size + X) * 4;
+			Was += FLinearColor(FColor(Before[I], Before[I + 1], Before[I + 2]));
+			Is += FLinearColor(FColor(After[I], After[I + 1], After[I + 2]));
+		}
+		// A quarter of the factor fits into a colour.
+		const auto Share = [](float A, float B) { return FMath::Clamp(A / FMath::Max(B, 0.01f), 0.2f, 4.0f) / 4.0f; };
+		To[Row * Cells + Column] = FLinearColor(Share(Is.R, Was.R), Share(Is.G, Was.G), Share(Is.B, Was.B)).ToFColor(true);
+	}
+	Mip->BulkData.Unlock();
+	return Data;
+}
+
 UTexture2D* PlaceMeshes::FinishPicture(UObject* Outer, TUniquePtr<FTexturePlatformData> Data)
 {
 	check(IsInGameThread());

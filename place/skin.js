@@ -1,5 +1,5 @@
 import { drawSign } from './signs.js'
-import { strokes } from './record.js'
+import { BANK, strokes } from './record.js'
 import { apart, stepped } from './twins.js'
 import { areaOf, coverByte, furnish, parapet } from './roofs.js'
 import { gableDress, homeWall, otherWall } from './openings.js'
@@ -411,6 +411,11 @@ export function skinOf(mesh, range, detail, wires) {
   let spot
   for (const face of faces) {
     const { corners, kind, flag, n, colour } = face
+    if (kind === BANK) {
+      const points = corners.map(({ p }) => p), wide = mesh.wide || 1, deep = mesh.deep || 1
+      paving.face('Ground', points, n, points.map(([x, y]) => [x / wide + .5, .5 - y / deep]), colour)
+      continue
+    }
     if (kind >= 30) {
       pave(paving, face)
       continue
