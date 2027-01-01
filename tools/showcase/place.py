@@ -1,6 +1,6 @@
 # Where the copies stand: trees and shrubs, fences, mailboxes, lamps, coolers, vents. Rows for layout.bin, in the plugin's own axes
 from facade import *; import pack, trees, props, geopandas as gpd; from s10_ground import at; from scipy.spatial import cKDTree
-ALT=305.
+ALT=305.; ART=os.path.join(os.path.dirname(os.path.abspath(__file__)),'../../unreal/Plugins/ZoomiesShowcase/Art/')
 def rows(P,z,turn,lean,sx,sz):
     """P: metres in the photo's grid, turn: radians counter-clockwise from east in that grid"""
     P=np.asarray(P,float).reshape(-1,2)@pack.TE.T; n=len(P); f=lambda v:np.broadcast_to(np.asarray(v,float),(n,)); return np.c_[P[:,0]*100,-P[:,1]*100,(f(z)-ALT)*100,-np.degrees(f(turn)+pack.TURN),f(lean),f(sx),f(sz)]
@@ -105,14 +105,17 @@ def fences(G,rng,F,soil,Z):
     V={}
     for i,f in enumerate(J): V.setdefault(root(i),{}).setdefault('FencePrivacy' if f['h']>1.58 else 'FenceRails' if f['dens']<1.75 else 'FencePickets',[]).append(np.linalg.norm(f['b']-f['a']))
     for i,f in enumerate(J): w={k:sum(l) for k,l in V[root(i)].items()}; f['kind']=max(w,key=w.get)
+    # new boards are the colour of honey, after some years they are grey: a yard has one or the other
+    age={k:rng.random() for k in V}
+    for i,f in enumerate(J): f['kind']='FenceGrey' if f['kind']=='FencePrivacy' and age[root(i)]<.55 else f['kind']
     for f in J:
         a,b=f['a'],f['b']; L=np.linalg.norm(b-a); m=(a+b)/2
         if L<2 or max(abs(a).max(),abs(b).max())>509: continue
         p=np.linspace(a,b,9)
         if (at(Z['near'],p)<1.2).mean()>.4: continue
-        k=f['kind']; hh=dict(FencePrivacy=1.83,FenceRails=1.34,FencePickets=1.42)[k]; n=max(int(round(L/2.44)),1); t=(np.arange(n)+.5)/n; c=a+(b-a)*t[:,None]; e0,e1=a+(b-a)*(np.arange(n)/n)[:,None],a+(b-a)*((np.arange(n)+1)/n)[:,None]; z0,z1=at(soil,e0),at(soil,e1); lean=np.degrees(np.arctan2(z1-z0,L/n)); ok=(at(F['dR'],c)>.3)
+        k=f['kind']; hh=dict(FencePrivacy=1.83,FenceGrey=1.83,FenceRails=1.34,FencePickets=1.42)[k]; n=max(int(round(L/2.44)),1); t=(np.arange(n)+.5)/n; c=a+(b-a)*t[:,None]; e0,e1=a+(b-a)*(np.arange(n)/n)[:,None],a+(b-a)*((np.arange(n)+1)/n)[:,None]; z0,z1=at(soil,e0),at(soil,e1); lean=np.degrees(np.arctan2(z1-z0,L/n)); ok=(at(F['dR'],c)>.3)
         B.setdefault(k,[]).append(rows(c,(z0+z1)/2,np.arctan2(*(b-a)[::-1]),lean,L/n/2.44,np.clip(f['h']/hh,.92,1.1))[ok]); B.setdefault(k+'_n',[]).append(n)
-    for k in ('FencePrivacy','FenceRails','FencePickets'):
+    for k in ('FencePrivacy','FenceGrey','FenceRails','FencePickets'):
         if k in B: G.append((k,'fence',0.,np.concatenate(B[k]),None)); print(k,sum(B[k+'_n']))
 def small(G,rng,F,soil,Z,H,poles):
     M=[];C=[];V=[];Pp=[]
@@ -211,18 +214,27 @@ def shore(G,rng,F,soil,TP):
     def pick(m,per): j,i=np.nonzero(m); k=rng.random(len(j))<per*.0625; return np.c_[(i[k]+rng.random(k.sum()))*.25-512,512-(j[k]+rng.random(k.sum()))*.25]
     P=np.concatenate([pick((out<1.)&(out>0)&(patch>-.35),1.6),pick((inn<.8)&(inn>0)&(patch>.1),1.5)]); z=at(soil,P)-.05; G.append(('Reeds','prop',220.,rows(P,z,rng.uniform(0,6.28,len(P)),rng.normal(0,3,len(P)),rng.uniform(.8,1.25,len(P)),rng.uniform(.6,1.15,len(P))),None)); print('reeds',len(P))
     B=pick((out>1.)&(out<4.2)&(patch>.45)&(F['dR']>2.5)&(F['dC']>1.5),.42)
-    for q,m in (('bush',rng.random(len(B))<.6),('yew',None)):
-        m=~last if m is None else m; last=m; k=B[m]; sz=rng.uniform(.75,1.7,len(k)); G.append((q,'tree',0.,rows(k,at(soil,k)-.05,rng.uniform(0,6.28,len(k)),0,sz*rng.uniform(.9,1.3,len(k)),sz),np.c_[rng.uniform(.75,1.1,len(k)),rng.random(len(k))]))
+    for q,m in (('wild_b',rng.random(len(B))<.7),('wild_a',None)):
+        m=~last if m is None else m; last=m; k=B[m]; sz=rng.uniform(.45,1.05,len(k)); G.append((q,'tree',0.,rows(k,at(soil,k)-.05,rng.uniform(0,6.28,len(k)),0,sz*rng.uniform(.9,1.3,len(k)),sz),np.c_[rng.uniform(.75,1.1,len(k)),rng.random(len(k))]))
     print('brush on the bank',len(B))
+def thicket(G,rng,F,soil,Z,TP):
+    """young growth under and between the trees wherever the photo shows a wood's floor: dense along its edge, thin inside, as high as the laser says"""
+    w=(cv2.imread(ART+'T_ground_kind.png')[...,0]>128); inn=cv2.distanceTransform(w.astype(np.uint8),cv2.DIST_L2,5)*.25; tall=cv2.GaussianBlur(cv2.dilate(Z['veg'].astype(np.float32),np.ones((5,5))),(0,0),2.); ok=w&(F['dR']>1.8)&(F['dC']>1.1)&(Z['near']>1.4)&~F['water']; P=[]
+    for step,lo,hi in ((1.9,.3,6.),(3.6,6.,999.)):
+        g=np.arange(-508,508,step); x,y=np.meshgrid(g,g); p=np.c_[x.ravel(),y.ravel()]; p+=rng.uniform(-.42,.42,p.shape)*step; i=np.clip(((p[:,0]+512)*4).astype(int),0,4095); j=np.clip(((512-p[:,1])*4).astype(int),0,4095); P.append(p[ok[j,i]&(inn[j,i]>lo)&(inn[j,i]<=hi)])
+    P=np.concatenate(P); h=at(tall,P); t=np.where(h>5,rng.uniform(1.1,2.9,len(P)),np.clip(h*rng.uniform(.65,1.,len(P)),1.,4.2)); keep=(cKDTree(TP).query(P)[0]>.7)&((h>.8)|(rng.random(len(P))<.4)); P,t=P[keep],t[keep]; k=np.where(t*rng.uniform(.85,1.15,len(t))>2.2,'wild_a','wild_b')
+    for q in ('wild_a','wild_b'):
+        m=k==q; sz=t[m]/trees.WILD[q]['h']; G.append((q,'tree',0.,rows(P[m],at(soil,P[m])-.05,rng.uniform(0,6.28,m.sum()),rng.normal(0,3,m.sum()),np.clip(sz*rng.uniform(.9,1.35,m.sum()),.5,1.6),sz),np.c_[rng.uniform(.72,1.12,m.sum()),rng.random(m.sum())]))
+    print('young growth',len(P))
 def everything(H):
-    rng=np.random.default_rng(5); G=[]; Z=np.load(O+'layers.npz'); Z={k:Z[k] for k in('veg','near')}; F=dict(np.load(O+'fields.npz')); Z['near']=np.minimum(Z['near'],walls(H)); soil=np.load(O+'soil.npy'); TP,_,poles,_=flora(G,rng,F,soil,Z); green(G,rng,F,soil,Z,H,TP); fences(G,rng,F,soil,Z); small(G,rng,F,soil,Z,H,poles); shore(G,rng,F,soil,TP); cars(G,rng,F,soil,H); return G
+    rng=np.random.default_rng(5); G=[]; Z=np.load(O+'layers.npz'); Z={k:Z[k] for k in('veg','near')}; F=dict(np.load(O+'fields.npz')); Z['near']=np.minimum(Z['near'],walls(H)); soil=np.load(O+'soil.npy'); TP,_,poles,_=flora(G,rng,F,soil,Z); green(G,rng,F,soil,Z,H,TP); fences(G,rng,F,soil,Z); small(G,rng,F,soil,Z,H,poles); shore(G,rng,F,soil,TP); thicket(G,rng,F,soil,Z,TP); cars(G,rng,F,soil,H); return G
 # the leaves' material knows each kind by the fourth number of its corners, in sixteenths
-LEAF=dict(pear_a=0,pear_b=0,maple_a=1,maple_b=1,oak_a=2,locust=3,tall_a=4,tall_b=4,crab=5,spruce_a=6,spruce_b=6,pine=7,box=8,yew=9,bush=10,low=11)
+LEAF=dict(pear_a=0,pear_b=0,maple_a=1,maple_b=1,oak_a=2,locust=3,tall_a=4,tall_b=4,crab=5,spruce_a=6,spruce_b=6,pine=7,box=8,yew=9,bush=10,low=11,wild_a=10,wild_b=10)
 def grown(k):
     g=trees.make(k); g['leaves']['c']=g['leaves']['c'].copy(); g['leaves']['c'][:,3]=(LEAF[k]+.5)/16; return pack.model(k,g,('nanite','twosided','trunk') if k in trees.SPECIES else ('nanite','twosided','nofield'))
 def models():
     import multiprocessing as mp
-    with mp.Pool(3) as p: M=p.map(grown,[*trees.SPECIES,*trees.SHRUBS],chunksize=1)
+    with mp.Pool(3) as p: M=p.map(grown,[*trees.SPECIES,*trees.SHRUBS,*trees.WILD],chunksize=1)
     for k,(f,fl) in props.ALL.items(): M.append(pack.model(k,f(),fl))
     import cars as K
     for c in K.catalog():

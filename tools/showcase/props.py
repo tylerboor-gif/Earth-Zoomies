@@ -3,7 +3,7 @@ import numpy as np
 from mesh import Mesh
 X,Y,Z=np.eye(3)
 def bx(m,slot,x0,y0,z0,x1,y1,z1,c,part='detail'): m.box(slot,part,[x0,y0,z0],[x1-x0,0,0],[0,y1-y0,0],[0,0,z1-z0],c)
-def privacy(seed=0,L=2.44,h=1.83,col=(.40,.33,.27)):
+def privacy(seed=0,L=2.44,h=1.83,col=(.62,.52,.40)):
     r=np.random.default_rng(seed); m=Mesh(); c=np.array(col); n=17; w=L/n
     for i in range(n):
         x=-L/2+i*w+.004; t=np.r_[np.clip(c*r.uniform(.78,1.16)*[1,r.uniform(.96,1.03),r.uniform(.92,1.05)],0,1),r.random()]; H=h+r.normal(0,.006); y=-.010+r.normal(0,.0015); a,b,d=x,x+w-.008,.022; e=.028
@@ -57,4 +57,4 @@ def mulch():
     n=1500; q=np.sqrt(r.random(n))*1.04; t=r.random(n)*2*np.pi; P=np.c_[R*q*np.cos(t),R*q*np.sin(t),f(np.minimum(q,.99))+.008+r.random(n)*.012]; a=r.random(n)*2*np.pi; l=r.uniform(.02,.055,n)[:,None]; b=r.uniform(.006,.014,n)[:,None]; d=np.c_[np.cos(a),np.sin(a),r.normal(0,.28,n)]; s=np.c_[-np.sin(a),np.cos(a),r.normal(0,.35,n)]
     V=np.stack([P-d*l-s*b,P+d*l-s*b,P+d*l*.85+s*b,P-d*l*.9+s*b],1).reshape(-1,3); N=np.cross(d,s); N/=np.linalg.norm(N,axis=1)[:,None]; c=np.array([.27,.175,.115])*r.uniform(.5,1.45,n)[:,None]*np.c_[np.ones(n),r.uniform(.9,1.08,n),r.uniform(.85,1.1,n)]; i=np.arange(n)*4
     m.add('wood','detail',V,np.repeat(N,4,0),V[:,:2]*3,np.repeat(np.c_[np.clip(c,0,1),r.random(n)],4,0),np.r_[np.c_[i,i+1,i+2],np.c_[i,i+2,i+3]]); return m.done()
-ALL=dict(Mulch=(mulch,('nanite',)),FencePrivacy=(privacy,('nanite','solid')),FenceRails=(rails,('nanite','solid')),FencePickets=(pickets,('nanite','solid')),Mailbox=(mailbox,('nanite','solid')),StreetLamp=(lamp,('nanite','solid')),Cooler=(cooler,('nanite','solid')),RoofVent=(vent,('nanite','nofield')),RoofPipe=(pipe,('nanite','nofield')),Trampoline=(trampoline,('nanite','solid')))
+ALL=dict(Mulch=(mulch,('nanite',)),FencePrivacy=(privacy,('nanite','solid')),FenceGrey=(lambda:privacy(3,col=(.53,.495,.445)),('nanite','solid')),FenceRails=(rails,('nanite','solid')),FencePickets=(pickets,('nanite','solid')),Mailbox=(mailbox,('nanite','solid')),StreetLamp=(lamp,('nanite','solid')),Cooler=(cooler,('nanite','solid')),RoofVent=(vent,('nanite','nofield')),RoofPipe=(pipe,('nanite','nofield')),Trampoline=(trampoline,('nanite','solid')))

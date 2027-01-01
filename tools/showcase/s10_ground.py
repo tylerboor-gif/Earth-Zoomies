@@ -21,7 +21,7 @@ def areas(m,s=1.6,keep=.3,simp=.05):
         U=unary_union([p for p,l in zip(out,lab) if l==lv]); G=U if lv==0 else (G.difference(U) if lv%2 else G.union(U))
     G=G.simplify(simp).buffer(-keep).buffer(2*keep).buffer(-keep).simplify(simp*.6); return G.intersection(box(-EXT,-EXT,EXT,EXT))
 def c2(a,b): return a[:,0]*b[:,1]-a[:,1]*b[:,0]
-def tri(p,area,seg):
+def tri(p,area,seg,fine=None):
     p=shapely.segmentize(p,seg); V=[];S=[];H=[]
     for ring,hole in [(p.exterior,False)]+[(q,True) for q in p.interiors]:
         c=np.round(np.array(ring.coords)[:-1,:2],4); k=len(V); 
@@ -30,13 +30,19 @@ def tri(p,area,seg):
         if hole: H.append(Polygon(ring).representative_point().coords[0])
     d=dict(vertices=np.array(V),segments=np.array(S)); 
     if H: d['holes']=np.array(H)
-    t=triangle.triangulate(d,f'pYQq22a{area}'); return t['vertices'],t['triangles']
+    t=triangle.triangulate(d,f'pYQq22a{area}')
+    if fine is not None:                   # smaller ones where the ground bends, and along the water
+        for _ in range(4):
+            v,k=t['vertices'],t['triangles']; c=v[k].mean(1); a=np.abs(c2(v[k[:,1]]-v[k[:,0]],v[k[:,2]]-v[k[:,0]]))/2; w=np.min([at(fine,(c+v[k[:,i]])/2) for i in range(3)]+[at(fine,c)],0)
+            if (a<=w*1.05).all(): break
+            t=triangle.triangulate(dict(vertices=v,triangles=k,segments=t['segments'],triangle_max_area=np.maximum(w,.08)[:,None]),'prYQq20a')
+    return t['vertices'],t['triangles']
 def nrm(f,p,e=.4):
     gx=(at(f,p+[e,0])-at(f,p-[e,0]))/(2*e); gy=(at(f,p+[0,e])-at(f,p-[0,e]))/(2*e); n=np.c_[-gx,-gy,np.ones(len(p))]; return n/np.linalg.norm(n,axis=1,keepdims=True)
-def lay(m,slot,part,P,f,area,seg,uv=None,c=(1,1,1,1),dz=0.):
+def lay(m,slot,part,P,f,area,seg,uv=None,c=(1,1,1,1),dz=0.,fine=None):
     """c: a colour, or what gives one for each corner"""
     for q in polys(P,.02):
-        try: v,t=tri(q,area,seg)
+        try: v,t=tri(q,area,seg,fine)
         except Exception as e: print('tri',e); continue
         a=c2(v[t[:,1]]-v[t[:,0]],v[t[:,2]]-v[t[:,0]]); t=np.where((a<0)[:,None],t[:,::-1],t); m.add(slot,part,np.c_[v,at(f,v)+dz],nrm(f,v),v if uv is None else uv(v),c(v) if callable(c) else c,t)
 def rings(P): return [np.array(q.coords)[:,:2] for g in polys(P,.01) for q in [g.exterior,*g.interiors]]
@@ -78,7 +84,7 @@ def one(ij):
     for k in _S['MT'].query(T):
         q=_S['M'][k]
         if T.contains(q.centroid): lay(m,'paint','detail',shapely.intersection(q,_S['Ri']),F['zr'],3.,1.2,c=[*[_S['Mc'][k]]*3,1.],dz=.015)
-    S=T.difference(shapely.union_all([cl(_S['Ro']),cl(_S['Ci'])])); lay(m,'soil','foundation',S,_S['soil'],4.,1.6,c=[1,1,1,1.])
+    S=T.difference(shapely.union_all([cl(_S['Ro']),cl(_S['Ci'])])); lay(m,'soil','foundation',S,_S['soil'],4.,1.6,c=[1,1,1,1.],fine=_S['fine'])
     for q in polys(cl(C),.05): 
         lay(m,'concrete','foundation',q,F['zc'],4.,1.2,uv=cuv,c=lambda v:np.c_[np.tile([.95,.94,.90],(len(v),1)),np.clip(at(F['dR'],v)/25.,0,.98)])
     skirt(m,'concrete','foundation',cl(C),F['zc'],.16,[.9,.89,.85,1.])
@@ -103,6 +109,9 @@ def prepare():
     Ro=R.buffer(.12); C=C.difference(R.buffer(.13)).buffer(-.05,join_style='mitre').buffer(.05,join_style='mitre').simplify(.04); _S.update(R=R,Ri=R.buffer(-.5),Ro=Ro,C=C,Ci=C.buffer(-.1),W=W.buffer(.35))
     M=pickle.load(open(O+'marks.pkl','rb')); e=np.c_[np.cos(M[:,4]),np.sin(M[:,4])]; o=np.c_[-e[:,1],e[:,0]]; _S['M']=[Polygon([p[:2]+d*p[2]*a+n*p[3]*b for a,b in ((-1,-1),(1,-1),(1,1),(-1,1))]) for p,d,n in zip(M,e,o)]; _S['MT']=shapely.STRtree(_S['M']); _S['Mc']=np.where(M[:,5]==2,.66,.8)
     lv=F['level']; wd=cv2.distanceTransform(F['water'].astype(np.uint8),cv2.DIST_L2,5)*r; bl=cv2.dilate(np.nan_to_num(lv,nan=-1e4),np.ones((7,7))); s=np.where(bl>-1e3,np.where(wd>0,np.minimum(F['soil'],bl-.1-1.6*np.clip(wd/5,0,1)),F['soil']),F['soil']); _S['soil']=cv2.GaussianBlur(s.astype(np.float32),(0,0),.8); _S['soil'][wd<=0]=F['soil'][wd<=0]
+    # how large a triangle may be: two centimetres off the true ground at most, a third of a square metre along the shore, so that low sun draws no edges on a bank
+    q=cv2.GaussianBlur(_S['soil'].astype(np.float32),(0,0),2.4); d2=lambda y,x:abs(np.roll(q,(y,x),(0,1))-2*q+np.roll(q,(-y,-x),(0,1)))/((y*y+x*x)*r*r); bend=cv2.dilate(np.max([d2(0,2),d2(2,0),d2(2,2),d2(2,-2)],0),np.ones((5,5)))
+    slope=np.hypot(cv2.Sobel(q,cv2.CV_32F,1,0,ksize=3),cv2.Sobel(q,cv2.CV_32F,0,1,ksize=3))/8/r; shore=cv2.distanceTransform((~F['water']).astype(np.uint8),cv2.DIST_L2,5)*r; fine=np.clip(.43*8*.02/np.maximum(bend,1e-3),.3,4.); fine=np.where(slope>.22,np.minimum(fine,.8),fine); _S['fine']=np.where((shore<3.5)&(wd<1.5),np.minimum(fine,.3),fine).astype(np.float32); print('fine ground',[round(float(x),2) for x in np.percentile(_S['fine'],[1,5,25,50])])
     n,l,st,_=cv2.connectedComponentsWithStats(F['water'].astype(np.uint8)); ar=st[:,4]*r*r
     def lev(q):
         c=np.array(shapely.get_coordinates(q)); i=np.clip(((c[:,0]+EXT)/r).astype(int),0,N-1); j=np.clip(((EXT-c[:,1])/r).astype(int),0,N-1); m=np.zeros((N,N),np.uint8) if False else None
