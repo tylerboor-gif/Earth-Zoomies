@@ -65,6 +65,8 @@ private:
 		float Haze = 0.004f, HazeAhead = 0.8f, Blue = 0.0331f;
 		// Clouds. Metres, and shares of one.
 		float Share = 0.3f, Base = 1450.0f, Deep = 950.0f, Bite = 1.1f, Edge = 3.0f, Thick = 0.022f, Murk = 2.0f, Frill = 0.28f, Bright = 1.0f, CloudSky = 1.0f, CloudGround = 3000.0f, Shadow = 0.8f;
+		/** How much of the sun a thick cloud takes from the land below it. All of it looks like dusk, because the exposure hardly follows. */
+		float Shade = 0.55f;
 		// Exposure, in the steps of a camera.
 		float Darkest = 13.2f, Brightest = 13.9f, Bias = 0.1f;
 		// The finish.
