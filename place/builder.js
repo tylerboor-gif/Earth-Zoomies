@@ -5,7 +5,7 @@ import { degreeMetres } from '../src/live-ground/recipe.js'
 // and the laser scan to one. The game asks for the nearest tile first.
 const TILERS = 2, PAINTERS = 2, REACH = 330, BUDGET = 1.4e6
 
-const URGENT = new Set(['tile', 'sheet', 'claims', 'skyline', 'models']), SOON = new Set(['near', 'middle'])
+const URGENT = new Set(['tile', 'sheet', 'claims', 'here', 'skyline', 'models']), SOON = new Set(['near', 'middle'])
 // Work for a place that he has left is dropped. The newest tile asked for tells where he is, or will be.
 const FAR = 8
 let centre
@@ -207,6 +207,8 @@ self.onmessage = async ({ data: { id, op, ...job } }) => {
     claims = job.list
     return [...tilers, ...painters.filter(Boolean)].forEach(tell)
   }
+  // Where he is or will land, in tiles. No answer.
+  if (op === 'here') return tilers.forEach(helper => void helper.ask('here', job).catch(() => {}))
   const { x, y, zoom } = job
   try {
     self.postMessage({ id, op, x, y, zoom, ...await WORK[op](job) })

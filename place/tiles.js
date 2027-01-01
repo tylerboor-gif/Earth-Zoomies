@@ -30,6 +30,23 @@ const HEIGHTS = 'https://elevation-tiles-prod.s3.amazonaws.com/terrarium'
 const CELLS = 64, SIZE = CELLS + 2, RIM = 256, BLOCKS = 8, MOST = 6000
 const KINDS = ['other', 'house', 'rowhouse', 'garage', 'shed', 'barn', 'church', 'apartments', 'office', 'tower', 'shop', 'civic', 'warehouse', 'canopy', 'kiosk', 'pavilion', 'parking', 'greenhouse', 'silo', 'monument', 'arcade']
 const kept = new Map(), heights = new Map()
+// Every detail of a tile takes more than a hundred megabytes, so only the nearest few keep them. The rest keeps what its trees ask for, and its
+// source, so that the details are made again within seconds should he come back. FAR, in tiles: beyond it lies another place.
+const WHOLE = 3, KNOWN = 8, FAR = 8
+// latest: the tile made last, which somebody waits for.
+let here, latest
+const away = ({ x, y }) => here ? Math.hypot(x + .5 - here.x, y + .5 - here.y) : 0
+function forget() {
+  // Among equals the newest first.
+  const near = [...kept].reverse().sort(([, a], [, b]) => away(a) - away(b))
+  near.forEach(([key, one], i) => {
+    if (key === latest) return
+    if (i >= KNOWN || away(one) > FAR) kept.delete(key)
+    else if (i >= WHOLE && one.mesh) kept.set(key, { ...one, mesh: undefined, byKey: undefined, blocks: undefined, pavings: undefined })
+  })
+}
+/** A copy without the room that its lists had to grow. */
+const snug = skin => Object.fromEntries(Object.entries(skin).map(([name, value]) => [name, ArrayBuffer.isView(value) ? value.slice() : value]))
 let template, seas
 
 const streetsOf = async (x, y) => {
@@ -277,7 +294,7 @@ async function tile({ x, y, refinements, only, walks, moved }) {
   // Where no tree may stand. Worked out once somebody plants, see landscape().
   let stone = old?.stone, treads = old?.treads
   // Drives that the photograph shows elsewhere take their cars, mailboxes and bins with them.
-  const pavings = blocks.map((list, block) => drawn[block].length === list.length ? drawn[block].map(({ skin }) => ({ skin: skin.paving, index: 0 })) : old?.pavings[block] ?? [])
+  const pavings = blocks.map((list, block) => drawn[block].length === list.length ? drawn[block].map(({ skin }) => ({ skin: snug(skin.paving), index: 0 })) : old?.pavings[block] ?? [])
   if (moved) {
     const drives = merge(pavings.flat()).mesh
     treads = [...treads ?? [], drives]
@@ -308,17 +325,23 @@ async function tile({ x, y, refinements, only, walks, moved }) {
     packer.add('CARS', rowsWithout(made.cars, 7, taken))
     addMesh(packer, 'LAND', [0, 0], without(landOf(source.grid, source.rim, made.wide, north, pavedOf(ranges.map(({ building }) => building), made.wide, north, sandOf(source.streets))), dug, 4))
   }
-  while (kept.size > 5) kept.delete(kept.keys().next().value)
-  kept.delete(`${x}/${y}`)
-  kept.set(`${x}/${y}`, { x, y, source, mesh, byKey, blocks, stone, treads, pavings, made: { props: made.props, lat, lon, wide: made.wide, x, y, extent: made.extent, suburbBuildings: made.suburbBuildings, shrubs: made.shrubs, cars: made.cars }, refinements })
+  latest = `${x}/${y}`
+  kept.delete(latest)
+  kept.set(latest, { x, y, source, mesh, byKey, blocks, stone, treads, pavings, made: { props: made.props, lat, lon, wide: made.wide, deep: north, x, y, extent: made.extent, suburbBuildings: made.suburbBuildings, shrubs: made.shrubs, cars: made.cars }, refinements })
+  forget()
   const bytes = packer.finish()
   return { bytes, about: { lat, lon, wide: made.wide, middle: source.grid[SIZE * SIZE >> 1] }, buildings: rows.length, incomplete: source.incomplete, loading: loaded - began, composing: composed - loaded, packing: performance.now() - composed }
 }
 
 /** After a long flight a tile may be forgotten here while the game still shows it. */
 async function keptTile(x, y) {
-  if (!kept.has(`${x}/${y}`)) await tile({ x, y })
-  return kept.get(`${x}/${y}`)
+  const key = `${x}/${y}`, old = kept.get(key)
+  if (old?.mesh) return old
+  await tile({ x, y, refinements: old?.refinements })
+  const known = kept.get(key)
+  // Drives and walks that the photograph has shown since are not drawn again, but no tree may stand there.
+  if (known && old) for (const name of ['stone', 'treads', 'lanes', 'made']) known[name] = old[name]
+  return known
 }
 
 /** Blocks of buildings with their windows and doors, flat, for the middle distance. */
@@ -367,11 +390,11 @@ function polesOf(props) {
 
 /** What the trees of a tile have to know about it. */
 async function landscape({ x, y }) {
-  const known = await keptTile(x, y)
+  const known = kept.get(`${x}/${y}`) ?? await keptTile(x, y)
   if (!known) throw new Error('This tile is not known.')
   const { source, made, stone } = known, rings = [], ids = []
   for (const { id, rings: [ring], bottom } of made.suburbBuildings) if (ring && !(bottom > 3)) ids.push(id), rings.push(ring.length, ...ring.flatMap(point => [point.x / made.extent, point.y / made.extent]))
-  known.lanes ??= known.treads && lanesOf(known.treads, made.wide, known.mesh.deep)
+  known.lanes ??= known.treads && lanesOf(known.treads, made.wide, made.deep)
   return { land: { rings: new Float32Array(rings), ids, streets: source.streets, ground: source.grid, gridSize: SIZE, wide: made.wide, shrubs: made.shrubs, cars: made.cars, poles: polesOf(made.props), stone, lanes: known.lanes } }
 }
 
@@ -393,6 +416,10 @@ const WORK = {
   claims: ({ list }) => {
     setClaims(list)
     kept.clear()
+  },
+  here: spot => {
+    here = spot
+    forget()
   },
 }
 self.onmessage = async ({ data: { id, op, ...job } }) => {
