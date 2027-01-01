@@ -329,7 +329,7 @@ void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
 		Places[Set].Emplace(Turn, FVector((I + 0.5f + Aside * 0.3f) * Layout->Cell - Half, (J + 0.5f + Along * 0.3f) * Layout->Cell - Half, Z), FVector(1.15, 1.15, 0.8 + 0.4 * ((Luck >> 8) & 255) / 255.0));
 		const FColor Tint = Layout->Tints[Cell];
 		// The last one: how far downwind it stands, in metres, so that gusts run over the lawn.
-		Data[Set].Append({ Tint.R / 255.0f, Tint.G / 255.0f, Tint.B / 255.0f, float(Spot.X * 0.0086 + Spot.Y * 0.0051) });
+		Data[Set].Append({ Tint.R / 128.0f, Tint.G / 128.0f, Tint.B / 128.0f, float(Spot.X * 0.0086 + Spot.Y * 0.0051) });
 	}
 	static const TCHAR* const Names[2] = { TEXT("Lawn"), TEXT("Rough") };
 	for (int32 Set = 0; Set < 2; Set++)

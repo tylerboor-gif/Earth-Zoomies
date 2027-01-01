@@ -17,7 +17,7 @@ HOME = "/ZoomiesShowcase/Materials"
 MODELS = "/ZoomiesShowcase/Models"
 PLUGIN = Path(__file__).resolve().parents[2]
 PLACE = PLUGIN / "Content" / "Place"
-MAKER = 10  # one more when what is made from the same files changes
+MAKER = 11  # one more when what is made from the same files changes
 MADE = PLUGIN / "Content" / "Models"
 WORDS = {"Small": "grass", "Trees": "tree", "Ground": "ground", "Homes": "house"}
 
@@ -217,11 +217,11 @@ Roughness = 0.95f;
 Occlusion = lerp(1.0f, 0.70f + 0.5f * Small, 0.6f * Fine);
 return saturate(Base);
 """
-# A blade: Tint is its own tone, whether it is dry, and its height. The copy brings the tone of the lawn.
+# A blade: Tint is its own tone, whether it is dry, and its height. The copy brings the tone of the ground below it (tones() in tools/showcase/assemble.py).
 GRASS = """
 float3 Green = lerp(float3(0.040f, 0.080f, 0.022f), float3(0.104f, 0.160f, 0.050f), Tint.b * Tint.b);
 float3 Dry = float3(0.230f, 0.185f, 0.085f);
-float3 Base = lerp(Green, Dry, Tint.g * 0.8f) * (Tint.r * 1.25f) * clamp(float3(Red, Green1, Blue) * 1.0f, 0.4f, 1.4f);
+float3 Base = lerp(Green, Dry, Tint.g * 0.8f) * (Tint.r * 1.25f) * clamp(float3(Red, Green1, Blue), 0.3f, 2.0f);
 Normal = float3(0.0f, 0.0f, 1.0f);
 Roughness = 0.55f;
 Occlusion = 0.25f + 0.75f * Kinds;
