@@ -25,6 +25,7 @@ namespace
 	constexpr double LongestWait = 45.0;    // seconds for the ground and the homes
 	constexpr double ShaderWait = 90.0;     // seconds more, at most, while Unreal prepares shaders for the first time
 	constexpr double GroundWait = 4.0;      // seconds at most for the last of the ground on all sides, once the homes stand. What is missing then comes during the fall
+	constexpr double NearWait = 20.0;       // the same for the ground close by. Without it the town floats above a globe that is still coarse, and lies up to 200 metres too low
 	constexpr double ArriveAt = 60000.0;    // metres up, from where the old place can't be seen any more
 	constexpr double StandStill = 3.0;      // seconds at most for the welcome screen's globe to melt away
 	constexpr double OpeningFrom = 15371000.0; // metres from the middle of the Earth. The welcome screen ends in the same picture
@@ -208,7 +209,7 @@ bool UZoomiesTrip::IsReady(double Seconds)
 	if (Waited > LongestWait) return true;
 	if (!Ground || Stage->IsHeld()) return false;
 	Found += Seconds;
-	return (bNear && Globe->GetLoaded() > 80.0f) || Found > GroundWait;
+	return (bNear && (Globe->GetLoaded() > 80.0f || Found > GroundWait)) || Found > NearWait;
 }
 
 void UZoomiesTrip::Travel(float Seconds)
