@@ -27,6 +27,14 @@ export function edgeNear(area) {
     return best
   }
   const gentle = edgesOf(area, NONE, true), all = gentle.map((_, index) => index), close = (x, y) => nearest(x, y, cells.get(key(Math.floor(x / CELL), Math.floor(y / CELL))) ?? [])
+  const settle = (list, size, first, heightAt, laid) => {
+    for (let i = first; i < list.length; i += size) {
+      const found = close(list[i], list[i + 1])
+      if (!found || found.away >= NEAR) continue
+      const over = laid ? list[i + 2] - heightAt(list[i], list[i + 1]) : 0
+      list[i + 2] += (found.up - heightAt(...found.at) - (over > LOW && over < LAID ? over - LOW : 0)) * (1 - found.away / NEAR)
+    }
+  }
   return {
     /** The ground as sample(u, v) gives it, across and down the tile, bent toward the line. The same for both tiles that share a spot. */
     bend: sample => (u, v) => {
@@ -80,14 +88,14 @@ export function edgeNear(area) {
     },
     /** What is left between the two grounds at the line. heightAt: our ground as it is drawn, in metres from the middle of the tile. laid: a street or a path, which lies on it. */
     join(mesh, heightAt, laid = false) {
-      const { position } = mesh
-      for (let i = 0; i < position.length; i += 3) {
-        const found = close(position[i], position[i + 1])
-        if (!found || found.away >= NEAR) continue
-        const over = laid ? position[i + 2] - heightAt(position[i], position[i + 1]) : 0
-        position[i + 2] += (found.up - heightAt(...found.at) - (over > LOW && over < LAID ? over - LOW : 0)) * (1 - found.away / NEAR)
-      }
+      settle(mesh.position, 3, 0, heightAt, laid)
       return mesh
+    },
+    /** What stands on the streets and beside them goes along: rows of numbers, the second to fourth of which say where. The rows given stay as they are. */
+    stand(rows, size, heightAt) {
+      const moved = rows.slice()
+      settle(moved, size, 1, heightAt, true)
+      return moved
     },
   }
 }
