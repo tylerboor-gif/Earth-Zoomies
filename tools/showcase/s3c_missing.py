@@ -1,8 +1,8 @@
-# Buildings that the map doesn't know: large flat patches in the laser scan, well above the ground, outside every outline
+# Buildings that the map doesn't know: large flat patches in the laser scan, well above the ground, outside every outline. Class 17 is a bridge
 from s3_blocks import *; import cv2, time
 def patches():
     L=np.load(O+'lidar.npy'); G=np.load(O+'ground.npy'); b=gpd.read_parquet(O+'foot.parquet'); r=.5; n=int((HALF+8)*4)
-    m=(abs(L[:,0])<HALF)&(abs(L[:,1])<HALF)&(L[:,3]!=2)&(L[:,3]!=7)&(L[:,3]!=18)&(L[:,4]==L[:,5]); X=L[m]; h=X[:,2]-ground_at(G,X[:,0],X[:,1]); X=X[(h>2.2)&(h<30)]
+    m=(abs(L[:,0])<HALF)&(abs(L[:,1])<HALF)&(L[:,3]!=2)&(L[:,3]!=7)&(L[:,3]!=18)&(L[:,3]!=17)&(L[:,4]==L[:,5]); X=L[m]; h=X[:,2]-ground_at(G,X[:,0],X[:,1]); X=X[(h>2.2)&(h<30)]
     U=unary_union([g.buffer(1.) for g in b.geometry]); shapely.prepare(U); X=X[~shapely.contains_xy(U,X[:,0],X[:,1])].astype(float); print(len(X))
     t=cKDTree(X[:,:2]); d,nb=t.query(X[:,:2],k=9,workers=2); Q=X[nb][...,:3]-X[nb][...,:3].mean(1,keepdims=True); C=np.einsum('nki,nkj->nij',Q,Q)/9; w,v=np.linalg.eigh(C); ok=(np.sqrt(np.maximum(w[:,0],0))<.07)&(d[:,-1]<1.6)&(abs(v[:,2,0])>.55); X=X[ok]; print(len(X))
     im=np.zeros((n,n),np.uint8); c=((X[:,0]+HALF+8)/r).astype(int); q=((HALF+8-X[:,1])/r).astype(int); im[q,c]=1; im=cv2.morphologyEx(im,cv2.MORPH_CLOSE,np.ones((3,3),np.uint8)); im=cv2.morphologyEx(im,cv2.MORPH_OPEN,np.ones((3,3),np.uint8)); im=cv2.morphologyEx(im,cv2.MORPH_CLOSE,np.ones((5,5),np.uint8))

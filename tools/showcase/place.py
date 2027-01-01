@@ -10,7 +10,10 @@ def pick(u,**share):
 def flora(G,rng,F,soil,Z):
     T=dict(np.load(O+'peaks.npz')); T['near']=at(Z['near'],np.c_[T['x'],T['y']]); x,y,h,a=T['x'],T['y'],T['h'],T['area']; r=np.sqrt(a/np.pi)*1.18; ever=(T['shut']>.70)&(T['green']>.042)
     ok=(h>1.9)&inside(x,y)&(T['near']>.7)&~T['water']&(T['hits']>=3)&~(T['paved']&((h<3.2)|(a<3.2)))&~((h>6)&(a<1.6))&~((h>3.)&(a<1.0)); pole=(a<2.6)&(h>6.2)&(h<10.5)&(T['near']>4)&(T['dens']<.25)&~ok
-    fits=T['near']>.42*r; ok&=fits; r=np.minimum(r,T['near']+.5); P=np.c_[x,y][ok]; h,r,ever,wood=h[ok],r[ok],ever[ok],T['dens'][ok]>.42; n=len(P); u=rng.random(n); near=at(F['dR'],P); close=T['near'][ok]
+    fits=T['near']>.42*r; ok&=fits; r=np.minimum(r,T['near']+.5); P=np.c_[x,y]; i,j=((P[:,0]+EXT)*4).astype(int).clip(0,N25-1),((EXT-P[:,1])*4).astype(int).clip(0,N25-1); street=(F['road']|F['deck'] if 'deck' in F else F['road'])
+    # a crown over the street belongs to a trunk beside it; one right in the middle was a truck
+    dt,lb=cv2.distanceTransformWithLabels(street.astype(np.uint8),cv2.DIST_L2,5,labelType=cv2.DIST_LABEL_PIXEL); q=np.zeros((lb.max()+1,2)); b_,a_=np.nonzero(~street); q[lb[b_,a_]]=np.c_[(a_+.5)*.25-EXT,EXT-(b_+.5)*.25]; on=street[j,i]; ok&=~(on&(dt[j,i]*.25>np.clip(r*.8,.6,3.))); e=q[lb[j,i]]-P; P[on]=(P+e*(1+.6/np.maximum(np.hypot(*e.T),.25))[:,None])[on]; ok&=at(Z['near'],P)>.7
+    P=P[ok]; h,r,ever,wood=h[ok],r[ok],ever[ok],T['dens'][ok]>.42; n=len(P); u=rng.random(n); near=at(F['dR'],P); close=T['near'][ok]
     kind=np.empty(n,object); SP=trees.SPECIES
     for i in range(n):
         home=close[i]<40                       # garden trees stand in gardens

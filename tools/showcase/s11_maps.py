@@ -8,7 +8,7 @@ under=np.clip((B(Z['dens'],3)-.25)*3,0,1)*(Z['near']>3)*(Z['veg']>2.5)*np.clip((
 kind=np.stack(k,-1)
 # open country: a large field far from any house was cut for hay if the photo shows it pale all over, otherwise cattle and horses keep it short and green
 op=cv2.morphologyEx((((k[1]>.5)|(P[...,0]>.5))&(k[2]<.5)&~hm&(Z['near']>25)&~F['road']&~F['conc']&~F['water']).astype(np.uint8),cv2.MORPH_OPEN,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(61,61))); n_,l_,s_,_=cv2.connectedComponentsWithStats(op); op=((s_[:,4]*.0625>6000)[l_]&(l_>0)); small=lambda a:cv2.resize(a.astype(np.float32),(N//8,N//8),interpolation=cv2.INTER_AREA); g_=small(op); q_=small((Z['M'].astype(np.float32).mean(-1)/255)**2.2*op)
-PASTURE,HAY,CROP,MEADOW=1,2,3,4; l_=l_*op; lin=(Z['M'].astype(np.float32)/255)**2.2; n_,l_=cv2.connectedComponents(op.astype(np.uint8)); ar=np.bincount(l_.ravel(),minlength=n_); what=np.zeros(n_,np.uint8); mean=np.stack([np.bincount(l_.ravel(),lin[...,i].ravel(),n_)/np.maximum(ar,1) for i in range(3)],1)
+PASTURE,HAY,CROP,MEADOW=1,2,3,4; op=op&(B(op,14)>.5); lin=(Z['M'].astype(np.float32)/255)**2.2; n_,l_=cv2.connectedComponents(op.astype(np.uint8)); ar=np.bincount(l_.ravel(),minlength=n_); what=np.zeros(n_,np.uint8); mean=np.stack([np.bincount(l_.ravel(),lin[...,i].ravel(),n_)/np.maximum(ar,1) for i in range(3)],1)
 # neighbours have to agree on a field that lies in both: who came first has named it
 def strip(a,i,j):
     """the part that a piece shares with the one i east and j north of it"""
@@ -20,7 +20,7 @@ for i in (-1,0,1):
         if (i or j) and os.path.exists(f): a=np.load(f)['c']; b=strip(a,-i,-j); l=strip(l_,i,j); np.add.at(told,(l.ravel(),b.ravel()),1)
 told[:,0]=0
 for k in range(1,n_):
-    (R_,G_,B_),L_=mean[k],mean[k]@[.3,.59,.11]; what[k]=HAY if L_>.36 else PASTURE if G_/R_>1.12 or L_<.2 else CROP if B_/R_>.70 else MEADOW
+    (R_,G_,B_),L_=mean[k],mean[k]@[.3,.59,.11]; what[k]=HAY if L_>.335 else PASTURE if G_/R_>1.12 or L_<.2 else CROP if B_/R_>.70 else MEADOW
     if told[k].sum()>1600: what[k]=told[k].argmax()
     print('field',k,round(ar[k]*.0625/1e4,1),'ha',['','pasture','hay','crop','meadow'][what[k]],'light',round(float(L_),2),'told' if told[k].sum()>1600 else '')
 land=what[l_]; np.savez_compressed(SH+f'country_{PIECE}.npz',c=land); np.save(O+'country.npy',land); hay=land==HAY; np.save(O+'hay.npy',np.packbits(hay))
