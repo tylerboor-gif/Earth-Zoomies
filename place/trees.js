@@ -145,17 +145,22 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
     // As the ground is folded, see landOf() in place/tiles.js.
     return ty > tx ? ground[i] + (ground[i + gridSize] - ground[i]) * ty + (ground[i + gridSize + 1] - ground[i + gridSize]) * tx : ground[i] + (ground[i + 1] - ground[i]) * tx + (ground[i + gridSize + 1] - ground[i + 1]) * ty
   }
-  const blocked = (s, t, known) => {
+  const onLane = (east, north) => {
+    const column = Math.floor((east / wide + .5) * FINE), row = Math.floor((.5 - north / deep) * FINE), k = row * FINE + column
+    return column >= 0 && row >= 0 && column < FINE && row < FINE && lanes[k >> 3] >> (k & 7) & 1
+  }
+  /** known: the map has the tree. seen: so has a photo or scan. Those may stand as close to the street's real edge as they do, on a median too. */
+  const blocked = (s, t, known, seen = known) => {
     if (outside(s, t)) return true
     const at = maskAt(s, t)
-    return !known && (masks.roof[at] > 90 || masks.water[at] > 90) || onRoad(s * EXTENT, t * EXTENT)
+    return !known && (masks.roof[at] > 90 || masks.water[at] > 90) || Boolean(seen && lanes ? onLane((s - .5) * wide, (.5 - t) * deep) : onRoad(s * EXTENT, t * EXTENT))
   }
   const settle = site => {
-    const [s, t] = inTile(site.u, site.v)
-    if (!blocked(s, t, site.mapped)) return site
+    const [s, t] = inTile(site.u, site.v), seen = site.mapped || site.radius > 0
+    if (!blocked(s, t, site.mapped, seen)) return site
     for (const step of site.mapped ? [1.5, 3] : [2, 4, 6]) for (let turn = 0; turn < 8; turn++) {
       const u = site.u + Math.cos(turn * Math.PI / 4) * step / REGION, v = site.v + Math.sin(turn * Math.PI / 4) * step / REGION
-      if (!blocked(...inTile(u, v), site.mapped)) return { ...site, u, v }
+      if (!blocked(...inTile(u, v), site.mapped, seen)) return { ...site, u, v }
     }
     return undefined
   }
@@ -204,16 +209,12 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
     for (const one of list) if (!SPECIES[one[4]].low) bins.set(key(one[0], one[1]), one)
     for (const [east, north, tall] of scan.missing(list)) {
       const s = east / wide + .5, t = .5 - north / deep, like = bins.get(key(east, north)) ?? [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([i, j]) => bins.get(key(east + i * 60, north + j * 60))).find(Boolean)
-      if (!like || blocked(s, t)) continue
+      if (!like || blocked(s, t, false, true)) continue
       const { red, green, blue } = colours(s, t), { light, warm } = photographed && green > red && green > blue ? leafColour(red, green, blue) : { light: like[6], warm: like[7] }
       list.push([east, north, heightAt(s, t), tall, grownKind(like[4], tall), noise(Math.round(east), Math.round(north)), light, warm])
     }
   }
   // A trunk that would stand in a parked car or on a walk moves beside it, or goes.
-  const onLane = (east, north) => {
-    const column = Math.floor((east / wide + .5) * FINE), row = Math.floor((.5 - north / deep) * FINE), k = row * FINE + column
-    return column >= 0 && row >= 0 && column < FINE && row < FINE && lanes[k >> 3] >> (k & 7) & 1
-  }
   // Branches would grow through a pole.
   const posts = new Map(), POST = 3.5, postKey = (east, north) => `${Math.floor(east / POST)}/${Math.floor(north / POST)}`
   for (let i = 0; i < poles.length; i += 2) { const at = postKey(poles[i], poles[i + 1]); posts.set(at, [...posts.get(at) ?? [], [poles[i], poles[i + 1]]]) }
@@ -224,7 +225,7 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
     if (!trodden(east, north, trunk)) return undefined
     for (const step of [.6, 1.2, 1.8, 2.6, 3.6, 4.6]) for (let turn = 0; turn < 12; turn++) {
       const spot = [east + Math.cos(turn * Math.PI / 6) * step, north + Math.sin(turn * Math.PI / 6) * step]
-      if (!trodden(...spot, trunk) && !blocked(spot[0] / wide + .5, .5 - spot[1] / deep)) return spot
+      if (!trodden(...spot, trunk) && !blocked(spot[0] / wide + .5, .5 - spot[1] / deep, false, true)) return spot
     }
     return false
   }
