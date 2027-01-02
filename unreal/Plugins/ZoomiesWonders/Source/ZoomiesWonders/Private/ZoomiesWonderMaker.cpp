@@ -3,6 +3,7 @@
 #include "ZoomiesCoreLog.h"
 
 #if WITH_EDITOR
+#include "AssetCompilingManager.h"
 #include "Async/ParallelFor.h"
 #include "Dom/JsonObject.h"
 #include "Engine/StaticMesh.h"
@@ -181,7 +182,7 @@ namespace WonderShapes
 		Build.bGenerateDistanceFieldAsIfTwoSided = Shape.bThin;
 		// Lumen follows its light through these fields. They are the slowest part by far, so only what is large enough to throw light or keep it out gets one.
 		const bool bField = !Shape.bLeaf && !Shape.bClear && Across * Shape.Largest > 2;
-		const float Cell = FMath::Clamp(Across / 128, 0.08f, 0.7f); // metres; Unreal's own are 5 cm
+		const float Cell = FMath::Clamp(Across / 90, 0.1f, 1.0f); // metres; Unreal's own are 5 cm
 		Build.DistanceFieldResolutionScale = bField ? 0.05f / Cell : 0;
 		FMeshNaniteSettings Nanite = Mesh.GetNaniteSettings();
 		Nanite.bEnabled = !Shape.bClear;
@@ -252,6 +253,9 @@ FString UZoomiesWonderMaker::MakeShapes(const FString& File, const FString& Fold
 			UStaticMesh::BatchBuild(Meshes, How);
 			FStaticMeshCompilingManager::Get().FinishCompilation(Meshes);
 			if (Together) Together->Set(Before, ECVF_SetByCode);
+			// Now the distance fields, which Unreal leaves for later. It forgets them when a mesh is put away, and then makes them while he flies.
+			const TArray<UObject*> Things(Meshes);
+			FAssetCompilingManager::Get().FinishCompilationForObjects(Things);
 		}
 		for (UStaticMesh* const Mesh : Meshes)
 		{
