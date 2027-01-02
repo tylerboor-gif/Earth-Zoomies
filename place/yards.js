@@ -227,7 +227,7 @@ function strip(a, b, half) {
 /**
  * photo: { size, pixels: blue, green, red, 255 }, changed in place. near: infrared, half as fine. land: rings, ids, streets and wide of the tile.
  * winter: { size, rgb } of the same tile while the trees are bare, if there is such a photograph.
- * rest: awaited between the steps, so that others get their turn; it throws once nobody needs this any more. Returns how many parts were cleared, the drives of the homes: { id: [u, v, width in metres, 1 if it goes on beside the house] }, and the middles of the sidewalks and patios:
+ * rest: awaited between the steps, so that others get their turn; it throws once nobody needs this any more. Returns how many parts were cleared, the drives of the homes: { id: [u, v, width in metres, 1 if it goes on beside the house] }, with no width where there is none and no room for one, and the middles of the sidewalks and patios:
  * { points, half: half as wide, in metres }, all across and down the tile from 0 to 1. A sidewalk is too fine for the photograph, so the ground below it is grass.
  */
 export async function clearYards({ size, pixels }, near, land, rest, closed, winter) {
@@ -259,9 +259,9 @@ export async function clearYards({ size, pixels }, near, land, rest, closed, win
     // Nothing of a garden is looked for in a car park.
     if (parks) for (let k = 0; k < parks.length; k++) if (parks[k]) homely[k] = 0
     trimStreets({ ...map, homely, roads: trimmed, ...area })
-    const found = findDriveways({ ...map, roads, metre }, homes), bare = winter ? drivesInWinter(winter, homes, { roads, width, height, metre, x0, y0, side }) : []
-    for (const [id, drive] of bare) found.set(id, drive)
-    if (winter) sure += bare.size
+    // Between close old houses summer's photograph takes every shadow for a drive, so the one of winter decides alone.
+    const found = winter ? drivesInWinter(winter, homes, { roads, width, height, metre, x0, y0, side }) : findDriveways({ ...map, roads, metre }, homes)
+    if (winter) for (const { none } of found.values()) if (!none) sure++
     const { walks, verges } = findSidewalks({ image, paved: map.paved, streets: avenues, roads, roofs, ...area })
     fillShapes(verges, width, height).forEach((sure, k) => { if (sure && !roofs[k]) map.paved[k] *= 1 - sure })
     // Along a sidewalk the photograph has shade, cars and dry grass, which would fray its edges. Drives are laid out again next.
@@ -273,7 +273,7 @@ export async function clearYards({ size, pixels }, near, land, rest, closed, win
     })
     await rest()
     const patios = []
-    const { lots } = layOut({ paved: map.paved, hard: map.hard, roads, ...area }, homes, found, [], SIDEWALK, patios)
+    const { lots } = layOut({ paved: map.paved, hard: map.hard, roads, ...area }, homes, found, [], SIDEWALK, patios, Boolean(winter))
     if (parks) for (let k = 0; k < parks.length; k++) if (parks[k]) map.paved[k] = whole[k]
     dropShreds({ ...map, homely, lots, roads: trimmed, ...area })
     calmLawns({ ...map, metre }, lots, GROUND)
@@ -284,7 +284,8 @@ export async function clearYards({ size, pixels }, near, land, rest, closed, win
     made.add(j * parts + i)
     for (const { id, middle: [x, y] } of homes) {
       const drive = found.get(id)
-      if (drive && x + x0 >= from[0] && y + y0 >= from[1] && x + x0 < to[0] && y + y0 < to[1]) drives[id] = [(drive.point[0] + x0) / side, (drive.point[1] + y0) / side, drive.width, ...(drive.beside ? [1] : [])]
+      if (drive?.none) drives[id] = [0, 0, 0]
+      else if (drive && x + x0 >= from[0] && y + y0 >= from[1] && x + x0 < to[0] && y + y0 < to[1]) drives[id] = [(drive.point[0] + x0) / side, (drive.point[1] + y0) / side, drive.width, ...(drive.beside ? [1] : [])]
     }
     for (const { near: [x, y], far, ...slab } of patios) if (x + x0 >= from[0] && y + y0 >= from[1] && x + x0 < to[0] && y + y0 < to[1]) paths.push({ ...slab, points: [[x, y], far].map(([p, q]) => [(p + x0) / side, (q + y0) / side]) })
     for (const walk of walks) {
@@ -369,9 +370,9 @@ function roadTones({ image, roads, kind, width, height, metre }) {
 /** Roofs are grey or brown, red at most: no purple, and a faint tint is the sky's rather than theirs. colour: blue, green, red, changed in place. */
 function plain(colour) {
   colour[1] = Math.max(colour[1], Math.min(colour[0], colour[2]))
-  // What is warm at all is clay or brown shingle, and those are never pink.
+  // What is warm at all is brown shingle or clay, and those are never pink. Clay is red, though, and not orange.
   const warm = colour[2] - colour[1]
-  if (warm > colour[1] * .03) colour[0] = Math.min(colour[0], colour[1] - warm * .75)
+  if (warm > colour[1] * .03) colour[0] = Math.min(colour[0], Math.max(colour[1] - warm * .75, colour[1] * .84))
   const most = Math.max(...colour), keep = .35 + .65 * smooth(.06, .22, (most - Math.min(...colour)) / Math.max(1, most)), grey = colour[2] * .3 + colour[1] * .59 + colour[0] * .11
   for (let c = 0; c < 3; c++) colour[c] = grey + (colour[c] - grey) * keep
 }

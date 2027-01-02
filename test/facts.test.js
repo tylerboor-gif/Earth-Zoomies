@@ -108,10 +108,25 @@ test('a drive shows in a winter photograph, also where a tree and its shadow hid
   }
   const homes = [{ id: 'with', ring: [[30, 40], [46, 40], [46, 50], [30, 50]] }, { id: 'without', ring: [[66, 40], [82, 40], [82, 50], [66, 50]] }]
   const drives = drivesInWinter({ size, rgb }, homes, { roads, width: side, height: side, metre, side })
-  assert.deepEqual([...drives.keys()], ['with'])
+  assert.ok(drives.get('with').sure && !drives.has('without'))
   const { point, width, beside, pale, front } = drives.get('with')
   assert.ok(Math.abs(point[0] - 41) < 1 && Math.abs(point[1] - 50) < .5)
   assert.ok(width === 3 && !beside && pale && front.out[1] > .99)
+})
+
+test('old houses side by side have no drive, and the walk to a front door is none', () => {
+  const size = 240, rgb = new Uint8Array(size * size * 3), side = 120, metre = 1, roads = new Uint8Array(side * side), roll = dice(7)
+  // Walks of 1.2 m lead to the street, and the gaps between the houses lie in the shade.
+  const homes = [30, 40, 50, 60].map(x => ({ id: x, ring: [[x, 40], [x + 8.5, 40], [x + 8.5, 52], [x, 52]] }))
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const mx = x / 2, my = y / 2, noise = (roll() - .5) * 20, street = my > 62 && my < 71, walk = my > 52 && my <= 62 && homes.some(({ id }) => Math.abs(mx - id - 2.5) < .6), gap = my < 54 && my > 38 && homes.some(({ id }) => mx > id + 8.5 && mx < id + 10)
+    const colour = street ? [120, 126, 132] : walk ? [170, 170, 168] : gap ? [60, 62, 66] : [140, 145, 100]
+    colour.forEach((value, c) => { rgb[(y * size + x) * 3 + c] = Math.max(0, value + noise) })
+    if (street) roads[Math.floor(my) * side + Math.floor(mx)] = 1
+  }
+  const drives = drivesInWinter({ size, rgb }, homes, { roads, width: side, height: side, metre, side })
+  assert.ok([...drives.values()].every(({ none }) => none))
+  assert.deepEqual([...drives.keys()], [30, 40, 50, 60])
 })
 
 test('states are asked for winter photographs by where they lie', () => {

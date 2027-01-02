@@ -11,6 +11,8 @@ const STRIP = .25
 // Between here and the street lie the sidewalk and a strip of grass.
 const KERB = 3.2
 const FARTHEST = 32
+// From here on, in metres, a front yard is a suburb's, where nearly every home has a drive.
+const DEEP = 15
 const ONE_CAR = 3, TWO_CARS = 5.4
 // How far a lot reaches past its house, to the sides and behind.
 const BESIDE = 6, BEHIND = 13
@@ -64,11 +66,11 @@ const softened = (values, reach) => values.map((_, i) => {
 })
 
 /**
- * Lays the yards out again, in place. homes: { id, ring } in pixels. drives: what findDriveways found, or what a photograph of bare trees shows (sure).
+ * Lays the yards out again, in place. homes: { id, ring } in pixels. drives: what findDriveways found, or what a photograph of bare trees shows (sure, or none), if `winter` says so.
  * walks: middle lines of sidewalks in pixels. Homes that stand far from any street keep the photograph's paving.
  * Returns how many lots were laid out.
  */
-export function layOut({ paved, hard, roads, width, height, metre }, homes, drives, walks, sidewalk, patios) {
+export function layOut({ paved, hard, roads, width, height, metre }, homes, drives, walks, sidewalk, patios, winter) {
   const seen = paved.slice(), lots = new Uint8Array(paved.length), plan = new Float32Array(paved.length)
   // One pour has one colour. In the photograph it is a mix of shade, oil and parked cars.
   const w = width >> 1, h = height >> 1
@@ -120,10 +122,11 @@ export function layOut({ paved, hard, roads, width, height, metre }, homes, driv
 
     const ideal = TWO_CARS / STRIP, run = bestRun(smooth, 2 / STRIP, size => Math.min(size, ideal) - Math.max(0, size - ideal * 1.4) * .6)
     let middle, wide
-    if (run && !drive?.sure) {
+    // Near the street summer's shadows look like drives, so there the photograph of bare trees has the last word.
+    if (run && !drive?.sure && !drive?.none && (!winter || depth - wall > DEEP * metre)) {
       middle = left + (run.from + run.to) / 2 * step
       wide = (run.to - run.from) * STRIP
-    } else if (drive) {
+    } else if (drive?.point) {
       middle = drive.point[0] * along[0] + drive.point[1] * along[1]
       wide = drive.width
     }

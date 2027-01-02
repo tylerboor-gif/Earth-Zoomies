@@ -1,9 +1,17 @@
 // The drives of homes in a photograph taken while the trees are bare, see winter.js. A drive is a stripe from the house to the street that is greyer and mostly
 // lighter than the lawn on either side of it, all the way. Branches, cars and shadows hide parts of it, so what most of its length says counts.
+import { fillShapes } from '../yards/outline.js'
+
 const ONE_CAR = 3, TWO_CARS = 5.6, REACH = 5.5, FARTHEST = 38
 const STEP = .5, ROW = 1, MARGIN = 2.4
 // Found by comparing with what one sees: from here on a stripe is a drive, if it also stands out from the next best.
 const SURE = .115, AHEAD = 1.4
+// What ends before a wall and not beside it is often only the walk to the front door. A drive is as grey near its edges as in its middle.
+const FULL = .1, SURE_IN_FRONT = .3
+// Far from the street nearly every home has a drive, so less will do there. Near it one would see a drive, and before a wall that stands closer still no car has room. Metres.
+const DEEP = 15, NEAR = 11, SHORT = 7.5, LIKELY = .16
+// What a car needs between two houses.
+const ROOM = 2.5
 
 /** How a street looks in this photograph: every state develops its pictures in its own way, and worn asphalt is the same grey everywhere. */
 function greyOf({ size, rgb }, { roads, width, height, x0, y0, scale }) {
@@ -25,7 +33,7 @@ function turnOf(ring) {
 }
 
 /** The stripes before one side of a house, the best first. */
-function stripes(photo, grey, home, out, { roads, width, height, metre, x0, y0, scale }) {
+function stripes(photo, grey, home, out, { roads, roofs, width, height, metre, x0, y0, scale }) {
   const along = [-out[1], out[0]], us = home.ring.map(([x, y]) => x * along[0] + y * along[1]), wall = Math.max(...home.ring.map(([x, y]) => x * out[0] + y * out[1]))
   const west = Math.min(...us) / metre, east = Math.max(...us) / metre, front = wall / metre, from = west - REACH - TWO_CARS / 2 - MARGIN, columns = Math.ceil((east + REACH + TWO_CARS / 2 + MARGIN - from) / STEP)
   const place = (u, v) => [(u * along[0] + v * out[0]) * metre, (u * along[1] + v * out[1]) * metre]
@@ -71,22 +79,46 @@ function stripes(photo, grey, home, out, { roads, width, height, metre, x0, y0, 
     found.push({ u, wide, past, end, score: some.reduce((sum, value) => sum + value, 0) / some.length - Math.max(0, past - 3) * .02 - (wide === TWO_CARS ? .03 : 0), light: bright.sort((a, b) => a - b)[bright.length >> 1] })
   }
   found.sort((a, b) => b.score - a.score)
-  const best = []
+  /** How much greyer a stripe is half a metre inside its edges than what lies beside it: nothing, where a narrow walk runs down its middle. */
+  const edgeOf = ({ u, wide, end }) => {
+    const middle = Math.round((u - from) / STEP), half = Math.round((wide / 2 - .3) / STEP), edge = Math.round((wide / 2 + .4) / STEP), side = Math.round(1.3 / STEP), values = []
+    for (let j = 0; front + .8 + j * ROW < end && j < rows; j++) {
+      values.push(Math.min(mean(sums, j, middle - half, middle - half + 1) - mean(sums, j, middle - edge - side, middle - edge), mean(sums, j, middle + half, middle + half + 1) - mean(sums, j, middle + edge, middle + edge + side)))
+    }
+    return values.sort((a, b) => a - b)[values.length >> 1]
+  }
+  /** The free ground beside the house on this side, up to the next one. */
+  const roomBeside = way => {
+    const free = [1, 2.5, 4, 5.5].map(back => {
+      for (let away = .8; away < 4; away += .4) {
+        const [x, y] = place(way < 0 ? west - away : east + away, front - back).map(Math.floor)
+        if (x >= 0 && y >= 0 && x < width && y < height && roofs[y * width + x] > .5) return away
+      }
+      return 4
+    })
+    return free.sort((a, b) => a - b)[1]
+  }
+  const rooms = [roomBeside(-1), roomBeside(1)], best = []
   for (const one of found) if (best.length < 3 && best.every(({ u }) => Math.abs(u - one.u) > 3.5)) best.push(one)
-  return best.map((one, i) => ({ ...one, next: Math.max(0, best[i + 1]?.score ?? 0), beside: one.u < west - .5 || one.u > east + .5, front: { along, out, wall }, point: place(one.u, front), foot: place(one.u, one.end), home }))
+  return best.map((one, i) => ({ ...one, edge: edgeOf(one), long: one.end - front, room: rooms[one.u < west ? 0 : 1], rooms, next: Math.max(0, best[i + 1]?.score ?? 0), beside: one.u < west - .5 || one.u > east + .5, front: { along, out, wall }, point: place(one.u, front), foot: place(one.u, one.end), home }))
 }
+
+/** Beside the house there has to be room for a car, and before it the stripe has to be more than a walk. */
+const isDrive = ({ score, past, room, edge, long, wide }) => score >= SURE && (past > .5 ? room >= ROOM && (edge > .01 || score > .2 || long > DEEP || wide === TWO_CARS && room > 3.5)
+  : long >= SHORT && (edge >= FULL && score + edge / 2 >= SURE_IN_FRONT || long >= DEEP && score >= LIKELY && edge > .02))
 
 /**
  * photo: { size, rgb } of the whole tile. homes: { id, ring } in pixels of a map whose corner lies at x0, y0 of the tile, which is `side` such pixels wide.
- * Returns a Map from id to { point, width, beside, pale, sure, front }, for the homes whose drive one clearly sees.
+ * Returns a Map from id to { point, width, beside, pale, sure, front }, for the homes whose drive one clearly sees, and { none: true } for those without one where there is no room for it, or where one would see it.
  */
 export function drivesInWinter(photo, homes, { roads, width, height, metre, x0 = 0, y0 = 0, side }) {
-  const map = { roads, width, height, metre, x0, y0, scale: photo.size / side }, grey = greyOf(photo, map), drives = new Map(), claims = []
+  const roofs = fillShapes(homes.map(({ ring }) => ring), width, height), map = { roads, roofs, width, height, metre, x0, y0, scale: photo.size / side }, grey = greyOf(photo, map), drives = new Map(), claims = [], cramped = []
   if (!grey) return drives
   for (const home of homes) {
     const turn = turnOf(home.ring), sides = [0, 1, 2, 3].map(k => stripes(photo, grey, home, [Math.cos(turn + k * Math.PI / 2), Math.sin(turn + k * Math.PI / 2)], map)).filter(list => list?.length)
     // The best of each side, and what comes next anywhere on that side.
-    for (const list of sides) for (const one of list) if (one.score >= SURE && (one !== list[0] || one.score >= one.next * AHEAD)) claims.push({ ...one, rank: one.score - one.past * .03 - (one === list[0] ? 0 : .1) })
+    for (const list of sides) for (const one of list) if (isDrive(one) && (one !== list[0] || one.score >= one.next * AHEAD)) claims.push({ ...one, rank: one.score - one.past * .03 - (one === list[0] ? 0 : .1) })
+    if (sides.length && (sides.every(([{ rooms }]) => Math.max(...rooms) < ROOM) || sides.some(([{ long }]) => long < NEAR))) cramped.push(home.id)
   }
   claims.sort((a, b) => b.rank - a.rank)
   const taken = []
@@ -95,5 +127,6 @@ export function drivesInWinter(photo, homes, { roads, width, height, metre, x0 =
     taken.push(foot)
     drives.set(home.id, { point, width: wide === TWO_CARS ? 5.4 : 3, beside, pale: light > 1.04, sure: true, score, front })
   }
+  for (const id of cramped) if (!drives.has(id)) drives.set(id, { none: true })
   return drives
 }
