@@ -32,6 +32,7 @@ import { poolsOf } from './pools.js'
 import { PROP } from '../src/city/home-street.js'
 import { PROPS } from '../src/city/props.js'
 import { NUMBERS, unknownFences } from '../src/facts/fences.js'
+import { onDrive } from '../src/facts/unmapped.js'
 
 // Builds street tiles and keeps them, so that a building near the player can be asked for in full. Several of these run
 // side by side, and builder.js shares the tiles out among them.
@@ -502,6 +503,9 @@ async function improve({ x, y, surveys = {}, drives = {}, walks = [], bays, park
   if (ponds?.length) old.source.streets = withPonds(old.source.streets, ponds)
   const early = first ? { walks, pools } : walks.length || parked || pools ? undefined : old.refinements?.early
   const refinements = { ...old.refinements, early, roofs: painted ? { ...old.refinements?.roofs, ...painted } : old.refinements?.roofs, added: [...old.refinements?.added ?? [], ...roofs], surveys: { ...old.refinements?.surveys, ...surveys, ...Object.fromEntries(roofs.map(({ id, low, tall, turn }) => [id, { eave: low, ridge: tall, shape: 'gable', turn, wings: [] }])) }, yards: { ...old.refinements?.yards, ...yards }, parked: parked ?? old.refinements?.parked, fences: more ?? known, white: white ?? old.refinements?.white, laid: walks.length ? walks.filter(({ half, pale }) => half && pale !== undefined) : old.refinements?.laid }
+  // Vans among the sheds, now that the drives are known.
+  const metresOf = ([u, v]) => [(u - .5) * wide, (.5 - v) * old.made.deep], lines = (refinements.laid ?? []).map(({ points, half }) => ({ half, points: points.map(metresOf) }))
+  if (walks.length || roofs.length) for (const { ring, block } of refinements.added) if (onDrive(ring.map(metresOf), lines)) only.add(block)
   return { measured: Object.keys(surveys).length, fresh: roofs.map(({ id }) => id), ...await tile({ x, y, refinements, only, walks: first ? undefined : walks, bays, pools: first ? undefined : pools, ponds, moved: Boolean(first) || early !== old.refinements?.early || Object.keys(drives).length > 0 || bays?.length > 0 || Boolean(parked) || Boolean(more) || Boolean(white && known) }) }
 }
 

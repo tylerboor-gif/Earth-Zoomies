@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { boxOf, unmapped } from '../src/facts/unmapped.js'
+import { boxOf, onDrive, unmapped } from '../src/facts/unmapped.js'
 
 /** A lawn as a scan sees it, with what stands on it: [x, y] to its height, or nothing where it isn't. */
 function scanOf(heightAt) {
@@ -40,4 +40,16 @@ test('the smallest box lies along the walls', () => {
   const points = Array.from({ length: 400 }, (_, i) => { const [x, y] = [i % 20 / 19 * 6, Math.floor(i / 20) / 19 * 3]; return turned(x, y, -.5) }), { angle, r } = boxOf(points)
   assert.ok(Math.abs(Math.sin((angle - .5) * 2)) < .1)
   assert.ok((r[2] - r[0]) * (r[3] - r[1]) < 19)
+})
+
+test('a van on a drive is no shed, but the garage at its end is one, and so is a shed in the yard', () => {
+  const box = (x, y, wide, deep) => [[x - wide / 2, y - deep / 2], [x + wide / 2, y - deep / 2], [x + wide / 2, y + deep / 2], [x - wide / 2, y + deep / 2]]
+  // The drive leads from the house to the south, and another one turns.
+  const lines = [{ points: [[0, 0], [0, -18]], half: 1.5 }, { points: [[30, 0], [30, -10], [45, -10]], half: 1.5 }]
+  assert.ok(onDrive(box(.6, -9, 2.4, 6), lines))
+  assert.ok(onDrive(box(40, -10.5, 6, 2.4), lines))
+  assert.ok(!onDrive(box(0, 2, 3.4, 6), lines))
+  assert.ok(!onDrive(box(0, 1.5, 3.4, 6), lines))
+  assert.ok(!onDrive(box(4, -9, 2.4, 3), lines))
+  assert.ok(!onDrive(box(0, -9, 6.5, 7), lines))
 })
