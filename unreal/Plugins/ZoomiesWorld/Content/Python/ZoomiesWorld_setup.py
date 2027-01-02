@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 32
+VERSION = 33
 HOME = "/ZoomiesWorld/Materials"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -443,7 +443,9 @@ if (Green > 0.01f && Pixel < 0.6f)
     Lean += (float2(Blade, Tuft) - 0.5f) * float2(0.9f * Fine, 0.5f * Mid) * Green;
 }
 // Bare earth is strewn with old leaves and crumbs: dark between, each flake a tone of its own. Two layers, so no rows show.
-float Strewn = (1.0f - Green) * HasPhoto * smoothstep(0.001f, 0.010f, Photo.r - Photo.b) * (1.0f - smoothstep(0.06f, 0.30f, Pixel));
+// Only on dark ground: on pale dry hills they would be leopard spots.
+float Shady = 1.0f - smoothstep(0.07f, 0.12f, dot(Photo, float3(0.3f, 0.59f, 0.11f)));
+float Strewn = Shady * (1.0f - Green) * HasPhoto * smoothstep(0.001f, 0.010f, Photo.r - Photo.b) * (1.0f - smoothstep(0.06f, 0.30f, Pixel));
 if (Strewn > 0.01f)
 {
     float Litter = 0.72f + 0.35f * Z.Cloud(Spot * 1.9f + 11.0f);
@@ -463,12 +465,12 @@ if (Strewn > 0.01f)
     Colour *= lerp(1.0f, Litter, Strewn);
 }
 // From further off it still is a rough floor, with drifts of leaves and damp hollows.
-float Rough = (1.0f - Green) * HasPhoto * smoothstep(0.001f, 0.010f, Photo.r - Photo.b) * (1.0f - smoothstep(2500.0f, 9000.0f, Away));
+float Rough = Shady * (1.0f - Green) * HasPhoto * smoothstep(0.001f, 0.010f, Photo.r - Photo.b) * (1.0f - smoothstep(2500.0f, 9000.0f, Away));
 if (Rough > 0.01f)
 {
     float2 Askew = float2(Spot.x * 0.8f - Spot.y * 0.6f, Spot.y * 0.8f + Spot.x * 0.6f);
     float Drift = Z.Cloud(Askew * 1.3f + 5.0f) * 0.4f + Z.Cloud(Spot * 3.1f + 23.0f) * 0.35f + Z.Cloud(Askew * 7.7f + 61.0f) * 0.25f;
-    Colour *= lerp(1.0f, 0.38f + 1.15f * smoothstep(0.3f, 0.7f, Drift), Rough);
+    Colour *= lerp(1.0f, 0.60f + 0.75f * smoothstep(0.2f, 0.8f, Drift), Rough);
 }
 // Between the buildings of a centre lie paved yards and squares. The photo shows them in the shade of towers, or the towers themselves.
 float Paved = smoothstep(0.25f, 0.6f, Kinds) * (1.0f - smoothstep(0.45f, 0.75f, Green));
