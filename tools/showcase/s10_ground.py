@@ -46,7 +46,9 @@ def lay(m,slot,part,P,f,area,seg,uv=None,c=(1,1,1,1),dz=0.,fine=None):
     for q in polys(P,.02):
         try: v,t=tri(q,area,seg,fine)
         except Exception as e: print('tri',e); continue
-        a=c2(v[t[:,1]]-v[t[:,0]],v[t[:,2]]-v[t[:,0]]); t=np.where((a<0)[:,None],t[:,::-1],t); m.add(slot,part,np.c_[v,at(f,v)+dz],nrm(f,v),v if uv is None else uv(v),c(v) if callable(c) else c,t)
+        a=c2(v[t[:,1]]-v[t[:,0]],v[t[:,2]]-v[t[:,0]]); t=np.where((a<0)[:,None],t[:,::-1],t); w=v
+        if uv is not None: w,k,t=uv(v,t); v=v[k]
+        m.add(slot,part,np.c_[v,at(f,v)+dz],nrm(f,v),w,c(v) if callable(c) else c,t)
 def rings(P): return [np.array(q.coords)[:,:2] for g in polys(P,.01) for q in [g.exterior,*g.interiors]]
 def resample(c,s):
     d=np.r_[0,np.cumsum(np.hypot(*np.diff(c,axis=0).T))]; n=max(int(round(d[-1]/s)),3); t=np.linspace(0,d[-1],n+1); return np.c_[np.interp(t,d,c[:,0]),np.interp(t,d,c[:,1])],t
@@ -146,8 +148,11 @@ _S={}; LAP=.25      # m, that much a piece reaches over its edge, so that no sli
 def frame(sg):
     """directions of the nearest street, for joints in walks and drives"""
     L=[q for g in sg.geometry[~sg['class'].isin(['footway','path'])] for q in (g.geoms if hasattr(g,'geoms') else [g])]; t=shapely.STRtree(L); return L,t
-def cuv(v):
-    L,t=_S['fr']; P=shapely.points(v); i=t.nearest(P); l=np.array(L,object)[i]; s=shapely.line_locate_point(l,P); d=shapely.distance(P,shapely.line_interpolate_point(l,s)); return np.c_[s,d]
+def cuv(v,t=None):
+    """metres along the nearest street and away from it. With triangles: one street for each, or a joint would bend in the middle of a slab; then also which corner goes where"""
+    L,T_=_S['fr']; on=lambda v,i:(lambda P,l:np.c_[shapely.line_locate_point(l,P),shapely.distance(P,l)])(shapely.points(v),np.array(L,object)[i])
+    if t is None: return on(v,T_.nearest(shapely.points(v)))
+    i=T_.nearest(shapely.points(v[t].mean(1))); k=t*len(L)+i[:,None]; u,back=np.unique(k.ravel(),return_inverse=True); return on(v[u//len(L)],u%len(L)),u//len(L),back.reshape(-1,3)
 def one(ij):
     i,j=ij; x0,y1=-CUT+i*64,CUT-j*64; T=box(x0-LAP*(i==0),y1-64-LAP*(j==15),x0+64+LAP*(i==15),y1+LAP*(j==0)); m=Mesh(); R,C,W_=_S['R'],_S['C'],_S['W']; Tb=T
     cl=lambda g:shapely.intersection(shapely.set_precision(g.intersection(T.buffer(1)),1e-4),T)

@@ -146,7 +146,7 @@ return saturate(Paint);
 CONCRETE = """
 float Pixel = max(fwidth(UV.x), fwidth(UV.y)), Clear = 1.0f - smoothstep(0.02f, 0.10f, Pixel), Off = Kinds * 25.0f;
 float Kerb = step(24.8f, Off), Walk = step(0.25f, Off) * step(Off, 4.4f);
-float Step = lerp(lerp(3.05f, 1.52f, Walk), 3.05f, Kerb);
+float Step = lerp(lerp(3.05f, 1.525f, Walk), 3.05f, Kerb);
 float2 At = float2(abs(frac(UV.x / Step) - 0.5f) * Step, abs(frac(UV.y / 3.05f) - 0.5f) * 3.05f);
 float2 Far = float2(Step, 3.05f) * 0.5f - float2(At.x, lerp(At.y, 0.0f, max(Walk, Kerb)));
 float Line = 1.0f - smoothstep(0.004f, 0.009f + Pixel, min(Far.x, Far.y));
