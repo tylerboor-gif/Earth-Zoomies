@@ -1,6 +1,7 @@
 import './shims.js'
 import { VectorTile } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
+import { isListed, listUrl, readList } from '../src/facts/list.js'
 import { composeTile, fromTilePosition, ZOOM } from '../src/city/tile.js'
 import { surveyTile } from '../src/city/overture.js'
 import { isUrban } from '../src/city/urban.js'
@@ -238,14 +239,16 @@ async function tile({ x, y, refinements, only, walks, bays, moved }) {
   const began = performance.now(), lat = latOf(y + .5), lon = (x + .5) / 2 ** ZOOM * 360 - 180
   const old = kept.get(`${x}/${y}`)
   const source = old?.source ?? await (async () => {
-    const wanted = listsHomes(lat, lon)
-    const [streets, sample, buildings, addresses, places] = await Promise.all([streetsOf(x, y), groundOf(x, y), surveyTile('buildings', ZOOM, x, y),
-      wanted ? surveyTile('addresses', ZOOM, x, y) : new ArrayBuffer(0), surveyTile('places', ZOOM, x, y)])
+    const wanted = listsHomes(lat, lon), across = 360 / 2 ** ZOOM
+    // Nobody waits long for it: without the list homes look like their neighbours.
+    const known = isListed(lat, lon) ? load(listUrl(x * across - 180, latOf(y + 1), (x + 1) * across - 180, latOf(y)), 6000, 0).then(response => response?.json()).then(readList).catch(error => void console.warn(`The list of buildings: ${error.message}`)) : undefined
+    const [streets, sample, buildings, addresses, places, listed] = await Promise.all([streetsOf(x, y), groundOf(x, y), surveyTile('buildings', ZOOM, x, y),
+      wanted ? surveyTile('addresses', ZOOM, x, y) : new ArrayBuffer(0), surveyTile('places', ZOOM, x, y), known])
     const metres = degreeMetres(lat), wide = 360 / 2 ** ZOOM * metres.east, deep = (latOf(y) - latOf(y + 1)) * metres.north, edge = edgeNear({ x, y, wide, deep }), bent = edge ? edge.bend(sample) : sample
     const roads = streets?.byteLength && !edge ? gradedRoads(new VectorTile(new PbfReader(new Uint8Array(streets))).layers.transportation, lat, lon, wide, deep) : []
     const { grid, size } = gradedGround(bent, roads, wide, deep)
     const busy = streets?.byteLength && (new VectorTile(new PbfReader(new Uint8Array(streets))).layers.poi?.length ?? 0) >= 120
-    return { streets, buildings, addresses, places: busy ? undefined : places, grid, size, edge, rim: rimOf(bent), incomplete: !buildings || !addresses }
+    return { streets, buildings, addresses, places: busy ? undefined : places, listed, grid, size, edge, rim: rimOf(bent), incomplete: !buildings || !addresses }
   })()
   const loaded = performance.now(), mesh = new PlaceMesh(), SIZE = source.size
   const made = composeTile({ x, y, ...source, gridSize: SIZE, folded: true, maximum: MOST, refinements, mesh })
@@ -382,9 +385,9 @@ const UNMEASURED = new Set(['tower', 'deco', 'monument', 'arcade', 'canopy', 'si
 /** The homes of a tile within reach of a spot: their outlines in metres from it. */
 function homes({ x, y, lat, lon, reach }) {
   const known = kept.get(`${x}/${y}`), metres = degreeMetres(lat), list = []
-  for (const { id, rings, area, height, kind } of known?.made.suburbBuildings ?? []) {
+  for (const { id, rings, mapped, area, height, kind } of known?.made.suburbBuildings ?? []) {
     if (!id || rings.length > 1 || area > 1500 || height > 26 || UNMEASURED.has(kind)) continue
-    const ring = rings[0].map(point => {
+    const ring = (mapped ?? rings[0]).map(point => {
       const at = fromTilePosition(known.made, point.x, point.y)
       return [(at.lon - lon) * metres.east, (at.lat - lat) * metres.north]
     })
@@ -416,7 +419,7 @@ async function improve({ x, y, surveys = {}, drives = {}, walks = [], bays }) {
   if (!old) return { gone: true }
   // Drives come from the aerial photograph, across and down the tile.
   const { lat, lon, wide } = old.made, metres = degreeMetres(lat)
-  const yards = Object.fromEntries(Object.entries(drives).map(([id, [u, v, width]]) => [id, { width, poured: true, lat: lat + (.5 - v) * old.mesh.deep / metres.north, lon: lon + (u - .5) * wide / metres.east }]))
+  const yards = Object.fromEntries(Object.entries(drives).map(([id, [u, v, width, beside]]) => [id, { width, poured: true, beside: beside === 1, lat: lat + (.5 - v) * old.mesh.deep / metres.north, lon: lon + (u - .5) * wide / metres.east }]))
   for (const [block, list] of old.blocks.entries()) if (list.some(({ range }) => surveys[range.building.key] || drives[range.building.key])) only.add(block)
   if (!only.size && !walks.length && !bays?.length) return { gone: true }
   const refinements = { ...old.refinements, surveys: { ...old.refinements?.surveys, ...surveys }, yards: { ...old.refinements?.yards, ...yards } }
