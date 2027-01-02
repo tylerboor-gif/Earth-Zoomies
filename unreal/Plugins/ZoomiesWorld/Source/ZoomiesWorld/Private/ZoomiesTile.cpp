@@ -249,6 +249,8 @@ void AZoomiesTile::Improve(TSharedRef<FPlace> Better)
 
 	// Sidewalks, which only the photograph shows.
 	if (!bWalked) for (const FMeshView& Mesh : Better->Roads) if (Mesh.Id != 1) bWalked = true, PrepareLater(Better, Mesh, INDEX_NONE, INDEX_NONE, ELevel::Bare, false);
+	// Ponds that the street map lacks. A better tile brings them once, with the photograph that proved them.
+	for (const FMeshView& Mesh : Better->Water) PrepareLater(Better, Mesh, INDEX_NONE, INDEX_NONE, ELevel::Bare, true);
 	// Drives where the photograph shows them, with their cars. Once he has wrecked one of the old cars, they stay.
 	bool bHit = false;
 	for (const TPair<uint64, FTransform>& One : Parked) bHit |= Felled.Contains(One.Key);
