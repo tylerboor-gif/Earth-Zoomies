@@ -35,6 +35,7 @@ import { goesOn, isWire, NUMBERS, toCorners, whiteShare } from '../facts/fences.
 import { sheetMetal } from '../facts/roof-colours.js'
 import { inside, onDrive } from '../facts/unmapped.js'
 import { withGuesses } from '../facts/guessed.js'
+import { trueHeights } from '../facts/true-heights.js'
 import { garagesOf, rowOfDoors } from './row-of-homes.js'
 import { blockRoof, takeHouses } from '../facts/house.js'
 import { takeList } from '../facts/list.js'
@@ -738,6 +739,7 @@ function classify(whole, street, places, lat, lon, surveys, groundAt) {
     }
   })
   const style = styleAt(lat, lon), american = ['america', 'south', 'southwest'].includes(style)
+  trueHeights(whole, near.around.bind(near))
   const towers = new Cells(200)
   let count = 0
   for (const building of whole) {
@@ -969,7 +971,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   else if (pitched) {
     // A style may change the pitch, but never how many floors the house has.
     wallTop = Math.max(kind === 'shed' ? 1.9 : kind === 'church' ? 3.9 : 2.3, wallTop - pitched.rise * (look.usualPitch ?? look.pitch) / (look.pitch || 1))
-    if (small && kind !== 'shed') wallTop = Math.max(1, Math.round(wallTop / look.floor)) * look.floor - (kind === 'garage' ? .3 : 0)
+    if (small && kind !== 'shed') wallTop = Math.max(1, kind === 'house' && building.storeys || Math.round(wallTop / look.floor)) * look.floor - (kind === 'garage' ? .3 : 0)
   }
   const eave = floor + wallTop
   building.floor = floor
