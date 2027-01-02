@@ -73,8 +73,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Zoomies") void AddFire(FVector Foot, float Wide, float Tall);
 	UFUNCTION(BlueprintCallable, Category = "Zoomies") void AddWater(FVector Middle, FVector2D Size, UMaterialInterface* Look);
 	UFUNCTION(BlueprintCallable, Category = "Zoomies") void SetFlame(UStaticMesh* Mesh, UMaterialInterface* Look);
-	/** Plain land from where the wonder's own ends to the horizon, this high. */
-	UFUNCTION(BlueprintCallable, Category = "Zoomies") void SetBeyond(float Height, UMaterialInterface* Look);
+	/** Plain land from where the wonder's own ends to the horizon, this high. If not 0, only from this far south on. */
+	UFUNCTION(BlueprintCallable, Category = "Zoomies") void SetBeyond(float Height, float From, UMaterialInterface* Look);
+	/** What a beam of light looks like from the side; it lies along Y and turns with each lamp that sweeps. */
+	UFUNCTION(BlueprintCallable, Category = "Zoomies") void SetBeam(UStaticMesh* Mesh, UMaterialInterface* Look);
 	/** Lux for the sun; the fog's colour is a brightness in candelas per square metre. */
 	UFUNCTION(BlueprintCallable, Category = "Zoomies") void SetAir(FRotator SunWay, FLinearColor SunColor, float SunLux, FLinearColor Fog, float FogDensity, bool bAtNight);
 
@@ -87,6 +89,9 @@ public:
 	UPROPERTY() TArray<FZoomiesWonderWater> Waters;
 	UPROPERTY() TObjectPtr<UMaterialInterface> Beyond;
 	UPROPERTY() float BeyondHeight = 0;
+	UPROPERTY() float BeyondFrom = 0;
+	UPROPERTY() TObjectPtr<UStaticMesh> BeamMesh;
+	UPROPERTY() TObjectPtr<UMaterialInterface> BeamLook;
 	UPROPERTY() TObjectPtr<UStaticMesh> FlameMesh;
 	UPROPERTY() TObjectPtr<UMaterialInterface> FlameLook;
 	UPROPERTY() FRotator Sun = FRotator(-40, 0, 0);

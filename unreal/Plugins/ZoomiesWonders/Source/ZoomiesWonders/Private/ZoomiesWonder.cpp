@@ -147,7 +147,7 @@ void AZoomiesWonder::AddWaterAndFire()
 		Land->SetupAttachment(RootComponent);
 		Land->SetStaticMesh(Plane);
 		Land->SetMaterial(0, Book->Beyond);
-		Land->SetRelativeLocation(FVector(0, 0, Book->BeyondHeight));
+		Land->SetRelativeLocation(FVector(0, Book->BeyondFrom > 0 ? Book->BeyondFrom + LandWide * 50 : 0, Book->BeyondHeight));
 		Land->SetRelativeScale3D(FVector(LandWide, LandWide, 1));
 		Land->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
 		Land->SetCastShadow(false);
@@ -267,6 +267,18 @@ void AZoomiesWonder::AddAir()
 			Beams.Add(Beam);
 		}
 		Add(Light);
+		if (Lamp.bSweeps && Book->BeamMesh)
+		{
+			UStaticMeshComponent* Shaft = NewObject<UStaticMeshComponent>(this);
+			Shaft->SetMobility(EComponentMobility::Movable);
+			Shaft->SetupAttachment(Light);
+			Shaft->SetRelativeRotation(FRotator(0, -90, 0)); // it lies along Y, light shines along X
+			Shaft->SetStaticMesh(Book->BeamMesh);
+			if (Book->BeamLook) Shaft->SetMaterial(0, Book->BeamLook);
+			Shaft->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
+			Shaft->SetCastShadow(false);
+			Shaft->RegisterComponent();
+		}
 	}
 
 	Picture = NewObject<UPostProcessComponent>(this);
