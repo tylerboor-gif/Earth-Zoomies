@@ -117,6 +117,8 @@ async function start(job) {
 
 // Points to a square metre that show the slopes of a roof.
 const ENOUGH = 6
+// Which share of the points has to lie on the blocks of a home, and of a large one, square metres.
+const MOST = .78, SOME = .66, LARGE = 280
 const away = ring => Math.hypot(...ring[0])
 
 /** The blocks of one house, counted from the first corner of its outline and the ground around it. */
@@ -128,7 +130,9 @@ function formOf(home, survey, homes) {
   // New scans have far more points than slopes need, and the work grows with their square.
   const every = points.length / ((x1 - x0 + 7) * (y1 - y0 + 7) * ENOUGH)
   const found = blocksOf(ring, { middle, points, every }, others)
-  if (!found || found.on < .78) return undefined
+  const size = Math.abs(ring.reduce((sum, [x, y], i) => { const [p, q] = ring[(i + 1) % ring.length]; return sum + x * q - p * y }, 0)) / 2
+  // A large home has so many gables and dormers that some are left out, and still nothing simpler comes as close.
+  if (!found || found.on < (size > LARGE && found.blocks.length > 4 ? SOME : MOST)) return undefined
   const around = ring.reduce((sum, [x, y]) => sum + ground(x, y), 0) / ring.length
   return { angle: found.angle, at: [middle[0] - ring[0][0], middle[1] - ring[0][1]], on: found.on, parts: found.blocks.map(({ r, planes }) => ({ r, planes: planes.map(([a, b, c]) => [a, b, c - around]) })),
     chimneys: found.chimneys.map(([u, v, top]) => [u, v, top - around]), open: found.open }

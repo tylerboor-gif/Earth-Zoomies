@@ -109,6 +109,7 @@ test('four homes under one roof stay homes, and a large building with one of the
   assert.notEqual(identify(alone, suburb), 'house')
   // Where two such outlines touch they stay homes, and the narrow ones of an old city are row houses.
   assert.equal(identify(row, { ...suburb, touching: true, suburb: true }), 'house')
+  assert.equal(identify({ ...row, area: 290, long: 24, wide: 12, height: undefined, homes: 1 }, { ...suburb, touching: true }), 'house')
   assert.equal(identify({ ...row, area: 90, long: 15, wide: 6, homes: 1 }, { ...suburb, touching: true, suburb: true }), 'rowhouse')
 })
 
