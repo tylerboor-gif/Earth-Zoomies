@@ -1,5 +1,6 @@
 // What a photograph taken while the trees are bare says about the crowns that summer's photograph shows, see winter.js: which of them stay green all year, and which are no trees
 // but the shadow of a house or a dark spot of lawn. Whoever lives there knows where the pines stand.
+import { smallest, spread } from '../yards/spread.js'
 
 // Metres: what of a crown is looked at, and the patch around it that it is compared with.
 const CROWN = 3, AROUND = 10
@@ -17,7 +18,7 @@ const weigh = (looks, weights) => looks.reduce((sum, value, i) => sum + value * 
 /** What winter says about each crown { x, y, radius } of the summer, in shares of the picture and metres: 1 for an evergreen, 2 for one that drops its leaves, 3 where nothing grows, 0 where nobody knows. */
 export function crownKinds(winter, crowns, spots, wide) {
   const tint = tintOf(winter, spots), metre = winter.size / wide
-  return Uint8Array.from(crowns, ({ x, y, radius }) => {
+  return spread(Uint8Array, crowns, ({ x, y, radius }) => {
     const looks = tint && looksOf(winter, x * winter.size, y * winter.size, metre, tint)
     if (!looks) return 0
     const green = weigh(looks, GREEN), none = weigh(looks, NONE)
@@ -25,7 +26,7 @@ export function crownKinds(winter, crowns, spots, wide) {
   })
 }
 
-const middle = list => list.sort((a, b) => a - b)[list.length >> 1]
+const middle = list => smallest(list, list.length >> 1)
 
 /** The tint of a camera, which its streets tell: red and blue against green, and how light they are. spots: pixels across and down the middle of streets. */
 export function tintOf({ size, rgb }, spots) {
@@ -46,7 +47,7 @@ export function looksOf({ size, rgb }, x, y, metre, [red, blue, tone]) {
   if (left < 0 || top < 0 || left + wide > size || top + wide > size) return
   const light = new Float32Array(wide * wide)
   for (let v = 0, to = 0; v < wide; v++) for (let u = 0, at = ((top + v) * size + left) * 3; u < wide; u++, at += 3) light[to++] = rgb[at] / red * .3 + rgb[at + 1] * .59 + rgb[at + 2] / blue * .11
-  const bright = Float32Array.from(light).sort()[Math.floor(light.length * .85)], own = Math.ceil(near), steps = []
+  const bright = smallest(new Float32Array(light), Math.floor(light.length * .85)), own = Math.ceil(near), steps = []
   let many = 0, sum = 0, green = 0, blues = 0, warm = 0, dark = 0, most = 0, all = 0
   for (let v = reach - own; v <= reach + own; v++) for (let u = reach - own; u <= reach + own; u++) {
     if (Math.hypot(u - reach, v - reach) >= near) continue

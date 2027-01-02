@@ -188,6 +188,8 @@ struct FZoomiesPaceInner
 	/** What it was made of when the hidden pictures began, and when he left for the last place. */
 	FPSORuntimeCreationStats HiddenSince, WaySince;
 	uint32 InHiding = 0;
+	/** Some shaders of what the game draws with were not there yet when the rest was done. */
+	bool bAbsent = false;
 	/** The frames of the trip to this place, and its seconds. */
 	FPaceFrames Way;
 	double Travelled = 0;
@@ -661,6 +663,7 @@ void UZoomiesPace::WarmUp(double Seconds)
 			Ahead->GetMade(), When, Ahead->GetWork(), Inner->AheadFor, Ahead->GetMaterials(), Inner->InHiding, Inner->Used, GigabytesUsed());
 		UE_LOG(LogZoomies, Log, TEXT("Pipelines: %s. For the other materials %s"), *Ahead->GetUsed(), *Ahead->GetPasses());
 		Inner->Step = EAhead::Done;
+		Inner->bAbsent = Ahead->GetAbsent() > 0;
 	};
 	// The player's own tick has just said so for this frame.
 	const bool bWaits = Stage && Stage->GetStage() == EZoomiesStage::Space, bHidden = bWaits && View && View->bDisableWorldRendering;
@@ -681,12 +684,19 @@ void UZoomiesPace::WarmUp(double Seconds)
 	{
 		// What nobody waits for.
 		if (bWaits) Ahead->Collect(.002);
+		else Ahead->CollectUsed(.001);
+		if (Inner->bAbsent && Ahead->GetAbsent() == 0)
+		{
+			Inner->bAbsent = false;
+			UE_LOG(LogZoomies, Log, TEXT("Pipelines: the last shaders are there %s: %s"), bWaits ? TEXT("before he left") : TEXT("on the way"), *Ahead->GetUsed());
+		}
 		Ahead->Finish();
 		return;
 	}
 	Inner->AheadFor += Seconds;
 	Inner->Waited += Seconds;
-	Ahead->Collect(bWaits ? .006 : .002);
+	// On the way a twentieth of each frame: long frames come when he has left early, and then there is the most to do.
+	Ahead->Collect(bWaits ? .006 : FMath::Clamp(Seconds * .05, .002, .02));
 
 	// Shaders that no material had yet were asked for by the first look at it, and with them there is more to make.
 	const auto IsReady = [&]

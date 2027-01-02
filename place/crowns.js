@@ -1,6 +1,7 @@
 // The trees of a tile out of its sharp photograph, down to the young ones in front of new houses. Infrared tells leaves from roofs, and the
 // light on them tells trees from lawns: a crown is darker than grass and throws a shade next to it.
 import { findCrowns } from '../src/plants/photo-crowns.js'
+import { spread } from '../src/yards/spread.js'
 
 // Metres. CLOSE: squares in which neighbours are counted.
 const CLOSE = 9, RADII = [1.5, 2.1, 2.9, 3.9, 5.2, 7], LOWEST = .006, LAWN = 105
@@ -18,7 +19,7 @@ export const CLOSED = 150
 
 /** A byte for each cell: how much of it and of the cells around it lies under leaves. One big tree in a yard doesn't fill them, a wood does. */
 function closedWoods(leafy) {
-  return Uint8Array.from(leafy, (_, at) => {
+  return spread(Uint8Array, leafy, (_, at) => {
     const x = at % GRID, y = Math.floor(at / GRID)
     let sum = 0, many = 0
     for (let j = Math.max(0, y - 1); j <= Math.min(GRID - 1, y + 1); j++) for (let i = Math.max(0, x - 1); i <= Math.min(GRID - 1, x + 1); i++) sum += leafy[j * GRID + i], many++

@@ -1,7 +1,8 @@
 """Turns a whole package into an update: make_update.py <folder of the new package> <older package.zip>...
 
 Leaves only the files that differ from any of the older packages, so that the download is small and the Mac builds only what changed.
-The finely built land may be missing in the new package: then the land of the first older one stays as it is.
+The first older package has to be whole, and the update goes on top of that one. The others may be updates to it themselves: then it goes on top of
+each of them as well. The finely built land may be missing in the new package: then the land of the first older one stays as it is.
 Writes files.txt, the size and path of every file that the whole package has. start.sh checks with it that the rest is there.
 """
 import os, sys, tarfile, zipfile, zlib
@@ -26,20 +27,27 @@ def crc(path):
 
 
 def inside(path):
-    """What a package has: path, size and sum. An update doesn't say all of that, so only whole packages will do."""
+    """What a package has: path, size and sum."""
     with zipfile.ZipFile(path) as pack:
-        files = {one.filename.split("/", 1)[1]: (one.file_size, one.CRC) for one in pack.infolist() if not one.is_dir()}
-        if "files.txt" in files:
-            raise SystemExit(f"{path} is an update itself")
-        return files
+        return {one.filename.split("/", 1)[1]: (one.file_size, one.CRC) for one in pack.infolist() if not one.is_dir()}
 
 
 packs = [inside(path) for path in older]
+if "files.txt" in packs[0]:
+    raise SystemExit(f"{older[0]} is an update itself")
 number = open(os.path.join(new, "package.txt")).read().split()[2]
 mine = {os.path.relpath(os.path.join(folder, name), new): os.path.join(folder, name) for folder, _, names in os.walk(new) for name in names}
 whole = {path: os.lstat(full).st_size for path, full in mine.items()}
+
+
+def there(path, full):
+    """Whether a Mac has this file already, whichever of the older packages it has. What an update doesn't name it has left as it was."""
+    same = (whole[path], crc(full))
+    return packs[0].get(path) == same and all(pack.get(path, same if "files.txt" in pack else None) == same for pack in packs[1:])
+
+
 links = {path for path, full in mine.items() if os.path.islink(full)}
-if LAND + "land.tar.xz" not in mine:
+if not any(path.startswith(LAND) for path in mine):
     whole.update({path: size for path, (size, _) in packs[0].items() if path.startswith(LAND) and not path.endswith("land.tar.xz")})
     with zipfile.ZipFile(older[0]) as pack:
         land = next(name for name in pack.namelist() if name.endswith(LAND + "land.tar.xz"))
@@ -47,7 +55,7 @@ if LAND + "land.tar.xz" not in mine:
             whole.update({LAND + one.name: one.size for one in tar if one.isfile()})
 kept = 0
 for path, full in mine.items():
-    if not always(path) and all(path in pack and pack[path] == (whole[path], crc(full)) for pack in packs):
+    if not always(path) and there(path, full):
         os.remove(full)
         kept += 1
 for folder, _, _ in os.walk(new, topdown=False):

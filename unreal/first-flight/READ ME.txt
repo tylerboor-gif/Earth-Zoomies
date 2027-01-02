@@ -40,10 +40,13 @@ FLYING
 THE TEST AREA
 3.6 square miles of real land in Kentucky with about 3,500 houses, as fine as we can make it today. Choose "Chilesburg, Kentucky" on the
 first screen, or press T in flight. It shows what the rest of the planet could look like.
-Your Mac makes all of it once, in nine squares. The one you land in, and as many others as fit into 12 minutes, are made before the first
-start. Together with everything else that can take 10 to 25 minutes. After that it starts quickly.
-The other squares are made after you quit, in the same Terminal window. You don't have to wait for them: close the window whenever you
-like, and it goes on after your next flight. Until a square is made, you see the ordinary land there.
+Your Mac makes all of it once, in nine squares. The one you land in is made before the first start, the other eight after you quit, in the
+same Terminal window. You don't have to wait for them: close the window or open the game again whenever you like, and it goes on after your
+next flight. Until a square is made, you see the ordinary land there.
+
+THE SEVEN WONDERS
+Babylon is made before the first start, the other six after you quit, like the squares of the test area. Each shows up on the first screen, and
+gets its gate in the sky, as soon as it is made.
 
 THE FLAME OF ZEUS
 A short quest that begins wherever you fly, and leads through a gate into the Hanging Gardens of Babylon. Signs in the air show the way.

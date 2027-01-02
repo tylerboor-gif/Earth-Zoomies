@@ -1,4 +1,5 @@
 import { Mesh, STRIDE } from '../src/city/tile.js'
+import { tidy } from './tidy.js'
 
 export const SIZE = STRIDE / 4
 /** The kind of stroke for ground that the map knows nothing of. */
@@ -13,13 +14,14 @@ export class PlaceMesh extends Mesh {
     super()
     this.tiny = new Mesh()
     this.ranges = []
+    // First and last corner of every box, one after the other.
     this.tiny.boxes = []
     this.boxes = []
     const box = Mesh.prototype.box
     for (const mesh of [this, this.tiny]) mesh.box = function (...values) {
       const from = this.count
       box.apply(this, values)
-      this.boxes.push([from, this.count])
+      this.boxes.push(from, this.count)
     }
   }
 
@@ -32,6 +34,7 @@ export class PlaceMesh extends Mesh {
     if (this.open) this.open.to = now
     this.open = { building, from: now }
     this.ranges.push(this.open)
+    if (this.ranges.length % 64 === 0) tidy()
   }
 
   /** Beside a raised drive the lawn rises to its edge, p to q. outs: which way is off the drive at each end. */
@@ -62,8 +65,9 @@ export class PlaceMesh extends Mesh {
     this.ranges.pop()
     // A tile is kept for as long as he is near, so its lists give up their spare room.
     for (const mesh of [this, this.tiny]) {
-      for (const name of ['coarse', 'fine', 'detailed']) mesh[name] = Uint32Array.from(mesh[name])
+      for (const name of ['coarse', 'fine', 'detailed']) mesh[name] = new Uint32Array(mesh[name])
       mesh.indices = mesh.coarse
+      mesh.boxes = new Uint32Array(mesh.boxes)
       mesh.floats = mesh.floats.slice(0, mesh.count * SIZE)
       mesh.bytes = new Uint8Array(mesh.floats.buffer)
       mesh.room = mesh.count
@@ -91,9 +95,9 @@ export function strokes(mesh, { from, to }, close = true) {
     // Boxes come in the order they were drawn, and so do most triangles.
     let next = 0
     const boxOf = index => {
-      if (!(boxes[next]?.[0] <= index)) next = 0
-      while (next < boxes.length && boxes[next][1] <= index) next++
-      return next < boxes.length && boxes[next][0] <= index ? next : -1
+      if (!(boxes[next] <= index)) next = 0
+      while (next < boxes.length && boxes[next + 1] <= index) next += 2
+      return next < boxes.length && boxes[next] <= index ? next >> 1 : -1
     }
     for (let i = first; i < last;) {
       const [a, b, c] = [list[i], list[i + 1], list[i + 2]]
@@ -111,11 +115,11 @@ export function strokes(mesh, { from, to }, close = true) {
       i += quad ? 6 : 3
     }
   }
-  read(mesh, mesh.coarse, from[0], to[0], false, mesh.boxes.slice(from[4], to[4]))
+  read(mesh, mesh.coarse, from[0], to[0], false, mesh.boxes.subarray(from[4], to[4]))
   if (close) {
-    read(mesh, mesh.fine, from[1], to[1], true, mesh.boxes.slice(from[4], to[4]))
-    read(mesh, mesh.detailed, from[2], to[2], true, mesh.boxes.slice(from[4], to[4]))
-    read(mesh.tiny, mesh.tiny.coarse, from[3], to[3], true, mesh.tiny.boxes.slice(from[5], to[5]))
+    read(mesh, mesh.fine, from[1], to[1], true, mesh.boxes.subarray(from[4], to[4]))
+    read(mesh, mesh.detailed, from[2], to[2], true, mesh.boxes.subarray(from[4], to[4]))
+    read(mesh.tiny, mesh.tiny.coarse, from[3], to[3], true, mesh.tiny.boxes.subarray(from[5], to[5]))
   }
   return { walls, faces }
 }

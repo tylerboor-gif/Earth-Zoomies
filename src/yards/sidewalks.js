@@ -1,6 +1,7 @@
 // A sidewalk is barely three pixels wide in the photograph, and trees hide most of it. But it runs beside
 // its street for the whole block. So this adds up what the photograph shows along the street, for every
 // distance from it: where a pale line keeps coming back at the same distance, there is a sidewalk.
+import { spread } from './spread.js'
 
 const STEP = .25
 // From the kerb, in metres.
@@ -67,7 +68,7 @@ export function findSidewalks({ image, paved, streets, roads, roofs, width, heig
   for (const { street, steps } of stretches) {
     for (const side of street.sides ?? [1, -1]) {
       const first = street.width / 2 + NEAREST - BESIDE, lanes = Math.round((FARTHEST - NEAREST + BESIDE * 2) / STEP), gap = BESIDE / STEP
-      const seen = Array.from({ length: lanes }, (_, lane) => Float32Array.from(steps, ({ x, y, nx, ny }) => {
+      const seen = Array.from({ length: lanes }, (_, lane) => spread(Float32Array, steps, ({ x, y, nx, ny }) => {
         const out = (first + lane * STEP) * metre * side
         return tone(x + nx * out, y + ny * out)
       }))

@@ -6,6 +6,7 @@ import { CARS, parkedCar, pickCar } from '../src/cars/parking.js'
 import { fillRings, fillShapes } from '../src/yards/outline.js'
 import { groundAt } from './paths.js'
 import { Skin } from './skin.js'
+import { spread } from '../src/yards/spread.js'
 
 // Metres: a bay, and how far from the middle of its lane it begins.
 const WIDE = 2.7, DEEP = 5.3, AWAY = 3.5, LANE = 1.6
@@ -37,7 +38,7 @@ export function findBays({ size, pixels }, near, { rings, streets, wide }) {
     const a = points[k], long = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, p = (b[0] - a[0]) / long * across / 4, q = (b[1] - a[1]) / long * across / 4
     return [[a[0] / 2 - p - q, a[1] / 2 - q + p], [b[0] / 2 + p - q, b[1] / 2 + q + p], [b[0] / 2 + p + q, b[1] / 2 + q - p], [a[0] / 2 - p + q, a[1] / 2 - q - p]]
   }))
-  const taken = Uint8Array.from(fillShapes(parts, side, side), value => value > .5 ? 1 : 0), large = []
+  const taken = spread(Uint8Array, fillShapes(parts, side, side), value => value > .5 ? 1 : 0), large = []
   for (let i = 0; i < rings.length; i += rings[i] * 2 + 1) {
     const ring = Array.from({ length: rings[i] }, (_, k) => [rings[i + 1 + k * 2] * side, rings[i + 2 + k * 2] * side]), xs = ring.map(([x]) => x), ys = ring.map(([, y]) => y)
     const left = Math.max(0, Math.floor(Math.min(...xs))), top = Math.max(0, Math.floor(Math.min(...ys))), across = Math.min(side, Math.ceil(Math.max(...xs)) + 1) - left, down = Math.min(side, Math.ceil(Math.max(...ys)) + 1) - top

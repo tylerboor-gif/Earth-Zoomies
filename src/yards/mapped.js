@@ -112,7 +112,7 @@ const hash = (i, j) => {
 }
 
 function blurRect(values, width, height, radius) {
-  let from = Float32Array.from(values), to = new Float32Array(from.length)
+  let from = new Float32Array(values), to = new Float32Array(from.length)
   const line = (start, step, length) => {
     let sum = 0
     for (let k = -radius; k < length; k++) {

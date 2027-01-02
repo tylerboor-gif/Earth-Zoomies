@@ -16,6 +16,9 @@ def ground(p):
 def level(h,w,x=None):
     """the ground in front of a wall, or of one spot on it. A house on a slope has its lowest floor open on one side and under the ground on the other"""
     fr=Frame(w); x0,_,x1,_=fr.poly(w['poly']).bounds; xs=np.linspace(x0+.2,x1-.2,7) if x is None else np.array([x-.8,x,x+.8]); return float(np.median(ground(h.world(fr.p(xs,h.base,.9))[...,:2])))
+def sill(h,w,x,half=2.4):
+    """as high as a garage door has to begin so that the ground right before it lies below: where a yard rises to the wall, a strip of lawn looked out from under every door"""
+    fr=Frame(w); xs=np.linspace(x-half,x+half,9); g=level(h,w,x); return max(g,min(g+.25,max(float(ground(h.world(fr.p(xs,h.base,d))[...,:2]).max()) for d in (.06,.3,.6))-.04))
 def tie(h,C):
     """chimneys that stand beside a wall come up along it, the others through the roof"""
     ps=walls(h.blocks,h.base); out=[]

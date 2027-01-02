@@ -42,6 +42,9 @@ MARBLE = {"M_Artemis_Figures", "M_Mausoleum_Statues", "M_Olympia_MarbleFigure"}
 # What glows although its file does not say so: the flames of the oil lamps.
 GLOW = {"M_Babylon_Ember": (2.6, 1.0, .20)}
 
+# Glazed tiles: as smooth as in the files they turned into plain white patches in the sun.
+ROUGH = {"M_Babylon_Frieze": .8, "M_Babylon_HallFrieze": .8}
+
 # What shimmers in each wonder's gate.
 SHINE = {
     "babylon": ((.28, .92, .86), (1, .78, .32)), "rhodes": ((.22, .78, 1), (1, .82, .34)), "giza": ((1, .80, .28), (.24, .84, .92)), "pharos": ((1, .56, .24), (.50, .44, 1)),
@@ -447,7 +450,7 @@ def dress(wonder, book, masters):
             if uri:
                 shared = uri.startswith("stone/")
                 maps[key] = picture((ART if shared else source) / uri, f"{ROOT}/Stone" if shared else f"{folder}/Pictures", kind)
-        numbers = {"HasCorner": painted, "RoughBase": m["rough"], "MetalBase": m["metal"], "Steep": m["slope"], "Bronze": m["bronze"] and painted, "Shade": m["shade"] and painted, "Share": m["color"][3]}
+        numbers = {"HasCorner": painted, "RoughBase": ROUGH.get(title, m["rough"]), "MetalBase": m["metal"], "Steep": m["slope"], "Bronze": m["bronze"] and painted, "Shade": m["shade"] and painted, "Share": m["color"][3]}
         colors = {"Paint": (.90, .86, .79) if title in MARBLE else PAINT.get(title, m["color"]), "Glow": GLOW.get(title, m["glow"])}
         stone = m["stone"]
         if stone:
