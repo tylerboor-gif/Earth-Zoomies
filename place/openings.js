@@ -1,3 +1,4 @@
+import { storeyOf } from '../src/city/storeys.js'
 // Where windows, doors and vents sit in a wall, and how each is built. The browser game works this out for every
 // pixel in homes-shaders.js. The numbers here are the same, so a home has the same windows in both.
 const EUROPEAN = 0, RANCH = 1, COLONIAL = 2, SPLIT = 3, CRAFTSMAN = 4, MODERN = 5, BRITISH = 6, SPANISH = 7
@@ -20,7 +21,7 @@ export function homeWall({ kind, flag: bits, seed, colour, width, top, n, family
   const trim = era === MODERN ? fract(seed * 41) >= .55 ? rgb(.90, .89, .86) : rgb(.13, .13, .14)
     : era === CRAFTSMAN ? fract(seed * 41) >= .72 ? rgb(.36, .28, .22) : rgb(.90, .87, .78)
       : kind === 1 ? rgb(...mix(base.map(value => value * 1.12 + .06), [.92, .91, .88], .82)) : rgb(.90, .88, .83)
-  const storey = Math.max(2.4, top / Math.max(1, Math.floor(top / 2.55 + .15)))
+  const storey = storeyOf(top)
   const wall = { openings: [], boards: [], trim, storey }
   if (flag === 4) {
     wall.slot = kind === 2 || american && fract(seed * 67) < .35 ? 'Brick' : 'Foundation'
@@ -33,7 +34,7 @@ export function homeWall({ kind, flag: bits, seed, colour, width, top, n, family
   if (skirt) wall.skirt = { high: skirt, slot: era === SPLIT ? 'Brick' : 'Stone', colour: era === SPLIT ? rgb(.46, .36, .315) : rgb(.55, .51, .45) }
   const board = (x0, x1, y0, y1, out, colour = trim, slot = 'Trim') => wall.boards.push({ x0, x1, y0, y1, out, colour, slot })
   if (kind === 1) {
-    if (top > storey * 1.6 && (era >= SPLIT || fract(seed * 151) < .4) && skirt < storey - .1) board(0, width, storey - .17, storey + .05, .035)
+    if (top > storey * 1.6 && storey > 2.35 && (era >= SPLIT || fract(seed * 151) < .4) && skirt < storey - .1) board(0, width, storey - .17, storey + .05, .035)
     if (skirt) board(0, width, skirt - .06, skirt + .06, .04)
     if (!(bits & 8)) board(0, .10, 0, top, .02)
     if (!(bits & 16)) board(width - .10, width, 0, top, .02)
@@ -70,7 +71,7 @@ export function homeWall({ kind, flag: bits, seed, colour, width, top, n, family
       if (pane.hx <= .20 || !(era === COLONIAL ? id > .03 : id > .08) || blind) continue
       const dressed = fract(seed * 23), hue = fract(seed * 3)
       const shutters = (era === COLONIAL && dressed > .25 || era === RANCH && dressed > .55 || era === EUROPEAN && dressed > .6) && pane.units < 2.5 && pane.hx < .6 && wide > pane.hx * 4 + .2
-      wall.openings.push({ type: 'window', ...pane, x: (slot + .5) * wide, y: level * storey + pane.head - pane.hy, id: fract(id * 13 + slot * .37 + level * .61),
+      wall.openings.push({ type: 'window', ...pane, x: (slot + .5) * wide, y: level * storey + (level ? Math.min(pane.head, top - level * storey - .25) : pane.head) - pane.hy, id: fract(id * 13 + slot * .37 + level * .61),
         dress: terrace && kind === 2 ? 'lintel' : kind === 2 ? 'soldier' : kind === 3 ? era === SPANISH ? 'surround' : 'sill' : undefined,
         shutters: shutters ? hue < .4 ? rgb(.10, .11, .11) : hue < .6 ? rgb(.12, .20, .16) : hue < .85 ? rgb(.15, .19, .25) : rgb(.27, .13, .115) : undefined })
     }
