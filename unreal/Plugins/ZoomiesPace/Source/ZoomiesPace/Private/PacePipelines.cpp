@@ -176,7 +176,8 @@ void FPacePipelines::AddOwn()
 		++Listed;
 	}
 	// Here another variant of the same shader may be the one in use. Unreal knows which ones its settings allow.
-	if (bSpare) for (const TPair<FGlobalShaderType*, TSet<int32>>& One : Asked)
+	// Only until the first flight here has written down which ones those are: each one takes memory too.
+	if (bSpare && Here.empty()) for (const TPair<FGlobalShaderType*, TSet<int32>>& One : Asked)
 	{
 		int32 Some = 0;
 		for (int32 Number = 0; Number < One.Key->GetPermutationCount() && Some < MostSpare; ++Number)
