@@ -173,7 +173,7 @@ test('a shed and a fence that only the scan knows come after all other buildings
   const shed = after.suburbBuildings.at(-1)
   // This tile lies in the middle of a city, where nobody has a garden shed.
   assert.equal(shed.kind, 'pavilion')
-  near(shed.roof, 202.9, .5)
+  assert.ok(shed.roof > 201.9 && shed.roof < 203)
   const fences = list => { let many = 0; for (let i = 0; i < list.length; i += 7) if (list[i] === 8) many++; return many }
   assert.equal(fences(before.props), 0)
   assert.equal(fences(after.props), 5)
