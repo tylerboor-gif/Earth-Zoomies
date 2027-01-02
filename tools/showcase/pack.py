@@ -1,6 +1,6 @@
 import os
 # Writes what the plugin reads: .zsm files of models and layout.bin. Unreal: centimetres, X east, Y south, Z up
-from base import *; import struct, pickle, io, zsm, loose; from zsm import write
+from base import *; import struct, pickle, io, zsm, loose, joints; from zsm import write
 from pyproj import Transformer, Geod
 FL=dict(nanite=1,solid=2,twosided=4,nofield=8,precise=16,trunk=32)
 def true_east():
@@ -21,7 +21,11 @@ def model(name,parts,flags,to=None,uv1=None):
     sheet=(uv1(p) if uv1 is not None else cat('uv1')) if has else None
     uv,t,s,grid=cat('uv').astype(np.float64),np.concatenate(T),np.concatenate(S),0
     if name.startswith('Ground') and 'soil' in tell: p,(uv,sheet),grid=loose.snap(p,n,t,s==tell.index('soil'),(uv,sheet))
-    return zsm.pack(name,sum(FL[f] for f in flags),tell,p,n,uv,sheet,c,t,s,cat('a'),grid=grid)
+    a=cat('a')
+    if name.startswith('House'):
+        k=s.astype(np.int64)*256+a; p,(n,uv,c),t,k=joints.mend(p,[n,uv,c],t,k,np.isin(np.array(tell)[s],SKIN)); s,a=(k>>8).astype(np.uint16),(k&255).astype(np.uint8)
+    return zsm.pack(name,sum(FL[f] for f in flags),tell,p,n,uv,sheet,c,t,s,a,grid=grid)
+SKIN=('brick','siding','stucco','stone','foundation','shingle','roofflat')        # the shell of a house, which has to be tight
 KIND=dict(ground=0,house=1,tree=2,car=3,prop=4,water=5,fence=6,kit=7)
 def bends(z,off=.015,far=32):
     """the points of a line of heights that are needed to follow it to a centimetre and a half: kerbs to the hand's breadth, a lawn every few metres (never more than `far` steps apart)"""

@@ -3,6 +3,8 @@
 #include "ShowcaseFile.h"
 #include "ZoomiesShowcaseLog.h"
 
+#include <atomic>
+
 #if WITH_EDITOR
 #include "Async/ParallelFor.h"
 #include "DistanceFieldAtlas.h"
@@ -199,6 +201,9 @@ namespace
 			// What one lands on is the coarse form below Nanite's: the ground may be 3 cm off.
 			Nanite.FallbackRelativeError = (Model.Flags & FShowcaseModel::Precise) ? (bLand ? 0.05f : 0.02f) : 1.0f;
 			Nanite.bExplicitTangents = false;
+			// Nanite fetches what is near from the disk, and until then draws its coarsest form: of a house that is a few shreds one sees through. A house, a window
+			// or a door takes some 30 KB, so those are there from the start.
+			if (!bLand && !(Model.Flags & FShowcaseModel::TwoSided) && Model.TriangleSlots.Num() < 25'000) Nanite.TargetMinimumResidencyInKB = 64;
 			// Leaves grow as they get fewer, or trees turn bald in the distance.
 			if (Model.Flags & FShowcaseModel::TwoSided) Nanite.ShapePreservation = ENaniteShapePreservation::PreserveArea;
 			Mesh->SetNaniteSettings(Nanite);
@@ -272,29 +277,50 @@ FString UZoomiesShowcaseMaker::MakeModels(const FString& File, const FString& Fo
 	// A model whose bytes are the same as last time stays as it is. Raise Maker when this function makes something else of them.
 	const bool bHomes = FPaths::GetBaseFilename(File) == TEXT("Homes");
 	const bool bLand = FPaths::GetBaseFilename(File) == TEXT("Ground");
-	const TCHAR* const Maker = bLand ? TEXT("9") : bHomes ? TEXT("9") : TEXT("7");
+	const TCHAR* const Maker = bLand ? TEXT("9") : bHomes ? TEXT("10") : TEXT("7");
+	// The same model in an older wrapping: "<its first bytes now> <and then>", so that nobody makes a tree twice because its file got smaller.
+	TMap<FString, FString> Once;
+	TArray<FString> Lines;
+	const FString Older = FPaths::ChangeExtension(File, TEXT("was"));
+	if (FPaths::FileExists(Older)) FFileHelper::LoadFileToStringArray(Lines, *Older);
+	for (const FString& Line : Lines)
+	{
+		FString Now, Then;
+		if (Line.Split(TEXT(" "), &Now, &Then)) Once.Add(FString::Printf(TEXT("%s-%s"), Maker, *Now), FString::Printf(TEXT("%s-%s"), Maker, *Then.TrimStartAndEnd()));
+	}
 	TArray<uint8> Bytes;
 	FString Trouble;
 	int32 Made = 0;
 	for (int32 Next = First; Next < Last && Trouble.IsEmpty();)
 	{
-		TArray<FShowcaseModel> Models;
+		TArray<TArray<uint8>> Lot;
 		TArray<FString> Sums;
 		const int32 Room = AtOnce();
-		for (int32 Triangles = 0; Next < Last; Next++)
+		for (int64 Triangles = 0; Next < Last; Next++)
 		{
-			FShowcaseModel Model;
-			if (!From.Read(Next, Bytes) || !Model.Load(Bytes)) return FString::Printf(TEXT("%s breaks off at model %d"), *FPaths::GetCleanFilename(File), Next);
+			FString Name;
+			if (!From.Read(Next, Bytes) || !FShowcaseModel::Peek(Bytes, Name)) return FString::Printf(TEXT("%s breaks off at model %d"), *FPaths::GetCleanFilename(File), Next);
 			const FString Sum = FString::Printf(TEXT("%s-%s"), Maker, *BytesToHexLower(Bytes.GetData(), 8)); // its size and its checksum, as the file has them
-			const FString Asset = FPackageName::LongPackageNameToFilename(Folder / Model.Name, FPackageName::GetAssetPackageExtension());
+			const FString Asset = FPackageName::LongPackageNameToFilename(Folder / Name, FPackageName::GetAssetPackageExtension());
+			const FString Note = FPaths::ChangeExtension(Asset, TEXT("sum"));
 			FString Before;
-			if (FPaths::FileExists(Asset) && FFileHelper::LoadFileToString(Before, *FPaths::ChangeExtension(Asset, TEXT("sum")), FFileHelper::EHashOptions::None, FILEREAD_Silent) && Before == Sum) continue;
-			Triangles += Model.TriangleSlots.Num();
-			if (Triangles > Room && !Models.IsEmpty()) break; // with the next lot
-			Models.Add(MoveTemp(Model));
+			if (FPaths::FileExists(Asset) && FFileHelper::LoadFileToString(Before, *Note, FFileHelper::EHashOptions::None, FILEREAD_Silent))
+			{
+				if (Before == Sum) continue;
+				const FString* const Was = Once.Find(Sum);
+				if (Was && Before == *Was && FFileHelper::SaveStringToFile(Sum, *Note)) continue;
+			}
+			Triangles += Bytes.Num() / (bHomes ? 3 : 2); // about what a triangle takes, packed
+			if (Triangles > Room && !Lot.IsEmpty()) break; // with the next lot
+			Lot.Add(MoveTemp(Bytes));
 			Sums.Add(Sum);
 		}
-		if (Models.IsEmpty()) break;
+		if (Lot.IsEmpty()) break;
+		TArray<FShowcaseModel> Models;
+		Models.SetNum(Lot.Num());
+		std::atomic<bool> bDamaged = false;
+		ParallelFor(Lot.Num(), [&](int32 I) { if (!Models[I].Load(Lot[I])) bDamaged = true; });
+		if (bDamaged) return FString::Printf(TEXT("%s is damaged before model %d"), *FPaths::GetCleanFilename(File), Next);
 		Trouble = MakeLot(Models, Sums, Folder, Materials, bHomes, bLand);
 		Made += Sums.Num();
 		// The editor would hold every model it ever made in memory: 9 GB for 700 houses.

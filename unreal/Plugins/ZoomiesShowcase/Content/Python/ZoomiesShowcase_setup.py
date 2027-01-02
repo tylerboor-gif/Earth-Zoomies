@@ -288,8 +288,8 @@ Lawn *= Tufts;
 Long *= Tufts;
 // Grass in a photo is far less green than one remembers it: the same step as in the blades (GRASS), or they stand on the lawn like a stain.
 float GreyLawn = dot(Lawn, float3(0.3f, 0.59f, 0.11f)), GreyLong = dot(Long, float3(0.3f, 0.59f, 0.11f));
-Lawn = lerp(float3(GreyLawn, GreyLawn, GreyLawn), Lawn, 0.82f) * float3(1.05f, 0.97f, 1.06f);
-Long = lerp(float3(GreyLong, GreyLong, GreyLong), Long, 0.82f) * float3(1.05f, 0.97f, 1.06f);
+Lawn = lerp(float3(GreyLawn, GreyLawn, GreyLawn), Lawn, 0.82f) * float3(1.08f, 0.97f, 0.88f);
+Long = lerp(float3(GreyLong, GreyLong, GreyLong), Long, 0.82f) * float3(1.08f, 0.97f, 0.88f);
 float3 Earth = Scan * float3(0.62f, 0.58f, 0.52f);
 float3 Bark = float3(0.054f, 0.039f, 0.027f) * (0.45f + 1.3f * Bit.Rough(float2(UV.x * 34.0f, UV.y * 13.0f))) * (0.8f + 0.4f * Some);
 float Edge = (Small - 0.5f) * 0.35f;
@@ -330,7 +330,7 @@ float3 Green = lerp(float3(0.040f, 0.080f, 0.022f), float3(0.104f, 0.160f, 0.050
 float3 Dry = float3(0.230f, 0.185f, 0.085f);
 float3 Base = lerp(Green, Dry, Tint.g * 0.8f) * (Tint.r * 1.25f) * clamp(float3(Red, Green1, Blue), 0.3f, 2.0f);
 float Grey = dot(Base, float3(0.3f, 0.59f, 0.11f));
-Base = lerp(float3(Grey, Grey, Grey), Base, 0.82f) * float3(1.05f, 0.97f, 1.06f);
+Base = lerp(float3(Grey, Grey, Grey), Base, 0.82f) * float3(1.08f, 0.97f, 0.88f);
 Normal = float3(0.0f, 0.0f, 1.0f);
 Roughness = 0.55f;
 Occlusion = 0.25f + 0.75f * Kinds;
@@ -729,7 +729,7 @@ def materials(task):
     Maker("foundation").corner().scan(t, "concrete", 2.4).finish(STONY)
     Maker("roofflat").corner().scan(t, "concrete", 2.4).finish(STONY)
     Maker("frost").corner().scan(t, "stucco", 1.8).finish(SMOOTH)
-    Maker("glass").corner().look().worn_by(6, -1.0, "Seed", "Down").finish(GLASS, 1.0)
+    Maker("glass").corner().look().worn_by(6, -1.0, "Seed", "Down").finish(GLASS, 0.7)
     Maker("wood").corner().finish(WOOD, 0.3)
     Maker("bark").corner().finish(BARK, 0.25)
     leaves = Maker("leaves", used_with_instanced_static_meshes=True, two_sided=True, shading_model=unreal.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE).corner()
@@ -747,7 +747,7 @@ def materials(task):
     grass = Maker("grass", used_with_instanced_static_meshes=True, two_sided=True, shading_model=unreal.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE, tangent_space_normal=True).corner()
     for index, name in enumerate(("Red", "Green1", "Blue")):
         grass.value(name, unreal.MaterialExpressionPerInstanceCustomData, data_index=index, const_default_value=1.0)
-    grass.moved(SWAY, ("Gone", 3)).finish(GRASS, 0.35, 0.0, (("Glow", FLOAT3),), MP_SUBSURFACE_COLOR="Glow")
+    grass.moved(SWAY, ("Gone", 3)).finish(GRASS, 0.12, 0.0, (("Glow", FLOAT3),), MP_SUBSURFACE_COLOR="Glow")
     task.enter_progress_frame(1, "Cars")
     coat = {"used_with_instanced_static_meshes": True, "shading_model": unreal.MaterialShadingModel.MSM_CLEAR_COAT}
     lacquer = (("Coat", FLOAT), ("CoatRough", FLOAT))

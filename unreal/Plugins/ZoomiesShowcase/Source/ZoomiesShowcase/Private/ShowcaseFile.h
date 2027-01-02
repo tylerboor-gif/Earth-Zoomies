@@ -28,6 +28,16 @@ struct FShowcaseModel
 	TArray<uint16> TriangleSlots;
 	TArray<uint8> Parts; // EZoomiesSkin, one to a triangle
 
+	/** Only what it is called. */
+	static bool Peek(const TArray<uint8>& Packed, FString& Name)
+	{
+		if (Packed.Num() < 13) return false;
+		FMemoryReader From(Packed);
+		From.Seek(8);
+		From << Name;
+		return !From.IsError() && !Name.IsEmpty();
+	}
+
 	bool Load(const TArray<uint8>& Packed)
 	{
 		uint32 Size = 0;
