@@ -20,13 +20,13 @@ Before a graphics chip can use a shader it needs a recipe for it, which Unreal c
 
 `PacePipelines` makes them while the welcome screen is open, on up to six threads of its own, through the same functions as Unreal's renderer. It also tells Metal to use all cores for them (`shouldMaximizeConcurrentCompilation`), which Unreal doesn't:
 
-- Unreal's own compute shaders: those that this computer has used before (`Saved/Pipelines/shaders.txt`, written during and after each flight), then those in `Resources/shaders.txt`. That list comes from flights in the cloud, drawn with Vulkan. A name that means nothing on a Mac is left out. Afterwards, without anyone waiting for it, up to 12 other variants of each.
+- Unreal's own compute shaders: those that this computer has used before (`Saved/Pipelines/shaders.txt`, written during and after each flight), then those in `Resources/shaders.txt`. That list comes from flights in the cloud, drawn with Vulkan. A name that means nothing on a Mac is left out. Before the first flight on a computer also up to 12 other variants of each, without anyone waiting for them.
 - Our materials, in every way in which Unreal might draw them: all `M_*` of the folders in `Everywhere` (`ZoomiesPace.cpp`), and first those of the test area. A new plugin with materials belongs in that list.
 - Both once with the settings for finished land and once for ordinary land. After each, twelve frames of the world are really drawn there, hidden by the welcome screen: what was forgotten makes those wait, and not the fall.
 
 Should the game stop in the middle of this, the next start leaves the spare variants out, and the one after that everything (`Saved/Pipelines/unfinished.txt`).
 
-When he leaves earlier, the rest is made on the way, and the trip waits for it in space (`IsPreparing`). `-NoPipelines` leaves all of it out.
+When he leaves earlier, the rest is made on the way, and the trip waits for it in space (`IsPreparing`), 20 seconds at most. `-NoPipelines` leaves all of it out.
 
 To make `Resources/shaders.txt` again after a new version of Unreal: fly in the cloud, collect the `Saved/Pipelines/shaders.txt` of several places, and put them after each other, without doubles.
 

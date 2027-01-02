@@ -48,6 +48,8 @@ namespace
 	/** How many frames of the world are drawn where nobody sees them, and for how many seconds at most the welcome screen waits for shaders before that. */
 	constexpr int32 Hidden = 12;
 	constexpr double Patience = 60;
+	/** Seconds at most that a trip waits in space for pipelines. Whatever is missing then costs a short stop later, and a long wait costs more. */
+	constexpr double LongestWait = 20;
 	/** Where the materials are that every flight needs, in the order in which he meets them. The test area's come before these. */
 	const TCHAR* const Everywhere[] = { TEXT("ZoomiesSky"), TEXT("ZoomiesTerrain"), TEXT("ZoomiesFlyer"), TEXT("ZoomiesWorld"), TEXT("ZoomiesLaser"), TEXT("ZoomiesFlight"), TEXT("ZoomiesQuest"), TEXT("ZoomiesWonders") };
 	const TCHAR* const TestArea = TEXT("ZoomiesShowcase");
@@ -178,8 +180,9 @@ struct FZoomiesPaceInner
 	/** What it was made of when the hidden pictures began, and when he left for the last place. */
 	FPSORuntimeCreationStats HiddenSince, WaySince;
 	uint32 InHiding = 0;
-	/** The frames of the trip to this place. */
+	/** The frames of the trip to this place, and its seconds. */
 	FPaceFrames Way;
+	double Travelled = 0;
 	bool bRemembered = false;
 
 	FPaceFrames Seen;
@@ -417,7 +420,7 @@ void UZoomiesPace::FitWindow()
 bool UZoomiesPace::IsPreparing() const
 {
 	// A few are always on their way. Pipelines are what Metal makes of the shaders.
-	return ShadersLeft() > 50 || PipelineStateCache::NumActivePrecacheRequests() > 50 || (Inner && Inner->Ahead && Inner->Ahead->GetLeft() > 4);
+	return ShadersLeft() > 50 || PipelineStateCache::NumActivePrecacheRequests() > 50 || (Inner && Inner->Ahead && Inner->Travelled < LongestWait && Inner->Ahead->GetLeft() > 4);
 }
 
 double UZoomiesPace::GetGround() const
@@ -447,6 +450,7 @@ void UZoomiesPace::Depart()
 	Inner->Busy = 0;
 	Inner->Told = Inner->Untold = 0;
 	Inner->Way.Clear();
+	Inner->Travelled = 0;
 	Inner->WaySince = PipelineStateCache::GetPSORuntimeCreationStats();
 	Inner->bRemembered = false;
 }
@@ -492,7 +496,7 @@ void UZoomiesPace::Tick(float Seconds)
 		Inner->Judge().Forget();
 		const UZoomiesStage* const Stage = UZoomiesStage::Get(this);
 		const bool bOnTheWay = Stage && Stage->GetStage() == EZoomiesStage::Travel;
-		if (bOnTheWay) Inner->Way.Add(Frame);
+		if (bOnTheWay) { Inner->Way.Add(Frame); Inner->Travelled += Frame.Whole / 1000; }
 		ExplainFreeze(Frame.Whole, Frame.Graphics, bOnTheWay);
 		if (Inner->bComparing) Inner->Compared.Add(Frame);
 		Compare();
