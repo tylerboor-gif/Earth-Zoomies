@@ -32,12 +32,19 @@ def lamp():
     for i in range(8): q=np.array([0,-1.6*np.sin(np.pi/2*(i+1)/8),7.2+.55*(1-np.cos(np.pi/2*(i+1)/8))*1.]) if False else np.array([0,-.2*(i+1),7.2+.42*np.sin(np.pi/2*(i+1)/8)]); m.tube('metal','detail',p,q,.03,k,8,False); p=q
     bx(m,'metal',-.13,-2.2,7.56,.13,-1.5,7.68,k); bx(m,'frost',-.09,-2.1,7.545,.09,-1.65,7.56,[.95,.92,.8,1.]); return m.done()
 def cooler():
-    m=Mesh(); c=[.62,.61,.57,1.]; s=.38; bx(m,'concrete',-.5,-.5,-.05,.5,.5,.05,[.8,.8,.77,1.])
-    for i in range(24):
-        z=.12+i*.028
-        for a,b in (((-s,-s),(s,-s)),((s,-s),(s,s)),((s,s),(-s,s)),((-s,s),(-s,-s))): d=np.array(b)-a; n=np.array([d[1],-d[0]])/np.linalg.norm(d); a=np.array(a);b=np.array(b); m.quad('metal','detail',[np.r_[a+n*.012,z],np.r_[b+n*.012,z],np.r_[b,z+.026],np.r_[a,z+.026]],c)
-    bx(m,'metal',-s,-s,.05,s,s,.12,c); bx(m,'metal',-s-.01,-s-.01,.79,s+.01,s+.01,.86,c); m.tube('metal','detail',[0,0,.86],[0,0,.875],.30,[.07,.07,.07,1.],20); 
-    for i in range(6): m.tube('metal','detail',[.29*np.cos(i*np.pi/3),.29*np.sin(i*np.pi/3),.88],[-.29*np.cos(i*np.pi/3),-.29*np.sin(i*np.pi/3),.885],.006,[.3,.3,.3,1],4,False)
+    """An air conditioner: slats with the dark coil behind them, corner posts, the fan under its grille, the pipe into the wall"""
+    m=Mesh(); c=[.40,.39,.345,1.]; k=[.035,.035,.035,1.]; s=.37; bx(m,'concrete',-.5,-.5,-.05,.5,.5,.05,[.62,.61,.58,1.]); bx(m,'metal',-s+.03,-s+.03,.10,s-.03,s-.03,.80,k)
+    for i in range(17):
+        z=.145+i*.038
+        for a,b in (((-s,-s),(s,-s)),((s,-s),(s,s)),((s,s),(-s,s)),((-s,s),(-s,-s))): d=np.array(b)-a; n=np.array([d[1],-d[0]])/np.linalg.norm(d); a=np.array(a);b=np.array(b); m.quad('metal','detail',[np.r_[a+n*.010,z],np.r_[b+n*.010,z],np.r_[b-n*.010,z+.022],np.r_[a-n*.010,z+.022]],c)
+    for x in (-1,1):
+        for y in (-1,1): bx(m,'metal',x*(s-.01)-.025,y*(s-.01)-.025,.05,x*(s-.01)+.025,y*(s-.01)+.025,.80,c)
+    bx(m,'metal',-s-.015,-s-.015,.05,s+.015,s+.015,.13,c); bx(m,'metal',-s-.02,-s-.02,.79,s+.02,s+.02,.85,c); bx(m,'metal',.02,-s-.018,.50,.24,-s-.008,.72,[.30,.29,.26,1.])
+    m.tube('metal','detail',[0,0,.845],[0,0,.856],.315,k,24)
+    for R in (.10,.17,.24,.31):
+        a=np.linspace(0,2*np.pi,25)
+        for u,v in zip(a,a[1:]): m.tube('metal','detail',[R*np.cos(u),R*np.sin(u),.868],[R*np.cos(v),R*np.sin(v),.868],.005,c,4,False)
+    for i in range(4): m.tube('metal','detail',[.32*np.cos(i*np.pi/4),.32*np.sin(i*np.pi/4),.862],[-.32*np.cos(i*np.pi/4),-.32*np.sin(i*np.pi/4),.862],.006,c,4,False)
     return m.done()
 def vent():
     m=Mesh(); bx(m,'metal',-.16,-.16,-.05,.16,.16,.10,[.14,.14,.14,1]); bx(m,'metal',-.21,-.21,.10,.21,.21,.13,[.14,.14,.14,1]); return m.done()

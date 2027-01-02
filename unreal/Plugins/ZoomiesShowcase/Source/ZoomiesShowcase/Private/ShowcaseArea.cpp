@@ -579,7 +579,12 @@ void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
 		if (!Blades)
 		{
 			UStaticMesh* const Mesh = Cast<UStaticMesh>(FSoftObjectPath(PathOf(Names[Set], false)).ResolveObject());
-			if (!Mesh) return;
+			if (!Mesh)
+			{
+				UE_LOG(LogShowcase, Warning, TEXT("Missing: %s"), *PathOf(Names[Set], false));
+				continue;
+			}
+			if (!Kept.Contains(Mesh)) UE_LOG(LogShowcase, Display, TEXT("%s: sowing %s, %d patches at first, %d triangles."), *Piece, Names[Set], Places[Set].Num(), Mesh->GetNumNaniteTriangles());
 			Kept.AddUnique(Mesh);
 			Blades = NewObject<UInstancedStaticMeshComponent>(this);
 			Blades->SetMobility(EComponentMobility::Movable);

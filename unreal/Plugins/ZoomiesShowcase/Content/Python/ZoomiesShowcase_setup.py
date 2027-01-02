@@ -486,12 +486,58 @@ Coat = smoothstep(0.12f, 0.45f, Sheen.r);
 CoatRough = 0.05f;
 return saturate(pow(max(pow(max(Skin, 0.0f), 0.4545f) + float3(Red, Green1, Blue) * Sheen.r, 0.0f), 2.2f) * 0.86f);
 """
-# Nanite draws nothing that can be looked through, and by day a car's windows show the sky more than the seats.
+# Nanite draws nothing that can be looked through, so the material works out what stands behind the pane: seats, the edge of the
+# doors, the light from the windows across. The corners of the model say which cabin it is, or that the pane covers a lamp.
 CARGLASS = """
 Normal = float3(0.0f, 0.0f, 1.0f);
 Roughness = 0.03f;
 Occlusion = 1.0f;
-return float3(0.010f, 0.012f, 0.013f);
+if (Kinds < 0.75f)
+{
+    float Wide = max(Tint.b * 8.0f, 0.5f), Lamps = clamp(floor(Wide + 0.3f), 1.0f, 3.0f), Soft = max(fwidth(Tint.g), 0.01f) * 1.5f;
+    float2 At = float2(frac(Tint.r * Lamps * 0.999f) - 0.5f, Tint.g - 0.5f) * float2(Wide / Lamps, 1.0f);
+    float Far = length(At);
+    if (Kinds > 0.25f)
+    {
+        // Looked into through clear plastic: a dark housing, a chrome bowl that has sky above and ground below, a small dark lens in a thin bright ring.
+        float Ring = 1.0f - smoothstep(0.018f, 0.018f + Soft, abs(Far - 0.19f));
+        float3 Bowl = lerp(0.09f, 0.34f, smoothstep(-0.25f, 0.30f, At.y + 0.25f * At.x)) * lerp(0.75f, 1.15f, frac(atan2(At.y, At.x) * 1.9099f)).xxx;
+        Bowl = lerp(Bowl, 0.035f, smoothstep(0.36f - Soft, 0.36f + Soft, Far));
+        Bowl = lerp(float3(0.045f, 0.05f, 0.06f) + 0.10f * saturate(At.y * 6.0f), Bowl, smoothstep(0.17f - Soft, 0.17f + Soft, Far));
+        return lerp(Bowl, 0.45f, Ring * 0.8f);
+    }
+    float Ribs = lerp(0.75f + 0.25f * sin(Tint.g * 50.0f), 0.75f, saturate(Soft * 8.0f));
+    return lerp(float3(0.30f, 0.010f, 0.008f), float3(0.42f, 0.40f, 0.38f), smoothstep(-Soft, Soft, 0.10f - abs(Tint.g - 0.42f)) * step(Wide, 4.0f) * 0.7f) * Ribs;
+}
+float Sill = Tint.r * 2.0f, Roof = Tint.g * 2.0f - 0.07f, Half = Tint.b * 2.0f - 0.03f;
+float3 From = Stand * 0.01f, Ray = -normalize(Look);
+Ray = (step(0.0f, Ray) * 2.0f - 1.0f) * max(abs(Ray), 0.0005f);
+From.y = clamp(From.y, -Half, Half);
+float Side = ((Ray.y > 0.0f ? Half : -Half) - From.y) / Ray.y, Lid = ((Ray.z > 0.0f ? Roof : Sill - 0.30f) - From.z) / Ray.z, Dash = From.x > 0.2f ? (Sill - 0.03f - From.z) / min(Ray.z, -0.0005f) : 99.0f, Deep = max(min(min(Side, Lid), 2.9f), 0.0f);
+float3 There = From + Ray * Deep, Seen = float3(0.022f, 0.021f, 0.020f);
+// The windows across, with their posts, and the one at the far end.
+bool Across = Side <= Lid;
+float Up = smoothstep(-0.01f, 0.01f, There.z - Sill - 0.02f) * smoothstep(-0.01f, 0.01f, Roof - 0.06f - There.z);
+if (Across || Deep > 2.8f) Seen = lerp(Seen, lerp(float3(0.13f, 0.14f, 0.12f), float3(0.24f, 0.27f, 0.29f), smoothstep(Sill, Roof, There.z)), Up * (Across ? step(0.05f, abs(There.x + 0.235f)) * step(0.05f, abs(There.x + 1.0f)) * step(abs(There.x + 0.3f), 1.15f) : 1.0f));
+else if (Ray.z > 0.0f) Seen = float3(0.075f, 0.072f, 0.066f);
+if (Dash > 0.0f && Dash < Deep && From.x + Ray.x * Dash > 0.42f) { Seen = float3(0.035f, 0.034f, 0.033f); Deep = Dash; }
+for (int Row = 0; Row < 2; Row++) for (int Part = 0; Part < 4; Part++)
+{
+    bool Head = Part > 1;
+    float3 Middle = float3(Row == 0 ? -0.12f : -1.02f, (Part % 2 == 0 ? 0.5f : -0.5f) * Half * 1.06f, Sill + (Head ? 0.19f : -0.12f)), Size = Head ? float3(0.05f, 0.125f, 0.085f) : float3(0.07f, 0.235f, 0.20f);
+    Middle.x -= (From.z + Ray.z * 0.8f - Sill) * 0.12f;
+    float3 In = (Middle - From) / Ray, Out = abs(Size / Ray), First = In - Out, Last = In + Out;
+    float Near = max(First.x, max(First.y, First.z)), Gone = min(Last.x, min(Last.y, Last.z));
+    // Upholstery has round corners and is lighter where the light falls on it from above.
+    float3 Hit = From + Ray * Near - Middle;
+    float Round = Head ? 0.065f : 0.09f, Corner = length(max(abs(Hit.yz) - Size.yz + Round, 0.0f)) / Round;
+    if (Near < Gone && Near > 0.0f && Near < Deep && Corner < 1.0f)
+    {
+        Deep = Near;
+        Seen = float3(0.036f, 0.034f, 0.031f) * (0.45f + 0.85f * saturate(Hit.z / Size.z * 0.5f + 0.5f)) * (1.0f - 0.45f * Corner * Corner) * (Near == First.x ? 1.0f : 0.7f);
+    }
+}
+return Seen * 0.85f;
 """
 CARS = (("sedan", "muscle", "coupe", "compact", "suv", "electric"), ("pickup", "minivan", "wagon", "hatchback", "offroad"))
 
@@ -603,6 +649,14 @@ class Maker:
         self.inputs["Look"] = (turned, "")
         return self
 
+    def inside(self):
+        """Where in the model, in centimetres, and from where one looks, both as the model lies."""
+        turned = self.node(unreal.MaterialExpressionTransform, transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD, transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_INSTANCE)
+        self.join(self.node(unreal.MaterialExpressionCameraVectorWS), "", turned, "")
+        self.inputs["Look"] = (turned, "")
+        self.inputs["Stand"] = (self.node(unreal.MaterialExpressionLocalPosition), "")
+        return self
+
     def moved(self, code, *names):
         """Shifts the corners. Names: numbers of the copy that the code wants."""
         inputs = [unreal.CustomInput() for _ in range(4 + len(names))]
@@ -692,7 +746,7 @@ def materials(task):
     lacquer = (("Coat", FLOAT), ("CoatRough", FLOAT))
     under = {"MP_CUSTOM_DATA0": "Coat", "MP_CUSTOM_DATA1": "CoatRough"}
     Maker("carpaint", **coat).corner().copies("Red", "Green1", "Blue").finish(CARPAINT, 0.5, 0.0, lacquer, **under)
-    Maker("carglass", used_with_instanced_static_meshes=True).corner().finish(CARGLASS, 1.0)
+    Maker("carglass", used_with_instanced_static_meshes=True).corner().inside().finish(CARGLASS, 1.0)
     for number, names in enumerate(CARS):
         skins = {name: {word: texture(SCANS, f"T_car_{name}_{kind}", "jpg", kind == "colour") for word, kind in (("Skin", "colour"), ("Shape", "shape"), ("Sheen", "metal"))} for name in names}
         kind = ("car1", "car4")[number]
