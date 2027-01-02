@@ -17,7 +17,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import wonder_places  # noqa: E402
 
-BUILD = 4                                                                       # raise it, and every wonder is made again
+BUILD = 5                                                                       # raise it, and every wonder is made again
 ROOT = "/ZoomiesWonders"
 ART = HERE.parents[1] / "Art"
 WONDERS = ("giza", "pharos", "olympia", "mausoleum", "babylon", "rhodes", "artemis")
@@ -125,13 +125,19 @@ Open = lerp(1.0f, saturate(Second.x), Shade);
 Normal = normalize(float3(Slope.xy * Steep, max(Slope.z, 0.05f)));
 return saturate(Colour);
 """
-# Leaves as the scans and the game have them are all of one bright green. This one is deeper, and no two bushes are the same.
+# Leaves as the scans and the game have them are all of one bright green and lie flat. Here they are deeper, no two bushes are the same,
+# and each leaf is turned its own way. Hang is 1 for what hangs down a wall: its strands cast shade between them.
 LEAVES = NOISE + """
 float3 P = Where * 0.01f;
 float Patch = N.Cloud(P.xy * 0.23f + P.z * 0.31f), Twig = N.Cloud(P.xz * 1.7f + P.y * 1.3f);
 float Green = saturate((Colour.g - max(Colour.r * 0.9f, Colour.b)) * 9.0f);
 float3 Deep = Colour * lerp(float3(0.50f, 0.66f, 0.50f), float3(0.78f, 0.84f, 0.52f), Patch);
-return lerp(Colour * 0.86f, Deep, Green) * (0.62f + 0.72f * Twig);
+float2 Leaf = UV * lerp(float2(26.0f, 26.0f), float2(34.0f, 68.0f), Hang);
+float Near = 1.0f - smoothstep(600.0f, 2500.0f, Depth);    // farther off a leaf is smaller than a pixel
+Normal = normalize(float3((N.Noise(Leaf) - 0.5f) * 1.9f * Near, (N.Noise(Leaf + 51.7f) - 0.5f) * 1.9f * Near, 1.0f));
+float Strand = smoothstep(0.25f, 0.75f, N.Noise(float2(UV.x * 9.0f + (P.x + P.y) * 1.3f, UV.y * 2.2f)));
+float3 Made = lerp(Colour * 0.86f, Deep, Green) * (0.62f + 0.72f * Twig);
+return Made * lerp(1.0f, 0.24f + 0.52f * Strand, Hang);
 """
 WAVES = NOISE + """
 float2 At = UV * Size.xy;
@@ -287,12 +293,12 @@ def surface(name, plain, leaf=False, **settings):
     if leaf:
         where = g.node(unreal.MaterialExpressionTruncateLWC)
         edit.connect_material_expressions(g.node(unreal.MaterialExpressionWorldPosition), "", where, "")
-        painted = g.custom(LEAVES, {"Colour": drawn, "Where": where})
+        painted = g.custom(LEAVES, {"Colour": drawn, "Where": where, "UV": uv, "Hang": g.number("Hang", 0.0), "Depth": g.node(unreal.MaterialExpressionPixelDepth)}, Normal=Out.CMOT_FLOAT3)
     else:
         painted = drawn
     g.out(painted, Property.MP_BASE_COLOR)
     for output, into in (("Rough", Property.MP_ROUGHNESS), ("Metal", Property.MP_METALLIC), ("Open", Property.MP_AMBIENT_OCCLUSION), ("Normal", Property.MP_NORMAL)):
-        g.out(drawn, into, output)
+        g.out(painted if leaf and output == "Normal" else drawn, into, output)
     if leaf:                                                                  # sun on the far side shines through
         g.out(g.custom("return Colour * Tint.rgb;", {"Colour": painted, "Tint": g.color("Through", .42, .55, .16)}), Property.MP_SUBSURFACE_COLOR)
     else:
@@ -411,6 +417,7 @@ def dress(wonder, book, masters):
         kind = "leaf" if m["leaf"] else {"MASK": "cut", "BLEND": "clear"}.get(m["mode"], "both" if m["sides"] == 2 else "solid")
         if kind == "leaf":
             del colors["Glow"]
+            numbers["Hang"] = "Hanging" in title or "Curtains" in title
         if kind != "clear":
             del numbers["Share"]
         made[title, painted] = instance(masters[kind], f"{folder}/Materials", name, numbers, colors, maps)
