@@ -35,6 +35,8 @@ const kept = new Map(), heights = new Map()
 // Every detail of a tile takes more than a hundred megabytes, so only the nearest few keep them. The rest keeps what its trees ask for, and its
 // source, so that the details are made again within seconds should he come back. FAR, in tiles: beyond it lies another place.
 const WHOLE = 3, KNOWN = 8, FAR = 8
+// Metres from land that another part builds: no car of ours stands nearer, since one of theirs may stand just beyond the line.
+const APART = 5
 // latest: the tile made last, which somebody waits for.
 let here, latest
 const away = ({ x, y }) => here ? Math.hypot(x + .5 - here.x, y + .5 - here.y) : 0
@@ -282,7 +284,7 @@ async function tile({ x, y, refinements, only, walks, bays, moved }) {
   })
   const north = mesh.deep, laid = (skin, above, below) => fine(drape(skin, source.grid, SIZE, made.wide, north, above, below))
   // Along finely built land of another part both grounds end at one height.
-  const { edge } = source, fine = mesh => edge ? edge.refine(mesh) : mesh, heightAt = edge && groundAt(source.grid, SIZE, made.wide, north), met = (mesh, laid = false) => edge ? edge.join(mesh, heightAt, laid) : mesh, stood = rows => { const left = rowsWithout(rows, 7, taken); return edge ? edge.stand(left, 7, heightAt) : left }
+  const { edge } = source, fine = mesh => edge ? edge.refine(mesh) : mesh, heightAt = edge && groundAt(source.grid, SIZE, made.wide, north), met = (mesh, laid = false) => edge ? edge.join(mesh, heightAt, laid) : mesh, stood = (rows, beside) => { const left = rowsWithout(rows, 7, taken, beside); return edge ? edge.stand(left, 7, heightAt) : left }
   packer.add('PLAC', new Int32Array([x, y, ZOOM, source.incomplete ? 1 : 0]), new Float64Array([lat, lon, made.wide, north]))
   packer.add('BLDG', new Uint8Array(table))
   packer.add('LOOP', new Uint32Array(loops))
@@ -310,7 +312,7 @@ async function tile({ x, y, refinements, only, walks, bays, moved }) {
     const rows = (list, homely) => { const some = []; for (let i = 0; i < list.length; i += 7) if (OF_HOMES.has(PROPS[list[i]].name) === homely) some.push(...list.subarray(i, i + 7)); return some }
     made.props = new Float32Array([...rows(old.made.props, false), ...rows(made.props, true)])
     packer.add('PROP', stood(made.props))
-    packer.add('CARS', stood(made.cars))
+    packer.add('CARS', stood(made.cars, APART))
   }
   if (only && (walks?.length || parking)) {
     const paths = pathsOf(walks ?? [], source.grid, SIZE, made.wide, north)
@@ -322,15 +324,17 @@ async function tile({ x, y, refinements, only, walks, bays, moved }) {
     stone = stoneOf([street.paving, drives.mesh], made.wide, north)
     treads = [street.paving, drives.mesh]
     // In pieces, so that several threads get them ready. Drives are ROAD 1 and walks ROAD 2.
-    addPieces(packer, 'ROAD', met(without(laid(street.paving, .04, .01), taken, .3), true), made.wide, north, 3, square => [0, square])
-    addMesh(packer, 'ROAD', [1, 0], met(without(laid(drives.mesh, .005, .03), taken), true))
+    const roads = met(without(laid(street.paving, .04, .01), taken, .3), true), yards = met(without(laid(drives.mesh, .005, .03), taken), true)
+    addPieces(packer, 'ROAD', roads, made.wide, north, 3, square => [0, square])
+    addMesh(packer, 'ROAD', [1, 0], yards)
     addPieces(packer, 'THNG', without(street, taken), made.wide, north, BLOCKS / 2)
     addPieces(packer, 'WIRE', without(wiresOf(wires), taken), made.wide, north, BLOCKS)
     if (source.streets?.byteLength) addMesh(packer, 'WATR', [0, 0], without(waterOf(new VectorTile(new PbfReader(new Uint8Array(source.streets))).layers.water, source.grid, SIZE, made.wide, north), taken))
     // What stands here in many copies: seven numbers each, see Mesh.props, and the cars, see parkedCar().
     packer.add('PROP', stood(made.props))
-    packer.add('CARS', stood(made.cars))
-    addMesh(packer, 'LAND', [0, 0], met(without(fine(landOf(source.grid, source.rim, made.wide, north, pavedOf(ranges.map(({ building }) => building), made.wide, north, sandOf(source.streets)))), dug, 4)))
+    packer.add('CARS', stood(made.cars, APART))
+    const land = met(without(fine(landOf(source.grid, source.rim, made.wide, north, pavedOf(ranges.map(({ building }) => building), made.wide, north, sandOf(source.streets)))), dug, 4))
+    addMesh(packer, 'LAND', [0, 0], edge ? edge.under(land, [roads, yards]) : land)
   }
   latest = `${x}/${y}`
   kept.delete(latest)

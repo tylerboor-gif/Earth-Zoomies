@@ -13,7 +13,7 @@ to=$work/$name; mkdir "$to"
 # The wonders themselves are downloads of their own, 1.3 GB together. start.sh adds the ones it finds in Downloads.
 git ls-files -z -- . ':!:Plugins/ZoomiesQuest' ':!:Tools' ':!:*/Tests/*' ':!:*/Tools/*' ':!:first-flight' ':!:.gitignore' ':!:*/.gitignore' ':!:get-cesium.sh' ':!:cesium-changes' ':!:README.md' ':!:*/README.md' \
 	| xargs -0 cp --parents -pt "$to"
-cp -p first-flight/start.sh first-flight/icon.icns "$to/"
+cp -p first-flight/start.sh first-flight/app.applescript first-flight/icon.icns "$to/"
 sed "s/<number>/$number/g" "first-flight/READ ME.txt" > "$to/READ ME.txt"
 echo "first flight $number $(git rev-parse --short HEAD)" > "$to/package.txt"
 

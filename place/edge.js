@@ -5,7 +5,7 @@
 import { edgesOf } from './claims.js'
 
 // Metres: our ground goes along fully as far as FULL and not at all beyond NONE, and the rest fades over NEAR. STEP: how fine the ground is there.
-const FULL = 34, NONE = 80, NEAR = 10, STEP = 4, CELL = 16, LOW = .02, LAID = .4, DEEP = 80
+const FULL = 34, NONE = 80, NEAR = 10, STEP = 4, CELL = 16, LOW = .02, LAID = .4, DEEP = 80, GRAIN = .25, COVER = .015
 const PARTS = [['position', 3], ['uv', 2], ['more', 2], ['normal', 3], ['colour', 4]]
 
 /** How far two straight lines are from each other, each given by its two ends, seen from above. */
@@ -106,6 +106,50 @@ export function edgeNear(area) {
     /** What is left between the two grounds at the line. heightAt: our ground as it is drawn, in metres from the middle of the tile. laid: a street or a path, which lies on it. */
     join(mesh, heightAt, laid = false) {
       settle(mesh.position, 3, 0, heightAt, laid)
+      return mesh
+    },
+    /** The ground under what lies on it, near the line: there both bend to kerbs and gutters with different corners, and grass came up through the streets.
+     * Lowers the ground until all of `laid`, meshes that lie on it, is COVER above. */
+    under(mesh, laid) {
+      const { position, indices } = mesh, tops = new Map(), flat = ({ position: P }, a, b, c) => (P[b * 3 + 1] - P[c * 3 + 1]) * (P[a * 3] - P[c * 3]) + (P[c * 3] - P[b * 3]) * (P[a * 3 + 1] - P[c * 3 + 1])
+      const closeBy = ({ position: P }, corners) => corners.some(i => (close(P[i * 3], P[i * 3 + 1])?.away ?? Infinity) < NEAR)
+      const shares = ({ position: P }, [a, b, c], x, y) => {
+        const all = flat({ position: P }, a, b, c), u = ((P[b * 3 + 1] - P[c * 3 + 1]) * (x - P[c * 3]) + (P[c * 3] - P[b * 3]) * (y - P[c * 3 + 1])) / all, v = ((P[c * 3 + 1] - P[a * 3 + 1]) * (x - P[c * 3]) + (P[a * 3] - P[c * 3]) * (y - P[c * 3 + 1])) / all
+        return [u, v, 1 - u - v]
+      }
+      const boxOf = ({ position: P }, corners) => [0, 1].flatMap(k => { const all = corners.map(i => P[i * 3 + k]); return [Math.min(...all), Math.max(...all)] })
+      // The highest of them in each square of GRAIN.
+      for (const top of laid) for (let i = 0; i < top.indices.length; i += 3) {
+        const corners = [top.indices[i], top.indices[i + 1], top.indices[i + 2]]
+        if (Math.abs(flat(top, ...corners)) < 1e-6 || !closeBy(top, corners)) continue
+        const [west, east, south, north] = boxOf(top, corners)
+        for (let column = Math.ceil(west / GRAIN); column * GRAIN <= east; column++) for (let row = Math.ceil(south / GRAIN); row * GRAIN <= north; row++) {
+          const part = shares(top, corners, column * GRAIN, row * GRAIN)
+          if (part.some(one => one < -1e-6)) continue
+          const up = corners.reduce((sum, corner, k) => sum + top.position[corner * 3 + 2] * part[k], 0), spot = key(column, row)
+          if (!(tops.get(spot) >= up)) tops.set(spot, up)
+        }
+      }
+      if (!tops.size) return mesh
+      for (let round = 0, again = true; again && round < 8; round++) {
+        again = false
+        for (let i = 0; i < indices.length; i += 3) {
+          const corners = [indices[i], indices[i + 1], indices[i + 2]]
+          if (Math.abs(flat(mesh, ...corners)) < 1e-6 || !closeBy(mesh, corners)) continue
+          const [west, east, south, north] = boxOf(mesh, corners)
+          for (let column = Math.ceil(west / GRAIN); column * GRAIN <= east; column++) for (let row = Math.ceil(south / GRAIN); row * GRAIN <= north; row++) {
+            const top = tops.get(key(column, row))
+            if (top === undefined) continue
+            const part = shares(mesh, corners, column * GRAIN, row * GRAIN)
+            if (part.some(one => one < -1e-6)) continue
+            const over = corners.reduce((sum, corner, k) => sum + position[corner * 3 + 2] * part[k], 0) - top + COVER
+            if (over < .001) continue
+            const all = part.reduce((sum, one) => sum + one * one, 0)
+            corners.forEach((corner, k) => { position[corner * 3 + 2] -= over * Math.max(0, part[k]) / all })
+            again = true
+          }
+        }
+      }
       return mesh
     },
     /** What stands on the streets and beside them goes along: rows of numbers, the second to fourth of which say where. The rows given stay as they are. */

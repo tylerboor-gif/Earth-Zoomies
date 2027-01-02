@@ -100,3 +100,27 @@ test('thin triangles that only just touch a corner of the border end as well', (
   assert.ok(made.indices.length / 3 < 20000 * 40, `${made.indices.length / 3} triangles`)
   setClaims([])
 })
+
+test('the ground stays below a street that bends to other kerbs', () => {
+  setClaims([{ corners: [[.5, .5], [.9, .5], [.9, .9], [.5, .9]].map(([u, v]) => [lonOf(x + u), latOf(y + v)]), ground: true, edge: Array.from({ length: 400 }, (_, i) => [lonOf(x + .5), latOf(y + .5 + i * .001), 300 + (i % 7 < 3 ? .15 : 0)]) }])
+  const near = edgeNear(area), level = () => 300, heightAt = groundAt(gridOf(level), SIZE, wide, deep)
+  const plate = (up, step, shift) => {
+    const position = [], indices = [], wideness = 20 / step, rows = 200 / step
+    for (let j = 0; j <= rows; j++) for (let i = 0; i <= wideness; i++) position.push(-20 + i * step, -250 + j * step + shift, 300 + up)
+    for (let j = 0; j < rows; j++) for (let i = 0; i < wideness; i++) { const a = j * (wideness + 1) + i, b = a + wideness + 1; indices.push(a, a + 1, b + 1, a, b + 1, b) }
+    return { position: new Float32Array(position), indices: new Uint32Array(indices), sections: [{ slot: 1, first: 0, count: indices.length }] }
+  }
+  const heights = ({ position, indices }, e, n) => {
+    for (let i = 0; i < indices.length; i += 3) {
+      const [a, b, c] = [0, 1, 2].map(k => [0, 1, 2].map(m => position[indices[i + k] * 3 + m])), det = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+      const u = ((b[1] - c[1]) * (e - c[0]) + (c[0] - b[0]) * (n - c[1])) / det, v = ((c[1] - a[1]) * (e - c[0]) + (a[0] - c[0]) * (n - c[1])) / det
+      if (u >= 0 && v >= 0 && u + v <= 1) return u * a[2] + v * b[2] + (1 - u - v) * c[2]
+    }
+  }
+  const street = near.join(plate(.04, 4, 0), heightAt, true), ground = near.join(plate(0, 5, 0), heightAt)
+  const above = () => { let most = -1; for (let e = -19; e < 0; e += .7) for (let n = -240; n < -60; n += 3.3) most = Math.max(most, heights(ground, e, n) - heights(street, e, n)); return most }
+  assert.ok(above() > .03, `grass comes through, ${above()}`)
+  near.under(ground, [street])
+  assert.ok(above() < 0, `still ${above()} m above the street`)
+  setClaims([])
+})

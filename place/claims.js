@@ -161,10 +161,10 @@ export function without(mesh, holds, depth = 0) {
   return made
 }
 
-/** Rows of so many numbers, east and north in the second and third, without those on claimed land. */
-export function rowsWithout(rows, size, holds) {
+/** Rows of so many numbers, east and north in the second and third, without those on claimed land, or so many metres beside it. */
+export function rowsWithout(rows, size, holds, beside = 0) {
   if (!holds) return rows
-  const kept = []
-  for (let i = 0; i < rows.length; i += size) if (!holds(rows[i + 1], rows[i + 2])) for (let k = 0; k < size; k++) kept.push(rows[i + k])
+  const kept = [], around = beside ? [[0, 0], ...Array.from({ length: 8 }, (_, i) => [Math.cos(i * Math.PI / 4) * beside, Math.sin(i * Math.PI / 4) * beside])] : [[0, 0]]
+  for (let i = 0; i < rows.length; i += size) if (!around.some(([east, north]) => holds(rows[i + 1] + east, rows[i + 2] + north))) for (let k = 0; k < size; k++) kept.push(rows[i + k])
   return new Float32Array(kept)
 }

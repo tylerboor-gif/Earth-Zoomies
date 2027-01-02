@@ -55,6 +55,9 @@ test('a mesh loses what lies on claimed land, and nothing else', () => {
   assert.equal(without(square(100), holds).indices.length, 0)
   assert.equal(without(whole, undefined), whole)
   assert.deepEqual([...rowsWithout([1, 0, 0, 1, 600, 0], 3, holds)], [1, 600, 0])
+  const line = [...Array(600).keys()].find(east => !holds(east, 0))
+  assert.equal(rowsWithout([1, line + 2, 0], 3, holds).length, 3, 'two metres beside it there is room')
+  assert.equal(rowsWithout([1, line + 2, 0], 3, holds, 5).length, 0, 'but not for what needs five')
   setClaims([])
 })
 
