@@ -27,6 +27,12 @@ void UZoomiesWonderBook::SetFlame(UStaticMesh* Mesh, UMaterialInterface* Look)
 	FlameLook = Look;
 }
 
+void UZoomiesWonderBook::SetBeyond(float Height, UMaterialInterface* Look)
+{
+	BeyondHeight = Height;
+	Beyond = Look;
+}
+
 void UZoomiesWonderBook::SetAir(FRotator SunWay, FLinearColor SunColor, float SunLux, FLinearColor Fog, float FogDensity, bool bAtNight)
 {
 	Sun = SunWay;

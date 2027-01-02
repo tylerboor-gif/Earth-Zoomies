@@ -24,6 +24,7 @@ namespace
 	constexpr double Budget = 0.003;     // seconds of each frame for building
 	constexpr int32 Handful = 250;       // places added at once
 	constexpr float SmallestSolid = 40;  // cm; he flies through anything smaller
+	constexpr float LandWide = 64000;    // metres, as wide as the sea
 	constexpr float Sweep = 24;          // degrees a second
 
 	// Light in the same units as on Earth (see FLook in ZoomiesSky.h), so that he, his laser and all that glows look the same in here.
@@ -90,6 +91,9 @@ bool AZoomiesWonder::AddSome()
 		Part->SetGenerateOverlapEvents(false);
 		Part->SetCanEverAffectNavigation(false);
 		if (bTinted) Part->SetNumCustomDataFloats(3);
+		// Dunes of five metre triangles throw a shade with teeth on their own far side. They only turn dark there, as their light falls off.
+		const UMaterialInterface* const Look = From.Mesh->GetMaterial(0);
+		if (Look && Look->GetName().Contains(TEXT("_Ground"))) Part->SetCastShadow(false);
 		Part->RegisterComponent();
 	}
 
@@ -133,6 +137,22 @@ void AZoomiesWonder::AddWaterAndFire()
 		Sheet->ComponentTags.Add(TEXT("Water")); // ZoomiesFlight hovers over what has this tag
 		Sheet->SetCastShadow(false);
 		Sheet->RegisterComponent();
+	}
+
+	// Without this, the empty air under the horizon shows as a dark blue stripe behind the last of the land.
+	if (Book->Beyond)
+	{
+		UStaticMeshComponent* Land = NewObject<UStaticMeshComponent>(this);
+		Land->SetMobility(EComponentMobility::Static);
+		Land->SetupAttachment(RootComponent);
+		Land->SetStaticMesh(Plane);
+		Land->SetMaterial(0, Book->Beyond);
+		Land->SetRelativeLocation(FVector(0, 0, Book->BeyondHeight));
+		Land->SetRelativeScale3D(FVector(LandWide, LandWide, 1));
+		Land->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
+		Land->SetCastShadow(false);
+		Land->bAffectDistanceFieldLighting = false;
+		Land->RegisterComponent();
 	}
 
 	if (Book->Fires.IsEmpty() || !Book->FlameMesh) return;

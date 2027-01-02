@@ -17,13 +17,16 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import wonder_places  # noqa: E402
 
-BUILD = 7                                                                       # raise it, and every wonder is made again
+BUILD = 8                                                                       # raise it, and every wonder is made again
 ROOT = "/ZoomiesWonders"
 ART = HERE.parents[1] / "Art"
 WONDERS = ("giza", "pharos", "olympia", "mausoleum", "babylon", "rhodes", "artemis")
 NIGHT = {"mausoleum"}
 # Water that the game draws by formula: name in the files, and its colour.
 WATER = {"Sea": (.0048, .060, .110), "The Nile": (.020, .045, .040), "Marsh water": (.010, .028, .022)}
+
+# Land from where a wonder's own ends to the horizon: how high (metres, under the lowest of its edge), and the edge's colour. The others have the sea.
+BEYOND = {"babylon": (-4, (.22, .10, .018)), "giza": (-12, (.36, .18, .055)), "olympia": (-9, (.055, .055, .018)), "artemis": (-5, (.070, .076, .022))}
 
 # What shimmers in each wonder's gate.
 SHINE = {
@@ -494,6 +497,10 @@ def write(wonder, book, shapes, masters):
         width, depth = high[0] - low[0], high[2] - low[2]
         look = instance(masters["water"], folder, f"MI_{title}_Water{index}", colors={"Deep": WATER[e["name"]], "Size": (width, depth, 0)})
         made.add_water(vector(((low[0] + high[0]) / 2, low[1], (low[2] + high[2]) / 2)), unreal.Vector2D(width, depth), look)
+
+    if wonder in BEYOND:
+        height, paint = BEYOND[wonder]
+        made.set_beyond(height * 100.0, instance(masters["solid"], folder, f"MI_{title}_Beyond", colors={"Paint": paint}))
 
     # Fires: a flame of three crossed sheets, and a light each.
     made.set_flame(masters["fire"], masters["flame"])
