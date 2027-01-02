@@ -62,6 +62,16 @@ export class HomeYards {
   }
 }
 
+/** Whether a street turns more than a fifth of a right angle in every hundred metres. */
+export function winding({ points = [], length }) {
+  let turn = 0
+  for (let k = 2; k < points.length; k++) {
+    const [a, b, c] = [points[k - 2], points[k - 1], points[k]], bend = Math.atan2(c[1] - b[1], c[0] - b[0]) - Math.atan2(b[1] - a[1], b[0] - a[0])
+    turn += Math.abs(Math.atan2(Math.sin(bend), Math.cos(bend)))
+  }
+  return turn > .32 * Math.max(1, length / 100)
+}
+
 /**
  * Furnishes the streets of homes. put(prop, spot, dir, z, colour, seed) stands one thing there.
  * order: the edges of furnish(), city streets among them.
@@ -183,6 +193,8 @@ export function furnishHomes(mesh, yards, order, { groundAt, plot, own, clear, c
     if (!american || edge.length < 45 || counts.poles >= MOST.poles) continue
     // Wires hang over the streets of older suburbs. Newer ones have them in the ground.
     if (chance(edge.line.width * 13, Math.round(edge.points[0][0] / 400) * 31 + Math.round(edge.points[0][1] / 400)) > .72) continue
+    // Streets that wind or end in a turning circle were laid out when wires went into the ground.
+    if (winding(edge) || [edge.from, edge.to].some(node => node?.arms?.length === 1)) continue
     edge.poles = true
     let before
     const count = Math.max(1, Math.round((edge.length - 16) / SPAN)), side = -1

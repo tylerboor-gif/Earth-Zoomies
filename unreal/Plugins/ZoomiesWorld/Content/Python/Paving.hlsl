@@ -148,11 +148,11 @@ else
 		float Half = fmod(PackX, 1024.0f) * 0.01f, Lanes = max(fmod(floor(PackX / 1024.0f), 16.0f), 1.0f), Clear = fmod(PackY, 32768.0f) * 0.1f, Region = fmod(Family, 8.0f);
 		bool LeftHand = fmod(floor(Family / 8.0f), 2.0f) > 0.5f, City = fmod(floor(Family / 16.0f), 2.0f) > 0.5f, Service = fmod(floor(Family / 32.0f), 2.0f) > 0.5f, Fast = fmod(floor(Family / 64.0f), 2.0f) > 0.5f;
 		bool StartCross = fmod(Flags, 2.0f) > 0.5f, EndCross = fmod(floor(Flags / 2.0f), 2.0f) > 0.5f, StartHalt = fmod(floor(Flags / 4.0f), 2.0f) > 0.5f, EndHalt = fmod(floor(Flags / 8.0f), 2.0f) > 0.5f, OneWay = fmod(floor(Flags / 16.0f), 2.0f) > 0.5f;
-		float ParkLeft = fmod(floor(Flags / 32.0f), 2.0f) * 2.2f, ParkRight = fmod(floor(Flags / 64.0f), 2.0f) * 2.2f;
+		float ParkLeft = fmod(floor(Flags / 32.0f), 2.0f) * 2.2f, ParkRight = Service ? 0.0f : fmod(floor(Flags / 64.0f), 2.0f) * 2.2f;
 		float3 Base = float3(0.337f, 0.334f, 0.330f);
 		bool Home = !City && !Service && !Fast;
-		// The lanes of a car park are one pour with the bays beside them, which show the photograph.
-		Colour = lerp(Base * Old * (Service ? 0.93f : 1.0f), Paler, Service ? Lot : 0.0f) * Colour * (0.93f + 0.16f * Z.Cloud(P * 0.09f));
+		// The lanes of a car park are one pour with the bays beside them, which show the photograph. A lane among homes stays a street.
+		Colour = lerp(Base * Old * (Service ? 0.93f : 1.0f), Paler, Service && Flags > 63.5f ? Lot : 0.0f) * Colour * (0.93f + 0.16f * Z.Cloud(P * 0.09f));
 		if (Home) Colour *= 1.02f * lerp(0.955f, 1.045f, smoothstep(0.25f, 0.75f, Z.Cloud(float2(P.x * 0.30f, P.y * 0.055f) + Seed * 60.0f) * 0.65f + Z.Cloud(P * float2(0.9f, 0.22f)) * 0.35f));
 		float Lateral = abs(P.x);
 		if (Lateral > Half && !Service)
