@@ -88,8 +88,11 @@ def shutter(w,h,kind):
         for x in (r[0]+.010,): rail(m,'metal',x-.016,x+.030,[(0,z-.012),(d+.003,z-.012),(d+.005,z),(d+.003,z+.012),(0,z+.012)],IRON)
     return m
 def panel(m,slot,r,d,deep=.011,c=W):
-    """a raised panel in its frame: a bead, a groove, a slope, a field. Little light falls into the groove; on a wall in the shade nothing else shows that there is one"""
-    dim=lambda k:[c[0]*k,c[1]*k,c[2]*k,c[3]]; sweep(m,slot,r,[(0,d),(.004,d-.001),(.009,d-.005),(.013,d-deep),(.022,d-deep),(.036,d-deep*.62),(.058,d-.002),(.061,d-.002)],[dim(k) for k in (.95,.84,.66,.60,.78,.93,1.)]); x0,z0,x1,z1=r; face(m,slot,(x0+.061,z0+.061,x1-.061,z1-.061),[],d-.002,c)
+    """a raised panel in its frame: a bead, a groove, a slope, a field. Little light falls into the groove, and it comes from the sky: what faces up in there is paler than what faces down. On a wall in the shade nothing else shows that there is a panel"""
+    dim=lambda k:[c[0]*k,c[1]*k,c[2]*k,c[3]]; e=m.b.get(slot); was=len(e['c']) if e else 0
+    sweep(m,slot,r,[(0,d),(.004,d-.001),(.009,d-.005),(.013,d-deep),(.022,d-deep),(.036,d-deep*.62),(.058,d-.002),(.061,d-.002)],[dim(k) for k in (.96,.86,.74,.70,.84,.96,1.)]); e=m.b[slot]
+    for i in range(was,len(e['c'])): e['c'][i]=np.asarray(e['c'][i],float).copy(); e['c'][i][:,:3]*=np.clip(1+.42*np.asarray(e['n'][i])[:,2:3],.5,1.25)
+    x0,z0,x1,z1=r; face(m,slot,(x0+.061,z0+.061,x1-.061,z1-.061),[],d-.002,c)
 def light(m,slot,r,d,nx=1,nz=1,c=W):
     """a pane in a door with its beading"""
     sweep(m,slot,r,[(0,d),(0,d+.008),(.006,d+.012),(.016,d+.010),(.022,d+.003),(.024,d-.004)],c); x0,z0,x1,z1=r; g=(x0+.024,z0+.024,x1-.024,z1-.024); pane(m,g,d-.004,.75); bars(m,g,d-.004,nx,nz,slot,c=c)

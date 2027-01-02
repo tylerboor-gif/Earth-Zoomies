@@ -14,10 +14,12 @@ def leaves(m,rng,P,out,leaf,which,tone=(0.,1.)):
 def dome(rng,n,r,h,z,low=0.):
     d=rng.normal(size=(n,3)); d/=np.linalg.norm(d,axis=1)[:,None]; d[:,2]=np.abs(d[:,2])*(1-low)-low*rng.random(n); q=(1-.5*rng.random(n)**2)*(1+.14*np.sin(d[:,0]*7+1.3)*np.cos(d[:,1]*6)); return d*q[:,None]*[r,r,h]+[0,0,z],d
 def blossoms(m,rng,P,d):
-    """flowers of five petals, each as wide as a plum"""
-    d=d+[0,0,.35]; d/=np.linalg.norm(d,axis=1)[:,None]
+    """petunias: round funnels with five soft lobes, darker in the throat, each as wide as a plum"""
+    d=d+[0,0,.35]; d/=np.linalg.norm(d,axis=1)[:,None]; i=np.arange(15)
     for o,a in zip(P+d*.012,d):
-        x=np.cross(a,[0,0,1.] if abs(a[2])<.9 else [1.,0,0]); x/=np.linalg.norm(x); y=np.cross(a,x); w=rng.uniform(0,6.3)+np.arange(10)*np.pi/5; r=np.where(np.arange(10)%2,.014,.031)*rng.uniform(.8,1.15); v=np.r_[[o-a*.006],o+np.cos(w)[:,None]*x*r[:,None]+np.sin(w)[:,None]*y*r[:,None]]; i=np.arange(10); k=rng.uniform(.75,1.); m.add('paint','detail',v,a,np.zeros((11,2)),[k,k,k,1.],np.c_[i*0,i+1,(i+1)%10+1])
+        a=a+rng.normal(0,.22,3); a/=np.linalg.norm(a); x=np.cross(a,[0,0,1.] if abs(a[2])<.9 else [1.,0,0]); x/=np.linalg.norm(x); y=np.cross(a,x); u=i*2*np.pi/15; w=u+rng.uniform(0,6.3); r=.030*rng.uniform(.75,1.15)*(.80+.20*np.cos(5*u)); k=rng.uniform(.72,1.)
+        v=np.r_[[o-a*.011],o+np.cos(w)[:,None]*x*r[:,None]+np.sin(w)[:,None]*y*r[:,None]+a*(rng.normal(0,.0022,15)-.004*(np.cos(5*u)<-.5))[:,None]]; n=np.r_[[a],a+.45*(v[1:]-o)/.03]; c=np.full((16,4),k); c[0]=k*.34; c[:,3]=1.
+        m.add('paint','detail',v,n/np.linalg.norm(n,axis=1)[:,None],np.zeros((16,2)),c,np.c_[i*0,i+1,(i+1)%15+1])
 def pot(kind):
     """ball: clipped box in a glazed pot; flowers: a full bowl that hangs over the rim"""
     rng=np.random.default_rng(11+len(kind)); m=Mesh(); up=[0,0,1.]
