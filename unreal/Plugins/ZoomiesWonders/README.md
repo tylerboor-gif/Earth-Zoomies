@@ -18,7 +18,7 @@ A wonder without files has no gates and no button in the menu. `python tools/unr
 - `UZoomiesWonderMaker` reads the shapes straight from glTF and builds them on every core at once. Interchange only brings the pictures: with shapes it took six times as long and built leaves twice.
 - It waits for the distance fields, which Lumen needs. Unreal forgets those of a mesh that is put away, and then makes them while he flies.
 - Shapes that share triangles by the hundred thousand are the slow ones. Thin them in `make_packs.py`, not here.
-- `Content/<Wonder>/made.txt` says what a wonder was made from. Raise `BUILD` in the setup script when materials change; then all are made again.
+- `Content/<Wonder>/made.sum` says what a wonder was made from. Raise `BUILD` in the setup script when materials change; then all are made again.
 
 ## How it works
 
