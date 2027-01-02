@@ -1,0 +1,4 @@
+The test area, nine square kilometers of Lexington, Kentucky. Made by tools/showcase from:
+- Aerial photos and laser scan: KyFromAbove, Commonwealth of Kentucky (public domain).
+- Buildings, streets and water: Overture Maps Foundation, (c) OpenStreetMap contributors, ODbL.
+- Car shapes: the game's own set (credit Comrade1280, CC-BY-4.0, and CARLA, CC-BY-4.0), as in the rest of the game.

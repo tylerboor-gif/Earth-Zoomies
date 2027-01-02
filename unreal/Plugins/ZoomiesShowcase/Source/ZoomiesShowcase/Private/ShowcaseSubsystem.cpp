@@ -343,15 +343,26 @@ void UShowcaseSubsystem::Tick(float Seconds)
 	if (bFetching || Arriving > 1) return; // one fetches its files while another is put up; more, and the nearest would wait for the farthest
 	Standing = 0;
 	for (const FShowcasePiece& Piece : Pieces) Standing += Piece.Area != nullptr;
+	// While he falls, those he looks at come first, or their land would lie flat and blurred before him. Later the nearest on his way do.
+	const FZoomiesSpot& To = Stage->GetTrip();
+	const double Turn = FMath::DegreesToRadians(To.Heading);
+	const bool bFalls = Stage->GetStage() != EZoomiesStage::Free;
+	const FVector Front = bFalls ? Now + Earth->PlaceToWorld(To.Lon, To.Lat, Pieces[0].Head->Altitude).TransformVectorNoScale(FVector(FMath::Sin(Turn), -FMath::Cos(Turn), 0.0)) * (HalfSide * 200.0) : Now;
+	FShowcasePiece* Next = nullptr;
+	double Best = UE_DOUBLE_BIG_NUMBER;
 	for (int32 I = 0; I < FMath::Min(Room, Order.Num()); I++)
 	{
 		if (Order[I]->Away > LoadWithin) break;
 		if (Order[I]->Area) continue;
-		if (!MayCome()) return;
-		if (Standing > Room) Show(*Order[Room], false);
-		Show(*Order[I], true);
-		return;
+		const FShowcaseLayout& Head = *Order[I]->Head;
+		const double Rank = bFalls ? FVector::Dist(Front, Earth->PlaceToWorld(Head.Lon, Head.Lat, Head.Altitude).GetLocation()) : I;
+		if (Rank >= Best) continue;
+		Best = Rank;
+		Next = Order[I];
 	}
+	if (!Next || !MayCome()) return;
+	if (Standing > Room) Show(*Order[Room], false);
+	Show(*Next, true);
 }
 
 TStatId UShowcaseSubsystem::GetStatId() const
