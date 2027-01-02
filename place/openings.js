@@ -1,4 +1,5 @@
 import { storeyOf } from '../src/city/storeys.js'
+import { BRICKS } from '../src/facts/style.js'
 // Where windows, doors and vents sit in a wall, and how each is built. The browser game works this out for every
 // pixel in homes-shaders.js. The numbers here are the same, so a home has the same windows in both.
 const EUROPEAN = 0, RANCH = 1, COLONIAL = 2, SPLIT = 3, CRAFTSMAN = 4, MODERN = 5, BRITISH = 6, SPANISH = 7
@@ -17,6 +18,8 @@ const doorPaint = (seed, era) => {
 /** Openings and trim of one stretch of a home's wall. x runs along the wall, y up from the floor. */
 export function homeWall({ kind, flag: bits, seed, colour, width, top, n, family }) {
   if (kind === 5) return homeWall({ kind: 1, flag: bits & 248 | (bits & 7 || 3), seed, colour, width, top, n, family })
+  // Brick below and boards above, see facts/style.js.
+  const below = kind === 1 && family > 1 && bits >> 5 !== BRITISH ? BRICKS[family - 2] : undefined
   const flag = bits & 7, era = bits >> 5, american = era >= 1 && era <= 5, base = colour.map(value => value / 255)
   const trim = era === MODERN ? fract(seed * 41) >= .55 ? rgb(.90, .89, .86) : rgb(.13, .13, .14)
     : era === CRAFTSMAN ? fract(seed * 41) >= .72 ? rgb(.36, .28, .22) : rgb(.90, .87, .78)
@@ -25,13 +28,15 @@ export function homeWall({ kind, flag: bits, seed, colour, width, top, n, family
   const wall = { openings: [], boards: [], trim, storey }
   if (flag === 4) {
     wall.slot = kind === 2 || american && fract(seed * 67) < .35 ? 'Brick' : 'Foundation'
+    if (below) return { ...wall, slot: 'Brick', colour: below.map(value => Math.round(value * .92)) }
     wall.colour = kind === 2 ? colour.map(value => Math.round(value * .92)) : wall.slot === 'Brick' ? rgb(.50, .33, .26) : rgb(.56, .55, .52)
     return wall
   }
   wall.slot = kind === 2 ? 'Brick' : kind === 3 ? 'Stucco' : era === MODERN && fract(seed * 19) < .55 ? 'Battens' : 'Siding'
   // Split levels often have brick below, and craftsman homes a skirt of stone.
-  const skirt = kind !== 1 ? 0 : era === SPLIT && fract(seed * 19) < .5 && top > 4 ? storey : era === CRAFTSMAN && fract(seed * 19) < .3 ? .86 : 0
-  if (skirt) wall.skirt = { high: skirt, slot: era === SPLIT ? 'Brick' : 'Stone', colour: era === SPLIT ? rgb(.46, .36, .315) : rgb(.55, .51, .45) }
+  const skirt = kind !== 1 ? 0 : below ? top > 3.9 ? storey : 0 : era === SPLIT && fract(seed * 19) < .5 && top > 4 ? storey : era === CRAFTSMAN && fract(seed * 19) < .3 ? .86 : 0
+  if (skirt && below) wall.skirt = { high: skirt, slot: 'Brick', colour: below }
+  else if (skirt) wall.skirt = { high: skirt, slot: era === SPLIT ? 'Brick' : 'Stone', colour: era === SPLIT ? rgb(.46, .36, .315) : rgb(.55, .51, .45) }
   const board = (x0, x1, y0, y1, out, colour = trim, slot = 'Trim') => wall.boards.push({ x0, x1, y0, y1, out, colour, slot })
   if (kind === 1) {
     if (top > storey * 1.6 && storey > 2.35 && (era >= SPLIT || fract(seed * 151) < .4) && skirt < storey - .1) board(0, width, storey - .17, storey + .05, .035)
@@ -70,7 +75,7 @@ export function homeWall({ kind, flag: bits, seed, colour, width, top, n, family
       const blind = wallId < .30 && flag === 0 && slot > 0 && count < 4 && era !== COLONIAL
       if (pane.hx <= .20 || !(era === COLONIAL ? id > .03 : id > .08) || blind) continue
       const dressed = fract(seed * 23), hue = fract(seed * 3)
-      const shutters = (era === COLONIAL && dressed > .25 || era === RANCH && dressed > .55 || era === EUROPEAN && dressed > .6) && pane.units < 2.5 && pane.hx < .6 && wide > pane.hx * 4 + .2
+      const shutters = (era === COLONIAL && dressed > .25 || era === RANCH && dressed > .4 || era === SPLIT && dressed > .25 || era === EUROPEAN && dressed > .6) && pane.units < 2.5 && pane.hx < .6 && wide > pane.hx * 4 + .2
       wall.openings.push({ type: 'window', ...pane, x: (slot + .5) * wide, y: level * storey + (level ? Math.min(pane.head, top - level * storey - .25) : pane.head) - pane.hy, id: fract(id * 13 + slot * .37 + level * .61),
         dress: terrace && kind === 2 ? 'lintel' : kind === 2 ? 'soldier' : kind === 3 ? era === SPANISH ? 'surround' : 'sill' : undefined,
         shutters: shutters ? hue < .4 ? rgb(.10, .11, .11) : hue < .6 ? rgb(.12, .20, .16) : hue < .85 ? rgb(.15, .19, .25) : rgb(.27, .13, .115) : undefined })

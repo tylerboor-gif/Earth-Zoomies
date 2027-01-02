@@ -64,7 +64,7 @@ const softened = (values, reach) => values.map((_, i) => {
 })
 
 /**
- * Lays the yards out again, in place. homes: { id, ring } in pixels. drives: what findDriveways found.
+ * Lays the yards out again, in place. homes: { id, ring } in pixels. drives: what findDriveways found, or what a photograph of bare trees shows (sure).
  * walks: middle lines of sidewalks in pixels. Homes that stand far from any street keep the photograph's paving.
  * Returns how many lots were laid out.
  */
@@ -79,7 +79,7 @@ export function layOut({ paved, hard, roads, width, height, metre }, homes, driv
   }
   let planned = 0
   for (const { id, ring } of homes) {
-    const front = frontOf(ring, { roads, width, height, metre })
+    const drive = drives.get(id), front = drive?.front ?? frontOf(ring, { roads, width, height, metre })
     if (!front) continue
     const { along, out, wall } = front
     const place = (u, v) => [u * along[0] + v * out[0], u * along[1] + v * out[1]]
@@ -119,9 +119,8 @@ export function layOut({ paved, hard, roads, width, height, metre }, homes, driv
     }
 
     const ideal = TWO_CARS / STRIP, run = bestRun(smooth, 2 / STRIP, size => Math.min(size, ideal) - Math.max(0, size - ideal * 1.4) * .6)
-    const drive = drives.get(id)
     let middle, wide
-    if (run) {
+    if (run && !drive?.sure) {
       middle = left + (run.from + run.to) / 2 * step
       wide = (run.to - run.from) * STRIP
     } else if (drive) {
@@ -138,14 +137,14 @@ export function layOut({ paved, hard, roads, width, height, metre }, homes, driv
         const [x, y] = place(middle, v), at = ((y >> 1) * w + (x >> 1)) * 4
         if (hard[at + 3] < 128) tones.push(hard[at] * .3 + hard[at + 1] * .59 + hard[at + 2] * .11)
       }
-      const tone = tones.sort((a, b) => a - b)[tones.length >> 1] ?? 130, luck = Math.abs(Math.sin(middle * 12.9 + wall * 78.2)) * 14
+      const tone = drive?.sure ? drive.pale ? 190 : 90 : tones.sort((a, b) => a - b)[tones.length >> 1] ?? 130, luck = Math.abs(Math.sin(middle * 12.9 + wall * 78.2)) * 14
       // A garage often stands back behind the rest of the front.
       const crossings = ring.flatMap((_, i) => {
         const j = (i + 1) % ring.length, t = (middle - us[i]) / (us[j] - us[i])
         return t >= 0 && t <= 1 ? [vs[i] + (vs[j] - vs[i]) * t] : []
       }), face = patios && !past && crossings.length ? Math.max(...crossings) : wall
       // Whoever builds drives of their own has to know about this one, or the garage opens onto the lawn beside it.
-      if (patios && !past) drives.set(id, { point: place(middle, face), width: wide })
+      if (patios) drives.set(id, { ...drive, point: place(middle, face), width: wide, beside: past })
       const paint = painter(tone > CONCRETE_FROM ? [CONCRETE[0] - luck, CONCRETE[1] - luck, CONCRETE[2] - luck, 115] : [84 + luck, 84 + luck, 86 + luck, 0])
       const end = street[clamp(Math.floor((middle - left) / step), 0, count - 1)] || depth
       // Whoever pours slabs needs their ends.
