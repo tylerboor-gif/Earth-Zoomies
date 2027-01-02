@@ -17,14 +17,15 @@ function tuckedIn(parts) {
     const r = part.r.slice(), others = parts.filter((_, k) => k !== n)
     for (let side = 0; side < 4; side++) {
       const k = side % 2, o = 1 - k, way = side > 1 ? 1 : -1
-      let covered = true
-      for (let i = 0; i < 7 && covered; i++) for (const by of [.03, OVERHANG + .1]) {
+      let covered = 0
+      for (let i = 0; i < 7; i++) for (const by of [.03, OVERHANG + .1]) {
         const at = [0, 0]
         at[k] = part.r[side] + way * by
         at[o] = part.r[o] + .05 + (part.r[o + 2] - part.r[o] - .1) * i / 6
-        if (!others.some(({ r, planes }) => holds(r, ...at) && heightOf(planes, ...at) > heightOf(part.planes, ...at))) covered = false
+        if (others.some(({ r, planes }) => holds(r, ...at) && heightOf(planes, ...at) > heightOf(part.planes, ...at))) covered++
       }
-      if (covered) r[side] += way * (OVERHANG + .1)
+      // A porch may be a little wider than the front of the house that it leans against.
+      if (covered > 9) r[side] += way * (OVERHANG + .1)
     }
     return { ...part, r }
   })
@@ -223,11 +224,13 @@ export function houseOf(blocks, place, { open = [], chimneys = [] } = {}) {
   }
   const long = ({ a, b }) => Math.hypot(b[0] - a[0], b[1] - a[1]), same = (one, two) => one.out[0] === two.out[0] && one.out[1] === two.out[1]
   if (runs.length > 1 && same(runs[0], runs.at(-1)) && runs[0].owner === runs.at(-1).owner) runs[0].a = runs.pop().a
+  // A short step goes to the wall beside it, unless one of them is much higher: that would put a piece of wall into the air, or leave a hole.
+  const topOf = ({ a, b, owner }) => Math.min(...profile(parts[owner]?.planes ?? parts[0].planes, a, b).map(({ z }) => z)), alike = (one, two) => long(one) < .06 || Math.abs(topOf(one) - topOf(two)) < .4
   for (let i = runs.length - 1; i >= 0 && runs.length > 4; i--) {
     const run = runs[i], before = runs.at(i - 1), after = runs[(i + 1) % runs.length]
     if (long(run) > .55) continue
-    if (same(run, before) && (!same(run, after) || long(before) > long(after))) before.b = run.b
-    else if (same(run, after)) after.a = run.a
+    if (same(run, before) && alike(run, before) && (!same(run, after) || long(before) > long(after))) before.b = run.b
+    else if (same(run, after) && alike(run, after)) after.a = run.a
     else continue
     runs.splice(i, 1)
   }
@@ -252,33 +255,60 @@ export function houseOf(blocks, place, { open = [], chimneys = [] } = {}) {
     }
   }
   for (const { line, top, out } of runs) over(gables, line, top, turned(out))
+  // Inside the house a wall may reach far down, since nobody sees its foot.
+  const lowest = Math.min(...runs.map(({ top }) => top))
+  // Where the walls of a part stand, a little inside its roof.
+  const wallsOf = ({ r, over }) => { const inset = Math.min(over, Math.min(r[2] - r[0], r[3] - r[1]) * .12); return [r[0] + inset, r[1] + inset, r[2] - inset, r[3] - inset] }
   parts.forEach((part, n) => {
     const roof = part.planes.map((_, k) => slopeArea(part.r, part.planes, k)).filter(corners => corners.length > 2).map(corners => corners.map(([x, y, z]) => at(x, y, z)))
     planes.push(...roof)
     const others = parts.filter((_, k) => k !== n)
     roofs.push({ planes: roof, hidden: (u, v) => others.some(({ r, planes }) => holds(r, u, v) && heightOf(planes, u, v) > heightOf(part.planes, u, v) - .02) })
     // Its own walls, where they stand on the roof of another part.
-    const { r } = part, inset = Math.min(part.over, Math.min(r[2] - r[0], r[3] - r[1]) * .12), low = [r[0] + inset, r[1] + inset], high = [r[2] - inset, r[3] - inset]
+    const own = wallsOf(part), low = own.slice(0, 2), high = own.slice(2)
     for (const [a, b, out] of [[low, [high[0], low[1]], [0, -1]], [[high[0], low[1]], high, [1, 0]], [high, [low[0], high[1]], [0, 1]], [[low[0], high[1]], low, [-1, 0]]]) {
-      const k = out[0] ? 1 : 0, wide = Math.abs(b[k] - a[k]), cuts = [0, 1, ...profile(part.planes, a, b).map(({ t }) => t)]
-      for (const { r, planes } of others) {
-        for (const edge of [r[k], r[k + 2]]) { const t = (edge - a[k]) / (b[k] - a[k]); if (t > 0 && t < 1) cuts.push(t) }
+      const k = out[0] ? 1 : 0, wide = Math.abs(b[k] - a[k]), cuts = [0, 1, ...profile(part.planes, a, b).map(({ t }) => t), ...(k ? floor.ys : floor.xs).map(edge => (edge - a[k]) / (b[k] - a[k])).filter(t => t > 0 && t < 1)]
+      for (const { r, planes, over } of others) {
+        for (const edge of [r[k], r[k + 2], ...[0, 2].map(side => wallsOf({ r, over })[k + side])]) { const t = (edge - a[k]) / (b[k] - a[k]); if (t > 0 && t < 1) cuts.push(t) }
         for (const mine of part.planes) for (const theirs of planes) {
           const over = ([x, y]) => (mine[0] - theirs[0]) * x + (mine[1] - theirs[1]) * y + mine[2] - theirs[2], from = over(a), to = over(b)
           if (from * to < 0) cuts.push(from / (from - to))
         }
       }
-      const stops = sorted(cuts)
-      for (let i = 1; i < stops.length; i++) {
-        if ((stops[i] - stops[i - 1]) * wide < .04) continue
-        const spot = t => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], middle = spot((stops[i] + stops[i - 1]) / 2), beside = [middle[0] + out[0] * .05, middle[1] + out[1] * .05]
-        if (!standing(...beside)) continue
-        const below = at => Math.max(-Infinity, ...others.filter(({ r }) => holds(r, ...middle, .02)).map(({ planes }) => heightOf(planes, ...at)))
-        if (below(middle) > heightOf(part.planes, ...middle) - .03) continue
-        const line = [stops[i - 1], stops[i]].map(t => ({ t, at: spot(t), z: heightOf(part.planes, ...spot(t)) })), base = Math.min(...line.map(({ z }) => z)), foot = Math.min(base - .05, ...line.map(({ at }) => Math.max(below(at), base - 4))) - .2
-        skirts.push([at(...line[0].at, foot), at(...line[1].at, foot), at(...line[1].at, base), at(...line[0].at, base), at(...middle.map((value, k) => value - out[k]), base)])
+      const stops = []
+      for (const t of sorted(cuts)) if (!stops.length || (t - stops.at(-1)) * wide > .04) stops.push(t)
+      stops[stops.length - 1] = 1
+      const spot = t => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], line = []
+      let foot = Infinity
+      // One wall as far as nothing interrupts it.
+      const finish = () => {
+        if (line.length < 2) return
+        const base = Math.min(...line.map(({ z }) => z)), low = Math.min(base - .05, foot) - .2, from = line[0], to = line.at(-1), within = spot((from.t + to.t) / 2).map((value, k) => value - out[k])
+        skirts.push([at(...from.at, low), at(...to.at, low), at(...to.at, base), at(...from.at, base), at(...within, base)])
         over(inner, line, base, turned(out))
       }
+      for (let i = 1; i < stops.length; i++) {
+        const middle = spot((stops[i] + stops[i - 1]) / 2), beside = [middle[0] + out[0] * .05, middle[1] + out[1] * .05]
+        // Narrow parts have a narrower edge than the floor, and no wall goes on past its outer line.
+        if (!standing(...beside) || !standing(middle[0] - out[0] * .05, middle[1] - out[1] * .05)) continue
+        // It begins on the roof just outside it. A part whose own wall runs in the same line closes nothing there, and of such walls only the highest is drawn.
+        const top = heightOf(part.planes, ...middle), outside = parts.filter((other, k) => k !== n && holds(wallsOf(other), ...beside)), roofsBeside = others.filter(({ r }) => holds(r, ...beside, .02)),
+          below = at => outside.length ? Math.max(...outside.map(({ planes }) => heightOf(planes, ...at))) : Math.min(lowest, ...roofsBeside.map(({ planes }) => heightOf(planes, ...at)))
+        if (outside.length && below(middle) > top - .03) continue
+        if (parts.some((other, k) => { const z = k !== n && !outside.includes(other) && holds(wallsOf(other), ...middle, .04) && heightOf(other.planes, ...middle); return z !== false && (z > top + .005 || z > top - .005 && k < n) })) continue
+        const ends = [stops[i - 1], stops[i]].map(t => ({ t, at: spot(t), z: heightOf(part.planes, ...spot(t)) })), reach = Math.min(...ends.map(({ at }) => below(at)))
+        // The roof below hides a foot that reaches a little too far down.
+        if (line.at(-1)?.t !== stops[i - 1] || Math.abs(reach - foot) > 1) {
+          finish()
+          line.splice(0, Infinity, ends[0])
+          foot = reach
+        }
+        // Where the edge above goes straight on, no corner is needed.
+        if (line.length > 1) { const [p, q] = line.slice(-2); if (Math.abs(p.z + (ends[1].z - p.z) * (q.t - p.t) / (ends[1].t - p.t) - q.z) < .005) line.pop() }
+        line.push(ends[1])
+        foot = Math.min(foot, reach)
+      }
+      finish()
     }
   })
   const porches = open.map(r => porchUnder(r, parts, at)).filter(Boolean)

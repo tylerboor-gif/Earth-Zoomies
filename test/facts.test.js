@@ -148,3 +148,11 @@ test('only squares with homes are asked of the winter photographs, and a server 
   letRest(source, 1000)
   assert.ok(!isAwake(source, 500000) && isAwake(source, 700000))
 })
+
+test('a tall wall goes down to the low roof before it, also where a gable stands in the same line', () => {
+  // The main house, a gable across its left half with the same front wall, and a low roof all along the front.
+  const main = { r: [-6, -6, 6, 7], planes: [[0, .5, 9], [0, -.5, 10]] }, gable = { r: [-6, -6, 0, -2], planes: [[.6, 0, 10], [-.6, 0, 6.4]] }, low = { r: [-6, -8, 5, -5], planes: [[0, .2, 4.8]] }, deck = { r: [-2, 6.5, 2, 9.5], planes: [[0, 0, 1.3]] }
+  const house = houseOf([main, gable, low, deck], (u, v) => [u, v]), closed = (x, y, z) => house.skirts.some(([a, b, , d]) => Math.abs(a[1] - y) < .05 && Math.abs(b[1] - y) < .05 && x >= Math.min(a[0], b[0]) - .01 && x <= Math.max(a[0], b[0]) + .01 && z > a[2] + house.eave && z < d[2] + house.eave + .3)
+  for (let x = -5.5; x < 4.5; x += .25) for (const z of [3.8, 4.5, 5.2, 5.9]) assert.ok(closed(x, -5.6, z), `front at ${x}, ${z}`)
+  for (let x = -1.5; x < 1.5; x += .25) for (const z of [1.5, 3, 4.5, 6]) assert.ok(closed(x, 6.6, z), `back at ${x}, ${z}`)
+})
