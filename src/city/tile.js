@@ -1,3 +1,4 @@
+import { storeyOf } from './storeys.js'
 import { VectorTile, classifyRings } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
 import earcut from 'earcut'
@@ -970,7 +971,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
     let bay, reached = 0, porch
     const stretches = bays.map(([size, flag]) => ({ from: reached, to: reached += size, flag }))
     for (const { from, to, flag } of stretches) if (flag === DOOR) porch = { from: (from + to) / 2 - half - .3, to: (from + to) / 2 + half + .3 }
-    const storey = Math.max(2.4, wallTop / Math.max(1, Math.floor(wallTop / 2.55 + .15)))
+    const storey = storeyOf(wallTop)
     if (home && small) for (const stretch of stretches) {
       if (stretch.flag !== WINDOWS || stretch.to > width + .1) continue
       bay ??= bayFor(stretch, porch, { era: look.era, seed, storeys: Math.round(wallTop / storey), kind })

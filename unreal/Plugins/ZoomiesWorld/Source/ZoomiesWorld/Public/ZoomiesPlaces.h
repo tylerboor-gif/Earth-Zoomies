@@ -126,6 +126,7 @@ private:
 	double NextMeasure = 0.0;
 	double PreparedUntil = 0.0;
 	FVector2D Prepared = FVector2D::ZeroVector;
+	bool bGoalStands = false; // the homes there, and as far around as he sees them well
 	/** The spot that the builder knows he is at, in tiles. */
 	FVector2D ToldHere = FVector2D::ZeroVector;
 	FDelegateHandle Moved, Claimed, Landed;

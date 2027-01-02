@@ -458,7 +458,9 @@ void UZoomiesPlaces::AskPhoto(const FIntPoint& Tile, AZoomiesTile& Of)
 	FVector Eye = Of.GetActorLocation();
 	FRotator Ignored;
 	if (const APlayerController* const Player = GetWorld()->GetFirstPlayerController()) Player->GetPlayerViewPoint(Eye, Ignored);
-	const int32 Finer = Of.WantsPhoto(Eye);
+	int32 Finer = Of.WantsPhoto(Eye);
+	// While he still falls, as if he stood where he lands: the sharp photograph moves drives, cars and trees and darkens the streets, and he should not see that happen.
+	if (!Finer && bGoalStands) Finer = Of.WantsPhoto(UZoomiesEarth::Get(this)->PlaceToWorld(Prepared.X, Prepared.Y, 0.0).GetLocation(), true);
 	if (!Finer) return;
 	const FTCHARToUTF8 Text(*FString::Printf(TEXT("{\"op\":\"photo\",\"id\":%d,\"x\":%d,\"y\":%d,\"zoom\":%d}"), Versions.FindRef(Tile), Tile.X, Tile.Y, Finer));
 	Inner->Host->Send(Text.Get());
@@ -548,19 +550,25 @@ void UZoomiesPlaces::LookAround()
 			Around(Soon.Lon, Soon.Lat, 400.0);
 		}
 	}
+	bGoalStands = bPrepared;
 	if (bPrepared)
 	{
 		Around(Prepared.X, Prepared.Y, 0.0);
 		// While he still falls, so that homes have their true roofs and heights before he can tell them apart. All tiles the scan reaches must be there, as it measures each spot once.
 		const FVector2D Goal = ToTile(Prepared.X, Prepared.Y);
 		const double Scan = 330.0 / TileMetres(Prepared.Y);
-		bool bAll = true;
 		for (const FVector2D& Side : { FVector2D(-1.0, -1.0), FVector2D(1.0, -1.0), FVector2D(-1.0, 1.0), FVector2D(1.0, 1.0) })
 		{
 			const FVector2D Corner = Goal + Side * Scan;
-			bAll &= Ready.Contains(FIntPoint(FMath::FloorToInt32(Corner.X), FMath::FloorToInt32(Corner.Y)));
+			bGoalStands &= Ready.Contains(FIntPoint(FMath::FloorToInt32(Corner.X), FMath::FloorToInt32(Corner.Y)));
 		}
-		if (bAll) Measure(Prepared.X, Prepared.Y, 0.0);
+		if (bGoalStands)
+		{
+			Measure(Prepared.X, Prepared.Y, 0.0);
+			// Its photograph before those of the tiles around it.
+			const FIntPoint Tile(FMath::FloorToInt32(Goal.X), FMath::FloorToInt32(Goal.Y));
+			if (const TObjectPtr<AZoomiesTile>* const Own = Tiles.Find(Tile); Own && *Own) AskPhoto(Tile, **Own);
+		}
 	}
 	// Those that leave out land that is no longer claimed, also where he would not ask for a new tile.
 	if (bNear || bPrepared) for (const auto& One : Replaced)

@@ -289,11 +289,11 @@ void AZoomiesTile::Drop(TWeakObjectPtr<UStaticMeshComponent>& Component)
 	Component.Reset();
 }
 
-int32 AZoomiesTile::WantsPhoto(const FVector& Player)
+int32 AZoomiesTile::WantsPhoto(const FVector& Player, bool bStanding)
 {
 	if (!Place_ || FPlatformTime::Seconds() < PhotoAgain) return 0;
 	const FVector Local = GetActorTransform().InverseTransformPosition(Player) / 100.0;
-	const double East = FMath::Max(FMath::Abs(Local.X) - Place_->Wide / 2, 0.0), North = FMath::Max(FMath::Abs(Local.Y) - Place_->High / 2, 0.0), Up = Local.Z - Place_->GroundAt(Local.X, -Local.Y);
+	const double East = FMath::Max(FMath::Abs(Local.X) - Place_->Wide / 2, 0.0), North = FMath::Max(FMath::Abs(Local.Y) - Place_->High / 2, 0.0), Up = bStanding ? 0.0 : Local.Z - Place_->GroundAt(Local.X, -Local.Y);
 	// 18 is about half a metre for each pixel and takes 85 MB, so only what lies close gets it.
 	const int32 Zoom = AskedPhoto && East * East + North * North + Up * Up < 600.0 * 600.0 ? 18 : 17;
 	if (Zoom <= AskedPhoto) return 0;

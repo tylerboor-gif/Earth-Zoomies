@@ -56,7 +56,7 @@ public:
 	/** No tree stands where he comes down. Spot: from the middle of the tile east and south, as shares of its width and height. */
 	void KeepClear(const FVector2D& Spot);
 	/** The zoom level of the photograph it should ask for now, or 0. */
-	int32 WantsPhoto(const FVector& Player);
+	int32 WantsPhoto(const FVector& Player, bool bStanding = false);
 	/** The one it asked for did not come. */
 	void MissPhoto();
 	/** Everything it opened with is drawn and solid, and it wears its photograph unless that takes too long. */
