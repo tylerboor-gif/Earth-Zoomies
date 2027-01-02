@@ -31,7 +31,7 @@ public:
 	/** Close to him everything is solid and grass grows. The rest is only there to be seen, which takes half the memory. */
 	void SetClose(bool bNear, const FVector& Around);
 	bool IsReady() const { return bReady; }
-	bool bAwaited = false; // a trip waits for it
+	bool HasFiles() const { return bReady || FilesAfter > 0.0; }
 	float GetProgress() const;
 
 	virtual void Tick(float Seconds) override;
@@ -85,10 +85,11 @@ private:
 	TArray<int32> Waiting; // groups not put up yet
 	float Told = 10.0f;
 	double FilesAfter = 0.0; // seconds until Unreal had all files
-	double Began = 0.0, TurnedFrom = 0.0, Turned = 0.0, TurnedMany = 0.0; // when it began to load, when it began to turn solid or back, and the work that took
+	double Began = 0.0, TurnedFrom = 0.0, Turned = 0.0, TurnedMany = 0.0, TurnedLongest = 0.0; // when it began to load, when it began to turn solid or back, the work that took, and its longest step
 	bool bReady = false, bLeaving = false, bClose = false;
 	FRenderCommandFence Drawn;
 	int32 Slimmed = 0; // so many of Kept have let go of their second copy
+	int64 KeptCorners = 0, KeptTriangles = 0; // bytes that stay after that
 	UPROPERTY()
 	TArray<TObjectPtr<UObject>> Kept;
 };

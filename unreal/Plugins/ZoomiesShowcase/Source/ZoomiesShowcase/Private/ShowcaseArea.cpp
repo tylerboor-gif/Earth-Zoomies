@@ -21,6 +21,7 @@
 #include "UObject/StrongObjectPtr.h"
 #include "ZoomiesEarth.h"
 #include "ZoomiesShowcaseLog.h"
+#include "ZoomiesStage.h"
 #include "ZoomiesWork.h"
 
 #include <atomic>
@@ -48,7 +49,7 @@ namespace
 	}
 
 	/** Played from the editor, Unreal keeps a second copy of what the graphics card and the physics have already, for people who edit. A packaged game doesn't. */
-	void Slim(UStaticMesh& Mesh)
+	void Slim(UStaticMesh& Mesh, bool bHouse, int64& Corners, int64& Triangles)
 	{
 #if WITH_EDITOR
 		if (Mesh.IsCompiling()) return;
@@ -57,7 +58,10 @@ namespace
 			for (FStaticMeshLODResources& Level : Data->LODResources)
 			{
 				Level.VertexBuffers.StaticMeshVertexBuffer.CleanUp();
-				Level.VertexBuffers.PositionVertexBuffer.CleanUp();
+				// A house keeps its corners: when he comes near, Unreal works out from them what is solid, and doesn't notice that they are gone.
+				if (!bHouse) Level.VertexBuffers.PositionVertexBuffer.CleanUp();
+				else Corners += Level.VertexBuffers.PositionVertexBuffer.GetNumVertices() * sizeof(FVector3f);
+				Triangles += int64(Level.IndexBuffer.GetNumIndices()) * (Level.IndexBuffer.Is32Bit() ? 4 : 2);
 				Level.VertexBuffers.ColorVertexBuffer.CleanUp();
 			}
 		}
@@ -87,7 +91,9 @@ namespace
 	}
 
 	/** All pieces together get this many seconds of a frame, or this part of a slow one. */
-	const double PerFrame = 0.004, PerSecond = 0.15, Hurry = 0.010; // the last while a trip waits for this piece
+	const double PerFrame = 0.004, PerSecond = 0.15;
+	/** The same on a trip, where nobody flies by hand. */
+	const double PerFrameAway = 0.010, PerSecondAway = 0.3;
 }
 
 /** Gets the solid shapes of houses ready beside the game, in their order. That is most of the work, 5 ms for each house. Until bDone nobody else may touch the shapes that aren't ready. */
@@ -186,12 +192,12 @@ void AShowcaseArea::SetClose(bool bNear, const FVector& Around)
 	if (bNear == bClose || bLeaving) return;
 	bClose = bNear;
 	Turning = Solids;
-	Turned = TurnedMany = 0.0;
+	Turned = TurnedMany = TurnedLongest = 0.0;
 	TurnedFrom = FPlatformTime::Seconds();
 	if (bClose)
 	{
 		// What is next to him first: it is taken from the end.
-		const auto Away = [&](const TWeakObjectPtr<UStaticMeshComponent>& One) { return One.IsValid() && !One->IsA<UInstancedStaticMeshComponent>() ? FVector::DistSquared2D(One->GetComponentLocation(), Around) : 0.0; };
+		const auto Away = [&](const TWeakObjectPtr<UStaticMeshComponent>& One) { return One.IsValid() ? One->Bounds.GetBox().ComputeSquaredDistanceToPoint(Around) : 0.0; };
 		Algo::SortBy(Turning, Away, TGreater<>());
 		const TSharedRef<FShowcaseShapes, ESPMode::ThreadSafe> New = MakeShared<FShowcaseShapes, ESPMode::ThreadSafe>();
 		for (int32 I = Turning.Num() - 1; I >= 0; I--)
@@ -252,6 +258,7 @@ void AShowcaseArea::Turn(double Until)
 		const double Before = FPlatformTime::Seconds();
 		Part->SetCollisionEnabled(bSolid ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
 		if (Part->IsA<UInstancedStaticMeshComponent>()) TurnedMany += FPlatformTime::Seconds() - Before;
+		TurnedLongest = FMath::Max(TurnedLongest, FPlatformTime::Seconds() - Before);
 		UStaticMesh* const Mesh = Part->GetStaticMesh();
 		if (!Mesh || !HouseOf.Contains(Part)) continue; // trees, cars and the like belong to all pieces together
 		if (!bClose) Soften(Mesh);
@@ -260,7 +267,7 @@ void AShowcaseArea::Turn(double Until)
 #endif
 	}
 	Turned += FPlatformTime::Seconds() - From;
-	if (Turning.IsEmpty()) UE_LOG(LogShowcase, Display, TEXT("%s: %s, %.0f ms of work, %.0f of it for trees and other copies, in %.1f s."), *Piece, bClose ? TEXT("solid") : TEXT("only to be seen"), Turned * 1000.0, TurnedMany * 1000.0, FPlatformTime::Seconds() - TurnedFrom);
+	if (Turning.IsEmpty()) UE_LOG(LogShowcase, Display, TEXT("%s: %s, %.0f ms of work, %.0f of it for trees and other copies, %.1f at most for one, in %.1f s."), *Piece, bClose ? TEXT("solid") : TEXT("only to be seen"), Turned * 1000.0, TurnedMany * 1000.0, TurnedLongest * 1000.0, FPlatformTime::Seconds() - TurnedFrom);
 }
 
 void AShowcaseArea::Place()
@@ -284,7 +291,9 @@ void AShowcaseArea::Tick(float Seconds)
 	if (Frame != GFrameCounter)
 	{
 		Frame = GFrameCounter;
-		Until = FPlatformTime::Seconds() + FMath::Max(bAwaited && !bReady ? Hurry : PerFrame, Seconds * PerSecond);
+		const UZoomiesStage* const Stage = UZoomiesStage::Get(this);
+		const bool bTrip = Stage && Stage->GetStage() == EZoomiesStage::Travel;
+		Until = FPlatformTime::Seconds() + (bTrip ? FMath::Max(PerFrameAway, Seconds * PerSecondAway) : FMath::Max(PerFrame, Seconds * PerSecond));
 	}
 	if (bLeaving)
 	{
@@ -333,10 +342,11 @@ void AShowcaseArea::Tick(float Seconds)
 		{
 			UStaticMesh* const Mesh = Cast<UStaticMesh>(Kept[Slimmed]);
 			if (!Mesh || !Mesh->GetPathName().StartsWith(Own)) continue;
-			Slim(*Mesh);
-			if (!bClose && HouseByModel.Contains(Mesh->GetName())) Soften(Mesh);
+			const bool bHouse = HouseByModel.Contains(Mesh->GetName());
+			Slim(*Mesh, bHouse, KeptCorners, KeptTriangles);
+			if (!bClose && bHouse) Soften(Mesh);
 		}
-		if (Slimmed == Kept.Num()) UE_LOG(LogShowcase, Display, TEXT("%s: second copies let go."), *Piece);
+		if (Slimmed == Kept.Num()) UE_LOG(LogShowcase, Display, TEXT("%s: second copies let go, %.0f MB of corners and %.0f of triangles kept."), *Piece, KeptCorners / 1048576.0, KeptTriangles / 1048576.0);
 	}
 	Turn(Until);
 	Grow();
@@ -384,7 +394,8 @@ void AShowcaseArea::Stand(int32 Index)
 		Component->ComponentTags.Add(TEXT("ZoomiesWater"));
 		Component->ComponentTags.Add(TEXT("Water"));
 	}
-	if (Group.Kind != EKind::Ground && Group.Kind != EKind::Water)
+	if (!Group.bSolid) Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	else if (Group.Kind != EKind::Ground && Group.Kind != EKind::Water)
 	{
 		Solids.Add(Component);
 		if (!bClose) Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
