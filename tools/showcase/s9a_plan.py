@@ -207,6 +207,7 @@ for a in [q for q in idx if nb[q]!=2]:
                 c=enter(enter(c)[::-1])[::-1]
                 if melted(c): odd+=1; continue
                 FW.append(LineString(c).buffer(.56,cap_style='flat')); FL.append(np.array(c))
+_P=polys(unary_union(FW+[shapely.Polygon()])); _T=shapely.STRtree(_P); _K=[int(_T.query(g.representative_point(),predicate='intersects')[0]) for g in FW]; _n=np.bincount(_K,minlength=len(_P)); _L=np.bincount(_K,weights=[LineString(c).length for c in FL],minlength=len(_P)); _k=[i for i,a in enumerate(_K) if _n[a]<2 or _L[a]>16]; odd+=len(FW)-len(_k); FW=[FW[i] for i in _k]; FL=[FL[i] for i in _k]       # a short walk that forks is a patch of something else
 far=lambda g:max((float(at(dT,shapely.get_coordinates(shapely.segmentize(q,.5))).max()) for q in polys(g)),default=0.)>1.45
 C=unary_union([WALK,FM,FQ,*[q.buffer(.02) for q in polys(DR) if far(q)],*[q for q in FW if far(q)]]); C=C.buffer(.35).buffer(-.35)   # what never leaves the kerb or the walk is the gutter;                       # no slits between a drive and the walk it crosses
 def mouth(q):                   # a drive gets wider toward the curb

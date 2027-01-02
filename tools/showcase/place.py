@@ -184,12 +184,14 @@ def small(G,rng,F,soil,Z,H,poles):
                 p=q+s+d*t
                 if at(F['dR'],p[None])[0]>.62 and at(F['dC'],p[None])[0]>.3: M.append((*p,at(soil,p[None])[0],np.arctan2(d[1],d[0])-np.pi/2+np.pi)); break
         # a cooler at the side or back
-        U=unary_union([q.R for q in b]); q=max(polys(U,1),key=lambda a:a.area); c=np.array(q.exterior.coords); best=None
+        U=unary_union([q.R for q in b]); q=max(polys(U,1),key=lambda a:a.area); c=np.array(q.exterior.coords); best=None; z_=c@fr; lo_,hi_=z_.min(),z_.max()
         for a,e in zip(c[:-1],c[1:]):
             L=np.linalg.norm(e-a)
             if L<2.5: continue
-            d=(e-a)/L; nn=np.array([d[1],-d[0]]); nn=-nn if q.contains(shapely.Point((a+e)/2+nn*.2)) else nn; sc=-abs(nn@fr)*2-max(nn@fr,0)*5+rng.random()+min(L,8)*.1
-            if best is None or sc>best[0]: best=(sc,a+d*rng.uniform(1.,L-1.)+nn*.85,nn)
+            d=(e-a)/L; nn=np.array([d[1],-d[0]]); nn=-nn if q.contains(shapely.Point((a+e)/2+nn*.2)) else nn
+            for t_ in rng.uniform(1.,L-1.,3):        # not in a corner that the street looks into
+                v=a+d*t_+nn*.85; sc=-abs(nn@fr)*2-max(nn@fr,0)*5-9*max((v@fr-lo_)/max(hi_-lo_,1.)-.55,0)+rng.random()+min(L,8)*.1
+                if best is None or sc>best[0]: best=(sc,v,nn)
         if best is not None:
             p=h.M@best[1]+h.c
             if at(F['dR'],p[None])[0]>1: C.append((*p,at(soil,p[None])[0],rng.random()*0+np.arctan2(*(h.M@best[2])[::-1])))
