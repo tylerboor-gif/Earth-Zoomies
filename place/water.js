@@ -4,6 +4,8 @@ import { classifyRings } from '@mapbox/vector-tile'
 import { SLOTS, Skin } from './skin.js'
 
 const LIFT = .1
+/** How far the surface goes on beyond the tile's edge, a little more than the ground there, and how far down from there. */
+const HEM = .4, SIDE = 4
 
 /** The part of a convex shape where side(point) is not negative. */
 function cut(points, side) {
@@ -92,6 +94,24 @@ export function waterOf(layer, grid, size, wide, deep, level) {
                 skin.colour.set([calm, pool, pool ? 0 : Math.round(255 * shoreAt(...place)), 255], (first + n) * 4)
               })
               skin.count += part.length
+              // Along the tile's edge it goes on a little and then down: a lake beyond may lie lower, and there one saw the brown side of the tile as a line.
+              part.forEach(([x, y], n) => {
+                const [u, v] = part[(n + 1) % part.length], out = x === .5 && u === .5 ? [-1, 0] : x === cells + .5 && u === x ? [1, 0] : y === .5 && v === .5 ? [0, 1] : y === cells + .5 && v === y ? [0, -1] : undefined
+                if (!out || Math.abs(x - u) + Math.abs(y - v) < 1e-6) return
+                const ends = [first + n, first + (n + 1) % part.length], start = skin.count
+                while (start + 4 > skin.room) skin.make(skin.room * 2)
+                for (const [down, k] of [[0, 0], [0, 1], [SIDE, 0], [SIDE, 1]]) {
+                  const [east, north, up] = skin.position.subarray(ends[k] * 3, ends[k] * 3 + 3), to = skin.count++
+                  skin.position.set([east + out[0] * HEM, north + out[1] * HEM, up - .01 - down], to * 3)
+                  skin.normal.set([0, 0, 1], to * 3)
+                  skin.uv.set([east + out[0] * HEM, north + out[1] * HEM], to * 2)
+                  skin.colour.set(skin.colour.subarray(ends[k] * 4, ends[k] * 4 + 4), to * 4)
+                }
+                // Which way round they turn, seen from above and from outside.
+                const turn = (i, j, k) => { const [a, b, c] = [i, j, k].map(at => [skin.position[at * 3], skin.position[at * 3 + 1]]); return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) }
+                const [a, b] = turn(ends[0], ends[1], start) > 0 ? [0, 1] : [1, 0], [p, q] = [ends[a], ends[b]], [r, t] = [start + a, start + b]
+                list.push(p, q, t, p, t, r, r, t, t + 2, r, t + 2, r + 2)
+              })
               for (let n = 2; n < part.length; n++) {
                 const [a, b, c] = [part[0], part[n - 1], part[n]], turn = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
                 // South is down in the map, so what turns right there turns left here.
