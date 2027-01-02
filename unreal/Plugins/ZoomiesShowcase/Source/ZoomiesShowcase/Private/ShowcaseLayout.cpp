@@ -15,6 +15,7 @@ namespace
 	/** Undergrowth, reeds and what sticks out of a roof by a hand. A square kilometre has up to 35,000 wild shrubs: as solid things they alone took a second. */
 	bool IsSolid(const FShowcaseLayout::FGroup& Group)
 	{
+		if (Group.Kind == FShowcaseLayout::EKind::Kit) return false; // the wall is closed behind it
 		static const TCHAR* const Soft[] = { TEXT("wild"), TEXT("Mulch"), TEXT("Reeds"), TEXT("RoofVent"), TEXT("RoofPipe") };
 		for (const TCHAR* const Name : Soft) if (Group.Model.StartsWith(Name)) return false;
 		return true;
@@ -103,6 +104,12 @@ bool FShowcaseLayout::Load(const FString& File, bool bHead)
 		Cut(MoveTemp(Group), Group.bSolid ? 100 : 2000, Parts);
 	}
 	Groups = MoveTemp(Parts);
+	for (int32 G = 0; G < Groups.Num(); G++)
+	{
+		if (Groups[G].Kind != EKind::Kit) continue;
+		if (Groups[G].Numbers != 9) return false;
+		for (int32 I = 0; I < Groups[G].Copies.Num(); I++) if (const int32 House = FMath::RoundToInt32(Groups[G].Data[I * 9 + 8]); Houses.IsValidIndex(House)) Houses[House].Kit.Emplace(G, I);
+	}
 	return true;
 }
 

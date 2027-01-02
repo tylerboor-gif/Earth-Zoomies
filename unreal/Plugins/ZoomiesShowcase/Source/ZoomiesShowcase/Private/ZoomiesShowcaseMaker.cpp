@@ -119,6 +119,8 @@ namespace
 
 	FString MakeLot(TArray<FShowcaseModel>& Models, const TArray<FString>& Sums, const FString& Folder, const FString& Materials, bool bHomes, bool bLand)
 	{
+		double Since = FPlatformTime::Seconds();
+		const auto Took = [&Since] { const double Now = FPlatformTime::Seconds(), Gone = Now - Since; Since = Now; return Gone; };
 		TArray<FMeshDescription> Forms;
 		Forms.SetNum(Models.Num());
 		ParallelFor(Models.Num(), [&](int32 I) { Describe(Models[I], Forms[I]); });
@@ -199,6 +201,7 @@ namespace
 		// All together. PostEditChange would build each model a second time and throw the distance field of the first away.
 		// Unreal puts such work in a queue that lets half of its threads in, and only one when little memory is free: then a Mac with ten
 		// cores makes one model after the other. Who asks for the errors gets his models made side by side.
+		const double Described = Took();
 		TArray<FText> Errors;
 		UStaticMesh::FBuildParameters How;
 		How.bInSilent = true;
@@ -206,9 +209,11 @@ namespace
 		How.OutErrors = &Errors;
 		UStaticMesh::BatchBuild(Meshes, How);
 		for (const FText& Error : Errors) UE_LOG(LogShowcase, Warning, TEXT("%s"), *Error.ToString());
+		const double Built = Took();
 		// What light and shade need is in that queue too. Waiting for it takes it out of there, onto all threads.
 		if (GDistanceFieldAsyncQueue) GDistanceFieldAsyncQueue->BlockUntilAllBuildsComplete();
 		if (GCardRepresentationAsyncQueue) GCardRepresentationAsyncQueue->BlockUntilAllBuildsComplete();
+		const double Shaded = Took();
 		for (int32 I = 0; I < Meshes.Num(); I++)
 		{
 			UStaticMesh* const Mesh = Meshes[I];
@@ -222,6 +227,7 @@ namespace
 			// The editor would hold every model it ever made in memory: 9 GB for 700 houses. Forget lets those go that are saved and finished.
 			Mesh->ClearFlags(RF_Standalone);
 		}
+		UE_LOG(LogShowcase, Display, TEXT("%d models: %.1f s to read them in, %.1f to build, %.1f for light and shade, %.1f to save."), Meshes.Num(), Described, Built, Shaded, Took());
 		return Trouble;
 	}
 }

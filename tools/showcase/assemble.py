@@ -1,7 +1,7 @@
 # One piece into the plugin's files. usage: PIECE=i_j assemble.py <Content/Place> [homes,ground]; what is not named is taken from the last run
 import os; os.environ['OPENBLAS_NUM_THREADS']=os.environ['OMP_NUM_THREADS']='1'
 from facade import *; import rules, hints, pack, sys, time, multiprocessing as mp, geopandas as gpd
-OUT=f"{sys.argv[1] if len(sys.argv)>1 else '/tmp/place'}/p_{PIECE}"; DO=(sys.argv[2] if len(sys.argv)>2 else 'homes,ground').split(','); ALT=305.; os.makedirs(OUT,exist_ok=True); ROOF=pickle.load(open(O+'roofcolor.pkl','rb')) if os.path.exists(O+'roofcolor.pkl') else {}; CHIM=pickle.load(open(O+'chimneys.pkl','rb')) if os.path.exists(O+'chimneys.pkl') else {}; SEEN=pickle.load(open(O+'wallcolor.pkl','rb')) if os.environ.get('SEEN') else {}; SPOT,HEAD=((-67.0,54.8),60.) if PIECE=='0_0' else ((0.,0.),0.)   # open lawn beside the pond, no tree within 15 m; nobody is sent to the other pieces
+OUT=f"{sys.argv[1] if len(sys.argv)>1 else '/tmp/place'}/p_{PIECE}"; DO=(sys.argv[2] if len(sys.argv)>2 else 'homes,ground').split(','); ALT=305.; KITFAR=90000.; os.makedirs(OUT,exist_ok=True); ROOF=pickle.load(open(O+'roofcolor.pkl','rb')) if os.path.exists(O+'roofcolor.pkl') else {}; CHIM=pickle.load(open(O+'chimneys.pkl','rb')) if os.path.exists(O+'chimneys.pkl') else {}; SEEN=pickle.load(open(O+'wallcolor.pkl','rb')) if os.environ.get('SEEN') else {}; SPOT,HEAD=((-67.0,54.8),60.) if PIECE=='0_0' else ((0.,0.),0.)   # open lawn beside the pond, no tree within 15 m; nobody is sent to the other pieces
 sg=gpd.read_parquet(O+'streets.parquet'); LN=[q for g in sg.geometry[sg['class'].isin(['residential','tertiary','unclassified','service','secondary'])] for q in (g.geoms if hasattr(g,'geoms') else [g])]; TR=shapely.STRtree(LN)
 def tones(kind):
     """Blades take the colour of the ground below them, worked out as the ground's material does (SOIL in ZoomiesShowcase_setup.py), or they stand on it like a stain. 128 leaves a blade as it is. Blue first, as Unreal keeps colours."""
@@ -14,13 +14,13 @@ def front(h):
 def house(a):
     i,r=a
     try:
-        h=Home(r); sp=rules.guess(h,front(h),i,ROOF[i]['rgb'] if i in ROOF else None,SEEN.get(i),hints.of(h),hints.tie(h,CHIM.get(i,()))); g=rules.build(h,sp,i); 
+        h=Home(r); sp=rules.guess(h,front(h),i,ROOF[i]['rgb'] if i in ROOF else None,SEEN.get(i),hints.of(h),hints.tie(h,CHIM.get(i,()))); g,bits=rules.build(h,sp,i); bits=[(n,p-np.array([0,0,h.base]),*q) for n,p,*q in bits]; 
         for e in g.values(): e['p']=e['p']-np.array([0,0,h.base],np.float32)
         z=max(float(b.H(np.array([[(b.r[0]+b.r[2])/2,(b.r[1]+b.r[3])/2]])).max()) for b in h.blocks)-h.base; lo=[]
         for b in h.blocks:
             if b.kind=='house': c=np.array([[b.r[0],b.r[1]],[b.r[2],b.r[1]],[b.r[2],b.r[3]],[b.r[0],b.r[3]]]); lo.append(float(b.H(c).min())-h.base)
         eave=max(lo) if lo else z*.7; f=unary_union([b.R for b in h.blocks if b.kind=='house'] or [b.R for b in h.blocks]); f=max(polys(f),key=lambda q:q.area); o=np.array(f.exterior.coords)[:-1]*[100,-100]
-        return i,pack.model(f'House_{i}',g,('nanite','solid')),dict(name=f'House_{i}',h=h,eave=eave*100,storey=280. if eave<9 else 300.,outline=o),sum(len(e['t']) for e in g.values())
+        return i,pack.model(f'House_{i}',g,('nanite','solid')),dict(name=f'House_{i}',h=h,eave=eave*100,storey=280. if eave<9 else 300.,outline=o,bits=bits),sum(len(e['t']) for e in g.values())
     except Exception as e:
         import traceback; return i,None,traceback.format_exc()[-400:],0
 if __name__=='__main__':
@@ -32,8 +32,12 @@ if __name__=='__main__':
         bad=[h for h in H if h[1] is None]; H=[h for h in H if h[1] is not None]; print('houses',len(H),'bad',len(bad),bad[:1],'triangles',sum(h[3] for h in H),max(h[3] for h in H),round(time.time()-t))
         pack.write(OUT+'/Homes.zsm',[h[1] for h in H]); D=[(i,d) for i,_,d,_ in H]; pickle.dump(D,open(keep,'wb')); del H
     D=pickle.load(open(keep,'rb')); houses=[]
+    bits={}      # windows, doors and the like, from the shared set: each copy with the colours of its house, and its number, as they fall together
     for i,d in D:
-        c=pack.TE@d['h'].c*100; at=(c[0],-c[1],(d['h'].base-ALT)*100); yaw=-np.degrees(np.arctan2(d['h'].M[1,0],d['h'].M[0,0])+pack.TURN); houses.append(dict(key=(0x5a<<56)|((PI+128)<<48)|((PJ+128)<<40)|(0xffff<<24)|(i+1),at=at,yaw=yaw,base=0.,eave=d['eave'],storey=d['storey'],name=d['name'],outline=d['outline'])); groups.append((d['name'],'house',0.,[[*at,yaw,0,1,1]],None))
+        c=pack.TE@d['h'].c*100; at=(c[0],-c[1],(d['h'].base-ALT)*100); yaw=-np.degrees(np.arctan2(d['h'].M[1,0],d['h'].M[0,0])+pack.TURN); houses.append(dict(key=(0x5a<<56)|((PI+128)<<48)|((PJ+128)<<40)|(0xffff<<24)|(i+1),at=at,yaw=yaw,base=0.,eave=d['eave'],storey=d['storey'],name=d['name'],outline=d['outline'])); groups.append((d['name'],'house',0.,[[*at,yaw,0,1,1]],None)); w=np.radians(yaw); w=np.array([[np.cos(w),-np.sin(w)],[np.sin(w),np.cos(w)]])
+        for n,p,turn,across,up,look in d['bits']: bits.setdefault(n,[]).append(([*(w@np.array([p[0],-p[1]])*100+at[:2]),p[2]*100+at[2],yaw-np.degrees(turn),0,across,up],[*look,len(houses)-1]))
+    groups+=[(n,'kit',KITFAR,[a for a,_ in q],[b for _,b in q]) for n,q in sorted(bits.items())]
+    print('pieces of the set',sum(map(len,bits.values())),'of',len(bits),'kinds')
     if 'ground' in DO:
         G=pickle.load(open(O+'ground_tiles.pkl','rb')); M=[]; gg=[]
         for (i,j),g in sorted(G.items()):

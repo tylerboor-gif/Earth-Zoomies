@@ -50,9 +50,10 @@ def before(ports,h,fr,w):
     return out
 def build(m,h,ports,panels,st,seed):
     from build_house import Frame,vbox,W4,wall_surface; from hints import ground
-    rng=np.random.default_rng(seed+77); tr=W4(st['trim']); kind=int(rng.choice(4,p=[.5,.25,.1,.15])); U=unary_union([b.W for b in h.blocks if b.kind=='house']); G=lambda q:ground(h.world(np.c_[np.atleast_2d(q),np.zeros(len(np.atleast_2d(q)))])[:,:2]); stone=[.62,.61,.58,1.]; h.steps=[]
+    import kit as kit; rng=np.random.default_rng(seed+77); tr=W4(st['trim']); kind=int(rng.choice(4,p=[.5,.25,.1,.15])); U=unary_union([b.W for b in h.blocks if b.kind=='house']); G=lambda q:ground(h.world(np.c_[np.atleast_2d(q),np.zeros(len(np.atleast_2d(q)))])[:,:2]); stone=[.86,.85,.82,1.]; h.steps=[]
     brick=next((w['mat'].get('low') or w['mat'] for w in panels if (w['mat'].get('low') or w['mat'])['kind']=='brick'),None)
     if kind>1 and brick is None: kind=0
+    wants=rng.random()<.3
     side=next((w['mat'] for w in panels if w['mat']['kind']=='siding'),dict(kind='siding',color=st['trim']))
     for p in ports:
         b=h.blocks[p['b']]; A=p['A']; zc=p['z']; near=A.buffer(.2); O=[]
@@ -72,7 +73,7 @@ def build(m,h,ports,panels,st,seed):
                 q=shapely.geometry.polygon.orient(q.simplify(.01)); m.flat('concrete','detail',q,lambda v:np.c_[v,np.full(len(v),top)],[0,0,1.],stone); c=np.array(q.exterior.coords)
                 for u,v in zip(c[:-1],c[1:]):
                     if U.distance(shapely.Point((u+v)/2))<.03: continue
-                    m.quad('concrete','detail',[[*u,lo],[*v,lo],[*v,top],[*u,top]],[.56,.55,.52,1.])
+                    m.quad('concrete','detail',[[*u,lo],[*v,lo],[*v,top],[*u,top]],[.80,.79,.76,1.])
             # steps straight out from the door, where the floor lies high
             if doors: fd,cd=doors[0][1],doors[0][2]
             else:
@@ -108,5 +109,13 @@ def build(m,h,ports,panels,st,seed):
             up=z0
             if kind==3: up=z0+.85; block('brick',.2,z0,up,W4(brick['color'])); block('concrete',.235,up,up+.06,stone); up+=.06
             if kind==2: block('brick',.17,z0,zb,W4(brick['color'])); continue
-            if kind==1: block('trim',.13,up,up+.08,tr); m.tube('trim','detail',[*s,up+.08],[*s,up+.15],.122,tr,16); m.tube('trim','detail',[*s,up+.15],[*s,zb-.16],.105,tr,16,cap=False,r2=.088); m.tube('trim','detail',[*s,zb-.16],[*s,zb-.07],.115,tr,16); block('trim',.13,zb-.07,zb,tr); continue
-            a=.1 if kind==3 else .078; block('trim',a+.03,up,up+.2,tr); block('trim',a,up+.2,zb-.12,tr); block('trim',a+.025,zb-.12,zb,tr)
+            n,H=(('Post_square',kit.POST),('Post_round',kit.POST),None,('Post_taper',kit.TAPER))[kind]; m.kit.append((n,np.array([*s,up]),0.,1.,(zb-up)/H,(*st['trim'][:3],1.,1.,1.,.5,0.)))
+        # a railing between the posts, always where the floor lies high, now and then elsewhere; open at the steps and before doors
+        if top is None or kind==2 or not (top-float(gs.min())>.55 or wants): continue
+        for k,t0,t1 in p['free']:
+            ax,sg=SIDE[k]; fr=Frame(dict(axis=ax,sign=sg,line=b.w[k])); on=sorted(float(s[fr.o]*fr.f) for s in spots if abs(s[fr.ax]-(fr.line-fr.sg*.09))<.02); ends=sorted((t0*fr.f,t1*fr.f)); wall=[e for e in ends if U.distance(shapely.Point(fr.p(e,0.,-.09)[:2]))<.35]; on=sorted(on+[e+(.0 if e==ends[0] else -.0) for e in wall])
+            for x0,x1 in zip(on,on[1:]):
+                a=x0+(.0 if x0 in wall else .1 if kind<3 else .2); c=x1-(.0 if x1 in wall else .1 if kind<3 else .2); q=[g for g in h.steps if abs(g[fr.ax]-fr.line)<1.2 and a-.5<g[fr.o]*fr.f<c+.5]
+                if c-a<.5 or q or any(f.ax==fr.ax and f.sg==fr.sg and o['r'][0]<c and o['r'][2]>a and o['kind']=='garage' for o,f,_ in O): continue
+                n=max(int(round((c-a)/kit.RAIL)),1); w=(c-a)/n
+                for j in range(n): m.put('Rail',fr,a+w*(j+.5),top,st['trim'],across=w/kit.RAIL,d=-.09)

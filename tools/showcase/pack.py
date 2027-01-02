@@ -20,7 +20,7 @@ def model(name,parts,flags,to=None,uv1=None):
     tell=[q if has or q!='concrete' else 'slab' for q in sl]        # only the ground knows where it lies on the photo
     sheet=(uv1(p) if uv1 is not None else cat('uv1')) if has else None
     return zsm.pack(name,sum(FL[f] for f in flags),tell,p,n,cat('uv'),sheet,c,np.concatenate(T),np.concatenate(S),cat('a'))
-KIND=dict(ground=0,house=1,tree=2,car=3,prop=4,water=5,fence=6)
+KIND=dict(ground=0,house=1,tree=2,car=3,prop=4,water=5,fence=6,kit=7)
 def bends(z,off=.015,far=32):
     """the points of a line of heights that are needed to follow it to a centimetre and a half: kerbs to the hand's breadth, a lawn every few metres (never more than `far` steps apart)"""
     k=[0]

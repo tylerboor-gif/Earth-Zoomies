@@ -19,7 +19,7 @@ PLUGIN = Path(__file__).resolve().parents[2]
 PLACE = PLUGIN / "Content" / "Place"
 MAKER = 12  # one more when what is made from the same files changes
 MADE = PLUGIN / "Content" / "Models"
-WORDS = {"Small": "grass", "Trees": "tree", "Ground": "ground", "Homes": "house"}
+WORDS = {"Small": "grass", "Kit": "window and door", "Trees": "tree", "Ground": "ground", "Homes": "house"}
 
 
 def far(piece):
@@ -34,7 +34,7 @@ def state(folder):
 
 
 PIECES = sorted((file.parent.name for file in PLACE.glob("p_*/layout.bin")), key=far)
-LOOK = 4  # one more when only the materials change: no model is made again
+LOOK = 5  # one more when only the materials change: no model is made again
 VERSION = f"{MAKER}.{LOOK}-{zlib.crc32(' '.join(state(folder) for folder in ('Shared', *PIECES)).encode()):08x}"
 SCANS = PLUGIN.parent / "ZoomiesWorld" / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -87,18 +87,23 @@ return saturate(Base);
 # The boards are real. Their grain, joints and the dirt that rain leaves are drawn.
 SIDING = """
 float3 Paint = pow(max(Tint, 0.0f), 2.2f);
-float Board = floor(UV.y / 0.108f + 0.02f), Id = Bit.One(float2(Board, 3.0f));
-float Pixel = max(fwidth(UV.x), fwidth(UV.y)), Clear = 1.0f - smoothstep(0.004f, 0.02f, Pixel);
+float Board = floor(UV.y / 0.108f + 0.0001f), At = UV.y - Board * 0.108f, Id = Bit.One(float2(Board, 3.0f));
+float2 Wide = float2(fwidth(UV.x), fwidth(UV.y));
+float Pixel = max(Wide.x, Wide.y), Clear = 1.0f - smoothstep(0.004f, 0.02f, Pixel), Rows = 1.0f - smoothstep(0.030f, 0.075f, Wide.y);
+// Each board hangs over the one below it: a lip that looks to the ground, and its shadow, never thinner than a pixel and as much paler as it is wider.
+float Deep = max(0.012f, Wide.y * 1.2f), Under = smoothstep(0.108f - Deep, 0.108f - Deep * 0.45f, At) * (0.012f / Deep);
+float High = max(0.005f, Wide.y), Lip = (1.0f - smoothstep(High * 0.5f, High, At)) * (0.005f / High);
 float Grain = Bit.Rough(float2(UV.x * 5.0f, UV.y * 160.0f) + Id * 17.0f);
+// Boards come 3.66 metres long.
 float Seam = abs(frac(UV.x / 3.66f + Id * 5.0f) - 0.5f) * 3.66f;
-Seam = (1.0f - smoothstep(0.001f, 0.003f + Pixel, Seam)) * (1.0f - smoothstep(0.002f, 0.009f, Pixel));
-float Rain = Bit.Rough(float2(UV.x * 1.7f, UV.y * 0.22f)), Low = 1.0f - smoothstep(0.0f, 0.7f, UV.y);
-Paint *= 1.0f + (Id - 0.5f) * 0.05f + (Grain - 0.5f) * 0.10f * Clear;
+Seam = (1.0f - smoothstep(0.001f, 0.003f + Wide.x, Seam)) * (1.0f - smoothstep(0.002f, 0.009f, Wide.x)) * Rows;
+float Rain = Bit.Rough(float2(UV.x * 1.7f, UV.y * 0.22f)), Low = 1.0f - smoothstep(0.0f, 0.7f, UV.y), Sun = Bit.Rough(UV * 0.35f + 40.0f);
+Paint *= 1.0f + (Id - 0.5f) * 0.05f * Rows + (Grain - 0.5f) * 0.10f * Clear + (Sun - 0.5f) * 0.07f;
 Paint *= lerp(float3(1.0f, 1.0f, 1.0f), float3(0.82f, 0.79f, 0.71f), saturate(0.28f * Rain + 0.45f * Low * Rain));
-Paint *= 1.0f - 0.30f * Seam;
-Normal = normalize(float3(0.0f, (Grain - 0.5f) * 0.35f * Clear, 1.0f));
+Paint *= (1.0f - 0.30f * Seam) * lerp(0.925f, 1.0f - 0.74f * Under - 0.07f * smoothstep(0.055f, 0.108f, At) - 0.25f * Lip, Rows);
+Normal = normalize(float3(0.0f, (Grain - 0.5f) * 0.35f * Clear + (0.12f - 1.1f * Lip) * Rows, 1.0f));
 Roughness = 0.52f + 0.18f * Rain;
-Occlusion = 1.0f;
+Occlusion = 1.0f - 0.6f * Under * Rows;
 return saturate(Paint);
 """
 # Laminated shingles: courses of 14 centimetres, tabs of uneven width that throw a shadow, coarse grains. Seen at a slant a roof
@@ -184,6 +189,12 @@ Paint *= lerp(1.0f, clamp(Grain, 0.35f, 2.2f), 0.55f * Fine + 0.12f);
 // Years of sun, oil and wear: broad clouds, blotches as large as a car's shadow, and the stones that show between the tar.
 Paint *= (0.80f + 0.40f * Bit.Rough(UV * 0.42f)) * lerp(1.0f, 0.82f + 0.36f * Bit.Rough(UV * 3.1f + 17.0f), Mid) * lerp(1.0f, 0.70f + 0.60f * Bit.Rough(UV * 46.0f), 0.8f * Fine);
 Paint *= 1.0f - 0.35f * smoothstep(0.66f, 0.80f, Bit.Rough(UV * 0.9f + 63.0f));
+// Light and dark stones in the tar. Looked at from a man's height a street is fine across and coarse along, so the speckles are as large as two
+// pixels in each direction by itself, and paler the more stones they stand for: from three meters on it would be a smooth cloth otherwise.
+float2 Wide = max(float2(fwidth(UV.x), fwidth(UV.y)) * 2.0f, 0.006f), Level = log2(Wide / 0.006f), Low = floor(Level), Part = Level - Low;
+float2 Size = 0.006f * exp2(Low), Two = Size * 2.0f;
+float Speck = lerp(lerp(Bit.One(floor(UV / Size)), Bit.One(floor(UV / float2(Two.x, Size.y)) + 7.0f), Part.x), lerp(Bit.One(floor(UV / float2(Size.x, Two.y)) + 13.0f), Bit.One(floor(UV / Two) + 29.0f), Part.x), Part.y);
+Paint *= 1.0f + (Speck - 0.5f) * 0.75f / (1.0f + sqrt(Wide.x * Wide.y) * 14.0f);
 // Cracks wander along the edges of large cells; older ones are filled with tar.
 float2 W = UV + (float2(Bit.Rough(UV * 1.3f), Bit.Rough(UV * 1.3f + 40.0f)) - 0.5f) * 1.1f;
 float2 Cell = floor(W / 4.7f), In = frac(W / 4.7f);
@@ -334,7 +345,8 @@ return saturate(Paint);
 """
 # A room behind each pane, found by following the line of sight. Tint: a number for the room, how far the blind is down, and the pane's size by four metres.
 GLASS = """
-float Id = Tint.r, Blind = Tint.g;
+// A window of the shared set hears from its house which room it has and how far its blind is down: that covers the upper half first, then the lower one. Lights in doors have none.
+float Id = Seed < 0.0f ? Tint.r : Seed, Blind = Seed < 0.0f || Tint.g < 0.125f ? (Seed < 0.0f ? Tint.g : Down) : Tint.g < 0.375f ? saturate(Down * 2.0f) : Tint.g < 0.625f ? saturate(Down * 2.0f - 1.0f) : 0.0f;
 float2 Size = max(float2(Tint.b, Kinds) * 4.0f, 0.15f), P = UV - Size * 0.5f;
 float3 Ray = normalize(-Look);
 float Ahead = max(-Ray.z, 0.06f);
@@ -500,6 +512,12 @@ class Maker:
             self.value(name, unreal.MaterialExpressionPerInstanceCustomData, data_index=index, const_default_value=0.8)
         return self
 
+    def worn_by(self, first, usual, *names):
+        """The same, for what stands as copies in one place and as part of a house in another: that one takes the usual number."""
+        for index, name in enumerate(names):
+            self.value(name, unreal.MaterialExpressionPerInstanceCustomData, data_index=first + index, const_default_value=usual)
+        return self
+
     def scan(self, textures, name, metres):
         return self.picture("Scan", textures[f"T_{name}_colour"], COLOUR, 1.0 / metres).picture("Form", textures[f"T_{name}_form"], LINEAR, 1.0 / metres)
 
@@ -579,13 +597,13 @@ def materials(task):
     Maker("brick").corner().scan(t, "brick", 1.4).finish(BRICK)
     Maker("siding").corner().finish(SIDING)
     Maker("shingle").corner().finish(SHINGLE, 0.3)
-    for name in ("trim", "paint"):
-        Maker(name).corner().scan(t, "stucco", 1.8).finish(SMOOTH)
+    for first, name in enumerate(("trim", "paint")):
+        Maker(name).corner().scan(t, "stucco", 1.8).worn_by(first * 3, 1.0, "Red", "Green1", "Blue").finish("Tint *= float3(Red, Green1, Blue);" + SMOOTH)
     Maker("metal").corner().scan(t, "stucco", 1.8).finish(SMOOTH, 0.5, 0.6)
     Maker("foundation").corner().scan(t, "concrete", 2.4).finish(STONY)
     Maker("roofflat").corner().scan(t, "concrete", 2.4).finish(STONY)
     Maker("frost").corner().scan(t, "stucco", 1.8).finish(SMOOTH)
-    Maker("glass").corner().look().finish(GLASS, 1.0)
+    Maker("glass").corner().look().worn_by(6, -1.0, "Seed", "Down").finish(GLASS, 1.0)
     Maker("wood").corner().finish(WOOD, 0.3)
     Maker("bark").corner().finish(BARK, 0.25)
     leaves = Maker("leaves", used_with_instanced_static_meshes=True, two_sided=True, shading_model=unreal.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE).corner()
@@ -707,7 +725,7 @@ def run():
         materials(task)
         clock = took("materials", clock)
         task.enter_progress_frame(1, "Trees and cars")
-        models("Shared", "", "Small", "Trees")
+        models("Shared", "", *(name for name in ("Small", "Kit", "Trees") if (PLACE / "Shared" / f"{name}.zsm").exists()))
         clock = took("trees and cars", clock)
         for index, piece in enumerate(PIECES):
             task.enter_progress_frame(1, piece)

@@ -54,6 +54,7 @@ private:
 	FString PathOf(int32 Index) const;
 	bool IsBusy(int32 Index) const;
 	void Stand(int32 Index);
+	void Sink(int32 Group, int32 Copy, bool bDown);
 	void ReadLawn();
 	void Turn(double Until);
 	void Grow();

@@ -374,7 +374,7 @@ void AShowcaseArea::Stand(int32 Index)
 		return;
 	}
 	Kept.AddUnique(Mesh);
-	const bool bMany = Group.Copies.Num() > 1 || Group.Kind == EKind::Tree || Group.Kind == EKind::Car || Group.Kind == EKind::Prop || Group.Kind == EKind::Fence;
+	const bool bMany = Group.Copies.Num() > 1 || Group.Kind == EKind::Tree || Group.Kind == EKind::Car || Group.Kind == EKind::Prop || Group.Kind == EKind::Fence || Group.Kind == EKind::Kit;
 	UStaticMeshComponent* const Component = bMany ? NewObject<UInstancedStaticMeshComponent>(this) : NewObject<UStaticMeshComponent>(this);
 	Component->SetMobility(EComponentMobility::Movable);
 	Component->SetStaticMesh(Mesh);
@@ -383,7 +383,7 @@ void AShowcaseArea::Stand(int32 Index)
 	Component->SetGenerateOverlapEvents(false); // nobody listens, and Unreal would look for them each time it becomes solid
 	Component->bAffectDistanceFieldLighting = true;
 	Component->bCastContactShadow = Group.Kind != EKind::Ground; // flat ground would shade itself: dots all over a sunlit street
-	if (Group.Reach > 0.0f) Component->SetCullDistance(Group.Reach);
+	if (Group.Reach > 0.0f && Group.Kind != EKind::Kit) Component->SetCullDistance(Group.Reach);
 	if (Group.Kind == EKind::Tree) Sway(*Component, 4000);
 	if (Group.Kind == EKind::House || Group.Kind == EKind::Tree || Group.Kind == EKind::Car)
 	{
@@ -403,6 +403,7 @@ void AShowcaseArea::Stand(int32 Index)
 	}
 	if (UInstancedStaticMeshComponent* const Many = Cast<UInstancedStaticMeshComponent>(Component))
 	{
+		if (Group.Kind == EKind::Kit) Many->SetCullDistances(Group.Reach, Group.Reach); // each by itself, as they stand all over the piece
 		Many->SetNumCustomDataFloats(Group.Numbers);
 		TArray<FTransform> Places;
 		Places.Reserve(Group.Copies.Num());
@@ -620,9 +621,10 @@ FZoomiesBuildingPtr AShowcaseArea::GetBuilding(uint64 Key)
 	if (!Index || Asked.Contains(Key) || !HouseParts[*Index].IsValid()) return nullptr;
 	Asked.Add(Key);
 	TMap<FString, TWeakObjectPtr<UMaterialInterface>> Wear;
-	const UStaticMeshComponent* const Part = HouseParts[*Index].Get();
-	for (const FName& Slot : Part->GetMaterialSlotNames()) Wear.Add(Slot.ToString(), Part->GetMaterialByName(Slot));
-	Async(EAsyncExecution::ThreadPool, [Self = TWeakObjectPtr<AShowcaseArea>(this), Key, Index = *Index, File = Files / TEXT("Homes.zsm"), Wear = MoveTemp(Wear), Layout = Layout]
+	const auto Look = [&Wear](const UStaticMeshComponent* Part) { if (Part) for (const FName& Slot : Part->GetMaterialSlotNames()) if (!Wear.Contains(Slot.ToString())) Wear.Add(Slot.ToString(), Part->GetMaterialByName(Slot)); };
+	Look(HouseParts[*Index].Get());
+	for (const FIntPoint& One : Layout->Houses[*Index].Kit) Look(Copies[One.X].Get());
+	Async(EAsyncExecution::ThreadPool, [Self = TWeakObjectPtr<AShowcaseArea>(this), Key, Index = *Index, File = Files / TEXT("Homes.zsm"), Set = FPaths::GetPath(Files) / TEXT("Shared/Kit.zsm"), Wear = MoveTemp(Wear), Layout = Layout]
 	{
 		FShowcaseFile From(File);
 		FShowcaseModel Model;
@@ -632,27 +634,83 @@ FZoomiesBuildingPtr AShowcaseArea::GetBuilding(uint64 Key)
 		if (bGood)
 		{
 			// The laser asks what each triangle is made for, so a slot is a material and a part together.
-			TMap<uint32, uint16> Slots;
-			for (int32 T = 0; T < Model.TriangleSlots.Num(); T++)
+			TMap<FString, uint16> Slots;
+			const auto Skin = [&](const FShowcaseModel& Of)
 			{
-				const uint32 Both = uint32(Model.TriangleSlots[T]) << 8 | Model.Parts[T];
-				uint16* Slot = Slots.Find(Both);
-				if (!Slot)
+				TMap<uint32, uint16> Here;
+				for (int32 T = 0; T < Of.TriangleSlots.Num(); T++)
 				{
-					FZoomiesSkinSlot& New = Building->Slots.AddDefaulted_GetRef();
-					New.Skin = EZoomiesSkin(FMath::Min<uint8>(Model.Parts[T], 4));
-					New.Material = Wear.FindRef(Model.Slots[Model.TriangleSlots[T]]);
-					New.Thickness = New.Skin == EZoomiesSkin::Glass ? 0.6f : New.Skin == EZoomiesSkin::Detail ? 4.0f : 18.0f;
-					Slot = &Slots.Add(Both, uint16(Building->Slots.Num() - 1));
+					const uint32 Both = uint32(Of.TriangleSlots[T]) << 8 | Of.Parts[T];
+					uint16* Slot = Here.Find(Both);
+					if (!Slot)
+					{
+						const FString& Name = Of.Slots[Of.TriangleSlots[T]];
+						uint16& Given = Slots.FindOrAdd(FString::Printf(TEXT("%s %d"), *Name, Of.Parts[T]), MAX_uint16);
+						if (Given == MAX_uint16)
+						{
+							FZoomiesSkinSlot& New = Building->Slots.AddDefaulted_GetRef();
+							New.Skin = EZoomiesSkin(FMath::Min<uint8>(Of.Parts[T], 4));
+							New.Material = Wear.FindRef(Name);
+							New.Thickness = New.Skin == EZoomiesSkin::Glass ? 0.6f : New.Skin == EZoomiesSkin::Detail ? 4.0f : 18.0f;
+							Given = uint16(Building->Slots.Num() - 1);
+						}
+						Slot = &Here.Add(Both, Given);
+					}
+					Building->TriangleSlots.Add(*Slot);
 				}
-				Building->TriangleSlots.Add(*Slot);
-			}
+			};
 			const FShowcaseLayout::FHouse& House = Layout->Houses[Index];
+			Skin(Model);
 			Building->Positions = MoveTemp(Model.Positions);
 			Building->Normals = MoveTemp(Model.Normals);
 			Building->UVs = MoveTemp(Model.UVs);
 			Building->Colors = MoveTemp(Model.Colors);
 			Building->Indices = MoveTemp(Model.Indices);
+			// Its windows and doors, in its colours: out here no copy brings them along any more.
+			static const TMap<FString, FShowcaseModel> Kit = [&Set]
+			{
+				TMap<FString, FShowcaseModel> Read;
+				FShowcaseFile All(Set);
+				TArray<uint8> Bytes;
+				for (int32 I = 0; I < All.Num(); I++) if (FShowcaseModel One; All.Read(I, Bytes) && One.Load(Bytes)) Read.Add(One.Name, MoveTemp(One));
+				return Read;
+			}();
+			const FTransform3f Stands(FRotator3f(0.0f, House.Yaw, 0.0f), House.At);
+			for (const FIntPoint& At : House.Kit)
+			{
+				const FShowcaseLayout::FGroup& Group = Layout->Groups[At.X];
+				const FShowcaseModel* const One = Kit.Find(Group.Model);
+				if (!One) continue;
+				const FTransform3f To = Group.Copies[At.Y].GetRelativeTransform(Stands);
+				const float* const Own = &Group.Data[At.Y * Group.Numbers];
+				TArray<uint16> Wears;
+				Wears.SetNumZeroed(One->Positions.Num());
+				for (int32 I = 0; I < One->Indices.Num(); I++) Wears[One->Indices[I]] = One->TriangleSlots[I / 3];
+				const uint32 First = Building->Positions.Num();
+				Skin(*One);
+				for (const uint32 Corner : One->Indices) Building->Indices.Add(First + Corner);
+				Building->UVs.Append(One->UVs);
+				for (int32 I = 0; I < One->Positions.Num(); I++)
+				{
+					Building->Positions.Add(To.TransformPosition(One->Positions[I]));
+					Building->Normals.Add(To.TransformVectorNoScale(One->Normals[I]));
+					FColor C = One->Colors[I];
+					const FString& Slot = One->Slots[Wears[I]];
+					if (const float* const Paint = Slot == TEXT("trim") ? Own : Slot == TEXT("paint") ? Own + 3 : nullptr)
+					{
+						C.R = uint8(C.R * FMath::Clamp(Paint[0], 0.0f, 1.0f));
+						C.G = uint8(C.G * FMath::Clamp(Paint[1], 0.0f, 1.0f));
+						C.B = uint8(C.B * FMath::Clamp(Paint[2], 0.0f, 1.0f));
+					}
+					else if (Slot == TEXT("glass")) // as GLASS in ZoomiesShowcase_setup.py works it out
+					{
+						const float Blind = C.G < 32 ? Own[7] : C.G < 96 ? Own[7] * 2.0f : C.G < 160 ? Own[7] * 2.0f - 1.0f : 0.0f;
+						C.R = uint8(FMath::Clamp(Own[6], 0.0f, 1.0f) * 255.0f);
+						C.G = uint8(FMath::Clamp(Blind, 0.0f, 1.0f) * 255.0f);
+					}
+					Building->Colors.Add(C);
+				}
+			}
 			if (!House.Outline.IsEmpty()) Building->Footprint.Add(House.Outline);
 			Building->BaseHeight = House.Base;
 			Building->EaveHeight = House.Eave;
@@ -673,6 +731,7 @@ void AShowcaseArea::SetTargetHidden(uint64 Key, bool bHide)
 		if (UStaticMeshComponent* const Part = HouseParts[*House].Get())
 		{
 			Part->SetVisibility(!bHide);
+			for (const FIntPoint& One : Layout->Houses[*House].Kit) Sink(One.X, One.Y, bHide);
 			if (!bHide && Turning.Contains(HouseParts[*House])) return; // gets its turn
 			Part->SetCollisionEnabled(bHide || !bClose ? ECollisionEnabled::NoCollision : ECollisionEnabled::QueryAndPhysics);
 		}
@@ -680,8 +739,14 @@ void AShowcaseArea::SetTargetHidden(uint64 Key, bool bHide)
 	}
 	int32 Group, Copy;
 	if (!FromKey(Key, Group, Copy)) return;
+	Sink(Group, Copy, bHide);
+}
+
+void AShowcaseArea::Sink(int32 Group, int32 Copy, bool bDown)
+{
+	if (!Copies[Group].IsValid()) return;
 	FTransform At(Layout->Groups[Group].Copies[Copy]);
 	// Out of sight below the ground. Taking it away would give the others new numbers.
-	if (bHide) At.AddToTranslation(FVector(0.0, 0.0, -20000.0));
+	if (bDown) At.AddToTranslation(FVector(0.0, 0.0, -20000.0));
 	Copies[Group]->UpdateInstanceTransform(Copy, At, false, true, true);
 }

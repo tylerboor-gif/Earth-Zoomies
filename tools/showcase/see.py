@@ -41,8 +41,8 @@ L=open(DIR+'/layout.bin','rb').read(); o=4+48+64
 for _ in range(4): nc,=struct.unpack_from('<I',L,o); o+=4+24*nc
 ng,=struct.unpack_from('<I',L,o); o+=4; need={}
 for _ in range(ng):
-    nm,o=cstr(L,o); kind,k,reach,n=struct.unpack_from('<BBfI',L,o); o+=10; R=np.frombuffer(L,'<f4',n*7,o).reshape(n,7); o+=28*n+4*k*n; d=np.hypot(R[:,0]/100-Q0[0],-R[:,1]/100-Q0[1]); r=dict([(0,REACH+45),(1,REACH+25),(5,REACH+45)]).get(kind,REACH if kind!=2 or R[:,6].size==0 else REACH); i=d<r
-    if i.any(): need[nm]=R[i]
+    nm,o=cstr(L,o); kind,k,reach,n=struct.unpack_from('<BBfI',L,o); o+=10; R=np.frombuffer(L,'<f4',n*7,o).reshape(n,7); D=np.frombuffer(L,'<f4',n*k,o+28*n).reshape(n,k); o+=28*n+4*k*n; d=np.hypot(R[:,0]/100-Q0[0],-R[:,1]/100-Q0[1]); r=dict([(0,REACH+45),(1,REACH+25),(5,REACH+45)]).get(kind,REACH if kind!=2 or R[:,6].size==0 else REACH); i=d<r
+    if i.any(): need[nm]=R[i] if kind!=7 else np.c_[R[i],D[i]]
 nh,=struct.unpack_from('<I',L,o); o+=4
 for _ in range(nh): o+=8+28; _n,o=cstr(L,o); k,=struct.unpack_from('<I',L,o); o+=4+8*k
 side,cell=struct.unpack_from('<if',L,o); o+=8; GR=np.frombuffer(L,np.uint8,side*side,o).reshape(side,side); o+=side*side; HZ=np.frombuffer(L,'<i2',side*side,o).reshape(side,side)/100
@@ -50,14 +50,22 @@ def ground(x,y): c=int((x+side*cell/200)/(cell/100)); r=int((side*cell/200-y)/(c
 S=V.reset((205,42),(int(WIDE),int(WIDE*9/16)),int(SPP)); S.render.threads=2; S.cycles.max_bounces=4; S.view_settings.look='AgX - Medium High Contrast'; col=S.collection; n=0; rng=np.random.default_rng(1)
 def put(me,x,y,z,yaw=0,pitch=0,sx=1,sz=1): 
     ob=bpy.data.objects.new(me.name,me); ob.matrix_world=Matrix.Translation((x,y,z))@Euler((0,math.radians(-pitch),math.radians(-yaw)),'XYZ').to_matrix().to_4x4()@Matrix.Diagonal((sx,sx,sz,1)); col.objects.link(ob)
-for f in ('../Shared/Small','../Shared/Trees','Ground','Homes'):
+import os; BARE=bool(os.environ.get('BARE'))      # only ground and houses, much faster
+for f in ('../Shared/Small','../Shared/Kit','../Shared/Trees','Ground','Homes'):
+    if not os.path.exists(f'{DIR}/{f}.zsm') or (BARE and f.endswith(('Small','Trees'))): continue
     for m in Models(f'{DIR}/{f}.zsm'):
         nm=m['name']
-        if nm in need:
+        if nm in need and need[nm].shape[1]>7:       # from the shared set: in the colours of its house
+            a=load(m); new={}; slot=np.zeros(len(a[2]),int); slot[a[6].ravel()]=np.repeat(a[7],3); t_=np.array([q=='trim' for q in a[1]])[slot]; p_=np.array([q=='paint' for q in a[1]])[slot]
+            for r in need[nm]:
+                w=tuple(np.round(r[7:13],3))
+                if w not in new: c=a[5].copy(); c[t_,:3]*=w[:3]; c[p_,:3]*=w[3:]; new[w]=mesh(*a[:5],c,*a[6:])
+                put(new[w],r[0]/100,-r[1]/100,r[2]/100,*r[3:7]); n+=1
+        elif nm in need:
             me=mesh(*load(m))
             for r in need[nm]: put(me,r[0]/100,-r[1]/100,r[2]/100,*r[3:]); n+=1
         elif nm in('Lawn','Rough'): made[nm]=mesh(*load(m))
-near=26; c0=int((E[0]+side*cell/200)/(cell/100)); r0=int((side*cell/200-E[1])/(cell/100)); k=0 if ABS else int(near/(cell/100)); g=0
+near=26; c0=int((E[0]+side*cell/200)/(cell/100)); r0=int((side*cell/200-E[1])/(cell/100)); k=0 if ABS or BARE else int(near/(cell/100)); g=0
 for r in range(max(r0-k,0),min(r0+k,side)):
     for c in range(max(c0-k,0),min(c0+k,side)):
         v=GR[r,c]

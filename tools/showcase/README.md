@@ -45,10 +45,10 @@ Large streets and open country:
 
 `hints.py` reads the plan from above for each house: a drive that ends at a wall means a garage door there, a patio the door to the garden.
 
-**To look at it:** `see.py` draws the finished files with Blender in half a minute; `versus.py` puts a real slanted photo above our scene from the same camera.
+**To look at it:** `see.py` draws the finished files with Blender in half a minute (`BARE=1`: only ground and houses; the boards of siding are drawn by the game's material and are missing there); `versus.py` puts a real slanted photo above our scene from the same camera.
 
 **To check it:** `holes.py <Homes.zsm>` looks at finished houses from all sides and counts looks that meet the back of a surface, so a missing underside or a slit between two walls shows up in a minute (0.001 is good, it was 0.002 to 0.01 before 2027-01-02); with a house and a camera it draws one in two seconds, backs in red. `seams.py <Content/Place> <map.jpg>` lays all finished pieces side by side, compares heights, surfaces and colours along every shared edge (neighbours agree to 1 cm) and draws one map. `lookout.py` and `border.py` print camera lines for the robot player: clear of trees and walls on a lawn or a street, or along the streets that cross an edge.
 
-The builders: `rules.py` (what a house of this size and time has), `build_house.py` and `facade.py` (walls, windows, doors, roofs, gutters), `trees.py` (trees that grow), `props.py` (fences, mailboxes, lamps), `cars.py` (the game's own cars), `grass.py`. `preview.py` draws a model with Blender, `v_*.py` draw results on the photo.
+The builders: `rules.py` (what a house of this size and time has), `kit.py` (the shared set: 46 windows, doors, garage doors, shutters, lamps, posts, railings, each modelled once), `build_house.py` and `facade.py` (the shell of a house and which piece of the set goes where in which colours; roofs, gutters), `trees.py` (trees that grow), `props.py` (fences, mailboxes, lamps), `cars.py` (the game's own cars), `grass.py`. `preview.py` draws a model with Blender, `v_*.py` draw results on the photo.
 
 **Slanted photos.** Kentucky also has them, most states don't. `synth.py` and `net.py` learn to find windows and doors in them. They serve as the truth to check the rules against; the rules alone make the neighbourhood that is shipped.
