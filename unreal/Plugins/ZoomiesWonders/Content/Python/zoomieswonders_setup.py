@@ -17,7 +17,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import wonder_places  # noqa: E402
 
-BUILD = 2                                                                       # raise it, and every wonder is made again
+BUILD = 3                                                                       # raise it, and every wonder is made again
 ROOT = "/ZoomiesWonders"
 ART = HERE.parents[1] / "Art"
 WONDERS = ("giza", "pharos", "olympia", "mausoleum", "babylon", "rhodes", "artemis")
@@ -106,7 +106,7 @@ struct Cloth
     float Cloud(float2 P) { return Noise(P) * 0.5f + Noise(P * 2.03f + 7.1f) * 0.27f + Noise(P * 4.1f + 3.7f) * 0.15f + Noise(P * 8.3f) * 0.08f; }
 } N;
 """
-# Corner: the colour painted on the shape. The importer keeps it linear (GLTFMeshFactory.cpp), so CornerGamma is 1.
+# Corner: the colour painted on the shape. ZoomiesWonderMaker keeps the file's numbers, so CornerGamma is 1.
 # Second: openness to the light, and the share of verdigris on bronze.
 SURFACE = NOISE + """
 float3 Painted = lerp(float3(1.0f, 1.0f, 1.0f), pow(max(Corner, 0.0001f), CornerGamma), HasCorner);
@@ -309,7 +309,7 @@ def make_masters():
     g = Graph("M_WonderFlame", two_sided=True, blend_mode=unreal.BlendMode.BLEND_ADDITIVE, shading_model=unreal.MaterialShadingModel.MSM_UNLIT)
     g.shine(g.custom(FLAME, {"UV": g.node(unreal.MaterialExpressionTextureCoordinate), "Time": g.node(unreal.MaterialExpressionTime), "Glow": g.number("Glow", 6.0)}))
     made["flame"] = g.done()
-    made["fire"] = bring_meshes(HERE.parent / "Plain" / "flame.gltf", f"{ROOT}/Materials/Flame").get("SM_Flame")
+    made["fire"] = make_shapes(HERE.parent / "Plain" / "flame.gltf", f"{ROOT}/Materials/Flame", [("SM_Flame", made["flame"], dict(solid=False, clear=True))])["SM_Flame"]
     if not made["fire"]:
         raise RuntimeError("the flame's shape did not import")
     make_gates(made["solid"], plain)
@@ -405,48 +405,28 @@ def dress(wonder, book, masters):
 
 # --- Shapes ----------------------------------------------------------------------
 
-def bring_meshes(source, folder):
-    """All shapes of a glTF file as static meshes, by name, without its materials."""
-    pipeline = unreal.InterchangeGenericAssetsPipeline()
-    tell(pipeline, use_source_name_for_asset=False, asset_type_sub_folders=False, scene_name_sub_folder=False)
-    tell(pipeline.get_editor_property("mesh_pipeline"), import_static_meshes=True, import_skeletal_meshes=False, build_nanite=True, generate_lightmap_u_vs=False, collision=False)
-    tell(pipeline.get_editor_property("common_meshes_properties"), recompute_normals=False, recompute_tangents=True, use_mikk_t_space=True, use_full_precision_u_vs=True, vertex_color_import_option=unreal.InterchangeVertexColorImportOption.IVCIO_REPLACE)
-    looks = pipeline.get_editor_property("material_pipeline")
-    tell(looks, import_materials=False)
-    tell(looks.get_editor_property("texture_pipeline"), import_textures=False)
-    stack = unreal.InterchangePipelineStackOverride()
-    if hasattr(stack, "add_pipeline"):
-        stack.add_pipeline(pipeline)
-    else:
-        stack.set_editor_property("override_pipelines", [pipeline])
-    bring(source, folder, "", stack)
-
-    found = {}
-    for path in library.list_assets(folder, recursive=True):
-        asset = unreal.load_asset(path)
-        if isinstance(asset, unreal.StaticMesh):
-            found[asset.get_name()] = asset
-    return found
+def make_shapes(source, folder, shapes):
+    """Makes these shapes of a glTF file, each (name, material, what it is for), all at once on every core. Returns them by name."""
+    wanted = []
+    for name, look, what in shapes:
+        one = unreal.ZoomiesWonderShape()
+        for key, value in dict(name=name, look=look, **what).items():
+            one.set_editor_property(key, value)
+        wanted.append(one)
+    trouble = unreal.ZoomiesWonderMaker.make_shapes(str(source), folder, wanted)
+    if trouble:
+        raise RuntimeError(trouble)
+    return {name: unreal.load_asset(f"{folder}/{name}") for name, _, _ in shapes}
 
 
 def bring_shapes(wonder, book, materials):
-    found = bring_meshes(ART / wonder / f"{wonder}-shapes.gltf", f"{ROOT}/{wonder.title()}/Shapes")
-    missing = [p["name"] for p in book["parts"] if p["name"] not in found]
-    if missing:
-        raise RuntimeError(f"{wonder}: {len(missing)} of {len(book['parts'])} shapes did not import, such as {missing[:3]}")
+    shapes = []
     for part in book["parts"]:
-        mesh, look = found[part["name"]], book["materials"][part["material"]]
-        mesh.set_material(0, materials[part["material"], part["tinted"]])
-        # Any change here builds the shape again, so only where the importer's choice doesn't fit.
-        clear = look["mode"] == "BLEND"                                         # Nanite can't draw what one sees through
-        if clear or look["leaf"]:
-            nanite = mesh.get_editor_property("nanite_settings")
-            tell(nanite, **({"enabled": False} if clear else {"shape_preservation": unreal.NaniteShapePreservation.PRESERVE_AREA}))
-            mesh.set_editor_property("nanite_settings", nanite)
-        if not look["leaf"] and not unreal.ZoomiesWonderBook.make_solid(mesh):
-            raise RuntimeError(f"{part['name']} could not be made solid")
-        library.save_loaded_asset(mesh)
-    return found
+        look = book["materials"][part["material"]]
+        largest = max((abs(size) for row in part["places"] for size in wonder_places.place(row)[2]), default=1.0)
+        what = dict(largest=largest, solid=not look["leaf"], leaf=bool(look["leaf"]), clear=look["mode"] == "BLEND", thin=look["sides"] == 2)
+        shapes.append((part["name"], materials[part["material"], part["tinted"]], what))
+    return make_shapes(ART / wonder / f"{wonder}-shapes.gltf", f"{ROOT}/{wonder.title()}/Shapes", shapes)
 
 
 # --- The book --------------------------------------------------------------------
