@@ -2,6 +2,8 @@
 
 #include "CoreMinimal.h"
 #include "Async/Future.h"
+#include "PSOPrecache.h"
+#include "RHI.h"
 #include "RHIResources.h"
 #include "UObject/StrongObjectPtr.h"
 
@@ -11,6 +13,7 @@ class FMaterialResource;
 class FQueuedThreadPool;
 class FVertexFactoryType;
 class UMaterialInterface;
+class UWorld;
 struct FPSOPrecacheData;
 
 /**
@@ -25,7 +28,7 @@ class FPacePipelines
 {
 public:
 	/** Nothing, after the game has stopped twice in the middle of this. */
-	static TUniquePtr<FPacePipelines> Create();
+	static TUniquePtr<FPacePipelines> Create(const UWorld& World);
 	~FPacePipelines();
 	FPacePipelines(const FPacePipelines&) = delete;
 	FPacePipelines& operator=(const FPacePipelines&) = delete;
@@ -34,6 +37,8 @@ public:
 	void AddOwn();
 	/** All materials of one of our plugins or of a folder in it, which load beside the game. bKeep: as long as the game runs, or until LetGo. */
 	void AddMaterials(const FString& Where, bool bKeep);
+	/** Everything that stands in this world already, the flyer above all, also if it isn't seen yet. Asks at once. */
+	void AddWorld(UWorld& World);
 	/** Forgets the materials that were not to be kept. Whoever draws with them has them by now. */
 	void LetGo();
 
@@ -61,16 +66,25 @@ public:
 	void Remember();
 
 private:
-	explicit FPacePipelines(bool bInSpare);
+	FPacePipelines(const UWorld& World, bool bInSpare);
 
 	struct FMaterial { TStrongObjectPtr<UMaterialInterface> Asset; bool bKeep = true; };
 
+	/** One kind of mesh a material is drawn on, and how the corners of such meshes may lie in memory. */
+	struct FDrawn { const FVertexFactoryType* Type; TArray<FVertexDeclarationElementList, TInlineAllocator<2>> Corners; };
+
 	void Ask(const UMaterialInterface& Material);
+	void Ask(const UMaterialInterface& Material, TConstArrayView<FDrawn> Ways, const FPSOPrecacheParams& Params);
 	/** How many of them nobody had asked for before. */
-	int32 Take(const TArray<FPSOPrecacheData>& Found);
+	int32 Take(const TArray<FPSOPrecacheData>& Found, TConstArrayView<FVertexDeclarationElementList> Corners);
+	bool Take(const FComputePipelineStateInitializer& What);
+	bool Take(const FGraphicsPipelineStateInitializer& What, bool bSoon);
 	void Make(TUniqueFunction<void()>&& How, bool bSoon);
 
 	TUniquePtr<FQueuedThreadPool> Threads;
+	FVertexDeclarationElementList Handmade, Ball;
+	/** The map comes with baked light. */
+	bool bBaked = false;
 	TArray<FMaterial> Materials;
 	/** Places in Materials. */
 	TArray<int32> Waiting;

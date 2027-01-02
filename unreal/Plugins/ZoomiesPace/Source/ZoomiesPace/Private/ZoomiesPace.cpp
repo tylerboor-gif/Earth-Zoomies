@@ -271,7 +271,7 @@ void UZoomiesPace::OnWorldBeginPlay(UWorld& World)
 	UE_LOG(LogZoomies, Log, TEXT("Settings: beginning with the look \"%s\"%s"), Look().Name, Inner->Judge().IsHeld() ? TEXT(", as the player wishes") : TEXT(""));
 
 	// Metal's recipes for shaders. Nothing is drawn without a graphics chip, as in some tests.
-	if (!FParse::Param(FCommandLine::Get(), TEXT("NoPipelines")) && !GUsingNullRHI) Inner->Ahead = FPacePipelines::Create();
+	if (!FParse::Param(FCommandLine::Get(), TEXT("NoPipelines")) && !GUsingNullRHI) Inner->Ahead = FPacePipelines::Create(*GetWorld());
 	// The log names each one that the picture had to wait for after all, and what it was for.
 	GEngine->Exec(&World, TEXT("log LogPSOHitching Verbose"));
 
@@ -654,7 +654,7 @@ void UZoomiesPace::WarmUp(double Seconds)
 	const bool bWaits = Stage && Stage->GetStage() == EZoomiesStage::Space, bHidden = bWaits && View && View->bDisableWorldRendering;
 	const auto Next = [&](EAhead Step) { Inner->Step = Step; Inner->Waited = 0; };
 	const auto AddTestArea = [&] { if (!Inner->bTestArea) Ahead->AddMaterials(TestArea, false); Inner->bTestArea = true; };
-	const auto AddRest = [&] { for (const TCHAR* const Where : Everywhere) Ahead->AddMaterials(Where, true); };
+	const auto AddRest = [&] { for (const TCHAR* const Where : Everywhere) Ahead->AddMaterials(Where, true); Ahead->AddWorld(*GetWorld()); };
 	if (Stage && !bWaits && Inner->Step != EAhead::Late && !Inner->bAsked[IsFinished()])
 	{
 		// He didn't wait. What is missing is made on the way, and the trip waits for it in space.
@@ -674,7 +674,7 @@ void UZoomiesPace::WarmUp(double Seconds)
 	{
 		if (Ahead->GetLeft() > 0) return false;
 		if (ShadersLeft() > 0 && Inner->Waited < Patience) { Inner->bAgain = true; return false; }
-		if (Inner->bAgain) { Inner->bAgain = false; Ahead->CollectAgain(!IsFinished()); return false; }
+		if (Inner->bAgain) { Inner->bAgain = false; Ahead->CollectAgain(!IsFinished()); Ahead->AddWorld(*GetWorld()); return false; }
 		Inner->bAsked[IsFinished()] = true;
 		return true;
 	};
@@ -683,6 +683,7 @@ void UZoomiesPace::WarmUp(double Seconds)
 		Inner->bFinished = false;
 		Show(true);
 		Ahead->CollectAgain(true);
+		Ahead->AddWorld(*GetWorld());
 		Next(EAhead::Earth);
 	};
 
