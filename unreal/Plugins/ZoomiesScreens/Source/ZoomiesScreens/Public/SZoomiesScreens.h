@@ -10,7 +10,7 @@ class SEditableTextBox;
 class SScrollBox;
 
 /** The pages. Welcome, Pause and Places are the ones the game opens; the others open from them. */
-enum class EZoomiesPage : uint8 { Welcome, Pause, Places, Settings, Controls, Google, Credits };
+enum class EZoomiesPage : uint8 { Welcome, Pause, Places, Settings, Controls, Google, Credits, Quest };
 
 /** The welcome screen and the menus. One widget, which changes pages by itself and asks the host for everything else. */
 class ZOOMIESSCREENS_API SZoomiesScreens : public SCompoundWidget
@@ -53,6 +53,7 @@ private:
 	TSharedRef<SWidget> MakeControls();
 	TSharedRef<SWidget> MakeGoogle();
 	TSharedRef<SWidget> MakeCredits();
+	TSharedRef<SWidget> MakeQuest();
 
 	TSharedRef<SWidget> Sheet(const FText& Title, float Width, TSharedRef<SWidget> Body, TSharedPtr<SWidget> Foot = nullptr);
 	TSharedRef<SWidget> PlaceBar(float Height);

@@ -6,6 +6,7 @@
 #include "Components/SphereComponent.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/World.h"
+#include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
@@ -240,7 +241,7 @@ void AZoomiesQuestLock::Build(const zquest::Quest& Quest)
 	Wall->SetMobility(EComponentMobility::Movable);
 	Wall->SetupAttachment(Prize);
 	Wall->SetSphereRadius(static_cast<float>(PrizeWall * 100));
-	Wall->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	Wall->SetCollisionEnabled(ECollisionEnabled::NoCollision); // see Tick
 	Wall->SetCollisionObjectType(ECC_WorldDynamic);
 	Wall->SetCollisionResponseToAllChannels(ECR_Ignore);
 	Wall->SetCollisionResponseToChannel(ECC_Pawn, ECR_Block);
@@ -296,7 +297,10 @@ void AZoomiesQuestLock::Tick(float Seconds)
 		Hoop.Part.Shine(static_cast<float>(0.12 + 3 * (1 - Hoop.Shut)));
 	}
 	const bool bOpen = Lit >= Hoops.Num();
-	const ECollisionEnabled::Type Solid = bOpen ? ECollisionEnabled::NoCollision : ECollisionEnabled::QueryOnly;
+	// Whoever takes up the quest in the middle of the lock must not be shut in.
+	const APawn* Him = Player ? Player->GetPawn() : nullptr;
+	bOutside |= Him && FVector::Dist(Him->GetActorLocation(), Prize->GetComponentLocation()) > (PrizeWall + 2) * 100;
+	const ECollisionEnabled::Type Solid = bOpen || !bOutside ? ECollisionEnabled::NoCollision : ECollisionEnabled::QueryOnly;
 	if (Wall->GetCollisionEnabled() != Solid) Wall->SetCollisionEnabled(Solid);
 
 	if (Prize->GetVisibleFlag() == bTaken) Prize->SetVisibility(!bTaken, true);

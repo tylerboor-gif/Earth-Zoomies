@@ -7,6 +7,8 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "QuestSave.h"
 #include "QuestThings.h"
 #include "QuestTrail.h"
@@ -15,8 +17,11 @@
 #include "ZoomiesCoreLog.h"
 #include "ZoomiesEarth.h"
 #include "ZoomiesFlightComponent.h"
+#include "ZoomiesInput.h"
 #include "ZoomiesLaserComponent.h"
 #include "ZoomiesPortals.h"
+#include "ZoomiesSettings.h"
+#include "ZoomiesStage.h"
 
 #define LOCTEXT_NAMESPACE "ZoomiesQuest"
 
@@ -25,13 +30,25 @@ namespace
 	const FString Slot(TEXT("EarthZoomiesQuests"));
 	constexpr double Unknown = 1e9;
 	constexpr double OverRing = 3000;      // metres above a ring from which to look for the ground
-	constexpr double ComesOut = 3500;      // metres north of the wonder at which the throw ends
-	constexpr double ThrowSpeed = 140;     // m/s
 	constexpr double TailFrom = 60;        // m/s; slower than this he leaves no fire behind him
 	constexpr double TailFull = 260;
 	constexpr float BeamReach = 300000;    // cm
 
-	FText Text(const char* Words) { return FText::FromString(FString(ANSI_TO_TCHAR(Words))); }
+	/** The name of this plugin's control in the table of UZoomiesInput. */
+	const FName QuestAction(TEXT("Quest"));
+
+	FText Plain(const char* Words) { return FText::FromString(FString(ANSI_TO_TCHAR(Words))); }
+	FName IdOf(const zquest::Quest& Quest) { return FName(ANSI_TO_TCHAR(Quest.id)); }
+	const zquest::Quest& QuestAt(int32 Index) { return zquest::allQuests()[Index]; }
+
+	/** For the log, which is how we learn what happened on somebody's computer. */
+	const TCHAR* NameOf(zquest::What What)
+	{
+		static const TCHAR* const Names[] = { TEXT("called"), TEXT("rings laid"), TEXT("ring"), TEXT("left in peace"), TEXT("last ring"), TEXT("in the wonder"), TEXT("sign lit"), TEXT("wrong sign"),
+			TEXT("signs out"), TEXT("still locked"), TEXT("unlocked"), TEXT("prize taken"), TEXT("bolt"), TEXT("escaped"), TEXT("finished") };
+		static_assert(UE_ARRAY_COUNT(Names) == static_cast<int32>(zquest::What::Finished) + 1);
+		return Names[static_cast<int32>(What)];
+	}
 
 	/** What the rules ask about the Earth. */
 	struct FQuestWorld final : zquest::World
@@ -56,8 +73,9 @@ struct UZoomiesQuest::FMind
 	double Heat = 0;       // of his tail, 0 to 1
 	double Kick = 0;       // seconds left of the fire after a thunder start
 	double GiftShown = 0;
-	bool bCalled = false;  // the player has heard of this quest
-	bool bGifted = false;  // the prize's change to the flight is in place
+	int32 Index = INDEX_NONE; // the quest in Play
+	bool bGifted = false;     // the prizes' changes to the flight are in place
+	bool bFire = false;       // he leaves fire behind him
 	bool bChosen = false;
 };
 
@@ -70,7 +88,7 @@ UZoomiesQuest* UZoomiesQuest::Get(const UObject* WorldContext)
 bool UZoomiesQuest::ShouldCreateSubsystem(UObject* Outer) const
 {
 	const UWorld* World = Cast<UWorld>(Outer);
-	return Super::ShouldCreateSubsystem(Outer) && World && World->IsGameWorld();
+	return Super::ShouldCreateSubsystem(Outer) && World && World->IsGameWorld() && !FParse::Param(FCommandLine::Get(), TEXT("NoQuest"));
 }
 
 TStatId UZoomiesQuest::GetStatId() const { RETURN_QUICK_DECLARE_CYCLE_STAT(UZoomiesQuest, STATGROUP_Tickables); }
@@ -124,66 +142,195 @@ bool UZoomiesQuest::IsInstalled(const char* Wonder) const
 	return false;
 }
 
+int32 UZoomiesQuest::Subject() const
+{
+	if (!Mind || !Saved) return INDEX_NONE;
+	if (Mind->Play) return Mind->Index;
+	int32 Last = INDEX_NONE;
+	const int32 Count = static_cast<int32>(zquest::allQuests().size());
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		if (!IsInstalled(QuestAt(Index).wonder)) continue;
+		if (!Saved->Won.Contains(IdOf(QuestAt(Index)))) return Index;
+		Last = Index;
+	}
+	return Last;
+}
+
 /** The first one in the list that he hasn't won and whose wonder is on this computer. */
 void UZoomiesQuest::ChooseQuest()
 {
 	Mind->bChosen = true;
-	Mind->bCalled = false;
-	if (!Saved->bOn) return;
-	for (const zquest::Quest& Quest : zquest::allQuests())
-	{
-		if (Saved->Won.Contains(FName(ANSI_TO_TCHAR(Quest.id))) || !IsInstalled(Quest.wonder)) continue;
-		Mind->Play = MakeUnique<zquest::Play>(Quest, Mind->World, FPlatformTime::Cycles());
-		UE_LOG(LogZoomies, Log, TEXT("Quest: %s is waiting"), ANSI_TO_TCHAR(Quest.id));
-		return;
-	}
-	UE_LOG(LogZoomies, Log, TEXT("Quest: none to play. Won so far: %d"), Saved->Won.Num());
+	const int32 Next = Subject();
+	if (Next != INDEX_NONE && !Saved->Won.Contains(IdOf(QuestAt(Next)))) Begin(Next);
+	else UE_LOG(LogZoomies, Log, TEXT("Quest: none to play. Won so far: %d"), Saved->Won.Num());
+}
+
+/** From where he left it on an evening before. */
+void UZoomiesQuest::Begin(int32 Index)
+{
+	const zquest::Quest& Quest = QuestAt(Index);
+	const FName Id = IdOf(Quest);
+	zquest::Before Before;
+	Before.heard = Saved->Heard.Contains(Id);
+	Before.lit = Saved->Lit.FindRef(Id);
+	Mind->Index = Index;
+	Mind->Play = MakeUnique<zquest::Play>(Quest, Mind->World, FPlatformTime::Cycles(), Before);
+	UE_LOG(LogZoomies, Log, TEXT("Quest: %s is %s, %d signs lit"), *Id.ToString(), Saved->bOn ? TEXT("waiting") : TEXT("put away"), Before.lit);
 }
 
 void UZoomiesQuest::Drop()
 {
 	Mind->Play.Reset();
+	Mind->Index = INDEX_NONE;
 	if (Rings) Rings->Destroy();
 	if (Lock) Lock->Destroy();
 	Rings = nullptr;
 	Lock = nullptr;
 }
 
-FText UZoomiesQuest::GetButton() const
+EZoomiesQuestState UZoomiesQuest::GetState() const
 {
-	if (!Mind || !Saved) return LOCTEXT("ButtonOff", "Quest: off");
-	if (Mind->Play || !Mind->bChosen) return Saved->bOn ? LOCTEXT("ButtonOn", "Quest: on") : LOCTEXT("ButtonOff", "Quest: off");
-	bool bAny = false;
-	for (const zquest::Quest& Quest : zquest::allQuests()) bAny |= IsInstalled(Quest.wonder);
-	if (!bAny) return LOCTEXT("ButtonNeeds", "Quest: needs a wonder");
-	return Saved->bOn ? LOCTEXT("ButtonAgain", "Quest: play again") : LOCTEXT("ButtonOff", "Quest: off");
+	const int32 Index = Subject();
+	if (Index == INDEX_NONE) return EZoomiesQuestState::Missing;
+	if (!Mind->Play && Saved->Won.Contains(IdOf(QuestAt(Index)))) return EZoomiesQuestState::Won;
+	if (!Saved->bOn) return EZoomiesQuestState::Away;
+	return Mind->Play && Mind->Play->stage() != zquest::Stage::Rest ? EZoomiesQuestState::Playing : EZoomiesQuestState::Waiting;
 }
 
-FText UZoomiesQuest::PressButton()
+FText UZoomiesQuest::GetTitle() const
 {
-	if (!Mind || !Saved) return FText::GetEmpty();
-	const zquest::Quest* Installed = nullptr;
-	for (const zquest::Quest& Quest : zquest::allQuests()) if (!Installed && IsInstalled(Quest.wonder)) Installed = &Quest;
-	if (!Installed)
+	return Plain(QuestAt(FMath::Max(0, Subject())).title);
+}
+
+FText UZoomiesQuest::GetLine() const
+{
+	const zquest::Quest& Quest = QuestAt(FMath::Max(0, Subject()));
+	const int32 Burning = Saved ? Saved->Lit.FindRef(IdOf(Quest)) : 0;
+	switch (GetState())
 	{
-		const zquest::Quest& First = zquest::allQuests().front();
-		return FText::Format(LOCTEXT("Needs", "\"{0}\" plays in {1}. Leave the download Wonder-{2} in your Downloads folder and open the game again."),
-			Text(First.title), Text(First.place), Text(First.wonder));
+	case EZoomiesQuestState::Missing: return FText::Format(LOCTEXT("LineMissing", "This quest plays in {0} of {1}, and they aren't on this computer yet."), Plain(Quest.place), Plain(Quest.wonder));
+	case EZoomiesQuestState::Won: return FText::Format(LOCTEXT("LineWon", "Done. \"{0}\" is yours for good."), GetGiftTitle());
+	case EZoomiesQuestState::Playing: return Plain(Mind->Play->task().c_str());
+	default: return Burning > 0 ? FText::Format(LOCTEXT("LineHalf", "Waiting in {0}. The signs you lit, {1} of {2}, still burn."), Plain(Quest.place), Burning, static_cast<int32>(Quest.signs.size()))
+		: LOCTEXT("LineWaiting", "Hermes, god of thieves, has a job for you. Gold rings in the sky lead there.");
 	}
-	if (Mind->Play)
+}
+
+FText UZoomiesQuest::GetNote() const
+{
+	return Mind && Mind->Play && Saved->bOn ? Plain(Mind->Play->note()) : FText::GetEmpty();
+}
+
+bool UZoomiesQuest::HasBegun() const
+{
+	const int32 Index = Subject();
+	if (Index == INDEX_NONE) return false;
+	const FName Id = IdOf(QuestAt(Index));
+	return Saved->Won.Contains(Id) || Saved->Lit.FindRef(Id) > 0 || (Mind->Play && Mind->Play->stage() != zquest::Stage::Rest);
+}
+
+void UZoomiesQuest::Toggle()
+{
+	switch (GetState())
 	{
-		Saved->bOn = false;
-		Drop();
-		Keep();
-		return FText::GetEmpty();
+	case EZoomiesQuestState::Missing: Tell(GetLine(), 6); break;
+	case EZoomiesQuestState::Won: Tell(FText::Format(LOCTEXT("IsWon", "\"{0}\" is done. Esc, then Quest, plays it again"), GetTitle())); break;
+	case EZoomiesQuestState::Playing:
+		PutAway();
+		Tell(Words("Quest put away. {quest} takes it up again"));
+		break;
+	default:
+		TakeUp();
+		break;
 	}
-	// Off, or all of them won. What he has won stays his.
+}
+
+void UZoomiesQuest::PutAway()
+{
+	if (!Mind || !Saved) return;
+	// He has the prize already. Only the lightning would be left to come back to.
+	if (Mind->Play && Mind->Play->stage() >= zquest::Stage::Escape) { Mind->Play.Reset(); return; }
+	Saved->bOn = false;
+	Keep();
+	UE_LOG(LogZoomies, Log, TEXT("Quest: put away"));
+}
+
+void UZoomiesQuest::TakeUp()
+{
+	if (!Mind || !Saved || GetState() == EZoomiesQuestState::Missing) return;
+	if (GetState() == EZoomiesQuestState::Won) { StartOver(); return; }
 	Saved->bOn = true;
 	Keep();
-	ChooseQuest();
-	if (!Mind->Play) Mind->Play = MakeUnique<zquest::Play>(*Installed, Mind->World, FPlatformTime::Cycles());
-	Mind->Play->hurry();
-	return FText::Format(LOCTEXT("Begins", "\"{0}\" begins once you fly."), Text(Mind->Play->facts().title));
+	if (!Mind->Play) ChooseQuest();
+	if (Mind->Play) Mind->Play->wake();
+	UE_LOG(LogZoomies, Log, TEXT("Quest: taken up"));
+}
+
+void UZoomiesQuest::StartOver()
+{
+	const int32 Index = Subject();
+	if (Index == INDEX_NONE) return;
+	const FName Id = IdOf(QuestAt(Index));
+	Saved->bOn = true;
+	Saved->Lit.Remove(Id);
+	Saved->Heard.Remove(Id);
+	Keep();
+	Drop();
+	Mind->bChosen = true;
+	Begin(Index);
+	Mind->Play->wake();
+}
+
+bool UZoomiesQuest::HasGift() const
+{
+	const int32 Index = Subject();
+	return Index != INDEX_NONE && Saved->Won.Contains(IdOf(QuestAt(Index)));
+}
+
+bool UZoomiesQuest::IsGiftOn() const
+{
+	return HasGift() && !Saved->Unused.Contains(IdOf(QuestAt(Subject())));
+}
+
+void UZoomiesQuest::SetGiftOn(bool bOn)
+{
+	if (!HasGift()) return;
+	const FName Id = IdOf(QuestAt(Subject()));
+	if (bOn) Saved->Unused.Remove(Id);
+	else Saved->Unused.AddUnique(Id);
+	Keep();
+	Mind->bGifted = false; // the next frame does it
+}
+
+FText UZoomiesQuest::GetGiftTitle() const { return Plain(QuestAt(FMath::Max(0, Subject())).giftTitle); }
+FText UZoomiesQuest::GetGiftLine() const { return Words(QuestAt(FMath::Max(0, Subject())).gift); }
+
+/** With the player's own keys in it. */
+FText UZoomiesQuest::Words(const char* Line) const
+{
+	FString Said(ANSI_TO_TCHAR(Line));
+	const UZoomiesInput* Input = UZoomiesInput::Get(this);
+	const TTuple<const TCHAR*, FName, FText> Keys[] =
+	{
+		{ TEXT("{laser}"), ZoomiesActions::Laser, LOCTEXT("NoLaserKey", "pick a key under Esc, Controls") },
+		{ TEXT("{boost}"), ZoomiesActions::Boost, LOCTEXT("NoBoostKey", "your boost key") },
+		{ TEXT("{quest}"), QuestAction, LOCTEXT("NoQuestKey", "Esc, then Quest,") },
+	};
+	for (const auto& [Mark, Action, None] : Keys)
+	{
+		if (!Said.Contains(Mark)) continue;
+		FString Key = Input ? Input->GetKeyText(Action).ToString() : FString();
+		// Both Shifts do the same.
+		if (Key.EndsWith(TEXT("Shift"))) Key = TEXT("Shift");
+		Said.ReplaceInline(Mark, Key.IsEmpty() ? *None.ToString() : *Key);
+	}
+	return FText::FromString(Said);
+}
+
+void UZoomiesQuest::Tell(const FText& Line, float Seconds) const
+{
+	if (UZoomiesStage* Game = UZoomiesStage::Get(this)) Game->Say(Line, Seconds);
 }
 
 void UZoomiesQuest::Keep()
@@ -212,25 +359,32 @@ bool UZoomiesQuest::FindFlyer()
 	return Now != nullptr;
 }
 
-/** Everything he has ever won, for as long as he flies. */
+/** Everything he has ever won and wants to use, for as long as he flies. */
 void UZoomiesQuest::GiveGifts()
 {
 	Mind->bGifted = true;
+	bool bFire = false;
 	for (const zquest::Quest& Quest : zquest::allQuests())
 	{
-		const FName Id(ANSI_TO_TCHAR(Quest.id));
+		const FName Id = IdOf(Quest);
 		if (!Saved->Won.Contains(Id)) continue;
 		TMap<FName, double> Times, Plus;
-		for (const zquest::Change& Change : Quest.times) Times.Add(FName(ANSI_TO_TCHAR(Change.number)), Change.by);
-		for (const zquest::Change& Change : Quest.plus) Plus.Add(FName(ANSI_TO_TCHAR(Change.number)), Change.by);
-		Flight->SetUpgrade(Id, Times, Plus);
-		if (!Trail.IsValid())
+		// Without any numbers in it, an upgrade changes nothing.
+		if (!Saved->Unused.Contains(Id))
 		{
-			UZoomiesQuestTrail* Tail = NewObject<UZoomiesQuestTrail>(Flight->GetOwner());
-			Tail->RegisterComponent();
-			Trail = Tail;
+			bFire = true;
+			for (const zquest::Change& Change : Quest.times) Times.Add(FName(ANSI_TO_TCHAR(Change.number)), Change.by);
+			for (const zquest::Change& Change : Quest.plus) Plus.Add(FName(ANSI_TO_TCHAR(Change.number)), Change.by);
 		}
+		Flight->SetUpgrade(Id, Times, Plus);
 	}
+	if (bFire && !Trail.IsValid())
+	{
+		UZoomiesQuestTrail* Tail = NewObject<UZoomiesQuestTrail>(Flight->GetOwner());
+		Tail->RegisterComponent();
+		Trail = Tail;
+	}
+	Mind->bFire = bFire;
 }
 
 // ---- each frame
@@ -240,11 +394,12 @@ void UZoomiesQuest::Tick(float Seconds)
 	Super::Tick(Seconds);
 	if (!Mind || !Earth || !Portals || !Saved) return;
 	const bool bFlyer = FindFlyer();
-	// The flight stands still in the menu and while he watches the Earth from space.
-	const bool bPlaying = bFlyer && Flight->IsComponentTickEnabled() && !GetWorld()->IsPaused();
-	if (View) View->Now.bShown = bPlaying;
-	if (!bPlaying) return;
 	if (!Mind->bChosen) ChooseQuest();
+	// Not on a trip or in the first fall. The flight stands still behind a menu and while he watches the Earth from space.
+	const UZoomiesStage* Game = UZoomiesStage::Get(this);
+	const bool bPlaying = bFlyer && Game && Game->GetStage() == EZoomiesStage::Free && Flight->IsComponentTickEnabled() && !GetWorld()->IsPaused();
+	if (View) View->Now.bShown = bPlaying && !bScreenOpen;
+	if (!bPlaying) return;
 
 	const FZoomiesFlightState& State = Flight->GetState();
 	FVector At, Velocity;
@@ -253,15 +408,18 @@ void UZoomiesQuest::Tick(float Seconds)
 	Mind->Kick = FMath::Max(0.0, Mind->Kick - Seconds);
 	if (UZoomiesQuestTrail* Tail = Trail.Get())
 	{
-		const bool bFlying = State.Move == EZoomiesMove::Flight;
+		const bool bFlying = Mind->bFire && State.Move == EZoomiesMove::Flight;
 		const double Goal = !bFlying ? 0 : FMath::Max(Mind->Kick > 0 ? 1.0 : 0.0, State.bBoosting ? FMath::Clamp((State.Speed - TailFrom) / (TailFull - TailFrom), 0.0, 1.0) : 0.0);
 		Mind->Heat = FMath::FInterpTo(Mind->Heat, Goal, static_cast<double>(Seconds), Goal > Mind->Heat ? 12.0 : 3.0);
 		Tail->Follow(At, Velocity, Mind->Heat);
 	}
 
-	if (!Mind->Play)
+	// Put away, or nothing to play: nothing of it is to be seen. What is won burns on until he leaves the wonder.
+	if (!Mind->Play || !Saved->bOn)
 	{
 		if (View) View->Now = FQuestShown();
+		if (Rings) { Rings->Destroy(); Rings = nullptr; }
+		if (Lock && (Mind->Play || Portals->GetInside().IsNone())) { Lock->Destroy(); Lock = nullptr; }
 		return;
 	}
 	zquest::Play& Play = *Mind->Play;
@@ -271,7 +429,9 @@ void UZoomiesQuest::Tick(float Seconds)
 
 	zquest::Senses Now;
 	Now.playing = true;
-	Now.falling = State.bOpeningFall || State.bWaiting || State.Move == EZoomiesMove::Parachute;
+	Now.flying = State.Move == EZoomiesMove::Flight && !State.bDiving;
+	Now.falling = State.bOpeningFall || State.bCarried || State.bWaiting || State.Move == EZoomiesMove::Parachute;
+	Now.busy = bScreenOpen;
 	Now.inside = InsideOf == Wonder;
 	Now.elsewhere = !InsideOf.IsNone() && !Now.inside;
 	Now.at = QuestLook::Metres(Stage.InverseTransformPositionNoScale(At));
@@ -305,7 +465,8 @@ void UZoomiesQuest::Tick(float Seconds)
 	ShowThings(Stage);
 	// May move him to the other side of the Earth, so nothing after this may use where he was.
 	Hear(Stage);
-	if (Mind->Play) ShowWords();
+	if (Mind->Play && Game->GetStage() == EZoomiesStage::Free) ShowWords();
+	else if (View) View->Now.bShown = false;
 }
 
 void UZoomiesQuest::ShowThings(const FTransform& Stage)
@@ -336,6 +497,7 @@ void UZoomiesQuest::Hear(const FTransform& Here)
 {
 	using zquest::What;
 	const zquest::Quest& Quest = Mind->Play->facts();
+	const FName Id = IdOf(Quest);
 	const std::vector<zquest::Event> Events = Mind->Play->events();
 	bool bThrown = false, bFinished = false;
 	for (const zquest::Event& Event : Events)
@@ -344,7 +506,7 @@ void UZoomiesQuest::Hear(const FTransform& Here)
 		switch (Event.what)
 		{
 		case What::Called:
-			Mind->bCalled = true;
+			if (!Saved->Heard.Contains(Id)) { Saved->Heard.Add(Id); Keep(); }
 			MakeSound(TEXT("Call"));
 			break;
 		case What::RingPassed:
@@ -353,16 +515,26 @@ void UZoomiesQuest::Hear(const FTransform& Here)
 			break;
 		case What::Thrown: bThrown = true; break;
 		// A step up the scale for each sign.
-		case What::SignLit: MakeSound(TEXT("Light"), 1, FMath::Pow(2.0f, (Event.index * 2 + (Event.index > 1 ? 1 : 0)) / 12.0f)); break;
-		case What::SignsOut:
+		case What::SignLit:
+			MakeSound(TEXT("Light"), 1, FMath::Pow(2.0f, (Event.index * 2 + (Event.index > 1 ? 1 : 0)) / 12.0f));
+			Saved->Lit.Add(Id, Event.index + 1);
+			Keep();
+			break;
+		case What::Wrong:
 			if (Lock) Lock->Refuse(Event.index);
 			MakeSound(TEXT("Wrong"));
+			break;
+		case What::SignsOut:
+			Saved->Lit.Remove(Id);
+			Keep();
 			break;
 		case What::Refused: MakeSound(TEXT("Locked")); break;
 		case What::Unlocked: MakeSound(TEXT("Open")); break;
 		case What::Taken:
 			MakeSound(TEXT("Take"));
-			Saved->Won.AddUnique(FName(ANSI_TO_TCHAR(Quest.id)));
+			Saved->Won.AddUnique(Id);
+			Saved->Lit.Remove(Id);
+			Saved->Unused.Remove(Id);
 			Keep();
 			GiveGifts();
 			UE_LOG(LogZoomies, Log, TEXT("Quest: %s won"), ANSI_TO_TCHAR(Quest.id));
@@ -386,25 +558,29 @@ void UZoomiesQuest::Hear(const FTransform& Here)
 		}
 	}
 
-	if (bThrown)
-	{
-		MakeSound(TEXT("Throw"));
-		// From the north, high enough to see the gate below him. A degree of latitude is 111.2 km.
-		FZoomiesThrow Throw;
-		Throw.Lon = Quest.lon;
-		Throw.Lat = Quest.lat + ComesOut / 111200;
-		Throw.Altitude = Quest.arrive;
-		Throw.Velocity = FVector(0, ThrowSpeed, -ThrowSpeed * 0.12) * 100;
-		UE_LOG(LogZoomies, Log, TEXT("Quest: thrown to %s"), ANSI_TO_TCHAR(Quest.wonder));
-		if (!OnThrown.IsBound()) UE_LOG(LogZoomies, Warning, TEXT("Quest: nobody listens to OnThrown, so he has to fly there himself"));
-		OnThrown.Broadcast(Throw);
-	}
+	for (const zquest::Event& Event : Events) if (Event.what != What::Strike) UE_LOG(LogZoomies, Log, TEXT("Quest: %s %d"), NameOf(Event.what), Event.index);
+	if (bThrown) Throw();
 	if (bFinished)
 	{
-		Drop();
+		Mind->Play.Reset();
 		ChooseQuest(); // the next one, if there is one
 		if (View) View->Now = FQuestShown();
 	}
+}
+
+/** Across the Earth like any other trip. He falls towards the wonder's gate, and if it is open by then, right into it. */
+void UZoomiesQuest::Throw()
+{
+	const zquest::Quest& Quest = Mind->Play->facts();
+	MakeSound(TEXT("Throw"));
+	UE_LOG(LogZoomies, Log, TEXT("Quest: thrown to %s"), ANSI_TO_TCHAR(Quest.wonder));
+	FZoomiesSpot Spot;
+	Spot.Title = Plain(Quest.wonder);
+	Spot.Lat = Quest.lat;
+	Spot.Lon = Quest.lon;
+	Spot.Heading = Quest.heading;
+	UZoomiesStage::Get(this)->Go(Spot);
+	Tell(Words(Quest.thrown), 5);
 }
 
 /** Everything on the screen, from what the rules say. */
@@ -415,18 +591,19 @@ void UZoomiesQuest::ShowWords()
 	if (!View) return;
 	FQuestShown& Now = View->Now;
 	const bool bElsewhere = !Portals->GetInside().IsNone() && Portals->GetInside() != FName(ANSI_TO_TCHAR(Quest.wonder));
-	const bool bShown = !bElsewhere;
-	Now.bShown = bShown;
-	Now.Title = Text(Quest.title).ToUpper();
-	Now.Task = Text(Play.task().c_str());
-	Now.Note = Text(Play.note());
+	Now.bShown = !bElsewhere && !bScreenOpen;
+	Now.Title = Plain(Quest.title).ToUpper();
+	Now.Task = Plain(Play.task().c_str());
+	Now.Note = Plain(Play.note());
+	const UZoomiesInput* Input = UZoomiesInput::Get(this);
+	Now.Key = Input ? Input->GetKeyText(QuestAction) : FText::GetEmpty();
 	const zquest::Stage Stage = Play.stage();
 	Now.Steps = Stage == zquest::Stage::Rings ? static_cast<int32>(Play.rings().size()) : Stage == zquest::Stage::Lock ? static_cast<int32>(Quest.signs.size()) : 0;
 	Now.Done = Stage == zquest::Stage::Rings ? Play.nextRing() : Play.signsLit();
-	Now.Words = Text(Play.words());
+	Now.Words = Words(Play.words());
 	Now.WordsShown = static_cast<float>(Play.wordsShown());
-	Now.GiftTitle = Text(Quest.giftTitle);
-	Now.Gift = Text(Quest.gift);
+	Now.GiftTitle = Plain(Quest.giftTitle);
+	Now.Gift = Words(Quest.gift);
 	Mind->GiftShown = FMath::FInterpConstantTo(Mind->GiftShown, Play.showsGift() ? 1.0 : 0.0, static_cast<double>(GetWorld()->GetDeltaSeconds()), 3.0);
 	Now.GiftShown = static_cast<float>(Mind->GiftShown);
 
@@ -440,8 +617,12 @@ void UZoomiesQuest::ShowWords()
 	FRotator Look;
 	Player->GetPlayerViewPoint(Eye, Look);
 	const double Away = FVector::Dist(Flight->GetOwner()->GetActorLocation(), Goal) / 100;
-	// Miles for far, feet for near, like the flight display.
-	Now.Distance = Away > 480 ? FText::Format(LOCTEXT("Miles", "{0} mi"), FText::AsNumber(Away / 1609.344, &FNumberFormattingOptions().SetMaximumFractionalDigits(Away > 16000 ? 0 : 1)))
+	// Miles for far, feet for near, or what the player has chosen for the flight display.
+	const UZoomiesSettings* Settings = UZoomiesSettings::Get(this);
+	const bool bMetric = Settings && Settings->GetChoice(ZoomiesSettings::Units) == 1;
+	const auto Far = [](double Number, double Round) { return FText::AsNumber(Number, &FNumberFormattingOptions().SetMaximumFractionalDigits(Number > Round ? 0 : 1)); };
+	if (bMetric) Now.Distance = Away > 950 ? FText::Format(LOCTEXT("Kilometres", "{0} km"), Far(Away / 1000, 10)) : FText::Format(LOCTEXT("Metres", "{0} m"), FText::AsNumber(FMath::RoundToInt(Away / 5) * 5));
+	else Now.Distance = Away > 480 ? FText::Format(LOCTEXT("Miles", "{0} mi"), Far(Away / 1609.344, 10))
 		: FText::Format(LOCTEXT("Feet", "{0} ft"), FText::AsNumber(FMath::RoundToInt(Away * 3.28084 / 10) * 10));
 
 	int32 Wide = 0, High = 0;

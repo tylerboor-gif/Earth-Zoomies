@@ -15,6 +15,7 @@
 		{ "Name": "ZoomiesLaser", "Enabled": true },
 		{ "Name": "ZoomiesMusic", "Enabled": true },
 		{ "Name": "ZoomiesPace", "Enabled": true },
+		{ "Name": "ZoomiesQuest", "Enabled": true },
 		{ "Name": "ZoomiesScreens", "Enabled": true },
 		{ "Name": "ZoomiesShowcase", "Enabled": true },
 		{ "Name": "ZoomiesSky", "Enabled": true },

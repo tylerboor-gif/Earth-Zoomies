@@ -10,6 +10,7 @@
 #include "ZoomiesPace.h"
 #include "ZoomiesPlayer.h"
 #include "ZoomiesPortals.h"
+#include "ZoomiesQuest.h"
 #include "ZoomiesReport.h"
 #include "ZoomiesSettings.h"
 #include "ZoomiesStage.h"
@@ -340,6 +341,58 @@ TArray<FZoomiesCredit> FZoomiesScreensLink::GetCredits()
 	List.Add({ Made, LOCTEXT("Cesium", "The globe streams through Cesium for Unreal, Apache License 2.0."), TEXT("https://cesium.com") });
 	List.Add({ Made, LOCTEXT("Fonts", "Letters: Barlow Condensed and DM Sans. On shop signs: Inter, Playfair Display, Oswald, Josefin Sans, Lobster and Noto Sans. All under the SIL Open Font License."), TEXT("https://openfontlicense.org") });
 	return List;
+}
+
+// ---- The quest
+
+TOptional<FZoomiesScreenQuest> FZoomiesScreensLink::GetQuest() const
+{
+	const UZoomiesQuest* Quest = UZoomiesQuest::Get(Player.Get());
+	if (!Quest) return {};
+	FZoomiesScreenQuest Page;
+	Page.Title = Quest->GetTitle();
+	Page.Line = Quest->GetLine();
+	Page.Note = Quest->GetNote();
+	const EZoomiesQuestState State = Quest->GetState();
+	switch (State)
+	{
+	case EZoomiesQuestState::Waiting: Page.Do = LOCTEXT("QuestBegin", "Show me the rings"); break;
+	case EZoomiesQuestState::Away: Page.Do = LOCTEXT("QuestTakeUp", "Take it up"); break;
+	case EZoomiesQuestState::Playing: Page.Do = LOCTEXT("QuestGoOn", "Go on"); Page.Other = LOCTEXT("QuestPutAway", "Put it away"); break;
+	default: break;
+	}
+	Page.bCanStartOver = Quest->HasBegun();
+	const FText Key = Input() ? Input()->GetKeyText(TEXT("Quest")) : FText::GetEmpty();
+	if (!Key.IsEmpty() && State != EZoomiesQuestState::Missing) Page.Hint = FText::Format(LOCTEXT("QuestKey", "In flight, {0} puts the quest away and takes it up again. Nothing is lost."), Key);
+	if (Quest->HasGift())
+	{
+		Page.Gift = Quest->GetGiftTitle();
+		Page.GiftLine = Quest->GetGiftLine();
+		Page.bGiftOn = Quest->IsGiftOn();
+	}
+	return Page;
+}
+
+void FZoomiesScreensLink::DoQuest()
+{
+	if (UZoomiesQuest* Quest = UZoomiesQuest::Get(Player.Get()); Quest && Quest->GetState() != EZoomiesQuestState::Playing) Quest->TakeUp();
+	Resume();
+}
+
+void FZoomiesScreensLink::DoOtherQuest()
+{
+	if (UZoomiesQuest* Quest = UZoomiesQuest::Get(Player.Get())) Quest->PutAway();
+}
+
+void FZoomiesScreensLink::StartQuestOver()
+{
+	if (UZoomiesQuest* Quest = UZoomiesQuest::Get(Player.Get())) Quest->StartOver();
+	Resume();
+}
+
+void FZoomiesScreensLink::SetGiftOn(bool bOn)
+{
+	if (UZoomiesQuest* Quest = UZoomiesQuest::Get(Player.Get())) Quest->SetGiftOn(bOn);
 }
 
 // ---- The rest
