@@ -13,12 +13,20 @@ const BLOCK = 100
 const WELL_MAPPED = 12
 const CONIFERS = new Set([KIND.pine, KIND.spruce, KIND.cypress])
 
-export function treeLine(lat) {
-  return lat > -30 && lat < 30 ? 3900 : Math.max(200, 3900 - (Math.abs(lat) - 30) * 88)
+// Near the sea and on lone mountains it lies much lower than in the heart of a continent: [south, north, west, east, metres less].
+const LOWER = [
+  [30, 42, 128, 146, 900], [42, 46, 138, 149, 1200], [43, 49, 5, 17, 250], [42, 43.3, -2, 3.5, 450], [36, 42, 8, 24, 900], [27, 30, -19, -13, 1600], [50, 61, -11, 2, 900], [63, 67, -25, -13, 400],
+  [41, 48, -76, -66, 1200], [42, 60, -130, -120.6, 400], [18, 23, -161, -154, 1000], [-48, -34, 166, 179, 1400], [-44, -40, 144, 149, 1500], [-56, -38, -76, -66, 1100],
+]
+const lowerBy = (lat, lon) => LOWER.find(([south, north, west, east]) => lat > south && lat < north && lon > west && lon < east)?.[4]
+
+/** Metres above the sea up to which trees grow. */
+export function treeLine(lat, lon) {
+  return Math.max(200, (lat > -30 && lat < 30 ? 3900 : 3900 - (Math.abs(lat) - 30) * 88) - (lowerBy(lat, lon) ?? 0))
 }
 
 /** How likely a tree or a shrub is, from the satellite's colour and the mapped land cover. */
-export function growth({ red, green, blue, wood, grass, urban, farm, height, steep, lat }) {
+export function growth({ red, green, blue, wood, grass, urban, farm, height, steep, lat, lon }) {
   const tone = (red * .3 + green * .5 + blue * .2) / 255
   const green2 = clamp((green - red * .62 - blue * .38) / 255 * 13)
   const dark = 1 - smooth(.25, .40, tone)
@@ -28,7 +36,7 @@ export function growth({ red, green, blue, wood, grass, urban, farm, height, ste
   chance *= 1 - farm * .93
   chance = Math.max(chance * (1 - urban * .45), urban * green2 * .30)
   chance *= 1 - smooth(.9, 1.5, steep)
-  chance *= 1 - smooth(-160, 120, height - treeLine(lat))
+  chance *= 1 - smooth(-160, 120, height - treeLine(lat, lon))
   // Dry country: scattered low shrubs, until it is too bright and bare to hold any.
   const dry = clamp((red - blue) / 255 * 5) * (1 - green2 * .6) * smooth(.16, .28, tone) * (1 - smooth(.50, .62, tone))
   const shrub = dry * .30 * (1 - farm) * (1 - urban) * (1 - smooth(.5, .9, steep))
@@ -41,9 +49,10 @@ export function satelliteLeaves({ red, green, blue }) {
 }
 
 /** Which of the world's plants one tree is, and how tall. `site` may already know part of the answer. */
-export function choosePlant(flora, spot, lat, rolls, site) {
+export function choosePlant(flora, spot, { lat, lon }, rolls, site) {
   const town = !site?.wood && (spot.urban > .2 || site && spot.wood <= .5)
-  const alpine = smooth(-1500, -350, spot.height - treeLine(lat))
+  // Down by the sea grows what grows in any lowland, even where the tree line is near.
+  const alpine = smooth(-1500, -350, spot.height - treeLine(lat, lon)) * (lowerBy(lat, lon) ? smooth(0, 500, spot.height) : 1)
   const running = town ? flora.town : flora.wood
   const width = (site?.radius ?? 0) * 2 || site?.crown
   const fitting = kind => {
@@ -183,7 +192,7 @@ export function plantTrees(place, sample, budget, { sites = [], leavesAt, colour
     if (shrub) {
       const kind = pick(flora.open, rolls.kind), { height: [low, high], low: bush } = SPECIES[kind]
       plant = { kind, height: bush ? low + (high - low) * rolls.age ** 1.6 : low * (.6 + rolls.age * .5) * flora.tall }
-    } else plant = choosePlant(flora, spot, place.lat, rolls, site)
+    } else plant = choosePlant(flora, spot, place, rolls, site)
     const colour = site?.light !== undefined ? site : satelliteLeaves(spot)
     const vary = noise(a + 7, b + 401) - .5, other = noise(b + 7, a + 401) - .5
     const known = site?.light !== undefined ? .8 : .55
@@ -197,7 +206,8 @@ export function plantTrees(place, sample, budget, { sites = [], leavesAt, colour
   }
 
   // Far above the tree line the photograph's dark spots are rocks. Only what the map names grows there.
-  const tooHigh = spot => !(spot.wood > .5) && spot.height > treeLine(place.lat) + 600
+  const line = treeLine(place.lat, place.lon) + (lowerBy(place.lat, place.lon) ? 200 : 600)
+  const tooHigh = spot => !(spot.wood > .5) && spot.height > line
 
   for (const site of sites) {
     const spot = sample(site.u, site.v, true)
@@ -236,7 +246,7 @@ export function plantTrees(place, sample, budget, { sites = [], leavesAt, colour
           if (roll < .94) put(u, v, spot, column, row, roll, { ...colourAt(u, v), wood: true })
           continue
         }
-        const { chance, shrub } = growth({ ...spot, lat: place.lat })
+        const { chance, shrub } = growth({ ...spot, lat: place.lat, lon: place.lon })
         if (leaves === undefined && roll < chance) put(u, v, spot, column, row, roll)
         else if (roll <= (leaves === undefined ? chance + shrub : shrub * desert)) put(u, v, spot, column, row, roll, undefined, true)
       }

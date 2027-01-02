@@ -26,6 +26,10 @@ test('forest grows below the tree line and not above it', () => {
   const forest = { red: .02, green: .04, blue: .02, wood: 1, grass: 0, urban: 0, farm: 0, steep: .1, lat: 46 }
   assert.ok(growth({ ...forest, height: 400 }).chance > .4)
   assert.ok(growth({ ...forest, height: treeLine(46) + 700 }).chance < .05)
+  // The top of Mount Fuji is bare from 2,500 metres on. In Colorado, as far south, trees grow up to 3,400.
+  assert.ok(Math.abs(treeLine(35.36, 138.73) - 2500) < 150)
+  assert.ok(treeLine(37, -106) > 3200)
+  assert.ok(growth({ ...forest, lat: 35.36, lon: 138.73, height: 3200 }).chance < .01)
 })
 
 test('tree runs cover every tree and give the height of the tallest', () => {
