@@ -3,7 +3,7 @@
 On Earth, two gates stand where each wonder was: a large one high in the sky and a small one near the ground, joined by a shaft of light.
 Fly through either and you are in the wonder. A gate inside it leads back, and so does flying off its edge.
 
-**Status:** Babylon runs in Unreal since 2027-01-02: made, entered and left by both gates, seen in real pictures, and the quest plays in it.
+**Status:** all seven run in Unreal since 2027-01-02: made, entered, seen from outside and inside in real pictures, and left again. The quest plays in Babylon. Not yet flown on a Mac.
 Tested outside it: `python Tests/places_test.py`, `Tests/gate_test.cpp`, and the shaders with glslang.
 
 ## The packs
@@ -43,6 +43,7 @@ Scanned stone shared by all wonders is in `Stone/`. The scans are from Poly Have
 
 ## Look at these first
 
+- Pictures of one place that differ in colour: the sky's light takes some 200 frames to settle and starts from the wonder before. `r.SkyLight.RealTimeReflectionCapture.TimeSlice 0` settles it at once.
 - Too bright or dark inside: `AZoomiesWonder::AddAir`. Light has the units of ZoomiesSky: the sun 111,000 lux, the night 9,000.
 - A stop on the way to the gate: loading and solid shapes. `Budget` and `Handful` in `ZoomiesWonder.cpp`.
 - Bumps that look like dents: `flip_green_channel` in the setup script.
