@@ -104,14 +104,16 @@ export function layOut({ paved, hard, roads, width, height, metre }, homes, driv
       share[i] = all ? hits / all : 0
     }
     const reached = street.filter(Boolean)
-    if (reached.length < count * .6) continue
+    // A drive around a turning circle has its own end at the curb, see winter-drives.js.
+    const foot = drive?.foot
+    if (!foot && reached.length < count * .6) continue
     const smooth = softened(share, 3)
     // A front yard that is paved all over is somebody's choice, and a round drive is too.
     if (smooth.filter(value => value >= .5).length > count * .8) continue
     planned++
 
     // The lot is cleared up to its street, and then gets back what was built on it.
-    const depth = Math.max(...reached), reach = Math.hypot(east - west, depth - back) / 2 + (BESIDE + BEHIND) * metre
+    const depth = foot ? foot[0] * out[0] + foot[1] * out[1] : Math.max(...reached), reach = Math.hypot(east - west, depth - back) / 2 + (BESIDE + BEHIND) * metre
     const [mx, my] = place((west + east) / 2, (back + depth) / 2)
     for (let y = Math.max(0, Math.floor(my - reach)); y < Math.min(height, my + reach); y++) {
       for (let x = Math.max(0, Math.floor(mx - reach)); x < Math.min(width, mx + reach); x++) {
@@ -126,7 +128,7 @@ export function layOut({ paved, hard, roads, width, height, metre }, homes, driv
     if (run && !drive?.sure && !drive?.none && (!winter || depth - wall > DEEP * metre)) {
       middle = left + (run.from + run.to) / 2 * step
       wide = (run.to - run.from) * STRIP
-    } else if (drive?.point) {
+    } else if (drive?.point && !drive.traced) {
       middle = drive.point[0] * along[0] + drive.point[1] * along[1]
       wide = drive.width
     }
@@ -150,9 +152,18 @@ export function layOut({ paved, hard, roads, width, height, metre }, homes, driv
       if (patios) drives.set(id, { ...drive, point: place(middle, face), width: wide, beside: past })
       const paint = painter(tone > CONCRETE_FROM ? [CONCRETE[0] - luck, CONCRETE[1] - luck, CONCRETE[2] - luck, 115] : [84 + luck, 84 + luck, 86 + luck, 0])
       const end = street[clamp(Math.floor((middle - left) / step), 0, count - 1)] || depth
+      let near = place(middle, past ? Math.max(back, wall - 9 * metre) : face - .1 * metre), far = place(middle, end + .4 * metre), behind = place(middle, past ? Math.max(back, wall - 9 * metre) : face - 1.5 * metre), beyond = place(middle, end + metre)
+      if (foot) {
+        // It meets the wall at an angle, so it begins a little behind it.
+        const start = place(middle, face), long = Math.hypot(foot[0] - start[0], foot[1] - start[1]) / metre, on = (p, far) => p.map((value, k) => value + (foot[k] - start[k]) / long * far)
+        near = on(start, past ? -2.5 : -1)
+        behind = on(start, past ? -2.5 : -1.5)
+        far = on(foot, .4)
+        beyond = on(foot, 1)
+      }
       // Whoever pours slabs needs their ends.
-      if (patios) patios.push({ near: place(middle, past ? Math.max(back, wall - 9 * metre) : face - .1 * metre), far: place(middle, end + .4 * metre), half: size / 2, pale: tone > CONCRETE_FROM })
-      draw(plan, width, height, place(middle, past ? Math.max(back, wall - 9 * metre) : face - 1.5 * metre), place(middle, end + metre), (size / 2 - (patios ? .5 : 0)) * metre, paint)
+      if (patios) patios.push({ near, far, half: size / 2, pale: tone > CONCRETE_FROM, grey: drive?.grey })
+      draw(plan, width, height, behind, beyond, (size / 2 - (patios ? .5 : 0)) * metre, paint)
     }
 
     // Behind the house: where most of the first metres is paved, there is a patio.

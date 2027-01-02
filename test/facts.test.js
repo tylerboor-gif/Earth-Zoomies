@@ -8,6 +8,10 @@ import { isListed, listUrl, readList, takeList } from '../src/facts/list.js'
 import { oldPorch, porchBefore } from '../src/facts/porches.js'
 import { formOf, judge } from '../src/facts/style.js'
 import { drivesInWinter } from '../src/facts/winter-drives.js'
+import { dropIslands } from '../place/yards.js'
+import { identify } from '../src/city/identify.js'
+import { layOut } from '../src/yards/plan.js'
+import { GROUND } from '../src/yards/yard-map.js'
 import { isAwake, letRest, squaresWithHomes, winterSources, winterUrl } from '../src/facts/winter.js'
 
 // The same dice every time.
@@ -95,6 +99,19 @@ test('the national list of buildings is asked for a tile and finds its homes', (
   assert.equal(building.facts.year, 1968)
 })
 
+test('four homes under one roof stay homes, and a large building with one of them does not', () => {
+  const row = { rings: [[{ x: 0, y: 0 }, { x: 72, y: 0 }, { x: 72, y: 20 }, { x: 0, y: 20 }]], x: 36, y: 10, area: 1440, long: 72, wide: 20, height: 9 }, alone = { ...row }, spots = [[9, 10], [27, 10], [45, 10], [63, 10]], homes = spots.map(([x, y]) => ({ home: true, floors: 2, year: 2004, area: 300, lat: y, lon: x }))
+  const suburb = { land: 'residential', neighbours: 12, bigger: 100, typical: 200 }, place = (lat, lon) => ({ x: lon, y: lat })
+  takeList([row], homes, place, 1)
+  takeList([alone], homes.slice(1, 2), place, 1)
+  assert.equal(row.homes, 4)
+  assert.equal(identify(row, suburb), 'house')
+  assert.notEqual(identify(alone, suburb), 'house')
+  // Where two such outlines touch they stay homes, and the narrow ones of an old city are row houses.
+  assert.equal(identify(row, { ...suburb, touching: true, suburb: true }), 'house')
+  assert.equal(identify({ ...row, area: 90, long: 15, wide: 6, homes: 1 }, { ...suburb, touching: true, suburb: true }), 'rowhouse')
+})
+
 test('an old split level is never dated before they were built', () => {
   const building = { kind: 'house', style: 'america', seed: .37, area: 150, facts: { floors: 2, year: 1948 }, around: ring, house: { parts: [{ r: [1, -5, 9, 5], planes: [[0, 0, 5.4]] }, { r: [-11, -4, 1, 4], planes: [[0, 0, 2.9]] }], walls: [] } }
   judge(building, [40, -83], () => 0)
@@ -134,6 +151,63 @@ test('a drive shows in a winter photograph, also where a tree and its shadow hid
   const { point, width, beside, pale, front } = drives.get('with')
   assert.ok(Math.abs(point[0] - 41) < 1 && Math.abs(point[1] - 50) < .5)
   assert.ok(width === 3 && !beside && pale && front.out[1] > .99)
+})
+
+test('around a turning circle a drive slants over the yard to the curb', () => {
+  // Two pixels a metre. The home stands south-east of the circle and looks north. Its concrete runs from the left end of its front to the curb.
+  const size = 240, rgb = new Uint8Array(size * size * 3), side = 120, metre = 1, roads = new Uint8Array(side * side), roll = dice(5), circle = [50, 40, 12], start = [66, 74], foot = [54.6, 51.1], long = Math.hypot(foot[0] - start[0], foot[1] - start[1])
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const mx = x / 2, my = y / 2, noise = (roll() - .5) * 16, round = Math.hypot(mx - circle[0], my - circle[1]) < circle[2] || Math.abs(mx - 50) < 4 && my < 40 || my < 8
+    const along = ((mx - start[0]) * (foot[0] - start[0]) + (my - start[1]) * (foot[1] - start[1])) / long, aside = Math.abs((mx - start[0]) * (foot[1] - start[1]) - (my - start[1]) * (foot[0] - start[0])) / long
+    const colour = round ? [120, 126, 132] : along > 0 && along < long + 1 && aside < 1.5 ? [200, 198, 192] : [136, 132, 96]
+    colour.forEach((value, c) => { rgb[(y * size + x) * 3 + c] = value + noise })
+    if (round) roads[Math.floor(my) * side + Math.floor(mx)] = 1
+  }
+  const homes = [{ id: 'home', ring: [[62, 74], [78, 74], [78, 84], [62, 84]] }], map = { roads, width: side, height: side, metre, side }
+  const drive = drivesInWinter({ size, rgb }, homes, { ...map, circles: [circle] }).get('home')
+  assert.ok(Math.hypot(drive.foot[0] - foot[0], drive.foot[1] - foot[1]) < 1.6, `foot at ${drive.foot}`)
+  assert.ok(Math.abs(drive.point[0] - start[0]) < 1.6 && Math.abs(drive.point[1] - 74) < .5 && drive.width === 3 && drive.pale && !drive.beside)
+  // And so it is poured, a little into the house and a little over the curb.
+  const slabs = [], planes = { paved: new Uint8Array(side * side), hard: new Uint8Array(side * side) }
+  layOut({ ...planes, ...map }, homes, new Map([['home', drive]]), [], 1.5, slabs, true)
+  assert.ok(Math.hypot(slabs[0].far[0] - foot[0], slabs[0].far[1] - foot[1]) < 2 && slabs[0].near[1] > 74.5)
+  const on = [0, 1].map(k => Math.round((start[k] + foot[k]) / 2))
+  assert.ok(planes.paved[on[1] * side + on[0]] > 130 && !planes.paved[on[1] * side + on[0] + 6], `paved ${planes.paved[on[1] * side + on[0]]}`)
+})
+
+test('a drive that winds through a garden is followed to the street, and a row of trees is none', () => {
+  const size = 320, rgb = new Uint8Array(size * size * 3), side = 160, metre = 1, roads = new Uint8Array(side * side), roll = dice(3)
+  // From the west end of the house it swings far out, and the other house has a hedge with its shadow where a drive might be.
+  const way = y => 38 + 16 * Math.sin((y - 30) / 52 * Math.PI), homes = [{ id: 'winding', ring: [[34, 82], [52, 82], [52, 92], [34, 92]] }, { id: 'hedge', ring: [[112, 82], [130, 82], [130, 92], [112, 92]] }]
+  const roofs = new Float32Array(side * side)
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const mx = x / 2, my = y / 2, noise = (roll() - .5) * 18, street = my > 20 && my < 30, drive = my >= 30 && my < 82 && Math.abs(mx - way(my)) < 2.2, hedge = my > 31 && my < 82 && Math.abs(mx - 121) < 1.7, roof = homes.some(({ ring: [[a, b], , [c, d]] }) => mx > a && mx < c && my > b && my < d)
+    const colour = street || drive ? [124, 128, 132] : hedge ? roll() > .45 ? [58, 66, 52] : [112, 108, 92] : roof ? [90, 84, 80] : [138, 134, 98]
+    colour.forEach((value, c) => { rgb[(y * size + x) * 3 + c] = value + noise })
+    if (street) roads[Math.floor(my) * side + Math.floor(mx)] = 1
+    if (roof) roofs[Math.floor(my) * side + Math.floor(mx)] = 1
+  }
+  const found = drivesInWinter({ size, rgb }, homes, { roads, roofs, width: side, height: side, metre, side }), { traced, pale, width } = found.get('winding')
+  assert.ok(!pale && width === 3, `${width} m wide`)
+  assert.ok(Math.abs(traced[0][1] - 82) < .5 && traced.at(-1)[1] < 30.5, `from ${traced[0]} to ${traced.at(-1)}`)
+  assert.ok(traced.every(([x, y]) => y > 80 || Math.abs(x - way(Math.max(30, y))) < 2), 'it strays from the photograph')
+  assert.ok(!found.get('hedge')?.traced)
+  // Its tarmac is as grey as the street.
+  assert.ok(found.get('winding').grey > 92 && found.get('winding').grey <= 150)
+})
+
+test('paving in the middle of a lawn becomes lawn, and what touches the street or a pool stays', () => {
+  const width = 80, height = 60, paved = new Uint8Array(width * height), kind = new Uint8Array(width * height).fill(GROUND.growing), roads = new Uint8Array(width * height), homely = new Uint8Array(width * height).fill(1)
+  const fill = (x, y, w, h, set) => { for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) set(j * width + i) }, pave = at => { paved[at] = 255; kind[at] = GROUND.paved }
+  fill(0, 0, width, 6, at => { roads[at] = 1; paved[at] = 255 })
+  fill(10, 6, 3, 20, pave)
+  fill(30, 30, 8, 5, pave)
+  fill(50, 30, 8, 5, pave)
+  fill(58, 30, 6, 5, at => { kind[at] = GROUND.pool })
+  dropIslands({ paved, kind, homely, roads, width, height, metre: 1 })
+  const at = (x, y) => paved[y * width + x]
+  assert.deepEqual([at(11, 20), at(33, 32), at(53, 32), at(40, 3)], [255, 0, 255, 255])
+  assert.equal(kind[32 * width + 33], GROUND.shade)
 })
 
 test('old houses side by side have no drive, and the walk to a front door is none', () => {

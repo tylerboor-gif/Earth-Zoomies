@@ -70,8 +70,8 @@ export const groundAt = (grid, size, wide, deep) => (x, y) => {
 export function pathsOf(walks, grid, size, wide, deep) {
   const skin = new Skin(4096), heightAt = groundAt(grid, size, wide, deep)
   const inMetres = ({ points }) => points.map(([u, v]) => [(u - .5) * wide, (.5 - v) * deep])
-  const all = [...joined(walks.filter(({ half }) => !half).map(inMetres)).map(line => ({ line: smoothed(line), half: HALF })), ...walks.filter(({ half }) => half).map(walk => ({ line: smoothed(inMetres(walk), true), half: walk.half, pale: walk.pale }))]
-  all.forEach(({ line, half, pale }, index) => {
+  const all = [...joined(walks.filter(({ half }) => !half).map(inMetres)).map(line => ({ line: smoothed(line), half: HALF })), ...walks.filter(({ half }) => half).map(walk => ({ line: smoothed(inMetres(walk), true), half: walk.half, pale: walk.pale, grey: walk.grey }))]
+  all.forEach(({ line, half, pale, grey = 92 }, index) => {
     // A drive is of concrete or of tarmac, as the photograph has it.
     const seed = index * .618 % 1, tarmac = pale === false, lift = pale === undefined ? LIFT : DRIVE
     if (line.length < 2) return
@@ -81,7 +81,7 @@ export function pathsOf(walks, grid, size, wide, deep) {
     })
     for (let i = 1; i < line.length; i++) {
       const [a, b] = [sides[i - 1], sides[i]]
-      skin.face('Paving', [a[1], b[1], b[0], a[0]], [0, 0, 1], [[half, (i - 1) * STEP], [half, i * STEP], [-half, i * STEP], [-half, (i - 1) * STEP]], tarmac ? [92, 92, 92] : pale ? [168, 164, 154] : [178, 174, 165], tarmac ? 32 : 36, [half > 1 && pale === undefined ? half / Math.round(half / .7) / 2 : half, seed])
+      skin.face('Paving', [a[1], b[1], b[0], a[0]], [0, 0, 1], [[half, (i - 1) * STEP], [half, i * STEP], [-half, i * STEP], [-half, (i - 1) * STEP]], tarmac ? [grey, grey, grey] : pale ? [168, 164, 154] : [178, 174, 165], tarmac ? 32 : 36, [half > 1 && pale === undefined ? half / Math.round(half / .7) / 2 : half, seed])
     }
   })
   return skin.finish()
