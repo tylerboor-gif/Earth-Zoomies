@@ -45,18 +45,18 @@ LIFT = dict(l=37, r=47)
 
 # He hangs in the air as if he leaned on it: one leg long, the other knee a little bent, hands low and open.
 HOVER = posed(pelvis=(-3, 0, -2), waist=(1, 0, 1), chest=(-3, -3, 2), neck=(3, 2, 0), head=(3, 2, -1),
-              l=(33, 4, 9, 60, 26), r=(-3, 3, 7, 12, 36),
+              l=(33, 1, 6, 60, 26), r=(-3, 0, 5, 12, 36),
               al=((.25, -.93, .13), (.2, 0, -1), (-.9, -.1, -.4), -2), ar=((.27, -.935, .04), (.2, 0, -1), (-.9, -.1, -.4), -3))
 # Underway: chest first, arms trailing.
 CRUISE = posed(pelvis=(-2, 0, -1), waist=(-2, 0, 0), chest=(-5, 0, 1), neck=(-9, 0, 0), head=(-10, 0, 0),
-               l=(17, 4, 6, 38, 42), r=(-2, 3, 5, 9, 46),
+               l=(17, -1, 3, 38, 42), r=(-2, -2, 3, 9, 46),
                al=((.26, -.94, -.14), (.25, 0, -1), (-.8, 0, -.6), -3), ar=((.28, -.93, -.18), (.25, 0, -1), (-.8, 0, -.6), -3))
 FAST = posed(pelvis=(-3, 0, 0), waist=(-3, 0, 0), chest=(-7, 0, 0), neck=(-20, 0, 0), head=(-24, 0, 0),
-             l=(3, 2, 3, 9, 52), r=(-2, 2, 3, 5, 54),
+             l=(3, -4, 0, 11, 52), r=(-2, -4, 0, 5, 54),
              al=((.27, -.93, -.20), (.5, 0, -1), (-.75, .1, -.65), -3), ar=((.28, -.93, -.21), (.5, 0, -1), (-.75, .1, -.65), -3))
 # Flat out: the same man, drawn tight.
 BOOST = posed(pelvis=(-3, 0, 0), waist=(-3, 0, 0), chest=(-8, 0, 0), neck=(-20, 0, 0), head=(-26, 0, 0),
-              l=(0, 1, 1, 4, 56), r=(-2, 1, 1, 3, 57),
+              l=(0, -4.5, 0, 4, 56), r=(-2, -4.5, 0, 3, 57),
               al=((.215, -.965, -.15), (.4, 0, -1), (-1, 0, -.25), -5), ar=((.215, -.965, -.15), (.4, 0, -1), (-1, 0, -.25), -5))
 # Falling because he chose to: an easy arch, arms swept back. Ahead is down.
 FALLING = posed(pelvis=(-6, 0, 0), waist=(-5, 0, 0), chest=(-9, 0, 0), neck=(-18, 0, 0), head=(-20, 0, 0),
@@ -194,7 +194,7 @@ def launch(p):
     return figure(LIFTOFF(p))
 
 
-SITTING = key(HOVER, pelvis=(-13, 0, -1), waist=(4, 0, 0), chest=(3, 0, 1), neck=(5, 0, 0), head=(5, 0, 0), l=(40, 6, 8, 46, 12), r=(22, 5, 8, 30, 20),
+SITTING = key(HOVER, pelvis=(-13, 0, -1), waist=(4, 0, 0), chest=(3, 0, 1), neck=(5, 0, 0), head=(5, 0, 0), l=(40, 2, 6, 46, 12), r=(22, 1, 5, 30, 20),
               al=(.40, -.84, .22), ar=(.42, -.83, .18))
 PULLED_UP = through((0, CRUISE), (.30, SITTING), (.48, SITTING), (1, HOVER))
 
