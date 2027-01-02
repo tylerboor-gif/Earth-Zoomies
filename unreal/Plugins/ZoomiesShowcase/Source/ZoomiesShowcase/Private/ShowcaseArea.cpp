@@ -296,7 +296,7 @@ void AShowcaseArea::Tick(float Seconds)
 	if (!bReady)
 	{
 		if (!Loading || !Loading->HasLoadCompleted()) return;
-		if (Loaded == 0.0) Loaded = FPlatformTime::Seconds() - Began;
+		if (FilesAfter == 0.0) FilesAfter = FPlatformTime::Seconds() - Began;
 		FZoomiesWork Work(TEXT("test area: putting models up"));
 		// In their order, ground first, but nothing waits for a model that Unreal is still working on.
 		int32 Left = 0;
@@ -320,7 +320,7 @@ void AShowcaseArea::Tick(float Seconds)
 		TArray<uint64> Keys;
 		HouseByKey.GetKeys(Keys);
 		if (UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this)) Events->TargetsLoaded(this, Keys);
-		UE_LOG(LogShowcase, Display, TEXT("%s stands after %.1f s, its files were there after %.1f, %llu MB free."), *Piece, FPlatformTime::Seconds() - Began, Loaded, FPlatformMemory::GetStats().AvailablePhysical >> 20);
+		UE_LOG(LogShowcase, Display, TEXT("%s stands after %.1f s, its files were there after %.1f, %llu MB free."), *Piece, FPlatformTime::Seconds() - Began, FilesAfter, FPlatformMemory::GetStats().AvailablePhysical >> 20);
 		// Not before the graphics card has its copy.
 		Drawn.BeginFence();
 	}

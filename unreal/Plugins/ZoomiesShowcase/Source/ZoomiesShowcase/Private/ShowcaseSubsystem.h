@@ -51,11 +51,9 @@ private:
 	void Show(FShowcasePiece& Piece, bool bShow);
 	/** Where he is and where he will be in a few seconds, or where his trip leads. False while there is neither. */
 	bool FindPlayer(FVector& Now, FVector& Soon) const;
-	/** So many pieces are worth claiming for a trip that begins now. */
-	int32 Choose() const;
 	void Touch(const FVector& Now);
-	/** So many pieces may stand with the memory this computer has left. */
-	int32 CountRoom(int32 Standing);
+	/** Whether the next piece may load now, or waits a little for memory that others are giving back. */
+	bool MayCome();
 	static double AwayFrom(const FShowcasePiece& Piece, const FTransform& Place, const FVector& Now, const FVector& Soon);
 
 	UPROPERTY()
@@ -63,9 +61,5 @@ private:
 	FName Landing; // the piece that a trip waits for
 	FDelegateHandle Trip, Moved;
 	double Look = 0.0;
-	int32 Fits = 1;
-	double Counted = 0.0; // when it may be counted again
-	int32 Learnt = 0;     // so many were left when memory ran short, 0 if it never did
-	double Bare = 0.0;    // since when claimed land has no room for its piece
-	bool bFlown = false;
+	double Tight = 0.0; // since when the next piece waits for memory
 };

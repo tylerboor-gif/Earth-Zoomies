@@ -27,25 +27,14 @@ namespace
 	const double LoadWithin = 3500.0, DropBeyond = 4500.0; // metres from a piece's edge: from any of nine the other eight
 	const double CloseWithin = 400.0, CloseBeyond = 700.0; // metres: solid, with a lawn
 	const double LaserReach = 3000.0;    // metres
-	const uint64 Plenty = 3ull << 29, Short = 3ull << 28; // bytes: a further piece comes only with that much free, and one goes below the other
-	// Megabytes, measured with the nine around Chilesburg: a piece only to be seen, what a close one takes on top, and what the globe, the ordinary homes and the
-	// pictures of a place still take after a trip has begun, the first time and later.
-	const double Light = 300.0, Close = 250.0, FirstRest = 4500.0, LaterRest = 1000.0;
-	const double Share = 5000.0;         // megabytes that all pieces together may take
+	// A piece that is only seen takes 250 MB, the ordinary homes on the same land more. So all pieces stand always, and memory decides only how fast they follow each other.
+	const uint64 Plenty = 3ull << 29;    // bytes free
 	const double Patience = 20.0;        // seconds
 	const double Ahead = 5.0;            // seconds: pieces he flies towards come first
 
 	TAutoConsoleVariable<int32> Most(TEXT("zoomies.TestAreaPieces"), 9, TEXT("So many prepared pieces stand at the same time, the nearest"));
-	TAutoConsoleVariable<int32> Taken(TEXT("zoomies.TestAreaMemoryTaken"), 0, TEXT("For tests: as if so many megabytes of memory were not free"));
 	// For the robot player: 0 while a piece is being put up.
 	TAutoConsoleVariable<int32> Ready(TEXT("zoomies.TestAreaReady"), 1, TEXT("0 while a piece of the test area is still being put up"));
-
-	FPlatformMemoryStats GetMemory()
-	{
-		FPlatformMemoryStats Memory = FPlatformMemory::GetStats();
-		Memory.AvailablePhysical -= FMath::Min<uint64>(Memory.AvailablePhysical, uint64(FMath::Max(Taken->GetInt(), 0)) << 20);
-		return Memory;
-	}
 
 	FString Folder()
 	{
@@ -177,10 +166,9 @@ void UShowcaseSubsystem::SetOff(const FZoomiesSpot& To)
 	TArray<FShowcasePiece*> Order = Sort(At, At);
 	if (Order[0]->Away < LoadWithin)
 	{
-		Order.SetNum(FMath::Min(Order.Num(), Choose()));
+		Order.SetNum(FMath::Clamp(Most->GetInt(), 1, Order.Num()));
 		Own(Order);
 	}
-	bFlown = true;
 	const FZoomiesClaim* const Claim = Stage->FindClaim(To.Lon, To.Lat);
 	FShowcasePiece* const Into = Claim ? Pieces.FindByPredicate([&](const FShowcasePiece& Piece) { return Piece.Id == Claim->Id; }) : nullptr;
 	Landing = NAME_None;
@@ -244,19 +232,6 @@ double UShowcaseSubsystem::AwayFrom(const FShowcasePiece& Piece, const FTransfor
 	return Best;
 }
 
-int32 UShowcaseSubsystem::Choose() const
-{
-	const FPlatformMemoryStats Memory = GetMemory();
-	int32 Standing = 0;
-	for (const FShowcasePiece& Piece : Pieces) Standing += Piece.Area != nullptr;
-	const double Free = double(Memory.AvailablePhysical >> 20) + Standing * Light;
-	const double Room = FMath::Min(Free - (bFlown ? LaterRest : FirstRest), Share);
-	int32 Number = FMath::Clamp(FMath::FloorToInt32((Room - 2.0 * Close) / Light), 1, Most->GetInt());
-	if (Learnt > 0) Number = FMath::Min(Number, Learnt);
-	UE_LOG(LogShowcase, Display, TEXT("%.0f MB free of %llu, %d pieces stand: room for %d."), double(Memory.AvailablePhysical >> 20), Memory.TotalPhysical >> 20, Standing, Number);
-	return Number;
-}
-
 /** What he is close to, what he reaches in the next seconds, and what his laser points at. */
 void UShowcaseSubsystem::Touch(const FVector& Now)
 {
@@ -289,28 +264,17 @@ void UShowcaseSubsystem::Touch(const FVector& Now)
 	}
 }
 
-int32 UShowcaseSubsystem::CountRoom(int32 Standing)
+bool UShowcaseSubsystem::MayCome()
 {
 	const double Now = FPlatformTime::Seconds();
-	if (Now >= Counted)
-	{
-		Counted = Now + 1.0;
-		const FPlatformMemoryStats Memory = GetMemory();
-		const FPlatformMemoryStats::EMemoryPressureStatus Pressure = Memory.GetMemoryPressureStatus(); // a Mac says so itself
-		if (Pressure == FPlatformMemoryStats::EMemoryPressureStatus::Critical || Memory.AvailablePhysical < Short)
-		{
-			const int32 Before = Fits;
-			Fits = FMath::Max(FMath::Min(Fits, Standing) - 2, 1); // one more than fits is left alone, see Tick
-			Counted = Now + 10.0; // what goes takes a while to give its memory back
-			if (Fits < Before)
-			{
-				Learnt = Fits;
-				UE_LOG(LogShowcase, Display, TEXT("Memory is short, %llu MB free: %d pieces may stand."), Memory.AvailablePhysical >> 20, Fits);
-			}
-		}
-		else if (Memory.AvailablePhysical > Plenty && Pressure != FPlatformMemoryStats::EMemoryPressureStatus::Warning) Fits = FMath::Max(Fits, Standing + 1);
-	}
-	return FMath::Clamp(Most->GetInt(), 1, Fits);
+	const FPlatformMemoryStats Memory = FPlatformMemory::GetStats();
+	const FPlatformMemoryStats::EMemoryPressureStatus Pressure = Memory.GetMemoryPressureStatus(); // a Mac says so itself
+	const bool bRoom = Memory.AvailablePhysical > Plenty && Pressure != FPlatformMemoryStats::EMemoryPressureStatus::Critical;
+	if (!bRoom && Tight == 0.0) Tight = Now;
+	if (!bRoom && Now - Tight < Patience) return false;
+	if (!bRoom) UE_LOG(LogShowcase, Display, TEXT("Only %llu MB free, the next piece comes all the same."), Memory.AvailablePhysical >> 20);
+	Tight = 0.0;
+	return true;
 }
 
 void UShowcaseSubsystem::Tick(float Seconds)
@@ -340,7 +304,7 @@ void UShowcaseSubsystem::Tick(float Seconds)
 	Touch(Now);
 	int32 Standing = 0;
 	for (const FShowcasePiece& Piece : Pieces) Standing += Piece.Area != nullptr;
-	const int32 Room = CountRoom(Standing);
+	const int32 Room = FMath::Max(Most->GetInt(), 1);
 	for (int32 I = 0; I < Order.Num(); I++) if (Order[I]->Away > DropBeyond || I >= Room + 1) Show(*Order[I], false); // one to spare, or two at the same distance take turns
 	if (Coming && Coming->Area) return;
 	Standing = 0;
@@ -349,16 +313,11 @@ void UShowcaseSubsystem::Tick(float Seconds)
 	{
 		if (Order[I]->Away > LoadWithin) break;
 		if (Order[I]->Area) continue;
+		if (!MayCome()) return;
 		if (Standing > Room) Show(*Order[Room], false);
 		Show(*Order[I], true);
 		return;
 	}
-	// The net below it all: memory ran short after the choice. Claimed land without our houses would stay a bare photo, so the ordinary homes take it back.
-	const bool bBare = Learnt > 0 && Standing > 0 && Order.ContainsByPredicate([](const FShowcasePiece* Piece) { return !Piece->Area && Piece->Away <= LoadWithin; });
-	const double Clock = FPlatformTime::Seconds();
-	if (!bBare) Bare = 0.0;
-	else if (Bare == 0.0) Bare = Clock;
-	else if (Clock - Bare > Patience) Own(Order.FilterByPredicate([](const FShowcasePiece* Piece) { return Piece->Area != nullptr; }));
 }
 
 TStatId UShowcaseSubsystem::GetStatId() const

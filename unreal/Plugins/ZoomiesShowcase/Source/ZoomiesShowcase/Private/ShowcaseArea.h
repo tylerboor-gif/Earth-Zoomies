@@ -84,7 +84,7 @@ private:
 	FIntPoint Centre = FIntPoint(MAX_int32, MAX_int32);
 	TArray<int32> Waiting; // groups not put up yet
 	float Told = 10.0f;
-	double Loaded = 0.0; // seconds until Unreal had all files
+	double FilesAfter = 0.0; // seconds until Unreal had all files
 	double Began = 0.0, TurnedFrom = 0.0, Turned = 0.0, TurnedMany = 0.0; // when it began to load, when it began to turn solid or back, and the work that took
 	bool bReady = false, bLeaving = false, bClose = false;
 	FRenderCommandFence Drawn;
