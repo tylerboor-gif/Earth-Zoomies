@@ -49,11 +49,12 @@ namespace
 			Control(TEXT("Boost"), Flying, LOCTEXT("Boost", "Boost, run"), ZoomiesActions::Boost, { EKeys::LeftShift, EKeys::RightShift }),
 			Control(TEXT("Brake"), Flying, LOCTEXT("Brake", "Brake to a hover"), ZoomiesActions::Brake, { EKeys::X }),
 
-			Control(TEXT("Laser"), Powers, LOCTEXT("Laser", "Laser eyes on and off"), ZoomiesActions::Laser, { EKeys::F }),
+			Control(TEXT("Laser"), Powers, LOCTEXT("Laser", "Laser eyes"), ZoomiesActions::Laser, { EKeys::F }),
 			Control(TEXT("HeroLanding"), Powers, LOCTEXT("HeroLanding", "Superhero landing"), ZoomiesActions::HeroLanding, { EKeys::E }),
 			Control(TEXT("Parachute"), Powers, LOCTEXT("Parachute", "Parachute, if you wear one"), ZoomiesActions::Parachute, { EKeys::G }),
 
 			Control(TEXT("Places"), Game, LOCTEXT("Places", "Go somewhere else"), ZoomiesActions::Places, { EKeys::T }),
+			Control(TEXT("Quest"), Game, LOCTEXT("Quest", "Quest: put away, take up again"), TEXT("Quest"), { EKeys::Q }),
 			Control(TEXT("View"), Game, LOCTEXT("View", "Through his eyes, or from behind"), ZoomiesActions::View, { EKeys::V }),
 			Control(TEXT("FreeMouse"), Game, LOCTEXT("FreeMouse", "Free the mouse, catch it again"), ZoomiesActions::FreeMouse, { EKeys::M }),
 			Control(TEXT("Recover"), Game, LOCTEXT("Recover", "Stuck? Back to a hover"), ZoomiesActions::Recover, { EKeys::R }),
@@ -83,7 +84,7 @@ void UZoomiesInput::Initialize(FSubsystemCollectionBase& Collection)
 	Add(ZoomiesActions::Look, EKind::Plane);
 	Add(ZoomiesActions::Rise, EKind::Line);
 	for (const FName Name : { ZoomiesActions::Boost, ZoomiesActions::Brake, ZoomiesActions::HeroLanding, ZoomiesActions::Laser, ZoomiesActions::Parachute,
-		ZoomiesActions::Recover, ZoomiesActions::View, ZoomiesActions::FreeMouse, ZoomiesActions::Places, ZoomiesActions::Help }) Add(Name, EKind::Button);
+		ZoomiesActions::Recover, ZoomiesActions::View, ZoomiesActions::FreeMouse, ZoomiesActions::Places, ZoomiesActions::Help, FName(TEXT("Quest")) }) Add(Name, EKind::Button);
 	Add(ZoomiesActions::Pause, EKind::Button)->bTriggerWhenPaused = true;
 
 	Controls = MakeControls();

@@ -62,6 +62,26 @@ struct FZoomiesCredit
 	FString Link;
 };
 
+/** The quest page: how the quest stands, and what the player can do about it. */
+struct FZoomiesScreenQuest
+{
+	FText Title;
+	FText Line;
+	/** A riddle or the like. May be empty. */
+	FText Note;
+	/** Which key does the same in flight. May be empty. */
+	FText Hint;
+	/** On the strong button: "Take it up". Empty, and there is none. */
+	FText Do;
+	/** On the quiet one: "Put it away". Empty, and there is none. */
+	FText Other;
+	bool bCanStartOver = false;
+	/** What he has won, or empty, and whether he uses it. */
+	FText Gift;
+	FText GiftLine;
+	bool bGiftOn = false;
+};
+
 /** A trip to a new place, from the click until the player can steer again. */
 struct FZoomiesTripState
 {
@@ -105,6 +125,16 @@ public:
 	virtual bool IsMusicOn() const = 0;
 	virtual void SetMusicOn(bool bOn) = 0;
 	virtual void OpenLink(const FString& Link) = 0;
+
+	/** Nothing, and there is no page for it. */
+	virtual TOptional<FZoomiesScreenQuest> GetQuest() const { return {}; }
+	/** Its strong button, which goes back to the game. */
+	virtual void DoQuest() {}
+	/** Its quiet one. The page stays. */
+	virtual void DoOtherQuest() {}
+	/** From the beginning, and back to the game. */
+	virtual void StartQuestOver() {}
+	virtual void SetGiftOn(bool bOn) {}
 
 	/** Back to the game. */
 	virtual void Resume() = 0;

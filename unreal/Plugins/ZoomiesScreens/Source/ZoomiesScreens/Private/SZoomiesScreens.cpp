@@ -205,6 +205,7 @@ void SZoomiesScreens::Fill()
 		case EZoomiesPage::Controls: return MakeControls();
 		case EZoomiesPage::Google: return MakeGoogle();
 		case EZoomiesPage::Credits: return MakeCredits();
+		case EZoomiesPage::Quest: return MakeQuest();
 		default: return MakeWelcome();
 		}
 	};
@@ -458,6 +459,7 @@ TSharedRef<SWidget> SZoomiesScreens::MakePause()
 	const FText Where = Host->GetWhere();
 	const TSharedRef<SWidget> First = Entry(LOCTEXT("Resume", "Keep flying"), FSimpleDelegate::CreateLambda([this] { Host->Resume(); }));
 	Entry(LOCTEXT("Elsewhere", "Go somewhere else"), Open(EZoomiesPage::Places));
+	if (Host->GetQuest()) Entry(LOCTEXT("Quest", "Quest"), Open(EZoomiesPage::Quest));
 	Entry(LOCTEXT("Settings", "Settings"), Open(EZoomiesPage::Settings));
 	Entry(LOCTEXT("Controls", "Controls"), Open(EZoomiesPage::Controls));
 	Entry(LOCTEXT("Google", "Google 3D"), Open(EZoomiesPage::Google));
@@ -821,6 +823,34 @@ TSharedRef<SWidget> SZoomiesScreens::MakeCredits()
 		List->AddSlot().AutoHeight().Padding(0, 5)[ Line ];
 	}
 	return Sheet(LOCTEXT("Credits", "Credits"), 860, List);
+}
+
+TSharedRef<SWidget> SZoomiesScreens::MakeQuest()
+{
+	const FZoomiesScreenQuest Quest = Host->GetQuest().Get(FZoomiesScreenQuest());
+	const TSharedRef<SVerticalBox> Body = SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 16)[ Words(Quest.Line, 24, L().Paper) ];
+	if (!Quest.Note.IsEmpty()) Body->AddSlot().AutoHeight().Padding(0, 0, 0, 16)[ Words(Quest.Note, 21, L().Warm) ];
+
+	const TSharedRef<SHorizontalBox> Buttons = SNew(SHorizontalBox);
+	if (!Quest.Do.IsEmpty()) Buttons->AddSlot().AutoWidth().Padding(0, 0, 8, 0)[ StrongButton(Quest.Do, FSimpleDelegate::CreateLambda([this] { Host->DoQuest(); }), true) ];
+	if (!Quest.Other.IsEmpty()) Buttons->AddSlot().AutoWidth().Padding(0, 0, 8, 0)[ QuietButton(Quest.Other, FSimpleDelegate::CreateSPLambda(this, [this] { Host->DoOtherQuest(); Fill(); })) ];
+	if (Quest.bCanStartOver) Buttons->AddSlot().AutoWidth()[ QuietButton(LOCTEXT("StartOver", "Start over"), FSimpleDelegate::CreateLambda([this] { Host->StartQuestOver(); })) ];
+	Body->AddSlot().AutoHeight().Padding(0, 10, 0, 0)[ SNew(SBox).HeightOverride(Buttons->NumSlots() > 0 ? 60.0f : 0.0f)[ Buttons ] ];
+	if (!Quest.Hint.IsEmpty()) Body->AddSlot().AutoHeight().Padding(0, 18, 0, 0)[ Words(Quest.Hint, 18, L().Muted) ];
+
+	if (!Quest.Gift.IsEmpty())
+	{
+		Settings.Reset();
+		FZoomiesSettingRow& Row = Settings.AddDefaulted_GetRef();
+		Row.Title = Quest.Gift;
+		Row.Help = Quest.GiftLine;
+		Row.Get = [this] { const TOptional<FZoomiesScreenQuest> Now = Host->GetQuest(); return Now && Now->bGiftOn ? 1.0f : 0.0f; };
+		Row.Set = [this](float Value) { Host->SetGiftOn(Value > 0.5f); };
+		Body->AddSlot().AutoHeight().Padding(0, 34, 0, 4)[ Text(LOCTEXT("Won", "What you won"), L().Big(38), L().Lime) ];
+		Body->AddSlot().AutoHeight()[ SettingRow(0) ];
+	}
+	return Sheet(Quest.Title, 760, Body);
 }
 
 // ---- Keys

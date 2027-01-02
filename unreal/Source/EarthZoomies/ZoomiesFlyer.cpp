@@ -3,6 +3,7 @@
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/GameInstance.h"
+#include "Engine/World.h"
 #include "EnhancedInputComponent.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -181,7 +182,13 @@ void AZoomiesFlyer::SetupPlayerInputComponent(UInputComponent* Component)
 	Input->BindActionValueLambda(Actions->Find(ZoomiesActions::Recover), ETriggerEvent::Started, [this](const FInputActionValue&) { Recover(); });
 	Input->BindActionValueLambda(Actions->Find(ZoomiesActions::Laser), ETriggerEvent::Started, [this](const FInputActionValue&)
 	{
-		if (!bInSpace && !bFrozen) Laser->Toggle();
+		if (bInSpace || bFrozen) return;
+		if (HoldsLaser()) Laser->SetOn(true);
+		else Laser->Toggle();
+	});
+	Input->BindActionValueLambda(Actions->Find(ZoomiesActions::Laser), ETriggerEvent::Completed, [this](const FInputActionValue&)
+	{
+		if (HoldsLaser()) Laser->SetOn(false);
 	});
 }
 
@@ -200,6 +207,14 @@ void AZoomiesFlyer::SetFrozen(bool bInFrozen)
 	bFrozen = bInFrozen;
 	Flight->SetComponentTickEnabled(!bInSpace && !bFrozen);
 	Laser->SetPaused(bInSpace || bFrozen);
+	// Nobody holds the key through a menu, and the switch may have been turned in there.
+	if (HoldsLaser()) Laser->SetOn(false);
+}
+
+bool AZoomiesFlyer::HoldsLaser() const
+{
+	const UZoomiesSettings* Settings = UZoomiesSettings::Get(this);
+	return Settings && Settings->IsOn(ZoomiesSettings::LaserHold);
 }
 
 void AZoomiesFlyer::WatchFromSpace()
@@ -233,12 +248,16 @@ void AZoomiesFlyer::Carry(const FVector& Location, const FVector& Velocity, doub
 void AZoomiesFlyer::Recover()
 {
 	const FZoomiesFlightState& State = Flight->GetState();
-	if (bInSpace || bFrozen || State.bOpeningFall || State.bCarried || (Portals && Portals->IsInside())) return;
+	if (bInSpace || bFrozen || State.bOpeningFall || State.bCarried) return;
 	const FVector Up = GetUpAt(GetActorLocation());
 	FVector To = GetActorLocation() + Up * 300.0;
 	FHitResult Roof;
 	// From above, because walls and ground have only one side: from inside they aren't there.
-	if (State.Clearance < 100.0 && Earth->FindGround(To + Up * 60000.0, Roof, this, 1000.0))
+	const FVector Above = To + Up * 60000.0;
+	// A wonder is ordinary models, which the sweeps of the flight meet too.
+	const bool bRoof = Portals && Portals->IsInside() ? GetWorld()->LineTraceSingleByChannel(Roof, Above, Above - Up * 100000.0, ECC_Pawn, FCollisionQueryParams(SCENE_QUERY_STAT(ZoomiesRecover), true, this))
+		: Earth->FindGround(Above, Roof, this, 1000.0);
+	if (State.Clearance < 100.0 && bRoof)
 	{
 		To += Up * FMath::Max(0.0, FVector::DotProduct(Roof.ImpactPoint - To, Up) + 300.0);
 	}
@@ -299,7 +318,7 @@ void AZoomiesFlyer::HearEvent(EZoomiesEvent Event, FVector Location, FVector, do
 		if (UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this)) Events->OnCrater.Broadcast(Location, Broken);
 	}
 	const bool bLoud = Event == EZoomiesEvent::SonicBoom || Event == EZoomiesEvent::HypersonicSurge
-		|| Event == EZoomiesEvent::HeroLanding || Event == EZoomiesEvent::Knockback || Event == EZoomiesEvent::Smash;
+		|| Event == EZoomiesEvent::HeroLanding || Event == EZoomiesEvent::Knockback || Event == EZoomiesEvent::Smash || Event == EZoomiesEvent::ThunderStart;
 	UZoomiesMusic* Music = bLoud ? UZoomiesMusic::Get(this) : nullptr;
 	if (Music) Music->Duck(static_cast<float>(Strength));
 }

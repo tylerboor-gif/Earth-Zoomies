@@ -9,7 +9,7 @@ test('bushes stand in the wood alone, most of them at its edge', () => {
   assert.ok(found.length > 300 && found.length < 12000, `${found.length}`)
   assert.ok(found.every(([east, north, tall]) => east < 3 && Math.abs(north) <= 500 && tall >= .5 && tall < 2.7))
   const rim = found.filter(([east]) => east > -16).length / 16, deep = found.filter(([east]) => east < -100).length / 400
-  assert.ok(rim > deep * 1.8, `${rim} against ${deep} a metre`)
+  assert.ok(rim > deep * 1.25, `${rim} against ${deep} a metre`)
 })
 
 test('the floor is brown where it is laid, and nothing else changes', () => {

@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 30
+VERSION = 32
 HOME = "/ZoomiesWorld/Materials"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -442,6 +442,34 @@ if (Green > 0.01f && Pixel < 0.6f)
     Colour = lerp(Colour, Leaf, Green);
     Lean += (float2(Blade, Tuft) - 0.5f) * float2(0.9f * Fine, 0.5f * Mid) * Green;
 }
+// Bare earth is strewn with old leaves and crumbs: dark between, each flake a tone of its own. Two layers, so no rows show.
+float Strewn = (1.0f - Green) * HasPhoto * smoothstep(0.001f, 0.010f, Photo.r - Photo.b) * (1.0f - smoothstep(0.06f, 0.30f, Pixel));
+if (Strewn > 0.01f)
+{
+    float Litter = 0.72f + 0.35f * Z.Cloud(Spot * 1.9f + 11.0f);
+    for (int Layer = 0; Layer < 2; Layer++)
+    {
+        float2 Place = float2(Spot.x * 0.83f + Spot.y * 0.56f, Spot.y * 0.83f - Spot.x * 0.56f);
+        if (Layer == 1) Place = Spot + 17.3f;
+        Place *= Layer == 1 ? 5.1f : 8.3f;
+        float2 Home = floor(Place);
+        float Luck = Z.Dice(Home), Turn = Z.Dice(Home + 3.7f) * 6.28f;
+        float2 Off = frac(Place) - 0.5f - (float2(Z.Dice(Home + 9.1f), Luck) - 0.5f) * 0.36f;
+        float2 Along = float2(Off.x * cos(Turn) + Off.y * sin(Turn), (Off.y * cos(Turn) - Off.x * sin(Turn)) * 1.9f);
+        float Flake = 1.0f - smoothstep(0.24f, 0.36f, length(Along) + abs(Along.y) * 0.3f);
+        Litter = lerp(Litter, 0.45f + 1.9f * Luck * Luck, Flake);
+        Lean += (float2(Luck, frac(Luck * 7.0f)) - 0.5f) * Flake * Strewn * 0.7f;
+    }
+    Colour *= lerp(1.0f, Litter, Strewn);
+}
+// From further off it still is a rough floor, with drifts of leaves and damp hollows.
+float Rough = (1.0f - Green) * HasPhoto * smoothstep(0.001f, 0.010f, Photo.r - Photo.b) * (1.0f - smoothstep(2500.0f, 9000.0f, Away));
+if (Rough > 0.01f)
+{
+    float2 Askew = float2(Spot.x * 0.8f - Spot.y * 0.6f, Spot.y * 0.8f + Spot.x * 0.6f);
+    float Drift = Z.Cloud(Askew * 1.3f + 5.0f) * 0.4f + Z.Cloud(Spot * 3.1f + 23.0f) * 0.35f + Z.Cloud(Askew * 7.7f + 61.0f) * 0.25f;
+    Colour *= lerp(1.0f, 0.38f + 1.15f * smoothstep(0.3f, 0.7f, Drift), Rough);
+}
 // Between the buildings of a centre lie paved yards and squares. The photo shows them in the shade of towers, or the towers themselves.
 float Paved = smoothstep(0.25f, 0.6f, Kinds) * (1.0f - smoothstep(0.45f, 0.75f, Green));
 if (Paved > 0.0f)
@@ -456,7 +484,25 @@ if (Paved > 0.0f)
 }
 Normal = normalize(float3(Lean, 1.0f));
 Roughness = 0.95f;
+// ROCK
 return saturate(Colour);
+"""
+# Steep ground is rock, just as that of the globe beyond the tile: ZoomiesTerrain's own code and scans.
+CLIFFS = """
+float3 RockUp = normalize(Upward), RockSpot = Place * 0.01f, RockX = ddx(Place) * 0.01f, RockY = ddy(Place) * 0.01f;
+if (RockUp.z < 0.90f && Paved < 0.5f)
+{
+    float3 RockMean = lerp(Photo, Texture2DSampleGrad(Whole, WholeSampler, UV, float2(0.02f, 0.0f), float2(0.0f, 0.02f)).rgb, HasPhoto);
+    float3 RockLand = lerp(Photo, Texture2DSampleGrad(Whole, WholeSampler, UV, float2(1.0f, 0.0f), float2(0.0f, 1.0f)).rgb, HasPhoto);
+    // The mean of the whole tile's factors: a single one would make desert of a shaded wall in the woods.
+    float3 RockTones = float3(0.0f, 0.0f, 0.0f);
+    for (int Part = 0; Part < 4; Part++) RockTones += Texture2DSampleLevel(AllTones, AllTonesSampler, float2(Part % 2 == 0 ? 0.27f : 0.73f, Part < 2 ? 0.27f : 0.73f), 0.0f).rgb;
+    RockLand *= lerp(float3(1.0f, 1.0f, 1.0f), RockTones, HasTones);
+    RockMean *= lerp(float3(1.0f, 1.0f, 1.0f), Tones * 4.0f, HasTones);
+    // SCANS
+    Colour = lerp(Colour, RockColour, Rock);
+    Normal = normalize(lerp(Normal, mul(Parameters.TangentToWorld, RockFacing), Rock));
+}
 """
 
 
@@ -478,7 +524,20 @@ def ground(textures):
     join(uv, "", tones, "UVs")
     inputs["Tones"] = (tones, "RGB")
     inputs["HasTones"] = (node(made, unreal.MaterialExpressionScalarParameter, -800, 800, parameter_name="HasTones", default_value=0.0), "")
-    finish(made, custom(made, GROUND, inputs), 0.0, 0.2)
+    code, rock = GROUND, Path(__file__).resolve().parents[3] / "ZoomiesTerrain" / "Content" / "Python" / "Rock.hlsl"
+    scans = [unreal.load_asset(f"/ZoomiesTerrain/Materials/T_Rock{name}") if unreal.EditorAssetLibrary.does_asset_exist(f"/ZoomiesTerrain/Materials/T_Rock{name}") else None for name in ("Beds", "Massive")]
+    if rock.exists() and all(scans):
+        code = GROUND.replace("// ROCK", CLIFFS.replace("// SCANS", rock.read_text()))
+        for index, (name, scan) in enumerate(zip(("Beds", "Massive"), scans)):
+            inputs[name] = (node(made, unreal.MaterialExpressionTextureObject, -800, 900 + 200 * index, texture=scan, sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR), "")
+        for index, (name, parameter) in enumerate((("Whole", "Photo"), ("AllTones", "Tones"))):
+            inputs[name] = (node(made, unreal.MaterialExpressionTextureObjectParameter, -800, 1300 + 400 * index, parameter_name=parameter, texture=unreal.load_asset("/Engine/EngineResources/WhiteSquareTexture"),
+                                 sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_COLOR), "")
+        inputs["Upward"] = (node(made, unreal.MaterialExpressionVertexNormalWS, -800, 1500), "")
+        place, short = node(made, unreal.MaterialExpressionWorldPosition, -1100, 1600), node(made, unreal.MaterialExpressionTruncateLWC, -800, 1600)
+        join(place, "", short, "")
+        inputs["Place"] = (short, "")
+    finish(made, custom(made, code, inputs), 0.0, 0.2)
 
 
 # Tone: how light and how warm the photograph shows this crown, and a number of its own.

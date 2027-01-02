@@ -98,6 +98,7 @@ private:
 	UPROPERTY() TObjectPtr<UPointLightComponent> Glow;
 	int32 Lit = 0;
 	bool bTaken = false;
+	bool bOutside = false;  // he has been outside the lock since it is there
 	double Clock = 0;
 };
 

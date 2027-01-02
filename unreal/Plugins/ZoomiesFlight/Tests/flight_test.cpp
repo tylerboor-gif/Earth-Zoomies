@@ -343,7 +343,7 @@ static void thingsThatMove() {
 
 static void onFoot() {
   Run r; r.him.place({0, 0, kHalf + 0.02}, {1, 0, 0}); EXPECT(r.him.mode() == Mode::Ground, "standing");
-  r.in.forward = 1; r.go(3); EXPECT(std::fabs(r.him.speed() - 3.2) < 0.05, "walk %.2f", r.him.speed());
+  r.in.forward = 1; r.go(3); EXPECT(std::fabs(r.him.speed() - 1.9) < 0.05, "walk %.2f", r.him.speed());
   r.in.boost = true; r.go(3); EXPECT(std::fabs(r.him.speed() - 21.6) < 0.1, "sprint %.2f", r.him.speed());
   const double x = r.him.position().x; r.world.boxes.push_back({{x + 30, -9, 0}, {x + 60, 9, 0.15}}); r.world.boxes.push_back({{x + 45, -9, 0}, {x + 60, 9, 0.5}});
   r.go(1.75); std::printf("  sprints at %.1f m/s over a curb and a step, standing %.2f m up\n", r.him.speed(), r.him.position().z - kHalf);
@@ -563,7 +563,7 @@ static void goesOnAfterwards() {
   Run h; h.him.startDrop({0, 0, 1500}, {1, 0, 0}); h.in.forward = 1;
   h.go(30, [&] { return h.him.mode() == Mode::Ground; });
   const Vec at = h.him.position(); h.go(3);
-  EXPECT(length(h.him.position() - at) > 8, "he runs on after a landing, went %.1f m", length(h.him.position() - at));
+  EXPECT(length(h.him.position() - at) > 2.4 * Tuning{}.Walk, "he walks on after a landing, went %.1f m", length(h.him.position() - at));
 }
 
 int main() {

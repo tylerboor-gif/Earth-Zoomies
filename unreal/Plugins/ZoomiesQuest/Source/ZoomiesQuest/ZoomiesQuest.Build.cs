@@ -11,7 +11,7 @@ public class ZoomiesQuest : ModuleRules
 		PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine" });
 		PrivateDependencyModuleNames.AddRange(new[]
 		{
-			"ProceduralMeshComponent", "Slate", "SlateCore", "ZoomiesCore", "ZoomiesFlight", "ZoomiesLaser", "ZoomiesWonders"
+			"ProceduralMeshComponent", "Slate", "SlateCore", "ZoomiesCore", "ZoomiesFlight", "ZoomiesLaser", "ZoomiesScreens", "ZoomiesWonders"
 		});
 	}
 }
