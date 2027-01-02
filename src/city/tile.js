@@ -27,6 +27,7 @@ import { roadWidths } from './road-widths.js'
 import { wallOfDrive } from '../yards/driveways.js'
 import { driveBeside, pathToDrive, straightTo, walksToStreet } from '../facts/drives.js'
 import { addOpenRoofs, addTrueChimneys } from '../facts/fittings.js'
+import { withGuesses } from '../facts/guessed.js'
 import { blockRoof, takeHouses } from '../facts/house.js'
 import { takeList } from '../facts/list.js'
 import { porchBefore } from '../facts/porches.js'
@@ -1426,8 +1427,9 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
   if (listed) takeList(whole, listed, (a, b) => toUnits((b - lon) * metres.east, (a - lat) * metres.north), EXTENT / wide)
   const circles = AMERICA.includes(styleAt(lat, lon)) ? turningCircles(street.transportation, (u, v) => toMetres(u * EXTENT, v * EXTENT), whole.map(({ metres: [ring], area, facts }) => ({ ring, area, year: facts?.year }))) : []
   roadNear.circles(circles)
-  takeHouses(whole, refinements?.surveys, toUnits, footprintBounds, roadNear)
-  classify(whole, street, spots, lat, lon, refinements?.surveys, groundAt)
+  const surveys = listed ? withGuesses(whole, refinements?.surveys) : refinements?.surveys
+  takeHouses(whole, surveys, toUnits, footprintBounds, roadNear)
+  classify(whole, street, spots, lat, lon, surveys, groundAt)
   mesh.yards = new HomeYards()
   if (refinements?.laid) mesh.yards.laid = refinements.laid.map(({ points, half }) => ({ half, line: points.map(([u, v]) => [(u - .5) * wide, (.5 - v) * deep]) }))
   // Where the photograph of winter shows cars along the curb: nowhere else, then.

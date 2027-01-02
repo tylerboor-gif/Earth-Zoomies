@@ -133,7 +133,7 @@ export function tracedDrives(photo, homes, grey, { roads, roofs, width, height, 
       return [x + nx * (reach[0] - reach[1]) / 2, y + ny * (reach[0] - reach[1]) / 2]
     })
     const mean = list => list.reduce((sum, value) => sum + value, 0) / list.length, middle = list => list.sort((a, b) => a - b)[list.length >> 1], wide = middle(widths)
-    const way = { points: poured(line, ring, metre), width: wide > TWO_CARS ? 5.4 : 3, light: middle(lights), score: mean(middles), ahead: mean(edges), wide }
+    const way = { points: poured(line, ring, metre), width: wide > TWO_CARS ? 5.4 : 3, light: middle(lights), score: mean(middles), ahead: mean(edges), wide, long, straight: long < straight * 1.08 }
     if (wide < WALK || wide > YARD || sureOf(way) < SURE) continue
     for (const [x, y] of points) ways[Math.floor(y) * width + Math.floor(x)] = 1
     found.set(id, way)

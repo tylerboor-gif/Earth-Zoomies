@@ -13,6 +13,8 @@ const FULL = .1, SURE_IN_FRONT = .3
 const DEEP = 15, NEAR = 11, SHORT = 7.5, LIKELY = .16
 // A stripe this faint gives way to a drive that winds.
 const WEAK = .2
+// A way that winds for so many metres is a drive, however narrow it looks. Shorter ones are walks to a door up to this width.
+const WINDS = 20, DRIVEN = 2.5
 // What a car needs between two houses.
 const ROOM = 2.5
 // Light against that of the street: what is darker may be asphalt or shade, a lawn that dark lies in the shade, and what is paler than worn asphalt is concrete.
@@ -215,7 +217,11 @@ export function drivesInWinter(photo, homes, { roads, width, height, metre, x0 =
   }
   // No stripe leads to the others: their drives wind, or are hidden.
   const weak = ({ id }) => !drives.has(id) || drives.get(id).score < WEAK && !drives.get(id).foot, lines = claims.filter(({ home, foot }) => !weak(home) && taken.includes(foot)).map(({ point, foot }) => [point, foot])
-  for (const [id, { points, width, light, score }] of tracedDrives(photo, homes.filter(weak), grey, map, lines)) drives.set(id, { point: points[0], width, beside: false, light, sure: true, score, traced: points })
+  for (const [id, { points, width, light, score, wide, long, straight }] of tracedDrives(photo, homes.filter(weak), grey, map, lines)) {
+    // Before a house without room for one, a short way is the front walk with its steps, or a neighbour's drive, but for a wide straight one.
+    if (long < WINDS && (wide < DRIVEN || cramped.includes(id) && !(wide >= 4 && score >= .9 && long >= 9 && straight))) continue
+    drives.set(id, { point: points[0], width, beside: false, light, sure: true, score, traced: points })
+  }
   // Concrete or tarmac, and how worn that is, from fresh to as grey as an old street.
   const from = concreteFrom(photo, grey, walks, map, [...drives.values()].map(({ light }) => light).filter(Boolean))
   for (const drive of drives.values()) if (drive.light) {

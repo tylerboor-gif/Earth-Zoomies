@@ -7,7 +7,7 @@ import { surveyTile } from '../src/city/overture.js'
 import { isUrban } from '../src/city/urban.js'
 import { listsHomes } from '../src/city/new-homes.js'
 import { claimed, rowsWithout, setClaims, without } from './claims.js'
-import { latOf, load } from './load.js'
+import { latOf, load, loadSoon } from './load.js'
 import { degreeMetres } from '../src/live-ground/recipe.js'
 import { levelTile } from '../src/level-ground.js'
 import { PlaceMesh } from './record.js'
@@ -242,7 +242,7 @@ async function tile({ x, y, refinements, only, walks, bays, moved }) {
   const source = old?.source ?? await (async () => {
     const wanted = listsHomes(lat, lon), across = 360 / 2 ** ZOOM
     // Nobody waits long for it: without the list homes look like their neighbours.
-    const known = isListed(lat, lon) ? load(listUrl(x * across - 180, latOf(y + 1), (x + 1) * across - 180, latOf(y)), 6000, 0).then(response => response?.json()).then(readList).catch(error => void console.warn(`The list of buildings: ${error.message}`)) : undefined
+    const known = isListed(lat, lon) ? loadSoon(listUrl(x * across - 180, latOf(y + 1), (x + 1) * across - 180, latOf(y)), 7000).then(response => response?.json()).then(readList).catch(error => void console.warn(`The list of buildings: ${error.message}`)) : undefined
     const [streets, sample, buildings, addresses, places, listed] = await Promise.all([streetsOf(x, y), groundOf(x, y), surveyTile('buildings', ZOOM, x, y),
       wanted ? surveyTile('addresses', ZOOM, x, y) : new ArrayBuffer(0), surveyTile('places', ZOOM, x, y), known])
     const metres = degreeMetres(lat), wide = 360 / 2 ** ZOOM * metres.east, deep = (latOf(y) - latOf(y + 1)) * metres.north, edge = edgeNear({ x, y, wide, deep }), layers = streets?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(streets))).layers : {}
