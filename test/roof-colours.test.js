@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { roofColours, sameRoofs } from '../src/facts/roof-colours.js'
+import { roofColours, sameRoofs, sheetMetal } from '../src/facts/roof-colours.js'
 
 const SIZE = 512, WIDE = 234
 // A street and three homes as a camera sees them that makes everything a little yellow and hazy: brown, slate blue, nearly white.
@@ -42,4 +42,13 @@ test('A roof under leaves has no colour, and without a street nobody can tell on
 test('Two photographs of one roof give its middle, unless a tree shaded it in one', () => {
   assert.deepEqual(sameRoofs({ a: [100, 100, 100], b: [30, 30, 30], c: [90, 80, 70] }, { a: [110, 120, 130], b: [120, 110, 100], d: [60, 60, 60] }),
     { a: [105, 110, 115], b: [120, 110, 100], c: [90, 80, 70], d: [60, 60, 60] })
+})
+
+test('Bright red, blue and white roofs are sheet metal, slate blue, brown and grey ones shingles', () => {
+  for (const tone of [[116, 75, 73], [62, 108, 130], [80, 115, 126], [172, 177, 183], [148, 152, 162]]) {
+    const paint = sheetMetal(tone)
+    assert.ok(paint && Math.max(...paint) > Math.max(...tone) && Math.max(...paint) <= 212, `${tone}: ${paint}`)
+    assert.equal(paint.indexOf(Math.max(...paint)), tone.indexOf(Math.max(...tone)))
+  }
+  for (const tone of [[46, 54, 82], [107, 70, 64], [85, 62, 55], [98, 52, 54], [120, 118, 116], [40, 40, 42]]) assert.equal(sheetMetal(tone), undefined, String(tone))
 })

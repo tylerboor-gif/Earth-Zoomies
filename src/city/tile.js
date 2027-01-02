@@ -29,6 +29,7 @@ import { wallOfDrive } from '../yards/driveways.js'
 import { driveBeside, pathToDrive, straightTo, walksToStreet } from '../facts/drives.js'
 import { addOpenRoofs, addTrueChimneys } from '../facts/fittings.js'
 import { goesOn, NUMBERS, toCorners, whiteShare } from '../facts/fences.js'
+import { sheetMetal } from '../facts/roof-colours.js'
 import { inside } from '../facts/unmapped.js'
 import { withGuesses } from '../facts/guessed.js'
 import { blockRoof, takeHouses } from '../facts/house.js'
@@ -830,12 +831,13 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   const [ring] = metres
   const homely = HOMES.includes(kind)
   if (homely) judge(building, mesh.where, groundAt)
-  const usual = homely ? dressBy(styleHome(dress(kind, building.style, seed, building), building, mesh.where), building, mesh.where) : dress(kind, building.style, seed, building), look = building.chalet ? chaletLook(usual, seed) : building.adobe ? adobeLook(usual, seed) : usual
+  const usual = homely ? dressBy(styleHome(dress(kind, building.style, seed, building), building, mesh.where), building, mesh.where) : dress(kind, building.style, seed, building), own = building.chalet ? chaletLook(usual, seed) : building.adobe ? adobeLook(usual, seed) : usual
+  const metal = building.roofTone && !building.cap && (own.roof === 20 || own.roof === 22) && sheetMetal(building.roofTone), look = metal ? { ...own, roof: 22 } : own
   const era = (look.era ?? 0) * 32, trim = look.timber ?? (homely ? trimOf(look.era, seed) : [226, 223, 214])
   const urban = !building.adobe && isUrban(building) ? urbanLook(building, town.city) : undefined
   const colour = urban?.colour ?? (building.adobe ? undefined : isHome(kind) ? building.paint : aged(building.paint)) ?? look.colour
   // The spires of a great church are stone to the tip.
-  const roofColour = building.cap ?? building.roofTone ?? (kind === 'church' && building.height > 60 ? colour : look.roofColour)
+  const roofColour = building.cap ?? (metal || building.roofTone) ?? (kind === 'church' && building.height > 60 ? colour : look.roofColour)
   mesh.corner = [building.x, building.y].map(value => Math.floor(clamp(value / EXTENT, 0, .999) * PATCHES))
   mesh.seed = seed
   mesh.unseen = Boolean(building.unseen)
