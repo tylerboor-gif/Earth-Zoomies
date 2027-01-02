@@ -4,6 +4,7 @@ import { VectorTile, classifyRings } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
 import { FINE } from './cover.js'
 import { LAWN } from './even.js'
+import { layDry, thinned } from './dry.js'
 import { WOODS, floorAt, layFloor, wildWoods } from './woods.js'
 import { circleCurb } from '../src/city/turning-circles.js'
 import { fillRings, fillShapes } from '../src/yards/outline.js'
@@ -265,9 +266,12 @@ function strip(a, b, half) {
  * rest: awaited between the steps, so that others get their turn; it throws once nobody needs this any more. Returns how many parts were cleared, the drives of the homes: { id: [u, v, width in metres, 1 if it goes on beside the house] }, with no width where there is none and no room for one, and the middles of the sidewalks and patios:
  * { points, half: half as wide, in metres }, all across and down the tile from 0 to 1. A sidewalk is too fine for the photograph, so the ground below it is grass.
  */
-export async function clearYards({ size, pixels }, near, land, rest, closed, winter) {
+export async function clearYards({ size, pixels }, near, land, rest, closed, winter, dry = 0) {
   const side = size >> 1, parts = 2, rim = 48, share = side / parts, drives = {}, paths = []
-  if (!(land?.streets?.byteLength ?? land?.streets?.length)) return { done: 0, drives, walks: paths }
+  if (!(land?.streets?.byteLength ?? land?.streets?.length)) {
+    if (land) layDry({ size, pixels }, land.wide, dry, () => false, () => false)
+    return { done: 0, drives, walks: paths }
+  }
   // Every part reads the photograph as it was, also where the one before has changed it.
   const seen = new Uint8Array(side * side * 4)
   for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) {
@@ -352,6 +356,9 @@ export async function clearYards({ size, pixels }, near, land, rest, closed, win
   if (closed) {
     const { stone } = land, hard = (s, t) => { const k = Math.floor(t * FINE) * FINE + Math.floor(s * FINE); return stone && stone[k >> 3] >> (k & 7) & 1 }
     wildWoods(woods, closed, ready)
+    await rest()
+    const pale = layDry({ size, pixels }, land.wide, dry, ready, hard)
+    if (pale) thinned(woods, WOODS, pale)
     await rest()
     layFloor({ size, pixels }, woods, land.wide, ready, hard)
   }

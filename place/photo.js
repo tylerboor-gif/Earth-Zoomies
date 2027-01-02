@@ -11,7 +11,7 @@ import { evenGrass } from './even.js'
 import { layLawns } from './grass.js'
 import { latOf, load, ZOOM } from './load.js'
 import { clearBays, findBays } from './parking.js'
-import { desertAt, models, trees } from './trees.js'
+import { desertAt, drynessAt, models, trees } from './trees.js'
 import { isAwake, letRest, squaresWithHomes, winterSources, winterUrl } from '../src/facts/winter.js'
 import { clearYards, curbCars, grade, gradeOf, warmthOf } from './yards.js'
 
@@ -223,7 +223,7 @@ async function archive(x, y, land) {
     crowns = new Float32Array(seen.crowns.flatMap(({ x: px, y: py, radius, light, warm }) => [px / half, py / half, radius, light, warm]))
     console.log(`Trees of ${x}/${y}: ${crowns.length / 5} crowns in the sharp photograph in ${Math.round(performance.now() - began)} ms.`)
   }
-  const winter = await bare, began = performance.now(), { done, drives, walks, woods, sure } = land ? await clearYards({ size, pixels }, infrared, land, () => rest(x, y), closed, winter) : {}
+  const winter = await bare, began = performance.now(), { done, drives, walks, woods, sure } = land ? await clearYards({ size, pixels }, infrared, land, () => rest(x, y), closed, winter, await drynessAt(latOf(y + .5), lonOf(x + .5))) : {}
   if (land) console.log(`Yards of ${x}/${y}: ${done} of 4 parts and ${Object.keys(drives).length} drives${winter ? `, ${sure} of them seen while the trees are bare (${winter.credit}, ${winter.squares} squares in ${Math.round(winter.time / 100) / 10} s)` : ''} in ${Math.round(performance.now() - began)} ms, ${alive} of ${found} pictures with infrared.`)
   if (bays?.length) {
     clearBays({ size, pixels }, bays, land.wide)
@@ -276,7 +276,8 @@ self.onmessage = async ({ data: { id, op, x, y, zoom, ...job } }) => {
     if (zoom < 18 && american && share > .9) grade({ width: size, height: size, data: pixels }, [2, 1, 0])
     if (share > .5) {
       const began = performance.now()
-      evenGrass({ size, pixels }, american ? await desertAt(latOf(y + .5), lonOf(x + .5)) : 0)
+      const here = [latOf(y + .5), lonOf(x + .5)]
+      evenGrass({ size, pixels }, american ? Math.max(await desertAt(...here), await drynessAt(...here) * .6) : 0)
       if (size > 2048) console.log(`Grass of ${x}/${y} evened in ${Math.round(performance.now() - began)} ms.`)
     }
     let lawn

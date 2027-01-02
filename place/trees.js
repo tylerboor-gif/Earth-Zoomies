@@ -19,6 +19,7 @@ import { turf } from './grass.js'
 import { latOf, load, ZOOM } from './load.js'
 import { Packer, addMesh } from './pack.js'
 import { SLOTS } from './skin.js'
+import { drynessOf } from './dry.js'
 import { packThings } from './things.js'
 import { bushes } from './woods.js'
 
@@ -26,12 +27,17 @@ const EXTENT = 4096, MASK = 1024, MOST = 20000, STEEP = 1.5
 const URBAN = new Set(['commercial', 'industrial', 'retail', 'school', 'university', 'hospital', 'railway', 'garages', 'quarter', 'suburb', 'neighbourhood'])
 let flora
 const floras = () => flora ??= load('game://ecoregions.bin').then(response => response.arrayBuffer()).then(bytes => unzlibSync(new Uint8Array(bytes))).catch(() => undefined)
-/** How far a place is desert, from 0 to 1, without a step where one cell of the map meets the next. */
-export async function desertAt(lat, lon) {
-  const cells = await floras(), x = lon * 10 - .5, y = lat * 10 - .5, i = Math.floor(x), j = Math.floor(y), of = (i, j) => floraAt(cells, (j + .5) / 10, (i + .5) / 10).cover[3]
+/** What the map of plants says about a place, without a step where one cell of it meets the next. */
+async function coverAt(lat, lon, read) {
+  const cells = await floras(), x = lon * 10 - .5, y = lat * 10 - .5, i = Math.floor(x), j = Math.floor(y), of = (i, j) => read(floraAt(cells, (j + .5) / 10, (i + .5) / 10).cover)
   const row = j => of(i, j) * (1 - x + i) + of(i + 1, j) * (x - i)
   return row(j) * (1 - y + j) + row(j + 1) * (y - j)
 }
+
+/** How far a place is desert, from 0 to 1. */
+export const desertAt = (lat, lon) => coverAt(lat, lon, cover => cover[3])
+/** How dry it is there, from 0 to 1, see dry.js. */
+export const drynessAt = (lat, lon) => coverAt(lat, lon, drynessOf)
 
 /** How wide the crown is that the sharp photograph shows at a spot, in metres. sharp: see crowns.js. */
 function widths(sharp, wide) {
@@ -66,6 +72,14 @@ export function fitted(kind, tall, width, seed) {
   }
   const usual = width / SPECIES[kind].spread
   return { kind, tall: clamp(tall, usual * .85, usual * 1.2) }
+}
+
+const NEEDLES = new Set([KIND.pine, KIND.spruce, KIND.cypress, KIND.oak, KIND.maple, KIND.linden, KIND.locust, KIND.birch])
+/** Pinyon and juniper of dry country are low and as wide as they are tall, which the gnarled olive shows best. wild: no yard or street. known: a scan measured it. */
+export function dryTree({ kind, tall }, width, wild, known) {
+  if (!wild || !NEEDLES.has(kind)) return { kind, tall }
+  if (known ? tall > 8.5 : !width || width > 6.5) return { kind, tall }
+  return { kind: KIND.olive, tall: known ? Math.max(2.2, tall) : clamp(width * .95, 2.2, 6.5) }
 }
 
 /** Ground cover of a tile as masks from 0 to 255, north-west corner first. */
@@ -125,6 +139,7 @@ function scanned(grid, lat, lon) {
     return false
   }
   return {
+    sees: seen,
     /** The true height of a tree that was guessed to be so tall. */
     measure(x, y, guess) {
       if (!seen(x, y)) return guess
@@ -253,7 +268,7 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
     .filter(({ u, v }) => !outside(...inTile(u, v)))
   const { trees: planted } = plantTrees(place, sample, MOST, { ...known, sites })
 
-  const scan = scanned(grid, lat, lon), list = [], widthAt = sharp?.length ? widths(sharp, wide) : undefined
+  const dry = await drynessAt(lat, lon), scan = scanned(grid, lat, lon), list = [], widthAt = sharp?.length ? widths(sharp, wide) : undefined
   for (let i = 0; i < planted.length; i += 4) {
     const [s, t] = inTile(planted[i] / 65535, planted[i + 1] / 65535), last = planted[i + 3], tone = planted[i + 2] >> 10
     if (outside(s, t)) continue
@@ -261,6 +276,7 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
     // The scan may be older than the tree. A crown that the sharp photograph shows has the height that belongs to it, or nearly.
     const tall = sharp?.length ? Math.max(measured, guess * .8) : measured
     const fit = widthAt && !SPECIES[kind].low && !inWood(s, t) ? fitted(kind, tall, widthAt(s, t), seedOf(last)) : { kind: grownKind(kind, tall), tall }
+    if (dry > .2) Object.assign(fit, dryTree(scan ? { kind: fit.kind, tall: measured } : fit, widthAt?.(s, t), masks.urban[maskAt(s, t)] < 90, Boolean(scan?.sees(east, north))))
     list.push([east, north, heightAt(s, t), fit.tall, fit.kind, seedOf(last), (tone & 7) / 7, (tone >> 3) / 7])
   }
   if (scan) {
