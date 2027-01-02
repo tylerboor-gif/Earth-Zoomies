@@ -4,6 +4,7 @@ import './shims.js'
 import { choosePictures, isFine, seriesOf } from './archive.js'
 import { EMPTY_BYTES, photoSource } from '../src/aerial-tiles.js'
 import { SATELLITE_URL } from '../src/satellite.js'
+import { calmYards } from './calm.js'
 import { claimed, setClaims } from './claims.js'
 import { sharpCrowns } from './crowns.js'
 import { degreeMetres } from '../src/live-ground/recipe.js'
@@ -276,8 +277,9 @@ self.onmessage = async ({ data: { id, op, x, y, zoom, ...job } }) => {
     if (zoom < 18 && american && share > .9) grade({ width: size, height: size, data: pixels }, [2, 1, 0])
     if (share > .5) {
       const began = performance.now()
-      const here = [latOf(y + .5), lonOf(x + .5)]
-      evenGrass({ size, pixels }, american ? Math.max(await desertAt(...here), await drynessAt(...here) * .6) : 0)
+      const here = [latOf(y + .5), lonOf(x + .5)], bare = american ? Math.max(await desertAt(...here), await drynessAt(...here) * .6) : 0
+      if (zoom < 18 && american && job.lots && calmYards({ size, pixels }, job.lots, bare)) console.log(`Coarse yards of ${x}/${y} calmed in ${Math.round(performance.now() - began)} ms.`)
+      evenGrass({ size, pixels }, bare)
       if (size > 2048) console.log(`Grass of ${x}/${y} evened in ${Math.round(performance.now() - began)} ms.`)
     }
     let lawn

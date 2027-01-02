@@ -6,7 +6,7 @@ import { Held, middlesOf } from './held.js'
 // and the laser scan to one. The game asks for the nearest tile first.
 const TILERS = 2, PAINTERS = 2, REACH = 330, CLOSE = 140, BUDGET = 2.4e6
 
-const URGENT = new Set(['tile', 'sheet', 'claims', 'here', 'skyline', 'models']), SOON = new Set(['near', 'middle'])
+const URGENT = new Set(['tile', 'lots', 'sheet', 'claims', 'here', 'skyline', 'models']), SOON = new Set(['near', 'middle'])
 // Work for a place that he has left is dropped. The newest tile asked for tells where he is, or will be.
 const FAR = 8
 let centre
@@ -212,8 +212,8 @@ const WORK = {
   near: job => ask('near', job),
   photo: async job => {
     // The sharp photograph shows the ground without its trees and houses, and has to know where they are.
-    const land = job.zoom > 17 ? (await ask('landscape', job).catch(() => undefined))?.land : undefined
-    const { drives: seen, walks, bays, parked, crowns, closed, woods, ...picture } = await painterOf((job.x + job.y) % PAINTERS).ask('photo', { ...job, land: land && { rings: land.rings, ids: land.ids, streets: land.streets, wide: land.wide, stone: land.stone, circles: land.circles } })
+    const land = job.zoom > 17 ? (await ask('landscape', job).catch(() => undefined))?.land : undefined, lots = land ? undefined : (await ask('lots', job).catch(() => undefined))?.lots
+    const { drives: seen, walks, bays, parked, crowns, closed, woods, ...picture } = await painterOf((job.x + job.y) % PAINTERS).ask('photo', { ...job, lots, land: land && { rings: land.rings, ids: land.ids, streets: land.streets, wide: land.wide, stone: land.stone, circles: land.circles } })
     // Garages move to where the real drives end, so that the drive of the house and the one in the photograph are one.
     if (crowns?.length) Object.assign(placeOf(job.x, job.y), { sharp: crowns, closed, woods })
     // A door that turns into a garage while he looks at it would look like a fault, so that waits as the true forms do.
