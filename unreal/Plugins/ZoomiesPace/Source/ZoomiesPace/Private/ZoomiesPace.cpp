@@ -19,7 +19,9 @@
 #include "PacePipelines.h"
 #include "PipelineStateCache.h"
 #include "ProfilingDebugging/CsvProfiler.h"
+#include "RenderTargetPool.h"
 #include "RenderTimer.h"
+#include "RenderingThread.h"
 #include "RHI.h"
 #include "ShaderCompiler.h"
 #include "Styling/CoreStyle.h"
@@ -77,6 +79,8 @@ namespace
 		return 0;
 #endif
 	}
+
+	double GigabytesUsed() { return static_cast<double>(FPlatformMemory::GetStats().UsedPhysical) / (1 << 30); }
 
 	/** Those that took long enough to be seen. */
 	uint32 SlowOnes(const FPSORuntimeCreationStats& Of) { return Of.ComputePSOHitches + Of.GraphicsPSOHitches; }
@@ -183,6 +187,8 @@ struct FZoomiesPaceInner
 	/** The frames of the trip to this place, and its seconds. */
 	FPaceFrames Way;
 	double Travelled = 0;
+	/** Gigabytes in use before anything was made ahead. */
+	double Used = 0;
 	bool bRemembered = false;
 
 	FPaceFrames Seen;
@@ -634,12 +640,13 @@ void UZoomiesPace::WarmUp(double Seconds)
 {
 	FPacePipelines* const Ahead = Inner->Ahead.Get();
 	if (!Ahead) return;
+	Ahead->Watch();
 	const UZoomiesStage* const Stage = UZoomiesStage::Get(this);
 	UGameViewportClient* const View = GetWorld()->GetGameViewport();
 	const auto Say = [&](const TCHAR* When)
 	{
-		UE_LOG(LogZoomies, Log, TEXT("Smoothness: %d pipelines were made ahead %s, %.1f s of work, done after %.1f s, for %d materials and Unreal's own shaders. %u more were slow in the hidden pictures"),
-			Ahead->GetMade(), When, Ahead->GetWork(), Inner->AheadFor, Ahead->GetMaterials(), Inner->InHiding);
+		UE_LOG(LogZoomies, Log, TEXT("Smoothness: %d pipelines were made ahead %s, %.1f s of work, done after %.1f s, for %d materials and Unreal's own shaders. %u more were slow in the hidden pictures. Memory %.1f GB before, %.1f GB now"),
+			Ahead->GetMade(), When, Ahead->GetWork(), Inner->AheadFor, Ahead->GetMaterials(), Inner->InHiding, Inner->Used, GigabytesUsed());
 		UE_LOG(LogZoomies, Log, TEXT("Pipelines: for the materials %s"), *Ahead->GetPasses());
 		Inner->Step = EAhead::Done;
 	};
@@ -651,7 +658,7 @@ void UZoomiesPace::WarmUp(double Seconds)
 	if (Stage && !bWaits && Inner->Step != EAhead::Late && !Inner->bAsked[IsFinished()])
 	{
 		// He didn't wait. What is missing is made on the way, and the trip waits for it in space.
-		if (Inner->Step == EAhead::Begin) { Ahead->AddOwn(); AddRest(); }
+		if (Inner->Step == EAhead::Begin) { Inner->Used = GigabytesUsed(); Ahead->AddOwn(); AddRest(); }
 		if (Inner->bFinished) AddTestArea();
 		Inner->bAgain = true;
 		Next(EAhead::Late);
@@ -684,6 +691,7 @@ void UZoomiesPace::WarmUp(double Seconds)
 	case EAhead::Begin:
 		// Until the world has begun to play and the parts have said what they have.
 		if (Inner->Waited < 1) return;
+		Inner->Used = GigabytesUsed();
 		Ahead->AddOwn();
 		// Finished land first: the test area and the wonders need the most.
 		AddTestArea();
@@ -709,8 +717,10 @@ void UZoomiesPace::WarmUp(double Seconds)
 		// Shaders that these frames asked for.
 		if (ShadersLeft() > 0 && Inner->Waited < Patience) return;
 		Inner->InHiding += SlowOnes(PipelineStateCache::GetPSORuntimeCreationStats()) - SlowOnes(Inner->HiddenSince);
-		if (Inner->Step == EAhead::FinishedDrawn) BeginEarth();
-		else Say(TEXT("behind the welcome screen"));
+		if (Inner->Step == EAhead::FinishedDrawn) { BeginEarth(); return; }
+		// Finished land's light takes some 200 MB. Unreal would hold on to them for as long as he looks at the welcome screen, and longer.
+		ENQUEUE_RENDER_COMMAND(FreeHiddenPictures)([](FRHICommandListImmediate&) { GRenderTargetPool.FreeUnusedResources(); });
+		Say(TEXT("behind the welcome screen"));
 		return;
 	case EAhead::Late:
 		if (IsReady()) Say(TEXT("partly on the way"));

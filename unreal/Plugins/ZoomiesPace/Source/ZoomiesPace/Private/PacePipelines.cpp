@@ -52,6 +52,8 @@ namespace
 
 	/** Of one kind of shader, so many variants at most that nobody has asked for yet. */
 	constexpr int32 MostSpare = 12;
+	/** Gigabytes that stay free for the place he goes to: with less, none of those are made. */
+	constexpr double Room = 3;
 
 	/** Passes that Unreal would prepare for and that this game never draws: nobody asks for custom depth, and no lamp throws shadows. */
 	const TCHAR* const NeverDrawn[] = { TEXT("CustomDepth"), TEXT("OnePassPointLight"), TEXT("WaterInfo"), TEXT("LandscapeGrass") };
@@ -88,6 +90,13 @@ TUniquePtr<FPacePipelines> FPacePipelines::Create()
 	return Stopped < 2 ? TUniquePtr<FPacePipelines>(new FPacePipelines(Stopped == 0)) : nullptr;
 }
 
+void FPacePipelines::Watch()
+{
+	if (Later == 0 || bShort || FPlatformMemory::GetStats().AvailablePhysical > Room * (1 << 30)) return;
+	bShort = true;
+	UE_LOG(LogZoomies, Log, TEXT("Pipelines: memory is short, so %d that nobody has asked for yet are left out"), Later.load());
+}
+
 void FPacePipelines::Finish()
 {
 	if (!bMarked || Soon + Later > 0) return;
@@ -118,9 +127,9 @@ void FPacePipelines::Make(TUniqueFunction<void()>&& How, bool bSoon)
 {
 	std::atomic<int32>& Left = bSoon ? Soon : Later;
 	++Left;
-	AsyncPool(*Threads, [this, &Left, How = MoveTemp(How)]() mutable
+	AsyncPool(*Threads, [this, &Left, bSoon, How = MoveTemp(How)]() mutable
 	{
-		if (!bStop)
+		if (!bStop && (bSoon || !bShort))
 		{
 			const double From = FPlatformTime::Seconds();
 			How();

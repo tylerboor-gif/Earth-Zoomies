@@ -42,6 +42,8 @@ public:
 	/** Asks the materials again: the first time some of their shaders weren't there, or the settings were others. bOnlyKept: not those that LetGo forgets. */
 	void CollectAgain(bool bOnlyKept);
 
+	/** Call it in every frame. Leaves the rest of the spare ones out as soon as memory is short. */
+	void Watch();
 	/** Call it again and again once nothing more is asked for: the work is over when the last one is made. */
 	void Finish();
 
@@ -81,7 +83,7 @@ private:
 	/** In the making or in line for it: what he waits for, and what may come later. */
 	std::atomic<int32> Soon = 0, Later = 0, Made = 0;
 	std::atomic<int64> Work = 0;
-	std::atomic<bool> bStop = false;
+	std::atomic<bool> bStop = false, bShort = false;
 	TFuture<void> Remembering;
 	TSharedRef<bool> Alive = MakeShared<bool>(true);
 
