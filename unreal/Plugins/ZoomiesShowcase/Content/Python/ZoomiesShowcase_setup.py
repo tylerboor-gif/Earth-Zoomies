@@ -144,8 +144,8 @@ else
     Paint *= (1.0f + (Grain - 0.5f) * 0.10f * Clear) * (1.0f - 0.55f * Under);
     Normal = normalize(float3(sign(In) * Edge * 1.6f * Fade, (Grain - 0.5f) * 0.1f * Clear, 1.0f));
 }
-Paint *= 1.0f + (Sun - 0.5f) * 0.14f;
-Paint *= lerp(float3(1.0f, 1.0f, 1.0f), float3(0.82f, 0.79f, 0.71f), saturate(0.28f * Rain + 0.34f * Runs));
+Paint *= 1.0f + (Sun - 0.5f) * 0.09f;
+Paint *= lerp(float3(1.0f, 1.0f, 1.0f), float3(0.82f, 0.79f, 0.71f), saturate(0.22f * Rain + 0.10f * Runs));
 Paint *= lerp(float3(1.0f, 1.0f, 1.0f), float3(0.66f, 0.60f, 0.48f), saturate(Splash * (0.25f + 0.75f * Spots)) * 0.75f);
 Roughness = 0.52f + 0.18f * Rain;
 Occlusion = 1.0f - 0.6f * Under;

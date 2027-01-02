@@ -36,8 +36,8 @@ def hole(m,fr,r,deep,brick,c,back=None,e=.012):
     x0,z0,x1,z1=r
     if brick:            # the bricks turn into the opening, their rows go on
         A=fr.p; zero=m.zero; t=-deep
-        for x,a,b in ((x0,0.,t),(x1,t,0.)): m.quad('brick','wall',[A(x,z0,a),A(x,z0,b),A(x,z1,b),A(x,z1,a)],c,uv=[[x+a,z0-zero],[x+b,z0-zero],[x+b,z1-zero],[x+a,z1-zero]])
-        m.quad('brick','wall',[A(x0,z1,t),A(x1,z1,t),A(x1,z1,0.),A(x0,z1,0.)],c*[.8,.8,.8,1]); m.quad('brick','wall',[A(x0,z0,0.),A(x1,z0,0.),A(x1,z0,t),A(x0,z0,t)],c)
+        for x,a,b in ((x0,0.,t),(x1,t,0.)): m.quad('brick','wall',[A(x,z0,a),A(x,z0,b),A(x,z1,b),A(x,z1,a)],c*[.82,.82,.82,1],uv=[[x+a,z0-zero],[x+b,z0-zero],[x+b,z1-zero],[x+a,z1-zero]])
+        m.quad('brick','wall',[A(x0,z1,t),A(x1,z1,t),A(x1,z1,0.),A(x0,z1,0.)],c*[.6,.6,.6,1]); m.quad('brick','wall',[A(x0,z0,0.),A(x1,z0,0.),A(x1,z0,t),A(x0,z0,t)],c)
     else: x0,z0,x1,z1=x0-e,z0-e,x1+e,z1+e; reveal(m,fr,'trim','detail',x0,z0,x1,z1,-deep,0.,c)
     if back is None: return x0,z0,x1,z1
     m.quad('paint','detail',[fr.p(x0,z0,-deep),fr.p(x1,z0,-deep),fr.p(x1,z1,-deep),fr.p(x0,z1,-deep)],back)
@@ -47,13 +47,14 @@ def soldiers(m,fr,x0,x1,z0,z1,d,c,zero=.0016):
     for i in range(n): a,b=x0+(x1-x0)*i/n,x0+(x1-x0)*(i+1)/n; v=.0677*(2*i+40); m.quad('brick','detail',[fr.p(a,z0,d),fr.p(b,z0,d),fr.p(b,z1,d),fr.p(a,z1,d)],c,uv=[[zero,v],[zero,v+.0677],[zero+h,v+.0677],[zero+h,v]])
 def sash_window(m,fr,w,o,st):
     x0,z0,x1,z1=o['r']; brick=o['brick']; seed=o['seed']; bl=o.get('blind',0); x=(x0+x1)/2; W,H=min(kit.WINDOWS,key=lambda q:abs(q[0]-(x1-x0))+abs(q[1]-(z1-z0))); a,u=(x1-x0)/W,(z1-z0)/H
-    hole(m,fr,o['r'],.125,brick,W4(st['wallc'] if brick else st['trim'])); glass(m,fr,x0-.012,z0-.012,x1+.012,z1+.012,-.124,seed,bl); m.put(kit.name_window(W,H,brick,st['grid']),fr,x,z0,st['trim'],seed=seed,blind=bl,across=a,up=u)
+    D=.165 if brick else .125; hole(m,fr,o['r'],D,brick,W4(st['wallc'] if brick else st['trim'])); glass(m,fr,x0-.012,z0-.012,x1+.012,z1+.012,.001-D,seed,bl); m.put(kit.name_window(W,H,brick,st['grid']),fr,x,z0,st['trim'],seed=seed,blind=bl,across=a,up=u)
     if brick:
         c=W4(st['sill']); stone=st.get('stone')
         if stone is not None: vbox(m,fr,'concrete','detail',x0-.10,z0-.14,x1+.10,z0,0,.055,stone)
         else: vbox(m,fr,'brick','detail',x0-.07,z0-.10,x1+.07,z0,0,.040,c); soldiers(m,fr,x0-.07,x1+.07,z0-.10,z0,.0412,c)
-        if stone is not None and w['face']>.5 and g_in(fr,w,x0-.14,z1+.24) and g_in(fr,w,x1+.14,z1+.24): vbox(m,fr,'concrete','detail',x0-.13,z1,x1+.13,z1+.2,0,.022,stone)
-        elif g_in(fr,w,x0-.1,z1+.22) and g_in(fr,w,x1+.1,z1+.22): soldiers(m,fr,x0-.0677,x1+.0677,z1,z1+.2032,.003,W4(st['wallc']))
+        high=next((q for q in (.2032,.155,.11) if g_in(fr,w,x0-.14,z1+q+.03) and g_in(fr,w,x1+.14,z1+q+.03)),0.)       # as tall as the wall has room above
+        if high and stone is not None and w['face']>.5: vbox(m,fr,'concrete','detail',x0-.13,z1,x1+.13,z1+high,0,.022,stone)
+        elif high: soldiers(m,fr,x0-.0677,x1+.0677,z1,z1+high,.003,W4(st['wallc']))
     life.below_the_window(m,fr,w,o,st['trim'])
     if o.get('shutters') and H>1.: [m.put(f'Shutter_{round(H*100)}_{st["leaf"]}',fr,x+s*((x1-x0)/2+(.03 if brick else .098)+.19),z0-.01,st['trim'],st['shutter'],up=u) for s in (-1,1)]
 def door(m,fr,w,o,st):
@@ -235,7 +236,7 @@ def build(h,spec,seed=0):
     """h: Home-like with blocks and base (z of the ground there); spec: panels with mat and openings, style"""
     rng=np.random.default_rng(seed+5); m=Shell(); m.zero=h.base; m.home=h; st=dict(spec['style']); flats_=any(o['kind']=='balcony' for w in spec['panels'] for o in w['openings'])
     st.update(leaf=int(rng.random()<.35),leafs=str(rng.choice(('six','craft','light'),p=(.45,.30,.25))),grand=bool(rng.random()<.6),garage='short' if flats_ else str(rng.choice(('short','short_lights','long','long_lights','carriage_lights'),p=(.22,.20,.10,.20,.28))),gate=st['trim'])
-    q=np.random.default_rng(int(abs(h.base*1000))%99991); st['stone']=[(.84,.80,.71,1.),(.78,.75,.69,1.),(.88,.86,.80,1.)][int(q.integers(3))] if q.random()<.45 else None       # limestone sills and lintels in brick walls, as Kentucky has them
+    q=np.random.default_rng(int(abs(h.base*1000))%99991); st['stone']=[(.84,.80,.71,1.),(.78,.75,.69,1.),(.88,.86,.80,1.)][int(q.integers(3))] if q.random()<.6 else None       # limestone sills and lintels in brick walls, as Kentucky has them
     if 'carriage' in st['garage'] and rng.random()<.45: st['gate']=((.44,.37,.30),(.33,.25,.19),(.62,.58,.52),(.30,.31,.33))[rng.integers(4)]
     for w in spec['panels']:
         fr=Frame(w); ops=w['openings']

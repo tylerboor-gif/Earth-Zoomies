@@ -9,10 +9,11 @@ W=[1.,1.,1.,1.]; BRASS=[.60,.50,.33,1.]; IRON=[.16,.155,.15,1.]; STEEL=[.58,.58,
 p=lambda x,z,d:np.array([x,-d,z],float)
 N=np.array([0,-1.,0])
 def sweep(m,slot,r,prof,c=W,wide=(1,1,1,1),foot=False,skip=()):
-    """a moulding led round a rectangle, its corners mitred. prof: (how far inside the edge, how far out), wide: factors for bottom, right, top, left; foot: stands on the ground, no piece below"""
+    """a moulding led round a rectangle, its corners mitred. prof: (how far inside the edge, how far out), wide: factors for bottom, right, top, left; foot: stands on the ground, no piece below. c: one colour, or one for each step of the moulding"""
     x0,z0,x1,z1=r; b,ri,t,l=wide
     at=lambda a:[(x0+a*l,z0+(0 if foot else a*b)),(x1-a*ri,z0+(0 if foot else a*b)),(x1-a*ri,z1-a*t),(x0+a*l,z1-a*t)]
-    for (a,d),(e,g) in zip(prof,prof[1:]):
+    C=c if isinstance(c,list) and isinstance(c[0],(list,tuple)) else [c]*len(prof)
+    for (a,d),(e,g),c in zip(prof,prof[1:],C):
         O,I=at(a),at(e)
         for i in range(4):
             if (foot and i==0) or i in skip: continue
@@ -61,12 +62,12 @@ def sill(m,r,dep):
     rail(m,'trim',x0-.088,x1+.088,[(0,z0-.108),(.010,z0-.108),(.018,z0-.098),(.018,z0-.036),(0,z0-.036)])
 def sash(m,r,d,grid,kind,foot=1.):
     """one of the two halves that slide. Its foot is higher than its other sides"""
-    sweep(m,'trim',r,[(0,d-.034),(0,d-.002),(.002,d),(.029,d),(.034,d-.005),(.040,d-.016),(.042,d-.018)],wide=(foot,1,1,1)); x0,z0,x1,z1=r; g=(x0+.042,z0+.042*foot,x1-.042,z1-.042); pane(m,g,d-.018,kind)
+    sweep(m,'trim',r,[(0,d-.034),(0,d-.002),(.002,d),(.029,d),(.034,d-.005),(.040,d-.016),(.042,d-.018)],[[k,k,k,1.] for k in (.45,.70,1.,.90,.74,.62)],wide=(foot,1,1,1)); x0,z0,x1,z1=r; g=(x0+.042,z0+.042*foot,x1-.042,z1-.042); pane(m,g,d-.018,kind)
     if grid: bars(m,g,d-.018,max(2,int(round((g[2]-g[0])/.27))),max(1,int(round((g[3]-g[1])/.36))))
 def window(w,h,brick,grid):
     m=Mesh(); r=(-w/2,0.,w/2,h); x0,z0,x1,z1=r
     if brick:          # set back behind the bricks, with a moulding in the corner
-        dep=-.060; sweep(m,'trim',r,[(0,dep-.04),(0,dep+.022),(.004,dep+.028),(.012,dep+.030),(.020,dep+.024),(.034,dep+.022),(.040,dep+.014),(.044,dep),(.046,dep-.06)]); f=.046
+        dep=-.098; sweep(m,'trim',r,[(0,dep-.04),(0,dep+.022),(.004,dep+.028),(.012,dep+.030),(.020,dep+.024),(.034,dep+.022),(.040,dep+.014),(.044,dep),(.046,dep-.06)],[[k,k,k,1.] for k in (.6,.82,.95,1.,.95,.9,.78,.6)]); f=.046
         rail(m,'trim',x0+.002,x1-.002,[(dep,.002),(dep+.046,-.001),(dep+.050,.004),(dep+.050,.018),(dep+.044,.024),(dep,.034)])
     else: dep=-.030; casing(m,r,dep); sill(m,r,dep); head(m,r); sweep(m,'trim',r,[(0,dep),(.034,dep),(.038,dep-.004),(.042,dep-.008),(.042,dep-.085)]); f=.042
     a,b,c,d=x0+f,z0+f*.7,x1-f,z1-f
@@ -87,8 +88,8 @@ def shutter(w,h,kind):
         for x in (r[0]+.010,): rail(m,'metal',x-.016,x+.030,[(0,z-.012),(d+.003,z-.012),(d+.005,z),(d+.003,z+.012),(0,z+.012)],IRON)
     return m
 def panel(m,slot,r,d,deep=.011,c=W):
-    """a raised panel in its frame: a bead, a groove, a slope, a field"""
-    sweep(m,slot,r,[(0,d),(.004,d-.001),(.009,d-.005),(.013,d-deep),(.020,d-deep),(.058,d-.002),(.061,d-.002)],c); x0,z0,x1,z1=r; face(m,slot,(x0+.061,z0+.061,x1-.061,z1-.061),[],d-.002,c)
+    """a raised panel in its frame: a bead, a groove, a slope, a field. Little light falls into the groove; on a wall in the shade nothing else shows that there is one"""
+    dim=lambda k:[c[0]*k,c[1]*k,c[2]*k,c[3]]; sweep(m,slot,r,[(0,d),(.004,d-.001),(.009,d-.005),(.013,d-deep),(.022,d-deep),(.036,d-deep*.62),(.058,d-.002),(.061,d-.002)],[dim(k) for k in (.92,.74,.50,.44,.66,.88,1.)]); x0,z0,x1,z1=r; face(m,slot,(x0+.061,z0+.061,x1-.061,z1-.061),[],d-.002,c)
 def light(m,slot,r,d,nx=1,nz=1,c=W):
     """a pane in a door with its beading"""
     sweep(m,slot,r,[(0,d),(0,d+.008),(.006,d+.012),(.016,d+.010),(.022,d+.003),(.024,d-.004)],c); x0,z0,x1,z1=r; g=(x0+.024,z0+.024,x1-.024,z1-.024); pane(m,g,d-.004,.75); bars(m,g,d-.004,nx,nz,slot,c=c)
