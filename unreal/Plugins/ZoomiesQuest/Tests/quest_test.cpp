@@ -195,6 +195,8 @@ struct Scenes {
   Senses s;
   std::map<What, int> count;
   std::set<std::string> lines;
+  std::map<std::string, int> told; // how often each began
+  std::string last;
   static constexpr double dt = 1 / 30.0;
 
   explicit Scenes(const Quest& quest, Before before = {}) : play(quest, earth, 1, before) {
@@ -209,6 +211,8 @@ struct Scenes {
       play.tick(dt, s);
       for (const Event& event : play.events()) ++count[event.what];
       if (*play.words()) lines.insert(play.words());
+      if (last != play.words() && *play.words()) ++told[play.words()];
+      last = play.words();
       Vec to;
       if (play.target(to)) EXPECT(std::isfinite(to.x + to.y + to.z), "a marker nowhere");
       play.task(); // and no crash
@@ -292,7 +296,8 @@ static void logic(const Quest& quest) {
     // Twice wrong: what was wrong is said first, then help, and a marker on the right one.
     Vec to;
     EXPECT(play.isHinting() && play.target(to) && away(to, middleOf(quest.signs[0])) < .01, "no help after two mistakes");
-    EXPECT(one.lines.count(quest.wrong[1]) && one.lines.count(quest.signs[0].hint), "the help came over the words before it");
+    EXPECT(one.lines.count(quest.early) && one.lines.count(quest.signs[0].hint), "the help came over the words before it");
+    EXPECT(!one.lines.count(quest.wrong[0]), "\"%s\" before any was lit", quest.wrong[0]);
     // A wall in the way of the beam.
     s.at = {0, 111, 54};
     s.beam = true;
@@ -448,6 +453,7 @@ static void wayward(const Quest& quest) {
     one.run(60);
     EXPECT(one.play.stage() == Stage::Done && one.count[What::Finished] == 1 && one.lines.count(quest.calm), "stage %d, he throws for ever", static_cast<int>(one.play.stage()));
     EXPECT(one.count[What::Strike] < strikes + 15, "%d bolts after he gave up", one.count[What::Strike] - strikes);
+    for (const char* line : quest.chase) EXPECT(one.told[line] == 1, "\"%s\" %d times, a joke is told once", line, one.told[line]);
   }
   {
     // He takes it and goes to the other side of the Earth: no lightning there.
@@ -522,7 +528,7 @@ static void data() {
     EXPECT(ids.insert(quest.id).second, "%s twice", quest.id);
     for (const auto* list : {&quest.times, &quest.plus}) for (const Change& change : *list)
       EXPECT(tuning.find(std::string("double ") + change.number + " =") != std::string::npos, "ZoomiesFlight has no number called %s", change.number);
-    std::vector<const char*> all = {quest.note, quest.open, quest.gift, quest.over, quest.later, quest.thrown, quest.through, quest.held, quest.calm};
+    std::vector<const char*> all = {quest.note, quest.open, quest.gift, quest.over, quest.later, quest.thrown, quest.through, quest.held, quest.early, quest.calm};
     for (const auto* lines : {&quest.call, &quest.again, &quest.rings, &quest.arrived, &quest.inside, &quest.back, &quest.wrong, &quest.taken, &quest.chase, &quest.home}) {
       EXPECT(!lines->empty(), "nothing to say");
       all.insert(all.end(), lines->begin(), lines->end());
