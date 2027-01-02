@@ -15,6 +15,17 @@ def ground(p):
 def level(h,w,x=None):
     """the ground in front of a wall, or of one spot on it. A house on a slope has its lowest floor open on one side and under the ground on the other"""
     fr=Frame(w); x0,_,x1,_=fr.poly(w['poly']).bounds; xs=np.linspace(x0+.2,x1-.2,7) if x is None else np.array([x-.8,x,x+.8]); return float(np.median(ground(h.world(fr.p(xs,h.base,.9))[...,:2])))
+def tie(h,C):
+    """chimneys that stand beside a wall come up along it, the others through the roof"""
+    ps=walls(h.blocks,h.base); out=[]
+    for c in C:
+        c=dict(c,i=None); near=[]
+        for i,w in enumerate(ps):
+            fr=Frame(w); x=c['m'][fr.o]*fr.f; off=(c['m'][fr.ax]-fr.line)*fr.sg; x0,z0,x1,z1=fr.poly(w['poly']).bounds
+            if x0+.3<x<x1-.3 and z0<h.base+1. and -.75<off<1.1: near.append((abs(off-.3),i,float(np.clip(x,x0+.75,x1-.75) if x1-x0>1.6 else x)))
+        if near: _,c['i'],c['x']=min(near)
+        out.append(c)
+    return out
 def flats(h,ps):
     """rented homes on several floors, not one family's house"""
     if shapely.union_all([shapely.box(*q.r) for q in h.blocks]).area<500: return False

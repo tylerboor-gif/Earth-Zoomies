@@ -52,7 +52,7 @@ def green(G,rng,F,soil,Z,H,TP):
                 f=float(nn@fr); s=.7
                 while s<L-.5:
                     step=rng.uniform(.95,1.5); p=a+d*s+nn*rng.uniform(.75,1.0); w=h.M@p+h.c; v=at(low,w[None])[0]; p2=dict(front=.72,side=.12)['front' if f>.7 else 'side']
-                    if abs(w).max()<EXT-2 and at(F['dR'],w[None])[0]>.8 and at(F['dC'],w[None])[0]>.55 and ((.3<v<2.) or (v<=.3 and rng.random()<p2)): S.append((*w,v if v>.3 else rng.uniform(.5,.95),f)); 
+                    if abs(w).max()<EXT-2 and at(F['dR'],w[None])[0]>.8 and at(F['dC'],w[None])[0]>.55 and ((.3<v<2.) or (v<=.3 and rng.random()<p2)) and not any(np.hypot(*(p-q_))<1.5 for q_ in getattr(h,'steps',())): S.append((*w,v if v>.3 else rng.uniform(.5,.95),f)); 
                     s+=step
     S=np.array(S); i=(S[:,2]<2.2)&((S[:,2]>.25)); S=S[i]; k=np.where(S[:,2]>1.25,'bush',np.where(S[:,2]>.85,'yew',np.where(rng.random(len(S))<.62,'box','low')))
     T=dict(np.load(O+'peaks.npz')); j=(T['h']>.9)&(T['h']<=1.9)&(T['near']>1.6)&~T['paved']&~T['water']&(T['area']>.6)&(T['hits']>=3)&inside(T['x'],T['y']); S2=np.c_[T['x'][j],T['y'][j],T['h'][j],0*T['h'][j]]; S=np.r_[S,S2]; k=np.r_[k,np.where(S2[:,2]>1.35,'bush','yew')]; z=at(soil,S[:,:2])-.03
@@ -108,8 +108,22 @@ def joined(L,Z,F):
         f['n']=np.linalg.norm(f['b']-f['a'])
         if f['n']>13 or (tie==2 and f['n']>2) or (tie==1 and f['n']>5): keep.append(f)
     return keep
+def off_slabs(J,F):
+    """no fence stands on a drive, a walk or a street: it ends before them. Only a gate over a path, with fence on both sides, stays"""
+    import cv2; hard=(F['conc']|F['road'])&(F['hm']==0); deep=cv2.distanceTransform(hard.astype(np.uint8),cv2.DIST_L2,3)*.25; out=[]; cut=0.
+    for f in J:
+        n=f['n']; t=np.arange(0,n+.05,.1); d=(f['b']-f['a'])/n; on=at(deep,f['a']+d*t[:,None])>.38      # along the edge of a slab it may stand
+        e=np.flatnonzero(np.diff(np.r_[0,on.astype(int),0])).reshape(-1,2); free=[]; at_=0.
+        for a,b in e:
+            a,b=t[a]-.3,t[b-1]+.3
+            if b-a<2.1 and a>1.5 and n-b>1.5: continue
+            free.append((at_,max(a,at_))); cut+=b-a; at_=b
+        free.append((at_,n)) if at_<n else None
+        for a,b in free:
+            if b-a>(1.8 if len(free)>1 else 0): out.append(dict(f,a=f['a']+d*a,b=f['a']+d*b,n=b-a))
+    print('fences',round(sum(f['n'] for f in out)),'m, kept off slabs',round(cut),'m'); return out
 def fences(G,rng,F,soil,Z):
-    B={}; J=joined([f for f in pickle.load(open(O+'fences2.pkl','rb')) if f['s']>.58 and np.linalg.norm(f['b']-f['a'])>2.8],Z,F)
+    B={}; J=off_slabs(joined([f for f in pickle.load(open(O+'fences2.pkl','rb')) if f['s']>.58 and np.linalg.norm(f['b']-f['a'])>2.8],Z,F),F)
     # one yard has one kind of fence: what touches votes together
     g=[shapely.LineString([f['a'],f['b']]).buffer(.4) for f in J]; t=shapely.STRtree(g); own=list(range(len(J)))
     def root(i):

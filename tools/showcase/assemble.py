@@ -14,7 +14,7 @@ def front(h):
 def house(a):
     i,r=a
     try:
-        h=Home(r); sp=rules.guess(h,front(h),i,ROOF[i]['rgb'] if i in ROOF else None,SEEN.get(i),hints.of(h),CHIM.get(i,())); g=rules.build(h,sp,i); 
+        h=Home(r); sp=rules.guess(h,front(h),i,ROOF[i]['rgb'] if i in ROOF else None,SEEN.get(i),hints.of(h),hints.tie(h,CHIM.get(i,()))); g=rules.build(h,sp,i); 
         for e in g.values(): e['p']=e['p']-np.array([0,0,h.base],np.float32)
         z=max(float(b.H(np.array([[(b.r[0]+b.r[2])/2,(b.r[1]+b.r[3])/2]])).max()) for b in h.blocks)-h.base; lo=[]
         for b in h.blocks:

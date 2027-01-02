@@ -37,11 +37,13 @@ Large streets and open country:
 - `s9b_bridge.py`, `deck.py`: bridges. The scan marks the points on a deck (class 17), which gives outline, slope and crown to 2 cm. The street on top leaves the ground's plan and comes back on the deck, the streets below go on underneath. Motorways get one width over a long way. `s10_ground.py` builds walls, girders, columns (beside the streets below, in the slant of the deck's ends) and abutments.
 - `s11_maps.py` also names every open field by its colour in the photo: pale is hay (gets bales), grey is a crop, green is pasture, tan is meadow. Its rows are the photo's own, smoothed along their direction. Names are kept in `shared/country_*.npz`, so that neighbours agree on a field that lies in both.
 
+`porch.py` turns every low roof beside a house into a porch: ceiling, beam, posts, floor and steps, and the front door belongs below it. A low roof on the house is a dormer, a strip that stands alone was a hedge.
+
 `hints.py` reads the plan from above for each house: a drive that ends at a wall means a garage door there, a patio the door to the garden.
 
 **To look at it:** `see.py` draws the finished files with Blender in half a minute; `versus.py` puts a real slanted photo above our scene from the same camera.
 
-**To check it:** `seams.py <Content/Place> <map.jpg>` lays all finished pieces side by side, compares heights, surfaces and colours along every shared edge (neighbours agree to 1 cm) and draws one map. `lookout.py` and `border.py` print camera lines for the robot player: clear of trees and walls on a lawn or a street, or along the streets that cross an edge.
+**To check it:** `holes.py <Homes.zsm>` looks at finished houses from all sides and counts looks that meet the back of a surface, so a missing underside or a slit between two walls shows up in a minute (0.001 is good, it was 0.002 to 0.01 before 2027-01-02); with a house and a camera it draws one in two seconds, backs in red. `seams.py <Content/Place> <map.jpg>` lays all finished pieces side by side, compares heights, surfaces and colours along every shared edge (neighbours agree to 1 cm) and draws one map. `lookout.py` and `border.py` print camera lines for the robot player: clear of trees and walls on a lawn or a street, or along the streets that cross an edge.
 
 The builders: `rules.py` (what a house of this size and time has), `build_house.py` and `facade.py` (walls, windows, doors, roofs, gutters), `trees.py` (trees that grow), `props.py` (fences, mailboxes, lamps), `cars.py` (the game's own cars), `grass.py`. `preview.py` draws a model with Blender, `v_*.py` draw results on the photo.
 
