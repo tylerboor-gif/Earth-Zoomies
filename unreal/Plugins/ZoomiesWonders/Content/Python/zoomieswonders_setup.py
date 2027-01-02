@@ -17,7 +17,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import wonder_places  # noqa: E402
 
-BUILD = 9                                                                       # raise it, and every wonder is made again
+BUILD = 11                                                                       # raise it, and every wonder is made again
 ROOT = "/ZoomiesWonders"
 ART = HERE.parents[1] / "Art"
 WONDERS = ("giza", "pharos", "olympia", "mausoleum", "babylon", "rhodes", "artemis")
@@ -32,6 +32,12 @@ BEYOND_FROM = {"pharos": 1990}
 
 # Leaves whose picture, shade and tint are each dark already: together they came out black.
 PAINT = {"M_Pharos_Scrub": (5.2, 5.0, 6.0), "M_Pharos_TreeCrowns": (2, 2, 2), "M_Pharos_TreeCrowns2": (3, 3, 3), "M_Olympia_TreeLeaves": (2.6, 2.6, 2.4), "M_Rhodes_TreeLeaves": (2.6, 2.6, 2.4), "M_Mausoleum_TreeLeaves": (2.6, 2.6, 2.4), "M_Artemis_TreeLeaves": (2.6, 2.6, 2.4)}
+
+# Figures carved of marble. In the files they are of limestone, which comes out green and as dull as old bronze beside the white columns.
+MARBLE = {"M_Artemis_Figures", "M_Mausoleum_Statues", "M_Olympia_MarbleFigure"}
+
+# What glows although its file does not say so: the flames of the oil lamps.
+GLOW = {"M_Babylon_Ember": (2.6, 1.0, .20)}
 
 # What shimmers in each wonder's gate.
 SHINE = {
@@ -434,12 +440,12 @@ def dress(wonder, book, masters):
             continue
         maps = {}
         for kind, key in (("color", "ColorMap"), ("normal", "NormalMap"), ("rough", "RoughMap"), ("glow", "GlowMap")):
-            uri = m["maps"][kind]
+            uri = f"stone/marble_{kind}.jpg" if title in MARBLE and kind != "glow" else m["maps"][kind]
             if uri:
                 shared = uri.startswith("stone/")
                 maps[key] = picture((ART if shared else source) / uri, f"{ROOT}/Stone" if shared else f"{folder}/Pictures", kind)
         numbers = {"HasCorner": painted, "RoughBase": m["rough"], "MetalBase": m["metal"], "Steep": m["slope"], "Bronze": m["bronze"] and painted, "Shade": m["shade"] and painted, "Share": m["color"][3]}
-        colors = {"Paint": PAINT.get(title, m["color"]), "Glow": m["glow"]}
+        colors = {"Paint": (.90, .86, .79) if title in MARBLE else PAINT.get(title, m["color"]), "Glow": GLOW.get(title, m["glow"])}
         stone = m["stone"]
         if stone:
             numbers.update(Tile=stone["tile"], Macro=stone["macro"], Dust=stone["dust"], Moss=stone["moss"])
