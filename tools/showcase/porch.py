@@ -57,7 +57,7 @@ def before(ports,h,fr,w):
     return out
 def build(m,h,ports,panels,st,seed):
     from build_house import Frame,vbox,W4,wall_surface; from hints import ground
-    import kit as kit; rng=np.random.default_rng(seed+77); tr=W4(st['trim']); kind=int(rng.choice(4,p=[.5,.25,.1,.15])); U=unary_union([b.W for b in h.blocks if b.kind=='house']); G=lambda q:ground(h.world(np.c_[np.atleast_2d(q),np.zeros(len(np.atleast_2d(q)))])[:,:2]); stone=[.86,.85,.82,1.]; h.steps=[]
+    import kit as kit, life; rng=np.random.default_rng(seed+77); tr=W4(st['trim']); kind=int(rng.choice(4,p=[.5,.25,.1,.15])); U=unary_union([b.W for b in h.blocks if b.kind=='house']); G=lambda q:ground(h.world(np.c_[np.atleast_2d(q),np.zeros(len(np.atleast_2d(q)))])[:,:2]); stone=[.86,.85,.82,1.]; h.steps=[]
     brick=next((w['mat'].get('low') or w['mat'] for w in panels if (w['mat'].get('low') or w['mat'])['kind']=='brick'),None)
     if kind>1 and brick is None: kind=0
     wants=rng.random()<.3
@@ -90,6 +90,7 @@ def build(m,h,ports,panels,st,seed):
                 t=cd[fd.o]; _,t0,t1=min(run,key=lambda f:abs(np.clip(t,f[1],f[2])-t)); wide=min(1.5,t1-t0-.1); t=np.clip(t,t0+wide/2,t1-wide/2); fs=Frame(dict(axis=fd.ax,sign=fd.sg,line=b.w[k]+fd.sg*.14)); x=t*fs.f; out=G(fs.p(x,0.,.5)[None,:2])[0]; n=int(np.ceil((top-out)/.18-.15))-1
                 h.steps.append(fs.p(x,0.,.5)[:2])
                 for i in range(min(n,7)): vbox(m,fs,'concrete','detail',x-wide/2,out-.4,x+wide/2,top-(top-out)/(n+1)*(i+1),i*.3,(i+1)*.3,stone)
+            life.on_the_porch(m,panels,near,zc,top,p['deep'],seed)
         floor=top if top is not None else med
         m.flat('trim','detail',A,lambda v:np.c_[v,np.full(len(v),zc)],[0,0,-1.],tr*[.97,.97,.97,1]); bh=float(np.clip(zc-floor-2.18,.1,.26)); zb=zc-bh; spots=[]
         for k,t0,t1 in p['free']:

@@ -214,6 +214,6 @@ def catalogue():
     K.update({f'Shutter_{round(h*100)}_{k}':shutter(.38,h+.02,k) for _,h in WINDOWS[:3] for k in (0,1)})
     K.update({f'Door_{k}{"_grand" if g else ""}':door(*DOOR,k,g) for k in ('six','craft','light') for g in (0,1)})
     K.update({f'Garage_{round(w*100)}_{k}{"_lights" if l else ""}':garage(w,2.15,k,l) for w in GARAGES for k,l in (('short',0),('short',1),('long',0),('long',1),('carriage',1))})
-    K.update({f'Post_{k}':column(k) for k in ('square','round','taper')},Rail=rails()); K.update(Balcony=balcony(),Slider=slider(*SLIDER),Lamp=lamp(),GableVent=vent()); return {k:m.done() for k,m in K.items()}
+    K.update({f'Post_{k}':column(k) for k in ('square','round','taper')},Rail=rails()); K.update(Balcony=balcony(),Slider=slider(*SLIDER),Lamp=lamp(),GableVent=vent()); import life; K.update(life.catalogue()); return {k:m.done() for k,m in K.items()}
 if __name__=='__main__':
     K=catalogue(); print(len(K),'pieces',sum(len(e['t']) for g in K.values() for e in g.values()),'triangles'); [print(f'{k:24}',sum(len(e['t']) for e in g.values()),{s:len(e['t']) for s,e in g.items()}) for k,g in K.items()]

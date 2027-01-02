@@ -1,7 +1,7 @@
 # The planted bed along the street front: bark, a little curved, round the porch too, open before every door and garage. From above it lies under the eaves and the shrubs, so it goes by habit:
 # six houses in seven here have one. Draws it into the picture of the ground (after s11_maps) and keeps where the shrubs stand, for place.py. usage: s11b_beds.py <Content/Place/p_..>
 import os; os.environ['OPENBLAS_NUM_THREADS']=os.environ['OMP_NUM_THREADS']='1'
-from facade import *; import rules, hints, porch, pickle, time, sys, multiprocessing as mp, cv2, assemble
+from facade import *; import rules, hints, porch, life, pickle, time, sys, multiprocessing as mp, cv2, assemble
 from build_house import Frame
 N=N25; r=2*EXT/N; SHARE=.86
 def bed(a):
@@ -15,6 +15,8 @@ def bed(a):
                 if o['kind'] not in('door','slider','garage'): continue
                 x0,_,x1,_=o['r']; x=(x0+x1)/2; deep=max([p['deep'] for p in sp['ports'] for q in w['port'] if q[0]<x<q[1]],default=0.); far=porch.stoop(h,f,x,o['r'][1],hints.ground,deep)[3]+1. if o['kind']=='door' else deep+2.5; e=max(.85,(x1-x0)/2+.1) if o['kind']!='garage' else (x1-x0)/2+.2
                 ways.append(shapely.Polygon(h.world(f.p(np.array([x-e,x+e,x+e,x-e]),0.,np.array([0,0,far,far]))[:,:2])))
+                x=life.bin_spot(w,o) if o['kind']=='garage' else None
+                if x is not None: ways.append(shapely.Polygon(h.world(f.p(np.array([x-.45,x+.45,x+.45,x-.45]),0.,np.array([0,0,1.1,1.1]))[:,:2])))
         if rng.random()>SHARE: return i,None,ways
         if foot.area<55: return i,None,ways
         D=rng.uniform(1.45,2.1); E=[]; zone=[]

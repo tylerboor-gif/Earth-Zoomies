@@ -1,6 +1,6 @@
 # The finished house: every board, pane and gutter, from the blocks and a description of its walls. Building frame, metres, z from the base.
 # What stands in its openings comes from the shared set (kit.py): here is only the shell, and a list of which piece goes where.
-from house import *; from mesh import Mesh; import kit
+from house import *; from mesh import Mesh; import kit, life
 from shapely.geometry import MultiLineString
 W4=lambda c:np.r_[np.asarray(c,float)[:3],1.]
 class Frame:
@@ -58,6 +58,7 @@ def door(m,fr,w,o,st):
     grand=room and not under and st['grand']; m.put(f'Door_{st["leafs"]}{"_grand" if grand else ""}',fr,x,z0,st['trim'],c,across=(x1-x0)/W,up=(z1-z0)/H)
     if under: vbox(m,fr,'concrete','detail',x0-.32,z0-.5,x1+.32,z0,0,.62,[.86,.85,.82,1.])
     else: stoop(m,fr,w,x,z0)
+    if w['face']>.5: life.by_the_door(m,fr,o,under)
     beside(m,fr,w,[x1+(.42 if grand else .34)],z0+1.72)
 def stoop(m,fr,w,x,z0):
     """a landing one can stand on, steps down to the lawn, and where there are three or more of them an iron rail on both sides"""
@@ -86,7 +87,7 @@ def garage(m,fr,w,o,st):
     if g.min()<z0+.002 and z0-g.min()<.45:
         for a,b,u,v in zip(xs,xs[1:],g,g[1:]): m.quad('concrete','detail',[fr.p(a,u,D),fr.p(b,v,D),fr.p(b,z0+.006,.012),fr.p(a,z0+.006,.012)],c,uv=[[a-X,1+D],[b-X,1+D],[b-X,1.],[a-X,1.]])
         for x,u,k in ((xs[0],g[0],1),(xs[-1],g[-1],-1)): q=[fr.p(x,u-.3,.012),fr.p(x,u-.3,D),fr.p(x,u,D),fr.p(x,z0+.006,.012)]; m.quad('concrete','detail',q if k>0 else q[::-1],c)
-    beside(m,fr,w,(x0-.34,x1+.34),z0+1.75)
+    beside(m,fr,w,(x0-.34,x1+.34),z0+1.75); life.by_the_garage(m,fr,w,o,ground)
 def beside(m,fr,w,xs,z):
     """a coach lamp, where the wall has room for it"""
     for x in xs:
