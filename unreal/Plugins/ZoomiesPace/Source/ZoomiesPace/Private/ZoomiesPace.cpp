@@ -16,6 +16,7 @@
 #include "../Core/Pace.h"
 #include "PaceLooks.h"
 #include "PaceMemory.h"
+#include "PacePipelines.h"
 #include "PipelineStateCache.h"
 #include "ProfilingDebugging/CsvProfiler.h"
 #include "RenderTimer.h"
@@ -36,14 +37,20 @@ namespace
 {
 	const TCHAR* const Section = TEXT("ZoomiesPace");
 	/** Raise it when the looks change, so that every computer begins anew. */
-	constexpr int32 Version = 2;
+	constexpr int32 Version = 3;
 	/** Milliseconds. A frame longer than this is felt. */
 	constexpr double Felt = 50;
 	/** Seconds for one line in the log, and for one recording. */
 	constexpr double Line = 10, Recording = 40;
-	constexpr int32 Recordings = 4, Freezes = 40;
+	constexpr int32 Recordings = 4, Freezes = 40, FreezesOnTheWay = 15;
 	/** Seconds without any compiling before the frame rate says something about the settings again. */
 	constexpr double Calm = 10;
+	/** How many frames of the world are drawn where nobody sees them, and for how many seconds at most the welcome screen waits for shaders before that. */
+	constexpr int32 Hidden = 12;
+	constexpr double Patience = 60;
+	/** Where the materials are that every flight needs, in the order in which he meets them. The test area's come before these. */
+	const TCHAR* const Everywhere[] = { TEXT("ZoomiesSky"), TEXT("ZoomiesTerrain"), TEXT("ZoomiesFlyer"), TEXT("ZoomiesWorld"), TEXT("ZoomiesLaser"), TEXT("ZoomiesFlight"), TEXT("ZoomiesQuest"), TEXT("ZoomiesWonders/Portals") };
+	const TCHAR* const TestArea = TEXT("ZoomiesShowcase");
 
 	const TCHAR* NameOf(EPacePart Part)
 	{
@@ -57,6 +64,9 @@ namespace
 		}
 	}
 
+	/** Where the settings file keeps the look that flights begin with. */
+	const TCHAR* KeyOf(bool bFinished) { return bFinished ? TEXT("LookFinished") : TEXT("Look"); }
+
 	int32 ShadersLeft()
 	{
 #if WITH_EDITOR
@@ -65,6 +75,9 @@ namespace
 		return 0;
 #endif
 	}
+
+	/** Those that took long enough to be seen. */
+	uint32 SlowOnes(const FPSORuntimeCreationStats& Of) { return Of.ComputePSOHitches + Of.GraphicsPSOHitches; }
 
 	/** Shaders, textures and models that Unreal still makes ready. All of the computer is busy with them, mostly on the first run. */
 	bool IsCompiling() { return FAssetCompilingManager::Get().GetNumRemainingAssets() > 0; }
@@ -124,9 +137,14 @@ namespace
 	}
 }
 
+/** What is made ahead behind the welcome screen, in this order. Late: what he didn't wait for. */
+enum class EAhead : uint8 { Begin, Finished, FinishedDrawn, Earth, EarthDrawn, Late, Done };
+
 struct FZoomiesPaceInner
 {
-	FPaceJudge Judge{ PaceLooks::All().Num() };
+	/** Finished land has Lumen and virtual shadows and costs twice as much, so it has a judge of its own. */
+	FPaceJudge Judges[2] = { FPaceJudge(PaceLooks::All().Num()), FPaceJudge(PaceLooks::All().Num()) };
+	FPaceJudge& Judge() { return Judges[bWonder || bFinished]; }
 	bool bWonder = false;
 	/** Claims whose land is made of finished models, and whether he set off for one of them. */
 	TSet<FName> Finished;
@@ -144,8 +162,25 @@ struct FZoomiesPaceInner
 	double Flown = 0;
 	/** No judging before this, in Flown: the first moments belong to loading. */
 	double Quiet = 0;
-	/** Something compiled during this flight, so it says little about this computer. */
+	/** Something compiled during this flight, so it says little about this computer. Until when that still matters, in Flown. */
 	bool bCompiled = false;
+	double Busy = 0;
+
+	TUniquePtr<FPacePipelines> Ahead;
+	EAhead Step = EAhead::Begin;
+	/** Frames of the hidden picture that are still to draw. Seconds of waiting in this step, and in all. */
+	int32 Undrawn = 0;
+	double Waited = 0, AheadFor = 0;
+	/** The materials have to be asked once more. */
+	bool bAgain = false;
+	/** Whether the test area's materials were asked for, and for which settings everything was asked: ordinary land's, and finished land's. */
+	bool bTestArea = false, bAsked[2] = { false, false };
+	/** What it was made of when the hidden pictures began, and when he left for the last place. */
+	FPSORuntimeCreationStats HiddenSince, WaySince;
+	uint32 InHiding = 0;
+	/** The frames of the trip to this place. */
+	FPaceFrames Way;
+	bool bRemembered = false;
 
 	FPaceFrames Seen;
 	double Resolution = 0;
@@ -153,7 +188,7 @@ struct FZoomiesPaceInner
 	int32 Told = 0, Untold = 0;
 
 	TArray<FZoomiesWork::FDone> Before;
-	uint32 Pipelines = 0;
+	FPSORuntimeCreationStats Pipelines;
 	double CollectingSince = 0, Collected = 0;
 	/** When memory was cleared last, and for how long the camera has not moved. Seconds. */
 	double Tidied = 0, Still = 0;
@@ -200,7 +235,7 @@ TStatId UZoomiesPace::GetStatId() const
 
 const FPaceLook& UZoomiesPace::Look() const
 {
-	return PaceLooks::All()[Inner->Judge.GetStep()];
+	return PaceLooks::All()[Inner->Judge().GetStep()];
 }
 
 void UZoomiesPace::OnWorldBeginPlay(UWorld& World)
@@ -208,10 +243,15 @@ void UZoomiesPace::OnWorldBeginPlay(UWorld& World)
 	Super::OnWorldBeginPlay(World);
 	Inner = MakeShared<FZoomiesPaceInner>();
 
-	int32 Known = 0, Step = PaceLooks::First;
+	int32 Known = 0;
 	GConfig->GetInt(Section, TEXT("Version"), Known, GGameUserSettingsIni);
-	if (Known == Version) GConfig->GetInt(Section, TEXT("Look"), Step, GGameUserSettingsIni);
-	Inner->Judge.Remember(Step, PaceLooks::First);
+	for (const bool bOnFinished : { false, true })
+	{
+		const int32 First = bOnFinished ? PaceLooks::FirstFinished : PaceLooks::First;
+		int32 Step = First;
+		if (Known == Version) GConfig->GetInt(Section, KeyOf(bOnFinished), Step, GGameUserSettingsIni);
+		Inner->Judges[bOnFinished].Remember(Step, First);
+	}
 	int32 Wish = 0;
 	GConfig->GetInt(Section, TEXT("Wish"), Wish, GGameUserSettingsIni);
 	if (Wish > 0 && Wish <= static_cast<int32>(EZoomiesPicture::Sharp)) Inner->Wish = static_cast<EZoomiesPicture>(Wish);
@@ -219,7 +259,12 @@ void UZoomiesPace::OnWorldBeginPlay(UWorld& World)
 
 	PaceLooks::Prepare();
 	Show(true);
-	UE_LOG(LogZoomies, Log, TEXT("Settings: beginning with the look \"%s\"%s"), Look().Name, Inner->Judge.IsHeld() ? TEXT(", as the player wishes") : TEXT(""));
+	UE_LOG(LogZoomies, Log, TEXT("Settings: beginning with the look \"%s\"%s"), Look().Name, Inner->Judge().IsHeld() ? TEXT(", as the player wishes") : TEXT(""));
+
+	// Metal's recipes for shaders. Nothing is drawn without a graphics chip, as in some tests.
+	if (!FParse::Param(FCommandLine::Get(), TEXT("NoPipelines")) && !GUsingNullRHI) Inner->Ahead = MakeUnique<FPacePipelines>();
+	// The log names each one that the picture had to wait for after all, and what it was for.
+	GEngine->Exec(&World, TEXT("log LogPSOHitching Verbose"));
 
 	const TWeakPtr<FZoomiesPaceInner> Weak = Inner;
 	Inner->CollectBegins = FCoreUObjectDelegates::GetPreGarbageCollectDelegate().AddLambda([Weak]
@@ -277,6 +322,7 @@ void UZoomiesPace::Deinitialize()
 	{
 		StopRecording();
 		EndFlight();
+		Inner->Ahead.Reset();
 		FCoreUObjectDelegates::GetPreGarbageCollectDelegate().Remove(Inner->CollectBegins);
 		FCoreUObjectDelegates::GetPostGarbageCollect().Remove(Inner->CollectEnds);
 		FWorldDelegates::OnWorldPreActorTick.Remove(Inner->TicksBegin);
@@ -290,16 +336,18 @@ void UZoomiesPace::Deinitialize()
 /** Decides what the next flight begins with, and remembers it for the next start of the game. */
 void UZoomiesPace::EndFlight()
 {
-	const int32 Before = Inner->Judge.GetBegin();
-	const bool bChanged = Inner->Judge.GetStep() != Before;
-	Inner->Judge.Rest(!Inner->bCompiled);
-	if (bChanged || Inner->Judge.GetBegin() != Before)
+	FPaceJudge& Judge = Inner->Judge();
+	const int32 Before = Judge.GetBegin();
+	const bool bChanged = Judge.GetStep() != Before;
+	Judge.Rest(!Inner->bCompiled);
+	if (bChanged || Judge.GetBegin() != Before)
 	{
-		UE_LOG(LogZoomies, Log, TEXT("Settings: the next flight begins with the look \"%s\"%s"), Look().Name, Inner->bCompiled ? TEXT(", since shaders were compiling in this one") : TEXT(""));
+		UE_LOG(LogZoomies, Log, TEXT("Settings: the next flight %s begins with the look \"%s\"%s"), IsFinished() ? TEXT("over finished land") : TEXT("over ordinary land"), Look().Name, Inner->bCompiled ? TEXT(", though shaders were compiling in this one") : TEXT(""));
 	}
-	if (Inner->Judge.GetBegin() == Before) return;
+	if (Inner->Ahead && Inner->Flown > 10) Inner->Ahead->Remember();
+	if (Judge.GetBegin() == Before) return;
 	GConfig->SetInt(Section, TEXT("Version"), Version, GGameUserSettingsIni);
-	GConfig->SetInt(Section, TEXT("Look"), Inner->Judge.GetBegin(), GGameUserSettingsIni);
+	for (const bool bOnFinished : { false, true }) GConfig->SetInt(Section, KeyOf(bOnFinished), Inner->Judges[bOnFinished].GetBegin(), GGameUserSettingsIni);
 	GConfig->Flush(false, GGameUserSettingsIni);
 }
 
@@ -315,8 +363,11 @@ bool UZoomiesPace::IsFinished() const
 
 void UZoomiesPace::Hold()
 {
-	if (Inner->Wish == EZoomiesPicture::Automatic) Inner->Judge.Release();
-	else Inner->Judge.Hold(LookFor(Inner->Wish));
+	for (FPaceJudge& Judge : Inner->Judges)
+	{
+		if (Inner->Wish == EZoomiesPicture::Automatic) Judge.Release();
+		else Judge.Hold(LookFor(Inner->Wish));
+	}
 }
 
 void UZoomiesPace::SetWish(EZoomiesPicture Wish)
@@ -366,7 +417,7 @@ void UZoomiesPace::FitWindow()
 bool UZoomiesPace::IsPreparing() const
 {
 	// A few are always on their way. Pipelines are what Metal makes of the shaders.
-	return ShadersLeft() > 50 || PipelineStateCache::NumActivePrecacheRequests() > 50;
+	return ShadersLeft() > 50 || PipelineStateCache::NumActivePrecacheRequests() > 50 || (Inner && Inner->Ahead && Inner->Ahead->GetLeft() > 4);
 }
 
 double UZoomiesPace::GetGround() const
@@ -388,11 +439,16 @@ void UZoomiesPace::Depart()
 	const FZoomiesClaim* const Claim = Stage ? Stage->FindClaim(Stage->GetTrip().Lon, Stage->GetTrip().Lat) : nullptr;
 	Inner->bFinished = Claim && Inner->Finished.Contains(Claim->Id);
 	Show(true);
+	if (Inner->Ahead && !Inner->bFinished) { Inner->Ahead->LetGo(); Inner->bTestArea = false; }
 	// Unreal clears its memory about once a minute, and everything stands still for it. Now nobody sees it.
 	GEngine->ForceGarbageCollection(true);
 	Inner->Flown = Inner->Rested = 0;
 	Inner->Quiet = 3;
+	Inner->Busy = 0;
 	Inner->Told = Inner->Untold = 0;
+	Inner->Way.Clear();
+	Inner->WaySince = PipelineStateCache::GetPSORuntimeCreationStats();
+	Inner->bRemembered = false;
 }
 
 void UZoomiesPace::Enter(bool bWonder)
@@ -401,7 +457,7 @@ void UZoomiesPace::Enter(bool bWonder)
 	Report();
 	Inner->bWonder = bWonder;
 	Show(true);
-	Inner->Judge.Forget();
+	Inner->Judge().Forget();
 	Inner->Quiet = Inner->Flown + 3;
 }
 
@@ -418,6 +474,7 @@ void UZoomiesPace::Tick(float Seconds)
 	if (!Inner) return;
 	FitWindow();
 	Tidy(Seconds);
+	WarmUp(Seconds);
 
 	// All of these are about the frame before this one, except the graphics chip's, which come some frames late.
 	FPaceFrame Frame;
@@ -432,14 +489,17 @@ void UZoomiesPace::Tick(float Seconds)
 	{
 		if (Inner->Seen.Count()) Report();
 		StopRecording();
-		Inner->Judge.Forget();
-		Inner->Before = FZoomiesWork::Take();
-		Inner->Collected = 0;
+		Inner->Judge().Forget();
+		const UZoomiesStage* const Stage = UZoomiesStage::Get(this);
+		const bool bOnTheWay = Stage && Stage->GetStage() == EZoomiesStage::Travel;
+		if (bOnTheWay) Inner->Way.Add(Frame);
+		ExplainFreeze(Frame.Whole, Frame.Graphics, bOnTheWay);
 		if (Inner->bComparing) Inner->Compared.Add(Frame);
 		Compare();
 		return;
 	}
 	Inner->Rested = 0;
+	if (Inner->Way.Count()) ReportWay();
 	if (Inner->bComparing) { StopComparing(); Inner->Quiet = Inner->Flown + 2; }
 
 	if (!IsFinished()) PaceLooks::SetHeight(Look(), Inner->Height);
@@ -450,25 +510,26 @@ void UZoomiesPace::Tick(float Seconds)
 
 	FMemory::Memmove(Inner->Graphics + 1, Inner->Graphics, sizeof(double) * 3);
 	Inner->Graphics[0] = Frame.Graphics;
-	ExplainFreeze(Frame.Whole, FMath::Max(FMath::Max(Inner->Graphics[0], Inner->Graphics[1]), FMath::Max(Inner->Graphics[2], Inner->Graphics[3])));
+	ExplainFreeze(Frame.Whole, FMath::Max(FMath::Max(Inner->Graphics[0], Inner->Graphics[1]), FMath::Max(Inner->Graphics[2], Inner->Graphics[3])), false);
 
 	const double Sharp = Sharpness();
 	Inner->Resolution += Sharp;
 	Inner->Seen.Add(Frame);
 	if (Inner->Seen.Milliseconds() >= Line * 1000) Report();
 
-	// While anything compiles, the frame rate says nothing about the settings.
+	// While anything compiles, the computer's own threads say nothing about the settings. The graphics chip does.
 	if (IsCompiling() || IsPreparing())
 	{
 		Inner->bCompiled = true;
-		Inner->Quiet = FMath::Max(Inner->Quiet, Inner->Flown + Calm);
+		Inner->Busy = Inner->Flown + Calm;
 	}
-	if (Inner->Flown < Inner->Quiet) { Inner->Judge.Forget(); return; }
-	if (Inner->Judge.Fly(Frame, Sharp > Inner->Least + 2))
+	if (Inner->Ahead && Inner->Flown > 45 && !Inner->bRemembered) { Inner->bRemembered = true; Inner->Ahead->Remember(); }
+	if (Inner->Flown < Inner->Quiet) { Inner->Judge().Forget(); return; }
+	if (Inner->Judge().Fly(Frame, Sharp > Inner->Least + 2, Inner->Flown < Inner->Busy))
 	{
 		Show(false);
 		Inner->Quiet = Inner->Flown + 2;
-		UE_LOG(LogZoomies, Log, TEXT("Settings: going down to the look \"%s\", because of %s"), Look().Name, NameOf(Inner->Judge.GetReason()));
+		UE_LOG(LogZoomies, Log, TEXT("Settings: going down to the look \"%s\", because of %s"), Look().Name, NameOf(Inner->Judge().GetReason()));
 	}
 }
 
@@ -512,19 +573,31 @@ void UZoomiesPace::Report()
 	Inner->Resolution = 0;
 }
 
-/** Says what the game did in a long frame, as far as anyone gave it a name. */
-void UZoomiesPace::ExplainFreeze(double Milliseconds, double Graphics)
+/** The trip that has just ended: what he saw while the place was being made ready. */
+void UZoomiesPace::ReportWay()
+{
+	const FPSORuntimeCreationStats Now = PipelineStateCache::GetPSORuntimeCreationStats();
+	const FPaceFrames& Way = Inner->Way;
+	UE_LOG(LogZoomies, Log, TEXT("Smoothness on the way here: %.1f s with %d frames, %d of them over 50 ms and %d over 200 ms, the slowest %.0f ms. %u new pipelines, %u of them slow"),
+		Way.Milliseconds() / 1000, static_cast<int32>(Way.Count()), Way.LongerThan(Felt), Way.LongerThan(200), Way.Slowest(), Now.TotalPSOCreations - Inner->WaySince.TotalPSOCreations, SlowOnes(Now) - SlowOnes(Inner->WaySince));
+	Inner->Way.Clear();
+	Inner->Told = Inner->Untold = 0;
+}
+
+/** Says what the game did in a long frame, as far as anyone gave it a name. bOnTheWay: he is on a trip, and flies only when that is over. */
+void UZoomiesPace::ExplainFreeze(double Milliseconds, double Graphics, bool bOnTheWay)
 {
 	TArray<FZoomiesWork::FDone> Now = FZoomiesWork::Take();
-	const uint32 Pipelines = PipelineStateCache::GetPSORuntimeCreationStats().TotalPSOCreations;
-	const uint32 Made = Pipelines - Inner->Pipelines;
+	const FPSORuntimeCreationStats Pipelines = PipelineStateCache::GetPSORuntimeCreationStats();
+	const uint32 Made = Pipelines.TotalPSOCreations - Inner->Pipelines.TotalPSOCreations, Slow = SlowOnes(Pipelines) - SlowOnes(Inner->Pipelines);
 	Inner->Pipelines = Pipelines;
 	if (Inner->Collected > 0) Now.Add({ TEXT("clearing memory"), Inner->Collected, 1 });
 	Inner->Collected = 0;
 
-	if (Milliseconds > Felt)
+	const bool bFlies = Inner->LastFlown + 1 >= GFrameCounter && Inner->LastFlown > 0;
+	if (Milliseconds > Felt && (bFlies || bOnTheWay))
 	{
-		if (Inner->Told >= Freezes) ++Inner->Untold;
+		if (Inner->Told >= (bOnTheWay ? FreezesOnTheWay : Freezes)) ++Inner->Untold;
 		else
 		{
 			++Inner->Told;
@@ -539,12 +612,109 @@ void UZoomiesPace::ExplainFreeze(double Milliseconds, double Graphics)
 				Words += FString::Printf(TEXT("%s%s %.0f ms"), Words.IsEmpty() ? TEXT("") : TEXT(", "), One.Name, One.Milliseconds);
 				if (One.Times > 1) Words += FString::Printf(TEXT(" in %d parts"), One.Times);
 			}
-			UE_LOG(LogZoomies, Log, TEXT("Freeze: %.0f ms (game %.0f, drawing %.0f, Metal %.0f, graphics chip %.0f), %.0f s after leaving, %.0f m up. Known work: %s. %u pipelines made late, %d shaders to go"),
+			const FString When = bOnTheWay ? FString::Printf(TEXT("%.0f s into the trip"), Inner->Way.Milliseconds() / 1000) : FString::Printf(TEXT("%.0f s after leaving, %.0f m up"), Inner->Flown, Inner->Height);
+			UE_LOG(LogZoomies, Log, TEXT("Freeze: %.0f ms (game %.0f, drawing %.0f, Metal %.0f, graphics chip %.0f), %s. Known work: %s. %u new pipelines, %u of them slow, %d shaders to go"),
 				Milliseconds, FPlatformTime::ToMilliseconds(GGameThreadTime), FPlatformTime::ToMilliseconds(GRenderThreadTime), FPlatformTime::ToMilliseconds(GRHIThreadTime), Graphics,
-				Inner->Flown, Inner->Height, Words.IsEmpty() ? TEXT("none") : *Words, Made, ShadersLeft());
+				*When, Words.IsEmpty() ? TEXT("none") : *Words, Made, Slow, ShadersLeft());
 		}
 	}
 	Inner->Before = MoveTemp(Now);
+}
+
+/**
+ * Behind the welcome screen: everything that Metal takes a while for, so that the first trip and fall needn't.
+ * The screen hides the world completely and Unreal doesn't draw it. So in the end a few frames of it are drawn there all the same:
+ * whatever they still have to wait for, nobody sees. Once as over finished land and once as elsewhere, because the two are drawn in different ways.
+ */
+void UZoomiesPace::WarmUp(double Seconds)
+{
+	FPacePipelines* const Ahead = Inner->Ahead.Get();
+	if (!Ahead) return;
+	const UZoomiesStage* const Stage = UZoomiesStage::Get(this);
+	UGameViewportClient* const View = GetWorld()->GetGameViewport();
+	const auto Say = [&](const TCHAR* When)
+	{
+		UE_LOG(LogZoomies, Log, TEXT("Smoothness: %d pipelines were made ahead %s, %.1f s of work, done after %.1f s, for %d materials and Unreal's own shaders. %u more were slow in the hidden pictures"),
+			Ahead->GetMade(), When, Ahead->GetWork(), Inner->AheadFor, Ahead->GetMaterials(), Inner->InHiding);
+		Inner->Step = EAhead::Done;
+	};
+	// The player's own tick has just said so for this frame.
+	const bool bWaits = Stage && Stage->GetStage() == EZoomiesStage::Space, bHidden = bWaits && View && View->bDisableWorldRendering;
+	const auto Next = [&](EAhead Step) { Inner->Step = Step; Inner->Waited = 0; };
+	const auto AddTestArea = [&] { if (!Inner->bTestArea) Ahead->AddMaterials(TestArea, false); Inner->bTestArea = true; };
+	const auto AddRest = [&] { for (const TCHAR* const Where : Everywhere) Ahead->AddMaterials(Where, true); };
+	if (Stage && !bWaits && Inner->Step != EAhead::Late && !Inner->bAsked[IsFinished()])
+	{
+		// He didn't wait. What is missing is made on the way, and the trip waits for it in space.
+		if (Inner->Step == EAhead::Begin) { Ahead->AddOwn(); AddRest(); }
+		if (Inner->bFinished) AddTestArea();
+		Inner->bAgain = true;
+		Next(EAhead::Late);
+	}
+	else if (Stage && !bWaits && Inner->Step != EAhead::Late && Inner->Step != EAhead::Done) Say(TEXT("before he left"));
+	if (Inner->Step == EAhead::Done) return;
+	Inner->AheadFor += Seconds;
+	Inner->Waited += Seconds;
+	Ahead->Collect(bWaits ? .006 : .002);
+
+	// Shaders that no material had yet were asked for by the first look at it, and with them there is more to make.
+	const auto IsReady = [&]
+	{
+		if (Ahead->GetLeft() > 0) return false;
+		if (ShadersLeft() > 0 && Inner->Waited < Patience) { Inner->bAgain = true; return false; }
+		if (Inner->bAgain) { Inner->bAgain = false; Ahead->CollectAgain(!IsFinished()); return false; }
+		Inner->bAsked[IsFinished()] = true;
+		return true;
+	};
+	const auto BeginEarth = [&]
+	{
+		Inner->bFinished = false;
+		Show(true);
+		Ahead->CollectAgain(true);
+		Next(EAhead::Earth);
+	};
+
+	switch (Inner->Step)
+	{
+	case EAhead::Begin:
+		// Until the world has begun to play and the parts have said what they have.
+		if (Inner->Waited < 1) return;
+		Ahead->AddOwn();
+		if (!Inner->Finished.IsEmpty())
+		{
+			Inner->bFinished = true;
+			Show(true);
+			AddTestArea();
+		}
+		AddRest();
+		Next(Inner->bFinished ? EAhead::Finished : EAhead::Earth);
+		return;
+	case EAhead::Finished:
+	case EAhead::Earth:
+		if (!IsReady()) return;
+		Inner->Undrawn = bHidden ? Hidden : 0;
+		Inner->HiddenSince = PipelineStateCache::GetPSORuntimeCreationStats();
+		Next(Inner->Step == EAhead::Finished ? EAhead::FinishedDrawn : EAhead::EarthDrawn);
+		return;
+	case EAhead::FinishedDrawn:
+	case EAhead::EarthDrawn:
+		if (Inner->Undrawn-- > 0)
+		{
+			if (bHidden) View->bDisableWorldRendering = false;
+			return;
+		}
+		// Shaders that these frames asked for.
+		if (ShadersLeft() > 0 && Inner->Waited < Patience) return;
+		Inner->InHiding += SlowOnes(PipelineStateCache::GetPSORuntimeCreationStats()) - SlowOnes(Inner->HiddenSince);
+		if (Inner->Step == EAhead::FinishedDrawn) BeginEarth();
+		else Say(TEXT("behind the welcome screen"));
+		return;
+	case EAhead::Late:
+		if (IsReady()) Say(TEXT("partly on the way"));
+		return;
+	default:
+		return;
+	}
 }
 
 bool UZoomiesPace::Measure()

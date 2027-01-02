@@ -35,6 +35,8 @@ namespace PaceLooks
 	TConstArrayView<FPaceLook> All();
 	/** What an M2 Pro begins with. Nothing richer is tried by itself until a flight on a real Mac says what that would cost. */
 	constexpr int32 First = 1;
+	/** And over finished land. Number 8 began with "normal" there: 28 to 35 ms on the chip for each frame. */
+	constexpr int32 FirstFinished = 2;
 
 	/** ZoomiesSky's own console variable. The two plugins need nothing else of each other. */
 	inline const TCHAR* const Sky = TEXT("zoomies.Sky");
