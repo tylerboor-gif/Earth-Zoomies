@@ -51,6 +51,7 @@ def sash_window(m,fr,w,o,st):
     if brick:
         c=W4(st['sill']); vbox(m,fr,'brick','detail',x0-.07,z0-.10,x1+.07,z0,0,.040,c); soldiers(m,fr,x0-.07,x1+.07,z0-.10,z0,.0412,c)
         if g_in(fr,w,x0-.1,z1+.22) and g_in(fr,w,x1+.1,z1+.22): soldiers(m,fr,x0-.0677,x1+.0677,z1,z1+.2032,.003,W4(st['wallc']))
+    life.below_the_window(m,fr,w,o,st['trim'])
     if o.get('shutters') and H>1.: [m.put(f'Shutter_{round(H*100)}_{st["leaf"]}',fr,x+s*((x1-x0)/2+(.03 if brick else .098)+.19),z0-.01,st['trim'],st['shutter'],up=u) for s in (-1,1)]
 def door(m,fr,w,o,st):
     x0,z0,x1,z1=o['r']; c=o.get('color') if o.get('color') is not None else st['door']; W,H=kit.DOOR; x=(x0+x1)/2; hole(m,fr,o['r'],.115,False,W4(st['trim']),W4(c))
@@ -241,5 +242,6 @@ def build(h,spec,seed=0):
     corners(m,h,spec['panels'],st)
     if spec.get('ports'): import porch; porch.build(m,h,spec['ports'],spec['panels'],st,seed)
     for q in spec.get('stacks',()): chimney(m,h,q,spec['panels'],st)
+    from hints import ground; life.on_the_side(m,spec['panels'],ground)
     return m.done(),m.kit
 def g_in(fr,w,x,z): return fr.poly(w['poly']).buffer(-.12).contains(shapely.Point(x,z))

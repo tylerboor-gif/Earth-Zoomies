@@ -61,6 +61,7 @@ def build(m,h,ports,panels,st,seed):
     brick=next((w['mat'].get('low') or w['mat'] for w in panels if (w['mat'].get('low') or w['mat'])['kind']=='brick'),None)
     if kind>1 and brick is None: kind=0
     wants=rng.random()<.3
+    r2=life.lot(h,3); blooms=life.one(r2,life.BLOOM) if r2.random()<.34 else None
     side=next(({k:v for k,v in w['mat'].items() if k not in ('high','above')} for w in panels if w['mat']['kind']=='siding'),dict(kind='siding',color=st['trim']))
     for p in ports:
         b=h.blocks[p['b']]; A=p['A']; zc=p['z']; near=A.buffer(.2); O=[]
@@ -106,9 +107,13 @@ def build(m,h,ports,panels,st,seed):
                 if f.ax!=fr.ax or f.sg!=fr.sg: continue
                 a,c=o['r'][0]-.15,o['r'][2]+.15; hit=[x for x in xs if a<x<c]
                 xs=[x for x in xs if not a<x<c]+([x for x in (a-.05,c+.05) if x0+.5<x<x1-.5] if hit and o['kind']!='garage' else [])
+            if blooms is not None and zb-floor>2.05:      # a basket in the middle of each bay that nobody walks through
+                for u,v in zip(sorted(xs),sorted(xs)[1:]):
+                    c=fr.p((u+v)/2,0.,-.08)[:2]
+                    if v-u>1.3 and not any(np.hypot(*(c-q))<1.15 for q in h.steps) and not any(o['r'][0]-.25<(u+v)/2<o['r'][2]+.25 for o,f,_ in O if f.ax==fr.ax and f.sg==fr.sg): m.put('Basket',fr,(u+v)/2,zb,(1.,1.,1.),blooms,d=-.08)
             for x in xs:
                 s=fr.p(x,0.,-.09)[:2]
-                if U.distance(shapely.Point(s))<.3 or any(np.hypot(*(s-q))<.4 for q in spots): continue
+                if U.distance(shapely.Point(s))<.3 or any(np.hypot(*(s-q))<.9 for q in spots): continue
                 if any(o['kind']=='garage' and o['r'][0]-.1<s[f.o]*f.f<o['r'][2]+.1 and 0<(s[f.ax]-f.line)*f.sg<7 for o,f,_ in O): continue      # nor before a garage, also where two beams meet
                 spots.append(s)
         for s in spots:
