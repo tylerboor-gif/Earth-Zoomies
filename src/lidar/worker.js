@@ -6,7 +6,7 @@ import { Bins, drift, fitRoof } from './fit.js'
 import { groundFrom, heightGrid } from './grid.js'
 import { blocksOf } from '../facts/blocks.js'
 import { fenceRow, fencesIn } from '../facts/fences.js'
-import { unmapped } from '../facts/unmapped.js'
+import { inside, unmapped } from '../facts/unmapped.js'
 import { treeRow, treesIn } from '../facts/yard-trees.js'
 import { filesOf, nodesNear, readPoints, withinBudget } from './octree.js'
 import { planeAt, sourcesAt } from './sources.js'
@@ -184,13 +184,19 @@ function look(id, homes) {
   scan.looked = true
   try {
     // Homes that only an address tells of stand where nobody has measured them.
-    const rings = homes.filter(({ id }) => !id.startsWith('address:')).map(({ ring }) => ring.map(([x, y]) => [x + dx, y + dy])), fences = fencesIn(points, points.above, rings, reach)
-    const roofs = unmapped(points, points.above, rings, fences, reach), added = roofs.map(({ ring, low, tall, box, area }) => ({ ring: ring.map(back).reverse(), low, tall, turn: box.angle, area }))
+    const rings = homes.filter(({ id }) => !id.startsWith('address:')).map(({ ring }) => ring.map(([x, y]) => [x + dx, y + dy])), rows = fencesIn(points, points.above, rings, reach)
+    const roofs = unmapped(points, points.above, rings, rows, reach), fences = rows.filter(one => !roofs.some(({ ring }) => isWallOf(one, ring))), added = roofs.map(({ ring, low, tall, box, area }) => ({ ring: ring.map(back).reverse(), low, tall, turn: box.angle, area }))
     const yards = treesIn(points, points.above, [...rings, ...roofs.map(({ ring }) => ring)], fences, reach).filter(({ wood }) => !wood).map(one => treeRow({ ...one, x: one.x - dx, y: one.y - dy }))
     self.postMessage({ id, fences: fences.map(one => fenceRow({ ...one, a: back(one.a), b: back(one.b) })), added, yards: { rows: new Float32Array(yards.flat()), reach }, time: performance.now() - began })
   } catch (error) {
     console.warn(`The yards in the scan: ${error.message}`)
   }
+}
+
+/** The wall of a shed looks like a short fence, as long as nobody knows of the shed. */
+function isWallOf({ a, b }, ring) {
+  const x = ring.reduce((sum, p) => sum + p[0], 0) / ring.length, y = ring.reduce((sum, p) => sum + p[1], 0) / ring.length, wider = ring.map(p => { const far = Math.hypot(p[0] - x, p[1] - y); return [x + (p[0] - x) * (1 + 1.3 / far), y + (p[1] - y) * (1 + 1.3 / far)] })
+  return inside(wider, ...a) && inside(wider, ...b)
 }
 
 /** extra: homes that look() has found, after all others. */

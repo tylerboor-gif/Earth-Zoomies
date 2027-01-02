@@ -50,6 +50,12 @@ test('yards get the trees of the scan, woods keep theirs, and a shadow on the la
   assert.ok(bushes.length > 1 && bushes.every(([, y, , tall, kind]) => Math.abs(y - 20) < .1 && tall < 2.2 && kind === KIND.shrub), JSON.stringify(bushes))
 })
 
+test('a tree that was felled since the scan goes when it stood alone', () => {
+  const tree = (x, y, tall = 14) => treeRow({ x, y, tall, wide: 5, slim: 1, turn: 0, base: 3, cone: .3 }), rows = new Float32Array([tree(-30, 0), tree(20, 0), tree(25, 0), tree(20, 6), tree(0, 30, 5), tree(0, -30)].flat())
+  const { trees } = plantYards([[-31, 1, 0, 8, KIND.maple, .3, .5, .5]], { rows, reach: 50, middle: [0, 0], crowns: [], years: 6, leaves: () => 1, gone: (x, y) => y > -20, bare: () => false, closed: () => false, ground: () => 0 })
+  assert.deepEqual(trees.map(([x, y]) => [x, y]), [[20, 0], [25, 0], [20, 6], [0, 30], [0, -30]])
+})
+
 test('winter tells an evergreen from a bare tree', () => {
   const size = 400, rgb = new Uint8Array(size * size * 3)
   for (let i = 0; i < size * size; i++) { const x = i % size, y = Math.floor(i / size), luck = Math.abs(Math.sin(i * 12.9898) * 43758.5453) % 1, paint = y < 20 ? [150, 150, 150] : Math.hypot(x - 100, y - 200) < 9 ? [25 + luck * 30, 45 + luck * 40, 35 + luck * 25] : [150 + luck * 12, 145 + luck * 12, 110 + luck * 10]; rgb.set(paint, i * 3) }

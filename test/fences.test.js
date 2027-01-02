@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fenceRow, fencesIn, NUMBERS, unknownFences, whiteLines, whiteShare } from '../src/facts/fences.js'
+import { fenceRow, fencesIn, goesOn, NUMBERS, unknownFences, whiteLines, whiteShare } from '../src/facts/fences.js'
 import { panelsOf, PROP } from '../src/city/home-street.js'
 
 /** A yard of 40 m behind a house: boards 1.8 m tall on three sides, points as a scan would find them. */
@@ -51,4 +51,14 @@ test('a fence is made of whole panels from end to end', () => {
   assert.equal(panelsOf({ ...base, tall: 1.1, white: true })[0][2], PROP.pickets)
   assert.ok(Math.abs(tall[0][4]) < .01, 'a fence of six feet stands on the ground')
   assert.ok(panelsOf({ ...base, tall: 1.5 })[0][4] < -.2, 'a lower one stands deeper')
+})
+
+test('a fence goes on as far as its line in the photograph, and stops at a wall', () => {
+  const size = 4096, wide = 1000, rgb = new Uint8Array(size * size * 3).fill(120), at = metre => Math.round((metre / wide + .5) * size)
+  // A dark line from 20 m west to 30 m east of the middle.
+  for (let x = at(-20); x < at(30); x++) for (let c = 0; c < 6; c++) rgb[((2048 + (c > 2)) * size + x) * 3 + c % 3] = 80
+  const bits = whiteLines({ size, rgb }), fence = { a: [0, -.2], b: [9, -.2] }, free = goesOn(fence, bits, wide, wide, () => false)
+  assert.ok(Math.abs(free.a[0] + 20) < 2.5 && Math.abs(free.b[0] - 30) < 2.5, JSON.stringify(free))
+  assert.ok(Math.abs(goesOn(fence, bits, wide, wide, x => x > 15).b[0] - 15) < 1.5)
+  assert.equal(goesOn({ a: [0, 50], b: [9, 50] }, bits, wide, wide, () => false).longer, 0)
 })

@@ -9,7 +9,7 @@ const LOW = .5, HIGH = 2.3, OVER = 3.2
 // How near a wall of a house nothing is believed: rails of decks, bushes and eaves.
 const WALL = .9
 // A fence goes on over a gate or behind a bush: so far at most, and as far to a corner with another or to a house.
-const GATE = 5.5, CORNER = 3.6
+const GATE = 5.5, CORNER = 5
 // First those one sees clearly, then those of wire: how far around a point its neighbours are looked at, how far apart two may stand, the shortest, points for each metre, how far beside its line one may lie.
 const PASSES = [{ around: 2.4, gap: 2.8, short: 4, dense: .7, off: .3 }, { around: 4.5, gap: 5.2, short: 11, dense: .28, off: .2 }]
 
@@ -132,6 +132,16 @@ function joined(list, homes) {
     all.splice(j, 1)
     j = i
   }
+  toCorners(all, homes)
+  // A short piece that meets nothing is a bench, a rail or the side of a shed.
+  const kept = all.filter(one => longOf(one) > (one.met ? 3 : 7))
+  // What meets was put up by the same people, so it gets the same number.
+  for (const one of kept) one.seed ??= spread(one, kept, Math.abs(Math.sin(one.a[0] * 12.9898 + one.a[1] * 78.233) * 43758.5453) % 1)
+  return kept
+}
+
+/** Fences, { a, b }, go on to the corner where they meet another, or to the wall of a house. `met` tells how many of the two ends do. */
+export function toCorners(all, homes = []) {
   for (const one of all) for (const end of ['a', 'b']) {
     let best, least = CORNER
     for (const two of all) {
@@ -150,11 +160,7 @@ function joined(list, homes) {
     if (best) one.ends = { ...one.ends, [end]: best }
   }
   for (const one of all) { Object.assign(one, one.ends); one.met = Object.keys(one.ends ?? {}).length; delete one.ends }
-  // A short piece that meets nothing is a bench, a rail or the side of a shed.
-  const kept = all.filter(one => longOf(one) > (one.met ? 3 : 7))
-  // What meets was put up by the same people, so it gets the same number.
-  for (const one of kept) one.seed ??= spread(one, kept, Math.abs(Math.sin(one.a[0] * 12.9898 + one.a[1] * 78.233) * 43758.5453) % 1)
-  return kept
+  return all
 }
 
 /** Boards and wire stand in one line, leaves to both sides of it. */
@@ -188,11 +194,22 @@ export const fenceRow = ({ a, b, tall, solid, dense, seed }) => [...a, ...b, tal
 /** What is new of `more`, beside `known`: both lists of fences in metres. A second scan, from a few streets further, sees most of them again. */
 export const unknownFences = (known, more) => more.filter(two => !known.some(one => { const x = (two.a[0] + two.b[0]) / 2, y = (two.a[1] + two.b[1]) / 2; return toEdge(one.a, one.b, x, y) < 1.6 || toEdge(two.a, two.b, (one.a[0] + one.b[0]) / 2, (one.a[1] + one.b[1]) / 2) < 1.6 }))
 
-// Spots of the photograph that one of the map has, a little over two metres for both sides of a line, and how much lighter a white fence is than its lawn.
-const SIDE = 2048, WHITE = 30, LIGHT = 150
-/** Where the photograph { size, rgb } has thin white lines: one bit for every spot of a map of SIDE times SIDE. */
+// Spots of the photograph to a side of its map, a little under half a metre each, a little over two metres for both sides of a line, and how much lighter a white fence is than its lawn.
+const SIDE = 2048, WHITE = 30, LIGHT = 150, LAYER = SIDE * SIDE / 8
+// How much a line differs from both its sides at least: fences, their shadows, and the strip that no mower reaches.
+const LINE = .1
+/** Where the photograph { size, rgb } has thin lines: one bit for every spot of a map of SIDE times SIDE, in three layers: white ones, dark ones, light ones. */
 export function whiteLines({ size, rgb }) {
-  const bits = new Uint8Array(SIDE * SIDE / 8), step = size / SIDE, far = Math.round(size / SIDE * 1.5), row = size * 3
+  const bits = new Uint8Array(LAYER * 3), step = size / SIDE, far = Math.round(size / SIDE * 1.5), row = size * 3, tone = new Uint8Array(size * size), ways = [far, far * size, far * (size + 1), far * (size - 1)]
+  for (let i = 0, k = 0; k < tone.length; k++, i += 3) tone[k] = (rgb[i] * 77 + rgb[i + 1] * 151 + rgb[i + 2] * 28) >> 8
+  for (let y = far; y < size - far; y++) for (let x = far + (y & 1); x < size - far; x += 2) {
+    const k = y * size + x, own = tone[k], least = (own + 20) * LINE, at = Math.floor(y / step) * SIDE + Math.floor(x / step)
+    for (const way of ways) {
+      const one = tone[k + way] - own, two = tone[k - way] - own
+      if (one > least && two > least) { bits[LAYER + (at >> 3)] |= 1 << (at & 7); break }
+      if (-one > least && -two > least) { bits[LAYER * 2 + (at >> 3)] |= 1 << (at & 7); break }
+    }
+  }
   for (let y = far; y < size - far; y++) for (let x = far; x < size - far; x++) {
     const i = (y * size + x) * 3, r = rgb[i], g = rgb[i + 1], b = rgb[i + 2]
     if (g < LIGHT || Math.max(r, g, b) - Math.min(r, g, b) > 42) continue
@@ -202,6 +219,42 @@ export function whiteLines({ size, rgb }) {
     bits[at >> 3] |= 1 << (at & 7)
   }
   return bits
+}
+
+// A fence of the scan that lies on a line of the photograph goes on as far as the line does: at most so far, as long as so much of the next metres shows it.
+const FARTHEST = 40, AHEAD = 4, SHOWS = .8, TRUST = .6
+/**
+ * Where a fence really ends, { a, b }, and whether the photograph shows it at all, `seen`: wire hardly shows in the scan, and its line in the lawn does in the photograph.
+ * Ends in metres east and north of the middle of a tile that is wide by deep. stop(x, y): whether something stands there that a fence ends at.
+ */
+export function goesOn({ a, b }, bits, wide, deep, stop) {
+  const long = Math.hypot(b[0] - a[0], b[1] - a[1]), dx = (b[0] - a[0]) / long, dy = (b[1] - a[1]) / long
+  // The share of a stretch of the line from `from` to `to` metres after a, `off` beside it.
+  const shown = (layer, off, from, to) => {
+    const many = Math.max(1, Math.round((to - from) / .4))
+    let hit = 0
+    for (let k = 0; k < many; k++) {
+      const s = from + (to - from) * (k + .5) / many, x = Math.floor(((a[0] + dx * s - dy * off) / wide + .5) * SIDE), y = Math.floor((.5 - (a[1] + dy * s + dx * off) / deep) * SIDE), at = y * SIDE + x
+      if (x >= 0 && y >= 0 && x < SIDE && y < SIDE && bits[LAYER * layer + (at >> 3)] >> (at & 7) & 1) hit++
+    }
+    return hit / many
+  }
+  let best = TRUST, layer = 0, off = 0
+  for (const one of [1, 2]) for (const beside of [0, .4, -.4, .8, -.8, 1.2, -1.2, 1.6, -1.6, 2, -2]) { const share = shown(one, beside, 0, long); if (share > best) { best = share; layer = one; off = beside } }
+  if (!layer) return { a, b, longer: 0, seen: false }
+  const spot = s => [a[0] + dx * s, a[1] + dy * s], follow = way => {
+    const from = way > 0 ? long : 0
+    const ahead = (far, more) => shown(layer, off, Math.min(from + way * far, from + way * (far + more)), Math.max(from + way * far, from + way * (far + more)))
+    // It ends at a corner already.
+    if (stop(...spot(from))) return 0
+    for (let far = 0; far < FARTHEST; far++) {
+      if (ahead(far, AHEAD) < SHOWS) { const rest = far && [3, 2, 1].find(more => ahead(far, more) > .9); return far + (rest || 0) }
+      if (stop(...spot(from + way * (far + 1)))) return far + 1
+    }
+    return FARTHEST
+  }
+  const before = follow(-1), after = follow(1)
+  return { a: spot(-before), b: spot(long + after), longer: before + after, seen: true }
 }
 
 /** Which share of a fence lies on such lines. Both ends from 0 to 1 across and down the tile. Scan and photograph are up to two metres apart. */
