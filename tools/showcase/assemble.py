@@ -51,7 +51,8 @@ if __name__=='__main__':
     F=dict(np.load(O+'fields.npz')); cl=np.load(O+'class.npy'); soil=np.load(O+'soil.npy') if os.path.exists(O+'soil.npy') else F['soil']; n=N25//2; _,lab,st,_=cv2.connectedComponentsWithStats(F['conc'].astype(np.uint8)); small=(st[:,4]/16<8)[lab]&(cv2.dilate((F['hm']!=0).astype(np.uint8),np.ones((11,11)))==0); ok=~(F['road']|(F['conc']&~small)|F['water'])&(F['hm']==0)&(F['dR']>.35)&((F['dC']>.2)|small); red=lambda a:a.reshape(n,2,n,2).transpose(0,2,1,3).reshape(n,n,4); full=red(ok).all(-1); k=red(cl); kind=np.where(full,np.where(np.isin(k,[5]).mean(-1)>.5,2,np.where(np.isin(k,[0,1,2,7]).mean(-1)>.5,1,0)),0).astype(np.uint8)
     z=red(soil).mean(-1); z=np.clip((z-ALT)*100,-32000,32000).astype(np.int16); tint=np.full((n,n,4),255,np.uint8)
     if os.path.exists(O+'country.npy'): c=np.load(O+'country.npy')[::2,::2][:n,:n]; kind[(c==3)&(kind>0)]=2; kind[(c==2)&(kind>0)]=1; kind[(c==4)&(kind>0)]=2        # crops stand knee-high, a mown field is short
-    K=cv2.imread(OUT+'/T_ground_kind.png')[...,0]; K=cv2.resize(K,(int(CUT*4),)*2,interpolation=cv2.INTER_AREA); m=(n-len(K))//2; K=np.pad(K,m,mode='edge'); kind[(K>127)&(kind!=2)&full]=3        # leaves below trees: here and there a tuft
+    K=cv2.resize(cv2.imread(OUT+'/T_ground_kind.png'),(int(CUT*4),)*2,interpolation=cv2.INTER_AREA); m=(n-len(K))//2; K=np.pad(K,((m,m),(m,m),(0,0)),mode='edge'); kind[(K[...,0]>127)&(kind!=2)&full]=3        # leaves below trees: here and there a tuft
+    kind[(K[...,2]>140)&(K[...,1]<100)]=0        # no blade in the bark of a planted bed
     tint=tones(kind)
     # what one stands on, for the ordinary land that begins at the edge of the built one: the street, as deep as it lies, a metre beyond its kerb too, the slabs, else the lawn
     top=np.where(F['conc'],F['zc'],soil); top=np.where(cv2.dilate(F['road'].astype(np.uint8),cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(11,11)))>0,F['zr'],top)

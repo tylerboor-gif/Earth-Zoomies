@@ -38,6 +38,7 @@ step python3 s13b_learn.py
 step python3 s13c_lines.py
 step python3 s18_chimneys.py
 step python3 s15_roofcolor.py
+step python3 s11b_beds.py "$TOP/p_$PIECE"
 step python3 assemble.py "$TOP"
 [ -n "$KEEP" ] || { rm -f "$W"/{mosaic,prob,intensity,lidar}.npy "$W"/{masks,fence_seen}.npz; flock "$W/../heavy.lock" python3 tidy.py; }     # what assemble.py needs stays, packed, so that a new rule for houses or plants takes three minutes
 echo "$PIECE done in $(((SECONDS-T0)/60)) min $(((SECONDS-T0)%60)) s"

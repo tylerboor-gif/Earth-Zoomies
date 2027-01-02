@@ -51,7 +51,7 @@ def rings(P): return [np.array(q.coords)[:,:2] for g in polys(P,.01) for q in [g
 def resample(c,s):
     d=np.r_[0,np.cumsum(np.hypot(*np.diff(c,axis=0).T))]; n=max(int(round(d[-1]/s)),3); t=np.linspace(0,d[-1],n+1); return np.c_[np.interp(t,d,c[:,0]),np.interp(t,d,c[:,1])],t
 def skirt(m,slot,part,P,f,depth,c,edge=None):
-    for ring in rings(P):
+    for ring in [np.array(q.coords)[:,:2] for g in polys(P,.01) for g in [shapely.geometry.polygon.orient(g,1.)] for q in (g.exterior,*g.interiors)]:      # the inside always to the left, or a side looks inward and the game leaves it out: black lines along every slab
         p,s=resample(ring,1.2) if len(ring)>4 else (shapely.get_coordinates(shapely.segmentize(shapely.LineString(ring),1.2)),None)
         d=np.diff(p,axis=0); L=np.hypot(*d.T); s=np.r_[0,np.cumsum(L)]; ok=L>1e-6; n=np.c_[d[:,1],-d[:,0]]/np.maximum(L,1e-9)[:,None]; z=at(f,p)
         A=np.c_[p[:-1],z[:-1]-depth];B=np.c_[p[1:],z[1:]-depth];C=np.c_[p[1:],z[1:]];D=np.c_[p[:-1],z[:-1]]; k=len(A); V=np.stack([A,B,C,D],1)[ok].reshape(-1,3); U=np.stack([np.c_[s[:-1],0*s[1:]],np.c_[s[1:],0*s[1:]],np.c_[s[1:],0*s[1:]+depth],np.c_[s[:-1],0*s[1:]+depth]],1)[ok].reshape(-1,2); NN=np.repeat(np.c_[n,0*L][ok],4,0); i=np.arange(ok.sum())*4

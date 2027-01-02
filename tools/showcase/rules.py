@@ -89,13 +89,33 @@ def guess(h,front,seed,roof=None,seen=None,hint=(),stacks=()):
                     if (i+off)%3==0 and W>8: [put((c+j*.96-.45,z+.62,c+j*.96+.45,z+2.12),'window') for j in (-.5,.5)]
                     else: put((c-.45,z+.62,c+.45,z+2.12),'window')
             continue
+        P_=fr.poly(w['poly']); tx=np.arange(x0+.025,x1,.05); street=w['face']>.7; top=[]
+        def free(lo,hi,busy):
+            """where a wall has room between two heights, slopes of roofs and what is there already left out: from, to"""
+            ok=np.ones(len(tx),bool)
+            for z in np.linspace(lo-.08,hi+.2,5): ok&=shapely.contains_xy(P_,tx,np.full(len(tx),z))
+            for q in busy:
+                if q[1]<hi+.15 and q[3]>lo-.15: ok&=~((tx>q[0]-.2)&(tx<q[2]+.2))
+            e=np.flatnonzero(np.diff(np.r_[0,ok.astype(int),0])).reshape(-1,2); return [(tx[i]-.025,tx[j-1]+.025) for i,j in e]
         for s in range(4):
-            hz=b+2.13+2.75*s; hh=1.5 if s==0 else 1.4; ww=.9
+            hz=b+2.13+2.75*s; hh=(1.6 if street else 1.5) if s==0 else 1.4; ww=.9
             if hz>z1-.1 or hz-hh<z0+.1: continue
-            n=int(W/(2.9 if abs(w['face'])>.7 else 5.5)); 
-            for i in range(n):
-                c=x0+W*(i+.5)/n; k=2 if (abs(w['face'])>.7 and W/n>2.4 and rng.random()<.5) else 1
-                for j in range(k): put((c+(j-k/2)*(ww+.06)+.03,hz-hh,c+(j-k/2)*(ww+.06)+.03+ww,hz),'window',**(dict(shutters=True) if blinds and k==1 and w['face']>.7 and W/n>2.3 else {}))
+            for a_,c_ in free(hz-hh,hz,taken):        # in the middle of what is free: below a gable, beside a door
+                W_=c_-a_; n=int(W_/(2.7 if street else 2.9 if w['face']<-.7 else 5.5)) or int(street and W_>1.5)
+                for i in range(n):
+                    c=a_+W_*(i+.5)/n; room=W_/n; k=2 if (abs(w['face'])>.7 and room>2.3 and rng.random()<(.6 if street else .5)) else 1; k=3 if k==2 and street and room>3.6 and rng.random()<.35 else k
+                    R_=lambda k:[(c+(j-k/2)*(ww+.06)+.03,hz-hh,c+(j-k/2)*(ww+.06)+.03+ww,hz) for j in range(k)]; room_=lambda r:fits(fr,w,r) and not any(r[0]<q[2]+.25 and r[2]>q[0]-.25 and r[1]<q[3]+.15 and r[3]>q[1]-.15 for q in taken)
+                    k=next((m for m in range(k,0,-1) if all(room_(r) for r in R_(m))),0)        # a pair stands whole, or it is one window
+                    near=list(taken)
+                    for r in R_(k): taken[:]=near; put(r,'window',**(dict(shutters=True) if blinds and k==1 and street and room>2.1 else {})); near.append(r); top.append(hz)
+                    taken[:]=near
+        # a small window under the ridge, where the gable leaves room above the last row
+        peak=tx[shapely.contains_xy(P_,tx,np.full(len(tx),z1-.35))]
+        if street and len(peak) and np.ptp(peak)<1.6 and z1-max(top,default=z0)>2.3 and z1>h.base+4.5:
+            lo=max(top,default=z0)+.75
+            for hz in np.arange(z1-.9,lo+.85,-.15):
+                g=[q for q in free(hz-.85,hz,taken) if q[1]-q[0]>1.15]
+                if g: a_,c_=max(g,key=lambda q:q[1]-q[0]); m=(a_+c_)/2; put((m-.32,hz-.85,m+.32,hz),'window') if abs(m-peak.mean())<.4 else None; break
     for w in order if not (done['door'] or big) else ():       # no house without a door: then in place of a window
         fr=Frame(w); x0,z0,x1,z1=fr.poly(w['poly']).bounds; b=w['level']+.15
         if z0>h.base+.5 or w['face']<-.7 or done['door']: continue

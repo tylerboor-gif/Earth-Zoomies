@@ -34,7 +34,7 @@ def state(folder):
 
 
 PIECES = sorted((file.parent.name for file in PLACE.glob("p_*/layout.bin")), key=far)
-LOOK = 3  # one more when only the materials change: no model is made again
+LOOK = 4  # one more when only the materials change: no model is made again
 VERSION = f"{MAKER}.{LOOK}-{zlib.crc32(' '.join(state(folder) for folder in ('Shared', *PIECES)).encode()):08x}"
 SCANS = PLUGIN.parent / "ZoomiesWorld" / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -91,11 +91,11 @@ float Board = floor(UV.y / 0.108f + 0.02f), Id = Bit.One(float2(Board, 3.0f));
 float Pixel = max(fwidth(UV.x), fwidth(UV.y)), Clear = 1.0f - smoothstep(0.004f, 0.02f, Pixel);
 float Grain = Bit.Rough(float2(UV.x * 5.0f, UV.y * 160.0f) + Id * 17.0f);
 float Seam = abs(frac(UV.x / 3.66f + Id * 5.0f) - 0.5f) * 3.66f;
-Seam = (1.0f - smoothstep(0.001f, 0.003f + Pixel, Seam)) * (1.0f - smoothstep(0.01f, 0.04f, Pixel));
+Seam = (1.0f - smoothstep(0.001f, 0.003f + Pixel, Seam)) * (1.0f - smoothstep(0.002f, 0.009f, Pixel));
 float Rain = Bit.Rough(float2(UV.x * 1.7f, UV.y * 0.22f)), Low = 1.0f - smoothstep(0.0f, 0.7f, UV.y);
 Paint *= 1.0f + (Id - 0.5f) * 0.05f + (Grain - 0.5f) * 0.10f * Clear;
 Paint *= lerp(float3(1.0f, 1.0f, 1.0f), float3(0.82f, 0.79f, 0.71f), saturate(0.28f * Rain + 0.45f * Low * Rain));
-Paint *= 1.0f - 0.45f * Seam;
+Paint *= 1.0f - 0.30f * Seam;
 Normal = normalize(float3(0.0f, (Grain - 0.5f) * 0.35f * Clear, 1.0f));
 Roughness = 0.52f + 0.18f * Rain;
 Occlusion = 1.0f;
@@ -145,7 +145,7 @@ return saturate(Paint);
 # Kerbs, walks, drives and patios. The fourth number says how far the street is, 25 metres to the whole.
 CONCRETE = """
 float Pixel = max(fwidth(UV.x), fwidth(UV.y)), Clear = 1.0f - smoothstep(0.02f, 0.10f, Pixel), Off = Kinds * 25.0f;
-float Kerb = step(24.8f, Off), Walk = step(1.0f, Off) * step(Off, 4.4f);
+float Kerb = step(24.8f, Off), Walk = step(0.25f, Off) * step(Off, 4.4f);
 float Step = lerp(lerp(3.05f, 1.52f, Walk), 3.05f, Kerb);
 float2 At = float2(abs(frac(UV.x / Step) - 0.5f) * Step, abs(frac(UV.y / 3.05f) - 0.5f) * 3.05f);
 float2 Far = float2(Step, 3.05f) * 0.5f - float2(At.x, lerp(At.y, 0.0f, max(Walk, Kerb)));

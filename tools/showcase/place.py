@@ -39,6 +39,17 @@ def flora(G,rng,F,soil,Z):
 def green(G,rng,F,soil,Z,H,TP):
     """shrubs along the walls: where the laser saw something low, and by habit along the front"""
     S=[]; low=Z['veg']; tt=cKDTree(TP) if len(TP) else None
+    beds=pickle.load(open(O+'beds.pkl','rb')) if os.path.exists(O+'beds.pkl') else []; done={b[4] for b in beds}
+    for _,B,E,D,_ in beds:            # a planted bed: shrubs below the windows, lower ones before them, and now and then a tall one at the corner
+        B=B.buffer(-.22); shapely.prepare(B); tall=rng.random()<.45
+        for p,q,n in E:
+            L=np.linalg.norm(q-p); d=(q-p)/L
+            for off,a,b,share,hi in ((.78,1.,1.45,.92,(.6,.95)),(D-.48,.75,1.15,.8 if D>1.6 else 0.,(.3,.48))):
+                s=rng.uniform(-.5,.4)
+                while s<L+.6:
+                    w=p+d*s+n*(off+rng.uniform(-.09,.09))
+                    if inside(w[0],w[1]) and rng.random()<share and shapely.contains_xy(B,*w): v=at(low,w[None])[0]; end=(s<.3 or s>L-.3) and tall and off<1; S.append((*w,v if .3<v<1.7 and off<1 else rng.uniform(1.3,1.7) if end else rng.uniform(*hi),1.))
+                    s+=rng.uniform(a,b)
     for h,fr in H:
         if not h.blocks: continue
         U=unary_union([b.R for b in h.blocks]); 
@@ -50,6 +61,7 @@ def green(G,rng,F,soil,Z,H,TP):
                 d=(b-a)/L; nn=np.array([d[1],-d[0]])
                 if q.contains(shapely.Point((a+b)/2+nn*.2)): nn=-nn
                 f=float(nn@fr); s=.7
+                if f>.7 and tuple(np.round(h.c,2)) in done: continue
                 while s<L-.5:
                     step=rng.uniform(.95,1.5); p=a+d*s+nn*rng.uniform(.75,1.0); w=h.M@p+h.c; v=at(low,w[None])[0]; p2=dict(front=.72,side=.12)['front' if f>.7 else 'side']
                     if abs(w).max()<EXT-2 and at(F['dR'],w[None])[0]>.8 and at(F['dC'],w[None])[0]>.55 and ((.3<v<2.) or (v<=.3 and rng.random()<p2)) and not any(np.hypot(*(p-q_))<1.5 for q_ in getattr(h,'steps',())): S.append((*w,v if v>.3 else rng.uniform(.5,.95),f)); 
