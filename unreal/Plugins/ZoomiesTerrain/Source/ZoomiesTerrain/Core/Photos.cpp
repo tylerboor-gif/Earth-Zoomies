@@ -4,20 +4,63 @@
 #include <array>
 #include <cmath>
 
+#include "PhotoAreas.h"
+
 namespace ZoomiesTerrain
 {
 	namespace
 	{
 		constexpr double Pi = 3.14159265358979323846;
-		constexpr int DeepestWorld = 13, DeepestAmerica = 16, DeepestStreets = 14;
-		/** From here on the air photos are finer than those from space. */
-		constexpr int FirstAmerica = 12;
-		constexpr int ToneZoom = 12;
+		constexpr int DeepestWorld = 13, DeepestAir = 16, DeepestStreets = 14;
 		constexpr std::size_t MostBytes = 96u << 20;
 
-		struct FBox { double West, South, East, North; };
-		/** Where the air photos may be. Outside of the country they are black, and those pixels are not used. */
-		constexpr FBox America[] = { { -124.9, 24.4, -66.8, 49.4 }, { -160.4, 18.8, -154.7, 22.3 }, { -67.4, 17.8, -65.2, 18.6 } };
+		FAreaRings Boxes(std::initializer_list<std::array<float, 4>> All)
+		{
+			FAreaRings Out;
+			for (const auto& [West, South, East, North] : All) Out.push_back({ { West, South }, { East, South }, { East, North }, { West, North } });
+			return Out;
+		}
+
+		struct FSurvey
+		{
+			EPhotoSource Source;
+			/** From this level of tiles on its photos are from the air, and finer than those from space. Further up some have other pictures in other colours. */
+			int First;
+			/** Its colours are compared at this zoom, the coarsest that looks like all finer ones. */
+			int ToneZoom;
+			/** The planes looked through some kilometres of bright air. */
+			float Haze[3];
+			FAreaRings Area;
+			/** Made of photos of many years, side by side. Haze and contrast are then found for each cell. */
+			bool bPatchwork = false;
+		};
+		/** Who has air photos where. The first one that has something at a spot is taken. Black, white or clear is nothing. */
+		const std::vector<FSurvey>& Surveys()
+		{
+			static const std::vector<FSurvey> All =
+			{
+				{ EPhotoSource::America, 12, 12, { 0.040f, 0.050f, 0.046f }, Boxes({ { -124.9f, 24.4f, -66.8f, 49.4f }, { -160.4f, 18.8f, -154.7f, 22.3f }, { -67.4f, 17.8f, -65.2f, 18.6f } }) },
+				{ EPhotoSource::France, 12, 13, { 0.014f, 0.018f, 0.021f }, FranceArea },
+				{ EPhotoSource::Switzerland, 12, 12, { 0.008f, 0.010f, 0.008f }, SwitzerlandArea },
+				{ EPhotoSource::Spain, 13, 14, { 0.014f, 0.017f, 0.012f }, SpainArea },
+				{ EPhotoSource::Japan, 13, 14, { 0, 0, 0 }, JapanArea, true },
+			};
+			return All;
+		}
+		const FSurvey& SurveyOf(EPhotoSource Source) { return *std::find_if(Surveys().begin(), Surveys().end(), [Source](const FSurvey& One) { return One.Source == Source; }); }
+
+		/** Where a line of latitude goes in and out of an area, from the west. */
+		std::vector<double> CrossingsOf(const FAreaRings& Area, double Lat)
+		{
+			std::vector<double> Out;
+			for (const auto& Ring : Area) for (std::size_t I = 0, J = Ring.size() - 1; I < Ring.size(); J = I++)
+			{
+				const FAreaPoint &A = Ring[I], &B = Ring[J];
+				if ((A.Lat > Lat) != (B.Lat > Lat)) Out.push_back((double(B.Lon) - A.Lon) * (Lat - A.Lat) / (double(B.Lat) - A.Lat) + A.Lon);
+			}
+			std::sort(Out.begin(), Out.end());
+			return Out;
+		}
 
 		struct FSquare { double West, North, Size; };
 		FSquare SquareOf(const FTile& Tile)
@@ -48,12 +91,38 @@ namespace ZoomiesTerrain
 
 		int StreetsZoom(const FTile& Tile) { return std::clamp(Tile.Level - 1, 0, DeepestStreets); }
 
-		bool InAmerica(const FSquare& Square)
+		bool Touches(const FAreaRings& Area, const FSquare& Square)
 		{
-			return std::any_of(std::begin(America), std::end(America), [&Square](const FBox& Box)
+			for (int I = 0; I <= 8; ++I)
 			{
-				return Square.West < Box.East && Square.West + Square.Size > Box.West && Square.North > Box.South && Square.North - Square.Size < Box.North;
-			});
+				const std::vector<double> At = CrossingsOf(Area, Square.North - Square.Size * I / 8.0);
+				for (std::size_t K = 0; K + 1 < At.size(); K += 2) if (At[K] < Square.West + Square.Size && At[K + 1] > Square.West) return true;
+			}
+			return false;
+		}
+
+		/** The French survey is white where it has nothing. That becomes clear, but snow with anything in it stays. */
+		void ClearWhite(FPixels& Pixels)
+		{
+			constexpr int Block = 8, Across = Edge / Block;
+			const auto SumAt = [&Pixels](int X, int Y) { const std::uint8_t* P = Pixels.Bytes.data() + (std::size_t(Y) * Edge + std::size_t(X)) * 4; return P[0] + P[1] + P[2]; };
+			std::array<bool, Across * Across> Empty;
+			for (int B = 0; B < Across * Across; ++B)
+			{
+				bool& bAll = Empty[std::size_t(B)] = true;
+				for (int K = 0; bAll && K < Block * Block; ++K) bAll = SumAt(B % Across * Block + K % Block, B / Across * Block + K / Block) >= 762;
+			}
+			for (int Y = 0; Y < Edge; ++Y) for (int X = 0; X < Edge; ++X)
+			{
+				// Its edge runs through a block, and packing has left that a little gray.
+				bool bBeside = false;
+				for (int K = 0; K < 9 && !bBeside; ++K)
+				{
+					const int Bx = X / Block + K % 3 - 1, By = Y / Block + K / 3 - 1;
+					bBeside = Bx >= 0 && By >= 0 && Bx < Across && By < Across && Empty[std::size_t(By * Across + Bx)];
+				}
+				if (bBeside && SumAt(X, Y) >= 720) Pixels.Bytes[(std::size_t(Y) * Edge + std::size_t(X)) * 4 + 3] = 0;
+			}
 		}
 
 		std::array<float, 256> MakeLinear()
@@ -131,10 +200,11 @@ namespace ZoomiesTerrain
 		}
 	}
 
-	void ClearAirPhoto(float (&Colour)[3])
+	void ClearAirPhoto(float (&Colour)[3], EPhotoSource Source)
 	{
-		// The planes looked through some kilometres of bright air.
-		constexpr float Haze[3] = { 0.040f, 0.050f, 0.046f };
+		const FSurvey& Survey = SurveyOf(Source);
+		if (Survey.bPatchwork) return;
+		const float (&Haze)[3] = Survey.Haze;
 		for (int C = 0; C < 3; ++C) Colour[C] = std::max(Colour[C] - Haze[C], 0.0f);
 		const float Light = LightOf(Colour);
 		for (float& C : Colour) C = std::max(0.0f, Light + (C - Light) * 0.9f) * 0.95f + 0.004f;
@@ -154,11 +224,12 @@ namespace ZoomiesTerrain
 		}
 	}
 
-	FTones MatchTones(const std::function<bool(double U, double V, float (&Have)[3], float (&Want)[3])>& Colours)
+	FTones MatchTones(const std::function<bool(double U, double V, float (&Have)[3], float (&Want)[3])>& Colours, bool bPatchwork)
 	{
 		constexpr int Cells = FTones::Across, Spots = 12;
 		// The whole tile's means stand in where a cell has too little to go by.
 		double Have[Cells * Cells + 1][3] = {}, Want[Cells * Cells + 1][3] = {};
+		double HaveSquares[Cells * Cells + 1] = {}, WantSquares[Cells * Cells + 1] = {};
 		int Count[Cells * Cells + 1] = {};
 		for (int J = 0; J < Cells * Spots; ++J) for (int I = 0; I < Cells * Spots; ++I)
 		{
@@ -167,6 +238,8 @@ namespace ZoomiesTerrain
 			for (const int Cell : { J / Spots * Cells + I / Spots, Cells * Cells })
 			{
 				++Count[Cell];
+				HaveSquares[Cell] += double(LightOf(A)) * LightOf(A);
+				WantSquares[Cell] += double(LightOf(B)) * LightOf(B);
 				for (int C = 0; C < 3; ++C) { Have[Cell][C] += A[C]; Want[Cell][C] += B[C]; }
 			}
 		}
@@ -174,22 +247,54 @@ namespace ZoomiesTerrain
 		FTones Out;
 		for (int Cell = 0; Cell < Cells * Cells; ++Cell) for (int C = 0; C < 3; ++C)
 			Out.By[Cell][C] = float(By(Count[Cell] < Spots * Spots / 5 ? Cells * Cells : Cell, C));
+		if (bPatchwork && Count[Cells * Cells] >= Spots) for (int Cell = 0; Cell < Cells * Cells; ++Cell)
+		{
+			const int From = Count[Cell] < Spots * Spots / 5 ? Cells * Cells : Cell;
+			const double N = Count[From];
+			const auto Spread = [N](const double (&Sum)[3], double Squares) { const double Mean = (Sum[0] * 0.2126 + Sum[1] * 0.7152 + Sum[2] * 0.0722) / N; return std::sqrt(std::max(Squares / N - Mean * Mean, 0.0)); };
+			const double Gain = std::clamp((Spread(Want[From], WantSquares[From]) + 0.002) / (Spread(Have[From], HaveSquares[From]) + 0.002), 0.35, 2.5);
+			for (int C = 0; C < 3; ++C)
+			{
+				Out.By[Cell][C] = float(Gain);
+				Out.Add[Cell][C] = float((Want[From][C] - Gain * Have[From][C]) / N);
+			}
+		}
 		return Out;
+	}
+
+	FPhotoPlace PlaceOf(const FPhotoKey& Key)
+	{
+		const std::string Z = std::to_string(Key.Zoom), X = std::to_string(Key.X), Y = std::to_string(Key.Y), End = "-" + Z + "-" + X + "-" + Y + ".jpg";
+		const auto Asked = [&](const char* Service, const char* Layer, const char* Style, const char* Set)
+		{
+			return std::string(Service) + "?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=" + Layer + "&STYLE=" + Style + "&TILEMATRIXSET=" + Set + "&FORMAT=image/jpeg&TILEMATRIX=" + Z + "&TILEROW=" + Y + "&TILECOL=" + X;
+		};
+		switch (Key.Source)
+		{
+		case EPhotoSource::America: return { "america" + End, "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/" + Z + "/" + Y + "/" + X };
+		case EPhotoSource::France: return { "france" + End, Asked("https://data.geopf.fr/wmts", "ORTHOIMAGERY.ORTHOPHOTOS", "normal", "PM") };
+		case EPhotoSource::Switzerland: return { "switzerland" + End, "https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swissimage/default/current/3857/" + Z + "/" + X + "/" + Y + ".jpeg" };
+		case EPhotoSource::Spain: return { "spain" + End, Asked("https://www.ign.es/wmts/pnoa-ma", "OI.OrthoimageCoverage", "default", "GoogleMapsCompatible") };
+		case EPhotoSource::Japan: return { "japan" + End, "https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/" + Z + "/" + X + "/" + Y + ".jpg" };
+		default: return { "world" + End, "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2025/default/WGS84/" + Z + "/" + Y + "/" + X + ".jpg" };
+		}
 	}
 
 	void FPhotoService::MakePhoto(const FTile& Tile, std::function<void(std::vector<std::uint8_t>)> Done)
 	{
 		const FSquare Square = SquareOf(Tile);
 		std::vector<FPhotoKey> Keys;
-		const bool bAmerica = Tile.Level >= FirstAmerica && InAmerica(Square);
-		if (bAmerica)
+		for (const FSurvey& Survey : Surveys())
 		{
-			AddWebTiles(Square, EPhotoSource::America, std::min(Tile.Level + 1, DeepestAmerica), Keys);
+			if (Tile.Level < Survey.First || !Touches(Survey.Area, Square)) continue;
+			AddWebTiles(Square, Survey.Source, std::min(Tile.Level + 1, DeepestAir), Keys);
 			// And half a cell further, for the tones between two tiles.
-			const double More = 360.0 / double(1 << ToneZoom) / FTones::Across / 2.0;
-			AddWebTiles({ Square.West - More, Square.North + More, Square.Size + 2.0 * More }, EPhotoSource::Tone, ToneZoom, Keys);
+			const double More = 360.0 / double(1 << Survey.ToneZoom) / FTones::Across / 2.0;
+			const std::size_t Before = Keys.size();
+			AddWebTiles({ Square.West - More, Square.North + More, Square.Size + 2.0 * More }, EPhotoSource::Tone, Survey.ToneZoom, Keys);
+			for (std::size_t I = Before; I < Keys.size(); ++I) Keys[I].Of = Survey.Source;
 		}
-		else Keys.push_back(WorldFor(Tile));
+		if (Keys.empty()) Keys.push_back(WorldFor(Tile));
 		AddWebTiles(Square, EPhotoSource::Streets, StreetsZoom(Tile), Keys);
 
 		Gather(std::move(Keys), [Self = shared_from_this(), Tile, Done = std::move(Done)](FPieces Pieces)
@@ -220,17 +325,22 @@ namespace ZoomiesTerrain
 		const double Across = 360.0 / double(1 << Zoom), West = -180.0 + Photo.X * Across, Step = 180.0 / double(1 << Level);
 		const auto LatOf = [Photo](double V) { return std::atan(std::sinh(Pi * (1.0 - 2.0 * (Photo.Y + V) / double(1 << Zoom)))) * 180.0 / Pi; };
 		const int X = int((West + Across / 2.0 + 180.0) / Step), First = int((LatOf(1) + 90.0) / Step), Last = int((LatOf(0) + 90.0) / Step);
+		// The homes take their photo from the same survey.
+		const double MiddleLat = LatOf(0.5), MiddleLon = West + Across / 2.0;
+		EPhotoSource Source = EPhotoSource::America;
+		for (const FSurvey& Survey : Surveys())
+			if (Touches(Survey.Area, { MiddleLon, MiddleLat, 0.0001 })) { Source = Survey.Source; break; }
 		struct FGathering { std::mutex Lock; std::map<int, std::vector<std::uint8_t>> Files; int Missing; };
 		const auto All = std::make_shared<FGathering>();
 		All->Missing = Last - First + 1;
-		for (int Row = First; Row <= Last; ++Row) MakePhoto({ Level, X, Row }, [Self = shared_from_this(), All, Row, Photo, Step, LatOf, Done](std::vector<std::uint8_t> File)
+		for (int Row = First; Row <= Last; ++Row) MakePhoto({ Level, X, Row }, [Self = shared_from_this(), All, Row, Photo, Step, LatOf, Source, Done](std::vector<std::uint8_t> File)
 		{
 			{
 				std::lock_guard<std::mutex> Hold(All->Lock);
 				All->Files[Row] = std::move(File);
 				if (--All->Missing) return;
 			}
-			Self->Helpers.Work([All, Photo, Step, LatOf, Done]
+			Self->Helpers.Work([All, Photo, Step, LatOf, Source, Done]
 			{
 				const std::array<float, 256>& Table = Linear();
 				const auto PixelAt = [&Photo](double U, double V) { return Photo.Pixels + (std::size_t(V * Photo.Size) * std::size_t(Photo.Size) + std::size_t(U * Photo.Size)) * std::size_t(Photo.BytesPerPixel); };
@@ -249,10 +359,10 @@ namespace ZoomiesTerrain
 						const std::uint8_t* P = PixelAt(U + (K % 3 - 1) * Reach, V + (K / 3 - 1) * Reach);
 						for (int C = 0; C < 3; ++C) Have[C] += Table[P[C]] / 9.0f;
 					}
-					ClearAirPhoto(Have);
+					ClearAirPhoto(Have, Source);
 					for (int C = 0; C < 3; ++C) Want[C] = Table[Ground[2 - C]];
 					return true;
-				});
+				}, SurveyOf(Source).bPatchwork);
 				for (int J = 0; J < Photo.Size; ++J)
 				{
 					const double Row = std::clamp((J + 0.5) / Photo.Size * FTones::Across - 0.5, 0.0, FTones::Across - 1.001);
@@ -263,9 +373,12 @@ namespace ZoomiesTerrain
 						const float Fx = float(Column - int(Column)), Fy = float(Row - int(Row));
 						std::uint8_t* P = Photo.Pixels + (std::size_t(J) * std::size_t(Photo.Size) + std::size_t(I)) * std::size_t(Photo.BytesPerPixel);
 						float Colour[3] = { Table[P[0]], Table[P[1]], Table[P[2]] };
-						ClearAirPhoto(Colour);
+						ClearAirPhoto(Colour, Source);
 						for (int C = 0; C < 3; ++C)
-							P[C] = ToByte(Colour[C] * ((Tones.By[Cell][C] * (1 - Fx) + Tones.By[Cell + 1][C] * Fx) * (1 - Fy) + (Tones.By[Cell + FTones::Across][C] * (1 - Fx) + Tones.By[Cell + FTones::Across + 1][C] * Fx) * Fy));
+						{
+							const auto Blend = [&](const float (&Of)[FTones::Across * FTones::Across][3]) { return (Of[Cell][C] * (1 - Fx) + Of[Cell + 1][C] * Fx) * (1 - Fy) + (Of[Cell + FTones::Across][C] * (1 - Fx) + Of[Cell + FTones::Across + 1][C] * Fx) * Fy; };
+							P[C] = ToByte(Colour[C] * Blend(Tones.By) + Blend(Tones.Add));
+						}
 					}
 				}
 				Done();
@@ -284,9 +397,19 @@ namespace ZoomiesTerrain
 		const FPiece* World = FoundWorld == Pieces.end() || !FoundWorld->second->bCame ? nullptr : FoundWorld->second.get();
 		const FSquare WorldSquare = SquareOf({ WorldKey.Zoom, WorldKey.X, (1 << WorldKey.Zoom) - 1 - WorldKey.Y });
 
-		const int AirZoom = std::min(Tile.Level + 1, DeepestAmerica), MapZoom = StreetsZoom(Tile);
-		bool bAir = false, bAny = World != nullptr;
-		for (const auto& [Key, Piece] : Pieces) if (Key.Source == EPhotoSource::America) { bAir = true; bAny |= Piece->bCame; }
+		const int AirZoom = std::min(Tile.Level + 1, DeepestAir), MapZoom = StreetsZoom(Tile);
+		// The last tile looked into is nearly always the next one too.
+		struct FLast { int X = -1, Y = -1; const FPiece* Piece = nullptr; } Map;
+		struct FHere { const FSurvey* Survey; FLast Air, Tone; std::vector<double> Crossings; double ToneRow; };
+		std::vector<FHere> Here;
+		bool bAny = World != nullptr;
+		for (const FSurvey& Survey : Surveys())
+		{
+			bool bAsked = false;
+			for (const auto& [Key, Piece] : Pieces) if (Key.Source == Survey.Source) { bAsked = true; bAny |= Piece->bCame; }
+			if (bAsked) Here.push_back({ &Survey, {}, {}, {}, 0 });
+		}
+		const bool bAir = !Here.empty();
 		if (!bAny)
 		{
 			if (bAir && FoundWorld == Pieces.end()) bWantsWorld = true;
@@ -298,13 +421,11 @@ namespace ZoomiesTerrain
 		File[2] = 2; File[12] = Edge & 255; File[13] = Edge >> 8; File[14] = Edge & 255; File[15] = Edge >> 8; File[16] = 32; File[17] = 0x28;
 		std::uint8_t* Out = File.data() + 18;
 
-		// The last tile looked into is nearly always the next one too.
-		struct FLast { int X = -1, Y = -1; const FPiece* Piece = nullptr; } Air, Map, Tone;
-		const auto Look = [&Pieces](FLast& Last, EPhotoSource Source, int Zoom, int X, int Y)
+		const auto Look = [&Pieces](FLast& Last, EPhotoSource Source, int Zoom, int X, int Y, EPhotoSource Of = EPhotoSource::World)
 		{
 			if (Last.X != X || Last.Y != Y)
 			{
-				const auto Found = Pieces.find({ Source, Zoom, X, Y });
+				const auto Found = Pieces.find({ Source, Zoom, X, Y, Of });
 				Last = { X, Y, Found == Pieces.end() || !Found->second->bCame ? nullptr : Found->second.get() };
 			}
 			return Last.Piece;
@@ -314,38 +435,46 @@ namespace ZoomiesTerrain
 		for (int J = 0; J < Edge; ++J)
 		{
 			const double Lat = Square.North - (J + 0.5) * Step;
-			const double AirRow = RowOf(Lat, AirZoom), ToneRow = RowOf(Lat, ToneZoom) * FTones::Across - 0.5, MapRow = std::clamp(RowOf(Lat, MapZoom) * WaterEdge - 0.5, 0.0, double(MapLast + 1) * WaterEdge - 1.0);
+			const double AirRow = RowOf(Lat, AirZoom), MapRow = std::clamp(RowOf(Lat, MapZoom) * WaterEdge - 0.5, 0.0, double(MapLast + 1) * WaterEdge - 1.0);
 			// The street map ends before the poles.
 			const bool bMap = std::abs(Lat) < 85.0;
+			for (FHere& One : Here)
+			{
+				One.Crossings = CrossingsOf(One.Survey->Area, Lat);
+				One.ToneRow = RowOf(Lat, One.Survey->ToneZoom) * FTones::Across - 0.5;
+			}
 			for (int I = 0; I < Edge; ++I, Out += 4)
 			{
 				const double Lon = Square.West + (I + 0.5) * Step;
 				float Colour[3] = { 0, 0, 0 }, Space[3] = { 0, 0, 0 };
 				bool bColoured = false;
-				if (bAir)
+				for (FHere& One : Here)
 				{
+					if ((std::lower_bound(One.Crossings.begin(), One.Crossings.end(), Lon) - One.Crossings.begin()) % 2 == 0) continue;
 					const double AirColumn = ColumnOf(Lon, AirZoom);
 					const int X = int(std::floor(AirColumn)), Y = int(std::floor(AirRow));
-					if (const FPiece* Piece = Look(Air, EPhotoSource::America, AirZoom, X, Y))
+					const FPiece* Piece = Look(One.Air, One.Survey->Source, AirZoom, X, Y);
+					// Where there is no photo, the picture is black but for the noise of its packing.
+					if (!Piece || Sample(Piece->Pixels, (AirColumn - X) * Edge, (AirRow - Y) * Edge, Colour) <= 24) continue;
+					bColoured = true;
+					ClearAirPhoto(Colour, One.Survey->Source);
+					const int Zoom = One.Survey->ToneZoom;
+					const double Column = ColumnOf(Lon, Zoom) * FTones::Across - 0.5, Row = One.ToneRow, Left = std::floor(Column), Top = std::floor(Row);
+					const float Fx = float(Column - Left), Fy = float(Row - Top), Weight[4] = { (1 - Fx) * (1 - Fy), Fx * (1 - Fy), (1 - Fx) * Fy, Fx * Fy };
+					float By[3] = { 0, 0, 0 }, Add[3] = { 0, 0, 0 };
+					for (int K = 0; K < 4; ++K)
 					{
-						// Where there is no photo, the picture is black but for the noise of its packing.
-						bColoured = Sample(Piece->Pixels, (AirColumn - X) * Edge, (AirRow - Y) * Edge, Colour) > 24;
-						if (bColoured)
+						const int Cx = int(Left) + K % 2, Cy = int(Top) + K / 2;
+						const FPiece* Tones = Look(One.Tone, EPhotoSource::Tone, Zoom, Cx / FTones::Across, Cy / FTones::Across, One.Survey->Source);
+						const int Cell = (Cy % FTones::Across) * FTones::Across + Cx % FTones::Across;
+						for (int C = 0; C < 3; ++C)
 						{
-							ClearAirPhoto(Colour);
-							const double Column = ColumnOf(Lon, ToneZoom) * FTones::Across - 0.5, Row = ToneRow, Left = std::floor(Column), Top = std::floor(Row);
-							const float Fx = float(Column - Left), Fy = float(Row - Top), Weight[4] = { (1 - Fx) * (1 - Fy), Fx * (1 - Fy), (1 - Fx) * Fy, Fx * Fy };
-							float By[3] = { 0, 0, 0 };
-							for (int K = 0; K < 4; ++K)
-							{
-								const int Cx = int(Left) + K % 2, Cy = int(Top) + K / 2;
-								const FPiece* Tones = Look(Tone, EPhotoSource::Tone, ToneZoom, Cx / FTones::Across, Cy / FTones::Across);
-								const float* Cell = Tones ? Tones->Tones.By[(Cy % FTones::Across) * FTones::Across + Cx % FTones::Across] : nullptr;
-								for (int C = 0; C < 3; ++C) By[C] += Weight[K] * (Cell ? Cell[C] : 1.0f);
-							}
-							for (int C = 0; C < 3; ++C) Colour[C] *= By[C];
+							By[C] += Weight[K] * (Tones ? Tones->Tones.By[Cell][C] : 1.0f);
+							if (Tones) Add[C] += Weight[K] * Tones->Tones.Add[Cell][C];
 						}
 					}
+					for (int C = 0; C < 3; ++C) Colour[C] = std::max(0.0f, Colour[C] * By[C] + Add[C]);
+					break;
 				}
 				if (World)
 				{
@@ -492,6 +621,7 @@ namespace ZoomiesTerrain
 			const auto Piece = std::make_shared<FPiece>();
 			Piece->bCame = Pixels.IsWhole();
 			if (Piece->bCame) Piece->Pixels = std::move(Pixels);
+			if (Piece->bCame && Key.Source == EPhotoSource::France) ClearWhite(Piece->Pixels);
 			Self->Settle(Key, Piece);
 		});
 	}
@@ -501,15 +631,15 @@ namespace ZoomiesTerrain
 		const double Size = 360.0 / double(1 << Key.Zoom), West = -180.0 + Key.X * Size;
 		const auto LatOf = [Key](double V) { return std::atan(std::sinh(Pi * (1.0 - 2.0 * (Key.Y + V) / double(1 << Key.Zoom)))) * 180.0 / Pi; };
 		// Two and a half times coarser is enough here.
-		constexpr int Level = 11;
+		const int Level = Key.Zoom - 1;
 		const double Step = 180.0 / double(1 << Level);
-		const FPhotoKey AirKey{ EPhotoSource::America, Key.Zoom, Key.X, Key.Y };
+		const FPhotoKey AirKey{ Key.Of, Key.Zoom, Key.X, Key.Y };
 		std::vector<FPhotoKey> Keys{ AirKey };
 		for (int Y = int((90.0 - LatOf(0)) / Step); Y <= int((90.0 - LatOf(1)) / Step); ++Y) for (int X = int((West + 180.0) / Step); X <= int((West + Size * 0.9999 + 180.0) / Step); ++X)
 			Keys.push_back({ EPhotoSource::World, Level, X, Y });
-		Gather(std::move(Keys), [Self = shared_from_this(), Key, AirKey, West, Size, Step, LatOf](FPieces Pieces)
+		Gather(std::move(Keys), [Self = shared_from_this(), Key, AirKey, Level, West, Size, Step, LatOf](FPieces Pieces)
 		{
-			Self->Helpers.Work([Self, Key, AirKey, West, Size, Step, LatOf, Pieces = std::move(Pieces)]
+			Self->Helpers.Work([Self, Key, AirKey, Level, West, Size, Step, LatOf, Pieces = std::move(Pieces)]
 			{
 				const auto Piece = std::make_shared<FPiece>();
 				Piece->bCame = std::all_of(Pieces.begin(), Pieces.end(), [](const auto& One) { return One.second->bCame; });
@@ -525,10 +655,10 @@ namespace ZoomiesTerrain
 						Sample(World->second->Pixels, (X - int(X)) * Edge, (Y - int(Y)) * Edge, Want);
 						// Water is drawn anew anyway, and must not colour the shore.
 						if (Want[2] > Want[0] * 1.3f && Want[2] > Want[1] * 0.75f && LightOf(Want) < 0.08f) return false;
-						ClearAirPhoto(Have);
+						ClearAirPhoto(Have, Key.Of);
 						ClearSpacePhoto(Want);
 						return true;
-					});
+					}, SurveyOf(Key.Of).bPatchwork);
 				}
 				Self->Settle(Key, Piece);
 			});

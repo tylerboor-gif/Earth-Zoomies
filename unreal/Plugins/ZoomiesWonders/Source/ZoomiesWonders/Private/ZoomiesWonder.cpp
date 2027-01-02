@@ -18,6 +18,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "ZoomiesWonderBook.h"
+#include "ZoomiesWork.h"
 
 namespace
 {
@@ -59,7 +60,11 @@ void AZoomiesWonder::Tick(float Seconds)
 {
 	Super::Tick(Seconds);
 	const double Until = FPlatformTime::Seconds() + Budget;
-	while (Book && NextPart < NumParts && AddSome() && FPlatformTime::Seconds() < Until) {}
+	if (Book && NextPart < NumParts)
+	{
+		const FZoomiesWork Doing(TEXT("wonder: putting up its parts"));
+		while (NextPart < NumParts && AddSome() && FPlatformTime::Seconds() < Until) {}
+	}
 	if (!bLit) return;
 	for (USpotLightComponent* Beam : Beams) Beam->AddRelativeRotation(FRotator(0, Sweep * Seconds, 0));
 }

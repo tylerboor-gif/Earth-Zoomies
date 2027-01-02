@@ -1,4 +1,4 @@
-// The photographs on the ground: one picture for each of Cesium's tiles, made out of two sources, the same light in all of
+// The photographs on the ground: one picture for each of Cesium's tiles, made out of several sources, the same light in all of
 // them, with the water of the street map in its fourth number. Plain C++ without Unreal.
 #pragma once
 
@@ -24,6 +24,8 @@ namespace ZoomiesTerrain
 		World,
 		/** USGS, the United States from the air. Tiles of the web map. */
 		America,
+		/** The surveys of other countries, from the air too. Tiles of the web map. */
+		France, Switzerland, Spain, Japan,
 		/** The street map, for its water. Tiles of the web map. */
 		Streets,
 		/** Not a download: how far the air photos of one tile are from the light of the photo from space. */
@@ -34,12 +36,18 @@ namespace ZoomiesTerrain
 	{
 		EPhotoSource Source = EPhotoSource::World;
 		int Zoom = 0, X = 0, Y = 0;
-		bool operator<(const FPhotoKey& O) const { return Source != O.Source ? Source < O.Source : Zoom != O.Zoom ? Zoom < O.Zoom : X != O.X ? X < O.X : Y < O.Y; }
+		/** Whose tones these are. */
+		EPhotoSource Of = EPhotoSource::World;
+		bool operator<(const FPhotoKey& O) const { return Of != O.Of ? Of < O.Of : Source != O.Source ? Source < O.Source : Zoom != O.Zoom ? Zoom < O.Zoom : X != O.X ? X < O.X : Y < O.Y; }
 	};
+
+	/** Where a photograph is, and a name to keep it under. */
+	struct FPhotoPlace { std::string Name, Address; };
+	FPhotoPlace PlaceOf(const FPhotoKey& Key);
 
 	struct FPhotoHelpers
 	{
-		/** A photograph, taken apart into 256 by 256 pixels, or nothing. */
+		/** A photograph, taken apart into 256 by 256 pixels, or nothing. All clear if its survey says that there is none. */
 		std::function<void(const FPhotoKey&, std::function<void(FPixels)>)> Fetch;
 		/** A tile of the street map: whether it came, and its file. */
 		std::function<void(const FPhotoKey&, std::function<void(bool, std::vector<std::uint8_t>)>)> FetchStreets;
@@ -48,9 +56,9 @@ namespace ZoomiesTerrain
 
 	/**
 	 * What the ground's own colour is under the haze that the air photos have and the false green of the ones from space.
-	 * Linear, 0 to 1. The homes use the first one for their photos, so that no edge shows.
+	 * Linear, 0 to 1. Each survey has its own haze.
 	 */
-	void ClearAirPhoto(float (&Colour)[3]);
+	void ClearAirPhoto(float (&Colour)[3], EPhotoSource Source = EPhotoSource::America);
 	void ClearSpacePhoto(float (&Colour)[3]);
 
 	/**
@@ -62,9 +70,14 @@ namespace ZoomiesTerrain
 		static constexpr int Across = 8;
 		/** What to multiply with, in the middle of each cell. */
 		float By[Across * Across][3];
+		/** And what to add then. */
+		float Add[Across * Across][3] = {};
 	};
-	/** Colours gives both photos' linear colours at a spot from 0 to 1, or says that the spot doesn't count. */
-	FTones MatchTones(const std::function<bool(double U, double V, float (&Have)[3], float (&Want)[3])>& Colours);
+	/**
+	 * Colours gives both photos' linear colours at a spot from 0 to 1, or says that the spot doesn't count. A patchwork is
+	 * of many years and lights, so each of its cells also gets the contrast of the other photo.
+	 */
+	FTones MatchTones(const std::function<bool(double U, double V, float (&Have)[3], float (&Want)[3])>& Colours, bool bPatchwork = false);
 
 	/** Open water as the homes' M_Water has it, linear. */
 	constexpr float SeaColour[3] = { 0.006f, 0.022f, 0.036f }, InlandColour[3] = { 0.0102f, 0.0256f, 0.0342f };
@@ -79,7 +92,7 @@ namespace ZoomiesTerrain
 
 		/**
 		 * The picture for a tile, as a TGA file. Red, green and blue are the ground's colour, or that of the water where the
-		 * fourth number says water. Calls back with nothing if neither source answered, so that Cesium asks again later.
+		 * fourth number says water. Calls back with nothing if no source answered, so that Cesium asks again later.
 		 */
 		void MakePhoto(const FTile& Tile, std::function<void(std::vector<std::uint8_t>)> Done);
 

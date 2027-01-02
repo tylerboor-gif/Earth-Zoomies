@@ -45,11 +45,18 @@ public:
 	void AddMaterials(const FString& Where, bool bKeep);
 	/** Everything that stands in this world already, the flyer above all, also if it isn't seen yet. Asks at once. */
 	void AddWorld(UWorld& World);
-	/** Forgets the materials that were not to be kept. Whoever draws with them has them by now. */
+	/** Forgets the materials that were not to be kept, apart from those that still wait for a shader. Whoever draws with them has them by now. */
 	void LetGo();
 
 	/** Finds out what the materials need that have loaded. Not longer than that many seconds, or for one material. */
 	void Collect(double Seconds);
+	/**
+	 * Only the part of it for what the game has drawn with before. Some of the shaders for that may still be in the making, for minutes
+	 * after the game or its materials have changed. Call it in every frame, also in flight: it looks for them again once a second.
+	 */
+	void CollectUsed(double Seconds);
+	/** So many of those still have no shader. */
+	int32 GetAbsent() const { return Ready.Num() + Again.Num(); }
 	/** Asks the materials again: the first time some of their shaders weren't there, or the settings were others. bOnlyKept: not those that LetGo forgets. */
 	void CollectAgain(bool bOnlyKept);
 
@@ -107,7 +114,7 @@ private:
 	TArray<FMaterial> Materials;
 	/** Places in Materials. */
 	TArray<int32> Waiting;
-	/** Packages that were loaded, each with its place in Materials or -1. */
+	/** Packages that were loaded, each with its place in Materials. */
 	TMap<FString, int32> Packages;
 
 	/** What the game has drawn with before. For each, how many of its materials are still loading. */
@@ -118,6 +125,8 @@ private:
 	/** Places in Used: those that wait for a material, those that can be made, and those whose shaders weren't there at the first look. */
 	TMultiMap<FString, int32> WaitFor;
 	TArray<int32> Ready, Again;
+	/** When to look for the shaders of Again the next time. */
+	double AgainAt = 0;
 	/** So many were made, were there already under another name, or mean nothing on this computer. */
 	int32 UsedAgain = 0, Twice = 0, Strange = 0;
 	/** Packages of the materials that were drawn on this computer before. Empty: it is the first start. */

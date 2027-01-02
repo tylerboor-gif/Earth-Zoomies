@@ -8,7 +8,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <thread>
+#include <tuple>
 
 #include "Photos.h"
 
@@ -30,6 +32,8 @@ static FPixels Plain(int R, int G, int B)
 	for (int I = 0; I < Edge * Edge; ++I) { Out.Bytes[I * 4] = std::uint8_t(R); Out.Bytes[I * 4 + 1] = std::uint8_t(G); Out.Bytes[I * 4 + 2] = std::uint8_t(B); Out.Bytes[I * 4 + 3] = 255; }
 	return Out;
 }
+
+[[maybe_unused]] static FPixels Clear() { FPixels Out; Out.Bytes.assign(Edge * Edge * 4, 0); return Out; }
 
 static void Varint(std::vector<std::uint8_t>& Out, std::uint64_t N) { while (N > 127) { Out.push_back(std::uint8_t(N | 128)); N >>= 7; } Out.push_back(std::uint8_t(N)); }
 static void Part(std::vector<std::uint8_t>& Out, int Id, const std::vector<std::uint8_t>& In) { Varint(Out, std::uint64_t(Id << 3 | 2)); Varint(Out, In.size()); Out.insert(Out.end(), In.begin(), In.end()); }
@@ -68,12 +72,14 @@ static FTile TileAt(double Lat, double Lon, int Level) { const double Size = 180
 static void TestMadeUp()
 {
 	int Air = 0, World = 0, Map = 0;
+	std::set<EPhotoSource> Asked;
 	bool bAirBlack = false, bAllFail = false;
 	FPhotoHelpers Helpers;
 	Helpers.Work = [](std::function<void()> Do) { Do(); };
 	Helpers.Fetch = [&](const FPhotoKey& Key, std::function<void(FPixels)> Done)
 	{
 		++(Key.Source == EPhotoSource::America ? Air : World);
+		Asked.insert(Key.Source);
 		if (bAllFail) { Done({}); return; }
 		Done(Key.Source == EPhotoSource::World ? Plain(60, 90, 50) : bAirBlack ? Plain(1, 0, 2) : Plain(150, 150, 150));
 	};
@@ -86,8 +92,38 @@ static void TestMadeUp()
 	for (int I = 0; I < Edge; ++I) { const int A = Far.At(I, 100)[3]; Wet += A == 255; Dry += A == 0; }
 	Check(Wet + Dry >= Edge - 4 && (Wet == Edge || Dry == Edge || (Wet > 0 && Dry > 0)), "water is water or land, but for the shore");
 
+	// Abroad each survey is asked only within its borders, from the level on where its photos are from the air.
+	const auto Abroad = std::make_shared<FPhotoService>(Helpers, FSeas());
+	for (const auto& [Lat, Lon, Source, First] : { std::tuple{ 48.85, 2.35, EPhotoSource::France, 12 }, { 46.95, 7.45, EPhotoSource::Switzerland, 12 }, { 40.42, -3.70, EPhotoSource::Spain, 13 }, { 35.66, 139.70, EPhotoSource::Japan, 13 }, { 52.37, 4.90, EPhotoSource::World, 99 }, { 38.72, -9.14, EPhotoSource::World, 99 }, { 41.90, 12.48, EPhotoSource::World, 99 }, { 37.57, 126.98, EPhotoSource::World, 99 } })
+	{
+		for (int Level = 11; Level <= 15; ++Level)
+		{
+			Asked.clear();
+			Ask(*Abroad, TileAt(Lat, Lon, Level));
+			std::set<EPhotoSource> Want{ Level < First ? EPhotoSource::World : Source };
+			if (Level >= First) Want.insert(EPhotoSource::World);
+			for (const EPhotoSource One : Asked) Check(Want.count(One), "the right survey is asked");
+			Check(Level < First || Level == 14 || Asked.count(Source), "and it is asked");
+		}
+	}
+	Abroad->Stop();
+	// What it leaves white comes from space, but snow is snow.
+	Helpers.Fetch = [&](const FPhotoKey& Key, std::function<void(FPixels)> Done)
+	{
+		FPixels Out = Plain(60, 90, 50);
+		if (Key.Source == EPhotoSource::France) for (int I = 0; I < Edge * Edge; ++I) for (int C = 0; C < 3; ++C) Out.Bytes[I * 4 + C] = I % Edge < 100 ? 255 : I % 7 ? 255 : 200;
+		Done(Out);
+	};
+	const auto Snowy = std::make_shared<FPhotoService>(Helpers, FSeas());
+	const FAnswerFile Snow = Ask(*Snowy, TileAt(45.5, 3.14, 12));
+	int White = 0, Green = 0;
+	for (int I = 0; I < Edge * Edge; ++I) if (const std::uint8_t* P = Snow.At(I % Edge, I / Edge); P[3] == 0) { White += P[0] > 150; Green += P[1] > P[0] + 8 && P[0] < 150; }
+	Check(White + Green > 0 && Green > 0, "white that means nothing is filled from space");
+	Snowy->Stop();
+
+	const int WorldNear = World;
 	const FAnswerFile Near = Ask(*Service, TileAt(40, -100, 14));
-	Check(Air > 0 && World <= 9, "over America the air photo is asked for");
+	Check(Air > 0 && World <= WorldNear + 9, "over America the air photo is asked for");
 	bAirBlack = true;
 	const int WorldBefore = World;
 	const FAnswerFile Edge1 = Ask(*Service, TileAt(43.7, -79.4, 13));
@@ -103,6 +139,8 @@ static void TestMadeUp()
 	for (int Level = 0; Level < 3; ++Level) for (int Y = 0; Y < 1 << Level; ++Y) for (int X = 0; X < 2 << Level; ++X) Check(!Ask(*Service, { Level, X, Y }).File.empty(), "the whole Earth has pictures");
 	const FTones Tones = MatchTones([](double U, double, float (&Have)[3], float (&Want)[3]) { for (int C = 0; C < 3; ++C) { Have[C] = 0.2f; Want[C] = 0.1f; } return U > 0.5; });
 	Check(std::abs(Tones.By[0][1] - 0.5f) < 0.02f && std::abs(Tones.By[63][1] - 0.5f) < 0.02f, "tones reach where nothing could be compared");
+	const FTones Hazy = MatchTones([](double U, double, float (&Have)[3], float (&Want)[3]) { const float Light = 0.05f + 0.1f * (int(U * 96) % 2); for (int C = 0; C < 3; ++C) { Want[C] = Light; Have[C] = Light * 0.5f + 0.1f; } return true; }, true);
+	Check(std::abs(0.175f * Hazy.By[9][1] + Hazy.Add[9][1] - 0.15f) < 0.01f && std::abs(0.125f * Hazy.By[9][1] + Hazy.Add[9][1] - 0.05f) < 0.01f, "a hazy patch of a patchwork gets clear");
 	bAirBlack = false;
 	FPixels Own = Plain(150, 150, 150);
 	bool bDone = false;
@@ -160,8 +198,13 @@ static void DrawReal(int Count, char** Args)
 	Helpers.Fetch = [&](const FPhotoKey& K, std::function<void(FPixels)> Done)
 	{
 		++Asked;
-		Net->Add([=] { Done(Unpack(Download(Folder, Id(K) + ".jpg", (K.Source == EPhotoSource::World ? "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2025/default/WGS84/" : "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/")
-			+ std::to_string(K.Zoom) + "/" + std::to_string(K.Y) + "/" + std::to_string(K.X) + (K.Source == EPhotoSource::World ? ".jpg" : "")))); });
+		Net->Add([=]
+		{
+			const FPhotoPlace Place = PlaceOf(K);
+			const auto File = Download(Folder, Place.Name, Place.Address);
+			// The game knows a missing one by its answer.
+			Done(File.empty() && K.Source != EPhotoSource::World ? Clear() : Unpack(File));
+		});
 	};
 	Helpers.FetchStreets = [&](const FPhotoKey& K, std::function<void(bool, std::vector<std::uint8_t>)> Done)
 	{
