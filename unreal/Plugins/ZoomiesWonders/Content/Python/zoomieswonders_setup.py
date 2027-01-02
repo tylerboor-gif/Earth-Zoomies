@@ -499,30 +499,34 @@ def write(wonder, book, shapes, masters):
 def clear(*folders):
     for folder in folders:
         path = f"{ROOT}/{folder}"
+        (HERE.parent / folder / "made.txt").unlink(missing_ok=True)
         if library.does_directory_exist(path) and library.list_assets(path, recursive=True) and not library.delete_directory(path):
-            raise RuntimeError(f"{path} could not be cleared")
+            # After a start that was cut short Unreal may refuse to let go of a file or two. They must not be in the way for ever.
+            for left in (HERE.parent / folder).rglob("*.uasset"):
+                left.unlink(missing_ok=True)
+            unreal.AssetRegistryHelpers.get_asset_registry().scan_paths_synchronous([path], force_rescan=True)
 
 
-def is_made(wonder):
-    path = f"{ROOT}/{wonder.title()}/DA_{wonder.title()}"
-    if not library.does_asset_exist(path):
-        return False
-    book = unreal.load_asset(path)
-    return bool(book) and str(book.get_editor_property("made_from")) == print_of(wonder)
+def made_from(wonder):
+    """What a wonder was made from. It lies beside it as text: asking the book itself would load the whole wonder."""
+    note = HERE.parent / wonder.title() / "made.txt"
+    return note.read_text() if note.is_file() and library.does_asset_exist(f"{ROOT}/{wonder.title()}/DA_{wonder.title()}") else ""
 
 
 def run():
     importlib.reload(wonder_places)
     there = ready()
-    due = [w for w in there if not is_made(w)]
+    due = [w for w in there if made_from(w) != print_of(w)]
     if not there:
         unreal.log(f"Earth Zoomies: no wonders in {ART}, so their gates stay away")
         return
     masters = find_masters()
-    if not masters or any(library.does_asset_exist(f"{ROOT}/{w.title()}/DA_{w.title()}") and not str(unreal.load_asset(f"{ROOT}/{w.title()}/DA_{w.title()}").get_editor_property("made_from")).startswith(f"{BUILD} ") for w in WONDERS):
+    wears = HERE.parent / "Materials" / "made.txt"
+    if not masters or not wears.is_file() or wears.read_text() != str(BUILD):
         due = there                                                               # the materials change, so all that wear them do too
         clear(*(w.title() for w in WONDERS), "Portals", "Materials")
         masters = make_masters()
+        wears.write_text(str(BUILD))
     failed = []
     for wonder in due:
         try:
@@ -537,6 +541,7 @@ def run():
             made = write(wonder, book, shapes, masters)
             library.save_directory(f"{ROOT}/{wonder.title()}")
             library.save_loaded_asset(made)
+            (HERE.parent / wonder.title() / "made.txt").write_text(print_of(wonder))
             unreal.log(f"Earth Zoomies: {wonder} is in")
         except Exception as problem:                                              # the others can still be made
             failed.append(f"{wonder}: {problem}")

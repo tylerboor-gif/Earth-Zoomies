@@ -3,15 +3,22 @@
 On Earth, two gates stand where each wonder was: a large one high in the sky and a small one near the ground, joined by a shaft of light.
 Fly through either and you are in the wonder. A gate inside it leads back, and so does flying off its edge.
 
-**Status:** everything compiles against Unreal 5.9, and the setup script and materials were checked against its source. Nothing here has run in Unreal yet.
+**Status:** Babylon runs in Unreal since 2027-01-02: made, entered and left by both gates, seen in real pictures, and the quest plays in it.
 Tested outside it: `python Tests/places_test.py`, `Tests/gate_test.cpp`, and the shaders with glslang.
 
 ## The packs
 
-A wonder's files are too large for Git. `/mnt/project-files/unreal/wonders/packs/Wonder-<Name>.zip` holds one wonder and the scanned stone it uses.
-Unzip it into `Art/` here. `Content/Python/zoomieswonders_setup.py` then makes the assets, and skips wonders that it has made before.
-`add_packs.sh <Downloads> <Art>` does the unzipping on a Mac, for new packs only.
-A wonder without files has no gates and no button in the menu. `python tools/unreal/make_packs.py <Art> <output>` makes the packs.
+A wonder's files are too large for Git. `/mnt/project-files/unreal/wonders/packs-2/` has them: `Babylon.tar.xz` alone, `Rest.tar.xz` with the other six.
+Unpack them into `Art/` here. `Content/Python/zoomieswonders_setup.py` then makes the assets, and skips wonders that it has made before.
+`package.sh` puts them into the download. `add_packs.sh <Downloads> <Art>` is for the older zips, one wonder each, on a Mac.
+A wonder without files has no gates and no button in the menu. `python tools/unreal/make_packs.py <Art> <out.tar.xz> <wonder…>` makes the packs: smaller pictures, rounded numbers, and statues without the triangles nobody can see.
+
+## Making the assets
+
+- `UZoomiesWonderMaker` reads the shapes straight from glTF and builds them on every core at once. Interchange only brings the pictures: with shapes it took six times as long and built leaves twice.
+- It waits for the distance fields, which Lumen needs. Unreal forgets those of a mesh that is put away, and then makes them while he flies.
+- Shapes that share triangles by the hundred thousand are the slow ones. Thin them in `make_packs.py`, not here.
+- `Content/<Wonder>/made.txt` says what a wonder was made from. Raise `BUILD` in the setup script when materials change; then all are made again.
 
 ## How it works
 
@@ -34,9 +41,9 @@ Scanned stone shared by all wonders is in `Stone/`. The scans are from Poly Have
 - Vertex colour: paint, or the whole colour of ground and bronze.
 - Custom data 0 to 2 of each place: its tint.
 
-## Look at these first, once it runs
+## Look at these first
 
-- Too bright or dark inside: the picture settings at the end of `AZoomiesWonder::AddAir`. The suns have about 10 lux, not 100,000.
+- Too bright or dark inside: `AZoomiesWonder::AddAir`. Light has the units of ZoomiesSky: the sun 111,000 lux, the night 9,000.
 - A stop on the way to the gate: loading and solid shapes. `Budget` and `Handful` in `ZoomiesWonder.cpp`.
 - Bumps that look like dents: `flip_green_channel` in the setup script.
 - Leaves that thin out far away: their pictures' alpha coverage.
