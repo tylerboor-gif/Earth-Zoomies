@@ -262,7 +262,7 @@ void UZoomiesPace::OnWorldBeginPlay(UWorld& World)
 	UE_LOG(LogZoomies, Log, TEXT("Settings: beginning with the look \"%s\"%s"), Look().Name, Inner->Judge().IsHeld() ? TEXT(", as the player wishes") : TEXT(""));
 
 	// Metal's recipes for shaders. Nothing is drawn without a graphics chip, as in some tests.
-	if (!FParse::Param(FCommandLine::Get(), TEXT("NoPipelines")) && !GUsingNullRHI) Inner->Ahead = MakeUnique<FPacePipelines>();
+	if (!FParse::Param(FCommandLine::Get(), TEXT("NoPipelines")) && !GUsingNullRHI) Inner->Ahead = FPacePipelines::Create();
 	// The log names each one that the picture had to wait for after all, and what it was for.
 	GEngine->Exec(&World, TEXT("log LogPSOHitching Verbose"));
 
@@ -653,7 +653,7 @@ void UZoomiesPace::WarmUp(double Seconds)
 		Next(EAhead::Late);
 	}
 	else if (Stage && !bWaits && Inner->Step != EAhead::Late && Inner->Step != EAhead::Done) Say(TEXT("before he left"));
-	if (Inner->Step == EAhead::Done) return;
+	if (Inner->Step == EAhead::Done) { Ahead->Finish(); return; }
 	Inner->AheadFor += Seconds;
 	Inner->Waited += Seconds;
 	Ahead->Collect(bWaits ? .006 : .002);

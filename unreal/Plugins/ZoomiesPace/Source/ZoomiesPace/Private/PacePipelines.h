@@ -24,7 +24,8 @@ struct FPSOPrecacheData;
 class FPacePipelines
 {
 public:
-	FPacePipelines();
+	/** Nothing, after the game has stopped twice in the middle of this. */
+	static TUniquePtr<FPacePipelines> Create();
 	~FPacePipelines();
 	FPacePipelines(const FPacePipelines&) = delete;
 	FPacePipelines& operator=(const FPacePipelines&) = delete;
@@ -41,6 +42,9 @@ public:
 	/** Asks the materials again: the first time some of their shaders weren't there, or the settings were others. bOnlyKept: not those that LetGo forgets. */
 	void CollectAgain(bool bOnlyKept);
 
+	/** Call it again and again once nothing more is asked for: the work is over when the last one is made. */
+	void Finish();
+
 	/** What has to be made before he falls. */
 	int32 GetLeft() const { return Loading + Waiting.Num() + Soon; }
 	int32 GetMade() const { return Made; }
@@ -55,6 +59,8 @@ public:
 	void Remember();
 
 private:
+	explicit FPacePipelines(bool bInSpare);
+
 	struct FMaterial { TStrongObjectPtr<UMaterialInterface> Asset; bool bKeep = true; };
 
 	void Ask(const UMaterialInterface& Material);
@@ -70,6 +76,7 @@ private:
 	TMap<FString, int32> Passes;
 	/** Names and numbers of shaders that were made only to be safe. */
 	TSet<FString> Spare;
+	bool bSpare = true, bMarked = true;
 	int32 Loading = 0;
 	/** In the making or in line for it: what he waits for, and what may come later. */
 	std::atomic<int32> Soon = 0, Later = 0, Made = 0;

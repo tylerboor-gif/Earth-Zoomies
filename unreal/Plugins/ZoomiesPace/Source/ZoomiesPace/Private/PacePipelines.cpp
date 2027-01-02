@@ -53,10 +53,31 @@ namespace
 
 	FString ListHere() { return FPaths::ProjectSavedDir() / TEXT("Pipelines/shaders.txt"); }
 	FString ListOfOthers() { return FPaths::ProjectPluginsDir() / TEXT("ZoomiesPace/Resources/shaders.txt"); }
+	/** Lies there while this is at work, and says how many starts in a row ended in the middle of it. */
+	FString MarkHere() { return FPaths::ProjectSavedDir() / TEXT("Pipelines/unfinished.txt"); }
 	FString NameOf(const FString& Type, int32 Number) { return FString::Printf(TEXT("%s,%d"), *Type, Number); }
 }
 
-FPacePipelines::FPacePipelines()
+TUniquePtr<FPacePipelines> FPacePipelines::Create()
+{
+	// Each of these is a shader that this computer may never have seen. Should one of them bring the game down, the next start must not do the same.
+	FString Mark;
+	FFileHelper::LoadFileToString(Mark, *MarkHere(), FFileHelper::EHashOptions::None, FILEREAD_Silent);
+	const int32 Stopped = FCString::Atoi(*Mark);
+	FFileHelper::SaveStringToFile(Stopped < 2 ? FString::FromInt(Stopped + 1) : TEXT("1"), *MarkHere());
+	if (Stopped) UE_LOG(LogZoomies, Warning, TEXT("Smoothness: the game stopped while pipelines were made ahead. This time %s"), Stopped < 2 ? TEXT("without those that nobody has asked for yet") : TEXT("none are"));
+	return Stopped < 2 ? TUniquePtr<FPacePipelines>(new FPacePipelines(Stopped == 0)) : nullptr;
+}
+
+void FPacePipelines::Finish()
+{
+	if (!bMarked || Soon + Later > 0) return;
+	bMarked = false;
+	IFileManager::Get().Delete(*MarkHere(), false, false, true);
+}
+
+FPacePipelines::FPacePipelines(bool bInSpare)
+	: bSpare(bInSpare)
 {
 	Threads.Reset(FQueuedThreadPool::Allocate());
 	Threads->Create(ThreadCount, 1024 * 1024, TPri_BelowNormal, TEXT("ZoomiesPipelines"));
@@ -70,6 +91,7 @@ FPacePipelines::~FPacePipelines()
 	while (Soon + Later > 0) FPlatformProcess::Sleep(.002f);
 	if (Remembering.IsValid()) Remembering.Wait();
 	Threads->Destroy();
+	Finish();
 }
 
 void FPacePipelines::Make(TUniqueFunction<void()>&& How, bool bSoon)
@@ -134,7 +156,7 @@ void FPacePipelines::AddOwn()
 		++Listed;
 	}
 	// Here another variant of the same shader may be the one in use. Unreal knows which ones its settings allow.
-	for (const TPair<FGlobalShaderType*, TSet<int32>>& One : Asked)
+	if (bSpare) for (const TPair<FGlobalShaderType*, TSet<int32>>& One : Asked)
 	{
 		int32 Some = 0;
 		for (int32 Number = 0; Number < One.Key->GetPermutationCount() && Some < MostSpare; ++Number)
