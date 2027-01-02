@@ -15,12 +15,15 @@ import { clearBays, findBays } from './parking.js'
 import { dryRims } from './pools.js'
 import { desertAt, drynessAt, models, trees } from './trees.js'
 import { isAwake, letRest, squaresWithHomes, winterSources, winterUrl } from '../src/facts/winter.js'
+import { cutLand, pieceAt, settled, uncut, wholeOnes } from './window.js'
 import { clearYards, curbCars, grade, gradeOf, mappedPools, streetSpots, warmthOf } from './yards.js'
 import { whiteLines } from '../src/facts/fences.js'
 import { findPools } from '../src/facts/pools.js'
 import { roofColours, sameRoofs } from '../src/facts/roof-colours.js'
 import { crownKinds } from '../src/facts/winter-trees.js'
 
+// Pixels across a tile in its sharp photograph, and in the piece of it that is looked at first.
+const SHARP = 4096, PIECE = 1024
 const SATELLITE_ZOOM = 12, PLAIN = [92, 104, 66]
 // How long the winter photograph may take, in milliseconds.
 const WAIT = 20000
@@ -74,12 +77,12 @@ async function survey(source, x, y, zoom) {
 
 /**
  * The tile while the trees are bare, { size, rgb, credit }, where the state has such a photograph: about half a metre to a pixel, like summer's.
- * Only the squares with homes are asked for, each once, and never for longer than the sharp photograph can wait.
+ * Only the squares with homes are asked for, each once, and never for longer than the sharp photograph can wait. piece: a part of the tile, see pieceAt().
  */
-async function winterOf(x, y, { rings, wide }) {
-  const size = 4096, began = performance.now()
+async function winterOf(x, y, { rings, wide }, { u, v, share } = { u: 0, v: 0, share: 1 }) {
+  const size = SHARP * share, began = performance.now()
   for (const source of winterSources(latOf(y + .5), lonOf(x + .5)).filter(source => isAwake(source, Date.now()))) {
-    const parts = source.whole ? 4 : 16, side = size / parts, zoom = ZOOM + Math.log2(parts), jobs = squaresWithHomes(rings, parts, wide)
+    const across = source.whole ? 4 : 16, side = SHARP / across, parts = size / side, zoom = ZOOM + Math.log2(across), jobs = squaresWithHomes(rings, parts, wide)
     if (!jobs.length) return
     // What doesn't come stays as green as a lawn, which looks like no drive.
     const rgb = new Uint8Array(size * size * 3)
@@ -88,7 +91,7 @@ async function winterOf(x, y, { rings, wide }) {
     await pool(source.whole ? 3 : 12, jobs, async job => {
       // Two states may share a box. Where nothing comes, the next one has it.
       if (empty > 3 && !found || failed > 3 && failed > found || performance.now() - began > WAIT) return
-      const i = job % parts, j = Math.floor(job / parts), answer = await load(winterUrl(source, zoom, x * parts + i, y * parts + j, side), 9000, 0).catch(() => { failed++ })
+      const i = job % parts, j = Math.floor(job / parts), answer = await load(winterUrl(source, zoom, (x + u) * across + i, (y + v) * across + j, side), 9000, 0).catch(() => { failed++ })
       const blob = await answer?.blob(), image = blob && await createImageBitmap(blob).catch(() => undefined), data = image?.data, at = k => data[k] * 65536 + data[k + 1] * 256 + data[k + 2]
       if (image?.width !== side || image.height !== side || [.2, .4, .6, .8].every(share => at(Math.floor(side * side * share) * 4 + 120) === at(0))) { empty++; return }
       for (let row = 0; row < side; row++) for (let from = row * side * 4, to = ((j * side + row) * size + i * side) * 3, end = from + side * 4; from < end; from += 4, to += 3) { rgb[to] = data[from]; rgb[to + 1] = data[from + 1]; rgb[to + 2] = data[from + 2] }
@@ -144,6 +147,7 @@ function enlarge({ size, pixels }, times) {
   return made
 }
 
+const boxUrl = (item, bounds, side, bands) => `${NAIP}/data/v1/item/bbox/${bounds.join(',')}/${side}x${side}.jpg?${PICTURE(item)}${bands}&dst_crs=EPSG:3857&reproject=bilinear`
 const PICTURE = item => `collection=naip&item=${item}&assets=image&asset_bidx=image%7C`
 // How each picture of the archive is developed. Read from the whole of it, since tiles that each went by their own part fell apart into squares.
 const developed = new Map()
@@ -181,18 +185,30 @@ async function inPieces(parts, wide, [west, north, across, down], ask) {
   return pieces.every(Boolean) ? { width: wide, height: wide, data } : undefined
 }
 
+// What the archive has of the last tiles: asked for once, by the first look and by the sharp photograph.
+const lists = new Map()
+function listOf(x, y) {
+  const key = `${x}/${y}`
+  if (!lists.has(key)) {
+    if (lists.size > 23) lists.delete(lists.keys().next().value)
+    const list = load(`${NAIP}/stac/v1/search?collections=naip&bbox=${[lonOf(x), latOf(y + 1), lonOf(x + 1), latOf(y)].join(',')}&limit=60&sortby=-properties.datetime`, 9000).then(answer => answer?.json()).then(answer => answer?.features ?? [])
+    lists.set(key, list)
+    list.catch(() => lists.delete(key))
+  }
+  return lists.get(key)
+}
+
 /** The newest photographs of the archive, some 60 cm to a pixel, over the coarse ones. */
 async function archive(x, y, land) {
   const base = await survey(photoSource(latOf(y + .5), lonOf(x + .5)), x, y, COARSE_ZOOM), size = 4096, half = size / 2, pixels = enlarge(base, size / base.size)
   const near = new Uint8Array(half * half), bare = land?.rings?.length ? winterOf(x, y, land).catch(() => undefined) : undefined
   let found = 0, alive = 0
   const parts = [[0, 0], [1, 0], [0, 1], [1, 1]], quarters = parts.map(([i, j]) => [lonOf(x + i / 2), latOf(y + (j + 1) / 2), lonOf(x + (i + 1) / 2), latOf(y + j / 2)])
-  const list = await load(`${NAIP}/stac/v1/search?collections=naip&bbox=${[lonOf(x), latOf(y + 1), lonOf(x + 1), latOf(y)].join(',')}&limit=60&sortby=-properties.datetime`, 9000)
-  const features = (await list?.json())?.features ?? [], known = () => features.filter(({ id }) => !slow.has(seriesOf(id)))
+  const features = await listOf(x, y), known = () => features.filter(({ id }) => !slow.has(seriesOf(id)))
   const cut = choice => Promise.all(parts.map(async ([i, j], at) => {
     for (const item of choice[at]) {
       const picture = (bands, wide, parts) => inPieces(parts, wide, [x + i / 2, y + j / 2, .5, .5], (bounds, side) =>
-        cutOut(`${NAIP}/data/v1/item/bbox/${bounds.join(',')}/${side}x${side}.jpg?${PICTURE(item)}${bands}&dst_crs=EPSG:3857&reproject=bilinear`, item))
+        cutOut(boxUrl(item, bounds, side, bands), item))
       // The infrared band tells what is alive.
       const [image, warm, look] = await Promise.all([picture('1,2,3', half, isFine(item) ? 2 : 1), land ? picture('4', half / 2, 1).catch(() => undefined) : undefined, developing(item)])
       if (!image) continue
@@ -247,13 +263,48 @@ async function archive(x, y, land) {
   const kinds = winter && crowns ? crownKinds(winter, Array.from({ length: crowns.length / 5 }, (_, i) => ({ x: crowns[i * 5], y: crowns[i * 5 + 1], radius: crowns[i * 5 + 2] })), streetSpots(land.streets, winter.size), land.wide) : undefined
   if (kinds) console.log(`Trees of ${x}/${y}: ${kinds.filter(kind => kind === 1).length} stay green in winter and ${kinds.filter(kind => kind === 3).length} are none.`)
   const white = winter ? whiteLines(winter) : undefined
-  return { size, pixels, share: base.share, drives, walks, bays, parked, white, roofs, pools, crowns, kinds, leafy, closed, woods }
+  return { size, pixels, share: base.share, ...drives && settled({ drives, walks, parked }, looks.get(`${x}/${y}`)), bays, white, roofs, pools, crowns, kinds, leafy, closed, woods }
 }
 
-/** The colours of the roofs of a tile by both photographs. */
-function roofsOf({ size, pixels }, winter, land) {
-  const began = performance.now(), summer = roofColours({ size, data: pixels, step: 4, red: 2 }, land, streetSpots(land.streets, size), land.wide)
-  const roofs = winter ? sameRoofs(roofColours({ size: winter.size, data: winter.rgb, step: 3, red: 0 }, land, streetSpots(land.streets, winter.size), land.wide), summer) : summer
+// What the first looks told, which the sharp photographs of those tiles keep to.
+const looks = new Map()
+/**
+ * What the photographs say about the homes around the spot where he comes down, [across, down] the tile: their drives, cars, roofs and pools. The whole tile takes
+ * half a minute, a piece of it a few seconds, and then the street is his before he has landed. The pictures of winter come in half a second and show the drives best,
+ * so where there are some the slow ones of summer wait for the whole tile, and pools and sidewalks with them.
+ */
+async function firstLook(x, y, land, spot) {
+  const began = performance.now(), piece = land.rings.length && photoSource(latOf(y + .5), lonOf(x + .5))?.id === 'us' ? pieceAt(spot, SHARP, PIECE, 256, 260) : undefined
+  if (!piece) return {}
+  const own = cutLand(land, piece), box = [lonOf(x + piece.u), latOf(y + piece.v + piece.share), lonOf(x + piece.u + piece.share), latOf(y + piece.v)], pixels = new Uint8Array(PIECE * PIECE * 4)
+  if (!own.rings.length) return {}
+  const summer = async () => {
+    // Filled from the next best where the best one ends, as the sharp photograph is.
+    const near = new Uint8Array(PIECE * PIECE / 4), chosen = choosePictures((await listOf(x, y)).filter(({ id }) => !slow.has(seriesOf(id))), [box])[0]
+    for (const item of chosen) {
+      const picture = async (bands, side) => { const blob = await (await cutOut(boxUrl(item, box, side, bands), item))?.blob(); return blob && createImageBitmap(blob) }
+      const [image, warm, look] = await Promise.all([picture('1,2,3', PIECE), picture('4', PIECE / 2), developing(item)])
+      grade(image, undefined, look?.tables)
+      for (let k = 0; k < near.length; k++) { const value = warm.data[k * 4]; if (value > 3) near[k] = look?.warmth?.[value] ?? value }
+      lay(pixels, PIECE, image, 0, 0, true)
+    }
+    return chosen.length ? near : undefined
+  }
+  const winter = await winterOf(x, y, own, piece).catch(() => undefined), near = winter ? undefined : await summer()
+  if (!winter && !near) return {}
+  const loaded = performance.now(), photo = { size: PIECE, pixels }, roofs = roofsOf(near && photo, winter, own), pools = near ? findPools({ size: PIECE, data: pixels, step: 4, red: 2 }, own.rings, mappedPools(own.streets), own.wide) : []
+  const { drives, walks } = await clearYards(photo, near, own, () => rest(x, y), undefined, winter, 0, near ? 6 : Infinity)
+  const found = uncut(wholeOnes({ drives, walks, pools, roofs, parked: winter && curbCars(winter, own) }, own, piece, 45), piece)
+  console.log(`First look at ${x}/${y}: ${Object.keys(found.drives).length} drives, ${Object.keys(roofs).length} roofs and ${pools.length} pools around him, pictures in ${((loaded - began) / 1000).toFixed(1)} s, seen in ${Math.round(performance.now() - loaded)} ms.`)
+  if (looks.size > 11) looks.delete(looks.keys().next().value)
+  looks.set(`${x}/${y}`, { ...found, piece })
+  return { ...found, white: winter && whiteLines({ ...winter, whole: SHARP, left: piece.u * SHARP, top: piece.v * SHARP }) }
+}
+
+/** The colours of the roofs of a tile by both photographs, or by the one that is there. */
+function roofsOf(photo, winter, land) {
+  const began = performance.now(), seen = (size, data, step, red) => roofColours({ size, data, step, red }, land, streetSpots(land.streets, size), land.wide), summer = photo ? seen(photo.size, photo.pixels, 4, 2) : {}
+  const roofs = winter ? sameRoofs(seen(winter.size, winter.rgb, 3, 0), summer) : summer
   console.log(`Roofs: the colours of ${Object.keys(roofs).length} in ${Math.round(performance.now() - began)} ms.`)
   return roofs
 }
@@ -289,6 +340,7 @@ self.onmessage = async ({ data: { id, op, x, y, zoom, ...job } }) => {
       await sheetOf(x, y, 17)
       return self.postMessage({ id, op })
     }
+    if (op === 'first') return self.postMessage({ id, op, x, y, ...await firstLook(x, y, job.land, job.spot) })
     if (op === 'trees') {
       const sheet = await sheetOf(x, y, 17)
       return self.postMessage({ id, op, x, y, ...await trees({ x, y, ...job }, sheet, sheet.share > .9) })

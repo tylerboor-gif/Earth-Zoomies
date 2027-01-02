@@ -162,7 +162,7 @@ export function layOut({ paved, hard, roads, width, height, metre }, homes, driv
         beyond = on(foot, 1)
       }
       // Whoever pours slabs needs their ends.
-      if (patios) patios.push({ near, far, half: size / 2, pale: tone > CONCRETE_FROM, grey: drive?.grey })
+      if (patios) patios.push({ id, near, far, half: size / 2, pale: tone > CONCRETE_FROM, grey: drive?.grey })
       draw(plan, width, height, behind, beyond, (size / 2 - (patios ? .5 : 0)) * metre, paint)
     }
 

@@ -1,10 +1,10 @@
 // Turns the aerial photograph into the ground as it is without what stands on it: lawns run on under trees, shade and roofs, and drives,
 // walks and patios keep straight edges. The trees and houses of the game stand there instead, and throw their own shade.
-import { VectorTile, classifyRings } from '@mapbox/vector-tile'
-import { PbfReader } from 'pbf'
+import { classifyRings } from '@mapbox/vector-tile'
 import { FINE } from './cover.js'
 import { LAWN } from './even.js'
 import { layDry, thinned } from './dry.js'
+import { layersOf } from './window.js'
 import { WOODS, floorAt, layFloor, wildWoods } from './woods.js'
 import { circleCurb } from '../src/city/turning-circles.js'
 import { fillRings, fillShapes } from '../src/yards/outline.js'
@@ -116,7 +116,7 @@ export function partOf({ rings, ids, streets, wide, circles = [] }, side, x0, y0
     all.push(ring)
     if (area > SMALLEST && area < LARGEST) homes.push({ id: ids?.[index] ?? `unnamed ${index}`, ring, middle: ring.reduce(([x, y], [p, q]) => [x + p / count, y + q / count], [0, 0]) })
   }
-  const parts = [], lanes = [], mapped = [], painted = [], roads = new VectorTile(new PbfReader(new Uint8Array(streets))).layers.transportation
+  const parts = [], lanes = [], mapped = [], painted = [], roads = layersOf(streets).transportation
   for (let i = 0; i < (roads?.length ?? 0); i++) {
     const feature = roads.feature(i), size = ROADS[feature.properties.class], half = size / 2 * metre
     if (feature.type !== 2 || !half || feature.properties.brunnel === 'tunnel' || /parking/.test(feature.properties.service ?? '')) continue
@@ -161,13 +161,13 @@ export function partOf({ rings, ids, streets, wide, circles = [] }, side, x0, y0
     for (let y = Math.max(0, Math.floor(Math.min(...ys) - around)); y < Math.min(height, Math.max(...ys) + around); y++) homely.fill(0, y * width + from, y * width + to)
   }
   // Sand is neither a lawn nor paving, and a large building keeps its roof: here the photograph shows it best.
-  const kept = new Uint8Array(width * height), layer = new VectorTile(new PbfReader(new Uint8Array(streets))).layers.landcover, sands = []
+  const kept = new Uint8Array(width * height), layer = layersOf(streets).landcover, sands = []
   for (let i = 0; i < (layer?.length ?? 0); i++) {
     const feature = layer.feature(i)
     if (feature.type === 3 && feature.properties.class === 'sand') sands.push(feature.loadGeometry().map(ring => ring.map(({ x, y }) => place(x / layer.extent, y / layer.extent))))
   }
   // So is water, and the wet sand along the sea, which would turn into dry lawns.
-  const water = new VectorTile(new PbfReader(new Uint8Array(streets))).layers.water, shore = 14 * metre
+  const water = layersOf(streets).water, shore = 14 * metre
   for (let i = 0; i < (water?.length ?? 0); i++) {
     const feature = water.feature(i), { class: kind, brunnel, intermittent } = feature.properties
     if (feature.type !== 3 || kind === 'swimming_pool' || brunnel === 'tunnel' || intermittent) continue
@@ -263,11 +263,11 @@ function strip(a, b, half) {
 /**
  * photo: { size, pixels: blue, green, red, 255 }, changed in place. near: infrared, half as fine. land: rings, ids, streets and wide of the tile.
  * winter: { size, rgb } of the same tile while the trees are bare, if there is such a photograph.
- * rest: awaited between the steps, so that others get their turn; it throws once nobody needs this any more. Returns how many parts were cleared, the drives of the homes: { id: [u, v, width in metres, 1 if it goes on beside the house] }, with no width where there is none and no room for one, and the middles of the sidewalks and patios:
+ * piece: for a quick look at a piece of a tile, see window.js: with how many homes summer's photograph is asked as well as winter's. rest: awaited between the steps, so that others get their turn; it throws once nobody needs this any more. Returns how many parts were cleared, the drives of the homes: { id: [u, v, width in metres, 1 if it goes on beside the house] }, with no width where there is none and no room for one, and the middles of the sidewalks and patios:
  * { points, half: half as wide, in metres }, all across and down the tile from 0 to 1. A sidewalk is too fine for the photograph, so the ground below it is grass.
  */
-export async function clearYards({ size, pixels }, near, land, rest, closed, winter, dry = 0) {
-  const side = size >> 1, parts = 2, rim = 48, share = side / parts, drives = {}, paths = []
+export async function clearYards({ size, pixels }, near, land, rest, closed, winter, dry = 0, piece = 0) {
+  const side = size >> 1, parts = piece ? 1 : 2, few = piece || 25, rim = 48, share = side / parts, drives = {}, paths = []
   if (!(land?.streets?.byteLength ?? land?.streets?.length)) {
     if (land) layDry({ size, pixels }, land.wide, dry, () => false, () => false)
     return { done: 0, drives, walks: paths }
@@ -292,14 +292,21 @@ export async function clearYards({ size, pixels }, near, land, rest, closed, win
         const drive = found.get(id)
         if (drive?.none) drives[id] = [0, 0, 0]
         else if (drive && within(middle)) drives[id] = [...put(drive.point), drive.width, drive.beside ? 1 : 0, ...(drive.sure ? [drive.pale ? 1 : 0] : [])]
-        if (drive?.traced && within(middle)) paths.push({ half: drive.width / 2, pale: drive.pale, grey: drive.grey, points: drive.traced.map(put) })
+        if (drive?.traced && within(middle)) paths.push({ id, half: drive.width / 2, pale: drive.pale, grey: drive.grey, points: drive.traced.map(put) })
       }
     }
-    if (homes.length < 25) {
+    const pour = patios => { for (const { near, far, ...slab } of patios) if (within(near)) paths.push({ ...slab, points: [near, far].map(put) }) }
+    if (homes.length < few) {
       // Among fields the photograph stays as it is, but the few homes there have drives as well, and long ones.
       if (winter && homes.length) {
         const found = drivesInWinter(winter, homes, { roads, lanes: narrow, width, height, metre, x0, y0, side, circles: circled })
         for (const { none } of found.values()) if (!none) sure++
+        if (piece) {
+          // The ground doesn't show them yet.
+          const patios = []
+          layOut({ paved: new Uint8Array(width * height), hard: new Uint8Array((width >> 1) * (height >> 1) * 4), roads, width, height, metre }, homes, found, [], SIDEWALK, patios, true)
+          pour(patios)
+        }
         keep(found)
         await rest()
       }
@@ -338,16 +345,8 @@ export async function clearYards({ size, pixels }, near, land, rest, closed, win
     smoothEdges({ ...map, homely, roads, ...area })
     const patios = []
     const { lots } = layOut({ paved: map.paved, hard: map.hard, roads, ...area }, homes, found, [], SIDEWALK, patios, Boolean(winter))
-    if (parks) for (let k = 0; k < parks.length; k++) if (parks[k]) map.paved[k] = whole[k]
-    dropShreds({ ...map, homely, lots, roads: trimmed, ...area })
-    dropIslands({ ...map, homely, roads, ...area })
-    calmLawns({ ...map, metre }, lots, GROUND)
-    await rest()
-    const gains = evenLawns({ ...map, metre }, homely) ?? [1, 1, 1], floor = woodland({ ...map, metre })
-    for (let y = j * WOODS / parts; y < (j + 1) * WOODS / parts; y++) for (let x = i * WOODS / parts; x < (i + 1) * WOODS / parts; x++) woods[y * WOODS + x] = floor[Math.min((height >> 1) - 1, Math.floor(((y + .5) * side / WOODS - y0) / 2)) * (width >> 1) + Math.min((width >> 1) - 1, Math.floor(((x + .5) * side / WOODS - x0) / 2))] * 255
-    made.add(j * parts + i)
     keep(found)
-    for (const { near, far, ...slab } of patios) if (within(near)) paths.push({ ...slab, points: [near, far].map(put) })
+    pour(patios)
     for (const walk of walks) {
       let path = []
       for (const spot of [...walk, [-1e6, 0]]) {
@@ -358,6 +357,19 @@ export async function clearYards({ size, pixels }, near, land, rest, closed, win
         }
       }
     }
+    // Of a piece only its drives and walks are wanted, and not the ground.
+    if (piece) {
+      done++
+      continue
+    }
+    if (parks) for (let k = 0; k < parks.length; k++) if (parks[k]) map.paved[k] = whole[k]
+    dropShreds({ ...map, homely, lots, roads: trimmed, ...area })
+    dropIslands({ ...map, homely, roads, ...area })
+    calmLawns({ ...map, metre }, lots, GROUND)
+    await rest()
+    const gains = evenLawns({ ...map, metre }, homely) ?? [1, 1, 1], floor = woodland({ ...map, metre })
+    for (let y = j * WOODS / parts; y < (j + 1) * WOODS / parts; y++) for (let x = i * WOODS / parts; x < (i + 1) * WOODS / parts; x++) woods[y * WOODS + x] = floor[Math.min((height >> 1) - 1, Math.floor(((y + .5) * side / WOODS - y0) / 2)) * (width >> 1) + Math.min((width >> 1) - 1, Math.floor(((x + .5) * side / WOODS - x0) / 2))] * 255
+    made.add(j * parts + i)
     await rest()
     lay(pixels, size, { ...map, kept, floor, metre, gains, tones: roadTones({ image, roads, narrow, painted, rounds, kind: map.kind, winter, walks, patios, stones, x0, y0, side, ...area }) }, { x0, y0, from, to })
     for (const { ring } of homes) roof(pixels, size, ring, shifts.get(ring), { image, infrared, width, height }, { x0, y0 })
@@ -477,7 +489,7 @@ function dropShreds({ paved, kind, homely, lots, roads, width, height, metre }) 
 
 /** The middles of the pools that the map has, [across, down] from 0 to 1. */
 export function mappedPools(streets) {
-  const water = streets?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(streets))).layers.water : undefined, list = []
+  const water = layersOf(streets).water, list = []
   for (let i = 0; i < (water?.length ?? 0); i++) {
     const feature = water.feature(i)
     if (feature.type === 3 && feature.properties.class === 'swimming_pool') for (const ring of feature.loadGeometry()) list.push(['x', 'y'].map(key => (Math.min(...ring.map(p => p[key])) + Math.max(...ring.map(p => p[key]))) / 2 / water.extent))
@@ -487,7 +499,7 @@ export function mappedPools(streets) {
 
 /** Spots in the middle of residential streets, [across, down] in pixels of a picture of the tile, which tell the light and the tint of its camera. */
 export function streetSpots(streets, size) {
-  const spots = [], roads = streets?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(streets))).layers.transportation : undefined
+  const spots = [], roads = layersOf(streets).transportation
   for (let i = 0; i < (roads?.length ?? 0); i++) {
     const feature = roads.feature(i), { class: kind, brunnel } = feature.properties
     if (feature.type === 2 && !brunnel && (PARKED.includes(kind) || kind === 'secondary')) for (const line of feature.loadGeometry()) for (let k = 1; k < line.length; k++) for (let t = 0; t < 1; t += .1)
@@ -499,7 +511,7 @@ export function streetSpots(streets, size) {
 /** The cars along the curbs of a tile in the photograph of winter, four numbers each: across and down the tile, and which way the car is from the middle of its street, east and north. */
 export function curbCars(winter, { streets, wide, rings = [] }) {
   if (!(streets?.byteLength ?? streets?.length)) return new Float32Array(0)
-  const roads = new VectorTile(new PbfReader(new Uint8Array(streets))).layers.transportation, lines = []
+  const roads = layersOf(streets).transportation, lines = []
   for (let i = 0; i < (roads?.length ?? 0); i++) {
     const feature = roads.feature(i), { class: kind, brunnel } = feature.properties
     if (feature.type === 2 && !brunnel && PARKED.includes(kind)) for (const line of feature.loadGeometry()) lines.push({ half: ROADS[kind] / 2, points: line.map(({ x, y }) => [x / roads.extent * winter.size, y / roads.extent * winter.size]) })
