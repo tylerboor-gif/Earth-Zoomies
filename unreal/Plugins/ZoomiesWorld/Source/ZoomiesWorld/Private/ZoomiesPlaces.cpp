@@ -278,6 +278,7 @@ void UZoomiesPlaces::PrepareFor(double Lon, double Lat)
 	for (const TMap<FIntPoint, TObjectPtr<AZoomiesTile>>* const Those : { &Tiles, &Replaced }) for (const auto& One : *Those) if (One.Value) KeepClear(One.Key, *One.Value);
 	PreparedUntil = GetWorld()->GetTimeSeconds() + 180.0;
 	NextLook = 0.0;
+	NextMeasure = 0.0;
 }
 
 /** He comes down there like a meteor, and would stand in the shade behind a trunk. */
@@ -539,7 +540,7 @@ void UZoomiesPlaces::LookAround()
 	if (bNear)
 	{
 		Around(Here.Lon, Here.Lat, 0.0);
-		Measure(Here.Lon, Here.Lat, Speed.Size() / 100.0);
+		if (!bPrepared) Measure(Here.Lon, Here.Lat, Speed.Size() / 100.0);
 		// On a trip across the continent three seconds are hundreds of kilometres, and asking there would drop the work for the place he goes to.
 		if (Speed.Size() * 3.0 < 500000.0)
 		{
@@ -547,7 +548,20 @@ void UZoomiesPlaces::LookAround()
 			Around(Soon.Lon, Soon.Lat, 400.0);
 		}
 	}
-	if (bPrepared) Around(Prepared.X, Prepared.Y, 0.0);
+	if (bPrepared)
+	{
+		Around(Prepared.X, Prepared.Y, 0.0);
+		// While he still falls, so that homes have their true roofs and heights before he can tell them apart. All tiles the scan reaches must be there, as it measures each spot once.
+		const FVector2D Goal = ToTile(Prepared.X, Prepared.Y);
+		const double Scan = 330.0 / TileMetres(Prepared.Y);
+		bool bAll = true;
+		for (const FVector2D& Side : { FVector2D(-1.0, -1.0), FVector2D(1.0, -1.0), FVector2D(-1.0, 1.0), FVector2D(1.0, 1.0) })
+		{
+			const FVector2D Corner = Goal + Side * Scan;
+			bAll &= Ready.Contains(FIntPoint(FMath::FloorToInt32(Corner.X), FMath::FloorToInt32(Corner.Y)));
+		}
+		if (bAll) Measure(Prepared.X, Prepared.Y, 0.0);
+	}
 	// Those that leave out land that is no longer claimed, also where he would not ask for a new tile.
 	if (bNear || bPrepared) for (const auto& One : Replaced)
 	{
