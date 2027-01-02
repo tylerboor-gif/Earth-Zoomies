@@ -476,10 +476,89 @@ function measured(ring, near, angle, reach, others) {
   return made && { ...made, angle, points, seen: points.count / size }
 }
 
+/** Chimneys: a few points close together that stand above the roof with nothing else so high around them, as leaves would have. [u, v, top] each. */
+function chimneysOn({ blocks, angle }, near) {
+  const c = Math.cos(angle), s = Math.sin(angle), [mx, my] = near.middle, high = []
+  for (const [x, y, up, above] of near.points) {
+    if (above < 2.6) continue
+    const u = (x - mx) * c + (y - my) * s, v = (y - my) * c - (x - mx) * s
+    let top = -Infinity
+    for (const { planes, r: [x0, y0, x1, y1] } of blocks) if (u > x0 - 1 && u < x1 + 1 && v > y0 - 1 && v < y1 + 1) top = Math.max(top, heightOf(planes, Math.max(x0, Math.min(x1, u)), Math.max(y0, Math.min(y1, v))))
+    // Branches that hang far above say nothing for or against it.
+    if (top > -1e8 && up > top + .3 && up < top + 3.3) high.push([u, v, up, up - top])
+  }
+  const found = [], left = new Set(high)
+  for (const start of high.slice().sort((a, b) => b[2] - a[2])) {
+    if (!left.has(start)) continue
+    const lot = [start]
+    left.delete(start)
+    for (let n = 0; n < lot.length; n++) for (const one of left) if (Math.hypot(one[0] - lot[n][0], one[1] - lot[n][1]) < .75) { left.delete(one); lot.push(one) }
+    if (lot.length < 3 || lot.length > 40) continue
+    const us = lot.map(one => one[0]), vs = lot.map(one => one[1]), wide = Math.max(...us) - Math.min(...us), deep = Math.max(...vs) - Math.min(...vs), tops = lot.map(one => one[2]).sort((a, b) => b - a), top = tops[Math.floor(tops.length / 4)]
+    const rise = Math.max(...lot.map(one => one[3])), beside = high.filter(one => !lot.includes(one) && Math.hypot(one[0] - start[0], one[1] - start[1]) < 3).length
+    if (wide > 2.3 || deep > 2.3 || rise < .45 || beside > lot.length * .5 || lot.filter(one => one[2] > top - .25).length < 2) continue
+    found.push([(Math.max(...us) + Math.min(...us)) / 2, (Math.max(...vs) + Math.min(...vs)) / 2, top, lot.length])
+  }
+  return found.sort((a, b) => b[3] - a[3]).slice(0, 2).map(([u, v, top]) => [u, v, top])
+}
+
+/**
+ * Porches and carports: where the laser came in under a low roof from the side and met the ground there. Returns up to two rectangles,
+ * to the edge of the roof where they reach it.
+ */
+function openOn({ blocks, angle }, near) {
+  const c = Math.cos(angle), s = Math.sin(angle), [mx, my] = near.middle, holds = (x, y) => blocks.some(({ r: [x0, y0, x1, y1] }) => x > x0 && x < x1 && y > y0 && y < y1)
+  const under = (x, y, by) => { for (let k = 0; k < 8; k++) if (!holds(x + Math.cos(k * Math.PI / 4) * by, y + Math.sin(k * Math.PI / 4) * by)) return false; return true }
+  const low = [0, 1].map(k => Math.min(...blocks.map(({ r }) => r[k]))), wide = Math.ceil(Math.max(...blocks.map(({ r }) => r[2])) - low[0]), deep = Math.ceil(Math.max(...blocks.map(({ r }) => r[3])) - low[1]), met = new Uint8Array(wide * deep)
+  for (const [x, y, up, above] of near.points) {
+    const u = (x - mx) * c + (y - my) * s, v = (y - my) * c - (x - mx) * s
+    if (above > 1.9 || !under(u, v, .8)) continue
+    // Under a roof as high as two storeys it would be a mistake of the fit.
+    const roof = Math.max(...blocks.filter(({ r: [x0, y0, x1, y1] }) => u > x0 && u < x1 && v > y0 && v < y1).map(({ planes }) => heightOf(planes, u, v))) - up + above
+    if (roof > 1.9 && roof < 4.4) met[Math.floor(v - low[1]) * wide + Math.floor(u - low[0])] = 1
+  }
+  const found = []
+  while (found.length < 2) {
+    let best, most = 3.9
+    for (let j0 = 0; j0 < deep; j0++) for (let i0 = 0; i0 < wide; i0++) for (let j1 = j0 + 1; j1 < deep; j1++) {
+      let sum = 0
+      for (let i1 = i0; i1 < wide; i1++) {
+        for (let j = j0; j <= j1; j++) sum += met[j * wide + i1] === 1 ? 1 : met[j * wide + i1] === 2 || !holds(low[0] + i1 + .5, low[1] + j + .5) ? -9 : -.5
+        if (i1 > i0 && sum > most) { most = sum; best = [i0, j0, i1 + 1, j1 + 1] }
+      }
+    }
+    if (!best) break
+    for (let j = best[1]; j < best[3]; j++) for (let i = best[0]; i < best[2]; i++) met[j * wide + i] = 2
+    // The first metre from the edge says nothing, so go on to it.
+    const r = best.map((value, k) => value + low[k % 2])
+    for (const k of [0, 1, 2, 3]) {
+      const way = k > 1 ? 1 : -1, at = by => { const spot = [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2]; spot[k % 2] = r[k] + way * by; return holds(...spot) }
+      let by = -1
+      while (by < 1.5 && at(by)) by += .05
+      if (by < 1.5) r[k] += way * by
+    }
+    if (r[2] - r[0] > 1.6 && r[3] - r[1] > 1.6) found.push(r)
+  }
+  return found
+}
+
+/** A deck behind the house is as flat as a low roof, but nobody could stand below it. */
+function withoutDecks({ blocks, angle }, near) {
+  if (blocks.length < 2) return blocks
+  const c = Math.cos(angle), s = Math.sin(angle), [mx, my] = near.middle, heights = blocks.map(() => [])
+  for (const [x, y, up, above] of near.points) {
+    const u = (x - mx) * c + (y - my) * s, v = (y - my) * c - (x - mx) * s
+    let most = .35, mine = -1
+    blocks.forEach(({ r: [x0, y0, x1, y1], planes }, i) => { const off = u > x0 && u < x1 && v > y0 && v < y1 ? Math.abs(heightOf(planes, u, v) - up) : 1; if (off < most) { most = off; mine = i } })
+    if (mine >= 0) heights[mine].push(above)
+  }
+  return blocks.filter(({ planes }, i) => { const list = heights[i].sort((a, b) => a - b), flat = planes.every(([a, b]) => Math.hypot(a, b) < .05); return !list.length || list[list.length >> 1] > 2 && !(flat && list[list.length >> 2] < 2.05) })
+}
+
 /**
  * ring: the outline on the map, moved to where the scan has the house. near: { middle, points: [x, y, height, height above the ground, a last return that
  * isn't ground] }. others: outlines of the neighbours.
- * Returns { angle, middle, blocks: [{ r: [u0, v0, u1, v1], planes: [[a, b, c], ...] }], on }, or undefined. r goes to the edge of the roof, heights are the scan's,
+ * Returns { angle, middle, blocks: [{ r: [u0, v0, u1, v1], planes: [[a, b, c], ...] }], on, chimneys: [[u, v, top], ...], open: [r, ...] }, or undefined. r goes to the edge of the roof, heights are the scan's,
  * and on says how many of the points lie on what was built.
  */
 export function blocksOf(ring, near, others = []) {
@@ -495,6 +574,8 @@ export function blocksOf(ring, near, others = []) {
       if (again && worth(again) > worth(best)) best = again
     }
   }
-  const { blocks, on, seen } = best
-  return { angle: best.angle, middle: near.middle, blocks, on, seen }
+  const { on, seen } = best, blocks = withoutDecks(best, near)
+  if (!blocks.length) return undefined
+  best = { ...best, blocks }
+  return { angle: best.angle, middle: near.middle, blocks, on, seen, chimneys: chimneysOn(best, near), open: openOn(best, near) }
 }

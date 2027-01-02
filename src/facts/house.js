@@ -30,14 +30,31 @@ function tuckedIn(parts) {
   })
 }
 
-/** Where the walls stand: the land under the roofs without their overhang, as a grid of uneven cells. */
-function floorOf(parts, overhang) {
-  const lines = k => sorted(parts.flatMap(({ r }) => [r[k], r[k] + overhang, r[k] - overhang, r[k + 2], r[k + 2] + overhang, r[k + 2] - overhang])), xs = lines(0), ys = lines(1)
+/** Roofs that leave a narrow gap between them belong to one house: the lower one goes on to the other. */
+function closedUp(parts) {
+  const made = parts.map(part => ({ ...part, r: part.r.slice() }))
+  for (const one of made) for (const two of made) for (const k of [0, 1]) {
+    const o = 1 - k, gap = two.r[k] - one.r[k + 2], shared = Math.min(one.r[o + 2], two.r[o + 2]) - Math.max(one.r[o], two.r[o])
+    if (one === two || gap < -.1 || gap > .9 || shared < 1.5) continue
+    const at = [0, 0]
+    at[o] = (Math.min(one.r[o + 2], two.r[o + 2]) + Math.max(one.r[o], two.r[o])) / 2
+    at[k] = one.r[k + 2]
+    const first = heightOf(one.planes, ...at)
+    at[k] = two.r[k]
+    if (first < heightOf(two.planes, ...at)) one.r[k + 2] = two.r[k] + .1
+    else two.r[k] = one.r[k + 2] - .1
+  }
+  return made
+}
+
+/** Where the walls stand: the land under the roofs without their overhang and without open porches, as a grid of uneven cells. */
+function floorOf(parts, overhang, open) {
+  const lines = k => sorted([...parts.flatMap(({ r }) => [r[k], r[k] + overhang, r[k] - overhang, r[k + 2], r[k + 2] + overhang, r[k + 2] - overhang]), ...open.flatMap(r => [r[k], r[k + 2]])]), xs = lines(0), ys = lines(1)
   const wide = xs.length - 1, deep = ys.length - 1, roofed = new Uint8Array(wide * deep), full = new Uint8Array(wide * deep)
   for (let j = 0; j < deep; j++) for (let i = 0; i < wide; i++) roofed[j * wide + i] = parts.some(({ r }) => holds(r, (xs[i] + xs[i + 1]) / 2, (ys[j] + ys[j + 1]) / 2)) ? 1 : 0
   for (let j = 0; j < deep; j++) for (let i = 0; i < wide; i++) {
     const x = (xs[i] + xs[i + 1]) / 2, y = (ys[j] + ys[j + 1]) / 2
-    if (!roofed[j * wide + i] || x - overhang < xs[0] || x + overhang > xs[wide] || y - overhang < ys[0] || y + overhang > ys[deep]) continue
+    if (!roofed[j * wide + i] || open.some(r => holds(r, x, y)) || x - overhang < xs[0] || x + overhang > xs[wide] || y - overhang < ys[0] || y + overhang > ys[deep]) continue
     let whole = 1
     for (let q = 0; q < deep && whole; q++) if (ys[q + 1] > y - overhang + 1e-6 && ys[q] < y + overhang - 1e-6) for (let p = 0; p < wide; p++) if (xs[p + 1] > x - overhang + 1e-6 && xs[p] < x + overhang - 1e-6 && !roofed[q * wide + p]) whole = 0
     full[j * wide + i] = whole
@@ -156,16 +173,40 @@ function ownerAt(parts, x, y) {
   return best
 }
 
+/** An open porch or carport: where its posts stand, the beams on them, and the boards under its roof. */
+function porchUnder(r, parts, at) {
+  const middle = [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2], owner = parts.filter(({ r }) => holds(r, ...middle)).sort((a, b) => heightOf(a.planes, ...middle) - heightOf(b.planes, ...middle))[0]
+  if (!owner) return undefined
+  // A side is open where the roof ends, and elsewhere a wall carries it.
+  const side = k => Math.abs(owner.r[k] - r[k]) < .3, inner = r.map((value, k) => side(k) ? value + (k > 1 ? -.45 : .45) : value), [x0, y0, x1, y1] = inner, posts = [], beams = []
+  const under = (x, y) => heightOf(owner.planes, x, y) - .1
+  // Each side with the one before it.
+  for (const [a, b, k, before] of [[[x0, y0], [x1, y0], 1, 0], [[x1, y0], [x1, y1], 2, 1], [[x1, y1], [x0, y1], 3, 2], [[x0, y1], [x0, y0], 0, 3]]) {
+    if (!side(k)) continue
+    const many = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / 2.9)), low = Math.min(under(...a), under(...b))
+    beams.push([at(...a, low), at(...b, low)])
+    for (let i = 0; i <= many; i++) {
+      // Two open sides share the post at their corner, and where a wall begins none is needed.
+      if (i === 0 && !side(before) || i === many) continue
+      posts.push(at(a[0] + (b[0] - a[0]) * i / many, a[1] + (b[1] - a[1]) * i / many, low))
+    }
+  }
+  if (!beams.length) return undefined
+  return { posts, beams, floor: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => at(x, y, 0).slice(0, 2)), wide: Math.max(x1 - x0, y1 - y0), deep: Math.min(x1 - x0, y1 - y0),
+    ceiling: owner.planes.map((_, k) => slopeArea(r, owner.planes, k)).filter(corners => corners.length > 2).map(corners => corners.map(([x, y, z]) => at(x, y, z - .08))) }
+}
+
 /**
  * parts: [{ r: [u0, v0, u1, v1], planes: [[a, b, c], ...] }], to the edge of the roof, heights above the ground around the house. place turns a spot of theirs
- * into metres east and north. Returns { ring, eave, planes, gables, inner, skirts, tops, rise, lowest, top }, heights above `eave`, or undefined.
+ * into metres east and north. Returns { ring, eave, planes, gables, inner, skirts, tops, rise, lowest, top, porches, chimneys }, heights above `eave`, or undefined.
+ * open: rectangles without walls, and chimneys: [u, v, top], both as the scan shows them.
  */
-export function houseOf(blocks, place) {
-  const plain = blocks.filter(({ r }) => Math.min(r[2] - r[0], r[3] - r[1]) > 1.1)
+export function houseOf(blocks, place, { open = [], chimneys = [] } = {}) {
+  const plain = closedUp(blocks.filter(({ r }) => Math.min(r[2] - r[0], r[3] - r[1]) > 1.1))
   let parts, floor, piece
   for (const overhang of [OVERHANG, .15]) {
     parts = tuckedIn(plain).map(part => ({ ...part, over: overhang }))
-    floor = floorOf(parts, overhang)
+    floor = floorOf(parts, overhang, open)
     piece = onePiece(floor)
     if (piece.share > .97) break
   }
@@ -240,7 +281,8 @@ export function houseOf(blocks, place) {
       }
     }
   })
-  return { ring: runs.map(({ a }) => place(...a)), tops: runs.map(({ top }) => top - eave), eave, planes, roofs, gables, inner, skirts, parts, rise: Math.max(...planes.flat().map(([,, z]) => z)), lowest: Math.min(...runs.map(({ top }) => top)) - eave, top: Math.max(...planes.flat().map(([,, z]) => z)) + eave }
+  const porches = open.map(r => porchUnder(r, parts, at)).filter(Boolean)
+  return { porches, chimneys: chimneys.map(([x, y, top]) => at(x, y, top)), ring: runs.map(({ a }) => place(...a)), walls: runs.map(({ a, b, top, owner }) => ({ part: owner, wide: long({ a, b }), top, at: place((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) })), tops: runs.map(({ top }) => top - eave), eave, planes, roofs, gables, inner, skirts, parts, rise: Math.max(...planes.flat().map(([,, z]) => z)), lowest: Math.min(...runs.map(({ top }) => top)) - eave, top: Math.max(...planes.flat().map(([,, z]) => z)) + eave }
 }
 
 /** What raise() in city/tile.js asks of a pitched roof. */
@@ -257,7 +299,7 @@ export function takeHouses(buildings, surveys, toUnits, boundsOf) {
     const survey = building.hasParts || building.rings.length > 1 ? undefined : surveys?.[building.key], known = survey?.blocks
     if (!known) continue
     const [ring] = building.metres, [x, y] = [ring[0][0] + known.at[0], ring[0][1] + known.at[1]], c = Math.cos(known.angle), s = Math.sin(known.angle)
-    const house = houseOf(known.parts, (u, v) => [x + u * c - v * s, y + u * s + v * c])
+    const house = houseOf(known.parts, (u, v) => [x + u * c - v * s, y + u * s + v * c], known)
     if (!house) continue
     Object.assign(building, { house, mapped: building.rings[0], around: ring, turn: known.angle })
     building.metres = [house.ring]

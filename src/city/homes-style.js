@@ -36,6 +36,8 @@ export function eraOf(building, style, [lat, lon]) {
   if (style === 'southwest' || style === 'mediterranean') return SPANISH
   if (style === 'australia') return RANCH
   if (style !== 'america' && style !== 'south') return EUROPEAN
+  // What is known of it, see facts/style.js.
+  if (building.era) return building.era
   const { seed, centre, area, height } = building
   const own = wrap(seed * 131.7)
   // The north-eastern suburbs were built all alike, and every owner since has rebuilt a front.

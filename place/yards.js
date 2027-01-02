@@ -4,6 +4,7 @@ import { VectorTile, classifyRings } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
 import { LAWN } from './even.js'
 import { fillRings, fillShapes } from '../src/yards/outline.js'
+import { drivesInWinter } from '../src/facts/winter-drives.js'
 import { findDriveways } from '../src/yards/driveways.js'
 import { calmLawns, layOut } from '../src/yards/plan.js'
 import { findSidewalks } from '../src/yards/sidewalks.js'
@@ -223,10 +224,11 @@ function strip(a, b, half) {
 
 /**
  * photo: { size, pixels: blue, green, red, 255 }, changed in place. near: infrared, half as fine. land: rings, ids, streets and wide of the tile.
- * rest: awaited between the steps, so that others get their turn; it throws once nobody needs this any more. Returns how many parts were cleared, the drives of the homes: { id: [u, v, width in metres] }, and the middles of the sidewalks and patios:
+ * winter: { size, rgb } of the same tile while the trees are bare, if there is such a photograph.
+ * rest: awaited between the steps, so that others get their turn; it throws once nobody needs this any more. Returns how many parts were cleared, the drives of the homes: { id: [u, v, width in metres, 1 if it goes on beside the house] }, and the middles of the sidewalks and patios:
  * { points, half: half as wide, in metres }, all across and down the tile from 0 to 1. A sidewalk is too fine for the photograph, so the ground below it is grass.
  */
-export async function clearYards({ size, pixels }, near, land, rest) {
+export async function clearYards({ size, pixels }, near, land, rest, winter) {
   const side = size >> 1, parts = 2, rim = 48, share = side / parts, drives = {}, paths = []
   if (!(land?.streets?.byteLength ?? land?.streets?.length)) return { done: 0, drives, walks: paths }
   // Every part reads the photograph as it was, also where the one before has changed it.
@@ -236,7 +238,7 @@ export async function clearYards({ size, pixels }, near, land, rest) {
     for (let c = 0; c < 3; c++) seen[to + 2 - c] = pixels[a + c] + pixels[a + 4 + c] + pixels[b + c] + pixels[b + 4 + c] >> 2
     seen[to + 3] = 255
   }
-  let done = 0
+  let done = 0, sure = 0
   for (let j = 0; j < parts; j++) for (let i = 0; i < parts; i++) {
     const x0 = Math.max(0, i * share - rim), y0 = Math.max(0, j * share - rim), width = Math.min(side, (i + 1) * share + rim) - x0, height = Math.min(side, (j + 1) * share + rim) - y0
     const { kept, all, homes, avenues, homely, metre, roads, trimmed } = partOf(land, side, x0, y0, width, height)
@@ -254,7 +256,10 @@ export async function clearYards({ size, pixels }, near, land, rest) {
     // Nothing of a garden is looked for in a car park.
     if (parks) for (let k = 0; k < parks.length; k++) if (parks[k]) homely[k] = 0
     trimStreets({ ...map, roads: trimmed, ...area })
-    const found = findDriveways({ ...map, roads, metre }, homes), { walks, verges } = findSidewalks({ image, paved: map.paved, streets: avenues, roads, roofs, ...area })
+    const found = findDriveways({ ...map, roads, metre }, homes), bare = winter ? drivesInWinter(winter, homes, { roads, width, height, metre, x0, y0, side }) : []
+    for (const [id, drive] of bare) found.set(id, drive)
+    if (winter) sure += bare.size
+    const { walks, verges } = findSidewalks({ image, paved: map.paved, streets: avenues, roads, roofs, ...area })
     fillShapes(verges, width, height).forEach((sure, k) => { if (sure && !roofs[k]) map.paved[k] *= 1 - sure })
     // Along a sidewalk the photograph has shade, cars and dry grass, which would fray its edges. Drives are laid out again next.
     const beside = walks.flatMap(walk => walk.slice(1).map((point, k) => strip(walk[k], point, 2.6 * metre)))
@@ -273,7 +278,7 @@ export async function clearYards({ size, pixels }, near, land, rest) {
     const from = [i * share, j * share], to = [(i + 1) * share, (j + 1) * share]
     for (const { id, middle: [x, y] } of homes) {
       const drive = found.get(id)
-      if (drive && x + x0 >= from[0] && y + y0 >= from[1] && x + x0 < to[0] && y + y0 < to[1]) drives[id] = [(drive.point[0] + x0) / side, (drive.point[1] + y0) / side, drive.width]
+      if (drive && x + x0 >= from[0] && y + y0 >= from[1] && x + x0 < to[0] && y + y0 < to[1]) drives[id] = [(drive.point[0] + x0) / side, (drive.point[1] + y0) / side, drive.width, ...(drive.beside ? [1] : [])]
     }
     for (const { near: [x, y], far, ...slab } of patios) if (x + x0 >= from[0] && y + y0 >= from[1] && x + x0 < to[0] && y + y0 < to[1]) paths.push({ ...slab, points: [[x, y], far].map(([p, q]) => [(p + x0) / side, (q + y0) / side]) })
     for (const walk of walks) {
@@ -291,7 +296,7 @@ export async function clearYards({ size, pixels }, near, land, rest) {
     for (const { ring } of homes) roof(pixels, size, ring, shifts.get(ring), { image, infrared, width, height }, { x0, y0 })
     done++
   }
-  return { done, drives, walks: paths }
+  return { done, drives, walks: paths, sure }
 }
 
 /**

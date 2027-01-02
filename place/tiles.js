@@ -1,6 +1,7 @@
 import './shims.js'
 import { VectorTile } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
+import { isListed, listUrl, readList } from '../src/facts/list.js'
 import { composeTile, fromTilePosition, ZOOM } from '../src/city/tile.js'
 import { surveyTile } from '../src/city/overture.js'
 import { isUrban } from '../src/city/urban.js'
@@ -237,14 +238,16 @@ async function tile({ x, y, refinements, only, walks, bays, moved }) {
   const began = performance.now(), lat = latOf(y + .5), lon = (x + .5) / 2 ** ZOOM * 360 - 180
   const old = kept.get(`${x}/${y}`)
   const source = old?.source ?? await (async () => {
-    const wanted = listsHomes(lat, lon)
-    const [streets, sample, buildings, addresses, places] = await Promise.all([streetsOf(x, y), groundOf(x, y), surveyTile('buildings', ZOOM, x, y),
-      wanted ? surveyTile('addresses', ZOOM, x, y) : new ArrayBuffer(0), surveyTile('places', ZOOM, x, y)])
+    const wanted = listsHomes(lat, lon), across = 360 / 2 ** ZOOM
+    // Nobody waits long for it: without the list homes look like their neighbours.
+    const known = isListed(lat, lon) ? load(listUrl(x * across - 180, latOf(y + 1), (x + 1) * across - 180, latOf(y)), 6000, 0).then(response => response?.json()).then(readList).catch(error => void console.warn(`The list of buildings: ${error.message}`)) : undefined
+    const [streets, sample, buildings, addresses, places, listed] = await Promise.all([streetsOf(x, y), groundOf(x, y), surveyTile('buildings', ZOOM, x, y),
+      wanted ? surveyTile('addresses', ZOOM, x, y) : new ArrayBuffer(0), surveyTile('places', ZOOM, x, y), known])
     const metres = degreeMetres(lat), edge = edgeNear({ x, y, wide: 360 / 2 ** ZOOM * metres.east, deep: (latOf(y) - latOf(y + 1)) * metres.north }), bent = edge ? edge.bend(sample) : sample
     const grid = new Float32Array(SIZE * SIZE)
     for (let j = 0; j < SIZE; j++) for (let i = 0; i < SIZE; i++) grid[j * SIZE + i] = bent((i - .5) / CELLS, (j - .5) / CELLS)
     const busy = streets?.byteLength && (new VectorTile(new PbfReader(new Uint8Array(streets))).layers.poi?.length ?? 0) >= 120
-    return { streets, buildings, addresses, places: busy ? undefined : places, grid, edge, rim: rimOf(bent), incomplete: !buildings || !addresses }
+    return { streets, buildings, addresses, places: busy ? undefined : places, listed, grid, edge, rim: rimOf(bent), incomplete: !buildings || !addresses }
   })()
   const loaded = performance.now(), mesh = new PlaceMesh()
   const made = composeTile({ x, y, ...source, gridSize: SIZE, folded: true, maximum: MOST, refinements, mesh })
@@ -415,7 +418,7 @@ async function improve({ x, y, surveys = {}, drives = {}, walks = [], bays }) {
   if (!old) return { gone: true }
   // Drives come from the aerial photograph, across and down the tile.
   const { lat, lon, wide } = old.made, metres = degreeMetres(lat)
-  const yards = Object.fromEntries(Object.entries(drives).map(([id, [u, v, width]]) => [id, { width, poured: true, lat: lat + (.5 - v) * old.mesh.deep / metres.north, lon: lon + (u - .5) * wide / metres.east }]))
+  const yards = Object.fromEntries(Object.entries(drives).map(([id, [u, v, width, beside]]) => [id, { width, poured: true, beside: beside === 1, lat: lat + (.5 - v) * old.mesh.deep / metres.north, lon: lon + (u - .5) * wide / metres.east }]))
   for (const [block, list] of old.blocks.entries()) if (list.some(({ range }) => surveys[range.building.key] || drives[range.building.key])) only.add(block)
   if (!only.size && !walks.length && !bays?.length) return { gone: true }
   const refinements = { ...old.refinements, surveys: { ...old.refinements?.surveys, ...surveys }, yards: { ...old.refinements?.yards, ...yards } }

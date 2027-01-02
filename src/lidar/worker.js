@@ -130,7 +130,8 @@ function formOf(home, survey, homes) {
   const found = blocksOf(ring, { middle, points }, others)
   if (!found || found.on < .78) return undefined
   const around = ring.reduce((sum, [x, y]) => sum + ground(x, y), 0) / ring.length
-  return { angle: found.angle, at: [middle[0] - ring[0][0], middle[1] - ring[0][1]], on: found.on, parts: found.blocks.map(({ r, planes }) => ({ r, planes: planes.map(([a, b, c]) => [a, b, c - around]) })) }
+  return { angle: found.angle, at: [middle[0] - ring[0][0], middle[1] - ring[0][1]], on: found.on, parts: found.blocks.map(({ r, planes }) => ({ r, planes: planes.map(([a, b, c]) => [a, b, c - around]) })),
+    chimneys: found.chimneys.map(([u, v, top]) => [u, v, top - around]), open: found.open }
 }
 
 /** A survey from the blocks alone, where no simple roof fitted. */

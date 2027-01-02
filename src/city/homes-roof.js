@@ -10,7 +10,7 @@ const CHIMNEY = [122, 78, 66], CONCRETE = [158, 154, 146]
 const between = (a, b, t) => a.map((value, i) => value + (b[i] - value) * t)
 const offset = ([x, y, z], [dx, dy], far, up = 0) => [x + dx * far, y + dy * far, z + up]
 
-function inRing(ring, x, y) {
+export function inRing(ring, x, y) {
   let inside = false
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const [ax, ay] = ring[i], [bx, by] = ring[j]
@@ -20,7 +20,7 @@ function inRing(ring, x, y) {
 }
 
 /** A flat piece with one colour and one normal, with its two coordinates in metres. */
-function panel(mesh, points, normal, colour, flag, kind = PLAIN) {
+export function panel(mesh, points, normal, colour, flag, kind = PLAIN) {
   const start = mesh.count
   const wide = Math.hypot(...points[1].map((value, i) => value - points[0][i])), tall = Math.hypot(...points.at(-1).map((value, i) => value - points[0][i]))
   points.forEach((p, i) => mesh.vertex(p, i === 1 || i === 2 ? wide : 0, i > 1 ? tall : 0, wide, tall, colour, normal, kind, flag))
@@ -28,7 +28,7 @@ function panel(mesh, points, normal, colour, flag, kind = PLAIN) {
 }
 
 /** The four sides of an upright post, and a lid only where one can be seen. */
-function post(mesh, [x, y], along, across, [dx, dy], low, high, colour, flag, { lid = false, taper = 1 } = {}) {
+export function post(mesh, [x, y], along, across, [dx, dy], low, high, colour, flag, { lid = false, taper = 1 } = {}) {
   const at = (i, j, z, s) => [x + dx * along * i * s - dy * across * j * s, y + dy * along * i * s + dx * across * j * s, z]
   const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
   corners.forEach(([i, j], k) => {

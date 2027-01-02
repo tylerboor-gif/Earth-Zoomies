@@ -12,6 +12,7 @@ import { layLawns } from './grass.js'
 import { latOf, load, ZOOM } from './load.js'
 import { clearBays, findBays } from './parking.js'
 import { desertAt, models, trees } from './trees.js'
+import { winterSources, winterUrl } from '../src/facts/winter.js'
 import { clearYards, grade, gradeOf, warmthOf } from './yards.js'
 
 const SATELLITE_ZOOM = 12, PLAIN = [92, 104, 66]
@@ -61,6 +62,25 @@ async function survey(source, x, y, zoom) {
   })
   if (missing.length) await satellite(pixels, size, missing, x, y)
   return { size, pixels, share: 1 - missing.length / (parts * parts) }
+}
+
+/** The tile while the trees are bare, { size, rgb }, where the state has such a photograph: about half a metre to a pixel, like summer's. */
+async function winterOf(x, y) {
+  const size = 4096
+  for (const source of winterSources(latOf(y + .5), lonOf(x + .5))) {
+    const parts = source.whole ? 4 : 16, wide = size / parts, zoom = ZOOM + Math.log2(parts), rgb = new Uint8Array(size * size * 3), jobs = Array.from({ length: parts * parts }, (_, at) => [at % parts, Math.floor(at / parts)])
+    let found = 0, empty = 0
+    await pool(source.whole ? 4 : 16, jobs, async ([i, j]) => {
+      // Two states may share a box. Where nothing comes, the next one has it.
+      if (empty > 3 && !found) return
+      const blob = await (await load(winterUrl(source, zoom, x * parts + i, y * parts + j, wide), 12000).catch(() => undefined))?.blob(), image = blob && await createImageBitmap(blob).catch(() => undefined), data = image?.data
+      const at = k => data[k] * 65536 + data[k + 1] * 256 + data[k + 2]
+      if (image?.width !== wide || image.height !== wide || [.2, .4, .6, .8].every(share => at(Math.floor(wide * wide * share) * 4 + 120) === at(0))) { empty++; return }
+      for (let row = 0; row < wide; row++) for (let from = row * wide * 4, to = ((j * wide + row) * size + i * wide) * 3, end = from + wide * 4; from < end; from += 4, to += 3) { rgb[to] = data[from]; rgb[to + 1] = data[from + 1]; rgb[to + 2] = data[from + 2] }
+      found++
+    })
+    if (found > jobs.length * .6) return { size, rgb, credit: source.credit }
+  }
 }
 
 /** Satellite colour in the gaps. Its map has even steps of longitude and latitude. */
@@ -126,7 +146,7 @@ function developing(item) {
 /** The newest photographs of the archive, some 60 cm to a pixel, over the coarse ones. */
 async function archive(x, y, land) {
   const base = await survey(photoSource(latOf(y + .5), lonOf(x + .5)), x, y, COARSE_ZOOM), size = 4096, half = size / 2, pixels = enlarge(base, size / base.size)
-  const near = new Uint8Array(half * half)
+  const near = new Uint8Array(half * half), bare = land ? winterOf(x, y).catch(() => undefined) : undefined
   let found = 0, alive = 0
   const parts = [[0, 0], [1, 0], [0, 1], [1, 1]], quarters = parts.map(([i, j]) => [lonOf(x + i / 2), latOf(y + (j + 1) / 2), lonOf(x + (i + 1) / 2), latOf(y + j / 2)])
   const list = await load(`${NAIP}/stac/v1/search?collections=naip&bbox=${[lonOf(x), latOf(y + 1), lonOf(x + 1), latOf(y)].join(',')}&limit=60&sortby=-properties.datetime`, 9000)
@@ -169,8 +189,8 @@ async function archive(x, y, land) {
     crowns = new Float32Array(seen.crowns.flatMap(({ x: px, y: py, radius, light, warm }) => [px / half, py / half, radius, light, warm]))
     console.log(`Trees of ${x}/${y}: ${crowns.length / 5} crowns in the sharp photograph in ${Math.round(performance.now() - began)} ms.`)
   }
-  const began = performance.now(), { done, drives, walks } = land ? await clearYards({ size, pixels }, infrared, land, () => rest(x, y)) : {}
-  if (land) console.log(`Yards of ${x}/${y}: ${done} of 4 parts and ${Object.keys(drives).length} drives in ${Math.round(performance.now() - began)} ms, ${alive} of ${found} pictures with infrared.`)
+  const winter = await bare, began = performance.now(), { done, drives, walks, sure } = land ? await clearYards({ size, pixels }, infrared, land, () => rest(x, y), winter) : {}
+  if (land) console.log(`Yards of ${x}/${y}: ${done} of 4 parts and ${Object.keys(drives).length} drives${winter ? `, ${sure} of them seen while the trees are bare (${winter.credit})` : ''} in ${Math.round(performance.now() - began)} ms, ${alive} of ${found} pictures with infrared.`)
   if (bays?.length) {
     clearBays({ size, pixels }, bays, land.wide)
     console.log(`Car parks of ${x}/${y}: ${bays.filter((_, i) => i % 6 === 4 && bays[i]).length} cars in ${bays.length / 6} bays.`)
