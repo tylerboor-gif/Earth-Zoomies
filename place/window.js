@@ -1,6 +1,7 @@
 // A piece of a tile, as if it were a tile of its own. What the photographs tell about the homes around him comes from such a piece long before the whole tile is through.
 import { VectorTile } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
+import { moved } from '../src/facts/moved.js'
 
 /** The layers of a tile of streets: its bytes, or those of a piece that cutLand() made. */
 export const layersOf = streets => streets?.layers ?? (streets?.byteLength ?? streets?.length ? new VectorTile(new PbfReader(new Uint8Array(streets))).layers : {})
@@ -30,11 +31,11 @@ export function uncut({ drives = {}, walks = [], parked, pools, told = {}, ...re
   const put = ([x, y]) => [u + x * share, v + y * share]
   return {
     ...rest,
-    drives: Object.fromEntries(Object.entries(drives).map(([id, [x, y, width, beside, pale, more]]) => [id, width ? [...put([x, y]), width, beside, ...pale === undefined ? [] : [pale], ...more ? [more.map(([x, y, width]) => [...put([x, y]), width])] : []] : [0, 0, 0]])),
+    drives: Object.fromEntries(Object.entries(drives).map(([id, [x, y, width, beside, pale, more, walk]]) => [id, width ? [...put([x, y]), width, beside, ...pale === undefined ? [] : [pale], ...more ? [more.map(([x, y, width]) => [...put([x, y]), width])] : [], ...walk ? [walk.map(put)] : []] : [0, 0, 0, ...walk ? [0, 0, [], walk.map(put)] : []]])),
     walks: walks.map(walk => ({ ...walk, points: walk.points.map(put) })),
     parked: parked && Float32Array.from(parked, (value, i) => i % 4 === 0 ? u + value * share : i % 4 === 1 ? v + value * share : value),
     // See clearYards().
-    told: Object.fromEntries(Object.entries(told).map(([id, { point, foot, traced, front, more, ...drive }]) => [id, drive.none ? drive : { ...drive, point: put(point), ...more && { more: more.map(one => ({ ...one, point: put(one.point) })) }, foot: foot && put(foot), traced: traced?.map(put), front: front && { ...front, wall: front.wall * share + u * front.out[0] + v * front.out[1] } }])),
+    told: Object.fromEntries(Object.entries(told).map(([id, drive]) => [id, moved(drive, put, ({ wall, out }) => wall * share + u * out[0] + v * out[1])])),
     pools: pools?.map(pool => ({ ...pool, u: u + pool.u * share, v: v + pool.v * share })),
   }
 }

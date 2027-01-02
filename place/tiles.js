@@ -488,7 +488,7 @@ async function improve({ x, y, surveys = {}, drives = {}, walks = [], bays, park
   // Drives come from the aerial photograph, across and down the tile.
   const { lat, lon, wide } = old.made, metres = degreeMetres(lat)
   const spot = (u, v, width) => ({ width, lat: lat + (.5 - v) * old.mesh.deep / metres.north, lon: lon + (u - .5) * wide / metres.east })
-  const yards = Object.fromEntries(Object.entries(drives).map(([id, [u, v, width, beside, pale, more]]) => [id, width ? { ...spot(u, v, width), poured: true, beside: beside === 1, pale: pale === undefined ? undefined : pale === 1, ...more?.length && { more: more.map(one => spot(...one)) } } : { none: true }]))
+  const yards = Object.fromEntries(Object.entries(drives).map(([id, [u, v, width, beside, pale, more, walk]]) => [id, width ? { ...spot(u, v, width), poured: true, beside: beside === 1, pale: pale === undefined ? undefined : pale === 1, ...more?.length && { more: more.map(one => spot(...one)) }, ...walk && { walk: walk.map(one => spot(...one)) } } : { none: true, ...walk && { walk: walk.map(one => spot(...one)) } }]))
   for (const [block, list] of old.blocks.entries()) if (list.some(({ range }) => surveys[range.building.key] || drives[range.building.key] || painted?.[range.building.key])) only.add(block)
   const roofs = newRoofs(old, added ?? [])
   for (const { block } of roofs) only.add(block)
