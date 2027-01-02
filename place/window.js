@@ -6,7 +6,7 @@ import { PbfReader } from 'pbf'
 export const layersOf = streets => streets?.layers ?? (streets?.byteLength ?? streets?.length ? new VectorTile(new PbfReader(new Uint8Array(streets))).layers : {})
 
 /** land: rings, ids, streets, wide and circles of a tile, see lotsOf(). piece: { u, v, share }, its corner in the north-west and how much of the tile's width it has. */
-export function cutLand({ rings, ids, streets, wide, circles = [] }, { u, v, share }) {
+export function cutLand({ rings, ids, shared, streets, wide, circles = [] }, { u, v, share }) {
   const near = (x, y, more) => x > -more && y > -more && x < 1 + more && y < 1 + more, kept = [], names = []
   for (let at = 0, index = 0; at < rings.length; index++) {
     const count = rings[at++], ring = Array.from({ length: count }, (_, k) => [(rings[at + k * 2] - u) / share, (rings[at + k * 2 + 1] - v) / share])
@@ -22,7 +22,7 @@ export function cutLand({ rings, ids, streets, wide, circles = [] }, { u, v, sha
       return { type: feature.type, properties: feature.properties, loadGeometry: () => feature.loadGeometry().map(line => line.map(({ x, y }) => ({ x: moved(x, u), y: moved(y, v) }))) }
     } }]
   }))
-  return { rings: new Float32Array(kept), ids: names, streets: { layers, byteLength: 1 }, wide: wide * share, circles: circles.map(([x, y, r]) => [(x - u) / share, (y - v) / share, r]).filter(([x, y]) => near(x, y, .1)) }
+  return { rings: new Float32Array(kept), ids: names, shared, streets: { layers, byteLength: 1 }, wide: wide * share, circles: circles.map(([x, y, r]) => [(x - u) / share, (y - v) / share, r]).filter(([x, y]) => near(x, y, .1)) }
 }
 
 /** What was found in a piece, in the measure of the whole tile. */
@@ -30,11 +30,11 @@ export function uncut({ drives = {}, walks = [], parked, pools, told = {}, ...re
   const put = ([x, y]) => [u + x * share, v + y * share]
   return {
     ...rest,
-    drives: Object.fromEntries(Object.entries(drives).map(([id, [x, y, width, ...more]]) => [id, width ? [...put([x, y]), width, ...more] : [0, 0, 0]])),
+    drives: Object.fromEntries(Object.entries(drives).map(([id, [x, y, width, beside, pale, more]]) => [id, width ? [...put([x, y]), width, beside, ...pale === undefined ? [] : [pale], ...more ? [more.map(([x, y, width]) => [...put([x, y]), width])] : []] : [0, 0, 0]])),
     walks: walks.map(walk => ({ ...walk, points: walk.points.map(put) })),
     parked: parked && Float32Array.from(parked, (value, i) => i % 4 === 0 ? u + value * share : i % 4 === 1 ? v + value * share : value),
     // See clearYards().
-    told: Object.fromEntries(Object.entries(told).map(([id, { point, foot, traced, front, ...drive }]) => [id, drive.none ? drive : { ...drive, point: put(point), foot: foot && put(foot), traced: traced?.map(put), front: front && { ...front, wall: front.wall * share + u * front.out[0] + v * front.out[1] } }])),
+    told: Object.fromEntries(Object.entries(told).map(([id, { point, foot, traced, front, more, ...drive }]) => [id, drive.none ? drive : { ...drive, point: put(point), ...more && { more: more.map(one => ({ ...one, point: put(one.point) })) }, foot: foot && put(foot), traced: traced?.map(put), front: front && { ...front, wall: front.wall * share + u * front.out[0] + v * front.out[1] } }])),
     pools: pools?.map(pool => ({ ...pool, u: u + pool.u * share, v: v + pool.v * share })),
   }
 }

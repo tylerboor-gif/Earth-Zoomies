@@ -428,9 +428,14 @@ async function lots({ x, y }) {
 }
 
 function lotsOf({ source, made }) {
-  const rings = [], ids = []
-  for (const { id, rings: [ring], bottom } of made.suburbBuildings) if (ring && !(bottom > 3)) ids.push(id), rings.push(ring.length, ...ring.flatMap(point => [point.x / made.extent, point.y / made.extent]))
-  return { rings: new Float32Array(rings), ids, streets: source.streets, wide: made.wide, circles: made.circles.map(({ p: [east, north], r }) => [east / made.wide + .5, .5 - north / made.deep, r]) }
+  const rings = [], ids = [], shared = {}
+  for (const { id, homes, rings: [ring], bottom } of made.suburbBuildings) if (ring && !(bottom > 3)) {
+    // How many homes share this roof.
+    if (homes > 1) shared[id] = homes
+    ids.push(id)
+    rings.push(ring.length, ...ring.flatMap(point => [point.x / made.extent, point.y / made.extent]))
+  }
+  return { rings: new Float32Array(rings), ids, shared, streets: source.streets, wide: made.wide, circles: made.circles.map(({ p: [east, north], r }) => [east / made.wide + .5, .5 - north / made.deep, r]) }
 }
 
 /** What the trees of a tile have to know about it. */
@@ -472,7 +477,8 @@ async function improve({ x, y, surveys = {}, drives = {}, walks = [], bays, park
   if (!old) return { gone: true }
   // Drives come from the aerial photograph, across and down the tile.
   const { lat, lon, wide } = old.made, metres = degreeMetres(lat)
-  const yards = Object.fromEntries(Object.entries(drives).map(([id, [u, v, width, beside, pale]]) => [id, width ? { width, poured: true, beside: beside === 1, pale: pale === undefined ? undefined : pale === 1, lat: lat + (.5 - v) * old.mesh.deep / metres.north, lon: lon + (u - .5) * wide / metres.east } : { none: true }]))
+  const spot = (u, v, width) => ({ width, lat: lat + (.5 - v) * old.mesh.deep / metres.north, lon: lon + (u - .5) * wide / metres.east })
+  const yards = Object.fromEntries(Object.entries(drives).map(([id, [u, v, width, beside, pale, more]]) => [id, width ? { ...spot(u, v, width), poured: true, beside: beside === 1, pale: pale === undefined ? undefined : pale === 1, ...more?.length && { more: more.map(one => spot(...one)) } } : { none: true }]))
   for (const [block, list] of old.blocks.entries()) if (list.some(({ range }) => surveys[range.building.key] || drives[range.building.key] || painted?.[range.building.key])) only.add(block)
   const roofs = newRoofs(old, added ?? [])
   for (const { block } of roofs) only.add(block)

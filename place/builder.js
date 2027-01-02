@@ -138,7 +138,7 @@ async function first({ lat, lon }) {
     const { x, y } = place
     place.looked = true
     try {
-      const { land } = await ask('landscape', { x, y }), { drives, walks, parked, white, roofs, pools } = await painterOf((x + y) % PAINTERS).ask('first', { x, y, spot: [column - x, row - y], land: { rings: land.rings, ids: land.ids, streets: land.streets, wide: land.wide, circles: land.circles } })
+      const { land } = await ask('landscape', { x, y }), { drives, walks, parked, white, roofs, pools } = await painterOf((x + y) % PAINTERS).ask('first', { x, y, spot: [column - x, row - y], land: { rings: land.rings, ids: land.ids, shared: land.shared, streets: land.streets, wide: land.wide, circles: land.circles } })
       // The whole of it may have been faster.
       if (!drives || place.through) return
       const spots = middlesOf(land, place), better = await ask('improve', { x, y, drives: gates.sift(drives, id => spots.get(id), performance.now()), walks, parked, white, roofs, pools, first: true })
@@ -279,7 +279,7 @@ const WORK = {
   photo: async job => {
     // The sharp photograph shows the ground without its trees and houses, and has to know where they are.
     const land = job.zoom > 17 ? (await ask('landscape', job).catch(() => undefined))?.land : undefined, lots = land ? undefined : (await ask('lots', job).catch(() => undefined))?.lots
-    const { drives: seen, walks, bays, parked, white, roofs, pools, crowns, kinds, leafy, closed, woods, ponds, ...picture } = await painterOf((job.x + job.y) % PAINTERS).ask('photo', { ...job, lots, land: land && { rings: land.rings, ids: land.ids, streets: land.streets, wide: land.wide, stone: land.stone, circles: land.circles } })
+    const { drives: seen, walks, bays, parked, white, roofs, pools, crowns, kinds, leafy, closed, woods, ponds, ...picture } = await painterOf((job.x + job.y) % PAINTERS).ask('photo', { ...job, lots, land: land && { rings: land.rings, ids: land.ids, shared: land.shared, streets: land.streets, wide: land.wide, stone: land.stone, circles: land.circles } })
     // Garages move to where the real drives end, so that the drive of the house and the one in the photograph are one.
     if (crowns?.length) Object.assign(placeOf(job.x, job.y), { sharp: crowns, kinds, leafy, closed, woods })
     // A door that turns into a garage while he looks at it would look like a fault, so that waits as the true forms do.

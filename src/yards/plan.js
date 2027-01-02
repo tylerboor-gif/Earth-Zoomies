@@ -122,6 +122,14 @@ export function layOut({ paved, hard, roads, width, height, metre }, homes, driv
       }
     }
 
+    /** How far out the front stands there. */
+    const faceAt = at => {
+      const crossings = ring.flatMap((_, i) => {
+        const j = (i + 1) % ring.length, t = (at - us[i]) / (us[j] - us[i])
+        return t >= 0 && t <= 1 ? [vs[i] + (vs[j] - vs[i]) * t] : []
+      })
+      return crossings.length ? Math.max(...crossings) : wall
+    }
     const ideal = TWO_CARS / STRIP, run = bestRun(smooth, 2 / STRIP, size => Math.min(size, ideal) - Math.max(0, size - ideal * 1.4) * .6)
     let middle, wide
     // Near the street summer's shadows look like drives, so there the photograph of bare trees has the last word.
@@ -144,10 +152,7 @@ export function layOut({ paved, hard, roads, width, height, metre }, homes, driv
       }
       const tone = drive?.sure ? drive.pale ? 190 : 90 : tones.sort((a, b) => a - b)[tones.length >> 1] ?? 130, luck = Math.abs(Math.sin(middle * 12.9 + wall * 78.2)) * 14
       // A garage often stands back behind the rest of the front.
-      const crossings = ring.flatMap((_, i) => {
-        const j = (i + 1) % ring.length, t = (middle - us[i]) / (us[j] - us[i])
-        return t >= 0 && t <= 1 ? [vs[i] + (vs[j] - vs[i]) * t] : []
-      }), face = patios && !past && crossings.length ? Math.max(...crossings) : wall
+      const face = patios && !past ? faceAt(middle) : wall
       // Whoever builds drives of their own has to know about this one, or the garage opens onto the lawn beside it.
       if (patios) drives.set(id, { ...drive, point: place(middle, face), width: wide, beside: past })
       const paint = painter(tone > CONCRETE_FROM ? [CONCRETE[0] - luck, CONCRETE[1] - luck, CONCRETE[2] - luck, 115] : [84 + luck, 84 + luck, 86 + luck, 0])
@@ -164,6 +169,14 @@ export function layOut({ paved, hard, roads, width, height, metre }, homes, driv
       // Whoever pours slabs needs their ends.
       if (patios) patios.push({ id, near, far, half: size / 2, pale: tone > CONCRETE_FROM, grey: drive?.grey })
       draw(plan, width, height, behind, beyond, (size / 2 - (patios ? .5 : 0)) * metre, paint)
+      // Every other home under this roof has its own.
+      const more = patios && !foot && drive?.more?.map(one => {
+        const at = one.point[0] * along[0] + one.point[1] * along[1], face = faceAt(at), end = street[clamp(Math.floor((at - left) / step), 0, count - 1)] || depth, half = (one.width > 4.3 ? TWO_CARS : ONE_CAR) / 2
+        patios.push({ id, near: place(at, face - .1 * metre), far: place(at, end + .4 * metre), half, pale: one.pale, grey: one.grey })
+        draw(plan, width, height, place(at, face - 1.5 * metre), place(at, end + metre), (half - .5) * metre, painter(one.pale ? [...CONCRETE, 115] : [84, 84, 86, 0]))
+        return { ...one, point: place(at, face) }
+      })
+      if (more) drives.set(id, { ...drives.get(id), more })
     }
 
     // Behind the house: where most of the first metres is paved, there is a patio.

@@ -104,7 +104,7 @@ export function grade({ width, height, data }, order = [0, 1, 2], tables = grade
 }
 
 /** What stands and runs in one part of the tile: its homes, and where roofs and streets lie, one byte a pixel. */
-export function partOf({ rings, ids, streets, wide, circles = [] }, side, x0, y0, width, height) {
+export function partOf({ rings, ids, shared, streets, wide, circles = [] }, side, x0, y0, width, height) {
   const place = (u, v) => [u * side - x0, v * side - y0], all = [], homes = [], large = [], avenues = [], metre = side / wide
   for (let at = 0, index = 0; at < rings.length; index++) {
     const count = rings[at++], ring = []
@@ -116,7 +116,7 @@ export function partOf({ rings, ids, streets, wide, circles = [] }, side, x0, y0
     if (area > LARGEST) large.push(ring)
     if (ring.every(([x, y]) => x < 0 || y < 0 || x > width || y > height)) continue
     all.push(ring)
-    if (area > SMALLEST && area < LARGEST) homes.push({ id: ids?.[index] ?? `unnamed ${index}`, ring, middle: ring.reduce(([x, y], [p, q]) => [x + p / count, y + q / count], [0, 0]) })
+    if (area > SMALLEST && area < LARGEST) homes.push({ id: ids?.[index] ?? `unnamed ${index}`, homes: shared?.[ids?.[index]] ?? 1, ring, middle: ring.reduce(([x, y], [p, q]) => [x + p / count, y + q / count], [0, 0]) })
   }
   const parts = [], lanes = [], mapped = [], painted = [], roads = layersOf(streets).transportation
   for (let i = 0; i < (roads?.length ?? 0); i++) {
@@ -293,13 +293,13 @@ export async function clearYards({ size, pixels }, near, land, rest, closed, win
       for (const { id, middle } of homes) {
         const drive = found.get(id)
         if (drive?.none) drives[id] = [0, 0, 0]
-        else if (drive && within(middle)) drives[id] = [...put(drive.point), drive.width, drive.beside ? 1 : 0, ...(drive.sure ? [drive.pale ? 1 : 0] : [])]
+        else if (drive && within(middle)) drives[id] = [...put(drive.point), drive.width, drive.beside ? 1 : 0, ...(drive.sure ? [drive.pale ? 1 : 0] : []), ...(drive.sure && drive.more ? [drive.more.map(one => [...put(one.point), one.width])] : [])]
         if (drive?.traced && within(middle)) paths.push({ id, half: drive.width / 2, pale: drive.pale, grey: drive.grey, points: drive.traced.map(put) })
       }
     }
     // In the measure of the whole photograph, and back. A front is a line: how far out it lies changes with the corner that it is counted from.
-    const abroad = ({ point, foot, traced, front, ...drive }) => ({ ...drive, point: put(point), foot: foot && put(foot), traced: traced?.map(put), front: front && { ...front, wall: (front.wall + x0 * front.out[0] + y0 * front.out[1]) / side } })
-    const own = ([u, v]) => [u * side - x0, v * side - y0], part = ({ point, foot, traced, front, ...drive }) => ({ ...drive, point: own(point), ...foot && { foot: own(foot) }, ...traced && { traced: traced.map(own) }, ...front && { front: { ...front, wall: front.wall * side - x0 * front.out[0] - y0 * front.out[1] } } })
+    const abroad = ({ point, foot, traced, front, more, ...drive }) => ({ ...drive, ...more && { more: more.map(one => ({ ...one, point: put(one.point) })) }, point: put(point), foot: foot && put(foot), traced: traced?.map(put), front: front && { ...front, wall: (front.wall + x0 * front.out[0] + y0 * front.out[1]) / side } })
+    const own = ([u, v]) => [u * side - x0, v * side - y0], part = ({ point, foot, traced, front, more, ...drive }) => ({ ...drive, ...more && { more: more.map(one => ({ ...one, point: own(one.point) })) }, point: own(point), ...foot && { foot: own(foot) }, ...traced && { traced: traced.map(own) }, ...front && { front: { ...front, wall: front.wall * side - x0 * front.out[0] - y0 * front.out[1] } } })
     /** The drives in the photograph of bare trees. Its roofs lie a little beside those of the map, and the ground less so: that is made good before and after. */
     const look = walks => {
       const map = { x0, y0, scale: winter.size / side, metre }, aside = roofsAside(winter, homes, map), street = streetsAside(winter, avenues, map)
@@ -410,8 +410,9 @@ export async function clearYards({ size, pixels }, near, land, rest, closed, win
 }
 
 /** A drive of the photograph on the map, where its house stands `roof` and the ground around it `ground` further to the left and up. Where it meets the street it stays. */
-const pushed = ({ point: [x, y], traced, front, ...drive }, roof, ground) => ({
+const pushed = ({ point: [x, y], traced, front, more, ...drive }, roof, ground) => ({
   ...drive, point: [x - ground[0], y - ground[1]],
+  ...more && { more: more.map(({ point: [x, y], ...one }) => ({ ...one, point: [x - ground[0], y - ground[1]] })) },
   ...traced && { traced: traced.map(([x, y], k) => { const share = 1 - k / (traced.length - 1 || 1); return [x - ground[0] * share, y - ground[1] * share] }) },
   ...front && { front: { ...front, wall: front.wall - roof[0] * front.out[0] - roof[1] * front.out[1] } },
 })
