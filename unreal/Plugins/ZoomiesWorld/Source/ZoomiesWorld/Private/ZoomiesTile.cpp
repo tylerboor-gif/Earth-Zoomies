@@ -8,6 +8,7 @@
 #include "Engine/HitResult.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
+#include "Engine/World.h"
 #include "HAL/PlatformTime.h"
 #include "HomeThreads.h"
 #include "Materials/MaterialInstanceDynamic.h"

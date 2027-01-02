@@ -126,6 +126,14 @@ test('wings of different heights each get their own eaves, and walls up to them'
   }
 })
 
+test('a gable with its ridge off the middle does not become half a roof', () => {
+  const offMiddle = (x, y) => Math.abs(x) < 6.3 && Math.abs(y) < 4.8 ? (y < 1.5 ? 5 + 4.4 * (y + 4.5) / 6 : 5 + 4.4 * (4.5 - y) / 3) : 0
+  const scan = scanOf(offMiddle), roof = fitRoof(box(12, 9), new Bins(scan.points, scan.above))
+  assert.notEqual(roof?.shape, 'shed')
+  const low = scanOf((x, y) => Math.abs(x) < 6.3 && Math.abs(y) < 4.8 ? 3 + 1.4 * (y + 4.5) / 9 : 0)
+  assert.equal(fitRoof(box(12, 9), new Bins(low.points, low.above)).shape, 'shed', 'a low slope over all of it stays one')
+})
+
 test('a street tile takes measured roofs in, and leaves the other houses alone', () => {
   const folder = new URL('../public/world/buildings/', import.meta.url)
   const names = readdirSync(folder, { recursive: true }).filter(name => name.endsWith('.pbf'))
