@@ -3,11 +3,17 @@
 #include "../Core/Recipes.h"
 #include "Algo/AnyOf.h"
 #include "Async/Async.h"
+#include "Components/StaticMeshComponent.h"
 #include "DynamicRHI.h"
+#include "Engine/Level.h"
+#include "Engine/StaticMesh.h"
+#include "EngineUtils.h"
 #include "GlobalShader.h"
 #include "GlobalShaderRequestRecord.h"
 #include "HAL/FileManager.h"
+#include "LocalVertexFactory.h"
 #include "MaterialDomain.h"
+#include "MaterialShaderType.h"
 #include "MaterialShared.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInterface.h"
@@ -18,8 +24,11 @@
 #include "PSOPrecache.h"
 #include "PSOPrecacheMaterial.h"
 #include "PipelineStateCache.h"
+#include "PrecomputedVolumetricLightmap.h"
 #include "RHIGlobals.h"
+#include "RenderUtils.h"
 #include "SceneTexturesConfig.h"
+#include "StaticMeshResources.h"
 #include "UObject/Package.h"
 #include "UnrealEngine.h"
 #include "VertexFactory.h"
@@ -52,6 +61,8 @@ namespace
 
 	/** Of one kind of shader, so many variants at most that nobody has asked for yet. */
 	constexpr int32 MostSpare = 12;
+	/** Gigabytes that stay free for the place he goes to: with less, none of those are made. */
+	constexpr double Room = 3;
 
 	/** Passes that Unreal would prepare for and that this game never draws: nobody asks for custom depth, and no lamp throws shadows. */
 	const TCHAR* const NeverDrawn[] = { TEXT("CustomDepth"), TEXT("OnePassPointLight"), TEXT("WaterInfo"), TEXT("LandscapeGrass") };
@@ -62,6 +73,63 @@ namespace
 		TArray<TRefCountPtr<FRHIResource>, TInlineAllocator<8>> All;
 		void Hold(const FRHIResource* One) { if (One) All.Emplace(const_cast<FRHIResource*>(One)); }
 	};
+
+	/**
+	 * How the corners of a mesh lie in memory belongs to a pipeline, for Metal down to the bytes from one corner to the next.
+	 * Unreal prepares for fewer parts than its editor's program draws with, and leaves those distances out. So what it has
+	 * prepared would fit nothing. These are the true ones.
+	 */
+	FVertexDeclarationElementList CornersOf(const FStaticMeshVertexBuffers& Buffers, int32 LightMap)
+	{
+		FLocalVertexFactory::FDataType Data;
+		Buffers.InitComponentVF(nullptr, LightMap, false, Data);
+		FVertexDeclarationElementList All;
+		FLocalVertexFactory::GetVertexElements(GMaxRHIFeatureLevel, EVertexInputStreamType::Default, true, Data, All);
+		return All;
+	}
+
+	/** Two coordinates for each corner. In full and with colours: what homes and rubble are made of. In half and without: Unreal's own ball, which many things here are. */
+	FVertexDeclarationElementList CornersLike(bool bMade)
+	{
+		FStaticMeshVertexBuffers One;
+		One.PositionVertexBuffer.Init(1);
+		One.StaticMeshVertexBuffer.SetUseFullPrecisionUVs(bMade);
+		One.StaticMeshVertexBuffer.Init(1, 2);
+		if (bMade) One.ColorVertexBuffer.Init(1);
+		return CornersOf(One, bMade ? 0 : 1);
+	}
+
+	/** Bytes from one corner to the next where a mesh is drawn with its places only, or with those and the way each corner faces. */
+	void SetDistances(FVertexDeclarationElementList& All)
+	{
+		for (FVertexElement& One : All) if (!One.bUseInstanceIndex) One.Stride = One.AttributeIndex == 0 ? sizeof(FVector3f) : 2 * sizeof(FPackedNormal);
+	}
+
+	/**
+	 * Unreal has shaders for each kind of light that can be baked into a map, and only the map says which it draws with. We bake none,
+	 * but the empty map the game runs in comes with some, and for that everything lit is drawn with other shaders than Unreal prepares for.
+	 * Puts the true one in the place of the one it has prepared for. False: it isn't there yet, and is asked for by this.
+	 */
+	template<class T> bool SetBakedLight(const FMaterial& Material, const FVertexFactoryType* Type, const TMap<FShaderId, TShaderRef<FShader>>& All, T*& Shader)
+	{
+		const TCHAR* const None = TEXT("FNoLightMapPolicy");
+		if (!Shader) return true;
+		for (const TPair<FShaderId, TShaderRef<FShader>>& One : All)
+		{
+			const FString Name = One.Key.Type->GetName();
+			if (!Name.Contains(None) || Material.GetGameThreadShaderMap()->GetResource()->GetShaderHash(One.Value->GetResourceIndex()) != Shader->GetHash()) continue;
+			const FShaderType* const True = FShaderType::GetShaderTypeByName(*Name.Replace(None, TEXT("FPrecomputedVolumetricLightmapLightingPolicy")));
+			if (!True) return false;
+			FMaterialShaderTypes Wanted;
+			Wanted.AddShaderType(True, One.Key.PermutationId);
+			FMaterialShaders Found;
+			TShaderRef<FShader> Lit;
+			if (!Material.TryGetShaders(Wanted, Type, Found) || !Found.TryGetShader(True->GetFrequency(), Lit) || !Lit.IsValid()) return false;
+			Shader = static_cast<T*>(Lit.GetRHIShaderBase(True->GetFrequency()));
+			return Shader != nullptr;
+		}
+		return true;
+	}
 
 	std::vector<FRecipe> ReadList(const FString& Path)
 	{
@@ -77,7 +145,7 @@ namespace
 	FString NameOf(const FString& Type, int32 Number) { return FString::Printf(TEXT("%s,%d"), *Type, Number); }
 }
 
-TUniquePtr<FPacePipelines> FPacePipelines::Create()
+TUniquePtr<FPacePipelines> FPacePipelines::Create(const UWorld& World)
 {
 	// Each of these is a shader that this computer may never have seen. Should one of them bring the game down, the next start must not do the same.
 	FString Mark;
@@ -85,7 +153,14 @@ TUniquePtr<FPacePipelines> FPacePipelines::Create()
 	const int32 Stopped = FCString::Atoi(*Mark);
 	FFileHelper::SaveStringToFile(Stopped < 2 ? FString::FromInt(Stopped + 1) : TEXT("1"), *MarkHere());
 	if (Stopped) UE_LOG(LogZoomies, Warning, TEXT("Smoothness: the game stopped while pipelines were made ahead. This time %s"), Stopped < 2 ? TEXT("without those that nobody has asked for yet") : TEXT("none are"));
-	return Stopped < 2 ? TUniquePtr<FPacePipelines>(new FPacePipelines(Stopped == 0)) : nullptr;
+	return Stopped < 2 ? TUniquePtr<FPacePipelines>(new FPacePipelines(World, Stopped == 0)) : nullptr;
+}
+
+void FPacePipelines::Watch()
+{
+	if (Later == 0 || bShort || FPlatformMemory::GetStats().AvailablePhysical > Room * (1 << 30)) return;
+	bShort = true;
+	UE_LOG(LogZoomies, Log, TEXT("Pipelines: memory is short, so %d that nobody has asked for yet are left out"), Later.load());
 }
 
 void FPacePipelines::Finish()
@@ -95,9 +170,11 @@ void FPacePipelines::Finish()
 	IFileManager::Get().Delete(*MarkHere(), false, false, true);
 }
 
-FPacePipelines::FPacePipelines(bool bInSpare)
-	: bSpare(bInSpare)
+FPacePipelines::FPacePipelines(const UWorld& World, bool bInSpare)
+	: Handmade(CornersLike(true)), Ball(CornersLike(false)), bSpare(bInSpare)
 {
+	const FPrecomputedVolumetricLightmap* const Baked = World.PersistentLevel ? World.PersistentLevel->PrecomputedVolumetricLightmap : nullptr;
+	bBaked = IsStaticLightingAllowed() && Baked && Baked->IsAddedToScene();
 	Threads.Reset(FQueuedThreadPool::Allocate());
 	Threads->Create(ThreadCount(), 1024 * 1024, TPri_BelowNormal, TEXT("ZoomiesPipelines"));
 	AskMetalForMore();
@@ -118,9 +195,9 @@ void FPacePipelines::Make(TUniqueFunction<void()>&& How, bool bSoon)
 {
 	std::atomic<int32>& Left = bSoon ? Soon : Later;
 	++Left;
-	AsyncPool(*Threads, [this, &Left, How = MoveTemp(How)]() mutable
+	AsyncPool(*Threads, [this, &Left, bSoon, How = MoveTemp(How)]() mutable
 	{
-		if (!bStop)
+		if (!bStop && (bSoon || !bShort))
 		{
 			const double From = FPlatformTime::Seconds();
 			How();
@@ -203,7 +280,7 @@ void FPacePipelines::AddOwn()
 	{
 		if (const GlobalPSOCollectorFunction Name = FGlobalPSOCollectorManager::GetCollectFunction(I)) Name(Textures, I, Found);
 	}
-	Take(Found);
+	Take(Found, {});
 }
 
 void FPacePipelines::AddMaterials(const FString& Where, bool bKeep)
@@ -253,22 +330,26 @@ void FPacePipelines::Collect(double Seconds)
 	}
 }
 
-/** Goes through everything that Unreal could draw with this material, the way its own preparing does in a game without the editor. */
+/** What our materials will be drawn on once he is there: at the welcome screen nothing of it stands yet. */
 void FPacePipelines::Ask(const UMaterialInterface& Material)
 {
 	const FMaterialResource* const Resource = Material.GetMaterialResource(GMaxRHIShaderPlatform, GetCachedScalabilityCVars().MaterialQualityLevel);
 	const UMaterial* const Base = Material.GetMaterial();
-	// A shader that isn't there yet is asked for by this, and Unreal makes it.
-	if (!Resource || !Base || !Resource->GetGameThreadShaderMap() || Resource->IsUIMaterial()) return;
+	if (!Resource || !Base) return;
 
-	// What it will be drawn on. The test area is all Nanite, as far as Nanite can draw it.
-	TArray<const TCHAR*, TInlineAllocator<3>> Ways;
+	// The test area is all Nanite, as far as Nanite can draw it.
+	TArray<FDrawn, TInlineAllocator<3>> Ways;
 	const bool bThrough = IsTranslucentBlendMode(*Resource);
-	if (Base->GetUsageByFlag(MATUSAGE_Nanite) && !bThrough) Ways.Add(TEXT("FNaniteVertexFactory"));
+	const auto Add = [&](const TCHAR* Name) -> FDrawn*
+	{
+		const FVertexFactoryType* const Type = FVertexFactoryType::GetVFByName(Name);
+		return Type ? &Ways.Add_GetRef({ Type, {} }) : nullptr;
+	};
+	if (Base->GetUsageByFlag(MATUSAGE_Nanite) && !bThrough) Add(TEXT("FNaniteVertexFactory"));
 	else
 	{
-		if (Base->GetUsageByFlag(MATUSAGE_InstancedStaticMeshes)) Ways.Add(TEXT("FInstancedStaticMeshVertexFactory"));
-		Ways.Add(TEXT("FLocalVertexFactory"));
+		if (Base->GetUsageByFlag(MATUSAGE_InstancedStaticMeshes)) Add(TEXT("FInstancedStaticMeshVertexFactory"));
+		if (FDrawn* const One = Add(TEXT("FLocalVertexFactory"))) One->Corners = { Handmade, Ball };
 	}
 
 	FPSOPrecacheParams Params;
@@ -277,16 +358,67 @@ void FPacePipelines::Ask(const UMaterialInterface& Material)
 	Params.bCastShadow = !bThrough;
 	// Plants that sway do so only close by, and further off they are drawn another way.
 	Params.bAnyMaterialHasWorldPositionOffset = Params.bHasWPODistance = Material.IsUsingWorldPositionOffset_Concurrent(GMaxRHIShaderPlatform);
+	Ask(Material, Ways, Params);
+}
+
+/** What is there already, if he sees it at the welcome screen or not: the flyer, the stars, the globe. These say themselves how they are drawn. */
+void FPacePipelines::AddWorld(UWorld& World)
+{
+	const FVertexFactoryType* const Usual = FVertexFactoryType::GetVFByName(TEXT("FLocalVertexFactory"));
+	TSet<uint32> Done;
+	for (FActorIterator Actor(&World); Actor; ++Actor)
+	{
+		Actor->ForEachComponent<UPrimitiveComponent>(true, [&](UPrimitiveComponent* Component)
+		{
+			if (!Component->IsRegistered()) return;
+			FPSOPrecacheParams Params;
+			Component->SetupPrecachePSOParams(Params);
+			FMaterialInterfacePSOPrecacheParamsList Parts;
+			Component->CollectPSOPrecacheData(Params, Parts);
+			const UStaticMeshComponent* const Solid = Cast<UStaticMeshComponent>(Component);
+			const UStaticMesh* const Mesh = Solid ? Solid->GetStaticMesh() : nullptr;
+			FVertexDeclarationElementList Corners;
+			if (Mesh && Mesh->GetRenderData() && !Mesh->GetRenderData()->LODResources.IsEmpty()) Corners = CornersOf(Mesh->GetRenderData()->LODResources[0].VertexBuffers, Mesh->GetLightMapCoordinateIndex());
+			for (const FMaterialInterfacePSOPrecacheParams& Part : Parts)
+			{
+				if (!Part.MaterialInterface) continue;
+				TArray<FDrawn, TInlineAllocator<3>> Ways;
+				uint32 Hash = HashCombine(GetTypeHash(Part.PSOPrecacheParams), PointerHash(Part.MaterialInterface->GetMaterialResource(GMaxRHIShaderPlatform)));
+				for (const FPSOPrecacheVertexFactoryData& Way : Part.VertexFactoryDataList)
+				{
+					FDrawn& One = Ways.Add_GetRef({ Way.VertexFactoryType, {} });
+					if (Way.CustomDefaultVertexDeclaration) Way.CustomDefaultVertexDeclaration->GetInitializer(One.Corners.AddDefaulted_GetRef());
+					else if (!Corners.IsEmpty() && Way.VertexFactoryType == Usual) One.Corners = { Corners };
+					Hash = HashCombine(Hash, PointerHash(Way.VertexFactoryType));
+					for (const FVertexDeclarationElementList& List : One.Corners) for (const FVertexElement& Each : List) Hash = HashCombine(Hash, FCrc::MemCrc32(&Each, sizeof(Each)));
+				}
+				bool bKnown = false;
+				Done.Add(Hash, &bKnown);
+				if (!bKnown) Ask(*Part.MaterialInterface, Ways, Part.PSOPrecacheParams);
+			}
+		});
+	}
+}
+
+/** Goes through everything that Unreal could draw with this material, the way its own preparing does in a game without the editor. */
+void FPacePipelines::Ask(const UMaterialInterface& Material, TConstArrayView<FDrawn> Ways, const FPSOPrecacheParams& Params)
+{
+	const FMaterialResource* const Resource = Material.GetMaterialResource(GMaxRHIShaderPlatform, GetCachedScalabilityCVars().MaterialQualityLevel);
+	// A shader that isn't there yet is asked for by this, and Unreal makes it.
+	if (!Resource || !Resource->GetGameThreadShaderMap() || Resource->IsUIMaterial()) return;
+	const FMaterialShaderMap& Map = *Resource->GetGameThreadShaderMap();
+	const bool bLit = bBaked && Resource->GetShadingModels().IsLit();
 
 	FSceneTexturesConfigInitSettings Settings;
 	Settings.FeatureLevel = GMaxRHIFeatureLevel;
 	FSceneTexturesConfig Textures;
 	Textures.Init(Settings);
 	const EShadingPath Path = GetFeatureLevelShadingPath(GMaxRHIFeatureLevel);
-	for (const TCHAR* const Way : Ways)
+	for (const FDrawn& Way : Ways)
 	{
-		const FVertexFactoryType* const Type = FVertexFactoryType::GetVFByName(Way);
-		if (!Type || !Type->SupportsPSOPrecaching()) continue;
+		if (!Way.Type->SupportsPSOPrecaching()) continue;
+		TMap<FShaderId, TShaderRef<FShader>> Shaders;
+		if (const FMeshMaterialShaderMap* const Own = bLit ? Map.GetMeshShaderMap(Way.Type) : nullptr) Own->GetShaderList(Map, 0, Shaders);
 		for (int32 I = 0; I < static_cast<int32>(FPSOCollectorCreateManager::MaxPSOCollectorCount); ++I)
 		{
 			const PSOCollectorCreateFunction Create = FPSOCollectorCreateManager::GetCreateFunction(Path, I);
@@ -296,8 +428,14 @@ void FPacePipelines::Ask(const UMaterialInterface& Material)
 			const TUniquePtr<IPSOCollector> Collector(Create(GMaxRHIFeatureLevel));
 			if (!Collector) continue;
 			TArray<FPSOPrecacheData> Found;
-			Collector->CollectPSOInitializers(Textures, *Resource, FPSOPrecacheVertexFactoryData(Type), Params, Found);
-			if (const int32 New = Take(Found)) Passes.FindOrAdd(Pass) += New;
+			Collector->CollectPSOInitializers(Textures, *Resource, FPSOPrecacheVertexFactoryData(Way.Type), Params, Found);
+			if (bLit) Found.RemoveAll([&](FPSOPrecacheData& One)
+			{
+				if (One.Type == FPSOPrecacheData::EType::Compute) return !SetBakedLight(*Resource, Way.Type, Shaders, One.ComputeInitializer.ComputeShader);
+				FBoundShaderStateInput& Drawn = One.GraphicsPSOInitializer.BoundShaderState;
+				return !SetBakedLight(*Resource, Way.Type, Shaders, Drawn.PixelShaderRHI) || !SetBakedLight(*Resource, Way.Type, Shaders, Drawn.VertexShaderRHI);
+			});
+			if (const int32 New = Take(Found, Way.Corners)) Passes.FindOrAdd(Pass) += New;
 		}
 	}
 }
@@ -311,54 +449,77 @@ FString FPacePipelines::GetPasses() const
 	return All;
 }
 
-int32 FPacePipelines::Take(const TArray<FPSOPrecacheData>& Found)
+int32 FPacePipelines::Take(const TArray<FPSOPrecacheData>& Found, TConstArrayView<FVertexDeclarationElementList> Corners)
 {
 	int32 New = 0;
 	for (const FPSOPrecacheData& One : Found)
 	{
-		FParts Parts;
-		if (One.Type == FPSOPrecacheData::EType::Compute)
-		{
-			const FComputePipelineStateInitializer& What = One.ComputeInitializer;
-			if (!What.ComputeShader) continue;
-			bool bKnown = false;
-			Known.Add(HashCombineFast(PointerHash(What.ComputeShader), GetTypeHash(What.SpecializationConstants)), &bKnown);
-			if (bKnown) continue;
-			++New;
-			Parts.Hold(What.ComputeShader);
-			Make([this, What, Parts = MoveTemp(Parts)]
-			{
-				const FComputePipelineStateRHIRef Done = RHICreateComputePipelineState(What);
-				FScopeLock Lock(&KeptLock);
-				if (Done) Kept.Emplace(Done.GetReference());
-			}, true);
-			continue;
-		}
-		const FGraphicsPipelineStateInitializer& What = One.GraphicsPSOInitializer;
-		const FBoundShaderStateInput& Shaders = What.BoundShaderState;
+		if (One.Type == FPSOPrecacheData::EType::Compute) { New += Take(One.ComputeInitializer); continue; }
+		FGraphicsPipelineStateInitializer What = One.GraphicsPSOInitializer;
+		FBoundShaderStateInput& Shaders = What.BoundShaderState;
 		// The same that Unreal looks at before it hands one on.
 		if (Shaders.GetMeshShader() ? !GRHISupportsMeshShadersTier0 : !Shaders.VertexShaderRHI || !Shaders.VertexDeclarationRHI) continue;
-		bool bKnown = false;
-		Known.Add(RHIComputePrecachePSOHash(What), &bKnown);
-		if (bKnown) continue;
-		++New;
-		Parts.Hold(Shaders.VertexDeclarationRHI);
-		Parts.Hold(Shaders.VertexShaderRHI);
-		Parts.Hold(Shaders.PixelShaderRHI);
-		Parts.Hold(Shaders.GetMeshShader());
-		Parts.Hold(Shaders.GetAmplificationShader());
-		Parts.Hold(Shaders.GetGeometryShader());
-		Parts.Hold(What.BlendState);
-		Parts.Hold(What.RasterizerState);
-		Parts.Hold(What.DepthStencilState);
-		Make([this, What, Parts = MoveTemp(Parts)]
+		FVertexDeclarationElementList Assumed;
+		// Only what Unreal prepares for meshes has no distances.
+		if (!Shaders.VertexDeclarationRHI || !Shaders.VertexDeclarationRHI->GetInitializer(Assumed) || Assumed.IsEmpty() || Assumed[0].Stride) { New += Take(What, One.bRequired); continue; }
+		// With places only, the number of the thing comes second, and else as the thirteenth or eleventh.
+		const bool bWhole = Assumed.Last().AttributeIndex > 1;
+		if (bWhole && !Corners.IsEmpty()) for (const FVertexDeclarationElementList& True : Corners)
 		{
-			const FGraphicsPipelineStateRHIRef Done = RHICreateGraphicsPipelineState(What);
-			FScopeLock Lock(&KeptLock);
-			if (Done) Kept.Emplace(Done.GetReference());
-		}, One.bRequired);
+			Shaders.VertexDeclarationRHI = PipelineStateCache::GetOrCreateVertexDeclaration(True);
+			New += Take(What, One.bRequired);
+		}
+		else
+		{
+			SetDistances(Assumed);
+			Shaders.VertexDeclarationRHI = PipelineStateCache::GetOrCreateVertexDeclaration(Assumed);
+			New += Take(What, One.bRequired);
+		}
 	}
 	return New;
+}
+
+bool FPacePipelines::Take(const FComputePipelineStateInitializer& What)
+{
+	if (!What.ComputeShader) return false;
+	bool bKnown = false;
+	Known.Add(HashCombineFast(PointerHash(What.ComputeShader), GetTypeHash(What.SpecializationConstants)), &bKnown);
+	if (bKnown) return false;
+	FParts Parts;
+	Parts.Hold(What.ComputeShader);
+	Make([this, What, Parts = MoveTemp(Parts)]
+	{
+		const FComputePipelineStateRHIRef Done = RHICreateComputePipelineState(What);
+		FScopeLock Lock(&KeptLock);
+		if (Done) Kept.Emplace(Done.GetReference());
+	}, true);
+	return true;
+}
+
+bool FPacePipelines::Take(const FGraphicsPipelineStateInitializer& What, bool bSoon)
+{
+	const FBoundShaderStateInput& Shaders = What.BoundShaderState;
+	bool bKnown = false;
+	// Unreal's own number for it doesn't count the distances between corners. Each layout is kept once, so its address will do.
+	Known.Add(HashCombineFast(RHIComputePrecachePSOHash(What), PointerHash(Shaders.VertexDeclarationRHI)), &bKnown);
+	if (bKnown) return false;
+	FParts Parts;
+	Parts.Hold(Shaders.VertexDeclarationRHI);
+	Parts.Hold(Shaders.VertexShaderRHI);
+	Parts.Hold(Shaders.PixelShaderRHI);
+	Parts.Hold(Shaders.GetMeshShader());
+	Parts.Hold(Shaders.GetAmplificationShader());
+	Parts.Hold(Shaders.GetGeometryShader());
+	Parts.Hold(What.BlendState);
+	Parts.Hold(What.RasterizerState);
+	Parts.Hold(What.DepthStencilState);
+	Make([this, What, Parts = MoveTemp(Parts)]
+	{
+		const FGraphicsPipelineStateRHIRef Done = RHICreateGraphicsPipelineState(What);
+		FScopeLock Lock(&KeptLock);
+		if (Done) Kept.Emplace(Done.GetReference());
+	}, bSoon);
+	return true;
 }
 
 void FPacePipelines::Remember()
