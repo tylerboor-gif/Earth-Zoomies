@@ -1,6 +1,7 @@
 #include "ShowcaseSubsystem.h"
 
 #include "Algo/Sort.h"
+#include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
@@ -25,12 +26,13 @@ namespace
 	const FName First(TEXT("Showcase")); // the piece with the spot to land on; the others add their name to this
 	const double HalfSide = 512.0;       // metres
 	const double LoadWithin = 3500.0, DropBeyond = 4500.0; // metres from a piece's edge: from any of nine the other eight
-	const double CloseWithin = 400.0, CloseBeyond = 700.0; // metres: solid, with a lawn
+	const double CloseWithin = 250.0, CloseBeyond = 400.0; // metres: solid, with a lawn
 	const double LaserReach = 3000.0;    // metres
 	// A piece that is only seen takes 250 MB, the ordinary homes on the same land more. So all pieces stand always, and memory decides only how fast they follow each other.
 	const uint64 Plenty = 3ull << 29;    // bytes free
 	const double Patience = 20.0;        // seconds
 	const double Ahead = 5.0;            // seconds: pieces he flies towards come first
+	const double Haste = 0.2;            // so much of each frame goes into files while a trip waits for its piece. Unreal alone takes 5 ms, and a slow game would wait for a minute
 
 	TAutoConsoleVariable<int32> Most(TEXT("zoomies.TestAreaPieces"), 9, TEXT("So many prepared pieces stand at the same time, the nearest"));
 	// For the robot player: 0 while a piece is being put up.
@@ -169,30 +171,45 @@ void UShowcaseSubsystem::SetOff(const FZoomiesSpot& To)
 		Order.SetNum(FMath::Clamp(Most->GetInt(), 1, Order.Num()));
 		Own(Order);
 	}
+	// He is leaving, and nobody sees one long frame now. The next place needs the memory at once.
+	int32 Gone = 0;
+	const double From = FPlatformTime::Seconds();
+	for (FShowcasePiece& Piece : Pieces)
+	{
+		if (!Piece.Area || Piece.Away < DropBeyond) continue;
+		Show(Piece, false, true);
+		Gone++;
+	}
+	if (Gone)
+	{
+		GEngine->ForceGarbageCollection(true);
+		UE_LOG(LogShowcase, Display, TEXT("%d pieces taken down in %.0f ms."), Gone, (FPlatformTime::Seconds() - From) * 1000.0);
+	}
 	const FZoomiesClaim* const Claim = Stage->FindClaim(To.Lon, To.Lat);
 	FShowcasePiece* const Into = Claim ? Pieces.FindByPredicate([&](const FShowcasePiece& Piece) { return Piece.Id == Claim->Id; }) : nullptr;
 	Landing = NAME_None;
 	Look = 0.0;
 	if (!Into) return;
 	Show(*Into, true);
-	if (Into->Area)
-	{
-		Into->Area->bAwaited = true;
-		Into->Area->SetClose(true, At);
-	}
+	if (Into->Area) Into->Area->SetClose(true, At);
 	if (!Into->Area || Into->Area->IsReady()) return;
 	Landing = Into->Id;
 	Stage->Hold(First);
 }
 
-void UShowcaseSubsystem::Show(FShowcasePiece& Piece, bool bShow)
+void UShowcaseSubsystem::Show(FShowcasePiece& Piece, bool bShow, bool bAtOnce)
 {
 	if (bShow == (Piece.Area != nullptr)) return;
 	if (!bShow)
 	{
 		UE_LOG(LogShowcase, Display, TEXT("%s goes."), *Piece.Name);
 		if (UZoomiesStage* const Stage = UZoomiesStage::Get(this)) Stage->SetStanding(Piece.Id, false);
-		Piece.Area->Leave();
+		if (bAtOnce) Piece.Area->Destroy();
+		else
+		{
+			Piece.Area->Leave();
+			Leaving.Add(Piece.Area);
+		}
 		Piece.Area = nullptr;
 		return;
 	}
@@ -282,16 +299,33 @@ void UShowcaseSubsystem::Tick(float Seconds)
 	if (Pieces.IsEmpty()) return;
 	UZoomiesStage* const Stage = UZoomiesStage::Get(this);
 	UZoomiesEarth* const Earth = UZoomiesEarth::Get(this);
-	const FShowcasePiece* Coming = nullptr; // one at a time, or the nearest would wait for the farthest
+	if (!Leaving.IsEmpty() && !Leaving.ContainsByPredicate([](const TWeakObjectPtr<AShowcaseArea>& One) { return One.IsValid(); }))
+	{
+		// ZoomiesPace would wait up to five minutes for a quiet moment, and so much memory can't wait.
+		Leaving.Reset();
+		GEngine->ForceGarbageCollection(false);
+	}
+	const FShowcasePiece* Coming = nullptr;
+	int32 Arriving = 0;
+	bool bFetching = false;
 	for (const FShowcasePiece& Piece : Pieces)
 	{
-		if (Piece.Area && !Piece.Area->IsReady()) Coming = &Piece;
+		if (Piece.Area && !Piece.Area->IsReady())
+		{
+			if (!Coming || Piece.Id == Landing) Coming = &Piece;
+			Arriving++;
+			bFetching |= !Piece.Area->HasFiles();
+		}
 		else if (Piece.Area && Stage) Stage->SetStanding(Piece.Id, true); // the globe's own ground stays until ours is there
 	}
 	Ready->Set(Coming ? 0 : 1);
 	if (!Landing.IsNone())
 	{
-		if (Coming && Coming->Id == Landing) return;
+		if (Coming && Coming->Id == Landing)
+		{
+			if (!Coming->Area->HasFiles()) ProcessAsyncLoading(true, false, Seconds * Haste);
+			return;
+		}
 		Landing = NAME_None;
 		if (Stage) Stage->LetGo(First);
 	}
@@ -306,18 +340,29 @@ void UShowcaseSubsystem::Tick(float Seconds)
 	for (const FShowcasePiece& Piece : Pieces) Standing += Piece.Area != nullptr;
 	const int32 Room = FMath::Max(Most->GetInt(), 1);
 	for (int32 I = 0; I < Order.Num(); I++) if (Order[I]->Away > DropBeyond || I >= Room + 1) Show(*Order[I], false); // one to spare, or two at the same distance take turns
-	if (Coming && Coming->Area) return;
+	if (bFetching || Arriving > 1) return; // one fetches its files while another is put up; more, and the nearest would wait for the farthest
 	Standing = 0;
 	for (const FShowcasePiece& Piece : Pieces) Standing += Piece.Area != nullptr;
+	// While he falls, those he looks at come first, or their land would lie flat and blurred before him. Later the nearest on his way do.
+	const FZoomiesSpot& To = Stage->GetTrip();
+	const double Turn = FMath::DegreesToRadians(To.Heading);
+	const bool bFalls = Stage->GetStage() != EZoomiesStage::Free;
+	const FVector Front = bFalls ? Now + Earth->PlaceToWorld(To.Lon, To.Lat, Pieces[0].Head->Altitude).TransformVectorNoScale(FVector(FMath::Sin(Turn), -FMath::Cos(Turn), 0.0)) * (HalfSide * 200.0) : Now;
+	FShowcasePiece* Next = nullptr;
+	double Best = UE_DOUBLE_BIG_NUMBER;
 	for (int32 I = 0; I < FMath::Min(Room, Order.Num()); I++)
 	{
 		if (Order[I]->Away > LoadWithin) break;
 		if (Order[I]->Area) continue;
-		if (!MayCome()) return;
-		if (Standing > Room) Show(*Order[Room], false);
-		Show(*Order[I], true);
-		return;
+		const FShowcaseLayout& Head = *Order[I]->Head;
+		const double Rank = bFalls ? FVector::Dist(Front, Earth->PlaceToWorld(Head.Lon, Head.Lat, Head.Altitude).GetLocation()) : I;
+		if (Rank >= Best) continue;
+		Best = Rank;
+		Next = Order[I];
 	}
+	if (!Next || !MayCome()) return;
+	if (Standing > Room) Show(*Order[Room], false);
+	Show(*Next, true);
 }
 
 TStatId UShowcaseSubsystem::GetStatId() const
