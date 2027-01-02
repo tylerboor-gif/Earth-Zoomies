@@ -49,6 +49,12 @@ struct FShowcaseLawn
 	TArray<uint8> Growth;            // 0 nothing, 1 mown lawn, 2 rough grass, 3 forest floor
 	TArray<int16> Heights;           // centimetres
 	TArray<FColor> Tints;
+	/** Blades along slabs, kerbs and planted beds: patches of a quarter metre, each turned as its edge runs. By squares of EdgeCells cells. */
+	static constexpr int32 EdgeCells = 16;
+	struct FEdge { FVector2f At; float Turn; };   // centimetres from the middle, radians
+	TArray<FEdge> Edges;
+	TArray<int32> EdgeStarts;        // where each square's begin, and the end
 
+	TConstArrayView<FEdge> EdgesIn(FIntPoint Square) const;
 	bool Load(const FString& File, int64 At);
 };

@@ -1,6 +1,6 @@
 # One piece into the plugin's files. usage: PIECE=i_j assemble.py <Content/Place> [homes,ground]; what is not named is taken from the last run
 import os; os.environ['OPENBLAS_NUM_THREADS']=os.environ['OMP_NUM_THREADS']='1'
-from facade import *; import rules, hints, pack, sys, time, multiprocessing as mp, geopandas as gpd
+from facade import *; import rules, hints, pack, edges, rasterio.features, sys, time, multiprocessing as mp, geopandas as gpd
 OUT=f"{sys.argv[1] if len(sys.argv)>1 else '/tmp/place'}/p_{PIECE}"; DO=(sys.argv[2] if len(sys.argv)>2 else 'homes,ground').split(','); ALT=305.; KITFAR=90000.; ROOF=pickle.load(open(O+'roofcolor.pkl','rb')) if os.path.exists(O+'roofcolor.pkl') else {}; CHIM=pickle.load(open(O+'chimneys.pkl','rb')) if os.path.exists(O+'chimneys.pkl') else {}; SEEN=pickle.load(open(O+'wallcolor.pkl','rb')) if os.environ.get('SEEN') else {}; SPOT,HEAD=((-67.0,54.8),60.) if PIECE=='0_0' else ((0.,0.),0.)   # open lawn beside the pond, no tree within 15 m; nobody is sent to the other pieces
 sg=gpd.read_parquet(O+'streets.parquet'); LN=[q for g in sg.geometry[sg['class'].isin(['residential','tertiary','unclassified','service','secondary'])] for q in (g.geoms if hasattr(g,'geoms') else [g])]; TR=shapely.STRtree(LN)
 def tones(kind):
@@ -20,6 +20,28 @@ def laid(z):
             x=np.floor((q[:,0]+EXT)/r).astype(int); y=np.floor((EXT-q[:,1])/r).astype(int); k=(x>=0)&(y>=0)&(x<N)&(y<N); h,q,x,y=h[k],q[k],x[k],y[k]; K.append(y*N+x); V.append(q[:,2]-n[h,0]/n[h,2]*((x+.5)*r-EXT-q[:,0])-n[h,1]/n[h,2]*(EXT-(y+.5)*r-q[:,1]))
         K=np.concatenate(K); S+=np.bincount(K,np.concatenate(V),N*N); W+=np.bincount(K,minlength=N*N)
     k=(W>0).reshape(N,N); m=(S/np.maximum(W,1)).reshape(N,N); d=(m-z)[k]; print('the lawn lies above the ground by, cm',[round(float(v)*100,1) for v in np.percentile(d,[1,10,50,90,97,99])]); z[k]=m[k]; return z
+def lawn():
+    # where grass grows: half a metre, and along slabs and walls a quarter of one, so that the blades follow an edge instead of stopping short of it in steps
+    F=dict(np.load(O+'fields.npz')); cl=np.load(O+'class.npy'); soil=np.load(O+'soil.npy') if os.path.exists(O+'soil.npy') else F['soil']; soil=laid(soil); n=N25//2; _,lab,st,_=cv2.connectedComponentsWithStats(F['conc'].astype(np.uint8)); small=(st[:,4]/16<8)[lab]&(cv2.dilate((F['hm']!=0).astype(np.uint8),np.ones((11,11)))==0); ok=~(F['road']|(F['conc']&~small)|F['water'])&(F['hm']==0)&(F['dR']>.35)&((F['dC']>.08)|small); red=lambda a:a.reshape(n,2,n,2).transpose(0,2,1,3).reshape(n,n,4); some=red(ok).any(-1); k=red(cl); kind=np.where(some,np.where(np.isin(k,[5]).mean(-1)>.5,2,np.where(np.isin(k,[0,1,2,7]).mean(-1)>.5,1,0)),0).astype(np.uint8)
+    g=red(ok); z=np.where(some,(red(soil)*g).sum(-1)/np.maximum(g.sum(-1),1),red(soil).mean(-1)); z=np.clip((z-ALT)*100,-32000,32000).astype(np.float32); tint=np.full((n,n,4),255,np.uint8)
+    if os.path.exists(O+'country.npy'): c=np.load(O+'country.npy')[::2,::2][:n,:n]; kind[(c==3)&(kind>0)]=2; kind[(c==2)&(kind>0)]=1; kind[(c==4)&(kind>0)]=2        # crops stand knee-high, a mown field is short
+    K=cv2.resize(cv2.imread(OUT+'/T_ground_kind.png'),(int(CUT*4),)*2,interpolation=cv2.INTER_AREA); m=(n-len(K))//2; K=np.pad(K,((m,m),(m,m),(0,0)),mode='edge'); kind[(K[...,0]>127)&(kind!=2)&some]=3        # leaves below trees: here and there a tuft
+    kind[some&(kind==0)&(K.max(-1)<110)]=1       # where the ground is drawn as lawn there are blades, whatever the photo took it for
+    kind[(K[...,2]>140)&(K[...,1]<100)]=0        # no blade in the bark of a planted bed
+    kind[~some&(cv2.dilate((kind==1).astype(np.uint8),np.ones((3,3)))>0)]=1       # the finer look below decides there
+    tint=tones(np.where((kind==0)&(cv2.dilate((kind==1).astype(np.uint8),np.ones((3,3)))>0),1,kind))       # beside a slab stand the blades of its edge
+    # what one stands on, for the ordinary land that begins at the edge of the built one: the street, as deep as it lies, a metre beyond its kerb too, the slabs, else the lawn
+    top=np.where(F['conc'],F['zc'],soil); top=np.where(cv2.dilate(F['road'].astype(np.uint8),cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(11,11)))>0,F['zr'],top)
+    # the map lies along the grid, not along true north: turn it. 16 m wider, so that the corners of the turned square lie in it
+    W_=CUT+16; n=int(W_*4); X=(np.arange(n)+.5)/2-W_; x,y=np.meshgrid(X,-X); iv=np.linalg.inv(pack.TE); u=((iv[0,0]*x+iv[0,1]*y)+EXT)*2-.5; v=(EXT-(iv[1,0]*x+iv[1,1]*y))*2-.5; u=u.astype(np.float32); v=v.astype(np.float32); kind=cv2.remap(kind,u,v,cv2.INTER_NEAREST,borderValue=0); tint=cv2.remap(tint,u,v,cv2.INTER_NEAREST,borderMode=cv2.BORDER_REPLICATE); kind[(abs(iv[0,0]*x+iv[0,1]*y)>=CUT)|(abs(iv[1,0]*x+iv[1,1]*y)>=CUT)]=0; z=np.rint(cv2.remap(z,u,v,cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)).astype(np.int16)
+    q=np.stack(np.meshgrid((np.arange(2*n)+.5)/4-W_,W_-(np.arange(2*n)+.5)/4)).astype(np.float32); u=((iv[0,0]*q[0]+iv[0,1]*q[1])+EXT)*4-.5; v=(EXT-(iv[1,0]*q[0]+iv[1,1]*q[1]))*4-.5; u=u.astype(np.float32); v=v.astype(np.float32); on=lambda a:cv2.remap(a.astype(np.float32),u,v,cv2.INTER_LINEAR,borderValue=0)
+    # the grid's squares stay clear of slabs, kerbs and bark by half their own size; what is left between is the edge's own row (edges.py)
+    E=edges.Edge(); inside=rasterio.features.rasterize([(E.G,1)],out_shape=(N25,N25),transform=rasterio.transform.from_origin(-EXT,EXT,.25,.25),dtype=np.uint8); D=np.where(on(inside)>.5,-.7,.7).astype(np.float32); rim=on(cv2.morphologyEx(inside,cv2.MORPH_GRADIENT,np.ones((7,7),np.uint8)))>0; d=E.off(np.stack([iv[0,0]*q[0]+iv[0,1]*q[1],iv[1,0]*q[0]+iv[1,1]*q[1]],-1)[rim]); D[rim]=np.where(np.isnan(d),D[rim],d)
+    B=cv2.imread(OUT+'/T_ground_kind.png'); m=int((EXT-CUT)*4); bark=on(np.pad(B[...,2],m,mode='edge'))
+    four=lambda a:a.reshape(n,2,n,2).transpose(0,2,1,3).reshape(n,n,4); fine=four((on((F['hm']==0)&~F['water'])>.5)&(D>.18)&(bark<150))@np.array([1,2,4,8]); close=four(D).min(-1)<.33; lawn_=cv2.dilate((kind==1).astype(np.uint8),np.ones((3,3)))>0; kind[(fine==0)|((kind!=1)&((fine<15)|close))]=0; bit=(kind==1)&((fine<15)|close); kind[bit]|=(fine[bit]<<4).astype(np.uint8)     # which quarters of a lawn's half metre have blades; none named: one patch for all of it
+    def good(p):
+        g=p@pack.TE.T; i=((g[:,0]+W_)*2).astype(int); j=((W_-g[:,1])*2).astype(int); a=((p[:,0]+EXT)*4).astype(int); b=((EXT-p[:,1])*4).astype(int); k=(abs(p)<CUT-.2).all(1); a,b,i,j=[np.clip(v,0,m-1) for v,m in ((a,N25),(b,N25),(i,n),(j,n))]; s=np.clip((p[:,0]+CUT)*4,0,len(B)-1).astype(int); t=np.clip((CUT-p[:,1])*4,0,len(B)-1).astype(int); return k&lawn_[j,i]&(F['hm'][b,a]==0)&~F['water'][b,a]&(B[t,s,0]<127)&(B[t,s,2]<190)
+    runs=E.rows(good); print('rows along edges',len(runs),'with',sum(map(len,runs)),'patches'); del q,u,v,D,bark,B; return (kind,z,tint,edges.packed(runs)),top
 def front(h):
     p=shapely.Point(h.c); l=LN[TR.nearest(p)]; q=l.interpolate(l.project(p)); d=np.array([q.x,q.y])-h.c; f=h.M.T@d; k=np.argmax(abs(f)); o=np.zeros(2); o[k]=np.sign(f[k]); return o
 def house(a):
@@ -62,19 +84,5 @@ if __name__=='__main__':
         print('ground',pack.write(OUT+'/Ground.zsm',M)>>20,'MB'); pickle.dump(gg,open(keepg,'wb')); del M,G
     groups+=pickle.load(open(keepg,'rb'))
     import place; groups+=place.everything([(d['h'],front(d['h'])) for _,d in D])
-    # where grass grows: half a metre, and along slabs and walls a quarter of one, so that the blades follow an edge instead of stopping short of it in steps
-    F=dict(np.load(O+'fields.npz')); cl=np.load(O+'class.npy'); soil=np.load(O+'soil.npy') if os.path.exists(O+'soil.npy') else F['soil']; soil=laid(soil); n=N25//2; _,lab,st,_=cv2.connectedComponentsWithStats(F['conc'].astype(np.uint8)); small=(st[:,4]/16<8)[lab]&(cv2.dilate((F['hm']!=0).astype(np.uint8),np.ones((11,11)))==0); ok=~(F['road']|(F['conc']&~small)|F['water'])&(F['hm']==0)&(F['dR']>.35)&((F['dC']>.08)|small); red=lambda a:a.reshape(n,2,n,2).transpose(0,2,1,3).reshape(n,n,4); some=red(ok).any(-1); k=red(cl); kind=np.where(some,np.where(np.isin(k,[5]).mean(-1)>.5,2,np.where(np.isin(k,[0,1,2,7]).mean(-1)>.5,1,0)),0).astype(np.uint8)
-    g=red(ok); z=np.where(some,(red(soil)*g).sum(-1)/np.maximum(g.sum(-1),1),red(soil).mean(-1)); z=np.clip((z-ALT)*100,-32000,32000).astype(np.float32); tint=np.full((n,n,4),255,np.uint8)
-    if os.path.exists(O+'country.npy'): c=np.load(O+'country.npy')[::2,::2][:n,:n]; kind[(c==3)&(kind>0)]=2; kind[(c==2)&(kind>0)]=1; kind[(c==4)&(kind>0)]=2        # crops stand knee-high, a mown field is short
-    K=cv2.resize(cv2.imread(OUT+'/T_ground_kind.png'),(int(CUT*4),)*2,interpolation=cv2.INTER_AREA); m=(n-len(K))//2; K=np.pad(K,((m,m),(m,m),(0,0)),mode='edge'); kind[(K[...,0]>127)&(kind!=2)&some]=3        # leaves below trees: here and there a tuft
-    kind[some&(kind==0)&(K.max(-1)<110)]=1       # where the ground is drawn as lawn there are blades, whatever the photo took it for
-    kind[(K[...,2]>140)&(K[...,1]<100)]=0        # no blade in the bark of a planted bed
-    kind[~some&(cv2.dilate((kind==1).astype(np.uint8),np.ones((3,3)))>0)]=1       # the finer look below decides there
-    tint=tones(kind)
-    # what one stands on, for the ordinary land that begins at the edge of the built one: the street, as deep as it lies, a metre beyond its kerb too, the slabs, else the lawn
-    top=np.where(F['conc'],F['zc'],soil); top=np.where(cv2.dilate(F['road'].astype(np.uint8),cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(11,11)))>0,F['zr'],top)
-    # the map lies along the grid, not along true north: turn it. 16 m wider, so that the corners of the turned square lie in it
-    W_=CUT+16; n=int(W_*4); X=(np.arange(n)+.5)/2-W_; x,y=np.meshgrid(X,-X); iv=np.linalg.inv(pack.TE); u=((iv[0,0]*x+iv[0,1]*y)+EXT)*2-.5; v=(EXT-(iv[1,0]*x+iv[1,1]*y))*2-.5; u=u.astype(np.float32); v=v.astype(np.float32); kind=cv2.remap(kind,u,v,cv2.INTER_NEAREST,borderValue=0); tint=cv2.remap(tint,u,v,cv2.INTER_NEAREST,borderMode=cv2.BORDER_REPLICATE); kind[(abs(iv[0,0]*x+iv[0,1]*y)>=CUT)|(abs(iv[1,0]*x+iv[1,1]*y)>=CUT)]=0; z=np.rint(cv2.remap(z,u,v,cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)).astype(np.int16)
-    q=np.stack(np.meshgrid((np.arange(2*n)+.5)/4-W_,W_-(np.arange(2*n)+.5)/4)).astype(np.float32); u=((iv[0,0]*q[0]+iv[0,1]*q[1])+EXT)*4-.5; v=(EXT-(iv[1,0]*q[0]+iv[1,1]*q[1]))*4-.5; u=u.astype(np.float32); v=v.astype(np.float32); on=lambda a:cv2.remap(a.astype(np.float32),u,v,cv2.INTER_LINEAR,borderValue=0)
-    fine=(on((F['hm']==0)&~F['water']&~F['road'])>.8)&(on(np.minimum(F['dR'],2))>.35)&((on(cv2.GaussianBlur(F['conc'].astype(np.float32),(0,0),.8))<.48)|(on(small)>.9)); fine=fine.reshape(n,2,n,2).transpose(0,2,1,3).reshape(n,n,4)@np.array([1,2,4,8]); kind[(fine==0)|((kind!=1)&(fine<15))]=0; bit=(kind==1)&(fine<15); kind[bit]|=(fine[bit]<<4).astype(np.uint8); del q,u,v     # which quarters of a lawn's half metre have blades; none named: all
-    print('layout',pack.layout(OUT+'/layout.bin',ALT,groups,houses,(kind,z,tint),SPOT,HEAD,lambda P:place.at(top,P))>>10,'KB',np.bincount(kind.ravel()&15),'at edges',int((kind>15).sum()),round(time.time()-t))
+    LAWN,top=lawn()
+    print('layout',pack.layout(OUT+'/layout.bin',ALT,groups,houses,LAWN,SPOT,HEAD,lambda P:place.at(top,P))>>10,'KB',np.bincount(LAWN[0].ravel()&15),'at edges',int((LAWN[0]>15).sum()),round(time.time()-t))

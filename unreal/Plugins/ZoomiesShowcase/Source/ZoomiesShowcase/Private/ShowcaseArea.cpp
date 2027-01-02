@@ -31,7 +31,7 @@ namespace
 	const TCHAR* const Folder = TEXT("/ZoomiesShowcase/Models");
 	const double RegrowAfter = 32.0, RegrowEvery = 1.5; // seconds
 	const int32 RegrowSteps = 9;
-	const int32 PatchCells = 16;     // cells on a side of one patch of lawn
+	const int32 PatchCells = FShowcaseLawn::EdgeCells; // cells on a side of one patch of lawn
 	const int32 PatchReach = 7;      // patches drawn on each side of the player's own
 	const int32 SowPerFrame = 3;
 
@@ -534,6 +534,20 @@ void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
 	TArray<float> Data[3];
 	const int32 Side = Lawn->Side;
 	const float Half = Side * Lawn->Cell * 0.5f;
+	// Right and Down: where in its cell, from 0 to 1.
+	const auto Put = [&](int32 Set, FIntPoint In, float Right, float Down, float Yaw, float Height)
+	{
+		const int32 Cell = In.Y * Side + In.X;
+		const float Z = Lawn->Heights[Cell];
+		// Lean with the ground.
+		const float East = FMath::Clamp(In.X + 1 < Side ? Lawn->Heights[Cell + 1] - Z : 0.0f, -30.0f, 30.0f), South = FMath::Clamp(In.Y + 1 < Side ? Lawn->Heights[Cell + Side] - Z : 0.0f, -30.0f, 30.0f);
+		const FQuat Turn = FQuat::FindBetweenNormals(FVector::UpVector, FVector(-East, -South, Lawn->Cell).GetSafeNormal()) * FQuat(FVector::UpVector, Yaw);
+		const FVector Spot((In.X + Right) * Lawn->Cell - Half, (In.Y + Down) * Lawn->Cell - Half, Z + East * (Right - 0.5f) + South * (Down - 0.5f));
+		const FColor Tint = Lawn->Tints[Cell];
+		Places[Set].Emplace(Turn, Spot, FVector(1.15, 1.15, Height));
+		// The last one: how far downwind it stands, in metres, so that gusts run over the lawn.
+		Data[Set].Append({ Tint.R / 128.0f, Tint.G / 128.0f, Tint.B / 128.0f, float(Spot.X * 0.0086 + Spot.Y * 0.0051) });
+	};
 	for (int32 Y = 0; Y < PatchCells; Y++) for (int32 X = 0; X < PatchCells; X++)
 	{
 		const int32 I = At.X * PatchCells + X, J = At.Y * PatchCells + Y, Cell = J * Side + I;
@@ -545,27 +559,23 @@ void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
 		const FVector2D Spot((I + 0.5) * Lawn->Cell - Half, (J + 0.5) * Lawn->Cell - Half);
 		const float Left = Craters.IsEmpty() ? 1.0f : GrassLeft(Spot, MurmurFinalize32(Luck));
 		if (Left < 0.12f) continue;
-		const float Z = Lawn->Heights[Cell];
-		// Lean with the ground.
-		const float East = I + 1 < Side ? Lawn->Heights[Cell + 1] - Z : 0.0f, South = J + 1 < Side ? Lawn->Heights[Cell + Side] - Z : 0.0f;
-		const FVector Up = FVector(-FMath::Clamp(East, -30.0f, 30.0f), -FMath::Clamp(South, -30.0f, 30.0f), Lawn->Cell).GetSafeNormal();
-		const FQuat Turn = FQuat::FindBetweenNormals(FVector::UpVector, Up) * FQuat(FVector::UpVector, (Luck & 255) / 256.0 * UE_TWO_PI);
+		const int32 Set = Kind != 1 ? 1 : Quarters ? 2 : 0;
+		const float Height = (Kind == 1 ? 0.8f : Kind == 2 ? 0.65f : 0.35f) + (Kind == 2 ? 0.7f : 0.4f) * ((Luck >> 8) & 255) / 255.0f;
 		// Any direction and beside its place, or the patches stand in rows: a lawn closes only if it stays near, long grass shows every row.
 		const float Aside = ((Luck >> 16) & 255) / 255.0f - 0.5f, Along = (Luck >> 24) / 255.0f - 0.5f;
-		const int32 Set = Kind != 1 ? 1 : Quarters ? 2 : 0;
 		const float Stray = Set == 1 ? 0.95f : 0.3f;
-		FVector Size(1.15, 1.15, (Kind == 1 ? 0.8 : Kind == 2 ? 0.65 : 0.35) + (Kind == 2 ? 0.7 : 0.4) * ((Luck >> 8) & 255) / 255.0);
-		Size.Z *= Left;
-		const FColor Tint = Lawn->Tints[Cell];
-		const auto Put = [&](float Right, float Down)
-		{
-			Places[Set].Emplace(Turn, FVector((I + Right) * Lawn->Cell - Half, (J + Down) * Lawn->Cell - Half, Z + FMath::Clamp(East, -30.0f, 30.0f) * (Right - 0.5f) + FMath::Clamp(South, -30.0f, 30.0f) * (Down - 0.5f)), Size);
-			// The last one: how far downwind it stands, in metres, so that gusts run over the lawn.
-			Data[Set].Append({ Tint.R / 128.0f, Tint.G / 128.0f, Tint.B / 128.0f, float(Spot.X * 0.0086 + Spot.Y * 0.0051) });
-		};
-		if (Set != 2) Put(0.5f + Aside * Stray, 0.5f + Along * Stray);
-		// Beside a slab or a wall only the quarters that lie on the lawn, each in its place.
-		else for (int32 Q = 0; Q < 4; Q++) if (Quarters & 1 << Q) Put(Q & 1 ? 0.75f : 0.25f, Q & 2 ? 0.75f : 0.25f);
+		if (Set != 2) Put(Set, FIntPoint(I, J), 0.5f + Aside * Stray, 0.5f + Along * Stray, (Luck & 255) / 256.0f * UE_TWO_PI, Height * Left);
+		// Beside a slab or a wall only the quarters that lie on the lawn, each in its place and square to the grid.
+		else for (int32 Q = 0; Q < 4; Q++) if (Quarters & 1 << Q) Put(Set, FIntPoint(I, J), Q & 1 ? 0.75f : 0.25f, Q & 2 ? 0.75f : 0.25f, ((Luck >> Q * 2) & 3) * UE_HALF_PI, Height * Left);
+	}
+	// Right along the slab, the kerb or the bed a row of its own, turned as the edge runs.
+	for (const FShowcaseLawn::FEdge& Edge : Lawn->EdgesIn(At))
+	{
+		const float Right = (Edge.At.X + Half) / Lawn->Cell, Down = (Edge.At.Y + Half) / Lawn->Cell;
+		const int32 I = FMath::Clamp(FMath::FloorToInt32(Right), 0, Side - 1), J = FMath::Clamp(FMath::FloorToInt32(Down), 0, Side - 1);
+		const uint32 Luck = MurmurFinalize32(HashCombineFast(::GetTypeHash(Edge.At.X), ::GetTypeHash(Edge.At.Y)));
+		const float Left = Craters.IsEmpty() ? 1.0f : GrassLeft(FVector2D(Edge.At), Luck);
+		if (Left >= 0.12f) Put(2, FIntPoint(I, J), Right - I, Down - J, Edge.Turn + (Luck & 3) * UE_HALF_PI, (0.8f + 0.4f * ((Luck >> 8) & 255) / 255.0f) * Left);
 	}
 	static const TCHAR* const Names[3] = { TEXT("Lawn"), TEXT("Rough"), TEXT("LawnEdge") };
 	for (int32 Set = 0; Set < 3; Set++)

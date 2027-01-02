@@ -124,5 +124,57 @@ bool FShowcaseLawn::Load(const FString& File, int64 At)
 	Fill(*Ar, Growth, Cells);
 	Fill(*Ar, Heights, Cells);
 	Fill(*Ar, Tints, Cells);
-	return !Ar->IsError();
+	if (Ar->IsError()) return false;
+	if (Ar->AtEnd()) return true; // land from before the rows along edges
+	uint32 Runs = 0, Points = 0;
+	*Ar << Runs << Points;
+	TArray<FIntPoint> Firsts;
+	TArray<int32> Lengths;
+	TArray<int8> Steps;
+	if (Ar->IsError() || Runs > Points || Points > 10'000'000u) return false;
+	Fill(*Ar, Firsts, Runs);
+	Fill(*Ar, Lengths, Runs);
+	Fill(*Ar, Steps, int64(Points - Runs) * 2);
+	if (Ar->IsError()) return false;
+	const int32 Across = Side / EdgeCells;
+	TArray<FEdge> All;
+	TArray<int32> Squares;
+	All.Reserve(Points);
+	Squares.Reserve(Points);
+	EdgeStarts.SetNumZeroed(Across * Across + 1);
+	int64 Next = 0;
+	for (uint32 Run = 0; Run < Runs; Run++)
+	{
+		if (Lengths[Run] < 1 || Next + (Lengths[Run] - 1) * 2ll > Steps.Num()) return false;
+		FIntPoint Here = Firsts[Run], Before = Here;
+		for (int32 I = 0; I < Lengths[Run]; I++)
+		{
+			FIntPoint After = Here;
+			if (I + 1 < Lengths[Run])
+			{
+				After += FIntPoint(Steps[Next], Steps[Next + 1]);
+				Next += 2;
+			}
+			const FIntPoint Along = After - Before, Spot = Here; // as its neighbours on both sides lie
+			Before = Here;
+			Here = After;
+			const FIntPoint Square(FMath::FloorToInt32((Spot.X / Cell + Side * 0.5f) / EdgeCells), FMath::FloorToInt32((Spot.Y / Cell + Side * 0.5f) / EdgeCells));
+			if (Square.X < 0 || Square.Y < 0 || Square.X >= Across || Square.Y >= Across) continue;
+			All.Add({ FVector2f(Spot.X, Spot.Y), FMath::Atan2(float(Along.Y), float(Along.X)) });
+			Squares.Add(Square.Y * Across + Square.X);
+			EdgeStarts[Squares.Last() + 1]++;
+		}
+	}
+	for (int32 I = 1; I < EdgeStarts.Num(); I++) EdgeStarts[I] += EdgeStarts[I - 1];
+	TArray<int32> Free(EdgeStarts);
+	Edges.SetNumUninitialized(All.Num());
+	for (int32 I = 0; I < All.Num(); I++) Edges[Free[Squares[I]]++] = All[I];
+	return true;
+}
+
+TConstArrayView<FShowcaseLawn::FEdge> FShowcaseLawn::EdgesIn(FIntPoint Square) const
+{
+	const int32 Across = Side / EdgeCells, I = Square.Y * Across + Square.X;
+	if (Square.X < 0 || Square.Y < 0 || Square.X >= Across || Square.Y >= Across || !EdgeStarts.IsValidIndex(I + 1)) return {};
+	return MakeArrayView(Edges).Slice(EdgeStarts[I], EdgeStarts[I + 1] - EdgeStarts[I]);
 }
