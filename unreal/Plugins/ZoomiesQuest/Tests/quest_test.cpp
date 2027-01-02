@@ -349,6 +349,28 @@ static void wayward(const Quest& quest) {
     one.goIn();
     EXPECT(one.play.stage() == Stage::Lock && !one.play.isAsleep(), "the wonder doesn't wake it");
   }
+  {
+    // The gate never opens, or he doesn't want to go in: in peace, until he asks or goes in after all.
+    Scenes one(quest);
+    one.goNear();
+    one.run(300);
+    EXPECT(one.play.isAsleep() && one.play.task().empty(), "he must go in for ever");
+    one.play.wake();
+    one.run(1);
+    EXPECT(one.play.stage() == Stage::Gate, "stage %d, asked again at the gate", static_cast<int>(one.play.stage()));
+    one.run(300);
+    one.goIn();
+    EXPECT(one.play.stage() == Stage::Lock && !one.play.isAsleep(), "stage %d, in after all", static_cast<int>(one.play.stage()));
+  }
+  {
+    // To the wonder by the list of places while the rings hang over Kansas: no rings at the gate.
+    Scenes one(quest);
+    one.run(30);
+    EXPECT(one.play.stage() == Stage::Rings, "stage %d", static_cast<int>(one.play.stage()));
+    one.goNear();
+    one.run(1);
+    EXPECT(one.play.stage() == Stage::Gate && one.play.rings().empty() && one.lines.count(quest.arrived[0]), "stage %d, by himself at the gate", static_cast<int>(one.play.stage()));
+  }
   // Out of the wonder after each sign, far away, and back.
   for (int lit = 0; lit <= all; ++lit) {
     Scenes one(quest);
@@ -466,6 +488,16 @@ static void shapes() {
   check("lightning", boltShape({0, 0, 300}, {20, 5, 0}, 2, 7));
   for (const Shape shape : {Shape::Sun, Shape::Moon, Shape::Star, Shape::Bolt}) {
     check("sign", signShape(shape, 10, 1));
+    check("frame", frameShape(shape, 10, 1));
+    // The cut stone covers its outline once, no more and no less.
+    double stone = 0, outline = 0;
+    for (const Facet& one : facets(shape, .1)) stone += std::fabs((one.b.x - one.a.x) * (one.c.y - one.a.y) - (one.b.y - one.a.y) * (one.c.x - one.a.x)) / 2;
+    for (const Outline& piece : outlines(shape)) {
+      double twice = 0;
+      for (std::size_t i = 0; i < piece.size(); ++i) { const auto a = piece[i], b = piece[(i + 1) % piece.size()]; twice += a.first * b.second - b.first * a.second; }
+      outline += std::fabs(twice) / 2;
+    }
+    EXPECT(std::fabs(stone / outline - 1) < .03, "sign %d: %.4f of stone in %.4f", static_cast<int>(shape), stone, outline);
     // No dents, and all pieces run the same way round or the other: a fan covers them.
     for (const Outline& piece : outlines(shape)) {
       int left = 0, right = 0;

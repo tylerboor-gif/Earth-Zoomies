@@ -21,6 +21,7 @@ constexpr int Calls = 2;               // as often as Hermes calls by himself
 constexpr double CallsAgain = 30;      // seconds of flying after he went away from the wonder
 constexpr double BesideGate = 1500;    // metres
 constexpr double GateSeconds = 50;     // beside it
+constexpr double GateAtMost = 240;     // on the way to it or before it: he has other plans, or the gate never opens
 
 constexpr double AimSeconds = 0.3;     // the beams must rest on a sign this long, so that sweeping past one doesn't count
 constexpr double StuckSeconds = 70;
@@ -65,6 +66,7 @@ double Play::wordsShown() const {
 void Play::go(Stage next) {
   at = next;
   lost = 0;
+  toGateFor = 0;
 }
 
 void Play::wake() {
@@ -164,6 +166,9 @@ void Play::tick(double seconds, const Senses& now) {
     stuck = 0;
   }
 
+  // What he was told in there makes no sense out here.
+  if (wentOut && (at == Stage::Lock || at == Stage::Prize)) saying.clear();
+
   const double toGate = away(now.at, now.gate);
   switch (at) {
     case Stage::Rest:
@@ -197,6 +202,7 @@ void Play::tick(double seconds, const Senses& now) {
         toldGate = true;
         add(quest.through);
       }
+      if (at == Stage::Gate && !now.busy && (toGateFor += seconds) > GateAtMost) { doze(); break; }
       // A new drop on the other side of the world: the rings come to him again.
       lost = toGate > TooFar && grace <= 0 ? lost + seconds : 0;
       if (lost > 3) {
@@ -265,6 +271,13 @@ void Play::lay(const Senses& now) {
 }
 
 void Play::followRings(double seconds, const Senses& now) {
+  // He found a way of his own, such as the list of places.
+  if (away(now.at, now.gate) < AlreadyThere) {
+    laid.clear();
+    go(Stage::Gate);
+    say(quest.arrived);
+    return;
+  }
   if (layAgain) {
     if (now.falling || now.busy) return;
     lay(now);

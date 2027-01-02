@@ -20,6 +20,7 @@ from scipy.cluster.vq import kmeans2
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import pants
 sys.path.insert(0, str(Path(__file__).parent))
+import calm
 import drama
 import swim
 
@@ -473,8 +474,10 @@ def recorded(name, clip):
 wanted = sys.argv[3:]
 made = [recorded(*c) for c in clips.items()]
 if clips or wanted:
-    hand_made = {**swim.MOVES, **drama.MOVES}
-    made = [m for m in made if m[0] not in hand_made]
+    hand_made = {**swim.MOVES, **drama.MOVES, **calm.MOVES}
+    shape = swim.Figure(bind, SCALE / 100)
+    calm.fitted(shape)
+    made = [calm.calmed(*m, shape) if m[0] == 'Sprint' else m for m in made if m[0] not in hand_made]
     made += swim.moves(bind, SCALE / 100, {n: m for n, m in hand_made.items() if not wanted or n in wanted})
 for name, moved, frames in made:
     action = bpy.data.actions.new(f'A_Flyer_{name}')

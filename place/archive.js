@@ -14,6 +14,10 @@ function inside(ring, x, y) {
   return within
 }
 
+/** The state, size and year of a picture. One state's pictures of one summer are all stored in the same way, so where one is slow, all are. */
+export const seriesOf = id => id.replace(/^([a-z]{2})_.*?_(\d{3})_(\d{4})\d{4}.*$/, '$1 $2 $3')
+export const isFine = id => /_030_\d{8}/.test(id)
+
 /**
  * features: what the archive has here. quarters: [west, south, east, north] each. For every quarter the pictures to lay, the best one last.
  * A strip that the best year leaves open is filled from the next one.

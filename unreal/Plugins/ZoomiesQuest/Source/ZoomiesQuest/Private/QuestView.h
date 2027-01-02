@@ -11,6 +11,8 @@ struct FQuestShown
 {
 	bool bShown = false;
 	FText Title, Task, Note;
+	/** How to do it, for someone who can't right now. Mostly empty. */
+	FText Help;
 	/** The key that puts all of this away. Empty if the player has given it to something else. */
 	FText Key;
 	/** Dots under the task, and how many of them are lit. */
@@ -43,6 +45,8 @@ public:
 	FQuestShown Now;
 
 private:
+	int32 PaintMarker(const FGeometry& Geometry, FSlateWindowElementList& Out, int32 Layer) const;
+
 	TSharedPtr<SWidget> Words;
 	TSharedPtr<SWidget> Gift;
 	TSharedPtr<SBox> Cap;

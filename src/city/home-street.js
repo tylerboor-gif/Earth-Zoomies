@@ -21,6 +21,7 @@ export class HomeYards {
     this.homes = []
     this.beds = []
     this.coolers = []
+    this.curbs = []
   }
 
   /** A drive from the middle of a garage door. normal points away from the wall. rise tells how high a drive of ours lies above the ground. */
@@ -40,6 +41,11 @@ export class HomeYards {
 
   home(middle, normal, eave, seed) {
     this.homes.push({ middle, normal, eave, seed })
+  }
+
+  /** Who has no drive leaves the car on the street. */
+  curb(door, road, seed) {
+    this.curbs.push({ door, road, seed })
   }
 
   /** Shrubs under the windows: metres east and north, height, and a number of their own. */
@@ -77,7 +83,7 @@ export function winding({ points = [], length }) {
  * order: the edges of furnish(), city streets among them.
  */
 export function furnishHomes(mesh, yards, order, { groundAt, plot, own, clear, chance, stand, block, style, bits, liftOf }) {
-  const { TAKEN, BUILDING, ROAD } = bits, counts = { cars: 0, poles: 0, small: 0, coolers: 0 }
+  const { TAKEN, BUILDING, ROAD, CROSSING = 0 } = bits, counts = { cars: 0, poles: 0, small: 0, coolers: 0 }
   const american = style.region === 'america'
   const put = (prop, [x, y], [dx, dy], z, colour = [255, 255, 255], seed = .5) => mesh.props.push(prop, x, y, z, Math.atan2(dy, dx), colour[0] * 65536 + colour[1] * 256 + colour[2], seed)
   const park = (spot, dir, luck, heightAt) => {
@@ -239,6 +245,15 @@ export function furnishHomes(mesh, yards, order, { groundAt, plot, own, clear, c
         wire(at(here, .1, POLE.neutral - .2), [...home.middle, home.eave - .15], gap * .03, .012)
       }
     }
+  }
+  // Homes without a drive leave theirs at the kerb, where no other car stands yet.
+  for (const { door, road, seed } of yards.curbs) {
+    const luck = seed * 523.9 % 1, away = [door[0] - road.at[0], door[1] - road.at[1]], size = Math.hypot(...away) || 1, home = away.map(value => value / size), along = [-home[1], home[0]]
+    if (luck > .8 || counts.cars >= MOST.cars || road.half < 3) continue
+    const spot = [road.at[0] + home[0] * (road.half - 1.02), road.at[1] + home[1] * (road.half - 1.02)]
+    if (!own(spot) || plot.at(...spot) & (BUILDING | CROSSING)) continue
+    if (Array.from({ length: 11 }, (_, k) => plot.at(spot[0] + along[0] * (k - 5), spot[1] + along[1] * (k - 5))).some(bits => bits & TAKEN)) continue
+    park(spot, along.map(value => style.left ? -value : value), luck * 1009 % 1, liftOf)
   }
   return counts
 }

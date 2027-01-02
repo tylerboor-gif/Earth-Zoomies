@@ -35,10 +35,14 @@ The flyer: long dark hair, denim jacket, black T-shirt and purple harem pants, n
 
 ## Moves
 
+How he carries himself: calm and cool, nothing to prove. Hands low, no gesture that isn't needed. Only the first fall is a panic.
+
 Walk, jog and sprint all start with the left foot farthest forward, so they blend in step.
 
-Looping: `Idle`, `Walk` (3.2 m/s), `Jog` (5.2), `Sprint` (21.6), `Hover`, `FlySlowClumsy`, `FlySlowSteady`, `FlyFast`, `Boost`, `OpeningFall`, `Parachute`.
-Once: `Launch` (1.6 s), `Jump` (0.9), `Brake` (1.4), `SuperheroLanding` (1.5, from impact), `Knockback` (1.1).
+Looping: `Idle`, `Walk` (1.9 m/s), `Jog` (an easy run, 3.2), `Sprint` (21.6), `Hover`, `FlySlowClumsy`, `FlySlowSteady`, `FlyFast`, `Boost`, `OpeningFall`, `Parachute`.
+Once: `Launch` (1.6 s), `Jump` (0.9), `Brake` (1.5), `SuperheroLanding` (2.0, from impact), `Knockback` (1.1).
+
+`OpeningFall` is any fall but the first one, which is `FirstFallEyes` from inside and outside. `ZoomiesCharacterAnim` turns his head and a little of his shoulders to where the player looks, so that his head leads a turn.
 
 In the air he is upright, because the pawn's `Body` does the leaning; his head already looks along the flight. On the ground and in the landing his own lean and height are in the move.
 
@@ -54,6 +58,6 @@ python3 tools/flyer/unreal/stitches.py /tmp/art/Textures/T_Flyer_Jacket_BC.png  
 python3 tools/flyer/unreal/leather.py /tmp/art/Textures/T_Flyer_Shoes_BC.png /tmp/art/Textures/T_Flyer_Shoes_N.png  # after pictures.py
 ```
 
-`clips.json` holds the moves recorded from the browser game. It is in `flyer-art.zip`. The five in the water are written by hand in `tools/flyer/unreal/swim.py`, and `FirstFallEyes`, `Dive` and `SuperheroLanding` in `drama.py`; to make only those, put `-` for `clips.json` and their names after the folder.
+`clips.json` holds the moves recorded from the browser game. It is in `flyer-art.zip`. His calm moves (standing, walking, the easy run, hover, flight, launch, brake, hop, fall) are made in `calm.py`, which also quiets the arms of the recorded sprint. The five in the water are written by hand in `tools/flyer/unreal/swim.py`, and `FirstFallEyes`, `Dive` and `SuperheroLanding` in `drama.py`; to make only those, put `-` for `clips.json` and their names after the folder.
 
 Licences: everything is CC0 or made for this game, see `assets/PILOT-LICENSE.md`. Walk, jog and sprint come from Carnegie Mellon's motion capture, free to use (`assets/licenses/CMU-MOCAP.md`).

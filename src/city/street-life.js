@@ -742,7 +742,7 @@ export function furnish(mesh, plan, poi, { groundAt, toMetres, extent, style }) 
   }
   const share = Math.min(.8, LIMITS.cars * 6.2 / Math.max(1, kerbside)), gap = Math.max(34, lit / LIMITS.lamps)
   mesh.upClose(() => {
-    if (mesh.yards) furnishHomes(mesh, mesh.yards, order, { groundAt, plot, own, clear, chance, stand, block, style, bits: { TAKEN, BUILDING, ROAD }, liftOf: (x, y) => groundAt(x, y) + ROAD_LIFT })
+    if (mesh.yards) furnishHomes(mesh, mesh.yards, order, { groundAt, plot, own, clear, chance, stand, block, style, bits: { TAKEN, BUILDING, ROAD, CROSSING }, liftOf: (x, y) => groundAt(x, y) + ROAD_LIFT })
     for (const edge of order) {
       const { half, length } = edge
       const place = (s, off) => {

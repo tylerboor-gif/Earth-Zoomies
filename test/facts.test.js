@@ -1,0 +1,158 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { blocksOf } from '../src/facts/blocks.js'
+import { blackDrive } from '../src/city/homes-style.js'
+import { driveBeside, pathToDrive, straightTo, walksToStreet } from '../src/facts/drives.js'
+import { houseOf } from '../src/facts/house.js'
+import { isListed, listUrl, readList, takeList } from '../src/facts/list.js'
+import { formOf, judge } from '../src/facts/style.js'
+import { drivesInWinter } from '../src/facts/winter-drives.js'
+import { isAwake, letRest, squaresWithHomes, winterSources, winterUrl } from '../src/facts/winter.js'
+
+// The same dice every time.
+const dice = (seed = 11) => () => (seed = seed * 16807 % 2147483647) / 2147483647
+const areaOf = ring => Math.abs(ring.reduce((sum, [a, b], i) => { const [p, q] = ring[(i + 1) % ring.length]; return sum + a * q - p * b }, 0) / 2)
+
+/** A split level as a laser sees it: a high part with its gable to the street, a low wing beside it, a carport at its end that stands open, and a chimney. */
+function scan() {
+  const roll = dice(), points = [], roofAt = (x, y) => {
+    if (x > 1 && x < 9 && y > -5 && y < 5) return 5.2 + (4 - Math.abs(x - 5)) * .4
+    if (x > -11 && x <= 1 && y > -4 && y < 4) return 2.9 + (4 - Math.abs(y)) * .4
+    return undefined
+  }
+  for (let n = 0; n < 4200; n++) {
+    const x = -16 + roll() * 30, y = -10 + roll() * 20, roof = roofAt(x, y), noise = (roll() - .5) * .05
+    // From the side it comes in under the carport.
+    if (roof !== undefined && x < -6.5 && roll() < .25) points.push([x, y, 100 + noise, 0, false])
+    else points.push(roof === undefined ? [x, y, 100 + noise, 0, false] : [x, y, 100 + roof + noise, roof, true])
+  }
+  for (let n = 0; n < 9; n++) points.push([-2.4 + roll() * .8, 1.2 + roll() * .6, 105.6 + roll() * .1, 5.6, true])
+  return points
+}
+const ring = [[-10.5, -3.5], [8.5, -4.5], [8.5, 4.5], [-10.5, 3.5]]
+
+test('a split level comes out of its laser points with its parts, chimney and carport', () => {
+  const found = blocksOf(ring, { middle: [0, 0], points: scan() })
+  assert.ok(found.on > .9, `${found.on}`)
+  const large = found.blocks.filter(({ r }) => (r[2] - r[0]) * (r[3] - r[1]) > 20)
+  assert.equal(large.length, 2)
+  const [high, low] = large.sort((a, b) => b.planes[0][2] - a.planes[0][2])
+  assert.ok(Math.abs(high.r[2] - high.r[0] - 8) < .8 && Math.abs(low.r[3] - low.r[1] - 8) < .8)
+  assert.equal(found.chimneys.length, 1)
+  assert.ok(Math.hypot(found.chimneys[0][0] + 2, found.chimneys[0][1] - 1.5) < .8)
+  assert.equal(found.open.length, 1)
+  assert.ok(found.open[0][0] < -10 && found.open[0][2] < -5)
+})
+
+test('walls stand inside the edge of the roof, and not under an open carport', () => {
+  const { blocks, open, chimneys } = blocksOf(ring, { middle: [0, 0], points: scan() }), lower = blocks.map(block => ({ ...block, planes: block.planes.map(([a, b, c]) => [a, b, c - 100]) })), place = (x, y) => [x, y]
+  const closed = houseOf(lower, place), house = houseOf(lower, place, { open, chimneys: chimneys.map(([x, y, z]) => [x, y, z - 100]) })
+  const roofs = blocks.reduce((sum, { r }) => sum + (r[2] - r[0]) * (r[3] - r[1]), 0)
+  assert.ok(areaOf(closed.ring) < roofs && areaOf(closed.ring) > roofs * .75)
+  assert.ok(areaOf(house.ring) < areaOf(closed.ring) - 18)
+  assert.equal(house.porches.length, 1)
+  assert.ok(house.porches[0].posts.length >= 3)
+  for (const [x, y, z] of house.porches[0].posts) assert.ok(x > -11 && x < -4 && Math.abs(y) < 4 && z + house.eave > 2.2)
+  assert.ok(house.chimneys[0][2] + house.eave > 5)
+  assert.equal(formOf(closed, 0, () => 0, 150), 'split')
+})
+
+test('two roofs with a narrow gap between them stay one house', () => {
+  const flat = (r, top) => ({ r, planes: [[0, 0, top]] }), house = houseOf([flat([0, 0, 9.4, 9], 5), flat([9.7, 0, 18, 9], 3)], (x, y) => [x, y])
+  assert.ok(areaOf(house.ring) > 130)
+})
+
+test('the national list of buildings is asked for a tile and finds its homes', () => {
+  assert.ok(isListed(38, -84.5) && !isListed(48.8, 2.3))
+  assert.match(listUrl(-84.52, 38, -84.5, 38.02), /^https:\/\/nsi\.sec\.usace\.army\.mil\//)
+  const list = readList({ features: [{ properties: { x: -84.5, y: 38, occtype: 'RES1-2SWB', bldgtype: 'M', sqft: 2100, med_yr_blt: 1968, num_story: 2, found_type: 'B' } }] })
+  assert.equal(list.length, 1)
+  assert.ok(list[0].home && list[0].brick && list[0].cellar && list[0].floors === 2 && list[0].year === 1968)
+  const building = { rings: [[{ x: 90, y: 90 }, { x: 110, y: 90 }, { x: 110, y: 110 }, { x: 90, y: 110 }]], bounds: [90, 90, 110, 110], x: 100, y: 100, area: 180 }
+  takeList([building], list, () => ({ x: 101, y: 102 }), 1)
+  assert.equal(building.facts.year, 1968)
+})
+
+test('an old split level is never dated before they were built', () => {
+  const building = { kind: 'house', style: 'america', seed: .37, area: 150, facts: { floors: 2, year: 1948 }, around: ring, house: { parts: [{ r: [1, -5, 9, 5], planes: [[0, 0, 5.4]] }, { r: [-11, -4, 1, 4], planes: [[0, 0, 2.9]] }], walls: [] } }
+  judge(building, [40, -83], () => 0)
+  assert.equal(building.form, 'split')
+  assert.ok(building.year >= 1956)
+})
+
+test('a straight drive meets the street, and a path leads from the door to it', () => {
+  const road = { at: [0, 20], half: 4, distance: 20 }, normal = [.1, .995]
+  const end = straightTo(road, [0, 0], [6, 5], normal)
+  assert.ok(Math.abs(end[1] - 16) < .1)
+  assert.equal(straightTo(road, [0, 0], [6, 5], [1, 0]), undefined)
+  const path = pathToDrive([0, 6], [0, 1], [7, 5], 3)
+  assert.ok(path.length === 3 && Math.abs(Math.abs(path[2][0]) - 5.5) < .01 && path[2][0] > 0)
+  assert.equal(pathToDrive([0, 6], [0, 1], [1, 5], 3), undefined)
+  const home = { kind: 'house', style: 'america', year: 1969, seed: .3, area: 150 }, outline = [[-8, -5], [8, -5], [8, 5], [-8, 5]]
+  const made = driveBeside(home, outline, [[-8, 5], [8, 5]], [0, 1])
+  assert.ok(Math.abs(made.start[0]) > 9 && made.start[1] < 5)
+  assert.equal(driveBeside({ ...home, year: 1910 }, outline, [[-8, 5], [8, 5]], [0, 1]), undefined)
+  assert.ok(walksToStreet({ style: 'europe' }, 30) && walksToStreet({ ...home, year: 1920 }, 30))
+  const black = (lat, lon) => Array.from({ length: 400 }, (_, i) => blackDrive([i * 97, i * 61], [lat, lon], 'america', i / 400)).filter(Boolean).length / 400
+  assert.ok(black(32.8, -96.9) < .25 && black(42.4, -71.1) > .6)
+})
+
+test('a drive shows in a winter photograph, also where a tree and its shadow hide a part of it', () => {
+  const size = 240, rgb = new Uint8Array(size * size * 3), side = 120, metre = 1, roads = new Uint8Array(side * side), roll = dice(5)
+  // The street is a grey with a blue tint, the lawn dry, and the drive runs from the first house to it at x = 41.
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const mx = x / 2, my = y / 2, noise = (roll() - .5) * 24, street = my > 70 && my < 79, drive = mx > 39.5 && mx < 42.5 && my > 48 && my <= 70, shade = my > 55 && my < 59
+    const colour = street ? [120, 126, 132] : drive ? [165, 168, 172] : [168, 150, 108]
+    colour.forEach((value, c) => { rgb[(y * size + x) * 3 + c] = Math.max(0, (value + noise) * (shade ? .45 : 1)) })
+    if (street) roads[Math.floor(my) * side + Math.floor(mx)] = 1
+  }
+  const homes = [{ id: 'with', ring: [[30, 40], [46, 40], [46, 50], [30, 50]] }, { id: 'without', ring: [[66, 40], [82, 40], [82, 50], [66, 50]] }]
+  const drives = drivesInWinter({ size, rgb }, homes, { roads, width: side, height: side, metre, side })
+  assert.ok(drives.get('with').sure && !drives.has('without'))
+  const { point, width, beside, pale, front } = drives.get('with')
+  assert.ok(Math.abs(point[0] - 41) < 1 && Math.abs(point[1] - 50) < .5)
+  assert.ok(width === 3 && !beside && pale && front.out[1] > .99)
+})
+
+test('old houses side by side have no drive, and the walk to a front door is none', () => {
+  const size = 240, rgb = new Uint8Array(size * size * 3), side = 120, metre = 1, roads = new Uint8Array(side * side), roll = dice(7)
+  // Walks of 1.2 m lead to the street, and the gaps between the houses lie in the shade.
+  const homes = [30, 40, 50, 60].map(x => ({ id: x, ring: [[x, 40], [x + 8.5, 40], [x + 8.5, 52], [x, 52]] }))
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const mx = x / 2, my = y / 2, noise = (roll() - .5) * 20, street = my > 62 && my < 71, walk = my > 52 && my <= 62 && homes.some(({ id }) => Math.abs(mx - id - 2.5) < .6), gap = my < 54 && my > 38 && homes.some(({ id }) => mx > id + 8.5 && mx < id + 10)
+    const colour = street ? [120, 126, 132] : walk ? [170, 170, 168] : gap ? [60, 62, 66] : [140, 145, 100]
+    colour.forEach((value, c) => { rgb[(y * size + x) * 3 + c] = Math.max(0, value + noise) })
+    if (street) roads[Math.floor(my) * side + Math.floor(mx)] = 1
+  }
+  const drives = drivesInWinter({ size, rgb }, homes, { roads, width: side, height: side, metre, side })
+  assert.ok([...drives.values()].every(({ none }) => none))
+  assert.deepEqual([...drives.keys()], [30, 40, 50, 60])
+})
+
+test('states are asked for winter photographs by where they lie', () => {
+  const [first] = winterSources(38.97, -77.05), names = winterSources(35.8, -78.7).map(({ credit }) => credit)
+  assert.ok(first.credit.startsWith('DC GIS'))
+  assert.deepEqual(names, ['NC OneMap'])
+  assert.equal(winterSources(34, -118).length, 0)
+  assert.match(winterUrl(first, 16, 18739, 25070, 1024), /size=1024,1024&bbox=-85\d+\.\d\d,\d+\.\d\d,-85\d+\.\d\d,\d+\.\d\d$/)
+  assert.match(winterUrl(winterSources(35.8, -78.7)[0], 18, 1, 2, 256), /\/tile\/18\/2\/1$/)
+})
+
+test('only squares with homes are asked of the winter photographs, and a server that fails is left alone for a while', () => {
+  // One home in the upper left corner of a tile 1,000 m wide, one barn much too large, one shed.
+  const box = (x, y, w, h) => [4, x, y, x + w, y, x + w, y + h, x, y + h], rings = [...box(.03, .03, .012, .01), ...box(.5, .5, .1, .1), ...box(.9, .9, .003, .003)]
+  const squares = squaresWithHomes(rings, 16, 1000)
+  assert.ok(squares.length >= 1 && squares.length <= 4 && squares.includes(0))
+  const [source] = winterSources(40.44, -80)
+  assert.ok(source.credit.includes('PASDA') && isAwake(source, 1000))
+  letRest(source, 1000)
+  assert.ok(!isAwake(source, 500000) && isAwake(source, 700000))
+})
+
+test('a tall wall goes down to the low roof before it, also where a gable stands in the same line', () => {
+  // The main house, a gable across its left half with the same front wall, and a low roof all along the front.
+  const main = { r: [-6, -6, 6, 7], planes: [[0, .5, 9], [0, -.5, 10]] }, gable = { r: [-6, -6, 0, -2], planes: [[.6, 0, 10], [-.6, 0, 6.4]] }, low = { r: [-6, -8, 5, -5], planes: [[0, .2, 4.8]] }, deck = { r: [-2, 6.5, 2, 9.5], planes: [[0, 0, 1.3]] }
+  const house = houseOf([main, gable, low, deck], (u, v) => [u, v]), closed = (x, y, z) => house.skirts.some(([a, b, , d]) => Math.abs(a[1] - y) < .05 && Math.abs(b[1] - y) < .05 && x >= Math.min(a[0], b[0]) - .01 && x <= Math.max(a[0], b[0]) + .01 && z > a[2] + house.eave && z < d[2] + house.eave + .3)
+  for (let x = -5.5; x < 4.5; x += .25) for (const z of [3.8, 4.5, 5.2, 5.9]) assert.ok(closed(x, -5.6, z), `front at ${x}, ${z}`)
+  for (let x = -1.5; x < 1.5; x += .25) for (const z of [1.5, 3, 4.5, 6]) assert.ok(closed(x, 6.6, z), `back at ${x}, ${z}`)
+})

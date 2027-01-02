@@ -38,6 +38,8 @@ export function eraOf(building, style, [lat, lon]) {
   if (style === 'southwest' || style === 'mediterranean') return SPANISH
   if (style === 'australia') return RANCH
   if (style !== 'america' && style !== 'south') return EUROPEAN
+  // What is known of it, see facts/style.js.
+  if (building.era) return building.era
   const { seed, centre, area, height } = building
   const own = wrap(seed * 131.7)
   // The north-eastern suburbs were built all alike, and every owner since has rebuilt a front.
@@ -99,7 +101,7 @@ export function styleHome(look, building, where) {
 
 /** Whether drives around here are black: asphalt in the cold north-east, concrete nearly everywhere else in America. Neighbours mostly agree. */
 export function blackDrive([x, y], [lat, lon], style, seed) {
-  const share = style !== 'america' && style !== 'south' && style !== 'southwest' ? .5 : lon > -84 && lat > 39 ? .6 : lat > 43 ? .4 : .08
+  const share = style !== 'america' && style !== 'south' && style !== 'southwest' ? .5 : lon > -80.6 && lat > 39.6 ? .85 : lon > -85 && lat > 36 && lat < 42 ? .3 : lat > 41 ? .4 : .08
   return (seed * 173 % 1 < .8 ? patch(x + lat * 7000, y + lon * 7000, 260) : wrap(seed * 29)) < share
 }
 

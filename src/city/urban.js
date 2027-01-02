@@ -86,6 +86,7 @@ const REGIONS = {
     high: mix([.56, curtain, P.blue], [.14, curtain, P.silver], [.30, balcony, P.sand]),
   },
 }
+REGIONS.alpine = { ...REGIONS.europe, low: mix([.62, shutters, P.white], [.38, balcony, P.white]), mid: mix([.5, shutters, P.white], [.5, balcony, P.white]) }
 REGIONS.south = { ...REGIONS.america, low: mix([.50, sash, P.red], [.18, sash, P.painted], [.16, sash, P.tan], [.16, ribbon, P.concrete]) }
 REGIONS.southwest = { ...REGIONS.america, low: mix([.45, shutters, P.sand], [.30, ribbon, P.stucco], [.25, sash, P.tan]), mid: mix([.3, grid, P.sand], [.25, ribbon, P.concrete], [.25, balcony, P.stucco], [.2, curtain, P.blue]) }
 REGIONS.australia = { ...REGIONS.america, low: mix([.45, sash, P.red], [.3, georgian, P.painted], [.25, ribbon, P.white]), high: mix([.5, curtain, P.blue], [.3, balcony, P.white], [.2, grid, P.concrete]) }

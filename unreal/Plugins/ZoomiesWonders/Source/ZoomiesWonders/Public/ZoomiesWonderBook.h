@@ -75,8 +75,6 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Zoomies") void SetFlame(UStaticMesh* Mesh, UMaterialInterface* Look);
 	/** Lux for the sun; the fog's colour is a brightness in candelas per square metre. */
 	UFUNCTION(BlueprintCallable, Category = "Zoomies") void SetAir(FRotator SunWay, FLinearColor SunColor, float SunLux, FLinearColor Fog, float FogDensity, bool bAtNight);
-	/** Makes a shape solid with all its corners, and does the slow part of that now instead of in the game. Editor only. */
-	UFUNCTION(BlueprintCallable, Category = "Zoomies") static bool MakeSolid(UStaticMesh* Mesh);
 
 	/** Which files and which version of the script this came from. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Zoomies") FString MadeFrom;

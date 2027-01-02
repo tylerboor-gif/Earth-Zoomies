@@ -222,6 +222,15 @@ FText UZoomiesQuest::GetNote() const
 	return Mind && Mind->Play && Saved->bOn ? Plain(Mind->Play->note()) : FText::GetEmpty();
 }
 
+bool UZoomiesQuest::GetGoal(FVector& Place) const
+{
+	zquest::Vec To;
+	if (!Mind || !Mind->Play || !Saved->bOn || !Portals || !Mind->Play->target(To)) return false;
+	const FTransform Here = Portals->GetInside().IsNone() ? FTransform::Identity : Portals->GetStage();
+	Place = Here.TransformPositionNoScale(QuestLook::Cm(To));
+	return true;
+}
+
 bool UZoomiesQuest::HasBegun() const
 {
 	const int32 Index = Subject();
@@ -607,12 +616,18 @@ void UZoomiesQuest::ShowWords()
 	Mind->GiftShown = FMath::FInterpConstantTo(Mind->GiftShown, Play.showsGift() ? 1.0 : 0.0, static_cast<double>(GetWorld()->GetDeltaSeconds()), 3.0);
 	Now.GiftShown = static_cast<float>(Mind->GiftShown);
 
-	zquest::Vec To;
-	Now.bMarker = Play.target(To);
+	// Everything is in the air, and how he gets there from his feet isn't plain to everyone.
+	Now.Help = FText::GetEmpty();
+	if (Flight->GetState().Move == EZoomiesMove::Ground && !Now.Task.IsEmpty() && Input)
+	{
+		const FZoomiesControl* Up = Input->GetControls().FindByPredicate([](const FZoomiesControl& One) { return One.Name == TEXT("Up"); });
+		if (Up && !Up->Keys.IsEmpty()) Now.Help = FText::Format(LOCTEXT("TakeOff", "On foot? {0} twice, and you fly"), Up->Keys[0].GetDisplayName());
+	}
+
+	FVector Goal;
+	Now.bMarker = GetGoal(Goal);
 	if (!Now.bMarker) return;
 	const APlayerController* Player = GetWorld()->GetFirstPlayerController();
-	const FTransform Here = Portals->GetInside().IsNone() ? FTransform::Identity : Portals->GetStage();
-	const FVector Goal = Here.TransformPositionNoScale(QuestLook::Cm(To));
 	FVector Eye;
 	FRotator Look;
 	Player->GetPlayerViewPoint(Eye, Look);
@@ -638,10 +653,11 @@ void UZoomiesQuest::ShowWords()
 	if (Now.bAside)
 	{
 		// Out of view: on an oval around the middle, where he has to turn. Straight behind him, that is to the side.
+		// The oval leaves room for the task and Hermes above it, and for the flight display below.
 		FVector2D Way(Seen.Y, -Seen.Z);
 		if (Way.Size() < 1) Way = FVector2D(1, 0);
 		Now.Aside = Way.GetSafeNormal();
-		Now.MarkerAt = FVector2D(0.5 + 0.40 * Now.Aside.X, 0.48 + 0.34 * Now.Aside.Y);
+		Now.MarkerAt = FVector2D(0.5 + 0.40 * Now.Aside.X, 0.53 + 0.21 * Now.Aside.Y);
 	}
 }
 

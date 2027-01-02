@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 32
+VERSION = 34
 HOME = "/ZoomiesWorld/Materials"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -420,6 +420,8 @@ float Grain = dot(clamp(Scan / 0.216f, 0.3f, 2.2f), float3(0.3f, 0.59f, 0.11f));
 // Grass in deep shade is green too, only by less.
 float Lead = Photo.g - max(Photo.r, Photo.b);
 float Green = saturate(max(Lead * 16.0f, Lead / max(Photo.g, 0.02f) * 2.5f) + 0.25f);
+// No lawn is that bright: pale gravel and snow with a hint of green.
+Green *= 1.0f - smoothstep(0.26f, 0.38f, Photo.g);
 float2 Lean = (Form.xy * 2.0f - 1.0f) * 0.8f * Close * (1.0f - 0.8f * Green);
 float3 Colour = Photo * lerp(1.0f, 0.75f + 0.25f * Grain, Close * (1.0f - Green));
 // Grass: tufts, blades that lie this way and that, and here and there a paler or thinner spot. Metres, near enough.
@@ -443,7 +445,9 @@ if (Green > 0.01f && Pixel < 0.6f)
     Lean += (float2(Blade, Tuft) - 0.5f) * float2(0.9f * Fine, 0.5f * Mid) * Green;
 }
 // Bare earth is strewn with old leaves and crumbs: dark between, each flake a tone of its own. Two layers, so no rows show.
-float Strewn = (1.0f - Green) * HasPhoto * smoothstep(0.001f, 0.010f, Photo.r - Photo.b) * (1.0f - smoothstep(0.06f, 0.30f, Pixel));
+// Only on dark ground: on pale dry hills they would be leopard spots.
+float Shady = 1.0f - smoothstep(0.07f, 0.12f, dot(Photo, float3(0.3f, 0.59f, 0.11f)));
+float Strewn = Shady * (1.0f - Green) * HasPhoto * smoothstep(0.001f, 0.010f, Photo.r - Photo.b) * (1.0f - smoothstep(0.06f, 0.30f, Pixel));
 if (Strewn > 0.01f)
 {
     float Litter = 0.72f + 0.35f * Z.Cloud(Spot * 1.9f + 11.0f);
@@ -463,12 +467,12 @@ if (Strewn > 0.01f)
     Colour *= lerp(1.0f, Litter, Strewn);
 }
 // From further off it still is a rough floor, with drifts of leaves and damp hollows.
-float Rough = (1.0f - Green) * HasPhoto * smoothstep(0.001f, 0.010f, Photo.r - Photo.b) * (1.0f - smoothstep(2500.0f, 9000.0f, Away));
+float Rough = Shady * (1.0f - Green) * HasPhoto * smoothstep(0.001f, 0.010f, Photo.r - Photo.b) * (1.0f - smoothstep(2500.0f, 9000.0f, Away));
 if (Rough > 0.01f)
 {
     float2 Askew = float2(Spot.x * 0.8f - Spot.y * 0.6f, Spot.y * 0.8f + Spot.x * 0.6f);
     float Drift = Z.Cloud(Askew * 1.3f + 5.0f) * 0.4f + Z.Cloud(Spot * 3.1f + 23.0f) * 0.35f + Z.Cloud(Askew * 7.7f + 61.0f) * 0.25f;
-    Colour *= lerp(1.0f, 0.38f + 1.15f * smoothstep(0.3f, 0.7f, Drift), Rough);
+    Colour *= lerp(1.0f, 0.60f + 0.75f * smoothstep(0.2f, 0.8f, Drift), Rough);
 }
 // Between the buildings of a centre lie paved yards and squares. The photo shows them in the shade of towers, or the towers themselves.
 float Paved = smoothstep(0.25f, 0.6f, Kinds) * (1.0f - smoothstep(0.45f, 0.75f, Green));
@@ -478,7 +482,8 @@ if (Paved > 0.0f)
     float Fine = max(max(fwidth(Slab.x), fwidth(Slab.y)), 0.0005f), Luck = frac(sin(dot(Cell, float2(41.31f, 289.17f))) * 7351.317f), Clear = 1.0f - smoothstep(0.1f, 0.6f, Fine);
     float3 Stone = float3(0.300f, 0.285f, 0.255f) * lerp(1.0f, 0.80f + 0.30f * Luck, Clear) * lerp(1.0f, 0.6f + 0.4f * Grain, Close);
     Stone *= 1.0f - 0.55f * saturate(0.5f + (max(Part.x, Part.y) - 0.494f) / Fine) * min(1.0f, 0.02f / Fine) * Clear;
-    Stone *= clamp(0.75f + dot(Photo, float3(0.3f, 0.59f, 0.11f)) * 1.1f, 0.75f, 1.35f);
+    // Only a hint of the photograph: shade and cars in it would be stains on the slabs.
+    Stone *= clamp(0.88f + dot(Photo, float3(0.3f, 0.59f, 0.11f)) * 0.5f, 0.88f, 1.12f);
     Colour = lerp(Colour, Stone, Paved);
     Lean *= 1.0f - 0.8f * Paved;
 }
@@ -854,6 +859,8 @@ float3 Still = Texture2DSampleLevel(Air, AirSampler, float2(UV.x * 100.0f / Wide
 Still.r = min(Still.r, Still.g * 0.98f);
 Still.b = min(Still.b, Still.g);
 Deep2 = lerp(Deep2, Still * min(0.35f, 0.045f / max(dot(Still, float3(0.3f, 0.59f, 0.11f)), 0.001f)), HasPhoto * step(Strength, 0.9f));
+// A mountain river as white as its gravel banks looked like a cloud lying in it.
+Under *= lerp(min(1.0f, 0.13f / max(dot(Under, float3(0.3f, 0.59f, 0.11f)), 0.001f)), 1.0f, step(0.9f, Strength));
 float Shoal = smoothstep(0.0f, 0.75f, Tint.b) * smoothstep(0.03f, 0.12f, min(Under.g, Under.b) - Under.r) * HasPhoto;
 // The map's sea often reaches a little up the beach.
 Shoal = max(Shoal, smoothstep(0.55f, 0.85f, Tint.b) * step(0.9f, Strength) * smoothstep(0.08f, 0.20f, Under.g) * HasPhoto);
