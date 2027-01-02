@@ -220,7 +220,7 @@ if [ "$from" != "$home" ]; then
 	have=$(number 2>/dev/null < "$home/package.txt")
 	[ "${mine:-0}" -ge "${have:-0}" ] || stop "this is an older download, number $mine. You have number $have already." "Run the newest one, or double-click Earth Zoomies Unreal."
 	free=$(( $(df -Pk "$HOME" | awk 'NR==2 { print $4 }') / 1048576 ))
-	needed=$(( $([ -d "$home/Binaries" ] && echo 3 || echo 13) + 2 * $(ls -d "$from"/Plugins/ZoomiesShowcase/Content/Place/p_* 2>/dev/null | wc -l) ))
+	needed=$(( $([ -d "$home/Binaries" ] && echo 5 || echo 15) + 2 * $(ls -d "$from"/Plugins/ZoomiesShowcase/Content/Place/p_* 2>/dev/null | wc -l) ))
 	[ "$free" -ge $needed ] || stop "there are only $free GB free. This needs about $needed GB."
 	say "Copying the game to $home"
 	mkdir -p "$home" && cp "$from/package.txt" "$home/" || stop "I couldn't write to $home."
@@ -239,6 +239,13 @@ if [ "$from" != "$home" ]; then
 	done
 	cp -Rp "$from/." "$home/" || stop "the copy didn't work. Is the disk full?"
 	case $from in "$home"/Saved/new/*) rm -rf "$home/Saved/new" ;; esac
+fi
+# The land comes packed, and grows from 0.2 to 3.7 GB (pack_land.py). If this stops halfway, the next start does it again.
+land=$home/Plugins/ZoomiesShowcase/Content/Place
+if [ -f "$land/land.tar.xz" ]; then
+	say "Unpacking the land"
+	/usr/bin/tar -xf "$land/land.tar.xz" -C "$land" || stop "the land couldn't be unpacked. Is the disk full? If not, please download this again."
+	rm -f "$land/land.tar.xz"
 fi
 add_wonders
 mkdir -p "$logs"

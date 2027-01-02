@@ -26,6 +26,8 @@ fine=$to/Plugins/ZoomiesShowcase/Content/Place
 for piece in "$land"/*.zip; do unzip -q "$piece" -d "$fine"; done
 for piece in Shared/{Trees.zsm,Small.zsm,card.jpg} p_0_0/layout.bin; do [ -s "$fine/$piece" ] || { echo "$piece is missing in $land"; exit 1; }; done
 for piece in "$fine"/p_*; do for part in layout.bin Homes.zsm Ground.zsm T_ground_tint.jpg T_ground_kind.png; do [ -s "$piece/$part" ] || { echo "$piece has no $part"; exit 1; }; done; done
+python3 first-flight/pack_land.py "$fine" "$work/land.tar.xz"
+find "$fine" \( -name '*.zsm' -o -name '*.bin' \) -delete; mv "$work/land.tar.xz" "$fine/"
 (cd Plugins && find CesiumForUnreal \( -name Intermediate -o -name Binaries -o -name 'Linux-*' \) -prune -o -type f -print0 | xargs -0 cp --parents -pt "$to/Plugins")
 find "$to" \( -name '.DS_Store' -o -name '__pycache__' -o -name '__MACOSX' \) -prune -exec rm -rf {} +
 
