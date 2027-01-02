@@ -1,4 +1,4 @@
-# What people leave by their doors: pots with flowers, a mat, a wreath, rocking chairs and a bench on the porch, a bin beside the garage, a basketball hoop by the drive.
+# What people leave by their doors: pots with flowers, a mat, a wreath, rocking chairs and a bench on the porch, a bin beside the garage, the flag, a basketball hoop by the drive.
 # The same kind of pieces as in kit.py: x to the right, z up, d towards the viewer; 0,0,0 is the middle of the foot. 'trim' and 'paint' take the two colours that a copy brings.
 import numpy as np
 from mesh import Mesh
@@ -74,7 +74,25 @@ def hoop():
         for s in (-1,1):
             q=[p(k*np.cos(a+s*g),zr-h,.38+k*np.sin(a+s*g)) for k,g,h in ((.225,0,0),(.175,.26,.14),(.140,.52,.28),(.125,.78,.42))]; [m.tube('trim','detail',u,v,.0035,[.9,.9,.9,1.],3,False) for u,v in zip(q,q[1:])]
     return m
-def catalogue(): return dict(Pot_ball=pot('ball'),Pot_flowers=pot('flowers'),Mat=mat(),Wreath=wreath(),Rocker=rocker(),Bench=bench(),Bin=bin_(),Hoop=hoop())
+def flag():
+    """the flag on a short staff at a slant, as it hangs beside many a garage or porch: 0,0 is its socket on the wall"""
+    m=Mesh(); e=np.array([0,-.72,.694]); A,B=.68,1.44; m.tube('trim','detail',[0,-.02,0],e*1.5,.013,[.93,.92,.90,1.],8); turned(m,'metal',e*1.5,e,[(0,0),(.006,.018),(.028,.024),(.046,.014),(.052,0)],[.55,.42,.12,1.],10); turned(m,'metal',[0,0,0],[0,-1.,0],[(0,.032),(.012,.032),(.014,0)],IRON,10)
+    def cloth(s,t):        # s along the staff, 1 at its tip; t along the stripes, which gravity pulls down in folds
+        s,t=np.broadcast_arrays(np.asarray(s,float),np.asarray(t,float)); w=t*1.16; q=e*(A+(B-A)*s)[...,None]; f=.085*np.sin(7.5*s+2.2*t+.6)*np.minimum(t*2.2,1)+.05*np.sin(3.1*t+1.)*t
+        return q+np.stack([f+.10*t,-(.05-.34*(1-s))*np.minimum(t*1.4,1)*.9,-w*.97+.10*w*(1-s)],-1)
+    def sheet(s0,s1,t0,t1,ns,nt,c,lift=0.):
+        S,T=np.meshgrid(np.linspace(s0,s1,ns+1),np.linspace(t0,t1,nt+1),indexing='ij'); P=cloth(S,T); h=1e-3; n=np.cross(cloth(S+h,T)-P,cloth(S,T+h)-P); n/=np.linalg.norm(n,axis=-1)[...,None]; k=np.arange((ns+1)*(nt+1)).reshape(ns+1,nt+1); a,b,d,g=k[:-1,:-1].ravel(),k[1:,:-1].ravel(),k[1:,1:].ravel(),k[:-1,1:].ravel(); P,n=P.reshape(-1,3),n.reshape(-1,3); uv=np.c_[S.ravel(),T.ravel()]
+        for z,F in ((1,np.r_[np.c_[a,b,d],np.c_[a,d,g]]),(-1,np.r_[np.c_[a,d,b],np.c_[a,g,d]])): m.add('trim','detail',P+n*z*(.0015+lift),n*z,uv,[*c,1.],F)
+    R,N_,V=(.62,.07,.13),(.07,.09,.27),(.95,.94,.91)
+    for i in range(13):        # the first and the last one red; the blue field lies over the upper seven
+        sheet(i/13,(i+1)/13,.40 if i>5 else 0.,1.,1,10 if i>5 else 16,R if i%2==0 else V)
+    sheet(6/13,1.,0.,.40,6,6,N_)
+    for r in range(9):
+        for c in range(6 if r%2==0 else 5):
+            s_,t_=6/13+7/13*(r+1)/10,.40*((c+.5)/6 if r%2==0 else (c+1)/6); o=cloth(s_,t_); u=cloth(s_+.01,t_)-o; v=cloth(s_,t_+.01)-o; n=np.cross(u,v); n/=np.linalg.norm(n); u/=np.linalg.norm(u); v=np.cross(n,u); a=np.arange(10)*np.pi/5; q=np.where(np.arange(10)%2,.009,.021)[:,None]
+            for z in (1,-1): P=np.r_[[o],o+(np.cos(a)[:,None]*u+np.sin(a)[:,None]*v)*q]+n*z*.004; i=np.arange(10); f=np.c_[i*0,i+1,(i+1)%10+1]; m.add('trim','detail',P,n*z,np.zeros((11,2)),[*V,1.],f if z>0 else f[:,::-1])
+    return m
+def catalogue(): return dict(Pot_ball=pot('ball'),Pot_flowers=pot('flowers'),Mat=mat(),Wreath=wreath(),Rocker=rocker(),Bench=bench(),Bin=bin_(),Hoop=hoop(),Flag=flag())
 GLAZE=[(.10,.11,.12),(.40,.25,.18),(.62,.60,.55),(.10,.16,.24),(.23,.25,.22)]; BLOOM=[(.70,.17,.27),(.86,.80,.82),(.64,.12,.10),(.90,.62,.12),(.50,.22,.62)]; MATS=[(.34,.25,.15),(.16,.15,.14),(.28,.20,.13)]; BINS=[(.07,.16,.11),(.08,.13,.24),(.13,.13,.14),(.24,.20,.15)]; CHAIRS=[(.90,.90,.88),(.90,.90,.88),(.10,.10,.11),(.33,.20,.12)]
 def one(rng,L): return L[int(rng.integers(len(L)))]
 def by_the_door(m,fr,o,under):
@@ -94,9 +112,10 @@ def bin_spot(w,o):
         if a+.38<x<b-.38 and not any(q is not o and q['r'][0]-.45<x<q['r'][2]+.45 and q['kind'] in('door','slider','garage') for q in w['openings']): return x
     return None
 def by_the_garage(m,fr,w,o,ground):
-    """a bin beside the door, and at one house in nine a hoop where the drive ends"""
+    """a bin beside the door, at one house in seven the flag, and at one in nine a hoop where the drive ends"""
     G=lambda x,d:float(ground(m.home.world(np.array([[*fr.p(x,0.,d)[:2],0.]]))[:,:2])[0]); x=bin_spot(w,o); rng=np.random.default_rng([int(o['seed']*1e6),8])
     if x is not None and abs(G(x,.45)-o['r'][1])<.6: m.put('Bin',fr,x,G(x,.45)-.01,W,one(rng,BINS),d=.47)
+    if rng.random()<.15: q=one(rng,(-1,1)); m.put('Flag',fr,(o['r'][2]+.065) if q>0 else (o['r'][0]-.065),o['r'][3]-.22,(1.,1.,1.),d=.035)        # on the door's frame, above every head
     if rng.random()<.11:
         s=one(rng,(-1,1)); x=(o['r'][2]+.35) if s>0 else (o['r'][0]-.35); g=G(x+s*.45,4.6)
         if abs(g-o['r'][1])<.7: T=float(np.arctan2(fr.T[1],fr.T[0])); m.kit.append(('Hoop',fr.p(x,g-.01,4.6),T-s*np.pi/2,1.,1.,(*W[:3],*W[:3],.5,0.)))
