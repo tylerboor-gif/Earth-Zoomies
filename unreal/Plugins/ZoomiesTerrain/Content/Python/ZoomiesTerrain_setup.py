@@ -4,7 +4,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 17
+VERSION = 18
 HOME = "/ZoomiesTerrain/Materials"
 NAME = "M_RealGround"
 EDIT = unreal.MaterialEditingLibrary
@@ -64,7 +64,7 @@ if (Hidden > 0.01f)
     Land = lerp(Land, min(Land, Tops), saturate(lerp(Hidden, (Hidden - 1.0f + Crown) * 3.0f + 0.5f, 0.6f * Fine)) * step(0.02f, Hidden));
 }
 float3 RockX = ddx(Place) * 0.01f, RockY = ddy(Place) * 0.01f;
-if (Off < 150.0f && Wet < 0.5f)
+if (Off < 150.0f && Wet < 0.5f && Up.z < 0.90f)
 {
     float3 RockMean = Texture2DSampleLevel(Whole, WholeSampler, PhotoUV, clamp(log2(max(30.0f * Texels, 0.0001f)), 0.0f, 4.0f)).rgb, RockUp = Up,
         RockLand = Texture2DSampleLevel(Whole, WholeSampler, PhotoUV, clamp(log2(max(1000.0f * Texels, 0.0001f)), 0.0f, 8.0f)).rgb, RockSpot = Place * 0.01f;
@@ -234,7 +234,7 @@ def space():
     if not made:
         raise RuntimeError("MPC_Space could not be made")
     # For a place at latitude and longitude 0, until the globe knows better.
-    wanted = [("AxisX", (0, 0, 1)), ("AxisY", (1, 0, 0)), ("AxisZ", (0, -1, 0)), ("Middle", (0, 0, -637100000)), ("HoleCount", (0, 0, 0)), ("HoleAll", (0, 0, 0))]
+    wanted = [("AxisX", (0, 0, 1)), ("AxisY", (1, 0, 0)), ("AxisZ", (0, -1, 0)), ("Middle", (0, 0, -637100000)), ("HoleCount", (0, 0, 0)), ("HoleAll", (0, 0, 0)), ("RockReach", (1, 0, 0))]
     wanted += [(f"Hole{side}{index}", (0, 0, 0)) for side in "AB" for index in range(HOLES)]
     if len(made.get_editor_property("vector_parameters")) == len(wanted):
         return made
@@ -349,7 +349,7 @@ def ground(collection, clouds):
     up = node(made, unreal.MaterialExpressionVertexNormalWS, -900, 400)
     time = node(made, unreal.MaterialExpressionTime, -900, 500)
     three, one = unreal.CustomMaterialOutputType.CMOT_FLOAT3, unreal.CustomMaterialOutputType.CMOT_FLOAT1
-    drawn = custom(made, 200, GROUND, three, {"Photo": (photo, "RGB"), "Alpha": (photo, "A"), "Whole": (whole, ""), "PhotoUV": (where, ""), **rock(made), "Place": (short, ""), "Eye": (seen, ""), "Upward": (up, ""), "Seconds": (time, "")},
+    drawn = custom(made, 200, GROUND, three, {"Photo": (photo, "RGB"), "Alpha": (photo, "A"), "Whole": (whole, ""), "PhotoUV": (where, ""), **rock(made), "Place": (short, ""), "Eye": (seen, ""), "Upward": (up, ""), "RockReach": (node(made, unreal.MaterialExpressionCollectionParameter, -900, 600, collection=collection, parameter_name="RockReach"), ""), "Seconds": (time, "")},
                    Normal=three, Roughness=one, Shine=one)
     # The first output of a custom node has no name of its own in some versions.
     first = "return" if EDIT.connect_material_property(drawn, "return", P.MP_BASE_COLOR) else ""
