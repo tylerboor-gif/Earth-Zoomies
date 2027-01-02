@@ -4,6 +4,7 @@
 // starts at the stop line zone of its first junction, so the shader knows how far the next one is.
 import { carSolids, parkedCar, pickCar } from '../cars/parking.js'
 import { circleCurb } from './turning-circles.js'
+import { layDecks } from './decks.js'
 import { bench, bin, highLamp, hydrant, lantern, signalHead, turned } from './ironwork.js'
 import { rectangle } from './elevated.js'
 import { furnishHomes } from './home-street.js'
@@ -296,7 +297,7 @@ function boxOf(ring) {
  * place: { groundAt, toMetres, extent, wide, style, buildings, crowded, circles: see turning-circles.js }
  */
 export function layStreets(mesh, layer, place) {
-  const { groundAt, toMetres, extent, wide, buildings, crowded, style, carried, overWater, rounded, circles = [] } = place
+  const { groundAt, toMetres, extent, wide, buildings, crowded, style, carried, overWater, rounded, wet = () => false, circles = [] } = place
   const web = network(layer, extent, toMetres, carried, style.widths)
   const plot = new Plot(wide)
   const settled = new Map(), lots = []
@@ -383,6 +384,23 @@ export function layStreets(mesh, layer, place) {
   const paveTone = { america: style.city === 'york' ? [150, 147, 140] : [166, 162, 152], britain: [158, 150, 134], europe: style.city === 'paris' ? [118, 118, 118] : [146, 143, 137],
     mediterranean: [160, 152, 140], japan: [158, 146, 134], other: [156, 150, 140] }[style.region]
   const level = edge => edge.cls === 'service' ? SERVICE_LIFT : ROAD_LIFT
+  layDecks(web, { groundAt, own, wet })
+  const decks = new Map()
+  for (const edge of edges) if (edge.raised) for (let s = 0; s <= edge.length; s += 2) {
+    const { p } = edge.at(s), key = `${Math.floor(p[0] / 16)}/${Math.floor(p[1] / 16)}`
+    if (!decks.has(key)) decks.set(key, [])
+    decks.get(key).push({ edge, p, reach: edge.half + 5, height: edge.deck(...p, s) })
+  }
+  const decksBy = (x, y) => {
+    const i = Math.floor(x / 16), j = Math.floor(y / 16), list = []
+    for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) for (const one of decks.get(`${i + u}/${j + v}`) ?? []) {
+      const far = Math.hypot(one.p[0] - x, one.p[1] - y)
+      if (far < one.reach) list.push({ ...one, far })
+    }
+    return list
+  }
+  /** Whether another bridge runs below this one here. */
+  const lower = (edge, p, top) => decksBy(...p).some(one => one.edge !== edge && one.height < top - 2)
 
   // Pavements are cut only by real streets. They run on across alleys and drives.
   for (const node of nodes) {
@@ -448,10 +466,7 @@ export function layStreets(mesh, layer, place) {
     mesh.family = style.code + (style.left ? 8 : 0) + (edge.city ? 16 : 0) + (edge.cls === 'service' ? 32 : 0) + (edge.cls === 'motorway' || edge.cls === 'trunk' ? 64 : 0)
     const flags = (crossing[0] ? 1 : 0) + (crossing[1] ? 2 : 0) + (halt[0] ? 4 : 0) + (halt[1] ? 8 : 0) + (edge.oneway ? 16 : 0) + (edge.parking[0] ? 32 : 0) + (edge.parking[1] || edge.lot ? 64 : 0)
     const lift = level(edge)
-    const from = groundAt(...edge.points[0]), to = groundAt(...edge.points.at(-1))
-    const height = (x, y, s) => edge.raised
-      ? Math.max(groundAt(x, y) + .3, from + (to - from) * s / length + 4.2 * edge.layer * clamp(Math.min(edge.from.arms.length > 1 && edge.from.arms.every(arm => arm.edge.raised) ? 60 : s, edge.to.arms.length > 1 && edge.to.arms.every(arm => arm.edge.raised) ? 60 : length - s) / 60, .06, 1))
-      : groundAt(x, y) + lift
+    const height = edge.deck ?? ((x, y) => groundAt(x, y) + lift)
     edge.height = height
 
     const low = Math.max(cut[0][0], cut[0][1]), high = length - Math.max(cut[1][0], cut[1][1])
@@ -474,6 +489,11 @@ export function layStreets(mesh, layer, place) {
             const a = mesh.point(last[side]), b = mesh.point(row[side]), n = edge.at((s + list[i - 1]) / 2).normal.map(value => side ? -value : value)
             mesh.wall(a, b, [a[2] - .9, b[2] - .9], [a[2] + .85, b[2] + .85], a[2], 1, n, [158, 156, 150], 0, 3)
           }
+          // From below one sees its slab, not the sky.
+          if (edge.raised) {
+            const under = [last[0], last[1], row[1], row[0]].map(index => { const [x, y, z] = mesh.point(index); return [x, y, z - .9] })
+            mesh.polygon(under, [122, 120, 115], 0)
+          }
         }
         last = row
       })
@@ -485,6 +505,22 @@ export function layStreets(mesh, layer, place) {
         const s = end ? edge.stop : edge.start, reach = crossing[end] ? 4.6 : 1.5
         plot.strip(edge.at(clamp(s - (end ? reach : 0), 0, length)).p, edge.at(clamp(s + (end ? 0 : reach), 0, length)).p, half + 4, CROSSING)
       }
+    }
+  }
+
+  // What carries a bridge: a beam across on round columns, closer together over land than over water, and never on a street below.
+  const standing = (x, y) => !(plot.at(x, y) & (ROAD | CROSSING | BUILDING))
+  for (const edge of edges) if (edge.raised && edge.rim) {
+    const wide = edge.rim > 6.5 ? edge.rim * .55 : 0, thick = edge.rim > 6.5 ? .75 : .6
+    for (let s = 14, next; s < edge.length - 6; s += next) {
+      const { p, normal } = edge.at(s), feet = wide ? [-wide, wide].map(off => [p[0] + normal[0] * off, p[1] + normal[1] * off]) : [p]
+      next = wet(...p) ? 62 : 34
+      const top = edge.height(...p, s) - .9, lows = feet.map(foot => groundAt(...foot))
+      if (!own(p) || top - Math.max(...lows) < 3.2 || lower(edge, p, top)) { next = 6; continue }
+      if (!feet.every(foot => standing(...foot))) { next = 5; continue }
+      const way = [normal[1], -normal[0]]
+      mesh.box(p, thick, edge.rim * .92, way, top - 1.3, top, [150, 148, 142])
+      feet.forEach((foot, k) => post(mesh, foot, thick, lows[k] - 1, top - 1.3, [146, 144, 138], 8))
     }
   }
 
@@ -691,7 +727,9 @@ export function layStreets(mesh, layer, place) {
     }
   }
   mesh.family = 0
-  return { ...web, plot, own, onRoad: (x, y) => Boolean((plot.at(x, y) | plot.at(x + .8, y) | plot.at(x - .8, y) | plot.at(x, y + .8) | plot.at(x, y - .8)) & ROAD) }
+  /** How high the road of the bridge is that runs here or right beside, or nothing. */
+  const deckAt = decks.size ? (x, y) => decksBy(x, y).reduce((best, one) => one.far < best.far ? one : best, { far: Infinity }).height : undefined
+  return { ...web, plot, own, deckAt, onRoad: (x, y) => Boolean((plot.at(x, y) | plot.at(x + .8, y) | plot.at(x - .8, y) | plot.at(x, y + .8) | plot.at(x, y - .8)) & ROAD) }
 }
 
 /* ---------- Things that stand in the street ---------- */

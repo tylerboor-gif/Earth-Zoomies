@@ -1445,7 +1445,7 @@ function addStreets(layer, mesh, groundAt, toMetres, crowded, american, laid, st
           return Math.abs(dx * dir[0] + dy * dir[1]) < long + 12 && Math.abs(dir[0] * dy - dir[1] * dx) < 14
         })
       })) continue
-      street(mesh, line.map(({ x, y }) => ({ x: x * EXTENT / layer.extent, y: y * EXTENT / layer.extent })), { width, shoulder, lift: .12 + width * .004, raised, colour, role }, groundAt, toMetres, walking && !raised ? laid : undefined, carried, laid?.onRoad)
+      street(mesh, line.map(({ x, y }) => ({ x: x * EXTENT / layer.extent, y: y * EXTENT / layer.extent })), { width, shoulder, lift: .12 + width * .004, raised, colour, role }, groundAt, toMetres, walking && !raised ? laid : undefined, carried, laid?.onRoad, laid?.deckAt)
     }
   }
 }
@@ -1463,7 +1463,7 @@ function clearRuns(a, b, distance, onRoad) {
   return runs
 }
 
-function street(mesh, line, { width, shoulder, lift, raised, colour, role }, groundAt, toMetres, laid, carried, onRoad) {
+function street(mesh, line, { width, shoulder, lift, raised, colour, role }, groundAt, toMetres, laid, carried, onRoad, deckAt) {
   const half = width / 2 + shoulder
   const points = line.map(({ x, y }) => toMetres(x, y))
   const normals = points.slice(1).map((b, i) => {
@@ -1484,6 +1484,9 @@ function street(mesh, line, { width, shoulder, lift, raised, colour, role }, gro
     s += distance
   }
   const rise = raised ? deckRise(total, under) : 0
+  // The walk of a bridge lies as high as its road, not on a deck of its own down by the water.
+  const along = raised && deckAt ? points.slice(1).flatMap((b, i) => [0, .25, .5, .75].map(t => deckAt(...mix2(points[i], b, t)))) : []
+  const beside = along.filter(height => height !== undefined).length > along.length * .6
   for (let i = 1; i < points.length; i++) {
     const a = points[i - 1], b = points[i], normal = normals[i - 1]
     const distance = Math.hypot(b[0] - a[0], b[1] - a[1])
@@ -1498,7 +1501,7 @@ function street(mesh, line, { width, shoulder, lift, raised, colour, role }, gro
       const n0 = t0 === 0 ? roadJoin(normal, normals[i - 2]) : normal
       const n1 = t1 === 1 ? roadJoin(normal, normals[i]) : normal
       const s0 = travel + distance * t0, s1 = travel + distance * t1
-      const level = (x, y, s) => raised ? Math.max(groundAt(x, y) + .06, from + (to - from) * s / total + .12 + rise * deckShape(s, total)) : groundAt(x, y) + lift
+      const level = (x, y, s) => raised ? (beside ? deckAt(x, y) : undefined) ?? Math.max(groundAt(x, y) + .06, from + (to - from) * s / total + .12 + rise * deckShape(s, total)) : groundAt(x, y) + lift
       const edge = (point, n, side, s) => {
         const x = point[0] + n.x * half * side, y = point[1] + n.y * half * side
         return [x, y, level(x, y, s)]
@@ -1777,8 +1780,14 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
     region: { eastern: lon > 100 && lon < 146 && lat > 18 && lat < 46, british: styleAt(lat, lon) === 'britain' } })
   const american = lon > -135 && lon < -54 && lat > 14 && lat < 70
   const crowded = whole.length > 190, paving = streetStyle(lat, lon, styleAt(lat, lon))
+  let lakes
+  const wet = (east, up) => {
+    lakes ??= decodeGroundPolygons({ layers: { water: street.water } }).water
+    const { x, y } = toUnits(east, up)
+    return lakes.some(({ extent, rings }) => { const [u, v] = [x * extent / EXTENT, y * extent / EXTENT]; return withinRing(rings[0], u, v) && !rings.slice(1).some(ring => withinRing(ring, u, v)) })
+  }
   const [hung, roads] = span ? sortRoads(street.transportation, span, toMetres, EXTENT) : [undefined, street.transportation]
-  const laid = layStreets(mesh, roads, { groundAt, toMetres, extent: EXTENT, wide, buildings: solid, crowded, style: paving, carried, overWater, rounded: folded, circles })
+  const laid = layStreets(mesh, roads, { groundAt, toMetres, extent: EXTENT, wide, buildings: solid, crowded, style: paving, carried, overWater, rounded: folded, wet, circles })
   addStreets(roads, mesh, groundAt, toMetres, crowded, american, laid, stations, carried)
   // Its own roads lie as high as the bridge.
   if (hung?.length) {
