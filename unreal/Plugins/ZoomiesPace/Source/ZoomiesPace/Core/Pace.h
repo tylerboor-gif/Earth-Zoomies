@@ -71,14 +71,14 @@ namespace ZoomiesPace
 	};
 
 	/**
-	 * Judges two seconds of flying at a time. Down after two slow judgements in a row; up only between flights, after a
-	 * minute with much to spare, and not back to a step that was too slow since the game started. A flight can go down as
+	 * Judges two seconds of flying at a time. Down after two slow judgements in a row, or one that is no close call; up only
+	 * between flights, after a minute with much to spare, and not back to a step that was too slow since the game started. A flight can go down as
 	 * far as it needs, but the next one begins at most one step lower than it did, so that no bad day decides for good.
 	 */
 	class FPaceJudge
 	{
 	public:
-		static constexpr double Window = 2000, Slow = 23, Easy = 10, Proof = 60000;
+		static constexpr double Window = 2000, Slow = 23, Awful = 32, Easy = 10, Proof = 60000;
 
 		explicit FPaceJudge(int InSteps) : Steps(InSteps) {}
 
@@ -98,8 +98,11 @@ namespace ZoomiesPace
 		/** What was seen so far says nothing any more: new settings, another place, a pause. */
 		void Forget() { Seen.Clear(); InARow = 0; }
 
-		/** bRoom: the picture's sharpness can still give way by itself, so wait for that. True if the step changed. */
-		bool Fly(const FPaceFrame& Frame, bool bRoom)
+		/**
+		 * bRoom: the picture's sharpness can still give way by itself, so wait for that. bBusy: something compiles, which keeps
+		 * every part of the computer busy but the graphics chip. True if the step changed.
+		 */
+		bool Fly(const FPaceFrame& Frame, bool bRoom, bool bBusy = false)
 		{
 			if (bHeld) return false;
 			Seen.Add(Frame);
@@ -112,8 +115,9 @@ namespace ZoomiesPace
 			Seen.Clear();
 			// Fewer things to draw don't help the game's own thread, and a frame can also be long because it waits.
 			const bool bHelps = Part != EPacePart::Game && Part != EPacePart::None && Most > .6 * Whole;
-			if (Whole <= Slow || !bHelps || (Part == EPacePart::Graphics && bRoom)) { InARow = 0; return false; }
-			if (++InARow < 2 || Step + 1 >= Steps) return false;
+			if (Whole <= Slow || !bHelps || (Part == EPacePart::Graphics ? bRoom : bBusy)) { InARow = 0; return false; }
+			InARow += Whole > Awful ? 2 : 1;
+			if (InARow < 2 || Step + 1 >= Steps) return false;
 			++Step;
 			Limit = Step;
 			Reason = Part;
@@ -122,14 +126,14 @@ namespace ZoomiesPace
 			return true;
 		}
 
-		/** Between two flights. bSure: nothing but the game kept the computer busy in the last one. Without that it proves nothing. */
+		/** Between two flights. bSure: nothing but the game kept the computer busy in the last one. Without that only the graphics chip's word counts. */
 		void Rest(bool bSure)
 		{
 			Forget();
 			if (bHeld) return;
 			const bool bEasy = Flown >= Proof && Hard < .02 * Flown && Step > Limit;
 			Flown = Hard = 0;
-			if (bSure) Begin = bEasy ? Step - 1 : std::min(Step, Begin + 1);
+			if (bSure || Reason == EPacePart::Graphics) Begin = bEasy && bSure ? Step - 1 : std::min(Step, Begin + 1);
 			Step = Begin;
 			Limit = std::min(Limit, Step);
 			Reason = EPacePart::None;

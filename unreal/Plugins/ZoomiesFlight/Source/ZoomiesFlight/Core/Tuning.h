@@ -6,7 +6,7 @@ namespace zoomies {
 
 struct Tuning {
   // Speed
-  double Walk = 3.2; // Walking, in m/s
+  double Walk = 1.9; // Walking, in m/s. The stride of his walk is made for this
   double Sprint = 21.6; // Sprinting, in m/s (21.6 is 48 mph)
   double SprintBuild = 18.0; // Speed gained each second on the way to a sprint, in m/s
   double JumpSpeed = 5.5; // Speed off the ground in a jump, in m/s

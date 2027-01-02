@@ -10,11 +10,11 @@ TConstArrayView<FPaceLook> PaceLooks::All()
 	static const FPaceLook Looks[] =
 	{
 		//                 bouncing  shadows                  trees  reach  pixels, smoothing     ground  in the wonders  sky
-		{ TEXT("rich"),      false,  4, 2048, 1200.f, true,  1.f,   1.2f,  1.3f, 3.2f, 3, 3.2f,  .8,     3, 0.f,         3 },
-		{ TEXT("normal"),    false,  4, 2048, 900.f,  true,  .8f,   1.f,   .9f,  1.8f, 2, 2.f,   1.0,    2, 0.f,         2 },
-		{ TEXT("lighter"),   false,  3, 2048, 700.f,  true,  .6f,   .8f,   .75f, 1.5f, 2, 1.6f,  1.4,    2, 1.f,         1 },
-		{ TEXT("light"),     false,  3, 1024, 500.f,  false, .45f,  .65f,  .6f,  1.2f, 1, 1.3f,  2.0,    1, 1.f,         1 },
-		{ TEXT("lightest"),  false,  2, 1024, 350.f,  false, .3f,   .5f,   .45f, .9f,  1, 1.3f,  2.5,    1, 2.f,         0 },
+		{ TEXT("rich"),      false,  4, 2048, 1200.f, true,  1.f,   1.2f,  1.3f, 3.2f, 3, 3.2f,  .8,     3, 0.f, 1.f,    3 },
+		{ TEXT("normal"),    false,  4, 2048, 900.f,  true,  .8f,   1.f,   .9f,  1.8f, 2, 2.f,   1.0,    2, 0.f, 1.f,    2 },
+		{ TEXT("lighter"),   false,  3, 2048, 700.f,  true,  .6f,   .8f,   .75f, 1.5f, 2, 1.6f,  1.4,    2, 1.f, 1.5f,   1 },
+		{ TEXT("light"),     false,  3, 1024, 500.f,  false, .45f,  .65f,  .6f,  1.2f, 1, 1.3f,  2.0,    1, 1.f, 2.f,    1 },
+		{ TEXT("lightest"),  false,  2, 1024, 350.f,  false, .3f,   .5f,   .45f, .9f,  1, 1.3f,  2.5,    1, 2.f, 3.f,    0 },
 	};
 	return Looks;
 }
@@ -63,6 +63,9 @@ void PaceLooks::Prepare()
 	// for each pixel the windows had dots; now there are four, spread over a few frames.
 	Set(TEXT("r.SSR.Quality"), 3);
 	Set(TEXT("r.SSR.Temporal"), 1);
+	// Trees and homes without Nanite also cast shadows on finished land. Into the coarsest maps, which hardly anything reads,
+	// that overran one of Unreal's lists in number 8. Epic's own note says that leaving them out there saves much.
+	Set(TEXT("r.Shadow.Virtual.NonNanite.IncludeInCoarsePages"), 0);
 	// ZoomiesPace chooses the moments itself: see IsTimeToTidy.
 	Set(TEXT("gc.TimeBetweenPurgingPendingKillObjects"), 1e6f);
 	// From space the air is measured along each line of sight, with a random offset. Too few steps make the globe grainy.
@@ -87,6 +90,7 @@ void PaceLooks::Apply(const FPaceLook& Look, bool bFinished, bool bAll)
 	}
 	Set(TEXT("r.Shadow.Virtual.ResolutionLodBiasDirectional"), Look.WonderShadows);
 	Set(TEXT("r.Shadow.Virtual.ResolutionLodBiasLocal"), Look.WonderShadows);
+	Set(TEXT("r.Nanite.MaxPixelsPerEdge"), Look.Triangles);
 	// Clouds and all other light belong to ZoomiesSky, if it is there. Else Unreal's own choice for a sky whose light nothing holds back.
 	if (HasSky()) Set(Sky, Look.Sky);
 	else Set(TEXT("r.SkylightIntensityMultiplier"), bBouncing ? 1.f : .8f);

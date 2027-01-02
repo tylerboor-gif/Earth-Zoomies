@@ -5,8 +5,10 @@
 
 #if WITH_EDITOR
 #include "Async/ParallelFor.h"
+#include "DistanceFieldAtlas.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
+#include "MeshCardBuild.h"
 #include "MeshDescription.h"
 #include "Misc/PackageName.h"
 #include "PhysicsEngine/BodySetup.h"
@@ -106,6 +108,125 @@ namespace
 }
 #endif
 
+#if WITH_EDITOR
+namespace
+{
+	/** So many triangles are made side by side: they take about 2.5 KB each until they are saved, and half of what is free stays free. */
+	int32 AtOnce()
+	{
+		return int32(FMath::Clamp<uint64>(FPlatformMemory::GetStats().AvailablePhysical / 2 / 2560, 150000, 1200000));
+	}
+
+	FString MakeLot(TArray<FShowcaseModel>& Models, const TArray<FString>& Sums, const FString& Folder, const FString& Materials, bool bHomes, bool bLand)
+	{
+		TArray<FMeshDescription> Forms;
+		Forms.SetNum(Models.Num());
+		ParallelFor(Models.Num(), [&](int32 I) { Describe(Models[I], Forms[I]); });
+
+		TArray<UStaticMesh*> Meshes;
+		TMap<FString, UMaterialInterface*> Wear;
+		FString Trouble;
+		for (int32 I = 0; I < Models.Num(); I++)
+		{
+			const FShowcaseModel& Model = Models[I];
+			UPackage* const Package = CreatePackage(*(Folder / Model.Name));
+			UStaticMesh* Mesh = FindObject<UStaticMesh>(Package, *Model.Name);
+			// An older model of that name stays on the disk, unread: loading it would build it first, and the others would wait.
+			Package->MarkAsFullyLoaded();
+			if (!Mesh) Mesh = NewObject<UStaticMesh>(Package, *Model.Name, RF_Public | RF_Standalone);
+			Mesh->PreEditChange(nullptr);
+			TArray<FStaticMaterial> Slots;
+			for (const FString& Slot : Model.Slots)
+			{
+				UMaterialInterface*& Material = Wear.FindOrAdd(Slot);
+				for (const FString& Path : { Folder / TEXT("MI_") + Slot, Materials / TEXT("M_") + Slot, Materials / TEXT("MI_") + Slot })
+				{
+					if (!Material && FPackageName::DoesPackageExist(Path)) Material = LoadObject<UMaterialInterface>(nullptr, *Path);
+				}
+				if (!Material) Trouble = FString::Printf(TEXT("no material for %s"), *Slot);
+				Slots.Emplace(Material, FName(Slot), FName(Slot));
+			}
+			Mesh->SetStaticMaterials(Slots);
+			Mesh->SetNumSourceModels(1);
+			FMeshBuildSettings& Build = Mesh->GetSourceModel(0).BuildSettings;
+			Build.bRecomputeNormals = false;
+			Build.bRecomputeTangents = true;
+			Build.bUseMikkTSpace = true;
+			Build.bGenerateLightmapUVs = false;
+			Build.bUseFullPrecisionUVs = true;
+			Build.bUseHighPrecisionTangentBasis = false;
+			Build.bRemoveDegenerates = true;
+			Build.bGenerateDistanceFieldAsIfTwoSided = (Model.Flags & FShowcaseModel::TwoSided) != 0;
+			// Lumen follows its light through these. Half a metre does for a house, 80 cm for the ground: it is nearly flat, and there is a lot of it;
+			// finer ones took over an hour and gigabytes to make.
+			Build.DistanceFieldResolutionScale = (Model.Flags & FShowcaseModel::NoField) ? 0.0f : bLand ? 0.06f : bHomes ? 0.1f : 0.3f;
+			Build.MaxLumenMeshCards = 24;
+			FMeshNaniteSettings Nanite = Mesh->GetNaniteSettings();
+			Nanite.bEnabled = (Model.Flags & FShowcaseModel::Nanite) != 0;
+			Nanite.FallbackTarget = ENaniteFallbackTarget::RelativeError;
+			// What one lands on is the coarse form below Nanite's: the ground may be 3 cm off.
+			Nanite.FallbackRelativeError = (Model.Flags & FShowcaseModel::Precise) ? (bLand ? 0.05f : 0.02f) : 1.0f;
+			Nanite.bExplicitTangents = false;
+			// Leaves grow as they get fewer, or trees turn bald in the distance.
+			if (Model.Flags & FShowcaseModel::TwoSided) Nanite.ShapePreservation = ENaniteShapePreservation::PreserveArea;
+			Mesh->SetNaniteSettings(Nanite);
+			if (Model.Flags & FShowcaseModel::Solid)
+			{
+				// Unreal works out what is solid anew each time a model loads. Window frames, gutters and lamps are half of a house's triangles, and nobody lands on them.
+				for (int32 Slot = 0; Slot < Model.Slots.Num(); Slot++)
+				{
+					FMeshSectionInfo Info(Slot);
+					Info.bEnableCollision = Model.Slots[Slot] != TEXT("trim") && Model.Slots[Slot] != TEXT("metal") && Model.Slots[Slot] != TEXT("frost");
+					Mesh->GetSectionInfoMap().Set(0, Slot, Info);
+				}
+				Mesh->GetOriginalSectionInfoMap().CopyFrom(Mesh->GetSectionInfoMap());
+			}
+			Mesh->CreateMeshDescription(0, MoveTemp(Forms[I]));
+			// The same model gets the same key, and with it what was worked out for it the last time.
+			UStaticMesh::FCommitMeshDescriptionParams How;
+			How.bUseHashAsGuid = true;
+			Mesh->CommitMeshDescription(0, How);
+			Mesh->CreateBodySetup();
+			Mesh->GetBodySetup()->CollisionTraceFlag = (Model.Flags & FShowcaseModel::Solid) ? CTF_UseComplexAsSimple : CTF_UseSimpleAsComplex;
+			if (Model.Flags & FShowcaseModel::Trunk) Trunk(Model, *Mesh->GetBodySetup());
+			Mesh->bAllowCPUAccess = false;
+			// Ways for computer players, who don't exist here. They took 330 MB for each square kilometre.
+			Mesh->bHasNavigationData = false;
+			Mesh->SetNavCollision(nullptr);
+			Mesh->SetLightingGuid();
+			Meshes.Add(Mesh);
+		}
+		// All together. PostEditChange would build each model a second time and throw the distance field of the first away.
+		// Unreal puts such work in a queue that lets half of its threads in, and only one when little memory is free: then a Mac with ten
+		// cores makes one model after the other. Who asks for the errors gets his models made side by side.
+		TArray<FText> Errors;
+		UStaticMesh::FBuildParameters How;
+		How.bInSilent = true;
+		How.bInRebuildUVChannelData = true;
+		How.OutErrors = &Errors;
+		UStaticMesh::BatchBuild(Meshes, How);
+		for (const FText& Error : Errors) UE_LOG(LogShowcase, Warning, TEXT("%s"), *Error.ToString());
+		// What light and shade need is in that queue too. Waiting for it takes it out of there, onto all threads.
+		if (GDistanceFieldAsyncQueue) GDistanceFieldAsyncQueue->BlockUntilAllBuildsComplete();
+		if (GCardRepresentationAsyncQueue) GCardRepresentationAsyncQueue->BlockUntilAllBuildsComplete();
+		for (int32 I = 0; I < Meshes.Num(); I++)
+		{
+			UStaticMesh* const Mesh = Meshes[I];
+			UPackage* const Package = Mesh->GetPackage();
+			Package->MarkPackageDirty();
+			FSavePackageArgs Args;
+			Args.TopLevelFlags = RF_Public | RF_Standalone;
+			const FString Path = FPackageName::LongPackageNameToFilename(Package->GetName(), FPackageName::GetAssetPackageExtension());
+			if (!UPackage::SavePackage(Package, Mesh, *Path, Args)) Trouble = FString::Printf(TEXT("%s can't be saved"), *Mesh->GetName());
+			else FFileHelper::SaveStringToFile(Sums[I], *FPaths::ChangeExtension(Path, TEXT("sum")));
+			// The editor would hold every model it ever made in memory: 9 GB for 700 houses. Forget lets those go that are saved and finished.
+			Mesh->ClearFlags(RF_Standalone);
+		}
+		return Trouble;
+	}
+}
+#endif
+
 FString UZoomiesShowcaseMaker::MakeModels(const FString& File, const FString& Folder, const FString& Materials, int32 First, int32 Num)
 {
 #if WITH_EDITOR
@@ -116,115 +237,34 @@ FString UZoomiesShowcaseMaker::MakeModels(const FString& File, const FString& Fo
 	const bool bHomes = FPaths::GetBaseFilename(File) == TEXT("Homes");
 	const bool bLand = FPaths::GetBaseFilename(File) == TEXT("Ground");
 	const TCHAR* const Maker = bLand ? TEXT("9") : bHomes ? TEXT("8") : TEXT("7");
-	TArray<FShowcaseModel> Models;
-	TArray<FString> Sums;
 	TArray<uint8> Bytes;
-	for (int32 I = First; I < Last; I++)
-	{
-		FShowcaseModel Model;
-		if (!From.Read(I, Bytes) || !Model.Load(Bytes)) return FString::Printf(TEXT("%s breaks off at model %d"), *FPaths::GetCleanFilename(File), I);
-		const FString Sum = FString::Printf(TEXT("%s-%s"), Maker, *BytesToHexLower(Bytes.GetData(), 8)); // its size and its checksum, as the file has them
-		const FString Asset = FPackageName::LongPackageNameToFilename(Folder / Model.Name, FPackageName::GetAssetPackageExtension());
-		FString Before;
-		if (FPaths::FileExists(Asset) && FFileHelper::LoadFileToString(Before, *FPaths::ChangeExtension(Asset, TEXT("sum")), FFileHelper::EHashOptions::None, FILEREAD_Silent) && Before == Sum) continue;
-		Models.Add(MoveTemp(Model));
-		Sums.Add(Sum);
-	}
-	TArray<FMeshDescription> Forms;
-	Forms.SetNum(Models.Num());
-	ParallelFor(Models.Num(), [&](int32 I) { Describe(Models[I], Forms[I]); });
-
-	TArray<UStaticMesh*> Meshes;
-	TMap<FString, UMaterialInterface*> Wear;
 	FString Trouble;
-	for (int32 I = 0; I < Models.Num(); I++)
+	int32 Made = 0;
+	for (int32 Next = First; Next < Last && Trouble.IsEmpty();)
 	{
-		const FShowcaseModel& Model = Models[I];
-		UPackage* const Package = CreatePackage(*(Folder / Model.Name));
-		Package->FullyLoad();
-		UStaticMesh* Mesh = FindObject<UStaticMesh>(Package, *Model.Name);
-		if (!Mesh) Mesh = NewObject<UStaticMesh>(Package, *Model.Name, RF_Public | RF_Standalone);
-		Mesh->PreEditChange(nullptr);
-		TArray<FStaticMaterial> Slots;
-		for (const FString& Slot : Model.Slots)
+		TArray<FShowcaseModel> Models;
+		TArray<FString> Sums;
+		const int32 Room = AtOnce();
+		for (int32 Triangles = 0; Next < Last; Next++)
 		{
-			UMaterialInterface*& Material = Wear.FindOrAdd(Slot);
-			for (const FString& Path : { Folder / TEXT("MI_") + Slot, Materials / TEXT("M_") + Slot, Materials / TEXT("MI_") + Slot })
-			{
-				if (!Material && FPackageName::DoesPackageExist(Path)) Material = LoadObject<UMaterialInterface>(nullptr, *Path);
-			}
-			if (!Material) Trouble = FString::Printf(TEXT("no material for %s"), *Slot);
-			Slots.Emplace(Material, FName(Slot), FName(Slot));
+			FShowcaseModel Model;
+			if (!From.Read(Next, Bytes) || !Model.Load(Bytes)) return FString::Printf(TEXT("%s breaks off at model %d"), *FPaths::GetCleanFilename(File), Next);
+			const FString Sum = FString::Printf(TEXT("%s-%s"), Maker, *BytesToHexLower(Bytes.GetData(), 8)); // its size and its checksum, as the file has them
+			const FString Asset = FPackageName::LongPackageNameToFilename(Folder / Model.Name, FPackageName::GetAssetPackageExtension());
+			FString Before;
+			if (FPaths::FileExists(Asset) && FFileHelper::LoadFileToString(Before, *FPaths::ChangeExtension(Asset, TEXT("sum")), FFileHelper::EHashOptions::None, FILEREAD_Silent) && Before == Sum) continue;
+			Triangles += Model.TriangleSlots.Num();
+			if (Triangles > Room && !Models.IsEmpty()) break; // with the next lot
+			Models.Add(MoveTemp(Model));
+			Sums.Add(Sum);
 		}
-		Mesh->SetStaticMaterials(Slots);
-		Mesh->SetNumSourceModels(1);
-		FMeshBuildSettings& Build = Mesh->GetSourceModel(0).BuildSettings;
-		Build.bRecomputeNormals = false;
-		Build.bRecomputeTangents = true;
-		Build.bUseMikkTSpace = true;
-		Build.bGenerateLightmapUVs = false;
-		Build.bUseFullPrecisionUVs = true;
-		Build.bUseHighPrecisionTangentBasis = false;
-		Build.bRemoveDegenerates = true;
-		Build.bGenerateDistanceFieldAsIfTwoSided = (Model.Flags & FShowcaseModel::TwoSided) != 0;
-		// Lumen follows its light through these. Half a metre does for a house, 80 cm for the ground: it is nearly flat, and there is a lot of it;
-		// finer ones took over an hour and gigabytes to make.
-		Build.DistanceFieldResolutionScale = (Model.Flags & FShowcaseModel::NoField) ? 0.0f : bLand ? 0.06f : bHomes ? 0.1f : 0.3f;
-		Build.MaxLumenMeshCards = 24;
-		FMeshNaniteSettings Nanite = Mesh->GetNaniteSettings();
-		Nanite.bEnabled = (Model.Flags & FShowcaseModel::Nanite) != 0;
-		Nanite.FallbackTarget = ENaniteFallbackTarget::RelativeError;
-		// What one lands on is the coarse form below Nanite's: the ground may be 3 cm off.
-		Nanite.FallbackRelativeError = (Model.Flags & FShowcaseModel::Precise) ? (bLand ? 0.05f : 0.02f) : 1.0f;
-		Nanite.bExplicitTangents = false;
-		// Leaves grow as they get fewer, or trees turn bald in the distance.
-		if (Model.Flags & FShowcaseModel::TwoSided) Nanite.ShapePreservation = ENaniteShapePreservation::PreserveArea;
-		Mesh->SetNaniteSettings(Nanite);
-		if (Model.Flags & FShowcaseModel::Solid)
-		{
-			// Unreal works out what is solid anew each time a model loads. Window frames, gutters and lamps are half of a house's triangles, and nobody lands on them.
-			for (int32 Slot = 0; Slot < Model.Slots.Num(); Slot++)
-			{
-				FMeshSectionInfo Info(Slot);
-				Info.bEnableCollision = Model.Slots[Slot] != TEXT("trim") && Model.Slots[Slot] != TEXT("metal") && Model.Slots[Slot] != TEXT("frost");
-				Mesh->GetSectionInfoMap().Set(0, Slot, Info);
-			}
-			Mesh->GetOriginalSectionInfoMap().CopyFrom(Mesh->GetSectionInfoMap());
-		}
-		Mesh->CreateMeshDescription(0, MoveTemp(Forms[I]));
-		// The same model gets the same key, and with it what was worked out for it the last time.
-		UStaticMesh::FCommitMeshDescriptionParams How;
-		How.bUseHashAsGuid = true;
-		Mesh->CommitMeshDescription(0, How);
-		Mesh->CreateBodySetup();
-		Mesh->GetBodySetup()->CollisionTraceFlag = (Model.Flags & FShowcaseModel::Solid) ? CTF_UseComplexAsSimple : CTF_UseSimpleAsComplex;
-		if (Model.Flags & FShowcaseModel::Trunk) Trunk(Model, *Mesh->GetBodySetup());
-		Mesh->bAllowCPUAccess = false;
-		// Ways for computer players, who don't exist here. They took 330 MB for each square kilometre.
-		Mesh->bHasNavigationData = false;
-		Mesh->SetNavCollision(nullptr);
-		Mesh->SetLightingGuid();
-		Meshes.Add(Mesh);
+		if (Models.IsEmpty()) break;
+		Trouble = MakeLot(Models, Sums, Folder, Materials, bHomes, bLand);
+		Made += Sums.Num();
+		// The editor would hold every model it ever made in memory: 9 GB for 700 houses.
+		Forget();
 	}
-	// All together. PostEditChange would build each model a second time and throw the distance field of the first away.
-	UStaticMesh::FBuildParameters How;
-	How.bInSilent = true;
-	How.bInRebuildUVChannelData = true;
-	UStaticMesh::BatchBuild(Meshes, How);
-	for (int32 I = 0; I < Meshes.Num(); I++)
-	{
-		UStaticMesh* const Mesh = Meshes[I];
-		UPackage* const Package = Mesh->GetPackage();
-		Package->MarkPackageDirty();
-		FSavePackageArgs Args;
-		Args.TopLevelFlags = RF_Public | RF_Standalone;
-		const FString Path = FPackageName::LongPackageNameToFilename(Package->GetName(), FPackageName::GetAssetPackageExtension());
-		if (!UPackage::SavePackage(Package, Mesh, *Path, Args)) Trouble = FString::Printf(TEXT("%s can't be saved"), *Mesh->GetName());
-		else FFileHelper::SaveStringToFile(Sums[I], *FPaths::ChangeExtension(Path, TEXT("sum")));
-		// The editor would hold every model it ever made in memory: 9 GB for 700 houses. Forget lets those go that are saved and finished.
-		Mesh->ClearFlags(RF_Standalone);
-	}
-	UE_LOG(LogShowcase, Display, TEXT("%s: models %d to %d of %d, %d made."), *FPaths::GetBaseFilename(File), First + 1, Last, From.Num(), Meshes.Num());
+	UE_LOG(LogShowcase, Display, TEXT("%s: models %d to %d of %d, %d made."), *FPaths::GetBaseFilename(File), First + 1, Last, From.Num(), Made);
 	return Trouble;
 #else
 	return TEXT("only in the editor");

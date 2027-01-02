@@ -23,6 +23,18 @@ class Block:
                 if j!=i: g=g.intersection(half(p-q-([0,0,1e-9] if j>i else [0,0,0])))
             s.reg.append(g)
     def H(s,uv): uv=np.atleast_2d(uv); return np.min(uv@s.P[:,:2].T+s.P[:,2],axis=1)
+def level(blocks,near=.4):
+    """walls that were measured nearly in one plane stand in one: the one below the lower roof moves, for a gable and the eaves beside it are one wall"""
+    L=[b for b in blocks if b.kind not in('porch','chimney')]; top=[b.P[:,2].max() if len(b.P)<2 else max(float(b.H(np.array([[x,y]]))[0]) for x in np.linspace(b.r[0],b.r[2],9) for y in np.linspace(b.r[1],b.r[3],9)) for b in L]
+    for i in np.argsort(top,kind='stable'):             # the lowest first, each to the nearest plane of a higher one
+        b=L[i]; new=b.ov.copy()
+        for k,(ax,sg) in enumerate(SIDE):
+            o=1-ax; best=near
+            for j,c in enumerate(L):
+                if j==i or (top[j],-j)<=(top[i],-i) or min(b.w[o+2],c.w[o+2])-max(b.w[o],c.w[o])<-.05: continue
+                d=(b.w[k]-c.w[k])*sg
+                if abs(d)<best and b.ov[k]+d>.02: best=abs(d); new[k]=b.ov[k]+d
+        if (new!=b.ov).any(): b.ov=new; b.set()
 def profile(b,k,line,z0,rect):
     """the block seen in the plane of a wall: polygon in (t,z) of what lies under its roof along that line. k=0: line u=const, 1: v=const"""
     o=1-k; t0,t1=rect[o],rect[o+2]
@@ -60,6 +72,9 @@ def walls(blocks,base,thick=.17):
                 m=g.buffer(-.04).buffer(.04,join_style=2)
                 for g2 in polys(m,.12): out.append(dict(block=bi,k=k,axis=ax,line=float(line),sign=sg,poly=g2.simplify(.004)))
     return out
+def ahead(b,c):
+    """what lies in front of those walls of c that no wall of b stands before"""
+    return [box(*((c.w[0],-BIG) if ax else (-BIG,c.w[1])),c.w[2],c.w[3]) if sg<0 else box(c.w[0],c.w[1],*((c.w[2],BIG) if ax else (BIG,c.w[3]))) for k,(ax,sg) in enumerate(SIDE) if (b.w[k]-c.w[k])*sg<.02]
 def roofs(blocks):
     """visible roof pieces: dict(block, plane, poly in (u,v))"""
     out=[]
@@ -73,7 +88,8 @@ def roofs(blocks):
                     d=b.P[i]-c.P[j]; d=d-np.array([0,0,1e-6 if ci<bi else -1e-6])
                     x=h.intersection(half(d))
                     # Out beyond its walls the higher roof only hangs over: what lies well below it there can be seen, or one looks into the house.
-                    if not x.is_empty and c.kind not in('porch','chimney'): x=x.difference(half(d+[0,0,CLEAR]).difference(c.W))
+                    # But no strip of the lower one's eaves runs along in front of a wall that both share: the higher one ends it.
+                    if not x.is_empty and c.kind not in('porch','chimney'): x=x.difference(half(d+[0,0,CLEAR]).difference(unary_union([c.W,*ahead(b,c)])))
                     if not x.is_empty: g=g.difference(x)
                 if g.is_empty: break
             for q in polys(g,.01): out.append(dict(block=bi,plane=i,poly=q))

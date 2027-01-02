@@ -72,43 +72,49 @@ class Figure:
                 hang(f'foot_{s}', f'calf_{s}', turn('x', toes))
                 hang(f'ball_{s}', f'foot_{s}', turn('x', toes * .15))
 
-            planted = isinstance(arms[s], dict)
-            goal, elbow, palm, lift = [arms[s][k] for k in ('wrist', 'elbow', 'palm', 'lift')] if planted else arms[s]
-            mirror = np.array([1, 1, 1] if planted else [sign, 1, 1])
-            body = np.eye(3) if planted else turns['spine_03']
-            hang(f'clavicle_{s}', 'spine_03', turn('z', sign * lift))
-            shoulder = places[f'clavicle_{s}'] + turns[f'clavicle_{s}'] @ (bind[f'upperarm_{s}'] - bind[f'clavicle_{s}'])
-            upper, lower = bind[f'lowerarm_{s}'] - bind[f'upperarm_{s}'], bind[f'hand_{s}'] - bind[f'lowerarm_{s}']
-            a, b = np.linalg.norm(upper), np.linalg.norm(lower)
-            line = np.array(goal, float) - shoulder if planted else body @ (np.array(goal, float) * mirror) * (a + b)
-            far = np.clip(np.linalg.norm(line), .35 * (a + b), .995 * (a + b))
-            line = unit(line)
-            pole = body @ (np.array(elbow, float) * mirror)
-            pole = unit(pole - line * (pole @ line))
-            along = (a * a - b * b + far * far) / (2 * far)
-            joint = shoulder + line * along + pole * np.sqrt(max(a * a - along * along, 0))
-            hand = shoulder + line * far
-            # At rest the elbow points back, and the palm faces his side.
-            back = np.array([0, 0, -1.])
-            bend = np.cross(joint - shoulder, hand - joint)
-            hinge = unit(bend) if np.linalg.norm(bend) > 1e-9 else unit(np.cross(line, pole))
-            outer = lambda way: np.cross(way, hinge)
-            sided = outer(unit(joint - shoulder))
-            sided = sided if sided @ pole > 0 else -sided
-            turns[f'upperarm_{s}'] = frame(joint - shoulder, sided) @ frame(upper, back).T
-            places[f'upperarm_{s}'] = shoulder
-            fore = outer(unit(hand - joint))
-            fore = fore if fore @ pole > 0 else -fore
-            plain = frame(hand - joint, fore) @ frame(lower, back).T
-            inward = np.array([-sign, 0, 0.])
-            wanted = frame(hand - joint, body @ (np.array(palm, float) * mirror)) @ frame(lower, inward).T
-            # Half of the wrist's turn is in the forearm.
-            wrist = Rotation.from_matrix(plain.T @ wanted).as_rotvec()
-            turns[f'lowerarm_{s}'] = plain @ Rotation.from_rotvec(wrist * .5).as_matrix()
-            places[f'lowerarm_{s}'] = joint
-            turns[f'hand_{s}'] = wanted
-            places[f'hand_{s}'] = hand
+            self.reach(s, places, turns, arms[s])
         return {n: np.r_[places[n], Rotation.from_matrix(turns[n] @ self.axes[n]).as_quat()] for n in turns}
+
+    def reach(self, s, places, turns, arm):
+        """An arm whose hand is where it is told to be."""
+        bind, sign = self.spot, 1 if s == 'l' else -1
+        planted = isinstance(arm, dict)
+        goal, elbow, palm, lift = [arm[k] for k in ('wrist', 'elbow', 'palm', 'lift')] if planted else arm
+        mirror = np.array([1, 1, 1] if planted else [sign, 1, 1])
+        body = np.eye(3) if planted else turns['spine_03']
+        turns[f'clavicle_{s}'] = turns['spine_03'] @ turn('z', sign * lift)
+        places[f'clavicle_{s}'] = places['spine_03'] + turns['spine_03'] @ (bind[f'clavicle_{s}'] - bind['spine_03'])
+        shoulder = places[f'clavicle_{s}'] + turns[f'clavicle_{s}'] @ (bind[f'upperarm_{s}'] - bind[f'clavicle_{s}'])
+        upper, lower = bind[f'lowerarm_{s}'] - bind[f'upperarm_{s}'], bind[f'hand_{s}'] - bind[f'lowerarm_{s}']
+        a, b = np.linalg.norm(upper), np.linalg.norm(lower)
+        line = np.array(goal, float) - shoulder if planted else body @ (np.array(goal, float) * mirror) * (a + b)
+        far = np.clip(np.linalg.norm(line), .35 * (a + b), .995 * (a + b))
+        line = unit(line)
+        pole = body @ (np.array(elbow, float) * mirror)
+        pole = unit(pole - line * (pole @ line))
+        along = (a * a - b * b + far * far) / (2 * far)
+        joint = shoulder + line * along + pole * np.sqrt(max(a * a - along * along, 0))
+        hand = shoulder + line * far
+        # At rest the elbow points back, and the palm faces his side.
+        back = np.array([0, 0, -1.])
+        bend = np.cross(joint - shoulder, hand - joint)
+        hinge = unit(bend) if np.linalg.norm(bend) > 1e-9 else unit(np.cross(line, pole))
+        outer = lambda way: np.cross(way, hinge)
+        sided = outer(unit(joint - shoulder))
+        sided = sided if sided @ pole > 0 else -sided
+        turns[f'upperarm_{s}'] = frame(joint - shoulder, sided) @ frame(upper, back).T
+        places[f'upperarm_{s}'] = shoulder
+        fore = outer(unit(hand - joint))
+        fore = fore if fore @ pole > 0 else -fore
+        plain = frame(hand - joint, fore) @ frame(lower, back).T
+        inward = np.array([-sign, 0, 0.])
+        wanted = frame(hand - joint, body @ (np.array(palm, float) * mirror)) @ frame(lower, inward).T
+        # Half of the wrist's turn is in the forearm.
+        wrist = Rotation.from_matrix(plain.T @ wanted).as_rotvec()
+        turns[f'lowerarm_{s}'] = plain @ Rotation.from_rotvec(wrist * .5).as_matrix()
+        places[f'lowerarm_{s}'] = joint
+        turns[f'hand_{s}'] = wanted
+        places[f'hand_{s}'] = hand
 
     def stand(self, s, places, turns, ankle, knee, foot=np.eye(3), roll=0):
         """A leg whose foot is where it is told to be. `roll` lifts the heel over the toes, in degrees."""

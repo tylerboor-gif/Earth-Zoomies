@@ -39,6 +39,17 @@ def flora(G,rng,F,soil,Z):
 def green(G,rng,F,soil,Z,H,TP):
     """shrubs along the walls: where the laser saw something low, and by habit along the front"""
     S=[]; low=Z['veg']; tt=cKDTree(TP) if len(TP) else None
+    beds=pickle.load(open(O+'beds.pkl','rb')) if os.path.exists(O+'beds.pkl') else []; done={b[4] for b in beds}
+    for _,B,E,D,_ in beds:            # a planted bed: shrubs below the windows, lower ones before them, and now and then a tall one at the corner
+        B=B.buffer(-.22); shapely.prepare(B); tall=rng.random()<.45
+        for p,q,n in E:
+            L=np.linalg.norm(q-p); d=(q-p)/L
+            for off,a,b,share,hi in ((.78,1.,1.45,.92,(.6,.95)),(D-.48,.75,1.15,.8 if D>1.6 else 0.,(.3,.48))):
+                s=rng.uniform(-.5,.4)
+                while s<L+.6:
+                    w=p+d*s+n*(off+rng.uniform(-.09,.09))
+                    if inside(w[0],w[1]) and rng.random()<share and shapely.contains_xy(B,*w): v=at(low,w[None])[0]; end=(s<.3 or s>L-.3) and tall and off<1; S.append((*w,v if .3<v<1.7 and off<1 else rng.uniform(1.3,1.7) if end else rng.uniform(*hi),1.))
+                    s+=rng.uniform(a,b)
     for h,fr in H:
         if not h.blocks: continue
         U=unary_union([b.R for b in h.blocks]); 
@@ -50,9 +61,10 @@ def green(G,rng,F,soil,Z,H,TP):
                 d=(b-a)/L; nn=np.array([d[1],-d[0]])
                 if q.contains(shapely.Point((a+b)/2+nn*.2)): nn=-nn
                 f=float(nn@fr); s=.7
+                if f>.7 and tuple(np.round(h.c,2)) in done: continue
                 while s<L-.5:
                     step=rng.uniform(.95,1.5); p=a+d*s+nn*rng.uniform(.75,1.0); w=h.M@p+h.c; v=at(low,w[None])[0]; p2=dict(front=.72,side=.12)['front' if f>.7 else 'side']
-                    if abs(w).max()<EXT-2 and at(F['dR'],w[None])[0]>.8 and at(F['dC'],w[None])[0]>.55 and ((.3<v<2.) or (v<=.3 and rng.random()<p2)): S.append((*w,v if v>.3 else rng.uniform(.5,.95),f)); 
+                    if abs(w).max()<EXT-2 and at(F['dR'],w[None])[0]>.8 and at(F['dC'],w[None])[0]>.55 and ((.3<v<2.) or (v<=.3 and rng.random()<p2)) and not any(np.hypot(*(p-q_))<1.5 for q_ in getattr(h,'steps',())): S.append((*w,v if v>.3 else rng.uniform(.5,.95),f)); 
                     s+=step
     S=np.array(S); i=(S[:,2]<2.2)&((S[:,2]>.25)); S=S[i]; k=np.where(S[:,2]>1.25,'bush',np.where(S[:,2]>.85,'yew',np.where(rng.random(len(S))<.62,'box','low')))
     T=dict(np.load(O+'peaks.npz')); j=(T['h']>.9)&(T['h']<=1.9)&(T['near']>1.6)&~T['paved']&~T['water']&(T['area']>.6)&(T['hits']>=3)&inside(T['x'],T['y']); S2=np.c_[T['x'][j],T['y'][j],T['h'][j],0*T['h'][j]]; S=np.r_[S,S2]; k=np.r_[k,np.where(S2[:,2]>1.35,'bush','yew')]; z=at(soil,S[:,:2])-.03
@@ -108,8 +120,22 @@ def joined(L,Z,F):
         f['n']=np.linalg.norm(f['b']-f['a'])
         if f['n']>13 or (tie==2 and f['n']>2) or (tie==1 and f['n']>5): keep.append(f)
     return keep
+def off_slabs(J,F):
+    """no fence stands on a drive, a walk or a street: it ends before them. Only a gate over a path, with fence on both sides, stays"""
+    import cv2; hard=(F['conc']|F['road'])&(F['hm']==0); deep=cv2.distanceTransform(hard.astype(np.uint8),cv2.DIST_L2,3)*.25; out=[]; cut=0.
+    for f in J:
+        n=f['n']; t=np.arange(0,n+.05,.1); d=(f['b']-f['a'])/n; on=at(deep,f['a']+d*t[:,None])>.38      # along the edge of a slab it may stand
+        e=np.flatnonzero(np.diff(np.r_[0,on.astype(int),0])).reshape(-1,2); free=[]; at_=0.
+        for a,b in e:
+            a,b=t[a]-.3,t[b-1]+.3
+            if b-a<2.1 and a>1.5 and n-b>1.5: continue
+            free.append((at_,max(a,at_))); cut+=b-a; at_=b
+        free.append((at_,n)) if at_<n else None
+        for a,b in free:
+            if b-a>(1.8 if len(free)>1 else 0): out.append(dict(f,a=f['a']+d*a,b=f['a']+d*b,n=b-a))
+    print('fences',round(sum(f['n'] for f in out)),'m, kept off slabs',round(cut),'m'); return out
 def fences(G,rng,F,soil,Z):
-    B={}; J=joined([f for f in pickle.load(open(O+'fences2.pkl','rb')) if f['s']>.58 and np.linalg.norm(f['b']-f['a'])>2.8],Z,F)
+    B={}; J=off_slabs(joined([f for f in pickle.load(open(O+'fences2.pkl','rb')) if f['s']>.58 and np.linalg.norm(f['b']-f['a'])>2.8],Z,F),F)
     # one yard has one kind of fence: what touches votes together
     g=[shapely.LineString([f['a'],f['b']]).buffer(.4) for f in J]; t=shapely.STRtree(g); own=list(range(len(J)))
     def root(i):
@@ -117,15 +143,17 @@ def fences(G,rng,F,soil,Z):
         return i
     for i in range(len(J)):
         for j in t.query(g[i],predicate='intersects'): own[root(j)]=root(i)
+    whole={}                                            # a stub that a drive left over keeps nobody out
+    for i,f in enumerate(J): whole[root(i)]=whole.get(root(i),0)+f['n']
     V={}
     for i,f in enumerate(J): V.setdefault(root(i),{}).setdefault('FencePrivacy' if f['h']>1.58 else 'FenceRails' if f['dens']<1.75 else 'FencePickets',[]).append(np.linalg.norm(f['b']-f['a']))
     for i,f in enumerate(J): w={k:sum(l) for k,l in V[root(i)].items()}; f['kind']=max(w,key=w.get)
     # new boards are the colour of honey, after some years they are grey: a yard has one or the other
     age={k:rng.random() for k in V}
     for i,f in enumerate(J): f['kind']='FenceGrey' if f['kind']=='FencePrivacy' and age[root(i)]<.55 else f['kind']
-    for f in J:
+    for i,f in enumerate(J):
         a,b=f['a'],f['b']; L=np.linalg.norm(b-a); m=(a+b)/2
-        if L<2: continue
+        if L<2 or whole[root(i)]<4.2: continue
         p=np.linspace(a,b,9)
         if (at(Z['near'],p)<1.2).mean()>.4: continue
         k=f['kind']; hh=dict(FencePrivacy=1.83,FenceGrey=1.83,FenceRails=1.34,FencePickets=1.42)[k]; n=max(int(round(L/2.44)),1); t=(np.arange(n)+.5)/n; c=a+(b-a)*t[:,None]; e0,e1=a+(b-a)*(np.arange(n)/n)[:,None],a+(b-a)*((np.arange(n)+1)/n)[:,None]; z0,z1=at(soil,e0),at(soil,e1); lean=np.degrees(np.arctan2(z1-z0,L/n)); ok=(at(F['dR'],c)>.3)&inside(*c.T)

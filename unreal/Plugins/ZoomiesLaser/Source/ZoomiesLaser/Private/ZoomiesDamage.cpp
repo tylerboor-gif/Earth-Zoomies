@@ -2,6 +2,7 @@
 
 #include "Async/Async.h"
 #include "Components/BoxComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -185,10 +186,45 @@ namespace
 			if (Block.dirty)
 			{
 				Block.dirty = false;
-				Out->Blocks.Add({int32(I), ZoomiesMesh::Prepare(Block.soup, true, Building->debrisSection()), Block.heap});
+				Out->Blocks.Add({int32(I), ZoomiesMesh::Prepare(Block.soup, true, Building->debrisSection()), Block.heap && !Block.spilt && !Block.soup.empty()});
 			}
 		}
 		return Out;
+	}
+}
+
+/** Vents and pipes stand on a roof as things of their own. Where it is gone, so are they. */
+static void TakeRoofThings(const UObject* City, const AZoomiesRuin& Ruin)
+{
+	const AActor* Town = Cast<AActor>(City);
+	if (!Town)
+	{
+		return;
+	}
+	const FBox Around = Ruin.GetComponentsBoundingBox(true).ExpandBy(FVector(50.0, 50.0, 2500.0));
+	TInlineComponentArray<UInstancedStaticMeshComponent*> Things(Town);
+	for (UInstancedStaticMeshComponent* Many : Things)
+	{
+		if (!Many->GetStaticMesh() || !Many->GetStaticMesh()->GetName().StartsWith(TEXT("Roof")))
+		{
+			continue;
+		}
+		for (int32 I = 0; I < Many->GetInstanceCount(); I++)
+		{
+			FTransform At;
+			if (!Many->GetInstanceTransform(I, At, true) || !Around.IsInsideXY(At.GetLocation()) || At.GetLocation().Z < Around.Min.Z)
+			{
+				continue;
+			}
+			FHitResult Roof;
+			const FVector Foot = At.GetLocation();
+			if (!Ruin.ActorLineTraceSingle(Roof, Foot + FVector(0.0, 0.0, 60.0), Foot - FVector(0.0, 0.0, 60.0), ECC_Visibility, FCollisionQueryParams()))
+			{
+				// Out of sight below the ground. Taking it away would give the others new numbers.
+				At.AddToTranslation(FVector(0.0, 0.0, -20000.0));
+				Many->UpdateInstanceTransform(I, At, true, true, true);
+			}
+		}
 	}
 }
 
@@ -604,6 +640,7 @@ void UZoomiesDamage::TickRuins()
 			UE_LOG(LogTemp, Display, TEXT("Laser: a hole came %.2f s and %d frames after its hit, %d parts and %d pieces%s."), Late, int32(GFrameCounter - Ruin.HitFrame), Cut.Blocks.Num(), Cut.Pieces.Num(), Cut.bCollapsed ? TEXT(", and all fell") : TEXT(""));
 		}
 		Ruin.HitAt = 0.0;
+		TakeRoofThings(Ruin.Breakable.Get(), *Actor);
 		zbreak::Dice& Dice = State->Dice;
 		FVector Middle = FVector::ZeroVector;
 		for (AZoomiesRubble* Slab : Ruin.Pieces)
@@ -647,11 +684,25 @@ void UZoomiesDamage::TickRuins()
 			Actor->Heat(FVector(Spot), float(Spot.W));
 			if (!Cut.bCollapsed && !Ruin.bReplay)
 			{
-				const FVector Edge = Actor->GetActorTransform().TransformPosition(FVector(Spot) - FVector(0.0, 0.0, Spot.W * 0.8));
-				const float Far = float(FMath::Clamp(FVector::Dist(Eye, Edge) / 9000.0, 1.0, 3.5));
-				if (Dice.in(0.f, 1.f) < 0.4f + 0.1f * Far)
+				const FVector Hole = Actor->GetActorTransform().TransformPosition(FVector(Spot));
+				const float Far = float(FMath::Clamp(FVector::Dist(Eye, Hole) / 9000.0, 1.0, 3.5));
+				const float Luck = Dice.in(0.f, 1.f);
+				if (Luck < 0.3f + 0.12f * Far)
 				{
-					Effects()->Burn(Edge, nullptr, Dice.in(0.6f, 1.1f) * Far, Dice.in(25.f, 50.f), Ruin.Key);
+					// It burns on the floor behind the hole, where the rubble lies, not in the air between its edges.
+					const FVector Inside = Hole - Ruin.LastNormal * (FMath::Abs(Ruin.LastNormal.Z) > 0.35 ? 40.0 : Spot.W * 0.9);
+					FHitResult Floor;
+					if (Actor->ActorLineTraceSingle(Floor, Inside, Inside - FVector(0.0, 0.0, 900.0), ECC_Visibility, FCollisionQueryParams()))
+					{
+						Effects()->Burn(Floor.ImpactPoint + FVector(0.0, 0.0, 25.0), nullptr, Dice.in(0.5f, 1.25f) * Far, Dice.in(25.f, 50.f), Ruin.Key);
+					}
+				}
+				else if (Luck < 0.75f)
+				{
+					// Small flames lick along the edge for a while.
+					const FVector Side = FVector::CrossProduct(Ruin.LastNormal, FMath::Abs(Ruin.LastNormal.Z) < 0.9 ? FVector::UpVector : FVector::ForwardVector).GetSafeNormal();
+					const FVector Edge = Side.RotateAngleAxis(Dice.in(0.f, 360.f), Ruin.LastNormal) * Spot.W * Dice.in(0.95f, 1.2f);
+					Effects()->Burn(Hole + Edge, nullptr, Dice.in(0.22f, 0.42f) * Far, Dice.in(9.f, 22.f), Ruin.Key);
 				}
 			}
 		}

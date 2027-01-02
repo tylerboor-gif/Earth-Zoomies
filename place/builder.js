@@ -1,9 +1,10 @@
 import './shims.js'
 import { degreeMetres } from '../src/live-ground/recipe.js'
+import { Held } from './held.js'
 
 // Shares the work out: tiles among a few workers that build and keep them, photographs and trees between two more,
 // and the laser scan to one. The game asks for the nearest tile first.
-const TILERS = 2, PAINTERS = 2, REACH = 330, BUDGET = 1.4e6
+const TILERS = 2, PAINTERS = 2, REACH = 330, CLOSE = 140, BUDGET = 2.4e6
 
 const URGENT = new Set(['tile', 'sheet', 'claims', 'here', 'skyline', 'models']), SOON = new Set(['near', 'middle'])
 // Work for a place that he has left is dropped. The newest tile asked for tells where he is, or will be.
@@ -110,7 +111,7 @@ const placed = ({ x, y }) => ({ x, y })
 
 async function trees({ x, y }) {
   const { land } = await ask('landscape', { x, y }), place = placeOf(x, y)
-  return painterOf((x + y) % PAINTERS).ask('trees', { x, y, ...land, sharp: place.sharp, closed: place.closed, grid: scan?.grid && touches(place, REACH * 1.42, .71) ? scan.grid : undefined })
+  return painterOf((x + y) % PAINTERS).ask('trees', { x, y, ...land, sharp: place.sharp, closed: place.closed, woods: place.woods, grid: scan?.grid && touches(place, REACH * 1.42, .71) ? scan.grid : undefined })
 }
 
 async function homesNear() {
@@ -119,8 +120,8 @@ async function homesNear() {
 }
 
 /** Measures the homes around a spot. Answers once for each tile that has better roofs now. */
-function measure({ id, lat, lon }) {
-  scan = { id: ++order, lat, lon, answer: id }
+function measure({ id, lat, lon, whole }) {
+  scan = { id: ++order, lat, lon, answer: id, whole }
   if (!scanner) {
     scanner = new Worker('lidar.js')
     scanner.addEventListener('message', async ({ data }) => {
@@ -133,33 +134,58 @@ function measure({ id, lat, lon }) {
         if (data.grid) for (const { x, y, planted } of tiles.values()) if (planted && touches(placeOf(x, y), REACH * 1.42, .71)) void trees({ x, y }).then(answer => self.postMessage({ op: 'trees', x, y, ...answer })).catch(() => {})
         const homes = await homesNear()
         if (!homes) return
-        for (const { id, tile } of homes) scan.homes.set(id, tile)
-        scanner.postMessage({ id: scan.id, homes })
-      } else if (data.surveys) void improve(data.surveys)
+        for (const { id, tile, ring } of homes) {
+          const metres = degreeMetres(scan.lat), xs = ring.map(([x]) => x), ys = ring.map(([, y]) => y), [west, east, south, north] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
+          scan.homes.set(id, { tile, lat: scan.lat + (south + north) / 2 / metres.north, lon: scan.lon + (west + east) / 2 / metres.east, size: Math.hypot(east - west, north - south) / 2 })
+        }
+        scanner.postMessage({ id: scan.id, homes, blocks: true })
+      } else if (data.surveys) void improve(data)
       else self.postMessage({ id: scan.answer, op: 'measure', found: 0, retry: Boolean(data.retry) })
     })
   }
   const known = [...tiles.values()].find(place => Math.abs(place.lat - lat) * 111195 < place.wide / 2 && touches(place, 0, .71))
-  scanner.postMessage({ id: scan.id, lat, lon, expected: known?.middle ?? 0, reach: REACH, budget: BUDGET, index: 'game://sources.json' })
+  scanner.postMessage({ id: scan.id, lat, lon, expected: known?.middle ?? 0, reach: REACH, budget: BUDGET, close: CLOSE, index: 'game://sources.json' })
 }
 
-async function improve(surveys) {
-  const { homes, answer } = scan, found = new Map()
-  for (const [id, survey] of Object.entries(surveys)) {
-    const key = homes.get(id)
+// What is new about the houses that he looks at from close by.
+const held = new Held()
+let shown = 0
+
+/** Puts tiles together again with what the scan says about their houses: a Map from tile to { id: survey }. */
+const show = found => Promise.all([...found].map(async ([key, surveys]) => {
+  const [x, y] = key.split('/').map(Number)
+  try {
+    const better = await ask('improve', { x, y, surveys })
+    if (!better.gone) self.postMessage({ op: 'better', x, y, ...better })
+  } catch (error) {
+    console.warn(`The measured roofs of ${key}: ${error.message}`)
+  }
+}))
+
+function look(job) {
+  const now = performance.now()
+  held.look(job, now)
+  // Each time a tile is put together again, so rather a few houses at once.
+  if (!held.waiting.size || now - shown < 3000) return
+  const free = held.release(now)
+  if (!free.size) return
+  shown = now
+  void show(free)
+}
+
+/** The simple roofs come first. The true forms of the houses follow in a few lots, those around him first. */
+async function improve({ surveys, more, done, shaped, time }) {
+  const { homes, answer, whole } = scan, found = new Map()
+  for (const [id, survey] of Object.entries(held.sift(surveys, id => homes.get(id), performance.now()))) {
+    const key = homes.get(id)?.tile
+    if (!key) continue
     if (!found.has(key)) found.set(key, {})
     found.get(key)[id] = survey
   }
-  await Promise.all([...found].map(async ([key, surveys]) => {
-    const [x, y] = key.split('/').map(Number)
-    try {
-      const better = await ask('improve', { x, y, surveys })
-      if (!better.gone) self.postMessage({ op: 'better', x, y, ...better })
-    } catch (error) {
-      console.warn(`The measured roofs of ${key}: ${error.message}`)
-    }
-  }))
-  self.postMessage({ id: answer, op: 'measure', found: Object.keys(surveys).length })
+  await show(found)
+  if (done && shaped) console.log(`Laser scan: the true forms of ${shaped} houses took ${(time / 1000).toFixed(1)} s.`)
+  // Who asks for the whole of it waits for the last lot.
+  if (whole ? done : !more) self.postMessage({ id: answer, op: 'measure', found: Object.keys(surveys).length })
 }
 
 // Without its own compiler the script engine is some five times slower. The log should say so.
@@ -185,9 +211,9 @@ const WORK = {
   photo: async job => {
     // The sharp photograph shows the ground without its trees and houses, and has to know where they are.
     const land = job.zoom > 17 ? (await ask('landscape', job).catch(() => undefined))?.land : undefined
-    const { drives, walks, bays, crowns, closed, ...picture } = await painterOf((job.x + job.y) % PAINTERS).ask('photo', { ...job, land: land && { rings: land.rings, ids: land.ids, streets: land.streets, wide: land.wide, stone: land.stone } })
+    const { drives, walks, bays, crowns, closed, woods, ...picture } = await painterOf((job.x + job.y) % PAINTERS).ask('photo', { ...job, land: land && { rings: land.rings, ids: land.ids, streets: land.streets, wide: land.wide, stone: land.stone } })
     // Garages move to where the real drives end, so that the drive of the house and the one in the photograph are one.
-    if (crowns?.length) Object.assign(placeOf(job.x, job.y), { sharp: crowns, closed })
+    if (crowns?.length) Object.assign(placeOf(job.x, job.y), { sharp: crowns, closed, woods })
     const more = drives && Object.keys(drives).length || walks?.length || bays?.length
     if (more || crowns?.length) void (more ? ask('improve', { ...placed(job), drives, walks, bays }) : Promise.resolve()).then(async better => {
       if (better?.gone) return
@@ -210,6 +236,7 @@ self.onmessage = async ({ data: { id, op, ...job } }) => {
     return [...tilers, ...painters.filter(Boolean)].forEach(tell)
   }
   // Where he is or will land, in tiles. No answer.
+  if (op === 'eye') return look(job)
   if (op === 'here') return tilers.forEach(helper => void helper.ask('here', job).catch(() => {}))
   const { x, y, zoom } = job
   try {

@@ -44,3 +44,7 @@ From space the material also shows clouds (`Art/T_CloudsFromSpace.jpg`: NASA GIB
 - `Tests/photos.sh`: makes real photos of places you name.
 - `Tests/water.sh`: asks about real places, with real tiles.
 - `Tests/cesium.sh`: Cesium's own library, real pictures, known mountains. With places named, it draws what Cesium would show there.
+
+## Rock
+
+`Content/Python/Rock.hlsl` lays rock on steep ground, where a photo from above is only streaks. `M_RealGround` uses it, and the homes' `M_Ground` takes the same file, so that no edge shows between the two. Dry country without green gets layered rock with level beds, the rest massive rock; the colour is the photo's. `T_RockBeds` and `T_RockMassive` are made from Poly Haven's `cliff_side` and `marble_cliff_05` (CC0): red and green say which way the surface leans, blue is the root of a quarter of its lightness, broad stains taken out.

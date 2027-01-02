@@ -3,6 +3,7 @@
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/GameInstance.h"
+#include "Engine/World.h"
 #include "EnhancedInputComponent.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"

@@ -26,6 +26,11 @@ zbreak::Shape ToShape(const FZoomiesBuilding& Building)
 		}
 		Section.thickness = Slot.Thickness * 0.01f;
 		Section.density = Slot.Density;
+		// The test area doesn't say what its walls are made of, but names its bricks.
+		if (Section.role == zbreak::Role::Wall && Slot.Density == FZoomiesSkinSlot().Density && Slot.Material.IsValid() && Slot.Material->GetName().Contains(TEXT("brick")))
+		{
+			Section.density = 1800.f;
+		}
 		// City fronts keep other numbers in their colours.
 		Section.painted = !Slot.Material.IsValid() || !Slot.Material->GetName().Contains(TEXT("Facade"));
 		Shape.sections.push_back(Section);

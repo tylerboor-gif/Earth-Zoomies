@@ -4,7 +4,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 11
+VERSION = 12
 MATERIALS = "/ZoomiesLaser/Materials"
 SOUNDS = "/ZoomiesLaser/Sounds"
 EFFECTS = "/ZoomiesLaser/Effects"
@@ -93,8 +93,8 @@ for (int I = 0; I < 4; I++)
 {
 	float Reach = distance(At, Spots[I].xyz) / max(Spots[I].w, 1.0f);
 	Hot = max(Hot, Heat[I] * saturate(1.0f - abs(Reach - 0.95f) * 2.2f));
-	// The beam leaves everything around the cut black.
-	Burnt = max(Burnt, Spots[I].w > 1.0f ? saturate((1.55f - Reach) * 1.8f + (Patch - 0.6f) * 1.2f) : 0.0f);
+	// The beam chars the edge of the cut, here more, there less. What is behind it keeps its colours, or a hole is a black patch.
+	Burnt = max(Burnt, Spots[I].w > 1.0f ? saturate(1.15f - abs(Reach - 1.05f) * 2.4f + (Patch - 0.5f) * 1.6f) * 0.9f : 0.0f);
 }
 Base = lerp(Base, 0.014f + 0.022f * Shape.z, Burnt * 0.92f);
 // Narrow veins of it, in the splinters and cracks, not a coat of paint.

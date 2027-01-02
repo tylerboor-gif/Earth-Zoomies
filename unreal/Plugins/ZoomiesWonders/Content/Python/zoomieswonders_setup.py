@@ -17,7 +17,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import wonder_places  # noqa: E402
 
-BUILD = 2                                                                       # raise it, and every wonder is made again
+BUILD = 4                                                                       # raise it, and every wonder is made again
 ROOT = "/ZoomiesWonders"
 ART = HERE.parents[1] / "Art"
 WONDERS = ("giza", "pharos", "olympia", "mausoleum", "babylon", "rhodes", "artemis")
@@ -106,7 +106,7 @@ struct Cloth
     float Cloud(float2 P) { return Noise(P) * 0.5f + Noise(P * 2.03f + 7.1f) * 0.27f + Noise(P * 4.1f + 3.7f) * 0.15f + Noise(P * 8.3f) * 0.08f; }
 } N;
 """
-# Corner: the colour painted on the shape. The importer keeps it linear (GLTFMeshFactory.cpp), so CornerGamma is 1.
+# Corner: the colour painted on the shape. ZoomiesWonderMaker keeps the file's numbers, so CornerGamma is 1.
 # Second: openness to the light, and the share of verdigris on bronze.
 SURFACE = NOISE + """
 float3 Painted = lerp(float3(1.0f, 1.0f, 1.0f), pow(max(Corner, 0.0001f), CornerGamma), HasCorner);
@@ -124,6 +124,14 @@ Metal = MetalBase * (1.0f - 0.92f * Green);
 Open = lerp(1.0f, saturate(Second.x), Shade);
 Normal = normalize(float3(Slope.xy * Steep, max(Slope.z, 0.05f)));
 return saturate(Colour);
+"""
+# Leaves as the scans and the game have them are all of one bright green. This one is deeper, and no two bushes are the same.
+LEAVES = NOISE + """
+float3 P = Where * 0.01f;
+float Patch = N.Cloud(P.xy * 0.23f + P.z * 0.31f), Twig = N.Cloud(P.xz * 1.7f + P.y * 1.3f);
+float Green = saturate((Colour.g - max(Colour.r * 0.9f, Colour.b)) * 9.0f);
+float3 Deep = Colour * lerp(float3(0.50f, 0.66f, 0.50f), float3(0.78f, 0.84f, 0.52f), Patch);
+return lerp(Colour * 0.86f, Deep, Green) * (0.62f + 0.72f * Twig);
 """
 WAVES = NOISE + """
 float2 At = UV * Size.xy;
@@ -276,13 +284,19 @@ def surface(name, plain, leaf=False, **settings):
     for key, value in dict(HasCorner=0, CornerGamma=1, Tile=2, Macro=0, Dust=0, Moss=0, RoughBase=1, MetalBase=0, Steep=1, Bronze=0, Shade=0).items():
         inputs[key] = g.number(key, float(value))
     drawn = g.custom(SURFACE, inputs, Rough=Out.CMOT_FLOAT1, Metal=Out.CMOT_FLOAT1, Open=Out.CMOT_FLOAT1, Normal=Out.CMOT_FLOAT3)
-    g.out(drawn, Property.MP_BASE_COLOR)
+    if leaf:
+        where = g.node(unreal.MaterialExpressionTruncateLWC)
+        edit.connect_material_expressions(g.node(unreal.MaterialExpressionWorldPosition), "", where, "")
+        painted = g.custom(LEAVES, {"Colour": drawn, "Where": where})
+    else:
+        painted = drawn
+    g.out(painted, Property.MP_BASE_COLOR)
     for output, into in (("Rough", Property.MP_ROUGHNESS), ("Metal", Property.MP_METALLIC), ("Open", Property.MP_AMBIENT_OCCLUSION), ("Normal", Property.MP_NORMAL)):
         g.out(drawn, into, output)
     if leaf:                                                                  # sun on the far side shines through
-        g.out(g.custom("return Colour * Tint.rgb;", {"Colour": drawn, "Tint": g.color("Through", .55, .60, .25)}), Property.MP_SUBSURFACE_COLOR)
+        g.out(g.custom("return Colour * Tint.rgb;", {"Colour": painted, "Tint": g.color("Through", .42, .55, .16)}), Property.MP_SUBSURFACE_COLOR)
     else:
-        g.out(g.custom("return Map * Glow.rgb;", {"Map": (glow, "RGB"), "Glow": g.color("Glow", 0, 0, 0)}), Property.MP_EMISSIVE_COLOR)
+        g.shine(g.custom("return Map * Glow.rgb;", {"Map": (glow, "RGB"), "Glow": g.color("Glow", 0, 0, 0)}))
     mode = settings.get("blend_mode")
     if mode == unreal.BlendMode.BLEND_MASKED:
         g.out(color, Property.MP_OPACITY_MASK, "A")
@@ -309,7 +323,7 @@ def make_masters():
     g = Graph("M_WonderFlame", two_sided=True, blend_mode=unreal.BlendMode.BLEND_ADDITIVE, shading_model=unreal.MaterialShadingModel.MSM_UNLIT)
     g.shine(g.custom(FLAME, {"UV": g.node(unreal.MaterialExpressionTextureCoordinate), "Time": g.node(unreal.MaterialExpressionTime), "Glow": g.number("Glow", 6.0)}))
     made["flame"] = g.done()
-    made["fire"] = bring_meshes(HERE.parent / "Plain" / "flame.gltf", f"{ROOT}/Materials/Flame").get("SM_Flame")
+    made["fire"] = make_shapes(HERE.parent / "Plain" / "flame.gltf", f"{ROOT}/Materials/Flame", [("SM_Flame", made["flame"], dict(solid=False, clear=True))])["SM_Flame"]
     if not made["fire"]:
         raise RuntimeError("the flame's shape did not import")
     make_gates(made["solid"], plain)
@@ -346,7 +360,7 @@ def make_gates(stone, plain):
         "Warm": g.color("Warm", .28, .92, .86), "Cool": g.color("Cool", 1, .78, .32), "Glow": g.number("Glow", .5)}))
     shaft = g.done()
 
-    made = [instance(stone, folder, "MI_PortalGold", {"MetalBase": 1, "RoughBase": .24}, {"Paint": (.96, .66, .22), "Glow": (.05, .03, .006)}),
+    made = [instance(stone, folder, "MI_PortalGold", {"MetalBase": .55, "RoughBase": .34}, {"Paint": (.96, .62, .18), "Glow": (.20, .115, .02)}),
             instance(portal, folder, "MI_PortalHome", {"Shown": 0, "Open": 1}, {"Warm": (.25, .62, 1), "Cool": (.80, .95, 1)})]
     for wonder, (warm, cool) in SHINE.items():
         view = picture(HERE.parent / "Plain" / f"T_Portal_{wonder.title()}.jpg", folder, "color")
@@ -405,48 +419,28 @@ def dress(wonder, book, masters):
 
 # --- Shapes ----------------------------------------------------------------------
 
-def bring_meshes(source, folder):
-    """All shapes of a glTF file as static meshes, by name, without its materials."""
-    pipeline = unreal.InterchangeGenericAssetsPipeline()
-    tell(pipeline, use_source_name_for_asset=False, asset_type_sub_folders=False, scene_name_sub_folder=False)
-    tell(pipeline.get_editor_property("mesh_pipeline"), import_static_meshes=True, import_skeletal_meshes=False, build_nanite=True, generate_lightmap_u_vs=False, collision=False)
-    tell(pipeline.get_editor_property("common_meshes_properties"), recompute_normals=False, recompute_tangents=True, use_mikk_t_space=True, use_full_precision_u_vs=True, vertex_color_import_option=unreal.InterchangeVertexColorImportOption.IVCIO_REPLACE)
-    looks = pipeline.get_editor_property("material_pipeline")
-    tell(looks, import_materials=False)
-    tell(looks.get_editor_property("texture_pipeline"), import_textures=False)
-    stack = unreal.InterchangePipelineStackOverride()
-    if hasattr(stack, "add_pipeline"):
-        stack.add_pipeline(pipeline)
-    else:
-        stack.set_editor_property("override_pipelines", [pipeline])
-    bring(source, folder, "", stack)
-
-    found = {}
-    for path in library.list_assets(folder, recursive=True):
-        asset = unreal.load_asset(path)
-        if isinstance(asset, unreal.StaticMesh):
-            found[asset.get_name()] = asset
-    return found
+def make_shapes(source, folder, shapes):
+    """Makes these shapes of a glTF file, each (name, material, what it is for), all at once on every core. Returns them by name."""
+    wanted = []
+    for name, look, what in shapes:
+        one = unreal.ZoomiesWonderShape()
+        for key, value in dict(name=name, look=look, **what).items():
+            one.set_editor_property(key, value)
+        wanted.append(one)
+    trouble = unreal.ZoomiesWonderMaker.make_shapes(str(source), folder, wanted)
+    if trouble:
+        raise RuntimeError(trouble)
+    return {name: unreal.load_asset(f"{folder}/{name}") for name, _, _ in shapes}
 
 
 def bring_shapes(wonder, book, materials):
-    found = bring_meshes(ART / wonder / f"{wonder}-shapes.gltf", f"{ROOT}/{wonder.title()}/Shapes")
-    missing = [p["name"] for p in book["parts"] if p["name"] not in found]
-    if missing:
-        raise RuntimeError(f"{wonder}: {len(missing)} of {len(book['parts'])} shapes did not import, such as {missing[:3]}")
+    shapes = []
     for part in book["parts"]:
-        mesh, look = found[part["name"]], book["materials"][part["material"]]
-        mesh.set_material(0, materials[part["material"], part["tinted"]])
-        # Any change here builds the shape again, so only where the importer's choice doesn't fit.
-        clear = look["mode"] == "BLEND"                                         # Nanite can't draw what one sees through
-        if clear or look["leaf"]:
-            nanite = mesh.get_editor_property("nanite_settings")
-            tell(nanite, **({"enabled": False} if clear else {"shape_preservation": unreal.NaniteShapePreservation.PRESERVE_AREA}))
-            mesh.set_editor_property("nanite_settings", nanite)
-        if not look["leaf"] and not unreal.ZoomiesWonderBook.make_solid(mesh):
-            raise RuntimeError(f"{part['name']} could not be made solid")
-        library.save_loaded_asset(mesh)
-    return found
+        look = book["materials"][part["material"]]
+        largest = max((abs(size) for row in part["places"] for size in wonder_places.place(row)[2]), default=1.0)
+        what = dict(largest=largest, solid=not look["leaf"], leaf=bool(look["leaf"]), clear=look["mode"] == "BLEND", thin=look["sides"] == 2)
+        shapes.append((part["name"], materials[part["material"], part["tinted"]], what))
+    return make_shapes(ART / wonder / f"{wonder}-shapes.gltf", f"{ROOT}/{wonder.title()}/Shapes", shapes)
 
 
 # --- The book --------------------------------------------------------------------

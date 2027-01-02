@@ -283,6 +283,13 @@ function stops(edge, from, to, step = PIECE) {
   })
 }
 
+// As in place/yards.js: beside a building of so many square metres a wide paved block is a car park. Beside a shop or an office it is, too.
+const LARGE = 900
+function boxOf(ring) {
+  const xs = ring.map(([x]) => x), ys = ring.map(([, y]) => y)
+  return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys), area: Math.abs(ring.reduce((sum, [x, y], i) => { const [p, q] = ring[(i + 1) % ring.length]; return sum + x * q - p * y }, 0)) / 2 }
+}
+
 /**
  * The street surfaces of one tile. Returns the plan that furnish() needs.
  * place: { groundAt, toMetres, extent, wide, style, buildings, crowded }
@@ -291,8 +298,10 @@ export function layStreets(mesh, layer, place) {
   const { groundAt, toMetres, extent, wide, buildings, crowded, style, carried, overWater, rounded } = place
   const web = network(layer, extent, toMetres, carried, style.widths)
   const plot = new Plot(wide)
-  const settled = new Map()
+  const settled = new Map(), lots = []
   for (const { metres, kind, bottom, centre, garden } of buildings) {
+    const box = boxOf(metres[0])
+    if (box.area > LARGE || box.area > 250 && CITY_KINDS.has(kind)) lots.push(box)
     if (!(bottom > 3)) plot.fill(metres, BUILDING)
     const weight = garden ? -1 : CITY_KINDS.has(kind) ? 1 : HOME_KINDS.has(kind) ? -1 : 0
     if (!weight) continue
@@ -314,6 +323,9 @@ export function layStreets(mesh, layer, place) {
   const middles = new Map()
   for (const edge of edges) {
     edge.at = walk(edge)
+    // For Unreal's paving: the lanes of a car park are one pour with its bays, those among homes are streets.
+    const [mx, my] = edge.at(edge.length / 2).p
+    edge.lot = rounded && edge.cls === 'service' && lots.some(({ x0, y0, x1, y1 }) => mx > x0 - 45 && my > y0 - 45 && mx < x1 + 45 && my < y1 + 45)
     const around = crowded ? builtUp(edge.at(edge.length / 2).p) : 0
     edge.city = around > 0
     edge.dense = around > 7
@@ -414,7 +426,7 @@ export function layStreets(mesh, layer, place) {
     mesh.seed = chance(...edge.points[0])
     mesh.sink = lanes
     mesh.family = style.code + (style.left ? 8 : 0) + (edge.city ? 16 : 0) + (edge.cls === 'service' ? 32 : 0) + (edge.cls === 'motorway' || edge.cls === 'trunk' ? 64 : 0)
-    const flags = (crossing[0] ? 1 : 0) + (crossing[1] ? 2 : 0) + (halt[0] ? 4 : 0) + (halt[1] ? 8 : 0) + (edge.oneway ? 16 : 0) + (edge.parking[0] ? 32 : 0) + (edge.parking[1] ? 64 : 0)
+    const flags = (crossing[0] ? 1 : 0) + (crossing[1] ? 2 : 0) + (halt[0] ? 4 : 0) + (halt[1] ? 8 : 0) + (edge.oneway ? 16 : 0) + (edge.parking[0] ? 32 : 0) + (edge.parking[1] || edge.lot ? 64 : 0)
     const lift = level(edge)
     const from = groundAt(...edge.points[0]), to = groundAt(...edge.points.at(-1))
     const height = (x, y, s) => edge.raised
@@ -477,7 +489,7 @@ export function layStreets(mesh, layer, place) {
     mesh.family = style.code + (edge.city ? 16 : 0)
     const height = (x, y) => edge.height(x, y, edge.from === node ? 0 : edge.length)
     // Whether only the lanes of a car park meet here, for Unreal's paving.
-    const lot = Number(node.main.every(arm => arm.edge.cls === 'service'))
+    const lot = Number(node.main.every(arm => arm.edge.lot))
     const middle = mesh.vertex([...node.p, height(...node.p)], 0, 0, lot, 0, tone, up, JUNCTION)
     const around = ring.map(p => mesh.vertex([...p, height(...p)], 0, 0, lot, 0, tone, up, JUNCTION))
     around.forEach((index, i) => {
@@ -730,7 +742,7 @@ export function furnish(mesh, plan, poi, { groundAt, toMetres, extent, style }) 
   }
   const share = Math.min(.8, LIMITS.cars * 6.2 / Math.max(1, kerbside)), gap = Math.max(34, lit / LIMITS.lamps)
   mesh.upClose(() => {
-    if (mesh.yards) furnishHomes(mesh, mesh.yards, order, { groundAt, plot, own, clear, chance, stand, block, style, bits: { TAKEN, BUILDING, ROAD }, liftOf: (x, y) => groundAt(x, y) + ROAD_LIFT })
+    if (mesh.yards) furnishHomes(mesh, mesh.yards, order, { groundAt, plot, own, clear, chance, stand, block, style, bits: { TAKEN, BUILDING, ROAD, CROSSING }, liftOf: (x, y) => groundAt(x, y) + ROAD_LIFT })
     for (const edge of order) {
       const { half, length } = edge
       const place = (s, off) => {

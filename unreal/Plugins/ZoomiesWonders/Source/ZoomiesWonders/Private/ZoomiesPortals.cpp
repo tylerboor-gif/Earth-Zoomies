@@ -128,6 +128,11 @@ void UZoomiesPortals::Tick(float Seconds)
 		LookAround(At);
 	}
 	const bool bWhole = Wonder && Wonder->IsWhole();
+	if (bWhole && Began > 0)
+	{
+		UE_LOG(LogZoomies, Log, TEXT("%s stands after %.1f s"), AllWonders()[Prepared].Id, FPlatformTime::Seconds() - Began);
+		Began = 0;
+	}
 	if (Gates) Gates->SetOpen(bWhole && Prepared == Near ? 1 : 0);
 
 	if (bHasLast && FVector::DistSquared(Last, At) < FMath::Square(LongStep) && Now > QuietUntil)
@@ -211,6 +216,7 @@ void UZoomiesPortals::Prepare(int32 Index)
 	if (Prepared == Index) return;
 	Forget();
 	Prepared = Index;
+	Began = FPlatformTime::Seconds();
 	const FString Path = BookOf(AllWonders()[Index]);
 	Loading = UAssetManager::GetStreamableManager().RequestAsyncLoad(
 		FSoftObjectPath(FString::Printf(TEXT("%s.%s"), *Path, *FPackageName::GetShortName(Path))),
@@ -282,8 +288,8 @@ void UZoomiesPortals::Enter(bool bLow, int32 Way, const FVector& At)
 	const FTransform New(FRotationMatrix::MakeFromZX(FVector::UpVector, Passage.Heading).ToQuat(), Passage.To);
 	Passage.OldToNew = Old.Inverse() * New;
 
-	Words = FText::FromString(Facts.Title);
-	WordsUntil = GetWorld()->GetTimeSeconds() + 6;
+	Words = FText::Format(LOCTEXT("Inside", "{0}. The blue gate behind you leads back"), FText::FromString(Facts.Title));
+	WordsUntil = GetWorld()->GetTimeSeconds() + 9;
 	QuietUntil = GetWorld()->GetTimeSeconds() + 0.5;
 	UE_LOG(LogZoomies, Log, TEXT("Into %s"), Facts.Id);
 	OnPassed.Broadcast(Passage);
@@ -343,6 +349,7 @@ TArray<FZoomiesVisit> UZoomiesPortals::GetVisits() const
 	return Visits;
 }
 
+bool UZoomiesPortals::IsOpen() const { return !IsInside() && Near != INDEX_NONE && Near == Prepared && Wonder && Wonder->IsWhole(); }
 FName UZoomiesPortals::GetInside() const { return IsInside() ? FName(AllWonders()[Inside].Id) : FName(); }
 FTransform UZoomiesPortals::GetStage() const { return FTransform(Stage); }
 

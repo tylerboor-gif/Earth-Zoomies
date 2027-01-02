@@ -1,4 +1,4 @@
-# Chimneys: small flat things in the laser scan that stand higher than the roof. Beside a wall they come up from the ground. -> chimneys.pkl {house: [dict]} in the house's own frame
+# Chimneys: small flat things in the laser scan that stand higher than the roof. Beside a wall they come up from the ground. -> chimneys.pkl {house: [dict]} in the house's own frame; to which wall one belongs: hints.py, tie()
 from facade import *; from build_house import *; from scipy.spatial import cKDTree; import collections, time
 def roof(h,q): # height of the roof over each point; nan beside the house
     z=np.full(len(q),-1e9)
@@ -7,7 +7,7 @@ def roof(h,q): # height of the roof over each point; nan beside the house
     return z
 def of(h,P):
     """P: points of the scan around the house"""
-    q=np.c_[(P[:,:2]-h.c)@h.M,P[:,2]]; U=shapely.union_all([box(*b.w) for b in h.blocks]); ps=walls(h.blocks,h.base); out=[]
+    q=np.c_[(P[:,:2]-h.c)@h.M,P[:,2]]; U=shapely.union_all([box(*b.w) for b in h.blocks]); out=[]
     near=shapely.points(q[:,:2]); d=shapely.distance(U,near); k=(d<1.4)&(q[:,2]>h.base+2.6); q,near=q[k],near[k]
     if len(q)<8: return out
     # beside the house count from the nearest spot on the roof
@@ -35,13 +35,7 @@ def of(h,P):
     keep=[]
     for c in sorted(out,key=lambda c:-c['n']):
         if all(np.hypot(*(c['m']-k['m']))>1.8 for k in keep): keep.append(c)
-    for c in keep:                      # beside a wall, or through the roof
-        c['i']=None; near=[]
-        for i,w in enumerate(ps):
-            fr=Frame(w); x=c['m'][fr.o]*fr.f; off=(c['m'][fr.ax]-fr.line)*fr.sg; g=fr.poly(w['poly']); x0,z0,x1,z1=g.bounds
-            if x0+.3<x<x1-.3 and z0<h.base+1. and -.75<off<1.1: near.append((abs(off-.3),i,float(np.clip(x,x0+.75,x1-.75) if x1-x0>1.6 else x)))
-        if near: _,c['i'],c['x']=min(near)
-        c['w']=float(np.clip(max(c['s'])+.35,1.1,1.75))
+    for c in keep: c['w']=float(np.clip(max(c['s'])+.35,1.1,1.75))
     return keep
 if __name__=='__main__':
     t0=time.time(); R=pickle.load(open(O+'blocks2.pkl','rb')); L=np.load(O+'lidar.npy'); L=L[np.isin(L[:,3],[1,6,20])][:,:3].astype(float); T=cKDTree(L[:,:2]); res={}
@@ -49,5 +43,5 @@ if __name__=='__main__':
         if not isinstance(r,dict): continue
         h=Home(r); w=np.array([b.w for b in h.blocks]); rad=np.hypot(*np.maximum(abs(w[:,:2].min(0)),abs(w[:,2:].max(0))))+1.5
         res[i]=of(h,L[T.query_ball_point(h.c,rad)])
-    pickle.dump({i:c for i,c in res.items() if c},open(O+'chimneys.pkl','wb')); A=[(i,c) for i,l in res.items() for c in l]; print(len(res),'houses',len(A),'chimneys on',len({i for i,_ in A}),'beside a wall',sum(c['i'] is not None for _,c in A),round(time.time()-t0))
+    pickle.dump({i:c for i,c in res.items() if c},open(O+'chimneys.pkl','wb')); A=[(i,c) for i,l in res.items() for c in l]; print(len(res),'houses',len(A),'chimneys on',len({i for i,_ in A}),round(time.time()-t0))
     for k in ('e','n','flat','share','tree','high','inside'): print(k,np.percentile([c[k] for _,c in A],[5,25,50,75,95]).round(2))
