@@ -1,6 +1,6 @@
 import './shims.js'
 import { degreeMetres } from '../src/live-ground/recipe.js'
-import { Held } from './held.js'
+import { Held, middlesOf } from './held.js'
 
 // Shares the work out: tiles among a few workers that build and keep them, photographs and trees between two more,
 // and the laser scan to one. The game asks for the nearest tile first.
@@ -148,14 +148,14 @@ function measure({ id, lat, lon, whole }) {
 }
 
 // What is new about the houses that he looks at from close by.
-const held = new Held()
+const held = new Held(), gates = new Held()
 let shown = 0
 
-/** Puts tiles together again with what the scan says about their houses: a Map from tile to { id: survey }. */
-const show = found => Promise.all([...found].map(async ([key, surveys]) => {
+/** Puts tiles together again with what the scan says about their houses, or a photograph about their drives: a Map from tile to { id: what is new }. */
+const show = (found, what = 'surveys') => Promise.all([...found].map(async ([key, news]) => {
   const [x, y] = key.split('/').map(Number)
   try {
-    const better = await ask('improve', { x, y, surveys })
+    const better = await ask('improve', { x, y, [what]: news })
     if (!better.gone) self.postMessage({ op: 'better', x, y, ...better })
   } catch (error) {
     console.warn(`The measured roofs of ${key}: ${error.message}`)
@@ -165,12 +165,14 @@ const show = found => Promise.all([...found].map(async ([key, surveys]) => {
 function look(job) {
   const now = performance.now()
   held.look(job, now)
+  gates.look(job, now)
   // Each time a tile is put together again, so rather a few houses at once.
-  if (!held.waiting.size || now - shown < 3000) return
-  const free = held.release(now)
-  if (!free.size) return
+  if (!held.waiting.size && !gates.waiting.size || now - shown < 3000) return
+  const free = held.release(now), moved = gates.release(now)
+  if (!free.size && !moved.size) return
   shown = now
   void show(free)
+  void show(moved, 'drives')
 }
 
 /** The simple roofs come first. The true forms of the houses follow in a few lots, those around him first. */
@@ -211,9 +213,11 @@ const WORK = {
   photo: async job => {
     // The sharp photograph shows the ground without its trees and houses, and has to know where they are.
     const land = job.zoom > 17 ? (await ask('landscape', job).catch(() => undefined))?.land : undefined
-    const { drives, walks, bays, parked, crowns, closed, woods, ...picture } = await painterOf((job.x + job.y) % PAINTERS).ask('photo', { ...job, land: land && { rings: land.rings, ids: land.ids, streets: land.streets, wide: land.wide, stone: land.stone, circles: land.circles } })
+    const { drives: seen, walks, bays, parked, crowns, closed, woods, ...picture } = await painterOf((job.x + job.y) % PAINTERS).ask('photo', { ...job, land: land && { rings: land.rings, ids: land.ids, streets: land.streets, wide: land.wide, stone: land.stone, circles: land.circles } })
     // Garages move to where the real drives end, so that the drive of the house and the one in the photograph are one.
     if (crowns?.length) Object.assign(placeOf(job.x, job.y), { sharp: crowns, closed, woods })
+    // A door that turns into a garage while he looks at it would look like a fault, so that waits as the true forms do.
+    const place = placeOf(job.x, job.y), spots = seen && place.wide && middlesOf(land, place), drives = spots ? gates.sift(seen, id => spots.get(id), performance.now()) : seen
     const more = drives && Object.keys(drives).length || walks?.length || bays?.length || parked
     if (more || crowns?.length) void (more ? ask('improve', { ...placed(job), drives, walks, bays, parked }) : Promise.resolve()).then(async better => {
       if (better?.gone) return

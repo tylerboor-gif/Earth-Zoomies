@@ -11,7 +11,11 @@ function photo(things) {
   }
   paint(0, 0, 200, 200, GRASS)
   paint(0, 95.5, 200, 9, STREET)
-  for (const thing of things) paint(...thing)
+  // What is as large as a car gets its glass: a strip before the roof and one behind it.
+  for (const [x, y, wide, high, colour] of things) {
+    paint(x, y, wide, high, colour)
+    if (wide < 5 && high < 2) for (const at of [1.2, 3.4]) paint(x + at, y, .6, high, colour[0] > 100 ? [40, 44, 52] : [110, 118, 128])
+  }
   return { size: SIZE, rgb }
 }
 const street = [{ points: [[20, 200], [380, 200]], half: 3.65 }], find = things => { const list = carsInWinter(photo(things), street, METRE); return Array.from({ length: list.length / 4 }, (_, i) => [...list.subarray(i * 4, i * 4 + 4)]).sort((a, b) => a[0] - b[0]) }

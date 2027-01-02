@@ -9,6 +9,12 @@ const FROM = 2, CURB = 6
 const SURE = .2, EDGE = .1, GRASS = .07
 // The shadow of a tree lies across the whole street, and a car is not followed by more of the same.
 const ACROSS = .8, ENDS = .4, VERGE = .15
+// Most of what differs from a street is no car: the mouth of a drive, a verge, the shadow of a tree. What tells a car from them was learned from 155 spots that one had looked at:
+// it has glass and a roof and so many lights, a colour or is white, and ends at both ends and before the curb. So much does each of these say, and the sum has to be above
+// nothing. Of 58 spots found that way in six towns 41 are cars, and of 120 that only differ from their street 16 were.
+const WEIGHTS = { glass: 3.1, rough: 6.1, ends: 5.3, curb: 2, lane: -2.3, darkest: -2.6, palest: 2.2, colour: 6.1, plain: 1.4, score: 5.6 }, LEAST_LIKE = 9.5
+// Under trees nobody can tell: how much the middle of the street may differ from itself beside a car.
+const CLEAR = .1
 
 const middle = list => list.sort((a, b) => a - b)[list.length >> 1]
 
@@ -48,7 +54,31 @@ function unroll({ size, rgb }, points, metre, reach) {
       else off[k] = Math.min(1, (Math.abs(strip[at] - red) + Math.abs(strip[at + 1] - green) + Math.abs(strip[at + 2] - blue)) / light)
     }
   }
-  return { spots, rows, wide, off, lawn }
+  return { spots, rows, wide, off, lawn, strip }
+}
+
+/** How much the patch that begins in this row looks like a car from above: above 0 it is one. way: to the curb. */
+function carLike({ strip, wide, rows }, from, column, way, window, plain, score) {
+  const sum = () => ({ tone: [0, 0, 0], count: 0 }), own = sum(), street = sum(), curb = sum(), lane = sum(), ends = [sum(), sum()], lights = [], along = []
+  const add = (to, j, i) => { const k = (Math.max(0, Math.min(rows - 1, j)) * wide + i) * 3; for (let c = 0; c < 3; c++) to.tone[c] += strip[k + c]; to.count++; return (strip[k] + strip[k + 1] + strip[k + 2]) / 3 }
+  for (let j = from + 1; j < from + window - 1; j++) {
+    const row = [-1, 0, 1].map(i => add(own, j, column + i))
+    lights.push(...row)
+    along.push((row[0] + row[1] + row[2]) / 3)
+    for (let i = -2; i <= 2; i++) add(street, j, (wide >> 1) + i)
+    for (const d of [3, 4, 5]) { add(curb, j, column + way * d); add(lane, j, column - way * d) }
+  }
+  for (const d of [2, 3, 4]) for (let i = -1; i <= 1; i++) { add(ends[0], from - d, column + i); add(ends[1], from + window - 1 + d, column + i) }
+  // The photograph ends here.
+  if (Math.min(...lights, curb.tone[0], lane.tone[0]) < 0) return -1
+  const mean = ({ tone, count }) => tone.map(value => value / count), me = mean(own), light = (me[0] + me[1] + me[2]) / 3, usual = mean(street).reduce((all, value) => all + value / 3, 1)
+  const differs = other => mean(other).reduce((all, value, c) => all + Math.abs(value - me[c]), 0) / (light * 3 + 60)
+  const signs = {
+    glass: Math.min(.8, (Math.max(...along) - Math.min(...along)) / (light + 20)), rough: Math.min(.5, Math.sqrt(lights.reduce((all, value) => all + (value - light) ** 2, 0) / lights.length) / (light + 20)),
+    ends: Math.min(.6, ...ends.map(differs)), curb: Math.min(.5, differs(curb)), lane: Math.min(.6, differs(lane)),
+    darkest: Math.min(.7, Math.min(...lights) / usual), palest: Math.min(1.5, Math.max(...lights) / usual), colour: Math.abs(me[2] - me[0]) / (light + 10), plain, score: Math.min(.5, score),
+  }
+  return Object.entries(WEIGHTS).reduce((all, [name, weight]) => all + weight * signs[name], -LEAST_LIKE)
 }
 
 /**
@@ -56,12 +86,14 @@ function unroll({ size, rgb }, points, metre, reach) {
  * Returns the cars, four numbers each: where the middle of the street is beside one, in pixels, and which way the car is from there.
  */
 export function carsInWinter(photo, lines, metre) {
-  const cars = [], reach = Math.ceil((CURB + 1) / STEP), window = Math.round(LONG / STEP), apart = Math.round(ROOM / STEP)
+  const cars = [], reach = Math.ceil((CURB + 4) / STEP), window = Math.round(LONG / STEP), apart = Math.round(ROOM / STEP)
   for (const { points, half } of lines) {
     const seen = unroll(photo, points, metre, reach)
     if (!seen) continue
     const { spots, rows, wide, off, lawn } = seen, shade = new Float32Array(rows)
     for (let j = 0; j < rows; j++) for (let i = reach - 2; i <= reach + 2; i++) shade[j] += off[j * wide + i] / 5
+    const calm = new Float32Array(rows + 1)
+    for (let j = 0; j < rows; j++) calm[j + 1] = calm[j] + shade[j]
     for (const way of [-1, 1]) {
       // The curb lies where even the emptiest quarter of this side differs from the street: beyond it are grass and sidewalks.
       let edge = Math.round(FROM / STEP)
@@ -83,9 +115,11 @@ export function carsInWinter(photo, lines, metre) {
         }
         if (grown > rows * VERGE) break
         for (let j = 0; j + window <= rows; j++) { const score = (sums[j + window] - sums[j]) / window; if (score > SURE) found.push([j, score]) }
+        let plain = 0
+        for (let j = 0, k = column; j < rows; j++, k += wide) if (!lawn[k] && off[k] - shade[j] <= EDGE) plain++
         const least = from => Math.min(lane[from] ?? 1, lane[from + 1] ?? 1, lane[from + 2] ?? 1)
         for (const [j, score] of found.sort((a, b) => b[1] - a[1])) {
-          if (taken.some(other => Math.abs(other - j) < apart) || Math.min(least(j - 4), least(j + window + 1)) > score * ENDS) continue
+          if (taken.some(other => Math.abs(other - j) < apart) || Math.min(least(j - 4), least(j + window + 1)) > score * ENDS || calm[j + window] - calm[j] > CLEAR * window || carLike(seen, j, column, way, window, plain / rows, score) < 0) continue
           taken.push(j)
           total += score
         }

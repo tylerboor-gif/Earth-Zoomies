@@ -48,6 +48,19 @@ test('bays line the lanes of a car park and leave the grass alone', () => {
   assert.ok(cars.length === 7 || cars.length === 0)
   assert.ok(lines.position.length / 12 >= 100)
 })
+
+test('beside a lane that is no aisle cars stand only near a large building', () => {
+  const pixels = photo(), lane = streetTile({ class: 'service' }, [[1248, 2048], [2848, 2048]])
+  // Cars in every other place along the whole lane, as furrows look.
+  for (let x = 312; x < 712; x++) for (const y of [512 - 6.15 * metre, 512 + 6.15 * metre]) if (Math.floor((x - 314.9) / metre / 2.7) % 2) for (let k = -4; k < 5; k++) pixels.set([40, 38, 36, 255], (Math.round(y + k) * size + x) * 4)
+  const bays = rings => findBays({ size, pixels }, undefined, { rings: new Float32Array(rings), streets: lane, wide })
+  assert.equal(bays([]).length, 0)
+  // A house is not enough, a shop is, and only for what lies near it.
+  assert.equal(bays([4, .33, .4, .35, .4, .35, .42, .33, .42]).length, 0)
+  const some = bays([4, .3, .37, .36, .37, .36, .43, .3, .43])
+  assert.ok(some.length > 0 && some.every((value, i) => i % 6 || value < .6), `${some.length / 6} bays`)
+})
+
 test('no bays where a house stands', () => {
   const rings = new Float32Array([4, .3, .45, .7, .45, .7, .55, .3, .55])
   assert.equal(findBays({ size, pixels: photo() }, undefined, { rings, streets, wide }).length, 0)

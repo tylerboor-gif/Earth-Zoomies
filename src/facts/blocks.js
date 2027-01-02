@@ -6,7 +6,9 @@ import { mainAngle } from '../city/roofs.js'
 const TOL = .09 // metres from a slope that still belong to it
 const CAP = 3.4, GROUND_COST = 1.7, BLOCK_COST = 9, PLANE_COST = 4
 const MEND = .35 // the share of a slope's points that may speak against its counterpart
-const MOST_PLANES = 22, MOST_BLOCKS = 12, TRIES = 220
+// Several homes under one roof have as many gables as they have apart: how much more such a roof may be made of, up to twice as much.
+const MOST_PLANES = 22, MOST_BLOCKS = 12, TRIES = 220, ONE_HOME = 360
+const timesOf = area => Math.max(1, Math.min(2, area / ONE_HOME))
 
 /** Small squares that say which points are near. */
 class Near {
@@ -72,10 +74,10 @@ function quantiles(values, a, b) {
 }
 
 /** Slopes z = a u + b v + c that many points lie on. Those that fall along the walls come first, as most do. */
-function slopesIn({ u, v, z, count }, least, next) {
+function slopesIn({ u, v, z, count }, least, next, limit = MOST_PLANES) {
   const taken = new Uint8Array(count), held = new Uint8Array(count), found = []
   let left = Array.from({ length: count }, (_, i) => i)
-  while (left.length >= least && found.length < MOST_PLANES) {
+  while (left.length >= least && found.length < limit) {
     const near = new Near(u, v, count, 1.5)
     let most = 0, best
     for (let n = 0; n < TRIES; n++) {
@@ -416,11 +418,11 @@ function mended(like, blocks, density, inHouse) {
   return blocks
 }
 
-function assemble(points, bare, slopes, density, inHouse) {
+function assemble(points, bare, slopes, density, inHouse, limit = MOST_BLOCKS) {
   const like = new Likeness(points, bare, density), ideas = suggested(slopes, points)
   let blocks = [], state = like.none(), now = like.cost(state)
   const settle = () => { state = like.stand(blocks); now = like.cost(state) }
-  for (let round = 0; round < MOST_BLOCKS; round++) {
+  for (let round = 0; round < limit; round++) {
     const gains = ideas.map(idea => [now - like.cost(state, idea) - priceOf(idea), idea]).sort((a, b) => b[0] - a[0]).slice(0, 4)
     let best, most = 0
     for (const [gain, idea] of gains) {
@@ -571,14 +573,14 @@ function measured(ring, near, angle, reach, others) {
   const points = { u: Float64Array.from(flat, i => u[i]), v: Float64Array.from(flat, i => v[i]), z: Float64Array.from(flat, i => z[i]), count: flat.length }
   let area = 0
   ring.forEach(([x, y], i) => { const [p, q] = ring[(i + 1) % ring.length]; area += x * q - p * y })
-  const size = Math.max(1, Math.abs(area / 2)), density = Math.max(points.count / size, 1)
+  const size = Math.max(1, Math.abs(area / 2)), density = Math.max(points.count / size, 1), times = timesOf(size)
   // The same house gives the same answer every time.
   let seed = 7
   const next = many => (seed = seed * 16807 % 2147483647) % many
-  const slopes = slopesIn(points, Math.max(5, Math.round(.0018 * points.count)), next)
+  const slopes = slopesIn(points, Math.max(5, Math.round(.0018 * points.count)), next, MOST_PLANES * times)
   if (!slopes.length) return undefined
   evenPitches(slopes, points)
-  const whole = joined(slopes, points), square = whole.filter(slope => slope.square), made = assemble(points, Float64Array.from(bare.sort((a, b) => a[0] - b[0]).flat()), square.length ? square : whole, density, (a, b) => within(ring, mx + a * c - b * s, my + a * s + b * c, .8))
+  const whole = joined(slopes, points), square = whole.filter(slope => slope.square), made = assemble(points, Float64Array.from(bare.sort((a, b) => a[0] - b[0]).flat()), square.length ? square : whole, density, (a, b) => within(ring, mx + a * c - b * s, my + a * s + b * c, .8), MOST_BLOCKS * times)
   return made && { ...made, angle, points, seen: points.count / size }
 }
 
