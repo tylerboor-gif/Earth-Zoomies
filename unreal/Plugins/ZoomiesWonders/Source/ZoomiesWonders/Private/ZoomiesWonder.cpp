@@ -175,12 +175,12 @@ void AZoomiesWonder::AddAir()
 	// The books count light in units of their own. This makes lux, candelas and brightnesses of them.
 	const float Real = Lux / FMath::Max(Book->Lux, 0.01f);
 	const float Height = FMath::Max(0.05f, static_cast<float>(-Book->Sun.Vector().Z)); // of the sun: 1 overhead
-	const FLinearColor Golden(1, 0.90f, 0.76f);
+	const FLinearColor Golden(1, 0.93f, 0.84f); // lower than on Earth, so the air colours it more
 	UDirectionalLightComponent* Sun = NewObject<UDirectionalLightComponent>(this);
 	Sun->SetRelativeRotation(Book->Sun);
 	Sun->SetIntensity(Lux);
 	// The air already reddens a low sun.
-	Sun->SetLightColor(bNight ? Book->SunTint : FMath::Lerp(Golden, Book->SunTint, 0.35f));
+	Sun->SetLightColor(bNight ? Book->SunTint : FMath::Lerp(Golden, Book->SunTint, 0.12f));
 	Sun->bAtmosphereSunLight = true;
 	Sun->LightSourceAngle = 0.6f;
 	Sun->ContactShadowLength = 0.02f;
@@ -266,7 +266,7 @@ void AZoomiesWonder::AddAir()
 	ZOOMIES_GIVE(LensFlareIntensity, 0.0f)
 	ZOOMIES_GIVE(VignetteIntensity, 0.3f)
 	ZOOMIES_GIVE(WhiteTemp, 6800.0f)
-	ZOOMIES_GIVE(ColorSaturation, FVector4(1, 1, 1, 1.12))
+	ZOOMIES_GIVE(ColorSaturation, FVector4(1, 1, 1, 1.0))
 	ZOOMIES_GIVE(ColorContrast, FVector4(1, 1, 1, 1.07))
 	ZOOMIES_GIVE(FilmSlope, 0.88f)
 	ZOOMIES_GIVE(FilmToe, 0.55f)

@@ -17,7 +17,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import wonder_places  # noqa: E402
 
-BUILD = 3                                                                       # raise it, and every wonder is made again
+BUILD = 4                                                                       # raise it, and every wonder is made again
 ROOT = "/ZoomiesWonders"
 ART = HERE.parents[1] / "Art"
 WONDERS = ("giza", "pharos", "olympia", "mausoleum", "babylon", "rhodes", "artemis")
@@ -124,6 +124,14 @@ Metal = MetalBase * (1.0f - 0.92f * Green);
 Open = lerp(1.0f, saturate(Second.x), Shade);
 Normal = normalize(float3(Slope.xy * Steep, max(Slope.z, 0.05f)));
 return saturate(Colour);
+"""
+# Leaves as the scans and the game have them are all of one bright green. This one is deeper, and no two bushes are the same.
+LEAVES = NOISE + """
+float3 P = Where * 0.01f;
+float Patch = N.Cloud(P.xy * 0.23f + P.z * 0.31f), Twig = N.Cloud(P.xz * 1.7f + P.y * 1.3f);
+float Green = saturate((Colour.g - max(Colour.r * 0.9f, Colour.b)) * 9.0f);
+float3 Deep = Colour * lerp(float3(0.50f, 0.66f, 0.50f), float3(0.78f, 0.84f, 0.52f), Patch);
+return lerp(Colour * 0.86f, Deep, Green) * (0.62f + 0.72f * Twig);
 """
 WAVES = NOISE + """
 float2 At = UV * Size.xy;
@@ -276,13 +284,19 @@ def surface(name, plain, leaf=False, **settings):
     for key, value in dict(HasCorner=0, CornerGamma=1, Tile=2, Macro=0, Dust=0, Moss=0, RoughBase=1, MetalBase=0, Steep=1, Bronze=0, Shade=0).items():
         inputs[key] = g.number(key, float(value))
     drawn = g.custom(SURFACE, inputs, Rough=Out.CMOT_FLOAT1, Metal=Out.CMOT_FLOAT1, Open=Out.CMOT_FLOAT1, Normal=Out.CMOT_FLOAT3)
-    g.out(drawn, Property.MP_BASE_COLOR)
+    if leaf:
+        where = g.node(unreal.MaterialExpressionTruncateLWC)
+        edit.connect_material_expressions(g.node(unreal.MaterialExpressionWorldPosition), "", where, "")
+        painted = g.custom(LEAVES, {"Colour": drawn, "Where": where})
+    else:
+        painted = drawn
+    g.out(painted, Property.MP_BASE_COLOR)
     for output, into in (("Rough", Property.MP_ROUGHNESS), ("Metal", Property.MP_METALLIC), ("Open", Property.MP_AMBIENT_OCCLUSION), ("Normal", Property.MP_NORMAL)):
         g.out(drawn, into, output)
     if leaf:                                                                  # sun on the far side shines through
-        g.out(g.custom("return Colour * Tint.rgb;", {"Colour": drawn, "Tint": g.color("Through", .55, .60, .25)}), Property.MP_SUBSURFACE_COLOR)
+        g.out(g.custom("return Colour * Tint.rgb;", {"Colour": painted, "Tint": g.color("Through", .42, .55, .16)}), Property.MP_SUBSURFACE_COLOR)
     else:
-        g.out(g.custom("return Map * Glow.rgb;", {"Map": (glow, "RGB"), "Glow": g.color("Glow", 0, 0, 0)}), Property.MP_EMISSIVE_COLOR)
+        g.shine(g.custom("return Map * Glow.rgb;", {"Map": (glow, "RGB"), "Glow": g.color("Glow", 0, 0, 0)}))
     mode = settings.get("blend_mode")
     if mode == unreal.BlendMode.BLEND_MASKED:
         g.out(color, Property.MP_OPACITY_MASK, "A")
@@ -346,7 +360,7 @@ def make_gates(stone, plain):
         "Warm": g.color("Warm", .28, .92, .86), "Cool": g.color("Cool", 1, .78, .32), "Glow": g.number("Glow", .5)}))
     shaft = g.done()
 
-    made = [instance(stone, folder, "MI_PortalGold", {"MetalBase": 1, "RoughBase": .24}, {"Paint": (.96, .66, .22), "Glow": (.05, .03, .006)}),
+    made = [instance(stone, folder, "MI_PortalGold", {"MetalBase": .55, "RoughBase": .34}, {"Paint": (.96, .62, .18), "Glow": (.20, .115, .02)}),
             instance(portal, folder, "MI_PortalHome", {"Shown": 0, "Open": 1}, {"Warm": (.25, .62, 1), "Cool": (.80, .95, 1)})]
     for wonder, (warm, cool) in SHINE.items():
         view = picture(HERE.parent / "Plain" / f"T_Portal_{wonder.title()}.jpg", folder, "color")
