@@ -10,7 +10,7 @@ Keeps the game smooth on the computer it runs on, and tells the log what was slo
 - Smoothing (TSR) took 3 ms of 16 there, and that grows with the window. So it works on 2 million pixels at most in "normal", and a bigger window is stretched to its size at the very end.
 - Each look also says how much the sky may do, through ZoomiesSky's console variable `zoomies.Sky` (0 to 3). Agreed limits on an M2 Pro: 3.5 ms in "rich", 2 in "normal", 1 in "lighter" and "light".
 - The player can choose (`SetWish`, remembered): automatic; smooth, which is the look "light"; balanced, "normal"; or sharp, "rich", as sharp as it can be. Only "automatic" changes by itself.
-- On Earth: ordinary shadow maps and no Lumen. Homes and ground are made while flying, without Nanite, distance fields or Lumen cards, so Lumen finds nothing there but what is on screen, and virtual shadow maps are slow with them. In the wonders both are on, and on trips to a claimed piece of land that a part has called finished (`AddFinished`), because everything there was made in advance. The switch happens in the light of the gate, or when a trip begins.
+- On Earth: ordinary shadow maps and no Lumen. Homes and ground are made while flying, without Nanite, distance fields or Lumen cards, so Lumen finds nothing there but what is on screen, and virtual shadow maps are slow with them. In the wonders both are on, and on trips to a claimed piece of land that a part has called finished (`AddFinished`), because everything there was made in advance. The lighter looks let Nanite's triangles be 1.5 to 3 pixels long there. The switch happens in the light of the gate, or when a trip begins.
 - Memory is cleared at a departure, behind menus and when nobody moves, and otherwise only every five minutes. Each time stops everything for a tenth of a second.
 - The sun's shadows reach 5 km from high up and under 1 km in the street, where they are sharper for it.
 
@@ -23,6 +23,8 @@ Before a graphics chip can use a shader it needs a recipe for it, which Unreal c
 - Unreal's own compute shaders: those that this computer has used before (`Saved/Pipelines/shaders.txt`, written during and after each flight), then those in `Resources/shaders.txt`. That list comes from flights in the cloud, drawn with Vulkan. A name that means nothing on a Mac is left out. Afterwards, without anyone waiting for it, up to 12 other variants of each.
 - Our materials, in every way in which Unreal might draw them: all `M_*` of the folders in `Everywhere` (`ZoomiesPace.cpp`), and first those of the test area. A new plugin with materials belongs in that list.
 - Both once with the settings for finished land and once for ordinary land. After each, twelve frames of the world are really drawn there, hidden by the welcome screen: what was forgotten makes those wait, and not the fall.
+
+Should the game stop in the middle of this, the next start leaves the spare variants out, and the one after that everything (`Saved/Pipelines/unfinished.txt`).
 
 When he leaves earlier, the rest is made on the way, and the trip waits for it in space (`IsPreparing`). `-NoPipelines` leaves all of it out.
 

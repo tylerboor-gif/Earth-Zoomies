@@ -26,6 +26,8 @@ struct FPaceLook
 	/** Where everything is a finished model: Unreal's level for the light that bounces, 2 is "High", and by how many halvings the shadows are coarser. */
 	int32 WonderLight;
 	float WonderShadows;
+	/** How many pixels long the triangles are that Nanite draws there. Finding and drawing them took 7 ms of 31 over the test area in number 8, at 1. */
+	float Triangles;
 	/** How much ZoomiesSky may do: 0 without clouds that have depth, 3 everything. */
 	int32 Sky;
 };
