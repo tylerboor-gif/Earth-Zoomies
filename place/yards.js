@@ -5,6 +5,7 @@ import { PbfReader } from 'pbf'
 import { FINE } from './cover.js'
 import { LAWN } from './even.js'
 import { WOODS, floorAt, layFloor, wildWoods } from './woods.js'
+import { circleCurb } from '../src/city/turning-circles.js'
 import { fillRings, fillShapes } from '../src/yards/outline.js'
 import { drivesInWinter } from '../src/facts/winter-drives.js'
 import { findDriveways } from '../src/yards/driveways.js'
@@ -93,7 +94,7 @@ export function grade({ width, height, data }, order = [0, 1, 2], tables = grade
 }
 
 /** What stands and runs in one part of the tile: its homes, and where roofs and streets lie, one byte a pixel. */
-function partOf({ rings, ids, streets, wide }, side, x0, y0, width, height) {
+function partOf({ rings, ids, streets, wide, circles = [] }, side, x0, y0, width, height) {
   const place = (u, v) => [u * side - x0, v * side - y0], all = [], homes = [], large = [], avenues = [], metre = side / wide
   for (let at = 0, index = 0; at < rings.length; index++) {
     const count = rings[at++], ring = []
@@ -117,6 +118,26 @@ function partOf({ rings, ids, streets, wide }, side, x0, y0, width, height) {
       if (WALKED.includes(feature.properties.class)) avenues.push({ points, width: size })
       for (let k = 1; k < points.length; k++) (feature.properties.class === 'service' ? lanes : parts).push(strip(points[k - 1], points[k], half))
     }
+  }
+  // Round ends: the sidewalk goes around them, and not on along the middle of the street.
+  const inner = []
+  for (const [u, v, r] of circles) {
+    const [x, y] = place(u, v), reach = r * metre
+    if (x < -reach || y < -reach || x > width + reach || y > height + reach) continue
+    const disk = far => Array.from({ length: 40 }, (_, k) => [x + Math.cos(k * Math.PI / 20) * far, y + Math.sin(k * Math.PI / 20) * far])
+    parts.push(disk(reach))
+    inner.push(disk(reach - .8 * metre))
+    const index = avenues.findIndex(({ points }) => [points[0], points.at(-1)].some(p => Math.hypot(p[0] - x, p[1] - y) < 2 * metre))
+    if (index < 0) continue
+    const avenue = avenues[index], line = Math.hypot(avenue.points[0][0] - x, avenue.points[0][1] - y) < 2 * metre ? avenue.points : avenue.points.toReversed(), stop = reach + 5 * metre
+    const k = line.findIndex(p => Math.hypot(p[0] - x, p[1] - y) > stop)
+    if (k < 1) { avenues.splice(index, 1); continue }
+    const [a, b] = [line[k - 1], line[k]], from = Math.hypot(a[0] - x, a[1] - y), share = clamp((stop - from) / (Math.hypot(b[0] - x, b[1] - y) - from || 1), 0, 1), foot = [a[0] + (b[0] - a[0]) * share, a[1] + (b[1] - a[1]) * share]
+    avenues[index] = { ...avenue, points: [foot, ...line.slice(k)] }
+    const long = Math.hypot(foot[0] - x, foot[1] - y), { ring } = circleCurb({ p: [0, 0], r: r - .8 }, { way: [(foot[0] - x) / long, (foot[1] - y) / long], half: avenue.width / 2 - .8, clear: 20 })
+    inner.push(ring.map(([east, south]) => [x + east * metre, y + south * metre]))
+    const toStreet = Math.atan2(foot[1] - y, foot[0] - x), open = Math.asin(Math.min(1, (avenue.width / 2 + 3) / r)), turn = 2 * (Math.PI - open), middle = reach - avenue.width / 2 * metre
+    avenues.push({ width: avenue.width, sides: [1], points: Array.from({ length: 41 }, (_, i) => { const at = toStreet - open - turn * i / 40; return [x + Math.cos(at) * middle, y + Math.sin(at) * middle] }) })
   }
   const homely = new Uint8Array(width * height).fill(1), around = 45 * metre
   // Beside a school or a shop a wide paved block is a car park.
@@ -146,7 +167,7 @@ function partOf({ rings, ids, streets, wide }, side, x0, y0, width, height) {
   for (let i = 0; i < kept.length; i++) if (kept[i] > 127) homely[i] = 0
   const roadsOf = parts => Uint8Array.from(fillShapes(parts, width, height), value => value > .5 ? 1 : 0), streetsOnly = roadsOf(parts), narrow = roadsOf(lanes)
   // The lanes between the cars of a car park are one pour with the bays.
-  return { kept, all, homes, avenues, homely, metre, roads: streetsOnly.map((value, i) => value || narrow[i]), trimmed: streetsOnly.map((value, i) => value || narrow[i] && homely[i]) }
+  return { kept, all, homes, avenues, homely, metre, rounds: roadsOf(inner), roads: streetsOnly.map((value, i) => value || narrow[i]), trimmed: streetsOnly.map((value, i) => value || narrow[i] && homely[i]) }
 }
 
 /** Bare earth, running tracks and painted courts: too strong a colour for paving or dry grass, and large. The photograph shows them best. */
@@ -244,7 +265,7 @@ export async function clearYards({ size, pixels }, near, land, rest, closed, win
   let done = 0, sure = 0
   for (let j = 0; j < parts; j++) for (let i = 0; i < parts; i++) {
     const x0 = Math.max(0, i * share - rim), y0 = Math.max(0, j * share - rim), width = Math.min(side, (i + 1) * share + rim) - x0, height = Math.min(side, (j + 1) * share + rim) - y0
-    const { kept, all, homes, avenues, homely, metre, roads, trimmed } = partOf(land, side, x0, y0, width, height)
+    const { kept, all, homes, avenues, homely, metre, roads, trimmed, rounds } = partOf(land, side, x0, y0, width, height)
     if (homes.length < 25) continue
     const image = new Uint8Array(width * height * 4), infrared = near && new Uint8Array(width * height)
     for (let y = 0; y < height; y++) {
@@ -260,9 +281,9 @@ export async function clearYards({ size, pixels }, near, land, rest, closed, win
     if (parks) for (let k = 0; k < parks.length; k++) if (parks[k]) homely[k] = 0
     trimStreets({ ...map, homely, roads: trimmed, ...area })
     // Between close old houses summer's photograph takes every shadow for a drive, so the one of winter decides alone.
-    const found = winter ? drivesInWinter(winter, homes, { roads, width, height, metre, x0, y0, side }) : findDriveways({ ...map, roads, metre }, homes)
-    if (winter) for (const { none } of found.values()) if (!none) sure++
     const { walks, verges } = findSidewalks({ image, paved: map.paved, streets: avenues, roads, roofs, ...area })
+    const found = winter ? drivesInWinter(winter, homes, { roads, width, height, metre, x0, y0, side, walks }) : findDriveways({ ...map, roads, metre }, homes)
+    if (winter) for (const { none } of found.values()) if (!none) sure++
     fillShapes(verges, width, height).forEach((sure, k) => { if (sure && !roofs[k]) map.paved[k] *= 1 - sure })
     // Along a sidewalk the photograph has shade, cars and dry grass, which would fray its edges. Drives are laid out again next.
     const beside = walks.flatMap(walk => walk.slice(1).map((point, k) => strip(walk[k], point, 2.6 * metre)))
@@ -285,7 +306,7 @@ export async function clearYards({ size, pixels }, near, land, rest, closed, win
     for (const { id, middle: [x, y] } of homes) {
       const drive = found.get(id)
       if (drive?.none) drives[id] = [0, 0, 0]
-      else if (drive && x + x0 >= from[0] && y + y0 >= from[1] && x + x0 < to[0] && y + y0 < to[1]) drives[id] = [(drive.point[0] + x0) / side, (drive.point[1] + y0) / side, drive.width, ...(drive.beside ? [1] : [])]
+      else if (drive && x + x0 >= from[0] && y + y0 >= from[1] && x + x0 < to[0] && y + y0 < to[1]) drives[id] = [(drive.point[0] + x0) / side, (drive.point[1] + y0) / side, drive.width, drive.beside ? 1 : 0, ...(drive.sure ? [drive.pale ? 1 : 0] : [])]
     }
     for (const { near: [x, y], far, ...slab } of patios) if (x + x0 >= from[0] && y + y0 >= from[1] && x + x0 < to[0] && y + y0 < to[1]) paths.push({ ...slab, points: [[x, y], far].map(([p, q]) => [(p + x0) / side, (q + y0) / side]) })
     for (const walk of walks) {
@@ -299,7 +320,7 @@ export async function clearYards({ size, pixels }, near, land, rest, closed, win
       }
     }
     await rest()
-    lay(pixels, size, { ...map, kept, floor, metre, gains, tones: roadTones({ image, roads, kind: map.kind, ...area }) }, { x0, y0, from, to })
+    lay(pixels, size, { ...map, kept, floor, metre, gains, tones: roadTones({ image, roads, rounds, kind: map.kind, ...area }) }, { x0, y0, from, to })
     for (const { ring } of homes) roof(pixels, size, ring, shifts.get(ring), { image, infrared, width, height }, { x0, y0 })
     done++
   }
@@ -350,7 +371,7 @@ function dropShreds({ paved, kind, homely, lots, roads, width, height, metre }) 
 }
 
 /** The photograph keeps the usual shade of every street below the drawn one, without its cars and shadows: old tarmac is pale and new tarmac black. */
-function roadTones({ image, roads, kind, width, height, metre }) {
+function roadTones({ image, roads, rounds, kind, width, height, metre }) {
   const greys = [], grey = new Float32Array(width * height), sure = new Float32Array(width * height), reach = Math.max(2, Math.round(metre * 7))
   for (let i = 0; i < grey.length; i++) if (roads[i] && kind[i] !== GROUND.canopy && kind[i] !== GROUND.shade) {
     const r = image[i * 4], g = image[i * 4 + 1], b = image[i * 4 + 2]
@@ -364,7 +385,8 @@ function roadTones({ image, roads, kind, width, height, metre }) {
   const twice = plane => blur(blur(plane, width, height, reach), width, height, reach), sums = twice(grey), known = twice(sure)
   // Only along the middle: a drawn street may be narrower than its map says.
   const inner = blur(Float32Array.from(roads), width, height, Math.max(1, Math.round(metre * 1.6)))
-  return sums.map((value, i) => inner[i] > .985 ? (value + usual * .02) / (known[i] + .02) : 0)
+  // Round ends are drawn as wide as they are here.
+  return sums.map((value, i) => inner[i] > .985 || rounds[i] ? (value + usual * .02) / (known[i] + .02) : 0)
 }
 
 /** Roofs are grey or brown, red at most: no purple, and a faint tint is the sky's rather than theirs. colour: blue, green, red, changed in place. */

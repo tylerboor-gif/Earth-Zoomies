@@ -12,6 +12,8 @@ const FULL = .1, SURE_IN_FRONT = .3
 const DEEP = 15, NEAR = 11, SHORT = 7.5, LIKELY = .16
 // What a car needs between two houses.
 const ROOM = 2.5
+// Light against that of the street: what is darker may be asphalt or shade, a lawn that dark lies in the shade, and what is paler than worn asphalt is concrete.
+const DARK = .72, DARK_LAWN = .6, PALE = 1.04
 
 /** How a street looks in this photograph: every state develops its pictures in its own way, and worn asphalt is the same grey everywhere. */
 function greyOf({ size, rgb }, { roads, width, height, x0, y0, scale }) {
@@ -71,12 +73,14 @@ function stripes(photo, grey, home, out, { roads, roofs, width, height, metre, x
     for (let j = 0; front + .8 + j * ROW < end && j < rows; j++) {
       const inside = mean(sums, j, middle - half, middle + half + 1), left = inside - mean(sums, j, middle - edge - side, middle - edge), right = inside - mean(sums, j, middle + edge, middle + edge + side)
       values.push(Math.max(-.4, Math.min(.5, Math.min(left, right) * .6 + (left + right) * .2)))
-      bright.push(mean(lights, j, middle - half, middle + half + 1))
+      const here = mean(lights, j, middle - half, middle + half + 1), around = (mean(lights, j, middle - edge - side, middle - edge) + mean(lights, j, middle + edge, middle + edge + side)) / 2
+      // Where the lawn beside it is dark as well, a shadow lies over both, and nobody can tell concrete from asphalt.
+      if (here > DARK || around > DARK_LAWN) bright.push(here)
     }
     if (values.length < 4) continue
     const some = values.sort((a, b) => a - b).slice(Math.floor(values.length / 5)), past = Math.max(0, west - u, u - east)
     // What lies far beside the house is more likely the neighbour's.
-    found.push({ u, wide, past, end, score: some.reduce((sum, value) => sum + value, 0) / some.length - Math.max(0, past - 3) * .02 - (wide === TWO_CARS ? .03 : 0), light: bright.sort((a, b) => a - b)[bright.length >> 1] })
+    found.push({ u, wide, past, end, score: some.reduce((sum, value) => sum + value, 0) / some.length - Math.max(0, past - 3) * .02 - (wide === TWO_CARS ? .03 : 0), light: bright.length > 2 ? bright.sort((a, b) => a - b)[bright.length >> 1] : undefined })
   }
   found.sort((a, b) => b.score - a.score)
   /** How much greyer a stripe is half a metre inside its edges than what lies beside it: nothing, where a narrow walk runs down its middle. */
@@ -103,15 +107,32 @@ function stripes(photo, grey, home, out, { roads, roofs, width, height, metre, x
   return best.map((one, i) => ({ ...one, edge: edgeOf(one), long: one.end - front, room: rooms[one.u < west ? 0 : 1], rooms, next: Math.max(0, best[i + 1]?.score ?? 0), beside: one.u < west - .5 || one.u > east + .5, front: { along, out, wall }, point: place(one.u, front), foot: place(one.u, one.end), home }))
 }
 
+/** How pale paving has to be for concrete, against the streets. Those are concrete themselves in some towns, so sidewalks tell it better. */
+function concreteFrom({ size, rgb }, grey, walks, { x0, y0, scale }) {
+  const lights = []
+  for (const walk of walks) for (const [x, y] of walk) {
+    const px = Math.floor((x + x0) * scale), py = Math.floor((y + y0) * scale), i = (py * size + px) * 3, light = px >= 0 && py >= 0 && px < size && py < size ? (rgb[i] / grey[0] + rgb[i + 1] / grey[1] + rgb[i + 2] / grey[2]) / 3 : 0
+    if (light > DARK) lights.push(light)
+  }
+  return lights.length < 60 ? PALE : Math.max(.84, Math.min(PALE, lights.sort((a, b) => a - b)[lights.length >> 1] * .85))
+}
+
+/** What most of the eight nearest drives are, concrete or not, or nothing where fewer than four are near. list: [{ point, pale }]. */
+export function mostly(list, [x, y], reach) {
+  const near = list.map(({ point, pale }) => ({ pale, far: Math.hypot(point[0] - x, point[1] - y) })).filter(({ far }) => far < reach).sort((a, b) => a.far - b.far).slice(0, 8)
+  return near.length < 4 ? undefined : near.filter(({ pale }) => pale).length * 2 >= near.length
+}
+
 /** Beside the house there has to be room for a car, and before it the stripe has to be more than a walk. */
 const isDrive = ({ score, past, room, edge, long, wide }) => score >= SURE && (past > .5 ? room >= ROOM && (edge > .01 || score > .2 || long > DEEP || wide === TWO_CARS && room > 3.5)
   : long >= SHORT && (edge >= FULL && score + edge / 2 >= SURE_IN_FRONT || long >= DEEP && score >= LIKELY && edge > .02))
 
 /**
  * photo: { size, rgb } of the whole tile. homes: { id, ring } in pixels of a map whose corner lies at x0, y0 of the tile, which is `side` such pixels wide.
+ * walks: the sidewalks there, lists of points: they are concrete, and show how pale it is in this photograph.
  * Returns a Map from id to { point, width, beside, pale, sure, front }, for the homes whose drive one clearly sees, and { none: true } for those without one where there is no room for it, or where one would see it.
  */
-export function drivesInWinter(photo, homes, { roads, width, height, metre, x0 = 0, y0 = 0, side }) {
+export function drivesInWinter(photo, homes, { roads, width, height, metre, x0 = 0, y0 = 0, side, walks = [] }) {
   const roofs = fillShapes(homes.map(({ ring }) => ring), width, height), map = { roads, roofs, width, height, metre, x0, y0, scale: photo.size / side }, grey = greyOf(photo, map), drives = new Map(), claims = [], cramped = []
   if (!grey) return drives
   for (const home of homes) {
@@ -121,12 +142,15 @@ export function drivesInWinter(photo, homes, { roads, width, height, metre, x0 =
     if (sides.length && (sides.every(([{ rooms }]) => Math.max(...rooms) < ROOM) || sides.some(([{ long }]) => long < NEAR))) cramped.push(home.id)
   }
   claims.sort((a, b) => b.rank - a.rank)
-  const taken = []
+  const taken = [], from = concreteFrom(photo, grey, walks, map)
   for (const { home, foot, point, wide, beside, light, front, score } of claims) {
     if (drives.has(home.id) || taken.some(([x, y]) => Math.hypot(x - foot[0], y - foot[1]) < 3.5 * metre)) continue
     taken.push(foot)
-    drives.set(home.id, { point, width: wide === TWO_CARS ? 5.4 : 3, beside, pale: light > 1.04, sure: true, score, front })
+    drives.set(home.id, { point, width: wide === TWO_CARS ? 5.4 : 3, beside, pale: light && light > from, sure: true, score, front })
   }
+  // In the shade, drives are what most of their neighbours are.
+  const clear = [...drives.values()].filter(({ pale }) => pale !== undefined)
+  for (const drive of drives.values()) if (drive.pale === undefined) drive.pale = mostly(clear, drive.point, 200 * metre) ?? true
   for (const id of cramped) if (!drives.has(id)) drives.set(id, { none: true })
   return drives
 }

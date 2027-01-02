@@ -31,6 +31,10 @@ export function takeList(buildings, list, place, unit) {
       const away = inside(ring, spot.x, spot.y) ? 0 : Math.hypot(spot.x - x, spot.y - y)
       if (away < least || !away && !least && spot.one.area > best.area) { least = away; best = spot.one }
     }
-    if (best) building.facts = best
+    if (best) {
+      building.facts = best
+      // Sure to be this very building, and not the garage behind it.
+      building.listed = !least
+    }
   }
 }

@@ -3,6 +3,7 @@
 // A street's own coordinates run across it (positive on the right hand side) and along it. Along
 // starts at the stop line zone of its first junction, so the shader knows how far the next one is.
 import { carSolids, parkedCar, pickCar } from '../cars/parking.js'
+import { circleCurb } from './turning-circles.js'
 import { bench, bin, highLamp, hydrant, lantern, signalHead, turned } from './ironwork.js'
 import { rectangle } from './elevated.js'
 import { furnishHomes } from './home-street.js'
@@ -292,10 +293,10 @@ function boxOf(ring) {
 
 /**
  * The street surfaces of one tile. Returns the plan that furnish() needs.
- * place: { groundAt, toMetres, extent, wide, style, buildings, crowded }
+ * place: { groundAt, toMetres, extent, wide, style, buildings, crowded, circles: see turning-circles.js }
  */
 export function layStreets(mesh, layer, place) {
-  const { groundAt, toMetres, extent, wide, buildings, crowded, style, carried, overWater, rounded } = place
+  const { groundAt, toMetres, extent, wide, buildings, crowded, style, carried, overWater, rounded, circles = [] } = place
   const web = network(layer, extent, toMetres, carried, style.widths)
   const plot = new Plot(wide)
   const settled = new Map(), lots = []
@@ -398,14 +399,33 @@ export function layStreets(mesh, layer, place) {
     })
   }
   const armOf = (edge, end) => (end ? edge.to : edge.from).arms.find(arm => arm.edge === edge && arm.end === end)
+  // A suburban street has a narrow concrete gutter instead of a pavement.
+  for (const edge of edges) edge.rim = edge.half + (edge.paved || edge.raised || edge.cls === 'service' || !crowded ? 0 : .32)
+  // The street that leads to a round end stops where its curbs begin to open.
+  const rounds = []
+  for (const circle of circles) {
+    const node = own(circle.p) && nodes.find(({ p }) => Math.hypot(p[0] - circle.p[0], p[1] - circle.p[1]) < 1.6), arms = node ? node.arms.filter(arm => arm.real) : []
+    if (arms.length !== 1 || arms[0].edge.paved || arms[0].edge.raised || circle.r < arms[0].edge.rim + 1) continue
+    const [{ edge, end }] = arms, spot = s => edge.at(end ? edge.length - s : s).p, first = spot(Math.min(6, edge.length / 2)), long = Math.hypot(first[0] - node.p[0], first[1] - node.p[1]) || 1
+    const way = [0, 1].map(k => (first[k] - node.p[k]) / long)
+    // As far as the street runs straight, its curbs can bend out to the circle.
+    let clear = 0
+    while (clear + 1 < edge.length * .7 && clear < 24) { const [x, y] = spot(clear + 1); if (Math.abs((x - node.p[0]) * way[1] - (y - node.p[1]) * way[0]) > .35) break; clear++ }
+    const round = circleCurb({ p: node.p, r: circle.r }, { way, half: edge.rim, clear })
+    if (round.mouth > edge.length * .8) continue
+    rounds.push({ edge, node, way, ...round })
+    edge.mouths = [edge.mouths?.[0] ?? 0, edge.mouths?.[1] ?? 0]
+    edge.mouths[end] = round.mouth
+  }
 
   for (const edge of edges) {
     const { half, length } = edge, ends = [armOf(edge, 0), armOf(edge, 1)]
     // Left of the way along is the right hand side as seen from the far end.
     const cut = [ends[0].trim, [ends[1].trim[1], ends[1].trim[0]]]
+    for (const end of [0, 1]) if (edge.mouths?.[end]) cut[end] = [edge.mouths[end], edge.mouths[end]]
     const start = [Math.max(...cut[0]), Math.max(...cut[1])]
-    edge.start = edge.full[0] ? Math.max(0, start[0]) : 0
-    edge.stop = edge.full[1] ? length - Math.max(0, start[1]) : length
+    edge.start = edge.full[0] || edge.mouths?.[0] ? Math.max(0, start[0]) : 0
+    edge.stop = edge.full[1] || edge.mouths?.[1] ? length - Math.max(0, start[1]) : length
     edge.clear = edge.stop - edge.start
     const major = ({ arms }) => arms.filter(arm => arm.real && arm.edge.width >= 8 && arm.edge.city).length > 1
     edge.signals = [edge.from, edge.to].map((node, end) => edge.full[end] && edge.city && major(node))
@@ -436,9 +456,7 @@ export function layStreets(mesh, layer, place) {
 
     const low = Math.max(cut[0][0], cut[0][1]), high = length - Math.max(cut[1][0], cut[1][1])
     if (high > low) {
-      // A suburban street has a narrow concrete gutter instead of a pavement.
-      const rim = half + (edge.paved || edge.raised || edge.cls === 'service' || !crowded ? 0 : .32)
-      edge.rim = rim
+      const { rim } = edge
       edge.look = { seed: mesh.seed, sink: lanes, family: mesh.family, flags }
       const list = stops(edge, low, high)
       let last
@@ -498,7 +516,7 @@ export function layStreets(mesh, layer, place) {
     })
     if (rounded) for (const arm of node.main) {
       const other = arm.next, turn = arm.turn?.[0]
-      if (!other || [arm, other].some(({ edge }) => edge.paved || edge.raised || !edge.rim) || !(turn > .45 && turn < 2.75)) continue
+      if (!other || [arm, other].some(({ edge }) => edge.paved || edge.raised || !edge.look) || !(turn > .45 && turn < 2.75)) continue
       // The lines of both curbs meet here, and the lawn begins between them.
       const [one, two] = [arm, other].map(({ edge, end, trim }, k) => {
         const sign = end ? -1 : 1, { p, normal } = edge.at(end ? edge.length - trim[k] : trim[k]), left = normal.map(value => value * sign)
@@ -532,6 +550,32 @@ export function layStreets(mesh, layer, place) {
       mesh.family = style.code + (edge.city ? 16 : 0)
     }
     if (!edge.raised) for (const arm of node.main) plot.strip(node.p, arm.edge.at(arm.end ? arm.edge.length - Math.max(.1, ...arm.trim) : Math.max(.1, ...arm.trim)).p, arm.edge.half + .5, ROAD | CROSSING)
+  }
+
+  // Round ends, with one gutter around it all.
+  for (const { edge, node, ring, out, mouth, way } of rounds) if (edge.look) {
+    const gutter = edge.rim - edge.half, within = ring.map((p, k) => [p[0] - out[k][0] * gutter, p[1] - out[k][1] * gutter])
+    const at = ([x, y], up) => [x, y, groundAt(x, y) + level(edge) + up], middle = [0, 1].map(k => node.p[k] + way[k] * Math.min(2, mouth / 4))
+    Object.assign(mesh, { seed: .5, sink: 0, family: style.code })
+    // In rings, so that it follows the ground.
+    let last
+    for (const share of [.34, .67, 1]) {
+      const row = within.map(p => mesh.vertex(at(mix2(middle, p, share), 0), 0, 0, 0, 0, tone, up, JUNCTION))
+      if (!last) { const hub = mesh.vertex(at(middle, 0), 0, 0, 0, 0, tone, up, JUNCTION); for (let k = 1; k < row.length; k++) mesh.indices.push(hub, row[k - 1], row[k]); mesh.indices.push(hub, row.at(-1), row[0]) }
+      else for (let k = 0; k < row.length; k++) { const before = (k || row.length) - 1; mesh.indices.push(last[before], row[before], row[k], last[before], row[k], last[k]) }
+      last = row
+    }
+    if (gutter) {
+      Object.assign(mesh, { seed: edge.look.seed, sink: edge.look.sink, family: edge.look.family })
+      let far = 20, before
+      ring.forEach((p, k) => {
+        if (k) far += Math.hypot(p[0] - ring[k - 1][0], p[1] - ring[k - 1][1])
+        const row = [[within[k], edge.half], [p, edge.rim]].map(([q, across]) => mesh.vertex(at(q, 0), across, far, edge.half, 400, tone, up, CARRIAGE, 0))
+        if (before) mesh.indices.push(before[0], before[1], row[1], before[0], row[1], row[0])
+        before = row
+      })
+    }
+    plot.fill([ring], ROAD)
   }
 
   // Pavements, as wide as the space in front of the buildings.

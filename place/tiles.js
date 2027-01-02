@@ -245,7 +245,7 @@ async function tile({ x, y, refinements, only, walks, bays, moved }) {
     const [streets, sample, buildings, addresses, places, listed] = await Promise.all([streetsOf(x, y), groundOf(x, y), surveyTile('buildings', ZOOM, x, y),
       wanted ? surveyTile('addresses', ZOOM, x, y) : new ArrayBuffer(0), surveyTile('places', ZOOM, x, y), known])
     const metres = degreeMetres(lat), wide = 360 / 2 ** ZOOM * metres.east, deep = (latOf(y) - latOf(y + 1)) * metres.north, edge = edgeNear({ x, y, wide, deep }), bent = edge ? edge.bend(sample) : sample
-    const roads = streets?.byteLength && !edge ? gradedRoads(new VectorTile(new PbfReader(new Uint8Array(streets))).layers.transportation, lat, lon, wide, deep) : []
+    const roads = streets?.byteLength && !edge ? gradedRoads(new VectorTile(new PbfReader(new Uint8Array(streets))).layers, lat, lon, wide, deep) : []
     const { grid, size } = gradedGround(bent, roads, wide, deep)
     const busy = streets?.byteLength && (new VectorTile(new PbfReader(new Uint8Array(streets))).layers.poi?.length ?? 0) >= 120
     return { streets, buildings, addresses, places: busy ? undefined : places, listed, grid, size, edge, rim: rimOf(bent), incomplete: !buildings || !addresses }
@@ -342,7 +342,7 @@ async function tile({ x, y, refinements, only, walks, bays, moved }) {
   }
   latest = `${x}/${y}`
   kept.delete(latest)
-  kept.set(latest, { x, y, source, mesh, byKey, blocks, stone, treads, pavings, made: { props: made.props, lat, lon, wide: made.wide, deep: north, x, y, extent: made.extent, suburbBuildings: made.suburbBuildings, shrubs: made.shrubs, cars: made.cars }, refinements })
+  kept.set(latest, { x, y, source, mesh, byKey, blocks, stone, treads, pavings, made: { props: made.props, lat, lon, wide: made.wide, deep: north, x, y, extent: made.extent, circles: made.circles, suburbBuildings: made.suburbBuildings, shrubs: made.shrubs, cars: made.cars }, refinements })
   forget()
   const bytes = packer.finish()
   return { bytes, about: { lat, lon, wide: made.wide, middle: source.grid[SIZE * SIZE >> 1] }, buildings: rows.length, incomplete: source.incomplete, loading: loaded - began, composing: composed - loaded, packing: performance.now() - composed }
@@ -410,7 +410,7 @@ async function landscape({ x, y }) {
   const { source, made, stone } = known, rings = [], ids = []
   for (const { id, rings: [ring], bottom } of made.suburbBuildings) if (ring && !(bottom > 3)) ids.push(id), rings.push(ring.length, ...ring.flatMap(point => [point.x / made.extent, point.y / made.extent]))
   known.lanes ??= known.treads && lanesOf(known.treads, made.wide, made.deep)
-  return { land: { rings: new Float32Array(rings), ids, streets: source.streets, ground: source.grid, gridSize: source.size, wide: made.wide, shrubs: made.shrubs, cars: made.cars, poles: polesOf(made.props), stone, lanes: known.lanes } }
+  return { land: { rings: new Float32Array(rings), ids, streets: source.streets, ground: source.grid, gridSize: source.size, wide: made.wide, shrubs: made.shrubs, cars: made.cars, poles: polesOf(made.props), stone, lanes: known.lanes, circles: made.circles.map(({ p: [east, north], r }) => [east / made.wide + .5, .5 - north / made.deep, r]) } }
 }
 
 /** A tile again, with the roofs that a laser scan has measured, or the garages where the photograph shows a drive. Only the blocks that they change. */
@@ -419,7 +419,7 @@ async function improve({ x, y, surveys = {}, drives = {}, walks = [], bays }) {
   if (!old) return { gone: true }
   // Drives come from the aerial photograph, across and down the tile.
   const { lat, lon, wide } = old.made, metres = degreeMetres(lat)
-  const yards = Object.fromEntries(Object.entries(drives).map(([id, [u, v, width, beside]]) => [id, width ? { width, poured: true, beside: beside === 1, lat: lat + (.5 - v) * old.mesh.deep / metres.north, lon: lon + (u - .5) * wide / metres.east } : { none: true }]))
+  const yards = Object.fromEntries(Object.entries(drives).map(([id, [u, v, width, beside, pale]]) => [id, width ? { width, poured: true, beside: beside === 1, pale: pale === undefined ? undefined : pale === 1, lat: lat + (.5 - v) * old.mesh.deep / metres.north, lon: lon + (u - .5) * wide / metres.east } : { none: true }]))
   for (const [block, list] of old.blocks.entries()) if (list.some(({ range }) => surveys[range.building.key] || drives[range.building.key])) only.add(block)
   if (!only.size && !walks.length && !bays?.length) return { gone: true }
   const refinements = { ...old.refinements, surveys: { ...old.refinements?.surveys, ...surveys }, yards: { ...old.refinements?.yards, ...yards } }
