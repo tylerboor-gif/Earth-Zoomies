@@ -497,14 +497,15 @@ def write(wonder, book, shapes, masters):
 
 
 def clear(*folders):
+    """Away with what was made before. As files: Unreal would load a whole wonder to delete it, and finish making it first."""
     for folder in folders:
         path = f"{ROOT}/{folder}"
         (HERE.parent / folder / "made.txt").unlink(missing_ok=True)
-        if library.does_directory_exist(path) and library.list_assets(path, recursive=True) and not library.delete_directory(path):
-            # After a start that was cut short Unreal may refuse to let go of a file or two. They must not be in the way for ever.
-            for left in (HERE.parent / folder).rglob("*.uasset"):
-                left.unlink(missing_ok=True)
-            unreal.AssetRegistryHelpers.get_asset_registry().scan_paths_synchronous([path], force_rescan=True)
+        if folder in ("Materials", "Portals") and library.does_directory_exist(path):
+            library.delete_directory(path)                                        # these may be in use already
+        for left in (HERE.parent / folder).rglob("*.uasset"):
+            left.unlink(missing_ok=True)
+        unreal.AssetRegistryHelpers.get_asset_registry().scan_paths_synchronous([path], force_rescan=True)
 
 
 def made_from(wonder):
