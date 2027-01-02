@@ -1010,7 +1010,10 @@ bool AZoomiesTile::FindGround(const FVector& Where, FZoomiesGroundFacts& Out) co
 	else
 	{
 		Out.bGrass = Lawn.IsSown() && Lawn.IsGrass(Local * 100.0, *Place_);
-		if (Paved.Num() == PavedCells * PavedCells && !Out.bGrass) Out.bPaved = Paved[FMath::FloorToInt32(V * PavedCells) * PavedCells + FMath::FloorToInt32(U * PavedCells)] > 127;
+		// The lawn of a park between towers counts as the paved ground of a centre, and only the photograph knows better. Measured as in M_Ground.
+		const float G = Out.Colour.G, Lead = G - FMath::Max(Out.Colour.R, FMath::Min(Out.Colour.B, G * .85f));
+		const float Green = (FMath::Max(Lead * 16.f, Lead / FMath::Max(G, .02f) * 2.5f) + .25f) * (1.f - FMath::SmoothStep(.26f, .38f, G));
+		if (Paved.Num() == PavedCells * PavedCells && !Out.bGrass && Green < .6f) Out.bPaved = Paved[FMath::FloorToInt32(V * PavedCells) * PavedCells + FMath::FloorToInt32(U * PavedCells)] > 127;
 	}
 	Out.Normal = Hit.ImpactNormal;
 	return true;
