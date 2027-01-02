@@ -70,7 +70,7 @@ export function withGuesses(buildings, surveys) {
   const all = { ...surveys }
   for (const building of buildings) {
     const { listed, facts, metres, hasParts, key, roofShape } = building, known = surveys?.[key]
-    if (!listed || !facts?.home || hasParts || roofShape === 'flat') continue
+    if (!listed || !facts?.home || hasParts || building.adobe || roofShape === 'flat') continue
     const size = areaOf(metres[0])
     if (metres.length > 1) {
       if (metres.slice(1).reduce((sum, ring) => sum + areaOf(ring), 0) > size * COURT) continue

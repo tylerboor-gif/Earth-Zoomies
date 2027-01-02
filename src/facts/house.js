@@ -246,6 +246,8 @@ export function houseOf(blocks, place, { open = [], chimneys = [], old } = {}) {
   const main = parts.reduce((best, part) => sizeOf(part.r) > sizeOf(best.r) ? part : best), own = runs.filter(({ owner }) => parts[owner] === main), eave = Math.min(...(own.length ? own : runs).map(({ top }) => top))
   const at = (x, y, z) => [...place(x, y), z - eave], turned = ([x, y]) => { const [a, b] = place(0, 0), [c, d] = place(x, y); return [c - a, d - b] }
   const planes = [], roofs = [], gables = [], inner = [], skirts = []
+  // From metres east and north back to the house's own two directions.
+  const [x0, y0] = place(0, 0), one = turned([1, 0]), two = turned([0, 1]), unplace = (x, y) => [(x - x0) * one[0] + (y - y0) * one[1], (x - x0) * two[0] + (y - y0) * two[1]]
   const over = (list, line, base, out) => {
     // The roof over a wall never sags, so a fan from one corner fills what is above the base.
     const ring = [at(...line[0].at, base), at(...line.at(-1).at, base), ...line.filter(({ z }) => z > base + .03).reverse().map(({ at: [x, y], z }) => at(x, y, z))]
@@ -275,7 +277,11 @@ export function houseOf(blocks, place, { open = [], chimneys = [], old } = {}) {
     const roof = part.planes.map((_, k) => slopeArea(part.r, part.planes, k)).filter(corners => corners.length > 2).map(corners => corners.map(([x, y, z]) => at(x, y, z)))
     planes.push(...roof)
     const others = parts.filter((_, k) => k !== n)
-    roofs.push({ planes: roof, hidden: (u, v) => others.some(({ r, planes }) => holds(r, u, v) && heightOf(planes, u, v) > heightOf(part.planes, u, v) - .02) })
+    roofs.push({ planes: roof, hidden: (x, y, out, level) => {
+      const under = ([u, v], more) => others.some(({ r, planes }) => holds(r, u, v) && heightOf(planes, u, v) > heightOf(part.planes, u, v) + more)
+      // No gutter hangs where the roof goes on right below it. And two gables may stand in one line: then the wall of the higher one is where the board of the lower one would go on.
+      return under(unplace(x, y), level ? -.25 : -.02) || !level && under(unplace(x - out[0] * .3, y - out[1] * .3), .05)
+    } })
     // Its own walls, where they stand on the roof of another part.
     const own = wallsOf(part), low = own.slice(0, 2), high = own.slice(2)
     for (const [a, b, out] of [[low, [high[0], low[1]], [0, -1]], [[high[0], low[1]], high, [1, 0]], [high, [low[0], high[1]], [0, 1]], [[low[0], high[1]], low, [-1, 0]]]) {

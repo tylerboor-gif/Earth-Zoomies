@@ -19,6 +19,7 @@
 #include "ZoomiesEarth.h"
 #include "ZoomiesTerrainSubsystem.h"
 #include "ZoomiesWork.h"
+#include "ZoomiesWorldLog.h"
 
 using namespace ZoomiesPlace;
 
