@@ -40,7 +40,7 @@ function post(mesh, [x, y], along, across, [dx, dy], low, high, colour, flag, { 
 }
 
 /** The edges of a roof, from its planes alone: which are eaves, which run up a gable, and which are ridges and hips. */
-export function roofEdges(planes, ring) {
+export function roofEdges(planes, ring, hidden = (x, y) => inRing(ring, x, y)) {
   const edges = new Map()
   const name = p => p.map(value => Math.round(value * 50)).join('/')
   for (const plane of planes) {
@@ -70,7 +70,7 @@ export function roofEdges(planes, ring) {
     let from = 0, best = [0, 0]
     for (let i = 0; i <= steps; i++) {
       const [x, y] = offset(between(edge.a, edge.b, (i + .5) / steps), edge.out, .03)
-      if (i < steps && !inRing(ring, x, y)) continue
+      if (i < steps && !hidden(x, y)) continue
       if (i - from > best[1] - best[0]) best = [from, i]
       from = i + 1
     }
@@ -98,8 +98,8 @@ export function roofOver(planes, [x, y, z]) {
 }
 
 /** Boards, gutters and caps for a pitched roof whose planes already stand at their height. */
-export function edgeRoof(mesh, planes, ring, { kind, roofKind, colour, trim, eave, ground }) {
-  const { eaves, rakes, ridges } = roofEdges(planes, ring)
+export function edgeRoof(mesh, planes, ring, { kind, roofKind, colour, trim, eave, ground, hidden }) {
+  const { eaves, rakes, ridges } = roofEdges(planes, ring, hidden)
   const { small: fine } = mesh
   const deep = kind === 'shed' ? .11 : kind === 'barn' ? .16 : .19
   const guttered = kind === 'house' || kind === 'rowhouse' || kind === 'church'

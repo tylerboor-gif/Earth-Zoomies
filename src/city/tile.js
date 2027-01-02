@@ -22,6 +22,7 @@ import { BRIDGE } from '../riverfront/front.js'
 import { missingHomes, readDoors } from './new-homes.js'
 import { roadWidths } from './road-widths.js'
 import { wallOfDrive } from '../yards/driveways.js'
+import { blockRoof, takeHouses } from '../facts/house.js'
 
 // One street tile: what every building is, its walls and roof, the roads and
 // the driveways. Pure data in and out, so that it runs in a worker.
@@ -804,12 +805,12 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   if (building.parent || metres.length > 1) shape = shape === 'mansard' ? shape : 'flat'
   // The scan knows better than the tags, which mostly guess as well.
   const survey = !building.parent && metres.length === 1 ? building.survey : undefined
-  const flat = survey?.wings.every(wing => !wing || wing.shape === 'flat')
-  if (survey) shape = flat && !small ? 'flat' : 'gable'
+  const house = survey && building.house, flat = house ? house.rise < .3 : survey?.wings.every(wing => !wing || wing.shape === 'flat')
+  if (survey) shape = flat && !small && !house ? 'flat' : 'gable'
   const limit = kind === 'church' ? 9 : kind === 'barn' ? 5.5 : building.area > 450 ? 4 : 5
   const terrace = look.terraced && !survey && !building.parent && metres.length === 1 && ['gable', 'hip'].includes(shape) && building.bottom <= 0
     ? terraceRoof(ring, doorA, step, { pitch: look.pitch || .7 }) : undefined
-  const pitched = terrace ?? (['gable', 'hip'].includes(shape) ? pitchedRoof(ring, { shape, pitch: look.pitch || .4, eave: look.eave || .3, measured: survey?.wings, limit: Math.min(limit, building.height * .55) }) : undefined)
+  const pitched = terrace ?? (house ? blockRoof(ring, { house, angle: building.turn }) : ['gable', 'hip'].includes(shape) ? pitchedRoof(ring, { shape, pitch: look.pitch || .4, eave: look.eave || .3, measured: survey?.wings, limit: Math.min(limit, building.height * .55) }) : undefined)
   let wallTop = building.height - building.bottom
   const curve = CURVES[building.roofShape === 'round' ? 'dome' : building.roofShape]
   if (curve && building.parent && metres.length === 1) {
@@ -820,9 +821,10 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   }
   if (survey) {
     // Eaves are measured from the ground around the house, and the floor lies a little above it.
+    const spots = house ? building.around : ring
     let around = 0
-    for (const point of ring) around += groundAt(...point) / ring.length
-    wallTop = Math.max(kind === 'shed' ? 1.7 : 2.1, around + survey.eave - floor)
+    for (const point of spots) around += groundAt(...point) / spots.length
+    wallTop = Math.max(kind === 'shed' ? 1.7 : 2.1, around + (house?.eave ?? survey.eave) - floor)
   } else if (pitched) {
     // A style may change the pitch, but never how many floors the house has.
     wallTop = Math.max(kind === 'shed' ? 1.9 : kind === 'church' ? 3.9 : 2.3, wallTop - pitched.rise * (look.usualPitch ?? look.pitch) / (look.pitch || 1))
@@ -846,14 +848,15 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
     }
     const roofs = pitched.planes.map(plane => plane.map(lift))
     if (terrace) addTerrace(mesh, terrace, { a: doorA, b: doorB, normal: step, eave, colour: look.wall === 2 ? colour : [128, 104, 80], trim: [222, 218, 206], seed, outward: (p, q) => outward(p, q, false) })
+    else if (house) for (const part of pitched.roofs) edgeRoof(mesh, part.planes.map(plane => plane.map(lift)), ring, { kind, roofKind, colour: roofColour, trim, eave: .4, ground: groundAt, hidden: part.hidden })
     else if (kind !== 'greenhouse') edgeRoof(mesh, roofs, ring, { kind, roofKind, colour: roofColour, trim, eave: look.eave, ground: groundAt })
     const gableWall = urban ? { wall: CITY_WALL, colour } : look.gable ?? { wall: look.wall, colour }
-    for (const gable of pitched.gables) {
+    for (const gable of pitched.inner ? [...pitched.gables, ...pitched.inner] : pitched.gables) {
       const points = gable.map(lift)
       const [a, b] = points, width = Math.hypot(b[0] - a[0], b[1] - a[1])
       const middle = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
       const normal = [(b[1] - a[1]) / width, (a[0] - b[0]) / width]
-      const sign = (middle[0] - centre[0]) * normal[0] + (middle[1] - centre[1]) * normal[1] > 0 ? 1 : -1
+      const out = gable.out ?? [middle[0] - centre[0], middle[1] - centre[1]], sign = out[0] * normal[0] + out[1] * normal[1] > 0 ? 1 : -1
       const start = mesh.count
       const along = points.map(p => ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / width)
       const first = Math.min(...along), across = Math.max(...along) - first
@@ -1033,7 +1036,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
       if (look.chimney && !terrace) addChimney(mesh, { planes, gables, ring, centre, angle: pitched.angle, seed, era: look.era, eave, rise: pitched.rise, floor, ground: groundAt, front: step,
         brick: look.wall === 2 ? colour : look.front?.colour })
       if (!terrace) addRoofDetails(mesh, planes, step, { seed, era: look.era, over: spot => roofOver(planes, spot) })
-      if (look.dormers) addDormers(mesh, planes, step, { count: look.dormers, wall: 1, colour: look.gable?.colour ?? (look.wall === 1 ? colour : [228, 225, 216]), roofKind, roofColour, bits: era })
+      if (look.dormers && !house) addDormers(mesh, planes, step, { count: look.dormers, wall: 1, colour: look.gable?.colour ?? (look.wall === 1 ? colour : [228, 225, 216]), roofKind, roofColour, bits: era })
     } else if (building.style === 'america' || building.style === 'south') {
       if (building.area > 150 && building.area < 1500) addSteeple(mesh, { gables, ring, front: step, eave, rise: pitched.rise, floor, colour: [232, 230, 223], roofColour, seed })
     }
@@ -1294,6 +1297,7 @@ export function composeTile({ x, y, streets, buildings, places, addresses, grid,
     }
   }
   const tracks = readTracks(street.transportation, toMetres, EXTENT), stations = takeStations(whole, tracks)
+  takeHouses(whole, refinements?.surveys, toUnits, footprintBounds)
   classify(whole, street, spots, lat, lon, refinements?.surveys)
   mesh.yards = new HomeYards()
   // Between towers a flat photograph never looks right, so a downtown stands at any height.
@@ -1426,8 +1430,8 @@ export function composeTile({ x, y, streets, buildings, places, addresses, grid,
 
   if (front) mesh.dropCliffs()
 
-  const suburbBuildings = solid.map(({ key, parent, hasParts, survey, rings, bounds, x: bx, y: by, seed, height, bottom, floor, roof, gable, kind, area }, i) =>
-    ({ id: parent || hasParts ? undefined : key, measured: Boolean(survey), rings, bounds, x: bx, y: by, seed, height, bottom, floor, roof, gable, kind, area, color: BUILDING_COLORS[i % BUILDING_COLORS.length] }))
+  const suburbBuildings = solid.map(({ key, parent, hasParts, survey, mapped, rings, bounds, x: bx, y: by, seed, height, bottom, floor, roof, gable, kind, area }, i) =>
+    ({ id: parent || hasParts ? undefined : key, measured: Boolean(survey), ...(mapped ? { mapped } : {}), rings, bounds, x: bx, y: by, seed, height, bottom, floor, roof, gable, kind, area, color: BUILDING_COLORS[i % BUILDING_COLORS.length] }))
   const cells = Array.from({ length: GRID_SIZE * GRID_SIZE }, () => [])
   for (const building of suburbBuildings) {
     const [left, top, right, bottom] = building.bounds.map(value => gridIndex(value, EXTENT))

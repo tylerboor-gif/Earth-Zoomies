@@ -3,7 +3,7 @@ import { degreeMetres } from '../src/live-ground/recipe.js'
 
 // Shares the work out: tiles among a few workers that build and keep them, photographs and trees between two more,
 // and the laser scan to one. The game asks for the nearest tile first.
-const TILERS = 2, PAINTERS = 2, REACH = 330, BUDGET = 1.4e6
+const TILERS = 2, PAINTERS = 2, REACH = 330, CLOSE = 140, BUDGET = 2.4e6
 
 const URGENT = new Set(['tile', 'sheet', 'claims', 'here', 'skyline', 'models']), SOON = new Set(['near', 'middle'])
 // Work for a place that he has left is dropped. The newest tile asked for tells where he is, or will be.
@@ -119,8 +119,8 @@ async function homesNear() {
 }
 
 /** Measures the homes around a spot. Answers once for each tile that has better roofs now. */
-function measure({ id, lat, lon }) {
-  scan = { id: ++order, lat, lon, answer: id }
+function measure({ id, lat, lon, whole }) {
+  scan = { id: ++order, lat, lon, answer: id, whole }
   if (!scanner) {
     scanner = new Worker('lidar.js')
     scanner.addEventListener('message', async ({ data }) => {
@@ -134,17 +134,18 @@ function measure({ id, lat, lon }) {
         const homes = await homesNear()
         if (!homes) return
         for (const { id, tile } of homes) scan.homes.set(id, tile)
-        scanner.postMessage({ id: scan.id, homes })
-      } else if (data.surveys) void improve(data.surveys)
+        scanner.postMessage({ id: scan.id, homes, blocks: true })
+      } else if (data.surveys) void improve(data)
       else self.postMessage({ id: scan.answer, op: 'measure', found: 0, retry: Boolean(data.retry) })
     })
   }
   const known = [...tiles.values()].find(place => Math.abs(place.lat - lat) * 111195 < place.wide / 2 && touches(place, 0, .71))
-  scanner.postMessage({ id: scan.id, lat, lon, expected: known?.middle ?? 0, reach: REACH, budget: BUDGET, index: 'game://sources.json' })
+  scanner.postMessage({ id: scan.id, lat, lon, expected: known?.middle ?? 0, reach: REACH, budget: BUDGET, close: CLOSE, index: 'game://sources.json' })
 }
 
-async function improve(surveys) {
-  const { homes, answer } = scan, found = new Map()
+/** The simple roofs come first. The true forms of the houses follow in a few lots, those around him first. */
+async function improve({ surveys, more, done, shaped, time }) {
+  const { homes, answer, whole } = scan, found = new Map()
   for (const [id, survey] of Object.entries(surveys)) {
     const key = homes.get(id)
     if (!found.has(key)) found.set(key, {})
@@ -159,7 +160,9 @@ async function improve(surveys) {
       console.warn(`The measured roofs of ${key}: ${error.message}`)
     }
   }))
-  self.postMessage({ id: answer, op: 'measure', found: Object.keys(surveys).length })
+  if (done && shaped) console.log(`Laser scan: the true forms of ${shaped} houses took ${(time / 1000).toFixed(1)} s.`)
+  // Who asks for the whole of it waits for the last lot.
+  if (whole ? done : !more) self.postMessage({ id: answer, op: 'measure', found: Object.keys(surveys).length })
 }
 
 // Without its own compiler the script engine is some five times slower. The log should say so.

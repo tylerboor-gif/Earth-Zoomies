@@ -4,6 +4,7 @@ import { createLazPerf } from 'laz-perf/lib/worker/index.js'
 import wasm from 'laz-perf/lib/worker/laz-perf.wasm?url'
 import { Bins, drift, fitRoof } from './fit.js'
 import { groundFrom, heightGrid } from './grid.js'
+import { blocksOf } from '../facts/blocks.js'
 import { nodesNear, readPoints, withinBudget } from './octree.js'
 import { planeAt, sourcesAt } from './sources.js'
 
@@ -12,6 +13,8 @@ const AT_ONCE = 6
 const KEEP = 24e6 // bytes of packed files, so that a walk down the street reads few of them twice
 const FEET = .3048
 const files = new Map()
+// The true forms of houses that were asked for already, and false for those that have none.
+const forms = new Map()
 let kept = 0, laz, index, scan, reading, begin
 
 async function read(url, signal, as = 'json') {
@@ -54,14 +57,14 @@ function turn(id, signal) {
   })
 }
 
-async function readScan(source, { id, lat, lon, reach, budget, expected }, signal) {
+async function readScan(source, { id, lat, lon, reach, budget, close, expected }, signal) {
   const survey = await file(`${source.url}ept.json`, signal, 'json'), plane = planeAt(lat, lon, source.zone)
   const nodes = await nodesNear(survey, plane.at, reach * plane.unit, SPACING * plane.unit, key => file(`${source.url}ept-hierarchy/${key}.json`, signal, 'json'))
-  const { nodes: chosen } = withinBudget(survey, plane.at, nodes, budget)
+  const { nodes: chosen } = withinBudget(survey, plane.at, nodes, budget, (close ?? 0) * plane.unit)
   if (!chosen.length) return undefined
   laz ??= createLazPerf({ locateFile: () => wasm })
   const unpack = await laz
-  const points = { east: [], north: [], up: [], kind: [], first: [] }
+  const points = { east: [], north: [], up: [], kind: [], first: [], last: [] }
   // Fetching costs next to nothing. Unpacking keeps a core busy, so it waits until the page says so.
   const queue = [...chosen], packed = []
   let bytes = 0
@@ -86,7 +89,7 @@ async function readScan(source, { id, lat, lon, reach, budget, expected }, signa
   if (!ground) return undefined
   const { east, north, up } = points
   const above = Float32Array.from(up, (z, i) => z - ground(east[i], north[i]))
-  return { above, points, bytes, year: source.year }
+  return { above, points, ground, bytes, year: source.year }
 }
 
 async function start(job) {
@@ -103,9 +106,9 @@ async function start(job) {
       })
       signal.throwIfAborted()
       if (!found) continue
-      const { above, points, bytes, year } = found
+      const { above, points, ground, bytes, year } = found
       const bins = new Bins(points, above), grid = heightGrid(points, above, job.reach)
-      scan = { id: job.id, bins, reach: job.reach }
+      scan = { id: job.id, bins, reach: job.reach, close: job.close, ground, up: Float32Array.from(points.up), last: Uint8Array.from(points.last) }
       self.postMessage({ id: job.id, ready: true, year, bytes, points: above.length, time: performance.now() - began,
         grid: { ...grid, lat: job.lat, lon: job.lon, year } }, [grid.height.buffer, grid.marks.buffer])
       return
@@ -118,7 +121,54 @@ async function start(job) {
 
 const away = ring => Math.hypot(...ring[0])
 
-function fit({ id, homes }) {
+/** The blocks of one house, counted from the first corner of its outline and the ground around it. */
+function formOf(home, survey, homes) {
+  const { bins, shift, up, last, ground } = scan, { above, kind } = bins.points, by = survey?.moved ?? [0, 0], moved = [shift[0] + by[0], shift[1] + by[1]]
+  const ring = home.ring.map(([x, y]) => [x + moved[0], y + moved[1]]), [x0, y0, x1, y1] = ring.reduce(([a, b, c, d], [x, y]) => [Math.min(a, x), Math.min(b, y), Math.max(c, x), Math.max(d, y)], [Infinity, Infinity, -Infinity, -Infinity])
+  const middle = [(x0 + x1) / 2, (y0 + y1) / 2], points = bins.select(x0 - 3.5, y0 - 3.5, x1 + 3.5, y1 + 3.5, k => [bins.points.east[k], bins.points.north[k], up[k], above[k], last[k] && kind[k] !== 2])
+  const others = homes.filter(other => other !== home && other.ring.some(([x, y]) => Math.hypot(x + shift[0] - middle[0], y + shift[1] - middle[1]) < 45)).map(({ ring }) => ring.map(([x, y]) => [x + shift[0], y + shift[1]]))
+  const found = blocksOf(ring, { middle, points }, others)
+  if (!found || found.on < .78) return undefined
+  const around = ring.reduce((sum, [x, y]) => sum + ground(x, y), 0) / ring.length
+  return { angle: found.angle, at: [middle[0] - ring[0][0], middle[1] - ring[0][1]], on: found.on, parts: found.blocks.map(({ r, planes }) => ({ r, planes: planes.map(([a, b, c]) => [a, b, c - around]) })) }
+}
+
+/** A survey from the blocks alone, where no simple roof fitted. */
+const surveyOf = ({ angle, parts }) => {
+  const tops = parts.map(({ r: [x0, y0, x1, y1], planes }) => { const at = [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [(x0 + x1) / 2, (y0 + y1) / 2]].map(([x, y]) => Math.min(...planes.map(([a, b, c]) => a * x + b * y + c))); return [(x1 - x0) * (y1 - y0), Math.min(...at), Math.max(...at)] })
+  const [, eave] = tops.reduce((best, one) => one[0] > best[0] ? one : best)
+  return { eave, ridge: Math.max(...tops.map(([,, high]) => high)), shape: 'gable', turn: angle, wings: [] }
+}
+
+const withForm = (survey, blocks) => { const all = survey ?? surveyOf(blocks); return { ...all, ridge: Math.max(all.ridge, surveyOf(blocks).ridge), blocks } }
+
+/** The true forms, those nearest to him first. They take a while, so they come in a few lots. */
+async function shape(id, homes, surveys, began) {
+  const { close } = scan, near = homes.filter(home => away(home.ring) < close + 60).sort((a, b) => away(a.ring) - away(b.ring))
+  let lot = {}, sent = performance.now(), many = 0, size = 0
+  for (const home of near) {
+    if (forms.has(home.id)) continue
+    await new Promise(resolve => setTimeout(resolve))
+    if (scan?.id !== id) return
+    let blocks
+    try { blocks = formOf(home, surveys[home.id], homes) } catch (error) { console.warn(`The form of a house: ${error.message}`) }
+    // Further away the points are too few for a last word.
+    if (blocks || away(home.ring) < close) forms.set(home.id, blocks ?? false)
+    if (forms.size > 3000) forms.delete(forms.keys().next().value)
+    if (!blocks) continue
+    many++
+    lot[home.id] = withForm(surveys[home.id], blocks)
+    // First those around him, then rarely: each lot has the tiles put together again.
+    if (++size < 14 || many > 14 && performance.now() - sent < 6000) continue
+    self.postMessage({ id, surveys: lot, more: true })
+    lot = {}
+    size = 0
+    sent = performance.now()
+  }
+  self.postMessage({ id, surveys: lot, more: true, done: true, asked: homes.length, shaped: many, time: performance.now() - began })
+}
+
+function fit({ id, homes, blocks }) {
   if (scan?.id !== id) return
   const began = performance.now()
   if (!scan.shift) {
@@ -128,9 +178,11 @@ function fit({ id, homes }) {
   const surveys = {}
   for (const home of homes) {
     const survey = fitRoof(home.ring, scan.bins, scan.shift)
-    if (survey) surveys[home.id] = survey
+    const form = blocks && forms.get(home.id)
+    if (survey || form) surveys[home.id] = form ? withForm(survey, form) : survey
   }
   self.postMessage({ id, surveys, asked: homes.length, time: performance.now() - began })
+  if (blocks) void shape(id, homes, surveys, performance.now())
 }
 
 self.onmessage = ({ data }) => {

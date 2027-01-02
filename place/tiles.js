@@ -381,9 +381,9 @@ const UNMEASURED = new Set(['tower', 'deco', 'monument', 'arcade', 'canopy', 'si
 /** The homes of a tile within reach of a spot: their outlines in metres from it. */
 function homes({ x, y, lat, lon, reach }) {
   const known = kept.get(`${x}/${y}`), metres = degreeMetres(lat), list = []
-  for (const { id, rings, area, height, kind } of known?.made.suburbBuildings ?? []) {
+  for (const { id, rings, mapped, area, height, kind } of known?.made.suburbBuildings ?? []) {
     if (!id || rings.length > 1 || area > 1500 || height > 26 || UNMEASURED.has(kind)) continue
-    const ring = rings[0].map(point => {
+    const ring = (mapped ?? rings[0]).map(point => {
       const at = fromTilePosition(known.made, point.x, point.y)
       return [(at.lon - lon) * metres.east, (at.lat - lat) * metres.north]
     })

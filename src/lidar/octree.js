@@ -48,10 +48,10 @@ export async function nodesNear(survey, at, reach, spacing, page) {
   return found.filter(([key]) => nodeBox(survey, key).size < reach * 2 * WIDEST)
 }
 
-/** The nodes to read within a budget of points: all the coarse ones, then the finest ones closest first. */
-export function withinBudget(survey, at, nodes, budget) {
+/** The nodes to read within a budget of points: all the coarse ones, then the finest ones closest first. What is nearer than `close` comes before everything else. */
+export function withinBudget(survey, at, nodes, budget, close = 0) {
   const order = nodes.map(([key, points]) => ({ key, points, depth: nodeBox(survey, key).depth, distance: nodeDistance(survey, key, at) }))
-    .sort((a, b) => a.depth - b.depth || a.distance - b.distance)
+    .sort((a, b) => (b.distance < close) - (a.distance < close) || a.depth - b.depth || a.distance - b.distance)
   const chosen = []
   let total = 0
   for (const node of order) {
@@ -66,7 +66,7 @@ const IGNORED = new Set([7, 18])
 
 /**
  * Unpacks one LAZ file into lists of metres around the spot.
- * into: { east, north, up, kind, first } arrays that grow.
+ * into: { east, north, up, kind, first } arrays that grow, and `last` where one wants to know which points ended their pulse.
  */
 export function readPoints(laz, bytes, plane, reach, into) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
@@ -91,7 +91,9 @@ export function readPoints(laz, bytes, plane, reach, into) {
       into.north.push(north)
       into.up.push(HEAP32[word + 2] * scale[2] + offset[2])
       into.kind.push(kind)
-      into.first.push((order & (modern ? 15 : 7)) <= 1 ? (modern ? order >> 4 : order >> 3 & 7) > 1 ? 2 : 1 : 0)
+      const nth = order & (modern ? 15 : 7), of = modern ? order >> 4 : order >> 3 & 7
+      into.first.push(nth <= 1 ? of > 1 ? 2 : 1 : 0)
+      into.last?.push(nth >= of ? 1 : 0)
     }
   } finally {
     reader.delete()
