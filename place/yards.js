@@ -2,7 +2,9 @@
 // walks and patios keep straight edges. The trees and houses of the game stand there instead, and throw their own shade.
 import { VectorTile, classifyRings } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
+import { FINE } from './cover.js'
 import { LAWN } from './even.js'
+import { WOODS, floorAt, layFloor, wildWoods } from './woods.js'
 import { fillRings, fillShapes } from '../src/yards/outline.js'
 import { findDriveways } from '../src/yards/driveways.js'
 import { calmLawns, layOut } from '../src/yards/plan.js'
@@ -14,8 +16,8 @@ const ROADS = { motorway: 11, trunk: 10, primary: 10, secondary: 10, tertiary: 9
 const WALKED = ['secondary', 'tertiary', 'minor'], SIDEWALK = 1.4
 // Square metres of what counts as a home. Anything larger keeps its roof as the photograph shows it.
 const SMALLEST = 55, LARGEST = 900
-// Old leaves and needles, as they look from above.
-const LITTER = [80, 73, 47]
+// The floor of a wood at the spot of the moment, see woods.js.
+const LITTER = [0, 0, 0]
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value))
 const smooth = (low, high, value) => { const t = clamp((value - low) / (high - low), 0, 1); return t * t * (3 - 2 * t) }
 
@@ -226,7 +228,7 @@ function strip(a, b, half) {
  * rest: awaited between the steps, so that others get their turn; it throws once nobody needs this any more. Returns how many parts were cleared, the drives of the homes: { id: [u, v, width in metres] }, and the middles of the sidewalks and patios:
  * { points, half: half as wide, in metres }, all across and down the tile from 0 to 1. A sidewalk is too fine for the photograph, so the ground below it is grass.
  */
-export async function clearYards({ size, pixels }, near, land, rest) {
+export async function clearYards({ size, pixels }, near, land, rest, closed) {
   const side = size >> 1, parts = 2, rim = 48, share = side / parts, drives = {}, paths = []
   if (!(land?.streets?.byteLength ?? land?.streets?.length)) return { done: 0, drives, walks: paths }
   // Every part reads the photograph as it was, also where the one before has changed it.
@@ -236,6 +238,7 @@ export async function clearYards({ size, pixels }, near, land, rest) {
     for (let c = 0; c < 3; c++) seen[to + 2 - c] = pixels[a + c] + pixels[a + 4 + c] + pixels[b + c] + pixels[b + 4 + c] >> 2
     seen[to + 3] = 255
   }
+  const woods = new Uint8Array(WOODS * WOODS), made = new Set(), ready = (s, t) => made.has(Math.floor(t * parts) * parts + Math.floor(s * parts))
   let done = 0
   for (let j = 0; j < parts; j++) for (let i = 0; i < parts; i++) {
     const x0 = Math.max(0, i * share - rim), y0 = Math.max(0, j * share - rim), width = Math.min(side, (i + 1) * share + rim) - x0, height = Math.min(side, (j + 1) * share + rim) - y0
@@ -271,6 +274,8 @@ export async function clearYards({ size, pixels }, near, land, rest) {
     await rest()
     const gains = evenLawns({ ...map, metre }, homely) ?? [1, 1, 1], floor = woodland({ ...map, metre })
     const from = [i * share, j * share], to = [(i + 1) * share, (j + 1) * share]
+    for (let y = j * WOODS / parts; y < (j + 1) * WOODS / parts; y++) for (let x = i * WOODS / parts; x < (i + 1) * WOODS / parts; x++) woods[y * WOODS + x] = floor[Math.min((height >> 1) - 1, Math.floor(((y + .5) * side / WOODS - y0) / 2)) * (width >> 1) + Math.min((width >> 1) - 1, Math.floor(((x + .5) * side / WOODS - x0) / 2))] * 255
+    made.add(j * parts + i)
     for (const { id, middle: [x, y] } of homes) {
       const drive = found.get(id)
       if (drive && x + x0 >= from[0] && y + y0 >= from[1] && x + x0 < to[0] && y + y0 < to[1]) drives[id] = [(drive.point[0] + x0) / side, (drive.point[1] + y0) / side, drive.width]
@@ -287,11 +292,17 @@ export async function clearYards({ size, pixels }, near, land, rest) {
       }
     }
     await rest()
-    lay(pixels, size, { ...map, kept, floor, gains, tones: roadTones({ image, roads, kind: map.kind, ...area }) }, { x0, y0, from, to })
+    lay(pixels, size, { ...map, kept, floor, metre, gains, tones: roadTones({ image, roads, kind: map.kind, ...area }) }, { x0, y0, from, to })
     for (const { ring } of homes) roof(pixels, size, ring, shifts.get(ring), { image, infrared, width, height }, { x0, y0 })
     done++
   }
-  return { done, drives, walks: paths }
+  if (closed) {
+    const { stone } = land, hard = (s, t) => { const k = Math.floor(t * FINE) * FINE + Math.floor(s * FINE); return stone && stone[k >> 3] >> (k & 7) & 1 }
+    wildWoods(woods, closed, ready)
+    await rest()
+    layFloor({ size, pixels }, woods, land.wide, ready, hard)
+  }
+  return { done, drives, walks: paths, woods }
 }
 
 /**
@@ -371,7 +382,7 @@ function woodland({ kind, width, height, metre }) {
 }
 
 /** Puts the cleared ground into the photograph, and leaves alone what the photograph shows well. */
-function lay(pixels, size, { kept, floor, width, height, soft, hard, paved, kind, lots, gains, tones }, { x0, y0, from, to }) {
+function lay(pixels, size, { kept, floor, metre, width, height, soft, hard, paved, kind, lots, gains, tones }, { x0, y0, from, to }) {
   const w = width >> 1, h = height >> 1, colour = [0, 0, 0], own = [0, 0, 0]
   // How much of the photograph itself shows, softly from one kind of ground to the next.
   const grown = blur(Float32Array.from(kind, what => what === GROUND.growing ? .55 : what === GROUND.bare ? .35 : 0), width, height, 1), slabs = blur(Float32Array.from(kind, (what, k) => lots?.[k] ? .8 : what === GROUND.paved ? .35 : 0), width, height, 1)
@@ -389,16 +400,17 @@ function lay(pixels, size, { kept, floor, width, height, soft, hard, paved, kind
     }
     const alive = 1 - mix(soft, 3) / 255 * (gains.dry ?? 0)
     const n = vi * w + ui, litter = (floor[n] * (1 - gx) + floor[n + 1] * gx) * (1 - gy) + (floor[n + w] * (1 - gx) + floor[n + w + 1] * gx) * gy
+    if (litter > .01) floorAt((X + .5) / 2 / metre, (Y + .5) / 2 / metre, LITTER)
     let grey = 0
     for (let c = 0; c < 3; c++) {
       own[c] = pixels[at + 2 - c] * (1 + (gains[c] - 1) * (1 - stone) * alive) * (1 - .12 * stone)
-      const lawn = mix(soft, c) + (LITTER[c] - mix(soft, c)) * litter * .65, slab = mix(hard, c) * .88
+      const lawn = mix(soft, c) + (LITTER[c] - mix(soft, c)) * litter * .92, slab = mix(hard, c) * .88
       colour[c] = lawn + (slab - lawn) * stone
       grey += slab / 3
     }
     // Paving is grey, and grass has to read as grass from close by too.
     for (let c = 0; c < 3; c++) colour[c] += (grey * [1.02, 1, .96][c] - colour[c]) * stone * .6
-    const spot = Math.round(y) * width + Math.round(x), open = (1 - stone) * grown[spot] + stone * slabs[spot]
+    const spot = Math.round(y) * width + Math.round(x), open = (1 - stone) * grown[spot] * (1 - litter) + stone * slabs[spot]
     for (let c = 0; c < 3; c++) pixels[at + 2 - c] = clamp(pixels[at + 2 - c] + (colour[c] + (own[c] - colour[c]) * open - pixels[at + 2 - c]) * change, 0, 255)
   }
 }

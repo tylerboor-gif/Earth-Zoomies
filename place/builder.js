@@ -110,7 +110,7 @@ const placed = ({ x, y }) => ({ x, y })
 
 async function trees({ x, y }) {
   const { land } = await ask('landscape', { x, y }), place = placeOf(x, y)
-  return painterOf((x + y) % PAINTERS).ask('trees', { x, y, ...land, sharp: place.sharp, closed: place.closed, grid: scan?.grid && touches(place, REACH * 1.42, .71) ? scan.grid : undefined })
+  return painterOf((x + y) % PAINTERS).ask('trees', { x, y, ...land, sharp: place.sharp, closed: place.closed, woods: place.woods, grid: scan?.grid && touches(place, REACH * 1.42, .71) ? scan.grid : undefined })
 }
 
 async function homesNear() {
@@ -185,9 +185,9 @@ const WORK = {
   photo: async job => {
     // The sharp photograph shows the ground without its trees and houses, and has to know where they are.
     const land = job.zoom > 17 ? (await ask('landscape', job).catch(() => undefined))?.land : undefined
-    const { drives, walks, bays, crowns, closed, ...picture } = await painterOf((job.x + job.y) % PAINTERS).ask('photo', { ...job, land: land && { rings: land.rings, ids: land.ids, streets: land.streets, wide: land.wide, stone: land.stone } })
+    const { drives, walks, bays, crowns, closed, woods, ...picture } = await painterOf((job.x + job.y) % PAINTERS).ask('photo', { ...job, land: land && { rings: land.rings, ids: land.ids, streets: land.streets, wide: land.wide, stone: land.stone } })
     // Garages move to where the real drives end, so that the drive of the house and the one in the photograph are one.
-    if (crowns?.length) Object.assign(placeOf(job.x, job.y), { sharp: crowns, closed })
+    if (crowns?.length) Object.assign(placeOf(job.x, job.y), { sharp: crowns, closed, woods })
     const more = drives && Object.keys(drives).length || walks?.length || bays?.length
     if (more || crowns?.length) void (more ? ask('improve', { ...placed(job), drives, walks, bays }) : Promise.resolve()).then(async better => {
       if (better?.gone) return
