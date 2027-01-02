@@ -559,7 +559,7 @@ void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
 		const FColor Tint = Lawn->Tints[Cell];
 		const auto Put = [&](float Right, float Down)
 		{
-			Places[Set].Emplace(Turn, FVector((I + Right) * Lawn->Cell - Half, (J + Down) * Lawn->Cell - Half, Z), Size);
+			Places[Set].Emplace(Turn, FVector((I + Right) * Lawn->Cell - Half, (J + Down) * Lawn->Cell - Half, Z + FMath::Clamp(East, -30.0f, 30.0f) * (Right - 0.5f) + FMath::Clamp(South, -30.0f, 30.0f) * (Down - 0.5f)), Size);
 			// The last one: how far downwind it stands, in metres, so that gusts run over the lawn.
 			Data[Set].Append({ Tint.R / 128.0f, Tint.G / 128.0f, Tint.B / 128.0f, float(Spot.X * 0.0086 + Spot.Y * 0.0051) });
 		};
