@@ -17,7 +17,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import wonder_places  # noqa: E402
 
-BUILD = 6                                                                       # raise it, and every wonder is made again
+BUILD = 7                                                                       # raise it, and every wonder is made again
 ROOT = "/ZoomiesWonders"
 ART = HERE.parents[1] / "Art"
 WONDERS = ("giza", "pharos", "olympia", "mausoleum", "babylon", "rhodes", "artemis")
@@ -74,7 +74,7 @@ def bring(source, folder, name, options=None):
 
 # --- Pictures -------------------------------------------------------------------
 
-def picture(source, folder, kind, cut=0):
+def picture(source, folder, kind):
     name = source.stem if source.stem.startswith("T_") else f"T_{source.stem}"
     path = f"{folder}/{name}"
     if not library.does_asset_exist(path):
@@ -87,8 +87,6 @@ def picture(source, folder, kind, cut=0):
         made.set_editor_property("compression_settings", {"normal": compression.TC_NORMALMAP, "rough": compression.TC_MASKS}.get(kind, compression.TC_DEFAULT))
         if kind == "normal":
             made.set_editor_property("flip_green_channel", True)      # the files have green pointing up
-        if cut:                                                           # or fine leaves are gone from afar, and trees stand bare
-            tell(made, do_scale_mips_for_alpha_coverage=True, alpha_coverage_thresholds=unreal.Vector4(0, 0, 0, cut))
         library.save_loaded_asset(made)
     return unreal.load_asset(path)
 
@@ -140,6 +138,10 @@ Normal = normalize(float3((N.Noise(Leaf) - 0.5f) * 1.1f * Near, (N.Noise(Leaf + 
 float Strand = smoothstep(0.25f, 0.75f, N.Noise(float2(UV.x * 9.0f + (P.x + P.y) * 1.3f, UV.y * 2.2f)));
 float3 Made = lerp(Colour * 0.86f, Deep, Green) * (0.62f + 0.72f * Twig);
 return Made * lerp(1.0f, 0.24f + 0.52f * Strand, Hang);
+"""
+# In the small copies of a picture fine leaves fade to nothing, and trees would stand bare from afar.
+FULL = """
+return A * (1.0f + 1.7f * (1.0f - 0.85f * Hang) * smoothstep(2500.0f, 16000.0f, distance(Where, Eye)));
 """
 WAVES = NOISE + """
 float2 At = UV * Size.xy;
@@ -295,7 +297,8 @@ def surface(name, plain, leaf=False, **settings):
     if leaf:
         where = g.node(unreal.MaterialExpressionTruncateLWC)
         edit.connect_material_expressions(g.node(unreal.MaterialExpressionWorldPosition), "", where, "")
-        painted = g.custom(LEAVES, {"Colour": drawn, "Where": where, "UV": uv, "Hang": g.number("Hang", 0.0), "Depth": g.node(unreal.MaterialExpressionPixelDepth)}, Normal=Out.CMOT_FLOAT3)
+        hang = g.number("Hang", 0.0)
+        painted = g.custom(LEAVES, {"Colour": drawn, "Where": where, "UV": uv, "Hang": hang, "Depth": g.node(unreal.MaterialExpressionPixelDepth)}, Normal=Out.CMOT_FLOAT3)
     else:
         painted = drawn
     g.out(painted, Property.MP_BASE_COLOR)
@@ -308,7 +311,11 @@ def surface(name, plain, leaf=False, **settings):
     else:
         g.shine(g.custom("return Map * Glow.rgb;", {"Map": (glow, "RGB"), "Glow": g.color("Glow", 0, 0, 0)}))
     mode = settings.get("blend_mode")
-    if mode == unreal.BlendMode.BLEND_MASKED:
+    if leaf:
+        eye = g.node(unreal.MaterialExpressionTruncateLWC)
+        edit.connect_material_expressions(g.node(unreal.MaterialExpressionCameraPositionWS), "", eye, "")
+        g.out(g.custom(FULL, {"A": (color, "A"), "Where": where, "Eye": eye, "Hang": hang}, Out.CMOT_FLOAT1), Property.MP_OPACITY_MASK)
+    elif mode == unreal.BlendMode.BLEND_MASKED:
         g.out(color, Property.MP_OPACITY_MASK, "A")
     elif mode == unreal.BlendMode.BLEND_TRANSLUCENT:
         g.out(g.custom("return A * Share;", {"A": (color, "A"), "Share": g.number("Share", 1.0)}, Out.CMOT_FLOAT1), Property.MP_OPACITY)
@@ -411,7 +418,7 @@ def dress(wonder, book, masters):
             uri = m["maps"][kind]
             if uri:
                 shared = uri.startswith("stone/")
-                maps[key] = picture((ART if shared else source) / uri, f"{ROOT}/Stone" if shared else f"{folder}/Pictures", kind, .43 if kind == "color" and (m["leaf"] or m["mode"] == "MASK") else 0)
+                maps[key] = picture((ART if shared else source) / uri, f"{ROOT}/Stone" if shared else f"{folder}/Pictures", kind)
         numbers = {"HasCorner": painted, "RoughBase": m["rough"], "MetalBase": m["metal"], "Steep": m["slope"], "Bronze": m["bronze"] and painted, "Shade": m["shade"] and painted, "Share": m["color"][3]}
         colors = {"Paint": m["color"], "Glow": m["glow"]}
         stone = m["stone"]
