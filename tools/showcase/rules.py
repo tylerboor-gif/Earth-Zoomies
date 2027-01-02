@@ -3,6 +3,7 @@ from build_house import *
 # colours and shares counted on 766 real houses (s16b_sort.py)
 BR=[(.51,.42,.35),(.57,.47,.40),(.46,.37,.31),(.62,.53,.45),(.42,.33,.27),(.36,.28,.24),(.50,.31,.25),(.44,.27,.22)]; BRW=np.array([.17,.16,.14,.12,.10,.09,.12,.10])
 SI=[(.87,.87,.87),(.71,.69,.65),(.65,.64,.61),(.77,.76,.73),(.45,.46,.46),(.74,.73,.69),(.60,.59,.56),(.54,.54,.54),(.52,.51,.48),(.82,.84,.83),(.81,.80,.77),(.69,.72,.76)]; SIW=np.array([.14,.12,.10,.09,.08,.08,.08,.07,.07,.06,.06,.05])
+LOW=[]      # how often that was done, for a look at the rule
 def pick(rng,c,w): return tuple(np.clip(np.array(c[rng.choice(len(c),p=w/w.sum())])+rng.normal(0,.012),0,.9))
 RO=[(.20,.21,.23),(.24,.22,.20),(.27,.28,.29),(.17,.17,.18),(.30,.24,.19)]
 def style(rng):
@@ -123,6 +124,20 @@ def guess(h,front,seed,roof=None,seen=None,hint=(),stacks=()):
                     near=list(taken)
                     for r in R_(k): taken[:]=near; put(r,'window',**(dict(shutters=True) if blinds and k==1 and street and room>2.1 else {})); near.append(r); top.append(hz)
                     taken[:]=near
+        # above a porch the upper floor often shows less than a full window's height: low windows there, or the front stays blank from side to side
+        if street and z1-b>3.5 and max(top,default=z0)<b+3. and shapely.contains_xy(P_,tx,np.full(len(tx),z1-.12)).mean()>.55:
+            for hh in (1.15,.85):
+                g=[q for q in free(z1-.34-hh,z1-.34,taken) if q[1]-q[0]>1.4]
+                if not g: continue
+                for a_,c_ in g:
+                    n=max(int((c_-a_)/2.7),1); [put((a_+(c_-a_)*(i+.5)/n-.45,z1-.34-hh,a_+(c_-a_)*(i+.5)/n+.45,z1-.34),'window') for i in range(n)]
+                top.append(z1-.34); LOW.append(n); break
+        # a dormer or a low gable over the garage: what is too low for the rows still has a window or two
+        if street and not top and z0>b+2.2:
+            for hh in (1.15,.85):
+                g=[q for q in free(z0+.34,z0+.34+hh,taken) if q[1]-q[0]>1.15]
+                if not g: continue
+                a_,c_=max(g,key=lambda q:q[1]-q[0]); n=max(int((c_-a_)/2.2),1); [put((a_+(c_-a_)*(i+.5)/n-.45,z0+.34,a_+(c_-a_)*(i+.5)/n+.45,z0+.34+hh),'window') for i in range(n)]; top.append(z0+.34+hh); LOW.append(n); break
         # a small window under the ridge, where the gable leaves room above the last row
         peak=tx[shapely.contains_xy(P_,tx,np.full(len(tx),z1-.35))]
         if street and len(peak) and np.ptp(peak)<1.6 and z1-max(top,default=z0)>2.3 and z1>h.base+4.5:
