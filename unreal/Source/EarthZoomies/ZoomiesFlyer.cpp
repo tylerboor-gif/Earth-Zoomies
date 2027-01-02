@@ -233,12 +233,16 @@ void AZoomiesFlyer::Carry(const FVector& Location, const FVector& Velocity, doub
 void AZoomiesFlyer::Recover()
 {
 	const FZoomiesFlightState& State = Flight->GetState();
-	if (bInSpace || bFrozen || State.bOpeningFall || State.bCarried || (Portals && Portals->IsInside())) return;
+	if (bInSpace || bFrozen || State.bOpeningFall || State.bCarried) return;
 	const FVector Up = GetUpAt(GetActorLocation());
 	FVector To = GetActorLocation() + Up * 300.0;
 	FHitResult Roof;
 	// From above, because walls and ground have only one side: from inside they aren't there.
-	if (State.Clearance < 100.0 && Earth->FindGround(To + Up * 60000.0, Roof, this, 1000.0))
+	const FVector Above = To + Up * 60000.0;
+	// A wonder is ordinary models, which the sweeps of the flight meet too.
+	const bool bRoof = Portals && Portals->IsInside() ? GetWorld()->LineTraceSingleByChannel(Roof, Above, Above - Up * 100000.0, ECC_Pawn, FCollisionQueryParams(SCENE_QUERY_STAT(ZoomiesRecover), true, this))
+		: Earth->FindGround(Above, Roof, this, 1000.0);
+	if (State.Clearance < 100.0 && bRoof)
 	{
 		To += Up * FMath::Max(0.0, FVector::DotProduct(Roof.ImpactPoint - To, Up) + 300.0);
 	}
@@ -299,7 +303,7 @@ void AZoomiesFlyer::HearEvent(EZoomiesEvent Event, FVector Location, FVector, do
 		if (UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this)) Events->OnCrater.Broadcast(Location, Broken);
 	}
 	const bool bLoud = Event == EZoomiesEvent::SonicBoom || Event == EZoomiesEvent::HypersonicSurge
-		|| Event == EZoomiesEvent::HeroLanding || Event == EZoomiesEvent::Knockback || Event == EZoomiesEvent::Smash;
+		|| Event == EZoomiesEvent::HeroLanding || Event == EZoomiesEvent::Knockback || Event == EZoomiesEvent::Smash || Event == EZoomiesEvent::ThunderStart;
 	UZoomiesMusic* Music = bLoud ? UZoomiesMusic::Get(this) : nullptr;
 	if (Music) Music->Duck(static_cast<float>(Strength));
 }
