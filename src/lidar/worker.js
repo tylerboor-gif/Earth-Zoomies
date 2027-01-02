@@ -5,6 +5,7 @@ import wasm from 'laz-perf/lib/worker/laz-perf.wasm?url'
 import { Bins, drift, fitRoof } from './fit.js'
 import { groundFrom, heightGrid } from './grid.js'
 import { blocksOf } from '../facts/blocks.js'
+import { fenceRow, fencesIn } from '../facts/fences.js'
 import { filesOf, nodesNear, readPoints, withinBudget } from './octree.js'
 import { planeAt, sourcesAt } from './sources.js'
 
@@ -119,6 +120,8 @@ async function start(job) {
 const ENOUGH = 6
 // Which share of the points has to lie on the blocks of a home, and of a large one, square metres.
 const MOST = .78, SOME = .66, LARGE = 280
+// So far around him fences are looked for, metres.
+const FENCED = 260
 const away = ring => Math.hypot(...ring[0])
 
 /** The blocks of one house, counted from the first corner of its outline and the ground around it. */
@@ -173,6 +176,19 @@ async function shape(id, homes, surveys, began) {
   self.postMessage({ id, surveys: lot, more: true, done: true, asked: homes.length, shaped: many, time: performance.now() - began })
 }
 
+/** The fences around him, in metres from the middle of the scan, where the map has its houses. */
+function fence(id, homes) {
+  const began = performance.now(), [dx, dy] = scan.shift, { points } = scan.bins
+  scan.fenced = true
+  try {
+    const found = fencesIn(points, points.above, homes.map(({ ring }) => ring.map(([x, y]) => [x + dx, y + dy])), Math.min(FENCED, scan.reach))
+    for (const one of found) for (const end of [one.a, one.b]) { end[0] -= dx; end[1] -= dy }
+    if (found.length) self.postMessage({ id, fences: found.map(fenceRow), time: performance.now() - began })
+  } catch (error) {
+    console.warn(`The fences: ${error.message}`)
+  }
+}
+
 function fit({ id, homes, blocks }) {
   if (scan?.id !== id) return
   const began = performance.now()
@@ -187,6 +203,7 @@ function fit({ id, homes, blocks }) {
     if (survey || form) surveys[home.id] = form ? withForm(survey, form) : survey
   }
   self.postMessage({ id, surveys, asked: homes.length, time: performance.now() - began })
+  if (blocks && !scan.fenced) fence(id, homes)
   if (blocks) void shape(id, homes, surveys, performance.now())
 }
 

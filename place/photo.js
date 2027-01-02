@@ -15,6 +15,7 @@ import { clearBays, findBays } from './parking.js'
 import { desertAt, drynessAt, models, trees } from './trees.js'
 import { isAwake, letRest, squaresWithHomes, winterSources, winterUrl } from '../src/facts/winter.js'
 import { clearYards, curbCars, grade, gradeOf, warmthOf } from './yards.js'
+import { whiteLines } from '../src/facts/fences.js'
 
 const SATELLITE_ZOOM = 12, PLAIN = [92, 104, 66]
 // How long the winter photograph may take, in milliseconds.
@@ -232,7 +233,9 @@ async function archive(x, y, land) {
   }
   const then = performance.now(), parked = winter ? curbCars(winter, land) : undefined
   if (parked) console.log(`Curbs of ${x}/${y}: ${parked.length / 4} cars in ${Math.round(performance.now() - then)} ms.`)
-  return { size, pixels, share: base.share, drives, walks, bays, parked, crowns, closed, woods }
+  // Fences come from the laser scan. Only which of them are white, a photograph has to say.
+  const white = winter ? whiteLines(winter) : undefined
+  return { size, pixels, share: base.share, drives, walks, bays, parked, white, crowns, closed, woods }
 }
 
 // The newest tile that somebody waits for.
@@ -271,7 +274,7 @@ self.onmessage = async ({ data: { id, op, x, y, zoom, ...job } }) => {
       return self.postMessage({ id, op, x, y, ...await trees({ x, y, ...job }, sheet, sheet.share > .9) })
     }
     const source = photoSource(latOf(y + .5), lonOf(x + .5)), american = source?.id === 'us'
-    const picture = zoom < 18 ? await sheetOf(x, y, zoom) : american ? await archive(x, y, job.land) : await survey(source, x, y, source ? zoom : ZOOM), { size, share, drives, walks, bays, parked, crowns, closed, woods } = picture
+    const picture = zoom < 18 ? await sheetOf(x, y, zoom) : american ? await archive(x, y, job.land) : await survey(source, x, y, source ? zoom : ZOOM), { size, share, drives, walks, bays, parked, white, crowns, closed, woods } = picture
     // Trees are read from the coarse one as it came.
     const pixels = zoom < 18 ? picture.pixels.slice() : picture.pixels
     if (zoom < 18 && american && share > .9) grade({ width: size, height: size, data: pixels }, [2, 1, 0])
@@ -288,7 +291,7 @@ self.onmessage = async ({ data: { id, op, x, y, zoom, ...job } }) => {
       lawn = layLawns({ size, pixels }, { ...job.land, deep }, claimed({ x, y, wide, deep }))
       console.log(`Lawns of ${x}/${y} in ${Math.round(performance.now() - began)} ms.`)
     }
-    self.postMessage({ id, op, x, y, zoom, size, share, pixels, drives, walks, bays, parked, crowns, closed, woods, lawn })
+    self.postMessage({ id, op, x, y, zoom, size, share, pixels, drives, walks, bays, parked, white, crowns, closed, woods, lawn })
   } catch (error) {
     self.postMessage({ id, op, x, y, zoom, error: error.message })
   }

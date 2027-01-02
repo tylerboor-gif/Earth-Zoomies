@@ -27,6 +27,7 @@ import { levelWater } from './level-water.js'
 import { groundAt, pathsOf } from './paths.js'
 import { PROP } from '../src/city/home-street.js'
 import { PROPS } from '../src/city/props.js'
+import { NUMBERS, unknownFences } from '../src/facts/fences.js'
 
 // Builds street tiles and keeps them, so that a building near the player can be asked for in full. Several of these run
 // side by side, and builder.js shares the tiles out among them.
@@ -197,7 +198,7 @@ function pavedOf(buildings, wide, deep, sandy) {
     return Math.max(0, Math.min(1, (sums[j * across + i] / 3770 - .10) / .15))
   }
 }
-const OF_HOMES = new Set(['mailbox', 'rollBin', 'hoop', 'cooler', 'flag'])
+const OF_HOMES = new Set(['mailbox', 'rollBin', 'hoop', 'cooler', 'flag', 'boards', 'pickets', 'wire'])
 const HOMELY = new Set(['house', 'garage', 'shed', 'barn'])
 
 /** Wires as thin rods of three sides. lines: two ends each. The material thickens them with distance, or they would flicker. */
@@ -430,17 +431,28 @@ async function landscape({ x, y }) {
   return { land: { ...lotsOf(known), ground: source.grid, gridSize: source.size, shrubs: made.shrubs, cars: made.cars, poles: polesOf(made.props), stone, lanes: known.lanes } }
 }
 
+/** All fences of a tile once a scan has found `rows`, or nothing where it knew them. */
+function newFences(known, rows, wide, deep) {
+  const inMetres = row => ({ a: [row[0] * wide, row[1] * deep], b: [row[2] * wide, row[3] * deep], row }), old = Array.from({ length: (known?.length ?? 0) / NUMBERS }, (_, i) => inMetres([...known.subarray(i * NUMBERS, (i + 1) * NUMBERS)])), more = unknownFences(old, rows.map(inMetres))
+  return more.length ? new Float32Array([...old, ...more].flatMap(({ row }) => row)) : undefined
+}
+
 /** A tile again, with the roofs that a laser scan has measured, or the garages where the photograph shows a drive. Only the blocks that they change. */
-async function improve({ x, y, surveys = {}, drives = {}, walks = [], bays, parked }) {
+async function improve({ x, y, surveys = {}, drives = {}, walks = [], bays, parked, fences, white }) {
   const old = await keptTile(x, y), only = new Set()
   if (!old) return { gone: true }
   // Drives come from the aerial photograph, across and down the tile.
   const { lat, lon, wide } = old.made, metres = degreeMetres(lat)
   const yards = Object.fromEntries(Object.entries(drives).map(([id, [u, v, width, beside, pale]]) => [id, width ? { width, poured: true, beside: beside === 1, pale: pale === undefined ? undefined : pale === 1, lat: lat + (.5 - v) * old.mesh.deep / metres.north, lon: lon + (u - .5) * wide / metres.east } : { none: true }]))
   for (const [block, list] of old.blocks.entries()) if (list.some(({ range }) => surveys[range.building.key] || drives[range.building.key])) only.add(block)
-  if (!only.size && !walks.length && !bays?.length && !parked) return { gone: true }
-  const refinements = { ...old.refinements, surveys: { ...old.refinements?.surveys, ...surveys }, yards: { ...old.refinements?.yards, ...yards }, parked: parked ?? old.refinements?.parked, laid: [...old.refinements?.laid ?? [], ...walks.filter(({ half, pale }) => half && pale !== undefined)] }
-  return { measured: Object.keys(surveys).length, ...await tile({ x, y, refinements, only, walks, bays, moved: Object.keys(drives).length > 0 || bays?.length > 0 || Boolean(parked) }) }
+  const known = old.refinements?.fences, more = fences && newFences(known, fences, wide, old.made.deep)
+  if (!only.size && !walks.length && !bays?.length && !parked && !more && !(white && known)) {
+    // For the fences that a scan may still find.
+    if (white) old.refinements = { ...old.refinements, white }
+    return { gone: true }
+  }
+  const refinements = { ...old.refinements, surveys: { ...old.refinements?.surveys, ...surveys }, yards: { ...old.refinements?.yards, ...yards }, parked: parked ?? old.refinements?.parked, fences: more ?? known, white: white ?? old.refinements?.white, laid: [...old.refinements?.laid ?? [], ...walks.filter(({ half, pale }) => half && pale !== undefined)] }
+  return { measured: Object.keys(surveys).length, ...await tile({ x, y, refinements, only, walks, bays, moved: Object.keys(drives).length > 0 || bays?.length > 0 || Boolean(parked) || Boolean(more) || Boolean(white && known) }) }
 }
 
 const WORK = {
