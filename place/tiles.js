@@ -310,7 +310,9 @@ async function tile({ x, y, refinements, only, walks, bays, moved }) {
   // Drives that the photograph shows elsewhere take their cars, mailboxes and bins with them.
   const pavings = blocks.map((list, block) => drawn[block].length === list.length ? drawn[block].map(({ skin }) => ({ skin: snug(skin.paving), index: 0 })) : old?.pavings[block] ?? [])
   const parking = bays?.length ? parkingOf(bays, source.grid, SIZE, made.wide, north, { region: 'america' }) : undefined
-  if (parking) made.cars = new Float32Array([...made.cars, ...parking.cars])
+  // Car parks keep their cars when more drives are shown later.
+  const parkedCars = parking?.cars ?? old?.made.parkedCars ?? []
+  if (parkedCars.length) made.cars = new Float32Array([...made.cars, ...parkedCars])
   if (moved) {
     const drives = merge(pavings.flat()).mesh
     treads = [...treads ?? [], drives]
@@ -345,7 +347,7 @@ async function tile({ x, y, refinements, only, walks, bays, moved }) {
   }
   latest = `${x}/${y}`
   kept.delete(latest)
-  kept.set(latest, { x, y, source, mesh, byKey, blocks, stone, treads, pavings, made: { props: made.props, lat, lon, wide: made.wide, deep: north, x, y, extent: made.extent, circles: made.circles, suburbBuildings: made.suburbBuildings, shrubs: made.shrubs, cars: made.cars }, refinements })
+  kept.set(latest, { x, y, source, mesh, byKey, blocks, stone, treads, pavings, made: { props: made.props, lat, lon, wide: made.wide, deep: north, x, y, extent: made.extent, circles: made.circles, suburbBuildings: made.suburbBuildings, shrubs: made.shrubs, cars: made.cars, parkedCars }, refinements })
   forget()
   const bytes = packer.finish()
   return { bytes, about: { lat, lon, wide: made.wide, middle: source.grid[SIZE * SIZE >> 1] }, buildings: rows.length, incomplete: source.incomplete, loading: loaded - began, composing: composed - loaded, packing: performance.now() - composed }
