@@ -153,15 +153,26 @@ function developing(item) {
   return developed.get(item)
 }
 
-// Pictures of 30 cm that the archive is too slow to cut out, such as all of Ohio's of 2023. Those of 60 cm come instead.
+// Pictures of 30 cm that the archive is too slow to cut out even in small pieces. Those of 60 cm come instead.
 const slow = new Set()
 async function cutOut(url, item) {
   if (!isFine(item)) return load(url, 20000)
-  return load(url, 12000, 0).catch(error => {
-    if (error.name !== 'TimeoutError') return load(url, 20000, 1)
-    slow.add(seriesOf(item))
+  return load(url, 14000, 1).catch(error => {
+    if (error.name === 'TimeoutError') slow.add(seriesOf(item))
     throw error
   })
+}
+
+/** Asks for a square picture in parts by parts pieces and puts them together. The archive needs 20 s and more for a large piece of Ohio's pictures of 30 cm, but 5 s for all of its small ones. */
+async function inPieces(parts, wide, [west, north, across, down], ask) {
+  const side = wide / parts, data = new Uint8Array(wide * wide * 4), pieces = await Promise.all(Array.from({ length: parts * parts }, async (_, k) => {
+    const i = k % parts, j = Math.floor(k / parts), blob = await (await ask([lonOf(west + across * i / parts), latOf(north + down * (j + 1) / parts), lonOf(west + across * (i + 1) / parts), latOf(north + down * j / parts)], side))?.blob()
+    const image = blob && await createImageBitmap(blob)
+    if (image?.width !== side || image.height !== side) return false
+    for (let row = 0; row < side; row++) data.set(image.data.subarray(row * side * 4, (row + 1) * side * 4), ((j * side + row) * wide + i * side) * 4)
+    return true
+  }))
+  return pieces.every(Boolean) ? { width: wide, height: wide, data } : undefined
 }
 
 /** The newest photographs of the archive, some 60 cm to a pixel, over the coarse ones. */
@@ -173,15 +184,11 @@ async function archive(x, y, land) {
   const list = await load(`${NAIP}/stac/v1/search?collections=naip&bbox=${[lonOf(x), latOf(y + 1), lonOf(x + 1), latOf(y)].join(',')}&limit=60&sortby=-properties.datetime`, 9000)
   const features = (await list?.json())?.features ?? [], known = () => features.filter(({ id }) => !slow.has(seriesOf(id)))
   const cut = choice => Promise.all(parts.map(async ([i, j], at) => {
-    const bounds = quarters[at]
     for (const item of choice[at]) {
-      const picture = async (bands, wide) => {
-        const response = await cutOut(`${NAIP}/data/v1/item/bbox/${bounds.join(',')}/${wide}x${wide}.jpg?${PICTURE(item)}${bands}&dst_crs=EPSG:3857&reproject=bilinear`, item)
-        const blob = await response?.blob(), image = blob && await createImageBitmap(blob)
-        return image?.width === wide && image.height === wide ? image : undefined
-      }
+      const picture = (bands, wide, parts) => inPieces(parts, wide, [x + i / 2, y + j / 2, .5, .5], (bounds, side) =>
+        cutOut(`${NAIP}/data/v1/item/bbox/${bounds.join(',')}/${side}x${side}.jpg?${PICTURE(item)}${bands}&dst_crs=EPSG:3857&reproject=bilinear`, item))
       // The infrared band tells what is alive.
-      const [image, warm, look] = await Promise.all([picture('1,2,3', half), land ? picture('4', half / 2).catch(() => undefined) : undefined, developing(item)])
+      const [image, warm, look] = await Promise.all([picture('1,2,3', half, isFine(item) ? 2 : 1), land ? picture('4', half / 2, 1).catch(() => undefined) : undefined, developing(item)])
       if (!image) continue
       grade(image, undefined, look?.tables)
       if (warm) {
