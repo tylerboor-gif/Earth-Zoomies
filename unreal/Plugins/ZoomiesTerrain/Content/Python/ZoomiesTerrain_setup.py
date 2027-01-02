@@ -4,12 +4,14 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 13
+VERSION = 17
 HOME = "/ZoomiesTerrain/Materials"
 NAME = "M_RealGround"
 EDIT = unreal.MaterialEditingLibrary
 P = unreal.MaterialProperty
 ART = Path(__file__).resolve().parents[2] / "Art"
+
+ROCK = (Path(__file__).resolve().parent / "Rock.hlsl").read_text()
 
 # Cesium hands over a picture for each tile, as Overlay0_Texture and so on, and says which of the mesh's coordinates
 # belong to it. They count from the south, pictures from the north.
@@ -60,6 +62,16 @@ if (Hidden > 0.01f)
     }
     float3 Tops = (float3(0.029f, 0.045f, 0.019f) + 0.1f * Photo) * (0.5f + Crown);
     Land = lerp(Land, min(Land, Tops), saturate(lerp(Hidden, (Hidden - 1.0f + Crown) * 3.0f + 0.5f, 0.6f * Fine)) * step(0.02f, Hidden));
+}
+float3 RockX = ddx(Place) * 0.01f, RockY = ddy(Place) * 0.01f;
+if (Off < 150.0f && Wet < 0.5f)
+{
+    float3 RockMean = Texture2DSampleLevel(Whole, WholeSampler, PhotoUV, clamp(log2(max(30.0f * Texels, 0.0001f)), 0.0f, 4.0f)).rgb, RockUp = Up,
+        RockLand = Texture2DSampleLevel(Whole, WholeSampler, PhotoUV, clamp(log2(max(1000.0f * Texels, 0.0001f)), 0.0f, 8.0f)).rgb, RockSpot = Place * 0.01f;
+""" + ROCK + """
+    Rock *= 1.0f - smoothstep(80.0f, 150.0f, Off);
+    Land = lerp(Land, RockColour, Rock);
+    Normal = normalize(lerp(Normal, RockFacing, Rock));
 }
 if (Wet < 0.02f) return Land;
 Up = normalize(lerp(Up, normalize(Place + float3(0.0f, 0.0f, 637100000.0f)), Far * Wet));
@@ -320,6 +332,11 @@ def picture(made, y, overlay, corners):
     return drawn, whole, place
 
 
+def rock(made):
+    return {name: (node(made, unreal.MaterialExpressionTextureObject, -900, 2600 + 200 * index, texture=unreal.load_asset(f"{HOME}/T_Rock{name}"),
+                        sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR), "") for index, name in enumerate(("Beds", "Massive"))}
+
+
 def ground(collection, clouds):
     made = material(NAME)
     made.set_editor_property("tangent_space_normal", False)
@@ -332,7 +349,7 @@ def ground(collection, clouds):
     up = node(made, unreal.MaterialExpressionVertexNormalWS, -900, 400)
     time = node(made, unreal.MaterialExpressionTime, -900, 500)
     three, one = unreal.CustomMaterialOutputType.CMOT_FLOAT3, unreal.CustomMaterialOutputType.CMOT_FLOAT1
-    drawn = custom(made, 200, GROUND, three, {"Photo": (photo, "RGB"), "Alpha": (photo, "A"), "Whole": (whole, ""), "PhotoUV": (where, ""), "Place": (short, ""), "Eye": (seen, ""), "Upward": (up, ""), "Seconds": (time, "")},
+    drawn = custom(made, 200, GROUND, three, {"Photo": (photo, "RGB"), "Alpha": (photo, "A"), "Whole": (whole, ""), "PhotoUV": (where, ""), **rock(made), "Place": (short, ""), "Eye": (seen, ""), "Upward": (up, ""), "Seconds": (time, "")},
                    Normal=three, Roughness=one, Shine=one)
     # The first output of a custom node has no name of its own in some versions.
     first = "return" if EDIT.connect_material_property(drawn, "return", P.MP_BASE_COLOR) else ""
@@ -381,6 +398,8 @@ def shooting_star():
 def run():
     squeeze, kinds = unreal.TextureCompressionSettings, unreal.MaterialSamplerType
     clouds, sky = texture("T_CloudsFromSpace", "jpg", squeeze.TC_ALPHA), texture("T_Stars", "png", squeeze.TC_GRAYSCALE)
+    for name in ("T_RockBeds", "T_RockMassive"):
+        texture(name, "jpg", squeeze.TC_BC7)
     collection = space()
 
     def map_of(which, kind):
