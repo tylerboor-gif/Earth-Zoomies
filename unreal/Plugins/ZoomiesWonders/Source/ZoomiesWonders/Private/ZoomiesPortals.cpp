@@ -10,6 +10,7 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Misc/PackageName.h"
+#include "Misc/Paths.h"
 #include "WonderGate.h"
 #include "WonderList.h"
 #include "ZoomiesCoreLog.h"
@@ -85,7 +86,9 @@ void UZoomiesPortals::OnWorldBeginPlay(UWorld& World)
 	for (int32 Index = 0; Index < All.Num(); ++Index)
 	{
 		// The setup script writes the book last, so where it is, the rest is too.
-		if (FPackageName::DoesPackageExist(BookOf(All[Index]))) Here.Add(Index);
+		// The setup script writes this note last. Without it, a wonder whose making was broken off would open half empty.
+		const FString Note = FPackageName::LongPackageNameToFilename(FString::Printf(TEXT("/ZoomiesWonders/%s/made"), All[Index].Id), TEXT(".sum"));
+		if (FPaths::FileExists(Note) && FPackageName::DoesPackageExist(BookOf(All[Index]))) Here.Add(Index);
 	}
 	UE_LOG(LogZoomies, Log, TEXT("Wonders on this computer: %d of %d"), Here.Num(), All.Num());
 }
