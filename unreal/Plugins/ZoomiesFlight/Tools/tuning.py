@@ -7,7 +7,7 @@ import pathlib, sys
 
 T = [
 ("Speed", [
- ("Walk", 3.2, "Walking, in m/s"),
+ ("Walk", 1.9, "Walking, in m/s. The stride of his walk is made for this"),
  ("Sprint", 21.6, "Sprinting, in m/s (21.6 is 48 mph)"),
  ("SprintBuild", 18, "Speed gained each second on the way to a sprint, in m/s"),
  ("JumpSpeed", 5.5, "Speed off the ground in a jump, in m/s"),
