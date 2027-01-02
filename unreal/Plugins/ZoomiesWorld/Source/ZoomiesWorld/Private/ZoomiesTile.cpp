@@ -562,6 +562,24 @@ void AZoomiesTile::Work(double Until, const FZoomiesKinds& Kinds)
 	if (!Hardening.IsEmpty() && Kinds.Trees.Num() == TreeKindCount && FPlatformTime::Seconds() < Until) Harden(Kinds.Trees[0]);
 }
 
+bool AZoomiesTile::IsClearing(const FVector2D& Spot, bool bLow) const
+{
+	// In metres. The camera is 5 behind him, and a shrub only has to be out of his way.
+	const double Free = bLow ? 4.0 : 9.0;
+	return Clearings.ContainsByPredicate([&Spot, Free](const FVector2D& One) { return FVector2D::DistSquared(One, Spot) < Free * Free; });
+}
+
+void AZoomiesTile::KeepClear(const FVector2D& Spot)
+{
+	if (!Place_ || FMath::Abs(Spot.X) > .51 || FMath::Abs(Spot.Y) > .51) return;
+	Clearings.Add(FVector2D(Spot.X * Place_->Wide, -Spot.Y * Place_->High));
+	for (const FGrove& Grove : Groves) for (const uint64 Key : Grove.Keys)
+	{
+		const FVector At = Trees.FindChecked(Key).GetLocation() / 100.0;
+		if (!Felled.Contains(Key) && IsClearing(FVector2D(At.X, -At.Y), IsLow(Grove.Kind))) SetTargetHidden(Key, true);
+	}
+}
+
 void AZoomiesTile::Plant(TSharedRef<FPlace> InTrees)
 {
 	for (const FGrove& Grove : Growing) if (Grove.Component.IsValid()) Grove.Component->DestroyComponent();
@@ -751,6 +769,7 @@ void AZoomiesTile::PlantNext(const TArray<UStaticMesh*>& TreeKinds)
 	{
 		const float* const T = From.Data + I;
 		if (static_cast<int32>(T[4]) != Kind || !FMath::IsFinite(T[0] + T[1] + T[2] + T[3] + T[5]) || T[3] <= 0.f) continue;
+		if (IsClearing(FVector2D(T[0], T[1]), IsLow(Kind))) continue;
 		const uint32 Cell = HashCombine(GetTypeHash(FMath::RoundToInt32(T[0] * 2.f)), GetTypeHash(FMath::RoundToInt32(T[1] * 2.f)));
 		const uint64 Key = static_cast<uint64>(HashCombine(GetTypeHash(Place_->X), GetTypeHash(Place_->Y))) << 32 | Cell | 1ull;
 		if (Saplings.Contains(Key)) continue;

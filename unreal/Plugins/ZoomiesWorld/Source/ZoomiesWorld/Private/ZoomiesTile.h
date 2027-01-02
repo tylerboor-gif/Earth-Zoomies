@@ -53,6 +53,8 @@ public:
 	void SetOpen(const TStaticArray<bool, 4>& Sides);
 	/** Its trees, again after a laser scan. The old ones stay until all of the new stand. */
 	void Plant(TSharedRef<ZoomiesPlace::FPlace> Trees);
+	/** No tree stands where he comes down. Spot: from the middle of the tile east and south, as shares of its width and height. */
+	void KeepClear(const FVector2D& Spot);
 	/** The zoom level of the photograph it should ask for now, or 0. */
 	int32 WantsPhoto(const FVector& Player);
 	/** The one it asked for did not come. */
@@ -205,6 +207,9 @@ private:
 	/** Where each tree stands in the tile. A tree keeps its key when a laser scan corrects its height. */
 	TMap<uint64, FTransform> Trees;
 	TMap<uint64, FTransform> Saplings;
+	/** Spots that stay without trees, in metres east and north of the middle. */
+	TArray<FVector2D> Clearings;
+	bool IsClearing(const FVector2D& Spot, bool bLow) const;
 	/** Trees and cars that are gone. */
 	TSet<uint64> Felled;
 	/** The file with what stands in the street, until all of it does. */

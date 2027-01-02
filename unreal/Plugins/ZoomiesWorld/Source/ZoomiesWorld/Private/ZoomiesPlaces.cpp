@@ -275,8 +275,15 @@ void UZoomiesPlaces::Measure(double Lon, double Lat, double Speed)
 void UZoomiesPlaces::PrepareFor(double Lon, double Lat)
 {
 	Prepared = FVector2D(Lon, Lat);
+	for (const TMap<FIntPoint, TObjectPtr<AZoomiesTile>>* const Those : { &Tiles, &Replaced }) for (const auto& One : *Those) if (One.Value) KeepClear(One.Key, *One.Value);
 	PreparedUntil = GetWorld()->GetTimeSeconds() + 180.0;
 	NextLook = 0.0;
+}
+
+/** He comes down there like a meteor, and would stand in the shade behind a trunk. */
+void UZoomiesPlaces::KeepClear(const FIntPoint& Tile, AZoomiesTile& Of) const
+{
+	Of.KeepClear(ToTile(Prepared.X, Prepared.Y) - FVector2D(Tile.X + .5, Tile.Y + .5));
 }
 
 void UZoomiesPlaces::Flatten(const FVector& Where, float Radius)
@@ -839,6 +846,7 @@ void UZoomiesPlaces::Tick(float Seconds)
 			UE_LOG(LogZoomiesWorld, Log, TEXT("A tile came with %d buildings, %.1f s after it was asked for: map data %.1f, shapes %.1f, file %.1f."), static_cast<int32>(Answer->Place->BuildingCount),
 				FPlatformTime::Seconds() - Began.FindRef(Answer->Tile), Answer->Loading / 1000.0, Answer->Composing / 1000.0, Answer->Packing / 1000.0);
 			Tile->Open(Answer->Place.ToSharedRef(), Replaced.Contains(Answer->Tile));
+			KeepClear(Answer->Tile, *Tile);
 			Tiles.Add(Answer->Tile, Tile);
 			// The photograph before the trees, which take longer: the tile does not show without it.
 			AskPhoto(Answer->Tile, *Tile);

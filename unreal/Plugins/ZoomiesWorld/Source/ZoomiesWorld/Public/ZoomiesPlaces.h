@@ -64,6 +64,7 @@ private:
 	void LookAround();
 	void Want(const FIntPoint& Tile);
 	void BuildKinds();
+	void KeepClear(const FIntPoint& Tile, AZoomiesTile& Of) const;
 	/** Asks for tall buildings further off, one tile at a time, and hides those whose own tile stands. */
 	void AskPhoto(const FIntPoint& Tile, AZoomiesTile& Of);
 	void AskTrees(const FIntPoint& Tile);
