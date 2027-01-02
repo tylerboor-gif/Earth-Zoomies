@@ -1,11 +1,27 @@
 #include "ZoomiesGround.h"
 
 #include "Cesium3DTilesSelection/Tileset.h"
+#include "CesiumLoadedTile.h"
+#include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialParameterCollectionInstance.h"
 #include "ZoomiesWork.h"
+
+void AZoomiesGround::BeginPlay()
+{
+	SetLifecycleEventReceiver(this);
+	Super::BeginPlay();
+}
+
+void AZoomiesGround::OnTileMeshPrimitiveLoaded(ICesiumLoadedTilePrimitive& Primitive)
+{
+	// The fine shade where things touch takes the flat triangles of far slopes for edges, and draws them as scales.
+	UStaticMeshComponent& Mesh = Primitive.GetMeshComponent();
+	Mesh.bCastContactShadow = false;
+	Mesh.MarkRenderStateDirty();
+}
 
 void AZoomiesGround::Tick(float Seconds)
 {

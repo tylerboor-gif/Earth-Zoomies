@@ -16,9 +16,8 @@ namespace ZoomiesTerrain
 	{
 		/** The web map ends here. */
 		constexpr double MapEnd = 85.0511287798066;
-		/** South of this, only the coarse tiles show the ice. The finer ones show the rock below it, or nothing. */
+		/** South of this, the older map has the sea bed under the ice shelves. */
 		constexpr double Ice = -60.0;
-		constexpr int IceZoom = 4;
 		constexpr double SouthPole = 2835.0;
 		constexpr int Cells = 64;
 		constexpr int Points = Cells + 1;
@@ -40,7 +39,7 @@ namespace ZoomiesTerrain
 			int Zoom, X, Y;
 			double Across, Down;
 
-			FSpot(double Lat, double Lon, int InZoom) : Zoom(Lat < Ice ? std::min(InZoom, IceZoom) : InZoom)
+			FSpot(double Lat, double Lon, int InZoom) : Zoom(InZoom)
 			{
 				const double Wide = double(1 << Zoom) * Edge;
 				const double Sine = std::asinh(std::tan(std::clamp(Lat, -MapEnd, MapEnd) * Radians));
