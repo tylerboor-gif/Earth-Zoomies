@@ -87,23 +87,55 @@ return saturate(Base);
 # The boards are real. Their grain, joints and the dirt that rain leaves are drawn.
 SIDING = """
 float3 Paint = pow(max(Tint, 0.0f), 2.2f);
-float Board = floor(UV.y / 0.108f + 0.0001f), At = UV.y - Board * 0.108f, Id = Bit.One(float2(Board, 3.0f));
 float2 Wide = float2(fwidth(UV.x), fwidth(UV.y));
-float Pixel = max(Wide.x, Wide.y), Clear = 1.0f - smoothstep(0.004f, 0.02f, Pixel), Rows = 1.0f - smoothstep(0.030f, 0.075f, Wide.y);
-// Each board hangs over the one below it: a lip that looks to the ground, and its shadow, never thinner than a pixel and as much paler as it is wider.
-float Deep = max(0.012f, Wide.y * 1.2f), Under = smoothstep(0.108f - Deep, 0.108f - Deep * 0.45f, At) * (0.012f / Deep);
-float High = max(0.005f, Wide.y), Lip = (1.0f - smoothstep(High * 0.5f, High, At)) * (0.005f / High);
-float Grain = Bit.Rough(float2(UV.x * 5.0f, UV.y * 160.0f) + Id * 17.0f);
-// Boards come 3.66 metres long.
-float Seam = abs(frac(UV.x / 3.66f + Id * 5.0f) - 0.5f) * 3.66f;
-Seam = (1.0f - smoothstep(0.001f, 0.003f + Wide.x, Seam)) * (1.0f - smoothstep(0.002f, 0.009f, Wide.x)) * Rows;
-float Rain = Bit.Rough(float2(UV.x * 1.7f, UV.y * 0.22f)), Low = 1.0f - smoothstep(0.0f, 0.7f, UV.y), Sun = Bit.Rough(UV * 0.35f + 40.0f);
-Paint *= 1.0f + (Id - 0.5f) * 0.05f * Rows + (Grain - 0.5f) * 0.10f * Clear + (Sun - 0.5f) * 0.07f;
+float Pixel = max(Wide.x, Wide.y), Clear = 1.0f - smoothstep(0.004f, 0.02f, Pixel);
+float Rain = Bit.Rough(float2(UV.x * 1.7f, UV.y * 0.22f)), Low = 1.0f - smoothstep(0.0f, 0.7f, UV.y), Sun = Bit.Rough(UV * 0.35f + 40.0f), Under = 0.0f;
+Normal = float3(0.0f, 0.0f, 1.0f);
+if (Kinds > 0.83f)
+{
+    // Lap siding.
+    float Board = floor(UV.y / 0.108f + 0.0001f), At = UV.y - Board * 0.108f, Id = Bit.One(float2(Board, 3.0f)), Rows = 1.0f - smoothstep(0.030f, 0.075f, Wide.y);
+    // Each board hangs over the one below it: a lip that looks to the ground, and its shadow, never thinner than a pixel and as much paler as it is wider.
+    float Deep = max(0.012f, Wide.y * 1.2f), High = max(0.005f, Wide.y), Lip = (1.0f - smoothstep(High * 0.5f, High, At)) * (0.005f / High);
+    Under = smoothstep(0.108f - Deep, 0.108f - Deep * 0.45f, At) * (0.012f / Deep);
+    float Grain = Bit.Rough(float2(UV.x * 5.0f, UV.y * 160.0f) + Id * 17.0f);
+    // Boards come 3.66 metres long.
+    float Seam = abs(frac(UV.x / 3.66f + Id * 5.0f) - 0.5f) * 3.66f;
+    Seam = (1.0f - smoothstep(0.001f, 0.003f + Wide.x, Seam)) * (1.0f - smoothstep(0.002f, 0.009f, Wide.x)) * Rows;
+    Paint *= 1.0f + (Id - 0.5f) * 0.05f * Rows + (Grain - 0.5f) * 0.10f * Clear;
+    Paint *= (1.0f - 0.30f * Seam) * lerp(0.925f, 1.0f - 0.74f * Under - 0.07f * smoothstep(0.055f, 0.108f, At) - 0.25f * Lip, Rows);
+    Normal = normalize(float3(0.0f, (Grain - 0.5f) * 0.35f * Clear + (0.12f - 1.1f * Lip) * Rows, 1.0f));
+    Under *= Rows;
+}
+else if (Kinds > 0.5f)
+{
+    // Shakes, as they fill gables: split boards of uneven width whose ends don't quite line up.
+    float Row = floor(UV.y / 0.178f), At = UV.y - Row * 0.178f, X = UV.x + Bit.One(float2(Row, 11.0f)) * 9.0f, Cell = floor(X / 0.15f);
+    if (X < Cell * 0.15f + (Bit.One(float2(Cell, Row)) - 0.5f) * 0.09f) Cell -= 1.0f;
+    else if (X > (Cell + 1.0f) * 0.15f + (Bit.One(float2(Cell + 1.0f, Row)) - 0.5f) * 0.09f) Cell += 1.0f;
+    float Gap = min(X - Cell * 0.15f - (Bit.One(float2(Cell, Row)) - 0.5f) * 0.09f, (Cell + 1.0f) * 0.15f + (Bit.One(float2(Cell + 1.0f, Row)) - 0.5f) * 0.09f - X);
+    float Id = Bit.One(float2(Cell, Row) + 0.37f), Rows = 1.0f - smoothstep(0.045f, 0.12f, Wide.y), Across = (1.0f - smoothstep(0.04f, 0.11f, Wide.x)) * Rows;
+    float Up = At - 0.012f - 0.016f * Bit.One(float2(Cell + 5.0f, Row)), Deep = max(0.016f, Wide.y * 1.2f), Slit = max(0.005f, Wide.x);
+    Under = Up < 0.0f ? saturate(1.0f + Up / Deep) * (0.016f / Deep) : 0.0f;
+    float Joint = (1.0f - smoothstep(Slit * 0.5f, Slit, Gap)) * (0.005f / Slit), Grain = Bit.Rough(float2(UV.x * 170.0f, UV.y * 6.0f) + Id * 37.0f);
+    Paint *= 1.0f + (Id - 0.5f) * 0.20f * Across + (Grain - 0.5f) * 0.28f * Clear;
+    Paint *= lerp(0.88f, (1.0f - 0.72f * Under) * (1.0f - 0.60f * Joint * Across) * (0.93f + 0.07f * smoothstep(0.0f, 0.03f, Up)), Rows);
+    Normal = normalize(float3((Grain - 0.5f) * 0.45f * Clear + (Id - 0.5f) * 0.08f * Across, 0.10f * Rows, 1.0f));
+    Under *= Rows;
+}
+else
+{
+    // Wide boards standing upright, a batten over each joint.
+    float In = frac(UV.x / 0.305f) * 0.305f - 0.1525f, Side = abs(In) - 0.025f, Fade = 1.0f - smoothstep(0.05f, 0.13f, Wide.x), Thin = max(0.006f, Wide.x);
+    float Edge = (1.0f - smoothstep(Thin * 0.5f, Thin, abs(Side))) * (0.006f / Thin), Grain = Bit.Rough(float2(UV.x * 160.0f, UV.y * 5.0f) + floor(UV.x / 0.305f) * 7.0f);
+    Under = Side > 0.0f ? (1.0f - smoothstep(0.0f, 0.016f + Wide.x, Side)) * (0.016f / (0.016f + Wide.x)) * Fade * 0.6f : 0.0f;
+    Paint *= (1.0f + (Grain - 0.5f) * 0.10f * Clear) * (1.0f - 0.55f * Under);
+    Normal = normalize(float3(sign(In) * Edge * 1.6f * Fade, (Grain - 0.5f) * 0.1f * Clear, 1.0f));
+}
+Paint *= 1.0f + (Sun - 0.5f) * 0.07f;
 Paint *= lerp(float3(1.0f, 1.0f, 1.0f), float3(0.82f, 0.79f, 0.71f), saturate(0.28f * Rain + 0.45f * Low * Rain));
-Paint *= (1.0f - 0.30f * Seam) * lerp(0.925f, 1.0f - 0.74f * Under - 0.07f * smoothstep(0.055f, 0.108f, At) - 0.25f * Lip, Rows);
-Normal = normalize(float3(0.0f, (Grain - 0.5f) * 0.35f * Clear + (0.12f - 1.1f * Lip) * Rows, 1.0f));
 Roughness = 0.52f + 0.18f * Rain;
-Occlusion = 1.0f - 0.6f * Under * Rows;
+Occlusion = 1.0f - 0.6f * Under;
 return saturate(Paint);
 """
 # Laminated shingles: courses of 14 centimetres, tabs of uneven width that throw a shadow, coarse grains. Seen at a slant a roof
@@ -184,7 +216,7 @@ float Grain = dot(Scan, float3(0.3f, 0.59f, 0.11f)) / 0.046f;
 float Tone = clamp(dot(Wear, float3(0.3f, 0.59f, 0.11f)), 0.2f, 1.4f);
 Tone = lerp(1.0f, Tone, 0.80f);
 // Pale with age, as the photo from above shows the streets between the homes; a motorway and a car park come out half as bright from their own tone.
-float3 Paint = float3(0.178f, 0.181f, 0.186f) * Tone * lerp(float3(1.0f, 1.0f, 1.0f), Wear / max(Tone, 0.1f), 0.4f);
+float3 Paint = float3(0.126f, 0.134f, 0.146f) * Tone * lerp(float3(1.0f, 1.0f, 1.0f), Wear / max(Tone, 0.1f), 0.15f);
 Paint *= lerp(1.0f, clamp(Grain, 0.35f, 2.2f), 0.55f * Fine + 0.12f);
 // Years of sun, oil and wear: broad clouds, blotches as large as a car's shadow, and the stones that show between the tar.
 Paint *= (0.80f + 0.40f * Bit.Rough(UV * 0.42f)) * lerp(1.0f, 0.82f + 0.36f * Bit.Rough(UV * 3.1f + 17.0f), Mid) * lerp(1.0f, 0.70f + 0.60f * Bit.Rough(UV * 46.0f), 0.8f * Fine);
@@ -194,7 +226,7 @@ Paint *= 1.0f - 0.35f * smoothstep(0.66f, 0.80f, Bit.Rough(UV * 0.9f + 63.0f));
 float2 Wide = max(float2(fwidth(UV.x), fwidth(UV.y)) * 2.0f, 0.006f), Level = log2(Wide / 0.006f), Low = floor(Level), Part = Level - Low;
 float2 Size = 0.006f * exp2(Low), Two = Size * 2.0f;
 float Speck = lerp(lerp(Bit.One(floor(UV / Size)), Bit.One(floor(UV / float2(Two.x, Size.y)) + 7.0f), Part.x), lerp(Bit.One(floor(UV / float2(Size.x, Two.y)) + 13.0f), Bit.One(floor(UV / Two) + 29.0f), Part.x), Part.y);
-Paint *= 1.0f + (Speck - 0.5f) * 0.75f / (1.0f + sqrt(Wide.x * Wide.y) * 14.0f);
+Paint *= 1.0f + (Speck - 0.5f) * 0.9f / (1.0f + sqrt(Wide.x * Wide.y) * 14.0f);
 // Cracks wander along the edges of large cells; older ones are filled with tar.
 float2 W = UV + (float2(Bit.Rough(UV * 1.3f), Bit.Rough(UV * 1.3f + 40.0f)) - 0.5f) * 1.1f;
 float2 Cell = floor(W / 4.7f), In = frac(W / 4.7f);
@@ -345,7 +377,7 @@ return saturate(Paint);
 """
 # A room behind each pane, found by following the line of sight. Tint: a number for the room, how far the blind is down, and the pane's size by four metres.
 GLASS = """
-// A window of the shared set hears from its house which room it has and how far its blind is down: that covers the upper half first, then the lower one. Lights in doors have none.
+// A window of the shared set hears from its house which room it has and how far its blind is down: that covers the upper half first, then the lower one. Lights in front doors and garage doors have neither blind nor curtain.
 float Id = Seed < 0.0f ? Tint.r : Seed, Blind = Seed < 0.0f || Tint.g < 0.125f ? (Seed < 0.0f ? Tint.g : Down) : Tint.g < 0.375f ? saturate(Down * 2.0f) : Tint.g < 0.625f ? saturate(Down * 2.0f - 1.0f) : 0.0f;
 float2 Size = max(float2(Tint.b, Kinds) * 4.0f, 0.15f), P = UV - Size * 0.5f;
 float3 Ray = normalize(-Look);
@@ -359,7 +391,7 @@ if (Blind > 0.01f && Kind < 0.62f)
     Cloth = step(Size.y * (0.5f - Blind), Near.y);
     Fabric *= 0.62f + 0.38f * lerp(frac(Near.y / 0.05f), 0.5f, smoothstep(0.008f, 0.03f, Pixel));
 }
-else if (Kind < 0.92f)
+else if (Kind < 0.92f && (Seed < 0.0f || Tint.g < 0.625f))
 {
     Cloth = smoothstep(-0.012f, 0.012f, abs(Near.x) - Size.x * (0.24f + 0.22f * Pull));
     Fabric *= 0.72f + 0.28f * sin(Near.x * 70.0f + sin(Near.y * 3.0f)) * (1.0f - smoothstep(0.015f, 0.05f, Pixel));

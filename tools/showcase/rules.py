@@ -8,6 +8,20 @@ RO=[(.20,.21,.23),(.24,.22,.20),(.27,.28,.29),(.17,.17,.18),(.30,.24,.19)]
 def style(rng):
     return dict(trim=(.86,.86,.84),roof=RO[rng.integers(len(RO))],door=[(.25,.06,.05),(.07,.09,.13),(.05,.05,.05),(.16,.22,.17),(.30,.17,.09)][rng.integers(5)],shutter=[(.07,.08,.10),(.10,.14,.11),(.18,.07,.06)][rng.integers(3)],gutter=True,found=.22,grid=bool(rng.random()<.6),sill=(.5,.4,.35))
 def fits(fr,w,r,g=.18): return fr.poly(w['poly']).buffer(-g+1e-6).contains(box(r[0],r[1]+g if r[1]<w['base']+.4 else r[1],r[2],r[3]))
+def accent(h,order,st,sid,rng):
+    """Gables toward the street get shakes, or boards standing upright, above a board: that is how the builders here dress a plain front"""
+    cut='shake' if rng.random()<.62 else 'batten'; same=rng.random()<.45; lift=rng.random()<.5
+    if rng.random()<.4: return
+    color=sid['color'] if same else tuple(np.clip(np.array(sid['color'])*(rng.uniform(.68,.86) if np.mean(sid['color'])>.5 else rng.uniform(1.25,1.5)),.1,.9))
+    for w in order:
+        if w['face']<.7: continue
+        fr=Frame(w); g=fr.poly(w['poly']); x0,z0,x1,z1=g.bounds; wide=lambda z:g.intersection(box(x0,z-.02,x1,z+.02)).bounds; Z=np.arange(z0+.3,z1-.1,.1); V=np.array([(lambda b:b[2]-b[0] if b and b[0]==b[0] else 0.)(wide(z)) for z in Z])
+        if len(Z)<8 or V.max()<2.4 or V[-1]>.45*V.max(): continue
+        zs=float(Z[np.flatnonzero(V>.96*V.max())[-1]]); O=[o['r'] for o in w['openings']]; floor=w['level']+2.9         # where the slopes begin, or the floor of the upper storey
+        good=lambda z:z>max(h.base+2.5,z0+.15) and z1-z>1.1 and z<zs+.9 and not any(r[1]-.22<z<r[3]+.22 for r in O)
+        z=next((z for z in ((floor,zs) if lift and zs-floor>1.2 else (zs,zs+.25,zs-.25,zs+.5,floor)) if good(z)),None)
+        if z is None: continue
+        w['mat']=dict(w['mat'],high=dict(kind='siding',color=color,cut=cut),above=z)
 def guess(h,front,seed,roof=None,seen=None,hint=(),stacks=()):
     """front: unit vector (building frame) towards the street"""
     rng=np.random.default_rng(seed); st=style(rng)
@@ -123,4 +137,5 @@ def guess(h,front,seed,roof=None,seen=None,hint=(),stacks=()):
             r=(c-.48,b+.05,c+.48,b+2.12); hit=[o for o in w['openings'] if r[0]<o['r'][2]+.25 and r[2]>o['r'][0]-.25 and r[1]<o['r'][3]+.15]
             if not fits(fr,w,r) or any(o['kind']!='window' for o in hit) or any(r[0]<q[2] and r[2]>q[0] for q in w['stack']): continue
             w['openings']=[o for o in w['openings'] if not any(o is q for q in hit)]+[dict(r=r,kind='door',seed=.5,blind=0.)]; done['door']=True; break
+    if not big and seen is None: accent(h,order,st,sid,np.random.default_rng(seed*7+3))
     return dict(panels=ps,style=st,ports=ports,stacks=[dict(q,mat=brick if allbrick or (seen is not None and seen['share']>.7) else dict(kind='siding',color=sid['color'])) for q in stacks])

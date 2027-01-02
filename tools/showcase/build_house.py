@@ -87,17 +87,17 @@ def wall_surface(m,fr,poly,openings,mat,base,st):
     fz=base+st['found']; zero=getattr(m,'zero',0.); U=lambda v,q:np.c_[v[:,0],v[:,1]-zero]       # measured from the ground, or the card keeps too few digits
     f0=g.intersection(box(-BIG,-1e4,BIG,fz)); g1=g.intersection(box(-BIG,fz,BIG,1e4)); F=lambda v:fr.p(v[:,0],v[:,1],0.)
     for q in polys(f0,.002): m.flat('foundation','foundation',q,F,fr.N,[.55,.54,.51,1.],uv=U)
-    mz=st.get('split')      # below this height another material
-    parts=[(g1,mat)]
-    if mat.get('low') is not None and mz is not None: parts=[(g1.intersection(box(-BIG,mz,BIG,1e4)),mat),(g1.intersection(box(-BIG,-1e4,BIG,mz)),mat['low'])]
-    if len(parts)>1:        # a board where bricks end and siding begins
-        for q in polys(parts[0][0],.004):
+    mz=st.get('split'); hz=mat.get('above'); parts=[(g1,mat)]; over=lambda g,z:g.intersection(box(-BIG,z,BIG,1e4)); under=lambda g,z:g.intersection(box(-BIG,-1e4,BIG,z))
+    if mat.get('low') is not None and mz is not None: parts=[(over(g1,mz),mat),(under(g1,mz),mat['low'])]       # below this height another material
+    if hz is not None: parts=[(over(g1,hz),mat['high']),*[(under(g,hz),ma) for g,ma in parts]]                  # and another one in the gable
+    for top,mz in [(over(g1,z),z) for z in (mz if mat.get('low') is not None else None,hz) if z is not None]:      # a board where one ends and the next begins
+        for q in polys(top,.004):
             for ring in (q.exterior,*q.interiors):
                 C=np.array(ring.coords)
                 for a,b in zip(C[:-1],C[1:]):
                     if abs(a[1]-mz)<1e-4 and abs(b[1]-mz)<1e-4 and abs(a[0]-b[0])>.1: x0,x1=sorted((a[0],b[0])); vbox(m,fr,'trim','detail',x0,mz-.05,x1,mz+.09,0,.034,W4(st['trim'])); m.quad('trim','detail',[fr.p(x0,mz+.09,.034),fr.p(x1,mz+.09,.034),fr.p(x1,mz+.115,.0),fr.p(x0,mz+.115,.0)],W4(st['trim']))
     for gg,ma in parts:
-        c=W4(ma['color'])
+        c=W4(ma['color']); c[3]=dict(shake=.66,batten=.33).get(ma.get('cut'),1.)
         for q in polys(gg,.002): m.flat(ma['kind'],'wall',q,F,fr.N,c,uv=U if ma['kind']!='siding' else lambda v,_:np.c_[v[:,0],v[:,1]-fz])       # the boards are drawn by their material, counted from the foundation
 def roof_surface(m,h,st):
     c=W4(st['roof']); bl=h.blocks; pcs=roofs(bl)
@@ -184,11 +184,11 @@ def corners(m,h,panels,st):
     """white boards at the corners of walls with siding"""
     tr=W4(st['trim'])
     for w in panels:
-        if w['mat']['kind']!='siding': continue
+        if w['mat']['kind']!='siding' and 'high' not in w['mat']: continue
         fr=Frame(w); g=fr.poly(w['poly']); c=np.array(g.exterior.coords)
         for a,b in zip(c[:-1],c[1:]):
             if abs(a[0]-b[0])<.01 and abs(a[1]-b[1])>1.2:
-                left=g.contains(shapely.Point(a[0]+.05,(a[1]+b[1])/2)); z0,z1=sorted([a[1],b[1]]); z0=max(z0,h.base+st['found']); x=a[0]
+                left=g.contains(shapely.Point(a[0]+.05,(a[1]+b[1])/2)); z0,z1=sorted([a[1],b[1]]); z0=max(z0,h.base+st['found'] if w['mat']['kind']=='siding' else w['mat']['above']); x=a[0]
                 if z1-z0>.5: vbox(m,fr,'trim','detail',x-(.018 if left else .09),z0,x+(.09 if left else .018),z1,0,.02,tr)
 def chimney(m,h,q,panels,st):
     """a boxed flue: up along the wall it stands at, or out of the roof"""
@@ -212,7 +212,9 @@ def build(h,spec,seed=0):
     if 'carriage' in st['garage'] and rng.random()<.45: st['gate']=((.44,.37,.30),(.33,.25,.19),(.62,.58,.52),(.30,.31,.33))[rng.integers(4)]
     for w in spec['panels']:
         fr=Frame(w); ops=w['openings']
-        for o in ops: lowm=w['mat'].get('low') if (w['mat'].get('low') is not None and st.get('split') and (o['r'][1]+o['r'][3])/2<st['split']) else w['mat']; o['brick']=lowm['kind']!='siding' and o['kind']=='window'; o['wall']=lowm['color']; o.setdefault('seed',rng.random())
+        for o in ops:
+            mid=(o['r'][1]+o['r'][3])/2; ma=w['mat']; ma=ma['high'] if ma.get('above',1e9)<mid else ma['low'] if ma.get('low') is not None and st.get('split') and mid<st['split'] else ma
+            o['brick']=ma['kind']!='siding' and o['kind']=='window'; o['wall']=ma['color']; o.setdefault('seed',rng.random())
         e=lambda o:0. if o['brick'] else .012; wall_surface(m,fr,w['poly'],[dict(r=(o['r'][0]-e(o),o['r'][1]-e(o),o['r'][2]+e(o),o['r'][3]+e(o))) for o in ops],w['mat'],w.get('level',h.base),st)
         for o in ops: {'window':sash_window,'door':door,'garage':garage,'slider':slider,'balcony':balcony}[o['kind']](m,fr,w,o,dict(st,wallc=o['wall'],sill=np.asarray(o['wall'])*.95))
         vents(m,fr,w,st)

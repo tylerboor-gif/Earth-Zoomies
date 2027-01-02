@@ -19,11 +19,12 @@ def reach(blocks):
             else: blocks.remove(b)
 def find(h,ground):
     """list of dict(b which block, A its floor, free sides (k,t0,t1), z ceiling, deep, g the ground there). Lifts a roof that lies too low for a door"""
-    U=unary_union([b.W for b in h.blocks if b.kind=='house']); P=[b for b in h.blocks if b.kind=='porch']; out=[]
+    U=unary_union([b.W for b in h.blocks if b.kind=='house']); P=[b for b in h.blocks if b.kind=='porch']; out=[]; drop=[]
     if U.is_empty: return out
     for i,b in enumerate(h.blocks):
         if b.kind!='porch': continue
         A=max(polys(b.W.difference(U)),key=lambda q:q.area,default=None)
+        if A is not None and U.distance(A)>.6: drop.append(i)
         if A is None or A.area<.6 or U.distance(A)>.6: continue
         rest=unary_union([U,*[q.R for q in P if q is not b]]); free=[]; eave=[]
         for k,(ax,sg) in enumerate(SIDE):
@@ -35,8 +36,9 @@ def find(h,ground):
         if not free: continue
         g=ground(h.world(np.array([[*A.centroid.coords[0],0.],*[[x,y,0.] for x,y in A.exterior.coords]]))[:,:2]); g=float(np.median(g)); g=h.base if abs(g-h.base)<.3 else g; z=min(eave)-.18; up=g+ROOM-z
         if 0<up<.6: b.P[:,2]+=up; z+=up
-        elif up>=.6: continue
+        elif up>=.6: drop.append(i); continue       # nobody could stand below it: a hedge, a grill, a parked trailer
         out.append(dict(b=i,A=A,free=free,z=z,deep=max(U.distance(shapely.Point(p)) for p in A.exterior.coords),g=g))
+    if drop: h.blocks=[b for i,b in enumerate(h.blocks) if i not in drop]; return find(h,ground)
     return out
 def before(ports,h,fr,w):
     """the porches in front of a wall: x0, x1 seen from outside, ceiling, top of the roof where it meets the wall"""
@@ -54,7 +56,7 @@ def build(m,h,ports,panels,st,seed):
     brick=next((w['mat'].get('low') or w['mat'] for w in panels if (w['mat'].get('low') or w['mat'])['kind']=='brick'),None)
     if kind>1 and brick is None: kind=0
     wants=rng.random()<.3
-    side=next((w['mat'] for w in panels if w['mat']['kind']=='siding'),dict(kind='siding',color=st['trim']))
+    side=next(({k:v for k,v in w['mat'].items() if k not in ('high','above')} for w in panels if w['mat']['kind']=='siding'),dict(kind='siding',color=st['trim']))
     for p in ports:
         b=h.blocks[p['b']]; A=p['A']; zc=p['z']; near=A.buffer(.2); O=[]
         for w in panels:

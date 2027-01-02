@@ -144,6 +144,13 @@ def quad(q,p0,d):
     m=p0+d*u1+o*(a0+b0*u1+a1+b1*u1)/2; t=np.arange(0,7.5,.25); k=np.flatnonzero(at(dH,m+d*t[:,None])<.35); g=np.flatnonzero(at(mR,m+d*t[:,None])>0)   # shade or a parked car hides its end: a drive goes on to the garage
     if len(k) and not (len(g) and g[0]<k[0]): u1+=t[k[0]]+.25
     return Polygon([p0+d*u+o*(a+b*u) for u,a,b in ((-.3,a0,b0),(u1,a0,b0),(u1,a1,b1),(-.3,a1,b1))]).buffer(0)
+def poured(q):
+    """straight sides and true corners for a surface that is no plain drive: forms are boards"""
+    g=q.buffer(.5).buffer(-1.1).buffer(.6); best=q.buffer(-.6).buffer(.6)
+    for t in (1.1,.8,.55):
+        z=g.simplify(t).buffer(0)
+        if not z.is_empty and z.intersection(q).area/z.union(q).area>.86: return z
+    return best
 dt=lambda g:cv2.distanceTransform((fill(g)==0).astype(np.uint8),cv2.DIST_L2,5)*r
 dT,dH,dRo=dt(touch),dt(HB),dt(R); mind=lambda d,q:float(at(d,shapely.get_coordinates(q.exterior)).min()); KP=cKDTree(P); keep=[]; low=0; nq=0
 for q in [p for m in clean(trace(wide,1.2),5) for p in polys(m,5)]:
@@ -161,7 +168,7 @@ for q in [p for m in clean(trace(wide,1.2),5) for p in polys(m,5)]:
     elif b and dr>6:                    # a patio is square to its house
         _,i=HK.query([c.x,c.y]); M=np.array([[np.cos(HT[i]),np.sin(HT[i])],[-np.sin(HT[i]),np.cos(HT[i])]]); v=shapely.get_coordinates(shapely.segmentize(q.exterior,.4))@M.T; l0,h0=np.percentile(v,6,axis=0),np.percentile(v,94,axis=0); z=Polygon(np.array([[l0[0],l0[1]],[h0[0],l0[1]],[h0[0],h0[1]],[l0[0],h0[1]]])@M)
         if z.intersection(q).area/z.union(q).area>.6: done=z
-    keep.append(done if done is not None else q.buffer(-.6).buffer(.6))
+    keep.append(done if done is not None else poured(q))
 DR=unary_union([k for k in keep if not k.is_empty]+[FQ,shapely.Polygon()]); print('drives with straight sides',nq,'of',len(keep))
 thin=(left>0)&(fill(DR.buffer(.45))==0); n,l,s_,_=cv2.connectedComponentsWithStats(thin.astype(np.uint8)); thin=(s_[:,4]*r*r>2.2)[l]&(l>0); sk=skeletonize(thin); FW=[]; FL=[]; nb=cv2.filter2D(sk.astype(np.uint8),-1,np.array([[1,1,1],[1,0,1],[1,1,1]],np.uint8))*sk; js,is_=np.nonzero(sk); idx={(a,b) for a,b in zip(js,is_)}; seen=set()
 def go(a,b):
@@ -172,6 +179,15 @@ def go(a,b):
         a,b=b,min(c,key=lambda q:abs(q[0]-b[0])+abs(q[1]-b[1])); path.append(b); seen.add((a,b)); seen.add((b,a))
         if len(path)>800: break
     return path
+PV=unary_union([WALK,DR]); shapely.prepare(PV)
+def enter(c):                   # a front walk meets the sidewalk or the drive at a right angle, whatever its last two metres look like in the photo; at a house it goes on below the steps
+    l=LineString(c); e=Point(c[-1]); d=c[-1]-c[-2]; d=d/max(np.hypot(*d),1e-6)
+    if e.distance(PV)<1.6 and l.length>3.4:
+        u=l.length-2.; p=l.interpolate(u)
+        while u>1.2 and p.distance(PV)<.3: u-=.5; p=l.interpolate(u)
+        q=shapely.ops.nearest_points(PV,p)[0]; p,q=np.array(p.coords[0]),np.array(q.coords[0]); w=np.hypot(*(q-p))
+        if .3<=w<3.2: k=[v for v in c if l.project(Point(v))<u-.7]; n=(q-p)/w; return np.array([*(k or [c[0]]),p+n*min(.5,w/2),q,q+n*.5])
+    return np.r_[c[:-1],[c[-1]+d*.9]]
 dP=np.minimum(dT,dt(DR)); dN=np.minimum(dP,dH); g0=lambda d,g,i:float(at(d,np.array(g.coords[i]))[0])
 for a in [q for q in idx if nb[q]!=2]:
     for y in(-1,0,1):
@@ -185,10 +201,12 @@ for a in [q for q in idx if nb[q]!=2]:
                 if g.length<2.6 or not all(e) or not pv or hug>.6: continue
                 c=np.array(g.coords)
                 for _ in range(2): c=np.r_[c[:1],np.stack([c[:-1]*.75+c[1:]*.25,c[:-1]*.25+c[1:]*.75],1).reshape(-1,2),c[-1:]]
-                d0,d1=c[0]-c[1],c[-1]-c[-2]; c[0]+=d0/max(np.hypot(*d0),1e-6)*.9; c[-1]+=d1/max(np.hypot(*d1),1e-6)*.9; FW.append(LineString(c).buffer(.56,cap_style='flat')); FL.append(np.array(c))
+                c=enter(enter(c)[::-1])[::-1]; FW.append(LineString(c).buffer(.56,cap_style='flat')); FL.append(np.array(c))
 far=lambda g:max((float(at(dT,shapely.get_coordinates(shapely.segmentize(q,.5))).max()) for q in polys(g)),default=0.)>1.45
 C=unary_union([WALK,FM,FQ,*[q.buffer(.02) for q in polys(DR) if far(q)],*[q for q in FW if far(q)]]); C=C.buffer(.35).buffer(-.35)   # what never leaves the kerb or the walk is the gutter;                       # no slits between a drive and the walk it crosses
-C=unary_union([C,*[q.convex_hull.difference(ZF) for q in polys(DR.buffer(1.2).intersection(R.buffer(1.4)).difference(R).buffer(-.25),.6)]])
+def mouth(q):                   # a drive gets wider toward the curb
+    g=unary_union([q,q.buffer(.75).intersection(R.buffer(.3)).difference(R)]).convex_hull; return g.difference(ZF) if g.area<1.5*q.area+3 else shapely.Polygon()
+C=unary_union([C,*[mouth(q) for q in polys(DR.intersection(R.buffer(1.5)).difference(R),.6)]])
 C=C.difference(R.buffer(.12)).difference(HB.buffer(-.3)).buffer(-.06).buffer(.06); C=unary_union([Polygon(q.exterior,[h for h in q.interiors if Polygon(h).area>.6]) for q in polys(C,2)]); C=C.intersection(ALL); mC=fill(C)>0; mC&=~hm; print('concrete agrees',round(float((mC&conc).sum()/max((mC|conc).sum(),1)),3),'left out',low,'front walks',len(FW),round(time.time()-t0))
 for k in ('plan0.pkl','plan0.npz','marks0.pkl'):           # the bridge step would go back to them
     if os.path.exists(O+k): os.remove(O+k)
