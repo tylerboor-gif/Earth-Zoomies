@@ -66,5 +66,6 @@ private:
 	int32 Fits = 1;
 	double Counted = 0.0; // when it may be counted again
 	int32 Learnt = 0;     // so many were left when memory ran short, 0 if it never did
+	double Bare = 0.0;    // since when claimed land has no room for its piece
 	bool bFlown = false;
 };

@@ -32,11 +32,20 @@ namespace
 	// pictures of a place still take after a trip has begun, the first time and later.
 	const double Light = 300.0, Close = 250.0, FirstRest = 4500.0, LaterRest = 1000.0;
 	const double Share = 5000.0;         // megabytes that all pieces together may take
+	const double Patience = 20.0;        // seconds
 	const double Ahead = 5.0;            // seconds: pieces he flies towards come first
 
 	TAutoConsoleVariable<int32> Most(TEXT("zoomies.TestAreaPieces"), 9, TEXT("So many prepared pieces stand at the same time, the nearest"));
+	TAutoConsoleVariable<int32> Taken(TEXT("zoomies.TestAreaMemoryTaken"), 0, TEXT("For tests: as if so many megabytes of memory were not free"));
 	// For the robot player: 0 while a piece is being put up.
 	TAutoConsoleVariable<int32> Ready(TEXT("zoomies.TestAreaReady"), 1, TEXT("0 while a piece of the test area is still being put up"));
+
+	FPlatformMemoryStats GetMemory()
+	{
+		FPlatformMemoryStats Memory = FPlatformMemory::GetStats();
+		Memory.AvailablePhysical -= FMath::Min<uint64>(Memory.AvailablePhysical, uint64(FMath::Max(Taken->GetInt(), 0)) << 20);
+		return Memory;
+	}
 
 	FString Folder()
 	{
@@ -163,7 +172,7 @@ void UShowcaseSubsystem::Deinitialize()
 void UShowcaseSubsystem::SetOff(const FZoomiesSpot& To)
 {
 	UZoomiesStage* const Stage = UZoomiesStage::Get(this);
-	// Once for each trip, before any ordinary home is asked for: in flight a change would take them all down for a while. What isn't claimed gets ordinary homes.
+	// Once for each trip, before any ordinary home is asked for: in flight a change makes the homes around it anew. What isn't claimed gets ordinary homes.
 	const FVector At = UZoomiesEarth::Get(this)->PlaceToWorld(To.Lon, To.Lat, Pieces[0].Head->Altitude).GetLocation();
 	TArray<FShowcasePiece*> Order = Sort(At, At);
 	if (Order[0]->Away < LoadWithin)
@@ -233,7 +242,7 @@ double UShowcaseSubsystem::AwayFrom(const FShowcasePiece& Piece, const FTransfor
 
 int32 UShowcaseSubsystem::Choose() const
 {
-	const FPlatformMemoryStats Memory = FPlatformMemory::GetStats();
+	const FPlatformMemoryStats Memory = GetMemory();
 	int32 Standing = 0;
 	for (const FShowcasePiece& Piece : Pieces) Standing += Piece.Area != nullptr;
 	const double Free = double(Memory.AvailablePhysical >> 20) + Standing * Light;
@@ -282,7 +291,7 @@ int32 UShowcaseSubsystem::CountRoom(int32 Standing)
 	if (Now >= Counted)
 	{
 		Counted = Now + 1.0;
-		const FPlatformMemoryStats Memory = FPlatformMemory::GetStats();
+		const FPlatformMemoryStats Memory = GetMemory();
 		const FPlatformMemoryStats::EMemoryPressureStatus Pressure = Memory.GetMemoryPressureStatus(); // a Mac says so itself
 		if (Pressure == FPlatformMemoryStats::EMemoryPressureStatus::Critical || Memory.AvailablePhysical < Short)
 		{
@@ -340,6 +349,12 @@ void UShowcaseSubsystem::Tick(float Seconds)
 		Show(*Order[I], true);
 		return;
 	}
+	// The net below it all: memory ran short after the choice. Claimed land without our houses would stay a bare photo, so the ordinary homes take it back.
+	const bool bBare = Learnt > 0 && Standing > 0 && Order.ContainsByPredicate([](const FShowcasePiece* Piece) { return !Piece->Area && Piece->Away <= LoadWithin; });
+	const double Clock = FPlatformTime::Seconds();
+	if (!bBare) Bare = 0.0;
+	else if (Bare == 0.0) Bare = Clock;
+	else if (Clock - Bare > Patience) Own(Order.FilterByPredicate([](const FShowcasePiece* Piece) { return Piece->Area != nullptr; }));
 }
 
 TStatId UShowcaseSubsystem::GetStatId() const

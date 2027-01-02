@@ -17,9 +17,12 @@
 #include "ShowcaseFile.h"
 #include "ShowcaseLayout.h"
 #include "StaticMeshResources.h"
+#include "UObject/StrongObjectPtr.h"
 #include "ZoomiesEarth.h"
 #include "ZoomiesShowcaseLog.h"
 #include "ZoomiesWork.h"
+
+#include <atomic>
 
 namespace
 {
@@ -85,6 +88,16 @@ namespace
 	/** All pieces together get this many seconds of a frame, or this part of a slow one. */
 	const double PerFrame = 0.004, PerSecond = 0.15;
 }
+
+/** Gets the solid shapes of houses ready beside the game, in their order. That is most of the work, 5 ms for each house. Until bDone nobody else may touch the shapes that aren't ready. */
+struct FShowcaseShapes
+{
+	TArray<TStrongObjectPtr<UBodySetup>> Bodies; // some are null
+	int32 Count = 0;
+	std::atomic<int32> Ready = 0;
+	std::atomic<bool> bStop = false, bDone = false;
+	TSharedPtr<FShowcaseShapes, ESPMode::ThreadSafe> Before; // has to end first
+};
 
 // Buildings, ground and ponds belong to one piece. Trees, cars and everything small are the same models everywhere.
 FString AShowcaseArea::PathOf(const FString& Model, bool bOwn) const
@@ -179,9 +192,31 @@ void AShowcaseArea::SetClose(bool bNear, const FVector& Around)
 		// What is next to him first: it is taken from the end.
 		const auto Away = [&](const TWeakObjectPtr<UStaticMeshComponent>& One) { return One.IsValid() && !One->IsA<UInstancedStaticMeshComponent>() ? FVector::DistSquared2D(One->GetComponentLocation(), Around) : 0.0; };
 		Algo::SortBy(Turning, Away, TGreater<>());
+		const TSharedRef<FShowcaseShapes, ESPMode::ThreadSafe> New = MakeShared<FShowcaseShapes, ESPMode::ThreadSafe>();
+		for (int32 I = Turning.Num() - 1; I >= 0; I--)
+		{
+			UStaticMeshComponent* const Part = Turning[I].Get();
+			New->Bodies.Emplace(Part && HouseOf.Contains(Part) && Part->GetStaticMesh() ? Part->GetStaticMesh()->GetBodySetup() : nullptr);
+		}
+		New->Count = New->Bodies.Num();
+		if (Shapes && !Shapes->bDone) New->Before = Shapes;
+		Shapes = New;
+		Async(EAsyncExecution::Thread, [New = Shapes]() mutable
+		{
+			while (New->Before && !New->Before->bDone) FPlatformProcess::Sleep(0.002f);
+			for (const TStrongObjectPtr<UBodySetup>& Body : New->Bodies)
+			{
+				if (New->bStop) break;
+				if (Body) Body->CreatePhysicsMeshes();
+				New->Ready++;
+			}
+			New->bDone = true;
+			AsyncTask(ENamedThreads::GameThread, [New = MoveTemp(New)] { New->Bodies.Empty(); New->Before.Reset(); });
+		});
 		ReadLawn();
 		return;
 	}
+	if (Shapes) Shapes->bStop = true;
 	Lawn.Reset();
 	for (const FPatch& Patch : Patches) for (const TWeakObjectPtr<UInstancedStaticMeshComponent>& Blades : Patch.Blades) if (Blades.IsValid()) Blades->DestroyComponent();
 	Patches.Reset();
@@ -205,10 +240,10 @@ void AShowcaseArea::ReadLawn()
 
 void AShowcaseArea::Turn(double Until)
 {
-	if (Turning.IsEmpty()) return;
+	if (Turning.IsEmpty() || (!bClose && Shapes && !Shapes->bDone)) return;
 	FZoomiesWork Work(TEXT("test area: solid or not"));
 	const double From = FPlatformTime::Seconds();
-	while (!Turning.IsEmpty() && FPlatformTime::Seconds() < Until)
+	while (!Turning.IsEmpty() && FPlatformTime::Seconds() < Until && (!bClose || Shapes->Count - Turning.Num() < Shapes->Ready))
 	{
 		UStaticMeshComponent* const Part = Turning.Pop(EAllowShrinking::No).Get();
 		if (!Part) continue;
@@ -286,7 +321,7 @@ void AShowcaseArea::Tick(float Seconds)
 		// Not before the graphics card has its copy.
 		Drawn.BeginFence();
 	}
-	if (Slimmed < Kept.Num() && Lean.GetValueOnGameThread() > 0 && Drawn.IsFenceComplete())
+	if (Slimmed < Kept.Num() && Lean.GetValueOnGameThread() > 0 && Drawn.IsFenceComplete() && (!Shapes || Shapes->bDone))
 	{
 		FZoomiesWork Work(TEXT("test area: second copies"));
 		const FString Own = FString::Printf(TEXT("%s/%s/"), Folder, *Piece);
@@ -513,6 +548,7 @@ void AShowcaseArea::Leave()
 void AShowcaseArea::EndPlay(const EEndPlayReason::Type Reason)
 {
 	Forget();
+	if (Shapes) for (Shapes->bStop = true; !Shapes->bDone;) FPlatformProcess::Sleep(0.001f); // one house at most
 	Super::EndPlay(Reason);
 }
 
@@ -620,6 +656,7 @@ void AShowcaseArea::SetTargetHidden(uint64 Key, bool bHide)
 		if (UStaticMeshComponent* const Part = HouseParts[*House].Get())
 		{
 			Part->SetVisibility(!bHide);
+			if (!bHide && Turning.Contains(HouseParts[*House])) return; // gets its turn
 			Part->SetCollisionEnabled(bHide || !bClose ? ECollisionEnabled::NoCollision : ECollisionEnabled::QueryAndPhysics);
 		}
 		return;

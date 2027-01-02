@@ -11,6 +11,7 @@ class UInstancedStaticMeshComponent;
 class UStaticMeshComponent;
 struct FShowcaseLawn;
 struct FShowcaseLayout;
+struct FShowcaseShapes;
 struct FStreamableHandle;
 
 /** The prepared square kilometre: finished models, put where they belong, and grass around the player. */
@@ -64,6 +65,7 @@ private:
 
 	TSharedPtr<const FShowcaseLayout> Layout;
 	TSharedPtr<const FShowcaseLawn> Lawn; // only while he is close
+	TSharedPtr<FShowcaseShapes, ESPMode::ThreadSafe> Shapes;
 	TArray<TWeakObjectPtr<UStaticMeshComponent>> Solids, Turning; // all but ground and water; those that still have to become solid, or stop being it
 	FString Files, Piece;
 	uint16 Number = 0;
