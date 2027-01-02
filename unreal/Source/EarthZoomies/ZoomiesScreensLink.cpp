@@ -365,7 +365,8 @@ TOptional<FZoomiesScreenQuest> FZoomiesScreensLink::GetQuest() const
 	}
 	Page.bCanStartOver = Quest->HasBegun();
 	const FText Key = Input() ? Input()->GetKeyText(TEXT("Quest")) : FText::GetEmpty();
-	if (!Key.IsEmpty() && State != EZoomiesQuestState::Missing) Page.Hint = FText::Format(LOCTEXT("QuestKey", "In flight, {0} puts the quest away and takes it up again. Nothing is lost."), Key);
+	if (State == EZoomiesQuestState::Won) Page.Hint = LOCTEXT("QuestWon", "Playing it again takes nothing away from you.");
+	else if (!Key.IsEmpty() && State != EZoomiesQuestState::Missing) Page.Hint = FText::Format(LOCTEXT("QuestKey", "In flight, {0} puts the quest away and takes it up again. Nothing is lost."), Key);
 	if (Quest->HasGift())
 	{
 		Page.Gift = Quest->GetGiftTitle();

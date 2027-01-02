@@ -53,6 +53,7 @@ struct Quest {
   std::vector<const char*> back;    // the same when some signs burn already
   const char* note;                 // the riddle, on screen until it is solved
   std::vector<Sign> signs;          // in the order that opens the lock
+  const char* early;                // wrong, and none was lit that could go out
   std::vector<const char*> wrong;   // and they all go out
   const char* held;                 // wrong, but by now they stay lit
   const char* open;
@@ -101,6 +102,7 @@ inline const std::vector<Quest>& allQuests() {
         { Shape::Star, { 0, 67, 22 }, 13, { 1.0f, .10f, .38f }, "The star. What did you wish for?", "People wish upon it. It's on top of the blue gate." },
         { Shape::Bolt, { 136, 4, 14.4 }, 18, { .40f, .16f, 1.0f }, "The bolt! It's open!", "What does Zeus throw at people? It's on the palace roof, east of the garden." },
       },
+      "Nope. There's an order to it. Read his note again.",
       {
         "Nope. They all went out. He's very proud of this lock.",
         "Wrong one. Somewhere up there, Zeus is giggling.",

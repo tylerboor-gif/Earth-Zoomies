@@ -195,6 +195,8 @@ struct Scenes {
   Senses s;
   std::map<What, int> count;
   std::set<std::string> lines;
+  std::map<std::string, int> told; // how often each began
+  std::string last;
   static constexpr double dt = 1 / 30.0;
 
   explicit Scenes(const Quest& quest, Before before = {}) : play(quest, earth, 1, before) {
@@ -209,6 +211,8 @@ struct Scenes {
       play.tick(dt, s);
       for (const Event& event : play.events()) ++count[event.what];
       if (*play.words()) lines.insert(play.words());
+      if (last != play.words() && *play.words()) ++told[play.words()];
+      last = play.words();
       Vec to;
       if (play.target(to)) EXPECT(std::isfinite(to.x + to.y + to.z), "a marker nowhere");
       play.task(); // and no crash
@@ -292,7 +296,8 @@ static void logic(const Quest& quest) {
     // Twice wrong: what was wrong is said first, then help, and a marker on the right one.
     Vec to;
     EXPECT(play.isHinting() && play.target(to) && away(to, middleOf(quest.signs[0])) < .01, "no help after two mistakes");
-    EXPECT(one.lines.count(quest.wrong[1]) && one.lines.count(quest.signs[0].hint), "the help came over the words before it");
+    EXPECT(one.lines.count(quest.early) && one.lines.count(quest.signs[0].hint), "the help came over the words before it");
+    EXPECT(!one.lines.count(quest.wrong[0]), "\"%s\" before any was lit", quest.wrong[0]);
     // A wall in the way of the beam.
     s.at = {0, 111, 54};
     s.beam = true;
@@ -448,6 +453,7 @@ static void wayward(const Quest& quest) {
     one.run(60);
     EXPECT(one.play.stage() == Stage::Done && one.count[What::Finished] == 1 && one.lines.count(quest.calm), "stage %d, he throws for ever", static_cast<int>(one.play.stage()));
     EXPECT(one.count[What::Strike] < strikes + 15, "%d bolts after he gave up", one.count[What::Strike] - strikes);
+    for (const char* line : quest.chase) EXPECT(one.told[line] == 1, "\"%s\" %d times, a joke is told once", line, one.told[line]);
   }
   {
     // He takes it and goes to the other side of the Earth: no lightning there.
@@ -485,7 +491,18 @@ static void shapes() {
   check("flame", flameShape());
   check("ball", ballShape(1));
   check("shaft", shaftShape(8, 100));
-  check("lightning", boltShape({0, 0, 300}, {20, 5, 0}, 2, 7));
+  for (unsigned seed = 1; seed < 40; ++seed) {
+    const std::vector<Stroke> bolt = boltPath({0, 0, 300}, {20, 5, 0}, .16, seed * 7919);
+    check("lightning", boltShape(bolt));
+    check("its glow", boltShape(bolt, 14, true));
+    // It ends where it strikes, is thin there, and nothing of it is as broad as a door is high.
+    double low = 1e9, near = 1e9, widest = 0;
+    for (const Stroke& one : bolt) {
+      if (away(one.b, {20, 5, 0}) < near) { near = away(one.b, {20, 5, 0}); low = one.wideB; }
+      widest = std::max({widest, one.wideA, one.wideB});
+    }
+    EXPECT(near < 1e-6 && low < .2 && widest < 1.3, "a bolt ends %.2f m away, %.2f m wide, %.2f at most", near, low, widest);
+  }
   for (const Shape shape : {Shape::Sun, Shape::Moon, Shape::Star, Shape::Bolt}) {
     check("sign", signShape(shape, 10, 1));
     check("frame", frameShape(shape, 10, 1));
@@ -522,7 +539,7 @@ static void data() {
     EXPECT(ids.insert(quest.id).second, "%s twice", quest.id);
     for (const auto* list : {&quest.times, &quest.plus}) for (const Change& change : *list)
       EXPECT(tuning.find(std::string("double ") + change.number + " =") != std::string::npos, "ZoomiesFlight has no number called %s", change.number);
-    std::vector<const char*> all = {quest.note, quest.open, quest.gift, quest.over, quest.later, quest.thrown, quest.through, quest.held, quest.calm};
+    std::vector<const char*> all = {quest.note, quest.open, quest.gift, quest.over, quest.later, quest.thrown, quest.through, quest.held, quest.early, quest.calm};
     for (const auto* lines : {&quest.call, &quest.again, &quest.rings, &quest.arrived, &quest.inside, &quest.back, &quest.wrong, &quest.taken, &quest.chase, &quest.home}) {
       EXPECT(!lines->empty(), "nothing to say");
       all.insert(all.end(), lines->begin(), lines->end());

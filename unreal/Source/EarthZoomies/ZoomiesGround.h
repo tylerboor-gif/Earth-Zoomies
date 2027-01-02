@@ -18,4 +18,7 @@ public:
 	double Allowed = 2.0;
 	/** Instead, this much of the frame if that is more. Otherwise a computer that draws few frames a second would also get its ground that much later. */
 	double Share = 0.0;
+
+private:
+	float RockReach = -1.0f;
 };

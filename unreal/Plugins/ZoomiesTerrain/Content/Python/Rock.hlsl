@@ -2,6 +2,7 @@
 // smeared down a cliff in streaks; this lays two scans on from the side and keeps only the photo's colour.
 // Needs: RockMean, the photo's linear colour over some 30 metres, and RockLand, over a kilometre or so; RockUp, the surface's direction in the world; RockSpot, metres in the
 // world, and how it changes from pixel to pixel, RockX and RockY; Beds and Massive, T_RockBeds and T_RockMassive: red and green lean, blue the root of a quarter of the lightness, which is 1 on average.
+// RockReach, from MPC_Space, says how much the graphics settings allow: 1 is normal.
 // Gives: Rock, how much of it there is, RockColour, and RockFacing in the world. Every number has an f, or Metal stops.
 float RockGreen = saturate((RockMean.g - max(RockMean.r, RockMean.b)) / max(RockMean.g, 0.01f) * 6.0f);
 // Country without a green cover, where more red than green comes back from the land: desert, canyons, badlands.
@@ -16,8 +17,11 @@ if (Rock > 0.005f)
     RockSide /= max(RockSide.x + RockSide.y, 0.00001f);
     // East and west walls show north-south, the others east-west. Up in the scan is up in the world.
     float2 RockAt[2] = { float2(RockSpot.y, -RockSpot.z), float2(RockSpot.x, -RockSpot.z) };
-    float2 RockDX[2] = { float2(RockX.y, -RockX.z), float2(RockX.x, -RockX.z) }, RockDY[2] = { float2(RockY.y, -RockY.z), float2(RockY.x, -RockY.z) };
     float RockWide[3] = { 7.0f, 46.0f, 310.0f }, RockShare[3] = { 0.75f, 1.0f, 0.9f };
+    // One wall, one scan: two only where a corner turns.
+    RockSide = saturate(RockSide * 4.0f - 1.5f);
+    RockSide /= RockSide.x + RockSide.y;
+    float RockDot = max(sqrt(length(RockX) * length(RockY)), 0.0001f);
     float RockLight = 1.0f;
     float3 RockLean = float3(0.0f, 0.0f, 0.0f);
     for (int Face = 0; Face < 2; Face++)
@@ -26,11 +30,17 @@ if (Rock > 0.005f)
         float3 RockSum = float3(0.0f, 0.0f, 0.0f);
         for (int Size = 0; Size < 3; Size++)
         {
-            float2 UVs = RockAt[Face] / RockWide[Size] + float(Size) * 0.37f, GX = RockDX[Face] / RockWide[Size], GY = RockDY[Face] / RockWide[Size];
+            // Reads are what this costs. Stones smaller than a pixel are one even grey, so that size fades out unread.
+            // Lighter looks (RockReach.x follows r.ViewDistanceScale) leave out the finest, the lightest ones the widest too.
+            float RockSeen = RockShare[Size] * (1.0f - smoothstep(0.08f, 0.25f, RockDot / RockWide[Size]));
+            if (RockSeen < 0.01f || (Size == 0 && RockReach.x < 0.9f) || (Size == 2 && RockReach.x < 0.7f)) continue;
+            float2 UVs = RockAt[Face] / RockWide[Size] + float(Size) * 0.37f;
+            // A plain level, no Grad: with that, slanted walls took five times as long.
+            float RockMip = log2(max(RockDot / RockWide[Size] * 1024.0f, 1.0f));
             float3 One = float3(0.5f, 0.5f, 0.5f);
-            if (RockWarm > 0.02f) One = lerp(One, Texture2DSampleGrad(Beds, BedsSampler, UVs, GX, GY).rgb, RockWarm);
-            if (RockWarm < 0.98f) One += (Texture2DSampleGrad(Massive, MassiveSampler, UVs, GX, GY).rgb - 0.5f) * (1.0f - RockWarm);
-            RockSum += float3(One.xy * 2.0f - 1.0f, 4.0f * One.z * One.z - 1.0f) * RockShare[Size];
+            if (RockWarm > 0.02f) One = lerp(One, Texture2DSampleLevel(Beds, BedsSampler, UVs, RockMip).rgb, RockWarm);
+            if (RockWarm < 0.98f) One += (Texture2DSampleLevel(Massive, MassiveSampler, UVs, RockMip).rgb - 0.5f) * (1.0f - RockWarm);
+            RockSum += float3(One.xy * 2.0f - 1.0f, 4.0f * One.z * One.z - 1.0f) * RockSeen;
         }
         RockLight += RockSum.z * RockSide[Face] * 0.8f;
         RockLean += float3(Face == 0 ? 0.0f : RockSum.x, Face == 0 ? RockSum.x : 0.0f, -RockSum.y) * RockSide[Face];

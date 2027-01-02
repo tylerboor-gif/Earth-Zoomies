@@ -73,6 +73,8 @@ struct UZoomiesQuest::FMind
 	double Heat = 0;       // of his tail, 0 to 1
 	double Kick = 0;       // seconds left of the fire after a thunder start
 	double GiftShown = 0;
+	double Standing = 0;      // seconds on his feet
+	double CalledAt = -10;    // when Hermes last called
 	int32 Index = INDEX_NONE; // the quest in Play
 	bool bGifted = false;     // the prizes' changes to the flight are in place
 	bool bFire = false;       // he leaves fire behind him
@@ -246,6 +248,8 @@ void UZoomiesQuest::Toggle()
 	case EZoomiesQuestState::Missing: Tell(GetLine(), 6); break;
 	case EZoomiesQuestState::Won: Tell(FText::Format(LOCTEXT("IsWon", "\"{0}\" is done. Esc, then Quest, plays it again"), GetTitle())); break;
 	case EZoomiesQuestState::Playing:
+		// He meant to take it up, and Hermes was a moment faster.
+		if (GetWorld()->GetTimeSeconds() - Mind->CalledAt < 1.5) break;
 		PutAway();
 		Tell(Words("Quest put away. {quest} takes it up again"));
 		break;
@@ -515,6 +519,7 @@ void UZoomiesQuest::Hear(const FTransform& Here)
 		switch (Event.what)
 		{
 		case What::Called:
+			Mind->CalledAt = GetWorld()->GetTimeSeconds();
 			if (!Saved->Heard.Contains(Id)) { Saved->Heard.Add(Id); Keep(); }
 			MakeSound(TEXT("Call"));
 			break;
@@ -616,9 +621,10 @@ void UZoomiesQuest::ShowWords()
 	Mind->GiftShown = FMath::FInterpConstantTo(Mind->GiftShown, Play.showsGift() ? 1.0 : 0.0, static_cast<double>(GetWorld()->GetDeltaSeconds()), 3.0);
 	Now.GiftShown = static_cast<float>(Mind->GiftShown);
 
-	// Everything is in the air, and how he gets there from his feet isn't plain to everyone.
+	// Everything is in the air, and how he gets there from his feet isn't plain to everyone. The game itself says it once, so this waits.
 	Now.Help = FText::GetEmpty();
-	if (Flight->GetState().Move == EZoomiesMove::Ground && !Now.Task.IsEmpty() && Input)
+	Mind->Standing = Flight->GetState().Move == EZoomiesMove::Ground ? Mind->Standing + GetWorld()->GetDeltaSeconds() : 0;
+	if (Mind->Standing > 12 && !Now.Task.IsEmpty() && Input)
 	{
 		const FZoomiesControl* Up = Input->GetControls().FindByPredicate([](const FZoomiesControl& One) { return One.Name == TEXT("Up"); });
 		if (Up && !Up->Keys.IsEmpty()) Now.Help = FText::Format(LOCTEXT("TakeOff", "On foot? {0} twice, and you fly"), Up->Keys[0].GetDisplayName());

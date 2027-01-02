@@ -20,13 +20,21 @@ Before a graphics chip can use a shader it needs a recipe for it, which Unreal c
 
 `PacePipelines` makes them while the welcome screen is open, on up to six threads of its own, through the same functions as Unreal's renderer. It also tells Metal to use all cores for them (`shouldMaximizeConcurrentCompilation`), which Unreal doesn't:
 
-- Unreal's own compute shaders: those that this computer has used before (`Saved/Pipelines/shaders.txt`, written during and after each flight), then those in `Resources/shaders.txt`. That list comes from flights in the cloud, drawn with Vulkan. A name that means nothing on a Mac is left out. Afterwards, without anyone waiting for it, up to 12 other variants of each.
+- Unreal's own compute shaders: those that this computer has used before (`Saved/Pipelines/shaders.txt`, written during and after each flight), then those in `Resources/shaders.txt`. That list comes from flights in the cloud, drawn with Vulkan. A name that means nothing on a Mac is left out. Before the first flight on a computer also up to 12 other variants of each, without anyone waiting for them, and only as long as 3 GB of memory are free.
 - Our materials, in every way in which Unreal might draw them: all `M_*` of the folders in `Everywhere` (`ZoomiesPace.cpp`), and first those of the test area. A new plugin with materials belongs in that list.
-- Both once with the settings for finished land and once for ordinary land. After each, twelve frames of the world are really drawn there, hidden by the welcome screen: what was forgotten makes those wait, and not the fall.
+- All that stands in the world already, seen or not: the flyer, the stars, the globe. Each says itself how it is drawn.
+- Both once with the settings for finished land and once for ordinary land. After each, twelve frames of the world are really drawn there, hidden by the welcome screen: what was forgotten makes those wait, and not the fall. The memory of these pictures is given back afterwards.
+
+What Unreal prepares is not always what it draws with. Two differences made most of this useless at first, and both are put right in `PacePipelines.cpp`:
+
+- **Baked light.** `/Engine/Maps/Entry`, the empty map we run in, comes with some. So everything lit is drawn with the shaders for a volumetric light map, and Unreal prepares those without (`SetBakedLight`).
+- **Corners.** In the editor's program the layout of a mesh has more parts than Unreal assumes, and it leaves out the bytes between corners. Metal makes another pipeline for each difference (`CornersOf`, `SetDistances`). Meshes made in flight have two full coordinates and colours (`CornersLike`): who makes others adds them there.
+
+**To count what is missing**, fly in the cloud with the world drawn all the time. The robot player switches the drawing off between two pictures, and then a flight proves nothing.
 
 Should the game stop in the middle of this, the next start leaves the spare variants out, and the one after that everything (`Saved/Pipelines/unfinished.txt`).
 
-When he leaves earlier, the rest is made on the way, and the trip waits for it in space (`IsPreparing`). `-NoPipelines` leaves all of it out.
+When he leaves earlier, the rest is made on the way, and the trip waits for it in space (`IsPreparing`), 20 seconds at most. `-NoPipelines` leaves all of it out.
 
 To make `Resources/shaders.txt` again after a new version of Unreal: fly in the cloud, collect the `Saved/Pipelines/shaders.txt` of several places, and put them after each other, without doubles.
 
@@ -35,7 +43,7 @@ To make `Resources/shaders.txt` again after a new version of Unreal: fly in the 
 All of it ends up in `send-this.txt`, and none of it says where the player was.
 
 - `Smoothness`: every ten seconds of flying. Which part had the most work: the game's thread, Unreal's drawing thread, the Metal thread or the graphics chip.
-- `Smoothness: ... pipelines were made ahead`: once, how many and how long it took. `Smoothness on the way here`: each trip's stops.
+- `Smoothness: ... pipelines were made ahead`: once, how many, how long it took, and the game's memory before and after. `Smoothness on the way here`: each trip's stops.
 - `Freeze`: each frame over 50 ms and the named work in it, in flight and on a trip. "New pipelines" counts all that Unreal asked for, "slow" those that took over 20 ms. The log names those as well (LogPSOHitching). Any plugin can name its work with `FZoomiesWork` from ZoomiesCore.
 - `Settings`: every change of look.
 - `Compared`: only when asked (`Measure`, a button in the settings). A dozen settings take turns behind the menu for a second each, and at the end Unreal lists what the graphics chip did in one frame (`ProfileGPU`, lines of LogRHI), compute work included: in flight a Mac gives that no name ("Unaccounted").

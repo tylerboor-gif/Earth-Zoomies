@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 34
+VERSION = 36
 HOME = "/ZoomiesWorld/Materials"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -539,6 +539,7 @@ def ground(textures):
             inputs[name] = (node(made, unreal.MaterialExpressionTextureObjectParameter, -800, 1300 + 400 * index, parameter_name=parameter, texture=unreal.load_asset("/Engine/EngineResources/WhiteSquareTexture"),
                                  sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_COLOR), "")
         inputs["Upward"] = (node(made, unreal.MaterialExpressionVertexNormalWS, -800, 1500), "")
+        inputs["RockReach"] = (node(made, unreal.MaterialExpressionCollectionParameter, -800, 1450, collection=unreal.load_asset("/ZoomiesTerrain/Materials/MPC_Space"), parameter_name="RockReach"), "")
         place, short = node(made, unreal.MaterialExpressionWorldPosition, -1100, 1600), node(made, unreal.MaterialExpressionTruncateLWC, -800, 1600)
         join(place, "", short, "")
         inputs["Place"] = (short, "")

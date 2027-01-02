@@ -7,13 +7,17 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/OverlapResult.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Camera/PlayerCameraManager.h"
+#include "HAL/IConsoleManager.h"
 #include "HAL/PlatformTime.h"
 #include "Kismet/GameplayStatics.h"
+#include "Materials/MaterialInstance.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "ShaderCompiler.h"
 #include "Sound/SoundAttenuation.h"
 #include "Sound/SoundBase.h"
 #include "UObject/ConstructorHelpers.h"
@@ -761,7 +765,17 @@ void AZoomiesEffects::MakeSamples()
 void AZoomiesEffects::ShowSamples(float DeltaTime)
 {
 	const APlayerController* Player = GetWorld()->GetFirstPlayerController();
-	if (Samples.IsEmpty() || !Player || !Player->PlayerCameraManager)
+	if (!Player || !Player->PlayerCameraManager)
+	{
+		return;
+	}
+	// Where the camera will be when this frame is drawn. After a jump to another place the next frame is right again.
+	const FVector Eye = Player->PlayerCameraManager->GetCameraLocation();
+	const FVector Spot = Eye + (Eye - LastEye).GetClampedToMaxSize(10000.0) + Player->PlayerCameraManager->GetCameraRotation().Vector() * 5000.0;
+	LastEye = Eye;
+	// Close to the camera, where no wall or hill can hide it.
+	WarmHouses(Spot - Player->PlayerCameraManager->GetCameraRotation().Vector() * 4850.0, DeltaTime);
+	if (Samples.IsEmpty())
 	{
 		return;
 	}
@@ -774,10 +788,6 @@ void AZoomiesEffects::ShowSamples(float DeltaTime)
 		Samples.Reset();
 		return;
 	}
-	// Where the camera will be when this frame is drawn. After a jump to another place the next frame is right again.
-	const FVector Eye = Player->PlayerCameraManager->GetCameraLocation();
-	const FVector Spot = Eye + (Eye - LastEye).GetClampedToMaxSize(10000.0) + Player->PlayerCameraManager->GetCameraRotation().Vector() * 5000.0;
-	LastEye = Eye;
 	for (USceneComponent* Sample : Samples)
 	{
 		Sample->SetWorldLocation(Spot);
@@ -785,6 +795,112 @@ void AZoomiesEffects::ShowSamples(float DeltaTime)
 	if (const UPrimitiveComponent* First = Cast<UPrimitiveComponent>(Samples[0]); First && First->WasRecentlyRendered())
 	{
 		SampleSeconds += DeltaTime;
+	}
+}
+
+namespace
+{
+	TAutoConsoleVariable<int32> WarmAhead(TEXT("zoomies.LaserWarm"), 1, TEXT("0 makes materials of houses ready only when one is hit, to test that nothing unready shows"));
+
+	bool IsCompilingShaders()
+	{
+		return GShaderCompilingManager && GShaderCompilingManager->GetNumRemainingJobs() + GShaderCompilingManager->GetNumPendingJobs() > 0;
+	}
+}
+
+bool AZoomiesEffects::IsWarming() const
+{
+	for (const TPair<TObjectPtr<UStaticMeshComponent>, float>& One : HouseSamples)
+	{
+		if (One.Value < 1.f)
+		{
+			return true;
+		}
+	}
+	return !HouseSamples.IsEmpty() && IsCompilingShaders();
+}
+
+// A whole house of the test area is drawn by Nanite, a broken one is not, and for that its materials need other shaders.
+// So each material of the houses near him is drawn once the other way before the laser can get there.
+void AZoomiesEffects::WarmHouses(const FVector& Spot, float DeltaTime)
+{
+	constexpr float Reach = 12000.f, Every = 1.f, Long = 20.f; // centimetres, seconds
+	for (auto It = HouseSamples.CreateIterator(); It; ++It)
+	{
+		UStaticMeshComponent* Sample = It.Key();
+		if (!Sample || (It.Value() > Long && !IsCompilingShaders()))
+		{
+			if (Sample)
+			{
+				Sample->DestroyComponent();
+			}
+			It.RemoveCurrent();
+			continue;
+		}
+		Sample->SetWorldLocation(Spot);
+		if (Sample->WasRecentlyRendered())
+		{
+			It.Value() += DeltaTime;
+		}
+	}
+	NextWarm -= DeltaTime;
+	if (NextWarm > 0.f || !WarmAhead.GetValueOnGameThread())
+	{
+		return;
+	}
+	NextWarm = Every;
+	WarmAround(LastEye, Reach);
+}
+
+void AZoomiesEffects::WarmAround(const FVector& At, float Reach)
+{
+	TArray<FOverlapResult> Near;
+	GetWorld()->OverlapMultiByObjectType(Near, At, FQuat::Identity, FCollisionObjectQueryParams(FCollisionObjectQueryParams::AllObjects), FCollisionShape::MakeSphere(Reach));
+	UStaticMesh* Cube = nullptr;
+	for (const FOverlapResult& One : Near)
+	{
+		const UStaticMeshComponent* House = Cast<UStaticMeshComponent>(One.GetComponent());
+		if (!House || !House->ComponentHasTag(UZoomiesBreakableComponent::Tag) || !House->GetStaticMesh() || !House->GetStaticMesh()->HasValidNaniteData())
+		{
+			continue;
+		}
+		for (int32 I = 0; I < House->GetNumMaterials(); ++I)
+		{
+			// Those that differ only in numbers and pictures share their shaders.
+			UMaterialInterface* Skin = House->GetMaterial(I);
+			while (const UMaterialInstance* Copy = Cast<UMaterialInstance>(Skin))
+			{
+				if (Copy->bHasStaticPermutationResource || !Copy->Parent)
+				{
+					break;
+				}
+				Skin = Copy->Parent;
+			}
+			bool bKnown = !Skin;
+			if (Skin)
+			{
+				Warm.Add(Skin, &bKnown);
+			}
+			if (bKnown)
+			{
+				continue;
+			}
+			Cube = Cube ? Cube : LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+			UStaticMeshComponent* Sample = NewObject<UStaticMeshComponent>(this);
+			Sample->SetStaticMesh(Cube);
+			Sample->SetMaterial(0, Skin);
+			Sample->SetMobility(EComponentMobility::Movable);
+			Sample->SetupAttachment(RootComponent);
+			Sample->SetAbsolute(true, true, true);
+			Sample->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Sample->SetCanEverAffectNavigation(false);
+			Sample->SetCastShadow(false);
+			Sample->SetWorldScale3D(FVector(0.0001));
+			Sample->SetWorldLocation(LastEye);
+			Sample->RegisterComponent();
+			HouseSamples.Add(Sample, 0.f);
+			UE_LOG(LogTemp, Display, TEXT("Laser: makes %s ready."), *Skin->GetName());
+		}
 	}
 }
 

@@ -153,6 +153,10 @@ public:
 	/** What the player set for the laser and all it breaks: 1 is usual, 2 the most. */
 	static float Loudness(const UObject* WorldContext);
 
+	// Whether materials of houses near him still wait for the shaders that a broken house needs.
+	bool IsWarming() const;
+	void WarmAround(const FVector& At, float Reach);
+
 private:
 	struct FFire
 	{
@@ -165,6 +169,7 @@ private:
 	void DrawMotes();
 	void MakeSamples();
 	void ShowSamples(float DeltaTime);
+	void WarmHouses(const FVector& Spot, float DeltaTime);
 
 	static constexpr int32 Kinds = 6; // things that are drawn: sparks, grit, glass, puffs, fire, blasts
 	static constexpr int32 MostOfAKind = 420;
@@ -180,6 +185,8 @@ private:
 	UPROPERTY(Transient) TArray<TObjectPtr<UObject>> Held;
 	UPROPERTY(Transient) TObjectPtr<UStaticMesh> Sheet; // a flat square, one metre wide
 	UPROPERTY(Transient) TArray<TObjectPtr<USceneComponent>> Samples; // a speck of everything, see MakeSamples
+	UPROPERTY(Transient) TMap<TObjectPtr<UStaticMeshComponent>, float> HouseSamples; // and for how long they have been drawn
+	UPROPERTY(Transient) TSet<TObjectPtr<UMaterialInterface>> Warm;
 
 	zbeam::Motes Motes{1100};
 	zbreak::Dice Dice{20261229};
@@ -187,6 +194,7 @@ private:
 	int32 Shown[Kinds] = {};
 	int32 NextMark = 0, NextLight = 0;
 	FVector LastEye = FVector::ZeroVector;
+	float NextWarm = 0.f;
 	float SampleSeconds = 0.f; // for how long they have been drawn
 	TMap<FName, double> LastPlayed;
 };

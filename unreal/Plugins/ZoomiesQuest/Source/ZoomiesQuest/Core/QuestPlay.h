@@ -159,6 +159,8 @@ private:
   bool calm = false;        // Zeus has given up
   double nextStrike = 0;
   int strikes = 0;
+  size_t taunts = 0;
+  size_t outs = 0; // how often the signs went out
   double giftLeft = 0;
 
   bool wasInside = false;
