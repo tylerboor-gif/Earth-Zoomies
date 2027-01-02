@@ -156,3 +156,11 @@ test('a tall wall goes down to the low roof before it, also where a gable stands
   for (let x = -5.5; x < 4.5; x += .25) for (const z of [3.8, 4.5, 5.2, 5.9]) assert.ok(closed(x, -5.6, z), `front at ${x}, ${z}`)
   for (let x = -1.5; x < 1.5; x += .25) for (const z of [1.5, 3, 4.5, 6]) assert.ok(closed(x, 6.6, z), `back at ${x}, ${z}`)
 })
+
+test('a part that stands a hand before or behind the wall of the house leaves no gap above it', () => {
+  // A cross gable with one slope, whose narrow walls end 2 cm inside the line of the front.
+  const main = { r: [-6.23, -3.03, 6.45, 3.06], planes: [[0, .15, 4.13], [0, -.15, 4.18], [-.15, 0, 4.76]] }, cross = { r: [-3.88, -2.98, 5.49, .1], planes: [[0, .96, 8.7]] }
+  const house = houseOf([cross, main], (u, v) => [u, v]), front = Math.min(...house.ring.map(([, y]) => y))
+  for (let x = -3.2; x < 4.8; x += .4) for (const z of [4, 5, 6]) assert.ok(house.skirts.some(([a, b, , d]) => Math.abs(a[1] - front) < .01 && Math.abs(b[1] - front) < .01
+    && x > Math.min(a[0], b[0]) && x < Math.max(a[0], b[0]) && z - house.eave > a[2] && z - house.eave < d[2]), `front at ${x}, ${z}`)
+})
