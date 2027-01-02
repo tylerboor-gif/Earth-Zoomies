@@ -10,6 +10,7 @@ import { claimed, rowsWithout, setClaims, without } from './claims.js'
 import { latOf, load, loadSoon } from './load.js'
 import { degreeMetres } from '../src/live-ground/recipe.js'
 import { levelTile } from '../src/level-ground.js'
+import { tidy } from './tidy.js'
 import { PlaceMesh } from './record.js'
 import { BARE, FLAT, FULL, SLOTS, Skin, skinOf } from './skin.js'
 import { Packer, addMesh, addPieces, keyOf } from './pack.js'
@@ -263,6 +264,7 @@ async function tile({ x, y, refinements, only, walks, bays, pools, ponds, moved 
     return { streets, buildings, addresses, places: busy ? undefined : places, listed, grid, size, water: flat?.water, edge, rim: rimOf(bent), incomplete: !buildings || !addresses }
   })()
   const loaded = performance.now(), mesh = new PlaceMesh(), SIZE = source.size
+  tidy()
   const made = composeTile({ x, y, ...source, gridSize: SIZE, folded: true, maximum: MOST, refinements, mesh })
   const composed = performance.now(), packer = new Packer(), rows = [], loops = [], points = [], blocks = Array.from({ length: BLOCKS * BLOCKS }, () => []), byKey = new Map()
   const ranges = mesh.ranges.filter(({ building }) => building)
@@ -308,8 +310,10 @@ async function tile({ x, y, refinements, only, walks, bays, pools, ponds, moved 
   packer.add('GRND', new Uint32Array([SIZE, SIZE - 2]), source.grid)
   // After a laser scan only the blocks with a better roof are sent again.
   const drawn = blocks.map((list, block) => only && !only.has(block) ? [] : list.map(({ range, index }) => ({ skin: skinOf(mesh, range, BARE), index })))
+  tidy()
   drawn.forEach((skins, block) => {
     if (!skins.length) return
+    tidy()
     const { mesh, ranges } = merge(skins)
     addMesh(packer, 'FAR_', [block, 0], mesh, ranges)
   })
@@ -342,6 +346,7 @@ async function tile({ x, y, refinements, only, walks, bays, pools, ponds, moved 
   if (!only) {
     const wires = [], street = skinOf(mesh, mesh.ranges.at(-1), FULL, wires), drives = merge(pavings.flat())
     ;({ stone, lanes } = stoneOf([street.paving, drives.mesh], made.wide, north))
+    tidy()
     // In pieces, so that several threads get them ready. Drives are ROAD 1 and walks ROAD 2.
     const roads = met(without(laid(street.paving, .04, .01), taken, .3), true), yards = met(without(laid(drives.mesh, .005, .03), taken), true)
     addPieces(packer, 'ROAD', roads, made.wide, north, 3, square => [0, square])

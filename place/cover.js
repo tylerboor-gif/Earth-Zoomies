@@ -9,35 +9,39 @@ export const DOTS = 2048, FINE = 4096
  * lanes: also where nobody plants a tree, which is streets, drives and garden walks. City sidewalks have their trees, and their kinds start at 200.
  */
 export function stoneOf(meshes, wide, deep) {
-  const covers = [new Float32Array(FINE * FINE), new Float32Array(FINE * FINE)], ROWS = 4, [all, free] = covers
-  // A tile has a hundred thousand of these triangles, most of them a few dots high, so each is marked without any list.
-  for (const { position, colour, indices } of meshes) for (let i = 0; i < indices.length; i += 3) {
-    const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3, lane = !colour || colour[indices[i] * 4 + 3] < 200
-    const ay = (.5 - position[a + 1] / deep) * FINE, by = (.5 - position[b + 1] / deep) * FINE, cy = (.5 - position[c + 1] / deep) * FINE
-    const last = Math.min(FINE * ROWS - 1, Math.ceil(Math.max(ay, by, cy) * ROWS - .5) - 1)
-    let row = Math.max(0, Math.ceil(Math.min(ay, by, cy) * ROWS - .5))
-    if (row > last) continue
-    const ax = (position[a] / wide + .5) * FINE, bx = (position[b] / wide + .5) * FINE, cx = (position[c] / wide + .5) * FINE
-    for (; row <= last; row++) {
-      const y = (row + .5) / ROWS, line = (row >> 2) * FINE
-      let from = Infinity, to = -Infinity
-      if (cy > y !== ay > y) { const x = cx + (ax - cx) * (y - cy) / (ay - cy); from = x; to = x }
-      if (ay > y !== by > y) { const x = ax + (bx - ax) * (y - ay) / (by - ay); if (x < from) from = x; if (x > to) to = x }
-      if (by > y !== cy > y) { const x = bx + (cx - bx) * (y - by) / (cy - by); if (x < from) from = x; if (x > to) to = x }
-      if (from < 0) from = 0
-      if (to > FINE) to = FINE
-      for (let x = Math.floor(from); x < to; x++) {
-        const share = ((to < x + 1 ? to : x + 1) - (from > x ? from : x)) / ROWS
-        all[line + x] += share
-        if (lane) free[line + x] += share
+  const ROWS = 4, BAND = 512, all = new Float32Array(FINE * BAND), free = new Float32Array(FINE * BAND), stone = new Uint8Array(FINE * FINE / 8), lanes = new Uint8Array(FINE * FINE / 8)
+  // A band of rows at a time, since the whole would take a hundred megabytes. A tile has a hundred thousand of these triangles, most of them a few dots high, so each is marked
+  // without any list.
+  for (let band = 0; band < FINE; band += BAND) {
+    for (const { position, colour, indices } of meshes) for (let i = 0; i < indices.length; i += 3) {
+      const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3
+      const ay = (.5 - position[a + 1] / deep) * FINE, by = (.5 - position[b + 1] / deep) * FINE, cy = (.5 - position[c + 1] / deep) * FINE
+      const last = Math.min((band + BAND) * ROWS - 1, Math.ceil(Math.max(ay, by, cy) * ROWS - .5) - 1)
+      let row = Math.max(band * ROWS, Math.ceil(Math.min(ay, by, cy) * ROWS - .5))
+      if (row > last) continue
+      const ax = (position[a] / wide + .5) * FINE, bx = (position[b] / wide + .5) * FINE, cx = (position[c] / wide + .5) * FINE, lane = !colour || colour[indices[i] * 4 + 3] < 200
+      for (; row <= last; row++) {
+        const y = (row + .5) / ROWS, line = ((row >> 2) - band) * FINE
+        let from = Infinity, to = -Infinity
+        if (cy > y !== ay > y) { const x = cx + (ax - cx) * (y - cy) / (ay - cy); from = x; to = x }
+        if (ay > y !== by > y) { const x = ax + (bx - ax) * (y - ay) / (by - ay); if (x < from) from = x; if (x > to) to = x }
+        if (by > y !== cy > y) { const x = bx + (cx - bx) * (y - by) / (cy - by); if (x < from) from = x; if (x > to) to = x }
+        if (from < 0) from = 0
+        if (to > FINE) to = FINE
+        for (let x = Math.floor(from); x < to; x++) {
+          const share = ((to < x + 1 ? to : x + 1) - (from > x ? from : x)) / ROWS
+          all[line + x] += share
+          if (lane) free[line + x] += share
+        }
       }
     }
+    for (let k = 0, at = band * FINE; k < all.length; k++, at++) {
+      if (all[k] > .3) stone[at >> 3] |= 1 << (at & 7)
+      if (free[k] > .3) lanes[at >> 3] |= 1 << (at & 7)
+    }
+    all.fill(0)
+    free.fill(0)
   }
-  const [stone, lanes] = covers.map(cover => {
-    const bits = new Uint8Array(FINE * FINE / 8)
-    for (let k = 0; k < cover.length; k++) if (cover[k] > .3) bits[k >> 3] |= 1 << (k & 7)
-    return bits
-  })
   return { stone, lanes }
 }
 
