@@ -760,6 +760,7 @@ void UZoomiesPlaces::Tick(float Seconds)
 		if (Answer->Op == TEXT("measure"))
 		{
 			if (!Answer->Error.IsEmpty()) UE_LOG(LogZoomiesWorld, Warning, TEXT("Laser scan: %s"), *Answer->Error);
+			if (Answer->Found) UE_LOG(LogZoomiesWorld, Log, TEXT("Laser scan: %d homes have their true roofs now."), Answer->Found);
 			NextMeasure = GetWorld()->GetTimeSeconds() + (Answer->bRetry ? 30.0 : 2.0);
 			if (Answer->bRetry) Measured = FVector2D(1000.0, 1000.0);
 			continue;
@@ -928,6 +929,9 @@ void UZoomiesPlaces::Tick(float Seconds)
 	}
 	if (!Renewed.IsEmpty())
 	{
+		// The new version knows nothing of the laser scan yet.
+		Measured = FVector2D(1000.0, 1000.0);
+		NextMeasure = 0.0;
 		if (Replaced.IsEmpty()) GivenBack.Reset();
 		OnBare.Broadcast();
 	}
