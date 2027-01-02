@@ -5,7 +5,7 @@ import { composeTile, onlyChanges } from '../src/city/tile.js'
 import { pitchedRoof } from '../src/city/roofs.js'
 import { Bins, drift, fitRoof } from '../src/lidar/fit.js'
 import { BUILDING, groundFrom, heightGrid } from '../src/lidar/grid.js'
-import { nodeBox, nodesNear, withinBudget } from '../src/lidar/octree.js'
+import { filesOf, nodeBox, nodesNear, withinBudget } from '../src/lidar/octree.js'
 import { planeAt, sourcesAt, utm } from '../src/lidar/sources.js'
 import { heightAt } from '../src/lidar/survey.js'
 
@@ -184,4 +184,15 @@ test('a tree that the laser scan did not meet is no taller than a sapling grown 
   assert.equal(measuredHeight(10.5, 0, 2014, 12), 10.5, 'a bare winter crown keeps its size')
   assert.equal(measuredHeight(10.5, 0, 2014, 6), 6)
   assert.ok(measuredHeight(10.5, 0, undefined) < 3.5)
+})
+
+test('a house comes out of the scan the same, whichever file arrives first and wherever he lands', async () => {
+  const nodes = ['3-1-0-0', '2-0-0-0', '3-0-1-0', '1-0-0-0'].map(key => ({ key })), late = order => key => new Promise(resolve => setTimeout(() => resolve(key), order.indexOf(key) * 3))
+  const names = nodes.map(({ key }) => key), one = await filesOf(nodes, 3, late(names)), two = await filesOf([...nodes].reverse(), 2, late([...names].reverse()))
+  assert.deepEqual(one, two)
+  assert.deepEqual(one, [...names].sort())
+  const spots = Array.from({ length: 300 }, (_, i) => [i * 37 % 41 / 2, i * 53 % 43 / 2])
+  const seen = ([x, y]) => new Bins({ east: spots.map(([a]) => a - x), north: spots.map(([, b]) => b - y), first: [], kind: [] }, spots.map(() => 3)).select(2 - x, 3 - y, 17 - x, 18 - y, k => k)
+  assert.ok(seen([0, 0]).length > 50)
+  assert.deepEqual(seen([0, 0]), seen([5, 3]))
 })
