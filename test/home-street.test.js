@@ -27,3 +27,15 @@ test('a street of homes has parked cars, and poles with wires', () => {
 test('bridges, downtowns and streets without homes have neither', () => {
   for (const place of [{ bridge: true }, { downtown: true }, { homes: false }]) assert.deepEqual(furnished(place), { cars: 0, poles: 0 }, JSON.stringify(place))
 })
+
+test('a home without a drive leaves its car at the kerb, unless one stands there', () => {
+  const taken = new Set(), yards = new HomeYards(), mesh = { cars: [], indices: [], vertex: () => 0, props: { push() {} } }
+  for (const [x, seed] of [[20, .1], [29, .1], [31, .1]]) yards.curb([x, 15], { at: [x, 0], half: 4, distance: 15 }, seed)
+  furnishHomes(mesh, yards, [], {
+    groundAt: () => 0, plot: { at: (x, y) => taken.has(`${Math.round(x)}/${Math.round(y)}`) ? 1 : 0, mark: (x, y) => taken.add(`${Math.round(x)}/${Math.round(y)}`) }, own: () => true, clear: () => true, chance: () => .1, liftOf: () => 0,
+    stand() {}, block() {}, style: { region: 'america' }, bits: { TAKEN: 1, BUILDING: 2, ROAD: 4, CROSSING: 8 },
+  })
+  assert.equal(mesh.cars.length / CAR_STRIDE, 2)
+  // North of the street they stand heading west, on the right side.
+  assert.ok(Math.abs(mesh.cars[4] - Math.PI) < .01)
+})

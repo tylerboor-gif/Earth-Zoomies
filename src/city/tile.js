@@ -974,7 +974,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
     }
     if (kind === 'garage') {
       add(0, width, drive ? WINDOWS : GARAGE)
-      if (road && !building.drive) driveway(mesh, mix2(a, b, .5), n, road, groundAt, Math.min(width * .7, 5), building, floor)
+      if (road && !building.drive && !building.driveless) driveway(mesh, mix2(a, b, .5), n, road, groundAt, Math.min(width * .7, 5), building, floor)
       return
     }
     if (kind === 'barn' || kind === 'church') {
@@ -987,7 +987,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
     const doorWidth = Math.min(width, 2.6)
     let rest = width
     const beside = garage && drive.side === i && width - (drive.to - drive.from) > 3.2
-    if (beside || !building.drive && look.garage && width > 10.5) {
+    if (beside || !building.drive && !building.driveless && look.garage && width > 10.5) {
       const size = beside ? drive.to - drive.from : width > 13.5 ? 6 : 3.7
       bays.push([size, GARAGE])
       rest -= size
@@ -1037,7 +1037,10 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
         const half = Math.min(size * .84, 4.9) / 2 + .28
         if (half < size / 2 - .05) for (const way of [-1, 1]) addLamp(mesh, mix2(a, b, (at + size / 2 + way * half) / width), n, floor, look.era)
       }
-      if (flag === DOOR && kind === 'house') mesh.yards?.home(mix2(a, b, .12), n, eave, seed)
+      if (flag === DOOR && kind === 'house') {
+        mesh.yards?.home(mix2(a, b, .12), n, eave, seed)
+        if (building.driveless && road) mesh.yards?.curb(middle, road, seed)
+      }
       if (flag === DOOR) {
         const drop = floor - groundAt(middle[0] + n[0] * 1.5, middle[1] + n[1] * 1.5)
         const dir = [-n[1], n[0]]
@@ -1062,7 +1065,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   if (doorsteps.door && kind === 'house' && road && road.distance < 60) {
     const { foot, normal, line } = doorsteps.door
     let known = doorsteps.drive ?? (building.drive ? { at: building.drive.point, width: building.drive.width } : undefined)
-    if (!known) {
+    if (!known && !building.driveless) {
       const made = driveBeside(building, ring, line, normal)
       if (made && driveway(mesh, made.start, normal, road, groundAt, made.width, building)) known = { at: made.start, width: made.width }
     }
@@ -1410,7 +1413,9 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
       continue
     }
     const drive = refinements?.yards?.[building.id]
-    if (drive) building.drive = { width: drive.width, poured: drive.poured, beside: drive.beside, point: [(drive.lon - lon) * metres.east, (drive.lat - lat) * metres.north] }
+    // Old houses side by side have none, and nobody makes one up for them.
+    if (drive?.none) building.driveless = true
+    else if (drive) building.drive = { width: drive.width, poured: drive.poured, beside: drive.beside, point: [(drive.lon - lon) * metres.east, (drive.lat - lat) * metres.north] }
     if (/eiffel/i.test(building.name ?? '') && Math.abs(lat - 48.858) < .03 && Math.abs(lon - 2.294) < .03) {
       // The pillars and pavilions share its name.
       if (building.height < 200) continue
