@@ -188,7 +188,7 @@ function porchUnder(r, parts, at) {
     if (!side(k)) continue
     const many = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / 2.9)), low = Math.min(under(...a), under(...b))
     // Under a slope the roof rises from the beam towards the house.
-    beams.push([at(...a, low), at(...b, low), [under(...a), under(...b)]])
+    beams.push([at(...a, low), at(...b, low), [at(...a, under(...a))[2], at(...b, under(...b))[2]]])
     for (let i = 0; i <= many; i++) {
       // Two open sides share the post at their corner, and where a wall begins none is needed.
       if (i === 0 && !side(before) || i === many) continue

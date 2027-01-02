@@ -186,6 +186,11 @@ test('the low roof before the front of an old house is an open porch, and a room
   assert.ok(Math.min(...house.ring.map(([x]) => x)) > -5)
   assert.ok(Math.abs(porchBefore([porch], [-4.6, 0], [-1, 0]) - 2.4) < .3)
   assert.equal(porchBefore([porch], [4.6, 0], [1, 0]), undefined)
+  // The boards between its beams and its roof count from the eaves like all heights here, and end below the roof.
+  for (const [a, b, roof] of porch.beams) for (const [[x,, z], under] of [[a, roof[0]], [b, roof[1]]]) {
+    assert.ok(Math.abs(under + house.eave - (.3 * x + 6.6)) < .15, `boards at ${x} up to ${under + house.eave}`)
+    assert.ok(under > z - .01)
+  }
 })
 
 test('a tall wall goes down to the low roof before it, also where a gable stands in the same line', () => {

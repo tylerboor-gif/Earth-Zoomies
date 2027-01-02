@@ -7,12 +7,15 @@ import { LAWN } from './even.js'
 import { WOODS, floorAt, layFloor, wildWoods } from './woods.js'
 import { circleCurb } from '../src/city/turning-circles.js'
 import { fillRings, fillShapes } from '../src/yards/outline.js'
+import { carsInWinter } from '../src/facts/winter-cars.js'
 import { drivesInWinter } from '../src/facts/winter-drives.js'
 import { findDriveways } from '../src/yards/driveways.js'
 import { calmLawns, layOut } from '../src/yards/plan.js'
 import { findSidewalks } from '../src/yards/sidewalks.js'
 import { GROUND, blur, dropSpecks, roofShift, yardMap } from '../src/yards/yard-map.js'
 
+// Where people leave their cars along the curb.
+const PARKED = ['minor', 'tertiary']
 const ROADS = { motorway: 11, trunk: 10, primary: 10, secondary: 10, tertiary: 9, minor: 7.3, service: 4 }
 // Streets that may have a sidewalk, and how wide it is.
 const WALKED = ['secondary', 'tertiary', 'minor'], SIDEWALK = 1.4
@@ -320,7 +323,7 @@ export async function clearYards({ size, pixels }, near, land, rest, closed, win
       }
     }
     await rest()
-    lay(pixels, size, { ...map, kept, floor, metre, gains, tones: roadTones({ image, roads, rounds, kind: map.kind, ...area }) }, { x0, y0, from, to })
+    lay(pixels, size, { ...map, kept, floor, metre, gains, tones: roadTones({ image, roads, rounds, kind: map.kind, winter, walks, x0, y0, side, ...area }) }, { x0, y0, from, to })
     for (const { ring } of homes) roof(pixels, size, ring, shifts.get(ring), { image, infrared, width, height }, { x0, y0 })
     done++
   }
@@ -370,23 +373,48 @@ function dropShreds({ paved, kind, homely, lots, roads, width, height, metre }) 
   }
 }
 
-/** The photograph keeps the usual shade of every street below the drawn one, without its cars and shadows: old tarmac is pale and new tarmac black. */
-function roadTones({ image, roads, rounds, kind, width, height, metre }) {
-  const greys = [], grey = new Float32Array(width * height), sure = new Float32Array(width * height), reach = Math.max(2, Math.round(metre * 7))
-  for (let i = 0; i < grey.length; i++) if (roads[i] && kind[i] !== GROUND.canopy && kind[i] !== GROUND.shade) {
-    const r = image[i * 4], g = image[i * 4 + 1], b = image[i * 4 + 2]
-    if (g > Math.max(r, b) + 5) continue
-    greys.push(grey[i] = r * .3 + g * .59 + b * .11)
+/** The cars along the curbs of a tile in the photograph of winter, four numbers each: across and down the tile, and which way the car is from the middle of its street, east and north. */
+export function curbCars(winter, { streets, wide }) {
+  if (!(streets?.byteLength ?? streets?.length)) return new Float32Array(0)
+  const roads = new VectorTile(new PbfReader(new Uint8Array(streets))).layers.transportation, lines = []
+  for (let i = 0; i < (roads?.length ?? 0); i++) {
+    const feature = roads.feature(i), { class: kind, brunnel } = feature.properties
+    if (feature.type === 2 && !brunnel && PARKED.includes(kind)) for (const line of feature.loadGeometry()) lines.push({ half: ROADS[kind] / 2, points: line.map(({ x, y }) => [x / roads.extent * winter.size, y / roads.extent * winter.size]) })
+  }
+  return carsInWinter(winter, lines, winter.size / wide).map((value, i) => i % 4 < 2 ? value / winter.size : i % 4 === 3 ? -value : value)
+}
+
+/**
+ * The photograph keeps the usual shade of every street below the drawn one, without its cars and shadows: old tarmac is pale and new tarmac black.
+ * How pale tells the sidewalk beside it, in the photograph of winter if there is one: every camera makes another grey of the same street.
+ */
+function roadTones({ image, roads, rounds, kind, winter, walks, width, height, metre, x0, y0, side }) {
+  const greys = [], grey = new Float32Array(width * height), sure = new Float32Array(width * height), reach = Math.max(2, Math.round(metre * 7)), scale = winter && winter.size / side
+  const bare = (x, y) => { const i = (Math.min(winter.size - 1, Math.floor((y + y0 + .5) * scale)) * winter.size + Math.min(winter.size - 1, Math.floor((x + x0 + .5) * scale))) * 3; return winter.rgb[i] * .3 + winter.rgb[i + 1] * .59 + winter.rgb[i + 2] * .11 }
+  const slabs = winter ? walks.flat().filter(([x, y]) => x >= 0 && y >= 0 && x < width && y < height).map(([x, y]) => bare(x, y)).filter(value => value > 90).sort((a, b) => a - b) : [], concrete = slabs.length > 150 && slabs[Math.floor(slabs.length * .8)]
+  for (let i = 0; i < grey.length; i++) if (roads[i] && (concrete || kind[i] !== GROUND.canopy && kind[i] !== GROUND.shade)) {
+    if (concrete) grey[i] = bare(i % width, Math.floor(i / width))
+    else {
+      const r = image[i * 4], g = image[i * 4 + 1], b = image[i * 4 + 2]
+      if (g > Math.max(r, b) + 5) continue
+      grey[i] = r * .3 + g * .59 + b * .11
+    }
+    greys.push(grey[i])
     sure[i] = 1
   }
   if (greys.length < 200) return
   const usual = greys.sort((a, b) => a - b)[Math.floor(greys.length * .6)]
   for (let i = 0; i < grey.length; i++) if (!sure[i] || Math.abs(grey[i] - usual) > usual * .4) grey[i] = sure[i] = 0
   const twice = plane => blur(blur(plane, width, height, reach), width, height, reach), sums = twice(grey), known = twice(sure)
-  // Only along the middle: a drawn street may be narrower than its map says.
-  const inner = blur(Float32Array.from(roads), width, height, Math.max(1, Math.round(metre * 1.6)))
+  // Not up to the edge, where a drawn street may be narrower than its map says. But nearly: from the air the game sees spots of 4 m, and grass in them darkens a street.
+  const inner = blur(Float32Array.from(roads), width, height, Math.max(1, Math.round(metre * .7)))
   // Round ends are drawn as wide as they are here.
-  return sums.map((value, i) => inner[i] > .985 || rounds[i] ? (value + usual * .02) / (known[i] + .02) : 0)
+  return sums.map((value, i) => inner[i] > .985 || rounds[i] ? shadeOf((value + usual * .02) / (known[i] + .02), concrete) : 0)
+}
+
+/** The grey that makes Paving.hlsl draw a street so pale against its sidewalk: from fresh tarmac, .55 of the concrete's light in a photograph, to worn and dusty tarmac with .9 of it. */
+function shadeOf(grey, concrete) {
+  return concrete ? 255 * (.39 * (.82 + .53 * clamp((grey / concrete - .55) / .35, 0, 1))) ** (1 / .68 / 2.2) : grey
 }
 
 /** Roofs are grey or brown, red at most: no purple, and a faint tint is the sky's rather than theirs. colour: blue, green, red, changed in place. */
