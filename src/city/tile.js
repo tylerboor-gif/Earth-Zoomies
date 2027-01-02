@@ -7,7 +7,7 @@ import { makeRoadClearance, treeSites } from '../vegetation-sites.js'
 import { dress, identify, styleAt, usualHeight } from './identify.js'
 import { addTerrace, terraceRoof } from './terrace.js'
 import { addChimney, addDormers, addPorch, addSteeple, edgeRoof, roofOver } from './homes-roof.js'
-import { CRAFTSMAN, HOMES, COLONIAL, styleHome, trimOf } from './homes-style.js'
+import { blackDrive, CRAFTSMAN, HOMES, COLONIAL, styleHome, trimOf } from './homes-style.js'
 import { addBay, addBed, addLamp, addMeter, addRoofDetails, addStoneFoot, bayFor, dressed } from './home-details.js'
 import { CLOCK_TOWER, CURVES, OPERA_HOUSE, PARTHENON, clockTower, eiffelTower, isPyramid, operaHouse, parthenon, stonePyramid } from './landmarks.js'
 import { ROLE } from './facade-shaders.js'
@@ -19,10 +19,11 @@ import { HomeYards } from './home-street.js'
 import { furnish, layStreets, streetStyle } from './street-life.js'
 import { packPatch } from './patches.js'
 import { BRIDGE } from '../riverfront/front.js'
+import { deckRise, deckShape } from './footbridge.js'
 import { missingHomes, readDoors } from './new-homes.js'
 import { roadWidths } from './road-widths.js'
 import { wallOfDrive } from '../yards/driveways.js'
-import { driveBeside, pathToDrive, pavingOf, straightTo, walksToStreet } from '../facts/drives.js'
+import { driveBeside, pathToDrive, straightTo, walksToStreet } from '../facts/drives.js'
 import { addOpenRoofs, addTrueChimneys } from '../facts/fittings.js'
 import { blockRoof, takeHouses } from '../facts/house.js'
 import { takeList } from '../facts/list.js'
@@ -681,6 +682,11 @@ function classify(whole, street, places, lat, lon, surveys) {
     count++
   }
   const city = count >= 6
+  // "From the first floor up" says a map of shops and arches too, often with no word of what is below. Walls that hang in the air are wrong anywhere.
+  for (const building of whole) if (building.bottom > 0 && building.bottom < 4.6 && !['roof', 'bridge'].includes(building.type)) {
+    const ring = building.rings[0], below = near.around(...building.centre, 120).filter(other => other !== building && other.bottom < building.bottom)
+    if (ring.filter(({ x, y }) => below.some(other => contains(other, (x * 3 + building.x) / 4, (y * 3 + building.y) / 4))).length * 2 <= ring.length) building.bottom = 0
+  }
   for (const building of whole) {
     const [x, y] = building.centre
     const areas = []
@@ -768,7 +774,6 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   const [ring] = metres
   const homely = HOMES.includes(kind)
   if (homely) judge(building, mesh.where, groundAt)
-  if (homely && ['america', 'south'].includes(building.style)) building.paving = pavingOf(mesh.where, building)
   const look = homely ? dressBy(styleHome(dress(kind, building.style, seed, building), building, mesh.where), building, mesh.where) : dress(kind, building.style, seed, building)
   const era = (look.era ?? 0) * 32, trim = homely ? trimOf(look.era, seed) : [226, 223, 214]
   const urban = isUrban(building) ? urbanLook(building, town.city) : undefined
@@ -898,7 +903,8 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   const laid = building.drive && !building.unseen, slab = building.drive?.poured && (() => .125)
   const drive = home && building.drive && !building.drive.beside && wallOfDrive(ring, building.drive)
   const carport = building.house?.porches.some(({ wide, deep }) => deep > 2.6 && wide > 4.4)
-  const garage = drive && !carport && (look.garage || building.drive.width > 5)
+  // A drive that ends at the front of a house leads to a garage door, not to a wall.
+  const garage = drive && !carport && (look.garage || building.drive.width > 5 || kind === 'house' && drive.side === front)
   const gableEnds = pitched?.gables ?? []
   const foot = building.bottom > 0 ? floor : lowest - 1.2
   if (urban) {
@@ -1133,12 +1139,12 @@ function driveway(mesh, start, normal, nearRoad, groundAt, width, building, sill
   const { at, half, dirt } = nearRoad
   const length = Math.hypot(at[0] - start[0], at[1] - start[1]) - half
   if (length < 2 || length > 150) return
-  const straight = building.paving && straightTo(nearRoad, building.centre, start, normal), end = straight || mix2(start, at, length / (length + half))
+  const straight = ['america', 'south'].includes(building.style) && straightTo(nearRoad, building.centre, start, normal), end = straight || mix2(start, at, length / (length + half))
   // Leave square to the wall, then bend towards the road.
   const bend = straight ? mix2(start, end, .5) : [start[0] + normal[0] * length * .45, start[1] + normal[1] * length * .45]
   const steps = Math.max(5, Math.ceil(length / 3))
   const point = t => mix2(mix2(start, bend, t), mix2(bend, end, t), t)
-  const colour = dirt || length > 70 ? [134, 118, 96] : width < 2 || (building.paving ? building.paving === 'concrete' : building.seed * 29 % 1 < .5) ? [168, 164, 154] : [92, 92, 92]
+  const colour = dirt || length > 70 ? [134, 118, 96] : width < 2 || !blackDrive(start, mesh.where, building.style, building.seed) ? [168, 164, 154] : [92, 92, 92]
   const kind = dirt || length > 70 ? 33 : colour[0] > 150 ? 36 : 32
   const lift = sill === undefined ? 0 : sill - groundAt(start[0] + normal[0] * .5, start[1] + normal[1] * .5) - .11
   const ramp = Math.min(length * .8, Math.max(3, lift * 8))
@@ -1216,7 +1222,7 @@ function addStreets(layer, mesh, groundAt, toMetres, crowded, american, laid, st
           return Math.abs(dx * dir[0] + dy * dir[1]) < long + 12 && Math.abs(dir[0] * dy - dir[1] * dx) < 14
         })
       })) continue
-      street(mesh, line.map(({ x, y }) => ({ x: x * EXTENT / layer.extent, y: y * EXTENT / layer.extent })), { width, shoulder, lift: raised ? clamp(Number(tags.layer) * 4.2 || 4.2, 3.6, 14) : .12 + width * .004, raised, colour, role }, groundAt, toMetres, walking && !raised ? laid : undefined, carried)
+      street(mesh, line.map(({ x, y }) => ({ x: x * EXTENT / layer.extent, y: y * EXTENT / layer.extent })), { width, shoulder, lift: .12 + width * .004, raised, colour, role }, groundAt, toMetres, walking && !raised ? laid : undefined, carried, laid?.onRoad)
     }
   }
 }
@@ -1234,7 +1240,7 @@ function clearRuns(a, b, distance, onRoad) {
   return runs
 }
 
-function street(mesh, line, { width, shoulder, lift, raised, colour, role }, groundAt, toMetres, laid, carried) {
+function street(mesh, line, { width, shoulder, lift, raised, colour, role }, groundAt, toMetres, laid, carried, onRoad) {
   const half = width / 2 + shoulder
   const points = line.map(({ x, y }) => toMetres(x, y))
   const normals = points.slice(1).map((b, i) => {
@@ -1244,13 +1250,23 @@ function street(mesh, line, { width, shoulder, lift, raised, colour, role }, gro
   // A bridge deck runs straight between its ends instead of following the river bed.
   const total = normals.reduce((sum, _, i) => sum + Math.hypot(points[i + 1][0] - points[i][0], points[i + 1][1] - points[i][1]), 0) || 1
   const from = groundAt(...points[0]), to = groundAt(...points.at(-1))
-  let travel = 0
+  let travel = 0, under
+  if (raised && onRoad) for (let i = 1, s = 0; i < points.length; i++) {
+    const a = points[i - 1], b = points[i], distance = Math.hypot(b[0] - a[0], b[1] - a[1]), steps = Math.ceil(distance / 2)
+    for (let k = 0; k < steps; k++) {
+      const share = (s + distance * (k + .5) / steps) / total, p = mix2(a, b, (k + .5) / steps)
+      // Right at its ends it meets the pavement of a street that it does not cross.
+      if (share > .2 && share < .8 && onRoad(...p)) under = Math.max(under ?? -Infinity, groundAt(...p) - from - (to - from) * share)
+    }
+    s += distance
+  }
+  const rise = raised ? deckRise(total, under) : 0
   for (let i = 1; i < points.length; i++) {
     const a = points[i - 1], b = points[i], normal = normals[i - 1]
     const distance = Math.hypot(b[0] - a[0], b[1] - a[1])
     if (!distance) continue
     // Cut a footpath where it meets a street: it stops right at the kerb.
-    const parts = laid ? clearRuns(a, b, distance, laid.onRoad) : Array.from({ length: Math.ceil(distance / 16) }, (_, k) => [k, k + 1].map(value => value / Math.ceil(distance / 16)))
+    const parts = laid ? clearRuns(a, b, distance, laid.onRoad) : Array.from({ length: Math.ceil(distance / (raised ? 2.4 : 16)) }, (_, k, steps = Math.ceil(distance / (raised ? 2.4 : 16))) => [k, k + 1].map(value => value / steps))
     for (const [t0, t1] of parts) {
       const middleX = line[i - 1].x + (line[i].x - line[i - 1].x) * (t0 + t1) / 2
       const middleY = line[i - 1].y + (line[i].y - line[i - 1].y) * (t0 + t1) / 2
@@ -1259,7 +1275,7 @@ function street(mesh, line, { width, shoulder, lift, raised, colour, role }, gro
       const n0 = t0 === 0 ? roadJoin(normal, normals[i - 2]) : normal
       const n1 = t1 === 1 ? roadJoin(normal, normals[i]) : normal
       const s0 = travel + distance * t0, s1 = travel + distance * t1
-      const level = (x, y, s) => raised ? Math.max(groundAt(x, y) + .3, from + (to - from) * s / total + lift * Math.min(1, 4 * Math.min(s, total - s) / total + .25)) : groundAt(x, y) + lift
+      const level = (x, y, s) => raised ? Math.max(groundAt(x, y) + .06, from + (to - from) * s / total + .12 + rise * deckShape(s, total)) : groundAt(x, y) + lift
       const edge = (point, n, side, s) => {
         const x = point[0] + n.x * half * side, y = point[1] + n.y * half * side
         return [x, y, level(x, y, s)]
@@ -1267,16 +1283,31 @@ function street(mesh, line, { width, shoulder, lift, raised, colour, role }, gro
       // Riverfronts bring their own paving.
       if (role === 4 && carried?.(...mix2(p, q, .5))) continue
       // Maps also trace climbing routes and stairs up cliffs.
-      if (role === 4 && Math.abs(groundAt(...p) - groundAt(...q)) > distance * (t1 - t0) * .6) continue
+      if (!raised && (role === 4 || role === 3) && Math.abs(groundAt(...p) - groundAt(...q)) > distance * (t1 - t0) * .6) continue
       const corners = [edge(p, n0, 1, s0), edge(p, n0, -1, s0), edge(q, n1, -1, s1), edge(q, n1, 1, s1)]
       const start = mesh.count
       corners.forEach((corner, k) => mesh.vertex(corner, k === 0 || k === 3 ? -half : half, k < 2 ? s0 : s1, width / 2, shoulder, colour, [0, 0, 1], 30 + role))
       mesh.indices.push(start, start + 1, start + 2, start, start + 2, start + 3)
       if (!raised) continue
+      const sheet = (four, normal, paint) => {
+        for (const [order, way] of [[four, 1], [four.toReversed(), -1]]) {
+          const low = mesh.count
+          for (const point of order) mesh.vertex(point, 0, 0, 0, 0, paint, normal.map(value => value * way), PLAIN, BLANK)
+          mesh.indices.push(low, low + 1, low + 2, low, low + 2, low + 3)
+        }
+      }
+      const over = ([x, y, z], more) => [x, y, z + more]
+      sheet([corners[1], corners[0], corners[3], corners[2]].map(corner => over(corner, -.32)), [0, 0, -1], [104, 98, 90])
+      // Edge beams, and a handrail on posts: one sees through to the water.
       for (const [c, d, sign] of [[corners[0], corners[3], 1], [corners[1], corners[2], -1]]) {
-        const side = [normal.x * sign, normal.y * sign, 0], low = mesh.count
-        for (const [point, z] of [[c, -.9], [d, -.9], [d, .75], [c, .75]]) mesh.vertex([point[0], point[1], point[2] + z], 0, 0, 0, 0, [158, 156, 150], side, PLAIN, BLANK)
-        mesh.indices.push(low, low + 1, low + 2, low, low + 2, low + 3)
+        const side = [normal.x * sign, normal.y * sign, 0], along = Math.hypot(d[0] - c[0], d[1] - c[1]) || 1, post = mix2(c, d, .07 / along)
+        for (const [below, above, paint] of [[-.34, .1, [112, 104, 94]], [.99, 1.07, [70, 72, 70]], [.66, .69, [78, 80, 78]], [.36, .39, [78, 80, 78]]]) {
+          sheet([over(c, below), over(d, below), over(d, above), over(c, above)], side, paint)
+        }
+        sheet([over(c, 1.07), over(d, 1.07), over(d, 1.07), over(c, 1.07)].map(([x, y, z], k) => [x - side[0] * (k > 1 ? .07 : 0), y - side[1] * (k > 1 ? .07 : 0), z]), [0, 0, 1], [70, 72, 70])
+        const foot = [...post, c[2]], inner = [c[0] - side[0] * .07, c[1] - side[1] * .07, c[2]]
+        sheet([over(c, 0), over(foot, 0), over(foot, 1), over(c, 1)], side, [70, 72, 70])
+        sheet([over(c, 0), over(inner, 0), over(inner, 1), over(c, 1)], [(d[0] - c[0]) / along, (d[1] - c[1]) / along, 0], [70, 72, 70])
       }
     }
     travel += distance

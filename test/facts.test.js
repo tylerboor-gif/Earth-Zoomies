@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { blocksOf } from '../src/facts/blocks.js'
-import { driveBeside, pathToDrive, pavingOf, straightTo, walksToStreet } from '../src/facts/drives.js'
+import { blackDrive } from '../src/city/homes-style.js'
+import { driveBeside, pathToDrive, straightTo, walksToStreet } from '../src/facts/drives.js'
 import { houseOf } from '../src/facts/house.js'
 import { isListed, listUrl, readList, takeList } from '../src/facts/list.js'
 import { formOf, judge } from '../src/facts/style.js'
@@ -92,8 +93,8 @@ test('a straight drive meets the street, and a path leads from the door to it', 
   assert.ok(Math.abs(made.start[0]) > 9 && made.start[1] < 5)
   assert.equal(driveBeside({ ...home, year: 1910 }, outline, [[-8, 5], [8, 5]], [0, 1]), undefined)
   assert.ok(walksToStreet({ style: 'europe' }, 30) && walksToStreet({ ...home, year: 1920 }, 30))
-  const concrete = (lat, lon) => Array.from({ length: 200 }, (_, i) => pavingOf([lat, lon], { seed: i / 200, area: 150 })).filter(kind => kind === 'concrete').length
-  assert.ok(concrete(32.8, -96.9) > 150 && concrete(42.4, -71.1) < 80)
+  const black = (lat, lon) => Array.from({ length: 400 }, (_, i) => blackDrive([i * 97, i * 61], [lat, lon], 'america', i / 400)).filter(Boolean).length / 400
+  assert.ok(black(32.8, -96.9) < .25 && black(42.4, -71.1) > .6)
 })
 
 test('a drive shows in a winter photograph, also where a tree and its shadow hide a part of it', () => {

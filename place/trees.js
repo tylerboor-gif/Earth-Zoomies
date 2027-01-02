@@ -20,6 +20,7 @@ import { latOf, load, ZOOM } from './load.js'
 import { Packer, addMesh } from './pack.js'
 import { SLOTS } from './skin.js'
 import { packThings } from './things.js'
+import { bushes } from './woods.js'
 
 const EXTENT = 4096, MASK = 1024, MOST = 20000, STEEP = 1.5
 const URBAN = new Set(['commercial', 'industrial', 'retail', 'school', 'university', 'hospital', 'railway', 'garages', 'quarter', 'suburb', 'neighbourhood'])
@@ -167,7 +168,7 @@ function scanned(grid, lat, lon) {
  * shrubs and cars: as composeTile() gives them. sharp: crowns out of the sharp photograph, five numbers each, see archive() in photo.js. closed: where its leaves close, see crowns.js.
  * sheet: its photograph, or the satellite's colours if photographed is false. ground: heights on a grid as in builder.js.
  */
-export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid, shrubs = [], cars = [], poles = [], lanes, sharp, closed }, sheet, photographed) {
+export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid, shrubs = [], cars = [], poles = [], lanes, sharp, closed, woods }, sheet, photographed) {
   const lat = latOf(y + .5), lon = (x + .5) / 2 ** ZOOM * 360 - 180, metres = degreeMetres(lat), deep = (latOf(y) - latOf(y + 1)) * metres.north
   const layers = streets?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(streets))).layers : {}
   const limit = new Promise(resolve => setTimeout(resolve, 6000, []))
@@ -278,7 +279,10 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
   const posts = new Map(), POST = 3.5, postKey = (east, north) => `${Math.floor(east / POST)}/${Math.floor(north / POST)}`
   for (let i = 0; i < poles.length; i += 2) { const at = postKey(poles[i], poles[i + 1]); posts.set(at, [...posts.get(at) ?? [], [poles[i], poles[i + 1]]]) }
   const byPost = (east, north) => posts.size && [-1, 0, 1].some(i => [-1, 0, 1].some(j => posts.get(postKey(east + i * POST, north + j * POST))?.some(([x, y]) => Math.hypot(x - east, y - north) < POST)))
-  const trodden = (east, north, trunk) => byPost(east, north) || lanes && onLane(east, north) || lanes && [[1, 0], [.7, .7], [0, 1], [-.7, .7], [-1, 0], [-.7, -.7], [0, -1], [.7, -.7]].some(([x, y]) => onLane(east + x * trunk, north + y * trunk))
+  // Nobody lets a trunk stand against the wall, though the crown hangs over the roof.
+  const WALL = 2.2, houses = fillShapes(footprints.map(ring => [ring]), MASK), inHouse = (east, north) => { const s = east / wide + .5, t = .5 - north / deep; return !outside(s, t) && houses[maskAt(s, t)] > 100 }
+  const byWall = (east, north) => [[1, 0], [.7, .7], [0, 1], [-.7, .7], [-1, 0], [-.7, -.7], [0, -1], [.7, -.7]].some(([x, y]) => inHouse(east + x * WALL, north + y * WALL))
+  const trodden = (east, north, trunk) => byPost(east, north) || byWall(east, north) || lanes && onLane(east, north) || lanes && [[1, 0], [.7, .7], [0, 1], [-.7, .7], [-1, 0], [-.7, -.7], [0, -1], [.7, -.7]].some(([x, y]) => onLane(east + x * trunk, north + y * trunk))
   const besideLane = ([east, north, , tall]) => {
     const trunk = clamp(tall * .05, .35, .9)
     if (!trodden(east, north, trunk)) return undefined
@@ -299,6 +303,13 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
   for (let i = 0; i < shrubs.length; i += 4) {
     const [east, north, tall, seed] = shrubs.subarray(i, i + 4), s = east / wide + .5, t = .5 - north / deep
     if (!outside(s, t)) kept.push([east, north, heightAt(s, t), tall, KIND.shrub, seed, .15 + seed * 5 % 1 * .5, .2 + seed * 11 % 1 * .5])
+  }
+  const BLOCK = 16, settled = new Uint8Array((MASK / BLOCK) ** 2)
+  if (woods) for (let at = 0; at < masks.roof.length; at++) if (masks.roof[at] > 127) settled[(Math.floor(at / MASK) / BLOCK | 0) * (MASK / BLOCK) + (at % MASK / BLOCK | 0)] = 1
+  const lived = (s, t) => [-.5, .5].some(i => [-.5, .5].some(j => settled[clamp(Math.floor(t * MASK / BLOCK + j), 0, MASK / BLOCK - 1) * (MASK / BLOCK) + clamp(Math.floor(s * MASK / BLOCK + i), 0, MASK / BLOCK - 1)]))
+  if (woods) for (const [east, north, tall, seed] of bushes(woods, wide, deep, lived)) {
+    const s = east / wide + .5, t = .5 - north / deep
+    if (!outside(s, t) && !blocked(s, t, false, true) && !trodden(east, north, .9)) kept.push([east, north, heightAt(s, t) - .08, tall, KIND.shrub, seed, .1 + seed * 5 % 1 * .35, .25 + seed * 11 % 1 * .45])
   }
   const taken = claimed({ x, y, wide, deep }), ours = taken ? kept.filter(([east, north]) => !taken(east, north)) : kept, packer = new Packer()
   packer.add('TREE', new Float32Array(ours.flat()))

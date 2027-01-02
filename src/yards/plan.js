@@ -138,14 +138,18 @@ export function layOut({ paved, hard, roads, width, height, metre }, homes, driv
         if (hard[at + 3] < 128) tones.push(hard[at] * .3 + hard[at + 1] * .59 + hard[at + 2] * .11)
       }
       const tone = drive?.sure ? drive.pale ? 190 : 90 : tones.sort((a, b) => a - b)[tones.length >> 1] ?? 130, luck = Math.abs(Math.sin(middle * 12.9 + wall * 78.2)) * 14
-      // Whoever builds drives of their own has to know about this one.
-      if (patios && past) drives.set(id, { ...drive, point: place(middle, wall), width: wide, beside: true })
-      else if (patios && !drive) drives.set(id, { point: place(middle, wall), width: wide })
+      // A garage often stands back behind the rest of the front.
+      const crossings = ring.flatMap((_, i) => {
+        const j = (i + 1) % ring.length, t = (middle - us[i]) / (us[j] - us[i])
+        return t >= 0 && t <= 1 ? [vs[i] + (vs[j] - vs[i]) * t] : []
+      }), face = patios && !past && crossings.length ? Math.max(...crossings) : wall
+      // Whoever builds drives of their own has to know about this one, or the garage opens onto the lawn beside it.
+      if (patios) drives.set(id, { ...drive, point: place(middle, face), width: wide, beside: past })
       const paint = painter(tone > CONCRETE_FROM ? [CONCRETE[0] - luck, CONCRETE[1] - luck, CONCRETE[2] - luck, 115] : [84 + luck, 84 + luck, 86 + luck, 0])
       const end = street[clamp(Math.floor((middle - left) / step), 0, count - 1)] || depth
       // Whoever pours slabs needs their ends.
-      if (patios) patios.push({ near: place(middle, past ? Math.max(back, wall - 9 * metre) : wall - .1 * metre), far: place(middle, end + .4 * metre), half: size / 2, pale: tone > CONCRETE_FROM })
-      draw(plan, width, height, place(middle, past ? Math.max(back, wall - 9 * metre) : wall - 1.5 * metre), place(middle, end + metre), (size / 2 - (patios ? .5 : 0)) * metre, paint)
+      if (patios) patios.push({ near: place(middle, past ? Math.max(back, wall - 9 * metre) : face - .1 * metre), far: place(middle, end + .4 * metre), half: size / 2, pale: tone > CONCRETE_FROM })
+      draw(plan, width, height, place(middle, past ? Math.max(back, wall - 9 * metre) : face - 1.5 * metre), place(middle, end + metre), (size / 2 - (patios ? .5 : 0)) * metre, paint)
     }
 
     // Behind the house: where most of the first metres is paved, there is a patio.

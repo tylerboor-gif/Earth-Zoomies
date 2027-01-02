@@ -4,10 +4,12 @@ export const EUROPEAN = 0, RANCH = 1, COLONIAL = 2, SPLIT = 3, CRAFTSMAN = 4, MO
 export const HOMES = ['house', 'rowhouse', 'garage', 'shed']
 
 const palette = text => text.split(' ').map(value => [0, 2, 4].map(at => parseInt(value.slice(at, at + 2), 16)))
-const BRICK = palette('7d4f43 8b5b4b 6e463d 93695a 9b7a66 7a5a51 a58a78 84564a')
+// As whole walls look across a street, mortar and dust included: a single clean brick is redder.
+const BRICK = palette('6f4f47 7c5b50 624640 85685d 8e7769 6f5952 99867a 76564e')
 const SIDING = {
   [RANCH]: palette('e4e1d8 d8d2c1 c6c3b6 b4bbbc a3b2b6 a8af9b d3c9b2 c8bfae'),
-  [COLONIAL]: palette('eceae3 e6e2d6 dcd8ca d8d1bd a9b3b8 6f7f8c 55616b 7c4038 8f9b8b'),
+  // Counted over 727 houses of Kentucky suburbs: nearly all white, light grey or between grey and beige.
+  [COLONIAL]: palette('eceae3 e8e5db e6e2d6 dcd8ca d3cfc3 c9c4b6 c0bdb4 d8d1bd b2b5b2 a9b0b2 7b868e 969f92'),
   [SPLIT]: palette('dcd8cc cfc7b2 b8bcb8 a4adb0 c6bba4 9aa090 b0a594'),
   [CRAFTSMAN]: palette('8b9482 7a8886 9a8c78 6c7b87 8c7a68 c0b8a4 6a7264 85736a b4aea0'),
   [MODERN]: palette('e6e4de 4c4f52 8c8e8d c4c0b6 435059 e9e7e2 70695f'),
@@ -74,10 +76,10 @@ export function styleHome(look, building, where) {
   if (!american) return home
   const brick = roll(503.9)
   if (kind === 'house') {
-    const all = { [RANCH]: southern ? .58 : .34, [COLONIAL]: southern ? .30 : .16, [SPLIT]: .08, [CRAFTSMAN]: .05, [MODERN]: .08 }[era]
+    const all = { [RANCH]: southern ? .58 : .34, [COLONIAL]: southern ? .16 : .12, [SPLIT]: .08, [CRAFTSMAN]: .05, [MODERN]: .08 }[era]
     home.wall = brick < all ? 2 : 1
     // A brick face to the street and boards round the back is how many builders save.
-    if (home.wall === 1 && (era === COLONIAL || era === RANCH || era === SPLIT && southern) && brick < all + (southern ? .30 : .16)) home.front = { wall: 2, colour: choose(BRICK, 911.3) }
+    if (home.wall === 1 && (era === COLONIAL || era === RANCH || era === SPLIT && southern) && brick < all + (southern ? era === COLONIAL ? .46 : .30 : .18)) home.front = { wall: 2, colour: choose(BRICK, 911.3) }
     home.colour = home.wall === 2 ? choose(BRICK, 911.3) : choose(SIDING[era], 677.1)
     // Boards fill the gables of most brick homes.
     if (home.wall === 2 && roll(401.3) < .6) home.gable = { wall: 1, colour: choose(SIDING[RANCH], 677.1) }
@@ -86,7 +88,7 @@ export function styleHome(look, building, where) {
     home.pitch *= { [RANCH]: .74, [COLONIAL]: 1.22, [SPLIT]: .86, [CRAFTSMAN]: 1, [MODERN]: .80 }[era]
     home.eave = { [RANCH]: .60, [COLONIAL]: .30, [SPLIT]: .45, [CRAFTSMAN]: .75, [MODERN]: .55 }[era]
     home.porch = roll(97) < { [RANCH]: .4, [COLONIAL]: .55, [SPLIT]: .2, [CRAFTSMAN]: .95, [MODERN]: .6 }[era]
-    home.chimney = roll(43) < { [RANCH]: .5, [COLONIAL]: .7, [SPLIT]: .4, [CRAFTSMAN]: .6, [MODERN]: .15 }[era]
+    home.chimney = roll(43) < { [RANCH]: .5, [COLONIAL]: southern ? .3 : .5, [SPLIT]: .4, [CRAFTSMAN]: .6, [MODERN]: .15 }[era]
     // Capes and bungalows have rooms under the roof.
     if (home.shape === 'gable' && (era === COLONIAL && building.height < 8 || era === CRAFTSMAN)) {
       home.dormers = roll(613.7) < .6 ? era === CRAFTSMAN ? 1 : 2 + Math.round(roll(29.3)) : 0
@@ -95,6 +97,12 @@ export function styleHome(look, building, where) {
   } else if (kind === 'garage' && !building.paint) home.colour = choose(SIDING[era], 677.1)
   if (era === MODERN && roll(83.7) < .45) home.roofColour = [62, 63, 66]
   return home
+}
+
+/** Whether drives around here are black: asphalt in the cold north-east, concrete nearly everywhere else in America. Neighbours mostly agree. */
+export function blackDrive([x, y], [lat, lon], style, seed) {
+  const share = style !== 'america' && style !== 'south' && style !== 'southwest' ? .5 : lon > -80.6 && lat > 39.6 ? .85 : lon > -85 && lat > 36 && lat < 42 ? .3 : lat > 41 ? .4 : .08
+  return (seed * 173 % 1 < .8 ? patch(x + lat * 7000, y + lon * 7000, 260) : wrap(seed * 29)) < share
 }
 
 /** The colour of painted woodwork, the same one that the walls are drawn with. */

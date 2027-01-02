@@ -3,12 +3,6 @@
 const AMERICAN = new Set(['america', 'south'])
 const wrap = value => (value % 1 + 1) % 1
 
-/** 'concrete' or 'asphalt'. Frost and short distances to a plant made asphalt usual in the Northeast, the rest of the country pours concrete. */
-export function pavingOf([lat, lon], { seed, area }) {
-  const asphalt = lat > 39.6 && lon > -80.6 ? .8 : lat > 36 && lat < 41 && lon > -85 && lon < -74 ? .3 : lat > 41 && lon > -97 ? .35 : .08
-  return wrap(seed * 733.1) < asphalt - (area > 320 ? .05 : 0) ? 'asphalt' : 'concrete'
-}
-
 /** Where a straight drive from here ends at the edge of the road, or undefined where the wall doesn't look at it. */
 export function straightTo({ at, half }, centre, start, normal) {
   const away = Math.hypot(at[0] - centre[0], at[1] - centre[1]) || 1, road = [(at[0] - centre[0]) / away, (at[1] - centre[1]) / away], facing = normal[0] * road[0] + normal[1] * road[1]
