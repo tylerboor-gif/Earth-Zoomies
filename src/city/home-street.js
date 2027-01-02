@@ -22,6 +22,8 @@ export class HomeYards {
     this.beds = []
     this.coolers = []
     this.curbs = []
+    // The cars along the curb that a photograph shows, { road, home: which way the curb is }, once somebody has looked.
+    this.parked = undefined
   }
 
   /** A drive from the middle of a garage door. normal points away from the wall. rise tells how high a drive of ours lies above the ground. */
@@ -183,11 +185,11 @@ export function furnishHomes(mesh, yards, order, { groundAt, plot, own, clear, c
   const alone = edge => edge.half >= 2.9 && edge.length >= 40
   const free = streets.reduce((sum, edge) => sum + (alone(edge) ? Math.max(0, edge.clear - 18) / 3.3 : 0), 0)
   // Homes with drives leave few cars on the street.
-  const kerbside = Math.min(.14, (MOST.cars - counts.cars) / Math.max(1, free))
+  const kerbside = yards.parked ? 0 : Math.min(.14, (MOST.cars - counts.cars) / Math.max(1, free))
   const wired = new Set()
   for (const edge of streets) {
     // Cars at the kerb, a few on every block.
-    if (alone(edge)) for (const sign of [1, -1]) for (let s = edge.start + 9; s < edge.stop - 9 && counts.cars < MOST.cars; s += 6.6) {
+    if (kerbside && alone(edge)) for (const sign of [1, -1]) for (let s = edge.start + 9; s < edge.stop - 9 && counts.cars < MOST.cars; s += 6.6) {
       const luck = chance(s + sign * 3, edge.points[0][0] + edge.points[0][1])
       if (luck > kerbside) continue
       const { p, normal } = edge.at(s + luck / kerbside * 2.4 - 1.2), off = (edge.half - 1.02) * sign, spot = [p[0] + normal[0] * off, p[1] + normal[1] * off]
@@ -246,14 +248,19 @@ export function furnishHomes(mesh, yards, order, { groundAt, plot, own, clear, c
       }
     }
   }
-  // Homes without a drive leave theirs at the kerb, where no other car stands yet.
-  for (const { door, road, seed } of yards.curbs) {
-    const luck = seed * 523.9 % 1, away = [door[0] - road.at[0], door[1] - road.at[1]], size = Math.hypot(...away) || 1, home = away.map(value => value / size), along = [-home[1], home[0]]
-    if (luck > .8 || counts.cars >= MOST.cars || road.half < 3) continue
-    const spot = [road.at[0] + home[0] * (road.half - 1.02), road.at[1] + home[1] * (road.half - 1.02)]
-    if (!own(spot) || plot.at(...spot) & (BUILDING | CROSSING)) continue
-    if (Array.from({ length: 11 }, (_, k) => plot.at(spot[0] + along[0] * (k - 5), spot[1] + along[1] * (k - 5))).some(bits => bits & TAKEN)) continue
-    park(spot, along.map(value => style.left ? -value : value), luck * 1009 % 1, liftOf)
+  // A car at the kerb, where no other one stands yet. home: which way the kerb is from the middle of the street.
+  const leave = (road, home, luck, gap) => {
+    if (counts.cars >= MOST.cars || road.half < 3) return
+    const along = [-home[1], home[0]], spot = [road.at[0] + home[0] * (road.half - 1.02), road.at[1] + home[1] * (road.half - 1.02)]
+    if (!own(spot) || plot.at(...spot) & (BUILDING | CROSSING)) return
+    for (let k = -gap; k <= gap; k++) if (plot.at(spot[0] + along[0] * k, spot[1] + along[1] * k) & TAKEN) return
+    park(spot, along.map(value => style.left ? -value : value), luck, liftOf)
+  }
+  if (yards.parked) for (const { road, home } of yards.parked) leave(road, home, chance(Math.round(road.at[0]), Math.round(road.at[1])), 4)
+  // Homes without a drive leave theirs there as well.
+  else for (const { door, road, seed } of yards.curbs) {
+    const luck = seed * 523.9 % 1, away = [door[0] - road.at[0], door[1] - road.at[1]], size = Math.hypot(...away) || 1
+    if (luck <= .8) leave(road, away.map(value => value / size), luck * 1009 % 1, 5)
   }
   return counts
 }

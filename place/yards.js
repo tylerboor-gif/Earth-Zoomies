@@ -7,12 +7,15 @@ import { LAWN } from './even.js'
 import { WOODS, floorAt, layFloor, wildWoods } from './woods.js'
 import { circleCurb } from '../src/city/turning-circles.js'
 import { fillRings, fillShapes } from '../src/yards/outline.js'
+import { carsInWinter } from '../src/facts/winter-cars.js'
 import { drivesInWinter } from '../src/facts/winter-drives.js'
 import { findDriveways } from '../src/yards/driveways.js'
 import { calmLawns, layOut } from '../src/yards/plan.js'
 import { findSidewalks } from '../src/yards/sidewalks.js'
 import { GROUND, blur, dropSpecks, roofShift, yardMap } from '../src/yards/yard-map.js'
 
+// Where people leave their cars along the curb.
+const PARKED = ['minor', 'tertiary']
 const ROADS = { motorway: 11, trunk: 10, primary: 10, secondary: 10, tertiary: 9, minor: 7.3, service: 4 }
 // Streets that may have a sidewalk, and how wide it is.
 const WALKED = ['secondary', 'tertiary', 'minor'], SIDEWALK = 1.4
@@ -368,6 +371,17 @@ function dropShreds({ paved, kind, homely, lots, roads, width, height, metre }) 
     paved[i] = 0
     if (kind[i] === GROUND.paved || kind[i] === GROUND.bare) kind[i] = GROUND.shade
   }
+}
+
+/** The cars along the curbs of a tile in the photograph of winter, four numbers each: across and down the tile, and which way the car is from the middle of its street, east and north. */
+export function curbCars(winter, { streets, wide }) {
+  if (!(streets?.byteLength ?? streets?.length)) return new Float32Array(0)
+  const roads = new VectorTile(new PbfReader(new Uint8Array(streets))).layers.transportation, lines = []
+  for (let i = 0; i < (roads?.length ?? 0); i++) {
+    const feature = roads.feature(i), { class: kind, brunnel } = feature.properties
+    if (feature.type === 2 && !brunnel && PARKED.includes(kind)) for (const line of feature.loadGeometry()) lines.push({ half: ROADS[kind] / 2, points: line.map(({ x, y }) => [x / roads.extent * winter.size, y / roads.extent * winter.size]) })
+  }
+  return carsInWinter(winter, lines, winter.size / wide).map((value, i) => i % 4 < 2 ? value / winter.size : i % 4 === 3 ? -value : value)
 }
 
 /**

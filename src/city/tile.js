@@ -1429,6 +1429,11 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
   takeHouses(whole, refinements?.surveys, toUnits, footprintBounds, roadNear)
   classify(whole, street, spots, lat, lon, refinements?.surveys, groundAt)
   mesh.yards = new HomeYards()
+  // Where the photograph of winter shows cars along the curb: nowhere else, then.
+  if (refinements?.parked) mesh.yards.parked = Array.from({ length: refinements.parked.length / 4 }, (_, i) => {
+    const [u, v, east, up] = refinements.parked.subarray(i * 4, i * 4 + 4), road = roadNear((u - .5) * wide + east, (.5 - v) * deep + up, 6)
+    return road && { road, home: [east, up] }
+  }).filter(Boolean)
   // Between towers a flat photograph never looks right, so a downtown stands at any height.
   mesh.where = [lat, lon]
   mesh.downtown = whole.filter(({ height }) => height > 45).length >= 6

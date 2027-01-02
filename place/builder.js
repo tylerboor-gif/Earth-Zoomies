@@ -211,11 +211,11 @@ const WORK = {
   photo: async job => {
     // The sharp photograph shows the ground without its trees and houses, and has to know where they are.
     const land = job.zoom > 17 ? (await ask('landscape', job).catch(() => undefined))?.land : undefined
-    const { drives, walks, bays, crowns, closed, woods, ...picture } = await painterOf((job.x + job.y) % PAINTERS).ask('photo', { ...job, land: land && { rings: land.rings, ids: land.ids, streets: land.streets, wide: land.wide, stone: land.stone, circles: land.circles } })
+    const { drives, walks, bays, parked, crowns, closed, woods, ...picture } = await painterOf((job.x + job.y) % PAINTERS).ask('photo', { ...job, land: land && { rings: land.rings, ids: land.ids, streets: land.streets, wide: land.wide, stone: land.stone, circles: land.circles } })
     // Garages move to where the real drives end, so that the drive of the house and the one in the photograph are one.
     if (crowns?.length) Object.assign(placeOf(job.x, job.y), { sharp: crowns, closed, woods })
-    const more = drives && Object.keys(drives).length || walks?.length || bays?.length
-    if (more || crowns?.length) void (more ? ask('improve', { ...placed(job), drives, walks, bays }) : Promise.resolve()).then(async better => {
+    const more = drives && Object.keys(drives).length || walks?.length || bays?.length || parked
+    if (more || crowns?.length) void (more ? ask('improve', { ...placed(job), drives, walks, bays, parked }) : Promise.resolve()).then(async better => {
       if (better?.gone) return
       if (better) self.postMessage({ op: 'better', ...placed(job), ...better })
       // Trees that stood where the drives and walks are now move aside, and the sharp photograph knows more of them.
