@@ -10,6 +10,8 @@ const STEP = .5, ROW = 1, MARGIN = 2.4
 const SURE = .115, AHEAD = 1.4
 // What ends before a wall and not beside it is often only the walk to the front door. A drive is as grey near its edges as in its middle.
 const FULL = .1, SURE_IN_FRONT = .3
+// As grey as this near its edges, or less, and it is a walk.
+const WALK = .05
 // Far from the street nearly every home has a drive, so less will do there. Near it one would see a drive, and before a wall that stands closer still no car has room. Metres.
 const DEEP = 15, NEAR = 11, SHORT = 7.5, LIKELY = .16
 // A stripe this faint gives way to a drive that winds.
@@ -18,6 +20,8 @@ const WEAK = .2
 const FAINT = .3, CLEAR = .9
 // A way that winds for so many metres is a drive, however narrow it looks. Shorter ones are walks to a door up to this width.
 const WINDS = 20, DRIVEN = 2.5
+// Clean concrete, so much paler than the street over the whole width of a car, is a drive however short it is: new homes stand a car's length from it.
+const WHITE = 1.2, SURE_IF_WHITE = .2, STUB = 3.5
 // What a car needs between two houses.
 const ROOM = 2.5
 // Light against that of the street: what is darker may be asphalt or shade, a lawn that dark lies in the shade, and what is paler than worn asphalt is concrete.
@@ -112,7 +116,9 @@ function stripes(photo, grey, home, out, { roads, roofs, width, height, metre, x
   }
   const rooms = [roomBeside(-1), roomBeside(1)], best = []
   for (const one of found) if (best.length < 3 && best.every(({ u }) => Math.abs(u - one.u) > 3.5)) best.push(one)
-  return best.map((one, i) => ({ ...one, edge: edgeOf(one), long: one.end - front, room: rooms[one.u < west ? 0 : 1], rooms, next: Math.max(0, best[i + 1]?.score ?? 0), beside: one.u < west - .5 || one.u > east + .5, front: { along, out, wall }, point: place(one.u, front), foot: place(one.u, one.end), home }))
+  return best.map(one => ({ ...one, edge: edgeOf(one), long: one.end - front, room: rooms[one.u < west ? 0 : 1], rooms, beside: one.u < west - .5 || one.u > east + .5, front: { along, out, wall }, point: place(one.u, front), foot: place(one.u, one.end), home }))
+    // What comes next. The walk to the front door, however clear, is no rival of a stripe as wide as a car.
+    .map((one, i, all) => ({ ...one, next: Math.max(0, ...all.slice(i + 1).filter(({ edge }) => one.edge < FULL || edge > WALK).map(({ score }) => score)) }))
 }
 
 // Around a turning circle drives run slanted over the front yard, but never by more than this, as a cosine, against the wall and against the curb. Degrees and metres between two tries.
@@ -186,7 +192,7 @@ export function mostly(list, [x, y], reach) {
 }
 
 /** Beside the house there has to be room for a car, and before it the stripe has to be more than a walk. */
-const isDrive = ({ score, past, room, edge, long, wide }) => score >= SURE && (past > .5 ? room >= ROOM && (edge > .01 || score > .2 || long > DEEP || wide === TWO_CARS && room > 3.5)
+const isDrive = ({ score, past, room, edge, long, wide, light }) => light >= WHITE && past <= .5 && score >= SURE_IF_WHITE && edge >= WALK && long >= STUB || score >= SURE && (past > .5 ? room >= ROOM && (edge > .01 || score > .2 || long > DEEP || wide === TWO_CARS && room > 3.5)
   : long >= SHORT && (edge >= FULL && score + edge / 2 >= SURE_IN_FRONT || long >= DEEP && score >= LIKELY && edge > .02))
 
 const isSlanted = ({ score, edge }) => score >= SURE + LUCK && edge > .02
