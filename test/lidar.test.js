@@ -160,6 +160,25 @@ test('a street tile takes measured roofs in, and leaves the other houses alone',
   assert.equal(new Set(ids).size, ids.length)
 })
 
+test('a shed and a fence that only the scan knows come after all other buildings, so that those keep their numbers', () => {
+  const folder = new URL('../public/world/buildings/', import.meta.url)
+  const names = readdirSync(folder, { recursive: true }).filter(name => name.endsWith('.pbf'))
+  const [x, y] = names[0].replace('.pbf', '').split(/[/\\]/).map(Number)
+  const bytes = readFileSync(new URL(names[0], folder))
+  const job = { x, y, streets: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length), grid: new Float32Array(9).fill(200), gridSize: 3, maximum: 3000, ground: false }
+  const before = composeTile(job), size = 3 / before.wide, ring = [[.5, .5], [.5 + size, .5], [.5 + size, .5 + size], [.5, .5 + size]]
+  const after = composeTile({ ...job, refinements: { added: [{ id: 'scan:1,1', ring, area: 9, block: 27 }], fences: new Float32Array([.5, .5, .5 + 4 * size, .5, 1.8, .4, 3, .5]), surveys: { 'scan:1,1': { eave: 2, ridge: 2.9, shape: 'gable', turn: 0, wings: [] } } } })
+  const ids = ({ suburbBuildings }) => suburbBuildings.map(({ id }) => id)
+  assert.deepEqual(ids(after), [...ids(before), 'scan:1,1'])
+  const shed = after.suburbBuildings.at(-1)
+  // This tile lies in the middle of a city, where nobody has a garden shed.
+  assert.equal(shed.kind, 'pavilion')
+  assert.ok(shed.roof > 201.9 && shed.roof < 203)
+  const fences = list => { let many = 0; for (let i = 0; i < list.length; i += 7) if (list[i] === 8) many++; return many }
+  assert.equal(fences(before.props), 0)
+  assert.equal(fences(after.props), 5)
+})
+
 test('wings with dormers over them share the eaves of the house, and a plain low wing keeps its own', async () => {
   const { agree } = await import('../src/lidar/fit.js')
   const rectangles = [{ x0: 0, x1: 9, y0: 0, y1: 18 }, { x0: 9, x1: 16, y0: 0, y1: 8 }, { x0: 9, x1: 11, y0: 8, y1: 12 }, { x0: -6, x1: 0, y0: 0, y1: 7 }]

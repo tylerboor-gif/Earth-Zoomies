@@ -235,9 +235,10 @@ void AZoomiesTile::Add(TSharedRef<FPlace> More)
 
 void AZoomiesTile::Improve(TSharedRef<FPlace> Better)
 {
-	// The same streets give the same buildings in the same order. Should the map have changed meanwhile, the old roofs stay.
-	if (!Place_ || Better->BuildingCount != Place_->BuildingCount) return;
-	for (size_t I = 0; I < Better->BuildingCount; I++) if (Better->Buildings[I].Key != Place_->Buildings[I].Key) return;
+	// The same streets give the same buildings in the same order, and sheds that only the laser scan knows come after them.
+	// Should the map have changed meanwhile, the old roofs stay.
+	if (!Place_ || Better->BuildingCount < Place_->BuildingCount) return;
+	for (size_t I = 0; I < Place_->BuildingCount; I++) if (Better->Buildings[I].Key != Place_->Buildings[I].Key) return;
 
 	// Sidewalks, which only the photograph shows.
 	if (!bWalked) for (const FMeshView& Mesh : Better->Roads) if (Mesh.Id != 1) bWalked = true, PrepareLater(Better, Mesh, INDEX_NONE, INDEX_NONE, ELevel::Bare, false);
@@ -272,6 +273,15 @@ void AZoomiesTile::Improve(TSharedRef<FPlace> Better)
 	if (Meshes.IsEmpty()) return;
 	UZoomiesBreakEvents* const Events = Listeners();
 	if (Events) Events->TargetsUnloaded(Changed);
+	for (size_t I = Place_->BuildingCount; I < Better->BuildingCount; I++)
+	{
+		const FBuilding& One = Better->Buildings[I];
+		// A block that was hit isn't drawn again, so nothing new stands in it.
+		if (!Blocks.IsValidIndex(One.Block) || Blocks[One.Block].bPinned || ByKey.Contains(One.Key)) continue;
+		ByKey.Add(One.Key, static_cast<int32>(I));
+		Blocks[One.Block].Buildings.Add(static_cast<int32>(I));
+		Changed.Add(One.Key);
+	}
 	Place_ = Better;
 	bThin = false;
 	if (Events) Events->TargetsLoaded(this, Changed);
@@ -485,6 +495,7 @@ void AZoomiesTile::PrepareLater(TSharedRef<FPlace> From, const FMeshView& Mesh, 
 	const bool bLand = !From->Land.empty() && &Mesh == &From->Land[0], bWire = !From->Wires.empty() && &Mesh >= &From->Wires.front() && &Mesh <= &From->Wires.back(), bWater = !From->Water.empty() && &Mesh == &From->Water[0];
 	const bool bDrives = !From->Roads.empty() && &Mesh >= &From->Roads.front() && &Mesh <= &From->Roads.back() && Mesh.Id == 1;
 	const bool bRoad = !From->Roads.empty() && &Mesh >= &From->Roads.front() && &Mesh <= &From->Roads.back();
+	if (bDrives) DrivesFrom = &From.Get();
 	// What comes after an improvement or on request is not part of the opening.
 	const bool bThing = !From->Things.empty() && &Mesh >= &From->Things.front() && &Mesh <= &From->Things.back();
 	const bool bFirst = Level == ELevel::Bare && Version == 0 && From == Street && !bThing && !bWire;
@@ -836,6 +847,7 @@ UStaticMeshComponent* AZoomiesTile::Show(const TSharedRef<FPrepared>& Ready)
 	const FZoomiesWork Doing(TEXT("homes: mesh"));
 	if (Ready->bFirst && --Left == 0) Built = FPlatformTime::Seconds();
 	if (Blocks.IsValidIndex(Ready->Block) && Blocks[Ready->Block].Version != Ready->Version) return nullptr;
+	if (Ready->bDrives && Ready->From.Get() != DrivesFrom) return nullptr;
 	UStaticMesh* const Mesh = PlaceMeshes::Finish(this, *Ready->Made);
 	if (!Mesh) return nullptr;
 	PlaceMeshes::Lighten(Mesh);

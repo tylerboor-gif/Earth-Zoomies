@@ -2,17 +2,31 @@
 // bins, and shrubs under the front windows. The map knows none of it. Each street decides for itself and
 // always in the same way, so a place looks the same on every visit.
 import { carSolids, parkedCar, pickCar } from '../cars/parking.js'
+import { FENCE } from './props.js'
 
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value))
 const mix2 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
 
 // The numbers of PROPS in props.js.
-export const PROP = { pole: 0, transformer: 1, lampArm: 2, mailbox: 3, rollBin: 4, hoop: 5, cooler: 6, flag: 7 }
+export const PROP = { pole: 0, transformer: 1, lampArm: 2, mailbox: 3, rollBin: 4, hoop: 5, cooler: 6, flag: 7, boards: 8, pickets: 9, wire: 10 }
 const POLE = { arm: 10.35, neutral: 8.7, cable: 6.62, reach: 1.05 }
 const WIRE = 18
 const SPAN = 37
 // The most in one tile.
-const MOST = { cars: 3600, poles: 1500, small: 4200, coolers: 3000, beds: 16000 }
+const MOST = { cars: 3600, poles: 1500, small: 4200, coolers: 3000, beds: 16000, panels: 9000 }
+
+// Cedar that has gone grey, fresh, stained, and painted. Vinyl is white, or the colour of sand.
+const WOODS = [[112, 101, 89], [124, 110, 94], [99, 90, 81], [139, 108, 79], [104, 77, 57], [121, 92, 66]], VINYL = [[226, 226, 221], [222, 221, 214], [190, 178, 155]], ZINC = [128, 132, 133]
+
+/** The lengths of a fence, each [spot, direction, prop, colour, how much higher than the ground it stands]. */
+export function panelsOf({ a, b, tall, solid, dense, seed, white }) {
+  const long = Math.hypot(b[0] - a[0], b[1] - a[1]), many = Math.max(1, Math.ceil(long / FENCE.panel - .2)), dir = [(b[0] - a[0]) / long, (b[1] - a[1]) / long]
+  const open = tall < 1.45 && !(solid > .12 || dense > 1.3), low = tall < 1.45 && (white || open) , prop = open && !white ? PROP.wire : low ? PROP.pickets : PROP.boards
+  const colour = prop === PROP.wire ? ZINC : white ? VINYL[seed < .88 ? seed * 577 % 1 < .5 ? 0 : 1 : 2] : WOODS[Math.floor(seed * WOODS.length)], full = prop === PROP.wire ? FENCE.wire : low ? FENCE.pickets : FENCE.boards
+  // Nobody puts up a fence of 1.57 metres: they come in feet, and the scan rarely hits the very top.
+  const usual = [1.07, 1.22, 1.52, 1.83, 2.13].reduce((best, one) => Math.abs(one - tall - .05) < Math.abs(best - tall - .05) ? one : best)
+  return Array.from({ length: many }, (_, i) => { const s = long * (i + .5) / many, off = i % 2 * .006; return [[a[0] + dir[0] * s - dir[1] * off, a[1] + dir[1] * s + dir[0] * off], dir, prop, colour, Math.max(-.7, Math.min(.3, usual - full))] })
+}
 
 /** What each home adds while its walls are built. */
 export class HomeYards {
@@ -26,6 +40,8 @@ export class HomeYards {
     this.parked = undefined
     // The drives that a photograph shows, { line, half }, in metres.
     this.laid = []
+    // The fences that a laser scan shows, { a, b, tall, solid, dense, seed, white }, in metres.
+    this.fences = []
   }
 
   /**
@@ -122,6 +138,12 @@ export function furnishHomes(mesh, yards, order, { groundAt, plot, own, clear, c
     for (const { middle, reach, across, low, high } of carSolids(kind, spot, dir, z)) block(middle, dir, reach, across, low, high)
     plot.mark(...spot, TAKEN)
     counts.cars++
+  }
+
+  let panels = 0
+  for (const fence of yards.fences) for (const [spot, dir, prop, colour, tall] of panelsOf(fence)) {
+    if (panels++ >= MOST.panels) break
+    put(prop, spot, dir, groundAt(...spot) + tall, colour)
   }
 
   const used = new Set()

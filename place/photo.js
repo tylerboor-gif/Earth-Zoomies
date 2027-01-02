@@ -14,7 +14,9 @@ import { latOf, load, ZOOM } from './load.js'
 import { clearBays, findBays } from './parking.js'
 import { desertAt, drynessAt, models, trees } from './trees.js'
 import { isAwake, letRest, squaresWithHomes, winterSources, winterUrl } from '../src/facts/winter.js'
-import { clearYards, curbCars, grade, gradeOf, warmthOf } from './yards.js'
+import { clearYards, curbCars, grade, gradeOf, streetSpots, warmthOf } from './yards.js'
+import { whiteLines } from '../src/facts/fences.js'
+import { crownKinds } from '../src/facts/winter-trees.js'
 
 const SATELLITE_ZOOM = 12, PLAIN = [92, 104, 66]
 // How long the winter photograph may take, in milliseconds.
@@ -211,7 +213,7 @@ async function archive(x, y, land) {
   })
   if (!found) throw new Error('The archive has no photograph of this tile.')
   const infrared = alive >= found ? near : undefined, bays = land ? findBays({ size, pixels }, infrared, land) : undefined
-  let crowns, closed
+  let crowns, closed, leafy
   if (infrared) {
     const began = performance.now(), image = new Uint8Array(half * half * 4)
     for (let row = 0, to = 0; row < half; row++) for (let k = 0; k < half; k++, to += 4) {
@@ -221,6 +223,7 @@ async function archive(x, y, land) {
     }
     const seen = sharpCrowns(image, infrared, half, half / land.wide)
     closed = seen.closed
+    leafy = seen.leafy
     crowns = new Float32Array(seen.crowns.flatMap(({ x: px, y: py, radius, light, warm }) => [px / half, py / half, radius, light, warm]))
     console.log(`Trees of ${x}/${y}: ${crowns.length / 5} crowns in the sharp photograph in ${Math.round(performance.now() - began)} ms.`)
   }
@@ -232,7 +235,11 @@ async function archive(x, y, land) {
   }
   const then = performance.now(), parked = winter ? curbCars(winter, land) : undefined
   if (parked) console.log(`Curbs of ${x}/${y}: ${parked.length / 4} cars in ${Math.round(performance.now() - then)} ms.`)
-  return { size, pixels, share: base.share, drives, walks, bays, parked, crowns, closed, woods }
+  // Fences come from the laser scan. Only which of them are white, a photograph has to say.
+  const kinds = winter && crowns ? crownKinds(winter, Array.from({ length: crowns.length / 5 }, (_, i) => ({ x: crowns[i * 5], y: crowns[i * 5 + 1], radius: crowns[i * 5 + 2] })), streetSpots(land.streets, winter.size), land.wide) : undefined
+  if (kinds) console.log(`Trees of ${x}/${y}: ${kinds.filter(kind => kind === 1).length} stay green in winter and ${kinds.filter(kind => kind === 3).length} are none.`)
+  const white = winter ? whiteLines(winter) : undefined
+  return { size, pixels, share: base.share, drives, walks, bays, parked, white, crowns, kinds, leafy, closed, woods }
 }
 
 // The newest tile that somebody waits for.
@@ -271,7 +278,7 @@ self.onmessage = async ({ data: { id, op, x, y, zoom, ...job } }) => {
       return self.postMessage({ id, op, x, y, ...await trees({ x, y, ...job }, sheet, sheet.share > .9) })
     }
     const source = photoSource(latOf(y + .5), lonOf(x + .5)), american = source?.id === 'us'
-    const picture = zoom < 18 ? await sheetOf(x, y, zoom) : american ? await archive(x, y, job.land) : await survey(source, x, y, source ? zoom : ZOOM), { size, share, drives, walks, bays, parked, crowns, closed, woods } = picture
+    const picture = zoom < 18 ? await sheetOf(x, y, zoom) : american ? await archive(x, y, job.land) : await survey(source, x, y, source ? zoom : ZOOM), { size, share, drives, walks, bays, parked, white, crowns, kinds, leafy, closed, woods } = picture
     // Trees are read from the coarse one as it came.
     const pixels = zoom < 18 ? picture.pixels.slice() : picture.pixels
     if (zoom < 18 && american && share > .9) grade({ width: size, height: size, data: pixels }, [2, 1, 0])
@@ -288,7 +295,7 @@ self.onmessage = async ({ data: { id, op, x, y, zoom, ...job } }) => {
       lawn = layLawns({ size, pixels }, { ...job.land, deep }, claimed({ x, y, wide, deep }))
       console.log(`Lawns of ${x}/${y} in ${Math.round(performance.now() - began)} ms.`)
     }
-    self.postMessage({ id, op, x, y, zoom, size, share, pixels, drives, walks, bays, parked, crowns, closed, woods, lawn })
+    self.postMessage({ id, op, x, y, zoom, size, share, pixels, drives, walks, bays, parked, white, crowns, kinds, leafy, closed, woods, lawn })
   } catch (error) {
     self.postMessage({ id, op, x, y, zoom, error: error.message })
   }
