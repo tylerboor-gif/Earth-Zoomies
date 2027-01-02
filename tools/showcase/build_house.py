@@ -86,7 +86,9 @@ def garage(m,fr,w,o,st):
     vbox(m,fr,'concrete','detail',x0,z0-.25,x1,z0+.006,-.16,.012,[.86,.85,.82,1.])      # the floor comes up to the door
     from hints import ground; D=.75; xs=np.linspace(x0-.05,x1+.05,7); g=ground(m.home.world(fr.p(xs,z0,D))[...,:2])+.003; c=[1.,1.,1.,.5]; X=(x0+x1)/2       # and slopes down to the drive, which seldom lies level along the whole door
     if g.min()<z0+.002 and z0-g.min()<.45:
-        for a,b,u,v in zip(xs,xs[1:],g,g[1:]): m.quad('concrete','detail',[fr.p(a,u,D),fr.p(b,v,D),fr.p(b,z0+.006,.012),fr.p(a,z0+.006,.012)],c,uv=[[a-X,1+D],[b-X,1+D],[b-X,1.],[a-X,1.]])
+        ds=np.array([.012,.26,.5,D]); Z=np.array([np.maximum(z0+.006+(g-z0-.006)*(d-.012)/(D-.012),ground(m.home.world(fr.p(xs,z0,d))[...,:2])+.004 if 0<i else -99.) for i,d in enumerate(ds)]); Z=np.minimum(Z,z0+.02)
+        for d,e,G,K in zip(ds,ds[1:],Z,Z[1:]):
+            for i in range(len(xs)-1): a,b=xs[i],xs[i+1]; m.quad('concrete','detail',[fr.p(a,K[i],e),fr.p(b,K[i+1],e),fr.p(b,G[i+1],d),fr.p(a,G[i],d)],c,uv=[[a-X,1+e],[b-X,1+e],[b-X,1+d],[a-X,1+d]])
         for x,u,k in ((xs[0],g[0],1),(xs[-1],g[-1],-1)): q=[fr.p(x,u-.3,.012),fr.p(x,u-.3,D),fr.p(x,u,D),fr.p(x,z0+.006,.012)]; m.quad('concrete','detail',q if k>0 else q[::-1],c)
     beside(m,fr,w,(x0-.34,x1+.34),z0+1.75); life.by_the_garage(m,fr,w,o,ground)
 def beside(m,fr,w,xs,z):
@@ -207,7 +209,9 @@ def corners(m,h,panels,st):
         fr=Frame(w); g=fr.poly(w['poly']); c=np.array(g.exterior.coords)
         for a,b in zip(c[:-1],c[1:]):
             if abs(a[0]-b[0])<.01 and abs(a[1]-b[1])>1.2:
-                left=g.contains(shapely.Point(a[0]+.05,(a[1]+b[1])/2)); z0,z1=sorted([a[1],b[1]]); z0=max(z0,h.base+st['found'] if w['mat']['kind']=='siding' else w['mat']['above']); x=a[0]
+                left=g.contains(shapely.Point(a[0]+.05,(a[1]+b[1])/2)); past=shapely.Point((a[0]+(-.08 if left else .08))*fr.f,(a[1]+b[1])/2)
+                if any(v is not w and v['axis']==w['axis'] and v['sign']==w['sign'] and abs(v['line']-w['line'])<.15 and v['poly'].contains(past) for v in panels): continue      # the wall goes on there, a hand's breadth further in or out: no corner
+                z0,z1=sorted([a[1],b[1]]); z0=max(z0,h.base+st['found'] if w['mat']['kind']=='siding' else w['mat']['above']); x=a[0]
                 if z1-z0>.5: vbox(m,fr,'trim','detail',x-(.018 if left else .09),z0,x+(.09 if left else .018),z1,0,.02,tr)
 def chimney(m,h,q,panels,st):
     """a boxed flue: up along the wall it stands at, or out of the roof"""

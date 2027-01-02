@@ -28,7 +28,7 @@ def guess(h,front,seed,roof=None,seen=None,hint=(),stacks=()):
     rng=np.random.default_rng(seed); st=style(rng)
     if roof is not None: st['roof']=tuple(np.clip(np.asarray(roof)/.8,.03,.6)**(1/2.2))  # measured from above; the shingles' own pattern takes a fifth of the light
     brick=dict(kind='brick',color=pick(rng,BR,BRW)); sid=dict(kind='siding',color=pick(rng,SI,SIW)); luck=rng.random(); allbrick=luck<.04; facing=luck<.5; P=[]
-    import porch; from hints import flats,level,ground; ports=porch.find(h,ground)
+    import porch; from hints import flats,level,sill,ground; ports=porch.find(h,ground)
     ps=walls(h.blocks,h.base); fronts=[]; done=dict(garage=False,door=False,slider=False)
     for w in ps:
         w['base']=h.base; n=np.zeros(2); n[w['axis']]=w['sign']; w['face']=n@front; w['openings']=[]; w['mat']=brick if allbrick or (w['face']>.7 and facing) else sid
@@ -82,7 +82,7 @@ def guess(h,front,seed,roof=None,seen=None,hint=(),stacks=()):
                 c=np.clip(c if not (big and q['w']>.8*W) else mid,x0+big_*many/2+.28*many,x1-big_*many/2-.28*many)
                 hw=(many*(big_+.55)-.55)/2; over=lambda v:round(sum(max(min(v+hw,e)-max(v-hw,a),0.) for a,e,_,_ in w['port']),1)      # beside a porch, not behind its posts, as far as the wall has room
                 if not big: c=min([c,x0+hw+.28,x1-hw-.28,*(v for a,e,_,_ in w['port'] for v in (a-hw-.2,e+hw+.2) if x0+hw+.28<=v<=x1-hw-.28)],key=lambda v:(over(v) if abs(v-c)<3.2 else 99,abs(v-c)))
-                g=h.base if big else max(level(h,w,c),h.base-.9); w['level']=max(w['level'],g); b=max(b,g+.15)
+                g=h.base if big else max(sill(h,w,c),h.base-.9); w['level']=max(w['level'],g); b=max(b,g+.15)
                 for j in range(many): done['garage']=put((c+(j-(many-1)/2)*(big_+.55)-big_/2,g+.05,c+(j-(many-1)/2)*(big_+.55)+big_/2,g+2.2),'garage') or done['garage']
             elif q['kind']=='slider': c=np.clip(q['x'],x0+1.3,x1-1.3); done['slider']=put((c-.92,b+.05,c+.92,b+2.1),'slider') or done['slider']
             elif q['kind']=='door':
@@ -90,7 +90,7 @@ def guess(h,front,seed,roof=None,seen=None,hint=(),stacks=()):
                     c=np.clip(q['x']+d,x0+.68,x1-.68)
                     if put((c-.48,b+.05,c+.48,b+2.12),'door'): done['door']=True; break
         if z0<h.base+.5:
-            if w['face']>.7 and not done['garage'] and 'garage' not in known and W>5.6 and not any(a<(x0+x1)/2+2.5 and c>(x0+x1)/2-2.5 for a,c,_,_ in w['port']): c=(x0+x1)/2; g=max(level(h,w,c),h.base-.9); done['garage']=put((c-2.44,g+.05,c+2.44,g+2.2),'garage')
+            if w['face']>.7 and not done['garage'] and 'garage' not in known and W>5.6 and not any(a<(x0+x1)/2+2.5 and c>(x0+x1)/2-2.5 for a,c,_,_ in w['port']): c=(x0+x1)/2; g=max(sill(h,w,c),h.base-.9); done['garage']=put((c-2.44,g+.05,c+2.44,g+2.2),'garage')
             if w['face']>.7 and not done['door'] and 'door' not in known and W>1.6:
                 for c in (x0+W*.25,x0+W*.5,x0+W*.75):
                     if put((c-.48,b+.05,c+.48,b+2.12),'door'): done['door']=True; break
