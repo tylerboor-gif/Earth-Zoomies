@@ -6,6 +6,7 @@ import { degreeMetres, smooth } from '../live-ground/recipe.js'
 import { makeRoadClearance, treeSites } from '../vegetation-sites.js'
 import { dress, identify, styleAt, usualHeight } from './identify.js'
 import { addTerrace, terraceRoof } from './terrace.js'
+import { addParapet, adobeHeight, adobeLook, isAdobe, markAdobe } from './adobe.js'
 import { addBalconies, chaletHeight, chaletLook, isAlpine, isChalet } from './alpine.js'
 import { addChimney, addDormers, addPorch, addSteeple, edgeRoof, roofOver } from './homes-roof.js'
 import { blackDrive, CRAFTSMAN, HOMES, COLONIAL, styleHome, trimOf } from './homes-style.js'
@@ -755,6 +756,11 @@ function classify(whole, street, places, lat, lon, surveys, groundAt) {
       building.chalet = true
       building.height ??= building.floors ? building.floors * 2.75 + 2.2 : chaletHeight(building.area, building.seed)
     }
+    building.adobe = isAdobe(building)
+    if (building.adobe) {
+      if (!survey) building.height = Math.min(building.height ?? Infinity, adobeHeight(building, building.seed) + (building.height ? 3 : 0))
+      building.garden = false
+    }
     building.height ??= building.floors ? building.floors * 3.1 + 1 : usualHeight(building.kind, building.area, building.seed)
     building.height = Math.max(building.height, building.bottom + .5, 2.2)
   }
@@ -802,10 +808,10 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   const [ring] = metres
   const homely = HOMES.includes(kind)
   if (homely) judge(building, mesh.where, groundAt)
-  const usual = homely ? dressBy(styleHome(dress(kind, building.style, seed, building), building, mesh.where), building, mesh.where) : dress(kind, building.style, seed, building), look = building.chalet ? chaletLook(usual, seed) : usual
+  const usual = homely ? dressBy(styleHome(dress(kind, building.style, seed, building), building, mesh.where), building, mesh.where) : dress(kind, building.style, seed, building), look = building.chalet ? chaletLook(usual, seed) : building.adobe ? adobeLook(usual, seed) : usual
   const era = (look.era ?? 0) * 32, trim = look.timber ?? (homely ? trimOf(look.era, seed) : [226, 223, 214])
-  const urban = isUrban(building) ? urbanLook(building, town.city) : undefined
-  const colour = urban?.colour ?? (isHome(kind) ? building.paint : aged(building.paint)) ?? look.colour
+  const urban = !building.adobe && isUrban(building) ? urbanLook(building, town.city) : undefined
+  const colour = urban?.colour ?? (building.adobe ? undefined : isHome(kind) ? building.paint : aged(building.paint)) ?? look.colour
   // The spires of a great church are stone to the tip.
   const roofColour = building.cap ?? (kind === 'church' && building.height > 60 ? colour : look.roofColour)
   mesh.corner = [building.x, building.y].map(value => Math.floor(clamp(value / EXTENT, 0, .999) * PATCHES))
@@ -841,7 +847,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   let shape = urban && look.shape === 'mansard' && !urban.mansard ? 'flat' : urban?.mansard ? 'mansard' : look.shape
   // Snow slides off large hotels too.
   if (building.style === 'alpine' && urban && building.height < 30) shape = 'gable'
-  if (building.roofShape === 'flat') shape = 'flat'
+  if (building.roofShape === 'flat' || building.adobe) shape = 'flat'
   else if (['gabled', 'gambrel'].includes(building.roofShape) && shape !== 'cone') shape = 'gable'
   else if (['hipped', 'pyramidal', 'half_hipped'].includes(building.roofShape)) shape = 'hip'
   if (building.parent || metres.length > 1) shape = shape === 'mansard' ? shape : 'flat'
@@ -956,12 +962,14 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
       if (i === front || Math.abs(n[0] * way[0] + n[1] * way[1]) > .9 && atGable(gableEnds, a, b, n)) addBalconies(mesh, a, b, n, { floor, top: wallTop, colour: look.timber, seed: seed + i * .17 })
     })
   }
-  const parapet = pitched || small || building.parent ? 0 : Math.min(1, .3 + building.height * .03)
+  const ownParapet = building.adobe && !pitched
+  const parapet = pitched || small || building.parent || ownParapet ? 0 : Math.min(1, .3 + building.height * .03)
   metres.forEach((loop, index) => loop.forEach((a, i) => {
     const b = loop[(i + 1) % loop.length]
     const width = Math.hypot(b[0] - a[0], b[1] - a[1])
     if (width < .05) return
     const n = outward(a, b, index > 0)
+    if (ownParapet) addParapet(mesh, a, b, n, { eave: mainEave, colour, seed, beams: !index && Math.abs(n[0] * step[0] + n[1] * step[1]) > .9 })
     const own = pitched?.edgeTop?.(a, b) ?? 0, eave = mainEave + own, wallTop = mainWall + own
     // Footprints are never quite square. Under an eave the wall ends a little lower, so that it cannot poke through the roof.
     const under = pitched && small && look.eave > .15 && !atGable(gableEnds, a, b, n) ? eave - .12 : eave
@@ -1427,6 +1435,7 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
   if (listed) takeList(whole, listed, (a, b) => toUnits((b - lon) * metres.east, (a - lat) * metres.north), EXTENT / wide)
   const circles = AMERICA.includes(styleAt(lat, lon)) ? turningCircles(street.transportation, (u, v) => toMetres(u * EXTENT, v * EXTENT), whole.map(({ metres: [ring], area, facts }) => ({ ring, area, year: facts?.year }))) : []
   roadNear.circles(circles)
+  markAdobe(whole, refinements?.surveys, lat, lon)
   const surveys = listed ? withGuesses(whole, refinements?.surveys) : refinements?.surveys
   takeHouses(whole, surveys, toUnits, footprintBounds, roadNear)
   classify(whole, street, spots, lat, lon, surveys, groundAt)

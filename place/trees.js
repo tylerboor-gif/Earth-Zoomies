@@ -7,6 +7,7 @@ import { unzlibSync } from 'fflate'
 import { LEAFY } from '../src/lidar/grid.js'
 import { REGION, clamp, degreeMetres, noise } from '../src/live-ground/recipe.js'
 import { besideCar, parkedAround } from '../src/plants/beside-cars.js'
+import { adobeShare } from '../src/city/adobe.js'
 import { floraAt } from '../src/plants/climate.js'
 import { mappedTrees } from '../src/plants/mapped-trees.js'
 import { findCrowns, leafColour } from '../src/plants/photo-crowns.js'
@@ -268,7 +269,7 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
     .filter(({ u, v }) => !outside(...inTile(u, v)))
   const { trees: planted } = plantTrees(place, sample, MOST, { ...known, sites })
 
-  const dry = await drynessAt(lat, lon), scan = scanned(grid, lat, lon), list = [], widthAt = sharp?.length ? widths(sharp, wide) : undefined
+  const dry = await drynessAt(lat, lon), adobe = adobeShare(lat, lon) > .3, scan = scanned(grid, lat, lon), list = [], widthAt = sharp?.length ? widths(sharp, wide) : undefined
   for (let i = 0; i < planted.length; i += 4) {
     const [s, t] = inTile(planted[i] / 65535, planted[i + 1] / 65535), last = planted[i + 3], tone = planted[i + 2] >> 10
     if (outside(s, t)) continue
@@ -276,7 +277,7 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
     // The scan may be older than the tree. A crown that the sharp photograph shows has the height that belongs to it, or nearly.
     const tall = sharp?.length ? Math.max(measured, guess * .8) : measured
     const fit = widthAt && !SPECIES[kind].low && !inWood(s, t) ? fitted(kind, tall, widthAt(s, t), seedOf(last)) : { kind: grownKind(kind, tall), tall }
-    if (dry > .2) Object.assign(fit, dryTree(scan ? { kind: fit.kind, tall: measured } : fit, widthAt?.(s, t), masks.urban[maskAt(s, t)] < 90, Boolean(scan?.sees(east, north))))
+    if (dry > .2) Object.assign(fit, dryTree(scan ? { kind: fit.kind, tall: measured } : fit, widthAt?.(s, t), adobe || masks.urban[maskAt(s, t)] < 90, Boolean(scan?.sees(east, north))))
     list.push([east, north, heightAt(s, t), fit.tall, fit.kind, seedOf(last), (tone & 7) / 7, (tone >> 3) / 7])
   }
   if (scan) {
