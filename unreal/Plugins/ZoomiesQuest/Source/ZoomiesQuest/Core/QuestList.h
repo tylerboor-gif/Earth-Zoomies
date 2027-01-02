@@ -73,7 +73,7 @@ inline const std::vector<Quest>& allQuests() {
   static const std::vector<Quest> list = {
     {
       "FlameOfZeus", "Babylon", "The Flame of Zeus", "the Hanging Gardens",
-      32.5421, 44.4210, 180,
+      32.54255, 44.4210, 180,
       {
         "Psst. Flying person. Hermes here, god of thieves.",
         "Zeus keeps a spare flame in Babylon. Whoever has it flies a lot faster. He won't miss it.",
