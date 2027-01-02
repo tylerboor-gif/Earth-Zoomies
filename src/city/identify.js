@@ -61,6 +61,8 @@ export function identify(building, setting) {
   if (area < 14) return setting.core || open ? 'kiosk' : 'shed'
   if ((setting.core || open) && area < 62 && tall < 6) return 'kiosk'
   if (area < 62 && setting.bigger < 45 && tall < 6) return area < 24 ? 'shed' : 'garage'
+  // The national list knows homes for one family, also where a cellar that opens downhill makes them as tall as flats.
+  if (building.listed && building.facts.home && !(building.facts.floors > 3) && !setting.core && !setting.touching && area < 800 && tall < 17) return 'house'
   const place = area > 90 && !(residential && area < 420) ? fromPlace(building.place) : undefined
   if (place) return place === 'shop' && tall > 16 ? (residential ? 'apartments' : 'office') : place
 

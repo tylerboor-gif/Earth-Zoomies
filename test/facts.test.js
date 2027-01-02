@@ -175,6 +175,20 @@ test('a tall wall goes down to the low roof before it, also where a gable stands
   for (let x = -1.5; x < 1.5; x += .25) for (const z of [1.5, 3, 4.5, 6]) assert.ok(closed(x, 6.6, z), `back at ${x}, ${z}`)
 })
 
+test('a drive in the shade is concrete where its neighbours are, and a black one in the sun stays black', () => {
+  // Four homes in a row with a street to their south, 2 pixels a metre. The sun leaves the third front in the shade, and the second has a drive of fresh asphalt.
+  const metre = 2, side = 320, size = side * 2, rgb = new Uint8Array(size * size * 3), roads = new Uint8Array(side * side), ring = x => [[x, 100], [x + 28, 100], [x + 28, 124], [x, 124]]
+  const fill = (x0, y0, x1, y1, tone) => { for (let y = y0 * 2; y < y1 * 2; y++) for (let x = x0 * 2; x < x1 * 2; x++) rgb.set(tone, (y * size + x) * 3) }
+  fill(0, 0, side, side, [118, 112, 84])
+  const homes = [0, 1, 2, 3, 4, 5].map(k => ({ id: k, ring: ring(12 + k * 50) }))
+  homes.forEach((_, k) => fill(44 + k * 50, 104, 50 + k * 50, 176, k === 1 ? [70, 70, 72] : [172, 168, 160]))
+  for (let y = 250; y < 352; y++) for (let x = 200; x < 300; x++) for (let c = 0; c < 3; c++) rgb[((y * size) + x + 24) * 3 + c] *= .42
+  fill(0, 176, side, 192, [130, 130, 130])
+  for (let y = 176; y < 192; y++) roads.fill(1, y * side, (y + 1) * side)
+  const drives = drivesInWinter({ size, rgb }, homes, { roads, width: side, height: side, metre, side })
+  assert.deepEqual([...drives].sort(([a], [b]) => a - b).map(([, { pale }]) => pale), [true, false, true, true, true, true])
+})
+
 test('a part that stands a hand before or behind the wall of the house leaves no gap above it', () => {
   // A cross gable with one slope, whose narrow walls end 2 cm inside the line of the front.
   const main = { r: [-6.23, -3.03, 6.45, 3.06], planes: [[0, .15, 4.13], [0, -.15, 4.18], [-.15, 0, 4.76]] }, cross = { r: [-3.88, -2.98, 5.49, .1], planes: [[0, .96, 8.7]] }

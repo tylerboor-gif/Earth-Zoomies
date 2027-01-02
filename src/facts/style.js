@@ -49,7 +49,7 @@ export function judge(building, [lat, lon], groundAt) {
   building.era = form === 'split' ? SPLIT
     : year < 1940 ? pick < (form === 'low' ? .75 : .35) ? CRAFTSMAN : COLONIAL
       : form === 'low' ? year < 1992 ? pick < .92 ? RANCH : MODERN : pick < .5 ? RANCH : CRAFTSMAN
-        : year < 2004 ? pick < .9 ? COLONIAL : MODERN : pick < .5 ? CRAFTSMAN : pick < .82 ? COLONIAL : MODERN
+        : year < 2004 ? pick < .95 ? COLONIAL : MODERN : pick < .5 ? CRAFTSMAN : pick < .93 ? COLONIAL : MODERN
 }
 
 /** Gives a home what is known or likely of its walls. look: see styleHome(). Its `below` is the brick of the lower floor. */
