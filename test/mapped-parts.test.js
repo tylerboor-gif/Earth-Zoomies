@@ -2,7 +2,7 @@ import { otherWall } from '../place/openings.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { PbfWriter } from 'pbf'
-import { identify } from '../src/city/identify.js'
+import { identify, massOf } from '../src/city/identify.js'
 import { composeTile } from '../src/city/tile.js'
 
 // A map tile in Europe, where one unit is about 45 centimetres.
@@ -128,4 +128,14 @@ test('parts that are the whole building get nothing added', () => {
   const halves = [[{ height: 12 }, [box(1900, 1900, 2000, 2100)]], [{ height: 44 }, [box(2000, 1900, 2100, 2100)]]]
   const corners = drawn('office', [box(1900, 1900, 2100, 2100)], halves), xs = corners.map(p => p[0]), west = Math.min(...xs)
   assert.ok(Math.max(...corners.filter(p => p[0] < west + 30).map(p => p[2])) < GROUND + 20)
+})
+
+test('a skyscraper of which the map knows only the lobby is one, and a palace with a tower is not', () => {
+  const setting = { neighbours: 20, touching: true, bigger: 20, typical: 900, core: true }, whole = { area: 6000, long: 90, wide: 70, height: 7, type: 'office', hasParts: true }
+  const tower = massOf(whole, [{ area: 5000, height: 220, bottom: 0 }, { area: 1000, height: 20, bottom: 0 }])
+  assert.ok(tower > 150 && tower <= 220)
+  assert.equal(identify({ ...whole, mass: tower }, setting), 'tower')
+  const palace = massOf({ area: 20000 }, [{ area: 300, height: 96, bottom: 0 }, { area: 19000, height: 20, bottom: 0 }, { area: 300, height: 30, bottom: 20 }])
+  assert.ok(palace < 25)
+  assert.equal(identify({ area: 20000, long: 260, wide: 90, height: 11, subtype: 'entertainment', hasParts: true, mass: palace, name: 'Palace' }, setting), 'civic')
 })

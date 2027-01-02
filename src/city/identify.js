@@ -37,6 +37,12 @@ const STRONG = /\bfort|citadel|castle|\bcastel|rocca|\bwall|mauer|statue|monumen
 /** Gates, temples, arenas and ruins, which stand open to the sky or on columns. */
 export const isOpen = ({ type, name }) => GREAT.has(type) || /\barc\b|\barch|\barco|gate\b|tor\b|temple|tempio|parthenon|ruin|bridge|amphi|arena|stadi/i.test(name ?? '')
 
+/** How high a building is on average that is mapped piece by piece. The map often knows only the lobby of the whole, or nothing: PENN 1 is 7 metres high on it. */
+export function massOf({ area }, pieces) {
+  const tall = ({ height, floors }) => height ?? (floors ?? 0) * 3.6
+  return Math.min(Math.max(0, ...pieces.map(tall)), pieces.reduce((sum, piece) => sum + Math.max(0, tall(piece) - (piece.bottom ?? 0)) * piece.area, 0) / area)
+}
+
 /**
  * building: { area, long, wide, height, floors, type, subtype, place }
  * setting: { land, homes, neighbours, touching, bigger, typical }
@@ -46,8 +52,8 @@ export const isOpen = ({ type, name }) => GREAT.has(type) || /\barc\b|\barch|\ba
  */
 export function identify(building, setting) {
   const { area, long, wide, floors } = building
-  const height = building.height ?? (floors ? floors * 3.1 : undefined)
-  const tall = height ?? 0
+  const told = building.height ?? (floors ? floors * 3.1 : undefined)
+  const tall = building.mass >= 45 && building.mass > (told ?? 0) * 1.5 ? building.mass : told ?? 0
   if (isPyramid(building)) return 'monument'
   // Temples and arenas mapped piece by piece are walls of stone or concrete, not floors of flats.
   if (area < 1500 && !(floors > 1) && /\b(memorial|monument|monumento|statue|estatua|obelisk|obelisco|denkmal)\b|^column |colonne /i.test(building.name ?? '') && !/museum|hospital|library|hall|centre|center|church|chapel|school|hotel/i.test(building.name)) return 'monument'

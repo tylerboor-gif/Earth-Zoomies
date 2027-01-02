@@ -1,5 +1,7 @@
 #include "PlaceServices.h"
 
+#include <cstdio>
+
 #include "HomeThreads.h"
 #include "HttpModule.h"
 #include "IImageWrapper.h"
@@ -10,6 +12,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
+#include "ZoomiesTerrainSubsystem.h"
 #include "ZoomiesWorldLog.h"
 
 using namespace ZoomiesPlace;
@@ -24,6 +27,19 @@ FPlaceServices::FPlaceServices()
 
 void FPlaceServices::Fetch(const std::string& Url, const std::string& Range, std::function<void(FWebReply)> Done)
 {
+	// The same heights that the wide land around is made of.
+	int Zoom = 0, X = 0, Y = 0;
+	if (std::sscanf(Url.c_str(), "ground://%d/%d/%d", &Zoom, &X, &Y) == 3)
+	{
+		UZoomiesTerrain::FetchHeights(Zoom, X, Y, [Done = MoveTemp(Done)](std::vector<uint8> Pixels)
+		{
+			FWebReply Reply;
+			Reply.Status = Pixels.empty() ? 404 : 200;
+			Reply.Body.assign(Pixels.begin(), Pixels.end());
+			Done(MoveTemp(Reply));
+		});
+		return;
+	}
 	// Never by way of the game's own thread: every answer would wait for the next frame, and frames are slow while a place loads.
 	const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
 	Request->SetDelegateThreadPolicy(EHttpRequestDelegateThreadPolicy::CompleteOnHttpThread);

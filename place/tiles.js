@@ -65,12 +65,19 @@ const streetsOf = async (x, y) => {
   return (await load((await template).replace('{z}', ZOOM).replace('{x}', x).replace('{y}', y)))?.arrayBuffer()
 }
 
+/** Heights as colours. The game has the bare ground that the wide land around is made of; anywhere else, and if it fails, comes the older map, with roofs and crowns in it outside America. */
+async function colouredHeights(key) {
+  const bare = await load(`ground://${key}`, 25000, 0).then(response => response?.arrayBuffer()).catch(() => {})
+  if (bare?.byteLength === 262144) return new Uint8Array(bare)
+  return (await load(`${HEIGHTS}/${key}.png`).then(response => response?.blob()).then(createImageBitmap)).data
+}
+
 /** Metres above the sea in one tile of the elevation map, 256 by 256. */
 function heightsOf(x, y, zoom = ZOOM) {
   const wide = 2 ** zoom, key = `${zoom}/${(x % wide + wide) % wide}/${y}`
   if (!heights.has(key)) {
     if (heights.size > 40) heights.delete(heights.keys().next().value)
-    heights.set(key, load(`${HEIGHTS}/${key}.png`).then(response => response?.blob()).then(createImageBitmap).then(async ({ data }) => {
+    heights.set(key, colouredHeights(key).then(async data => {
       const result = new Float32Array(65536)
       for (let i = 0; i < 65536; i++) result[i] = data[i * 4] * 256 + data[i * 4 + 1] + data[i * 4 + 2] / 256 - 32768
       levelTile(result, zoom, (x % wide + wide) % wide, y)

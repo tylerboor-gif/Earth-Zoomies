@@ -4,7 +4,8 @@ import { PbfReader } from 'pbf'
 import earcut from 'earcut'
 import { degreeMetres, smooth } from '../live-ground/recipe.js'
 import { makeRoadClearance, treeSites } from '../vegetation-sites.js'
-import { dress, identify, isOpen, styleAt, usualHeight } from './identify.js'
+import { heightsAround } from './heights.js'
+import { dress, identify, isOpen, massOf, styleAt, usualHeight } from './identify.js'
 import { addTerrace, terraceRoof } from './terrace.js'
 import { addParapet, adobeHeight, adobeLook, isAdobe, markAdobe } from './adobe.js'
 import { addBalconies, chaletHeight, chaletLook, isAlpine, isChalet } from './alpine.js'
@@ -23,6 +24,7 @@ import { AMERICA, turningCircles } from './turning-circles.js'
 import { packPatch } from './patches.js'
 import { BRIDGE } from '../riverfront/front.js'
 import { deckRise, deckShape } from './footbridge.js'
+import { raiseSpan, sortRoads, spanNear } from './spans.js'
 import { missingHomes, readDoors } from './new-homes.js'
 import { roadWidths } from './road-widths.js'
 import { wallOfDrive } from '../yards/driveways.js'
@@ -579,6 +581,7 @@ function readBuildings(street, survey, maximum, toMetres) {
   for (const building of whole) {
     const pieces = building.hasParts && parts.get(building.id)
     if (!pieces) continue
+    building.mass = massOf(building, pieces)
     building.columns = pieces.filter(({ area, height = 0, bottom }) => area < 6 && height - bottom > 3).length
     // Many mappers draw only what differs as a part: one lower corner, a room on the roof. The rest stands as the map has the whole.
     // In the middle of Paris one building in ten with parts was there, and the Louvre was a handful of pavilions.
@@ -588,9 +591,10 @@ function readBuildings(street, survey, maximum, toMetres) {
     if (own > 60 && sum(pieces) < own * .85 && building.columns < 6 && building.type !== 'roof' && !isOpen(building)) {
       const tops = pieces.map(piece => piece.height ?? (piece.floors ?? 0) * 3.6).filter(Boolean), walls = standing.map(({ height, floors, roofHeight = 0 }) => height ? height - roofHeight : floors ? floors * 3.6 + 1 : 0).filter(tall => tall > 3).sort((a, b) => a - b)
       const counted = building.floors ? building.floors * (building.subtype === 'entertainment' ? 5.4 : 3.6) + 1 : undefined
+      const low = walls.filter(tall => tall < 30)
       let height = building.height
       // What the map calls the height of the whole may be that of its tower.
-      if (!height || Math.abs(Math.max(0, ...tops) / height - 1) < .05) height = Math.min(height ?? Infinity, counted ?? (walls.length > 2 ? walls[walls.length >> 1] : Infinity))
+      if (!height || Math.abs(Math.max(0, ...tops) / height - 1) < .05) height = Math.min(height ?? Infinity, counted ?? (low.length > 2 ? low[low.length >> 1] : height > 30 ? 15.4 : Infinity))
       if (!standing.length) height = Math.min(height, ...pieces.map(({ bottom }) => bottom))
       pieces.push({ ...building, id: `${building.id} rest`, key: `${building.key} rest`, parent: building.id, hasParts: false, bottom: 0, height: height < Infinity ? height : undefined })
     }
@@ -728,6 +732,7 @@ function classify(whole, street, places, lat, lon, surveys, groundAt) {
     const ring = building.rings[0], below = near.around(...building.centre, 120).filter(other => other !== building && other.bottom < building.bottom)
     if (ring.filter(({ x, y }) => below.some(other => contains(other, (x * 3 + building.x) / 4, (y * 3 + building.y) / 4))).length * 2 <= ring.length) building.bottom = 0
   }
+  const likely = heightsAround(whole, surveys)
   for (const building of whole) {
     const [x, y] = building.centre
     const areas = []
@@ -768,8 +773,14 @@ function classify(whole, street, places, lat, lon, surveys, groundAt) {
       building.height = survey.ridge
       building.floors = undefined
     }
-    building.kind = identify({ ...building, ...(survey ? { height: Math.min(survey.ridge, survey.eave + 2) } : {}), long, wide, place: placeIn(building) },
+    const taken = () => identify({ ...building, ...(survey ? { height: Math.min(survey.ridge, survey.eave + 2) } : {}), long, wide, place: placeIn(building) },
       { land: landAt(building.x, building.y), neighbours: city ? Math.max(7, areas.length) : areas.length, typical: areas[areas.length >> 1] ?? 0, touching: building.touching, bigger, core: building.core, suburb: american && homes >= 20 && blocks > 1, blocks })
+    building.kind = taken()
+    if (!survey && !building.height && !building.floors) {
+      building.height = likely(building, building.kind)
+      // What looked like a hut with a shop is a block of flats.
+      if (building.height) building.kind = taken()
+    }
     building.style = style
     // Flats in an American suburb stand on their own among lawns, under shingles like the houses. In the old towns they have flat roofs.
     building.garden = building.kind === 'apartments' && american && !building.core && !building.touching && wide < 34 && areas.length < 40 && (building.height ?? 0) < 15
@@ -1560,6 +1571,11 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
   const town = { roadNear, near: spotted.near, city: cityAt(lat, lon) }
   const landmarkAt = ({ lat: north_, lon: east_ }) => Math.hypot(lat - north_, lon - east_) < .03 && [(east_ - lon) * metres.east, (north_ - lat) * metres.north]
   const opera = landmarkAt(OPERA_HOUSE), temple = landmarkAt(PARTHENON), clock = landmarkAt(CLOCK_TOWER)
+  const span = front ? undefined : spanNear(lat, lon, (north_, east_) => [(east_ - lon) * metres.east, (north_ - lat) * metres.north], groundAt)
+  for (const building of span ? whole : []) if (span.facts.known.test(building.name ?? '')) {
+    // Pylons rise over the road that runs between them, and anchorages lie far under it.
+    Object.assign(building, { kind: 'monument', paint: span.facts.stone, height: Math.max(4, (span.road(...building.centre) - groundAt(...building.centre)) * (/pylon/i.test(building.name) ? 1 : .45) + (/pylon/i.test(building.name) ? 9 : 0)) })
+  }
   for (const building of whole) {
     mesh.start(building)
     // Its own shape is drawn with the riverfront. Here it only stays solid.
@@ -1637,6 +1653,8 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
     if (pieces?.length) {
       let lowest = Infinity
       for (const point of building.metres[0]) lowest = Math.min(lowest, groundAt(...point))
+      // Its towers are as high over the sea as the map says, whatever rock they stand on.
+      if (span?.towers.some(([tx, ty]) => Math.hypot(building.centre[0] - tx, building.centre[1] - ty) < 20)) lowest = Math.min(lowest, 0)
       // Palaces, and seats of government, museums and courts under a dome: white stone everywhere.
       const domed = building.kind === 'civic' && (building.subtype === 'entertainment' || /^(library|museum|government|parliament|palace|courthouse|townhall)$/.test(building.type) || pieces.some(piece => CURVES[piece.roofShape === 'round' ? 'dome' : piece.roofShape] && piece.roofShape !== 'pyramidal' && piece.area > 80))
       for (const piece of pieces) {
@@ -1670,6 +1688,18 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
       solid.push(building)
     }
   }
+  // Cables, truss and floor of a great bridge, each half with the tower that holds it.
+  span?.towers.forEach(([tx, ty], side) => {
+    const spot = toUnits(tx, ty)
+    if (!(spot.x >= 0 && spot.x < EXTENT && spot.y >= 0 && spot.y < EXTENT)) return
+    const half = { id: `span ${side}`, key: `span ${span.facts.name} ${side}`, name: span.facts.name, type: 'bridge_structure', subtype: 'transportation', kind: 'monument', hasParts: false, seed: .5, bottom: 2, level: 0 }
+    mesh.start(half)
+    mesh.anchor = [0, 0]
+    mesh.seed = half.seed
+    mesh.sink = 0
+    const { ring, low, high, centre } = raiseSpan(mesh, span, side), outer = ring.map(point => toUnits(...point))
+    Object.assign(half, { metres: [ring], rings: [outer], bounds: footprintBounds(outer), ...toUnits(...centre), centre, area: 27 * 1000, height: high - low, base: low, floor: low, roof: high })
+  })
   mesh.start()
   const signs = addSigns(mesh, whole, { street, extent: EXTENT, toMetres, roadNear, ...spotted,
     prepare(building) {
@@ -1680,8 +1710,14 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
     region: { eastern: lon > 100 && lon < 146 && lat > 18 && lat < 46, british: styleAt(lat, lon) === 'britain' } })
   const american = lon > -135 && lon < -54 && lat > 14 && lat < 70
   const crowded = whole.length > 190, paving = streetStyle(lat, lon, styleAt(lat, lon))
-  const laid = layStreets(mesh, street.transportation, { groundAt, toMetres, extent: EXTENT, wide, buildings: solid, crowded, style: paving, carried, overWater, rounded: folded, circles })
-  addStreets(street.transportation, mesh, groundAt, toMetres, crowded, american, laid, stations, carried)
+  const [hung, roads] = span ? sortRoads(street.transportation, span, toMetres, EXTENT) : [undefined, street.transportation]
+  const laid = layStreets(mesh, roads, { groundAt, toMetres, extent: EXTENT, wide, buildings: solid, crowded, style: paving, carried, overWater, rounded: folded, circles })
+  addStreets(roads, mesh, groundAt, toMetres, crowded, american, laid, stations, carried)
+  // Its own roads lie as high as the bridge.
+  if (hung?.length) {
+    const own = layStreets(mesh, hung, { groundAt: span.road, toMetres, extent: EXTENT, wide, buildings: [], crowded: false, style: paving, carried: () => true, rounded: folded })
+    addStreets(hung, mesh, span.road, toMetres, false, american, own, [], () => true)
+  }
   const things = tracks.length ? buildElevated(mesh, tracks, stations, { groundAt: carried ? (east, up) => carried(east, up) ? front.street(...onFront(east, up)) : groundAt(east, up) : groundAt, own: laid.own, steel: american,
     blocked(east, up) {
       const { x: px, y: py } = toUnits(east, up)
