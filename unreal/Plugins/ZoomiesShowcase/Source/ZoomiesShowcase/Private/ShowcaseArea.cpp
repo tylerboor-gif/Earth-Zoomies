@@ -17,6 +17,7 @@
 #include "ShowcaseFile.h"
 #include "ShowcaseLayout.h"
 #include "StaticMeshResources.h"
+#include "Templates/Greater.h"
 #include "UObject/StrongObjectPtr.h"
 #include "ZoomiesEarth.h"
 #include "ZoomiesShowcaseLog.h"
