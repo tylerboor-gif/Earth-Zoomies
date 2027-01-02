@@ -13,6 +13,7 @@ def guess(h,front,seed,roof=None,seen=None,hint=(),stacks=()):
     rng=np.random.default_rng(seed); st=style(rng)
     if roof is not None: st['roof']=tuple(np.clip(np.asarray(roof)/.8,.03,.6)**(1/2.2))  # measured from above; the shingles' own pattern takes a fifth of the light
     brick=dict(kind='brick',color=pick(rng,BR,BRW)); sid=dict(kind='siding',color=pick(rng,SI,SIW)); luck=rng.random(); allbrick=luck<.04; facing=luck<.5; P=[]
+    import porch; from hints import flats,level,ground; ports=porch.find(h,ground)
     ps=walls(h.blocks,h.base); fronts=[]; done=dict(garage=False,door=False,slider=False)
     for w in ps:
         w['base']=h.base; n=np.zeros(2); n[w['axis']]=w['sign']; w['face']=n@front; w['openings']=[]; w['mat']=brick if allbrick or (w['face']>.7 and facing) else sid
@@ -27,15 +28,34 @@ def guess(h,front,seed,roof=None,seen=None,hint=(),stacks=()):
         st['split']=h.base+2.9
         for w in ps:
             if w['mat'] is brick: w['mat']=dict(sid,low=brick)
-    from hints import flats,level; big=flats(h,ps)      # flats: brick below, boards above, a balcony in every third bay, garages in a row
+    big=flats(h,ps)      # flats: brick below, boards above, a balcony in every third bay, garages in a row
     if big:
         done['garage']=True; blinds=False; st['grid']=True
         if seen is None:
             sid['color']=SI[[0,1,3,9][rng.integers(4)]]; st['split']=h.base+2.95
             for w in ps: w['mat']=dict(sid,low=brick)
+    # the porch towards the street marks the front door, the one at the back the door to the garden
+    way=dict(door=[],slider=[])
+    for i,w in enumerate(ps):
+        fr=Frame(w); w['port']=porch.before(ports,h,fr,w)
+        if w['poly'].bounds[1]>h.base+.5 or big: continue
+        for a,c,z,_ in w['port']:
+            for q in w['hint']:
+                if q['kind']=='garage': g=(q['x']-q['w']/2-.3,q['x']+q['w']/2+.3); a,c=max(((a,min(c,g[0])),(max(a,g[1]),c)),key=lambda v:v[1]-v[0]) if g[0]<c and g[1]>a else (a,c)
+            if c-a>1.15 and w['face']>-.5: way['door'].append((round(float(w['face'])),c-a,i,(a+c)/2))
+            if c-a>2.1 and w['face']<-.7: way['slider'].append((1,c-a,i,(a+c)/2))
+    for k in way:
+        best=max(way[k],default=None); n=next(((i,q) for i,w in enumerate(ps) for q in w['hint'] if q['kind']==k),None)
+        if best is None: continue
+        if n is not None:       # a walk or a patio that ends beside a porch leads to it; else only a porch that faces the street says more than a walk
+            near=[x for _,_,i,x in way[k] if i==n[0] and abs(x-n[1]['x'])<3]
+            if near: n[1]['x']=near[0]; continue
+            if k!='door' or best[0]<1: continue
+            ps[n[0]]['hint'].remove(n[1])
+        ps[best[2]]['hint'].append(dict(i=best[2],kind=k,x=best[3],w=1.)); known.add(k)
     order=sorted(ps,key=lambda w:-100.*float(w['face']>.7)-(w['sign']*w['line'] if w['face']>.7 else 0))
     for w in order:
-        fr=Frame(w); x0,z0,x1,z1=fr.poly(w['poly']).bounds; W=x1-x0; up=level(h,w)-h.base; w['level']=h.base+(up if up>.3 and not big else 0.); b=w['level']+.15; taken=list(w['stack'])
+        fr=Frame(w); x0,z0,x1,z1=fr.poly(w['poly']).bounds; W=x1-x0; up=level(h,w)-h.base; w['level']=h.base+(up if (up>.3 or up<-1.7) and not big else 0.); b=w['level']+.15; taken=list(w['stack'])+[(a+.2,z+.1,c-.2,t-.05) for a,c,z,t in w['port']]
         def put(r,kind,**k):
             if any(r[0]<q[2]+.25 and r[2]>q[0]-.25 and r[1]<q[3]+.15 and r[3]>q[1]-.15 for q in taken) or not fits(fr,w,r): return False
             taken.append(r); w['openings'].append(dict(r=r,kind=kind,seed=rng.random(),blind=float(np.clip(rng.normal(.25,.35),0,.95)),**k)); return True
@@ -45,12 +65,17 @@ def guess(h,front,seed,roof=None,seen=None,hint=(),stacks=()):
                 if big: big_,many=2.62,max(int(min(q['w'],W-.8)/3.2),1)
                 else: big_=big_one
                 c=np.clip(c if not (big and q['w']>.8*W) else mid,x0+big_*many/2+.28*many,x1-big_*many/2-.28*many)
+                hw=(many*(big_+.55)-.55)/2; over=lambda v:round(sum(max(min(v+hw,e)-max(v-hw,a),0.) for a,e,_,_ in w['port']),1)      # beside a porch, not behind its posts, as far as the wall has room
+                if not big: c=min([c,x0+hw+.28,x1-hw-.28,*(v for a,e,_,_ in w['port'] for v in (a-hw-.2,e+hw+.2) if x0+hw+.28<=v<=x1-hw-.28)],key=lambda v:(over(v) if abs(v-c)<3.2 else 99,abs(v-c)))
                 g=h.base if big else max(level(h,w,c),h.base-.9); w['level']=max(w['level'],g); b=max(b,g+.15)
                 for j in range(many): done['garage']=put((c+(j-(many-1)/2)*(big_+.55)-big_/2,g+.05,c+(j-(many-1)/2)*(big_+.55)+big_/2,g+2.2),'garage') or done['garage']
             elif q['kind']=='slider': c=np.clip(q['x'],x0+1.3,x1-1.3); done['slider']=put((c-.92,b+.05,c+.92,b+2.1),'slider') or done['slider']
-            elif q['kind']=='door': c=np.clip(q['x'],x0+.8,x1-.8); done['door']=put((c-.48,b+.05,c+.48,b+2.12),'door') or done['door']
+            elif q['kind']=='door':
+                for d in (0,.25,-.25,.5,-.5,.8,-.8,1.1,-1.1,1.5,-1.5):                # the middle may lie behind a corner that stands out
+                    c=np.clip(q['x']+d,x0+.68,x1-.68)
+                    if put((c-.48,b+.05,c+.48,b+2.12),'door'): done['door']=True; break
         if z0<h.base+.5:
-            if w['face']>.7 and not done['garage'] and 'garage' not in known and W>5.6: c=(x0+x1)/2; g=max(level(h,w,c),h.base-.9); done['garage']=put((c-2.44,g+.05,c+2.44,g+2.2),'garage')
+            if w['face']>.7 and not done['garage'] and 'garage' not in known and W>5.6 and not any(a<(x0+x1)/2+2.5 and c>(x0+x1)/2-2.5 for a,c,_,_ in w['port']): c=(x0+x1)/2; g=max(level(h,w,c),h.base-.9); done['garage']=put((c-2.44,g+.05,c+2.44,g+2.2),'garage')
             if w['face']>.7 and not done['door'] and 'door' not in known and W>1.6:
                 for c in (x0+W*.25,x0+W*.5,x0+W*.75):
                     if put((c-.48,b+.05,c+.48,b+2.12),'door'): done['door']=True; break
@@ -64,11 +89,38 @@ def guess(h,front,seed,roof=None,seen=None,hint=(),stacks=()):
                     if (i+off)%3==0 and W>8: [put((c+j*.96-.45,z+.62,c+j*.96+.45,z+2.12),'window') for j in (-.5,.5)]
                     else: put((c-.45,z+.62,c+.45,z+2.12),'window')
             continue
-        for s in range(3):
-            hz=b+2.13+2.75*s; hh=1.5 if s==0 else 1.4; ww=.9
+        P_=fr.poly(w['poly']); tx=np.arange(x0+.025,x1,.05); street=w['face']>.7; top=[]
+        def free(lo,hi,busy):
+            """where a wall has room between two heights, slopes of roofs and what is there already left out: from, to"""
+            ok=np.ones(len(tx),bool)
+            for z in np.linspace(lo-.08,hi+.2,5): ok&=shapely.contains_xy(P_,tx,np.full(len(tx),z))
+            for q in busy:
+                if q[1]<hi+.15 and q[3]>lo-.15: ok&=~((tx>q[0]-.2)&(tx<q[2]+.2))
+            e=np.flatnonzero(np.diff(np.r_[0,ok.astype(int),0])).reshape(-1,2); return [(tx[i]-.025,tx[j-1]+.025) for i,j in e]
+        for s in range(4):
+            hz=b+2.13+2.75*s; hh=(1.6 if street else 1.5) if s==0 else 1.4; ww=.9
             if hz>z1-.1 or hz-hh<z0+.1: continue
-            n=int(W/(2.9 if abs(w['face'])>.7 else 5.5)); 
-            for i in range(n):
-                c=x0+W*(i+.5)/n; k=2 if (abs(w['face'])>.7 and W/n>2.4 and rng.random()<.5) else 1
-                for j in range(k): put((c+(j-k/2)*(ww+.06)+.03,hz-hh,c+(j-k/2)*(ww+.06)+.03+ww,hz),'window',**(dict(shutters=True) if blinds and k==1 and w['face']>.7 and W/n>2.3 else {}))
-    return dict(panels=ps,style=st,stacks=[dict(q,mat=brick if allbrick or (seen is not None and seen['share']>.7) else dict(kind='siding',color=sid['color'])) for q in stacks])
+            for a_,c_ in free(hz-hh,hz,taken):        # in the middle of what is free: below a gable, beside a door
+                W_=c_-a_; n=int(W_/(2.7 if street else 2.9 if w['face']<-.7 else 5.5)) or int(street and W_>1.5)
+                for i in range(n):
+                    c=a_+W_*(i+.5)/n; room=W_/n; k=2 if (abs(w['face'])>.7 and room>2.3 and rng.random()<(.6 if street else .5)) else 1; k=3 if k==2 and street and room>3.6 and rng.random()<.35 else k
+                    R_=lambda k:[(c+(j-k/2)*(ww+.06)+.03,hz-hh,c+(j-k/2)*(ww+.06)+.03+ww,hz) for j in range(k)]; room_=lambda r:fits(fr,w,r) and not any(r[0]<q[2]+.25 and r[2]>q[0]-.25 and r[1]<q[3]+.15 and r[3]>q[1]-.15 for q in taken)
+                    k=next((m for m in range(k,0,-1) if all(room_(r) for r in R_(m))),0)        # a pair stands whole, or it is one window
+                    near=list(taken)
+                    for r in R_(k): taken[:]=near; put(r,'window',**(dict(shutters=True) if blinds and k==1 and street and room>2.1 else {})); near.append(r); top.append(hz)
+                    taken[:]=near
+        # a small window under the ridge, where the gable leaves room above the last row
+        peak=tx[shapely.contains_xy(P_,tx,np.full(len(tx),z1-.35))]
+        if street and len(peak) and np.ptp(peak)<1.6 and z1-max(top,default=z0)>2.3 and z1>h.base+4.5:
+            lo=max(top,default=z0)+.75
+            for hz in np.arange(z1-.9,lo+.85,-.15):
+                g=[q for q in free(hz-.85,hz,taken) if q[1]-q[0]>1.15]
+                if g: a_,c_=max(g,key=lambda q:q[1]-q[0]); m=(a_+c_)/2; put((m-.32,hz-.85,m+.32,hz),'window') if abs(m-peak.mean())<.4 else None; break
+    for w in order if not (done['door'] or big) else ():       # no house without a door: then in place of a window
+        fr=Frame(w); x0,z0,x1,z1=fr.poly(w['poly']).bounds; b=w['level']+.15
+        if z0>h.base+.5 or w['face']<-.7 or done['door']: continue
+        for c in [x0+(x1-x0)*t for t in (.5,.25,.75,.12,.88)]:
+            r=(c-.48,b+.05,c+.48,b+2.12); hit=[o for o in w['openings'] if r[0]<o['r'][2]+.25 and r[2]>o['r'][0]-.25 and r[1]<o['r'][3]+.15]
+            if not fits(fr,w,r) or any(o['kind']!='window' for o in hit) or any(r[0]<q[2] and r[2]>q[0] for q in w['stack']): continue
+            w['openings']=[o for o in w['openings'] if not any(o is q for q in hit)]+[dict(r=r,kind='door',seed=.5,blind=0.)]; done['door']=True; break
+    return dict(panels=ps,style=st,ports=ports,stacks=[dict(q,mat=brick if allbrick or (seen is not None and seen['share']>.7) else dict(kind='siding',color=sid['color'])) for q in stacks])

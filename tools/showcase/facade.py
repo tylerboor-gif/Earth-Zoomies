@@ -9,10 +9,11 @@ def patch(c,u0,v0,u1,v1):
     x0,y0,x1,y1=max(u0-a[0],0),max(v0-a[1],0),min(u1-a[0],a[2]),min(v1-a[1],a[3]); im=np.zeros((v1-v0,u1-u0,3),np.uint8)
     if x1>x0 and y1>y0: im[y0+a[1]-v0:y1+a[1]-v0,x0+a[0]-u0:x1+a[0]-u0]=r.read(window=Window(x0,y0,x1-x0,y1-y0)).transpose(1,2,0)
     return im
+from porch import reach
 class Home:
     def __init__(s,r,ov=.32):
         s.r=r; s.c=np.array(r['c']); c_,s_=np.cos(r['th']),np.sin(r['th']); s.M=np.array([[c_,-s_],[s_,c_]]); s.base=r['base']
-        s.blocks=[Block(q['r'],q['P'],q.get('ov',ov),q.get('kind','house')) for q in r['blocks']]
+        s.blocks=[Block(q['r'],q['P'],q.get('ov',ov),q.get('kind','house')) for q in r['blocks']]; level(s.blocks); reach(s.blocks)
     def world(s,p): p=np.asarray(p,float); return np.concatenate([p[...,:2]@s.M.T+s.c,p[...,2:]],-1)
     def solid(s):
         V=[];Fc=[]

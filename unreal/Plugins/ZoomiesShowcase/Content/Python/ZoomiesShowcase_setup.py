@@ -34,7 +34,7 @@ def state(folder):
 
 
 PIECES = sorted((file.parent.name for file in PLACE.glob("p_*/layout.bin")), key=far)
-LOOK = 3  # one more when only the materials change: no model is made again
+LOOK = 4  # one more when only the materials change: no model is made again
 VERSION = f"{MAKER}.{LOOK}-{zlib.crc32(' '.join(state(folder) for folder in ('Shared', *PIECES)).encode()):08x}"
 SCANS = PLUGIN.parent / "ZoomiesWorld" / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -91,17 +91,18 @@ float Board = floor(UV.y / 0.108f + 0.02f), Id = Bit.One(float2(Board, 3.0f));
 float Pixel = max(fwidth(UV.x), fwidth(UV.y)), Clear = 1.0f - smoothstep(0.004f, 0.02f, Pixel);
 float Grain = Bit.Rough(float2(UV.x * 5.0f, UV.y * 160.0f) + Id * 17.0f);
 float Seam = abs(frac(UV.x / 3.66f + Id * 5.0f) - 0.5f) * 3.66f;
-Seam = (1.0f - smoothstep(0.001f, 0.003f + Pixel, Seam)) * (1.0f - smoothstep(0.01f, 0.04f, Pixel));
+Seam = (1.0f - smoothstep(0.001f, 0.003f + Pixel, Seam)) * (1.0f - smoothstep(0.002f, 0.009f, Pixel));
 float Rain = Bit.Rough(float2(UV.x * 1.7f, UV.y * 0.22f)), Low = 1.0f - smoothstep(0.0f, 0.7f, UV.y);
 Paint *= 1.0f + (Id - 0.5f) * 0.05f + (Grain - 0.5f) * 0.10f * Clear;
 Paint *= lerp(float3(1.0f, 1.0f, 1.0f), float3(0.82f, 0.79f, 0.71f), saturate(0.28f * Rain + 0.45f * Low * Rain));
-Paint *= 1.0f - 0.45f * Seam;
+Paint *= 1.0f - 0.30f * Seam;
 Normal = normalize(float3(0.0f, (Grain - 0.5f) * 0.35f * Clear, 1.0f));
 Roughness = 0.52f + 0.18f * Rain;
 Occlusion = 1.0f;
 return saturate(Paint);
 """
-# Laminated shingles: courses of 14 centimetres, tabs of uneven width that throw a shadow, coarse grains.
+# Laminated shingles: courses of 14 centimetres, tabs of uneven width that throw a shadow, coarse grains. Seen at a slant a roof
+# is fine in one direction only, so tabs and courses fade each by their own measure; what is left from afar are its blends and streaks.
 SHINGLE = """
 float Course = floor(UV.y / 0.143f), Up = frac(UV.y / 0.143f);
 float Shift = Bit.One(float2(Course, 11.0f)) * 9.0f;
@@ -109,19 +110,29 @@ float X = UV.x + Shift, Cell = floor(X / 0.19f), Cut = (Bit.One(float2(Cell, Cou
 float InX = frac(X / 0.19f) * 0.19f;
 if (InX < Cut) { Cell -= 1.0f; } else if (InX > 0.19f + Cut2) { Cell += 1.0f; }
 float Tab = Bit.One(float2(Cell, Course) + 0.37f), High = step(0.45f, Bit.One(float2(Cell + 5.0f, Course + 2.0f)));
-float Pixel = max(fwidth(UV.x), fwidth(UV.y)), Clear = 1.0f - smoothstep(0.02f, 0.075f, Pixel), Fine = 1.0f - smoothstep(0.002f, 0.010f, Pixel);
+float2 Wide = float2(fwidth(UV.x), fwidth(UV.y));
+float Pixel = max(Wide.x, Wide.y), Across = 1.0f - smoothstep(0.07f, 0.20f, Wide.x), Rows = 1.0f - smoothstep(0.05f, 0.13f, Wide.y), Clear = Across * Rows, Fine = 1.0f - smoothstep(0.002f, 0.010f, Pixel);
 float3 Paint = pow(max(Tint, 0.0f), 2.2f);
+// No shingle is white: above a quarter the grains' own shade holds it down.
+float Light = dot(Paint, float3(0.3f, 0.59f, 0.11f));
+Paint *= min(1.0f, (0.21f + 0.25f * max(Light - 0.21f, 0.0f)) / max(Light, 0.01f));
+// From the air roofs look bluer than they are: haze, and the sky on their shaded side.
+Paint = lerp(dot(Paint, float3(0.3f, 0.59f, 0.11f)) * float3(1.04f, 1.0f, 0.95f), Paint, 0.45f);
 float Grain = Bit.One(floor(UV / 0.0024f));
-float Butt = smoothstep(0.90f - Pixel * 3.0f, 0.985f, Up) * lerp(0.45f, 1.0f, High), Lap = (1.0f - High) * smoothstep(0.55f, 0.9f, Up);
-float Streak = Bit.Rough(float2(UV.x * 0.9f, UV.y * 0.13f)), Patch = Bit.Rough(UV * 0.45f + 31.0f);
-Paint *= lerp(1.0f, 0.66f + 0.62f * Tab, Clear) * lerp(1.0f, 0.70f + 0.60f * Grain, Fine) * (0.86f + 0.28f * Patch);
+// A shadow is never thinner than a pixel, and as much paler as it is wider.
+float Deep = max(0.085f, Wide.y / 0.143f), Butt = smoothstep(1.0f - Deep * 1.3f, 1.0f - Deep * 0.5f, Up) * (0.085f / Deep) * lerp(0.45f, 1.0f, High), Lap = (1.0f - High) * smoothstep(0.55f, 0.9f, Up);
+float Streak = Bit.Rough(float2(UV.x * 0.9f, UV.y * 0.13f)), Patch = Bit.Rough(UV * 0.45f + 31.0f), Blend = Bit.Rough(float2(UV.x * 1.9f, UV.y * 2.6f) + 7.0f), Old = Bit.Rough(UV * 0.11f + 3.0f);
+// Each bundle is a blend: three or four shingles side by side come out darker, browner or paler than the next ones.
+Paint *= lerp(1.0f, 0.74f + 0.50f * Tab, Clear) * lerp(1.0f, 0.70f + 0.60f * Grain, Fine);
+Paint *= (0.78f + 0.44f * Blend) * (0.84f + 0.32f * Patch) * (0.84f + 0.32f * Old);
 Paint = lerp(Paint, Paint * float3(1.18f, 1.05f, 0.90f), step(0.72f, frac(Tab * 7.3f)) * 0.55f * Clear);
-Paint *= 1.0f - 0.72f * Butt * Clear - 0.22f * Lap * Clear;
-Paint *= 1.0f - 0.22f * smoothstep(0.55f, 0.8f, Streak);
+Paint *= 1.0f - 0.80f * Butt * Rows - 0.24f * Lap * Clear;
+// Rain washes the grains down: dark runs along the slope, as on every roof that is ten years old.
+Paint *= 1.0f - 0.34f * smoothstep(0.52f, 0.78f, Streak);
 float Side = (smoothstep(0.0f, 0.006f, abs(InX - Cut)) - 1.0f) * Clear;
-Normal = normalize(float3(Side * 0.5f + (Grain - 0.5f) * 0.55f * Fine, -0.16f * Clear - Butt * 0.9f * Clear + (Bit.One(floor(UV / 0.0024f) + 9.0f) - 0.5f) * 0.55f * Fine, 1.0f));
+Normal = normalize(float3(Side * 0.5f + (Tab - 0.5f) * 0.10f * Clear + (Grain - 0.5f) * 0.55f * Fine, -0.16f * Rows - Butt * 0.9f * Rows + (Bit.One(floor(UV / 0.0024f) + 9.0f) - 0.5f) * 0.55f * Fine, 1.0f));
 Roughness = 0.93f;
-Occlusion = 1.0f - 0.5f * Butt * Clear;
+Occlusion = 1.0f - 0.5f * Butt * Rows;
 return saturate(Paint);
 """
 SMOOTH = """
@@ -145,8 +156,8 @@ return saturate(Paint);
 # Kerbs, walks, drives and patios. The fourth number says how far the street is, 25 metres to the whole.
 CONCRETE = """
 float Pixel = max(fwidth(UV.x), fwidth(UV.y)), Clear = 1.0f - smoothstep(0.02f, 0.10f, Pixel), Off = Kinds * 25.0f;
-float Kerb = step(24.8f, Off), Walk = step(1.0f, Off) * step(Off, 4.4f);
-float Step = lerp(lerp(3.05f, 1.52f, Walk), 3.05f, Kerb);
+float Kerb = step(24.8f, Off), Walk = step(0.25f, Off) * step(Off, 4.4f);
+float Step = lerp(lerp(3.05f, 1.525f, Walk), 3.05f, Kerb);
 float2 At = float2(abs(frac(UV.x / Step) - 0.5f) * Step, abs(frac(UV.y / 3.05f) - 0.5f) * 3.05f);
 float2 Far = float2(Step, 3.05f) * 0.5f - float2(At.x, lerp(At.y, 0.0f, max(Walk, Kerb)));
 float Line = 1.0f - smoothstep(0.004f, 0.009f + Pixel, min(Far.x, Far.y));
@@ -655,7 +666,7 @@ def forget_unfinished(folder):
 
 def models(folder, where, *names):
     """A few at a time. Those that are made already stay."""
-    at_once = 24
+    at_once = 72  # enough to keep ten cores busy; the maker itself makes fewer side by side where they are large
     if not whole(folder):
         forget_unfinished(folder)
     for name in names:
@@ -669,11 +680,19 @@ def models(folder, where, *names):
             trouble = unreal.ZoomiesShowcaseMaker.make_models(file, f"{MODELS}/{folder}", HOME, first, at_once)
             if trouble:
                 raise RuntimeError(trouble)
-            if (first // at_once) % 5 == 4:
+            if (first // at_once) % 2:
                 settle(folder)
     # With the next piece on top, the work in the background would take more memory than a Mac has.
     settle(folder)
     (MADE / folder / "whole.txt").write_text(state(folder))
+
+
+def took(what, since):
+    """One line for the flight report. Returns the time now."""
+    now = time.monotonic()
+    with open(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_log_dir()) + "times.txt", "a") as file:
+        file.write(f"test area, {what}: {now - since:.0f} s\n")
+    return now
 
 
 def run():
@@ -682,11 +701,14 @@ def run():
     if not PIECES:
         unreal.log("Earth Zoomies: no finely built land in this package")
         return 0
-    until = time.monotonic() + 60 * float(os.environ.get("ZOOMIES_MINUTES") or "inf")
+    clock = time.monotonic()
+    until = clock + 60 * float(os.environ.get("ZOOMIES_MINUTES") or "inf")
     with unreal.ScopedSlowTask(5 + len(PIECES), "Building the finely built land") as task:
         materials(task)
+        clock = took("materials", clock)
         task.enter_progress_frame(1, "Trees and cars")
         models("Shared", "", "Small", "Trees")
+        clock = took("trees and cars", clock)
         for index, piece in enumerate(PIECES):
             task.enter_progress_frame(1, piece)
             if whole(piece):
@@ -697,4 +719,5 @@ def run():
                 return left
             ground(piece)
             models(piece, f"square kilometer {index + 1} of {len(PIECES)}, ", "Ground", "Homes")
+            clock = took(f"square kilometer {index + 1}", clock)
     return 0

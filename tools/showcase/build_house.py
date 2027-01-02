@@ -96,6 +96,7 @@ def garage(m,fr,o,st,rng):
     x0,z0,x1,z1=o['r']; tr=W4(st['trim']); c=W4(o.get('color') if o.get('color') is not None else st['trim']); dep=-.16
     for a in ((x0-.10,z0,x0,z1),(x1,z0,x1+.10,z1),(x0-.12,z1,x1+.12,z1+.16)): vbox(m,fr,'trim','detail',*a,0,.03,tr)
     reveal(m,fr,'trim','detail',x0,z0,x1,z1,dep,0,tr,False); R=4; H=(z1-z0)/R; n=max(4,int(round((x1-x0)/.61))); w=(x1-x0)/n
+    vbox(m,fr,'concrete','detail',x0,z0-.25,x1,z0+.012,dep-.03,.004,[.62,.61,.58,1.])      # the floor comes up to the door
     for r in range(R):
         a,b=z0+r*H,z0+(r+1)*H; m.quad('paint','detail',[fr.p(x0,a+.006,dep),fr.p(x1,a+.006,dep),fr.p(x1,b-.006,dep),fr.p(x0,b-.006,dep)],c)
         m.quad('paint','detail',[fr.p(x0,b-.006,dep),fr.p(x1,b-.006,dep),fr.p(x1,b,dep-.012),fr.p(x0,b,dep-.012)],c); m.quad('paint','detail',[fr.p(x0,b,dep-.012),fr.p(x1,b,dep-.012),fr.p(x1,b+.006,dep),fr.p(x0,b+.006,dep)],c)
@@ -165,27 +166,19 @@ def roof_surface(m,h,st):
 def eaves(m,h,st):
     """fascia, soffit, gutters and downspouts along the free edges of each block"""
     tr=W4(st['trim']); bl=h.blocks; downs=[]
+    edge=[[] for b in bl]
+    for f in roofs(bl): edge[f['block']].append(f['poly'])
     for bi,b in enumerate(bl):
         if b.kind=='chimney': continue
         for k,(ax,sg) in enumerate(SIDE):
-            o=1-ax; line=b.r[k]; L=LineString([(b.r[o],0),(b.r[o+2],0)]); hid=[]
-            for ci,c in enumerate(bl):
-                if ci==bi or c.kind=='chimney': continue
-                q=profile(c,ax,line+sg*.01,-1e3,c.r)
-                if q is None: continue
-                me=profile(b,ax,line-sg*1e-4,-1e3,b.r)
-                if me is None: continue
-                d=me.boundary   # where the other roof is above mine at this edge
-                ts=np.linspace(b.r[o]+1e-3,b.r[o+2]-1e-3,max(int((b.r[o+2]-b.r[o])/.1),4)); e=np.zeros((len(ts),2)); e[:,ax]=line-sg*1e-4; e[:,o]=ts; z=b.H(e); e2=e.copy(); e2[:,ax]=line+sg*.01; ins=(ts>c.r[o])&(ts<c.r[o+2]); up=ins&(c.H(e2)>z-.03)
-                i=0
-                while i<len(ts):
-                    if up[i]:
-                        j=i
-                        while j+1<len(ts) and up[j+1]: j+=1
-                        hid.append((ts[i]-.05,ts[j]+.05)); i=j+1
-                    else: i+=1
-            iv=[(b.r[o],b.r[o+2])]
-            for a,z in hid: iv=[x for (p,q) in iv for x in ((p,min(q,a)),(max(p,z),q)) if x[1]-x[0]>.12]
+            o=1-ax; line=b.r[k]; iv=[]; e=np.array([[b.r[o],line-sg*.01],[b.r[o+2],line-sg*.01]]); e=LineString(e if ax else e[:,::-1])      # the roof's own edge, as far as there is any roof
+            for q in edge[bi]:
+                x=q.intersection(e); iv+=[tuple(sorted(np.array(l.coords)[:,o][[0,-1]])) for l in (x.geoms if hasattr(x,'geoms') else [x]) if l.geom_type=='LineString' and l.length>1e-3]
+            iv.sort(); one=[]
+            for p,q in iv:
+                if one and p-one[-1][1]<.02: one[-1][1]=max(one[-1][1],q)
+                else: one.append([p,q])
+            iv=[(p if p-b.r[o]>.02 else b.r[o],q if b.r[o+2]-q>.02 else b.r[o+2]) for p,q in one if q-p>.06]
             for t0,t1 in iv:
                 # break where the roof line bends
                 ts=[t0,t1]; a=b.P[:,o]; cc=b.P[:,ax]*line+b.P[:,2]
@@ -199,25 +192,27 @@ def eaves(m,h,st):
                     zp,zq=[float(np.min(a*t+cc)) for t in (p,q)]; x0,x1=sorted([p*fr.f,q*fr.f]); zl,zr=(zp,zq) if p*fr.f<q*fr.f else (zq,zp); H=.16; level=abs(zl-zr)<.02*(x1-x0)+1e-3
                     m.quad('trim','detail',[fr.p(x0,zl-H-.02,0),fr.p(x1,zr-H-.02,0),fr.p(x1,zr-.012,0),fr.p(x0,zl-.012,0)],tr)
                     m.quad('shingle','roof',[fr.p(x0,zl-.012,.012),fr.p(x1,zr-.012,.012),fr.p(x1,zr,.012),fr.p(x0,zl,.012)],W4(st['roof'])*[.5,.5,.5,1]); m.quad('shingle','roof',[fr.p(x0,zl,.012),fr.p(x1,zr,.012),fr.p(x1,zr,0),fr.p(x0,zl,0)],W4(st['roof'])*[.8,.8,.8,1])
-                    d=ov+.02; m.quad('trim','detail',[fr.p(x0,zl-H-.02,-d),fr.p(x1,zr-H-.02,-d),fr.p(x1,zr-H-.02,0),fr.p(x0,zl-H-.02,0)],tr*[.93,.93,.93,1])   # soffit, seen from below
+                    d=ov+.02; il,ir=[min(z,float(b.H(fr.p(x,0.,-d)[:2])[0])) for x,z in ((x0+.01,zl),(x1-.01,zr))]; m.quad('trim','detail',[fr.p(x0,il-H-.02,-d),fr.p(x1,ir-H-.02,-d),fr.p(x1,zr-H-.02,0),fr.p(x0,zl-H-.02,0)],tr*[.93,.93,.93,1])   # soffit, seen from below; level, or down with a roof that falls towards the wall
                     for x,z,s in ((x0,zl,-1),(x1,zr,1)):
-                        Q=[fr.p(x,z-H-.02,-d),fr.p(x,z-H-.02,0),fr.p(x,z-.01,0),fr.p(x,z-.01,-d)]; m.quad('trim','detail',Q if s>0 else Q[::-1],tr)
+                        i=(il if s<0 else ir)-z; Q=[fr.p(x,z+i-H-.02,-d),fr.p(x,z-H-.02,0),fr.p(x,z-.01,0),fr.p(x,z+i-.01,-d)]; m.quad('trim','detail',Q if s<0 else Q[::-1],tr)
                     if level and st['gutter'] and x1-x0>.8:
                         z=min(zl,zr)-.025; pr=[(0,z-.11),(.075,z-.11),(.095,z-.06),(.125,z-.02),(.125,z),(.115,z),(.115,z-.02),(.085,z-.06),(.07,z-.1),(.0,z-.1)]
                         for (d0,z0),(d1,z1) in zip(pr,pr[1:]): m.quad('trim','detail',[fr.p(x0,z0,d0),fr.p(x1,z0,d0),fr.p(x1,z1,d1),fr.p(x0,z1,d1)],tr)
                         for x,s in ((x0,-1),(x1,1)):
-                            Q=[fr.p(x,z-.11,0),fr.p(x,z-.11,.075),fr.p(x,z,.125),fr.p(x,z,0)]; m.quad('trim','detail',Q if s>0 else Q[::-1],tr)
+                            Q=[fr.p(x,z-.11,0),fr.p(x,z-.11,.075),fr.p(x,z,.125),fr.p(x,z,0)]; m.quad('trim','detail',Q if s<0 else Q[::-1],tr)
                         downs.append((fr,x0+.12,z,ov)); 
                         if x1-x0>7: downs.append((fr,x1-.12,z,ov))
     return downs
 def downspouts(m,h,downs,panels,st):
-    tr=W4(st['trim'])
+    tr=W4(st['trim']); had=[]
     for fr,x,z,ov in downs:
         # only where a wall stands behind it down to the ground
         t=x*fr.f; w=next((w for w in panels if w['axis']==fr.ax and w['sign']==fr.sg and abs(w['line']-(fr.line-fr.sg*ov))<.02 and w['poly'].contains(shapely.Point(t+(.12+ov)*(1 if t<w['poly'].centroid.x else -1),h.base+1))),None)
         if w is None: continue
         q=Frame(w); t=t+(ov+.05)*(1 if t<w['poly'].centroid.x else -1); x=t*q.f
         if any(o['r'][0]-.12<x<o['r'][2]+.12 for o in w.get('openings',[])): continue
+        if any(a==(fr.ax,fr.sg) and abs(b-w['line'])<.5 and abs(c-t)<2 for a,b,c in had): continue      # one is enough where two roofs end side by side
+        had.append(((fr.ax,fr.sg),w['line'],t))
         vbox(m,q,'trim','detail',x-.04,h.base+.18,x+.04,z-.32,.012,.07,tr); A=q.p
         for (z0,d0),(z1,d1) in (((z-.32,.04),(z-.1,ov+.06)),): 
             for s in (-.04,.04): pass
@@ -262,6 +257,7 @@ def build(h,spec,seed=0):
     roof_surface(m,h,st); d=eaves(m,h,st); 
     if st['gutter']: downspouts(m,h,d,spec['panels'],st)
     corners(m,h,spec['panels'],st)
+    if spec.get('ports'): import porch; porch.build(m,h,spec['ports'],spec['panels'],st,seed)
     for q in spec.get('stacks',()): chimney(m,h,q,spec['panels'],st)
     return m.done()
 def g_in(fr,w,x,z): return fr.poly(w['poly']).buffer(-.12).contains(shapely.Point(x,z))

@@ -28,7 +28,9 @@ def tri(p,area,seg,fine=None):
         if len(c)<3: continue
         V+=c.tolist(); S+=[[k+i,k+(i+1)%len(c)] for i in range(len(c))]
         if hole: H.append(Polygon(ring).representative_point().coords[0])
-    d=dict(vertices=np.array(V),segments=np.array(S)); 
+    V,S=np.array(V),np.array(S); u,first,k=np.unique(V,axis=0,return_index=True,return_inverse=True)
+    if len(u)<len(V): S=first[k.reshape(-1)][S]; S=S[S[:,0]!=S[:,1]]; use=np.sort(first); S=np.searchsorted(use,S); V=V[use]   # a hole that touches the outside: the same corner twice crashes Triangle
+    d=dict(vertices=V,segments=S)
     if H: d['holes']=np.array(H)
     t=triangle.triangulate(d,f'pYQq22a{area}')
     if fine is not None:                   # smaller ones where the ground bends, and along the water
@@ -44,12 +46,14 @@ def lay(m,slot,part,P,f,area,seg,uv=None,c=(1,1,1,1),dz=0.,fine=None):
     for q in polys(P,.02):
         try: v,t=tri(q,area,seg,fine)
         except Exception as e: print('tri',e); continue
-        a=c2(v[t[:,1]]-v[t[:,0]],v[t[:,2]]-v[t[:,0]]); t=np.where((a<0)[:,None],t[:,::-1],t); m.add(slot,part,np.c_[v,at(f,v)+dz],nrm(f,v),v if uv is None else uv(v),c(v) if callable(c) else c,t)
+        a=c2(v[t[:,1]]-v[t[:,0]],v[t[:,2]]-v[t[:,0]]); t=np.where((a<0)[:,None],t[:,::-1],t); w=v
+        if uv is not None: w,k,t=uv(v,t); v=v[k]
+        m.add(slot,part,np.c_[v,at(f,v)+dz],nrm(f,v),w,c(v) if callable(c) else c,t)
 def rings(P): return [np.array(q.coords)[:,:2] for g in polys(P,.01) for q in [g.exterior,*g.interiors]]
 def resample(c,s):
     d=np.r_[0,np.cumsum(np.hypot(*np.diff(c,axis=0).T))]; n=max(int(round(d[-1]/s)),3); t=np.linspace(0,d[-1],n+1); return np.c_[np.interp(t,d,c[:,0]),np.interp(t,d,c[:,1])],t
 def skirt(m,slot,part,P,f,depth,c,edge=None):
-    for ring in rings(P):
+    for ring in [np.array(q.coords)[:,:2] for g in polys(P,.01) for g in [shapely.geometry.polygon.orient(g,1.)] for q in (g.exterior,*g.interiors)]:      # the inside always to the left, or a side looks inward and the game leaves it out: black lines along every slab
         p,s=resample(ring,1.2) if len(ring)>4 else (shapely.get_coordinates(shapely.segmentize(shapely.LineString(ring),1.2)),None)
         d=np.diff(p,axis=0); L=np.hypot(*d.T); s=np.r_[0,np.cumsum(L)]; ok=L>1e-6; n=np.c_[d[:,1],-d[:,0]]/np.maximum(L,1e-9)[:,None]; z=at(f,p)
         A=np.c_[p[:-1],z[:-1]-depth];B=np.c_[p[1:],z[1:]-depth];C=np.c_[p[1:],z[1:]];D=np.c_[p[:-1],z[:-1]]; k=len(A); V=np.stack([A,B,C,D],1)[ok].reshape(-1,3); U=np.stack([np.c_[s[:-1],0*s[1:]],np.c_[s[1:],0*s[1:]],np.c_[s[1:],0*s[1:]+depth],np.c_[s[:-1],0*s[1:]+depth]],1)[ok].reshape(-1,2); NN=np.repeat(np.c_[n,0*L][ok],4,0); i=np.arange(ok.sum())*4
@@ -144,8 +148,11 @@ _S={}; LAP=.25      # m, that much a piece reaches over its edge, so that no sli
 def frame(sg):
     """directions of the nearest street, for joints in walks and drives"""
     L=[q for g in sg.geometry[~sg['class'].isin(['footway','path'])] for q in (g.geoms if hasattr(g,'geoms') else [g])]; t=shapely.STRtree(L); return L,t
-def cuv(v):
-    L,t=_S['fr']; P=shapely.points(v); i=t.nearest(P); l=np.array(L,object)[i]; s=shapely.line_locate_point(l,P); d=shapely.distance(P,shapely.line_interpolate_point(l,s)); return np.c_[s,d]
+def cuv(v,t=None):
+    """metres along the nearest street and away from it. With triangles: one street for each, or a joint would bend in the middle of a slab; then also which corner goes where"""
+    L,T_=_S['fr']; on=lambda v,i:(lambda P,l:np.c_[shapely.line_locate_point(l,P),shapely.distance(P,l)])(shapely.points(v),np.array(L,object)[i])
+    if t is None: return on(v,T_.nearest(shapely.points(v)))
+    i=T_.nearest(shapely.points(v[t].mean(1))); k=t*len(L)+i[:,None]; u,back=np.unique(k.ravel(),return_inverse=True); return on(v[u//len(L)],u%len(L)),u//len(L),back.reshape(-1,3)
 def one(ij):
     i,j=ij; x0,y1=-CUT+i*64,CUT-j*64; T=box(x0-LAP*(i==0),y1-64-LAP*(j==15),x0+64+LAP*(i==15),y1+LAP*(j==0)); m=Mesh(); R,C,W_=_S['R'],_S['C'],_S['W']; Tb=T
     cl=lambda g:shapely.intersection(shapely.set_precision(g.intersection(T.buffer(1)),1e-4),T)
@@ -166,18 +173,17 @@ def one(ij):
     for q in polys(cl(W_),.05):
         c=q.representative_point(); z=at(np.nan_to_num(F['level'],nan=0),np.array([[c.x,c.y]]))[0]; k=_S['lev'](q)
         v,t=tri(q,30.,4.); a=c2(v[t[:,1]]-v[t[:,0]],v[t[:,2]]-v[t[:,0]]); t=np.where((a<0)[:,None],t[:,::-1],t); m.add('water' if k[1]>150 else 'pool','glass',np.c_[v,np.full(len(v),k[0])],[0,0,1.],v,[1,1,1,1.],t)
-    # the edge of the whole area goes down a little, so that no crack shows
-    E_=CUT+LAP; edge=T.boundary.intersection(box(-E_,-E_,E_,E_).boundary)
-    if edge.length>1:
-        for l in (edge.geoms if hasattr(edge,'geoms') else [edge]):
-            if l.length<1: continue
-            p=shapely.get_coordinates(shapely.segmentize(l,1.)); ce=(p[0]+p[-1])/2; d=np.diff(p,axis=0); 
-
-            z=at(_S['soil'],p); o=np.sign(ce)*(abs(ce)>CUT-1); 
+    # the edge of the whole area goes down a little, so that no crack shows: under the lawn, the slabs and the streets, each as high and of the same kind as what lies there
+    E_=CUT+LAP; edge=T.boundary.intersection(box(-E_,-E_,E_,E_).boundary); road,slab=cl(_S['Ro']),cl(C)
+    for what,slot,high in (edge.intersection(road),'asphalt',F['zr']),(edge.intersection(slab).difference(road),'concrete',F['zc']),(edge.difference(road).difference(slab),'soil',_S['soil']):
+        for l in (shapely.line_merge(what).geoms if hasattr(shapely.line_merge(what),'geoms') else [shapely.line_merge(what)]):
+            if l.geom_type!='LineString' or l.length<.02: continue
+            p=shapely.get_coordinates(shapely.segmentize(l,1.)); z=at(high,p)-(0 if slot=='soil' else .006)
             for a in range(len(p)-1):
-                A,B_=(p[a],z[a]),(p[a+1],z[a+1]); q=[np.r_[A[0],A[1]-4],np.r_[B_[0],B_[1]-4],np.r_[B_[0],B_[1]],np.r_[A[0],A[1]]]; nn=np.cross(q[1]-q[0],q[2]-q[0])
+                if np.hypot(*(p[a+1]-p[a]))<1e-3: continue
+                ce=(p[a]+p[a+1])/2; o=np.sign(ce)*(abs(ce)>CUT-.01); q=[np.r_[p[a],z[a]-4],np.r_[p[a+1],z[a+1]-4],np.r_[p[a+1],z[a+1]],np.r_[p[a],z[a]]]; nn=np.cross(q[1]-q[0],q[2]-q[0])
                 if nn[:2]@o<0: q=q[::-1]
-                m.quad('soil','foundation',q,[1,1,1,1.])
+                m.quad(slot,'foundation',q,[1,1,1,1.])
     return ij,m
 def _near(a):
     """a small slab is real beside a house; alone on a lawn it is something else that looked grey"""
@@ -205,7 +211,8 @@ def prepare():
     deck_heights(); _S['top'][F['road']]=F['zr'][F['road']]; _S['lev']=lev; _S['fr']=frame(gpd.read_parquet(O+'streets.parquet')); return _S
 if __name__=='__main__':
     import multiprocessing as mp; t=time.time(); prepare(); print('areas',round(time.time()-t),len(polys(_S['R'])),len(polys(_S['C'])),len(polys(_S['W'])))
-    with mp.Pool(3) as p: M=dict(p.imap_unordered(one,[(i,j) for i in range(16) for j in range(16)],chunksize=4))
+    from concurrent.futures import ProcessPoolExecutor as Pool   # says so when a helper crashes, mp.Pool waits for ever
+    with Pool(3,mp.get_context('fork')) as p: M=dict(p.map(one,[(i,j) for i in range(16) for j in range(16)],chunksize=4))
     print('laid',round(time.time()-t)); kerbs(M,_S['R']); rails(M); bridges(M); G={k:m.done() for k,m in M.items()}; pickle.dump(G,open(O+'ground_tiles.pkl','wb')); n={}
     for g in G.values():
         for s,e in g.items(): n[s]=n.get(s,0)+len(e['t'])
