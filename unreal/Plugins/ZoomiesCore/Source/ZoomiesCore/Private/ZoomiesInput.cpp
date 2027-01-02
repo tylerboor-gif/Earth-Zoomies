@@ -49,7 +49,7 @@ namespace
 			Control(TEXT("Boost"), Flying, LOCTEXT("Boost", "Boost, run"), ZoomiesActions::Boost, { EKeys::LeftShift, EKeys::RightShift }),
 			Control(TEXT("Brake"), Flying, LOCTEXT("Brake", "Brake to a hover"), ZoomiesActions::Brake, { EKeys::X }),
 
-			Control(TEXT("Laser"), Powers, LOCTEXT("Laser", "Laser eyes on and off"), ZoomiesActions::Laser, { EKeys::F }),
+			Control(TEXT("Laser"), Powers, LOCTEXT("Laser", "Laser eyes"), ZoomiesActions::Laser, { EKeys::F }),
 			Control(TEXT("HeroLanding"), Powers, LOCTEXT("HeroLanding", "Superhero landing"), ZoomiesActions::HeroLanding, { EKeys::E }),
 			Control(TEXT("Parachute"), Powers, LOCTEXT("Parachute", "Parachute, if you wear one"), ZoomiesActions::Parachute, { EKeys::G }),
 

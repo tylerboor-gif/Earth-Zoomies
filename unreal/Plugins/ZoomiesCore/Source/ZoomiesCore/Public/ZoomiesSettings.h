@@ -15,6 +15,7 @@ namespace ZoomiesSettings
 	inline const FName InvertLook(TEXT("InvertLook"));     // switch
 	inline const FName FieldOfView(TEXT("FieldOfView"));   // degrees more or less than the camera's own
 	inline const FName CameraShake(TEXT("CameraShake"));   // times the usual, 0 is none
+	inline const FName LaserHold(TEXT("LaserHold"));       // switch. On: the laser burns only while its key is down. Off: the key turns it on and off
 	// Screen
 	inline const FName FullScreen(TEXT("FullScreen"));     // switch
 	inline const FName Buildings(TEXT("Buildings"));       // choice: 0 Google's, 1 our own. Only means something with a Google key
