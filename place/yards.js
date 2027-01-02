@@ -17,6 +17,10 @@ import { GROUND, blur, dropSpecks, roofShift, yardMap } from '../src/yards/yard-
 
 // Where people leave their cars along the curb.
 const PARKED = ['minor', 'tertiary']
+// Cars stand at most this far from a building, metres from the middle of their street.
+const DOORS = 24
+// Square metres: a yard of paving around a drive, and the largest patch in a lawn that is none.
+const MOST_PAVED = 1200, ISLAND = 600
 const ROADS = { motorway: 11, trunk: 10, primary: 10, secondary: 10, tertiary: 9, minor: 7.3, service: 4 }
 // Streets that may have a sidewalk, and how wide it is.
 const WALKED = ['secondary', 'tertiary', 'minor'], SIDEWALK = 1.4
@@ -124,12 +128,13 @@ function partOf({ rings, ids, streets, wide, circles = [] }, side, x0, y0, width
     }
   }
   // Round ends: the sidewalk goes around them, and not on along the middle of the street.
-  const inner = []
+  const inner = [], circled = []
   for (const [u, v, r] of circles) {
     const [x, y] = place(u, v), reach = r * metre
     if (x < -reach || y < -reach || x > width + reach || y > height + reach) continue
     const disk = far => Array.from({ length: 40 }, (_, k) => [x + Math.cos(k * Math.PI / 20) * far, y + Math.sin(k * Math.PI / 20) * far])
     parts.push(disk(reach))
+    circled.push([x, y, reach])
     inner.push(disk(reach - .8 * metre))
     const index = avenues.findIndex(({ points }) => [points[0], points.at(-1)].some(p => Math.hypot(p[0] - x, p[1] - y) < 2 * metre))
     if (index < 0) continue
@@ -171,7 +176,7 @@ function partOf({ rings, ids, streets, wide, circles = [] }, side, x0, y0, width
   for (let i = 0; i < kept.length; i++) if (kept[i] > 127) homely[i] = 0
   const roadsOf = parts => Uint8Array.from(fillShapes(parts, width, height), value => value > .5 ? 1 : 0), streetsOnly = roadsOf(parts), narrow = roadsOf(lanes)
   // The lanes between the cars of a car park are one pour with the bays.
-  return { kept, all, homes, avenues, homely, metre, rounds: roadsOf(inner), roads: streetsOnly.map((value, i) => value || narrow[i]), trimmed: streetsOnly.map((value, i) => value || narrow[i] && homely[i]) }
+  return { kept, all, homes, avenues, circled, homely, metre, rounds: roadsOf(inner), roads: streetsOnly.map((value, i) => value || narrow[i]), trimmed: streetsOnly.map((value, i) => value || narrow[i] && homely[i]) }
 }
 
 /** Bare earth, running tracks and painted courts: too strong a colour for paving or dry grass, and large. The photograph shows them best. */
@@ -269,10 +274,11 @@ export async function clearYards({ size, pixels }, near, land, rest, closed, win
     seen[to + 3] = 255
   }
   const woods = new Uint8Array(WOODS * WOODS), made = new Set(), ready = (s, t) => made.has(Math.floor(t * parts) * parts + Math.floor(s * parts))
+  const stones = []
   let done = 0, sure = 0
   for (let j = 0; j < parts; j++) for (let i = 0; i < parts; i++) {
     const x0 = Math.max(0, i * share - rim), y0 = Math.max(0, j * share - rim), width = Math.min(side, (i + 1) * share + rim) - x0, height = Math.min(side, (j + 1) * share + rim) - y0
-    const { kept, all, homes, avenues, homely, metre, roads, trimmed, rounds } = partOf(land, side, x0, y0, width, height)
+    const { kept, all, homes, avenues, circled, homely, metre, roads, trimmed, rounds } = partOf(land, side, x0, y0, width, height)
     if (homes.length < 25) continue
     const image = new Uint8Array(width * height * 4), infrared = near && new Uint8Array(width * height)
     for (let y = 0; y < height; y++) {
@@ -289,7 +295,7 @@ export async function clearYards({ size, pixels }, near, land, rest, closed, win
     trimStreets({ ...map, homely, roads: trimmed, ...area })
     // Between close old houses summer's photograph takes every shadow for a drive, so the one of winter decides alone.
     const { walks, verges } = findSidewalks({ image, paved: map.paved, streets: avenues, roads, roofs, ...area })
-    const found = winter ? drivesInWinter(winter, homes, { roads, width, height, metre, x0, y0, side, walks }) : findDriveways({ ...map, roads, metre }, homes)
+    const found = winter ? drivesInWinter(winter, homes, { roads, width, height, metre, x0, y0, side, walks, circles: circled }) : findDriveways({ ...map, roads, metre }, homes)
     if (winter) for (const { none } of found.values()) if (!none) sure++
     fillShapes(verges, width, height).forEach((sure, k) => { if (sure && !roofs[k]) map.paved[k] *= 1 - sure })
     // Along a sidewalk the photograph has shade, cars and dry grass, which would fray its edges. Drives are laid out again next.
@@ -300,10 +306,14 @@ export async function clearYards({ size, pixels }, near, land, rest, closed, win
       if (sure > .5 && (map.kind[k] === GROUND.paved || map.kind[k] === GROUND.bare)) map.kind[k] = GROUND.shade
     })
     await rest()
+    // A drive that winds is poured along its own way, and the ragged one of the photograph goes.
+    const traced = homes.filter(({ id }) => found.get(id)?.traced)
+    for (const { id } of traced) clearFrom(map, roads, found.get(id).traced, width, MOST_PAVED * metre * metre)
     const patios = []
     const { lots } = layOut({ paved: map.paved, hard: map.hard, roads, ...area }, homes, found, [], SIDEWALK, patios, Boolean(winter))
     if (parks) for (let k = 0; k < parks.length; k++) if (parks[k]) map.paved[k] = whole[k]
     dropShreds({ ...map, homely, lots, roads: trimmed, ...area })
+    dropIslands({ ...map, homely, roads, ...area })
     calmLawns({ ...map, metre }, lots, GROUND)
     await rest()
     const gains = evenLawns({ ...map, metre }, homely) ?? [1, 1, 1], floor = woodland({ ...map, metre })
@@ -316,6 +326,10 @@ export async function clearYards({ size, pixels }, near, land, rest, closed, win
       else if (drive && x + x0 >= from[0] && y + y0 >= from[1] && x + x0 < to[0] && y + y0 < to[1]) drives[id] = [(drive.point[0] + x0) / side, (drive.point[1] + y0) / side, drive.width, drive.beside ? 1 : 0, ...(drive.sure ? [drive.pale ? 1 : 0] : [])]
     }
     for (const { near: [x, y], far, ...slab } of patios) if (x + x0 >= from[0] && y + y0 >= from[1] && x + x0 < to[0] && y + y0 < to[1]) paths.push({ ...slab, points: [[x, y], far].map(([p, q]) => [(p + x0) / side, (q + y0) / side]) })
+    for (const { id, middle: [x, y] } of traced) if (x + x0 >= from[0] && y + y0 >= from[1] && x + x0 < to[0] && y + y0 < to[1]) {
+      const { traced: points, width: wide, pale, grey } = found.get(id)
+      paths.push({ half: wide / 2, pale, grey, points: points.map(([p, q]) => [(p + x0) / side, (q + y0) / side]) })
+    }
     for (const walk of walks) {
       let path = []
       for (const [x, y] of [...walk, [-1e6, 0]]) {
@@ -327,7 +341,7 @@ export async function clearYards({ size, pixels }, near, land, rest, closed, win
       }
     }
     await rest()
-    lay(pixels, size, { ...map, kept, floor, metre, gains, tones: roadTones({ image, roads, rounds, kind: map.kind, winter, walks, x0, y0, side, ...area }) }, { x0, y0, from, to })
+    lay(pixels, size, { ...map, kept, floor, metre, gains, tones: roadTones({ image, roads, rounds, kind: map.kind, winter, walks, patios, stones, x0, y0, side, ...area }) }, { x0, y0, from, to })
     for (const { ring } of homes) roof(pixels, size, ring, shifts.get(ring), { image, infrared, width, height }, { x0, y0 })
     done++
   }
@@ -368,6 +382,45 @@ function trimStreets({ paved, kind, hard, homely, roads, width, height, metre })
   }
 }
 
+/** All paving that hangs together with these spots becomes a lawn, unless that is a whole yard. */
+function clearFrom({ paved, kind }, roads, points, width, most) {
+  const list = [], seen = new Set(), look = at => { if (paved[at] > 127 && !roads[at] && !seen.has(at)) { seen.add(at); list.push(at) } }
+  for (const [x, y] of points) for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) look((Math.floor(y) + j) * width + Math.floor(x) + i)
+  for (let n = 0; n < list.length && n < most; n++) for (const step of [1, -1, width, -width]) look(list[n] + step)
+  for (const at of list) {
+    paved[at] = 0
+    if (kind[at] === GROUND.paved || kind[at] === GROUND.bare) kind[at] = GROUND.shade
+  }
+}
+
+/** Nobody paves a patch in the middle of a lawn: dry grass, a shed or a trampoline looked like paving there. What touches neither a street nor water becomes a lawn. */
+export function dropIslands({ paved, kind, homely, roads, width, height, metre }) {
+  const seen = new Uint8Array(paved.length), list = [], most = ISLAND * metre * metre
+  for (let start = 0; start < paved.length; start++) {
+    if (seen[start] || paved[start] <= 127 || roads[start]) continue
+    list.length = 0
+    list.push(start)
+    seen[start] = 1
+    let keeps = false
+    for (let n = 0; n < list.length; n++) {
+      const at = list[n], x = at % width
+      if (!homely[at] || kind[at] === GROUND.pool) keeps = true
+      for (const next of [x ? at - 1 : -1, x < width - 1 ? at + 1 : -1, at - width, at + width]) {
+        if (next < 0 || next >= paved.length || seen[next]) continue
+        if (roads[next] || kind[next] === GROUND.pool) keeps = true
+        if (paved[next] <= 127 || roads[next]) continue
+        seen[next] = 1
+        list.push(next)
+      }
+    }
+    if (keeps || list.length > most) continue
+    for (const at of list) {
+      paved[at] = 0
+      if (kind[at] === GROUND.paved || kind[at] === GROUND.bare) kind[at] = GROUND.shade
+    }
+  }
+}
+
 /** A lane that lies a few metres beside its place on the map leaves shreds of itself along the drawn one: paving along a street, narrower than any drive. */
 function dropShreds({ paved, kind, homely, lots, roads, width, height, metre }) {
   const mean = (plane, metres) => blur(plane, width, height, Math.max(1, Math.round(metres * metre)))
@@ -381,24 +434,41 @@ function dropShreds({ paved, kind, homely, lots, roads, width, height, metre }) 
 }
 
 /** The cars along the curbs of a tile in the photograph of winter, four numbers each: across and down the tile, and which way the car is from the middle of its street, east and north. */
-export function curbCars(winter, { streets, wide }) {
+export function curbCars(winter, { streets, wide, rings = [] }) {
   if (!(streets?.byteLength ?? streets?.length)) return new Float32Array(0)
   const roads = new VectorTile(new PbfReader(new Uint8Array(streets))).layers.transportation, lines = []
   for (let i = 0; i < (roads?.length ?? 0); i++) {
     const feature = roads.feature(i), { class: kind, brunnel } = feature.properties
     if (feature.type === 2 && !brunnel && PARKED.includes(kind)) for (const line of feature.loadGeometry()) lines.push({ half: ROADS[kind] / 2, points: line.map(({ x, y }) => [x / roads.extent * winter.size, y / roads.extent * winter.size]) })
   }
-  return carsInWinter(winter, lines, winter.size / wide).map((value, i) => i % 4 < 2 ? value / winter.size : i % 4 === 3 ? -value : value)
+  // Nobody parks along a road through woods and fields: what looks like cars there are the shadows of trees.
+  const near = DOORS / wide, doors = []
+  for (let at = 0; at < rings.length;) {
+    const count = rings[at++], us = [], vs = []
+    for (let k = 0; k < count; k++, at += 2) { us.push(rings[at]); vs.push(rings[at + 1]) }
+    const box = [Math.min(...us), Math.min(...vs), Math.max(...us), Math.max(...vs)]
+    if ((box[2] - box[0]) * (box[3] - box[1]) * wide * wide > SMALLEST) doors.push([box[0] - near, box[1] - near, box[2] + near, box[3] + near])
+  }
+  const found = carsInWinter(winter, lines, winter.size / wide), cars = []
+  for (let i = 0; i < found.length; i += 4) {
+    const u = found[i] / winter.size, v = found[i + 1] / winter.size
+    if (doors.some(([west, north, east, south]) => u > west && u < east && v > north && v < south)) cars.push(u, v, found[i + 2], -found[i + 3])
+  }
+  return new Float32Array(cars)
 }
 
 /**
  * The photograph keeps the usual shade of every street below the drawn one, without its cars and shadows: old tarmac is pale and new tarmac black.
  * How pale tells the sidewalk beside it, in the photograph of winter if there is one: every camera makes another grey of the same street.
  */
-function roadTones({ image, roads, rounds, kind, winter, walks, width, height, metre, x0, y0, side }) {
+function roadTones({ image, roads, rounds, kind, winter, walks, patios, stones, width, height, metre, x0, y0, side }) {
   const greys = [], grey = new Float32Array(width * height), sure = new Float32Array(width * height), reach = Math.max(2, Math.round(metre * 7)), scale = winter && winter.size / side
   const bare = (x, y) => { const i = (Math.min(winter.size - 1, Math.floor((y + y0 + .5) * scale)) * winter.size + Math.min(winter.size - 1, Math.floor((x + x0 + .5) * scale))) * 3; return winter.rgb[i] * .3 + winter.rgb[i + 1] * .59 + winter.rgb[i + 2] * .11 }
-  const slabs = winter ? walks.flat().filter(([x, y]) => x >= 0 && y >= 0 && x < width && y < height).map(([x, y]) => bare(x, y)).filter(value => value > 90).sort((a, b) => a - b) : [], concrete = slabs.length > 150 && slabs[Math.floor(slabs.length * .8)]
+  const slabs = winter ? walks.flat().filter(([x, y]) => x >= 0 && y >= 0 && x < width && y < height).map(([x, y]) => bare(x, y)).filter(value => value > 90) : []
+  // Where no sidewalk runs, the concrete of drives tells it, and where there is none of that either, what the rest of the tile has.
+  if (winter && slabs.length <= 150) for (const { near, far, pale } of patios) if (pale) for (let t = .25; t < .8; t += .05) { const [x, y] = [0, 1].map(k => near[k] + (far[k] - near[k]) * t), value = x >= 0 && y >= 0 && x < width && y < height ? bare(x, y) : 0; if (value > 90) slabs.push(value) }
+  if (slabs.length > 150) stones.push(slabs.sort((a, b) => a - b)[Math.floor(slabs.length * .8)])
+  const concrete = stones.at(-1)
   for (let i = 0; i < grey.length; i++) if (roads[i] && (concrete || kind[i] !== GROUND.canopy && kind[i] !== GROUND.shade)) {
     if (concrete) grey[i] = bare(i % width, Math.floor(i / width))
     else {
@@ -416,12 +486,15 @@ function roadTones({ image, roads, rounds, kind, winter, walks, width, height, m
   // Not up to the edge, where a drawn street may be narrower than its map says. But nearly: from the air the game sees spots of 4 m, and grass in them darkens a street.
   const inner = blur(Float32Array.from(roads), width, height, Math.max(1, Math.round(metre * .7)))
   // Round ends are drawn as wide as they are here.
-  return sums.map((value, i) => inner[i] > .985 || rounds[i] ? shadeOf((value + usual * .02) / (known[i] + .02), concrete) : 0)
+  return { green: concrete ? MEASURED : 1, shades: sums.map((value, i) => inner[i] > .985 || rounds[i] ? shadeOf((value + usual * .02) / (known[i] + .02), concrete) : 0) }
 }
 
-/** The grey that makes Paving.hlsl draw a street so pale against its sidewalk: from fresh tarmac, .55 of the concrete's light in a photograph, to worn and dusty tarmac with .9 of it. */
+// Paving.hlsl knows a tone that was measured by this share of the green it should have, which no raw photograph of tarmac lacks: only such a street may be very pale.
+const MEASURED = .92, LEFT = 1 - .59 * (1 - MEASURED ** 2.2)
+
+/** The grey that makes Paving.hlsl draw a street so pale against its sidewalk: from fresh tarmac, .55 of the concrete's light in a photograph, to worn and dusty tarmac with .93 of it. */
 function shadeOf(grey, concrete) {
-  return concrete ? 255 * (.39 * (.82 + .53 * clamp((grey / concrete - .55) / .35, 0, 1))) ** (1 / .68 / 2.2) : grey
+  return concrete ? 255 * ((.39 * (.82 + .93 * clamp((grey / concrete - .55) / .38, 0, 1))) ** (1 / .68) / LEFT) ** (1 / 2.2) : grey
 }
 
 /** Roofs are grey or brown, red at most: no purple, and a faint tint is the sky's rather than theirs. colour: blue, green, red, changed in place. */
@@ -480,8 +553,9 @@ function lay(pixels, size, { kept, floor, metre, width, height, soft, hard, pave
     const at = (Y * size + X) * 4, what = kind[Math.round(y) * width + Math.round(x)], pool = stone > .5 && mix(hard, 3) > 150
     const change = 1 - (kept[k] * (1 - fx) * (1 - fy) + kept[k + 1] * fx * (1 - fy) + kept[k + width] * (1 - fx) * fy + kept[k + width + 1] * fx * fy) / 255
     if (pool || what === GROUND.pool || change < .01) continue
-    if (tones?.[Math.round(y) * width + Math.round(x)] > 0) {
-      pixels[at] = pixels[at + 1] = pixels[at + 2] = tones[Math.round(y) * width + Math.round(x)]
+    if (tones?.shades[Math.round(y) * width + Math.round(x)] > 0) {
+      pixels[at] = pixels[at + 2] = tones.shades[Math.round(y) * width + Math.round(x)]
+      pixels[at + 1] = pixels[at] * tones.green
       continue
     }
     const alive = 1 - mix(soft, 3) / 255 * (gains.dry ?? 0)

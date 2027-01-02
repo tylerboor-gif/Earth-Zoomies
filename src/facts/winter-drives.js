@@ -1,6 +1,7 @@
 // The drives of homes in a photograph taken while the trees are bare, see winter.js. A drive is a stripe from the house to the street that is greyer and mostly
 // lighter than the lawn on either side of it, all the way. Branches, cars and shadows hide parts of it, so what most of its length says counts.
 import { fillShapes } from '../yards/outline.js'
+import { tracedDrives } from './traced-drives.js'
 
 const ONE_CAR = 3, TWO_CARS = 5.6, REACH = 5.5, FARTHEST = 38
 const STEP = .5, ROW = 1, MARGIN = 2.4
@@ -10,6 +11,8 @@ const SURE = .115, AHEAD = 1.4
 const FULL = .1, SURE_IN_FRONT = .3
 // Far from the street nearly every home has a drive, so less will do there. Near it one would see a drive, and before a wall that stands closer still no car has room. Metres.
 const DEEP = 15, NEAR = 11, SHORT = 7.5, LIKELY = .16
+// A stripe this faint gives way to a drive that winds.
+const WEAK = .2
 // What a car needs between two houses.
 const ROOM = 2.5
 // Light against that of the street: what is darker may be asphalt or shade, a lawn that dark lies in the shade, and what is paler than worn asphalt is concrete.
@@ -107,14 +110,68 @@ function stripes(photo, grey, home, out, { roads, roofs, width, height, metre, x
   return best.map((one, i) => ({ ...one, edge: edgeOf(one), long: one.end - front, room: rooms[one.u < west ? 0 : 1], rooms, next: Math.max(0, best[i + 1]?.score ?? 0), beside: one.u < west - .5 || one.u > east + .5, front: { along, out, wall }, point: place(one.u, front), foot: place(one.u, one.end), home }))
 }
 
+// Around a turning circle drives run slanted over the front yard, but never by more than this, as a cosine, against the wall and against the curb. Degrees and metres between two tries.
+const SLANT = .76, AROUND = 60, TURN = 6, BESIDE = 2.5, FAR = 36
+// So many more stripes are tried here that the best one has to be that much better.
+const LUCK = .03
+
+/** The best stripe from a home to the curb of the turning circle before it, in any direction. circle: [x, y, r] in pixels of the map. */
+function slantedStripe({ size, rgb }, grey, home, [cx, cy, r], turn, { roads, roofs, width, height, metre, x0, y0, scale }) {
+  const [kr, kg, kb] = grey.map(value => 1 / value), seen = { value: 0, light: 0 }, holds = (x, y) => x >= 0 && y >= 0 && x < width && y < height
+  const look = (x, y) => {
+    const px = Math.max(0, Math.min(size - 1, Math.floor((x + x0) * scale))), py = Math.max(0, Math.min(size - 1, Math.floor((y + y0) * scale))), at = (py * size + px) * 3, red = rgb[at] * kr, green = rgb[at + 1] * kg, blue = rgb[at + 2] * kb, light = (red + green + blue) / 3
+    seen.value += .4 * Math.min(1.5, light) - 2.5 * Math.min(.5, (Math.max(red, green, blue) - Math.min(red, green, blue)) / (light + .05))
+    seen.light += light
+  }
+  const mean = (x, y, ax, ay, from, to) => {
+    seen.value = seen.light = 0
+    for (let k = 0; k < 3; k++) { const s = (from + (to - from) * k / 2) * metre; look(x + ax * s, y + ay * s) }
+    seen.light /= 3
+    return seen.value / 3
+  }
+  let best
+  for (let side = 0; side < 4; side++) {
+    const out = [Math.cos(turn + side * Math.PI / 2), Math.sin(turn + side * Math.PI / 2)], along = [-out[1], out[0]], us = home.ring.map(([x, y]) => x * along[0] + y * along[1]), vs = home.ring.map(([x, y]) => x * out[0] + y * out[1])
+    const west = Math.min(...us), east = Math.max(...us), wall = Math.max(...vs), u0 = cx * along[0] + cy * along[1], v0 = cx * out[0] + cy * out[1]
+    if (v0 - wall < .5 * Math.hypot(u0 - (west + east) / 2, v0 - wall)) continue
+    for (let u = west - BESIDE * metre; u <= east + BESIDE * metre; u += metre) {
+      const past = Math.max(0, west - u, u - east) / metre, crossings = past ? [] : us.flatMap((from, i) => { const j = (i + 1) % us.length, t = (u - from) / (us[j] - from); return t >= 0 && t <= 1 ? [vs[i] + (vs[j] - vs[i]) * t] : [] }), face = crossings.length ? Math.max(...crossings) : wall
+      const start = [0, 1].map(k => along[k] * u + out[k] * face), base = Math.atan2(start[1] - cy, start[0] - cx)
+      for (let degrees = -AROUND; degrees <= AROUND; degrees += TURN) {
+        const a = base + degrees * Math.PI / 180, foot = [cx + Math.cos(a) * r, cy + Math.sin(a) * r], dx = foot[0] - start[0], dy = foot[1] - start[1], far = Math.hypot(dx, dy), long = far / metre
+        if (long < SHORT || long > FARTHEST || (dx * out[0] + dy * out[1]) / far < SLANT || -(dx * Math.cos(a) + dy * Math.sin(a)) / far < SLANT) continue
+        const x = dx / far * metre, y = dy / far * metre
+        let free = true
+        for (let j = 1.5; j < long - 1 && free; j += 2) { const px = Math.floor(start[0] + x * j), py = Math.floor(start[1] + y * j); free = holds(px, py) && !(roofs[py * width + px] > .5) && !(j < long - 2.5 && roads[py * width + px]) }
+        if (!free) continue
+        for (const wide of [ONE_CAR, TWO_CARS]) {
+          const ax = -y / metre, ay = x / metre, half = wide / 2, values = [], edges = [], bright = []
+          for (let j = .8; j < long - .6; j += ROW) {
+            const px = start[0] + x * j, py = start[1] + y * j, inside = mean(px, py, ax, ay, .3 - half, half - .3), here = seen.light, left = mean(px, py, ax, ay, -half - 1.7, -half - .4), one = seen.light, right = mean(px, py, ax, ay, half + .4, half + 1.7)
+            values.push(Math.max(-.4, Math.min(.5, Math.min(inside - left, inside - right) * .6 + (inside * 2 - left - right) * .2)))
+            edges.push(Math.min(mean(px, py, ax, ay, .3 - half, .5 - half) - left, mean(px, py, ax, ay, half - .5, half - .3) - right))
+            if (here > DARK || (one + seen.light) / 2 > DARK_LAWN) bright.push(here)
+          }
+          const some = values.sort((a, b) => a - b).slice(Math.floor(values.length / 5)), score = some.reduce((sum, value) => sum + value, 0) / some.length - (wide === TWO_CARS ? .03 : 0) - past * .02
+          if (!best || score > best.score) best = { slant: true, score, wide, past, long, point: start, foot, edge: edges.sort((a, b) => a - b)[edges.length >> 1], beside: past > .5, light: bright.length > 2 ? bright.sort((a, b) => a - b)[bright.length >> 1] : undefined, front: { along, out, wall } }
+        }
+      }
+    }
+  }
+  return best
+}
+
 /** How pale paving has to be for concrete, against the streets. Those are concrete themselves in some towns, so sidewalks tell it better. */
-function concreteFrom({ size, rgb }, grey, walks, { x0, y0, scale }) {
+function concreteFrom({ size, rgb }, grey, walks, { x0, y0, scale }, drives) {
   const lights = []
   for (const walk of walks) for (const [x, y] of walk) {
     const px = Math.floor((x + x0) * scale), py = Math.floor((y + y0) * scale), i = (py * size + px) * 3, light = px >= 0 && py >= 0 && px < size && py < size ? (rgb[i] / grey[0] + rgb[i + 1] / grey[1] + rgb[i + 2] / grey[2]) / 3 : 0
     if (light > DARK) lights.push(light)
   }
-  return lights.length < 60 ? PALE : Math.max(.84, Math.min(PALE, lights.sort((a, b) => a - b)[lights.length >> 1] * .85))
+  if (lights.length >= 60) return Math.max(.84, Math.min(PALE, lights.sort((a, b) => a - b)[lights.length >> 1] * .85))
+  // Without any, the palest drives tell it, if they are paler than the streets.
+  const palest = drives.sort((a, b) => a - b)[Math.floor(drives.length * .85)]
+  return drives.length > 11 && palest > PALE * 1.04 ? Math.max(.84, Math.min(PALE, palest * .85)) : PALE
 }
 
 /** What most of the eight nearest drives are, concrete or not, or nothing where fewer than four are near. list: [{ point, pale }]. */
@@ -127,26 +184,43 @@ export function mostly(list, [x, y], reach) {
 const isDrive = ({ score, past, room, edge, long, wide }) => score >= SURE && (past > .5 ? room >= ROOM && (edge > .01 || score > .2 || long > DEEP || wide === TWO_CARS && room > 3.5)
   : long >= SHORT && (edge >= FULL && score + edge / 2 >= SURE_IN_FRONT || long >= DEEP && score >= LIKELY && edge > .02))
 
+const isSlanted = ({ score, edge }) => score >= SURE + LUCK && edge > .02
+
 /**
  * photo: { size, rgb } of the whole tile. homes: { id, ring } in pixels of a map whose corner lies at x0, y0 of the tile, which is `side` such pixels wide.
- * walks: the sidewalks there, lists of points: they are concrete, and show how pale it is in this photograph.
- * Returns a Map from id to { point, width, beside, pale, sure, front }, for the homes whose drive one clearly sees, and { none: true } for those without one where there is no room for it, or where one would see it.
+ * walks: the sidewalks there, lists of points: they are concrete, and show how pale it is in this photograph. circles: the round ends of streets, [x, y, r] in pixels.
+ * Returns a Map from id to { point, width, beside, pale, grey: of its tarmac, sure, front, foot: where a slanted one ends, traced: the points of one that winds }, for the homes whose drive one clearly sees, and { none: true } for those without one where there is no room for it, or where one would see it.
  */
-export function drivesInWinter(photo, homes, { roads, width, height, metre, x0 = 0, y0 = 0, side, walks = [] }) {
+export function drivesInWinter(photo, homes, { roads, width, height, metre, x0 = 0, y0 = 0, side, walks = [], circles = [] }) {
   const roofs = fillShapes(homes.map(({ ring }) => ring), width, height), map = { roads, roofs, width, height, metre, x0, y0, scale: photo.size / side }, grey = greyOf(photo, map), drives = new Map(), claims = [], cramped = []
   if (!grey) return drives
   for (const home of homes) {
     const turn = turnOf(home.ring), sides = [0, 1, 2, 3].map(k => stripes(photo, grey, home, [Math.cos(turn + k * Math.PI / 2), Math.sin(turn + k * Math.PI / 2)], map)).filter(list => list?.length)
+    const [mx, my] = home.ring.reduce(([x, y], [p, q]) => [x + p / home.ring.length, y + q / home.ring.length], [0, 0]), circle = circles.find(([x, y, r]) => Math.hypot(x - mx, y - my) < r + FAR * metre), straight = Math.max(0, ...sides.flat().filter(isDrive).map(({ score }) => score))
+    const slanted = circle && slantedStripe(photo, grey, home, circle, turn, map)
+    if (slanted && slanted.score > straight + LUCK && isSlanted(slanted)) {
+      claims.push({ ...slanted, home, rank: slanted.score })
+      continue
+    }
     // The best of each side, and what comes next anywhere on that side.
     for (const list of sides) for (const one of list) if (isDrive(one) && (one !== list[0] || one.score >= one.next * AHEAD)) claims.push({ ...one, rank: one.score - one.past * .03 - (one === list[0] ? 0 : .1) })
     if (sides.length && (sides.every(([{ rooms }]) => Math.max(...rooms) < ROOM) || sides.some(([{ long }]) => long < NEAR))) cramped.push(home.id)
   }
   claims.sort((a, b) => b.rank - a.rank)
-  const taken = [], from = concreteFrom(photo, grey, walks, map)
-  for (const { home, foot, point, wide, beside, light, front, score } of claims) {
+  const taken = []
+  for (const { home, foot, point, wide, beside, light, front, score, slant } of claims) {
     if (drives.has(home.id) || taken.some(([x, y]) => Math.hypot(x - foot[0], y - foot[1]) < 3.5 * metre)) continue
     taken.push(foot)
-    drives.set(home.id, { point, width: wide === TWO_CARS ? 5.4 : 3, beside, pale: light && light > from, sure: true, score, front })
+    drives.set(home.id, { point, width: wide === TWO_CARS ? 5.4 : 3, beside, light, sure: true, score, front, ...slant && { foot } })
+  }
+  // No stripe leads to the others: their drives wind, or are hidden.
+  const weak = ({ id }) => !drives.has(id) || drives.get(id).score < WEAK && !drives.get(id).foot, lines = claims.filter(({ home, foot }) => !weak(home) && taken.includes(foot)).map(({ point, foot }) => [point, foot])
+  for (const [id, { points, width, light, score }] of tracedDrives(photo, homes.filter(weak), grey, map, lines)) drives.set(id, { point: points[0], width, beside: false, light, sure: true, score, traced: points })
+  // Concrete or tarmac, and how worn that is, from fresh to as grey as an old street.
+  const from = concreteFrom(photo, grey, walks, map, [...drives.values()].map(({ light }) => light).filter(Boolean))
+  for (const drive of drives.values()) if (drive.light) {
+    drive.pale = drive.light > from
+    drive.grey = Math.round(92 + 58 * Math.max(0, Math.min(1, (drive.light / from * .85 - .55) / .3)))
   }
   // In the shade, drives are what most of their neighbours are.
   const clear = [...drives.values()].filter(({ pale }) => pale !== undefined)
