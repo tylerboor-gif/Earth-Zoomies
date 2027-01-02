@@ -13,6 +13,13 @@ Real hills and mountains for the whole Earth, without any key.
 
 `GetPhotoUrl()` has one photo for each tile of the ground, to level 15, made by `Core/Photos`: EOxCloudless for the whole Earth, USGS aerial photos over it in the United States from level 12, brought to the same colours so that no border shows. The haze is taken out, because the game's sky adds its own.
 
+Four more countries share their air photos without a key: France (IGN), Switzerland (swisstopo), Spain (PNOA) and Japan (GSI). `Surveys()` in `Photos.cpp` lists all five, with the level each begins at. France, Spain and Japan have other pictures in other colours further up, so they begin where the air photos do, and their tones are found at that zoom too (`ToneZoom`).
+
+- `Core/PhotoAreas.h` says where to ask whom, made by `Tools/make_photo_areas.py` from Natural Earth's borders. France leaves white what it lacks, and that is cleared; Switzerland and Spain put something coarse there, so their outlines follow the border.
+- Japan's pictures are a patchwork of many years. Each of its cells gets the brightness and contrast of the photo from space (`bPatchwork`), or hazy and clear squares stand side by side.
+- A photo that a survey doesn't have (404) is remembered as one byte, so nobody asks twice.
+- For another country: one line in `Surveys()`, one in `PlaceOf`, an outline, its haze, and a look at `Tests/photos.sh` across its borders. It must be free without a key and named in the credits.
+
 - The fourth number of a pixel says how much of it is water, from the street map. Water gets the colour of `M_Water` from ZoomiesWorld: change `SeaColour` and `InlandColour` in `Photos.h` together with it. Shoals keep their turquoise.
 - `Content/Python/ZoomiesTerrain_setup.py` makes `M_RealGround`, which draws the photo and lets the water move. Any other material would show the water as see-through.
 - `MatchPhoto` gives a photo of the homes the same colours, so that their tiles don't stand out.
