@@ -302,6 +302,13 @@ bool UZoomiesPlaces::IsGrass(const FVector& Where) const
 	return false;
 }
 
+bool UZoomiesPlaces::FindGround(const FVector& Where, FZoomiesGroundFacts& Out) const
+{
+	for (const auto& One : Replaced) if (One.Value && One.Value->FindGround(Where, Out)) return true;
+	for (const auto& One : Tiles) if (One.Value && !Replaced.Contains(One.Key) && One.Value->FindGround(Where, Out)) return true;
+	return false;
+}
+
 float UZoomiesPlaces::GetReadiness(double Lon, double Lat) const
 {
 	const FVector2D Spot = ToTile(Lon, Lat);

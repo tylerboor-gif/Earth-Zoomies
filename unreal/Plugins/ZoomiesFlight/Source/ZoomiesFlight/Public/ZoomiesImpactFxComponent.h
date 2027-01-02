@@ -28,10 +28,11 @@ private:
 
 	UFUNCTION() void HearEvent(EZoomiesEvent Event, FVector Location, FVector Direction, double Speed, double Strength);
 	void Move(const FTransform& OldToNew);
-	void Crack(const FVector& Location, const FVector& Out, double Strength, bool bSoil);
+	void Crack(const FVector& Location, const FVector& Out, double Strength, EZoomiesFooting Footing, const FLinearColor& Tint);
 	UProceduralMeshComponent* NewSheet(UMaterialInterface* Paint);
 
 	UPROPERTY(Transient) TObjectPtr<UZoomiesFlightComponent> Flight;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> DustPaint;
 	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> Dust;
 	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> Stones;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInterface> CrackPaint;

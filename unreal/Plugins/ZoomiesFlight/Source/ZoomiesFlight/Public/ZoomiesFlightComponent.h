@@ -72,6 +72,8 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FZoomiesShockSignature, FVector, 
 /** He burst through something. A signal for sound and camera: the breaking itself goes out as point damage. */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FZoomiesSmashSignature, const FHitResult&, Hit, double, RadiusCm, FVector, Impulse);
 
+enum class EZoomiesFooting : uint8;
+
 /**
  * Moves a pawn as the flyer. The flight itself is in Core/, in plain C++; this class only feeds it
  * the world and the player's wishes, and passes on what it does to Unreal's physics.
@@ -86,8 +88,8 @@ public:
 
 	/** Any object that implements IZoomiesPlanet. Null for a flat world. */
 	UFUNCTION(BlueprintCallable, Category = "Flight") void SetPlanet(UObject* InPlanet);
-	/** Does the planet say that grass grows at this spot on the ground? */
-	bool IsGrassAt(const FVector& Location) const;
+	/** What the planet says about the ground at this spot, see IZoomiesPlanet. */
+	EZoomiesFooting GetFootingAt(const FVector& Location, const FVector& Out, FLinearColor& OutColor) const;
 	/** The opening of the game: falling from here. The location is the middle of his body. */
 	UFUNCTION(BlueprintCallable, Category = "Flight") void StartDrop(FVector Location, FVector Heading, double MetresPerSecond = 0);
 	/**

@@ -9,6 +9,7 @@
 
 #include "ZoomiesTile.generated.h"
 
+struct FZoomiesGroundFacts;
 class UHierarchicalInstancedStaticMeshComponent;
 class UInstancedStaticMeshComponent;
 class UStaticMesh;
@@ -81,6 +82,8 @@ public:
 	void GiveUp() { *Gone = true; }
 	/** World position. Until the map of grass is here, all bare land counts: whatever has no street, walk or building on it. */
 	bool IsGrass(const FVector& Where) const;
+	/** Whether its own ground or a street of it lies there, and what is known about that. See UZoomiesPlaces::FindGround. */
+	bool FindGround(const FVector& Where, FZoomiesGroundFacts& Out) const;
 	/** Takes it down bit by bit until the time is up. True once nothing is left but the empty tile. */
 	bool Leave(double Until);
 	/** Puts the tile where it belongs, after the origin moved. */
@@ -177,6 +180,12 @@ private:
 	TSharedPtr<ZoomiesPlace::FPlace> Place_;
 	TArray<FBlock> Blocks;
 	TWeakObjectPtr<UStaticMeshComponent> Land;
+	/** How far the land is the paved ground of a centre, 0 to 255, in cells from the north-west. */
+	static constexpr int32 PavedCells = 32;
+	TArray<uint8> Paved;
+	/** A small copy of the photograph in the colours that the ground wears, from the north-west. */
+	static constexpr int32 ColourCells = 256;
+	TArray<FColor> Colours;
 	/** The photograph, until the ground is there to wear it. */
 	UPROPERTY(Transient)
 	TObjectPtr<UTexture2D> Photo;
