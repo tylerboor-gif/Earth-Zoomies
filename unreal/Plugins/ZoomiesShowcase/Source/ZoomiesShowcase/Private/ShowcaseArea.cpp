@@ -382,6 +382,7 @@ void AShowcaseArea::Stand(int32 Index)
 	Component->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
 	Component->SetGenerateOverlapEvents(false); // nobody listens, and Unreal would look for them each time it becomes solid
 	Component->bAffectDistanceFieldLighting = true;
+	Component->bCastContactShadow = Group.Kind != EKind::Ground; // flat ground would shade itself: dots all over a sunlit street
 	if (Group.Reach > 0.0f) Component->SetCullDistance(Group.Reach);
 	if (Group.Kind == EKind::Tree) Sway(*Component, 4000);
 	if (Group.Kind == EKind::House || Group.Kind == EKind::Tree || Group.Kind == EKind::Car)
