@@ -110,6 +110,8 @@ export function unmapped({ east, north, kind }, above, homes, fences, reach, all
 /** Whether a group of points is a roof, and none of a car, a van or a camper. */
 function isRoof({ short, long, on, first, steep, dense, corners, tall }) {
   if (short < 2 || on < .8 || dense < .55 || corners < .6 || tall < 1.9) return false
+  // Neither a pole with its lamp nor a trailer.
+  if (tall > 1 + short * 1.25 || short < 3.2 && long > short * 2.6) return false
   const level = first > .6 && steep < .14
-  return !(short < 2.35 && long > 3.7 && long < 6.8 && tall < 2.35) && !(short < 2.95 && long > 4.6 && level && tall < 3.9)
+  return !(short < 2.35 && long > 3.7 && long < 6.8 && tall < 2.35) && !(short < 2.95 && long > 4.6 && level && tall < 4.4)
 }

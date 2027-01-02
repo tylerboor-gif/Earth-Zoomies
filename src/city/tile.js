@@ -1438,6 +1438,8 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
   const sheds = new Set()
   for (const { id, ring: corners, area, block } of refinements?.added ?? []) {
     const ring = corners.map(([u, v]) => toMetres(u * EXTENT, v * EXTENT)), outer = corners.map(([u, v]) => ({ x: u * EXTENT, y: v * EXTENT })), bounds = footprintBounds(outer), invented = whole.find(one => one.id === id)
+    // A lorry on a street looks like a shed.
+    if (!invented && roadNear((ring[0][0] + ring[2][0]) / 2, (ring[0][1] + ring[2][1]) / 2, 5)) continue
     const home = { ...newHome(id, ring, outer, bounds, (bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2), block, type: area < 24 ? 'shed' : area < 62 ? 'garage' : 'house' }
     // Outlines run clockwise, as those of the map do.
     if (invented) Object.assign(invented, home, { unseen: false, drive: undefined, centre: undefined })
