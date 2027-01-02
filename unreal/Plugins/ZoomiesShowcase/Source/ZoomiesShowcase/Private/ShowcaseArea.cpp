@@ -543,10 +543,16 @@ void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
 		const float East = FMath::Clamp(In.X + 1 < Side ? Lawn->Heights[Cell + 1] - Z : 0.0f, -30.0f, 30.0f), South = FMath::Clamp(In.Y + 1 < Side ? Lawn->Heights[Cell + Side] - Z : 0.0f, -30.0f, 30.0f);
 		const FQuat Turn = FQuat::FindBetweenNormals(FVector::UpVector, FVector(-East, -South, Lawn->Cell).GetSafeNormal()) * FQuat(FVector::UpVector, Yaw);
 		const FVector Spot((In.X + Right) * Lawn->Cell - Half, (In.Y + Down) * Lawn->Cell - Half, Z + East * (Right - 0.5f) + South * (Down - 0.5f));
-		const FColor Tint = Lawn->Tints[Cell];
-		Places[Set].Emplace(Turn, Spot, FVector(1.15, 1.15, Height));
+		// No yard is a carpet: the grass stands higher where it is moist, paler where it is dry, and clover makes low, dark spots.
+		const FVector2D Yard = FVector2D(Spot) * 0.01;
+		const float Moist = FMath::PerlinNoise2D(Yard * 0.37), Spotty = FMath::PerlinNoise2D(Yard * 1.1 + 31.7), Single = FMath::Frac(FMath::Abs(Spot.X * 0.713 + Spot.Y * 0.317)) - 0.5f;
+		const float Clover = Set == 1 ? 0.0f : FMath::SmoothStep(0.22f, 0.42f, float(FMath::PerlinNoise2D(Yard * 0.83 + 77.3)));
+		const float Dry = FMath::SmoothStep(0.05f, 0.55f, -Moist + 0.35f * Spotty) * (1.0f - Clover);
+		FLinearColor Tint = FLinearColor(Lawn->Tints[Cell].R, Lawn->Tints[Cell].G, Lawn->Tints[Cell].B) * ((1.0f + 0.10f * Spotty + 0.07f * Single) / 128.0f);
+		Tint *= FMath::Lerp(FLinearColor::White, FLinearColor(1.38f, 1.13f, 1.05f), Dry) * FMath::Lerp(FLinearColor::White, FLinearColor(0.66f, 0.86f, 0.72f), Clover);
+		Places[Set].Emplace(Turn, Spot, FVector(1.15, 1.15, Height * (1.0f + 0.38f * Moist + 0.25f * Spotty) * (1.0f - 0.35f * Clover)));
 		// The last one: how far downwind it stands, in metres, so that gusts run over the lawn.
-		Data[Set].Append({ Tint.R / 128.0f, Tint.G / 128.0f, Tint.B / 128.0f, float(Spot.X * 0.0086 + Spot.Y * 0.0051) });
+		Data[Set].Append({ Tint.R, Tint.G, Tint.B, float(Spot.X * 0.0086 + Spot.Y * 0.0051) });
 	};
 	for (int32 Y = 0; Y < PatchCells; Y++) for (int32 X = 0; X < PatchCells; X++)
 	{

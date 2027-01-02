@@ -74,13 +74,16 @@ float Wob = (Scan.g - 0.35f) * 0.004f;
 float Joint = 1.0f - smoothstep(0.0040f - Pixel * 0.5f, 0.0072f + Pixel * 0.5f, min(Edge.x, Edge.y) + Wob);
 float3 Paint = pow(max(Tint, 0.0f), 2.2f);
 float Grain = dot(Scan, float3(0.3f, 0.59f, 0.11f)) / 0.17f;
-float Far = Bit.Rough(UV * 0.35f);
-float3 Clay = Paint * lerp(1.0f, 0.70f + 0.56f * Id, Clear) * lerp(1.0f, clamp(Grain, 0.55f, 1.7f), 0.45f);
-Clay = lerp(Clay, Clay * float3(0.52f, 0.49f, 0.53f), step(0.90f, Id2) * Clear);
+float Far = Bit.Rough(UV * 0.35f), Old = Bit.Rough(UV * 0.13f + 11.0f), Runs = smoothstep(0.48f, 0.80f, Bit.Rough(float2(UV.x * 1.3f, UV.y * 0.12f + 20.0f)));
+float3 Clay = Paint * lerp(1.0f, 0.80f + 0.38f * Id, Clear) * lerp(1.0f, clamp(Grain, 0.55f, 1.7f), 0.45f);
+Clay = lerp(Clay, Clay * float3(0.68f, 0.65f, 0.68f), step(0.90f, Id2) * Clear);
 Clay = lerp(Clay, Clay * float3(1.10f, 1.06f, 0.99f), step(Id2, 0.14f) * Clear);
 float3 Mortar = lerp(float3(0.43f, 0.40f, 0.35f), Paint, 0.15f) * (0.8f + 0.35f * Scan.r);
-float3 Base = lerp(Clay, Mortar, lerp(0.17f, Joint, Clear)) * (0.90f + 0.2f * Far);
-Base *= lerp(float3(1.0f, 1.0f, 1.0f), float3(0.80f, 0.75f, 0.66f), 0.5f * (1.0f - smoothstep(0.0f, 0.5f, UV.y)));
+float3 Base = lerp(Clay, Mortar, lerp(0.17f, Joint, Clear)) * (0.86f + 0.28f * Far) * (0.89f + 0.22f * Old);
+// Age: dark where water runs, a pale bloom of lime here and there, earth thrown up from the ground.
+Base *= 1.0f - 0.20f * Runs;
+Base = lerp(Base, dot(Base, float3(0.3f, 0.59f, 0.11f)) * float3(1.25f, 1.18f, 1.08f), 0.30f * smoothstep(0.58f, 0.82f, Bit.Rough(UV * 0.55f + 50.0f)));
+Base *= lerp(float3(1.0f, 1.0f, 1.0f), float3(0.74f, 0.68f, 0.56f), 0.65f * (1.0f - smoothstep(0.1f, 0.5f + 0.9f * Far, UV.y)));
 float2 Lean = (Form.xy * 2.0f - 1.0f) * 0.7f;
 float2 Slope = (In - 0.5f) * 2.0f;
 Lean += float2(sign(Slope.x) * smoothstep(0.93f, 0.985f, abs(Slope.x)), sign(Slope.y) * smoothstep(0.80f, 0.95f, abs(Slope.y))) * 0.75f * Clear;
@@ -95,7 +98,9 @@ SIDING = """
 float3 Paint = pow(max(Tint, 0.0f), 2.2f);
 float2 Wide = float2(fwidth(UV.x), fwidth(UV.y));
 float Pixel = max(Wide.x, Wide.y), Clear = 1.0f - smoothstep(0.004f, 0.02f, Pixel);
-float Rain = Bit.Rough(float2(UV.x * 1.7f, UV.y * 0.22f)), Low = 1.0f - smoothstep(0.0f, 0.7f, UV.y), Sun = Bit.Rough(UV * 0.35f + 40.0f), Under = 0.0f;
+float Rain = Bit.Rough(float2(UV.x * 1.7f, UV.y * 0.22f)), Sun = Bit.Rough(UV * 0.35f + 40.0f), Under = 0.0f;
+// Rain throws earth up the wall, knee-high and thinning out above; dust runs down in streaks; no two boards bleach alike.
+float Splash = 1.0f - smoothstep(0.15f, 0.75f + 1.1f * Bit.Rough(float2(UV.x * 0.8f, 5.0f)), UV.y), Spots = Bit.Rough(UV * 3.1f + 9.0f), Runs = smoothstep(0.50f, 0.80f, Bit.Rough(float2(UV.x * 3.3f, UV.y * 0.16f + 20.0f)));
 Normal = float3(0.0f, 0.0f, 1.0f);
 if (Kinds > 0.83f)
 {
@@ -108,9 +113,10 @@ if (Kinds > 0.83f)
     // Boards come 3.66 metres long.
     float Seam = abs(frac(UV.x / 3.66f + Id * 5.0f) - 0.5f) * 3.66f;
     Seam = (1.0f - smoothstep(0.001f, 0.003f + Wide.x, Seam)) * (1.0f - smoothstep(0.002f, 0.009f, Wide.x)) * Rows;
-    Paint *= 1.0f + (Id - 0.5f) * 0.05f * Rows + (Grain - 0.5f) * 0.10f * Clear;
+    float Piece = Bit.One(float2(floor(UV.x / 3.66f + Id * 5.0f + 0.5f), Board));
+    Paint *= 1.0f + ((Id - 0.5f) * 0.05f + (Piece - 0.5f) * 0.07f) * Rows + (Grain - 0.5f) * 0.10f * Clear;
     Paint *= (1.0f - 0.30f * Seam) * lerp(0.925f, 1.0f - 0.74f * Under - 0.07f * smoothstep(0.055f, 0.108f, At) - 0.25f * Lip, Rows);
-    Normal = normalize(float3(0.0f, (Grain - 0.5f) * 0.35f * Clear + (0.12f - 1.1f * Lip + (Bit.Rough(float2(UV.x * 1.1f, Board * 7.3f)) - 0.5f) * 0.13f) * Rows, 1.0f));
+    Normal = normalize(float3(0.0f, (Grain - 0.5f) * 0.35f * Clear + (0.12f - 1.1f * Lip + (Bit.Rough(float2(UV.x * 0.9f, Board * 7.3f)) - 0.5f) * 0.24f) * Rows, 1.0f));
     Under *= Rows;
 }
 else if (Kinds > 0.5f)
@@ -138,8 +144,9 @@ else
     Paint *= (1.0f + (Grain - 0.5f) * 0.10f * Clear) * (1.0f - 0.55f * Under);
     Normal = normalize(float3(sign(In) * Edge * 1.6f * Fade, (Grain - 0.5f) * 0.1f * Clear, 1.0f));
 }
-Paint *= 1.0f + (Sun - 0.5f) * 0.07f;
-Paint *= lerp(float3(1.0f, 1.0f, 1.0f), float3(0.82f, 0.79f, 0.71f), saturate(0.28f * Rain + 0.45f * Low * Rain));
+Paint *= 1.0f + (Sun - 0.5f) * 0.14f;
+Paint *= lerp(float3(1.0f, 1.0f, 1.0f), float3(0.82f, 0.79f, 0.71f), saturate(0.28f * Rain + 0.34f * Runs));
+Paint *= lerp(float3(1.0f, 1.0f, 1.0f), float3(0.66f, 0.60f, 0.48f), saturate(Splash * (0.25f + 0.75f * Spots)) * 0.75f);
 Roughness = 0.52f + 0.18f * Rain;
 Occlusion = 1.0f - 0.6f * Under;
 return saturate(Paint);

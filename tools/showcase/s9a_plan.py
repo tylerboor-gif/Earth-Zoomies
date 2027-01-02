@@ -119,7 +119,7 @@ for q in polys(R):
 P=np.concatenate(P)
 import front, walks; foot=[q for g in sg.geometry[sg['class']=='footway'] for q in (g.geoms if hasattr(g,'geoms') else [g])]
 CB=cv2.GaussianBlur((conc&~hm).astype(np.float32),(0,0),.6); MO=np.load(O+'mosaic.npy'); SW,FP=walks.find(R.simplify(.04),foot,MO,CB); WALK=[g[0] for g in SW+FP]; print('sidewalks',round(sum(g[1] for g in SW)),'m, footpaths',round(sum(g[1] for g in FP)),'m')
-over=unary_union([l.buffer(2.5) for c,l in lines if c!='service']+[shapely.Polygon()]); WALK=unary_union(WALK+BW+[shapely.Polygon()]).buffer(.6).buffer(-.6); WALK=unary_union([q for q in polys(WALK.difference(over),3)]+[shapely.Polygon()]);      # what crosses a street is paint
+over=unary_union([l.buffer(2.5) for c,l in lines if c!='service']+[shapely.Polygon()]); WALK=unary_union(polys(shapely.make_valid(unary_union(WALK+BW+[shapely.Polygon()]).buffer(.6).buffer(-.6)))+[shapely.Polygon()]); WALK=unary_union([q for q in polys(WALK.difference(over),3)]+[shapely.Polygon()]);      # what crosses a street is paint
 print('walks',round(WALK.area/1.4),'m',round(time.time()-t0))
 # where the walk is known: which metres of kerb are drive and which lawn
 def turned(p): d,i=HK.query(p); return (np.cos(HT[i]),np.sin(HT[i])) if d<45 else None

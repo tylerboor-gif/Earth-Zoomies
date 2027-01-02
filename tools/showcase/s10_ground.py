@@ -223,9 +223,20 @@ def _near(a):
     return at(_S['hm'],shapely.get_coordinates(a)).max()>0
 def oblong(k): e=np.array([np.cos(k[4]),np.sin(k[4])])*k[2]; o=np.array([-np.sin(k[4]),np.cos(k[4])])*k[3]; return Polygon([k[:2]-e-o,k[:2]+e-o,k[:2]+e+o,k[:2]-e+o])
 def shade(t): return (.84,.62,.16) if t==4 else (.66,)*3 if t==2 else (.8,)*3
+def eased(g,least=7.,most=75.,far=.55):
+    """a walk is poured between bent boards: where its outline has a kink, neither nearly straight nor a true corner, it goes round in a curve"""
+    def ring(c):
+        c=np.asarray(c)[:-1]; n=len(c)
+        for turn in (most,least+most/2):
+            a=c-np.roll(c,1,0); b=np.roll(c,-1,0)-c; la,lb=np.hypot(*a.T),np.hypot(*b.T); w=np.degrees(abs(np.arctan2(a[:,0]*b[:,1]-a[:,1]*b[:,0],(a*b).sum(1)))); k=(w>least)&(w<turn); d=np.minimum(np.minimum(la,lb)*.42,far)[:,None]; far_=d/np.maximum(np.c_[la,lb],1e-9)
+            c=np.array([q for i in range(len(c)) for q in ((c[i]-a[i]*far_[i,0],c[i]+b[i]*far_[i,1]) if k[i] else (c[i],))])
+        return c
+    out=[]
+    for p in polys(g,0): q=Polygon(ring(p.exterior.coords),[ring(h.coords) for h in p.interiors]); out.append(q if q.is_valid else p)
+    return shapely.set_precision(unary_union(out),.0005)
 def prepare():
     q=pickle.load(open(O+'plan.pkl','rb')); R,C=q['R'].simplify(.03),q['C'].simplify(.05); C=unary_union([Polygon(a.exterior,[h for h in a.interiors if Polygon(h).area>2.5]) for a in polys(C,1.5) if a.area>8 or _near(a)]); W=areas(F['water'],2.2,.4).difference(R.buffer(.6)).difference(C.buffer(.05))
-    Ro=R.buffer(.12); C=C.difference(R.buffer(.13)).buffer(-.05,join_style='mitre').buffer(.05,join_style='mitre').simplify(.04); _S['Dr']=drives(R,C,q['D']); _S['DT']=shapely.STRtree([d[0] for d in _S['Dr']]); _S['Cw']=C.difference(unary_union([d[0] for d in _S['Dr']])); _S.update(R=R,Ri=R.buffer(-.5),Ro=Ro,C=C,Ci=C.buffer(-.015),W=W.buffer(.35))
+    Ro=R.buffer(.12); C=C.difference(R.buffer(.13)).buffer(-.05,join_style='mitre').buffer(.05,join_style='mitre').simplify(.04); C=eased(C).simplify(.008).difference(R.buffer(.13)); _S['Dr']=drives(R,C,q['D']); _S['DT']=shapely.STRtree([d[0] for d in _S['Dr']]); _S['Cw']=C.difference(unary_union([d[0] for d in _S['Dr']])); _S.update(R=R,Ri=R.buffer(-.5),Ro=Ro,C=C,Ci=C.buffer(-.015),W=W.buffer(.35))
     M=pickle.load(open(O+'marks.pkl','rb')); e=np.c_[np.cos(M[:,4]),np.sin(M[:,4])]; o=np.c_[-e[:,1],e[:,0]]; _S['M']=[Polygon([p[:2]+d*p[2]*a+n*p[3]*b for a,b in ((-1,-1),(1,-1),(1,1),(-1,1))]) for p,d,n in zip(M,e,o)]; _S['MT']=shapely.STRtree(_S['M']); _S['Mc']=[shade(t) for t in M[:,5]]; _S['B']=pickle.load(open(O+'bridges.pkl','rb')) if os.path.exists(O+'bridges.pkl') else []
     lv=F['level']; wd=cv2.distanceTransform(F['water'].astype(np.uint8),cv2.DIST_L2,5)*r; bl=cv2.dilate(np.nan_to_num(lv,nan=-1e4),np.ones((7,7))); s=np.where(bl>-1e3,np.where(wd>0,np.minimum(F['soil'],bl-.1-1.6*np.clip(wd/5,0,1)),F['soil']),F['soil']); _S['soil']=cv2.GaussianBlur(s.astype(np.float32),(0,0),.8); _S['soil'][wd<=0]=F['soil'][wd<=0]
     # open lawn without the small waves of the laser scan, which a low sun draws as rows of ripples
