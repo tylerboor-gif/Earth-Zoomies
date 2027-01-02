@@ -3,6 +3,8 @@
 import { Bins } from '../lidar/fit.js'
 
 // Metres above the ground between which a fence is looked for, and above which something hides it.
+// Nobody fences a yard with less.
+const LOWEST = 1
 const LOW = .5, HIGH = 2.3, OVER = 3.2
 // How near a wall of a house nothing is believed: rails of decks, bushes and eaves.
 const WALL = .9
@@ -104,7 +106,7 @@ export function fencesIn({ east, north, kind }, above, homes, reach) {
       found.push({ a: [line.mx + line.dx * from, line.my + line.dy * from], b: [line.mx + line.dx * to, line.my + line.dy * to], tall: part(.85), dense: members.length / long, solid: members.filter(j => z[j] < part(.85) - .4).length / members.length, count: members.length })
     }
   }
-  return joined(found, homes)
+  return joined(found, homes).filter(one => one.tall > LOWEST && !isHedge(one, near, some))
 }
 
 const longOf = ({ a, b }) => Math.hypot(b[0] - a[0], b[1] - a[1])
@@ -153,6 +155,19 @@ function joined(list, homes) {
   // What meets was put up by the same people, so it gets the same number.
   for (const one of kept) one.seed ??= spread(one, kept, Math.abs(Math.sin(one.a[0] * 12.9898 + one.a[1] * 78.233) * 43758.5453) % 1)
   return kept
+}
+
+/** Boards and wire stand in one line, leaves to both sides of it. */
+function isHedge({ a, b, tall }, bins, { east, north, above }) {
+  const long = Math.hypot(b[0] - a[0], b[1] - a[1]), dx = (b[0] - a[0]) / long, dy = (b[1] - a[1]) / long, off = []
+  for (const k of bins.select(Math.min(a[0], b[0]) - 1, Math.min(a[1], b[1]) - 1, Math.max(a[0], b[0]) + 1, Math.max(a[1], b[1]) + 1, j => j)) {
+    const u = (east[k] - a[0]) * dx + (north[k] - a[1]) * dy, v = (north[k] - a[1]) * dx - (east[k] - a[0]) * dy
+    if (u > .5 && u < long - .5 && Math.abs(v) < 1 && above[k] < tall + .3) off.push(v)
+  }
+  if (off.length < 8) return false
+  off.sort((p, q) => p - q)
+  const middle = off[off.length >> 1], away = off.map(v => Math.abs(v - middle)).sort((p, q) => p - q)
+  return away[away.length >> 1] > .235 || away[Math.floor(away.length * .8)] > .42 && tall < 1.5
 }
 
 function spread(first, all, seed) {

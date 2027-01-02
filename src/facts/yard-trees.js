@@ -135,6 +135,8 @@ const clamp = (value, low, high) => Math.max(low, Math.min(high, value))
 /** Which kind looks like a tree so tall and so wide, and how tall it is drawn then. green: 1 if it keeps its leaves in winter, 2 if not. kind: what usually grows there. */
 export function kindFor(tall, width, kind, green, seed) {
   const fit = (one, low, high) => ({ kind: one, tall: clamp(width / SPECIES[one].spread, tall * low, tall * high) }), ratio = width / tall, needles = !SPECIES[kind].broad
+  // A cedar or a magnolia is as wide as it is high.
+  if (green === 1 && ratio > .7 && tall > 7) return fit(KIND.oak, .9, 1.25)
   if (green === 1 || needles && green !== 2) return ratio < .28 ? fit(KIND.cypress, .9, 1.35) : tall > 11 ? fit(kind === KIND.spruce ? kind : KIND.pine, .9, 1.15) : ratio < .75 ? fit(KIND.spruce, .9, 1.35) : fit(KIND.olive, .9, 1.2)
   if (kind === KIND.blossom && tall < 7.5 && ratio > .5) return fit(kind, .9, 1.25)
   if (!needles && !ROUND.includes(kind) && kind !== KIND.blossom) return fit(kind, .9, 1.25)
