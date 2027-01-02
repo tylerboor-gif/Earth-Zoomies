@@ -86,7 +86,7 @@ namespace
 	}
 
 	/** All pieces together get this many seconds of a frame, or this part of a slow one. */
-	const double PerFrame = 0.004, PerSecond = 0.15;
+	const double PerFrame = 0.004, PerSecond = 0.15, Hurry = 0.010; // the last while a trip waits for this piece
 }
 
 /** Gets the solid shapes of houses ready beside the game, in their order. That is most of the work, 5 ms for each house. Until bDone nobody else may touch the shapes that aren't ready. */
@@ -185,7 +185,7 @@ void AShowcaseArea::SetClose(bool bNear, const FVector& Around)
 	if (bNear == bClose || bLeaving) return;
 	bClose = bNear;
 	Turning = Solids;
-	Turned = 0.0;
+	Turned = TurnedMany = 0.0;
 	TurnedFrom = FPlatformTime::Seconds();
 	if (bClose)
 	{
@@ -248,7 +248,9 @@ void AShowcaseArea::Turn(double Until)
 		UStaticMeshComponent* const Part = Turning.Pop(EAllowShrinking::No).Get();
 		if (!Part) continue;
 		const bool bSolid = bClose && Part->GetVisibleFlag(); // a broken house is hidden, and its rubble lies there instead
+		const double Before = FPlatformTime::Seconds();
 		Part->SetCollisionEnabled(bSolid ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
+		if (Part->IsA<UInstancedStaticMeshComponent>()) TurnedMany += FPlatformTime::Seconds() - Before;
 		UStaticMesh* const Mesh = Part->GetStaticMesh();
 		if (!Mesh || !HouseOf.Contains(Part)) continue; // trees, cars and the like belong to all pieces together
 		if (!bClose) Soften(Mesh);
@@ -257,7 +259,7 @@ void AShowcaseArea::Turn(double Until)
 #endif
 	}
 	Turned += FPlatformTime::Seconds() - From;
-	if (Turning.IsEmpty()) UE_LOG(LogShowcase, Display, TEXT("%s: %s, %.0f ms of work in %.1f s."), *Piece, bClose ? TEXT("solid") : TEXT("only to be seen"), Turned * 1000.0, FPlatformTime::Seconds() - TurnedFrom);
+	if (Turning.IsEmpty()) UE_LOG(LogShowcase, Display, TEXT("%s: %s, %.0f ms of work, %.0f of it for trees and other copies, in %.1f s."), *Piece, bClose ? TEXT("solid") : TEXT("only to be seen"), Turned * 1000.0, TurnedMany * 1000.0, FPlatformTime::Seconds() - TurnedFrom);
 }
 
 void AShowcaseArea::Place()
@@ -281,7 +283,7 @@ void AShowcaseArea::Tick(float Seconds)
 	if (Frame != GFrameCounter)
 	{
 		Frame = GFrameCounter;
-		Until = FPlatformTime::Seconds() + FMath::Max(PerFrame, Seconds * PerSecond);
+		Until = FPlatformTime::Seconds() + FMath::Max(bAwaited && !bReady ? Hurry : PerFrame, Seconds * PerSecond);
 	}
 	if (bLeaving)
 	{
@@ -294,6 +296,7 @@ void AShowcaseArea::Tick(float Seconds)
 	if (!bReady)
 	{
 		if (!Loading || !Loading->HasLoadCompleted()) return;
+		if (Loaded == 0.0) Loaded = FPlatformTime::Seconds() - Began;
 		FZoomiesWork Work(TEXT("test area: putting models up"));
 		// In their order, ground first, but nothing waits for a model that Unreal is still working on.
 		int32 Left = 0;
@@ -317,7 +320,7 @@ void AShowcaseArea::Tick(float Seconds)
 		TArray<uint64> Keys;
 		HouseByKey.GetKeys(Keys);
 		if (UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this)) Events->TargetsLoaded(this, Keys);
-		UE_LOG(LogShowcase, Display, TEXT("%s stands after %.1f s, %llu MB free."), *Piece, FPlatformTime::Seconds() - Began, FPlatformMemory::GetStats().AvailablePhysical >> 20);
+		UE_LOG(LogShowcase, Display, TEXT("%s stands after %.1f s, its files were there after %.1f, %llu MB free."), *Piece, FPlatformTime::Seconds() - Began, Loaded, FPlatformMemory::GetStats().AvailablePhysical >> 20);
 		// Not before the graphics card has its copy.
 		Drawn.BeginFence();
 	}
@@ -366,6 +369,7 @@ void AShowcaseArea::Stand(int32 Index)
 	Component->SetStaticMesh(Mesh);
 	Component->SetupAttachment(RootComponent);
 	Component->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+	Component->SetGenerateOverlapEvents(false); // nobody listens, and Unreal would look for them each time it becomes solid
 	Component->bAffectDistanceFieldLighting = true;
 	if (Group.Reach > 0.0f) Component->SetCullDistance(Group.Reach);
 	if (Group.Kind == EKind::Tree) Sway(*Component, 4000);

@@ -187,7 +187,11 @@ void UShowcaseSubsystem::SetOff(const FZoomiesSpot& To)
 	Look = 0.0;
 	if (!Into) return;
 	Show(*Into, true);
-	if (Into->Area) Into->Area->SetClose(true, At);
+	if (Into->Area)
+	{
+		Into->Area->bAwaited = true;
+		Into->Area->SetClose(true, At);
+	}
 	if (!Into->Area || Into->Area->IsReady()) return;
 	Landing = Into->Id;
 	Stage->Hold(First);
