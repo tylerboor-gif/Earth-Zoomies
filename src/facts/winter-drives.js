@@ -1,7 +1,7 @@
 // The drives of homes in a photograph taken while the trees are bare, see winter.js. A drive is a stripe from the house to the street that is greyer and mostly
 // lighter than the lawn on either side of it, all the way. Branches, cars and shadows hide parts of it, so what most of its length says counts.
 import { fillShapes } from '../yards/outline.js'
-import { tracedDrives } from './traced-drives.js'
+import { besideLanes, tracedDrives } from './traced-drives.js'
 
 const ONE_CAR = 3, TWO_CARS = 5.6, REACH = 5.5, FARTHEST = 38
 const STEP = .5, ROW = 1, MARGIN = 2.4
@@ -190,11 +190,12 @@ const isSlanted = ({ score, edge }) => score >= SURE + LUCK && edge > .02
 
 /**
  * photo: { size, rgb } of the whole tile. homes: { id, ring } in pixels of a map whose corner lies at x0, y0 of the tile, which is `side` such pixels wide.
+ * lanes: 1 where the map has a lane or a drive.
  * walks: the sidewalks there, lists of points: they are concrete, and show how pale it is in this photograph. circles: the round ends of streets, [x, y, r] in pixels.
  * Returns a Map from id to { point, width, beside, pale, grey: of its tarmac, sure, front, foot: where a slanted one ends, traced: the points of one that winds }, for the homes whose drive one clearly sees, and { none: true } for those without one where there is no room for it, or where one would see it.
  */
-export function drivesInWinter(photo, homes, { roads, width, height, metre, x0 = 0, y0 = 0, side, walks = [], circles = [] }) {
-  const roofs = fillShapes(homes.map(({ ring }) => ring), width, height), map = { roads, roofs, width, height, metre, x0, y0, scale: photo.size / side }, grey = greyOf(photo, map), drives = new Map(), claims = [], cramped = []
+export function drivesInWinter(photo, homes, { roads, lanes, width, height, metre, x0 = 0, y0 = 0, side, walks = [], circles = [] }) {
+  const roofs = fillShapes(homes.map(({ ring }) => ring), width, height), nearLane = lanes?.includes(1) ? besideLanes(lanes, { width, height, metre }) : undefined, map = { roads, roofs, beside: nearLane, width, height, metre, x0, y0, scale: photo.size / side }, grey = greyOf(photo, map), drives = new Map(), claims = [], cramped = []
   if (!grey) return drives
   for (const home of homes) {
     const turn = turnOf(home.ring), sides = [0, 1, 2, 3].map(k => stripes(photo, grey, home, [Math.cos(turn + k * Math.PI / 2), Math.sin(turn + k * Math.PI / 2)], map)).filter(list => list?.length)
@@ -209,9 +210,11 @@ export function drivesInWinter(photo, homes, { roads, width, height, metre, x0 =
     if (sides.length && (sides.every(([{ rooms }]) => Math.max(...rooms) < ROOM) || sides.some(([{ long }]) => long < NEAR))) cramped.push(home.id)
   }
   claims.sort((a, b) => b.rank - a.rank)
+  // A stripe that runs along a lane is that lane.
+  const isLane = ({ point: [x, y], foot: [p, q] }) => { let along = 0; for (let k = 0; k < 12; k++) if (nearLane[Math.floor(y + (q - y) * k / 12) * width + Math.floor(x + (p - x) * k / 12)]) along++; return along > 7 }
   const taken = []
   for (const { home, foot, point, wide, beside, light, front, score, slant } of claims) {
-    if (drives.has(home.id) || taken.some(([x, y]) => Math.hypot(x - foot[0], y - foot[1]) < 3.5 * metre)) continue
+    if (drives.has(home.id) || nearLane && isLane({ point, foot }) || taken.some(([x, y]) => Math.hypot(x - foot[0], y - foot[1]) < 3.5 * metre)) continue
     taken.push(foot)
     drives.set(home.id, { point, width: wide === TWO_CARS ? 5.4 : 3, beside, light, sure: true, score, front, ...slant && { foot } })
   }
