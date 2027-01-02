@@ -1,20 +1,52 @@
 import { VectorTile } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
-import { fillShapes as fillConvex } from '../src/yards/outline.js'
+import { spread } from '../src/yards/spread.js'
 
 // What the street map says about a tile, so many dots to a side, and the finer map of where grass grows, one bit a dot, north-west first.
 export const DOTS = 2048, FINE = 4096
-/** The dots that streets, walks and drives cover, in the same form. meshes: metres from the middle of the tile. */
-export function stoneOf(meshes, wide, deep, counts) {
-  const shapes = []
-  for (const { position, colour, indices } of meshes) for (let i = 0; i < indices.length; i += 3) if (!counts || counts(colour[indices[i] * 4 + 3])) shapes.push([0, 1, 2].map(k => { const at = indices[i + k] * 3; return [(position[at] / wide + .5) * FINE, (.5 - position[at + 1] / deep) * FINE] }))
-  const bits = new Uint8Array(FINE * FINE / 8)
-  fillConvex(shapes, FINE, FINE).forEach((share, k) => { if (share > .3) bits[k >> 3] |= 1 << (k & 7) })
-  return bits
+/**
+ * The dots that streets, walks and drives cover, in the same form. meshes: metres from the middle of the tile.
+ * lanes: also where nobody plants a tree, which is streets, drives and garden walks. City sidewalks have their trees, and their kinds start at 200.
+ */
+export function stoneOf(meshes, wide, deep) {
+  const covers = [new Float32Array(FINE * FINE), new Float32Array(FINE * FINE)], ROWS = 4, [all, free] = covers
+  // A tile has a hundred thousand of these triangles, most of them a few dots high, so each is marked without any list.
+  for (const { position, colour, indices } of meshes) for (let i = 0; i < indices.length; i += 3) {
+    const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3, lane = !colour || colour[indices[i] * 4 + 3] < 200
+    const ay = (.5 - position[a + 1] / deep) * FINE, by = (.5 - position[b + 1] / deep) * FINE, cy = (.5 - position[c + 1] / deep) * FINE
+    const last = Math.min(FINE * ROWS - 1, Math.ceil(Math.max(ay, by, cy) * ROWS - .5) - 1)
+    let row = Math.max(0, Math.ceil(Math.min(ay, by, cy) * ROWS - .5))
+    if (row > last) continue
+    const ax = (position[a] / wide + .5) * FINE, bx = (position[b] / wide + .5) * FINE, cx = (position[c] / wide + .5) * FINE
+    for (; row <= last; row++) {
+      const y = (row + .5) / ROWS, line = (row >> 2) * FINE
+      let from = Infinity, to = -Infinity
+      if (cy > y !== ay > y) { const x = cx + (ax - cx) * (y - cy) / (ay - cy); from = x; to = x }
+      if (ay > y !== by > y) { const x = ax + (bx - ax) * (y - ay) / (by - ay); if (x < from) from = x; if (x > to) to = x }
+      if (by > y !== cy > y) { const x = bx + (cx - bx) * (y - by) / (cy - by); if (x < from) from = x; if (x > to) to = x }
+      if (from < 0) from = 0
+      if (to > FINE) to = FINE
+      for (let x = Math.floor(from); x < to; x++) {
+        const share = ((to < x + 1 ? to : x + 1) - (from > x ? from : x)) / ROWS
+        all[line + x] += share
+        if (lane) free[line + x] += share
+      }
+    }
+  }
+  const [stone, lanes] = covers.map(cover => {
+    const bits = new Uint8Array(FINE * FINE / 8)
+    for (let k = 0; k < cover.length; k++) if (cover[k] > .3) bits[k >> 3] |= 1 << (k & 7)
+    return bits
+  })
+  return { stone, lanes }
 }
 
-/** Where nobody plants a tree: streets, drives and garden walks. City sidewalks have their trees, and their kinds start at 200. */
-export const lanesOf = (meshes, wide, deep) => stoneOf(meshes, wide, deep, kind => kind < 200)
+/** These lanes, and what the photograph has shown since. */
+export function moreLanes(lanes, mesh, wide, deep) {
+  const more = stoneOf([mesh], wide, deep).lanes
+  for (let k = 0; k < more.length; k++) more[k] |= lanes?.[k] ?? 0
+  return more
+}
 
 /** Tells whether a spot, across and down the tile from 0 to 1, is sand. */
 export function sandOf(streets) {
@@ -51,5 +83,5 @@ export function fillShapes(shapes, size) {
       }
     }
   }
-  return Uint8Array.from(cover, value => Math.round(value * 255))
+  return spread(Uint8Array, cover, value => Math.round(value * 255))
 }

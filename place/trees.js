@@ -108,9 +108,16 @@ function covers(layers, footprints) {
 function calmed({ size, pixels }, cells = 128) {
   const wide = size / cells, result = new Float32Array(cells * cells * 3)
   for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) {
-    const sum = [0, 0, 0]
-    for (let y = 0; y < wide; y++) for (let x = 0; x < wide; x++) for (let c = 0; c < 3; c++) sum[c] += pixels[((j * wide + y) * size + i * wide + x) * 4 + 2 - c]
-    for (let c = 0; c < 3; c++) result[(j * cells + i) * 3 + c] = sum[c] / wide / wide
+    let red = 0, green = 0, blue = 0
+    for (let y = 0; y < wide; y++) for (let x = 0, at = ((j * wide + y) * size + i * wide) * 4; x < wide; x++, at += 4) {
+      red += pixels[at + 2]
+      green += pixels[at + 1]
+      blue += pixels[at]
+    }
+    const to = (j * cells + i) * 3
+    result[to] = red / wide / wide
+    result[to + 1] = green / wide / wide
+    result[to + 2] = blue / wide / wide
   }
   return (u, v) => {
     const at = (Math.min(cells - 1, Math.floor(v * cells)) * cells + Math.min(cells - 1, Math.floor(u * cells))) * 3
@@ -449,7 +456,7 @@ function pictureOf(kind, reach) {
 const HEAVY = 4000, FEWER = 4, WOOD = 450
 /** A model with every fourth of its cards, grown so that the crown stays as dense, and only the stoutest wood. */
 function thinned({ position, uv, normal, colour, indices, sections }) {
-  const old = position.length / 3, parent = Uint32Array.from({ length: old }, (_, i) => i), moved = Float32Array.from(position)
+  const old = position.length / 3, parent = Uint32Array.from({ length: old }, (_, i) => i), moved = new Float32Array(position)
   const rootOf = i => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i }
   for (let i = 0; i < indices.length; i += 3) parent[rootOf(indices[i])] = rootOf(indices[i + 1]), parent[rootOf(indices[i])] = rootOf(indices[i + 2])
   // Bark has corners twice where its picture is taken from another side, but it is one piece of wood.

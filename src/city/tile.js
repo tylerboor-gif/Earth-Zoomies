@@ -4,7 +4,7 @@ import { PbfReader } from 'pbf'
 import earcut from 'earcut'
 import { degreeMetres, smooth } from '../live-ground/recipe.js'
 import { makeRoadClearance, treeSites } from '../vegetation-sites.js'
-import { dress, identify, styleAt, usualHeight } from './identify.js'
+import { dress, identify, isOpen, styleAt, usualHeight } from './identify.js'
 import { addTerrace, terraceRoof } from './terrace.js'
 import { addParapet, adobeHeight, adobeLook, isAdobe, markAdobe } from './adobe.js'
 import { addBalconies, chaletHeight, chaletLook, isAlpine, isChalet } from './alpine.js'
@@ -576,6 +576,29 @@ function readBuildings(street, survey, maximum, toMetres) {
     if (!parts.has(part.parent)) parts.set(part.parent, [])
     parts.get(part.parent).push(part)
   }
+  for (const building of whole) {
+    const pieces = building.hasParts && parts.get(building.id)
+    if (!pieces) continue
+    building.columns = pieces.filter(({ area, height = 0, bottom }) => area < 6 && height - bottom > 3).length
+    // Many mappers draw only what differs as a part: one lower corner, a room on the roof. The rest stands as the map has the whole.
+    // In the middle of Paris one building in ten with parts was there, and the Louvre was a handful of pavilions.
+    // Gates, temples and whatever else hangs over open ground is meant to.
+    const sum = list => list.reduce((all, { area }) => all + area, 0), standing = pieces.filter(({ bottom }) => bottom <= 1)
+    const own = building.area - building.metres.slice(1).reduce((all, ring) => all + Math.abs(ring.reduce((twice, [x1, y1], i) => { const [x2, y2] = ring[(i + 1) % ring.length]; return twice + x1 * y2 - x2 * y1 }, 0)) / 2, 0)
+    if (own > 60 && sum(pieces) < own * .85 && building.columns < 6 && building.type !== 'roof' && !isOpen(building)) {
+      const tops = pieces.map(piece => piece.height ?? (piece.floors ?? 0) * 3.6).filter(Boolean), walls = standing.map(({ height, floors, roofHeight = 0 }) => height ? height - roofHeight : floors ? floors * 3.6 + 1 : 0).filter(tall => tall > 3).sort((a, b) => a - b)
+      const counted = building.floors ? building.floors * (building.subtype === 'entertainment' ? 5.4 : 3.6) + 1 : undefined
+      let height = building.height
+      // What the map calls the height of the whole may be that of its tower.
+      if (!height || Math.abs(Math.max(0, ...tops) / height - 1) < .05) height = Math.min(height ?? Infinity, counted ?? (walls.length > 2 ? walls[walls.length >> 1] : Infinity))
+      if (!standing.length) height = Math.min(height, ...pieces.map(({ bottom }) => bottom))
+      pieces.push({ ...building, id: `${building.id} rest`, key: `${building.key} rest`, parent: building.id, hasParts: false, bottom: 0, height: height < Infinity ? height : undefined })
+    }
+    // Maps often know how high a bell tower is, but not its spire: the campanile of St. Mark's would end in a flat slab.
+    const top = pieces.reduce((high, piece) => (piece.height ?? 0) > (high.height ?? 0) ? piece : high), rest = building.height - top.height
+    if (rest > 5 && rest < 45 && building.height < 160 && building.area < 900 && top.height > 20 && top.area > 12 && !top.roofShape && !['commercial', 'residential'].includes(building.subtype))
+      Object.assign(top, { height: building.height, roofShape: 'pyramidal', roofHeight: rest })
+  }
   if (whole.length > maximum) {
     whole.sort((a, b) => b.area * (b.height ?? 6) - a.area * (a.height ?? 6))
     whole.length = maximum
@@ -856,7 +879,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
     const base = building.base = (lowest + highest) / 2, low = lowest - 1.5
     building.floor = low
     building.roof = base + building.height
-    building.gable = { eave: low, triangles: stonePyramid(mesh, ring, low, base, building.height).map(points => points.map(([x, y, z]) => ({ ...toUnits(x, y), z }))) }
+    building.gable = { eave: low, triangles: stonePyramid(mesh, ring, low, base, building.height, building.material === 'glass' || /louvre/i.test(building.name ?? '')).map(points => points.map(([x, y, z]) => ({ ...toUnits(x, y), z }))) }
     return
   }
   const small = ['house', 'rowhouse', 'garage', 'shed'].includes(kind)
@@ -1614,8 +1637,8 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
     if (pieces?.length) {
       let lowest = Infinity
       for (const point of building.metres[0]) lowest = Math.min(lowest, groundAt(...point))
-      // Seats of government, museums and courts under a dome: white stone everywhere.
-      const domed = building.kind === 'civic' && pieces.some(piece => CURVES[piece.roofShape === 'round' ? 'dome' : piece.roofShape] && piece.roofShape !== 'pyramidal' && piece.area > 80)
+      // Palaces, and seats of government, museums and courts under a dome: white stone everywhere.
+      const domed = building.kind === 'civic' && (building.subtype === 'entertainment' || /^(library|museum|government|parliament|palace|courthouse|townhall)$/.test(building.type) || pieces.some(piece => CURVES[piece.roofShape === 'round' ? 'dome' : piece.roofShape] && piece.roofShape !== 'pyramidal' && piece.area > 80))
       for (const piece of pieces) {
         Object.assign(piece, { kind: building.kind, style: building.style, centre: building.centre, base: lowest, paint: piece.paint ?? building.paint, name: building.name, domed,
           material: piece.material ?? building.material,

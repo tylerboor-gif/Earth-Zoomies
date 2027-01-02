@@ -17,7 +17,7 @@ import { namesOf } from './signs.js'
 import { fillSeas, readSeas } from './seas.js'
 import { waterOf } from './water.js'
 import { withPonds } from './ponds.js'
-import { lanesOf, sandOf, stoneOf } from './cover.js'
+import { moreLanes, sandOf, stoneOf } from './cover.js'
 import { drape } from './drape.js'
 import { edgeNear } from './edge.js'
 import { skylineOf } from './skyline.js'
@@ -313,8 +313,8 @@ async function tile({ x, y, refinements, only, walks, bays, pools, ponds, moved 
     const { mesh, ranges } = merge(skins)
     addMesh(packer, 'FAR_', [block, 0], mesh, ranges)
   })
-  // Where no tree may stand. Worked out once somebody plants, see landscape().
-  let stone = old?.stone, treads = old?.treads
+  // What is paved, and where no tree may stand.
+  let stone = old?.stone, lanes = old?.lanes
   // Drives that the photograph shows elsewhere take their cars, mailboxes and bins with them.
   const pavings = blocks.map((list, block) => drawn[block].length === list.length ? drawn[block].map(({ skin }) => ({ skin: snug(skin.paving), index: 0 })) : old?.pavings[block] ?? [])
   const parking = bays?.length ? parkingOf(bays, source.grid, SIZE, made.wide, north, { region: 'america' }) : undefined
@@ -323,7 +323,7 @@ async function tile({ x, y, refinements, only, walks, bays, pools, ponds, moved 
   if (parkedCars.length) made.cars = new Float32Array([...made.cars, ...parkedCars])
   if (moved) {
     const drives = merge(pavings.flat()).mesh
-    treads = [...treads ?? [], drives]
+    lanes = moreLanes(lanes, drives, made.wide, north)
     addMesh(packer, 'ROAD', [1, 0], met(without(laid(drives, .005, .03), taken), true))
     // The wires hang from the poles that stand already.
     const rows = (list, homely) => { const some = []; for (let i = 0; i < list.length; i += 7) if (OF_HOMES.has(PROPS[list[i]].name) === homely) some.push(...list.subarray(i, i + 7)); return some }
@@ -335,14 +335,13 @@ async function tile({ x, y, refinements, only, walks, bays, pools, ponds, moved 
     const paths = pathsOf(walks ?? [], source.grid, SIZE, made.wide, north), together = skins => merge(skins.map(skin => ({ skin, index: 0 }))).mesh, flat = laid(parking ? together([paths, parking.lines]) : paths)
     // Water lies level, whatever the lawn around it does.
     addMesh(packer, 'ROAD', [2, 0], met(without(pools?.length ? together([flat, poolsOf(pools, source.grid, SIZE, made.wide, north)]) : flat, taken), true))
-    treads = [...treads ?? [], paths]
+    lanes = moreLanes(lanes, paths, made.wide, north)
   }
   // What the street map has is drawn already.
   if (only && ponds?.length) addMesh(packer, 'WATR', [0, 0], without(waterOf(new VectorTile(new PbfReader(new Uint8Array(withPonds(undefined, ponds)))).layers.water, source.grid, SIZE, made.wide, north, source.water), taken))
   if (!only) {
     const wires = [], street = skinOf(mesh, mesh.ranges.at(-1), FULL, wires), drives = merge(pavings.flat())
-    stone = stoneOf([street.paving, drives.mesh], made.wide, north)
-    treads = [street.paving, drives.mesh]
+    ;({ stone, lanes } = stoneOf([street.paving, drives.mesh], made.wide, north))
     // In pieces, so that several threads get them ready. Drives are ROAD 1 and walks ROAD 2.
     const roads = met(without(laid(street.paving, .04, .01), taken, .3), true), yards = met(without(laid(drives.mesh, .005, .03), taken), true)
     addPieces(packer, 'ROAD', roads, made.wide, north, 3, square => [0, square])
@@ -358,7 +357,7 @@ async function tile({ x, y, refinements, only, walks, bays, pools, ponds, moved 
   }
   latest = `${x}/${y}`
   kept.delete(latest)
-  kept.set(latest, { x, y, source, mesh, byKey, blocks, stone, treads, pavings, made: { props: made.props, lat, lon, wide: made.wide, deep: north, x, y, extent: made.extent, circles: made.circles, suburbBuildings: made.suburbBuildings, shrubs: made.shrubs, cars: made.cars, parkedCars }, refinements })
+  kept.set(latest, { x, y, source, mesh, byKey, blocks, stone, lanes, pavings, made: { props: made.props, lat, lon, wide: made.wide, deep: north, x, y, extent: made.extent, circles: made.circles, suburbBuildings: made.suburbBuildings, shrubs: made.shrubs, cars: made.cars, parkedCars }, refinements })
   forget()
   const bytes = packer.finish()
   return { bytes, about: { lat, lon, wide: made.wide, middle: source.grid[SIZE * SIZE >> 1] }, buildings: rows.length, incomplete: source.incomplete, loading: loaded - began, composing: composed - loaded, packing: performance.now() - composed }
@@ -371,7 +370,7 @@ async function keptTile(x, y) {
   await tile({ x, y, refinements: old?.refinements })
   const known = kept.get(key)
   // Drives and walks that the photograph has shown since are not drawn again, but no tree may stand there.
-  if (known && old) for (const name of ['stone', 'treads', 'lanes', 'made']) known[name] = old[name]
+  if (known && old) for (const name of ['stone', 'lanes', 'made']) known[name] = old[name]
   return known
 }
 
@@ -436,9 +435,8 @@ function lotsOf({ source, made }) {
 async function landscape({ x, y }) {
   const known = kept.get(`${x}/${y}`) ?? await keptTile(x, y)
   if (!known) throw new Error('This tile is not known.')
-  const { source, made, stone } = known
-  known.lanes ??= known.treads && lanesOf(known.treads, made.wide, made.deep)
-  return { land: { ...lotsOf(known), ground: source.grid, gridSize: source.size, shrubs: made.shrubs, cars: made.cars, poles: polesOf(made.props), stone, lanes: known.lanes } }
+  const { source, made, stone, lanes } = known
+  return { land: { ...lotsOf(known), ground: source.grid, gridSize: source.size, shrubs: made.shrubs, cars: made.cars, poles: polesOf(made.props), stone, lanes } }
 }
 
 /** Roofs that no outline has, each with the block where it stands. Where the game has made up a home for an address, that one moves there. */
