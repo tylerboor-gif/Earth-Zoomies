@@ -203,3 +203,11 @@ test('what is left between many parts is as high as most of them', () => {
   // 44 metres is what the map says about the whole, with its tower.
   assert.ok(!up.some(z => z > 31) && up.some(z => z > 28), `${Math.max(...up)}`)
 })
+
+test('the roof of a filling station stands on posts', () => {
+  const buildings = tileOf({ building: [[{ id: 'whole', class: 'roof', height: 5.5 }, [box(1980, 1985, 2050, 2015)]]] })
+  const { mesh } = composeTile({ x: X, y: Y, streets: tileOf({}), buildings, grid: new Float32Array(17 * 17).fill(GROUND), gridSize: 17, maximum: 50, ground: false })
+  const floats = new Float32Array(mesh.vertices.buffer ?? mesh.vertices), feet = new Set()
+  for (const i of mesh.indices) { const [x, y, z] = floats.subarray(i * 11, i * 11 + 3); if (z < GROUND + .5) feet.add(`${Math.round(x / 2)} ${Math.round(y / 2)}`) }
+  assert.ok(feet.size >= 6 && feet.size <= 40, `${feet.size} feet`)
+})

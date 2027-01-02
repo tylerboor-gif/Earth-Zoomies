@@ -1269,6 +1269,22 @@ function posts(mesh, piece, pieces) {
   }
 }
 
+/** The posts of a roof without walls: over the pumps of a filling station, parked cars, a platform. The map knows only the roof, and it hung in the air. taken: what stands at a spot already. */
+function legs(mesh, { metres, base, bottom, area }, groundAt, taken) {
+  const [ring] = metres, under = base + bottom
+  let edge = [1, 0], longest = 0
+  ring.forEach(([x, y], i) => { const [p, q] = ring[(i + 1) % ring.length], long = Math.hypot(p - x, q - y); if (long > longest) { longest = long; edge = [(p - x) / long, (q - y) / long] } })
+  const along = ring.map(([x, y]) => x * edge[0] + y * edge[1]), across = ring.map(([x, y]) => y * edge[0] - x * edge[1])
+  const spread = (list, most) => { const low = Math.min(...list), wide = Math.max(...list) - low, inset = Math.min(1.1, wide * .16), n = Math.min(14, Math.max(1, Math.ceil((wide - 2 * inset) / most))); return Array.from({ length: n + 1 }, (_, i) => low + inset + (wide - 2 * inset) * i / n) }
+  const thick = area > 120 ? .16 : .07
+  for (const a of spread(along, 8.5)) for (const b of spread(across, 13)) {
+    const spot = [a * edge[0] - b * edge[1], a * edge[1] + b * edge[0]]
+    if (!inRing(ring, spot) || metres.slice(1).some(hole => inRing(hole, spot)) || taken(spot)) continue
+    const ground = groundAt(...spot)
+    if (under - ground > 1.2) mesh.box(spot, thick, thick, edge, ground - .3, under + .05, [176, 177, 174])
+  }
+}
+
 const centreOf = ring => [0, 1].map(k => ring.reduce((sum, p) => sum + p[k], 0) / ring.length)
 
 /** How wide the opening in the middle of a dome is, as a part of the whole. 0 if it is no such opening. */
@@ -1715,6 +1731,7 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
         building.bottom = Math.max(building.bottom, building.height - .6)
       }
       raise(mesh, building, groundAt, roadNear, toUnits, town)
+      if (building.kind === 'canopy' && building.bottom > 1.8) legs(mesh, building, groundAt, spot => { const { x: px, y: py } = toUnits(...spot); return spotted.near(...spot).some(other => other !== building && other.kind !== 'canopy' && contains(other, px, py)) })
       solid.push(building)
     }
   }
