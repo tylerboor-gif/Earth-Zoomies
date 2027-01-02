@@ -25,12 +25,31 @@
 #include "VertexFactory.h"
 #include "ZoomiesCoreLog.h"
 
+#if PLATFORM_MAC
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
+
 using namespace ZoomiesPace;
 
 namespace
 {
-	/** An M2 Pro has ten cores or more, and Metal makes only a few at a time in any case. */
-	constexpr int32 ThreadCount = 4;
+	/** The game itself needs about four cores, also behind the welcome screen. An M2 Pro has ten or more. */
+	int32 ThreadCount() { return FMath::Clamp(FPlatformMisc::NumberOfCoresIncludingHyperthreads() - 4, 2, 6); }
+
+	/** Metal makes only a few pipelines at a time, whoever asks, unless it is told to use all cores. Unreal doesn't tell it. */
+	void AskMetalForMore()
+	{
+#if PLATFORM_MAC
+		if (!IsMetalPlatform(GMaxRHIShaderPlatform)) return;
+		void* const Device = GDynamicRHI->RHIGetNativeDevice();
+		const SEL More = sel_registerName("setShouldMaximizeConcurrentCompilation:");
+		if (!Device || !class_respondsToSelector(object_getClass((id)Device), More)) return;
+		using FMessage = void (*)(void*, SEL, BOOL);
+		reinterpret_cast<FMessage>(&objc_msgSend)(Device, More, YES);
+#endif
+	}
+
 	/** Of one kind of shader, so many variants at most that nobody has asked for yet. */
 	constexpr int32 MostSpare = 12;
 
@@ -80,7 +99,8 @@ FPacePipelines::FPacePipelines(bool bInSpare)
 	: bSpare(bInSpare)
 {
 	Threads.Reset(FQueuedThreadPool::Allocate());
-	Threads->Create(ThreadCount, 1024 * 1024, TPri_BelowNormal, TEXT("ZoomiesPipelines"));
+	Threads->Create(ThreadCount(), 1024 * 1024, TPri_BelowNormal, TEXT("ZoomiesPipelines"));
+	AskMetalForMore();
 }
 
 FPacePipelines::~FPacePipelines()

@@ -18,7 +18,7 @@ Keeps the game smooth on the computer it runs on, and tells the log what was slo
 
 Before a graphics chip can use a shader it needs a recipe for it, which Unreal calls a pipeline, and Metal takes 20 to 100 ms for each. Unreal can make them ahead, but that part is left out when a game is played from the editor, as ours is. And nothing of the world is drawn behind the welcome screen. So in number 8 the first trip and fall stood still for them about 200 times.
 
-`PacePipelines` makes them while the welcome screen is open, on four threads of its own, through the same functions as Unreal's renderer:
+`PacePipelines` makes them while the welcome screen is open, on up to six threads of its own, through the same functions as Unreal's renderer. It also tells Metal to use all cores for them (`shouldMaximizeConcurrentCompilation`), which Unreal doesn't:
 
 - Unreal's own compute shaders: those that this computer has used before (`Saved/Pipelines/shaders.txt`, written during and after each flight), then those in `Resources/shaders.txt`. That list comes from flights in the cloud, drawn with Vulkan. A name that means nothing on a Mac is left out. Afterwards, without anyone waiting for it, up to 12 other variants of each.
 - Our materials, in every way in which Unreal might draw them: all `M_*` of the folders in `Everywhere` (`ZoomiesPace.cpp`), and first those of the test area. A new plugin with materials belongs in that list.
