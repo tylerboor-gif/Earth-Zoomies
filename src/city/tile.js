@@ -1434,8 +1434,18 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
       whole.push({ ...newHome(`address:${id}`, ring, outer, bounds, px, py), drive, unseen: true })
     }
   }
+  // And those that only a laser scan knows. The list of homes tells nothing about a shed.
+  const sheds = new Set()
+  for (const { id, ring: corners, area, block } of refinements?.added ?? []) {
+    const ring = corners.map(([u, v]) => toMetres(u * EXTENT, v * EXTENT)), outer = corners.map(([u, v]) => ({ x: u * EXTENT, y: v * EXTENT })), bounds = footprintBounds(outer), invented = whole.find(one => one.id === id)
+    const home = { ...newHome(id, ring, outer, bounds, (bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2), block, type: area < 24 ? 'shed' : area < 62 ? 'garage' : 'house' }
+    // Outlines run clockwise, as those of the map do.
+    if (invented) Object.assign(invented, home, { unseen: false, drive: undefined, centre: undefined })
+    else whole.push(home)
+    if (area < 62) { home.driveless = true; sheds.add(invented ?? home) }
+  }
   const tracks = readTracks(street.transportation, toMetres, EXTENT), stations = takeStations(whole, tracks)
-  if (listed) takeList(whole, listed, (a, b) => toUnits((b - lon) * metres.east, (a - lat) * metres.north), EXTENT / wide)
+  if (listed) takeList(sheds.size ? whole.filter(one => !sheds.has(one)) : whole, listed, (a, b) => toUnits((b - lon) * metres.east, (a - lat) * metres.north), EXTENT / wide)
   const circles = AMERICA.includes(styleAt(lat, lon)) ? turningCircles(street.transportation, (u, v) => toMetres(u * EXTENT, v * EXTENT), whole.map(({ metres: [ring], area, facts }) => ({ ring, area, year: facts?.year }))) : []
   roadNear.circles(circles)
   const surveys = listed ? withGuesses(whole, refinements?.surveys) : refinements?.surveys

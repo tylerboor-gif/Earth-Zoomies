@@ -223,6 +223,8 @@ private:
 	TMap<uint64, FTransform> NewParked;
 	/** Drives, which move to where the photograph shows them. */
 	TWeakObjectPtr<UStaticMeshComponent> Drives;
+	/** The place whose drives were asked for last. Older ones may be ready after them. */
+	const void* DrivesFrom = nullptr;
 	TMap<TWeakObjectPtr<const UPrimitiveComponent>, int32> ByComponent;
 	TQueue<TSharedPtr<FPrepared>, EQueueMode::Mpsc> Waiting;
 };

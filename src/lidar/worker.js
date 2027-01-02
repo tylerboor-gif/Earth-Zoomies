@@ -6,6 +6,7 @@ import { Bins, drift, fitRoof } from './fit.js'
 import { groundFrom, heightGrid } from './grid.js'
 import { blocksOf } from '../facts/blocks.js'
 import { fenceRow, fencesIn } from '../facts/fences.js'
+import { unmapped } from '../facts/unmapped.js'
 import { filesOf, nodesNear, readPoints, withinBudget } from './octree.js'
 import { planeAt, sourcesAt } from './sources.js'
 
@@ -151,7 +152,7 @@ const surveyOf = ({ angle, parts }) => {
 const withForm = (survey, blocks) => { const all = survey ?? surveyOf(blocks); return { ...all, ridge: Math.max(all.ridge, surveyOf(blocks).ridge), blocks } }
 
 /** The true forms, those nearest to him first. They take a while, so they come in a few lots. */
-async function shape(id, homes, surveys, began) {
+async function shape(id, homes, surveys, began, extra) {
   const { close } = scan, near = homes.filter(home => away(home.ring) < close + 60).sort((a, b) => away(a.ring) - away(b.ring))
   let lot = {}, sent = performance.now(), many = 0, size = 0
   for (const home of near) {
@@ -159,7 +160,7 @@ async function shape(id, homes, surveys, began) {
     await new Promise(resolve => setTimeout(resolve))
     if (scan?.id !== id) return
     let blocks
-    try { blocks = formOf(home, surveys[home.id], homes) } catch (error) { console.warn(`The form of a house: ${error.message}`) }
+    try { blocks = formOf(home, surveys[home.id], scan.homes) } catch (error) { console.warn(`The form of a house: ${error.message}`) }
     // Further away the points are too few for a last word.
     if (blocks || away(home.ring) < close) forms.set(home.id, blocks ?? false)
     if (forms.size > 3000) forms.delete(forms.keys().next().value)
@@ -168,29 +169,33 @@ async function shape(id, homes, surveys, began) {
     lot[home.id] = withForm(surveys[home.id], blocks)
     // First those around him, then rarely: each lot has the tiles put together again.
     if (++size < 14 || many > 14 && performance.now() - sent < 6000) continue
-    self.postMessage({ id, surveys: lot, more: true })
+    self.postMessage({ id, surveys: lot, more: true, extra })
     lot = {}
     size = 0
     sent = performance.now()
   }
-  self.postMessage({ id, surveys: lot, more: true, done: true, asked: homes.length, shaped: many, time: performance.now() - began })
+  self.postMessage({ id, surveys: lot, more: true, extra, done: true, asked: homes.length, shaped: many, time: performance.now() - began })
 }
 
-/** The fences around him, in metres from the middle of the scan, where the map has its houses. */
-function fence(id, homes) {
-  const began = performance.now(), [dx, dy] = scan.shift, { points } = scan.bins
-  scan.fenced = true
+/** What the map does not have: fences, sheds, garages and homes around him, in metres from the middle of the scan, in line with the map. */
+function look(id, homes) {
+  const began = performance.now(), [dx, dy] = scan.shift, { points } = scan.bins, reach = Math.min(FENCED, scan.reach), back = ([x, y]) => [x - dx, y - dy]
+  scan.looked = true
   try {
-    const found = fencesIn(points, points.above, homes.map(({ ring }) => ring.map(([x, y]) => [x + dx, y + dy])), Math.min(FENCED, scan.reach))
-    for (const one of found) for (const end of [one.a, one.b]) { end[0] -= dx; end[1] -= dy }
-    if (found.length) self.postMessage({ id, fences: found.map(fenceRow), time: performance.now() - began })
+    // Homes that only an address tells of stand where nobody has measured them.
+    const rings = homes.filter(({ id }) => !id.startsWith('address:')).map(({ ring }) => ring.map(([x, y]) => [x + dx, y + dy])), fences = fencesIn(points, points.above, rings, reach)
+    const added = unmapped(points, points.above, rings, fences, reach).map(({ ring, low, tall, box, area }) => ({ ring: ring.map(back).reverse(), low, tall, turn: box.angle, area }))
+    if (fences.length || added.length) self.postMessage({ id, fences: fences.map(one => fenceRow({ ...one, a: back(one.a), b: back(one.b) })), added, time: performance.now() - began })
   } catch (error) {
-    console.warn(`The fences: ${error.message}`)
+    console.warn(`The yards in the scan: ${error.message}`)
   }
 }
 
-function fit({ id, homes, blocks }) {
+/** extra: homes that look() has found, after all others. */
+function fit({ id, homes, blocks, extra }) {
   if (scan?.id !== id) return
+  scan.homes = extra ? [...scan.homes, ...homes] : homes
+  if (extra) for (const home of homes) forms.delete(home.id)
   const began = performance.now()
   if (!scan.shift) {
     const sample = homes.slice().sort((a, b) => away(a.ring) - away(b.ring)).slice(0, 24)
@@ -202,9 +207,9 @@ function fit({ id, homes, blocks }) {
     const form = blocks && forms.get(home.id)
     if (survey || form) surveys[home.id] = form ? withForm(survey, form) : survey
   }
-  self.postMessage({ id, surveys, asked: homes.length, time: performance.now() - began })
-  if (blocks && !scan.fenced) fence(id, homes)
-  if (blocks) void shape(id, homes, surveys, performance.now())
+  self.postMessage({ id, surveys, asked: homes.length, extra, time: performance.now() - began })
+  if (blocks && !scan.looked) look(id, homes)
+  if (blocks) void shape(id, homes, surveys, performance.now(), extra)
 }
 
 self.onmessage = ({ data }) => {

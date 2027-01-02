@@ -28,10 +28,11 @@ function sceneOf(place) {
     } else for (let i = 0; i < mesh.sections.length; i += 3) parts[mesh.sections[i]].push([mesh, mesh.sections[i + 1], mesh.sections[i + 2]])
   }
   const far = new Map(), middle = new Map(), rest = [], count = {}
+  const drives = blocks.findLast(({ name, data }) => name === 'ROAD' && meshOf(data).low === 1)
   for (const { name, data, better } of blocks) {
     if (name === 'FAR_') { const mesh = meshOf(data); if (mesh.index.length) far.set(mesh.low, mesh) }
     else if (name === 'MID_') { const mesh = meshOf(data); middle.set(mesh.low, mesh) }
-    else if (['ROAD', 'THNG', 'WIRE', 'WATR', 'LAND', 'FARX'].includes(name) && (!better || name === 'ROAD') && !(name === 'ROAD' && !better && meshOf(data).low === 1 && blocks.some(one => one.better && one.name === 'CARS'))) rest.push(meshOf(data))
+    else if (['ROAD', 'THNG', 'WIRE', 'WATR', 'LAND', 'FARX'].includes(name) && (!better || name === 'ROAD') && !(name === 'ROAD' && data !== drives?.data && meshOf(data).low === 1)) rest.push(meshOf(data))
   }
   for (const mesh of near.values()) add(mesh)
   for (const [block, mesh] of far) add(middle.get(block) ?? mesh, full)
