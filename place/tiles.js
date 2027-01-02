@@ -184,7 +184,7 @@ function pavedOf(buildings, wide, deep, sandy) {
   const step = 24, across = Math.ceil(wide / step) + 1, down = Math.ceil(deep / step) + 1, sums = new Float32Array(across * down)
   for (const building of buildings) {
     if (building.bottom > 3) continue
-    const [x, y] = building.centre, reach = 55 + Math.sqrt(building.area) / 2, i0 = (x + wide / 2) / step, j0 = (y + deep / 2) / step, r = Math.ceil(reach / step), worth = building.area * (isUrban(building) ? 1 : HOMELY.has(building.kind) ? -2 : 0)
+    const [x, y] = building.centre, reach = 55 + Math.sqrt(building.area) / 2, i0 = (x + wide / 2) / step, j0 = (y + deep / 2) / step, r = Math.ceil(reach / step), worth = building.area * (isUrban(building) || building.chalet && building.area > 220 ? 1 : building.chalet ? 0 : HOMELY.has(building.kind) ? -2 : 0)
     if (worth) for (let j = Math.max(0, Math.floor(j0 - r)); j <= Math.min(down - 1, j0 + r); j++) for (let i = Math.max(0, Math.floor(i0 - r)); i <= Math.min(across - 1, i0 + r); i++) {
       sums[j * across + i] += Math.min(worth, 5000) * Math.max(0, 1 - Math.hypot(i - i0, j - j0) * step / reach)
     }

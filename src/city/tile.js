@@ -6,6 +6,7 @@ import { degreeMetres, smooth } from '../live-ground/recipe.js'
 import { makeRoadClearance, treeSites } from '../vegetation-sites.js'
 import { dress, identify, styleAt, usualHeight } from './identify.js'
 import { addTerrace, terraceRoof } from './terrace.js'
+import { addBalconies, chaletHeight, chaletLook, isAlpine, isChalet } from './alpine.js'
 import { addChimney, addDormers, addPorch, addSteeple, edgeRoof, roofOver } from './homes-roof.js'
 import { blackDrive, CRAFTSMAN, HOMES, COLONIAL, styleHome, trimOf } from './homes-style.js'
 import { addBay, addBed, addLamp, addMeter, addRoofDetails, addStoneFoot, bayFor, dressed } from './home-details.js'
@@ -659,7 +660,7 @@ function readRoads(layer, toMetres, widths) {
 }
 
 /** Sort every footprint into a kind, using its neighbours as well as its own size. */
-function classify(whole, street, places, lat, lon, surveys) {
+function classify(whole, street, places, lat, lon, surveys, groundAt) {
   const landAt = readLand(street), placeIn = readPlaces(street, places)
   const near = new Cells(120), corners = new Map()
   whole.forEach((building, index) => {
@@ -736,6 +737,12 @@ function classify(whole, street, places, lat, lon, surveys) {
     if (building.garden) building.height = Math.max(building.height ?? (building.seed < .45 ? 8.4 : 11.3), 6.4)
     // Most of the smaller pyramids have no height on the map. Their sides usually rise at about 50 degrees.
     if (isPyramid(building)) building.height ??= wide * .6
+    if (isAlpine(lat, lon, groundAt(x, y), building.seed)) building.style = 'alpine'
+    if (building.style === 'alpine' && isChalet(building)) {
+      building.kind = 'house'
+      building.chalet = true
+      building.height ??= building.floors ? building.floors * 2.75 + 2.2 : chaletHeight(building.area, building.seed)
+    }
     building.height ??= building.floors ? building.floors * 3.1 + 1 : usualHeight(building.kind, building.area, building.seed)
     building.height = Math.max(building.height, building.bottom + .5, 2.2)
   }
@@ -783,8 +790,8 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   const [ring] = metres
   const homely = HOMES.includes(kind)
   if (homely) judge(building, mesh.where, groundAt)
-  const look = homely ? dressBy(styleHome(dress(kind, building.style, seed, building), building, mesh.where), building, mesh.where) : dress(kind, building.style, seed, building)
-  const era = (look.era ?? 0) * 32, trim = homely ? trimOf(look.era, seed) : [226, 223, 214]
+  const usual = homely ? dressBy(styleHome(dress(kind, building.style, seed, building), building, mesh.where), building, mesh.where) : dress(kind, building.style, seed, building), look = building.chalet ? chaletLook(usual, seed) : usual
+  const era = (look.era ?? 0) * 32, trim = look.timber ?? (homely ? trimOf(look.era, seed) : [226, 223, 214])
   const urban = isUrban(building) ? urbanLook(building, town.city) : undefined
   const colour = urban?.colour ?? (isHome(kind) ? building.paint : aged(building.paint)) ?? look.colour
   // The spires of a great church are stone to the tip.
@@ -820,6 +827,8 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   building.base = base
   const floor = base + building.bottom
   let shape = urban && look.shape === 'mansard' && !urban.mansard ? 'flat' : urban?.mansard ? 'mansard' : look.shape
+  // Snow slides off large hotels too.
+  if (building.style === 'alpine' && urban && building.height < 30) shape = 'gable'
   if (building.roofShape === 'flat') shape = 'flat'
   else if (['gabled', 'gambrel'].includes(building.roofShape) && shape !== 'cone') shape = 'gable'
   else if (['hipped', 'pyramidal', 'half_hipped'].includes(building.roofShape)) shape = 'hip'
@@ -926,6 +935,13 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   // Tells the shader that these walls belong to a terrace.
   mesh.family = terrace ? 1 : look.below ? 2 + look.below.index : 0
   const doorsteps = {}
+  if (building.chalet && building.bottom <= 0 && seed * 59.3 % 1 < .82) {
+    const way = outward(ring[front], ring[(front + 1) % ring.length], false)
+    ring.forEach((a, i) => {
+      const b = ring[(i + 1) % ring.length], n = outward(a, b, false)
+      if (i === front || Math.abs(n[0] * way[0] + n[1] * way[1]) > .9 && atGable(gableEnds, a, b, n)) addBalconies(mesh, a, b, n, { floor, top: wallTop, colour: look.timber, seed: seed + i * .17 })
+    })
+  }
   const parapet = pitched || small || building.parent ? 0 : Math.min(1, .3 + building.height * .03)
   metres.forEach((loop, index) => loop.forEach((a, i) => {
     const b = loop[(i + 1) % loop.length]
@@ -1003,7 +1019,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
     const stretches = bays.map(([size, flag]) => ({ from: reached, to: reached += size, flag }))
     for (const { from, to, flag } of stretches) if (flag === DOOR) porch = { from: (from + to) / 2 - half - .3, to: (from + to) / 2 + half + .3 }
     const storey = storeyOf(wallTop)
-    if (home && small) for (const stretch of stretches) {
+    if (home && small && !building.chalet) for (const stretch of stretches) {
       if (stretch.flag !== WINDOWS || stretch.to > width + .1) continue
       bay ??= bayFor(stretch, porch, { era: look.era, seed, storeys: Math.round(wallTop / storey), kind })
     }
@@ -1389,7 +1405,7 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
   const tracks = readTracks(street.transportation, toMetres, EXTENT), stations = takeStations(whole, tracks)
   if (listed) takeList(whole, listed, (a, b) => toUnits((b - lon) * metres.east, (a - lat) * metres.north), EXTENT / wide)
   takeHouses(whole, refinements?.surveys, toUnits, footprintBounds)
-  classify(whole, street, spots, lat, lon, refinements?.surveys)
+  classify(whole, street, spots, lat, lon, refinements?.surveys, groundAt)
   mesh.yards = new HomeYards()
   // Between towers a flat photograph never looks right, so a downtown stands at any height.
   mesh.where = [lat, lon]
