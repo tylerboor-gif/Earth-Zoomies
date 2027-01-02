@@ -8,7 +8,11 @@ import os, sys, tarfile, zipfile, zlib
 
 new, older = sys.argv[1], sys.argv[2:]
 LAND = "Plugins/ZoomiesShowcase/Content/Place/"
-ALWAYS = {"package.txt", "start.sh", "app.applescript", "icon.icns", "READ ME.txt"}
+ALWAYS = {"package.txt", "start.sh", "app.applescript", "icon.icns", "READ ME.txt"}  # and small files that Unreal may have written anew:
+
+
+def always(path):
+    return path in ALWAYS or path.startswith("Config/") or path.endswith((".uproject", ".uplugin"))
 
 
 def crc(path):
@@ -43,7 +47,7 @@ if LAND + "land.tar.xz" not in mine:
             whole.update({LAND + one.name: one.size for one in tar if one.isfile()})
 kept = 0
 for path, full in mine.items():
-    if path not in ALWAYS and all(path in pack and pack[path] == (whole[path], crc(full)) for pack in packs):
+    if not always(path) and all(path in pack and pack[path] == (whole[path], crc(full)) for pack in packs):
         os.remove(full)
         kept += 1
 for folder, _, _ in os.walk(new, topdown=False):
@@ -54,5 +58,5 @@ with open(os.path.join(new, "files.txt"), "w") as file:
     base = zipfile.ZipFile(older[0])
     needs = next(base.read(name).decode().split()[2] for name in base.namelist() if name.endswith("/package.txt") and name.count("/") == 1)
     file.write(f"update to {needs}\n")
-    file.writelines(f"{whole[path]} {path}\n" for path in sorted(whole) if path not in ALWAYS | links)
+    file.writelines(f"{whole[path]} {path}\n" for path in sorted(whole) if path not in links and not always(path))
 print(f"An update to number {needs}: {len(mine) - kept} files new or changed, {kept} the same as before, {len(whole) - len(mine)} of the land stay")

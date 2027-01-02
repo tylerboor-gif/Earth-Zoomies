@@ -114,7 +114,7 @@ write_report() { # where it stopped, and "short" to leave out what takes long to
 		echo "Unreal: $engine"
 		echo "it may run the homes' script fast: $(codesign -d --entitlements - "$engine/Engine/Binaries/Mac/UnrealEditor.app" 2>&1 | grep -oE 'allow-jit|allow-unsigned-executable-memory' | sort -u | tr '\n' ' ')"
 		df -h "$HOME" 2>&1 | tail -1
-		echo; echo "===== how long the last install took"; cat "$logs/times.txt" 2>/dev/null
+		echo; echo "===== how long the installs took"; cat "$logs/times.txt" 2>/dev/null
 		for log in "$logs"/app.txt "$logs"/build*.txt "$logs"/worker.txt "$logs"/make*.txt "$logs"/later.txt "$logs"/game*.txt; do
 			[ -f "$log" ] || continue
 			name=$(basename "$log" .txt)
@@ -364,7 +364,8 @@ unpack
 add_wonders
 mkdir -p "$logs"
 rm -f "$logs"/build*.txt "$logs"/worker.txt "$logs"/make*.txt
-rm -f "$logs/times.txt"; clock "copying and unpacking" $began
+{ tail -n 200 "$logs/times.txt" 2>/dev/null; echo; echo "number $(number < "$home/package.txt"), $(date)"; } > "$logs/times.new"; mv -f "$logs/times.new" "$logs/times.txt"
+clock "copying and unpacking" $began
 date > "$home/Saved/began.txt"
 caffeinate -i -w $$ 2>/dev/null &
 
