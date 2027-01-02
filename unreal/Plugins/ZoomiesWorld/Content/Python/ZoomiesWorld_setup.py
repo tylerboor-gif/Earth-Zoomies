@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 38
+VERSION = 39
 HOME = "/ZoomiesWorld/Materials"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -197,6 +197,7 @@ Roughness = Rough;
 return saturate(Colour);
 """
 
+# Sheet metal on roofs is painted, so it shines as paint does: as bare metal a red roof looked nearly black.
 # Material: scan, share of the scan's own colour, depth of its form, roughness, metal, and what is drawn on top.
 SLOTS = {
     "Siding": ("stucco", 0.25, 0.25, 0.62, 0.0, SIDING + SPLASH), "Battens": ("stucco", 0.25, 0.25, 0.62, 0.0, BATTENS + SPLASH),
@@ -204,7 +205,7 @@ SLOTS = {
     "Stucco": ("stucco", 0.8, 0.8, 0.88, 0.0, SPLASH), "Concrete": ("cast", 0.7, 0.8, 0.80, 0.0, ""), "Tile": ("stucco", 0.3, 0.2, 0.35, 0.0, ""),
     "Metal": ("stucco", 0.15, 0.1, 0.42, 0.6, ""), "Barn": ("boards", 0.8, 1.0, 0.80, 0.0, BATTENS), "Foundation": ("concrete", 0.7, 0.8, 0.88, 0.0, SPLASH),
     "Trim": ("stucco", 0.12, 0.12, 0.48, 0.0, ""), "Door": ("stucco", 0.10, 0.10, 0.42, 0.0, ""), "RoofShingle": ("shingles", 0.8, 1.0, 0.92, 0.0, SHINGLES),
-    "RoofTile": ("clay", 0.6, 1.0, 0.80, 0.0, ""), "RoofMetal": ("stucco", 0.15, 0.1, 0.40, 0.7, SEAMS),
+    "RoofTile": ("clay", 0.6, 1.0, 0.80, 0.0, ""), "RoofMetal": ("stucco", 0.15, 0.1, 0.45, 0.15, SEAMS),
     "Soil": ("soil", 0.9, 1.0, 0.95, 0.0, ""),
 }
 

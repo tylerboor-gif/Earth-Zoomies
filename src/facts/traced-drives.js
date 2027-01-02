@@ -47,6 +47,31 @@ class Queue {
 }
 const ROUND = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]]
 
+// Metres that a lane of the map may lie beside where the photograph shows it.
+const ASTRAY = 3.6
+/** For every spot right beside a lane the nearest spot of that lane, as its number and one more. lanes: 1 where the map has one. */
+export function besideLanes(lanes, { width, height, metre }) {
+  const beside = new Int32Array(width * height), far = ASTRAY * metre
+  let edge = []
+  for (let y = 1; y < height - 1; y++) for (let x = 1; x < width - 1; x++) {
+    const at = y * width + x
+    if (!lanes[at]) continue
+    beside[at] = at + 1
+    if (!(lanes[at - 1] && lanes[at + 1] && lanes[at - width] && lanes[at + width])) edge.push(at)
+  }
+  while (edge.length) {
+    const next = []
+    for (const at of edge) for (const [dx, dy] of ROUND) {
+      const x = at % width + dx, y = Math.floor(at / width) + dy, spot = y * width + x, source = beside[at] - 1
+      if (x < 0 || y < 0 || x >= width || y >= height || beside[spot] || Math.hypot(source % width - x, Math.floor(source / width) - y) > far) continue
+      beside[spot] = source + 1
+      next.push(spot)
+    }
+    edge = next
+  }
+  return beside
+}
+
 /** The corners that matter of a line: it never lies farther than this from the whole one. */
 function corners(line, far) {
   const a = line[0], b = line.at(-1), long = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
@@ -74,9 +99,10 @@ function poured(line, ring, metre) {
 
 /**
  * photo: { size, rgb } of the whole tile. homes: { id, ring } in pixels of a map, see winter-drives.js, and only those without a drive. grey: of its streets in the photograph. roofs, roads: one value a pixel.
+ * beside: see besideLanes(). Who comes to a lane has arrived, also where the photograph shows it a little beside the map: or else the same lane would be there twice.
  * lines: drives that are known, [from, to]: another one may end there. Returns a Map from id to { points: from the house to the street, width, light, score }.
  */
-export function tracedDrives(photo, homes, grey, { roads, roofs, width, height, metre, x0, y0, scale }, lines = []) {
+export function tracedDrives(photo, homes, grey, { roads, roofs, beside, width, height, metre, x0, y0, scale }, lines = []) {
   const found = new Map()
   if (!homes.length || !grey) return found
   const { plane, light } = pavedness(photo, grey, { width, height, x0, y0, scale }), ways = new Uint8Array(width * height), reach = Math.ceil(FARTHEST * metre), box = reach * 2 + 1, cost = new Float32Array(box * box), from = new Int32Array(box * box)
@@ -100,7 +126,7 @@ export function tracedDrives(photo, homes, grey, { roads, roofs, width, height, 
     let end = -1
     while (queue.what.length) {
       const k = queue.pop(), i = k % box, j = (k - i) / box, at = (j + top) * width + i + left
-      if (roads[at] || ways[at]) { end = k; break }
+      if (roads[at] || ways[at] || beside?.[at]) { end = k; break }
       if (cost[k] < 0) continue
       const here = cost[k]
       cost[k] = -1 - here
@@ -118,6 +144,8 @@ export function tracedDrives(photo, homes, grey, { roads, roofs, width, height, 
     const points = []
     for (let k = end; k >= 0; k = from[k]) points.push([k % box + left + .5, (k - k % box) / box + top + .5])
     points.reverse()
+    const last = (Math.floor(points.at(-1)[1])) * width + Math.floor(points.at(-1)[0]), lane = roads[last] || ways[last] ? 0 : beside?.[last]
+    if (lane) points.push([(lane - 1) % width + .5, Math.floor((lane - 1) / width) + .5])
     const long = points.reduce((sum, p, i) => i ? sum + Math.hypot(p[0] - points[i - 1][0], p[1] - points[i - 1][1]) : 0, 0) / metre, straight = Math.hypot(points.at(-1)[0] - points[0][0], points.at(-1)[1] - points[0][1]) / metre
     if (long < SHORTEST || long > straight * WINDING) continue
     // Grey along its middle, and greyer than what lies beyond its edges. Those are found at every step, and the line moves between them.

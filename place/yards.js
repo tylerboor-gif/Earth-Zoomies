@@ -285,7 +285,26 @@ export async function clearYards({ size, pixels }, near, land, rest, closed, win
   for (let j = 0; j < parts; j++) for (let i = 0; i < parts; i++) {
     const x0 = Math.max(0, i * share - rim), y0 = Math.max(0, j * share - rim), width = Math.min(side, (i + 1) * share + rim) - x0, height = Math.min(side, (j + 1) * share + rim) - y0
     const { kept, all, homes, avenues, circled, narrow, painted, homely, metre, roads, trimmed, rounds } = partOf(land, side, x0, y0, width, height)
-    if (homes.length < 25) continue
+    const from = [i * share, j * share], to = [(i + 1) * share, (j + 1) * share], within = ([x, y]) => x + x0 >= from[0] && y + y0 >= from[1] && x + x0 < to[0] && y + y0 < to[1], put = ([x, y]) => [(x + x0) / side, (y + y0) / side]
+    /** found: what is known about the drives of these homes. */
+    const keep = found => {
+      for (const { id, middle } of homes) {
+        const drive = found.get(id)
+        if (drive?.none) drives[id] = [0, 0, 0]
+        else if (drive && within(middle)) drives[id] = [...put(drive.point), drive.width, drive.beside ? 1 : 0, ...(drive.sure ? [drive.pale ? 1 : 0] : [])]
+        if (drive?.traced && within(middle)) paths.push({ half: drive.width / 2, pale: drive.pale, grey: drive.grey, points: drive.traced.map(put) })
+      }
+    }
+    if (homes.length < 25) {
+      // Among fields the photograph stays as it is, but the few homes there have drives as well, and long ones.
+      if (winter && homes.length) {
+        const found = drivesInWinter(winter, homes, { roads, lanes: narrow, width, height, metre, x0, y0, side, circles: circled })
+        for (const { none } of found.values()) if (!none) sure++
+        keep(found)
+        await rest()
+      }
+      continue
+    }
     const image = new Uint8Array(width * height * 4), infrared = near && new Uint8Array(width * height)
     for (let y = 0; y < height; y++) {
       image.set(seen.subarray(((y + y0) * side + x0) * 4, ((y + y0) * side + x0 + width) * 4), y * width * 4)
@@ -301,7 +320,7 @@ export async function clearYards({ size, pixels }, near, land, rest, closed, win
     trimStreets({ ...map, homely, roads: trimmed, ...area })
     // Between close old houses summer's photograph takes every shadow for a drive, so the one of winter decides alone.
     const { walks, verges } = findSidewalks({ image, paved: map.paved, streets: avenues, roads, roofs, ...area })
-    const found = winter ? drivesInWinter(winter, homes, { roads, width, height, metre, x0, y0, side, walks, circles: circled }) : findDriveways({ ...map, roads, metre }, homes)
+    const found = winter ? drivesInWinter(winter, homes, { roads, lanes: narrow, width, height, metre, x0, y0, side, walks, circles: circled }) : findDriveways({ ...map, roads, metre }, homes)
     if (winter) for (const { none } of found.values()) if (!none) sure++
     fillShapes(verges, width, height).forEach((sure, k) => { if (sure && !roofs[k]) map.paved[k] *= 1 - sure })
     // Along a sidewalk the photograph has shade, cars and dry grass, which would fray its edges. Drives are laid out again next.
@@ -325,23 +344,14 @@ export async function clearYards({ size, pixels }, near, land, rest, closed, win
     calmLawns({ ...map, metre }, lots, GROUND)
     await rest()
     const gains = evenLawns({ ...map, metre }, homely) ?? [1, 1, 1], floor = woodland({ ...map, metre })
-    const from = [i * share, j * share], to = [(i + 1) * share, (j + 1) * share]
     for (let y = j * WOODS / parts; y < (j + 1) * WOODS / parts; y++) for (let x = i * WOODS / parts; x < (i + 1) * WOODS / parts; x++) woods[y * WOODS + x] = floor[Math.min((height >> 1) - 1, Math.floor(((y + .5) * side / WOODS - y0) / 2)) * (width >> 1) + Math.min((width >> 1) - 1, Math.floor(((x + .5) * side / WOODS - x0) / 2))] * 255
     made.add(j * parts + i)
-    for (const { id, middle: [x, y] } of homes) {
-      const drive = found.get(id)
-      if (drive?.none) drives[id] = [0, 0, 0]
-      else if (drive && x + x0 >= from[0] && y + y0 >= from[1] && x + x0 < to[0] && y + y0 < to[1]) drives[id] = [(drive.point[0] + x0) / side, (drive.point[1] + y0) / side, drive.width, drive.beside ? 1 : 0, ...(drive.sure ? [drive.pale ? 1 : 0] : [])]
-    }
-    for (const { near: [x, y], far, ...slab } of patios) if (x + x0 >= from[0] && y + y0 >= from[1] && x + x0 < to[0] && y + y0 < to[1]) paths.push({ ...slab, points: [[x, y], far].map(([p, q]) => [(p + x0) / side, (q + y0) / side]) })
-    for (const { id, middle: [x, y] } of traced) if (x + x0 >= from[0] && y + y0 >= from[1] && x + x0 < to[0] && y + y0 < to[1]) {
-      const { traced: points, width: wide, pale, grey } = found.get(id)
-      paths.push({ half: wide / 2, pale, grey, points: points.map(([p, q]) => [(p + x0) / side, (q + y0) / side]) })
-    }
+    keep(found)
+    for (const { near, far, ...slab } of patios) if (within(near)) paths.push({ ...slab, points: [near, far].map(put) })
     for (const walk of walks) {
       let path = []
-      for (const [x, y] of [...walk, [-1e6, 0]]) {
-        if (x + x0 >= from[0] && y + y0 >= from[1] && x + x0 < to[0] && y + y0 < to[1]) path.push([(x + x0) / side, (y + y0) / side])
+      for (const spot of [...walk, [-1e6, 0]]) {
+        if (within(spot)) path.push(put(spot))
         else {
           if (path.length > 6) paths.push({ points: path })
           path = []
@@ -463,6 +473,16 @@ function dropShreds({ paved, kind, homely, lots, roads, width, height, metre }) 
     paved[i] = 0
     if (kind[i] === GROUND.paved || kind[i] === GROUND.bare) kind[i] = GROUND.shade
   }
+}
+
+/** The middles of the pools that the map has, [across, down] from 0 to 1. */
+export function mappedPools(streets) {
+  const water = streets?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(streets))).layers.water : undefined, list = []
+  for (let i = 0; i < (water?.length ?? 0); i++) {
+    const feature = water.feature(i)
+    if (feature.type === 3 && feature.properties.class === 'swimming_pool') for (const ring of feature.loadGeometry()) list.push(['x', 'y'].map(key => (Math.min(...ring.map(p => p[key])) + Math.max(...ring.map(p => p[key]))) / 2 / water.extent))
+  }
+  return list
 }
 
 /** Spots in the middle of residential streets, [across, down] in pixels of a picture of the tile, which tell the light and the tint of its camera. */

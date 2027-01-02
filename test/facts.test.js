@@ -297,3 +297,19 @@ test('a part that stands a hand before or behind the wall of the house leaves no
   for (let x = -3.2; x < 4.8; x += .4) for (const z of [4, 5, 6]) assert.ok(house.skirts.some(([a, b, , d]) => Math.abs(a[1] - front) < .01 && Math.abs(b[1] - front) < .01
     && x > Math.min(a[0], b[0]) && x < Math.max(a[0], b[0]) && z - house.eave > a[2] && z - house.eave < d[2]), `front at ${x}, ${z}`)
 })
+
+test('a drive ends at a lane that the map has a little beside the photograph, and no second lane is laid along it', () => {
+  // One pixel a metre on the map, two in the photograph. A street in the south, and a gravel lane to it that the map has 4 m too far west.
+  const side = 200, size = side * 2, rgb = new Uint8Array(size * size * 3), roads = new Uint8Array(side * side), lanes = new Uint8Array(side * side)
+  const fill = (x0, y0, x1, y1, tone) => { for (let y = y0 * 2; y < y1 * 2; y++) for (let x = x0 * 2; x < x1 * 2; x++) rgb.set(tone, (y * size + x) * 3) }
+  fill(0, 0, side, side, [110, 112, 70])
+  fill(0, 170, side, 180, [130, 130, 130])
+  fill(98, 20, 101, 171, [140, 140, 138])
+  fill(135, 74, 138, 100, [140, 140, 138])
+  fill(100, 97, 138, 100, [140, 140, 138])
+  for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) { if (y >= 170 && y < 180) roads[y * side + x] = 1; if (x >= 92 && x < 96 && y > 20 && y < 171) roads[y * side + x] = lanes[y * side + x] = 1 }
+  const homes = [{ id: 'field', ring: [[130, 50], [144, 50], [144, 74], [130, 74]] }], map = { roads, width: side, height: side, metre: 1, side }
+  const { traced } = drivesInWinter({ size, rgb }, homes, { ...map, lanes }).get('field'), end = traced.at(-1)
+  assert.ok(Math.abs(end[1] - 98) < 4 && end[0] < 97, String(end))
+  assert.ok(traced.every(([, y]) => y < 103), 'it goes on along the lane')
+})

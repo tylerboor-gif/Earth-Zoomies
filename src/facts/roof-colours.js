@@ -52,8 +52,8 @@ export function roofColours({ size, data, step, red }, { rings, ids }, spots, wi
     for (let y = y0; y <= y1; y += stride) for (let x = x0; x <= x1; x += stride) {
       if (!within(ring, x + .5, y + .5, edge)) continue
       const at = y * size + x, r = light(0, at), g = light(1, at), b = light(2, at)
-      // A tree hangs over it.
-      if (g > r * 1.15 && g > b * 1.15) continue
+      // A tree hangs over it. Leaves have little blue, and green sheet metal little red.
+      if (g > r * 1.15 && g > b * 1.15 && !(g > r * 1.5 && g < b * 1.7)) continue
       seen.push([r * .3 + g * .59 + b * .11, r, g, b])
     }
     if (seen.length < 10) continue
@@ -62,9 +62,21 @@ export function roofColours({ size, data, step, red }, { rings, ids }, spots, wi
     const some = seen.slice(Math.floor(seen.length * .1), Math.ceil(seen.length * .9)), street = streets[Math.min(CELLS - 1, Math.floor((y0 + y1) / 2 / size * CELLS)) * CELLS + Math.min(CELLS - 1, Math.floor((x0 + x1) / 2 / size * CELLS))]
     const own = [1, 2, 3].map(c => some.reduce((sum, spot) => sum + spot[c], 0) / some.length / street[c - 1] * STREET), grey = own[0] * .3 + own[1] * .59 + own[2] * .11, pale = clamp(grey, .035, .5)
     // A roof that lies under a blue sky shines a little of it back, which a street full of pebbles does not. So not all of its blue is paint.
-    found[ids[k]] = own.map((value, c) => Math.round(255 * (pale * clamp(1 + (value / grey - 1) * (c === 2 && value > grey ? .62 : .9), .5, 1.9)) ** (1 / 2.2)))
+    const paint = (value, c) => { const more = value / grey - 1; return 1 + more * (c === 2 && more > 0 ? .62 + .33 * clamp(more * 1.25 - .75, 0, 1) : .95) }
+    found[ids[k]] = own.map((value, c) => Math.round(255 * Math.min(1, pale * clamp(paint(value, c), .2, 2.8)) ** (1 / 2.2)))
   }
   return found
+}
+
+/**
+ * The paint of a roof of sheet metal, or nothing if it may as well be shingles, which are never bright red, green or blue, and never white.
+ * Looked at: 45 such roofs in nine places. In a photograph they are so bright that the camera cuts them off, so some is given back.
+ */
+export function sheetMetal(tone) {
+  const own = tone.map(value => (value / 255) ** 2.2), [r, g, b] = own, grey = r * .3 + g * .59 + b * .11, most = Math.max(r, g, b), least = Math.min(r, g, b)
+  if (!(grey > .3 || most > least * (most === r ? 2.6 : 2.5) && most > (most === r ? .16 : .1))) return undefined
+  const more = Math.min(1.45, .66 / most)
+  return own.map(value => Math.round(255 * clamp((grey + (value - grey) * 1.2) * more, .012, .66) ** (1 / 2.2)))
 }
 
 const toneOf = ([r, g, b]) => r * .3 + g * .59 + b * .11
