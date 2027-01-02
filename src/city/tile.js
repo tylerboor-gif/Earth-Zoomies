@@ -7,7 +7,7 @@ import { makeRoadClearance, treeSites } from '../vegetation-sites.js'
 import { dress, identify, styleAt, usualHeight } from './identify.js'
 import { addTerrace, terraceRoof } from './terrace.js'
 import { addChimney, addDormers, addPorch, addSteeple, edgeRoof, roofOver } from './homes-roof.js'
-import { CRAFTSMAN, HOMES, COLONIAL, styleHome, trimOf } from './homes-style.js'
+import { blackDrive, CRAFTSMAN, HOMES, COLONIAL, styleHome, trimOf } from './homes-style.js'
 import { addBay, addBed, addLamp, addMeter, addRoofDetails, addStoneFoot, bayFor, dressed } from './home-details.js'
 import { CLOCK_TOWER, CURVES, OPERA_HOUSE, PARTHENON, clockTower, eiffelTower, isPyramid, operaHouse, parthenon, stonePyramid } from './landmarks.js'
 import { ROLE } from './facade-shaders.js'
@@ -677,6 +677,11 @@ function classify(whole, street, places, lat, lon, surveys) {
     count++
   }
   const city = count >= 6
+  // "From the first floor up" says a map of shops and arches too, often with no word of what is below. Walls that hang in the air are wrong anywhere.
+  for (const building of whole) if (building.bottom > 0 && building.bottom < 4.6 && !['roof', 'bridge'].includes(building.type)) {
+    const ring = building.rings[0], below = near.around(...building.centre, 120).filter(other => other !== building && other.bottom < building.bottom)
+    if (ring.filter(({ x, y }) => below.some(other => contains(other, (x * 3 + building.x) / 4, (y * 3 + building.y) / 4))).length * 2 <= ring.length) building.bottom = 0
+  }
   for (const building of whole) {
     const [x, y] = building.centre
     const areas = []
@@ -889,7 +894,8 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   // A home newer than the photograph needs its drive and path drawn.
   const laid = building.drive && !building.unseen, slab = building.drive?.poured && (() => .125)
   const drive = home && building.drive && wallOfDrive(ring, building.drive)
-  const garage = drive && (look.garage || building.drive.width > 5)
+  // A drive that ends at the front of a house leads to a garage door, not to a wall.
+  const garage = drive && (look.garage || building.drive.width > 5 || kind === 'house' && drive.side === front)
   const gableEnds = pitched?.gables ?? []
   const foot = building.bottom > 0 ? floor : lowest - 1.2
   if (urban) {
@@ -1023,7 +1029,11 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
           mesh.small.box([middle[0] + n[0] * (out * 2 + .3 * k - .15), middle[1] + n[1] * (out * 2 + .3 * k - .15)], Math.min(half, .9), .15, dir, floor - drop - .5, floor - .02 - k * .19, [158, 154, 146], PLAIN, true)
         }
         const foot = [middle[0] + n[0] * (out * 2 + .3 * Math.max(0, treads)), middle[1] + n[1] * (out * 2 + .3 * Math.max(0, treads))]
-        if (road && kind === 'house' && road.distance < 45) driveway(mesh, foot, n, road, groundAt, 1.2, building)
+        // Most builders lead the path to the drive, and only some to the street.
+        const open = stretches.find(({ flag }) => flag === GARAGE), away = Math.hypot(foot[0] - middle[0], foot[1] - middle[1])
+        const beside = open && ['america', 'south', 'southwest'].includes(building.style) && seed * 37.7 % 1 < .8 && mix2(a, b, (open.from + open.to) / 2 / width)
+        if (beside) driveway(mesh, foot, n, { at: [beside[0] + n[0] * (away + 3), beside[1] + n[1] * (away + 3)], half: Math.min(2.5, (open.to - open.from) * .42) }, groundAt, 1.2, building)
+        else if (road && kind === 'house' && road.distance < 45) driveway(mesh, foot, n, road, groundAt, 1.2, building)
       }
       at += size
     }
@@ -1107,7 +1117,7 @@ function driveway(mesh, start, normal, nearRoad, groundAt, width, building, sill
   const bend = [start[0] + normal[0] * length * .45, start[1] + normal[1] * length * .45]
   const steps = Math.max(5, Math.ceil(length / 3))
   const point = t => mix2(mix2(start, bend, t), mix2(bend, end, t), t)
-  const colour = dirt || length > 70 ? [134, 118, 96] : width < 2 || building.seed * 29 % 1 < .5 ? [168, 164, 154] : [92, 92, 92]
+  const colour = dirt || length > 70 ? [134, 118, 96] : width < 2 || !blackDrive(start, mesh.where, building.style, building.seed) ? [168, 164, 154] : [92, 92, 92]
   const kind = dirt || length > 70 ? 33 : colour[0] > 150 ? 36 : 32
   const lift = sill === undefined ? 0 : sill - groundAt(start[0] + normal[0] * .5, start[1] + normal[1] * .5) - .11
   const ramp = Math.min(length * .8, Math.max(3, lift * 8))
@@ -1228,7 +1238,7 @@ function street(mesh, line, { width, shoulder, lift, raised, colour, role }, gro
       // Riverfronts bring their own paving.
       if (role === 4 && carried?.(...mix2(p, q, .5))) continue
       // Maps also trace climbing routes and stairs up cliffs.
-      if (role === 4 && Math.abs(groundAt(...p) - groundAt(...q)) > distance * (t1 - t0) * .6) continue
+      if (!raised && (role === 4 || role === 3) && Math.abs(groundAt(...p) - groundAt(...q)) > distance * (t1 - t0) * .6) continue
       const corners = [edge(p, n0, 1, s0), edge(p, n0, -1, s0), edge(q, n1, -1, s1), edge(q, n1, 1, s1)]
       const start = mesh.count
       corners.forEach((corner, k) => mesh.vertex(corner, k === 0 || k === 3 ? -half : half, k < 2 ? s0 : s1, width / 2, shoulder, colour, [0, 0, 1], 30 + role))

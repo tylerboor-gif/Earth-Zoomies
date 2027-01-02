@@ -256,7 +256,7 @@ export async function clearYards({ size, pixels }, near, land, rest, closed) {
     const { lots: parks } = map, whole = parks && map.paved.slice()
     // Nothing of a garden is looked for in a car park.
     if (parks) for (let k = 0; k < parks.length; k++) if (parks[k]) homely[k] = 0
-    trimStreets({ ...map, roads: trimmed, ...area })
+    trimStreets({ ...map, homely, roads: trimmed, ...area })
     const found = findDriveways({ ...map, roads, metre }, homes), { walks, verges } = findSidewalks({ image, paved: map.paved, streets: avenues, roads, roofs, ...area })
     fillShapes(verges, width, height).forEach((sure, k) => { if (sure && !roofs[k]) map.paved[k] *= 1 - sure })
     // Along a sidewalk the photograph has shade, cars and dry grass, which would fray its edges. Drives are laid out again next.
@@ -270,6 +270,7 @@ export async function clearYards({ size, pixels }, near, land, rest, closed) {
     const patios = []
     const { lots } = layOut({ paved: map.paved, hard: map.hard, roads, ...area }, homes, found, [], SIDEWALK, patios)
     if (parks) for (let k = 0; k < parks.length; k++) if (parks[k]) map.paved[k] = whole[k]
+    dropShreds({ ...map, homely, lots, roads: trimmed, ...area })
     calmLawns({ ...map, metre }, lots, GROUND)
     await rest()
     const gains = evenLawns({ ...map, metre }, homely) ?? [1, 1, 1], floor = woodland({ ...map, metre })
@@ -309,7 +310,7 @@ export async function clearYards({ size, pixels }, near, land, rest, closed) {
  * The streets of the photograph are often wider than the drawn ones, and off by a metre or two. What is left of them beside the drawn street is a
  * ragged pale strip, and becomes grass. Paving that goes on, such as a drive, a car park or a sidewalk, stays.
  */
-function trimStreets({ paved, roads, width, height, metre }) {
+function trimStreets({ paved, kind, hard, homely, roads, width, height, metre }) {
   const reach = Math.max(1, Math.round(1.5 * metre)), grown = (mask, times) => {
     // Three narrow means come close to a round spread.
     let plane = Float32Array.from(mask)
@@ -317,7 +318,29 @@ function trimStreets({ paved, roads, width, height, metre }) {
     return plane
   }
   const near = grown(roads, 3), wide = grown(roads, 5), beyond = grown(Uint8Array.from(paved, (value, i) => value > 140 && !near[i] && wide[i] ? 1 : 0), 3)
-  for (let i = 0; i < paved.length; i++) if (near[i] && !beyond[i]) paved[i] = 0
+  // New tarmac that mirrors the sky is as blue as a pool, but nobody digs one within a car's length of the street.
+  for (let i = 0; i < paved.length; i++) if (near[i] && kind[i] === GROUND.pool) {
+    kind[i] = GROUND.shade
+    paved[i] = 0
+    hard[((i / width | 0) >> 1) * (width >> 1) * 4 + (i % width >> 1) * 4 + 3] = 0
+  }
+  for (let i = 0; i < paved.length; i++) if (near[i] && !beyond[i]) {
+    paved[i] = 0
+    // Its tarmac and the dirt beside it are no sign of a dry lawn either.
+    if (homely[i] && !roads[i] && (kind[i] === GROUND.paved || kind[i] === GROUND.bare)) kind[i] = GROUND.shade
+  }
+}
+
+/** A lane that lies a few metres beside its place on the map leaves shreds of itself along the drawn one: paving along a street, narrower than any drive. */
+function dropShreds({ paved, kind, homely, lots, roads, width, height, metre }) {
+  const mean = (plane, metres) => blur(plane, width, height, Math.max(1, Math.round(metres * metre)))
+  const along = mean(mean(Float32Array.from(roads), 3.5), 3.5), sure = Float32Array.from(paved, value => value > 127 ? 1 : 0)
+  // Full circles of paving only, grown back to their size.
+  const full = Float32Array.from(mean(sure, 1.3), value => value > .93 ? 1 : 0), whole = mean(full, 2)
+  for (let i = 0; i < paved.length; i++) if (paved[i] && !roads[i] && !lots[i] && homely[i] && along[i] > .002 && whole[i] < .01) {
+    paved[i] = 0
+    if (kind[i] === GROUND.paved || kind[i] === GROUND.bare) kind[i] = GROUND.shade
+  }
 }
 
 /** The photograph keeps the usual shade of every street below the drawn one, without its cars and shadows: old tarmac is pale and new tarmac black. */

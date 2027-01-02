@@ -279,7 +279,10 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
   const posts = new Map(), POST = 3.5, postKey = (east, north) => `${Math.floor(east / POST)}/${Math.floor(north / POST)}`
   for (let i = 0; i < poles.length; i += 2) { const at = postKey(poles[i], poles[i + 1]); posts.set(at, [...posts.get(at) ?? [], [poles[i], poles[i + 1]]]) }
   const byPost = (east, north) => posts.size && [-1, 0, 1].some(i => [-1, 0, 1].some(j => posts.get(postKey(east + i * POST, north + j * POST))?.some(([x, y]) => Math.hypot(x - east, y - north) < POST)))
-  const trodden = (east, north, trunk) => byPost(east, north) || lanes && onLane(east, north) || lanes && [[1, 0], [.7, .7], [0, 1], [-.7, .7], [-1, 0], [-.7, -.7], [0, -1], [.7, -.7]].some(([x, y]) => onLane(east + x * trunk, north + y * trunk))
+  // Nobody lets a trunk stand against the wall, though the crown hangs over the roof.
+  const WALL = 2.2, houses = fillShapes(footprints.map(ring => [ring]), MASK), inHouse = (east, north) => { const s = east / wide + .5, t = .5 - north / deep; return !outside(s, t) && houses[maskAt(s, t)] > 100 }
+  const byWall = (east, north) => [[1, 0], [.7, .7], [0, 1], [-.7, .7], [-1, 0], [-.7, -.7], [0, -1], [.7, -.7]].some(([x, y]) => inHouse(east + x * WALL, north + y * WALL))
+  const trodden = (east, north, trunk) => byPost(east, north) || byWall(east, north) || lanes && onLane(east, north) || lanes && [[1, 0], [.7, .7], [0, 1], [-.7, .7], [-1, 0], [-.7, -.7], [0, -1], [.7, -.7]].some(([x, y]) => onLane(east + x * trunk, north + y * trunk))
   const besideLane = ([east, north, , tall]) => {
     const trunk = clamp(tall * .05, .35, .9)
     if (!trodden(east, north, trunk)) return undefined
