@@ -181,7 +181,13 @@ void AZoomiesFlyer::SetupPlayerInputComponent(UInputComponent* Component)
 	Input->BindActionValueLambda(Actions->Find(ZoomiesActions::Recover), ETriggerEvent::Started, [this](const FInputActionValue&) { Recover(); });
 	Input->BindActionValueLambda(Actions->Find(ZoomiesActions::Laser), ETriggerEvent::Started, [this](const FInputActionValue&)
 	{
-		if (!bInSpace && !bFrozen) Laser->Toggle();
+		if (bInSpace || bFrozen) return;
+		if (HoldsLaser()) Laser->SetOn(true);
+		else Laser->Toggle();
+	});
+	Input->BindActionValueLambda(Actions->Find(ZoomiesActions::Laser), ETriggerEvent::Completed, [this](const FInputActionValue&)
+	{
+		if (HoldsLaser()) Laser->SetOn(false);
 	});
 }
 
@@ -200,6 +206,14 @@ void AZoomiesFlyer::SetFrozen(bool bInFrozen)
 	bFrozen = bInFrozen;
 	Flight->SetComponentTickEnabled(!bInSpace && !bFrozen);
 	Laser->SetPaused(bInSpace || bFrozen);
+	// Nobody holds the key through a menu, and the switch may have been turned in there.
+	if (HoldsLaser()) Laser->SetOn(false);
+}
+
+bool AZoomiesFlyer::HoldsLaser() const
+{
+	const UZoomiesSettings* Settings = UZoomiesSettings::Get(this);
+	return Settings && Settings->IsOn(ZoomiesSettings::LaserHold);
 }
 
 void AZoomiesFlyer::WatchFromSpace()

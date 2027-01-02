@@ -58,6 +58,8 @@ private:
 	/** Out of whatever he is stuck in, into a hover above it. */
 	void Recover();
 	void ShowFlight(bool bShow);
+	/** Whether the laser burns only while its key is down. */
+	bool HoldsLaser() const;
 
 	UPROPERTY(VisibleAnywhere, Category = "Zoomies") TObjectPtr<UCameraComponent> SpaceCamera;
 	UPROPERTY(VisibleAnywhere, Category = "Zoomies") TObjectPtr<UZoomiesCharacterComponent> Character;

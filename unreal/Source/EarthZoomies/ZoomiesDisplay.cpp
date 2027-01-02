@@ -106,10 +106,12 @@ bool FZoomiesDisplay::Teach(EZoomiesHint Hint, FZoomiesFlightWords& Words) const
 		Words.Hint = Text;
 		return true;
 	};
+	const UZoomiesSettings* Settings = UZoomiesSettings::Get(&Player);
+	const bool bHoldsLaser = Settings && Settings->IsOn(ZoomiesSettings::LaserHold);
 	switch (Hint)
 	{
-	case EZoomiesHint::Laser: return Say({ TEXT("Laser") }, LOCTEXT("Laser", "Laser eyes. They burn whatever you look at"));
-	case EZoomiesHint::LaserBurn: return Say({ TEXT("Laser") }, LOCTEXT("LaserBurn", "Look at something to burn it. Press again to stop"));
+	case EZoomiesHint::Laser: return Say({ TEXT("Laser") }, bHoldsLaser ? LOCTEXT("LaserHeld", "Hold for laser eyes. They burn whatever you look at") : LOCTEXT("Laser", "Laser eyes. They burn whatever you look at"));
+	case EZoomiesHint::LaserBurn: return Say({ TEXT("Laser") }, bHoldsLaser ? LOCTEXT("LaserBurnHeld", "Look at something to burn it. Let go to stop") : LOCTEXT("LaserBurn", "Look at something to burn it. Press again to stop"));
 	case EZoomiesHint::TakeOff: return Say({ TEXT("Up"), TEXT("Up") }, LOCTEXT("TakeOff", "Twice to fly"));
 	case EZoomiesHint::Launch: return Say({ TEXT("Forward"), TEXT("Boost"), TEXT("Up") }, LOCTEXT("Launch", "Together: take off at full speed"));
 	case EZoomiesHint::Faster: return Say({ TEXT("Boost") }, LOCTEXT("Faster", "Hold to go faster, and faster"));
