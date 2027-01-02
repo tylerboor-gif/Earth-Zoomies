@@ -23,6 +23,7 @@
 #include "Misc/QueuedThreadPool.h"
 #include "PSOPrecache.h"
 #include "PSOPrecacheMaterial.h"
+#include "PipelineFileCache.h"
 #include "PipelineStateCache.h"
 #include "PrecomputedVolumetricLightmap.h"
 #include "RHIGlobals.h"
@@ -63,6 +64,9 @@ namespace
 	constexpr int32 MostSpare = 12;
 	/** Gigabytes that stay free for the place he goes to: with less, none of those are made. */
 	constexpr double Room = 3;
+
+	/** More than all places and looks together have needed. Each takes some memory. */
+	constexpr size_t MostUsed = 3000;
 
 	/** Passes that Unreal would prepare for and that this game never draws: nobody asks for custom depth, and no lamp throws shadows. */
 	const TCHAR* const NeverDrawn[] = { TEXT("CustomDepth"), TEXT("OnePassPointLight"), TEXT("WaterInfo"), TEXT("LandscapeGrass") };
@@ -128,6 +132,80 @@ namespace
 			Shader = static_cast<T*>(Lit.GetRHIShaderBase(True->GetFrequency()));
 			return Shader != nullptr;
 		}
+		return true;
+	}
+
+	/** What a pipeline only points at: held by this until it is made. */
+	struct FState
+	{
+		FVertexDeclarationElementList Corners;
+		FBlendStateRHIRef Blend;
+		FRasterizerStateRHIRef Raster;
+		FDepthStencilStateRHIRef Depth;
+	};
+
+	/**
+	 * Reads what Unreal's StateToString has written. Its own StateFromString can't in 5.9: it expects 66 parts, and there are 68
+	 * since the shading rate belongs to them. False: this is from another number of Unreal. Its parts are read with Unreal's own
+	 * functions, and those stop the game at a wrong number of numbers, so they are counted first.
+	 */
+	bool SetState(const std::string& Text, FGraphicsPipelineStateInitializer& What, FState& Held)
+	{
+		const std::vector<std::pair<std::string, int>> Parts = ReadState(Text);
+		constexpr size_t Before = 12, Targets = 4 * MaxSimultaneousRenderTargets, After = 8;
+		if (Parts.size() != Before + Targets + After + MaxVertexElementCount) return false;
+		if (Parts[0].second != 7 * MaxSimultaneousRenderTargets + 2 || Parts[1].second != 6 || Parts[2].second != 14) return false;
+		for (size_t I = 3; I < Parts.size(); ++I) if (Parts[I].second != (I < Before + Targets + After ? 1 : 6)) return false;
+
+		FBlendStateInitializerRHI Blend;
+		FPipelineFileCacheRasterizerState Raster;
+		FDepthStencilStateInitializerRHI Depth;
+		Blend.FromString(FString(UTF8_TO_TCHAR(Parts[0].first.c_str())));
+		Raster.FromString(FString(UTF8_TO_TCHAR(Parts[1].first.c_str())));
+		Depth.FromString(FString(UTF8_TO_TCHAR(Parts[2].first.c_str())));
+		What.BlendState = Held.Blend = RHICreateBlendState(Blend);
+		What.RasterizerState = Held.Raster = RHICreateRasterizerState(Raster);
+		What.DepthStencilState = Held.Depth = RHICreateDepthStencilState(Depth);
+
+		size_t At = 3;
+		const auto Next = [&] { return std::strtoull(Parts[At++].first.c_str(), nullptr, 10); };
+		What.NumSamples = static_cast<uint16>(Next());
+		What.DepthStencilTargetFormat = static_cast<EPixelFormat>(Next());
+		What.DepthStencilTargetFlag = static_cast<ETextureCreateFlags>(Next());
+		What.DepthTargetLoadAction = static_cast<ERenderTargetLoadAction>(Next());
+		What.StencilTargetLoadAction = static_cast<ERenderTargetLoadAction>(Next());
+		What.DepthTargetStoreAction = static_cast<ERenderTargetStoreAction>(Next());
+		What.StencilTargetStoreAction = static_cast<ERenderTargetStoreAction>(Next());
+		What.PrimitiveType = static_cast<EPrimitiveType>(Next());
+		What.RenderTargetsEnabled = static_cast<uint32>(Next());
+		for (int32 I = 0; I < MaxSimultaneousRenderTargets; ++I)
+		{
+			What.RenderTargetFormats[I] = static_cast<uint8>(Next());
+			What.RenderTargetFlags[I] = static_cast<ETextureCreateFlags>(Next());
+			// Always 0: how it is loaded and stored belongs to no pipeline.
+			At += 2;
+		}
+		What.SubpassHint = static_cast<ESubpassHint>(Next());
+		What.SubpassIndex = static_cast<uint8>(Next());
+		What.MultiViewCount = static_cast<uint8>(Next());
+		What.bHasFragmentDensityAttachment = Next() != 0;
+		What.bAllowVariableRateShading = Next() != 0;
+		What.ShadingRate = static_cast<EVRSShadingRate>(Next());
+		What.bDepthBounds = Next() != 0;
+		const uint64 Corners = Next();
+		if (Corners > MaxVertexElementCount || What.RenderTargetsEnabled > MaxSimultaneousRenderTargets || What.PrimitiveType >= PT_Num || What.DepthStencilTargetFormat >= PF_MAX) return false;
+		for (uint64 I = 0; I < Corners; ++I) Held.Corners.AddZeroed_GetRef().FromString(FString(UTF8_TO_TCHAR(Parts[At++].first.c_str())));
+		// It is written in the order of the bytes, and every kind of mesh has its parts in the order of their numbers. Metal tells those two apart.
+		Held.Corners.Sort([](const FVertexElement& A, const FVertexElement& B) { return A.StreamIndex != B.StreamIndex ? A.StreamIndex < B.StreamIndex : A.AttributeIndex < B.AttributeIndex; });
+
+		// Whether the picture of depths is in use isn't written at all, and without that Metal makes a pipeline for a picture without one.
+		// But Unreal keeps afterwards only what was in use. Whether it is written to, the state says.
+		const auto Changes = [&](EStencilOp Fail, EStencilOp DepthFail, EStencilOp Pass) { return Fail != SO_Keep || DepthFail != SO_Keep || Pass != SO_Keep; };
+		const bool bMarks = Depth.StencilWriteMask != 0 && ((Depth.bEnableFrontFaceStencil && Changes(Depth.FrontFaceStencilFailStencilOp, Depth.FrontFaceDepthFailStencilOp, Depth.FrontFacePassStencilOp))
+			|| (Depth.bEnableBackFaceStencil && Changes(Depth.BackFaceStencilFailStencilOp, Depth.BackFaceDepthFailStencilOp, Depth.BackFacePassStencilOp)));
+		const uint32 Used = (What.DepthTargetStoreAction == ERenderTargetStoreAction::ENoAction ? FExclusiveDepthStencil::DepthNop : Depth.bEnableDepthWrite ? FExclusiveDepthStencil::DepthWrite : FExclusiveDepthStencil::DepthRead)
+			| (What.StencilTargetStoreAction == ERenderTargetStoreAction::ENoAction ? FExclusiveDepthStencil::StencilNop : bMarks ? FExclusiveDepthStencil::StencilWrite : FExclusiveDepthStencil::StencilRead);
+		What.DepthStencilAccess = static_cast<FExclusiveDepthStencil::Type>(Used);
 		return true;
 	}
 
@@ -230,11 +308,11 @@ void FPacePipelines::AddOwn()
 		Make([this, Shader]
 		{
 			// Not every shader that there is must work on this computer.
-			FRHIComputeShader* const Ready = static_cast<FRHIComputeShader*>(Shader.GetRHIShaderBase(SF_Compute, false));
-			if (!Ready) return;
+			FRHIComputeShader* const Code = static_cast<FRHIComputeShader*>(Shader.GetRHIShaderBase(SF_Compute, false));
+			if (!Code) return;
 			FParts Parts;
-			Parts.Hold(Ready);
-			const FComputePipelineStateRHIRef Done = RHICreateComputePipelineState(FComputePipelineStateInitializer(Ready, Shader.GetSpecializationConstants()));
+			Parts.Hold(Code);
+			const FComputePipelineStateRHIRef Done = RHICreateComputePipelineState(FComputePipelineStateInitializer(Code, Shader.GetSpecializationConstants()));
 			FScopeLock Lock(&KeptLock);
 			if (Done) Kept.Emplace(Done.GetReference());
 		}, bSoon);
@@ -242,13 +320,13 @@ void FPacePipelines::AddOwn()
 	};
 
 	TMap<FGlobalShaderType*, TSet<int32>> Asked;
-	int32 Strange = 0, Listed = 0, More = 0;
+	int32 Foreign = 0, Listed = 0, More = 0;
 	for (const FRecipe& One : List)
 	{
 		FShaderType* const Any = FShaderType::GetShaderTypeByName(UTF8_TO_TCHAR(One.Name.c_str()));
 		FGlobalShaderType* const Type = Any ? Any->GetGlobalShaderType() : nullptr;
 		// The list comes from a computer that draws in another way, so some on it mean nothing here.
-		if (!Type || Type->GetFrequency() != SF_Compute || One.Number >= Type->GetPermutationCount() || !Type->ShouldCompilePermutation(Platform, One.Number, Flags) || !Add(Type, One.Number, true)) { ++Strange; continue; }
+		if (!Type || Type->GetFrequency() != SF_Compute || One.Number >= Type->GetPermutationCount() || !Type->ShouldCompilePermutation(Platform, One.Number, Flags) || !Add(Type, One.Number, true)) { ++Foreign; continue; }
 		Asked.FindOrAdd(Type).Add(One.Number);
 		++Listed;
 	}
@@ -268,7 +346,7 @@ void FPacePipelines::AddOwn()
 		More += Some;
 	}
 	UE_LOG(LogZoomies, Log, TEXT("Pipelines: %d of Unreal's own are on the list, %d from the last time here. %d others mean nothing on this computer, and %d variants come later to be safe. %.0f ms to look them up"),
-		Listed, static_cast<int32>(Here.size()), Strange, More, (FPlatformTime::Seconds() - From) * 1000);
+		Listed, static_cast<int32>(Here.size()), Foreign, More, (FPlatformTime::Seconds() - From) * 1000);
 
 	// The few that are made of two shaders and that Unreal can name by itself: lights, fog, text.
 	FSceneTexturesConfigInitSettings Settings;
@@ -293,18 +371,168 @@ void FPacePipelines::AddMaterials(const FString& Where, bool bKeep)
 	{
 		FString Package;
 		// Each model of the test area may have materials of its own there. They differ from the ones they come from in pictures only.
-		if (File.Contains(TEXT("/Models/")) || !FPackageName::TryConvertFilenameToLongPackageName(File, Package)) continue;
-		++Loading;
-		LoadPackageAsync(Package, FLoadPackageAsyncDelegate::CreateLambda([this, bKeep, Living = TWeakPtr<bool>(Alive)](const FName& Name, UPackage* Loaded, EAsyncLoadingResult::Type)
-		{
-			if (!Living.IsValid()) return;
-			--Loading;
-			UMaterialInterface* const Asset = Loaded ? FindObject<UMaterialInterface>(Loaded, *FPackageName::GetShortName(Name)) : nullptr;
-			if (!Asset) return;
-			Waiting.Add(Materials.Num());
-			Materials.Add({ TStrongObjectPtr<UMaterialInterface>(Asset), bKeep });
-		}));
+		if (!File.Contains(TEXT("/Models/")) && FPackageName::TryConvertFilenameToLongPackageName(File, Package)) Load(Package, bKeep, true);
 	}
+}
+
+void FPacePipelines::Load(const FString& Package, bool bKeep, bool bAsk)
+{
+	++Loading;
+	LoadPackageAsync(Package, FLoadPackageAsyncDelegate::CreateLambda([this, Package, bKeep, bAsk, Living = TWeakPtr<bool>(Alive)](const FName& Name, UPackage* Loaded, EAsyncLoadingResult::Type)
+	{
+		if (!Living.IsValid()) return;
+		--Loading;
+		UMaterialInterface* const Asset = Loaded ? FindObject<UMaterialInterface>(Loaded, *FPackageName::GetShortName(Name)) : nullptr;
+		if (!Asset) return;
+		int32* const Old = Packages.Find(Package);
+		if (Old && Materials[*Old].Asset) Materials[*Old].bKeep |= bKeep;
+		else if (Old) Materials[*Old] = { TStrongObjectPtr<UMaterialInterface>(Asset), bKeep };
+		else Packages.Add(Package, Materials.Add({ TStrongObjectPtr<UMaterialInterface>(Asset), bKeep }));
+		if (bAsk && !Drawn.Contains(Package))
+		{
+			Materials[Packages[Package]].bAsk = true;
+			Waiting.Add(Packages[Package]);
+		}
+		if (Old) return;
+		for (auto One = WaitFor.CreateKeyIterator(Package); One; ++One)
+		{
+			if (--Missing[One.Value()] == 0) Ready.Add(One.Value());
+			One.RemoveCurrent();
+		}
+	}));
+}
+
+void FPacePipelines::AddUsed(const std::vector<FUsed>& Here, const std::vector<FUsed>& Elsewhere)
+{
+	for (const FUsed& One : Here) for (const std::string& Each : One.Materials()) Drawn.Add(UTF8_TO_TCHAR(Each.c_str()));
+	Used = JoinUsed(Here, Elsewhere, MostUsed);
+	UsedSoon = static_cast<int32>(Here.empty() ? Used.size() : Here.size());
+	Missing.SetNumZeroed(static_cast<int32>(Used.size()));
+	TSet<FString> Needed;
+	// From the back, because the last of Ready comes first, and the list begins with what he sees first.
+	for (int32 I = Missing.Num() - 1; I >= 0; --I)
+	{
+		for (const std::string& One : Used[I].Materials())
+		{
+			const FString Package = UTF8_TO_TCHAR(One.c_str());
+			WaitFor.Add(Package, I);
+			++Missing[I];
+			Needed.Add(Package);
+		}
+		if (Missing[I] == 0) Ready.Add(I);
+	}
+	// What isn't on this computer's disk may be left out of the package, or have gone with an older number of the game.
+	// A material of a single model has large pictures of its own, so only those that everything here comes from stay.
+	for (const FString& One : Needed)
+	{
+		if (FPackageName::IsValidLongPackageName(One, true) && FPackageName::DoesPackageExist(One)) Load(One, !One.StartsWith(TEXT("/ZoomiesShowcase/")) && FPackageName::GetShortName(One).StartsWith(TEXT("M_")), false);
+	}
+}
+
+FRHIShader* FPacePipelines::Find(const FUsed& One, int32 Which, EShaderFrequency& Frequency, bool& bLater) const
+{
+	const FShaderName& Name = One.Shaders[Which];
+	FShaderType* const Kind = FShaderType::GetShaderTypeByName(UTF8_TO_TCHAR(Name.Kind.c_str()));
+	if (!Kind || Name.Number >= Kind->GetPermutationCount()) return nullptr;
+	Frequency = Kind->GetFrequency();
+	if (Name.Material.empty())
+	{
+		FPlatformTypeLayoutParameters Layout;
+		Layout.InitializeForCurrent();
+		const FGlobalShaderType* const Own = Kind->GetGlobalShaderType();
+		const FGlobalShaderMap* const Map = GetGlobalShaderMap(GMaxRHIShaderPlatform);
+		if (!Own || !Map || !Own->ShouldCompilePermutation(GMaxRHIShaderPlatform, Name.Number, GetShaderPermutationFlags(Layout))) return nullptr;
+		UE_GLOBAL_SHADER_REQUEST_SUPPRESS_SCOPE();
+		const TShaderRef<FShader> Shader = Map->GetShader(Kind, Name.Number);
+		return Shader.IsValid() ? Shader.GetRHIShaderBase(Frequency, false) : nullptr;
+	}
+	const int32* const Place = Packages.Find(UTF8_TO_TCHAR(Name.Material.c_str()));
+	const UMaterialInterface* const Asset = Place ? Materials[*Place].Asset.Get() : nullptr;
+	const FMaterialResource* const Resource = Asset ? Asset->GetMaterialResource(GMaxRHIShaderPlatform, GetCachedScalabilityCVars().MaterialQualityLevel) : nullptr;
+	const FVertexFactoryType* const Corners = Name.Corners.empty() ? nullptr : FVertexFactoryType::GetVFByName(UTF8_TO_TCHAR(Name.Corners.c_str()));
+	if (!Resource || (Name.Corners.empty() ? !Kind->GetMaterialShaderType() : !Corners || !Kind->GetMeshMaterialShaderType())) return nullptr;
+	if (!Resource->GetGameThreadShaderMap()) { bLater = true; return nullptr; }
+	FMaterialShaderTypes Wanted;
+	Wanted.AddShaderType(Kind, Name.Number);
+	FMaterialShaders Found;
+	TShaderRef<FShader> Shader;
+	// Unreal knows by itself which ones can't be made for this computer, and asks for the others.
+	if (!Resource->TryGetShaders(Wanted, Corners, Found) || !Found.TryGetShader(Frequency, Shader) || !Shader.IsValid())
+	{
+		// A few exist only together with the others of their pipeline, such as those that draw nothing but depth.
+		const FMaterialShaderMap* const Map = Resource->GetGameThreadShaderMap();
+		const FMeshMaterialShaderMap* const Own = Corners ? Map->GetMeshShaderMap(Corners) : nullptr;
+		const auto Fits = [&](const FShaderPipelineType& Pipeline)
+		{
+			int32 Stages = 0;
+			for (const FShaderName& Each : One.Shaders)
+			{
+				if (Each.Kind.empty()) continue;
+				if (!Pipeline.GetStages().ContainsByPredicate([&](const FShaderType* Stage) { return Each.Kind == TCHAR_TO_UTF8(Stage->GetName()); })) return false;
+				++Stages;
+			}
+			return Stages == Pipeline.GetStages().Num();
+		};
+		FShader* Its = nullptr;
+		for (TLinkedList<FShaderPipelineType*>::TIterator Each(FShaderPipelineType::GetTypeList()); Own && !Its && Each; Each.Next())
+		{
+			if (FShaderPipeline* const Together = Fits(**Each) ? Own->GetShaderPipeline(*Each) : nullptr) Its = Together->GetShader(Frequency);
+		}
+		if (!Its) { bLater = true; return nullptr; }
+		Shader = TShaderRef<FShader>(Its, *Map);
+	}
+	return Shader.GetRHIShaderBase(Frequency, false);
+}
+
+bool FPacePipelines::MakeAgain(const FUsed& One, bool bSoon)
+{
+	FRHIShader* Shaders[std::tuple_size_v<decltype(One.Shaders)>] = {};
+	static constexpr EShaderFrequency Places[] = { SF_Vertex, SF_Pixel, SF_Mesh, SF_Amplification, SF_Geometry };
+	bool bLater = false;
+	for (int32 I = 0; I < UE_ARRAY_COUNT(Shaders); ++I)
+	{
+		if (One.Shaders[I].Kind.empty()) continue;
+		EShaderFrequency Is = SF_NumFrequencies;
+		Shaders[I] = Find(One, I, Is, bLater);
+		const FString Name = FString::Printf(TEXT("%hs for %hs on %s"), One.Shaders[I].Kind.c_str(), One.Shaders[I].Corners.c_str(), *FPackageName::GetShortName(UTF8_TO_TCHAR(One.Shaders[I].Material.c_str())));
+		if (bLater) { Absent.Add(Name); return false; }
+		Absent.Remove(Name);
+		if (!Shaders[I] || Is != (One.IsGraphics() ? Places[I] : SF_Compute)) { ++Strange; return true; }
+		if (const FShaderHash Hash = Shaders[I]->GetHash(); !Names.Contains(Hash)) Names.Add(Hash, One.Shaders[I]);
+	}
+	if (!One.IsGraphics())
+	{
+		++(Take(FComputePipelineStateInitializer(static_cast<FRHIComputeShader*>(Shaders[0]), {}), bSoon) ? UsedAgain : Twice);
+		return true;
+	}
+
+	// As Unreal does it in a packaged game.
+	FGraphicsPipelineStateInitializer What;
+	FState State;
+	if (!SetState(One.State, What, State) || (Shaders[2] ? !GRHISupportsMeshShadersTier0 : !Shaders[0])) { ++Strange; return true; }
+	FBoundShaderStateInput& Bound = What.BoundShaderState;
+	if (Shaders[2])
+	{
+		Bound.SetMeshShader(static_cast<FRHIMeshShader*>(Shaders[2]));
+		if (Shaders[3]) Bound.SetAmplificationShader(static_cast<FRHIAmplificationShader*>(Shaders[3]));
+	}
+	else
+	{
+		Bound.VertexDeclarationRHI = PipelineStateCache::GetOrCreateVertexDeclaration(State.Corners);
+		Bound.VertexShaderRHI = static_cast<FRHIVertexShader*>(Shaders[0]);
+		if (Shaders[4]) Bound.SetGeometryShader(static_cast<FRHIGeometryShader*>(Shaders[4]));
+	}
+	Bound.PixelShaderRHI = static_cast<FRHIPixelShader*>(Shaders[1]);
+	What.StatePrecachePSOHash = RHIComputeStatePrecachePSOHash(What);
+	++(Take(What, bSoon) ? UsedAgain : Twice);
+	return true;
+}
+
+FString FPacePipelines::GetUsed() const
+{
+	int32 Alone = 0;
+	for (const int32 One : Missing) Alone += One > 0;
+	return FString::Printf(TEXT("of %d that the game had drawn with before %d were made, %d were there already, %d wait for a material that isn't here, %d for a shader%s, %d mean nothing on this computer"), Missing.Num(), UsedAgain, Twice, Alone, Ready.Num() + Again.Num(), Absent.IsEmpty() ? TEXT("") : *(TEXT(" (") + FString::Join(Absent, TEXT("; ")).Left(400) + TEXT(")")), Strange);
 }
 
 void FPacePipelines::LetGo()
@@ -317,12 +545,20 @@ void FPacePipelines::CollectAgain(bool bOnlyKept)
 {
 	Waiting.Reset();
 	// From the back, because the last of Waiting comes first.
-	for (int32 I = Materials.Num() - 1; I >= 0; --I) if (Materials[I].Asset && (Materials[I].bKeep || !bOnlyKept)) Waiting.Add(I);
+	for (int32 I = Materials.Num() - 1; I >= 0; --I) if (Materials[I].bAsk && Materials[I].Asset && (Materials[I].bKeep || !bOnlyKept)) Waiting.Add(I);
+	Ready.Append(Again);
+	Again.Reset();
 }
 
 void FPacePipelines::Collect(double Seconds)
 {
 	const double Until = FPlatformTime::Seconds() + Seconds;
+	while (!Ready.IsEmpty())
+	{
+		const int32 One = Ready.Pop(EAllowShrinking::No);
+		if (!MakeAgain(Used[One], One < UsedSoon)) Again.Add(One);
+		if (FPlatformTime::Seconds() > Until) return;
+	}
 	while (!Waiting.IsEmpty())
 	{
 		if (const UMaterialInterface* const Asset = Materials[Waiting.Pop(EAllowShrinking::No)].Asset.Get()) Ask(*Asset);
@@ -364,6 +600,8 @@ void FPacePipelines::Ask(const UMaterialInterface& Material)
 /** What is there already, if he sees it at the welcome screen or not: the flyer, the stars, the globe. These say themselves how they are drawn. */
 void FPacePipelines::AddWorld(UWorld& World)
 {
+	// After a flight here it is written down what they need.
+	if (!Drawn.IsEmpty()) return;
 	const FVertexFactoryType* const Usual = FVertexFactoryType::GetVFByName(TEXT("FLocalVertexFactory"));
 	TSet<uint32> Done;
 	for (FActorIterator Actor(&World); Actor; ++Actor)
@@ -454,32 +692,33 @@ int32 FPacePipelines::Take(const TArray<FPSOPrecacheData>& Found, TConstArrayVie
 	int32 New = 0;
 	for (const FPSOPrecacheData& One : Found)
 	{
-		if (One.Type == FPSOPrecacheData::EType::Compute) { New += Take(One.ComputeInitializer); continue; }
+		const bool bSoon = (One.bRequired || One.Type == FPSOPrecacheData::EType::Compute) && Drawn.IsEmpty();
+		if (One.Type == FPSOPrecacheData::EType::Compute) { New += Take(One.ComputeInitializer, bSoon); continue; }
 		FGraphicsPipelineStateInitializer What = One.GraphicsPSOInitializer;
 		FBoundShaderStateInput& Shaders = What.BoundShaderState;
 		// The same that Unreal looks at before it hands one on.
 		if (Shaders.GetMeshShader() ? !GRHISupportsMeshShadersTier0 : !Shaders.VertexShaderRHI || !Shaders.VertexDeclarationRHI) continue;
 		FVertexDeclarationElementList Assumed;
 		// Only what Unreal prepares for meshes has no distances.
-		if (!Shaders.VertexDeclarationRHI || !Shaders.VertexDeclarationRHI->GetInitializer(Assumed) || Assumed.IsEmpty() || Assumed[0].Stride) { New += Take(What, One.bRequired); continue; }
+		if (!Shaders.VertexDeclarationRHI || !Shaders.VertexDeclarationRHI->GetInitializer(Assumed) || Assumed.IsEmpty() || Assumed[0].Stride) { New += Take(What, bSoon); continue; }
 		// With places only, the number of the thing comes second, and else as the thirteenth or eleventh.
 		const bool bWhole = Assumed.Last().AttributeIndex > 1;
 		if (bWhole && !Corners.IsEmpty()) for (const FVertexDeclarationElementList& True : Corners)
 		{
 			Shaders.VertexDeclarationRHI = PipelineStateCache::GetOrCreateVertexDeclaration(True);
-			New += Take(What, One.bRequired);
+			New += Take(What, bSoon);
 		}
 		else
 		{
 			SetDistances(Assumed);
 			Shaders.VertexDeclarationRHI = PipelineStateCache::GetOrCreateVertexDeclaration(Assumed);
-			New += Take(What, One.bRequired);
+			New += Take(What, bSoon);
 		}
 	}
 	return New;
 }
 
-bool FPacePipelines::Take(const FComputePipelineStateInitializer& What)
+bool FPacePipelines::Take(const FComputePipelineStateInitializer& What, bool bSoon)
 {
 	if (!What.ComputeShader) return false;
 	bool bKnown = false;
@@ -492,7 +731,7 @@ bool FPacePipelines::Take(const FComputePipelineStateInitializer& What)
 		const FComputePipelineStateRHIRef Done = RHICreateComputePipelineState(What);
 		FScopeLock Lock(&KeptLock);
 		if (Done) Kept.Emplace(Done.GetReference());
-	}, true);
+	}, bSoon);
 	return true;
 }
 

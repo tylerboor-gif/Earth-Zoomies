@@ -1,5 +1,6 @@
 #include "Pace.h"
 #include "Recipes.h"
+#include "Used.h"
 
 #include <cmath>
 #include <cstdio>
@@ -184,6 +185,30 @@ int main()
 		// This Mac's own list first, and nothing twice.
 		const std::vector<FRecipe> Both = JoinRecipes({ { "FOneCS", 4 }, { "FNewCS", 1 } }, Some);
 		CHECK(Both.size() == 5 && Both[0].Number == 4 && Both[1].Name == "FNewCS" && Both[2] == Some[0]);
+	}
+	{
+		// What the game has drawn with: the kind of each shader, its number, the kind of mesh and the material, and then everything else as Unreal writes it.
+		const FUsed Leaf{ { { { "FVertex", 3, "FNaniteVertexFactory", "/Plug/M_leaves" }, { "FPixel", 0, "", "/Plug/M_leaves" }, {}, {}, {} } }, "<0 1>,2, 3," };
+		const FUsed Sun{ { { { "FLightVS", 1, "", "" }, { "FLightPS", 77, "", "" }, {}, {}, {} } }, "x" };
+		const FUsed Chip{ { { { "FRasterCS", 12, "", "/Plug/M_leaves" }, {}, {}, {}, {} } }, "" };
+		CHECK(Leaf.IsGraphics() && !Chip.IsGraphics());
+		CHECK((Leaf.Materials() == std::vector<std::string>{ "/Plug/M_leaves" }) && Sun.Materials().empty());
+		// What is written can be read, also with the ends of lines that Windows makes and with what doesn't belong there.
+		const std::string Text = WriteUsed({ Leaf, Sun, Chip });
+		CHECK((ReadUsed(Text) == std::vector<FUsed>{ Leaf, Sun, Chip }));
+		CHECK((ReadUsed("# a note\n\nnonsense\n\t\t\t\n" + WriteUsed({ Sun }) + "FHalf,1\n") == std::vector<FUsed>{ Sun }));
+		CHECK(ReadUsed("F,x,,\t\t\t\t\tstate").empty() && ReadUsed("F,-1,,\t\t\t\t\tstate").empty() && ReadUsed(",1,,\t\t\t\t\tstate").empty() && ReadUsed("F,1\t\t\t\t\tstate").empty());
+		std::string Windows;
+		for (const char One : Text) { if (One == '\n') Windows += '\r'; Windows += One; }
+		CHECK(ReadUsed(Windows) == ReadUsed(Text));
+		// This computer's own first, nothing twice, and the last ones go if there are too many.
+		CHECK((JoinUsed({ Sun }, { Leaf, Sun, Chip }, 9) == std::vector<FUsed>{ Sun, Leaf, Chip }));
+		CHECK((JoinUsed({ Sun }, { Leaf, Chip }, 2) == std::vector<FUsed>{ Sun, Leaf }));
+
+		// The state as Unreal writes it. What reads it there stops the game at a number too few, so each part says how many it holds.
+		using FParts = std::vector<std::pair<std::string, int>>;
+		CHECK((ReadState("<0 1 15>,<0.000000 -2.5>,7,4294967296") == FParts{ { "<0 1 15>", 3 }, { "<0.000000 -2.5>", 2 }, { "7", 1 }, { "4294967296", 1 } }));
+		for (const char* const Wrong : { "", "1,,2", "1,2,", "<0 1,2>", "<0 1>2,3", "<>,1", "1 2,3", "x", "<0 x>,1", "1-2", "-", ".", "1e9" }) CHECK(ReadState(Wrong).empty());
 	}
 	{
 		// Nonsense from the settings file.
