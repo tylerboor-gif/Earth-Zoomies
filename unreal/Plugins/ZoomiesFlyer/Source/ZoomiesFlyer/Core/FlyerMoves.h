@@ -86,7 +86,7 @@ class Moves {
         const double falling = now.openingFall ? 1 : ease(down, 9, 20) * ease(now.clearance / down, 0.45, 1.1);
         goal[now.openingFall ? FallEyes : Fall] = falling;  // he panics once, and never again
         goal[Jump] = 1 - falling;
-        quick = jumped_ ? 16 : 6;
+        quick = jumped_ ? 10 : 6;
         break;
       }
       case Doing::Parachute: goal[Parachute] = 1; quick = 5; break;
@@ -100,7 +100,7 @@ class Moves {
       const double left = 1 - ease(since_, length[Launch] * 0.45, length[Launch] * 0.95);
       for (double& g : goal) g *= 1 - left;
       goal[Launch] += left;
-      quick = since_ < 0.3 ? 18 : quick;
+      quick = since_ < 0.3 ? 11 : quick;
       if (left <= 0) launching_ = false;
     }
     // In two steps, so that no change of pose starts with a jerk.
