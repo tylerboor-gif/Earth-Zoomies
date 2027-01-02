@@ -5,6 +5,7 @@ import { mainAngle } from '../city/roofs.js'
 
 const TOL = .09 // metres from a slope that still belong to it
 const CAP = 3.4, GROUND_COST = 1.7, BLOCK_COST = 9, PLANE_COST = 4
+const MEND = .35 // the share of a slope's points that may speak against its counterpart
 const MOST_PLANES = 22, MOST_BLOCKS = 12, TRIES = 220
 
 /** Small squares that say which points are near. */
@@ -336,7 +337,86 @@ class Likeness {
 
 const priceOf = ({ planes }) => BLOCK_COST + PLANE_COST * planes.length
 
-function assemble(points, bare, slopes, density) {
+const onRoof = ({ height }, { z, count }) => {
+  let on = 0
+  for (let i = 0; i < count; i++) if (Math.abs(z[i] - height[i]) < .15) on++
+  return on / count
+}
+
+/** Where one slope alone ends in the air at its high side: { k, side }, which way it rises and the number of that side in r. Half a gable, that is. */
+export function halfOf(block, others) {
+  const { planes: [p], planes: { length }, r } = block, k = Math.abs(p[0]) > Math.abs(p[1]) ? 0 : 1, o = 1 - k
+  if (length !== 1 || Math.abs(p[k]) < .2 || Math.abs(p[o]) > .05) return undefined
+  const up = p[k] > 0, side = up ? k + 2 : k, at = [0, 0]
+  let free = 0
+  at[k] = r[side] + (up ? .1 : -.1)
+  for (let n = 0; n < 15; n++) {
+    at[o] = r[o] + (r[o + 2] - r[o]) * (n + .5) / 15
+    const [x, y] = at, over = Math.max(-1e9, ...others.filter(({ r }) => x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]).map(({ planes }) => heightOf(planes, x, y)))
+    if (over < heightOf(block.planes, x, y) - .7) free++
+  }
+  return free > 2 ? { k, side } : undefined
+}
+
+/** A gable of which one side is much shorter than the other: { k, side, ridge }, with the number of its short side in r. */
+function lopsided({ planes, r }) {
+  if (planes.length !== 2) return undefined
+  const [p, q] = planes, k = Math.abs(p[0]) > Math.abs(p[1]) ? 0 : 1, ridge = (q[2] - p[2]) / (p[k] - q[k]), low = ridge - r[k], high = r[k + 2] - ridge
+  return p[k] * q[k] < 0 && low > 0 && high > 0 && Math.min(low, high) < .6 * Math.max(low, high) ? { k, side: low < high ? k : k + 2, ridge } : undefined
+}
+
+/**
+ * Hardly any house has half a gable. Mostly the scan saw too little of its other slope, which lay in the shade of a tree or is short.
+ * So such a slope gets its counterpart, or goes, where that says nearly as well what the scan saw. inHouse says whether a spot is on the outline.
+ */
+function mended(like, blocks, density, inHouse) {
+  let now = like.cost(like.stand(blocks))
+  for (let i = blocks.length - 1; i >= 0 && blocks.length > 1; i--) {
+    const block = blocks[i], others = blocks.filter(one => one !== block), half = halfOf(block, others), short = half ? undefined : lopsided(block)
+    if (!half && !short) continue
+    const { k, side } = half ?? short, o = 1 - k, { planes: [p], r } = block, state = like.stand(others), way = side > 1 ? 1 : -1, wide = r[k + 2] - r[k], long = short && Math.abs(r[(side + 2) % 4] - short.ridge)
+    // What is added has to stand on the house, not in the yard.
+    const stands = whole => {
+      let on = 0
+      for (let n = 0; n < 16; n++) {
+        const at = [0, 0]
+        at[k] = r[side] + (whole[side] - r[side]) * ((n & 3) + .5) / 4
+        at[o] = r[o] + (r[o + 2] - r[o]) * ((n >> 2) + .5) / 4
+        if (inHouse(...at)) on++
+      }
+      return on > 11
+    }
+    let best = half && { blocks: others, cost: state.sum - priceOf(block) }
+    const offer = (planes, whole, ridge, price) => {
+      if ((whole[side] - r[side]) * way > .1 && !stands(whole)) return
+      const { block: made, cost } = like.tune(state, { planes, r: whole }, [.5, .25]), sides = [ridge - made.r[k], made.r[k + 2] - ridge]
+      // Both slopes stay, or it would be half a gable again.
+      if (Math.min(...sides) < .6 * Math.max(...sides)) return
+      if (!best || cost + price < best.cost) best = { blocks: [...others.slice(0, i), made, ...others.slice(i)], cost: cost + price }
+    }
+    // The ridge may lie a little further in, or the slope reached too far.
+    if (half) for (const back of [0, .4, .8, 1.2]) {
+      if (back > wide * .4) break
+      const ridge = r[side] - way * back, other = p.slice(), whole = r.slice()
+      other[k] = -p[k]
+      other[2] = p[2] + 2 * p[k] * ridge
+      for (const share of [1, .7]) {
+        whole[side] = ridge + way * (wide - back) * share
+        offer([p, other], whole.slice(), ridge, PLANE_COST)
+      }
+    } else for (const share of [1, .7]) {
+      const whole = r.slice()
+      whole[side] = short.ridge + way * long * share
+      offer(block.planes, whole, short.ridge, 0)
+    }
+    if (!best || best.cost > now + MEND * density * CAP * (short ? long : wide) * (r[o + 2] - r[o])) continue
+    blocks = best.blocks
+    now = like.cost(like.stand(blocks))
+  }
+  return blocks
+}
+
+function assemble(points, bare, slopes, density, inHouse) {
   const like = new Likeness(points, bare, density), ideas = suggested(slopes, points)
   let blocks = [], state = like.none(), now = like.cost(state)
   const settle = () => { state = like.stand(blocks); now = like.cost(state) }
@@ -364,6 +444,9 @@ function assemble(points, bare, slopes, density) {
     }
   }
   if (!blocks.length) return undefined
+  const before = onRoof(like.stand(blocks), points)
+  blocks = mended(like, blocks, density, inHouse)
+  now = like.cost(like.stand(blocks))
   // Edges that nearly meet do meet.
   for (const k of [0, 1]) {
     const edges = blocks.flatMap(({ r }, i) => [[r[k], i, k], [r[k + 2], i, k + 2]]).sort((a, b) => a[0] - b[0]), groups = []
@@ -412,10 +495,8 @@ function assemble(points, bare, slopes, density) {
       break
     }
   }
-  const { height } = like.stand(blocks)
-  let on = 0
-  for (let i = 0; i < points.count; i++) if (Math.abs(points.z[i] - height[i]) < .15) on++
-  return { blocks, on: on / points.count }
+  // What was mended on purpose says nothing against the scan.
+  return { blocks, on: Math.max(before, onRoof(like.stand(blocks), points)) }
 }
 
 /** The direction in which the slopes themselves fall, within a quarter turn, or undefined where too little of the roof slopes. */
@@ -497,7 +578,7 @@ function measured(ring, near, angle, reach, others) {
   const slopes = slopesIn(points, Math.max(5, Math.round(.0018 * points.count)), next)
   if (!slopes.length) return undefined
   evenPitches(slopes, points)
-  const whole = joined(slopes, points), square = whole.filter(slope => slope.square), made = assemble(points, Float64Array.from(bare.sort((a, b) => a[0] - b[0]).flat()), square.length ? square : whole, density)
+  const whole = joined(slopes, points), square = whole.filter(slope => slope.square), made = assemble(points, Float64Array.from(bare.sort((a, b) => a[0] - b[0]).flat()), square.length ? square : whole, density, (a, b) => within(ring, mx + a * c - b * s, my + a * s + b * c, .8))
   return made && { ...made, angle, points, seen: points.count / size }
 }
 

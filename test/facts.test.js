@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { blocksOf } from '../src/facts/blocks.js'
+import { blocksOf, halfOf } from '../src/facts/blocks.js'
 import { blackDrive } from '../src/city/homes-style.js'
 import { driveBeside, pathToDrive, straightTo, walksToStreet } from '../src/facts/drives.js'
 import { houseOf } from '../src/facts/house.js'
@@ -56,6 +56,27 @@ test('walls stand inside the edge of the roof, and not under an open carport', (
   for (const [x, y, z] of house.porches[0].posts) assert.ok(x > -11 && x < -4 && Math.abs(y) < 4 && z + house.eave > 2.2)
   assert.ok(house.chimneys[0][2] + house.eave > 5)
   assert.equal(formOf(closed, 0, () => 0, 150), 'split')
+})
+
+test('a gable of which the scan saw half gets its other half, and a true single slope stays one', () => {
+  const scanOf = (roofAt, seen = () => true) => {
+    const roll = dice(), points = []
+    for (let n = 0; n < 5200; n++) {
+      const x = -12 + roll() * 24, y = -12 + roll() * 24, roof = roofAt(x, y)
+      if (roof !== undefined && !seen(x, y)) continue
+      points.push([x, y, 100 + (roof ?? 0) + (roll() - .5) * .05, roof ?? 0, roof === undefined ? 0 : 1])
+    }
+    return points
+  }
+  const box = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], halves = ({ blocks }) => blocks.filter(block => halfOf(block, blocks.filter(one => one !== block)))
+  // The wing reaches out towards the street, and a tree hides most of its right slope.
+  const body = (x, y) => Math.abs(x) < 8 && Math.abs(y) < 4 ? 3 + (4 - Math.abs(y)) * .5 : -1, wing = (x, y) => x > 0 && x < 6 && y > -8 && y < 0 ? 3 + (3 - Math.abs(x - 3)) * .6 : -1
+  const house = blocksOf([[-8, -4], [0, -4], [0, -8], [6, -8], [6, -4], [8, -4], [8, 4], [-8, 4]], { middle: [0, 0], points: scanOf((x, y) => { const top = Math.max(body(x, y), wing(x, y)); return top > 0 ? top : undefined }, (x, y) => !(x > 3.3 && y < -3)) })
+  assert.ok(house.on > .85, `${house.on}`)
+  assert.equal(halves(house).length, 0)
+  assert.ok(house.blocks.some(({ r, planes }) => planes.length > 1 && r[1] < -6), 'the wing keeps its gable')
+  const shed = blocksOf(box(-5, -4, 5, 4), { middle: [0, 0], points: scanOf((x, y) => Math.abs(x) < 5 && Math.abs(y) < 4 ? 3 + (y + 4) * .3 : undefined) })
+  assert.ok(shed.blocks.length === 1 && shed.blocks[0].planes.length === 1)
 })
 
 test('two roofs with a narrow gap between them stay one house', () => {
