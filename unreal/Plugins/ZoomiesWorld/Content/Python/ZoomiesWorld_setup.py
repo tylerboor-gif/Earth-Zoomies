@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 31
+VERSION = 32
 HOME = "/ZoomiesWorld/Materials"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -484,7 +484,25 @@ if (Paved > 0.0f)
 }
 Normal = normalize(float3(Lean, 1.0f));
 Roughness = 0.95f;
+// ROCK
 return saturate(Colour);
+"""
+# Steep ground is rock, just as that of the globe beyond the tile: ZoomiesTerrain's own code and scans.
+CLIFFS = """
+float3 RockUp = normalize(Upward), RockSpot = Place * 0.01f, RockX = ddx(Place) * 0.01f, RockY = ddy(Place) * 0.01f;
+if (RockUp.z < 0.90f && Paved < 0.5f)
+{
+    float3 RockMean = lerp(Photo, Texture2DSampleGrad(Whole, WholeSampler, UV, float2(0.02f, 0.0f), float2(0.0f, 0.02f)).rgb, HasPhoto);
+    float3 RockLand = lerp(Photo, Texture2DSampleGrad(Whole, WholeSampler, UV, float2(1.0f, 0.0f), float2(0.0f, 1.0f)).rgb, HasPhoto);
+    // The mean of the whole tile's factors: a single one would make desert of a shaded wall in the woods.
+    float3 RockTones = float3(0.0f, 0.0f, 0.0f);
+    for (int Part = 0; Part < 4; Part++) RockTones += Texture2DSampleLevel(AllTones, AllTonesSampler, float2(Part % 2 == 0 ? 0.27f : 0.73f, Part < 2 ? 0.27f : 0.73f), 0.0f).rgb;
+    RockLand *= lerp(float3(1.0f, 1.0f, 1.0f), RockTones, HasTones);
+    RockMean *= lerp(float3(1.0f, 1.0f, 1.0f), Tones * 4.0f, HasTones);
+    // SCANS
+    Colour = lerp(Colour, RockColour, Rock);
+    Normal = normalize(lerp(Normal, mul(Parameters.TangentToWorld, RockFacing), Rock));
+}
 """
 
 
@@ -506,7 +524,20 @@ def ground(textures):
     join(uv, "", tones, "UVs")
     inputs["Tones"] = (tones, "RGB")
     inputs["HasTones"] = (node(made, unreal.MaterialExpressionScalarParameter, -800, 800, parameter_name="HasTones", default_value=0.0), "")
-    finish(made, custom(made, GROUND, inputs), 0.0, 0.2)
+    code, rock = GROUND, Path(__file__).resolve().parents[3] / "ZoomiesTerrain" / "Content" / "Python" / "Rock.hlsl"
+    scans = [unreal.load_asset(f"/ZoomiesTerrain/Materials/T_Rock{name}") if unreal.EditorAssetLibrary.does_asset_exist(f"/ZoomiesTerrain/Materials/T_Rock{name}") else None for name in ("Beds", "Massive")]
+    if rock.exists() and all(scans):
+        code = GROUND.replace("// ROCK", CLIFFS.replace("// SCANS", rock.read_text()))
+        for index, (name, scan) in enumerate(zip(("Beds", "Massive"), scans)):
+            inputs[name] = (node(made, unreal.MaterialExpressionTextureObject, -800, 900 + 200 * index, texture=scan, sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR), "")
+        for index, (name, parameter) in enumerate((("Whole", "Photo"), ("AllTones", "Tones"))):
+            inputs[name] = (node(made, unreal.MaterialExpressionTextureObjectParameter, -800, 1300 + 400 * index, parameter_name=parameter, texture=unreal.load_asset("/Engine/EngineResources/WhiteSquareTexture"),
+                                 sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_COLOR), "")
+        inputs["Upward"] = (node(made, unreal.MaterialExpressionVertexNormalWS, -800, 1500), "")
+        place, short = node(made, unreal.MaterialExpressionWorldPosition, -1100, 1600), node(made, unreal.MaterialExpressionTruncateLWC, -800, 1600)
+        join(place, "", short, "")
+        inputs["Place"] = (short, "")
+    finish(made, custom(made, code, inputs), 0.0, 0.2)
 
 
 # Tone: how light and how warm the photograph shows this crown, and a number of its own.
