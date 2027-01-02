@@ -196,9 +196,12 @@ export function plantTrees(place, sample, budget, { sites = [], leavesAt, colour
     planted++
   }
 
+  // Far above the tree line the photograph's dark spots are rocks. Only what the map names grows there.
+  const tooHigh = spot => !(spot.wood > .5) && spot.height > treeLine(place.lat) + 600
+
   for (const site of sites) {
     const spot = sample(site.u, site.v, true)
-    if (!spot) continue
+    if (!spot || !site.mapped && tooHigh(spot)) continue
     // Numbers that stay the same whichever region this tree is planted from.
     const a = Math.round((place.lon + (site.u - .5) * REGION / metres.east) * 5e4), b = Math.round((place.lat + (.5 - site.v) * REGION / metres.north) * 5e4)
     put(site.u, site.v, spot, a, b, noise(a + 401, b + 77), site)
@@ -226,7 +229,7 @@ export function plantTrees(place, sample, budget, { sites = [], leavesAt, colour
         const x = u * REGION, y = v * REGION
         if (sites.length && (known.taken(x, y) || known.wellMapped(x, y))) continue
         const spot = sample(u, v)
-        if (!spot) continue
+        if (!spot || close && tooHigh(spot)) continue
         const roll = noise(column + 401, row + 77)
         if (close) {
           // The photograph shows leaves here but no single crown: closed forest.

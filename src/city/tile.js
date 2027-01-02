@@ -535,7 +535,7 @@ function readBuildings(street, survey, maximum, toMetres) {
       id, type: tags.class, subtype: tags.subtype, floors: Number(tags.num_floors) || undefined,
       height: Number(survey?.building ? tags.height : tags.render_height) || undefined,
       bottom: Number(survey?.building ? tags.min_height : tags.render_min_height) || 0,
-      paint: colourOf(survey?.building ? tags.facade_color : tags.colour), cap: aged(colourOf(tags.roof_color)), roofShape: tags.roof_shape, roofHeight: Number(tags.roof_height) || undefined, name: tags['@name'], material: tags.facade_material,
+      paint: colourOf(survey?.building ? tags.facade_color : tags.colour), cap: aged(colourOf(tags.roof_color)), roofShape: tags.roof_shape, roofHeight: Number(tags.roof_height) || undefined, roofAcross: tags.roof_orientation === 'across', name: tags['@name'], material: tags.facade_material,
       level: Number(tags.level) || 0,
       hasParts: !part && tags.has_parts === true, parent: tags.building_id,
     }
@@ -564,7 +564,8 @@ function readBuildings(street, survey, maximum, toMetres) {
       const outer = metres[0]
       for (let k = 0, j = outer.length - 1; k < outer.length; j = k++) size += outer[j][0] * outer[k][1] - outer[k][0] * outer[j][1]
       size = Math.abs(size / 2)
-      if (size < 4) continue
+      // Columns are parts of their own.
+      if (size < (part ? .5 : 4)) continue
       found.push({ ...shape, ...(porch && size < 400 ? { height: undefined } : {}), key: name, rings, bounds, x, y, metres, area: size, seed: (hash >>> 0) % 9973 / 9973 })
     }
   }
@@ -837,7 +838,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   const urban = !building.adobe && isUrban(building) ? urbanLook(building, town.city) : undefined
   const colour = urban?.colour ?? (building.adobe ? undefined : isHome(kind) ? building.paint : aged(building.paint)) ?? look.colour
   // The spires of a great church are stone to the tip.
-  const roofColour = building.cap ?? (metal || building.roofTone) ?? (kind === 'church' && building.height > 60 ? colour : look.roofColour)
+  const roofColour = building.cap ?? (metal || building.roofTone) ?? (kind === 'church' && building.height > 60 || building.domed && building.roofShape in CURVES ? colour : look.roofColour)
   mesh.corner = [building.x, building.y].map(value => Math.floor(clamp(value / EXTENT, 0, .999) * PATCHES))
   mesh.seed = seed
   mesh.unseen = Boolean(building.unseen)
@@ -874,7 +875,9 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   if (building.roofShape === 'flat' || building.adobe) shape = 'flat'
   else if (['gabled', 'gambrel'].includes(building.roofShape) && shape !== 'cone') shape = 'gable'
   else if (['hipped', 'pyramidal', 'half_hipped'].includes(building.roofShape)) shape = 'hip'
-  if (building.parent || metres.length > 1) shape = shape === 'mansard' ? shape : 'flat'
+  // A building that is mapped piece by piece has a pitched roof only where a piece says so.
+  const ridged = building.parent && metres.length === 1 && ['gabled', 'gambrel', 'hipped', 'half_hipped'].includes(building.roofShape)
+  if (building.parent && !ridged || metres.length > 1) shape = shape === 'mansard' ? shape : 'flat'
   // The scan knows better than the tags, which mostly guess as well.
   const survey = !building.parent && metres.length === 1 ? building.survey : undefined
   const house = survey && building.house, flat = house ? house.rise < .3 : survey?.wings.every(wing => !wing || wing.shape === 'flat')
@@ -882,12 +885,15 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   const limit = kind === 'church' ? 9 : kind === 'barn' ? 5.5 : building.area > 450 ? 4 : 5
   const terrace = look.terraced && !survey && !building.parent && metres.length === 1 && ['gable', 'hip'].includes(shape) && building.bottom <= 0
     ? terraceRoof(ring, doorA, step, { pitch: look.pitch || .7 }) : undefined
-  const pitched = terrace ?? (house ? blockRoof(ring, { house, angle: building.turn }) : ['gable', 'hip'].includes(shape) ? pitchedRoof(ring, { shape, pitch: look.pitch || .4, eave: look.eave || .3, measured: survey?.wings, limit: Math.min(limit, building.height * .55) }) : undefined)
+  const pitched = terrace ?? (house ? blockRoof(ring, { house, angle: building.turn }) : ['gable', 'hip'].includes(shape) ? pitchedRoof(ring, { shape, pitch: look.pitch || .4, eave: ridged ? .15 : look.eave || .3, measured: survey?.wings, limit: Math.min(ridged ? 14 : limit, building.height * .55),
+    ...ridged && { tall: building.roofHeight && Math.min(building.roofHeight, building.height - building.bottom), across: building.roofAcross } }) : undefined)
   let wallTop = building.height - building.bottom
   const curve = CURVES[building.roofShape === 'round' ? 'dome' : building.roofShape]
-  if (curve && building.parent && metres.length === 1) {
+  // A round eye in the middle, as in Rome's Pantheon, leaves the dome a dome.
+  const eye = curve && metres.length === 2 ? eyeOf(metres) : 0
+  if (curve && building.parent && (metres.length === 1 || eye)) {
     const rise = Math.min(wallTop, building.roofHeight ?? Math.sqrt(building.area / Math.PI) * (building.roofShape === 'onion' ? 1.6 : 1))
-    crownOver(mesh, ring, floor + wallTop - rise, rise, curve, roofColour)
+    crownOver(mesh, ring, floor + wallTop - rise, rise, curve, roofColour, eye)
     wallTop -= rise
     building.crowned = rise
   }
@@ -897,7 +903,8 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
     let around = 0
     for (const point of spots) around += groundAt(...point) / spots.length
     wallTop = Math.max(kind === 'shed' ? 1.7 : 2.1, around + (house?.eave ?? survey.eave) - floor)
-  } else if (pitched) {
+  } else if (ridged && pitched) wallTop = Math.max(.1, wallTop - pitched.rise)
+  else if (pitched) {
     // A style may change the pitch, but never how many floors the house has.
     wallTop = Math.max(kind === 'shed' ? 1.9 : kind === 'church' ? 3.9 : 2.3, wallTop - pitched.rise * (look.usualPitch ?? look.pitch) / (look.pitch || 1))
     if (small && kind !== 'shed') wallTop = Math.max(1, Math.round(wallTop / look.floor)) * look.floor - (kind === 'garage' ? .3 : 0)
@@ -1142,7 +1149,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
       if (path) pathway(mesh, path, 1.1, groundAt)
     }
   }
-  if (pitched && (kind === 'house' || kind === 'church')) {
+  if (pitched && !building.parent && (kind === 'house' || kind === 'church')) {
     const planes = pitched.planes.map(plane => plane.map(([x, y, z]) => [x, y, eave + z])), gables = pitched.gables
     if (kind === 'house') {
       if (house) {
@@ -1182,8 +1189,45 @@ function atGable(gables, a, b, n) {
   })
 }
 
-function crownOver(mesh, ring, base, rise, curve, colour) {
-  const middle = [ring.reduce((sum, p) => sum + p[0], 0) / ring.length, ring.reduce((sum, p) => sum + p[1], 0) / ring.length]
+/** A cap that the map leaves hanging over the top of something, such as the kiosk on a minaret, gets the columns that nobody mapped. */
+function posts(mesh, piece, pieces) {
+  const [ring] = piece.metres, middle = centreOf(ring)
+  if (!(piece.bottom > 2) || piece.area > 160) return
+  let under = -Infinity
+  for (const other of pieces) {
+    if (other === piece || !inRing(other.metres[0], middle)) continue
+    // Something stands through it, or holds it.
+    if (other.bottom < piece.bottom - .3 && other.height > piece.bottom - .3) return
+    if (other.height <= piece.bottom) under = Math.max(under, other.height)
+  }
+  const gap = piece.bottom - under, thick = clamp(gap * .05, .12, .4)
+  if (!(gap > .6 && gap < 9)) return
+  const colour = piece.paint ?? [204, 198, 186], step = Math.max(1, Math.round(ring.length / 8))
+  for (let i = 0; i < ring.length; i += step) {
+    const spot = [0, 1].map(k => middle[k] + (ring[i][k] - middle[k]) * .84), way = [0, 1].map(k => spot[k] - middle[k]), far = Math.hypot(...way) || 1
+    mesh.box(spot, thick, thick, way.map(value => value / far), piece.base + under - .05, piece.base + piece.bottom + .05, colour)
+  }
+}
+
+const centreOf = ring => [0, 1].map(k => ring.reduce((sum, p) => sum + p[k], 0) / ring.length)
+
+/** How wide the opening in the middle of a dome is, as a part of the whole. 0 if it is no such opening. */
+function eyeOf([ring, hole]) {
+  const middle = centreOf(ring), away = loop => loop.reduce((sum, p) => sum + Math.hypot(p[0] - middle[0], p[1] - middle[1]), 0) / loop.length
+  const wide = away(hole) / away(ring), off = centreOf(hole)
+  return wide < .4 && Math.hypot(off[0] - middle[0], off[1] - middle[1]) < away(ring) * .15 ? wide : 0
+}
+
+function crownOver(mesh, ring, base, rise, curve, colour, eye = 0) {
+  const middle = centreOf(ring)
+  if (eye) {
+    // The curve ends at the rim of its eye, and a dark floor lies right below.
+    const k = curve.findIndex(([wide]) => wide < eye), [a, b] = [curve[k - 1], curve[k]], t = (a[0] - eye) / (a[0] - b[0]), top = a[1] + (b[1] - a[1]) * t
+    curve = [...curve.slice(0, k), [eye, top]]
+    const start = mesh.count, at = p => [0, 1].map(k => middle[k] + (p[k] - middle[k]) * eye)
+    for (const p of ring) mesh.vertex([...at(p), base + rise * top - .4], ...at(p), 0, 0, [38, 36, 34], [0, 0, 1], PLAIN, BLANK)
+    for (const index of earcut(ring.flatMap(at))) mesh.indices.push(start + index)
+  }
   curve.forEach(([wide, up], level) => {
     if (!level) return
     const [below, down] = curve[level - 1]
@@ -1570,8 +1614,10 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
     if (pieces?.length) {
       let lowest = Infinity
       for (const point of building.metres[0]) lowest = Math.min(lowest, groundAt(...point))
+      // Seats of government, museums and courts under a dome: white stone everywhere.
+      const domed = building.kind === 'civic' && pieces.some(piece => CURVES[piece.roofShape === 'round' ? 'dome' : piece.roofShape] && piece.roofShape !== 'pyramidal' && piece.area > 80)
       for (const piece of pieces) {
-        Object.assign(piece, { kind: building.kind, style: building.style, centre: building.centre, base: lowest, paint: piece.paint ?? building.paint, name: building.name,
+        Object.assign(piece, { kind: building.kind, style: building.style, centre: building.centre, base: lowest, paint: piece.paint ?? building.paint, name: building.name, domed,
           material: piece.material ?? building.material,
           // One seed for the whole building keeps its parts in one material.
           seed: building.seed, height: piece.height ?? (piece.floors ? piece.floors * 3.6 + 1 : building.height), area: piece.area })
@@ -1579,7 +1625,10 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
         if (piece.bottom <= 1) piece.fronts = building.fronts ??= []
         const [ring] = piece.metres, drawn = front?.replaces(...onFront(...[0, 1].map(k => (Math.min(...ring.map(p => p[k])) + Math.max(...ring.map(p => p[k]))) / 2)), piece.area, piece.height)
         if (drawn) Object.assign(piece, { floor: lowest, roof: lowest + piece.height })
-        else raise(mesh, piece, groundAt, roadNear, toUnits, town)
+        else {
+          raise(mesh, piece, groundAt, roadNear, toUnits, town)
+          posts(mesh, piece, pieces)
+        }
         solid.push(piece)
         if (piece.bottom <= 1) building.floor = piece.floor
         building.roof = Math.max(building.roof ?? -Infinity, piece.roof)

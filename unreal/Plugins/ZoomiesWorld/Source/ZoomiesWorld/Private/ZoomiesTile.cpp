@@ -875,6 +875,8 @@ UStaticMeshComponent* AZoomiesTile::Show(const TSharedRef<FPrepared>& Ready)
 		Component->ComponentTags.Add(UZoomiesBreakableComponent::Tag);
 		Component->ComponentTags.Add(FName(IsHome(One.Kind) ? HomeTag : LargeTag));
 	}
+	// Open ground and streets would shade themselves: fine scales all over a sunlit slope.
+	Component->bCastContactShadow = !Ready->bLand && !Ready->bFlat;
 	Component->SetVisibility(false);
 	Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Component->RegisterComponent();
