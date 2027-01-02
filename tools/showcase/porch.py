@@ -100,6 +100,7 @@ def build(m,h,ports,panels,st,seed):
             for x in xs:
                 s=fr.p(x,0.,-.09)[:2]
                 if U.distance(shapely.Point(s))<.3 or any(np.hypot(*(s-q))<.4 for q in spots): continue
+                if any(o['kind']=='garage' and o['r'][0]-.1<s[f.o]*f.f<o['r'][2]+.1 and 0<(s[f.ax]-f.line)*f.sg<7 for o,f,_ in O): continue      # nor before a garage, also where two beams meet
                 spots.append(s)
         for s in spots:
             z0=(top if top is not None else float(G(s)[0])-.15); e=np.eye(3)

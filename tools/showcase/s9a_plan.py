@@ -150,6 +150,7 @@ for q in [p for m in clean(trace(wide,1.2),5) for p in polys(m,5)]:
     a=mind(dT,q)<.9; b=mind(dH,q)<1.3; dr=mind(dRo,q)
     if not (a or b) and q.area<120: low+=1; continue
     if not a and (q.area<8 or q.area/q.convex_hull.area<.62) : low+=1; continue
+    if q.area<45 and dr<1.5 and mind(dH,q)>2.5: low+=1; continue      # light ground at the kerb that leads to no house
     if q.area<150 and q.intersection(YARD).area>.55*q.area: low+=1; continue      # pale lawn beside a drive that is known
     c=q.centroid; e=P[KP.query([c.x,c.y])[1]]; d=np.array([c.x,c.y])-e; D=np.hypot(*d); done=None
     if dr<6.2 and 12<q.area<190 and D>2:

@@ -27,6 +27,9 @@ step python3 s17_marks.py
 step python3 s17b_lanes.py
 step python3 s9b_bridge.py
 step env PLANNED=1 python3 s9_fields.py
+# a path to every front door, which needs the height of the lawn there
+step python3 s9c_paths.py
+step env AGAIN=1 PLANNED=1 python3 s9_fields.py
 step python3 s10_ground.py
 step python3 s11_maps.py "$TOP/p_$PIECE"
 step python3 s12_trees.py

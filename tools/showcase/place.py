@@ -131,15 +131,17 @@ def fences(G,rng,F,soil,Z):
         return i
     for i in range(len(J)):
         for j in t.query(g[i],predicate='intersects'): own[root(j)]=root(i)
+    whole={}                                            # a stub that a drive left over keeps nobody out
+    for i,f in enumerate(J): whole[root(i)]=whole.get(root(i),0)+f['n']
     V={}
     for i,f in enumerate(J): V.setdefault(root(i),{}).setdefault('FencePrivacy' if f['h']>1.58 else 'FenceRails' if f['dens']<1.75 else 'FencePickets',[]).append(np.linalg.norm(f['b']-f['a']))
     for i,f in enumerate(J): w={k:sum(l) for k,l in V[root(i)].items()}; f['kind']=max(w,key=w.get)
     # new boards are the colour of honey, after some years they are grey: a yard has one or the other
     age={k:rng.random() for k in V}
     for i,f in enumerate(J): f['kind']='FenceGrey' if f['kind']=='FencePrivacy' and age[root(i)]<.55 else f['kind']
-    for f in J:
+    for i,f in enumerate(J):
         a,b=f['a'],f['b']; L=np.linalg.norm(b-a); m=(a+b)/2
-        if L<2: continue
+        if L<2 or whole[root(i)]<4.2: continue
         p=np.linspace(a,b,9)
         if (at(Z['near'],p)<1.2).mean()>.4: continue
         k=f['kind']; hh=dict(FencePrivacy=1.83,FenceGrey=1.83,FenceRails=1.34,FencePickets=1.42)[k]; n=max(int(round(L/2.44)),1); t=(np.arange(n)+.5)/n; c=a+(b-a)*t[:,None]; e0,e1=a+(b-a)*(np.arange(n)/n)[:,None],a+(b-a)*((np.arange(n)+1)/n)[:,None]; z0,z1=at(soil,e0),at(soil,e1); lean=np.degrees(np.arctan2(z1-z0,L/n)); ok=(at(F['dR'],c)>.3)&inside(*c.T)
