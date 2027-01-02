@@ -49,7 +49,7 @@ namespace
 	constexpr int32 Hidden = 12;
 	constexpr double Patience = 60;
 	/** Where the materials are that every flight needs, in the order in which he meets them. The test area's come before these. */
-	const TCHAR* const Everywhere[] = { TEXT("ZoomiesSky"), TEXT("ZoomiesTerrain"), TEXT("ZoomiesFlyer"), TEXT("ZoomiesWorld"), TEXT("ZoomiesLaser"), TEXT("ZoomiesFlight"), TEXT("ZoomiesQuest"), TEXT("ZoomiesWonders/Portals") };
+	const TCHAR* const Everywhere[] = { TEXT("ZoomiesSky"), TEXT("ZoomiesTerrain"), TEXT("ZoomiesFlyer"), TEXT("ZoomiesWorld"), TEXT("ZoomiesLaser"), TEXT("ZoomiesFlight"), TEXT("ZoomiesQuest"), TEXT("ZoomiesWonders") };
 	const TCHAR* const TestArea = TEXT("ZoomiesShowcase");
 
 	const TCHAR* NameOf(EPacePart Part)
@@ -636,6 +636,7 @@ void UZoomiesPace::WarmUp(double Seconds)
 	{
 		UE_LOG(LogZoomies, Log, TEXT("Smoothness: %d pipelines were made ahead %s, %.1f s of work, done after %.1f s, for %d materials and Unreal's own shaders. %u more were slow in the hidden pictures"),
 			Ahead->GetMade(), When, Ahead->GetWork(), Inner->AheadFor, Ahead->GetMaterials(), Inner->InHiding);
+		UE_LOG(LogZoomies, Log, TEXT("Pipelines: for the materials %s"), *Ahead->GetPasses());
 		Inner->Step = EAhead::Done;
 	};
 	// The player's own tick has just said so for this frame.
@@ -680,14 +681,12 @@ void UZoomiesPace::WarmUp(double Seconds)
 		// Until the world has begun to play and the parts have said what they have.
 		if (Inner->Waited < 1) return;
 		Ahead->AddOwn();
-		if (!Inner->Finished.IsEmpty())
-		{
-			Inner->bFinished = true;
-			Show(true);
-			AddTestArea();
-		}
+		// Finished land first: the test area and the wonders need the most.
+		if (!Inner->Finished.IsEmpty()) AddTestArea();
 		AddRest();
-		Next(Inner->bFinished ? EAhead::Finished : EAhead::Earth);
+		Inner->bFinished = true;
+		Show(true);
+		Next(EAhead::Finished);
 		return;
 	case EAhead::Finished:
 	case EAhead::Earth:

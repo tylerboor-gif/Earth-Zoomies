@@ -1,6 +1,7 @@
 #include "PacePipelines.h"
 
 #include "../Core/Recipes.h"
+#include "Algo/AnyOf.h"
 #include "Async/Async.h"
 #include "DynamicRHI.h"
 #include "GlobalShader.h"
@@ -32,6 +33,9 @@ namespace
 	constexpr int32 ThreadCount = 4;
 	/** Of one kind of shader, so many variants at most that nobody has asked for yet. */
 	constexpr int32 MostSpare = 12;
+
+	/** Passes that Unreal would prepare for and that this game never draws: nobody asks for custom depth, and no lamp throws shadows. */
+	const TCHAR* const NeverDrawn[] = { TEXT("CustomDepth"), TEXT("OnePassPointLight"), TEXT("WaterInfo"), TEXT("LandscapeGrass") };
 
 	/** Everything that a pipeline is made from, held until it is made. */
 	struct FParts
@@ -236,7 +240,6 @@ void FPacePipelines::Ask(const UMaterialInterface& Material)
 	FSceneTexturesConfig Textures;
 	Textures.Init(Settings);
 	const EShadingPath Path = GetFeatureLevelShadingPath(GMaxRHIFeatureLevel);
-	TArray<FPSOPrecacheData> Found;
 	for (const TCHAR* const Way : Ways)
 	{
 		const FVertexFactoryType* const Type = FVertexFactoryType::GetVFByName(Way);
@@ -244,16 +247,31 @@ void FPacePipelines::Ask(const UMaterialInterface& Material)
 		for (int32 I = 0; I < static_cast<int32>(FPSOCollectorCreateManager::MaxPSOCollectorCount); ++I)
 		{
 			const PSOCollectorCreateFunction Create = FPSOCollectorCreateManager::GetCreateFunction(Path, I);
-			const TUniquePtr<IPSOCollector> Collector(Create ? Create(GMaxRHIFeatureLevel) : nullptr);
-			if (Collector) Collector->CollectPSOInitializers(Textures, *Resource, FPSOPrecacheVertexFactoryData(Type), Params, Found);
+			if (!Create) continue;
+			const FString Pass = FPSOCollectorCreateManager::GetName(Path, I);
+			if (Algo::AnyOf(NeverDrawn, [&](const TCHAR* const One) { return Pass.Contains(One); })) continue;
+			const TUniquePtr<IPSOCollector> Collector(Create(GMaxRHIFeatureLevel));
+			if (!Collector) continue;
+			TArray<FPSOPrecacheData> Found;
+			Collector->CollectPSOInitializers(Textures, *Resource, FPSOPrecacheVertexFactoryData(Type), Params, Found);
+			if (const int32 New = Take(Found)) Passes.FindOrAdd(Pass) += New;
 		}
 	}
-	Take(Found);
 }
 
-void FPacePipelines::Take(TArray<FPSOPrecacheData>& Found)
+FString FPacePipelines::GetPasses() const
 {
-	for (FPSOPrecacheData& One : Found)
+	TMap<FString, int32> Sorted = Passes;
+	Sorted.ValueSort([](int32 A, int32 B) { return A > B; });
+	FString All;
+	for (const TPair<FString, int32>& One : Sorted) All += FString::Printf(TEXT("%s%s %d"), All.IsEmpty() ? TEXT("") : TEXT(", "), *One.Key, One.Value);
+	return All;
+}
+
+int32 FPacePipelines::Take(const TArray<FPSOPrecacheData>& Found)
+{
+	int32 New = 0;
+	for (const FPSOPrecacheData& One : Found)
 	{
 		FParts Parts;
 		if (One.Type == FPSOPrecacheData::EType::Compute)
@@ -263,6 +281,7 @@ void FPacePipelines::Take(TArray<FPSOPrecacheData>& Found)
 			bool bKnown = false;
 			Known.Add(HashCombineFast(PointerHash(What.ComputeShader), GetTypeHash(What.SpecializationConstants)), &bKnown);
 			if (bKnown) continue;
+			++New;
 			Parts.Hold(What.ComputeShader);
 			Make([this, What, Parts = MoveTemp(Parts)]
 			{
@@ -279,6 +298,7 @@ void FPacePipelines::Take(TArray<FPSOPrecacheData>& Found)
 		bool bKnown = false;
 		Known.Add(RHIComputePrecachePSOHash(What), &bKnown);
 		if (bKnown) continue;
+		++New;
 		Parts.Hold(Shaders.VertexDeclarationRHI);
 		Parts.Hold(Shaders.VertexShaderRHI);
 		Parts.Hold(Shaders.PixelShaderRHI);
@@ -295,7 +315,7 @@ void FPacePipelines::Take(TArray<FPSOPrecacheData>& Found)
 			if (Done) Kept.Emplace(Done.GetReference());
 		}, One.bRequired);
 	}
-	Found.Reset();
+	return New;
 }
 
 void FPacePipelines::Remember()

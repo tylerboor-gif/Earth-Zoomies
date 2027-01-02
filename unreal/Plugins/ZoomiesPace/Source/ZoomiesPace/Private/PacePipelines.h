@@ -48,6 +48,9 @@ public:
 	/** Seconds that all threads together have worked. */
 	double GetWork() const { return static_cast<double>(Work) * 1e-6; }
 
+	/** How many pipelines each pass of the renderer got for our materials. */
+	FString GetPasses() const;
+
 	/** Writes down which of Unreal's own shaders this computer has used, for the next time. Beside the game. */
 	void Remember();
 
@@ -55,7 +58,8 @@ private:
 	struct FMaterial { TStrongObjectPtr<UMaterialInterface> Asset; bool bKeep = true; };
 
 	void Ask(const UMaterialInterface& Material);
-	void Take(TArray<FPSOPrecacheData>& Found);
+	/** How many of them nobody had asked for before. */
+	int32 Take(const TArray<FPSOPrecacheData>& Found);
 	void Make(TUniqueFunction<void()>&& How, bool bSoon);
 
 	TUniquePtr<FQueuedThreadPool> Threads;
@@ -63,6 +67,7 @@ private:
 	/** Places in Materials. */
 	TArray<int32> Waiting;
 	TSet<uint64> Known;
+	TMap<FString, int32> Passes;
 	/** Names and numbers of shaders that were made only to be safe. */
 	TSet<FString> Spare;
 	int32 Loading = 0;
