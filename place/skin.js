@@ -406,6 +406,20 @@ function pave(paving, { corners, kind, flag, family, seed, colour }) {
   } else paving.face('Paving', points, up, kind === 39 ? points.map(([x, y]) => [x, y]) : st, colour, kind, [one.width, seed])
 }
 
+/** Ties and rails on a railway deck, which is given as left and right at its beginning, then right and left at its end, with metres beside the track and along it. */
+function layTrack(skin, [left, right, , end]) {
+  const wide = left.u - right.u, long = end.v - left.v
+  if (!(Math.abs(wide) > 1 && long > .1)) return
+  const at = (u, v, up) => { const s = (left.u - u) / wide, t = (v - left.v) / long; return left.p.map((value, i) => value + (right.p[i] - value) * s + (end.p[i] - value) * t + (i === 2 ? up : 0)) }
+  const out = [left.p[0] - right.p[0], left.p[1] - right.p[1]].map(value => value / wide), flat = points => points.map(([x, y]) => [x, y])
+  const strip = (slot, u0, u1, v0, v1, up, colour) => { const points = [at(u1, v0, up), at(u0, v0, up), at(u0, v1, up), at(u1, v1, up)]; skin.face(slot, points, [0, 0, 1], flat(points), colour) }
+  for (let k = Math.ceil(left.v / .7); k * .7 + .24 < end.v; k++) strip('Trim', -1.25, 1.25, k * .7, k * .7 + .24, .07, k % 5 ? [58, 50, 43] : [74, 65, 56])
+  for (const middle of [-.72, .72]) {
+    strip('Metal', middle - .045, middle + .045, left.v, end.v, .2, [172, 168, 162])
+    for (const side of [-1, 1]) { const u = middle + side * .045, points = [at(u, left.v, 0), at(u, end.v, 0), at(u, end.v, .2), at(u, left.v, .2)]; skin.face('Metal', points, [out[0] * side, out[1] * side, 0], points.map(([x, y, z]) => [x + y, z]), [112, 78, 56]) }
+  }
+}
+
 /** Everything of a building that shows from outside. detail: BARE, FLAT or FULL. wires: takes the lines that hang over streets, two ends each. */
 export function skinOf(mesh, range, detail, wires) {
   const skin = new Skin(), paving = new Skin(), { walls: asMapped, faces } = strokes(mesh, range, detail > 0), walls = apart(asMapped).map(wall => stepped(wall, range.building))
@@ -423,6 +437,8 @@ export function skinOf(mesh, range, detail, wires) {
       pave(paving, face)
       continue
     }
+    // The deck of a railway above the street, which goes on below as all else does. Without rails it looks like a long roof from the air.
+    if (kind === 6 && face.family === 4 && !building && corners.length === 4 && n[2] > .9) layTrack(skin, corners)
     if (kind === 7) {
       drawSign(skin, face, mesh.names)
       continue
