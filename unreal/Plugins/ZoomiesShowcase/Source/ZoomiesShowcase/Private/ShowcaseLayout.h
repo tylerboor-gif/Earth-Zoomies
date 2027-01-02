@@ -14,6 +14,7 @@ struct FShowcaseLayout
 		EKind Kind = EKind::Prop;
 		uint8 Numbers = 0;          // of the floats that each copy hands its material
 		float Reach = 0.0f;         // drawn up to here, or 0 for no end
+		bool bSolid = true;         // one can bump into it, and the laser hits it
 		TArray<FTransform3f> Copies;
 		TArray<float> Data;         // Numbers for each copy
 	};

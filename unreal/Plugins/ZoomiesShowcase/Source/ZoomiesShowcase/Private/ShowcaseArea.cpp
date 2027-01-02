@@ -190,7 +190,7 @@ void AShowcaseArea::SetClose(bool bNear, const FVector& Around)
 	if (bClose)
 	{
 		// What is next to him first: it is taken from the end.
-		const auto Away = [&](const TWeakObjectPtr<UStaticMeshComponent>& One) { return One.IsValid() && !One->IsA<UInstancedStaticMeshComponent>() ? FVector::DistSquared2D(One->GetComponentLocation(), Around) : 0.0; };
+		const auto Away = [&](const TWeakObjectPtr<UStaticMeshComponent>& One) { return One.IsValid() ? One->Bounds.GetBox().ComputeSquaredDistanceToPoint(Around) : 0.0; };
 		Algo::SortBy(Turning, Away, TGreater<>());
 		const TSharedRef<FShowcaseShapes, ESPMode::ThreadSafe> New = MakeShared<FShowcaseShapes, ESPMode::ThreadSafe>();
 		for (int32 I = Turning.Num() - 1; I >= 0; I--)
@@ -383,7 +383,8 @@ void AShowcaseArea::Stand(int32 Index)
 		Component->ComponentTags.Add(TEXT("ZoomiesWater"));
 		Component->ComponentTags.Add(TEXT("Water"));
 	}
-	if (Group.Kind != EKind::Ground && Group.Kind != EKind::Water)
+	if (!Group.bSolid) Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	else if (Group.Kind != EKind::Ground && Group.Kind != EKind::Water)
 	{
 		Solids.Add(Component);
 		if (!bClose) Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);

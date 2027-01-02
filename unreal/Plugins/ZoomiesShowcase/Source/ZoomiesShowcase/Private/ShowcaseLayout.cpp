@@ -1,5 +1,6 @@
 #include "ShowcaseLayout.h"
 
+#include "Algo/Sort.h"
 #include "HAL/FileManager.h"
 
 namespace
@@ -9,6 +10,43 @@ namespace
 		if (Count < 0 || Count > 100'000'000 || Ar.IsError()) { Ar.SetError(); return; }
 		Array.SetNumUninitialized(Count);
 		Ar.Serialize(Array.GetData(), Count * sizeof(T));
+	}
+
+	/** Undergrowth, reeds and what sticks out of a roof by a hand. A square kilometre has up to 35,000 wild shrubs: as solid things they alone took a second. */
+	bool IsSolid(const FShowcaseLayout::FGroup& Group)
+	{
+		static const TCHAR* const Soft[] = { TEXT("wild"), TEXT("Mulch"), TEXT("Reeds"), TEXT("RoofVent"), TEXT("RoofPipe") };
+		for (const TCHAR* const Name : Soft) if (Group.Model.StartsWith(Name)) return false;
+		return true;
+	}
+
+	/** Cuts a group at the middle of its longer side until no part has more copies than Most: each part is put up or made solid in one go, and the game would stop for a large one. */
+	void Cut(FShowcaseLayout::FGroup&& Group, int32 Most, TArray<FShowcaseLayout::FGroup>& Out)
+	{
+		const int32 Num = Group.Copies.Num();
+		if (Num <= Most) { Out.Add(MoveTemp(Group)); return; }
+		FBox3f Box(ForceInit);
+		for (const FTransform3f& Copy : Group.Copies) Box += Copy.GetLocation();
+		const int32 Axis = Box.GetSize().X > Box.GetSize().Y ? 0 : 1;
+		TArray<int32> Order;
+		Order.SetNumUninitialized(Num);
+		for (int32 I = 0; I < Num; I++) Order[I] = I;
+		Algo::SortBy(Order, [&](int32 I) { return Group.Copies[I].GetLocation()[Axis]; });
+		for (int32 Half = 0; Half < 2; Half++)
+		{
+			FShowcaseLayout::FGroup Part;
+			Part.Model = Group.Model;
+			Part.Kind = Group.Kind;
+			Part.Numbers = Group.Numbers;
+			Part.Reach = Group.Reach;
+			Part.bSolid = Group.bSolid;
+			for (int32 K = Half ? Num / 2 : 0; K < (Half ? Num : Num / 2); K++)
+			{
+				Part.Copies.Add(Group.Copies[Order[K]]);
+				if (Group.Numbers) Part.Data.Append(&Group.Data[Order[K] * Group.Numbers], Group.Numbers);
+			}
+			Cut(MoveTemp(Part), Most, Out);
+		}
 	}
 }
 
@@ -57,7 +95,15 @@ bool FShowcaseLayout::Load(const FString& File, bool bHead)
 		Fill(House.Outline, Points);
 	}
 	LawnAt = Ar->Tell();
-	return !Ar->IsError();
+	if (Ar->IsError()) return false;
+	TArray<FGroup> Parts;
+	for (FGroup& Group : Groups)
+	{
+		Group.bSolid = IsSolid(Group);
+		Cut(MoveTemp(Group), Group.bSolid ? 250 : 2000, Parts);
+	}
+	Groups = MoveTemp(Parts);
+	return true;
 }
 
 bool FShowcaseLawn::Load(const FString& File, int64 At)
