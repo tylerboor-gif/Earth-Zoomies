@@ -64,6 +64,15 @@ Vec ImpactFx::shaped(const Stone& b, Vec pick) {
     if (kind == 3) p.x *= 1 - 0.45 * ramp(p.y, -0.6, 0.9);
     return p;
   }
+  if (b.sheet) {  // as it was cut, but torn at the edges, and bent
+    const Vec rim{pick.x, pick.y, 0};
+    const double bite = 1 - 0.16 * (1 + clodNoise(rim * 1.7 + own));
+    return {pick.x * bite, pick.y * (1 - 0.12 * (1 + clodNoise(rim * 2.3 + own))), pick.z + (1 + 4 * b.seed) * (pick.x * pick.x - 0.4) * (kind == 0 ? -1 : 1)};
+  }
+  if (b.wood) {  // straight, and splintered at both ends
+    const double end = std::fabs(pick.x) > 0.99 ? 1 - std::min(0.3, 1.4 * b.size.y / b.size.x) * (1 + clodNoise(Vec{pick.x, pick.y * 1.4, 0} + own)) : 1;
+    return {pick.x * end, pick.y, pick.z};
+  }
   // Paving breaks flat: eight corners, and what lies between them is straight.
   const auto cornerAt = [&](double px, double py, double pz) {
     const auto chip = [&](int which) {
@@ -143,13 +152,87 @@ void ImpactFx::form(size_t index) {
   for (int i = 0; i < kStoneCorners; ++i) turned_[first + static_cast<size_t>(i)] = unit(shared(i), cube[static_cast<size_t>(i)]);
 }
 
-void ImpactFx::slam(Vec at, Vec out, double strength, Footing footing, Vec tint) {
+ImpactFx::Stone& ImpactFx::fresh(size_t& index, Vec tint) {
+  index = static_cast<size_t>(nextStone_);
+  nextStone_ = (nextStone_ + 1) % kStones;
+  Stone& b = stones_[index];
+  b = Stone{};
+  b.tint = tint;
+  b.seed = chance();
+  b.out = b.up = up_;
+  return b;
+}
+
+// Where does it come down? Beside a ridge or an eave that is not where he stands.
+void ImpactFx::aim(Stone& b, Vec from, const Ground& ground) const {
+  b.floor = from;
+  if (!ground) return;
+  const double lift = dot(b.velocity, up_);
+  const Vec level = b.velocity - up_ * lift;
+  double time = 2 * lift / 9.81;
+  for (int again = 0; again < 2; ++again) {
+    Vec spot, facing;
+    if (!ground(b.at + level * time + up_ * 1.5, 32, spot, facing)) { b.lands = 1e9; return; }
+    b.floor = spot;
+    b.out = facing;
+    const double was = time;
+    time = (lift + std::sqrt(std::max(0.0, lift * lift + 2 * 9.81 * dot(b.at - spot, up_)))) / 9.81;
+    if (std::fabs(time - was) < 0.05) break;
+  }
+  b.lands = time * 0.85;
+}
+
+// A roof: its skin comes off in small pieces, and what carries it splinters. Nothing is thicker than a hand.
+void ImpactFx::tear(Vec at, double s, bool deck, Vec tint, const Ground& ground) {
+  const double big = lerp(0.7, 1.2, s);
+  const int skins = static_cast<int>(lerp(30, 66, s)), sticks = deck ? 0 : static_cast<int>(lerp(8, 18, s));
+  for (int i = 0; i < skins + sticks; ++i) {
+    const bool wood = i >= skins;
+    const Vec way = round(between(0, 2 * kPi));
+    Vec spot = at + way * ((wood ? between(0.45, 1.0) : between(0.6, 2.1)) * big), facing = up_;
+    if (ground && !ground(spot + up_ * 1.0, 3.5, spot, facing)) continue;
+    size_t index;
+    Stone& b = fresh(index, tint);
+    b.wood = wood;
+    b.sheet = !wood;
+    b.size = wood ? Vec{between(0.2, 0.5), between(0.02, 0.045), between(0.01, 0.02)} : Vec{between(0.08, 0.2), between(0.07, 0.15), between(0.004, 0.008)};
+    b.rise = wood ? between(0.2, 0.9) : between(0.04, 0.6);
+    b.out = facing;
+    b.floor = spot + facing * 0.02;
+    b.long_ = unit(flatten(way, facing), anySideways(facing));
+    b.flat = turn(cross(facing, b.long_), b.long_, between(-0.3, 0.3));
+    b.axis = b.flat;
+    b.life = kSlabLife * between(0.8, 1);
+    form(index);
+  }
+  for (int i = 0; i < static_cast<int>(lerp(45, 120, s)); ++i) {
+    const Vec way = round(between(0, 2 * kPi));
+    const double lift = between(0.4, 1.35);
+    size_t index;
+    Stone& b = fresh(index, tint);
+    b.wood = !deck && chance() < 0.35;
+    b.sheet = !b.wood;
+    b.size = b.wood ? Vec{between(0.05, 0.28), between(0.008, 0.03), between(0.006, 0.015)} : Vec{between(0.03, 0.17), between(0.03, 0.13), between(0.003, 0.007)};
+    b.at = at + way * between(0.3, 1.0) + up_ * 0.15;
+    b.velocity = (way * std::cos(lift) + up_ * std::sin(lift)) * between(3, 10) * big;
+    b.long_ = way;
+    b.flat = cross(up_, way);
+    b.axis = unit(cross(up_, way) + up_ * between(-0.8, 0.8));
+    b.spin = between(5, 18);
+    b.life = between(6, 14);
+    aim(b, at, ground);
+    form(index);
+  }
+}
+
+void ImpactFx::slam(Vec at, Vec out, double strength, Footing footing, Vec tint, const Ground& ground) {
   frame(at, out);
+  const bool roof = footing == Footing::Roof || footing == Footing::Deck;
   const bool turf = footing == Footing::Turf, rock = footing == Footing::Rock, soil = turf || footing == Footing::Earth, wild = soil || rock;
   const double s = clamp(strength, 0, 1), big = lerp(0.65, 1.35, s);
   // A wall of dust that rolls outwards along the ground, and a cloud that hangs where he is.
   // Damp soil under grass gives little dust, and that is brown. Dry earth gives the most.
-  const double thick = turf ? 0.6 : soil ? 1.15 : 1, brown = soil ? 0.85 : 0;
+  const double thick = roof ? 0.4 : turf ? 0.6 : soil ? 1.15 : 1, brown = soil ? 0.85 : 0;
   const int ring = static_cast<int>(lerp(70, 170, s));
   for (int i = 0; i < ring; ++i) {
     const Vec way = round(2 * kPi * (i + chance()) / ring);
@@ -161,55 +244,49 @@ void ImpactFx::slam(Vec at, Vec out, double strength, Footing footing, Vec tint)
     puff(at + round(between(0, 2 * kPi)) * between(0.2, 1.4) * big, up_ * between(1, 6.5) * big + round(between(0, 2 * kPi)) * between(0.3, 3),
          between(0.2, 0.45) * big, between(0.5, 1.1) * big, between(1.2, 2.8), between(0.10, 0.24) * thick, std::max(brown, between(0.5, 1)));
   }
+  if (roof) return tear(at, s, footing == Footing::Deck, tint, ground);
   // Slabs of the ground, broken and tipped up in two rough rings around him.
-  // Turf tears into more and smaller pieces than paving, and they are as thick as its roots.
-  const int slabs = static_cast<int>(lerp(14, 34, s) * (turf ? 2.7 : wild ? 2.2 : 1));
+  // Paving breaks as asphalt and curbs do, into pieces of 0.3 to 0.8 m. Turf tears into more and smaller ones, and they are as thick as its roots.
+  const int slabs = static_cast<int>(lerp(14, 34, s) * (turf ? 2.7 : wild ? 2.2 : 1.7));
   for (int i = 0; i < slabs; ++i) {
     const bool outer = i % 3 == 0;
     const double away = (outer ? between(1.9, 2.7) : between(1.05, 1.6)) * big;
     const Vec way = round(2 * kPi * (i + between(0.1, 0.9)) / slabs);
-    const size_t index = static_cast<size_t>(nextStone_);
-    Stone& b = stones_[index];
-    nextStone_ = (nextStone_ + 1) % kStones;
-    b = Stone{};
+    Vec spot = at + way * away, facing = up_;
+    if (ground && !ground(spot + up_ * 1.0, 3.5, spot, facing)) continue;
+    size_t index;
+    Stone& b = fresh(index, tint);
     b.soil = soil;
     b.turf = turf;
     b.rock = rock;
     b.bare = soil && !turf;
-    b.tint = tint;
-    b.size = {between(0.18, 0.42) * big, between(0.22, 0.5) * big, between(0.05, 0.10) * big};
+    b.size = {between(0.12, 0.29) * big, between(0.14, 0.31) * big, between(0.035, 0.065) * big};
     if (wild) {
+      b.size = {between(0.18, 0.42) * big, between(0.22, 0.5) * big, between(0.05, 0.10) * big};
       const double part = lerp(0.22, turf ? 0.75 : rock ? 0.8 : 0.55, std::pow(chance(), turf ? 1.6 : 2.2));  // a few large ones among many small ones
       b.size = {b.size.x * part, b.size.y * part * between(0.7, 1), b.size.z * lerp(0.7, 1.1, part) * (turf ? 1 : 1.25)};
     }
     b.rise = (outer ? between(0.12, 0.35) : between(0.35, 0.85));
-    b.out = up_;
-    b.floor = at + way * away;
-    b.at = b.floor - up_ * b.size.z;
-    b.long_ = way;
-    b.flat = turn(cross(up_, way), way, between(-0.25, 0.25));
+    b.out = facing;
+    b.floor = spot;
+    b.long_ = unit(flatten(way, facing), anySideways(facing));
+    b.flat = turn(cross(facing, b.long_), b.long_, between(-0.25, 0.25));
     b.axis = b.flat;
     b.life = kSlabLife * between(0.8, 1);
-    b.seed = chance();
     form(index);
   }
   // Stones: most of them low and wide, a few high up.
   for (int i = 0; i < static_cast<int>(lerp(20, 64, s) * (wild ? 3.2 : 1)); ++i) {
     const Vec way = round(between(0, 2 * kPi));
     const double lift = between(0.25, 1.25);
-    const size_t index = static_cast<size_t>(nextStone_);
-    Stone& b = stones_[index];
-    nextStone_ = (nextStone_ + 1) % kStones;
-    b = Stone{};
-    const double size = lerp(wild ? 0.01 : 0.025, rock ? 0.13 : soil ? 0.095 : 0.15, std::pow(chance(), wild ? 5 : 3)) * big;
+    size_t index;
+    Stone& b = fresh(index, tint);
+    const double size = lerp(wild ? 0.01 : 0.025, rock ? 0.13 : soil ? 0.095 : 0.11, std::pow(chance(), wild ? 5 : 3)) * big;
     b.soil = soil;
     b.turf = turf && size > 0.03 && chance() < 0.45;
     b.rock = rock;
     b.bare = soil && !turf;
-    b.tint = tint;
     b.size = {size * between(0.8, 1.9), size * between(0.7, 1.2), size * between(0.45, 1.0)};
-    b.out = up_;
-    b.floor = at;
     b.at = at + way * between(0.4, 1.2) + up_ * 0.15;
     b.velocity = (way * std::cos(lift) + up_ * std::sin(lift)) * between(4, 13) * big;
     b.long_ = way;
@@ -217,7 +294,7 @@ void ImpactFx::slam(Vec at, Vec out, double strength, Footing footing, Vec tint)
     b.axis = unit(cross(up_, way) + up_ * between(-0.6, 0.6));
     b.spin = between(4, 16);
     b.life = between(4, 9);
-    b.seed = chance();
+    aim(b, at, ground);
     form(index);
   }
 }
@@ -257,10 +334,11 @@ void ImpactFx::update(double dt, Vec eye) {
     }
     ++stonesAlive_;
     if (b.rise > 0 || b.spin == 0) continue;
-    b.velocity -= b.out * (9.81 * dt);
+    b.velocity -= b.up * (9.81 * dt);
     b.at += b.velocity * dt;
     b.long_ = unit(turn(b.long_, b.axis, b.spin * dt), b.long_);
     b.flat = unit(turn(b.flat, b.axis, b.spin * dt), b.flat);
+    if (b.age < b.lands) continue;
     const double high = dot(b.at - b.floor, b.out) - 0.6 * b.size.z, fall = dot(b.velocity, b.out);
     if (high < 0) {
       b.at -= b.out * high;
@@ -268,7 +346,7 @@ void ImpactFx::update(double dt, Vec eye) {
         const Vec level = flatten(b.velocity, b.out);
         b.velocity = level * 0.55 - b.out * (fall * 0.32);
         b.spin *= 0.6;
-        if (-fall < 0.9) {  // it stays, lying flat
+        if (-fall < 0.9 || b.sheet || b.wood || dot(b.out, b.up) < 0.9) {  // it stays, lying flat
           b.velocity = {};
           b.spin = 0;
           b.long_ = unit(flatten(b.long_, b.out), anySideways(b.out));
@@ -299,7 +377,7 @@ void ImpactFx::rebase(Vec newX, Vec newY, Vec newZ, Vec offset) {
   for (Stone& b : stones_) {
     b.at = turned(b.at) + offset;
     b.floor = turned(b.floor) + offset;
-    for (Vec* v : {&b.velocity, &b.out, &b.long_, &b.flat, &b.axis}) *v = turned(*v);
+    for (Vec* v : {&b.velocity, &b.out, &b.up, &b.long_, &b.flat, &b.axis}) *v = turned(*v);
   }
 }
 
@@ -343,7 +421,7 @@ void ImpactFx::stones(std::vector<FxCorner>& out, std::vector<Vec>& facing) cons
     }
     const Vec centre = local(middle - origin_), ax = local(a), ay = local(b.flat), az = cross(ax, ay);
     const double half[3] = {b.size.x * size, b.size.y * size, b.size.z * size};
-    const float kind = !b.soil ? 0.f : b.bare ? 2.f : 1.f;
+    const float kind = b.wood ? -2.f : b.sheet ? -1.f : !b.soil ? 0.f : b.bare ? 2.f : 1.f;
     const auto placed = [&](Vec v) { return ax * v.x + ay * v.y + az * v.z; };
     for (int i = 0; i < kStoneCorners; ++i) {
       const size_t to = index * kStoneCorners + static_cast<size_t>(i);

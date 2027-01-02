@@ -39,7 +39,7 @@ static void save(const char* folder, const std::string& name, const ImpactFx& fx
 int main(int count, char** words) {
   const char* folder = count > 1 ? words[1] : nullptr;
   const Vec eye{-6.5, 2.2, 1.7}, up{0, 0, 1};
-  const struct { Footing footing; const char* name; int soil; Vec tint; } grounds[] = {{Footing::Paving, "", 0, {}}, {Footing::Turf, "lawn-", 1, {}}, {Footing::Turf, "dry-", 1, {0.16, 0.14, 0.06}}, {Footing::Earth, "earth-", 2, {0.34, 0.24, 0.15}}, {Footing::Rock, "rock-", 0, {0.36, 0.2, 0.12}}};
+  const struct { Footing footing; const char* name; int soil; Vec tint; } grounds[] = {{Footing::Paving, "", 0, {}}, {Footing::Turf, "lawn-", 1, {}}, {Footing::Turf, "dry-", 1, {0.16, 0.14, 0.06}}, {Footing::Earth, "earth-", 2, {0.34, 0.24, 0.15}}, {Footing::Rock, "rock-", 0, {0.36, 0.2, 0.12}}, {Footing::Roof, "roof-", -1, {0.15, 0.12, 0.1}}, {Footing::Deck, "deck-", -2, {0.3, 0.3, 0.29}}};
   for (const auto& ground : grounds) for (const double strength : {0.35, 1.0}) {
     ImpactFx fx;
     fx.slam({}, up, strength, ground.footing, ground.tint);
@@ -99,6 +99,42 @@ int main(int count, char** words) {
     for (int i = 0; i < 18; ++i) fx.update(1 / 60.0, eye);
     save(folder, "takeoff", fx, eye, 1, 0, false);
     EXPECT(fx.puffs() > 20 && fx.stonesLeft() == 0, "a take-off only raises dust");
+  }
+  // On a roof beside its ridge: what comes off lies on either slope or on the lawn, and nothing hangs in the air.
+  for (const Footing footing : {Footing::Roof, Footing::Paving}) {
+    const double fall = std::tan(0.55), side = 1;
+    const auto height = [&](Vec v) { return std::fabs(v.y) > 5 || std::fabs(v.x) > 7 ? -6.0 : -std::fabs(v.y - side) * fall; };
+    ImpactFx fx;
+    const Vec out = unit({0, -std::sin(0.55), std::cos(0.55)}, up), at{0, 0, height({0, 0, 0})};
+    fx.slam(at, out, 1, footing, {}, [&](Vec spot, double deep, Vec& found, Vec& facing) {
+      for (double d = 0; d < deep; d += 0.005) {
+        const Vec v = spot - out * d;
+        if (v.z > height(v)) continue;
+        found = v;
+        facing = height(v) < -5.9 ? up : unit({0, (v.y > side ? 1 : -1) * std::sin(0.55), std::cos(0.55)}, up);
+        return true;
+      }
+      return false;
+    });
+    for (int i = 0; i < 60 * 15; ++i) fx.update(1 / 60.0, eye);
+    std::vector<FxCorner> corners; std::vector<Vec> facing;
+    fx.stones(corners, facing);
+    int lying = 0, astray = 0;
+    for (size_t k = 0; k < corners.size(); k += ImpactFx::kStoneCorners) {
+      Vec low{}, high{};
+      double least = 1e9, most = -1e9;
+      for (size_t i = k; i < k + ImpactFx::kStoneCorners; ++i) {
+        const Vec v = fx.origin() + fx.x() * corners[i].at.x + fx.y() * corners[i].at.y + fx.up() * corners[i].at.z;
+        const double above = v.z - height(v);
+        if (above < least) least = above, low = v;
+        if (above > most) most = above, high = v;
+      }
+      if (length(high - low) < 1e-6) continue;
+      ++lying;
+      if (least > 0.2) ++astray;
+    }
+    std::printf("  on a ridge: %d pieces lie there, %d of them in the air\n", lying, astray);
+    EXPECT(lying > 20 && astray * 20 <= lying, "pieces lie on the roof");
   }
   // The origin and the axes move: nothing changes in its own frame.
   ImpactFx a, b;
