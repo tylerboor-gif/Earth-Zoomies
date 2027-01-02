@@ -12,6 +12,18 @@ class UMaterialInstanceDynamic;
 class UStaticMesh;
 struct FZoomiesPlacesInner;
 
+struct FZoomiesGroundFacts
+{
+	/** A street, a walk, a drive, or the paved ground of a centre. */
+	bool bPaved = false;
+	/** Green by the photograph. Dry grass is not. */
+	bool bGrass = false;
+	/** Away from the ground. */
+	FVector Normal = FVector::UpVector;
+	/** How the ground looks around there by the photograph, some 20 m wide, linear. Alpha 0 while that isn't known. */
+	FLinearColor Colour = FLinearColor(0, 0, 0, 0);
+};
+
 /** A tile stands: drawn, solid, with its own ground. Corners as longitude and latitude: north-west, north-east, south-east, south-west. */
 DECLARE_MULTICAST_DELEGATE_TwoParams(FZoomiesTileReady, FIntPoint /*Id*/, const TArray<FVector2D>& /*Corners*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FZoomiesTileGone, FIntPoint /*Id*/);
@@ -44,6 +56,8 @@ public:
 	void Flatten(const FVector& Where, float Radius);
 	/** Is this spot on the ground a lawn, by the photograph and the map? World position. Craters don't count. */
 	bool IsGrass(const FVector& Where) const;
+	/** What lies at this spot? False where none of our ground does, such as on a roof or beyond the tiles. World position. */
+	bool FindGround(const FVector& Where, FZoomiesGroundFacts& Out) const;
 	/** False takes all homes and streets down and asks for none, true starts again. For a ground that brings its own houses, such as Google's. */
 	void SetWanted(bool bNow);
 	/** From 0 to 1: how far the homes, streets and ground of this place are. 1: he can land there. */

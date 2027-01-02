@@ -17,6 +17,7 @@
 #include "TextureResource.h"
 #include "TimerManager.h"
 #include "ZoomiesEarth.h"
+#include "ZoomiesPlaces.h"
 #include "ZoomiesTerrainSubsystem.h"
 #include "ZoomiesWork.h"
 
@@ -82,6 +83,7 @@ struct AZoomiesTile::FPrepared
 	ELevel Level = ELevel::Bare;
 	int32 Version = 0;
 	// bFirst: the tile does not stand before this is shown.
+	TArray<uint8> Paved;
 	bool bSolid = false, bLand = false, bFirst = false, bWire = false, bWater = false, bDrives = false, bFlat = false;
 };
 
@@ -378,10 +380,21 @@ void AZoomiesTile::TuneTo(std::shared_ptr<const std::vector<uint8_t>> Pixels, in
 				HomeThreads::Do(EQueuedWorkPriority::High, [Weak, Pixels, Size, Copies, Rgba]
 				{
 					TUniquePtr<FTexturePlatformData> Data = PlaceMeshes::PrepareTones(Copies->Before, *Rgba, Small, Cells);
-					AsyncTask(ENamedThreads::GameThread, [Weak, Pixels, Size, Data = MoveTemp(Data)]() mutable
+					// What he throws up when he lands has the colour of the ground there.
+					constexpr int32 Step = Small / ColourCells;
+					TArray<FColor> Colours;
+					Colours.SetNumUninitialized(ColourCells * ColourCells);
+					for (int32 Y = 0; Y < ColourCells; Y++) for (int32 X = 0; X < ColourCells; X++)
+					{
+						uint32 Sum[3] = {};
+						for (int32 V = 0; V < Step; V++) for (int32 U = 0; U < Step; U++) for (int32 C = 0; C < 3; C++) Sum[C] += (*Rgba)[((Y * Step + V) * Small + X * Step + U) * 4 + C];
+						Colours[Y * ColourCells + X] = FColor(Sum[0] / (Step * Step), Sum[1] / (Step * Step), Sum[2] / (Step * Step));
+					}
+					AsyncTask(ENamedThreads::GameThread, [Weak, Pixels, Size, Data = MoveTemp(Data), Colours = MoveTemp(Colours)]() mutable
 					{
 						AZoomiesTile* const Mine = Weak.Get();
 						if (!Mine || Size != Mine->PhotoSize) return;
+						Mine->Colours = MoveTemp(Colours);
 						Mine->Tones = PlaceMeshes::FinishPicture(Mine, MoveTemp(Data));
 						if (Mine->Printed) Mine->Dress();
 						else Mine->Print(Pixels, Size);
@@ -501,6 +514,22 @@ void AZoomiesTile::PrepareLater(TSharedRef<FPlace> From, const FMeshView& Mesh, 
 		Ready->bSolid = bSolid;
 		Ready->Version = Version;
 		Ready->bLand = bLand;
+		if (bLand && Mesh.Colour)
+		{
+			constexpr int32 Cells = PavedCells;
+			TArray<uint32> Sum, Many;
+			Sum.SetNumZeroed(Cells * Cells);
+			Many.SetNumZeroed(Cells * Cells);
+			for (uint32 I = 0; I < Mesh.Corners; I++)
+			{
+				const float* const P = Mesh.Position + I * 3;
+				const int32 X = FMath::Clamp(FMath::FloorToInt32((P[0] / From->Wide + .5) * Cells), 0, Cells - 1), Y = FMath::Clamp(FMath::FloorToInt32((.5 - P[1] / From->High) * Cells), 0, Cells - 1);
+				Sum[Y * Cells + X] += Mesh.Colour[I * 4 + 3];
+				Many[Y * Cells + X]++;
+			}
+			Ready->Paved.SetNumUninitialized(Cells * Cells);
+			for (int32 I = 0; I < Cells * Cells; I++) Ready->Paved[I] = static_cast<uint8>(Sum[I] / FMath::Max(Many[I], 1u));
+		}
 		Ready->bFirst = bFirst;
 		Ready->bWire = bWire;
 		Ready->bWater = bWater;
@@ -911,6 +940,7 @@ UStaticMeshComponent* AZoomiesTile::Show(const TSharedRef<FPrepared>& Ready)
 		if (Ready->bLand)
 		{
 			Land = Component;
+			Paved = MoveTemp(Ready->Paved);
 			Dress();
 		}
 	}
@@ -925,6 +955,40 @@ bool AZoomiesTile::IsGrass(const FVector& Where) const
 	FHitResult Hit;
 	const FCollisionQueryParams Exact(SCENE_QUERY_STAT(ZoomiesIsGrass), true);
 	return Bare && ActorLineTraceSingle(Hit, Where + FVector(0.0, 0.0, 100.0), Where - FVector(0.0, 0.0, 150.0), ECC_Visibility, Exact) && Hit.GetComponent() == Bare;
+}
+
+bool AZoomiesTile::FindGround(const FVector& Where, FZoomiesGroundFacts& Out) const
+{
+	if (!Place_) return false;
+	const FVector Local = GetActorTransform().InverseTransformPosition(Where) / 100.0;
+	const double U = Local.X / Place_->Wide + .5, V = Local.Y / Place_->High + .5;
+	if (U < 0.0 || V < 0.0 || U >= 1.0 || V >= 1.0) return false;
+	FHitResult Hit;
+	const FCollisionQueryParams Exact(SCENE_QUERY_STAT(ZoomiesFindGround), true);
+	const FVector Up = GetActorUpVector() * 100.0;
+	if (!ActorLineTraceSingle(Hit, Where + Up * 1.5, Where - Up * 1.5, ECC_Visibility, Exact)) return false;
+	const UPrimitiveComponent* const Component = Hit.GetComponent();
+	// Streets are solid parts of their own, and so are homes: those belong to a block or are known by their building.
+	if (Component != Land.Get())
+	{
+		if (ByComponent.Contains(Component) || Blocks.ContainsByPredicate([Component](const FBlock& One) { return One.Bare.Get() == Component || One.Windows.Get() == Component; })) return false;
+		Out.bPaved = true;
+	}
+	else
+	{
+		Out.bGrass = Lawn.IsSown() && Lawn.IsGrass(Local * 100.0, *Place_);
+		if (Paved.Num() == PavedCells * PavedCells && !Out.bGrass) Out.bPaved = Paved[FMath::FloorToInt32(V * PavedCells) * PavedCells + FMath::FloorToInt32(U * PavedCells)] > 127;
+	}
+	Out.Normal = Hit.ImpactNormal;
+	if (Colours.Num() == ColourCells * ColourCells)
+	{
+		// Around him, or the shadow of one tree would count as the colour of the place.
+		const int32 X = FMath::FloorToInt32(U * ColourCells), Y = FMath::FloorToInt32(V * ColourCells);
+		FLinearColor Sum(0, 0, 0, 0);
+		for (int32 J = -2; J <= 2; J++) for (int32 I = -2; I <= 2; I++) Sum += FLinearColor(Colours[FMath::Clamp(Y + J, 0, ColourCells - 1) * ColourCells + FMath::Clamp(X + I, 0, ColourCells - 1)]);
+		Out.Colour = Sum / 25.0f;
+	}
+	return true;
 }
 
 /** Shows the best form that is ready. A block changes over only when all of its buildings are there, so that nothing blinks. */

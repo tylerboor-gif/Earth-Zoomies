@@ -191,10 +191,10 @@ void UZoomiesFlightComponent::BeginPlay()
 
 const zoomies::Flight& UZoomiesFlightComponent::GetFlight() const { return Impl->Flight; }
 
-bool UZoomiesFlightComponent::IsGrassAt(const FVector& Location) const
+EZoomiesFooting UZoomiesFlightComponent::GetFootingAt(const FVector& Location, const FVector& Out, FLinearColor& OutColor) const
 {
 	const IZoomiesPlanet* Asked = Cast<IZoomiesPlanet>(Impl->World.Planet.Get());
-	return Asked && Asked->HasGrassAt(Location);
+	return Asked ? Asked->GetFootingAt(Location, Out, OutColor) : EZoomiesFooting::Paving;
 }
 
 void UZoomiesFlightComponent::SetPlanet(UObject* InPlanet)

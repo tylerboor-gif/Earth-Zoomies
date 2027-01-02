@@ -7,6 +7,8 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "ProceduralMeshComponent.h"
 
+#include "ZoomiesPlanet.h"
+
 #include "../Core/Flight.h"
 #include "../Core/ImpactFx.h"
 
@@ -36,7 +38,7 @@ struct UZoomiesImpactFxComponent::FImpl
 	std::vector<zoomies::FxCorner> Corners;
 	std::vector<zoomies::Vec> Facing;
 	TArray<FVector> Points, Normals;
-	TArray<FVector2D> UVs[3];
+	TArray<FVector2D> UVs[4];
 	double Ages[ZoomiesImpact::MostMarks] = {};
 	int32 NextMark = 0, WarmMark = INDEX_NONE;
 	bool bWarm = false;
@@ -52,7 +54,7 @@ struct UZoomiesImpactFxComponent::FImpl
 		{
 			Points[At] = ZoomiesImpact::Cm(Corners[At].at);
 			Normals[At] = Facing.empty() ? FVector::UpVector : ZoomiesImpact::Way(Facing[At]);
-			for (int32 Pair = 0; Pair < 3; ++Pair) UVs[Pair][At] = FVector2D(Corners[At].uv[Pair * 2], Corners[At].uv[Pair * 2 + 1]);
+			for (int32 Pair = 0; Pair < 4; ++Pair) UVs[Pair][At] = FVector2D(Corners[At].uv[Pair * 2], Corners[At].uv[Pair * 2 + 1]);
 		}
 		TArray<FProcMeshTangent> Tangents;
 		if (!Facing.empty() || !bMade)
@@ -65,14 +67,13 @@ struct UZoomiesImpactFxComponent::FImpl
 				Tangents[At] = FProcMeshTangent(Side, false);
 			}
 		}
-		const TArray<FVector2D> None;
 		if (bMade)
 		{
-			Sheet->UpdateMeshSection_LinearColor(0, Points, Normals, UVs[0], UVs[1], UVs[2], None, TArray<FLinearColor>(), Tangents, false);
+			Sheet->UpdateMeshSection_LinearColor(0, Points, Normals, UVs[0], UVs[1], UVs[2], UVs[3], TArray<FLinearColor>(), Tangents, false);
 			return;
 		}
 		Sheet->CreateMeshSection_LinearColor(0, Points, TArray<int32>(Triangles.data(), static_cast<int32>(Triangles.size())), Normals,
-			UVs[0], UVs[1], UVs[2], None, TArray<FLinearColor>(), Tangents, false, false);
+			UVs[0], UVs[1], UVs[2], UVs[3], TArray<FLinearColor>(), Tangents, false, false);
 		bMade = true;
 	}
 };
@@ -111,7 +112,8 @@ void UZoomiesImpactFxComponent::BeginPlay()
 	AddTickPrerequisiteComponent(Flight);
 	Flight->OnFlightEvent.AddUniqueDynamic(this, &UZoomiesImpactFxComponent::HearEvent);
 	Flight->OnRebased.AddUObject(this, &UZoomiesImpactFxComponent::Move);
-	Dust = NewSheet(ZoomiesImpact::Load(TEXT("M_Impact_Dust")));
+	if (UMaterialInterface* const Paint = ZoomiesImpact::Load(TEXT("M_Impact_Dust"))) DustPaint = UMaterialInstanceDynamic::Create(Paint, this);
+	Dust = NewSheet(DustPaint);
 	Stones = NewSheet(ZoomiesImpact::Load(TEXT("M_Impact_Stone")));
 	if (Stones) Stones->SetCastShadow(true);
 	CrackPaint = ZoomiesImpact::Load(TEXT("M_Impact_Crack"));
@@ -148,7 +150,7 @@ void UZoomiesImpactFxComponent::Move(const FTransform& OldToNew)
 	}
 }
 
-void UZoomiesImpactFxComponent::Crack(const FVector& Location, const FVector& Out, double Strength, bool bSoil)
+void UZoomiesImpactFxComponent::Crack(const FVector& Location, const FVector& Out, double Strength, EZoomiesFooting Footing, const FLinearColor& Tint)
 {
 	if (!CrackPaint) return;
 	// He kneels in the middle of it, and the cracks belong on the ground, not on him.
@@ -179,7 +181,8 @@ void UZoomiesImpactFxComponent::Crack(const FVector& Location, const FVector& Ou
 	Marks[Index]->MarkRenderStateDirty();
 	MarkPaints[Index]->SetScalarParameterValue(TEXT("Size"), static_cast<float>(Size));
 	MarkPaints[Index]->SetScalarParameterValue(TEXT("Seed"), FMath::FRand());
-	MarkPaints[Index]->SetScalarParameterValue(TEXT("Soil"), bSoil ? 1.f : 0.f);
+	MarkPaints[Index]->SetScalarParameterValue(TEXT("Soil"), Footing == EZoomiesFooting::Turf ? 1.f : Footing == EZoomiesFooting::Earth ? 2.f : 0.f);
+	MarkPaints[Index]->SetVectorParameterValue(TEXT("Tint"), Tint);
 	MarkPaints[Index]->SetScalarParameterValue(TEXT("Fade"), 1.f);
 	MarkPaints[Index]->SetScalarParameterValue(TEXT("Reach"), 0.f);
 	Impl->Ages[Index] = 0;
@@ -195,9 +198,15 @@ void UZoomiesImpactFxComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 		const zoomies::Vec At = ZoomiesImpact::Metres(Blow.At), Out = ZoomiesImpact::Way(Blow.Out), Along = ZoomiesImpact::Way(Blow.Along);
 		if (Blow.Event == EZoomiesEvent::HeroLanding)
 		{
-			const bool bSoil = Flight->IsGrassAt(Blow.At);
-			Fx.slam(At, Out, Blow.Strength, bSoil);
-			Crack(Blow.At, Blow.Out, Blow.Strength, bSoil);
+			FLinearColor Tint(0, 0, 0, 0);
+			const EZoomiesFooting Footing = Flight->GetFootingAt(Blow.At, Blow.Out, Tint);
+			UE_LOG(LogTemp, Display, TEXT("Zoomies Flight: he hits ground of kind %d (paving, turf, earth, rock) and colour %.3f %.3f %.3f"), static_cast<int32>(Footing), Tint.R, Tint.G, Tint.B);
+			// Nothing stands for paving's own colours.
+			if (Footing == EZoomiesFooting::Paving) Tint = FLinearColor(0, 0, 0, 0);
+			else if (Tint.R + Tint.G + Tint.B < 0.01f && Footing != EZoomiesFooting::Turf) Tint = FLinearColor(0.17f, 0.125f, 0.082f);
+			Fx.slam(At, Out, Blow.Strength, static_cast<zoomies::Footing>(Footing), { Tint.R, Tint.G, Tint.B });
+			Crack(Blow.At, Blow.Out, Blow.Strength, Footing, Tint);
+			if (DustPaint) DustPaint->SetVectorParameterValue(TEXT("Tint"), Footing == EZoomiesFooting::Turf ? FLinearColor(0, 0, 0, 0) : Tint);
 		}
 		else if (Blow.Event == EZoomiesEvent::TakeOff)
 		{
@@ -235,7 +244,7 @@ void UZoomiesImpactFxComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 	const FVector Spot = Eye ? Eye->GetCameraLocation() + Flight->Velocity * DeltaTime + Ahead * 3000 : FVector::ZeroVector;
 	if (bWarm != Impl->bWarm && CrackPaint)
 	{
-		if (bWarm) Crack(Spot, -Ahead, 0, false);
+		if (bWarm) Crack(Spot, -Ahead, 0, EZoomiesFooting::Paving, FLinearColor(0, 0, 0, 0));
 		else if (Marks.IsValidIndex(Impl->WarmMark) && Impl->Ages[Impl->WarmMark] < 0) Marks[Impl->WarmMark]->SetVisibility(false);
 		if (bWarm) Impl->WarmMark = (Impl->NextMark + ZoomiesImpact::MostMarks - 1) % ZoomiesImpact::MostMarks;
 	}

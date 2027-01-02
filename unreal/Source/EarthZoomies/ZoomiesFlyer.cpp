@@ -13,6 +13,7 @@
 #include "ZoomiesCoreLog.h"
 #include "ZoomiesEarth.h"
 #include "ZoomiesFlightSound.h"
+#include "ZoomiesGround.h"
 #include "ZoomiesInput.h"
 #include "ZoomiesLaserComponent.h"
 #include "ZoomiesMusic.h"
@@ -100,13 +101,46 @@ double AZoomiesFlyer::GetSeaHeightAt(const FVector& Location) const
 	return Portals && Portals->IsInside() ? Portals->HeightInside(Location) : Earth->AltitudeAt(Location);
 }
 
-bool AZoomiesFlyer::HasGrassAt(const FVector& Location) const
+EZoomiesFooting AZoomiesFlyer::GetFootingAt(const FVector& Location, const FVector& Out, FLinearColor& OutColor) const
 {
-	if (Portals && Portals->IsInside()) return false;
-	if (const UZoomiesPlaces* const Places = UZoomiesPlaces::Get(this); Places && Places->IsGrass(Location)) return true;
+	if (Portals && Portals->IsInside()) return EZoomiesFooting::Paving;
 	bool bGrass = false;
 	if (const UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this)) Events->OnAskGrass.Broadcast(Location, bGrass);
-	return bGrass;
+	if (bGrass) return EZoomiesFooting::Turf;
+	FVector Normal = Out;
+	FZoomiesGroundFacts Facts;
+	if (const UZoomiesPlaces* const Places = UZoomiesPlaces::Get(this); Places && Places->FindGround(Location, Facts))
+	{
+		if (Facts.bPaved) return EZoomiesFooting::Paving;
+		Normal = Facts.Normal;
+	}
+	else
+	{
+		// Beyond the homes lies the bare Earth. Google's doesn't say what it shows, and there it is mostly streets and roofs.
+		FHitResult Hit;
+		const FCollisionQueryParams Query(SCENE_QUERY_STAT(ZoomiesFooting), true, this);
+		if (!GetWorld()->LineTraceSingleByChannel(Hit, Location + Out * 50, Location - Out * 100, ECC_Visibility, Query)) return EZoomiesFooting::Paving;
+		const AZoomiesGround* const Ground = Cast<AZoomiesGround>(Hit.GetActor());
+		if (!Ground || !Terrain || Terrain->GetUrl().IsEmpty() || Ground->GetUrl() != Terrain->GetUrl()) return EZoomiesFooting::Paving;
+		Normal = Hit.ImpactNormal;
+	}
+	const FLinearColor Seen = Facts.Colour;
+	const bool bSeen = Seen.A > 0;
+	// The photograph has shadows in it, and the ground does not.
+	const float Light = FMath::Max(Seen.GetLuminance(), 0.001f), Bright = FMath::Max(Light, 0.1f);
+	if (bSeen) OutColor = Seen * (Bright / Light);
+	// As steep as M_Ground shows rock.
+	if (FVector::DotProduct(Normal, GetUpAt(Location)) < 0.88) return EZoomiesFooting::Rock;
+	// Pale green and olive hills are grass too, only not green enough for blades.
+	if (Facts.bGrass || (bSeen && Seen.G > Seen.R * 0.97f && Seen.G > Seen.B * 1.3f))
+	{
+		// Pale stone between the tufts is in the photograph as well, and no blade is that pale.
+		if (bSeen) OutColor = FMath::Lerp(OutColor / Bright, FLinearColor(1.04f, 1.02f, 0.42f), 0.65f) * FMath::Min(Bright, 0.095f);
+		return EZoomiesFooting::Turf;
+	}
+	// From the air dry ground is greyer than what comes out of it. Only snow and salt stay as they are.
+	if (bSeen) OutColor = FMath::Lerp(OutColor, FLinearColor(1.38f, 0.94f, 0.56f) * Bright, 0.7f * (1 - FMath::SmoothStep(0.45f, 0.65f, Bright)));
+	return EZoomiesFooting::Earth;
 }
 
 // Google's ground doesn't say what is water. The street map does.

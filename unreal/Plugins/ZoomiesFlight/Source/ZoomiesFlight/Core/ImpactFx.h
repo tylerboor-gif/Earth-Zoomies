@@ -8,6 +8,9 @@
 
 namespace zoomies {
 
+/** What he lands on. Paving also stands for roofs and for all that nobody knows. */
+enum class Footing : std::uint8_t { Paving, Turf, Earth, Rock };
+
 class ImpactFx {
  public:
   static constexpr int kPuffs = 420, kStones = 300;
@@ -17,8 +20,8 @@ class ImpactFx {
   ImpactFx() : puffs_(kPuffs), stones_(kStones), shape_(static_cast<size_t>(kStones) * kStoneCorners), turned_(shape_.size()) {}
 
   void update(double dt, Vec eye);
-  /** He comes down hard: at is on the ground, out points away from it. Strength from 0 to 1. Soil: into a lawn, not a street. */
-  void slam(Vec at, Vec out, double strength, bool soil = false);
+  /** He comes down hard: at is on the ground, out points away from it. Strength from 0 to 1. Tint: the colour of turf, earth or rock there, linear, or nothing. */
+  void slam(Vec at, Vec out, double strength, Footing footing = Footing::Paving, Vec tint = {});
   /** A little dust: a take-off, a touchdown, boots that scuff. Along is the way he goes. */
   void kick(Vec at, Vec out, Vec along, double strength);
   void clear();
@@ -33,7 +36,7 @@ class ImpactFx {
   // Drawing. Always the same number of corners: what isn't there has no size.
   /** uv: place in the puff, then seed and how much of it is left, then how much of it is earth. */
   void dust(std::vector<FxCorner>& out) const;
-  /** Six sides each, cut into small squares, with the way each corner faces. uv: place on the side, then seed and whether it was the top, then whether it is soil. */
+  /** Six sides each, cut into small squares, with the way each corner faces. uv: place on the side, then seed and whether it was the top, then what it is: 0 hard, 1 soil under turf, 2 bare earth. The last three: its tint. */
   void stones(std::vector<FxCorner>& out, std::vector<Vec>& facing) const;
   static std::vector<int> stoneTriangles();
   /** Did any stone move since the last call? If not, what was drawn is still right. */
@@ -47,7 +50,8 @@ class ImpactFx {
     Vec at, velocity, floor, out, size, long_, flat;  // long_ and flat are two of its own axes, floor a spot on the ground below
     Vec axis;
     double spin = 0, age = 0, life = 0, seed = 0, rise = 0;  // rise: a slab, which only tips up
-    bool soil = false, turf = false;  // turf: soil with grass on its top
+    bool soil = false, turf = false, rock = false, bare = false;  // turf: soil with grass on its top; bare: earth where no grass grows
+    Vec tint;
   };
   double chance() { seed_ ^= seed_ << 13; seed_ ^= seed_ >> 17; seed_ ^= seed_ << 5; return seed_ / 4294967296.0; }
   double between(double low, double high) { return low + (high - low) * chance(); }
