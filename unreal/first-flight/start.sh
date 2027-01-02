@@ -39,6 +39,28 @@ in_terminal() { # opens a Terminal window that runs a start.sh
 }
 number() { sed -nE 's/^first flight ([0-9]+).*/\1/p' | head -1; }
 
+# One start works in that folder at a time, until it opens the game. A second one would copy over the code that the first one
+# is building and throw away its log. On 2027-01-01 that made a build that was fine look like a failed one.
+turn=$home/Saved/starting.txt
+other_start() {
+	local pid; pid=$(cat "$turn" 2>/dev/null)
+	[ -n "$pid" ] && [ "$pid" != $$ ] && ps -p "$pid" -o command= 2>/dev/null | grep -q 'start\.sh'
+}
+still_building() { ps -ax -o command= 2>/dev/null | grep -v grep | grep -q 'UnrealBuildTool\.dll.*EarthZoomies\.uproject'; }
+only_one() {
+	! other_start || stop "Earth Zoomies is being prepared in another Terminal window already." "Let that one finish. It opens the game by itself." "If it has stopped moving, close that window, then try again."
+	! still_building || stop "Unreal is still building Earth Zoomies for an earlier start." "Give it some minutes, then try again. If that doesn't help, restart your Mac."
+}
+take_turn() {
+	local i
+	for i in 1 2; do
+		if (set -C; echo $$ > "$turn") 2>/dev/null; then trap end_turn EXIT; return; fi
+		only_one
+		rm -f "$turn" # left by one that was closed
+	done
+}
+end_turn() { [ "$(cat "$turn" 2>/dev/null)" != $$ ] || rm -f "$turn"; }
+
 # Unreal's own record of a flight has a row for each frame and hundreds of columns. This says where the time went. Nothing
 # but the names and numbers of the columns gets through: the file also knows the player's name and where the camera was.
 sum_up() { # a flight-*.csv
@@ -92,7 +114,7 @@ write_report() { # where it stopped, and "short" to leave out what takes long to
 		echo "Unreal: $engine"
 		echo "it may run the homes' script fast: $(codesign -d --entitlements - "$engine/Engine/Binaries/Mac/UnrealEditor.app" 2>&1 | grep -oE 'allow-jit|allow-unsigned-executable-memory' | sort -u | tr '\n' ' ')"
 		df -h "$HOME" 2>&1 | tail -1
-		for log in "$logs"/app.txt "$logs"/build.txt "$logs"/worker.txt "$logs"/make*.txt "$logs"/later.txt "$logs"/game*.txt; do
+		for log in "$logs"/app.txt "$logs"/build*.txt "$logs"/worker.txt "$logs"/make*.txt "$logs"/later.txt "$logs"/game*.txt; do
 			[ -f "$log" ] || continue
 			name=$(basename "$log" .txt)
 			echo; echo "===== $name: what went wrong"
@@ -100,13 +122,20 @@ write_report() { # where it stopped, and "short" to leave out what takes long to
 			echo; echo "===== $name: the end of it"
 			tail -n 1500 "$log"
 		done
+		# Unreal's build program keeps a longer log of its own, one for each copy that runs at the same time.
+		[ "$1" != building ] || find "$HOME/Library/Application Support/Epic/UnrealBuildTool" -name 'Log*.txt' ! -name '*backup*' -newer "$home/Saved/began.txt" 2>/dev/null | while IFS= read -r log; do
+			echo; echo "===== $log: what went wrong"
+			grep -aE 'error|Error|Exception|Failed|Result:' "$log" | awk '!seen[$0]++' | head -200
+			echo; echo "===== $log: the end of it"
+			tail -n 400 "$log"
+		done
 		echo; echo "===== how smooth it was"
 		cat "$logs"/game*.txt 2>/dev/null | grep -aoE '(Smoothness|Freeze|Settings|Compared)[:,] .*' | tail -500
 		for flight in "$home"/Saved/Profiling/Flights/flight-*.csv; do
 			[ -s "$flight" ] && [ "$2" != short ] || continue
 			echo; echo "===== $(basename "$flight" .csv)"; sum_up "$flight"
 		done
-		find "$HOME/Library/Logs/DiagnosticReports" -name 'UnrealEditor*' -newer "$home/Saved/began.txt" 2>/dev/null | tail -2 | while IFS= read -r crash; do
+		find "$HOME/Library/Logs/DiagnosticReports" \( -name 'UnrealEditor*' -o -name 'dotnet*' \) -newer "$home/Saved/began.txt" 2>/dev/null | tail -2 | while IFS= read -r crash; do
 			echo; echo "===== crash: $crash"; head -c 200000 "$crash"
 		done
 	} | sed -E -e 's/AIza[0-9A-Za-z_-]+/[key]/g' -e 's/(-?[0-9]+\.[0-9]{2})[0-9]{2,}/\1/g' -e 's#[Tt]ile [0-9]+/[0-9]+#tile#g' > "$home/Saved/report-$$$2.txt" \
@@ -131,6 +160,7 @@ long() { # name, what to look for in the log to show progress, command...
 
 [ "$(uname)" = Darwin ] || stop "this is for a Mac."
 mine=$(number < "$from/package.txt")
+case $flag in --report|--close|--fly) ;; *) only_one ;; esac
 
 # ---- A newer download? Only the app asks, and it installs nothing without a yes.
 find_newer() { # sets best, its number, and new, where it is
@@ -265,8 +295,10 @@ if [ "$from" != "$home" ]; then
 	free=$(( $(df -Pk "$HOME" | awk 'NR==2 { print $4 }') / 1048576 ))
 	needed=$(( $([ -d "$home/Binaries" ] && echo 5 || echo 15) + 2 * $(ls -d "$from"/Plugins/ZoomiesShowcase/Content/Place/p_* 2>/dev/null | wc -l) ))
 	[ "$free" -ge $needed ] || stop "there are only $free GB free. This needs about $needed GB."
+	mkdir -p "$home/Saved" && { [ -f "$home/package.txt" ] || cp "$from/package.txt" "$home/"; } || stop "I couldn't write to $home."
+	take_turn
 	say "Copying the game to $home"
-	mkdir -p "$home" && cp "$from/package.txt" "$home/" || stop "I couldn't write to $home."
+	cp "$from/package.txt" "$home/" || stop "I couldn't write to $home."
 	# Code that is gone in a newer package has to go here too. Everything made on this Mac stays, so only what changed is built again.
 	rm -rf "$home/Source"
 	# Unreal builds every plugin it finds here. One that this package doesn't have goes aside, with the wonders that were added to it.
@@ -282,6 +314,7 @@ if [ "$from" != "$home" ]; then
 	done
 	cp -Rp "$from/." "$home/" || stop "the copy didn't work. Is the disk full?"
 	case $from in "$home"/Saved/new/*) rm -rf "$home/Saved/new" ;; esac
+else take_turn
 fi
 # The land comes packed, and grows from 0.2 to 3.7 GB (pack_land.py). If this stops halfway, the next start does it again.
 land=$home/Plugins/ZoomiesShowcase/Content/Place
@@ -292,15 +325,23 @@ if [ -f "$land/land.tar.xz" ]; then
 fi
 add_wonders
 mkdir -p "$logs"
-rm -f "$logs"/build.txt "$logs"/worker.txt "$logs"/make*.txt
+rm -f "$logs"/build*.txt "$logs"/worker.txt "$logs"/make*.txt
 date > "$home/Saved/began.txt"
 caffeinate -i -w $$ 2>/dev/null &
 
 # ---- Build
 say "1 of 3  Building the game with Unreal 5.9 and Xcode $xcode." "        The first time takes about 10 minutes. After that it builds only what changed."
-long build '\[[0-9]+/[0-9]+\] .*' "$engine/Engine/Build/BatchFiles/Mac/Build.sh" EarthZoomiesEditor Mac Development "-Project=$project" -WaitMutex -NoHotReload \
-	&& grep -qaE 'Result: Succeeded|Target is up to date' "$logs/build.txt" \
-	|| failed "building" "the build failed."
+build() { # more words for Unreal's build program
+	long build '\[[0-9]+/[0-9]+\] .*' "$engine/Engine/Build/BatchFiles/Mac/Build.sh" EarthZoomiesEditor Mac Development "-Project=$project" -WaitMutex -NoHotReload "$@"
+	code=$?
+	echo "Earth Zoomies: the build program ended with code $code" >> "$logs/build.txt"
+	[ $code -eq 0 ] && grep -qaE 'Result: Succeeded|Target is up to date' "$logs/build.txt"
+}
+# It always says how it ended. When it doesn't, something stopped it, such as a lack of memory, and what it has built so far stays.
+build || { ! grep -qa '^Result: ' "$logs/build.txt" \
+	&& say "        The build stopped without saying why. Trying once more, with less at the same time." \
+	&& mv "$logs/build.txt" "$logs/build-first.txt" && build -MaxParallelActions=4; } \
+	|| failed "building" "the build failed (code $code)."
 built_from > "$home/Saved/built.txt"
 # The homes are made by a small program beside the game, because Unreal's editor may not run their script at full speed.
 # Without it the game makes them itself, slowly.
@@ -363,6 +404,7 @@ fi
 fi
 
 # ---- Fly
+end_turn
 say "3 of 3  Opening the game. The first time, the window can stay black or look plain for several minutes, and it will stutter." \
 	"        Leave this window open until you have finished flying."
 [ ! -d "$app" ] || say "        Next time, double-click Earth Zoomies Unreal in $(dirname "$app")."
