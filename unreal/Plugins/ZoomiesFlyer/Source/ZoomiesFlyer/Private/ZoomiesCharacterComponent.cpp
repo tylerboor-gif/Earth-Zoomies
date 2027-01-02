@@ -192,6 +192,8 @@ void UZoomiesCharacterComponent::TickComponent(float DeltaTime, ELevelTick TickT
 		if (Weight > 0.0) Anim->Shares.Add({Anim->Sequences[Index], Impl->Moves.time(Index), static_cast<float>(Weight)});
 	}
 
+	LookAhead(DeltaTime, *Anim);
+
 	Hair->Velocity = Velocity;
 	Hair->Up = Up;
 	Hair->bAfoot = State.Move == EZoomiesMove::Ground;
@@ -221,13 +223,29 @@ void UZoomiesCharacterComponent::SeeThroughHisEyes(bool bOn, bool bLocks)
 	bOwnEyes = bOn;
 }
 
+/** His head turns first to where he is going, and his body comes after it. */
+void UZoomiesCharacterComponent::LookAhead(double Seconds, UZoomiesCharacterAnim& Anim) const
+{
+	const FZoomiesFlightState& State = Flight->GetState();
+	const FTransform& Mesh = Figure->GetComponentTransform();
+	const FVector Target = Mesh.InverseTransformVectorNoScale(Flight->GetAim()).GetSafeNormal();
+	const bool bQuiet = bOwnEyes || State.bOpeningFall || State.bCarried || State.bDiving;
+	const bool bFlies = State.Move == EZoomiesMove::Flight, bStands = State.Move == EZoomiesMove::Ground;
+	UZoomiesCharacterAnim::FLook& Look = Anim.Look;
+	Look.Front = Mesh.InverseTransformVectorNoScale(GetForwardVector()).GetSafeNormal();
+	const double Settle = flyermodel::closing(3.0, Seconds), Turn = flyermodel::closing(7.0, Seconds);
+	Look.FromHead += ((!bQuiet && bFlies ? 0.85 : 0.0) - Look.FromHead) * Settle;
+	Look.FromBody += ((!bQuiet && bStands ? 0.7 : 0.0) - Look.FromBody) * Settle;
+	if (!Target.IsZero()) Look.Target = FMath::Lerp(Look.Target, Target, Turn).GetSafeNormal(UE_SMALL_NUMBER, Target);
+}
+
 /** Blinks, and shows on his face and hands how it is going. */
 void UZoomiesCharacterComponent::ShowFace(double Seconds)
 {
 	const FZoomiesFlightState& State = Flight->GetState();
 	const auto Ease = [Seconds](double& Value, double Goal) { Value += (Goal - Value) * flyermodel::closing(5.0, Seconds); };
 	const bool bFalling = State.Move == EZoomiesMove::Knockback || State.bOpeningFall;
-	Ease(Impl->Alarm, bFalling ? 0.8 : State.Move == EZoomiesMove::Flight ? State.Clumsy * 0.7 : 0.0);
+	Ease(Impl->Alarm, bFalling ? 0.8 : 0.0);
 	Ease(Impl->Strain, State.bBoosting ? 0.8 : FMath::Clamp((State.Load - 2.0) / 5.0, 0.0, 0.8));
 	Impl->Fist = Impl->Moves.fist();
 
