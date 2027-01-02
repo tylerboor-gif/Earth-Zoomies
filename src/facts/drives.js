@@ -55,3 +55,21 @@ export function pathToDrive(door, normal, drive, width) {
   const turn = [door[0] + normal[0] * .9, door[1] + normal[1] * .9], way = Math.sign(side)
   return [door, turn, [turn[0] + dir[0] * way * long, turn[1] + dir[1] * way * long]]
 }
+
+/**
+ * Where the front door stands that a walk leads to: { side, at }, the index of the wall and how many metres along it. Nothing where that is the garage door.
+ * ring: corners in metres. walk: { at: its end at the house, foot: at the street }. garage: { side, from, to } along its wall.
+ */
+export function doorAtWalk(ring, { at, foot }, garage) {
+  const long = Math.hypot(at[0] - foot[0], at[1] - foot[1]), dir = [(at[0] - foot[0]) / long, (at[1] - foot[1]) / long]
+  let best
+  ring.forEach((a, side) => {
+    const b = ring[(side + 1) % ring.length], wide = Math.hypot(b[0] - a[0], b[1] - a[1]), along = [(b[0] - a[0]) / wide, (b[1] - a[1]) / wide], across = dir[0] * along[1] - dir[1] * along[0]
+    // Into a corner, or along a wall, leads no walk.
+    if (wide < 2 || Math.abs(across) < .7) return
+    const x = a[0] - foot[0], y = a[1] - foot[1], far = (x * along[1] - y * along[0]) / across, spot = (x * dir[1] - y * dir[0]) / across
+    if (far > 0 && far < long + 12 && spot > -.6 && spot < wide + .6 && !(far > best?.far)) best = { side, far, at: Math.max(1, Math.min(wide - 1, spot)), wide }
+  })
+  if (!best || garage?.side === best.side && (best.wide - garage.to + garage.from <= 3.2 || best.at > garage.from - .6 && best.at < garage.to + .6)) return undefined
+  return { side: best.side, at: best.at }
+}

@@ -29,7 +29,7 @@ import { raiseSpan, sortRoads, spanNear } from './spans.js'
 import { missingHomes, readDoors } from './new-homes.js'
 import { roadWidths } from './road-widths.js'
 import { wallOfDrive } from '../yards/driveways.js'
-import { driveBeside, pathToDrive, straightTo, walksToStreet } from '../facts/drives.js'
+import { doorAtWalk, driveBeside, pathToDrive, straightTo, walksToStreet } from '../facts/drives.js'
 import { addOpenRoofs, addTrueChimneys } from '../facts/fittings.js'
 import { goesOn, isWire, NUMBERS, toCorners, whiteShare } from '../facts/fences.js'
 import { sheetMetal } from '../facts/roof-colours.js'
@@ -1041,6 +1041,9 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   if (garage && kind === 'house') front = doorBeside(ring, drive, front, outward)
   // Homes under one roof have a garage each, and a door beside it.
   const row = kind === 'house' && !carport && building.bottom <= 0 && building.drive?.more ? garagesOf(ring, [building.drive, ...building.drive.more]) : undefined
+  // Where the photograph shows the walk to the front door, the door stands at its end.
+  const walk = kind === 'house' && building.walk && !row && building.bottom <= 0 ? doorAtWalk(ring, building.walk, garage ? drive : undefined) : undefined
+  if (walk) front = walk.side
   const gableEnds = pitched?.gables ?? []
   const foot = building.bottom > 0 ? floor : lowest - 1.2
   if (urban) {
@@ -1127,13 +1130,14 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
       bays.push([size, GARAGE])
       rest -= size
     }
-    const before = Math.max(0, (rest - doorWidth) * (.25 + seed * 71 % 1 * .5))
+    const ahead = beside ? drive.from + drive.to <= width : !turned
+    const before = Math.max(0, walk ? Math.min(rest - doorWidth, (ahead ? walk.at : width - walk.at) - (width - rest) - doorWidth / 2) : (rest - doorWidth) * (.25 + seed * 71 % 1 * .5))
     if (!gates) {
       if (before > .3) bays.push([before, before < 1.7 ? BLANK : WINDOWS])
       bays.push([doorWidth, DOOR])
       if (rest - before - doorWidth > .05) bays.push([rest - before - doorWidth, rest - before - doorWidth < 1.7 ? BLANK : WINDOWS])
     }
-    if (!gates && (beside ? drive.from + drive.to > width : turned)) bays.reverse()
+    if (!gates && !ahead) bays.reverse()
     // Together they fill the wall from corner to corner.
     bays.at(-1)[0] += width - bays.reduce((sum, [size]) => sum + size, 0)
     // The porch stands in front of the door. A bay window goes where it leaves room for one.
@@ -1216,7 +1220,8 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
       const made = driveBeside(building, ring, line, normal)
       if (made && driveway(mesh, made.start, normal, road, groundAt, made.width, building)) known = { at: made.start, width: made.width }
     }
-    if (walksToStreet(building, road.distance)) {
+    if (walk) pathway(mesh, [foot, building.walk.foot], 1.1, groundAt)
+    else if (walksToStreet(building, road.distance)) {
       if (road.distance < 45) driveway(mesh, foot, normal, road, groundAt, 1.2, building)
     } else {
       const path = known && pathToDrive(foot, normal, known.at, known.width)
@@ -1649,6 +1654,7 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
     building.roofTone = refinements?.roofs?.[building.id]
     const drive = refinements?.yards?.[building.id], spotOf = spot => [(spot.lon - lon) * metres.east, (spot.lat - lat) * metres.north]
     // Old houses side by side have none, and nobody makes one up for them.
+    if (drive?.walk) building.walk = { at: spotOf(drive.walk[0]), foot: spotOf(drive.walk[1]) }
     if (drive?.none) building.driveless = true
     else if (drive) building.drive = { width: drive.width, poured: drive.poured, beside: drive.beside, point: spotOf(drive), ...drive.more && { more: drive.more.map(one => ({ width: one.width, point: spotOf(one) })) } }
     if (/eiffel/i.test(building.name ?? '') && Math.abs(lat - 48.858) < .03 && Math.abs(lon - 2.294) < .03) {

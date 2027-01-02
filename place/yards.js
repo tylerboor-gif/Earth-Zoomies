@@ -13,6 +13,7 @@ import { groundUnder, roofsAside, streetsAside } from '../src/facts/lined-up.js'
 import { drivesInWinter } from '../src/facts/winter-drives.js'
 import { isSeen } from '../src/facts/winter.js'
 import { findDriveways } from '../src/yards/driveways.js'
+import { moved } from '../src/facts/moved.js'
 import { ownLawns } from '../src/yards/lawns.js'
 import { calmLawns, layOut } from '../src/yards/plan.js'
 import { findSidewalks } from '../src/yards/sidewalks.js'
@@ -293,26 +294,25 @@ export async function clearYards({ size, pixels }, near, land, rest, closed, win
     /** found: what is known about the drives of these homes. */
     const keep = found => {
       for (const { id, middle } of homes) {
-        const drive = found.get(id)
-        if (drive?.none) drives[id] = [0, 0, 0]
-        else if (drive && within(middle)) drives[id] = [...put(drive.point), drive.width, drive.beside ? 1 : 0, ...(drive.sure ? [drive.pale ? 1 : 0] : []), ...(drive.sure && drive.more ? [drive.more.map(one => [...put(one.point), one.width])] : [])]
+        const drive = found.get(id), walk = drive?.walk ? [drive.walk.map(put)] : []
+        if (drive?.none) drives[id] = walk.length ? [0, 0, 0, 0, 0, [], ...walk] : [0, 0, 0]
+        else if (drive && within(middle)) drives[id] = [...put(drive.point), drive.width, drive.beside ? 1 : 0, ...(drive.sure ? [drive.pale ? 1 : 0] : []), ...(drive.sure && (drive.more || drive.walk) ? [(drive.more ?? []).map(one => [...put(one.point), one.width])] : []), ...(drive.sure ? walk : [])]
         if (drive?.traced && within(middle)) paths.push({ id, half: drive.width / 2, pale: drive.pale, grey: drive.grey, points: drive.traced.map(put) })
       }
     }
     // In the measure of the whole photograph, and back. A front is a line: how far out it lies changes with the corner that it is counted from.
-    const abroad = ({ point, foot, traced, front, more, ...drive }) => ({ ...drive, ...more && { more: more.map(one => ({ ...one, point: put(one.point) })) }, point: put(point), foot: foot && put(foot), traced: traced?.map(put), front: front && { ...front, wall: (front.wall + x0 * front.out[0] + y0 * front.out[1]) / side } })
-    const own = ([u, v]) => [u * side - x0, v * side - y0], part = ({ point, foot, traced, front, more, ...drive }) => ({ ...drive, ...more && { more: more.map(one => ({ ...one, point: own(one.point) })) }, point: own(point), ...foot && { foot: own(foot) }, ...traced && { traced: traced.map(own) }, ...front && { front: { ...front, wall: front.wall * side - x0 * front.out[0] - y0 * front.out[1] } } })
+    const own = ([u, v]) => [u * side - x0, v * side - y0], abroad = drive => moved(drive, put, ({ wall, out }) => (wall + x0 * out[0] + y0 * out[1]) / side), part = drive => moved(drive, own, ({ wall, out }) => wall * side - x0 * out[0] - y0 * out[1])
     /** The drives in the photograph of bare trees. Its roofs lie a little beside those of the map, and the ground less so: that is made good before and after. */
     const look = walks => {
       const map = { x0, y0, scale: winter.size / side, metre }, aside = roofsAside(winter, homes, map), street = streetsAside(winter, avenues, map)
       const found = drivesInWinter(winter, homes.map((home, k) => ({ ...home, ring: home.ring.map(([x, y]) => [x + aside[k][0], y + aside[k][1]]) })), { roads, lanes: narrow, width, height, metre, x0, y0, side, walks, circles: circled })
-      homes.forEach(({ id }, k) => { if (found.get(id)?.point) found.set(id, pushed(found.get(id), aside[k], groundUnder(aside[k], street))) })
+      homes.forEach(({ id }, k) => { if (found.has(id)) found.set(id, pushed(found.get(id), aside[k], groundUnder(aside[k], street))) })
       return found
     }
     /** What a first look at these homes has told stays, and the ground shows the same drives. */
-    const agree = found => { for (const { id } of homes) if (first[id]) found.set(id, first[id].none ? first[id] : part(first[id])) }
+    const agree = found => { for (const { id } of homes) if (first[id]) found.set(id, part(first[id])) }
     /** For whoever looks at the whole tile later. */
-    const tell = (found, patios) => { for (const [id, drive] of found) told[id] = drive.none ? drive : abroad({ pale: patios.find(slab => slab.id === id)?.pale, ...drive, sure: true }) }
+    const tell = (found, patios) => { for (const [id, drive] of found) told[id] = abroad(drive.none ? drive : { pale: patios.find(slab => slab.id === id)?.pale, ...drive, sure: true }) }
     const pour = patios => { for (const { near, far, ...slab } of patios) if (within(near)) paths.push({ ...slab, points: [near, far].map(put) }) }
     if (homes.length < few) {
       // Among fields the photograph stays as it is, but the few homes there have drives as well, and long ones.
@@ -412,12 +412,13 @@ export async function clearYards({ size, pixels }, near, land, rest, closed, win
 }
 
 /** A drive of the photograph on the map, where its house stands `roof` and the ground around it `ground` further to the left and up. Where it meets the street it stays. */
-const pushed = ({ point: [x, y], traced, front, more, ...drive }, roof, ground) => ({
-  ...drive, point: [x - ground[0], y - ground[1]],
-  ...more && { more: more.map(({ point: [x, y], ...one }) => ({ ...one, point: [x - ground[0], y - ground[1]] })) },
-  ...traced && { traced: traced.map(([x, y], k) => { const share = 1 - k / (traced.length - 1 || 1); return [x - ground[0] * share, y - ground[1] * share] }) },
-  ...front && { front: { ...front, wall: front.wall - roof[0] * front.out[0] - roof[1] * front.out[1] } },
-})
+const pushed = (drive, roof, ground) => {
+  const put = ([x, y]) => [x - ground[0], y - ground[1]], { foot, traced, walk } = drive
+  return {
+    ...moved(drive, put, ({ wall, out }) => wall - roof[0] * out[0] - roof[1] * out[1]), ...foot && { foot }, ...walk && { walk: [put(walk[0]), walk[1]] },
+    ...traced && { traced: traced.map(([x, y], k) => { const share = 1 - k / (traced.length - 1 || 1); return [x - ground[0] * share, y - ground[1] * share] }) },
+  }
+}
 
 /** A photograph of three bytes for each pixel half as fine, with four. */
 function halved({ size, rgb }) {
