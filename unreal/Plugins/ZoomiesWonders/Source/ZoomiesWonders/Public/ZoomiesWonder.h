@@ -10,6 +10,7 @@ class ULightComponentBase;
 class USceneComponent;
 class USpotLightComponent;
 class UPostProcessComponent;
+class UVolumetricCloudComponent;
 class UZoomiesWonderBook;
 
 /** One wonder, standing. It builds itself from its book a little each frame, so that the flight goes on smoothly meanwhile. */
@@ -42,6 +43,7 @@ private:
 	UPROPERTY() TArray<TObjectPtr<USceneComponent>> Air;
 	UPROPERTY() TArray<TObjectPtr<USpotLightComponent>> Beams;
 	UPROPERTY() TObjectPtr<UPostProcessComponent> Picture;
+	UPROPERTY() TObjectPtr<UVolumetricCloudComponent> Clouds;
 
 	int32 NumParts = 0;
 	int32 NextPart = 0;
