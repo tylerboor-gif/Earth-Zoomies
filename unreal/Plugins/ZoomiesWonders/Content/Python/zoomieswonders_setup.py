@@ -17,13 +17,27 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import wonder_places  # noqa: E402
 
-BUILD = 5                                                                       # raise it, and every wonder is made again
+BUILD = 11                                                                       # raise it, and every wonder is made again
 ROOT = "/ZoomiesWonders"
 ART = HERE.parents[1] / "Art"
 WONDERS = ("giza", "pharos", "olympia", "mausoleum", "babylon", "rhodes", "artemis")
 NIGHT = {"mausoleum"}
 # Water that the game draws by formula: name in the files, and its colour.
 WATER = {"Sea": (.0048, .060, .110), "The Nile": (.020, .045, .040), "Marsh water": (.010, .028, .022)}
+
+# Land from where a wonder's own ends to the horizon: how high (metres, under the lowest of its edge), and the edge's colour. The others have the sea.
+# Pharos has the sea too, and land only in the south: from this many metres south of its middle on.
+BEYOND = {"babylon": (-4, (.22, .10, .018)), "giza": (-12, (.36, .18, .055)), "olympia": (-9, (.055, .055, .018)), "artemis": (-5, (.070, .076, .022)), "pharos": (13, (.040, .021, .006))}
+BEYOND_FROM = {"pharos": 1990}
+
+# Leaves whose picture, shade and tint are each dark already: together they came out black.
+PAINT = {"M_Pharos_Scrub": (5.2, 5.0, 6.0), "M_Pharos_TreeCrowns": (2, 2, 2), "M_Pharos_TreeCrowns2": (3, 3, 3), "M_Olympia_TreeLeaves": (2.6, 2.6, 2.4), "M_Rhodes_TreeLeaves": (2.6, 2.6, 2.4), "M_Mausoleum_TreeLeaves": (2.6, 2.6, 2.4), "M_Artemis_TreeLeaves": (2.6, 2.6, 2.4)}
+
+# Figures carved of marble. In the files they are of limestone, which comes out green and as dull as old bronze beside the white columns.
+MARBLE = {"M_Artemis_Figures", "M_Mausoleum_Statues", "M_Olympia_MarbleFigure"}
+
+# What glows although its file does not say so: the flames of the oil lamps.
+GLOW = {"M_Babylon_Ember": (2.6, 1.0, .20)}
 
 # What shimmers in each wonder's gate.
 SHINE = {
@@ -134,16 +148,20 @@ float Green = saturate((Colour.g - max(Colour.r * 0.9f, Colour.b)) * 9.0f);
 float3 Deep = Colour * lerp(float3(0.50f, 0.66f, 0.50f), float3(0.78f, 0.84f, 0.52f), Patch);
 float2 Leaf = UV * lerp(float2(26.0f, 26.0f), float2(34.0f, 68.0f), Hang);
 float Near = 1.0f - smoothstep(600.0f, 2500.0f, Depth);    // farther off a leaf is smaller than a pixel
-Normal = normalize(float3((N.Noise(Leaf) - 0.5f) * 1.9f * Near, (N.Noise(Leaf + 51.7f) - 0.5f) * 1.9f * Near, 1.0f));
+Normal = normalize(float3((N.Noise(Leaf) - 0.5f) * 1.1f * Near, (N.Noise(Leaf + 51.7f) - 0.5f) * 1.1f * Near, 1.0f));
 float Strand = smoothstep(0.25f, 0.75f, N.Noise(float2(UV.x * 9.0f + (P.x + P.y) * 1.3f, UV.y * 2.2f)));
 float3 Made = lerp(Colour * 0.86f, Deep, Green) * (0.62f + 0.72f * Twig);
 return Made * lerp(1.0f, 0.24f + 0.52f * Strand, Hang);
 """
+# In the small copies of a picture fine leaves fade to nothing, and trees would stand bare from afar.
+FULL = """
+return A * (1.0f + 1.7f * (1.0f - 0.85f * Hang) * smoothstep(2500.0f, 16000.0f, distance(Where, Eye)));
+"""
 WAVES = NOISE + """
 float2 At = UV * Size.xy;
 float2 Lean = float2(0.0f, 0.0f);
-float Long = 38.0f, High = 1.0f;
-for (int I = 0; I < 6; I++)
+float Long = 38.0f, High = 1.0f, Lost = 0.0f;
+for (int I = 0; I < 7; I++)
 {
     float Turn = 0.7f + float(I) * 1.13f;
     float2 Way = float2(cos(Turn), sin(Turn));
@@ -152,10 +170,18 @@ for (int I = 0; I < 6; I++)
     // Waves smaller than a pixel would only shimmer.
     float Clear = 1.0f - smoothstep(0.3f, 1.0f, length(fwidth(At)) / Long * 2.0f);
     Lean += float2(N.Noise(P + float2(E, 0.0f)) - Here, N.Noise(P + float2(0.0f, E)) - Here) / E * High * Clear;
+    Lost += High * High * (1.0f - Clear);
     Long *= 0.52f; High *= 0.72f;
 }
 Normal = normalize(float3(-Lean * Chop, 1.0f));
+// What is too small to see still breaks up what the sea mirrors. Without this, clouds lie on it like oil.
+Rough = saturate(0.07f + 2.2f * Chop * sqrt(Lost));
 return Deep.rgb * (0.85f + 0.3f * N.Cloud(At * 0.01f));
+"""
+# A lighthouse's beam: softest at its edges and gone at its end. V is 1 at the lamp.
+BEAM = """
+float Edge = abs(dot(normalize(Facing), normalize(Eye)));
+return float3(1.0f, 0.60f, 0.27f) * 0.60f * pow(saturate(UV.y), 1.7f) * pow(saturate(Edge), 2.0f);
 """
 FLAME = NOISE + """
 float2 P = float2(UV.x * 2.0f - 1.0f, 1.0f - UV.y);
@@ -293,18 +319,25 @@ def surface(name, plain, leaf=False, **settings):
     if leaf:
         where = g.node(unreal.MaterialExpressionTruncateLWC)
         edit.connect_material_expressions(g.node(unreal.MaterialExpressionWorldPosition), "", where, "")
-        painted = g.custom(LEAVES, {"Colour": drawn, "Where": where, "UV": uv, "Hang": g.number("Hang", 0.0), "Depth": g.node(unreal.MaterialExpressionPixelDepth)}, Normal=Out.CMOT_FLOAT3)
+        hang = g.number("Hang", 0.0)
+        painted = g.custom(LEAVES, {"Colour": drawn, "Where": where, "UV": uv, "Hang": hang, "Depth": g.node(unreal.MaterialExpressionPixelDepth)}, Normal=Out.CMOT_FLOAT3)
     else:
         painted = drawn
     g.out(painted, Property.MP_BASE_COLOR)
     for output, into in (("Rough", Property.MP_ROUGHNESS), ("Metal", Property.MP_METALLIC), ("Open", Property.MP_AMBIENT_OCCLUSION), ("Normal", Property.MP_NORMAL)):
         g.out(painted if leaf and output == "Normal" else drawn, into, output)
+    if leaf:                                                                  # leaves that shine like stone look like crumpled foil
+        g.out(g.number("Specular", .18), Property.MP_SPECULAR)
     if leaf:                                                                  # sun on the far side shines through
         g.out(g.custom("return Colour * Tint.rgb;", {"Colour": painted, "Tint": g.color("Through", .42, .55, .16)}), Property.MP_SUBSURFACE_COLOR)
     else:
         g.shine(g.custom("return Map * Glow.rgb;", {"Map": (glow, "RGB"), "Glow": g.color("Glow", 0, 0, 0)}))
     mode = settings.get("blend_mode")
-    if mode == unreal.BlendMode.BLEND_MASKED:
+    if leaf:
+        eye = g.node(unreal.MaterialExpressionTruncateLWC)
+        edit.connect_material_expressions(g.node(unreal.MaterialExpressionCameraPositionWS), "", eye, "")
+        g.out(g.custom(FULL, {"A": (color, "A"), "Where": where, "Eye": eye, "Hang": hang}, Out.CMOT_FLOAT1), Property.MP_OPACITY_MASK)
+    elif mode == unreal.BlendMode.BLEND_MASKED:
         g.out(color, Property.MP_OPACITY_MASK, "A")
     elif mode == unreal.BlendMode.BLEND_TRANSLUCENT:
         g.out(g.custom("return A * Share;", {"A": (color, "A"), "Share": g.number("Share", 1.0)}, Out.CMOT_FLOAT1), Property.MP_OPACITY)
@@ -321,11 +354,14 @@ def make_masters():
         "clear": surface("M_WonderClear", plain, two_sided=True, blend_mode=unreal.BlendMode.BLEND_TRANSLUCENT),
     }
     g = Graph("M_WonderWater")
-    drawn = g.custom(WAVES, {"UV": g.node(unreal.MaterialExpressionTextureCoordinate), "Time": g.node(unreal.MaterialExpressionTime), "Size": g.color("Size", 1, 1, 0), "Deep": g.color("Deep", .005, .06, .11), "Chop": g.number("Chop", .10)}, Normal=Out.CMOT_FLOAT3)
+    drawn = g.custom(WAVES, {"UV": g.node(unreal.MaterialExpressionTextureCoordinate), "Time": g.node(unreal.MaterialExpressionTime), "Size": g.color("Size", 1, 1, 0), "Deep": g.color("Deep", .005, .06, .11), "Chop": g.number("Chop", .15)}, Normal=Out.CMOT_FLOAT3, Rough=Out.CMOT_FLOAT1)
     g.out(drawn, Property.MP_BASE_COLOR)
     g.out(drawn, Property.MP_NORMAL, "Normal")
-    g.out(g.number("Roughness", .06), Property.MP_ROUGHNESS)
+    g.out(drawn, Property.MP_ROUGHNESS, "Rough")
     made["water"] = g.done()
+    g = Graph("M_WonderBeam", two_sided=True, blend_mode=unreal.BlendMode.BLEND_ADDITIVE, shading_model=unreal.MaterialShadingModel.MSM_UNLIT)
+    g.shine(g.custom(BEAM, {"UV": g.node(unreal.MaterialExpressionTextureCoordinate), "Facing": g.node(unreal.MaterialExpressionVertexNormalWS), "Eye": g.node(unreal.MaterialExpressionCameraVectorWS)}))
+    made["beam"] = g.done()
     g = Graph("M_WonderFlame", two_sided=True, blend_mode=unreal.BlendMode.BLEND_ADDITIVE, shading_model=unreal.MaterialShadingModel.MSM_UNLIT)
     g.shine(g.custom(FLAME, {"UV": g.node(unreal.MaterialExpressionTextureCoordinate), "Time": g.node(unreal.MaterialExpressionTime), "Glow": g.number("Glow", 6.0)}))
     made["flame"] = g.done()
@@ -338,7 +374,7 @@ def make_masters():
 
 def find_masters():
     """The masters that an earlier run made, or nothing if one is missing."""
-    names = dict(solid="M_Wonder", both="M_WonderBothSides", cut="M_WonderCut", leaf="M_WonderLeaf", clear="M_WonderClear", water="M_WonderWater", flame="M_WonderFlame", fire="Flame/SM_Flame")
+    names = dict(solid="M_Wonder", both="M_WonderBothSides", cut="M_WonderCut", leaf="M_WonderLeaf", clear="M_WonderClear", water="M_WonderWater", flame="M_WonderFlame", beam="M_WonderBeam", fire="Flame/SM_Flame")
     made = {kind: unreal.load_asset(path) for kind, path in ((k, f"{ROOT}/Materials/{n}") for k, n in names.items()) if library.does_asset_exist(path)}
     return made if len(made) == len(names) and library.does_asset_exist(f"{ROOT}/Portals/MI_PortalGold") else None
 
@@ -404,12 +440,12 @@ def dress(wonder, book, masters):
             continue
         maps = {}
         for kind, key in (("color", "ColorMap"), ("normal", "NormalMap"), ("rough", "RoughMap"), ("glow", "GlowMap")):
-            uri = m["maps"][kind]
+            uri = f"stone/marble_{kind}.jpg" if title in MARBLE and kind != "glow" else m["maps"][kind]
             if uri:
                 shared = uri.startswith("stone/")
                 maps[key] = picture((ART if shared else source) / uri, f"{ROOT}/Stone" if shared else f"{folder}/Pictures", kind)
         numbers = {"HasCorner": painted, "RoughBase": m["rough"], "MetalBase": m["metal"], "Steep": m["slope"], "Bronze": m["bronze"] and painted, "Shade": m["shade"] and painted, "Share": m["color"][3]}
-        colors = {"Paint": m["color"], "Glow": m["glow"]}
+        colors = {"Paint": (.90, .86, .79) if title in MARBLE else PAINT.get(title, m["color"]), "Glow": GLOW.get(title, m["glow"])}
         stone = m["stone"]
         if stone:
             numbers.update(Tile=stone["tile"], Macro=stone["macro"], Dust=stone["dust"], Moss=stone["moss"])
@@ -472,6 +508,9 @@ def write(wonder, book, shapes, masters):
     if not made:
         raise RuntimeError(f"DA_{title} could not be made")
     for part in book["parts"]:
+        if part["material"].endswith("_Beam"):                                # it turns with the lamp
+            made.set_beam(shapes[part["name"]], masters["beam"])
+            continue
         spots = [spot(row) for row in part["places"]]
         tints = [linear(tint or (1, 1, 1)) for _, tint in spots] if any(tint for _, tint in spots) else []
         made.add_part(shapes[part["name"]], [t for t, _ in spots], tints, not book["materials"][part["material"]]["leaf"])
@@ -483,6 +522,10 @@ def write(wonder, book, shapes, masters):
         width, depth = high[0] - low[0], high[2] - low[2]
         look = instance(masters["water"], folder, f"MI_{title}_Water{index}", colors={"Deep": WATER[e["name"]], "Size": (width, depth, 0)})
         made.add_water(vector(((low[0] + high[0]) / 2, low[1], (low[2] + high[2]) / 2)), unreal.Vector2D(width, depth), look)
+
+    if wonder in BEYOND:
+        height, paint = BEYOND[wonder]
+        made.set_beyond(height * 100.0, BEYOND_FROM.get(wonder, 0) * 100.0, instance(masters["solid"], folder, f"MI_{title}_Beyond", colors={"Paint": paint}))
 
     # Fires: a flame of three crossed sheets, and a light each.
     made.set_flame(masters["fire"], masters["flame"])
