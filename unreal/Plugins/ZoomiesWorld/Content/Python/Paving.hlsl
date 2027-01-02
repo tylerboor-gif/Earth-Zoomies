@@ -19,9 +19,10 @@ struct FZoomiesPaving
 	/** Winter cracks across the road, and long ones beside the wheel tracks. */
 	float Cracks(float2 P, float Seed, float Pixel, float Wide)
 	{
-		float Row = floor(P.y / 9.0f), Luck = Dice(float2(Row, floor(Seed * 200.0f))), Line = 0.0f;
-		float Across = (frac(P.y / 9.0f) - 0.3f - 0.4f * frac(Luck * 7.0f)) * 9.0f, Reach = smoothstep(0.1f, 0.5f, Luck * 7.0f - abs(P.x + (frac(Luck * 31.0f) - 0.5f) * 6.0f));
-		if (Luck > 0.35f && abs(Across) < 1.0f) Line = In(abs(Across + (Cloud(P * float2(1.1f, 0.3f) + Seed * 90.0f) - 0.5f) * 1.5f + (Cloud(P * float2(5.0f, 1.0f)) - 0.5f) * 0.22f) - Wide, Pixel) * Reach;
+		// Seldom from curb to curb: most run out somewhere, and where the filling has worn off there is a gap. Without that they look like a wire on the street.
+		float Row = floor(P.y / 11.0f), Luck = Dice(float2(Row, floor(Seed * 200.0f))), Line = 0.0f;
+		float Across = (frac(P.y / 11.0f) - 0.3f - 0.4f * frac(Luck * 7.0f)) * 11.0f, Reach = smoothstep(0.1f, 0.5f, 1.0f + Luck * 3.0f - abs(P.x + (frac(Luck * 31.0f) - 0.5f) * 7.0f)) * smoothstep(0.34f, 0.46f, Cloud(P * float2(0.9f, 0.2f) + Luck * 60.0f));
+		if (Luck > 0.58f && abs(Across) < 1.6f) Line = In(abs(Across + (Cloud(P * float2(0.8f, 0.3f) + Seed * 90.0f) - 0.5f) * 2.4f + (Cloud(P * float2(5.0f, 1.0f)) - 0.5f) * 0.3f) - Wide, Pixel) * Reach;
 		float Beside = abs(P.x) - 1.75f;
 		if (abs(Beside) < 0.75f)
 		{
@@ -205,11 +206,11 @@ else
 					float2 Drip = float2(Lateral - Half + 1.1f + (Oily - 0.5f) * 0.5f, (frac(P.y / 6.6f) - 0.5f) * 6.6f + (Oily - 0.5f) * 3.0f);
 					Colour *= 1.0f - 0.26f * saturate(exp(-dot(Drip, Drip) * (5.0f + 40.0f * Oily)) * step(Oily, 0.22f)) * Close;
 				}
-				bool Filled = frac(Seed * 5.7f) > (City ? 0.55f : 0.30f);
+				bool Filled = frac(Seed * 5.7f) > 0.55f;
 				if (Zone > 0.0f && Pixel < 0.22f)
 				{
-					float Crack = Z.Cracks(P, Seed, Pixel, Filled ? 0.016f + 0.022f * Z.Cloud(P * 3.0f) : 0.008f) * Close * (1.0f - smoothstep(0.02f, Filled ? 0.18f : 0.10f, Pixel));
-					Colour = lerp(Colour, Filled ? float3(0.115f, 0.115f, 0.12f) : Colour * 0.42f, Crack * (Filled ? 0.85f : 1.0f));
+					float Crack = Z.Cracks(P, Seed, Pixel, Filled ? 0.010f + 0.016f * Z.Cloud(P * 3.0f) : 0.006f) * Close * (1.0f - smoothstep(0.02f, Filled ? 0.18f : 0.10f, Pixel));
+					Colour = lerp(Colour, Filled ? max(Colour * 0.40f, float3(0.115f, 0.115f, 0.12f)) : Colour * 0.42f, Crack * (Filled ? 0.85f : 1.0f));
 					if (Filled) Rough = lerp(Rough, 0.70f, Crack);
 				}
 			}

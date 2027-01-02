@@ -198,12 +198,12 @@ export const unknownFences = (known, more) => more.filter(two => !known.some(one
 const SIDE = 2048, WHITE = 30, LIGHT = 150, LAYER = SIDE * SIDE / 8
 // How much a line differs from both its sides at least: fences, their shadows, and the strip that no mower reaches.
 const LINE = .1
-/** Where the photograph { size, rgb } has thin lines: one bit for every spot of a map of SIDE times SIDE, in three layers: white ones, dark ones, light ones. */
-export function whiteLines({ size, rgb }) {
-  const bits = new Uint8Array(LAYER * 3), step = size / SIDE, far = Math.round(size / SIDE * 1.5), row = size * 3, tone = new Uint8Array(size * size), ways = [far, far * size, far * (size + 1), far * (size - 1)]
+/** Where the photograph { size, rgb } has thin lines, or a piece of it of `size` whose corner lies at left, top of `whole` pixels: one bit for every spot of a map of SIDE times SIDE, in three layers: white ones, dark ones, light ones. */
+export function whiteLines({ size, rgb, whole = size, left = 0, top = 0 }) {
+  const bits = new Uint8Array(LAYER * 3), step = whole / SIDE, far = Math.round(whole / SIDE * 1.5), row = size * 3, tone = new Uint8Array(size * size), ways = [far, far * size, far * (size + 1), far * (size - 1)]
   for (let i = 0, k = 0; k < tone.length; k++, i += 3) tone[k] = (rgb[i] * 77 + rgb[i + 1] * 151 + rgb[i + 2] * 28) >> 8
   for (let y = far; y < size - far; y++) for (let x = far + (y & 1); x < size - far; x += 2) {
-    const k = y * size + x, own = tone[k], least = (own + 20) * LINE, at = Math.floor(y / step) * SIDE + Math.floor(x / step)
+    const k = y * size + x, own = tone[k], least = (own + 20) * LINE, at = Math.floor((y + top) / step) * SIDE + Math.floor((x + left) / step)
     for (const way of ways) {
       const one = tone[k + way] - own, two = tone[k - way] - own
       if (one > least && two > least) { bits[LAYER + (at >> 3)] |= 1 << (at & 7); break }
@@ -215,7 +215,7 @@ export function whiteLines({ size, rgb }) {
     if (g < LIGHT || Math.max(r, g, b) - Math.min(r, g, b) > 42) continue
     const darker = at => g - rgb[i + 1 + at] > WHITE
     if (!(darker(far * 3) && darker(-far * 3) || darker(far * row) && darker(-far * row) || darker(far * (row + 3)) && darker(-far * (row + 3)) || darker(far * (row - 3)) && darker(-far * (row - 3)))) continue
-    const at = Math.floor(y / step) * SIDE + Math.floor(x / step)
+    const at = Math.floor((y + top) / step) * SIDE + Math.floor((x + left) / step)
     bits[at >> 3] |= 1 << (at & 7)
   }
   return bits
@@ -256,6 +256,9 @@ export function goesOn({ a, b }, bits, wide, deep, stop) {
   const before = follow(-1), after = follow(1)
   return { a: spot(-before), b: spot(long + after), longer: before + after, seen: true }
 }
+
+/** Whether it is of wire: low, and hardly in the way of the light of the scanner. */
+export const isWire = ({ tall, solid, dense }) => tall < 1.45 && !(solid > .12 || dense > 1.3)
 
 /** Which share of a fence lies on such lines. Both ends from 0 to 1 across and down the tile. Scan and photograph are up to two metres apart. */
 export function whiteShare(bits, [u0, v0], [u1, v1]) {

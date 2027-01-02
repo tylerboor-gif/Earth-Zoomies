@@ -31,10 +31,11 @@ import { roadWidths } from './road-widths.js'
 import { wallOfDrive } from '../yards/driveways.js'
 import { driveBeside, pathToDrive, straightTo, walksToStreet } from '../facts/drives.js'
 import { addOpenRoofs, addTrueChimneys } from '../facts/fittings.js'
-import { goesOn, NUMBERS, toCorners, whiteShare } from '../facts/fences.js'
+import { goesOn, isWire, NUMBERS, toCorners, whiteShare } from '../facts/fences.js'
 import { sheetMetal } from '../facts/roof-colours.js'
 import { inside } from '../facts/unmapped.js'
 import { withGuesses } from '../facts/guessed.js'
+import { garagesOf, rowOfDoors } from './row-of-homes.js'
 import { blockRoof, takeHouses } from '../facts/house.js'
 import { takeList } from '../facts/list.js'
 import { porchBefore } from '../facts/porches.js'
@@ -836,8 +837,9 @@ function fencesOf({ fences, white }, wide, deep, homes, roadNear) {
     toCorners(all)
   }
   // A short one that meets no other and that the photograph doesn't show is the rail of a porch.
-  const alone = one => !one.met && Math.hypot(one.a[0] - one.b[0], one.a[1] - one.b[1]) < 11 && !all.some(two => two !== one && [[one, two], [two, one]].some(([p, q]) => apart(p, ...q.a) < 1 || apart(p, ...q.b) < 1))
-  const list = all.filter(one => one.seen !== false || !alone(one)).map(one => ({ ...one, long: Math.hypot(one.a[0] - one.b[0], one.a[1] - one.b[1]), share: white ? whiteShare(white, ...[one.a, one.b].map(([x, y]) => [x / wide + .5, .5 - y / deep])) : one.seed * 91 % 1 < .15 ? 1 : 0 }))
+  const alone = one => !one.met && Math.hypot(one.a[0] - one.b[0], one.a[1] - one.b[1]) < (isWire(one) ? 16 : 11) && !all.some(two => two !== one && [[one, two], [two, one]].some(([p, q]) => apart(p, ...q.a) < 1 || apart(p, ...q.b) < 1))
+  // One of wire goes on, on both sides, and only looks like a lonely piece because the scan hardly sees it. Without the rest it looks forgotten on the lawn.
+  const list = all.map(one => ({ ...one, long: Math.hypot(one.a[0] - one.b[0], one.a[1] - one.b[1]), share: white ? whiteShare(white, ...[one.a, one.b].map(([x, y]) => [x / wide + .5, .5 - y / deep])) : one.seed * 91 % 1 < .15 ? 1 : 0 })).filter(one => !alone(one) || (one.share > .5 || !isWire(one)) && one.seen !== false)
   for (const { seed, long, share } of list) { const [all, pale] = sums.get(seed) ?? [0, 0]; sums.set(seed, [all + long, pale + long * share]) }
   return list.map(one => { const [all, pale] = sums.get(one.seed); return { ...one, white: pale > all * .5 } })
 }
@@ -1037,6 +1039,8 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   const garage = drive && !carport && (look.garage || building.drive.width > 5 || kind === 'house' && drive.side === front)
   // Where the garage takes the whole of the foremost wing, the front door is in the wall behind it, or round its corner.
   if (garage && kind === 'house') front = doorBeside(ring, drive, front, outward)
+  // Homes under one roof have a garage each, and a door beside it.
+  const row = kind === 'house' && !carport && building.bottom <= 0 && building.drive?.more ? garagesOf(ring, [building.drive, ...building.drive.more]) : undefined
   const gableEnds = pitched?.gables ?? []
   const foot = building.bottom > 0 ? floor : lowest - 1.2
   if (urban) {
@@ -1079,7 +1083,8 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
       mesh.wall(p, q, sill, under, floor, wallTop, n, face.colour, face.wall, flag)
       mesh.wall(p, q, ground.map(z => z - 1.2), sill, floor, wallTop, n, face.colour, face.wall, FOOTING + era)
     }
-    if (garage && !index && i === drive.side && (i !== front || kind === 'garage') && building.bottom <= 0) {
+    const gates = !index && row?.get(i)
+    if (!gates && garage && !index && i === drive.side && (i !== front || kind === 'garage') && building.bottom <= 0) {
       // A strip too narrow for a wall of its own goes to the door, or one would look into the house there.
       if (drive.from > .3) add(0, drive.from, drive.from < 1.7 ? BLANK : WINDOWS)
       add(drive.from > .3 ? drive.from : 0, width - drive.to > .3 ? drive.to : width, GARAGE)
@@ -1089,7 +1094,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
       if (width - drive.to > .3) add(drive.to, width, width - drive.to < 1.7 ? BLANK : WINDOWS)
       return
     }
-    if (index || i !== front || !(home || kind === 'barn' || kind === 'church') || building.bottom > 0) {
+    if (!gates && (index || i !== front || !(home || kind === 'barn' || kind === 'church') || building.bottom > 0)) {
       add(0, width, width < 1.7 ? BLANK : WINDOWS)
       if (kind === 'house' && !index && building.bottom <= 0 && width > 3) {
         mesh.yards?.bed(a, b, n, seed, true)
@@ -1113,20 +1118,22 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
     }
     // The front of a home: a garage at one end, then a door, then windows.
     const turned = seed * 61 % 1 < .5
-    const bays = []
-    const doorWidth = Math.min(width, 2.6)
-    let rest = width
+    const bays = gates ? rowOfDoors(width, gates, { garage: GARAGE, door: DOOR, window: WINDOWS, blank: BLANK }) : []
+    const doorWidth = Math.min(width, 2.6), doors = []
+    let rest = gates ? 3 : width
     const beside = garage && drive.side === i && width - (drive.to - drive.from) > 3.2
-    if (beside || !building.drive && !building.driveless && look.garage && width > 10.5) {
+    if (!gates && (beside || !building.drive && !building.driveless && look.garage && width > 10.5)) {
       const size = beside ? drive.to - drive.from : width > 13.5 ? 6 : 3.7
       bays.push([size, GARAGE])
       rest -= size
     }
     const before = Math.max(0, (rest - doorWidth) * (.25 + seed * 71 % 1 * .5))
-    if (before > .3) bays.push([before, before < 1.7 ? BLANK : WINDOWS])
-    bays.push([doorWidth, DOOR])
-    if (rest - before - doorWidth > .05) bays.push([rest - before - doorWidth, rest - before - doorWidth < 1.7 ? BLANK : WINDOWS])
-    if (beside ? drive.from + drive.to > width : turned) bays.reverse()
+    if (!gates) {
+      if (before > .3) bays.push([before, before < 1.7 ? BLANK : WINDOWS])
+      bays.push([doorWidth, DOOR])
+      if (rest - before - doorWidth > .05) bays.push([rest - before - doorWidth, rest - before - doorWidth < 1.7 ? BLANK : WINDOWS])
+    }
+    if (!gates && (beside ? drive.from + drive.to > width : turned)) bays.reverse()
     // Together they fill the wall from corner to corner.
     bays.at(-1)[0] += width - bays.reduce((sum, [size]) => sum + size, 0)
     // The porch stands in front of the door. A bay window goes where it leaves room for one.
@@ -1135,7 +1142,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
     const stretches = bays.map(([size, flag]) => ({ from: reached, to: reached += size, flag }))
     for (const { from, to, flag } of stretches) if (flag === DOOR) porch = { from: (from + to) / 2 - half - .3, to: (from + to) / 2 + half + .3 }
     const storey = storeyOf(wallTop)
-    if (home && small && !building.chalet) for (const stretch of stretches) {
+    if (home && small && !building.chalet && !gates) for (const stretch of stretches) {
       if (stretch.flag !== WINDOWS || stretch.to > width + .1) continue
       bay ??= bayFor(stretch, porch, { era: look.era, seed, storeys: Math.round(wallTop / storey), kind })
     }
@@ -1159,7 +1166,8 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
       add(at, Math.min(width, at + size), flag)
       if (flag === GARAGE) doorsteps.drive = { at: middle, width: size > 4 ? 5.2 : 3.1 }
       const rise = flag === GARAGE && road && !(drive && laid) && driveway(mesh, middle, n, road, groundAt, size > 4 ? 5.2 : 3.1, building, floor)
-      if (flag === GARAGE && road) mesh.yards?.drive(middle, n, road, size, seed, rise || slab, !rise)
+      // Neighbours in a row don't all drive the same car.
+      if (flag === GARAGE && road) mesh.yards?.drive(middle, n, road, size, gates ? (seed + at * .379) % 1 : seed, rise || slab, !rise)
       if (flag === WINDOWS && kind === 'house' && size > 2) {
         const from = mix2(a, b, at / width), to = mix2(a, b, (at + size) / width)
         mesh.yards?.bed(from, to, n, seed)
@@ -1169,7 +1177,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
         const half = Math.min(size * .84, 4.9) / 2 + .28
         if (half < size / 2 - .05) for (const way of [-1, 1]) addLamp(mesh, mix2(a, b, (at + size / 2 + way * half) / width), n, floor, look.era)
       }
-      if (flag === DOOR && kind === 'house') {
+      if (flag === DOOR && kind === 'house' && !doors.length) {
         mesh.yards?.home(mix2(a, b, .12), n, eave, seed)
         if (building.driveless && road) mesh.yards?.curb(middle, road, seed)
       }
@@ -1191,11 +1199,17 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
         }
         const foot = [middle[0] + n[0] * (out * 2 + .3 * Math.max(0, treads)), middle[1] + n[1] * (out * 2 + .3 * Math.max(0, treads))]
         doorsteps.door = { foot, normal: n, line: [a, b] }
+        doors.push(foot)
       }
       at += size
     }
+    // Each front walk of a row goes to the drive beside its door.
+    if (gates) for (const door of doors) {
+      const paths = gates.map(({ from, to }) => pathToDrive(door, n, mix2(a, b, (from + to) / 2 / width), to - from)).filter(Boolean), long = ([, turn, end]) => Math.hypot(end[0] - turn[0], end[1] - turn[1])
+      if (paths.length) pathway(mesh, paths.reduce((best, path) => long(path) < long(best) ? path : best), 1.1, groundAt)
+    }
   }))
-  if (doorsteps.door && kind === 'house' && road && road.distance < 60) {
+  if (doorsteps.door && !row && kind === 'house' && road && road.distance < 60) {
     const { foot, normal, line } = doorsteps.door
     let known = doorsteps.drive ?? (building.drive ? { at: building.drive.point, width: building.drive.width } : undefined)
     if (!known && !building.driveless) {
@@ -1633,10 +1647,10 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
       continue
     }
     building.roofTone = refinements?.roofs?.[building.id]
-    const drive = refinements?.yards?.[building.id]
+    const drive = refinements?.yards?.[building.id], spotOf = spot => [(spot.lon - lon) * metres.east, (spot.lat - lat) * metres.north]
     // Old houses side by side have none, and nobody makes one up for them.
     if (drive?.none) building.driveless = true
-    else if (drive) building.drive = { width: drive.width, poured: drive.poured, beside: drive.beside, point: [(drive.lon - lon) * metres.east, (drive.lat - lat) * metres.north] }
+    else if (drive) building.drive = { width: drive.width, poured: drive.poured, beside: drive.beside, point: spotOf(drive), ...drive.more && { more: drive.more.map(one => ({ width: one.width, point: spotOf(one) })) } }
     if (/eiffel/i.test(building.name ?? '') && Math.abs(lat - 48.858) < .03 && Math.abs(lon - 2.294) < .03) {
       // The pillars and pavilions share its name.
       if (building.height < 200) continue
@@ -1774,8 +1788,8 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
 
   if (front) mesh.dropCliffs()
 
-  const suburbBuildings = solid.map(({ key, parent, hasParts, survey, mapped, rings, bounds, x: bx, y: by, seed, height, bottom, floor, roof, gable, kind, area }, i) =>
-    ({ id: parent || hasParts ? undefined : key, measured: Boolean(survey), ...(mapped ? { mapped } : {}), rings, bounds, x: bx, y: by, seed, height, bottom, floor, roof, gable, kind, area, color: BUILDING_COLORS[i % BUILDING_COLORS.length] }))
+  const suburbBuildings = solid.map(({ key, parent, hasParts, survey, mapped, homes, rings, bounds, x: bx, y: by, seed, height, bottom, floor, roof, gable, kind, area }, i) =>
+    ({ id: parent || hasParts ? undefined : key, measured: Boolean(survey), ...(mapped ? { mapped } : {}), ...(homes > 1 ? { homes } : {}), rings, bounds, x: bx, y: by, seed, height, bottom, floor, roof, gable, kind, area, color: BUILDING_COLORS[i % BUILDING_COLORS.length] }))
   const cells = Array.from({ length: GRID_SIZE * GRID_SIZE }, () => [])
   for (const building of suburbBuildings) {
     const [left, top, right, bottom] = building.bounds.map(value => gridIndex(value, EXTENT))

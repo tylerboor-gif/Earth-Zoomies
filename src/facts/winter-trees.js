@@ -2,6 +2,8 @@
 // but the shadow of a house or a dark spot of lawn. Whoever lives there knows where the pines stand.
 import { smallest, spread } from '../yards/spread.js'
 
+import { isSeen } from './winter.js'
+
 // Metres: what of a crown is looked at, and the patch around it that it is compared with.
 const CROWN = 3, AROUND = 10
 /** What is measured of a crown, in this order. */
@@ -33,7 +35,7 @@ export function tintOf({ size, rgb }, spots) {
   const reds = [], blues = [], greens = []
   for (const [x, y] of spots) {
     const at = (Math.floor(y) * size + Math.floor(x)) * 3
-    if (x < 0 || y < 0 || x >= size || y >= size || rgb[at + 1] < 70) continue
+    if (x < 0 || y < 0 || x >= size || y >= size || rgb[at + 1] < 70 || !isSeen(rgb, at)) continue
     greens.push(rgb[at + 1])
     reds.push(rgb[at] / rgb[at + 1])
     blues.push(rgb[at + 2] / rgb[at + 1])

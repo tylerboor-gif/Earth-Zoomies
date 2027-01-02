@@ -1,6 +1,8 @@
 // A house that learns its true form changes its shape. From far away, or while he falls, nobody sees it happen. From close by it would look like a fault, so what is
 // new about the houses that he looks at from there waits until he looks elsewhere or has gone on.
-const CLOSE = 60, FRESH = 4000
+const CLOSE = 60
+// For how long it counts where he looked, in milliseconds.
+export const FRESH = 4000
 // Half of what he sees, and a little more: the cosine of 62 degrees.
 const WIDE = .47
 const NORTH = 111195

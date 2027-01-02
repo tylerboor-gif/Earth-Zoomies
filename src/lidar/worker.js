@@ -2,6 +2,7 @@
 // on purpose out of the way: the page only ever waits for messages.
 import { createLazPerf } from 'laz-perf/lib/worker/index.js'
 import wasm from 'laz-perf/lib/worker/laz-perf.wasm?url'
+import { ask, Unreached } from './ask.js'
 import { Bins, drift, fitRoof } from './fit.js'
 import { groundFrom, heightGrid } from './grid.js'
 import { blocksOf } from '../facts/blocks.js'
@@ -20,12 +21,6 @@ const files = new Map()
 const forms = new Map()
 let kept = 0, laz, index, scan, reading, begin
 
-async function read(url, signal, as = 'json') {
-  const response = await fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]) })
-  if (!response.ok) throw new Error(`The scan answered ${response.status}.`)
-  return response[as]()
-}
-
 async function file(url, signal, as = 'arrayBuffer') {
   const known = files.get(url)
   if (known) {
@@ -33,7 +28,7 @@ async function file(url, signal, as = 'arrayBuffer') {
     files.set(url, known)
     return known.data
   }
-  const data = await read(url, signal, as), size = data.byteLength ?? 20000
+  const data = await ask(url, signal, as), size = data.byteLength ?? 20000
   files.set(url, { data, size })
   kept += size
   for (const [name, { size: old }] of files) {
@@ -97,11 +92,11 @@ async function start(job) {
   scan = undefined
   const began = performance.now()
   try {
-    index ??= await read(job.index, signal)
+    index ??= await ask(job.index, signal)
     for (const source of sourcesAt(index, job.lat, job.lon).slice(0, 3)) {
-      // An outline can be wrong about one corner, and a scan can be broken. The next one may do.
+      // An outline can be wrong about one corner, and a scan can be broken. The next one may do. Where nobody answered, this one may do later, and it is the best.
       const found = await readScan(source, job, signal).catch(error => {
-        if (signal.aborted) throw error
+        if (signal.aborted || error instanceof Unreached) throw error
       })
       signal.throwIfAborted()
       if (!found) continue

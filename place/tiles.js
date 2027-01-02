@@ -308,6 +308,7 @@ async function tile({ x, y, refinements, only, walks, bays, pools, ponds, moved 
     ;[kind, block, first, loops].forEach((value, k) => view.setUint32(i * 64 + 36 + k * 4, value, true))
   })
   const north = mesh.deep, laid = (skin, above, below) => fine(drape(skin, source.grid, SIZE, made.wide, north, above, below))
+  const together = skins => merge(skins.map(skin => ({ skin, index: 0 }))).mesh
   // Along finely built land of another part both grounds end at one height.
   const { edge } = source, fine = mesh => edge ? edge.refine(mesh) : mesh, heightAt = edge && groundAt(source.grid, SIZE, made.wide, north), met = (mesh, laid = false) => edge ? edge.join(mesh, heightAt, laid) : mesh, stood = (rows, beside) => { const left = rowsWithout(rows, 7, taken, beside); return edge ? edge.stand(left, 7, heightAt) : left }
   packer.add('PLAC', new Int32Array([x, y, ZOOM, source.incomplete ? 1 : 0]), new Float64Array([lat, lon, made.wide, north]))
@@ -334,9 +335,9 @@ async function tile({ x, y, refinements, only, walks, bays, pools, ponds, moved 
   const parkedCars = parking?.cars ?? old?.made.parkedCars ?? []
   if (parkedCars.length) made.cars = new Float32Array([...made.cars, ...parkedCars])
   if (moved) {
-    const drives = merge(pavings.flat()).mesh
+    const drives = merge(pavings.flat()).mesh, { early } = refinements
     lanes = moreLanes(lanes, drives, made.wide, north)
-    addMesh(packer, 'ROAD', [1, 0], met(without(laid(drives, .005, .03), taken), true))
+    addMesh(packer, 'ROAD', [1, 0], met(without(early ? together([laid(drives, .005, .03), laid(pathsOf(early.walks, source.grid, SIZE, made.wide, north)), ...early.pools?.length ? [poolsOf(early.pools, source.grid, SIZE, made.wide, north)] : []]) : laid(drives, .005, .03), taken), true))
     // The wires hang from the poles that stand already.
     const rows = (list, homely) => { const some = []; for (let i = 0; i < list.length; i += 7) if (OF_HOMES.has(PROPS[list[i]].name) === homely) some.push(...list.subarray(i, i + 7)); return some }
     made.props = new Float32Array([...rows(old.made.props, false), ...rows(made.props, true)])
@@ -344,7 +345,7 @@ async function tile({ x, y, refinements, only, walks, bays, pools, ponds, moved 
     packer.add('CARS', stood(made.cars, APART))
   }
   if (only && (walks?.length || parking || pools?.length)) {
-    const paths = pathsOf(walks ?? [], source.grid, SIZE, made.wide, north), together = skins => merge(skins.map(skin => ({ skin, index: 0 }))).mesh, flat = laid(parking ? together([paths, parking.lines]) : paths)
+    const paths = pathsOf(walks ?? [], source.grid, SIZE, made.wide, north), flat = laid(parking ? together([paths, parking.lines]) : paths)
     // Water lies level, whatever the lawn around it does.
     addMesh(packer, 'ROAD', [2, 0], met(without(pools?.length ? together([flat, poolsOf(pools, source.grid, SIZE, made.wide, north)]) : flat, taken), true))
     lanes = moreLanes(lanes, paths, made.wide, north)
@@ -439,9 +440,14 @@ async function lots({ x, y }) {
 }
 
 function lotsOf({ source, made }) {
-  const rings = [], ids = []
-  for (const { id, rings: [ring], bottom } of made.suburbBuildings) if (ring && !(bottom > 3)) ids.push(id), rings.push(ring.length, ...ring.flatMap(point => [point.x / made.extent, point.y / made.extent]))
-  return { rings: new Float32Array(rings), ids, streets: source.streets, wide: made.wide, circles: made.circles.map(({ p: [east, north], r }) => [east / made.wide + .5, .5 - north / made.deep, r]) }
+  const rings = [], ids = [], shared = {}
+  for (const { id, homes, rings: [ring], bottom } of made.suburbBuildings) if (ring && !(bottom > 3)) {
+    // How many homes share this roof.
+    if (homes > 1) shared[id] = homes
+    ids.push(id)
+    rings.push(ring.length, ...ring.flatMap(point => [point.x / made.extent, point.y / made.extent]))
+  }
+  return { rings: new Float32Array(rings), ids, shared, streets: source.streets, wide: made.wide, circles: made.circles.map(({ p: [east, north], r }) => [east / made.wide + .5, .5 - north / made.deep, r]) }
 }
 
 /** What the trees of a tile have to know about it. */
@@ -473,13 +479,17 @@ function newFences(known, rows, wide, deep) {
   return more.length ? new Float32Array([...old, ...more].flatMap(({ row }) => row)) : undefined
 }
 
-/** A tile again, with the roofs that a laser scan has measured, or the garages where the photograph shows a drive. Only the blocks that they change. */
-async function improve({ x, y, surveys = {}, drives = {}, walks = [], bays, parked, fences, added, white, pools, ponds, roofs: painted }) {
+/**
+ * A tile again, with the roofs that a laser scan has measured, or the garages where the photograph shows a drive. Only the blocks that they change.
+ * first: whether this is the first look at the homes around him. Its walks and pools lie among the drives, which change again, until those of the whole tile come.
+ */
+async function improve({ x, y, surveys = {}, drives = {}, walks = [], bays, parked, fences, added, white, pools, ponds, roofs: painted, first }) {
   const old = await keptTile(x, y), only = new Set()
   if (!old) return { gone: true }
   // Drives come from the aerial photograph, across and down the tile.
   const { lat, lon, wide } = old.made, metres = degreeMetres(lat)
-  const yards = Object.fromEntries(Object.entries(drives).map(([id, [u, v, width, beside, pale]]) => [id, width ? { width, poured: true, beside: beside === 1, pale: pale === undefined ? undefined : pale === 1, lat: lat + (.5 - v) * old.mesh.deep / metres.north, lon: lon + (u - .5) * wide / metres.east } : { none: true }]))
+  const spot = (u, v, width) => ({ width, lat: lat + (.5 - v) * old.mesh.deep / metres.north, lon: lon + (u - .5) * wide / metres.east })
+  const yards = Object.fromEntries(Object.entries(drives).map(([id, [u, v, width, beside, pale, more]]) => [id, width ? { ...spot(u, v, width), poured: true, beside: beside === 1, pale: pale === undefined ? undefined : pale === 1, ...more?.length && { more: more.map(one => spot(...one)) } } : { none: true }]))
   for (const [block, list] of old.blocks.entries()) if (list.some(({ range }) => surveys[range.building.key] || drives[range.building.key] || painted?.[range.building.key])) only.add(block)
   const roofs = newRoofs(old, added ?? [])
   for (const { block } of roofs) only.add(block)
@@ -490,8 +500,9 @@ async function improve({ x, y, surveys = {}, drives = {}, walks = [], bays, park
     return { gone: true }
   }
   if (ponds?.length) old.source.streets = withPonds(old.source.streets, ponds)
-  const refinements = { ...old.refinements, roofs: painted ? { ...old.refinements?.roofs, ...painted } : old.refinements?.roofs, added: [...old.refinements?.added ?? [], ...roofs], surveys: { ...old.refinements?.surveys, ...surveys, ...Object.fromEntries(roofs.map(({ id, low, tall, turn }) => [id, { eave: low, ridge: tall, shape: 'gable', turn, wings: [] }])) }, yards: { ...old.refinements?.yards, ...yards }, parked: parked ?? old.refinements?.parked, fences: more ?? known, white: white ?? old.refinements?.white, laid: [...old.refinements?.laid ?? [], ...walks.filter(({ half, pale }) => half && pale !== undefined)] }
-  return { measured: Object.keys(surveys).length, fresh: roofs.map(({ id }) => id), ...await tile({ x, y, refinements, only, walks, bays, pools, ponds, moved: Object.keys(drives).length > 0 || bays?.length > 0 || Boolean(parked) || Boolean(more) || Boolean(white && known) }) }
+  const early = first ? { walks, pools } : walks.length || parked || pools ? undefined : old.refinements?.early
+  const refinements = { ...old.refinements, early, roofs: painted ? { ...old.refinements?.roofs, ...painted } : old.refinements?.roofs, added: [...old.refinements?.added ?? [], ...roofs], surveys: { ...old.refinements?.surveys, ...surveys, ...Object.fromEntries(roofs.map(({ id, low, tall, turn }) => [id, { eave: low, ridge: tall, shape: 'gable', turn, wings: [] }])) }, yards: { ...old.refinements?.yards, ...yards }, parked: parked ?? old.refinements?.parked, fences: more ?? known, white: white ?? old.refinements?.white, laid: walks.length ? walks.filter(({ half, pale }) => half && pale !== undefined) : old.refinements?.laid }
+  return { measured: Object.keys(surveys).length, fresh: roofs.map(({ id }) => id), ...await tile({ x, y, refinements, only, walks: first ? undefined : walks, bays, pools: first ? undefined : pools, ponds, moved: Boolean(first) || early !== old.refinements?.early || Object.keys(drives).length > 0 || bays?.length > 0 || Boolean(parked) || Boolean(more) || Boolean(white && known) }) }
 }
 
 const WORK = {

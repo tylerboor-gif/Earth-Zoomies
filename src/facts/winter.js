@@ -46,6 +46,15 @@ export function squaresWithHomes(rings, parts, wide) {
   return [...wanted]
 }
 
+// What no square was asked for, or came for, is as green as a lawn, which looks like no drive. But it says nothing about how grey the streets are there.
+const [RED, GREEN, BLUE] = [110, 130, 80]
+export function lawnOf(size) {
+  const rgb = new Uint8Array(size * size * 3)
+  for (let k = 0; k < rgb.length; k += 3) { rgb[k] = RED; rgb[k + 1] = GREEN; rgb[k + 2] = BLUE }
+  return rgb
+}
+export const isSeen = (rgb, i) => rgb[i] !== RED || rgb[i + 1] !== GREEN || rgb[i + 2] !== BLUE
+
 const HALF = 20037508.342789244
 /** The address of one square piece of the world at this zoom. A server that draws on demand is asked for 1,024 pixels at once. */
 export function winterUrl({ url, whole }, z, x, y, size) {

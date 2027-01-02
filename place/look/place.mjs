@@ -48,7 +48,7 @@ export function gather({ lat, lon, name, fresh, skyline = 0, full = 260, flat = 
     const at = [(fx - x - .5) * wide, (.5 - fy + y) * deep], keys = []
     for (let i = 0; i < table.byteLength; i += 64) if (Math.hypot(table.getFloat32(i + 8, true) - at[0], table.getFloat32(i + 12, true) - at[1]) - table.getFloat32(i + 32, true) < full) keys.push(`${table.getUint32(i + 4, true)}/${table.getUint32(i, true)}`)
     const near = Array.from({ length: 64 }, (_, k) => k).filter(k => Math.hypot(((k % 8 + .5) / 8 - .5) * wide - at[0], ((k >> 3) + .5 - 4) / 8 * deep - at[1]) < flat)
-    run('all', [{ op: 'tile' }, ...measured ? [{ op: 'measure', lat, lon, whole: true }] : [], { op: 'photo', zoom: 18 }, { op: 'trees' }, { op: 'middle', blocks: near }, { op: 'near', keys }])
+    run('all', [{ op: 'tile' }, ...measured ? [{ op: 'measure', lat, lon, whole: true }] : [], { op: 'photo', zoom: process.env.EARLY ? 17 : 18 }, { op: 'trees' }, { op: 'middle', blocks: near }, { op: 'near', keys }])
     writeFileSync(join(folder, 'done'), JSON.stringify({ at, wide, deep, x, y }))
   }
   if (fresh) rmSync('/tmp/look/models', { recursive: true, force: true })

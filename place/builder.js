@@ -1,12 +1,12 @@
 import './shims.js'
 import { degreeMetres } from '../src/live-ground/recipe.js'
-import { Held, middlesOf } from './held.js'
+import { FRESH, Held, middlesOf } from './held.js'
 
 // Shares the work out: tiles among a few workers that build and keep them, photographs and trees between two more,
 // and the laser scan to one. The game asks for the nearest tile first.
 const TILERS = 2, PAINTERS = 2, REACH = 330, CLOSE = 140, BUDGET = 2.4e6
 
-const URGENT = new Set(['tile', 'lots', 'sheet', 'claims', 'here', 'skyline', 'models']), SOON = new Set(['near', 'middle'])
+const URGENT = new Set(['tile', 'lots', 'sheet', 'claims', 'here', 'skyline', 'models', 'first']), SOON = new Set(['near', 'middle'])
 // Work for a place that he has left is dropped. The newest tile asked for tells where he is, or will be.
 const FAR = 8
 let centre
@@ -128,6 +128,29 @@ function remember(homes) {
   }
 }
 
+/**
+ * The photographs of a whole tile take half a minute, and he lands before that. So the homes around the spot get their drives, cars, roofs and pools by themselves first.
+ * Those of a tile that lies close beside the spot as well.
+ */
+async function first({ lat, lon }) {
+  const began = performance.now(), column = (lon + 180) / 360 * 16384, row = (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * 16384
+  await Promise.all([...tiles.values()].filter(({ x, y, wide, through, looked }) => wide && !through && !looked && Math.hypot(Math.max(x - column, column - x - 1, 0), Math.max(y - row, row - y - 1, 0)) * wide < 110).map(async place => {
+    const { x, y } = place
+    place.looked = true
+    try {
+      const { land } = await ask('landscape', { x, y }), { drives, walks, parked, white, roofs, pools } = await painterOf((x + y) % PAINTERS).ask('first', { x, y, spot: [column - x, row - y], land: { rings: land.rings, ids: land.ids, shared: land.shared, streets: land.streets, wide: land.wide, circles: land.circles } })
+      // The whole of it may have been faster.
+      if (!drives || place.through) return
+      const spots = middlesOf(land, place), better = await ask('improve', { x, y, drives: gates.sift(drives, id => spots.get(id), performance.now()), walks, parked, white, roofs, pools, first: true })
+      if (better.gone) return
+      self.postMessage({ op: 'better', x, y, ...better })
+      console.log(`The homes around him stand as their photograph shows them, ${((performance.now() - began) / 1000).toFixed(1)} s after the first look began.`)
+    } catch (error) {
+      console.warn(`First look at ${keyOf(x, y)}: ${error.message}`)
+    }
+  }))
+}
+
 /** Measures the homes around a spot. Answers once for each tile that has better roofs now. */
 function measure({ id, lat, lon, whole }) {
   scan = { id: ++order, lat, lon, answer: id, whole }
@@ -197,10 +220,18 @@ const show = (found, what) => Promise.all([...found].map(async ([key, news]) => 
   }
 }))
 
+// He tells where he looks as long as he is low. Once he has flown up nothing more comes, and then nobody looks at them from close by.
+let quiet
 function look(job) {
   const now = performance.now()
   held.look(job, now)
   gates.look(job, now)
+  release(now)
+  clearTimeout(quiet)
+  if (held.waiting.size || gates.waiting.size) quiet = setTimeout(() => release(performance.now()), FRESH + 100)
+}
+
+function release(now) {
   // Each time a tile is put together again, so rather a few houses at once.
   if (!held.waiting.size && !gates.waiting.size || now - shown < 3000) return
   const free = held.release(now), moved = gates.release(now)
@@ -248,11 +279,11 @@ const WORK = {
   photo: async job => {
     // The sharp photograph shows the ground without its trees and houses, and has to know where they are.
     const land = job.zoom > 17 ? (await ask('landscape', job).catch(() => undefined))?.land : undefined, lots = land ? undefined : (await ask('lots', job).catch(() => undefined))?.lots
-    const { drives: seen, walks, bays, parked, white, roofs, pools, crowns, kinds, leafy, closed, woods, ponds, ...picture } = await painterOf((job.x + job.y) % PAINTERS).ask('photo', { ...job, lots, land: land && { rings: land.rings, ids: land.ids, streets: land.streets, wide: land.wide, stone: land.stone, circles: land.circles } })
+    const { drives: seen, walks, bays, parked, white, roofs, pools, crowns, kinds, leafy, closed, woods, ponds, ...picture } = await painterOf((job.x + job.y) % PAINTERS).ask('photo', { ...job, lots, land: land && { rings: land.rings, ids: land.ids, shared: land.shared, streets: land.streets, wide: land.wide, stone: land.stone, circles: land.circles } })
     // Garages move to where the real drives end, so that the drive of the house and the one in the photograph are one.
     if (crowns?.length) Object.assign(placeOf(job.x, job.y), { sharp: crowns, kinds, leafy, closed, woods })
     // A door that turns into a garage while he looks at it would look like a fault, so that waits as the true forms do.
-    const place = placeOf(job.x, job.y), spots = seen && place.wide && middlesOf(land, place), drives = spots ? gates.sift(seen, id => spots.get(id), performance.now()) : seen
+    const place = Object.assign(placeOf(job.x, job.y), seen && { through: true }), spots = seen && place.wide && middlesOf(land, place), drives = spots ? gates.sift(seen, id => spots.get(id), performance.now()) : seen
     const more = drives && Object.keys(drives).length || walks?.length || bays?.length || parked || white || pools?.length || roofs && Object.keys(roofs).length || ponds?.length
     const came = performance.now()
     if (more || crowns?.length) void (more ? ask('improve', { ...placed(job), drives, walks, bays, parked, white, roofs, pools, ponds }) : Promise.resolve()).then(async better => {
@@ -272,7 +303,10 @@ const WORK = {
   },
 }
 self.onmessage = async ({ data: { id, op, ...job } }) => {
-  if (op === 'measure') return measure({ id, ...job })
+  if (op === 'measure') {
+    void first(job)
+    return measure({ id, ...job })
+  }
   if (op === 'claims') {
     claims = job.list
     return [...tilers, ...painters.filter(Boolean)].forEach(tell)

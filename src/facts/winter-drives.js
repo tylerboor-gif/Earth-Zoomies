@@ -2,6 +2,7 @@
 // lighter than the lawn on either side of it, all the way. Branches, cars and shadows hide parts of it, so what most of its length says counts.
 import { fillShapes } from '../yards/outline.js'
 import { besideLanes, tracedDrives } from './traced-drives.js'
+import { isSeen } from './winter.js'
 
 const ONE_CAR = 3, TWO_CARS = 5.6, REACH = 5.5, FARTHEST = 38
 const STEP = .5, ROW = 1, MARGIN = 2.4
@@ -9,12 +10,22 @@ const STEP = .5, ROW = 1, MARGIN = 2.4
 const SURE = .115, AHEAD = 1.4
 // What ends before a wall and not beside it is often only the walk to the front door. A drive is as grey near its edges as in its middle.
 const FULL = .1, SURE_IN_FRONT = .3
+// As grey as this near its edges, or less, and it is a walk.
+const WALK = .05
 // Far from the street nearly every home has a drive, so less will do there. Near it one would see a drive, and before a wall that stands closer still no car has room. Metres.
 const DEEP = 15, NEAR = 11, SHORT = 7.5, LIKELY = .16
 // A stripe this faint gives way to a drive that winds.
 const WEAK = .2
+// One up to this faint does so too, if the winding one is this clear.
+const FAINT = .3, CLEAR = .9
 // A way that winds for so many metres is a drive, however narrow it looks. Shorter ones are walks to a door up to this width.
 const WINDS = 20, DRIVEN = 2.5
+// Clean concrete, so much paler than the street over the whole width of a car, is a drive however short it is: new homes stand a car's length from it.
+const WHITE = 1.2, SURE_IF_WHITE = .2, STUB = 3.5
+// Two such drives before a front this wide belong to twin homes, also where no list knows of them. Metres.
+const TWIN = 14
+// In a row, a stripe this clear is a drive, though a car stands at its edge.
+const PARKED = .25
 // What a car needs between two houses.
 const ROOM = 2.5
 // Light against that of the street: what is darker may be asphalt or shade, a lawn that dark lies in the shade, and what is paler than worn asphalt is concrete.
@@ -26,7 +37,7 @@ function greyOf({ size, rgb }, { roads, width, height, x0, y0, scale }) {
   for (let y = 2; y < height; y += 5) for (let x = 2; x < width; x += 5) {
     if (!roads[y * width + x]) continue
     const px = Math.floor((x + x0 + .5) * scale), py = Math.floor((y + y0 + .5) * scale), i = (py * size + px) * 3
-    if (px < 0 || py < 0 || px >= size || py >= size || rgb[i] + rgb[i + 1] + rgb[i + 2] < 90) continue
+    if (px < 0 || py < 0 || px >= size || py >= size || rgb[i] + rgb[i + 1] + rgb[i + 2] < 90 || !isSeen(rgb, i)) continue
     for (let c = 0; c < 3; c++) lists[c].push(rgb[i + c])
   }
   return lists[0].length > 30 ? lists.map(list => Math.max(20, list.sort((a, b) => a - b)[list.length >> 1])) : undefined
@@ -107,9 +118,11 @@ function stripes(photo, grey, home, out, { roads, roofs, width, height, metre, x
     })
     return free.sort((a, b) => a - b)[1]
   }
-  const rooms = [roomBeside(-1), roomBeside(1)], best = []
-  for (const one of found) if (best.length < 3 && best.every(({ u }) => Math.abs(u - one.u) > 3.5)) best.push(one)
-  return best.map((one, i) => ({ ...one, edge: edgeOf(one), long: one.end - front, room: rooms[one.u < west ? 0 : 1], rooms, next: Math.max(0, best[i + 1]?.score ?? 0), beside: one.u < west - .5 || one.u > east + .5, front: { along, out, wall }, point: place(one.u, front), foot: place(one.u, one.end), home }))
+  const rooms = [roomBeside(-1), roomBeside(1)], best = [], most = Math.max(3, Math.ceil((east - west) / 4))
+  for (const one of found) if (best.length < most && best.every(({ u }) => Math.abs(u - one.u) > 3.5)) best.push(one)
+  return best.map(one => ({ ...one, edge: edgeOf(one), long: one.end - front, room: rooms[one.u < west ? 0 : 1], rooms, across: east - west, beside: one.u < west - .5 || one.u > east + .5, front: { along, out, wall }, point: place(one.u, front), foot: place(one.u, one.end), home }))
+    // What comes next. The walk to the front door, however clear, is no rival of a stripe as wide as a car.
+    .map((one, i, all) => ({ ...one, next: Math.max(0, ...all.slice(i + 1).filter(({ edge }) => one.edge < FULL || edge > WALK).map(({ score }) => score)) }))
 }
 
 // Around a turning circle drives run slanted over the front yard, but never by more than this, as a cosine, against the wall and against the curb. Degrees and metres between two tries.
@@ -183,19 +196,19 @@ export function mostly(list, [x, y], reach) {
 }
 
 /** Beside the house there has to be room for a car, and before it the stripe has to be more than a walk. */
-const isDrive = ({ score, past, room, edge, long, wide }) => score >= SURE && (past > .5 ? room >= ROOM && (edge > .01 || score > .2 || long > DEEP || wide === TWO_CARS && room > 3.5)
+const isDrive = ({ score, past, room, edge, long, wide, light }) => light >= WHITE && past <= .5 && score >= SURE_IF_WHITE && edge >= WALK && long >= STUB || score >= SURE && (past > .5 ? room >= ROOM && (edge > .01 || score > .2 || long > DEEP || wide === TWO_CARS && room > 3.5)
   : long >= SHORT && (edge >= FULL && score + edge / 2 >= SURE_IN_FRONT || long >= DEEP && score >= LIKELY && edge > .02))
 
 const isSlanted = ({ score, edge }) => score >= SURE + LUCK && edge > .02
 
 /**
- * photo: { size, rgb } of the whole tile. homes: { id, ring } in pixels of a map whose corner lies at x0, y0 of the tile, which is `side` such pixels wide.
+ * photo: { size, rgb } of the whole tile. homes: { id, ring, homes: how many share its roof } in pixels of a map whose corner lies at x0, y0 of the tile, which is `side` such pixels wide.
  * lanes: 1 where the map has a lane or a drive.
  * walks: the sidewalks there, lists of points: they are concrete, and show how pale it is in this photograph. circles: the round ends of streets, [x, y, r] in pixels.
- * Returns a Map from id to { point, width, beside, pale, grey: of its tarmac, sure, front, foot: where a slanted one ends, traced: the points of one that winds }, for the homes whose drive one clearly sees, and { none: true } for those without one where there is no room for it, or where one would see it.
+ * Returns a Map from id to { point, width, beside, pale, grey: of its tarmac, sure, front, foot: where a slanted one ends, traced: the points of one that winds, more: { point, width, pale, grey } of the other homes under its roof }, for the homes whose drive one clearly sees, and { none: true } for those without one where there is no room for it, or where one would see it.
  */
 export function drivesInWinter(photo, homes, { roads, lanes, width, height, metre, x0 = 0, y0 = 0, side, walks = [], circles = [] }) {
-  const roofs = fillShapes(homes.map(({ ring }) => ring), width, height), nearLane = lanes?.includes(1) ? besideLanes(lanes, { width, height, metre }) : undefined, map = { roads, roofs, beside: nearLane, width, height, metre, x0, y0, scale: photo.size / side }, grey = greyOf(photo, map), drives = new Map(), claims = [], cramped = []
+  const roofs = fillShapes(homes.map(({ ring }) => ring), width, height), nearLane = lanes?.includes(1) ? besideLanes(lanes, { width, height, metre }) : undefined, map = { roads, roofs, beside: nearLane, width, height, metre, x0, y0, scale: photo.size / side }, grey = greyOf(photo, map), drives = new Map(), claims = [], rows = [], cramped = []
   if (!grey) return drives
   for (const home of homes) {
     const turn = turnOf(home.ring), sides = [0, 1, 2, 3].map(k => stripes(photo, grey, home, [Math.cos(turn + k * Math.PI / 2), Math.sin(turn + k * Math.PI / 2)], map)).filter(list => list?.length)
@@ -206,34 +219,47 @@ export function drivesInWinter(photo, homes, { roads, lanes, width, height, metr
       continue
     }
     // The best of each side, and what comes next anywhere on that side.
-    for (const list of sides) for (const one of list) if (isDrive(one) && (one !== list[0] || one.score >= one.next * AHEAD)) claims.push({ ...one, rank: one.score - one.past * .03 - (one === list[0] ? 0 : .1) })
+    for (const list of sides) for (const one of list.slice(0, 3)) if (isDrive(one) && (one !== list[0] || one.score >= one.next * AHEAD)) claims.push({ ...one, all: list, rank: one.score - one.past * .03 - (one === list[0] ? 0 : .1) })
     if (sides.length && (sides.every(([{ rooms }]) => Math.max(...rooms) < ROOM) || sides.some(([{ long }]) => long < NEAR))) cramped.push(home.id)
   }
   claims.sort((a, b) => b.rank - a.rank)
   // A stripe that runs along a lane is that lane.
   const isLane = ({ point: [x, y], foot: [p, q] }) => { let along = 0; for (let k = 0; k < 12; k++) if (nearLane[Math.floor(y + (q - y) * k / 12) * width + Math.floor(x + (p - x) * k / 12)]) along++; return along > 7 }
-  const taken = []
-  for (const { home, foot, point, wide, beside, light, front, score, slant } of claims) {
-    if (drives.has(home.id) || nearLane && isLane({ point, foot }) || taken.some(([x, y]) => Math.hypot(x - foot[0], y - foot[1]) < 3.5 * metre)) continue
+  const taken = [], clash = (foot, reach = 3.5) => taken.some(([x, y]) => Math.hypot(x - foot[0], y - foot[1]) < reach * metre)
+  for (const { home, foot, point, wide, beside, light, front, score, slant, all } of claims) {
+    if (drives.has(home.id) || nearLane && isLane({ point, foot }) || clash(foot)) continue
     taken.push(foot)
     drives.set(home.id, { point, width: wide === TWO_CARS ? 5.4 : 3, beside, light, sure: true, score, front, ...slant && { foot } })
+    if (all) rows.push({ home, all, light, beside })
+  }
+  // Homes that share a roof have a drive each, side by side.
+  for (const { home, all, ...first } of rows) {
+    const more = [], white = !first.beside && first.light >= WHITE && all[0].across >= TWIN
+    for (const { point, foot, wide, past, edge, light, score, long } of all) {
+      if (past > .5 || long < STUB || clash(foot, 3.3) || !(home.homes > 1 ? score >= SURE && (edge >= WALK || score >= PARKED) : white && light >= WHITE && score >= SURE_IF_WHITE * .7 && edge >= WALK)) continue
+      taken.push(foot)
+      more.push({ point, width: wide === TWO_CARS ? 5.4 : 3, light })
+    }
+    if (more.length) drives.get(home.id).more = more
   }
   // No stripe leads to the others: their drives wind, or are hidden.
-  const weak = ({ id }) => !drives.has(id) || drives.get(id).score < WEAK && !drives.get(id).foot, lines = claims.filter(({ home, foot }) => !weak(home) && taken.includes(foot)).map(({ point, foot }) => [point, foot])
+  const weak = ({ id }) => !drives.has(id) || drives.get(id).score < FAINT && !drives.get(id).foot, lines = claims.filter(({ home, foot }) => !weak(home) && taken.includes(foot)).map(({ point, foot }) => [point, foot])
   for (const [id, { points, width, light, score, wide, long, straight }] of tracedDrives(photo, homes.filter(weak), grey, map, lines)) {
     // Before a house without room for one, a short way is the front walk with its steps, or a neighbour's drive, but for a wide straight one.
+    if (drives.get(id)?.score >= WEAK && !(score >= CLEAR && long >= WINDS)) continue
     if (long < WINDS && (wide < DRIVEN || cramped.includes(id) && !(wide >= 4 && score >= .9 && long >= 9 && straight))) continue
     drives.set(id, { point: points[0], width, beside: false, light, sure: true, score, traced: points })
   }
   // Concrete or tarmac, and how worn that is, from fresh to as grey as an old street.
   const from = concreteFrom(photo, grey, walks, map, [...drives.values()].map(({ light }) => light).filter(Boolean))
-  for (const drive of drives.values()) if (drive.light) {
+  const every = () => [...drives.values()].flatMap(drive => [drive, ...drive.more ?? []])
+  for (const drive of every()) if (drive.light) {
     drive.pale = drive.light > from
     drive.grey = Math.round(92 + 58 * Math.max(0, Math.min(1, (drive.light / from * .85 - .55) / .3)))
   }
   // In the shade, drives are what most of their neighbours are.
   const clear = [...drives.values()].filter(({ pale }) => pale !== undefined)
-  for (const drive of drives.values()) if (drive.pale === undefined) drive.pale = mostly(clear, drive.point, 200 * metre) ?? true
+  for (const drive of every()) if (!drive.none && drive.pale === undefined) drive.pale = mostly(clear, drive.point, 200 * metre) ?? true
   for (const id of cramped) if (!drives.has(id)) drives.set(id, { none: true })
   return drives
 }

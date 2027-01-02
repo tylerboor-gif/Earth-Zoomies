@@ -2,6 +2,7 @@
 // bins, and shrubs under the front windows. The map knows none of it. Each street decides for itself and
 // always in the same way, so a place looks the same on every visit.
 import { carSolids, parkedCar, pickCar } from '../cars/parking.js'
+import { isWire } from '../facts/fences.js'
 import { FENCE } from './props.js'
 
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value))
@@ -21,7 +22,7 @@ const WOODS = [[112, 101, 89], [124, 110, 94], [99, 90, 81], [139, 108, 79], [10
 /** The lengths of a fence, each [spot, direction, prop, colour, how much higher than the ground it stands]. */
 export function panelsOf({ a, b, tall, solid, dense, seed, white }) {
   const long = Math.hypot(b[0] - a[0], b[1] - a[1]), many = Math.max(1, Math.ceil(long / FENCE.panel - .2)), dir = [(b[0] - a[0]) / long, (b[1] - a[1]) / long]
-  const open = tall < 1.45 && !(solid > .12 || dense > 1.3), low = tall < 1.45 && (white || open) , prop = open && !white ? PROP.wire : low ? PROP.pickets : PROP.boards
+  const open = isWire({ tall, solid, dense }), low = tall < 1.45 && (white || open) , prop = open && !white ? PROP.wire : low ? PROP.pickets : PROP.boards
   const colour = prop === PROP.wire ? ZINC : white ? VINYL[seed < .88 ? seed * 577 % 1 < .5 ? 0 : 1 : 2] : WOODS[Math.floor(seed * WOODS.length)], full = prop === PROP.wire ? FENCE.wire : low ? FENCE.pickets : FENCE.boards
   // Nobody puts up a fence of 1.57 metres: they come in feet, and the scan rarely hits the very top.
   const usual = [1.07, 1.22, 1.52, 1.83, 2.13].reduce((best, one) => Math.abs(one - tall - .05) < Math.abs(best - tall - .05) ? one : best)
