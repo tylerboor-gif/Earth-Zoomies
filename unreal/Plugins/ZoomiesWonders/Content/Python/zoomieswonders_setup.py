@@ -17,7 +17,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import wonder_places  # noqa: E402
 
-BUILD = 5                                                                       # raise it, and every wonder is made again
+BUILD = 6                                                                       # raise it, and every wonder is made again
 ROOT = "/ZoomiesWonders"
 ART = HERE.parents[1] / "Art"
 WONDERS = ("giza", "pharos", "olympia", "mausoleum", "babylon", "rhodes", "artemis")
@@ -74,7 +74,7 @@ def bring(source, folder, name, options=None):
 
 # --- Pictures -------------------------------------------------------------------
 
-def picture(source, folder, kind):
+def picture(source, folder, kind, cut=0):
     name = source.stem if source.stem.startswith("T_") else f"T_{source.stem}"
     path = f"{folder}/{name}"
     if not library.does_asset_exist(path):
@@ -87,6 +87,8 @@ def picture(source, folder, kind):
         made.set_editor_property("compression_settings", {"normal": compression.TC_NORMALMAP, "rough": compression.TC_MASKS}.get(kind, compression.TC_DEFAULT))
         if kind == "normal":
             made.set_editor_property("flip_green_channel", True)      # the files have green pointing up
+        if cut:                                                           # or fine leaves are gone from afar, and trees stand bare
+            tell(made, do_scale_mips_for_alpha_coverage=True, alpha_coverage_thresholds=unreal.Vector4(0, 0, 0, cut))
         library.save_loaded_asset(made)
     return unreal.load_asset(path)
 
@@ -134,7 +136,7 @@ float Green = saturate((Colour.g - max(Colour.r * 0.9f, Colour.b)) * 9.0f);
 float3 Deep = Colour * lerp(float3(0.50f, 0.66f, 0.50f), float3(0.78f, 0.84f, 0.52f), Patch);
 float2 Leaf = UV * lerp(float2(26.0f, 26.0f), float2(34.0f, 68.0f), Hang);
 float Near = 1.0f - smoothstep(600.0f, 2500.0f, Depth);    // farther off a leaf is smaller than a pixel
-Normal = normalize(float3((N.Noise(Leaf) - 0.5f) * 1.9f * Near, (N.Noise(Leaf + 51.7f) - 0.5f) * 1.9f * Near, 1.0f));
+Normal = normalize(float3((N.Noise(Leaf) - 0.5f) * 1.1f * Near, (N.Noise(Leaf + 51.7f) - 0.5f) * 1.1f * Near, 1.0f));
 float Strand = smoothstep(0.25f, 0.75f, N.Noise(float2(UV.x * 9.0f + (P.x + P.y) * 1.3f, UV.y * 2.2f)));
 float3 Made = lerp(Colour * 0.86f, Deep, Green) * (0.62f + 0.72f * Twig);
 return Made * lerp(1.0f, 0.24f + 0.52f * Strand, Hang);
@@ -299,6 +301,8 @@ def surface(name, plain, leaf=False, **settings):
     g.out(painted, Property.MP_BASE_COLOR)
     for output, into in (("Rough", Property.MP_ROUGHNESS), ("Metal", Property.MP_METALLIC), ("Open", Property.MP_AMBIENT_OCCLUSION), ("Normal", Property.MP_NORMAL)):
         g.out(painted if leaf and output == "Normal" else drawn, into, output)
+    if leaf:                                                                  # leaves that shine like stone look like crumpled foil
+        g.out(g.number("Specular", .18), Property.MP_SPECULAR)
     if leaf:                                                                  # sun on the far side shines through
         g.out(g.custom("return Colour * Tint.rgb;", {"Colour": painted, "Tint": g.color("Through", .42, .55, .16)}), Property.MP_SUBSURFACE_COLOR)
     else:
@@ -407,7 +411,7 @@ def dress(wonder, book, masters):
             uri = m["maps"][kind]
             if uri:
                 shared = uri.startswith("stone/")
-                maps[key] = picture((ART if shared else source) / uri, f"{ROOT}/Stone" if shared else f"{folder}/Pictures", kind)
+                maps[key] = picture((ART if shared else source) / uri, f"{ROOT}/Stone" if shared else f"{folder}/Pictures", kind, .43 if kind == "color" and (m["leaf"] or m["mode"] == "MASK") else 0)
         numbers = {"HasCorner": painted, "RoughBase": m["rough"], "MetalBase": m["metal"], "Steep": m["slope"], "Bronze": m["bronze"] and painted, "Shade": m["shade"] and painted, "Share": m["color"][3]}
         colors = {"Paint": m["color"], "Glow": m["glow"]}
         stone = m["stone"]

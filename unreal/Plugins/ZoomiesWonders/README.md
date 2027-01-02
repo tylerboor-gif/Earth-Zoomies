@@ -46,7 +46,7 @@ Scanned stone shared by all wonders is in `Stone/`. The scans are from Poly Have
 - Too bright or dark inside: `AZoomiesWonder::AddAir`. Light has the units of ZoomiesSky: the sun 111,000 lux, the night 9,000.
 - A stop on the way to the gate: loading and solid shapes. `Budget` and `Handful` in `ZoomiesWonder.cpp`.
 - Bumps that look like dents: `flip_green_channel` in the setup script.
-- Leaves that thin out far away: their pictures' alpha coverage.
+- Trees that stand bare far away: `cut` in `picture()`, which keeps as much leaf in the small copies of a picture as in the large one.
 - Birds, smoke, embers, petals and spray of the browser game aren't here yet. They are listed under `effects` in `Art/<wonder>/<wonder>.json`.
 
 ## Making the files again
