@@ -7,7 +7,7 @@ import { houseOf } from '../src/facts/house.js'
 import { isListed, listUrl, readList, takeList } from '../src/facts/list.js'
 import { formOf, judge } from '../src/facts/style.js'
 import { drivesInWinter } from '../src/facts/winter-drives.js'
-import { winterSources, winterUrl } from '../src/facts/winter.js'
+import { isAwake, letRest, squaresWithHomes, winterSources, winterUrl } from '../src/facts/winter.js'
 
 // The same dice every time.
 const dice = (seed = 11) => () => (seed = seed * 16807 % 2147483647) / 2147483647
@@ -121,4 +121,15 @@ test('states are asked for winter photographs by where they lie', () => {
   assert.equal(winterSources(34, -118).length, 0)
   assert.match(winterUrl(first, 16, 18739, 25070, 1024), /size=1024,1024&bbox=-85\d+\.\d\d,\d+\.\d\d,-85\d+\.\d\d,\d+\.\d\d$/)
   assert.match(winterUrl(winterSources(35.8, -78.7)[0], 18, 1, 2, 256), /\/tile\/18\/2\/1$/)
+})
+
+test('only squares with homes are asked of the winter photographs, and a server that fails is left alone for a while', () => {
+  // One home in the upper left corner of a tile 1,000 m wide, one barn much too large, one shed.
+  const box = (x, y, w, h) => [4, x, y, x + w, y, x + w, y + h, x, y + h], rings = [...box(.03, .03, .012, .01), ...box(.5, .5, .1, .1), ...box(.9, .9, .003, .003)]
+  const squares = squaresWithHomes(rings, 16, 1000)
+  assert.ok(squares.length >= 1 && squares.length <= 4 && squares.includes(0))
+  const [source] = winterSources(40.44, -80)
+  assert.ok(source.credit.includes('PASDA') && isAwake(source, 1000))
+  letRest(source, 1000)
+  assert.ok(!isAwake(source, 500000) && isAwake(source, 700000))
 })
