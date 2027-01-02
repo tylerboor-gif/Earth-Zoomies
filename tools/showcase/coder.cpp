@@ -233,6 +233,21 @@ int64_t zoomies_table(int32_t* At, int64_t Rows, int32_t Columns, uint8_t* Out, 
 	return Give(Code, Out, Room);
 }
 
+/** And back again. Both return 0 if the bytes are damaged. */
+int32_t zoomies_rows(const uint8_t* In, int64_t Size, int32_t* At, int64_t Rows, int32_t Columns)
+{
+	FReader Code(In, size_t(Size));
+	Table(Code, At, size_t(Rows), Columns);
+	return !Code.Bad;
+}
+
+int32_t zoomies_chart(const uint8_t* In, int64_t Size, int32_t* At, int32_t Wide, int32_t High, const uint8_t* Skip, int32_t Slack, int32_t Few)
+{
+	FReader Code(In, size_t(Size));
+	Map(Code, At, Wide, High, Skip, Slack, Few);
+	return !Code.Bad;
+}
+
 /** What a reader makes of it. Counts: corners, triangles, sheets. Call it once without arrays, then with them. Returns 0 if the bytes are damaged. */
 int32_t zoomies_open(const uint8_t* In, int64_t Size, int64_t* Counts, float* Place, float* Normal, float* UV, float* UV1, uint8_t* Colour, uint32_t* Index, uint8_t* Kind)
 {

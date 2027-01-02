@@ -68,5 +68,18 @@ def layout(file,alt,groups,houses,lawn,spot,heading,height):
     if lawn is None: w(struct.pack('<ifI',0,50.,0))
     else: w(grown(*lawn))
     open(file,'wb').write(f.getvalue()); return f.tell()
+def read(file):
+    """layout.bin again, for the tools: groups (name, kind, reach, rows, data), houses (name, x, y, yaw, base, eave), growth and heights (metres) of the lawn, its cell in metres, and the numbers in front"""
+    import cv2
+    L=open(file,'rb').read(); get=lambda f,o:(struct.unpack_from(f,L,o),o+struct.calcsize(f)); (magic,*front),o=get('<I6d',0); assert magic==0x334c535a,'an older layout'; o+=64
+    def word(o): (n,),o=get('<i',o); return L[o:o+n-1].decode(),o+n
+    for _ in range(4): (n,),o=get('<I',o); o+=24*n
+    (n,),o=get('<I',o); G=[]; H=[]
+    for _ in range(n): name,o=word(o); (kind,k,reach,m),o=get('<BBfI',o); R,o=zsm.rows(L,o,m,7+k); G.append((name,kind,reach,R[:,:7],R[:,7:]))
+    (n,),o=get('<I',o)
+    for _ in range(n): v,o=get('<Q3f4f',o); name,o=word(o); (k,),o=get('<I',o); o+=8*k; H.append((name,v[1]/100,-v[2]/100,v[4],v[5],v[6]))
+    (n,cell,k),o=get('<ifI',o)
+    if not n: return G,H,None,None,cell/100,front
+    what=np.frombuffer(L,np.uint8,k,o); o+=k; g,o=zsm.unchart(L,o,n,few=k); bare=cv2.dilate((what[g]>0).astype(np.uint8),np.ones((3,3)))==0; z,o=zsm.unchart(L,o,n,bare,1); return G,H,what[g],z/100,cell/100,front
 if __name__=='__main__':
     print(LON,LAT,TE,np.degrees(TURN)); t=Transformer.from_crs(3089,4978,always_xy=True)

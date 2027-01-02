@@ -87,6 +87,32 @@ def chart(heights, skip=None, slack=0, few=0):
     return struct.pack("<I", size) + out[:size].tobytes(), heights
 
 
+def part(data, here, steps=0):
+    """The packed bytes that begin there, where they end, and the steps in front of them."""
+    size = np.frombuffer(data, "<f4", steps, here)
+    here += 4 * steps
+    length = struct.unpack_from("<I", data, here)[0]
+    return np.frombuffer(data, np.uint8, length, here + 4), here + 4 + length, size
+
+
+def rows(data, here, count, columns):
+    """What table() packed, and where it ends."""
+    code, here, steps = part(data, here, columns)
+    out = np.empty((count, columns), np.int32)
+    if count and not coder().zoomies_rows(at(code), ctypes.c_int64(len(code)), at(out), ctypes.c_int64(count), columns):
+        raise ValueError("damaged rows")
+    return out * steps.astype(np.float64), here
+
+
+def unchart(data, here, side, skip=None, slack=0, few=0):
+    """What chart() packed, and where it ends."""
+    code, here, _ = part(data, here)
+    out = np.empty((side, side), np.int32)
+    if not coder().zoomies_chart(at(code), ctypes.c_int64(len(code)), at(out), side, side, at(None if skip is None else np.ascontiguousarray(skip, np.uint8)), slack, few):
+        raise ValueError("damaged map")
+    return out, here
+
+
 def picture(file, image, slack):
     """A picture of soft shapes (blue, green, red), each pixel off by no more than slack. The setup makes a plain one of it again."""
     image = image.astype(np.int32)
