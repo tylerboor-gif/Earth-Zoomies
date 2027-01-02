@@ -744,6 +744,15 @@ function classify(whole, street, places, lat, lon, surveys) {
 const aged = paint => paint && weathered(paint)
 const isHome = kind => kind === 'house' || kind === 'rowhouse' || kind === 'garage'
 
+/** The wall with the front door, where the garage of a drive may leave no room for it in the wall that faces the street. */
+function doorBeside(ring, { side, from, to }, front, outward) {
+  const ends = i => [ring[i], ring[(i + 1) % ring.length]], wide = i => { const [a, b] = ends(i); return Math.hypot(b[0] - a[0], b[1] - a[1]) }
+  if (side !== front || wide(side) - (to - from) > 3.2) return front
+  const way = outward(...ends(side), false), turned = i => { const n = outward(...ends(i), false); return n[0] * way[0] + n[1] * way[1] }, others = ring.map((_, i) => i).filter(i => i !== side && wide(i) > 2.4)
+  const beside = others.filter(i => turned(i) > .7), near = beside.length ? beside : others.filter(i => turned(i) > -.3 && (i === (side + 1) % ring.length || side === (i + 1) % ring.length))
+  return near.length ? near.reduce((best, i) => wide(i) > wide(best) ? i : best) : front
+}
+
 /** Which side is the front: the one that faces the street. */
 function facing({ kind, centre }, ring, roadNear) {
   const home = isHome(kind)
@@ -801,7 +810,8 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
     return
   }
   const small = ['house', 'rowhouse', 'garage', 'shed'].includes(kind)
-  const { front, outward, road } = facing(building, ring, roadNear)
+  const { front: faces, outward, road } = facing(building, ring, roadNear)
+  let front = faces
   // The front door is level with the ground outside, as builders do it. On a slope the back of
   // the house sits a little into the hill, and the foundation reaches down where the ground falls away.
   const [doorA, doorB] = [ring[front], ring[(front + 1) % ring.length]], step = outward(doorA, doorB, false)
@@ -905,6 +915,8 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   const carport = building.house?.porches.some(({ wide, deep }) => deep > 2.6 && wide > 4.4)
   // A drive that ends at the front of a house leads to a garage door, not to a wall.
   const garage = drive && !carport && (look.garage || building.drive.width > 5 || kind === 'house' && drive.side === front)
+  // Where the garage takes the whole of the foremost wing, the front door is in the wall behind it, or round its corner.
+  if (garage && kind === 'house') front = doorBeside(ring, drive, front, outward)
   const gableEnds = pitched?.gables ?? []
   const foot = building.bottom > 0 ? floor : lowest - 1.2
   if (urban) {
