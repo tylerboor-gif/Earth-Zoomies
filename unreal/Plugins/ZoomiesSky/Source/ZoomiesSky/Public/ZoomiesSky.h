@@ -69,7 +69,8 @@ private:
 		/** How much of the sun a thick cloud takes from the land, seen from the ground: all of it looks like dusk there, because the exposure hardly follows. From 1,200 m up it is always all of it. */
 		float Shade = 0.55f;
 		// Exposure, in the steps of a camera.
-		float Darkest = 13.2f, Brightest = 13.9f, Bias = 0.1f;
+		/** Darkest 12.5 lets the eye open for a house front in the shade. At 11.8 a sunny lawn before dark trees got pale; at 13.2 shade looked like dusk. */
+		float Darkest = 12.5f, Brightest = 13.9f, Bias = 0.1f;
 		// The finish.
 		float Bloom = 0.5f, Vignette = 0.3f, Warmth = 6800.0f, Colour = 1.12f, Contrast = 1.07f, Shoulder = 0.26f, Toe = 0.55f, Slope = 0.88f, High = 0.8f, Low = 0.7f;
 	};

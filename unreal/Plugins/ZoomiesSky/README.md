@@ -9,7 +9,7 @@ The light of the whole outdoors: the sun's color, the light in the shade, clouds
 
 ## Light
 
-Units are real: lux and candelas a square metre. The sun has 111,000 lux before the air, and the exposure stays between 13.2 and 13.9 EV. The sun is a little golden, as in the browser version; the haze gets the opposite color, so the sky stays blue. More than .1 of exposure bias burns out concrete and lawns.
+Units are real: lux and candelas a square metre. The sun has 111,000 lux before the air, and the exposure stays between 12.5 and 13.9 EV, so the eye opens a little in the shade. The sun is a little golden, as in the browser version; the haze gets the opposite color, so the sky stays blue. More than .1 of exposure bias burns out concrete and lawns.
 
 - **Light from below.** Unreal takes the lower half of the sky's light as an absolute brightness. It was .25, which is black, and that is why shade looked flat and blue. Sunlit ground has about 3,300.
 - **Across the street.** Sunlit walls light the ones in the shade. Without Lumen a weak light without shadows or shine stands in for that, from the side away from the sun.
