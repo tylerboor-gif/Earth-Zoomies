@@ -1,4 +1,5 @@
 #include "Pace.h"
+#include "Recipes.h"
 
 #include <cmath>
 #include <cstdio>
@@ -10,9 +11,9 @@ static int Failed = 0;
 
 static FPaceFrame Of(double Whole, double Game, double Render, double Graphics) { return { Whole, Game, Render, 1, Graphics }; }
 /** Seconds until the step changes, or -1. */
-static double Until(FPaceJudge& Judge, const FPaceFrame& Frame, double Seconds, bool bRoom = false)
+static double Until(FPaceJudge& Judge, const FPaceFrame& Frame, double Seconds, bool bRoom = false, bool bBusy = false)
 {
-	for (double At = 0; At < Seconds * 1000; At += Frame.Whole) if (Judge.Fly(Frame, bRoom)) return At / 1000;
+	for (double At = 0; At < Seconds * 1000; At += Frame.Whole) if (Judge.Fly(Frame, bRoom, bBusy)) return At / 1000;
 	return -1;
 }
 
@@ -30,7 +31,7 @@ int main()
 		// A slow graphics chip: down after about four seconds each time, to the last step and no further.
 		FPaceJudge Judge(5);
 		Judge.Remember(1, 0);
-		const FPaceFrame Heavy = Of(40, 6, 8, 38);
+		const FPaceFrame Heavy = Of(28, 6, 8, 27);
 		const double First = Until(Judge, Heavy, 20);
 		CHECK(First > 3 && First < 5 && Judge.GetStep() == 2 && Judge.GetReason() == EPacePart::Graphics && Judge.GetLimit() == 2);
 		CHECK(Until(Judge, Heavy, 20) > 0 && Until(Judge, Heavy, 20) > 0 && Judge.GetStep() == 4);
@@ -50,10 +51,10 @@ int main()
 		CHECK(Judge.GetStep() == 2);
 	}
 	{
-		// A flight in which shaders compiled proves nothing, neither slow nor smooth.
+		// A flight in which shaders compiled proves nothing, neither slow nor smooth, unless the graphics chip was the slow one.
 		FPaceJudge Judge(5);
 		Judge.Remember(2, 1);
-		CHECK(Until(Judge, Of(40, 6, 8, 38), 20) > 0 && Judge.GetStep() == 3);
+		CHECK(Until(Judge, Of(40, 6, 38, 12), 20) > 0 && Judge.GetStep() == 3);
 		Judge.Rest(false);
 		CHECK(Judge.GetStep() == 2 && Judge.GetBegin() == 2);
 		Judge.Remember(2, 1);
@@ -152,6 +153,37 @@ int main()
 		CHECK(!IsTimeToTidy(200, false));
 		// It can't wait for ever.
 		CHECK(IsTimeToTidy(301, false));
+	}
+	{
+		// Number 8 on Ty's Mac, over finished land: 35 ms on the chip. That is no close call, so down after two seconds, not four.
+		FPaceJudge Judge(5);
+		Judge.Remember(1, 1);
+		const double First = Until(Judge, Of(36, 5, 8, 35.5), 20);
+		CHECK(First > 1.5 && First < 2.5 && Judge.GetStep() == 2);
+		// 27 ms is one: that waits for a second look.
+		CHECK(Until(Judge, Of(27, 5, 8, 26.5), 20) > 3.5);
+	}
+	{
+		// While shaders compile, the computer's own threads say nothing about the settings. The graphics chip compiles nothing.
+		FPaceJudge Judge(5);
+		Judge.Remember(1, 1);
+		CHECK(Until(Judge, Of(40, 6, 38, 12), 30, false, true) < 0);
+		CHECK(Until(Judge, Of(36, 5, 8, 35.5), 20, false, true) > 0 && Judge.GetStep() == 2);
+		// What the chip said also counts for the next flight, though something compiled in this one.
+		Judge.Rest(false);
+		CHECK(Judge.GetStep() == 2 && Judge.GetBegin() == 2);
+	}
+	{
+		// The list of shaders: one a line, its name and a number. Whatever else stands there is no reason to stop.
+		const std::vector<FRecipe> Some = ReadRecipes("# command line: who knows\ntype,permutation,permutation_count\nFOneCS,3,8,1,0,41.5\r\n\nFTwoCS,0\nFOneCS,3\nFOneCS,4\nbroken\nFBadCS,-1\nFBadCS,x\n,5\nFLastCS,12");
+		CHECK(Some.size() == 4);
+		CHECK(Some.size() == 4 && Some[0] == (FRecipe{ "FOneCS", 3 }) && Some[1] == (FRecipe{ "FTwoCS", 0 }) && Some[2] == (FRecipe{ "FOneCS", 4 }) && Some[3] == (FRecipe{ "FLastCS", 12 }));
+		// What is written can be read.
+		CHECK(ReadRecipes(WriteRecipes(Some)) == Some);
+		CHECK(ReadRecipes("").empty() && WriteRecipes({}).empty());
+		// This Mac's own list first, and nothing twice.
+		const std::vector<FRecipe> Both = JoinRecipes({ { "FOneCS", 4 }, { "FNewCS", 1 } }, Some);
+		CHECK(Both.size() == 5 && Both[0].Number == 4 && Both[1].Name == "FNewCS" && Both[2] == Some[0]);
 	}
 	{
 		// Nonsense from the settings file.

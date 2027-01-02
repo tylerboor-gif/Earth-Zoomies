@@ -26,6 +26,8 @@ struct FPaceLook
 	/** Where everything is a finished model: Unreal's level for the light that bounces, 2 is "High", and by how many halvings the shadows are coarser. */
 	int32 WonderLight;
 	float WonderShadows;
+	/** How many pixels long the triangles are that Nanite draws there. Finding and drawing them took 7 ms of 31 over the test area in number 8, at 1. */
+	float Triangles;
 	/** How much ZoomiesSky may do: 0 without clouds that have depth, 3 everything. */
 	int32 Sky;
 };
@@ -35,6 +37,8 @@ namespace PaceLooks
 	TConstArrayView<FPaceLook> All();
 	/** What an M2 Pro begins with. Nothing richer is tried by itself until a flight on a real Mac says what that would cost. */
 	constexpr int32 First = 1;
+	/** And over finished land. Number 8 began with "normal" there: 28 to 35 ms on the chip for each frame. */
+	constexpr int32 FirstFinished = 2;
 
 	/** ZoomiesSky's own console variable. The two plugins need nothing else of each other. */
 	inline const TCHAR* const Sky = TEXT("zoomies.Sky");

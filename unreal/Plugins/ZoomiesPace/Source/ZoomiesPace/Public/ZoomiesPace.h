@@ -70,7 +70,9 @@ private:
 	void FitWindow();
 	void Tidy(double Seconds);
 	void Report();
-	void ExplainFreeze(double Milliseconds, double Graphics);
+	void ReportWay();
+	void ExplainFreeze(double Milliseconds, double Graphics, bool bOnTheWay);
+	void WarmUp(double Seconds);
 	void Compare();
 	void ListWork(double Settle);
 	void StopComparing();
