@@ -46,5 +46,6 @@ private:
 	bool bOwnEyes = false;
 
 	void ShowFace(double Seconds);
+	void LookAhead(double Seconds, UZoomiesCharacterAnim& Anim) const;
 	void SeeThroughHisEyes(bool bOn, bool bLocks);
 };

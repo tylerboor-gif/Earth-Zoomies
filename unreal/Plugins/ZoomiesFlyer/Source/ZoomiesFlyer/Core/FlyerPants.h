@@ -153,9 +153,15 @@ class Pants {
           rest_[spots_[at]] = {from.x * 1e-4, from.y * 1e-4, from.z * 1e-4};
           knot.slot = at;
           if (row < CageWaist || row >= CageRows - CageCuff) knot.held = true;
-          if (row >= CageWaist && row <= CageCrotch + 1) knot.sink = (.008 + .014 * (row - CageWaist)) * CageScale;
+          if (row >= CageWaist && row <= CageCrotch + 1) knot.sink = (.008 + .014 * (row - CageWaist)) * CageScale + .22 * (1 - fullness(row));
           if (row > CageCrotch || (column && column < CageColumns)) knot.leg = leg;
         }
+  }
+
+  /** How much of the cage's width the cloth has in this row. The cage was cut so wide that it stood round him like a balloon. */
+  static double fullness(int row) {
+    const double t = std::clamp((row - CageWaist) / 6.0, 0.0, 1.0);
+    return 1 - .27 * t * t * (3 - 2 * t);
   }
 
   /** Threads along and across hold their length but fold freely; diagonals and longer spans only soften the folds. */
@@ -173,14 +179,15 @@ class Pants {
             const bool below = row + 1 < CageRows, right = column < CageColumns;
             if (!soft) {
               if (below) tie(at(0, 0), at(0, 1), .85, .09, 1.05);
-              if (right) tie(at(0, 0), at(1, 0), .75, .09);
+              if (right) tie(at(0, 0), at(1, 0), .75, .09, fullness(row));
               continue;
             }
             if (!right) continue;
-            if (below) tie(at(0, 0), at(1, 1), .12, .03);
-            if (below) tie(at(1, 0), at(0, 1), .12, .03);
+            const double full = fullness(row);
+            if (below) tie(at(0, 0), at(1, 1), .12, .03, .4 + .6 * full);
+            if (below) tie(at(1, 0), at(0, 1), .12, .03, .4 + .6 * full);
             if (row + 2 < CageRows) tie(at(0, 0), at(0, 2), .10, .045);
-            if (column + 2 <= CageColumns) tie(at(0, 0), at(2, 0), .10, .045);
+            if (column + 2 <= CageColumns) tie(at(0, 0), at(2, 0), .10, .045, full);
           }
   }
 
