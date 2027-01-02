@@ -109,7 +109,7 @@ void AZoomiesPlayer::SetupInputComponent()
 			[this](const FInputActionValue&) { Open(EZoomiesPage::Places); });
 		Input->BindActionValueLambda(Actions->Find(TEXT("Quest")), ETriggerEvent::Started, [this](const FInputActionValue&)
 		{
-			if (UZoomiesQuest* Quest = UZoomiesQuest::Get(this); Quest && !Screens && !Leaving && !IsWelcome()) Quest->Toggle();
+			if (UZoomiesQuest* Quest = UZoomiesQuest::Get(this); Quest && !Screens && !IsWelcome()) Quest->Toggle();
 		});
 		Input->BindActionValueLambda(Actions->Find(ZoomiesActions::FreeMouse), ETriggerEvent::Started,
 			[this](const FInputActionValue&) { if (!Screens) FreeMouse(!bMouseFree); });
@@ -123,7 +123,7 @@ void AZoomiesPlayer::PlayerTick(float Seconds)
 	// A small panel leaves the flight in sight, and so its display.
 	const bool bBox = Screens && Screens->GetPage() == EZoomiesPage::Places;
 	if (Display) Display->Tick(Seconds, Leaving || (Screens && !bBox), bBox);
-	if (UZoomiesQuest* Quest = UZoomiesQuest::Get(this)) Quest->SetScreenOpen(Leaving || Screens);
+	if (UZoomiesQuest* Quest = UZoomiesQuest::Get(this)) Quest->SetScreenOpen(Screens.IsValid());
 	const bool bFlying = Stage && (Stage->GetStage() == EZoomiesStage::Fall || Stage->GetStage() == EZoomiesStage::Free) && !Screens;
 	UZoomiesPace* Pace = UZoomiesPace::Get(this);
 	const AZoomiesFlyer* Hero = Flyer();

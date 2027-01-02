@@ -76,7 +76,7 @@ public:
 private:
 	struct FSign
 	{
-		QuestLook::FPart Plate, Fire, Shaft, Halo;
+		QuestLook::FPart Plate, Frame, Fire, Shaft, Halo;
 		UPointLightComponent* Light = nullptr;
 		FLinearColor Color;
 		double Size = 1;    // metres
