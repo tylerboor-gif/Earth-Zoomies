@@ -5,8 +5,19 @@
 import { edgesOf } from './claims.js'
 
 // Metres: our ground goes along fully as far as FULL and not at all beyond NONE, and the rest fades over NEAR. STEP: how fine the ground is there.
-const FULL = 34, NONE = 80, NEAR = 10, STEP = 4, CELL = 16, LOW = .02, LAID = .4
+const FULL = 34, NONE = 80, NEAR = 10, STEP = 4, CELL = 16, LOW = .02, LAID = .4, DEEP = 80
 const PARTS = [['position', 3], ['uv', 2], ['more', 2], ['normal', 3], ['colour', 4]]
+
+/** How far two straight lines are from each other, each given by its two ends, seen from above. */
+function between(a, b, c, d) {
+  const side = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+  if (side(a, b, c) > 0 !== side(a, b, d) > 0 && side(c, d, a) > 0 !== side(c, d, b) > 0) return 0
+  const from = (p, q, r) => {
+    const x = r[0] - q[0], y = r[1] - q[1], t = Math.max(0, Math.min(1, ((p[0] - q[0]) * x + (p[1] - q[1]) * y) / (x * x + y * y || 1)))
+    return Math.hypot(p[0] - q[0] - x * t, p[1] - q[1] - y * t)
+  }
+  return Math.min(from(a, c, d), from(b, c, d), from(c, a, b), from(d, a, b))
+}
 
 /** area: { x, y, wide, deep } of a tile. Nothing if no line runs near it. */
 export function edgeNear(area) {
@@ -54,8 +65,13 @@ export function edgeNear(area) {
         const pair = a * 0x4000000 + b
         if (middles.has(pair)) return middles.get(pair)
         const p = [at(a, 0), at(a, 1)], q = [at(b, 0), at(b, 1)], long = Math.hypot(q[0] - p[0], q[1] - p[1])
-        let split = false
-        if (long > STEP) for (let n = Math.ceil(long / STEP), i = 0; i <= n && !split; i++) split = (close(p[0] + (q[0] - p[0]) * i / n, p[1] + (q[1] - p[1]) * i / n)?.away ?? Infinity) < NEAR + STEP / 2
+        // The true distance between the two lines, not that of some points along ours: a side split although the longer side it lies on is not would be split for ever.
+        let split = false, last
+        if (long > STEP) for (let n = Math.ceil(long / STEP), i = 0; i <= n && !split; i++) {
+          const list = cells.get(key(Math.floor((p[0] + (q[0] - p[0]) * i / n) / CELL), Math.floor((p[1] + (q[1] - p[1]) * i / n) / CELL)))
+          if (list && list !== last) split = list.some(index => between(p, q, ...lines[index]) < NEAR + STEP / 2)
+          last = list
+        }
         if (split) for (const [name, size] of PARTS) if (mesh[name]) for (let k = 0; k < size; k++) {
           const value = i => i < from ? mesh[name][i * size + k] : lists[name][(i - from) * size + k]
           lists[name].push((value(a) + value(b)) / 2)
@@ -65,12 +81,13 @@ export function edgeNear(area) {
       }
       // Across the longest of the sides that are split. Three corners in a row, as some streets have them, would go on for ever otherwise.
       const long = (a, b) => Math.hypot(at(a, 0) - at(b, 0), at(a, 1) - at(b, 1))
-      const cut = (a, b, c) => {
+      const cut = (a, b, c, deep = 0) => {
         const p = middle(a, b), q = middle(b, c), r = middle(c, a), x = p < 0 ? -1 : long(a, b), y = q < 0 ? -1 : long(b, c), z = r < 0 ? -1 : long(c, a), most = Math.max(x, y, z)
-        if (most < 0) kept.push(a, b, c)
-        else if (most === x) cut(a, p, c), cut(p, b, c)
-        else if (most === y) cut(a, b, q), cut(a, q, c)
-        else cut(a, b, r), cut(r, b, c)
+        // No triangle needs DEEP cuts. Should one ever ask for more, a hair of it stays as it is, rather than that the whole tile never comes.
+        if (most < 0 || deep === DEEP) kept.push(a, b, c)
+        else if (most === x) cut(a, p, c, deep + 1), cut(p, b, c, deep + 1)
+        else if (most === y) cut(a, b, q, deep + 1), cut(a, q, c, deep + 1)
+        else cut(a, b, r, deep + 1), cut(r, b, c, deep + 1)
       }
       for (const { slot, first, count } of mesh.sections) {
         const start = kept.length

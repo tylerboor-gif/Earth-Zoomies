@@ -84,3 +84,19 @@ test('three corners in a row end too', () => {
   assert.ok(made.indices.length / 3 > 50 && made.indices.length / 3 < 1000, `${made.indices.length / 3} triangles`)
   setClaims([])
 })
+
+test('thin triangles that only just touch a corner of the border end as well', () => {
+  const at = (east, north) => [lonOf(x + .5 + east / wide), latOf(y + .5 - north / deep)], corners = [[0, 0], [-240, -240], [240, -240]].map(corner => at(...corner))
+  setClaims([{ corners, ground: true, edge: [...Array.from({ length: 30 }, (_, i) => [...at(-240 + i * 8, -240 + i * 8), 300]), [...at(0, 0), 300], ...Array.from({ length: 30 }, (_, i) => [...at(8 + i * 8, -8 - i * 8), 300])] }])
+  const near = edgeNear(area), position = [], indices = []
+  let seed = 7
+  const any = (low, high) => low + (high - low) * ((seed = seed * 48271 % 2147483647) / 2147483647)
+  for (let i = 0; i < 20000; i++) {
+    // One long side that passes the corner at the distance from which on sides are split, and the third corner of the triangle a hair beside it.
+    const turn = any(-.5, .5), back = any(3, 30), ahead = any(3, 30), t = any(-back, ahead), low = any(11.9, 12.1), spot = (along, up) => [along * Math.cos(turn) - up * Math.sin(turn), along * Math.sin(turn) + up * Math.cos(turn)]
+    for (const [east, north] of [spot(-back, low), spot(ahead, low), spot(t, low + any(-.01, .01))]) indices.push(position.push(east, north, 300) / 3 - 1)
+  }
+  const made = near.refine({ position: new Float32Array(position), indices: new Uint32Array(indices), sections: [{ slot: 1, first: 0, count: indices.length }] })
+  assert.ok(made.indices.length / 3 < 20000 * 40, `${made.indices.length / 3} triangles`)
+  setClaims([])
+})
