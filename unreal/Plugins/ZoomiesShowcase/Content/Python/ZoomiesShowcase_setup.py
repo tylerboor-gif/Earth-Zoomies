@@ -82,7 +82,7 @@ float3 Mortar = lerp(float3(0.43f, 0.40f, 0.35f), Paint, 0.15f) * (0.8f + 0.35f 
 float3 Base = lerp(Clay, Mortar, lerp(0.17f, Joint, Clear)) * (0.86f + 0.28f * Far) * (0.89f + 0.22f * Old);
 // Age: dark where water runs, a pale bloom of lime here and there, earth thrown up from the ground.
 Base *= 1.0f - 0.20f * Runs;
-Base = lerp(Base, dot(Base, float3(0.3f, 0.59f, 0.11f)) * float3(1.25f, 1.18f, 1.08f), 0.30f * smoothstep(0.58f, 0.82f, Bit.Rough(UV * 0.55f + 50.0f)));
+Base = lerp(Base, dot(Base, float3(0.3f, 0.59f, 0.11f)) * float3(1.27f, 1.17f, 1.05f), 0.20f * smoothstep(0.58f, 0.82f, Bit.Rough(UV * 0.55f + 50.0f)));
 Base *= lerp(float3(1.0f, 1.0f, 1.0f), float3(0.74f, 0.68f, 0.56f), 0.65f * (1.0f - smoothstep(0.1f, 0.5f + 0.9f * Far, UV.y)));
 float2 Lean = (Form.xy * 2.0f - 1.0f) * 0.7f;
 float2 Slope = (In - 0.5f) * 2.0f;
