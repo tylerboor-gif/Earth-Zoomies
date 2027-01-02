@@ -28,7 +28,8 @@ def mat():
     m=Mesh(); bar(m,-.39,0,.39,.012,-.24,.24); bar(m,-.345,.012,.345,.0145,-.195,.195,c=[.72,.70,.66,1.]); return m
 def wreath():
     """0,0 is its middle on the face of the door"""
-    rng=np.random.default_rng(5); m=Mesh(); n=620; a=rng.uniform(0,2*np.pi,n); b=rng.uniform(-1.2,np.pi+1.2,n); e=np.c_[np.cos(a),np.zeros(n),np.sin(a)]; d=e*np.cos(b)[:,None]+np.array([0,-1.,0])*np.sin(b)[:,None]; P=e*.185+d*(.055*rng.uniform(.6,1.15,n))[:,None]+[0,-.045,0]; leaves(m,rng,P,d,.040,9)
+    rng=np.random.default_rng(5); m=Mesh(); n=1700; a=rng.uniform(0,2*np.pi,n); b=rng.uniform(-1.2,np.pi+1.2,n); e=np.c_[np.cos(a),np.zeros(n),np.sin(a)]; d=e*np.cos(b)[:,None]+np.array([0,-1.,0])*np.sin(b)[:,None]; P=e*.185+d*(.055*rng.uniform(.6,1.15,n))[:,None]+[0,-.045,0]; leaves(m,rng,P,d,.040,9)
+    k=np.linspace(0,2*np.pi,15)[:,None]; c=np.c_[.185*np.cos(k),0*k-.045,.185*np.sin(k)]; [beam(m,a,b,.062,.062,'bark',[.17,.20,.11,1.],(0,1.,0)) for a,b in zip(c,c[1:])]        # what the twigs are tied to, dark between them
     for s in (-1,1): beam(m,p(0,-.175,.105),p(s*.085,-.155,.115),.055,.010); beam(m,p(s*.012,-.18,.108),p(s*.055,-.33,.085),.042,.006)        # a bow
     bar(m,-.022,-.198,.022,-.155,.095,.125); return m
 def rocker():
@@ -74,7 +75,7 @@ def hoop():
             q=[p(k*np.cos(a+s*g),zr-h,.38+k*np.sin(a+s*g)) for k,g,h in ((.225,0,0),(.175,.26,.14),(.140,.52,.28),(.125,.78,.42))]; [m.tube('trim','detail',u,v,.0035,[.9,.9,.9,1.],3,False) for u,v in zip(q,q[1:])]
     return m
 def catalogue(): return dict(Pot_ball=pot('ball'),Pot_flowers=pot('flowers'),Mat=mat(),Wreath=wreath(),Rocker=rocker(),Bench=bench(),Bin=bin_(),Hoop=hoop())
-GLAZE=[(.10,.11,.12),(.42,.19,.11),(.62,.60,.55),(.10,.16,.24),(.23,.25,.22)]; BLOOM=[(.80,.16,.28),(.86,.80,.82),(.78,.10,.08),(.90,.62,.12),(.50,.22,.62)]; MATS=[(.34,.25,.15),(.16,.15,.14),(.28,.20,.13)]; BINS=[(.07,.16,.11),(.08,.13,.24),(.13,.13,.14),(.24,.20,.15)]; CHAIRS=[(.90,.90,.88),(.90,.90,.88),(.10,.10,.11),(.33,.20,.12)]
+GLAZE=[(.10,.11,.12),(.40,.25,.18),(.62,.60,.55),(.10,.16,.24),(.23,.25,.22)]; BLOOM=[(.70,.17,.27),(.86,.80,.82),(.64,.12,.10),(.90,.62,.12),(.50,.22,.62)]; MATS=[(.34,.25,.15),(.16,.15,.14),(.28,.20,.13)]; BINS=[(.07,.16,.11),(.08,.13,.24),(.13,.13,.14),(.24,.20,.15)]; CHAIRS=[(.90,.90,.88),(.90,.90,.88),(.10,.10,.11),(.33,.20,.12)]
 def one(rng,L): return L[int(rng.integers(len(L)))]
 def by_the_door(m,fr,o,under):
     """a mat, a pot on one side or both, now and then a wreath"""
@@ -82,7 +83,7 @@ def by_the_door(m,fr,o,under):
     if rng.random()<.8: lay('Mat',x+rng.normal(0,.02),z0,.37,b=one(rng,MATS))
     n=int(rng.choice(3,p=[.38,.22,.40])); k,a,b=one(rng,('Pot_ball','Pot_flowers','Pot_flowers')),one(rng,GLAZE),one(rng,BLOOM); e=.86 if under else .57
     for s in ((-1,1) if n==2 else (one(rng,(-1,1)),) if n else ()): lay(k,x+s*e,z0-(.02 if under and e>.8 else 0.),.30 if under else .215,a,b)
-    if rng.random()<.2: lay('Wreath',x,z0+1.50,-.045,b=(.62,.08,.07))
+    if rng.random()<.2: lay('Wreath',x,z0+1.50,-.045,b=(.47,.09,.09))
 def bin_spot(w,o):
     """where a bin stands beside a garage door, or None: the same answer for the house and for the bed, which leaves it room"""
     from build_house import Frame

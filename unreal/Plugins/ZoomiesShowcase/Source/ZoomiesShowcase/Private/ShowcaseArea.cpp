@@ -181,7 +181,7 @@ void AShowcaseArea::LoadModels(TSharedPtr<const FShowcaseLayout> Whole)
 	}
 	TSet<FSoftObjectPath> Paths;
 	for (int32 I = 0; I < Layout->Groups.Num(); I++) Paths.Add(FSoftObjectPath(PathOf(I)));
-	for (const TCHAR* const Blades : { TEXT("Lawn"), TEXT("Rough") }) Paths.Add(FSoftObjectPath(PathOf(Blades, false)));
+	for (const TCHAR* const Blades : { TEXT("Lawn"), TEXT("Rough"), TEXT("LawnEdge") }) Paths.Add(FSoftObjectPath(PathOf(Blades, false)));
 	if (bClose) ReadLawn();
 	Loading = UAssetManager::GetStreamableManager().RequestAsyncLoad(Paths.Array(), FStreamableDelegate(), FStreamableManager::AsyncLoadHighPriority);
 	UE_LOG(LogShowcase, Display, TEXT("%s: loading %d models for %d groups and %d buildings."), *Piece, Paths.Num(), Layout->Groups.Num(), Layout->Houses.Num());
@@ -494,14 +494,14 @@ void AShowcaseArea::TellGrass(const FVector& Where, bool& bGrass)
 void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
 {
 	Patch.At = At;
-	TArray<FTransform> Places[2];
-	TArray<float> Data[2];
+	TArray<FTransform> Places[3];
+	TArray<float> Data[3];
 	const int32 Side = Lawn->Side;
 	const float Half = Side * Lawn->Cell * 0.5f;
 	for (int32 Y = 0; Y < PatchCells; Y++) for (int32 X = 0; X < PatchCells; X++)
 	{
 		const int32 I = At.X * PatchCells + X, J = At.Y * PatchCells + Y, Cell = J * Side + I;
-		const uint8 Kind = Lawn->Growth[Cell];
+		const uint8 Kind = Lawn->Growth[Cell] & 15, Quarters = Lawn->Growth[Cell] >> 4; // no quarter named: blades all over
 		// 1 lawn, 2 long grass, 3 the leaves below trees with a tuft here and there. Long grass has gaps, a lawn hasn't.
 		if (Kind < 1 || Kind > 3) continue;
 		const uint32 Luck = HashCombineFast(::GetTypeHash(I), ::GetTypeHash(J)), Chance = MurmurFinalize32(Luck) % 100;
@@ -515,15 +515,22 @@ void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
 		const FQuat Turn = FQuat::FindBetweenNormals(FVector::UpVector, Up) * FQuat(FVector::UpVector, (Luck & 255) / 256.0 * UE_TWO_PI);
 		// Any direction and beside its place, or the patches stand in rows: a lawn closes only if it stays near, long grass shows every row.
 		const float Aside = ((Luck >> 16) & 255) / 255.0f - 0.5f, Along = (Luck >> 24) / 255.0f - 0.5f;
-		const int32 Set = Kind == 1 ? 0 : 1;
-		const float Stray = Set ? 0.95f : 0.3f;
-		Places[Set].Emplace(Turn, FVector((I + 0.5f + Aside * Stray) * Lawn->Cell - Half, (J + 0.5f + Along * Stray) * Lawn->Cell - Half, Z), FVector(1.15, 1.15, (Kind == 1 ? 0.8 : Kind == 2 ? 0.65 : 0.35) + (Kind == 2 ? 0.7 : 0.4) * ((Luck >> 8) & 255) / 255.0));
+		const int32 Set = Kind != 1 ? 1 : Quarters ? 2 : 0;
+		const float Stray = Set == 1 ? 0.95f : 0.3f;
+		const FVector Size(1.15, 1.15, (Kind == 1 ? 0.8 : Kind == 2 ? 0.65 : 0.35) + (Kind == 2 ? 0.7 : 0.4) * ((Luck >> 8) & 255) / 255.0);
 		const FColor Tint = Lawn->Tints[Cell];
-		// The last one: how far downwind it stands, in metres, so that gusts run over the lawn.
-		Data[Set].Append({ Tint.R / 128.0f, Tint.G / 128.0f, Tint.B / 128.0f, float(Spot.X * 0.0086 + Spot.Y * 0.0051) });
+		const auto Put = [&](float Right, float Down)
+		{
+			Places[Set].Emplace(Turn, FVector((I + Right) * Lawn->Cell - Half, (J + Down) * Lawn->Cell - Half, Z), Size);
+			// The last one: how far downwind it stands, in metres, so that gusts run over the lawn.
+			Data[Set].Append({ Tint.R / 128.0f, Tint.G / 128.0f, Tint.B / 128.0f, float(Spot.X * 0.0086 + Spot.Y * 0.0051) });
+		};
+		if (Set != 2) Put(0.5f + Aside * Stray, 0.5f + Along * Stray);
+		// Beside a slab or a wall only the quarters that lie on the lawn, each in its place.
+		else for (int32 Q = 0; Q < 4; Q++) if (Quarters & 1 << Q) Put(Q & 1 ? 0.75f : 0.25f, Q & 2 ? 0.75f : 0.25f);
 	}
-	static const TCHAR* const Names[2] = { TEXT("Lawn"), TEXT("Rough") };
-	for (int32 Set = 0; Set < 2; Set++)
+	static const TCHAR* const Names[3] = { TEXT("Lawn"), TEXT("Rough"), TEXT("LawnEdge") };
+	for (int32 Set = 0; Set < 3; Set++)
 	{
 		UInstancedStaticMeshComponent* Blades = Patch.Blades[Set].Get();
 		if (Places[Set].IsEmpty())

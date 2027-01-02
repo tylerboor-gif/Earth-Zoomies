@@ -71,14 +71,14 @@ float Pixel = max(fwidth(UV.x), fwidth(UV.y));
 float Clear = 1.0f - smoothstep(0.012f, 0.05f, Pixel);
 float2 Edge = (0.5f - abs(In - 0.5f)) * Size;
 float Wob = (Scan.g - 0.35f) * 0.004f;
-float Joint = 1.0f - smoothstep(0.0035f - Pixel * 0.5f, 0.0065f + Pixel * 0.5f, min(Edge.x, Edge.y) + Wob);
+float Joint = 1.0f - smoothstep(0.0040f - Pixel * 0.5f, 0.0072f + Pixel * 0.5f, min(Edge.x, Edge.y) + Wob);
 float3 Paint = pow(max(Tint, 0.0f), 2.2f);
 float Grain = dot(Scan, float3(0.3f, 0.59f, 0.11f)) / 0.17f;
 float Far = Bit.Rough(UV * 0.35f);
-float3 Clay = Paint * lerp(1.0f, 0.62f + 0.70f * Id, Clear) * lerp(1.0f, clamp(Grain, 0.55f, 1.7f), 0.45f);
-Clay = lerp(Clay, Clay * float3(0.42f, 0.40f, 0.45f), step(0.88f, Id2) * Clear);
-Clay = lerp(Clay, Clay * float3(1.22f, 1.10f, 0.92f), step(Id2, 0.14f) * Clear);
-float3 Mortar = lerp(float3(0.36f, 0.33f, 0.28f), Paint, 0.18f) * (0.8f + 0.35f * Scan.r);
+float3 Clay = Paint * lerp(1.0f, 0.70f + 0.56f * Id, Clear) * lerp(1.0f, clamp(Grain, 0.55f, 1.7f), 0.45f);
+Clay = lerp(Clay, Clay * float3(0.52f, 0.49f, 0.53f), step(0.90f, Id2) * Clear);
+Clay = lerp(Clay, Clay * float3(1.10f, 1.06f, 0.99f), step(Id2, 0.14f) * Clear);
+float3 Mortar = lerp(float3(0.43f, 0.40f, 0.35f), Paint, 0.15f) * (0.8f + 0.35f * Scan.r);
 float3 Base = lerp(Clay, Mortar, lerp(0.17f, Joint, Clear)) * (0.90f + 0.2f * Far);
 Base *= lerp(float3(1.0f, 1.0f, 1.0f), float3(0.80f, 0.75f, 0.66f), 0.5f * (1.0f - smoothstep(0.0f, 0.5f, UV.y)));
 float2 Lean = (Form.xy * 2.0f - 1.0f) * 0.7f;
@@ -110,7 +110,7 @@ if (Kinds > 0.83f)
     Seam = (1.0f - smoothstep(0.001f, 0.003f + Wide.x, Seam)) * (1.0f - smoothstep(0.002f, 0.009f, Wide.x)) * Rows;
     Paint *= 1.0f + (Id - 0.5f) * 0.05f * Rows + (Grain - 0.5f) * 0.10f * Clear;
     Paint *= (1.0f - 0.30f * Seam) * lerp(0.925f, 1.0f - 0.74f * Under - 0.07f * smoothstep(0.055f, 0.108f, At) - 0.25f * Lip, Rows);
-    Normal = normalize(float3(0.0f, (Grain - 0.5f) * 0.35f * Clear + (0.12f - 1.1f * Lip) * Rows, 1.0f));
+    Normal = normalize(float3(0.0f, (Grain - 0.5f) * 0.35f * Clear + (0.12f - 1.1f * Lip + (Bit.Rough(float2(UV.x * 1.1f, Board * 7.3f)) - 0.5f) * 0.13f) * Rows, 1.0f));
     Under *= Rows;
 }
 else if (Kinds > 0.5f)
@@ -346,7 +346,10 @@ float Net = Bit.Rough(UV * 30.0f + Tint.r * 70.0f), Mark = smoothstep(0.70f, 0.8
 Base *= lerp(1.0f, (0.62f + 0.34f * Net + 0.55f * smoothstep(0.05f, 0.45f, Side)) * (1.0f - 0.25f * smoothstep(0.30f, 0.5f, Out)), Clear);
 Base = lerp(Base, Base * float3(1.9f, 1.55f, 1.5f) + 0.006f, max(Rib, 0.6f * Vein) * Clear);
 Base = lerp(Base, float3(0.110f, 0.085f, 0.030f), Mark * 0.45f * Clear * step(0.72f, Tint.r));
-Normal = float3(0.0f, 0.0f, 1.0f);
+// The corners lean with the crown, so that it has one round shade. Each leaf still hangs its own way and is a little hollow, or a tree close by is a wall of one green.
+float2 Own = float2(frac(Tint.r * 37.3f), frac(Tint.r * 91.7f)) - 0.5f;
+Base *= 0.80f + 0.40f * frac(Tint.r * 53.1f);
+Normal = normalize(float3(Own * 1.1f + float2(UV.x - 0.5f, UV.y - 0.6f) * float2(0.9f, 0.35f) * Broad, 1.0f));
 Roughness = lerp(0.42f, 0.62f, Tint.r);
 Occlusion = lerp(0.30f, 1.0f, saturate(Tint.g * 1.15f));
 Glow = saturate(Base * float3(0.90f, 1.02f, 0.46f));

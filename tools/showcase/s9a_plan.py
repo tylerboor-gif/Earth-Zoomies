@@ -188,6 +188,9 @@ def enter(c):                   # a front walk meets the sidewalk or the drive a
         q=shapely.ops.nearest_points(PV,p)[0]; p,q=np.array(p.coords[0]),np.array(q.coords[0]); w=np.hypot(*(q-p))
         if .3<=w<3.2: k=[v for v in c if l.project(Point(v))<u-.7]; n=(q-p)/w; return np.array([*(k or [c[0]]),p+n*min(.5,w/2),q,q+n*.5])
     return np.r_[c[:-1],[c[-1]+d*.9]]
+def melted(c):                  # nobody pours a walk that turns to and fro or comes back to where it left: there the photo showed shade or a bed. Without it the door gets a plain path (s9c_paths)
+    l=LineString(c); d=np.diff(np.array(l.simplify(.12).coords),axis=0); a=np.arctan2(d[:,1],d[:,0]); t=np.degrees((np.diff(a)+np.pi)%(2*np.pi)-np.pi); all_=abs(t).sum(); return l.length<16 and (all_>130 or all_-abs(t.sum())>50 or l.length>2 and np.hypot(*(c[-1]-c[0]))<.6*l.length)
+odd=0
 dP=np.minimum(dT,dt(DR)); dN=np.minimum(dP,dH); g0=lambda d,g,i:float(at(d,np.array(g.coords[i]))[0])
 for a in [q for q in idx if nb[q]!=2]:
     for y in(-1,0,1):
@@ -201,13 +204,15 @@ for a in [q for q in idx if nb[q]!=2]:
                 if g.length<2.6 or not all(e) or not pv or hug>.6: continue
                 c=np.array(g.coords)
                 for _ in range(2): c=np.r_[c[:1],np.stack([c[:-1]*.75+c[1:]*.25,c[:-1]*.25+c[1:]*.75],1).reshape(-1,2),c[-1:]]
-                c=enter(enter(c)[::-1])[::-1]; FW.append(LineString(c).buffer(.56,cap_style='flat')); FL.append(np.array(c))
+                c=enter(enter(c)[::-1])[::-1]
+                if melted(c): odd+=1; continue
+                FW.append(LineString(c).buffer(.56,cap_style='flat')); FL.append(np.array(c))
 far=lambda g:max((float(at(dT,shapely.get_coordinates(shapely.segmentize(q,.5))).max()) for q in polys(g)),default=0.)>1.45
 C=unary_union([WALK,FM,FQ,*[q.buffer(.02) for q in polys(DR) if far(q)],*[q for q in FW if far(q)]]); C=C.buffer(.35).buffer(-.35)   # what never leaves the kerb or the walk is the gutter;                       # no slits between a drive and the walk it crosses
 def mouth(q):                   # a drive gets wider toward the curb
     g=unary_union([q,q.buffer(.75).intersection(R.buffer(.3)).difference(R)]).convex_hull; return g.difference(ZF) if g.area<1.5*q.area+3 else shapely.Polygon()
 C=unary_union([C,*[mouth(q) for q in polys(DR.intersection(R.buffer(1.5)).difference(R),.6)]])
-C=C.difference(R.buffer(.12)).difference(HB.buffer(-.3)).buffer(-.06).buffer(.06); C=unary_union([Polygon(q.exterior,[h for h in q.interiors if Polygon(h).area>.6]) for q in polys(C,2)]); C=C.intersection(ALL); mC=fill(C)>0; mC&=~hm; print('concrete agrees',round(float((mC&conc).sum()/max((mC|conc).sum(),1)),3),'left out',low,'front walks',len(FW),round(time.time()-t0))
+C=C.difference(R.buffer(.12)).difference(HB.buffer(-.3)).buffer(-.06).buffer(.06); C=unary_union([Polygon(q.exterior,[h for h in q.interiors if Polygon(h).area>.6]) for q in polys(C,2)]); C=C.intersection(ALL); mC=fill(C)>0; mC&=~hm; print('concrete agrees',round(float((mC&conc).sum()/max((mC|conc).sum(),1)),3),'left out',low,'front walks',len(FW),'melted ones left out',odd,round(time.time()-t0))
 for k in ('plan0.pkl','plan0.npz','marks0.pkl'):           # the bridge step would go back to them
     if os.path.exists(O+k): os.remove(O+k)
 pickle.dump(dict(R=R,C=C,D=[q for q in keep if not q.is_empty and q.is_valid]+[q for _,q in FD],F=FL),open(O+'plan.pkl','wb')); np.savez_compressed(O+'plan.npz',road=np.packbits(mR),conc=np.packbits(mC&~mR))

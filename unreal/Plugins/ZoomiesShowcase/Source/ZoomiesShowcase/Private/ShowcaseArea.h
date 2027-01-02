@@ -46,7 +46,7 @@ private:
 	struct FPatch
 	{
 		FIntPoint At = FIntPoint(MAX_int32, MAX_int32);
-		TWeakObjectPtr<UInstancedStaticMeshComponent> Blades[2];
+		TWeakObjectPtr<UInstancedStaticMeshComponent> Blades[3]; // lawn, long grass, lawn along an edge
 	};
 	void LoadModels(TSharedPtr<const FShowcaseLayout> Whole);
 	void Forget();

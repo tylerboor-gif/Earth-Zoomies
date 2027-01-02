@@ -136,14 +136,30 @@ def wild(rng,h,r,leaf,n,stems=12):
     off=rng.normal(size=(n,3)); off/=np.linalg.norm(off,axis=1)[:,None]; P+=off*(rng.random(n)**.6*.17*r/1.7)[:,None]; ok=P[:,2]>.05; P,D,off=P[ok],D[ok],off[ok]; n=len(P); out=P-[0,0,h*.35]; out/=np.maximum(np.linalg.norm(out,axis=1),1e-6)[:,None]
     up=out*.4+np.array([0,0,.8])+rng.normal(0,.4,(n,3)); up/=np.linalg.norm(up,axis=1)[:,None]; d=off*.7+D*.6+np.array([0,0,-.2]); d-=up*(d*up).sum(1)[:,None]; d/=np.maximum(np.linalg.norm(d,axis=1),1e-6)[:,None]; L=leaf*rng.uniform(.65,1.25,n); nn=out*.6+up*.5; nn/=np.linalg.norm(nn,axis=1)[:,None]
     foliage(m,P,d,np.cross(d,up),up,L,L*.6,nn,np.c_[rng.random(n),np.clip(np.hypot(P[:,0],P[:,1])/r*.6+P[:,2]/h*.45,0,1),np.clip(P[:,2]/h,0,1),np.ones(n)]); return m.done()
-def shrub(rng,h,r,leaf,n,flat=0.,box=False):
-    """a shrub as a shell of leaves around short stems"""
-    m=Mesh(); d=rng.normal(size=(n,3)); d/=np.linalg.norm(d,axis=1)[:,None]; d[:,2]=np.abs(d[:,2]); lob=rng.normal(size=(9,3)); lob[:,2]=np.abs(lob[:,2]); lob/=np.linalg.norm(lob,axis=1)[:,None]; w=1+(.06 if box else .32)*(np.max(np.maximum(d@lob.T-.8,0)/.2,axis=1)-.4); q=(1-.45*rng.random(n)**2.2)*w
-    P=d*q[:,None]*[r,r,h]; P[:,2]=np.maximum(P[:,2],.02+.12*h*rng.random(n)); L=leaf*rng.uniform(.7,1.3,n); up=d*.8+np.array([0,0,.4])+rng.normal(0,.35,(n,3)); up/=np.linalg.norm(up,axis=1)[:,None]; t=rng.normal(size=(n,3)); t-=up*(t*up).sum(1)[:,None]; t/=np.linalg.norm(t,axis=1)[:,None]; x=np.cross(t,up); W=L*.55
-    nn=d*.7+up*.4; nn/=np.linalg.norm(nn,axis=1)[:,None]; foliage(m,P,t,x,up,L,W,nn,np.c_[rng.random(n),np.clip(q,0,1),np.clip(P[:,2]/h,0,1),np.ones(n)])
-    for _ in range(7): a=rng.uniform(0,6.3); m.tube('bark','detail',[0,0,0],[np.cos(a)*r*.55,np.sin(a)*r*.55,h*.7],.012,[.3,.25,.2,1],5,False,.004)
+def shrub(rng,h,r,leaf,n,box=False):
+    """a shrub: several mounds grown into each other, leaves over and in them, shoots that stick out, and a dark heart, so that no wall shines through. box: clipped to a ball"""
+    m=Mesh(); K=1 if box else 9; a=2.4*np.arange(K)+rng.uniform(0,6.3); q=np.zeros(K) if box else r*.50*np.sqrt((np.arange(K)+.3)/K); w=rng.uniform(.9,1.1,K)
+    C=np.c_[np.cos(a)*q,np.sin(a)*q,h*(.46 if box else .40-.16*(q/r)+rng.uniform(-.03,.05,K))]; A=np.c_[(r if box else r*.52*w),(r if box else r*.52*w),(h*.54 if box else (h-C[:,2])*rng.uniform(.80,1.,K))]
+    if not box: C[0,2]=h*.45; A[0,2]=h*.55
+    def depth(P):        # 1 on the outside, less further in
+        g=np.linalg.norm((P[:,None]-C)/A,axis=2)
+        return (((P[:,None]-C)/A)**4).sum(2).min(1)**.25*.55+g.min(1)*.45 if box else g.min(1)
+    P=np.zeros((0,3)); D=np.zeros((0,3)); u=A[:,0]*A[:,2]; u=u/u.sum()
+    while len(P)<n:
+        k=rng.choice(K,n*2,p=u); d=rng.normal(size=(n*2,3)); d/=np.linalg.norm(d,axis=1)[:,None]; t=1.02-.34*rng.random(n*2)**1.7+(.05*np.sin(9*d[:,0]+k)*np.cos(8*d[:,1]) if not box else 0); g=d*A[k]*t[:,None]
+        if box: g*=(1/np.maximum((np.abs(d)**4).sum(1)**.25,.5)*.90)[:,None]
+        x=C[k]+g; ok=(x[:,2]>.015)&((depth(x)>=np.minimum(t,1.)-.06)|box); P=np.r_[P,x[ok]]; D=np.r_[D,d[ok]]
+    P,D=P[:n],D[:n]; g=np.clip((depth(P)-.66)/.36,0,1); L=leaf*rng.uniform(.65,1.25,n)*(1.15-.25*g); up=D*.75+np.array([0,0,.45])+rng.normal(0,.38,(n,3)); up/=np.linalg.norm(up,axis=1)[:,None]; t=rng.normal(size=(n,3))+D*.5; t-=up*(t*up).sum(1)[:,None]; t/=np.linalg.norm(t,axis=1)[:,None]; x=np.cross(up,t)
+    nn=D*.7+up*.4; nn/=np.linalg.norm(nn,axis=1)[:,None]; foliage(m,P,t,x,up,L,L*(.62 if box else .50),nn,np.c_[rng.random(n),g,np.clip(P[:,2]/h,0,1),np.ones(n)])
+    for c,e in zip(C,A):                             # the heart
+        i,j=np.meshgrid(np.arange(6),np.arange(11),indexing='ij'); f=i/5*np.pi*.62; o=j/10*2*np.pi; d=np.stack([np.sin(f)*np.cos(o),np.sin(f)*np.sin(o),np.cos(f)],-1).reshape(-1,3); q=np.arange(5)[:,None]*11+np.arange(10); q=q.ravel(); v=c+d*e*(.80 if box else .70); v[:,2]=np.maximum(v[:,2],.01); m.add('bark','detail',v,d,d[:,:2],[.20,.23,.13,1.],np.r_[np.c_[q,q+11,q+12],np.c_[q,q+12,q+1]])
+    if box: return m.done()
+    S=int(90*min(1,h)); k=rng.choice(K,S,p=u); d=rng.normal(size=(S,3)); d[:,2]=abs(d[:,2])+.25; d/=np.linalg.norm(d,axis=1)[:,None]; o=C[k]+d*A[k]*.93; ok=depth(o)>.86; o,d=o[ok],d[ok]        # this year's shoots
+    for p,v in zip(o,d):
+        v=v+np.array([0,0,.55])+rng.normal(0,.15,3); v/=np.linalg.norm(v); l=rng.uniform(.10,.24)*min(h,1.2); m.tube('bark','detail',p,p+v*l,.0035,[.32,.30,.18,1],4,False,.0015); c=int(5+l/leaf*1.3); y=np.linspace(.2,1.,c); w=rng.uniform(0,6.3)+np.arange(c)*2.4; e=np.cross(v,[1.,0,0]); e/=np.linalg.norm(e); f=np.cross(v,e); T=(np.cos(w)[:,None]*e+np.sin(w)[:,None]*f)*.85+v*.55; T/=np.linalg.norm(T,axis=1)[:,None]; U=v-T*(T@v)[:,None]; U/=np.linalg.norm(U,axis=1)[:,None]
+        foliage(m,p+v*l*y[:,None],T,np.cross(U,T),U,leaf*rng.uniform(.6,1.,c)*(1.1-.4*y),leaf*.45*np.ones(c),U,np.c_[rng.uniform(.4,1,c),np.ones(c),np.full(c,.9),np.ones(c)])
     return m.done()
-SHRUBS=dict(box=dict(h=.75,r=.52,leaf=.035,n=9000,box=True),yew=dict(h=1.15,r=.8,leaf=.055,n=9000),bush=dict(h=1.35,r=.95,leaf=.075,n=8000),low=dict(h=.45,r=.55,leaf=.05,n=4500))
+SHRUBS=dict(box=dict(h=.75,r=.52,leaf=.030,n=13000,box=True),yew=dict(h=1.15,r=.8,leaf=.044,n=15000),bush=dict(h=1.35,r=.95,leaf=.060,n=14000),low=dict(h=.45,r=.55,leaf=.040,n=8000))
 WILD=dict(wild_a=dict(h=3.,r=1.7,leaf=.075,n=17000),wild_b=dict(h=2.1,r=1.5,leaf=.06,n=13000,stems=16))
 def make(name,seed=0):
     rng=np.random.default_rng(seed+sum(map(ord,name)))
