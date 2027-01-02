@@ -4,6 +4,8 @@ import { roadWidths } from '../src/city/road-widths.js'
 /** Cells to a side of a tile whose ground is even, and of one in the hills: 30 m and 7.5 m near the middle latitudes. */
 export const EVEN = 64, HILLY = 256
 const STEP = 4, SHOULDER = 2.2, BANK = 15, MOST = 7, RIM = 14
+// How steep a street has to lean to the side, and which share of a tile's streets has to.
+const TILT = .15, SHARE = .02
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value))
 const smooth = (low, high, value) => { const t = clamp((value - low) / (high - low), 0, 1); return t * t * (3 - 2 * t) }
 
@@ -41,9 +43,10 @@ export function gradedGround(sample, roads, wide, deep) {
   const height = (x, y) => sample(x / wide + .5, .5 - y / deep), inside = (x, y) => Math.abs(x) < wide / 2 && Math.abs(y) < deep / 2
   const lines = roads.map(road => ({ ...road, spots: spotsOf(road, height).filter(([x, y]) => inside(x, y)) }))
   let tilted = 0
-  for (const { half, spots } of lines) for (const [x, y, p, q] of spots) if (Math.abs(height(x + p * half, y + q * half) - height(x - p * half, y - q * half)) > half * 2 * .1) tilted += STEP
+  for (const { half, spots } of lines) for (const [x, y, p, q] of spots) if (Math.abs(height(x + p * half, y + q * half) - height(x - p * half, y - q * half)) > half * 2 * TILT) tilted++
   const even = gridOf(EVEN)
-  if (tilted < 120) return even
+  // A finer ground costs half a second and twice the triangles in the streets, so a few ramps in a flat city are no reason for it.
+  if (tilted < 30 || tilted < lines.reduce((sum, { spots }) => sum + spots.length, 0) * SHARE) return even
   const { grid, size } = gridOf(HILLY), cell = Math.max(wide, deep) / HILLY, sums = new Float32Array(size * size), shares = new Float32Array(size * size), near = new Float32Array(size * size)
   for (const { half, spots } of lines) {
     const level = half + SHOULDER + cell, reach = Math.ceil((level + BANK) / cell)
