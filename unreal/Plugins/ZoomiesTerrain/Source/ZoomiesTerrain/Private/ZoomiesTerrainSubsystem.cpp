@@ -5,6 +5,7 @@
 
 #include "Async/Async.h"
 #include "GroundThreads.h"
+#include "../Core/BareGround.h"
 #include "../Core/LoopbackServer.h"
 #include "../Core/Photos.h"
 #include "../Core/TerrainService.h"
@@ -12,9 +13,11 @@
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GroundPictures.h"
+#include "HAL/CriticalSection.h"
 #include "Interfaces/IPluginManager.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "Misc/ScopeLock.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Guid.h"
 #include "Misc/Paths.h"
@@ -30,6 +33,10 @@ namespace
 	 * this one but leaves it solid, so it should be below theirs, or he would walk on air.
 	 */
 	constexpr double Sunk = 1.0;
+
+	/** For the homes, who ask from threads of their own and may outlive the world. */
+	FCriticalSection HeightsLock;
+	std::shared_ptr<ZoomiesTerrain::FBareGround> SharedHeights;
 
 	TArray<uint8> ReadData(const TCHAR* PluginName, const TCHAR* Name)
 	{
@@ -70,7 +77,14 @@ void UZoomiesTerrain::Initialize(FSubsystemCollectionBase& Collection)
 	const TSharedRef<FGroundPictures, ESPMode::ThreadSafe> Pictures = MakeShared<FGroundPictures, ESPMode::ThreadSafe>(Downloads.ToSharedRef());
 	const TSharedRef<FStreetMap, ESPMode::ThreadSafe> Streets = MakeShared<FStreetMap, ESPMode::ThreadSafe>(Downloads.ToSharedRef());
 	ZoomiesTerrain::FHelpers Helpers;
-	Helpers.Fetch = [Pictures](const ZoomiesTerrain::FPictureKey& Key, std::function<void(ZoomiesTerrain::FPixels)> Done) { Pictures->FetchHeights(Key, MoveTemp(Done)); };
+	const auto Bare = std::make_shared<ZoomiesTerrain::FBareGround>(ZoomiesTerrain::FBareHelpers{
+		[Pictures](const ZoomiesTerrain::FPictureKey& Key, std::function<void(ZoomiesTerrain::EBareAnswer, std::vector<uint8>)> Done) { Pictures->FetchBare(Key, MoveTemp(Done)); },
+		[Pictures](const ZoomiesTerrain::FPictureKey& Key, std::function<void(ZoomiesTerrain::FPixels)> Done) { Pictures->FetchHeights(Key, MoveTemp(Done)); } });
+	{
+		FScopeLock Hold(&HeightsLock);
+		SharedHeights = Bare;
+	}
+	Helpers.Fetch = [Bare](const ZoomiesTerrain::FPictureKey& Key, std::function<void(ZoomiesTerrain::FPixels)> Done) { Bare->Get(Key, MoveTemp(Done)); };
 	const auto Work = [](std::function<void()> Do) { GroundThreads::Do([Do = MoveTemp(Do)] { Do(); }); };
 	Helpers.Work = Work;
 	Helpers.SeaLevel = [Geoid, bGeoid](double Lat, double Lon) { return (bGeoid ? Zoomies::SeaLevel(Geoid->GetData(), Lat, Lon) : 0.0) - Sunk; };
@@ -125,8 +139,27 @@ void UZoomiesTerrain::Initialize(FSubsystemCollectionBase& Collection)
 	}
 }
 
+void UZoomiesTerrain::FetchHeights(int32 Zoom, int32 X, int32 Y, TFunction<void(std::vector<uint8>)> Done)
+{
+	std::shared_ptr<ZoomiesTerrain::FBareGround> Bare;
+	{
+		FScopeLock Hold(&HeightsLock);
+		Bare = SharedHeights;
+	}
+	if (!Bare || Zoom < 0 || Zoom > 20 || X < 0 || Y < 0 || X >= 1 << Zoom || Y >= 1 << Zoom)
+	{
+		Done({});
+		return;
+	}
+	Bare->Get({ Zoom, X, Y }, [Done = MoveTemp(Done)](ZoomiesTerrain::FPixels Pixels) { Done(MoveTemp(Pixels.Bytes)); });
+}
+
 void UZoomiesTerrain::Deinitialize()
 {
+	{
+		FScopeLock Hold(&HeightsLock);
+		SharedHeights.reset();
+	}
 	Url.Empty();
 	PhotoUrl.Empty();
 	Server.Reset();

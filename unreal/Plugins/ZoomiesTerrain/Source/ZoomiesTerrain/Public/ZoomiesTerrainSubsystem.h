@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <vector>
 
 #include "CoreMinimal.h"
 #include "Subsystems/WorldSubsystem.h"
@@ -55,6 +56,13 @@ public:
 	 * on any thread, within the time of a few downloads; without internet the photo only loses its haze. Never after the game goes.
 	 */
 	void MatchPhoto(const FIntPoint& Tile, TSharedRef<TArray<uint8>, ESPMode::ThreadSafe> Rgba, int32 Size, TFunction<void()> Done) const;
+
+	/**
+	 * The heights that this ground is made of, for one tile of the web map, so that the homes stand on the same. 256 by 256
+	 * pixels of four bytes in rows from the north-west, where red * 256 + green + blue / 256 - 32768 is metres above the sea.
+	 * From any thread, and Done comes on any. Empty without this ground or without internet; not at all once the game goes.
+	 */
+	static void FetchHeights(int32 Zoom, int32 X, int32 Y, TFunction<void(std::vector<uint8>)> Done);
 
 	/**
 	 * Finds the bare ground's height above the ellipsoid, in metres. Calls back once, later, on the game thread. Without

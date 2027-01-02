@@ -37,7 +37,7 @@ void FKeptFiles::Get(const FString& Name, TFunction<void(TFunction<void(const FS
 			}
 			Self->Downloads->Get(Url, [Self, Path, Take](int32 Status, const TArray<uint8>& Came)
 			{
-				GroundThreads::Do([Self, Path, Take, File = Status == 200 ? Came : TArray<uint8>()]
+				GroundThreads::Do([Self, Path, Take, File = Status == 200 ? Came : Status == 404 && Self->bMissing ? TArray<uint8>{ 0 } : TArray<uint8>()]
 				{
 					if (Take(File, true) && !File.IsEmpty()) Self->Keep(Path, File);
 				});
