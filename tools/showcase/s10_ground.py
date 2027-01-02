@@ -168,18 +168,17 @@ def one(ij):
     for q in polys(cl(W_),.05):
         c=q.representative_point(); z=at(np.nan_to_num(F['level'],nan=0),np.array([[c.x,c.y]]))[0]; k=_S['lev'](q)
         v,t=tri(q,30.,4.); a=c2(v[t[:,1]]-v[t[:,0]],v[t[:,2]]-v[t[:,0]]); t=np.where((a<0)[:,None],t[:,::-1],t); m.add('water' if k[1]>150 else 'pool','glass',np.c_[v,np.full(len(v),k[0])],[0,0,1.],v,[1,1,1,1.],t)
-    # the edge of the whole area goes down a little, so that no crack shows
-    E_=CUT+LAP; edge=T.boundary.intersection(box(-E_,-E_,E_,E_).boundary)
-    if edge.length>1:
-        for l in (edge.geoms if hasattr(edge,'geoms') else [edge]):
-            if l.length<1: continue
-            p=shapely.get_coordinates(shapely.segmentize(l,1.)); ce=(p[0]+p[-1])/2; d=np.diff(p,axis=0); 
-
-            z=at(_S['soil'],p); o=np.sign(ce)*(abs(ce)>CUT-1); 
+    # the edge of the whole area goes down a little, so that no crack shows: under the lawn, the slabs and the streets, each as high and of the same kind as what lies there
+    E_=CUT+LAP; edge=T.boundary.intersection(box(-E_,-E_,E_,E_).boundary); road,slab=cl(_S['Ro']),cl(C)
+    for what,slot,high in (edge.intersection(road),'asphalt',F['zr']),(edge.intersection(slab).difference(road),'concrete',F['zc']),(edge.difference(road).difference(slab),'soil',_S['soil']):
+        for l in (shapely.line_merge(what).geoms if hasattr(shapely.line_merge(what),'geoms') else [shapely.line_merge(what)]):
+            if l.geom_type!='LineString' or l.length<.02: continue
+            p=shapely.get_coordinates(shapely.segmentize(l,1.)); z=at(high,p)-(0 if slot=='soil' else .006)
             for a in range(len(p)-1):
-                A,B_=(p[a],z[a]),(p[a+1],z[a+1]); q=[np.r_[A[0],A[1]-4],np.r_[B_[0],B_[1]-4],np.r_[B_[0],B_[1]],np.r_[A[0],A[1]]]; nn=np.cross(q[1]-q[0],q[2]-q[0])
+                if np.hypot(*(p[a+1]-p[a]))<1e-3: continue
+                ce=(p[a]+p[a+1])/2; o=np.sign(ce)*(abs(ce)>CUT-.01); q=[np.r_[p[a],z[a]-4],np.r_[p[a+1],z[a+1]-4],np.r_[p[a+1],z[a+1]],np.r_[p[a],z[a]]]; nn=np.cross(q[1]-q[0],q[2]-q[0])
                 if nn[:2]@o<0: q=q[::-1]
-                m.quad('soil','foundation',q,[1,1,1,1.])
+                m.quad(slot,'foundation',q,[1,1,1,1.])
     return ij,m
 def _near(a):
     """a small slab is real beside a house; alone on a lawn it is something else that looked grey"""
