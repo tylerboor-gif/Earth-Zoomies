@@ -1558,7 +1558,7 @@ function signSpots(buildings) {
  *   surveys: { id in suburbBuildings: { eave, ridge, shape, turn, wings } }, see fitRoof() in lidar/fit.js.
  *   yards: { id of the footprint on the map: { lat, lon, width } }, the spot where its real drive meets it.
  */
-export function composeTile({ x, y, streets, buildings, places, addresses, listed, grid, gridSize, folded, maximum, ground = true, refinements, front, mesh = new Mesh() }) {
+export function composeTile({ x, y, streets, buildings, places, addresses, listed, bridges, grid, gridSize, folded, maximum, ground = true, refinements, front, mesh = new Mesh() }) {
   const open = data => data?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(data))).layers : undefined
   const street = open(streets) ?? {}, survey = open(buildings), spots = open(places)
   const latOf = v => Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + v) / TILES))) * 180 / Math.PI
@@ -1795,7 +1795,7 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
     return lakes.some(({ extent, rings }) => { const [u, v] = [x * extent / EXTENT, y * extent / EXTENT]; return withinRing(rings[0], u, v) && !rings.slice(1).some(ring => withinRing(ring, u, v)) })
   }
   const [hung, roads] = span ? sortRoads(street.transportation, span, toMetres, EXTENT) : [undefined, street.transportation]
-  const laid = layStreets(mesh, roads, { groundAt, toMetres, extent: EXTENT, wide, buildings: solid, crowded, style: paving, carried, overWater, rounded: folded, wet, circles })
+  const laid = layStreets(mesh, roads, { groundAt, toMetres, extent: EXTENT, wide, buildings: solid, crowded, style: paving, carried, overWater, rounded: folded, wet, bridges, circles })
   addStreets(roads, mesh, groundAt, toMetres, crowded, american, laid, stations, carried)
   // Its own roads lie as high as the bridge.
   if (hung?.length) {

@@ -294,10 +294,10 @@ function boxOf(ring) {
 
 /**
  * The street surfaces of one tile. Returns the plan that furnish() needs.
- * place: { groundAt, toMetres, extent, wide, style, buildings, crowded, circles: see turning-circles.js }
+ * place: { groundAt, toMetres, extent, wide, style, buildings, crowded, bridges: see landingsBeyond() in place/bridges.js, circles: see turning-circles.js }
  */
 export function layStreets(mesh, layer, place) {
-  const { groundAt, toMetres, extent, wide, buildings, crowded, style, carried, overWater, rounded, wet = () => false, circles = [] } = place
+  const { groundAt, toMetres, extent, wide, buildings, crowded, style, carried, overWater, rounded, wet = () => false, bridges = [], circles = [] } = place
   const web = network(layer, extent, toMetres, carried, style.widths)
   const plot = new Plot(wide)
   const settled = new Map(), lots = []
@@ -384,7 +384,7 @@ export function layStreets(mesh, layer, place) {
   const paveTone = { america: style.city === 'york' ? [150, 147, 140] : [166, 162, 152], britain: [158, 150, 134], europe: style.city === 'paris' ? [118, 118, 118] : [146, 143, 137],
     mediterranean: [160, 152, 140], japan: [158, 146, 134], other: [156, 150, 140] }[style.region]
   const level = edge => edge.cls === 'service' ? SERVICE_LIFT : ROAD_LIFT
-  layDecks(web, { groundAt, own, wet })
+  layDecks(web, { groundAt, own, wet, bridges })
   const decks = new Map()
   for (const edge of edges) if (edge.raised) for (let s = 0; s <= edge.length; s += 2) {
     const { p } = edge.at(s), key = `${Math.floor(p[0] / 16)}/${Math.floor(p[1] / 16)}`

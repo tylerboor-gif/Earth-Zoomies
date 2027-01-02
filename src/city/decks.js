@@ -4,7 +4,7 @@
 
 /** Metres a bridge rises over the line between its ends for each level, and within how many it does so. */
 const LEVEL = 4.2, RAMP = 60
-/** What a deck has more over water, at the edge of a tile: there each tile has to know the same, and neither knows both banks. */
+/** What a deck has more over water, at the edge of a tile, when nobody knows the banks. Each tile has to come to the same there. */
 const OVER_WATER = 5
 /** How far beyond its edge a tile knows the streets of the next one. */
 const KNOWN = 20
@@ -13,8 +13,9 @@ const clamp = (value, min, max) => Math.max(min, Math.min(value, max))
 /**
  * Gives every raised edge `deck(x, y, s)`, the height of its road after s metres.
  * web: the edges and nodes of network(), each edge with at(s). own: whether a spot lies in this tile. wet: whether it is water.
+ * bridges: what is known about those that leave the tile, [{ p: where, height: of the line between both banks there, long: to the nearer one }].
  */
-export function layDecks({ edges, nodes }, { groundAt, own, wet }) {
+export function layDecks({ edges, nodes }, { groundAt, own, wet, bridges = [] }) {
   const raised = edges.filter(edge => edge.raised)
   if (!raised.length) return
   // A bridge lands where another street takes over, or where it ends.
@@ -28,7 +29,9 @@ export function layDecks({ edges, nodes }, { groundAt, own, wet }) {
       let s = 0
       while (s < edge.length && !own(edge.at(end ? edge.length - s : s).p)) s += 1
       if (s >= edge.length) return
-      const { p } = edge.at(end ? edge.length - s : s), near = Math.min(...landings.map(q => Math.hypot(p[0] - q[0], p[1] - q[1])))
+      const { p } = edge.at(end ? edge.length - s : s), known = bridges.filter(one => Math.hypot(one.p[0] - p[0], one.p[1] - p[1]) < 5).sort((a, b) => Math.hypot(a.p[0] - p[0], a.p[1] - p[1]) - Math.hypot(b.p[0] - p[0], b.p[1] - p[1]))[0]
+      if (known) return { s, base: Math.max(known.height, groundAt(...p)), rise: lift(edge) * clamp(known.long / RAMP, .06, 1) }
+      const near = Math.min(...landings.map(q => Math.hypot(p[0] - q[0], p[1] - q[1])))
       const most = near < KNOWN ? near * .1 : Infinity, rise = Math.min(lift(edge), most), more = wet(...p) ? clamp(most - rise, 0, OVER_WATER) : 0
       return { s, base: groundAt(...p) + more, rise }
     })

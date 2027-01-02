@@ -28,6 +28,7 @@ import { parkingOf } from './parking.js'
 import { gradedGround, gradedRoads } from './grade.js'
 import { levelWater } from './level-water.js'
 import { groundAt, pathsOf } from './paths.js'
+import { landingsBeyond, layersOf } from './bridges.js'
 import { poolsOf } from './pools.js'
 import { PROP } from '../src/city/home-street.js'
 import { PROPS } from '../src/city/props.js'
@@ -262,15 +263,19 @@ async function tile({ x, y, refinements, only, walks, bays, pools, ponds, moved 
     const wanted = listsHomes(lat, lon), across = 360 / 2 ** ZOOM
     // Nobody waits long for it: without the list homes look like their neighbours.
     const known = isListed(lat, lon) ? loadSoon(listUrl(x * across - 180, latOf(y + 1), (x + 1) * across - 180, latOf(y)), 7000).then(response => response?.json()).then(readList).catch(error => void console.warn(`The list of buildings: ${error.message}`)) : undefined
-    const [streets, sample, buildings, addresses, places, listed] = await Promise.all([streetsOf(x, y), groundOf(x, y), surveyTile('buildings', ZOOM, x, y),
-      wanted ? surveyTile('addresses', ZOOM, x, y) : new ArrayBuffer(0), surveyTile('places', ZOOM, x, y), known])
-    const metres = degreeMetres(lat), wide = 360 / 2 ** ZOOM * metres.east, deep = (latOf(y) - latOf(y + 1)) * metres.north, edge = edgeNear({ x, y, wide, deep }), layers = streets?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(streets))).layers : {}
+    const metres = degreeMetres(lat), wide = 360 / 2 ** ZOOM * metres.east, deep = (latOf(y) - latOf(y + 1)) * metres.north, map = streetsOf(x, y), heightAt = groundOf(x, y)
+    // Nobody waits long for the other bank of a river either.
+    const spans = Promise.race([Promise.all([map, heightAt]).then(([bytes, sample]) => landingsBeyond(layersOf(bytes), sample, { x, y, wide, deep, streetsOf, groundOf })), new Promise(done => setTimeout(done, 6000, []))])
+      .catch(error => void console.warn(`Bridges: ${error.message}`))
+    const [streets, sample, buildings, addresses, places, listed, bridges] = await Promise.all([map, heightAt, surveyTile('buildings', ZOOM, x, y),
+      wanted ? surveyTile('addresses', ZOOM, x, y) : new ArrayBuffer(0), surveyTile('places', ZOOM, x, y), known, spans])
+    const edge = edgeNear({ x, y, wide, deep }), layers = layersOf(streets)
     const flat = edge ? undefined : levelWater(sample, layers.water, wide, deep), bent = edge ? edge.bend(sample) : flat?.ground ?? sample
     const roads = edge ? [] : gradedRoads(layers, lat, lon, wide, deep)
     // Beside water that came down the banks are steep, and the large triangles would pull the water up with them.
     const { grid, size } = gradedGround(bent, roads, wide, deep, flat?.isBed)
     const busy = (layers.poi?.length ?? 0) >= 120
-    return { streets, buildings, addresses, places: busy ? undefined : places, listed, grid, size, water: flat?.water, edge, rim: rimOf(bent), incomplete: !buildings || !addresses }
+    return { streets, buildings, addresses, places: busy ? undefined : places, listed, bridges, grid, size, water: flat?.water, edge, rim: rimOf(bent), incomplete: !buildings || !addresses }
   })()
   const loaded = performance.now(), mesh = new PlaceMesh(), SIZE = source.size
   tidy()
