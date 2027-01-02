@@ -137,14 +137,16 @@ export function otherWall({ kind, flag: bits, seed, colour, width, top }) {
   const [r, g, b] = colour.map(value => value / 255), bricks = r - b > .16, wood = !bricks && Math.min(r, b) > .74
   wall.slot = bricks ? 'Brick' : wood ? 'Siding' : 'Stone'
   wall.trim = wood || bricks ? rgb(.91, .90, .86) : rgb(r * 1.14, g * 1.14, b * 1.14)
-  const count = Math.max(1, Math.floor(width / 3.4)), wide = width / count, depth = wood ? .10 : .24
+  // The high walls of a cathedral carry higher and wider windows, further apart, and a tower has them one above the other.
+  const high = Math.max(0, Math.min(1, (top - 10) / 16)), count = Math.max(1, Math.floor(width / (3.4 + 2.8 * high))), wide = width / count, depth = wood ? .10 : .24 + .2 * high
   if (flag === 1 && width > 3) wall.openings.push({ type: 'door', plain: true, x: width / 2, y: 1.5, hx: 1, hy: 1.5, depth, casing: .22, colour: wood ? rgb(.86, .85, .81) : rgb(.36, .20, .13) })
   if (wide < 1.9 || top < 2.4) return wall
-  const tall = Math.max(1.2, Math.min(5, top * .52)), low = Math.max(1.1, top * .20)
-  for (let slot = 0; slot < count; slot++) {
+  const tiers = top < 20 ? 1 : Math.round(top / 17), tier = top / tiers, half = .48 + .62 * high, pane = .5 + .4 * high
+  const tall = Math.max(1.2, Math.min(5 + 6 * high, tier * .52)), low = Math.max(1.1, tier * (tiers > 1 ? .28 : .20))
+  for (let level = 0; level < tiers; level++) for (let slot = 0; slot < count; slot++) {
     const x = (slot + .5) * wide
-    if (flag === 1 && Math.abs(x - width / 2) < 2) continue
-    wall.openings.push({ type: 'window', stained: true, x, y: low + tall / 2, hx: .48, hy: tall / 2, units: 1, upper: [3, Math.round(tall / .5)], lower: [1, 1], hung: false, casing: .14, depth, colour: wall.trim, sash: rgb(.13, .13, .13), id: .5 })
+    if (flag === 1 && !level && Math.abs(x - width / 2) < 1.52 + half) continue
+    wall.openings.push({ type: 'window', stained: true, x, y: level * tier + low + tall / 2, hx: half, hy: tall / 2, units: 1, upper: [3, Math.round(tall / pane)], lower: [1, 1], hung: false, casing: .14 + .12 * high, depth, colour: wall.trim, sash: rgb(.13, .13, .13), id: .5 })
   }
   return wall
 }

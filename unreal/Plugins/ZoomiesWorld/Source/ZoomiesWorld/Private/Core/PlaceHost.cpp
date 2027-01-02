@@ -9,6 +9,7 @@
 #undef FVector
 #pragma pop_macro("FVector")
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -133,7 +134,11 @@ namespace ZoomiesPlace
 				FValues Values(Js);
 				Values.Add(JSValueMakeNumber(Js, From));
 				Values.Add(StringValue(Js, Text));
-				for (const FShared& Buffer : Buffers) Values.Add(BufferValue(Js, Buffer->data(), Buffer->size()));
+				for (const FShared& Buffer : Buffers)
+				{
+					Values.Add(BufferValue(Js, Buffer->data(), Buffer->size()));
+					Passed += Buffer->size();
+				}
 				Call("message", Values.List);
 			});
 		}
@@ -158,6 +163,14 @@ namespace ZoomiesPlace
 				const double Id = Self.Number(Values[0]), Wait = Self.Number(Values[1]);
 				Self.Later([&Self, Id] { Self.Done(Id, 1, nullptr, std::string()); }, (Wait > 0 ? Wait : 0) / 1000);
 				return 0.0;
+			});
+			// In the middle of long work, where nothing is tidied otherwise.
+			Offer("tidy", [](FContext& Self, size_t, const JSValueRef*)
+			{
+				if (Seconds(Self.Tidied) < 0.7) return 0.0;
+				Tidy(Self.Js);
+				Self.Tidied = FClock::now();
+				return 1.0;
 			});
 			// An answer that nobody waits for any more is dropped by the script itself.
 			Offer("cancel", [](FContext&, size_t, const JSValueRef*) { return 0.0; });
@@ -258,18 +271,22 @@ namespace ZoomiesPlace
 				else if (Due.begin()->first > FClock::now()) Wake.wait_until(Lock, Due.begin()->first);
 				else
 				{
-					const std::function<void()> Work = std::move(Due.begin()->second);
+					std::function<void()> Work = std::move(Due.begin()->second);
 					Due.erase(Due.begin());
 					Lock.unlock();
 					const FClock::time_point Before = FClock::now();
+					Tidied = Before;
 					Work();
+					Work = nullptr;
 					bUntidy = true;
 					// On a trip no thread rests for long, and each would pile up as much again as it needs. A tile leaves half a gigabyte.
-					Worked += Seconds(Before);
-					if (Worked > 1.0)
+					Worked += Seconds(std::max(Before, Tidied));
+					// Whoever only hands things on works for a moment, and the engine sees too late that each of them weighs fifty megabytes.
+					if (Worked > 1.0 || Passed > 150000000)
 					{
 						Tidy(Js);
 						Worked = 0;
+						Passed = 0;
 						bUntidy = false;
 					}
 					Lock.lock();
@@ -360,6 +377,8 @@ namespace ZoomiesPlace
 		bool bStopping = false;
 		std::map<int, std::shared_ptr<FContext>> Children;
 		int LastChild = 0;
+		FClock::time_point Tidied; // or when the work at hand began
+		size_t Passed = 0; // bytes that came in since it was last tidy
 		std::map<std::string, FOffer> Offers;
 		JSContextRef Js = nullptr;
 		JSObjectRef Host = nullptr;

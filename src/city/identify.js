@@ -31,6 +31,18 @@ function fromPlace(name = '') {
   return undefined
 }
 
+// Sights of which the walls are bare.
+const STRONG = /\bfort|citadel|castle|\bcastel|rocca|\bwall|mauer|statue|monument|memorial|tomb|mausol|pyramid|\barc\b|\barch|\barco|gate\b|tor\b|temple|tempio|parthenon|stele|pagoda|ruin|bridge|amphi|arena|stadi/i
+
+/** Gates, temples, arenas and ruins, which stand open to the sky or on columns. */
+export const isOpen = ({ type, name }) => GREAT.has(type) || /\barc\b|\barch|\barco|gate\b|tor\b|temple|tempio|parthenon|ruin|bridge|amphi|arena|stadi/i.test(name ?? '')
+
+/** How high a building is on average that is mapped piece by piece. The map often knows only the lobby of the whole, or nothing: PENN 1 is 7 metres high on it. */
+export function massOf({ area }, pieces) {
+  const tall = ({ height, floors }) => height ?? (floors ?? 0) * 3.6
+  return Math.min(Math.max(0, ...pieces.map(tall)), pieces.reduce((sum, piece) => sum + Math.max(0, tall(piece) - (piece.bottom ?? 0)) * piece.area, 0) / area)
+}
+
 /**
  * building: { area, long, wide, height, floors, type, subtype, place }
  * setting: { land, homes, neighbours, touching, bigger, typical }
@@ -40,10 +52,11 @@ function fromPlace(name = '') {
  */
 export function identify(building, setting) {
   const { area, long, wide, floors } = building
-  const height = building.height ?? (floors ? floors * 3.1 : undefined)
-  const tall = height ?? 0
+  const told = building.height ?? (floors ? floors * 3.1 : undefined)
+  const tall = building.mass >= 45 && building.mass > (told ?? 0) * 1.5 ? building.mass : told ?? 0
   if (isPyramid(building)) return 'monument'
   // Temples and arenas mapped piece by piece are walls of stone or concrete, not floors of flats.
+  if (area < 1500 && !(floors > 1) && /\b(memorial|monument|monumento|statue|estatua|obelisk|obelisco|denkmal)\b|^column |colonne /i.test(building.name ?? '') && !/museum|hospital|library|hall|centre|center|church|chapel|school|hotel/i.test(building.name)) return 'monument'
   if (building.hasParts && GREAT.has(building.type)) return building.material === 'glass' ? 'tower' : 'monument'
   const tagged = TYPES[building.type] ?? SUBTYPES[building.subtype]
   // A tag can be sloppy, but size can only overrule it when the tag is impossible.
@@ -56,7 +69,11 @@ export function identify(building, setting) {
   if (tagged) return tagged
   if (/colosse|coliseum|amphithea|arena d|anfiteat/i.test(building.name ?? '')) return 'arcade'
   if (/rockefeller|empire state|chrysler building/i.test(building.name ?? '')) return 'deco'
-  if (building.hasParts && building.subtype === 'entertainment') return building.material === 'glass' ? 'tower' : 'monument'
+  if (building.hasParts && building.subtype === 'entertainment') {
+    // Sights. A wide one without columns is a palace, and has windows all along: the Doge's Palace, or the Procuratie around St. Mark's Square.
+    if (building.material === 'glass') return 'tower'
+    return area > 900 && tall < 60 && !(building.columns > 5) && !STRONG.test(building.name ?? '') ? 'civic' : 'monument'
+  }
   if (tall >= 70 || floors >= 20) return 'tower'
 
   const residential = building.subtype === 'residential' || building.type === 'residential' || setting.land === 'residential'

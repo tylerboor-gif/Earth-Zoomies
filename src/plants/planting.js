@@ -74,23 +74,23 @@ export function choosePlant(flora, spot, lat, rolls, site) {
 
 /** A quick look-up of things that already stand somewhere, by metres east and south. */
 function crowd(sites) {
-  const near = new Map(), blocks = new Map()
+  // Cells from a little before the square to a little behind it. Every spot of a wood asks for nine of them.
+  const columns = Math.ceil(REGION / ELBOW_ROOM) + 6, near = new Array(columns * columns).fill(undefined), blocks = new Map()
   const key = (x, y) => x * 40000 + y
   for (const site of sites) {
     const x = site.u * REGION, y = site.v * REGION
-    const cell = key(Math.floor(x / ELBOW_ROOM), Math.floor(y / ELBOW_ROOM))
-    if (!near.has(cell)) near.set(cell, [])
-    near.get(cell).push(x, y, Math.max(site.mapped ? ELBOW_ROOM : 0, (site.radius ?? 0) * 1.25, 4.5))
+    const column = Math.floor(x / ELBOW_ROOM) + 3, row = Math.floor(y / ELBOW_ROOM) + 3
+    if (column >= 0 && row >= 0 && column < columns && row < columns) (near[row * columns + column] ??= []).push(x, y, Math.max(site.mapped ? ELBOW_ROOM : 0, (site.radius ?? 0) * 1.25, 4.5))
     if (!site.mapped) continue
     const block = key(Math.floor(x / BLOCK), Math.floor(y / BLOCK))
     blocks.set(block, (blocks.get(block) ?? 0) + 1)
   }
   return {
     taken(x, y) {
-      const column = Math.floor(x / ELBOW_ROOM), row = Math.floor(y / ELBOW_ROOM)
+      const column = Math.floor(x / ELBOW_ROOM) + 3, row = Math.floor(y / ELBOW_ROOM) + 3
       for (let j = -1; j <= 1; j++) {
         for (let i = -1; i <= 1; i++) {
-          const list = near.get(key(column + i, row + j))
+          const list = near[(row + j) * columns + column + i]
           if (!list) continue
           for (let k = 0; k < list.length; k += 3) if (Math.hypot(list[k] - x, list[k + 1] - y) < list[k + 2]) return true
         }

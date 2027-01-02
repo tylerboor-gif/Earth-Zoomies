@@ -1,7 +1,8 @@
+import { otherWall } from '../place/openings.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { PbfWriter } from 'pbf'
-import { identify } from '../src/city/identify.js'
+import { identify, massOf } from '../src/city/identify.js'
 import { composeTile } from '../src/city/tile.js'
 
 // A map tile in Europe, where one unit is about 45 centimetres.
@@ -77,4 +78,64 @@ test('temples and arenas mapped in parts are stone or glass, not flats', () => {
   assert.equal(identify(pantheon, setting), 'monument')
   assert.equal(identify({ ...pantheon, type: 'stadium', material: 'glass' }, setting), 'tower')
   assert.equal(identify({ ...pantheon, hasParts: false }, setting), 'civic')
+})
+
+test('the windows of a high church climb its whole wall, and those of a small one stay as they were', () => {
+  const windows = (width, top, flag = 3) => otherWall({ kind: 12, flag, seed: .4, colour: [180, 170, 148], width, top }).openings.filter(({ type }) => type === 'window'), high = list => Math.max(...list.map(({ y, hy }) => y + hy))
+  for (const [width, top] of [[40, 30], [12, 60], [60, 22]]) {
+    const list = windows(width, top)
+    assert.ok(high(list) > top * .6 && high(list) < top - 1, `${top} m: ${high(list)}`)
+    for (const { x, hx } of list) assert.ok(x - hx > .3 && x + hx < width - .3)
+  }
+  const small = windows(20, 7)
+  assert.equal(small.length, 5)
+  assert.deepEqual([small[0].hx, Number(high(small).toFixed(2))], [.48, 5.04])
+  // No window cuts into the door.
+  for (const { x, hx } of windows(40, 30, 1).filter(({ y, hy }) => y - hy < 3)) assert.ok(Math.abs(x - 20) - hx > 1)
+})
+
+test('a bell tower of which the map knows the height but not the spire gets one', () => {
+  const corners = drawn('tower', [box(1987, 1987, 2013, 2013)], [[{ height: 28 }, [box(1987, 1987, 2013, 2013)]], [{ height: 32, min_height: 28 }, [box(1985, 1985, 2015, 2015)]]])
+  const high = Math.max(...corners.map(([, , up]) => up)), tip = corners.filter(([, , up]) => up > high - .5), wide = k => Math.max(...tip.map(p => p[k])) - Math.min(...tip.map(p => p[k]))
+  assert.ok(high > GROUND + 43, `${high}`)
+  assert.ok(wide(0) < 2 && wide(1) < 2, `${wide(0)} ${wide(1)}`)
+})
+
+test('a palace among the sights has windows, a castle, a statue and a hall of columns have none', () => {
+  const setting = { neighbours: 30, bigger: 900, typical: 200 }, palace = { area: 5200, long: 150, wide: 50, height: 24, subtype: 'entertainment', hasParts: true, name: 'Procuratie Nuove', columns: 0 }
+  assert.equal(identify(palace, setting), 'civic')
+  for (const other of [{ columns: 46 }, { name: 'Castel Sant\'Angelo' }, { name: 'Statue of Liberty' }, { area: 170, height: 98 }]) assert.equal(identify({ ...palace, ...other }, setting), 'monument')
+  assert.equal(identify({ ...palace, material: 'glass' }, setting), 'tower')
+})
+
+test('a building of which the map has only one corner as a part stands whole', () => {
+  const whole = box(1900, 1900, 2100, 2100), corner = [{ height: 8 }, [box(1900, 1900, 1940, 1940)]]
+  const width = corners => { const xs = corners.filter(p => p[2] > GROUND + 3).map(p => p[0]); return Math.max(...xs) - Math.min(...xs) }
+  const corners = drawn('apartments', [whole], [corner])
+  assert.ok(width(corners) > 85, `${width(corners)} m wide`)
+  // As high as the map has the whole.
+  assert.ok(Math.max(...corners.map(p => p[2])) > GROUND + 43)
+  // A gate is open between its parts, and so is what stands on columns.
+  assert.ok(width(drawn('temple', [whole], [corner])) < 30)
+})
+
+test('a room on the roof does not hang in the air', () => {
+  const corners = drawn('office', [box(1900, 1900, 2100, 2100)], [[{ height: 47, min_height: 44 }, [box(1980, 1980, 2020, 2020)]]])
+  assert.ok(Math.min(...corners.map(p => p[2])) < GROUND + 1)
+})
+
+test('parts that are the whole building get nothing added', () => {
+  const halves = [[{ height: 12 }, [box(1900, 1900, 2000, 2100)]], [{ height: 44 }, [box(2000, 1900, 2100, 2100)]]]
+  const corners = drawn('office', [box(1900, 1900, 2100, 2100)], halves), xs = corners.map(p => p[0]), west = Math.min(...xs)
+  assert.ok(Math.max(...corners.filter(p => p[0] < west + 30).map(p => p[2])) < GROUND + 20)
+})
+
+test('a skyscraper of which the map knows only the lobby is one, and a palace with a tower is not', () => {
+  const setting = { neighbours: 20, touching: true, bigger: 20, typical: 900, core: true }, whole = { area: 6000, long: 90, wide: 70, height: 7, type: 'office', hasParts: true }
+  const tower = massOf(whole, [{ area: 5000, height: 220, bottom: 0 }, { area: 1000, height: 20, bottom: 0 }])
+  assert.ok(tower > 150 && tower <= 220)
+  assert.equal(identify({ ...whole, mass: tower }, setting), 'tower')
+  const palace = massOf({ area: 20000 }, [{ area: 300, height: 96, bottom: 0 }, { area: 19000, height: 20, bottom: 0 }, { area: 300, height: 30, bottom: 20 }])
+  assert.ok(palace < 25)
+  assert.equal(identify({ area: 20000, long: 260, wide: 90, height: 11, subtype: 'entertainment', hasParts: true, mass: palace, name: 'Palace' }, setting), 'civic')
 })

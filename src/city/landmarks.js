@@ -303,19 +303,20 @@ export const isPyramid = ({ roofShape, roofHeight, height, area, parent, rings, 
 
 /**
  * Sloping sides from every edge of the footprint to one point, in courses of worn stone. The sides
- * reach below the ground, so that no gap opens where it falls away. Returns the triangles in metres.
+ * reach below the ground, so that no gap opens where it falls away. Or in panes of glass, like the
+ * one in front of the Louvre. Returns the triangles in metres.
  */
-export function stonePyramid(mesh, ring, low, base, height) {
+export function stonePyramid(mesh, ring, low, base, height, glass = false) {
   const [x, y] = [0, 1].map(axis => (Math.min(...ring.map(point => point[axis])) + Math.max(...ring.map(point => point[axis]))) / 2)
   const spread = 1 + (base - low) / height, foot = ring.map(([px, py]) => [x + (px - x) * spread, y + (py - y) * spread, low]), peak = [x, y, base + height]
-  mesh.family = STONE_COURSES
+  mesh.family = glass ? 0 : STONE_COURSES
   const triangles = foot.map((a, i) => {
     const b = foot[(i + 1) % foot.length], width = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
     const middle = [(a[0] + b[0]) / 2 - x, (a[1] + b[1]) / 2 - y], side = [(b[1] - a[1]) / width, (a[0] - b[0]) / width]
     const run = middle[0] * side[0] + middle[1] * side[1], sign = run < 0 ? -1 : 1, tall = peak[2] - low, slope = Math.hypot(run, tall)
     const normal = [side[0] * sign * tall / slope, side[1] * sign * tall / slope, Math.abs(run) / slope], start = mesh.count
     const along = p => ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / width
-    for (const point of [a, b, peak]) mesh.vertex(point, along(point), point[2] - base, height, 0, [205, 178, 134], normal, 6)
+    for (const point of [a, b, peak]) mesh.vertex(point, along(point), point[2] - base, height, 0, glass ? [196, 212, 212] : [205, 178, 134], normal, glass ? PANES : 6)
     mesh.indices.push(start, start + 1, start + 2)
     return [a, b, peak]
   })
@@ -325,6 +326,8 @@ export function stonePyramid(mesh, ring, low, base, height) {
 
 // The family of this surface in streetObject() of street-shaders.js.
 const STONE_COURSES = 5
+// The glass roof of a greenhouse.
+const PANES = 24
 
 /** Curved and pointed tops, as rings of the footprint that shrink towards its middle. */
 export const CURVES = {

@@ -2,11 +2,11 @@
 
 Real hills and mountains for the whole Earth, without any key.
 
-`UZoomiesTerrain::GetUrl()` is a web address on this computer where Cesium finds its ground (quantized mesh). Behind it a small server on its own thread turns the free [Mapzen Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) into meshes as Cesium asks for them. `FindHeight` tells how high the bare ground is at a spot.
+`UZoomiesTerrain::GetUrl()` is a web address on this computer where Cesium finds its ground (quantized mesh). Behind it a small server on its own thread turns the free heights of [Mapterhorn](https://mapterhorn.com), or in reserve the [Mapzen Terrain Tiles](https://registry.opendata.aws/terrain-tiles/), into meshes as Cesium asks for them. `FindHeight` tells how high the bare ground is at a spot.
 
 - `Source/ZoomiesTerrain/Core` is plain C++ without Unreal: `Terrain` (pictures to heights to meshes), `Seas`, `TerrainService` (gathers pictures), `LoopbackServer`.
 - `Private/QuietDownloads` fetches files without ever logging their address, `Private/StreetMap` the street map with it.
-- `Private/GroundPictures` gets and decodes elevation pictures and photos, `Private/KeptFiles` keeps files for the next flight: `Saved/Elevation` (600 MB), `Saved/Photos` (800 MB) and `Saved/Streets` (400 MB, 90 days).
+- `Private/GroundPictures` gets and decodes elevation pictures and photos, `Private/KeptFiles` keeps files for the next flight: `Saved/BareGround` (600 MB), `Saved/Elevation` (200 MB), `Saved/Photos` (800 MB) and `Saved/Streets` (400 MB, 90 days).
 - `Content/Data/seas.bin` says where the sea is, because the pictures hold the sea bed. Made by `Tools/make_seas.py` from Natural Earth (public domain). `place/seas.js` reads it for the homes.
 
 ## Photos
@@ -34,9 +34,10 @@ From space the material also shows clouds (`Art/T_CloudsFromSpace.jpg`: NASA GIB
 - All work runs on threads of its own (`GroundThreads`). In the line that all of Unreal shares, steps of 20 ms waited up to 1.6 s each behind the homes.
 - Never write a tile's number or a coordinate to the log. Players send it to others. Unreal logs the address of a request that times out, so downloads are called off by our own timer.
 - Where a picture doesn't come, coarser ground stands in for 30 seconds, in the end sea level. Cesium leaves a hole where a tile fails, so the server always answers.
-- Heights come from zoom 14, about 10 m apart, read exactly like `groundOf` in `place/builder.js`. The built terraces in `src/level-ground.js` are repeated in `Terrain.cpp`: change both.
+- Heights come from [Mapterhorn](https://mapterhorn.com) (no key; keeping and any use allowed; the credits must link mapterhorn.com/attribution): national laser scans of the bare ground, Copernicus elsewhere. The Mapzen tiles have roofs and crowns in their ground outside America, 30 m of them under St. Peter's, and are now only asked when Mapterhorn doesn't answer. `Core/BareGround` cuts four of our pictures out of one of its 512 pixel files from the zoom above, and climbs to a coarser one where it answers 404, which is remembered on the disk. `Core/PlainWebP` reads the files, because Unreal can't. The homes must get theirs from `UZoomiesTerrain::FetchHeights`, or a step shows where they end.
+- Heights are about 10 m apart (zoom 14), read exactly like `groundOf` in `place/builder.js`. The built terraces in `src/level-ground.js` are repeated in `Terrain.cpp`: change both.
 - The drawn ground lies 1 m low on purpose, see `Sunk`. `FindHeight` is exact.
-- South of latitude 60 S the finer pictures hold bare rock or nonsense, so only coarse ones are used. High peaks in Antarctica are far too low.
+- South of latitude 60 S the older map's finer pictures hold bare rock or nonsense, so as a reserve only its coarse ones are used, with peaks far too low.
 
 ## Tests
 

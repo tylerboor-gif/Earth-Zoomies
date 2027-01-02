@@ -42,3 +42,16 @@ test('a tower stands on its ground, with its walls facing outwards', () => {
 })
 
 test('land that others build stays empty', () => assert.equal(make([[100, 100, 60, 120], [3000, 2000, 60, 120]], x => x < 0).count, 1))
+
+test('a close town has its lower houses too, a suburb has none, and neither costs more than its room', () => {
+  const rows = (step, height) => Array.from({ length: 4096 / step | 0 }, (_, i) => Array.from({ length: 4096 / step | 0 }, (_, j) => [i * step + 4, j * step + 4, 40, height])).flat()
+  assert.equal(make(rows(200, 18)).count, 0)
+  // Half a metre a unit, so each is 20 m wide. 46 rows of 46 stand closer.
+  const close = make(rows(80, 18).map(home => [...home.slice(0, 2), 56, home[3]])), { mesh } = close
+  assert.ok(close.count > 1000 && close.count <= 1500, `${close.count}`)
+  const heights = Array.from({ length: mesh.position.length / 3 }, (_, i) => mesh.position[i * 3 + 2])
+  assert.equal(Math.max(...heights), 118)
+  // Five metres is what the map says when it doesn't know.
+  const guessed = make(rows(80, 5).map(home => [...home.slice(0, 2), 56, home[3]])).mesh, top = Math.max(...Array.from({ length: guessed.position.length / 3 }, (_, i) => guessed.position[i * 3 + 2])) - 100
+  assert.ok(top > 9 && top < 25, `${top}`)
+})

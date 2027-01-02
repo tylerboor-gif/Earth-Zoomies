@@ -1,6 +1,7 @@
 // Outside the United States the elevation map saw the roofs beside a river and smeared them over the water, so rivers ran over hills of ten metres.
 // Water has no hills: whatever stands up from it and is shorter than some hundred metres goes. A river's own fall stays, and so does a weir.
 import { classifyRings } from '@mapbox/vector-tile'
+import { spread } from '../src/yards/spread.js'
 
 // More than MOST is a hole in the map, not a roof.
 const SIZE = 256, REACH = 400, BLEND = 60, SMOOTH = 5, MOST = 40, BED = .7, LEAST = 1e4
@@ -109,7 +110,7 @@ export function levelWater(sample, layer, wide, deep) {
   const inside = moved * cell * deep / SIZE > LEAST
   if (!inside && edges.every(({ most }) => most < 2)) return undefined
   // wet: 1 in the water, 0 on land. smooth: how high it stands there and a little beyond.
-  const made = (values, high) => ({ wet: Float32Array.from(values, value => Number.isNaN(value) ? 0 : 1), smooth: smoothed(values, SIZE, high) })
+  const made = (values, high) => ({ wet: spread(Float32Array, values, value => Number.isNaN(value) ? 0 : 1), smooth: smoothed(values, SIZE, high) })
   const whole = inside ? made(level, SIZE) : undefined, lines = edges.map(({ level, most }) => most < 2 ? undefined : made(level, 1))
   /** [water, ground] as one of these says it, from the four values around a spot. */
   const read = (of, up, p, q) => {
