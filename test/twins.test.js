@@ -35,3 +35,17 @@ test('a foot steps back from the tower on it', () => {
   assert.equal(b, tower)
   assert.equal(c, side)
 })
+
+test('a scanned dome of thousands of walls is held apart within a second, each lap where it lies', () => {
+  const walls = [], ring = (radius, turn, top) => {
+    const at = k => [Math.cos((k + turn) / 720 * 2 * Math.PI) * radius, Math.sin((k + turn) / 720 * 2 * Math.PI) * radius]
+    for (let k = 0; k < 720; k++) walls.push({ kind: 19, corners: [[...at(k), 0], [...at(k + 1), 0], [...at(k + 1), top], [...at(k), top]].map(p => ({ p })) })
+  }
+  for (let lap = 0; lap < 5; lap++) ring(60 + lap * 2, 0, 30)
+  // Two on the same line, once over: the later one moves.
+  const [first] = walls, twin = { kind: 19, corners: first.corners.map(({ p }) => ({ p: [...p] })) }
+  walls.push(twin)
+  const began = performance.now(), drawn = apart(walls)
+  assert.ok(performance.now() - began < 1000)
+  assert.deepEqual(drawn.map((wall, i) => wall === walls[i] ? -1 : i).filter(i => i >= 0), [3600])
+})

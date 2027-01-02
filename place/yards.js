@@ -17,6 +17,7 @@ import { ownLawns } from '../src/yards/lawns.js'
 import { calmLawns, layOut } from '../src/yards/plan.js'
 import { findSidewalks } from '../src/yards/sidewalks.js'
 import { GROUND, blur, dropSpecks, roofShift, yardMap } from '../src/yards/yard-map.js'
+import { spread } from '../src/yards/spread.js'
 
 // Where people leave their cars along the curb.
 const PARKED = ['minor', 'tertiary']
@@ -183,19 +184,19 @@ export function partOf({ rings, ids, shared, streets, wide, circles = [] }, side
   }
   for (const rings of [...sands, ...large.map(ring => [ring])]) stamp(kept, width, height, rings)
   for (let i = 0; i < kept.length; i++) if (kept[i] > 127) homely[i] = 0
-  const roadsOf = parts => Uint8Array.from(fillShapes(parts, width, height), value => value > .5 ? 1 : 0), streetsOnly = roadsOf(parts), narrow = roadsOf(lanes), driven = roadsOf(mapped)
+  const roadsOf = parts => spread(Uint8Array, fillShapes(parts, width, height), value => value > .5 ? 1 : 0), streetsOnly = roadsOf(parts), narrow = roadsOf(lanes), driven = roadsOf(mapped)
   // The lanes between the cars of a car park are one pour with the bays.
   return { kept, all, homes, avenues, circled, narrow: narrow.map((value, i) => value || driven[i]), painted: fillShapes(painted, width, height), homely, metre, rounds: roadsOf(inner), roads: streetsOnly.map((value, i) => value || narrow[i]), trimmed: streetsOnly.map((value, i) => value || narrow[i] && homely[i]) }
 }
 
 /** Bare earth, running tracks and painted courts: too strong a colour for paving or dry grass, and large. The photograph shows them best. */
 function vivid({ image, infrared, roofs, roads, width, height, metre }) {
-  const spots = Uint8Array.from(roofs, (roof, i) => {
+  const spots = spread(Uint8Array, roofs, (roof, i) => {
     const r = image[i * 4], g = image[i * 4 + 1], b = image[i * 4 + 2]
     if (roof || roads[i] || r + g + b < 200 || infrared && infrared[i] > r * 1.3 + 12) return 0
     return r > g * 1.15 && r > b * 1.32 || b > r * 1.35 && b > g * 1.08 ? 1 : 0
   })
-  const reach = Math.max(1, Math.round(metre * 1.5)), dense = blur(blur(spots, width, height, reach), width, height, reach), large = Uint8Array.from(dense, value => value > .45 ? 1 : 0)
+  const reach = Math.max(1, Math.round(metre * 1.5)), dense = blur(blur(spots, width, height, reach), width, height, reach), large = spread(Uint8Array, dense, value => value > .45 ? 1 : 0)
   dropSpecks(large, width, height, 260 * metre * metre)
   return blur(large, width, height, Math.max(1, Math.round(metre)))
 }
@@ -219,7 +220,7 @@ function roofsOf(rings, picture) {
     const [x, y] = shifts.get(ring)
     return x || y ? [ring, ring.map(([p, q]) => [p + x, q + y])] : [ring]
   })
-  const roofs = Uint8Array.from(fillShapes(moved.flatMap(ring => ring.map((a, k) => strip(a, ring[(k + 1) % ring.length], .65 * metre))), width, height), value => value > .5 ? 1 : 0)
+  const roofs = spread(Uint8Array, fillShapes(moved.flatMap(ring => ring.map((a, k) => strip(a, ring[(k + 1) % ring.length], .65 * metre))), width, height), value => value > .5 ? 1 : 0)
   fillRings(moved, width, height).forEach((value, i) => { if (value > 127) roofs[i] = 1 })
   return { roofs, shifts }
 }
@@ -436,11 +437,11 @@ function halved({ size, rgb }) {
 function trimStreets({ paved, kind, hard, homely, roads, width, height, metre }) {
   const reach = Math.max(1, Math.round(1.5 * metre)), grown = (mask, times) => {
     // Three narrow means come close to a round spread.
-    let plane = Float32Array.from(mask)
-    for (let i = 0; i < times; i++) plane = Float32Array.from(blur(plane, width, height, reach), value => value > .004 ? 1 : 0)
+    let plane = new Float32Array(mask)
+    for (let i = 0; i < times; i++) plane = spread(Float32Array, blur(plane, width, height, reach), value => value > .004 ? 1 : 0)
     return plane
   }
-  const near = grown(roads, 3), wide = grown(roads, 5), beyond = grown(Uint8Array.from(paved, (value, i) => value > 140 && !near[i] && wide[i] ? 1 : 0), 3)
+  const near = grown(roads, 3), wide = grown(roads, 5), beyond = grown(spread(Uint8Array, paved, (value, i) => value > 140 && !near[i] && wide[i] ? 1 : 0), 3)
   // New tarmac that mirrors the sky is as blue as a pool, but nobody digs one within a car's length of the street.
   for (let i = 0; i < paved.length; i++) if (near[i] && kind[i] === GROUND.pool) {
     kind[i] = GROUND.shade
@@ -513,16 +514,16 @@ function dropLawns({ paved, kind, homely, roads, winter, x0, y0, side, width, he
 function smoothEdges({ paved, kind, homely, roads, width, height, metre }) {
   const reach = Math.max(1, Math.round(metre * .9)), twice = plane => blur(blur(plane, width, height, reach), width, height, reach)
   // The street itself says nothing, or paving would draw back from the curb.
-  const sums = twice(Float32Array.from(paved, (value, i) => roads[i] ? 0 : value)), known = twice(Float32Array.from(roads, road => road ? 0 : 1))
+  const sums = twice(spread(Float32Array, paved, (value, i) => roads[i] ? 0 : value)), known = twice(spread(Float32Array, roads, road => road ? 0 : 1))
   for (let i = 0; i < paved.length; i++) if (homely[i] && !roads[i] && kind[i] !== GROUND.pool) paved[i] = smooth(92, 164, sums[i] / Math.max(.05, known[i])) * 255
 }
 
 /** A lane that lies a few metres beside its place on the map leaves shreds of itself along the drawn one: paving along a street, narrower than any drive. */
 function dropShreds({ paved, kind, homely, lots, roads, width, height, metre }) {
   const mean = (plane, metres) => blur(plane, width, height, Math.max(1, Math.round(metres * metre)))
-  const along = mean(mean(Float32Array.from(roads), 3.5), 3.5), sure = Float32Array.from(paved, value => value > 127 ? 1 : 0)
+  const along = mean(mean(new Float32Array(roads), 3.5), 3.5), sure = spread(Float32Array, paved, value => value > 127 ? 1 : 0)
   // Full circles of paving only, grown back to their size.
-  const full = Float32Array.from(mean(sure, 1.3), value => value > .93 ? 1 : 0), whole = mean(full, 2)
+  const full = spread(Float32Array, mean(sure, 1.3), value => value > .93 ? 1 : 0), whole = mean(full, 2)
   for (let i = 0; i < paved.length; i++) if (paved[i] && !roads[i] && !lots[i] && homely[i] && along[i] > .002 && whole[i] < .01) {
     paved[i] = 0
     if (kind[i] === GROUND.paved || kind[i] === GROUND.bare) kind[i] = GROUND.shade
@@ -606,7 +607,7 @@ function roadTones({ image, roads, narrow, painted, rounds, kind, winter, walks,
   for (let i = 0; i < grey.length; i++) if (!sure[i] || Math.abs(grey[i] - usual) > usual * .4) grey[i] = sure[i] = 0
   const twice = plane => blur(blur(plane, width, height, reach), width, height, reach), sums = twice(grey), known = twice(sure)
   // Not up to the edge, where a drawn street may be narrower than its map says. But nearly: from the air the game sees spots of 4 m, and grass in them darkens a street. A lane is too narrow to lose anything.
-  const inner = blur(Float32Array.from(roads), width, height, Math.max(1, Math.round(metre * .7)))
+  const inner = blur(new Float32Array(roads), width, height, Math.max(1, Math.round(metre * .7)))
   // Round ends are drawn as wide as they are here.
   const firm = inner.map((value, i) => value > .985 && !narrow[i] || rounds[i] ? 1 : 0)
   return { green: concrete ? MEASURED : 1, firm, painted, shades: sums.map((value, i) => firm[i] || narrow[i] || painted[i] ? shadeOf((value + usual * .02) / (known[i] + .02), concrete) : 0) }
@@ -659,7 +660,7 @@ function woodland({ kind, width, height, metre }) {
   const w = width >> 1, h = height >> 1, leaves = new Float32Array(w * h), reach = Math.round(metre * 2.5)
   for (let i = 0; i < leaves.length; i++) { const what = kind[(i / w | 0) * 2 * width + i % w * 2]; leaves[i] = what === GROUND.canopy || what === GROUND.shade ? 1 : 0 }
   // Around a house somebody rakes, and grass grows between the trees.
-  const roofs = Float32Array.from(leaves, (_, i) => kind[(i / w | 0) * 2 * width + i % w * 2] === GROUND.roof ? 1 : 0), far = Math.round(metre * 5), near = blur(blur(roofs, w, h, far), w, h, far)
+  const roofs = spread(Float32Array, leaves, (_, i) => kind[(i / w | 0) * 2 * width + i % w * 2] === GROUND.roof ? 1 : 0), far = Math.round(metre * 5), near = blur(blur(roofs, w, h, far), w, h, far)
   return blur(blur(leaves, w, h, reach), w, h, reach).map((value, i) => smooth(.62, .9, value) * smooth(.06, .005, near[i]))
 }
 
@@ -667,7 +668,7 @@ function woodland({ kind, width, height, metre }) {
 function lay(pixels, size, { kept, mown, floor, metre, width, height, soft, hard, paved, kind, lots, gains, tones }, { x0, y0, from, to }) {
   const w = width >> 1, h = height >> 1, colour = [0, 0, 0], own = [0, 0, 0]
   // How much of the photograph itself shows, softly from one kind of ground to the next.
-  const grown = blur(Float32Array.from(kind, what => what === GROUND.growing ? .55 : what === GROUND.bare ? .35 : 0), width, height, 1), slabs = blur(Float32Array.from(kind, (what, k) => lots?.[k] ? .8 : what === GROUND.paved ? .35 : 0), width, height, 1)
+  const grown = blur(spread(Float32Array, kind, what => what === GROUND.growing ? .55 : what === GROUND.bare ? .35 : 0), width, height, 1), slabs = blur(spread(Float32Array, kind, (what, k) => lots?.[k] ? .8 : what === GROUND.paved ? .35 : 0), width, height, 1)
   for (let Y = from[1] * 2; Y < to[1] * 2; Y++) for (let X = from[0] * 2; X < to[0] * 2; X++) {
     const x = (X + .5) / 2 - x0 - .5, y = (Y + .5) / 2 - y0 - .5, xi = clamp(Math.floor(x), 0, width - 2), yi = clamp(Math.floor(y), 0, height - 2), fx = clamp(x - xi, 0, 1), fy = clamp(y - yi, 0, 1), k = yi * width + xi
     const edge = (paved[k] * (1 - fx) + paved[k + 1] * fx) * (1 - fy) + (paved[k + width] * (1 - fx) + paved[k + width + 1] * fx) * fy, stone = smooth(104, 152, edge)

@@ -1,5 +1,7 @@
 // Finds single tree crowns in an aerial photograph: round patches that are dark, green and darker
 // than any lawn. In closed forest crowns run together, so there it only says how far the forest reaches.
+import { smallest } from '../yards/spread.js'
+
 const RADII = [2.2, 3.1, 4.2, 5.5, 7.2]
 const ENOUGH = .42
 // Shade makes every difference smaller, so weigh dark pixels as if they stood in half light.
@@ -89,8 +91,11 @@ export function findCrowns(data, size, scale, known) {
   const shady = (cx, cy, radius) => {
     const reach = Math.max(2, Math.round(radius * 1.3)), around = []
     for (let y = Math.max(0, cy - reach); y <= Math.min(size - 1, cy + reach); y++) for (let x = Math.max(0, cx - reach); x <= Math.min(size - 1, cx + reach); x++) around.push(tone[y * size + x])
-    const quarter = around.sort((a, b) => a - b).slice(0, around.length >> 2)
-    return quarter.reduce((sum, value) => sum + value, 0) / quarter.length < dark
+    const quarter = around.length >> 2
+    smallest(around, quarter)
+    let sum = 0
+    for (let i = 0; i < quarter; i++) sum += around[i]
+    return sum / quarter < dark
   }
   // The mean over a square whose half side need not be a whole number of pixels.
   const mean = (x, y, half) => {
@@ -102,13 +107,22 @@ export function findCrowns(data, size, scale, known) {
   // A square as large as a circle has .89 of its radius for half a side.
   const halves = sizes.map(radius => radius * .886 / scale)
   const edge = Math.ceil(halves.at(-1) * 1.7) + 1
+  // For every size the squares of mean() around a spot, the crown and what lies around it, as steps from there. Far from the edge they are the same everywhere.
+  const squares = new Int32Array(halves.length * 8), areas = new Float64Array(halves.length * 2), count = halves.length
+  halves.flatMap(half => [half, half * 1.62]).forEach((half, k) => {
+    const middle = edge * 2, low = Math.max(0, Math.round(middle + .5 - half)) - middle, high = Math.max(low + 1, Math.round(middle + .5 + half) - middle)
+    squares.set([high * row + high, low * row + high, high * row + low, low * row + low], k * 4)
+    areas[k] = (high - low) * (high - low)
+  })
   for (let y = edge; y < size - edge; y++) {
     for (let x = edge; x < size - edge; x++) {
       const at = y * size + x
       if (leaves[at] < .2 || mean(x, y, 1.5) < ENOUGH) continue
       let best = 0, which = 0
-      for (let i = 0; i < halves.length; i++) {
-        const inner = mean(x, y, halves[i]), outer = mean(x, y, halves[i] * 1.62)
+      const spot = y * row + x
+      for (let i = 0, k = 0; i < count; i++, k += 8) {
+        const inner = (total[spot + squares[k]] - total[spot + squares[k + 1]] - total[spot + squares[k + 2]] + total[spot + squares[k + 3]]) / areas[i * 2]
+        const outer = (total[spot + squares[k + 4]] - total[spot + squares[k + 5]] - total[spot + squares[k + 6]] + total[spot + squares[k + 7]]) / areas[i * 2 + 1]
         // The ring around a crown that stands alone is bare.
         const ring = (outer * 2.62 - inner) / 1.62
         const value = (inner - ring * .55) * (1 + i * .11)

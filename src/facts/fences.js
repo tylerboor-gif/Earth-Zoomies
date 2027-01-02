@@ -258,7 +258,7 @@ export function goesOn({ a, b }, bits, wide, deep, stop) {
 }
 
 /** Whether it is of wire: low, and hardly in the way of the light of the scanner. */
-export const isOpen = ({ tall, solid, dense }) => tall < 1.45 && !(solid > .12 || dense > 1.3)
+export const isWire = ({ tall, solid, dense }) => tall < 1.45 && !(solid > .12 || dense > 1.3)
 
 /** Which share of a fence lies on such lines. Both ends from 0 to 1 across and down the tile. Scan and photograph are up to two metres apart. */
 export function whiteShare(bits, [u0, v0], [u1, v1]) {

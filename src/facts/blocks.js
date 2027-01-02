@@ -2,6 +2,7 @@
 // Together they are the house: the roof is the highest of them everywhere. So a split level gets its two heights and a wing its own gable,
 // where the outline on a map knows neither. After tools/showcase/s2_roofs.py and s3_blocks.py, which made the test area.
 import { mainAngle } from '../city/roofs.js'
+import { spread } from '../yards/spread.js'
 
 const TOL = .09 // metres from a slope that still belong to it
 const CAP = 3.4, GROUND_COST = 1.7, BLOCK_COST = 9, PLANE_COST = 4
@@ -628,7 +629,7 @@ function openOn({ blocks, angle }, near) {
   const found = []
   while (found.length < 2 && met.reduce((sum, one) => sum + (one === 1 ? 1 : 0), 0) > 3) {
     let best, most = 3.9
-    const worth = Float32Array.from(met, (one, at) => one === 1 ? 1 : one === 2 || !holds(low[0] + at % wide + .5, low[1] + Math.floor(at / wide) + .5) ? -9 : -.5)
+    const worth = spread(Float32Array, met, (one, at) => one === 1 ? 1 : one === 2 || !holds(low[0] + at % wide + .5, low[1] + Math.floor(at / wide) + .5) ? -9 : -.5)
     for (let j0 = 0; j0 < deep; j0++) for (let i0 = 0; i0 < wide; i0++) for (let j1 = j0 + 1; j1 < deep; j1++) {
       let sum = 0
       for (let i1 = i0; i1 < wide; i1++) {

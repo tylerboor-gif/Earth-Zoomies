@@ -44,7 +44,9 @@ export function friezeBand(parts, material, x0, x1, z0, z1, y, height, out = .12
     for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * Math.max(.125, Math.round(length / (height * 4) * 8) / 8))
     parts.add(material, g.rotateY(turn).translate(x, y + height / 2, z))
   }
-  const w = x1 - x0 + out * 2, d = z1 - z0 + out * 2, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2
+  // The sides run between the front and the back: with their ends in the same plane as those, every corner flickered.
+  const from = z0 - out + (sides.includes('n') ? .3 : 0), to = z1 + out - (sides.includes('s') ? .3 : 0)
+  const w = x1 - x0 + out * 2, d = to - from, cx = (x0 + x1) / 2, cz = (from + to) / 2
   if (sides.includes('s')) face(w, cx, z1 + out - .15, 0)
   if (sides.includes('n')) face(w, cx, z0 - out + .15, Math.PI)
   if (sides.includes('e')) face(d, x1 + out - .15, cz, Math.PI / 2)
