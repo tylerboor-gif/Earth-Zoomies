@@ -682,7 +682,7 @@ void UZoomiesPace::WarmUp(double Seconds)
 		if (Inner->Waited < 1) return;
 		Ahead->AddOwn();
 		// Finished land first: the test area and the wonders need the most.
-		if (!Inner->Finished.IsEmpty()) AddTestArea();
+		AddTestArea();
 		AddRest();
 		Inner->bFinished = true;
 		Show(true);
