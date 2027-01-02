@@ -18,6 +18,7 @@
 #include "ZoomiesPortal.h"
 #include "ZoomiesWonder.h"
 #include "ZoomiesWonderBook.h"
+#include "ZoomiesWork.h"
 
 #define LOCTEXT_NAMESPACE "ZoomiesPortals"
 
@@ -203,6 +204,7 @@ void UZoomiesPortals::FindFoot(const FVector& At)
 
 void UZoomiesPortals::StandGates(int32 Index)
 {
+	const FZoomiesWork Doing(TEXT("wonder: its gates"));
 	const FWonderFacts& Facts = AllWonders()[Index];
 	if (!Gates) { bFootFound = false; LowFoot = Facts.Base; }
 	Gates = GetWorld()->SpawnActor<AZoomiesPortal>(AZoomiesPortal::StaticClass(), Stand(Facts));
@@ -234,12 +236,14 @@ void UZoomiesPortals::OnBook()
 		UE_LOG(LogZoomies, Error, TEXT("A wonder did not load. Its gate stays closed."));
 		return;
 	}
+	const FZoomiesWork Doing(TEXT("wonder: its water, fire and air"));
 	Wonder = GetWorld()->SpawnActor<AZoomiesWonder>(AZoomiesWonder::StaticClass(), FTransform(Stage));
 	Wonder->Build(Book);
 }
 
 void UZoomiesPortals::Forget()
 {
+	const FZoomiesWork Doing(TEXT("wonder: gone"));
 	if (Loading) Loading->CancelHandle();
 	Loading.Reset();
 	if (Wonder) Wonder->Destroy();
@@ -266,6 +270,7 @@ void UZoomiesPortals::TryGates(const FVector& From, const FVector& To)
 
 void UZoomiesPortals::Enter(bool bLow, int32 Way, const FVector& At)
 {
+	const FZoomiesWork Doing(TEXT("wonder: going in"));
 	const FWonderFacts& Facts = AllWonders()[Near];
 	bLowUsed = bLow;
 	WayIn = Way;
