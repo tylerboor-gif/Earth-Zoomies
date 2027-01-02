@@ -128,13 +128,15 @@ export const NUMBERS = 8
 export const treeRow = ({ x, y, tall, wide, slim, turn, base, cone }) => [x, y, tall, wide, slim, turn, base, cone]
 
 // Metres: from here on a plant is a tree.
-const TREE = 2.6
+const TREE = 2.6, FELLED = 6
 const ROUND = [KIND.oak, KIND.maple, KIND.linden, KIND.locust, KIND.birch]
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value))
 
 /** Which kind looks like a tree so tall and so wide, and how tall it is drawn then. green: 1 if it keeps its leaves in winter, 2 if not. kind: what usually grows there. */
 export function kindFor(tall, width, kind, green, seed) {
   const fit = (one, low, high) => ({ kind: one, tall: clamp(width / SPECIES[one].spread, tall * low, tall * high) }), ratio = width / tall, needles = !SPECIES[kind].broad
+  // A cedar or a magnolia is as wide as it is high.
+  if (green === 1 && ratio > .7 && tall > 7) return fit(KIND.oak, .9, 1.25)
   if (green === 1 || needles && green !== 2) return ratio < .28 ? fit(KIND.cypress, .9, 1.35) : tall > 11 ? fit(kind === KIND.spruce ? kind : KIND.pine, .9, 1.15) : ratio < .75 ? fit(KIND.spruce, .9, 1.35) : fit(KIND.olive, .9, 1.2)
   if (kind === KIND.blossom && tall < 7.5 && ratio > .5) return fit(kind, .9, 1.25)
   if (!needles && !ROUND.includes(kind) && kind !== KIND.blossom) return fit(kind, .9, 1.25)
@@ -146,18 +148,22 @@ export function kindFor(tall, width, kind, green, seed) {
  * Puts the trees that the scan shows in yards in the place of those that were guessed from above.
  * list: the planted ones, [east, north, height of the ground, tall, kind, seed, light, warm]. rows: of treeRow(), in the same metres, reach: how far around `middle` the scan shows them.
  * crowns: [{ east, north, radius, light, warm, green }] of the summer photograph, green as kindFor() has it and 3 where nothing grows. leaves(east, north, radius): which share of a spot is green there, or nothing where nobody knows.
- * bare(east, north): whether the scan saw nothing but the ground. closed(east, north): a wood, which stays as it is. ground(east, north): its height. years: how long ago the scan was made.
+ * gone(east, north, radius, tall): whether the photograph shows nothing but lawn in the sun there. bare(east, north): whether the scan saw nothing but the ground. closed(east, north): a wood, which stays as it is. ground(east, north): its height. years: how long ago the scan was made.
  * Returns { trees, bushes }, both as lists like `list`.
  */
-export function plantYards(list, { rows, reach, middle, crowns, leaves, bare, closed, ground, years }) {
+export function plantYards(list, { rows, reach, middle, crowns, leaves, gone, bare, closed, ground, years }) {
   const cell = 12, key = (x, y) => Math.floor(x / cell) * 8192 + Math.floor(y / cell), binned = (all, at) => { const bins = new Map(); for (const one of all) { const [x, y] = at(one), k = key(x, y); bins.has(k) ? bins.get(k).push(one) : bins.set(k, [one]) } return bins }
   const around = (bins, x, y) => { const found = []; for (let i = -1; i < 2; i++) for (let j = -1; j < 2; j++) found.push(...bins.get(key(x + i * cell, y + j * cell)) ?? []); return found }
-  const yard = [], bushes = [], photo = binned(crowns, ({ east, north }) => [east, north]), old = binned(list.filter(one => !SPECIES[one[4]].low), one => one)
+  const yard = [], bushes = [], empty = [], photo = binned(crowns, ({ east, north }) => [east, north]), old = binned(list.filter(one => !SPECIES[one[4]].low), one => one)
   const nearest = (bins, x, y, at, most) => { let best, least = most; for (const one of around(bins, x, y)) { const [u, v] = at(one), away = Math.hypot(u - x, v - y); if (away < least) { least = away; best = one } } return best }
+  const all = binned(Array.from({ length: rows.length / NUMBERS }, (_, i) => rows.subarray(i * NUMBERS, (i + 1) * NUMBERS)).filter(([, , tall]) => tall > 3), one => one)
+  // A tall tree that stands alone and has been felled since. Among others one can't tell, and it matters less.
+  const felled = (x, y, tall, wide) => gone && tall > FELLED && wide > 2.2 && years > 0 && around(all, x, y).reduce((sum, one) => { const away = Math.hypot(one[0] - x, one[1] - y); return away > .01 && away < 12 ? sum + one[3] ** 2 : sum }, 0) < 144 * .3 && gone(x, y, wide, tall)
   for (let i = 0; i < rows.length; i += NUMBERS) {
     const [x, y, tall, wide, slim, turn] = rows.subarray(i, i + NUMBERS), share = leaves?.(x, y, Math.max(.8, wide * .8))
     // Swings, parked cars and trees that are gone since are not green in summer.
     if (share !== undefined && share < (tall < TREE ? .4 : .3) || share === undefined && tall < TREE) continue
+    if (felled(x, y, tall, wide)) { empty.push([x, y, wide]); continue }
     const seed = Math.abs(Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1, seen = nearest(photo, x, y, ({ east, north }) => [east, north], Math.max(2.5, wide + 1)), like = nearest(old, x, y, one => one, 11.9)
     const light = seen?.light ?? like?.[6] ?? .3 + seed * .3, warm = seen?.warm ?? like?.[7] ?? .3 + seed * .3
     if (tall < TREE) {
@@ -175,6 +181,7 @@ export function plantYards(list, { rows, reach, middle, crowns, leaves, bare, cl
     const [x, y, , tall, kind] = one
     if (SPECIES[kind].low || Math.hypot(x - middle[0], y - middle[1]) > reach || closed(x, y)) return true
     for (const other of around(mine, x, y)) if (Math.hypot(other[0] - x, other[1] - y) < Math.max(2.4, other.wide + 1)) return false
+    if (empty.some(([u, v, wide]) => Math.hypot(u - x, v - y) < wide + 1)) return false
     if (!bare(x, y)) return true
     // Nothing stood there. A young tree may have been planted since, a large dark spot is a shadow on the lawn.
     const seen = nearest(photo, x, y, ({ east, north }) => [east, north], 2.5)

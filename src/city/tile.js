@@ -28,7 +28,8 @@ import { roadWidths } from './road-widths.js'
 import { wallOfDrive } from '../yards/driveways.js'
 import { driveBeside, pathToDrive, straightTo, walksToStreet } from '../facts/drives.js'
 import { addOpenRoofs, addTrueChimneys } from '../facts/fittings.js'
-import { NUMBERS, whiteShare } from '../facts/fences.js'
+import { goesOn, NUMBERS, toCorners, whiteShare } from '../facts/fences.js'
+import { inside } from '../facts/unmapped.js'
 import { withGuesses } from '../facts/guessed.js'
 import { blockRoof, takeHouses } from '../facts/house.js'
 import { takeList } from '../facts/list.js'
@@ -768,11 +769,21 @@ function classify(whole, street, places, lat, lon, surveys, groundAt) {
 }
 
 /** Fences from the laser scan in metres, and whether the photograph shows them white: those that meet are of one colour. */
-function fencesOf({ fences, white }, wide, deep) {
-  const list = Array.from({ length: fences.length / NUMBERS }, (_, i) => {
+function fencesOf({ fences, white }, wide, deep, homes, roadNear) {
+  const all = Array.from({ length: fences.length / NUMBERS }, (_, i) => {
     const [a, b, c, d, tall, solid, dense, seed] = fences.subarray(i * NUMBERS, (i + 1) * NUMBERS)
-    return { a: [(a - .5) * wide, (.5 - b) * deep], b: [(c - .5) * wide, (.5 - d) * deep], tall, solid, dense, seed, long: Math.hypot((c - a) * wide, (d - b) * deep), share: white ? whiteShare(white, [a, b], [c, d]) : seed * 91 % 1 < .15 ? 1 : 0 }
-  }), sums = new Map()
+    return { a: [(a - .5) * wide, (.5 - b) * deep], b: [(c - .5) * wide, (.5 - d) * deep], tall, solid, dense, seed }
+  }), sums = new Map(), onRoad = road => road && road.distance < road.half + .8, apart = ({ a, b }, x, y) => { const dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy))); return Math.hypot(a[0] + dx * t - x, a[1] + dy * t - y) }
+  const boxes = homes.map(({ metres: [ring] }) => ({ ring, box: footprintBounds(ring.map(([x, y]) => ({ x, y }))) })), stops = (one, x, y) =>
+    all.some(two => two !== one && apart(two, x, y) < .7) || boxes.some(({ ring, box }) => x > box[0] && y > box[1] && x < box[2] && y < box[3] && inside(ring, x, y)) || onRoad(roadNear(x, y, 14))
+  if (white) {
+    const longer = all.map(one => goesOn(one, white, wide, deep, (x, y) => stops(one, x, y)))
+    all.forEach((one, i) => Object.assign(one, { a: longer[i].a, b: longer[i].b, seen: longer[i].seen }))
+    toCorners(all)
+  }
+  // A short one that meets no other and that the photograph doesn't show is the rail of a porch.
+  const alone = one => !one.met && Math.hypot(one.a[0] - one.b[0], one.a[1] - one.b[1]) < 11 && !all.some(two => two !== one && [[one, two], [two, one]].some(([p, q]) => apart(p, ...q.a) < 1 || apart(p, ...q.b) < 1))
+  const list = all.filter(one => one.seen !== false || !alone(one)).map(one => ({ ...one, long: Math.hypot(one.a[0] - one.b[0], one.a[1] - one.b[1]), share: white ? whiteShare(white, ...[one.a, one.b].map(([x, y]) => [x / wide + .5, .5 - y / deep])) : one.seed * 91 % 1 < .15 ? 1 : 0 }))
   for (const { seed, long, share } of list) { const [all, pale] = sums.get(seed) ?? [0, 0]; sums.set(seed, [all + long, pale + long * share]) }
   return list.map(one => { const [all, pale] = sums.get(one.seed); return { ...one, white: pale > all * .5 } })
 }
@@ -824,7 +835,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   const urban = !building.adobe && isUrban(building) ? urbanLook(building, town.city) : undefined
   const colour = urban?.colour ?? (building.adobe ? undefined : isHome(kind) ? building.paint : aged(building.paint)) ?? look.colour
   // The spires of a great church are stone to the tip.
-  const roofColour = building.cap ?? (kind === 'church' && building.height > 60 ? colour : look.roofColour)
+  const roofColour = building.cap ?? building.roofTone ?? (kind === 'church' && building.height > 60 ? colour : look.roofColour)
   mesh.corner = [building.x, building.y].map(value => Math.floor(clamp(value / EXTENT, 0, .999) * PATCHES))
   mesh.seed = seed
   mesh.unseen = Boolean(building.unseen)
@@ -1464,7 +1475,7 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
   classify(whole, street, spots, lat, lon, surveys, groundAt)
   mesh.yards = new HomeYards()
   if (refinements?.laid) mesh.yards.laid = refinements.laid.map(({ points, half }) => ({ half, line: points.map(([u, v]) => [(u - .5) * wide, (.5 - v) * deep]) }))
-  if (refinements?.fences) mesh.yards.fences = fencesOf(refinements, wide, deep)
+  if (refinements?.fences) mesh.yards.fences = fencesOf(refinements, wide, deep, whole, roadNear)
   // Where the photograph of winter shows cars along the curb: nowhere else, then.
   if (refinements?.parked) mesh.yards.parked = Array.from({ length: refinements.parked.length / 4 }, (_, i) => {
     const [u, v, east, up] = refinements.parked.subarray(i * 4, i * 4 + 4), road = roadNear((u - .5) * wide + east, (.5 - v) * deep + up, 6)
@@ -1491,6 +1502,7 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
       if (building.rings.length) solid.push(building)
       continue
     }
+    building.roofTone = refinements?.roofs?.[building.id]
     const drive = refinements?.yards?.[building.id]
     // Old houses side by side have none, and nobody makes one up for them.
     if (drive?.none) building.driveless = true

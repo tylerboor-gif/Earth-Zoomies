@@ -300,14 +300,21 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
   let bushy = [], standing = list
   if (scan && yards && dry <= .2) {
     const [dx, dy] = [(yards.lon - lon) * metres.east, (yards.lat - lat) * metres.north], rows = yards.rows.map((value, i) => i % 8 === 0 ? value + dx : i % 8 === 1 ? value + dy : value)
-    const grows = leafy && ((east, north, radius) => {
-      const step = wide / SPOTS, reach = Math.ceil(radius / step), i = Math.floor((east / wide + .5) * SPOTS), j = Math.floor((.5 - north / deep) * SPOTS)
-      let green = 0, many = 0
-      for (let v = -reach; v <= reach; v++) for (let u = -reach; u <= reach; u++) { const at = (j + v) * SPOTS + i + u; if (Math.hypot(u, v) * step <= radius + step * .6 && i + u >= 0 && j + v >= 0 && i + u < SPOTS && j + v < SPOTS) { many++; green += leafy[at >> 3] >> (at & 7) & 1 } }
-      return many ? green / many : 0
-    })
+    // Which share of the spots around a place has a layer of crowns.js, and only of those that `only` picks.
+    const shareOf = (layer, east, north, radius, only) => {
+      const step = wide / SPOTS, reach = Math.ceil(radius / step), i = Math.floor((east / wide + .5) * SPOTS), j = Math.floor((.5 - north / deep) * SPOTS), from = layer * SPOTS * SPOTS / 8
+      let sum = 0, many = 0
+      for (let v = -reach; v <= reach; v++) for (let u = -reach; u <= reach; u++) {
+        const at = (j + v) * SPOTS + i + u, away = Math.hypot(u, v) * step
+        if (away <= radius + (only ? 0 : step * .6) && (!only || only(away, -v * step)) && i + u >= 0 && j + v >= 0 && i + u < SPOTS && j + v < SPOTS) { many++; sum += leafy[from + (at >> 3)] >> (at & 7) & 1 }
+      }
+      return many ? sum / many : 0
+    }
+    const grows = leafy && ((east, north, radius) => shareOf(0, east, north, radius))
+    // No leaves, and no shade where the sun would throw it, which stands in the south all day: only lawn is left.
+    const gone = leafy && ((east, north, radius, tall) => shareOf(1, east, north, radius + .5) < .05 && shareOf(2, east, north, radius + tall * .5, (away, up) => away > radius * .6 && up > -radius * .3) < .05)
     const found = plantYards(list, {
-      rows, reach: yards.reach, middle: [dx, dy], years: new Date().getFullYear() - (scan.year ?? 2018), leaves: grows, bare: scan.bare,
+      rows, reach: yards.reach, middle: [dx, dy], years: new Date().getFullYear() - (scan.year ?? 2018), leaves: grows, gone, bare: scan.bare,
       crowns: sharp?.length ? Array.from({ length: sharp.length / 5 }, (_, i) => ({ east: (sharp[i * 5] - .5) * wide, north: (.5 - sharp[i * 5 + 1]) * deep, radius: sharp[i * 5 + 2], light: sharp[i * 5 + 3], warm: sharp[i * 5 + 4], green: kinds?.[i] ?? 0 })) : [],
       closed: (east, north) => { const s = east / wide + .5, t = .5 - north / deep; return outside(s, t) || inWood(s, t) }, ground: (east, north) => heightAt(east / wide + .5, .5 - north / deep),
     }), here = ([east, north]) => !outside(east / wide + .5, .5 - north / deep)

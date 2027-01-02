@@ -31,6 +31,12 @@ test('a station roof leaves the buildings and gets a platform on each side of th
   for (const { middle, wide } of stations) for (const track of [0, 4]) assert.ok(Math.abs(middle[0] - track) - wide > 1.5)
 })
 
+test('the outline of the bridge itself is no building', () => {
+  const pieces = readTracks(layerOf(tracks), toMetres, 4096), shop = { level: 0, area: 300, metres: box(12, -10, 30, 10) }, whole = [shop, { level: 0, area: 900, metres: box(-4, -50, 8, 50) }]
+  assert.equal(takeStations(whole, pieces).length, 0)
+  assert.deepEqual(whole, [shop])
+})
+
 test('the street under the deck stays open, apart from the columns', () => {
   const pieces = readTracks(layerOf(tracks), toMetres, 4096)
   const solids = buildElevated(new Recorder(), pieces, [], { groundAt: () => 10, own: () => true, steel: true })

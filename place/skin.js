@@ -406,6 +406,20 @@ function pave(paving, { corners, kind, flag, family, seed, colour }) {
   } else paving.face('Paving', points, up, kind === 39 ? points.map(([x, y]) => [x, y]) : st, colour, kind, [one.width, seed])
 }
 
+/** Ties and rails on a railway deck, which is given as left and right at its beginning, then right and left at its end, with metres beside the track and along it. */
+function layTrack(skin, [left, right, , end]) {
+  const wide = left.u - right.u, long = end.v - left.v
+  if (!(Math.abs(wide) > 1 && long > .1)) return
+  const at = (u, v, up) => { const s = (left.u - u) / wide, t = (v - left.v) / long; return left.p.map((value, i) => value + (right.p[i] - value) * s + (end.p[i] - value) * t + (i === 2 ? up : 0)) }
+  const out = [left.p[0] - right.p[0], left.p[1] - right.p[1]].map(value => value / wide), flat = points => points.map(([x, y]) => [x, y])
+  const strip = (slot, u0, u1, v0, v1, up, colour) => { const points = [at(u1, v0, up), at(u0, v0, up), at(u0, v1, up), at(u1, v1, up)]; skin.face(slot, points, [0, 0, 1], flat(points), colour) }
+  for (let k = Math.ceil(left.v / .7); k * .7 + .24 < end.v; k++) strip('Trim', -1.25, 1.25, k * .7, k * .7 + .24, .07, k % 5 ? [58, 50, 43] : [74, 65, 56])
+  for (const middle of [-.72, .72]) {
+    strip('Metal', middle - .045, middle + .045, left.v, end.v, .2, [172, 168, 162])
+    for (const side of [-1, 1]) { const u = middle + side * .045, points = [at(u, left.v, 0), at(u, end.v, 0), at(u, end.v, .2), at(u, left.v, .2)]; skin.face('Metal', points, [out[0] * side, out[1] * side, 0], points.map(([x, y, z]) => [x + y, z]), [112, 78, 56]) }
+  }
+}
+
 /** Everything of a building that shows from outside. detail: BARE, FLAT or FULL. wires: takes the lines that hang over streets, two ends each. */
 export function skinOf(mesh, range, detail, wires) {
   const skin = new Skin(), paving = new Skin(), { walls: asMapped, faces } = strokes(mesh, range, detail > 0), walls = apart(asMapped).map(wall => stepped(wall, range.building))
@@ -423,6 +437,8 @@ export function skinOf(mesh, range, detail, wires) {
       pave(paving, face)
       continue
     }
+    // The deck of a railway above the street, which goes on below as all else does. Without rails it looks like a long roof from the air.
+    if (kind === 6 && face.family === 4 && !building && corners.length === 4 && n[2] > .9) layTrack(skin, corners)
     if (kind === 7) {
       drawSign(skin, face, mesh.names)
       continue
@@ -456,7 +472,7 @@ export function skinOf(mesh, range, detail, wires) {
     const use = flag & 15, slot = ROOFS[kind] ?? ([1, 5].includes(kind) ? 'Siding' : kind === 2 || kind === 0 && use === 6 ? 'Brick' : kind === 0 && use === 7 || kind === 12 || kind === 17 ? 'Stone' : kind === 0 && use === 8 ? 'Soil' : kind === 0 ? 'Trim'
       : kind === 14 ? 'Glass' : kind === 10 ? 'Metal' : kind === 3 ? 'Stucco' : 'Concrete')
     // Without its photograph the browser game lifts shingles by the same share.
-    const paint = kind === 20 ? shade(colour, 1.3) : colour
+    const measured = building?.roofTone && (kind === 20 || kind === 21), paint = kind === 20 && !measured ? shade(colour, 1.3) : colour
     if (kind === 15 && building && detail > BARE && corners.length === 4 && Math.abs(n[2]) < .02) {
       const [low, high] = [Math.min, Math.max].map(pick => pick(...corners.map(({ v }) => v))), [a, b] = corners
       if (low < .3 && high > 2.6 && high < 7 && Math.abs(a.p[2] - b.p[2]) < .01 && Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1]) > .9) {
@@ -466,8 +482,8 @@ export function skinOf(mesh, range, detail, wires) {
     }
     // Panels are given in the order of their corners, whichever way they face.
     const points = corners.map(({ p }) => p), uvs = corners.map(({ p, u, v }) => u || v ? [u, v] : [p[0] + p[1], p[2]])
-    // Shingles and tiles take the colour of this roof from the photo, which keeps it as one patch under the house.
-    skin.face(slot, points, n, uvs, paint, 0, building && (kind === 20 || kind === 21) ? spot ??= spotOf(building, mesh) : undefined)
+    // Shingles and tiles take the colour of this roof from the photo, which keeps it as one patch under the house, unless it was measured, see src/facts/roof-colours.js.
+    skin.face(slot, points, n, uvs, paint, measured ? 255 : 0, building && (kind === 20 || kind === 21) ? spot ??= spotOf(building, mesh) : undefined)
     if (detail < FULL || face.box !== undefined) continue
     // The boards under an eave, and the backs of gutters and trim, which are single sheets.
     if (kind >= 20 && kind <= 22 && n[2] > .1 && n[2] < .999 && !face.small) skin.face('Trim', points.map(([x, y, z]) => [x, y, z - .16]), n.map(value => -value), uvs, [218, 215, 205])

@@ -248,15 +248,18 @@ const WORK = {
   photo: async job => {
     // The sharp photograph shows the ground without its trees and houses, and has to know where they are.
     const land = job.zoom > 17 ? (await ask('landscape', job).catch(() => undefined))?.land : undefined, lots = land ? undefined : (await ask('lots', job).catch(() => undefined))?.lots
-    const { drives: seen, walks, bays, parked, white, crowns, kinds, leafy, closed, woods, ...picture } = await painterOf((job.x + job.y) % PAINTERS).ask('photo', { ...job, lots, land: land && { rings: land.rings, ids: land.ids, streets: land.streets, wide: land.wide, stone: land.stone, circles: land.circles } })
+    const { drives: seen, walks, bays, parked, white, roofs, crowns, kinds, leafy, closed, woods, ...picture } = await painterOf((job.x + job.y) % PAINTERS).ask('photo', { ...job, lots, land: land && { rings: land.rings, ids: land.ids, streets: land.streets, wide: land.wide, stone: land.stone, circles: land.circles } })
     // Garages move to where the real drives end, so that the drive of the house and the one in the photograph are one.
     if (crowns?.length) Object.assign(placeOf(job.x, job.y), { sharp: crowns, kinds, leafy, closed, woods })
     // A door that turns into a garage while he looks at it would look like a fault, so that waits as the true forms do.
     const place = placeOf(job.x, job.y), spots = seen && place.wide && middlesOf(land, place), drives = spots ? gates.sift(seen, id => spots.get(id), performance.now()) : seen
-    const more = drives && Object.keys(drives).length || walks?.length || bays?.length || parked || white
-    if (more || crowns?.length) void (more ? ask('improve', { ...placed(job), drives, walks, bays, parked, white }) : Promise.resolve()).then(async better => {
+    const more = drives && Object.keys(drives).length || walks?.length || bays?.length || parked || white || roofs && Object.keys(roofs).length
+    const came = performance.now()
+    if (more || crowns?.length) void (more ? ask('improve', { ...placed(job), drives, walks, bays, parked, white, roofs }) : Promise.resolve()).then(async better => {
       if (better?.gone) return
       if (better) self.postMessage({ op: 'better', ...placed(job), ...better })
+      // Before this line every drive, parked car, fence and roof has a guessed place or colour. Whoever takes pictures waits for it.
+      if (better) console.log(`Tile ${keyOf(job.x, job.y)} stands as its photograph shows it, ${((performance.now() - came) / 1000).toFixed(1)} s after that came.`)
       // Trees that stood where the drives and walks are now move aside, and the sharp photograph knows more of them.
       if (placeOf(job.x, job.y).planted) self.postMessage({ op: 'trees', ...placed(job), ...await trees(job) })
     }).catch(error => console.warn(`The drives of ${keyOf(job.x, job.y)}: ${error.message}`))
