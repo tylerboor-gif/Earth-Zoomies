@@ -115,15 +115,17 @@ function partOf({ rings, ids, streets, wide, circles = [] }, side, x0, y0, width
     all.push(ring)
     if (area > SMALLEST && area < LARGEST) homes.push({ id: ids?.[index] ?? `unnamed ${index}`, ring, middle: ring.reduce(([x, y], [p, q]) => [x + p / count, y + q / count], [0, 0]) })
   }
-  const parts = [], lanes = [], roads = new VectorTile(new PbfReader(new Uint8Array(streets))).layers.transportation
+  const parts = [], lanes = [], mapped = [], roads = new VectorTile(new PbfReader(new Uint8Array(streets))).layers.transportation
   for (let i = 0; i < (roads?.length ?? 0); i++) {
     const feature = roads.feature(i), size = ROADS[feature.properties.class], half = size / 2 * metre
-    if (feature.type !== 2 || !half || feature.properties.brunnel === 'tunnel' || /driveway|parking/.test(feature.properties.service ?? '')) continue
+    if (feature.type !== 2 || !half || feature.properties.brunnel === 'tunnel' || /parking/.test(feature.properties.service ?? '')) continue
+    // A drive on the map is drawn like a lane, but the yards keep what the photograph shows of it.
+    const own = feature.properties.service === 'driveway'
     for (const line of feature.loadGeometry()) {
       const points = line.map(({ x, y }) => place(x / roads.extent, y / roads.extent))
       if (points.every(([x, y]) => x < -20 || y < -20 || x > width + 20 || y > height + 20)) continue
-      if (WALKED.includes(feature.properties.class)) avenues.push({ points, width: size })
-      for (let k = 1; k < points.length; k++) (feature.properties.class === 'service' ? lanes : parts).push(strip(points[k - 1], points[k], half))
+      if (!own && WALKED.includes(feature.properties.class)) avenues.push({ points, width: size })
+      for (let k = 1; k < points.length; k++) (own ? mapped : feature.properties.class === 'service' ? lanes : parts).push(strip(points[k - 1], points[k], half))
     }
   }
   // Round ends: the sidewalk goes around them, and not on along the middle of the street.
@@ -173,9 +175,9 @@ function partOf({ rings, ids, streets, wide, circles = [] }, side, x0, y0, width
   }
   for (const rings of [...sands, ...large.map(ring => [ring])]) stamp(kept, width, height, rings)
   for (let i = 0; i < kept.length; i++) if (kept[i] > 127) homely[i] = 0
-  const roadsOf = parts => Uint8Array.from(fillShapes(parts, width, height), value => value > .5 ? 1 : 0), streetsOnly = roadsOf(parts), narrow = roadsOf(lanes)
+  const roadsOf = parts => Uint8Array.from(fillShapes(parts, width, height), value => value > .5 ? 1 : 0), streetsOnly = roadsOf(parts), narrow = roadsOf(lanes), driven = roadsOf(mapped)
   // The lanes between the cars of a car park are one pour with the bays.
-  return { kept, all, homes, avenues, circled, narrow, homely, metre, rounds: roadsOf(inner), roads: streetsOnly.map((value, i) => value || narrow[i]), trimmed: streetsOnly.map((value, i) => value || narrow[i] && homely[i]) }
+  return { kept, all, homes, avenues, circled, narrow: narrow.map((value, i) => value || driven[i]), homely, metre, rounds: roadsOf(inner), roads: streetsOnly.map((value, i) => value || narrow[i]), trimmed: streetsOnly.map((value, i) => value || narrow[i] && homely[i]) }
 }
 
 /** Bare earth, running tracks and painted courts: too strong a colour for paving or dry grass, and large. The photograph shows them best. */
@@ -459,13 +461,13 @@ function roadTones({ image, roads, narrow, rounds, kind, winter, walks, patios, 
   const spot = (x, y) => (Math.min(winter.size - 1, Math.floor((y + y0 + .5) * scale)) * winter.size + Math.min(winter.size - 1, Math.floor((x + x0 + .5) * scale))) * 3
   const bare = (x, y) => { const i = spot(x, y); return winter.rgb[i] * .3 + winter.rgb[i + 1] * .59 + winter.rgb[i + 2] * .11 }
   // Maps are often some metres beside a lane, and the grass there says nothing of it.
-  const grass = (x, y) => { const i = spot(x, y); return winter.rgb[i + 1] > Math.max(winter.rgb[i], winter.rgb[i + 2]) + 4 }
+  const grass = (x, y) => { const i = spot(x, y); return winter.rgb[i + 1] > Math.max(winter.rgb[i], winter.rgb[i + 2]) + 4 || winter.rgb[i + 2] < winter.rgb[i + 1] * .85 }
   const slabs = winter ? walks.flat().filter(([x, y]) => x >= 0 && y >= 0 && x < width && y < height).map(([x, y]) => bare(x, y)).filter(value => value > 90) : []
   // Where no sidewalk runs, the concrete of drives tells it, and where there is none of that either, what the rest of the tile has.
   if (winter && slabs.length <= 150) for (const { near, far, pale } of patios) if (pale) for (let t = .25; t < .8; t += .05) { const [x, y] = [0, 1].map(k => near[k] + (far[k] - near[k]) * t), value = x >= 0 && y >= 0 && x < width && y < height ? bare(x, y) : 0; if (value > 90) slabs.push(value) }
   if (slabs.length > 150) stones.push(slabs.sort((a, b) => a - b)[Math.floor(slabs.length * .8)])
   const concrete = stones.at(-1)
-  for (let i = 0; i < grey.length; i++) if (roads[i] && (concrete || kind[i] !== GROUND.canopy && kind[i] !== GROUND.shade)) {
+  for (let i = 0; i < grey.length; i++) if ((roads[i] || narrow[i]) && (concrete || kind[i] !== GROUND.canopy && kind[i] !== GROUND.shade)) {
     if (concrete) {
       if (narrow[i] && grass(i % width, Math.floor(i / width))) continue
       grey[i] = bare(i % width, Math.floor(i / width))
