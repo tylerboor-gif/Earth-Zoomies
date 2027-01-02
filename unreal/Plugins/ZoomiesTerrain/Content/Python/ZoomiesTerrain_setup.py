@@ -4,7 +4,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 18
+VERSION = 19
 HOME = "/ZoomiesTerrain/Materials"
 NAME = "M_RealGround"
 EDIT = unreal.MaterialEditingLibrary
@@ -40,11 +40,15 @@ float Town = saturate((min(Photo.r, Photo.b) - 0.07f) / 0.12f) * (1.0f - smooths
 float3 Land = Photo * (1.0f - 0.5f * Along * Along * (0.35f + 0.65f * Town) * (1.0f - Far));
 // In a leafy suburb the trees hide roofs and streets the more, the flatter one looks. Without this a hard line showed where the
 // homes' own trees begin. Leafy is what is greenish but not as green as a meadow, over some 40 metres; fields of corn and
-// woods are as dark as treetops already, and bare land and city blocks have no green.
+// woods are as dark as treetops already, and bare land has no green.
+// The gray roofs of Paris, London and Chicago lie so close to it that noise made every second block leafy, and the city a meadow.
+// Over some 300 metres suburbs stay green and cities don't.
 float Texels = length(ddx(PhotoUV)) * 256.0f / max(length(ddx(Place)) * 0.01f, 0.0001f);
 float3 Mean = Texture2DSampleLevel(Whole, WholeSampler, PhotoUV, clamp(log2(max(40.0f * Texels, 0.0001f)), 0.0f, 3.5f)).rgb;
 float Green = (Mean.g - max(Mean.r, Mean.b)) / (Mean.r + Mean.g + Mean.b + 0.02f);
 float Leafy = smoothstep(-0.03f, 0.008f, Green) * (1.0f - 0.7f * smoothstep(0.06f, 0.14f, Green));
+float3 Around = Texture2DSampleLevel(Whole, WholeSampler, PhotoUV, clamp(log2(max(320.0f * Texels, 0.0001f)), 0.0f, 5.5f)).rgb;
+Leafy *= smoothstep(0.0f, 0.03f, (Around.g - max(Around.r, Around.b)) / (Around.r + Around.g + Around.b + 0.02f));
 float Hidden = Leafy * (1.0f - exp(-1.0f * (1.0f / max(1.0f - Along, 0.06f) - 1.0f))) * (1.0f - smoothstep(40.0f, 200.0f, Off));
 if (Hidden > 0.01f)
 {

@@ -14,6 +14,7 @@ FGroundPictures::FGroundPictures(const TSharedRef<FQuietDownloads, ESPMode::Thre
 	, Photos(MakeShared<FKeptFiles, ESPMode::ThreadSafe>(Downloads, TEXT("Photos"), 800))
 {
 	Bare->RememberMissing();
+	Photos->RememberMissing();
 }
 
 void FGroundPictures::FetchBare(const FPictureKey& Key, std::function<void(EBareAnswer, std::vector<uint8>)> Done)
@@ -42,10 +43,8 @@ void FGroundPictures::FetchHeights(const FPictureKey& Key, FDone Done)
 
 void FGroundPictures::FetchPhoto(const FPhotoKey& Key, FDone Done)
 {
-	const bool bWorld = Key.Source == EPhotoSource::World;
-	Fetch(*Photos, FString::Printf(TEXT("%s-%d-%d-%d.jpg"), bWorld ? TEXT("world") : TEXT("america"), Key.Zoom, Key.X, Key.Y),
-		bWorld ? FString::Printf(TEXT("https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2025/default/WGS84/%d/%d/%d.jpg"), Key.Zoom, Key.Y, Key.X)
-			: FString::Printf(TEXT("https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/%d/%d/%d"), Key.Zoom, Key.Y, Key.X), MoveTemp(Done));
+	const FPhotoPlace Place = PlaceOf(Key);
+	Fetch(*Photos, UTF8_TO_TCHAR(Place.Name.c_str()), UTF8_TO_TCHAR(Place.Address.c_str()), MoveTemp(Done));
 }
 
 void FGroundPictures::Fetch(FKeptFiles& From, const FString& Name, const FString& Url, FDone Done)
@@ -63,6 +62,12 @@ FPixels FGroundPictures::Decode(const TArray<uint8>& File) const
 {
 	FPixels Pixels;
 	if (File.IsEmpty()) return Pixels;
+	if (File.Num() == 1)
+	{
+		// Remembered as missing: a clear picture.
+		Pixels.Bytes.assign(std::size_t(Edge) * Edge * 4, 0);
+		return Pixels;
+	}
 	// The photos of America are JPEG, but PNG along its border.
 	const EImageFormat Format = Images.DetectImageFormat(File.GetData(), File.Num());
 	if (Format != EImageFormat::PNG && Format != EImageFormat::JPEG) return Pixels;
