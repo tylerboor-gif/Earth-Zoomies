@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 36
+VERSION = 37
 HOME = "/ZoomiesWorld/Materials"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -438,7 +438,7 @@ if (Green > 0.01f && Pixel < 0.6f)
     float Blade = saturate(0.5f + (max(Z.Cloud(One * float2(97.0f, 61.0f)), Z.Cloud(Two * float2(113.0f, 71.0f) + 53.0f)) - 0.62f) * 1.25f + (Way - 0.5f) * 0.25f);
     float Fine = 1.0f - smoothstep(0.006f, 0.03f, Pixel), Mid = 1.0f - smoothstep(0.06f, 0.30f, Pixel), Wide = 1.0f - smoothstep(0.3f, 0.6f, Pixel);
     float Light = 1.0f + (Blade - 0.5f) * 0.85f * Fine + (Tuft - 0.5f) * 0.55f * Mid + (Patch - 0.5f) * 0.35f * Wide;
-    float3 Leaf = Photo * max(Light, 0.18f) * lerp(float3(1.0f, 1.0f, 1.0f), lerp(float3(0.90f, 1.02f, 0.80f), float3(1.14f, 1.03f, 0.92f), Blade * Fine * 0.6f + Patch * 0.4f), Mid);
+    float3 Leaf = Photo * max(Light, 0.18f) * lerp(float3(1.0f, 1.0f, 1.0f), lerp(float3(0.92f, 1.01f, 0.90f), float3(1.10f, 1.02f, 0.96f), Blade * Fine * 0.6f + Patch * 0.4f), Mid);
     // Between blades of grass that stand up it is darker.
     Leaf *= lerp(0.62f, 1.0f, smoothstep(400.0f, 2200.0f, Away));
     Colour = lerp(Colour, Leaf, Green);
@@ -621,9 +621,9 @@ return Colour;
 GRASS = """
 float2 Here = float2(Spot.x / Wide + 0.5f, Spot.y / Deep + 0.5f);
 float3 Lawn = lerp(float3(0.112f, 0.162f, 0.051f), Texture2DSample(Air, AirSampler, Here).rgb, HasPhoto);
-Lawn.b = min(Lawn.b, Lawn.g * 0.6f);
+Lawn.b = min(Lawn.b, Lawn.g * 0.65f);
 float Up = Tint.b;
-float3 Colour = Lawn * lerp(0.42f, 1.32f, Up) * (0.45f + Tint.r * 0.95f) * lerp(float3(0.94f, 1.03f, 0.82f), float3(1.12f, 1.05f, 0.92f), Up);
+float3 Colour = Lawn * lerp(0.42f, 1.32f, Up) * (0.45f + Tint.r * 0.95f) * lerp(float3(0.95f, 1.02f, 0.90f), float3(1.10f, 1.04f, 0.96f), Up);
 Colour = lerp(Colour, Lawn * float3(1.75f, 1.30f, 1.25f), Tint.g * Tint.g * 0.7f * Up);
 Normal = float3(0.0f, 0.0f, Side);
 Roughness = 0.80f;
@@ -857,8 +857,9 @@ float3 Deep2 = lerp(float3(0.020f, 0.034f, 0.030f), float3(0.006f, 0.022f, 0.036
 float3 Under = Texture2DSample(Air, AirSampler, float2(UV.x * 100.0f / Wide + 0.5f, 0.5f - UV.y * 100.0f / Deep)).rgb;
 // A pond or a river is as green or brown as its photograph, seen soft, and darker, since half of its light there is the sky.
 float3 Still = Texture2DSampleLevel(Air, AirSampler, float2(UV.x * 100.0f / Wide + 0.5f, 0.5f - UV.y * 100.0f / Deep), 5.0f).rgb;
-Still.r = min(Still.r, Still.g * 0.98f);
-Still.b = min(Still.b, Still.g);
+// Never brown all over, or from above it would be a muddy plate and no water.
+Still.r = min(Still.r, Still.g * 0.78f);
+Still.b = clamp(Still.b, Still.g * 0.72f, Still.g);
 Deep2 = lerp(Deep2, Still * min(0.35f, 0.045f / max(dot(Still, float3(0.3f, 0.59f, 0.11f)), 0.001f)), HasPhoto * step(Strength, 0.9f));
 // A mountain river as white as its gravel banks looked like a cloud lying in it.
 Under *= lerp(min(1.0f, 0.13f / max(dot(Under, float3(0.3f, 0.59f, 0.11f)), 0.001f)), 1.0f, step(0.9f, Strength));

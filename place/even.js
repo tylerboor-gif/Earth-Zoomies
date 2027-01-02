@@ -2,9 +2,11 @@
 // itself, so all of them go for the same green, each spot by what lies within some fifty metres of it.
 
 // A tended lawn on a bright day, red, green and blue.
-export const LAWN = [77, 97, 57]
-// OWN: how much a field keeps of what sets it apart from the rest of its tile.
-const CELLS = 256, REACH = 3, OWN = .55
+export const LAWN = [80, 97, 67]
+// OWN: how much a field keeps of what sets it apart from the rest of its tile. HUE: how far each spot goes from emerald or yellow to the green
+// of a lawn, without getting lighter or darker, since in the sun of the game a slight tint of the photograph becomes a patch of paint.
+const CELLS = 256, REACH = 3, OWN = .55, HUE = .6
+const LOOK = LAWN[0] * .3 + LAWN[1] * .59 + LAWN[2] * .11
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value))
 const smooth = (low, high, value) => { const t = clamp((value - low) / (high - low), 0, 1); return t * t * (3 - 2 * t) }
 /** How much a colour is that of grass: no roof, no paving, no sand, no water. */
@@ -62,9 +64,12 @@ export function evenGrass({ size, pixels }, bare = 0) {
       const b = pixels[i], g = pixels[i + 1], r = pixels[i + 2], sure = grassy(r, g, b, bare)
       if (!sure) continue
       const u = clamp((x + .5) / cell - .5, 0, side - 1), k = Math.min(side - 2, Math.floor(u)), p = u - k, a = k * 3
-      pixels[i] = Math.min(255, b * (1 + (row[a + 2] + (row[a + 5] - row[a + 2]) * p - 1) * sure) + .5)
-      pixels[i + 1] = Math.min(255, g * (1 + (row[a + 1] + (row[a + 4] - row[a + 1]) * p - 1) * sure) + .5)
-      pixels[i + 2] = Math.min(255, r * (1 + (row[a] + (row[a + 3] - row[a]) * p - 1) * sure) + .5)
+      const blue = b * (1 + (row[a + 2] + (row[a + 5] - row[a + 2]) * p - 1) * sure), green = g * (1 + (row[a + 1] + (row[a + 4] - row[a + 1]) * p - 1) * sure), red = r * (1 + (row[a] + (row[a + 3] - row[a]) * p - 1) * sure)
+      // By how bright it looks. What is dark is a wood, and straw stays straw.
+      const look = red * .3 + green * .59 + blue * .11, tone = look / LOOK, pull = HUE * sure * smooth(40, 75, look) * (1 - bare)
+      pixels[i] = Math.min(255, blue + (LAWN[2] * tone - blue) * pull + .5)
+      pixels[i + 1] = Math.min(255, green + (LAWN[1] * tone - green) * pull + .5)
+      pixels[i + 2] = Math.min(255, red + (LAWN[0] * tone - red) * pull + .5)
     }
   }
 }
