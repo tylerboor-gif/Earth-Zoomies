@@ -299,7 +299,7 @@ if [ -d "$home" ] && [ ! -f "$home/package.txt" ]; then
 	stop "there is a folder $home that isn't mine." "Move it or rename it, then run this again."
 fi
 land=$home/Plugins/ZoomiesShowcase/Content/Place
-unpack() { # The land comes packed, and grows from 0.2 to 3.7 GB (pack_land.py). If this stops halfway, the next start does it again.
+unpack() { # Up to number 9 the land came packed once more. If this stops halfway, the next start does it again.
 	[ -f "$land/land.tar.xz" ] || return 0
 	say "Unpacking the land"
 	/usr/bin/tar -xf "$land/land.tar.xz" -C "$land" || stop "the land couldn't be unpacked. Is the disk full? If not, please download this again."
