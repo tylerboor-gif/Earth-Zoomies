@@ -31,6 +31,6 @@ class Edge:
             g=np.flatnonzero(np.diff(np.r_[0,k[a:a+len(c)].astype(np.int8),0])); a+=len(c); out+=[c[i:j] for i,j in zip(g[::2],g[1::2]) if j-i>1]
         return out
 def packed(runs):
-    """for the layout: centimetres from the middle, east and south; the first point of each run, how many, then steps of one byte each way"""
+    """for the layout: centimetres from the middle, east and south; the first point of each run, how many points, then the steps between them"""
     R=[np.rint((r@pack.TE.T)*np.array([100,-100])).astype(np.int32) for r in runs]; n=sum(len(r) for r in R); d=np.concatenate([np.diff(r,axis=0) for r in R]) if R else np.zeros((0,2),int); assert abs(d).max(initial=0)<128
-    return struct.pack('<II',len(R),n)+np.array([r[0] for r in R],'<i4').reshape(-1,2).tobytes()+np.array([len(r) for r in R],'<i4').tobytes()+d.astype(np.int8).tobytes()
+    return np.array([r[0] for r in R],np.int32).reshape(-1,2),np.array([len(r) for r in R],np.int32),d

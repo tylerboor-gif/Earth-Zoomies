@@ -89,7 +89,7 @@ def shutter(w,h,kind):
     return m
 def panel(m,slot,r,d,deep=.011,c=W):
     """a raised panel in its frame: a bead, a groove, a slope, a field. Little light falls into the groove; on a wall in the shade nothing else shows that there is one"""
-    dim=lambda k:[c[0]*k,c[1]*k,c[2]*k,c[3]]; sweep(m,slot,r,[(0,d),(.004,d-.001),(.009,d-.005),(.013,d-deep),(.022,d-deep),(.036,d-deep*.62),(.058,d-.002),(.061,d-.002)],[dim(k) for k in (.92,.74,.50,.44,.66,.88,1.)]); x0,z0,x1,z1=r; face(m,slot,(x0+.061,z0+.061,x1-.061,z1-.061),[],d-.002,c)
+    dim=lambda k:[c[0]*k,c[1]*k,c[2]*k,c[3]]; sweep(m,slot,r,[(0,d),(.004,d-.001),(.009,d-.005),(.013,d-deep),(.022,d-deep),(.036,d-deep*.62),(.058,d-.002),(.061,d-.002)],[dim(k) for k in (.95,.84,.66,.60,.78,.93,1.)]); x0,z0,x1,z1=r; face(m,slot,(x0+.061,z0+.061,x1-.061,z1-.061),[],d-.002,c)
 def light(m,slot,r,d,nx=1,nz=1,c=W):
     """a pane in a door with its beading"""
     sweep(m,slot,r,[(0,d),(0,d+.008),(.006,d+.012),(.016,d+.010),(.022,d+.003),(.024,d-.004)],c); x0,z0,x1,z1=r; g=(x0+.024,z0+.024,x1-.024,z1-.024); pane(m,g,d-.004,.75); bars(m,g,d-.004,nx,nz,slot,c=c)

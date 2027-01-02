@@ -22,6 +22,36 @@ int32 UZoomiesShowcaseMaker::CountModels(const FString& File)
 	return FShowcaseFile(File).Num();
 }
 
+bool UZoomiesShowcaseMaker::UnpackPicture(const FString& File, const FString& To)
+{
+	TArray<uint8> In;
+	uint32 Head[3];
+	if (!FFileHelper::LoadFileToArray(In, *File) || In.Num() < 12) return false;
+	FMemory::Memcpy(Head, In.GetData(), 12);
+	const uint32 Wide = Head[1], High = Head[2];
+	if (Head[0] != 0x3143505au || !Wide || !High || Wide > 16384 || High > 16384) return false;
+	TArray<uint8> Out;
+	Out.SetNumZeroed(18 + int64(Wide) * High * 3);
+	Out[2] = 2; // plain colours, the top row first
+	Out[12] = uint8(Wide); Out[13] = uint8(Wide >> 8); Out[14] = uint8(High); Out[15] = uint8(High >> 8); Out[16] = 24; Out[17] = 0x20;
+	int64 At = 12;
+	TArray<int32> Map;
+	Map.SetNumUninitialized(int64(Wide) * High);
+	for (int32 K = 0; K < 3; K++)
+	{
+		uint32 Size = 0;
+		if (At + 4 > In.Num()) return false;
+		FMemory::Memcpy(&Size, &In[At], 4);
+		if (At + 4 + Size > In.Num()) return false;
+		Tight::FReader Code(In.GetData() + At + 4, Size);
+		Tight::Map(Code, Map.GetData(), int(Wide), int(High), nullptr, 2, 0);
+		if (Code.Bad) return false;
+		for (int64 I = 0; I < Map.Num(); I++) Out[18 + I * 3 + K] = uint8(FMath::Clamp(Map[I], 0, 255));
+		At += 4 + Size;
+	}
+	return FFileHelper::SaveArrayToFile(Out, *To);
+}
+
 #if WITH_EDITOR
 namespace
 {

@@ -771,7 +771,13 @@ def materials(task):
 def ground(piece):
     """The ground's materials, with the pictures of this piece."""
     folder = f"{MODELS}/{piece}"
-    worn, kind = (texture(PLACE / piece, name, ending, False, folder) for name, ending in (("T_ground_tint", "jpg"), ("T_ground_kind", "png")))
+    worn = texture(PLACE / piece, "T_ground_tint", "jpg", False, folder)
+    (MADE / piece).mkdir(parents=True, exist_ok=True)
+    plain = MADE / piece / "T_ground_kind.tga"
+    if not unreal.ZoomiesShowcaseMaker.unpack_picture(str(PLACE / piece / "T_ground_kind.zpic"), str(plain)):
+        raise RuntimeError(f"{piece}/T_ground_kind.zpic can't be read")
+    kind = texture(MADE / piece, "T_ground_kind", "tga", False, folder)
+    plain.unlink()
     for name, pictures in (("concrete", {"Worn": worn}), ("asphalt", {"Worn": worn}), ("soil", {"Worn": worn, "Kind": kind})):
         instance(folder, f"MI_{name}", unreal.load_asset(f"{HOME}/M_{name}"), pictures)
 

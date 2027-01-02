@@ -74,7 +74,7 @@ if __name__=='__main__':
     if 'ground' in DO:
         G=pickle.load(open(O+'ground_tiles.pkl','rb')); M=[]; gg=[]
         for (i,j),g in sorted(G.items()):
-            c=pack.TE@np.array([-CUT+64*i+32,CUT-64*j-32.]); c=np.round(c*2000)/2000; 
+            c=pack.TE@np.array([-CUT+64*i+32,CUT-64*j-32.]); c=np.round(c*400)/400; 
             for kind,names,fl in (('ground',('soil','asphalt','concrete','paint'),('nanite','solid','precise')),('water',('water','pool'),('nofield',))):
                 q={s:dict(e,p=e['p']-np.array([0,0,ALT],np.float32)) for s,e in g.items() if s in names and len(e['t'])}
                 if not q: continue
@@ -84,5 +84,5 @@ if __name__=='__main__':
         print('ground',pack.write(OUT+'/Ground.zsm',M)>>20,'MB'); pickle.dump(gg,open(keepg,'wb')); del M,G
     groups+=pickle.load(open(keepg,'rb'))
     import place; groups+=place.everything([(d['h'],front(d['h'])) for _,d in D])
-    LAWN,top=lawn()
+    LAWN,top=lawn(); pack.zsm.picture(OUT+'/T_ground_kind.zpic',cv2.imread(OUT+'/T_ground_kind.png'),2)
     print('layout',pack.layout(OUT+'/layout.bin',ALT,groups,houses,LAWN,SPOT,HEAD,lambda P:place.at(top,P))>>10,'KB',np.bincount(LAWN[0].ravel()&15),'at edges',int((LAWN[0]>15).sum()),round(time.time()-t))
