@@ -105,6 +105,8 @@ else
 {
 	// Tarmac: grit, age, tyres, repairs and paint. How pale it has become is seen from the air, below the middle of the street.
 	float2 Below = Spot.xy, Onward = float2(0.0f, 0.0f);
+	// Centimetres, and no wider than a lane is, or the grass beside it makes it dark. More.x begins with half its width, see below.
+	float Seen = Street ? clamp(fmod(floor(More.x + 0.5f), 1024.0f) * 1.2f, 150.0f, 400.0f) : 400.0f;
 	if (Street)
 	{
 		// Which way across the street is, by how both change from pixel to pixel.
@@ -115,7 +117,7 @@ else
 		Onward = float2(Aside.y, -Aside.x) * 900.0f / float2(Wide, Deep);
 	}
 	float3 Aged = float3(0.0f, 0.0f, 0.0f);
-	float2 Over = Below / float2(Wide, Deep) + 0.5f, Reach = float2(400.0f / Wide, 0.0f);
+	float2 Over = Below / float2(Wide, Deep) + 0.5f, Reach = float2(Seen / Wide, 0.0f);
 	for (int Along2 = -2; Along2 < 3; Along2++) Aged += Texture2DSampleGrad(Air, AirSampler, Over + Onward * float(Along2), Reach.xy, Reach.yx).rgb * 0.2f;
 	// Never paler than 0.178 of the light, the streets of the finely built land: a sunlit photograph burns them out to the white of the sidewalk.
 	// But where place/yards.js has measured a street against that sidewalk, it says so with less green than any tarmac has, and may be as pale as it was.
