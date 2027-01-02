@@ -27,8 +27,8 @@ export function walksToStreet({ style, year, seed }, distance) {
  * Where a home without a garage keeps its car: { start, width }, the start of a drive along `normal`, the way its front looks. In front of the carport if the scan
  * shows one, else beside the lower end of the house. line: [a, b], the front wall.
  */
-export function driveBeside({ style, kind, year, house, seed }, ring, [a, b], normal) {
-  if (kind !== 'house' || !AMERICAN.has(style) || year < 1925) return undefined
+export function driveBeside({ style, kind, year, house, seed, area }, ring, [a, b], normal) {
+  if (kind !== 'house' || !AMERICAN.has(style) || year < 1925 || area < 70) return undefined
   const wide = Math.hypot(b[0] - a[0], b[1] - a[1]), dir = [(b[0] - a[0]) / wide, (b[1] - a[1]) / wide], put = (s, t) => [a[0] + dir[0] * s + normal[0] * t, a[1] + dir[1] * s + normal[1] * t]
   const along = p => (p[0] - a[0]) * dir[0] + (p[1] - a[1]) * dir[1], ahead = p => (p[0] - a[0]) * normal[0] + (p[1] - a[1]) * normal[1]
   for (const { floor, wide, deep } of house?.porches ?? []) {

@@ -956,7 +956,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
     }
     if (kind === 'garage') {
       add(0, width, drive ? WINDOWS : GARAGE)
-      if (road && !drive) driveway(mesh, mix2(a, b, .5), n, road, groundAt, Math.min(width * .7, 5), building, floor)
+      if (road && !building.drive) driveway(mesh, mix2(a, b, .5), n, road, groundAt, Math.min(width * .7, 5), building, floor)
       return
     }
     if (kind === 'barn' || kind === 'church') {
@@ -969,7 +969,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
     const doorWidth = Math.min(width, 2.6)
     let rest = width
     const beside = garage && drive.side === i && width - (drive.to - drive.from) > 3.2
-    if (beside || !drive && look.garage && width > 10.5) {
+    if (beside || !building.drive && look.garage && width > 10.5) {
       const size = beside ? drive.to - drive.from : width > 13.5 ? 6 : 3.7
       bays.push([size, GARAGE])
       rest -= size

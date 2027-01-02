@@ -119,6 +119,8 @@ async function start(job) {
   }
 }
 
+// Points to a square metre that show the slopes of a roof.
+const ENOUGH = 6
 const away = ring => Math.hypot(...ring[0])
 
 /** The blocks of one house, counted from the first corner of its outline and the ground around it. */
@@ -127,7 +129,9 @@ function formOf(home, survey, homes) {
   const ring = home.ring.map(([x, y]) => [x + moved[0], y + moved[1]]), [x0, y0, x1, y1] = ring.reduce(([a, b, c, d], [x, y]) => [Math.min(a, x), Math.min(b, y), Math.max(c, x), Math.max(d, y)], [Infinity, Infinity, -Infinity, -Infinity])
   const middle = [(x0 + x1) / 2, (y0 + y1) / 2], points = bins.select(x0 - 3.5, y0 - 3.5, x1 + 3.5, y1 + 3.5, k => [bins.points.east[k], bins.points.north[k], up[k], above[k], last[k] && kind[k] !== 2])
   const others = homes.filter(other => other !== home && other.ring.some(([x, y]) => Math.hypot(x + shift[0] - middle[0], y + shift[1] - middle[1]) < 45)).map(({ ring }) => ring.map(([x, y]) => [x + shift[0], y + shift[1]]))
-  const found = blocksOf(ring, { middle, points }, others)
+  // New scans have far more points than slopes need, and the work grows with their square.
+  const every = points.length / ((x1 - x0 + 7) * (y1 - y0 + 7) * ENOUGH)
+  const found = blocksOf(ring, { middle, points, every }, others)
   if (!found || found.on < .78) return undefined
   const around = ring.reduce((sum, [x, y]) => sum + ground(x, y), 0) / ring.length
   return { angle: found.angle, at: [middle[0] - ring[0][0], middle[1] - ring[0][1]], on: found.on, parts: found.blocks.map(({ r, planes }) => ({ r, planes: planes.map(([a, b, c]) => [a, b, c - around]) })),

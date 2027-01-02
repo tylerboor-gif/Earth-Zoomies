@@ -243,6 +243,17 @@ const heightOf = (planes, x, y) => {
   return low
 }
 
+/** The first of these values in order that is not below x. */
+function firstFrom(values, count, step, x) {
+  let low = 0, high = count
+  while (low < high) {
+    const middle = low + high >> 1
+    if (values[middle * step] < x) low = middle + 1
+    else high = middle
+  }
+  return low
+}
+
 /** How well a set of blocks tells what the scan saw: near the points, off the bare ground, and not where the laser found nothing. */
 class Likeness {
   constructor(points, bare, density) {
@@ -259,21 +270,34 @@ class Likeness {
     this.cells = Float64Array.from(cells)
   }
 
+  /** What stands so far: the height at every point, what each costs under it, and the sum. */
   none() {
-    return { height: new Float64Array(this.points.count).fill(-1e9), onGround: new Uint8Array(this.bare.length / 2), empty: new Uint8Array(this.cells.length / 3) }
+    return this.summed({ height: new Float64Array(this.points.count).fill(-1e9), onGround: new Uint8Array(this.bare.length / 2), empty: new Uint8Array(this.cells.length / 3) })
+  }
+
+  summed(state) {
+    const { z, count } = this.points, { cells } = this, paid = state.paid = new Float64Array(count)
+    let sum = 0
+    for (let i = 0; i < count; i++) sum += paid[i] = Math.min(Math.abs(z[i] - state.height[i]) / TOL, CAP)
+    for (const one of state.onGround) if (one) sum += GROUND_COST
+    for (let k = 0; k < state.empty.length; k++) if (state.empty[k]) sum += cells[k * 3 + 2]
+    state.sum = sum
+    return state
   }
 
   /** The cost of all that stands already (`under`) with one more block on it. */
-  cost({ height, onGround, empty }, block) {
-    const { u, v, z, count } = this.points, { bare, cells } = this, { planes, r: [x0, y0, x1, y1] } = block ?? { planes: [], r: [1, 1, 0, 0] }
-    let sum = 0
-    for (let i = 0; i < count; i++) {
-      let top = height[i]
-      if (u[i] >= x0 && u[i] <= x1 && v[i] >= y0 && v[i] <= y1) top = Math.max(top, heightOf(planes, u[i], v[i]))
-      sum += Math.min(Math.abs(z[i] - top) / TOL, CAP)
+  cost({ height, onGround, empty, paid, sum }, block) {
+    if (!block) return sum
+    const { u, v, z, count } = this.points, { bare, cells } = this, { planes, r: [x0, y0, x1, y1] } = block
+    // Everything lies in order from west to east.
+    for (let i = firstFrom(u, count, 1, x0); i < count && u[i] <= x1; i++) {
+      if (v[i] < y0 || v[i] > y1) continue
+      let top = Infinity
+      for (let k = 0; k < planes.length; k++) top = Math.min(top, planes[k][0] * u[i] + planes[k][1] * v[i] + planes[k][2])
+      if (top > height[i]) sum += Math.min(Math.abs(z[i] - top) / TOL, CAP) - paid[i]
     }
-    for (let i = 0, k = 0; i < bare.length; i += 2, k++) if (onGround[k] || bare[i] > x0 && bare[i] < x1 && bare[i + 1] > y0 && bare[i + 1] < y1) sum += GROUND_COST
-    for (let i = 0, k = 0; i < cells.length; i += 3, k++) if (empty[k] || cells[i] > x0 && cells[i] < x1 && cells[i + 1] > y0 && cells[i + 1] < y1) sum += cells[i + 2]
+    for (let k = firstFrom(bare, bare.length / 2, 2, x0); k * 2 < bare.length && bare[k * 2] < x1; k++) if (!onGround[k] && bare[k * 2 + 1] > y0 && bare[k * 2 + 1] < y1) sum += GROUND_COST
+    for (let k = firstFrom(cells, cells.length / 3, 3, x0); k * 3 < cells.length && cells[k * 3] < x1; k++) if (!empty[k] && cells[k * 3 + 1] > y0 && cells[k * 3 + 1] < y1) sum += cells[k * 3 + 2]
     return sum
   }
 
@@ -284,7 +308,7 @@ class Likeness {
       for (let i = 0, k = 0; i < bare.length; i += 2, k++) if (bare[i] > x0 && bare[i] < x1 && bare[i + 1] > y0 && bare[i + 1] < y1) state.onGround[k] = 1
       for (let i = 0, k = 0; i < cells.length; i += 3, k++) if (cells[i] > x0 && cells[i] < x1 && cells[i + 1] > y0 && cells[i + 1] < y1) state.empty[k] = 1
     }
-    return state
+    return this.summed(state)
   }
 
   /** Moves the sides of a block to where it costs least. */
@@ -451,7 +475,7 @@ function measured(ring, near, angle, reach, others) {
   for (const [x, y, up, above, roof] of near.points) {
     if (!within(ring, x, y, reach) || others.some(other => within(other, x, y, .3))) continue
     const a = (x - mx) * c + (y - my) * s, b = (y - my) * c - (x - mx) * s
-    if (above < .7) bare.push(a, b)
+    if (above < .7) bare.push([a, b])
     else if (roof && above > 1.9) { u.push(a); v.push(b); z.push(up) }
   }
   if (z.length < 14) return undefined
@@ -462,6 +486,7 @@ function measured(ring, near, angle, reach, others) {
     if (close.length > 3 && normalOf(close, u, v, z).rough < .17) flat.push(i)
   }
   if (flat.length < 14) return undefined
+  flat.sort((a, b) => u[a] - u[b])
   const points = { u: Float64Array.from(flat, i => u[i]), v: Float64Array.from(flat, i => v[i]), z: Float64Array.from(flat, i => z[i]), count: flat.length }
   let area = 0
   ring.forEach(([x, y], i) => { const [p, q] = ring[(i + 1) % ring.length]; area += x * q - p * y })
@@ -472,7 +497,7 @@ function measured(ring, near, angle, reach, others) {
   const slopes = slopesIn(points, Math.max(5, Math.round(.0018 * points.count)), next)
   if (!slopes.length) return undefined
   evenPitches(slopes, points)
-  const whole = joined(slopes, points), square = whole.filter(slope => slope.square), made = assemble(points, Float64Array.from(bare), square.length ? square : whole, density)
+  const whole = joined(slopes, points), square = whole.filter(slope => slope.square), made = assemble(points, Float64Array.from(bare.sort((a, b) => a[0] - b[0]).flat()), square.length ? square : whole, density)
   return made && { ...made, angle, points, seen: points.count / size }
 }
 
@@ -518,12 +543,13 @@ function openOn({ blocks, angle }, near) {
     if (roof > 1.9 && roof < 4.4) met[Math.floor(v - low[1]) * wide + Math.floor(u - low[0])] = 1
   }
   const found = []
-  while (found.length < 2) {
+  while (found.length < 2 && met.reduce((sum, one) => sum + (one === 1 ? 1 : 0), 0) > 3) {
     let best, most = 3.9
+    const worth = Float32Array.from(met, (one, at) => one === 1 ? 1 : one === 2 || !holds(low[0] + at % wide + .5, low[1] + Math.floor(at / wide) + .5) ? -9 : -.5)
     for (let j0 = 0; j0 < deep; j0++) for (let i0 = 0; i0 < wide; i0++) for (let j1 = j0 + 1; j1 < deep; j1++) {
       let sum = 0
       for (let i1 = i0; i1 < wide; i1++) {
-        for (let j = j0; j <= j1; j++) sum += met[j * wide + i1] === 1 ? 1 : met[j * wide + i1] === 2 || !holds(low[0] + i1 + .5, low[1] + j + .5) ? -9 : -.5
+        for (let j = j0; j <= j1; j++) sum += worth[j * wide + i1]
         if (i1 > i0 && sum > most) { most = sum; best = [i0, j0, i1 + 1, j1 + 1] }
       }
     }
@@ -557,15 +583,16 @@ function withoutDecks({ blocks, angle }, near) {
 
 /**
  * ring: the outline on the map, moved to where the scan has the house. near: { middle, points: [x, y, height, height above the ground, a last return that
- * isn't ground] }. others: outlines of the neighbours.
+ * isn't ground], every }, where only each so many-th point counts for walls and slopes. others: outlines of the neighbours.
  * Returns { angle, middle, blocks: [{ r: [u0, v0, u1, v1], planes: [[a, b, c], ...] }], on, chimneys: [[u, v, top], ...], open: [r, ...] }, or undefined. r goes to the edge of the roof, heights are the scan's,
  * and on says how many of the points lie on what was built.
  */
-export function blocksOf(ring, near, others = []) {
+export function blocksOf(ring, all, others = []) {
+  const near = all.every > 1 ? { middle: all.middle, points: Array.from({ length: Math.floor(all.points.length / all.every) }, (_, i) => all.points[Math.floor(i * all.every)]) } : all
   const angle = mainAngle(ring), first = measured(ring, near, angle, 1.5, others)
   if (!first) return undefined
   let best = first
-  if (first.on < .85) {
+  if (first.on < .82) {
     // Outlines are often a few degrees off, and wings are missing from them.
     const fall = fallOf(first.points), worth = ({ on, blocks, points }) => on - .004 * blocks.length + .03 * Math.log(points.count / first.points.count)
     for (const [turn, reach] of [[fall, 1.5], [0, 3.2], [fall, 3.2]]) {
@@ -577,5 +604,5 @@ export function blocksOf(ring, near, others = []) {
   const { on, seen } = best, blocks = withoutDecks(best, near)
   if (!blocks.length) return undefined
   best = { ...best, blocks }
-  return { angle: best.angle, middle: near.middle, blocks, on, seen, chimneys: chimneysOn(best, near), open: openOn(best, near) }
+  return { angle: best.angle, middle: near.middle, blocks, on, seen, chimneys: chimneysOn(best, all), open: openOn(best, all) }
 }
