@@ -41,9 +41,10 @@ export class Bins {
   select(x0, y0, x1, y1, take) {
     const { cell } = this, { east, north } = this.points, found = []
     for (let i = Math.floor(x0 / cell); i <= Math.floor(x1 / cell); i++) for (let j = Math.floor(y0 / cell); j <= Math.floor(y1 / cell); j++) {
-      for (const k of this.bins.get(i * 65536 + j) ?? []) if (east[k] >= x0 && east[k] <= x1 && north[k] >= y0 && north[k] <= y1) found.push(take(k))
+      for (const k of this.bins.get(i * 65536 + j) ?? []) if (east[k] >= x0 && east[k] <= x1 && north[k] >= y0 && north[k] <= y1) found.push(k)
     }
-    return found
+    // In the order of the scan, not of the bins, which lie differently for each landing spot.
+    return Array.from(Int32Array.from(found).sort(), take)
   }
 }
 

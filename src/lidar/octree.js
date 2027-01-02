@@ -45,7 +45,23 @@ export async function nodesNear(survey, at, reach, spacing, page) {
     level = next
   }
   // The coarsest files hold a few points for a whole county.
-  return found.filter(([key]) => nodeBox(survey, key).size < reach * 2 * WIDEST)
+  return found.filter(([key]) => nodeBox(survey, key).size < reach * 2 * WIDEST).sort(([a], [b]) => a < b ? -1 : 1)
+}
+
+/**
+ * The files of these nodes, a few at a time, in the order of their names whichever arrives first. Points in another order
+ * make another house out of the same scan, and his street should look the same each time he comes back.
+ */
+export async function filesOf(nodes, atOnce, read) {
+  const names = nodes.map(({ key }) => key).sort(), files = []
+  let next = 0
+  await Promise.all(Array.from({ length: atOnce }, async () => {
+    while (next < names.length) {
+      const place = next++
+      files[place] = await read(names[place])
+    }
+  }))
+  return files
 }
 
 /** The nodes to read within a budget of points: all the coarse ones, then the finest ones closest first. What is nearer than `close` comes before everything else. */
