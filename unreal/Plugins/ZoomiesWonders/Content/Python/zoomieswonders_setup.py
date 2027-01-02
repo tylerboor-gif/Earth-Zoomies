@@ -500,7 +500,7 @@ def clear(*folders):
     """Away with what was made before. As files: Unreal would load a whole wonder to delete it, and finish making it first."""
     for folder in folders:
         path = f"{ROOT}/{folder}"
-        (HERE.parent / folder / "made.txt").unlink(missing_ok=True)
+        (HERE.parent / folder / "made.sum").unlink(missing_ok=True)
         if folder in ("Materials", "Portals") and library.does_directory_exist(path):
             library.delete_directory(path)                                        # these may be in use already
         for left in (HERE.parent / folder).rglob("*.uasset"):
@@ -510,7 +510,7 @@ def clear(*folders):
 
 def made_from(wonder):
     """What a wonder was made from. It lies beside it as text: asking the book itself would load the whole wonder."""
-    note = HERE.parent / wonder.title() / "made.txt"
+    note = HERE.parent / wonder.title() / "made.sum"
     return note.read_text() if note.is_file() and library.does_asset_exist(f"{ROOT}/{wonder.title()}/DA_{wonder.title()}") else ""
 
 
@@ -522,7 +522,7 @@ def run():
         unreal.log(f"Earth Zoomies: no wonders in {ART}, so their gates stay away")
         return
     masters = find_masters()
-    wears = HERE.parent / "Materials" / "made.txt"
+    wears = HERE.parent / "Materials" / "made.sum"
     if not masters or not wears.is_file() or wears.read_text() != str(BUILD):
         due = there                                                               # the materials change, so all that wear them do too
         clear(*(w.title() for w in WONDERS), "Portals", "Materials")
@@ -542,7 +542,7 @@ def run():
             made = write(wonder, book, shapes, masters)
             library.save_directory(f"{ROOT}/{wonder.title()}")
             library.save_loaded_asset(made)
-            (HERE.parent / wonder.title() / "made.txt").write_text(print_of(wonder))
+            (HERE.parent / wonder.title() / "made.sum").write_text(print_of(wonder))
             unreal.log(f"Earth Zoomies: {wonder} is in")
         except Exception as problem:                                              # the others can still be made
             failed.append(f"{wonder}: {problem}")
