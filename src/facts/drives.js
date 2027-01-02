@@ -4,7 +4,13 @@ const AMERICAN = new Set(['america', 'south'])
 const wrap = value => (value % 1 + 1) % 1
 
 /** Where a straight drive from here ends at the edge of the road, or undefined where the wall doesn't look at it. */
-export function straightTo({ at, half }, centre, start, normal) {
+export function straightTo({ at, half, round }, centre, start, normal) {
+  if (round) {
+    // Around the end of a street the drives run towards its middle, more or less.
+    const far = (round.p[0] - start[0]) * normal[0] + (round.p[1] - start[1]) * normal[1], aside = Math.abs((round.p[0] - start[0]) * normal[1] - (round.p[1] - start[1]) * normal[0])
+    const reach = far - Math.sqrt(Math.max(0, round.r ** 2 - aside ** 2))
+    return aside < round.r * .8 && reach > 2 && reach < 150 ? [start[0] + normal[0] * reach, start[1] + normal[1] * reach] : undefined
+  }
   const away = Math.hypot(at[0] - centre[0], at[1] - centre[1]) || 1, road = [(at[0] - centre[0]) / away, (at[1] - centre[1]) / away], facing = normal[0] * road[0] + normal[1] * road[1]
   if (facing < .7) return undefined
   const reach = ((at[0] - start[0]) * road[0] + (at[1] - start[1]) * road[1] - half) / facing

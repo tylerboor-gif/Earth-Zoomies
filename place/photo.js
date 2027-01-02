@@ -4,6 +4,7 @@ import './shims.js'
 import { choosePictures, isFine, seriesOf } from './archive.js'
 import { EMPTY_BYTES, photoSource } from '../src/aerial-tiles.js'
 import { SATELLITE_URL } from '../src/satellite.js'
+import { calmYards } from './calm.js'
 import { claimed, setClaims } from './claims.js'
 import { sharpCrowns } from './crowns.js'
 import { degreeMetres } from '../src/live-ground/recipe.js'
@@ -11,9 +12,9 @@ import { evenGrass } from './even.js'
 import { layLawns } from './grass.js'
 import { latOf, load, ZOOM } from './load.js'
 import { clearBays, findBays } from './parking.js'
-import { desertAt, models, trees } from './trees.js'
+import { desertAt, drynessAt, models, trees } from './trees.js'
 import { isAwake, letRest, squaresWithHomes, winterSources, winterUrl } from '../src/facts/winter.js'
-import { clearYards, grade, gradeOf, warmthOf } from './yards.js'
+import { clearYards, curbCars, grade, gradeOf, warmthOf } from './yards.js'
 
 const SATELLITE_ZOOM = 12, PLAIN = [92, 104, 66]
 // How long the winter photograph may take, in milliseconds.
@@ -223,13 +224,15 @@ async function archive(x, y, land) {
     crowns = new Float32Array(seen.crowns.flatMap(({ x: px, y: py, radius, light, warm }) => [px / half, py / half, radius, light, warm]))
     console.log(`Trees of ${x}/${y}: ${crowns.length / 5} crowns in the sharp photograph in ${Math.round(performance.now() - began)} ms.`)
   }
-  const winter = await bare, began = performance.now(), { done, drives, walks, woods, sure } = land ? await clearYards({ size, pixels }, infrared, land, () => rest(x, y), closed, winter) : {}
+  const winter = await bare, began = performance.now(), { done, drives, walks, woods, sure } = land ? await clearYards({ size, pixels }, infrared, land, () => rest(x, y), closed, winter, await drynessAt(latOf(y + .5), lonOf(x + .5))) : {}
   if (land) console.log(`Yards of ${x}/${y}: ${done} of 4 parts and ${Object.keys(drives).length} drives${winter ? `, ${sure} of them seen while the trees are bare (${winter.credit}, ${winter.squares} squares in ${Math.round(winter.time / 100) / 10} s)` : ''} in ${Math.round(performance.now() - began)} ms, ${alive} of ${found} pictures with infrared.`)
   if (bays?.length) {
     clearBays({ size, pixels }, bays, land.wide)
     console.log(`Car parks of ${x}/${y}: ${bays.filter((_, i) => i % 6 === 4 && bays[i]).length} cars in ${bays.length / 6} bays.`)
   }
-  return { size, pixels, share: base.share, drives, walks, bays, crowns, closed, woods }
+  const then = performance.now(), parked = winter ? curbCars(winter, land) : undefined
+  if (parked) console.log(`Curbs of ${x}/${y}: ${parked.length / 4} cars in ${Math.round(performance.now() - then)} ms.`)
+  return { size, pixels, share: base.share, drives, walks, bays, parked, crowns, closed, woods }
 }
 
 // The newest tile that somebody waits for.
@@ -268,13 +271,15 @@ self.onmessage = async ({ data: { id, op, x, y, zoom, ...job } }) => {
       return self.postMessage({ id, op, x, y, ...await trees({ x, y, ...job }, sheet, sheet.share > .9) })
     }
     const source = photoSource(latOf(y + .5), lonOf(x + .5)), american = source?.id === 'us'
-    const picture = zoom < 18 ? await sheetOf(x, y, zoom) : american ? await archive(x, y, job.land) : await survey(source, x, y, source ? zoom : ZOOM), { size, share, drives, walks, bays, crowns, closed, woods } = picture
+    const picture = zoom < 18 ? await sheetOf(x, y, zoom) : american ? await archive(x, y, job.land) : await survey(source, x, y, source ? zoom : ZOOM), { size, share, drives, walks, bays, parked, crowns, closed, woods } = picture
     // Trees are read from the coarse one as it came.
     const pixels = zoom < 18 ? picture.pixels.slice() : picture.pixels
     if (zoom < 18 && american && share > .9) grade({ width: size, height: size, data: pixels }, [2, 1, 0])
     if (share > .5) {
       const began = performance.now()
-      evenGrass({ size, pixels }, american ? await desertAt(latOf(y + .5), lonOf(x + .5)) : 0)
+      const here = [latOf(y + .5), lonOf(x + .5)], bare = american ? Math.max(await desertAt(...here), await drynessAt(...here) * .6) : 0
+      if (zoom < 18 && american && job.lots && calmYards({ size, pixels }, job.lots, bare)) console.log(`Coarse yards of ${x}/${y} calmed in ${Math.round(performance.now() - began)} ms.`)
+      evenGrass({ size, pixels }, bare)
       if (size > 2048) console.log(`Grass of ${x}/${y} evened in ${Math.round(performance.now() - began)} ms.`)
     }
     let lawn
@@ -283,7 +288,7 @@ self.onmessage = async ({ data: { id, op, x, y, zoom, ...job } }) => {
       lawn = layLawns({ size, pixels }, { ...job.land, deep }, claimed({ x, y, wide, deep }))
       console.log(`Lawns of ${x}/${y} in ${Math.round(performance.now() - began)} ms.`)
     }
-    self.postMessage({ id, op, x, y, zoom, size, share, pixels, drives, walks, bays, crowns, closed, woods, lawn })
+    self.postMessage({ id, op, x, y, zoom, size, share, pixels, drives, walks, bays, parked, crowns, closed, woods, lawn })
   } catch (error) {
     self.postMessage({ id, op, x, y, zoom, error: error.message })
   }

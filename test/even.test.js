@@ -23,3 +23,12 @@ test('roofs, sand and water keep their colour', () => {
   evenGrass(drawn)
   for (const x of [30, 31, 32]) assert.deepEqual(at(drawn, x, 200), colours[x % 3])
 })
+
+test('emerald and yellow patches of one lawn come close to each other, as light and as dark as before', () => {
+  const patches = [[62, 104, 68], [108, 112, 48]], drawn = picture(512, x => patches[x >> 4 & 1]), light = ([r, g, b]) => r * .3 + g * .59 + b * .11, tint = ([r, g]) => r / g
+  const spread = list => Math.abs(tint(list[0]) - tint(list[1]))
+  evenGrass(drawn)
+  const after = [at(drawn, 264, 200), at(drawn, 280, 200)]
+  assert.ok(spread(after) < spread(patches) * .5, after.join(' and '))
+  assert.ok(light(after[1]) > light(after[0]))
+})

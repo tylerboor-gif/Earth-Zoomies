@@ -18,6 +18,7 @@ import { buildElevated, readTracks, takeStations } from './elevated.js'
 import { mainAngle, pitchedRoof } from './roofs.js'
 import { HomeYards } from './home-street.js'
 import { furnish, layStreets, streetStyle } from './street-life.js'
+import { AMERICA, turningCircles } from './turning-circles.js'
 import { packPatch } from './patches.js'
 import { BRIDGE } from '../riverfront/front.js'
 import { deckRise, deckShape } from './footbridge.js'
@@ -26,9 +27,12 @@ import { roadWidths } from './road-widths.js'
 import { wallOfDrive } from '../yards/driveways.js'
 import { driveBeside, pathToDrive, straightTo, walksToStreet } from '../facts/drives.js'
 import { addOpenRoofs, addTrueChimneys } from '../facts/fittings.js'
+import { withGuesses } from '../facts/guessed.js'
 import { blockRoof, takeHouses } from '../facts/house.js'
 import { takeList } from '../facts/list.js'
+import { porchBefore } from '../facts/porches.js'
 import { dressBy, judge } from '../facts/style.js'
+import { mostly } from '../facts/winter-drives.js'
 
 // One street tile: what every building is, its walls and roof, the roads and
 // the driveways. Pure data in and out, so that it runs in a worker.
@@ -646,7 +650,9 @@ function readRoads(layer, toMetres, widths) {
       }
     }
   }
-  return (x, y, reach) => {
+  // Round ends, once somebody knows them: whoever lives there looks at the middle of the circle, and the street begins at its curb.
+  const rounds = new Cells(60)
+  const near = (x, y, reach) => {
     let best
     for (const { p, q, half, dirt } of cells.around(x, y, reach + 30)) {
       const dx = q[0] - p[0], dy = q[1] - p[1]
@@ -655,8 +661,14 @@ function readRoads(layer, toMetres, widths) {
       const distance = Math.hypot(at[0] - x, at[1] - y)
       if (distance < reach && !(distance >= best?.distance)) best = { at, distance, half, dirt }
     }
+    for (const { p, r } of rounds.around(x, y, reach + 30)) {
+      const half = 4, away = Math.hypot(x - p[0], y - p[1]) || 1, distance = Math.max(.1, away - r + half)
+      if (distance < reach && !(distance - half >= best?.distance - best?.half)) best = { at: [x + (p[0] - x) * distance / away, y + (p[1] - y) * distance / away], distance, half, dirt: false, round: { p, r } }
+    }
     return best
   }
+  near.circles = circles => { for (const circle of circles) rounds.put(...circle.p, circle) }
+  return near
 }
 
 /** Sort every footprint into a kind, using its neighbours as well as its own size. */
@@ -974,7 +986,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
       add(drive.from > .3 ? drive.from : 0, width - drive.to > .3 ? drive.to : width, GARAGE)
       doorsteps.drive = { at: mix2(a, b, (drive.from + drive.to) / 2 / width), width: drive.to - drive.from }
       const rise = road && !laid && driveway(mesh, mix2(a, b, (drive.from + drive.to) / 2 / width), n, road, groundAt, drive.to - drive.from > 4 ? 5.2 : 3.1, building, floor)
-      if (road) mesh.yards?.drive(mix2(a, b, (drive.from + drive.to) / 2 / width), n, road, drive.to - drive.from, seed, rise || slab)
+      if (road) mesh.yards?.drive(mix2(a, b, (drive.from + drive.to) / 2 / width), n, road, drive.to - drive.from, seed, rise || slab, !rise)
       if (width - drive.to > .3) add(drive.to, width, width - drive.to < 1.7 ? BLANK : WINDOWS)
       return
     }
@@ -1048,7 +1060,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
       add(at, Math.min(width, at + size), flag)
       if (flag === GARAGE) doorsteps.drive = { at: middle, width: size > 4 ? 5.2 : 3.1 }
       const rise = flag === GARAGE && road && !(drive && laid) && driveway(mesh, middle, n, road, groundAt, size > 4 ? 5.2 : 3.1, building, floor)
-      if (flag === GARAGE && road) mesh.yards?.drive(middle, n, road, size, seed, rise || slab)
+      if (flag === GARAGE && road) mesh.yards?.drive(middle, n, road, size, seed, rise || slab, !rise)
       if (flag === WINDOWS && kind === 'house' && size > 2) {
         const from = mix2(a, b, at / width), to = mix2(a, b, (at + size) / width)
         mesh.yards?.bed(from, to, n, seed)
@@ -1065,7 +1077,8 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
       if (flag === DOOR) {
         const drop = floor - groundAt(middle[0] + n[0] * 1.5, middle[1] + n[1] * 1.5)
         const dir = [-n[1], n[0]]
-        const out = look.porch ? look.era === CRAFTSMAN ? 1.3 : 1.05 : .55
+        // Under the roof of a porch the steps begin at its edge.
+        const before = porchBefore(building.house?.porches, middle, n), out = before ? before / 2 : look.porch ? look.era === CRAFTSMAN ? 1.3 : 1.05 : .55
         const spot = [middle[0] + n[0] * out, middle[1] + n[1] * out]
         mesh.box(spot, half, out, dir, floor - Math.max(.3, drop + .4), floor - .02, [150, 146, 138])
         if (look.porch) {
@@ -1103,7 +1116,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
       if (house) {
         const brick = look.wall === 2 ? colour : look.below?.colour ?? look.front?.colour
         addTrueChimneys(mesh, house.chimneys, { ring, angle: pitched.angle, eave, floor, ground: groundAt, brick })
-        addOpenRoofs(mesh, house.porches, { angle: pitched.angle, eave, ground: groundAt, trim })
+        addOpenRoofs(mesh, house.porches, { angle: pitched.angle, eave, ground: groundAt, trim, floor, brick, seed, door: doorsteps.door })
       } else if (look.chimney && !terrace) addChimney(mesh, { planes, gables, ring, centre, angle: pitched.angle, seed, era: look.era, eave, rise: pitched.rise, floor, ground: groundAt, front: step,
         brick: look.wall === 2 ? colour : look.front?.colour })
       if (!terrace) addRoofDetails(mesh, planes, step, { seed, era: look.era, over: spot => roofOver(planes, spot) })
@@ -1180,7 +1193,7 @@ function driveway(mesh, start, normal, nearRoad, groundAt, width, building, sill
   const bend = straight ? mix2(start, end, .5) : [start[0] + normal[0] * length * .45, start[1] + normal[1] * length * .45]
   const steps = Math.max(5, Math.ceil(length / 3))
   const point = t => mix2(mix2(start, bend, t), mix2(bend, end, t), t)
-  const colour = dirt || length > 70 ? [134, 118, 96] : width < 2 || !blackDrive(start, mesh.where, building.style, building.seed) ? [168, 164, 154] : [92, 92, 92]
+  const colour = dirt || length > 70 ? [134, 118, 96] : width < 2 || !(mesh.blackDrives?.(start) ?? blackDrive(start, mesh.where, building.style, building.seed)) ? [168, 164, 154] : [92, 92, 92]
   const kind = dirt || length > 70 ? 33 : colour[0] > 150 ? 36 : 32
   const lift = sill === undefined ? 0 : sill - groundAt(start[0] + normal[0] * .5, start[1] + normal[1] * .5) - .11
   const ramp = Math.min(length * .8, Math.max(3, lift * 8))
@@ -1412,12 +1425,24 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
   }
   const tracks = readTracks(street.transportation, toMetres, EXTENT), stations = takeStations(whole, tracks)
   if (listed) takeList(whole, listed, (a, b) => toUnits((b - lon) * metres.east, (a - lat) * metres.north), EXTENT / wide)
-  takeHouses(whole, refinements?.surveys, toUnits, footprintBounds)
-  classify(whole, street, spots, lat, lon, refinements?.surveys, groundAt)
+  const circles = AMERICA.includes(styleAt(lat, lon)) ? turningCircles(street.transportation, (u, v) => toMetres(u * EXTENT, v * EXTENT), whole.map(({ metres: [ring], area, facts }) => ({ ring, area, year: facts?.year }))) : []
+  roadNear.circles(circles)
+  const surveys = listed ? withGuesses(whole, refinements?.surveys) : refinements?.surveys
+  takeHouses(whole, surveys, toUnits, footprintBounds, roadNear)
+  classify(whole, street, spots, lat, lon, surveys, groundAt)
   mesh.yards = new HomeYards()
+  if (refinements?.laid) mesh.yards.laid = refinements.laid.map(({ points, half }) => ({ half, line: points.map(([u, v]) => [(u - .5) * wide, (.5 - v) * deep]) }))
+  // Where the photograph of winter shows cars along the curb: nowhere else, then.
+  if (refinements?.parked) mesh.yards.parked = Array.from({ length: refinements.parked.length / 4 }, (_, i) => {
+    const [u, v, east, up] = refinements.parked.subarray(i * 4, i * 4 + 4), road = roadNear((u - .5) * wide + east, (.5 - v) * deep + up, 6)
+    return road && { road, home: [east, up] }
+  }).filter(Boolean)
   // Between towers a flat photograph never looks right, so a downtown stands at any height.
   mesh.where = [lat, lon]
   mesh.downtown = whole.filter(({ height }) => height > 45).length >= 6
+  // Drives that nobody could see are like those around them that one can.
+  const clear = Object.values(refinements?.yards ?? {}).filter(({ pale }) => pale !== undefined).map(({ lat: north, lon: east, pale }) => ({ point: [(east - lon) * metres.east, (north - lat) * metres.north], pale }))
+  if (clear.length) mesh.blackDrives = spot => { const pale = mostly(clear, spot, 200); return pale === undefined ? undefined : !pale }
   const solid = [], spotted = signSpots(whole)
   const town = { roadNear, near: spotted.near, city: cityAt(lat, lon) }
   const landmarkAt = ({ lat: north_, lon: east_ }) => Math.hypot(lat - north_, lon - east_) < .03 && [(east_ - lon) * metres.east, (north_ - lat) * metres.north]
@@ -1536,7 +1561,7 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
     region: { eastern: lon > 100 && lon < 146 && lat > 18 && lat < 46, british: styleAt(lat, lon) === 'britain' } })
   const american = lon > -135 && lon < -54 && lat > 14 && lat < 70
   const crowded = whole.length > 190, paving = streetStyle(lat, lon, styleAt(lat, lon))
-  const laid = layStreets(mesh, street.transportation, { groundAt, toMetres, extent: EXTENT, wide, buildings: solid, crowded, style: paving, carried, overWater, rounded: folded })
+  const laid = layStreets(mesh, street.transportation, { groundAt, toMetres, extent: EXTENT, wide, buildings: solid, crowded, style: paving, carried, overWater, rounded: folded, circles })
   addStreets(street.transportation, mesh, groundAt, toMetres, crowded, american, laid, stations, carried)
   const things = tracks.length ? buildElevated(mesh, tracks, stations, { groundAt: carried ? (east, up) => carried(east, up) ? front.street(...onFront(east, up)) : groundAt(east, up) : groundAt, own: laid.own, steel: american,
     blocked(east, up) {
@@ -1572,7 +1597,7 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
   const kinds = {}
   for (const { kind } of whole) kinds[kind] = (kinds[kind] ?? 0) + 1
   return {
-    ...tile, signs, cells: withThings(cells, standing, EXTENT), things: standing, suburbBuildings, kinds, lat, lon, wide, mesh: mesh.finish(wide), patches: mesh.finishPatches(), props: new Float32Array(mesh.props), cars: new Float32Array(mesh.cars), shrubs: ground ? mesh.yards.shrubs() : new Float32Array(0), top: mesh.top,
+    ...tile, circles, signs, cells: withThings(cells, standing, EXTENT), things: standing, suburbBuildings, kinds, lat, lon, wide, mesh: mesh.finish(wide), patches: mesh.finishPatches(), props: new Float32Array(mesh.props), cars: new Float32Array(mesh.cars), shrubs: ground ? mesh.yards.shrubs() : new Float32Array(0), top: mesh.top,
     maxRoof: suburbBuildings.reduce((top, { roof }) => Math.max(top, roof), highest),
     groundGrid: buildGroundGrid(groundUv).grid, groundGridSize: GROUND_GRID_SIZE,
     urbanProfile: { buildingCount: suburbBuildings.length, tallCount: suburbBuildings.filter(({ height }) => height >= 24).length, maxHeight: tallest,

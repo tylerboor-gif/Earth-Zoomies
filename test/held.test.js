@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { Held } from '../place/held.js'
+import { Held, middlesOf } from '../place/held.js'
 
 const NORTH = 111195, at = (east, north) => ({ tile: 'a', size: 8, lat: 40 + north / NORTH, lon: -80 + east / NORTH / Math.cos(40 * Math.PI / 180) })
 const eye = (east, north, toEast, toNorth) => { const a = at(east, north), b = at(toEast, toNorth); return { lat: a.lat, lon: a.lon, toLat: b.lat, toLon: b.lon } }
@@ -37,4 +37,13 @@ test('newer news replaces what waits', () => {
   held.look(eye(0, 0, 0, -50), 11000)
   assert.deepEqual(held.sift({ before: 7 }, id => homes[id], 11100), { before: 7 })
   assert.equal(held.release(11200).size, 0)
+})
+
+test('the homes of a tile are found by their outlines', () => {
+  // Two homes of 20 by 10 m in a tile of 1000 m: one in its middle, one 100 m east and 200 m north of that.
+  const box = (u, v) => [4, u - .01, v - .005, u + .01, v - .005, u + .01, v + .005, u - .01, v + .005], spots = middlesOf({ rings: new Float32Array([...box(.5, .5), ...box(.6, .3)]), ids: ['one', 'two'] }, { x: 3, y: 4, lat: 40, lon: -80, wide: 1000 })
+  const { tile, lat, lon, size } = spots.get('two'), there = at(100, 200)
+  assert.equal(tile, '3/4')
+  assert.ok(Math.abs(lat - there.lat) * NORTH < .1 && Math.abs(lon - there.lon) * NORTH < .1 && Math.abs(size - Math.hypot(20, 10) / 2) < .01)
+  assert.ok(Math.abs(spots.get('one').lat - 40) < 1e-7)
 })

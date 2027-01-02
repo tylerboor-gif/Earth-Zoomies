@@ -17,3 +17,19 @@ export async function load(url, wait = 15000, again = 2) {
     }
   }
 }
+
+/** For servers that often leave one call hanging: a second and a third one go out while the first still waits, and whichever answers first counts. after: when they do, in milliseconds. */
+export async function loadSoon(url, wait, after = [1500, 3500]) {
+  let done = false
+  const one = async pause => {
+    await new Promise(resolve => setTimeout(resolve, pause))
+    if (done) throw new Error('No longer needed.')
+    const response = await load(url, wait - pause, 0)
+    done = true
+    return response
+  }
+  return new Promise((resolve, reject) => {
+    let left = after.length + 1
+    for (const pause of [0, ...after]) one(pause).then(resolve, error => { if (!--left) reject(error) })
+  })
+}

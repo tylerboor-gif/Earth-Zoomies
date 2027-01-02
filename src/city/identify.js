@@ -61,6 +61,10 @@ export function identify(building, setting) {
   if (area < 14) return setting.core || open ? 'kiosk' : 'shed'
   if ((setting.core || open) && area < 62 && tall < 6) return 'kiosk'
   if (area < 62 && setting.bigger < 45 && tall < 6) return area < 24 ? 'shed' : 'garage'
+  // The national list knows homes for one family, also where a cellar that opens downhill makes them as tall as flats, and where several under one roof share their walls.
+  // A wall shared in a suburb makes no row houses of them, as long as each has the room of a home of its own.
+  const alone = !setting.touching || (setting.suburb || building.facts?.year > 1950) && area > 150 * Math.max(1, building.homes ?? 1)
+  if (building.listed && building.facts.home && !(building.facts.floors > 3) && !setting.core && alone && area < Math.max(800, Math.min(2600, building.homes * 480)) && tall < 17) return 'house'
   const place = area > 90 && !(residential && area < 420) ? fromPlace(building.place) : undefined
   if (place) return place === 'shop' && tall > 16 ? (residential ? 'apartments' : 'office') : place
 

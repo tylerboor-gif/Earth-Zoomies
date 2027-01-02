@@ -36,12 +36,12 @@ function levels(values, tolerance) {
   return result
 }
 
-/** Overlapping rectangles that together fill the ring, largest first, in the ring's own turned frame. */
-export function wings(ring) {
+/** Overlapping rectangles that together fill the ring, largest first, in the ring's own turned frame. Corners closer to each other than `step` metres lie on one line. */
+export function wings(ring, step = .7) {
   const angle = mainAngle(ring)
   const c = Math.cos(angle), s = Math.sin(angle)
   const turned = ring.map(([x, y]) => [x * c + y * s, y * c - x * s])
-  const xs = levels(turned.map(p => p[0]), .7), ys = levels(turned.map(p => p[1]), .7)
+  const xs = levels(turned.map(p => p[0]), step), ys = levels(turned.map(p => p[1]), step)
   const whole = Math.abs(area(turned))
   const box = { x0: xs[0], x1: Math.max(...turned.map(p => p[0])), y0: ys[0], y1: Math.max(...turned.map(p => p[1])) }
   const boxed = (box.x1 - box.x0) * (box.y1 - box.y0)

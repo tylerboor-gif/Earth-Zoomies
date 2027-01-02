@@ -42,9 +42,9 @@ function shoreOf(features, wide, deep) {
 
 /**
  * layer: the water of the street map. grid: heights as in builder.js, size to a side with half a cell beyond each edge. The surface bends where
- * the drawn ground bends, so the ground never comes through. The first number of the colour says how high the waves go, the third how near the shore is.
+ * the drawn ground bends, so the ground never comes through, or lies at level(u, v) where level-water.js gave it a bed. The first number of the colour says how high the waves go, the third how near the shore is.
  */
-export function waterOf(layer, grid, size, wide, deep) {
+export function waterOf(layer, grid, size, wide, deep, level) {
   const cells = size - 2, skin = new Skin(1024), list = [], edge = value => Math.max(.5, Math.min(cells + .5, value))
   const features = Array.from({ length: layer?.length ?? 0 }, (_, i) => layer.feature(i)).filter(({ type, properties: { brunnel, intermittent } }) => type === 3 && brunnel !== 'tunnel' && !intermittent)
   // Tidal rivers come twice, once as part of the sea. Two surfaces in one place would flicker.
@@ -84,7 +84,7 @@ export function waterOf(layer, grid, size, wide, deep) {
               const first = skin.count
               while (first + part.length > skin.room) skin.make(skin.room * 2)
               part.forEach(([x, y], n) => {
-                const fx = x - column, fy = y - row, ground = way > 0 ? nw + (sw - nw) * fy + (se - sw) * fx : nw + (ne - nw) * fx + (se - ne) * fy
+                const fx = x - column, fy = y - row, ground = level && !pool ? level((x - .5) / cells, (y - .5) / cells) : way > 0 ? nw + (sw - nw) * fy + (se - sw) * fx : nw + (ne - nw) * fx + (se - ne) * fy
                 const place = [((x - .5) / cells - .5) * wide, (.5 - (y - .5) / cells) * deep]
                 skin.position.set([...place, Math.max(ground + lift, kind === 'ocean' ? 0 : -500)], (first + n) * 3)
                 skin.normal.set([0, 0, 1], (first + n) * 3)

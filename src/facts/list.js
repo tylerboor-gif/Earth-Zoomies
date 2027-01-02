@@ -26,11 +26,18 @@ export function takeList(buildings, list, place, unit) {
   for (const building of buildings) {
     const { rings: [ring], x, y, area } = building
     if (area < 45) continue
-    let best, least = 16 * unit
+    let best, least = 16 * unit, homes = 0
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const spot of cells.get(key(x + i * size, y + j * size)) ?? []) {
       const away = inside(ring, spot.x, spot.y) ? 0 : Math.hypot(spot.x - x, spot.y - y)
+      if (!away && spot.one.home) homes++
       if (away < least || !away && !least && spot.one.area > best.area) { least = away; best = spot.one }
     }
-    if (best) building.facts = best
+    if (best) {
+      building.facts = best
+      // Sure to be this very building, and not the garage behind it.
+      building.listed = !least
+      // Homes that share a wall are often one outline on the map.
+      building.homes = homes
+    }
   }
 }

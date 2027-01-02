@@ -51,3 +51,15 @@ export class Held {
     return free
   }
 }
+
+/** The middles of the homes of a tile, for Held: by their names, from their outlines across and down the tile. */
+export function middlesOf({ rings, ids }, { x, y, lat, lon, wide }) {
+  const east = NORTH * Math.cos(lat * Math.PI / 180), spots = new Map()
+  for (let at = 0, index = 0; at < rings.length; index++) {
+    const us = [], vs = []
+    for (let k = rings[at++]; k > 0; k--, at += 2) { us.push(rings[at]); vs.push(rings[at + 1]) }
+    const [left, right, top, bottom] = [Math.min(...us), Math.max(...us), Math.min(...vs), Math.max(...vs)]
+    spots.set(ids[index], { tile: `${x}/${y}`, lat: lat + (.5 - (top + bottom) / 2) * wide / NORTH, lon: lon + ((left + right) / 2 - .5) * wide / east, size: Math.hypot(right - left, bottom - top) / 2 * wide })
+  }
+  return spots
+}
