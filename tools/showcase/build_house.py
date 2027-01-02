@@ -1,5 +1,6 @@
 # The finished house: every board, pane and gutter, from the blocks and a description of its walls. Building frame, metres, z from the base.
-from house import *; from mesh import Mesh
+# What stands in its openings comes from the shared set (kit.py): here is only the shell, and a list of which piece goes where.
+from house import *; from mesh import Mesh; import kit, life
 from shapely.geometry import MultiLineString
 W4=lambda c:np.r_[np.asarray(c,float)[:3],1.]
 class Frame:
@@ -10,6 +11,11 @@ class Frame:
     def p(s,x,z,d=0.):
         x,z,d=np.broadcast_arrays(np.asarray(x,float),z,d); q=np.zeros(x.shape+(3,)); q[...,s.o]=x*s.f; q[...,s.ax]=s.line+s.sg*d; q[...,2]=z; return q
     def poly(s,g): return shapely.transform(g,lambda c:np.c_[c[:,0]*s.f,c[:,1]]) if s.f<0 else g
+class Shell(Mesh):
+    def __init__(s): super().__init__(); s.kit=[]
+    def put(s,name,fr,x,z,trim,paint=(1.,1.,1.),seed=.5,blind=0.,across=1.,up=1.,d=0.):
+        """a piece of the set: its foot's middle at x,z on a wall"""
+        s.kit.append((name,fr.p(x,z,d),float(np.arctan2(fr.T[1],fr.T[0])),across,up,(*trim[:3],*paint[:3],seed,blind)))
 def vbox(m,fr,slot,part,x0,z0,x1,z1,d0,d1,c,back=False):
     """a board on the wall, from depth d0 to d1"""
     if x1-x0<1e-4 or z1-z0<1e-4: return
@@ -25,116 +31,99 @@ def reveal(m,fr,slot,part,x0,z0,x1,z1,d0,d1,c,bottom=True):
 def glass(m,fr,x0,z0,x1,z1,d,seed,blind=0.):
     """uv: metres in the pane's own room, colour: a number for the room, how far the blind is down, size of the room"""
     m.add('glass','glass',fr.p([x0,x1,x1,x0],[z0,z0,z1,z1],d),fr.N,[[0,0],[x1-x0,0],[x1-x0,z1-z0],[0,z1-z0]],[seed,blind,min((x1-x0)/4,1),min((z1-z0)/4,1)],[[0,1,2],[0,2,3]])
-def sash_window(m,fr,o,st,rng):
-    x0,z0,x1,z1=o['r']; tr=W4(st['trim']); brick=o['brick']; seed=o.get('seed',rng.random()); bl=o.get('blind',0)
-    cas=.02 if brick else .085; dep=-.085 if brick else -.045
-    if not brick:
-        for a in ((x0-cas,z0-.02,x0,z1+.0),(x1,z0-.02,x1+cas,z1+.0)): vbox(m,fr,'trim','detail',*a,0,.026,tr)
-        vbox(m,fr,'trim','detail',x0-cas-.02,z1,x1+cas+.02,z1+.12,0,.032,tr); vbox(m,fr,'trim','detail',x0-cas-.03,z0-.055,x1+cas+.03,z0-.0,0,.06,tr)
-    else:
-        n=max(2,int(round((x1-x0+.12)/.075)));  # a brick sill, on edge
-        vbox(m,fr,'brick','detail',x0-.06,z0-.10,x1+.06,z0-.0,0,.045,W4(st['sill']))
-    reveal(m,fr,'brick' if brick else 'trim','detail',x0,z0,x1,z1,dep,0,W4(st['wallc']) if brick else tr)
-    f=.045; vbox(m,fr,'trim','detail',x0,z0,x0+f,z1,dep-.05,dep+.0,tr); vbox(m,fr,'trim','detail',x1-f,z0,x1,z1,dep-.05,dep,tr); vbox(m,fr,'trim','detail',x0+f,z1-f,x1-f,z1,dep-.05,dep,tr); vbox(m,fr,'trim','detail',x0+f,z0,x1-f,z0+f,dep-.05,dep+.01,tr)
-    h=z1-z0; a,b,c,d=x0+f,z0+f,x1-f,z1-f; double=h>1.0 and h>1.05*(x1-x0); mid=(b+d)/2; s=.042
-    parts=[(a,mid,c,d,dep-.03,1.),(a,b,c,mid+.02,dep-.055,0.)] if double else [(a,b,c,d,dep-.035,1.)]
-    for (q0,r0,q1,r1,dd,up) in parts:
-        for e in ((q0,r0,q0+s,r1),(q1-s,r0,q1,r1),(q0+s,r1-s,q1-s,r1),(q0+s,r0,q1-s,r0+s)): vbox(m,fr,'trim','detail',*e,dd-.03,dd,tr)
-        g0,h0,g1,h1=q0+s,r0+s,q1-s,r1-s; glass(m,fr,g0,h0,g1,h1,dd-.018,seed,np.clip(bl*2-(0 if up else 1),0,1) if double else bl)
-        if st['grid']:
-            nx=max(2,int(round((g1-g0)/.27))); ny=max(1,int(round((h1-h0)/.36)))
-            for i in range(1,nx): u=g0+(g1-g0)*i/nx; vbox(m,fr,'trim','detail',u-.009,h0,u+.009,h1,dd-.018,dd-.008,tr)
-            for j in range(1,ny): v=h0+(h1-h0)*j/ny; vbox(m,fr,'trim','detail',g0,v-.009,g1,v+.009,dd-.018,dd-.008,tr)
-    if o.get('shutters'):
-        w=max(.28,min(.45,(x1-x0)*.45)); c=W4(st['shutter'])
-        for q0 in (x0-cas-.02-w,x1+cas+.02):
-            vbox(m,fr,'paint','detail',q0,z0-.02,q0+w,z1+.02,0,.035,c); k=int((z1-z0)/.045)
-            for e in range(k): z=z0+.06+(z1-z0-.12)*e/k; m.quad('paint','detail',[fr.p(q0+.05,z,.036),fr.p(q0+w-.05,z,.036),fr.p(q0+w-.05,z+.034,.046),fr.p(q0+.05,z+.034,.046)],c)
-def panel(m,fr,x0,z0,x1,z1,d,c,slot='paint',b=.028,h=.012):
-    """a raised panel"""
-    A=fr.p; O=[(x0,z0),(x1,z0),(x1,z1),(x0,z1)]; I=[(x0+b,z0+b),(x1-b,z0+b),(x1-b,z1-b),(x0+b,z1-b)]
-    m.quad(slot,'detail',[A(*q,d+h) for q in I],c)
-    for i in range(4): j=(i+1)%4; m.quad(slot,'detail',[A(*O[i],d),A(*O[j],d),A(*I[j],d+h),A(*I[i],d+h)],c)
-def door(m,fr,o,st,rng):
-    x0,z0,x1,z1=o['r']; tr=W4(st['trim']); c=W4(o.get('color') if o.get('color') is not None else st['door']); dep=-.11
-    for a in ((x0-.09,z0,x0,z1),(x1,z0,x1+.09,z1),(x0-.11,z1,x1+.11,z1+.14)): vbox(m,fr,'trim','detail',*a,0,.03,tr)
-    reveal(m,fr,'trim','detail',x0,z0,x1,z1,dep,0,tr,True); w=x1-x0; doors=[(x0,x1)]
-    if w>1.35 and o['kind']=='door':
-        q=.95; side=(w-q)/2
-        if side>.2:
-            doors=[(x0+side,x1-side)]
-            for a,b in ((x0,x0+side),(x1-side,x1)): vbox(m,fr,'trim','detail',a,z0,b,z0+.35,dep-.05,dep+.01,tr); vbox(m,fr,'trim','detail',a,z0+.35,a+.05,z1,dep-.05,dep+.01,tr); vbox(m,fr,'trim','detail',b-.05,z0+.35,b,z1,dep-.05,dep+.01,tr); glass(m,fr,a+.05,z0+.35,b-.05,z1-.05,dep-.01,.3,0)
-    for a,b in doors:
-        H=z1-z0; m.quad('paint','detail',[fr.p(a,z0,dep),fr.p(b,z0,dep),fr.p(b,z1,dep),fr.p(a,z1,dep)],c); g=.11; mid=(a+b)/2
-        lite=o.get('lite',rng.random()<.35)
-        rows=[(z0+.22,z0+.95),(z0+1.08,z0+H-.42),(z0+H-.34,z0+H-.12)]
-        for ri,(r0,r1) in enumerate(rows):
-            for q0,q1 in ((a+g,mid-.045),(mid+.045,b-g)):
-                if lite and ri==2: glass(m,fr,q0,r0,q1,r1,dep+.003,.2,0)
-                else: panel(m,fr,q0,r0,q1,r1,dep,c)
-        kx=b-.065; m.tube('metal','detail',fr.p(kx,z0+.96,dep),fr.p(kx,z0+.96,dep+.055),.028,[.55,.45,.3,1.],10); m.tube('metal','detail',fr.p(kx,z0+1.12,dep),fr.p(kx,z0+1.12,dep+.02),.027,[.55,.45,.3,1.],10)
-    vbox(m,fr,'concrete','detail',x0-.12,z0-.17,x1+.12,z0-.0,0,.32,[.62,.61,.58,1.])
-def slider(m,fr,o,st,rng):
-    x0,z0,x1,z1=o['r']; tr=W4(st['trim']); dep=-.07; reveal(m,fr,'trim','detail',x0,z0,x1,z1,dep,0,tr)
-    for a in ((x0-.08,z0,x0,z1),(x1,z0,x1+.08,z1),(x0-.1,z1,x1+.1,z1+.12)): vbox(m,fr,'trim','detail',*a,0,.026,tr)
-    n=max(2,int(round((x1-x0)/.95))); w=(x1-x0)/n
-    for i in range(n):
-        a,b=x0+i*w,x0+(i+1)*w; dd=dep-.03*(i%2)
-        for e in ((a,z0,a+.075,z1),(b-.075,z0,b,z1),(a+.075,z1-.08,b-.075,z1),(a+.075,z0,b-.075,z0+.13)): vbox(m,fr,'trim','detail',*e,dd-.04,dd,tr)
-        glass(m,fr,a+.075,z0+.13,b-.075,z1-.08,dd-.02,o.get('seed',.5),o.get('blind',0))
-def balcony(m,fr,o,st,rng):
-    slider(m,fr,o,st,rng); x0,z0,x1,z1=o['r']; tr=W4(st['trim']); a,b,D=x0-.5,x1+.5,1.45; v=lambda *q,d0,d1:vbox(m,fr,'trim','detail',*q,d0,d1,tr,True)
-    vbox(m,fr,'concrete','detail',a,z0-.24,b,z0-.03,0,D,W4((.62,.60,.57)),True); lo=o.get('down',z0-.03)
-    for x in (a,b-.16): v(x,lo,x+.16,z0+2.62,d0=D-.18,d1=D-.02)
-    for z in (z0+.07,z0+1.0):
-        v(a+.16,z,b-.16,z+.05,d0=D-.12,d1=D-.06)
-        for x in (a+.05,b-.11): v(x,z,x+.06,z+.05,d0=0,d1=D-.18)
-    for i in range(1,int((b-a-.32)/.115)): x=a+.16+i*.115; v(x-.01,z0+.12,x+.01,z0+1.0,d0=D-.10,d1=D-.08)
-    for x in (a+.08,b-.08):
-        for i in range(1,int((D-.18)/.115)): v(x-.01,z0+.12,x+.01,z0+1.0,d0=i*.115-.01,d1=i*.115+.01)
-def garage(m,fr,o,st,rng):
-    x0,z0,x1,z1=o['r']; tr=W4(st['trim']); c=W4(o.get('color') if o.get('color') is not None else st['trim']); dep=-.16
-    for a in ((x0-.10,z0,x0,z1),(x1,z0,x1+.10,z1),(x0-.12,z1,x1+.12,z1+.16)): vbox(m,fr,'trim','detail',*a,0,.03,tr)
-    reveal(m,fr,'trim','detail',x0,z0,x1,z1,dep,0,tr,False); R=4; H=(z1-z0)/R; n=max(4,int(round((x1-x0)/.61))); w=(x1-x0)/n
-    vbox(m,fr,'concrete','detail',x0,z0-.25,x1,z0+.012,dep-.03,.004,[.62,.61,.58,1.])      # the floor comes up to the door
-    for r in range(R):
-        a,b=z0+r*H,z0+(r+1)*H; m.quad('paint','detail',[fr.p(x0,a+.006,dep),fr.p(x1,a+.006,dep),fr.p(x1,b-.006,dep),fr.p(x0,b-.006,dep)],c)
-        m.quad('paint','detail',[fr.p(x0,b-.006,dep),fr.p(x1,b-.006,dep),fr.p(x1,b,dep-.012),fr.p(x0,b,dep-.012)],c); m.quad('paint','detail',[fr.p(x0,b,dep-.012),fr.p(x1,b,dep-.012),fr.p(x1,b+.006,dep),fr.p(x0,b+.006,dep)],c)
-        for i in range(n):
-            q0,q1=x0+i*w+.05,x0+(i+1)*w-.05
-            if o.get('lites') and r==R-1: vbox(m,fr,'trim','detail',q0-.02,a+.08,q1+.02,b-.08,dep,dep+.012,c); glass(m,fr,q0+.01,a+.11,q1-.01,b-.11,dep+.013,.1,0)
-            else: panel(m,fr,q0,a+.07,q1,b-.07,dep,c)
-def lamp(m,fr,x,z,c=(.05,.05,.05)):
-    c=W4(c); vbox(m,fr,'metal','detail',x-.06,z-.02,x+.06,z+.2,0,.02,c); vbox(m,fr,'metal','detail',x-.012,z+.16,x+.012,z+.185,.02,.14,c)
-    for a in (-.07,.058):
-        for d in (.06,.19): vbox(m,fr,'metal','detail',x+a,z-.12,x+a+.012,z+.13,d,d+.012,c)
-    vbox(m,fr,'metal','detail',x-.08,z+.13,x+.08,z+.15,.05,.212,c); vbox(m,fr,'metal','detail',x-.05,z+.15,x+.05,z+.18,.08,.18,c); vbox(m,fr,'metal','detail',x-.08,z-.14,x+.08,z-.12,.05,.212,c)
-    vbox(m,fr,'frost','detail',x-.055,z-.12,x+.055,z+.13,.075,.187,[.9,.85,.7,1.])
+def hole(m,fr,r,deep,brick,c,back=None,e=.012):
+    """the shell closes behind each piece, so nobody looks or flies into the house. Under a casing it stays a finger's breadth away, or the two would flicker"""
+    x0,z0,x1,z1=r
+    if brick:            # the bricks turn into the opening, their rows go on
+        A=fr.p; zero=m.zero; t=-deep
+        for x,a,b in ((x0,0.,t),(x1,t,0.)): m.quad('brick','wall',[A(x,z0,a),A(x,z0,b),A(x,z1,b),A(x,z1,a)],c*[.82,.82,.82,1],uv=[[x+a,z0-zero],[x+b,z0-zero],[x+b,z1-zero],[x+a,z1-zero]])
+        m.quad('brick','wall',[A(x0,z1,t),A(x1,z1,t),A(x1,z1,0.),A(x0,z1,0.)],c*[.6,.6,.6,1]); m.quad('brick','wall',[A(x0,z0,0.),A(x1,z0,0.),A(x1,z0,t),A(x0,z0,t)],c)
+    else: x0,z0,x1,z1=x0-e,z0-e,x1+e,z1+e; reveal(m,fr,'trim','detail',x0,z0,x1,z1,-deep,0.,c)
+    if back is None: return x0,z0,x1,z1
+    m.quad('paint','detail',[fr.p(x0,z0,-deep),fr.p(x1,z0,-deep),fr.p(x1,z1,-deep),fr.p(x0,z1,-deep)],back)
+def soldiers(m,fr,x0,x1,z0,z1,d,c,zero=.0016):
+    """bricks on end, side by side: each lies in an even row of the pattern, where no joint cuts it in two"""
+    n=max(int(round((x1-x0)/.0677)),1); h=min(z1-z0,.2)
+    for i in range(n): a,b=x0+(x1-x0)*i/n,x0+(x1-x0)*(i+1)/n; v=.0677*(2*i+40); m.quad('brick','detail',[fr.p(a,z0,d),fr.p(b,z0,d),fr.p(b,z1,d),fr.p(a,z1,d)],c,uv=[[zero,v],[zero,v+.0677],[zero+h,v+.0677],[zero+h,v]])
+def sash_window(m,fr,w,o,st):
+    x0,z0,x1,z1=o['r']; brick=o['brick']; seed=o['seed']; bl=o.get('blind',0); x=(x0+x1)/2; W,H=min(kit.WINDOWS,key=lambda q:abs(q[0]-(x1-x0))+abs(q[1]-(z1-z0))); a,u=(x1-x0)/W,(z1-z0)/H
+    D=.165 if brick else .125; hole(m,fr,o['r'],D,brick,W4(st['wallc'] if brick else st['trim'])); glass(m,fr,x0-.012,z0-.012,x1+.012,z1+.012,.001-D,seed,bl); m.put(kit.name_window(W,H,brick,st['grid']),fr,x,z0,st['trim'],seed=seed,blind=bl,across=a,up=u)
+    if brick:
+        c=W4(st['sill']); stone=st.get('stone')
+        if stone is not None: vbox(m,fr,'concrete','detail',x0-.10,z0-.14,x1+.10,z0,0,.055,stone)
+        else: vbox(m,fr,'brick','detail',x0-.07,z0-.10,x1+.07,z0,0,.040,c); soldiers(m,fr,x0-.07,x1+.07,z0-.10,z0,.0412,c)
+        high=next((q for q in (.2032,.155,.11) if g_in(fr,w,x0-.14,z1+q+.03) and g_in(fr,w,x1+.14,z1+q+.03)),0.)       # as tall as the wall has room above
+        if high and stone is not None and w['face']>.5: vbox(m,fr,'concrete','detail',x0-.13,z1,x1+.13,z1+high,0,.022,stone)
+        elif high: soldiers(m,fr,x0-.0677,x1+.0677,z1,z1+high,.003,W4(st['wallc']))
+    life.below_the_window(m,fr,w,o,st['trim'])
+    if o.get('shutters') and H>1.: [m.put(f'Shutter_{round(H*100)}_{st["leaf"]}',fr,x+s*((x1-x0)/2+(.03 if brick else .098)+.19),z0-.01,st['trim'],st['shutter'],up=u) for s in (-1,1)]
+def door(m,fr,w,o,st):
+    x0,z0,x1,z1=o['r']; c=o.get('color') if o.get('color') is not None else st['door']; W,H=kit.DOOR; x=(x0+x1)/2; hole(m,fr,o['r'],.115,False,W4(st['trim']),W4(c))
+    under=any(a<x<b for a,b,_,_ in w.get('port',())); room=fr.poly(w['poly']).buffer(-.05).contains(box(x0-.36,z0,x1+.36,z1+.36)) and not any(q is not o and q['r'][0]<x1+.5 and q['r'][2]>x0-.5 and q['r'][1]<z1+.4 for q in w['openings'])
+    grand=room and not under and st['grand']; m.put(f'Door_{st["leafs"]}{"_grand" if grand else ""}',fr,x,z0,st['trim'],c,across=(x1-x0)/W,up=(z1-z0)/H)
+    if under: vbox(m,fr,'concrete','detail',x0-.32,z0-.5,x1+.32,z0,0,.62,[.86,.85,.82,1.])
+    else: stoop(m,fr,w,x,z0)
+    if w['face']>.5: life.by_the_door(m,fr,o,under)
+    beside(m,fr,w,[x1+(.42 if grand else .34)],z0+1.72)
+def stoop(m,fr,w,x,z0):
+    """a landing one can stand on, steps down to the lawn, and where there are three or more of them an iron rail on both sides"""
+    from hints import ground; import porch
+    D,n,g,_=porch.stoop(m.home,fr,x,z0,ground); H=.82; top=[.86,.85,.82,1.]; mat=w['mat'].get('low') or w['mat']; brick=mat['kind']=='brick'; slot,c=('brick',W4(mat['color'])) if brick else ('concrete',[.80,.79,.76,1.]); low=min(g,z0)-.4
+    for i in range(n+1):          # the landing first, each step below it; a slab of concrete on each, a finger wider than what carries it
+        z=z0-(z0-g)/(n+1)*i; a,b=(0.,D) if i==0 else (D+(i-1)*.3-.02,D+i*.3); vbox(m,fr,slot,'detail',x-H,low,x+H,z-.05,a,b,c); vbox(m,fr,'concrete','detail',x-H-.02,z-.05,x+H+.02,z,a,b+.02,top)
+    if z0-g<.5: return
+    iron=[.045,.045,.05,1.]; P=lambda s,z,d:fr.p(x+s*(H-.07),z,d); k=D+max(n,1)*.3-.15; zk=z0-(z0-g)/(n+1)*max(n,1)
+    for s in (-1,1):
+        L=[P(s,z0+.92,.03),P(s,z0+.92,D-.10),P(s,zk+.92,k)]
+        for a,b in zip(L,L[1:]): m.tube('metal','detail',a,b,.019,iron,8); d=np.array([0,0,.80]); m.tube('metal','detail',a-d,b-d,.010,iron,6)
+        for a,f in ((L[1],z0),(L[2],zk)): m.tube('metal','detail',[a[0],a[1],f-.01],a,.017,iron,8)
+        for a,b in zip(L,L[1:]):
+            q=max(int(np.linalg.norm((b-a)[:2])/.13),1)
+            for j in range(1,q): e=a+(b-a)*j/q; m.tube('metal','detail',e-[0,0,.80],e,.0065,iron,4,cap=False)
+def slider(m,fr,w,o,st,e=.012):
+    x0,z0,x1,z1=o['r']; W,H=kit.SLIDER; r=hole(m,fr,o['r'],.14,False,W4(st['trim'])); glass(m,fr,*r,-.139,o['seed'],o.get('blind',0)); m.put('Slider',fr,(x0+x1)/2,z0,st['trim'],seed=o['seed'],blind=o.get('blind',0),across=(x1-x0)/W,up=(z1-z0)/H)
+def balcony(m,fr,w,o,st):
+    slider(m,fr,w,o,st); x0,z0,x1,z1=o['r']; x=(x0+x1)/2; m.put('Balcony',fr,x,z0,st['trim'])
+    if 'down' in o: [vbox(m,fr,'trim','detail',q,o['down'],q+.16,z0-.2,kit.DEEP-.18,kit.DEEP-.02,W4(st['trim'])) for q in (x-kit.WIDE/2,x+kit.WIDE/2-.16)]
+def garage(m,fr,w,o,st):
+    x0,z0,x1,z1=o['r']; c=o.get('color') if o.get('color') is not None else st['gate']; W=min(kit.GARAGES,key=lambda q:abs(q-(x1-x0))); hole(m,fr,o['r'],.15,False,W4(st['trim']),W4(c)); m.put(f'Garage_{round(W*100)}_{st["garage"]}',fr,(x0+x1)/2,z0,st['trim'],c,across=(x1-x0)/W,up=(z1-z0)/2.15)
+    vbox(m,fr,'concrete','detail',x0,z0-.25,x1,z0+.006,-.16,.012,[.86,.85,.82,1.])      # the floor comes up to the door
+    from hints import ground; D=.75; xs=np.linspace(x0-.05,x1+.05,7); g=ground(m.home.world(fr.p(xs,z0,D))[...,:2])+.003; c=[1.,1.,1.,.5]; X=(x0+x1)/2       # and slopes down to the drive, which seldom lies level along the whole door
+    if g.min()<z0+.002 and z0-g.min()<.45:
+        ds=np.array([.012,.26,.5,D]); Z=np.array([np.maximum(z0+.006+(g-z0-.006)*(d-.012)/(D-.012),ground(m.home.world(fr.p(xs,z0,d))[...,:2])+.004 if 0<i else -99.) for i,d in enumerate(ds)]); Z=np.minimum(Z,z0+.02)
+        for d,e,G,K in zip(ds,ds[1:],Z,Z[1:]):
+            for i in range(len(xs)-1): a,b=xs[i],xs[i+1]; m.quad('concrete','detail',[fr.p(a,K[i],e),fr.p(b,K[i+1],e),fr.p(b,G[i+1],d),fr.p(a,G[i],d)],c,uv=[[a-X,1+e],[b-X,1+e],[b-X,1+d],[a-X,1+d]])
+        for x,u,k in ((xs[0],g[0],1),(xs[-1],g[-1],-1)): q=[fr.p(x,u-.3,.012),fr.p(x,u-.3,D),fr.p(x,u,D),fr.p(x,z0+.006,.012)]; m.quad('concrete','detail',q if k>0 else q[::-1],c)
+    beside(m,fr,w,(x0-.34,x1+.34),z0+1.75); life.by_the_garage(m,fr,w,o,ground)
+def beside(m,fr,w,xs,z):
+    """a coach lamp, where the wall has room for it"""
+    for x in xs:
+        if g_in(fr,w,x,z) and not any(q['r'][0]-.26<x<q['r'][2]+.26 and q['r'][1]-.3<z<q['r'][3]+.3 for q in w['openings']): m.put('Lamp',fr,x,z,(1.,1.,1.))
+def vents(m,fr,w,st):
+    """louvres high in a gable, unless a window sits there"""
+    g=fr.poly(w['poly']); x0,z0,x1,z1=g.bounds; t=np.arange(x0+.025,x1,.05); p=t[shapely.contains_xy(g,t,np.full(len(t),z1-.35))]
+    if not len(p) or np.ptp(p)>1.6 or z1-w['base']<4.2: return
+    x,z=float(p.mean()),z1-1.32; r=(x-.32,z-.12,x+.32,z+.64)
+    if g.buffer(-.04).contains(box(*r)) and not any(q['r'][0]<r[2]+.2 and q['r'][2]>r[0]-.2 and q['r'][3]>r[1]-.3 for q in w['openings']): m.put('GableVent',fr,x,z,st['trim'])
 def wall_surface(m,fr,poly,openings,mat,base,st):
     """the skin around the openings, boards or bricks"""
     g=fr.poly(poly)
     if openings: g=g.difference(unary_union([box(o['r'][0],o['r'][1],o['r'][2],o['r'][3]) for o in openings]))
-    fz=base+st['found']
+    fz=base+st['found']; zero=getattr(m,'zero',0.); U=lambda v,q:np.c_[v[:,0],v[:,1]-zero]       # measured from the ground, or the card keeps too few digits
     f0=g.intersection(box(-BIG,-1e4,BIG,fz)); g1=g.intersection(box(-BIG,fz,BIG,1e4)); F=lambda v:fr.p(v[:,0],v[:,1],0.)
-    for q in polys(f0,.002): m.flat('foundation','foundation',q,F,fr.N,[.55,.54,.51,1.])
-    mz=st.get('split')      # below this height another material
-    parts=[(g1,mat)]
-    if mat.get('low') is not None and mz is not None: parts=[(g1.intersection(box(-BIG,mz,BIG,1e4)),mat),(g1.intersection(box(-BIG,-1e4,BIG,mz)),mat['low'])]
+    for q in polys(f0,.002): m.flat('foundation','foundation',q,F,fr.N,[.55,.54,.51,1.],uv=U)
+    mz=st.get('split'); hz=mat.get('above'); parts=[(g1,mat)]; over=lambda g,z:g.intersection(box(-BIG,z,BIG,1e4)); under=lambda g,z:g.intersection(box(-BIG,-1e4,BIG,z))
+    if mat.get('low') is not None and mz is not None: parts=[(over(g1,mz),mat),(under(g1,mz),mat['low'])]       # below this height another material
+    if hz is not None: parts=[(over(g1,hz),mat['high']),*[(under(g,hz),ma) for g,ma in parts]]                  # and another one in the gable
+    for top,mz in [(over(g1,z),z) for z in (mz if mat.get('low') is not None else None,hz) if z is not None]:      # a board where one ends and the next begins
+        for q in polys(top,.004):
+            for ring in (q.exterior,*q.interiors):
+                C=np.array(ring.coords)
+                for a,b in zip(C[:-1],C[1:]):
+                    if abs(a[1]-mz)<1e-4 and abs(b[1]-mz)<1e-4 and abs(a[0]-b[0])>.1: x0,x1=sorted((a[0],b[0])); vbox(m,fr,'trim','detail',x0,mz-.05,x1,mz+.09,0,.034,W4(st['trim'])); m.quad('trim','detail',[fr.p(x0,mz+.09,.034),fr.p(x1,mz+.09,.034),fr.p(x1,mz+.115,.0),fr.p(x0,mz+.115,.0)],W4(st['trim']))
     for gg,ma in parts:
-        c=W4(ma['color'])
-        if ma['kind']!='siding':
-            for q in polys(gg,.002): m.flat(ma['kind'],'wall',q,F,fr.N,c)
-            continue
-        E=.108; 
-        for q in polys(gg,.004):
-            x0,z0,x1,z1=q.bounds; k0=int(np.floor((z0-fz)/E)); k1=int(np.ceil((z1-fz)/E))
-            for k in range(k0,k1):
-                a,b=fz+k*E,fz+(k+1)*E
-                for s in polys(q.intersection(box(x0-1,a,x1+1,b)),2e-5):
-                    # each board leans out at its foot
-                    f=lambda v,a=a,b=b:fr.p(v[:,0],v[:,1],.013*(1-(v[:,1]-a)/E)+.001); n=fr.N+fr.Z*.12; m.flat('siding','wall',s,f,n/np.linalg.norm(n),c)
-                    lo=[e for e in zip(np.array(s.exterior.coords)[:-1],np.array(s.exterior.coords)[1:]) if abs(e[0][1]-a)<1e-6 and abs(e[1][1]-a)<1e-6]
-                    for u,v in lo: u,v=sorted([u[0],v[0]]); m.quad('siding','wall',[fr.p(u,a,0),fr.p(v,a,0),fr.p(v,a,.014),fr.p(u,a,.014)],c)
+        c=W4(ma['color']); c[3]=dict(shake=.66,batten=.33).get(ma.get('cut'),1.)
+        for q in polys(gg,.002): m.flat(ma['kind'],'wall',q,F,fr.N,c,uv=U if ma['kind']!='siding' else lambda v,_:np.c_[v[:,0],v[:,1]-fz])       # the boards are drawn by their material, counted from the foundation
 def roof_surface(m,h,st):
     c=W4(st['roof']); bl=h.blocks; pcs=roofs(bl)
     for f in pcs:
@@ -155,14 +144,11 @@ def roof_surface(m,h,st):
                     a=(r[k]+r[(k+3)%4])/2; z=(r[(k+1)%4]+r[(k+2)%4])/2; pa,pb=b.P[i],b.P[j]; a3=np.r_[a,a@pa[:2]+pa[2]]; z3=np.r_[z,z@pa[:2]+pa[2]]
                     if a3[2]>z3[2]: a3,z3=z3,a3
                     d=(z3-a3); L=np.linalg.norm(d); d/=L; n1=np.array([-pa[0],-pa[1],1.]);n1/=np.linalg.norm(n1); n2=np.array([-pb[0],-pb[1],1.]);n2/=np.linalg.norm(n2)
-                    s1=np.cross(d,n1); s1*=np.sign(s1[:2]@(np.array([-pa[0],-pa[1]]))) or 1; s2=np.cross(d,n2); s2*=np.sign(s2[:2]@(np.array([-pb[0],-pb[1]]))) or 1; up=(n1+n2); up/=np.linalg.norm(up); K=int(np.ceil(L/.2))
-                    for q_ in range(K):
-                        u0,u1=q_*L/K,min((q_+1.0)*L/K+.0,L); l0=.022; l1=.008
-                        for sd,nn in ((s1,n1),(s2,n2)):
-                            Q=[a3+d*u0+up*l0,a3+d*u1+up*l1,a3+d*u1+sd*.15+nn*l1*.6,a3+d*u0+sd*.15+nn*l0*.8]
-                            if np.cross(Q[1]-Q[0],Q[2]-Q[0])@nn<0: Q=[Q[0],Q[3],Q[2],Q[1]]
-                            m.quad('shingle','roof',Q,c*[.93,.93,.93,1]); 
-                        Q=[a3+d*u0+up*l0,a3+d*u0+s1*.15+n1*l0*.8,a3+d*u0+s1*.15,a3+d*u0]; m.quad('shingle','roof',Q,c*[.6,.6,.6,1]); Q=[a3+d*u0+up*l0,a3+d*u0,a3+d*u0+s2*.15,a3+d*u0+s2*.15+n2*l0*.8]; m.quad('shingle','roof',Q,c*[.6,.6,.6,1])
+                    s1=np.cross(d,n1); s1*=np.sign(s1[:2]@(np.array([-pa[0],-pa[1]]))) or 1; s2=np.cross(d,n2); s2*=np.sign(s2[:2]@(np.array([-pb[0],-pb[1]]))) or 1; up=(n1+n2); up/=np.linalg.norm(up); t=.019
+                    for sd,nn in ((s1,n1),(s2,n2)):      # a strip on either side, its courses drawn by the material
+                        T_=lambda Q:Q if np.cross(Q[1]-Q[0],Q[2]-Q[0])@nn>0 else Q[::-1]; Q=[a3+up*t,z3+up*t,z3+sd*.15+nn*t*.7,a3+sd*.15+nn*t*.7]; V=[[0,0],[0,L],[.15,L],[.15,0]]; o=np.cross(Q[1]-Q[0],Q[2]-Q[0])@nn>0
+                        m.quad('shingle','roof',Q if o else Q[::-1],c*[.95,.95,.95,1],uv=V if o else V[::-1]); q=[Q[3],Q[2],z3+sd*.155,a3+sd*.155]; out=np.cross(q[1]-q[0],q[2]-q[0])@(sd+nn)>0; m.quad('shingle','roof',q if out else q[::-1],c*[.45,.45,.45,1])
+                    for e,g in ((a3,-d),(z3,d)): q=[e+up*t,e+s1*.15+n1*t*.7,e-up*.01,e+s2*.15+n2*t*.7]; m.quad('shingle','roof',q if np.cross(q[1]-q[0],q[2]-q[0])@g>0 else q[::-1],c*[.85,.85,.85,1])
 def eaves(m,h,st):
     """fascia, soffit, gutters and downspouts along the free edges of each block"""
     tr=W4(st['trim']); bl=h.blocks; downs=[]
@@ -223,11 +209,13 @@ def corners(m,h,panels,st):
     """white boards at the corners of walls with siding"""
     tr=W4(st['trim'])
     for w in panels:
-        if w['mat']['kind']!='siding': continue
+        if w['mat']['kind']!='siding' and 'high' not in w['mat']: continue
         fr=Frame(w); g=fr.poly(w['poly']); c=np.array(g.exterior.coords)
         for a,b in zip(c[:-1],c[1:]):
             if abs(a[0]-b[0])<.01 and abs(a[1]-b[1])>1.2:
-                left=g.contains(shapely.Point(a[0]+.05,(a[1]+b[1])/2)); z0,z1=sorted([a[1],b[1]]); z0=max(z0,h.base+st['found']); x=a[0]
+                left=g.contains(shapely.Point(a[0]+.05,(a[1]+b[1])/2)); past=shapely.Point((a[0]+(-.08 if left else .08))*fr.f,(a[1]+b[1])/2)
+                if any(v is not w and v['axis']==w['axis'] and v['sign']==w['sign'] and abs(v['line']-w['line'])<.15 and v['poly'].contains(past) for v in panels): continue      # the wall goes on there, a hand's breadth further in or out: no corner
+                z0,z1=sorted([a[1],b[1]]); z0=max(z0,h.base+st['found'] if w['mat']['kind']=='siding' else w['mat']['above']); x=a[0]
                 if z1-z0>.5: vbox(m,fr,'trim','detail',x-(.018 if left else .09),z0,x+(.09 if left else .018),z1,0,.02,tr)
 def chimney(m,h,q,panels,st):
     """a boxed flue: up along the wall it stands at, or out of the roof"""
@@ -246,18 +234,23 @@ def chimney(m,h,q,panels,st):
     vbox(m,f,'metal','detail',x0-e,top,x1+e,top+.07,-D-e,e,c); mid=np.array([(r[0]+r[2])/2,(r[1]+r[3])/2,top+.05]); m.tube('metal','detail',mid,mid+[0,0,.34],.13,c,14); m.tube('metal','detail',mid+[0,0,.40],mid+[0,0,.45],.21,c,14)
 def build(h,spec,seed=0):
     """h: Home-like with blocks and base (z of the ground there); spec: panels with mat and openings, style"""
-    rng=np.random.default_rng(seed); m=Mesh(); st=spec['style']
+    rng=np.random.default_rng(seed+5); m=Shell(); m.zero=h.base; m.home=h; st=dict(spec['style']); flats_=any(o['kind']=='balcony' for w in spec['panels'] for o in w['openings'])
+    st.update(leaf=int(rng.random()<.35),leafs=str(rng.choice(('six','craft','light'),p=(.45,.30,.25))),grand=bool(rng.random()<.6),garage='short' if flats_ else str(rng.choice(('short','short_lights','long','long_lights','carriage_lights'),p=(.22,.20,.10,.20,.28))),gate=st['trim'])
+    q=np.random.default_rng(int(abs(h.base*1000))%99991); st['stone']=[(.84,.80,.71,1.),(.78,.75,.69,1.),(.88,.86,.80,1.)][int(q.integers(3))] if q.random()<.6 else None       # limestone sills and lintels in brick walls, as Kentucky has them
+    if 'carriage' in st['garage'] and rng.random()<.45: st['gate']=((.44,.37,.30),(.33,.25,.19),(.62,.58,.52),(.30,.31,.33))[rng.integers(4)]
     for w in spec['panels']:
-        fr=Frame(w); ops=w['openings']; wall_surface(m,fr,w['poly'],ops,w['mat'],w.get('level',h.base),st)
+        fr=Frame(w); ops=w['openings']
         for o in ops:
-            lowm=w['mat'].get('low') if (w['mat'].get('low') is not None and st.get('split') and (o['r'][1]+o['r'][3])/2<st['split']) else w['mat']
-            o['brick']=lowm['kind']!='siding'; s2=dict(st,wallc=lowm['color'],sill=np.asarray(lowm['color'])*.95)
-            {'window':sash_window,'door':door,'garage':garage,'slider':slider,'balcony':balcony}[o['kind']](m,fr,o,s2,rng)
-            if o['kind']=='garage': [lamp(m,fr,x,o['r'][1]+1.75) for x in ((o['r'][0]-.32),(o['r'][2]+.32)) if g_in(fr,w,x,o['r'][1]+1.75)]
+            mid=(o['r'][1]+o['r'][3])/2; ma=w['mat']; ma=ma['high'] if ma.get('above',1e9)<mid else ma['low'] if ma.get('low') is not None and st.get('split') and mid<st['split'] else ma
+            o['brick']=ma['kind']!='siding' and o['kind']=='window'; o['wall']=ma['color']; o.setdefault('seed',rng.random())
+        e=lambda o:0. if o['brick'] else .012; wall_surface(m,fr,w['poly'],[dict(r=(o['r'][0]-e(o),o['r'][1]-e(o),o['r'][2]+e(o),o['r'][3]+e(o))) for o in ops],w['mat'],w.get('level',h.base),st)
+        for o in ops: {'window':sash_window,'door':door,'garage':garage,'slider':slider,'balcony':balcony}[o['kind']](m,fr,w,o,dict(st,wallc=o['wall'],sill=np.asarray(o['wall'])*.95))
+        vents(m,fr,w,st)
     roof_surface(m,h,st); d=eaves(m,h,st); 
     if st['gutter']: downspouts(m,h,d,spec['panels'],st)
     corners(m,h,spec['panels'],st)
     if spec.get('ports'): import porch; porch.build(m,h,spec['ports'],spec['panels'],st,seed)
     for q in spec.get('stacks',()): chimney(m,h,q,spec['panels'],st)
-    return m.done()
+    from hints import ground; life.on_the_side(m,spec['panels'],ground)
+    return m.done(),m.kit
 def g_in(fr,w,x,z): return fr.poly(w['poly']).buffer(-.12).contains(shapely.Point(x,z))
