@@ -48,7 +48,7 @@ private:
 	/** All pieces, the nearest first. */
 	TArray<FShowcasePiece*> Sort(const FVector& Now, const FVector& Soon);
 	void SetOff(const FZoomiesSpot& To);
-	void Show(FShowcasePiece& Piece, bool bShow);
+	void Show(FShowcasePiece& Piece, bool bShow, bool bAtOnce = false);
 	/** Where he is and where he will be in a few seconds, or where his trip leads. False while there is neither. */
 	bool FindPlayer(FVector& Now, FVector& Soon) const;
 	void Touch(const FVector& Now);
@@ -58,6 +58,7 @@ private:
 
 	UPROPERTY()
 	TArray<FShowcasePiece> Pieces;
+	TArray<TWeakObjectPtr<AShowcaseArea>> Leaving;
 	FName Landing; // the piece that a trip waits for
 	FDelegateHandle Trip, Moved;
 	double Look = 0.0;

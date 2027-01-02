@@ -100,7 +100,7 @@ bool FShowcaseLayout::Load(const FString& File, bool bHead)
 	for (FGroup& Group : Groups)
 	{
 		Group.bSolid = IsSolid(Group);
-		Cut(MoveTemp(Group), Group.bSolid ? 250 : 2000, Parts);
+		Cut(MoveTemp(Group), Group.bSolid ? 100 : 2000, Parts);
 	}
 	Groups = MoveTemp(Parts);
 	return true;
