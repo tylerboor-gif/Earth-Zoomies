@@ -32,6 +32,7 @@ namespace ZoomiesDamageLimits
 	constexpr double UploadSeconds = 0.002; // of each frame, for new meshes
 	constexpr float FetchSeconds = 5.f;   // then a building that never comes is let go
 	constexpr float DrawSeconds = 0.4f;   // the longest a house stays whole while its ruin can not be drawn yet
+	constexpr float WarmSeconds = 10.f;  // and while the shaders for that are still being compiled, which happens once on each computer
 }
 
 /** What a worker hands back. */
@@ -77,7 +78,7 @@ struct FZoomiesRuinState
 	TArray<AZoomiesRubble*> Pieces; // made, waiting for the hole; the subsystem keeps them alive
 	FVector LastNormal = FVector::UpVector;
 	TArray<FVector4> Hot; // where the beam cut since the last hole, and how wide
-	float Waited = 0.f;
+	float Waited = 0.f, Warmed = 0.f;
 	double HitAt = 0.0;  // of what the next hole answers
 	uint64 HitFrame = 0;
 	bool bReplay = false, bSet = false, bShown = false;
@@ -540,6 +541,7 @@ void UZoomiesDamage::TickRuins()
 				{
 					Actor->Materials.Add(Actor->Rim);
 				}
+				Effects()->WarmAround(Ruin.Transform.GetLocation(), 4000.f); // the laser reaches further than he has been
 				Ruin.Actor = Actor;
 				Ruin.Building = MakeShared<zbreak::Building, ESPMode::ThreadSafe>(zbreak::Shape());
 			}
@@ -616,12 +618,14 @@ void UZoomiesDamage::TickRuins()
 			}
 			Actor->Next.Reset();
 			Ruin.bSet = true;
-			Ruin.Waited = 0.f;
+			Ruin.Waited = Ruin.Warmed = 0.f;
 		}
 		// Unreal leaves out what it has no shaders for yet. The whole house stays until its ruin can take its place.
-		if (!Ruin.bShown && !Actor->CanBeDrawn() && Ruin.Waited < ZoomiesDamageLimits::DrawSeconds)
+		// In the test area a broken house needs other shaders than a whole one. They are made when he comes near; whoever is quicker than that waits for them.
+		const bool bWarming = Effects()->IsWarming() && Ruin.Warmed < ZoomiesDamageLimits::WarmSeconds;
+		if (!Ruin.bShown && (bWarming || (!Actor->CanBeDrawn() && Ruin.Waited < ZoomiesDamageLimits::DrawSeconds)))
 		{
-			Ruin.Waited += State->Frame;
+			(bWarming ? Ruin.Warmed : Ruin.Waited) += State->Frame;
 			continue;
 		}
 		Ruin.bSet = false;
