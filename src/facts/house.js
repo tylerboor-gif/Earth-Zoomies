@@ -1,8 +1,10 @@
 // Walls and roof of a house from the blocks that the laser scan shows, see blocks.js. The walls stand a little inside the edge of the roof,
 // each up to the slope over it, and a taller part goes on above the roofs that lean against it.
+import { oldPorch } from './porches.js'
+
 const OVERHANG = .4, CLOSE = .02
 
-const heightOf = (planes, x, y) => {
+export const heightOf = (planes, x, y) => {
   let low = Infinity
   for (const [a, b, c] of planes) low = Math.min(low, a * x + b * y + c)
   return low
@@ -184,7 +186,8 @@ function porchUnder(r, parts, at) {
   for (const [a, b, k, before] of [[[x0, y0], [x1, y0], 1, 0], [[x1, y0], [x1, y1], 2, 1], [[x1, y1], [x0, y1], 3, 2], [[x0, y1], [x0, y0], 0, 3]]) {
     if (!side(k)) continue
     const many = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / 2.9)), low = Math.min(under(...a), under(...b))
-    beams.push([at(...a, low), at(...b, low)])
+    // Under a slope the roof rises from the beam towards the house.
+    beams.push([at(...a, low), at(...b, low), [under(...a), under(...b)]])
     for (let i = 0; i <= many; i++) {
       // Two open sides share the post at their corner, and where a wall begins none is needed.
       if (i === 0 && !side(before) || i === many) continue
@@ -199,9 +202,9 @@ function porchUnder(r, parts, at) {
 /**
  * parts: [{ r: [u0, v0, u1, v1], planes: [[a, b, c], ...] }], to the edge of the roof, heights above the ground around the house. place turns a spot of theirs
  * into metres east and north. Returns { ring, eave, planes, gables, inner, skirts, tops, rise, lowest, top, porches, chimneys }, heights above `eave`, or undefined.
- * open: rectangles without walls, and chimneys: [u, v, top], both as the scan shows them.
+ * open: rectangles without walls, and chimneys: [u, v, top], both as the scan shows them. old: the one of `open` that is the front porch of an old house.
  */
-export function houseOf(blocks, place, { open = [], chimneys = [] } = {}) {
+export function houseOf(blocks, place, { open = [], chimneys = [], old } = {}) {
   const plain = closedUp(blocks.filter(({ r }) => Math.min(r[2] - r[0], r[3] - r[1]) > 1.1))
   let parts, floor, piece
   for (const overhang of [OVERHANG, .15]) {
@@ -281,7 +284,7 @@ export function houseOf(blocks, place, { open = [], chimneys = [] } = {}) {
       }
     }
   })
-  const porches = open.map(r => porchUnder(r, parts, at)).filter(Boolean)
+  const porches = open.map(r => ({ r, porch: porchUnder(r, parts, at) })).filter(({ porch }) => porch).map(({ r, porch }) => r === old ? { ...porch, old: true } : porch)
   return { porches, chimneys: chimneys.map(([x, y, top]) => at(x, y, top)), ring: runs.map(({ a }) => place(...a)), walls: runs.map(({ a, b, top, owner }) => ({ part: owner, wide: long({ a, b }), top, at: place((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) })), tops: runs.map(({ top }) => top - eave), eave, planes, roofs, gables, inner, skirts, parts, rise: Math.max(...planes.flat().map(([,, z]) => z)), lowest: Math.min(...runs.map(({ top }) => top)) - eave, top: Math.max(...planes.flat().map(([,, z]) => z)) + eave }
 }
 
@@ -294,12 +297,13 @@ export function blockRoof(ring, { house, angle }) {
  * Houses whose true form the laser scan knows take it: their walls stand where it has them, not where the map does. The map's outline stays in `mapped`,
  * because a later scan starts from it again. Heights of a survey's blocks count from the ground around that outline.
  */
-export function takeHouses(buildings, surveys, toUnits, boundsOf) {
+export function takeHouses(buildings, surveys, toUnits, boundsOf, roadNear) {
   for (const building of buildings) {
     const survey = building.hasParts || building.rings.length > 1 ? undefined : surveys?.[building.key], known = survey?.blocks
     if (!known) continue
     const [ring] = building.metres, [x, y] = [ring[0][0] + known.at[0], ring[0][1] + known.at[1]], c = Math.cos(known.angle), s = Math.sin(known.angle)
-    const house = houseOf(known.parts, (u, v) => [x + u * c - v * s, y + u * s + v * c], known)
+    const centre = [0, 1].map(k => ring.reduce((sum, point) => sum + point[k], 0) / ring.length), road = roadNear?.(...centre, 60), old = road && oldPorch(building, known, [road.at[0] - centre[0], road.at[1] - centre[1]])
+    const house = houseOf(known.parts, (u, v) => [x + u * c - v * s, y + u * s + v * c], { ...known, open: [...known.open ?? [], ...old ? [old] : []], old })
     if (!house) continue
     Object.assign(building, { house, mapped: building.rings[0], around: ring, turn: known.angle })
     building.metres = [house.ring]

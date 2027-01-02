@@ -28,6 +28,7 @@ import { driveBeside, pathToDrive, straightTo, walksToStreet } from '../facts/dr
 import { addOpenRoofs, addTrueChimneys } from '../facts/fittings.js'
 import { blockRoof, takeHouses } from '../facts/house.js'
 import { takeList } from '../facts/list.js'
+import { porchBefore } from '../facts/porches.js'
 import { dressBy, judge } from '../facts/style.js'
 
 // One street tile: what every building is, its walls and roof, the roads and
@@ -1060,7 +1061,8 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
       if (flag === DOOR) {
         const drop = floor - groundAt(middle[0] + n[0] * 1.5, middle[1] + n[1] * 1.5)
         const dir = [-n[1], n[0]]
-        const out = look.porch ? look.era === CRAFTSMAN ? 1.3 : 1.05 : .55
+        // Under the roof of a porch the steps begin at its edge.
+        const before = porchBefore(building.house?.porches, middle, n), out = before ? before / 2 : look.porch ? look.era === CRAFTSMAN ? 1.3 : 1.05 : .55
         const spot = [middle[0] + n[0] * out, middle[1] + n[1] * out]
         mesh.box(spot, half, out, dir, floor - Math.max(.3, drop + .4), floor - .02, [150, 146, 138])
         if (look.porch) {
@@ -1098,7 +1100,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
       if (house) {
         const brick = look.wall === 2 ? colour : look.below?.colour ?? look.front?.colour
         addTrueChimneys(mesh, house.chimneys, { ring, angle: pitched.angle, eave, floor, ground: groundAt, brick })
-        addOpenRoofs(mesh, house.porches, { angle: pitched.angle, eave, ground: groundAt, trim })
+        addOpenRoofs(mesh, house.porches, { angle: pitched.angle, eave, ground: groundAt, trim, floor, brick, seed, door: doorsteps.door })
       } else if (look.chimney && !terrace) addChimney(mesh, { planes, gables, ring, centre, angle: pitched.angle, seed, era: look.era, eave, rise: pitched.rise, floor, ground: groundAt, front: step,
         brick: look.wall === 2 ? colour : look.front?.colour })
       if (!terrace) addRoofDetails(mesh, planes, step, { seed, era: look.era, over: spot => roofOver(planes, spot) })
@@ -1407,7 +1409,7 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
   }
   const tracks = readTracks(street.transportation, toMetres, EXTENT), stations = takeStations(whole, tracks)
   if (listed) takeList(whole, listed, (a, b) => toUnits((b - lon) * metres.east, (a - lat) * metres.north), EXTENT / wide)
-  takeHouses(whole, refinements?.surveys, toUnits, footprintBounds)
+  takeHouses(whole, refinements?.surveys, toUnits, footprintBounds, roadNear)
   classify(whole, street, spots, lat, lon, refinements?.surveys, groundAt)
   mesh.yards = new HomeYards()
   // Between towers a flat photograph never looks right, so a downtown stands at any height.

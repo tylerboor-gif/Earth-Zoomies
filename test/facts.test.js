@@ -5,6 +5,7 @@ import { blackDrive } from '../src/city/homes-style.js'
 import { driveBeside, pathToDrive, straightTo, walksToStreet } from '../src/facts/drives.js'
 import { houseOf } from '../src/facts/house.js'
 import { isListed, listUrl, readList, takeList } from '../src/facts/list.js'
+import { oldPorch, porchBefore } from '../src/facts/porches.js'
 import { formOf, judge } from '../src/facts/style.js'
 import { drivesInWinter } from '../src/facts/winter-drives.js'
 import { isAwake, letRest, squaresWithHomes, winterSources, winterUrl } from '../src/facts/winter.js'
@@ -147,4 +148,21 @@ test('only squares with homes are asked of the winter photographs, and a server 
   assert.ok(source.credit.includes('PASDA') && isAwake(source, 1000))
   letRest(source, 1000)
   assert.ok(!isAwake(source, 500000) && isAwake(source, 700000))
+})
+
+test('the low roof before the front of an old house is an open porch, and a room elsewhere', () => {
+  // A house of two storeys under a hipped roof, a low block from the porch through the house to the kitchen behind it, and the street in the west.
+  const main = { r: [-5, -4, 5, 4], planes: [[.6, 0, 10.4], [-.6, 0, 10.4], [0, .6, 9.8], [0, -.6, 9.8]] }, low = { r: [-7.5, -3.6, 7, 3.6], planes: [[.3, 0, 6.6], [-.3, 0, 6.6]] }, known = { parts: [main, low], angle: 0 }
+  const old = { facts: { year: 1925 }, seed: .5 }, west = [-20, 1]
+  assert.deepEqual(oldPorch(old, known, west), [-7.5, -3.6, -4.6, 3.6])
+  assert.equal(oldPorch({ ...old, facts: { year: 1985 } }, known, west), undefined)
+  // Nothing low stands towards the north, and what the scan shows as open already needs no guess.
+  assert.equal(oldPorch(old, known, [1, 20]), undefined)
+  assert.equal(oldPorch(old, { ...known, open: [[-7.5, -3, -5, 3]] }, west), undefined)
+  // The front of a shed at the same place is as high as the windows upstairs.
+  assert.equal(oldPorch(old, { ...known, parts: [main, { r: low.r, planes: [[0, 0, 7.4]] }] }, west), undefined)
+  const house = houseOf(known.parts, (u, v) => [u, v], { open: [[-7.5, -3.6, -4.6, 3.6]], old: undefined }), [porch] = house.porches
+  assert.ok(Math.min(...house.ring.map(([x]) => x)) > -5)
+  assert.ok(Math.abs(porchBefore([porch], [-4.6, 0], [-1, 0]) - 2.4) < .3)
+  assert.equal(porchBefore([porch], [4.6, 0], [1, 0]), undefined)
 })
