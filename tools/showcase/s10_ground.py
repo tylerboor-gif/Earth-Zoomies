@@ -28,7 +28,9 @@ def tri(p,area,seg,fine=None):
         if len(c)<3: continue
         V+=c.tolist(); S+=[[k+i,k+(i+1)%len(c)] for i in range(len(c))]
         if hole: H.append(Polygon(ring).representative_point().coords[0])
-    d=dict(vertices=np.array(V),segments=np.array(S)); 
+    V,S=np.array(V),np.array(S); u,first,k=np.unique(V,axis=0,return_index=True,return_inverse=True)
+    if len(u)<len(V): S=first[k.reshape(-1)][S]; S=S[S[:,0]!=S[:,1]]; use=np.sort(first); S=np.searchsorted(use,S); V=V[use]   # a hole that touches the outside: the same corner twice crashes Triangle
+    d=dict(vertices=V,segments=S)
     if H: d['holes']=np.array(H)
     t=triangle.triangulate(d,f'pYQq22a{area}')
     if fine is not None:                   # smaller ones where the ground bends, and along the water
@@ -205,7 +207,8 @@ def prepare():
     deck_heights(); _S['top'][F['road']]=F['zr'][F['road']]; _S['lev']=lev; _S['fr']=frame(gpd.read_parquet(O+'streets.parquet')); return _S
 if __name__=='__main__':
     import multiprocessing as mp; t=time.time(); prepare(); print('areas',round(time.time()-t),len(polys(_S['R'])),len(polys(_S['C'])),len(polys(_S['W'])))
-    with mp.Pool(3) as p: M=dict(p.imap_unordered(one,[(i,j) for i in range(16) for j in range(16)],chunksize=4))
+    from concurrent.futures import ProcessPoolExecutor as Pool   # says so when a helper crashes, mp.Pool waits for ever
+    with Pool(3,mp.get_context('fork')) as p: M=dict(p.map(one,[(i,j) for i in range(16) for j in range(16)],chunksize=4))
     print('laid',round(time.time()-t)); kerbs(M,_S['R']); rails(M); bridges(M); G={k:m.done() for k,m in M.items()}; pickle.dump(G,open(O+'ground_tiles.pkl','wb')); n={}
     for g in G.values():
         for s,e in g.items(): n[s]=n.get(s,0)+len(e['t'])
