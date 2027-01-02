@@ -238,6 +238,8 @@ close_it() {
 }
 open_already="Earth Zoomies is open already, or an earlier flight hangs without a window."
 if [ "$1" = --close ]; then close_it; exit; fi
+# After a flight a window may still be making the rest of the land and the wonders. Whoever wants to fly comes first: that goes on afterwards.
+if ps -ax -o command= 2>/dev/null | grep -v grep | grep "MacOS/UnrealEditor.*EarthZoomies.uproject" | grep -q -e '-run=pythonscript'; then close_it; fi
 if [ -n "$(running)" ]; then
 	if [ "$1" = --ready ]; then note running; echo running; exit
 	elif [ -n "$window" ]; then
@@ -253,16 +255,18 @@ built_from() { cat "$home/package.txt" "$engine/Engine/Build/Build.version" | ck
 made_from() { (cd "$home/Plugins" && cat Zoomies*/Content/Python/*_setup.py; find Zoomies*/Art ZoomiesShowcase/Content/Place -type f ! -name layout.bin -exec wc -c {} + 2>/dev/null | sort) | cksum; }
 built() { [ "$(built_from)" = "$(cat "$home/Saved/built.txt" 2>/dev/null)" ]; }
 made() { [ "$(made_from)" = "$(cat "$home/Saved/made.txt" 2>/dev/null)" ]; }
-# The finely built land comes in square kilometers, and each takes this Mac some minutes. The first ones are made before he flies,
-# the others after it. This file says how many are left.
+# The finely built land comes in square kilometers, and each of them takes this Mac some minutes, as each wonder does. The first ones
+# are made before he flies, the others after it. This file says in words what is left.
 later=$home/Saved/later.txt
 make_all() { # name of the log, more words for Unreal
-	local log=$1 left; shift
+	local log=$1; shift
 	long $log 'Earth Zoomies: .*' "$editor" "$project" -run=pythonscript "-script=$home/Plugins/ZoomiesCore/Content/Python/zoomies_make_all.py" \
 		-unattended "$@" -nosplash -skipminspeccheck -stdout -FullStdOutLogOutput
-	left=$(sed -n 's/.*Earth Zoomies: land left to make: //p' "$logs/$log.txt" | tail -1 | tr -d '\r')
+	tr -d '\r' < "$logs/$log.txt" | sed -nE -e 's/.*Earth Zoomies: land left to make: ([0-9]+)$/\1 more square kilometers around the test area/p' \
+		-e 's/.*Earth Zoomies: wonders left to make: ([0-9]+)$/\1 more wonders/p' > "$later.new"
 	# Without the last line Unreal stopped on the way, and what was left still is.
-	if [ -n "$left" ]; then echo "$left" > "$later"; elif grep -q 'Earth Zoomies: not made: ' "$logs/$log.txt"; then rm -f "$later"; fi
+	if [ -s "$later.new" ]; then mv -f "$later.new" "$later"; elif grep -q 'Earth Zoomies: not made: ' "$logs/$log.txt"; then rm -f "$later"; fi
+	rm -f "$later.new"
 }
 
 # Wonders are downloads of their own. This says one line for each that it adds.
@@ -466,7 +470,7 @@ part_of() { # a log of the game
 			Break) echo Laser; break ;;
 			Sound) echo FlightSound; break ;;
 			World) echo Homes; break ;;
-			Flyer|Laser|Music|Pace|Terrain|Showcase|Sky) echo $name; break ;;
+			Flyer|Laser|Music|Pace|Terrain|Showcase|Sky|Quest|Wonders) echo $name; break ;;
 		esac
 	done
 }
@@ -476,7 +480,7 @@ was_leaving() { # a log of the game: the player had quit already, and only then 
 called() { # a part, in words
 	case $1 in
 		Flyer) echo "the look of the flyer" ;; Laser) echo "the laser" ;; FlightSound) echo "the sound of flying" ;; Music) echo "the music" ;;
-		Homes) echo "the homes" ;; Pace) echo "the settings for speed" ;; Terrain) echo "the hills" ;; Showcase) echo "the test area" ;; Sky) echo "the clouds" ;; Quest) echo "the quest" ;; *) echo "everything but the ground and flying" ;;
+		Homes) echo "the homes" ;; Pace) echo "the settings for speed" ;; Terrain) echo "the hills" ;; Showcase) echo "the test area" ;; Sky) echo "the clouds" ;; Quest) echo "the quest" ;; Wonders) echo "the wonders" ;; *) echo "everything but the ground and flying" ;;
 	esac
 }
 [ -n "$wonders" ] && without= || without=-NoWonders
@@ -510,11 +514,12 @@ write_report "the end, code $code${left:+, left out: $left}"
 [ -z "$left" ] || say "This flight was without $left, because the game stopped in it."
 say "Done flying. Please send me a screenshot and this file, which holds the frame rate:" "" "   $report"
 
-# ---- The rest of the land, when nobody is waiting for it
+# ---- The rest of the land and the wonders, when nobody is waiting for them
 if [ -n "$window" ] && [ -s "$later" ]; then
-	count=$(cat "$later")
-	say "One more thing, and you don't have to wait for it: your Mac now makes $count more square kilometers around the test area for your next flight." \
-		"You can close this window at any time. What is left goes on after the next flight."
+	# Number 9 and older wrote only how many square kilometers.
+	rest=$(sed -E -e 's/^[0-9]+$/& more square kilometers around the test area/' -e 's/^(1 more .*)s( around|$)/\1\2/' "$later" | awk '{ all = all (NR > 1 ? " and " : "") $0 } END { print all }')
+	say "One more thing, and you don't have to wait for it: your Mac now makes $rest for your next flight." \
+		"You can close this window, or open the game again, at any time. What is left goes on after the next flight."
 	trap 'kill $pid 2>/dev/null; exit 129' HUP
 	make_all later -AllowCommandletRendering
 	[ -s "$later" ] && say "That didn't finish. It goes on after the next flight." || say "All of it is made."

@@ -6,7 +6,9 @@ in packs that unzip into Plugins/ZoomiesWonders/Art. Wonders without files there
 import hashlib
 import importlib
 import json
+import os
 import sys
+import time
 from pathlib import Path
 
 import unreal
@@ -21,6 +23,7 @@ BUILD = 11                                                                      
 ROOT = "/ZoomiesWonders"
 ART = HERE.parents[1] / "Art"
 WONDERS = ("giza", "pharos", "olympia", "mausoleum", "babylon", "rhodes", "artemis")
+FIRST = "babylon"                                                               # the quest leads there
 NIGHT = {"mausoleum"}
 # Water that the game draws by formula: name in the files, and its colour.
 WATER = {"Sea": (.0048, .060, .110), "The Nile": (.020, .045, .040), "Marsh water": (.010, .028, .022)}
@@ -565,6 +568,8 @@ def made_from(wonder):
 
 
 def run():
+    """Returns how many wonders are left for the next time. They take this computer some minutes each, so before the first flight (ZOOMIES_MINUTES,
+    from start.sh) it makes only the one that the quest leads to, and the others after it. One that isn't made has no gate yet."""
     importlib.reload(wonder_places)
     there = ready()
     due = [w for w in there if made_from(w) != print_of(w)]
@@ -578,14 +583,17 @@ def run():
         clear(*(w.title() for w in WONDERS), "Portals", "Materials")
         masters = make_masters()
         wears.write_text(str(BUILD))
+    due.sort(key=lambda w: w != FIRST)
+    later = len(due) - 1 if os.environ.get("ZOOMIES_MINUTES") and len(due) > 1 else 0
     failed = []
-    for wonder in due:
+    for wonder in due[:len(due) - later]:
         try:
             clear(wonder.title())
             book = json.loads((ART / wonder / f"{wonder}.json").read_text())
             missing = [uri for m in book["materials"].values() for uri in m["maps"].values() if uri and not ((ART if uri.startswith("stone/") else ART / wonder) / uri).is_file()]
             if missing:
                 raise RuntimeError(f"{len(missing)} pictures are missing, such as {missing[0]}. Unzip the pack again")
+            began = time.monotonic()
             unreal.log(f"Earth Zoomies: making {wonder}, {len(book['parts'])} shapes. This takes a few minutes")
             materials = dress(wonder, book, masters)
             shapes = bring_shapes(wonder, book, materials)
@@ -594,10 +602,14 @@ def run():
             library.save_loaded_asset(made)
             (HERE.parent / wonder.title() / "made.sum").write_text(print_of(wonder))
             unreal.log(f"Earth Zoomies: {wonder} is in")
+            zoomies_runner.took(wonder, began)
         except Exception as problem:                                              # the others can still be made
             failed.append(f"{wonder}: {problem}")
             unreal.log_error(f"Earth Zoomies: {wonder} was not made: {problem}")
             clear(wonder.title())
         unreal.SystemLibrary.collect_garbage()
+    if later:
+        unreal.log(f"Earth Zoomies: wonders left to make: {later}")
     if failed:
         raise RuntimeError("; ".join(failed))
+    return later
