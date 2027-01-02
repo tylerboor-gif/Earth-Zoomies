@@ -47,6 +47,8 @@ export function identify(building, setting) {
   if (tagged === 'house' && (tall > 22 || area > 2200)) return 'apartments'
   if (tagged === 'office' && tall > 60) return 'tower'
   // Nobody has a clapboard house or a garden shed between skyscrapers.
+  // But towers also look down on old streets of houses, which stand free and among others of their size.
+  if (setting.core && tagged === 'house' && !setting.touching && area < 420 && setting.neighbours > 6 && setting.typical < 340) return 'house'
   if (setting.core && ['house', 'garage', 'shed', 'barn'].includes(tagged)) return area < 420 && tagged === 'house' ? 'rowhouse' : 'pavilion'
   if (tagged) return tagged
   if (/colosse|coliseum|amphithea|arena d|anfiteat/i.test(building.name ?? '')) return 'arcade'

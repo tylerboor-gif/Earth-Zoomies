@@ -65,18 +65,18 @@ export function roofEdges(planes, ring, hidden = (x, y) => inRing(ring, x, y)) {
       result.ridges.push(edge)
       continue
     }
-    // Where a wing runs into the house its edge is out of sight. Keep the longest part that is not.
-    const steps = Math.max(4, Math.min(24, Math.round(edge.wide / .6)))
-    let from = 0, best = [0, 0]
+    // Where a wing runs into the house its edge is out of sight. Every stretch that is not gets its boards.
+    const steps = Math.max(4, Math.min(64, Math.round(edge.wide / .25)))
+    let from = 0
     for (let i = 0; i <= steps; i++) {
       const [x, y] = offset(between(edge.a, edge.b, (i + .5) / steps), edge.out, .03)
-      if (i < steps && !hidden(x, y)) continue
-      if (i - from > best[1] - best[0]) best = [from, i]
+      if (i < steps && !hidden(x, y, edge.out, Math.abs(edge.a[2] - edge.b[2]) < .02)) continue
+      if ((i - from) * edge.wide / steps >= .5) {
+        const a = between(edge.a, edge.b, from / steps), b = between(edge.a, edge.b, i / steps)
+        result[Math.abs(a[2] - b[2]) < .02 ? 'eaves' : 'rakes'].push({ ...edge, a, b, wide: Math.hypot(b[0] - a[0], b[1] - a[1]) })
+      }
       from = i + 1
     }
-    if ((best[1] - best[0]) * edge.wide / steps < .5) continue
-    const a = between(edge.a, edge.b, best[0] / steps), b = between(edge.a, edge.b, best[1] / steps)
-    result[Math.abs(a[2] - b[2]) < .02 ? 'eaves' : 'rakes'].push({ ...edge, a, b, wide: Math.hypot(b[0] - a[0], b[1] - a[1]) })
   }
   return result
 }
