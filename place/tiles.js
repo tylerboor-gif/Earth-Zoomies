@@ -22,6 +22,7 @@ import { moreLanes, sandOf, stoneOf } from './cover.js'
 import { drape } from './drape.js'
 import { edgeNear } from './edge.js'
 import { skylineOf } from './skyline.js'
+import { tiledShare } from '../src/city/tiled.js'
 import { stepBack } from './twins.js'
 import { parkingOf } from './parking.js'
 import { gradedGround, gradedRoads } from './grade.js'
@@ -247,7 +248,7 @@ async function skyline({ x, y }) {
   const lat = latOf(y + .5), lon = (x + .5) / 2 ** ZOOM * 360 - 180, metres = degreeMetres(lat), wide = 360 / 2 ** ZOOM * metres.east, deep = (latOf(y) - latOf(y + 1)) * metres.north
   const less = 3, [streets, heights] = await Promise.all([streetsOf(x, y), heightsOf(x >> less, y >> less, ZOOM - less)])
   const at = (value, tile) => Math.max(0, Math.min(255, Math.floor((value + (tile & (1 << less) - 1)) * 256 / (1 << less))))
-  const { count, mesh } = skylineOf(streets, (u, v) => heights[at(v, y) * 256 + at(u, x)], wide, deep, claimed({ x, y, wide, deep })), packer = new Packer()
+  const { count, mesh } = skylineOf(streets, (u, v) => heights[at(v, y) * 256 + at(u, x)], wide, deep, claimed({ x, y, wide, deep }), tiledShare(lat, lon)), packer = new Packer()
   packer.add('PLAC', new Int32Array([x, y, ZOOM, 0]), new Float64Array([lat, lon, wide, deep]))
   if (count) addMesh(packer, 'FAR_', [0, 0], mesh)
   return { bytes: packer.finish(), found: count }

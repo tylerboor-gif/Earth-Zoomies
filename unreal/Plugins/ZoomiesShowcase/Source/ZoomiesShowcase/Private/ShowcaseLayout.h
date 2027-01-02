@@ -5,9 +5,9 @@
 /** What stands where, written by tools/showcase/pack.py. Centimetres, X east, Y south, Z up from the area's middle. */
 struct FShowcaseLayout
 {
-	enum class EKind : uint8 { Ground, House, Tree, Car, Prop, Water, Fence };
+	enum class EKind : uint8 { Ground, House, Tree, Car, Prop, Water, Fence, Kit };
 
-	/** Many copies of one model. */
+	/** Many copies of one model. Those of kind Kit bring nine numbers: the colours of trim and paint, a number for the room behind, how far its blind is down, and which house they belong to. */
 	struct FGroup
 	{
 		FString Model;
@@ -18,7 +18,7 @@ struct FShowcaseLayout
 		TArray<FTransform3f> Copies;
 		TArray<float> Data;         // Numbers for each copy
 	};
-	/** What the laser needs to know of a building. Its triangles lie in Homes.zsm under the same number. */
+	/** What the laser needs to know of a building. Its triangles lie in Homes.zsm under the same number, those of its windows and doors in Shared/Kit.zsm. */
 	struct FHouse
 	{
 		uint64 Key = 0;
@@ -26,6 +26,7 @@ struct FShowcaseLayout
 		float Yaw = 0.0f, Base = 0.0f, Eave = 0.0f, Storey = 280.0f;
 		FString Model;
 		TArray<FVector2f> Outline;
+		TArray<FIntPoint> Kit;      // the windows, doors and the like that stand in it: group, copy
 	};
 
 	double Lon = 0.0, Lat = 0.0, Altitude = 0.0, Heading = 0.0, SpotLon = 0.0, SpotLat = 0.0;
@@ -48,6 +49,12 @@ struct FShowcaseLawn
 	TArray<uint8> Growth;            // 0 nothing, 1 mown lawn, 2 rough grass, 3 forest floor
 	TArray<int16> Heights;           // centimetres
 	TArray<FColor> Tints;
+	/** Blades along slabs, kerbs and planted beds: patches of a quarter metre, each turned as its edge runs. By squares of EdgeCells cells. */
+	static constexpr int32 EdgeCells = 16;
+	struct FEdge { FVector2f At; float Turn; };   // centimetres from the middle, radians
+	TArray<FEdge> Edges;
+	TArray<int32> EdgeStarts;        // where each square's begin, and the end
 
+	TConstArrayView<FEdge> EdgesIn(FIntPoint Square) const;
 	bool Load(const FString& File, int64 At);
 };

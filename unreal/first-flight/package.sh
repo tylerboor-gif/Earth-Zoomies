@@ -1,7 +1,8 @@
 #!/bin/bash
 # Makes the download that opens on a Mac.   package.sh <flyer-art.zip> <number> <folder for the zip> <folder with the finely built land> [older package.zip...]
 # That folder holds Shared.zip and one zip for each piece, such as p_0_0.zip, written by tools/showcase.
-# With older packages it makes an update: only what differs from them. A - instead of the folder leaves the land as it was in the first one.
+# With older packages it makes an update to the first one, which has to be whole: only what differs from any of them (make_update.py).
+# A - instead of the folder leaves the land as it was in that one.
 # WONDERS="Babylon.tar.xz ..." puts those packs of wonders into it (tools/unreal/make_packs.py).
 # Needs get-cesium.sh and place/build.sh to have run. Takes only files that Git knows, plus the parts named here.
 set -euo pipefail
@@ -30,10 +31,8 @@ unzip -q "$art" -d "$to/Plugins/ZoomiesFlyer"
 if [ "$land" != - ]; then
 	fine=$to/Plugins/ZoomiesShowcase/Content/Place
 	for piece in "$land"/*.zip; do unzip -q "$piece" -d "$fine"; done
-	for piece in Shared/{Trees.zsm,Small.zsm,card.jpg} p_0_0/layout.bin; do [ -s "$fine/$piece" ] || { echo "$piece is missing in $land"; exit 1; }; done
-	for piece in "$fine"/p_*; do for part in layout.bin Homes.zsm Ground.zsm T_ground_tint.jpg T_ground_kind.png; do [ -s "$piece/$part" ] || { echo "$piece has no $part"; exit 1; }; done; done
-	python3 first-flight/pack_land.py "$fine" "$work/land.tar.xz"
-	find "$fine" \( -name '*.zsm' -o -name '*.bin' \) -delete; mv "$work/land.tar.xz" "$fine/"
+	for piece in Shared/{Kit.zsm,Trees.zsm,Small.zsm,card.jpg} p_0_0/layout.bin; do [ -s "$fine/$piece" ] || { echo "$piece is missing in $land"; exit 1; }; done
+	for piece in "$fine"/p_*; do for part in layout.bin Homes.zsm Ground.zsm T_ground_tint.jpg T_ground_kind.zpic; do [ -s "$piece/$part" ] || { echo "$piece has no $part"; exit 1; }; done; done
 fi
 for one in ${packs[@]+"${packs[@]}"}; do
 	wonders=$to/Plugins/ZoomiesWonders/Art; mkdir -p "$wonders"; tar -xJf "$one" -C "$wonders"

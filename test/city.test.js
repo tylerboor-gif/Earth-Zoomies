@@ -26,6 +26,19 @@ test('other buildings are told apart by size, height and surroundings', () => {
   assert.equal(identify({ area: 2400, long: 60, wide: 40, height: 210 }, { land: 'commercial', neighbours: 20, bigger: 300, typical: 800 }), 'tower')
 })
 
+test('a name tells a seat of government, a palace, a hotel or a gate from a shop, a warehouse or a barn', () => {
+  const town = { land: 'commercial', neighbours: 20, bigger: 300, typical: 800, core: true, touching: false }
+  assert.equal(identify({ area: 21700, long: 200, wide: 150, height: 15, place: 'gift_shop', name: 'Rayburn House Office Building' }, town), 'civic')
+  assert.equal(identify({ area: 4900, long: 90, wide: 60, height: 10, name: 'Palazzo Venezia' }, { ...country, neighbours: 20 }), 'civic')
+  assert.equal(identify({ area: 1290, long: 45, wide: 30, name: 'Darwaza-i-Rauza' }, country), 'civic')
+  assert.equal(identify({ area: 1290, long: 45, wide: 30, hasParts: true }, country), 'civic')
+  assert.equal(identify({ area: 640, long: 40, wide: 16, name: 'Hotel Alpenblick' }, country), 'apartments')
+  // And what they are not.
+  assert.equal(identify({ area: 900, long: 45, wide: 20, name: 'Miller Farm Barn 2' }, country), 'barn')
+  assert.equal(identify({ area: 5900, long: 90, wide: 66, height: 10, place: 'casino_shop', name: 'The Forum Shops at Caesars Palace Hotel' }, town), 'shop')
+  assert.equal(identify({ area: 300, long: 20, wide: 15, name: 'Palazzo Rossi', height: 18 }, { ...town, touching: true }), identify({ area: 300, long: 20, wide: 15, height: 18 }, { ...town, touching: true }))
+})
+
 test('no houses, sheds or garages stand among the towers or in a city park', () => {
   const centre = { ...suburb, land: undefined, core: true }, park = { ...suburb, land: 'park' }
   const small = { area: 38, long: 7, wide: 5.5 }, hut = { area: 9, long: 3, wide: 3 }

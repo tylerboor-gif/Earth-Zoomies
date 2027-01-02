@@ -32,7 +32,8 @@ sg=gpd.read_parquet(O+'streets.parquet')
 for q in sg.geometry[sg['class']=='motorway']:
     for l in (q.geoms if hasattr(q,'geoms') else [q]): p=shapely.get_coordinates(l); cv2.polylines(mot,[np.round(np.c_[(p[:,0]+EXT)/r,(EXT-p[:,1])/r]).astype(np.int32)],False,1,int(34/r))
 kerb=np.where(mot>0,0.,KERB).astype(np.float32); kerb*=S((dC-.15)/.7)*1.; kerb=np.maximum(kerb,.02)
-soil=B(g,1.2); soil=zr+kerb*.95+(soil-zr-kerb*.95)*S(dR/2.4); m=S((dC-.1)/1.); soil=np.where(conc,zc-.03,zc-.02+(soil-zc+.02)*m)
+soil=B(g,1.2); soil=zr+kerb*.95+(soil-zr-kerb*.95)*S(dR/2.4); m=S((dC-.1)/1.); # a lawn stands as high as the edge of a slab, never below it: two centimetres less, and the side of every drive is a black line in a low sun
+inner=cv2.erode(conc.astype(np.uint8),np.ones((3,3)))>0; soil=np.where(inner,zc-.03,np.where(conc,zc-.012,zc+.004+(soil-zc-.004)*m))
 wl=[]; n,l,s,c=cv2.connectedComponentsWithStats(water.astype(np.uint8)); level=np.full((N,N),np.nan,np.float32)
 import agree; KNOWN=agree.told('ponds'); MINE={}; ORD=agree.order()
 for i in range(1,n):

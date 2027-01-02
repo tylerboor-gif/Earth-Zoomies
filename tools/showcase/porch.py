@@ -1,5 +1,10 @@
 # Porches. The laser sees a low roof beside a house and nothing below it. From that follow the ceiling, the beam, the posts, the floor and its steps, and where the front door is.
 from house import *; from mesh import Mesh
+def stoop(h,fr,x,z0,ground,deep=0.):
+    """what lies before a front door: how deep its landing is (under a porch: the porch's floor), how many steps lead down from there, how high the ground is at their foot, and how far all of it reaches"""
+    G=lambda u:float(ground(h.world(np.array([[*fr.p(x,0.,u)[:2],0.]]))[:,:2])[0])
+    D=deep+.14 if deep else 1.2 if z0-G(1.4)>.22 else .8
+    n=int(np.clip(np.ceil((z0-G(D+.5))/.18-.15)-1,0,7)); g=G(D+n*.3+.15); n=int(np.clip(np.ceil((z0-g)/.18-.15)-1,0,7)); return D,n,g,D+n*.3
 ROOM=2.48      # m from the ground before a wall to the ceiling, or no door fits below
 def reach(blocks):
     """a porch goes up to the wall, although the laser lost its roof below the eaves of the house"""
@@ -19,11 +24,12 @@ def reach(blocks):
             else: blocks.remove(b)
 def find(h,ground):
     """list of dict(b which block, A its floor, free sides (k,t0,t1), z ceiling, deep, g the ground there). Lifts a roof that lies too low for a door"""
-    U=unary_union([b.W for b in h.blocks if b.kind=='house']); P=[b for b in h.blocks if b.kind=='porch']; out=[]
+    U=unary_union([b.W for b in h.blocks if b.kind=='house']); P=[b for b in h.blocks if b.kind=='porch']; out=[]; drop=[]
     if U.is_empty: return out
     for i,b in enumerate(h.blocks):
         if b.kind!='porch': continue
         A=max(polys(b.W.difference(U)),key=lambda q:q.area,default=None)
+        if A is not None and U.distance(A)>.6: drop.append(i)
         if A is None or A.area<.6 or U.distance(A)>.6: continue
         rest=unary_union([U,*[q.R for q in P if q is not b]]); free=[]; eave=[]
         for k,(ax,sg) in enumerate(SIDE):
@@ -35,8 +41,9 @@ def find(h,ground):
         if not free: continue
         g=ground(h.world(np.array([[*A.centroid.coords[0],0.],*[[x,y,0.] for x,y in A.exterior.coords]]))[:,:2]); g=float(np.median(g)); g=h.base if abs(g-h.base)<.3 else g; z=min(eave)-.18; up=g+ROOM-z
         if 0<up<.6: b.P[:,2]+=up; z+=up
-        elif up>=.6: continue
+        elif up>=.6: drop.append(i); continue       # nobody could stand below it: a hedge, a grill, a parked trailer
         out.append(dict(b=i,A=A,free=free,z=z,deep=max(U.distance(shapely.Point(p)) for p in A.exterior.coords),g=g))
+    if drop: h.blocks=[b for i,b in enumerate(h.blocks) if i not in drop]; return find(h,ground)
     return out
 def before(ports,h,fr,w):
     """the porches in front of a wall: x0, x1 seen from outside, ceiling, top of the roof where it meets the wall"""
@@ -50,10 +57,12 @@ def before(ports,h,fr,w):
     return out
 def build(m,h,ports,panels,st,seed):
     from build_house import Frame,vbox,W4,wall_surface; from hints import ground
-    rng=np.random.default_rng(seed+77); tr=W4(st['trim']); kind=int(rng.choice(4,p=[.5,.25,.1,.15])); U=unary_union([b.W for b in h.blocks if b.kind=='house']); G=lambda q:ground(h.world(np.c_[np.atleast_2d(q),np.zeros(len(np.atleast_2d(q)))])[:,:2]); stone=[.62,.61,.58,1.]; h.steps=[]
+    import kit as kit, life; rng=np.random.default_rng(seed+77); tr=W4(st['trim']); kind=int(rng.choice(4,p=[.5,.25,.1,.15])); U=unary_union([b.W for b in h.blocks if b.kind=='house']); G=lambda q:ground(h.world(np.c_[np.atleast_2d(q),np.zeros(len(np.atleast_2d(q)))])[:,:2]); stone=[.86,.85,.82,1.]; h.steps=[]
     brick=next((w['mat'].get('low') or w['mat'] for w in panels if (w['mat'].get('low') or w['mat'])['kind']=='brick'),None)
     if kind>1 and brick is None: kind=0
-    side=next((w['mat'] for w in panels if w['mat']['kind']=='siding'),dict(kind='siding',color=st['trim']))
+    wants=rng.random()<.3
+    r2=life.lot(h,3); blooms=life.one(r2,life.BLOOM) if r2.random()<.34 else None
+    side=next(({k:v for k,v in w['mat'].items() if k not in ('high','above')} for w in panels if w['mat']['kind']=='siding'),dict(kind='siding',color=st['trim']))
     for p in ports:
         b=h.blocks[p['b']]; A=p['A']; zc=p['z']; near=A.buffer(.2); O=[]
         for w in panels:
@@ -72,7 +81,7 @@ def build(m,h,ports,panels,st,seed):
                 q=shapely.geometry.polygon.orient(q.simplify(.01)); m.flat('concrete','detail',q,lambda v:np.c_[v,np.full(len(v),top)],[0,0,1.],stone); c=np.array(q.exterior.coords)
                 for u,v in zip(c[:-1],c[1:]):
                     if U.distance(shapely.Point((u+v)/2))<.03: continue
-                    m.quad('concrete','detail',[[*u,lo],[*v,lo],[*v,top],[*u,top]],[.56,.55,.52,1.])
+                    m.quad('concrete','detail',[[*u,lo],[*v,lo],[*v,top],[*u,top]],[.80,.79,.76,1.])
             # steps straight out from the door, where the floor lies high
             if doors: fd,cd=doors[0][1],doors[0][2]
             else:
@@ -82,6 +91,7 @@ def build(m,h,ports,panels,st,seed):
                 t=cd[fd.o]; _,t0,t1=min(run,key=lambda f:abs(np.clip(t,f[1],f[2])-t)); wide=min(1.5,t1-t0-.1); t=np.clip(t,t0+wide/2,t1-wide/2); fs=Frame(dict(axis=fd.ax,sign=fd.sg,line=b.w[k]+fd.sg*.14)); x=t*fs.f; out=G(fs.p(x,0.,.5)[None,:2])[0]; n=int(np.ceil((top-out)/.18-.15))-1
                 h.steps.append(fs.p(x,0.,.5)[:2])
                 for i in range(min(n,7)): vbox(m,fs,'concrete','detail',x-wide/2,out-.4,x+wide/2,top-(top-out)/(n+1)*(i+1),i*.3,(i+1)*.3,stone)
+            life.on_the_porch(m,panels,near,zc,top,p['deep'],seed)
         floor=top if top is not None else med
         m.flat('trim','detail',A,lambda v:np.c_[v,np.full(len(v),zc)],[0,0,-1.],tr*[.97,.97,.97,1]); bh=float(np.clip(zc-floor-2.18,.1,.26)); zb=zc-bh; spots=[]
         for k,t0,t1 in p['free']:
@@ -97,9 +107,13 @@ def build(m,h,ports,panels,st,seed):
                 if f.ax!=fr.ax or f.sg!=fr.sg: continue
                 a,c=o['r'][0]-.15,o['r'][2]+.15; hit=[x for x in xs if a<x<c]
                 xs=[x for x in xs if not a<x<c]+([x for x in (a-.05,c+.05) if x0+.5<x<x1-.5] if hit and o['kind']!='garage' else [])
+            if blooms is not None and zb-floor>2.05:      # a basket in the middle of each bay that nobody walks through
+                for u,v in zip(sorted(xs),sorted(xs)[1:]):
+                    c=fr.p((u+v)/2,0.,-.08)[:2]
+                    if v-u>1.3 and not any(np.hypot(*(c-q))<1.15 for q in h.steps) and not any(o['r'][0]-.25<(u+v)/2<o['r'][2]+.25 for o,f,_ in O if f.ax==fr.ax and f.sg==fr.sg): m.put('Basket',fr,(u+v)/2,zb,(1.,1.,1.),blooms,d=-.08)
             for x in xs:
                 s=fr.p(x,0.,-.09)[:2]
-                if U.distance(shapely.Point(s))<.3 or any(np.hypot(*(s-q))<.4 for q in spots): continue
+                if U.distance(shapely.Point(s))<.3 or any(np.hypot(*(s-q))<.9 for q in spots): continue
                 if any(o['kind']=='garage' and o['r'][0]-.1<s[f.o]*f.f<o['r'][2]+.1 and 0<(s[f.ax]-f.line)*f.sg<7 for o,f,_ in O): continue      # nor before a garage, also where two beams meet
                 spots.append(s)
         for s in spots:
@@ -108,5 +122,13 @@ def build(m,h,ports,panels,st,seed):
             up=z0
             if kind==3: up=z0+.85; block('brick',.2,z0,up,W4(brick['color'])); block('concrete',.235,up,up+.06,stone); up+=.06
             if kind==2: block('brick',.17,z0,zb,W4(brick['color'])); continue
-            if kind==1: block('trim',.13,up,up+.08,tr); m.tube('trim','detail',[*s,up+.08],[*s,up+.15],.122,tr,16); m.tube('trim','detail',[*s,up+.15],[*s,zb-.16],.105,tr,16,cap=False,r2=.088); m.tube('trim','detail',[*s,zb-.16],[*s,zb-.07],.115,tr,16); block('trim',.13,zb-.07,zb,tr); continue
-            a=.1 if kind==3 else .078; block('trim',a+.03,up,up+.2,tr); block('trim',a,up+.2,zb-.12,tr); block('trim',a+.025,zb-.12,zb,tr)
+            n,H=(('Post_square',kit.POST),('Post_round',kit.POST),None,('Post_taper',kit.TAPER))[kind]; m.kit.append((n,np.array([*s,up]),0.,1.,(zb-up)/H,(*st['trim'][:3],1.,1.,1.,.5,0.)))
+        # a railing between the posts, always where the floor lies high, now and then elsewhere; open at the steps and before doors
+        if top is None or kind==2 or not (top-float(gs.min())>.55 or wants): continue
+        for k,t0,t1 in p['free']:
+            ax,sg=SIDE[k]; fr=Frame(dict(axis=ax,sign=sg,line=b.w[k])); on=sorted(float(s[fr.o]*fr.f) for s in spots if abs(s[fr.ax]-(fr.line-fr.sg*.09))<.02); ends=sorted((t0*fr.f,t1*fr.f)); wall=[e for e in ends if U.distance(shapely.Point(fr.p(e,0.,-.09)[:2]))<.35]; on=sorted(on+[e+(.0 if e==ends[0] else -.0) for e in wall])
+            for x0,x1 in zip(on,on[1:]):
+                a=x0+(.0 if x0 in wall else .1 if kind<3 else .2); c=x1-(.0 if x1 in wall else .1 if kind<3 else .2); q=[g for g in h.steps if abs(g[fr.ax]-fr.line)<1.2 and a-.5<g[fr.o]*fr.f<c+.5]
+                if c-a<.5 or q or any(f.ax==fr.ax and f.sg==fr.sg and o['r'][0]<c and o['r'][2]>a and o['kind']=='garage' for o,f,_ in O): continue
+                n=max(int(round((c-a)/kit.RAIL)),1); w=(c-a)/n
+                for j in range(n): m.put('Rail',fr,a+w*(j+.5),top,st['trim'],across=w/kit.RAIL,d=-.09)

@@ -147,12 +147,41 @@ def deck_heights():
 _S={}; LAP=.25      # m, that much a piece reaches over its edge, so that no slit shows between neighbours
 def frame(sg):
     """directions of the nearest street, for joints in walks and drives"""
-    L=[q for g in sg.geometry[~sg['class'].isin(['footway','path'])] for q in (g.geoms if hasattr(g,'geoms') else [g])]; t=shapely.STRtree(L); return L,t
+    def soft(g):        # corners cut three times over: on the outer side of a sharp one there is a wedge where everything has the same number
+        c=np.array(g.coords)[:,:2]
+        for _ in range(3): c=np.r_[c[:1],np.stack([.75*c[:-1]+.25*c[1:],.25*c[:-1]+.75*c[1:]],1).reshape(-1,2)[1:-1],c[-1:]] if len(c)>2 else c
+        return shapely.LineString(c)
+    L=[soft(q) for g in sg.geometry[~sg['class'].isin(['footway','path'])] for q in (g.geoms if hasattr(g,'geoms') else [g])]; t=shapely.STRtree(L); return L,t
 def cuv(v,t=None):
     """metres along the nearest street and away from it. With triangles: one street for each, or a joint would bend in the middle of a slab; then also which corner goes where"""
-    L,T_=_S['fr']; on=lambda v,i:(lambda P,l:np.c_[shapely.line_locate_point(l,P),shapely.distance(P,l)])(shapely.points(v),np.array(L,object)[i])
+    L,T_=_S['fr']
+    def on(v,i):
+        # round the end of a street the way goes on along a circle of 11 m, else everything there would have the same number, and a drive the grain of a plank
+        P,l=shapely.points(v),np.array(L,object)[i]; n=shapely.length(l); u=shapely.line_locate_point(l,P)
+        for s,end,near in ((1.,u>=n-1e-6,np.maximum(n-1.5,0.)),(-1.,u<=1e-6,np.minimum(n,1.5))):
+            if not end.any(): continue
+            e=shapely.get_coordinates(shapely.line_interpolate_point(l[end],n[end] if s>0 else 0.)); d=e-shapely.get_coordinates(shapely.line_interpolate_point(l[end],near[end])); d/=np.maximum(np.hypot(*d.T),1e-9)[:,None]; w=v[end]-e
+            u[end]+=s*11.*np.arctan2(np.maximum((w*d).sum(1),0.),np.abs(w[:,0]*d[:,1]-w[:,1]*d[:,0])+1e-9)
+        return np.c_[u,shapely.distance(P,l)]
     if t is None: return on(v,T_.nearest(shapely.points(v)))
     i=T_.nearest(shapely.points(v[t].mean(1))); k=t*len(L)+i[:,None]; u,back=np.unique(k.ravel(),return_inverse=True); return on(v[u//len(L)],u%len(L)),u//len(L),back.reshape(-1,3)
+def drives(R,C,D):
+    """A drive is poured for itself, its joints straight along its own sides: one in the middle, one across every three metres from the sidewalk on. What belongs to one drive (the part the photo shows, the apron before the garage) goes by its largest piece"""
+    D=[d for g in D for d in polys(g.simplify(.05),9.)]; t=shapely.STRtree(D); up=list(range(len(D)))
+    def top(i):
+        while up[i]!=i: i=up[i]
+        return i
+    for i,j in t.query(D,predicate='intersects').T:
+        if i<j and D[i].intersection(D[j]).area>.2*min(D[i].area,D[j].area): up[top(i)]=top(j)
+    G={}; [G.setdefault(top(i),[]).append(D[i]) for i in range(len(D))]; near=R.buffer(4.4).simplify(.05); shapely.prepare(near); out=[]; done=[]
+    for L in sorted(G.values(),key=lambda L:-sum(d.area for d in L)):
+        A=unary_union(L).buffer(.35,join_style='mitre').difference(near).intersection(C)        # a little over its edge, or a sliver of a finger's breadth stays all round
+        if done: q=shapely.STRtree(done).query(A,predicate='intersects'); A=A.difference(unary_union([done[k] for k in q])) if len(q) else A
+        A=unary_union(polys(A.buffer(-.1,join_style='mitre').buffer(.1,join_style='mitre'),2.)).intersection(C)
+        if A.is_empty: continue
+        b=max(L,key=lambda d:d.area).minimum_rotated_rectangle; k=np.array(b.exterior.coords)[:3]; c=np.array(b.centroid.coords[0]); E=[(q-p)/np.linalg.norm(q-p) for p,q in zip(k,k[1:])]; f=lambda q:at(F['dR'],np.atleast_2d(q)); e=max(E,key=lambda e:abs(f(c+e*1.5)-f(c-e*1.5))[0]); e=e if (f(c+e*1.5)-f(c-e*1.5))[0]>0 else -e
+        w=np.arange(0,40,.1); h=f(c-w[:,None]*e)<=4.4; v=w[h.argmax()] if h.any() else 0.; A=shapely.segmentize(A,1.); done.append(A); out.append((A,c-e*v,e))
+    return out
 def one(ij):
     i,j=ij; x0,y1=-CUT+i*64,CUT-j*64; T=box(x0-LAP*(i==0),y1-64-LAP*(j==15),x0+64+LAP*(i==15),y1+LAP*(j==0)); m=Mesh(); R,C,W_=_S['R'],_S['C'],_S['W']; Tb=T
     cl=lambda g:shapely.intersection(shapely.set_precision(g.intersection(T.buffer(1)),1e-4),T)
@@ -167,8 +196,11 @@ def one(ij):
         for k in b['marks']:
             if x0<=k[0]<x0+64 and y1-64<=k[1]<y1: lay(m,'paint','detail',oblong(k),_S['zb'],3.,1.2,c=[*shade(k[5]),1.],dz=.015)
     S=T.difference(shapely.union_all([cl(_S['Ro']),cl(_S['Ci'])])); lay(m,'soil','foundation',S,_S['soil'],4.,1.6,c=[1,1,1,1.],fine=_S['fine'])
-    for q in polys(cl(C),.05): 
-        lay(m,'concrete','foundation',q,F['zc'],4.,1.2,uv=cuv,c=lambda v:np.c_[np.tile([.95,.94,.90],(len(v),1)),np.clip(at(F['dR'],v)/25.,0,.98)])
+    tone=lambda lo:lambda v:np.c_[np.tile([.95,.94,.90],(len(v),1)),np.clip(at(F['dR'],v)/25.,lo,.98)]
+    for q in polys(cl(_S['Cw']),.02): lay(m,'concrete','foundation',q,F['zc'],4.,1.2,uv=cuv,c=tone(0.))
+    for k in _S['DT'].query(T,predicate='intersects'):
+        A,c,e=_S['Dr'][k]; own=lambda v,t:(np.c_[(v-c)@[e[1],-e[0]],(v-c)@e],np.arange(len(v)),t)
+        for q in polys(cl(A),.02): lay(m,'concrete','foundation',q,F['zc'],4.,1.2,uv=own,c=tone(.181))
     skirt(m,'concrete','foundation',cl(C),F['zc'],.5,[.9,.89,.85,1.])
     for q in polys(cl(W_),.05):
         c=q.representative_point(); z=at(np.nan_to_num(F['level'],nan=0),np.array([[c.x,c.y]]))[0]; k=_S['lev'](q)
@@ -191,13 +223,26 @@ def _near(a):
     return at(_S['hm'],shapely.get_coordinates(a)).max()>0
 def oblong(k): e=np.array([np.cos(k[4]),np.sin(k[4])])*k[2]; o=np.array([-np.sin(k[4]),np.cos(k[4])])*k[3]; return Polygon([k[:2]-e-o,k[:2]+e-o,k[:2]+e+o,k[:2]-e+o])
 def shade(t): return (.84,.62,.16) if t==4 else (.66,)*3 if t==2 else (.8,)*3
+def eased(g,least=7.,most=75.,far=.55):
+    """a walk is poured between bent boards: where its outline has a kink, neither nearly straight nor a true corner, it goes round in a curve"""
+    def ring(c):
+        c=np.asarray(c)[:-1]; n=len(c)
+        for turn in (most,least+most/2):
+            a=c-np.roll(c,1,0); b=np.roll(c,-1,0)-c; la,lb=np.hypot(*a.T),np.hypot(*b.T); w=np.degrees(abs(np.arctan2(a[:,0]*b[:,1]-a[:,1]*b[:,0],(a*b).sum(1)))); k=(w>least)&(w<turn); d=np.minimum(np.minimum(la,lb)*.42,far)[:,None]; far_=d/np.maximum(np.c_[la,lb],1e-9)
+            c=np.array([q for i in range(len(c)) for q in ((c[i]-a[i]*far_[i,0],c[i]+b[i]*far_[i,1]) if k[i] else (c[i],))])
+        return c
+    out=[]
+    for p in polys(g,0): q=Polygon(ring(p.exterior.coords),[ring(h.coords) for h in p.interiors]); out.append(q if q.is_valid else p)
+    return shapely.set_precision(unary_union(out),.0005)
 def prepare():
     q=pickle.load(open(O+'plan.pkl','rb')); R,C=q['R'].simplify(.03),q['C'].simplify(.05); C=unary_union([Polygon(a.exterior,[h for h in a.interiors if Polygon(h).area>2.5]) for a in polys(C,1.5) if a.area>8 or _near(a)]); W=areas(F['water'],2.2,.4).difference(R.buffer(.6)).difference(C.buffer(.05))
-    Ro=R.buffer(.12); C=C.difference(R.buffer(.13)).buffer(-.05,join_style='mitre').buffer(.05,join_style='mitre').simplify(.04); _S.update(R=R,Ri=R.buffer(-.5),Ro=Ro,C=C,Ci=C.buffer(-.1),W=W.buffer(.35))
+    Ro=R.buffer(.12); C=C.difference(R.buffer(.13)).buffer(-.05,join_style='mitre').buffer(.05,join_style='mitre').simplify(.04); C=eased(C).simplify(.008).difference(R.buffer(.13)); _S['Dr']=drives(R,C,q['D']); _S['DT']=shapely.STRtree([d[0] for d in _S['Dr']]); _S['Cw']=C.difference(unary_union([d[0] for d in _S['Dr']])); _S.update(R=R,Ri=R.buffer(-.5),Ro=Ro,C=C,Ci=C.buffer(-.015),W=W.buffer(.35))
     M=pickle.load(open(O+'marks.pkl','rb')); e=np.c_[np.cos(M[:,4]),np.sin(M[:,4])]; o=np.c_[-e[:,1],e[:,0]]; _S['M']=[Polygon([p[:2]+d*p[2]*a+n*p[3]*b for a,b in ((-1,-1),(1,-1),(1,1),(-1,1))]) for p,d,n in zip(M,e,o)]; _S['MT']=shapely.STRtree(_S['M']); _S['Mc']=[shade(t) for t in M[:,5]]; _S['B']=pickle.load(open(O+'bridges.pkl','rb')) if os.path.exists(O+'bridges.pkl') else []
     lv=F['level']; wd=cv2.distanceTransform(F['water'].astype(np.uint8),cv2.DIST_L2,5)*r; bl=cv2.dilate(np.nan_to_num(lv,nan=-1e4),np.ones((7,7))); s=np.where(bl>-1e3,np.where(wd>0,np.minimum(F['soil'],bl-.1-1.6*np.clip(wd/5,0,1)),F['soil']),F['soil']); _S['soil']=cv2.GaussianBlur(s.astype(np.float32),(0,0),.8); _S['soil'][wd<=0]=F['soil'][wd<=0]
     # open lawn without the small waves of the laser scan, which a low sun draws as rows of ripples
     far=np.minimum(np.minimum(F['dR'],F['dC'])-.4,(cv2.distanceTransform((~F['water']).astype(np.uint8),cv2.DIST_L2,5)*r-1.)); w=np.clip(far/1.6,0,1).astype(np.float32); _S['soil']+=(cv2.GaussianBlur(_S['soil'],(0,0),4.)-_S['soil'])*w
+    # the lawn reaches one and a half centimetres over the rim of every slab, four millimetres above it: where it ended lower, the side of the slab was a black line in a low sun
+    _S['soil']=np.where(F['conc'],F['zc']+.004,_S['soil']).astype(np.float32)
     # how large a triangle may be: two centimetres off the true ground at most, a third of a square metre along the shore, so that low sun draws no edges on a bank
     q=cv2.GaussianBlur(_S['soil'].astype(np.float32),(0,0),2.4); d2=lambda y,x:abs(np.roll(q,(y,x),(0,1))-2*q+np.roll(q,(-y,-x),(0,1)))/((y*y+x*x)*r*r); bend=cv2.dilate(np.max([d2(0,2),d2(2,0),d2(2,2),d2(2,-2)],0),np.ones((5,5)))
     slope=np.hypot(cv2.Sobel(q,cv2.CV_32F,1,0,ksize=3),cv2.Sobel(q,cv2.CV_32F,0,1,ksize=3))/8/r; shore=cv2.distanceTransform((~F['water']).astype(np.uint8),cv2.DIST_L2,5)*r; fine=np.clip(.43*8*.02/np.maximum(bend,1e-3),.3,4.); fine=np.where(slope>.22,np.minimum(fine,.8),fine); _S['fine']=np.where((shore<3.5)&(wd<1.5),np.minimum(fine,.3),fine).astype(np.float32); print('fine ground',[round(float(x),2) for x in np.percentile(_S['fine'],[1,5,25,50])])

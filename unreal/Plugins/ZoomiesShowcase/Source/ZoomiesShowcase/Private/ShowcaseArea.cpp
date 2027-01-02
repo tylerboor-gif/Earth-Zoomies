@@ -29,7 +29,9 @@
 namespace
 {
 	const TCHAR* const Folder = TEXT("/ZoomiesShowcase/Models");
-	const int32 PatchCells = 16;     // cells on a side of one patch of lawn
+	const double RegrowAfter = 32.0, RegrowEvery = 1.5; // seconds
+	const int32 RegrowSteps = 9;
+	const int32 PatchCells = FShowcaseLawn::EdgeCells; // cells on a side of one patch of lawn
 	const int32 PatchReach = 7;      // patches drawn on each side of the player's own
 	const int32 SowPerFrame = 3;
 
@@ -181,7 +183,7 @@ void AShowcaseArea::LoadModels(TSharedPtr<const FShowcaseLayout> Whole)
 	}
 	TSet<FSoftObjectPath> Paths;
 	for (int32 I = 0; I < Layout->Groups.Num(); I++) Paths.Add(FSoftObjectPath(PathOf(I)));
-	for (const TCHAR* const Blades : { TEXT("Lawn"), TEXT("Rough") }) Paths.Add(FSoftObjectPath(PathOf(Blades, false)));
+	for (const TCHAR* const Blades : { TEXT("Lawn"), TEXT("Rough"), TEXT("LawnEdge") }) Paths.Add(FSoftObjectPath(PathOf(Blades, false)));
 	if (bClose) ReadLawn();
 	Loading = UAssetManager::GetStreamableManager().RequestAsyncLoad(Paths.Array(), FStreamableDelegate(), FStreamableManager::AsyncLoadHighPriority);
 	UE_LOG(LogShowcase, Display, TEXT("%s: loading %d models for %d groups and %d buildings."), *Piece, Paths.Num(), Layout->Groups.Num(), Layout->Houses.Num());
@@ -374,7 +376,7 @@ void AShowcaseArea::Stand(int32 Index)
 		return;
 	}
 	Kept.AddUnique(Mesh);
-	const bool bMany = Group.Copies.Num() > 1 || Group.Kind == EKind::Tree || Group.Kind == EKind::Car || Group.Kind == EKind::Prop || Group.Kind == EKind::Fence;
+	const bool bMany = Group.Copies.Num() > 1 || Group.Kind == EKind::Tree || Group.Kind == EKind::Car || Group.Kind == EKind::Prop || Group.Kind == EKind::Fence || Group.Kind == EKind::Kit;
 	UStaticMeshComponent* const Component = bMany ? NewObject<UInstancedStaticMeshComponent>(this) : NewObject<UStaticMeshComponent>(this);
 	Component->SetMobility(EComponentMobility::Movable);
 	Component->SetStaticMesh(Mesh);
@@ -383,7 +385,7 @@ void AShowcaseArea::Stand(int32 Index)
 	Component->SetGenerateOverlapEvents(false); // nobody listens, and Unreal would look for them each time it becomes solid
 	Component->bAffectDistanceFieldLighting = true;
 	Component->bCastContactShadow = Group.Kind != EKind::Ground; // flat ground would shade itself: dots all over a sunlit street
-	if (Group.Reach > 0.0f) Component->SetCullDistance(Group.Reach);
+	if (Group.Reach > 0.0f && Group.Kind != EKind::Kit) Component->SetCullDistance(Group.Reach);
 	if (Group.Kind == EKind::Tree) Sway(*Component, 4000);
 	if (Group.Kind == EKind::House || Group.Kind == EKind::Tree || Group.Kind == EKind::Car)
 	{
@@ -403,6 +405,7 @@ void AShowcaseArea::Stand(int32 Index)
 	}
 	if (UInstancedStaticMeshComponent* const Many = Cast<UInstancedStaticMeshComponent>(Component))
 	{
+		if (Group.Kind == EKind::Kit) Many->SetCullDistances(Group.Reach, Group.Reach); // each by itself, as they stand all over the piece
 		Many->SetNumCustomDataFloats(Group.Numbers);
 		TArray<FTransform> Places;
 		Places.Reserve(Group.Copies.Num());
@@ -446,6 +449,22 @@ void AShowcaseArea::Grow()
 			Patch.At = FIntPoint(MAX_int32, MAX_int32);
 		}
 	}
+	// The ground has closed: grass comes back from the edge.
+	for (int32 I = Craters.Num() - 1; I >= 0; I--)
+	{
+		FCrater& One = Craters[I];
+		const int32 Step = FMath::Min(RegrowSteps, int32((GetWorld()->GetTimeSeconds() - One.Since - RegrowAfter) / RegrowEvery));
+		if (Step <= One.Step) continue;
+		One.Step = Step;
+		SowAgain(One, false);
+		if (Step == RegrowSteps) Craters.RemoveAtSwap(I);
+	}
+	if (!Again.IsEmpty())
+	{
+		const FIntPoint Next = Again[0];
+		Again.RemoveAt(0);
+		if (const int32* const Patch = Sown.Find(Next)) Sow(Patches[*Patch], Next);
+	}
 	// The nearest bare patches first, a few in each frame.
 	FZoomiesWork Work(TEXT("test area: grass"));
 	int32 Left = SowPerFrame;
@@ -471,11 +490,29 @@ void AShowcaseArea::Flatten(const FVector& Where, float Radius)
 	const FVector At = GetActorTransform().InverseTransformPosition(Where);
 	const double Half = Lawn->Side * Lawn->Cell * 0.5, Size = PatchCells * Lawn->Cell;
 	if (FMath::Abs(At.X) > Half || FMath::Abs(At.Y) > Half) return;
-	Craters.Emplace(At.X, At.Y, Radius);
-	const auto On = [&](double V) { return FMath::FloorToInt((V + Half) / Size); };
-	for (int32 Y = On(At.Y - Radius); Y <= On(At.Y + Radius); Y++) for (int32 X = On(At.X - Radius); X <= On(At.X + Radius); X++)
+	SowAgain(Craters.Add_GetRef({ FVector2D(At), Radius, GetWorld()->GetTimeSeconds() }), true);
+}
+
+// How high the grass stands beside a crater: none in it, trodden around it, and no edge like a circle's.
+float AShowcaseArea::GrassLeft(const FVector2D& Spot, uint32 Luck) const
+{
+	float Left = 1.0f;
+	for (const FCrater& One : Craters)
 	{
-		if (const int32* const Patch = Sown.Find(FIntPoint(X, Y))) Sow(Patches[*Patch], FIntPoint(X, Y));
+		const float Radius = One.Radius * (1.0f - One.Step / float(RegrowSteps)) * (0.70f + 0.55f * ((Luck >> 12) & 255) / 255.0f);
+		if (Radius > 1.0f) Left = FMath::Min(Left, FMath::GetMappedRangeValueClamped(FVector2f(0.8f, 1.5f), FVector2f(0.0f, 1.0f), float(FVector2D::Distance(Spot, One.At)) / Radius));
+	}
+	return Left;
+}
+
+void AShowcaseArea::SowAgain(const FCrater& Crater, bool bNow)
+{
+	const double Half = Lawn->Side * Lawn->Cell * 0.5, Size = PatchCells * Lawn->Cell, Reach = Crater.Radius * 1.9;
+	const auto On = [&](double V) { return FMath::FloorToInt((V + Half) / Size); };
+	for (int32 Y = On(Crater.At.Y - Reach); Y <= On(Crater.At.Y + Reach); Y++) for (int32 X = On(Crater.At.X - Reach); X <= On(Crater.At.X + Reach); X++)
+	{
+		if (const int32* const Patch = Sown.Find(FIntPoint(X, Y)); Patch && bNow) Sow(Patches[*Patch], FIntPoint(X, Y));
+		else if (Patch) Again.AddUnique(FIntPoint(X, Y));
 	}
 }
 
@@ -493,36 +530,61 @@ void AShowcaseArea::TellGrass(const FVector& Where, bool& bGrass)
 void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
 {
 	Patch.At = At;
-	TArray<FTransform> Places[2];
-	TArray<float> Data[2];
+	TArray<FTransform> Places[3];
+	TArray<float> Data[3];
 	const int32 Side = Lawn->Side;
 	const float Half = Side * Lawn->Cell * 0.5f;
+	// Right and Down: where in its cell, from 0 to 1.
+	const auto Put = [&](int32 Set, FIntPoint In, float Right, float Down, float Yaw, float Height)
+	{
+		const int32 Cell = In.Y * Side + In.X;
+		const float Z = Lawn->Heights[Cell];
+		// Lean with the ground.
+		const float East = FMath::Clamp(In.X + 1 < Side ? Lawn->Heights[Cell + 1] - Z : 0.0f, -30.0f, 30.0f), South = FMath::Clamp(In.Y + 1 < Side ? Lawn->Heights[Cell + Side] - Z : 0.0f, -30.0f, 30.0f);
+		const FQuat Turn = FQuat::FindBetweenNormals(FVector::UpVector, FVector(-East, -South, Lawn->Cell).GetSafeNormal()) * FQuat(FVector::UpVector, Yaw);
+		const FVector Spot((In.X + Right) * Lawn->Cell - Half, (In.Y + Down) * Lawn->Cell - Half, Z + East * (Right - 0.5f) + South * (Down - 0.5f));
+		// No yard is a carpet: the grass stands higher where it is moist, paler where it is dry, and clover makes low, dark spots.
+		const FVector2D Yard = FVector2D(Spot) * 0.01;
+		const float Moist = FMath::PerlinNoise2D(Yard * 0.37), Spotty = FMath::PerlinNoise2D(Yard * 1.1 + 31.7), Single = FMath::Frac(FMath::Abs(Spot.X * 0.713 + Spot.Y * 0.317)) - 0.5f;
+		const float Clover = Set == 1 ? 0.0f : FMath::SmoothStep(0.22f, 0.42f, float(FMath::PerlinNoise2D(Yard * 0.83 + 77.3)));
+		const float Dry = FMath::SmoothStep(0.05f, 0.55f, -Moist + 0.35f * Spotty) * (1.0f - Clover);
+		FLinearColor Tint = FLinearColor(Lawn->Tints[Cell].R, Lawn->Tints[Cell].G, Lawn->Tints[Cell].B) * ((1.0f + 0.10f * Spotty + 0.07f * Single) / 128.0f);
+		Tint *= FMath::Lerp(FLinearColor::White, FLinearColor(1.38f, 1.13f, 1.05f), Dry) * FMath::Lerp(FLinearColor::White, FLinearColor(0.66f, 0.86f, 0.72f), Clover);
+		Places[Set].Emplace(Turn, Spot, FVector(1.15, 1.15, Height * (1.0f + 0.38f * Moist + 0.25f * Spotty) * (1.0f - 0.35f * Clover)));
+		// The last one: how far downwind it stands, in metres, so that gusts run over the lawn.
+		Data[Set].Append({ Tint.R, Tint.G, Tint.B, float(Spot.X * 0.0086 + Spot.Y * 0.0051) });
+	};
 	for (int32 Y = 0; Y < PatchCells; Y++) for (int32 X = 0; X < PatchCells; X++)
 	{
 		const int32 I = At.X * PatchCells + X, J = At.Y * PatchCells + Y, Cell = J * Side + I;
-		const uint8 Kind = Lawn->Growth[Cell];
+		const uint8 Kind = Lawn->Growth[Cell] & 15, Quarters = Lawn->Growth[Cell] >> 4; // no quarter named: blades all over
 		// 1 lawn, 2 long grass, 3 the leaves below trees with a tuft here and there. Long grass has gaps, a lawn hasn't.
 		if (Kind < 1 || Kind > 3) continue;
 		const uint32 Luck = HashCombineFast(::GetTypeHash(I), ::GetTypeHash(J)), Chance = MurmurFinalize32(Luck) % 100;
 		if (Kind == 3 ? Chance > 22 : Kind == 2 && Chance > 91) continue;
 		const FVector2D Spot((I + 0.5) * Lawn->Cell - Half, (J + 0.5) * Lawn->Cell - Half);
-		if (Craters.ContainsByPredicate([&](const FVector& One) { return FVector2D::DistSquared(Spot, FVector2D(One)) < One.Z * One.Z; })) continue;
-		const float Z = Lawn->Heights[Cell];
-		// Lean with the ground.
-		const float East = I + 1 < Side ? Lawn->Heights[Cell + 1] - Z : 0.0f, South = J + 1 < Side ? Lawn->Heights[Cell + Side] - Z : 0.0f;
-		const FVector Up = FVector(-FMath::Clamp(East, -30.0f, 30.0f), -FMath::Clamp(South, -30.0f, 30.0f), Lawn->Cell).GetSafeNormal();
-		const FQuat Turn = FQuat::FindBetweenNormals(FVector::UpVector, Up) * FQuat(FVector::UpVector, (Luck & 255) / 256.0 * UE_TWO_PI);
+		const float Left = Craters.IsEmpty() ? 1.0f : GrassLeft(Spot, MurmurFinalize32(Luck));
+		if (Left < 0.12f) continue;
+		const int32 Set = Kind != 1 ? 1 : Quarters ? 2 : 0;
+		const float Height = (Kind == 1 ? 0.8f : Kind == 2 ? 0.65f : 0.35f) + (Kind == 2 ? 0.7f : 0.4f) * ((Luck >> 8) & 255) / 255.0f;
 		// Any direction and beside its place, or the patches stand in rows: a lawn closes only if it stays near, long grass shows every row.
 		const float Aside = ((Luck >> 16) & 255) / 255.0f - 0.5f, Along = (Luck >> 24) / 255.0f - 0.5f;
-		const int32 Set = Kind == 1 ? 0 : 1;
-		const float Stray = Set ? 0.95f : 0.3f;
-		Places[Set].Emplace(Turn, FVector((I + 0.5f + Aside * Stray) * Lawn->Cell - Half, (J + 0.5f + Along * Stray) * Lawn->Cell - Half, Z), FVector(1.15, 1.15, (Kind == 1 ? 0.8 : Kind == 2 ? 0.65 : 0.35) + (Kind == 2 ? 0.7 : 0.4) * ((Luck >> 8) & 255) / 255.0));
-		const FColor Tint = Lawn->Tints[Cell];
-		// The last one: how far downwind it stands, in metres, so that gusts run over the lawn.
-		Data[Set].Append({ Tint.R / 128.0f, Tint.G / 128.0f, Tint.B / 128.0f, float(Spot.X * 0.0086 + Spot.Y * 0.0051) });
+		const float Stray = Set == 1 ? 0.95f : 0.3f;
+		if (Set != 2) Put(Set, FIntPoint(I, J), 0.5f + Aside * Stray, 0.5f + Along * Stray, (Luck & 255) / 256.0f * UE_TWO_PI, Height * Left);
+		// Beside a slab or a wall only the quarters that lie on the lawn, each in its place and square to the grid.
+		else for (int32 Q = 0; Q < 4; Q++) if (Quarters & 1 << Q) Put(Set, FIntPoint(I, J), Q & 1 ? 0.75f : 0.25f, Q & 2 ? 0.75f : 0.25f, ((Luck >> Q * 2) & 3) * UE_HALF_PI, Height * Left);
 	}
-	static const TCHAR* const Names[2] = { TEXT("Lawn"), TEXT("Rough") };
-	for (int32 Set = 0; Set < 2; Set++)
+	// Right along the slab, the kerb or the bed a row of its own, turned as the edge runs.
+	for (const FShowcaseLawn::FEdge& Edge : Lawn->EdgesIn(At))
+	{
+		const float Right = (Edge.At.X + Half) / Lawn->Cell, Down = (Edge.At.Y + Half) / Lawn->Cell;
+		const int32 I = FMath::Clamp(FMath::FloorToInt32(Right), 0, Side - 1), J = FMath::Clamp(FMath::FloorToInt32(Down), 0, Side - 1);
+		const uint32 Luck = MurmurFinalize32(HashCombineFast(::GetTypeHash(Edge.At.X), ::GetTypeHash(Edge.At.Y)));
+		const float Left = Craters.IsEmpty() ? 1.0f : GrassLeft(FVector2D(Edge.At), Luck);
+		if (Left >= 0.12f) Put(2, FIntPoint(I, J), Right - I, Down - J, Edge.Turn + (Luck & 3) * UE_HALF_PI, (0.8f + 0.4f * ((Luck >> 8) & 255) / 255.0f) * Left);
+	}
+	static const TCHAR* const Names[3] = { TEXT("Lawn"), TEXT("Rough"), TEXT("LawnEdge") };
+	for (int32 Set = 0; Set < 3; Set++)
 	{
 		UInstancedStaticMeshComponent* Blades = Patch.Blades[Set].Get();
 		if (Places[Set].IsEmpty())
@@ -533,7 +595,12 @@ void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
 		if (!Blades)
 		{
 			UStaticMesh* const Mesh = Cast<UStaticMesh>(FSoftObjectPath(PathOf(Names[Set], false)).ResolveObject());
-			if (!Mesh) return;
+			if (!Mesh)
+			{
+				UE_LOG(LogShowcase, Warning, TEXT("Missing: %s"), *PathOf(Names[Set], false));
+				continue;
+			}
+			if (!Kept.Contains(Mesh)) UE_LOG(LogShowcase, Display, TEXT("%s: sowing %s, %d patches at first, %d triangles."), *Piece, Names[Set], Places[Set].Num(), Mesh->GetNumNaniteTriangles());
 			Kept.AddUnique(Mesh);
 			Blades = NewObject<UInstancedStaticMeshComponent>(this);
 			Blades->SetMobility(EComponentMobility::Movable);
@@ -620,9 +687,10 @@ FZoomiesBuildingPtr AShowcaseArea::GetBuilding(uint64 Key)
 	if (!Index || Asked.Contains(Key) || !HouseParts[*Index].IsValid()) return nullptr;
 	Asked.Add(Key);
 	TMap<FString, TWeakObjectPtr<UMaterialInterface>> Wear;
-	const UStaticMeshComponent* const Part = HouseParts[*Index].Get();
-	for (const FName& Slot : Part->GetMaterialSlotNames()) Wear.Add(Slot.ToString(), Part->GetMaterialByName(Slot));
-	Async(EAsyncExecution::ThreadPool, [Self = TWeakObjectPtr<AShowcaseArea>(this), Key, Index = *Index, File = Files / TEXT("Homes.zsm"), Wear = MoveTemp(Wear), Layout = Layout]
+	const auto Look = [&Wear](const UStaticMeshComponent* Part) { if (Part) for (const FName& Slot : Part->GetMaterialSlotNames()) if (!Wear.Contains(Slot.ToString())) Wear.Add(Slot.ToString(), Part->GetMaterialByName(Slot)); };
+	Look(HouseParts[*Index].Get());
+	for (const FIntPoint& One : Layout->Houses[*Index].Kit) Look(Copies[One.X].Get());
+	Async(EAsyncExecution::ThreadPool, [Self = TWeakObjectPtr<AShowcaseArea>(this), Key, Index = *Index, File = Files / TEXT("Homes.zsm"), Set = FPaths::GetPath(Files) / TEXT("Shared/Kit.zsm"), Wear = MoveTemp(Wear), Layout = Layout]
 	{
 		FShowcaseFile From(File);
 		FShowcaseModel Model;
@@ -632,27 +700,83 @@ FZoomiesBuildingPtr AShowcaseArea::GetBuilding(uint64 Key)
 		if (bGood)
 		{
 			// The laser asks what each triangle is made for, so a slot is a material and a part together.
-			TMap<uint32, uint16> Slots;
-			for (int32 T = 0; T < Model.TriangleSlots.Num(); T++)
+			TMap<FString, uint16> Slots;
+			const auto Skin = [&](const FShowcaseModel& Of)
 			{
-				const uint32 Both = uint32(Model.TriangleSlots[T]) << 8 | Model.Parts[T];
-				uint16* Slot = Slots.Find(Both);
-				if (!Slot)
+				TMap<uint32, uint16> Here;
+				for (int32 T = 0; T < Of.TriangleSlots.Num(); T++)
 				{
-					FZoomiesSkinSlot& New = Building->Slots.AddDefaulted_GetRef();
-					New.Skin = EZoomiesSkin(FMath::Min<uint8>(Model.Parts[T], 4));
-					New.Material = Wear.FindRef(Model.Slots[Model.TriangleSlots[T]]);
-					New.Thickness = New.Skin == EZoomiesSkin::Glass ? 0.6f : New.Skin == EZoomiesSkin::Detail ? 4.0f : 18.0f;
-					Slot = &Slots.Add(Both, uint16(Building->Slots.Num() - 1));
+					const uint32 Both = uint32(Of.TriangleSlots[T]) << 8 | Of.Parts[T];
+					uint16* Slot = Here.Find(Both);
+					if (!Slot)
+					{
+						const FString& Name = Of.Slots[Of.TriangleSlots[T]];
+						uint16& Given = Slots.FindOrAdd(FString::Printf(TEXT("%s %d"), *Name, Of.Parts[T]), MAX_uint16);
+						if (Given == MAX_uint16)
+						{
+							FZoomiesSkinSlot& New = Building->Slots.AddDefaulted_GetRef();
+							New.Skin = EZoomiesSkin(FMath::Min<uint8>(Of.Parts[T], 4));
+							New.Material = Wear.FindRef(Name);
+							New.Thickness = New.Skin == EZoomiesSkin::Glass ? 0.6f : New.Skin == EZoomiesSkin::Detail ? 4.0f : 18.0f;
+							Given = uint16(Building->Slots.Num() - 1);
+						}
+						Slot = &Here.Add(Both, Given);
+					}
+					Building->TriangleSlots.Add(*Slot);
 				}
-				Building->TriangleSlots.Add(*Slot);
-			}
+			};
 			const FShowcaseLayout::FHouse& House = Layout->Houses[Index];
+			Skin(Model);
 			Building->Positions = MoveTemp(Model.Positions);
 			Building->Normals = MoveTemp(Model.Normals);
 			Building->UVs = MoveTemp(Model.UVs);
 			Building->Colors = MoveTemp(Model.Colors);
 			Building->Indices = MoveTemp(Model.Indices);
+			// Its windows and doors, in its colours: out here no copy brings them along any more.
+			static const TMap<FString, FShowcaseModel> Kit = [&Set]
+			{
+				TMap<FString, FShowcaseModel> Read;
+				FShowcaseFile All(Set);
+				TArray<uint8> Bytes;
+				for (int32 I = 0; I < All.Num(); I++) if (FShowcaseModel One; All.Read(I, Bytes) && One.Load(Bytes)) Read.Add(One.Name, MoveTemp(One));
+				return Read;
+			}();
+			const FTransform3f Stands(FRotator3f(0.0f, House.Yaw, 0.0f), House.At);
+			for (const FIntPoint& At : House.Kit)
+			{
+				const FShowcaseLayout::FGroup& Group = Layout->Groups[At.X];
+				const FShowcaseModel* const One = Kit.Find(Group.Model);
+				if (!One) continue;
+				const FTransform3f To = Group.Copies[At.Y].GetRelativeTransform(Stands);
+				const float* const Own = &Group.Data[At.Y * Group.Numbers];
+				TArray<uint16> Wears;
+				Wears.SetNumZeroed(One->Positions.Num());
+				for (int32 I = 0; I < One->Indices.Num(); I++) Wears[One->Indices[I]] = One->TriangleSlots[I / 3];
+				const uint32 First = Building->Positions.Num();
+				Skin(*One);
+				for (const uint32 Corner : One->Indices) Building->Indices.Add(First + Corner);
+				Building->UVs.Append(One->UVs);
+				for (int32 I = 0; I < One->Positions.Num(); I++)
+				{
+					Building->Positions.Add(To.TransformPosition(One->Positions[I]));
+					Building->Normals.Add(To.TransformVectorNoScale(One->Normals[I]));
+					FColor C = One->Colors[I];
+					const FString& Slot = One->Slots[Wears[I]];
+					if (const float* const Paint = Slot == TEXT("trim") ? Own : Slot == TEXT("paint") ? Own + 3 : nullptr)
+					{
+						C.R = uint8(C.R * FMath::Clamp(Paint[0], 0.0f, 1.0f));
+						C.G = uint8(C.G * FMath::Clamp(Paint[1], 0.0f, 1.0f));
+						C.B = uint8(C.B * FMath::Clamp(Paint[2], 0.0f, 1.0f));
+					}
+					else if (Slot == TEXT("glass")) // as GLASS in ZoomiesShowcase_setup.py works it out
+					{
+						const float Blind = C.G < 32 ? Own[7] : C.G < 96 ? Own[7] * 2.0f : C.G < 160 ? Own[7] * 2.0f - 1.0f : 0.0f;
+						C.R = uint8(FMath::Clamp(Own[6], 0.0f, 1.0f) * 255.0f);
+						C.G = uint8(FMath::Clamp(Blind, 0.0f, 1.0f) * 255.0f);
+					}
+					Building->Colors.Add(C);
+				}
+			}
 			if (!House.Outline.IsEmpty()) Building->Footprint.Add(House.Outline);
 			Building->BaseHeight = House.Base;
 			Building->EaveHeight = House.Eave;
@@ -673,6 +797,7 @@ void AShowcaseArea::SetTargetHidden(uint64 Key, bool bHide)
 		if (UStaticMeshComponent* const Part = HouseParts[*House].Get())
 		{
 			Part->SetVisibility(!bHide);
+			for (const FIntPoint& One : Layout->Houses[*House].Kit) Sink(One.X, One.Y, bHide);
 			if (!bHide && Turning.Contains(HouseParts[*House])) return; // gets its turn
 			Part->SetCollisionEnabled(bHide || !bClose ? ECollisionEnabled::NoCollision : ECollisionEnabled::QueryAndPhysics);
 		}
@@ -680,8 +805,14 @@ void AShowcaseArea::SetTargetHidden(uint64 Key, bool bHide)
 	}
 	int32 Group, Copy;
 	if (!FromKey(Key, Group, Copy)) return;
+	Sink(Group, Copy, bHide);
+}
+
+void AShowcaseArea::Sink(int32 Group, int32 Copy, bool bDown)
+{
+	if (!Copies[Group].IsValid()) return;
 	FTransform At(Layout->Groups[Group].Copies[Copy]);
 	// Out of sight below the ground. Taking it away would give the others new numbers.
-	if (bHide) At.AddToTranslation(FVector(0.0, 0.0, -20000.0));
+	if (bDown) At.AddToTranslation(FVector(0.0, 0.0, -20000.0));
 	Copies[Group]->UpdateInstanceTransform(Copy, At, false, true, true);
 }
