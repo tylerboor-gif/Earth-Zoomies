@@ -1,6 +1,8 @@
 // Sheds, garages and homes that stand in the laser scan and on no map. What a beam meets on a roof lies on
 // one slope or two, within right angles. A bush and a tree have neither.
 
+// Two vans beside each other and the longest camper, in metres, how much of them lies on a drive, and how far from its end at the house.
+const VANS = [6, 9.5], ON = .2, ENDS = 1.5
 const CELL = .6
 // Metres: the lowest and the highest roof, and how far from what the map has.
 const LOW = 1.55, HIGH = 11, APART = .8, BESIDE = 1.25
@@ -114,4 +116,26 @@ function isRoof({ short, long, on, first, steep, dense, corners, tall }) {
   if (tall > 1 + short * 1.25 || short < 3.2 && long > short * 2.6) return false
   const level = first > .6 && steep < .14
   return !(short < 2.35 && long > 3.7 && long < 6.8 && tall < 2.35) && !(short < 2.95 && long > 4.6 && level && tall < 4.4)
+}
+
+/**
+ * Whether what looks like a shed is a van or a camper that stood on a drive that day, or two side by side: a part of it lies on the drive, between the house and the street, where nobody builds.
+ * A garage stands where its drive ends. ring: its four corners. lines: [{ points: from the house to the street, half: half as wide }], all in metres.
+ */
+export function onDrive(ring, lines) {
+  const sides = [0, 1].map(k => Math.hypot(ring[k][0] - ring[k + 1][0], ring[k][1] - ring[k + 1][1]))
+  if (Math.min(...sides) > VANS[0] || Math.max(...sides) > VANS[1]) return false
+  return lines.some(({ points, half }) => {
+    let on = 0
+    for (let i = 0; i < 25; i++) {
+      const s = (i % 5 + .5) / 5, t = (Math.floor(i / 5) + .5) / 5, [x, y] = [0, 1].map(k => ring[0][k] + (ring[1][k] - ring[0][k]) * s + (ring[3][k] - ring[0][k]) * t)
+      let gone = 0
+      for (let j = 1; j < points.length; j++) {
+        const [a, b] = [points[j - 1], points[j]], far = Math.hypot(b[0] - a[0], b[1] - a[1]), along = ((x - a[0]) * (b[0] - a[0]) + (y - a[1]) * (b[1] - a[1])) / (far || 1)
+        if (along >= 0 && along <= far && gone + along > ENDS && toLine(a, b, x, y) < half) { on++; break }
+        gone += far
+      }
+    }
+    return on > 25 * ON
+  })
 }

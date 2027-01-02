@@ -33,7 +33,7 @@ import { doorAtWalk, driveBeside, pathToDrive, straightTo, walksToStreet } from 
 import { addOpenRoofs, addTrueChimneys } from '../facts/fittings.js'
 import { goesOn, isWire, NUMBERS, toCorners, whiteShare } from '../facts/fences.js'
 import { sheetMetal } from '../facts/roof-colours.js'
-import { inside } from '../facts/unmapped.js'
+import { inside, onDrive } from '../facts/unmapped.js'
 import { withGuesses } from '../facts/guessed.js'
 import { garagesOf, rowOfDoors } from './row-of-homes.js'
 import { blockRoof, takeHouses } from '../facts/house.js'
@@ -1601,7 +1601,7 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
     }
   }
   // And those that only a laser scan knows. The list of homes tells nothing about a shed.
-  const sheds = new Set()
+  const sheds = new Set(), poured = (refinements?.laid ?? []).map(({ points, half }) => ({ half, points: points.map(([u, v]) => toMetres(u * EXTENT, v * EXTENT)) }))
   for (const { id, ring: corners, area, block } of refinements?.added ?? []) {
     const ring = corners.map(([u, v]) => toMetres(u * EXTENT, v * EXTENT)), outer = corners.map(([u, v]) => ({ x: u * EXTENT, y: v * EXTENT })), bounds = footprintBounds(outer), invented = whole.find(one => one.id === id)
     // A lorry on a street looks like a shed.
@@ -1610,6 +1610,7 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
     // Outlines run clockwise, as those of the map do.
     if (invented) Object.assign(invented, home, { unseen: false, drive: undefined, centre: undefined })
     else whole.push(home)
+    if (!invented && onDrive(ring, poured)) home.parked = true
     if (area < 62) { home.driveless = true; sheds.add(invented ?? home) }
   }
   const tracks = readTracks(street.transportation, toMetres, EXTENT), stations = takeStations(whole, tracks)
@@ -1645,6 +1646,13 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
   }
   for (const building of whole) {
     mesh.start(building)
+    // A van that the laser scan took for a shed. It may have stood there as one, and the game wants every building again, so this one is under the ground.
+    if (building.parked) {
+      building.base = building.floor = groundAt(...building.centre) - 4
+      building.roof = building.base + 1
+      building.rings = []
+      continue
+    }
     // Its own shape is drawn with the riverfront. Here it only stays solid.
     const replaced = front?.replaces(...onFront(...building.centre), building.area)
     if (replaced) {
