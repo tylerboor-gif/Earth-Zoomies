@@ -465,6 +465,17 @@ function dropShreds({ paved, kind, homely, lots, roads, width, height, metre }) 
   }
 }
 
+/** Spots in the middle of residential streets, [across, down] in pixels of a picture of the tile, which tell the light and the tint of its camera. */
+export function streetSpots(streets, size) {
+  const spots = [], roads = streets?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(streets))).layers.transportation : undefined
+  for (let i = 0; i < (roads?.length ?? 0); i++) {
+    const feature = roads.feature(i), { class: kind, brunnel } = feature.properties
+    if (feature.type === 2 && !brunnel && (PARKED.includes(kind) || kind === 'secondary')) for (const line of feature.loadGeometry()) for (let k = 1; k < line.length; k++) for (let t = 0; t < 1; t += .1)
+      spots.push([(line[k - 1].x + (line[k].x - line[k - 1].x) * t) / roads.extent * size, (line[k - 1].y + (line[k].y - line[k - 1].y) * t) / roads.extent * size])
+  }
+  return spots
+}
+
 /** The cars along the curbs of a tile in the photograph of winter, four numbers each: across and down the tile, and which way the car is from the middle of its street, east and north. */
 export function curbCars(winter, { streets, wide, rings = [] }) {
   if (!(streets?.byteLength ?? streets?.length)) return new Float32Array(0)

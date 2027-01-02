@@ -9,6 +9,8 @@ const smooth = (low, high, value) => { const t = clamp((value - low) / (high - l
 
 /** Cells to a side of a tile in which the leaves are counted, about 10 m each. */
 export const GRID = 192
+/** And to a side of the picture that tells whether anything grows on a spot, a little under two metres. */
+export const LEAFY = 1024
 /** From here on a cell lies in a wood. */
 export const CLOSED = 150
 
@@ -29,6 +31,8 @@ export function sharpCrowns(image, near, size, metre) {
   for (let i = 0; i < count; i += step) { for (let c = 0; c < 3; c++) bins[c][image[i * 4 + c]]++; bins[3][near[i]]++; many++ }
   const [r0, g0, b0, w0] = bins.map(list => { let value = 0; for (let seen = list[0]; value < 120 && seen < many * LOWEST;) seen += list[++value]; return value })
   const alive = new Float32Array(count), leafy = new Float32Array(GRID * GRID), room = (size / GRID) ** 2, greens = new Uint32Array(256)
+  // One bit for each spot of LEAFY times LEAFY in which something grows.
+  const grows = new Uint8Array(LEAFY * LEAFY / 8)
   let green = 0
   for (let i = 0; i < count; i++) {
     const r = Math.max(0, image[i * 4] - r0), g = Math.max(0, image[i * 4 + 1] - g0), b = Math.max(0, image[i * 4 + 2] - b0), w = Math.max(0, near[i] - w0)
@@ -37,6 +41,7 @@ export function sharpCrowns(image, near, size, metre) {
     values[i * 4 + 2] = b
     values[i * 4 + 3] = 255
     alive[i] = smooth(.07, .2, (w - r) / (w + r + 24))
+    if (alive[i] > .5) { const at = Math.floor(Math.floor(i / size) * LEAFY / size) * LEAFY + Math.floor(i % size * LEAFY / size); grows[at >> 3] |= 1 << (at & 7) }
     if (i % step === 0 && alive[i] > .5) greens[(r * .3 + g * .59 + b * .11) | 0]++, green++
   }
   // Grass in the sun.
@@ -62,5 +67,5 @@ export function sharpCrowns(image, near, size, metre) {
     for (let j = -1; j < 2; j++) for (let i = -1; i < 2; i++) around += near8.get(key(x + i * cell, y + j * cell)) ?? 0
     return around < 11
   })
-  return { crowns: kept, closed }
+  return { crowns: kept, closed, leafy: grows }
 }

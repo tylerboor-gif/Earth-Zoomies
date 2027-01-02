@@ -6,6 +6,7 @@ import { degreeMetres, smooth } from '../live-ground/recipe.js'
 import { makeRoadClearance, treeSites } from '../vegetation-sites.js'
 import { dress, identify, styleAt, usualHeight } from './identify.js'
 import { addTerrace, terraceRoof } from './terrace.js'
+import { addParapet, adobeHeight, adobeLook, isAdobe, markAdobe } from './adobe.js'
 import { addBalconies, chaletHeight, chaletLook, isAlpine, isChalet } from './alpine.js'
 import { addChimney, addDormers, addPorch, addSteeple, edgeRoof, roofOver } from './homes-roof.js'
 import { blackDrive, CRAFTSMAN, HOMES, COLONIAL, styleHome, trimOf } from './homes-style.js'
@@ -27,6 +28,7 @@ import { roadWidths } from './road-widths.js'
 import { wallOfDrive } from '../yards/driveways.js'
 import { driveBeside, pathToDrive, straightTo, walksToStreet } from '../facts/drives.js'
 import { addOpenRoofs, addTrueChimneys } from '../facts/fittings.js'
+import { NUMBERS, whiteShare } from '../facts/fences.js'
 import { withGuesses } from '../facts/guessed.js'
 import { blockRoof, takeHouses } from '../facts/house.js'
 import { takeList } from '../facts/list.js'
@@ -755,9 +757,24 @@ function classify(whole, street, places, lat, lon, surveys, groundAt) {
       building.chalet = true
       building.height ??= building.floors ? building.floors * 2.75 + 2.2 : chaletHeight(building.area, building.seed)
     }
+    building.adobe = isAdobe(building)
+    if (building.adobe) {
+      if (!survey) building.height = Math.min(building.height ?? Infinity, adobeHeight(building, building.seed) + (building.height ? 3 : 0))
+      building.garden = false
+    }
     building.height ??= building.floors ? building.floors * 3.1 + 1 : usualHeight(building.kind, building.area, building.seed)
     building.height = Math.max(building.height, building.bottom + .5, 2.2)
   }
+}
+
+/** Fences from the laser scan in metres, and whether the photograph shows them white: those that meet are of one colour. */
+function fencesOf({ fences, white }, wide, deep) {
+  const list = Array.from({ length: fences.length / NUMBERS }, (_, i) => {
+    const [a, b, c, d, tall, solid, dense, seed] = fences.subarray(i * NUMBERS, (i + 1) * NUMBERS)
+    return { a: [(a - .5) * wide, (.5 - b) * deep], b: [(c - .5) * wide, (.5 - d) * deep], tall, solid, dense, seed, long: Math.hypot((c - a) * wide, (d - b) * deep), share: white ? whiteShare(white, [a, b], [c, d]) : seed * 91 % 1 < .15 ? 1 : 0 }
+  }), sums = new Map()
+  for (const { seed, long, share } of list) { const [all, pale] = sums.get(seed) ?? [0, 0]; sums.set(seed, [all + long, pale + long * share]) }
+  return list.map(one => { const [all, pale] = sums.get(one.seed); return { ...one, white: pale > all * .5 } })
 }
 
 const aged = paint => paint && weathered(paint)
@@ -802,10 +819,10 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   const [ring] = metres
   const homely = HOMES.includes(kind)
   if (homely) judge(building, mesh.where, groundAt)
-  const usual = homely ? dressBy(styleHome(dress(kind, building.style, seed, building), building, mesh.where), building, mesh.where) : dress(kind, building.style, seed, building), look = building.chalet ? chaletLook(usual, seed) : usual
+  const usual = homely ? dressBy(styleHome(dress(kind, building.style, seed, building), building, mesh.where), building, mesh.where) : dress(kind, building.style, seed, building), look = building.chalet ? chaletLook(usual, seed) : building.adobe ? adobeLook(usual, seed) : usual
   const era = (look.era ?? 0) * 32, trim = look.timber ?? (homely ? trimOf(look.era, seed) : [226, 223, 214])
-  const urban = isUrban(building) ? urbanLook(building, town.city) : undefined
-  const colour = urban?.colour ?? (isHome(kind) ? building.paint : aged(building.paint)) ?? look.colour
+  const urban = !building.adobe && isUrban(building) ? urbanLook(building, town.city) : undefined
+  const colour = urban?.colour ?? (building.adobe ? undefined : isHome(kind) ? building.paint : aged(building.paint)) ?? look.colour
   // The spires of a great church are stone to the tip.
   const roofColour = building.cap ?? (kind === 'church' && building.height > 60 ? colour : look.roofColour)
   mesh.corner = [building.x, building.y].map(value => Math.floor(clamp(value / EXTENT, 0, .999) * PATCHES))
@@ -841,7 +858,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   let shape = urban && look.shape === 'mansard' && !urban.mansard ? 'flat' : urban?.mansard ? 'mansard' : look.shape
   // Snow slides off large hotels too.
   if (building.style === 'alpine' && urban && building.height < 30) shape = 'gable'
-  if (building.roofShape === 'flat') shape = 'flat'
+  if (building.roofShape === 'flat' || building.adobe) shape = 'flat'
   else if (['gabled', 'gambrel'].includes(building.roofShape) && shape !== 'cone') shape = 'gable'
   else if (['hipped', 'pyramidal', 'half_hipped'].includes(building.roofShape)) shape = 'hip'
   if (building.parent || metres.length > 1) shape = shape === 'mansard' ? shape : 'flat'
@@ -956,12 +973,14 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
       if (i === front || Math.abs(n[0] * way[0] + n[1] * way[1]) > .9 && atGable(gableEnds, a, b, n)) addBalconies(mesh, a, b, n, { floor, top: wallTop, colour: look.timber, seed: seed + i * .17 })
     })
   }
-  const parapet = pitched || small || building.parent ? 0 : Math.min(1, .3 + building.height * .03)
+  const ownParapet = building.adobe && !pitched
+  const parapet = pitched || small || building.parent || ownParapet ? 0 : Math.min(1, .3 + building.height * .03)
   metres.forEach((loop, index) => loop.forEach((a, i) => {
     const b = loop[(i + 1) % loop.length]
     const width = Math.hypot(b[0] - a[0], b[1] - a[1])
     if (width < .05) return
     const n = outward(a, b, index > 0)
+    if (ownParapet) addParapet(mesh, a, b, n, { eave: mainEave, colour, seed, beams: !index && Math.abs(n[0] * step[0] + n[1] * step[1]) > .9 })
     const own = pitched?.edgeTop?.(a, b) ?? 0, eave = mainEave + own, wallTop = mainWall + own
     // Footprints are never quite square. Under an eave the wall ends a little lower, so that it cannot poke through the roof.
     const under = pitched && small && look.eave > .15 && !atGable(gableEnds, a, b, n) ? eave - .12 : eave
@@ -1423,15 +1442,29 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
       whole.push({ ...newHome(`address:${id}`, ring, outer, bounds, px, py), drive, unseen: true })
     }
   }
+  // And those that only a laser scan knows. The list of homes tells nothing about a shed.
+  const sheds = new Set()
+  for (const { id, ring: corners, area, block } of refinements?.added ?? []) {
+    const ring = corners.map(([u, v]) => toMetres(u * EXTENT, v * EXTENT)), outer = corners.map(([u, v]) => ({ x: u * EXTENT, y: v * EXTENT })), bounds = footprintBounds(outer), invented = whole.find(one => one.id === id)
+    // A lorry on a street looks like a shed.
+    if (!invented && roadNear((ring[0][0] + ring[2][0]) / 2, (ring[0][1] + ring[2][1]) / 2, 5)) continue
+    const home = { ...newHome(id, ring, outer, bounds, (bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2), block, type: area < 24 ? 'shed' : area < 62 ? 'garage' : 'house' }
+    // Outlines run clockwise, as those of the map do.
+    if (invented) Object.assign(invented, home, { unseen: false, drive: undefined, centre: undefined })
+    else whole.push(home)
+    if (area < 62) { home.driveless = true; sheds.add(invented ?? home) }
+  }
   const tracks = readTracks(street.transportation, toMetres, EXTENT), stations = takeStations(whole, tracks)
-  if (listed) takeList(whole, listed, (a, b) => toUnits((b - lon) * metres.east, (a - lat) * metres.north), EXTENT / wide)
+  if (listed) takeList(sheds.size ? whole.filter(one => !sheds.has(one)) : whole, listed, (a, b) => toUnits((b - lon) * metres.east, (a - lat) * metres.north), EXTENT / wide)
   const circles = AMERICA.includes(styleAt(lat, lon)) ? turningCircles(street.transportation, (u, v) => toMetres(u * EXTENT, v * EXTENT), whole.map(({ metres: [ring], area, facts }) => ({ ring, area, year: facts?.year }))) : []
   roadNear.circles(circles)
+  markAdobe(whole, refinements?.surveys, lat, lon)
   const surveys = listed ? withGuesses(whole, refinements?.surveys) : refinements?.surveys
   takeHouses(whole, surveys, toUnits, footprintBounds, roadNear)
   classify(whole, street, spots, lat, lon, surveys, groundAt)
   mesh.yards = new HomeYards()
   if (refinements?.laid) mesh.yards.laid = refinements.laid.map(({ points, half }) => ({ half, line: points.map(([u, v]) => [(u - .5) * wide, (.5 - v) * deep]) }))
+  if (refinements?.fences) mesh.yards.fences = fencesOf(refinements, wide, deep)
   // Where the photograph of winter shows cars along the curb: nowhere else, then.
   if (refinements?.parked) mesh.yards.parked = Array.from({ length: refinements.parked.length / 4 }, (_, i) => {
     const [u, v, east, up] = refinements.parked.subarray(i * 4, i * 4 + 4), road = roadNear((u - .5) * wide + east, (.5 - v) * deep + up, 6)

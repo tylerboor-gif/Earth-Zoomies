@@ -27,6 +27,7 @@ import { levelWater } from './level-water.js'
 import { groundAt, pathsOf } from './paths.js'
 import { PROP } from '../src/city/home-street.js'
 import { PROPS } from '../src/city/props.js'
+import { NUMBERS, unknownFences } from '../src/facts/fences.js'
 
 // Builds street tiles and keeps them, so that a building near the player can be asked for in full. Several of these run
 // side by side, and builder.js shares the tiles out among them.
@@ -197,8 +198,14 @@ function pavedOf(buildings, wide, deep, sandy) {
     return Math.max(0, Math.min(1, (sums[j * across + i] / 3770 - .10) / .15))
   }
 }
-const OF_HOMES = new Set(['mailbox', 'rollBin', 'hoop', 'cooler', 'flag'])
+const OF_HOMES = new Set(['mailbox', 'rollBin', 'hoop', 'cooler', 'flag', 'boards', 'pickets', 'wire'])
 const HOMELY = new Set(['house', 'garage', 'shed', 'barn'])
+
+/** Which square of a tile a building belongs to. */
+function blockOf([east, north], wide) {
+  const cell = value => Math.max(0, Math.min(BLOCKS - 1, Math.floor((value / wide + .5) * BLOCKS)))
+  return cell(north) * BLOCKS + cell(east)
+}
 
 /** Wires as thin rods of three sides. lines: two ends each. The material thickens them with distance, or they would flicker. */
 function wiresOf(lines) {
@@ -268,8 +275,7 @@ async function tile({ x, y, refinements, only, walks, bays, moved }) {
   for (const range of ranges) {
     const { building } = range, { centre } = building, index = rows.length
     if (building.roof === undefined || taken?.(...centre)) continue
-    const [low, high] = keyOf(building.key), cell = value => Math.max(0, Math.min(BLOCKS - 1, Math.floor((value / made.wide + .5) * BLOCKS)))
-    const block = cell(centre[1]) * BLOCKS + cell(centre[0]), first = loops.length
+    const [low, high] = keyOf(building.key), block = building.block ?? blockOf(centre, made.wide), first = loops.length
     let reach = 0
     for (const ring of building.metres) {
       loops.push(points.length / 2, ring.length)
@@ -430,17 +436,45 @@ async function landscape({ x, y }) {
   return { land: { ...lotsOf(known), ground: source.grid, gridSize: source.size, shrubs: made.shrubs, cars: made.cars, poles: polesOf(made.props), stone, lanes: known.lanes } }
 }
 
+/** Roofs that no outline has, each with the block where it stands. Where the game has made up a home for an address, that one moves there. */
+function newRoofs(old, added) {
+  const { wide, deep } = old.made, before = old.refinements?.added ?? [], taken = new Set(before.map(({ id }) => id))
+  return added.filter(({ ring }) => !before.some(one => Math.hypot((one.ring[0][0] + one.ring[2][0] - ring[0][0] - ring[2][0]) * wide, (one.ring[0][1] + one.ring[2][1] - ring[0][1] - ring[2][1]) * deep) < 5)).map(one => {
+    const [u, v] = [0, 1].map(k => (one.ring[0][k] + one.ring[2][k]) / 2), [east, north] = [(u - .5) * wide, (.5 - v) * deep]
+    let id = `scan:${Math.round(u * 4096)},${Math.round(v * 4096)}`, least = 18, spot = [east, north]
+    if (one.area > 55) for (const { range: { building } } of old.byKey.values()) {
+      const away = Math.hypot(building.centre[0] - east, building.centre[1] - north)
+      if (building.unseen && !taken.has(building.key) && away < least) { least = away; id = building.key; spot = building.centre }
+    }
+    taken.add(id)
+    return { ...one, id, block: blockOf(spot, wide) }
+  })
+}
+
+/** All fences of a tile once a scan has found `rows`, or nothing where it knew them. */
+function newFences(known, rows, wide, deep) {
+  const inMetres = row => ({ a: [row[0] * wide, row[1] * deep], b: [row[2] * wide, row[3] * deep], row }), old = Array.from({ length: (known?.length ?? 0) / NUMBERS }, (_, i) => inMetres([...known.subarray(i * NUMBERS, (i + 1) * NUMBERS)])), more = unknownFences(old, rows.map(inMetres))
+  return more.length ? new Float32Array([...old, ...more].flatMap(({ row }) => row)) : undefined
+}
+
 /** A tile again, with the roofs that a laser scan has measured, or the garages where the photograph shows a drive. Only the blocks that they change. */
-async function improve({ x, y, surveys = {}, drives = {}, walks = [], bays, parked }) {
+async function improve({ x, y, surveys = {}, drives = {}, walks = [], bays, parked, fences, added, white }) {
   const old = await keptTile(x, y), only = new Set()
   if (!old) return { gone: true }
   // Drives come from the aerial photograph, across and down the tile.
   const { lat, lon, wide } = old.made, metres = degreeMetres(lat)
   const yards = Object.fromEntries(Object.entries(drives).map(([id, [u, v, width, beside, pale]]) => [id, width ? { width, poured: true, beside: beside === 1, pale: pale === undefined ? undefined : pale === 1, lat: lat + (.5 - v) * old.mesh.deep / metres.north, lon: lon + (u - .5) * wide / metres.east } : { none: true }]))
   for (const [block, list] of old.blocks.entries()) if (list.some(({ range }) => surveys[range.building.key] || drives[range.building.key])) only.add(block)
-  if (!only.size && !walks.length && !bays?.length && !parked) return { gone: true }
-  const refinements = { ...old.refinements, surveys: { ...old.refinements?.surveys, ...surveys }, yards: { ...old.refinements?.yards, ...yards }, parked: parked ?? old.refinements?.parked, laid: [...old.refinements?.laid ?? [], ...walks.filter(({ half, pale }) => half && pale !== undefined)] }
-  return { measured: Object.keys(surveys).length, ...await tile({ x, y, refinements, only, walks, bays, moved: Object.keys(drives).length > 0 || bays?.length > 0 || Boolean(parked) }) }
+  const roofs = newRoofs(old, added ?? [])
+  for (const { block } of roofs) only.add(block)
+  const known = old.refinements?.fences, more = fences?.length && newFences(known, fences, wide, old.made.deep)
+  if (!only.size && !walks.length && !bays?.length && !parked && !more && !(white && known)) {
+    // For the fences that a scan may still find.
+    if (white) old.refinements = { ...old.refinements, white }
+    return { gone: true }
+  }
+  const refinements = { ...old.refinements, added: [...old.refinements?.added ?? [], ...roofs], surveys: { ...old.refinements?.surveys, ...surveys, ...Object.fromEntries(roofs.map(({ id, low, tall, turn }) => [id, { eave: low, ridge: tall, shape: 'gable', turn, wings: [] }])) }, yards: { ...old.refinements?.yards, ...yards }, parked: parked ?? old.refinements?.parked, fences: more ?? known, white: white ?? old.refinements?.white, laid: [...old.refinements?.laid ?? [], ...walks.filter(({ half, pale }) => half && pale !== undefined)] }
+  return { measured: Object.keys(surveys).length, fresh: roofs.map(({ id }) => id), ...await tile({ x, y, refinements, only, walks, bays, moved: Object.keys(drives).length > 0 || bays?.length > 0 || Boolean(parked) || Boolean(more) || Boolean(white && known) }) }
 }
 
 const WORK = {

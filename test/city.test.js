@@ -45,6 +45,13 @@ test('a home gets a pitched roof wherever it is, and a tower never does', () => 
   assert.equal(dress('tower', 'america', .3, { height: 200 }).shape, 'flat')
 })
 
+test('an old house below the towers stays a house, unless it is a lone one between large blocks', () => {
+  const house = { area: 266, long: 21, wide: 15, height: 11.6, type: 'house' }
+  assert.equal(identify(house, { core: true, neighbours: 25, bigger: 30, typical: 230 }), 'house')
+  assert.equal(identify(house, { core: true, neighbours: 25, bigger: 10, typical: 900 }), 'rowhouse')
+  assert.equal(identify(house, { core: true, neighbours: 25, bigger: 30, typical: 230, touching: true }), 'rowhouse')
+})
+
 test('an L-shaped house gets one ridge for each wing', () => {
   const ring = [[0, 0], [18, 0], [18, 8], [8, 8], [8, 17], [0, 17]]
   assert.equal(wings(ring).rectangles.length, 2)
