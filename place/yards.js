@@ -13,6 +13,7 @@ import { groundUnder, roofsAside, streetsAside } from '../src/facts/lined-up.js'
 import { drivesInWinter } from '../src/facts/winter-drives.js'
 import { isSeen } from '../src/facts/winter.js'
 import { findDriveways } from '../src/yards/driveways.js'
+import { ownLawns } from '../src/yards/lawns.js'
 import { calmLawns, layOut } from '../src/yards/plan.js'
 import { findSidewalks } from '../src/yards/sidewalks.js'
 import { GROUND, blur, dropSpecks, roofShift, yardMap } from '../src/yards/yard-map.js'
@@ -389,11 +390,11 @@ export async function clearYards({ size, pixels }, near, land, rest, closed, win
     dropIslands({ ...map, homely, roads, ...area })
     calmLawns({ ...map, metre }, lots, GROUND)
     await rest()
-    const gains = evenLawns({ ...map, metre }, homely) ?? [1, 1, 1], floor = woodland({ ...map, metre })
+    const gains = evenLawns({ ...map, metre }, homely) ?? [1, 1, 1], floor = woodland({ ...map, metre }), mown = gains.dry > .3 ? undefined : ownLawns({ ...map, ...area }, homes, homely, spot => map.kind[spot] === GROUND.growing)
     for (let y = j * WOODS / parts; y < (j + 1) * WOODS / parts; y++) for (let x = i * WOODS / parts; x < (i + 1) * WOODS / parts; x++) woods[y * WOODS + x] = floor[Math.min((height >> 1) - 1, Math.floor(((y + .5) * side / WOODS - y0) / 2)) * (width >> 1) + Math.min((width >> 1) - 1, Math.floor(((x + .5) * side / WOODS - x0) / 2))] * 255
     made.add(j * parts + i)
     await rest()
-    lay(pixels, size, { ...map, kept, floor, metre, gains, tones: roadTones({ image, roads, narrow, painted, rounds, kind: map.kind, winter, walks, patios, stones, x0, y0, side, ...area }) }, { x0, y0, from, to })
+    lay(pixels, size, { ...map, kept, mown, floor, metre, gains, tones: roadTones({ image, roads, narrow, painted, rounds, kind: map.kind, winter, walks, patios, stones, x0, y0, side, ...area }) }, { x0, y0, from, to })
     for (const { ring } of homes) roof(pixels, size, ring, shifts.get(ring), { image, infrared, width, height }, { x0, y0 })
     done++
   }
@@ -663,7 +664,7 @@ function woodland({ kind, width, height, metre }) {
 }
 
 /** Puts the cleared ground into the photograph, and leaves alone what the photograph shows well. */
-function lay(pixels, size, { kept, floor, metre, width, height, soft, hard, paved, kind, lots, gains, tones }, { x0, y0, from, to }) {
+function lay(pixels, size, { kept, mown, floor, metre, width, height, soft, hard, paved, kind, lots, gains, tones }, { x0, y0, from, to }) {
   const w = width >> 1, h = height >> 1, colour = [0, 0, 0], own = [0, 0, 0]
   // How much of the photograph itself shows, softly from one kind of ground to the next.
   const grown = blur(Float32Array.from(kind, what => what === GROUND.growing ? .55 : what === GROUND.bare ? .35 : 0), width, height, 1), slabs = blur(Float32Array.from(kind, (what, k) => lots?.[k] ? .8 : what === GROUND.paved ? .35 : 0), width, height, 1)
@@ -686,7 +687,7 @@ function lay(pixels, size, { kept, floor, metre, width, height, soft, hard, pave
     if (litter > .01) floorAt((X + .5) / 2 / metre, (Y + .5) / 2 / metre, LITTER)
     let grey = 0
     for (let c = 0; c < 3; c++) {
-      own[c] = pixels[at + 2 - c] * (1 + (gains[c] - 1) * (1 - stone) * alive) * (1 - .12 * stone)
+      own[c] = pixels[at + 2 - c] * (1 + (gains[c] - 1) * (1 - stone) * alive) * (1 - .12 * stone) * (mown ? 1 + (mown[n] - 1) * (1 - stone) : 1)
       const lawn = mix(soft, c) + (LITTER[c] - mix(soft, c)) * litter * .92, slab = mix(hard, c) * .88
       colour[c] = lawn + (slab - lawn) * stone
       grey += slab / 3

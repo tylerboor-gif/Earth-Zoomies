@@ -28,7 +28,7 @@ import { roadWidths } from './road-widths.js'
 import { wallOfDrive } from '../yards/driveways.js'
 import { driveBeside, pathToDrive, straightTo, walksToStreet } from '../facts/drives.js'
 import { addOpenRoofs, addTrueChimneys } from '../facts/fittings.js'
-import { goesOn, NUMBERS, toCorners, whiteShare } from '../facts/fences.js'
+import { goesOn, isOpen, NUMBERS, toCorners, whiteShare } from '../facts/fences.js'
 import { sheetMetal } from '../facts/roof-colours.js'
 import { inside } from '../facts/unmapped.js'
 import { withGuesses } from '../facts/guessed.js'
@@ -785,8 +785,9 @@ function fencesOf({ fences, white }, wide, deep, homes, roadNear) {
     toCorners(all)
   }
   // A short one that meets no other and that the photograph doesn't show is the rail of a porch.
-  const alone = one => !one.met && Math.hypot(one.a[0] - one.b[0], one.a[1] - one.b[1]) < 11 && !all.some(two => two !== one && [[one, two], [two, one]].some(([p, q]) => apart(p, ...q.a) < 1 || apart(p, ...q.b) < 1))
-  const list = all.filter(one => one.seen !== false || !alone(one)).map(one => ({ ...one, long: Math.hypot(one.a[0] - one.b[0], one.a[1] - one.b[1]), share: white ? whiteShare(white, ...[one.a, one.b].map(([x, y]) => [x / wide + .5, .5 - y / deep])) : one.seed * 91 % 1 < .15 ? 1 : 0 }))
+  const alone = one => !one.met && Math.hypot(one.a[0] - one.b[0], one.a[1] - one.b[1]) < (isOpen(one) ? 16 : 11) && !all.some(two => two !== one && [[one, two], [two, one]].some(([p, q]) => apart(p, ...q.a) < 1 || apart(p, ...q.b) < 1))
+  // One of wire goes on, on both sides, and only looks like a lonely piece because the scan hardly sees it. Without the rest it looks forgotten on the lawn.
+  const list = all.map(one => ({ ...one, long: Math.hypot(one.a[0] - one.b[0], one.a[1] - one.b[1]), share: white ? whiteShare(white, ...[one.a, one.b].map(([x, y]) => [x / wide + .5, .5 - y / deep])) : one.seed * 91 % 1 < .15 ? 1 : 0 })).filter(one => !alone(one) || (one.share > .5 || !isOpen(one)) && one.seen !== false)
   for (const { seed, long, share } of list) { const [all, pale] = sums.get(seed) ?? [0, 0]; sums.set(seed, [all + long, pale + long * share]) }
   return list.map(one => { const [all, pale] = sums.get(one.seed); return { ...one, white: pale > all * .5 } })
 }
@@ -1105,7 +1106,8 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
       add(at, Math.min(width, at + size), flag)
       if (flag === GARAGE) doorsteps.drive = { at: middle, width: size > 4 ? 5.2 : 3.1 }
       const rise = flag === GARAGE && road && !(drive && laid) && driveway(mesh, middle, n, road, groundAt, size > 4 ? 5.2 : 3.1, building, floor)
-      if (flag === GARAGE && road) mesh.yards?.drive(middle, n, road, size, seed, rise || slab, !rise)
+      // Neighbours in a row don't all drive the same car.
+      if (flag === GARAGE && road) mesh.yards?.drive(middle, n, road, size, gates ? (seed + at * .379) % 1 : seed, rise || slab, !rise)
       if (flag === WINDOWS && kind === 'house' && size > 2) {
         const from = mix2(a, b, at / width), to = mix2(a, b, (at + size) / width)
         mesh.yards?.bed(from, to, n, seed)
