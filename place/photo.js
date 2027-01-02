@@ -1,7 +1,7 @@
 // The aerial photograph of a street tile, in the tile's own grid, so that it lies on the ground without stretching.
 // A context of its own, since a sharp one is a lot of pixels and homes should not wait for it.
 import './shims.js'
-import { choosePictures } from './archive.js'
+import { choosePictures, isFine, seriesOf } from './archive.js'
 import { EMPTY_BYTES, photoSource } from '../src/aerial-tiles.js'
 import { SATELLITE_URL } from '../src/satellite.js'
 import { claimed, setClaims } from './claims.js'
@@ -143,6 +143,17 @@ function developing(item) {
   return developed.get(item)
 }
 
+// Pictures of 30 cm that the archive is too slow to cut out, such as all of Ohio's of 2023. Those of 60 cm come instead.
+const slow = new Set()
+async function cutOut(url, item) {
+  if (!isFine(item)) return load(url, 20000)
+  return load(url, 20000, 0).catch(error => {
+    if (error.name !== 'TimeoutError') return load(url, 20000, 1)
+    slow.add(seriesOf(item))
+    throw error
+  })
+}
+
 /** The newest photographs of the archive, some 60 cm to a pixel, over the coarse ones. */
 async function archive(x, y, land) {
   const base = await survey(photoSource(latOf(y + .5), lonOf(x + .5)), x, y, COARSE_ZOOM), size = 4096, half = size / 2, pixels = enlarge(base, size / base.size)
@@ -150,12 +161,12 @@ async function archive(x, y, land) {
   let found = 0, alive = 0
   const parts = [[0, 0], [1, 0], [0, 1], [1, 1]], quarters = parts.map(([i, j]) => [lonOf(x + i / 2), latOf(y + (j + 1) / 2), lonOf(x + (i + 1) / 2), latOf(y + j / 2)])
   const list = await load(`${NAIP}/stac/v1/search?collections=naip&bbox=${[lonOf(x), latOf(y + 1), lonOf(x + 1), latOf(y)].join(',')}&limit=60&sortby=-properties.datetime`, 9000)
-  const choice = choosePictures((await list?.json())?.features ?? [], quarters)
-  await Promise.all(parts.map(async ([i, j], at) => {
+  const features = (await list?.json())?.features ?? [], known = () => features.filter(({ id }) => !slow.has(seriesOf(id)))
+  const cut = choice => Promise.all(parts.map(async ([i, j], at) => {
     const bounds = quarters[at]
     for (const item of choice[at]) {
       const picture = async (bands, wide) => {
-        const response = await load(`${NAIP}/data/v1/item/bbox/${bounds.join(',')}/${wide}x${wide}.jpg?${PICTURE(item)}${bands}&dst_crs=EPSG:3857&reproject=bilinear`, 20000)
+        const response = await cutOut(`${NAIP}/data/v1/item/bbox/${bounds.join(',')}/${wide}x${wide}.jpg?${PICTURE(item)}${bands}&dst_crs=EPSG:3857&reproject=bilinear`, item)
         const blob = await response?.blob(), image = blob && await createImageBitmap(blob)
         return image?.width === wide && image.height === wide ? image : undefined
       }
@@ -174,6 +185,12 @@ async function archive(x, y, land) {
       found++
     }
   }))
+  await cut(choosePictures(known(), quarters)).catch(error => {
+    const others = known()
+    if (others.length === features.length || !others.length) throw error
+    found = alive = 0
+    return cut(choosePictures(others, quarters))
+  })
   if (!found) throw new Error('The archive has no photograph of this tile.')
   const infrared = alive >= found ? near : undefined, bays = land ? findBays({ size, pixels }, infrared, land) : undefined
   let crowns, closed
