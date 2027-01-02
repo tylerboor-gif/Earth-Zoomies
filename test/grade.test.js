@@ -10,6 +10,9 @@ const heightOn = ({ grid, size }) => (x, y) => { const cells = size - 2, u = (x 
 test('even land keeps its coarse grid', () => {
   assert.equal(gradedGround(slope(.03), [road], wide, deep).size, EVEN + 2)
   assert.equal(gradedGround(slope(.5), [], wide, deep).size, EVEN + 2)
+  // One ramp among flat streets.
+  const bump = u => u > .52 ? 100 + (u - .52) * wide * .5 : 100, flat = Array.from({ length: 30 }, (_, i) => ({ half: 4, line: [[-900 + i * 20, -900], [-900 + i * 20, 900]] }))
+  assert.equal(gradedGround(bump, [...flat, { half: 4, line: [[200, 0], [200, 300]] }], wide, deep).size, EVEN + 2)
 })
 
 test('a street along a slope lies level from side to side, and the land beyond it stays', () => {
