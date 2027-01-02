@@ -23,6 +23,7 @@ import { skylineOf } from './skyline.js'
 import { stepBack } from './twins.js'
 import { parkingOf } from './parking.js'
 import { gradedGround, gradedRoads } from './grade.js'
+import { levelWater } from './level-water.js'
 import { groundAt, pathsOf } from './paths.js'
 import { PROP } from '../src/city/home-street.js'
 import { PROPS } from '../src/city/props.js'
@@ -244,11 +245,13 @@ async function tile({ x, y, refinements, only, walks, bays, moved }) {
     const known = isListed(lat, lon) ? load(listUrl(x * across - 180, latOf(y + 1), (x + 1) * across - 180, latOf(y)), 6000, 0).then(response => response?.json()).then(readList).catch(error => void console.warn(`The list of buildings: ${error.message}`)) : undefined
     const [streets, sample, buildings, addresses, places, listed] = await Promise.all([streetsOf(x, y), groundOf(x, y), surveyTile('buildings', ZOOM, x, y),
       wanted ? surveyTile('addresses', ZOOM, x, y) : new ArrayBuffer(0), surveyTile('places', ZOOM, x, y), known])
-    const metres = degreeMetres(lat), wide = 360 / 2 ** ZOOM * metres.east, deep = (latOf(y) - latOf(y + 1)) * metres.north, edge = edgeNear({ x, y, wide, deep }), bent = edge ? edge.bend(sample) : sample
-    const roads = streets?.byteLength && !edge ? gradedRoads(new VectorTile(new PbfReader(new Uint8Array(streets))).layers, lat, lon, wide, deep) : []
-    const { grid, size } = gradedGround(bent, roads, wide, deep)
-    const busy = streets?.byteLength && (new VectorTile(new PbfReader(new Uint8Array(streets))).layers.poi?.length ?? 0) >= 120
-    return { streets, buildings, addresses, places: busy ? undefined : places, listed, grid, size, edge, rim: rimOf(bent), incomplete: !buildings || !addresses }
+    const metres = degreeMetres(lat), wide = 360 / 2 ** ZOOM * metres.east, deep = (latOf(y) - latOf(y + 1)) * metres.north, edge = edgeNear({ x, y, wide, deep }), layers = streets?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(streets))).layers : {}
+    const flat = edge ? undefined : levelWater(sample, layers.water, wide, deep), bent = edge ? edge.bend(sample) : flat?.ground ?? sample
+    const roads = edge ? [] : gradedRoads(layers, lat, lon, wide, deep)
+    // Beside water that came down the banks are steep, and the large triangles would pull the water up with them.
+    const { grid, size } = gradedGround(bent, roads, wide, deep, flat?.isBed)
+    const busy = (layers.poi?.length ?? 0) >= 120
+    return { streets, buildings, addresses, places: busy ? undefined : places, listed, grid, size, water: flat?.water, edge, rim: rimOf(bent), incomplete: !buildings || !addresses }
   })()
   const loaded = performance.now(), mesh = new PlaceMesh(), SIZE = source.size
   const made = composeTile({ x, y, ...source, gridSize: SIZE, folded: true, maximum: MOST, refinements, mesh })
@@ -333,7 +336,7 @@ async function tile({ x, y, refinements, only, walks, bays, moved }) {
     addMesh(packer, 'ROAD', [1, 0], yards)
     addPieces(packer, 'THNG', without(street, taken), made.wide, north, BLOCKS / 2)
     addPieces(packer, 'WIRE', without(wiresOf(wires), taken), made.wide, north, BLOCKS)
-    if (source.streets?.byteLength) addMesh(packer, 'WATR', [0, 0], without(waterOf(new VectorTile(new PbfReader(new Uint8Array(source.streets))).layers.water, source.grid, SIZE, made.wide, north), taken))
+    if (source.streets?.byteLength) addMesh(packer, 'WATR', [0, 0], without(waterOf(new VectorTile(new PbfReader(new Uint8Array(source.streets))).layers.water, source.grid, SIZE, made.wide, north, source.water), taken))
     // What stands here in many copies: seven numbers each, see Mesh.props, and the cars, see parkedCar().
     packer.add('PROP', stood(made.props))
     packer.add('CARS', stood(made.cars, APART))
