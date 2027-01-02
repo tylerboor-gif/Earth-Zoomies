@@ -178,7 +178,14 @@ FMadePtr Prepare(const zbreak::Soup& Soup, bool bSolid, int32 Loose)
 	}
 	Out.VertexBuffers.PositionVertexBuffer.Init(Corners);
 	Out.VertexBuffers.StaticMeshVertexBuffer.SetUseFullPrecisionUVs(true);
-	Out.VertexBuffers.StaticMeshVertexBuffer.Init(Corners, 2);
+	// Corner by corner: handed the whole list, Unreal makes room for eight coordinates whatever it is told.
+	Out.VertexBuffers.StaticMeshVertexBuffer.Init(Corners.Num(), 2);
+	for (int32 I = 0; I < Corners.Num(); ++I)
+	{
+		const FStaticMeshBuildVertex& One = Corners[I];
+		Out.VertexBuffers.StaticMeshVertexBuffer.SetVertexTangents(I, One.TangentX, One.TangentY, One.TangentZ);
+		for (const int32 Each : { 0, 1 }) Out.VertexBuffers.StaticMeshVertexBuffer.SetVertexUV(I, Each, One.UVs[Each]);
+	}
 	Out.VertexBuffers.ColorVertexBuffer.Init(Corners);
 	Out.bHasColorVertexData = true;
 	const bool bWide = Corners.Num() > MAX_uint16;

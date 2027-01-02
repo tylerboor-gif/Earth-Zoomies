@@ -313,35 +313,57 @@ inline Mesh frameShape(Shape shape, double size, double thick) {
   return mesh;
 }
 
-/** Lightning from one place to another: a jagged path of flat strips, with branches. */
-inline Mesh boltShape(Vec from, Vec to, double thick, unsigned seed, int branches = 3) {
-  Mesh mesh;
+/** A piece of a bolt of lightning, and how wide it is at both ends. All pieces of one bolt lie across the same two ways, so they join without a step. */
+struct Stroke { Vec a, b; double wideA, wideB; Vec side, other; };
+
+/** Lightning from the sky to a place: big kinks with small ones between them, wider the further it is from that place, where he is, and with branches that thin out. */
+inline std::vector<Stroke> boltPath(Vec from, Vec to, double thick, unsigned seed, int branches = 5) {
+  std::vector<Stroke> path;
   const auto chance = [&seed](double low, double high) {
     seed = seed * 1664525u + 1013904223u;
     return low + (high - low) * ((seed >> 8) & 0xffff) / 65535.0;
   };
+  const bool branch = branches == 0;
   const Vec way = unit(to - from);
   const Vec side = unit(cross(way, std::fabs(way.z) < .9 ? Vec{0, 0, 1} : Vec{1, 0, 0})), other = cross(way, side);
   const double reach = away(from, to);
-  const int steps = std::max(3, static_cast<int>(reach / 14));
-  Vec before = from;
-  for (int i = 1; i <= steps; ++i) {
-    const double share = double(i) / steps, loose = i == steps ? 0 : reach * .035;
-    const Vec next = from + way * (reach * share) + side * chance(-loose, loose) + other * chance(-loose, loose);
-    for (const Vec& across : {side, other}) {
-      const Vec half = across * (thick / 2), n = unit(cross(next - before, across));
-      const int first = mesh.point(before - half, n, 0, 0);
-      mesh.point(before + half, n, 1, 0);
-      mesh.point(next + half, n, 1, 1);
-      mesh.point(next - half, n, 0, 1);
-      mesh.quad(first, first + 1, first + 2, first + 3);
+  const int kinks = std::max(2, static_cast<int>(reach / 17)), fine = 4;
+  const auto wide = [&](Vec p) { return branch ? thick * (1.05 - away(from, p) / reach) : thick * (1 + away(p, to) / 45); };
+  const auto loose = [&](double far) { return side * chance(-far, far) + other * chance(-far, far); };
+  Vec before = from, corner = from;
+  for (int i = 1; i <= kinks; ++i) {
+    const Vec next = i == kinks ? to : from + way * (reach * i / kinks) + loose(reach / kinks * .42);
+    for (int k = 1; k <= fine; ++k) {
+      const Vec on = k == fine ? next : corner + (next - corner) * (double(k) / fine) + loose(reach / kinks * .13);
+      path.push_back({before, on, wide(before), wide(on), side, other});
+      before = on;
     }
-    if (branches > 0 && i > 1 && i < steps && chance(0, 1) < .35) {
-      const Vec off = unit(way + side * chance(-1.2, 1.2) + other * chance(-1.2, 1.2));
-      mesh.join(boltShape(next, next + off * (reach * chance(.12, .3)), thick * .5, seed, 0));
+    if (branches > 0 && i < kinks && chance(0, 1) < .5) {
+      const Vec off = unit(way + loose(1.1));
+      for (const Stroke& one : boltPath(next, next + off * (reach * chance(.1, .28)), wide(next) * .55, seed, 0)) path.push_back(one);
       --branches;
     }
-    before = next;
+    corner = next;
+  }
+  return path;
+}
+
+/** Its strips, two across each other, so that it is as wide from every side. Soft ones are the glow around it: U from the middle to the edge. */
+inline Mesh boltShape(const std::vector<Stroke>& path, double wider = 1, bool soft = false) {
+  Mesh mesh;
+  for (const Stroke& one : path) {
+    for (const Vec& across : {one.side, one.other}) {
+      const Vec n = unit(cross(one.b - one.a, across)), atA = across * (one.wideA * wider / 2), atB = across * (one.wideB * wider / 2);
+      const auto strip = [&](double left, double right, double uLeft, double uRight) {
+        const int first = mesh.point(one.a + atA * left, n, uLeft, 0);
+        mesh.point(one.a + atA * right, n, uRight, 0);
+        mesh.point(one.b + atB * right, n, uRight, 1);
+        mesh.point(one.b + atB * left, n, uLeft, 1);
+        mesh.quad(first, first + 1, first + 2, first + 3);
+      };
+      if (soft) { strip(-1, 0, 1, 0); strip(0, 1, 0, 1); }
+      else strip(-1, 1, 0, 1);
+    }
   }
   return mesh;
 }

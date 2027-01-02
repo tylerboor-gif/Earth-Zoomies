@@ -73,7 +73,16 @@ namespace
 		Out.VertexBuffers.PositionVertexBuffer.Init(Corners);
 		// Texture coordinates run on for hundreds of metres. At half precision they would jump by half a metre there, and the photograph by a whole one.
 		Out.VertexBuffers.StaticMeshVertexBuffer.SetUseFullPrecisionUVs(true);
-		Out.VertexBuffers.StaticMeshVertexBuffer.Init(Corners, Mesh.More ? 2 : 1);
+		// Corner by corner: handed the whole list, Unreal makes room for eight coordinates whatever it is told, and 48 bytes of 88 are for nothing.
+		// Always two, because where there is no second one the materials count on finding zero.
+		Out.VertexBuffers.StaticMeshVertexBuffer.Init(Mesh.Corners, 2);
+		for (uint32 I = 0; I < Mesh.Corners; I++)
+		{
+			const FStaticMeshBuildVertex& One = Corners[I];
+			Out.VertexBuffers.StaticMeshVertexBuffer.SetVertexTangents(I, One.TangentX, One.TangentY, One.TangentZ);
+			Out.VertexBuffers.StaticMeshVertexBuffer.SetVertexUV(I, 0, One.UVs[0]);
+			Out.VertexBuffers.StaticMeshVertexBuffer.SetVertexUV(I, 1, One.UVs[1]);
+		}
 		Out.VertexBuffers.ColorVertexBuffer.Init(Corners);
 		Out.bHasColorVertexData = true;
 
