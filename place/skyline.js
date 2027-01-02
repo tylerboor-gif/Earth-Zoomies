@@ -4,6 +4,7 @@ import { VectorTile, classifyRings } from '@mapbox/vector-tile'
 import earcut from 'earcut'
 import { PbfReader } from 'pbf'
 import { Skin } from './skin.js'
+import { tilesOf } from '../src/city/tiled.js'
 
 // Metres.
 const TALL = 32, HIGHEST = 1100
@@ -30,8 +31,8 @@ function plain(ring) {
 }
 const areaOf = ring => ring.reduce((sum, [x, y], n) => { const [p, q] = ring[(n + 1) % ring.length]; return sum + x * q - p * y }, 0) / 2
 
-/** streets: the tile of the street map. groundAt: metres above the sea at u, v from 0 to 1. taken: tells whether a spot belongs to others. */
-export function skylineOf(streets, groundAt, wide, deep, taken) {
+/** streets: the tile of the street map. groundAt: metres above the sea at u, v from 0 to 1. taken: tells whether a spot belongs to others. tiled: how many of the old houses have tiles, see tiled.js. */
+export function skylineOf(streets, groundAt, wide, deep, taken, tiled = 0) {
   const layer = streets?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(streets))).layers.building : undefined, skin = new Skin(2048)
   const tall = [], others = []
   let built = 0
@@ -80,9 +81,10 @@ export function skylineOf(streets, groundAt, wide, deep, taken) {
           [[from, low], [to, low], [to, high], [from, high]], colour, Math.round(seed * 255), pack)
       })
     })
-    const flat = metres.flat(2), holes = metres.slice(0, -1).reduce((list, ring) => [...list, (list.at(-1) ?? 0) + ring.length], []), corners = metres.flat(), roof = 96 + seed * 17 % 1 * 70
+    const flat = metres.flat(2), holes = metres.slice(0, -1).reduce((list, ring) => [...list, (list.at(-1) ?? 0) + ring.length], []), corners = metres.flat(), stone = 96 + seed * 17 % 1 * 70
+    const roof = tilesOf({ kind: 'apartments', height, seed }, tiled) ?? [stone, stone * .98, stone * .94]
     const indices = earcut(flat, holes)
-    for (let k = 0; k < indices.length; k += 3) skin.face('RoofFlat', [0, 1, 2].map(n => [...corners[indices[k + n]], ground + height]), [0, 0, 1], [0, 1, 2].map(n => corners[indices[k + n]]), [roof, roof * .98, roof * .94], 0,
+    for (let k = 0; k < indices.length; k += 3) skin.face('RoofFlat', [0, 1, 2].map(n => [...corners[indices[k + n]], ground + height]), [0, 0, 1], [0, 1, 2].map(n => corners[indices[k + n]]), roof, 0,
       [0, 1, 2].map(n => { const [x, y] = corners[indices[k + n]]; return [x / wide + .5, .5 - y / deep] }))
     count++
   }

@@ -5,6 +5,7 @@ import earcut from 'earcut'
 import { degreeMetres, smooth } from '../live-ground/recipe.js'
 import { makeRoadClearance, treeSites } from '../vegetation-sites.js'
 import { heightsAround } from './heights.js'
+import { slopedRoof, tiledShare, tilesOf } from './tiled.js'
 import { dress, identify, isOpen, massOf, styleAt, usualHeight } from './identify.js'
 import { addTerrace, terraceRoof } from './terrace.js'
 import { addParapet, adobeHeight, adobeLook, isAdobe, markAdobe } from './adobe.js'
@@ -13,7 +14,7 @@ import { addChimney, addDormers, addPorch, addSteeple, edgeRoof, roofOver } from
 import { blackDrive, CRAFTSMAN, HOMES, COLONIAL, styleHome, trimOf } from './homes-style.js'
 import { addBay, addBed, addLamp, addMeter, addRoofDetails, addStoneFoot, bayFor, dressed } from './home-details.js'
 import { CLOCK_TOWER, CURVES, OPERA_HOUSE, PARTHENON, clockTower, eiffelTower, isPyramid, operaHouse, parthenon, stonePyramid } from './landmarks.js'
-import { ROLE } from './facade-shaders.js'
+import { FAMILY, ROLE } from './facade-shaders.js'
 import { CITY_WALL, cityAt, isUrban, raiseCity, urbanLook, weathered } from './urban.js'
 import { addSigns } from './signs.js'
 import { buildElevated, readTracks, takeStations } from './elevated.js'
@@ -61,6 +62,10 @@ const ROAD_WIDTHS = roadWidths(0, 0)
 const FOOTPATH_WIDTHS = { pedestrian: 4.2, footway: 1.55, cycleway: 2.45, path: 1.20, steps: 1.30 }
 const WINDOWS = 0, DOOR = 1, GARAGE = 2, BLANK = 3, FOOTING = 4
 const PLAIN = 0
+// Roofs that need their own height above the floors the map counts.
+const RIDGED = new Set(['gabled', 'gambrel', 'hipped', 'half_hipped'])
+// Fronts from before the time of flat roofs, see tiled.js.
+const OLD_FRONTS = new Set(['sash', 'frame', 'paris', 'georgian', 'shutters', 'classical'].map(name => FAMILY[name]))
 const BUILDING_COLORS = [
   [162, 162, 151], [179, 170, 155], [158, 170, 174], [143, 154, 155],
   [168, 154, 145], [184, 172, 151], [143, 142, 138], [173, 179, 172],
@@ -588,15 +593,28 @@ function readBuildings(street, survey, maximum, toMetres) {
     // Gates, temples and whatever else hangs over open ground is meant to.
     const sum = list => list.reduce((all, { area }) => all + area, 0), standing = pieces.filter(({ bottom }) => bottom <= 1)
     const own = building.area - building.metres.slice(1).reduce((all, ring) => all + Math.abs(ring.reduce((twice, [x1, y1], i) => { const [x2, y2] = ring[(i + 1) % ring.length]; return twice + x1 * y2 - x2 * y1 }, 0)) / 2, 0)
-    if (own > 60 && sum(pieces) < own * .85 && building.columns < 6 && building.type !== 'roof' && !isOpen(building)) {
+    // Where no part reaches the ground, only the top was drawn as one: Giotto's bell tower in Florence was a roof 80 m up in the air.
+    const hangs = !standing.length && Math.min(...pieces.map(({ bottom }) => bottom)) > 3
+    if (own > 60 && (sum(pieces) < own * .85 || hangs) && building.columns < 6 && building.type !== 'roof' && !isOpen(building)) {
       const tops = pieces.map(piece => piece.height ?? (piece.floors ?? 0) * 3.6).filter(Boolean), walls = standing.map(({ height, floors, roofHeight = 0 }) => height ? height - roofHeight : floors ? floors * 3.6 + 1 : 0).filter(tall => tall > 3).sort((a, b) => a - b)
       const counted = building.floors ? building.floors * (building.subtype === 'entertainment' ? 5.4 : 3.6) + 1 : undefined
       const low = walls.filter(tall => tall < 30)
       let height = building.height
       // What the map calls the height of the whole may be that of its tower.
       if (!height || Math.abs(Math.max(0, ...tops) / height - 1) < .05) height = Math.min(height ?? Infinity, counted ?? (low.length > 2 ? low[low.length >> 1] : height > 30 ? 15.4 : Infinity))
-      if (!standing.length) height = Math.min(height, ...pieces.map(({ bottom }) => bottom))
-      pieces.push({ ...building, id: `${building.id} rest`, key: `${building.key} rest`, parent: building.id, hasParts: false, bottom: 0, height: height < Infinity ? height : undefined })
+      if (hangs) height = Math.min(...pieces.map(({ bottom }) => bottom))
+      else if (!standing.length) height = Math.min(height, ...pieces.map(({ bottom }) => bottom))
+      // Most of it is drawn as parts: then the gaps between them are courts and passages, no higher than the usual part. Gables stuck out of the walls of Prague's new town hall.
+      if (standing.length > 3 && sum(standing) > own * .45) {
+        const list = standing.map(({ height: top, floors, roofHeight = 0, area }) => [top ? top - roofHeight : floors ? floors * 3.6 + 1 : 0, area]).filter(([tall]) => tall > 3).sort(([a], [b]) => a - b)
+        let half = list.reduce((all, [, area]) => all + area, 0) / 2
+        const usual = list.find(([, area]) => (half -= area) <= 0)?.[0]
+        if (usual) height = Math.min(height ?? Infinity, usual)
+      }
+      // Where its roofs are drawn as parts, what is left ends below them, or gables stick out of its walls, as at Prague's old town hall.
+      const roofed = RIDGED.has(building.roofShape) && pieces.some(({ roofShape }) => RIDGED.has(roofShape))
+      if (roofed && height === building.height) height -= building.roofHeight ?? 0
+      pieces.push({ ...building, id: `${building.id} rest`, key: `${building.key} rest`, parent: building.id, hasParts: false, bottom: 0, roofShape: roofed ? 'flat' : building.roofShape, height: height < Infinity ? height : undefined })
     }
     // Maps often know how high a bell tower is, but not its spire: the campanile of St. Mark's would end in a flat slab.
     const top = pieces.reduce((high, piece) => (piece.height ?? 0) > (high.height ?? 0) ? piece : high), rest = building.height - top.height
@@ -870,9 +888,10 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   const metal = building.roofTone && !building.cap && (own.roof === 20 || own.roof === 22) && sheetMetal(building.roofTone), look = metal ? { ...own, roof: 22 } : own
   const era = (look.era ?? 0) * 32, trim = look.timber ?? (homely ? trimOf(look.era, seed) : [226, 223, 214])
   const urban = !building.adobe && isUrban(building) ? urbanLook(building, town.city) : undefined
+  const tiles = urban && !urban.mansard && building.style !== 'alpine' ? tilesOf(building, town.tiled, OLD_FRONTS.has(urban.family)) : undefined
   const colour = urban?.colour ?? (building.adobe ? undefined : isHome(kind) ? building.paint : aged(building.paint)) ?? look.colour
   // The spires of a great church are stone to the tip.
-  const roofColour = building.cap ?? (metal || building.roofTone) ?? (kind === 'church' && building.height > 60 || building.domed && building.roofShape in CURVES ? colour : look.roofColour)
+  const roofColour = building.cap ?? tiles ?? (metal || building.roofTone) ?? (kind === 'church' && building.height > 60 || building.domed && building.roofShape in CURVES ? colour : look.roofColour)
   mesh.corner = [building.x, building.y].map(value => Math.floor(clamp(value / EXTENT, 0, .999) * PATCHES))
   mesh.seed = seed
   mesh.unseen = Boolean(building.unseen)
@@ -904,13 +923,14 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   building.base = base
   const floor = base + building.bottom
   let shape = urban && look.shape === 'mansard' && !urban.mansard ? 'flat' : urban?.mansard ? 'mansard' : look.shape
+  if (tiles) shape = 'hip'
   // Snow slides off large hotels too.
   if (building.style === 'alpine' && urban && building.height < 30) shape = 'gable'
   if (building.roofShape === 'flat' || building.adobe) shape = 'flat'
   else if (['gabled', 'gambrel'].includes(building.roofShape) && shape !== 'cone') shape = 'gable'
   else if (['hipped', 'pyramidal', 'half_hipped'].includes(building.roofShape)) shape = 'hip'
   // A building that is mapped piece by piece has a pitched roof only where a piece says so.
-  const ridged = building.parent && metres.length === 1 && ['gabled', 'gambrel', 'hipped', 'half_hipped'].includes(building.roofShape)
+  const ridged = building.parent && metres.length === 1 && RIDGED.has(building.roofShape)
   if (building.parent && !ridged || metres.length > 1) shape = shape === 'mansard' ? shape : 'flat'
   // The scan knows better than the tags, which mostly guess as well.
   const survey = !building.parent && metres.length === 1 ? building.survey : undefined
@@ -919,15 +939,20 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   const limit = kind === 'church' ? 9 : kind === 'barn' ? 5.5 : building.area > 450 ? 4 : 5
   const terrace = look.terraced && !survey && !building.parent && metres.length === 1 && ['gable', 'hip'].includes(shape) && building.bottom <= 0
     ? terraceRoof(ring, doorA, step, { pitch: look.pitch || .7 }) : undefined
-  const pitched = terrace ?? (house ? blockRoof(ring, { house, angle: building.turn }) : ['gable', 'hip'].includes(shape) ? pitchedRoof(ring, { shape, pitch: look.pitch || .4, eave: ridged ? .15 : look.eave || .3, measured: survey?.wings, limit: Math.min(ridged ? 14 : limit, building.height * .55),
+  let pitched = terrace ?? (house ? blockRoof(ring, { house, angle: building.turn }) : ['gable', 'hip'].includes(shape) ? pitchedRoof(ring, { shape, pitch: look.pitch || .4, eave: ridged ? .15 : look.eave || .3, measured: survey?.wings, limit: Math.min(ridged ? 14 : limit, building.height * .55),
     ...ridged && { tall: building.roofHeight && Math.min(building.roofHeight, building.height - building.bottom), across: building.roofAcross } }) : undefined)
+  // Hardly any outline in an old town is simple enough for one ridge.
+  if (tiles && !pitched?.whole) pitched = slopedRoof(metres, earcut) ?? pitched
   let wallTop = building.height - building.bottom
   const curve = CURVES[building.roofShape === 'round' ? 'dome' : building.roofShape]
   // A round eye in the middle, as in Rome's Pantheon, leaves the dome a dome.
   const eye = curve && metres.length === 2 ? eyeOf(metres) : 0
   if (curve && building.parent && (metres.length === 1 || eye)) {
-    const rise = Math.min(wallTop, building.roofHeight ?? Math.sqrt(building.area / Math.PI) * (building.roofShape === 'onion' ? 1.6 : 1))
-    crownOver(mesh, ring, floor + wallTop - rise, rise, curve, roofColour, eye)
+    const reach = Math.sqrt(building.area / Math.PI), rise = Math.min(wallTop, building.roofHeight ?? reach * (building.roofShape === 'onion' ? 1.6 : 1))
+    // Maps count the lantern on top as a part of the dome: Florence's would be an egg of 60 m.
+    const lantern = curve === CURVES.dome && !eye && reach > 4 && rise > reach * 1.5 ? rise - reach * 1.35 : 0, middle = centreOf(ring)
+    crownOver(mesh, ring, floor + wallTop - rise, rise - lantern, curve, roofColour, eye)
+    if (lantern) crownOver(mesh, ring.map(([x, y]) => [middle[0] + (x - middle[0]) * .15, middle[1] + (y - middle[1]) * .15]), floor + wallTop - lantern - reach * .02, lantern + reach * .02, LANTERN, colour)
     wallTop -= rise
     building.crowned = rise
   }
@@ -938,6 +963,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
     for (const point of spots) around += groundAt(...point) / spots.length
     wallTop = Math.max(kind === 'shed' ? 1.7 : 2.1, around + (house?.eave ?? survey.eave) - floor)
   } else if (ridged && pitched) wallTop = Math.max(.1, wallTop - pitched.rise)
+  else if (tiles && pitched) wallTop = Math.max(2.6, wallTop - pitched.rise * .7)
   else if (pitched) {
     // A style may change the pitch, but never how many floors the house has.
     wallTop = Math.max(kind === 'shed' ? 1.9 : kind === 'church' ? 3.9 : 2.3, wallTop - pitched.rise * (look.usualPitch ?? look.pitch) / (look.pitch || 1))
@@ -948,7 +974,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   building.roof = eave + (pitched?.rise ?? building.crowned ?? 0)
   building.gable = undefined
   const mansard = shape === 'mansard' && wallTop > 9
-  const roofKind = !pitched || flat ? 23 : look.roof === 23 ? 20 : look.roof
+  const roofKind = !pitched || flat ? 23 : tiles ? 21 : look.roof === 23 ? 20 : look.roof
   const triangles = []
   if (pitched) {
     const lift = ([x, y, z]) => [x, y, eave + z]
@@ -962,7 +988,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
     const roofs = pitched.planes.map(plane => plane.map(lift))
     if (terrace) addTerrace(mesh, terrace, { a: doorA, b: doorB, normal: step, eave, colour: look.wall === 2 ? colour : [128, 104, 80], trim: [222, 218, 206], seed, outward: (p, q) => outward(p, q, false) })
     else if (house) for (const part of pitched.roofs) edgeRoof(mesh, part.planes.map(plane => plane.map(lift)), ring, { kind, roofKind, colour: roofColour, trim, eave: .4, ground: groundAt, hidden: part.hidden })
-    else if (kind !== 'greenhouse') edgeRoof(mesh, roofs, ring, { kind, roofKind, colour: roofColour, trim, eave: look.eave, ground: groundAt })
+    else if (kind !== 'greenhouse' && !pitched.sloped) edgeRoof(mesh, roofs, ring, { kind, roofKind, colour: roofColour, trim, eave: look.eave, ground: groundAt })
     const gableWall = urban ? { wall: CITY_WALL, colour } : look.gable ?? { wall: look.wall, colour }
     for (const gable of pitched.inner ? [...pitched.gables, ...pitched.inner] : pitched.gables) {
       const points = gable.map(lift)
@@ -995,7 +1021,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
       if (index) holes.push(flat.length / 2)
       for (const [x, y] of loop) {
         flat.push(x, y)
-        mesh.vertex([x, y, eave + (pitched?.lowest ?? 0)], x, y, 0, 0, mansard ? [128, 128, 126] : roofColour, [0, 0, 1], pitched ? 23 : roofKind)
+        mesh.vertex([x, y, eave + (pitched?.lowest ?? 0)], x, y, 0, 0, mansard ? [116, 123, 130] : roofColour, [0, 0, 1], pitched ? 23 : roofKind)
       }
     })
     for (const index of earcut(flat, holes)) mesh.indices.push(start + index)
@@ -1251,6 +1277,9 @@ function eyeOf([ring, hole]) {
   const wide = away(hole) / away(ring), off = centreOf(hole)
   return wide < .4 && Math.hypot(off[0] - middle[0], off[1] - middle[1]) < away(ring) * .15 ? wide : 0
 }
+
+// The little house of light on top of a dome: how wide, how high.
+const LANTERN = [[1, 0], [1, .6], [1.3, .6], [0, 1]]
 
 function crownOver(mesh, ring, base, rise, curve, colour, eye = 0) {
   const middle = centreOf(ring)
@@ -1568,7 +1597,7 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
   const clear = Object.values(refinements?.yards ?? {}).filter(({ pale }) => pale !== undefined).map(({ lat: north, lon: east, pale }) => ({ point: [(east - lon) * metres.east, (north - lat) * metres.north], pale }))
   if (clear.length) mesh.blackDrives = spot => { const pale = mostly(clear, spot, 200); return pale === undefined ? undefined : !pale }
   const solid = [], spotted = signSpots(whole)
-  const town = { roadNear, near: spotted.near, city: cityAt(lat, lon) }
+  const town = { roadNear, near: spotted.near, city: cityAt(lat, lon), tiled: tiledShare(lat, lon) }
   const landmarkAt = ({ lat: north_, lon: east_ }) => Math.hypot(lat - north_, lon - east_) < .03 && [(east_ - lon) * metres.east, (north_ - lat) * metres.north]
   const opera = landmarkAt(OPERA_HOUSE), temple = landmarkAt(PARTHENON), clock = landmarkAt(CLOCK_TOWER)
   const span = front ? undefined : spanNear(lat, lon, (north_, east_) => [(east_ - lon) * metres.east, (north_ - lat) * metres.north], groundAt)
@@ -1661,7 +1690,7 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
         Object.assign(piece, { kind: building.kind, style: building.style, centre: building.centre, base: lowest, paint: piece.paint ?? building.paint, name: building.name, domed,
           material: piece.material ?? building.material,
           // One seed for the whole building keeps its parts in one material.
-          seed: building.seed, height: piece.height ?? (piece.floors ? piece.floors * 3.6 + 1 : building.height), area: piece.area })
+          seed: building.seed, height: piece.height ?? (piece.floors ? piece.floors * 3.6 + 1 + (RIDGED.has(piece.roofShape) ? piece.roofHeight ?? Math.min(9, Math.sqrt(piece.area) * .25) : 0) : building.height), area: piece.area })
         if (piece.height <= piece.bottom) continue
         if (piece.bottom <= 1) piece.fronts = building.fronts ??= []
         const [ring] = piece.metres, drawn = front?.replaces(...onFront(...[0, 1].map(k => (Math.min(...ring.map(p => p[k])) + Math.max(...ring.map(p => p[k]))) / 2)), piece.area, piece.height)
@@ -1673,6 +1702,7 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
         solid.push(piece)
         if (piece.bottom <= 1) building.floor = piece.floor
         building.roof = Math.max(building.roof ?? -Infinity, piece.roof)
+        if (piece.crowned) building.crowned = Math.max(building.crowned ?? 0, piece.crowned)
       }
       // Nothing of it may touch the ground, like a big wheel.
       building.floor ??= lowest

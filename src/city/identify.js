@@ -31,6 +31,12 @@ function fromPlace(name = '') {
   return undefined
 }
 
+// What a name says about a large building that has no other tag. The United States' House of Representatives had shop windows, for the gift shop in it,
+// and Rome's Palazzo Venezia was a warehouse.
+const STATELY = /\b(office building|court ?house|supreme court|ministry|minist[eè]re|ministero|ministerio|department of|embassy|capitol|(town|city) hall|rathaus|h[oô]tel de ville|ayuntamiento|municipio|cabinet office|high commission|recreation center|community cent(er|re)|convento?|monaster\w+|abbey|gallery|palace|palais|palazzo|palacio|schloss|ch[aâ]teau|residenz|museum|mus[eé]e|museo|museu|library|biblioth?[eè]\w+|biblioteca|universit\w+|college|school|hospital|institute|academy|parliament|senate|bahnhof|stazione|(train|railway) station)\b/i
+const LODGING = /\bh[oô]tel\b|gasthof|auberge|\binn\b|\bresort\b|\bhostel\b|casino/i
+const FARM = /barn|stable|farm|ranch|\bstall|scheune|hangar|\bshed|storage|warehouse|depot|maintenance|plant\b|factory|sawmill|greenhouse/i
+
 // Sights of which the walls are bare.
 const STRONG = /\bfort|citadel|castle|\bcastel|rocca|\bwall|mauer|statue|monument|memorial|tomb|mausol|pyramid|\barc\b|\barch|\barco|gate\b|tor\b|temple|tempio|parthenon|stele|pagoda|ruin|bridge|amphi|arena|stadi/i
 
@@ -87,6 +93,8 @@ export function identify(building, setting) {
   // A wall shared in a suburb makes no row houses of them, as long as each has the room of a home of its own.
   const alone = !setting.touching || (setting.suburb || building.facts?.year > 1950) && area > 150 * Math.max(1, building.homes ?? 1)
   if (building.listed && building.facts.home && !(building.facts.floors > 3) && !setting.core && alone && area < Math.max(800, Math.min(2600, building.homes * 480)) && tall < 17) return 'house'
+  const name = building.name ?? '', lodging = LODGING.test(name) && !/h[oô]tel (de ville|dieu)/i.test(name)
+  if (area > 900 && !lodging && STATELY.test(name)) return 'civic'
   const place = area > 90 && !(residential && area < 420) ? fromPlace(building.place) : undefined
   if (place) return place === 'shop' && tall > 16 ? (residential ? 'apartments' : 'office') : place
 
@@ -104,6 +112,8 @@ export function identify(building, setting) {
   if (setting.suburb && !business && setting.land !== 'industrial' && area > 430 && area < 2600 && wide > 9 && wide < 34 && long > wide * 1.6 && long > 34) return 'apartments'
   if (rural && !business) {
     if (area <= 430 && long < 42 && wide > 3.6) return 'house'
+    // Nobody gives a barn a name, or draws it piece by piece: the red gate of the Taj Mahal was one of sheet metal.
+    if ((name || building.hasParts) && !FARM.test(name)) return lodging ? 'apartments' : 'civic'
     if (area > 2600) return 'warehouse'
     return 'barn'
   }
