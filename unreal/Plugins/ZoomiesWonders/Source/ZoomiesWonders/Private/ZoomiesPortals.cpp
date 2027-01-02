@@ -314,11 +314,15 @@ void UZoomiesPortals::GoBack(const FVector& At)
 	FZoomiesPassage Passage;
 	Passage.To = Stands.TransformPositionNoScale(Middle * 100 + Away * 6000);
 	Passage.Heading = Stands.TransformVectorNoScale(Away);
+	// Today's Babylon has houses where the low gate lets him out. Above their roofs, not in a room.
+	const FVector Up = Earth->UpAt(Passage.To);
+	FHitResult Roof;
+	if (Earth->FindGround(Passage.To + Up * 60000, Roof, Gates, 1000)) Passage.To += Up * FMath::Max(0.0, FVector::DotProduct(Roof.ImpactPoint - Passage.To, Up) + 2500);
 	const APawn* Him = GetWorld()->GetFirstPlayerController()->GetPawn();
 	FVector Going = FVector::VectorPlaneProject(Him->GetVelocity(), FVector::UpVector);
 	if (Going.Size() < 100) Going = WonderSpace::Flat(Facts.Outward);
 	const FTransform Old(FRotationMatrix::MakeFromZX(FVector::UpVector, Going).ToQuat(), At);
-	const FTransform New(FRotationMatrix::MakeFromZX(Earth->UpAt(Passage.To), Passage.Heading).ToQuat(), Passage.To);
+	const FTransform New(FRotationMatrix::MakeFromZX(Up, Passage.Heading).ToQuat(), Passage.To);
 	Passage.OldToNew = Old.Inverse() * New;
 
 	Leave();

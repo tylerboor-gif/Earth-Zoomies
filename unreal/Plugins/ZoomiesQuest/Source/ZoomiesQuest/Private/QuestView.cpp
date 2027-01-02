@@ -104,8 +104,8 @@ void SZoomiesQuestView::Construct(const FArguments&)
 			]
 		]
 
-		// What he has won.
-		+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center).Padding(0, 0, 0, 330)
+		// What he has won, between two lines of Hermes' words and the flyer's head.
+		+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Top).Padding(0, 214, 0, 0)
 		[
 			SAssignNew(Gift, SVerticalBox)
 			.Visibility_Lambda([this, If] { return If(Now.GiftShown > 0); })
