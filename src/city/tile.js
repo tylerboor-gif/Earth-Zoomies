@@ -985,7 +985,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
       add(drive.from > .3 ? drive.from : 0, width - drive.to > .3 ? drive.to : width, GARAGE)
       doorsteps.drive = { at: mix2(a, b, (drive.from + drive.to) / 2 / width), width: drive.to - drive.from }
       const rise = road && !laid && driveway(mesh, mix2(a, b, (drive.from + drive.to) / 2 / width), n, road, groundAt, drive.to - drive.from > 4 ? 5.2 : 3.1, building, floor)
-      if (road) mesh.yards?.drive(mix2(a, b, (drive.from + drive.to) / 2 / width), n, road, drive.to - drive.from, seed, rise || slab)
+      if (road) mesh.yards?.drive(mix2(a, b, (drive.from + drive.to) / 2 / width), n, road, drive.to - drive.from, seed, rise || slab, !rise)
       if (width - drive.to > .3) add(drive.to, width, width - drive.to < 1.7 ? BLANK : WINDOWS)
       return
     }
@@ -1059,7 +1059,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
       add(at, Math.min(width, at + size), flag)
       if (flag === GARAGE) doorsteps.drive = { at: middle, width: size > 4 ? 5.2 : 3.1 }
       const rise = flag === GARAGE && road && !(drive && laid) && driveway(mesh, middle, n, road, groundAt, size > 4 ? 5.2 : 3.1, building, floor)
-      if (flag === GARAGE && road) mesh.yards?.drive(middle, n, road, size, seed, rise || slab)
+      if (flag === GARAGE && road) mesh.yards?.drive(middle, n, road, size, seed, rise || slab, !rise)
       if (flag === WINDOWS && kind === 'house' && size > 2) {
         const from = mix2(a, b, at / width), to = mix2(a, b, (at + size) / width)
         mesh.yards?.bed(from, to, n, seed)
@@ -1429,6 +1429,7 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
   takeHouses(whole, refinements?.surveys, toUnits, footprintBounds, roadNear)
   classify(whole, street, spots, lat, lon, refinements?.surveys, groundAt)
   mesh.yards = new HomeYards()
+  if (refinements?.laid) mesh.yards.laid = refinements.laid.map(({ points, half }) => ({ half, line: points.map(([u, v]) => [(u - .5) * wide, (.5 - v) * deep]) }))
   // Where the photograph of winter shows cars along the curb: nowhere else, then.
   if (refinements?.parked) mesh.yards.parked = Array.from({ length: refinements.parked.length / 4 }, (_, i) => {
     const [u, v, east, up] = refinements.parked.subarray(i * 4, i * 4 + 4), road = roadNear((u - .5) * wide + east, (.5 - v) * deep + up, 6)
