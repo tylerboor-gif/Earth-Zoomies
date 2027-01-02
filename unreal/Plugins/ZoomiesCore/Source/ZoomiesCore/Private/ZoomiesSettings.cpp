@@ -64,6 +64,8 @@ namespace
 				LOCTEXT("ParachuteHelp", "Wear one, and G opens it. Without it, nothing breaks the first fall.")),
 			Switch(FirstPerson, Flying, false, LOCTEXT("FirstPerson", "Through his eyes"),
 				LOCTEXT("FirstPersonHelp", "Fly in first person. V switches in flight.")),
+			Switch(LaserHold, Flying, false, LOCTEXT("LaserHold", "Hold for laser eyes"),
+				LOCTEXT("LaserHoldHelp", "They burn only while you hold the key. Otherwise one press starts them and the next one stops them.")),
 			Slider(MouseSpeed, Flying, 1.0, 0.2, 3.0, 0.1, 100.0, Percent, LOCTEXT("MouseSpeed", "Mouse speed"),
 				LOCTEXT("MouseSpeedHelp", "How far a move of the mouse turns him.")),
 			Switch(InvertLook, Flying, false, LOCTEXT("InvertLook", "Upside-down mouse"),
