@@ -318,29 +318,48 @@ function modelOf(view, { vertices: [at, bytes], indices: [from, count] }, kind) 
   const source = new Uint16Array(view.buffer, from, count), made = { position: [], uv: [], normal: [], colour: [] }, lists = [[], []], seen = new Map()
   const small = (offset, i) => view.getInt8(at + i * 24 + offset) / 127
   const look = i => [view.getUint16(at + i * 24 + 12, true) / 65535, view.getUint16(at + i * 24 + 14, true) / 65535]
-  const corner = (i, cell, bark) => {
-    const key = `${i}/${cell}`
+  const placeOf = i => [0, 2, 4].map(offset => view.getInt16(at + i * 24 + offset, true) / 32767 * 1.6)
+  const normalOf = i => unit([small(8, i), small(9, i), small(10, i) + 1e-4])
+  const faceOf = three => { const [p, q, r] = three.map(placeOf); return cross(q.map((value, k) => value - p[k]), r.map((value, k) => value - p[k])) }
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], isBark = i => view.getInt16(at + source[i] * 24 + 6, true) < 0
+  // Bark is rough, so a single corner's normal says little about which side of a triangle is outside, and a wrong guess leaves a hole.
+  // The file's own order holds for a whole piece of wood. Only some thin twigs are inside out.
+  const parent = Uint32Array.from({ length: total }, (_, i) => i), outward = new Float32Array(total), size = new Uint32Array(total)
+  const rootOf = i => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i }
+  for (let i = 0; i < count; i += 3) if (isBark(i)) parent[rootOf(source[i])] = rootOf(source[i + 1]), parent[rootOf(source[i])] = rootOf(source[i + 2])
+  for (let i = 0; i < count; i += 3) if (isBark(i)) {
+    const three = [source[i], source[i + 1], source[i + 2]], face = faceOf(three)
+    for (const one of three) outward[rootOf(one)] += dot(face, normalOf(one))
+    size[rootOf(three[0])]++
+  }
+  // side: which way a bark triangle faces, its normal included. All its corners take the picture from there, or it would be smeared in zigzags.
+  // A twig is too thin for that to show, and keeps its corners together.
+  const corner = (i, cell, side) => {
+    let n = normalOf(i), own = ''
+    if (side && !side.twig && dot(n, side.normal) < 0) n = side.normal, own = side.name
+    const axis = side.twig ? +(Math.abs(n[0]) <= Math.abs(n[1])) : side.axis, key = side ? `${i}/${cell}/${axis}/${own}` : `${i}/${cell}`
     if (seen.has(key)) return seen.get(key)
-    const p = [0, 2, 4].map(offset => view.getInt16(at + i * 24 + offset, true) / 32767 * 1.6), n = unit([small(8, i), small(9, i), small(10, i) + 1e-4]), open = Math.max(0, small(11, i)), [u, v] = look(i)
-    if (bark) {
-      const along = Math.abs(n[0]) > Math.abs(n[1]) ? p[1] : p[0]
-      made.uv.push(along * usual / BARK[0], p[2] * usual / BARK[1])
+    const p = placeOf(i), open = Math.max(0, small(11, i)), [u, v] = look(i)
+    if (side) {
+      const [across, up] = [[1, 2], [0, 2], [0, 1]][axis]
+      made.uv.push(p[across] * usual / BARK[0], p[up] * usual / BARK[1])
     } else made.uv.push(clamp(u * 4 - cell % 4, 0, 1), clamp(v * 4 - Math.floor(cell / 4), 0, 1))
     made.position.push(...p)
     made.normal.push(...n)
     const rise = Math.hypot(...[16, 17, 18].map(offset => small(offset, i) ** 2)) * usual * .5
-    const times = !bark && kind <= KIND.birch && rise > 0 ? clamp(Math.floor(2 * rise / TWIG + .5), 1, 4) : 1
-    made.colour.push(Math.round(open * 255), bark ? cell * 32 : cell * 16, times * 60, 255)
+    const times = !side && kind <= KIND.birch && rise > 0 ? clamp(Math.floor(2 * rise / TWIG + .5), 1, 4) : 1
+    made.colour.push(Math.round(open * 255), side ? cell * 32 : cell * 16, times * 60, 255)
     seen.set(key, made.position.length / 3 - 1)
     return seen.get(key)
   }
   for (let i = 0; i < count; i += 3) {
-    const three = [source[i], source[i + 1], source[i + 2]], bark = view.getInt16(at + three[0] * 24 + 6, true) < 0
+    const three = [source[i], source[i + 1], source[i + 2]], bark = isBark(i), face = faceOf(three)
     const [u, v] = [0, 1].map(k => three.reduce((sum, one) => sum + look(one)[k], 0) / 3)
     const cell = bark ? clamp(Math.floor(u * 8), 0, 7) : clamp(Math.floor(v * 4), 0, 3) * 4 + clamp(Math.floor(u * 4), 0, 3)
-    const [a, b, c] = three.map(one => corner(one, cell, bark)), [p, q, r] = [a, b, c].map(k => made.position.slice(k * 3, k * 3 + 3))
-    const facing = cross(q.map((value, k) => value - p[k]), r.map((value, k) => value - p[k])), n = made.normal.slice(a * 3, a * 3 + 3).map(value => Math.round(value * 127))
-    lists[bark ? 0 : 1].push(...(facing[0] * n[0] + facing[1] * n[1] + facing[2] * n[2] < 0 ? [a, c, b] : [a, b, c]))
+    const back = bark ? outward[rootOf(three[0])] < 0 : dot(face, normalOf(three[0])) < 0
+    const normal = unit(back ? face.map(value => -value) : face), [x, y, z] = normal.map(Math.abs)
+    const [a, b, c] = three.map(one => corner(one, cell, bark && { twig: size[rootOf(three[0])] < 12, axis: z > .8 ? 2 : x > y ? 0 : 1, normal, name: i }))
+    lists[bark ? 0 : 1].push(...(back ? [a, c, b] : [a, b, c]))
   }
   if (!total) throw new Error('This model is empty.')
   return whole(made, [['Bark', lists[0]], ['Leaves', lists[1]]])
@@ -373,6 +392,12 @@ function thinned({ position, uv, normal, colour, indices, sections }) {
   const old = position.length / 3, parent = Uint32Array.from({ length: old }, (_, i) => i), moved = Float32Array.from(position)
   const rootOf = i => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i }
   for (let i = 0; i < indices.length; i += 3) parent[rootOf(indices[i])] = rootOf(indices[i + 1]), parent[rootOf(indices[i])] = rootOf(indices[i + 2])
+  // Bark has corners twice where its picture is taken from another side, but it is one piece of wood.
+  const places = new Map()
+  for (const { slot, first, count } of sections) if (SLOTS[slot] === 'Bark') for (let i = first; i < first + count; i++) {
+    const one = indices[i], key = `${position[one * 3]}/${position[one * 3 + 1]}/${position[one * 3 + 2]}`
+    places.has(key) ? parent[rootOf(one)] = rootOf(places.get(key)) : places.set(key, one)
+  }
   const lists = sections.map(({ slot, first, count }) => {
     const parts = new Map(), bark = SLOTS[slot] === 'Bark'
     for (let i = first; i < first + count; i += 3) {
