@@ -425,7 +425,7 @@ void FPacePipelines::AddUsed(const std::vector<FUsed>& Here, const std::vector<F
 	// A material of a single model has large pictures of its own, so only those that everything here comes from stay.
 	for (const FString& One : Needed)
 	{
-		if (FPackageName::IsValidLongPackageName(One, true) && FPackageName::DoesPackageExist(One)) Load(One, !One.StartsWith(TEXT("/ZoomiesShowcase/")) && FPackageName::GetShortName(One).StartsWith(TEXT("M_")), false);
+		if (FPackageName::IsValidLongPackageName(One, true) && FPackageName::DoesPackageExist(One)) Load(One, One.StartsWith(TEXT("/Engine/")) || (!One.StartsWith(TEXT("/ZoomiesShowcase/")) && FPackageName::GetShortName(One).StartsWith(TEXT("M_"))), false);
 	}
 }
 
@@ -448,6 +448,8 @@ FRHIShader* FPacePipelines::Find(const FUsed& One, int32 Which, EShaderFrequency
 	}
 	const int32* const Place = Packages.Find(UTF8_TO_TCHAR(Name.Material.c_str()));
 	const UMaterialInterface* const Asset = Place ? Materials[*Place].Asset.Get() : nullptr;
+	// Let go of in the meantime. It may come back.
+	if (Place && !Asset) { bLater = true; return nullptr; }
 	const FMaterialResource* const Resource = Asset ? Asset->GetMaterialResource(GMaxRHIShaderPlatform, GetCachedScalabilityCVars().MaterialQualityLevel) : nullptr;
 	const FVertexFactoryType* const Corners = Name.Corners.empty() ? nullptr : FVertexFactoryType::GetVFByName(UTF8_TO_TCHAR(Name.Corners.c_str()));
 	if (!Resource || (Name.Corners.empty() ? !Kind->GetMaterialShaderType() : !Corners || !Kind->GetMeshMaterialShaderType())) return nullptr;
@@ -537,8 +539,13 @@ FString FPacePipelines::GetUsed() const
 
 void FPacePipelines::LetGo()
 {
-	// Their places stay, because others stand in Waiting by theirs.
-	for (FMaterial& One : Materials) if (!One.bKeep) One.Asset.Reset();
+	// Their places stay, because others stand in Waiting by theirs. Those that still wait for a shader keep theirs until the next time.
+	TSet<FString> Needed;
+	for (const TArray<int32>* const Some : { &Ready, &Again }) for (const int32 One : *Some) for (const std::string& Each : Used[One].Materials()) Needed.Add(UTF8_TO_TCHAR(Each.c_str()));
+	for (const TPair<FString, int32>& One : Packages)
+	{
+		if (!Materials[One.Value].bKeep && !Needed.Contains(One.Key)) Materials[One.Value].Asset.Reset();
+	}
 }
 
 void FPacePipelines::CollectAgain(bool bOnlyKept)
@@ -546,19 +553,30 @@ void FPacePipelines::CollectAgain(bool bOnlyKept)
 	Waiting.Reset();
 	// From the back, because the last of Waiting comes first.
 	for (int32 I = Materials.Num() - 1; I >= 0; --I) if (Materials[I].bAsk && Materials[I].Asset && (Materials[I].bKeep || !bOnlyKept)) Waiting.Add(I);
-	Ready.Append(Again);
-	Again.Reset();
+	AgainAt = 0;
+}
+
+void FPacePipelines::CollectUsed(double Seconds)
+{
+	const double Now = FPlatformTime::Seconds();
+	if (!Again.IsEmpty() && Now > AgainAt)
+	{
+		AgainAt = Now + 1;
+		Ready.Append(Again);
+		Again.Reset();
+	}
+	while (!Ready.IsEmpty())
+	{
+		const int32 One = Ready.Pop(EAllowShrinking::No);
+		if (!MakeAgain(Used[One], One < UsedSoon)) Again.Add(One);
+		if (FPlatformTime::Seconds() > Now + Seconds) return;
+	}
 }
 
 void FPacePipelines::Collect(double Seconds)
 {
 	const double Until = FPlatformTime::Seconds() + Seconds;
-	while (!Ready.IsEmpty())
-	{
-		const int32 One = Ready.Pop(EAllowShrinking::No);
-		if (!MakeAgain(Used[One], One < UsedSoon)) Again.Add(One);
-		if (FPlatformTime::Seconds() > Until) return;
-	}
+	CollectUsed(Seconds);
 	while (!Waiting.IsEmpty())
 	{
 		if (const UMaterialInterface* const Asset = Materials[Waiting.Pop(EAllowShrinking::No)].Asset.Get()) Ask(*Asset);
