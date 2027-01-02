@@ -12,10 +12,12 @@ function lumps(x, y) {
   return (chance(i, j) * (1 - u) + chance(i + 1, j) * u) * (1 - v) + (chance(i, j + 1) * (1 - u) + chance(i + 1, j + 1) * u) * v
 }
 
-const LEAVES = [108, 92, 66], EARTH = [70, 59, 43], MOSS = [68, 80, 45]
+// Gray rather than warm: in a low sun a warmer brown turns to orange sand.
+const LEAVES = [84, 77, 66], EARTH = [42, 38, 31], MOSS = [50, 59, 37]
 /** The colour of the floor at a spot in metres, red, green and blue, into out. */
 export function floorAt(x, y, out) {
-  const broad = lumps(x / 7, y / 7), fine = lumps(x / 1.3 + 40, y / 1.3), moss = smooth(.62, .8, lumps(x / 5 + 90, y / 5 + 17)) * .8, dark = clamp(broad * .6 + fine * .5 - .1)
+  const broad = lumps(x / 7, y / 7), fine = lumps(x / 1.1 + 40, y / 1.1), moss = smooth(.5, .72, lumps(x / 4 + 90, y / 4 + 17) * .75 + fine * .25) * .8
+  const dark = clamp(broad * .5 + (fine - .5) * 1.1 + (chance(Math.floor(x * 2), Math.floor(y * 2)) - .5) * .5 + .3)
   for (let c = 0; c < 3; c++) { const leaf = LEAVES[c] + (EARTH[c] - LEAVES[c]) * dark; out[c] = leaf + (MOSS[c] - leaf) * moss }
   return out
 }
@@ -59,7 +61,7 @@ export function bushes(map, wide, deep, lived = () => true) {
     if (here < 110) continue
     let open = 0
     for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (at(s + x * reach, t + y * reach) < 90) open++
-    const share = (open ? .8 : .34) * smooth(.25, .6, lumps(i / 3.1 + 5, j / 3.1)) * (lived(s, t) ? 1 : .05)
+    const share = (open ? .9 : .6) * smooth(.2, .5, lumps(i / 3.1 + 5, j / 3.1)) * (lived(s, t) ? 1 : .05)
     if (share > 0) sum += share, found.push([s, t, share, chance(i + 3, j + 5), chance(i + 31, j + 11)])
   }
   const less = Math.min(1, MOST / Math.max(1, sum))

@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 30
+VERSION = 31
 HOME = "/ZoomiesWorld/Materials"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -441,6 +441,34 @@ if (Green > 0.01f && Pixel < 0.6f)
     Leaf *= lerp(0.62f, 1.0f, smoothstep(400.0f, 2200.0f, Away));
     Colour = lerp(Colour, Leaf, Green);
     Lean += (float2(Blade, Tuft) - 0.5f) * float2(0.9f * Fine, 0.5f * Mid) * Green;
+}
+// Bare earth is strewn with old leaves and crumbs: dark between, each flake a tone of its own. Two layers, so no rows show.
+float Strewn = (1.0f - Green) * HasPhoto * smoothstep(0.001f, 0.010f, Photo.r - Photo.b) * (1.0f - smoothstep(0.06f, 0.30f, Pixel));
+if (Strewn > 0.01f)
+{
+    float Litter = 0.72f + 0.35f * Z.Cloud(Spot * 1.9f + 11.0f);
+    for (int Layer = 0; Layer < 2; Layer++)
+    {
+        float2 Place = float2(Spot.x * 0.83f + Spot.y * 0.56f, Spot.y * 0.83f - Spot.x * 0.56f);
+        if (Layer == 1) Place = Spot + 17.3f;
+        Place *= Layer == 1 ? 5.1f : 8.3f;
+        float2 Home = floor(Place);
+        float Luck = Z.Dice(Home), Turn = Z.Dice(Home + 3.7f) * 6.28f;
+        float2 Off = frac(Place) - 0.5f - (float2(Z.Dice(Home + 9.1f), Luck) - 0.5f) * 0.36f;
+        float2 Along = float2(Off.x * cos(Turn) + Off.y * sin(Turn), (Off.y * cos(Turn) - Off.x * sin(Turn)) * 1.9f);
+        float Flake = 1.0f - smoothstep(0.24f, 0.36f, length(Along) + abs(Along.y) * 0.3f);
+        Litter = lerp(Litter, 0.45f + 1.9f * Luck * Luck, Flake);
+        Lean += (float2(Luck, frac(Luck * 7.0f)) - 0.5f) * Flake * Strewn * 0.7f;
+    }
+    Colour *= lerp(1.0f, Litter, Strewn);
+}
+// From further off it still is a rough floor, with drifts of leaves and damp hollows.
+float Rough = (1.0f - Green) * HasPhoto * smoothstep(0.001f, 0.010f, Photo.r - Photo.b) * (1.0f - smoothstep(2500.0f, 9000.0f, Away));
+if (Rough > 0.01f)
+{
+    float2 Askew = float2(Spot.x * 0.8f - Spot.y * 0.6f, Spot.y * 0.8f + Spot.x * 0.6f);
+    float Drift = Z.Cloud(Askew * 1.3f + 5.0f) * 0.4f + Z.Cloud(Spot * 3.1f + 23.0f) * 0.35f + Z.Cloud(Askew * 7.7f + 61.0f) * 0.25f;
+    Colour *= lerp(1.0f, 0.38f + 1.15f * smoothstep(0.3f, 0.7f, Drift), Rough);
 }
 // Between the buildings of a centre lie paved yards and squares. The photo shows them in the shade of towers, or the towers themselves.
 float Paved = smoothstep(0.25f, 0.6f, Kinds) * (1.0f - smoothstep(0.45f, 0.75f, Green));
