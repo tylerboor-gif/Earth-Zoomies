@@ -62,6 +62,11 @@ void SZoomiesQuestView::Construct(const FArguments&)
 				[ Line(TAttribute<FText>::CreateLambda([this] { return Now.Title; }), L().Big(27, 20), GoldInk) ]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 2, 0, 0)
 				[ Line(TAttribute<FText>::CreateLambda([this] { return Now.Task; }), L().Medium(23), L().Paper, CardWidth) ]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
+				[
+					SNew(SBox).Visibility_Lambda([this, If] { return If(!Now.Help.IsEmpty()); })
+					[ Line(TAttribute<FText>::CreateLambda([this] { return Now.Help; }), L().Medium(19), L().Lime, CardWidth) ]
+				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 10, 0, 0)
 				[
 					SNew(SBox).Visibility_Lambda([this, If] { return If(!Now.Note.IsEmpty()); })
@@ -131,9 +136,13 @@ void SZoomiesQuestView::Tick(const FGeometry& Geometry, const double Time, const
 
 int32 SZoomiesQuestView::OnPaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& Clip, FSlateWindowElementList& Out, int32 Layer, const FWidgetStyle& Style, bool bEnabled) const
 {
-	Layer = SCompoundWidget::OnPaint(Args, Geometry, Clip, Out, Layer, Style, bEnabled);
-	if (!Now.bShown || !Now.bMarker) return Layer;
+	// The marker lies under the words, so that it never hides them.
+	if (Now.bShown && Now.bMarker) Layer = PaintMarker(Geometry, Out, Layer);
+	return SCompoundWidget::OnPaint(Args, Geometry, Clip, Out, Layer, Style, bEnabled);
+}
 
+int32 SZoomiesQuestView::PaintMarker(const FGeometry& Geometry, FSlateWindowElementList& Out, int32 Layer) const
+{
 	const FVector2f All(Geometry.GetLocalSize());
 	const FVector2f At = FVector2f(Now.MarkerAt) * All;
 	const auto Place = [&Geometry](const FVector2f& Middle, const FVector2f& Size)
@@ -156,7 +165,7 @@ int32 SZoomiesQuestView::OnPaint(const FPaintArgs& Args, const FGeometry& Geomet
 	const FVector2f Below = At + FVector2f(0, 31);
 	FSlateDrawElement::MakeText(Out, Layer, Place(Below + FVector2f(1, 1), Text), Now.Distance, Small, ESlateDrawEffect::None, FLinearColor(0, 0, 0, 0.7f));
 	FSlateDrawElement::MakeText(Out, Layer + 1, Place(Below, Text), Now.Distance, Small, ESlateDrawEffect::None, L().Paper);
-	return Layer + 1;
+	return Layer + 2;
 }
 
 #undef LOCTEXT_NAMESPACE

@@ -182,27 +182,132 @@ inline std::vector<Outline> outlines(Shape shape) {
   return pieces;
 }
 
-/** A sign cut out of a plate, facing along X both ways, its middle at the origin. */
+/** One flat face of a cut stone: right, up, and how far it stands out. For a sign one metre high. */
+struct Facet {
+  Vec a, b, c;
+};
+
+/** The front of a sign as a cut stone, its rim at 0 and its ridges at `high`. */
+inline std::vector<Facet> facets(Shape shape, double high) {
+  std::vector<Facet> out;
+  const auto flat = [](std::pair<double, double> p, double h = 0) { return Vec{p.first, p.second, h}; };
+  const auto round = [](double angle, double r, double h) { return Vec{std::sin(angle) * r, std::cos(angle) * r, h}; };
+  switch (shape) {
+    case Shape::Sun: {
+      // A dome of two rows of faces, and rays with a ridge.
+      constexpr int Faces = 16;
+      for (int i = 0; i < Faces; ++i) {
+        const double a = Tau * i / Faces, b = Tau * (i + 1) / Faces, m = (a + b) / 2, l = a - Tau / Faces / 2;
+        out.push_back({round(a, .27, 0), round(b, .27, 0), round(m, .17, high)});
+        out.push_back({round(a, .27, 0), round(m, .17, high), round(l, .17, high)});
+        out.push_back({round(l, .17, high), round(m, .17, high), {0, 0, high * 1.35}});
+      }
+      for (const Outline& ray : outlines(shape)) {
+        if (ray.size() != 3) continue;
+        const Vec left = flat(ray[0]), tip = flat(ray[1]), right = flat(ray[2]), ridge = (left + right) * .42 + tip * .16 + Vec{0, 0, high * .8};
+        out.push_back({left, tip, ridge});
+        out.push_back({tip, right, ridge});
+        out.push_back({right, left, ridge});
+      }
+      break;
+    }
+    case Shape::Moon: {
+      // Each piece runs from the outer edge (0, 1) to the bite (2, 3). Fewer and larger faces than the outline has.
+      const std::vector<Outline> pieces = outlines(shape);
+      const int count = static_cast<int>(pieces.size());
+      for (int i = 0; i < count; ++i) {
+        const Vec e0 = flat(pieces[i][0]), e1 = flat(pieces[i][1]), b1 = flat(pieces[i][2]), b0 = flat(pieces[i][3]);
+        const auto ridge = [&](Vec e, Vec b, double t) { return e * .45 + b * .55 + Vec{0, 0, high * std::sqrt(std::sin(Tau / 2 * t))}; };
+        const Vec m0 = ridge(e0, b0, double(i) / count), m1 = ridge(e1, b1, std::min(1.0, double(i + 1) / count));
+        out.push_back({e0, e1, m0});
+        out.push_back({e1, m1, m0});
+        out.push_back({m0, m1, b0});
+        out.push_back({m1, b1, b0});
+      }
+      break;
+    }
+    case Shape::Star:
+      for (int i = 0; i < 5; ++i) {
+        const double a = Tau * i / 5;
+        const Vec middle = {0, 0, high * 1.3}, tip = round(a, .5, 0);
+        out.push_back({middle, tip, round(a - Tau / 10, .205, 0)});
+        out.push_back({middle, tip, round(a + Tau / 10, .205, 0)});
+      }
+      break;
+    case Shape::Bolt: {
+      const Vec a = {.02, .5, 0}, b = {-.24, -.04, 0}, c = {-.03, -.04, 0}, d = {-.14, -.5, 0}, e = {.25, .10, 0}, f = {.04, .10, 0}, g = {.24, .5, 0};
+      const Vec over = {.03, .30, high}, under = {.0, .03, high};
+      for (const Facet& one : {Facet{a, g, over}, {a, over, b}, {over, under, b}, {b, under, c}, {c, under, d}, {g, over, f}, {over, under, f}, {f, under, e}, {e, under, d}}) out.push_back(one);
+      break;
+    }
+  }
+  return out;
+}
+
+/** The edges of a sign one metre high, each a closed line. */
+inline std::vector<Outline> borders(Shape shape) {
+  const std::vector<Outline> pieces = outlines(shape);
+  switch (shape) {
+    case Shape::Moon: {
+      Outline line;
+      for (const Outline& piece : pieces) line.push_back(piece[0]);
+      for (std::size_t i = pieces.size(); i-- > 0;) line.push_back(pieces[i][2]);
+      return {line};
+    }
+    case Shape::Star: {
+      Outline line;
+      for (int i = 0; i < 5; ++i) line.insert(line.end(), {pieces[i][0], pieces[i][1]});
+      return {line};
+    }
+    case Shape::Bolt: return {{{.02, .5}, {-.24, -.04}, {-.03, -.04}, {-.14, -.5}, {.25, .10}, {.04, .10}, {.24, .5}}};
+    default: return pieces;
+  }
+}
+
+/** A sign as a cut stone, the same from both sides along X, its middle at the origin. Its light is brightest along the ridges. */
 inline Mesh signShape(Shape shape, double size, double thick) {
   Mesh mesh;
-  for (const Outline& piece : outlines(shape)) {
-    Vec centre;
-    for (const auto& [y, z] : piece) centre = centre + Vec{0, y, z} * (size / piece.size());
-    for (const double side : {-1.0, 1.0}) {
-      const int first = static_cast<int>(mesh.at.size());
-      for (const auto& [y, z] : piece) mesh.point({side * thick / 2, y * size, z * size}, {side, 0, 0}, y + .5, z + .5);
-      for (int i = 1; i + 1 < static_cast<int>(piece.size()); ++i) mesh.add(first, first + i, first + i + 1);
+  const double high = thick * .5;
+  for (const double side : {-1.0, 1.0}) {
+    for (const Facet& one : facets(shape, high)) {
+      const Vec corner[3] = {one.a, one.b, one.c};
+      Vec at[3];
+      for (int i = 0; i < 3; ++i) at[i] = {side * (thick * .25 + corner[i].z), corner[i].x * size, corner[i].y * size};
+      Vec n = cross(at[1] - at[0], at[2] - at[0]);
+      if (n.x * side < 0) n = n * -1;
+      int first = 0;
+      for (int i = 0; i < 3; ++i) {
+        const int made = mesh.point(at[i], n, corner[i].x + .5, corner[i].y + .5, .28 + .72 * std::min(1.0, corner[i].z / std::max(1e-9, high)));
+        if (i == 0) first = made;
+      }
+      mesh.add(first, first + 1, first + 2);
     }
-    for (std::size_t i = 0; i < piece.size(); ++i) {
-      const Vec a = Vec{0, piece[i].first, piece[i].second} * size, b = Vec{0, piece[(i + 1) % piece.size()].first, piece[(i + 1) % piece.size()].second} * size;
-      const Vec half = {thick / 2, 0, 0};
-      Vec n = cross(b - a, {1, 0, 0});
-      if (dot(n, a - centre) < 0) n = n * -1;
-      const int first = mesh.point(a - half, n, 0, 0, .5);
-      mesh.point(b - half, n, 0, 0, .5);
-      mesh.point(b + half, n, 0, 0, .5);
-      mesh.point(a + half, n, 0, 0, .5);
-      mesh.quad(first, first + 1, first + 2, first + 3);
+  }
+  return mesh;
+}
+
+/** The bronze frame that holds it: a bar with six sides along each edge. */
+inline Mesh frameShape(Shape shape, double size, double thick) {
+  Mesh mesh;
+  const double wide = size * .022;
+  for (const Outline& line : borders(shape)) {
+    for (std::size_t i = 0; i < line.size(); ++i) {
+      const auto& [y0, z0] = line[i];
+      const auto& [y1, z1] = line[(i + 1) % line.size()];
+      Vec from = {0, y0 * size, z0 * size}, to = {0, y1 * size, z1 * size};
+      const Vec way = unit(to - from), across = cross(way, {1, 0, 0});
+      from = from - way * (wide * .5);
+      to = to + way * (wide * .5);
+      for (int k = 0; k < 6; ++k) {
+        const double a = Tau * k / 6, b = Tau * (k + 1) / 6;
+        const auto edge = [&](double angle) { return across * (std::cos(angle) * wide) + Vec{std::sin(angle) * (thick * .25 + wide), 0, 0}; };
+        const Vec n = edge((a + b) / 2);
+        const int first = mesh.point(from + edge(a), n);
+        mesh.point(from + edge(b), n);
+        mesh.point(to + edge(b), n);
+        mesh.point(to + edge(a), n);
+        mesh.quad(first, first + 1, first + 2, first + 3);
+      }
     }
   }
   return mesh;

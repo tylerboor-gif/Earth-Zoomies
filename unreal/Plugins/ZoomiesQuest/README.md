@@ -16,7 +16,7 @@ Quests for the wonders. The first one: Hermes, god of thieves, talks the player 
 
 - One key (Q, can be changed) puts the quest away at any step, with everything of it on the screen, and takes it up again. So does the page "Quest" behind Esc, which also starts it over and switches the prize off and on.
 - It runs only while the game's stage is Free and no screen is open: never in the first fall, on a trip or behind a menu.
-- Whoever lets the rings be gets them once more in front of him, and then Hermes leaves him in peace. He calls at most twice in a game by himself. Q brings the rings to wherever the player is.
+- Whoever lets the rings be gets them once more in front of him, and then Hermes leaves him in peace. The same goes for whoever doesn't go into the gate for four minutes, or can't because it never opens. He calls at most twice in a game by himself. Q brings the rings to wherever the player is.
 - Signs go on burning when he leaves, travels, falls out or quits. From the fourth mistake on a wrong sign puts nothing out.
 - The lightning only looks dangerous, and ends after 75 seconds or 8 km from the gate. The prize is his from the moment he touches it.
 - Without the wonder on the computer nothing begins, and Q says why. `-NoQuest` leaves all of it out.
@@ -36,7 +36,7 @@ Add an entry to `Core/QuestList.h`: the wonder, the lines, the signs in the orde
 ## How it is made
 
 - `Core/QuestPlay` has the rules in plain C++, in metres. It is told what is so in each frame and answers with events.
-- `Core/QuestShapes.h` makes every shape by formula. There are no model files.
+- `Core/QuestShapes.h` makes every shape by formula. The signs are cut stones in a bronze frame. There are no model files.
 - `Private/QuestThings` puts them in the world, `Private/QuestTrail` is the fire behind him, `Private/QuestView` the words and the marker.
 - Sounds come from `Tools/make_sounds.py`; nothing is recorded. Materials come from `Content/Python/zoomiesquest_setup.py`. Raise its `VERSION` after a change to either.
 - Light goes through `EyeAdaptationInverse`, so that a strength of 1 is about white on the screen by day and by night.

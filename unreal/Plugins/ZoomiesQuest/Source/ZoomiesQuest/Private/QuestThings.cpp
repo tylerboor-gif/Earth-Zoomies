@@ -189,8 +189,12 @@ void AZoomiesQuestLock::Build(const zquest::Quest& Quest)
 		Stand.Mesh->SetRelativeScale3D(FVector(Bowl));
 		Stand.Mesh->SetCastShadow(true);
 
-		Sign.Plate = QuestLook::Add(this, zquest::signShape(From.shape, From.size, From.size * 0.08), TEXT("Light"), Sign.Color, 0.6f);
+		// A cut stone, set in bronze.
+		const double Thick = From.size * 0.16;
+		Sign.Plate = QuestLook::Add(this, zquest::signShape(From.shape, From.size, Thick), TEXT("Stone"), Sign.Color, 0.5f);
 		Sign.Plate.Mesh->SetRelativeLocation(QuestLook::Cm(zquest::middleOf(From)));
+		Sign.Plate.Mesh->SetCastShadow(true);
+		Sign.Frame = QuestLook::Add(this, zquest::frameShape(From.shape, From.size, Thick), TEXT("Metal"), Bronze, 0.04f, Sign.Plate.Mesh);
 
 		Sign.Halo = QuestLook::Add(this, zquest::discShape(From.size * 1.1), TEXT("Glow"), Sign.Color, 0.0f, Sign.Plate.Mesh);
 		Sign.Halo.Mesh->SetRelativeLocation(FVector(-From.size * 5, 0, 0));
@@ -273,9 +277,9 @@ void AZoomiesQuestLock::Tick(float Seconds)
 		const float Flicker = static_cast<float>(1 + 0.12 * FMath::Sin(Clock * 11 + Index * 2) + 0.08 * FMath::Sin(Clock * 23 + Index));
 		const FLinearColor Now = Sign.Wrong > 0 ? Red : Sign.Color;
 		const float Burning = static_cast<float>(Sign.Burning);
-		Sign.Plate.Shine(Sign.Wrong > 0 ? 2.5f : FMath::Lerp(0.6f, 3.0f * Flicker, Burning), &Now);
-		Sign.Halo.Mesh->SetVisibility(Burning > 0.02f);
-		Sign.Halo.Shine(1.5f * Burning * Flicker);
+		Sign.Plate.Shine(Sign.Wrong > 0 ? 2.5f : FMath::Lerp(0.5f, 3.0f * Flicker, Burning), &Now);
+		Sign.Frame.Shine(FMath::Lerp(0.04f, 0.5f * Flicker, Burning));
+		Sign.Halo.Shine(FMath::Lerp(0.22f, 1.5f * Flicker, Burning), &Now);
 		Sign.Shaft.Shine(FMath::Lerp(0.4f, 1.0f, Burning) * ShaftFrom(Eye, Sign.Shaft.Mesh), &Now);
 		Sign.Fire.Mesh->SetVisibility(Burning > 0.02f);
 		Sign.Fire.Shine(1.6f * Burning * Flicker);

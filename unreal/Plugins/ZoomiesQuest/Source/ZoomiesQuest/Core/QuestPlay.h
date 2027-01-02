@@ -153,6 +153,7 @@ private:
 
   double atGate = 0;        // seconds beside the gate without going in
   bool toldGate = false;
+  double toGateFor = 0;     // seconds since he was sent there
 
   double fled = 0;
   bool calm = false;        // Zeus has given up

@@ -55,6 +55,8 @@ public:
 	FText GetLine() const;
 	/** The riddle, while it matters. Mostly empty. */
 	FText GetNote() const;
+	/** Where he has to go now, in the world. False if there is no such place, or if he is to find it out by himself. */
+	bool GetGoal(FVector& Place) const;
 	/** The one key: puts the quest away wherever it stands, or takes it up again. Starts it at once if it was waiting. Tells the player what it did. */
 	void Toggle();
 	void TakeUp();
