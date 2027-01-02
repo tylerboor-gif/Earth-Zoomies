@@ -17,8 +17,8 @@ def blossoms(m,rng,P,d):
     """petunias: round funnels with five soft lobes, darker in the throat, each as wide as a plum"""
     d=d+[0,0,.35]; d/=np.linalg.norm(d,axis=1)[:,None]; i=np.arange(15)
     for o,a in zip(P+d*.012,d):
-        a=a+rng.normal(0,.22,3); a/=np.linalg.norm(a); x=np.cross(a,[0,0,1.] if abs(a[2])<.9 else [1.,0,0]); x/=np.linalg.norm(x); y=np.cross(a,x); u=i*2*np.pi/15; w=u+rng.uniform(0,6.3); r=.030*rng.uniform(.75,1.15)*(.80+.20*np.cos(5*u)); k=rng.uniform(.72,1.)
-        v=np.r_[[o-a*.011],o+np.cos(w)[:,None]*x*r[:,None]+np.sin(w)[:,None]*y*r[:,None]+a*(rng.normal(0,.0022,15)-.004*(np.cos(5*u)<-.5))[:,None]]; n=np.r_[[a],a+.45*(v[1:]-o)/.03]; c=np.full((16,4),k); c[0]=k*.34; c[:,3]=1.
+        a=a+rng.normal(0,.22,3); a/=np.linalg.norm(a); x=np.cross(a,[0,0,1.] if abs(a[2])<.9 else [1.,0,0]); x/=np.linalg.norm(x); y=np.cross(a,x); u=i*2*np.pi/15; w=u+rng.uniform(0,6.3); r=.030*rng.uniform(.75,1.15)*np.where(i%3==2,.86,1.); k=rng.uniform(.72,1.)
+        v=np.r_[[o-a*.011],o+np.cos(w)[:,None]*x*r[:,None]+np.sin(w)[:,None]*y*r[:,None]+a*(rng.normal(0,.0022,15)-.004*(i%3==2))[:,None]]; n=np.r_[[a],a+.45*(v[1:]-o)/.03]; c=np.full((16,4),k); c[0]=k*.34; c[:,3]=1.
         m.add('paint','detail',v,n/np.linalg.norm(n,axis=1)[:,None],np.zeros((16,2)),c,np.c_[i*0,i+1,(i+1)%15+1])
 def pot(kind):
     """ball: clipped box in a glazed pot; flowers: a full bowl that hangs over the rim"""
@@ -27,7 +27,7 @@ def pot(kind):
     turned(m,'trim',[0,0,0],up,pr,W,22); turned(m,'metal',[0,0,0],up,[(pr[-1][0]+.004,pr[-1][1]+.002),(pr[-1][0]+.008,0.)],[.07,.05,.035,1.],14)
     if kind=='ball': P,d=dome(rng,1500,.205,.205,.52,.9); P[:,2]=.53+(P[:,2]-.52)*.92; leaves(m,rng,P,d,.026,8); [m.tube('bark','detail',[x,0,.32],[x*3,0,.48],.008,[.3,.25,.2,1.],5,False) for x in (-.02,.02)]; return m
     P,d=dome(rng,800,.235,.23,.27,.25); leaves(m,rng,P,d,.036,13)
-    P,d=dome(rng,150,.25,.25,.28,.15); blossoms(m,rng,P,d)
+    P,d=dome(rng,150,.238,.232,.272,.2); blossoms(m,rng,P,d)
     return m
 def mat():
     m=Mesh(); bar(m,-.39,0,.39,.012,-.24,.24); bar(m,-.345,.012,.345,.0145,-.195,.195,c=[.72,.70,.66,1.]); return m
@@ -101,8 +101,15 @@ def basket():
     """a basket of flowers on three chains; 0,0 is the hook above it"""
     rng=np.random.default_rng(21); m=Mesh(); z=-.60; turned(m,'bark',[0,0,z],[0,0,1.],[(0,.03),(.01,.07),(.05,.115),(.10,.145),(.15,.160),(.165,.160),(.160,.140)],[.24,.16,.09,1.],18)
     for a in np.arange(3)*2*np.pi/3+.4: m.tube('metal','detail',[.155*np.cos(a),.155*np.sin(a),z+.155],[0,0,-.06],.0035,IRON,5,False)
-    m.tube('metal','detail',[0,0,-.07],[0,0,.01],.005,IRON,6,False); P,d=dome(rng,1000,.27,.20,z+.15,.55); P[:,2]-=.35*np.maximum(np.hypot(P[:,0],P[:,1])-.13,0)**.8; leaves(m,rng,P,d,.036,13)
-    P,d=dome(rng,210,.285,.215,z+.155,.5); P[:,2]-=.35*np.maximum(np.hypot(P[:,0],P[:,1])-.13,0)**.8; blossoms(m,rng,P,d); return m
+    m.tube('metal','detail',[0,0,-.07],[0,0,.01],.005,IRON,6,False)
+    # a low mound over the soil, and shoots that arch over the rim and hang down around the bowl, each leaf and flower on its shoot
+    P,d=dome(rng,330,.20,.15,z+.14,.15); leaves(m,rng,P,d,.036,13); P,d=dome(rng,70,.205,.16,z+.145,.1); blossoms(m,rng,P,d); L=[]; B=[]
+    for a in (np.arange(64)+rng.uniform(-.4,.4,64))*2*np.pi/64:
+        l=rng.uniform(.14,.40); t=np.linspace(0,1,8); q=.13+rng.uniform(.045,.085)*(1-np.exp(-4*t*l/.25))+.03*rng.random()*t; h=z+.175+.05*np.sin(np.pi*np.minimum(t*l/.16,1))-np.maximum(t*l-.10,0)*.95; w=a+.25*rng.normal()*t
+        S=np.c_[q*np.cos(w),q*np.sin(w),h]; [m.tube('bark','detail',b,c,.0022,[.10,.17,.05,1.],4,False) for b,c in zip(S,S[1:])]; n=int(l/.021); k=np.linspace(.08,1,n)
+        C=np.c_[[np.interp(k,t,S[:,i]) for i in range(3)]].T; o=np.c_[np.cos(a+1.3*(-1.)**np.arange(n)),np.sin(a+1.3*(-1.)**np.arange(n)),np.full(n,.15)]+[.7*np.cos(a),.7*np.sin(a),0]; o/=np.linalg.norm(o,axis=1)[:,None]; L.append((C+o*.012,o))
+        f=rng.random(n)<.24; B.append((C[f]+o[f]*.022,o[f]*[.6,.6,1]+[np.cos(a),np.sin(a),.1]))
+    leaves(m,rng,*map(np.concatenate,zip(*L)),.040,13); P,d=map(np.concatenate,zip(*B)); blossoms(m,rng,P,d/np.linalg.norm(d,axis=1)[:,None]); return m
 def window_box():
     """a trough of flowers, 92 cm long, that hangs below a window; 0,0 is the middle of its upper edge on the wall"""
     rng=np.random.default_rng(23); m=Mesh(); O=lambda a,f,z:[p(-a,z,f),p(a,z,f),p(a,z,.0),p(-a,z,.0)]; R=[O(.43,.15,-.20),O(.46,.19,-.02),O(.475,.205,-.02),O(.475,.205,.0)]
