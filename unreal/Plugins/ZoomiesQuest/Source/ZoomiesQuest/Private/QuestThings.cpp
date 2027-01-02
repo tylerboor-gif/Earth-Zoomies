@@ -265,6 +265,7 @@ void AZoomiesQuestLock::Tick(float Seconds)
 	Clock += Seconds;
 	const APlayerController* Player = GetWorld()->GetFirstPlayerController();
 	const FVector Eye = Player && Player->PlayerCameraManager ? Player->PlayerCameraManager->GetCameraLocation() : GetActorLocation();
+	const APawn* Him = Player ? Player->GetPawn() : nullptr;
 
 	for (int32 Index = 0; Index < Signs.Num(); ++Index)
 	{
@@ -274,6 +275,10 @@ void AZoomiesQuestLock::Tick(float Seconds)
 		// Always turned to him, so that it can be read from everywhere.
 		const FVector To = Eye - Sign.Plate.Mesh->GetComponentLocation();
 		Sign.Plate.Mesh->SetWorldRotation(FRotator(0, FMath::RadiansToDegrees(FMath::Atan2(To.Y, To.X)), 0));
+		// He may fly through it and stop there: then it must not stand between him and the camera.
+		const FVector Line = Him ? Him->GetActorLocation() - Eye : FVector::ZeroVector, Mid = -To;
+		const double Share = Him ? (Mid | Line) / FMath::Max(1.0, Line.SizeSquared()) : -1;
+		Sign.Plate.Mesh->SetVisibility(Share < 0 || Share > 1 || (Mid - Line * Share).Size() > Sign.Size * 60);
 		const float Flicker = static_cast<float>(1 + 0.12 * FMath::Sin(Clock * 11 + Index * 2) + 0.08 * FMath::Sin(Clock * 23 + Index));
 		const FLinearColor Now = Sign.Wrong > 0 ? Red : Sign.Color;
 		const float Burning = static_cast<float>(Sign.Burning);
@@ -302,7 +307,6 @@ void AZoomiesQuestLock::Tick(float Seconds)
 	}
 	const bool bOpen = Lit >= Hoops.Num();
 	// Whoever takes up the quest in the middle of the lock must not be shut in.
-	const APawn* Him = Player ? Player->GetPawn() : nullptr;
 	bOutside |= Him && FVector::Dist(Him->GetActorLocation(), Prize->GetComponentLocation()) > (PrizeWall + 2) * 100;
 	const ECollisionEnabled::Type Solid = bOpen || !bOutside ? ECollisionEnabled::NoCollision : ECollisionEnabled::QueryOnly;
 	if (Wall->GetCollisionEnabled() != Solid) Wall->SetCollisionEnabled(Solid);
@@ -331,7 +335,9 @@ AZoomiesQuestStrike::AZoomiesQuestStrike()
 void AZoomiesQuestStrike::Build(const FVector& From, const FVector& To, uint32 Seed)
 {
 	SetActorLocation(To);
-	Bolt = QuestLook::Add(this, zquest::boltShape(QuestLook::Metres(From - To), {}, 2.4, Seed), TEXT("Light"), Lightning, 12.0f);
+	const std::vector<zquest::Stroke> Path = zquest::boltPath(QuestLook::Metres(From - To), {}, 0.16, Seed);
+	Bolt = QuestLook::Add(this, zquest::boltShape(Path), TEXT("Light"), Lightning, 14.0f);
+	Halo = QuestLook::Add(this, zquest::boltShape(Path, 14, true), TEXT("Glow"), Lightning, 1.2f);
 	Flash = AddLight(this, RootComponent, Lightning, 60000, 30000);
 	Flash->SetRelativeLocation((From - To).GetSafeNormal() * 1500);
 }
@@ -342,7 +348,8 @@ void AZoomiesQuestStrike::Tick(float Seconds)
 	Age += Seconds;
 	// Flash, dark, flash, gone: real lightning runs down the same way more than once.
 	const double Bright = FMath::Max(FMath::Exp(-Age * 14), Age > 0.16 ? 0.8 * FMath::Exp(-(Age - 0.16) * 9) : 0.0);
-	if (Bolt.Mesh) Bolt.Mesh->SetVisibility(Bright > 0.08);
+	for (const QuestLook::FPart* Part : { &Bolt, &Halo }) if (Part->Mesh) Part->Mesh->SetVisibility(Bright > 0.08);
 	Bolt.Shine(static_cast<float>(14 * Bright));
+	Halo.Shine(static_cast<float>(1.2 * Bright));
 	if (Flash) Flash->SetIntensity(static_cast<float>(60000 * Bright));
 }
