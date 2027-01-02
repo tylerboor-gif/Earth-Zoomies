@@ -17,6 +17,7 @@
 #include "PaceLooks.h"
 #include "PaceMemory.h"
 #include "PacePipelines.h"
+#include "PaceRecord.h"
 #include "PipelineStateCache.h"
 #include "ProfilingDebugging/CsvProfiler.h"
 #include "RenderTargetPool.h"
@@ -52,6 +53,8 @@ namespace
 	constexpr double Patience = 60;
 	/** Seconds at most that a trip waits in space for pipelines. Whatever is missing then costs a short stop later, and a long wait costs more. */
 	constexpr double LongestWait = 20;
+	/** Seconds of flying until what was drawn with is written down for the next start, and then again: not every game ends in peace. */
+	constexpr double FirstWrite = 45, WriteEvery = 60;
 	/** Where the materials are that every flight needs, in the order in which he meets them. The test area's come before these. */
 	const TCHAR* const Everywhere[] = { TEXT("ZoomiesSky"), TEXT("ZoomiesTerrain"), TEXT("ZoomiesFlyer"), TEXT("ZoomiesWorld"), TEXT("ZoomiesLaser"), TEXT("ZoomiesFlight"), TEXT("ZoomiesQuest"), TEXT("ZoomiesWonders") };
 	const TCHAR* const TestArea = TEXT("ZoomiesShowcase");
@@ -173,6 +176,7 @@ struct FZoomiesPaceInner
 	double Busy = 0;
 
 	TUniquePtr<FPacePipelines> Ahead;
+	TUniquePtr<FPaceRecord> Record;
 	EAhead Step = EAhead::Begin;
 	/** Frames of the hidden picture that are still to draw. Seconds of waiting in this step, and in all. */
 	int32 Undrawn = 0;
@@ -189,7 +193,8 @@ struct FZoomiesPaceInner
 	double Travelled = 0;
 	/** Gigabytes in use before anything was made ahead. */
 	double Used = 0;
-	bool bRemembered = false;
+	/** In Flown. */
+	double WriteAt = FirstWrite;
 
 	FPaceFrames Seen;
 	double Resolution = 0;
@@ -271,7 +276,11 @@ void UZoomiesPace::OnWorldBeginPlay(UWorld& World)
 	UE_LOG(LogZoomies, Log, TEXT("Settings: beginning with the look \"%s\"%s"), Look().Name, Inner->Judge().IsHeld() ? TEXT(", as the player wishes") : TEXT(""));
 
 	// Metal's recipes for shaders. Nothing is drawn without a graphics chip, as in some tests.
-	if (!FParse::Param(FCommandLine::Get(), TEXT("NoPipelines")) && !GUsingNullRHI) Inner->Ahead = FPacePipelines::Create(*GetWorld());
+	if (!FParse::Param(FCommandLine::Get(), TEXT("NoPipelines")) && !GUsingNullRHI)
+	{
+		Inner->Ahead = FPacePipelines::Create(*GetWorld());
+		if (Inner->Ahead) Inner->Record = MakeUnique<FPaceRecord>();
+	}
 	// The log names each one that the picture had to wait for after all, and what it was for.
 	GEngine->Exec(&World, TEXT("log LogPSOHitching Verbose"));
 
@@ -331,6 +340,7 @@ void UZoomiesPace::Deinitialize()
 	{
 		StopRecording();
 		EndFlight();
+		if (Inner->Record) Inner->Record->Finish(Inner->Ahead->GetNames());
 		Inner->Ahead.Reset();
 		FCoreUObjectDelegates::GetPreGarbageCollectDelegate().Remove(Inner->CollectBegins);
 		FCoreUObjectDelegates::GetPostGarbageCollect().Remove(Inner->CollectEnds);
@@ -458,7 +468,7 @@ void UZoomiesPace::Depart()
 	Inner->Way.Clear();
 	Inner->Travelled = 0;
 	Inner->WaySince = PipelineStateCache::GetPSORuntimeCreationStats();
-	Inner->bRemembered = false;
+	Inner->WriteAt = FirstWrite;
 }
 
 void UZoomiesPace::Enter(bool bWonder)
@@ -485,6 +495,8 @@ void UZoomiesPace::Tick(float Seconds)
 	FitWindow();
 	Tidy(Seconds);
 	WarmUp(Seconds);
+	// A thousandth of a second in each frame, for a second or so, each time before the list is written.
+	if (Inner->Record) Inner->Record->Tick(.001);
 
 	// All of these are about the frame before this one, except the graphics chip's, which come some frames late.
 	FPaceFrame Frame;
@@ -533,7 +545,7 @@ void UZoomiesPace::Tick(float Seconds)
 		Inner->bCompiled = true;
 		Inner->Busy = Inner->Flown + Calm;
 	}
-	if (Inner->Ahead && Inner->Flown > 45 && !Inner->bRemembered) { Inner->bRemembered = true; Inner->Ahead->Remember(); }
+	if (Inner->Ahead && Inner->Flown > Inner->WriteAt) { Inner->WriteAt = Inner->Flown + WriteEvery; Inner->Ahead->Remember(); Inner->Record->Save(Inner->Ahead->GetNames()); }
 	if (Inner->Flown < Inner->Quiet) { Inner->Judge().Forget(); return; }
 	if (Inner->Judge().Fly(Frame, Sharp > Inner->Least + 2, Inner->Flown < Inner->Busy))
 	{
@@ -647,24 +659,31 @@ void UZoomiesPace::WarmUp(double Seconds)
 	{
 		UE_LOG(LogZoomies, Log, TEXT("Smoothness: %d pipelines were made ahead %s, %.1f s of work, done after %.1f s, for %d materials and Unreal's own shaders. %u more were slow in the hidden pictures. Memory %.1f GB before, %.1f GB now"),
 			Ahead->GetMade(), When, Ahead->GetWork(), Inner->AheadFor, Ahead->GetMaterials(), Inner->InHiding, Inner->Used, GigabytesUsed());
-		UE_LOG(LogZoomies, Log, TEXT("Pipelines: for the materials %s"), *Ahead->GetPasses());
+		UE_LOG(LogZoomies, Log, TEXT("Pipelines: %s. For the other materials %s"), *Ahead->GetUsed(), *Ahead->GetPasses());
 		Inner->Step = EAhead::Done;
 	};
 	// The player's own tick has just said so for this frame.
 	const bool bWaits = Stage && Stage->GetStage() == EZoomiesStage::Space, bHidden = bWaits && View && View->bDisableWorldRendering;
 	const auto Next = [&](EAhead Step) { Inner->Step = Step; Inner->Waited = 0; };
 	const auto AddTestArea = [&] { if (!Inner->bTestArea) Ahead->AddMaterials(TestArea, false); Inner->bTestArea = true; };
+	const auto AddKnown = [&] { Inner->Used = GigabytesUsed(); Ahead->AddUsed(Inner->Record->GetHere(), FPaceRecord::GetElsewhere()); Ahead->AddOwn(); };
 	const auto AddRest = [&] { for (const TCHAR* const Where : Everywhere) Ahead->AddMaterials(Where, true); Ahead->AddWorld(*GetWorld()); };
 	if (Stage && !bWaits && Inner->Step != EAhead::Late && !Inner->bAsked[IsFinished()])
 	{
 		// He didn't wait. What is missing is made on the way, and the trip waits for it in space.
-		if (Inner->Step == EAhead::Begin) { Inner->Used = GigabytesUsed(); Ahead->AddOwn(); AddRest(); }
+		if (Inner->Step == EAhead::Begin) { AddKnown(); AddRest(); }
 		if (Inner->bFinished) AddTestArea();
 		Inner->bAgain = true;
 		Next(EAhead::Late);
 	}
 	else if (Stage && !bWaits && Inner->Step != EAhead::Late && Inner->Step != EAhead::Done) Say(TEXT("before he left"));
-	if (Inner->Step == EAhead::Done) { Ahead->Finish(); return; }
+	if (Inner->Step == EAhead::Done)
+	{
+		// What nobody waits for.
+		if (bWaits) Ahead->Collect(.002);
+		Ahead->Finish();
+		return;
+	}
 	Inner->AheadFor += Seconds;
 	Inner->Waited += Seconds;
 	Ahead->Collect(bWaits ? .006 : .002);
@@ -692,8 +711,7 @@ void UZoomiesPace::WarmUp(double Seconds)
 	case EAhead::Begin:
 		// Until the world has begun to play and the parts have said what they have.
 		if (Inner->Waited < 1) return;
-		Inner->Used = GigabytesUsed();
-		Ahead->AddOwn();
+		AddKnown();
 		// Finished land first: the test area and the wonders need the most.
 		AddTestArea();
 		AddRest();

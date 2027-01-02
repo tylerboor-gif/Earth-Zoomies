@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "../Core/Used.h"
 #include "Async/Future.h"
 #include "PSOPrecache.h"
 #include "RHI.h"
@@ -35,7 +36,12 @@ public:
 
 	/** Shaders of Unreal's own, which every picture needs: those that this computer has used before, and then those on the list that comes with the game. */
 	void AddOwn();
-	/** All materials of one of our plugins or of a folder in it, which load beside the game. bKeep: as long as the game runs, or until LetGo. */
+	/**
+	 * Everything that the game has drawn with before, on this computer and elsewhere: see FPaceRecord. Loads the materials it needs.
+	 * Nobody has to guess any more what the materials need that were drawn here. What the others need is made too, but he doesn't wait for it.
+	 */
+	void AddUsed(const std::vector<ZoomiesPace::FUsed>& Here, const std::vector<ZoomiesPace::FUsed>& Elsewhere);
+	/** All materials of one of our plugins, which load beside the game, and with them everything that Unreal could draw with them. bKeep: as long as the game runs, or until LetGo. */
 	void AddMaterials(const FString& Where, bool bKeep);
 	/** Everything that stands in this world already, the flyer above all, also if it isn't seen yet. Asks at once. */
 	void AddWorld(UWorld& World);
@@ -53,7 +59,11 @@ public:
 	void Finish();
 
 	/** What has to be made before he falls. */
-	int32 GetLeft() const { return Loading + Waiting.Num() + Soon; }
+	int32 GetLeft() const { return Loading + Ready.Num() + (Drawn.IsEmpty() ? Waiting.Num() : 0) + Soon; }
+	/** What has become of everything that the game has drawn with before, in words for the log. */
+	FString GetUsed() const;
+	/** The names under which the lists know the shaders that were found so far. */
+	const TMap<FShaderHash, ZoomiesPace::FShaderName>& GetNames() const { return Names; }
 	int32 GetMade() const { return Made; }
 	int32 GetMaterials() const { return Materials.Num(); }
 	/** Seconds that all threads together have worked. */
@@ -68,16 +78,25 @@ public:
 private:
 	FPacePipelines(const UWorld& World, bool bInSpare);
 
-	struct FMaterial { TStrongObjectPtr<UMaterialInterface> Asset; bool bKeep = true; };
+	struct FMaterial { TStrongObjectPtr<UMaterialInterface> Asset; bool bKeep = true, bAsk = false; };
 
 	/** One kind of mesh a material is drawn on, and how the corners of such meshes may lie in memory. */
 	struct FDrawn { const FVertexFactoryType* Type; TArray<FVertexDeclarationElementList, TInlineAllocator<2>> Corners; };
+
+	/** Loads a material beside the game, and then asks it, and everything that waits for it. */
+	void Load(const FString& Package, bool bKeep, bool bAsk);
+	/** Makes one that the game has drawn with before. False: one of its shaders isn't there yet, and is asked for by this. */
+	bool MakeAgain(const ZoomiesPace::FUsed& One, bool bSoon);
+	FRHIShader* Find(const ZoomiesPace::FUsed& One, int32 Which, EShaderFrequency& Frequency, bool& bLater) const;
+	TMap<FShaderHash, ZoomiesPace::FShaderName> Names;
+	/** Shaders of materials that Unreal hasn't got yet. */
+	TSet<FString> Absent;
 
 	void Ask(const UMaterialInterface& Material);
 	void Ask(const UMaterialInterface& Material, TConstArrayView<FDrawn> Ways, const FPSOPrecacheParams& Params);
 	/** How many of them nobody had asked for before. */
 	int32 Take(const TArray<FPSOPrecacheData>& Found, TConstArrayView<FVertexDeclarationElementList> Corners);
-	bool Take(const FComputePipelineStateInitializer& What);
+	bool Take(const FComputePipelineStateInitializer& What, bool bSoon);
 	bool Take(const FGraphicsPipelineStateInitializer& What, bool bSoon);
 	void Make(TUniqueFunction<void()>&& How, bool bSoon);
 
@@ -88,6 +107,21 @@ private:
 	TArray<FMaterial> Materials;
 	/** Places in Materials. */
 	TArray<int32> Waiting;
+	/** Packages that were loaded, each with its place in Materials or -1. */
+	TMap<FString, int32> Packages;
+
+	/** What the game has drawn with before. For each, how many of its materials are still loading. */
+	std::vector<ZoomiesPace::FUsed> Used;
+	/** He waits for so many of them, from the first: those of this computer, or before its first flight all. */
+	int32 UsedSoon = 0;
+	TArray<int32> Missing;
+	/** Places in Used: those that wait for a material, those that can be made, and those whose shaders weren't there at the first look. */
+	TMultiMap<FString, int32> WaitFor;
+	TArray<int32> Ready, Again;
+	/** So many were made, were there already under another name, or mean nothing on this computer. */
+	int32 UsedAgain = 0, Twice = 0, Strange = 0;
+	/** Packages of the materials that were drawn on this computer before. Empty: it is the first start. */
+	TSet<FString> Drawn;
 	TSet<uint64> Known;
 	TMap<FString, int32> Passes;
 	/** Names and numbers of shaders that were made only to be safe. */
