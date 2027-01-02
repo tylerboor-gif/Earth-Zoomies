@@ -178,8 +178,9 @@ def run():
         made = unreal.AssetToolsHelpers.get_asset_tools().create_asset(name, HOME, unreal.Material, unreal.MaterialFactoryNew())
     if not made:
         raise RuntimeError(f"{name} could not be made")
-    made.set_editor_property("material_domain", unreal.MaterialDomain.MD_VOLUME)
+    # In this order: Unreal compiles after each line, and refuses a volume that is not additive.
     made.set_editor_property("blend_mode", unreal.BlendMode.BLEND_ADDITIVE)
+    made.set_editor_property("material_domain", unreal.MaterialDomain.MD_VOLUME)
     made.set_editor_property("used_with_volumetric_cloud", True)
 
     place = node(made, unreal.MaterialExpressionWorldPosition, -1300, 0)
