@@ -208,6 +208,12 @@ function sizeOnly(spots, U, V) {
   return { low, rise, shape: rise < .5 ? 'flat' : heights(ends) > low + rise * .55 ? 'gable' : 'hip' }
 }
 
+/**
+ * One slope over a whole house is rare, and low where there is one. A steep one that fits only half of the points is a gable with its ridge
+ * off the middle, or with trees over one side, and would get a blank wall up to the ridge.
+ */
+const leans = ({ rise }, off) => rise < 3 && off.filter(value => Math.abs(value) < CLOSE * 1.5).length > off.length * .65
+
 function fitRectangle(points, { x0, x1, y0, y1 }, patience) {
   const alongX = x1 - x0 >= y1 - y0
   const U = (alongX ? x1 - x0 : y1 - y0) / 2, V = (alongX ? y1 - y0 : x1 - x0) / 2
@@ -221,7 +227,7 @@ function fitRectangle(points, { x0, x1, y0, y1 }, patience) {
   let best
   for (const [shape, slope] of Object.entries(SHAPES)) {
     const found = line(spots.map(([u, v, z]) => [slope(u, v, U, V), z]), shape === 'flat')
-    if (!found) continue
+    if (!found || shape.startsWith('shed') && !leans(found, spots.map(([u, v, z]) => z - found.low - found.rise * slope(u, v, U, V)))) continue
     // A plainer or commoner roof wins when the points can hardly tell them apart.
     const score = found.good * ({ flat: .97, gable: 1, hip: 1, cross: .93 }[shape] ?? .85)
     if (!best || score > best.score) best = { ...found, shape, score }
