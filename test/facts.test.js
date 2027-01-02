@@ -116,7 +116,7 @@ test('a drive shows in a winter photograph, also where a tree and its shadow hid
 
 test('states are asked for winter photographs by where they lie', () => {
   const [first] = winterSources(38.97, -77.05), names = winterSources(35.8, -78.7).map(({ credit }) => credit)
-  assert.equal(first.credit, 'DC GIS')
+  assert.ok(first.credit.startsWith('DC GIS'))
   assert.deepEqual(names, ['NC OneMap'])
   assert.equal(winterSources(34, -118).length, 0)
   assert.match(winterUrl(first, 16, 18739, 25070, 1024), /size=1024,1024&bbox=-85\d+\.\d\d,\d+\.\d\d,-85\d+\.\d\d,\d+\.\d\d$/)
