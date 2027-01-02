@@ -34,7 +34,7 @@ def state(folder):
 
 
 PIECES = sorted((file.parent.name for file in PLACE.glob("p_*/layout.bin")), key=far)
-LOOK = 5  # one more when only the materials change: no model is made again
+LOOK = 6  # one more when only the materials change: no model is made again
 VERSION = f"{MAKER}.{LOOK}-{zlib.crc32(' '.join(state(folder) for folder in ('Shared', *PIECES)).encode()):08x}"
 SCANS = PLUGIN.parent / "ZoomiesWorld" / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -285,6 +285,9 @@ float3 Long = lerp(float3(0.112f, 0.116f, 0.044f), float3(0.066f, 0.092f, 0.027f
 float2 Foot = max(float2(fwidth(Turned.x), fwidth(Turned.y)) * 2.0f, 0.014f);
 float Tufts = 1.0f + (Bit.Speck(Turned, Foot, 0.014f) - 0.5f) * 1.25f / (1.0f + sqrt(Foot.x * Foot.y) * 5.0f);
 Lawn *= Tufts;
+// Between blades of grass one looks into shade, not at a sunlit floor. Blades stand 50 metres around the player. Lumen takes its pictures of the ground from a depth of one.
+float Away = Parameters.ScreenPosition.w;
+Lawn *= 1.0f - (Away > 60.0f ? 0.42f * (1.0f - smoothstep(1000.0f, 4500.0f, Away)) : 0.0f);
 Long *= Tufts;
 // Grass in a photo is far less green than one remembers it: the same step as in the blades (GRASS), or they stand on the lawn like a stain.
 float GreyLawn = dot(Lawn, float3(0.3f, 0.59f, 0.11f)), GreyLong = dot(Long, float3(0.3f, 0.59f, 0.11f));

@@ -542,7 +542,8 @@ void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
 		// Lean with the ground.
 		const float East = FMath::Clamp(In.X + 1 < Side ? Lawn->Heights[Cell + 1] - Z : 0.0f, -30.0f, 30.0f), South = FMath::Clamp(In.Y + 1 < Side ? Lawn->Heights[Cell + Side] - Z : 0.0f, -30.0f, 30.0f);
 		const FQuat Turn = FQuat::FindBetweenNormals(FVector::UpVector, FVector(-East, -South, Lawn->Cell).GetSafeNormal()) * FQuat(FVector::UpVector, Yaw);
-		const FVector Spot((In.X + Right) * Lawn->Cell - Half, (In.Y + Down) * Lawn->Cell - Half, Z + East * (Right - 0.5f) + South * (Down - 0.5f));
+		// The heights are good to 1.6 cm, and blades that start below the ground leave a bald spot.
+		const FVector Spot((In.X + Right) * Lawn->Cell - Half, (In.Y + Down) * Lawn->Cell - Half, Z + East * (Right - 0.5f) + South * (Down - 0.5f) + 1.8f);
 		// No yard is a carpet: the grass stands higher where it is moist, paler where it is dry, and clover makes low, dark spots.
 		const FVector2D Yard = FVector2D(Spot) * 0.01;
 		const float Moist = FMath::PerlinNoise2D(Yard * 0.37), Spotty = FMath::PerlinNoise2D(Yard * 1.1 + 31.7), Single = FMath::Frac(FMath::Abs(Spot.X * 0.713 + Spot.Y * 0.317)) - 0.5f;
@@ -550,7 +551,9 @@ void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
 		const float Dry = FMath::SmoothStep(0.05f, 0.55f, -Moist + 0.35f * Spotty) * (1.0f - Clover);
 		FLinearColor Tint = FLinearColor(Lawn->Tints[Cell].R, Lawn->Tints[Cell].G, Lawn->Tints[Cell].B) * ((1.0f + 0.10f * Spotty + 0.07f * Single) / 128.0f);
 		Tint *= FMath::Lerp(FLinearColor::White, FLinearColor(1.38f, 1.13f, 1.05f), Dry) * FMath::Lerp(FLinearColor::White, FLinearColor(0.66f, 0.86f, 0.72f), Clover);
-		Places[Set].Emplace(Turn, Spot, FVector(1.15, 1.15, Height * (1.0f + 0.38f * Moist + 0.25f * Spotty) * (1.0f - 0.35f * Clover)));
+		// A lawn is mown, so its height hardly changes: where blades got much shorter, the ground showed.
+		const float Uneven = Set == 1 ? 0.38f * Moist + 0.25f * Spotty : 0.16f * Moist + 0.10f * Spotty;
+		Places[Set].Emplace(Turn, Spot, FVector(1.15, 1.15, Height * (1.0f + Uneven) * (1.0f - 0.25f * Clover)));
 		// The last one: how far downwind it stands, in metres, so that gusts run over the lawn.
 		Data[Set].Append({ Tint.R, Tint.G, Tint.B, float(Spot.X * 0.0086 + Spot.Y * 0.0051) });
 	};
@@ -567,10 +570,10 @@ void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
 		if (Left < 0.12f) continue;
 		const int32 Set = Kind != 1 ? 1 : Quarters ? 2 : 0;
 		const float Height = (Kind == 1 ? 0.8f : Kind == 2 ? 0.65f : 0.35f) + (Kind == 2 ? 0.7f : 0.4f) * ((Luck >> 8) & 255) / 255.0f;
-		// Any direction and beside its place, or the patches stand in rows: a lawn closes only if it stays near, long grass shows every row.
+		// Long grass turns any way and strays from its place, or one sees the rows. A lawn closes only if its squares lie edge to edge: quarter turns, and hardly beside their place.
 		const float Aside = ((Luck >> 16) & 255) / 255.0f - 0.5f, Along = (Luck >> 24) / 255.0f - 0.5f;
-		const float Stray = Set == 1 ? 0.95f : 0.3f;
-		if (Set != 2) Put(Set, FIntPoint(I, J), 0.5f + Aside * Stray, 0.5f + Along * Stray, (Luck & 255) / 256.0f * UE_TWO_PI, Height * Left);
+		const float Stray = Set == 1 ? 0.95f : 0.08f;
+		if (Set != 2) Put(Set, FIntPoint(I, J), 0.5f + Aside * Stray, 0.5f + Along * Stray, Set == 1 ? (Luck & 255) / 256.0f * UE_TWO_PI : (Luck & 3) * UE_HALF_PI, Height * Left);
 		// Beside a slab or a wall only the quarters that lie on the lawn, each in its place and square to the grid.
 		else for (int32 Q = 0; Q < 4; Q++) if (Quarters & 1 << Q) Put(Set, FIntPoint(I, J), Q & 1 ? 0.75f : 0.25f, Q & 2 ? 0.75f : 0.25f, ((Luck >> Q * 2) & 3) * UE_HALF_PI, Height * Left);
 	}
