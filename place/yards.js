@@ -475,6 +475,16 @@ function dropShreds({ paved, kind, homely, lots, roads, width, height, metre }) 
   }
 }
 
+/** The middles of the pools that the map has, [across, down] from 0 to 1. */
+export function mappedPools(streets) {
+  const water = streets?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(streets))).layers.water : undefined, list = []
+  for (let i = 0; i < (water?.length ?? 0); i++) {
+    const feature = water.feature(i)
+    if (feature.type === 3 && feature.properties.class === 'swimming_pool') for (const ring of feature.loadGeometry()) list.push(['x', 'y'].map(key => (Math.min(...ring.map(p => p[key])) + Math.max(...ring.map(p => p[key]))) / 2 / water.extent))
+  }
+  return list
+}
+
 /** Spots in the middle of residential streets, [across, down] in pixels of a picture of the tile, which tell the light and the tint of its camera. */
 export function streetSpots(streets, size) {
   const spots = [], roads = streets?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(streets))).layers.transportation : undefined

@@ -9,13 +9,15 @@ import { claimed, setClaims } from './claims.js'
 import { sharpCrowns } from './crowns.js'
 import { degreeMetres } from '../src/live-ground/recipe.js'
 import { evenGrass } from './even.js'
-import { layLawns } from './grass.js'
+import { layLawns, leavePools } from './grass.js'
 import { latOf, load, ZOOM } from './load.js'
 import { clearBays, findBays } from './parking.js'
+import { dryRims } from './pools.js'
 import { desertAt, drynessAt, models, trees } from './trees.js'
 import { isAwake, letRest, squaresWithHomes, winterSources, winterUrl } from '../src/facts/winter.js'
-import { clearYards, curbCars, grade, gradeOf, streetSpots, warmthOf } from './yards.js'
+import { clearYards, curbCars, grade, gradeOf, mappedPools, streetSpots, warmthOf } from './yards.js'
 import { whiteLines } from '../src/facts/fences.js'
+import { findPools } from '../src/facts/pools.js'
 import { roofColours, sameRoofs } from '../src/facts/roof-colours.js'
 import { crownKinds } from '../src/facts/winter-trees.js'
 
@@ -229,8 +231,12 @@ async function archive(x, y, land) {
     console.log(`Trees of ${x}/${y}: ${crowns.length / 5} crowns in the sharp photograph in ${Math.round(performance.now() - began)} ms.`)
   }
   // Before the photograph is cleared of everything that stands on it.
-  const winter = await bare, roofs = land ? roofsOf({ size, pixels }, winter, land) : undefined, began = performance.now(), { done, drives, walks, woods, sure } = land ? await clearYards({ size, pixels }, infrared, land, () => rest(x, y), closed, winter, await drynessAt(latOf(y + .5), lonOf(x + .5))) : {}
+  const winter = await bare, roofs = land ? roofsOf({ size, pixels }, winter, land) : undefined, pools = land?.rings?.length ? findPools({ size, data: pixels, step: 4, red: 2 }, land.rings, mappedPools(land.streets), land.wide) : undefined, began = performance.now(), { done, drives, walks, woods, sure } = land ? await clearYards({ size, pixels }, infrared, land, () => rest(x, y), closed, winter, await drynessAt(latOf(y + .5), lonOf(x + .5))) : {}
   if (land) console.log(`Yards of ${x}/${y}: ${done} of 4 parts and ${Object.keys(drives).length} drives${winter ? `, ${sure} of them seen while the trees are bare (${winter.credit}, ${winter.squares} squares in ${Math.round(winter.time / 100) / 10} s)` : ''} in ${Math.round(performance.now() - began)} ms, ${alive} of ${found} pictures with infrared.`)
+  if (pools?.length) {
+    dryRims({ size, pixels }, pools, land.wide)
+    console.log(`Pools of ${x}/${y}: ${pools.length}, ${pools.filter(({ round }) => round).length} of them round.`)
+  }
   if (bays?.length) {
     clearBays({ size, pixels }, bays, land.wide)
     console.log(`Car parks of ${x}/${y}: ${bays.filter((_, i) => i % 6 === 4 && bays[i]).length} cars in ${bays.length / 6} bays.`)
@@ -241,7 +247,7 @@ async function archive(x, y, land) {
   const kinds = winter && crowns ? crownKinds(winter, Array.from({ length: crowns.length / 5 }, (_, i) => ({ x: crowns[i * 5], y: crowns[i * 5 + 1], radius: crowns[i * 5 + 2] })), streetSpots(land.streets, winter.size), land.wide) : undefined
   if (kinds) console.log(`Trees of ${x}/${y}: ${kinds.filter(kind => kind === 1).length} stay green in winter and ${kinds.filter(kind => kind === 3).length} are none.`)
   const white = winter ? whiteLines(winter) : undefined
-  return { size, pixels, share: base.share, drives, walks, bays, parked, white, roofs, crowns, kinds, leafy, closed, woods }
+  return { size, pixels, share: base.share, drives, walks, bays, parked, white, roofs, pools, crowns, kinds, leafy, closed, woods }
 }
 
 /** The colours of the roofs of a tile by both photographs. */
@@ -288,7 +294,7 @@ self.onmessage = async ({ data: { id, op, x, y, zoom, ...job } }) => {
       return self.postMessage({ id, op, x, y, ...await trees({ x, y, ...job }, sheet, sheet.share > .9) })
     }
     const source = photoSource(latOf(y + .5), lonOf(x + .5)), american = source?.id === 'us'
-    const picture = zoom < 18 ? await sheetOf(x, y, zoom) : american ? await archive(x, y, job.land) : await survey(source, x, y, source ? zoom : ZOOM), { size, share, drives, walks, bays, parked, white, roofs, crowns, kinds, leafy, closed, woods } = picture
+    const picture = zoom < 18 ? await sheetOf(x, y, zoom) : american ? await archive(x, y, job.land) : await survey(source, x, y, source ? zoom : ZOOM), { size, share, drives, walks, bays, parked, white, roofs, pools, crowns, kinds, leafy, closed, woods } = picture
     // Trees are read from the coarse one as it came.
     const pixels = zoom < 18 ? picture.pixels.slice() : picture.pixels
     if (zoom < 18 && american && share > .9) grade({ width: size, height: size, data: pixels }, [2, 1, 0])
@@ -303,9 +309,10 @@ self.onmessage = async ({ data: { id, op, x, y, zoom, ...job } }) => {
     if (job.land) {
       const began = performance.now(), wide = job.land.wide, deep = (latOf(y) - latOf(y + 1)) * degreeMetres(latOf(y + .5)).north
       lawn = layLawns({ size, pixels }, { ...job.land, deep }, claimed({ x, y, wide, deep }))
+      if (pools?.length) leavePools(lawn, pools, wide, deep)
       console.log(`Lawns of ${x}/${y} in ${Math.round(performance.now() - began)} ms.`)
     }
-    self.postMessage({ id, op, x, y, zoom, size, share, pixels, drives, walks, bays, parked, white, roofs, crowns, kinds, leafy, closed, woods, lawn })
+    self.postMessage({ id, op, x, y, zoom, size, share, pixels, drives, walks, bays, parked, white, roofs, pools, crowns, kinds, leafy, closed, woods, lawn })
   } catch (error) {
     self.postMessage({ id, op, x, y, zoom, error: error.message })
   }
