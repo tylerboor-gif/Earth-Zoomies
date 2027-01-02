@@ -421,8 +421,8 @@ async function improve({ x, y, surveys = {}, drives = {}, walks = [], bays }) {
 const WORK = {
   tile, skyline, middle, near, homes, landscape, improve,
   claims: ({ list }) => {
-    setClaims(list)
-    kept.clear()
+    const touched = setClaims(list)
+    for (const [key, one] of kept) if (touched(one)) kept.delete(key)
   },
   here: spot => {
     here = spot

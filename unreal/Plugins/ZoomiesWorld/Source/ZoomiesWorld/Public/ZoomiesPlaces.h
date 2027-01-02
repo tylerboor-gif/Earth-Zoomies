@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Subsystems/WorldSubsystem.h"
+#include "ZoomiesStage.h"
 
 #include "ZoomiesPlaces.generated.h"
 
@@ -32,6 +33,11 @@ public:
 	TArray<FIntPoint> GetReadyTiles() const;
 	static TArray<FVector2D> CornersOf(const FIntPoint& Tile);
 
+	/** What GetBare answers has changed. */
+	FSimpleMulticastDelegate OnBare;
+	/** Land that another part has given back and that none of our tiles covers yet, in longitude and latitude. The globe has to stay there. */
+	TArray<TArray<FVector2D>> GetBare() const;
+
 	/** For the opening drop: starts on this place before the player gets there. */
 	void PrepareFor(double Lon, double Lat);
 	/** No grass grows here any more, such as in a crater. World position and centimetres. */
@@ -54,9 +60,11 @@ private:
 	void SendClaims();
 	void OnClaims();
 	void LetGoOfAll();
+	void LetGoOf(const FIntPoint& Tile);
 	void LookAround();
 	void Want(const FIntPoint& Tile);
 	void BuildKinds();
+	void KeepClear(const FIntPoint& Tile, AZoomiesTile& Of) const;
 	/** Asks for tall buildings further off, one tile at a time, and hides those whose own tile stands. */
 	void AskPhoto(const FIntPoint& Tile, AZoomiesTile& Of);
 	void AskTrees(const FIntPoint& Tile);
@@ -67,6 +75,10 @@ private:
 
 	UPROPERTY(Transient)
 	TMap<FIntPoint, TObjectPtr<AZoomiesTile>> Tiles;
+
+	/** Tiles that stand although their land has changed. Each goes when its new version in Tiles can take its place. */
+	UPROPERTY(Transient)
+	TMap<FIntPoint, TObjectPtr<AZoomiesTile>> Replaced;
 
 	/** Tiles far behind him that are being taken down, a little in each frame. */
 	UPROPERTY(Transient)
@@ -89,7 +101,13 @@ private:
 	TMap<FIntPoint, double> Treeless;
 	/** When each tile was asked for, for the log. */
 	TMap<FIntPoint, double> Began;
+	/** Those that stand, be it in their old version. */
 	TSet<FIntPoint> Ready;
+	/** How often the land of a tile has changed. What was asked for before the last change is dropped. */
+	TMap<FIntPoint, int32> Versions;
+	/** The claims that the builder knows, and the corners of those taken back while tiles of ours still leave their land out. */
+	TArray<FZoomiesClaim> Told;
+	TArray<TArray<FVector2D>> GivenBack;
 	/** Asked for and not here yet. */
 	TSet<FIntPoint> Coming;
 	bool bWanted = true;
