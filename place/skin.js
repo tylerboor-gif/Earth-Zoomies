@@ -391,7 +391,33 @@ function spotOf({ metres: [ring], centre }, { wide = 1, deep = 1 }) {
   }
   return [best[0] / wide + .5, .5 - best[1] / deep]
 }
-const ROOFS = { 20: 'RoofShingle', 21: 'RoofTile', 22: 'RoofMetal', 23: 'RoofFlat', 24: 'Glass' }
+/** What is left of a polygon on one side: where value() is above 0. Its corners are [metres, u, v]. */
+function cut(polygon, value) {
+  return polygon.flatMap((a, i) => {
+    const b = polygon[(i + 1) % polygon.length], x = value(a), y = value(b), t = x / (x - y)
+    const middle = x > 0 !== y > 0 ? [[a[0].map((one, k) => one + (b[0][k] - one) * t), a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]] : []
+    return x > 0 ? [a, ...middle] : middle
+  })
+}
+
+/** The roof of a greenhouse, or the pyramid of the Louvre: panes in a pale frame. As one pane of 30 metres it was a window with a brown curtain. */
+function glaze(skin, { corners, n }, detail) {
+  // Along the roof and up its slope, in metres.
+  const level = Math.hypot(n[0], n[1]), along = level > .01 ? [-n[1] / level, n[0] / level, 0] : [1, 0, 0], up = [n[1] * along[2] - n[2] * along[1], n[2] * along[0] - n[0] * along[2], n[0] * along[1] - n[1] * along[0]]
+  const dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2], from = corners[0].p, whole = corners.map(({ p }) => { const way = p.map((one, k) => one - from[k]); return [p, dot(way, along), dot(way, up)] })
+  const [west, east, low, high] = [1, 2].flatMap(k => [Math.min(...whole.map(one => one[k])), Math.max(...whole.map(one => one[k]))])
+  const step = clamp(Math.sqrt((east - west) * (high - low) / (detail === BARE ? 30 : 260)), 1.9, 6), frame = detail === BARE ? 0 : .05
+  if (frame) skin.face('Metal', whole.map(([p]) => p), n, whole.map(([, u, v]) => [u, v]), [176, 182, 184])
+  for (let j = 0; j * step < high - low; j++) for (let i = 0; i * step < east - west; i++) {
+    const u = west + (i + .5) * step, v = low + (j + .5) * step, half = step / 2 - frame
+    let pane = cut(cut(whole, one => half + one[1] - u), one => half - one[1] + u)
+    pane = cut(cut(pane, one => half + one[2] - v), one => half - one[2] + v)
+    // The first number picks the room behind it: here only the gray ones.
+    if (pane.length > 2) skin.face('Glass', pane.map(([p]) => p.map((one, k) => one + n[k] * (frame ? .03 : 0))), n, pane.map(one => [one[1] - u, one[2] - v]), [5 + (i * 7 + j * 13) % 5 * 50, byte(half * 80), byte(half * 80)], 1)
+  }
+}
+
+const ROOFS = { 20: 'RoofShingle', 21: 'RoofTile', 22: 'RoofMetal', 23: 'RoofFlat' }
 
 /** One piece of street, sidewalk, drive or path, with the numbers that Paving.hlsl unpacks. */
 function pave(paving, { corners, kind, flag, family, seed, colour }) {
@@ -418,6 +444,19 @@ function layTrack(skin, [left, right, , end]) {
     strip('Metal', middle - .045, middle + .045, left.v, end.v, .2, [172, 168, 162])
     for (const side of [-1, 1]) { const u = middle + side * .045, points = [at(u, left.v, 0), at(u, end.v, 0), at(u, end.v, .2), at(u, left.v, .2)]; skin.face('Metal', points, [out[0] * side, out[1] * side, 0], points.map(([x, y, z]) => [x + y, z]), [112, 78, 56]) }
   }
+}
+
+/** Whether a face is wider than any board or gutter. */
+function broad(corners) {
+  const at = corners.map(({ p }) => p), [a] = at
+  let long = 0
+  const twice = [0, 0, 0]
+  at.forEach((b, i) => {
+    const c = at[(i + 1) % at.length], u = b.map((value, k) => value - a[k]), v = c.map((value, k) => value - a[k])
+    long = Math.max(long, Math.hypot(...c.map((value, k) => value - b[k])))
+    for (let k = 0; k < 3; k++) twice[k] += u[(k + 1) % 3] * v[(k + 2) % 3] - u[(k + 2) % 3] * v[(k + 1) % 3]
+  })
+  return Math.hypot(...twice) / 2 > long * .9
 }
 
 /** Everything of a building that shows from outside. detail: BARE, FLAT or FULL. wires: takes the lines that hang over streets, two ends each. */
@@ -448,7 +487,8 @@ export function skinOf(mesh, range, detail, wires) {
       continue
     }
     // Boards and gutters are too thin to show from afar. What has no walls, such as an iron tower, is made of nothing else.
-    if (detail === BARE && !kind && face.box === undefined && walls.length) continue
+    // But domes are made of it, too: without them the lantern of St. Peter's hung in the sky over a stump.
+    if (detail === BARE && !kind && face.box === undefined && walls.length && !building?.crowned && !broad(corners)) continue
     const far = wires && corners.length === 3 && corners.findIndex(({ p }, i) => p.every((value, k) => value === corners[(i + 1) % 3].p[k]))
     if (far !== false && far !== undefined && far >= 0) {
       // A line is given as strips of no width, more than once.
@@ -468,6 +508,10 @@ export function skinOf(mesh, range, detail, wires) {
     if (face.box !== undefined && building) for (const { p: [x, y, z] } of corners) {
       const known = standing.get(face.box) ?? [Infinity, Infinity, -Infinity, -Infinity, -Infinity]
       standing.set(face.box, [Math.min(known[0], x), Math.min(known[1], y), Math.max(known[2], x), Math.max(known[3], y), Math.max(known[4], z)])
+    }
+    if (kind === 24) {
+      glaze(skin, face, detail)
+      continue
     }
     const use = flag & 15, slot = ROOFS[kind] ?? ([1, 5].includes(kind) ? 'Siding' : kind === 2 || kind === 0 && use === 6 ? 'Brick' : kind === 0 && use === 7 || kind === 12 || kind === 17 ? 'Stone' : kind === 0 && use === 8 ? 'Soil' : kind === 0 ? 'Trim'
       : kind === 14 ? 'Glass' : kind === 10 ? 'Metal' : kind === 3 ? 'Stucco' : 'Concrete')

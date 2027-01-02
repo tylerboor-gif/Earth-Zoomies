@@ -1,4 +1,6 @@
 import { otherWall } from '../place/openings.js'
+import { PlaceMesh } from '../place/record.js'
+import { BARE, SLOTS, skinOf } from '../place/skin.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { PbfWriter } from 'pbf'
@@ -138,4 +140,66 @@ test('a skyscraper of which the map knows only the lobby is one, and a palace wi
   const palace = massOf({ area: 20000 }, [{ area: 300, height: 96, bottom: 0 }, { area: 19000, height: 20, bottom: 0 }, { area: 300, height: 30, bottom: 20 }])
   assert.ok(palace < 25)
   assert.equal(identify({ area: 20000, long: 260, wide: 90, height: 11, subtype: 'entertainment', hasParts: true, mass: palace, name: 'Palace' }, setting), 'civic')
+})
+
+test('a dome is there from afar, too', () => {
+  const part = (about, ring, i) => [{ id: `part ${i}`, building_id: 'whole', ...about }, [ring]]
+  const buildings = tileOf({ building: [[{ id: 'whole', class: 'cathedral', height: 80, has_parts: true }, [round(90)]]],
+    building_part: [part({ height: 30 }, round(90), 0), part({ height: 70, min_height: 30, roof_shape: 'dome', roof_height: 40 }, round(60), 1), part({ height: 80, min_height: 70 }, round(12), 2)] })
+  const mesh = new PlaceMesh()
+  composeTile({ x: X, y: Y, streets: tileOf({}), buildings, grid: new Float32Array(17 * 17).fill(GROUND), gridSize: 17, maximum: 50, ground: false, mesh })
+  mesh.finish()
+  const skin = skinOf(mesh, mesh.ranges.find(({ building }) => building?.id === 'whole'), BARE), ups = new Set()
+  for (let i = 2; i < skin.position.length; i += 3) ups.add(Math.round((skin.position[i] - GROUND) / 5) * 5)
+  for (const up of [30, 50, 60, 70, 80]) assert.ok(ups.has(up), `nothing ${up} metres up, only ${[...ups].sort((a, b) => a - b)}`)
+})
+
+test('a tower of which only the top is a part stands on the ground', () => {
+  const corners = drawn('monument', [round(16)], [[{ height: 84, min_height: 80, roof_shape: 'pyramidal', roof_height: 2 }, [round(16)]]])
+  assert.ok(Math.min(...corners.map(p => p[2])) < GROUND + 2 && Math.max(...corners.map(p => p[2])) > GROUND + 78)
+  for (const up of [20, 50, 75]) assert.ok(corners.some((p, i) => { const three = corners.slice(i - i % 3, i - i % 3 + 3).map(q => q[2] - GROUND); return Math.min(...three) <= up && Math.max(...three) >= up }), `nothing ${up} metres up`)
+})
+
+test('a dome far higher than wide is a dome with a lantern', () => {
+  const corners = drawn('cathedral', [round(60)], [[{ height: 114, roof_shape: 'dome', roof_height: 60 }, [round(60)]]]), middle = [0, 1].map(k => corners.reduce((sum, p) => sum + p[k], 0) / corners.length)
+  const reach = (low, high) => Math.max(0, ...corners.filter(([, , up]) => up > GROUND + low && up < GROUND + high).map(p => Math.hypot(p[0] - middle[0], p[1] - middle[1])))
+  assert.ok(reach(93, 116) < 7 && reach(93, 116) > 1, `${reach(93, 116)} metres wide near the top`)
+  assert.ok(reach(50, 60) > 20)
+})
+
+test('what is left between parts with gables ends below them', () => {
+  // As the old town hall of Prague is mapped: 22 m with its roof, the parts only with their floors.
+  const buildings = tileOf({ building: [[{ id: 'whole', class: 'public', height: 22, num_floors: 4, roof_shape: 'gabled', roof_height: 7, has_parts: true }, [box(1900, 1900, 2100, 2100)]]],
+    building_part: [[{ id: 'wing', building_id: 'whole', num_floors: 4, roof_shape: 'gabled' }, [box(1900, 1900, 2100, 1960)]]] })
+  const { mesh } = composeTile({ x: X, y: Y, streets: tileOf({}), buildings, grid: new Float32Array(17 * 17).fill(GROUND), gridSize: 17, maximum: 50, ground: false })
+  const floats = new Float32Array(mesh.vertices.buffer ?? mesh.vertices), up = []
+  for (let i = 0; i < mesh.indices.length; i += 3) {
+    const [a, b, c] = [0, 1, 2].map(k => [...floats.subarray(mesh.indices[i + k] * 11, mesh.indices[i + k] * 11 + 3)]), [u, v] = [b, c].map(p => p.map((value, k) => value - a[k]))
+    const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+    if (Math.abs(n[2]) > .5 * Math.hypot(...n)) for (const p of [a, b, c]) up.push([p[1], p[2] - GROUND])
+  }
+  const ups = up.map(([, z]) => z)
+  assert.ok(Math.max(...ups) > 18 && Math.max(...ups) < 26, `the ridge at ${Math.max(...ups)}`)
+  assert.ok(ups.filter(z => z > 14.5 && z < 16.1).length >= 6 && !ups.some(z => Math.abs(z - 22) < .05), 'the rest ends at 15 m')
+})
+
+test('the pyramid of the Louvre is made of panes', () => {
+  const buildings = tileOf({ building: [[{ id: 'whole', class: 'museum', height: 21, roof_shape: 'pyramidal', facade_material: 'glass', '@name': 'Pyramide du Louvre' }, [box(1960, 1960, 2040, 2040)]]] }), mesh = new PlaceMesh()
+  composeTile({ x: X, y: Y, streets: tileOf({}), buildings, grid: new Float32Array(17 * 17).fill(GROUND), gridSize: 17, maximum: 50, ground: false, mesh })
+  mesh.finish()
+  for (const [detail, least] of [[BARE, 30], [2, 200]]) {
+    const skin = skinOf(mesh, mesh.ranges.find(({ building }) => building?.id === 'whole'), detail), panes = skin.sections.find(({ slot }) => SLOTS[slot] === 'Glass')
+    assert.ok(panes?.count / 3 > least, `${panes?.count / 3} triangles of glass`)
+    for (let k = panes.first; k < panes.first + panes.count; k++) {
+      const i = skin.indices[k]
+      for (const side of [0, 1]) assert.ok(Math.abs(skin.uv[i * 2 + side]) <= skin.colour[i * 4 + 1 + side] / 80 + .02, 'a corner lies outside its pane')
+    }
+  }
+})
+
+test('what is left between many parts is as high as most of them', () => {
+  const wing = (ring, about = {}) => [{ num_floors: 3, ...about }, [ring]], whole = box(1900, 1900, 2100, 2100)
+  const up = drawn('public', [whole], [wing(box(1900, 1900, 2100, 1930)), wing(box(1900, 2070, 2100, 2100)), wing(box(1900, 1930, 1930, 2070)), wing(box(2070, 1930, 2100, 2070), { num_floors: 8 })]).map(p => p[2] - GROUND)
+  // 44 metres is what the map says about the whole, with its tower.
+  assert.ok(!up.some(z => z > 31) && up.some(z => z > 28), `${Math.max(...up)}`)
 })

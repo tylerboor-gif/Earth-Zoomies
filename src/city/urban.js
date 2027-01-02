@@ -118,6 +118,18 @@ const CITIES = [
   { name: 'hongkong', at: [22.3, 114.17], reach: 25, low: mix([.7, tiled, P.painted], [.3, ribbon, P.white]), mid: mix([.7, tiled, P.tiles], [.3, ribbon, P.white]), high: mix([.52, tiled, P.tiles], [.32, curtain, P.blue], [.16, grid, P.white]) },
 ]
 
+// Old towns where hardly anything new was built: balconies and bands of glass belong to the suburbs around them. Middle and reach in kilometres.
+const SOUTHERN = { low: mix([.92, shutters, P.stucco], [.08, classical, P.limestone]), mid: mix([.84, shutters, P.stucco], [.12, classical, P.limestone], [.04, balcony, P.tan]) }
+const CENTRAL = { low: mix([.60, shutters, P.stucco], [.40, frame, P.stucco]), mid: mix([.50, frame, P.stucco], [.38, shutters, P.stucco], [.12, classical, P.limestone]) }
+const OLD_TOWNS = [
+  [SOUTHERN, 41.8985, 12.478, 2.6, 'rome'], [SOUTHERN, 43.771, 11.254, 2, 'florence'], [SOUTHERN, 45.436, 12.333, 3.5, 'venice'], [SOUTHERN, 40.847, 14.253, 2.5, 'naples'], [SOUTHERN, 44.494, 11.343, 1.6, 'bologna'],
+  [SOUTHERN, 43.3185, 11.331, 1.3, 'siena'], [SOUTHERN, 43.716, 10.4, 1.3, 'pisa'], [SOUTHERN, 45.439, 10.994, 1.5, 'verona'], [SOUTHERN, 44.409, 8.931, 1.6, 'genoa'], [SOUTHERN, 45.07, 7.685, 1.8, 'turin'], [SOUTHERN, 45.465, 9.188, 1.3, 'milan'],
+  [SOUTHERN, 38.713, -9.137, 2, 'lisbon'], [SOUTHERN, 41.145, -8.613, 1.6, 'porto'], [SOUTHERN, 37.388, -5.992, 1.6, 'seville'], [SOUTHERN, 37.177, -3.595, 1.5, 'granada'], [SOUTHERN, 39.858, -4.024, 1, 'toledo'], [SOUTHERN, 40.415, -3.708, 1.5, 'madrid'],
+  [SOUTHERN, 43.697, 7.275, 1, 'nice'], [SOUTHERN, 42.641, 18.109, .9, 'dubrovnik'], [CENTRAL, 50.087, 14.416, 2, 'prague'], [CENTRAL, 50.061, 19.937, 1.2, 'krakow'], [CENTRAL, 48.208, 16.371, 2, 'vienna'], [CENTRAL, 47.5, 19.045, 2, 'budapest'],
+  [CENTRAL, 47.8, 13.046, 1, 'salzburg'], [CENTRAL, 48.137, 11.575, 1, 'munich'], [CENTRAL, 49.378, 10.18, .8, 'rothenburg'],
+]
+for (const [look, lat, lon, reach, name] of OLD_TOWNS) CITIES.push({ name, at: [lat, lon], reach, ...look })
+
 // Famous fronts that everybody would miss. Everything here is seen from the street or in any guide.
 const KNOWN = [
   [/willis tower|sears tower/i, steel, '26272a', 0], [/hancock center|875 north michigan/i, steel, '262524', 0], [/aon center/i, piers, 'dcdad2', 2], [/prudential plaza/i, piers, 'b9b3a4', 6],
