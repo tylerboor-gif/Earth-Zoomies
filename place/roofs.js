@@ -33,7 +33,7 @@ export function coverByte(building, family) {
 /** level: 0 what shows for miles, 1 what shows across a few blocks, 2 everything. standing: what already stands there, as [x, y, reach]. */
 export function furnish(skin, building, { rings, top, tall: height, family, wall, standing, covered, level }) {
   const { seed, kind } = building, [ring] = rings, area = rings.reduce((sum, one) => sum + areaOf(one), 0)
-  if (NONE.has(kind) || area < 45 || height < 3.2) return
+  if (NONE.has(kind) || building.domed || area < 45 || height < 3.2) return
   const old = OLD.has(family), tall = height > 60
   let n = 0
   const roll = () => { n++; const value = Math.sin(seed * 9176.3 + top * 3.7 + n * 78.233) * 43758.5453; return value - Math.floor(value) }
