@@ -1,7 +1,7 @@
 # The way from the drive to the front door. From above it often lies under the eaves or a tree, but no one walks over the lawn: where a front door opens onto grass, a path leads from it
 # a few steps out and then along the house to the drive, or straight to the sidewalk, whichever is shorter. Needs fields.npz (how high the lawn is at a door); afterwards s9_fields runs once more
 import os; os.environ['OPENBLAS_NUM_THREADS']=os.environ['OMP_NUM_THREADS']='1'
-from facade import *; import rules, hints, pickle, time, sys, multiprocessing as mp, cv2, assemble
+from facade import *; import rules, hints, porch, pickle, time, sys, multiprocessing as mp, cv2, assemble
 from build_house import Frame
 N=N25; r=2*EXT/N; WIDE=1.15
 def at(m,p): i=np.floor((p[:,0]+EXT)/r).astype(int); j=np.floor((EXT-p[:,1])/r).astype(int); k=(i>=0)&(j>=0)&(i<N)&(j<N); return np.where(k,m[np.clip(j,0,N-1),np.clip(i,0,N-1)],False)
@@ -27,21 +27,21 @@ def path(a):
 def way(h,sp,U,paved):
     D=[(w,o) for w in sp['panels'] for o in w['openings'] if o['kind']=='door']
     if not D: return None
-    w,o=max(D,key=lambda d:d[0]['face']); fr=Frame(w); x=(o['r'][0]+o['r'][2])/2; deep=max([p['deep'] for p in sp['ports'] for q in w['port'] if q[0]<x<q[1] and abs(q[2]-p['z'])<.01],default=0.); P=lambda s,u:fr.p(np.atleast_1d(np.asarray(s,float)),0.,u)[:,:2]; W=lambda q:h.world(q)
+    w,o=max(D,key=lambda d:d[0]['face']); fr=Frame(w); x=(o['r'][0]+o['r'][2])/2; deep=max([p['deep'] for p in sp['ports'] for q in w['port'] if q[0]<x<q[1] and abs(q[2]-p['z'])<.01],default=0.); deep=porch.stoop(h,fr,x,o['r'][1],hints.ground,deep)[3]; P=lambda s,u:fr.p(np.atleast_1d(np.asarray(s,float)),0.,u)[:,:2]; W=lambda q:h.world(q)
     if paved(W(np.concatenate([P(x+np.array([-.8,0,.8]),deep+v) for v in (.5,1.)]))).any(): return None
     best=None; t=np.arange(.25,15,.25)
     for u in np.arange(deep+1.,deep+13,.5):
         q=P(x,u); 
         if shapely.contains_xy(U,*q.T).any() and u>deep+1.2 or at(HOUSE,W(q)).any() and u>deep+1.: break
         if paved(W(q)).any():
-            if best is None or u-deep<best[0]: best=(u-deep,[P(x,deep+.1)[0],P(x,u+.3)[0]])
+            if best is None or u-deep<best[0]: best=(u-deep,[P(x,deep-.1)[0],P(x,u+.3)[0]])
             break
-        if u<deep+1.5 or u>deep+9: continue
+        if u<deep+1. or u>deep+9: continue
         for s in (-1,1):
             q=P(x+s*t,u); hit=paved(W(q)); stop=shapely.contains_xy(U,*q.T)|at(HOUSE,W(q)); k=int(hit.argmax()) if hit.any() else 999; 
             if k<(int(stop.argmax()) if stop.any() else 998):
                 c=u-deep+t[k]+.6
-                if best is None or c<best[0]: a_=P(x,u)[0]; e=P(x+s*(t[k]+.4),u)[0]; f=min(.9,t[k]/2); best=(c,[P(x,deep+.1)[0],P(x,u-f)[0],P(x+s*f*.3,u-f*.3)[0],P(x+s*f,u)[0],e])
+                if best is None or c<best[0]: a_=P(x,u)[0]; e=P(x+s*(t[k]+.4),u)[0]; f=min(.9,t[k]/2); best=(c,[P(x,deep-.1)[0],P(x,u-f)[0],P(x+s*f*.3,u-f*.3)[0],P(x+s*f,u)[0],e])
     if best is None or best[0]>17: return None
     L=W(np.array(best[1])); g=shapely.LineString(L).buffer(WIDE/2,cap_style='flat',join_style='round').difference(shapely.Polygon(W(np.array(unary_union([q.W for q in h.blocks]).convex_hull.exterior.coords))).intersection(unary_union([shapely.transform(q.W,W) for q in h.blocks])))
     return g,np.r_[W(P(x,.5)),L[1:]],float(best[0])

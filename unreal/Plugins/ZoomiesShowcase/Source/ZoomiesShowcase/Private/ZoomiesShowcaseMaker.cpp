@@ -159,9 +159,9 @@ namespace
 			Build.bUseHighPrecisionTangentBasis = false;
 			Build.bRemoveDegenerates = true;
 			Build.bGenerateDistanceFieldAsIfTwoSided = (Model.Flags & FShowcaseModel::TwoSided) != 0;
-			// Lumen follows its light through these. Half a metre does for a house, 80 cm for the ground: it is nearly flat, and there is a lot of it;
-			// finer ones took over an hour and gigabytes to make.
-			Build.DistanceFieldResolutionScale = (Model.Flags & FShowcaseModel::NoField) ? 0.0f : bLand ? 0.06f : bHomes ? 0.1f : 0.3f;
+			// Lumen follows its light through these. 70 cm do for a house, 80 cm for the ground: it is nearly flat, and there is a lot of it;
+			// finer ones took over an hour and gigabytes to make. For a house this is two thirds of the work.
+			Build.DistanceFieldResolutionScale = (Model.Flags & FShowcaseModel::NoField) ? 0.0f : bLand ? 0.06f : bHomes ? 0.07f : 0.3f;
 			Build.MaxLumenMeshCards = 24;
 			FMeshNaniteSettings Nanite = Mesh->GetNaniteSettings();
 			Nanite.bEnabled = (Model.Flags & FShowcaseModel::Nanite) != 0;
@@ -242,7 +242,7 @@ FString UZoomiesShowcaseMaker::MakeModels(const FString& File, const FString& Fo
 	// A model whose bytes are the same as last time stays as it is. Raise Maker when this function makes something else of them.
 	const bool bHomes = FPaths::GetBaseFilename(File) == TEXT("Homes");
 	const bool bLand = FPaths::GetBaseFilename(File) == TEXT("Ground");
-	const TCHAR* const Maker = bLand ? TEXT("9") : bHomes ? TEXT("8") : TEXT("7");
+	const TCHAR* const Maker = bLand ? TEXT("9") : bHomes ? TEXT("9") : TEXT("7");
 	TArray<uint8> Bytes;
 	FString Trouble;
 	int32 Made = 0;

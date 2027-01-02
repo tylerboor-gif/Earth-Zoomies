@@ -1,5 +1,10 @@
 # Porches. The laser sees a low roof beside a house and nothing below it. From that follow the ceiling, the beam, the posts, the floor and its steps, and where the front door is.
 from house import *; from mesh import Mesh
+def stoop(h,fr,x,z0,ground,deep=0.):
+    """what lies before a front door: how deep its landing is (under a porch: the porch's floor), how many steps lead down from there, how high the ground is at their foot, and how far all of it reaches"""
+    G=lambda u:float(ground(h.world(np.array([[*fr.p(x,0.,u)[:2],0.]]))[:,:2])[0])
+    D=deep+.14 if deep else 1.2 if z0-G(1.4)>.22 else .8
+    n=int(np.clip(np.ceil((z0-G(D+.5))/.18-.15)-1,0,7)); g=G(D+n*.3+.15); n=int(np.clip(np.ceil((z0-g)/.18-.15)-1,0,7)); return D,n,g,D+n*.3
 ROOM=2.48      # m from the ground before a wall to the ceiling, or no door fits below
 def reach(blocks):
     """a porch goes up to the wall, although the laser lost its roof below the eaves of the house"""

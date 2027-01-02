@@ -55,8 +55,25 @@ def sash_window(m,fr,w,o,st):
 def door(m,fr,w,o,st):
     x0,z0,x1,z1=o['r']; c=o.get('color') if o.get('color') is not None else st['door']; W,H=kit.DOOR; x=(x0+x1)/2; hole(m,fr,o['r'],.115,False,W4(st['trim']),W4(c))
     under=any(a<x<b for a,b,_,_ in w.get('port',())); room=fr.poly(w['poly']).buffer(-.05).contains(box(x0-.36,z0,x1+.36,z1+.36)) and not any(q is not o and q['r'][0]<x1+.5 and q['r'][2]>x0-.5 and q['r'][1]<z1+.4 for q in w['openings'])
-    grand=room and not under and st['grand']; m.put(f'Door_{st["leafs"]}{"_grand" if grand else ""}',fr,x,z0,st['trim'],c,across=(x1-x0)/W,up=(z1-z0)/H); vbox(m,fr,'concrete','detail',x0-.32,z0-.5,x1+.32,z0,0,.62,[.86,.85,.82,1.])
+    grand=room and not under and st['grand']; m.put(f'Door_{st["leafs"]}{"_grand" if grand else ""}',fr,x,z0,st['trim'],c,across=(x1-x0)/W,up=(z1-z0)/H)
+    if under: vbox(m,fr,'concrete','detail',x0-.32,z0-.5,x1+.32,z0,0,.62,[.86,.85,.82,1.])
+    else: stoop(m,fr,w,x,z0)
     beside(m,fr,w,[x1+(.42 if grand else .34)],z0+1.72)
+def stoop(m,fr,w,x,z0):
+    """a landing one can stand on, steps down to the lawn, and where there are three or more of them an iron rail on both sides"""
+    from hints import ground; import porch
+    D,n,g,_=porch.stoop(m.home,fr,x,z0,ground); H=.82; top=[.86,.85,.82,1.]; mat=w['mat'].get('low') or w['mat']; brick=mat['kind']=='brick'; slot,c=('brick',W4(mat['color'])) if brick else ('concrete',[.80,.79,.76,1.]); low=min(g,z0)-.4
+    for i in range(n+1):          # the landing first, each step below it; a slab of concrete on each, a finger wider than what carries it
+        z=z0-(z0-g)/(n+1)*i; a,b=(0.,D) if i==0 else (D+(i-1)*.3-.02,D+i*.3); vbox(m,fr,slot,'detail',x-H,low,x+H,z-.05,a,b,c); vbox(m,fr,'concrete','detail',x-H-.02,z-.05,x+H+.02,z,a,b+.02,top)
+    if z0-g<.5: return
+    iron=[.045,.045,.05,1.]; P=lambda s,z,d:fr.p(x+s*(H-.07),z,d); k=D+max(n,1)*.3-.15; zk=z0-(z0-g)/(n+1)*max(n,1)
+    for s in (-1,1):
+        L=[P(s,z0+.92,.03),P(s,z0+.92,D-.10),P(s,zk+.92,k)]
+        for a,b in zip(L,L[1:]): m.tube('metal','detail',a,b,.019,iron,8); d=np.array([0,0,.80]); m.tube('metal','detail',a-d,b-d,.010,iron,6)
+        for a,f in ((L[1],z0),(L[2],zk)): m.tube('metal','detail',[a[0],a[1],f-.01],a,.017,iron,8)
+        for a,b in zip(L,L[1:]):
+            q=max(int(np.linalg.norm((b-a)[:2])/.13),1)
+            for j in range(1,q): e=a+(b-a)*j/q; m.tube('metal','detail',e-[0,0,.80],e,.0065,iron,4,cap=False)
 def slider(m,fr,w,o,st,e=.012):
     x0,z0,x1,z1=o['r']; W,H=kit.SLIDER; r=hole(m,fr,o['r'],.14,False,W4(st['trim'])); glass(m,fr,*r,-.139,o['seed'],o.get('blind',0)); m.put('Slider',fr,(x0+x1)/2,z0,st['trim'],seed=o['seed'],blind=o.get('blind',0),across=(x1-x0)/W,up=(z1-z0)/H)
 def balcony(m,fr,w,o,st):

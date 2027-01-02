@@ -67,9 +67,13 @@ def green(G,rng,F,soil,Z,H,TP):
                     if abs(w).max()<EXT-2 and at(F['dR'],w[None])[0]>.8 and at(F['dC'],w[None])[0]>.55 and ((.3<v<2.) or (v<=.3 and rng.random()<p2)) and not any(np.hypot(*(p-q_))<1.5 for q_ in getattr(h,'steps',())): S.append((*w,v if v>.3 else rng.uniform(.5,.95),f)); 
                     s+=step
     S=np.array(S); i=(S[:,2]<2.2)&((S[:,2]>.25)); S=S[i]; k=np.where(S[:,2]>1.25,'bush',np.where(S[:,2]>.85,'yew',np.where(rng.random(len(S))<.62,'box','low')))
-    T=dict(np.load(O+'peaks.npz')); j=(T['h']>.9)&(T['h']<=1.9)&(T['near']>1.6)&~T['paved']&~T['water']&(T['area']>.6)&(T['hits']>=3)&inside(T['x'],T['y']); S2=np.c_[T['x'][j],T['y'][j],T['h'][j],0*T['h'][j]]; S=np.r_[S,S2]; k=np.r_[k,np.where(S2[:,2]>1.35,'bush','yew')]; z=at(soil,S[:,:2])-.03
+    T=dict(np.load(O+'peaks.npz')); j=(T['h']>.9)&(T['h']<=1.9)&(T['near']>1.6)&~T['paved']&~T['water']&(T['area']>.6)&(T['hits']>=3)&inside(T['x'],T['y']); S2=np.c_[T['x'][j],T['y'][j],T['h'][j],0*T['h'][j]]; S=np.r_[S,S2]; k=np.r_[k,np.where(S2[:,2]>1.35,'bush','yew')]
+    # nobody squeezes past a shrub to the front door, and none hangs over a walk: it is kept smaller there, or there is none
+    W=pickle.load(open(O+'ways.pkl','rb')) if os.path.exists(O+'ways.pkl') else []; free=at(F['dC'],S[:,:2])+.12
+    if W: q,d=shapely.STRtree(W).query_nearest(shapely.points(S[:,:2]),return_distance=True,all_matches=False); free[q[0]]=np.minimum(free[q[0]],d)
+    wide=np.array([trees.SHRUBS[q]['r']*np.clip(v/trees.SHRUBS[q]['h'],.6,1.5) for q,v in zip(k,S[:,2])]); fit=np.clip(free/(.85*wide),0,1); ok=(fit>.62)&(fit*S[:,2]>=.6*.62*np.array([trees.SHRUBS[q]['h'] for q in k])); print('shrubs smaller beside a way',int((ok&(fit<1)).sum()),'none',int((~ok).sum())); S[:,2]*=fit; S,k=S[ok],k[ok]; z=at(soil,S[:,:2])-.03
     for q in ('box','yew','bush','low'):
-        m=np.flatnonzero(k==q); sp=trees.SHRUBS[q]; sz=np.clip(S[m,2]/sp['h'],.6,1.5); G.append((q,'tree',0.,rows(S[m,:2],z[m],rng.uniform(0,6.28,len(m)),0,sz*rng.uniform(.85,1.15,len(m)),sz),np.c_[rng.uniform(.8,1.2,len(m)),rng.random(len(m))]))
+        m=np.flatnonzero(k==q); sp=trees.SHRUBS[q]; sz=np.clip(S[m,2]/sp['h'],.45,1.5); G.append((q,'tree',0.,rows(S[m,:2],z[m],rng.uniform(0,6.28,len(m)),0,sz*rng.uniform(.85,1.15,len(m)),sz),np.c_[rng.uniform(.8,1.2,len(m)),rng.random(len(m))]))
     print('shrubs',{q:int((k==q).sum()) for q in set(k)})
 def joined(L,Z,F):
     """pieces of one line become one, ends run on to the next fence or wall, and what stays short and alone was no fence"""

@@ -51,6 +51,12 @@ struct FBit
     float One(float2 P) { float3 Q = frac(P.xyx * float3(0.1031f, 0.1030f, 0.0973f)); Q += dot(Q, Q.yzx + 33.33f); return frac((Q.x + Q.y) * Q.z); }
     float Soft(float2 P) { float2 I = floor(P), F = frac(P); F = F * F * (3.0f - 2.0f * F); return lerp(lerp(One(I), One(I + float2(1.0f, 0.0f)), F.x), lerp(One(I + float2(0.0f, 1.0f)), One(I + 1.0f), F.x), F.y); }
     float Rough(float2 P) { return Soft(P) * 0.5f + Soft(P * 2.03f + 7.1f) * 0.3f + Soft(P * 4.1f + 3.7f) * 0.2f; }
+    // Squares of chance, Least wide or as wide as asked for in each direction by itself, without a jump from one width to the next.
+    float Speck(float2 P, float2 Wide, float Least)
+    {
+        float2 Level = log2(max(Wide, Least) / Least), Low = floor(Level), Part = Level - Low, Size = Least * exp2(Low), Two = Size * 2.0f;
+        return lerp(lerp(One(floor(P / Size)), One(floor(P / float2(Two.x, Size.y)) + 7.0f), Part.x), lerp(One(floor(P / float2(Size.x, Two.y)) + 13.0f), One(floor(P / Two) + 29.0f), Part.x), Part.y);
+    }
 };
 FBit Bit;
 """
@@ -199,11 +205,15 @@ float2 At = float2(abs(frac(UV.x / Step) - 0.5f) * Step, abs(frac(UV.y / 3.05f) 
 float2 Far = float2(Step, 3.05f) * 0.5f - float2(At.x, lerp(At.y, 0.0f, max(Walk, Kerb)));
 float Line = 1.0f - smoothstep(0.004f, 0.009f + Pixel, min(Far.x, Far.y));
 float Slab = Bit.One(floor(UV / Step) + 0.5f);
-float3 Paint = float3(0.43f, 0.415f, 0.375f) * pow(max(Tint, 0.0f), 2.2f) * lerp(float3(1.0f, 1.0f, 1.0f), clamp(Wear, 0.45f, 1.5f), 0.65f);
+float3 Paint = float3(0.415f, 0.406f, 0.378f) * pow(max(Tint, 0.0f), 2.2f) * lerp(float3(1.0f, 1.0f, 1.0f), clamp(Wear, 0.45f, 1.5f), 0.65f);
 float Spots = Bit.Rough(UV * 1.1f), Big = Bit.Rough(UV * 0.28f + 5.0f), Grain = dot(Scan, float3(0.3f, 0.59f, 0.11f)) / 0.12f;
-Paint *= (0.93f + 0.12f * Slab * Clear) * (0.80f + 0.30f * Spots) * (0.85f + 0.25f * Big) * lerp(1.0f, clamp(Grain, 0.5f, 1.6f), 0.30f);
+Paint *= lerp(0.98f, 0.87f + 0.22f * Slab, Clear) * (0.80f + 0.30f * Spots) * (0.85f + 0.25f * Big) * lerp(1.0f, clamp(Grain, 0.5f, 1.6f), 0.30f);
 float Broom = Bit.Soft(float2(UV.x * 6.0f, UV.y * 420.0f)) * (1.0f - smoothstep(0.0008f, 0.004f, Pixel));
 Paint *= 1.0f - 0.10f * Broom;
+// Years of rain: darker beside the joints, where the dirt stays, gray bloom in patches of its own, and small pits close up.
+float Rim = exp(-min(Far.x, Far.y) / 0.09f) * (0.4f + 1.2f * Spots), Bloom = smoothstep(0.50f, 0.74f, Bit.Rough(UV * 2.9f + 31.0f)) * smoothstep(0.38f, 0.62f, Bit.Rough(UV * 0.55f + 9.0f));
+Paint *= lerp(float3(1.0f, 1.0f, 1.0f), float3(0.80f, 0.79f, 0.76f), saturate(0.75f * Rim + 0.95f * Bloom) * Clear);
+Paint *= 1.0f - 0.30f * smoothstep(0.62f, 0.76f, Bit.Rough(UV * 74.0f)) * (1.0f - smoothstep(0.004f, 0.014f, Pixel));
 Paint *= 1.0f - 0.62f * Line * Clear;
 Normal = normalize(float3((Form.xy * 2.0f - 1.0f) * 0.45f + float2(0.0f, (Broom - 0.5f) * 0.25f), 1.0f));
 Roughness = 0.86f;
@@ -223,10 +233,8 @@ Paint *= (0.80f + 0.40f * Bit.Rough(UV * 0.42f)) * lerp(1.0f, 0.82f + 0.36f * Bi
 Paint *= 1.0f - 0.35f * smoothstep(0.66f, 0.80f, Bit.Rough(UV * 0.9f + 63.0f));
 // Light and dark stones in the tar. Looked at from a man's height a street is fine across and coarse along, so the speckles are as large as two
 // pixels in each direction by itself, and paler the more stones they stand for: from three meters on it would be a smooth cloth otherwise.
-float2 Wide = max(float2(fwidth(UV.x), fwidth(UV.y)) * 2.0f, 0.006f), Level = log2(Wide / 0.006f), Low = floor(Level), Part = Level - Low;
-float2 Size = 0.006f * exp2(Low), Two = Size * 2.0f;
-float Speck = lerp(lerp(Bit.One(floor(UV / Size)), Bit.One(floor(UV / float2(Two.x, Size.y)) + 7.0f), Part.x), lerp(Bit.One(floor(UV / float2(Size.x, Two.y)) + 13.0f), Bit.One(floor(UV / Two) + 29.0f), Part.x), Part.y);
-Paint *= 1.0f + (Speck - 0.5f) * 0.9f / (1.0f + sqrt(Wide.x * Wide.y) * 14.0f);
+float2 Wide = max(float2(fwidth(UV.x), fwidth(UV.y)) * 2.0f, 0.006f);
+Paint *= 1.0f + (Bit.Speck(UV, Wide, 0.006f) - 0.5f) * 0.9f / (1.0f + sqrt(Wide.x * Wide.y) * 14.0f);
 // Cracks wander along the edges of large cells; older ones are filled with tar.
 float2 W = UV + (float2(Bit.Rough(UV * 1.3f), Bit.Rough(UV * 1.3f + 40.0f)) - 0.5f) * 1.1f;
 float2 Cell = floor(W / 4.7f), In = frac(W / 4.7f);
@@ -255,6 +263,15 @@ float Light = dot(Photo, float3(0.3f, 0.59f, 0.11f)), Lush = saturate((Photo.g /
 float3 Lawn = lerp(float3(0.086f, 0.118f, 0.040f), float3(0.040f, 0.079f, 0.023f), saturate(0.50f + 0.60f * Lush + (Big - 0.5f) * 0.6f));
 Lawn *= lerp(1.0f, Light, 0.45f) * (0.80f + 0.40f * Some) * lerp(1.0f, 0.55f + 0.9f * Small, 0.55f * Mid) * lerp(1.0f, 0.35f + 1.3f * Hair, 0.8f * Fine);
 float3 Long = lerp(float3(0.112f, 0.116f, 0.044f), float3(0.066f, 0.092f, 0.027f), Big) * (0.6f + 0.8f * Small) * lerp(1.0f, Light, 0.4f);
+// Tufts and the dark between them, two pixels large at any distance like the stones of a street: a lawn without them is a carpet.
+float2 Foot = max(float2(fwidth(Turned.x), fwidth(Turned.y)) * 2.0f, 0.014f);
+float Tufts = 1.0f + (Bit.Speck(Turned, Foot, 0.014f) - 0.5f) * 1.25f / (1.0f + sqrt(Foot.x * Foot.y) * 5.0f);
+Lawn *= Tufts;
+Long *= Tufts;
+// Grass in a photo is far less green than one remembers it: the same step as in the blades (GRASS), or they stand on the lawn like a stain.
+float GreyLawn = dot(Lawn, float3(0.3f, 0.59f, 0.11f)), GreyLong = dot(Long, float3(0.3f, 0.59f, 0.11f));
+Lawn = lerp(float3(GreyLawn, GreyLawn, GreyLawn), Lawn, 0.82f) * float3(1.05f, 0.97f, 1.06f);
+Long = lerp(float3(GreyLong, GreyLong, GreyLong), Long, 0.82f) * float3(1.05f, 0.97f, 1.06f);
 float3 Earth = Scan * float3(0.62f, 0.58f, 0.52f);
 float3 Bark = float3(0.054f, 0.039f, 0.027f) * (0.45f + 1.3f * Bit.Rough(float2(UV.x * 34.0f, UV.y * 13.0f))) * (0.8f + 0.4f * Some);
 float Edge = (Small - 0.5f) * 0.35f;
@@ -294,6 +311,8 @@ GRASS = """
 float3 Green = lerp(float3(0.040f, 0.080f, 0.022f), float3(0.104f, 0.160f, 0.050f), Tint.b * Tint.b);
 float3 Dry = float3(0.230f, 0.185f, 0.085f);
 float3 Base = lerp(Green, Dry, Tint.g * 0.8f) * (Tint.r * 1.25f) * clamp(float3(Red, Green1, Blue), 0.3f, 2.0f);
+float Grey = dot(Base, float3(0.3f, 0.59f, 0.11f));
+Base = lerp(float3(Grey, Grey, Grey), Base, 0.82f) * float3(1.05f, 0.97f, 1.06f);
 Normal = float3(0.0f, 0.0f, 1.0f);
 Roughness = 0.55f;
 Occlusion = 0.25f + 0.75f * Kinds;
@@ -318,7 +337,7 @@ else if (Which > 12.5f) { Dark = float3(0.026f, 0.066f, 0.020f); Pale = float3(0
 float Turn = frac(Red * 7.7f) - 0.5f;
 float3 Base = lerp(Dark, Pale, saturate(Tint.r * 0.55f + Tint.g * Tint.g * 0.5f)) * clamp(Tone, 0.5f, 1.5f);
 Base *= float3(1.0f + 0.5f * Turn, 1.0f + 0.06f * Turn, 1.0f - 0.45f * Turn);
-Base *= float3(0.84f, 0.95f, 1.12f);
+Base *= float3(0.93f, 0.88f, 1.50f); // leaves in the sun are olive in every photo, never neon
 // Up close a leaf has a rib, veins that leave it at a slant, a fine net between them, and a few marks of the summer.
 float Broad = 1.0f - step(5.5f, Which) * step(Which, 6.5f), Pixel = max(fwidth(UV.x), fwidth(UV.y)), Clear = (1.0f - smoothstep(0.015f, 0.10f, Pixel)) * Broad;
 float Out = abs(UV.x - 0.5f), Rib = 1.0f - smoothstep(0.004f, 0.030f, Out);
@@ -330,7 +349,7 @@ Base = lerp(Base, float3(0.110f, 0.085f, 0.030f), Mark * 0.45f * Clear * step(0.
 Normal = float3(0.0f, 0.0f, 1.0f);
 Roughness = lerp(0.42f, 0.62f, Tint.r);
 Occlusion = lerp(0.30f, 1.0f, saturate(Tint.g * 1.15f));
-Glow = saturate(Base * float3(0.86f, 1.10f, 0.40f));
+Glow = saturate(Base * float3(0.90f, 1.02f, 0.46f));
 return saturate(Base);
 """
 # Wind, near the player only. Stand: where the corner is in its own model, in centimetres. Gusts run over the lawn: each tuft brings along how far downwind it stands.
