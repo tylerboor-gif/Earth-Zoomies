@@ -186,7 +186,7 @@ void AShowcaseArea::SetClose(bool bNear, const FVector& Around)
 	if (bNear == bClose || bLeaving) return;
 	bClose = bNear;
 	Turning = Solids;
-	Turned = TurnedMany = 0.0;
+	Turned = TurnedMany = TurnedLongest = 0.0;
 	TurnedFrom = FPlatformTime::Seconds();
 	if (bClose)
 	{
@@ -252,6 +252,7 @@ void AShowcaseArea::Turn(double Until)
 		const double Before = FPlatformTime::Seconds();
 		Part->SetCollisionEnabled(bSolid ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
 		if (Part->IsA<UInstancedStaticMeshComponent>()) TurnedMany += FPlatformTime::Seconds() - Before;
+		TurnedLongest = FMath::Max(TurnedLongest, FPlatformTime::Seconds() - Before);
 		UStaticMesh* const Mesh = Part->GetStaticMesh();
 		if (!Mesh || !HouseOf.Contains(Part)) continue; // trees, cars and the like belong to all pieces together
 		if (!bClose) Soften(Mesh);
@@ -260,7 +261,7 @@ void AShowcaseArea::Turn(double Until)
 #endif
 	}
 	Turned += FPlatformTime::Seconds() - From;
-	if (Turning.IsEmpty()) UE_LOG(LogShowcase, Display, TEXT("%s: %s, %.0f ms of work, %.0f of it for trees and other copies, in %.1f s."), *Piece, bClose ? TEXT("solid") : TEXT("only to be seen"), Turned * 1000.0, TurnedMany * 1000.0, FPlatformTime::Seconds() - TurnedFrom);
+	if (Turning.IsEmpty()) UE_LOG(LogShowcase, Display, TEXT("%s: %s, %.0f ms of work, %.0f of it for trees and other copies, %.1f at most for one, in %.1f s."), *Piece, bClose ? TEXT("solid") : TEXT("only to be seen"), Turned * 1000.0, TurnedMany * 1000.0, TurnedLongest * 1000.0, FPlatformTime::Seconds() - TurnedFrom);
 }
 
 void AShowcaseArea::Place()
