@@ -33,13 +33,18 @@ export class Bins {
 
   /** [east, north, height above ground, whether the pulse stopped there, whether the scan calls it a building] of every point in a box. */
   within(x0, y0, x1, y1) {
-    const { cell } = this, { east, north, above, first, kind } = this.points, found = []
+    const { east, north, above, first, kind } = this.points
+    return this.select(x0, y0, x1, y1, k => [east[k], north[k], above[k], first[k] === 1, kind[k] === 6])
+  }
+
+  /** What `take` makes of the number of every point in a box. */
+  select(x0, y0, x1, y1, take) {
+    const { cell } = this, { east, north } = this.points, found = []
     for (let i = Math.floor(x0 / cell); i <= Math.floor(x1 / cell); i++) for (let j = Math.floor(y0 / cell); j <= Math.floor(y1 / cell); j++) {
-      for (const k of this.bins.get(i * 65536 + j) ?? []) {
-        if (east[k] >= x0 && east[k] <= x1 && north[k] >= y0 && north[k] <= y1) found.push([east[k], north[k], above[k], first[k] === 1, kind[k] === 6])
-      }
+      for (const k of this.bins.get(i * 65536 + j) ?? []) if (east[k] >= x0 && east[k] <= x1 && north[k] >= y0 && north[k] <= y1) found.push(k)
     }
-    return found
+    // In the order of the scan, not of the bins, which lie differently for each landing spot.
+    return Array.from(Int32Array.from(found).sort(), take)
   }
 }
 

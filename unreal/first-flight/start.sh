@@ -114,6 +114,7 @@ write_report() { # where it stopped, and "short" to leave out what takes long to
 		echo "Unreal: $engine"
 		echo "it may run the homes' script fast: $(codesign -d --entitlements - "$engine/Engine/Binaries/Mac/UnrealEditor.app" 2>&1 | grep -oE 'allow-jit|allow-unsigned-executable-memory' | sort -u | tr '\n' ' ')"
 		df -h "$HOME" 2>&1 | tail -1
+		echo; echo "===== how long the installs took"; cat "$logs/times.txt" 2>/dev/null
 		for log in "$logs"/app.txt "$logs"/build*.txt "$logs"/worker.txt "$logs"/make*.txt "$logs"/later.txt "$logs"/game*.txt; do
 			[ -f "$log" ] || continue
 			name=$(basename "$log" .txt)
@@ -148,6 +149,7 @@ long() { # name, what to look for in the log to show progress, command...
 	local log=$logs/$1.txt show=$2 start line pid; shift 2
 	start=$(date +%s)
 	"$@" > "$log" 2>&1 < /dev/null & pid=$!
+	took=$(basename "$log" .txt)
 	trap 'kill $pid 2>/dev/null; echo; exit 130' INT
 	while [ -n "$window" ] && kill -0 $pid 2>/dev/null; do
 		line=$(tail -c 4000 "$log" 2>/dev/null | grep -aoE "$show" | tail -1 | cut -c1-60)
@@ -155,8 +157,11 @@ long() { # name, what to look for in the log to show progress, command...
 		sleep 2
 	done
 	say
-	wait $pid
+	wait $pid; result=$?
+	clock "$took" $start
+	return $result
 }
+clock() { echo "$1: $(( $(date +%s) - $2 )) s" >> "$logs/times.txt"; } # a step and when it began. What it took goes into the report
 
 [ "$(uname)" = Darwin ] || stop "this is for a Mac."
 mine=$(number < "$from/package.txt")
@@ -233,6 +238,8 @@ close_it() {
 }
 open_already="Earth Zoomies is open already, or an earlier flight hangs without a window."
 if [ "$1" = --close ]; then close_it; exit; fi
+# After a flight a window may still be making the rest of the land and the wonders. Whoever wants to fly comes first: that goes on afterwards.
+if ps -ax -o command= 2>/dev/null | grep -v grep | grep "MacOS/UnrealEditor.*EarthZoomies.uproject" | grep -q -e '-run=pythonscript'; then close_it; fi
 if [ -n "$(running)" ]; then
 	if [ "$1" = --ready ]; then note running; echo running; exit
 	elif [ -n "$window" ]; then
@@ -248,20 +255,22 @@ built_from() { cat "$home/package.txt" "$engine/Engine/Build/Build.version" | ck
 made_from() { (cd "$home/Plugins" && cat Zoomies*/Content/Python/*_setup.py; find Zoomies*/Art ZoomiesShowcase/Content/Place -type f ! -name layout.bin -exec wc -c {} + 2>/dev/null | sort) | cksum; }
 built() { [ "$(built_from)" = "$(cat "$home/Saved/built.txt" 2>/dev/null)" ]; }
 made() { [ "$(made_from)" = "$(cat "$home/Saved/made.txt" 2>/dev/null)" ]; }
-# The finely built land comes in square kilometers, and each takes this Mac some minutes. The first ones are made before he flies,
-# the others after it. This file says how many are left.
+# The finely built land comes in square kilometers, and each of them takes this Mac some minutes, as each wonder does. The first ones
+# are made before he flies, the others after it. This file says in words what is left.
 later=$home/Saved/later.txt
 make_all() { # name of the log, more words for Unreal
-	local log=$1 left; shift
+	local log=$1; shift
 	long $log 'Earth Zoomies: .*' "$editor" "$project" -run=pythonscript "-script=$home/Plugins/ZoomiesCore/Content/Python/zoomies_make_all.py" \
 		-unattended "$@" -nosplash -skipminspeccheck -stdout -FullStdOutLogOutput
-	left=$(sed -n 's/.*Earth Zoomies: land left to make: //p' "$logs/$log.txt" | tail -1 | tr -d '\r')
+	tr -d '\r' < "$logs/$log.txt" | sed -nE -e 's/.*Earth Zoomies: land left to make: ([0-9]+)$/\1 more square kilometers around the test area/p' \
+		-e 's/.*Earth Zoomies: wonders left to make: ([0-9]+)$/\1 more wonders/p' > "$later.new"
 	# Without the last line Unreal stopped on the way, and what was left still is.
-	if [ -n "$left" ]; then echo "$left" > "$later"; elif grep -q 'Earth Zoomies: not made: ' "$logs/$log.txt"; then rm -f "$later"; fi
+	if [ -s "$later.new" ]; then mv -f "$later.new" "$later"; elif grep -q 'Earth Zoomies: not made: ' "$logs/$log.txt"; then rm -f "$later"; fi
+	rm -f "$later.new"
 }
 
-# Wonders are downloads of their own. This says one line for each that it adds. They wait for a first flight that works.
-wonders=
+# Wonders are downloads of their own. This says one line for each that it adds.
+wonders=yes
 add_wonders() { [ -z "$wonders" ] || [ ! -d "$home/Plugins/ZoomiesWonders" ] || bash "$home/Plugins/ZoomiesWonders/add_packs.sh" "$HOME/Downloads" "$home/Plugins/ZoomiesWonders/Art"; }
 
 if [ -z "$window" ]; then
@@ -289,43 +298,78 @@ xcrun metal --version >/dev/null 2>&1 || stop "Xcode's Metal Toolchain is missin
 if [ -d "$home" ] && [ ! -f "$home/package.txt" ]; then
 	stop "there is a folder $home that isn't mine." "Move it or rename it, then run this again."
 fi
-if [ "$from" != "$home" ]; then
-	have=$(number 2>/dev/null < "$home/package.txt")
-	[ "${mine:-0}" -ge "${have:-0}" ] || stop "this is an older download, number $mine. You have number $have already." "Run the newest one, or double-click Earth Zoomies Unreal."
-	free=$(( $(df -Pk "$HOME" | awk 'NR==2 { print $4 }') / 1048576 ))
-	needed=$(( $([ -d "$home/Binaries" ] && echo 5 || echo 15) + 2 * $(ls -d "$from"/Plugins/ZoomiesShowcase/Content/Place/p_* 2>/dev/null | wc -l) ))
-	[ "$free" -ge $needed ] || stop "there are only $free GB free. This needs about $needed GB."
-	mkdir -p "$home/Saved" && { [ -f "$home/package.txt" ] || cp "$from/package.txt" "$home/"; } || stop "I couldn't write to $home."
-	take_turn
-	say "Copying the game to $home"
-	cp "$from/package.txt" "$home/" || stop "I couldn't write to $home."
-	# Code that is gone in a newer package has to go here too. Everything made on this Mac stays, so only what changed is built again.
-	rm -rf "$home/Source"
-	# Unreal builds every plugin it finds here. One that this package doesn't have goes aside, with the wonders that were added to it.
-	aside=$home/Saved/unused
-	for plugin in "$home"/Plugins/Zoomies*; do
-		[ -d "$plugin" ] && [ ! -d "$from/Plugins/$(basename "$plugin")" ] || continue
-		rm -rf "$aside/$(basename "$plugin")"; mkdir -p "$aside"; mv "$plugin" "$aside/"
-	done
-	for plugin in "$from"/Plugins/*; do
-		plugin=$(basename "$plugin")
-		[ -d "$home/Plugins/$plugin" ] || [ ! -d "$aside/$plugin" ] || mv "$aside/$plugin" "$home/Plugins/"
-		rm -rf "$home/Plugins/$plugin/Source" "$home/Plugins/$plugin/Content/Place"
-	done
-	cp -Rp "$from/." "$home/" || stop "the copy didn't work. Is the disk full?"
-	case $from in "$home"/Saved/new/*) rm -rf "$home/Saved/new" ;; esac
-else take_turn
-fi
-# The land comes packed, and grows from 0.2 to 3.7 GB (pack_land.py). If this stops halfway, the next start does it again.
 land=$home/Plugins/ZoomiesShowcase/Content/Place
-if [ -f "$land/land.tar.xz" ]; then
+unpack() { # The land comes packed, and grows from 0.2 to 3.7 GB (pack_land.py). If this stops halfway, the next start does it again.
+	[ -f "$land/land.tar.xz" ] || return 0
 	say "Unpacking the land"
 	/usr/bin/tar -xf "$land/land.tar.xz" -C "$land" || stop "the land couldn't be unpacked. Is the disk full? If not, please download this again."
 	rm -f "$land/land.tar.xz"
+}
+# An update (make_update.py) holds only what is new, and the sizes and names of all files. This lists what neither it nor this Mac has.
+sizes() { (cd "$1" && find . -type f -exec wc -c {} + 2>/dev/null | sed -nE 's#^ *([0-9]+) \./#\1 #p' | LC_ALL=C sort); }
+missing() { { sizes "$from"; [ ! -d "$home/Plugins" ] || sizes "$home"; } | LC_ALL=C sort -u | LC_ALL=C comm -13 - "$work/files.txt"; }
+began=$(date +%s)
+if [ "$from" != "$home" ]; then
+	have=$(number 2>/dev/null < "$home/package.txt")
+	[ "${mine:-0}" -ge "${have:-0}" ] || stop "this is an older download, number $mine. You have number $have already." "Run the newest one, or double-click Earth Zoomies Unreal."
+	base= work=
+	if [ -f "$from/files.txt" ]; then
+		base=$(sed -n '1s/^update to //p' "$from/files.txt")
+		work=$(mktemp -d) && sed 1d "$from/files.txt" | LC_ALL=C sort > "$work/files.txt" || stop "I couldn't read the download."
+		[ -n "$(missing | head -1)" ] || base=
+		if [ -n "$base" ]; then # this Mac doesn't have all of the older number that the update builds on, but perhaps its download
+			old=$(ls -d "$HOME/Downloads/Earth-Zoomies-Unreal-$base"*/start.sh 2>/dev/null | head -1); old=${old%/start.sh}
+			zip=$(ls "$HOME/Downloads/Earth-Zoomies-Unreal-$base"*.zip 2>/dev/null | head -1)
+			[ -n "$old$zip" ] || stop "this is an update to number $base, and number $base isn't complete on this Mac." "Please download number $base too, leave it in Downloads, then run this again."
+		fi
+	fi
+	free=$(( $(df -Pk "$HOME" | awk 'NR==2 { print $4 }') / 1048576 ))
+	needed=$(( $([ -d "$home/Binaries" ] && echo 5 || echo 15) + 2 * $(ls -d "$from"/Plugins/ZoomiesShowcase/Content/Place/p_* 2>/dev/null | wc -l) ))
+	[ -z "$base" ] || needed=33
+	[ "$free" -ge $needed ] || stop "there are only $free GB free. This needs about $needed GB."
+	mkdir -p "$home/Saved" && { [ -f "$home/package.txt" ] || cp "$from/package.txt" "$home/"; } || stop "I couldn't write to $home."
+	take_turn
+	# Code that is gone in a newer package has to go here too. Everything made on this Mac stays, so only what changed is built again.
+	clear_code() { # the package that comes
+		rm -rf "$home/Source"
+		# Unreal builds every plugin it finds here. One that this package doesn't have goes aside, with the wonders that were added to it.
+		aside=$home/Saved/unused
+		for plugin in "$home"/Plugins/Zoomies*; do
+			[ -d "$plugin" ] && [ ! -d "$1/Plugins/$(basename "$plugin")" ] || continue
+			rm -rf "$aside/$(basename "$plugin")"; mkdir -p "$aside"; mv "$plugin" "$aside/"
+		done
+		for plugin in "$1"/Plugins/*; do
+			plugin=$(basename "$plugin")
+			[ -d "$home/Plugins/$plugin" ] || [ ! -d "$aside/$plugin" ] || mv "$aside/$plugin" "$home/Plugins/"
+			rm -rf "$home/Plugins/$plugin/Source" "$home/Plugins/$plugin/Content/Place"
+		done
+	}
+	if [ -n "$base" ]; then
+		say "Copying number $base to $home, which this update builds on"
+		[ -n "$old" ] || { unzip -q "$zip" -d "$work/old" && old=$(dirname "$(ls "$work"/old/*/start.sh)"); } || stop "$(basename "$zip") can't be opened. Please download number $base again."
+		clear_code "$old"
+		cp -Rp "$old/." "$home/" || stop "the copy didn't work. Is the disk full?"
+		unpack
+		[ -z "$(missing | head -1)" ] || stop "number $base isn't complete." "Please download it again, leave it in Downloads, then run this again."
+	fi
+	say "Copying the game to $home"
+	cp "$from/package.txt" "$home/" || stop "I couldn't write to $home."
+	if [ -n "$work" ]; then # away with the files that this number doesn't have any more
+		(cd "$home" && find Source Plugins/*/Source Plugins/*/Content/Python Plugins/*/Content/Place -type f ! -name '*.pyc' 2>/dev/null) | LC_ALL=C sort > "$work/here.txt"
+		cut -d ' ' -f 2- "$work/files.txt" | LC_ALL=C sort | LC_ALL=C comm -23 "$work/here.txt" - | while IFS= read -r gone; do rm -f "$home/$gone"; done
+	else clear_code "$from"
+	fi
+	cp -Rp "$from/." "$home/" || stop "the copy didn't work. Is the disk full?"
+	[ -z "$work" ] || rm -rf "$work"
+	case $from in "$home"/Saved/new/*) rm -rf "$home/Saved/new" ;; esac
+else take_turn
 fi
+unpack
 add_wonders
 mkdir -p "$logs"
 rm -f "$logs"/build*.txt "$logs"/worker.txt "$logs"/make*.txt
+{ tail -n 200 "$logs/times.txt" 2>/dev/null; echo; echo "number $(number < "$home/package.txt"), $(date)"; } > "$logs/times.new"; mv -f "$logs/times.new" "$logs/times.txt"
+clock "copying and unpacking" $began
 date > "$home/Saved/began.txt"
 caffeinate -i -w $$ 2>/dev/null &
 
@@ -375,11 +419,11 @@ fi
 
 # ---- Materials, the flyer, music. When Unreal stops in one of them, the others are still made.
 if ! made || [ -s "$home/Saved/missing.txt" ]; then
-	say "2 of 3  Making the flyer, the materials, the music and the test area. This happens once and can take 10 to 25 minutes." "        Your Mac works hard meanwhile. Leave it plugged in and this window open."
+	say "2 of 3  Making what is new of the flyer, the materials, the music, the wonders and the test area. The first time can take 10 to 25 minutes, later a few." "        Your Mac works hard meanwhile. Leave it plugged in and this window open."
 	# Unreal needs the graphics chip to compile a material. If that is what it can't do, the game compiles them itself later.
 	skip= try=1 draw=-AllowCommandletRendering
 	while :; do
-		ZOOMIES_SKIP=$skip ZOOMIES_MINUTES=12 make_all make$try $draw
+		ZOOMIES_SKIP=$skip ZOOMIES_MINUTES=0 make_all make$try $draw
 		missing=$(sed -n 's/.*Earth Zoomies: not made: //p' "$logs/make$try.txt" | tail -1 | tr -d '\r')
 		[ -z "$missing" ] || break
 		last=$(sed -nE 's/.*Earth Zoomies: running ([A-Za-z_]+), .*/\1/p' "$logs/make$try.txt" | tail -1)
@@ -399,7 +443,7 @@ if ! made || [ -s "$home/Saved/missing.txt" ]; then
 		say "        Some parts couldn't be made: $missing" "        The game opens without them, and the file for me will say why."
 	fi
 else
-	say "2 of 3  The flyer, the materials, the music and the test area are made already."
+	say "2 of 3  The flyer, the materials, the music, the wonders and the test area are made already."
 fi
 fi
 
@@ -426,7 +470,7 @@ part_of() { # a log of the game
 			Break) echo Laser; break ;;
 			Sound) echo FlightSound; break ;;
 			World) echo Homes; break ;;
-			Flyer|Laser|Music|Pace|Terrain|Showcase|Sky) echo $name; break ;;
+			Flyer|Laser|Music|Pace|Terrain|Showcase|Sky|Quest|Wonders) echo $name; break ;;
 		esac
 	done
 }
@@ -436,7 +480,7 @@ was_leaving() { # a log of the game: the player had quit already, and only then 
 called() { # a part, in words
 	case $1 in
 		Flyer) echo "the look of the flyer" ;; Laser) echo "the laser" ;; FlightSound) echo "the sound of flying" ;; Music) echo "the music" ;;
-		Homes) echo "the homes" ;; Pace) echo "the settings for speed" ;; Terrain) echo "the hills" ;; Showcase) echo "the test area" ;; Sky) echo "the clouds" ;; *) echo "everything but the ground and flying" ;;
+		Homes) echo "the homes" ;; Pace) echo "the settings for speed" ;; Terrain) echo "the hills" ;; Showcase) echo "the test area" ;; Sky) echo "the clouds" ;; Quest) echo "the quest" ;; Wonders) echo "the wonders" ;; *) echo "everything but the ground and flying" ;;
 	esac
 }
 [ -n "$wonders" ] && without= || without=-NoWonders
@@ -460,7 +504,7 @@ while :; do
 		stop "The game closed by itself (code $code)." "Please send me this file, it says what happened:" "" "   $report"
 	fi
 	if [ -n "$part" ]; then without="$without -No$part" left="${left:+$left, }$(called $part)"
-	else without="-NoWonders -NoFlyer -NoLaser -NoFlightSound -NoMusic -NoHomes -NoPace -NoShowcase -NoSky" left=$(called all); fi
+	else without="-NoQuest -NoWonders -NoFlyer -NoLaser -NoFlightSound -NoMusic -NoHomes -NoPace -NoShowcase -NoSky" left=$(called all); fi
 	try=$((try + 1))
 	say "        The game stopped. Opening it again without ${left}." "        If macOS or Unreal shows a window about the crash, you can close it."
 	[ -n "$window" ] || osascript -e "display notification \"Opening again without ${left}.\" with title \"Earth Zoomies\"" 2>/dev/null
@@ -470,11 +514,12 @@ write_report "the end, code $code${left:+, left out: $left}"
 [ -z "$left" ] || say "This flight was without $left, because the game stopped in it."
 say "Done flying. Please send me a screenshot and this file, which holds the frame rate:" "" "   $report"
 
-# ---- The rest of the land, when nobody is waiting for it
+# ---- The rest of the land and the wonders, when nobody is waiting for them
 if [ -n "$window" ] && [ -s "$later" ]; then
-	count=$(cat "$later")
-	say "One more thing, and you don't have to wait for it: your Mac now makes $count more square kilometers around the test area for your next flight." \
-		"You can close this window at any time. What is left goes on after the next flight."
+	# Number 9 and older wrote only how many square kilometers.
+	rest=$(sed -E -e 's/^[0-9]+$/& more square kilometers around the test area/' -e 's/^(1 more .*)s( around|$)/\1\2/' "$later" | awk '{ all = all (NR > 1 ? " and " : "") $0 } END { print all }')
+	say "One more thing, and you don't have to wait for it: your Mac now makes $rest for your next flight." \
+		"You can close this window, or open the game again, at any time. What is left goes on after the next flight."
 	trap 'kill $pid 2>/dev/null; exit 129' HUP
 	make_all later -AllowCommandletRendering
 	[ -s "$later" ] && say "That didn't finish. It goes on after the next flight." || say "All of it is made."

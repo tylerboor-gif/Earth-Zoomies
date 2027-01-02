@@ -20,7 +20,8 @@ namespace
 	/** White letters that stay readable over snow: a soft dark edge instead of a box. */
 	TSharedRef<STextBlock> OnPicture(const TAttribute<FText>& Words, FSlateFontInfo Font, const FLinearColor& Colour)
 	{
-		Font.OutlineSettings = FFontOutlineSettings(Font.Size > 20 ? 2 : 1, FLinearColor(0.002f, 0.004f, 0.008f, 0.55f));
+		// Small words need the darker edge, or they vanish over sunlit stone.
+		Font.OutlineSettings = FFontOutlineSettings(2, FLinearColor(0.002f, 0.004f, 0.008f, Font.Size > 30 ? 0.55f : 0.8f));
 		return SNew(STextBlock).Text(Words).Font(Font).ColorAndOpacity(Colour).ShadowOffset(FVector2D(0, 2)).ShadowColorAndOpacity(FLinearColor(0, 0, 0, 0.45f));
 	}
 
@@ -50,7 +51,7 @@ namespace
 				FSlateDrawElement::MakeGradient(Out, Layer, Geometry.ToPaintGeometry(FVector2f(Size.X, Height), FSlateLayoutTransform(FVector2f(0, Top))), Stops, Orient_Horizontal);
 			};
 			Band(0, 150, 0.42f, 0.16f, 0.0f);
-			Band(Size.Y - 260, 260, 0.0f, 0.18f, 0.52f);
+			Band(Size.Y - 260, 260, 0.0f, 0.22f, 0.62f);
 			return Layer;
 		}
 	};
@@ -142,12 +143,12 @@ void SZoomiesFlightView::Construct(const FArguments& Args)
 						FNumberFormattingOptions One;
 						One.SetMinimumFractionalDigits(1).SetMaximumFractionalDigits(1);
 						return FText::Format(LOCTEXT("Mach", "{0}, Mach {1}"), Unit, FText::AsNumber(Mach, &One));
-					}), L().Medium(22), L().Paper)
+					}), L().Bold(22), L().Paper)
 				]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom).Padding(0, 0, 0, 5)
 				[ OnPicture(TAttribute<FText>::CreateSP(this, &SZoomiesFlightView::HeightText), L().Big(54), L().Paper) ]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom).Padding(8, 0, 0, 15)
-				[ OnPicture(TAttribute<FText>::CreateSP(this, &SZoomiesFlightView::HeightUnit), L().Medium(22), L().Paper) ]
+				[ OnPicture(TAttribute<FText>::CreateSP(this, &SZoomiesFlightView::HeightUnit), L().Bold(22), L().Paper) ]
 			])
 		]
 		// One key at a time, or a line from the game. Below his feet when he stands; in flight a long speed needs that room.
@@ -177,8 +178,8 @@ void SZoomiesFlightView::Construct(const FArguments& Args)
 		]
 		+ SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Bottom).Padding(0, 0, 24, 14)
 		[
-			Fading([this] { return Now.bShow ? FMath::GetMappedRangeValueClamped(FVector2f(6.0f, 8.0f), FVector2f(0.95f, 0.6f), CreditAge) : 0.0f; }, SNew(SBox)
-			[ OnPicture(TAttribute<FText>::CreateLambda([this] { return Now.Credit; }), L().Medium(14), L().Paper) ])
+			Fading([this] { return Now.bShow ? FMath::GetMappedRangeValueClamped(FVector2f(6.0f, 8.0f), FVector2f(1.0f, 0.85f), CreditAge) : 0.0f; }, SNew(SBox)
+			[ OnPicture(TAttribute<FText>::CreateLambda([this] { return Now.Credit; }), L().Medium(15), L().Paper) ])
 		]
 	];
 }

@@ -6,12 +6,15 @@ import { CARS, parkedCar, pickCar } from '../src/cars/parking.js'
 import { fillRings, fillShapes } from '../src/yards/outline.js'
 import { groundAt } from './paths.js'
 import { Skin } from './skin.js'
+import { spread } from '../src/yards/spread.js'
 
 // Metres: a bay, and how far from the middle of its lane it begins.
 const WIDE = 2.7, DEEP = 5.3, AWAY = 3.5, LANE = 1.6
 const ROADS = { motorway: 13, trunk: 11, primary: 12, secondary: 10, tertiary: 9, minor: 7.5, service: 4 }
 // How many bays side by side make a row, how full a lane has to be that the map does not call an aisle, and how many cars stand in a tile at most.
 const ROW = 4, BUSY = .3, MOST = 1400
+// Where the map does not call it an aisle, cars stand in rows only this close to a building of some size, metres and square metres: a lane through fields has furrows beside it.
+const BY = 60, LARGE = 600
 
 /**
  * photo: { size, pixels: blue, green, red, 255 } as it came, near: its infrared, half as fine. land: see clearYards().
@@ -35,10 +38,11 @@ export function findBays({ size, pixels }, near, { rings, streets, wide }) {
     const a = points[k], long = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, p = (b[0] - a[0]) / long * across / 4, q = (b[1] - a[1]) / long * across / 4
     return [[a[0] / 2 - p - q, a[1] / 2 - q + p], [b[0] / 2 + p - q, b[1] / 2 + q + p], [b[0] / 2 + p + q, b[1] / 2 + q - p], [a[0] / 2 - p + q, a[1] / 2 - q - p]]
   }))
-  const taken = Uint8Array.from(fillShapes(parts, side, side), value => value > .5 ? 1 : 0)
+  const taken = spread(Uint8Array, fillShapes(parts, side, side), value => value > .5 ? 1 : 0), large = []
   for (let i = 0; i < rings.length; i += rings[i] * 2 + 1) {
     const ring = Array.from({ length: rings[i] }, (_, k) => [rings[i + 1 + k * 2] * side, rings[i + 2 + k * 2] * side]), xs = ring.map(([x]) => x), ys = ring.map(([, y]) => y)
     const left = Math.max(0, Math.floor(Math.min(...xs))), top = Math.max(0, Math.floor(Math.min(...ys))), across = Math.min(side, Math.ceil(Math.max(...xs)) + 1) - left, down = Math.min(side, Math.ceil(Math.max(...ys)) + 1) - top
+    if (ring.reduce((sum, [x, y], k) => { const [p, q] = ring[(k + 1) % ring.length]; return sum + x * q - p * y }, 0) ** 2 > (2 * LARGE * (metre / 2) ** 2) ** 2) large.push([xs, ys].flatMap(list => [Math.min(...list) * 2 - BY * metre, Math.max(...list) * 2 + BY * metre]))
     if (across < 1 || down < 1) continue
     fillRings([ring.map(([x, y]) => [x - left, y - top])], across, down).forEach((value, k) => { if (value > 127) taken[(top + (k / across | 0)) * side + left + k % across] = 1 })
   }
@@ -50,6 +54,7 @@ export function findBays({ size, pixels }, near, { rings, streets, wide }) {
   const toneAt = (x, y) => { const i = (Math.floor(y) * size + Math.floor(x)) * 4; return [pixels[i + 2], pixels[i + 1], pixels[i]] }
   // A lane through a field has crops beside it, which look like one long row of cars. In a car park some bays are empty, and look like the lane.
   const lot = row => { const full = row.filter(bay => bay.full).length / row.length; return full >= BUSY && full <= 1 - BUSY }
+  const visited = ({ x, y }) => large.some(([west, east, north, south]) => x > west && x < east && y > north && y < south)
   const middle = list => list.sort((a, b) => a - b)[list.length >> 1]
   for (const { points, aisle } of lanes) for (let k = 1; k < points.length; k++) {
     const [a, b] = [points[k - 1], points[k]], long = Math.hypot(b[0] - a[0], b[1] - a[1]), dx = (b[0] - a[0]) / long, dy = (b[1] - a[1]) / long
@@ -65,8 +70,9 @@ export function findBays({ size, pixels }, near, { rings, streets, wide }) {
       const nx = -dy * way, ny = dx * way
       let row = []
       const finish = () => {
-        if (row.length >= ROW && (aisle || lot(row))) {
-          for (const { x, y, full } of row) {
+        const real = aisle ? row : row.length >= ROW && lot(row) ? row.filter(visited) : []
+        if (real.length >= ROW) {
+          for (const { x, y, full } of real) {
             found.push(x / size, y / size, nx, -ny, full ? 1 : 0, (x * 12.9898 + y * 78.233) % 1)
             for (let s = -WIDE / 2; s <= WIDE / 2; s += .5) for (let t = -DEEP / 2; t <= DEEP / 2; t += .5) taken[Math.floor((y + (dy * s + ny * t) * metre) / 2) * side + Math.floor((x + (dx * s + nx * t) * metre) / 2)] = 1
           }

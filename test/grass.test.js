@@ -26,7 +26,7 @@ test('grass has fewer blades the further it is away, and stands on its square', 
 })
 
 test('no grass grows on a street as it is drawn', () => {
-  const road = { position: new Float32Array([-1000, 10, 5, 1000, 10, 5, 1000, -10, 5, -1000, -10, 5]), indices: new Uint32Array([0, 1, 2, 0, 2, 3]) }, bits = stoneOf([road], 2000, 2000)
+  const road = { position: new Float32Array([-1000, 10, 5, 1000, 10, 5, 1000, -10, 5, -1000, -10, 5]), indices: new Uint32Array([0, 1, 2, 0, 2, 3]) }, { stone: bits } = stoneOf([road], 2000, 2000)
   assert.equal(grown(bits, 1000, 2048), 1)
   assert.equal(grown(bits, 1000, 2080), 0)
   const pixels = new Uint8Array(64 * 64 * 4)

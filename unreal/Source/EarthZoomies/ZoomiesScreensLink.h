@@ -32,6 +32,12 @@ public:
 	virtual void ResetControls() override;
 	virtual TArray<FZoomiesCredit> GetCredits() override;
 
+	virtual TOptional<FZoomiesScreenQuest> GetQuest() const override;
+	virtual void DoQuest() override;
+	virtual void DoOtherQuest() override;
+	virtual void StartQuestOver() override;
+	virtual void SetGiftOn(bool bOn) override;
+
 	virtual bool HasGoogleKey() const override { return bHasKey; }
 	virtual FText SaveGoogleKey(const FString& Key) override;
 	virtual void RemoveGoogleKey() override;

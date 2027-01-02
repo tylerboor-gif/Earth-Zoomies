@@ -27,6 +27,9 @@ step python3 s17_marks.py
 step python3 s17b_lanes.py
 step python3 s9b_bridge.py
 step env PLANNED=1 python3 s9_fields.py
+# a path to every front door, which needs the height of the lawn there
+step python3 s9c_paths.py
+step env AGAIN=1 PLANNED=1 python3 s9_fields.py
 step python3 s10_ground.py
 step python3 s11_maps.py "$TOP/p_$PIECE"
 step python3 s12_trees.py
@@ -35,6 +38,7 @@ step python3 s13b_learn.py
 step python3 s13c_lines.py
 step python3 s18_chimneys.py
 step python3 s15_roofcolor.py
+step python3 s11b_beds.py "$TOP/p_$PIECE"
 step python3 assemble.py "$TOP"
 [ -n "$KEEP" ] || { rm -f "$W"/{mosaic,prob,intensity,lidar}.npy "$W"/{masks,fence_seen}.npz; flock "$W/../heavy.lock" python3 tidy.py; }     # what assemble.py needs stays, packed, so that a new rule for houses or plants takes three minutes
 echo "$PIECE done in $(((SECONDS-T0)/60)) min $(((SECONDS-T0)%60)) s"

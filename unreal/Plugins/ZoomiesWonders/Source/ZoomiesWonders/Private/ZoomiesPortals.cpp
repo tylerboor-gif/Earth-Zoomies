@@ -10,6 +10,7 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Misc/PackageName.h"
+#include "Misc/Paths.h"
 #include "WonderGate.h"
 #include "WonderList.h"
 #include "ZoomiesCoreLog.h"
@@ -85,7 +86,9 @@ void UZoomiesPortals::OnWorldBeginPlay(UWorld& World)
 	for (int32 Index = 0; Index < All.Num(); ++Index)
 	{
 		// The setup script writes the book last, so where it is, the rest is too.
-		if (FPackageName::DoesPackageExist(BookOf(All[Index]))) Here.Add(Index);
+		// The setup script writes this note last. Without it, a wonder whose making was broken off would open half empty.
+		const FString Note = FPackageName::LongPackageNameToFilename(FString::Printf(TEXT("/ZoomiesWonders/%s/made"), All[Index].Id), TEXT(".sum"));
+		if (FPaths::FileExists(Note) && FPackageName::DoesPackageExist(BookOf(All[Index]))) Here.Add(Index);
 	}
 	UE_LOG(LogZoomies, Log, TEXT("Wonders on this computer: %d of %d"), Here.Num(), All.Num());
 }
@@ -128,6 +131,11 @@ void UZoomiesPortals::Tick(float Seconds)
 		LookAround(At);
 	}
 	const bool bWhole = Wonder && Wonder->IsWhole();
+	if (bWhole && Began > 0)
+	{
+		UE_LOG(LogZoomies, Log, TEXT("%s stands after %.1f s"), AllWonders()[Prepared].Id, FPlatformTime::Seconds() - Began);
+		Began = 0;
+	}
 	if (Gates) Gates->SetOpen(bWhole && Prepared == Near ? 1 : 0);
 
 	if (bHasLast && FVector::DistSquared(Last, At) < FMath::Square(LongStep) && Now > QuietUntil)
@@ -211,6 +219,7 @@ void UZoomiesPortals::Prepare(int32 Index)
 	if (Prepared == Index) return;
 	Forget();
 	Prepared = Index;
+	Began = FPlatformTime::Seconds();
 	const FString Path = BookOf(AllWonders()[Index]);
 	Loading = UAssetManager::GetStreamableManager().RequestAsyncLoad(
 		FSoftObjectPath(FString::Printf(TEXT("%s.%s"), *Path, *FPackageName::GetShortName(Path))),
@@ -282,8 +291,8 @@ void UZoomiesPortals::Enter(bool bLow, int32 Way, const FVector& At)
 	const FTransform New(FRotationMatrix::MakeFromZX(FVector::UpVector, Passage.Heading).ToQuat(), Passage.To);
 	Passage.OldToNew = Old.Inverse() * New;
 
-	Words = FText::FromString(Facts.Title);
-	WordsUntil = GetWorld()->GetTimeSeconds() + 6;
+	Words = FText::Format(LOCTEXT("Inside", "{0}. The blue gate behind you leads back"), FText::FromString(Facts.Title));
+	WordsUntil = GetWorld()->GetTimeSeconds() + 9;
 	QuietUntil = GetWorld()->GetTimeSeconds() + 0.5;
 	UE_LOG(LogZoomies, Log, TEXT("Into %s"), Facts.Id);
 	OnPassed.Broadcast(Passage);
@@ -308,11 +317,15 @@ void UZoomiesPortals::GoBack(const FVector& At)
 	FZoomiesPassage Passage;
 	Passage.To = Stands.TransformPositionNoScale(Middle * 100 + Away * 6000);
 	Passage.Heading = Stands.TransformVectorNoScale(Away);
+	// Today's Babylon has houses where the low gate lets him out. Above their roofs, not in a room.
+	const FVector Up = Earth->UpAt(Passage.To);
+	FHitResult Roof;
+	if (Earth->FindGround(Passage.To + Up * 60000, Roof, Gates, 1000)) Passage.To += Up * FMath::Max(0.0, FVector::DotProduct(Roof.ImpactPoint - Passage.To, Up) + 2500);
 	const APawn* Him = GetWorld()->GetFirstPlayerController()->GetPawn();
 	FVector Going = FVector::VectorPlaneProject(Him->GetVelocity(), FVector::UpVector);
 	if (Going.Size() < 100) Going = WonderSpace::Flat(Facts.Outward);
 	const FTransform Old(FRotationMatrix::MakeFromZX(FVector::UpVector, Going).ToQuat(), At);
-	const FTransform New(FRotationMatrix::MakeFromZX(Earth->UpAt(Passage.To), Passage.Heading).ToQuat(), Passage.To);
+	const FTransform New(FRotationMatrix::MakeFromZX(Up, Passage.Heading).ToQuat(), Passage.To);
 	Passage.OldToNew = Old.Inverse() * New;
 
 	Leave();
@@ -343,6 +356,7 @@ TArray<FZoomiesVisit> UZoomiesPortals::GetVisits() const
 	return Visits;
 }
 
+bool UZoomiesPortals::IsOpen() const { return !IsInside() && Near != INDEX_NONE && Near == Prepared && Wonder && Wonder->IsWhole(); }
 FName UZoomiesPortals::GetInside() const { return IsInside() ? FName(AllWonders()[Inside].Id) : FName(); }
 FTransform UZoomiesPortals::GetStage() const { return FTransform(Stage); }
 

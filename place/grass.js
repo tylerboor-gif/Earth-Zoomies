@@ -116,3 +116,14 @@ export function turf(form) {
   }
   return { position: new Float32Array(position), uv: new Float32Array(uv), normal: new Float32Array(normal), colour: new Uint8Array(colour), indices: new Uint32Array(indices), sections: [{ slot: SLOTS.indexOf('Grass'), first: 0, count: indices.length }] }
 }
+
+/** No blade grows in a pool or on its rim. pools: see findPools(). */
+export function leavePools(bits, pools, wide, deep) {
+  for (const { u, v, ring } of pools) {
+    const far = Math.max(...ring) + 1, [left, right] = [u - far / wide, u + far / wide].map(value => Math.max(0, Math.min(FINE - 1, Math.floor(value * FINE)))), [top, bottom] = [v - far / deep, v + far / deep].map(value => Math.max(0, Math.min(FINE - 1, Math.floor(value * FINE))))
+    for (let y = top; y <= bottom; y++) for (let x = left; x <= right; x++) {
+      const east = ((x + .5) / FINE - u) * wide, north = (v - (y + .5) / FINE) * deep, k = (Math.atan2(north, east) / (2 * Math.PI) + 1) % 1 * ring.length, i = Math.floor(k), reach = ring[i % ring.length] * (1 - k + i) + ring[(i + 1) % ring.length] * (k - i)
+      if (Math.hypot(east, north) < reach + .6) bits[(y * FINE + x) >> 3] &= ~(1 << (x & 7))
+    }
+  }
+}

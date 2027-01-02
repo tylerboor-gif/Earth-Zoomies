@@ -2,7 +2,6 @@
 
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
-#include "PhysicsEngine/BodySetup.h"
 
 void UZoomiesWonderBook::AddPart(UStaticMesh* Mesh, const TArray<FTransform>& Places, const TArray<FLinearColor>& Tints, bool bSolid)
 {
@@ -28,6 +27,19 @@ void UZoomiesWonderBook::SetFlame(UStaticMesh* Mesh, UMaterialInterface* Look)
 	FlameLook = Look;
 }
 
+void UZoomiesWonderBook::SetBeyond(float Height, float From, UMaterialInterface* Look)
+{
+	BeyondHeight = Height;
+	BeyondFrom = From;
+	Beyond = Look;
+}
+
+void UZoomiesWonderBook::SetBeam(UStaticMesh* Mesh, UMaterialInterface* Look)
+{
+	BeamMesh = Mesh;
+	BeamLook = Look;
+}
+
 void UZoomiesWonderBook::SetAir(FRotator SunWay, FLinearColor SunColor, float SunLux, FLinearColor Fog, float FogDensity, bool bAtNight)
 {
 	Sun = SunWay;
@@ -36,22 +48,4 @@ void UZoomiesWonderBook::SetAir(FRotator SunWay, FLinearColor SunColor, float Su
 	Haze = Fog;
 	HazeDensity = FogDensity;
 	bNight = bAtNight;
-}
-
-bool UZoomiesWonderBook::MakeSolid(UStaticMesh* Mesh)
-{
-#if WITH_EDITOR
-	if (!Mesh) return false;
-	Mesh->CreateBodySetup();
-	UBodySetup* Body = Mesh->GetBodySetup();
-	if (!Body) return false;
-	Body->Modify();
-	Body->CollisionTraceFlag = CTF_UseComplexAsSimple;
-	Body->InvalidatePhysicsData();
-	Body->CreatePhysicsMeshes();
-	Mesh->MarkPackageDirty();
-	return true;
-#else
-	return false;
-#endif
 }

@@ -116,3 +116,14 @@ test('every kind has a model whose triangles stay inside its own points', () => 
     assert.ok(plain.indices[1] < full.indices[1], id)
   }
 })
+
+test('no photograph plants a tree among the rocks far above the tree line', () => {
+  const place = regionAt(45.9795, 7.671), high = { ...paving, height: 3347 }
+  const sites = [{ u: .25, v: .25, radius: 3 }, { u: .75, v: .75, mapped: true }]
+  const photo = { sites, photoBox: [0, 0, 1, 1], leavesAt: () => 1, colourAt: () => ({ light: .5, warm: .5 }), cells }
+  // Only the one that somebody put on the map.
+  assert.equal(plantTrees(place, () => high, 1e6, photo).trees.length / 4, 1)
+  assert.ok(plantTrees(place, () => ({ ...high, height: 1900 }), 1e6, photo).trees.length / 4 > 100)
+  // A mapped wood may stand higher than the rule of thumb says.
+  assert.ok(plantTrees(place, () => ({ ...high, wood: 1 }), 1e6, photo).trees.length / 4 > 100)
+})

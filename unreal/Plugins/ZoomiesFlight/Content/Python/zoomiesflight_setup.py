@@ -3,7 +3,7 @@
 The shapes come from WaterFx.cpp and ImpactFx.cpp in Source/ZoomiesFlight/Core, and the look of the water from the browser game's src/flyer/water.js.
 Tests/water_look.mjs draws the same code in a browser, to look at it without Unreal, and Tests/impact_look.mjs the ground.
 """
-VERSION = 7
+VERSION = 9
 HOME = "/ZoomiesFlight/Materials"
 DEFAULTS = {"Size": 4.0, "Reach": 1.0, "Fade": 1.0}  # so that a preview shows something
 
@@ -172,7 +172,39 @@ float Deep(float2 q, float Size, float Reach, float Seed)
 }
 """
 GROUND = """
+// Soil: 0 hard, 1 under turf, 2 bare earth, -1 shingles on boards, -2 a flat roof. Tint: the colour of earth, rock or roof there, or nothing.
+float soft = saturate(Soil);
+float known = step(0.005f, Tint.r + Tint.g + Tint.b);
 float2 p = (Where - 0.5f) * 2.0f * Size;
+if (Soil < -0.5f)
+{
+    // The skin is torn off around him: shingles row by row, a flat roof in rags. Below it lies black felt, and then the boards, some of them broken.
+    float level = step(Soil, -1.5f);
+    float2 shingle = float2(0.30f, 0.145f);
+    float shift = 0.15f * frac(floor(p.y / shingle.y) * 0.5f) * 2.0f;
+    float2 middle = (floor((p + float2(shift, 0.0f)) / shingle) + 0.5f) * shingle - float2(shift, 0.0f);
+    float ragged = (F.Noise(p * 2.3f + Seed * 20.0f) - 0.5f) * 0.20f + (F.Noise(p * 9.0f + Seed * 9.0f) - 0.5f) * 0.08f;
+    float away = lerp(length(middle) / Size + (F.Noise(middle * 7.3f + Seed * 40.0f) - 0.5f) * 0.26f, length(p) / Size + ragged, level);
+    float torn = step(away, 0.33f * Reach);
+    float open = step(length(p) / Size + ragged, 0.24f * Reach);
+    float fine = F.Noise(p * 60.0f) * 0.6f + F.Noise(p * 17.0f) * 0.4f;
+    float plank = floor(p.y / 0.18f);
+    float gap = smoothstep(0.0f, 0.05f, frac(p.y / 0.18f)) * smoothstep(0.0f, 0.05f, 1.0f - frac(p.y / 0.18f));
+    float grain = F.Noise(float2(p.x * 3.0f + plank * 7.0f, p.y * 90.0f));
+    float3 wood = lerp(float3(0.20f, 0.125f, 0.065f), float3(0.40f, 0.27f, 0.15f), grain) * (0.7f + 0.5f * F.Noise(float2(plank * 3.7f + 0.5f, Seed * 30.0f))) * lerp(0.08f, 1.0f, gap);
+    float through = step(length(p * float2(0.75f, 1.0f)) / Size + (F.Noise(float2(plank * 5.3f + 0.5f, step(0.0f, p.x) * 9.0f + Seed * 50.0f)) - 0.5f) * 0.12f + (F.Noise(float2(p.x, p.y * 60.0f)) - 0.5f) * 0.03f, 0.10f * Reach);
+    wood = lerp(wood, float3(0.006f, 0.005f, 0.004f), through);
+    wood = lerp(wood, lerp(float3(0.13f, 0.125f, 0.115f), float3(0.23f, 0.22f, 0.20f), fine), level);
+    float3 felt = lerp(float3(0.014f, 0.014f, 0.015f), float3(0.035f, 0.034f, 0.034f), fine);
+    float3 under = lerp(felt, wood, open);
+    // Dust and grit that came off lies on what still holds.
+    float grime = (1.0f - smoothstep(0.25f, 0.85f, length(p) / Size)) * F.Noise(p * 5.0f + Seed * 15.0f) * 0.45f * Reach;
+    Opacity = max(torn * 0.98f, grime) * Fade;
+    Normal = float3(0.0f, 0.0f, 1.0f);
+    Roughness = 0.92f;
+    Specular = 0.2f;
+    return lerp(Tint * 0.45f, under, torn);
+}
 float r = length(p) / Size;
 float deep = F.Deep(p, Size, Reach, Seed);
 // The rim of a crack is chipped and catches the light on one side.
@@ -182,48 +214,68 @@ float cloud = F.Noise(p * 1.3f + Seed * 11.0f) * 0.6f + F.Noise(p * 3.7f) * 0.4f
 float powder = (1.0f - smoothstep(0.10f, 0.85f, r + (cloud - 0.5f) * 0.5f)) * (0.35f + 0.65f * grit) * Reach;
 float pit = (1.0f - smoothstep(0.05f, 0.20f, r + (cloud - 0.5f) * 0.12f)) * Reach;
 float3 dust = lerp(float3(0.30f, 0.27f, 0.23f), float3(0.46f, 0.43f, 0.38f), grit);
-float3 color = lerp(dust, float3(0.060f, 0.052f, 0.045f), pit * 0.75f);
-color = lerp(color, float3(0.42f, 0.39f, 0.35f), saturate(chip - deep) * 0.45f);
+dust = lerp(dust, Tint * lerp(0.85f, 1.4f, grit), known);
+float3 color = lerp(dust, lerp(float3(0.060f, 0.052f, 0.045f), Tint * 0.35f, known), pit * 0.75f);
+color = lerp(color, lerp(float3(0.42f, 0.39f, 0.35f), Tint * 1.5f, known), saturate(chip - deep) * 0.45f);
 float cover = max(powder * 0.62f, max(pit * 0.85f, saturate(chip - deep) * 0.4f));
-// In a lawn the turf is torn off around him, and crumbs of soil lie on the grass beyond.
+// In soil the top is torn off around him, and crumbs of soil lie on the grass beyond.
 float crumbs = F.Noise(p * 6.0f + 3.0f) * 0.36f + F.Noise(p * 17.0f) * 0.32f + F.Noise(p * 45.0f) * 0.32f;
 float pebbles = F.Noise(p * 38.0f + 8.0f) * 0.6f + F.Noise(p * 85.0f) * 0.4f;
 float bare = (1.0f - smoothstep(0.24f, 0.42f, r + (cloud - 0.5f) * 0.30f + (grit - 0.5f) * 0.10f)) * Reach;
 float thrown = smoothstep(0.50f, 0.60f, crumbs + 0.09f - r * 0.32f + (cloud - 0.5f) * 0.55f) * (1.0f - smoothstep(0.55f, 0.95f, r)) * Reach;
-float3 soil = lerp(float3(0.017f, 0.011f, 0.0065f), float3(0.074f, 0.047f, 0.028f), saturate(crumbs * 1.0f + (pebbles - 0.5f) * 1.5f - 0.05f));
+float bareTint = known * saturate(Soil - 1.0f);
+float3 soil = lerp(lerp(float3(0.017f, 0.011f, 0.0065f), Tint * 0.34f, bareTint), lerp(float3(0.074f, 0.047f, 0.028f), Tint * 0.95f, bareTint), saturate(crumbs * 1.0f + (pebbles - 0.5f) * 1.5f - 0.05f));
 soil *= 0.55f + 0.45f * smoothstep(0.32f, 0.50f, pebbles);
-color = lerp(color, soil, Soil);
-cover = lerp(cover, saturate(max(bare * 0.97f, thrown * 0.9f)), Soil);
-color = lerp(color, float3(0.010f, 0.009f, 0.008f), deep * lerp(1.0f, 0.45f * smoothstep(0.25f, 0.55f, crumbs), Soil));
-Opacity = saturate(max(cover, deep * lerp(0.97f, 0.6f, Soil))) * Fade * (1.0f - smoothstep(0.92f, 1.0f, r));
+color = lerp(color, soil, soft);
+cover = lerp(cover, saturate(max(bare * 0.97f, thrown * 0.9f)), soft);
+color = lerp(color, float3(0.010f, 0.009f, 0.008f), deep * lerp(1.0f, 0.45f * smoothstep(0.25f, 0.55f, crumbs), soft));
+Opacity = saturate(max(cover, deep * lerp(0.97f, 0.6f, soft))) * Fade * (1.0f - smoothstep(0.92f, 1.0f, r));
 float2 lump = float2(F.Noise(p * 17.0f + 0.3f) - F.Noise(p * 17.0f - 0.3f), F.Noise(p * 17.0f + 5.3f) - F.Noise(p * 17.0f + 4.7f)) * 1.3f;
-lump = (lump + float2(F.Noise(p * 42.0f + 0.3f) - F.Noise(p * 42.0f - 0.3f), F.Noise(p * 42.0f + 5.3f) - F.Noise(p * 42.0f + 4.7f)) * 1.1f) * Soil;
+lump = (lump + float2(F.Noise(p * 42.0f + 0.3f) - F.Noise(p * 42.0f - 0.3f), F.Noise(p * 42.0f + 5.3f) - F.Noise(p * 42.0f + 4.7f)) * 1.1f) * soft;
 Normal = normalize(float3((chip - deep) * 0.5f + lump.x, (chip - deep) * 0.35f + lump.y, 1.0f));
 Roughness = 0.95f;
-Specular = 0.5f * (1.0f - deep) * (1.0f - 0.7f * Soil);
+Specular = 0.5f * (1.0f - deep) * (1.0f - 0.7f * soft);
 return color;
 """
 # What flies about: broken paving, paler and rougher where it broke, darker on top where it was the ground. Or a clod of soil with
 # grass on it: dark where the roots are, paler and stonier below.
 STONE = """
+// Rest.x: 0 hard, 1 under turf, 2 bare earth, -1 a piece of a roof's skin, -2 wood. Tint: the colour of turf, earth, rock or roof there, or nothing.
+float3 Tint = float3(Rest.y, Last.x, Last.y);
+if (Rest.x < -0.5f)
+{
+    float fibre = F.Noise(float2(Spot.x * 5.0f, Spot.y * 130.0f + More.x * 60.0f)) * 0.7f + F.Noise(Spot * 30.0f) * 0.3f;
+    float3 wood = lerp(float3(0.17f, 0.10f, 0.05f), float3(0.44f, 0.30f, 0.165f), fibre) * (0.7f + 0.5f * More.x);
+    float grit = F.Noise(Spot * 170.0f + More.x * 40.0f) * 0.6f + F.Noise(Spot * 45.0f) * 0.4f;
+    // Shingles have coloured grit on top and are black felt below.
+    float3 skin = lerp(float3(0.022f, 0.021f, 0.021f) * (0.6f + grit), Tint * lerp(0.5f, 1.45f, grit) * (0.8f + 0.35f * More.x), step(0.5f, More.y));
+    Opacity = 1.0f;
+    Normal = normalize(float3(F.Noise(Spot * 90.0f) - 0.5f, F.Noise(Spot * 90.0f + 9.0f) - 0.5f, 2.0f));
+    Roughness = 0.92f;
+    return lerp(skin, wood, step(Rest.x, -1.5f));
+}
+float known = step(0.005f, Tint.r + Tint.g + Tint.b);
+float soft = saturate(Rest.x);
+float dry = saturate(Rest.x - 1.0f);
 float grain = F.Noise(Spot * 5.0f + More.x * 50.0f) * 0.45f + F.Noise(Spot * 23.0f + More.x * 31.0f) * 0.30f + F.Noise(Spot * 90.0f) * 0.25f;
 float3 broken = lerp(float3(0.13f, 0.115f, 0.10f), float3(0.27f, 0.245f, 0.21f), grain) * (0.75f + 0.5f * More.x);
 float3 top = lerp(float3(0.09f, 0.09f, 0.09f), float3(0.17f, 0.165f, 0.16f), grain);
-float3 paving = lerp(broken, top, More.y);
+float3 paving = lerp(lerp(broken, top, More.y), Tint * lerp(0.5f, 1.15f, grain) * (0.8f + 0.35f * More.x), known);
 float clods = F.Noise(Spot * 13.0f + More.x * 40.0f) * 0.20f + F.Noise(Spot * 52.0f + More.x * 13.0f) * 0.42f + F.Noise(Spot * 125.0f) * 0.38f;
-float3 earth = lerp(float3(0.015f, 0.0095f, 0.0055f), float3(0.072f, 0.046f, 0.027f), saturate(clods * 2.0f - 0.5f));
+float3 earth = lerp(lerp(float3(0.015f, 0.0095f, 0.0055f), Tint * 0.3f, dry * known), lerp(float3(0.072f, 0.046f, 0.027f), Tint * 0.95f, dry * known), saturate(clods * 2.0f - 0.5f));
 float hair = smoothstep(0.80f, 0.92f, F.Noise(float2(Spot.x * 95.0f + F.Noise(Spot * 11.0f) * 9.0f, Spot.y * 9.0f + More.x * 70.0f)));
-earth = lerp(earth, float3(0.16f, 0.12f, 0.078f), hair * 0.5f);
+earth = lerp(earth, float3(0.16f, 0.12f, 0.078f), hair * 0.5f * (1.0f - dry));
 float blades = F.Noise(Spot * float2(150.0f, 60.0f) + More.x * 90.0f) * 0.6f + F.Noise(Spot * 28.0f) * 0.4f;
 float3 turf = lerp(float3(0.018f, 0.036f, 0.007f), float3(0.105f, 0.165f, 0.035f), blades);
+turf = lerp(turf, Tint * lerp(0.35f, 1.5f, blades), known * 0.75f);
 turf = lerp(earth, turf, smoothstep(0.30f, 0.45f, F.Noise(Spot * 9.0f + More.x * 25.0f) + 0.12f));
 Opacity = 1.0f;
-float rough = lerp(0.22f, 1.1f, Rest.x);
+float rough = lerp(lerp(0.22f, 0.7f, known), 1.1f, soft);
 Normal = normalize(float3((F.Noise(Spot * 26.0f) - 0.5f) * rough, (F.Noise(Spot * 26.0f + 9.0f) - 0.5f) * rough, 1.0f));
-Roughness = lerp(0.95f, 0.72f + 0.25f * clods, Rest.x * (1.0f - More.y));  // damp
+Roughness = lerp(0.95f, 0.72f + 0.25f * clods, soft * (1.0f - dry) * (1.0f - More.y));  // damp
 // Lumps of its own: pebbles and holes.
-Normal = normalize(Normal + float3(F.Noise(Spot * 60.0f + 3.0f) - 0.5f, F.Noise(Spot * 60.0f + 17.0f) - 0.5f, 0.0f) * 1.1f * Rest.x);
-return lerp(paving, lerp(earth, turf, smoothstep(0.42f, 0.62f, More.y + (F.Noise(Spot * 22.0f + More.x * 60.0f) - 0.5f) * 0.9f) * step(0.02f, More.y)), Rest.x);
+Normal = normalize(Normal + float3(F.Noise(Spot * 60.0f + 3.0f) - 0.5f, F.Noise(Spot * 60.0f + 17.0f) - 0.5f, 0.0f) * 1.1f * max(soft, known * 0.6f));
+return lerp(paving, lerp(earth, turf, smoothstep(0.42f, 0.62f, More.y + (F.Noise(Spot * 22.0f + More.x * 60.0f) - 0.5f) * 0.9f) * step(0.02f, More.y)), soft);
 """
 DUST = """
 float2 q = Spot * 1.25f + More.x * 57.0f;
@@ -234,7 +286,10 @@ Opacity = smoothstep(0.0f, 0.75f, ball - (0.62f - grain) * 0.95f) * More.y;
 // As if each puff were a ball: its upper side is lit, its hollows are not.
 Normal = float3(0.0f, 0.0f, 1.0f);
 Roughness = 1.0f;
-return lerp(float3(0.42f, 0.40f, 0.37f), float3(0.40f, 0.31f, 0.22f), Rest.x) * (0.62f + 0.75f * grain);
+// Dust is paler than the ground it comes from.
+float3 own = lerp(float3(0.42f, 0.40f, 0.37f), float3(0.40f, 0.31f, 0.22f), Rest.x);
+float known = step(0.005f, Tint.r + Tint.g + Tint.b);
+return lerp(own, lerp(Tint * 1.35f, own, 0.35f), known) * (0.62f + 0.75f * grain);
 """
 
 
@@ -283,8 +338,10 @@ def run():
             y = index * 150
             if pin == "Where":
                 sources[pin] = node(unreal.MaterialExpressionTextureCoordinate, -1000, y)
-            elif pin in ("Spot", "More", "Rest"):
-                sources[pin] = node(unreal.MaterialExpressionTextureCoordinate, -1000, y, coordinate_index=("Spot", "More", "Rest").index(pin))
+            elif pin in ("Spot", "More", "Rest", "Last"):
+                sources[pin] = node(unreal.MaterialExpressionTextureCoordinate, -1000, y, coordinate_index=("Spot", "More", "Rest", "Last").index(pin))
+            elif pin == "Tint":
+                sources[pin] = node(unreal.MaterialExpressionVectorParameter, -1000, y, parameter_name=pin, default_value=unreal.LinearColor(0.0, 0.0, 0.0, 0.0))
             elif pin == "Place":
                 sources[pin] = node(unreal.MaterialExpressionLocalPosition, -1000, y)
             elif pin in ("Along", "Drift"):
@@ -351,7 +408,7 @@ def run():
     make("M_Water_Ring", inside(LACE, RING), ["Spot", "More", "Rest"], lit, "return 0.02f;")
     make("M_Water_Spray", inside(LACE, SPRAY), ["Spot", "More"], soft)
     translucent, opaque = unreal.BlendMode.BLEND_TRANSLUCENT, unreal.BlendMode.BLEND_OPAQUE
-    make("M_Impact_Dust", inside(LACE, DUST), ["Spot", "More", "Rest"], soft)
-    make("M_Impact_Stone", inside(LACE, STONE), ["Spot", "More", "Rest"], blend_mode=opaque)
-    make("M_Impact_Crack", inside(LACE + CRACK, GROUND), ["Where", "Size", "Reach", "Seed", "Fade", "Soil"],
+    make("M_Impact_Dust", inside(LACE, DUST), ["Spot", "More", "Rest", "Tint"], soft)
+    make("M_Impact_Stone", inside(LACE, STONE), ["Spot", "More", "Rest", "Last"], blend_mode=opaque)
+    make("M_Impact_Crack", inside(LACE + CRACK, GROUND), ["Where", "Size", "Reach", "Seed", "Fade", "Soil", "Tint"],
          blend_mode=translucent, material_domain=unreal.MaterialDomain.MD_DEFERRED_DECAL)

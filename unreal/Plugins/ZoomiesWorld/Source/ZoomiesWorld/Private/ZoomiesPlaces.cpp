@@ -122,6 +122,8 @@ struct FZoomiesPlacesInner
 	FZoomiesKinds Building, Built;
 	/** The program stopped by itself. */
 	std::atomic<bool> bLost = false;
+	/** When the builder last heard where he looks. */
+	double ToldEye = 0.0;
 	// Last, so that its threads end before the rest goes.
 	std::unique_ptr<IBuilder> Host;
 };
@@ -297,6 +299,13 @@ bool UZoomiesPlaces::IsGrass(const FVector& Where) const
 {
 	for (const auto& One : Replaced) if (One.Value && One.Value->IsGrass(Where)) return true;
 	for (const auto& One : Tiles) if (One.Value && !Replaced.Contains(One.Key) && One.Value->IsGrass(Where)) return true;
+	return false;
+}
+
+bool UZoomiesPlaces::FindGround(const FVector& Where, FZoomiesGroundFacts& Out) const
+{
+	for (const auto& One : Replaced) if (One.Value && One.Value->FindGround(Where, Out)) return true;
+	for (const auto& One : Tiles) if (One.Value && !Replaced.Contains(One.Key) && One.Value->FindGround(Where, Out)) return true;
 	return false;
 }
 
@@ -513,8 +522,8 @@ void UZoomiesPlaces::LookAround()
 	const APlayerController* const Player = GetWorld()->GetFirstPlayerController();
 	if (!Earth || !Player || !bWanted) return;
 	FVector Eye;
-	FRotator Ignored;
-	Player->GetPlayerViewPoint(Eye, Ignored);
+	FRotator Gaze;
+	Player->GetPlayerViewPoint(Eye, Gaze);
 	const FVector Speed = Player->GetPawn() ? Player->GetPawn()->GetVelocity() : FVector::ZeroVector;
 
 	// Where he is now, and in three seconds. A diver first needs the place below him.
@@ -587,6 +596,14 @@ void UZoomiesPlaces::LookAround()
 			const FTCHARToUTF8 Text(*FString::Printf(TEXT("{\"op\":\"here\",\"x\":%.2f,\"y\":%.2f}"), Spot.X, Spot.Y));
 			Inner->Host->Send(Text.Get());
 		}
+	}
+	// No house changes its shape before his eyes: the builder keeps what it learns of those close by until he looks elsewhere.
+	if (bNear && !bPrepared && (Eye - Ground.ImpactPoint).Size() < 12000.0 && GetWorld()->GetTimeSeconds() > Inner->ToldEye + 0.9)
+	{
+		Inner->ToldEye = GetWorld()->GetTimeSeconds();
+		const Zoomies::FGeo Ahead = Earth->WorldToGeo(Eye + Gaze.Vector() * 5000.0);
+		const FTCHARToUTF8 Text(*FString::Printf(TEXT("{\"op\":\"eye\",\"lat\":%.7f,\"lon\":%.7f,\"toLat\":%.7f,\"toLon\":%.7f}"), Here.Lat, Here.Lon, Ahead.Lat, Ahead.Lon));
+		Inner->Host->Send(Text.Get());
 	}
 	// The tile below him has the line and the builder for itself. Its neighbours come after it, two at work and two on their way.
 	for (auto It = Coming.CreateIterator(); It; ++It) if (Asked.FindRef(*It) < GetWorld()->GetTimeSeconds()) It.RemoveCurrent();

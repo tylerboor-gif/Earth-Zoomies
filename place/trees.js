@@ -7,11 +7,14 @@ import { unzlibSync } from 'fflate'
 import { LEAFY } from '../src/lidar/grid.js'
 import { REGION, clamp, degreeMetres, noise } from '../src/live-ground/recipe.js'
 import { besideCar, parkedAround } from '../src/plants/beside-cars.js'
+import { adobeShare } from '../src/city/adobe.js'
 import { floraAt } from '../src/plants/climate.js'
 import { mappedTrees } from '../src/plants/mapped-trees.js'
 import { findCrowns, leafColour } from '../src/plants/photo-crowns.js'
 import { gatherSites, plantTrees, streetRows } from '../src/plants/planting.js'
 import { KIND, SPECIES, grownKind, heightOf, kindOf, measuredHeight, seedOf } from '../src/plants/species.js'
+import { plantYards } from '../src/facts/yard-trees.js'
+import { LEAFY as SPOTS } from './crowns.js'
 import { ROAD_RADIUS, makeRoadClearance } from '../src/vegetation-sites.js'
 import { claimed } from './claims.js'
 import { FINE, fillShapes } from './cover.js'
@@ -19,18 +22,25 @@ import { turf } from './grass.js'
 import { latOf, load, ZOOM } from './load.js'
 import { Packer, addMesh } from './pack.js'
 import { SLOTS } from './skin.js'
+import { drynessOf } from './dry.js'
 import { packThings } from './things.js'
+import { bushes } from './woods.js'
 
 const EXTENT = 4096, MASK = 1024, MOST = 20000, STEEP = 1.5
 const URBAN = new Set(['commercial', 'industrial', 'retail', 'school', 'university', 'hospital', 'railway', 'garages', 'quarter', 'suburb', 'neighbourhood'])
 let flora
 const floras = () => flora ??= load('game://ecoregions.bin').then(response => response.arrayBuffer()).then(bytes => unzlibSync(new Uint8Array(bytes))).catch(() => undefined)
-/** How far a place is desert, from 0 to 1, without a step where one cell of the map meets the next. */
-export async function desertAt(lat, lon) {
-  const cells = await floras(), x = lon * 10 - .5, y = lat * 10 - .5, i = Math.floor(x), j = Math.floor(y), of = (i, j) => floraAt(cells, (j + .5) / 10, (i + .5) / 10).cover[3]
+/** What the map of plants says about a place, without a step where one cell of it meets the next. */
+async function coverAt(lat, lon, read) {
+  const cells = await floras(), x = lon * 10 - .5, y = lat * 10 - .5, i = Math.floor(x), j = Math.floor(y), of = (i, j) => read(floraAt(cells, (j + .5) / 10, (i + .5) / 10).cover)
   const row = j => of(i, j) * (1 - x + i) + of(i + 1, j) * (x - i)
   return row(j) * (1 - y + j) + row(j + 1) * (y - j)
 }
+
+/** How far a place is desert, from 0 to 1. */
+export const desertAt = (lat, lon) => coverAt(lat, lon, cover => cover[3])
+/** How dry it is there, from 0 to 1, see dry.js. */
+export const drynessAt = (lat, lon) => coverAt(lat, lon, drynessOf)
 
 /** How wide the crown is that the sharp photograph shows at a spot, in metres. sharp: see crowns.js. */
 function widths(sharp, wide) {
@@ -67,6 +77,14 @@ export function fitted(kind, tall, width, seed) {
   return { kind, tall: clamp(tall, usual * .85, usual * 1.2) }
 }
 
+const NEEDLES = new Set([KIND.pine, KIND.spruce, KIND.cypress, KIND.oak, KIND.maple, KIND.linden, KIND.locust, KIND.birch])
+/** Pinyon and juniper of dry country are low and as wide as they are tall, which the gnarled olive shows best. wild: no yard or street. known: a scan measured it. */
+export function dryTree({ kind, tall }, width, wild, known) {
+  if (!wild || !NEEDLES.has(kind)) return { kind, tall }
+  if (known ? tall > 8.5 : !width || width > 6.5) return { kind, tall }
+  return { kind: KIND.olive, tall: known ? Math.max(2.2, tall) : clamp(width * .95, 2.2, 6.5) }
+}
+
 /** Ground cover of a tile as masks from 0 to 255, north-west corner first. */
 function covers(layers, footprints) {
   // The street map gives some rivers twice, so each shape is filled by itself.
@@ -90,9 +108,16 @@ function covers(layers, footprints) {
 function calmed({ size, pixels }, cells = 128) {
   const wide = size / cells, result = new Float32Array(cells * cells * 3)
   for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) {
-    const sum = [0, 0, 0]
-    for (let y = 0; y < wide; y++) for (let x = 0; x < wide; x++) for (let c = 0; c < 3; c++) sum[c] += pixels[((j * wide + y) * size + i * wide + x) * 4 + 2 - c]
-    for (let c = 0; c < 3; c++) result[(j * cells + i) * 3 + c] = sum[c] / wide / wide
+    let red = 0, green = 0, blue = 0
+    for (let y = 0; y < wide; y++) for (let x = 0, at = ((j * wide + y) * size + i * wide) * 4; x < wide; x++, at += 4) {
+      red += pixels[at + 2]
+      green += pixels[at + 1]
+      blue += pixels[at]
+    }
+    const to = (j * cells + i) * 3
+    result[to] = red / wide / wide
+    result[to + 1] = green / wide / wide
+    result[to + 2] = blue / wide / wide
   }
   return (u, v) => {
     const at = (Math.min(cells - 1, Math.floor(v * cells)) * cells + Math.min(cells - 1, Math.floor(u * cells))) * 3
@@ -124,6 +149,10 @@ function scanned(grid, lat, lon) {
     return false
   }
   return {
+    sees: seen,
+    year,
+    /** Nothing but the ground, and the scan was there. */
+    bare: (x, y) => seen(x, y) && top(x, y, 2, true) < 1.2,
     /** The true height of a tree that was guessed to be so tall. */
     measure(x, y, guess) {
       if (!seen(x, y)) return guess
@@ -167,7 +196,7 @@ function scanned(grid, lat, lon) {
  * shrubs and cars: as composeTile() gives them. sharp: crowns out of the sharp photograph, five numbers each, see archive() in photo.js. closed: where its leaves close, see crowns.js.
  * sheet: its photograph, or the satellite's colours if photographed is false. ground: heights on a grid as in builder.js.
  */
-export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid, shrubs = [], cars = [], poles = [], lanes, sharp, closed }, sheet, photographed) {
+export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid, shrubs = [], cars = [], poles = [], lanes, sharp, closed, woods, kinds, leafy, yards }, sheet, photographed) {
   const lat = latOf(y + .5), lon = (x + .5) / 2 ** ZOOM * 360 - 180, metres = degreeMetres(lat), deep = (latOf(y) - latOf(y + 1)) * metres.north
   const layers = streets?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(streets))).layers : {}
   const limit = new Promise(resolve => setTimeout(resolve, 6000, []))
@@ -252,7 +281,7 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
     .filter(({ u, v }) => !outside(...inTile(u, v)))
   const { trees: planted } = plantTrees(place, sample, MOST, { ...known, sites })
 
-  const scan = scanned(grid, lat, lon), list = [], widthAt = sharp?.length ? widths(sharp, wide) : undefined
+  const dry = await drynessAt(lat, lon), adobe = adobeShare(lat, lon) > .3, scan = scanned(grid, lat, lon), list = [], widthAt = sharp?.length ? widths(sharp, wide) : undefined
   for (let i = 0; i < planted.length; i += 4) {
     const [s, t] = inTile(planted[i] / 65535, planted[i + 1] / 65535), last = planted[i + 3], tone = planted[i + 2] >> 10
     if (outside(s, t)) continue
@@ -260,6 +289,7 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
     // The scan may be older than the tree. A crown that the sharp photograph shows has the height that belongs to it, or nearly.
     const tall = sharp?.length ? Math.max(measured, guess * .8) : measured
     const fit = widthAt && !SPECIES[kind].low && !inWood(s, t) ? fitted(kind, tall, widthAt(s, t), seedOf(last)) : { kind: grownKind(kind, tall), tall }
+    if (dry > .2) Object.assign(fit, dryTree(scan ? { kind: fit.kind, tall: measured } : fit, widthAt?.(s, t), adobe || masks.urban[maskAt(s, t)] < 90, Boolean(scan?.sees(east, north))))
     list.push([east, north, heightAt(s, t), fit.tall, fit.kind, seedOf(last), (tone & 7) / 7, (tone >> 3) / 7])
   }
   if (scan) {
@@ -273,12 +303,41 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
       list.push([east, north, heightAt(s, t), tall, grownKind(like[4], tall), noise(Math.round(east), Math.round(north)), light, warm])
     }
   }
+  // In yards the scan knows every tree and bush, see src/facts/yard-trees.js.
+  let bushy = [], standing = list
+  if (scan && yards && dry <= .2) {
+    const [dx, dy] = [(yards.lon - lon) * metres.east, (yards.lat - lat) * metres.north], rows = yards.rows.map((value, i) => i % 8 === 0 ? value + dx : i % 8 === 1 ? value + dy : value)
+    // Which share of the spots around a place has a layer of crowns.js, and only of those that `only` picks.
+    const shareOf = (layer, east, north, radius, only) => {
+      const step = wide / SPOTS, reach = Math.ceil(radius / step), i = Math.floor((east / wide + .5) * SPOTS), j = Math.floor((.5 - north / deep) * SPOTS), from = layer * SPOTS * SPOTS / 8
+      let sum = 0, many = 0
+      for (let v = -reach; v <= reach; v++) for (let u = -reach; u <= reach; u++) {
+        const at = (j + v) * SPOTS + i + u, away = Math.hypot(u, v) * step
+        if (away <= radius + (only ? 0 : step * .6) && (!only || only(away, -v * step)) && i + u >= 0 && j + v >= 0 && i + u < SPOTS && j + v < SPOTS) { many++; sum += leafy[from + (at >> 3)] >> (at & 7) & 1 }
+      }
+      return many ? sum / many : 0
+    }
+    const grows = leafy && ((east, north, radius) => shareOf(0, east, north, radius))
+    // No leaves, and no shade where the sun would throw it, which stands in the south all day: only lawn is left.
+    const gone = leafy && ((east, north, radius, tall) => shareOf(1, east, north, radius + .5) < .05 && shareOf(2, east, north, radius + tall * .5, (away, up) => away > radius * .6 && up > -radius * .3) < .05)
+    const found = plantYards(list, {
+      rows, reach: yards.reach, middle: [dx, dy], years: new Date().getFullYear() - (scan.year ?? 2018), leaves: grows, gone, bare: scan.bare,
+      crowns: sharp?.length ? Array.from({ length: sharp.length / 5 }, (_, i) => ({ east: (sharp[i * 5] - .5) * wide, north: (.5 - sharp[i * 5 + 1]) * deep, radius: sharp[i * 5 + 2], light: sharp[i * 5 + 3], warm: sharp[i * 5 + 4], green: kinds?.[i] ?? 0 })) : [],
+      closed: (east, north) => { const s = east / wide + .5, t = .5 - north / deep; return outside(s, t) || inWood(s, t) }, ground: (east, north) => heightAt(east / wide + .5, .5 - north / deep),
+    }), here = ([east, north]) => !outside(east / wide + .5, .5 - north / deep)
+    standing = found.trees.filter(here)
+    bushy = found.bushes.filter(here)
+    console.log(`Yards of ${x}/${y}: ${list.length - standing.length} trees less, ${bushy.length} bushes from the scan.`)
+  }
   // A trunk that would stand in a parked car or on a walk moves beside it, or goes.
   // Branches would grow through a pole.
   const posts = new Map(), POST = 3.5, postKey = (east, north) => `${Math.floor(east / POST)}/${Math.floor(north / POST)}`
   for (let i = 0; i < poles.length; i += 2) { const at = postKey(poles[i], poles[i + 1]); posts.set(at, [...posts.get(at) ?? [], [poles[i], poles[i + 1]]]) }
   const byPost = (east, north) => posts.size && [-1, 0, 1].some(i => [-1, 0, 1].some(j => posts.get(postKey(east + i * POST, north + j * POST))?.some(([x, y]) => Math.hypot(x - east, y - north) < POST)))
-  const trodden = (east, north, trunk) => byPost(east, north) || lanes && onLane(east, north) || lanes && [[1, 0], [.7, .7], [0, 1], [-.7, .7], [-1, 0], [-.7, -.7], [0, -1], [.7, -.7]].some(([x, y]) => onLane(east + x * trunk, north + y * trunk))
+  // Nobody lets a trunk stand against the wall, though the crown hangs over the roof.
+  const WALL = 2.2, houses = fillShapes(footprints.map(ring => [ring]), MASK), inHouse = (east, north) => { const s = east / wide + .5, t = .5 - north / deep; return !outside(s, t) && houses[maskAt(s, t)] > 100 }
+  const byWall = (east, north) => [[1, 0], [.7, .7], [0, 1], [-.7, .7], [-1, 0], [-.7, -.7], [0, -1], [.7, -.7]].some(([x, y]) => inHouse(east + x * WALL, north + y * WALL))
+  const trodden = (east, north, trunk) => byPost(east, north) || byWall(east, north) || lanes && onLane(east, north) || lanes && [[1, 0], [.7, .7], [0, 1], [-.7, .7], [-1, 0], [-.7, -.7], [0, -1], [.7, -.7]].some(([x, y]) => onLane(east + x * trunk, north + y * trunk))
   const besideLane = ([east, north, , tall]) => {
     const trunk = clamp(tall * .05, .35, .9)
     if (!trodden(east, north, trunk)) return undefined
@@ -288,7 +347,7 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
     }
     return false
   }
-  const carAt = parkedAround(cars), kept = list.filter(one => {
+  const carAt = parkedAround(cars), kept = standing.filter(one => {
     for (const spot of [besideLane(one), besideCar(carAt, one[0], one[1])]) {
       if (spot === false) return false
       if (spot) [one[0], one[1]] = spot
@@ -299,6 +358,14 @@ export async function trees({ x, y, rings, streets, ground, gridSize, wide, grid
   for (let i = 0; i < shrubs.length; i += 4) {
     const [east, north, tall, seed] = shrubs.subarray(i, i + 4), s = east / wide + .5, t = .5 - north / deep
     if (!outside(s, t)) kept.push([east, north, heightAt(s, t), tall, KIND.shrub, seed, .15 + seed * 5 % 1 * .5, .2 + seed * 11 % 1 * .5])
+  }
+  for (const one of bushy) if (!blocked(one[0] / wide + .5, .5 - one[1] / deep, false, true) && !(lanes && onLane(one[0], one[1]))) kept.push(one)
+  const BLOCK = 16, settled = new Uint8Array((MASK / BLOCK) ** 2)
+  if (woods) for (let at = 0; at < masks.roof.length; at++) if (masks.roof[at] > 127) settled[(Math.floor(at / MASK) / BLOCK | 0) * (MASK / BLOCK) + (at % MASK / BLOCK | 0)] = 1
+  const lived = (s, t) => [-.5, .5].some(i => [-.5, .5].some(j => settled[clamp(Math.floor(t * MASK / BLOCK + j), 0, MASK / BLOCK - 1) * (MASK / BLOCK) + clamp(Math.floor(s * MASK / BLOCK + i), 0, MASK / BLOCK - 1)]))
+  if (woods) for (const [east, north, tall, seed] of bushes(woods, wide, deep, lived)) {
+    const s = east / wide + .5, t = .5 - north / deep
+    if (!outside(s, t) && !blocked(s, t, false, true) && !trodden(east, north, .9)) kept.push([east, north, heightAt(s, t) - .08, tall, KIND.shrub, seed, .1 + seed * 5 % 1 * .35, .25 + seed * 11 % 1 * .45])
   }
   const taken = claimed({ x, y, wide, deep }), ours = taken ? kept.filter(([east, north]) => !taken(east, north)) : kept, packer = new Packer()
   packer.add('TREE', new Float32Array(ours.flat()))
@@ -389,7 +456,7 @@ function pictureOf(kind, reach) {
 const HEAVY = 4000, FEWER = 4, WOOD = 450
 /** A model with every fourth of its cards, grown so that the crown stays as dense, and only the stoutest wood. */
 function thinned({ position, uv, normal, colour, indices, sections }) {
-  const old = position.length / 3, parent = Uint32Array.from({ length: old }, (_, i) => i), moved = Float32Array.from(position)
+  const old = position.length / 3, parent = Uint32Array.from({ length: old }, (_, i) => i), moved = new Float32Array(position)
   const rootOf = i => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i }
   for (let i = 0; i < indices.length; i += 3) parent[rootOf(indices[i])] = rootOf(indices[i + 1]), parent[rootOf(indices[i])] = rootOf(indices[i + 2])
   // Bark has corners twice where its picture is taken from another side, but it is one piece of wood.

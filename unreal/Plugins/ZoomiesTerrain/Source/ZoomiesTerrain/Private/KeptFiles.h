@@ -18,6 +18,8 @@ public:
 	FKeptFiles(TSharedRef<FQuietDownloads, ESPMode::ThreadSafe> InDownloads, const TCHAR* InFolder, int64 InMegabytes, int32 InDays = 0);
 
 	void Get(const FString& Name, const FString& Url, FTake Take);
+	/** From now on, a file that the server says it hasn't got comes as a single byte, and can be kept as that. Call it before the first Get. */
+	void RememberMissing() { bMissing = true; }
 	/** The same for a file whose address has to be found first. Find may be called on any thread, and calls back on any. */
 	void Get(const FString& Name, TFunction<void(TFunction<void(const FString& Url)>)> Find, FTake Take);
 	/** Deletes the oldest files once there are too many. */
@@ -30,4 +32,5 @@ private:
 	const FString Folder;
 	const int64 Most;
 	const int32 Days;
+	bool bMissing = false;
 };

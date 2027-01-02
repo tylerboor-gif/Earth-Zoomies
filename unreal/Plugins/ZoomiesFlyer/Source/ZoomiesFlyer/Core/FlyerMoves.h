@@ -15,6 +15,8 @@ enum Clip {
   ClipCount
 };
 constexpr int LoopingClips = Launch;
+/** The speeds his walk, easy run and sprint were made for, in m/s. At these his feet don't slide. */
+constexpr double kPace[3] = {1.9, 3.2, 21.6};
 
 /** Asset names, in the order above. */
 constexpr const char* ClipNames[ClipCount] = {
@@ -29,7 +31,7 @@ struct Now {
   double speed = 0;       // m/s
   double climbing = 0;    // m/s upwards
   double clearance = 1e6; // metres to whatever is below
-  double clumsy = 0;      // 1 flailing, 0 steady
+  double clumsy = 0;      // 1 still finding his balance, 0 steady
   double progress = 0;    // through a landing or knockback
   bool boosting = false;
   bool openingFall = false;
@@ -50,14 +52,16 @@ class Moves {
   /** Seconds in each move. */
   std::array<double, ClipCount> length{};
 
-  Moves() { length.fill(1); weights_[Hover] = 1; }
+  Moves() { length.fill(1); weights_[Hover] = wanted_[Hover] = 1; }
 
   double weight(int clip) const { return weights_[clip]; }
   /** How far his fists are shut, 0 to 1. */
   double fist() const {
     // In the first fall he grabs at the air.
     const double t = times_[FallEyes], grab = ease(t, 2.1, 2.5) * (1 - ease(t, 3.4, 3.7));
-    return clamp01(weights_[Dive] + weights_[Boost] + weights_[Landing] + weights_[FallEyes] * grab * (0.5 - 0.5 * std::cos(t * 7.85)));
+    // Otherwise his hands are loose, a little curled, more so when he runs.
+    const double loose = 0.2 * (1 - weights_[FallEyes]) + 0.2 * weights_[Jog] + 0.4 * weights_[Sprint];
+    return clamp01(loose + weights_[Dive] + weights_[Boost] + weights_[Landing] + weights_[FallEyes] * grab * (0.5 - 0.5 * std::cos(t * 7.85)));
   }
   /** Seconds into the move. */
   double time(int clip) const { return times_[clip]; }
@@ -72,17 +76,17 @@ class Moves {
     since_ += dt;
 
     std::array<double, ClipCount> goal{};
-    double quick = 8;  // how fast the blend follows, per second
+    double quick = 6;  // how fast the blend follows, per second
     switch (now.doing) {
-      case Doing::Ground: onFoot(goal, now.speed); quick = 11; break;
+      case Doing::Ground: onFoot(goal, now.speed); quick = weights_[Landing] > 0.05 ? 5 : 9; break;
       case Doing::Fall: {
         // A hop keeps its own pose until he is really falling. He gets his feet under him in the last
         // second. The flight tilts his body by the same two measures.
         const double down = std::max(0.1, -now.climbing);
         const double falling = now.openingFall ? 1 : ease(down, 9, 20) * ease(now.clearance / down, 0.45, 1.1);
-        goal[now.openingFall && now.ownEyes ? FallEyes : Fall] = falling;
+        goal[now.openingFall ? FallEyes : Fall] = falling;  // he panics once, and never again
         goal[Jump] = 1 - falling;
-        quick = jumped_ ? 16 : 6;
+        quick = jumped_ ? 10 : 6;
         break;
       }
       case Doing::Parachute: goal[Parachute] = 1; quick = 5; break;
@@ -96,14 +100,16 @@ class Moves {
       const double left = 1 - ease(since_, length[Launch] * 0.45, length[Launch] * 0.95);
       for (double& g : goal) g *= 1 - left;
       goal[Launch] += left;
-      quick = since_ < 0.3 ? 18 : quick;
+      quick = since_ < 0.3 ? 11 : quick;
       if (left <= 0) launching_ = false;
     }
-    const double share = closing(quick, dt);
+    // In two steps, so that no change of pose starts with a jerk.
+    const double share = closing(quick * 2, dt);
     double sum = 0;
     for (int i = 0; i < ClipCount; i++) {
-      weights_[i] += (goal[i] - weights_[i]) * share;
-      if (weights_[i] < 0.002 && goal[i] == 0) weights_[i] = 0;
+      wanted_[i] += (goal[i] - wanted_[i]) * share;
+      weights_[i] += (wanted_[i] - weights_[i]) * share;
+      if (weights_[i] < 0.002 && goal[i] == 0) weights_[i] = wanted_[i] = 0;
       sum += weights_[i];
     }
     for (double& w : weights_) w /= sum;
@@ -111,7 +117,7 @@ class Moves {
   }
 
  private:
-  std::array<double, ClipCount> weights_{}, times_{};
+  std::array<double, ClipCount> weights_{}, wanted_{}, times_{};
   Doing before_ = Doing::Flight;
   double since_ = 10, last_ = 0, slowing_ = 0, stride_ = 0;
   bool jumped_ = false, launching_ = false;
@@ -125,7 +131,7 @@ class Moves {
   }
 
   static void onFoot(std::array<double, ClipCount>& goal, double speed) {
-    constexpr double pace[4] = {0, 3.2, 5.2, 21.6};
+    constexpr double pace[4] = {0, kPace[0], kPace[1], kPace[2]};
     for (int i = 0; i < 3; i++) {
       if (speed > pace[i + 1] && i < 2) continue;
       const double t = clamp01((speed - pace[i]) / (pace[i + 1] - pace[i]));
@@ -138,13 +144,13 @@ class Moves {
   void inFlight(std::array<double, ClipCount>& goal, const Now& now) {
     const double moving = ease(now.speed, 5, 30), fast = ease(now.speed, 60, 170);
     const double clumsy = clamp01(now.clumsy) * (1 - fast);
-    goal[Hover] = (1 - moving) * (1 - clumsy * 0.8);
-    goal[SlowClumsy] = clumsy * (moving + (1 - moving) * 0.8);
+    goal[Hover] = 1 - moving;
+    goal[SlowClumsy] = clumsy * moving;
     goal[SlowSteady] = moving * (1 - fast) * (1 - clumsy);
     const double pushing = now.boosting ? ease(now.speed, 90, 260) : 0;
     goal[Fast] = moving * fast * (1 - pushing);
     goal[Boost] = moving * fast * pushing;
-    // Braking hard: legs forward, arms out.
+    // Braking hard he sits back into the air.
     const double brake = now.boosting ? 0 : ease(slowing_, 25, 70) * ease(now.speed, 4, 20);
     for (double& g : goal) g *= 1 - brake;
     if (brake > 0.05 && weights_[Brake] < 0.02) times_[Brake] = 0;
@@ -170,8 +176,7 @@ class Moves {
     // The three gaits share one stride, so feet land together while they blend.
     const double w = weights_[Walk], j = weights_[Jog], s = weights_[Sprint], all = w + j + s;
     if (all > 0.001) {
-      constexpr double pace[3] = {3.2, 5.2, 21.6};
-      const double natural = (w * pace[0] + j * pace[1] + s * pace[2]) / all;
+      const double natural = (w * kPace[0] + j * kPace[1] + s * kPace[2]) / all;
       const double lasts = (w * length[Walk] + j * length[Jog] + s * length[Sprint]) / all;
       const double rate = now.doing == Doing::Ground ? std::clamp(now.speed / natural, 0.55, 1.3) : 1;
       stride_ = std::fmod(stride_ + dt * rate / lasts, 1.0);

@@ -99,28 +99,36 @@ export function straighten(mask, width, height, slack) {
 
 /** Fills small convex shapes that may touch and overlap. Returns how much of each pixel is covered, 0 to 1. */
 export function fillShapes(shapes, width, height) {
-  const ROWS = 4, cover = new Float32Array(width * height)
-  for (const shape of shapes) {
-    let top = Infinity, bottom = -Infinity
-    for (const [, y] of shape) {
-      top = Math.min(top, y)
-      bottom = Math.max(bottom, y)
+  const cover = new Float32Array(width * height)
+  for (const shape of shapes) fillShape(cover, shape, width, height)
+  return cover
+}
+
+/** Adds one convex shape to such a picture. Runs a hundred thousand times for a tile, so it takes no list apart. */
+export function fillShape(cover, shape, width, height) {
+  const ROWS = 4, count = shape.length
+  let top = Infinity, bottom = -Infinity
+  for (let i = 0; i < count; i++) {
+    const y = shape[i][1]
+    if (y < top) top = y
+    if (y > bottom) bottom = y
+  }
+  const last = Math.min(height * ROWS - 1, Math.ceil(bottom * ROWS - .5) - 1)
+  for (let row = Math.max(0, Math.ceil(top * ROWS - .5)); row <= last; row++) {
+    const y = (row + .5) / ROWS, line = (row / ROWS | 0) * width
+    let from = Infinity, to = -Infinity
+    for (let i = 0, j = count - 1; i < count; j = i++) {
+      const a = shape[j], b = shape[i], ay = a[1], by = b[1]
+      if (ay > y === by > y) continue
+      const x = a[0] + (b[0] - a[0]) * (y - ay) / (by - ay)
+      if (x < from) from = x
+      if (x > to) to = x
     }
-    const last = Math.min(height * ROWS - 1, Math.ceil(bottom * ROWS - .5) - 1)
-    for (let row = Math.max(0, Math.ceil(top * ROWS - .5)); row <= last; row++) {
-      const y = (row + .5) / ROWS, line = (row / ROWS | 0) * width
-      let from = Infinity, to = -Infinity
-      for (let i = 0, j = shape.length - 1; i < shape.length; j = i++) {
-        const [ax, ay] = shape[j], [bx, by] = shape[i]
-        if (ay > y === by > y) continue
-        const x = ax + (bx - ax) * (y - ay) / (by - ay)
-        from = Math.min(from, x)
-        to = Math.max(to, x)
-      }
-      from = Math.max(0, from)
-      to = Math.min(width, to)
-      for (let x = Math.floor(from); x < to; x++) cover[line + x] = Math.min(1, cover[line + x] + (Math.min(to, x + 1) - Math.max(from, x)) / ROWS)
+    if (from < 0) from = 0
+    if (to > width) to = width
+    for (let x = Math.floor(from); x < to; x++) {
+      const sum = cover[line + x] + (Math.min(to, x + 1) - Math.max(from, x)) / ROWS
+      cover[line + x] = sum < 1 ? sum : 1
     }
   }
-  return cover
 }

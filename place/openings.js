@@ -1,4 +1,6 @@
 import { storeyOf } from '../src/city/storeys.js'
+import { RENDER, RENDERED } from '../src/city/alpine.js'
+import { BRICKS } from '../src/facts/style.js'
 // Where windows, doors and vents sit in a wall, and how each is built. The browser game works this out for every
 // pixel in homes-shaders.js. The numbers here are the same, so a home has the same windows in both.
 const EUROPEAN = 0, RANCH = 1, COLONIAL = 2, SPLIT = 3, CRAFTSMAN = 4, MODERN = 5, BRITISH = 6, SPANISH = 7
@@ -17,21 +19,25 @@ const doorPaint = (seed, era) => {
 /** Openings and trim of one stretch of a home's wall. x runs along the wall, y up from the floor. */
 export function homeWall({ kind, flag: bits, seed, colour, width, top, n, family }) {
   if (kind === 5) return homeWall({ kind: 1, flag: bits & 248 | (bits & 7 || 3), seed, colour, width, top, n, family })
+  // Brick below and boards above, see facts/style.js.
+  const below = kind === 1 && family > 1 && bits >> 5 !== BRITISH ? BRICKS[family - 2] ?? RENDER[family - 2 - RENDERED] : undefined, rendered = family >= RENDERED + 2, under = rendered ? 'Stucco' : 'Brick'
   const flag = bits & 7, era = bits >> 5, american = era >= 1 && era <= 5, base = colour.map(value => value / 255)
-  const trim = era === MODERN ? fract(seed * 41) >= .55 ? rgb(.90, .89, .86) : rgb(.13, .13, .14)
+  const trim = rendered ? rgb(...base.map(value => value * .8)) : era === MODERN ? fract(seed * 41) >= .55 ? rgb(.90, .89, .86) : rgb(.13, .13, .14)
     : era === CRAFTSMAN ? fract(seed * 41) >= .72 ? rgb(.36, .28, .22) : rgb(.90, .87, .78)
       : kind === 1 ? rgb(...mix(base.map(value => value * 1.12 + .06), [.92, .91, .88], .82)) : rgb(.90, .88, .83)
   const storey = storeyOf(top)
   const wall = { openings: [], boards: [], trim, storey }
   if (flag === 4) {
     wall.slot = kind === 2 || american && fract(seed * 67) < .35 ? 'Brick' : 'Foundation'
+    if (below) return { ...wall, slot: under, colour: below.map(value => Math.round(value * .92)) }
     wall.colour = kind === 2 ? colour.map(value => Math.round(value * .92)) : wall.slot === 'Brick' ? rgb(.50, .33, .26) : rgb(.56, .55, .52)
     return wall
   }
   wall.slot = kind === 2 ? 'Brick' : kind === 3 ? 'Stucco' : era === MODERN && fract(seed * 19) < .55 ? 'Battens' : 'Siding'
   // Split levels often have brick below, and craftsman homes a skirt of stone.
-  const skirt = kind !== 1 ? 0 : era === SPLIT && fract(seed * 19) < .5 && top > 4 ? storey : era === CRAFTSMAN && fract(seed * 19) < .3 ? .86 : 0
-  if (skirt) wall.skirt = { high: skirt, slot: era === SPLIT ? 'Brick' : 'Stone', colour: era === SPLIT ? rgb(.46, .36, .315) : rgb(.55, .51, .45) }
+  const skirt = kind !== 1 ? 0 : below ? top > 3.9 ? storey : 0 : era === SPLIT && fract(seed * 19) < .5 && top > 4 ? storey : era === CRAFTSMAN && fract(seed * 19) < .3 ? .86 : 0
+  if (skirt && below) wall.skirt = { high: skirt, slot: under, colour: below }
+  else if (skirt) wall.skirt = { high: skirt, slot: era === SPLIT ? 'Brick' : 'Stone', colour: era === SPLIT ? rgb(.46, .36, .315) : rgb(.55, .51, .45) }
   const board = (x0, x1, y0, y1, out, colour = trim, slot = 'Trim') => wall.boards.push({ x0, x1, y0, y1, out, colour, slot })
   if (kind === 1) {
     if (top > storey * 1.6 && storey > 2.35 && (era >= SPLIT || fract(seed * 151) < .4) && skirt < storey - .1) board(0, width, storey - .17, storey + .05, .035)
@@ -70,7 +76,7 @@ export function homeWall({ kind, flag: bits, seed, colour, width, top, n, family
       const blind = wallId < .30 && flag === 0 && slot > 0 && count < 4 && era !== COLONIAL
       if (pane.hx <= .20 || !(era === COLONIAL ? id > .03 : id > .08) || blind) continue
       const dressed = fract(seed * 23), hue = fract(seed * 3)
-      const shutters = (era === COLONIAL && dressed > .25 || era === RANCH && dressed > .55 || era === EUROPEAN && dressed > .6) && pane.units < 2.5 && pane.hx < .6 && wide > pane.hx * 4 + .2
+      const shutters = (era === COLONIAL && dressed > .25 || era === RANCH && dressed > .4 || era === SPLIT && dressed > .25 || era === EUROPEAN && dressed > .6) && pane.units < 2.5 && pane.hx < .6 && wide > pane.hx * 4 + .2
       wall.openings.push({ type: 'window', ...pane, x: (slot + .5) * wide, y: level * storey + (level ? Math.min(pane.head, top - level * storey - .25) : pane.head) - pane.hy, id: fract(id * 13 + slot * .37 + level * .61),
         dress: terrace && kind === 2 ? 'lintel' : kind === 2 ? 'soldier' : kind === 3 ? era === SPANISH ? 'surround' : 'sill' : undefined,
         shutters: shutters ? hue < .4 ? rgb(.10, .11, .11) : hue < .6 ? rgb(.12, .20, .16) : hue < .85 ? rgb(.15, .19, .25) : rgb(.27, .13, .115) : undefined })
@@ -131,14 +137,16 @@ export function otherWall({ kind, flag: bits, seed, colour, width, top }) {
   const [r, g, b] = colour.map(value => value / 255), bricks = r - b > .16, wood = !bricks && Math.min(r, b) > .74
   wall.slot = bricks ? 'Brick' : wood ? 'Siding' : 'Stone'
   wall.trim = wood || bricks ? rgb(.91, .90, .86) : rgb(r * 1.14, g * 1.14, b * 1.14)
-  const count = Math.max(1, Math.floor(width / 3.4)), wide = width / count, depth = wood ? .10 : .24
+  // The high walls of a cathedral carry higher and wider windows, further apart, and a tower has them one above the other.
+  const high = Math.max(0, Math.min(1, (top - 10) / 16)), count = Math.max(1, Math.floor(width / (3.4 + 2.8 * high))), wide = width / count, depth = wood ? .10 : .24 + .2 * high
   if (flag === 1 && width > 3) wall.openings.push({ type: 'door', plain: true, x: width / 2, y: 1.5, hx: 1, hy: 1.5, depth, casing: .22, colour: wood ? rgb(.86, .85, .81) : rgb(.36, .20, .13) })
   if (wide < 1.9 || top < 2.4) return wall
-  const tall = Math.max(1.2, Math.min(5, top * .52)), low = Math.max(1.1, top * .20)
-  for (let slot = 0; slot < count; slot++) {
+  const tiers = top < 20 ? 1 : Math.round(top / 17), tier = top / tiers, half = .48 + .62 * high, pane = .5 + .4 * high
+  const tall = Math.max(1.2, Math.min(5 + 6 * high, tier * .52)), low = Math.max(1.1, tier * (tiers > 1 ? .28 : .20))
+  for (let level = 0; level < tiers; level++) for (let slot = 0; slot < count; slot++) {
     const x = (slot + .5) * wide
-    if (flag === 1 && Math.abs(x - width / 2) < 2) continue
-    wall.openings.push({ type: 'window', stained: true, x, y: low + tall / 2, hx: .48, hy: tall / 2, units: 1, upper: [3, Math.round(tall / .5)], lower: [1, 1], hung: false, casing: .14, depth, colour: wall.trim, sash: rgb(.13, .13, .13), id: .5 })
+    if (flag === 1 && !level && Math.abs(x - width / 2) < 1.52 + half) continue
+    wall.openings.push({ type: 'window', stained: true, x, y: level * tier + low + tall / 2, hx: half, hy: tall / 2, units: 1, upper: [3, Math.round(tall / pane)], lower: [1, 1], hung: false, casing: .14 + .12 * high, depth, colour: wall.trim, sash: rgb(.13, .13, .13), id: .5 })
   }
   return wall
 }

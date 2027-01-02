@@ -4,6 +4,9 @@
 #include "UObject/Interface.h"
 #include "ZoomiesPlanet.generated.h"
 
+/** What he lands on. Paving also stands for all that nobody knows. Roof: shingles on boards. Deck: a flat roof, or anything else with a thin skin. */
+enum class EZoomiesFooting : uint8 { Paving, Turf, Earth, Rock, Roof, Deck };
+
 UINTERFACE(MinimalAPI, meta = (CannotImplementInterfaceInBlueprint))
 class UZoomiesPlanet : public UInterface
 {
@@ -24,8 +27,11 @@ public:
 	 * nearest shore. False where it isn't water or isn't known yet. Asked many times a frame, so it must answer at once.
 	 */
 	virtual bool GetWaterAt(const FVector& Location, double& OutAbove, double& OutShore) const { return false; }
-	/** Does grass grow at this spot on the ground? A hard landing throws up turf and soil there, and broken paving elsewhere. */
-	virtual bool HasGrassAt(const FVector& Location) const { return false; }
+	/**
+	 * What lies on the ground at this spot? A hard landing throws that up. Out points away from the ground. OutColor: how turf, earth,
+	 * rock or a roof looks there, linear, or left alone if that isn't known. Only asked at a landing, so it may look closely.
+	 */
+	virtual EZoomiesFooting GetFootingAt(const FVector& Location, const FVector& Out, FLinearColor& OutColor) const { return EZoomiesFooting::Paving; }
 	/** Height above the sea in metres. It decides how thick the air is. */
 	virtual double GetSeaHeightAt(const FVector& Location) const = 0;
 };

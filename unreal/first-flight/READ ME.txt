@@ -11,6 +11,8 @@ If not:
 3. Wait. It checks your Mac, builds the game, and opens it. If macOS asks whether Terminal may use Downloads, allow it.
    It also puts the app "Earth Zoomies Unreal" in Applications. From then on, double-click that.
 
+If this download is small, it is an update: it needs the number before it on your Mac, and changes only what is new.
+One Terminal window is enough. A second one, or a click on the app meanwhile, says so and changes nothing.
 If it stops, it says why and what to do.
 Everything is in the folder EarthZoomiesUnreal in your home folder. To remove the game, delete that folder and the app.
 
@@ -24,7 +26,8 @@ FLYING
    Space, C            up, down
    Shift               faster
    X                   brake
-   F                   laser eyes on and off
+   F                   laser eyes on and off. Settings, Flying, "Hold for laser eyes" lets them burn only while you hold it
+   Q                   put the quest away, take it up again
    E                   superhero landing
    G                   parachute, once you have put one on in the settings. Without it, nothing stops the first fall
    T                   go somewhere else, straight from the air
@@ -41,6 +44,10 @@ Your Mac makes all of it once, in nine squares. The one you land in, and as many
 start. Together with everything else that can take 10 to 25 minutes. After that it starts quickly.
 The other squares are made after you quit, in the same Terminal window. You don't have to wait for them: close the window whenever you
 like, and it goes on after your next flight. Until a square is made, you see the ordinary land there.
+
+THE FLAME OF ZEUS
+A short quest that begins wherever you fly, and leads through a gate into the Hanging Gardens of Babylon. Signs in the air show the way.
+Q puts all of it away and takes it up again where it was. Esc, then Quest: start over, or switch the prize on and off.
 
 WHAT WOULD HELP MOST
 After your first flight: Esc, Settings, "Test this Mac". It takes about 40 seconds and measures what each part of the picture costs on your Mac.

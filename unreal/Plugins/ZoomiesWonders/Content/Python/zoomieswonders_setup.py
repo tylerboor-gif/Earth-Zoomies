@@ -6,7 +6,9 @@ in packs that unzip into Plugins/ZoomiesWonders/Art. Wonders without files there
 import hashlib
 import importlib
 import json
+import os
 import sys
+import time
 from pathlib import Path
 
 import unreal
@@ -17,13 +19,31 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import wonder_places  # noqa: E402
 
-BUILD = 2                                                                       # raise it, and every wonder is made again
+BUILD = 11                                                                       # raise it, and every wonder is made again
 ROOT = "/ZoomiesWonders"
 ART = HERE.parents[1] / "Art"
 WONDERS = ("giza", "pharos", "olympia", "mausoleum", "babylon", "rhodes", "artemis")
+FIRST = "babylon"                                                               # the quest leads there
 NIGHT = {"mausoleum"}
 # Water that the game draws by formula: name in the files, and its colour.
 WATER = {"Sea": (.0048, .060, .110), "The Nile": (.020, .045, .040), "Marsh water": (.010, .028, .022)}
+
+# Land from where a wonder's own ends to the horizon: how high (metres, under the lowest of its edge), and the edge's colour. The others have the sea.
+# Pharos has the sea too, and land only in the south: from this many metres south of its middle on.
+BEYOND = {"babylon": (-4, (.22, .10, .018)), "giza": (-12, (.36, .18, .055)), "olympia": (-9, (.055, .055, .018)), "artemis": (-5, (.070, .076, .022)), "pharos": (13, (.040, .021, .006))}
+BEYOND_FROM = {"pharos": 1990}
+
+# Leaves whose picture, shade and tint are each dark already: together they came out black.
+PAINT = {"M_Pharos_Scrub": (5.2, 5.0, 6.0), "M_Pharos_TreeCrowns": (2, 2, 2), "M_Pharos_TreeCrowns2": (3, 3, 3), "M_Olympia_TreeLeaves": (2.6, 2.6, 2.4), "M_Rhodes_TreeLeaves": (2.6, 2.6, 2.4), "M_Mausoleum_TreeLeaves": (2.6, 2.6, 2.4), "M_Artemis_TreeLeaves": (2.6, 2.6, 2.4)}
+
+# Figures carved of marble. In the files they are of limestone, which comes out green and as dull as old bronze beside the white columns.
+MARBLE = {"M_Artemis_Figures", "M_Mausoleum_Statues", "M_Olympia_MarbleFigure"}
+
+# What glows although its file does not say so: the flames of the oil lamps.
+GLOW = {"M_Babylon_Ember": (2.6, 1.0, .20)}
+
+# Glazed tiles: as smooth as in the files they turned into plain white patches in the sun.
+ROUGH = {"M_Babylon_Frieze": .8, "M_Babylon_HallFrieze": .8}
 
 # What shimmers in each wonder's gate.
 SHINE = {
@@ -106,7 +126,7 @@ struct Cloth
     float Cloud(float2 P) { return Noise(P) * 0.5f + Noise(P * 2.03f + 7.1f) * 0.27f + Noise(P * 4.1f + 3.7f) * 0.15f + Noise(P * 8.3f) * 0.08f; }
 } N;
 """
-# Corner: the colour painted on the shape. The importer keeps it linear (GLTFMeshFactory.cpp), so CornerGamma is 1.
+# Corner: the colour painted on the shape. ZoomiesWonderMaker keeps the file's numbers, so CornerGamma is 1.
 # Second: openness to the light, and the share of verdigris on bronze.
 SURFACE = NOISE + """
 float3 Painted = lerp(float3(1.0f, 1.0f, 1.0f), pow(max(Corner, 0.0001f), CornerGamma), HasCorner);
@@ -125,11 +145,29 @@ Open = lerp(1.0f, saturate(Second.x), Shade);
 Normal = normalize(float3(Slope.xy * Steep, max(Slope.z, 0.05f)));
 return saturate(Colour);
 """
+# Leaves as the scans and the game have them are all of one bright green and lie flat. Here they are deeper, no two bushes are the same,
+# and each leaf is turned its own way. Hang is 1 for what hangs down a wall: its strands cast shade between them.
+LEAVES = NOISE + """
+float3 P = Where * 0.01f;
+float Patch = N.Cloud(P.xy * 0.23f + P.z * 0.31f), Twig = N.Cloud(P.xz * 1.7f + P.y * 1.3f);
+float Green = saturate((Colour.g - max(Colour.r * 0.9f, Colour.b)) * 9.0f);
+float3 Deep = Colour * lerp(float3(0.50f, 0.66f, 0.50f), float3(0.78f, 0.84f, 0.52f), Patch);
+float2 Leaf = UV * lerp(float2(26.0f, 26.0f), float2(34.0f, 68.0f), Hang);
+float Near = 1.0f - smoothstep(600.0f, 2500.0f, Depth);    // farther off a leaf is smaller than a pixel
+Normal = normalize(float3((N.Noise(Leaf) - 0.5f) * 1.1f * Near, (N.Noise(Leaf + 51.7f) - 0.5f) * 1.1f * Near, 1.0f));
+float Strand = smoothstep(0.25f, 0.75f, N.Noise(float2(UV.x * 9.0f + (P.x + P.y) * 1.3f, UV.y * 2.2f)));
+float3 Made = lerp(Colour * 0.86f, Deep, Green) * (0.62f + 0.72f * Twig);
+return Made * lerp(1.0f, 0.24f + 0.52f * Strand, Hang);
+"""
+# In the small copies of a picture fine leaves fade to nothing, and trees would stand bare from afar.
+FULL = """
+return A * (1.0f + 1.7f * (1.0f - 0.85f * Hang) * smoothstep(2500.0f, 16000.0f, distance(Where, Eye)));
+"""
 WAVES = NOISE + """
 float2 At = UV * Size.xy;
 float2 Lean = float2(0.0f, 0.0f);
-float Long = 38.0f, High = 1.0f;
-for (int I = 0; I < 6; I++)
+float Long = 38.0f, High = 1.0f, Lost = 0.0f;
+for (int I = 0; I < 7; I++)
 {
     float Turn = 0.7f + float(I) * 1.13f;
     float2 Way = float2(cos(Turn), sin(Turn));
@@ -138,10 +176,18 @@ for (int I = 0; I < 6; I++)
     // Waves smaller than a pixel would only shimmer.
     float Clear = 1.0f - smoothstep(0.3f, 1.0f, length(fwidth(At)) / Long * 2.0f);
     Lean += float2(N.Noise(P + float2(E, 0.0f)) - Here, N.Noise(P + float2(0.0f, E)) - Here) / E * High * Clear;
+    Lost += High * High * (1.0f - Clear);
     Long *= 0.52f; High *= 0.72f;
 }
 Normal = normalize(float3(-Lean * Chop, 1.0f));
+// What is too small to see still breaks up what the sea mirrors. Without this, clouds lie on it like oil.
+Rough = saturate(0.07f + 2.2f * Chop * sqrt(Lost));
 return Deep.rgb * (0.85f + 0.3f * N.Cloud(At * 0.01f));
+"""
+# A lighthouse's beam: softest at its edges and gone at its end. V is 1 at the lamp.
+BEAM = """
+float Edge = abs(dot(normalize(Facing), normalize(Eye)));
+return float3(1.0f, 0.60f, 0.27f) * 0.60f * pow(saturate(UV.y), 1.7f) * pow(saturate(Edge), 2.0f);
 """
 FLAME = NOISE + """
 float2 P = float2(UV.x * 2.0f - 1.0f, 1.0f - UV.y);
@@ -276,15 +322,28 @@ def surface(name, plain, leaf=False, **settings):
     for key, value in dict(HasCorner=0, CornerGamma=1, Tile=2, Macro=0, Dust=0, Moss=0, RoughBase=1, MetalBase=0, Steep=1, Bronze=0, Shade=0).items():
         inputs[key] = g.number(key, float(value))
     drawn = g.custom(SURFACE, inputs, Rough=Out.CMOT_FLOAT1, Metal=Out.CMOT_FLOAT1, Open=Out.CMOT_FLOAT1, Normal=Out.CMOT_FLOAT3)
-    g.out(drawn, Property.MP_BASE_COLOR)
-    for output, into in (("Rough", Property.MP_ROUGHNESS), ("Metal", Property.MP_METALLIC), ("Open", Property.MP_AMBIENT_OCCLUSION), ("Normal", Property.MP_NORMAL)):
-        g.out(drawn, into, output)
-    if leaf:                                                                  # sun on the far side shines through
-        g.out(g.custom("return Colour * Tint.rgb;", {"Colour": drawn, "Tint": g.color("Through", .55, .60, .25)}), Property.MP_SUBSURFACE_COLOR)
+    if leaf:
+        where = g.node(unreal.MaterialExpressionTruncateLWC)
+        edit.connect_material_expressions(g.node(unreal.MaterialExpressionWorldPosition), "", where, "")
+        hang = g.number("Hang", 0.0)
+        painted = g.custom(LEAVES, {"Colour": drawn, "Where": where, "UV": uv, "Hang": hang, "Depth": g.node(unreal.MaterialExpressionPixelDepth)}, Normal=Out.CMOT_FLOAT3)
     else:
-        g.out(g.custom("return Map * Glow.rgb;", {"Map": (glow, "RGB"), "Glow": g.color("Glow", 0, 0, 0)}), Property.MP_EMISSIVE_COLOR)
+        painted = drawn
+    g.out(painted, Property.MP_BASE_COLOR)
+    for output, into in (("Rough", Property.MP_ROUGHNESS), ("Metal", Property.MP_METALLIC), ("Open", Property.MP_AMBIENT_OCCLUSION), ("Normal", Property.MP_NORMAL)):
+        g.out(painted if leaf and output == "Normal" else drawn, into, output)
+    if leaf:                                                                  # leaves that shine like stone look like crumpled foil
+        g.out(g.number("Specular", .18), Property.MP_SPECULAR)
+    if leaf:                                                                  # sun on the far side shines through
+        g.out(g.custom("return Colour * Tint.rgb;", {"Colour": painted, "Tint": g.color("Through", .42, .55, .16)}), Property.MP_SUBSURFACE_COLOR)
+    else:
+        g.shine(g.custom("return Map * Glow.rgb;", {"Map": (glow, "RGB"), "Glow": g.color("Glow", 0, 0, 0)}))
     mode = settings.get("blend_mode")
-    if mode == unreal.BlendMode.BLEND_MASKED:
+    if leaf:
+        eye = g.node(unreal.MaterialExpressionTruncateLWC)
+        edit.connect_material_expressions(g.node(unreal.MaterialExpressionCameraPositionWS), "", eye, "")
+        g.out(g.custom(FULL, {"A": (color, "A"), "Where": where, "Eye": eye, "Hang": hang}, Out.CMOT_FLOAT1), Property.MP_OPACITY_MASK)
+    elif mode == unreal.BlendMode.BLEND_MASKED:
         g.out(color, Property.MP_OPACITY_MASK, "A")
     elif mode == unreal.BlendMode.BLEND_TRANSLUCENT:
         g.out(g.custom("return A * Share;", {"A": (color, "A"), "Share": g.number("Share", 1.0)}, Out.CMOT_FLOAT1), Property.MP_OPACITY)
@@ -301,15 +360,18 @@ def make_masters():
         "clear": surface("M_WonderClear", plain, two_sided=True, blend_mode=unreal.BlendMode.BLEND_TRANSLUCENT),
     }
     g = Graph("M_WonderWater")
-    drawn = g.custom(WAVES, {"UV": g.node(unreal.MaterialExpressionTextureCoordinate), "Time": g.node(unreal.MaterialExpressionTime), "Size": g.color("Size", 1, 1, 0), "Deep": g.color("Deep", .005, .06, .11), "Chop": g.number("Chop", .10)}, Normal=Out.CMOT_FLOAT3)
+    drawn = g.custom(WAVES, {"UV": g.node(unreal.MaterialExpressionTextureCoordinate), "Time": g.node(unreal.MaterialExpressionTime), "Size": g.color("Size", 1, 1, 0), "Deep": g.color("Deep", .005, .06, .11), "Chop": g.number("Chop", .15)}, Normal=Out.CMOT_FLOAT3, Rough=Out.CMOT_FLOAT1)
     g.out(drawn, Property.MP_BASE_COLOR)
     g.out(drawn, Property.MP_NORMAL, "Normal")
-    g.out(g.number("Roughness", .06), Property.MP_ROUGHNESS)
+    g.out(drawn, Property.MP_ROUGHNESS, "Rough")
     made["water"] = g.done()
+    g = Graph("M_WonderBeam", two_sided=True, blend_mode=unreal.BlendMode.BLEND_ADDITIVE, shading_model=unreal.MaterialShadingModel.MSM_UNLIT)
+    g.shine(g.custom(BEAM, {"UV": g.node(unreal.MaterialExpressionTextureCoordinate), "Facing": g.node(unreal.MaterialExpressionVertexNormalWS), "Eye": g.node(unreal.MaterialExpressionCameraVectorWS)}))
+    made["beam"] = g.done()
     g = Graph("M_WonderFlame", two_sided=True, blend_mode=unreal.BlendMode.BLEND_ADDITIVE, shading_model=unreal.MaterialShadingModel.MSM_UNLIT)
     g.shine(g.custom(FLAME, {"UV": g.node(unreal.MaterialExpressionTextureCoordinate), "Time": g.node(unreal.MaterialExpressionTime), "Glow": g.number("Glow", 6.0)}))
     made["flame"] = g.done()
-    made["fire"] = bring_meshes(HERE.parent / "Plain" / "flame.gltf", f"{ROOT}/Materials/Flame").get("SM_Flame")
+    made["fire"] = make_shapes(HERE.parent / "Plain" / "flame.gltf", f"{ROOT}/Materials/Flame", [("SM_Flame", made["flame"], dict(solid=False, clear=True))])["SM_Flame"]
     if not made["fire"]:
         raise RuntimeError("the flame's shape did not import")
     make_gates(made["solid"], plain)
@@ -318,7 +380,7 @@ def make_masters():
 
 def find_masters():
     """The masters that an earlier run made, or nothing if one is missing."""
-    names = dict(solid="M_Wonder", both="M_WonderBothSides", cut="M_WonderCut", leaf="M_WonderLeaf", clear="M_WonderClear", water="M_WonderWater", flame="M_WonderFlame", fire="Flame/SM_Flame")
+    names = dict(solid="M_Wonder", both="M_WonderBothSides", cut="M_WonderCut", leaf="M_WonderLeaf", clear="M_WonderClear", water="M_WonderWater", flame="M_WonderFlame", beam="M_WonderBeam", fire="Flame/SM_Flame")
     made = {kind: unreal.load_asset(path) for kind, path in ((k, f"{ROOT}/Materials/{n}") for k, n in names.items()) if library.does_asset_exist(path)}
     return made if len(made) == len(names) and library.does_asset_exist(f"{ROOT}/Portals/MI_PortalGold") else None
 
@@ -346,7 +408,7 @@ def make_gates(stone, plain):
         "Warm": g.color("Warm", .28, .92, .86), "Cool": g.color("Cool", 1, .78, .32), "Glow": g.number("Glow", .5)}))
     shaft = g.done()
 
-    made = [instance(stone, folder, "MI_PortalGold", {"MetalBase": 1, "RoughBase": .24}, {"Paint": (.96, .66, .22), "Glow": (.05, .03, .006)}),
+    made = [instance(stone, folder, "MI_PortalGold", {"MetalBase": .55, "RoughBase": .34}, {"Paint": (.96, .62, .18), "Glow": (.20, .115, .02)}),
             instance(portal, folder, "MI_PortalHome", {"Shown": 0, "Open": 1}, {"Warm": (.25, .62, 1), "Cool": (.80, .95, 1)})]
     for wonder, (warm, cool) in SHINE.items():
         view = picture(HERE.parent / "Plain" / f"T_Portal_{wonder.title()}.jpg", folder, "color")
@@ -384,12 +446,12 @@ def dress(wonder, book, masters):
             continue
         maps = {}
         for kind, key in (("color", "ColorMap"), ("normal", "NormalMap"), ("rough", "RoughMap"), ("glow", "GlowMap")):
-            uri = m["maps"][kind]
+            uri = f"stone/marble_{kind}.jpg" if title in MARBLE and kind != "glow" else m["maps"][kind]
             if uri:
                 shared = uri.startswith("stone/")
                 maps[key] = picture((ART if shared else source) / uri, f"{ROOT}/Stone" if shared else f"{folder}/Pictures", kind)
-        numbers = {"HasCorner": painted, "RoughBase": m["rough"], "MetalBase": m["metal"], "Steep": m["slope"], "Bronze": m["bronze"] and painted, "Shade": m["shade"] and painted, "Share": m["color"][3]}
-        colors = {"Paint": m["color"], "Glow": m["glow"]}
+        numbers = {"HasCorner": painted, "RoughBase": ROUGH.get(title, m["rough"]), "MetalBase": m["metal"], "Steep": m["slope"], "Bronze": m["bronze"] and painted, "Shade": m["shade"] and painted, "Share": m["color"][3]}
+        colors = {"Paint": (.90, .86, .79) if title in MARBLE else PAINT.get(title, m["color"]), "Glow": GLOW.get(title, m["glow"])}
         stone = m["stone"]
         if stone:
             numbers.update(Tile=stone["tile"], Macro=stone["macro"], Dust=stone["dust"], Moss=stone["moss"])
@@ -397,6 +459,7 @@ def dress(wonder, book, masters):
         kind = "leaf" if m["leaf"] else {"MASK": "cut", "BLEND": "clear"}.get(m["mode"], "both" if m["sides"] == 2 else "solid")
         if kind == "leaf":
             del colors["Glow"]
+            numbers["Hang"] = "Hanging" in title or "Curtains" in title
         if kind != "clear":
             del numbers["Share"]
         made[title, painted] = instance(masters[kind], f"{folder}/Materials", name, numbers, colors, maps)
@@ -405,48 +468,28 @@ def dress(wonder, book, masters):
 
 # --- Shapes ----------------------------------------------------------------------
 
-def bring_meshes(source, folder):
-    """All shapes of a glTF file as static meshes, by name, without its materials."""
-    pipeline = unreal.InterchangeGenericAssetsPipeline()
-    tell(pipeline, use_source_name_for_asset=False, asset_type_sub_folders=False, scene_name_sub_folder=False)
-    tell(pipeline.get_editor_property("mesh_pipeline"), import_static_meshes=True, import_skeletal_meshes=False, build_nanite=True, generate_lightmap_u_vs=False, collision=False)
-    tell(pipeline.get_editor_property("common_meshes_properties"), recompute_normals=False, recompute_tangents=True, use_mikk_t_space=True, use_full_precision_u_vs=True, vertex_color_import_option=unreal.InterchangeVertexColorImportOption.IVCIO_REPLACE)
-    looks = pipeline.get_editor_property("material_pipeline")
-    tell(looks, import_materials=False)
-    tell(looks.get_editor_property("texture_pipeline"), import_textures=False)
-    stack = unreal.InterchangePipelineStackOverride()
-    if hasattr(stack, "add_pipeline"):
-        stack.add_pipeline(pipeline)
-    else:
-        stack.set_editor_property("override_pipelines", [pipeline])
-    bring(source, folder, "", stack)
-
-    found = {}
-    for path in library.list_assets(folder, recursive=True):
-        asset = unreal.load_asset(path)
-        if isinstance(asset, unreal.StaticMesh):
-            found[asset.get_name()] = asset
-    return found
+def make_shapes(source, folder, shapes):
+    """Makes these shapes of a glTF file, each (name, material, what it is for), all at once on every core. Returns them by name."""
+    wanted = []
+    for name, look, what in shapes:
+        one = unreal.ZoomiesWonderShape()
+        for key, value in dict(name=name, look=look, **what).items():
+            one.set_editor_property(key, value)
+        wanted.append(one)
+    trouble = unreal.ZoomiesWonderMaker.make_shapes(str(source), folder, wanted)
+    if trouble:
+        raise RuntimeError(trouble)
+    return {name: unreal.load_asset(f"{folder}/{name}") for name, _, _ in shapes}
 
 
 def bring_shapes(wonder, book, materials):
-    found = bring_meshes(ART / wonder / f"{wonder}-shapes.gltf", f"{ROOT}/{wonder.title()}/Shapes")
-    missing = [p["name"] for p in book["parts"] if p["name"] not in found]
-    if missing:
-        raise RuntimeError(f"{wonder}: {len(missing)} of {len(book['parts'])} shapes did not import, such as {missing[:3]}")
+    shapes = []
     for part in book["parts"]:
-        mesh, look = found[part["name"]], book["materials"][part["material"]]
-        mesh.set_material(0, materials[part["material"], part["tinted"]])
-        # Any change here builds the shape again, so only where the importer's choice doesn't fit.
-        clear = look["mode"] == "BLEND"                                         # Nanite can't draw what one sees through
-        if clear or look["leaf"]:
-            nanite = mesh.get_editor_property("nanite_settings")
-            tell(nanite, **({"enabled": False} if clear else {"shape_preservation": unreal.NaniteShapePreservation.PRESERVE_AREA}))
-            mesh.set_editor_property("nanite_settings", nanite)
-        if not look["leaf"] and not unreal.ZoomiesWonderBook.make_solid(mesh):
-            raise RuntimeError(f"{part['name']} could not be made solid")
-        library.save_loaded_asset(mesh)
-    return found
+        look = book["materials"][part["material"]]
+        largest = max((abs(size) for row in part["places"] for size in wonder_places.place(row)[2]), default=1.0)
+        what = dict(largest=largest, solid=not look["leaf"], leaf=bool(look["leaf"]), clear=look["mode"] == "BLEND", thin=look["sides"] == 2)
+        shapes.append((part["name"], materials[part["material"], part["tinted"]], what))
+    return make_shapes(ART / wonder / f"{wonder}-shapes.gltf", f"{ROOT}/{wonder.title()}/Shapes", shapes)
 
 
 # --- The book --------------------------------------------------------------------
@@ -471,6 +514,9 @@ def write(wonder, book, shapes, masters):
     if not made:
         raise RuntimeError(f"DA_{title} could not be made")
     for part in book["parts"]:
+        if part["material"].endswith("_Beam"):                                # it turns with the lamp
+            made.set_beam(shapes[part["name"]], masters["beam"])
+            continue
         spots = [spot(row) for row in part["places"]]
         tints = [linear(tint or (1, 1, 1)) for _, tint in spots] if any(tint for _, tint in spots) else []
         made.add_part(shapes[part["name"]], [t for t, _ in spots], tints, not book["materials"][part["material"]]["leaf"])
@@ -482,6 +528,10 @@ def write(wonder, book, shapes, masters):
         width, depth = high[0] - low[0], high[2] - low[2]
         look = instance(masters["water"], folder, f"MI_{title}_Water{index}", colors={"Deep": WATER[e["name"]], "Size": (width, depth, 0)})
         made.add_water(vector(((low[0] + high[0]) / 2, low[1], (low[2] + high[2]) / 2)), unreal.Vector2D(width, depth), look)
+
+    if wonder in BEYOND:
+        height, paint = BEYOND[wonder]
+        made.set_beyond(height * 100.0, BEYOND_FROM.get(wonder, 0) * 100.0, instance(masters["solid"], folder, f"MI_{title}_Beyond", colors={"Paint": paint}))
 
     # Fires: a flame of three crossed sheets, and a light each.
     made.set_flame(masters["fire"], masters["flame"])
@@ -503,51 +553,66 @@ def write(wonder, book, shapes, masters):
 
 
 def clear(*folders):
+    """Away with what was made before. As files: Unreal would load a whole wonder to delete it, and finish making it first."""
     for folder in folders:
         path = f"{ROOT}/{folder}"
-        if library.does_directory_exist(path) and library.list_assets(path, recursive=True) and not library.delete_directory(path):
-            raise RuntimeError(f"{path} could not be cleared")
+        (HERE.parent / folder / "made.sum").unlink(missing_ok=True)
+        if folder in ("Materials", "Portals") and library.does_directory_exist(path):
+            library.delete_directory(path)                                        # these may be in use already
+        for left in (HERE.parent / folder).rglob("*.uasset"):
+            left.unlink(missing_ok=True)
+        unreal.AssetRegistryHelpers.get_asset_registry().scan_paths_synchronous([path], force_rescan=True)
 
 
-def is_made(wonder):
-    path = f"{ROOT}/{wonder.title()}/DA_{wonder.title()}"
-    if not library.does_asset_exist(path):
-        return False
-    book = unreal.load_asset(path)
-    return bool(book) and str(book.get_editor_property("made_from")) == print_of(wonder)
+def made_from(wonder):
+    """What a wonder was made from. It lies beside it as text: asking the book itself would load the whole wonder."""
+    note = HERE.parent / wonder.title() / "made.sum"
+    return note.read_text() if note.is_file() and library.does_asset_exist(f"{ROOT}/{wonder.title()}/DA_{wonder.title()}") else ""
 
 
 def run():
+    """Returns how many wonders are left for the next time. They take this computer some minutes each, so before the first flight (ZOOMIES_MINUTES,
+    from start.sh) it makes only the one that the quest leads to, and the others after it. One that isn't made has no gate yet."""
     importlib.reload(wonder_places)
     there = ready()
-    due = [w for w in there if not is_made(w)]
+    due = [w for w in there if made_from(w) != print_of(w)]
     if not there:
         unreal.log(f"Earth Zoomies: no wonders in {ART}, so their gates stay away")
         return
     masters = find_masters()
-    if not masters or any(library.does_asset_exist(f"{ROOT}/{w.title()}/DA_{w.title()}") and not str(unreal.load_asset(f"{ROOT}/{w.title()}/DA_{w.title()}").get_editor_property("made_from")).startswith(f"{BUILD} ") for w in WONDERS):
+    wears = HERE.parent / "Materials" / "made.sum"
+    if not masters or not wears.is_file() or wears.read_text() != str(BUILD):
         due = there                                                               # the materials change, so all that wear them do too
         clear(*(w.title() for w in WONDERS), "Portals", "Materials")
         masters = make_masters()
+        wears.write_text(str(BUILD))
+    due.sort(key=lambda w: w != FIRST)
+    later = len(due) - 1 if os.environ.get("ZOOMIES_MINUTES") and len(due) > 1 else 0
     failed = []
-    for wonder in due:
+    for wonder in due[:len(due) - later]:
         try:
             clear(wonder.title())
             book = json.loads((ART / wonder / f"{wonder}.json").read_text())
             missing = [uri for m in book["materials"].values() for uri in m["maps"].values() if uri and not ((ART if uri.startswith("stone/") else ART / wonder) / uri).is_file()]
             if missing:
                 raise RuntimeError(f"{len(missing)} pictures are missing, such as {missing[0]}. Unzip the pack again")
+            began = time.monotonic()
             unreal.log(f"Earth Zoomies: making {wonder}, {len(book['parts'])} shapes. This takes a few minutes")
             materials = dress(wonder, book, masters)
             shapes = bring_shapes(wonder, book, materials)
             made = write(wonder, book, shapes, masters)
             library.save_directory(f"{ROOT}/{wonder.title()}")
             library.save_loaded_asset(made)
+            (HERE.parent / wonder.title() / "made.sum").write_text(print_of(wonder))
             unreal.log(f"Earth Zoomies: {wonder} is in")
+            zoomies_runner.took(wonder, began)
         except Exception as problem:                                              # the others can still be made
             failed.append(f"{wonder}: {problem}")
             unreal.log_error(f"Earth Zoomies: {wonder} was not made: {problem}")
             clear(wonder.title())
         unreal.SystemLibrary.collect_garbage()
+    if later:
+        unreal.log(f"Earth Zoomies: wonders left to make: {later}")
     if failed:
         raise RuntimeError("; ".join(failed))
+    return later

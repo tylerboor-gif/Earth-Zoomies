@@ -36,12 +36,12 @@ function levels(values, tolerance) {
   return result
 }
 
-/** Overlapping rectangles that together fill the ring, largest first, in the ring's own turned frame. */
-export function wings(ring) {
+/** Overlapping rectangles that together fill the ring, largest first, in the ring's own turned frame. Corners closer to each other than `step` metres lie on one line. */
+export function wings(ring, step = .7) {
   const angle = mainAngle(ring)
   const c = Math.cos(angle), s = Math.sin(angle)
   const turned = ring.map(([x, y]) => [x * c + y * s, y * c - x * s])
-  const xs = levels(turned.map(p => p[0]), .7), ys = levels(turned.map(p => p[1]), .7)
+  const xs = levels(turned.map(p => p[0]), step), ys = levels(turned.map(p => p[1]), step)
   const whole = Math.abs(area(turned))
   const box = { x0: xs[0], x1: Math.max(...turned.map(p => p[0])), y0: ys[0], y1: Math.max(...turned.map(p => p[1])) }
   const boxed = (box.x1 - box.x0) * (box.y1 - box.y0)
@@ -88,8 +88,9 @@ export function wings(ring) {
  * the shape is too odd for a pitched roof. Heights are above the eaves.
  * measured: what a laser scan found for each rectangle, as in fitRoof(). The wings of a real house
  * have eaves of their own, so each ring edge then gets its height from edgeTop().
+ * tall, across: what the map says of the ridge, its height above the eaves and that it runs over the short way.
  */
-export function pitchedRoof(ring, { shape, pitch, eave, limit = 6, measured }) {
+export function pitchedRoof(ring, { shape, pitch, eave, limit = 6, measured, tall, across }) {
   const { angle, rectangles, fit } = wings(ring)
   if (fit < .80) return undefined
   const c = Math.cos(angle), s = Math.sin(angle)
@@ -97,15 +98,17 @@ export function pitchedRoof(ring, { shape, pitch, eave, limit = 6, measured }) {
   const planes = [], gables = [], skirts = []
   let rise = 0
   const known = measured?.[0]
+  let main
   const parts = rectangles.map((rectangle, index) => {
     const { x0, x1, y0, y1 } = rectangle, own = measured?.[index]
-    const alongX = own?.alongX ?? x1 - x0 >= y1 - y0
+    const alongX = own?.alongX ?? (x1 - x0 >= y1 - y0) !== Boolean(across && !index)
     const half = (alongX ? y1 - y0 : x1 - x0) / 2
+    main ??= half
     if (own) return { rectangle, alongX, half, shape: own.shape, high: own.high, level: clampLevel(own.eave - known.eave), top: own.ridge - own.eave }
     // A wing that nobody could measure follows the main roof.
     const slope = known ? (known.ridge - known.eave) / ((known.alongX ? rectangles[0].y1 - rectangles[0].y0 : rectangles[0].x1 - rectangles[0].x0) / 2) : pitch
     const style = known ? (known.shape === 'shed' ? 'gable' : known.shape) : shape
-    return { rectangle, alongX, half, shape: style, level: 0, top: style === 'flat' ? 0 : Math.min(limit, half * slope, known ? known.ridge - known.eave : Infinity) }
+    return { rectangle, alongX, half, shape: style, level: 0, top: style === 'flat' ? 0 : tall ? tall * Math.min(1, half / main) : Math.min(limit, half * slope, known ? known.ridge - known.eave : Infinity) }
   })
   const lowest = Math.min(...parts.map(({ level }) => level))
   for (const { rectangle: { x0, x1, y0, y1 }, alongX, half, shape: style, level, top, high } of parts) {

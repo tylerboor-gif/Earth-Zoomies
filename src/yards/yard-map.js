@@ -14,13 +14,18 @@ const smooth = (low, high, value) => {
 export function blur(source, width, height, reach) {
   const span = 2 * reach + 1
   const middle = new Float32Array(source.length), result = new Float32Array(source.length)
+  // Each row with its first and last pixel repeated, so that the sum needs no look at the edges. Of one type, whatever the source is: this is where most of the time goes.
+  const padded = new Float32Array(width + span + 1), inner = source.subarray ? source : new Float32Array(source)
   for (let y = 0; y < height; y++) {
     const row = y * width
-    let sum = source[row] * reach
-    for (let x = 0; x <= reach; x++) sum += source[row + Math.min(x, width - 1)]
+    padded.fill(inner[row], 0, reach)
+    padded.set(inner.subarray(row, row + width), reach)
+    padded.fill(inner[row + width - 1], reach + width)
+    let sum = padded[0] * reach
+    for (let x = 0; x <= reach; x++) sum += padded[reach + x]
     for (let x = 0; x < width; x++) {
       middle[row + x] = sum / span
-      sum += source[row + Math.min(width - 1, x + reach + 1)] - source[row + Math.max(0, x - reach)]
+      sum += padded[x + span] - padded[x]
     }
   }
   // Whole rows at a time, which is far kinder to the memory than column by column.
@@ -276,7 +281,7 @@ export function yardMap(input) {
   if (homely) {
     const kerbs = blur(roads, width, height, Math.round(metre * 4.5))
     const inner = blur(mask.map((value, i) => value && !roofs[i] && kerbs[i] < .002 ? 1 : 0), width, height, Math.round(metre * 4)).map(value => value > .985 ? 1 : 0)
-    const block = blur(inner, width, height, Math.round(metre * 5.2)), large = Uint8Array.from(inner)
+    const block = blur(inner, width, height, Math.round(metre * 5.2)), large = new Uint8Array(inner)
     dropSpecks(large, width, height, LOT * metre * metre)
     lots = blur(large, width, height, Math.round(metre * 6)).map((value, i) => value > .002 && mask[i] && !roads[i] ? 1 : 0)
     for (let i = 0; i < count; i++) {
@@ -418,6 +423,19 @@ export function yardMap(input) {
   return { width, height, soft, hard, paved, kind, lots }
 }
 
+/** How green the photograph is on average at these spots, x and y one after the other, all moved by so much. Every roof asks for this 242 times. */
+function greenOf({ image, infrared, width, height }, spots, dx, dy) {
+  let sum = 0
+  for (let k = 0; k < spots.length; k += 2) {
+    const x = spots[k] + dx, y = spots[k + 1] + dy
+    if (x < 0 || y < 0 || x >= width || y >= height) continue
+    const i = Math.floor(y) * width + Math.floor(x), r = image[i * 4], g = image[i * 4 + 1], b = image[i * 4 + 2]
+    const green = infrared ? (infrared[i] - r) / (infrared[i] + r + 24) : (2 * g - r - b) / (r + g + b + 24) * 2.2
+    sum += green < -.1 ? -.1 : green > .3 ? .3 : green
+  }
+  return sum / (spots.length / 2)
+}
+
 /**
  * Footprints were traced from other photographs, a few metres off. Finds how far the roof really
  * lies from its outline, in pixels: nothing grows on it, and something mostly does around it.
@@ -438,25 +456,17 @@ export function roofShift(ring, { image, infrared, width, height, metre }) {
   const within = [], around = [], grow = 1 + 2.2 * metre / far, step = Math.max(1, metre * .9)
   for (let y = north - metre * 3; y <= south + metre * 3; y += step) {
     for (let x = west - metre * 3; x <= east + metre * 3; x += step) {
-      if (inside(x, y)) within.push([x, y])
-      else if (inside(middle[0] + (x - middle[0]) / grow, middle[1] + (y - middle[1]) / grow)) around.push([x, y])
+      if (inside(x, y)) within.push(x, y)
+      else if (inside(middle[0] + (x - middle[0]) / grow, middle[1] + (y - middle[1]) / grow)) around.push(x, y)
     }
   }
-  if (within.length < 12 || !around.length) return [0, 0]
-  const green = (x, y) => {
-    const i = Math.floor(y) * width + Math.floor(x)
-    if (x < 0 || y < 0 || x >= width || y >= height) return 0
-    const r = image[i * 4], g = image[i * 4 + 1], b = image[i * 4 + 2]
-    return clamp(infrared ? (infrared[i] - r) / (infrared[i] + r + 24) : (2 * g - r - b) / (r + g + b + 24) * 2.2, -.1, .3)
-  }
+  if (within.length < 24 || !around.length) return [0, 0]
+  const picture = { image, infrared, width, height }, own = Float64Array.from(within), other = Float64Array.from(around)
   let best = [0, 0], most = -Infinity
   for (let j = -5; j <= 5; j++) {
     for (let i = -5; i <= 5; i++) {
       const dx = i * metre * .8, dy = j * metre * .8
-      let own = 0, other = 0
-      for (const [x, y] of within) own += green(x + dx, y + dy)
-      for (const [x, y] of around) other += green(x + dx, y + dy)
-      const score = other / around.length - own / within.length - Math.hypot(i, j) * .006
+      const score = greenOf(picture, other, dx, dy) - greenOf(picture, own, dx, dy) - Math.hypot(i, j) * .006
       if (score > most) {
         most = score
         best = [dx, dy]

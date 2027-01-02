@@ -1,6 +1,7 @@
 // A sidewalk is barely three pixels wide in the photograph, and trees hide most of it. But it runs beside
 // its street for the whole block. So this adds up what the photograph shows along the street, for every
 // distance from it: where a pale line keeps coming back at the same distance, there is a sidewalk.
+import { spread } from './spread.js'
 
 const STEP = .25
 // From the kerb, in metres.
@@ -53,7 +54,7 @@ function along(values, reach) {
  * Streets are drawn as wide as their kind usually is. Where the real one is wider its rim would lie there as
  * a slab, so a strip is grass wherever no drive goes on behind the sidewalk.
  * paved: 0 to 255, how surely a spot is paved.
- * streets: { points, width } with points in pixels and the width in metres. image: RGBA. roads, roofs: 1 where the map has them.
+ * streets: { points, width, sides } with points in pixels and the width in metres. sides: [1] for the left hand side alone, as seen on a map upside down. image: RGBA. roads, roofs: 1 where the map has them.
  */
 export function findSidewalks({ image, paved, streets, roads, roofs, width, height, metre }) {
   const tone = (x, y) => {
@@ -65,9 +66,9 @@ export function findSidewalks({ image, paved, streets, roads, roofs, width, heig
   const walks = [], verges = []
   const stretches = streets.flatMap(street => pace(street.points, metre, width, height).map(steps => ({ street, steps })))
   for (const { street, steps } of stretches) {
-    for (const side of [1, -1]) {
+    for (const side of street.sides ?? [1, -1]) {
       const first = street.width / 2 + NEAREST - BESIDE, lanes = Math.round((FARTHEST - NEAREST + BESIDE * 2) / STEP), gap = BESIDE / STEP
-      const seen = Array.from({ length: lanes }, (_, lane) => Float32Array.from(steps, ({ x, y, nx, ny }) => {
+      const seen = Array.from({ length: lanes }, (_, lane) => spread(Float32Array, steps, ({ x, y, nx, ny }) => {
         const out = (first + lane * STEP) * metre * side
         return tone(x + nx * out, y + ny * out)
       }))

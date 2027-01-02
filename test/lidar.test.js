@@ -5,7 +5,7 @@ import { composeTile, onlyChanges } from '../src/city/tile.js'
 import { pitchedRoof } from '../src/city/roofs.js'
 import { Bins, drift, fitRoof } from '../src/lidar/fit.js'
 import { BUILDING, groundFrom, heightGrid } from '../src/lidar/grid.js'
-import { nodeBox, nodesNear, withinBudget } from '../src/lidar/octree.js'
+import { filesOf, nodeBox, nodesNear, withinBudget } from '../src/lidar/octree.js'
 import { planeAt, sourcesAt, utm } from '../src/lidar/sources.js'
 import { heightAt } from '../src/lidar/survey.js'
 
@@ -160,6 +160,25 @@ test('a street tile takes measured roofs in, and leaves the other houses alone',
   assert.equal(new Set(ids).size, ids.length)
 })
 
+test('a shed and a fence that only the scan knows come after all other buildings, so that those keep their numbers', () => {
+  const folder = new URL('../public/world/buildings/', import.meta.url)
+  const names = readdirSync(folder, { recursive: true }).filter(name => name.endsWith('.pbf'))
+  const [x, y] = names[0].replace('.pbf', '').split(/[/\\]/).map(Number)
+  const bytes = readFileSync(new URL(names[0], folder))
+  const job = { x, y, streets: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length), grid: new Float32Array(9).fill(200), gridSize: 3, maximum: 3000, ground: false }
+  const before = composeTile(job), size = 3 / before.wide, ring = [[.5, .5], [.5 + size, .5], [.5 + size, .5 + size], [.5, .5 + size]]
+  const after = composeTile({ ...job, refinements: { added: [{ id: 'scan:1,1', ring, area: 9, block: 27 }], fences: new Float32Array([.5, .5, .5 + 4 * size, .5, 1.8, .4, 3, .5]), surveys: { 'scan:1,1': { eave: 2, ridge: 2.9, shape: 'gable', turn: 0, wings: [] } } } })
+  const ids = ({ suburbBuildings }) => suburbBuildings.map(({ id }) => id)
+  assert.deepEqual(ids(after), [...ids(before), 'scan:1,1'])
+  const shed = after.suburbBuildings.at(-1)
+  // This tile lies in the middle of a city, where nobody has a garden shed.
+  assert.equal(shed.kind, 'pavilion')
+  assert.ok(shed.roof > 201.9 && shed.roof < 203)
+  const fences = list => { let many = 0; for (let i = 0; i < list.length; i += 7) if (list[i] === 8) many++; return many }
+  assert.equal(fences(before.props), 0)
+  assert.equal(fences(after.props), 5)
+})
+
 test('wings with dormers over them share the eaves of the house, and a plain low wing keeps its own', async () => {
   const { agree } = await import('../src/lidar/fit.js')
   const rectangles = [{ x0: 0, x1: 9, y0: 0, y1: 18 }, { x0: 9, x1: 16, y0: 0, y1: 8 }, { x0: 9, x1: 11, y0: 8, y1: 12 }, { x0: -6, x1: 0, y0: 0, y1: 7 }]
@@ -184,4 +203,15 @@ test('a tree that the laser scan did not meet is no taller than a sapling grown 
   assert.equal(measuredHeight(10.5, 0, 2014, 12), 10.5, 'a bare winter crown keeps its size')
   assert.equal(measuredHeight(10.5, 0, 2014, 6), 6)
   assert.ok(measuredHeight(10.5, 0, undefined) < 3.5)
+})
+
+test('a house comes out of the scan the same, whichever file arrives first and wherever he lands', async () => {
+  const nodes = ['3-1-0-0', '2-0-0-0', '3-0-1-0', '1-0-0-0'].map(key => ({ key })), late = order => key => new Promise(resolve => setTimeout(() => resolve(key), order.indexOf(key) * 3))
+  const names = nodes.map(({ key }) => key), one = await filesOf(nodes, 3, late(names)), two = await filesOf([...nodes].reverse(), 2, late([...names].reverse()))
+  assert.deepEqual(one, two)
+  assert.deepEqual(one, [...names].sort())
+  const spots = Array.from({ length: 300 }, (_, i) => [i * 37 % 41 / 2, i * 53 % 43 / 2])
+  const seen = ([x, y]) => new Bins({ east: spots.map(([a]) => a - x), north: spots.map(([, b]) => b - y), first: [], kind: [] }, spots.map(() => 3)).select(2 - x, 3 - y, 17 - x, 18 - y, k => k)
+  assert.ok(seen([0, 0]).length > 50)
+  assert.deepEqual(seen([0, 0]), seen([5, 3]))
 })

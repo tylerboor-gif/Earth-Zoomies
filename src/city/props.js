@@ -118,6 +118,43 @@ function flag(mesh, detail) {
   }
 }
 
+/** One length of fence along x, PANEL metres long, TALL high, its foot deep enough for a slope. Those lower than that stand deeper. */
+export const FENCE = { panel: 2.44, boards: 1.83, pickets: 1.12, wire: 1.22 }
+function boards(mesh, detail) {
+  const half = FENCE.panel / 2, top = FENCE.boards
+  if (detail < 5) return slab(mesh, [-half, -.03, -.75], [half, .03, top], PAINTED)
+  // Every second board stands a finger further back, and each ends a little higher or lower.
+  const many = 16
+  for (let k = 0; k < many; k++) {
+    const x = -half + (k + .5) * FENCE.panel / many, back = k % 2 ? .011 : 0
+    slab(mesh, [x - .073, -.026 + back, -.75], [x + .073, back, top - (k * 7 % 5) * .004], PAINTED)
+  }
+  for (const z of [.3, 1.5]) slab(mesh, [-half, .0, z], [half, .05, z + .09], PAINTED)
+  slab(mesh, [-half - .055, -.05, -.75], [-half + .055, .06, top + .04], PAINTED)
+}
+
+function pickets(mesh, detail) {
+  const half = FENCE.panel / 2, top = FENCE.pickets, many = detail < 5 ? 8 : 17, wide = detail < 5 ? .075 : .037
+  for (let k = 0; k < many; k++) { const x = -half + (k + .5) * FENCE.panel / many; slab(mesh, [x - wide, -.012, k % 2 && detail > 4 ? .05 : .06], [x + wide, .008, top], PAINTED) }
+  for (const z of [.25, .8]) slab(mesh, [-half, .008, z], [half, .04, z + .08], PAINTED)
+  slab(mesh, [-half - .055, -.05, -.7], [-half + .055, .06, top + .07], PAINTED)
+}
+
+/** Posts and a rail. The wire between them is too thin to be seen but from close by. */
+function wireFence(mesh, sides) {
+  const half = FENCE.panel / 2, top = FENCE.wire
+  turned(mesh, [-half, 0, -.6], [[.028, 0], [.028, top + .6]], PAINTED, { sides })
+  turned(mesh, [-half, 0, top], [[.021, 0], [.021, FENCE.panel]], PAINTED, { axis: [1, 0, 0], sides, open: true })
+  if (sides < 5) return
+  for (const way of [-1, 1]) for (let k = -5; k < 12; k++) {
+    // Strands from the foot to the rail, slanting both ways.
+    const from = -half + k * FENCE.panel / 11, to = from + top * .9, low = Math.max(0, (-half - from) / (to - from)), high = Math.min(1, (half - from) / (to - from))
+    if (high - low < .05) continue
+    const at = t => [(from + (to - from) * t) * way, way * .004, .03 + (top - .04) * t], [a, b] = [at(low), at(high)], q = .004
+    for (const side of [1, -1]) sheet(mesh, [[a[0] - q, a[1], a[2]], [a[0] + q, a[1], a[2]], [b[0] + q, b[1], b[2]], [b[0] - q, b[1], b[2]]], [0, side, 0], PAINTED)
+  }
+}
+
 // near: up to how many metres the first version is drawn. far: where the second ends.
 const both = (build, near, far) => ({ build: [mesh => build(mesh, 8), mesh => build(mesh, 4)], near, far })
 export const PROPS = [
@@ -129,6 +166,9 @@ export const PROPS = [
   { name: 'hoop', ...both(hoop, 40, 220) },
   { name: 'cooler', ...both(cooler, 30, 160) },
   { name: 'flag', ...both(flag, 40, 200) },
+  { name: 'boards', ...both(boards, 45, 420) },
+  { name: 'pickets', ...both(pickets, 40, 260) },
+  { name: 'wire', ...both(wireFence, 26, 130) },
 ]
 
 /** One prop as a mesh of its own: detail 0 for close by, 1 for further away. */

@@ -14,6 +14,7 @@ class UZoomiesFlightSound;
 class UZoomiesLaserComponent;
 class UZoomiesPortals;
 class UZoomiesTerrain;
+struct FZoomiesImpact;
 struct FZoomiesPassage;
 
 /** The flyer of ZoomiesFlight on the real Earth, with the player's controls. */
@@ -33,7 +34,7 @@ public:
 	virtual FVector GetUpAt(const FVector& Location) const override;
 	virtual double GetSeaHeightAt(const FVector& Location) const override;
 	virtual bool GetWaterAt(const FVector& Location, double& OutAbove, double& OutShore) const override;
-	virtual bool HasGrassAt(const FVector& Location) const override;
+	virtual EZoomiesFooting GetFootingAt(const FVector& Location, const FVector& Out, FLinearColor& OutColor) const override;
 
 	/** Shows the Earth from space, turning slowly, behind the title. */
 	void WatchFromSpace();
@@ -54,10 +55,17 @@ private:
 	void FollowOrigin(const FTransform& OldToNew);
 	void TurnInSpace(double Seconds);
 	void LookForWater() const;
+	/** He rams things at full speed: where did he last break into a building? */
+	void HearStruck(const FZoomiesImpact& Impact);
 	void Follow(FName Setting);
 	/** Out of whatever he is stuck in, into a hover above it. */
 	void Recover();
 	void ShowFlight(bool bShow);
+	/** Whether the laser burns only while its key is down. */
+	bool HoldsLaser() const;
+
+	FVector BrokeIn = FVector::ZeroVector;
+	double BrokeInTime = -1000;
 
 	UPROPERTY(VisibleAnywhere, Category = "Zoomies") TObjectPtr<UCameraComponent> SpaceCamera;
 	UPROPERTY(VisibleAnywhere, Category = "Zoomies") TObjectPtr<UZoomiesCharacterComponent> Character;

@@ -28,10 +28,11 @@ function sceneOf(place) {
     } else for (let i = 0; i < mesh.sections.length; i += 3) parts[mesh.sections[i]].push([mesh, mesh.sections[i + 1], mesh.sections[i + 2]])
   }
   const far = new Map(), middle = new Map(), rest = [], count = {}
+  const drives = blocks.findLast(({ name, data }) => name === 'ROAD' && meshOf(data).low === 1)
   for (const { name, data, better } of blocks) {
     if (name === 'FAR_') { const mesh = meshOf(data); if (mesh.index.length) far.set(mesh.low, mesh) }
     else if (name === 'MID_') { const mesh = meshOf(data); middle.set(mesh.low, mesh) }
-    else if (['ROAD', 'THNG', 'WIRE', 'WATR', 'LAND', 'FARX'].includes(name) && (!better || name === 'ROAD') && !(name === 'ROAD' && !better && meshOf(data).low === 1 && blocks.some(one => one.better && one.name === 'CARS'))) rest.push(meshOf(data))
+    else if (['ROAD', 'THNG', 'WIRE', 'WATR', 'LAND', 'FARX'].includes(name) && (!better || name === 'ROAD') && !(name === 'ROAD' && data !== drives?.data && meshOf(data).low === 1)) rest.push(meshOf(data))
   }
   for (const mesh of near.values()) add(mesh)
   for (const [block, mesh] of far) add(middle.get(block) ?? mesh, full)
@@ -76,7 +77,7 @@ function sceneOf(place) {
   const rowsOf = (name, size) => { const block = blocks.findLast(one => one.name === name && (!one.better || name === 'CARS' || name === 'PROP')), all = block ? new Float32Array(block.data) : [], rows = []; for (let i = 0; i < all.length; i += size) rows.push(Array.from(all.subarray(i, i + size))); return rows }
   const eye = views.filter(({ place: name }) => name === place.name).map(({ east = 0, north = 0 }) => [at[0] + east, at[1] + north]), away = row => Math.min(...eye.map(([x, y]) => Math.hypot(row[0] - x, row[1] - y)))
   // As the game shows them: tall, turned by their seed, tinted.
-  const trees = rowsOf('TREE', 8)
+  const trees = process.env.BARE ? [] : rowsOf('TREE', 8)
   for (let kind = 0; kind < 16; kind++) {
     const list = forms(kind)('TMDL'), mine = trees.filter(row => row[4] === kind), bins = list.map(() => [])
     for (const row of mine) { const d = process.env.FAR ? 900 : away(row), form = d < 70 && list.length > 2 ? 0 : d < 180 ? Math.min(1, list.length - 1) : d < 420 && list.length > 3 ? 2 : list.length - 1; bins[form].push([row[0], row[1], row[2], row[3], -row[5] * 6.283, row[6], row[7], row[5], row[3] * (.86 + .30 * (row[5] * 11.3 % 1))]) }
@@ -93,7 +94,8 @@ function sceneOf(place) {
     }
   }
   const grid = new Float32Array(blocks.find(({ name }) => name === 'GRND').data, 8), half = [place.wide, place.deep]
-  const ground = (x, y) => { const u = Math.max(0, Math.min(64.99, (x / half[0] + .5) * 64 + .5)), v = Math.max(0, Math.min(64.99, (.5 - y / half[1]) * 64 + .5)), i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, g = (p, q) => grid[q * 66 + p]; return a > b ? g(i, j) + (g(i + 1, j) - g(i, j)) * a + (g(i + 1, j + 1) - g(i + 1, j)) * b : g(i, j) + (g(i, j + 1) - g(i, j)) * b + (g(i + 1, j + 1) - g(i, j + 1)) * a }
+  const cells = Math.sqrt(grid.length) - 2
+  const ground = (x, y) => { const u = Math.max(0, Math.min(cells + .99, (x / half[0] + .5) * cells + .5)), v = Math.max(0, Math.min(cells + .99, (.5 - y / half[1]) * cells + .5)), i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, g = (p, q) => grid[q * (cells + 2) + p]; return a > b ? g(i, j) + (g(i + 1, j) - g(i, j)) * a + (g(i + 1, j + 1) - g(i + 1, j)) * b : g(i, j) + (g(i, j + 1) - g(i, j)) * b + (g(i + 1, j + 1) - g(i, j + 1)) * a }
   // Grass, as ZoomiesLawn.cpp sows it.
   for (let form = 0; form < 3 && place.lawn; form++) {
     const rows = [], from = [0, 5.5, 14][form], to = [5.5, 14, 32][form]

@@ -1,5 +1,6 @@
 // Which plants belong to which part of the world. tools/plants/bake_ecoregions.py sorts the 847
 // ecoregions of the RESOLVE 2017 map into the floras below, by this order, one byte for each tenth of a degree.
+import { isUpland } from '../city/adobe.js'
 import { KIND, SPECIES } from './species.js'
 
 export const FLORA_WIDTH = 3600
@@ -100,7 +101,9 @@ export function floraAt(cells, lat, lon) {
   const row = Math.max(0, Math.min(FLORA_HEIGHT - 1, Math.floor((90 - lat) * 10)))
   const column = (Math.floor((lon + 180) * 10) % FLORA_WIDTH + FLORA_WIDTH) % FLORA_WIDTH
   const index = cells[row * FLORA_WIDTH + column]
-  return index && FLORA[index] || guess(lat)
+  const found = index && FLORA[index] || guess(lat)
+  // The map counts the dry uplands of New Mexico among the Rocky Mountains around them.
+  return found.id === 'rockies' && isUpland(lat, lon) ? floraNamed('great-basin') : found
 }
 
 /** Green grass, dry grass, fern and desert, each from 0 to 1. */

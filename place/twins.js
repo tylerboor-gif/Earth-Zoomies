@@ -74,11 +74,14 @@ const flatOf = ({ corners }) => {
 export function apart(walls) {
   const fronts = walls.filter(({ kind }) => kind === 19)
   if (fronts.length < 2) return walls
-  const flats = new Map(fronts.map(wall => [wall, flatOf(wall)])), result = new Map()
-  for (const [wall, low] of flats) {
+  // A dome from the laser scan has thousands of them, so each is held only against those that run its way: within .999 is less than one of 90 parts of a turn.
+  const flats = fronts.map((wall, index) => ({ ...flatOf(wall), index })), result = new Map(), ways = Array.from({ length: 90 }, () => []), part = ({ along }) => Math.floor((Math.atan2(along[1], along[0]) / Math.PI + 1) * 45)
+  for (const flat of flats) if (flat.long) ways[part(flat) % 90].push(flat)
+  for (const low of flats) {
+    const wall = fronts[low.index]
     let step = 0
-    for (const [other, high] of flats) {
-      if (other === wall || high.top < low.top || high.top === low.top && fronts.indexOf(other) > fronts.indexOf(wall)) continue
+    if (low.long) for (const near of [89, 90, 91]) for (const high of ways[(part(low) + near) % 90]) {
+      if (high === low || high.top < low.top || high.top === low.top && high.index > low.index) continue
       if (low.along[0] * high.along[0] + low.along[1] * high.along[1] < .999 || Math.min(low.top, high.top) - Math.max(low.foot, high.foot) < .3) continue
       const ends = [0, low.long].map(t => [low.a[0] + low.along[0] * t - high.a[0], low.a[1] + low.along[1] * t - high.a[1]])
       const before = Math.max(...ends.map(([x, y]) => x * high.along[1] - y * high.along[0])), at = ends.map(([x, y]) => x * high.along[0] + y * high.along[1])

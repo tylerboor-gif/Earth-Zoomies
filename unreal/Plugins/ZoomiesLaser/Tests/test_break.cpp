@@ -58,7 +58,7 @@ int main()
 	{
 		Building b(houses::gabled());
 		const float wall = skinArea(b, Role::Wall), roof = skinArea(b, Role::Roof), room = skinArea(b, Role::Lining);
-		CHECK(room > (wall + roof) * 0.85f && room < (wall + roof) * 1.02f);
+		CHECK(room > (wall + roof) * 0.85f && room < (wall + roof) * 1.5f); // walls between rooms too
 		CHECK(b.storeys() == 2);
 		CHECK(skinArea(b, Role::Floor) > 200);
 		const Result r = b.strike(front(6.5f, 3, 1.1f, 7));
@@ -75,7 +75,8 @@ int main()
 			CHECK(finite(c.mesh) && c.mass > 0 && c.half.x > 0.05f && c.half.x < 1.3f);
 			for (const Tri& t : c.mesh) if (t.section == houses::Siding) loose += area(t);
 		}
-		CHECK(std::fabs(loose - gone) < 0.1f);
+		// Its ragged edge reaches a little beyond the cut, on both sides.
+		CHECK(loose > gone * 0.95f && loose < gone * 1.6f);
 		// Put back in place, every chunk lies where the wall was.
 		for (const Chunk& c : r.chunks)
 			for (const Tri& t : c.mesh)
@@ -177,7 +178,7 @@ int main()
 		float loose = 0;
 		for (const Block& k : b.blocks())
 		{
-			if (k.heap) heap = k.soup;
+			if (k.heap) { if (k.soup.size() > heap.size()) heap = k.soup; }
 			else for (const Tri& t : k.soup) loose += t.section == houses::Shingle ? area(t) : 0;
 		}
 		CHECK(loose < 1 && heap.size() > 300 && heap.size() < 90000 && finite(heap));
@@ -198,8 +199,32 @@ int main()
 		const Result again = b.strike({{6, 4, 1}, {0, 0, 1}, 1.5f, 5});
 		CHECK(!again.collapsed);
 		size_t rest = 0;
-		for (const Block& k : b.blocks()) if (k.heap) rest = k.soup.size();
+		for (const Block& k : b.blocks()) if (k.heap && !k.spilt) rest = std::max(rest, k.soup.size());
 		CHECK(rest < heap.size() && rest > 0);
+	}
+	{
+		// A hole in a roof shows what the roof was nailed to, and what fell through lies on the floor below.
+		for (const float rise : {0.01f, 3.0f})
+		{
+			Building b(houses::gabled(13, 9, 5.8f, rise));
+			const float z = 5.8f + rise * 0.5f;
+			const Result r = b.strike({{5, 2.25f, z}, unit({0, -rise, 4.5f}), 1.1f, 9});
+			CHECK(!r.collapsed && r.chunks.size() >= 5);
+			float beams = 0;
+			size_t lies = 0, floats = 0;
+			for (const Block& k : b.blocks())
+				for (const Tri& t : k.soup)
+				{
+					const V3 m = (t.a.p + t.b.p + t.c.p) * (1 / 3.0f);
+					if (t.section == b.debrisSection() && !k.heap && m.z > z - 1.2f) beams += area(t);
+					if (!k.spilt) continue;
+					// On a floor: at 0, 2.9 or 5.8 metres.
+					const float over = std::fmod(m.z + 0.1f, 2.9f);
+					over < 1.3f ? lies++ : floats++;
+				}
+			printf("roof %.1f m high: %.1f square metres of beams in the hole, %zu triangles of rubble below it, %zu elsewhere\n", double(rise), double(beams), lies, floats);
+			CHECK(beams > 1.5f && lies > 200 && floats * 20 < lies);
+		}
 	}
 	{
 		// A ring cut out of the top leaves nothing hanging in the air.

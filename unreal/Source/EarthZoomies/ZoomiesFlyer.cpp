@@ -3,6 +3,7 @@
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/GameInstance.h"
+#include "Engine/World.h"
 #include "EnhancedInputComponent.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -12,6 +13,7 @@
 #include "ZoomiesCoreLog.h"
 #include "ZoomiesEarth.h"
 #include "ZoomiesFlightSound.h"
+#include "ZoomiesGround.h"
 #include "ZoomiesInput.h"
 #include "ZoomiesLaserComponent.h"
 #include "ZoomiesMusic.h"
@@ -61,6 +63,7 @@ void AZoomiesFlyer::BeginPlay()
 	Earth->OnOriginMoved.AddUObject(this, &AZoomiesFlyer::FollowOrigin);
 	Portals = UZoomiesPortals::Get(this);
 	Terrain = UZoomiesTerrain::Get(this);
+	if (UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this)) Events->OnStruck.AddUObject(this, &AZoomiesFlyer::HearStruck);
 	Flight->SetPlanet(this);
 	Flight->OnFlightEvent.AddUniqueDynamic(this, &AZoomiesFlyer::HearEvent);
 	if (UZoomiesSettings* Settings = UZoomiesSettings::Get(this))
@@ -99,13 +102,84 @@ double AZoomiesFlyer::GetSeaHeightAt(const FVector& Location) const
 	return Portals && Portals->IsInside() ? Portals->HeightInside(Location) : Earth->AltitudeAt(Location);
 }
 
-bool AZoomiesFlyer::HasGrassAt(const FVector& Location) const
+void AZoomiesFlyer::HearStruck(const FZoomiesImpact& Impact)
 {
-	if (Portals && Portals->IsInside()) return false;
-	if (const UZoomiesPlaces* const Places = UZoomiesPlaces::Get(this); Places && Places->IsGrass(Location)) return true;
+	FZoomiesTarget Target;
+	IZoomiesBreakable* const Things = Impact.bRadial || Impact.Causer != this ? nullptr : Cast<IZoomiesBreakable>(Impact.Actor.Get());
+	if (!Things || !Things->FindTarget(Impact.Hit, Target) || Target.Kind != EZoomiesKind::Building) return;
+	BrokeIn = Impact.Hit.ImpactPoint;
+	BrokeInTime = GetWorld()->GetTimeSeconds();
+}
+
+EZoomiesFooting AZoomiesFlyer::GetFootingAt(const FVector& Location, const FVector& Out, FLinearColor& OutColor) const
+{
+	if (Portals && Portals->IsInside()) return EZoomiesFooting::Paving;
 	bool bGrass = false;
 	if (const UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this)) Events->OnAskGrass.Broadcast(Location, bGrass);
-	return bGrass;
+	// Through a roof and onto the floor of the house: what lies there is what came down with him, not the lawn's soil.
+	const FVector Since = Location - BrokeIn;
+	const bool bInside = GetWorld()->GetTimeSeconds() - BrokeInTime < 1.5 && Since.Size() < 3000 && FVector::VectorPlaneProject(Since, Out).Size() < 500;
+	if (bGrass && !bInside) return EZoomiesFooting::Turf;
+	FVector Normal = Out;
+	FZoomiesGroundFacts Facts;
+	const UZoomiesPlaces* const Places = UZoomiesPlaces::Get(this);
+	const bool bOurs = Places && Places->FindGround(Location, Facts);
+	FHitResult Hit;
+	const FCollisionQueryParams Query(SCENE_QUERY_STAT(ZoomiesFooting), true, this);
+	const bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, Location + Out * 50, Location - Out * 100, ECC_Visibility, Query);
+	const auto SkinColour = [&Facts, &OutColor]
+	{
+		const float Light = FMath::Max(Facts.Colour.GetLuminance(), 0.001f);
+		// The photograph's greens come from the trees beside it.
+		const FLinearColor Grey(Light * 1.06f, Light * 0.99f, Light * 0.9f);
+		if (Facts.Colour.A > 0) OutColor = FMath::Lerp(Facts.Colour, Grey, Facts.Colour.G > Facts.Colour.R ? 0.85f : 0.3f) * (FMath::Clamp(Light, 0.07f, 0.4f) / Light);
+	};
+	if (bInside)
+	{
+		SkinColour();
+		return EZoomiesFooting::Roof;
+	}
+	// Whoever draws things that break knows what this is: the homes, and the test area.
+	FZoomiesTarget Target;
+	if (IZoomiesBreakable* const Things = bHit ? Cast<IZoomiesBreakable>(Hit.GetActor()) : nullptr; Things && Things->FindTarget(Hit, Target))
+	{
+		if (Target.Kind == EZoomiesKind::Building || Target.Kind == EZoomiesKind::Car)
+		{
+			if (Target.Kind == EZoomiesKind::Building) SkinColour();
+			// A slope has shingles on boards. What is level wears a thin skin.
+			return Target.Kind == EZoomiesKind::Building && FVector::DotProduct(Hit.ImpactNormal, GetUpAt(Location)) < 0.985 ? EZoomiesFooting::Roof : EZoomiesFooting::Deck;
+		}
+	}
+	if (bOurs)
+	{
+		if (Facts.bPaved) return EZoomiesFooting::Paving;
+		Normal = Facts.Normal;
+	}
+	else
+	{
+		// Beyond the homes lies the bare Earth. Google's doesn't say what it shows, and there it is mostly streets and roofs.
+		if (!bHit) return EZoomiesFooting::Paving;
+		const AZoomiesGround* const Ground = Cast<AZoomiesGround>(Hit.GetActor());
+		if (!Ground || !Terrain || Terrain->GetUrl().IsEmpty() || Ground->GetUrl() != Terrain->GetUrl()) return EZoomiesFooting::Paving;
+		Normal = Hit.ImpactNormal;
+	}
+	const FLinearColor Seen = Facts.Colour;
+	const bool bSeen = Seen.A > 0;
+	// The photograph has shadows in it, and the ground does not.
+	const float Light = FMath::Max(Seen.GetLuminance(), 0.001f), Bright = FMath::Max(Light, 0.1f);
+	if (bSeen) OutColor = Seen * (Bright / Light);
+	// As steep as M_Ground shows rock.
+	if (FVector::DotProduct(Normal, GetUpAt(Location)) < 0.88) return EZoomiesFooting::Rock;
+	// Pale green and olive hills are grass too, only not green enough for blades.
+	if (Facts.bGrass || (bSeen && Seen.G > Seen.R * 0.97f && Seen.G > Seen.B * 1.3f))
+	{
+		// Pale stone between the tufts is in the photograph as well, and no blade is that pale.
+		if (bSeen) OutColor = FMath::Lerp(OutColor / Bright, FLinearColor(1.04f, 1.02f, 0.42f), 0.65f) * FMath::Min(Bright, 0.095f);
+		return EZoomiesFooting::Turf;
+	}
+	// From the air dry ground is greyer than what comes out of it. Only snow and salt stay as they are.
+	if (bSeen) OutColor = FMath::Lerp(OutColor, FLinearColor(1.38f, 0.94f, 0.56f) * Bright, 0.7f * (1 - FMath::SmoothStep(0.45f, 0.65f, Bright)));
+	return EZoomiesFooting::Earth;
 }
 
 // Google's ground doesn't say what is water. The street map does.
@@ -181,7 +255,13 @@ void AZoomiesFlyer::SetupPlayerInputComponent(UInputComponent* Component)
 	Input->BindActionValueLambda(Actions->Find(ZoomiesActions::Recover), ETriggerEvent::Started, [this](const FInputActionValue&) { Recover(); });
 	Input->BindActionValueLambda(Actions->Find(ZoomiesActions::Laser), ETriggerEvent::Started, [this](const FInputActionValue&)
 	{
-		if (!bInSpace && !bFrozen) Laser->Toggle();
+		if (bInSpace || bFrozen) return;
+		if (HoldsLaser()) Laser->SetOn(true);
+		else Laser->Toggle();
+	});
+	Input->BindActionValueLambda(Actions->Find(ZoomiesActions::Laser), ETriggerEvent::Completed, [this](const FInputActionValue&)
+	{
+		if (HoldsLaser()) Laser->SetOn(false);
 	});
 }
 
@@ -200,6 +280,14 @@ void AZoomiesFlyer::SetFrozen(bool bInFrozen)
 	bFrozen = bInFrozen;
 	Flight->SetComponentTickEnabled(!bInSpace && !bFrozen);
 	Laser->SetPaused(bInSpace || bFrozen);
+	// Nobody holds the key through a menu, and the switch may have been turned in there.
+	if (HoldsLaser()) Laser->SetOn(false);
+}
+
+bool AZoomiesFlyer::HoldsLaser() const
+{
+	const UZoomiesSettings* Settings = UZoomiesSettings::Get(this);
+	return Settings && Settings->IsOn(ZoomiesSettings::LaserHold);
 }
 
 void AZoomiesFlyer::WatchFromSpace()
@@ -233,12 +321,16 @@ void AZoomiesFlyer::Carry(const FVector& Location, const FVector& Velocity, doub
 void AZoomiesFlyer::Recover()
 {
 	const FZoomiesFlightState& State = Flight->GetState();
-	if (bInSpace || bFrozen || State.bOpeningFall || State.bCarried || (Portals && Portals->IsInside())) return;
+	if (bInSpace || bFrozen || State.bOpeningFall || State.bCarried) return;
 	const FVector Up = GetUpAt(GetActorLocation());
 	FVector To = GetActorLocation() + Up * 300.0;
 	FHitResult Roof;
 	// From above, because walls and ground have only one side: from inside they aren't there.
-	if (State.Clearance < 100.0 && Earth->FindGround(To + Up * 60000.0, Roof, this, 1000.0))
+	const FVector Above = To + Up * 60000.0;
+	// A wonder is ordinary models, which the sweeps of the flight meet too.
+	const bool bRoof = Portals && Portals->IsInside() ? GetWorld()->LineTraceSingleByChannel(Roof, Above, Above - Up * 100000.0, ECC_Pawn, FCollisionQueryParams(SCENE_QUERY_STAT(ZoomiesRecover), true, this))
+		: Earth->FindGround(Above, Roof, this, 1000.0);
+	if (State.Clearance < 100.0 && bRoof)
 	{
 		To += Up * FMath::Max(0.0, FVector::DotProduct(Roof.ImpactPoint - To, Up) + 300.0);
 	}
@@ -268,6 +360,7 @@ void AZoomiesFlyer::FollowOrigin(const FTransform& OldToNew)
 {
 	// The camera turns with him.
 	Flight->RebaseWorld(OldToNew);
+	BrokeIn = OldToNew.TransformPosition(BrokeIn);
 }
 
 void AZoomiesFlyer::Tick(float Seconds)
@@ -299,7 +392,7 @@ void AZoomiesFlyer::HearEvent(EZoomiesEvent Event, FVector Location, FVector, do
 		if (UZoomiesBreakEvents* const Events = UZoomiesBreakEvents::Get(this)) Events->OnCrater.Broadcast(Location, Broken);
 	}
 	const bool bLoud = Event == EZoomiesEvent::SonicBoom || Event == EZoomiesEvent::HypersonicSurge
-		|| Event == EZoomiesEvent::HeroLanding || Event == EZoomiesEvent::Knockback || Event == EZoomiesEvent::Smash;
+		|| Event == EZoomiesEvent::HeroLanding || Event == EZoomiesEvent::Knockback || Event == EZoomiesEvent::Smash || Event == EZoomiesEvent::ThunderStart;
 	UZoomiesMusic* Music = bLoud ? UZoomiesMusic::Get(this) : nullptr;
 	if (Music) Music->Duck(static_cast<float>(Strength));
 }

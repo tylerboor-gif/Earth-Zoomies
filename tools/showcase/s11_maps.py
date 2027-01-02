@@ -32,14 +32,27 @@ for k in range(1,n_):
     (R_,G_,B_),L_=mean[k],mean[k]@[.3,.59,.11]; what[k]=HAY if L_>.335 else PASTURE if G_/R_>1.12 or L_<.2 else CROP if B_/R_>.70 else MEADOW
     if told[k].sum()>1600: what[k]=told[k].argmax()
     print('field',k,round(ar[k]*.0625/1e4,1),'ha',['','pasture','hay','crop','meadow'][what[k]],'light',round(float(L_),2),'told' if told[k].sum()>1600 else '')
-land=what[l_]; np.savez_compressed(SH+f'country_{PIECE}.npz',c=land); np.save(O+'country.npy',land); hay=land==HAY; np.save(O+'hay.npy',np.packbits(hay))
-# the rows that were drilled or mown, as the photo shows them: what is striped is smoothed along its stripes, and made as strong everywhere
-half=cv2.resize(lin@np.array([.3,.59,.11],np.float32),(N//2,N//2),interpolation=cv2.INTER_AREA); mine=cv2.resize((land>0).astype(np.uint8),(N//2,N//2),interpolation=cv2.INTER_NEAREST).astype(np.float32); near=B(mine,5); band=(B(half*mine,1)/np.maximum(B(mine,1),.05)-B(half*mine,5)/np.maximum(near,.05))*mine; band=np.clip(band,-.06,.06); best=rows_=None
-for a in range(12) if land.any() else ():
-    k=np.zeros((37,37),np.float32); c,s_=np.cos(a*np.pi/12),np.sin(a*np.pi/12); cv2.line(k,(int(round((18-18*c)*16)),int(round((18-18*s_)*16))),(int(round((18+18*c)*16)),int(round((18+18*s_)*16))),1,1,cv2.LINE_AA,4); q=cv2.filter2D(band,-1,k/k.sum()); e=B(q*q,30)
-    if best is None: best,rows_=e,q
-    else: m=e>best; best=np.where(m,e,best); rows_=np.where(m,q,rows_)
-rows_=np.zeros_like(half) if rows_ is None else np.clip(rows_/np.sqrt(np.maximum(best/np.maximum(B(mine,30),.1),1e-9)),-1.8,1.8)/1.8; rows_=cv2.resize(rows_,(N,N),interpolation=cv2.INTER_LINEAR); soft=lambda m,s=3:cv2.GaussianBlur(m.astype(np.float32),(0,0),s)
+land=what[l_]; hay=land==HAY; np.save(O+'country.npy',land); np.save(O+'hay.npy',np.packbits(hay))
+# the rows that were drilled or mown, as the photo shows them: what is striped is smoothed along its stripes, and made as strong everywhere.
+# a tractor keeps its direction over a whole field: another one counts only where it is clearly stronger over half a hectare, as at the ends of a field
+half=cv2.resize(lin@np.array([.3,.59,.11],np.float32),(N//2,N//2),interpolation=cv2.INTER_AREA); mine=cv2.resize((land>0).astype(np.uint8),(N//2,N//2),interpolation=cv2.INTER_NEAREST).astype(np.float32); near=B(mine,5); band=(B(half*mine,1)/np.maximum(B(mine,1),.05)-B(half*mine,5)/np.maximum(near,.05))*mine; band=np.clip(band,-.06,.06)
+TURN=24; f8=l_[4::8,4::8][:N//8,:N//8]; way=None
+def along(a,r=40):
+    k=np.zeros((2*r+1,2*r+1),np.float32); c,s=r*np.cos(a*np.pi/TURN),r*np.sin(a*np.pi/TURN); cv2.line(k,(int(round((r-c)*16)),int(round((r-s)*16))),(int(round((r+c)*16)),int(round((r+s)*16))),1,1,cv2.LINE_AA,4); return cv2.filter2D(band,-1,k/k.sum())/np.maximum(cv2.filter2D(mine,-1,k/k.sum()),.2)*mine
+if land.any():
+    E=np.stack([cv2.resize(along(a)**2,(N//8,N//8),interpolation=cv2.INTER_AREA) for a in range(TURN)]); m8=(land[4::8,4::8]>0).astype(np.float32); main=np.stack([np.bincount(f8.ravel(),e.ravel(),n_) for e in E]).argmax(0); E=np.stack([B(e,20)/np.maximum(B(m8,20),.05) for e in E]); E/=np.maximum(E.max(0),1e-12)
+    for a in range(TURN): E[a]+=.5*((main==a)|(main==(a+1)%TURN)|(main==(a-1)%TURN))[f8]
+    for i in (-1,0,1):              # the neighbour that came first keeps its direction across the edge
+        for j in (-1,0,1):
+            f=SH+f'country_{PI+i}_{PJ+j}.npz'; w=int(EXT-CUT); cut=lambda a,i,j:a[...,slice(0,w) if j>0 else slice(N//8-w,N//8) if j<0 else slice(0,N//8),slice(N//8-w,N//8) if i>0 else slice(0,w) if i<0 else slice(0,N//8)]
+            if (i or j) and os.path.exists(f) and 'way' in (q:=np.load(f)):
+                d=cut(q['way'],-i,-j); T=np.zeros((TURN,N//8,N//8),np.float32); cut(T,i,j)[:]=[(d==a) for a in range(TURN)]; E+=np.stack([np.minimum(6*B(e,10),3.) for e in T])
+    way=np.where(m8>0,E.argmax(0),255).astype(np.uint8); W_=cv2.resize(E.argmax(0).astype(np.uint8),(N//2,N//2),interpolation=cv2.INTER_NEAREST); rows_=np.zeros_like(half); best=np.zeros_like(half)
+    for a in np.unique(W_): m=W_==a; q=along(a); rows_[m]=q[m]; best[m]=B(q*q,60)[m]
+    print('rows',round(time.time()-t0),[(k,int(main[k])) for k in range(1,n_) if ar[k]*.0625>1e4])
+else: rows_=best=None
+np.savez_compressed(SH+f'country_{PIECE}.npz',c=land,**({} if way is None else dict(way=way)))
+rows_=np.zeros_like(half) if rows_ is None else np.clip(rows_/np.sqrt(np.maximum(best/np.maximum(B(mine,60),.1),1e-9)),-1.8,1.8)/1.8; rows_=cv2.resize(rows_,(N,N),interpolation=cv2.INTER_LINEAR); soft=lambda m,s=3:cv2.GaussianBlur(m.astype(np.float32),(0,0),s)
 kind[...,1]*=1-.62*soft(land==PASTURE,6); g_=soft(hay|(land==MEADOW)); kind[...,1]=np.maximum(kind[...,1],g_); g_=soft(land==CROP,1.5); kind=np.maximum(kind*(1-g_[...,None]*np.array([0,0,1.],np.float32)),g_[...,None]*np.array([1,1,0.],np.float32))         # bark and long grass at once: that means a crop
 M=(Z['M'].astype(np.float32)/255)**2.2; sh=Z['S']|(B(Z['V'],1.)>.35); road=F['road']|F['deck'] if 'deck' in F else F['road']; conc=F['conc']&~road; soil=~(road|conc|hm|F['water'])
 tint=np.ones((N,N,3),np.float32)

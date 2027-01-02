@@ -76,7 +76,7 @@ public:
 private:
 	struct FSign
 	{
-		QuestLook::FPart Plate, Fire, Shaft, Halo;
+		QuestLook::FPart Plate, Frame, Fire, Shaft, Halo;
 		UPointLightComponent* Light = nullptr;
 		FLinearColor Color;
 		double Size = 1;    // metres
@@ -98,6 +98,7 @@ private:
 	UPROPERTY() TObjectPtr<UPointLightComponent> Glow;
 	int32 Lit = 0;
 	bool bTaken = false;
+	bool bOutside = false;  // he has been outside the lock since it is there
 	double Clock = 0;
 };
 
@@ -113,7 +114,7 @@ public:
 	virtual void Tick(float Seconds) override;
 
 private:
-	QuestLook::FPart Bolt;
+	QuestLook::FPart Bolt, Halo;
 	UPROPERTY() TObjectPtr<UPointLightComponent> Flash;
 	double Age = 0;
 };

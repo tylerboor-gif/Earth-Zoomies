@@ -13,7 +13,7 @@ static int failed = 0;
 
 static Moves fresh() {
   Moves m;
-  m.length = {3.5, .72, .57, .43, 4.6, 3.8, 3.8, 2.5, 2.7, 4.7, 4, 3, 1.5, 1, 2, 1, 8, 1.5, 1.6, 1.4, .9, 2, 1.1};
+  m.length = {10, .92, .72, .43, 8, 6, 7, 5, 4, 5, 4, 3, 1.5, 1, 2, 1, 8, 1.5, 1.6, 1.5, .9, 2, 1.1};
   return m;
 }
 static void run(Moves& m, Now now, double seconds, double dt = 1 / 60.0) {
@@ -32,12 +32,15 @@ static Now doing(Doing d, double speed = 0, double clumsy = 0) { Now n; n.doing 
 static void moves(double dt) {
   Moves m = fresh();
   run(m, doing(Doing::Ground), 2, dt); CHECK(m.weight(Idle) > .98);
-  run(m, doing(Doing::Ground, 3.2), 1.5, dt); CHECK(m.weight(Walk) > .98);
+  run(m, doing(Doing::Ground, 1.9), 1.5, dt); CHECK(m.weight(Walk) > .98);
+  run(m, doing(Doing::Ground, 3.2), 1.5, dt); CHECK(m.weight(Jog) > .98);
   run(m, doing(Doing::Ground, 21.6), 1.5, dt); CHECK(m.weight(Sprint) > .98);
   // Take-off from a run plays the launch, then gives way.
   run(m, doing(Doing::Flight, 25), .3, dt); CHECK(m.weight(Launch) > .8);
   run(m, doing(Doing::Flight, 25), 3, dt); CHECK(m.weight(Launch) == 0); CHECK(m.weight(SlowSteady) > .8);
   run(m, doing(Doing::Flight, 35, 1), 2, dt); CHECK(m.weight(SlowClumsy) > .95);
+  // Hanging still he is calm, however new to it.
+  run(m, doing(Doing::Flight, 1, 1), 3, dt); CHECK(m.weight(Hover) > .95);
   Now boost = doing(Doing::Flight, 600); boost.boosting = true;
   run(m, boost, 2, dt); CHECK(m.weight(Boost) > .95);
   // Braking shows while he slows, and not after.
@@ -54,10 +57,8 @@ static void moves(double dt) {
   hop.climbing = -30; hop.speed = 30; run(m, hop, 1, dt); CHECK(m.weight(Fall) > .95);
   hop.clearance = 10; run(m, hop, .3, dt); CHECK(m.weight(Jump) > .9);
   run(m, doing(Doing::Parachute, 8), 1.5, dt); CHECK(m.weight(Parachute) > .95);
-  // The first fall looks different from outside and through his own eyes.
   Now drop = doing(Doing::Fall, 60, 1); drop.climbing = -60; drop.openingFall = true;
-  run(m, drop, 1.5, dt); CHECK(m.weight(Fall) > .95); CHECK(m.fist() < .1);
-  drop.ownEyes = true; run(m, drop, 1.5, dt); CHECK(m.weight(FallEyes) > .95);
+  run(m, drop, 1.5, dt); CHECK(m.weight(FallEyes) > .95); CHECK(m.weight(Fall) < .01);
   double shut = 0;
   for (double t = 0; t < 8; t += dt) { m.update(dt, drop); shut = std::max(shut, m.fist()); }
   CHECK(shut > .8);

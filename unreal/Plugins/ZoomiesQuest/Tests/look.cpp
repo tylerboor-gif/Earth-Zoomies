@@ -36,7 +36,8 @@ int main(int count, char** words) {
     const bool on = i < lit;
     const double bowl = bowlOf(s);
     part("Metal", bowlShape(), bronze, 0, s.foot, {bowl, bowl, bowl});
-    part("Light", signShape(s.shape, s.size, s.size * .08), s.color, on ? 3 : .6, middleOf(s), {1, 1, 1}, 0, true);
+    part("Stone", signShape(s.shape, s.size, s.size * .16), s.color, on ? 3 : .5, middleOf(s), {1, 1, 1}, 0, true);
+    part("Metal", frameShape(s.shape, s.size, s.size * .16), bronze, on ? .5 : .04, middleOf(s), {1, 1, 1}, 0, true);
     if (on) part("Fire", flameShape(), s.color, 1.6, s.foot + Vec{0, 0, 2.3 * bowl}, Vec{.34, .34, .42} * s.size);
     if (on) part("Glow", discShape(s.size * 1.1), s.color, 1.5, middleOf(s), {1, 1, 1}, 0, true);
     part("Shaft", shaftShape(s.size * .7, 240), s.color, on ? 1 : .4, s.foot, {1, 1, 1});
@@ -63,7 +64,7 @@ int main(int count, char** words) {
       }
       part("Tail", tail, {1.f, .42f, .08f}, 3, {30, 80, 70}, {1, 1, 1});
     }
-    if (!std::strcmp(words[i], "bolt")) part("Light", boltShape({60, -40, 420}, {}, 2.4, 5), {.75f, .82f, 1.f}, 12, {-40, -190, 20}, {1, 1, 1});
+    if (!std::strcmp(words[i], "bolt")) part("Light", boltShape(boltPath({60, -40, 420}, {}, .4, 5)), {.75f, .82f, 1.f}, 12, {-40, -190, 20}, {1, 1, 1});
     if (!std::strcmp(words[i], "rings")) for (int k = 0; k < 3; ++k) {
       const double size = k == 2 ? 3 : 1.6;
       part("Light", ringShape(10, .55), gold, k == 0 ? 2 : .9, {300. + k * 260, 300. + k * 20, 200. + k * 25}, {size, size, size});

@@ -10,6 +10,7 @@
 #include "ZoomiesPace.h"
 #include "ZoomiesPlayer.h"
 #include "ZoomiesPortals.h"
+#include "ZoomiesQuest.h"
 #include "ZoomiesReport.h"
 #include "ZoomiesSettings.h"
 #include "ZoomiesStage.h"
@@ -326,7 +327,10 @@ TArray<FZoomiesCredit> FZoomiesScreensLink::GetCredits()
 		{ Earth, LOCTEXT("Osm", "Streets, buildings and water: © OpenStreetMap contributors, under the Open Database License. Map tiles © OpenMapTiles, served by OpenFreeMap."), TEXT("https://www.openstreetmap.org/copyright") },
 		{ Earth, LOCTEXT("Eox", "Satellite photos: EOxCloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2025), CC BY-NC-SA 4.0."), TEXT("https://cloudless.eox.at") },
 		{ Earth, LOCTEXT("Usgs", "Aerial photos of the United States: USDA and USGS, The National Map."), TEXT("https://www.usgs.gov/programs/national-geospatial-program/national-map") },
-		{ Earth, LOCTEXT("Heights", "Heights: Mapzen Terrain Tiles (USGS 3DEP, SRTM, GMTED2010, ETOPO1 and others). Seas: Natural Earth."), TEXT("https://github.com/tilezen/joerd/blob/master/docs/attribution.md") },
+		{ Earth, LOCTEXT("Winter", "Driveways in winter photos of the states: NC OneMap, KyFromAbove, TNMap, Virginia Geographic Information Network, DC GIS (CC BY 4.0), Delaware FirstMap, NJ Office of GIS, PEMA and PASDA, CT ECO, RIGIS, MassGIS (Bureau of Geographic Information), VCGI, NH GRANIT, Ohio OSIP, IndianaMap."), FString() },
+		{ Earth, LOCTEXT("Homes", "Shapes of houses: laser scans of the USGS 3D Elevation Program and NOAA. Stories, brick and age: National Structure Inventory, US Army Corps of Engineers."), TEXT("https://www.usgs.gov/3d-elevation-program") },
+		{ Earth, LOCTEXT("Heights", "Heights: Mapterhorn, from the open height models of many countries and Copernicus. Seas: Natural Earth."), TEXT("https://mapterhorn.com/attribution") },
+		{ Earth, LOCTEXT("OlderHeights", "Heights in reserve: Mapzen Terrain Tiles (USGS 3DEP, SRTM, GMTED2010, ETOPO1 and others)."), TEXT("https://github.com/tilezen/joerd/blob/master/docs/attribution.md") },
 		{ Earth, LOCTEXT("Kentucky", "The test area in Kentucky: aerial photos and laser scan by KyFromAbove, Commonwealth of Kentucky. Buildings and streets: Overture Maps Foundation, © OpenStreetMap contributors."), TEXT("https://kyfromabove.ky.gov") },
 		{ Earth, LOCTEXT("Marble", "The Earth on the welcome screen: NASA Blue Marble, from NASA EOSDIS GIBS."), TEXT("https://earthdata.nasa.gov/gibs") },
 		{ Earth, LOCTEXT("GoogleCredit", "With a Google Maps key: Google and its data providers, named on the picture while it shows."), FString() },
@@ -340,6 +344,59 @@ TArray<FZoomiesCredit> FZoomiesScreensLink::GetCredits()
 	List.Add({ Made, LOCTEXT("Cesium", "The globe streams through Cesium for Unreal, Apache License 2.0."), TEXT("https://cesium.com") });
 	List.Add({ Made, LOCTEXT("Fonts", "Letters: Barlow Condensed and DM Sans. On shop signs: Inter, Playfair Display, Oswald, Josefin Sans, Lobster and Noto Sans. All under the SIL Open Font License."), TEXT("https://openfontlicense.org") });
 	return List;
+}
+
+// ---- The quest
+
+TOptional<FZoomiesScreenQuest> FZoomiesScreensLink::GetQuest() const
+{
+	const UZoomiesQuest* Quest = UZoomiesQuest::Get(Player.Get());
+	if (!Quest) return {};
+	FZoomiesScreenQuest Page;
+	Page.Title = Quest->GetTitle();
+	Page.Line = Quest->GetLine();
+	Page.Note = Quest->GetNote();
+	const EZoomiesQuestState State = Quest->GetState();
+	switch (State)
+	{
+	case EZoomiesQuestState::Waiting: Page.Do = LOCTEXT("QuestBegin", "Show me the rings"); break;
+	case EZoomiesQuestState::Away: Page.Do = LOCTEXT("QuestTakeUp", "Take it up"); break;
+	case EZoomiesQuestState::Playing: Page.Do = LOCTEXT("QuestGoOn", "Go on"); Page.Other = LOCTEXT("QuestPutAway", "Put it away"); break;
+	default: break;
+	}
+	Page.bCanStartOver = Quest->HasBegun();
+	const FText Key = Input() ? Input()->GetKeyText(TEXT("Quest")) : FText::GetEmpty();
+	if (State == EZoomiesQuestState::Won) Page.Hint = LOCTEXT("QuestWon", "Playing it again takes nothing away from you.");
+	else if (!Key.IsEmpty() && State != EZoomiesQuestState::Missing) Page.Hint = FText::Format(LOCTEXT("QuestKey", "In flight, {0} puts the quest away and takes it up again. Nothing is lost."), Key);
+	if (Quest->HasGift())
+	{
+		Page.Gift = Quest->GetGiftTitle();
+		Page.GiftLine = Quest->GetGiftLine();
+		Page.bGiftOn = Quest->IsGiftOn();
+	}
+	return Page;
+}
+
+void FZoomiesScreensLink::DoQuest()
+{
+	if (UZoomiesQuest* Quest = UZoomiesQuest::Get(Player.Get()); Quest && Quest->GetState() != EZoomiesQuestState::Playing) Quest->TakeUp();
+	Resume();
+}
+
+void FZoomiesScreensLink::DoOtherQuest()
+{
+	if (UZoomiesQuest* Quest = UZoomiesQuest::Get(Player.Get())) Quest->PutAway();
+}
+
+void FZoomiesScreensLink::StartQuestOver()
+{
+	if (UZoomiesQuest* Quest = UZoomiesQuest::Get(Player.Get())) Quest->StartOver();
+	Resume();
+}
+
+void FZoomiesScreensLink::SetGiftOn(bool bOn)
+{
+	if (UZoomiesQuest* Quest = UZoomiesQuest::Get(Player.Get())) Quest->SetGiftOn(bOn);
 }
 
 // ---- The rest

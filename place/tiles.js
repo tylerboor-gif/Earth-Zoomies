@@ -1,35 +1,42 @@
 import './shims.js'
 import { VectorTile } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
+import { isListed, listUrl, readList } from '../src/facts/list.js'
 import { composeTile, fromTilePosition, ZOOM } from '../src/city/tile.js'
 import { surveyTile } from '../src/city/overture.js'
 import { isUrban } from '../src/city/urban.js'
 import { listsHomes } from '../src/city/new-homes.js'
 import { claimed, rowsWithout, setClaims, without } from './claims.js'
-import { latOf, load } from './load.js'
+import { latOf, load, loadSoon } from './load.js'
 import { degreeMetres } from '../src/live-ground/recipe.js'
 import { levelTile } from '../src/level-ground.js'
+import { tidy } from './tidy.js'
 import { PlaceMesh } from './record.js'
 import { BARE, FLAT, FULL, SLOTS, Skin, skinOf } from './skin.js'
 import { Packer, addMesh, addPieces, keyOf } from './pack.js'
 import { namesOf } from './signs.js'
 import { fillSeas, readSeas } from './seas.js'
 import { waterOf } from './water.js'
-import { lanesOf, sandOf, stoneOf } from './cover.js'
+import { withPonds } from './ponds.js'
+import { moreLanes, sandOf, stoneOf } from './cover.js'
 import { drape } from './drape.js'
 import { edgeNear } from './edge.js'
 import { skylineOf } from './skyline.js'
 import { stepBack } from './twins.js'
 import { parkingOf } from './parking.js'
+import { gradedGround, gradedRoads } from './grade.js'
+import { levelWater } from './level-water.js'
 import { groundAt, pathsOf } from './paths.js'
+import { poolsOf } from './pools.js'
 import { PROP } from '../src/city/home-street.js'
 import { PROPS } from '../src/city/props.js'
+import { NUMBERS, unknownFences } from '../src/facts/fences.js'
 
 // Builds street tiles and keeps them, so that a building near the player can be asked for in full. Several of these run
 // side by side, and builder.js shares the tiles out among them.
 const TILEJSON = 'https://tiles.openfreemap.org/planet'
 const HEIGHTS = 'https://elevation-tiles-prod.s3.amazonaws.com/terrarium'
-const CELLS = 64, SIZE = CELLS + 2, RIM = 256, BLOCKS = 8, MOST = 6000
+const RIM = 256, BLOCKS = 8, MOST = 6000
 const KINDS = ['other', 'house', 'rowhouse', 'garage', 'shed', 'barn', 'church', 'apartments', 'office', 'tower', 'shop', 'civic', 'warehouse', 'canopy', 'kiosk', 'pavilion', 'parking', 'greenhouse', 'silo', 'monument', 'arcade']
 const kept = new Map(), heights = new Map()
 // Every detail of a tile takes more than a hundred megabytes, so only the nearest few keep them. The rest keeps what its trees ask for, and its
@@ -58,12 +65,19 @@ const streetsOf = async (x, y) => {
   return (await load((await template).replace('{z}', ZOOM).replace('{x}', x).replace('{y}', y)))?.arrayBuffer()
 }
 
+/** Heights as colours. The game has the bare ground that the wide land around is made of; anywhere else, and if it fails, comes the older map, with roofs and crowns in it outside America. */
+async function colouredHeights(key) {
+  const bare = await load(`ground://${key}`, 25000, 0).then(response => response?.arrayBuffer()).catch(() => {})
+  if (bare?.byteLength === 262144) return new Uint8Array(bare)
+  return (await load(`${HEIGHTS}/${key}.png`).then(response => response?.blob()).then(createImageBitmap)).data
+}
+
 /** Metres above the sea in one tile of the elevation map, 256 by 256. */
 function heightsOf(x, y, zoom = ZOOM) {
   const wide = 2 ** zoom, key = `${zoom}/${(x % wide + wide) % wide}/${y}`
   if (!heights.has(key)) {
     if (heights.size > 40) heights.delete(heights.keys().next().value)
-    heights.set(key, load(`${HEIGHTS}/${key}.png`).then(response => response?.blob()).then(createImageBitmap).then(async ({ data }) => {
+    heights.set(key, colouredHeights(key).then(async data => {
       const result = new Float32Array(65536)
       for (let i = 0; i < 65536; i++) result[i] = data[i * 4] * 256 + data[i * 4 + 1] + data[i * 4 + 2] / 256 - 32768
       levelTile(result, zoom, (x % wide + wide) % wide, y)
@@ -129,8 +143,8 @@ function rimOf(sample) {
 /** The ground of a tile, bent exactly where the houses think it is. Only its last metre and a half runs to the exact heights of the edge,
  *  where the tile next door and the wide land around meet it. A skirt hides what is left of a step. */
 const FLAP = .35
-function landOf(grid, rim, wide, deep, paved) {
-  const skin = new Skin(12000), at = Array.from({ length: SIZE }, (_, i) => Math.max(1.5 / wide, Math.min(1 - 1.5 / wide, (i - .5) / CELLS)))
+function landOf(grid, SIZE, rim, wide, deep, paved) {
+  const CELLS = SIZE - 2, skin = new Skin(12000), at = Array.from({ length: SIZE }, (_, i) => Math.max(1.5 / wide, Math.min(1 - 1.5 / wide, (i - .5) / CELLS)))
   // As the houses read it. The outer samples lie half a cell outside.
   const height = (i, j) => {
     const x = at[i] * CELLS + .5, y = at[j] * CELLS + .5, x0 = Math.min(Math.floor(x), SIZE - 2), y0 = Math.min(Math.floor(y), SIZE - 2), tx = x - x0, ty = y - y0, [nw, ne, sw, se] = [0, 1, SIZE, SIZE + 1].map(step => grid[y0 * SIZE + x0 + step])
@@ -182,7 +196,7 @@ function pavedOf(buildings, wide, deep, sandy) {
   const step = 24, across = Math.ceil(wide / step) + 1, down = Math.ceil(deep / step) + 1, sums = new Float32Array(across * down)
   for (const building of buildings) {
     if (building.bottom > 3) continue
-    const [x, y] = building.centre, reach = 55 + Math.sqrt(building.area) / 2, i0 = (x + wide / 2) / step, j0 = (y + deep / 2) / step, r = Math.ceil(reach / step), worth = building.area * (isUrban(building) ? 1 : HOMELY.has(building.kind) ? -2 : 0)
+    const [x, y] = building.centre, reach = 55 + Math.sqrt(building.area) / 2, i0 = (x + wide / 2) / step, j0 = (y + deep / 2) / step, r = Math.ceil(reach / step), worth = building.area * (isUrban(building) || building.chalet && building.area > 220 ? 1 : building.chalet ? 0 : HOMELY.has(building.kind) ? -2 : 0)
     if (worth) for (let j = Math.max(0, Math.floor(j0 - r)); j <= Math.min(down - 1, j0 + r); j++) for (let i = Math.max(0, Math.floor(i0 - r)); i <= Math.min(across - 1, i0 + r); i++) {
       sums[j * across + i] += Math.min(worth, 5000) * Math.max(0, 1 - Math.hypot(i - i0, j - j0) * step / reach)
     }
@@ -194,8 +208,14 @@ function pavedOf(buildings, wide, deep, sandy) {
     return Math.max(0, Math.min(1, (sums[j * across + i] / 3770 - .10) / .15))
   }
 }
-const OF_HOMES = new Set(['mailbox', 'rollBin', 'hoop', 'cooler', 'flag'])
+const OF_HOMES = new Set(['mailbox', 'rollBin', 'hoop', 'cooler', 'flag', 'boards', 'pickets', 'wire'])
 const HOMELY = new Set(['house', 'garage', 'shed', 'barn'])
+
+/** Which square of a tile a building belongs to. */
+function blockOf([east, north], wide) {
+  const cell = value => Math.max(0, Math.min(BLOCKS - 1, Math.floor((value / wide + .5) * BLOCKS)))
+  return cell(north) * BLOCKS + cell(east)
+}
 
 /** Wires as thin rods of three sides. lines: two ends each. The material thickens them with distance, or they would flicker. */
 function wiresOf(lines) {
@@ -233,20 +253,25 @@ async function skyline({ x, y }) {
   return { bytes: packer.finish(), found: count }
 }
 
-async function tile({ x, y, refinements, only, walks, bays, moved }) {
+async function tile({ x, y, refinements, only, walks, bays, pools, ponds, moved }) {
   const began = performance.now(), lat = latOf(y + .5), lon = (x + .5) / 2 ** ZOOM * 360 - 180
   const old = kept.get(`${x}/${y}`)
   const source = old?.source ?? await (async () => {
-    const wanted = listsHomes(lat, lon)
-    const [streets, sample, buildings, addresses, places] = await Promise.all([streetsOf(x, y), groundOf(x, y), surveyTile('buildings', ZOOM, x, y),
-      wanted ? surveyTile('addresses', ZOOM, x, y) : new ArrayBuffer(0), surveyTile('places', ZOOM, x, y)])
-    const metres = degreeMetres(lat), edge = edgeNear({ x, y, wide: 360 / 2 ** ZOOM * metres.east, deep: (latOf(y) - latOf(y + 1)) * metres.north }), bent = edge ? edge.bend(sample) : sample
-    const grid = new Float32Array(SIZE * SIZE)
-    for (let j = 0; j < SIZE; j++) for (let i = 0; i < SIZE; i++) grid[j * SIZE + i] = bent((i - .5) / CELLS, (j - .5) / CELLS)
-    const busy = streets?.byteLength && (new VectorTile(new PbfReader(new Uint8Array(streets))).layers.poi?.length ?? 0) >= 120
-    return { streets, buildings, addresses, places: busy ? undefined : places, grid, edge, rim: rimOf(bent), incomplete: !buildings || !addresses }
+    const wanted = listsHomes(lat, lon), across = 360 / 2 ** ZOOM
+    // Nobody waits long for it: without the list homes look like their neighbours.
+    const known = isListed(lat, lon) ? loadSoon(listUrl(x * across - 180, latOf(y + 1), (x + 1) * across - 180, latOf(y)), 7000).then(response => response?.json()).then(readList).catch(error => void console.warn(`The list of buildings: ${error.message}`)) : undefined
+    const [streets, sample, buildings, addresses, places, listed] = await Promise.all([streetsOf(x, y), groundOf(x, y), surveyTile('buildings', ZOOM, x, y),
+      wanted ? surveyTile('addresses', ZOOM, x, y) : new ArrayBuffer(0), surveyTile('places', ZOOM, x, y), known])
+    const metres = degreeMetres(lat), wide = 360 / 2 ** ZOOM * metres.east, deep = (latOf(y) - latOf(y + 1)) * metres.north, edge = edgeNear({ x, y, wide, deep }), layers = streets?.byteLength ? new VectorTile(new PbfReader(new Uint8Array(streets))).layers : {}
+    const flat = edge ? undefined : levelWater(sample, layers.water, wide, deep), bent = edge ? edge.bend(sample) : flat?.ground ?? sample
+    const roads = edge ? [] : gradedRoads(layers, lat, lon, wide, deep)
+    // Beside water that came down the banks are steep, and the large triangles would pull the water up with them.
+    const { grid, size } = gradedGround(bent, roads, wide, deep, flat?.isBed)
+    const busy = (layers.poi?.length ?? 0) >= 120
+    return { streets, buildings, addresses, places: busy ? undefined : places, listed, grid, size, water: flat?.water, edge, rim: rimOf(bent), incomplete: !buildings || !addresses }
   })()
-  const loaded = performance.now(), mesh = new PlaceMesh()
+  const loaded = performance.now(), mesh = new PlaceMesh(), SIZE = source.size
+  tidy()
   const made = composeTile({ x, y, ...source, gridSize: SIZE, folded: true, maximum: MOST, refinements, mesh })
   const composed = performance.now(), packer = new Packer(), rows = [], loops = [], points = [], blocks = Array.from({ length: BLOCKS * BLOCKS }, () => []), byKey = new Map()
   const ranges = mesh.ranges.filter(({ building }) => building)
@@ -261,8 +286,7 @@ async function tile({ x, y, refinements, only, walks, bays, moved }) {
   for (const range of ranges) {
     const { building } = range, { centre } = building, index = rows.length
     if (building.roof === undefined || taken?.(...centre)) continue
-    const [low, high] = keyOf(building.key), cell = value => Math.max(0, Math.min(BLOCKS - 1, Math.floor((value / made.wide + .5) * BLOCKS)))
-    const block = cell(centre[1]) * BLOCKS + cell(centre[0]), first = loops.length
+    const [low, high] = keyOf(building.key), block = building.block ?? blockOf(centre, made.wide), first = loops.length
     let reach = 0
     for (const ring of building.metres) {
       loops.push(points.length / 2, ring.length)
@@ -290,23 +314,27 @@ async function tile({ x, y, refinements, only, walks, bays, moved }) {
   packer.add('LOOP', new Uint32Array(loops))
   packer.add('PNTS', new Float32Array(points))
   // GRND: the heights of the ground on a square grid. The outer ones lie half a cell outside the tile.
-  packer.add('GRND', new Uint32Array([SIZE, CELLS]), source.grid)
+  packer.add('GRND', new Uint32Array([SIZE, SIZE - 2]), source.grid)
   // After a laser scan only the blocks with a better roof are sent again.
   const drawn = blocks.map((list, block) => only && !only.has(block) ? [] : list.map(({ range, index }) => ({ skin: skinOf(mesh, range, BARE), index })))
+  tidy()
   drawn.forEach((skins, block) => {
     if (!skins.length) return
+    tidy()
     const { mesh, ranges } = merge(skins)
     addMesh(packer, 'FAR_', [block, 0], mesh, ranges)
   })
-  // Where no tree may stand. Worked out once somebody plants, see landscape().
-  let stone = old?.stone, treads = old?.treads
+  // What is paved, and where no tree may stand.
+  let stone = old?.stone, lanes = old?.lanes
   // Drives that the photograph shows elsewhere take their cars, mailboxes and bins with them.
   const pavings = blocks.map((list, block) => drawn[block].length === list.length ? drawn[block].map(({ skin }) => ({ skin: snug(skin.paving), index: 0 })) : old?.pavings[block] ?? [])
   const parking = bays?.length ? parkingOf(bays, source.grid, SIZE, made.wide, north, { region: 'america' }) : undefined
-  if (parking) made.cars = new Float32Array([...made.cars, ...parking.cars])
+  // Car parks keep their cars when more drives are shown later.
+  const parkedCars = parking?.cars ?? old?.made.parkedCars ?? []
+  if (parkedCars.length) made.cars = new Float32Array([...made.cars, ...parkedCars])
   if (moved) {
     const drives = merge(pavings.flat()).mesh
-    treads = [...treads ?? [], drives]
+    lanes = moreLanes(lanes, drives, made.wide, north)
     addMesh(packer, 'ROAD', [1, 0], met(without(laid(drives, .005, .03), taken), true))
     // The wires hang from the poles that stand already.
     const rows = (list, homely) => { const some = []; for (let i = 0; i < list.length; i += 7) if (OF_HOMES.has(PROPS[list[i]].name) === homely) some.push(...list.subarray(i, i + 7)); return some }
@@ -314,31 +342,34 @@ async function tile({ x, y, refinements, only, walks, bays, moved }) {
     packer.add('PROP', stood(made.props))
     packer.add('CARS', stood(made.cars, APART))
   }
-  if (only && (walks?.length || parking)) {
-    const paths = pathsOf(walks ?? [], source.grid, SIZE, made.wide, north)
-    addMesh(packer, 'ROAD', [2, 0], met(without(laid(parking ? merge([paths, parking.lines].map(skin => ({ skin, index: 0 }))).mesh : paths), taken), true))
-    treads = [...treads ?? [], paths]
+  if (only && (walks?.length || parking || pools?.length)) {
+    const paths = pathsOf(walks ?? [], source.grid, SIZE, made.wide, north), together = skins => merge(skins.map(skin => ({ skin, index: 0 }))).mesh, flat = laid(parking ? together([paths, parking.lines]) : paths)
+    // Water lies level, whatever the lawn around it does.
+    addMesh(packer, 'ROAD', [2, 0], met(without(pools?.length ? together([flat, poolsOf(pools, source.grid, SIZE, made.wide, north)]) : flat, taken), true))
+    lanes = moreLanes(lanes, paths, made.wide, north)
   }
+  // What the street map has is drawn already.
+  if (only && ponds?.length) addMesh(packer, 'WATR', [0, 0], without(waterOf(new VectorTile(new PbfReader(new Uint8Array(withPonds(undefined, ponds)))).layers.water, source.grid, SIZE, made.wide, north, source.water), taken))
   if (!only) {
     const wires = [], street = skinOf(mesh, mesh.ranges.at(-1), FULL, wires), drives = merge(pavings.flat())
-    stone = stoneOf([street.paving, drives.mesh], made.wide, north)
-    treads = [street.paving, drives.mesh]
+    ;({ stone, lanes } = stoneOf([street.paving, drives.mesh], made.wide, north))
+    tidy()
     // In pieces, so that several threads get them ready. Drives are ROAD 1 and walks ROAD 2.
     const roads = met(without(laid(street.paving, .04, .01), taken, .3), true), yards = met(without(laid(drives.mesh, .005, .03), taken), true)
     addPieces(packer, 'ROAD', roads, made.wide, north, 3, square => [0, square])
     addMesh(packer, 'ROAD', [1, 0], yards)
     addPieces(packer, 'THNG', without(street, taken), made.wide, north, BLOCKS / 2)
     addPieces(packer, 'WIRE', without(wiresOf(wires), taken), made.wide, north, BLOCKS)
-    if (source.streets?.byteLength) addMesh(packer, 'WATR', [0, 0], without(waterOf(new VectorTile(new PbfReader(new Uint8Array(source.streets))).layers.water, source.grid, SIZE, made.wide, north), taken))
+    if (source.streets?.byteLength) addMesh(packer, 'WATR', [0, 0], without(waterOf(new VectorTile(new PbfReader(new Uint8Array(source.streets))).layers.water, source.grid, SIZE, made.wide, north, source.water), taken))
     // What stands here in many copies: seven numbers each, see Mesh.props, and the cars, see parkedCar().
     packer.add('PROP', stood(made.props))
     packer.add('CARS', stood(made.cars, APART))
-    const land = met(without(fine(landOf(source.grid, source.rim, made.wide, north, pavedOf(ranges.map(({ building }) => building), made.wide, north, sandOf(source.streets)))), dug, 4))
+    const land = met(without(fine(landOf(source.grid, SIZE, source.rim, made.wide, north, pavedOf(ranges.map(({ building }) => building), made.wide, north, sandOf(source.streets)))), dug, 4))
     addMesh(packer, 'LAND', [0, 0], edge ? edge.under(land, [roads, yards]) : land)
   }
   latest = `${x}/${y}`
   kept.delete(latest)
-  kept.set(latest, { x, y, source, mesh, byKey, blocks, stone, treads, pavings, made: { props: made.props, lat, lon, wide: made.wide, deep: north, x, y, extent: made.extent, suburbBuildings: made.suburbBuildings, shrubs: made.shrubs, cars: made.cars }, refinements })
+  kept.set(latest, { x, y, source, mesh, byKey, blocks, stone, lanes, pavings, made: { props: made.props, lat, lon, wide: made.wide, deep: north, x, y, extent: made.extent, circles: made.circles, suburbBuildings: made.suburbBuildings, shrubs: made.shrubs, cars: made.cars, parkedCars }, refinements })
   forget()
   const bytes = packer.finish()
   return { bytes, about: { lat, lon, wide: made.wide, middle: source.grid[SIZE * SIZE >> 1] }, buildings: rows.length, incomplete: source.incomplete, loading: loaded - began, composing: composed - loaded, packing: performance.now() - composed }
@@ -351,7 +382,7 @@ async function keptTile(x, y) {
   await tile({ x, y, refinements: old?.refinements })
   const known = kept.get(key)
   // Drives and walks that the photograph has shown since are not drawn again, but no tree may stand there.
-  if (known && old) for (const name of ['stone', 'treads', 'lanes', 'made']) known[name] = old[name]
+  if (known && old) for (const name of ['stone', 'lanes', 'made']) known[name] = old[name]
   return known
 }
 
@@ -381,9 +412,9 @@ const UNMEASURED = new Set(['tower', 'deco', 'monument', 'arcade', 'canopy', 'si
 /** The homes of a tile within reach of a spot: their outlines in metres from it. */
 function homes({ x, y, lat, lon, reach }) {
   const known = kept.get(`${x}/${y}`), metres = degreeMetres(lat), list = []
-  for (const { id, rings, area, height, kind } of known?.made.suburbBuildings ?? []) {
+  for (const { id, rings, mapped, area, height, kind } of known?.made.suburbBuildings ?? []) {
     if (!id || rings.length > 1 || area > 1500 || height > 26 || UNMEASURED.has(kind)) continue
-    const ring = rings[0].map(point => {
+    const ring = (mapped ?? rings[0]).map(point => {
       const at = fromTilePosition(known.made, point.x, point.y)
       return [(at.lon - lon) * metres.east, (at.lat - lat) * metres.north]
     })
@@ -399,31 +430,71 @@ function polesOf(props) {
   return new Float32Array(list)
 }
 
+/** Where its homes and streets are, for the coarse photograph, which he waits for. */
+async function lots({ x, y }) {
+  const known = kept.get(`${x}/${y}`) ?? await keptTile(x, y)
+  if (!known) throw new Error('This tile is not known.')
+  return { lots: lotsOf(known) }
+}
+
+function lotsOf({ source, made }) {
+  const rings = [], ids = []
+  for (const { id, rings: [ring], bottom } of made.suburbBuildings) if (ring && !(bottom > 3)) ids.push(id), rings.push(ring.length, ...ring.flatMap(point => [point.x / made.extent, point.y / made.extent]))
+  return { rings: new Float32Array(rings), ids, streets: source.streets, wide: made.wide, circles: made.circles.map(({ p: [east, north], r }) => [east / made.wide + .5, .5 - north / made.deep, r]) }
+}
+
 /** What the trees of a tile have to know about it. */
 async function landscape({ x, y }) {
   const known = kept.get(`${x}/${y}`) ?? await keptTile(x, y)
   if (!known) throw new Error('This tile is not known.')
-  const { source, made, stone } = known, rings = [], ids = []
-  for (const { id, rings: [ring], bottom } of made.suburbBuildings) if (ring && !(bottom > 3)) ids.push(id), rings.push(ring.length, ...ring.flatMap(point => [point.x / made.extent, point.y / made.extent]))
-  known.lanes ??= known.treads && lanesOf(known.treads, made.wide, made.deep)
-  return { land: { rings: new Float32Array(rings), ids, streets: source.streets, ground: source.grid, gridSize: SIZE, wide: made.wide, shrubs: made.shrubs, cars: made.cars, poles: polesOf(made.props), stone, lanes: known.lanes } }
+  const { source, made, stone, lanes } = known
+  return { land: { ...lotsOf(known), ground: source.grid, gridSize: source.size, shrubs: made.shrubs, cars: made.cars, poles: polesOf(made.props), stone, lanes } }
+}
+
+/** Roofs that no outline has, each with the block where it stands. Where the game has made up a home for an address, that one moves there. */
+function newRoofs(old, added) {
+  const { wide, deep } = old.made, before = old.refinements?.added ?? [], taken = new Set(before.map(({ id }) => id))
+  return added.filter(({ ring }) => !before.some(one => Math.hypot((one.ring[0][0] + one.ring[2][0] - ring[0][0] - ring[2][0]) * wide, (one.ring[0][1] + one.ring[2][1] - ring[0][1] - ring[2][1]) * deep) < 5)).map(one => {
+    const [u, v] = [0, 1].map(k => (one.ring[0][k] + one.ring[2][k]) / 2), [east, north] = [(u - .5) * wide, (.5 - v) * deep]
+    let id = `scan:${Math.round(u * 4096)},${Math.round(v * 4096)}`, least = 18, spot = [east, north]
+    if (one.area > 55) for (const { range: { building } } of old.byKey.values()) {
+      const away = Math.hypot(building.centre[0] - east, building.centre[1] - north)
+      if (building.unseen && !taken.has(building.key) && away < least) { least = away; id = building.key; spot = building.centre }
+    }
+    taken.add(id)
+    return { ...one, id, block: blockOf(spot, wide) }
+  })
+}
+
+/** All fences of a tile once a scan has found `rows`, or nothing where it knew them. */
+function newFences(known, rows, wide, deep) {
+  const inMetres = row => ({ a: [row[0] * wide, row[1] * deep], b: [row[2] * wide, row[3] * deep], row }), old = Array.from({ length: (known?.length ?? 0) / NUMBERS }, (_, i) => inMetres([...known.subarray(i * NUMBERS, (i + 1) * NUMBERS)])), more = unknownFences(old, rows.map(inMetres))
+  return more.length ? new Float32Array([...old, ...more].flatMap(({ row }) => row)) : undefined
 }
 
 /** A tile again, with the roofs that a laser scan has measured, or the garages where the photograph shows a drive. Only the blocks that they change. */
-async function improve({ x, y, surveys = {}, drives = {}, walks = [], bays }) {
+async function improve({ x, y, surveys = {}, drives = {}, walks = [], bays, parked, fences, added, white, pools, ponds, roofs: painted }) {
   const old = await keptTile(x, y), only = new Set()
   if (!old) return { gone: true }
   // Drives come from the aerial photograph, across and down the tile.
   const { lat, lon, wide } = old.made, metres = degreeMetres(lat)
-  const yards = Object.fromEntries(Object.entries(drives).map(([id, [u, v, width]]) => [id, { width, poured: true, lat: lat + (.5 - v) * old.mesh.deep / metres.north, lon: lon + (u - .5) * wide / metres.east }]))
-  for (const [block, list] of old.blocks.entries()) if (list.some(({ range }) => surveys[range.building.key] || drives[range.building.key])) only.add(block)
-  if (!only.size && !walks.length && !bays?.length) return { gone: true }
-  const refinements = { ...old.refinements, surveys: { ...old.refinements?.surveys, ...surveys }, yards: { ...old.refinements?.yards, ...yards } }
-  return { measured: Object.keys(surveys).length, ...await tile({ x, y, refinements, only, walks, bays, moved: Object.keys(drives).length > 0 || bays?.length > 0 }) }
+  const yards = Object.fromEntries(Object.entries(drives).map(([id, [u, v, width, beside, pale]]) => [id, width ? { width, poured: true, beside: beside === 1, pale: pale === undefined ? undefined : pale === 1, lat: lat + (.5 - v) * old.mesh.deep / metres.north, lon: lon + (u - .5) * wide / metres.east } : { none: true }]))
+  for (const [block, list] of old.blocks.entries()) if (list.some(({ range }) => surveys[range.building.key] || drives[range.building.key] || painted?.[range.building.key])) only.add(block)
+  const roofs = newRoofs(old, added ?? [])
+  for (const { block } of roofs) only.add(block)
+  const known = old.refinements?.fences, more = fences?.length && newFences(known, fences, wide, old.made.deep)
+  if (!only.size && !walks.length && !bays?.length && !pools?.length && !ponds?.length && !parked && !more && !(white && known)) {
+    // For the fences that a scan may still find.
+    if (white) old.refinements = { ...old.refinements, white }
+    return { gone: true }
+  }
+  if (ponds?.length) old.source.streets = withPonds(old.source.streets, ponds)
+  const refinements = { ...old.refinements, roofs: painted ? { ...old.refinements?.roofs, ...painted } : old.refinements?.roofs, added: [...old.refinements?.added ?? [], ...roofs], surveys: { ...old.refinements?.surveys, ...surveys, ...Object.fromEntries(roofs.map(({ id, low, tall, turn }) => [id, { eave: low, ridge: tall, shape: 'gable', turn, wings: [] }])) }, yards: { ...old.refinements?.yards, ...yards }, parked: parked ?? old.refinements?.parked, fences: more ?? known, white: white ?? old.refinements?.white, laid: [...old.refinements?.laid ?? [], ...walks.filter(({ half, pale }) => half && pale !== undefined)] }
+  return { measured: Object.keys(surveys).length, fresh: roofs.map(({ id }) => id), ...await tile({ x, y, refinements, only, walks, bays, pools, ponds, moved: Object.keys(drives).length > 0 || bays?.length > 0 || Boolean(parked) || Boolean(more) || Boolean(white && known) }) }
 }
 
 const WORK = {
-  tile, skyline, middle, near, homes, landscape, improve,
+  tile, skyline, middle, near, homes, lots, landscape, improve,
   claims: ({ list }) => {
     const touched = setClaims(list)
     for (const [key, one] of kept) if (touched(one)) kept.delete(key)

@@ -94,7 +94,7 @@ if (Slab)
 		Colour *= 1.0f - 0.28f * smoothstep(0.55f, 0.0f, More.y - More.x + (Z.Cloud(P * 2.3f) - 0.5f) * 0.5f) * step(1.6f, More.y);
 		if (Region > 3.5f && Region < 4.5f && More.y > 2.0f) Colour = lerp(Colour, float3(0.78f, 0.62f, 0.16f), Z.In(abs(More.x - min(1.5f, More.y * 0.5f)) - 0.15f, Pixel));
 		float Curb = Z.In(More.x - (Region < 0.5f ? 0.16f : 0.28f), Pixel), Run = P.x + P.y;
-		float3 Stone = (Region < 0.5f ? float3(0.70f, 0.685f, 0.64f) : float3(0.62f, 0.61f, 0.59f)) * (0.90f + 0.16f * Z.Dice(float2(floor(Run / 1.8f), 3.0f)));
+		float3 Stone = (Region < 0.5f ? float3(0.68f, 0.68f, 0.665f) : float3(0.62f, 0.61f, 0.59f)) * (0.90f + 0.16f * Z.Dice(float2(floor(Run / 1.8f), 3.0f)));
 		Stone *= 1.0f - 0.5f * Z.In(0.9f - abs(frac(Run / 1.8f) - 0.5f) * 1.8f - 0.006f, Pixel) * min(1.0f, 0.03f / Pixel);
 		Colour = lerp(Colour, Stone, Curb);
 		Lean *= 1.0f - Curb;
@@ -105,6 +105,8 @@ else
 {
 	// Tarmac: grit, age, tyres, repairs and paint. How pale it has become is seen from the air, below the middle of the street.
 	float2 Below = Spot.xy, Onward = float2(0.0f, 0.0f);
+	// Centimetres, and no wider than a lane is, or the grass beside it makes it dark. More.x begins with half its width, see below.
+	float Seen = Street ? clamp(fmod(floor(More.x + 0.5f), 1024.0f) * 1.2f, 150.0f, 400.0f) : 400.0f;
 	if (Street)
 	{
 		// Which way across the street is, by how both change from pixel to pixel.
@@ -115,10 +117,13 @@ else
 		Onward = float2(Aside.y, -Aside.x) * 900.0f / float2(Wide, Deep);
 	}
 	float3 Aged = float3(0.0f, 0.0f, 0.0f);
-	float2 Over = Below / float2(Wide, Deep) + 0.5f, Reach = float2(400.0f / Wide, 0.0f);
+	float2 Over = Below / float2(Wide, Deep) + 0.5f, Reach = float2(Seen / Wide, 0.0f);
 	for (int Along2 = -2; Along2 < 3; Along2++) Aged += Texture2DSampleGrad(Air, AirSampler, Over + Onward * float(Along2), Reach.xy, Reach.yx).rgb * 0.2f;
 	// Never paler than 0.178 of the light, the streets of the finely built land: a sunlit photograph burns them out to the white of the sidewalk.
-	float Old = lerp(1.0f, clamp(pow(max(dot(Aged, float3(0.3f, 0.59f, 0.11f)), 0.00001f), 0.68f) / 0.39f, 0.82f, 1.35f), HasPhoto);
+	// But where place/yards.js has measured a street against that sidewalk, it says so with less green than any tarmac has, and may be as pale as it was.
+	// It comes in between 4 and 8 percent of missing green, as the packed picture rounds its colours.
+	float Measured = smoothstep(1.09f, 1.19f, min(Aged.r, Aged.b) / max(Aged.g, 0.0001f));
+	float Old = lerp(1.0f, clamp(pow(max(dot(Aged, float3(0.3f, 0.59f, 0.11f)), 0.00001f), 0.68f) / 0.39f, 0.82f, lerp(1.26f, 1.75f, Measured)), HasPhoto);
 	float3 Paler = min(pow(max(dot(Aged, float3(0.3f, 0.59f, 0.11f)), 0.0f), 0.4545f), 0.82f) * float3(0.87f, 0.86f, 0.83f);
 	float Lot = HasPhoto * smoothstep(0.32f, 0.42f, Paler.g) * 0.95f;
 	if (Sharp > 0.0f)
@@ -140,7 +145,7 @@ else
 		Colour *= lerp(0.86f, 1.12f, Z.Cloud(P * float2(1.6f, 0.4f))) * lerp(float3(1.0f, 1.0f, 1.0f), float3(1.17f, 1.08f, 0.92f), Rut * 0.8f);
 		Rough = 0.95f;
 	}
-	else if (!Street) Colour *= (Junction ? lerp(float3(0.337f, 0.334f, 0.330f) * Old, Paler, More.x > 0.5f ? Lot : 0.0f) * (0.92f + 0.13f * Z.Cloud(P * 0.09f)) : float3(0.84f, 0.84f, 0.85f) * (0.90f + 0.20f * Z.Cloud(P * 0.35f))) * (Junction ? 1.0f : 1.0f - 0.3f * Z.Cracks(P, More.y, Pixel, 0.004f) * Close);
+	else if (!Street) Colour *= (Junction ? lerp(float3(0.326f, 0.333f, 0.342f) * Old, Paler, More.x > 0.5f ? Lot : 0.0f) * (0.92f + 0.13f * Z.Cloud(P * 0.09f)) : float3(0.84f, 0.84f, 0.85f) * (0.90f + 0.20f * Z.Cloud(P * 0.35f))) * (Junction ? 1.0f : 1.0f - 0.3f * Z.Cracks(P, More.y, Pixel, 0.004f) * Close);
 	else
 	{
 		// More.x: half width in centimetres, lanes * 1024, flags * 16384. More.y: free length in decimetres, family * 32768.
@@ -148,18 +153,19 @@ else
 		float Half = fmod(PackX, 1024.0f) * 0.01f, Lanes = max(fmod(floor(PackX / 1024.0f), 16.0f), 1.0f), Clear = fmod(PackY, 32768.0f) * 0.1f, Region = fmod(Family, 8.0f);
 		bool LeftHand = fmod(floor(Family / 8.0f), 2.0f) > 0.5f, City = fmod(floor(Family / 16.0f), 2.0f) > 0.5f, Service = fmod(floor(Family / 32.0f), 2.0f) > 0.5f, Fast = fmod(floor(Family / 64.0f), 2.0f) > 0.5f;
 		bool StartCross = fmod(Flags, 2.0f) > 0.5f, EndCross = fmod(floor(Flags / 2.0f), 2.0f) > 0.5f, StartHalt = fmod(floor(Flags / 4.0f), 2.0f) > 0.5f, EndHalt = fmod(floor(Flags / 8.0f), 2.0f) > 0.5f, OneWay = fmod(floor(Flags / 16.0f), 2.0f) > 0.5f;
-		float ParkLeft = fmod(floor(Flags / 32.0f), 2.0f) * 2.2f, ParkRight = fmod(floor(Flags / 64.0f), 2.0f) * 2.2f;
-		float3 Base = float3(0.337f, 0.334f, 0.330f);
+		float ParkLeft = fmod(floor(Flags / 32.0f), 2.0f) * 2.2f, ParkRight = Service ? 0.0f : fmod(floor(Flags / 64.0f), 2.0f) * 2.2f;
+		// A cool grey, since the sun is warm and would make it brown.
+		float3 Base = float3(0.326f, 0.333f, 0.342f);
 		bool Home = !City && !Service && !Fast;
-		// The lanes of a car park are one pour with the bays beside them, which show the photograph.
-		Colour = lerp(Base * Old * (Service ? 0.93f : 1.0f), Paler, Service ? Lot : 0.0f) * Colour * (0.93f + 0.16f * Z.Cloud(P * 0.09f));
+		// The lanes of a car park are one pour with the bays beside them, which show the photograph. A lane among homes stays a street.
+		Colour = lerp(Base * Old * (Service ? 0.93f : 1.0f), Paler, Service && Flags > 63.5f ? Lot : 0.0f) * Colour * (0.93f + 0.16f * Z.Cloud(P * 0.09f));
 		if (Home) Colour *= 1.02f * lerp(0.955f, 1.045f, smoothstep(0.25f, 0.75f, Z.Cloud(float2(P.x * 0.30f, P.y * 0.055f) + Seed * 60.0f) * 0.65f + Z.Cloud(P * float2(0.9f, 0.22f)) * 0.35f));
 		float Lateral = abs(P.x);
 		if (Lateral > Half && !Service)
 		{
 			// The concrete gutter of a suburban street, with silt in its bend.
 			float Silt = smoothstep(0.30f, 0.75f, Z.Cloud(float2(P.y * 0.8f, Lateral * 5.0f)) * 0.6f + Z.Cloud(float2(P.y * 0.13f, 4.0f)) * 0.5f);
-			float3 Pan = float3(0.60f, 0.59f, 0.55f) * (0.86f + 0.22f * Z.Cloud(P * 0.7f)) * lerp(float3(0.95f, 0.95f, 0.95f), float3(0.62f, 0.57f, 0.48f), Silt * 0.8f);
+			float3 Pan = float3(0.60f, 0.60f, 0.59f) * (0.86f + 0.22f * Z.Cloud(P * 0.7f)) * lerp(float3(0.95f, 0.95f, 0.95f), float3(0.70f, 0.68f, 0.65f), Silt * 0.7f);
 			Colour = lerp(Colour, Pan * (1.0f - 0.3f * Z.In(abs(frac(P.y / 3.0f) - 0.5f) * 3.0f - 0.012f, Wide2.y) * min(1.0f, 0.04f / Wide2.y)), Z.In(Half - Lateral, Wide2.x));
 		}
 		else
