@@ -15,9 +15,9 @@ class ZOOMIESFLIGHT_API UZoomiesFlightSettings : public UDeveloperSettings
 public:
 	virtual FName GetCategoryName() const override { return FName(TEXT("Game")); }
 
-	/** Walking, in m/s. */
+	/** Walking, in m/s. The stride of his walk is made for this. */
 	UPROPERTY(config, EditAnywhere, BlueprintReadOnly, Category = "Speed", meta = (ClampMin = "0"))
-	double Walk = 3.2;
+	double Walk = 1.9;
 
 	/** Sprinting, in m/s (21.6 is 48 mph). */
 	UPROPERTY(config, EditAnywhere, BlueprintReadOnly, Category = "Speed", meta = (ClampMin = "0"))

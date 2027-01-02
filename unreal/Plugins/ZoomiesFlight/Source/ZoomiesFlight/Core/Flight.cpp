@@ -7,6 +7,7 @@ namespace {
 constexpr double kEarthRadius = 6371008.8;
 constexpr double kStep = 1.0 / 120;
 constexpr double kSkin = 0.01;          // gap kept from every surface
+constexpr double kJog = 3.2;            // m/s, between a walk and a run
 constexpr double kWalkable = 0.64;      // steepest slope he stands on, as the cosine: 50 degrees
 constexpr double kStepUp = 0.45;        // curbs and steps he walks straight up
 constexpr double kLaunchSeconds = 0.72;
@@ -295,7 +296,7 @@ void Flight::step(double dt, const Input& in, bool jump) {
   boosting_ = false;
 
   if (mode_ == Mode::Ground && water_) {
-    if (length(vel_) > 2 * tune.Walk) {  // at a run he skims out over it
+    if (length(vel_) > 2 * kJog) {  // at a run he skims out over it
       enter(Mode::Flight);
       nosePitch_ = 0;
     } else if ((wet_ += dt) > 0.3) {
@@ -552,7 +553,7 @@ void Flight::walk(double dt, const Input& in, bool jump) {
   const double speed = length(flat);
   // Quick off the mark, building to a sprint, a few steps to pull up.
   const bool gaining = length(goal) > speed && dot(goal, flat) >= 0;
-  const double rate = gaining ? tune.SprintBuild + 4 * ramp(tune.Walk - speed, 0, tune.Walk) : 20 + 0.7 * speed;
+  const double rate = gaining ? tune.SprintBuild + 4 * ramp(kJog - speed, 0, kJog) : 20 + 0.7 * speed;
   const Vec gap = goal - flat;
   const double size = length(gap);
   vel_ = size > 1e-9 ? flat + gap * std::min(1.0, rate * dt / size) : goal;
