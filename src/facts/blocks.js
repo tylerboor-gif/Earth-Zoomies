@@ -1,0 +1,500 @@
+// The true form of a house, from the laser points on its roof alone: a few blocks, each a rectangle under one to four slopes of its own.
+// Together they are the house: the roof is the highest of them everywhere. So a split level gets its two heights and a wing its own gable,
+// where the outline on a map knows neither. After tools/showcase/s2_roofs.py and s3_blocks.py, which made the test area.
+import { mainAngle } from '../city/roofs.js'
+
+const TOL = .09 // metres from a slope that still belong to it
+const CAP = 3.4, GROUND_COST = 1.7, BLOCK_COST = 9, PLANE_COST = 4
+const MOST_PLANES = 22, MOST_BLOCKS = 12, TRIES = 220
+
+/** Small squares that say which points are near. */
+class Near {
+  constructor(u, v, count, cell) {
+    this.cell = cell
+    this.bins = new Map()
+    for (let i = 0; i < count; i++) {
+      const key = this.key(u[i], v[i]), bin = this.bins.get(key)
+      if (bin) bin.push(i)
+      else this.bins.set(key, [i])
+    }
+  }
+
+  key(x, y) { return (Math.floor(x / this.cell) + 512) * 1024 + Math.floor(y / this.cell) + 512 }
+
+  /** Every point in the squares that a circle touches. */
+  around(x, y, reach) {
+    const { cell, bins } = this, found = [], a = Math.floor((x - reach) / cell), b = Math.floor((x + reach) / cell), c = Math.floor((y - reach) / cell), d = Math.floor((y + reach) / cell)
+    for (let i = a; i <= b; i++) for (let j = c; j <= d; j++) {
+      const bin = bins.get((i + 512) * 1024 + j + 512)
+      if (bin) for (const k of bin) found.push(k)
+    }
+    return found
+  }
+}
+
+/** The largest lot of these points that hangs together, or the lot that holds most of `held`. */
+function largest(u, v, list, held) {
+  const cell = .8, bins = new Map()
+  for (const i of list) {
+    const key = (Math.floor(u[i] / cell) + 512) * 1024 + Math.floor(v[i] / cell) + 512, bin = bins.get(key)
+    if (bin) bin.push(i)
+    else bins.set(key, [i])
+  }
+  let best = [], most = -1
+  while (bins.size) {
+    const [[start, first]] = bins, lot = first.slice(), open = [start]
+    bins.delete(start)
+    while (open.length) {
+      const key = open.pop()
+      for (const step of [-1025, -1024, -1023, -1, 1, 1023, 1024, 1025]) {
+        const bin = bins.get(key + step)
+        if (!bin) continue
+        bins.delete(key + step)
+        for (const i of bin) lot.push(i)
+        open.push(key + step)
+      }
+    }
+    const size = held ? lot.reduce((sum, i) => sum + held[i], 0) : lot.length
+    if (size > most) {
+      most = size
+      best = lot
+    }
+  }
+  return best
+}
+
+const median = values => Float64Array.from(values).sort()[values.length >> 1]
+
+function quantiles(values, a, b) {
+  const sorted = Float64Array.from(values).sort(), at = share => sorted[Math.round((sorted.length - 1) * share)]
+  return [at(a), at(b)]
+}
+
+/** Slopes z = a u + b v + c that many points lie on. Those that fall along the walls come first, as most do. */
+function slopesIn({ u, v, z, count }, least, next) {
+  const taken = new Uint8Array(count), held = new Uint8Array(count), found = []
+  let left = Array.from({ length: count }, (_, i) => i)
+  while (left.length >= least && found.length < MOST_PLANES) {
+    const near = new Near(u, v, count, 1.5)
+    let most = 0, best
+    for (let n = 0; n < TRIES; n++) {
+      const i = left[next(left.length)], others = near.around(u[i], v[i], n % 5 < 4 ? 2.4 : 2).filter(k => !taken[k])
+      if (others.length < 4) continue
+      let a = 0, b = 0, c, square = true
+      if (n % 5 < 4) {
+        const j = others[next(others.length)], axis = n % 2 ? v : u, far = axis[j] - axis[i]
+        if (Math.abs(far) < .5) continue
+        let slope = (z[j] - z[i]) / far
+        if (Math.abs(slope) > 1.9) continue
+        if (Math.abs(slope) < .045) slope = 0
+        if (n % 2) b = slope
+        else a = slope
+        c = z[i] - slope * axis[i]
+      } else {
+        const j = others[next(others.length)], k = others[next(others.length)]
+        const du = u[j] - u[i], dv = v[j] - v[i], eu = u[k] - u[i], ev = v[k] - v[i], size = du * ev - eu * dv
+        if (Math.abs(size) < .4) continue
+        a = ((z[j] - z[i]) * ev - (z[k] - z[i]) * dv) / size
+        b = ((z[k] - z[i]) * du - (z[j] - z[i]) * eu) / size
+        if (Math.hypot(a, b) > 1.7) continue
+        c = z[i] - a * u[i] - b * v[i]
+        square = false
+      }
+      const worth = square ? 1 : .72
+      let on = 0
+      for (const k of left) if (Math.abs(a * u[k] + b * v[k] + c - z[k]) < TOL) on++
+      if (on * worth <= most) continue
+      const lot = largest(u, v, left.filter(k => Math.abs(a * u[k] + b * v[k] + c - z[k]) < TOL))
+      if (lot.length * worth <= most) continue
+      most = lot.length * worth
+      best = { a, b, c, square, points: lot }
+    }
+    if (!best || best.points.length < least) break
+    let { a, b, c, points } = best
+    for (let pass = 0; pass < 2; pass++) {
+      if (best.square && !a && !b) c = median(points.map(k => z[k]))
+      else if (best.square) {
+        const axis = a ? u : v
+        let n = 0, st = 0, sz = 0, stt = 0, stz = 0
+        for (const k of points) { n++; st += axis[k]; sz += z[k]; stt += axis[k] * axis[k]; stz += axis[k] * z[k] }
+        const slope = (n * stz - st * sz) / (n * stt - st * st || 1)
+        if (a) a = slope
+        else b = slope
+        c = (sz - slope * st) / n
+      } else {
+        // The plane through their middle with the least squares.
+        let mu = 0, mv = 0, mz = 0, uu = 0, uv = 0, vv = 0, uz = 0, vz = 0
+        for (const k of points) { mu += u[k] / points.length; mv += v[k] / points.length; mz += z[k] / points.length }
+        for (const k of points) { const p = u[k] - mu, q = v[k] - mv, r = z[k] - mz; uu += p * p; uv += p * q; vv += q * q; uz += p * r; vz += q * r }
+        const size = uu * vv - uv * uv || 1
+        a = (uz * vv - vz * uv) / size
+        b = (vz * uu - uz * uv) / size
+        c = mz - a * mu - b * mv
+      }
+      for (const k of points) held[k] = 1
+      const more = largest(u, v, left.filter(k => Math.abs(a * u[k] + b * v[k] + c - z[k]) < TOL * 1.25), held)
+      for (const k of points) held[k] = 0
+      points = more
+    }
+    if (!points.length) break
+    for (const k of points) taken[k] = 1
+    left = left.filter(k => !taken[k])
+    found.push({ p: [a, b, c], square: best.square, points })
+  }
+  return found
+}
+
+/** Carpenters give one house one pitch. Slopes that are nearly as steep as each other become equal. */
+function evenPitches(slopes, { u, v, z }) {
+  const groups = []
+  for (const slope of slopes.filter(({ p, square }) => square && (p[0] || p[1])).sort((a, b) => b.points.length - a.points.length)) {
+    const steep = Math.abs(slope.p[0]) + Math.abs(slope.p[1]), group = groups.find(one => Math.abs(one.steep - steep) < .05)
+    if (!group) groups.push({ steep, list: [slope] })
+    else {
+      group.list.push(slope)
+      const all = group.list.reduce((sum, one) => sum + one.points.length, 0)
+      group.steep = group.list.reduce((sum, one) => sum + (Math.abs(one.p[0]) + Math.abs(one.p[1])) * one.points.length, 0) / all
+    }
+  }
+  for (const { steep, list } of groups) for (const { p, points } of list) {
+    const k = p[0] ? 0 : 1, axis = k ? v : u
+    p[k] = Math.sign(p[k]) * steep
+    p[2] = median(points.map(i => z[i] - p[k] * axis[i]))
+  }
+}
+
+/** One slope that the scan saw as two. */
+function joined(slopes, { u, v, z }) {
+  const out = []
+  for (const slope of slopes.slice().sort((a, b) => b.points.length - a.points.length)) {
+    const same = slope.square && out.find(one => {
+      if (!one.square || Math.abs(one.p[0] - slope.p[0]) > .06 || Math.abs(one.p[1] - slope.p[1]) > .06) return false
+      one.off = median(slope.points.map(i => z[i] - one.p[0] * u[i] - one.p[1] * v[i] - one.p[2]))
+      if (Math.abs(one.off) > .22) return false
+      const near = new Near(Float64Array.from(one.points, i => u[i]), Float64Array.from(one.points, i => v[i]), one.points.length, 3)
+      return slope.points.some(i => near.around(u[i], v[i], 2).length)
+    })
+    if (!same) {
+      out.push({ ...slope, p: slope.p.slice() })
+      continue
+    }
+    same.p[2] += same.off * slope.points.length / (same.points.length + slope.points.length)
+    same.points = same.points.concat(slope.points)
+  }
+  return out
+}
+
+/** Blocks that the slopes suggest: each alone, two that lean against each other, and those with sloping ends. */
+function suggested(slopes, { u, v }) {
+  const axes = [u, v], out = []
+  const all = slopes.map(({ p, points }) => {
+    const sides = axes.map(axis => points.map(i => axis[i])), [u0, u1] = quantiles(sides[0], .02, .98), [v0, v1] = quantiles(sides[1], .02, .98)
+    const [a0, a1] = quantiles(sides[0], .01, .99), [b0, b1] = quantiles(sides[1], .01, .99)
+    out.push({ planes: [p], r: [a0 - .15, b0 - .15, a1 + .15, b1 + .15] })
+    return { p, points, low: [u0, v0], high: [u1, v1] }
+  })
+  for (const k of [0, 1]) {
+    const o = 1 - k
+    for (const one of all) {
+      if (!(one.p[k] > .05 && Math.abs(one.p[o]) < .03)) continue
+      for (const two of all) {
+        if (!(two.p[k] < -.05 && Math.abs(two.p[o]) < .03)) continue
+        const ridge = (two.p[2] - one.p[2]) / (one.p[k] - two.p[k]), share = (list, test) => list.filter(test).length / list.length
+        if (share(one.points, i => axes[k][i] < ridge + .3) < .85 || share(two.points, i => axes[k][i] > ridge - .3) < .85) continue
+        const top = one.points.filter(i => ridge - axes[k][i] < 2.2), side = two.points.filter(i => axes[k][i] - ridge < 2.2)
+        if (top.length < 2 || side.length < 2) continue
+        const [la, ha] = quantiles(top.map(i => axes[o][i]), .02, .98), [lb, hb] = quantiles(side.map(i => axes[o][i]), .02, .98)
+        const both = Math.min(ha, hb) - Math.max(la, lb)
+        if (both < .35 * Math.min(ha - la, hb - lb) || both < .3) continue
+        const low = Math.min(la, lb), high = Math.max(ha, hb), r = [0, 0, 0, 0]
+        r[k] = one.low[k] - .15
+        r[k + 2] = two.high[k] + .15
+        r[o] = low - .15
+        r[o + 2] = high + .15
+        const planes = [one.p, two.p]
+        out.push({ planes, r })
+        if (both < .8 * (high - low)) {
+          const slim = r.slice()
+          slim[o] = Math.max(la, lb) - .15
+          slim[o + 2] = Math.min(ha, hb) + .15
+          out.push({ planes, r: slim })
+        }
+        const ends = [[undefined], [undefined]]
+        for (const end of all) {
+          if (Math.abs(end.p[k]) > .03 || Math.abs(end.p[o]) < .05 || end.low[k] < r[k] - 1 || end.high[k] > r[k + 2] + 1) continue
+          ends[end.p[o] > 0 ? 0 : 1].push(end)
+        }
+        for (const first of ends[0]) for (const last of ends[1]) {
+          if (!first && !last || first && first.low[o] > low + 3 || last && last.high[o] < high - 3) continue
+          const long = r.slice(), more = planes.slice()
+          if (first) { more.push(first.p); long[o] = first.low[o] - .15 }
+          if (last) { more.push(last.p); long[o + 2] = last.high[o] + .15 }
+          out.push({ planes: more, r: long })
+        }
+      }
+    }
+  }
+  return out
+}
+
+const heightOf = (planes, x, y) => {
+  let low = Infinity
+  for (const [a, b, c] of planes) low = Math.min(low, a * x + b * y + c)
+  return low
+}
+
+/** How well a set of blocks tells what the scan saw: near the points, off the bare ground, and not where the laser found nothing. */
+class Likeness {
+  constructor(points, bare, density) {
+    Object.assign(this, { points, bare })
+    const { u, v, count } = points, near = new Near(u, v, count, 1.4)
+    const [u0, u1] = [Math.min(...u) - 1, Math.max(...u) + 1], [v0, v1] = [Math.min(...v) - 1, Math.max(...v) + 1]
+    const cells = []
+    for (let x = u0 + .25; x < u1; x += .5) for (let y = v0 + .25; y < v1; y += .5) {
+      let close = 2
+      for (const i of near.around(x, y, 1.35)) close = Math.min(close, (u[i] - x) ** 2 + (v[i] - y) ** 2)
+      const cost = Math.max(0, Math.min(1, (Math.sqrt(close) - .75) / .6)) * .25 * density * .9
+      if (cost > 0) cells.push(x, y, cost)
+    }
+    this.cells = Float64Array.from(cells)
+  }
+
+  none() {
+    return { height: new Float64Array(this.points.count).fill(-1e9), onGround: new Uint8Array(this.bare.length / 2), empty: new Uint8Array(this.cells.length / 3) }
+  }
+
+  /** The cost of all that stands already (`under`) with one more block on it. */
+  cost({ height, onGround, empty }, block) {
+    const { u, v, z, count } = this.points, { bare, cells } = this, { planes, r: [x0, y0, x1, y1] } = block ?? { planes: [], r: [1, 1, 0, 0] }
+    let sum = 0
+    for (let i = 0; i < count; i++) {
+      let top = height[i]
+      if (u[i] >= x0 && u[i] <= x1 && v[i] >= y0 && v[i] <= y1) top = Math.max(top, heightOf(planes, u[i], v[i]))
+      sum += Math.min(Math.abs(z[i] - top) / TOL, CAP)
+    }
+    for (let i = 0, k = 0; i < bare.length; i += 2, k++) if (onGround[k] || bare[i] > x0 && bare[i] < x1 && bare[i + 1] > y0 && bare[i + 1] < y1) sum += GROUND_COST
+    for (let i = 0, k = 0; i < cells.length; i += 3, k++) if (empty[k] || cells[i] > x0 && cells[i] < x1 && cells[i + 1] > y0 && cells[i + 1] < y1) sum += cells[i + 2]
+    return sum
+  }
+
+  stand(blocks) {
+    const state = this.none(), { u, v, count } = this.points, { bare, cells } = this
+    for (const { planes, r: [x0, y0, x1, y1] } of blocks) {
+      for (let i = 0; i < count; i++) if (u[i] >= x0 && u[i] <= x1 && v[i] >= y0 && v[i] <= y1) state.height[i] = Math.max(state.height[i], heightOf(planes, u[i], v[i]))
+      for (let i = 0, k = 0; i < bare.length; i += 2, k++) if (bare[i] > x0 && bare[i] < x1 && bare[i + 1] > y0 && bare[i + 1] < y1) state.onGround[k] = 1
+      for (let i = 0, k = 0; i < cells.length; i += 3, k++) if (cells[i] > x0 && cells[i] < x1 && cells[i + 1] > y0 && cells[i + 1] < y1) state.empty[k] = 1
+    }
+    return state
+  }
+
+  /** Moves the sides of a block to where it costs least. */
+  tune(rest, { planes, r }, steps) {
+    const state = Array.isArray(rest) ? this.stand(rest) : rest
+    let best = this.cost(state, { planes, r }), now = r.slice()
+    for (const step of steps) for (let pass = 0; pass < 4; pass++) {
+      let moved = false
+      for (let k = 0; k < 4; k++) for (const by of [step, -step]) {
+        const next = now.slice()
+        next[k] += by
+        if (next[2] - next[0] < .8 || next[3] - next[1] < .8) continue
+        const cost = this.cost(state, { planes, r: next })
+        if (cost < best - .4) {
+          best = cost
+          now = next
+          moved = true
+        }
+      }
+      if (!moved) break
+    }
+    return { block: { planes, r: now }, cost: best }
+  }
+}
+
+const priceOf = ({ planes }) => BLOCK_COST + PLANE_COST * planes.length
+
+function assemble(points, bare, slopes, density) {
+  const like = new Likeness(points, bare, density), ideas = suggested(slopes, points)
+  let blocks = [], state = like.none(), now = like.cost(state)
+  const settle = () => { state = like.stand(blocks); now = like.cost(state) }
+  for (let round = 0; round < MOST_BLOCKS; round++) {
+    const gains = ideas.map(idea => [now - like.cost(state, idea) - priceOf(idea), idea]).sort((a, b) => b[0] - a[0]).slice(0, 4)
+    let best, most = 0
+    for (const [gain, idea] of gains) {
+      if (gain < -10) continue
+      const { block, cost } = like.tune(state, idea, [.5, .25, .12]), more = now - cost - priceOf(block)
+      if (more > most) {
+        most = more
+        best = block
+      }
+    }
+    if (!best) break
+    blocks.push(best)
+    if (blocks.length > 1 && round % 2) blocks.forEach((block, i) => { blocks[i] = like.tune(blocks.filter(one => one !== block), block, [.25, .12]).block })
+    settle()
+    // What the others tell as well goes again.
+    for (let i = blocks.length - 1; i >= 0 && blocks.length > 1; i--) {
+      const rest = blocks.filter((_, k) => k !== i)
+      if (like.cost(like.stand(rest)) - now >= priceOf(blocks[i])) continue
+      blocks = rest
+      settle()
+    }
+  }
+  if (!blocks.length) return undefined
+  // Edges that nearly meet do meet.
+  for (const k of [0, 1]) {
+    const edges = blocks.flatMap(({ r }, i) => [[r[k], i, k], [r[k + 2], i, k + 2]]).sort((a, b) => a[0] - b[0]), groups = []
+    for (const edge of edges) {
+      if (groups.length && edge[0] - groups.at(-1).at(-1)[0] < .34) groups.at(-1).push(edge)
+      else groups.push([edge])
+    }
+    for (const group of groups) {
+      if (group.length < 2) continue
+      const weight = ([, i]) => { const { r } = blocks[i]; return Math.sqrt((r[2] - r[0]) * (r[3] - r[1])) }, all = group.reduce((sum, edge) => sum + weight(edge), 0)
+      const line = group.reduce((sum, edge) => sum + edge[0] * weight(edge), 0) / all, before = blocks.map(({ r }) => r.slice())
+      for (const [, i, side] of group) blocks[i].r[side] = line
+      const cost = like.cost(like.stand(blocks))
+      if (cost > now + 7) blocks.forEach((block, i) => { block.r = before[i] })
+      else now = cost
+    }
+  }
+  // An end that runs into a higher roof goes on until it is under it, so that no gap shows.
+  for (const [i, block] of blocks.entries()) for (let side = 0; side < 4; side++) {
+    const k = side % 2, o = 1 - k, others = blocks.filter((_, n) => n !== i), way = side > 1 ? 1 : -1
+    const look = r => {
+      let open = false, covered = 0
+      for (let n = 0; n < 9; n++) {
+        const at = [0, 0]
+        at[k] = r[side] + way * -.02
+        at[o] = r[o] + .05 + (r[o + 2] - r[o] - .1) * n / 8
+        const over = Math.max(-1e9, ...others.filter(({ r }) => at[0] >= r[0] && at[0] <= r[2] && at[1] >= r[1] && at[1] <= r[3]).map(({ planes }) => heightOf(planes, ...at)))
+        if (heightOf(block.planes, ...at) > over - .02) open = true
+        if (over > -1e8) covered++
+      }
+      return { open, covered: covered / 9 }
+    }
+    const first = look(block.r)
+    if (!first.open || first.covered <= .6) continue
+    for (let by = .1; by < 4.2; by += .1) {
+      const r = block.r.slice()
+      r[side] += by * way
+      const next = look(r)
+      if (next.covered < 1) break
+      if (next.open) continue
+      const cost = like.cost(like.stand(others), { planes: block.planes, r })
+      if (cost < now + 12) {
+        block.r = r
+        now = cost
+      }
+      break
+    }
+  }
+  const { height } = like.stand(blocks)
+  let on = 0
+  for (let i = 0; i < points.count; i++) if (Math.abs(points.z[i] - height[i]) < .15) on++
+  return { blocks, on: on / points.count }
+}
+
+/** The direction in which the slopes themselves fall, within a quarter turn, or undefined where too little of the roof slopes. */
+function fallOf({ u, v, z, count }) {
+  const near = new Near(u, v, count, 1), votes = []
+  for (let i = 0; i < count; i++) {
+    const others = near.around(u[i], v[i], .8)
+    if (others.length < 6) continue
+    const n = normalOf(others, u, v, z)
+    if (n.rough > .05 || n.steep < .15 || n.steep > 2) continue
+    votes.push(((Math.atan2(n.b, n.a) % (Math.PI / 2)) + Math.PI / 2) % (Math.PI / 2))
+  }
+  if (votes.length < 20) return undefined
+  const off = (a, b) => ((a - b + Math.PI * 2.25) % (Math.PI / 2)) - Math.PI / 4
+  let best = 0, most = -1
+  for (let k = 0; k < 180; k++) {
+    const at = k * Math.PI / 360, sum = votes.reduce((total, a) => total + Math.exp(-((off(a, at) / .03) ** 2)), 0)
+    if (sum > most) {
+      most = sum
+      best = at
+    }
+  }
+  return best + median(votes.map(a => off(a, best)).filter(a => Math.abs(a) < .06))
+}
+
+/** The plane through a few points: how steep it is, which way, and how far they stray from it. */
+function normalOf(list, u, v, z) {
+  const n = list.length
+  let mu = 0, mv = 0, mz = 0, uu = 0, uv = 0, vv = 0, uz = 0, vz = 0, zz = 0
+  for (const k of list) { mu += u[k] / n; mv += v[k] / n; mz += z[k] / n }
+  for (const k of list) { const p = u[k] - mu, q = v[k] - mv, r = z[k] - mz; uu += p * p; uv += p * q; vv += q * q; uz += p * r; vz += q * r; zz += r * r }
+  const size = uu * vv - uv * uv
+  if (size < 1e-4) return { a: 0, b: 0, steep: 0, rough: 9 }
+  const a = (uz * vv - vz * uv) / size, b = (vz * uu - uz * uv) / size, steep = Math.hypot(a, b)
+  return { a, b, steep, rough: Math.sqrt(Math.max(0, zz - a * uz - b * vz) / n) / Math.sqrt(1 + steep * steep) }
+}
+
+function inside(ring, x, y) {
+  let hit = false
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i], b = ring[j]
+    if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) hit = !hit
+  }
+  return hit
+}
+
+function within(ring, x, y, reach) {
+  if (inside(ring, x, y)) return true
+  return ring.some((a, i) => {
+    const b = ring[(i + 1) % ring.length], dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1)))
+    return Math.hypot(a[0] + dx * t - x, a[1] + dy * t - y) < reach
+  })
+}
+
+function measured(ring, near, angle, reach, others) {
+  const c = Math.cos(angle), s = Math.sin(angle), [mx, my] = near.middle, u = [], v = [], z = [], bare = []
+  for (const [x, y, up, above, roof] of near.points) {
+    if (!within(ring, x, y, reach) || others.some(other => within(other, x, y, .3))) continue
+    const a = (x - mx) * c + (y - my) * s, b = (y - my) * c - (x - mx) * s
+    if (above < .7) bare.push(a, b)
+    else if (roof && above > 1.9) { u.push(a); v.push(b); z.push(up) }
+  }
+  if (z.length < 14) return undefined
+  // Leaves and wires: points whose neighbours don't lie flat.
+  const mesh = new Near(u, v, z.length, .7), flat = []
+  for (let i = 0; i < z.length; i++) {
+    const close = mesh.around(u[i], v[i], .7).filter(k => Math.abs(z[k] - z[i]) < 1.2)
+    if (close.length > 3 && normalOf(close, u, v, z).rough < .17) flat.push(i)
+  }
+  if (flat.length < 14) return undefined
+  const points = { u: Float64Array.from(flat, i => u[i]), v: Float64Array.from(flat, i => v[i]), z: Float64Array.from(flat, i => z[i]), count: flat.length }
+  let area = 0
+  ring.forEach(([x, y], i) => { const [p, q] = ring[(i + 1) % ring.length]; area += x * q - p * y })
+  const size = Math.max(1, Math.abs(area / 2)), density = Math.max(points.count / size, 1)
+  // The same house gives the same answer every time.
+  let seed = 7
+  const next = many => (seed = seed * 16807 % 2147483647) % many
+  const slopes = slopesIn(points, Math.max(5, Math.round(.0018 * points.count)), next)
+  if (!slopes.length) return undefined
+  evenPitches(slopes, points)
+  const whole = joined(slopes, points), square = whole.filter(slope => slope.square), made = assemble(points, Float64Array.from(bare), square.length ? square : whole, density)
+  return made && { ...made, angle, points, seen: points.count / size }
+}
+
+/**
+ * ring: the outline on the map, moved to where the scan has the house. near: { middle, points: [x, y, height, height above the ground, a last return that
+ * isn't ground] }. others: outlines of the neighbours.
+ * Returns { angle, middle, blocks: [{ r: [u0, v0, u1, v1], planes: [[a, b, c], ...] }], on }, or undefined. r goes to the edge of the roof, heights are the scan's,
+ * and on says how many of the points lie on what was built.
+ */
+export function blocksOf(ring, near, others = []) {
+  const angle = mainAngle(ring), first = measured(ring, near, angle, 1.5, others)
+  if (!first) return undefined
+  let best = first
+  if (first.on < .85) {
+    // Outlines are often a few degrees off, and wings are missing from them.
+    const fall = fallOf(first.points), worth = ({ on, blocks, points }) => on - .004 * blocks.length + .03 * Math.log(points.count / first.points.count)
+    for (const [turn, reach] of [[fall, 1.5], [0, 3.2], [fall, 3.2]]) {
+      if (turn === undefined) continue
+      const again = measured(ring, near, angle + turn, reach, others)
+      if (again && worth(again) > worth(best)) best = again
+    }
+  }
+  const { blocks, on, seen } = best
+  return { angle: best.angle, middle: near.middle, blocks, on, seen }
+}
