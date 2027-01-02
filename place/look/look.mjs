@@ -93,7 +93,8 @@ function sceneOf(place) {
     }
   }
   const grid = new Float32Array(blocks.find(({ name }) => name === 'GRND').data, 8), half = [place.wide, place.deep]
-  const ground = (x, y) => { const u = Math.max(0, Math.min(64.99, (x / half[0] + .5) * 64 + .5)), v = Math.max(0, Math.min(64.99, (.5 - y / half[1]) * 64 + .5)), i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, g = (p, q) => grid[q * 66 + p]; return a > b ? g(i, j) + (g(i + 1, j) - g(i, j)) * a + (g(i + 1, j + 1) - g(i + 1, j)) * b : g(i, j) + (g(i, j + 1) - g(i, j)) * b + (g(i + 1, j + 1) - g(i, j + 1)) * a }
+  const cells = Math.sqrt(grid.length) - 2
+  const ground = (x, y) => { const u = Math.max(0, Math.min(cells + .99, (x / half[0] + .5) * cells + .5)), v = Math.max(0, Math.min(cells + .99, (.5 - y / half[1]) * cells + .5)), i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, g = (p, q) => grid[q * (cells + 2) + p]; return a > b ? g(i, j) + (g(i + 1, j) - g(i, j)) * a + (g(i + 1, j + 1) - g(i + 1, j)) * b : g(i, j) + (g(i, j + 1) - g(i, j)) * b + (g(i + 1, j + 1) - g(i, j + 1)) * a }
   // Grass, as ZoomiesLawn.cpp sows it.
   for (let form = 0; form < 3 && place.lawn; form++) {
     const rows = [], from = [0, 5.5, 14][form], to = [5.5, 14, 32][form]
