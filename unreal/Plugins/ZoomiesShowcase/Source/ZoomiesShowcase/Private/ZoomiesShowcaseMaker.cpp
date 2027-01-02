@@ -201,8 +201,8 @@ namespace
 			// What one lands on is the coarse form below Nanite's: the ground may be 3 cm off.
 			Nanite.FallbackRelativeError = (Model.Flags & FShowcaseModel::Precise) ? (bLand ? 0.05f : 0.02f) : 1.0f;
 			Nanite.bExplicitTangents = false;
-			// Nanite fetches what is near from the disk, and until then draws its coarsest form: of a house that is a few shreds one sees through. A house, a window
-			// or a door takes some 30 KB, so those are there from the start.
+			// Nanite fetches what is near from the disk, and until then draws the coarsest form, which is always in memory: of a house that was a few shreds one sees
+			// through. A house takes some 140 KB; with 64 instead of 32 always there, its walls and roofs are whole from the first frame. That is 32 KB for each house.
 			if (!bLand && !(Model.Flags & FShowcaseModel::TwoSided) && Model.TriangleSlots.Num() < 25'000) Nanite.TargetMinimumResidencyInKB = 64;
 			// Leaves grow as they get fewer, or trees turn bald in the distance.
 			if (Model.Flags & FShowcaseModel::TwoSided) Nanite.ShapePreservation = ENaniteShapePreservation::PreserveArea;
