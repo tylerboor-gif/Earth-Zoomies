@@ -2,6 +2,7 @@
 // lighter than the lawn on either side of it, all the way. Branches, cars and shadows hide parts of it, so what most of its length says counts.
 import { fillShapes } from '../yards/outline.js'
 import { besideLanes, tracedDrives } from './traced-drives.js'
+import { isSeen } from './winter.js'
 
 const ONE_CAR = 3, TWO_CARS = 5.6, REACH = 5.5, FARTHEST = 38
 const STEP = .5, ROW = 1, MARGIN = 2.4
@@ -13,6 +14,8 @@ const FULL = .1, SURE_IN_FRONT = .3
 const DEEP = 15, NEAR = 11, SHORT = 7.5, LIKELY = .16
 // A stripe this faint gives way to a drive that winds.
 const WEAK = .2
+// One up to this faint does so too, if the winding one is this clear.
+const FAINT = .3, CLEAR = .9
 // A way that winds for so many metres is a drive, however narrow it looks. Shorter ones are walks to a door up to this width.
 const WINDS = 20, DRIVEN = 2.5
 // What a car needs between two houses.
@@ -26,7 +29,7 @@ function greyOf({ size, rgb }, { roads, width, height, x0, y0, scale }) {
   for (let y = 2; y < height; y += 5) for (let x = 2; x < width; x += 5) {
     if (!roads[y * width + x]) continue
     const px = Math.floor((x + x0 + .5) * scale), py = Math.floor((y + y0 + .5) * scale), i = (py * size + px) * 3
-    if (px < 0 || py < 0 || px >= size || py >= size || rgb[i] + rgb[i + 1] + rgb[i + 2] < 90) continue
+    if (px < 0 || py < 0 || px >= size || py >= size || rgb[i] + rgb[i + 1] + rgb[i + 2] < 90 || !isSeen(rgb, i)) continue
     for (let c = 0; c < 3; c++) lists[c].push(rgb[i + c])
   }
   return lists[0].length > 30 ? lists.map(list => Math.max(20, list.sort((a, b) => a - b)[list.length >> 1])) : undefined
@@ -219,9 +222,10 @@ export function drivesInWinter(photo, homes, { roads, lanes, width, height, metr
     drives.set(home.id, { point, width: wide === TWO_CARS ? 5.4 : 3, beside, light, sure: true, score, front, ...slant && { foot } })
   }
   // No stripe leads to the others: their drives wind, or are hidden.
-  const weak = ({ id }) => !drives.has(id) || drives.get(id).score < WEAK && !drives.get(id).foot, lines = claims.filter(({ home, foot }) => !weak(home) && taken.includes(foot)).map(({ point, foot }) => [point, foot])
+  const weak = ({ id }) => !drives.has(id) || drives.get(id).score < FAINT && !drives.get(id).foot, lines = claims.filter(({ home, foot }) => !weak(home) && taken.includes(foot)).map(({ point, foot }) => [point, foot])
   for (const [id, { points, width, light, score, wide, long, straight }] of tracedDrives(photo, homes.filter(weak), grey, map, lines)) {
     // Before a house without room for one, a short way is the front walk with its steps, or a neighbour's drive, but for a wide straight one.
+    if (drives.get(id)?.score >= WEAK && !(score >= CLEAR && long >= WINDS)) continue
     if (long < WINDS && (wide < DRIVEN || cramped.includes(id) && !(wide >= 4 && score >= .9 && long >= 9 && straight))) continue
     drives.set(id, { point: points[0], width, beside: false, light, sure: true, score, traced: points })
   }

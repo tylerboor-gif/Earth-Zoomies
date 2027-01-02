@@ -9,7 +9,9 @@ import { WOODS, floorAt, layFloor, wildWoods } from './woods.js'
 import { circleCurb } from '../src/city/turning-circles.js'
 import { fillRings, fillShapes } from '../src/yards/outline.js'
 import { carsInWinter } from '../src/facts/winter-cars.js'
+import { groundUnder, roofsAside, streetsAside } from '../src/facts/lined-up.js'
 import { drivesInWinter } from '../src/facts/winter-drives.js'
+import { isSeen } from '../src/facts/winter.js'
 import { findDriveways } from '../src/yards/driveways.js'
 import { calmLawns, layOut } from '../src/yards/plan.js'
 import { findSidewalks } from '../src/yards/sidewalks.js'
@@ -263,18 +265,18 @@ function strip(a, b, half) {
 /**
  * photo: { size, pixels: blue, green, red, 255 }, changed in place. near: infrared, half as fine. land: rings, ids, streets and wide of the tile.
  * winter: { size, rgb } of the same tile while the trees are bare, if there is such a photograph.
- * piece: for a quick look at a piece of a tile, see window.js: with how many homes summer's photograph is asked as well as winter's. rest: awaited between the steps, so that others get their turn; it throws once nobody needs this any more. Returns how many parts were cleared, the drives of the homes: { id: [u, v, width in metres, 1 if it goes on beside the house] }, with no width where there is none and no room for one, and the middles of the sidewalks and patios:
+ * piece: for a quick look at a piece of a tile, see window.js: with how many homes summer's photograph is asked as well as winter's. first: what such a look has `told` about the drives, which then stay. rest: awaited between the steps, so that others get their turn; it throws once nobody needs this any more. Returns how many parts were cleared, the drives of the homes: { id: [u, v, width in metres, 1 if it goes on beside the house] }, with no width where there is none and no room for one, and the middles of the sidewalks and patios:
  * { points, half: half as wide, in metres }, all across and down the tile from 0 to 1. A sidewalk is too fine for the photograph, so the ground below it is grass.
  */
-export async function clearYards({ size, pixels }, near, land, rest, closed, winter, dry = 0, piece = 0) {
-  const side = size >> 1, parts = piece ? 1 : 2, few = piece || 25, rim = 48, share = side / parts, drives = {}, paths = []
+export async function clearYards({ size, pixels }, near, land, rest, closed, winter, dry = 0, piece = 0, first = {}) {
+  const side = size >> 1, parts = piece ? 1 : 2, few = piece || 25, rim = 48, share = side / parts, drives = {}, paths = [], told = {}
   if (!(land?.streets?.byteLength ?? land?.streets?.length)) {
     if (land) layDry({ size, pixels }, land.wide, dry, () => false, () => false)
     return { done: 0, drives, walks: paths }
   }
   // Every part reads the photograph as it was, also where the one before has changed it.
-  const seen = new Uint8Array(side * side * 4)
-  for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) {
+  const seen = new Uint8Array(pixels ? side * side * 4 : 0)
+  if (pixels) for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) {
     const to = (y * side + x) * 4, a = (y * 2 * size + x * 2) * 4, b = a + size * 4
     for (let c = 0; c < 3; c++) seen[to + 2 - c] = pixels[a + c] + pixels[a + 4 + c] + pixels[b + c] + pixels[b + 4 + c] >> 2
     seen[to + 3] = 255
@@ -295,17 +297,35 @@ export async function clearYards({ size, pixels }, near, land, rest, closed, win
         if (drive?.traced && within(middle)) paths.push({ id, half: drive.width / 2, pale: drive.pale, grey: drive.grey, points: drive.traced.map(put) })
       }
     }
+    // In the measure of the whole photograph, and back. A front is a line: how far out it lies changes with the corner that it is counted from.
+    const abroad = ({ point, foot, traced, front, ...drive }) => ({ ...drive, point: put(point), foot: foot && put(foot), traced: traced?.map(put), front: front && { ...front, wall: (front.wall + x0 * front.out[0] + y0 * front.out[1]) / side } })
+    const own = ([u, v]) => [u * side - x0, v * side - y0], part = ({ point, foot, traced, front, ...drive }) => ({ ...drive, point: own(point), ...foot && { foot: own(foot) }, ...traced && { traced: traced.map(own) }, ...front && { front: { ...front, wall: front.wall * side - x0 * front.out[0] - y0 * front.out[1] } } })
+    /** The drives in the photograph of bare trees. Its roofs lie a little beside those of the map, and the ground less so: that is made good before and after. */
+    const look = walks => {
+      const map = { x0, y0, scale: winter.size / side, metre }, aside = roofsAside(winter, homes, map), street = streetsAside(winter, avenues, map)
+      const found = drivesInWinter(winter, homes.map((home, k) => ({ ...home, ring: home.ring.map(([x, y]) => [x + aside[k][0], y + aside[k][1]]) })), { roads, lanes: narrow, width, height, metre, x0, y0, side, walks, circles: circled })
+      homes.forEach(({ id }, k) => { if (found.get(id)?.point) found.set(id, pushed(found.get(id), aside[k], groundUnder(aside[k], street))) })
+      return found
+    }
+    /** What a first look at these homes has told stays, and the ground shows the same drives. */
+    const agree = found => { for (const { id } of homes) if (first[id]) found.set(id, first[id].none ? first[id] : part(first[id])) }
+    /** For whoever looks at the whole tile later. */
+    const tell = (found, patios) => { for (const [id, drive] of found) told[id] = drive.none ? drive : abroad({ pale: patios.find(slab => slab.id === id)?.pale, ...drive, sure: true }) }
     const pour = patios => { for (const { near, far, ...slab } of patios) if (within(near)) paths.push({ ...slab, points: [near, far].map(put) }) }
     if (homes.length < few) {
       // Among fields the photograph stays as it is, but the few homes there have drives as well, and long ones.
       if (winter && homes.length) {
-        const found = drivesInWinter(winter, homes, { roads, lanes: narrow, width, height, metre, x0, y0, side, circles: circled })
+        // How pale its sidewalks are tells concrete.
+        const walks = piece ? findSidewalks({ image: halved(winter), paved: new Uint8Array(width * height), streets: avenues, roads, roofs: fillShapes(all, width, height), width, height, metre }).walks : []
+        const found = look(walks)
+        agree(found)
         for (const { none } of found.values()) if (!none) sure++
         if (piece) {
           // The ground doesn't show them yet.
           const patios = []
           layOut({ paved: new Uint8Array(width * height), hard: new Uint8Array((width >> 1) * (height >> 1) * 4), roads, width, height, metre }, homes, found, [], SIDEWALK, patios, true)
           pour(patios)
+          tell(found, patios)
         }
         keep(found)
         await rest()
@@ -327,7 +347,8 @@ export async function clearYards({ size, pixels }, near, land, rest, closed, win
     trimStreets({ ...map, homely, roads: trimmed, ...area })
     // Between close old houses summer's photograph takes every shadow for a drive, so the one of winter decides alone.
     const { walks, verges } = findSidewalks({ image, paved: map.paved, streets: avenues, roads, roofs, ...area })
-    const found = winter ? drivesInWinter(winter, homes, { roads, lanes: narrow, width, height, metre, x0, y0, side, walks, circles: circled }) : findDriveways({ ...map, roads, metre }, homes)
+    const found = winter ? look(walks) : findDriveways({ ...map, roads, metre }, homes)
+    agree(found)
     if (winter) for (const { none } of found.values()) if (!none) sure++
     fillShapes(verges, width, height).forEach((sure, k) => { if (sure && !roofs[k]) map.paved[k] *= 1 - sure })
     // Along a sidewalk the photograph has shade, cars and dry grass, which would fray its edges. Drives are laid out again next.
@@ -359,6 +380,7 @@ export async function clearYards({ size, pixels }, near, land, rest, closed, win
     }
     // Of a piece only its drives and walks are wanted, and not the ground.
     if (piece) {
+      tell(found, patios)
       done++
       continue
     }
@@ -384,7 +406,25 @@ export async function clearYards({ size, pixels }, near, land, rest, closed, win
     await rest()
     layFloor({ size, pixels }, woods, land.wide, ready, hard)
   }
-  return { done, drives, walks: paths, woods, sure }
+  return { done, drives, walks: paths, woods, sure, told }
+}
+
+/** A drive of the photograph on the map, where its house stands `roof` and the ground around it `ground` further to the left and up. Where it meets the street it stays. */
+const pushed = ({ point: [x, y], traced, front, ...drive }, roof, ground) => ({
+  ...drive, point: [x - ground[0], y - ground[1]],
+  ...traced && { traced: traced.map(([x, y], k) => { const share = 1 - k / (traced.length - 1 || 1); return [x - ground[0] * share, y - ground[1] * share] }) },
+  ...front && { front: { ...front, wall: front.wall - roof[0] * front.out[0] - roof[1] * front.out[1] } },
+})
+
+/** A photograph of three bytes for each pixel half as fine, with four. */
+function halved({ size, rgb }) {
+  const side = size >> 1, image = new Uint8Array(side * side * 4)
+  for (let y = 0, to = 0; y < side; y++) for (let x = 0; x < side; x++, to += 4) {
+    const a = (y * 2 * size + x * 2) * 3, b = a + size * 3
+    for (let c = 0; c < 3; c++) image[to + c] = rgb[a + c] + rgb[a + 3 + c] + rgb[b + c] + rgb[b + 3 + c] >> 2
+    image[to + 3] = 255
+  }
+  return image
 }
 
 /**
@@ -456,7 +496,7 @@ function dropLawns({ paved, kind, homely, roads, winter, x0, y0, side, width, he
   const scale = winter.size / side, mid = Math.floor(scale / 2), spot = i => (Math.min(winter.size - 1, Math.floor((Math.floor(i / width) + y0) * scale) + mid) * winter.size + Math.min(winter.size - 1, Math.floor((i % width + x0) * scale) + mid)) * 3
   // Every camera has a tint of its own, which the streets tell.
   const tints = [[], []]
-  for (let i = 0; i < roads.length; i += 7) if (roads[i]) { const at = spot(i), [r, g, b] = winter.rgb.subarray(at, at + 3); if (g > 90) { tints[0].push(r / g); tints[1].push(b / g) } }
+  for (let i = 0; i < roads.length; i += 7) if (roads[i]) { const at = spot(i), [r, g, b] = winter.rgb.subarray(at, at + 3); if (g > 90 && isSeen(winter.rgb, at)) { tints[0].push(r / g); tints[1].push(b / g) } }
   if (tints[0].length < 100) return
   const [red, blue] = tints.map(list => list.sort((a, b) => a - b)[list.length >> 1]), grass = new Float32Array(paved.length)
   for (let i = 0; i < grass.length; i++) { const at = spot(i), r = winter.rgb[at] / red, g = winter.rgb[at + 1], b = winter.rgb[at + 2] / blue; grass[i] = g > 50 && (g > Math.max(r, b) * 1.05 || b < g * .89) ? 1 : 0 }

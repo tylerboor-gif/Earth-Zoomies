@@ -22,12 +22,13 @@ test('a piece is a small tile of its own, and what is found in it goes back to i
   assert.ok(Math.abs(own.circles[0][0] - .4) < 1e-6)
   const { transportation: roads } = own.streets.layers, [line] = roads.feature(0).loadGeometry()
   assert.deepEqual(line, [{ x: 0, y: 0 }, { x: 4096, y: 0 }])
-  const back = uncut({ drives: { here: [.2, .4, 3, 0, 1], none: [0, 0, 0] }, walks: [{ id: 'here', half: 1.5, points: [[0, 0], [1, 1]] }], parked: new Float32Array([.5, .5, 7, 8]), pools: [{ u: .5, v: .5, round: true }], roofs: { here: [1, 2, 3] } }, piece)
+  const back = uncut({ drives: { here: [.2, .4, 3, 0, 1], none: [0, 0, 0] }, walks: [{ id: 'here', half: 1.5, points: [[0, 0], [1, 1]] }], parked: new Float32Array([.5, .5, 7, 8]), pools: [{ u: .5, v: .5, round: true }], told: { here: { point: [.2, .4], width: 3, sure: true, front: { along: [1, 0], out: [0, 1], wall: .4 } }, none: { none: true } }, roofs: { here: [1, 2, 3] } }, piece)
   assert.deepEqual(back.drives, { here: [.55, .6, 3, 0, 1], none: [0, 0, 0] })
   assert.deepEqual(back.walks[0].points, [[.5, .5], [.75, .75]])
   assert.deepEqual([...back.parked], [.625, .625, 7, 8])
   assert.deepEqual([back.pools[0].u, back.pools[0].v, back.pools[0].round], [.625, .625, true])
   assert.deepEqual(back.roofs, { here: [1, 2, 3] })
+  assert.deepEqual([back.told.here.point, back.told.here.front.wall, back.told.here.width, back.told.none], [[.55, .6], .6, 3, { none: true }])
 })
 
 test('homes at a cut side wait for the whole tile, those at the edge of the tile do not', () => {

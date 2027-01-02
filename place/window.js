@@ -26,13 +26,15 @@ export function cutLand({ rings, ids, streets, wide, circles = [] }, { u, v, sha
 }
 
 /** What was found in a piece, in the measure of the whole tile. */
-export function uncut({ drives = {}, walks = [], parked, pools, ...rest }, { u, v, share }) {
+export function uncut({ drives = {}, walks = [], parked, pools, told = {}, ...rest }, { u, v, share }) {
   const put = ([x, y]) => [u + x * share, v + y * share]
   return {
     ...rest,
     drives: Object.fromEntries(Object.entries(drives).map(([id, [x, y, width, ...more]]) => [id, width ? [...put([x, y]), width, ...more] : [0, 0, 0]])),
     walks: walks.map(walk => ({ ...walk, points: walk.points.map(put) })),
     parked: parked && Float32Array.from(parked, (value, i) => i % 4 === 0 ? u + value * share : i % 4 === 1 ? v + value * share : value),
+    // See clearYards().
+    told: Object.fromEntries(Object.entries(told).map(([id, { point, foot, traced, front, ...drive }]) => [id, drive.none ? drive : { ...drive, point: put(point), foot: foot && put(foot), traced: traced?.map(put), front: front && { ...front, wall: front.wall * share + u * front.out[0] + v * front.out[1] } }])),
     pools: pools?.map(pool => ({ ...pool, u: u + pool.u * share, v: v + pool.v * share })),
   }
 }
@@ -54,7 +56,8 @@ export function wholeOnes(found, { rings, ids, wide }, { u, v, share }, margin) 
     for (let k = 0; k < count; k++, at += 2) { x += rings[at] / count; y += rings[at + 1] / count }
     if (x < west || y < north || x > east || y > south) cut.add(ids[index])
   }
-  return { ...found, drives: Object.fromEntries(Object.entries(found.drives).filter(([id]) => !cut.has(id))), walks: found.walks.filter(({ id }) => !id || !cut.has(id)) }
+  const inside = list => Object.fromEntries(Object.entries(list ?? {}).filter(([id]) => !cut.has(id)))
+  return { ...found, drives: inside(found.drives), told: inside(found.told), walks: found.walks.filter(({ id }) => !id || !cut.has(id)) }
 }
 
 /** What a first look at a piece has told, in what the whole tile tells: no drive and no parked car changes before his eyes. */
