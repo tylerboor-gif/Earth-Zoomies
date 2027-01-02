@@ -156,22 +156,33 @@ float Tab = Bit.One(float2(Cell, Course) + 0.37f), High = step(0.45f, Bit.One(fl
 float2 Wide = float2(fwidth(UV.x), fwidth(UV.y));
 float Pixel = max(Wide.x, Wide.y), Across = 1.0f - smoothstep(0.07f, 0.20f, Wide.x), Rows = 1.0f - smoothstep(0.05f, 0.13f, Wide.y), Clear = Across * Rows, Fine = 1.0f - smoothstep(0.002f, 0.010f, Pixel);
 float3 Paint = pow(max(Tint, 0.0f), 2.2f);
-// No shingle is white: above a quarter the grains' own shade holds it down.
+// No shingle is white, and beside a wall in the sun every roof is dark: above a sixth the grains' own shade holds it down.
 float Light = dot(Paint, float3(0.3f, 0.59f, 0.11f));
-Paint *= min(1.0f, (0.21f + 0.25f * max(Light - 0.21f, 0.0f)) / max(Light, 0.01f));
+Paint *= 0.80f * min(1.0f, (0.17f + 0.22f * max(Light - 0.17f, 0.0f)) / max(Light, 0.01f));
 // From the air roofs look bluer than they are: haze, and the sky on their shaded side.
 Paint = lerp(dot(Paint, float3(0.3f, 0.59f, 0.11f)) * float3(1.04f, 1.0f, 0.95f), Paint, 0.45f);
 float Grain = Bit.One(floor(UV / 0.0024f));
 // A shadow is never thinner than a pixel, and as much paler as it is wider.
 float Deep = max(0.085f, Wide.y / 0.143f), Butt = smoothstep(1.0f - Deep * 1.3f, 1.0f - Deep * 0.5f, Up) * (0.085f / Deep) * lerp(0.45f, 1.0f, High), Lap = (1.0f - High) * smoothstep(0.55f, 0.9f, Up);
 float Streak = Bit.Rough(float2(UV.x * 0.9f, UV.y * 0.13f)), Patch = Bit.Rough(UV * 0.45f + 31.0f), Blend = Bit.Rough(float2(UV.x * 1.9f, UV.y * 2.6f) + 7.0f), Old = Bit.Rough(UV * 0.11f + 3.0f);
+// Where a tab is smaller than two pixels, two, four or eight of them stand together as one, paler the more they are. So a roof stays shingles at any slant instead of turning into cloth.
+float2 Fold = max(log2(Wide * 2.2f / float2(0.19f, 0.143f) + 0.0001f), 0.0f), Whole = floor(Fold), Rest = Fold - Whole;
+float Many = 0.0f, Line = 0.0f;
+for (int K = 0; K < 4; K++)
+{
+    float2 Lot = exp2(Whole + float2(K & 1, K >> 1)), Share = lerp(1.0f - Rest, Rest, float2(K & 1, K >> 1));
+    float Here = floor(UV.y / (0.143f * Lot.y));
+    Many += Share.x * Share.y * (Bit.One(float2(floor(UV.x / (0.19f * Lot.x) + Bit.One(float2(Here, 5.0f)) * 9.0f), Here) + 0.61f) - 0.5f);
+    Line += Share.x * Share.y * (Bit.One(float2(Here, 23.0f)) - 0.5f);
+}
+Paint *= lerp(1.0f + Many * 0.66f * exp2(-0.28f * (Fold.x + Fold.y)) + Line * 0.36f * exp2(-0.25f * Fold.y), 1.0f, Clear);
 // Each bundle is a blend: three or four shingles side by side come out darker, browner or paler than the next ones.
 Paint *= lerp(1.0f, 0.74f + 0.50f * Tab, Clear) * lerp(1.0f, 0.70f + 0.60f * Grain, Fine);
 Paint *= (0.78f + 0.44f * Blend) * (0.84f + 0.32f * Patch) * (0.84f + 0.32f * Old);
 Paint = lerp(Paint, Paint * float3(1.18f, 1.05f, 0.90f), step(0.72f, frac(Tab * 7.3f)) * 0.55f * Clear);
 Paint *= 1.0f - 0.80f * Butt * Rows - 0.24f * Lap * Clear;
 // Rain washes the grains down: dark runs along the slope, as on every roof that is ten years old.
-Paint *= 1.0f - 0.34f * smoothstep(0.52f, 0.78f, Streak);
+Paint *= 1.0f - 0.22f * smoothstep(0.52f, 0.78f, Streak);
 float Side = (smoothstep(0.0f, 0.006f, abs(InX - Cut)) - 1.0f) * Clear;
 Normal = normalize(float3(Side * 0.5f + (Tab - 0.5f) * 0.10f * Clear + (Grain - 0.5f) * 0.55f * Fine, -0.16f * Rows - Butt * 0.9f * Rows + (Bit.One(floor(UV / 0.0024f) + 9.0f) - 0.5f) * 0.55f * Fine, 1.0f));
 Roughness = 0.93f;

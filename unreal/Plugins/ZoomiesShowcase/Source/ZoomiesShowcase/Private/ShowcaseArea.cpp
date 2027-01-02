@@ -29,6 +29,8 @@
 namespace
 {
 	const TCHAR* const Folder = TEXT("/ZoomiesShowcase/Models");
+	const double RegrowAfter = 32.0, RegrowEvery = 1.5; // seconds
+	const int32 RegrowSteps = 9;
 	const int32 PatchCells = 16;     // cells on a side of one patch of lawn
 	const int32 PatchReach = 7;      // patches drawn on each side of the player's own
 	const int32 SowPerFrame = 3;
@@ -447,6 +449,22 @@ void AShowcaseArea::Grow()
 			Patch.At = FIntPoint(MAX_int32, MAX_int32);
 		}
 	}
+	// The ground has closed: grass comes back from the edge.
+	for (int32 I = Craters.Num() - 1; I >= 0; I--)
+	{
+		FCrater& One = Craters[I];
+		const int32 Step = FMath::Min(RegrowSteps, int32((GetWorld()->GetTimeSeconds() - One.Since - RegrowAfter) / RegrowEvery));
+		if (Step <= One.Step) continue;
+		One.Step = Step;
+		SowAgain(One, false);
+		if (Step == RegrowSteps) Craters.RemoveAtSwap(I);
+	}
+	if (!Again.IsEmpty())
+	{
+		const FIntPoint Next = Again[0];
+		Again.RemoveAt(0);
+		if (const int32* const Patch = Sown.Find(Next)) Sow(Patches[*Patch], Next);
+	}
 	// The nearest bare patches first, a few in each frame.
 	FZoomiesWork Work(TEXT("test area: grass"));
 	int32 Left = SowPerFrame;
@@ -472,11 +490,29 @@ void AShowcaseArea::Flatten(const FVector& Where, float Radius)
 	const FVector At = GetActorTransform().InverseTransformPosition(Where);
 	const double Half = Lawn->Side * Lawn->Cell * 0.5, Size = PatchCells * Lawn->Cell;
 	if (FMath::Abs(At.X) > Half || FMath::Abs(At.Y) > Half) return;
-	Craters.Emplace(At.X, At.Y, Radius);
-	const auto On = [&](double V) { return FMath::FloorToInt((V + Half) / Size); };
-	for (int32 Y = On(At.Y - Radius); Y <= On(At.Y + Radius); Y++) for (int32 X = On(At.X - Radius); X <= On(At.X + Radius); X++)
+	SowAgain(Craters.Add_GetRef({ FVector2D(At), Radius, GetWorld()->GetTimeSeconds() }), true);
+}
+
+// How high the grass stands beside a crater: none in it, trodden around it, and no edge like a circle's.
+float AShowcaseArea::GrassLeft(const FVector2D& Spot, uint32 Luck) const
+{
+	float Left = 1.0f;
+	for (const FCrater& One : Craters)
 	{
-		if (const int32* const Patch = Sown.Find(FIntPoint(X, Y))) Sow(Patches[*Patch], FIntPoint(X, Y));
+		const float Radius = One.Radius * (1.0f - One.Step / float(RegrowSteps)) * (0.70f + 0.55f * ((Luck >> 12) & 255) / 255.0f);
+		if (Radius > 1.0f) Left = FMath::Min(Left, FMath::GetMappedRangeValueClamped(FVector2f(0.8f, 1.5f), FVector2f(0.0f, 1.0f), float(FVector2D::Distance(Spot, One.At)) / Radius));
+	}
+	return Left;
+}
+
+void AShowcaseArea::SowAgain(const FCrater& Crater, bool bNow)
+{
+	const double Half = Lawn->Side * Lawn->Cell * 0.5, Size = PatchCells * Lawn->Cell, Reach = Crater.Radius * 1.9;
+	const auto On = [&](double V) { return FMath::FloorToInt((V + Half) / Size); };
+	for (int32 Y = On(Crater.At.Y - Reach); Y <= On(Crater.At.Y + Reach); Y++) for (int32 X = On(Crater.At.X - Reach); X <= On(Crater.At.X + Reach); X++)
+	{
+		if (const int32* const Patch = Sown.Find(FIntPoint(X, Y)); Patch && bNow) Sow(Patches[*Patch], FIntPoint(X, Y));
+		else if (Patch) Again.AddUnique(FIntPoint(X, Y));
 	}
 }
 
@@ -507,7 +543,8 @@ void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
 		const uint32 Luck = HashCombineFast(::GetTypeHash(I), ::GetTypeHash(J)), Chance = MurmurFinalize32(Luck) % 100;
 		if (Kind == 3 ? Chance > 22 : Kind == 2 && Chance > 91) continue;
 		const FVector2D Spot((I + 0.5) * Lawn->Cell - Half, (J + 0.5) * Lawn->Cell - Half);
-		if (Craters.ContainsByPredicate([&](const FVector& One) { return FVector2D::DistSquared(Spot, FVector2D(One)) < One.Z * One.Z; })) continue;
+		const float Left = Craters.IsEmpty() ? 1.0f : GrassLeft(Spot, MurmurFinalize32(Luck));
+		if (Left < 0.12f) continue;
 		const float Z = Lawn->Heights[Cell];
 		// Lean with the ground.
 		const float East = I + 1 < Side ? Lawn->Heights[Cell + 1] - Z : 0.0f, South = J + 1 < Side ? Lawn->Heights[Cell + Side] - Z : 0.0f;
@@ -517,7 +554,8 @@ void AShowcaseArea::Sow(FPatch& Patch, FIntPoint At)
 		const float Aside = ((Luck >> 16) & 255) / 255.0f - 0.5f, Along = (Luck >> 24) / 255.0f - 0.5f;
 		const int32 Set = Kind != 1 ? 1 : Quarters ? 2 : 0;
 		const float Stray = Set == 1 ? 0.95f : 0.3f;
-		const FVector Size(1.15, 1.15, (Kind == 1 ? 0.8 : Kind == 2 ? 0.65 : 0.35) + (Kind == 2 ? 0.7 : 0.4) * ((Luck >> 8) & 255) / 255.0);
+		FVector Size(1.15, 1.15, (Kind == 1 ? 0.8 : Kind == 2 ? 0.65 : 0.35) + (Kind == 2 ? 0.7 : 0.4) * ((Luck >> 8) & 255) / 255.0);
+		Size.Z *= Left;
 		const FColor Tint = Lawn->Tints[Cell];
 		const auto Put = [&](float Right, float Down)
 		{

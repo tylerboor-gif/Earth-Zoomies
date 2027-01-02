@@ -81,7 +81,12 @@ private:
 	TSet<uint64> Asked;
 	TArray<FPatch> Patches;
 	TMap<FIntPoint, int32> Sown;
-	TArray<FVector> Craters; // where no grass grows: X, Y, and how far
+	// Where a landing broke the lawn. Half a minute later, when the ground has closed, the grass comes back from the edge.
+	struct FCrater { FVector2D At; float Radius; double Since; int32 Step = 0; };
+	TArray<FCrater> Craters;
+	TArray<FIntPoint> Again; // patches to sow once more, one in each frame
+	float GrassLeft(const FVector2D& Spot, uint32 Luck) const;
+	void SowAgain(const FCrater& Crater, bool bNow);
 	FIntPoint Centre = FIntPoint(MAX_int32, MAX_int32);
 	TArray<int32> Waiting; // groups not put up yet
 	float Told = 10.0f;
