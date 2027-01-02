@@ -8,7 +8,7 @@ Quests for the wonders. The first one: Hermes, god of thieves, talks the player 
 
 1. After 25 seconds of flying, wherever the player is, Hermes calls. Three gold rings lead towards the wonder. The last one throws him there, as a trip like any other (`UZoomiesStage::Go`). Within 12 km of the gate there are no rings.
 2. He flies into the gate. The flame floats at the top of the garden, locked in four bronze hoops. A note from Zeus says in riddles in which order to light the four signs around the city.
-3. Laser eyes light a sign, and so does flying through it. A wrong one puts them all out. After two wrong ones or 70 seconds Hermes points at the next sign.
+3. The gate's own line (where he is, how he gets back) stands alone for nine seconds; then Hermes speaks, or at once when something happens. Laser eyes light a sign, and so does flying through it. A wrong one puts them all out. After two wrong ones or 70 seconds Hermes points at the next sign.
 4. Taking the flame wins the upgrade at once. Zeus throws lightning after him, which never hits, until he is out and away.
 5. The upgrade, "Thunder start": Shift in the air sets off a burst of speed, and he builds up speed faster and gets faster. It is kept in the saved game `EarthZoomiesQuests`.
 
