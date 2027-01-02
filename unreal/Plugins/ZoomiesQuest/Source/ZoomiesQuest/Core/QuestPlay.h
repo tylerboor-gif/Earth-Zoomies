@@ -87,7 +87,7 @@ public:
   bool isHinting() const { return hinting; }
 
   /** What Hermes is saying, or nothing. */
-  const char* words() const { return saying.empty() ? "" : saying.front(); }
+  const char* words() const { return saying.empty() || breath > 0 ? "" : saying.front(); }
   /** 0 to 1, for fading the words in and out. */
   double wordsShown() const;
   /** What to do now, in a few words. Nothing before the call and after the end. */
@@ -124,6 +124,7 @@ private:
   std::vector<Event> heard;
   std::vector<const char*> saying;
   double said = 0;          // seconds the first of them has been up
+  double breath = 0;        // seconds before he begins
 
   double patience = 25;     // seconds of flying before the call
   bool heardOf = false;

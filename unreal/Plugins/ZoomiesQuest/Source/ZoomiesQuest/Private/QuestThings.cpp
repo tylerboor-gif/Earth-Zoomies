@@ -275,16 +275,16 @@ void AZoomiesQuestLock::Tick(float Seconds)
 		// Always turned to him, so that it can be read from everywhere.
 		const FVector To = Eye - Sign.Plate.Mesh->GetComponentLocation();
 		Sign.Plate.Mesh->SetWorldRotation(FRotator(0, FMath::RadiansToDegrees(FMath::Atan2(To.Y, To.X)), 0));
-		// He may fly through it and stop there: then it must not stand between him and the camera.
+		// He may fly through it and stop there: then it must not stand between him and the camera. Only then: a camera far from him, for pictures, sees them all.
 		const FVector Line = Him ? Him->GetActorLocation() - Eye : FVector::ZeroVector, Mid = -To;
 		const double Share = Him ? (Mid | Line) / FMath::Max(1.0, Line.SizeSquared()) : -1;
-		Sign.Plate.Mesh->SetVisibility(Share < 0 || Share > 1 || (Mid - Line * Share).Size() > Sign.Size * 60);
+		Sign.Plate.Mesh->SetVisibility(Share < 0 || Share > 1 || Line.Size() > 4000 || (Mid - Line * Share).Size() > Sign.Size * 60);
 		const float Flicker = static_cast<float>(1 + 0.12 * FMath::Sin(Clock * 11 + Index * 2) + 0.08 * FMath::Sin(Clock * 23 + Index));
 		const FLinearColor Now = Sign.Wrong > 0 ? Red : Sign.Color;
 		const float Burning = static_cast<float>(Sign.Burning);
-		Sign.Plate.Shine(Sign.Wrong > 0 ? 2.5f : FMath::Lerp(0.5f, 3.0f * Flicker, Burning), &Now);
+		Sign.Plate.Shine(Sign.Wrong > 0 ? 2.5f : FMath::Lerp(0.5f, 1.5f * Flicker, Burning), &Now);
 		Sign.Frame.Shine(FMath::Lerp(0.04f, 0.5f * Flicker, Burning));
-		Sign.Halo.Shine(FMath::Lerp(0.22f, 1.5f * Flicker, Burning), &Now);
+		Sign.Halo.Shine(FMath::Lerp(0.22f, 1.1f * Flicker, Burning), &Now);
 		Sign.Shaft.Shine(FMath::Lerp(0.4f, 1.0f, Burning) * ShaftFrom(Eye, Sign.Shaft.Mesh), &Now);
 		Sign.Fire.Mesh->SetVisibility(Burning > 0.02f);
 		Sign.Fire.Shine(1.6f * Burning * Flicker);

@@ -271,6 +271,28 @@ static void logic(const Quest& quest) {
     EXPECT(play.stage() == Stage::Lock, "took the locked prize");
   }
   {
+    // The gate itself says where he is when he comes in. Hermes lets it finish, but never holds back what he did.
+    Scenes one(quest);
+    one.goIn();
+    EXPECT(!*one.play.words() && one.play.wordsShown() == 0, "Hermes talks over the gate's words");
+    EXPECT(*one.play.note() && !one.play.task().empty(), "nothing tells him what to do meanwhile");
+    one.run(7);
+    EXPECT(!*one.play.words(), "Hermes talks over the gate's words, later");
+    one.run(4);
+    EXPECT(one.play.words() == quest.inside.front(), "Hermes has forgotten what he wanted to say");
+
+    Scenes two(quest);
+    two.goIn();
+    two.s.at = quest.prize;
+    two.run(.1);
+    EXPECT(*two.play.words() && two.play.words() != quest.inside.front(), "the locked flame says nothing");
+
+    Scenes three(quest);
+    three.goIn();
+    three.through(middleOf(quest.signs[0]));
+    EXPECT(three.told.count(quest.signs[0].lit), "the first sign says nothing");
+  }
+  {
     // Near the gate already: no rings. He waits outside: Hermes says how to go in, once.
     Scenes one(quest);
     Play& play = one.play;

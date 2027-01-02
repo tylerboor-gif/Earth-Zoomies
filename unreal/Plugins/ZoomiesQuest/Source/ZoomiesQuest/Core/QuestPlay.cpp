@@ -23,6 +23,7 @@ constexpr double BesideGate = 1500;    // metres
 constexpr double GateSeconds = 50;     // beside it
 constexpr double GateAtMost = 240;     // on the way to it or before it: he has other plans, or the gate never opens
 
+constexpr double GateSpeaks = 9.2;     // seconds: as long as the line stands that says where he is and how he gets back
 constexpr double AimSeconds = 0.3;     // the beams must rest on a sign this long, so that sweeping past one doesn't count
 constexpr double StuckSeconds = 70;
 constexpr int StuckTries = 2;
@@ -48,9 +49,11 @@ void Play::say(const std::vector<const char*>& lines) {
   // What is new matters more than what is left over from before.
   saying = lines;
   said = 0;
+  breath = 0;
 }
 
 void Play::talk(double seconds) {
+  if (breath > 0) { breath -= seconds; return; }
   if (saying.empty()) return;
   said += seconds;
   if (said < readingTime(saying.front())) return;
@@ -59,7 +62,7 @@ void Play::talk(double seconds) {
 }
 
 double Play::wordsShown() const {
-  if (saying.empty()) return 0;
+  if (!*words()) return 0;
   return std::clamp(std::min(said, readingTime(saying.front()) - said) / 0.25, 0.0, 1.0);
 }
 
@@ -163,6 +166,7 @@ void Play::tick(double seconds, const Senses& now) {
     if (open) say(quest.open);
     else if (lit > 0) say(quest.back);
     else say(quest.inside);
+    breath = GateSpeaks;
     stuck = 0;
   }
 
@@ -321,7 +325,7 @@ void Play::turnLock(double seconds, const Senses& now) {
   const bool atPrize = closest(quest.prize, last, now.at) < PrizeReach + 3;
   if (atPrize && !knocking) {
     tell(What::Refused, 0, quest.prize);
-    if (saying.empty()) say("Locked. The note says how.");
+    if (!*words()) say("Locked. The note says how.");
   }
   knocking = atPrize;
   if (!hinting && (stuck > StuckSeconds || tries >= StuckTries)) {
