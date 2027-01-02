@@ -194,6 +194,7 @@ void Play::tick(double seconds, const Senses& now) {
           giftLeft = GiftGlimpse;
           nextStrike = 0.8;
           strikes = 0;
+          taunts = 0;
           tell(What::Taken, 0, quest.prize);
         }
         break;
@@ -378,8 +379,9 @@ void Play::light(int sign) {
   deaf = 1.5;
   tell(What::Wrong, sign, middleOf(quest.signs[sign]));
   if (mistakes > Forgives && lit > 0) { say(quest.held); return; }
-  say(quest.wrong[(mistakes - 1) % quest.wrong.size()]);
-  if (lit > 0) tell(What::SignsOut);
+  if (lit == 0) { say(quest.early); return; }
+  say(quest.wrong[outs++ % quest.wrong.size()]);
+  tell(What::SignsOut);
   lit = 0;
 }
 
@@ -391,7 +393,7 @@ void Play::flee(double seconds, const Senses& now) {
   const Vec up = now.inside ? Vec{0, 0, 1} : world.up(now.at), ahead = unit(flatten(now.velocity, up), now.facing);
   const Vec side = cross(up, ahead) * (chance(0, 1) < 0.5 ? -1 : 1);
   tell(What::Strike, strikes, now.at + now.velocity * 0.7 + ahead * chance(10, 45) + side * chance(16, 48));
-  if (at == Stage::Escape && strikes % 3 == 2 && saying.empty() && !quest.chase.empty()) say(quest.chase[(strikes / 3) % quest.chase.size()]);
+  if (at == Stage::Escape && strikes % 3 == 2 && saying.empty() && taunts < quest.chase.size()) say(quest.chase[taunts++]);
   ++strikes;
 }
 
