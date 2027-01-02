@@ -892,14 +892,16 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
       const along = points.map(p => ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / width)
       const first = Math.min(...along), across = Math.max(...along) - first
       const spot = [middle[0] + normal[0] * sign * .25, middle[1] + normal[1] * sign * .25, eave + .9]
-      const flag = urban ? ROLE.party : BLANK + era + (homely && roofOver(roofs, spot) ? 8 : 0)
+      // A piece above an inner wall may begin anywhere along its slope: a board at its foot would climb in steps.
+      const flag = urban ? ROLE.party : BLANK + era + (homely && (pitched.inner?.includes(gable) || roofOver(roofs, spot)) ? 8 : 0)
       points.forEach((p, i) => mesh.vertex(p, along[i] - first, p[2] - floor, across, wallTop, gableWall.colour, [normal[0] * sign, normal[1] * sign, 0], gableWall.wall, flag))
       mesh.indices.push(start, start + 1, start + 2)
     }
     for (const [a, b, d,, inside] of pitched.skirts ?? []) {
       const width = Math.hypot(b[0] - a[0], b[1] - a[1]), normal = [(b[1] - a[1]) / width, (a[0] - b[0]) / width]
       const out = (a[0] - inside[0]) * normal[0] + (a[1] - inside[1]) * normal[1] > 0 ? 1 : -1
-      mesh.wall(a, b, eave + a[2], eave + d[2], floor, wallTop + d[2], normal.map(value => value * out), colour, look.wall, BLANK)
+      // Without boards at its ends, because most of these walls go on in the next piece.
+      mesh.wall(a, b, eave + a[2], eave + d[2], floor, wallTop + d[2], normal.map(value => value * out), colour, look.wall, BLANK + (homely ? era + 24 : 0))
     }
     building.gable = { eave: eave + (pitched.lowest ?? 0), triangles }
   }
@@ -968,8 +970,9 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
       mesh.wall(p, q, ground.map(z => z - 1.2), sill, floor, wallTop, n, face.colour, face.wall, FOOTING + era)
     }
     if (garage && !index && i === drive.side && (i !== front || kind === 'garage') && building.bottom <= 0) {
+      // A strip too narrow for a wall of its own goes to the door, or one would look into the house there.
       if (drive.from > .3) add(0, drive.from, drive.from < 1.7 ? BLANK : WINDOWS)
-      add(drive.from, drive.to, GARAGE)
+      add(drive.from > .3 ? drive.from : 0, width - drive.to > .3 ? drive.to : width, GARAGE)
       doorsteps.drive = { at: mix2(a, b, (drive.from + drive.to) / 2 / width), width: drive.to - drive.from }
       const rise = road && !laid && driveway(mesh, mix2(a, b, (drive.from + drive.to) / 2 / width), n, road, groundAt, drive.to - drive.from > 4 ? 5.2 : 3.1, building, floor)
       if (road) mesh.yards?.drive(mix2(a, b, (drive.from + drive.to) / 2 / width), n, road, drive.to - drive.from, seed, rise || slab)
@@ -1014,6 +1017,8 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
     bays.push([doorWidth, DOOR])
     if (rest - before - doorWidth > .05) bays.push([rest - before - doorWidth, rest - before - doorWidth < 1.7 ? BLANK : WINDOWS])
     if (beside ? drive.from + drive.to > width : turned) bays.reverse()
+    // Together they fill the wall from corner to corner.
+    bays.at(-1)[0] += width - bays.reduce((sum, [size]) => sum + size, 0)
     // The porch stands in front of the door. A bay window goes where it leaves room for one.
     const half = look.porch ? look.era === COLONIAL ? 1.45 : Math.min(3.4, Math.max(1.3, rest / 2 - .4)) : 1
     let bay, reached = 0, porch
