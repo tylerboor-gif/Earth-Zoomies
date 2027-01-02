@@ -38,7 +38,7 @@ fi
 for one in ${packs[@]+"${packs[@]}"}; do
 	mkdir -p "$work/packs"; ln -s "$one" "$work/packs/$(basename "$one")"
 done
-[ ${#packs[@]} -eq 0 ] || Plugins/ZoomiesWonders/add_packs.sh "$work/packs" "$to/Plugins/ZoomiesWonders/Art"
+[ ${#packs[@]} -eq 0 ] || bash Plugins/ZoomiesWonders/add_packs.sh "$work/packs" "$to/Plugins/ZoomiesWonders/Art"
 (cd Plugins && find CesiumForUnreal \( -name Intermediate -o -name Binaries -o -name 'Linux-*' \) -prune -o -type f -print0 | xargs -0 cp --parents -pt "$to/Plugins")
 find "$to" \( -name '.DS_Store' -o -name '__pycache__' -o -name '__MACOSX' \) -prune -exec rm -rf {} +
 
