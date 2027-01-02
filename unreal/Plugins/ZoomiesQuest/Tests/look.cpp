@@ -64,7 +64,7 @@ int main(int count, char** words) {
       }
       part("Tail", tail, {1.f, .42f, .08f}, 3, {30, 80, 70}, {1, 1, 1});
     }
-    if (!std::strcmp(words[i], "bolt")) part("Light", boltShape({60, -40, 420}, {}, 2.4, 5), {.75f, .82f, 1.f}, 12, {-40, -190, 20}, {1, 1, 1});
+    if (!std::strcmp(words[i], "bolt")) part("Light", boltShape(boltPath({60, -40, 420}, {}, .4, 5)), {.75f, .82f, 1.f}, 12, {-40, -190, 20}, {1, 1, 1});
     if (!std::strcmp(words[i], "rings")) for (int k = 0; k < 3; ++k) {
       const double size = k == 2 ? 3 : 1.6;
       part("Light", ringShape(10, .55), gold, k == 0 ? 2 : .9, {300. + k * 260, 300. + k * 20, 200. + k * 25}, {size, size, size});

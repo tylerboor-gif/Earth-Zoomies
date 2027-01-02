@@ -114,7 +114,7 @@ public:
 	virtual void Tick(float Seconds) override;
 
 private:
-	QuestLook::FPart Bolt;
+	QuestLook::FPart Bolt, Halo;
 	UPROPERTY() TObjectPtr<UPointLightComponent> Flash;
 	double Age = 0;
 };

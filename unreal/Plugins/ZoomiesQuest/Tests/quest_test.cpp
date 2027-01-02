@@ -491,7 +491,18 @@ static void shapes() {
   check("flame", flameShape());
   check("ball", ballShape(1));
   check("shaft", shaftShape(8, 100));
-  check("lightning", boltShape({0, 0, 300}, {20, 5, 0}, 2, 7));
+  for (unsigned seed = 1; seed < 40; ++seed) {
+    const std::vector<Stroke> bolt = boltPath({0, 0, 300}, {20, 5, 0}, .16, seed * 7919);
+    check("lightning", boltShape(bolt));
+    check("its glow", boltShape(bolt, 14, true));
+    // It ends where it strikes, is thin there, and nothing of it is as broad as a door is high.
+    double low = 1e9, near = 1e9, widest = 0;
+    for (const Stroke& one : bolt) {
+      if (away(one.b, {20, 5, 0}) < near) { near = away(one.b, {20, 5, 0}); low = one.wideB; }
+      widest = std::max({widest, one.wideA, one.wideB});
+    }
+    EXPECT(near < 1e-6 && low < .2 && widest < 1.3, "a bolt ends %.2f m away, %.2f m wide, %.2f at most", near, low, widest);
+  }
   for (const Shape shape : {Shape::Sun, Shape::Moon, Shape::Star, Shape::Bolt}) {
     check("sign", signShape(shape, 10, 1));
     check("frame", frameShape(shape, 10, 1));
