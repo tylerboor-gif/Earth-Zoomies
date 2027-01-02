@@ -5,7 +5,7 @@ import wasm from 'laz-perf/lib/worker/laz-perf.wasm?url'
 import { Bins, drift, fitRoof } from './fit.js'
 import { groundFrom, heightGrid } from './grid.js'
 import { blocksOf } from '../facts/blocks.js'
-import { nodesNear, readPoints, withinBudget } from './octree.js'
+import { filesOf, nodesNear, readPoints, withinBudget } from './octree.js'
 import { planeAt, sourcesAt } from './sources.js'
 
 const SPACING = 1 // metres between points in the finest files worth reading
@@ -66,16 +66,12 @@ async function readScan(source, { id, lat, lon, reach, budget, close, expected }
   const unpack = await laz
   const points = { east: [], north: [], up: [], kind: [], first: [], last: [] }
   // Fetching costs next to nothing. Unpacking keeps a core busy, so it waits until the page says so.
-  const queue = [...chosen], packed = []
-  let bytes = 0
-  await Promise.all(Array.from({ length: AT_ONCE }, async () => {
-    while (queue.length) {
-      const data = await file(`${source.url}ept-data/${queue.shift().key}.laz`, signal)
-      signal.throwIfAborted()
-      bytes += data.byteLength
-      packed.push(data)
-    }
-  }))
+  const packed = await filesOf(chosen, AT_ONCE, async key => {
+    const data = await file(`${source.url}ept-data/${key}.laz`, signal)
+    signal.throwIfAborted()
+    return data
+  })
+  const bytes = packed.reduce((sum, { byteLength }) => sum + byteLength, 0)
   await turn(id, signal)
   for (const data of packed) {
     readPoints(unpack, new Uint8Array(data), plane, reach, points)
