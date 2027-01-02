@@ -829,7 +829,7 @@ function raise(mesh, building, groundAt, roadNear, toUnits, town) {
   const urban = isUrban(building) ? urbanLook(building, town.city) : undefined
   const colour = urban?.colour ?? (isHome(kind) ? building.paint : aged(building.paint)) ?? look.colour
   // The spires of a great church are stone to the tip.
-  const roofColour = building.cap ?? (kind === 'church' && building.height > 60 ? colour : look.roofColour)
+  const roofColour = building.cap ?? building.roofTone ?? (kind === 'church' && building.height > 60 ? colour : look.roofColour)
   mesh.corner = [building.x, building.y].map(value => Math.floor(clamp(value / EXTENT, 0, .999) * PATCHES))
   mesh.seed = seed
   mesh.unseen = Boolean(building.unseen)
@@ -1493,6 +1493,7 @@ export function composeTile({ x, y, streets, buildings, places, addresses, liste
       if (building.rings.length) solid.push(building)
       continue
     }
+    building.roofTone = refinements?.roofs?.[building.id]
     const drive = refinements?.yards?.[building.id]
     // Old houses side by side have none, and nobody makes one up for them.
     if (drive?.none) building.driveless = true

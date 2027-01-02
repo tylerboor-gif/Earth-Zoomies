@@ -237,8 +237,14 @@ void AZoomiesTile::Improve(TSharedRef<FPlace> Better)
 {
 	// The same streets give the same buildings in the same order, and sheds that only the laser scan knows come after them.
 	// Should the map have changed meanwhile, the old roofs stay.
-	if (!Place_ || Better->BuildingCount < Place_->BuildingCount) return;
-	for (size_t I = 0; I < Place_->BuildingCount; I++) if (Better->Buildings[I].Key != Place_->Buildings[I].Key) return;
+	if (!Place_) return;
+	bool bSame = Better->BuildingCount >= Place_->BuildingCount;
+	for (size_t I = 0; bSame && I < Place_->BuildingCount; I++) bSame = Better->Buildings[I].Key == Place_->Buildings[I].Key;
+	if (!bSame)
+	{
+		UE_LOG(LogZoomiesWorld, Warning, TEXT("Tile %d/%d stays as it is: the better one has other buildings."), Place_->X, Place_->Y);
+		return;
+	}
 
 	// Sidewalks, which only the photograph shows.
 	if (!bWalked) for (const FMeshView& Mesh : Better->Roads) if (Mesh.Id != 1) bWalked = true, PrepareLater(Better, Mesh, INDEX_NONE, INDEX_NONE, ELevel::Bare, false);

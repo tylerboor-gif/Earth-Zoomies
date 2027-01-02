@@ -9,7 +9,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 37
+VERSION = 38
 HOME = "/ZoomiesWorld/Materials"
 ART = Path(__file__).resolve().parents[2] / "Art"
 EDIT = unreal.MaterialEditingLibrary
@@ -66,11 +66,11 @@ Colour *= 1.0f - 0.40f * smoothstep(0.86f, 0.98f, frac(UV.y / 0.145f)) * Clear;
 """
 # The photo keeps the colour of every home's roof as one patch below the house. Taken at noon and exposed for lawns, every shingle comes out
 # pale there. The curve gives back what 727 real roofs measured: 8, 12 and 20 hundredths of the light for dark, usual and pale ones. Green is a tree
-# over the roof.
+# over the roof. Where place/photo.js has measured the roof against the street before it, the mesh has the true colour already and says so by Kinds.
 ROOF_SEEN = """
 float3 Seen = pow(max(Picture, 0.0f), 0.4545f);
 float SeenGrey = max(dot(Seen, float3(0.3f, 0.59f, 0.11f)), 0.02f);
-float Known = HasPhoto * (1.0f - smoothstep(0.0f, 0.05f, Seen.g - max(Seen.r, Seen.b))) * smoothstep(0.10f, 0.18f, SeenGrey);
+float Known = HasPhoto * (1.0f - step(0.5f, Kinds)) * (1.0f - smoothstep(0.0f, 0.05f, Seen.g - max(Seen.r, Seen.b))) * smoothstep(0.10f, 0.18f, SeenGrey);
 Seen = lerp(Seen, float3(1.03f, 1.0f, 0.96f) * SeenGrey, saturate((Seen.b - max(Seen.r, Seen.g)) / SeenGrey * 6.0f) * 0.9f);
 float3 Hue = clamp(Seen / SeenGrey, 0.6f, 1.5f);
 """

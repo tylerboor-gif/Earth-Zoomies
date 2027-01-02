@@ -456,7 +456,7 @@ export function skinOf(mesh, range, detail, wires) {
     const use = flag & 15, slot = ROOFS[kind] ?? ([1, 5].includes(kind) ? 'Siding' : kind === 2 || kind === 0 && use === 6 ? 'Brick' : kind === 0 && use === 7 || kind === 12 || kind === 17 ? 'Stone' : kind === 0 && use === 8 ? 'Soil' : kind === 0 ? 'Trim'
       : kind === 14 ? 'Glass' : kind === 10 ? 'Metal' : kind === 3 ? 'Stucco' : 'Concrete')
     // Without its photograph the browser game lifts shingles by the same share.
-    const paint = kind === 20 ? shade(colour, 1.3) : colour
+    const measured = building?.roofTone && (kind === 20 || kind === 21), paint = kind === 20 && !measured ? shade(colour, 1.3) : colour
     if (kind === 15 && building && detail > BARE && corners.length === 4 && Math.abs(n[2]) < .02) {
       const [low, high] = [Math.min, Math.max].map(pick => pick(...corners.map(({ v }) => v))), [a, b] = corners
       if (low < .3 && high > 2.6 && high < 7 && Math.abs(a.p[2] - b.p[2]) < .01 && Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1]) > .9) {
@@ -466,8 +466,8 @@ export function skinOf(mesh, range, detail, wires) {
     }
     // Panels are given in the order of their corners, whichever way they face.
     const points = corners.map(({ p }) => p), uvs = corners.map(({ p, u, v }) => u || v ? [u, v] : [p[0] + p[1], p[2]])
-    // Shingles and tiles take the colour of this roof from the photo, which keeps it as one patch under the house.
-    skin.face(slot, points, n, uvs, paint, 0, building && (kind === 20 || kind === 21) ? spot ??= spotOf(building, mesh) : undefined)
+    // Shingles and tiles take the colour of this roof from the photo, which keeps it as one patch under the house, unless it was measured, see src/facts/roof-colours.js.
+    skin.face(slot, points, n, uvs, paint, measured ? 255 : 0, building && (kind === 20 || kind === 21) ? spot ??= spotOf(building, mesh) : undefined)
     if (detail < FULL || face.box !== undefined) continue
     // The boards under an eave, and the backs of gutters and trim, which are single sheets.
     if (kind >= 20 && kind <= 22 && n[2] > .1 && n[2] < .999 && !face.small) skin.face('Trim', points.map(([x, y, z]) => [x, y, z - .16]), n.map(value => -value), uvs, [218, 215, 205])

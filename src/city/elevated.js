@@ -32,12 +32,30 @@ export function readTracks(layer, toMetres, extent) {
   return pieces
 }
 
+const toSide = ([ax, ay], [bx, by], x, y) => { const dx = bx - ax, dy = by - ay, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(ax + dx * t - x, ay + dy * t - y) }
+const inside = (ring, x, y) => { let hit = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) if (ring[i][1] > y !== ring[j][1] > y && x < (ring[j][0] - ring[i][0]) * (y - ring[i][1]) / (ring[j][1] - ring[i][1]) + ring[i][0]) hit = !hit; return hit }
+
+// How far beside the track of the map the bridge of a photograph may lie, and how wide one is at most on average.
+const ASIDE = 7, SLENDER = 17
+/** Whether tracks run along a long and narrow outline, over most of its length. */
+function isBridge(ring, pieces) {
+  const xs = ring.map(([x]) => x), ys = ring.map(([, y]) => y), [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)], long = Math.hypot(x1 - x0, y1 - y0)
+  let area = 0
+  ring.forEach(([x, y], i) => { const [u, v] = ring[(i + 1) % ring.length]; area += (x * v - u * y) / 2 })
+  if (long < 40 || Math.abs(area) / long > SLENDER) return false
+  let along = 0
+  for (const { a, b, size } of pieces) { const x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2; if (x > x0 - ASIDE && x < x1 + ASIDE && y > y0 - ASIDE && y < y1 + ASIDE && (inside(ring, x, y) || ring.some((p, i) => toSide(p, ring[(i + 1) % ring.length], x, y) < ASIDE))) along += size }
+  return along > long * .6
+}
+
 /** Takes the station roofs that belong on the tracks out of the list of buildings. */
 export function takeStations(whole, pieces) {
   if (!pieces.length) return []
   const stations = []
   for (let i = whole.length - 1; i >= 0; i--) {
     const { level, area, type, metres: [ring] } = whole[i]
+    // Somebody took the bridge itself for a building, seen from above.
+    if (!type && !level && isBridge(ring, pieces)) { whole.splice(i, 1); continue }
     if (!(level >= 2) && !(level >= 1 && type === 'shelter') || area > 4000 || type && !STATION_KINDS.has(type)) continue
     const x = ring.reduce((sum, p) => sum + p[0], 0) / ring.length, y = ring.reduce((sum, p) => sum + p[1], 0) / ring.length
     let near
