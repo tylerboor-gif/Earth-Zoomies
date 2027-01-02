@@ -3,7 +3,7 @@
 The shapes come from WaterFx.cpp and ImpactFx.cpp in Source/ZoomiesFlight/Core, and the look of the water from the browser game's src/flyer/water.js.
 Tests/water_look.mjs draws the same code in a browser, to look at it without Unreal, and Tests/impact_look.mjs the ground.
 """
-VERSION = 8
+VERSION = 9
 HOME = "/ZoomiesFlight/Materials"
 DEFAULTS = {"Size": 4.0, "Reach": 1.0, "Fade": 1.0}  # so that a preview shows something
 
@@ -172,10 +172,39 @@ float Deep(float2 q, float Size, float Reach, float Seed)
 }
 """
 GROUND = """
-// Soil: 0 hard, 1 under turf, 2 bare earth. Tint: the colour of earth or rock there, or nothing.
+// Soil: 0 hard, 1 under turf, 2 bare earth, -1 shingles on boards, -2 a flat roof. Tint: the colour of earth, rock or roof there, or nothing.
 float soft = saturate(Soil);
 float known = step(0.005f, Tint.r + Tint.g + Tint.b);
 float2 p = (Where - 0.5f) * 2.0f * Size;
+if (Soil < -0.5f)
+{
+    // The skin is torn off around him: shingles row by row, a flat roof in rags. Below it lies black felt, and then the boards, some of them broken.
+    float level = step(Soil, -1.5f);
+    float2 shingle = float2(0.30f, 0.145f);
+    float shift = 0.15f * frac(floor(p.y / shingle.y) * 0.5f) * 2.0f;
+    float2 middle = (floor((p + float2(shift, 0.0f)) / shingle) + 0.5f) * shingle - float2(shift, 0.0f);
+    float ragged = (F.Noise(p * 2.3f + Seed * 20.0f) - 0.5f) * 0.20f + (F.Noise(p * 9.0f + Seed * 9.0f) - 0.5f) * 0.08f;
+    float away = lerp(length(middle) / Size + (F.Noise(middle * 7.3f + Seed * 40.0f) - 0.5f) * 0.26f, length(p) / Size + ragged, level);
+    float torn = step(away, 0.33f * Reach);
+    float open = step(length(p) / Size + ragged, 0.24f * Reach);
+    float fine = F.Noise(p * 60.0f) * 0.6f + F.Noise(p * 17.0f) * 0.4f;
+    float plank = floor(p.y / 0.18f);
+    float gap = smoothstep(0.0f, 0.05f, frac(p.y / 0.18f)) * smoothstep(0.0f, 0.05f, 1.0f - frac(p.y / 0.18f));
+    float grain = F.Noise(float2(p.x * 3.0f + plank * 7.0f, p.y * 90.0f));
+    float3 wood = lerp(float3(0.20f, 0.125f, 0.065f), float3(0.40f, 0.27f, 0.15f), grain) * (0.7f + 0.5f * F.Noise(float2(plank * 3.7f + 0.5f, Seed * 30.0f))) * lerp(0.08f, 1.0f, gap);
+    float through = step(length(p * float2(0.75f, 1.0f)) / Size + (F.Noise(float2(plank * 5.3f + 0.5f, step(0.0f, p.x) * 9.0f + Seed * 50.0f)) - 0.5f) * 0.12f + (F.Noise(float2(p.x, p.y * 60.0f)) - 0.5f) * 0.03f, 0.10f * Reach);
+    wood = lerp(wood, float3(0.006f, 0.005f, 0.004f), through);
+    wood = lerp(wood, lerp(float3(0.13f, 0.125f, 0.115f), float3(0.23f, 0.22f, 0.20f), fine), level);
+    float3 felt = lerp(float3(0.014f, 0.014f, 0.015f), float3(0.035f, 0.034f, 0.034f), fine);
+    float3 under = lerp(felt, wood, open);
+    // Dust and grit that came off lies on what still holds.
+    float grime = (1.0f - smoothstep(0.25f, 0.85f, length(p) / Size)) * F.Noise(p * 5.0f + Seed * 15.0f) * 0.45f * Reach;
+    Opacity = max(torn * 0.98f, grime) * Fade;
+    Normal = float3(0.0f, 0.0f, 1.0f);
+    Roughness = 0.92f;
+    Specular = 0.2f;
+    return lerp(Tint * 0.45f, under, torn);
+}
 float r = length(p) / Size;
 float deep = F.Deep(p, Size, Reach, Seed);
 // The rim of a crack is chipped and catches the light on one side.
@@ -211,8 +240,20 @@ return color;
 # What flies about: broken paving, paler and rougher where it broke, darker on top where it was the ground. Or a clod of soil with
 # grass on it: dark where the roots are, paler and stonier below.
 STONE = """
-// Rest.x: 0 hard, 1 under turf, 2 bare earth. Tint: the colour of turf, earth or rock there, or nothing.
+// Rest.x: 0 hard, 1 under turf, 2 bare earth, -1 a piece of a roof's skin, -2 wood. Tint: the colour of turf, earth, rock or roof there, or nothing.
 float3 Tint = float3(Rest.y, Last.x, Last.y);
+if (Rest.x < -0.5f)
+{
+    float fibre = F.Noise(float2(Spot.x * 5.0f, Spot.y * 130.0f + More.x * 60.0f)) * 0.7f + F.Noise(Spot * 30.0f) * 0.3f;
+    float3 wood = lerp(float3(0.17f, 0.10f, 0.05f), float3(0.44f, 0.30f, 0.165f), fibre) * (0.7f + 0.5f * More.x);
+    float grit = F.Noise(Spot * 170.0f + More.x * 40.0f) * 0.6f + F.Noise(Spot * 45.0f) * 0.4f;
+    // Shingles have coloured grit on top and are black felt below.
+    float3 skin = lerp(float3(0.022f, 0.021f, 0.021f) * (0.6f + grit), Tint * lerp(0.5f, 1.45f, grit) * (0.8f + 0.35f * More.x), step(0.5f, More.y));
+    Opacity = 1.0f;
+    Normal = normalize(float3(F.Noise(Spot * 90.0f) - 0.5f, F.Noise(Spot * 90.0f + 9.0f) - 0.5f, 2.0f));
+    Roughness = 0.92f;
+    return lerp(skin, wood, step(Rest.x, -1.5f));
+}
 float known = step(0.005f, Tint.r + Tint.g + Tint.b);
 float soft = saturate(Rest.x);
 float dry = saturate(Rest.x - 1.0f);

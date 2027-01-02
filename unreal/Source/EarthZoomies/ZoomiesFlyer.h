@@ -14,6 +14,7 @@ class UZoomiesFlightSound;
 class UZoomiesLaserComponent;
 class UZoomiesPortals;
 class UZoomiesTerrain;
+struct FZoomiesImpact;
 struct FZoomiesPassage;
 
 /** The flyer of ZoomiesFlight on the real Earth, with the player's controls. */
@@ -54,12 +55,17 @@ private:
 	void FollowOrigin(const FTransform& OldToNew);
 	void TurnInSpace(double Seconds);
 	void LookForWater() const;
+	/** He rams things at full speed: where did he last break into a building? */
+	void HearStruck(const FZoomiesImpact& Impact);
 	void Follow(FName Setting);
 	/** Out of whatever he is stuck in, into a hover above it. */
 	void Recover();
 	void ShowFlight(bool bShow);
 	/** Whether the laser burns only while its key is down. */
 	bool HoldsLaser() const;
+
+	FVector BrokeIn = FVector::ZeroVector;
+	double BrokeInTime = -1000;
 
 	UPROPERTY(VisibleAnywhere, Category = "Zoomies") TObjectPtr<UCameraComponent> SpaceCamera;
 	UPROPERTY(VisibleAnywhere, Category = "Zoomies") TObjectPtr<UZoomiesCharacterComponent> Character;

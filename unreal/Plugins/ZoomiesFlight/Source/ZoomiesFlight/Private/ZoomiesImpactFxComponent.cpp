@@ -171,17 +171,20 @@ void UZoomiesImpactFxComponent::Crack(const FVector& Location, const FVector& Ou
 		MarkPaints.Add(UMaterialInstanceDynamic::Create(CrackPaint, this));
 		Mark->SetDecalMaterial(MarkPaints[Index]);
 	}
-	const double Size = FMath::Lerp(3.2, 8.5, FMath::Clamp(Strength, 0.0, 1.0));  // metres from the middle to the edge
+	const bool bRoof = Footing == EZoomiesFooting::Roof || Footing == EZoomiesFooting::Deck;
+	const double Size = FMath::Lerp(bRoof ? 2.6 : 3.2, bRoof ? 4.6 : 8.5, FMath::Clamp(Strength, 0.0, 1.0));  // metres from the middle to the edge
 	// Not deep: what is below a roof or a bridge must stay whole. Deep enough for a bumpy lawn.
 	Marks[Index]->DecalSize = FVector(110, Size * 100, Size * 100);
 	FRotator Turn = FRotationMatrix::MakeFromX(-Out).Rotator();
 	Turn.Roll = FMath::FRandRange(0.f, 360.f);
+	// Shingles lie in level rows.
+	if (bRoof) Turn = FRotationMatrix::MakeFromXZ(-Out, GetOwner()->GetActorUpVector()).Rotator();
 	Marks[Index]->SetWorldLocationAndRotation(Location, Turn);
 	Marks[Index]->SetVisibility(true);
 	Marks[Index]->MarkRenderStateDirty();
 	MarkPaints[Index]->SetScalarParameterValue(TEXT("Size"), static_cast<float>(Size));
 	MarkPaints[Index]->SetScalarParameterValue(TEXT("Seed"), FMath::FRand());
-	MarkPaints[Index]->SetScalarParameterValue(TEXT("Soil"), Footing == EZoomiesFooting::Turf ? 1.f : Footing == EZoomiesFooting::Earth ? 2.f : 0.f);
+	MarkPaints[Index]->SetScalarParameterValue(TEXT("Soil"), Footing == EZoomiesFooting::Turf ? 1.f : Footing == EZoomiesFooting::Earth ? 2.f : Footing == EZoomiesFooting::Roof ? -1.f : Footing == EZoomiesFooting::Deck ? -2.f : 0.f);
 	MarkPaints[Index]->SetVectorParameterValue(TEXT("Tint"), Tint);
 	MarkPaints[Index]->SetScalarParameterValue(TEXT("Fade"), 1.f);
 	MarkPaints[Index]->SetScalarParameterValue(TEXT("Reach"), 0.f);
@@ -200,13 +203,26 @@ void UZoomiesImpactFxComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 		{
 			FLinearColor Tint(0, 0, 0, 0);
 			const EZoomiesFooting Footing = Flight->GetFootingAt(Blow.At, Blow.Out, Tint);
-			UE_LOG(LogTemp, Display, TEXT("Zoomies Flight: he hits ground of kind %d (paving, turf, earth, rock) and colour %.3f %.3f %.3f"), static_cast<int32>(Footing), Tint.R, Tint.G, Tint.B);
+			UE_LOG(LogTemp, Display, TEXT("Zoomies Flight: he hits ground of kind %d (paving, turf, earth, rock, roof, flat roof) and colour %.3f %.3f %.3f"), static_cast<int32>(Footing), Tint.R, Tint.G, Tint.B);
+			const bool bRoof = Footing == EZoomiesFooting::Roof || Footing == EZoomiesFooting::Deck;
 			// Nothing stands for paving's own colours.
 			if (Footing == EZoomiesFooting::Paving) Tint = FLinearColor(0, 0, 0, 0);
+			else if (bRoof && Tint.R + Tint.G + Tint.B < 0.01f) Tint = FLinearColor(0.12f, 0.11f, 0.1f);
 			else if (Tint.R + Tint.G + Tint.B < 0.01f && Footing != EZoomiesFooting::Turf) Tint = FLinearColor(0.17f, 0.125f, 0.082f);
-			Fx.slam(At, Out, Blow.Strength, static_cast<zoomies::Footing>(Footing), { Tint.R, Tint.G, Tint.B });
+			Fx.slam(At, Out, Blow.Strength, static_cast<zoomies::Footing>(Footing), { Tint.R, Tint.G, Tint.B }, [this, &Out](zoomies::Vec Spot, double Deep, zoomies::Vec& Found, zoomies::Vec& Facing)
+			{
+				// Pieces lie on what is really there: beside a ridge or a curb that isn't the height he stands at.
+				FHitResult Hit;
+				const FVector From(Spot.x * 100, Spot.y * 100, Spot.z * 100), Down(Out.x * -100, Out.y * -100, Out.z * -100);
+				const FCollisionQueryParams Query(SCENE_QUERY_STAT(ZoomiesRubble), true, GetOwner());
+				if (!GetWorld()->LineTraceSingleByChannel(Hit, From, From + Down * Deep, ECC_Visibility, Query) || Hit.bStartPenetrating) return false;
+				if (FVector::DotProduct(Hit.ImpactNormal, Down) > -30) return false;
+				Found = ZoomiesImpact::Metres(Hit.ImpactPoint);
+				Facing = ZoomiesImpact::Way(Hit.ImpactNormal);
+				return true;
+			});
 			Crack(Blow.At, Blow.Out, Blow.Strength, Footing, Tint);
-			if (DustPaint) DustPaint->SetVectorParameterValue(TEXT("Tint"), Footing == EZoomiesFooting::Turf ? FLinearColor(0, 0, 0, 0) : Tint);
+			if (DustPaint) DustPaint->SetVectorParameterValue(TEXT("Tint"), Footing == EZoomiesFooting::Turf || bRoof ? FLinearColor(0, 0, 0, 0) : Tint);
 		}
 		else if (Blow.Event == EZoomiesEvent::TakeOff)
 		{

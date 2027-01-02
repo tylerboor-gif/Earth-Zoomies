@@ -969,9 +969,19 @@ bool AZoomiesTile::FindGround(const FVector& Where, FZoomiesGroundFacts& Out) co
 	if (!ActorLineTraceSingle(Hit, Where + Up * 1.5, Where - Up * 1.5, ECC_Visibility, Exact)) return false;
 	const UPrimitiveComponent* const Component = Hit.GetComponent();
 	// Streets are solid parts of their own, and so are homes: those belong to a block or are known by their building.
+	const bool bBuilding = ByComponent.Contains(Component) || Blocks.ContainsByPredicate([Component](const FBlock& One) { return One.Bare.Get() == Component || One.Windows.Get() == Component; });
+	if (Colours.Num() == ColourCells * ColourCells)
+	{
+		// Around him, or the shadow of one tree would count as the colour of the place. A roof is small.
+		const int32 X = FMath::FloorToInt32(U * ColourCells), Y = FMath::FloorToInt32(V * ColourCells);
+		const int32 Far = bBuilding ? 0 : 2;
+		FLinearColor Sum(0, 0, 0, 0);
+		for (int32 J = -Far; J <= Far; J++) for (int32 I = -Far; I <= Far; I++) Sum += FLinearColor(Colours[FMath::Clamp(Y + J, 0, ColourCells - 1) * ColourCells + FMath::Clamp(X + I, 0, ColourCells - 1)]);
+		Out.Colour = Sum / float((Far * 2 + 1) * (Far * 2 + 1));
+	}
+	if (bBuilding) return false;
 	if (Component != Land.Get())
 	{
-		if (ByComponent.Contains(Component) || Blocks.ContainsByPredicate([Component](const FBlock& One) { return One.Bare.Get() == Component || One.Windows.Get() == Component; })) return false;
 		Out.bPaved = true;
 	}
 	else
@@ -980,14 +990,6 @@ bool AZoomiesTile::FindGround(const FVector& Where, FZoomiesGroundFacts& Out) co
 		if (Paved.Num() == PavedCells * PavedCells && !Out.bGrass) Out.bPaved = Paved[FMath::FloorToInt32(V * PavedCells) * PavedCells + FMath::FloorToInt32(U * PavedCells)] > 127;
 	}
 	Out.Normal = Hit.ImpactNormal;
-	if (Colours.Num() == ColourCells * ColourCells)
-	{
-		// Around him, or the shadow of one tree would count as the colour of the place.
-		const int32 X = FMath::FloorToInt32(U * ColourCells), Y = FMath::FloorToInt32(V * ColourCells);
-		FLinearColor Sum(0, 0, 0, 0);
-		for (int32 J = -2; J <= 2; J++) for (int32 I = -2; I <= 2; I++) Sum += FLinearColor(Colours[FMath::Clamp(Y + J, 0, ColourCells - 1) * ColourCells + FMath::Clamp(X + I, 0, ColourCells - 1)]);
-		Out.Colour = Sum / 25.0f;
-	}
 	return true;
 }
 

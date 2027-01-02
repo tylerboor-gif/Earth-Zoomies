@@ -20,7 +20,7 @@ struct FZoomiesGroundFacts
 	bool bGrass = false;
 	/** Away from the ground. */
 	FVector Normal = FVector::UpVector;
-	/** How the ground looks around there by the photograph, some 20 m wide, linear. Alpha 0 while that isn't known. */
+	/** How the ground looks around there by the photograph, some 20 m wide, linear. Alpha 0 while that isn't known. On a roof this is its own, though that is no ground. */
 	FLinearColor Colour = FLinearColor(0, 0, 0, 0);
 };
 
