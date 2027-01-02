@@ -4,7 +4,7 @@ from pathlib import Path
 import unreal
 import zoomies_runner
 
-VERSION = 1
+VERSION = 2
 MATERIALS = "/ZoomiesQuest/Materials"
 SOUNDS = "/ZoomiesQuest/Sounds"
 
@@ -53,6 +53,12 @@ return Color.rgb * (Edge * 0.9f + Swirl * 0.16f * UV.x) * Strength;
 GLOW = """
 float Out = saturate(1.0f - UV.x);
 return Color.rgb * (Out * Out * 0.35f + pow(Out, 5.0f) * 0.65f) * Strength;
+"""
+# The light inside a cut stone: strongest along the ridges and where a face looks at the camera, with a slow shimmer through it.
+STONE = """
+float Shimmer = 0.85f + 0.15f * sin(UV.x * 17.0f + UV.y * 11.0f - Time * 1.7f);
+float Inner = Corner.r * Corner.r * (0.55f + 0.45f * saturate(Facing)) * Shimmer;
+return lerp(Color.rgb, float3(1.0f, 0.95f, 0.85f), Inner * 0.35f) * Inner * Strength;
 """
 # The fire behind him: U across, V from his boots back. The corners say how much of it burns.
 TAIL = NOISE + """
@@ -125,6 +131,17 @@ def materials():
     # Signs, rings, lightning: plain light, darker on the edges of a plate.
     g = Graph("M_Quest_Light", **unlit)
     g.shine(g.code("return Color.rgb * Corner.r * Strength;", Color=g.color(), Corner=g.node("VertexColor"), Strength=g.number("Strength", 1.0)))
+    g.done()
+
+    # The signs: polished stone that the sun of the place lights, with a light of its own inside. Strength is that light.
+    g = Graph("M_Quest_Stone", two_sided=True)
+    color = g.color()
+    g.out(MP.MP_BASE_COLOR, g.code("return Color.rgb * 0.7f + 0.02f;", Color=color))
+    g.out(MP.MP_METALLIC, g.node("Constant", r=0.0))
+    g.out(MP.MP_SPECULAR, g.node("Constant", r=0.9))
+    g.out(MP.MP_ROUGHNESS, g.node("Constant", r=0.16))
+    facing = g.node("DotProduct", {"A": g.node("PixelNormalWS"), "B": g.node("CameraVectorWS")})
+    g.shine(g.code(STONE, UV=g.node("TextureCoordinate"), Time=g.node("Time"), Facing=g.node("Abs", {"": facing}), Corner=g.node("VertexColor"), Color=color, Strength=g.number("Strength", 0.5)))
     g.done()
 
     # Bronze. Strength makes it glow as if hot.

@@ -55,6 +55,8 @@ public:
 	FZoomiesPassed OnPassed;
 
 	bool IsInside() const { return Inside != INDEX_NONE; }
+	/** The gate near him can be flown through. */
+	bool IsOpen() const;
 	/** The Id of the wonder he is in, or None. */
 	FName GetInside() const;
 	/** Where a wonder's middle stands while he is inside: X east, Y south, Z up. */
@@ -114,6 +116,8 @@ private:
 	FVector Last = FVector::ZeroVector;
 	double NextLook = 0;
 	double QuietUntil = 0;
+	/** When the wonder that is being made was begun, 0 once it stands. */
+	double Began = 0;
 	double WordsUntil = 0;
 	FText Words;
 };

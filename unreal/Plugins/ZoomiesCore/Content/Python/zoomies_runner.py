@@ -10,6 +10,7 @@ By hand, in the editor's Python console:  import zoomies_runner; zoomies_runner.
 import importlib.util
 import json
 import os
+import time
 import traceback
 import zlib
 from pathlib import Path
@@ -18,6 +19,17 @@ import unreal
 
 PROJECT = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()))
 RECORD = PROJECT / "Saved" / "ZoomiesSetup.json"
+TIMES = PROJECT / "Saved" / "Logs" / "times.txt"
+
+
+def took(what, began):
+    """One line in the report (start.sh) on how long a step took. began comes from time.monotonic()."""
+    try:
+        TIMES.parent.mkdir(parents=True, exist_ok=True)
+        with TIMES.open("a") as file:
+            file.write(f"   {what}: {time.monotonic() - began:.0f} s\n")
+    except OSError:
+        pass
 
 
 def scripts():
@@ -107,7 +119,11 @@ def run_all(force=False):
             if not force and done.get(name) == state and _whole(name, plugin):
                 continue
             unreal.log(f"Earth Zoomies: running {name}, version {module.VERSION}")
-            left = module.run()
+            began = time.monotonic()
+            try:
+                left = module.run()
+            finally:
+                took(name, began)
             if not _whole(name, plugin):
                 failed.append(name)
                 continue

@@ -14,14 +14,25 @@ constexpr double OverGround = 60;      // metres from the ground to the lowest e
 constexpr double TooFar = 60000;       // from the gate: he dropped in somewhere else
 constexpr double AlreadyThere = 12000; // from the gate: no need for rings
 constexpr double Jump = 1500;          // metres in one frame: he was put there, he didn't fly
+constexpr double Ignores = 150;        // seconds without a ring: he has other plans
+constexpr int Strays = 2;              // and so he has when the rings came to him once and he left them again
+constexpr int ClumsyStrays = 4;        // the same for someone who got through some of them
+constexpr int Calls = 2;               // as often as Hermes calls by himself
+constexpr double CallsAgain = 30;      // seconds of flying after he went away from the wonder
+constexpr double BesideGate = 1500;    // metres
+constexpr double GateSeconds = 50;     // beside it
+constexpr double GateAtMost = 240;     // on the way to it or before it: he has other plans, or the gate never opens
 
 constexpr double AimSeconds = 0.3;     // the beams must rest on a sign this long, so that sweeping past one doesn't count
 constexpr double StuckSeconds = 70;
 constexpr int StuckTries = 2;
+constexpr int Forgives = 3;            // from this mistake on, the signs that burn stay lit
 constexpr double PrizeReach = 7;       // metres
 constexpr double GiftSeconds = 9;      // to read in peace what it does
 constexpr double GiftGlimpse = 4;      // and at the moment he takes it
 constexpr double Touch = 1.5;          // metres around a sign that still count as flying through it
+constexpr double FleeSeconds = 75;     // then Zeus gives up, for whoever wants to stay and look around
+constexpr double TemperReaches = 8000; // metres from the gate, on Earth
 }  // namespace
 
 double readingTime(const char* line) { return 1.8 + 0.052 * static_cast<double>(std::strlen(line)); }
@@ -55,6 +66,49 @@ double Play::wordsShown() const {
 void Play::go(Stage next) {
   at = next;
   lost = 0;
+  toGateFor = 0;
+}
+
+void Play::wake() {
+  hasLast = false;
+  asleep = false;
+  ignored = 0;
+  strays = 0;
+  asked = true;
+  // They lie wherever he was when he put it away.
+  if (at == Stage::Rings) layAgain = true;
+}
+
+/** Leaves him in peace, and says how to have it back. */
+void Play::doze() {
+  laid.clear();
+  go(Stage::Rest);
+  asleep = true;
+  asked = false;
+  say(quest.later);
+  tell(What::Dozed);
+}
+
+void Play::call(const Senses& now) {
+  if (!asked && calls >= Calls) { doze(); return; }
+  if (!asked) ++calls;
+  asked = false;
+  const std::vector<const char*>& words = heardOf ? quest.again : quest.call;
+  heardOf = true;
+  tell(What::Called);
+  if (away(now.at, now.gate) >= AlreadyThere) {
+    say(words);
+    go(Stage::Rings);
+    strays = 0;
+    caughtAny = false;
+    lay(now);
+    return;
+  }
+  // All but the last line, which is about the rings.
+  std::vector<const char*> lines(words.begin(), words.end() - 1);
+  lines.insert(lines.end(), quest.arrived.begin(), quest.arrived.end());
+  say(lines);
+  go(Stage::Gate);
 }
 
 std::string Play::task() const {
@@ -93,7 +147,7 @@ void Play::tick(double seconds, const Senses& now) {
   const bool cameIn = now.inside && !wasInside, wentOut = !now.inside && wasInside;
   wasInside = now.inside;
 
-  talk(seconds);
+  if (!now.busy) talk(seconds);
   deaf = std::max(0.0, deaf - seconds);
   grace = std::max(0.0, grace - seconds);
   giftLeft = std::max(0.0, giftLeft - seconds);
@@ -101,29 +155,30 @@ void Play::tick(double seconds, const Senses& now) {
   // However he came in, by the rings or by himself, the lock is next.
   if (cameIn && (at == Stage::Rest || at == Stage::Rings || at == Stage::Gate)) {
     laid.clear();
-    go(Stage::Lock);
+    asked = asleep = false;
+    heardOf = true;
+    const bool open = lit == static_cast<int>(quest.signs.size());
+    go(open ? Stage::Prize : Stage::Lock);
     tell(What::Arrived);
-    say(quest.inside);
+    if (open) say(quest.open);
+    else if (lit > 0) say(quest.back);
+    else say(quest.inside);
     stuck = 0;
   }
+
+  // What he was told in there makes no sense out here.
+  if (wentOut && (at == Stage::Lock || at == Stage::Prize)) saying.clear();
 
   const double toGate = away(now.at, now.gate);
   switch (at) {
     case Stage::Rest:
-      if (now.falling) break;
-      patience -= seconds;
-      if (patience > 0) break;
-      tell(What::Called);
-      if (toGate < AlreadyThere) {
-        std::vector<const char*> lines(quest.call.begin(), quest.call.end() - 1);
-        lines.insert(lines.end(), quest.arrived.begin(), quest.arrived.end());
-        say(lines);
-        go(Stage::Gate);
-      } else {
-        say(quest.call);
-        go(Stage::Rings);
-        lay(now);
+      if (asleep || now.falling || now.busy) break;
+      if (!asked) {
+        if (!now.flying) break;
+        patience -= seconds;
+        if (patience > 0) break;
       }
+      call(now);
       break;
 
     case Stage::Rings: followRings(seconds, now); break;
@@ -143,11 +198,16 @@ void Play::tick(double seconds, const Senses& now) {
         }
         break;
       }
+      if (at == Stage::Gate && !toldGate && toGate < BesideGate && (atGate += seconds) > GateSeconds) {
+        toldGate = true;
+        add(quest.through);
+      }
+      if (at == Stage::Gate && !now.busy && (toGateFor += seconds) > GateAtMost) { doze(); break; }
       // A new drop on the other side of the world: the rings come to him again.
       lost = toGate > TooFar && grace <= 0 ? lost + seconds : 0;
       if (lost > 3) {
         go(Stage::Rest);
-        patience = 6;
+        patience = CallsAgain;
       }
       break;
 
@@ -157,11 +217,17 @@ void Play::tick(double seconds, const Senses& now) {
         giftLeft = GiftSeconds;
         say(quest.home);
         tell(What::Escaped);
+      } else if ((fled += seconds) > FleeSeconds) {
+        calm = true;
+        go(Stage::Home);
+        giftLeft = GiftSeconds;
+        say(quest.calm);
+        tell(What::Escaped);
       } else flee(seconds, now);
       break;
 
     case Stage::Home:
-      if (giftLeft > 2) flee(seconds, now); // his temper reaches this far
+      if (giftLeft > 2 && !calm && (now.inside || toGate < TemperReaches)) flee(seconds, now);
       if (!saying.empty() || giftLeft > 0) break;
       go(Stage::Done);
       tell(What::Finished);
@@ -199,19 +265,31 @@ void Play::lay(const Senses& now) {
   }
   ringsDone = 0;
   lost = 0;
+  layAgain = false;
   lostFrom = away(now.at, laid[0].at) * 1.8 + 1500;
   tell(What::RingsLaid);
 }
 
 void Play::followRings(double seconds, const Senses& now) {
+  // He found a way of his own, such as the list of places.
+  if (away(now.at, now.gate) < AlreadyThere) {
+    laid.clear();
+    go(Stage::Gate);
+    say(quest.arrived);
+    return;
+  }
+  if (layAgain) {
+    if (now.falling || now.busy) return;
+    lay(now);
+  }
   const Ring ring = laid[ringsDone];
   // Anywhere through the ring's own size counts, from any side: this is an invitation, not an exam.
   if (closest(ring.at, last, now.at) < ring.radius) {
     tell(What::RingPassed, ringsDone, ring.at);
+    ignored = 0;
+    caughtAny = true;
     if (ringsDone + 1 == static_cast<int>(laid.size())) {
-      std::vector<const char*> lines = quest.thrown;
-      lines.insert(lines.end(), quest.arrived.begin(), quest.arrived.end());
-      say(lines);
+      say(quest.arrived); // once he is there
       laid.clear();
       go(Stage::Gate);
       grace = 10; // the way there takes a moment
@@ -226,8 +304,15 @@ void Play::followRings(double seconds, const Senses& now) {
     lost = 0;
     return;
   }
+  if (now.busy) return;
+  ignored += seconds;
   lost = away(now.at, ring.at) > lostFrom ? lost + seconds : 0;
-  if (lost > 3 && !now.falling) lay(now);
+  if (ignored > Ignores || (lost > 3 && strays + 1 >= (caughtAny ? ClumsyStrays : Strays))) doze();
+  else if (lost > 3 && !now.falling) {
+    ++strays;
+    lay(now);
+    if (saying.empty()) say(quest.over);
+  }
 }
 
 void Play::turnLock(double seconds, const Senses& now) {
@@ -240,7 +325,7 @@ void Play::turnLock(double seconds, const Senses& now) {
   knocking = atPrize;
   if (!hinting && (stuck > StuckSeconds || tries >= StuckTries)) {
     hinting = true;
-    say(quest.signs[lit].hint);
+    add(quest.signs[lit].hint);
   }
 
   int touched = -1, seen = -1;
@@ -287,12 +372,15 @@ void Play::light(int sign) {
     tell(What::Unlocked, 0, quest.prize);
     return;
   }
-  say(quest.wrong[tries % quest.wrong.size()]);
   ++tries;
-  lit = 0;
+  ++mistakes;
   hinting = false;
   deaf = 1.5;
-  tell(What::SignsOut, sign, middleOf(quest.signs[sign]));
+  tell(What::Wrong, sign, middleOf(quest.signs[sign]));
+  if (mistakes > Forgives && lit > 0) { say(quest.held); return; }
+  say(quest.wrong[(mistakes - 1) % quest.wrong.size()]);
+  if (lit > 0) tell(What::SignsOut);
+  lit = 0;
 }
 
 void Play::flee(double seconds, const Senses& now) {

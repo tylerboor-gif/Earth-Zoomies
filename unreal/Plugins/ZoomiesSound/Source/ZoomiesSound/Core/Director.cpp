@@ -7,6 +7,7 @@ namespace zsound {
 namespace {
 
 constexpr double SoundSpeed = 340;
+constexpr double WalkSpeed = 1.9, JogSpeed = 3.2; // metres a second, as in ZoomiesFlight
 constexpr double OpenEars = 20000, UnderWater = 700; // hertz
 
 double Ease(double Start, double End, double Value) {
@@ -18,8 +19,9 @@ double Lerp(double From, double To, double Share) { return From + (To - From) * 
 
 /** Seconds between two footfalls. The pace is that of the runner's own moves in ZoomiesFlyer. */
 double StepTime(double Speed) {
-	if (Speed < 3.2) return 0.35 / std::max(Speed / 3.2, 0.55);
-	if (Speed < 5.2) return Lerp(0.35, 0.283, (Speed - 3.2) / 2);
+	if (Speed < WalkSpeed) return 0.46 / std::max(Speed / WalkSpeed, 0.55);
+	if (Speed < JogSpeed) return Lerp(0.46, 0.36, (Speed - WalkSpeed) / (JogSpeed - WalkSpeed));
+	if (Speed < 5.2) return Lerp(0.36, 0.283, (Speed - JogSpeed) / (5.2 - JogSpeed));
 	if (Speed < 21.6) return Lerp(0.283, 0.217, (Speed - 5.2) / 16.4);
 	return 0.217 / std::min(Speed / 21.6, 1.3);
 }
@@ -100,7 +102,9 @@ void Director::Step(Desk& Out, const Moment& Now, double Seconds, double Volume)
 		if (Stride >= 1) {
 			Stride = std::fmod(Stride, 1.0);
 			const double Weight = std::clamp(Now.Speed / 14, 0.15, 1.0);
-			Out.Play(Noise::Thud, 0.03 + Weight * 0.11, 0, 2.3 + Chance(0, 0.35) - Weight * 0.5);
+			// A walk sets the foot down softly: quieter, and with less of a click.
+			const double Calm = 1 - Ease(WalkSpeed, JogSpeed, Now.Speed);
+			Out.Play(Noise::Thud, 0.03 + Weight * 0.11 - Calm * 0.014, 0, 2.3 + Chance(0, 0.35) - Weight * 0.5 - Calm * 0.5);
 		}
 	} else {
 		Stride = 0.6; // the first step comes soon

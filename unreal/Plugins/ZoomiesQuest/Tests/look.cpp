@@ -36,7 +36,8 @@ int main(int count, char** words) {
     const bool on = i < lit;
     const double bowl = bowlOf(s);
     part("Metal", bowlShape(), bronze, 0, s.foot, {bowl, bowl, bowl});
-    part("Light", signShape(s.shape, s.size, s.size * .08), s.color, on ? 3 : .6, middleOf(s), {1, 1, 1}, 0, true);
+    part("Stone", signShape(s.shape, s.size, s.size * .16), s.color, on ? 3 : .5, middleOf(s), {1, 1, 1}, 0, true);
+    part("Metal", frameShape(s.shape, s.size, s.size * .16), bronze, on ? .5 : .04, middleOf(s), {1, 1, 1}, 0, true);
     if (on) part("Fire", flameShape(), s.color, 1.6, s.foot + Vec{0, 0, 2.3 * bowl}, Vec{.34, .34, .42} * s.size);
     if (on) part("Glow", discShape(s.size * 1.1), s.color, 1.5, middleOf(s), {1, 1, 1}, 0, true);
     part("Shaft", shaftShape(s.size * .7, 240), s.color, on ? 1 : .4, s.foot, {1, 1, 1});

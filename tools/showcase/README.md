@@ -25,23 +25,29 @@ Everything sits below `SHOWCASE_WORK` (default `/home/user`): `data/ky` (frames,
 | 1 | `s0_get` (uses `flight`), `s1_lidar`, `s1_ground` | fetches the state's finished photo (12.5 cm) and the laser scan, reads the laser points, bare ground |
 | 2 | `s3_blocks`, `s3b_again`, `s3c_missing`, `s3d_big`, `s4_over` | the planes of every roof, then the blocks a house is made of |
 | 3 | `s6b_intensity`, `s7_feat`, `s8_class`, `RAW=1 s9_fields`, `s14_cars` | where the sun was and what lies in the shade, then street, concrete, lawn, bed, water, wood for every 25 cm, also in the shade |
-| 4 | `s9a_plan` (uses `walks`), `s17_marks`, `s17b_lanes`, `s9b_bridge`, `PLANNED=1 s9_fields`, `s10_ground`, `s11_maps <Art>` | streets, walks, drives as they were built, parking lots along their real kerbs; zebra crossings, stop lines and parking lines; the ground as models; its tint |
+| 4 | `s9a_plan` (uses `walks`, `front`), `s17_marks`, `s17b_lanes`, `s9b_bridge`, `PLANNED=1 s9_fields`, `s9c_paths` and `s9_fields` again, `s10_ground`, `s11_maps <Art>` | streets, walks, drives as they were built, a path from the drive to every front door, parking lots along their real kerbs; zebra crossings, stop lines and parking lines; the ground as models; its tint |
 | 5 | `s12_trees`, `s13_fence`, `s13b_learn`, `s13c_lines` | where trees and fences stand. The laser finds the sure fences, a small net learns from them what a fence looks like from above and finds the rest |
 | 6 | `s18_chimneys` | what stands alone above a roof in the laser scan: 232 chimneys, beside a wall or through the roof |
 | 7 | `s15_roofcolor` | the colour of every roof from above. Once, at Chilesburg: `s16_wallcolor`, `s16b_sort`, the colours of walls from slanted photos; their shares stand in `rules.py` |
-| 8 | `assemble.py <folder> [homes,ground]`, `shared.py <folder>` | builds it all and writes the files |
+| 8 | `s11b_beds <Art>`, `assemble.py <folder> [homes,ground]`, `shared.py <folder>` | builds it all and writes the files |
 
 Large streets and open country:
 
 - `s17b_lanes.py`: the long lines on larger streets. Each street is unrolled along its line on the map, so its paint runs straight down the picture, and the best tracks through it become lines again: white, yellow, or dashes in step. The median wall comes from the laser scan the same way.
 - `s9b_bridge.py`, `deck.py`: bridges. The scan marks the points on a deck (class 17), which gives outline, slope and crown to 2 cm. The street on top leaves the ground's plan and comes back on the deck, the streets below go on underneath. Motorways get one width over a long way. `s10_ground.py` builds walls, girders, columns (beside the streets below, in the slant of the deck's ends) and abutments.
-- `s11_maps.py` also names every open field by its colour in the photo: pale is hay (gets bales), grey is a crop, green is pasture, tan is meadow. Its rows are the photo's own, smoothed along their direction. Names are kept in `shared/country_*.npz`, so that neighbours agree on a field that lies in both.
+- `s11_maps.py` also names every open field by its colour in the photo: pale is hay (gets bales), grey is a crop, green is pasture, tan is meadow. Its rows are the photo's own, smoothed along one direction for each field (its ends may differ), and they run on across the edge of a square. Names are kept in `shared/country_*.npz`, so that neighbours agree on a field that lies in both.
+
+`front.py` decides, where there is a sidewalk, for every half metre of kerb whether it is drive or lawn. It unrolls the photo along the kerb: a drive is as light as the walk from the kerb to the yard, all else is grass, however pale. Each drive then gets two straight sides up to its garage. The photo's classes alone run drives, walks and dry lawns together.
+
+`porch.py` turns every low roof beside a house into a porch: ceiling, beam, posts, floor and steps, and the front door belongs below it. A low roof on the house is a dormer, a strip that stands alone was a hedge.
+
+`s11b_beds.py` lays a planted bed along most street fronts, round the porch and up to the path, open before doors and garages; `place.py` sets shrubs into it, below the windows at the back, low ones before them. `rules.py` puts windows in the middle of what a wall leaves free, so a gable has its window under the ridge.
 
 `hints.py` reads the plan from above for each house: a drive that ends at a wall means a garage door there, a patio the door to the garden.
 
 **To look at it:** `see.py` draws the finished files with Blender in half a minute; `versus.py` puts a real slanted photo above our scene from the same camera.
 
-**To check it:** `seams.py <Content/Place> <map.jpg>` lays all finished pieces side by side, compares heights, surfaces and colours along every shared edge (neighbours agree to 1 cm) and draws one map. `lookout.py` and `border.py` print camera lines for the robot player: clear of trees and walls on a lawn or a street, or along the streets that cross an edge.
+**To check it:** `holes.py <Homes.zsm>` looks at finished houses from all sides and counts looks that meet the back of a surface, so a missing underside or a slit between two walls shows up in a minute (0.001 is good, it was 0.002 to 0.01 before 2027-01-02); with a house and a camera it draws one in two seconds, backs in red. `seams.py <Content/Place> <map.jpg>` lays all finished pieces side by side, compares heights, surfaces and colours along every shared edge (neighbours agree to 1 cm) and draws one map. `lookout.py` and `border.py` print camera lines for the robot player: clear of trees and walls on a lawn or a street, or along the streets that cross an edge.
 
 The builders: `rules.py` (what a house of this size and time has), `build_house.py` and `facade.py` (walls, windows, doors, roofs, gutters), `trees.py` (trees that grow), `props.py` (fences, mailboxes, lamps), `cars.py` (the game's own cars), `grass.py`. `preview.py` draws a model with Blender, `v_*.py` draw results on the photo.
 
