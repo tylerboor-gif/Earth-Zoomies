@@ -207,6 +207,29 @@ int main(int Count, char** Words) {
 		Check(std::abs(Other.Loud(2, 4) - Cruise(160).Loud(2, 4)) < 1.5, "it sounds the same on a sound card with another rate");
 	}
 
+	{ // His feet, as fast as he moves them in the picture.
+		const auto Walk = [&](double Speed) {
+			return Fly(Noises, 10, [Speed](Director&, Desk&, Moment& Now, double) { Now.What = Doing::Ground; Now.Speed = Speed; Now.Mach = Speed / 340; return true; });
+		};
+		const auto Every = [](const Tape& What) { // seconds between two steps
+			const double Loudest = What.Peak(1, 10);
+			double First = -1, Earlier = -1;
+			int Steps = 0;
+			for (double T = 1; T < 9.9; T += 0.01) {
+				if (What.Peak(T, T + 0.01) < Loudest * 0.4 || (Earlier >= 0 && T - Earlier < 0.15)) continue;
+				if (First < 0) First = T; else ++Steps;
+				Earlier = T;
+			}
+			return Steps ? (Earlier - First) / Steps : 0;
+		};
+		for (const auto& [Speed, Time] : {std::pair(1.0, 0.836), {1.9, 0.46}, {3.2, 0.36}, {21.6, 0.217}}) {
+			const double Found = Every(Walk(Speed));
+			std::printf("at %.1f m/s a step every %.3f s\n", Speed, Found);
+			Check(std::abs(Found - Time) < 0.02, "the steps keep the pace of his feet");
+		}
+		Check(Walk(1.9).Peak(1, 10) < Walk(3.2).Peak(1, 10) * 0.85, "a walk is softer than a jog");
+	}
+
 	// One flight with everything in it, for the ears and for timing.
 	double WindSpeed = 0;
 	const auto Then = std::chrono::steady_clock::now();
