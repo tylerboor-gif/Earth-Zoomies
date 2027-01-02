@@ -165,7 +165,8 @@ export function urbanLook(building, city) {
     if (rows.length) [, family, colours] = choose(rows, seed * 371)
   }
   if (kind === 'deco') [family, colours] = [piers, P.limestone]
-  if (kind === 'civic') [family, colours] = height > 40 ? [family, colours] : seed * 37 % 1 < .55 ? [classical, style === 'britain' ? P.portland : P.limestone] : [frame, style === 'america' || style === 'south' ? P.red : colours]
+  if (building.domed) [family, colours] = [classical, P.white]
+  else if (kind === 'civic') [family, colours] = height > 40 ? [family, colours] : seed * 37 % 1 < .55 ? [classical, style === 'britain' ? P.portland : P.limestone] : [frame, style === 'america' || style === 'south' ? P.red : colours]
   if (kind === 'pavilion') [family, colours] = seed * 37 % 1 < .5 ? [curtain, P.green] : [grid, P.limestone]
   // What the map says about the walls wins.
   if (material === 'glass') [family, colours] = [curtain, choose([[.6, 0, P.blue], [.2, 0, P.green], [.2, 0, P.silver]], seed * 83)[2]]
@@ -352,8 +353,8 @@ export function raiseCity(mesh, building, { floor, foot, eave, wallTop, mansard,
       } else if (run.width > 3) {
         const road = !building.parent || !raised ? roadNear(...middle, 36) : undefined
         side.street = Boolean(road) && (road.at[0] - middle[0]) * side.n[0] + (road.at[1] - middle[1]) * side.n[1] > road.distance * .5
-        // Backs show only on old masonry. A tower looks the same all around.
-        if (!side.street && !raised && PLAIN_BACKS.has(family) && kind !== 'pavilion' && building.height < 60) role = ROLE.back
+        // Backs show only on old masonry. A tower looks the same all around, and so does a capitol.
+        if (!side.street && !raised && PLAIN_BACKS.has(family) && kind !== 'pavilion' && !building.domed && building.height < 60) role = ROLE.back
         side.plain = !side.street && wallTop < 60
       }
       const flags = role + (attic ? ATTIC : 0) + (shops && role === ROLE.street ? SHOPS : 0) + variant * 16

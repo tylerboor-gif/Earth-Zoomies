@@ -11,6 +11,7 @@ import { degreeMetres } from '../src/live-ground/recipe.js'
 import { evenGrass } from './even.js'
 import { layLawns, leavePools } from './grass.js'
 import { latOf, load, ZOOM } from './load.js'
+import { findPonds, withPonds } from './ponds.js'
 import { clearBays, findBays } from './parking.js'
 import { dryRims } from './pools.js'
 import { desertAt, drynessAt, models, trees } from './trees.js'
@@ -216,7 +217,7 @@ async function archive(x, y, land) {
   })
   if (!found) throw new Error('The archive has no photograph of this tile.')
   const infrared = alive >= found ? near : undefined, bays = land ? findBays({ size, pixels }, infrared, land) : undefined
-  let crowns, closed, leafy
+  let crowns, closed, leafy, ponds
   if (infrared) {
     const began = performance.now(), image = new Uint8Array(half * half * 4)
     for (let row = 0, to = 0; row < half; row++) for (let k = 0; k < half; k++, to += 4) {
@@ -224,6 +225,11 @@ async function archive(x, y, land) {
       for (let c = 0; c < 3; c++) image[to + 2 - c] = pixels[a + c] + pixels[a + 4 + c] + pixels[b + c] + pixels[b + 4 + c] >> 2
       image[to + 3] = 255
     }
+    const started = performance.now()
+    ponds = findPonds({ image, infrared, size: half }, land)
+    if (ponds.length) console.log(`Ponds of ${x}/${y}: ${ponds.length} that the street map lacks, in ${Math.round(performance.now() - started)} ms.`)
+    // From here on they are water for the yards and the lawn too.
+    if (ponds.length) land.streets = withPonds(land.streets, ponds)
     const seen = sharpCrowns(image, infrared, half, half / land.wide)
     closed = seen.closed
     leafy = seen.leafy
@@ -247,7 +253,7 @@ async function archive(x, y, land) {
   const kinds = winter && crowns ? crownKinds(winter, Array.from({ length: crowns.length / 5 }, (_, i) => ({ x: crowns[i * 5], y: crowns[i * 5 + 1], radius: crowns[i * 5 + 2] })), streetSpots(land.streets, winter.size), land.wide) : undefined
   if (kinds) console.log(`Trees of ${x}/${y}: ${kinds.filter(kind => kind === 1).length} stay green in winter and ${kinds.filter(kind => kind === 3).length} are none.`)
   const white = winter ? whiteLines(winter) : undefined
-  return { size, pixels, share: base.share, drives, walks, bays, parked, white, roofs, pools, crowns, kinds, leafy, closed, woods }
+  return { size, pixels, share: base.share, drives, walks, bays, parked, white, roofs, pools, crowns, kinds, leafy, closed, woods, ponds }
 }
 
 /** The colours of the roofs of a tile by both photographs. */
@@ -294,7 +300,7 @@ self.onmessage = async ({ data: { id, op, x, y, zoom, ...job } }) => {
       return self.postMessage({ id, op, x, y, ...await trees({ x, y, ...job }, sheet, sheet.share > .9) })
     }
     const source = photoSource(latOf(y + .5), lonOf(x + .5)), american = source?.id === 'us'
-    const picture = zoom < 18 ? await sheetOf(x, y, zoom) : american ? await archive(x, y, job.land) : await survey(source, x, y, source ? zoom : ZOOM), { size, share, drives, walks, bays, parked, white, roofs, pools, crowns, kinds, leafy, closed, woods } = picture
+    const picture = zoom < 18 ? await sheetOf(x, y, zoom) : american ? await archive(x, y, job.land) : await survey(source, x, y, source ? zoom : ZOOM), { size, share, drives, walks, bays, parked, white, roofs, pools, crowns, kinds, leafy, closed, woods, ponds } = picture
     // Trees are read from the coarse one as it came.
     const pixels = zoom < 18 ? picture.pixels.slice() : picture.pixels
     if (zoom < 18 && american && share > .9) grade({ width: size, height: size, data: pixels }, [2, 1, 0])
@@ -312,7 +318,7 @@ self.onmessage = async ({ data: { id, op, x, y, zoom, ...job } }) => {
       if (pools?.length) leavePools(lawn, pools, wide, deep)
       console.log(`Lawns of ${x}/${y} in ${Math.round(performance.now() - began)} ms.`)
     }
-    self.postMessage({ id, op, x, y, zoom, size, share, pixels, drives, walks, bays, parked, white, roofs, pools, crowns, kinds, leafy, closed, woods, lawn })
+    self.postMessage({ id, op, x, y, zoom, size, share, pixels, drives, walks, bays, parked, white, roofs, pools, crowns, kinds, leafy, closed, woods, ponds, lawn })
   } catch (error) {
     self.postMessage({ id, op, x, y, zoom, error: error.message })
   }

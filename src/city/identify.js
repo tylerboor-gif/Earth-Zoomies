@@ -18,6 +18,7 @@ const TYPES = {
   church: 'church', chapel: 'church', cathedral: 'church', mosque: 'civic', synagogue: 'civic', temple: 'civic', shrine: 'civic',
   roof: 'canopy', stadium: 'civic', grandstand: 'civic',
 }
+const GREAT = new Set(['temple', 'mosque', 'synagogue', 'shrine', 'stadium', 'grandstand'])
 const SUBTYPES = { agricultural: 'barn', religious: 'church', education: 'civic', civic: 'civic', medical: 'civic', industrial: 'warehouse' }
 
 function fromPlace(name = '') {
@@ -42,6 +43,8 @@ export function identify(building, setting) {
   const height = building.height ?? (floors ? floors * 3.1 : undefined)
   const tall = height ?? 0
   if (isPyramid(building)) return 'monument'
+  // Temples and arenas mapped piece by piece are walls of stone or concrete, not floors of flats.
+  if (building.hasParts && GREAT.has(building.type)) return building.material === 'glass' ? 'tower' : 'monument'
   const tagged = TYPES[building.type] ?? SUBTYPES[building.subtype]
   // A tag can be sloppy, but size can only overrule it when the tag is impossible.
   if (tagged === 'house' && (tall > 22 || area > 2200)) return 'apartments'
