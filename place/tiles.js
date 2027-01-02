@@ -106,6 +106,12 @@ async function groundOf(x, y) {
   }
 }
 
+/** The same from one tile of the elevation map alone, for single spots. */
+async function pointsOf(x, y) {
+  const sheet = await heightsOf(x, y), at = value => Math.max(0, Math.min(255, Math.floor(value * 256)))
+  return (u, v) => sheet[at(v) * 256 + at(u)]
+}
+
 /** Meshes of many buildings as one, with a note of which triangles belong to whom. */
 function merge(skins) {
   const corners = skins.reduce((sum, { skin }) => sum + skin.position.length / 3, 0), total = skins.reduce((sum, { skin }) => sum + skin.indices.length, 0)
@@ -263,11 +269,11 @@ async function tile({ x, y, refinements, only, walks, bays, pools, ponds, moved 
     const wanted = listsHomes(lat, lon), across = 360 / 2 ** ZOOM
     // Nobody waits long for it: without the list homes look like their neighbours.
     const known = isListed(lat, lon) ? loadSoon(listUrl(x * across - 180, latOf(y + 1), (x + 1) * across - 180, latOf(y)), 7000).then(response => response?.json()).then(readList).catch(error => void console.warn(`The list of buildings: ${error.message}`)) : undefined
-    const metres = degreeMetres(lat), wide = 360 / 2 ** ZOOM * metres.east, deep = (latOf(y) - latOf(y + 1)) * metres.north, map = streetsOf(x, y), heightAt = groundOf(x, y)
+    const metres = degreeMetres(lat), wide = 360 / 2 ** ZOOM * metres.east, deep = (latOf(y) - latOf(y + 1)) * metres.north, map = streetsOf(x, y)
     // Nobody waits long for the other bank of a river either.
-    const spans = Promise.race([Promise.all([map, heightAt]).then(([bytes, sample]) => landingsBeyond(layersOf(bytes), sample, { x, y, wide, deep, streetsOf, groundOf })), new Promise(done => setTimeout(done, 6000, []))])
+    const spans = Promise.race([map.then(bytes => landingsBeyond(layersOf(bytes), { x, y, wide, deep, streetsOf, groundOf: pointsOf })), new Promise(done => setTimeout(done, 6000, []))])
       .catch(error => void console.warn(`Bridges: ${error.message}`))
-    const [streets, sample, buildings, addresses, places, listed, bridges] = await Promise.all([map, heightAt, surveyTile('buildings', ZOOM, x, y),
+    const [streets, sample, buildings, addresses, places, listed, bridges] = await Promise.all([map, groundOf(x, y), surveyTile('buildings', ZOOM, x, y),
       wanted ? surveyTile('addresses', ZOOM, x, y) : new ArrayBuffer(0), surveyTile('places', ZOOM, x, y), known, spans])
     const edge = edgeNear({ x, y, wide, deep }), layers = layersOf(streets)
     const flat = edge ? undefined : levelWater(sample, layers.water, wide, deep), bent = edge ? edge.bend(sample) : flat?.ground ?? sample
