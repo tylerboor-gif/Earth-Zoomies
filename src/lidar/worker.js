@@ -7,6 +7,7 @@ import { groundFrom, heightGrid } from './grid.js'
 import { blocksOf } from '../facts/blocks.js'
 import { fenceRow, fencesIn } from '../facts/fences.js'
 import { unmapped } from '../facts/unmapped.js'
+import { treeRow, treesIn } from '../facts/yard-trees.js'
 import { filesOf, nodesNear, readPoints, withinBudget } from './octree.js'
 import { planeAt, sourcesAt } from './sources.js'
 
@@ -184,8 +185,9 @@ function look(id, homes) {
   try {
     // Homes that only an address tells of stand where nobody has measured them.
     const rings = homes.filter(({ id }) => !id.startsWith('address:')).map(({ ring }) => ring.map(([x, y]) => [x + dx, y + dy])), fences = fencesIn(points, points.above, rings, reach)
-    const added = unmapped(points, points.above, rings, fences, reach).map(({ ring, low, tall, box, area }) => ({ ring: ring.map(back).reverse(), low, tall, turn: box.angle, area }))
-    if (fences.length || added.length) self.postMessage({ id, fences: fences.map(one => fenceRow({ ...one, a: back(one.a), b: back(one.b) })), added, time: performance.now() - began })
+    const roofs = unmapped(points, points.above, rings, fences, reach), added = roofs.map(({ ring, low, tall, box, area }) => ({ ring: ring.map(back).reverse(), low, tall, turn: box.angle, area }))
+    const yards = treesIn(points, points.above, [...rings, ...roofs.map(({ ring }) => ring)], fences, reach).filter(({ wood }) => !wood).map(one => treeRow({ ...one, x: one.x - dx, y: one.y - dy }))
+    self.postMessage({ id, fences: fences.map(one => fenceRow({ ...one, a: back(one.a), b: back(one.b) })), added, yards: { rows: new Float32Array(yards.flat()), reach }, time: performance.now() - began })
   } catch (error) {
     console.warn(`The yards in the scan: ${error.message}`)
   }
