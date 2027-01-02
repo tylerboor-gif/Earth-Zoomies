@@ -3,16 +3,10 @@ import sys, struct, numpy as np, math
 DIR,WHAT=sys.argv[1:3]; WANT=int(sys.argv[3]) if len(sys.argv)>3 else 4; rng=np.random.default_rng(int(sys.argv[4]) if len(sys.argv)>4 else 1)
 def cstr(b,o): n,=struct.unpack_from('<i',b,o); return b[o+4:o+3+n].decode(),o+4+n
 import os, re, shapely, geopandas as gpd; os.environ['PIECE']=re.search(r'p_(-?\d+_-?\d+)',DIR)[1]; from base import O; from pack import TE; WALLS=shapely.union_all(gpd.read_parquet(O+'foot.parquet').geometry.values)
-L=open(DIR+'/layout.bin','rb').read(); lon,lat,alt,head,_,_=struct.unpack_from('<6d',L,4); o=4+48+64
-for _ in range(4): nc,=struct.unpack_from('<I',L,o); o+=4+24*nc
-ng,=struct.unpack_from('<I',L,o); o+=4; T=[]; H=[]
+import pack
 CROWN=dict(pear=3.5,maple=4.6,oak=5.5,locust=5.,tall=5.,linden=3.8,column=2.,crimson=4.,plum=2.4,crab=2.4,spruce=3.2,pine=3.6,wild=2.2,bush=1.3,yew=1.)
-for _ in range(ng):
-    nm,o=cstr(L,o); kind,k,reach,n=struct.unpack_from('<BBfI',L,o); o+=10; R=np.frombuffer(L,'<f4',n*7,o).reshape(n,7); o+=28*n+4*k*n; r=next((v for q,v in CROWN.items() if nm.lower().startswith(q)),0)
-    if r: T.append(np.c_[R[:,0]/100,-R[:,1]/100,r*R[:,5]])
-nh,=struct.unpack_from('<I',L,o); o+=4
-for _ in range(nh): v=struct.unpack_from('<Q7f',L,o); o+=36; _,o=cstr(L,o); k,=struct.unpack_from('<I',L,o); o+=4+8*k; H.append((v[1]/100,-v[2]/100))
-side,cell=struct.unpack_from('<if',L,o); o+=8; G=np.frombuffer(L,np.uint8,side*side,o).reshape(side,side); T=np.vstack(T); H=np.array(H); c=cell/100; n=0; print(len(T),'trees',len(H),'houses')
+groups,houses,G,_,c,(lon,lat,*_)=pack.read(DIR+'/layout.bin'); side=len(G); H=np.array([h[1:3] for h in houses]); n=0
+T=np.vstack([np.c_[R[:,0]/100,-R[:,1]/100,r*R[:,5]] for nm,_,_,R,_ in groups for r in [next((v for q,v in CROWN.items() if nm.lower().startswith(q)),0)] if r]); print(len(T),'trees',len(H),'houses')
 at=lambda x,y:G[int((side*c/2-y)/c),int((x+side*c/2)/c)]
 for _ in range(200000):
     h=H[rng.integers(len(H))]; a=rng.uniform(0,2*np.pi); d=rng.uniform(13,19) if WHAT=='lawn' else rng.uniform(18,26); p=h+d*np.array([np.sin(a),np.cos(a)])

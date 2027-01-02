@@ -2,18 +2,15 @@
 
 #include "CoreMinimal.h"
 #include "HAL/PlatformFileManager.h"
-#include "Misc/Compression.h"
 #include "Misc/FileHelper.h"
 #include "Serialization/MemoryReader.h"
+#include "ShowcaseCoder.h"
 
 /**
  * The files that tools/showcase/zsm.py writes. Centimetres, X east, Y south, Z up, in the own space of each model.
  *
- * Models (.zsm): "ZSM2", count, then for each one its place in the file (uint64); there: its size, its packed size, and the model packed with zlib.
- * One model can be read without the rest, so the game fetches a house's triangles only when it breaks.
- *
- * Corners are rounded to half a millimetre. Every row of numbers holds steps from one to the next, their lowest bytes first, then the next
- * ones: that packs fifteen times smaller than the floats.
+ * Models (.zsm): "ZSM3", count, then for each one its place in the file (uint64); there: its size, a sum over it, its name, flags and slots, and the rest
+ * as ShowcaseCoder.h packs it. One model can be read without the others, so the game fetches a house's triangles only when it breaks.
  */
 struct FShowcaseModel
 {
@@ -31,118 +28,54 @@ struct FShowcaseModel
 	TArray<uint16> TriangleSlots;
 	TArray<uint8> Parts; // EZoomiesSkin, one to a triangle
 
+	/** Only what it is called. */
+	static bool Peek(const TArray<uint8>& Packed, FString& Name)
+	{
+		if (Packed.Num() < 13) return false;
+		FMemoryReader From(Packed);
+		From.Seek(8);
+		From << Name;
+		return !From.IsError() && !Name.IsEmpty();
+	}
+
 	bool Load(const TArray<uint8>& Packed)
 	{
-		TArray<uint8> Plain;
 		uint32 Size = 0;
 		if (Packed.Num() < 8) return false;
 		FMemory::Memcpy(&Size, Packed.GetData(), 4);
-		if (Size > 1u << 30) return false;
-		Plain.SetNumUninitialized(Size);
-		if (!FCompression::UncompressMemory(NAME_Zlib, Plain.GetData(), Plain.Num(), Packed.GetData() + 8, Packed.Num() - 8)) return false;
+		if (Size != uint32(Packed.Num() - 8)) return false;
+		FMemoryReader From(Packed);
+		From.Seek(8);
+		uint32 NumKinds = 0;
+		TArray<uint16> Kinds; // of a triangle: its slot, and its part below that
+		From << Name << Flags << Slots << NumKinds;
+		if (From.IsError() || NumKinds > 255) return false;
+		Kinds.SetNumUninitialized(NumKinds);
+		From.Serialize(Kinds.GetData(), NumKinds * sizeof(uint16));
+		if (From.IsError()) return false;
+		for (const uint16 Kind : Kinds) if (!Slots.IsValidIndex(Kind >> 8)) return false;
 
-		FMemoryReader From(Plain);
-		uint32 Corners = 0, Triangles = 0;
-		uint8 Sheets = 0;
-		From << Name << Flags << Slots << Corners << Triangles << Sheets;
-		if (From.IsError() || Corners > 40'000'000u || Triangles > 40'000'000u) return false;
-		TArray<uint8> Bytes;
-		TArray<int32> Row;
-		const auto Next = [&](int64 Num, int32 Wide) -> const TArray<int32>&
+		Tight::FModel Model;
+		if (!Tight::Open(Packed.GetData() + From.Tell(), size_t(Packed.Num() - From.Tell()), Model)) return false;
+		const int32 Corners = int32(Model.Places.size() / 3), Triangles = int32(Model.Kinds.size());
+		const auto Take = [](auto& Array, const auto& Given, int32 Num) { Array.SetNumUninitialized(Num); FMemory::Memcpy(Array.GetData(), Given.data(), Given.size() * sizeof(Given[0])); };
+		static_assert(sizeof(FVector3f) == 12 && sizeof(FVector2f) == 8 && sizeof(FColor) == 4);
+		Take(Positions, Model.Places, Corners);
+		Take(Normals, Model.Normals, Corners);
+		Take(UVs, Model.UVs[0], Corners);
+		if (!Model.UVs[1].empty()) Take(UV1, Model.UVs[1], Corners);
+		Take(Colors, Model.Colours, Corners);
+		Take(Indices, Model.Index, Triangles * 3);
+		TriangleSlots.SetNumUninitialized(Triangles);
+		Parts.SetNumUninitialized(Triangles);
+		for (int32 T = 0; T < Triangles; T++)
 		{
-			Bytes.SetNumUninitialized(Num * Wide);
-			From.Serialize(Bytes.GetData(), Bytes.Num());
-			Row.SetNumUninitialized(Num);
-			if (From.IsError()) FMemory::Memzero(Bytes.GetData(), Bytes.Num());
-			uint32 Sum = 0;
-			for (int64 I = 0; I < Num; I++)
-			{
-				uint32 Step = 0;
-				for (int32 K = 0; K < Wide; K++) Step |= uint32(Bytes[K * Num + I]) << (8 * K);
-				Sum += (Step >> 1) ^ (0u - (Step & 1u));
-				Row[I] = int32(Sum);
-			}
-			return Row;
-		};
-
-		const auto Short = [&](auto& Array, int64 Num) { const TArray<int32>& Read = Next(Num, 1); Array.SetNumUninitialized(Num); for (int64 I = 0; I < Num; I++) Array[I] = Read[I]; };
-		Short(TriangleSlots, Triangles);
-		Short(Parts, Triangles);
-		// The first corner of a triangle counts from the triangle before, the others from the first.
-		Indices.SetNumUninitialized(int64(Triangles) * 3);
-		for (int32 K = 0; K < 3; K++)
-		{
-			Next(Triangles, 3);
-			for (uint32 T = 0; T < Triangles; T++)
-			{
-				const uint32 Corner = uint32(Row[T]) + (K ? Indices[T * 3] : 0u);
-				if (Corner >= Corners) return false;
-				Indices[T * 3 + K] = Corner;
-			}
+			const uint8 Kind = Model.Kinds[T];
+			if (Kind >= NumKinds) return false;
+			TriangleSlots[T] = Kinds[Kind] >> 8;
+			Parts[T] = uint8(Kinds[Kind]);
 		}
-		for (const uint16 Slot : TriangleSlots) if (!Slots.IsValidIndex(Slot)) return false;
-
-		Positions.SetNumUninitialized(Corners);
-		for (int32 K = 0; K < 3; K++)
-		{
-			Next(Corners, 3);
-			for (uint32 I = 0; I < Corners; I++) Positions[I][K] = float(Row[I] * 0.05);
-		}
-		TArray<uint32> Folded;
-		Folded.SetNumZeroed(Corners);
-		for (int32 K = 0; K < 2; K++)
-		{
-			Next(Corners, 2);
-			for (uint32 I = 0; I < Corners; I++) Folded[I] |= uint32(Row[I]) << (16 * K);
-		}
-		Normals.SetNumUninitialized(Corners);
-		for (uint32 I = 0; I < Corners; I++) Normals[I] = Unfold(Folded[I]);
-
-		// Where a picture lies on the ground follows from the place, so only what is left beyond that is in the file, for each slot by itself.
-		TArray<uint16> Wears;
-		Wears.SetNumZeroed(Corners);
-		for (uint32 I = 0; I < Triangles * 3; I++) Wears[Indices[I]] = TriangleSlots[I / 3];
-		for (TArray<FVector2f>* const Sheet : { &UVs, &UV1 })
-		{
-			if (Sheet == &UV1 && Sheets < 2) break;
-			TArray<float> Rule;
-			Rule.SetNumZeroed(Slots.Num() * 8);
-			From.Serialize(Rule.GetData(), Rule.Num() * sizeof(float));
-			Sheet->SetNumUninitialized(Corners);
-			const double Unit = Sheet == &UV1 ? 1.0 / 65536.0 : 1.0 / 2048.0;
-			for (int32 K = 0; K < 2; K++)
-			{
-				Next(Corners, 4);
-				for (uint32 I = 0; I < Corners; I++)
-				{
-					const float* const R = &Rule[Wears[I] * 8 + K * 4];
-					const FVector3f& P = Positions[I];
-					(*Sheet)[I][K] = float(double(P.X) * R[0] + double(P.Y) * R[1] + double(P.Z) * R[2] + R[3] + Row[I] * Unit);
-				}
-			}
-		}
-		Colors.SetNumUninitialized(Corners);
-		for (int32 K = 0; K < 4; K++)
-		{
-			Next(Corners, 2);
-			for (uint32 I = 0; I < Corners; I++) reinterpret_cast<uint8*>(&Colors[I])[K] = uint8(Row[I]);
-		}
-		return !From.IsError();
-	}
-
-private:
-	/** Two times 12 bits on the unfolded octahedron. */
-	static FVector3f Unfold(uint32 N)
-	{
-		FVector3f V((N & 0xffff) / 2047.0f - 1.0f, (N >> 16) / 2047.0f - 1.0f, 0.0f);
-		V.Z = 1.0f - FMath::Abs(V.X) - FMath::Abs(V.Y);
-		if (V.Z < 0.0f)
-		{
-			const float X = V.X;
-			V.X = (1.0f - FMath::Abs(V.Y)) * (X >= 0.0f ? 1.0f : -1.0f);
-			V.Y = (1.0f - FMath::Abs(X)) * (V.Y >= 0.0f ? 1.0f : -1.0f);
-		}
-		return V.GetSafeNormal();
+		return true;
 	}
 };
 
@@ -155,7 +88,7 @@ public:
 		uint32 Magic = 0, Num = 0;
 		if (!From) return;
 		*From << Magic << Num;
-		if (Magic != 0x324d535au || Num > 100'000u) return;
+		if (Magic != 0x334d535au || Num > 100'000u) return;
 		Places.SetNumUninitialized(Num);
 		From->Serialize(Places.GetData(), int64(Num) * sizeof(uint64));
 		if (From->IsError()) Places.Reset();

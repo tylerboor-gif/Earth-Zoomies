@@ -48,7 +48,7 @@ def green(G,rng,F,soil,Z,H,TP):
                 s=rng.uniform(-.5,.4)
                 while s<L+.6:
                     w=p+d*s+n*(off+rng.uniform(-.09,.09))
-                    if inside(w[0],w[1]) and rng.random()<share and shapely.contains_xy(B,*w): v=at(low,w[None])[0]; end=(s<.3 or s>L-.3) and tall and off<1; S.append((*w,v if .3<v<1.7 and off<1 else rng.uniform(1.3,1.7) if end else rng.uniform(*hi),1.))
+                    if inside(w[0],w[1]) and rng.random()<share and shapely.contains_xy(B,*w): v=at(low,w[None])[0]; end=(s<.3 or s>L-.3) and tall and off<1; S.append((*w,min(v,1.15) if .3<v<1.7 and off<1 else rng.uniform(1.3,1.7) if end else rng.uniform(*hi),1.))
                     s+=rng.uniform(a,b)
     for h,fr in H:
         if not h.blocks: continue
@@ -64,13 +64,24 @@ def green(G,rng,F,soil,Z,H,TP):
                 if f>.7 and tuple(np.round(h.c,2)) in done: continue
                 while s<L-.5:
                     step=rng.uniform(.95,1.5); p=a+d*s+nn*rng.uniform(.75,1.0); w=h.M@p+h.c; v=at(low,w[None])[0]; p2=dict(front=.72,side=.12)['front' if f>.7 else 'side']
-                    if abs(w).max()<EXT-2 and at(F['dR'],w[None])[0]>.8 and at(F['dC'],w[None])[0]>.55 and ((.3<v<2.) or (v<=.3 and rng.random()<p2)) and not any(np.hypot(*(p-q_))<1.5 for q_ in getattr(h,'steps',())): S.append((*w,v if v>.3 else rng.uniform(.5,.95),f)); 
+                    if abs(w).max()<EXT-2 and at(F['dR'],w[None])[0]>.8 and at(F['dC'],w[None])[0]>.55 and ((.3<v<2.) or (v<=.3 and rng.random()<p2)) and not any(np.hypot(*(p-q_))<1.5 for q_ in getattr(h,'steps',())): S.append((*w,min(v,1.15 if f>.7 else 2.) if v>.3 else rng.uniform(.5,.95),f)); 
                     s+=step
     S=np.array(S); i=(S[:,2]<2.2)&((S[:,2]>.25)); S=S[i]; k=np.where(S[:,2]>1.25,'bush',np.where(S[:,2]>.85,'yew',np.where(rng.random(len(S))<.62,'box','low')))
-    T=dict(np.load(O+'peaks.npz')); j=(T['h']>.9)&(T['h']<=1.9)&(T['near']>1.6)&~T['paved']&~T['water']&(T['area']>.6)&(T['hits']>=3)&inside(T['x'],T['y']); S2=np.c_[T['x'][j],T['y'][j],T['h'][j],0*T['h'][j]]; S=np.r_[S,S2]; k=np.r_[k,np.where(S2[:,2]>1.35,'bush','yew')]; z=at(soil,S[:,:2])-.03
+    T=dict(np.load(O+'peaks.npz')); j=(T['h']>.9)&(T['h']<=1.9)&(T['near']>1.6)&~T['paved']&~T['water']&(T['area']>.6)&(T['hits']>=3)&inside(T['x'],T['y']); S2=np.c_[T['x'][j],T['y'][j],T['h'][j],0*T['h'][j]]; S=np.r_[S,S2]; k=np.r_[k,np.where(S2[:,2]>1.35,'bush','yew')]
+    # nobody squeezes past a shrub to the front door, and none hangs over a walk: it is kept smaller there, or there is none
+    W=pickle.load(open(O+'ways.pkl','rb')) if os.path.exists(O+'ways.pkl') else []; free=at(F['dC'],S[:,:2])+.12
+    if W: q,d=shapely.STRtree(W).query_nearest(shapely.points(S[:,:2]),return_distance=True,all_matches=False); free[q[0]]=np.minimum(free[q[0]],d)
+    wide=np.array([trees.SHRUBS[q]['r']*np.clip(v/trees.SHRUBS[q]['h'],.6,1.5) for q,v in zip(k,S[:,2])]); fit=np.clip(free/(.85*wide),0,1); ok=(fit>.62)&(fit*S[:,2]>=.6*.62*np.array([trees.SHRUBS[q]['h'] for q in k])); print('shrubs smaller beside a way',int((ok&(fit<1)).sum()),'none',int((~ok).sum())); S[:,2]*=fit; S,k=S[ok],k[ok]; z=at(soil,S[:,:2])-.03
     for q in ('box','yew','bush','low'):
-        m=np.flatnonzero(k==q); sp=trees.SHRUBS[q]; sz=np.clip(S[m,2]/sp['h'],.6,1.5); G.append((q,'tree',0.,rows(S[m,:2],z[m],rng.uniform(0,6.28,len(m)),0,sz*rng.uniform(.85,1.15,len(m)),sz),np.c_[rng.uniform(.8,1.2,len(m)),rng.random(len(m))]))
+        m=np.flatnonzero(k==q); sp=trees.SHRUBS[q]; sz=np.clip(S[m,2]/sp['h'],.45,1.5); G.append((q,'tree',0.,rows(S[m,:2],z[m],rng.uniform(0,6.28,len(m)),0,sz*rng.uniform(.85,1.15,len(m)),sz),np.c_[rng.uniform(.8,1.2,len(m)),rng.random(len(m))]))
     print('shrubs',{q:int((k==q).sum()) for q in set(k)})
+def clear(G):
+    """no shrub grows through the cooler beside a house"""
+    C=next((g[3] for g in G if g[0]=='Cooler'),None)
+    if C is None or not len(C): return
+    t=cKDTree(np.asarray(C)[:,:2])
+    for i,g in enumerate(G):
+        if g[0] in trees.SHRUBS and len(g[3]): R=np.asarray(g[3]); ok=t.query(R[:,:2])[0]>45+80*trees.SHRUBS[g[0]]['r']*R[:,5]; G[i]=(*g[:3],R[ok],None if g[4] is None else np.asarray(g[4])[ok])
 def joined(L,Z,F):
     """pieces of one line become one, ends run on to the next fence or wall, and what stays short and alone was no fence"""
     L=[dict(f,a=np.array(f['a'],float),b=np.array(f['b'],float),n=np.linalg.norm(np.array(f['b'])-f['a'])) for f in L]; L=[f for f in L if f['n']>1.2]
@@ -173,12 +184,14 @@ def small(G,rng,F,soil,Z,H,poles):
                 p=q+s+d*t
                 if at(F['dR'],p[None])[0]>.62 and at(F['dC'],p[None])[0]>.3: M.append((*p,at(soil,p[None])[0],np.arctan2(d[1],d[0])-np.pi/2+np.pi)); break
         # a cooler at the side or back
-        U=unary_union([q.R for q in b]); q=max(polys(U,1),key=lambda a:a.area); c=np.array(q.exterior.coords); best=None
+        U=unary_union([q.R for q in b]); q=max(polys(U,1),key=lambda a:a.area); c=np.array(q.exterior.coords); best=None; z_=c@fr; lo_,hi_=z_.min(),z_.max()
         for a,e in zip(c[:-1],c[1:]):
             L=np.linalg.norm(e-a)
             if L<2.5: continue
-            d=(e-a)/L; nn=np.array([d[1],-d[0]]); nn=-nn if q.contains(shapely.Point((a+e)/2+nn*.2)) else nn; sc=-abs(nn@fr)*2-max(nn@fr,0)*5+rng.random()+min(L,8)*.1
-            if best is None or sc>best[0]: best=(sc,a+d*rng.uniform(1.,L-1.)+nn*.85,nn)
+            d=(e-a)/L; nn=np.array([d[1],-d[0]]); nn=-nn if q.contains(shapely.Point((a+e)/2+nn*.2)) else nn
+            for t_ in rng.uniform(1.,L-1.,3):        # not in a corner that the street looks into
+                v=a+d*t_+nn*.85; sc=-abs(nn@fr)*2-max(nn@fr,0)*5-9*max((v@fr-lo_)/max(hi_-lo_,1.)-.55,0)+rng.random()+min(L,8)*.1
+                if best is None or sc>best[0]: best=(sc,v,nn)
         if best is not None:
             p=h.M@best[1]+h.c
             if at(F['dR'],p[None])[0]>1: C.append((*p,at(soil,p[None])[0],rng.random()*0+np.arctan2(*(h.M@best[2])[::-1])))
@@ -307,7 +320,7 @@ def bales(G,rng,F,soil,TP):
     if not P: return
     P=np.array(P); P=P[cKDTree(TP).query(P[:,:2])[0]>4] if len(TP) else P; G.append(('HayBale','prop',0.,rows(P[:,:2],at(soil,P[:,:2])-.02,P[:,2],0,1,1),None)); print('hay bales',len(P))
 def everything(H):
-    rng=np.random.default_rng([5,PI+500,PJ+500]); G=[]; Z=np.load(O+'layers.npz'); Z={k:Z[k] for k in('veg','near')}; F=dict(np.load(O+'fields.npz')); Z['near']=np.minimum(Z['near'],walls(H)); soil=np.load(O+'soil.npy'); TP,_,poles,_=flora(G,rng,F,soil,Z); green(G,rng,F,soil,Z,H,TP); fences(G,rng,F,soil,Z); small(G,rng,F,soil,Z,H,poles); shore(G,rng,F,soil,TP); thicket(G,rng,F,soil,Z,TP); bales(G,rng,F,soil,TP); cars(G,rng,F,soil,H); return G
+    rng=np.random.default_rng([5,PI+500,PJ+500]); G=[]; Z=np.load(O+'layers.npz'); Z={k:Z[k] for k in('veg','near')}; F=dict(np.load(O+'fields.npz')); Z['near']=np.minimum(Z['near'],walls(H)); soil=np.load(O+'soil.npy'); TP,_,poles,_=flora(G,rng,F,soil,Z); green(G,rng,F,soil,Z,H,TP); fences(G,rng,F,soil,Z); small(G,rng,F,soil,Z,H,poles); clear(G); shore(G,rng,F,soil,TP); thicket(G,rng,F,soil,Z,TP); bales(G,rng,F,soil,TP); cars(G,rng,F,soil,H); return G
 # the leaves' material knows each kind by the fourth number of its corners, in sixteenths
 LEAF=dict(pear_a=0,pear_b=0,column=0,maple_a=1,maple_b=1,maple_c=1,oak_a=2,oak_b=2,locust=3,tall_a=4,tall_b=4,tall_c=4,crimson=12,plum=12,linden=13,crab=5,spruce_a=6,spruce_b=6,pine=7,box=8,yew=9,bush=10,low=11,wild_a=10,wild_b=10)
 def grown(k):
