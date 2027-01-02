@@ -2,7 +2,7 @@
 # Makes the download that opens on a Mac.   package.sh <flyer-art.zip> <number> <folder for the zip> <folder with the finely built land> [older package.zip...]
 # That folder holds Shared.zip and one zip for each piece, such as p_0_0.zip, written by tools/showcase.
 # With older packages it makes an update: only what differs from them. A - instead of the folder leaves the land as it was in the first one.
-# WONDERS="babylon.zip ..." puts those packs of wonders into it.
+# WONDERS="Babylon.tar.xz ..." puts those packs of wonders into it (tools/unreal/make_packs.py).
 # Needs get-cesium.sh and place/build.sh to have run. Takes only files that Git knows, plus the parts named here.
 set -euo pipefail
 art=$(realpath "$1") number=$2 name=Earth-Zoomies-Unreal-$2 out=$(realpath "$3")/Earth-Zoomies-Unreal-$2.zip land=$4; shift 4
@@ -36,9 +36,9 @@ if [ "$land" != - ]; then
 	find "$fine" \( -name '*.zsm' -o -name '*.bin' \) -delete; mv "$work/land.tar.xz" "$fine/"
 fi
 for one in ${packs[@]+"${packs[@]}"}; do
-	mkdir -p "$work/packs"; ln -s "$one" "$work/packs/$(basename "$one")"
+	wonders=$to/Plugins/ZoomiesWonders/Art; mkdir -p "$wonders"; tar -xJf "$one" -C "$wonders"
+	for book in "$wonders"/*/*.json; do wc -c < "$book" | tr -d ' ' > "$(dirname "$book")/.size"; done # so that add_packs.sh takes it as there
 done
-[ ${#packs[@]} -eq 0 ] || bash Plugins/ZoomiesWonders/add_packs.sh "$work/packs" "$to/Plugins/ZoomiesWonders/Art"
 (cd Plugins && find CesiumForUnreal \( -name Intermediate -o -name Binaries -o -name 'Linux-*' \) -prune -o -type f -print0 | xargs -0 cp --parents -pt "$to/Plugins")
 find "$to" \( -name '.DS_Store' -o -name '__pycache__' -o -name '__MACOSX' \) -prune -exec rm -rf {} +
 
