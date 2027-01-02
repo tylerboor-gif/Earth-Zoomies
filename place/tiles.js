@@ -408,14 +408,26 @@ function polesOf(props) {
   return new Float32Array(list)
 }
 
+/** Where its homes and streets are, for the coarse photograph, which he waits for. */
+async function lots({ x, y }) {
+  const known = kept.get(`${x}/${y}`) ?? await keptTile(x, y)
+  if (!known) throw new Error('This tile is not known.')
+  return { lots: lotsOf(known) }
+}
+
+function lotsOf({ source, made }) {
+  const rings = [], ids = []
+  for (const { id, rings: [ring], bottom } of made.suburbBuildings) if (ring && !(bottom > 3)) ids.push(id), rings.push(ring.length, ...ring.flatMap(point => [point.x / made.extent, point.y / made.extent]))
+  return { rings: new Float32Array(rings), ids, streets: source.streets, wide: made.wide, circles: made.circles.map(({ p: [east, north], r }) => [east / made.wide + .5, .5 - north / made.deep, r]) }
+}
+
 /** What the trees of a tile have to know about it. */
 async function landscape({ x, y }) {
   const known = kept.get(`${x}/${y}`) ?? await keptTile(x, y)
   if (!known) throw new Error('This tile is not known.')
-  const { source, made, stone } = known, rings = [], ids = []
-  for (const { id, rings: [ring], bottom } of made.suburbBuildings) if (ring && !(bottom > 3)) ids.push(id), rings.push(ring.length, ...ring.flatMap(point => [point.x / made.extent, point.y / made.extent]))
+  const { source, made, stone } = known
   known.lanes ??= known.treads && lanesOf(known.treads, made.wide, made.deep)
-  return { land: { rings: new Float32Array(rings), ids, streets: source.streets, ground: source.grid, gridSize: source.size, wide: made.wide, shrubs: made.shrubs, cars: made.cars, poles: polesOf(made.props), stone, lanes: known.lanes, circles: made.circles.map(({ p: [east, north], r }) => [east / made.wide + .5, .5 - north / made.deep, r]) } }
+  return { land: { ...lotsOf(known), ground: source.grid, gridSize: source.size, shrubs: made.shrubs, cars: made.cars, poles: polesOf(made.props), stone, lanes: known.lanes } }
 }
 
 /** A tile again, with the roofs that a laser scan has measured, or the garages where the photograph shows a drive. Only the blocks that they change. */
@@ -432,7 +444,7 @@ async function improve({ x, y, surveys = {}, drives = {}, walks = [], bays, park
 }
 
 const WORK = {
-  tile, skyline, middle, near, homes, landscape, improve,
+  tile, skyline, middle, near, homes, lots, landscape, improve,
   claims: ({ list }) => {
     const touched = setClaims(list)
     for (const [key, one] of kept) if (touched(one)) kept.delete(key)

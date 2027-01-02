@@ -102,7 +102,7 @@ export function grade({ width, height, data }, order = [0, 1, 2], tables = grade
 }
 
 /** What stands and runs in one part of the tile: its homes, and where roofs and streets lie, one byte a pixel. */
-function partOf({ rings, ids, streets, wide, circles = [] }, side, x0, y0, width, height) {
+export function partOf({ rings, ids, streets, wide, circles = [] }, side, x0, y0, width, height) {
   const place = (u, v) => [u * side - x0, v * side - y0], all = [], homes = [], large = [], avenues = [], metre = side / wide
   for (let at = 0, index = 0; at < rings.length; index++) {
     const count = rings[at++], ring = []
