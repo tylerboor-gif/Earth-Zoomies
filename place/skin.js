@@ -342,8 +342,11 @@ function drawGable(skin, { corners, ...one }, detail) {
   const { p, u, v } = corners[0], far = corners.reduce((best, other) => Math.abs(other.u - u) > Math.abs(best.u - u) ? other : best)
   const run = far.u - u || 1, t = [(far.p[0] - p[0]) / run, (far.p[1] - p[1]) / run], size = Math.hypot(...t) || 1
   const easel = new Easel(skin, { n: one.n, corners: [{ p: [p[0] - t[0] / size * u, p[1] - t[1] / size * u, p[2]], u: 0, v }, { p: [p[0] - t[0] / size * (u - 10), p[1] - t[1] / size * (u - 10), p[2]] }] }, true)
-  if (look.window) drawWindow(easel, look.window, one.colour)
-  if (look.vent) {
+  // Nothing hangs above the slope, where a roof rises to one side only.
+  const over = at => Math.max(-Infinity, ...corners.map((from, i) => { const to = corners[(i + 1) % corners.length], t = (at - from.u) / (to.u - from.u); return t >= 0 && t <= 1 ? from.v + (to.v - from.v) * t : -Infinity }))
+  const fits = ({ x, y }, half, tall) => Math.min(over(x - half), over(x + half)) > y + tall
+  if (look.window && fits(look.window, .55, .6)) drawWindow(easel, look.window, one.colour)
+  if (look.vent && fits(look.vent, .33, .45)) {
     const { x, y } = look.vent, half = .33, tall = .42
     easel.box('Trim', x - half, x + half, y - tall, y + tall, 0, .025, look.trim)
     for (let i = 0; i < 9; i++) easel.box('Trim', x - half + .07, x + half - .07, y - tall + .08 + i * .075, y - tall + .11 + i * .075, .025, .045, shade(look.trim, .8))
